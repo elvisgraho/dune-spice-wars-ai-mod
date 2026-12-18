@@ -272,11 +272,20 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('Mov', dst=pay, src=b.const('i32', 1))
     fb.label(nopay)
     # log, then drop every village but the paying best from the map
-    nolog = _uid('opl')
-    fb.op('JNull', reg=best, offset=nolog)
+    nolog, nocand = _uid('opl'), _uid('opq')
+    fb.op('JNull', reg=best, offset=nocand)
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=se, src=best)
     _log_ev(fb, b, cx, helpers, 'opick', [('f', fb.get(1, 'kind')), ('s', se), ('p', best_p), ('pay', pay), ('bn', bonus), ('mv%', mv), ('cr', cri), ('fy', fyi)])
+    fb.op('JAlways', offset=nolog)
+    # no village scored above MinimumScore (or all are in combat / Office of Order): `n` = the villages vanilla let through (no
+    # TOppression, at most MaxEndedStacks Ended stacks), so n 0 is the stack cap and n > 0 is the score (164535 g4494-4679: no
+    # `opick` for 185 s while `vo` went 2 -> 0 and the net fell ~150)
+    fb.label(nocand)
+    _throttle(fb, b, cx, 'oppcand', 1, OPP_LOG_T, nolog)
+    nf = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=nf, src=n)
+    _log_ev(fb, b, cx, helpers, 'oppcand', [('f', fb.get(1, 'kind')), ('n', nf), ('mp', b.call('ent.Faction.getResource', 1, b.const('i32', MP_RES)))])
     fb.label(nolog)
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     head2 = _uid('opr')

@@ -84,6 +84,29 @@ class SolCarryRuns(unittest.TestCase):
             with self.subTest(**kw):
                 self._balance(**kw)
 
+    def _buy(self, result=1, upkeep=6.0, row=True, kind='S_Trooper'):
+        p = self.p.setup('build_sol_buy')
+        ids = self._ids(p)
+        p.logs = []
+        fac = Obj(kind='Smugglers')
+        p.handlers = {
+            ids['ent.Structure.recruit']: lambda *a: result,   # EReason index: 1 = Success
+            ids['ent.Entity.get_owner']: lambda s: fac,
+            ids['haxe.ds.StringMap.get']: lambda m, k: Obj() if row else None,
+            ids['ent.Faction.getUnitResUpkeep']: lambda f, u, i: upkeep,
+            ids['ent.Faction.getCachedResNetProd']: lambda f, i: 10.0,
+        }
+        self._clock(p)
+        p.maps[p.frame['cx'].global_of('$Data')] = Obj(unit=Obj(byId=Obj()))
+        p.regs.update({0: Obj(), 1: kind, 2: None, 3: None, 4: None, 5: None, 6: None, 7: None, 8: None, 9: None, 10: None})
+        self.assertEqual(p.run(0, {'end'}), 'end')
+        return p
+
+    def test_buy_runs_on_a_success_a_refusal_and_a_missing_row(self):
+        for kw in ({}, {'result': 0}, {'row': False}, {'upkeep': 0.0}, {'kind': None}):
+            with self.subTest(**kw):
+                self._buy(**kw)
+
 
 if __name__ == '__main__':
     unittest.main()

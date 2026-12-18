@@ -30,6 +30,8 @@ stock below 0 is a debt repaid over the same days). A pick adds upkeep U a day; 
   recruit path, e.g. `requestUnitRecruitment`) answer +1 (nothing to buy) when carry < the cheapest unit upkeep in the data
   (the smallest Solari upkeep of a unit with CP upkeep). The CP patch stays: the army still fills the cap whenever the Solari
   carries it. Row `solgate` (f, carry, sol, net) once per faction per SOLGATE_LOG_T s.
+- `sol-buy` (`build_sol_buy`): the `Structure.recruit` call of `AIUnits.buyUnit` debits a Success's upkeep (`Faction.getUnitResUpkeep`) from both means at once, so
+  the next `sol-recruit` read sees the recruits already started (their upkeep reaches the net only when training ends). Row: none (`solgate` carry falls within a burst).
 - `sol-balance`: in debt (stock < 0) every SOL_BAL_T s per faction, when the structural carry is negative (the instant net is a trough
   or a peak: it swung -102 .. +168 in 30 s, 125938 Harkonnen g4770-4800; the structural net is the lower of its time-weighted means over NEED_DAYS and FAST_DAYS
   days, maps `solema` / `solemf` / `solemt`, so a fall shows within days; every disbanded upkeep is added to both means at once so the next pass does not shed it twice),
@@ -168,8 +170,10 @@ def solari_carry(fb, b, cx, fac, persist=False):
 def credit_net(fb, b, cx, fac, net, upkeep):
     """Add the Solari upkeep a day just removed (a disbanded army, `Entity.getUpkeep` of it: the day's saving) to the net `net`
     (a register of `solari_carry`) and to BOTH means: they lag, and the next pass must not shed the same upkeep twice. Each mean
-    takes the saving alone, so the fast one still tracks the real net and the credit fades as the cached net shows the removal."""
-    fb.op('Add', dst=net, a=net, b=upkeep)
+    takes the saving alone, so the fast one still tracks the real net and the credit fades as the cached net shows the removal.
+    `net` None: the means only, and a negative `upkeep` is a debit (`build_sol_buy`: the upkeep a recruit has just committed)."""
+    if net is not None:
+        fb.op('Add', dst=net, a=net, b=upkeep)
     for name in ('solema', 'solemf'):
         m = _global_map(fb, b, cx, name)
         u = _uid('cn')
@@ -268,6 +272,46 @@ def build_sol_recruit(cx, helpers, new_ids):
         gate_site(cx, s, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
     return {'sol-recruit': 1}
+
+
+def build_sol_buy(cx, helpers, new_ids):
+    """`sol-buy` (module doc): the `Structure.recruit` call of `AIUnits.buyUnit` (the one call every AI recruit path ends in:
+    `checkCommandPoint`, `requestUnitRecruitment`) -> wrapper: on a Success (EReason index 1) the unit's Solari upkeep
+    (`Faction.getUnitResUpkeep` of its data row: the Command Post cut and every upkeep modifier included) is debited from BOTH means
+    of `solari_carry` at once, the other direction of `credit_net`. The unit's upkeep reaches `getCachedResNetProd` only when
+    training ends (`recruitUnit`), so a burst of recruits (164535 Smugglers g3518-3611: five or six at Manpower 300 -> 133, net
+    -22 -> -84 within 100 s while the means read +9) all passed `sol-recruit` on a net that had not seen the earlier ones."""
+    site = _one_site(cx, 'logic.ai.AIUnits.buyUnit', 'ent.Structure.recruit')
+    rc = cx.fn('ent.Structure.recruit')
+    ft = cx.code.types[rc.type.value].definition
+    fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=rc.type.value)
+    b = B(fb)
+    r = fb.reg(ft.ret.value)
+    fb.op('CallN', dst=r, fun=rc.findex.value, args=list(range(len(ft.args))))   # vanilla, outside the trap
+    guard = fb.try_()
+    ri = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ri, value=r)
+    fb.op('JNotEq', a=ri, b=b.const('i32', 1), offset='end')   # only a Success started a recruit
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fac = b.as_a(b.call('ent.Entity.get_owner', b.cast(fb.dyn(0), 'ent.Entity')), 'ent.Faction', 'end')
+    data = fb.reg(cx.t('$Data'))
+    fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
+    inf = b.call('haxe.ds.StringMap.get', b.field(b.field(data, 'unit'), 'byId'), 1)
+    fb.op('JNull', reg=inf, offset='end')
+    up = b.call('ent.Faction.getUnitResUpkeep', fac, inf, b.const('i32', RES_SOLARI))
+    zero = b.const('f64', 0)
+    fb.op('JSLte', a=up, b=zero, offset='end')
+    neg = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=neg, a=zero, b=up)
+    credit_net(fb, b, cx, fac, None, neg)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=r)
+    w = fb.build()
+    site.df['fun'].value = w
+    new_ids.add(w)
+    return {'sol-buy': 1}
 
 
 def build_sol_balance(cx, helpers, new_ids, pw):
