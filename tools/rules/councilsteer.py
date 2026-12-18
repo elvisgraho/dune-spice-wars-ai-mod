@@ -265,6 +265,7 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     fb.label(cd)
     # everything the factions that have not committed may still add to our choice
     fb.op('Mov', dst=pot, src=zi)
+    fb.op('Mov', dst=pnd, src=zi)  # `_pending` adds to it
     _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, pot, pnd)
     fb.op('Add', dst=pot, a=pot, b=ours)
     fb.op('Add', dst=pot, a=pot, b=b.const('i32', CN_TIE_VOTES))
@@ -414,6 +415,7 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     fb.label(cd)
     # reach = best other + everything the factions that have not committed may still cast + the tie-breaker + the margin
     fb.op('Mov', dst=reach, src=best)
+    fb.op('Mov', dst=pnd, src=zi)  # `_pending` adds to it
     _pending(fb, b, cx, lm, facs, nf, fac, r, nl3, reach, pnd)
     fb.op('Add', dst=reach, a=reach, b=b.const('i32', CN_TIE_VOTES + CN_CUT_MARGIN))
     # the side without our own ballot; the smallest step that still beats the reach (a ballot is never below the free votes)
