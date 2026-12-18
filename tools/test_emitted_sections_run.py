@@ -3296,7 +3296,7 @@ class EmittedSectionsRun(unittest.TestCase):
                         lrows = [r for r in rows if r['act'] == 'lead']
                         for r in lrows:
                             self.assertEqual(r['r'], kind)
-                            for key in ('ch', 'ld', 'sd', 'rc', 'gp', 'cap', 'lim', 'want', 'res'):
+                            for key in ('ch', 'tg', 'ld', 'sd', 'rc', 'gp', 'gr', 'lv', 'fl', 'lim', 'want', 'res'):
                                 self.assertIn(key, r)
 
     def _ballot_request(self, **act):
