@@ -8,7 +8,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - Pushed 84e362b (checked): Built (45)-(65) and the tax probe. `082449` (killplan, 84e362b): Atreides won by hegemony
-  g3751 (9.1 real min). Agents on: Built 43-65 Check lines, the lost kill, the tax shortfall.
+  g3751 (9.1 real min). The coalition took or devastated no Atreides village (no Liberate order at all) and stood down
+  at g2500 (all three `bkill level 1 disrupt / deny`, `vplan mode finish rej kill` kd 62 vs `elr` 33 -> 4) with
+  Arrakeen at 57% and 11-20 armies each, then annexed neutrals only. Atreides `ForcePeace` (g1430) kept Smugglers out to
+  g1740; Fremen struck alone at g1370 (`kstrike why arrive`, M 663k vs D 1.17M). Agent on: the lost kill (analysis).
+  Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
+  each: (46) Atreides no `cdem` (Crafts Workshop g3732); (48) no `cnact surp` (Smugglers at the cap g2400-3240, obj
+  none); (53) Ulval `sinc` 56 s after the collapse, `footcap` in at `sfc` fc 37-46; (56) / (63) Atreides `areach pa
+  MissingResources([])` x9 at au 435-500, 22-24 idle armies; (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
+  `rally race rem` 303-535; (45) / (52) Harkonnen `raid start` Sand-fir `aa false` at au 330-366 vs c 142. (54), (57),
+  (61): no Annex / Pillage on a `vhu` village or an Atreides one; (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5
+  armies for base 38.4k -> 36.2k): wait for the kill analysis.
 - `221611` (killplan, 5930df2): HEALTH OK, Atreides won by hegemony g4339 (10.5 real min). Arrakeen (`bcp` life)
   40000 -> 30925 (Fremen strike g2235) -> 16255 (Smugglers `kstrike melt` g2995) -> 1593 (4%) at g3830, then flat to the
   end. Lost the kill: (1) piecemeal entry: the Fremen stack bled 100% -> 4-24% in the guns before any `kstrike`
