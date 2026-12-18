@@ -846,8 +846,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   vanilla's check still bind; level 2 and neutral villages keep it). Fremen's Alifin `weak` (H 1.4-1.7M vs M 390-500k) is
   right; Harkonnen (sd 273-366, `am` 0) is geometry (foothold: Built (24)); Smugglers `am` 8-14 of `as` 36-47 is refill
   (Built (27)). Check: `raid refuse why ready` `ns` on leader villages falls, `raid start` `lib` true or
-  strat Annex on leader villages, no InsufficientSupply cancels, strand / loss rows of one-way strikes. Open (agent
-  running): the members do not pool on one leader village. Agent running: the leader's own Annex stall at 29.3k. Built
+  strat Annex on leader villages, no InsufficientSupply cancels, strand / loss rows of one-way strikes. Built (28)
+  (ebdeb03, unrun): `bkpress` `jn` / `jp` were 0 in all 46 rows g3490-4500 and strat never posted `press` (posts need ready
+  armies); Fremen alone read `weak` (Birnin M 523-571k vs H 730-754k; Rab-Al'mon 389k vs 686k-1.07M). A leader village's
+  raid candidate test, sizing, forecast gate, `jsync` wait and rank (`JOINT_PREF` x nearer) now count partners pressing it
+  or walking to it (`aimod_joint` pressing=True reads launched power `jlp` until `jla`); every launch on a leader village
+  records `jlv` / `jla` / `jlp`. Check: a second member's raid start on the same `tgt` within ~60 s of the first, no `weak`
+  abort of the first. Open: a cold start (nobody ready) is unchanged. Agent running: the leader's own Annex stall at 29.3k. Built
   (27) (d325f79, 927952b, unrun): the member's reach test credited max supply to every army (`_arrive_gate(full=True)`)
   while the dispatch used its own supply; supply refills only at a village (vanilla's Resupply trip under 0.9, or an
   annex), so in go 1 (g1650-1785) 12 of Smugglers' 15 armies at su 93-99 % (d 988-999) were never refilled: `pmx sh` 426k
