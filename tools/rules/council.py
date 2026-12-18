@@ -1088,15 +1088,19 @@ def build_council_vote(cx, helpers, new_ids):
 
 def build_council_commit(cx, helpers, new_ids):
     """Wrapper of `LandsraadManager.commitAction(f, phaseKind)`: an AI faction's commit of the Votes phase is held back until
-    the end of the phase, so its ballot stays open to the revisions of `build_council_vote` while the others place theirs
-    (docs/REVERSING.md "Vote timing and the open ballot": vanilla placed the ballot and committed it in the same call, so
-    the first voter never saw the others; `implSetVotes` refuses a committed faction). Held back = the original is called
-    with an empty phase string, which `implInlineCommitAction` answers `Invalid` without touching anything (a human's
-    commit, a vanilla faction's and every other phase pass through). The commit window opens when the council time left
-    in the phase is CN_COMMIT_S + CN_COMMIT_GAP for each AI faction that can still commit; inside it one faction commits
-    per turn, the first in the state's faction list that has not (the others wait for the next AI update), and at
-    CN_COMMIT_S every faction commits whatever the order, so the phase never ends on an open ballot of ours. Row `cnact`
-    act `commit` (`n` the AI factions that could still commit, `cap` the whole seconds left)."""
+    every AI faction that can still commit has placed its ballot this council, so the ballot stays open to the revisions of
+    `build_council_vote` while the others place theirs (docs/REVERSING.md "Vote timing and the open ballot": vanilla placed the
+    ballot and committed it in the same call, so the first voter never saw the others; `implSetVotes` refuses a committed
+    faction). Held back = the original is called with an empty phase string, which `implInlineCommitAction` answers `Invalid`
+    without touching anything (a human's commit, a vanilla faction's and every other phase pass through). Once all have
+    placed (marker CN_VOTED = this council's number, set by our placeVotes wrapper at a faction's first call), one faction
+    commits per turn, the first in the state's faction list that has not (the others wait for the engine's next AI update).
+    No clock is read: `LandsraadState.isEnded` ends the Votes phase on the clock only in a timed (multiplayer) council
+    (`checkEndTime`), and the phase's council time (300 s at the fast config) is not advanced the way game time is, so a
+    release on the time left froze the first council of killplan 02:45 (build 5ef16ad). The release here needs only each
+    AI faction's own placeVotes call, which the engine makes in the same closure as its commit (`checkAction("Votes")`:
+    `placeVotes` then `commitAction`, every AI update while it has not committed). Row `cnact` act `commit` (`n` the AI
+    factions that could still commit, `cap` 0)."""
     tid, args, ret_t, fb, b = _shell(cx, COMMIT)
     f64, i32 = cx.t('f64'), cx.t('i32')
     res = fb.reg(ret_t)
@@ -1110,10 +1114,14 @@ def build_council_commit(cx, helpers, new_ids):
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset='cm_end')
     facs, nf = _faction_list(fb, b, st, 'cm_end')
-    n, iy = fb.reg(i32), fb.reg(i32)
+    n, iy, unr = fb.reg(i32), fb.reg(i32), fb.reg(i32)
+    nwc, pv = fb.reg(f64), fb.reg(f64)
     y, lead = fb.reg(cx.t('ent.Faction')), _nul(fb, cx.t('ent.Faction'))
     fb.op('Mov', dst=n, src=zi)
+    fb.op('Mov', dst=unr, src=zi)
     fb.op('Mov', dst=iy, src=zi)
+    fb.op('ToSFloat', dst=nwc, src=b.call(LM + 'get_currentCouncilNumber', 0))
+    vmg = _global_map(fb, b, cx, CN_VOTED)
     b.loop_head('cm_l')
     fb.op('JSGte', a=iy, b=nf, offset='cm_ld')
     fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, iy), 'ent.Faction'))
@@ -1124,24 +1132,23 @@ def build_council_commit(cx, helpers, new_ids):
     fb.op('JTrue', cond=b.call(LM + 'hasCommited', 0, y), offset='cm_l')
     fb.op('JFalse', cond=b.call(LM + 'hasAction', 0, y), offset='cm_l')
     fb.op('Incr', dst=n)
+    _map_val(fb, b, cx, vmg, y, 'cm_nr', dst=pv)
+    fb.op('JSGte', a=pv, b=nwc, offset='cm_ra')
+    fb.label('cm_nr')
+    fb.op('Incr', dst=unr)  # its ballot is not placed yet this council
+    fb.label('cm_ra')
     fb.op('JNotNull', reg=lead, offset='cm_l')
     fb.op('Mov', dst=lead, src=y)
     fb.op('JAlways', offset='cm_l')
     fb.label('cm_ld')
-    rem, thr = fb.reg(f64), fb.reg(f64)
-    fb.op('Mov', dst=rem, src=b.call(LM + 'getRemainingStateTime', 0))
-    fb.op('JSLte', a=rem, b=b.const('f64', CN_COMMIT_S), offset='cm_log')  # the end of the phase: everyone commits
-    fb.op('ToSFloat', dst=thr, src=n)
-    fb.op('Mul', dst=thr, a=thr, b=b.const('f64', CN_COMMIT_GAP))
-    fb.op('Add', dst=thr, a=thr, b=b.const('f64', CN_COMMIT_S))
-    fb.op('JSGt', a=rem, b=thr, offset='cm_hold')  # the window is not open yet
+    fb.op('JSGt', a=unr, b=zi, offset='cm_hold')  # an AI faction has not placed its ballot yet
     fb.op('JEq', a=lead, b=1, offset='cm_log')  # our turn
     fb.label('cm_hold')
     fb.op('Mov', dst=2, src=fb.string(''))
     fb.op('JAlways', offset='cm_end')
     fb.label('cm_log')
     _log_ev(fb, b, cx, helpers, 'cnact',
-            [('f', fb.get(1, 'kind')), ('act', 'commit'), ('r', 'Votes'), ('n', n), ('cap', b.to_int(rem)),
+            [('f', fb.get(1, 'kind')), ('act', 'commit'), ('r', 'Votes'), ('n', n), ('cap', zi),
              ('obj', 'none'), ('res', b.const('i32', 1))])
     fb.label('cm_end')
     fb.end_try(g)

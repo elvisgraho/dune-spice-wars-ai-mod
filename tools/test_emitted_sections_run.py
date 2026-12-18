@@ -2930,9 +2930,10 @@ class EmittedSectionsRun(unittest.TestCase):
                 if again:
                     self.assertTrue(all(r['act'] in ('cut', 'topup', 'lost') for r in rows))
 
-    def _commit_call(self, phase, rem, ai=True, pending=(), first=True):
-        """The commitAction wrapper for our AI faction at `phase` with `rem` s of the phase left and the AI factions of kinds
-        `pending` still to commit (`first`: ours is the first of the faction list): the phase the engine's own commit saw."""
+    def _commit_call(self, phase, ai=True, pending=(), first=True, ran=True):
+        """The commitAction wrapper for our AI faction at `phase` with the AI factions of kinds `pending` still to commit
+        (`first`: ours is the first of the faction list; `ran`: the kinds of `pending` that placed their ballot this council,
+        True for all, False for none; ours always has): the phase the engine's own commit saw."""
         p = self.p
         frame = p.frames['build_council_commit']
         us = Obj(kind='Atreides', isAI=ai)
@@ -2940,11 +2941,12 @@ class EmittedSectionsRun(unittest.TestCase):
         state = Obj(time=100.0, factions=Arr([us] + others if first else others + [us]))
         by_name = {'logic.state.LandsraadManager.hasCommited': lambda lm, f: False,
                    'logic.state.LandsraadManager.hasAction': lambda lm, f: True,
-                   'logic.state.LandsraadManager.getRemainingStateTime': lambda lm: rem}
+                   'logic.state.LandsraadManager.get_currentCouncilNumber': lambda lm: 1}
         p.setup('build_council_commit')
         p.logs = []
         p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
         p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        p.maps[p.map_ids['cnvt']] = {f: 1.0 for f in [us] + (others if ran else [])}
         seen = []
         p.handlers[frame['tid']] = lambda *a: seen.append(a[2])
         p.regs.update({0: Obj(), 1: us, 2: phase})
@@ -2952,20 +2954,17 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         return seen[0]
 
-    def test_council_commit_is_held_back_in_the_votes_phase_until_the_window_and_turn(self):
-        # an AI faction's Votes commit reaches the engine with the phase it asked for only at the end of the phase or in its
-        # turn of the window; a human, another phase and the far side of the window pass or hold as the contract says
-        from rules import thresholds as th
-        far, end = 10000.0, th.CN_COMMIT_S - 0.5
-        self.assertEqual(self._commit_call('Votes', far), '')  # held: the engine answers Invalid, nothing is committed
-        self.assertEqual(self._commit_call('Votes', end, pending=('Harkonnen', 'Fremen')), 'Votes')  # the end: everyone
-        self.assertEqual(self._commit_call('Decide', far), 'Decide')
-        self.assertEqual(self._commit_call('Votes', far, ai=False), 'Votes')  # a human commits for itself
-        inside = th.CN_COMMIT_S + 0.5 * th.CN_COMMIT_GAP
-        self.assertEqual(self._commit_call('Votes', inside, pending=('Harkonnen',), first=True), 'Votes')  # its turn
-        self.assertEqual(self._commit_call('Votes', inside, pending=('Harkonnen',), first=False), '')  # the other's turn
+    def test_council_commit_waits_for_every_ballot_then_goes_in_turn_without_a_clock(self):
+        # an AI faction's Votes commit reaches the engine with the phase it asked for only once every AI faction that can
+        # commit has placed its ballot, then in its turn; a human and another phase pass (no clock is read)
+        self.assertEqual(self._commit_call('Votes', pending=('Harkonnen',), ran=False), '')  # one has not placed: held
+        self.assertEqual(self._commit_call('Votes', pending=('Harkonnen', 'Fremen'), first=True), 'Votes')  # all placed: its turn
+        self.assertEqual(self._commit_call('Votes', pending=('Harkonnen',), first=False), '')  # the other's turn
+        self.assertEqual(self._commit_call('Votes'), 'Votes')  # alone: nobody to wait for
+        self.assertEqual(self._commit_call('Decide', pending=('Harkonnen',), ran=False), 'Decide')
+        self.assertEqual(self._commit_call('Votes', ai=False, pending=('Harkonnen',), ran=False), 'Votes')  # a human commits for itself
         rows = [r for r in self.p.logs if r.get('e') == 'cnact']
-        self.assertEqual([r['act'] for r in rows], [])  # the last call held: no commit row
+        self.assertEqual([r['act'] for r in rows], [])  # the last call passed a phase that is not ours: no commit row
 
     def _vapors_run(self, own_army):
         """Toxic Vapors value / cost decision (rules/opsbrain/vapors.py `_vapors`) on a zone with one standing enemy army
