@@ -52,7 +52,7 @@ the faction's kill days (rules/victory.py `VK_RAW`) / gain (gain 1 + the attribu
 
 The passive owner asks for the development that unlocks the Crafts Workshop (`PASSIVE_BUILDING`; the data names the
 source per faction: Valuable Trinkets, Harkonnen's Symbols of Authority behind Instill Fear and Monitoring Networks) from
-the first pick on, at RR_P_PASSIVE (under the campaign, reach and expansion requests, over the cap owners': workshops yield
+the first pick on while the workshop can pay (the faction owns a special-region village, or its capture plan lands one within RR_PASSIVE_SOON days; else it withdraws, `_passive_request`), at RR_P_PASSIVE (under the campaign, reach and expansion requests, over the cap owners': workshops yield
 Hegemony without Authority, 8 a day each; Atreides' HighCommand ran g1721-2522 ahead of its unlock, killplan 20261218-140258), no deadline (killplan 590cda3d: Harkonnen researched Symbols of Authority only from g4559,
 `vheg` `p` 0 all game, flat 21-23k g3300-5100, while Fremen's workshops gave `p` 1140-1368).
 
@@ -84,6 +84,7 @@ from rules.build import redirect_all
 from rules.dipobs import _call_orig, _shell
 from rules.doctrine import _is_fac
 from rules.game_data import game_rows
+from rules.hegfinish import VH_CAPS, VH_SPECIAL, VH_VALS
 from rules.victory import VK_RAW
 from rules.vgate import gate_site
 
@@ -289,9 +290,48 @@ def _grow_request(fb, b, cx, fac, now, res):
 
 
 def _passive_request(fb, b, cx, fac, now):
-    """The passive owner: the development that unlocks the Crafts Workshop (no deadline: workshops pay from the day they
-    stand), always, under the grow owner's. A faction that has it reads why `have`."""
+    """The passive owner: the development that unlocks the Crafts Workshop, while the workshop can pay (it stands only in a
+    special-region village, GENERAL "Hegemony sources"): the faction OWNS a special-region village (`state.villages`: owner
+    the faction, region aiWeight >= 20, as rules/vheg.py), or its own capture plan (hegfinish maps `vhc1`.. landing time,
+    `vhw1`.. Hegemony) holds a village worth VH_SPECIAL more that lands within RR_PASSIVE_SOON days; otherwise it withdraws and
+    the research goes to what pays now (killplan 99cff71a: Harkonnen researched Instill Fear, Monitoring Networks and Symbols of
+    Authority g534-1353, ~600 s of its queue, and owned no special village all match, `vheg` `p` 0). No deadline (a workshop
+    pays from the day it stands), under the grow owner's. A faction that has it reads why `have`. Ac46f57 made the request
+    unconditional (a special village was always near in the killplans before); this keeps its priority and key."""
+    post, done, nx = _uid('rpp'), _uid('rpd'), _uid('rpn')
+    vl = b.field(_state(fb, b, cx), 'villages')
+    fb.op('JNull', reg=vl, offset=nx)
+    j = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    lp = _uid('rpl')
+    b.loop_head(lp)
+    fb.op('JSGte', a=j, b=b.field(vl, 'length'), offset=nx)
+    ve = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, j), 'ent.Structure')
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=ve, offset=lp)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=fac, offset=lp)   # not the faction's own
+    zb = b.call('ent.Entity.get_zone', ve)
+    fb.op('JNull', reg=zb, offset=lp)
+    awd = fb.get(zb, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=awd, offset=lp)
+    awf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=awf, src=awd)
+    fb.op('JSLt', a=awf, b=b.const('f64', 20), offset=lp)
+    fb.op('JAlways', offset=post)   # an owned special-region village
+    fb.label(nx)
+    for k in range(len(VH_CAPS)):
+        skip = _uid('rpk')
+        age = _age(fb, b, cx, _global_map(fb, b, cx, VH_CAPS[k]), fac, now, skip)   # now - landing time: negative before it
+        fb.op('JSLt', a=age, b=b.const('f64', -RR_PASSIVE_SOON * DAY), offset=skip)
+        val = _map_val(fb, b, cx, _global_map(fb, b, cx, VH_VALS[k]), fac, skip)
+        fb.op('JSLt', a=val, b=b.const('f64', VH_SPECIAL), offset=skip)
+        fb.op('JAlways', offset=post)   # a special-region village lands soon
+        fb.label(skip)
+    withdraw_research_request(fb, b, cx, fac, PASSIVE)
+    fb.op('JAlways', offset=done)
+    fb.label(post)
     post_research_request(fb, b, cx, fac, PASSIVE, Key('unlock', PASSIVE_BUILDING), b.const('f64', RR_P_PASSIVE), None, now)
+    fb.label(done)
 
 
 def _defend_request(fb, b, cx, fac, now):
