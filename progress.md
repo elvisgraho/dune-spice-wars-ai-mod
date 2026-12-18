@@ -582,7 +582,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   charter we own (the C1 CouncilSpeaker renewal) and scales other ballots down by the excess Influence (`pif` over the
   cast votes beyond the vote income, steps of CN_VOTE_STEP, never below the free votes), overturning 1b1d2ad's whole-
   ballot drop (the choice is readable). Check (govlead): C1 Harkonnen's CouncilSpeaker `cnv` kept, `cnr` yes, no `inel`;
-  C7 / C9 the deny `vote` still in `cnf` `pl` after `trim`; the stock after `cnpay` vs the `cnres` reserve. Micro flee
+  C7 / C9 the deny `vote` still in `cnf` `pl` after `trim`; the stock after `cnpay` vs the `cnres` reserve. Built (c)
+  (8117b30, unrun): the pursuer clicks to max(50, best other + 1) in a loop within one pass (stops at the target or a
+  refusal; a tie goes to the earlier `firstInvestmentTime` per charter, so it is not relied on); `emit_pursuer_reach` is
+  its whole stock at the last pass's yield and a block must lead by it (overturns abd80f4's one-click-a-pass reach), so a
+  rich pursuer is met by the ballot deny, not clicks; a block needs the target publicly eligible (`cnfin`); a `watch`
+  faction blocks once the banked Governor score is >= 50 and a rival is eligible (`cnact block` obj `watch`); the
+  richest denier clicks (`rich`). Open (live): a pursuer front-load margin beyond best + 1. Check (govlead): several
+  `invest` rows a pass, no `block` while all `inel`, `watch` blocks from the pass after a rival turns eligible. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
