@@ -821,28 +821,68 @@ def _base_near(fb, b, cx, fac, e, r, yes):
     fb.label(lo + 'd')
 
 
-def _pannex_ok(fb, b, cx, fac, s, no):
+def _pannex_ok(fb, b, cx, fac, s, no, why=None):
     """Jump to `no` unless fac may spend PeacefullyAnnex on structure s (pannex fallback and vanilla's
     checkPeacefulAnnexation, rules/pannex.py): we own >= PANNEX_MIN_VILLAGES villages, hold >= PANNEX_INF Influence
     PLUS the council reserve (rules/council.py `inf_reserve`: the Annex spends Influence the council objective needs)
-    and s's zone lies >= PANNEX_HOPS zones from our main base (no main base: any distance)."""
+    and s's zone lies >= PANNEX_HOPS zones from our main base (no main base: any distance). `why` (a String register):
+    set to the failed test before the jump ('vil' villages, 'inf' Influence + reserve, 'zone' no zone, 'hop' hops)."""
     from rules.councilobj import inf_reserve  # lazy: council.py star-imports this module
+    stubs = {}
+
+    def fail(code):
+        if why is None:
+            return no
+        return stubs.setdefault(code, _uid('pk' + code))
+
     fb.op('JSLt', a=b.field(b.call('ent.Faction.getVillages', fac), 'length'), b=b.const('i32', PANNEX_MIN_VILLAGES),
-          offset=no)
+          offset=fail('vil'))
     inf = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=inf, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac,
           arg1=b.const('i32', RES_INFLUENCE))
     rsv = inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64')))
     fb.op('Add', dst=rsv, a=rsv, b=b.const('f64', PANNEX_INF))
-    fb.op('JSLt', a=inf, b=rsv, offset=no)
+    fb.op('JSLt', a=inf, b=rsv, offset=fail('inf'))
     z = b.call('ent.Entity.get_zone', s)
-    fb.op('JNull', reg=z, offset=no)
+    fb.op('JNull', reg=z, offset=fail('zone'))
     gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
     gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
     fb.op('Null', dst=gnull)
     hops = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=hops, fun=gdb.findex.value, arg0=z, arg1=fac, arg2=gnull)
-    fb.op('JSLt', a=hops, b=b.const('i32', PANNEX_HOPS), offset=no)
+    fb.op('JSLt', a=hops, b=b.const('i32', PANNEX_HOPS), offset=fail('hop'))
+    if stubs:
+        ok = _uid('pkok')
+        fb.op('JAlways', offset=ok)
+        for code, lbl in stubs.items():
+            fb.label(lbl)
+            fb.op('Mov', dst=why, src=fb.string(code))
+            fb.op('JAlways', offset=no)
+        fb.label(ok)
+
+
+def _pannex_call(fb, b, cx, pabm, st, use=False):
+    """EReason register: `AbilityManager.checkUseAbilityOn` (Success is enum index 1; the other constructs are the refusal)
+    or, `use`, `useAbilityOn` of 'PeacefullyAnnex' on ent.Structure register `st` (args {src: DisplayTarget.Structure(st),
+    struct: st}, forced / query null: what vanilla's checkPeacefulAnnexation passes); `pabm` is the faction's abilities."""
+    fn = cx.fn('logic.faction.AbilityManager.' + ('useAbilityOn' if use else 'checkUseAbilityOn'))
+    d = cx.code.types[fn.type.value].definition
+    dt_t = cx.t('DisplayTarget')
+    names = [c.name.resolve(cx.code) for c in cx.code.types[dt_t].definition.constructs]
+    pdt = fb.reg(dt_t)
+    fb.op('MakeEnum', dst=pdt, construct=names.index('Structure'), args=[st])
+    pdo = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=pdo)
+    fb.op('DynSet', obj=pdo, field=cx.s('src'), src=fb.dyn(pdt))
+    fb.op('DynSet', obj=pdo, field=cx.s('struct'), src=fb.dyn(st))
+    pva = fb.reg(d.args[2].value)
+    fb.op('ToVirtual', dst=pva, src=pdo)
+    n3, n4 = fb.reg(d.args[3].value), fb.reg(d.args[4].value)
+    fb.op('Null', dst=n3)
+    fb.op('Null', dst=n4)
+    res = fb.reg(d.ret.value)
+    fb.op('CallN', dst=res, fun=fn.findex.value, args=[pabm, fb.string('PeacefullyAnnex'), pva, n3, n4])
+    return res
 
 
 def _base_dist(fb, b, s, fac):

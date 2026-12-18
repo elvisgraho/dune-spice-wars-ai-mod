@@ -811,25 +811,42 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('Bool', dst=blocked, value=True)
     fb.label('done')
     fb.end_try(guard)
-    fb.op('JTrue', cond=blocked, offset='block')
+    # a refused launch (blocked) still gets step 4: the Peaceful Annexation needs no army, so a gauge pick the armies
+    # may not take now (spacing, forecast, defend, an enemy village) must not keep it from a neutral village
+    fb.op('JTrue', cond=blocked, offset='pa_try')
     fb.op('Call4', dst=void, fun=orig.findex.value, arg0=0, arg1=1, arg2=tgt, arg3=3)
+    fb.label('pa_try')
     # 4. peaceful annex fallback (Atreides' PeacefullyAnnex ability): an Annex whose army launch above created no order
     # on the target (NoAvailableArmy / NotEnoughArmies / ArmyNotStrongEnough: Atreides' affordable Annexes ended
-    # NoAvailableArmy x25 / stuck x21 while its armies held the Nundad standoff) is done by the ability when it can be
-    # used on the target and `_pannex_ok` passes (>= PANNEX_MIN_VILLAGES villages, Influence >= PANNEX_INF, target
-    # >= PANNEX_HOPS zones from our main base). Armies first: they
-    # annex for free, and peaceful-first spent the opening's scarce Influence while armies idled. Vanilla's own
-    # peaceful check (ResourceManager) rarely fires. Log `pannex`. The gauge gets Success after vanilla's failure
-    # result (Annex has no onFailure blocks); the Ret comes after the trap (a jump out of it leaves it installed).
+    # NoAvailableArmy x25 / stuck x21 while its armies held the Nundad standoff), or that was refused above, is done by
+    # the ability when it can be used and `_pannex_ok` passes (>= PANNEX_MIN_VILLAGES villages, Influence >=
+    # PANNEX_INF, village >= PANNEX_HOPS zones from our main base). It takes the pick when that is a neutral village
+    # that passes, else the passing neutral village nearest our main base (killplan 052625: Atreides sat at 29.3k for
+    # 1000 game s: the pick was Fremen's Tab-lab, which the ability cannot take; its only neutral pick, Qal-ur, ended
+    # NotEnoughArmies three times, was dropped as `stuck` and never launched again, so nothing asked the ability
+    # about any other village). Armies first: they annex for free, and peaceful-first spent the opening's scarce
+    # Influence while armies idled; a pick that has an order of ours ends it. Not while the refusal is `auth` (a
+    # pending Annex owes the Authority). Vanilla's own peaceful check (ResourceManager) rarely fires. Log `pannex`;
+    # the refusal reason of the pick is the `pa` field of the `nolaunch` / `space` rows. The gauge gets Success after
+    # vanilla's failure result (Annex has no onFailure blocks); the Ret comes after the trap (a jump out of it leaves
+    # it installed).
     pdone = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=pdone, value=False)
+    pwhy, cwhy = fb.reg(cx.t('String')), fb.reg(cx.t('String'))  # why the ability was not used on the pick / on a village
+    fb.op('Null', dst=pwhy)
+    fb.op('Null', dst=cwhy)
     gpa = fb.try_()
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='pa_no')
     pfac = b.field(b.field(0, 'controller'), 'owner')
     fb.op('JNull', reg=pfac, offset='pa_no')
-    pse = fb.reg(cx.t('ent.Entity'))
+    fb.op('JFalse', cond=blocked, offset='pa_nb')
+    fb.op('JNotEq', a=b.call('String.__compare', why, fb.dyn(fb.string('auth'))), b=b.const('i32', 0), offset='pa_nb')
+    fb.op('Mov', dst=pwhy, src=fb.string('auth'))
+    fb.op('JAlways', offset='pa_no')
+    fb.label('pa_nb')
+    pse, pte = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=pse, src=tgt)
-    _pannex_ok(fb, b, cx, pfac, pse, 'pa_no')  # villages, Influence, not next to our main base
+    fb.op('Mov', dst=pte, src=tgt)
     pinf = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=pinf, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=pfac, arg1=b.const('i32', RES_INFLUENCE))
     pords = b.field(b.field(b.field(0, 'controller'), 'aiOrders'), 'orders')
@@ -849,29 +866,76 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.label('pa_free')
     pabm = b.call('ent.Faction.get_abilities', pfac)
     fb.op('JNull', reg=pabm, offset='pa_no')
-    cua = cx.fn('logic.faction.AbilityManager.canUseAbilityOn')
-    cua_args = [a.value for a in cx.code.types[cua.type.value].definition.args]
-    dt_t = cx.t('DisplayTarget')
-    dt_names = [c.name.resolve(cx.code) for c in cx.code.types[dt_t].definition.constructs]
-    pdt = fb.reg(dt_t)
-    fb.op('MakeEnum', dst=pdt, construct=dt_names.index('Structure'), args=[tgt])
-    pdo = fb.reg(cx.t('dynobj'))
-    fb.op('New', dst=pdo)
-    fb.op('DynSet', obj=pdo, field=cx.s('src'), src=fb.dyn(pdt))
-    fb.op('DynSet', obj=pdo, field=cx.s('struct'), src=fb.dyn(tgt))
-    pva = fb.reg(cua_args[2])
-    fb.op('ToVirtual', dst=pva, src=pdo)
-    pn3, pn4 = fb.reg(cua_args[3]), fb.reg(cua_args[4])
-    fb.op('Null', dst=pn3)
-    fb.op('Null', dst=pn4)
-    pab = fb.string('PeacefullyAnnex')
-    pok = fb.reg(cx.t('bool'))
-    fb.op('CallN', dst=pok, fun=cua.findex.value, args=[pabm, pab, pva, pn3, pn4])
-    fb.op('JFalse', cond=pok, offset='pa_no')
-    uao = cx.fn('logic.faction.AbilityManager.useAbilityOn')
-    pres = fb.reg(cx.code.types[uao.type.value].definition.ret.value)
-    fb.op('CallN', dst=pres, fun=uao.findex.value, args=[pabm, pab, pva, pn3, pn4])
-    _log_ev(fb, b, cx, helpers, 'pannex', [('f', fb.get(pfac, 'kind')), ('tgt', pse), ('inf', pinf), ('r', fb.dyn(pres))])
+    # candidates: the pick (pi -1), then every village of the state; one passing neutral village per pass, the pick at
+    # once, else the one nearest our main base
+    pbest, pcv = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=pbest)
+    pbd, pdd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=pbd, src=b.const('f64', 1 << 31))
+    pi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pi, src=b.const('i32', -1))
+    pvl = b.field(_state(fb, b, cx), 'villages')
+    fb.op('JNull', reg=pvl, offset='pa_no')
+    b.loop_head('pa_loop')
+    fb.op('Null', dst=cwhy)
+    fb.op('JSGte', a=pi, b=b.const('i32', 0), offset='pa_vi')
+    fb.op('Mov', dst=pse, src=tgt)
+    fb.op('JAlways', offset='pa_cand')
+    fb.label('pa_vi')
+    fb.op('JSGte', a=pi, b=b.field(pvl, 'length'), offset='pa_pick')
+    fb.op('Mov', dst=pcv, src=b.cast(b.call('hl.types.ArrayObj.getDyn', pvl, pi), 'ent.Entity'))
+    fb.op('JNull', reg=pcv, offset='pa_next')
+    fb.op('JEq', a=pcv, b=pte, offset='pa_next')  # the pick was the first candidate
+    fb.op('Mov', dst=pse, src=pcv)
+    fb.label('pa_cand')
+    fb.op('Mov', dst=cwhy, src=fb.string('own'))
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', pse), offset='pa_next')  # the ability takes a neutral village
+    fb.op('JSLt', a=pi, b=b.const('i32', 0), offset='pa_pok')
+    fb.op('Mov', dst=pdd, src=_base_dist(fb, b, pse, pfac))
+    fb.op('JSGte', a=pdd, b=pbd, offset='pa_next')  # a nearer one already passed
+    fb.label('pa_pok')
+    _pannex_ok(fb, b, cx, pfac, pse, 'pa_next', cwhy)  # villages, Influence, not next to our main base
+    fb.op('Mov', dst=cwhy, src=fb.string('ord'))
+    pck = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pck, src=b.field(pords, 'length'))
+    b.loop_head('pa_co')
+    fb.op('JSLte', a=pck, b=b.const('i32', 0), offset='pa_cf')
+    fb.op('Sub', dst=pck, a=pck, b=b.const('i32', 1))
+    pco = b.as_a(b.call('hl.types.ArrayObj.getDyn', pords, pck), 'logic.ai.AIOrder', 'pa_co')
+    pct = b.field(pco, 'targetType')
+    fb.op('JNull', reg=pct, offset='pa_co')
+    fb.op('EnumIndex', dst=pix, value=pct)
+    fb.op('JNotEq', a=pix, b=b.const('i32', T_STRUCT), offset='pa_co')
+    fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', pco), b=pse, offset='pa_next')  # armies are on it
+    fb.op('JAlways', offset='pa_co')
+    fb.label('pa_cf')
+    pst = b.as_a(pse, 'ent.Structure', 'pa_next')
+    fb.op('JNull', reg=pst, offset='pa_next')
+    pres0 = _pannex_call(fb, b, cx, pabm, pst)  # EReason: Success or the refusal
+    fb.op('Mov', dst=cwhy, src=fb.string('null'))
+    fb.op('JNull', reg=pres0, offset='pa_next')
+    pri = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=pri, value=pres0)
+    fb.op('Mov', dst=cwhy, src=b.call('$Std.string', fb.dyn(pres0)))
+    fb.op('JNotEq', a=pri, b=b.const('i32', 1), offset='pa_next')
+    fb.op('Mov', dst=pbest, src=pse)  # passes
+    fb.op('JSLt', a=pi, b=b.const('i32', 0), offset='pa_use')  # the pick: at once
+    fb.op('Mov', dst=pbd, src=pdd)
+    fb.label('pa_next')
+    fb.op('JSGte', a=pi, b=b.const('i32', 0), offset='pa_nx')
+    fb.op('Mov', dst=pwhy, src=cwhy)  # the pick's own verdict (rows `nolaunch` / `space`, field `pa`)
+    fb.label('pa_nx')
+    fb.op('Incr', dst=pi)
+    fb.op('JAlways', offset='pa_loop')
+    fb.label('pa_pick')
+    fb.op('JNull', reg=pbest, offset='pa_no')
+    fb.label('pa_use')
+    fb.op('Mov', dst=pse, src=pbest)
+    pst2 = b.as_a(pse, 'ent.Structure', 'pa_no')
+    fb.op('JNull', reg=pst2, offset='pa_no')
+    pres = _pannex_call(fb, b, cx, pabm, pst2, True)
+    _log_ev(fb, b, cx, helpers, 'pannex', [('f', fb.get(pfac, 'kind')), ('tgt', pse), ('inf', pinf), ('r', fb.dyn(pres)),
+                                           ('for', pte)])
     pend = cx.fn('logic.ai.AIMilitary.onActionEnd')
     prt = cx.code.types[pend.type.value].definition.args[2].value
     prn = [c.name.resolve(cx.code) for c in cx.code.types[prt].definition.constructs]
@@ -885,6 +949,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('JFalse', cond=pdone, offset='pa_skip')
     fb.op('Ret', ret=void)  # done peacefully: no launch record, no stuck count
     fb.label('pa_skip')
+    fb.op('JTrue', cond=blocked, offset='block')
     # remember the launch (retry, in the scoring wrapper) only when it created an order on the target: a pick that
     # ended NoAvailableArmy / NotEnoughArmies blocked every Atreides candidate for RETRY s and the gauge spun on
     # Invalid every ~1.5 s (00:17-00:46, 02:45-03:19)
@@ -994,7 +1059,8 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     nlv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aend'), fb.dyn(nlf))
     fb.op('JNull', reg=nlv, offset='nl_d')
     _throttle(fb, b, cx, 'nolr', s_e3, 10, 'nl_d')
-    _log_ev(fb, b, cx, helpers, 'nolaunch', [('f', fb.get(nlf, 'kind')), ('k', 1), ('tgt', s_e3), ('r', b.cast(nlv, 'String'))])
+    _log_ev(fb, b, cx, helpers, 'nolaunch', [('f', fb.get(nlf, 'kind')), ('k', 1), ('tgt', s_e3), ('r', b.cast(nlv, 'String')),
+                                           ('pa', pwhy)])
     fb.label('nl_d')
     # stuck: FAIL_N orderless launches on one target within FAIL_WIN (ArmyNotStrongEnough, NotEnoughArmies, ...) ->
     # dropped from the target scores for FAIL_BLOCK s, doubled up to FAIL_MAX when it comes back to the same loop
@@ -1131,7 +1197,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     _throttle(fb, b, cx, 'space', owner, 10, 'nolog')  # the gauge retries often while refused
     fb.op('Mov', dst=s_e, src=tgt)
     _log_ev(fb, b, cx, helpers, 'space', [('f', fb.get(owner, 'kind')), ('k', 1), ('why', why), ('tgt', s_e),
-                                          ('near', near)])  # k = reg 1, the siege action kind (String)
+                                          ('near', near), ('pa', pwhy)])  # k = reg 1, the siege action kind (String)
     fb.label('nolog')
     fb.end_try(guard2)
     gk = fb.reg(cx.t('String'))
