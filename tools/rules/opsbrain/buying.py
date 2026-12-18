@@ -269,6 +269,19 @@ def build_ops_buy(cx, helpers, new_ids):
     cmm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=cmm, offset='cr_end')
     _cf_present(fb, b, cx, cmm, 'cr_end')
+    # The reserve's Intel gap is posted like the kit's (maps KIT_NEED / KIT_KEEP, read by tradegoods.py / trade.py): Intel
+    # is earned only by Data Centers (+3 a day each, `building` DataCenter, enemy-region neighbours), counter-intel agents
+    # and quests, and Atreides had none for g0-4200 of 144005 (Intel flat at 50 / 175, then +0.1 / s) while holding 20k idle
+    # Solari: the goods pass buys the gap with Solari from a partner's idle Intel and gives none of the reserve away. The
+    # kit preparer's own post (set above) wins.
+    cgk = b.call('haxe.ds.ObjectMap.get', kkm, fb.dyn(fac))
+    fb.op('JNotNull', reg=cgk, offset='cr_np')
+    b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(b.const('f64', CF_INTEL)))
+    cgp = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=cgp, a=b.const('f64', CF_INTEL), b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)))
+    fb.op('JSLte', a=cgp, b=b.const('f64', 0), offset='cr_np')
+    b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(cgp))
+    fb.label('cr_np')
     cn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=cn, src=b.field(res, 'length'))
     b.loop_head('cr_d')  # backwards: removal shifts the tail
