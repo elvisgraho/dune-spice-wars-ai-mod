@@ -5,7 +5,7 @@ from rules.bkstate import plan_did
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target
 from rules.strat import _has_action, _press_why
-from rules.pressready import _launch_ready, _press_reach, _camp_live
+from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
 from rules.capcontest import _forecast_capture, annex_afford
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
@@ -375,6 +375,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Bool', dst=fcap, value=False)
     fb.op('JNotNull', reg=vo, offset='race_ok')
     rcld = _bk_target(fb, b, cx, fac, 'race_ok')
+    _np_released(fb, b, cx, fac, rcld, 'race_ok')  # at peace with the leader (released armies): no race to run, neutrals are free
     # one of the leader's forecast captures (rules/capcontest.py) is never a race skip: the ranking below sends it nearer (cf4f37e
     # sat after this skip, which refused every one of them: killplan 20261218-000633 Sha-dud / Damwahad / Arn-Al'nit / Zay-dak,
     # 12-32 `skip race` rows each, then Atreides captured them). Any other neutral village while the base campaign is live
