@@ -34,9 +34,30 @@ def _atb(fb, b, cx, ent, attr):
     return v
 
 
-def _read(fb, b, cx, fac, ct, cm):
-    """Registers filled from the contract `ct` of faction `fac` (contract manager `cm`): the fields of both rows. Call inside a
-    try block: a failed read skips what follows it (the caller logs only after the last read)."""
+def _slots(fb, b, cx, ct):
+    """`_read`'s output registers for contract register `ct`, set to 0 / null here: a caller that logs after a branch skipping
+    the read (build_tax_settle's row after the original call) reads them on every path."""
+    def ret(name):
+        return cx.code.types[cx.fn(name).type.value].definition.ret.value
+    cm_t = ret('ent.Faction.get_contractManager')
+    out = []
+    for t in (ret('ent.Faction.getCurrentContractCost'), ret('logic.faction.Contract.getTotalCost'),
+              ret('ent.Faction.getResource'), cx.t('i32'), cx.t('f64'), cx.t('f64'),
+              ret('logic.faction.Contract.getCostMultiplier'), ret('logic.faction.Contract.getBaseAmount'),
+              cx.field_type(fb.regs[ct], 'currentProdTax'), cx.field_type(cm_t, 'passedContracts')):
+        r = fb.reg(t)
+        if t in (cx.t('f64'), cx.t('i32')):
+            fb.op('Mov', dst=r, src=b.const('f64' if t == cx.t('f64') else 'i32', 0))
+        else:
+            fb.op('Null', dst=r)
+        out.append(r)
+    return out
+
+
+def _read(fb, b, cx, fac, ct, cm, out=None):
+    """Registers filled from the contract `ct` of faction `fac` (contract manager `cm`): the fields of both rows, moved into
+    `out` (`_slots`, same order) when given. Call inside a try block: a failed read skips what follows it (the caller logs
+    only after the last read)."""
     zi = b.const('i32', 0)
     has = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=has, src=zi)
@@ -54,8 +75,13 @@ def _read(fb, b, cx, fac, ct, cm):
     fb.label(hs)
     fb.op('Mov', dst=has, src=b.const('i32', 1))
     fb.label(he)
-    return [('cost', cost), ('tot', tot), ('stk', stock), ('has', has), ('b879%', a879), ('b880%', a880), ('mul%', mult),
-            ('base', base), ('ptax', ptax), ('pc', passed)]
+    fields = [('cost', cost), ('tot', tot), ('stk', stock), ('has', has), ('b879%', a879), ('b880%', a880), ('mul%', mult),
+              ('base', base), ('ptax', ptax), ('pc', passed)]
+    if out is None:
+        return fields
+    for (_, r), o in zip(fields, out):
+        fb.op('Mov', dst=o, src=r)
+    return [(k, o) for (k, _), o in zip(fields, out)]
 
 
 def tax_pre_row(fb, b, cx, helpers, fac, cm, rem):
@@ -93,7 +119,7 @@ def build_tax_settle(cx, helpers, new_ids):
     fb.op('Mov', dst=n, src=zi)
     logged = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=logged, src=zi)
-    fields = None
+    slots = _slots(fb, b, cx, 0)
     fac = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=fac)
     # ---- before the call: the numbers the engine is about to read
@@ -103,7 +129,7 @@ def build_tax_settle(cx, helpers, new_ids):
     cm = b.call('ent.Faction.get_contractManager', fac)
     fb.op('JNull', reg=cm, offset='pre_end')
     fb.op('JSLte', a=b.field(cm, 'passedContracts'), b=zi, offset='pre_end')  # the game-start call: no contract passed yet
-    fields = _read(fb, b, cx, fac, 0, cm)
+    fields = _read(fb, b, cx, fac, 0, cm, slots)
     fb.op('Mov', dst=logged, src=b.const('i32', 1))
     fb.label('pre_end')
     fb.end_try(g)
