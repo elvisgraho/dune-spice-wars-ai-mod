@@ -24,6 +24,8 @@ order, every BK_T s per faction, and share their state through global maps (rule
    hegemony top at >= LATE_HEG: its position, not its days, makes it a threat) and <= LEAD_RATIO x the next best; a sitting leader stays while late and <= ETA_Q x KEEP_K, unless another's ETA <= SWITCH_RATIO x its own.
    A sitting hegemony leader that another faction has overtaken (the top, >= LATE_HEG, more hegemony, real finish no later) is
    replaced by that faction after the same hold; the position band keeps it only while it is the top or the top's finish is later.
+   A hegemony contender whose real finish is strictly the nearest, within NEAR_D days and <= NEAR_RATIO x the sitting hegemony leader's, replaces it
+   after the same hold (the top is not always the first to 30k; killplan 070433).
    A changed candidate must hold LEAD_CONFIRM s before it becomes the leader (log `bkill` act leader). An IMMINENT finish
    (real days <= IMMINENT_D, the strictly nearest) is examined here: it qualifies without the clear-holder / ratio gate
    and confirms on the next pass. A tie of imminent finishes crowns nobody.
@@ -53,6 +55,10 @@ CHOAM_RIVAL = 0.30  # ... while nobody else is close
 ETA_Q = 80         # days: a leader's ETA at most this
 LEAD_RATIO = 0.7   # a new leader's ETA <= this x the next best (crabs: a close race forms no coalition)
 SWITCH_RATIO = 0.6  # another faction replaces the sitting leader only at <= this x its ETA
+NEAR_D = 45        # days: a hegemony contender whose real finish is within this and clearly nearer than the sitting leader's replaces it
+NEAR_RATIO = 0.75  # ... at <= this x the leader's real days (the leader keeps it from 1/this x: a 0.75..1.33 band, no flip-flop). Killplan
+#                    070433: Fremen 25.3k, 27-31 d vs the sitting Atreides 25.8k, 35-44 d from g3500, no switch to g4030; far days
+#                    (73 vs 97 d, killplan 231522, inflated by our own Annex) stay outside NEAR_D and keep SWITCH_RATIO's calm
 LEAD_CONFIRM = 90  # s a new candidate must hold
 KEEP_K = 1.25      # a sitting leader is kept up to ETA_Q x this (crowned at <= ETA_Q; review: the rate steps every
                    # a rate step, an ETA around ETA_Q dropped and re-crowned the leader, war / truce each time)
@@ -402,6 +408,28 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=cand, src=hl1)
     fb.op('JAlways', offset='cand_d')
     fb.label('ot_k')
+    # nearer finish: the hegemony top is not always the one that wins first (taxes and captures land on the lower faction): a
+    # contender of the leader (heg_contender band) whose hegemony finish is its nearest, strictly the nearest real finish of all,
+    # within NEAR_D days and <= NEAR_RATIO x the leader's real days becomes the candidate (LEAD_CONFIRM hold below)
+    fb.op('JNull', reg=leadi, offset='nf_d')
+    fb.op('JEq', a=leadi, b=cur, offset='nf_d')
+    fb.op('JSGte', a=bi1, b=bi2, offset='nf_d')
+    fb.op('JSGt', a=bi1, b=b.const('f64', NEAR_D), offset='nf_d')
+    heg_contender(fb, b, cx, leadi, cur, 'nf_c')
+    fb.op('JAlways', offset='nf_d')
+    fb.label('nf_c')
+    nfv = b.call('haxe.ds.ObjectMap.get', bkdh, fb.dyn(leadi))
+    fb.op('JNull', reg=nfv, offset='nf_d')
+    fb.op('SafeCast', dst=otr, src=nfv)
+    fb.op('JSGt', a=otr, b=bi1, offset='nf_d')
+    nfv = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(cur))
+    fb.op('JNull', reg=nfv, offset='nf_d')
+    fb.op('SafeCast', dst=otc, src=nfv)
+    fb.op('Mul', dst=otc, a=otc, b=_ratio(fb, b, NEAR_RATIO))
+    fb.op('JSGt', a=otr, b=otc, offset='nf_d')
+    fb.op('Mov', dst=cand, src=leadi)
+    fb.op('JAlways', offset='cand_d')
+    fb.label('nf_d')
     fb.op('Sub', dst=q, a=hb1, b=v2)
     fb.op('JSGte', a=q, b=b.const('f64', LEAD_HEG * LEAD_KEEP), offset='s_eta')
     fb.op('Mov', dst=cand, src=cur)
