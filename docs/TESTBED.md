@@ -665,6 +665,8 @@ cast and missed production. Use matched game-time horizons and verify the actual
 ### Council rows `cnf` `cnr` `cnv` `cnest` `cnobj` `cnact` (rules/council.py, always on; steering rows `cnobj` / `cnact` below)
 
 `cnf` (one per living faction), `cnr` (one per resolution) and `cnv` (one per faction and resolution that cast votes) are
+
+Leader ballot (rules/councillead.py, unrun): `cnact` act `lead` rows per trailing faction and council, in any match where a leader is public (`bkl`, from the first council with a named leader) and the agenda lists `ArchitecturalSurveys`, `VehicleRegulation`, `SaleIncentive`, `ControlledMarkets` (Malus) or `ImperialPropaganda`, `InfrastructureValidations`, `TaxNegociations`, `CHOAMNegotiations`, `TroopInventories`, `MilitaryService`, `SpacingGuildRessources` (Bonus). A `normal` scenario match reaches it (144005 listed 12 of these in 12 councils). Check: `want` > 0 with `res` 1 from a faction whose `cnf` `inf` sat near its `cap`; the leader's `cnr` row (`wk`, `own`); no `cnact` `lead` row for the leader itself or for a faction with a `cnobj` objective; `cnpay` `pi` equal to the Influence the `lead` ballots cost beyond the free votes.
 written when a council's votes close (the wrapper of `LandsraadManager.closeVotes`: `cnf` before the Influence is paid,
 `cnr` / `cnv` after the count); `cnest` is the per-faction Governor finish estimate, written on a change of its limit,
 at the first sighting and every 300 s. Fields: docs/LOG-CONTRACT.md "Council rows". The first council opens at g 600

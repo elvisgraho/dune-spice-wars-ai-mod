@@ -3162,6 +3162,7 @@ class EmittedSectionsRun(unittest.TestCase):
                    'logic.state.LandsraadManager.getFactionSpendableVotes': lambda lm, f, c: 60,
                    '$String.__add__': lambda a, b: a + b,
                    'ent.Faction.getCachedResNetProd': lambda f, i: 50.0,
+                   'ent.Faction.getMaxResStock': lambda f, k: 300.0,
                    'ent.Faction.getResource': lambda f, i: 100.0}
         if zones is not None:
             by_name['ent.Zone.getSpecialHegemonyProduction'] = lambda z: z['sp']
@@ -3276,6 +3277,26 @@ class EmittedSectionsRun(unittest.TestCase):
                         if r['act'] == 'terr':
                             self.assertEqual(r['r'], 'TerritoryContest')
                             for key in ('ch', 'me', 'rf', 'dg', 'ld', 'sd', 'rc', 'gp', 'cap', 'lim', 'want', 'res'):
+                                self.assertIn(key, r)
+
+    def test_council_vote_leader_ballot_runs_to_its_exit(self):
+        # a faction with no objective, a public leader and a Malus / Bonus faction vote of the leader ballot on the agenda: the code
+        # runs to its end with the leader still to cast or not, a leader that is not a candidate, and no leader named; which
+        # side it backs and how many votes are the AI's choice (live)
+        three = lambda f: [(0, self._ballot_rival), (0, self._ballot_third), (0, f)]
+        no_lead = lambda f: [(0, self._ballot_third), (0, f)]
+        for kind in ('ArchitecturalSurveys', 'ImperialPropaganda'):
+            for choices, lead in ((three, 'rival'), (no_lead, 'rival'), (three, None)):
+                for left in (0, 80):
+                    with self.subTest(kind=kind, lead=lead, left=left, n=len(choices(Obj(kind='x')))):
+                        self.p.logs = []
+                        sets, rows, _ = self._council_ballot('none', [kind], [choices], pv=0, side={}, left=left, zones={}, lead=lead)
+                        self._assert_ballot(sets, [kind], rows)
+                        lrows = [r for r in rows if r['act'] == 'lead']
+                        self.assertEqual(len(lrows), 1 if lead and choices is three else 0)
+                        for r in lrows:
+                            self.assertEqual(r['r'], kind)
+                            for key in ('ch', 'ld', 'sd', 'rc', 'gp', 'cap', 'lim', 'want', 'res'):
                                 self.assertIn(key, r)
 
     def _ballot_request(self, **act):

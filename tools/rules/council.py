@@ -46,7 +46,7 @@ from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_t
 from rules.dipobs import _shell, _call_orig, _nul
 from rules.councilsteer import emit_lost_drop, emit_shed, emit_surplus_cut
 from rules.councilpool import emit_pursue_ask, emit_cg_share
-from rules.councilprop import emit_prop_ballot, emit_terr_ballot
+from rules.councilprop import emit_prop_ballot, emit_free_ballots
 from rules.councilpay import emit_pay_before, emit_pay_after, emit_inf_cap
 from rules.vgate import vanilla_gate
 from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, emit_skip_own_charter, LM
@@ -591,7 +591,7 @@ def build_council_vote(cx, helpers, new_ids):
     # its plan (`_judge_congress`, rules/ballotviews.py), with or without a named leader, and backs the best candidate only
     # against a worse rival that can reach votes; the ballot is sized against that rival below (nothing at stake: no vote)
     fb.label('cv_cg')
-    emit_terr_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_trim')  # Territory Contest first (jumps to cv_trim unless obj is none)
+    emit_free_ballots(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_trim')  # Territory Contest, leader ballot first (jump to cv_trim unless obj is none)
     fb.op('JNull', reg=cg, offset='cv_pp')  # no Diplomatic Congresses vote: an Authority-bound faction's Imperial Propaganda ballot (rules/councilprop.py)
     # our own ballot on it (vanilla's, which may back a candidate that ends our war) is zeroed first: the tally is the others'
     cgz = fb.reg(i32)

@@ -1,0 +1,223 @@
+"""Faction votes against the Hegemony leader, paid from idle Influence (split from rules/council.py, the 1,300-line limit;
+docs/AI-POLICY.md "Leader ballot"; docs/strategy/GENERAL.md "Landsraad"; match 144005, d11fa3c).
+
+Data (sheet `resolution`, `trait`, REVERSING "Landsraad council"): a faction vote (`RCFaction` choices) applies its trait to the
+winner only (`ResolutionManager.apply(kind, target)`); nature 0 (Malus) hurts that winner (vanilla's own cancel and its
+`LandsraadImmunity` pick read it so), nature 2 helps it. Nothing in a resolution, a charter or a resolution action touches the
+Spice tax or Spice income (`contract` `ImperialTax` reads only `duty`; the one `Contract_CostReduction` source, trait
+`Quest_Landsraad_ReductionTax`, sits on a quest with `props.disabled`), and nothing cuts a faction's Hegemony directly: the
+Hegemony gain of the leader is the village capture (+800 a village, paid from Authority) and the tax (+1000). What a ballot can
+reach is the Authority, the economy and the base of the leader:
+  Malus, the leader as target: `ArchitecturalSurveys` (main base and Missile Batteries take x1.5 damage and have half power:
+  the coalition's base kill), `VehicleRegulation` (army power x0.8), `SaleIncentive` (-20 Solari per CHOAM share at the next
+  council, no CHOAM bonus), `ControlledMarkets` (CHOAM Solari rate -1).
+  Bonus, the leader denied: `ImperialPropaganda` (+30% Authority production, the only Authority source: the Annex price of
+  +800 Hegemony), `InfrastructureValidations` (building and village slot cost x0.5), `TaxNegociations` (Solari upkeep x0.5: the
+  name is misleading, it is no Spice tax), `CHOAMNegotiations` (+300 Solari per village), `TroopInventories` (pillage gain x2),
+  `MilitaryService` (Manpower cost x0.5), `SpacingGuildRessources` (main base +10 armor and regeneration, listed only for a
+  faction whose main base is damaged).
+Vanilla's ballot is blind to this (`Politics.getInterestLevel`, decompiled 2026-12-18: on a faction vote the only interest above
+the default is 2, for our own candidacy when the AI type is in `yesMeTypes` and the resolution is not Malus, and for another
+candidate whose `noOtherTypes` holds our type and whose war status is not the default), so the three trailers of 144005 cast
+0-20 votes a council on them while their Influence sat at the 200-300 cap and the leader took none of the Malus ones.
+
+`emit_lead_ballot` (called from `councilprop.emit_free_ballots`, after the Territory Contest ballot): a faction with no council
+objective, not the public leader (map `bkl`), runs every agenda resolution of the two lists above that has a candidate to back.
+Malus: it backs the leader's candidacy, against the best other candidate's open votes (nobody defends the target: the leader's own
+interest in its own candidacy is the default). Bonus: it backs its OWN candidacy, against the leader's open votes plus the leader's
+`getFactionVotesLeft` while the leader has not committed (the leader backs itself at interest 2). The ballot is the cheapest
+sufficient one (opposition + 1 less the votes already on our choice, rounded up to CN_VOTE_STEP), cast only when the whole margin
+is within the free votes + the Influence above the idle line, the votes `getFactionVotesLeft` still takes and LEAD_VOTES_MAX;
+otherwise only the free votes (they cost nothing) are set. The idle line is the larger of `inf_reserve` and CN_SURPLUS_KEEP x
+cap less the income of a whole council cycle (CN_CYCLE_DAYS x the net Influence rate): the stock a faction refills before the
+next council anyway. Our vanilla ballot on that resolution is replaced. Several trailers pool without a message: each reads the
+votes already on the open ballot. Row `cnact` act `lead` (`r`, `ch` malus / bonus, `ld` opposition open votes, `sd` ours, `rc`
+reach to come, `gp` margin, `cap` the most worth paying, `lim` what we may pay, `want` votes set, `res` 1 when they stand).
+Only public facts. Own trap: a failure here never costs the other ballots."""
+from rules.common import *  # noqa: F401,F403
+from rules.ballotviews import _faction_list, _open_votes, _null_arg
+from rules.dipobs import _nul
+
+LM = 'logic.state.LandsraadManager.'
+CR = 'logic.state.CouncilResolution.'
+
+# faction votes whose trait hurts / helps the winner and moves the leader's Authority, economy or base (module doc; data `resolution`)
+LEAD_MALUS = ('ArchitecturalSurveys', 'VehicleRegulation', 'SaleIncentive', 'ControlledMarkets')
+LEAD_BONUS = ('ImperialPropaganda', 'InfrastructureValidations', 'TaxNegociations', 'CHOAMNegotiations', 'TroopInventories',
+              'MilitaryService', 'SpacingGuildRessources')
+
+
+def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
+    """Emitted in `build_council_vote` where an objective-less faction's ballots begin: jumps to `skip` unless `obj` is `none`,
+    else sets (or leaves) our ballot on each listed faction vote (module doc) and falls through; every failure or nothing at
+    stake falls through too, with vanilla's ballot untouched (or, once decided, replaced)."""
+    from rules.councilobj import inf_reserve, _ne   # council imports this module's caller: late
+    from rules.council import _pick_choice
+    from rules.councilpay import emit_inf_cap
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    step = b.const('f64', CN_VOTE_STEP)
+    _ne(fb, b, obj, 'none', skip)
+    done, nxt = _uid('cld'), _uid('clr')
+    g = fb.try_()
+    lead = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=lead, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction'))
+    fb.op('JNull', reg=lead, offset=done)   # no public leader
+    fb.op('JEq', a=lead, b=fac, offset=done)   # the leader does not vote against itself
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', lead), offset=done)   # eliminated
+    facs, nf = _faction_list(fb, b, st, done)
+    crt = cx.t('logic.state.CouncilResolution')
+    tr = fb.reg(crt)
+    kd = fb.reg(cx.t('String'))
+    isb = fb.reg(i32)
+    j = fb.reg(i32)
+    fb.op('Mov', dst=j, src=zi)
+    b.loop_head(nxt)
+    fb.op('JSGte', a=j, b=np_, offset=done)
+    fb.op('Mov', dst=tr, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=tr, offset=nxt)
+    fb.op('Mov', dst=kd, src=b.cast(fb.get(tr, 'kind'), 'String'))
+    body = _uid('clb')
+    for names, val in ((LEAD_MALUS, zi), (LEAD_BONUS, one)):   # which list the kind is in: `isb` 0 Malus (back the leader), 1 Bonus (back us)
+        for name in names:
+            nm = _uid('cln')
+            fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(name))), b=zi, offset=nm)
+            fb.op('Mov', dst=isb, src=val)
+            fb.op('JAlways', offset=body)
+            fb.label(nm)
+    fb.op('JAlways', offset=nxt)   # not a leader-ballot resolution
+    fb.label(body)
+    # the faction we back: the leader on a Malus vote, ourselves on a Bonus vote
+    xf = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=xf, src=lead)
+    kbn = _uid('clk')
+    fb.op('JEq', a=isb, b=zi, offset=kbn)
+    fb.op('Mov', dst=xf, src=fac)
+    fb.label(kbn)
+    ch = _nul(fb, cx.t('EResolutionChoice'))
+    _pick_choice(fb, b, cx, tr, 'self', fb.dyn(b.cast(fb.get(xf, 'kind'), 'String')), ch)
+    fb.op('JNull', reg=ch, offset=nxt)   # not a candidate (immune, or the faction is not in the vote)
+    # our vanilla ballot is replaced by ours (setVotes replaces the whole ballot of the resolution): the tally below is the others'
+    nz = _uid('clq')
+    fb.op('JSLte', a=b.call(CR + 'getPlayerVotes', tr, fac), b=zi, offset=nz)
+    b.call('logic.ai.Politics.setVotes', 0, tr, ch, zi)
+    fb.label(nz)
+    mine, theirs, reach, acc = (fb.reg(i32) for _ in range(4))
+    _open_votes(fb, b, cx, tr, facs, nf, ch, mine)
+    # the opposition: the best other candidate's open votes (Bonus: the leader's alone)
+    mb = cx.code.types[cx.t('EResolutionChoice')].definition
+    fi = [k.name.resolve(cx.code) for k in mb.constructs].index('RCFaction')
+    ca = b.cast(fb.get(tr, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('Mov', dst=theirs, src=zi)
+    fb.op('JNull', reg=ca, offset=nxt)
+    n = b.field(ca, 'length')
+    e = fb.reg(cx.t('EResolutionChoice'))
+    te = fb.reg(mb.constructs[fi].params[0].value)
+    ix, i = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=i, src=zi)
+    lq, nc = _uid('clc'), _uid('cln')
+    b.loop_head(lq)
+    fb.op('JSGte', a=i, b=n, offset=nc)
+    fb.op('Mov', dst=e, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca, i), 'EResolutionChoice'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=lq)
+    fb.op('EnumIndex', dst=ix, value=e)
+    fb.op('JNotEq', a=ix, b=zi, offset=lq)
+    fb.op('EnumField', dst=te, value=e, construct=fi, field=0)
+    fb.op('JNull', reg=te, offset=lq)
+    fb.op('JEq', a=te, b=xf, offset=lq)   # the choice we back is not its own opposition
+    anyc = _uid('cla')
+    fb.op('JEq', a=isb, b=zi, offset=anyc)
+    fb.op('JNotEq', a=te, b=lead, offset=lq)   # Bonus: only the leader's candidacy is what we answer
+    fb.label(anyc)
+    _open_votes(fb, b, cx, tr, facs, nf, e, acc)
+    fb.op('JSLte', a=acc, b=theirs, offset=lq)
+    fb.op('Mov', dst=theirs, src=acc)
+    fb.op('JAlways', offset=lq)
+    fb.label(nc)
+    # the leader's votes still to come: it backs its own candidacy on a Bonus vote (nobody defends the target of a Malus one)
+    fb.op('Mov', dst=reach, src=zi)
+    rz = _uid('clz')
+    fb.op('JEq', a=isb, b=zi, offset=rz)
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, lead), offset=rz)   # placed: already on the open ballot
+    fb.op('Mov', dst=reach, src=b.call(LM + 'getFactionVotesLeft', lm, tr, lead, _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
+    fb.label(rz)
+    gap, gapr = fb.reg(i32), fb.reg(i32)
+    fb.op('Add', dst=gap, a=theirs, b=reach)
+    fb.op('Add', dst=gap, a=gap, b=one)
+    fb.op('Sub', dst=gap, a=gap, b=mine)
+    q = fb.reg(f64)
+    fb.op('Mov', dst=gapr, src=zi)
+    gz = _uid('clg')
+    fb.op('JSLte', a=gap, b=zi, offset=gz)
+    fb.op('ToSFloat', dst=q, src=gap)
+    fb.op('Add', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=q, a=q, b=step)
+    fb.op('Mul', dst=gapr, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))
+    fb.label(gz)
+    # what we may pay: the free votes + the Influence above the idle line (the objective's reserve, or the keep share of the cap
+    # less a whole cycle's income)
+    lv, fl, lim, want = (fb.reg(i32) for _ in range(4))
+    fb.op('Mov', dst=lv, src=b.call(LM + 'getFactionVotesLeft', lm, tr, fac, _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
+    fb.op('Mov', dst=fl, src=b.call(CR + 'getFreeVotes', tr, fac))
+    rvq, av, line, net = (fb.reg(f64) for _ in range(4))
+    inf_reserve(fb, b, cx, fac, rvq)
+    cap = emit_inf_cap(fb, b, cx, fac)
+    fb.op('Mov', dst=net, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_INFLUENCE)))   # per game day
+    nn = _uid('cly')
+    fb.op('JSGte', a=net, b=b.const('f64', 0), offset=nn)
+    fb.op('Mov', dst=net, src=b.const('f64', 0))
+    fb.label(nn)
+    fb.op('Mul', dst=net, a=net, b=b.const('f64', CN_CYCLE_DAYS))
+    fb.op('Mul', dst=line, a=cap, b=b.const('f64', CN_SURPLUS_KEEP))
+    fb.op('Sub', dst=line, a=line, b=net)
+    ln = _uid('cll')
+    fb.op('JSGte', a=line, b=rvq, offset=ln)
+    fb.op('Mov', dst=line, src=rvq)
+    fb.label(ln)
+    fb.op('Sub', dst=av, a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)), b=line)
+    az = _uid('cla')
+    fb.op('JSGte', a=av, b=b.const('f64', 0), offset=az)
+    fb.op('Mov', dst=av, src=b.const('f64', 0))
+    fb.label(az)
+    fb.op('Add', dst=lim, a=b.to_int(av), b=fl)
+    # the free votes only (they cost nothing), unless the whole margin is covered, takeable and within what it is worth
+    fb.op('ToSFloat', dst=q, src=fl)
+    fb.op('SDiv', dst=q, a=q, b=step)
+    fb.op('Mul', dst=want, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))
+    wz = _uid('clw')
+    fb.op('JSLte', a=want, b=lv, offset=wz)
+    fb.op('Mov', dst=want, src=zi)
+    fb.label(wz)
+    keep = _uid('clp')
+    capi = b.const('i32', LEAD_VOTES_MAX)
+    fb.op('JSLte', a=gapr, b=zi, offset=keep)
+    fb.op('JSGt', a=gapr, b=lim, offset=keep)
+    fb.op('JSGt', a=gapr, b=capi, offset=keep)
+    fb.op('JSGt', a=gapr, b=lv, offset=keep)
+    fb.op('Mov', dst=want, src=gapr)
+    fb.label(keep)
+    sk = _uid('cls')
+    fb.op('JSLte', a=want, b=zi, offset=sk)
+    b.call('logic.ai.Politics.setVotes', 0, tr, ch, want)
+    fb.label(sk)
+    now, ok = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=now, src=b.call(CR + 'getPlayerVotes', tr, fac))
+    fb.op('Mov', dst=ok, src=zi)
+    lok = _uid('clo')
+    fb.op('JSLt', a=now, b=want, offset=lok)
+    fb.op('Mov', dst=ok, src=one)
+    fb.label(lok)
+    nat = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=nat, src=fb.string('malus'))
+    lnat = _uid('clx')
+    fb.op('JEq', a=isb, b=zi, offset=lnat)
+    fb.op('Mov', dst=nat, src=fb.string('bonus'))
+    fb.label(lnat)
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(fac, 'kind')), ('act', 'lead'), ('r', kd), ('ch', nat), ('ld', theirs), ('sd', mine), ('rc', reach),
+             ('gp', gap), ('cap', capi), ('lim', lim), ('want', want), ('obj', 'leader'), ('res', ok)])
+    fb.op('JAlways', offset=nxt)
+    fb.label(done)
+    fb.end_try(g)
