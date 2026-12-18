@@ -24,7 +24,7 @@ S tier, most tournament wins. **No weak phase**, forgiving, plays every win cond
 
 ## Expert play (T)
 - Opening: capture spice, a special nearby, plascrete / fuel cell; pillage everything else; UHQs in every faction (research / spice / water extensions), truce everyone it won't attack.
-- UHQ use (user, expert consensus): Harvesters' Union everywhere first, then the extension matching what the host village produces (no Whisperers Lair without Intel / Influence); host-gain extensions and the remaining ones are never built; one HQ per faction first; villages near the host's main base are rarely recaptured; don't over-build (Authority cost escalates).
+- UHQ use (user, expert consensus): Harvesters' Union everywhere first, then the extension matching what the host village produces (no Whisperers Lair without Intel / Influence); host-gain extensions and the remaining ones are never built; one HQ per faction first; villages near the host's main base are rarely recaptured; don't over-build (Authority cost escalates). Fact: InstallUWHeadquarter costs 50 Solari + 5 Authority, plus 50 Solari + 5 Authority per existing HQ (cdb `RCostPerExistingHQ`): 35 Authority at 6 HQs, 55 at 10. At 0.23 Authority/s that is 150-240 s of income per install; choamcouncil 011037 lost 35 three times that way (g2205 / g2396 / g2603).
 - Aggressive line: pillage-cycle a weak neighbor with Hidden Explosives, Defense Sabotage on the main base, base kill by month 4; keep macro going meanwhile.
 - Macro line: few Stakhanov specials, many UHQs, Black Market Branch, CHOAM if the economy allows.
 - Comms Jam held for the enemy's key operation (Atreides ceasefire, Corrino orbital).
