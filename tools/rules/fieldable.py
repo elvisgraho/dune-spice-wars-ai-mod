@@ -1,40 +1,56 @@
-"""The force a siege order can really field (`aimod_field`), read by the launch gate's forecast (siege.emit_fc_ratio: gate 1d, the Annex
-pick's power drop, capture mode) as its `units`, so our side is the armies the order can take, not every army that could walk there.
+"""The armies a siege order can take (`aimod_field`), read by the launch gate's forecast (siege.emit_fc_ratio: gate 1d, the Annex pick's
+power drop, capture mode) as its `units`, so our side is the pool the order really draws on, not every army that could walk there.
 
-aimod_field(fac, s, T) -> ArrayObj of fac's armies that a siege order on s can take and that are there within T (aimod_eta):
-- idle by the pick's own rule: aimod_free with vanilla getUnits' floors (life MIN_LIFE, supply MIN_SUPPLY; REVERSING "getUnits"):
-  alive, in no order but a Patrol, not held by a claim above a siege (FREE_P), not a harvester: an army healing (Resupply order), in a
-  hunt / raid / defense, held for a rally or a campaign is no part of it;
-- not in a fight (siege-join leaves a fighting army out: micro owns it and it can't march);
+aimod_field(fac, s, T, kind) -> ArrayObj of fac's armies in the pool of a `kind` siege order on s that are there within T (aimod_eta):
+- the pool is the engine's own idle list: `AIUnits.getUnits` with `HAI.getDefaultUnitQueryArgs(kind)` (the call tryArmyAction makes;
+  REVERSING "getUnits"): alive, controllable, life MIN_LIFE where it has safe regen, supply MIN_SUPPLY where it has supply, and not in an
+  order whose priority is >= the action's `aiPrio` (Annex 3, Pillage / Liberate 1, Raze 4) or in a Military order in Action at a
+  besieged structure. An army in a lower-priority order (a Resupply, prio 0) is free, and the siege takes it. Called raw: none of
+  the pick's wrappers' rows are written;
+- then what the siege pick wrapper (heal/picks.py `_pick_life_wrapper`, tag siege) removes: life under PICK_LIFE and not fighting, an
+  army held by a task claim above SIEGE_P, a harvester;
 - its walk passes vanilla's siege supply check (aimod_vsupd, the one siege-join and the raid launch ask).
-Match 140258, Smugglers' Liberate of Hay-ur: the gate read ours 765k (every army that could walk there in the window, fc 186) and the
-order took 11 armies worth 353k against 411k: the rest were fighting, healing, out of supply reach or claimed. Null on any error
-(the forecast then counts every army in time, as before)."""
+The pick has no distance limit (pickUnits takes the idle list in order until its balance is met; the siege-join's JOIN_R only limits
+its top-up), so the pool is every such army in time, not those near the village. Match 140258, Smugglers' Liberate of Hay-ur: the
+gate read ours 765k (every army that could walk there in the window, fc 186) and the order took 11 armies worth 353k vs 411k.
+Null on any error (the forecast then counts every army in time, as before)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.armyclaims import _claimed
 
 
-def build_field(cx, helpers, free):
-    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64')], cx.t('hl.types.ArrayObj'))
+def build_field(cx, helpers):
+    gu = cx.fn('logic.ai.AIUnits.getUnits')
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('String')], cx.t('hl.types.ArrayObj'))
     b = B(fb)
     res = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=res)
     guard = fb.try_()
-    fb.op('JNull', reg=0, offset='end')
-    fb.op('JNull', reg=1, offset='end')
+    for r_ in (0, 1, 3):
+        fb.op('JNull', reg=r_, offset='end')
+    ctl = b.field(0, 'aiController')
+    fb.op('JNull', reg=ctl, offset='end')
+    aiu = b.field(ctl, 'aiUnits')
+    fb.op('JNull', reg=aiu, offset='end')
+    qa = b.call('$HAI.getDefaultUnitQueryArgs', 3)  # the pick's own query for this kind
+    idle = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Call2', dst=idle, fun=gu.findex.value, arg0=aiu, arg1=qa)
+    fb.op('JNull', reg=idle, offset='end')
     out = _new_array(fb, b, cx)
-    arr, alen = _my_armies(fb, b, 0, 'ret')
-    orders = b.field(b.field(b.field(0, 'aiController'), 'aiOrders'), 'orders')
-    fb.op('JNull', reg=orders, offset='end')
+    t = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     j = fb.reg(cx.t('i32'))
     ae = fb.reg(cx.t('ent.Entity'))
     ok = fb.reg(cx.t('bool'))
     d = fb.reg(cx.t('f64'))
-    a = _army_loop(fb, b, arr, alen, j, 'a', 'ret')
+    a = _army_loop(fb, b, idle, b.field(idle, 'length'), j, 'a', 'ret')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='a')
     fb.op('Mov', dst=ae, src=a)
-    fb.op('Call2', dst=ok, fun=free, arg0=a, arg1=orders)
-    fb.op('JFalse', cond=ok, offset='a')
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='a')
+    # the pick wrapper's own removals: worn (not fighting) and held by a task claim above a siege
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='nolife')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ae), b=_ratio(fb, b, PICK_LIFE), offset='a')
+    fb.label('nolife')
+    _claimed(fb, b, cx, a, b.const('f64', SIEGE_P), t, 'a', 'cfree')
+    fb.label('cfree')
     fb.op('Call3', dst=d, fun=helpers['eta'], arg0=0, arg1=ae, arg2=1)
     fb.op('JSGt', a=d, b=2, offset='a')
     fb.op('Call3', dst=ok, fun=helpers['vsupd'], arg0=0, arg1=a, arg2=1)

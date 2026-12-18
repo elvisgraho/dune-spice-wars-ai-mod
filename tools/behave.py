@@ -252,9 +252,8 @@ def _install(cx, helpers, new_ids):
     helpers['vsupd'] = build_vsup(cx, land, helpers['trip'], vcore, lifted=True)  # first: campaign_probe keeps the LAST build's frame (the plain one)
     helpers['vsup'] = build_vsup(cx, land, helpers['trip'], vcore)
     new_ids.update({vcore, helpers['vsup'], helpers['vsupd']})
-    sfree = build_free(cx, pw)  # vanilla getUnits' floors (MIN_LIFE / MIN_SUPPLY): the idle test of a siege pick
-    helpers['field'] = build_field(cx, helpers, sfree)  # rules/fieldable.py: the armies a siege order can take (the launch gate's forecast `units`)
-    new_ids.update({sfree, helpers['field']})
+    helpers['field'] = build_field(cx, helpers)  # rules/fieldable.py: the pool of a siege order (the launch gate's forecast `units`)
+    new_ids.add(helpers['field'])
     # after vsupd: the launch gate refuses a neutral Pillage of a village we can annex now (capcontest.annex_now)
     spacing = build_spacing(cx, helpers, defend, land, home, homeown, new_ids)
     new_ids.add(spacing)
