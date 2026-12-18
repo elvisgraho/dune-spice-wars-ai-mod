@@ -319,6 +319,10 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     bks.march_member(fb, b, cx, a, 'jl', 'jnmb')
     fb.label('jnmb')
     fb.op('Mov', dst=ae, src=a)
+    # an army in a fight is no joiner: micro / strike / flee own it and it can't march (killplan 061533: Fremen's Annex of
+    # Kul-Al'nin took 5 armies 430 away from a fight with an Atreides stack: Flee, ArmyFight and a heal walk pulled 3
+    # of them off the order, cancelled after 86 s in Regroup)
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='jl')
     fb.op('Mov', dst=dd, src=b.call('ent.Entity.getDistTo', ae, s))
     fb.op('JSGt', a=dd, b=r, offset='jl')
     fb.op('JSGte', a=dd, b=bd, offset='jl')
@@ -518,6 +522,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     return {'siege-join': len(sites)}
 
 
+SREF_T = 15  # s: siege-engage's refusal row (`sengref`) per order
 SENGAGE_FC_T = 30  # s: siege-engage's forecast window (what can join the militia fight)
 
 
@@ -629,7 +634,15 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.label('part')
     fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, PART_X))
     fb.label('all')
-    fb.op('JSLt', a=m, b=q, offset='o')
+    fb.op('JSGte', a=m, b=q, offset='sgo')
+    # refused: one row per order per SREF_T s (why it stays in Regroup: part = members missing, need = H x req x PART_X
+    # when part, near / far = counted at / beyond ENGAGE_R, soon = a missing member within STRAG_R)
+    _throttle(fb, b, cx, 'sengref', o, SREF_T, 'o')
+    fb.op('Sub', dst=idx, a=un, b=near)
+    _log_ev(fb, b, cx, helpers, 'sengref', [('f', fb.get(fac, 'kind')), ('tgt', se), ('M', m), ('need', q), ('H', h),
+                                            ('near', near), ('far', nfar), ('n', un), ('part', idx), ('soon', nsoon)])
+    fb.op('JAlways', offset='o')
+    fb.label('sgo')
     fb.op('Call1', dst=void, fun=helpers.get('nextPhase', cx.fn('logic.ai.AIOrder.nextPhase').findex.value), arg0=o)
     _log_ev(fb, b, cx, helpers, 'sengage', [('f', fb.get(fac, 'kind')), ('tgt', se), ('H', h), ('M', m),
                                             ('near', near), ('n', un), ('tf%', tf)])  # near < n: partial

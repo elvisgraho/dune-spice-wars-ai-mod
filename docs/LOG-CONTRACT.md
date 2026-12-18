@@ -143,6 +143,9 @@ capture's base duration (`PA_DAYS`, x `Capture_Duration_MRatio`). The cost is pa
 `au` falls by `cost` in the same second, the village `o` is the faction `days` x 30 s later (unless a rival's capture or Devastation stopped it),
 and a vanilla start never appears without this row (a `capture` gain with no `pstart` / `pannex` row on a neutral village would be a miss).
 
+## Siege-engage refusal row (rules/join.py `build_siege_engage`; diagnostic, nothing reads it)
+`sengref` f tgt M need H near far n part soon: an order of ours in Regroup with at least one army within ENGAGE_R of its target stayed in Regroup (one row per order per 15 s; `sengage` is the row for the Engage itself). M = the forecast power of the near armies, H = their side, need = H x req (x PART_X when part > 0); near / far = order armies within / beyond ENGAGE_R, n = all, part = n - near (members missing), soon = 1 when a counted missing member is within STRAG_R (PART_X applies; also when a missing one is not counted: transported or dead).
+
 ## Retreat row neutral fields (rules/heal/retreat.py `_rt_neutral`; diagnostic, nothing reads them)
 
 `retreat` rows with `act` neutral carry what the neutral count `en` rests on; every other act logs them as 0: `nn` neutral armies counted,
