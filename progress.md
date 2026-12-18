@@ -295,9 +295,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   bar `pn` 440-577k beat its free 0-256k (`footx` why 5). Smugglers is Authority-bound by income (~7 / day to `cm` 179 at
   g2695). Harkonnen's 13 armies on Zay-dak are the foothold pack (`footgo` `step true`). Built (d1b273c, unrun): `raid
   refuse why ready` adds `nf` fighting / `nl` low life / `nk` claimed (Harkonnen `n` 0 of `nr` 4-14 with `ns` / `nh` 0
-  for ~700 g). Check: which of the three dominates for Harkonnen. Agents on: Fremen's `footx` `den` 0 at g2495-2555
-  although `elr` 18-19 d > DEN_MIN_D and `ca` 129 <= au 178, so it spent 145 Authority on neutral Kul-Al'nin at g2521 and
-  had no foothold Authority to the end; Fremen missed the g2251 tax (spice 597 -> 22 by a sale at g2250);
+  for ~700 g). Check: which of the three dominates for Harkonnen. Fremen's `footx` `den` 0 at g2495-2555 (so it
+  spent 116 Authority on neutral Kul-Al'nin at g2521 and had no foothold Authority to the end): the leader's REAL_ETA
+  (`elr`) fell 18 -> 4 d at g2490 with `vheg fin` 17 -> 5 (real ~14 d), under DEN_MIN_D 10, so muster dropped DENY / CHAIN.
+  The reading and the scorer agree; the input was the finish estimate Built (58) fixes. `footx` gains `eta` (3b137d8).
+  Check: `den` vs `eta` while the real finish is 10+ d. Agents on: Fremen missed the g2251 tax (spice 597 -> 22 by a sale at g2250);
   whether a losing go stack should leave as one body rather than army by army (wave 1: 9 `loss flee` one by one).
   Built (57) (18e4506, unrun): Yanit (the leader's last +800, in `vheg` u1-u3 from g2340) had no army within RAID_R 400
   (members 511-830 away), so no raid row named it; a forecast capture is now reached like the leader's own village
