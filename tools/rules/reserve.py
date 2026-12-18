@@ -45,6 +45,7 @@ Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.build import _nan_f
 from rules.uhq import _days_left
+from rules.reachwater import reach_want
 
 RSV_S, RSV_T, RSV_SC = 'rvs', 'rvt', 'rsc'   # maps: faction -> StringMap resource id -> held score / game time it was noted; Upgrades -> StringMap kind -> last score
 RSV_K = 'rvk'   # map: faction -> StringMap resource id -> kind of the pick that holds it (its own pair is never held by its own record)
@@ -259,6 +260,12 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     fb.op('JSLte', a=eff, b=b.const('f64', 0), offset='end')
     fb.op('JSGt', a=worst, b=b.const('f64', RESERVE_DAYS), offset='end')   # the income does not support it: not held, stalls as before
     zero = b.const('f64', 0)
+    hkr, hkq = fb.reg(cx.t('String')), _uid('rhq')   # who held the longest-wait resource before this write (rwait `hk`; '' = none)
+    fb.op('Mov', dst=hkr, src=fb.string(''))
+    hkg = b.call('haxe.ds.StringMap.get', hkm, wrs)
+    fb.op('JNull', reg=hkg, offset=hkq)
+    fb.op('SafeCast', dst=hkr, src=hkg)
+    fb.label(hkq)
     # every resource of the cost is held, the stock that covers it too (units short 0, the cost in `rvc`); then the short ones
     # carry their shortfall (the pick's own record is replaced: `put`)
     _each_missing(fb, b, cx, cost, rids, lambda i, rid, c: put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rid), ks, score, zero, now, hcm, c))
@@ -273,9 +280,15 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     fb.op('JNull', reg=rm, offset=nrm)
     fb.op('Mov', dst=rsv, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, wrs, b.const('i32', -1)))
     fb.label(nrm)
+    rpv = fb.reg(cx.t('f64'))   # vanilla's reservations above priority 3 (data aiPrio 4: Refinery 400 Plascrete, Spice Silos, Dew Collector, Wind Trap, Military Base 150-50): they count against every pick of a lower aiPrio, the Main_* kinds have none
+    fb.op('Mov', dst=rpv, src=b.const('f64', 0))
+    nrp = _uid('rwp')
+    fb.op('JNull', reg=rm, offset=nrp)
+    fb.op('Mov', dst=rpv, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, wrs, b.const('i32', 3)))
+    fb.label(nrp)
     _throttle(fb, b, cx, 'rwait', fac, 60, 'end')
     _log_ev(fb, b, cx, helpers, 'rwait', [('f', fb.get(fac, 'kind')), ('k', 1), ('sc', score), ('w', worst), ('left', eff),
-                                          ('rs', wrs), ('q', wq), ('st', wst), ('rv', rsv)])
+                                          ('rs', wrs), ('q', wq), ('st', wst), ('rv', rsv), ('hk', hkr), ('rp', rpv)])
     fb.op('JAlways', offset='end')
     fb.label('built')
 
@@ -329,6 +342,16 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
     fb.op('JNull', reg=up, offset='chk')
     b.call('haxe.ds.StringMap.set', _sub(fb, b, cx, RSV_SC, up), ks, fb.dyn(res))
     fb.label('chk')
+    # the Recycling Vats while a supply lack stands (reach_want): max supply is what the walks lacked, no other record outranks it
+    # (125938: Smugglers' Vats held off Solari by a 700-1100 pick from g751 to g5123, water 25-33 meanwhile)
+    nrx, vts = _uid('rhx'), _uid('rhv')
+    for vk in ('Main_RecyclingVats', 'Main_RecyclingVats_Fremen'):
+        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(vk))), b=b.const('i32', 0), offset=vts)
+    fb.op('JAlways', offset=nrx)
+    fb.label(vts)
+    reach_want(fb, b, cx, 1, nrx)
+    fb.op('JAlways', offset='end')
+    fb.label(nrx)
     now, hs, age = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     hsm, htm = rec_maps(fb, b, cx, 1)

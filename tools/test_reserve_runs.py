@@ -28,6 +28,7 @@ class ReserveRuns(unittest.TestCase):
             ids['haxe.ds.StringMap.set']: lambda m, k, v: m.__setitem__(k, v),
             ids['haxe.ds.StringMap.remove']: lambda m, k: m.pop(k, None) is not None,
             ids['haxe.ds.$StringMap.__constructor__']: lambda m: None,
+            ids['haxe.ds.ObjectMap.get']: lambda m, k: None,   # reach_want: no supply reading
             **{ids[n]: f for n, f in handlers.items()},
         }
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
