@@ -31,6 +31,7 @@ class MainRankRuns(unittest.TestCase):
             ids['logic.Upgrades.checkAddUpgrade']: lambda *a: names.index(add),
             ids['ent.Faction.getCachedResNetProd']: lambda f, i: net,
             ids['ent.Faction.getResource']: lambda f, i: stock,
+            ids['ent.Faction.getMaxResStock']: lambda f, k: 650.0,
             ids['haxe.ds.StringMap.get']: lambda m, k: m.get(k),
             ids['haxe.ds.StringMap.set']: lambda m, k, v: m.__setitem__(k, v),
             ids['haxe.ds.$StringMap.__constructor__']: lambda m: None,
@@ -43,13 +44,14 @@ class MainRankRuns(unittest.TestCase):
 
     def test_a_main_base_kind_runs_to_its_end(self):
         kind = sorted(main_kinds())[0]
-        for kw in ({}, {'stock': 5000.0}, {'net': 0.0}, {'net': 0.001}, {'add': 'Success'}, {'add': 'VillageUpgradesLimitReached'},
+        for kw in ({}, {'stock': 5000.0}, {'net': 0.0}, {'net': 0.001}, {'add': 'Success'}, {'add': 'VillageUpgradesLimitReached'}, {'add': 'NotEnoughSpace'},
                    {'score': float('nan')}, {'score': -3.0}):
             with self.subTest(**kw):
                 self._run(kind, **kw)
 
     def test_another_kind_runs_to_its_end(self):
-        for kind in ('MissileBattery', 'Marketplace', 'Main_AdministrativeHall', 'Main_Command', 'Main_RecyclingVats'):
+        for kind in ('MissileBattery', 'Marketplace', 'Main_AdministrativeHall', 'Main_Command', 'Main_RecyclingVats',
+                     'Main_MilitaryAcademy', 'Main_RecruitCenter', 'Main_LandsraadQuarters', 'Main_CouncilChamber'):
             with self.subTest(kind=kind):
                 self._run(kind)
 
