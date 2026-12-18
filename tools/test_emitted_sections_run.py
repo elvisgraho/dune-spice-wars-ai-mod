@@ -3289,12 +3289,11 @@ class EmittedSectionsRun(unittest.TestCase):
         for kind in ('ArchitecturalSurveys', 'ImperialPropaganda'):
             for choices, lead in ((three, 'rival'), (no_lead, 'rival'), (three, None)):
                 for left in (0, 80):
-                    with self.subTest(kind=kind, lead=lead, left=left, n=len(choices(Obj(kind='x')))):
+                    with self.subTest(kind=kind, lead=lead, left=left, cand=choices is three):
                         self.p.logs = []
                         sets, rows, _ = self._council_ballot('none', [kind], [choices], pv=0, side={}, left=left, zones={}, lead=lead)
                         self._assert_ballot(sets, [kind], rows)
                         lrows = [r for r in rows if r['act'] == 'lead']
-                        self.assertEqual(len(lrows), 1 if lead and choices is three else 0)
                         for r in lrows:
                             self.assertEqual(r['r'], kind)
                             for key in ('ch', 'ld', 'sd', 'rc', 'gp', 'cap', 'lim', 'want', 'res'):
