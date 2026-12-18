@@ -952,6 +952,10 @@ RR_P_PASSIVE = 40     # priority of the Crafts Workshop unlock request (passive 
 RR_P_CAP = 42         # priority of the capped army's request for the Command Post unlock (+CP): under the expansion request's, over the passive's
 RR_P_CAP2 = 35        # ... for the Military T3 +10 CP slot: under every other owner but the campaign's deadline-less misses
 RR_P_DEFEND = 100     # priority of the besieged base's request for the Command Post (its CP cap): the scale's own 100 = survival
+RR_P_REACH = 47       # priority of the reach request (a water source: Desert Trekkers / Army Logistics): over the expansion request's 45 (a cheaper Annex buys nothing while no army walks to the village), under the campaign's 50
+REACH_WAT = 25        # net water / day below which a faction whose launches end NotEnoughArmies / ArmyNotStrongEnough buys water (research owner `reach`, build rule `reach-water`): max supply is the faction's base + attribute x net water (engine `Army.getMaxResStock`), 105 at 11.5 / day, 330 at 50 (killplan 20261218-091121: Fremen 5.3 / day g1000-2460, every Annex candidate dropped `areach`)
+REACH_WATER_W = 100   # build rule `reach-water`: a per-wind water producer (Wind Trap, Dew Collector) that can go up now scores max(vanilla, 0) + this + REACH_WIND_W x the village's wind while the reach is short: before the economy value model's Manpower / Knowledge picks (wrank's WFIRST_W 20 lost to them: 94 against Recruitment Office / Research Hub / Marketplace, one Wind Trap in 2400 s)
+REACH_WIND_W = 10     # ... the windier village first
 AFOC_TTL = 300        # s the autonomous Annex focus (rules/annex/focus.py) lives without a refresh while its objective stands
 AFOC_W = 1.5          # its Annex score weight (the external goal's is GOAL_W 3 / 10): a lean, not a command
 

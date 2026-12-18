@@ -2,7 +2,7 @@
 built by bcheck / every boot build and smoke-run in test_emitted_sections_run.py; no AI choice is tested here."""
 import unittest
 
-from rules.research import BONUS, CAP_STAGES, KEYS, Key, candidates, effect_gain, factions, plan
+from rules.research import BONUS, CAP_STAGES, KEYS, REACH_KEY, Key, candidates, effect_gain, factions, plan
 
 
 class ResearchTree(unittest.TestCase):
@@ -46,6 +46,16 @@ class ResearchTree(unittest.TestCase):
             (t1, c1), = candidates(fac, KEYS[CAP_STAGES[0]])
             (t2, c2), = candidates(fac, KEYS[CAP_STAGES[1]])
             self.assertIn(t1, [i for i, _ in c2], fac)
+
+    def test_water_source_follows_each_faction_tree(self):
+        """Data fact: the reach owner's key (a development with a Water production attribute) resolves to the Military T1 slot's
+        row of each faction that has one: Desert Trekkers for Fremen, Araakis Butchers for Harkonnen, Guerrilla Tactics for
+        Smugglers; Corrino and Vernius replace it with rows without water."""
+        want = {'Fremen': 'DesertTrekkers', 'Harkonnen': 'AraakisButchers', 'Smugglers': 'GuerrillaTactics', 'Atreides': 'ArmyLogistics'}
+        for fac, tgt in want.items():
+            self.assertEqual([t for t, _ in candidates(fac, KEYS[REACH_KEY])], [tgt], fac)
+        for fac in ('Corrino', 'Vernius'):
+            self.assertEqual(candidates(fac, KEYS[REACH_KEY]), [], fac)
 
     def test_dev_key_maps_the_slot_to_the_faction_row(self):
         (target, chain), = candidates('Vernius', Key('dev', 'HighCommand'))

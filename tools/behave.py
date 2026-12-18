@@ -322,7 +322,9 @@ def _install(cx, helpers, new_ids):
     report['spice-first'] = 1
     eco = build_econ_score(cx, helpers, new_ids, spf)  # stall bans, water need, extractor / intel (rules/econ.py)
     report['econ-score'] = 1
-    wnd = build_wonder(cx, helpers, new_ids, eco)  # wonders: near our base, away from the middle, on discounts (rules/build.py)
+    rwt = build_reach_water(cx, helpers, new_ids, eco)  # a water producer first while the reach is short (rules/build.py)
+    report['reach-water'] = 1
+    wnd = build_wonder(cx, helpers, new_ids, rwt)  # wonders: near our base, away from the middle, on discounts (rules/build.py)
     report['wonder-steer'] = 1
     afw = build_airfield(cx, helpers, threat, new_ids, wnd)  # remote villages: Airfield first, spaced (rules/build.py)
     report.update(build_turret_steer(cx, helpers, threat, cover, new_ids, inner=afw))
