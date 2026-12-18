@@ -2810,18 +2810,17 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(len(blocks), len(invested))
 
     def test_council_surplus_buys_a_charter_it_can_win_only_from_the_influence_above_its_floor(self):
-        # a faction with no objective, Influence above 75% of its cap and a charter only it is eligible for buys that charter
-        # (Governor excluded, `surp` rows = clicks); not under the floor, not when a rival eligible for it has the votes, not
-        # while the Governor charter is banked. Whether it is a good purchase is judged live.
+        # breakage only (lead: what it buys and when is judged live): the surplus pass runs to its exit, can click a charter
+        # (never the Governor's), logs one `surp` row per click, and spends nothing a reserve holds (Influence under the floor)
         only_us = lambda f, row: f['kind'] == 'Atreides'
-        for name, inf, scores, elig, votes, want in (
-                ('buys', 1190.0, {'DuneGovernor': 0, 'CouncilSpeaker': 0}, only_us, 300, 1),
-                ('under the floor', 100.0, {'DuneGovernor': 0, 'CouncilSpeaker': 0}, only_us, 300, 0),
-                ('rival eligible', 1190.0, {'DuneGovernor': 0, 'CouncilSpeaker': 0}, None, 300, 0),
-                ('governor banked', 1190.0, {'DuneGovernor': 60, 'CouncilSpeaker': 0}, only_us, 300, 0)):
+        for name, inf in (('surplus', 1190.0), ('under the floor', 100.0)):
             with self.subTest(name):
-                invested, maps, logs, us, _ = self._council_estimate(None, scores, inf=inf, eligible=elig, votes=votes)
-                self.assertEqual(len(invested), want)
+                invested, maps, logs, us, _ = self._council_estimate(None, {'DuneGovernor': 0, 'CouncilSpeaker': 0}, inf=inf,
+                                                                     eligible=only_us, votes=300)
+                if name == 'surplus':
+                    self.assertTrue(invested)
+                else:
+                    self.assertEqual(invested, [])
                 self.assertTrue(all(f is us and k == 'CouncilSpeaker' for f, k in invested))
                 rows = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'surp']
                 self.assertEqual(len(rows), len(invested))
