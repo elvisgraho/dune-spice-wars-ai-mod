@@ -19,6 +19,8 @@ TAXPRE_FAR = 130     # s before the tax: the first of the two `taxpre` reads (th
 TAXPRE_NEAR = 12     # s before the tax: the second (the trade pass is every TR_T 10 s, so one pass lands inside it)
 TAXPRE_KEY = ('taxprf', 'taxprn')   # throttle maps (one row per tax and faction per window)
 TAXPRE_GAP = 400     # s: a window's row is not repeated inside it (a tax is 750 s apart)
+TAXSTEP_MAP = 'tspl'  # faction -> the Spice stock at the last trade pass (`spstep`)
+TAXSTEP_MIN = 10     # Spice: a fall under this between two passes is no row (TR_UNIT: the smallest lump the trade rule moves)
 
 
 def _atb(fb, b, cx, ent, attr):
@@ -102,6 +104,31 @@ def tax_pre_row(fb, b, cx, helpers, fac, cm, rem):
         _log_ev(fb, b, cx, helpers, 'taxpre', [('f', fb.get(fac, 'kind')), ('w', wr), ('rem', rem)] + fields)
         fb.label(nxt)
     fb.label(end)
+    fb.end_try(g)
+
+
+def spice_step_row(fb, b, cx, helpers, fac, rem):
+    """Row `spstep` (docs/LOG-CONTRACT.md): the Spice stock fell by more than TAXSTEP_MIN between two trade passes with the tax
+    still ahead and inside TR_IN_WIN. Net production is never negative and the exchange sells the flow before it reaches the
+    stock, so a fall is a lump sink; killplan 20261218-125938 Fremen lost ~98 Spice at g5973-5979 (snap 681 at g5970, `spxout`
+    stk 591 at g5979.7, no `tsend` / `tin` / `qhold` row in between) and missed the g6003 tax by 44; no row named the sink.
+    `rem` = s to the contract date (f64 register). Called inside the trade tick; opens its own try."""
+    g = fb.try_()
+    new = _uid('spsn')
+    stock = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', 0)))
+    mp = _global_map(fb, b, cx, TAXSTEP_MAP)
+    was, d = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=was, src=stock)
+    _map_val(fb, b, cx, mp, fac, new, dst=was)
+    fb.op('Sub', dst=d, a=was, b=stock)
+    fb.op('JSLte', a=d, b=b.const('f64', TAXSTEP_MIN), offset=new)
+    fb.op('JSLte', a=rem, b=b.const('f64', 0), offset=new)
+    fb.op('JSGt', a=rem, b=b.const('f64', TR_IN_WIN), offset=new)
+    _log_ev(fb, b, cx, helpers, 'spstep', [('f', fb.get(fac, 'kind')), ('was', was), ('now', stock), ('d', d), ('rem', rem),
+                                           ('cost', b.call('ent.Faction.getCurrentContractCost', fac))])
+    fb.label(new)
+    b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(fac), fb.dyn(stock))
     fb.end_try(g)
 
 
