@@ -313,8 +313,6 @@ def _emit_go(c):
     garr, rarr = _new_array(fb, b, cx), _new_array(fb, b, cx)
     gprs = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=gprs, src=b.const('f64', 0))
-    gdp = fb.reg(cx.t('f64'))  # the member's power that passes the ready gate wherever it stands (posted `bcgpd`, the departure hold's sum)
-    fb.op('Mov', dst=gdp, src=b.const('f64', 0))
     # logging: this member's armies counted at / near the ring, and of them inside the guns
     gpn, gp80 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=gpn, src=b.const('i32', 0))
@@ -500,7 +498,6 @@ def _emit_go(c):
     _ready_gate(fb, b, cx, helpers, orders, y, t, gwhy, 'gr_sk', refill=True, worm='gr_wm', be=be)
     gqx = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=gqx, fun=pw, arg0=y)
-    fb.op('Add', dst=gdp, a=gdp, b=gqx)
     fb.op('JFalse', cond=apok, offset='gr_np')
     _dist2(fb, b, y, apx, apy, gdq, gsq2)
     fb.op('JSGt', a=gdq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gr_ar')
@@ -640,7 +637,6 @@ def _emit_go(c):
     b.call('haxe.ds.ObjectMap.set', bcgpt, fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_NOW), fb.dyn(fac), fb.dyn(gprs))  # ready power only
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_ARR), fb.dyn(fac), fb.dyn(gparr))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_DEP), fb.dyn(fac), fb.dyn(gdp))
     # wave armies of this go still in the campaign area (`bcsw`): the trade's armies-gone count (phase.py `kitend`)
     kwn, kwq, kwk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kwn, src=zero)
@@ -701,44 +697,6 @@ def _emit_go(c):
     # Harkonnen and Smugglers sat at their staging points 550-670 away while Fremen's 10 armies razed Arrakeen alone
     # and retreated at 0.75)
     fb.label('gap')
-    # the coalition's departure hold (killplan 20261218-040226: Fremen walked in at ring 210k vs D 1.29M while Harkonnen's 12 armies sat
-    # hurt in Resupply 205 s past the due, `nogo` low 12; wave 1: the same). A stack that has not left (a member of the march is never held)
-    # waits while the members' power that passes the ready gate (`bcgpd`, fresh posts of this base's campaign, at staging, marching or on the
-    # ring) is under the mass bar (BC_KS_RING_M x sqrt(life) x the strongest M: the early commit's bar). It is no clock of its own: the
-    # `late` rule below (an arrival after kdue + BC_KS_DECIDE_T is not sent) ends the wait, and the go then ends in `kabort` and restages with
-    # every army home, instead of a stack that walks in alone and is annihilated. The hold is lifted for good by the strike's commit
-    gdh = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=gdh, value=False)
-    hsum, hq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=hsum, src=zero)
-    hfs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=hfs, offset='gh_e')
-    hk = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=hk, src=b.const('i32', 0))
-    b.loop_head('gh_l')
-    fb.op('JSGte', a=hk, b=b.field(hfs, 'length'), offset='gh_e')
-    hfx = b.call('hl.types.ArrayObj.getDyn', hfs, hk)
-    fb.op('Incr', dst=hk)
-    bks.same_base(fb, b, cx, hfx, be, 'gh_l')
-    hpt = b.call('haxe.ds.ObjectMap.get', bcgpt, hfx)
-    fb.op('JNull', reg=hpt, offset='gh_l')
-    fb.op('SafeCast', dst=hq, src=hpt)
-    fb.op('Sub', dst=hq, a=t, b=hq)
-    fb.op('JSGt', a=hq, b=b.const('f64', 2 * BC_T + 1), offset='gh_l')
-    hpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW_DEP), hfx)
-    fb.op('JNull', reg=hpv, offset='gh_l')
-    fb.op('SafeCast', dst=hq, src=hpv)
-    fb.op('Add', dst=hsum, a=hsum, b=hq)
-    fb.op('JAlways', offset='gh_l')
-    fb.label('gh_e')
-    fb.op('Mov', dst=hq, src=b.call('hxd.$Math.sqrt', b.call('ent.Entity.get_lifeRatio', be)))
-    fb.op('Mul', dst=hq, a=hq, b=gm)
-    fb.op('Mul', dst=hq, a=hq, b=_ratio(fb, b, BC_KS_RING_M))
-    fb.op('JSGte', a=hsum, b=hq, offset='gh_d')
-    fb.op('Bool', dst=gdh, value=True)
-    fb.label('gh_d')
-    gnm = fb.reg(cx.t('bool'))  # this army is not a marcher (set per army below)
-    fb.op('Bool', dst=gnm, value=False)
     gsm = fb.reg(cx.t('f64'))  # the lowest supply share among the armies this pass sent (`approach` row `su`)
     fb.op('Mov', dst=gsm, src=b.const('f64', 1))
     zk = fb.reg(cx.t('i32'))
@@ -750,7 +708,6 @@ def _emit_go(c):
     # logged `skip refill` on the way)
     bks.march_member(fb, b, cx, z, 'gz_mk', 'gz_nm', be=be, fac=fac)
     fb.label('gz_mk')
-    fb.op('Bool', dst=gnm, value=False)
     # a marcher in the campaign's own en-route strike (strike.py pass 3, map `strc`) is neither sent nor released: the gate below reads its
     # strike as `hold` and released it (`bcmem loss hold` + `skip hold`), and the strike, which recruits members only, ended `owner` a second
     # later with the column off its walk (killplan 20261218-005819 g1304: Fremen's 11 marchers, re-admitted 10 s on). It keeps its membership
@@ -763,7 +720,6 @@ def _emit_go(c):
     fb.op('Mov', dst=gwhy, src=fb.string('starved'))
     fb.op('JAlways', offset='gz_sk')
     fb.label('gz_nm')
-    fb.op('Bool', dst=gnm, value=True)
     # an army that has not left, whose stack's departure is more than BC_HELD_FREE_T s away, is nobody's yet: no claim, no take (user 2026-12-18:
     # "when someone is leading hedge, we also can take that faction's territories ... if we can't attack the base yet"). Killplan 20261218-000633:
     # Fremen's Annexes of Zay-dak / Hal-Al'fir found no candidate behind the campaign's held claim 65 while the go waited for its departure. Within
@@ -798,12 +754,6 @@ def _emit_go(c):
     fb.op('JAlways', offset='gz_sk')
     fb.label('gz_el')
     fb.op('JSLt', a=t, b=gdep, offset='gz')  # claimed and held on its own ground until the stack's departure (`gdep`)
-    fb.op('JFalse', cond=gnm, offset='gz_nh')
-    fb.op('JFalse', cond=gdh, offset='gz_nh')
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be)), offset='gz_nh')
-    fb.op('Mov', dst=gwhy, src=fb.string('coal'))  # the coalition's departing power is under the mass bar: the stack waits (claimed), `late` ends it
-    fb.op('JAlways', offset='gz_sk')
-    fb.label('gz_nh')
     zx, zy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     # the kit strike's ring lies inside B's zone and nearer than BC_RZ_MIN: an army is never backed out of it
     fb.label('gz_out')
