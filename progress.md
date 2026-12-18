@@ -607,7 +607,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `_rt_latch` on every path (a priority >= 10 Defense for a structure within FLEE_R of the fight, armies still walking
   in or one of ours there on it); retreat.py 1298 -> 1269 lines. Check (killplan): `stay why home`, Defense order
   lifetimes, few `stop src unitMicroManagement`, Atreides `micro` Attack over Flee near the base, `mblock` down. Open
-  (live): whether the walkers arrive in time; the warzone balance still counts only FLEE_R. Micro flee
+  (live): whether the walkers arrive in time; the warzone balance still counts only FLEE_R.
+  Built (3) (ecbfdff, unrun): `kd` 3 was the killplan lever (`KILL_DAYS_DIV` 200) and `run` mode dropped the
+  pre-strike days at phase 1, so a 30-day muster + kit wait + walk never counted. Until a strike is committed with no
+  damage, `victory.py` counts the campaign's own pre-strike days: muster = prior assembly left, a go on the walk =
+  `GO_DUE` (`mode arr`), overdue counted again (155b9e6's rule), a regrouped go at least the days already taken; a plan
+  whose arrival + kill no longer beats `elr` is rejected and a leader falls to `disrupt`. Check (killplan): `vplan`
+  `mode` / `kd` vs the first strike row, `rej kill` and `disrupt` before `el` 1 after a stalled go. Open (live): before
+  the go pass the muster is still the prior (no walk / kit read). Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
