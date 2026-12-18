@@ -3300,7 +3300,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual((a in fled, a in pending), (recorded, recorded))
 
     # research requests (rules/research.py `build_research_steer`): plumbing only, no pick is judged
-    def _rsteer(self, level, now=100.0, p=None, fac=None, scores=None, race=False):
+    def _rsteer(self, level, now=100.0, p=None, fac=None, scores=None, race=False, ends=None, water=10.0):
         """One run of the rsteer wrapper after vanilla's score call, for Fremen at plan `level` against a leader with a
         real finish in 40 days. Returns (probe, faction, score map)."""
         fac, ld, st = fac or Obj(kind='Fremen'), Obj(kind='Harkonnen'), Obj(time=now)
@@ -3319,8 +3319,9 @@ class EmittedSectionsRun(unittest.TestCase):
             ids['logic.faction.Developments.getDevProgress']: lambda d, k: 0.0,
         }
         if 'ent.Faction.getCachedResNetProd' in ids:  # the free Command Point reading (research `cap` owner)
-            p.handlers[ids['ent.Faction.getCachedResNetProd']] = lambda f, i: 10.0
+            p.handlers[ids['ent.Faction.getCachedResNetProd']] = lambda f, i: water
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=st))
+        p.maps[p.map_ids['aend']] = dict(ends or {})   # the faction's last launch end (rules/annex/supplyblock.py)
         p.maps[p.map_ids['bkv']] = {fac: level}
         p.maps[p.map_ids[V_TGT]] = {fac: ld}   # the faction's own campaign target (armyclaims._bk_target reads `vtgt`)
         p.maps[p.map_ids['vtgt']] = {fac: ld}  # `_bk_target` reads the faction's own target
@@ -3353,6 +3354,50 @@ class EmittedSectionsRun(unittest.TestCase):
         before = len(p.logs)
         self._rsteer(2, now=110.0, p=p, fac=fac)
         self.assertEqual(len(p.logs), before)   # the same pick and why: no second row
+
+    def test_reach_owner_posts_while_the_launch_is_refused_and_water_is_short(self):
+        """Plumbing only: the reach owner (rules/reachwater.py) posts its water-source request after a NotEnoughArmies end at a net
+        water below REACH_WAT and withdraws it when the end was another or the water is up; the pick is judged live."""
+        fac = Obj(kind='Fremen')
+        p, _, _ = self._rsteer(0, fac=fac, ends={fac: 'NotEnoughArmies'})
+        self.assertIn(fac, p.maps[p.map_ids['rrt_reach']])
+        self._rsteer(0, p=p, fac=fac, ends={fac: 'Success'})
+        self.assertNotIn(fac, p.maps[p.map_ids['rrt_reach']])
+        self._rsteer(0, p=p, fac=fac, ends={fac: 'NotEnoughArmies'}, water=40.0)
+        self.assertNotIn(fac, p.maps[p.map_ids['rrt_reach']])
+
+    def _reach_water(self, kind, refused, water=10.0, add='Success', main=False):
+        """One run of the reach-water score wrapper (rules/build.py) over a Fremen pair at a village of wind 5; returns (probe, score)."""
+        fac = Obj(kind='Fremen')
+        village = Obj(upgrades=Obj())
+        p = self.p.setup('build_reach_water')
+        ids = {}
+        for i, n in p.names.items():
+            ids.setdefault(n, i)
+        names = json.loads((Path(__file__).resolve().parents[1] / 'work' / 'eresult.json').read_text(encoding='utf-8'))
+        p.handlers = {
+            p.frame['inner']: lambda *a: 10.0,
+            ids['ent.Structure.get_isMainBase']: lambda st: main,
+            ids['ent.Entity.get_zone']: lambda e: Obj(owner=fac, windForce=5.0),
+            ids['logic.Upgrades.checkAddUpgrade']: lambda *a: names.index(add),
+            ids['ent.Faction.getCachedResNetProd']: lambda f, i: water,
+        }
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.maps[p.map_ids['aend']] = {fac: 'NotEnoughArmies'} if refused else {}
+        p.regs.update({0: Obj(s=village, k=kind), 1: fac, 2: None, 3: None})
+        self.assertEqual(p.run(0, {'end'}), 'end')
+        return p, p.regs[p.frame['res']]
+
+    def test_reach_water_runs_to_its_end_for_a_water_pair_and_leaves_others(self):
+        """Plumbing only (no score is judged): the wrapper reaches its end for a Wind Trap while the launch is refused, for the
+        same pair with the water up, for another kind, for a pair that cannot go up and for a main base."""
+        for kind, refused, water, add, main in (('WindTrap', True, 10.0, 'Success', False),
+                                                ('WindTrap', False, 10.0, 'Success', False),
+                                                ('WindTrap', True, 40.0, 'Success', False),
+                                                ('Marketplace', True, 10.0, 'Success', False),
+                                                ('WindTrap', True, 10.0, 'VillageUpgradesLimitReached', False),
+                                                ('WindTrap', True, 10.0, 'Success', True)):
+            self._reach_water(kind, refused, water, add, main)
 
     def test_research_steer_runs_in_and_out_of_the_hegemony_race(self):
         """The grow / passive / cap owners (ad383e7) run to the end with the faction racing Hegemony and after; which keys

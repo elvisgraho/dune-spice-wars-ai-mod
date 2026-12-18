@@ -40,6 +40,7 @@ reserve logic saves for it. Logs `turret` (s, h, sc vanilla score) once per vill
 trap, the vanilla score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
+from rules.reachwater import reach_short
 
 
 def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None):
@@ -809,6 +810,77 @@ def build_wonder(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
     _throttle(fb, b, cx, 'wveto', se, 60, 'end')
     _log_ev(fb, b, cx, helpers, 'wveto', [('f', fb.get(1, 'kind')), ('s', se), ('k', ks), ('why', why), ('sc', v0)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    return w
+
+
+WATER_KINDS = ('WindTrap', 'DewCollector')   # the per-wind water producers (data TRes_ProdPerRegionWind_Flat; Wind Trap Fremen only, Dew Collector not Fremen)
+
+
+def build_reach_water(cx, helpers, new_ids, inner):
+    """Reach water (AI-POLICY "Reach is water"): score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks)
+    called by wonder-steer instead of `inner` (the econ score under it). While the faction's reach is short (`reach_short`,
+    rules/reachwater.py: its last launch ended NotEnoughArmies / ArmyNotStrongEnough and its net water is below REACH_WAT) a
+    per-wind water producer (WATER_KINDS) on a village of ours on our land (not a main base) that can go up now, once paid or
+    once the fight there ends (checkAddUpgrade Success / MissingResources / TRANSIENT; not full, not under construction) scores
+    max(score, 0) + REACH_WATER_W + REACH_WIND_W x the village's wind, so the windier village goes first and the economy's
+    Manpower / Knowledge values and the Marketplace cannot outbid it (killplan 20261218-091121: the water rank's +20 gave a
+    Wind Trap 94 at Sinmah g600-1023 and Recruitment Office, Research Hub, Military Factory and Marketplace took the village;
+    one Wind Trap in 2400 s, water 5.3 / day, no Annex g372-g2533). NaN (an invalid or banned pair) is kept. Log `rwater`
+    (s, k, sc the score it had, w wind) once per village per 60 s. Fails safe: inner's score on error."""
+    orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
+    ft = cx.code.types[orig.type.value].definition
+    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    res = fb.reg(cx.t('f64'))
+    fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
+    guard = fb.try_()
+    fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')  # NaN = not buildable: keep it
+    fb.op('JAlways', offset='end')
+    fb.label('real')
+    fb.op('JNull', reg=1, offset='end')
+    so = fb.get(0, 's')
+    fb.op('JNull', reg=so, offset='end')
+    s = b.cast(so, 'ent.Structure')
+    fb.op('JNull', reg=s, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='end')
+    z = b.call('ent.Entity.get_zone', s)
+    fb.op('JNull', reg=z, offset='end')
+    fb.op('JNotEq', a=b.field(z, 'owner'), b=1, offset='end')  # our land
+    k = fb.get(0, 'k')
+    fb.op('JNull', reg=k, offset='end')
+    ks = b.cast(k, 'String')
+    for nm in WATER_KINDS:
+        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(nm))), b=b.const('i32', 0), offset='water')
+    fb.op('JAlways', offset='end')
+    fb.label('water')
+    reach_short(fb, b, cx, 1, 'end')
+    up = b.field(s, 'upgrades')
+    fb.op('JNull', reg=up, offset='end')
+    fb.op('JFalse', cond=_af_can(fb, b, cx, up, ks), offset='end')  # full, under construction or locked: untouched
+    wv = fb.reg(cx.t('f64'))  # the village zone's wind
+    wf = b.field(z, 'windForce')
+    if fb.regs[wf] != cx.t('f64'):
+        fb.op('ToSFloat', dst=wv, src=wf)
+    else:
+        fb.op('Mov', dst=wv, src=wf)
+    v0 = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=v0, src=res)
+    fb.op('JSGte', a=res, b=b.const('f64', 0), offset='pos')
+    fb.op('Mov', dst=res, src=b.const('f64', 0))
+    fb.label('pos')
+    wb = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=wb, a=wv, b=b.const('f64', REACH_WIND_W))
+    fb.op('Add', dst=wb, a=wb, b=b.const('f64', REACH_WATER_W))
+    fb.op('Add', dst=res, a=res, b=wb)
+    se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=se, src=s)
+    _throttle(fb, b, cx, 'rwater', se, 60, 'end')
+    _log_ev(fb, b, cx, helpers, 'rwater', [('f', fb.get(1, 'kind')), ('s', se), ('k', k), ('sc', v0), ('w', wv)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
