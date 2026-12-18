@@ -2,26 +2,46 @@
 Pillage of a neutral village may skip the race rule. Split out of raid.py (rule size limit) so the race skip and the ranking
 read one test."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.hegfinish import VH_CAPS, VH_LIVE, VH_STAT, VH_UIDS
+from rules import bkstate as bks
+from rules.hegfinish import VH_CAPS, VH_LIVE, VH_UIDS
+
+
+def public_slot_uid(fb, b, cx, ld, ck, dst):
+    """dst (i32 register) = `__uid` of leader `ld`'s ck-th PUBLIC forecast slot (hegfinish.py `vhu*p`, the picture every other faction
+    reads: occupations running + guess slots, never the leader's own orders) while that capture counts, else -1. It counts when its
+    public landing (`vhc*p`) is within the published finish (`bkdh`) + CAP_PUB_SLACK_D days; a landing or finish not known counts. The
+    leader's OWN verdict (`vhs`, against its own finish `fr`) is not read: killplan 20261218-082449 `fr` 3-5 d against the published
+    `fin` 10-22 d, so the own verdict dropped slots the public finish still counts."""
+    u = _uid('pfs')
+    fb.op('Mov', dst=dst, src=b.const('i32', -1))
+    ccu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[ck] + 'p'), fb.dyn(ld))
+    fb.op('JNull', reg=ccu, offset=u + 'x')
+    ccl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_CAPS[ck] + 'p'), fb.dyn(ld))
+    fb.op('JNull', reg=ccl, offset=u + 'k')
+    ccd = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_HEG), fb.dyn(ld))
+    fb.op('JNull', reg=ccd, offset=u + 'k')
+    cct, lim = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=cct, src=ccl)
+    fb.op('Sub', dst=cct, a=cct, b=b.field(_state(fb, b, cx), 'time'))
+    fb.op('SafeCast', dst=lim, src=ccd)
+    fb.op('Add', dst=lim, a=lim, b=b.const('f64', CAP_PUB_SLACK_D))
+    fb.op('Mul', dst=lim, a=lim, b=b.const('f64', CAP_DAY))
+    fb.op('JSGt', a=cct, b=lim, offset=u + 'x')  # lands after the published finish: not a contest
+    fb.label(u + 'k')
+    fb.op('SafeCast', dst=dst, src=ccu)
+    fb.label(u + 'x')
 
 
 def _forecast_capture(fb, b, cx, ld, ve, no):
-    """Fall through when village ve (Entity register) is one of leader `ld`'s counted forecast captures (hegfinish.py `vhu1`-`vhu3`
-    uid with verdict `vhs` 1 saves days or 3 counted; 2 = lands after its finish, not a contest); else jump to `no`."""
+    """Fall through when village ve (Entity register) is one of leader `ld`'s counted PUBLIC forecast captures (`public_slot_uid`); else
+    jump to `no`."""
     yes = _uid('fcy')
     ccid = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ccid, src=b.cast(fb.get(ve, '__uid'), 'i32'))
+    ccw = fb.reg(cx.t('i32'))
     for ck in range(3):
         nx = _uid('ccs')
-        ccs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STAT[ck]), fb.dyn(ld))
-        fb.op('JNull', reg=ccs, offset=nx)
-        ccq = fb.reg(cx.t('i32'))
-        fb.op('SafeCast', dst=ccq, src=ccs)
-        fb.op('JEq', a=ccq, b=b.const('i32', 2), offset=nx)
-        ccu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[ck]), fb.dyn(ld))
-        fb.op('JNull', reg=ccu, offset=nx)
-        ccw = fb.reg(cx.t('i32'))
-        fb.op('SafeCast', dst=ccw, src=ccu)
+        public_slot_uid(fb, b, cx, ld, ck, ccw)
         fb.op('JNotEq', a=ccw, b=ccid, offset=nx)
         fb.op('JAlways', offset=yes)
         fb.label(nx)
@@ -43,7 +63,7 @@ def _forecast_lands_soon(fb, b, cx, ld, ve, no):
     now = b.field(_state(fb, b, cx), 'time')
     for ck in range(3):
         nx = _uid('fln')
-        ccu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[ck]), fb.dyn(ld))
+        ccu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[ck] + 'p'), fb.dyn(ld))
         fb.op('JNull', reg=ccu, offset=nx)
         ccw = fb.reg(cx.t('i32'))
         fb.op('SafeCast', dst=ccw, src=ccu)
