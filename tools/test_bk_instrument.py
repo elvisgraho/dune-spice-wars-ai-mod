@@ -38,6 +38,7 @@ class InstrumentRowsRun(unittest.TestCase):
         p = self.p.setup('_emit_member', fac=fac, ld=ld, be=Obj(life=500.0, posx=0, posy=0), dd=1000.0, dg=400.0,
                          mm_=1500.0, mn=600.0, pp=1600.0, pm=1600.0, ph=ph, t=100.0, zero=0.0, kpot=1.65, kkill=1.5,
                          st=Obj(armies=armies, time=100.0))
+        p.regs[p.frame['c'].lo] = False  # a level-2 member (Built 36: level 1 skips the state rows)
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         self.assertIn(p.run('act', {'bki_end'}), {'bki_end'})
         return p
