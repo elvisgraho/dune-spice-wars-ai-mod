@@ -690,7 +690,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   back at 3400): every member's pass left at `PLAN_LEVEL < 2` before stamping `bcseen` (age is game s). A gap over
   `BC_STALE` now pauses instead of resetting to attrition: muster / regroup clocks (`since`, `bcpt`) move on by the gap,
   a go re-arms at `p_rearm`'s force test (go again with a new go time, else muster); row `phase from=to why paused age`.
-  Check: no `why stale`; after a plan flip with a go up, `paused` then `2->2` with M over the bar. Micro flee
+  Check: no `why stale`; after a plan flip with a go up, `paused` then `2->2` with M over the bar.
+  Built (5) (9153096, unrun): the kit (Defense Breaches quote 500 Intel + 500 Solari, MDefenseSabotage) was bought once
+  (g1342) for both g1590 / g1700 casts; Fremen earned ~0.3 Intel/s (a rebuy ~1400 s, waves 400-600 s apart) while
+  Harkonnen (no Landsraad 2) sat on 410-490 Intel unused g1040-3062. The reserve now posts the preparer's Intel gap (map
+  `bckn`) and the goods pass asks partners above TR_KEEP_INTEL for it (`tneed` / `tdec` `own kit`, after Influence,
+  before the goal needs). Check: `own kit` Intel offers to the preparer accepted, its Intel over 500 before each wave, a
+  kit cast per wave, fewer `kittimeout`. Open: the Solari half is not reserved (Fremen was Solari-bound at g2890). Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
