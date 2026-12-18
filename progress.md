@@ -61,6 +61,19 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (199) (8bebe76 + 97cc114 + d6ab707 + 2545a1c + ff56e05 + 08c4de6, unrun): assassination of a racer (user: "you
+  can be at peace and use assasins for assassination"). A faction whose decision names a racer to 30k (`vtgt` / `vtg2`,
+  any AI type) takes it as target (`opsbrain/asnrace.py`, map `asnt`): agents go to its Faction category (agents.py
+  `AG_ASN`), Cells / Assassination score above the loadout, and they may spend the Cease Fire reserve while our base is
+  not under siege. A treaty partner's assassination is no betrayal (flags 37 bit 3). Engine (REVERSING): progress per
+  day = 1 x our agents x `factor`, cap 50; the target's counter-intel agents decay the factor, an assassin sent into a
+  target village resets it to 1, and vanilla's `checkAssassins` already sends one below its difficulty threshold. So the
+  run is 16.7 days at full rate, 33.6 at the slowest resend threshold; counter-intel slows it and never stops it (an
+  earlier read of a cap was wrong, user-corrected). `asnstop` cancels and blocks the racer (map `asnx`) only when even
+  the full rate cannot finish before the racer's finish (`bkdh`); a run that lost its last cell keeps the target and
+  buys again. The target's counter-intel count is not visible to a player, so the pick does not read it. Check: `opatg`
+  with race / eta / need, `opatk` start / prog bands / done, the bands recover after a dip (resend); `asnstop` only with
+  a short `eta`; after `opatk` cancel `ic` 0, Cells / Assassination again in `opbuy` cand.
   Built (198) (1c456af + 8625e20, unrun; refines (161) and (169)): siege-join step 2a tops up a neutral village that is
   still below SIEGE_KEEP_BAR x its side after the near top-up, at any distance, from the step-0 supply-checked
   candidates; an empty vanilla pick of a neutral village is fielded by step 2a alone (`sweak` empties it only below the
@@ -145,9 +158,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   proposals and raids on the second racer's villages; the base target unchanged.
   Built (185) (ff05f52, unrun): the 15-day ops sweep keeps every loadout op priced from OPS_KEEP_INTEL 200 Intel
   (`OPS_KEPT`); it refunded a held Cease Fire at half price. 153731's other drops were the Cease Fire reserve and the
-  loadout filter, both right. Follow-up (agent on): assassination of a racer (user: "you can be at peace and use
-  assasins for assassination"; a finished one takes the target out of the match, REVERSING). Check: no refund of a held
-  op >= 200 Intel; Cease Fire cast when its gate opens.
+  loadout filter, both right. Follow-up: assassination of a racer, (199). Check: no refund of a held op >= 200 Intel;
+  Cease Fire cast when its gate opens.
   Built (184) (3c24886, unrun; refines 112940's carry design): Solari held for a waiting main-base pick
   (`reserve.held(fac, 'Solari')`) is no carry. 153731: net Solari ~0 for all, Harkonnen built no Command Post.
   Follow-up: (196). Check: carry net of the held Solari; a Command Post built at the CP cap.
