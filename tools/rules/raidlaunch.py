@@ -3,7 +3,7 @@ change): the candidate scan, force pick, test and the launch of one new raid, em
 from rules import bkstate as bks
 from rules.bkstate import plan_did
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _bk_target, _claimed
+from rules.armyclaims import _bk_target, _bk_target2, _claimed
 from rules.strat import _has_action, _press_why
 from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
 from rules.bkcamp.vstrike import vs_released, vs_yield
@@ -670,8 +670,13 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Bool', dst=rlead, value=False)
     fb.op('Call2', dst=ok, fun=helpers['dmzv'], arg0=fac, arg1=v)
     fb.op('JTrue', cond=ok, offset='dmz_lb')
-    rpl = _bk_target(fb, b, cx, fac, 'dmz_ok')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=rpl, offset='dmz_ok')
+    rpl = _bk_target(fb, b, cx, fac, 'dmz_t2')
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=rpl, offset='dmz_lh')
+    fb.label('dmz_t2')
+    # ... and of our second racer (`vtg2`, AI-POLICY "Two racers"): a Pillage cuts its Hegemony no more than the leader's
+    rp2 = _bk_target2(fb, b, cx, fac, 'dmz_ok')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=rp2, offset='dmz_ok')
+    fb.label('dmz_lh')
     fb.op('Bool', dst=rlead, value=True)
     fb.label('dmz_lb')
     _has_action(fb, b, cx, v, fac, 'Liberate', 'dmz_av', 'dmz_no')
@@ -865,6 +870,16 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JNotEq', a=rvo, b=rul, offset='ru_d')
     fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, BK_RAID_LEADER))
     fb.label('ru_d')
+    # the same for a village of our second racer (`vtg2`, AI-POLICY "Two racers"), by its own finish: a racer within BK_URG_ETA days of 30k
+    ru2 = _bk_target2(fb, b, cx, fac, 'ru2_d')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=ru2, offset='ru2_d')
+    rbe2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bke'), fb.dyn(ru2))
+    fb.op('JNull', reg=rbe2, offset='ru2_d')
+    rbq2 = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=rbq2, src=rbe2)
+    fb.op('JSGt', a=rbq2, b=b.const('f64', BK_URG_ETA), offset='ru2_d')
+    fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, BK_RAID_LEADER))
+    fb.label('ru2_d')
     # the leader's next captures (hegfinish.py `vhu1`-`vhu3` with verdict 1 / 3, the forecast of the villages its Hegemony will land): a
     # neutral one a plan member (level >= 1) can pillage ranks CAP_RAID_W x nearer, at any leader ETA. A Pillage leaves it Devastated =
     # Untargetable 20 days (REVERSING), so the leader cannot siege it meanwhile: the denial a member too weak for the base can still

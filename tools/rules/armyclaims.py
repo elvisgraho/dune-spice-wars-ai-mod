@@ -148,6 +148,24 @@ def _bk_target(fb, b, cx, fac, no):
     return ld
 
 
+def _bk_target2(fb, b, cx, fac, no):
+    """The faction's SECOND racer (map `vtg2`, rules/victory.py; docs/AI-POLICY.md "Two racers"): the other racer that is not our
+    `_bk_target`, while our level is >= 1; else jump to `no`. A war / village-denial target only: the base campaign never reads it."""
+    from rules import bkstate as bks  # bkstate imports this module
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(fac))
+    fb.op('JNull', reg=lv, offset=no)
+    li = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=li, src=lv)
+    fb.op('JSLt', a=li, b=b.const('i32', 1), offset=no)
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT2), fb.dyn(fac))
+    fb.op('JNull', reg=tv, offset=no)
+    ld = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=ld, src=b.cast(tv, 'ent.Faction'))
+    fb.op('JNull', reg=ld, offset=no)
+    fb.op('JEq', a=ld, b=fac, offset=no)
+    return ld
+
+
 def _rallying(fb, b, cx, a, t, yes, no):
     """Jump to `yes` if army a holds a live rally claim (P_RALLY: walking to a rally point) at time t, else to `no`. A protected
     marcher (bkstate `march_member`) never reads as rallying."""

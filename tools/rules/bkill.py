@@ -48,6 +48,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.bkstate import (BK_T, DAY, ETA_MAX, IMMINENT_D, H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K,  # noqa: F401
                            RACE_LEAD, RIVAL, RIVAL_KEEP, heg_contender)
+from rules.armyclaims import _bk_target2
 from rules.pairs import propose, _war_cost, _pact_quote, _reasons, PK_BKWAR, PK_TRUCE
 from rules.choam import choam_finish
 from rules.councilobj import gov_finish
@@ -676,19 +677,22 @@ def build_bkill_propose(cx, helpers):
     fb.op('Mov', dst=tq, src=b.const('f64', 0))
     xd, cd_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # x's real finish days, the leader's (ETA_MAX: unknown)
     fb.op('Mov', dst=cd_, src=b.const('f64', ETA_MAX))
-    cdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(cur))
+    rc2 = fb.reg(cx.t('ent.Faction'))  # our second racer (null: none), no truce partner
+    fb.op('Mov', dst=rc2, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT2), fb.dyn(fac)), 'ent.Faction'))
+    cdv =b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(cur))
     fb.op('JNull', reg=cdv, offset='tr_l')
     fb.op('SafeCast', dst=cd_, src=cdv)
     fb.label('tr_l')
     ti = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ti, src=b.const('i32', 0))
     b.loop_head('tr')
-    fb.op('JSGte', a=ti, b=b.field(facs, 'length'), offset='warb')
+    fb.op('JSGte', a=ti, b=b.field(facs, 'length'), offset='war2')
     fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, ti), 'ent.Faction'))
     fb.op('Incr', dst=ti)
     fb.op('JNull', reg=x, offset='tr')
     fb.op('JEq', a=x, b=fac, offset='tr')
     fb.op('JEq', a=x, b=cur, offset='tr')
+    fb.op('JEq', a=x, b=rc2, offset='tr')  # the second racer is a war target too (below), never a truce partner
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='tr')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='tr')
     # never a truce with a hegemony contender of the leader (late, within the leader's own band: bkstate `heg_contender`): the other
@@ -724,6 +728,14 @@ def build_bkill_propose(cx, helpers):
     # price (the cheapest) and no war on the leader is proposed; with none pending, the chest is the war quote, only for a
     # war the engine accepts or lacks only the Influence for (checkDeclareWar Success / MissingResources). Any other
     # refusal (grace, units in their land, ally, liege) holds no Influence: pdec's wake record waits it out.
+    # the SECOND racer (map `vtg2`, rules/victory.py; docs/AI-POLICY.md "Two racers"): the other half of the race to 30k is at war with us too
+    # while our level is >= 1, not only the leader we target (killplan 20261218-153731: Harkonnen and Smugglers fought Fremen, the ETA
+    # leader, and kept treaties with Atreides until g6500, 250 g before its Hegemony win at 29829). Its war is proposed whatever the truces
+    # wait on (a faction at war with a racer is no coalition's burden: the stance below makes it a leader for the dispatcher and the peace gate)
+    fb.label('war2')
+    r2 = _bk_target2(fb, b, cx, fac, 'warb')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, r2), offset='warb')
+    propose(fb, b, cx, fac, r2, PK_BKWAR, t)
     fb.label('warb')
     fb.op('JTrue', cond=atw, offset='end')
     fb.op('JSLte', a=tq, b=b.const('f64', 0), offset='wr_w')

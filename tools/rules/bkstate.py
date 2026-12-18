@@ -163,7 +163,9 @@ SOON_D = 'bkns'        # State -> its days
 # the faction's own victory decision (rules/victory.py): response, target, fallback, next review, what it still needs
 V_RESP = 'vobj'        # faction -> String: none / lead / accelerate / intervene / disrupt / deny
 V_TGT = 'vtgt'         # faction -> the leader the response is about (absent: none)
-V_FALL = 'vfb'         # faction -> String: the response it falls back to when this one lapses
+V_TGT2 = 'vtg2'        # faction -> the second racer (the other of the leader / its rival that is neither us nor `vtgt`; rules/victory.py, level >= 1
+                       # only; absent: none): war and village denial, never the base campaign (`_bk_target2` in rules/armyclaims.py reads it)
+V_FALL = 'vfb'       # faction -> String: the response it falls back to when this one lapses
 V_REV = 'vrev'         # faction -> game time of the next review (the incumbent's hysteresis ends there)
 V_NEED = 'vneed'       # faction -> String: what the response still needs (route / kit / villages / market / vote)
 V_DID = 'vdid'         # faction -> i32 decision id: the game second its current (response, target) began; stable across `vplan.rev`

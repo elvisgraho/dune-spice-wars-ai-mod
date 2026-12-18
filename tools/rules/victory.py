@@ -882,6 +882,25 @@ def build_victory_tick(cx, helpers):
     fb.label('v_tgx')
     b.call('haxe.ds.ObjectMap.remove', vtgt, fb.dyn(fac))
     fb.label('v_tgd')
+    # the SECOND racer (map `vtg2`, docs/AI-POLICY.md "Two racers"): a faction at level >= 1 whose target is one of the two racers (the
+    # consensus leader `bkl`, its rival `bkrv`) also fights the other one: war, no truce, its villages denied (rules/bkill.py propose,
+    # pairs.py stance, raidlaunch.py). Never the base campaign: that stays on `vtgt` (a base falls to nobody on one try, and a campaign
+    # split over two bases takes neither). State, not a faction list: the racer that is not us and not our target
+    vt2 = _global_map(fb, b, cx, bks.V_TGT2)
+    b.call('haxe.ds.ObjectMap.remove', vt2, fb.dyn(fac))
+    fb.op('JNull', reg=tg, offset='v_t2d')
+    fb.op('JSLt', a=lvl, b=b.const('i32', 1), offset='v_t2d')
+    c2 = fb.reg(cx.t('ent.Faction'))
+    for mp_ in ('bkl', bks.RIVAL):
+        nx_ = _uid('vt2n')
+        fb.op('Mov', dst=c2, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mp_), sk), 'ent.Faction'))
+        fb.op('JNull', reg=c2, offset=nx_)
+        fb.op('JEq', a=c2, b=fac, offset=nx_)
+        fb.op('JEq', a=c2, b=tg, offset=nx_)
+        b.call('haxe.ds.ObjectMap.set', vt2, fb.dyn(fac), fb.dyn(c2))
+        fb.op('JAlways', offset='v_t2d')
+        fb.label(nx_)
+    fb.label('v_t2d')
     rev = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rev, src=q)  # the stored review time when nothing changed (q read it above)
     fb.op('JFalse', cond=chg, offset='v_rv')

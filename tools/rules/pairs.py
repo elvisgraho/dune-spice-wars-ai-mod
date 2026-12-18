@@ -55,7 +55,7 @@ kind k), n / cap / oa the dmz observation and its age, s the proposal's village,
 (the occupation a truce or war would have cost), M / E the army powers, inf our Influence, res the council reserve (rules/council.py `inf_reserve`: a war other than
 the base-kill war waits, act wait why `reserve`, while inf - the engine's own quote (`_war_cost`) < res; vanilla's order war is refused the same way)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _bk_target
+from rules.armyclaims import _bk_target, _bk_target2
 from rules.bkstate import DAY, T_BUSY, V_TGT, heg_contender, plan_did
 from rules.councilobj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 from rules.commands import HOSTILE_ACTIONS, _treason_target, _treason_log
@@ -258,6 +258,14 @@ def build_pair_stance(cx, defend):
     fb.op('Mov', dst=res, src=b.const('i32', ST_LEADER))
     fb.op('JAlways', offset='nobk')
     fb.label('notl')
+    # our second racer (map `vtg2`, rules/victory.py): the other half of the race to 30k is no partner and no peace either; it reads as the
+    # leader (war proposal, no truce, the peace gate's refusal), though the base campaign stays on `bkt`
+    st2 = _uid('st2')
+    r2 = _bk_target2(fb, b, cx, 0, st2)
+    fb.op('JNotEq', a=1, b=r2, offset=st2)
+    fb.op('Mov', dst=res, src=b.const('i32', ST_LEADER))
+    fb.op('JAlways', offset='nobk')
+    fb.label(st2)
     # a coalition member is a faction PUBLICLY at war with the leader our plan names (a shared enemy now). Its own plan
     # level (`bkv`) is its private decision: it does not say whom it targets (it may name another leader, or us), so it is
     # no evidence of a common target and is never read here
