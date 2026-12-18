@@ -60,6 +60,23 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   e800bce no `bkden` with `footx` target none, Annex orders land ((104) extends it); (88) 56899c6 `cnact`
   DiplomaticCongresses picks the weakest member, `dstat` War -> Peace is that member's; (89) 514ce0a `raid start` on
   `pu1`-`pu3` villages and on neutrals near Atreides outside phases 1-3 ((101) extends it).
+  Built (182) (0a002bf, unrun; refines (157), (161), (169)): a launched siege engages at the bar it launched at.
+  `siege-engage` (rules/join.py) judged every owned village at ENTER 1.5 (x PART_X 2.0 while members were missing) while
+  the launch gate 1d judges SIEGE_FC_ENTER 1.2, or SIEGE_FC_FINISH 0.75 for the finishing Annex (`sfc` `bar : 0` is 0.75
+  truncated). 153731: Fremen's finishing Annex of Gur-nun passed at fc 84, `sengref` read M 150-431k against need
+  1.2-1.55M for 85 s, `sinc` fc 46 cancelled after Atreides' H grew 515k -> 806k. Now an owned non-main-base village
+  engages at `emit_fc_bar` (the gate's call); PART_X, neutral, sietch and main-base bars unchanged. Follow-up (agent
+  on): where the 290k Atreides armies the gate's forecast did not see came from, and whether a siege facing a growing
+  side commits or leaves before `sinc`. Check: `sengref` `need` / H = 1.2 (0.75 finishing), x2 when `part` > 0;
+  `sengage` follows the last member reaching ENGAGE_R when M/H meets it.
+  Built (181) (00e495d, unrun; refines (171)): `clear_idle_alarm` also treats a main base as under attack when
+  `bkstate.own_base_siege` says so (in a fight below full life, or an at-war force at its door that its side does not
+  hold), not only on the siege flags. 153731: Fremen's Tabr went 97 -> 92% under Atreides' strike with no `isUnderSiege`
+  / besieger / occupier and `dquiet` n 19 emptied the Defense; the 5 prio-10 Defenses that ended within ~1 s were the
+  engine's own Success / Cancel on siege-flag flicker (it ends any Defense without a siege flag within 0.5 s), not a
+  loop. Follow-up (agent on): a lasting fight order for the idle armies near a base hit without a siege flag, plus
+  re-recruiting. Check: no `dquiet` while the base loses life; `sgnear` / `sgfc` rows with the kept Defenses; `dquiet`
+  still for a quiet base with rebels near.
   Built (180) (7662e59, unrun): the leader ballot (`rules/councillead.py` `emit_lead_ballot`, from
   `councilprop.emit_free_ballots`): a trailing faction with no council objective backs the public leader (`bkl`) on the
   Malus faction votes ArchitecturalSurveys / VehicleRegulation / SaleIncentive / ControlledMarkets (a faction vote's
