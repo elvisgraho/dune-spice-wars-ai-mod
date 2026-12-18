@@ -693,7 +693,9 @@ WZB_T = 5          # s: diagnostic `wzb` row (fight balance raw / adjusted) per 
 SIEGE_INC_T = 60   # s: fight retreat `sinc`: the horizon of a running siege's forecast (who can reach the village in a minute; the capture's remaining time when shorter, heal/siegekeep.py)
 SIEGE_KEEP_BAR = 0.75  # ... the siege's own armies / their side (armies, turrets, militia, forecast.py) below this: the whole
                    # siege leaves at once (balance 0, the latch). The launch bar is SIEGE_FC_ENTER 1.2 over the whole window; the
-                   # engine's balance goes with n^3.8 (0.75 -> ~0.33), so a siege above it stays and fights
+                   # engine's balance goes with n^3.8 (0.75 -> ~0.33), so a siege above it stays and fights; a bar for STAYING, never for
+                   # launching: an owned village launches at SIEGE_FC_ENTER (rules/siege.py gate 1d) and a neutral one at the same bar
+                   # (join.py steps 2a / 4, annex/powerdrop.py; 164535: neutral launches at 0.75-0.9 lost armies)
 SINC_T = 3         # s: `sinc` judges an order at most this often (a held verdict rides the RETREAT_LATCH_T latch)
 PURSUIT_STALE = 3  # s: a warzone record not refreshed for this long belongs to an earlier fight (the balance is read
                    # every tick while the fight runs)

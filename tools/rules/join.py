@@ -38,8 +38,8 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
        (a sietch / renegade base: and the army floor of 3.):
        a short militia fight, while the rest stays free for parallel captures (joining everyone sent 8 armies to a
        33k militia at match start and made captures sequential).
-    2a. a neutral village still below SIEGE_KEEP_BAR x its side after that (step 4's test): the same loop at any distance, to that
-       bar only; its candidates already passed step 0's supply check (the engine's own, the walk fails it for armies ~350 away at supply 240);
+    2a. a neutral village still below the launch bar x its side after that (step 4's test; the bar the gate judges an owned village
+       at, SIEGE_FC_ENTER, SIEGE_FC_FINISH for the finishing Annex: emit_fc_bar): the same loop at any distance, to that bar only; its candidates already passed step 0's supply check (the engine's own, the walk fails it for armies ~350 away at supply 240);
     2b. an owned village the launch gate passed (maps `sfp` / `sfb`, rules/siege.py 1d): the nearest armies of the gate's pool (any
        distance, rules/fieldable.py) not yet in the pick are added until our power x terrain + the joint press reaches the gate's bar x their side; the pool spent below it -> empty pick, `sweak` (the order fields what the gate judged; no JOIN_R: vanilla has none);
     4. a sietch / renegade base still below ENTER x that side / terrain after joining (our measure; vanilla's own
@@ -376,12 +376,14 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     # candidates that passed step 0 (vanilla's idle list less the armies whose walk fails the supply check) and the loop's own supply,
     # fight and claim tests. Match 153731: Harkonnen's Annex of Sablat g4491-5323, `pick` cand 8 sel 4 (the four left stood beyond JOIN_R),
     # `sweak` M 117k against H 308k x the bar, while free armies stood idle; it launched only when H fell
+    lbar = fb.reg(cx.t('f64'))  # a neutral village's LAUNCH bar (the owned gate's: SIEGE_FC_ENTER, the finishing Annex SIEGE_FC_FINISH), not the keep's
+    emit_fc_bar(fb, b, cx, fac, None, lbar)
     fb.op('JTrue', cond=wide, offset='jdone2')
     fb.op('JNotNull', reg=tfw, offset='jdone2')
     fb.op('JNull', reg=st, offset='jdone2')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='jdone2')
     fb.op('JSGt', a=jmin, b=b.const('i32', 0), offset='jdone2')
-    fb.op('Mul', dst=q, a=h, b=_ratio(fb, b, SIEGE_KEEP_BAR))
+    fb.op('Mul', dst=q, a=h, b=lbar)
     fb.op('SDiv', dst=q, a=q, b=tf)
     fb.op('JSGte', a=m, b=q, offset='jdone2')
     fb.op('Bool', dst=wide, value=True)
@@ -432,16 +434,21 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     # 4. a sietch / renegade base the joined force can't take at SITE_REQ by our measure (the one siege-engage judges):
     # empty pick (vanilla's own estimate passed Smugglers' whole army, 10 armies, 6 of them Sneaks / Demos / a
     # Drone, at 1.42 on Qaf-tah's 289k militia: -80% in 19 s; Ubanim at 2.1 x terrain 1.3 won)
-    # a neutral village (no owner, not a main base): the same empty pick below SIEGE_KEEP_BAR x its side, the bar of the siege keep
-    # (heal/siegekeep.py `sinc`) that cancels the order on arrival otherwise (match 140258: Harkonnen's 7 Annexes of Tuoin sized at
-    # M / H 0.34-0.74 over 90 s, `sinc` fc 43-61 at contact, Smugglers' at fc 65; the launch gate 1d judges only owned villages, so
-    # nothing else compared the force with the keep). Log `sweak` like the sietch's
+    # a neutral village (no owner, not a main base): the same empty pick below the LAUNCH bar x its side (emit_fc_bar: the owned gate's
+    # bar), not the keep's SIEGE_KEEP_BAR (heal/siegekeep.py `sinc`: the bar a RUNNING siege stays at, below the launch bar on purpose).
+    # 140258: Harkonnen's 7 Annexes of Tuoin sized at M / H 0.34-0.74 were cancelled by the keep on arrival, so the pick was emptied
+    # below the keep's bar; 164535 showed that bar is too low to launch at: neutral Annexes launched at M / H 0.75-0.9 lost armies or the
+    # order (Smugglers' Shatar 0.81 11 -> 4, Hay-ur 0.91 12 -> 5, Arkanim 0.79 7 -> 4, Harkonnen's Eshsud 0.75 10 -> 7, Pelesek 0.76
+    # cancelled after 82 s, Fremen's Alifras 0.76 cancelled after 44 s). H here is the forecast's side: the armies that can reach the
+    # village within the window fight the order (the militia alone read 40-65k of H 240-550k). The top-up above takes every free
+    # candidate to this bar; short of it with none left the order does not go, and goes when that side leaves or armies free up
+    # (Pelesek: H 442k at 0.76, relaunched at H 96k). Log `sweak` like the sietch's
     e = fb.reg(cx.t('f64'))
     fb.op('JSGt', a=jmin, b=b.const('i32', 0), offset='jw_site')
     fb.op('JNotNull', reg=tfw, offset='jlog')
     fb.op('JNull', reg=st, offset='jlog')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='jlog')
-    fb.op('Mul', dst=e, a=h, b=_ratio(fb, b, SIEGE_KEEP_BAR))
+    fb.op('Mul', dst=e, a=h, b=lbar)
     fb.op('SDiv', dst=e, a=e, b=tf)
     fb.op('JSGte', a=m, b=e, offset='jlog')
     fb.op('JAlways', offset='jw_empty')
