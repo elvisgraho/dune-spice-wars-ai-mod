@@ -36,6 +36,9 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
        (a sietch / renegade base: and the army floor of 3.):
        a short militia fight, while the rest stays free for parallel captures (joining everyone sent 8 armies to a
        33k militia at match start and made captures sequential).
+    2b. an owned village the launch gate passed (maps `sfp` / `sfb`, rules/siege.py 1d): the nearest armies of the gate's pool (any
+       distance, rules/fieldable.py) not yet in the pick are added until our power + the joint press reaches the gate's bar x their side
+       / terrain; the pool spent below it -> empty pick, `sweak` (the order fields what the gate judged; no JOIN_R: vanilla has none);
     4. a sietch / renegade base still below ENTER x that side / terrain after joining (our measure; vanilla's own
        estimate passes picks ours puts at 1.4) -> empty pick, logs `sweak` (vanilla: NotEnoughArmies / recruits).
     Simulated picks (simulatePendingArmies: counts armies in recruitment) pass through unchanged. Logs `join` when
@@ -347,6 +350,46 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.op('Add', dst=m, a=m, b=p)
     fb.op('JAlways', offset='jo')
     fb.label('jdone')
+    # 2b. an owned village the launch gate passed: the order fields what the gate judged. The gate read our side over the pool of
+    # armies a siege order can take that are in time (rules/fieldable.py, any distance: vanilla's pick has no radius), map `sfp`, and
+    # its bar `sfb`; the near top-up above stops at JOIN_R, so a launch passed at 765k marched at 353k (match 140258, Smugglers'
+    # Liberate of Hay-ur g6889, fc 186 vs the order's M 353k / H 411k). Here the nearest pool armies not yet in the pick are added
+    # (supply and walk were checked by the pool) until our power + the joint press reaches the bar x their side / terrain; a pool
+    # that cannot reach it empties the pick, like step 4's `sweak` (the gate read a side the order cannot field)
+    tu_pool = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sfp'), fb.dyn(s))
+    fb.op('JNull', reg=tu_pool, offset='tu_done')
+    tu_bar = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sfb'), fb.dyn(s))
+    fb.op('JNull', reg=tu_bar, offset='tu_done')
+    tu_arr = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('SafeCast', dst=tu_arr, src=tu_pool)
+    tu_b, tu_e, tu_j, tu_m = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('SafeCast', dst=tu_b, src=tu_bar)
+    for mk_ in ('sfp', 'sfb'):  # one launch's record
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, mk_), fb.dyn(s))
+    fb.op('JNull', reg=tu_arr, offset='tu_done')
+    fb.op('Mul', dst=tu_e, a=h, b=tu_b)
+    fb.op('SDiv', dst=tu_e, a=tu_e, b=tf)
+    fb.op('Call3', dst=tu_j, fun=helpers['joint'], arg0=fac, arg1=s, arg2=t_true)
+    b.loop_head('tu_h')
+    fb.op('Add', dst=tu_m, a=m, b=tu_j)
+    fb.op('JSGte', a=tu_m, b=tu_e, offset='tu_done')
+    fb.op('Null', dst=best)
+    fb.op('Mov', dst=bd, src=big)
+    ta_ = _army_loop(fb, b, tu_arr, b.field(tu_arr, 'length'), i, 'tl', 'tpick')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', res, fb.dyn(ta_)), offset='tl')
+    fb.op('Mov', dst=dd, src=b.call('ent.Entity.getDistTo', ta_, s))
+    fb.op('JSGte', a=dd, b=bd, offset='tl')
+    fb.op('Mov', dst=best, src=ta_)
+    fb.op('Mov', dst=bd, src=dd)
+    fb.op('JAlways', offset='tl')
+    fb.label('tpick')
+    fb.op('JNull', reg=best, offset='jw_empty')  # the pool is spent below the bar
+    b.call('hl.types.ArrayObj.push', res, fb.dyn(best))
+    fb.op('Incr', dst=added)
+    fb.op('Call1', dst=p, fun=pw, arg0=best)
+    fb.op('Add', dst=m, a=m, b=p)
+    fb.op('JAlways', offset='tu_h')
+    fb.label('tu_done')
     # 4. a sietch / renegade base the joined force can't take at SITE_REQ by our measure (the one siege-engage judges):
     # empty pick (vanilla's own estimate passed Smugglers' whole army, 10 armies, 6 of them Sneaks / Demos / a
     # Drone, at 1.42 on Qaf-tah's 289k militia: -80% in 19 s; Ubanim at 2.1 x terrain 1.3 won)

@@ -7,11 +7,12 @@ aimod_field(fac, s, T, kind) -> ArrayObj of fac's armies in the pool of a `kind`
   order whose priority is >= the action's `aiPrio` (Annex 3, Pillage / Liberate 1, Raze 4) or in a Military order in Action at a
   besieged structure. An army in a lower-priority order (a Resupply, prio 0) is free, and the siege takes it. Called raw: none of
   the pick's wrappers' rows are written;
-- then what the siege pick wrapper (heal/picks.py `_pick_life_wrapper`, tag siege) removes: life under PICK_LIFE and not fighting, an
-  army held by a task claim above SIEGE_P, a harvester;
+- then what the siege pick wrapper (heal/picks.py `_pick_life_wrapper`, tag siege) removes: life under PICK_LIFE, an
+  army held by a task claim above SIEGE_P, a harvester; and an army in a fight (killplan 061533: micro owns it, it can't march);
 - its walk passes vanilla's siege supply check (aimod_vsupd, the one siege-join and the raid launch ask).
-The pick has no distance limit (pickUnits takes the idle list in order until its balance is met; the siege-join's JOIN_R only limits
-its top-up), so the pool is every such army in time, not those near the village. Match 140258, Smugglers' Liberate of Hay-ur: the
+The pick has no distance limit (pickUnits takes the idle list in order until its balance is met), so the pool is every such army in
+time, not those near the village. The gate stores it (map `sfp`) with its bar (`sfb`) when it passes, and the siege-join's step 2b adds
+from it, nearest first, until the order's side reaches the bar: the order fields what the gate judged. Match 140258, Smugglers' Liberate of Hay-ur: the
 gate read ours 765k (every army that could walk there in the window, fc 186) and the order took 11 armies worth 353k vs 411k.
 Null on any error (the forecast then counts every army in time, as before)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -45,10 +46,11 @@ def build_field(cx, helpers):
     a = _army_loop(fb, b, idle, b.field(idle, 'length'), j, 'a', 'ret')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='a')
     fb.op('Mov', dst=ae, src=a)
-    # the pick wrapper's own removals: worn (not fighting) and held by a task claim above a siege
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='nolife')
+    # an army in a fight is no part of it: micro / strike / flee own it and it can't march (killplan 061533: Fremen's Annex of Kul-Al'nin
+    # lost 3 fighting joiners to Flee / ArmyFight, cancelled in Regroup; the siege-join leaves such an army out too)
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='a')
+    # the pick wrapper's own removals: worn, and held by a task claim above a siege
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ae), b=_ratio(fb, b, PICK_LIFE), offset='a')
-    fb.label('nolife')
     _claimed(fb, b, cx, a, b.const('f64', SIEGE_P), t, 'a', 'cfree')
     fb.label('cfree')
     fb.op('Call3', dst=d, fun=helpers['eta'], arg0=0, arg1=ae, arg2=1)
