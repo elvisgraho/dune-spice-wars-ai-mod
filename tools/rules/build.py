@@ -423,7 +423,7 @@ def build_spice_first(cx, helpers, new_ids, inner):
     the Refinery base + aiWeight 10, below village-bonus buildings (upgrade factor x 10) and under-produced resources.
     Refinery not buildable (notForFactions Fremen / Vernius, locked, occupied): untouched. Full village without one
     (VillageUpgradesLimitReached): when the Refinery is affordable now the first of TURRET_DEMOLISH present is demolished
-    (log `sdem` f, s, k; map `sres` village -> when), and for TRES_T s every other pair there is NaN. A remote village that wants
+    (log `sdem` f, s, k; map `sres` village -> when; affordable at the Refinery's own aiPrio REFINERY_PRIO), and for TRES_T s every other pair there is NaN. A remote village that wants
     an Airfield (airfield-steer's test) builds that first: untouched until its Airfield stands or goes up (log `rfaf`
     s). Log `rfirst` (s, sc vanilla) once per village per 60 s. Fails safe: inner's score on error."""
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
@@ -523,7 +523,9 @@ def build_spice_first(cx, helpers, new_ids, inner):
     cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
     fb.op('CallN', dst=cost, fun=gc.findex.value, args=[up, refinery] + gcn)
     fb.op('JNull', reg=cost, offset='rnl')
-    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', 3)))
+    # the Refinery's own aiPrio (data 4): vanilla's reservations count strictly above it. Priority 3 counted the Refinery
+    # reservations of every discovered spice field (400 each, prio 4), so full spice villages blocked each other (144005)
+    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', REFINERY_PRIO)))
     fb.op('JNull', reg=miss, offset='safford')
     fb.op('JSGt', a=b.field(miss, 'length'), b=b.const('i32', 0), offset='rnl')  # not affordable now: keep what stands
     fb.label('safford')

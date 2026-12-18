@@ -282,6 +282,7 @@ STAND_R = 200      # turret steering (rules/build.py): at-war power within this 
 STAND_MIN_H = RALLY_MIN_H  # ... at least this ...
 STAND_T = 30       # s: ... standing there this long (a passing army is no standoff) ...
 SPICE_FIRST_W = 100  # spice-first: a spice village's Refinery scores vanilla + this until it has one (rules/build.py)
+REFINERY_PRIO = 4  # data building.Refinery props.aiPrio: spice-first's affordability test counts reservations above it
 STAND_BONUS = 100  # ... lifts MissileBattery there to vanilla score + this (vanilla building scores ~10-40)
 TURRET_EXPOSED = 2  # turret-steer: our village whose zone borders this many zones held by at-war factions is a front
                     # village: it gets a MissileBattery (+STAND_BONUS) without waiting for a standing stack (user:
