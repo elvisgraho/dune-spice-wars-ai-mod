@@ -106,7 +106,8 @@ from rules.authbuild import build_auth_build
 from rules.mainrank import build_main_rank
 from rules.reserve import build_reserve_hold
 from rules.solcarry import build_sol_recruit, build_sol_balance
-from rules.econ import build_econ_score, build_bres, build_demo_gate, build_goal_smooth, build_pcdump
+from rules.econ import build_econ_score, build_bres, build_demo_gate, build_goal_smooth
+from rules.pcdump import build_pcdump
 from rules.ride import build_wplan, build_wride, build_ride_tick
 from rules.ops import *  # noqa: F401,F403
 from rules.fopen import *  # noqa: F401,F403
