@@ -44,6 +44,9 @@ Launch: the packs arrive together within their walk difference (the sync above);
 enemy ground is inefficient), a pack strong enough alone goes alone, and one ForcePeace (Atreides, 100 Influence, one faction) then ends one member's
 siege, not the strike (125938: Smugglers sieged Sadram alone g7015-7055, `footalt` Success, ForcePeace g7060, 650 Influence left for six more).
 
+One besieger (`vs_back`, the V keep in `_emit_vstrike`): a structure has one besieging faction, so a partner's siege of V is the strike's siege; our members back it with a direct ArmySiege within
+BC_DR_AT (no AIOrder: vanilla's w 7 cancel does not apply; they fight V's defenders and conquer when the besieger's armies are gone) and V's clock restarts while a partner or we besiege it.
+
 Log `bcamp` act `vstrike` (f, vd, tf, tgt V, hw its Hegemony weight), once per VS_LOG_T s per faction; the capture logs the usual `footx` /
 `footcap` (with `tu` the turret cover and `jc` the partners' credit) / `footgo` / `footann` rows."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -124,6 +127,22 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     fb.op('JNull', reg=cur, offset=u + 'pk')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', cur), b=ldn, offset=u + 'pk')  # lost (or Liberated): the next one
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', cur, fac), offset=u + 'pk')
+    # a live siege of V by us or by a partner (at war with the leader, not with us) keeps V and restarts its clock: a structure has one besieging
+    # faction (REVERSING "Siege of a main base"), so the strike's siege is somebody's, whoever's order or pack it is, and the others back it
+    # (muster fs loop, `vs_back`); a stale clock must not swap V under the one siege that runs (140258 Hay-ur: Smugglers' Liberate began g6889,
+    # no `bcffgo` for V, so the clock counted a siege nobody launched)
+    vsg = b.field(b.cast(cur, 'ent.Structure'), 'siege')
+    fb.op('JNull', reg=vsg, offset=u + 'ns')
+    bf = b.field(vsg, 'besiegingFaction')
+    fb.op('JNull', reg=bf, offset=u + 'ns')
+    fb.op('JEq', a=bf, b=fac, offset=u + 'ls')
+    fb.op('JEq', a=bf, b=ldn, offset=u + 'ns')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, bf, ldn), offset=u + 'ns')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, bf), offset=u + 'ns')
+    fb.label(u + 'ls')
+    b.call('haxe.ds.ObjectMap.set', vtm, fb.dyn(ldn), fb.dyn(t))
+    fb.op('JAlways', offset=u + 'use')
+    fb.label(u + 'ns')
     pgo = _age(fb, b, cx, vtm, ldn, t, u + 'use')
     fb.op('JSLt', a=pgo, b=b.const('f64', VS_STALE_T), offset=u + 'use')
     # held VS_STALE_T s: a pack launched on it within that time keeps it, else the next best (this one skipped)
@@ -198,6 +217,30 @@ def vs_if(fb, vsm, x, y, target=None, mov=None):
         fb.op('JAlways', offset=target)
     else:
         fb.op('Mov', dst=mov[0], src=mov[1])
+    fb.label(skip)
+
+
+def vs_back(fb, b, cx, fac, vsm, x, fsv, n, nxt):
+    """Muster, backing a partner's siege of the leader's village `fsv` (the fs loop; the pick ended `footx` why 1), army `x`: in a village strike
+    (`vsm`) an army within BC_DR_AT of it gets ArmySiege on it at the capture's cadence (idle: BC_DR_T, busy: BC_DR_BUSY_T) and the muster's
+    loop goes on at `nxt`; `n` (i32 register) counts it as sent. Outside a strike, and farther out, nothing here: the walk to the ring follows.
+    Why: a structure has one besieging faction (REVERSING "Siege of a main base"; vanilla cancels a second faction's siege order at once, `tcan`
+    w 7, 140258 Fremen's Liberate of Hay-ur g6890.6), but a direct ArmySiege is no order: it attacks the village's defenders (an army that
+    attacks the owner enters `besiegers`), conquers only while its faction is the besieging one, and does so as soon as the first besieger's
+    armies are gone (REVERSING "ArmySiege ends"). So the backer fights V's defenders with the besieger and steps in when it falls, instead of
+    standing at the ring on enemy ground losing supply (user: gathering and waiting on enemy territory is inefficient)."""
+    skip = _uid('vsb')
+    fb.op('JFalse', cond=vsm, offset=skip)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, fsv), b=b.const('f64', BC_DR_AT), offset=skip)
+    fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', x), offset=skip + 'i')  # idle: now; busy: every BC_DR_BUSY_T
+    _throttle(fb, b, cx, 'bcffb', x, BC_DR_BUSY_T, nxt)
+    fb.label(skip + 'i')
+    _throttle(fb, b, cx, 'bcffs', x, BC_DR_T, nxt)
+    e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=e, src=x)
+    _do_on(fb, b, cx, e, 'ArmySiege', fsv, fac)
+    fb.op('Incr', dst=n)
+    fb.op('JAlways', offset=nxt)
     fb.label(skip)
 
 
