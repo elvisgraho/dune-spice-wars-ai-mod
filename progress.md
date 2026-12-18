@@ -600,7 +600,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (3) post-kill `vdec intervene` held g3020-3960 on `kd` 3 d while the real go took ~30 days (kittimeout, kabort g3795),
   `disrupt` only at el 1; (4) Smugglers' Qadwaz Liberate raid sat 110 g at supply 6-34, lost 3 of 11, took nothing;
   (5) Atreides' Landsraad infiltration fell 2 -> 1 at the g2101 agent re-offer, Cease Fire refunded g2266 and never
-  castable on the base. Not exercised: `astick` structure, `wcut`, `ayield`, `astall`, `dr_jn`, raid abort annex. Micro flee
+  castable on the base. Not exercised: `astick` structure, `wcut`, `ayield`, `astall`, `dr_jn`, raid abort annex.
+  Built (1) (81283a0, unrun): `_rt_homehold` never ran because `mbd` was set only on the raw 1.0 (no enemy) path; a
+  real base fight ends at `_rt_log`, so vanilla's retreat cancelled the priority-10 Defense orders (94 `stop src
+  unitMicroManagement`) and `mblock` (185) kept fled armies out. `heal/homehold.py` `_rt_mbd` now sets it after
+  `_rt_latch` on every path (a priority >= 10 Defense for a structure within FLEE_R of the fight, armies still walking
+  in or one of ours there on it); retreat.py 1298 -> 1269 lines. Check (killplan): `stay why home`, Defense order
+  lifetimes, few `stop src unitMicroManagement`, Atreides `micro` Attack over Flee near the base, `mblock` down. Open
+  (live): whether the walkers arrive in time; the warzone balance still counts only FLEE_R. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
