@@ -1083,6 +1083,7 @@ CN_CUT_MARGIN = 10    # votes: slack above the opposition's reach (+ the tie-bre
 CN_VOTED = 'cnvt'     # map: faction -> f64 number of the council whose Votes phase our placeVotes wrapper already ran its full logic for (later calls of the phase only re-read the open ballot: `lost` / `cut` / `topup`)
 CN_TENT_MARGIN = 30   # votes: what a faction that has placed a ballot but not committed may still move onto the choice we face (`lost` / `cut` / `topup`: its ballot on the open tally counts as cast, plus this); one that has placed nothing counts its whole `getFactionVotesLeft`. A guess, 3 vote steps
 CN_TOPUP_MAX = 60     # votes: the most a ballot is raised by one `topup` (the last faction to commit, `cnact` act `topup`); also bounded by `getFactionVotesLeft` and by the Influence above the reserve. A guess
+CN_SURPLUS_KEEP = 0.75  # share of the Influence cap (`getMaxResStock`) a faction keeps as its ballot bank before it buys a charter onto the agenda with the rest (rules/councilinv.py `emit_surplus_invest`; govlead 065454: all four sat at their cap nearly all game)
 CN_PURSUE_MARGIN = 200  # votes: slack above the opposition's reach (open votes + what the uncommitted factions may still cast, + the tie-breaker) that a `pursue` Governor ballot asks for instead of every vote the engine takes (rules/councilpool.py `emit_pursue_ask`; govlead 012646: 1250 of 1250 paid against ~150 real opposition left 210 for the next council's LossOfRights, lost 343-335). Covers what ballots still to come may add; a guess
 
 # ---- mixed play (rules/vgate.py)

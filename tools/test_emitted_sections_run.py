@@ -2727,7 +2727,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertEqual(len([r for r in logs if r.get('e') == 'cnobj']), 1)
 
     def _council_estimate(self, response, scores, factions=2, gov_score=None, tgt_route='gov', rival_ai=False, votes=300,
-                          inf=100.0, increment=7):
+                          inf=100.0, increment=7, eligible=None):
         """The estimate pass with a rival (Harkonnen; processed first so its public eligibility is known when ours runs) and
         a faction of ours (Atreides) whose response is `response` (None: no response yet): (the clicks made, the maps, the
         log rows, us, rival). `scores` maps the charters offered to their investment scores."""
@@ -2744,7 +2744,7 @@ class EmittedSectionsRun(unittest.TestCase):
                        lambda rm: Arr([Obj(id=k) for k in scores]),
                    'logic.state.ResolutionManager.getCharterOwner': lambda rm, k: Obj(kind='Corrino'),
                    'logic.state.ResolutionManager.getGovernorRemainingTime': lambda rm: 600.0,
-                   'logic.state.ResolutionManager.isEligible': lambda rm, f, row: True,
+                   'logic.state.ResolutionManager.isEligible': lambda rm, f, row: eligible is None or eligible(f, row),
                    'logic.state.LandsraadManager.isCharterEligible': lambda lm, row: True,
                    'logic.state.LandsraadManager.isInCouncil': lambda lm: False,
                    'logic.state.LandsraadManager.getRemainingStateTime': lambda lm: 300.0,
@@ -2808,6 +2808,23 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.assertTrue(all(f is us and k == 'Rival' for f, k in invested))
                 blocks = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'block']
                 self.assertEqual(len(blocks), len(invested))
+
+    def test_council_surplus_buys_a_charter_it_can_win_only_from_the_influence_above_its_floor(self):
+        # a faction with no objective, Influence above 75% of its cap and a charter only it is eligible for buys that charter
+        # (Governor excluded, `surp` rows = clicks); not under the floor, not when a rival eligible for it has the votes, not
+        # while the Governor charter is banked. Whether it is a good purchase is judged live.
+        only_us = lambda f, row: f['kind'] == 'Atreides'
+        for name, inf, scores, elig, votes, want in (
+                ('buys', 1190.0, {'DuneGovernor': 0, 'CouncilSpeaker': 0}, only_us, 300, 1),
+                ('under the floor', 100.0, {'DuneGovernor': 0, 'CouncilSpeaker': 0}, only_us, 300, 0),
+                ('rival eligible', 1190.0, {'DuneGovernor': 0, 'CouncilSpeaker': 0}, None, 300, 0),
+                ('governor banked', 1190.0, {'DuneGovernor': 60, 'CouncilSpeaker': 0}, only_us, 300, 0)):
+            with self.subTest(name):
+                invested, maps, logs, us, _ = self._council_estimate(None, scores, inf=inf, eligible=elig, votes=votes)
+                self.assertEqual(len(invested), want)
+                self.assertTrue(all(f is us and k == 'CouncilSpeaker' for f, k in invested))
+                rows = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'surp']
+                self.assertEqual(len(rows), len(invested))
 
     def _council_ballot(self, obj, kinds, choices, pv=30, target=True, reserve=0.0, side=None, minors=None, left=80,
                         committed=False, third_obj=None, war=None, level=None, third_war=False, cg_pv=0, again=False):
