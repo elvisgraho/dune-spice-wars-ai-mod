@@ -573,6 +573,7 @@ def _emit_phase(c):
         fb.op('JTrue', cond=anv, offset=ok_)
         fb.op('JTrue', cond=kit, offset=ok_)
         fb.op('JTrue', cond=urg, offset=ok_)
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_WANT), fb.dyn(be), fb.dyn(t))  # the strike is due and waits for a kit: the preparer buys it now (buying.py)
         # the long wait only while the soonest member can pay Defense Breaches inside it (its ETA, `kit_eta`, within what the wait
         # has left: killplan 5df0e23c, Smugglers 367 Intel of 500 at +0.13/s waited the whole 600 s for nothing); else the short one
         lim = fb.reg(cx.t('f64'))
