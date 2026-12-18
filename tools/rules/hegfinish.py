@@ -60,13 +60,17 @@ VH_VALS = ('vhw1', 'vhw2', 'vhw3')   # faction -> hegemony the k-th capture adds
 VH_LIVE = ('vhl1', 'vhl2', 'vhl3')   # faction -> 1 when the k-th capture has a live Annex behind it (an order of the faction in
 #                                      Preparation..Action on that village, or its own Annex occupation running there); absent: a guess
 VH_AUTH_CAP = 500    # the Authority stock's cap (GENERAL "Authority": sitting at the 500 cap wastes income; every faction's `econ au` tops out there)
-VH_STOCK_PRIOR = 200  # Authority a faction still holds right after it bought a capture, the start of the public stock estimate (the stock is
-#                      intel): 37 purchases (an `econ` `au` drop over 40 within 200 g) of killplans 082449 and 061533, all four factions: the
-#                      stock after the purchase had quartiles 66 / 99 / 196 (mean 137, max 380). The UPPER quartile, because a leader's finish must
-#                      read early, not late (a stall is an AI defect: Built (73)). A guess slot's Authority wait is (cumulative cost - S) / income
-#                      with S = min(VH_AUTH_CAP, VH_STOCK_PRIOR + income x days idle); the old "income since the last capture" alone read Fremen's
-#                      448 banked as ~190 (killplan 061533 g3870: fin 31 vs 7 real). Annex occupations run in parallel (061533 Fadak apay g4008 and
-#                      Alifiel g4030 overlapped), so a stock that covers several slots lands them together, limited by the armies and the Authority
+VH_STK = 'vhstk'   # faction -> the PUBLIC ledger of its Authority stock (the stock itself is intel: information AuthorityStock). Public bookkeeping:
+#                    it starts at the cap (every faction holds VH_AUTH_CAP at the start: `econ` `au` 500 in all three killplans), grows by the
+#                    faction's income (`getCachedResNetProd`, public, as `_tail` reads it) capped at VH_AUTH_CAP, and pays the Annex cost
+#                    (`_annex_cost`, the engine's own with the faction's modifiers) of every capture first SEEN running (a Peaceful
+#                    Annexation's cost is paid at its start, an Annex occupation's at its siege). A guess slot's Authority wait is then
+#                    (cumulative cost - ledger) / income. It replaces `S = min(cap, 200 + income x idle days)` (Built (80), 464f793): a
+#                    prior of 200 after a purchase read the second village of an income-bound faction as free, and the finish landed three
+#                    guess slots together (killplan 20261218-091121 Atreides, `econ` `au` 3 / 19 / 36 / 51 right after its four purchases, 8-9
+#                    Authority a day, Annex ~120-185: `fin` 1-7 against 14-39 real days, the kill rejected for a leader that was 20 days out)
+VH_STT = 'vhstt'   # faction -> game time the ledger was last brought forward
+VH_PAID = 'vhpd'   # faction -> ObjectMap village -> game time its running capture was charged to the ledger (removed when it is the faction's)
 VH_ORDER_GAP = 10.7  # days between one faction's Annex orders (8 orders over 4 factions in 641 s of
 #                      killplan 20261217-223720; Atreides' five villages g2761-3693 of killplan 20261218-000633 came every 10.4 days).
 #                      Past the listed capture slots the faction goes on taking one village (the map's village amount) per this (`_tail`)
@@ -83,7 +87,7 @@ PA_DAYS = 5        # D ability `PeacefullyAnnex` otherEffects `CaptureDuration` 
 PA_KIND = 'PeacefullyAnnex'  # `CaptureComponent.captures` entry kind (`Structure.capture`; REVERSING "Peaceful annexation")
 VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
 VH_ACT = 'vhact'   # faction -> game time of its last PUBLIC capture activity: a village gained (`VH_OWN` count rose) or an Annex occupation / Peaceful
-#                    Annexation of its running (public scan). The days since (`vheg` `ix`) are the idle part of the public stock estimate (`VH_STOCK_PRIOR`).
+#                    Annexation of its running (public scan). The days since are logged as `vheg` `ix`.
 VH_OWN = 'vhown'   # faction -> number of villages it owned at the last public scan (a rise is a capture landed)
 
 
@@ -399,12 +403,30 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     fb.op('JSGte', a=aprod, b=_ratio(fb, b, 0.01), offset=ok)
     fb.op('Mov', dst=aprod, src=_ratio(fb, b, 0.01))
     fb.label(ok)
+    stk = fb.reg(cx.t('f64'))  # the public Authority ledger (VH_STK), brought forward by the income since the last scan
+    if pub:
+        sn_ = _uid('vhsn')
+        fb.op('Mov', dst=stk, src=b.const('f64', VH_AUTH_CAP))
+        sv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STK), fb.dyn(x))
+        fb.op('JNull', reg=sv_, offset=sn_)
+        fb.op('SafeCast', dst=stk, src=sv_)
+        tv_, dt_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STT), fb.dyn(x)), fb.reg(cx.t('f64'))
+        fb.op('JNull', reg=tv_, offset=sn_)
+        fb.op('SafeCast', dst=dt_, src=tv_)
+        fb.op('Sub', dst=dt_, a=t, b=dt_)
+        fb.op('SDiv', dst=dt_, a=dt_, b=b.const('f64', DAY))
+        fb.op('Mul', dst=dt_, a=dt_, b=aprod)
+        fb.op('Add', dst=stk, a=stk, b=dt_)
+        fb.op('JSLte', a=stk, b=b.const('f64', VH_AUTH_CAP), offset=sn_)
+        fb.op('Mov', dst=stk, src=b.const('f64', VH_AUTH_CAP))
+        fb.label(sn_)
     fb.op('Mov', dst=cum, src=b.const('f64', 0))
     j, i2 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     we, ae, ve = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
     picked = []
     due = _fac_map(fb, b, cx, VH_DUE + sfx, x)  # village -> the earliest landing game time forecast for x (the overdue clock below)
     seen = _fac_map(fb, b, cx, VH_SEEN + sfx, x)  # village -> game time x's capture of it was last seen executing
+    paid = _fac_map(fb, b, cx, VH_PAID, x) if pub else None  # village -> game time its running capture was charged to the ledger
     ckm, uam, pkm = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # what decided each slot's day; the Peaceful slots (logged by `vheg`)
     fb.op('Mov', dst=pkm, src=b.const('i32', 0))
     fb.op('Mov', dst=ckm, src=b.const('i32', 0))
@@ -467,7 +489,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         # from the army that Fremen took in 3.8 days while the three nearest were costly enemy villages, c 38 / 19 / 37): days =
         # max(the nearest army's straight walk, the Authority wait for its own cost on top of the picks before it) + the siege.
         # The public picture's candidate choice has no Authority term (a rival's stock is intel: information AuthorityStock); the
-        # slot's own days below do (income-based, stock estimated from the idle days)
+        # slot's own days below do (income-based, the stock is the public ledger VH_STK)
         vnoa, vh2, nm_, ok2, occ2 = (_uid(p_) for p_ in ('vhna', 'vhn2', 'vhnm', 'vhok', 'vhoc'))
         fb.op('Mov', dst=d, src=b.const('f64', 10 ** 9))
         arr_, alen_ = _my_armies(fb, b, x, vnoa)
@@ -516,6 +538,8 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.label(mine)  # ours: the capture landed, its overdue clock ends (a village lost again starts a new one)
         b.call('haxe.ds.ObjectMap.remove', due, fb.dyn(we))
         b.call('haxe.ds.ObjectMap.remove', seen, fb.dyn(we))
+        if pub:
+            b.call('haxe.ds.ObjectMap.remove', paid, fb.dyn(we))
         fb.op('JAlways', offset=lp)
         fb.label(sdone)
         # a capture x is executing (a live Annex order, or its Annex occupation running) comes first, whatever the village's
@@ -529,6 +553,14 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=best, src=lbest)
         fb.op('Mov', dst=ve, src=lbest)
         fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, lbest, x))
+        if pub:  # the capture's cost leaves the public ledger the first time it is seen running (never twice; a landed village's mark goes at `mine`)
+            pj_ = _uid('vhpj')
+            fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', paid, fb.dyn(ve)), offset=pj_)
+            b.call('haxe.ds.ObjectMap.set', paid, fb.dyn(ve), fb.dyn(t))
+            fb.op('Sub', dst=stk, a=stk, b=cost)
+            fb.op('JSGte', a=stk, b=b.const('f64', 0), offset=pj_)
+            fb.op('Mov', dst=stk, src=b.const('f64', 0))
+            fb.label(pj_)
         lpe = _uid('vhpe')
         fb.op('JNotEq', a=lpk, b=b.const('i32', 0), offset=lpe)  # a running Peaceful Annexation: paid when it started
         if not pub:  # its Authority is spent (or about to be): the guesses behind it wait for the rest (public: a running occupation is paid, and idle restarts there)
@@ -562,26 +594,11 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Sub', dst=days, a=cum, b=stock)
         fb.op('SDiv', dst=days, a=days, b=aprod)
         if pub:
-            # the public picture's Authority term (killplan 20261218-071904): the faction's INCOME is public (`getCachedResNetProd`, as
-            # `_tail` reads it) but its stock is intel, so the stock is estimated: S = min(VH_AUTH_CAP, VH_STOCK_PRIOR + income x days
-            # since its last capture activity (`VH_ACT`)) and the wait is (cumulative cost - S) / income. Atreides (12.5 / day, Annex
-            # ~205) took one village per ~12 days at 28-29k while the guesses read 0 wait; Fremen (killplan 061533) held 448 banked
-            # and took three in 7 days, which "income since the last capture" alone read as ~190
-            ia_, ib_ = fb.reg(cx.t('f64')), _uid('vhia')
-            fb.op('Mov', dst=ia_, src=b.const('f64', 0))
-            iv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_ACT), fb.dyn(x))
-            fb.op('JNull', reg=iv_, offset=ib_)
-            fb.op('SafeCast', dst=ia_, src=iv_)
-            fb.op('Sub', dst=ia_, a=t, b=ia_)
-            fb.op('SDiv', dst=ia_, a=ia_, b=b.const('f64', DAY))
-            fb.label(ib_)
-            sk_, sc_ = fb.reg(cx.t('f64')), _uid('vhsc')
-            fb.op('Mul', dst=sk_, a=ia_, b=aprod)
-            fb.op('Add', dst=sk_, a=sk_, b=b.const('f64', VH_STOCK_PRIOR))
-            fb.op('JSLte', a=sk_, b=b.const('f64', VH_AUTH_CAP), offset=sc_)
-            fb.op('Mov', dst=sk_, src=b.const('f64', VH_AUTH_CAP))
-            fb.label(sc_)
-            fb.op('Sub', dst=days, a=cum, b=sk_)
+            # the public picture's Authority term: the faction's INCOME is public (`getCachedResNetProd`, as `_tail` reads it) and its
+            # stock is the public ledger `stk` (VH_STK: income in, the Annex cost of every capture seen running out), so the wait is
+            # (cumulative cost - ledger) / income. An income-bound faction (Atreides killplan 20261218-091121: 8-9 Authority a day, a
+            # village per ~16-20 days, the stock 3-50 right after each purchase) lands its guesses one after the other, not together
+            fb.op('Sub', dst=days, a=cum, b=stk)
             fb.op('SDiv', dst=days, a=days, b=aprod)
         fb.op('Mov', dst=pw, src=days)
         fb.op('Mov', dst=ve, src=best)
@@ -687,6 +704,9 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.label(none)
         _clear_slot(fb, b, cx, x, k, sfx)
         fb.label(nxt)
+    if pub:
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_STK), fb.dyn(x), fb.dyn(stk))
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_STT), fb.dyn(x), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_CKM + sfx), fb.dyn(x), fb.dyn(ckm))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_UAM + sfx), fb.dyn(x), fb.dyn(uam))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_PKM + sfx), fb.dyn(x), fb.dyn(pkm))
@@ -709,7 +729,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     the finish counts for nothing, so a plan that needed it is dropped by construction (its Authority stays unreserved
     here; the Annex focus / goal hold own any reservation). Writes `fin` (-1 stays on any failure: the caller falls back
     to the rate formula), map `vhfin0` (the same without captures), map `vhtx` (game time of the next payable tax) and logs `vheg`
-    (c1-c3 landing days, w1-w3 the Hegemony each capture adds; a slot's verdict is 1 when the finish without that capture
+    (c1-c3 landing days, w1-w3 the Hegemony each capture adds, `sk` the public Authority ledger; a slot's verdict is 1 when the finish without that capture
     alone is later; `lv` / `lq` the masks of the own / public slots with a LIVE Annex behind them, `fr` the faction's own finish:
     `fin` is the PUBLIC one, from maps `...p` (`_scan_captures(pub=True)`: occupations running, no order read, the model day on the rest)). A slot is filled first by the captures x is
     executing (`_live_annex`: its Annex orders in Preparation..Action, its Annex occupations running), then by the nearest
@@ -914,6 +934,13 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
             fb.op('SafeCast', dst=uk, src=uv)
             fb.label(un)
             row.append((f'{pre}{k + 1}', fb.dyn(uk)))
+    skr, skn = fb.reg(cx.t('f64')), _uid('vhsk')  # the public Authority ledger (-1: none yet)
+    fb.op('Mov', dst=skr, src=b.const('f64', -1))
+    skv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STK), fb.dyn(x))
+    fb.op('JNull', reg=skv, offset=skn)
+    fb.op('SafeCast', dst=skr, src=skv)
+    fb.label(skn)
+    row.append(('sk', skr))
     for nm_, r_ in (('ck', VH_CKM), ('ua', VH_UAM), ('pk', VH_PKM), ('pq', VH_PKM + 'p')):  # own / public picture's masks of the last scan (0: no scan yet)
         mk, mn = fb.reg(cx.t('i32')), _uid('vhmk')
         fb.op('Mov', dst=mk, src=b.const('i32', 0))
