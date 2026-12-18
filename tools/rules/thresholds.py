@@ -354,6 +354,7 @@ ASTALL_T = 45       # s: an Annex that cannot pay (another faction's village abo
                     # started an action stays this long before the order is cancelled (killplan 005819: 297 s at pr 0)
 PANNEX_INF = 100   # peaceful annex (siege.py launch gate): Atreides use PeacefullyAnnex (50 Influence) only with at least
                    # this much Influence, so force peace / diplomacy keep a reserve
+PANNEX_COST = 50   # the ability's own Influence price (data); the floor of a Peaceful Annex on a village no army reaches
 PANNEX_MIN_VILLAGES = 4  # ... and only once we own this many villages: the opening's idle armies annex for free
                    # while Influence is scarce (user: early peaceful annexes wasted it)
 OPS_CHECK = 2      # s: operations pass (rules/opsbrain.py) per AI faction holding an op

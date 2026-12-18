@@ -19,7 +19,7 @@ def emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw):
     rkab = b.call('ent.Faction.get_abilities', 1)
     fb.op('JNull', reg=rkab, offset=rkn)
     _pannex_holder(fb, b, cx, 1, rkn)  # only a faction with the ability is asked: the others log no `pa` (not `Invalid`)
-    _pannex_ok(fb, b, cx, 1, rke, rkn, rkpw)  # sets rkpw (row `areach`, field `pa`) to the failed test
+    _pannex_ok(fb, b, cx, 1, rke, rkn, rkpw, noreach=True)  # sets rkpw (row `areach`, field `pa`) to the failed test
     fb.op('Mov', dst=rkpw, src=fb.string('ord'))
     rkst = b.as_a(rke, 'ent.Structure', rkn)
     fb.op('JNull', reg=rkst, offset=rkn)

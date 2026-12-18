@@ -856,12 +856,17 @@ def _base_near(fb, b, cx, fac, e, r, yes):
     fb.label(lo + 'd')
 
 
-def _pannex_ok(fb, b, cx, fac, s, no, why=None):
+def _pannex_ok(fb, b, cx, fac, s, no, why=None, noreach=False):
     """Jump to `no` unless fac may spend PeacefullyAnnex on structure s (pannex fallback and vanilla's
     checkPeacefulAnnexation, rules/pannex.py): we own >= PANNEX_MIN_VILLAGES villages, hold >= PANNEX_INF Influence
     PLUS the council reserve (rules/council.py `inf_reserve`: the Annex spends Influence the council objective needs)
     and s's zone lies >= PANNEX_HOPS zones from our main base (no main base: any distance). `why` (a String register):
-    set to the failed test before the jump ('vil' villages, 'inf' Influence + reserve, 'zone' no zone, 'hop' hops)."""
+    set to the failed test before the jump ('vil' villages, 'inf' Influence + reserve, 'zone' no zone, 'hop' hops).
+    `noreach`: no army of ours reaches s (annex/pannexreach.py), so the ability is the only capture and the opening's
+    "idle armies annex for free" premise of the village count and of the PANNEX_INF margin is false: no village count
+    test, and the floor is reserve + the ability's own price PANNEX_COST (govopen 073058: Atreides at Authority 500
+    for g540-1080 with 11-12 candidates dropped `areach` `pa` vil, then inf; 9 idle armies, max supply 110-135 against
+    327-675 away)."""
     from rules.councilobj import inf_reserve  # lazy: council.py star-imports this module
     stubs = {}
 
@@ -870,13 +875,14 @@ def _pannex_ok(fb, b, cx, fac, s, no, why=None):
             return no
         return stubs.setdefault(code, _uid('pk' + code))
 
-    fb.op('JSLt', a=b.field(b.call('ent.Faction.getVillages', fac), 'length'), b=b.const('i32', PANNEX_MIN_VILLAGES),
-          offset=fail('vil'))
+    if not noreach:
+        fb.op('JSLt', a=b.field(b.call('ent.Faction.getVillages', fac), 'length'), b=b.const('i32', PANNEX_MIN_VILLAGES),
+              offset=fail('vil'))
     inf = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=inf, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac,
           arg1=b.const('i32', RES_INFLUENCE))
     rsv = inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64')))
-    fb.op('Add', dst=rsv, a=rsv, b=b.const('f64', PANNEX_INF))
+    fb.op('Add', dst=rsv, a=rsv, b=b.const('f64', PANNEX_COST if noreach else PANNEX_INF))
     fb.op('JSLt', a=inf, b=rsv, offset=fail('inf'))
     z = b.call('ent.Entity.get_zone', s)
     fb.op('JNull', reg=z, offset=fail('zone'))
