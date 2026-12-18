@@ -20,12 +20,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   separate contacts, coalition 1.6M -> 0.8M vs Atreides -0.4M) and Built (64)'s hold; (d) forced peace idled Smugglers'
   16-army pack g1430-1740; (e) the 10% CHOAM stake took ~8k Solari each from Harkonnen / Smugglers mid-plan.
   Live verdicts: confirmed (43), (47), (62), (65); unseen (44), (49), (50), (55), (59), (60). Contradicted, agents on
-  each: (46) Atreides no `cdem` (Crafts Workshop g3732); (48) no `cnact surp` (Smugglers at the cap g2400-3240, obj
-  none); (53) -> Built (67); (56) / (63) Atreides `areach pa
+  each: (46) Atreides no `cdem` (Crafts Workshop g3732); (48) -> Built (68); (53) -> Built (67); (56) / (63) Atreides `areach pa
   MissingResources([])` x9 at au 435-500, 22-24 idle armies; (58) / (51) `vheg fin` 15 -> 11 -> 22 d vs ~31 real,
   `rally race rem` 303-535; (45) / (52) Harkonnen `raid start` Sand-fir `aa false` at au 330-366 vs c 142. (54), (57),
   (61): no Annex / Pillage on a `vhu` village or an Atreides one; (64): stacks held at `mbal adj` 0-8 (Fremen 15 -> 5
   armies for base 38.4k -> 36.2k): wait for the kill analysis.
+  Built (68) (a575951, unrun; log only): no `cnact surp` in 082449 because Smugglers, at the Influence cap (200, obj
+  none, `rv` 0) g2400-3240, read Standing 224 / 237 at councils 4-5 (`cnf sd`), under the 250 every non-Governor charter
+  needs (Representative 350): no charter passed `isEligible`, and `emit_surplus_invest` left silently. It now logs the
+  exit: `cnact` act `nosurp` why obj / keep / elig / gov / chosen / top / inc / cost / rival / refused, once per faction,
+  council and reason (map `cnsk`), with `sd`, `ne`, `ks`, `sp`, `flr`, `orv`, `us`. Test trimmed to breakage. Agent on:
+  a sink for cap Influence while no charter admits the faction. Check: `nosurp elig` with `sd` under 250 at the cap.
   Built (67) (7758832, unrun; extends Built 53 ec6d8bc): Fremen's Annex of Ulval (neutral until Atreides took it g435)
   fell to `fightb` b 0.04 at g380 and lost an army at g406; `sinc` first fired g436 because `_rt_sinc` skipped a village
   with no owner. A neutral village is now judged by the same forecast (SIEGE_INC_T, SIEGE_KEEP_BAR 0.75): a rival

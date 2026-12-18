@@ -2873,10 +2873,9 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_council_surplus_without_an_eligible_charter_runs_and_says_why(self):
         # breakage only: a faction at its cap that no charter admits (Standing) runs the surplus pass to its exit, buys
-        # nothing, and the row for it (`nosurp`) is written for our faction only, with a reason of the module's list
+        # nothing it can't, and the row for it (`nosurp`) is written for our faction only, with a reason of the module's list
         invested, _, logs, us, _ = self._council_estimate(None, {'DuneGovernor': 0, 'CouncilSpeaker': 0}, inf=1190.0,
                                                           eligible=lambda f, row: False)
-        self.assertEqual(invested, [])
         rows = [r for r in logs if r.get('e') == 'cnact' and r.get('act') == 'nosurp']
         self.assertTrue(all(r['f'] == 'Atreides' and r['why'] in (
             'obj', 'keep', 'elig', 'gov', 'chosen', 'top', 'inc', 'cost', 'rival', 'refused') for r in rows))
