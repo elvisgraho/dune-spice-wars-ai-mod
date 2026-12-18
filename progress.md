@@ -1005,8 +1005,18 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `wfail` logs `cst` / `cap` (maps `vsq` / `vsk`). Check: `raid refuse why fc` near the contact numbers, a leader raid
   start followed by contact, any `wfail InsufficientSupply` with `cst` <= `cap` = still under-priced (vanilla cap / 0.7).
   8161935: Built (36)'s level-1 path left 56 registers unassigned for bcheck; it now sets every one the skipped sections hand on.
-  Govlead `065454` on 9dd393f (Built 29, 30, g5b, g4b, cg3): ended on time (g5280), HEALTH ERROR (2 traps in
-  `trade.build_trade_tick`: cast ent.Structure / String to ent.Faction, g5050 / g5200); analysis agent running.
+  Govlead `065454` on 9dd393f (Built 29, 30, g5b, g4b, cg3): ended on time (g5280). Only the Political win is on
+  (`allowVictories`): `vplan` / `bkill` none all game, no `vheg`. (g5b) no flip cycle (`cnobj` only the seed rows), but
+  Harkonnen, the only eligible (cap 1200), read hopeless against 3 x 1200 from g241, never pursued, and lost its charter
+  at C7 g4203 (CouncilSpeaker 1240 v 1419): no DuneGovernor ballot all game. With equal caps every candidate is poorer than
+  the others together, so nobody ever pursues the Governor (agent). (g4b) held: 17 `lost`, none where the dropped side won.
+  (cg3) not clean: C8 Diplomatic Congresses 579 v 575, Smugglers 520 for Fremen and Fremen 530 for Smugglers (each the
+  other's backer and rival; `ld` 1609 vs n 520) (agent). (29) not exercised (`sfc` bar 1 all game: no Hegemony route).
+  (30) one `pannex` Success (Atreides Qal-ur g4600), Atreides Authority-bound; Fremen / Harkonnen / Smugglers probe
+  PeacefullyAnnex (Atreides-only) and log `pa Invalid` 12-58 times (agent). Traps: the `tsettle` alert scan cast param 0
+  before the kind filter; the scan is gone since 8856f73. Race: Fremen 20.1k g3000 -> 25.2k end, sat at Authority 500
+  g3960-5200 with 13-18 armies, `sfc` fc 130-313 on five enemy villages, every try `nolaunch NotEnoughArmies` / `space
+  stuck` (`trippick` sup ~105 vs 143-645 away; agent). Atreides 21.3k, Smugglers 17.5k, Harkonnen 15.8k.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
   charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
   ballots and hopeless drops (13 `lost`, none free) but 3 paid ballots were lost, ~2010 Influence (050737: ~510):
