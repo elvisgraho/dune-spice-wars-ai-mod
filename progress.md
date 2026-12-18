@@ -997,7 +997,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `dhope` above 0.5; whether armies 500 away arrive before the siege ends (`rem`).
   Agents running (one each): raid launch undercount and
   walk pricing (raidlaunch.py, vsup.py, world.py, ride.py).
-  Govlead on 9dd393f (Built 29, 30, g5b, g4b, cg3) running.
+  Govlead `065454` on 9dd393f (Built 29, 30, g5b, g4b, cg3): ended on time (g5633), HEALTH ERROR (2 traps in
+  `trade.build_trade_tick`: cast ent.Structure / String to ent.Faction, g5050 / g5200); analysis agent running.
   Govlead `054923` (db599e7: g4, g5, 8b, 17, 18): ended on time (g5633), HEALTH OK; nobody held the Governor seat (the
   charter never reached an agenda). (8b) worked: 0 `checkRegroupOrder` stops on 696 Defense orders. (g4) worked on free
   ballots and hopeless drops (13 `lost`, none free) but 3 paid ballots were lost, ~2010 Influence (050737: ~510):
