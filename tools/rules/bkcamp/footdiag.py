@@ -1,0 +1,44 @@
+"""Base-kill campaign: the `footsg` diagnostic row of the muster's capture (moved out of muster.py unchanged, to keep that file under its size rule)."""
+from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules import bkstate as bks
+from rules.bkcamp.shared import *  # noqa: F401,F403
+
+
+def emit_footsg(fb, b, cx, helpers, fac, ffv, be, my, mlen):
+    """Emits the row; jumps to the muster's `ff_d` when the capture village is null or has no siege."""
+    # `footsg` (diagnostic, same cadence): the capture's siege as the engine holds it, and what our armies near the village do. Smugglers'
+    # 10 armies stood 7-9 from Za-iel for 365 s (killplan 161849 g1090-1455: ArmySiege re-sent every pass, idle each time, no fight, no
+    # occupation) and the village life never showed; `vl` village life, `oc` occupied, `bs` its besieger, `n` our armies within BC_DR_AT,
+    # `ni` of them without an action, `nf` fighting; `dd` village isDead, `nt` isNeutralised (life 0 and no militia), `us` isUnderSiege,
+    # `ba` canBeAttacked(us): the engine's ArmySiege ends at once (idle) on a dead / unattackable / occupied target (REVERSING `ArmySiege ends`)
+    fb.op('JNull', reg=ffv, offset='ff_d')
+    sgs = b.field(b.cast(fb.dyn(ffv), 'ent.Structure'), 'siege')
+    fb.op('JNull', reg=sgs, offset='ff_d')
+    sgo = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=sgo, src=b.call('ent.comp.SiegeComponent.isOccupied', sgs))
+    sgb = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=sgb, src=fb.string('-'))
+    sgf = b.field(sgs, 'besiegingFaction')
+    fb.op('JNull', reg=sgf, offset='sg_bd')
+    fb.op('Mov', dst=sgb, src=fb.get(sgf, 'kind'))
+    fb.label('sg_bd')
+    sgn, sgi, sgx = (fb.reg(cx.t('i32')) for _ in range(3))
+    for r_ in (sgn, sgi, sgx):
+        fb.op('Mov', dst=r_, src=b.const('i32', 0))
+    sgj = fb.reg(cx.t('i32'))
+    sga = _army_loop(fb, b, my, mlen, sgj, 'sgl', 'sgld')
+    fb.op('JNotNull', reg=b.field(sga, 'harvestComponent'), offset='sgl')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', sga, ffv), b=b.const('f64', BC_DR_AT), offset='sgl')
+    fb.op('Incr', dst=sgn)
+    fb.op('JNotNull', reg=b.call('ent.Entity.getActionDesc', sga), offset='sg_f')
+    fb.op('Incr', dst=sgi)
+    fb.label('sg_f')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', sga), offset='sgl')
+    fb.op('Incr', dst=sgx)
+    fb.op('JAlways', offset='sgl')
+    fb.label('sgld')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footsg'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv),
+                                          ('vl%', b.call('ent.Entity.get_lifeRatio', ffv)), ('oc', sgo), ('bs', sgb), ('n', fb.dyn(sgn)),
+                                          ('ni', fb.dyn(sgi)), ('nf', fb.dyn(sgx)), ('dd', b.call('ent.Entity.isDead', ffv)),
+                                          ('nt', b.call('ent.Structure.isNeutralised', b.cast(fb.dyn(ffv), 'ent.Structure'))),
+                                          ('us', b.field(sgs, 'isUnderSiege')), ('ba', b.call('ent.Entity.canBeAttacked', ffv, fac))])

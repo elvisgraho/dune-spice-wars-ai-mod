@@ -213,6 +213,11 @@ CAP_VIL = 'bccv'      # faction -> its capture-mode target village (an at-war fa
 CAP_VIL_T = 'bccvt'   # faction -> game time CAP_VIL was picked
 CAP_IDLE = 'bccid'    # faction -> since when its free stack stood idle (capture mode starts after CAP_IDLE_T of it; removed when the stack is busy)
 
+VS_VIL = 'bcvsv'      # the leader faction -> the village the coalition's village strike goes for (bkcamp/vstrike.py; one per leader, every member reads it)
+VS_VIL_T = 'bcvst'    # leader -> game time VS_VIL was picked
+VS_FREE = ('bcvsf', 'bcvsfv', 'bcvsft')  # member -> (free muster power it could bring to the strike village, that village, post time)
+VS_GATH = ('bcvsg', 'bcvsgv', 'bcvsgt')  # member -> (power gathered at its gathering point for the strike village, that village, post time)
+
 
 def foot_reach(fb, b, cx, fac, no):
     """Jump to `no` unless faction `fac`'s muster last found the base in reach with no foothold to buy (map FOOT_REACH); falls through
