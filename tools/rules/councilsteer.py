@@ -333,7 +333,8 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     on our choice (every holder, minor houses included) plus everything the factions that have not committed may still
     cast there (`_pending`: `getFactionVotesLeft`, all of it on our side, or CN_TENT_MARGIN for a faction whose ballot is placed) plus the tie-breaker's CN_TIE_VOTES is below the best other
     choice, and (`_answer`) our choice plus what we can still raise (`getFactionSpendableVotes` less the ballot) is not below the
-    best other choice plus what the uncommitted factions backing it can still raise. Only readable public votes enter. Jumps to `end` when done; row `cnact` act `lost` per ballot dropped."""
+    best other choice plus what the uncommitted factions backing it can still raise; that second test applies only to a ballot
+    that does not lead the open ballot and costs Influence (d810fe1 overturned by govlead 042317, lines 26527 / 37128). Only readable public votes enter. Jumps to `end` when done; row `cnact` act `lost` per ballot dropped."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     facs, nf = _faction_list(fb, b, st, end)
@@ -391,6 +392,11 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     # ... and not beaten by the answer of a faction that already backs another choice: the richer rival raises its ballot
     # to what it can pay (govlead 033747 C5: Smugglers kept 230 / 160 against Fremen's placed 280 / 270 with Fremen's 1215
     # Influence unspent; Fremen cut to 270 as the last mover and won, 390 paid for nothing)
+    # an answer is only to be feared by a ballot that is behind: the rival that leads raises to stay ahead. A ballot that leads
+    # the open ballot is kept (govlead 042317: Fremen 250 vs 158 and Harkonnen 200 vs 174 were dropped on the rivals' whole bank
+    # as the answer, yet the deny side only cut or committed and both would have won), and so is one that costs no Influence
+    fb.op('JSGt', a=ours, b=best, offset=lp)
+    fb.op('JSLte', a=mine, b=b.call(CR + 'getFreeVotes', r, fac), offset=lp)
     _answer(fb, b, cx, lm, facs, nf, fac, r, mine_c, ans)
     fb.op('Sub', dst=room, a=b.call(LM + 'getFactionSpendableVotes', lm, fac, nulu), b=mine)
     fb.op('JSGte', a=room, b=zi, offset=rk)
