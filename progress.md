@@ -753,7 +753,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   at-war army within LOCAL or heading there: `bcmem keep why raiders`), the village `dkeep` rule; any faction presence
   keeps the old rule. Built (8)'s base alarm makes such Defenses more frequent, so this is needed with it. Check: a Rebels
   Defense at a main base lists home armies only, the stack marches on; a real siege still pulls marchers. Open: an
-  orderless ex-marcher after a real Defense gets Resupply rather than rejoining the go. Micro flee
+  orderless ex-marcher after a real Defense gets Resupply rather than rejoining the go.
+  Built (g2) (7dbb60a, unrun; refines a80d885 / 6137e0c / 0152d5b): at C9 Atreides' pooled deny share (550; `pl` 3268 vs
+  reach 1626, the others' caps carried it) went through `emit_shed`'s room pass, which zeroes leading ballots too (Tax
+  1300, then lost 39 vs 30); Smugglers' fit shed held the objective's whole deny reserve for a decided deny (`want` 0)
+  and zeroed a leading 1510. Only the part of a share the others cannot carry (`sfl2`) may now take a leading ballot
+  (`emit_shed` `lead`), the rest is clamped to the room (`setVotes` refuses a short room); a `want` 0 deny keeps only the
+  war / break chests. `topup res 0` at C8 was the undo test comparing total placed Influence with stock - reserve (~5
+  margin): a raise paid by income votes now stays. Check: `zero fl room` only when the Governor `vote` `pl` < reach, no
+  `zero fl fit` at `want` 0, `topup res 1` matching `cnv`. council.py is at 1295 / 1300 lines. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
