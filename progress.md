@@ -614,7 +614,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   `GO_DUE` (`mode arr`), overdue counted again (155b9e6's rule), a regrouped go at least the days already taken; a plan
   whose arrival + kill no longer beats `elr` is rejected and a leader falls to `disrupt`. Check (killplan): `vplan`
   `mode` / `kd` vs the first strike row, `rej kill` and `disrupt` before `el` 1 after a stalled go. Open (live): before
-  the go pass the muster is still the prior (no walk / kit read). Micro flee
+  the go pass the muster is still the prior (no walk / kit read).
+  Built (5) (21626df, f3604af, unrun): a level is the agent count on the category (`getRawLevelCap`) and the 600 s
+  reroll re-picks by weighted random (`pickMapWeight`); the linear `AG_W - rank*1000` gave Landsraad ~1/4 of the
+  picks. `agent-steer` now boosts only the first offered rank (lower ranks keep vanilla's weights until it fills;
+  opening Field and base-kill Landsraad are `AG_OPEN` / `AG_BK` tiers above); `agent-kick` also covers Atreides and
+  kicks only when a reroll can raise Landsraad (level < 2, min(slots, agents - Field-open picks) > agents on it).
+  Check (killplan): Atreides `opag` fills Landsraad after Field 2, `ophold` `inf` keeps `ILandsraad l 2`, no `agkick`
+  every 120 s, `MCeaseFire` held, `opcfb` / `opcast why base` on the besieged base. Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
