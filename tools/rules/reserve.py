@@ -34,6 +34,7 @@ from rules.build import _nan_f
 from rules.uhq import _days_left
 
 RSV_S, RSV_T, RSV_SC = 'rvs', 'rvt', 'rsc'   # maps: faction -> StringMap resource id -> held score / game time it was noted; Upgrades -> StringMap kind -> last score
+RSV_Q = 'rvq'   # map: faction -> StringMap resource id -> what the held pick is still short of (units; rules/need.py reads it as demand)
 
 
 def _spend_table():
@@ -56,8 +57,14 @@ def rec_maps(fb, b, cx, fac):
     return _sub(fb, b, cx, RSV_S, fac), _sub(fb, b, cx, RSV_T, fac)
 
 
-def put(fb, b, cx, hsm, htm, key, score, now):
-    """Note `score` as the held score of resource id `key` (String reg) at time `now`, unless a fresh record of a higher score stands."""
+def qty_map(fb, b, cx, fac):
+    """Faction `fac`'s StringMap resource id -> the units the held pick is still short of (written with the score, same lifetime)."""
+    return _sub(fb, b, cx, RSV_Q, fac)
+
+
+def put(fb, b, cx, hsm, htm, hqm, key, score, qty, now):
+    """Note `score` as the held score of resource id `key` (String reg) at time `now`, and `qty` (f64 reg: what the pick is still
+    short of) in `hqm`, unless a fresh record of a higher score stands."""
     go, skip = _uid('rpt'), _uid('rpk')
     cur = b.call('haxe.ds.StringMap.get', hsm, key)
     fb.op('JNull', reg=cur, offset=go)
@@ -72,6 +79,7 @@ def put(fb, b, cx, hsm, htm, key, score, now):
     fb.label(go)
     b.call('haxe.ds.StringMap.set', hsm, key, fb.dyn(score))
     b.call('haxe.ds.StringMap.set', htm, key, fb.dyn(now))
+    b.call('haxe.ds.StringMap.set', hqm, key, fb.dyn(qty))
     fb.label(skip)
 
 
@@ -128,6 +136,7 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     fb.op('JNull', reg=sv, offset='end')
     fb.op('SafeCast', dst=score, src=sv)
     hsm, htm = rec_maps(fb, b, cx, fac)
+    hqm = qty_map(fb, b, cx, fac)
     rids = [x['id'] for x in game_rows('resource', False)]
     gc = cx.fn('logic.Upgrades.getCost')
     gcn = []
@@ -159,7 +168,7 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     _days_left(fb, b, cx, days)
     fb.op('Sub', dst=eff, a=days, b=worst)
     fb.op('JSLte', a=eff, b=b.const('f64', 0), offset='end')
-    _each_missing(fb, b, cx, miss, rids, lambda i, rid, q: put(fb, b, cx, hsm, htm, fb.string(rid), score, now))
+    _each_missing(fb, b, cx, miss, rids, lambda i, rid, q: put(fb, b, cx, hsm, htm, hqm, fb.string(rid), score, q, now))
     _throttle(fb, b, cx, 'rwait', fac, 60, 'end')
     _log_ev(fb, b, cx, helpers, 'rwait', [('f', fb.get(fac, 'kind')), ('k', 1), ('sc', score), ('w', worst), ('left', eff)])
     fb.op('JAlways', offset='end')
@@ -174,6 +183,7 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
         fb.op('JSGt', a=h, b=score, offset=nxt)
         b.call('haxe.ds.StringMap.remove', hsm, fb.string(rid))
         b.call('haxe.ds.StringMap.remove', htm, fb.string(rid))
+        b.call('haxe.ds.StringMap.remove', hqm, fb.string(rid))
         fb.label(nxt)
     _each_missing(fb, b, cx, cost, rids, clear)
     fb.label('end')
