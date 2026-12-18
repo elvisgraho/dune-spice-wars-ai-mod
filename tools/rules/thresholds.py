@@ -949,12 +949,13 @@ RR_TTL = 120          # s a request stays live after its owner last posted it (a
 RR_P_CAMPAIGN = 50    # priority of the base-kill campaign's request (Siege Incentives); 0-100: 100 survival, 50 campaign, 10 opportunistic
 RR_MAX_OWNERS = 6     # owners in rules/research.py OWNERS (the `req` log mask and pick signature hold 6 bits)
 RR_P_GROW = 45        # priority of the expansion request (cheaper Annex, Lay of the Land), under the campaign's, over the passive's
-CRAFTS_BONUS = 40     # Crafts Workshop building score + this for every faction (rules/econ.py; Water Extractor's WX_BONUS is 50)
-HEG_PRICE = 6         # Solari-equivalent value of 1 Hegemony point, for the Crafts Workshop swap only (rules/econ.py `_passive_swap`): the workshop is worth
-                      # HEG_PRICE x its Hegemony / day (data THegemony_BaseGain_Flat 8) minus its upkeep at live resource values; a full special village
-                      # without one demolishes its priced building worth least when that is below it. No code prices Hegemony in resources: a guess
-RR_P_PASSIVE = 40     # priority of the Crafts Workshop unlock request (passive Hegemony): under the campaign's and the expansion request's
-RR_P_CAP = 42         # priority of the capped army's request for the Command Post unlock (+CP): under the expansion request's, over the passive's
+PASSIVE_HEG_PRICE = 10  # score units per Hegemony / day of a passive building (Crafts Workshop 8 / day: 80 at the start of the race, x (30000 - h) / 30000 later; rules/econ.py
+                      # `_passive_worth`, also the swap's worth of the workshop). Replaces the flat CRAFTS_BONUS 40 (killplan 20261218-140258: Atreides' first workshop came 1270 game s
+                      # after its unlock at 40 - 25 Solari upkeep, Harkonnen's priced up to -5 while Solari was short and none was built; the value model's other producers
+                      # score 10-40 a day, Water Extractor +50). A guess: the match is judged by the 30k that ends it, so a day of passive Hegemony beats a day of any resource
+HEG_PRICE = 6         # Solari-equivalent value of 1 Hegemony point (rules/pillagecost.py only; the workshop swap used it until PASSIVE_HEG_PRICE). A guess
+RR_P_PASSIVE = 44     # priority of the Crafts Workshop unlock request (passive Hegemony): under the campaign's, reach's and the expansion request's, over the cap owners' (killplan 20261218-140258: Atreides' HighCommand (RR_P_AUTH 41) ran g1721-2522, the unlock came g2945; each workshop pays 8 a day, the +20% Authority of HighCommand ~2-5)
+RR_P_CAP = 42         # priority of the capped army's request for the Command Post unlock (+CP): under the expansion request's and the passive's (RR_P_PASSIVE 44)
 RR_P_CAP2 = 35        # ... for the Military T3 +10 CP slot: under every other owner but the campaign's deadline-less misses
 RR_P_DEFEND = 100     # priority of the besieged base's request for the Command Post (its CP cap): the scale's own 100 = survival
 RR_P_REACH = 47       # priority of the reach request (a water source: Desert Trekkers / Army Logistics): over the expansion request's 45 (a cheaper Annex buys nothing while no army walks to the village), under the campaign's 50
@@ -964,7 +965,7 @@ REACH_WATER_W = 100   # build rule `reach-water`: a per-wind water producer (Win
 REACH_WIND_W = 10     # ... the windier village first
 MS_PER_WATER = 5      # max supply one net water a day adds (112940 / 125938 `selfsup` ms against `snap` wat for Smugglers: ms = 52 + 4.9 x water over 18-73 water)
 UHQ_REACH_WATER_W = 10  # the UHQ water extension's weight (Solari-equivalent per water) while the faction's reach is short, in place of the table's 3: scored by the water that closes the lack it reads (rules/uhq.py, `reach_need`), no minimum host production
-RR_P_AUTH = 41        # priority of the cap owner's Military Propaganda (HighCommand) request while the faction is Authority-bound (`trade.auth_bound`: a fresh Annex reserve above the stock): +20% Authority production while no faction fields more CP (data trait TMilitaryPropaganda) and +10 CP; over the passive's 40 (8 Hegemony / day per workshop against ~2 Authority / day, one Authority ~4 Hegemony), under the expansion request's 45 (a cheaper Annex pays at once). Killplan 20261218-091121: Atreides aup 10.11 -> 8.14 (-19.5%) at g2520 when the trait went (researched g1624); Smugglers sat at cp 65 (cpf 0) g1080-3510 and never researched it
+RR_P_AUTH = 41        # priority of the cap owner's Military Propaganda (HighCommand) request while the faction is Authority-bound (`trade.auth_bound`: a fresh Annex reserve above the stock): +20% Authority production while no faction fields more CP (data trait TMilitaryPropaganda) and +10 CP; under the passive's 44 (8 Hegemony / day per workshop against ~2 Authority / day, one Authority ~4 Hegemony), under the expansion request's 45 (a cheaper Annex pays at once). Killplan 20261218-091121: Atreides aup 10.11 -> 8.14 (-19.5%) at g2520 when the trait went (researched g1624); Smugglers sat at cp 65 (cpf 0) g1080-3510 and never researched it
 AFOC_TTL = 300        # s the autonomous Annex focus (rules/annex/focus.py) lives without a refresh while its objective stands
 AFOC_W = 1.5          # its Annex score weight (the external goal's is GOAL_W 3 / 10): a lean, not a command
 

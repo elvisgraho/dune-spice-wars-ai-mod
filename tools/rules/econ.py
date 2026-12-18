@@ -59,9 +59,10 @@ Landsraad resolutions, revolts) and it must not panic over it).
   Black Market Branch from BMB_HQS Underworld HQs, Office of Order: 2 x on a spice / special village, elsewhere
   while net Solari > 0) + FACTION_W where
   checkAddUpgrade allows it without a demolition (`esteer` why faction); Nuclear Silo NaN (why nuke).
-- passive Hegemony (Crafts Workshop, 8 / day, special regions only, 150 Plascrete, upkeep 25 Solari + 2 Water): + CRAFTS_BONUS
-  for every faction (`esteer` why `passive`, own throttle); a full special village without one demolishes the first of
-  the present priced building of lowest live worth, if below the workshop's (`swap_kinds`, `_res_value` prices, HEG_PRICE;
+- passive Hegemony (Crafts Workshop, 8 / day, special regions only (trait R_SpecialGeneric authorizes it; the unlock is Valuable Trinkets, Harkonnen's Symbols
+  of Authority), 150 Plascrete, upkeep 25 Solari + 2 Water): + `_passive_worth` (PASSIVE_HEG_PRICE x 8 x the share of the race to 30000
+  still ahead) for every faction (`esteer` why `passive`, own throttle); a full special village without one demolishes the first of
+  the present priced building of lowest live worth, if below the workshop's (`swap_kinds`, `_res_value` prices, `_passive_worth`;
   `_passive_swap`, log `cdem`, why `swap`: every other pair NaN for TRES_T s, the workshop too until the slot is free), because vanilla's replace path compares vanilla scores only (workshop -2 .. 17).
 - Solari carry (rules/solcarry.py `upkeep-pick`): a pair adding Solari upkeep the net + stock / NEED_DAYS cannot carry scores NaN (why `carry`); a kind the model
   does not price pays its upkeep at the Solari value (`esteer` why `upkeep`). Also `sol-recruit` / `sol-balance` there.
@@ -354,6 +355,25 @@ def passive_workshop():
     return heg, [(ids.index(u['res']), float(u.get('qty') or 0)) for u in st.get('upkeep') or []]
 
 
+def _passive_worth(fb, b, cx, dst):
+    """dst = what one passive building is worth the faction (register 1) now, in the score units of the value model: its
+    Hegemony per day (`passive_workshop`) x PASSIVE_HEG_PRICE x the share of the race to H_WIN still ahead, (H_WIN - h) / H_WIN
+    (0 from H_WIN on). A building pays its daily Hegemony for as long as the match runs, so what is left of the match is
+    what it can still earn; the model's other producers are all per day too, so the comparison is per day and the left share
+    is the only time term (killplan 20261218-140258: Atreides' first workshop came 1270 game s after its unlock, 2.1k
+    Hegemony short of the 30k that ends the game)."""
+    heg, _ = passive_workshop()
+    hv = b.call('ent.Faction.getResource', 1, b.const('i32', 7))   # Hegemony (siege.py RES_HEGEMONY)
+    fb.op('Mov', dst=dst, src=b.const('f64', bks.H_WIN))
+    fb.op('Sub', dst=dst, a=dst, b=hv)
+    u = _uid('pw')
+    fb.op('JSGte', a=dst, b=b.const('f64', 0), offset=u)
+    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    fb.label(u)
+    fb.op('SDiv', dst=dst, a=dst, b=b.const('f64', bks.H_WIN))
+    fb.op('Mul', dst=dst, a=dst, b=b.const('f64', PASSIVE_HEG_PRICE * heg))
+
+
 def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     """Passive Hegemony swap, inside `econ-score` before its bans (labels `nan`, `cpend` = fall through). Vanilla's replace
     path (VillageUpgradesLimitReached) demolishes the lowest-scored building only when it scores below the pick on
@@ -361,10 +381,10 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     killplan 5df3d8a7 `bstall` r 157 at Atreides Sha-dud / Zay-dak, Fremen Hal-Al'fir / Rab-mur 13) never took a slot.
     Same remedy as turret-steer's and spice-first's: a FULL special-region village of ours without a workshop, the
     workshop's check refused for the slot limit and its cost affordable now: the present priced kind (`swap_kinds`) with the
-    lowest live worth, if that is below the workshop's (HEG_PRICE x its Hegemony / day minus its upkeep, same prices), is
+    lowest live worth, if that is below the workshop's (`_passive_worth` minus its upkeep, same prices), is
     demolished (`removeUpgrade(uid, null)`, log `cdem` f, s, k, v its worth, w the workshop's; map `cres` village -> when). For TRES_T s every other pair
     there scores NaN (why `swap`), the workshop too while no slot is free, so the freed slot goes to it (boosted by
-    CRAFTS_BONUS below) and neither vanilla's replace path nor another pick spends it. Fires only from the Crafts pair's
+    `_passive_worth` below) and neither vanilla's replace path nor another pick spends it. Fires only from the Crafts pair's
     own scoring; none of the kinds present: nothing happens (vanilla's replace path, the `bres` bans). Never while our
     own base is besieged (`bkstate.own_base_siege`): the `defend` filter keeps only Military kinds then."""
     from rules.research import PASSIVE_BUILDING   # local: research imports the build rules
@@ -442,7 +462,7 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     # banks up to Cease Fire's price, the reserve the ops brain saves for), against what the workshop is worth now
     from rules.opsbrain.buying import CF_INTEL   # local: the ops rules import the build rules
     kinds = swap_kinds()
-    heg, wupk = passive_workshop()
+    _, wupk = passive_workshop()
     ids_ = [r['id'] for r in game_rows('resource', False)]
     used = sorted({ri for _, pr_, uk_ in kinds for ri, _ in pr_ + uk_} | {ri for ri, _ in wupk})
     rv = {}
@@ -450,7 +470,7 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
         rv[ri] = fb.reg(cx.t('f64'))
         _res_value(fb, b, cx, 1, ri, rv[ri], CF_INTEL if ids_[ri] == 'Intel' else None)
     wv = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=wv, src=b.const('f64', HEG_PRICE * heg))
+    _passive_worth(fb, b, cx, wv)
     q = fb.reg(cx.t('f64'))
     for ri, qty in wupk:
         fb.op('Mul', dst=q, a=rv[ri], b=b.const('f64', qty))
@@ -601,13 +621,15 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('sgn')
     _is(fb, b, ks, FACTION_BUILD, 'fac')
     _is(fb, b, ks, NUKE, 'nuke')
-    # passive Hegemony: + CRAFTS_BONUS for every faction (killplan 5df3d8a7: Atreides unlocked the workshop d41, scored
+    # passive Hegemony: + `_passive_worth` for every faction (killplan 5df3d8a7: Atreides unlocked the workshop d41, scored
     # it vanilla -2 and first picked it d106; the game ends at 30k Hegemony whatever a faction's route, so the passive
     # 8 / day is worth building for all). `_passive_swap` (top of this function) frees the slot of a full village
     from rules.research import PASSIVE_BUILDING   # local: research imports the build rules
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(PASSIVE_BUILDING))), b=b.const('i32', 0),
           offset='ncraft')
-    fb.op('Add', dst=res, a=res, b=b.const('f64', CRAFTS_BONUS))
+    pw = fb.reg(cx.t('f64'))
+    _passive_worth(fb, b, cx, pw)
+    fb.op('Add', dst=res, a=res, b=pw)
     fb.op('Mov', dst=why, src=fb.string('passive'))
     _throttle(fb, b, cx, 'pasv', se, 60, 'end')   # its own throttle: `esteer`'s per village is spent by the other pairs
     _log_ev(fb, b, cx, helpers, 'esteer', [('f', fb.get(1, 'kind')), ('s', se), ('k', ks), ('sc', v0), ('why', why),

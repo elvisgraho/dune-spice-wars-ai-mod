@@ -63,8 +63,8 @@ the faction's kill days (rules/victory.py `VK_RAW`) / gain (gain 1 + the attribu
 
 The passive owner asks for the development that unlocks the Crafts Workshop (`PASSIVE_BUILDING`; the data names the
 source per faction: Valuable Trinkets, Harkonnen's Symbols of Authority behind Instill Fear and Monitoring Networks) from
-the first pick on, at RR_P_PASSIVE (under the campaign and the expansion request, over nothing else: workshops yield
-Hegemony without Authority), no deadline (killplan 590cda3d: Harkonnen researched Symbols of Authority only from g4559,
+the first pick on, at RR_P_PASSIVE (under the campaign, reach and expansion requests, over the cap owners': workshops yield
+Hegemony without Authority, 8 a day each; Atreides' HighCommand ran g1721-2522 ahead of its unlock, killplan 20261218-140258), no deadline (killplan 590cda3d: Harkonnen researched Symbols of Authority only from g4559,
 `vheg` `p` 0 all game, flat 21-23k g3300-5100, while Fremen's workshops gave `p` 1140-1368).
 
 Log `rsteer` once per pick change per faction (f, why, pick, req, n, eta%, dl%): why none / tree / have / nospeed / late /
