@@ -98,6 +98,8 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   type, helper or builder method) and read again (retreat.py's `nsn` f64 count rebound to the army array length; bcheck
   Add / SDiv i32 vs f64, fixed 3818240). `_f` / `_i` / `_nul` / `_arr` / `_nan` / `_age` count as bindings; a deliberate
   reuse takes `# reg-rebind: why` on its line; 12 distinct-value rebinds renamed. A wrong same-kind rebind is not caught.
+  Size splits (f8dd51a, no behavior change): raid.py's launch pass and `_behind` -> raidlaunch.py (`raid_launch`, the
+  body byte-identical, its locals passed in); council.py's objective / reserve helpers -> councilobj.py.
   Hegemony threat picture (b303022, 01abc23, unrun): choamcouncil 223720 Fremen won g1566 by an Annex (order g1451,
   Action ~g1491) while every `vheg` read it 19 days out (c1-c3 from the nearest villages), and Atreides' `c2` 5 -> 3 had
   no order behind it. Now two pictures in `victory.py`: the published `fin` / `bkd` (vplan, leader, coalition, raids)
