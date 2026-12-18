@@ -77,6 +77,7 @@ from rules.council import build_council_tick, build_council_observer  # noqa: E4
 from rules.victory import build_victory_tick  # noqa: E402
 from rules.bkcamp import build_bk_campaign  # noqa: E402
 from rules.bkcamp.shared import build_ndland, build_agate  # noqa: E402
+from rules.denwait import build_denwait  # noqa: E402
 from rules.bkcamp.shared import BC_DEP_LIFE, BC_DEP_SUP  # noqa: E402
 from rules.micro import fix_micro_inputs  # noqa: E402
 from rules.leave import build_leave  # noqa: E402
@@ -274,6 +275,8 @@ def _install(cx, helpers, new_ids):
         helpers['goalhold'] = build_goal_hold(cx, helpers, new_ids)  # ... and its Authority hold (annex valuation)
         helpers['goallead'] = build_goal_lead(cx, helpers, new_ids)  # ... and a high goal's lead (annex valuation)
         helpers['afocus'] = build_annex_focus(cx, helpers, new_ids)  # ... and the faction's own Hegemony-race focus (rules/annex/focus.py)
+    helpers['denwait'] = build_denwait(cx)  # rules/denwait.py: the coalition's wait for a held member's Authority (annex/scoring.py denial reading)
+    new_ids.add(helpers['denwait'])
     report.update(build_scoring(cx, new_ids, helpers))
     report.update(build_supply_block(cx, helpers, new_ids))  # rules/annex/scoring.py: no target right after InsufficientSupply
     hthreat = build_threat(cx, pw, prey=True)
