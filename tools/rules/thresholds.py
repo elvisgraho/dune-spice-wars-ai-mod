@@ -918,6 +918,11 @@ DEN_CAP_W = 1.5       # a neutral village among the leader's counted captures (`
 CAP_RAID_W = 0.5      # raid: a neutral village among the leader's counted captures (`vhu` / `vhs`) ranks this x nearer for a plan member (a guess)
 RACE_REF = 275        # Authority a level-2 member keeps for the foothold while no denial reading is fresh AND the muster never priced a foothold (bks.foot_cost wins; annex/scoring.py race reading; killplan 20261217-231522 `footx` cm 241-309, why-4 cost 275-280)
 DEN_HOLD_GAP = 0.4   # the leader's village is saved for (no swap to a cheaper neutral) while its missing Authority is under this share of its cost
+# Annex holds yield (rules/annex/hold.py): a dearer target saved for (ring village, own focus) stands only while its missing Authority
+# arrives within AHOLD_SOON game s at the net production; else an affordable candidate is taken now (Fremen g2184-2364: Kul c 139,
+# 47 short at ~0.25 / s, held Ulval c 87 away for ~180 s)
+AHOLD_SOON = 60     # s
+AHOLD_SCORE = 0.5   # the affordable candidate must score at least this share of the held ring village (ring hold only)
 
 # ---- CHOAM market observation and finish estimate (rules/choam.py; REVERSING "CHOAM market")
 RES_SHARE = 46        # resource sheet row CHOAMShare: a faction's shares are `getResource(46)`; ratio = that / market.totalShares
