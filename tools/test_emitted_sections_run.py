@@ -107,7 +107,7 @@ class EmittedSectionsRun(unittest.TestCase):
                 army = Obj(posx=450, posy=0, power=power, free=True)
                 p = self.p.setup('_emit_muster', ffc=Obj(posx=500, posy=0), my=[army], mlen=1, orders=[], att=False,
                                  fac=Obj(kind='Fremen'), zero=0.0, t=100.0, ffnp=0.0, ffpb=0.0, ffpn=float(1 << 30),
-                                 ffof=None, ffcc=0.0, ffca=0.0)
+                                 ffof=None, ffcc=0.0, ffca=0.0, ffbf=None)
                 p.handlers[p.frame['helpers']['threat']] = lambda fac, e, r, th=threat: th
                 stop = p.run('ffl_cl', {'ffl_pw', 'ffl'})
                 self.assertEqual(stop, 'ffl_pw' if holds else 'ffl')
@@ -124,7 +124,7 @@ class EmittedSectionsRun(unittest.TestCase):
         for why, nk, cm in ((4, 3.0, 150.0), (4, 1.0, 150.0), (4, 3.0, 9999.0), (5, 3.0, 150.0), (0, 0.0, 150.0)):
             with self.subTest(why=why, nk=nk, cm=cm):
                 p = self.p.setup('_emit_muster', ffv=None, cpm=False, ffwy=why, ffnc=3.0, ffnk=nk, ffcm=cm, t=100.0, fac=fac, ld=ld,
-                                 zero=0.0, ffca=cm, ffup=0.0, ffpd=0.0, ffpn=float(1 << 30))
+                                 zero=0.0, ffca=cm, ffup=0.0, ffpd=0.0, ffpn=float(1 << 30), ffpb=0.0)
                 p.handlers.update({fid: by_name[n] for fid, n in p.names.items() if n in by_name})
                 self.reaches(p, 'ff_d', {'dn_d'})
                 den, need = p.maps[p.map_ids['bcden']], p.maps[p.map_ids['bcdnk']]
