@@ -839,8 +839,15 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   ended by Atreides' Diplomatic Congresses (Peace with all three at g3000; attackers cast n 0 / `fl keep`); then all three
   `disrupt` (`rej kill`: `vheg` fin 4-7 / fr 1-3 d g3510-4490 vs a real 33 d) for 1300 g, raids `refuse ready` M 0, no
   wave 2; Harkonnen never joined (`gofoot`, `footx why 4` Authority 197 vs ~280, x51); `loss flee` Fre 33 / Smu 24
-  (Atreides roaming armies hit marchers 150-250 out). Agents running on: the forecast, the peace vote, wave 2 after
-  peace, the aborted gos, the own-kit settle, Harkonnen's foothold.
+  (Atreides roaming armies hit marchers 150-250 out). Agents running on: the forecast, the aborted gos, the own-kit
+  settle, Harkonnen's foothold. Built (20) (d4bf3db, unrun): (1) the Diplomatic Congresses scoring was right (cgs -1 vs
+  cgr -18), but Atreides stood 343 v 56 after paying 280 and each member needed ~290 against caps 200 / 239 / 250, so all
+  kept (`fl keep`); `councilpool.emit_cg_share` lets the at-war pool that has not voted (`pl` / `nd`, the deny pool's
+  CN_VOTED / defector checks) pay an equal share, at least what the others cannot carry, at most its cap (`fl pool`;
+  short caps still keep). (2) The wars came back (g3315-3340), but the observed-pace clock aged through the forced peace
+  (kd 8 -> 17 -> 29, base still 73 %, elr 14) and `rej kill` dropped the plan to `disrupt` at g3190; `victory.py`'s clock
+  now stands still while we are at peace with the stored target (extends 3c4ed40). Check: `cnact` DiplomaticCongresses
+  `fl pool` `nd` > 0; `vplan` stays `intervene` through a forced peace; `bcgo` on the base after the wars return.
   Govlead `050737` (7ddf05e: g1 / g2 / g3, Built (7), (8), (9)): ended on time, no trap. No Governor ballot all game:
   Harkonnen's Governor charter rose 51 -> 119 (C5-C9) with no click, and the three deniers clicked another charter above
   it every council (144 `block` clicks = 1435 Influence; C9 121 vs 119). g3 worked (Harkonnen `rsv` 0, stock never at
