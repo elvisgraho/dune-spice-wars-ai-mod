@@ -2,7 +2,7 @@
 Pillage of a neutral village may skip the race rule. Split out of raid.py (rule size limit) so the race skip and the ranking
 read one test."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.hegfinish import VH_CAPS, VH_STAT, VH_UIDS
+from rules.hegfinish import VH_CAPS, VH_LIVE, VH_STAT, VH_UIDS
 
 
 def _forecast_capture(fb, b, cx, ld, ve, no):
@@ -33,7 +33,10 @@ def _forecast_lands_soon(fb, b, cx, ld, ve, no):
     """After `_forecast_capture` passed: fall through when the leader's capture of ve lands within CAP_ANNEX_RACE_D days (hegfinish.py
     public `vhc*p` landing time, AI-POLICY Victory planner PUBLIC; a time already past counts) - our Annex (1.5 d on the spot, plus the walk) cannot beat it, so a Pillage
     (0.5 d, Devastated 20 d aborts its Peaceful Annex) is the denial left; else jump to `no` (we Annex it: the village turns ours and
-    leaves the Peaceful Annex, which only takes a neutral village, REVERSING). No landing time known: falls through (pillage stays)."""
+    leaves the Peaceful Annex, which only takes a neutral village, REVERSING). Only a capture the leader EXECUTES (public live flag
+    `vhl*p`: its Annex order / occupation is running there) can land that soon; a guess slot jumps to `no` (killplan 20261218-082449:
+    Atreides' Sand-fir c2 2 d g2710 and Hal-Al'fir c2 3 d g3010 with `lq` 0 and no Atreides Annex order in g2500-3500; Harkonnen
+    pillaged both, the Annex came g3407). No landing time known for a live slot: falls through (pillage stays)."""
     yes = _uid('fls')
     ccid = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ccid, src=b.cast(fb.get(ve, '__uid'), 'i32'))
@@ -45,6 +48,9 @@ def _forecast_lands_soon(fb, b, cx, ld, ve, no):
         ccw = fb.reg(cx.t('i32'))
         fb.op('SafeCast', dst=ccw, src=ccu)
         fb.op('JNotEq', a=ccw, b=ccid, offset=nx)
+        # a slot nobody executes (`vhl*p` absent: no Annex order / occupation of the leader there) is a guess: the faction still has to
+        # pick it, gather and walk (hegfinish VH_GUESS_LAG 6 d, one order per VH_ORDER_GAP 10.7 d), so its landing is no race for our Annex
+        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_LIVE[ck] + 'p'), fb.dyn(ld)), offset=no)
         ccl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_CAPS[ck] + 'p'), fb.dyn(ld))  # the PUBLIC landing (`vhc*p`): `vhc*` is the leader's own orders, intel
         fb.op('JNull', reg=ccl, offset=yes)
         cct = fb.reg(cx.t('f64'))
