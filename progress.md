@@ -648,7 +648,14 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   33 Influence) lost its CouncilSpeaker renewal at C2 and was `inel` g1203 to the end; (b) Influence on lost ballots:
   Smugglers C5 390 on two faction-choice charters (lost by 22 / 28; `lost` judged against the leader's placed ballot
   before the last mover's cut), Harkonnen C9 120 on a non-winning choice, Smugglers C4 700 on the Diplomatic
-  Congresses for Fremen (650 Influence, no war of its ended). Micro flee
+  Congresses for Fremen (650 Influence, no war of its ended).
+  Built (a) (f7e2124, unrun; overturns 32a46aa's all-in, chosen on 012646 before the deniers could pool): a pursue reach
+  above `want` casts only the free votes (`fl wait`, bank kept); `_objective` holds the invest clicks (`cnobj
+  pursue/wait`, contest reserve kept) while usable votes minus the clicks fall short of the at-war reach + 9 +
+  CN_PURSUE_MARGIN + 1. Owned charters stay trim-exempt, so the kept bank pays the renewal. Check (govlead): `fl wait`
+  with `want` = free votes, `fl size` thin wins, `cnpay` near 0 on lost Governor councils, Harkonnen's CouncilSpeaker
+  renewal kept, no `inel` after C2. Open (live): whether the bank ever becomes winnable against the pooled deniers'
+  worst-case reach (no explicit renewal reserve either). Micro flee
   dither (c521a61, unrun): Atreides #2178's Flee point was 3-6 from the army, inside FLEE_ARRIVE_R 20, so `flee_owned`
   released it at once and vanilla's Attack / Flee / Idle cycled every ~1.5 s; `_flee_pre` now skips a Flee point
   already reached (`fskip`), so a winning fight goes on and a far Flee call still goes through. Check: `fskip` for the
