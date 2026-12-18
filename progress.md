@@ -269,8 +269,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   g2201 on a leader finish read ~105 d (won ~50 d later); Fremen `accelerate` flips g1730 / g2680 on 135 vs 138 d.
   Fremen Authority 72 -> 452 unspent (`footx why 3` nc 0, need RACE_REF), Harkonnen 5 of 8 Annexes Cancel and 500 cap.
   Did not trigger: leader flip 277d06e, Pillage ban 07074f1, press readiness aedb302, contest cf4f37e. Arrival by
-  life fired (`gfar` 0 after g1915 but Harkonnen g3365). Agents on: leader captures (raid race skip, `ready`, press,
-  neutral Pillages), the finish forecast (peel, level flip), base windows (sync, busy, re-form), idle Authority.
+  life fired (`gfar` 0 after g1915 but Harkonnen g3365). Leader captures (1bb57f0, unrun): the race skip ran before
+  the contest ranking; now a forecast capture (`vhu1`-`vhu3`, `vhs` 1/3, `capcontest.py`) is never a race skip, other
+  neutral Pillages skip `rcamp` while the campaign is in phase 1-3, `_camp_holds` keeps admitted armies off neutral
+  villages; `refuse` gains `ns` / `nh`. The press was not broken: the muster (`ph` 1, Pm 450k vs D 1.2M ~2800 g) held
+  50-77% of in-reach armies (`ah`), `refuse ready` zeros are unmeasured. Agents on: the finish forecast (peel, level
+  flip), base windows (sync, busy, re-form, the long under-bar muster holding armies), idle Authority. Check: `raid
+  skip why rcamp`, a member launch on a `vheg` c1-c3 village, `ns` / `nh`.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
