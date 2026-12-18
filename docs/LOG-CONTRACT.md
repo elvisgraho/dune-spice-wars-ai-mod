@@ -195,7 +195,7 @@ Maps (ObjectMap, not saved): `cnfin` faction -> f64 days (`hold`: the engine's r
 
 ## Assassination rows (rules/opsbrain/assassin.py, slots.py, buying.py, agents.py, ops.py)
 
-Observer rows on change, from the engine's own reads (no decision rerun, no randomness). Attacker: `opatg` (f, to, was, lv, ag, cia: the
+Observer rows on change, from the engine's own reads (no decision rerun, no randomness). Attacker: `opatg` (f, to, was, lv, ag, cia, race, eta, need (race 1: the target was taken by the racer rule, asnrace.py; eta = the racer's days to its Hegemony finish, need = days an assassination needs; both 0 otherwise): the
 assassination target changed; `cia` is the target's counter-intel agent count read from the engine, not what the attacker knew),
 `opatk` (f, ev start / det / prog / cancel / done, to, pc x100, det, ic cells, dc detection threshold x100, uin / uso running Intel /
 Solari upkeep, intel, sol; `cancel` with ic 0 is vanilla's cells-lost withdrawal, ic > 0 a treaty effect / defeat / player; `prog` once per

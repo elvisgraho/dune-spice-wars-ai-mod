@@ -190,7 +190,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=elb, offset='as_d')
     idb = b.cast(fb.get(elb, 'inf', 'id'), 'String')
     fb.op('JNull', reg=idb, offset='as_d')
-    for keepid in ('Assassination', 'MSupplyDrop', 'CellSearch') + BK_OPS:  # base-kill ops: only offered in a plan
+    for keepid in ('Assassination', 'InfiltrationCells', 'MSupplyDrop', 'CellSearch') + BK_OPS:  # base-kill ops: only offered in a plan
         fb.op('JEq', a=b.call('String.__compare', idb, fb.dyn(fb.string(keepid))), b=b.const('i32', 0),
               offset='as_d')
     b.call('hl.types.ArrayObj.splice', res, k2, b.const('i32', 1))
@@ -291,7 +291,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=ecd, offset='cr_d')
     idc = b.cast(fb.get(ecd, 'inf', 'id'), 'String')
     fb.op('JNull', reg=idc, offset='cr_d')
-    for keepid in ('MCeaseFire', 'Assassination', 'CellSearch') + BK_OPS:
+    for keepid in ('MCeaseFire', 'Assassination', 'InfiltrationCells', 'CellSearch') + BK_OPS:
         fb.op('JEq', a=b.call('String.__compare', idc, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='cr_d')
     fb.op('JNotEq', a=b.call('String.__compare', idc, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0),
           offset='cr_x')
