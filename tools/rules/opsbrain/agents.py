@@ -27,7 +27,7 @@ AG_W = 10000   # score of the first wanted category with a free slot (vanilla's 
 AG_OPEN = 1000   # ... times this for the opening Authority (IField) pick, which goes before the loadout's first category
 
 
-AG_BK = 1000000  # ... times this for the base-kill Landsraad pick (a tier above the opening pick)
+AG_BK = 100000   # ... times this for the base-kill Landsraad pick (a tier above the opening pick; AG_W x AG_BK must fit an i32 constant)
 
 
 AG_AUTH_N = 2   # opening: Arrakis (IField, +1 Authority per agent) first until it holds this many agents (user)
