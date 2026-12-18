@@ -1092,7 +1092,9 @@ def build_spice_hold(cx, helpers, new_ids):
     inside one: killplan 20261218-082449 `taxpre` w 0 / w 1 / `taxat` read the same cost). Never lowered; a stock that covers
     the tax leaves vanilla's ratio. Row `spxhold` (f, tr% vanilla's ratio, want%, need, buf, rem, pd raw Spice per day, pool)
     when it raises, once per
-    SPX_LOG_T s."""
+    SPX_LOG_T s. When production plus the pool cannot reach the tax (vanilla's ratio stands: the miss takes the whole stock, so
+    keeping part of it buys nothing and its sale is worth Solari) and the tax is inside TR_WINDOW, row `spxout` (f, need, cov
+    = production to the tax plus the pool, pool, rem, pd, stk, cost) says so."""
     site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkSpiceExchange')
     fb = FB(cx, [cx.t('logic.ai.ResourceManager')], cx.t('void'))
     b = B(fb)
@@ -1143,7 +1145,7 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.label('spe')
     # ---- the share production needs; all of it only when production plus the partners can close the gap
     fb.op('Add', dst=cov, a=cov, b=pool)
-    fb.op('JSLt', a=cov, b=need, offset='end')  # out of reach: vanilla's ratio stands
+    fb.op('JSLt', a=cov, b=need, offset='out')  # out of reach: vanilla's ratio stands (row `spxout` names why)
     fb.op('Mov', dst=want, src=one)
     fb.op('JSLte', a=pd, b=zero, offset='wset')
     fb.op('Mov', dst=want, src=buf)
@@ -1157,6 +1159,12 @@ def build_spice_hold(cx, helpers, new_ids):
     _throttle(fb, b, cx, 'spxhold', fac, SPX_LOG_T, 'end')
     _log_ev(fb, b, cx, helpers, 'spxhold', [('f', fb.get(fac, 'kind')), ('tr%', tr), ('want%', want), ('need', need), ('buf', buf),
                                             ('rem', rem), ('pd', pd), ('pool', pool)])
+    fb.op('JAlways', offset='end')
+    fb.label('out')  # killplan 20261218-112940 Smugglers g4240-4500: need 197, production 0, pool 0 -> no row said why vanilla's ratio stood
+    fb.op('JSGte', a=rem, b=b.const('f64', TR_WINDOW), offset='end')  # only inside the trade window: the tax is near and still short
+    _throttle(fb, b, cx, 'spxout', fac, SPX_LOG_T, 'end')
+    _log_ev(fb, b, cx, helpers, 'spxout', [('f', fb.get(fac, 'kind')), ('need', need), ('cov', cov), ('pool', pool), ('rem', rem),
+                                           ('pd', pd), ('stk', stock), ('cost', cost)])
     fb.label('end')
     fb.end_try(guard)
     fb.label('r')
