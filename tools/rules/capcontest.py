@@ -3,19 +3,23 @@ Pillage of a neutral village may skip the race rule. Split out of raid.py (rule 
 read one test."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.hegfinish import VH_CAPS, VH_LIVE, VH_UIDS
+from rules.hegfinish import VH_CAPS, VH_LIVE, VH_UIDS, _peace_ok
 
 
-def public_slot_uid(fb, b, cx, ld, ck, dst):
+def public_slot_uid(fb, b, cx, ld, ck, dst, gated=True):
     """dst (i32 register) = `__uid` of leader `ld`'s ck-th PUBLIC forecast slot (hegfinish.py `vhu*p`, the picture every other faction
     reads: occupations running + guess slots, never the leader's own orders) while that capture counts, else -1. It counts when its
     public landing (`vhc*p`) is within the published finish (`bkdh`) + CAP_PUB_SLACK_D days; a landing or finish not known counts. The
     leader's OWN verdict (`vhs`, against its own finish `fr`) is not read: killplan 20261218-082449 `fr` 3-5 d against the published
-    `fin` 10-22 d, so the own verdict dropped slots the public finish still counts."""
+    `fin` 10-22 d, so the own verdict dropped slots the public finish still counts. `gated` False: the landing is not tested, any listed slot
+    counts (raid's race skip: killplan 20261218-091121 `fin` 1-9 d with the slots' `c` 5-75 d, 14 race skips of villages that were slots
+    at the time; the finish estimate is another rule's, the denial must not hang on it)."""
     u = _uid('pfs')
     fb.op('Mov', dst=dst, src=b.const('i32', -1))
     ccu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_UIDS[ck] + 'p'), fb.dyn(ld))
     fb.op('JNull', reg=ccu, offset=u + 'x')
+    if not gated:
+        fb.op('JAlways', offset=u + 'k')
     ccl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_CAPS[ck] + 'p'), fb.dyn(ld))
     fb.op('JNull', reg=ccl, offset=u + 'k')
     ccd = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_HEG), fb.dyn(ld))
@@ -32,7 +36,7 @@ def public_slot_uid(fb, b, cx, ld, ck, dst):
     fb.label(u + 'x')
 
 
-def _forecast_capture(fb, b, cx, ld, ve, no):
+def _forecast_capture(fb, b, cx, ld, ve, no, gated=True):
     """Fall through when village ve (Entity register) is one of leader `ld`'s counted PUBLIC forecast captures (`public_slot_uid`); else
     jump to `no`."""
     yes = _uid('fcy')
@@ -41,12 +45,42 @@ def _forecast_capture(fb, b, cx, ld, ve, no):
     ccw = fb.reg(cx.t('i32'))
     for ck in range(3):
         nx = _uid('ccs')
-        public_slot_uid(fb, b, cx, ld, ck, ccw)
+        public_slot_uid(fb, b, cx, ld, ck, ccw, gated)
         fb.op('JNotEq', a=ccw, b=ccid, offset=nx)
         fb.op('JAlways', offset=yes)
         fb.label(nx)
     fb.op('JAlways', offset=no)
     fb.label(yes)
+
+
+def pa_near(fb, b, cx, ld, ve, v, dst):
+    """dst (bool register) = village v (Structure register, ve = the same as Entity) is a neutral village leader `ld` can take by a Peaceful
+    Annexation (no army, 5 d, hegfinish `_peace_ok`: holder, not Devastated, its own gate) within CAP_PA_NEAR_R of one of its villages, while
+    its published finish (`bkdh`) is within CAP_PA_FIN_D days (absent: counts). The leader's 3 public slots list the villages that land
+    soonest, vanilla's `checkPeacefulAnnexation` picks by Annex score within 3 zones: killplan 20261218-091121 Atreides' Qal-ur (290 from
+    Yanit, never a slot before g3020) and Rabnah took 1.8k of its last 3.2k. A Pillage (Devastated 20 d = the rest of a match) blocks it."""
+    u = _uid('pan')
+    fb.op('Bool', dst=dst, value=False)
+    ccd = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_HEG), fb.dyn(ld))
+    fb.op('JNull', reg=ccd, offset=u + 'f')
+    lim = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=lim, src=ccd)
+    fb.op('JSGt', a=lim, b=b.const('f64', CAP_PA_FIN_D), offset=u + 'x')
+    fb.label(u + 'f')
+    _peace_ok(fb, b, cx, ld, v, u + 'x')
+    vs = b.call('ent.Faction.getVillages', ld)
+    fb.op('JNull', reg=vs, offset=u + 'x')
+    k = fb.reg(cx.t('i32'))
+    le = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=k, b=b.field(vs, 'length'), offset=u + 'x')
+    fb.op('Mov', dst=le, src=b.cast(b.call('hl.types.ArrayObj.getDyn', vs, k), 'ent.Entity'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=le, offset=u + 'l')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ve, le), b=b.const('f64', CAP_PA_NEAR_R), offset=u + 'l')
+    fb.op('Bool', dst=dst, value=True)
+    fb.label(u + 'x')
 
 
 def _forecast_lands_soon(fb, b, cx, ld, ve, no):

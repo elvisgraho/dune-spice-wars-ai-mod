@@ -969,6 +969,8 @@ CAP_PUB_SLACK_D = 1  # days: a public forecast slot (`vhu*p`) counts as a leader
                      # finish (`bkdh`) + this: the closing capture lands AT the finish by construction and the scan is 30 s (1 d) old (killplan 20261218-082449:
                      # the own verdict `vhs` read the leader's OWN finish `fr` 3-5 d against the published `fin` 10-22 d and dropped slots 2 / 3, so Hal-Al'fir
                      # g2980 read `skip race`)
+CAP_PA_NEAR_R = 350   # a neutral village this near one of an Atreides leader's villages that it can Peaceful-Annex counts for raid's race skip (capcontest.pa_near; a guess: Qal-ur 290 from Yanit, Rabnah 220 from Arrakeen, Marnit 150)
+CAP_PA_FIN_D = 45     # days: ... while the leader's published finish (`bkdh`) is within this (a guess; 091121 `fin` was 1-40 d from g1700)
 RACE_REF = 275        # Authority a level-2 member keeps for the foothold while no denial reading is fresh AND the muster never priced a foothold (bks.foot_cost wins; annex/scoring.py race reading; killplan 20261217-231522 `footx` cm 241-309, why-4 cost 275-280)
 DEN_HOLD_GAP = 0.4   # the leader's village is saved for (no swap to a cheaper neutral) while its missing Authority is under this share of its cost
 # Annex holds yield (rules/annex/hold.py): a dearer target saved for (ring village, own focus) stands only while its missing Authority
