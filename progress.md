@@ -348,6 +348,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   g521: Peaceful Annexations, inferred) were never in the forecast slots, so 528 `raid skip rcamp` rows covered them
   all. Agents on: the go's dispatch / ring commit / held-free window, the staged armies under a forced peace, Peaceful
   Annexation in the forecast and the contest. Open: the floor `need` is 14-19% of D (go 6: 330k vs en 0.9-1.1M).
+  Forced peace (9874e76, unrun): `_emit_npstage` releases a member's staged armies while the peace's PeaceGracePeriod
+  left (`getRemainingPeaceOfferingGracePeriod` x DAY, ~300 s after a forced peace) exceeds BC_NP_BACK 90 s (claims
+  lapse, `bcmem release why peace`, `bcmc` dropped; row `bcamp nrel`) and recalls them to staging inside it (hold +
+  Move, `nowar`). Overturns fd5a8e9's hold: 134810's trickle was the missing return. Check: `nrel` -> neutral Annex /
+  capture orders -> `nowar` -> `dwar` with the armies at staging. Smugglers' Aldalus Annex (oid 48567) sieged 297 s
+  with 2 armies at 11-12 hp after Atreides took the village (g2833, `sfire pr 0`; no enemy-village Annex completed in
+  the log): agent on cancelling / re-pricing an Annex whose target turns into a war enemy's.
 - Killplan `231522` (3aa49fd): Atreides Hegemony win g4406, Arrakeen 100 -> 89% (221611: 99 -> 4%). One strike g1630
   (Harkonnen alone at the `need` floor, Smugglers in `gofoot`); the Birnin denial (g2795) made Fremen leader on `fin`
   at g3070: truces with Atreides, wars among members, Atreides leader again g3510; then 900 s in phase 0 (Pm 0.8 of the
