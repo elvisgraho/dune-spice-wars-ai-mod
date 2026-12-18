@@ -365,6 +365,7 @@ PANNEX_MIN_VILLAGES = 4  # ... and only once we own this many villages: the open
 OPS_CHECK = 2      # s: operations pass (rules/opsbrain.py) per AI faction holding an op
 OPS_W = 100        # opsbuy: a wanted op scores this minus OPS_W_STEP x its loadout rank (vanilla data weights 0-10)
 OPS_W_STEP = 15
+SD_WANT_T = 120   # s: a Supply Drop stays the first want this long after an Annex no army reaches was dropped with its Authority banked (rules/annex/dropwant.py, ops_scores)
 SURV_T = 30        # s: opsbrain slot arbiter: assassination response / Cell Search release retry period per faction
 BKD_T = 60         # s: opsbrain slot arbiter: campaign Supply Drop slot request retry period per faction
 OPS_EXTRACT_B = 0.45  # Extraction Network: our armies at the siege below this x their side there ...

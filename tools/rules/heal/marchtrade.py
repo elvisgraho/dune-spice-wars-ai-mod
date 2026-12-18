@@ -7,7 +7,7 @@ from rules.bkcamp.shared import _take
 
 def _march_trade(rc, mall, men, mnf, min_):
     """The march stack's trade in the fight at this warzone; jumps to `mb_end` (no raise, no hold, no call-in) while it reads bad."""
-    (fb, b, cx, helpers,) = _take(rc, 'fb b cx helpers')
+    (fb, b, cx, helpers, bal, zforce,) = _take(rc, 'fb b cx helpers bal zforce')
     # Built (64) held a go marcher's fight at RETREAT + 0.01 whatever it read ("Risk: no floor"); killplan 082449: Fremen's stack 15 -> 5 armies
     # (g1385-1435) for the base's 40000 -> 38428, Harkonnen's 417k -> 302k at g1892-1925 against visible Atreides power that stayed 405-431k,
     # `mbal` st 50-470 x. `st` is not a trade: it scales the local balance by (stack / the armies in the zone) ^ MARCH_LAW, but the enemy
@@ -83,6 +83,13 @@ def _march_trade(rc, mall, men, mnf, min_):
     # more, not who holds the field; a stack that is the weaker side now is the bad trade
     fb.op('JSGte', a=min_, b=men, offset='mt_ok')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mbbad'), fb.dyn(1), fb.dyn(t))
+    # the stack that reads a bad trade leaves the fight as one body: this fight and every other warzone the march judges in these passes (the trade is
+    # the faction's, the stamp is shared) read a deliberate 0 and the retreat latch holds it RETREAT_LATCH_T s (`rlatch`, retreat.py `_rt_latch`), which
+    # outlives the go's release a moment later. Before, the release left each cluster to its own warzone balance: 20261218-153731 g5335, 14 armies in
+    # three clusters of 3-5 read 49-53 % locally and went one by one (`retreat` x4 at g5341-5373 while the enemy's 323k-574k stood together)
+    b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'rlatch', 1), fb.dyn(0), fb.dyn(t))
+    fb.op('Mov', dst=bal, src=zero)
+    fb.op('Bool', dst=zforce, value=True)
     _throttle(fb, b, cx, 'mtrd', 0, 5, 'mb_end')
     _log_ev(fb, b, cx, helpers, 'mtrd', [('f', fb.get(1, 'kind')), ('lost%', dlo), ('en%', dle), ('base%', dlh), ('pay%', cr),
                                          ('S', mour), ('Sin', min_), ('E', men), ('n', mnf)])
