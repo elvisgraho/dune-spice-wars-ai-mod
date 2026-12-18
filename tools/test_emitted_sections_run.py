@@ -660,7 +660,7 @@ class EmittedSectionsRun(unittest.TestCase):
 
     def test_go_approach_runs(self):
         for label, loop, actor in (('gc_ok', 'gcl', 'gca'), ('gz_el', 'gz', 'z')):
-            p = self.p.setup('_emit_go', t=100, bcmc={}, apok=False, gdep=0.0, be=Obj(posx=0, posy=0), **{actor: Obj(claim_ok=False)})
+            p = self.p.setup('_emit_go', t=100, bcmc={}, apok=False, gdep=0.0, zdp=0.0, be=Obj(posx=0, posy=0), **{actor: Obj(claim_ok=False)})
             self.reaches(p, label, {loop})
 
     def test_march_membership_sweep_runs(self):
@@ -749,6 +749,18 @@ class EmittedSectionsRun(unittest.TestCase):
                 self.reaches(p, 'ks_rs', {'ks_go'} if why else {'ks_gl'})
                 if why:
                     self.assertEqual(p.regs[p.frame['ksw']], why)
+
+    def test_go_floor_ring_melt_runs(self):
+        """A ring under the Da bar but at the floor commits through the melt test only once it has shrunk from its peak
+        (`ks_mf` -> `ks_mt`: `ks_go` with `ksw` melt, else `ks_rs`); a ring under the floor never does. No choice is pinned: only
+        that the labels are reachable and the commit's reason is the melt's."""
+        base = Obj(posx=0, posy=0)
+        for rsum, rpk, label in ((150.0, 300.0, 'ks_go'), (150.0, 150.0, 'ks_rs'), (50.0, 300.0, 'ks_rs')):
+            with self.subTest(rsum=rsum, rpk=rpk):
+                p = self.p.setup('_emit_go', t=200.0, gt=0.0, be=base, rsum=rsum, rpk=rpk, kfl=100.0, zero=0.0)
+                self.reaches(p, 'ks_mf', {label})
+                if label == 'ks_go':
+                    self.assertEqual(p.regs[p.frame['ksw']], 'melt')
 
     def test_go_departure_follows_the_longest_walk_runs(self):
         """The members' stacks leave so that they arrive together (go.py `rsd` .. `dp_e`): the planned arrival is the go time + the
