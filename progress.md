@@ -833,8 +833,11 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   running): `emit_lost_drop`'s hopeless test runs before g1's free-vote gate (7 free ballots dropped); `_answer` counts
   factions that already acted as able to answer (Fremen 410 paid lost 453 v 482 C8, Atreides 100 paid C6); `trim` after
   `cut` keeps a hopeless remainder; Built (8) did not hold (4 `stop src checkRegroupOrder` on Defense ArmyFight 3-5.5 s
-  after the order); Harkonnen never clicks for the Governor while the denial holds by 2; Atreides `opag la` alternates
-  0 / 2 and its Landsraad level decays (`agmove` only from g4621).
+  after the order); Harkonnen never clicks for the Governor while the denial holds by 2. Built (7) checked (36a3cfc,
+  comments / docs only): `opag la` is the count before each pick inside the reroll (0 is its unassign), every pass ends
+  with 2 on Landsraad; Atreides' level read 1 g124, 2 g308, 3 g920-4636, then 2 to the end, never under 2 after g308,
+  MCeaseFire `held`; the level climbs ~150 s per step (`getInfiltrationIncrease`). The 3 `agmove` (g4621 / 5404 / 5431)
+  each restored a lost Landsraad agent (cause unproven: Sietch alliance or random loss). The others' decay is the steer.
   Built (10) (c467d4e, unrun; the follow-up of 1c1cd79's goods pass): the three `own kit` offers read `tsettle refused`
   though each had `dans confirm r 1`: the pending follow-up (`trade.py`) compared the Spice stock with the ask resource's
   base. It now reads the offer's ask row (map `tpw`, set at the send), so `_accept`'s refusal counts are not inflated. The
