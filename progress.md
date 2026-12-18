@@ -79,6 +79,17 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   a research owner `reach` (RR_P_REACH 47, bit 32: the faction's water development) and score rule `reach-water` (Wind
   Trap / Dew Collector +100 +10 x wind, row `rwater`). Owner test trimmed to a run check. Check: `rsteer` DesertTrekkers
   `req` 32 at the first refusal, `wat` 15+, `apay` after, `rwater` at the windiest village, `areach` drops stop.
+  Built (115) (0e36a58, unrun; refines 71cad88c): 112940 `pdec Smugglers -> Atreides blocked why bk r 16` is
+  `MissingResources` (inf 35 < war quote 50, then 35 -> 0; the cause of that fall is with the economy reading), not a
+  pact block, and the chest held Influence for that unpayable war while Smugglers was at war with coalition members
+  (Harkonnen, Fremen; truces `wait quote` g5270-6870). `bkill_propose` now proposes the truces first: while one is
+  pending the chest is the cheapest pact price and no war on the leader is proposed; with none pending the chest is the
+  war quote, only when `checkDeclareWar` says Success or MissingResources (another refusal holds nothing). Harkonnen's
+  `res` = `inf` g6415-6855 was the council reserve (`cnres`), not a chest; `wait plan` already refused its war on
+  Smugglers. Guard and DMZ wars wait (`pdec` act wait why `afford`) while the Annex / Liberate of their village costs more
+  Authority than held (112940 g3405 Atreides `pguard` Lardah, `au` 20-36, nothing bought; Harkonnen -> Smugglers
+  g4090 / g4880). Check: truces before `bk` in `bkill` / `pdec`, `wrsv` = a pact quote while a truce is pending, `pdec
+  afford` rows instead of wars with no capture. Unverified: a partner refusing every truce holds the war on the leader.
   Built (114) (c5681f4, unrun; refines c191387 and 6ed5f51): 112940 Harkonnen bought 100 CHOAM shares (10 -> 100, ~4.5k
   Solari) while the total grew 1000 -> 1364 (generation 0.2%/day), so the 10% line ran 100 -> 136 shares ahead; free
   Solari went to 0 (vanilla reserve 1-2k, war 1.8-1.97k, `chbuy why=budget` from g4917) and it stalled ~29 short of the
