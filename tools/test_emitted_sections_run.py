@@ -571,7 +571,7 @@ class EmittedSectionsRun(unittest.TestCase):
         self.reaches(p, 'nojoint', {'end'})
         self.assertEqual(p.maps[p.map_ids['fco']][fac], 700000)
         self.assertEqual(p.maps[p.map_ids['fco_t']][fac], 700000)
-        self.assertEqual(p.maps[p.map_ids['fct']][fac], 1000000)
+        self.assertEqual(p.maps[p.map_ids['fct']][fac], 650000)  # theirs 1000000 - partner credit jh 350000
         self.assertEqual(p.maps[p.map_ids['fct_raw']][fac], 1000000)
         for removed in ('sfq', 'sfo', 'sft', 'sfa', 'sfm'):  # `sfv` still exists in rules/annex/scoring.py (unrelated)
             self.assertNotIn(removed, p.map_ids)

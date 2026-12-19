@@ -43,8 +43,7 @@ def _write_archive(directory, name, raw, scenario, *, revision='aaa111', dirty=F
     boots = {'hlboot.dat': boot_h1, 'hlbootdx.dat': boot_h2}
     pack = {'name': 'res.compressed1.pak', 'sha256': pack_sha, 'kind': 'testbed', 'base': []}
     launch = logarchive.launch_record('bench_run', scenario, {'revision': revision, 'dirty': dirty, 'dirty_files': 0, 'dirty_sha256': None},
-                                      pack, boots, goals_launch, now)
-    launch['game_build'] = game_build
+                                      pack, boots, goals_launch, now, game_build=game_build)
     launch['status'] = status
     launch['match'] = {'minutes': round(time_cap_real_s / 60, 1), 'time_cap_real_s': time_cap_real_s,
                        'stop': stop, 'goals_sha256_at_end': goals_end} if status == 'bound' else None
@@ -313,6 +312,30 @@ class BenchValidationTests(unittest.TestCase):
         rep = bench.compare_matrices(ma, mb, scenario='enabled')
         self.assertEqual(rep['paired_matches'], 0)
         self.assertEqual(len(rep['cross_matrix_duplicates']), 1)
+
+    def test_launch_record_game_build_default_and_binding(self):
+        now = datetime.datetime(2026, 12, 19, 10, 0, tzinfo=datetime.timezone.utc)
+        sc, _ = bench.resolve(_make_matrix(), _make_matrix()['runs'][0])
+        pack = {'sha256': 'pack1'}
+        boots = {'hlboot.dat': 'h1', 'hlbootdx.dat': 'h2'}
+        # Default stays None for backwards compatibility, and binding flags missing_game_build.
+        legacy = logarchive.launch_record('enabled', sc, {'revision': 'r1', 'dirty': False}, pack, boots, None, now)
+        self.assertIsNone(legacy['game_build'])
+        legacy['status'] = 'bound'
+        bi_legacy = bench.binding_issues(bench.effective_binding(legacy, {'installed_boots': {'hlboot.dat': {'patched': 'h1'}, 'hlbootdx.dat': {'patched': 'h2'}}}))
+        self.assertIn('missing_game_build', bi_legacy['missing'])
+        # Explicit game_build satisfies bench.binding_issues().
+        rec = logarchive.launch_record('enabled', sc, {'revision': 'r1', 'dirty': False}, pack, boots, None, now, game_build='26892463')
+        self.assertEqual(rec['game_build'], '26892463')
+        rec['status'] = 'bound'
+        bi = bench.binding_issues(bench.effective_binding(rec, {'installed_boots': {'hlboot.dat': {'patched': 'h1'}, 'hlbootdx.dat': {'patched': 'h2'}}}),
+                                  expected={'game_build': '26892463'})
+        self.assertEqual(bi, {'missing': [], 'mismatch': [], 'steering': []})
+        # Also verify mod.capture_launch passes BASELINE['steam_build_id'] without invoking mod.cmd.
+        import mod
+        with mock.patch.object(logarchive, 'git_state', return_value={'revision': 'r1', 'dirty': False}):
+            cap = mod.capture_launch({'scenario': 'enabled', 'pack': pack, 'boot': {'hlboot.dat': {'patched': 'h1'}, 'hlbootdx.dat': {'patched': 'h2'}}}, sc)
+        self.assertEqual(cap['game_build'], mod.BASELINE['steam_build_id'])
 
 
 if __name__ == '__main__':

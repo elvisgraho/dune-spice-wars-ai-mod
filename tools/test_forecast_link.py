@@ -34,11 +34,13 @@ def _run_emitter(probe, state, emit_fn, regs_init=None, ret_reg=None):
     fb.label('done')
     v = fb.reg(cx.t('void'))
     fb.op('Ret', ret=v)
-    fn = fb.build()
-    old_fb, old_regs, old_maps = probe.fb, probe.regs, probe.maps
+    for idx, field, name in fb.fix:
+        fb.ops[idx].df[field].value = fb.labels[name] - (idx + 1)
+    old_fb, old_regs, old_maps, old_traps = probe.fb, probe.regs, probe.maps, probe.traps
     try:
-        probe.fb = fn
+        probe.fb = fb
         probe.regs = {}
+        probe.traps = []
         if regs_init:
             probe.regs.update({ctx_regs[k]: val for k, val in regs_init.items()})
         probe.maps.setdefault(cx.global_of('$Game'), Obj(inst=Obj(state=state)))
@@ -46,7 +48,7 @@ def _run_emitter(probe, state, emit_fn, regs_init=None, ret_reg=None):
         probe.run(0, {'done'})
         return {k: probe.regs.get(r) for k, r in ctx_regs.items()}
     finally:
-        probe.fb, probe.regs, probe.maps = old_fb, old_regs, old_maps
+        probe.fb, probe.regs, probe.maps, probe.traps = old_fb, old_regs, old_maps, old_traps
 
 
 def _new_rec(aid, st, fac, tgt, sa, t, fo, ft, sel=None, ok=True):
@@ -70,7 +72,10 @@ class ForecastLinkBytecode(unittest.TestCase):
         self.p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=self.state))
 
     def _map(self, name):
-        return self.p.maps.setdefault(self.p.map_ids[name], {})
+        from rules.common import GLOBALS
+        cx = self.p.frame['cx']
+        idx = GLOBALS[name][1] if (name in GLOBALS and GLOBALS[name][0]() is cx.code) else self.p.map_ids[name]
+        return self.p.maps.setdefault(idx, {})
 
     def test_two_factions_same_village_march_over_120s_and_reuse(self):
         fac_a, fac_b = Obj(kind='Atreides'), Obj(kind='Fremen')

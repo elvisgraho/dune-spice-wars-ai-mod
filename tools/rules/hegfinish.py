@@ -732,7 +732,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
             fb.op('JEq', a=w, b=ex, offset=lp)
         mil_ok = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=mil_ok, value=True)
-        vmb, vmd, vmok, vmp = (_uid(p_) for p_ in ('vhmb', 'vhmd', 'vhmo', 'vhmp'))
+        vmb, vmd, vmp = (_uid(p_) for p_ in ('vhmb', 'vhmd', 'vhmp'))
         emit_target_block(fb, b, cx, we, vmb, fac=x)
         fb.op('JAlways', offset=vmd)
         fb.label(vmb)
@@ -746,6 +746,11 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         # slot's own days below do (income-based, the stock is the public ledger VH_STK)
         vnoa, vh2, nm_, ok2, occ2 = (_uid(p_) for p_ in ('vhna', 'vhn2', 'vhnm', 'vhok', 'vhoc'))
         fb.op('Mov', dst=d, src=b.const('f64', 10 ** 9))
+        if not pub:
+            fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, w, x))
+            fb.op('Add', dst=cost, a=cost, b=cum)
+            fb.op('Sub', dst=cost, a=cost, b=stock)
+            fb.op('SDiv', dst=cost, a=cost, b=aprod)
         fb.op('JFalse', cond=mil_ok, offset=vmp)
         arr_, alen_ = _my_armies(fb, b, x, vnoa)
         ap_ = _army_loop(fb, b, arr_, alen_, i2, nm_, vnoa)
@@ -760,10 +765,6 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.label(vh2)
         fb.op('SDiv', dst=d, a=d, b=b.const('f64', CONTEST_SPD * DAY))
         if not pub:
-            fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, w, x))
-            fb.op('Add', dst=cost, a=cost, b=cum)
-            fb.op('Sub', dst=cost, a=cost, b=stock)
-            fb.op('SDiv', dst=cost, a=cost, b=aprod)
             fb.op('JSGte', a=d, b=cost, offset=ok2)
             fb.op('Mov', dst=d, src=cost)
             fb.label(ok2)
@@ -773,13 +774,6 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.label(occ2)
         fb.op('Add', dst=d, a=d, b=days)
         fb.label(vmp)
-        if not pub:
-            fb.op('JTrue', cond=mil_ok, offset=vmok)
-            fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, w, x))
-            fb.op('Add', dst=cost, a=cost, b=cum)
-            fb.op('Sub', dst=cost, a=cost, b=stock)
-            fb.op('SDiv', dst=cost, a=cost, b=aprod)
-            fb.label(vmok)
         # a faction with the Peaceful Annexation (Atreides) takes a neutral village with no army: the Authority wait (`cost`, the
         # own picture only) + PA_DAYS, whichever lands sooner than the army route (killplan 20261218-005819: Kul-Al'nin, Qadram,
         # Aldalus, Damwahad, Aranin were taken so, 5 ArmySiege in the whole match)
