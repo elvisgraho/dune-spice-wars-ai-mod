@@ -31,13 +31,23 @@ import sys
 import time
 from pathlib import Path
 
-from goalspec import (ACTION, check_action, KINDS, MAX_FILE_BYTES, MAX_QUEUE, MAX_RULES, PRIORITIES, REQUEST_KINDS, REQUEST_MAX_S,
-                      RULE_KINDS, SLOT_OF_OP, VERSION, VERSION_OF_OP)
+from goalspec import (ACTION, COMMAND_KINDS, KINDS, MAX_FILE_BYTES, MAX_QUEUE, MAX_RULES, PRIORITIES, REQUEST_KINDS,
+                      REQUEST_MAX_S, RULE_KINDS, SLOT_OF_OP, VERSION, VERSION_OF_OP, canonical, check_action,
+                      check_command_action)
 
 WORK = Path(__file__).resolve().parents[1] / 'work'
 EXPIRES = 86400  # game s: a set without --expires outlasts any match
 STALE_S = 120  # game s: rules/thresholds.py GOAL_STALE_MAX, the oldest observation the game acts on
 REPLACE_TRIES = 40  # os.replace attempts 50 ms apart: Windows refuses while the game has the file open
+_INTERNAL_META = ('_policy_rev', '_conv_rev')
+
+
+class StaleSessionError(ValueError):
+    """Raised under publish_lock when a writer attempts to publish for a non-active match session."""
+
+
+class CapacityError(ValueError):
+    """Raised when rendering goals.json across all factions would exceed goalspec.MAX_FILE_BYTES."""
 
 
 def write_atomic(path, text, after=None):
@@ -109,12 +119,57 @@ def _load_state(work):
     state.setdefault('revisions', {})
     state['updates'] = {(k if '/' in k else f'{k}/goal'): v for k, v in state.get('updates', {}).items()}  # keys: faction/slot
     state.setdefault('reqs', {})
+    state.setdefault('cmds', {})
+    state.setdefault('sessions', {})
+    state.setdefault('slot_acc', {})
     return state
 
 
 def _req(state, faction):
-    """The publisher's one-shot record of `faction`: last_rid, match, flight {rid, revision, acc} or None, queue [update]."""
-    return state['reqs'].setdefault(faction, {'last_rid': 0, 'match': None, 'flight': None, 'queue': []})
+    """The publisher's one-shot v3 record of `faction`: last_rid, match, acc, flight or None, queue [update]."""
+    r = state['reqs'].setdefault(faction, {'last_rid': 0, 'match': None, 'acc': 0, 'flight': None, 'queue': []})
+    r.setdefault('acc', 0)
+    return r
+
+
+def _cmd(state, faction):
+    """The publisher's v4 command record of `faction`: last_did, match, acc, flight or None, queue [update], history."""
+    c = state['cmds'].setdefault(faction, {'last_did': 0, 'match': None, 'acc': 0, 'flight': None, 'queue': [],
+                                           'history': {}})
+    c.setdefault('acc', 0)
+    c.setdefault('history', {})
+    return c
+
+
+def _slot_acc(state, faction):
+    return state['slot_acc'].setdefault(faction, {'goal': 0, 'rules': 0, 'request': 0, 'command': 0})
+
+
+def _active_session(state, faction):
+    tok = state['sessions'].get(faction)
+    if tok is None:
+        tok = state['reqs'].get(faction, {}).get('match')
+    if tok is None:
+        tok = state['cmds'].get(faction, {}).get('match')
+    return tok
+
+
+def _strip_meta(update):
+    return {k: v for k, v in update.items() if k not in _INTERNAL_META}
+
+
+def _render_payload(updates_map):
+    payload = json.dumps({'updates': list(updates_map.values())}, sort_keys=True, allow_nan=False)
+    nbytes = len(payload.encode('utf-8'))
+    if nbytes > MAX_FILE_BYTES:
+        raise CapacityError(f'goals.json would be {nbytes} bytes, over the {MAX_FILE_BYTES} byte limit')
+    return payload
+
+
+def _check_budget_with(state, slot, preview_update):
+    trial = dict(state['updates'])
+    trial[slot] = _strip_meta(preview_update)
+    _render_payload(trial)
 
 
 def _commit(state, work):
@@ -124,10 +179,8 @@ def _commit(state, work):
     goals, state_path = work / 'goals.json', work / 'goals.state.json'
     # One NaN or Infinity would make every faction's update unreadable on every later publish.
     # Render both documents before advancing the persistent revision counter.
-    payload = json.dumps({'updates': list(state['updates'].values())}, sort_keys=True, allow_nan=False)
+    payload = _render_payload(state['updates'])
     text = json.dumps(state, indent=1, allow_nan=False)
-    if len(payload.encode('utf-8')) > MAX_FILE_BYTES:
-        raise ValueError(f'goals.json would be {len(payload.encode("utf-8"))} bytes, over the {MAX_FILE_BYTES} the game reads')
     before = state_path.read_text(encoding='utf-8') if state_path.exists() else None
     write_atomic(state_path, text)
     try:
@@ -147,24 +200,49 @@ def _stamp_update(state, faction, update):
     """`update` with v and the next revision of `faction` (the counter is shared by every slot). Advances state."""
     revisions = state['revisions']
     old = revisions.get(faction, 0)
-    update = {'v': VERSION_OF_OP.get(update.get('op'), VERSION), **update}
-    update.setdefault('revision', old + 1)
-    if isinstance(update['revision'], int):
-        revisions[faction] = max(old, update['revision'])
-    return update
+    clean = _strip_meta(update)
+    clean = {'v': VERSION_OF_OP.get(clean.get('op'), VERSION), **clean}
+    clean.setdefault('revision', old + 1)
+    if isinstance(clean['revision'], int) and not isinstance(clean['revision'], bool):
+        revisions[faction] = max(old, clean['revision'])
+    return clean
+
+
+def _verify_publish_session(state, faction, update):
+    """Reject stale-session writers under publish_lock before mutating queues, counters or files.
+    Explicit adopt_session() is the only way to switch from one active match token to another."""
+    op = update.get('op')
+    match = update.get('match')
+    active = _active_session(state, faction)
+    if op in ('request', 'command'):
+        if not isinstance(match, str) or not match:
+            raise ValueError(f'op {op!r} requires a non-empty session token (match)')
+    if match is not None:
+        if not isinstance(match, str) or not match:
+            raise ValueError(f'match must be a non-empty string, got {match!r}')
+        if active is not None and match != active:
+            raise StaleSessionError(f'stale session {match!r} for {faction}; active session is {active!r}')
+        if active is None:
+            state['sessions'][faction] = match
+            _req(state, faction)['match'] = match
+            _cmd(state, faction)['match'] = match
 
 
 def _publish_locked(update, faction, work):
     state = _load_state(work)
-    if update.get('op') == 'request':
+    _verify_publish_session(state, faction, update)
+    op = update.get('op')
+    if op == 'request':
         return _publish_request(state, faction, update, work)
-    update = _stamp_update(state, faction, update)
-    slot = f'{faction}/{SLOT_OF_OP.get(update.get("op"), "goal")}'
+    if op == 'command':
+        return _publish_command(state, faction, update, work)
+    stamped = _stamp_update(state, faction, update)
+    slot = f'{faction}/{SLOT_OF_OP.get(op, "goal")}'
     latest = state['updates']
     latest.pop(slot, None)  # newest last
-    latest[slot] = update
+    latest[slot] = stamped
     _commit(state, work)
-    return update
+    return stamped
 
 
 # ---- v3: one-shot requests. Desired state (goal, rules) is the latest update per slot; a request is kept apart: one is in
@@ -172,10 +250,6 @@ def _publish_locked(update, faction, work):
 # wait in the publisher's queue, which survives the process (goals.state.json) and is cut on game time.
 def _publish_request(state, faction, update, work):
     r = _req(state, faction)
-    match = update.get('match')
-    if r['match'] != match and (r['flight'] or r['queue']):
-        _drop_requests(state, faction)  # another session: nothing of the old one may run
-    r['match'] = match
     rid = update.get('requestId')
     if rid is None:
         rid = r['last_rid'] + 1
@@ -187,6 +261,9 @@ def _publish_request(state, faction, update, work):
     if r['flight'] is not None:
         if len(r['queue']) >= MAX_QUEUE:
             raise ValueError(f'{faction} has a request in flight and {MAX_QUEUE} queued: request {rid} refused')
+        preview = {'v': VERSION_OF_OP['request'], **_strip_meta(update),
+                   'revision': state['revisions'].get(faction, 0) + 1}
+        _check_budget_with(state, f'{faction}/request', preview)
         r['queue'].append(update)
         r['last_rid'] = rid
         _commit(state, work)
@@ -196,13 +273,13 @@ def _publish_request(state, faction, update, work):
 
 
 def _send_request(state, faction, update, work):
-    update = _stamp_update(state, faction, update)
+    stamped = _stamp_update(state, faction, update)
     r = _req(state, faction)
-    r['flight'] = {'rid': update['requestId'], 'revision': update['revision'], 'admitted': False,
-                   'exp': update.get('expiresGameS')}
-    state['updates'][f'{faction}/request'] = update
+    r['flight'] = {'rid': stamped['requestId'], 'revision': stamped['revision'], 'admitted': False,
+                   'exp': stamped.get('expiresGameS'), 'match': stamped.get('match')}
+    state['updates'][f'{faction}/request'] = stamped
     _commit(state, work)
-    return update
+    return stamped
 
 
 def _drop_requests(state, faction):
@@ -211,28 +288,54 @@ def _drop_requests(state, faction):
     state['updates'].pop(f'{faction}/request', None)
 
 
-def _promote(state, faction, now, work):
-    """After a request ended: send the first queued one that still has time (expiry above `now`, observation within
-    GOAL_STALE_MAX of `now`). A queued request that lost either is dropped (late replies lose to local play). now None
-    = unknown game time: nothing is sent (the caller's next call with a time does it). Returns (sent update | None, dropped)."""
+def _drop_commands(state, faction):
+    c = _cmd(state, faction)
+    c['flight'], c['queue'], c['history'] = None, [], {}
+    state['updates'].pop(f'{faction}/command', None)
+
+
+def _promote(state, faction, now, work, *, policy_rev=None, conv_rev=None, can_promote=None):
+    """After a request ended: send the first queued one that still fits time, session, policy, conversation, validator,
+    and transport budget. Any queued request that fails is dropped (never silently rebased over changed policy/thread).
+    now None = unknown game time: nothing is sent. Returns (sent update | None, dropped rids)."""
     r, dropped = _req(state, faction), []
+    active = _active_session(state, faction)
     while r['queue'] and now is not None:
         nxt = r['queue'].pop(0)
         obs, exp = nxt.get('observedGameS'), nxt.get('expiresGameS')
-        if exp <= now or obs is None or now - obs > STALE_S:
+        if (nxt.get('match') != active or exp is None or exp <= now or obs is None or now - obs > STALE_S):
             dropped.append(nxt['requestId'])
             continue
-        nxt = {**nxt, 'baseRevision': r.get('acc', 0)}
-        return _send_request(state, faction, nxt, work), dropped
+        if policy_rev is not None and nxt.get('_policy_rev') is not None and nxt['_policy_rev'] != policy_rev:
+            dropped.append(nxt['requestId'])
+            continue
+        if conv_rev is not None and nxt.get('_conv_rev') is not None and nxt['_conv_rev'] != conv_rev:
+            dropped.append(nxt['requestId'])
+            continue
+        if can_promote is not None and not can_promote(nxt):
+            dropped.append(nxt['requestId'])
+            continue
+        candidate = {**nxt, 'baseRevision': r.get('acc', 0)}
+        preview = {'v': VERSION_OF_OP['request'], **_strip_meta(candidate),
+                   'revision': state['revisions'].get(faction, 0) + 1}
+        try:
+            _check_budget_with(state, f'{faction}/request', preview)
+        except CapacityError:
+            dropped.append(nxt['requestId'])
+            continue
+        return _send_request(state, faction, candidate, work), dropped
     return None, dropped
 
 
-def ack_request(faction, revision, status, work=WORK, now=None):
-    """The game's `gack` for request revision `revision` (status accepted | rejected; a duplicate changes nothing). A rejection ends the
-    request (the game holds nothing): the next queued one is sent. An acceptance keeps it in flight until `finish_request`.
-    Returns (update sent | None, rids dropped from the queue)."""
+def ack_request(faction, revision, status, work=WORK, now=None, *, match=None, policy_rev=None, conv_rev=None,
+                can_promote=None):
+    """The game's `gack` for request revision `revision` (status accepted | rejected; a duplicate changes nothing).
+    If `match` is given and does not match the active session, the ack is ignored without mutating state."""
     with publish_lock(work):
         state = _load_state(work)
+        active = _active_session(state, faction)
+        if match is not None and active is not None and match != active:
+            return None, []
         r = _req(state, faction)
         fl = r['flight']
         if fl is None or fl['revision'] != revision:
@@ -240,55 +343,248 @@ def ack_request(faction, revision, status, work=WORK, now=None):
         if status == 'accepted':
             fl['admitted'] = True
             r['acc'] = revision
+            _slot_acc(state, faction)['request'] = max(_slot_acc(state, faction)['request'], revision)
             _commit(state, work)
             return None, []
         if status != 'rejected':
             return None, []  # `duplicate` is the game reading the same file again: nothing changed
-        return _end_request(state, faction, work, now)
+        return _end_request(state, faction, work, now, policy_rev=policy_rev, conv_rev=conv_rev,
+                            can_promote=can_promote)
 
 
-def finish_request(faction, rid, work=WORK, now=None):
+def finish_request(faction, rid, work=WORK, now=None, *, match=None, policy_rev=None, conv_rev=None,
+                   can_promote=None):
     """The game reported request `rid` over (a terminal `greq` stage, or the sidecar gave up on it): free the faction's
-    slot, remove the update from the file and send the next queued one. A repeat or an unknown rid changes nothing."""
+    slot, remove the update from the file and send the next queued one. A repeat, unknown rid, or wrong session changes
+    nothing."""
     with publish_lock(work):
         state = _load_state(work)
+        active = _active_session(state, faction)
+        if match is not None and active is not None and match != active:
+            return None, []
         fl = _req(state, faction)['flight']
         if fl is None or fl['rid'] != rid:
             return None, []
-        return _end_request(state, faction, work, now)
+        return _end_request(state, faction, work, now, policy_rev=policy_rev, conv_rev=conv_rev,
+                            can_promote=can_promote)
 
 
-def _end_request(state, faction, work, now):
+def _end_request(state, faction, work, now, *, policy_rev=None, conv_rev=None, can_promote=None):
     r = _req(state, faction)
     r['flight'] = None
     state['updates'].pop(f'{faction}/request', None)
-    sent, dropped = _promote(state, faction, now, work)
+    sent, dropped = _promote(state, faction, now, work, policy_rev=policy_rev, conv_rev=conv_rev,
+                             can_promote=can_promote)
     if sent is None:
         _commit(state, work)
     return sent, dropped
 
 
-def new_session(faction, match, work=WORK):
-    """`faction` is in match `match` (a gsess token). The first sight of a token that is not the recorded one is a new
-    session: the faction's prior requests, in flight and queued, are void (their game state is gone). The same token again
-    (a sidecar restart) changes nothing, so a request still in flight is kept and adopted."""
+# ---- v4: typed command slot (one per actor alongside goal / rules / request)
+def _publish_command(state, faction, update, work):
+    c = _cmd(state, faction)
+    action = update.get('action')
+    check_command_action(action)
+    canon = canonical(action)
+    did = update.get('decisionId')
+    if did is None:
+        did = c['last_did'] + 1
+    if isinstance(did, bool) or not isinstance(did, int) or did <= 0:
+        raise ValueError(f'decisionId must be a positive integer, got {did!r}')
+    fl = c['flight']
+    if fl is not None and fl['did'] == did:
+        if fl.get('canon') == canon:
+            return {'duplicate': True, 'faction': faction, 'decisionId': did, 'revision': fl['revision'],
+                    'status': 'admitted' if fl.get('admitted') else 'written'}
+        raise ValueError(f'decisionId {did} reused with different terms')
+    prior = c['history'].get(str(did))
+    if prior is not None:
+        if prior.get('canon') == canon:
+            return {'duplicate': True, 'faction': faction, 'decisionId': did, 'status': prior.get('status', 'ended')}
+        raise ValueError(f'decisionId {did} reused with different terms')
+    for q in c['queue']:
+        if q.get('decisionId') == did:
+            if canonical(q.get('action')) == canon:
+                return {'duplicate': True, 'faction': faction, 'decisionId': did, 'status': 'queued'}
+            raise ValueError(f'decisionId {did} reused with different terms')
+    if did <= c['last_did']:
+        raise ValueError(f'decisionId {did} is not above the last one used for {faction} ({c["last_did"]})')
+    update = {**update, 'decisionId': did}
+    if fl is not None:
+        if len(c['queue']) >= MAX_QUEUE:
+            raise ValueError(f'{faction} has a command in flight and {MAX_QUEUE} queued: decision {did} refused')
+        preview = {'v': VERSION_OF_OP['command'], **_strip_meta(update),
+                   'revision': state['revisions'].get(faction, 0) + 1}
+        _check_budget_with(state, f'{faction}/command', preview)
+        c['queue'].append(update)
+        c['last_did'] = did
+        _commit(state, work)
+        return {'queued': len(c['queue']), 'faction': faction, 'decisionId': did}
+    c['last_did'] = did
+    return _send_command(state, faction, update, work)
+
+
+def _send_command(state, faction, update, work):
+    stamped = _stamp_update(state, faction, update)
+    c = _cmd(state, faction)
+    c['flight'] = {'did': stamped['decisionId'], 'revision': stamped['revision'], 'admitted': False,
+                   'exp': stamped.get('expiresGameS'), 'match': stamped.get('match'),
+                   'canon': canonical(stamped['action'])}
+    state['updates'][f'{faction}/command'] = stamped
+    _commit(state, work)
+    return stamped
+
+
+def _promote_command(state, faction, now, work, *, policy_rev=None, conv_rev=None, can_promote=None):
+    c, dropped = _cmd(state, faction), []
+    active = _active_session(state, faction)
+    while c['queue'] and now is not None:
+        nxt = c['queue'].pop(0)
+        obs, exp = nxt.get('observedGameS'), nxt.get('expiresGameS')
+        if (nxt.get('match') != active or exp is None or exp <= now or obs is None or now - obs > STALE_S):
+            dropped.append(nxt['decisionId'])
+            continue
+        if policy_rev is not None and nxt.get('policyRev') is not None and nxt['policyRev'] != policy_rev:
+            dropped.append(nxt['decisionId'])
+            continue
+        if conv_rev is not None and nxt.get('_conv_rev') is not None and nxt['_conv_rev'] != conv_rev:
+            dropped.append(nxt['decisionId'])
+            continue
+        if can_promote is not None and not can_promote(nxt):
+            dropped.append(nxt['decisionId'])
+            continue
+        candidate = {**nxt, 'baseRevision': c.get('acc', 0)}
+        preview = {'v': VERSION_OF_OP['command'], **_strip_meta(candidate),
+                   'revision': state['revisions'].get(faction, 0) + 1}
+        try:
+            _check_budget_with(state, f'{faction}/command', preview)
+        except CapacityError:
+            dropped.append(nxt['decisionId'])
+            continue
+        return _send_command(state, faction, candidate, work), dropped
+    return None, dropped
+
+
+def ack_command(faction, revision, status, work=WORK, now=None, *, match=None, release_on_admit=True,
+                policy_rev=None, conv_rev=None, can_promote=None):
+    """The game's `gack` for v4 command revision `revision`. When `release_on_admit` is True (LLM-STEERING.md §1),
+    admission releases the command slot immediately once the game takes responsibility for the decision."""
+    with publish_lock(work):
+        state = _load_state(work)
+        active = _active_session(state, faction)
+        if match is not None and active is not None and match != active:
+            return None, []
+        c = _cmd(state, faction)
+        fl = c['flight']
+        if fl is None or fl['revision'] != revision:
+            return None, []
+        if status == 'accepted':
+            fl['admitted'] = True
+            c['acc'] = revision
+            _slot_acc(state, faction)['command'] = max(_slot_acc(state, faction)['command'], revision)
+            if release_on_admit:
+                c['history'][str(fl['did'])] = {'canon': fl.get('canon', ''), 'status': 'admitted'}
+                return _end_command(state, faction, work, now, policy_rev=policy_rev, conv_rev=conv_rev,
+                                    can_promote=can_promote)
+            _commit(state, work)
+            return None, []
+        if status != 'rejected':
+            return None, []
+        c['history'][str(fl['did'])] = {'canon': fl.get('canon', ''), 'status': 'rejected'}
+        return _end_command(state, faction, work, now, policy_rev=policy_rev, conv_rev=conv_rev,
+                            can_promote=can_promote)
+
+
+def finish_command(faction, did, work=WORK, now=None, *, match=None, status='ended', policy_rev=None,
+                   conv_rev=None, can_promote=None):
+    """Mark v4 command `did` finished and free the slot if still in flight."""
+    with publish_lock(work):
+        state = _load_state(work)
+        active = _active_session(state, faction)
+        if match is not None and active is not None and match != active:
+            return None, []
+        c = _cmd(state, faction)
+        fl = c['flight']
+        if str(did) in c['history']:
+            c['history'][str(did)]['status'] = status
+        if fl is None or fl['did'] != did:
+            return None, []
+        c['history'][str(did)] = {'canon': fl.get('canon', ''), 'status': status}
+        return _end_command(state, faction, work, now, policy_rev=policy_rev, conv_rev=conv_rev,
+                            can_promote=can_promote)
+
+
+def _end_command(state, faction, work, now, *, policy_rev=None, conv_rev=None, can_promote=None):
+    c = _cmd(state, faction)
+    c['flight'] = None
+    state['updates'].pop(f'{faction}/command', None)
+    sent, dropped = _promote_command(state, faction, now, work, policy_rev=policy_rev, conv_rev=conv_rev,
+                                     can_promote=can_promote)
+    if sent is None:
+        _commit(state, work)
+    return sent, dropped
+
+
+def adopt_session(faction, match, work=WORK):
+    """Explicitly adopt match session `match` for `faction` (the ONLY way to switch matches).
+    - Same token again (sidecar restart mid-match): preserves in-flight/queued work and accepted revisions; returns False.
+    - New token: drops prior-session updates, flights and queues, resets per-slot accepted baseRevisions to 0, and
+      preserves monotonic requestId / decisionId counters; returns True."""
+    if not isinstance(faction, str) or not faction:
+        raise ValueError(f'faction must be a non-empty string, got {faction!r}')
+    if not isinstance(match, str) or not match:
+        raise ValueError(f'match must be a non-empty string, got {match!r}')
     with publish_lock(work):
         state = _load_state(work)
         r = _req(state, faction)
-        if r['match'] == match:
-            return
-        held = bool(r['flight'] or r['queue'] or f'{faction}/request' in state['updates'])
+        c = _cmd(state, faction)
+        cur = _active_session(state, faction)
+        if cur == match:
+            state['sessions'][faction] = match
+            r['match'] = match
+            c['match'] = match
+            return False
+        had_updates = any(f'{faction}/{slot}' in state['updates'] for slot in ('goal', 'rules', 'request', 'command'))
+        for slot in ('goal', 'rules', 'request', 'command'):
+            state['updates'].pop(f'{faction}/{slot}', None)
         _drop_requests(state, faction)
+        _drop_commands(state, faction)
+        r['acc'] = 0
+        c['acc'] = 0
         r['match'] = match
-        if held:
+        c['match'] = match
+        state['slot_acc'][faction] = {'goal': 0, 'rules': 0, 'request': 0, 'command': 0}
+        state['sessions'][faction] = match
+        if had_updates:
             _commit(state, work)
-        else:  # nothing in the file changes: only the record of the session
+        else:
             write_atomic(work / 'goals.state.json', json.dumps(state, indent=1, allow_nan=False))
+        return True
+
+
+def new_session(faction, match, work=WORK):
+    """Alias for `adopt_session(faction, match, work)` (backward-compatible name)."""
+    return adopt_session(faction, match, work)
+
+
+def active_session(faction, work=WORK):
+    """Read-only view of the active session token for `faction`, or None."""
+    return _active_session(_load_state(work), faction)
 
 
 def request_state(faction, work=WORK):
-    """Read-only view for tools and tests: {last_rid, match, flight, queue} (no lock: it is a plain read)."""
+    """Read-only view for tools and tests: {last_rid, match, acc, flight, queue} (no lock: plain read)."""
     return _req(_load_state(work), faction)
+
+
+def command_state(faction, work=WORK):
+    """Read-only view of the v4 command slot: {last_did, match, acc, flight, queue, history}."""
+    return _cmd(_load_state(work), faction)
+
+
+def slot_revisions(faction, work=WORK):
+    """Read-only view of per-slot accepted revisions for `faction`."""
+    return dict(_slot_acc(_load_state(work), faction))
 
 
 def set_update(faction, target_id, priority='normal', expires=EXPIRES, match=None, kind='capture'):
@@ -339,7 +635,7 @@ def request_update(faction, action, base_revision, observed, expires, match, req
     if isinstance(base_revision, bool) or not isinstance(base_revision, int) or base_revision < 0:
         raise ValueError(f'base_revision must be an integer >= 0, got {base_revision!r}')
     for name, v in (('observed', observed), ('expires', expires)):
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 or v != v or v in (float('inf'),):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 or v != v or v in (float('inf'), float('-inf')):
             raise ValueError(f'{name} must be a game time > 0, got {v!r}')
     if not expires > observed or expires - observed > REQUEST_MAX_S:
         raise ValueError(f'expires must lie in ({observed}, {observed + REQUEST_MAX_S}], got {expires!r}')
@@ -349,6 +645,36 @@ def request_update(faction, action, base_revision, observed, expires, match, req
               'observedGameS': observed, 'expiresGameS': expires, 'action': action}
     if request_id is not None:
         update['requestId'] = request_id
+    return update
+
+
+def command_update(faction, action, base_revision, observed, expires, match, decision_id=None,
+                   policy_rev=0, expected_rev=0):
+    """An op `command` update (v 4): one typed delegated command in the faction's `command` slot.
+    Carries session token (`match`), `baseRevision`, `decisionId` (or None for publisher numbering), `policyRev`,
+    `expectedRev`, `observedGameS`, `expiresGameS`, and validated `action` (kind in goalspec.COMMAND_KINDS)."""
+    if not isinstance(faction, str) or not faction:
+        raise ValueError(f'faction must be a non-empty string, got {faction!r}')
+    if not isinstance(action, dict) or action.get('kind') not in COMMAND_KINDS:
+        raise ValueError(f'action must be {{"kind": one of {COMMAND_KINDS}, ...}}, got {action!r}')
+    check_command_action(action)
+    for name, v in (('base_revision', base_revision), ('policy_rev', policy_rev), ('expected_rev', expected_rev)):
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            raise ValueError(f'{name} must be an integer >= 0, got {v!r}')
+    if decision_id is not None and (isinstance(decision_id, bool) or not isinstance(decision_id, int) or decision_id < 1):
+        raise ValueError(f'decision_id must be an integer >= 1, got {decision_id!r}')
+    for name, v in (('observed', observed), ('expires', expires)):
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 or v != v or v in (float('inf'), float('-inf')):
+            raise ValueError(f'{name} must be a game time > 0, got {v!r}')
+    if not expires > observed or expires - observed > REQUEST_MAX_S:
+        raise ValueError(f'expires must lie in ({observed}, {observed + REQUEST_MAX_S}], got {expires!r}')
+    if not isinstance(match, str) or not match:
+        raise ValueError('a command needs the session token (match)')
+    update = {'faction': faction, 'op': 'command', 'match': match, 'baseRevision': base_revision,
+              'policyRev': policy_rev, 'expectedRev': expected_rev,
+              'observedGameS': observed, 'expiresGameS': expires, 'action': action}
+    if decision_id is not None:
+        update['decisionId'] = decision_id
     return update
 
 
