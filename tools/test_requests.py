@@ -162,8 +162,12 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual((st['flight'], st['queue'], st['match']), (None, [], 'tok-2'))
         self.assertEqual([u for u in self.updates() if u['op'] == 'request'], [])
         other = goalfeed.request_update(F, action(), 0, 100, 300, 'tok-3')
+        with self.assertRaises(goalfeed.StaleSessionError):
+            self.pub(other)  # explicit session adoption is the only way to switch matches
+        goalfeed.adopt_session(F, 'tok-3', self.work)
         self.pub(other)
-        self.pub(goalfeed.request_update(F, action(), 0, 100, 300, 'tok-4'))  # a request of another session replaces the held ones
+        goalfeed.adopt_session(F, 'tok-4', self.work)
+        self.pub(goalfeed.request_update(F, action(), 0, 100, 300, 'tok-4'))
         self.assertEqual(goalfeed.request_state(F, self.work)['queue'], [])
 
     def test_the_builder_refuses_what_the_game_would_call_malformed(self):

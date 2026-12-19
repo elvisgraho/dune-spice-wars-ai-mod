@@ -111,11 +111,12 @@ class SteerLifecycle(unittest.TestCase):
     def test_a_goal_the_game_refused_gives_its_budget_back(self):
         sc = self.sidecar(publish=lambda u: {'revision': 7})
         sc.provider = Replier(lambda: None)
+        sc.on_row({'e': 'gsess', 'g': 0.0, 'tok': 'tok-1'})
         sc.on_row(row('dstat', 200.0, st0='Peace', st1='War', to='Fremen'))
         sc.on_row(row('ascore', 290.0, s=178.0, tgt=VIL))
         sc.on_row(row('snap', 300.0, structs=2.0))
         self.assertEqual(len(sc.guards.accepted), 1)
-        sc.on_row(row('gack', 310.0, rev=7, status='rejected', why='stale'))
+        sc.on_row(row('gack', 310.0, rev=7, status='rejected', why='stale', tok='tok-1'))
         self.assertEqual(sc.guards.accepted, [])
         self.assertEqual(sc.guards.last_set, {})
 
