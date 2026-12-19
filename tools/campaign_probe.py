@@ -447,7 +447,12 @@ class Probe:
             elif name == 'Field':
                 obj = r[d['obj']]
                 field = self.field_name(d['obj'], d['field'])
-                r[d['dst']] = len(obj) if field == 'length' else obj.get(field)
+                if field == 'length':
+                    r[d['dst']] = len(obj)
+                elif field == 'lifeLostInCombat':
+                    r[d['dst']] = obj.get(field, 0.0)
+                else:
+                    r[d['dst']] = obj.get(field)
             elif name == 'DynGet':
                 r[d['dst']] = r[d['obj']].get(self.code.strings.value[d['field']])
             elif name == 'ToInt':

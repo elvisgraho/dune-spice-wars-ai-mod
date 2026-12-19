@@ -39,13 +39,15 @@ class BesiegedChoam(unittest.TestCase):
         return bool(called), [r for r in p.logs if r.get('e') == 'sphold']
 
     def test_a_base_in_a_fight_and_below_full_life_holds_vanillas_purchase(self):
-        ran, rows = self.run_wrapper(Obj(isFighting=True, life=0.6))
+        ran, rows = self.run_wrapper(Obj(isFighting=True, life=0.6, lifeLostInCombat=200.0))
         self.assertFalse(ran)
         self.assertEqual([r['f'] for r in rows], ['Atreides'])
 
     def test_a_skirmish_at_full_life_and_old_damage_in_peace_log_no_hold_row(self):
         """The call is skipped for every AI of ours (our stake is the one CHOAM buyer); only a siege writes `sphold`."""
-        for why, base in (('full life', Obj(isFighting=True, life=1.0)), ('no fight', Obj(isFighting=False, life=0.6))):
+        for why, base in (('full life', Obj(isFighting=True, life=1.0, lifeLostInCombat=0.0)),
+                          ('stale damage', Obj(isFighting=True, life=0.98, lifeLostInCombat=0.0)),
+                          ('no fight', Obj(isFighting=False, life=0.6, lifeLostInCombat=0.0))):
             with self.subTest(why=why):
                 ran, rows = self.run_wrapper(base)
                 self.assertFalse(ran)

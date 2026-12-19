@@ -9,11 +9,13 @@ down and re-recruit units to keep fighting; standing still when my base drops su
 loss".
 
 `defense-keep`: every `(AIOrder, ActionEndReason) -> Void` stop call of that closure goes through a wrapper (vanilla first, outside
-any trap). It skips a `Success` of a Defense order whose target is an active main base of the order's own faction when
-`bkstate.own_base_siege` holds for the faction (the base in a fight below full life, or at-war armies at its door that its side does
-not hold: the predicate of "the base needs its fighting power first", AI-POLICY "Base siege spending", which also sends the spending
-to re-recruiting). The order then stays: its armies keep the `ArmyFight` on the attackers' group it was made with (the engine's own
-order, prio 10, every idle army), and `checkStructures` makes no second one for a structure that has an order (no 0.5 s churn).
+any trap). It skips a `Success` of a Defense order whose defended entity (`AIOrderType.Defense(e)` parameter 0, matching
+`checkOrderTerminations` and `checkStructures`; `AIOrder.getTarget` is the `AIEntityGroup` of enemies to fight, never a Structure) is an
+active main base of the order's own faction when `bkstate.own_base_siege` holds for the faction (the base taking damage in the current
+fight, or at-war armies at its door that its side does not hold: the predicate of "the base needs its fighting power first", AI-POLICY
+"Base siege spending", which also sends the spending to re-recruiting). The order then stays: its armies keep the `ArmyFight` on the
+attackers' group it was made with (the engine's own order, prio 10, every idle army), and `checkStructures` makes no second one for a
+structure that has an order (no 0.5 s churn).
 When the predicate falls (the fight is over, the force left or lost) the next tick stops it `Success` as vanilla. A village's Defense
 and a quiet base are untouched. Logs `dkeep2` (f, s, oid) once per order per 10 s. Fails to vanilla's stop on any error."""
 from rules.common import *  # noqa: F401,F403
@@ -62,11 +64,14 @@ def _defkeep_wrapper(cx, helpers, new_ids, fn, fid):
     ix = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ix, value=1)
     fb.op('JNotEq', a=ix, b=b.const('i32', SUCCESS), offset='orig')
-    fb.op('EnumIndex', dst=ix, value=b.field(0, 'type'))
+    ot = b.field(0, 'type')
+    fb.op('JNull', reg=ot, offset='orig')
+    fb.op('EnumIndex', dst=ix, value=ot)
     fb.op('JNotEq', a=ix, b=b.const('i32', DEFENSE), offset='orig')
     fac = b.call('logic.ai.AIOrder.get_faction', 0)
     fb.op('JNull', reg=fac, offset='orig')
-    te = b.call('logic.ai.AIOrder.getTarget', 0)
+    te = fb.reg(cx.t('ent.Entity'))
+    fb.op('EnumField', dst=te, value=ot, construct=DEFENSE, field=0)
     fb.op('JNull', reg=te, offset='orig')
     st = b.as_a(te, 'ent.Structure', 'orig')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', st), offset='orig')
