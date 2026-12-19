@@ -210,14 +210,14 @@ def derive_setup(scenario):
         'roleplay': scenario.get('roleplay') or None, 'unknown': list(SETUP_UNKNOWN)}
 
 
-def launch_record(name, scenario, git, pack, boots, goals_sha256, now):
+def launch_record(name, scenario, git, pack, boots, goals_sha256, now, game_build=None):
     """What `testbed on` resolved. scenario: the resolved dict (testbed/scenario.json overlaid by the scenario file, `_doc`
-    dropped); git: git_state; pack: state['pack']; boots: {boot name: patched sha256}; now: a datetime."""
+    dropped); git: git_state; pack: state['pack']; boots: {boot name: patched sha256}; now: a datetime; game_build: Steam build ID."""
     resolved = {k: v for k, v in scenario.items() if k != '_doc'}
     return {'at': now.isoformat(timespec='seconds'), 'at_ns': int(now.timestamp() * 10 ** 9), 'scenario_name': name,
             'scenario': resolved, 'scenario_sha256': digest(json.dumps(resolved, sort_keys=True, separators=(',', ':')).encode('utf-8')),
             'git': git, 'pack': pack, 'boot_sha256': boots, 'goals_sha256_at_launch': goals_sha256,
-            'setup': derive_setup(resolved), 'match': None}
+            'game_build': game_build, 'setup': derive_setup(resolved), 'match': None}
 
 
 def stop_reason(rc, output):

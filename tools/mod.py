@@ -767,7 +767,8 @@ def capture_launch(state, sc):
     return logarchive.launch_record(
         state.get('scenario'), sc, logarchive.git_state(MOD), state.get('pack'),
         {name: rec.get('patched') for name, rec in state.get('boot', {}).items()},
-        sha256(goals) if goals.exists() else None, datetime.datetime.now().astimezone())
+        sha256(goals) if goals.exists() else None, datetime.datetime.now().astimezone(),
+        game_build=BASELINE['steam_build_id'])
 
 
 def cmd_testbed(args):
