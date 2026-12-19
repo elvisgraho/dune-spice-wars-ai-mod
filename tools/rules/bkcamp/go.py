@@ -2,7 +2,7 @@
 commit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _do_on, _move_to
+from rules.commands import _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.member import BC_GUN_R
 from rules.bkcamp.numbers import BC_D_FRESH
@@ -43,6 +43,7 @@ BC_KS_MELT = 0.1     # ... a ring below this share under its peak this go, holdi
                      # mass or the arrivals it is fought where it stands. A guess (killplan 165117: 872k -> 757k -> 630k -> 467k -> 356k in 75 s)
 BC_KS_SPD_MIN = 0.5  # ... the army speed read for a walk time counts within these shares of CONTEST_SPD (aw spd 6-8.4): a bad reading moves a
 BC_KS_SPD_MAX = 2.0  # departure by at most a factor of two (a guess)
+BC_DEP_TOL = BC_T * 0.5  # s: departure tolerance (half a pass cadence: rounds to nearest pass and eliminates IEEE-754 (t+gwk)-gwk > t stalls; 120413 Fremen g6155-6205)
 BC_KS_DECIDE_T = 60   # ... from this many s after the stack was due, ring + arriving power under that floor ends the go at once (`kabort`): the armies
                      # are on the ring, and every second there is paid in supply (0.5-0.6 % of max a second, killplan 194621)
 
@@ -118,8 +119,9 @@ def _emit_go(c):
     # ... and the longest time the member's armies need to walk to the ring at their own speed (`ent.Unit.getSpeed`, clamped to
     # BC_KS_SPD_MIN..MAX x CONTEST_SPD): Fremen walked 20 s faster than the CONTEST_SPD plan, stood on the ring while Smugglers marched
     # in, and bled alone (killplan 20261217-221611, `due` 3673, Fremen on the ring from g3650, Smugglers' first armies g3695)
-    gmt, gst = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=gmt, src=zero)
+    gmt, gst, gmtr, gmyw = (fb.reg(cx.t('f64')) for _ in range(4))
+    for r_ in (gmt, gmtr, gmyw):
+        fb.op('Mov', dst=r_, src=zero)
     spd_ref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
     fb.op('Null', dst=spd_ref)
     hfq = fb.reg(cx.t('f64'))  # s until the stack's departure (the held-free test of the approach loop)
@@ -227,6 +229,7 @@ def _emit_go(c):
     fb.op('Mov', dst=ghold, src=zero)
     grdy = _new_array(fb, b, cx)
     y = _army_loop(fb, b, my, mlen, j, 'ga', 'gad')
+    fb.op('Mov', dst=gmyw, src=zero)
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='ga')
     # a protected marcher of this go stays in the set wherever it walks (the stage ring and the base's ring are not its leash:
     # the approach's middle is neither, and its claim lapsed there; `bks.march_member`)
@@ -279,6 +282,7 @@ def _emit_go(c):
     fb.op('Mov', dst=gmq, src=zero)
     fb.label('ga_s3')
     fb.op('SDiv', dst=gmq, a=gmq, b=gst)
+    fb.op('Mov', dst=gmyw, src=gmq)
     fb.op('JSLte', a=gmq, b=gmt, offset='ga_s4')
     fb.op('Mov', dst=gmt, src=gmq)
     fb.label('ga_s4')
@@ -314,6 +318,9 @@ def _emit_go(c):
     fb.label('gr_en')
     _ready_gate(fb, b, cx, helpers, orders, y, t, gwhy, 'gr_sk', refill=True, worm='gr_wm', be=be)
     fb.label('gr_rg')
+    fb.op('JSLte', a=gmyw, b=gmtr, offset='gr_mw')
+    fb.op('Mov', dst=gmtr, src=gmyw)  # slowest walk among ready armies (an unready refilling army must not inflate `bcet` and freeze ready armies behind `dp_n`; 120413 Fremen g5635)
+    fb.label('gr_mw')
     gqx = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=gqx, fun=pw, arg0=y)
     fb.op('JFalse', cond=apok, offset='gr_np')
@@ -440,6 +447,10 @@ def _emit_go(c):
     b.call('hl.types.ArrayObj.push', rarr, fb.dyn(y))
     fb.op('JAlways', offset='ga')
     fb.label('gad')
+    # prefer the slowest walk among ready armies (`gmtr`), falling back to `gmt` only when none are ready yet
+    fb.op('JSLte', a=gmtr, b=zero, offset='et_rg')
+    fb.op('Mov', dst=gmt, src=gmtr)
+    fb.label('et_rg')
     # our go power (the armies that pass the supply filter), posted each pass (maps `bcgp` / `bcgpt` faction ->
     # power / time)
     gpw, gpq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -610,7 +621,8 @@ def _emit_go(c):
     fb.op('Mov', dst=gwhy, src=fb.string('claim'))
     fb.op('JAlways', offset='gz_sk')
     fb.label('gz_el')
-    fb.op('JSLt', a=t, b=zdp, offset='gz')  # claimed and held on its own ground until its own departure (`zdp`; a marcher's is the stack's `gdep`)
+    fb.op('Add', dst=hfq, a=t, b=_ratio(fb, b, BC_DEP_TOL))
+    fb.op('JSLt', a=hfq, b=zdp, offset='gz')  # claimed and held on its own ground until its own departure (`zdp`, within BC_DEP_TOL: rounds to nearest pass and prevents IEEE-754 ULP stalls)
     zx, zy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     # the kit strike's ring lies inside B's zone and nearer than BC_RZ_MIN: an army is never backed out of it
     fb.label('gz_out')
@@ -918,16 +930,32 @@ def _emit_go(c):
     fb.op('Mov', dst=gdep, src=gt)
     fb.op('JAlways', offset='dp_e')
     fb.label('dp_n')
-    # this member's stack has not sent an army in this go and its departure is due already (`gdep` < now: the dispatch started late, `nogo dep` -14):
-    # the stack lands at now + its walk, so the due moves there BEFORE the armies are timed, not after the first of them left (`ad_set` below stays for
-    # a member whose walk is posted later). Killplan 20261218-153731 go 5225: due 5298, first pass g5240, the 12 armies whose walk was shorter than the
-    # stack's 73 s left at once on the stale due (their `kdue` less own walk was <= now) and `ad_set` moved the due to 5313 only after them, so the
-    # 5 whose own departure was later left 15 s behind them (g5255, from 346-358 out) and the column reached the fight strung over 25 s. Bounded as
-    # `ad_set` is (BC_KS_SLIP_MAX from the go time): never a slide that follows the clock
-    fb.op('JSGte', a=gdep, b=t, offset='dp_e')
+    # this member's stack has not sent an army in this go and its departure is genuinely late (> BC_T past `gdep`, not normal pass-cadence jitter)
+    # before ANY member of this base has departed in this go: shift the initial stale due to `t + gwk` (082d348, 153731 g5240). Refined on
+    # 20261219-120413 g6155-6205: Harkonnen had already departed at g6130 for kdue 6204, and Fremen's 3.2 s cadence lag at g6155 triggered `dp_n`
+    # every 5 s, sliding shared `GO_DUE` 6204 -> 6247 while all 21 Fremen armies stayed frozen at `n=0` and Harkonnen walked into 900k alone.
     fb.op('JSLte', a=gwk, b=zero, offset='dp_e')
+    fb.op('Sub', dst=q, a=t, b=gdep)
+    fb.op('JSLte', a=q, b=b.const('f64', BC_T), offset='dp_e')
     fb.op('Sub', dst=q, a=t, b=gt)
     fb.op('JSGt', a=q, b=b.const('f64', BC_KS_SLIP_MAX), offset='dp_e')
+    fb.op('JNull', reg=st, offset='dp_sl')
+    dpfs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=dpfs, offset='dp_sl')
+    dpk = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=dpk, src=b.const('i32', 0))
+    dpap = _global_map(fb, b, cx, bks.GO_APPR)
+    b.loop_head('dpl')
+    fb.op('JSGte', a=dpk, b=b.field(dpfs, 'length'), offset='dp_sl')
+    dpf = b.call('hl.types.ArrayObj.getDyn', dpfs, dpk)
+    fb.op('Incr', dst=dpk)
+    bks.same_base(fb, b, cx, dpf, be, 'dpl')
+    dpao = b.call('haxe.ds.ObjectMap.get', dpap, dpf)
+    fb.op('JNull', reg=dpao, offset='dpl')
+    fb.op('SafeCast', dst=q, src=dpao)
+    fb.op('JSGte', a=q, b=gt, offset='dp_e')
+    fb.op('JAlways', offset='dpl')
+    fb.label('dp_sl')
     fb.op('Add', dst=kdue, a=t, b=gwk)
     fb.op('Mov', dst=gdep, src=t)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(be), fb.dyn(kdue))

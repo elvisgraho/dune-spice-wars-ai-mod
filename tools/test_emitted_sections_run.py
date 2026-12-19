@@ -2809,9 +2809,10 @@ class EmittedSectionsRun(unittest.TestCase):
                    '$HTrade.getTradeDuration': lambda t: 1.0, '_Time.$Time_Impl_.fromDays': lambda d: d * 50,
                    # funding-the-leader gate (`_leader_gate`): list text as Std.string prints it, our Spice and its tax date
                    '$Std.string': lambda x: x if isinstance(x, str) else
-                   '[' + ','.join('{qty : %s, res : %s}' % (e['qty'], e['res']) for e in x) + ']',
+                   '[' + ','.join('{qty : %s, res : %s}' % (e['qty'], e['res']) if isinstance(e, dict) else str(e) for e in x) + ']',
                    # `dchk` facts of a send that carries a treaty (rules/dipobs.py `_chk_facts`)
-                   '$HTrade.getItemCount': lambda r: len(r.get('list')) + r.get('treaties').get('length'),
+                   '$HTrade.getItemCount': lambda r: len(r.get('list')) + (
+                       len(r.get('treaties')) if isinstance(r.get('treaties'), list) else r.get('treaties').get('length')),
                    'ent.Entity.hasUnlocked': lambda e, k: True,
                    'ent.Faction.getTradableResources': lambda f, o: [Obj(id='Solari'), Obj(id='Spice')],
                    'String.indexOf': lambda s, sub, st: s.find(sub), 'logic.TradeManager.refuseTrade': lambda tm, f: 1,
@@ -2866,10 +2867,12 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual((len(called), refused, [(r['e'], r['act'], r['why']) for r in p.logs]),
                          (1, [them], [('dans', 'confirm', 'orig'), ('dans', 'refuse', 'confirm')]))
 
-    # funding the leader (rules/dipobs.py `_leader_gate`): a deal giving the leader the resource its route needs is not sent /
-    # is refused instead of confirmed; anything else reaches the original once. No assertion on which deals a game makes.
-    def _lead_deal(self, sender, receiver, give, get):
-        side = lambda f, lst: Obj(object=f, list=lst, agents=Obj(length=0), treaties=Obj(length=0))
+    # funding the leader (rules/dipobs.py `_leader_gate`): a deal giving a gated leader or late racer any tradable resource
+    # or economic/diplomatic agreement is not sent / is refused instead of confirmed (unless Spice back closes our own Spice
+    # tax shortage); peace treaties and non-leader rivals reach the original once. No assertion on which deals a game makes.
+    def _lead_deal(self, sender, receiver, give, get, treaties=()):
+        tr = list(treaties) if treaties else Obj(length=0)
+        side = lambda f, lst: Obj(object=f, list=lst, agents=Obj(length=0), treaties=tr)
         return Obj(sendRes=side(sender, give), receiveRes=side(receiver, get), time=40.0, style=0)
 
     def _lead_maps(self, p, us, them, resp='disrupt', route='heg'):
@@ -2877,34 +2880,98 @@ class EmittedSectionsRun(unittest.TestCase):
             p.maps[p.map_ids[name]][key] = val
 
     def test_dip_leader_gate_runs(self):
-        us, them = Obj(kind='Atreides'), Obj(kind='Fremen')
+        us, them, rival = Obj(kind='Atreides'), Obj(kind='Fremen'), Obj(kind='Harkonnen')
         spice, plas = [{'res': 'Spice', 'qty': 5}], [{'res': 'Plascrete', 'qty': 5}]
-        for give, get, refused in ((spice, plas, True), (plas, spice, False), (plas, plas, False)):
+        intel, sol = [{'res': 'Intel', 'qty': 80}], [{'res': 'Solari', 'qty': 230}]
+        for give, get, refused, dlead in ((spice, plas, True, True), (plas, plas, True, True),
+                                          (intel, sol, True, True), ([], plas, False, False)):
             p, called = self._dip_fixture('build_dip_send', 1)
             self._lead_maps(p, us, them)
             p.regs.update({0: Obj(), 1: self._lead_deal(us, them, give, get), 2: 0})
             self.reaches(p, 0, {'ret'})
             self.assertEqual(len(called), 0 if refused else 1)
-            self.assertEqual([r['e'] for r in p.logs], ['dsend', 'dlead'] if refused else ['dsend'])
-        p, called = self._dip_fixture('build_dip_send', 1)  # Spice back while a tax is due and the stock is under its cost: allowed, logged
-        self._lead_maps(p, us, them)
-        p.regs.update({0: Obj(), 1: self._lead_deal(us, them, spice, spice), 2: 0})
-        self.reaches(p, 0, {'ret'})
-        self.assertEqual((len(called), [(r['e'], r.get('dfc')) for r in p.logs]), (1, [('dsend', None), ('dlead', True)]))
+            self.assertEqual([r['e'] for r in p.logs], ['dsend', 'dlead'] if dlead else ['dsend'])
+        # Spice back while a tax is due and the stock is under its cost: allowed, logged with dfc=True
+        for give in (spice, plas):
+            p, called = self._dip_fixture('build_dip_send', 1)
+            self._lead_maps(p, us, them)
+            p.regs.update({0: Obj(), 1: self._lead_deal(us, them, give, spice), 2: 0})
+            self.reaches(p, 0, {'ret'})
+            self.assertEqual((len(called), [(r['e'], r.get('dfc')) for r in p.logs]), (1, [('dsend', None), ('dlead', True)]))
         p, called = self._dip_fixture('build_dip_send', 1)  # a response that does not target the partner is not gated
         self._lead_maps(p, us, them, resp='lead')
         p.regs.update({0: Obj(), 1: self._lead_deal(us, them, spice, plas), 2: 0})
         self.reaches(p, 0, {'ret'})
         self.assertEqual(len(called), 1)
-        for give, get, refused in ((spice, plas, True), (plas, spice, False)):  # answer: we pay `spice` of the request
+        # incoming offers from active leader (intervene / disrupt) asking for Intel, Plascrete or Spice for Solari: refused
+        for resp in ('intervene', 'disrupt'):
+            for give, want_fed in ((intel, 'Intel'), (plas, 'Plascrete'), (spice, 'Spice')):
+                p, called = self._dip_fixture('build_dip_answer', 1)
+                self._lead_maps(p, us, them, resp=resp)
+                trade = self._lead_deal(them, us, sol, give)
+                p.regs.update({0: Obj(owner=us, tradeRequests=Obj(array=[trade])), 1: them})
+                self.reaches(p, 0, {'ret'})
+                self.assertEqual(len(called), 0)
+                self.assertEqual([(r['e'], r.get('act'), r.get('why'), r.get('fed'), r.get('dn')) for r in p.logs],
+                                 [('dans', 'refuse', 'lead', None, None), ('dlead', 'answer', None, want_fed, True)])
+        # incoming offer from active leader returning Spice during own Spice-tax deficit: survival exception stands
+        p, called = self._dip_fixture('build_dip_answer', 1)
+        self._lead_maps(p, us, them, resp='intervene')
+        trade = self._lead_deal(them, us, spice, intel)
+        p.regs.update({0: Obj(owner=us, tradeRequests=Obj(array=[trade])), 1: them})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 1)
+        self.assertEqual([(r['e'], r.get('act'), r.get('dfc'), r.get('dn')) for r in p.logs],
+                         [('dans', 'confirm', None, None), ('dlead', 'answer', True, False)])
+        # same Spice-returning offer when own Spice stock covers the tax: no survival exception, refused
+        p, called = self._dip_fixture('build_dip_answer', 1)
+        self._lead_maps(p, us, them, resp='intervene')
+        for fid, n in p.names.items():
+            if n == 'ent.Faction.getResource':
+                p.handlers[fid] = lambda f, k: 600.0 if k == 0 else 10.0
+        trade = self._lead_deal(them, us, spice, intel)
+        p.regs.update({0: Obj(owner=us, tradeRequests=Obj(array=[trade])), 1: them})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 0)
+        self.assertEqual([(r['e'], r.get('act'), r.get('dfc'), r.get('dn')) for r in p.logs],
+                         [('dans', 'refuse', None, None), ('dlead', 'answer', False, True)])
+        # incoming offer from a non-leader rival asking for Intel or Plascrete: unaffected
+        for give in (intel, plas):
             p, called = self._dip_fixture('build_dip_answer', 1)
-            self._lead_maps(p, us, them)
-            trade = self._lead_deal(them, us, get, give)
-            p.regs.update({0: Obj(owner=us, tradeRequests=Obj(array=[trade])), 1: them})
+            self._lead_maps(p, us, them, resp='intervene')
+            trade = self._lead_deal(rival, us, sol, give)
+            p.regs.update({0: Obj(owner=us, tradeRequests=Obj(array=[trade])), 1: rival})
             self.reaches(p, 0, {'ret'})
-            self.assertEqual(len(called), 0 if refused else 1)
-            self.assertEqual([(r['e'], r.get('act')) for r in p.logs],
-                             [('dans', 'refuse'), ('dlead', 'answer')] if refused else [('dans', 'confirm')])
+            self.assertEqual(len(called), 1)
+            self.assertEqual([(r['e'], r.get('act')) for r in p.logs], [('dans', 'confirm')])
+        # peace treaty (ImproveRelations) stays with rules/peace.py (not blocked by _leader_gate); TradeAgreement is refused
+        p, called = self._dip_fixture('build_dip_answer', 1)
+        self._lead_maps(p, us, them, resp='intervene')
+        trade = self._lead_deal(them, us, [], [], treaties=['ImproveRelations'])
+        p.regs.update({0: Obj(owner=us, tradeRequests=Obj(array=[trade])), 1: them})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 1)
+        self.assertEqual([(r['e'], r.get('act')) for r in p.logs], [('dans', 'confirm')])
+        p, called = self._dip_fixture('build_dip_answer', 1)
+        self._lead_maps(p, us, them, resp='intervene')
+        trade = self._lead_deal(them, us, [], [], treaties=['TradeAgreement'])
+        p.regs.update({0: Obj(owner=us, tradeRequests=Obj(array=[trade])), 1: them})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 0)
+        self.assertEqual([(r['e'], r.get('act'), r.get('fed'), r.get('dn')) for r in p.logs],
+                         [('dans', 'refuse', None, None), ('dlead', 'answer', 'TradeAgreement', True)])
+        # late racer by state (>= 18k Hegemony ahead of us, even with response 'none') asking for Intel: refused
+        p, called = self._dip_fixture('build_dip_answer', 1)
+        self._lead_maps(p, us, them, resp='none')
+        for fid, n in p.names.items():
+            if n == 'ent.Faction.getResource':
+                p.handlers[fid] = lambda f, k: (22000.0 if f is them else 15000.0) if k == 7 else 10.0
+        trade = self._lead_deal(them, us, sol, intel)
+        p.regs.update({0: Obj(owner=us, tradeRequests=Obj(array=[trade])), 1: them})
+        self.reaches(p, 0, {'ret'})
+        self.assertEqual(len(called), 0)
+        self.assertEqual([(r['e'], r.get('act'), r.get('fed'), r.get('rsp'), r.get('dn')) for r in p.logs],
+                         [('dans', 'refuse', None, None, None), ('dlead', 'answer', 'Intel', None, True)])
 
     def test_dip_war_wrapper_runs(self):
         us, them = Obj(kind='Atreides'), Obj(kind='Fremen')

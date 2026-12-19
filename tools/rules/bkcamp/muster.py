@@ -9,7 +9,7 @@ from rules.bkcamp.phase import BC_KS_KIT_WAIT
 from rules.bkcamp.capkeep import ff_gather_point, owned_member, pillage_order_on, siege_ours
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
-from rules.bkcamp.vstrike import vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_need, vs_open, vs_power, vs_rank, vs_shift, vs_skip_check, vs_turret, vs_wait_check, vs_walk, vs_xthrottle
+from rules.bkcamp.vstrike import vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need, vs_open, vs_power, vs_rank, vs_shift, vs_skip_check, vs_turret, vs_wait_check, vs_walk, vs_xthrottle
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
@@ -568,7 +568,7 @@ def _emit_muster(c):
     else:
         fb.op('Add', dst=ffnc, a=ffnc, b=b.const('f64', 1))
         fb.op('Mov', dst=ffcc, src=_annex_cost(fb, b, cx, ffs, fac))
-        vs_if(fb, vsm, ffc, be, 'ffl_pay')  # the strike village needs no Annex cost: the capture falls back to Liberate / Pillage (`footalt`)
+        vs_leader_vil(fb, vsm, ffc, be, ffo, ld, 'ffl_pay')  # strike pass: any leader village needs no Annex cost (0-Authority Liberate fallback)
         fb.op('JSLte', a=ffcc, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), offset='ffl_pay')
         fb.op('Add', dst=ffnk, a=ffnk, b=b.const('f64', 1))
         fb.op('JSGte', a=ffcc, b=ffcm, offset='ffl')
@@ -710,7 +710,7 @@ def _emit_muster(c):
     fb.op('Bool', dst=ffok, value=True)
     for act_ in ('Liberate', 'Pillage'):
         if act_ == 'Pillage':
-            vs_if(fb, vsm, ffv, be, 'ff_log')  # the strike village is never pillaged: Devastated 20 d, it keeps the leader's workshop passive and blocks our capture (GENERAL "Pillage", REVERSING "Crafts Workshop reading")
+            vs_leader_vil(fb, vsm, ffv, be, b.call('ent.Entity.get_owner', ffv), ld, 'ff_log')  # strike pass: never Pillage a leader village (keeps ownership & workshop; Liberate ran above)
         fb.op('Mov', dst=ffsa, src=fb.string(act_))
         fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=ffsg2, arg1=ffsa, arg2=fac, arg3=fffr)
         fb.op('JNotNull', reg=b.field(ffsg2, 'occupationAction'), offset='ff_alt')
