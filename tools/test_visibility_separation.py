@@ -155,7 +155,7 @@ class HegemonyPublicVisibility(unittest.TestCase):
             'pkm': p.maps[ids[VH_PKM + 'p']].get(us, 0),
             'caps': [p.maps[ids[m + 'p']].get(us) for m in VH_CAPS],
             'uids': [p.maps[ids[m + 'p']].get(us) for m in VH_UIDS],
-            'vils': [p.maps[ids[m + 'p']].get(us) for m in VH_VIL],
+            'vils': [v['__uid'] if (v := p.maps[ids[m + 'p']].get(us)) is not None else None for m in VH_VIL],
             'vals': [p.maps[ids[m + 'p']].get(us) for m in VH_VALS],
             'live': [p.maps[ids[m + 'p']].get(us) for m in VH_LIVE],
         }
