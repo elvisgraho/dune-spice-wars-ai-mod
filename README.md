@@ -29,7 +29,7 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [AI-IMPROVEMENT-PLAN.md](docs/AI-IMPROVEMENT-PLAN.md): remaining unbuilt items (post-measurement caching, deferred debt-disband cost, refactor guardrails).
 - [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
 - [STRATEGY-FEEDBACK.md](docs/STRATEGY-FEEDBACK.md): remaining unbuilt review joins, sparse instrumentation, and post-pilot win model.
-- [COMBAT-FEEDBACK.md](docs/COMBAT-FEEDBACK.md): remaining unbuilt pre-selector opening observer and survivor wake-up (outcome review, engine events, and combat fixes are built).
+- [COMBAT-FEEDBACK.md](docs/COMBAT-FEEDBACK.md): remaining unbuilt survivor wake-up (outcome review, engine events, opening observer, and combat fixes are built).
 - [AUTONOMOUS-DIPLOMACY.md](docs/AUTONOMOUS-DIPLOMACY.md): remaining unbuilt local trade terms/valuation and live checks ([LLM-STEERING.md](docs/LLM-STEERING.md) owns external control).
 - [LLM-STEERING.md](docs/LLM-STEERING.md) is the external control plan for Landsraad votes, exact trades, peace, roleplay and player chat.
 - [COMBAT-PUSH.md](docs/COMBAT-PUSH.md): remaining unbuilt item 4 (concentration beyond base-kill, gated on items 1–3 live checks).
