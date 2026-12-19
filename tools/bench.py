@@ -6,7 +6,8 @@ exact `mod.cmd` commands for each, and the paired comparison of two arms from th
     bench.py prep NAME ID                                                         freeze scenario + expected run identity
     bench.py finish NAME ID [--archive LOG]                                       attach an archive, validate, write metrics
     bench.py status NAME                                                          runs done / comparable / quarantined / attempts
-    bench.py report NAME [--a base --b exp | --ctrl] [--horizon MIN] [--scenario S]  paired comparison
+    bench.py report NAME [--a base --b exp | --ctrl] [--horizon MIN] [--scenario S]  paired comparison (aggregated within seed)
+    bench.py compare MAT_A MAT_B [--scenario S] [--horizon MIN] [--json]          cross-matrix comparison (whole matches)
 
 A run is one match: seed (`seed N` in the O macro: the map), rotation (the four factions' order and so the slot indexes,
 rotated left by r; humanSlot stays 1), arm (`base`: every faction runs the mod; `mixed`: VANILLA_FACTIONS on the faction at list index
@@ -801,17 +802,17 @@ def cmd_report(a):
               + ('included' if a.include_slot else 'excluded (its AI reads Medium after `ai true`)'))
         recs = [x for x in recs if a.include_slot or not x['slot'] or x['run']['arm'] == 'focal']
         if a.ctrl:
-            units = [{'unit': (sc, x['run']['seed'], x['faction']), 'arm': x['ctrl'], 'm': x['m']}
+            units = [{'unit': (sc, x['run']['seed'], x['faction']), 'seed': x['run']['seed'], 'arm': x['ctrl'], 'm': x['m']}
                      for x in recs if x['run']['vanilla']]
             arm_a, arm_b = 'mod', 'vanilla'
         else:
-            units = [{'unit': (sc, x['run']['seed'], x['run']['rotation'], x['faction']), 'arm': x['run']['arm'], 'm': x['m']}
-                     for x in recs]
+            units = [{'unit': (sc, x['run']['seed'], x['run']['rotation'], x['faction']), 'seed': x['run']['seed'],
+                      'arm': x['run']['arm'], 'm': x['m']} for x in recs]
             arm_a, arm_b = a.a, a.b
-        rows = benchmetrics.compare(units, arm_a, arm_b)
-        print(f'paired by {"(seed, faction)" if a.ctrl else "(seed, rotation, faction)"}; A = {arm_a}, B = {arm_b}; '
-              'verdict `noise` = the 95% interval holds 0 and the sign-flip p is >= 0.1')
-        print(benchmetrics.format_compare(rows, arm_a, arm_b))
+        rows = benchmetrics.compare_by_seed(units, arm_a, arm_b)
+        print(f'paired by {"(seed, faction)" if a.ctrl else "(seed, rotation, faction)"}, aggregated within seed before across-map uncertainty; '
+              f'A = {arm_a}, B = {arm_b}')
+        print(benchmetrics.format_compare_by_seed(rows, arm_a, arm_b))
         spread = benchmetrics.repeat_spread(units)
         got = {k: v for k, v in spread.items() if v is not None}
         if got:
@@ -822,6 +823,220 @@ def cmd_report(a):
         if any(r['arm'] == 'focal' for r in runs):
             print('focal arm: the focal seat is the human slot (AI reads Medium after `ai true`) against three vanilla Insane seats; '
                   'report that limitation with every focal result and do not read it as a head-to-head against an old build')
+
+
+def match_pair_key(run):
+    """Whole-match pairing key: (scenario, seed, rotation, arm, focal_faction, rep)."""
+    focal = run.get('slot') if run.get('arm') == 'focal' else None
+    if focal is None and run.get('arm') == 'focal':
+        focal = factions_for(run)[HUMAN_SLOT]
+    return (run['scenario'], run['seed'], run['rotation'], run['arm'], focal, run.get('rep', 0))
+
+
+def _match_final_transition(ra, rb):
+    oa, ob = ra.get('outcome') or {}, rb.get('outcome') or {}
+    ca, cb = oa.get('category'), ob.get('category')
+    wa = oa.get('winner') if ca == 'win' else None
+    wb = ob.get('winner') if cb == 'win' else None
+    if ca == 'win' and cb == 'win':
+        kind = 'unchanged_winner' if wa == wb else 'changed_winner'
+    elif ca == 'win' and cb != 'win':
+        kind = 'win_a_only'
+    elif ca != 'win' and cb == 'win':
+        kind = 'win_b_only'
+    elif ca == 'milestone' and cb == 'milestone':
+        kind = 'both_milestone'
+    elif ca == 'censored' and cb == 'censored':
+        kind = 'both_censored'
+    elif ca == 'censored':
+        kind = 'censored_a'
+    else:
+        kind = 'censored_b'
+    return {
+        'pair_key': match_pair_key(ra), 'id_a': ra['id'], 'id_b': rb['id'],
+        'seed': ra['seed'], 'rotation': ra['rotation'], 'arm': ra['arm'],
+        'focal': ra.get('slot') if ra.get('arm') == 'focal' else None, 'rep': ra.get('rep', 0),
+        'cat_a': ca, 'reason_a': oa.get('reason'), 'winner_a': wa, 'victory_a': oa.get('victory'), 'g_end_a': ra.get('g_end'),
+        'cat_b': cb, 'reason_b': ob.get('reason'), 'winner_b': wb, 'victory_b': ob.get('victory'), 'g_end_b': rb.get('g_end'),
+        'transition': kind,
+    }
+
+
+def _empty_tally():
+    return {'paired_wins': 0, 'paired_losses': 0, 'unchanged': 0, 'censored': 0, 'missing': 0}
+
+
+def compare_matrices(ma, mb, scenario=None, horizon=None):
+    """Compare two saved matrices across whole matches paired by (scenario, seed, rotation, arm, focal faction, rep).
+    Quarantines incompatible runs in both matrices and cross-matrix duplicate logs BEFORE selecting the short horizon.
+    Reports final outcomes (wins/losses/unchanged/missing/censoring by faction and seed) separately from short-horizon
+    metrics (aggregated within seed before across-map uncertainty)."""
+    comp_a, q_a = partition_runs(ma, scenario)
+    comp_b, q_b = partition_runs(mb, scenario)
+    qa_map = {match_pair_key(r): (r, v) for r, v in q_a}
+    qb_map = {match_pair_key(r): (r, v) for r, v in q_b}
+    # Flag exact same archive content reused across matrices.
+    sha_a = {}
+    for r in comp_a:
+        s = r.get('sha256') or (r.get('outcome') or {}).get('sha256')
+        if s:
+            sha_a[s] = r
+    cross_dups = []
+    filtered_b = []
+    for r in comp_b:
+        s = r.get('sha256') or (r.get('outcome') or {}).get('sha256')
+        if s and s in sha_a:
+            cross_dups.append({'id_a': sha_a[s]['id'], 'id_b': r['id'], 'sha256': s})
+            qb_map[match_pair_key(r)] = (r, {'comparable': False, 'categories': ['cross_matrix_duplicate'],
+                                             'issues': [f'same content sha256 {s[:12]} as {ma["name"]}:{sha_a[s]["id"]}'], 'sha256': s})
+        else:
+            filtered_b.append(r)
+    comp_b = filtered_b
+    by_a = {match_pair_key(r): r for r in comp_a}
+    by_b = {match_pair_key(r): r for r in comp_b}
+    all_keys = sorted(set(by_a) | set(by_b) | set(qa_map) | set(qb_map), key=str)
+    paired_keys = [k for k in all_keys if k in by_a and k in by_b]
+
+    # Missing pairs (absent or quarantined in one or both matrices).
+    missing_pairs = []
+    for k in all_keys:
+        if k in paired_keys:
+            continue
+        sa = 'comparable' if k in by_a else (f'quarantined:{",".join(qa_map[k][1]["categories"])}' if k in qa_map else 'absent')
+        sb = 'comparable' if k in by_b else (f'quarantined:{",".join(qb_map[k][1]["categories"])}' if k in qb_map else 'absent')
+        missing_pairs.append({'pair_key': k, 'status_a': sa, 'status_b': sb})
+
+    # Final outcomes: whole-match transitions + per-faction and per-seed tallies.
+    matches = []
+    by_faction = {}
+    by_seed = {}
+    for k in paired_keys:
+        ra, rb = by_a[k], by_b[k]
+        mt = _match_final_transition(ra, rb)
+        matches.append(mt)
+        sd = by_seed.setdefault(mt['seed'], {'pairs': 0, 'missing': 0, 'censored': 0, 'unchanged_winner': 0,
+                                             'changed_winner': 0, 'by_faction': {}})
+        sd['pairs'] += 1
+        if mt['transition'] == 'unchanged_winner':
+            sd['unchanged_winner'] += 1
+        elif mt['transition'] == 'changed_winner':
+            sd['changed_winner'] += 1
+        elif mt['cat_a'] != 'win' or mt['cat_b'] != 'win':
+            sd['censored'] += 1
+        facs = sorted(set(ra.get('factions') or factions_for(ra)) | set(rb.get('factions') or factions_for(rb)))
+        rew_a = (ra.get('outcome') or {}).get('reward')
+        rew_b = (rb.get('outcome') or {}).get('reward')
+        both_win = (mt['cat_a'] == 'win' and mt['cat_b'] == 'win' and isinstance(rew_a, dict) and isinstance(rew_b, dict))
+        for f in facs:
+            tf = by_faction.setdefault(f, _empty_tally())
+            sf = sd['by_faction'].setdefault(f, _empty_tally())
+            if not both_win or f not in rew_a or f not in rew_b:
+                tf['censored'] += 1
+                sf['censored'] += 1
+            elif rew_b[f] > rew_a[f]:
+                tf['paired_wins'] += 1
+                sf['paired_wins'] += 1
+            elif rew_b[f] < rew_a[f]:
+                tf['paired_losses'] += 1
+                sf['paired_losses'] += 1
+            else:
+                tf['unchanged'] += 1
+                sf['unchanged'] += 1
+    for mp in missing_pairs:
+        seed = mp['pair_key'][1]
+        sd = by_seed.setdefault(seed, {'pairs': 0, 'missing': 0, 'censored': 0, 'unchanged_winner': 0,
+                                       'changed_winner': 0, 'by_faction': {}})
+        sd['missing'] += 1
+        run_ref = by_a.get(mp['pair_key']) or by_b.get(mp['pair_key'])
+        if run_ref is None:
+            pair_q = qa_map.get(mp['pair_key']) or qb_map.get(mp['pair_key'])
+            run_ref = pair_q[0] if pair_q else None
+        facs = (run_ref.get('factions') if run_ref else None) or BASE_FACTIONS
+        for f in facs:
+            by_faction.setdefault(f, _empty_tally())['missing'] += 1
+            sd['by_faction'].setdefault(f, _empty_tally())['missing'] += 1
+
+    # Short-horizon metrics (strictly separate from final outcomes; horizon chosen ONLY from paired comparable matches).
+    if horizon is None and paired_keys:
+        ends = [min(by_a[k]['g_end'], by_b[k]['g_end']) for k in paired_keys if by_a[k].get('g_end') and by_b[k].get('g_end')]
+        horizon = int(min(ends) // 300) * 5 if ends else None
+    short_units = []
+    short_keys = [k for k, _, _ in benchmetrics.HEADLINE if k not in ('win', 'won')]
+    if horizon is not None:
+        for k in paired_keys:
+            for arm_label, r in ((ma['name'], by_a[k]), (mb['name'], by_b[k])):
+                events, _ = benchmetrics.load(r['archive'])
+                res = benchmetrics.metrics(events, horizon, outcome=None)
+                for f, mm in res['factions'].items():
+                    short_units.append({'unit': (k, f), 'seed': r['seed'], 'arm': arm_label, 'm': mm})
+    short_rows = benchmetrics.compare_by_seed(short_units, ma['name'], mb['name'], keys=short_keys) if short_units else []
+    n_maps = len({k[1] for k in paired_keys})
+
+    runs_a = [r for r in ma['runs'] if scenario is None or r['scenario'] == scenario]
+    runs_b = [r for r in mb['runs'] if scenario is None or r['scenario'] == scenario]
+    return {
+        'matrix_a': ma['name'], 'matrix_b': mb['name'], 'scenario': scenario,
+        'paired_matches': len(paired_keys), 'n_maps': n_maps, 'exploratory': n_maps < 5,
+        'missing_pairs': missing_pairs, 'cross_matrix_duplicates': cross_dups,
+        'final': {
+            'matches': matches,
+            'by_faction': by_faction,
+            'by_seed': by_seed,
+        },
+        'short_horizon': {
+            'horizon_min': horizon,
+            'metrics': short_rows,
+        },
+        'attempts_a': attempt_summary(runs_a),
+        'attempts_b': attempt_summary(runs_b),
+        'quarantined_a': [{'id': r['id'], 'categories': v['categories'], 'issues': v['issues']} for r, v in q_a],
+        'quarantined_b': [{'id': r['id'], 'categories': v['categories'], 'issues': v['issues']} for r, v in q_b],
+    }
+
+
+def format_matrix_comparison(rep):
+    lines = [
+        f"## Cross-matrix comparison: A={rep['matrix_a']} vs B={rep['matrix_b']}"
+        + (f" (scenario {rep['scenario']})" if rep.get('scenario') else ''),
+        f"paired whole matches: {rep['paired_matches']} across {rep['n_maps']} map(s)"
+        + (' [exploratory: <5 maps]' if rep['exploratory'] else '')
+        + f"; missing/unpaired: {len(rep['missing_pairs'])}; cross-matrix duplicates: {len(rep['cross_matrix_duplicates'])}",
+        '',
+        '### Final outcomes (whole matches; unresolved/censored/milestone have no winner)',
+        f"  {'faction':12} {'B win':>6} {'B loss':>6} {'same':>6} {'cens':>6} {'miss':>6}",
+    ]
+    for f, t in sorted(rep['final']['by_faction'].items()):
+        lines.append(f"  {f:12} {t['paired_wins']:>6} {t['paired_losses']:>6} {t['unchanged']:>6} {t['censored']:>6} {t['missing']:>6}")
+    lines.append('  by seed:')
+    for s, sd in sorted(rep['final']['by_seed'].items(), key=lambda kv: str(kv[0])):
+        lines.append(f"    s{s}: pairs {sd['pairs']}, unchanged {sd['unchanged_winner']}, changed {sd['changed_winner']}, "
+                     f"censored {sd['censored']}, missing {sd['missing']}")
+    if rep['missing_pairs']:
+        lines.append('  missing/quarantined pairs:')
+        for mp in rep['missing_pairs']:
+            lines.append(f"    {mp['pair_key']}: A={mp['status_a']}, B={mp['status_b']}")
+    if rep['cross_matrix_duplicates']:
+        lines.append(f"  cross-matrix duplicates: {rep['cross_matrix_duplicates']}")
+    lines.append('')
+    sh = rep['short_horizon']
+    lines.append(f"### Short-horizon metrics at game minute {sh['horizon_min']} (aggregated within seed; separate from final outcomes)")
+    if sh['metrics']:
+        lines.append(benchmetrics.format_compare_by_seed(sh['metrics'], rep['matrix_a'], rep['matrix_b']))
+    else:
+        lines.append('  (no paired short-horizon data)')
+    lines.append('')
+    lines.append(f"A ({rep['matrix_a']}) " + format_attempt_summary(rep['attempts_a']))
+    lines.append(f"B ({rep['matrix_b']}) " + format_attempt_summary(rep['attempts_b']))
+    return '\n'.join(lines)
+
+
+def cmd_compare(a):
+    ma, mb = load_matrix(a.matrix_a), load_matrix(a.matrix_b)
+    rep = compare_matrices(ma, mb, scenario=a.scenario, horizon=a.horizon)
+    if a.json:
+        print(json.dumps(rep, indent=1, default=str))
+    else:
+        print(format_matrix_comparison(rep))
 
 
 def main(argv):
@@ -860,8 +1075,15 @@ def main(argv):
     p.add_argument('--scenario')
     p.add_argument('--horizon', type=int, help='game minutes to read every run to')
     p.add_argument('--include-slot', action='store_true')
+    p = sub.add_parser('compare', help='compare two saved matrices across paired whole matches')
+    p.add_argument('matrix_a')
+    p.add_argument('matrix_b')
+    p.add_argument('--scenario')
+    p.add_argument('--horizon', type=int, help='short-horizon game minutes (separate from final outcomes)')
+    p.add_argument('--json', action='store_true')
     a = ap.parse_args(argv[1:])
-    {'new': cmd_new, 'plan': cmd_plan, 'prep': cmd_prep, 'finish': cmd_finish, 'status': cmd_status, 'report': cmd_report}[a.cmd](a)
+    {'new': cmd_new, 'plan': cmd_plan, 'prep': cmd_prep, 'finish': cmd_finish,
+     'status': cmd_status, 'report': cmd_report, 'compare': cmd_compare}[a.cmd](a)
     return 0
 
 

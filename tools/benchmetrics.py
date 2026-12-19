@@ -375,6 +375,92 @@ def compare(units, arm_a, arm_b, keys=None, seed=12345):
     return rows
 
 
+def compare_by_seed(units, arm_a, arm_b, keys=None, seed=12345, seed_fn=None):
+    """Aggregate paired differences WITHIN seed (map) before estimating uncertainty across maps.
+    Never treats multiple faction differences from the same map as independent samples.
+
+    units: [{'unit': hashable pairing key, 'arm': name, 'm': {metric: value}, optional 'seed': seed}].
+    seed_fn: extracts map seed from a unit dict (defaults to `u['seed']` if present, else `u['unit'][1]`).
+    Returns one row per metric with `n_maps` (number of paired seeds), `n_units` (paired units), `a`, `b`, `diff`,
+    `seed_diffs` ({seed: mean_diff}), `exploratory` (True when n_maps < 5), and CI/p only when n_maps >= 5."""
+    rng = random.Random(seed)
+    by = collections.defaultdict(lambda: collections.defaultdict(list))
+    unit_seed = {}
+    for u in units:
+        key_u = u['unit']
+        by[(key_u, u['arm'])]['rows'].append(u['m'])
+        if key_u not in unit_seed:
+            if seed_fn is not None:
+                unit_seed[key_u] = seed_fn(u)
+            elif 'seed' in u:
+                unit_seed[key_u] = u['seed']
+            elif isinstance(key_u, (tuple, list)) and len(key_u) >= 2:
+                unit_seed[key_u] = key_u[1]
+            else:
+                unit_seed[key_u] = key_u
+    rows = []
+    for key, label, better in HEADLINE:
+        if keys and key not in keys:
+            continue
+        va, vb = {}, {}
+        for (unit, arm), d in by.items():
+            if arm not in (arm_a, arm_b):
+                continue
+            vals = [m[key] for m in d['rows'] if isinstance(m.get(key), (int, float)) and not isinstance(m.get(key), bool)]
+            if vals:
+                (va if arm == arm_a else vb)[unit] = _mean(vals)
+        pairs = sorted(set(va) & set(vb), key=str)
+        by_seed_a = collections.defaultdict(list)
+        by_seed_b = collections.defaultdict(list)
+        by_seed_d = collections.defaultdict(list)
+        for u in pairs:
+            sd_key = unit_seed[u]
+            by_seed_a[sd_key].append(va[u])
+            by_seed_b[sd_key].append(vb[u])
+            by_seed_d[sd_key].append(vb[u] - va[u])
+        seeds = sorted(by_seed_d, key=str)
+        seed_a = {s: _mean(by_seed_a[s]) for s in seeds}
+        seed_b = {s: _mean(by_seed_b[s]) for s in seeds}
+        seed_diffs = {s: _mean(by_seed_d[s]) for s in seeds}
+        diffs = [seed_diffs[s] for s in seeds]
+        n_maps = len(seeds)
+        row = {
+            'key': key, 'label': label, 'n': n_maps, 'n_maps': n_maps, 'n_units': len(pairs),
+            'a': _mean([seed_a[s] for s in seeds]), 'b': _mean([seed_b[s] for s in seeds]),
+            'sd_a': statistics.pstdev([seed_a[s] for s in seeds]) if seeds else None,
+            'sd_b': statistics.pstdev([seed_b[s] for s in seeds]) if seeds else None,
+            'seed_diffs': seed_diffs, 'exploratory': n_maps < 5,
+        }
+        if n_maps == 0:
+            row.update(diff=None, verdict='no_pairs')
+        elif n_maps < 5:
+            row.update(diff=_mean(diffs), verdict=f'exploratory ({n_maps} maps)')
+        else:
+            lo, hi = _boot_ci(diffs, rng)
+            p = _perm_p(diffs, rng)
+            d, sd = _mean(diffs), statistics.stdev(diffs)
+            noise = lo <= 0 <= hi and p >= 0.1
+            row.update(diff=d, sd=sd, lo=lo, hi=hi, p=p, n_needed=None if not d else math.ceil((2.8 * sd / abs(d)) ** 2))
+            row['verdict'] = 'noise' if noise else (('B better' if d * better > 0 else 'B worse') if better
+                                                    else ('B higher' if d > 0 else 'B lower'))
+        rows.append(row)
+    return rows
+
+
+def format_compare_by_seed(rows, arm_a, arm_b):
+    out = [f"{'metric':38} {'maps':>4} {'units':>5} {arm_a:>9} {arm_b:>9} {'diff B-A':>9} {'95% CI / per-seed':>26} {'p':>5}  verdict"]
+    for r in rows:
+        if r.get('exploratory') and r.get('seed_diffs'):
+            sd_str = ', '.join(f'{s}:{d:+.2f}' for s, d in r['seed_diffs'].items())
+        elif 'lo' in r:
+            sd_str = f"[{_f(r.get('lo'))}, {_f(r.get('hi'))}]"
+        else:
+            sd_str = ''
+        out.append(f"{r['label']:38} {r['n_maps']:>4} {r['n_units']:>5} {_f(r['a']):>9} {_f(r['b']):>9} "
+                   f"{_f(r.get('diff')):>9} {sd_str:>26} {_f(r.get('p'), 3):>5}  {r['verdict']}")
+    return '\n'.join(out)
+
+
 def repeat_spread(units, keys=None):
     """{metric: pooled sd} of records that share a unit and an arm (reps of one setup): the match-to-match noise at an
     identical (scenario, seed, seating, faction). None for a metric with no such group."""

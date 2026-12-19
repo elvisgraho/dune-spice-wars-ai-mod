@@ -244,6 +244,76 @@ class BenchValidationTests(unittest.TestCase):
         self.assertFalse(run['comparable'])
         self.assertIn('missing_setup', run['validation']['categories'])
 
+    def test_cross_matrix_comparison_pairs_whole_matches_and_separates_horizon(self):
+        # 4 seeds paired between matrix A and matrix B; one missing pair in B; one censored timeout pair.
+        seeds = [5705907, 2718281, 3141592, 1618033]
+        ma = _make_matrix(name='revA')
+        mb = _make_matrix(name='revB')
+        ma['runs'] = []
+        mb['runs'] = []
+        # Seed 0: A wins Atreides, B wins Fremen (changed_winner).
+        # Seed 1: both win Atreides (unchanged_winner).
+        # Seed 2: both clean timeout (censored, no winner).
+        # Seed 3: A wins Harkonnen, B is missing (missing pair).
+        specs = [
+            (seeds[0], ('Atreides', 'win', 3600), ('Fremen', 'win', 3600)),
+            (seeds[1], ('Atreides', 'win', 3600), ('Atreides', 'win', 3600)),
+            (seeds[2], (None, 'time', 3600), (None, 'time', 3600)),
+            (seeds[3], ('Harkonnen', 'win', 3600), None),
+        ]
+        for i, (seed, sa, sb) in enumerate(specs):
+            ra = {'id': f'enabled-s{seed}-r0-base-0', 'scenario': 'enabled', 'seed': seed, 'rotation': 0,
+                  'arm': 'base', 'rep': 0, 'status': 'pending', 'game_min': 90, 'attempts': []}
+            ma['runs'].append(ra)
+            sca, infoa = bench.resolve(ma, ra)
+            bench.prep(ma, ra, sca, infoa)
+            raw_a = _make_log_bytes(winner=sa[0], g_end=sa[2], extra_rows=(f'AIMOD {{e : order, f : Atreides, g : {10 + i}, t : 2}}',))
+            self._finish_with(ma, ra, raw_a, sca, name=f'a_{seed}.log', revision='revA111', boot_h1='h1a', stop=sa[1])
+            if sb is not None:
+                rb = {'id': f'enabled-s{seed}-r0-base-0', 'scenario': 'enabled', 'seed': seed, 'rotation': 0,
+                      'arm': 'base', 'rep': 0, 'status': 'pending', 'game_min': 90, 'attempts': []}
+                mb['runs'].append(rb)
+                scb, infob = bench.resolve(mb, rb)
+                bench.prep(mb, rb, scb, infob)
+                raw_b = _make_log_bytes(winner=sb[0], g_end=sb[2], extra_rows=(f'AIMOD {{e : order, f : Fremen, g : {20 + i}, t : 4}}',))
+                self._finish_with(mb, rb, raw_b, scb, name=f'b_{seed}.log', revision='revB222', boot_h1='h1b', stop=sb[1])
+
+        rep = bench.compare_matrices(ma, mb, scenario='enabled')
+        self.assertEqual(rep['paired_matches'], 3)
+        self.assertEqual(rep['n_maps'], 3)
+        self.assertTrue(rep['exploratory'])
+        self.assertEqual(len(rep['missing_pairs']), 1)
+        by_f = rep['final']['by_faction']
+        self.assertEqual(by_f['Fremen']['paired_wins'], 1)
+        self.assertEqual(by_f['Atreides']['paired_losses'], 1)
+        self.assertEqual(by_f['Atreides']['unchanged'], 1)
+        self.assertEqual(by_f['Harkonnen']['missing'], 1)
+        self.assertEqual(by_f['Atreides']['censored'], 1)
+        # Short-horizon metrics exclude `win`/`won` and are aggregated by seed.
+        sh_keys = {r['key'] for r in rep['short_horizon']['metrics']}
+        self.assertNotIn('win', sh_keys)
+        self.assertNotIn('won', sh_keys)
+        # Attempts retain clean timeouts under each revision.
+        self.assertEqual(rep['attempts_a']['revA111']['timeouts'], 1)
+        self.assertEqual(rep['attempts_b']['revB222']['timeouts'], 1)
+        text = bench.format_matrix_comparison(rep)
+        self.assertIn('exploratory: <5 maps', text)
+        self.assertIn('Short-horizon metrics', text)
+
+    def test_cross_matrix_flags_identical_log_reused_across_matrices(self):
+        ma = _make_matrix(name='revA', seed=5705907)
+        mb = _make_matrix(name='revB', seed=5705907)
+        raw = _make_log_bytes(winner='Atreides', g_end=3600)
+        sca, infoa = bench.resolve(ma, ma['runs'][0])
+        bench.prep(ma, ma['runs'][0], sca, infoa)
+        self._finish_with(ma, ma['runs'][0], raw, sca, name='shared_a.log', revision='revA111', boot_h1='h1a')
+        scb, infob = bench.resolve(mb, mb['runs'][0])
+        bench.prep(mb, mb['runs'][0], scb, infob)
+        self._finish_with(mb, mb['runs'][0], raw, scb, name='shared_b.log', revision='revB222', boot_h1='h1b')
+        rep = bench.compare_matrices(ma, mb, scenario='enabled')
+        self.assertEqual(rep['paired_matches'], 0)
+        self.assertEqual(len(rep['cross_matrix_duplicates']), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
