@@ -225,54 +225,60 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     if not discount:
         fb.op('Call1', dst=p, fun=pw, arg0=x)
         fb.op('Add', dst=tot, a=tot, b=p)
+        if stats:
+            fb.op('JNull', reg=4, offset='loop')
+            fb.op('JNull', reg=5, offset='loop')
+            st = b.call('$HCombatStats.unitSimulatedCombatStats', x, 5)
+            b.call('hl.types.ArrayObj.push', 4, fb.dyn(st))
         fb.op('JAlways', offset='loop')
-    # busy capturing a structure away from p (> BUSY_R): counts BUSY_W, not pushed as stats; at its own capture
-    # (a contest, a hunt on it) full (Atreides held every defender in `rally` at Qal-nit for 12 Fremen armies
-    # occupying Halnah 133-157 away, and let neutral attackers hit Qal-nit)
-    full = _uid('full')
-    occ = b.field(x, 'occupiedStructure')
-    fb.op('JNull', reg=occ, offset=full)
-    oe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=oe, src=occ)
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', oe), b=xo, offset=full)  # resting home
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', oe, 1), b=b.const('f64', BUSY_R), offset=full)
-    # p is a structure of the army's own faction (we attack its village): its Defense outranks the capture, it
-    # comes at full strength (Smugglers raided Aidval next to Fremen's Annex of Gur-Al'lulah, counted at OCC_W)
-    fb.op('JNull', reg=xo, offset=full + 'o')
-    fb.op('JNull', reg=psg, offset=full + 'o')  # p a structure (a hunted army gets no Defense)
-    fb.op('JEq', a=p_own, b=xo, offset=full)
-    fb.label(full + 'o')
-    fb.op('Call1', dst=p, fun=pw, arg0=x)
-    # defending (p on our land): BUSY_W; an offensive (p off our land: hunt / raid / press target): OCC_W, the
-    # break-off weight, so a busy stack next door still deters attacks on it
-    bw = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=bw, src=_ratio(fb, b, OCC_W))
-    fb.op('JFalse', cond=p_ours, offset=full + 'w')
-    fb.op('Mov', dst=bw, src=_ratio(fb, b, BUSY_W))
-    fb.label(full + 'w')
-    fb.op('Mul', dst=p, a=p, b=bw)
-    fb.op('Add', dst=tot, a=tot, b=p)
-    fb.op('JAlways', offset='loop')
-    fb.label(full)
-    fb.op('Call1', dst=p, fun=pw, arg0=x)
-    # p on our land, the army off it and not moving: OUT_W (it has to walk in first; Atreides should defend inside
-    # their land while Fremen stand liberating outside it)
-    inl = _uid('inl')
-    fb.op('JFalse', cond=p_ours, offset=inl)
-    xz = b.call('ent.Entity.get_zone', x)
-    fb.op('JNull', reg=xz, offset=inl)
-    fb.op('JEq', a=b.field(xz, 'owner'), b=0, offset=inl)
-    fb.op('JTrue', cond=b.call('ent.Unit.isMoving', x), offset=inl)
-    fb.op('JSLte', a=d, b=b.const('f64', OUT_R), offset=inl)  # at the border
-    fb.op('Mul', dst=p, a=p, b=_ratio(fb, b, OUT_W))
-    fb.label(inl)
-    fb.op('Add', dst=tot, a=tot, b=p)
-    if stats:
-        fb.op('JNull', reg=4, offset='loop')
-        fb.op('JNull', reg=5, offset='loop')
-        st = b.call('$HCombatStats.unitSimulatedCombatStats', x, 5)
-        b.call('hl.types.ArrayObj.push', 4, fb.dyn(st))
-    fb.op('JAlways', offset='loop')
+    else:
+        # busy capturing a structure away from p (> BUSY_R): counts BUSY_W, not pushed as stats; at its own capture
+        # (a contest, a hunt on it) full (Atreides held every defender in `rally` at Qal-nit for 12 Fremen armies
+        # occupying Halnah 133-157 away, and let neutral attackers hit Qal-nit)
+        full = _uid('full')
+        occ = b.field(x, 'occupiedStructure')
+        fb.op('JNull', reg=occ, offset=full)
+        oe = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=oe, src=occ)
+        fb.op('JEq', a=b.call('ent.Entity.get_owner', oe), b=xo, offset=full)  # resting home
+        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', oe, 1), b=b.const('f64', BUSY_R), offset=full)
+        # p is a structure of the army's own faction (we attack its village): its Defense outranks the capture, it
+        # comes at full strength (Smugglers raided Aidval next to Fremen's Annex of Gur-Al'lulah, counted at OCC_W)
+        fb.op('JNull', reg=xo, offset=full + 'o')
+        fb.op('JNull', reg=psg, offset=full + 'o')  # p a structure (a hunted army gets no Defense)
+        fb.op('JEq', a=p_own, b=xo, offset=full)
+        fb.label(full + 'o')
+        fb.op('Call1', dst=p, fun=pw, arg0=x)
+        # defending (p on our land): BUSY_W; an offensive (p off our land: hunt / raid / press target): OCC_W, the
+        # break-off weight, so a busy stack next door still deters attacks on it
+        bw = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=bw, src=_ratio(fb, b, OCC_W))
+        fb.op('JFalse', cond=p_ours, offset=full + 'w')
+        fb.op('Mov', dst=bw, src=_ratio(fb, b, BUSY_W))
+        fb.label(full + 'w')
+        fb.op('Mul', dst=p, a=p, b=bw)
+        fb.op('Add', dst=tot, a=tot, b=p)
+        fb.op('JAlways', offset='loop')
+        fb.label(full)
+        fb.op('Call1', dst=p, fun=pw, arg0=x)
+        # p on our land, the army off it and not moving: OUT_W (it has to walk in first; Atreides should defend inside
+        # their land while Fremen stand liberating outside it)
+        inl = _uid('inl')
+        fb.op('JFalse', cond=p_ours, offset=inl)
+        xz = b.call('ent.Entity.get_zone', x)
+        fb.op('JNull', reg=xz, offset=inl)
+        fb.op('JEq', a=b.field(xz, 'owner'), b=0, offset=inl)
+        fb.op('JTrue', cond=b.call('ent.Unit.isMoving', x), offset=inl)
+        fb.op('JSLte', a=d, b=b.const('f64', OUT_R), offset=inl)  # at the border
+        fb.op('Mul', dst=p, a=p, b=_ratio(fb, b, OUT_W))
+        fb.label(inl)
+        fb.op('Add', dst=tot, a=tot, b=p)
+        if stats:
+            fb.op('JNull', reg=4, offset='loop')
+            fb.op('JNull', reg=5, offset='loop')
+            st = b.call('$HCombatStats.unitSimulatedCombatStats', x, 5)
+            b.call('hl.types.ArrayObj.push', 4, fb.dyn(st))
+        fb.op('JAlways', offset='loop')
     fb.label('done')
     fb.label('end')
     cost.stop(fb, b, cx, 'hook.threat_stats' if stats else 'hook.hthreat' if prey and not rival_local else 'hook.dthreat' if prey else 'hook.threat' if discount else 'hook.threat_heal', t0)
