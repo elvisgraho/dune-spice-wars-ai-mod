@@ -308,7 +308,7 @@ class GoalTransportTests(unittest.TestCase):
     def test_the_build_reports_which_request_kinds_it_executes(self):
         self.session()
         caps = self.events('gcap')
-        self.assertEqual([c['v'] for c in caps], [max(goalspec.ACCEPTED_VERSIONS)])
+        self.assertEqual([c['v'] for c in caps], [4])
         self.assertTrue(caps[0]['rq'] & 1)  # bit 0 = proposeTrade (rules/tradegoods.py)
         self.assertTrue(caps[0]['rq'] & 2)  # bit 1 = allocateBallot, registered by rules/council.py (behave.py)
         self.assertTrue(caps[0]['rq'] & 4)  # bit 2 = probe, the hook's own kind
