@@ -229,14 +229,22 @@ CAP_VIL = 'bccv'      # faction -> its capture-mode target village (an at-war fa
 CAP_VIL_T = 'bccvt'   # faction -> game time CAP_VIL was picked
 CAP_IDLE = 'bccid'    # faction -> since when its free stack stood idle (capture mode starts after CAP_IDLE_T of it; removed when the stack is busy)
 
-VS_VIL = 'bcvsv'      # the leader faction -> the village the coalition's village strike goes for (bkcamp/vstrike.py; one per leader, every member reads it)
-VS_VIL_T = 'bcvst'    # leader -> game time VS_VIL was picked
-VS_FREE = ('bcvsf', 'bcvsfv', 'bcvsft')  # member -> (free muster power it could bring to the strike village, that village, post time)
-VS_GATH = ('bcvsg', 'bcvsgv', 'bcvsgt')  # member -> (power gathered at its gathering point for the strike village, that village, post time)
-VS_CMT = ('bcvsc', 'bcvscv', 'bcvsct')  # member -> (power its muster holds claimed for the strike village: gathering, walking, besieging; that village, post time; `vs_held`)
-VS_WALK = ('bcvsw', 'bcvswt')  # member -> (the longest walk in s of its counted pack armies to the strike village, the pass that summed it; vstrike.py `vs_walk`)
-VS_DLY = 'bcvsd'      # strike village -> the longest walk in s among the coalition's gathered packs at the pass the launch test last read (every member waits its own difference to it)
-VS_MEM = ('bcvsm', 'bcvsmt')  # member -> (the strike village its pass runs for, the pass time): the strike's membership, posted first in every pass (the press / raid read it, `vs_yield`)
+# ---- coalition village strike (rules/bkcamp/vstrike.py + muster.py).
+# Ownership is documented beside every map: (writer | key | perspective | validity | release path).
+# All per-member maps are short-lived intentional offers/commitments written ONLY by `fac` for itself; no reader queries another player's private orders.
+VS_VIL = 'bcvsv'      # writer: vstrike._emit_vstrike | key: leader faction | perspective: shared strike target V for that leader (public territory + intentional offers) | validity: owner==leader, leader alive, canBeAttacked, live siege or age < VS_STALE_T or fresh FOOT_GO | release: overwritten on rotation / re-pick or ignored when owner/attackability fails
+VS_VIL_T = 'bcvst'    # writer: vstrike._emit_vstrike | key: leader faction | perspective: shared pick / live-siege refresh time for VS_VIL | validity: paired with VS_VIL (VS_STALE_T) | release: overwritten on re-pick / refresh
+VS_VIL_N = 'bcvsn'    # writer: vstrike._emit_vstrike | key: leader faction | perspective: f64 count of offering participants when VS_VIL was chosen (lets a newly joining partner re-evaluate arrival windows before any siege or launch) | validity: paired with VS_VIL | release: overwritten on re-pick / refresh
+VS_OFFER = ('bcvso', 'bcvsot')  # writer: vstrike._emit_vstrike (fac only) | key: member faction | perspective: intentional public coalition offer (leader, time); humans/vanilla AI never post it | validity: alive member at war with leader and not with reader, age <= VS_FRESH | release: vs_withdraw on exit/release or expires after VS_FRESH
+VS_FREE = ('bcvsf', 'bcvsfv', 'bcvsft')  # writer: vstrike.vs_power (fac only) | key: member faction | perspective: free muster power fac could bring to V (potential pooled power; never conflated with gathered/sent/arrived) | validity: revalidated in vs_credit (live owner, war, alive, live VS_MEM, age <= VS_FRESH) | release: vs_withdraw or expires after VS_FRESH
+VS_GATH = ('bcvsg', 'bcvsgv', 'bcvsgt')  # writer: vstrike.vs_launch (fac only) | key: member faction | perspective: power gathered at gathering point or V ring ready to launch | validity: revalidated in vs_credit (age <= VS_FRESH) | release: vs_withdraw or expires after VS_FRESH
+VS_SENT = ('bcvss', 'bcvssv', 'bcvsst')  # writer: vstrike.vs_held (fac only) | key: member faction | perspective: power of armies actually dispatched toward V (launched ffgo or backing fsv, outside BC_DR_AT, arriving within VS_ARR_T; 0 before launch) | validity: revalidated in vs_credit (age <= VS_FRESH) | release: vs_withdraw / cleared by vs_held when off V or expires after VS_FRESH
+VS_ARR = ('bcvsa', 'bcvsav', 'bcvsat')   # writer: vstrike.vs_held (fac only) | key: member faction | perspective: power of armies actually arrived at V (<= BC_DR_AT once launched/backing, else <= BC_AT_RING) | validity: revalidated in vs_credit (age <= VS_FRESH) | release: vs_withdraw / cleared by vs_held when off V or expires after VS_FRESH
+VS_WALK = ('bcvsw', 'bcvswt')  # writer: vstrike.vs_walk (fac only) | key: member faction | perspective: longest walk (s) of fac's counted pack armies to V (restarted each pass by bcvswt) | validity: age <= VS_FRESH | release: vs_withdraw or expires after VS_FRESH
+VS_DLY = 'bcvsd'      # writer: vstrike.vs_launch | key: strike village V | perspective: longest walk (s) among revalidated gathered packs at last launch test (clamped by VS_SHIFT_MAX in vs_shift) | validity: overwritten every pass | release: overwritten next pass / ignored once FOOT_GO expires
+VS_MEM = ('bcvsm', 'bcvsmt')  # writer: vstrike._emit_vstrike (fac only) | key: member faction | perspective: active strike-target commitment (V, pass time), posted first every strike pass (read by vs_credit and vs_yield) | validity: matches V, age <= VS_FRESH | release: vs_withdraw on exit/bounded-wait release or expires after VS_FRESH
+VS_WAIT = ('bcvwv', 'bcvwt', 'bcvwpt', 'bcvwpk')  # writer: vstrike.vs_wait_check via muster (fac only) | key: member faction | perspective: private bounded-wait tracker (village, start_t, last_progress_t, peak_gathered_pw) | validity: bound to ffv==be while waiting pre-launch | release: cleared on launch (ffgo) or bounded-wait release
+VS_SKIP = ('bcvsk', 'bcvskt')  # writer: vstrike.vs_wait_check via muster (fac only) | key: member faction | perspective: private cooldown skip (village, skip_t) after bounded wait ends without launch so muster reassesses a weaker target | validity: age < VS_SKIP_T | release: expires after VS_SKIP_T or overwritten
 
 
 def foot_reach(fb, b, cx, fac, no):
