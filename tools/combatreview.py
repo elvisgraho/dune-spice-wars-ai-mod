@@ -20,7 +20,7 @@ import matchoutcome
 import scorecard
 import strategypush
 
-VERSION = 1
+VERSION = 2
 
 SIEGE_ACTIONS = frozenset({'Annex', 'Liberate', 'Pillage', 'Raze', 'PillageSietch', 'Dismantle'})
 MAIN_BASE_KINDS = frozenset({
@@ -33,7 +33,15 @@ BUILDING_TOKENS = (
     'Recruiting', 'Maintenance', 'Processing', 'Investment', 'DataCenter',
     'Sanctuary', 'HarvesterWorks', 'MilitaryBase',
 )
-CF2_KINDS = ('owner_chg', 'siege_done', 'dmg_agg', 'death_cause', 'bldg_dead', 'occ_state')
+CF2_KINDS = ('sown', 'sdone', 'edmg', 'edead', 'bdead', 'occ')
+CF2_ALIASES = {
+    'sown': ('sown', 'owner_chg'),
+    'sdone': ('sdone', 'siege_done'),
+    'edmg': ('edmg', 'dmg_agg'),
+    'edead': ('edead', 'death_cause'),
+    'bdead': ('bdead', 'bldg_dead'),
+    'occ': ('occ', 'occ_state'),
+}
 SYNC_WINDOW_S = 2.0
 NEARBY_RELEASE_S = 3.0
 NEARBY_RELEASE_DIST = 120.0
@@ -158,8 +166,10 @@ class _EntityIndex:
         self.histories = defaultdict(list)    # eid -> [{seq, history_id, prev_history_id, owner, start_g, end_g, reason}]
         self.alive_obs = defaultdict(list)    # eid -> [(g, line, src_kind, x, y, to)]
         self.deaths = defaultdict(list)       # eid -> [death evidence dicts]
-        self.bldg_deaths = defaultdict(list)  # eid -> [bldg_dead dicts]
-        self.dmg_by_victim = defaultdict(list)  # eid -> [dmg_agg dicts]
+        self.bldg_deaths = defaultdict(list)  # eid -> [confirmed bdead(destroy) / bldg_dead dicts]
+        self.bldg_dies = defaultdict(list)    # eid -> [bdead(die) removal snapshots; demolition/deficit/cleanup possible]
+        self.dmg_by_victim = defaultdict(list)  # eid -> [edmg / dmg_agg dicts]
+        self.siege_dones = defaultdict(list)  # eid -> [sdone / siege_done dicts]
         self.base_hp = defaultdict(list)      # eid -> [(g, line, hp, src_kind)]
         self.elims = {}                       # faction -> [{g, line, v}]
         self.bldg_ids = set()
@@ -206,61 +216,124 @@ class _EntityIndex:
             if not _num(g):
                 continue
 
-            # Explicit CF-2 events first
-            if k == 'owner_chg':
-                ent = r.get('tgt') or r.get('s')
-                eid = self._note_ent(ent, g, ln, 'owner_chg', has_owner=False) if isinstance(ent, dict) else _int(r.get('id'))
+            # Explicit CF-2 events (`sown`, `sdone`, `edmg`, `edead`, `bdead`, `occ`) + legacy aliases
+            if k in ('sown', 'owner_chg'):
+                ent = r.get('s') or r.get('tgt')
+                eid = self._note_ent(ent, g, ln, k, has_owner=False) if isinstance(ent, dict) else _int(r.get('id'))
                 if eid is not None:
-                    prev_o = r.get('prev') if 'prev' in r else r.get('o0')
-                    cur_o = r.get('cur') if 'cur' in r else r.get('o1')
-                    if prev_o is not None or 'prev' in r or 'o0' in r:
-                        self.owner_obs[eid].append((g, ln, prev_o, 'owner_chg_prev', True))
-                    self.owner_obs[eid].append((g, ln, cur_o, 'owner_chg', True))
+                    prev_o = r.get('o0') if 'o0' in r else r.get('prev')
+                    cur_o = r.get('o1') if 'o1' in r else r.get('cur')
+                    is_init = bool(r.get('init')) or r.get('src') == 'init'
+                    if is_init:
+                        # Initial map placement establishes starting owner without recording a combat transfer
+                        self.owner_obs[eid].append((g, ln, cur_o, 'sown_init', True))
+                    else:
+                        if prev_o is not None or 'o0' in r or 'prev' in r:
+                            self.owner_obs[eid].append((g, ln, prev_o, 'owner_chg_prev', True))
+                        src_tag = f"sown:{r.get('src')}" if r.get('src') else 'owner_chg'
+                        if r.get('ab'):
+                            src_tag += ':abandoned'
+                        self.owner_obs[eid].append((g, ln, cur_o, src_tag, True))
                 continue
 
-            if k == 'bldg_dead':
+            if k in ('sdone', 'siege_done'):
+                ent = r.get('s') or r.get('tgt')
+                eid = self._note_ent(ent, g, ln, k, has_owner=False) if isinstance(ent, dict) else _int(r.get('id'))
+                if eid is not None:
+                    o0 = r.get('o0') if 'o0' in r else (ent.get('o') if isinstance(ent, dict) else None)
+                    o1 = r.get('o1') if 'o1' in r else o0
+                    self.siege_dones[eid].append({
+                        'g': g, 'line': ln, 'f': r.get('f'), 'rk': r.get('rk'),
+                        'sa': r.get('sa') or r.get('act'), 'o0': o0, 'o1': o1,
+                        'reward': r.get('reward'),
+                    })
+                    if 'o1' in r and o0 != o1:
+                        self.owner_obs[eid].append((g, ln, o0, 'sdone_prev', True))
+                        self.owner_obs[eid].append((g, ln, o1, 'sdone', True))
+                continue
+
+            if k in ('bdead', 'bldg_dead'):
                 ent = r.get('b') or r.get('tgt')
                 par = _ent_info(r.get('parent') or r.get('s'))
-                par_ref = ({'id': par['id'], 'name': par['p'] or par['k'], 'kind': par['k']}
-                           if par else None)
-                eid = self._note_ent(ent, g, ln, 'bldg_dead', is_bldg=True, parent=par_ref) if isinstance(ent, dict) else _int(r.get('id'))
+                psid = _int(r.get('psid'))
+                if par:
+                    par_ref = {'id': par['id'], 'name': par['p'] or par['k'], 'kind': par['k']}
+                elif psid is not None and psid > 0:
+                    par_ref = {'id': psid, 'name': r.get('pp') or r.get('pk'), 'kind': r.get('pk')}
+                else:
+                    par_ref = None
+                eid = self._note_ent(ent, g, ln, k, is_bldg=True, parent=par_ref) if isinstance(ent, dict) else _int(r.get('id'))
                 if eid is not None:
                     self.bldg_ids.add(eid)
-                    self.bldg_deaths[eid].append({
-                        'g': g, 'line': ln, 'kind': r.get('k') or (ent.get('k') if isinstance(ent, dict) else None),
-                        'owner': r.get('o') or (ent.get('o') if isinstance(ent, dict) else None),
-                        'parent': par_ref, 'src': _ent_info(r.get('src') or r.get('kl')),
-                    })
-                    self.deaths[eid].append({
-                        'g': g, 'line': ln, 'kind': 'bldg_dead', 'cause': r.get('why') or 'destroyed',
-                        'killer': _ent_info(r.get('src') or r.get('kl')), 'ci': None, 'confirmed': True,
-                    })
+                    bkind = r.get('bk') or r.get('k') or (ent.get('k') if isinstance(ent, dict) else None)
+                    bowner = r.get('o') or (ent.get('o') if isinstance(ent, dict) else None)
+                    if bkind and eid in self.meta and not self.meta[eid].get('k'):
+                        self.meta[eid]['k'] = bkind
+                    act = r.get('act') if k == 'bdead' else 'destroy'
+                    rec = {
+                        'g': g, 'line': ln, 'act': act, 'kind': bkind, 'uid': _int(r.get('uid')),
+                        'owner': bowner, 'parent': par_ref, 'cause': r.get('cause') or r.get('why'),
+                        'src': _ent_info(r.get('kl') or r.get('src')),
+                    }
+                    if act == 'die':
+                        # Removal alone can be demolition, deficit or cleanup; keep separate from confirmed destruction
+                        self.bldg_dies[eid].append(rec)
+                    else:
+                        # Merge parent/kind/uid from a co-timed `die` snapshot if absent on `destroy`
+                        if not rec['parent'] and self.bldg_dies.get(eid):
+                            rec['parent'] = self.bldg_dies[eid][-1].get('parent')
+                            if rec['parent'] and eid in self.meta and not self.meta[eid].get('parent'):
+                                self.meta[eid]['parent'] = rec['parent']
+                        self.bldg_deaths[eid].append(rec)
+                        self.deaths[eid].append({
+                            'g': g, 'line': ln, 'kind': k, 'cause': rec['cause'] or 'destroyed',
+                            'killer': rec['src'], 'ci': 1 if rec['src'] else 0, 'confirmed': True,
+                        })
                 continue
 
-            if k == 'death_cause':
+            if k in ('edead', 'death_cause'):
                 ent = r.get('v') or r.get('a') or r.get('tgt')
-                eid = self._note_ent(ent, g, ln, 'death_cause', is_unit=True) if isinstance(ent, dict) else _int(r.get('id'))
+                is_u = True
+                if isinstance(ent, dict) and _classify_target_type(ent.get('k')) == 'Building':
+                    is_u = False
+                eid = self._note_ent(ent, g, ln, k, is_unit=is_u, is_bldg=not is_u) if isinstance(ent, dict) else _int(r.get('id'))
                 if eid is not None:
+                    kl = _ent_info(r.get('kl') or r.get('src'))
+                    lasts = _ent_info(r.get('lasts'))
+                    cause = r.get('cause') or r.get('why') or 'unknown'
+                    asst = _int(r.get('asst'))
                     self.deaths[eid].append({
-                        'g': g, 'line': ln, 'kind': 'death_cause', 'cause': r.get('cause') or r.get('why') or 'unknown',
-                        'killer': _ent_info(r.get('kl') or r.get('src')), 'assists': r.get('assists'),
-                        'ci': 1 if (r.get('kl') or r.get('src')) else 0, 'confirmed': True,
+                        'g': g, 'line': ln, 'kind': k, 'cause': cause,
+                        'killer': kl, 'assists': asst if asst is not None else r.get('assists'),
+                        'total_dmg': r.get('tdmg') if _num(r.get('tdmg')) else None,
+                        'last_source': lasts,
+                        'ci': asst if asst is not None else (1 if kl else 0),
+                        'confirmed': True,
                     })
                 continue
 
-            if k == 'dmg_agg':
-                tgt = r.get('tgt') or r.get('v')
+            if k in ('edmg', 'dmg_agg'):
+                tgt = r.get('v') or r.get('tgt')
                 src = r.get('src') or r.get('a')
-                tid = self._note_ent(tgt, g, ln, 'dmg_agg') if isinstance(tgt, dict) else _int(r.get('tid'))
+                tid = self._note_ent(tgt, g, ln, k) if isinstance(tgt, dict) else _int(r.get('tid'))
                 if isinstance(src, dict):
-                    self._note_ent(src, g, ln, 'dmg_agg', is_unit=True)
+                    self._note_ent(src, g, ln, k, is_unit=True)
                 if tid is not None:
-                    self.dmg_by_victim[tid].append({
-                        'g': g, 'g0': r.get('g0', g), 'g1': r.get('g1', g), 'line': ln,
-                        'f': r.get('f') or (src.get('o') if isinstance(src, dict) else None),
-                        'src': _ent_info(src), 'dmg': r.get('dmg') if _num(r.get('dmg')) else r.get('dl'),
-                        'hp0': r.get('hp0'), 'hp1': r.get('hp1'), 'n': _int(r.get('n')),
-                    })
+                    l0 = r.get('l0') if _num(r.get('l0')) else r.get('hp0')
+                    l1 = r.get('l1') if _num(r.get('l1')) else r.get('hp1')
+                    dmg = r.get('d') if _num(r.get('d')) else (r.get('dmg') if _num(r.get('dmg')) else r.get('dl'))
+                    hl = r.get('hl') if _num(r.get('hl')) else 0.0
+                    g0_hit = r.get('t0') if _num(r.get('t0')) else r.get('g0', g)
+                    g1_hit = r.get('t1') if _num(r.get('t1')) else r.get('g1', g)
+                    life_decreased = bool((_num(dmg) and dmg > 0) or (_num(l0) and _num(l1) and l1 < l0))
+                    if life_decreased:
+                        self.dmg_by_victim[tid].append({
+                            'g': g, 'g0': g0_hit, 'g1': g1_hit, 'line': ln,
+                            'f': r.get('f') or (src.get('o') if isinstance(src, dict) else None),
+                            'src': _ent_info(src), 'dmg': dmg, 'hl': hl,
+                            'l0': l0, 'l1': l1, 'n': _int(r.get('n')),
+                            'ak': r.get('ak'), 'why': r.get('why'),
+                        })
                 continue
 
             if k == 'elim':
@@ -388,7 +461,7 @@ class _EntityIndex:
                             'last_old_line': last_old_line,
                             'first_new_g': g,
                             'first_new_line': ln,
-                            'exact': bool(exact and src_kind == 'owner_chg'),
+                            'exact': bool(exact and (src_kind == 'owner_chg' or src_kind.startswith('sown:') or src_kind == 'sdone')),
                             'src_kind': src_kind,
                         })
                     prev_id = cur_hist['history_id']
@@ -551,12 +624,12 @@ def _reconstruct_order_attempts(rows, session, attr_by_oid, eidx):
                 ensure_ord(oid, r)['apay_rows'].append(r)
             else:
                 loose_apay.append(r)
-        elif k == 'occ_state':
+        elif k in ('occ', 'occ_state'):
             if oid is not None:
                 ensure_ord(oid, r)['occ_rows'].append(r)
             else:
                 loose_occ.append(r)
-        elif k == 'siege_done':
+        elif k in ('sdone', 'siege_done'):
             if oid is not None:
                 ensure_ord(oid, r)['siege_done_rows'].append(r)
             else:
@@ -670,6 +743,11 @@ def _reconstruct_order_attempts(rows, session, attr_by_oid, eidx):
             aid_u = _ent_id(dr.get('a'))
             if aid_u is not None:
                 force_ids.add(aid_u)
+        for orow in rec['occ_rows']:
+            for uid in (orow.get('occ') or ()):
+                iv = _int(uid)
+                if iv is not None and iv > 0:
+                    force_ids.add(iv)
 
         phases = []
         if o and _int(o.get('ph')) is not None:
@@ -690,9 +768,35 @@ def _reconstruct_order_attempts(rows, session, attr_by_oid, eidx):
         rel_prs = [r['pr'] for r in rec['release_rows'] if _num(r.get('pr'))]
         if rel_prs:
             max_pr = max(rel_prs) if max_pr is None else max(max_pr, max(rel_prs))
+        occ_prs = []
+        occ_states = []
+        occ_contested = False
+        occ_occupied = False
+        for orow in rec['occ_rows']:
+            opr = orow.get('pr%') if _num(orow.get('pr%')) and orow['pr%'] >= 0 else (
+                orow.get('pr') if _num(orow.get('pr')) and orow['pr'] >= 0 else None
+            )
+            if opr is not None:
+                occ_prs.append(float(opr))
+            ost = orow.get('st') or orow.get('state')
+            pwhy = orow.get('pwhy') or orow.get('why')
+            dur = orow.get('dur') if _num(orow.get('dur')) and orow['dur'] >= 0 else None
+            o_ids = [int(x) for x in (orow.get('occ') or ()) if _num(x) and int(x) > 0]
+            c_ids = [int(x) for x in (orow.get('con') or ()) if _num(x) and int(x) > 0]
+            if pwhy == 'contested' or c_ids:
+                occ_contested = True
+            if ost in ('advancing', 'paused', 'restarted') or o_ids:
+                occ_occupied = True
+            occ_states.append({
+                'g': orow['g'], 'state': ost, 'pwhy': pwhy, 'pr': opr, 'dur': dur,
+                'sa': orow.get('sa'), 'occ': o_ids, 'con': c_ids,
+                'hb': bool(orow.get('hb')), 'line': _line(orow),
+            })
+        if occ_prs:
+            max_pr = max(occ_prs) if max_pr is None else max(max_pr, max(occ_prs))
 
-        sfire_contested = any(bool(r.get('ct')) for r in rec['sfire_rows'])
-        sfire_occupied = any(bool(r.get('od')) or (_num(r.get('oc')) and r['oc'] > 0) for r in rec['sfire_rows'])
+        sfire_contested = any(bool(r.get('ct')) for r in rec['sfire_rows']) or occ_contested
+        sfire_occupied = any(bool(r.get('od')) or (_num(r.get('oc')) and r['oc'] > 0) for r in rec['sfire_rows']) or occ_occupied
         sfire_ns = [_int(r.get('n')) for r in rec['sfire_rows'] if _int(r.get('n')) is not None]
         sfire_ocs = [_int(r.get('oc')) for r in rec['sfire_rows'] if _int(r.get('oc')) is not None]
         sfire_dns = [_int(r.get('dn')) for r in rec['sfire_rows'] if _int(r.get('dn')) is not None]
@@ -830,8 +934,9 @@ def _reconstruct_order_attempts(rows, session, attr_by_oid, eidx):
             'stop_src': attr['stop_src'] if attr else (st.get('src') if st else None),
             'observed_cause': attr['observed_cause'] if attr else None,
             'possible_interference': attr['possible_interference'] if attr else [],
-            'occ_states': [{'g': r['g'], 'state': r.get('state'), 'pr': r.get('pr'), 'line': _line(r)} for r in rec['occ_rows']],
-            'siege_done': [{'g': r['g'], 'sa': r.get('sa') or r.get('act'), 'reward': r.get('reward'), 'line': _line(r)}
+            'occ_states': occ_states,
+            'siege_done': [{'g': r['g'], 'sa': r.get('sa') or r.get('act'), 'f': r.get('f'), 'rk': r.get('rk'),
+                            'o0': r.get('o0'), 'o1': r.get('o1'), 'reward': r.get('reward'), 'line': _line(r)}
                            for r in rec['siege_done_rows']],
             'source_lines': _lines([_line(r) for r in all_src],
                                    attr['lines'] if attr else [],
@@ -1024,11 +1129,15 @@ def _reconstruct_other_paths(rows, session, eidx):
                     elif act == 'footalt':
                         res = r.get('r')
                         alt_act = r.get('sa') or r.get('k')
-                        cg['footalt_results'].append({'g': g, 'r': res, 'action': alt_act, 'line': ln})
+                        alt_ok = r.get('ok')
+                        succeeded = (alt_ok is True) or (alt_ok is None and res == 'Success')
+                        cg['footalt_results'].append({'g': g, 'r': res, 'action': alt_act, 'ok': alt_ok, 'line': ln})
                         if alt_act:
-                            cg['fallback_action'] = alt_act
-                            cg['objective'] = alt_act
-                        else:
+                            if succeeded:
+                                cg['fallback_action'] = alt_act
+                                cg['objective'] = alt_act
+                                cg['fallback_action_omitted'] = False
+                        elif succeeded:
                             cg['fallback_action'] = 'unknown'
                             cg['fallback_action_omitted'] = True
                             footalt_omitted_action += 1
@@ -1216,7 +1325,8 @@ def _reconstruct_other_paths(rows, session, eidx):
             t_owner = tgt.get('o')
             t_kind = tgt.get('k')
             t_type = _classify_target_type(t_kind)
-            has_res = 'r' in r and r.get('r') is not None
+            res_val = r.get('result') if r.get('result') is not None else r.get('r')
+            has_res = res_val is not None
             if t_owner is not None:
                 dact_owned_total += 1
                 if not has_res:
@@ -1252,7 +1362,7 @@ def _reconstruct_other_paths(rows, session, eidx):
                 da['call_count'] += 1
                 if has_res:
                     da['calls_with_result'] += 1
-                    da['results'].append(r.get('r'))
+                    da['results'].append(res_val)
                 if aid_u is not None:
                     da['force_ids'].add(aid_u)
                 da['lines'].append(ln)
@@ -1265,7 +1375,7 @@ def _reconstruct_other_paths(rows, session, eidx):
                     'starting_owner': t_owner, 'ending_owner': t_owner,
                     'g_start': g, 'g_end': g, 'call_count': 1,
                     'calls_with_result': 1 if has_res else 0,
-                    'results': [r.get('r')] if has_res else [],
+                    'results': [res_val] if has_res else [],
                     'force_ids': {aid_u} if aid_u is not None else set(),
                     'lines': [ln],
                 })
@@ -1727,15 +1837,23 @@ def _measure_annex(op, eidx, trans_window, trans_after, register_outcome, day_s,
 
     # Find transfer to actor within this opening's attribution window (never stealing a much later opening's capture)
     gain_tr = next((t for t in trans_window if t['to_owner'] == actor), None)
-    # Also check direct confirmation on `end`/`siege_done` if entity already had owner == actor at end
-    end_conf = any(
+    # Also check direct confirmation on `end`/`sdone`/`siege_done` (including orderless captures confirmed by `sdone`)
+    g1 = op['g_end']
+    sdone_hits = [
+        sd for sd in eidx.siege_dones.get(tid, ())
+        if sd.get('sa') == 'Annex' and sd.get('f') == actor
+        and _num(g0) and g0 - 1.0 <= sd['g'] <= (g1 + 360.0 if _num(g1) else float('inf'))
+    ]
+    end_conf = bool(sdone_hits) or any(
         (a.get('outcome') == 'Success' and a.get('ending_owner') == actor)
         or any(sd.get('sa') == 'Annex' for sd in a.get('siege_done') or ())
         for a in atts
     )
     owner_became_actor = gain_tr is not None or end_conf
     transfer_g = gain_tr['first_new_g'] if gain_tr else (
-        next((a['g_end'] for a in atts if a.get('outcome') == 'Success' and a.get('ending_owner') == actor), None)
+        sdone_hits[0]['g'] if sdone_hits else next(
+            (a['g_end'] for a in atts if a.get('outcome') == 'Success' and a.get('ending_owner') == actor), None
+        )
     )
 
     retaken_tr = None
@@ -1840,13 +1958,21 @@ def _measure_liberate(op, eidx, trans_window, trans_after, register_outcome, cut
     neutral_tr = next((t for t in trans_window if t['to_owner'] is None and (start_o is None or t['from_owner'] == start_o)), None)
     if neutral_tr is None and not is_pillage:
         neutral_tr = next((t for t in trans_window if t['to_owner'] is None), None)
-    end_neutral = any(
+    g0, g1 = op['g_start'], op['g_end']
+    sdone_lib = [
+        sd for sd in eidx.siege_dones.get(tid, ())
+        if sd.get('sa') == 'Liberate' and sd.get('f') == actor
+        and _num(g0) and g0 - 1.0 <= sd['g'] <= (g1 + 360.0 if _num(g1) else float('inf'))
+    ]
+    end_neutral = bool(sdone_lib) or any(
         a.get('outcome') == 'Success' and a.get('objective') == 'Liberate' and a.get('ending_owner') is None
         for a in atts
     )
     neutral_observed = (neutral_tr is not None or end_neutral) and not is_pillage
     neutral_g = neutral_tr['first_new_g'] if neutral_tr else (
-        next((a['g_end'] for a in atts if a.get('outcome') == 'Success' and a.get('ending_owner') is None), None)
+        sdone_lib[0]['g'] if sdone_lib else next(
+            (a['g_end'] for a in atts if a.get('outcome') == 'Success' and a.get('ending_owner') is None), None
+        )
     )
 
     next_owner_tr = None
@@ -1934,9 +2060,16 @@ def _measure_unit_fight(op, eidx, register_outcome):
         confirmed_removal = True
         removal_g = death_ev['g']
         ci = death_ev.get('ci')
-        if death_ev['kind'] == 'death_cause' and death_ev.get('killer'):
-            killer_status = 'confirmed'
-            final_blow = death_ev['killer']
+        if death_ev['kind'] in ('edead', 'death_cause'):
+            if death_ev.get('killer') and death_ev.get('cause') in ('KilledBy', 'combat', None):
+                killer_status = 'confirmed'
+                final_blow = death_ev['killer']
+            elif death_ev.get('killer'):
+                killer_status = 'confirmed'
+                final_blow = death_ev['killer']
+            else:
+                killer_status = f"cause:{death_ev.get('cause') or 'unknown'}"
+                final_blow = None
         elif ci is not None and ci > 1:
             killer_status = 'unknown_multi_opponent'
             final_blow = None
@@ -2006,6 +2139,8 @@ def _measure_unit_fight(op, eidx, register_outcome):
         'seen_alive_after': alive_after,
         'time_to_removal_s': round(removal_g - g0, 1) if (removal_g is not None and _num(g0)) else None,
         'killer_status': killer_status,
+        'death_cause': death_ev.get('cause') if death_ev else None,
+        'death_assists': death_ev.get('assists') if death_ev else None,
         'death_opponents_count': death_ev.get('ci') if death_ev else None,
         'victim_order_id': death_ev.get('oid') if death_ev else None,
         'odead_partial_coverage': bool(death_ev is None or death_ev['kind'] == 'odead'),
@@ -2021,6 +2156,7 @@ def _measure_building(op, eidx, register_outcome):
     g0 = op['g_start']
 
     bdeath = next((d for d in eidx.bldg_deaths.get(tid, ()) if d['g'] >= (g0 or 0) - 2.0), None)
+    bdie = next((d for d in eidx.bldg_dies.get(tid, ()) if d['g'] >= (g0 or 0) - 2.0), None)
     dmg_evs = [d for d in eidx.dmg_by_victim.get(tid, ()) if d['g'] >= (g0 or 0) - 2.0]
     calls = sum(a.get('call_count', 1) for a in atts)
     calls_with_res = sum(a.get('calls_with_result', 0) for a in atts)
@@ -2029,6 +2165,12 @@ def _measure_building(op, eidx, register_outcome):
     if bdeath is not None:
         states.append('destroyed')
         outcome_state = 'destroyed'
+    elif bdie is not None:
+        # `bdead act='die'` alone can be demolition, deficit or cleanup — do not claim combat destruction!
+        states.append('removed_cause_unknown')
+        outcome_state = 'removed_unconfirmed'
+        if bdie.get('parent') and not op['parent_structure']:
+            op['parent_structure'] = bdie['parent']
     elif dmg_evs:
         states.append('damaged')
         outcome_state = 'damaged_shutdown_unknown'
@@ -2036,6 +2178,8 @@ def _measure_building(op, eidx, register_outcome):
         outcome_state = 'unknown'
 
     ev_lines = [d['line'] for d in dmg_evs]
+    if bdie is not None:
+        ev_lines.append(bdie['line'])
     outcome_id = None
     if bdeath is not None:
         ev_lines.append(bdeath['line'])
@@ -2477,7 +2621,7 @@ def _pick_comparable_success(inc, openings):
 
 def _collect_coverage_gaps(rows, openings, other_cov, unmatched_sfire, ai_off):
     present_kinds = {r.get('e') for r in rows if isinstance(r, dict)}
-    cf2_absent = [k for k in CF2_KINDS if k not in present_kinds]
+    cf2_absent = [k for k in CF2_KINDS if not any(alias in present_kinds for alias in CF2_ALIASES[k])]
     odeads = [r for r in rows if r.get('e') == 'odead']
     odead_multi = sum(1 for r in odeads if (_int(r.get('ci')) or 0) > 1)
     odead_zero = sum(1 for r in odeads if (_int(r.get('ci')) or 0) == 0)
