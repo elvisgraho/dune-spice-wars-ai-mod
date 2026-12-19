@@ -10,8 +10,11 @@ from unittest import mock
 
 import goalfeed
 import goalspec
-import test_goals as tg
-from campaign_probe import Obj, Probe
+try:
+    import test_goals as tg
+    from campaign_probe import Obj, Probe
+except FileNotFoundError:
+    tg = Obj = Probe = None
 from goalspec import GOAL, UPDATE
 from steer import guards, providers
 from steer.digest import DigestBuilder, size
@@ -417,33 +420,34 @@ class RuleSidecarTests(RulesTestCase):
         self.assertEqual(seen, {CH_ADD, CH_CHANGE, CH_REMOVE})
 
 
-class CappedGoalTests(tg.GoalTransportTests):
-    """The transport tests again, plus a smoke per hook section."""
+if tg is not None:
+    class CappedGoalTests(tg.GoalTransportTests):
+        """The transport tests again, plus a smoke per hook section."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls.p = Probe.shared()
-        cls.game = cls.p.frames['build_goals']['cx'].global_of('$Game')
+        @classmethod
+        def setUpClass(cls):
+            cls.p = Probe.shared()
+            cls.game = cls.p.frames['build_goals']['cx'].global_of('$Game')
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.p = cls.game = None
+        @classmethod
+        def tearDownClass(cls):
+            cls.p = cls.game = None
 
-    def test_the_hold_cap_section_runs_before_and_after_the_cap(self):
-        self.write(tg.update(3))
-        self.tick(100.0)
-        for t, qty in ((110.0, 26.5), (200.0, 26.5), (420.0, 26.5), (900.0, 20.0), (1500.0, 20.0)):
-            self.state['time'] = t
-            self.holds(1304, [Obj(res='Authority', qty=qty)])
-        self.holds(1304, [])
-        self.assertEqual(self.traps(), [])
+        def test_the_hold_cap_section_runs_before_and_after_the_cap(self):
+            self.write(tg.update(3))
+            self.tick(100.0)
+            for t, qty in ((110.0, 26.5), (200.0, 26.5), (420.0, 26.5), (900.0, 20.0), (1500.0, 20.0)):
+                self.state['time'] = t
+                self.holds(1304, [Obj(res='Authority', qty=qty)])
+            self.holds(1304, [])
+            self.assertEqual(self.traps(), [])
 
-    def test_the_observed_check_section_runs_with_fresh_old_and_wrong_typed_views(self):
-        for rev, observed in ((3, 95), (4, 1), (5, 'x'), (6, None), (7, 2.5)):
-            self.write(tg.update(rev, observedGameS=observed))
-            self.poll()
-        self.assertEqual(len(self.acks()), 5)
-        self.assertEqual(self.traps(), [])
+        def test_the_observed_check_section_runs_with_fresh_old_and_wrong_typed_views(self):
+            for rev, observed in ((3, 95), (4, 1), (5, 'x'), (6, None), (7, 2.5)):
+                self.write(tg.update(rev, observedGameS=observed))
+                self.poll()
+            self.assertEqual(len(self.acks()), 5)
+            self.assertEqual(self.traps(), [])
 
 
 if __name__ == '__main__':

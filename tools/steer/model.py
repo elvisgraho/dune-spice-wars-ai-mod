@@ -26,7 +26,8 @@ DIRS = ('up', 'down')
 
 # reject reasons a Guards verdict can carry (Verdict.reason); `ok` is the accepted one
 REASONS = ('ok', 'noop', 'expect', 'target', 'locked', 'bar', 'duplicate', 'dwell', 'flip', 'trigger', 'budget',
-           'stale', 'nothing', 'faction', 'rule', 'menu', 'unsupported', 'busy', 'request')
+           'stale', 'nothing', 'faction', 'rule', 'menu', 'unsupported', 'busy', 'request',
+           'expired', 'changed', 'no_session', 'capacity', 'conversation')
 
 
 @dataclass(frozen=True)

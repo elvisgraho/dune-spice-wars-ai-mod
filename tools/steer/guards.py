@@ -45,13 +45,16 @@ class Guards:
         return {'left': max(left, 0), 'rleft': max(rleft, 0), 'qleft': max(qleft, 0),
                 'locked': [d for d, until in self.locked_until.items() if until > now]}
 
-    def check(self, edit, now, digest, events, fresh_targets=None, *, goal_changed=False):
+    def check(self, edit, now, digest, events, fresh_targets=None, *, goal_changed=False,
+              frozen_menu=None, book=None, policy_rev=0, conversation_rev=0):
         """fresh_targets: the candidate ids at `now` (after the provider's latency). A set must still name one, else
-        `target`: the digest it chose from is as old as the call."""
+        `target`: the digest it chose from is as old as the call. When `frozen_menu` and `book` are supplied for a
+        request edit, the chosen entry must match in both the frozen snapshot and the live menu."""
         if goal_changed and edit.op not in (OP_NOOP, OP_RULES, OP_REQUEST):
             v = Verdict(False, 'stale')
         else:
-            v = self._check(edit, now, digest, events)
+            v = self._check(edit, now, digest, events, frozen_menu=frozen_menu, book=book,
+                            policy_rev=policy_rev, conversation_rev=conversation_rev)
         if (v.ok and edit.op not in (OP_NOOP, OP_CLEAR, OP_RULES, OP_REQUEST) and fresh_targets is not None
                 and edit.target_id not in fresh_targets):
             v = Verdict(False, 'target')
@@ -59,14 +62,15 @@ class Guards:
             self.rejects[v.reason] = self.rejects.get(v.reason, 0) + 1
         return v
 
-    def _check(self, edit, now, digest, events):
+    def _check(self, edit, now, digest, events, *, frozen_menu=None, book=None, policy_rev=0, conversation_rev=0):
         lim, goal = self.lim, digest['goal']
         if edit.op == OP_NOOP:
             return Verdict(True, 'noop')
         if edit.op == OP_RULES:
             return self._check_rules(edit, now, digest, events)
         if edit.op == OP_REQUEST:
-            return self._check_request(edit, now, digest, events)
+            return self._check_request(edit, now, digest, events, frozen_menu=frozen_menu, book=book,
+                                       policy_rev=policy_rev, conversation_rev=conversation_rev)
         if now - digest['g'] > lim.stale_s:
             return Verdict(False, 'stale')
         if edit.op == OP_CLEAR:
@@ -124,12 +128,17 @@ class Guards:
             return Verdict(False, 'budget')
         return Verdict(True, 'ok')
 
-    def _check_request(self, edit, now, digest, events):
+    def _check_request(self, edit, now, digest, events, *, frozen_menu=None, book=None, policy_rev=0, conversation_rev=0):
         lim, req = self.lim, digest.get('req')
         if not lim.req_on or not req:
             return Verdict(False, 'request')
         if now - digest['g'] > lim.stale_s or edit.base_req_rev != req['rev']:
             return Verdict(False, 'stale')
+        if frozen_menu is not None and book is not None:
+            entry, why = book.validate_frozen_choice(frozen_menu, edit.menu_id, now,
+                                                     policy_rev=policy_rev, conversation_rev=conversation_rev)
+            if entry is None:
+                return Verdict(False, why)
         item = next((m for m in req['menu'] if m['id'] == edit.menu_id), None)
         if item is None:
             return Verdict(False, 'menu')  # withheld, expired or never offered

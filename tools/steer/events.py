@@ -12,6 +12,7 @@ rows is one wake."""
 from collections import deque
 
 from steer.model import Event, P0, P1, P2
+from steer.normalize import normalize_row, parse_normalized_lines  # noqa: F401
 
 POSTURE_HOLD = 60.0   # a posture must stand this long before it is news (the director itself holds 60 s)
 DEATH_N, DEATH_WINDOW = 3, 60.0
@@ -38,8 +39,9 @@ class EventDetector:
 
     def observe(self, row, villages=()):
         """villages: what Ownership.observe returned for this row."""
+        row = normalize_row(row)
         g, kind, f = row.get('g'), row.get('e'), row.get('f')
-        if not isinstance(g, (int, float)):
+        if isinstance(g, bool) or not isinstance(g, (int, float)):
             return []
         out = []
         if kind == 'bthreat' and isinstance(row.get('eta'), (int, float)) and f:
@@ -179,20 +181,35 @@ class EventDetector:
 
 
 def request_events(notices, g):
-    """Events for the notices [(name, Req)] of RequestBook.observe (module docstring)."""
+    """Events for the notices [(name, Req | Cmd)] of RequestBook.observe (module docstring)."""
     out = []
-    for name, req in notices:
-        subject = str(req.rid)
+    for name, item in notices:
+        if name.startswith('cmd_'):
+            subject = str(item.did)
+            if name == 'cmd_rejected':
+                out.append(Event('cmd_rejected', subject, P1, g, {'why': item.why}))
+            elif name.startswith('cmd_stage:'):
+                stage = name[10:]
+                if stage in ('verified', 'settled'):
+                    out.append(Event('cmd_done', subject, P0, g, {'st': stage}))
+                elif stage in ('refused', 'failed', 'unverifiable'):
+                    out.append(Event('cmd_failed', subject, P0, g, {'st': stage, 'why': item.why}))
+                elif stage in ('blocked', 'expired', 'unknown', 'inapplicable', 'cancelled'):
+                    out.append(Event('cmd_blocked', subject, P0, g, {'st': stage, 'why': item.why}))
+                elif stage == 'effect':
+                    out.append(Event('cmd_effect', subject, P1, g))
+            continue
+        subject = str(item.rid)
         if name == 'rejected':
-            out.append(Event('req_rejected', subject, P1, g, {'why': req.why}))
+            out.append(Event('req_rejected', subject, P1, g, {'why': item.why}))
         elif name.startswith('stage:'):
             stage = name[6:]
             if stage == 'settled':
                 out.append(Event('req_done', subject, P0, g))
             elif stage in ('refused', 'failed'):
                 out.append(Event('req_failed', subject, P0, g, {'st': stage}))
-            elif stage in ('blocked', 'expired', 'unknown'):
-                out.append(Event('req_blocked', subject, P0, g, {'st': stage, 'why': req.why}))
+            elif stage in ('blocked', 'expired', 'unknown', 'cancelled'):
+                out.append(Event('req_blocked', subject, P0, g, {'st': stage, 'why': item.why}))
             elif stage == 'effect':
                 out.append(Event('req_effect', subject, P1, g))
     return out

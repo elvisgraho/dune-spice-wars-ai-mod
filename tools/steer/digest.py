@@ -22,6 +22,7 @@ from collections import deque
 
 import goalspec
 from steer.model import METRICS, SRC_ADV, SRC_SCN, Rule
+from steer.normalize import normalize_row
 
 TARGET_AGE = 120.0   # an ascore row older than this no longer makes its village a candidate
 LOSS_WINDOW = 300.0  # odead rows counted
@@ -69,9 +70,10 @@ class DigestBuilder:
 
     # ---- feeding
     def observe(self, row):
-        """Fold one row in. Returns nothing: events come from EventDetector, which reads the same rows."""
+        """Fold one normalized row in. Returns nothing: events come from EventDetector, which reads the same rows."""
+        row = normalize_row(row)
         g = row.get('g')
-        if isinstance(g, (int, float)):
+        if isinstance(g, (int, float)) and not isinstance(g, bool):
             self.g = max(self.g, float(g))
         kind, f = row.get('e'), row.get('f')
         if kind == 'bthreat':
@@ -80,7 +82,7 @@ class DigestBuilder:
                 return
             if row.get('pub') is False and f != self.f:
                 return
-            if isinstance(row.get('eta'), (int, float)) and f:
+            if isinstance(row.get('eta'), (int, float)) and not isinstance(row.get('eta'), bool) and f:
                 self.eta[f] = row['eta']
                 self.seen[f] = self.g
             return
@@ -160,7 +162,12 @@ class DigestBuilder:
         return {'rev': self.rev, 'victims': alive, 'items': [r.view() for r in items], 'max': goalspec.MAX_RULES}
 
     def _on_gack(self, r):
+        tok = r.get('match') if r.get('match') is not None else r.get('tok')
+        if tok is not None and self.book is not None and self.book.match is not None and tok != self.book.match:
+            return
         rev = r.get('rev')
+        if r.get('op') in ('request', 'command'):
+            return  # request / command acks belong to RequestBook, never overwrite goal or rules state
         if r.get('op') == 'rules' or (not r.get('op') and rev in self.pending_rules):
             rules = self.pending_rules.pop(rev, None)
             if r.get('status') != 'accepted' or not isinstance(rev, int) or rev < self.rev:
@@ -171,10 +178,10 @@ class DigestBuilder:
                     self.ids.pop((SRC_ADV, victim), None)  # a removed rule's id is gone for good
                 self.adv = rules
             return
-        if r.get('status') != 'accepted':
+        if r.get('status') != 'accepted' or not isinstance(rev, int):
             return
         exp = r.get('exp')
-        self.goal = {'rev': r.get('rev'), 'tgt': r.get('tgt'), 'exp': exp, 'st': 'accepted'}
+        self.goal = {'rev': rev, 'tgt': r.get('tgt'), 'exp': exp, 'st': 'accepted'}
 
     def _on_gfx(self, r):
         gl = self.goal
@@ -232,7 +239,10 @@ class DigestBuilder:
         if self.lim.rules_on:
             ops.append('rules')
         caps = sorted(self.book.caps or ()) if self.book is not None and self.lim.req_on else []
-        return {'ops': ops, 'request': caps}
+        out = {'ops': ops, 'request': caps}
+        if self.book is not None and self.book.cmd_caps:
+            out['command'] = sorted(self.book.cmd_caps)
+        return out
 
     def focus(self, events):
         """One small view per event of the call (module docstring), at most FOCUS_MAX. Facts only: no provider text."""
