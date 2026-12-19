@@ -6,7 +6,7 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT
-from rules.bkcamp.capkeep import owned_member, siege_ours
+from rules.bkcamp.capkeep import ff_gather_point, owned_member, pillage_order_on, siege_ours
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.vstrike import vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_need, vs_open, vs_power, vs_rank, vs_shift, vs_skip_check, vs_turret, vs_wait_check, vs_walk, vs_xthrottle
@@ -517,9 +517,16 @@ def _emit_muster(c):
     fb.op('JNotEq', a=ffof, b=fac, offset='ffl')
     fb.label('ffl_oc')
     # not started by us yet: a pillaged village (trait Devastated: untargetable) or one whose Annex we can't pay now
-    # isn't taken (user 2026-10-25, match 73: Fremen occupied Sadnih with no Authority and its armies froze there)
-    fb.op('JEq', a=ffbf, b=fac, offset='ffl_pay')
-    fb.op('JEq', a=ffof, b=fac, offset='ffl_pay')
+    # isn't taken (user 2026-10-25, match 73: Fremen occupied Sadnih with no Authority and its armies froze there).
+    # Never adopt our own Pillage occupation or Pillage raid order as a campaign capture (111248 Smugglers `Yein`).
+    fb.op('JEq', a=ffbf, b=fac, offset='ffl_us')
+    fb.op('JEq', a=ffof, b=fac, offset='ffl_us')
+    fb.op('JAlways', offset='ffl_nbs')
+    fb.label('ffl_us')
+    _pillaging(fb, b, cx, ffs, 'ffl')
+    pillage_order_on(fb, b, cx, orders, ffs, 'ffl')
+    fb.op('JAlways', offset='ffl_pay')
+    fb.label('ffl_nbs')
     _has_trait(fb, b, cx, ffs, 'Devastated', 'ffl')
     vs_skip_check(fb, b, cx, fac, t, vsm, ffc, 'ffl')  # skip strike village timed out by bounded wait so muster reassesses a weaker target
     # a village nobody can attack (`canBeAttacked`: untargetable, dead, NoFight zone) is no candidate whatever its trait
@@ -536,6 +543,7 @@ def _emit_muster(c):
     fb.op('Mov', dst=fful, src=ffwl)
     fb.op('JAlways', offset='ffl')
     fb.label('ffl_ba')
+    pillage_order_on(fb, b, cx, orders, ffs, 'ffl')  # skip candidates our own Pillage raid is already marching to
     # a neutral candidate is held against every faction's raid (map `bcffc`, FOOT_HOLD in rules/raid.py): killplan 190306 Smugglers'
     # own raid pillaged Run-riyah under both its `footgo`s (the raid's Pillage was the siege action, so no `footann`), Fremen / Harkonnen
     # pillaged Za-iel / Zay-dak: Devastated 20 days, the pick found no candidate (`footx` why 4 nc 0) from g1445 to g2150
@@ -934,34 +942,9 @@ def _emit_muster(c):
     for r_ in (gpx, gpy, gpq, gpd, ffgk, ffgt):
         fb.op('Mov', dst=r_, src=zero)
     fb.op('JNull', reg=ffv, offset='ffg_d')
-    fb.op('Mov', dst=gpx, src=b.field(ffv, 'posx'))
-    fb.op('Mov', dst=gpy, src=b.field(ffv, 'posy'))
-    fb.op('JNull', reg=stg, offset='ffg_p')
-    fb.op('Sub', dst=gpq, a=b.field(stg, 'posx'), b=gpx)
-    fb.op('Sub', dst=gpd, a=b.field(stg, 'posy'), b=gpy)
-    ffgl = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=ffgl, src=b.call('ent.Entity.getDistTo', stg, ffv))
-    fb.op('JSLt', a=ffgl, b=b.const('f64', BC_FF_GATHER_D + 20), offset='ffg_home')
-    fb.op('SDiv', dst=gpq, a=gpq, b=ffgl)
-    fb.op('SDiv', dst=gpd, a=gpd, b=ffgl)
-    fb.op('Mul', dst=gpq, a=gpq, b=b.const('f64', BC_FF_GATHER_D))
-    fb.op('Mul', dst=gpd, a=gpd, b=b.const('f64', BC_FF_GATHER_D))
-    fb.op('Add', dst=gpx, a=gpx, b=gpq)
-    fb.op('Add', dst=gpy, a=gpy, b=gpd)
-    # the pack waits only where its armies don't drain (`_nodrain_zone`): a point on neutral or enemy ground is no gathering
-    # point, the pack gathers at our staging structure (user 2026-12-17: Fremen gathered on neutral land for no reason)
-    fgg0 = fb.reg(cx.t('$Game'))
-    fb.op('GetGlobal', dst=fgg0, **{'global': cx.global_of('$Game')})
-    fgw0 = b.field(b.field(fgg0, 'inst'), 'world')
-    fb.op('JNull', reg=fgw0, offset='ffg_home')
-    fgz0 = b.call('world.World.getZoneAt', fgw0, gpx, gpy)
-    fb.op('JNull', reg=fgz0, offset='ffg_home')
-    _nodrain_zone(fb, b, cx, fac, fgz0, 'ffg_home')
-    fb.op('JAlways', offset='ffg_p')
-    fb.label('ffg_home')
-    fb.op('Mov', dst=gpx, src=b.field(stg, 'posx'))
-    fb.op('Mov', dst=gpy, src=b.field(stg, 'posy'))
+    ff_gather_point(fb, b, cx, fac, ffv, stg, BC_FF_GATHER_D, gpx, gpy, gpq, gpd, 'ffg_p')
     fb.label('ffg_p')
+    siege_ours(fb, b, cx, fac, ffv, 'ffg_d')  # already besieging / occupying `ffv`: keep `ffgo` True so reinforcements walk in directly (111248 Arkanim)
     ffgm = _global_map(fb, b, cx, bks.FOOT_GO)
     _age(fb, b, cx, ffgm, ffv, t, 'ffg_k', dst=gpq)
     vs_shift(fb, b, cx, fac, vsm, ffv, be, gpq, ffgo, 'ffg_d', held=vsw_sh)  # a village strike: bounded arrival-sync shift after coalition launch
