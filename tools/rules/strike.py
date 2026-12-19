@@ -211,10 +211,23 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     camp = _new_array(fb, b, cx)
     cbase = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=cbase)
-    from rules.bkcamp.shared import BC_DR_AT  # (shared imports micro, as this module does)
+    cstrike = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=cstrike, value=False)
+    from rules.bkcamp.shared import BC_ARR_RING, BC_DR_AT, BC_KS_AT  # (shared imports micro, as this module does)
     cbl = _bk_target(fb, b, cx, fac, 'camp_d')
     cbb = bks.camp_base(fb, b, cx, fac, cbl, 'camp_d')  # the exact base this faction's campaign is bound to
     fb.op('Mov', dst=cbase, src=cbb)
+    # Whether cbase's current go has committed its strike (`bks.STRIKE >= bks.GO`).
+    csv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(cbase))
+    fb.op('JNull', reg=csv, offset='cst_d')
+    cgob = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), fb.dyn(cbase))
+    fb.op('JNull', reg=cgob, offset='cst_d')
+    csq, cgbq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=csq, src=csv)
+    fb.op('SafeCast', dst=cgbq, src=cgob)
+    fb.op('JSLt', a=csq, b=cgbq, offset='cst_d')
+    fb.op('Bool', dst=cstrike, value=True)
+    fb.label('cst_d')
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     ck = fb.reg(cx.t('i32'))
     cq = fb.reg(cx.t('f64'))
@@ -231,6 +244,11 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     # before its walk (due g2653) began
     bks.march_member(fb, b, cx, ca, 'cg_mm', 'cg', be=cbase)
     fb.label('cg_mm')
+    # Pre-commit ring-waiting marchers (within BC_ARR_RING + BC_KS_AT of the base while bks.STRIKE is inactive)
+    # hold on the ring instead of being recruited by en-route strike into the base's guns.
+    fb.op('JTrue', cond=cstrike, offset='cg_pc')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ca, cbase), b=b.const('f64', BC_ARR_RING + BC_KS_AT), offset='cg')
+    fb.label('cg_pc')
     # the siege owns a wave member of this go within BC_DR_AT of the base (the raze's ArmySiege and micro's fight at the base:
     # COMBAT-PUSH 2): the en-route strike never recruits it, and a strike it was in ends (`siege`, pass 1)
     cgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(fac))
@@ -348,6 +366,14 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Mov', dst=ee, src=e)
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', ae, ee))
     fb.op('JSGt', a=d, b=b.const('f64', 2 * STRIKE_R), offset='stop')
+    # Pre-commit campaign strike: break off if the target retreated into the base's ring / gun approach zone.
+    fb.op('JNull', reg=bound, offset='r_pc')
+    fb.op('JTrue', cond=cstrike, offset='r_pc')
+    fb.op('JSGte', a=b.call('ent.Entity.getDistTo', ee, cbase), b=b.const('f64', BC_ARR_RING), offset='r_pc')
+    fb.op('Mov', dst=why, src=fb.string('route'))
+    fb.op('Bool', dst=mv, value=True)
+    fb.op('JAlways', offset='stop')
+    fb.label('r_pc')
     # the route (COMBAT-PUSH 2, rules/leave.py): the same decision that let it start: the enemy ran back past the army or
     # off the next leg, or the walk back would miss the go's window: released at once (stopped to the march unless a flee /
     # emergency move holds it), no waiting for STRIKE_MAX
@@ -583,6 +609,10 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JSGt', a=d, b=dn, offset='cx')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, cxo), offset='cx')
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', cx_, fac), offset='cx')
+    # Pre-commit: never divert en-route marchers into defenders inside the base's ring / gun approach zone.
+    fb.op('JTrue', cond=cstrike, offset='cx_pc')
+    fb.op('JSLt', a=b.call('ent.Entity.getDistTo', cx_, cbase), b=b.const('f64', BC_ARR_RING), offset='cx')
+    fb.label('cx_pc')
     fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=ae, arg1=cx_, arg2=cbase)
     fb.op('JSLt', a=lv, b=zi, offset='cx')  # not worth leaving the route (the tail's scout does not pull the front back)
     fb.op('JNotNull', reg=b.field(cx_, 'harvestComponent'), offset='cx')

@@ -725,14 +725,17 @@ def no_regen_heal(cx, helpers, new_ids):
     # match 152618), undoing the campaign's Moves. It goes only when dying (< LIFE_CRIT) or starving (supply share <
     # DR_HOLD_SUP = raze.py's BC_DR_SUP, the raze's own release floor): attrition from 0 supply is what kills it
     # (REVERSING.md Army_Supply_NoSupplies_MaxHealthDamageRatio), then the normal Resupply runs
+    # a protected marcher (bks.march_member: admitted to the go by `_arrive_gate`'s life projection) stays out of Resupply
+    # independently of CLAIMED's 8 s TTL (a strc skirmish > 8 s pauses CLAIMED refresh); only a dying one (< LIFE_CRIT) goes.
+    # Non-marcher campaign armies keep `_campaign_owned` and the DR_HOLD_SUP share floor.
+    bks.march_member(fb, b, cx, a, 'bc_mm', 'bc_co')
+    fb.label('bc_mm')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='bc_go')
+    fb.op('JAlways', offset='bc_ok')
+    fb.label('bc_co')
     _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'bc_own', 'bc_go')
     fb.label('bc_own')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='bc_go')
-    # a protected marcher (bks.march_member: admitted to the go by `_arrive_gate`'s life projection) is judged by that projection, not by the
-    # supply share: the campaign's sweep releases it (`starved`) when it can no longer arrive with the life, so heal never pulls a dry walker the
-    # gate admitted (count -> march -> pull). Armies not marching keep the share floor
-    bks.march_member(fb, b, cx, a, 'bc_ok', 'bc_nm')
-    fb.label('bc_nm')
     bcq = _supply_share(fb, b, cx, a, 'bc_ok')
     fb.op('JSLt', a=bcq, b=_ratio(fb, b, DR_HOLD_SUP), offset='bc_go')
     fb.label('bc_ok')

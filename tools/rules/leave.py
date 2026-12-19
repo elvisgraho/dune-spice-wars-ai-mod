@@ -117,11 +117,26 @@ def build_leave(cx):
     fb.op('Mov', dst=dad, src=b.call('ent.Entity.getDistTo', 0, dest))
     # a marcher still walking to the ring (farther from the base than the ring and its on-point tolerance) is judged on its
     # route, the leg to the go's ring point: ded / dad become the distances to that point (the window below reads only
-    # their difference); anything else (a wave or ring army, another destination, no ring point of this go) keeps the base
-    fb.op('JSLte', a=dad, b=b.const('f64', BC_ARR_RING + BC_KS_AT), offset='lv_rn')
+    # their difference); anything else (a wave or ring army, another destination, no ring point of this go) keeps the base.
+    # Pre-commit (no active bks.STRIKE on dest for this go), an enemy inside BC_ARR_RING of the campaign base is off-route
+    # (never walk pre-commit marchers into the base's guns; LV_FIRE above still permits self-defense).
     ld2 = _bk_target(fb, b, cx, fac, 'lv_rn')
     be2 = bks.camp_base(fb, b, cx, fac, ld2, 'lv_rn')
     fb.op('JNotEq', a=be2, b=dest, offset='lv_rn')
+    lsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(dest))
+    fb.op('JNull', reg=lsv, offset='lv_pc')
+    lgb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), fb.dyn(dest))
+    fb.op('JNull', reg=lgb, offset='lv_pc')
+    lsq, lgq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=lsq, src=lsv)
+    fb.op('SafeCast', dst=lgq, src=lgb)
+    fb.op('JSGte', a=lsq, b=lgq, offset='lv_cs')
+    fb.label('lv_pc')
+    fb.op('JSGte', a=ded, b=b.const('f64', BC_ARR_RING), offset='lv_cs')
+    fb.op('Mov', dst=res, src=b.const('i32', LV_OFFROUTE))
+    fb.op('JAlways', offset='end')
+    fb.label('lv_cs')
+    fb.op('JSLte', a=dad, b=b.const('f64', BC_ARR_RING + BC_KS_AT), offset='lv_rn')
     rtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_RING_T), fb.dyn(dest))
     fb.op('JNull', reg=rtv, offset='lv_rn')
     rxv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_RING_X), fb.dyn(dest))
