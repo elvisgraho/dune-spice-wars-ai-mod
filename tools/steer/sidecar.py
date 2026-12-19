@@ -98,6 +98,24 @@ class Sidecar:
         self.in_call, self.session_n = False, 0
         self.written = []    # every update handed to publish (dry run: what would have been written)
         self.last_error = ''
+        self.row_observers = []  # optional callbacks(row) for FactionInterface / DialogueCoordinator
+
+    def register_observer(self, fn):
+        """Register a read-only observer callback invoked with every normalized row in `on_row`."""
+        if fn not in self.row_observers:
+            self.row_observers.append(fn)
+        return fn
+
+    def publish_command(self, update):
+        """Publish a session-pinned v4 command update through this sidecar's publisher."""
+        if not update.get('match'):
+            raise ValueError('refusing to publish unpinned v4 command without session match token')
+        if self.publish is None:
+            self.written.append(update)
+            return None
+        written = self.publish(update)
+        self.written.append(update)
+        return written
 
     def _fresh_match_state(self):
         """Everything keyed to one match's game clock. A new match restarts that clock at 0, so keeping any of it
@@ -213,6 +231,8 @@ class Sidecar:
         if not catchup:
             self._review(now)
         self._requests(row, now, catchup=catchup)
+        for obs in self.row_observers:
+            obs(row)
         if not defer_call and not catchup:
             self.call_if_ready()
 

@@ -67,6 +67,7 @@ class DigestBuilder:
         self.ids = {}                # (src, victim) -> rule id; the counter never reuses one
         self.next_id = 1
         self.pending_rules = {}      # published rules revision -> the adviser list it asks for
+        self.pairs = {}              # peer -> latest visible diplomatic status from dstat
 
     # ---- feeding
     def observe(self, row):
@@ -86,6 +87,14 @@ class DigestBuilder:
                 self.eta[f] = row['eta']
                 self.seen[f] = self.g
             return
+        if kind == 'dstat':
+            to = row.get('to')
+            after = row.get('st1')
+            if isinstance(after, str) and after:
+                if f == self.f and isinstance(to, str) and to:
+                    self.pairs[to] = after
+                elif to == self.f and isinstance(f, str) and f:
+                    self.pairs[f] = after
         if f != self.f:
             return
         self.rows_seen += 1
@@ -290,6 +299,22 @@ class DigestBuilder:
              'budget': budget,
              'ledger': ledger_tail}
         return self.fit(d)
+
+    def dialogue_context(self, peer=None):
+        """Compact sanitized background summary for dialogue digests (never raw logs or private data)."""
+        s, st = self.snap, self.strat
+        eta = dict(self.eta)
+        ctx = {
+            'econ': {k: round(s[k]) for k in ('sol', 'wat', 'pc', 'spi', 'mp', 'au', 'inf', 'structs', 'armies')
+                     if isinstance(s.get(k), (int, float))},
+            'posture': {'post': st.get('post'), 'tgt': _name(st.get('tgt'))},
+            'threat': {'eta': {k: round(v) for k, v in eta.items()},
+                       'leader': min(eta, key=eta.get) if eta and min(eta.values()) < NO_ETA else None},
+            'losses': self.losses(),
+        }
+        if peer is not None and peer in self.pairs:
+            ctx['pairStatus'] = self.pairs[peer]
+        return ctx
 
     def fit(self, d):
         """Shrink `d` until it serializes under digest_hard: lists first (missions, targets, ledger), then optional

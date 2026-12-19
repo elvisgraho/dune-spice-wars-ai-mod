@@ -48,6 +48,14 @@ def main(argv=None):
     p.add_argument('--no-ballot-menu', action='store_true', help='no `allocateBallot` entries in the request menu')
     p.add_argument('--probe-menu', action='store_true',
                    help="scripted provider only: offer the `probe` request, the live check of the v3 request path")
+    p.add_argument('--chat-port', type=int, default=None,
+                   help='live: serve the private localhost (127.0.0.1) skirmish chat panel on this port (default: off)')
+    p.add_argument('--local-faction', default='Fremen',
+                   help='chat panel: local human faction seat (default: Fremen)')
+    p.add_argument('--persona', choices=('honorable', 'opportunist', 'pragmatic', 'ruthless'),
+                   help='chat panel: host-selected persona override for the delegated faction')
+    p.add_argument('--spectator', action='store_true',
+                   help='chat panel: open in strict read-only spectator mode (disables all deal actions)')
     a = p.parse_args(argv)
     if (a.provider == 'scripted') != (a.plan is not None):
         p.error('--plan goes with --provider scripted, and only with it')
@@ -74,14 +82,36 @@ def main(argv=None):
     if not a.no_requests and not a.no_ballot_menu:
         menu.append(menus.BallotMenu(a.faction))  # `allocateBallot` entries, offered only while the build advertises the kind (gcap)
     sc = sidecar.Sidecar(a.faction, prov, lim, publish, ledger, a.digest_log, a.sim_latency, feed=feed, menu_sources=menu)
+    panel = None
+    if a.chat_port is not None:
+        from steer.chat_panel import ChatPanelServer
+        from steer.dialogue import DialogueCoordinator
+        from steer.interface import FactionInterface, HostPermissions
+        perms = HostPermissions(delegated=True, spectator_only=bool(a.spectator))
+        iface = FactionInterface(a.faction, permissions=perms,
+                                 publish=sc.publish_command if a.live else None, sidecar=sc)
+        dprov = providers.make_dialogue('claude' if a.provider == 'claude' else 'rule_persona', model=a.model)
+        coord = DialogueCoordinator(iface, dprov, persona=a.persona, sidecar=sc)
+        sc.register_observer(coord.on_game_row)
+        panel = ChatPanelServer({a.faction: coord}, local_human_faction=a.local_faction,
+                                port=a.chat_port, spectator=bool(a.spectator))
+        url = panel.start()
+        print(f'chat panel listening on {url}', file=sys.stderr)
     if a.live:
         try:
             why = sidecar.follow(sc, a.log, a.from_start, max_real_s=a.max_real_s, idle_exit=a.idle_exit)
         except KeyboardInterrupt:
             why = 'interrupted'
+        finally:
+            if panel is not None:
+                panel.stop()
         print(f'stopped: {why}', file=sys.stderr)
     else:
-        sidecar.replay(sc, a.replay, a.lines)
+        try:
+            sidecar.replay(sc, a.replay, a.lines)
+        finally:
+            if panel is not None:
+                panel.stop()
     print(json.dumps(sidecar.report(sc), indent=1, sort_keys=True))
 
 
