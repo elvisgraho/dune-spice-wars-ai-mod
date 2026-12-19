@@ -70,8 +70,13 @@ from rules.common import *  # noqa: F401,F403
 from rules.vgate import vanilla_gate
 
 T_INT, T_FLOAT, T_OBJECT = 1, 2, 4  # Type.ValueType indices: TNull, TInt, TFloat, TBool, TObject, ...
-if set(OPS) != {'set', 'clear', 'rules', 'request'} or set(ACCEPTED_VERSIONS) != {1, 2, 3}:  # each op is its own branch of _validate
-    raise ValueError(f'rules/goals.py checks set, clear, rules and request (v 1, 2, 3), goalspec has {OPS}, {ACCEPTED_VERSIONS}')
+COMMAND_VERSION = 4
+COMMAND_KINDS = ('pledgeVote', 'quoteTrade', 'commitTrade', 'seekTruce', 'keepPeace', 'reviseDecision')
+COMMAND_UPDATE_KEYS = tuple(dict.fromkeys((*UPDATE, 'decisionId', 'policyRev', 'expectedRev')))
+COMMAND_OPS = tuple(dict.fromkeys((*OPS, 'command')))
+COMMAND_VERSIONS = tuple(dict.fromkeys((*ACCEPTED_VERSIONS, COMMAND_VERSION)))
+if not set(OPS).issubset(set(COMMAND_OPS)) or not set(ACCEPTED_VERSIONS).issubset(set(COMMAND_VERSIONS)):
+    raise ValueError(f'rules/goals.py checks {COMMAND_OPS} (v {COMMAND_VERSIONS}), goalspec has {OPS}, {ACCEPTED_VERSIONS}')
 PHASE_RANK = {'admitted': 1, 'attempt': 2, 'sent': 3, 'settled': 4, 'refused': 4, 'failed': 4, 'blocked': 4, 'expired': 4,
               'unknown': 4, 'effect': 5}  # a request's stages; 4 ends it (rules/goals.py request_report)
 PHASE_OF = {'attempt': 'attempted'}  # the record's phase word where it differs from the stage
@@ -83,11 +88,12 @@ def build_goals(cx, helpers, new_ids):
     b = B(fb)
     void = fb.reg(cx.t('void'))
     execs = request_kinds(helpers)
+    cmd_execs = command_kinds(helpers)
     guard = fb.try_()
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset='end')
     t = b.field(st, 'time')
-    sess = _session(fb, b, cx, helpers, st, t, execs)
+    sess = _session(fb, b, cx, helpers, st, t, execs, cmd_execs)
     _sweep(fb, b, cx, helpers, st, t)
     _sweep_requests(fb, b, cx, helpers, st, t)
     text = _read(fb, b, cx, helpers, sess)
@@ -102,7 +108,7 @@ def build_goals(cx, helpers, new_ids):
     u = b.call('hl.types.ArrayDyn.getDyn', ups, i)
     fb.op('Incr', dst=i)
     one = fb.try_()  # a throwing update skips to the next one
-    _update(fb, b, cx, helpers, st, t, tok, u, execs)
+    _update(fb, b, cx, helpers, st, t, tok, u, execs, cmd_execs)
     fb.label('gu_next')
     fb.end_try(one)
     fb.op('JAlways', offset='gu')
@@ -121,10 +127,16 @@ def request_kinds(helpers):
     return tuple(k for k in REQUEST_KINDS if k == 'probe' or k in helpers.get('request_executors', ()))
 
 
-def _session(fb, b, cx, helpers, st, t, execs):
+def command_kinds(helpers):
+    """The v4 command kinds this build executes: each kind whose owner put its name in helpers['command_executors']
+    before build_goals ran (and registered its handler under helpers['cmd_' + kind])."""
+    return tuple(k for k in COMMAND_KINDS if k in helpers.get('command_executors', ()))
+
+
+def _session(fb, b, cx, helpers, st, t, execs, cmd_execs):
     """The poll gate: this State's session record (dyn), or a jump to 'end' while no poll is due. A new session logs
-    `gsess` (tok) and `gcap` (rq: bit i set = REQUEST_KINDS[i] has an executor in this build; v: the highest file version
-    read): the sidecar advertises only what `gcap` says."""
+    `gsess` (tok) and `gcap` (rq: bit i set = REQUEST_KINDS[i] has an executor; cmd: bit i set = COMMAND_KINDS[i] has
+    an executor; v: the highest file version read): the sidecar advertises only what `gcap` says."""
     sessions = _global_map(fb, b, cx, 'goalsess')
     sess = fb.reg(cx.t('dyn'))
     fb.op('Mov', dst=sess, src=b.call('haxe.ds.ObjectMap.get', sessions, fb.dyn(st)))
@@ -145,7 +157,9 @@ def _session(fb, b, cx, helpers, st, t, execs):
     b.call('haxe.ds.ObjectMap.set', sessions, fb.dyn(st), sess)
     _log_ev(fb, b, cx, helpers, 'gsess', [('tok', tok)])
     mask = sum(1 << i for i, k in enumerate(REQUEST_KINDS) if k in execs)
-    _log_ev(fb, b, cx, helpers, 'gcap', [('rq', b.const('i32', mask)), ('v', b.const('i32', max(ACCEPTED_VERSIONS)))])
+    cmask = sum(1 << i for i, k in enumerate(COMMAND_KINDS) if k in cmd_execs)
+    _log_ev(fb, b, cx, helpers, 'gcap', [('rq', b.const('i32', mask)), ('cmd', b.const('i32', cmask)),
+                                         ('v', b.const('i32', max(ACCEPTED_VERSIONS)))])
     fb.label('gs_due')
     b.put(sess, 't', t)
     return sess
@@ -231,7 +245,7 @@ def _parse(fb, b, cx, helpers, text):
     return ups
 
 
-def _update(fb, b, cx, helpers, st, t, tok, u, execs):
+def _update(fb, b, cx, helpers, st, t, tok, u, execs, cmd_execs):
     """Acknowledge update `u` (dyn) once (module doc); every exit goes to 'gu_next'."""
     zero = b.const('i32', 0)
     fname, revd, exp, tgt, kind, opn, ridd = (fb.reg(cx.t('dyn')) for _ in range(7))
@@ -257,15 +271,15 @@ def _update(fb, b, cx, helpers, st, t, tok, u, execs):
         fb.label(other)
     fb.label('gu_seen')
     _if_type(fb, b, fb.get(u, 'requestId'), (T_INT,), ridd)
-    act = fb.get(u, 'action')  # a request's action: its kind (a literal of REQUEST_KINDS) fills `kind` like a goal's
+    act = fb.get(u, 'action')  # a request or v4 command action: its kind literal fills `kind` like a goal's
     fb.op('JNotEq', a=_typeof(fb, b, act), b=b.const('i32', T_OBJECT), offset='gu_noact')
-    for name in REQUEST_KINDS:
+    for name in tuple(dict.fromkeys((*REQUEST_KINDS, *COMMAND_KINDS))):
         other = _uid('guq')
         fb.op('JNotEq', a=b.call('String.__compare', fb.string(name), fb.get(act, 'kind')), b=zero, offset=other)
         fb.op('Mov', dst=kind, src=fb.dyn(fb.string(name)))
         fb.label(other)
     fb.label('gu_noact')
-    for name in OPS:  # the op as this module's literal
+    for name in COMMAND_OPS:  # the op as this module's literal
         other = _uid('guo')
         fb.op('JNotEq', a=b.call('String.__compare', fb.string(name), fb.get(u, 'op')), b=zero, offset=other)
         fb.op('Mov', dst=opn, src=fb.dyn(fb.string(name)))
@@ -287,6 +301,10 @@ def _update(fb, b, cx, helpers, st, t, tok, u, execs):
     _record(fb, b, cx, fac, 'goalrq', rec)  # the request slot's record also holds the request in flight (see _admit)
     fb.op('JAlways', offset='gu_rr')
     fb.label('gu_rq')
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('command'), fb.get(u, 'op')), b=zero, offset='gu_rc')
+    _record(fb, b, cx, fac, 'goalcmd', rec)  # v4 command slot: released immediately on admission
+    fb.op('JAlways', offset='gu_rr')
+    fb.label('gu_rc')
     _record(fb, b, cx, fac, 'goalrec', rec)
     fb.label('gu_rr')
     seen = fb.reg(cx.t('i32'))
@@ -305,7 +323,7 @@ def _update(fb, b, cx, helpers, st, t, tok, u, execs):
     fb.op('DynGet', dst=why, obj=rec, field=cx.s('st'))
     fb.op('JAlways', offset='gu_ack')
     fb.label('gu_new')
-    _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why, rarr, act, ridd, execs)
+    _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why, rarr, act, ridd, execs, cmd_execs)
     b.put(rec, 'rev', rev)
     b.put(rec, 'fp', fp)
     nothing = fb.reg(cx.t('dyn'))
@@ -320,6 +338,7 @@ def _update(fb, b, cx, helpers, st, t, tok, u, execs):
     fb.label('gu_pass')
     _one_of(fb, b, fb.get(u, 'op'), ('rules',), 'gu_rules')
     _one_of(fb, b, fb.get(u, 'op'), ('request',), 'gu_request')
+    _one_of(fb, b, fb.get(u, 'op'), ('command',), 'gu_cmd')
     fb.op('Mov', dst=status, src=fb.string('accepted'))
     b.put(rec, 'acc', rev)
     b.put(rec, 'st', status)
@@ -338,6 +357,29 @@ def _update(fb, b, cx, helpers, st, t, tok, u, execs):
     b.put(rec, 'rk', b.const('i32', PHASE_RANK['admitted']))
     b.put(rec, 'busy', b.const('i32', 1))
     fb.op('JAlways', offset='gu_ack')
+    fb.label('gu_cmd')  # v4 command: owner validates & stores durable obligation, returns null / 'dupcmd' / reject why
+    fb.op('Mov', dst=why, src=fb.string('unsupported'))
+    for name in cmd_execs:
+        fn_id = helpers.get('cmd_' + name)
+        if fn_id is None:
+            continue
+        nx_c = _uid('guc')
+        fb.op('JNotEq', a=b.call('String.__compare', fb.string(name), kind), b=zero, offset=nx_c)
+        fb.op('Call4', dst=why, fun=fn_id, arg0=fac, arg1=st, arg2=u, arg3=rec)
+        fb.op('JAlways', offset='gu_cmd_done')
+        fb.label(nx_c)
+    fb.label('gu_cmd_done')
+    fb.op('JNull', reg=why, offset='gu_cmd_ok')
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('dupcmd'), fb.dyn(why)), b=zero, offset='gu_rejected')
+    fb.op('Mov', dst=status, src=fb.string('duplicate'))
+    fb.op('DynGet', dst=why, obj=rec, field=cx.s('ph'))
+    b.put(rec, 'st', why)
+    fb.op('JAlways', offset='gu_ack')
+    fb.label('gu_cmd_ok')
+    fb.op('Mov', dst=status, src=fb.string('accepted'))
+    b.put(rec, 'acc', rev)
+    b.put(rec, 'st', status)
+    fb.op('JAlways', offset='gu_ack')
     fb.label('gu_rules')  # the roleplay table owns the adviser list: it answers null (applied) or its reject why
     fb.op('Call2', dst=why, fun=helpers['rpadv'], arg0=fac, arg1=rarr)
     fb.op('JNotNull', reg=why, offset='gu_rejected')
@@ -352,7 +394,7 @@ def _update(fb, b, cx, helpers, st, t, tok, u, execs):
                                          ('op', opn), ('kind', kind), ('tgt', tgt), ('exp', exp)])
 
 
-def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why, rarr, act, ridd, execs):
+def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why, rarr, act, ridd, execs, cmd_execs):
     """why = the first failed check of a new revision (module doc), or null when it is accepted."""
     def check(name):
         fb.op('Mov', dst=why, src=fb.string(name))
@@ -362,12 +404,12 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     check('stale')
     fb.op('JSLte', a=rev, b=acc, offset='gv_no')
     check('field')
-    _only_fields(fb, b, cx, u, UPDATE, 'gv_no')
+    _only_fields(fb, b, cx, u, COMMAND_UPDATE_KEYS, 'gv_no')
     check('version')
     v = fb.get(u, 'v')
     fb.op('JNotEq', a=_typeof(fb, b, v), b=b.const('i32', T_INT), offset='gv_no')
     vn = b.cast(v, 'i32')
-    for ok in ACCEPTED_VERSIONS:
+    for ok in COMMAND_VERSIONS:
         fb.op('JEq', a=vn, b=b.const('i32', ok), offset='gv_vok')
     fb.op('JAlways', offset='gv_no')
     fb.label('gv_vok')
@@ -393,10 +435,59 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     _one_of(fb, b, op, ('clear',), 'gv_clear')
     _one_of(fb, b, op, ('rules',), 'gv_rules')
     _one_of(fb, b, op, ('request',), 'gv_request')
+    _one_of(fb, b, op, ('command',), 'gv_cmd')
+    fb.op('JAlways', offset='gv_no')
+    fb.label('gv_cmd')  # v4 command slot (docs/LLM-STEERING.md "Minimal protocol change")
+    check('version')
+    fb.op('JNotEq', a=vn, b=b.const('i32', COMMAND_VERSION), offset='gv_no')
+    check('match')
+    fb.op('JNull', reg=match, offset='gv_no')
+    check('observed')
+    fb.op('JNull', reg=fb.get(u, 'observedGameS'), offset='gv_no')
+    check('expires')
+    fb.op('JNull', reg=exp, offset='gv_no')
+    clead = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=clead, a=b.cast(exp, 'f64'), b=t)
+    fb.op('JSGt', a=clead, b=b.const('f64', REQUEST_MAX_S), offset='gv_no')
+    check('goal')
+    fb.op('JNotNull', reg=goal, offset='gv_no')
+    check('rule')
+    fb.op('JNotNull', reg=fb.get(u, 'rules'), offset='gv_no')
+    check('field')
+    fb.op('JNotNull', reg=fb.get(u, 'requestId'), offset='gv_no')
+    check('decision')
+    did_v = fb.get(u, 'decisionId')
+    fb.op('JNotEq', a=_typeof(fb, b, did_v), b=b.const('i32', T_INT), offset='gv_no')
+    fb.op('JSLte', a=b.cast(did_v, 'i32'), b=zero, offset='gv_no')
+    check('policy')
+    pol_v = fb.get(u, 'policyRev')
+    fb.op('JNotEq', a=_typeof(fb, b, pol_v), b=b.const('i32', T_INT), offset='gv_no')
+    fb.op('JSLt', a=b.cast(pol_v, 'i32'), b=zero, offset='gv_no')
+    check('expected')
+    ex_v = fb.get(u, 'expectedRev')
+    fb.op('JNotEq', a=_typeof(fb, b, ex_v), b=b.const('i32', T_INT), offset='gv_no')
+    fb.op('JSLt', a=b.cast(ex_v, 'i32'), b=zero, offset='gv_no')
+    check('stale')
+    cbase = fb.get(u, 'baseRevision')
+    fb.op('JNotEq', a=_typeof(fb, b, cbase), b=b.const('i32', T_INT), offset='gv_no')
+    fb.op('JNotEq', a=b.cast(cbase, 'i32'), b=acc, offset='gv_no')
+    check('action')
+    fb.op('JNotEq', a=_typeof(fb, b, act), b=b.const('i32', T_OBJECT), offset='gv_no')
+    check('kind')
+    fb.op('JNull', reg=kind, offset='gv_no')
+    _one_of(fb, b, kind, COMMAND_KINDS, 'gv_ckok')
+    fb.op('JAlways', offset='gv_no')
+    fb.label('gv_ckok')
+    check('unsupported')
+    for name in cmd_execs:
+        fb.op('JEq', a=b.call('String.__compare', fb.string(name), kind), b=zero, offset='gv_ok')
     fb.op('JAlways', offset='gv_no')
     fb.label('gv_request')  # the v 3 one-shot (module doc "Requests")
     check('version')
     fb.op('JNotEq', a=vn, b=b.const('i32', REQUEST_VERSION), offset='gv_no')
+    check('field')
+    for fk in ('decisionId', 'policyRev', 'expectedRev'):
+        fb.op('JNotNull', reg=fb.get(u, fk), offset='gv_no')
     check('match')  # a request must name its session: absent is not fine here
     fb.op('JNull', reg=match, offset='gv_no')
     check('observed')
@@ -420,6 +511,9 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     _only_fields(fb, b, cx, act, ACTION_KEYS, 'gv_no')
     check('kind')
     fb.op('JNull', reg=kind, offset='gv_no')  # `kind` holds the action's kind only when it is a literal of REQUEST_KINDS
+    _one_of(fb, b, kind, REQUEST_KINDS, 'gv_rkok')
+    fb.op('JAlways', offset='gv_no')
+    fb.label('gv_rkok')
     check('request')
     fb.op('DynGet', dst=last, obj=rec, field=cx.s('rid'))
     fb.op('JSLt', a=ridn, b=last, offset='gv_no')
@@ -450,8 +544,8 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     check('version')
     fb.op('JNotEq', a=vn, b=b.const('i32', RULES_VERSION), offset='gv_no')
     check('field')
-    fb.op('JNotNull', reg=fb.get(u, 'action'), offset='gv_no')
-    fb.op('JNotNull', reg=fb.get(u, 'requestId'), offset='gv_no')
+    for fk in ('action', 'requestId', 'decisionId', 'policyRev', 'expectedRev'):
+        fb.op('JNotNull', reg=fb.get(u, fk), offset='gv_no')
     check('goal')
     fb.op('JNotNull', reg=goal, offset='gv_no')
     check('base')  # the last rules revision the writer saw accepted: an int >= 0, and not behind the game's
@@ -469,20 +563,22 @@ def _validate(fb, b, cx, st, t, tok, u, fac, rec, rev, goal, exp, tgt, kind, why
     fb.op('JNull', reg=rarr, offset='gv_no')
     fb.op('JAlways', offset='gv_ok')
     fb.label('gv_clear')
-    check('version')  # v 3 is the request's alone
+    check('version')  # v 3 / v 4 are request / command alone
     fb.op('JEq', a=vn, b=b.const('i32', REQUEST_VERSION), offset='gv_no')
-    check('field')  # and only a request carries an action or an id
-    fb.op('JNotNull', reg=fb.get(u, 'action'), offset='gv_no')
-    fb.op('JNotNull', reg=fb.get(u, 'requestId'), offset='gv_no')
+    fb.op('JEq', a=vn, b=b.const('i32', COMMAND_VERSION), offset='gv_no')
+    check('field')  # and only a request / command carries an action or ids
+    for fk in ('action', 'requestId', 'decisionId', 'policyRev', 'expectedRev'):
+        fb.op('JNotNull', reg=fb.get(u, fk), offset='gv_no')
     check('goal')
     fb.op('JNotNull', reg=goal, offset='gv_no')
     fb.op('JAlways', offset='gv_ok')
     fb.label('gv_set')
     check('version')
     fb.op('JEq', a=vn, b=b.const('i32', REQUEST_VERSION), offset='gv_no')
+    fb.op('JEq', a=vn, b=b.const('i32', COMMAND_VERSION), offset='gv_no')
     check('field')
-    fb.op('JNotNull', reg=fb.get(u, 'action'), offset='gv_no')
-    fb.op('JNotNull', reg=fb.get(u, 'requestId'), offset='gv_no')
+    for fk in ('action', 'requestId', 'decisionId', 'policyRev', 'expectedRev'):
+        fb.op('JNotNull', reg=fb.get(u, fk), offset='gv_no')
     check('expires')
     fb.op('JNull', reg=exp, offset='gv_no')
     check('goal')

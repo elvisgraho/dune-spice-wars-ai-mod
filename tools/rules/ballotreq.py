@@ -18,6 +18,7 @@ live ballot is restored from the snapshot), stage `failed` why `engine` when the
 until the next Votes phase or lapses `expired` (nothing was done)."""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _choice_text, _null_arg
+from rules.councilpledge import emit_pledge_conflict
 from rules.dipobs import _nul
 from rules.goals import request_take, request_report, _if_type, T_INT
 
@@ -52,12 +53,13 @@ def emit_allocate_ballot(fb, b, cx, helpers, fac, lm, arr, np_):
         request_report(fb, b, cx, helpers, fac, rec, 'blocked', why=why)
         fb.op('JAlways', offset=endl)
 
-    bc, br, bh, bv, bm, bo, bt, bk = (_uid(p) for p in ('abc', 'abr', 'abh', 'abv', 'abm', 'abo', 'abt', 'abk'))
+    bc, bcf, br, bh, bv, bm, bo, bt, bk = (_uid(p) for p in ('abc', 'abf', 'abr', 'abh', 'abv', 'abm', 'abo', 'abt', 'abk'))
     # the council: the one whose Votes phase this is
     cn, ci = fb.reg(i32), fb.reg(i32)
     fb.op('Add', dst=cn, a=b.call(LM + 'get_currentCouncilNumber', lm), b=one)
     _int_arg(fb, b, cx, act, 'council', ci, bc)
     fb.op('JNotEq', a=ci, b=cn, offset=bc)
+    emit_pledge_conflict(fb, b, cx, fac, cn, bcf)  # active v4 pledge for (fac, cn) takes precedence
     # the resolution on the agenda
     wr = fb.get(act, 'resolution')
     fb.op('JNull', reg=wr, offset=br)
@@ -144,6 +146,7 @@ def emit_allocate_ballot(fb, b, cx, helpers, fac, lm, arr, np_):
     fb.op('Mov', dst=okf, src=one)
     fb.op('JAlways', offset=endl)
     blocked('council', bc)
+    blocked('conflict', bcf)
     blocked('resolution', br)
     blocked('choice', bh)
     blocked('votes', bv)

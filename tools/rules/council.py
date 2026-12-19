@@ -48,6 +48,7 @@ from rules.councilsteer import emit_lost_drop, emit_shed, emit_surplus_cut
 from rules.councilpool import emit_pursue_ask, emit_cg_share
 from rules.councilprop import emit_prop_ballot, emit_terr_ballot, emit_lost_then_lead
 from rules.councilpay import emit_pay_before, emit_pay_after, emit_inf_cap
+from rules.councilpledge import emit_pledge_apply, emit_pledge_filter, emit_pledge_cap_enforce, emit_pledge_commit, emit_pledge_close
 from rules.vgate import vanilla_gate
 from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, emit_skip_own_charter, LM
 
@@ -314,7 +315,7 @@ def build_council_close(cx, helpers, new_ids):
     r = fb.reg(cx.t('logic.state.CouncilResolution'))
     fb.op('Mov', dst=j, src=zi)
     b.loop_head('cc_r')
-    fb.op('JSGte', a=j, b=nr, offset='cc_end')
+    fb.op('JSGte', a=j, b=nr, offset='cc_plg')
     fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', lr, j), 'logic.state.CouncilResolution'))
     fb.op('Incr', dst=j)
     fb.op('JNull', reg=r, offset='cc_r')
@@ -374,6 +375,8 @@ def build_council_close(cx, helpers, new_ids):
     w = b.call(HRES + 'isResolutionWinner', r, x)
     _log_ev(fb, b, cx, helpers, 'cnv', [('n', n), ('r', kind), ('f', fb.get(x, 'kind')), ('v', vv), ('fr', fr), ('w', w)])
     fb.op('JAlways', offset='cc_v')
+    fb.label('cc_plg')
+    emit_pledge_close(fb, b, cx, helpers, n, lr, facs2, nf2)
     fb.label('cc_end')
     fb.end_try(g2)
     fb.label('ret')
@@ -498,9 +501,10 @@ def build_council_vote(cx, helpers, new_ids):
     np_ = b.field(arr, 'length')
     fb.op('JNotEq', a=again, b=zi, offset='cv_sk')
     _assess(fb, b, cx, helpers, fac, st, lm, arr, np_, gov)
-    # a delegated exact ballot (adviser request `allocateBallot`, rules/ballotreq.py) replaces our own logic for the phase
+    emit_pledge_apply(fb, b, cx, helpers, fac, lm, arr, np_)
     fb.op('JNotEq', a=emit_allocate_ballot(fb, b, cx, helpers, fac, lm, arr, np_), b=zi, offset='cv_end')
     fb.label('cv_sk')
+    emit_pledge_filter(fb, b, cx, fac, lm, arr, np_)
     # the agenda's two resolutions of interest
     crt = cx.t('logic.state.CouncilResolution')
     lor, gv, tr, r, dil, cg = (fb.reg(crt) for _ in range(6))
@@ -973,7 +977,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=want, src=w2)
     fb.label('cvs_end')
     fb.op('JNotEq', a=isd, b=zi, offset='cvs_set')  # deny replaces vanilla's ballot on the resolution, even by fewer votes
-    fb.op('JSLte', a=want, b=cur, offset='cv_end')
+    fb.op('JSLte', a=want, b=cur, offset='cv_cap')
     fb.label('cvs_set')
     exr = fb.reg(i32)
     fb.op('Sub', dst=exr, a=want, b=cur)
@@ -1050,7 +1054,7 @@ def build_council_vote(cx, helpers, new_ids):
              ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('nd', ndn), ('va', van), ('pl', pl), ('inf', inf0),
              ('inf2', pi), ('obj', obj), ('res', ok), ('ch', chs), ('sk', sk), ('ag', shr), ('fl', fls), ('cgs', scb), ('cgr', scr), ('ab', abn), ('ak', abk), ('df', dfn),
              ('vd', bks.plan_did(fb, b, cx, fac))])
-    fb.op('JAlways', offset='cv_end')
+    fb.op('JAlways', offset='cv_cap')
     # Diplomatic Congresses with no candidate at all outside the leader (the member pick found none): our ballot on it is
     # removed, the paid and the free votes alike (vanilla's own ballot, placed before this wrapper, may have backed the leader)
     fb.label('cv_abs')
@@ -1073,30 +1077,16 @@ def build_council_vote(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'abstain'), ('r', 'DiplomaticCongresses'), ('n', ab0), ('want', zi),
              ('obj', 'diplomatic_congresses'), ('res', ab2), ('fl', 'abstain')])
-    # the objective's resolution is not on the agenda: vanilla's ballot stands, but the Influence it pays must leave the
-    # reserve (CN_RESERVE, the contest-sized stock the objective needs at its next council) in the stock. The reserve is for
-    # the objective's NEXT council, so this council's ballots are cut only as far as the paid part needs, in agenda order: a
-    # ballot's choice is readable (`getPlayerVoteDetails`) and `setVotes` replaces it, so it is scaled down by the votes the
-    # excess Influence buys (the paid part is the cast votes beyond the vote income, `getFactionPlacedInfluence`), never
-    # below the votes the vote income covers (they cost nothing). Never touched: the objective's own resolution `tr`
-    # (sized by the rules in the first call, set again for a later call at `cv_ag`) and a charter we own (a refresh).
-    # Overturns the whole-ballot drop (1b1d2ad "cannot be scaled down": the choice IS readable, REVERSING "Vote timing"), made
-    # harmful by 0152d5b, which runs it again on every later call of the council (C1 govlead 023737: the 1020 on CouncilSpeaker, the Governor
-    # prerequisite, went to 0 though 100 income votes alone beat the minor houses' 26; C7 / C9: the deny ballot sized in the
-    # first call vanished in the second).
+    # trim ballots down to leave CN_RESERVE in stock, sparing `tr` and our own charters (scale by excess Influence, never below free votes)
     fb.label('cv_trim')
     zf = b.const('f64', 0)
     rv = fb.reg(f64)
     inf_reserve(fb, b, cx, fac, rv)
-    # the ballots that win by more than the opposition can still add are cut to the margin (`cut`), the ones that fall short
-    # of it by an affordable step are raised once no faction can answer (`topup`), then the ones the open ballot decides
-    # against whatever is left to add are removed (`lost`), and again after a `trim`, whose remainder may be hopeless
-    # (govlead 050737 C6: 200 votes, 100 paid, lost)
     emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rv, gv, cg, 'cv_ts')
     fb.label('cv_ts')
     emit_lost_then_lead(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_tl')   # `lost`, then the leader ballot (rules/councillead.py)
     fb.label('cv_tl')
-    fb.op('JSLte', a=rv, b=zf, offset='cv_end')
+    fb.op('JSLte', a=rv, b=zf, offset='cv_cap')
     allow, pif = fb.reg(f64), fb.reg(f64)
     stock = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))
     fb.op('Sub', dst=allow, a=stock, b=rv)
@@ -1104,7 +1094,7 @@ def build_council_vote(cx, helpers, new_ids):
     pi0 = fb.reg(i32)
     fb.op('Mov', dst=pi0, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
     fb.op('ToSFloat', dst=pif, src=pi0)
-    fb.op('JSLte', a=pif, b=allow, offset='cv_end')
+    fb.op('JSLte', a=pif, b=allow, offset='cv_cap')
     # a besieged main base (BREAK_RESERVE, rules/peace.py) keeps the vanilla Diplomatic Congresses ballot: the winner's forced
     # truce ends every war it is in at once (docs/REVERSING.md "Diplomatic Congresses"), the better use of the stock than the pact
     bkx, bkf = fb.reg(i32), fb.reg(f64)
@@ -1165,7 +1155,9 @@ def build_council_vote(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'trim'), ('r', 'none'), ('n', b.to_int(pif)), ('want', b.to_int(rv)),
              ('inf', stock), ('inf2', pi0), ('obj', obj), ('res', one)])
-    emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_end')
+    emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_cap')
+    fb.label('cv_cap')
+    emit_pledge_cap_enforce(fb, b, cx, helpers, fac, lm, arr, np_)
     fb.label('cv_end')
     fb.end_try(g)
     fb.label('ret')
@@ -1257,6 +1249,7 @@ def build_council_commit(cx, helpers, new_ids):
     fb.op('Mov', dst=2, src=fb.string(''))
     fb.op('JAlways', offset='cm_end')
     fb.label('cm_log')
+    emit_pledge_commit(fb, b, cx, helpers, 1, 0)
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(1, 'kind')), ('act', 'commit'), ('r', 'Votes'), ('n', n), ('cap', zi),
              ('obj', 'none'), ('res', b.const('i32', 1))])

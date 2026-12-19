@@ -17,6 +17,7 @@ council.py (docs/AI-POLICY.md "Council steering"):
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list, _null_arg, _open_votes, _same_choice
 from rules.councilgate import emit_seat_unbeatable
+from rules.councilpledge import emit_pledge_cap_clamp, emit_pledge_skip
 
 LM = 'logic.state.LandsraadManager.'
 CR = 'logic.state.CouncilResolution.'
@@ -435,6 +436,7 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
     fb.op('Incr', dst=j)
     fb.op('JNull', reg=r, offset=lp)
+    emit_pledge_skip(fb, b, cx, fac, lm, r, lp)
     fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
     fb.op('JSLte', a=mine, b=zi, offset=lp)
     det = b.call(CR + 'getPlayerVoteDetails', r, fac)  # our ballot: its choice is the first (only) entry
@@ -553,6 +555,7 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal, lea
         fb.op('Incr', dst=j)
         fb.op('JNull', reg=r, offset=lp)
         fb.op('JEq', a=r, b=tr, offset=lp)
+        emit_pledge_skip(fb, b, cx, fac, lm, r, lp)
         if p == 1:  # what each ballot wins: a charter outranks a resolution that is none, so a leading charter ballot never funds one
             shok = _uid('shok')
             fb.op('JFalse', cond=b.call('$HResolutions.isCharter', b.cast(fb.get(r, 'kind'), 'String')), offset=shok)
@@ -630,6 +633,7 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     fb.op('JNull', reg=r, offset=lp)
     fb.op('JEq', a=r, b=skip1, offset=lp)
     fb.op('JEq', a=r, b=skip2, offset=lp)
+    emit_pledge_skip(fb, b, cx, fac, lm, r, lp)
     fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
     fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, fac))
     fb.op('JSLte', a=mine, b=free, offset=lp)  # nothing paid there
@@ -701,6 +705,7 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     b.call('logic.ai.Politics.setVotes', 0, r, mine_c, keep)
     fb.op('ToSFloat', dst=q, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
     fb.op('Sub', dst=q2, a=stock, b=rsv)
+    emit_pledge_cap_clamp(fb, b, cx, fac, lm, q2)
     ok = fb.reg(i32)
     fb.op('Mov', dst=ok, src=b.const('i32', 1))
     fb.op('JSLte', a=q, b=q2, offset=tk)
