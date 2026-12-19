@@ -7,7 +7,7 @@ campaign's armies (claimed within FGRP_CAMP_T s, around the faction's campaign b
 structure in Engage / Action (around its target), all within FGRP_MEM_R of that structure M. Another fight of ours stays
 independent (an army in no group keeps micro's per-zone focus). An army a flee, an emergency owner, a worm flee or the capture
 leash holds is no member. Per group:
-  - the enemies considered: visible, attackable (`canBeAttacked`), at war (or a neutral raider aimed at us), armed, within LOCAL of
+  - the enemies considered: visible, attackable (`canBeAttacked`), at war (or a neutral raider aimed at us), armed, within BK_ENGAGE_R of
     M, and hit-able by a member: the member's `aimod_leave` verdict is not a refusal, the engine's `Entity.canFightWith`
     (alive, attackable, visible, reachable: air / ground) holds, and its power against the enemy's armor is above zero. When
     we are occupying M (`SiegeComponent.getOccupierFaction == fac`), one eligible occupier (`occupiedStructure == M`, non-flying,
@@ -52,6 +52,18 @@ def _newmap(fb, b, cx):
     v = fb.reg(cx.t('void'))
     fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=r)
     return r
+
+
+def _strike_active(fb, b, cx, be, no):
+    """Fall through when base `be`'s current go has committed its strike (`bks.STRIKE >= bks.GO`); else jump to `no`."""
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))
+    fb.op('JNull', reg=sv, offset=no)
+    gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), fb.dyn(be))
+    fb.op('JNull', reg=gv, offset=no)
+    sq, gq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sq, src=sv)
+    fb.op('SafeCast', dst=gq, src=gv)
+    fb.op('JSLt', a=sq, b=gq, offset=no)
 
 
 def focus_assigned(fb, b, cx, fac, army, t, fce, no):
@@ -256,13 +268,21 @@ def build_focus(cx, helpers):
             fb.label(E('kset'))
             b.call('haxe.ds.ObjectMap.set', mocc, fb.dyn(keep_a), fb.dyn(one))
             fb.label(E('kdone'))
-        fb.op('JSLte', a=n, b=b.const('i32', 0), offset=E('e'))
-        fb.op('JSLte', a=GL, b=zero, offset=E('e'))
+        rtg = fb.reg(cx.t('ent.Entity'))  # the standing focus (null: none)
+        fb.op('Null', dst=rtg)
+        rv = b.call('haxe.ds.ObjectMap.get', fk['tg'], fb.dyn(M))
+        fb.op('JNull', reg=rv, offset=E('rt'))
+        fb.op('SafeCast', dst=rtg, src=rv)
+        fb.label(E('rt'))
+        dropped = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=dropped, value=False)
+        fb.op('JSLte', a=n, b=b.const('i32', 0), offset=E('nh2'))
+        fb.op('JSLte', a=GL, b=zero, offset=E('nh2'))
         fb.op('SDiv', dst=GA, a=GAw, b=GL)
         # M's fall time: health / the group's damage on it; a neutralised structure has no fall: the damage horizon
         quiet = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=quiet, value=True)
-        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', fk['tg'], fb.dyn(M)), offset=E('q'))
+        fb.op('JNull', reg=rtg, offset=E('q'))
         fb.op('Bool', dst=quiet, value=False)
         fb.label(E('q'))
         fb.op('Mov', dst=Tb, src=b.const('f64', HORIZON))
@@ -315,12 +335,6 @@ def build_focus(cx, helpers):
         fb.op('JAlways', offset=E('bgl'))
         fb.label(E('bg'))
         # ---- the enemies
-        rtg = fb.reg(cx.t('ent.Entity'))  # the standing focus (null: none)
-        fb.op('Null', dst=rtg)
-        rv = b.call('haxe.ds.ObjectMap.get', fk['tg'], fb.dyn(M))
-        fb.op('JNull', reg=rv, offset=E('rt'))
-        fb.op('SafeCast', dst=rtg, src=rv)
-        fb.label(E('rt'))
         bx = fb.reg(cx.t('ent.Army'))
         fb.op('Null', dst=bx)
         bacc = fb.reg(cx.t('haxe.ds.ObjectMap'))
@@ -330,8 +344,6 @@ def build_focus(cx, helpers):
             fb.op('Mov', dst=r_, src=zero)
         ncand = fb.reg(cx.t('i32'))
         fb.op('Mov', dst=ncand, src=b.const('i32', 0))
-        dropped = fb.reg(cx.t('bool'))
-        fb.op('Bool', dst=dropped, value=False)
         bcont = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=bcont, value=False)
         xi = fb.reg(cx.t('i32'))
@@ -350,7 +362,7 @@ def build_focus(cx, helpers):
         fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', xe, fac), offset=E('x'))
         dxM = fb.reg(cx.t('f64'))
         fb.op('Mov', dst=dxM, src=b.call('ent.Entity.getDistTo', xe, M))
-        fb.op('JSGt', a=dxM, b=b.const('f64', LOCAL), offset=E('x'))
+        fb.op('JSGt', a=dxM, b=b.const('f64', BK_ENGAGE_R), offset=E('x'))
         xcont = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=xcont, value=False)
         if order is not None:
@@ -672,6 +684,9 @@ def build_focus(cx, helpers):
     cbl = _bk_target(fb, b, cx, fac, 'camp_d')
     cbb = bks.camp_base(fb, b, cx, fac, cbl, 'camp_d')
     fb.op('Mov', dst=cbase, src=cbb)
+    # Pre-commit marchers on the ring or en route must not be pulled into the base's guns or ordered to ArmySiege(cbase)
+    # before the go commits its strike (`bks.STRIKE` active); camp stays empty so group('c', ...) clears any stale focus.
+    _strike_active(fb, b, cx, cbase, 'camp_d')
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     ck, cq = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
     ca = _army_loop(fb, b, my_armies, mlen, ck, 'cg', 'cgd')
@@ -747,10 +762,14 @@ def build_focus(cx, helpers):
     fb.op('JEq', a=rto, b=fac, offset='rl3')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, rto), offset='rl')
     fb.label('rl3')
-    # a protected marcher still walking to the ring goes on with the go's march (its Move, re-sent by go.py): the siege is the
-    # wave's, from the ring, and ArmySiege from 250-290 out walks the army at the base off the stack's route (killplan 043714)
+    # Never issue ArmySiege on a campaign base before the go's strike is committed (`bks.STRIKE` active), nor for a
+    # protected marcher still walking to the ring (> BC_ARR_RING + BC_KS_AT from the base: go.py owns its Move).
+    fb.op('JNotEq', a=rtge, b=cbase, offset='rl_ncb')
+    _strike_active(fb, b, cx, rtge, 'rl')
+    fb.label('rl_ncb')
     bks.march_member(fb, b, cx, ra, 'rl_mm', 'rl_ok', be=rtge)
     fb.label('rl_mm')
+    _strike_active(fb, b, cx, rtge, 'rl')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', rae, rtge), b=b.const('f64', BC_ARR_RING + BC_KS_AT), offset='rl')
     fb.label('rl_ok')
     _do_on(fb, b, cx, rae, 'ArmySiege', rtge, fac)

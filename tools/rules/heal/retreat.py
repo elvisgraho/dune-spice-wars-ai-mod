@@ -265,11 +265,17 @@ def _rt_supply(rc):
     # a base-campaign army is the campaign's until its go ends (armyclaims._campaign_owned): not short here, so neither the
     # supply penalty nor the recall pulls it off the ring at full supply (Harkonnen 22908, match 152618). Dying (< LIFE_CRIT)
     # or starving (supply share < DR_HOLD_SUP, raze.py's BC_DR_SUP floor) it is judged like any other army
+    # a protected marcher (bks.march_member) is not short regardless of CLAIMED's 8 s TTL (e.g. a strc skirmish > 8 s): the
+    # sweep's life projection releases it when it starves, and only a dying one (< LIFE_CRIT) is judged here. Other
+    # base-campaign armies stay gated by `_campaign_owned` and the DR_HOLD_SUP share floor.
+    bks.march_member(fb, b, cx, a, 'sfmm', 'sf_co')
+    fb.label('sfmm')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='sfco')
+    fb.op('JAlways', offset='sfl')
+    fb.label('sf_co')
     _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'sfown', 'sfco')
     fb.label('sfown')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='sfco')
-    bks.march_member(fb, b, cx, a, 'sfl', 'sfms')  # a protected marcher is not short: the sweep's life projection releases it when it starves
-    fb.label('sfms')
     sfq = _supply_share(fb, b, cx, a, 'sfl')
     fb.op('JSLt', a=sfq, b=_ratio(fb, b, DR_HOLD_SUP), offset='sfco')
     fb.op('JAlways', offset='sfl')
