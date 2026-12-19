@@ -8,6 +8,16 @@ in separate revisions.** Preserve autonomous play, the existing victory director
 wrappers and diplomacy owner. The most valuable new behavior is deciding when a diversion is worth
 breaking a commitment. Build that decision at the point where two missions actually compete.
 
+### Implementation status (19 December 2026)
+
+- **Built §1 (`a1c6567`, `06db548`, `e760c30`):** frozen setup/effective diff, runtime binding (`game_build` in `logarchive`/`mod`), attempt history & pre-horizon quarantine, `bench.py compare`, `benchmetrics.compare_by_seed`, fixed `pilotcheck.py`.
+- **Built §2 (`e4590e7`, `25c9a54`; verified live in `20261219-104702`):** order-linked siege forecasts (`aid` through `siege.py` → `join.py` → `inject.py` → `sdiag.py`, `sfca`, `sdmg`, `sfire` `oid`/`aid`/`cid`, zero false links).
+- **Built §3a (`383a35b`, `bd84548`; verified live in `20261219-104702`):** `rules/annex/eligibility.py` wired into `pannex_fallback`, `pannex`, `pannexreach`, `hegfinish` (`BlockedBy(RenegadeControl)` 106 → 0).
+- **Built §3b + CHOAM strategy (`59352b1`, `fe8957b`; unrun live):** strict `bonus_min = floor(total × num / den) + 1` predicate + engine-derived `chstake.run_cost`, Minor Houses supply in `chfin`/line-2, public 10-day EMA `chne`, active-only rival horizon, and level-gated `war` reserve.
+- **Built §4 (`77cc2b6`, `e7f89ba`, `410bbfc`, `12c54a3`; live match running):** public vs private separation (`hegfinish`, `siege.emit_fc_ratio`, `capcontest`, `choam.chfin`, `steer/digest.py`) + `cost.py` scan/timing instrumentation. Broad caching / `heal/destinations.py` profiling remain open pending live `cost` scan measurements.
+- **Built §5 (`345a541`, `7160f49`, `46eba9a`, `bd2e2e3`; live match running):** `strategypush.py`/`ownership_report.py` order attribution (verified on Odnun 41342/55306/68572) + `rules/heal/defdiv.py` diversion check in `_defense_extras`.
+- **Built §6 coalition (`c330762`, `8f69c44`; unrun live):** `vstrike.py` credit revalidation, separated `VS_FREE`/`VS_GATH`/`VS_SENT`/`VS_ARR`, `VS_OFFER` arrival-window selection, and `muster.py` bounded waiting (`vsrel`, `VS_SKIP`). §6 debt deferred pending live checks (carry model `(218)` already reduced `soldis` 38 → 17 → 12).
+
 ### Implementation order
 
 - **First review.** Reproduce the benchmark mismatch offline (§1) and capture the unchanged baseline.
