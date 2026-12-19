@@ -16,8 +16,8 @@ RALLY_PT_MAX from D: none = no rally). Each defender not fighting
 (a fight in contact is the retreat logic's), not on a Defense of a structure farther than RALLY_MIN from D (that fight is its own),
 and farther than R's radius + RALLY_AT from R (and, on hostile land, with supply for the walk: SUP_WALK x distance +
 SUP_RESERVE): its order (Resupply / Defense / Patrol; never a vanilla Investigate: vanilla re-issues it at once and takes the army out of our Patrol again; never a Resupply of an army below PICK_LIFE: that trip is a real need) is stopped and it walks to the
-gather point RALLY_OFF outside R's radius on D's side (a Patrol order to R, prio 0, "Move": vanilla plans the path, shuttles included; a plain Move never flies; a
-refused order falls back to doAction Move; every RALLY_MOVE_T s at most, and an army already in our Patrol to R is
+gather point RALLY_OFF outside R's radius on D's side (a Patrol order to R, prio 0, "Move": vanilla plans the path, shuttles included; a plain Move never flies; an army
+whose approach side of R has no move slot (`common._slot_test`), or whose order is refused or emptied at once, falls back to doAction Move; every RALLY_MOVE_T s at most, and an army already in our Patrol to R is
 left alone; R's centre is unreachable for a main base: armies were re-sent there every 5 s); a live P_RALLY claim (rules/tasks.py) keeps
 it out of vanilla's Resupply / mission picks (aimod_wormheld, claims) while it walks, except a Defense of a structure
 farther than RALLY_MIN from D (pick-life wrappers: Atreides' Tuo-tar Defense against a lone raider found 0 candidates
@@ -750,6 +750,17 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JNull', reg=rao, offset='nord')
     _take_army(fb, b, cx, rao, a)  # its order goes on without it (a Resupply / Defense / Patrol of several armies)
     fb.label('nord')
+    # per-army slot test (common._slot_test): Step 2 tested R from the defenders' centroid (gx, gy), which can lie on a
+    # side of R (e.g. Fremen's LocalSietch) with a free move slot while this army's approach side has none: vanilla's
+    # fillMoveSteps cancels Patrol(R) synchronously in Waiting (InvalidMoveSlots), leaving the army frozen while rally
+    # re-issues it every RALLY_MOVE_T s (x40 in 42 s, 20261219-171421). Walk it directly to (rgx, rgy) instead, matching
+    # bkcamp/muster.py.
+    raio = b.field(ctrl, 'aiOrders')
+    fb.op('JNull', reg=raio, offset='rm_mv')
+    ans = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ans, value=False)
+    _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), rp, ans, raio)
+    fb.op('JTrue', cond=ans, offset='rm_mv')
     # a Patrol order to the point (vanilla checkPatrols' shape, as strand's): vanilla plans the path, shuttles
     # included (user: armies walked across the map where they'd fly from the main base); a plain Move never shuttles
     add = cx.fn('logic.ai.AIOrders.addOrder')
@@ -765,9 +776,15 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
         pnul.append(r_)
     pres = fb.reg(cx.t('logic.ai.AIOrder'))
     fb.op('CallN', dst=pres, fun=helpers.get('addOrder', add.findex.value),
-          args=[b.field(ctrl, 'aiOrders'), pk, zi, parr, rp, fb.string('Move')] + pnul)
-    fb.op('JNotNull', reg=pres, offset='rmok')
-    _move_to(fb, b, cx, a, rgx, rgy, fac)  # refused: walk there as before
+          args=[raio, pk, zi, parr, rp, fb.string('Move')] + pnul)
+    # addOrder returns a non-null AIOrder even when fillMoveSteps cancels it synchronously inside the call (units
+    # emptied to 0): fall back to a plain Move on a null or empty order too
+    fb.op('JNull', reg=pres, offset='rm_mv')
+    punits = b.field(pres, 'units')
+    fb.op('JNull', reg=punits, offset='rm_mv')
+    fb.op('JSGt', a=b.field(punits, 'length'), b=zi, offset='rmok')
+    fb.label('rm_mv')
+    _move_to(fb, b, cx, a, rgx, rgy, fac)  # no slot / refused / cancelled at once: walk there as before
     fb.label('rmok')
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='a')
