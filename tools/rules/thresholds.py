@@ -1013,9 +1013,15 @@ CH_BEAT = 90          # s: a faction's `choam` row at least this often while not
 CH_LOT = 20           # shares: the lot of the `can` refusal check = vanilla's own lot (its checkCHOAMShares tries only the 20-lot); the lot WE buy is CH_BUY_LOT (row field `can5` checks that one)
 CH_SAME_CD_D = 25     # days: CMarket_Transaction_Same_Cooldown, a same-direction cooldown is this x qty / totalShares days
 CH_GEN_D = 0.002      # share of totalShares added per day on average (generateShares: 0.2 x days since last, in %, +-3 %)
+CH_MH_RELEASE_D = 0.015  # share of totalShares per day the Minor Houses release into openShares under buying pressure (half of
+                         # CMarket_MinorHouses_Reactivity 0.03, decompiled ChoamMarket.minorHousesSales f@14266: reac x (1 - targetPrice / sharePrice)
+                         # at sharePrice ~ 2 x targetPrice; verified against engine sim: 20.3 shares/day at tot=1284 = 0.0158 x tot)
 CH_IMPACT = 0.75      # price rise per share bought / totalShares averaged over a purchase (CMarket_Share_Price_IncreasePerShareTransaction 1.5 / 2)
 CH_NONE = 99          # days: no plausible finish within this (also the cap of every limiter)
 CH_DAY_S = 30         # s per game day
+CH_NET_EMA_D = 10     # days: public Solari net-production EMA window for chfin / chcap (matches NEED_DAYS; public inputs only, sec4)
+CH_NET_EMA = 'chne'   # map: faction -> public smoothed Solari net production / day (no private reserves or solema)
+CH_NET_T = 'chnt'     # map: faction -> last state.time updating CH_NET_EMA
 CH_FINISH = 'chfin'   # map: faction -> days to its plausible CHOAM majority (absent: market closed / faction dead); capability, not intent
 CH_LIMIT = 'chlim'    # map: faction -> String, what bounds that finish: "now" / "money" / "cd" / "pool" / "win"
 # the stake purchase (rules/choam.py; AI-POLICY "CHOAM stake"): one legal verb, `ChoamMarket.buyShares` (the call vanilla's
@@ -1045,10 +1051,13 @@ CH_BID = 'chbid'       # map: faction -> 1 while its bid is on (hysteresis latch
 # pass half of the total within CH_NONE days (its shares only come from the pool; REVERSING "CHOAM market"), and what that costs
 CH_BLOCK = 'chblk'     # map: faction -> shares the others must still add (absent: nothing to add = already held, or no estimate)
 CH_BLOCK_COST = 'chblc'  # map: faction -> Solari those shares cost at the quote with the price impact
-CH_RIVAL_MIN = 0.10    # share of the total at which a holder counts as a CHOAM buyer whatever its kind (the 0.1 level of CMarket_Bonus_Thresholds: it
-                       # has bought up to the first bonus); a CHOAM-suited kind (CH_STAKE) of ours is a buyer from the start
-CH_CAP = 'chcap'       # map: faction -> shares its Solari stock + net rate x CH_NONE days buy at its own quote (0: not a buyer)
-CH_TAKE = 'chtake'     # map: faction -> shares the OTHER buyers take from the pool by the horizon (their money, at most the supply)
+CH_RIVAL_MIN = 0.10    # share of the total at which a holder counts as an active CHOAM buyer (the 0.1 level of CMarket_Bonus_Thresholds:
+                       # it has visibly entered the market; uniform for AIs and humans — overturns 9b5e284's unconditional CH_STAKE inclusion,
+                       # which falsely marked lim=held in 20261219-102441 when 0 shares had been bought)
+CH_CAP = 'chcap'       # map: faction -> shares an active buyer's Solari stock + smoothed net x CH_NONE days buy at its own quote (0: not a buyer)
+CH_CAP_CASH = 'chcc'   # map: faction -> active buyer's cash-in-shares (Solari / quote; 0: not a buyer)
+CH_CAP_RATE = 'chcr'   # map: faction -> active buyer's daily smoothed Solari income in shares (max(0, net_ema) / quote; 0: not a buyer)
+CH_TAKE = 'chtake'     # map: faction -> shares the OTHER active buyers can take within this faction's own finish horizon (money, cooldown & supply)
 CH_BLOCK_PX = 600      # most a share may cost on average for a block (first value: between the route ceiling and the bid's)
 CH_BUY_LOT = 5         # shares per purchase at most (CMarket_Transaction_Options 5, the engine's small option); a pool under it is bought whole (`implInlineBuyShares` takes any amount)
 CH_KEEP_SOL = 400      # Solari a purchase never takes below, on top of vanilla's reserve (sres)
