@@ -464,7 +464,7 @@ class Probe:
                 r[d['dst']] -= 1
             elif name == 'Neg':
                 r[d['dst']] = -r[d['src']]
-            elif name == 'Ref':  # a Ref's value stands in for the Ref (the fixture handlers read it as the value)
+            elif name in ('Ref', 'Unref'):  # a Ref's value stands in for the Ref (the fixture handlers read it as the value)
                 r[d['dst']] = r[d['src']]
             elif name in ('Add', 'Sub', 'Mul', 'SDiv'):
                 a, b = r[d['a']], r[d['b']]

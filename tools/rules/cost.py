@@ -13,8 +13,13 @@ Measured sections (names in the row; a repeated name gets `#2`, ...):
 - one slot per chain element (`<module>.<builder>`, e.g. `hunt.build_hunt`): rules/common.build_chain, one clock read
   between two rules, so a rule's slot is its call (its own throttle returns at once on most ticks). The chain slots
   sum to `tick` less the gate.
-- `obs.<event>`: an ai-log observer wrapper (inject.wrapper) WITHOUT its vanilla call: the before / after callbacks and
-  the log call. `fpw` and `fightb` wrap vanilla's fight evaluation, so these see its call rate.
+- `obs.<event>`: an ai-log observer wrapper (inject.wrapper) or combat outcome observer wrapper (rules/combatobs.py:
+  `obs.sown`, `obs.sdone`, `obs.edmg`, `obs.edead`, `obs.bdie`, `obs.bdead`, `obs.occ`) WITHOUT its vanilla call: the
+  before / after work and log call only (`obs.occ` skips clock reads on its unoccupied fast path). `fpw` and `fightb`
+  wrap vanilla's fight evaluation, so these see its call rate.
+- counter-only combat observer slots (`cost.count`): `obs.edmg.zero` (zero life-delta hits filtered at source),
+  `obs.edmg.drop` (records dropped at `DMG_MAX_SRC` / `DMG_MAX_VICTIMS`), `obs.edmg.cap` (flush deferred at
+  `DMG_FLUSH_CAP`).
 - `hook.<query>`: one of our query functions, called from vanilla's closures and from the chain (`hook.unsafe`: the heal
   sort key, `hook.threat*`, `hook.own`), inclusive of what it calls.
 - `vanilla.<Class.fn>` (not `vanilla.updateBlockers`): the vanilla function a `redir.` wrapper calls; `redir.X` less
