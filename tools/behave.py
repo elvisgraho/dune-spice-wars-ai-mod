@@ -78,6 +78,7 @@ from rules.intel import build_intel
 from rules.bkill import build_bkill_propose, build_bkill_tick  # noqa: E402
 from rules.choam import build_choam_tick  # noqa: E402
 from rules.council import build_council_tick, build_council_observer  # noqa: E402
+from rules.councilpledge import build_pledge_cmd  # noqa: E402
 from rules.councilspk import build_council_speaker_observer  # noqa: E402
 from rules.victory import build_victory_tick  # noqa: E402
 from rules.bkcamp import build_bk_campaign  # noqa: E402
@@ -481,6 +482,8 @@ def _install(cx, helpers, new_ids):
     council = build_council_tick(cx, helpers)  # rules/council.py: Governor finish estimate (maps cnfin / cnlim) + `cnest` row
     new_ids.add(council)
     helpers['request_executors'] = (*helpers.get('request_executors', ()), 'allocateBallot')  # rules/ballotreq.py runs it in the placeVotes wrapper (before build_goals reads the kinds)
+    helpers['cmd_pledgeVote'] = build_pledge_cmd(cx, helpers, new_ids)  # rules/councilpledge.py: v4 pledgeVote admission
+    helpers['command_executors'] = (*helpers.get('command_executors', ()), 'pledgeVote')  # advertised in gcap.cmd before build_goals reads the kinds
     bkill = build_bkill_tick(cx, helpers)  # rules/bkill.py: victory observation (routes, ETAs, leader)
     victory = build_victory_tick(cx, helpers)  # rules/victory.py: the one victory decision, level = its projection
     bkprop = build_bkill_propose(cx, helpers)  # rules/bkill.py: proposals: war on the leader, coalition truce offers

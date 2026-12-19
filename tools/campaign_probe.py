@@ -104,7 +104,7 @@ class Probe:
                         'build_op_test', '_vapors', 'build_cfire', 'build_cfdec', 'build_cfocc', 'build_cfspare', 'build_occhold', '_build_steal_cancel', 'build_bkill_tick', 'build_victory_tick',
                         'build_bkill_propose', 'build_dip_send', 'build_dip_answer', 'build_dip_war',
                         'build_dip_treaty', 'build_dip_end', 'build_dip_break', 'build_dip_stat', 'build_research_steer', 'build_auth_build', 'build_main_rank', 'build_sol_recruit', 'build_sol_buy', 'build_sol_balance', 'build_reserve_wait', 'build_reserve_hold', 'build_sval', 'build_research_start', 'build_research_done', 'build_build_start', 'build_build_done', 'build_rdem', 'build_heg_add', 'build_research_cut', 'build_annex_focus', 'build_power_drop', 'build_choam_tick', 'build_siege_choam', 'build_spice_hold', 'build_quest_hold', 'build_tax_settle',
-                        'build_council_tick', 'build_council_close', 'build_council_vote', 'build_council_commit', 'build_council_speaker',
+                        'build_council_tick', 'build_council_close', 'build_council_vote', 'build_council_commit', 'build_council_speaker', 'build_pledge_cmd',
                         'build_pair_decide', 'build_pair_stance', 'build_cg_war', 'build_pair_wake', 'build_peace_gate', 'build_order_war', 'build_order_nowar',
                         'build_pannex_gate', 'build_discovery', 'build_defense_truce', '_peace_filter', 'build_peace_targets', 'build_treason_action',
                         'build_roleplay_ban', 'build_roleplay_on', 'build_roleplay_adv', 'build_joint', 'build_jsync',
@@ -220,6 +220,13 @@ class Probe:
             return self.handlers[fid](*args)
         if ('agate', fid) in self.frames:
             return self.agate(fid, *args)
+        if self.built.get(fid, ('',))[0].endswith('build_pledge_cmd') and 'build_pledge_cmd' in self.frames:
+            child = copy.copy(self)
+            child.frame = self.frames['build_pledge_cmd']
+            child.fb = child.frame['fb']
+            child.regs, child.traps = {i: a for i, a in enumerate(args)}, []
+            child.run(0, {'ret'})
+            return child.regs[child.frame['res']]
         if fid == self.array_native:
             return []
         if fid == self.array_alloc:
