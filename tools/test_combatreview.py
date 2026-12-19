@@ -372,6 +372,88 @@ class CanonicalArchivePatternsTests(unittest.TestCase):
         self.assertIs(uo['measures']['confirmed_removal'], True)
         self.assertEqual(uo['measures']['killer_status'], 'confirmed')
 
+    def test_cf2_exact_live_rows_sown_sdone_edmg_edead_bdead_occ_dact_footalt(self):
+        v = vil(700, 'LiveVil', 'Fremen')
+        v_alt = vil(705, 'AltVil', 'Fremen')
+        b_dest = {'id': 701, 'k': 'MissileBattery', 'o': 'Fremen', 'p': None, 'x': 10.0, 'y': 10.0}
+        b_die_only = {'id': 702, 'k': 'Airfield', 'o': 'Fremen', 'p': None, 'x': 12.0, 'y': 10.0}
+        u_killed = army(703, 'F_Trooper', 'Fremen')
+        u_decay = army(704, 'F_Demo', 'Fremen')
+        atk = army(20, 'A_Demo', 'Atreides')
+        rows = prep(
+            # Initial placement `sown` with init=True must NOT create a combat transfer
+            {'e': 'sown', 's': v, 'o0': None, 'o1': 'Fremen', 'src': 'init', 'init': True, 'ab': False, 'g': 1.0},
+            # Order + CF-2 `occ` (with pr%, occ/con IDs, dur, pwhy) + `sown` + `sdone`
+            {'e': 'order', 'oid': 710, 'f': 'Atreides', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex', 'n': 4, 'ph': 5, 'tgt': v, 'g': 100.0},
+            {'e': 'occ', 's': v, 'f': 'Atreides', 'rk': None, 'sa': 'Annex', 'st': 'paused', 'pwhy': 'contested',
+             'pr%': 45, 'dur': 180, 'occ': [20, 21], 'con': [703], 'hb': False, 'g': 130.0},
+            {'e': 'occ', 's': v, 'f': 'Atreides', 'rk': None, 'sa': 'Annex', 'st': 'advancing', 'pwhy': None,
+             'pr%': 90, 'dur': 180, 'occ': [20, 21], 'con': [], 'hb': True, 'g': 160.0},
+            {'e': 'sown', 's': v, 'o0': 'Fremen', 'o1': 'Atreides', 'src': 'siege', 'init': False, 'ab': False, 'g': 180.0},
+            {'e': 'sdone', 's': v, 'f': 'Atreides', 'rk': None, 'sa': 'Annex', 'o0': 'Fremen', 'o1': 'Atreides', 'g': 180.0},
+            # `dact` with `result` + `edmg` + `bdead` (`die` then `destroy` on 701; `die` ONLY on 702)
+            {'e': 'dact', 'f': 'Atreides', 'a': atk, 'k': 'ArmyFight', 'tgt': b_dest, 'result': 'Success', 'g': 110.0},
+            {'e': 'edmg', 'v': b_dest, 'src': atk, 'ak': 'Melee', 'n': 4, 'd': 500, 'hl': 0, 'l0': 500, 'l1': 0, 't0': 112, 't1': 119, 'why': 'death', 'g': 120.0},
+            {'e': 'bdead', 'act': 'die', 'b': b_dest, 'bk': 'MissileBattery', 'uid': 9, 'psid': 700, 'pk': 'Village', 'pp': 'LiveVil', 'o': 'Fremen', 'cause': None, 'kl': None, 'g': 120.0},
+            {'e': 'bdead', 'act': 'destroy', 'b': b_dest, 'bk': 'MissileBattery', 'uid': 9, 'psid': 700, 'pk': 'Village', 'pp': 'LiveVil', 'o': 'Fremen', 'cause': 'KilledBy', 'kl': atk, 'g': 120.0},
+            {'e': 'dact', 'f': 'Atreides', 'a': atk, 'k': 'ArmyFight', 'tgt': b_die_only, 'result': 'Success', 'g': 121.0},
+            {'e': 'bdead', 'act': 'die', 'b': b_die_only, 'bk': 'Airfield', 'uid': 11, 'psid': 700, 'pk': 'Village', 'pp': 'LiveVil', 'o': 'Fremen', 'cause': None, 'kl': None, 'g': 125.0},
+            # `edmg` + `edead` (KilledBy with assists vs environmental Supply death)
+            {'e': 'dact', 'f': 'Atreides', 'a': atk, 'k': 'ArmyFight', 'tgt': u_killed, 'result': 'Success', 'g': 125.0},
+            {'e': 'edmg', 'v': u_killed, 'src': atk, 'ak': 'Melee', 'n': 3, 'd': 300, 'hl': 0, 'l0': 300, 'l1': 0, 't0': 127, 't1': 130, 'why': 'death', 'g': 130.0},
+            {'e': 'edead', 'v': u_killed, 'cause': 'KilledBy', 'kl': atk, 'asst': 2, 'tdmg': 300, 'lasts': atk, 'g': 130.0},
+            {'e': 'dact', 'f': 'Atreides', 'a': atk, 'k': 'ArmyFight', 'tgt': u_decay, 'result': 'Success', 'g': 131.0},
+            {'e': 'edead', 'v': u_decay, 'cause': 'Supply', 'kl': None, 'asst': 0, 'tdmg': 0, 'lasts': None, 'g': 135.0},
+            # `bcamp footalt` with explicit `sa` and `ok` (refused Pillage, then winning Liberate) + `sdone`
+            {'e': 'bcamp', 'f': 'Atreides', 'vd': 50, 'act': 'footann', 'tf': 'Fremen', 'tgt': v_alt, 'r': 'MissingResources', 'g': 200.0},
+            {'e': 'bcamp', 'f': 'Atreides', 'vd': 50, 'act': 'footalt', 'tf': 'Fremen', 'tgt': v_alt, 'sa': 'Pillage', 'ok': False, 'r': 'Invalid', 'g': 200.1},
+            {'e': 'bcamp', 'f': 'Atreides', 'vd': 50, 'act': 'footalt', 'tf': 'Fremen', 'tgt': v_alt, 'sa': 'Liberate', 'ok': True, 'r': 'Success', 'g': 200.2},
+            {'e': 'sdone', 's': v_alt, 'f': 'Atreides', 'rk': None, 'sa': 'Liberate', 'o0': 'Fremen', 'o1': None, 'g': 300.0},
+        )
+        res = cr.analyze(rows, session=1, source_sha256='99' * 32)
+        self.assertEqual(res['coverage_gaps']['cf2_outcome_events_absent'], [])
+        self.assertEqual(res['coverage_gaps']['dact_owned_without_result'], 0)
+        self.assertEqual(res['coverage_gaps']['fallback_action_omitted'], 0)
+
+        # Annex opening: `occ` populated max_pr=90, contested, force_ids=[20, 21], exact `sown` transfer
+        an = next(o for o in res['openings'] if o['target_id'] == 700)
+        self.assertTrue(an['measures']['owner_became_actor'])
+        self.assertTrue(an['measures']['transfer_interval']['exact'])
+        self.assertEqual(an['measures']['max_pr'], 90.0)
+        self.assertTrue(an['measures']['contested_observed'])
+        self.assertEqual(an['force_ids'], [20, 21])
+        self.assertEqual(an['attempts'][0]['occ_states'][0]['pwhy'], 'contested')
+        self.assertEqual(an['attempts'][0]['occ_states'][0]['dur'], 180)
+
+        # Building 701 (`die` + `destroy`): confirmed destroyed with parent LiveVil (#700)
+        b1 = next(o for o in res['openings'] if o['target_id'] == 701)
+        self.assertEqual(b1['measures']['outcome_state'], 'destroyed')
+        self.assertEqual(b1['parent_structure'], {'id': 700, 'name': 'LiveVil', 'kind': 'Village'})
+
+        # Building 702 (`die` only): NOT claimed destroyed (could be demolition/deficit/cleanup)
+        b2 = next(o for o in res['openings'] if o['target_id'] == 702)
+        self.assertEqual(b2['measures']['outcome_state'], 'removed_unconfirmed')
+        self.assertEqual(b2['parent_structure'], {'id': 700, 'name': 'LiveVil', 'kind': 'Village'})
+
+        # Unit 703 (`edead` KilledBy) vs Unit 704 (`edead` Supply)
+        u1 = next(o for o in res['openings'] if o['target_id'] == 703)
+        self.assertIs(u1['measures']['confirmed_removal'], True)
+        self.assertEqual(u1['measures']['killer_status'], 'confirmed')
+        self.assertEqual(u1['measures']['death_assists'], 2)
+        self.assertFalse(u1['measures']['odead_partial_coverage'])
+        self.assertAlmostEqual(u1['measures']['time_to_first_damage_s'], 2.0)
+
+        u2 = next(o for o in res['openings'] if o['target_id'] == 704)
+        self.assertIs(u2['measures']['confirmed_removal'], True)
+        self.assertEqual(u2['measures']['killer_status'], 'cause:Supply')
+        self.assertEqual(u2['measures']['death_cause'], 'Supply')
+
+        # `footalt` with explicit `sa='Liberate'`, `ok=True` + `sdone` confirms liberation
+        alt_op = next(o for o in res['openings'] if o['target_id'] == 705)
+        self.assertFalse(alt_op['measures']['fallback_action_omitted'])
+        self.assertTrue(alt_op['measures']['neutral_observed'])
+        self.assertEqual(alt_op['objective'], 'Liberate')
+
 
 class WiringAndAggregationTests(unittest.TestCase):
     def test_strategyreview_and_logfeedback_attach_combat_and_keep_health_split(self):
