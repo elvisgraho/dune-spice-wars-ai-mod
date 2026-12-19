@@ -4,7 +4,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
-from rules.bkcamp.go import BC_KS_AT
+from rules.bkcamp.go import BC_APPROACH, BC_KS_AT, BC_KS_RING
 from rules.leave import divert_log
 from rules.focus import focus_assigned
 
@@ -227,6 +227,12 @@ def _emit_raze(c):
     fb.label('dr_wv_ok')
     _dist2(fb, b, dx_, apx, apy, dpq, dwm)
     fb.op('JSLte', a=dpq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='dr_sp')
+    # match go.py `gr_ry`: an army already inside the ring radius around B, or a departed marcher within BC_APPROACH + 60 of B,
+    # launches directly into the committed wave instead of walking backward out to `(apx, apy)`
+    fb.op('JSLte', a=dq, b=b.const('f64', BC_KS_RING + BC_KS_AT), offset='dr_sp')
+    fb.op('JSGt', a=dq, b=b.const('f64', BC_APPROACH + 60), offset='dr_wvm')
+    bks.march_member(fb, b, cx, dx_, 'dr_sp', 'dr_wvm', be=be, fac=fac)
+    fb.label('dr_wvm')
     _march_slot(fb, b, cx, 'bcdm', dx_, 'dr_actn')
     _march_join(fb, b, cx, dx_, fac, t, djx, djy, 'dr_jn')  # the engaged stack calls its marchers in, as go.py's march does
     _route_move(dx_, None, 'dr_spd', 'dr', tzone=apz, tx=apx, ty=apy)
@@ -326,7 +332,7 @@ def _emit_raze(c):
     fb.label('dr_mv')
     _march_slot(fb, b, cx, 'bcdm', dx_, 'dr_actn')
     _march_join(fb, b, cx, dx_, fac, t, djx, djy, 'dr_jn')
-    _route_move(dx_, dob, 'dr_dir', 'dr', fail='dr_mf')
+    _route_move(dx_, dob, 'dr_dir', 'dr_hop', fail='dr_mf')
     fb.label('dr_dir')
     _move_to(fb, b, cx, dx_, b.field(dob, 'posx'), b.field(dob, 'posy'), fac, rejected='dr_mf')
     fb.op('JAlways', offset='dr_actn')
@@ -334,11 +340,12 @@ def _emit_raze(c):
     _move_to(fb, b, cx, dx_, djx, djy, fac, rejected='dr_mf')
     fb.label('dr_actn')
     # a member of this go that sent, waited for the column or was throttled: the accepted departure / explicit admission (a refused
-    # send went to `dr_mf`: released, sent again next pass)
-    fb.op('JFalse', cond=ddep, offset='dr_an')
-    _march_admit(fb, b, cx, helpers, dx_, fac, be)
-    fb.label('dr_an')
+    # send went to `dr_mf`: released, sent again next pass). `_route_move` already incremented `n`, so it lands at `dr_hop`
+    # to admit wave reinforcements taking zone hops into `bcmem` (`P_RAZE`) without double-counting `n`
     fb.op('Incr', dst=n)
+    fb.label('dr_hop')
+    fb.op('JFalse', cond=ddep, offset='dr')
+    _march_admit(fb, b, cx, helpers, dx_, fac, be)
     fb.op('JAlways', offset='dr')
     # ---- in a wave, inside BC_DR_AT: the base
     fb.label('dr_in')

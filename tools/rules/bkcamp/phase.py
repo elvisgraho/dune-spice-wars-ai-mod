@@ -5,7 +5,7 @@ from rules.commands import _do_on, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.opsbrain.designate import post_land
 from rules.bkcamp.go import BC_KS_DA_K, _emit_da
-from rules.bkcamp.gobasis import _emit_gobasis, _emit_gomc_row
+from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B, _emit_gobasis, _emit_gomc_row
 from rules.bkill import LATE_HEG, LATE_KEEP
 
 BC_GO_NEAR = BC_KS_DA_K  # muster -> go also needs this x Da of M already in the staging circle (a ring's worth)
@@ -85,11 +85,11 @@ def _kit_held(fb, b, cx, fac, mid, yes):
     fb.label(no)
 
 
-def _emit_kit_posts(fb, b, cx, fac, be, st, t):
+def _emit_kit_posts(fb, b, cx, fac, ld, be, st, t):
     """Kit strike: this member posts each pass whether it holds Defense Breaches / Defense Sabotage (maps `bckb` /
     `bckg` faction -> pass time, removed when not held); returns bool registers (kit, sab): some member's post (bound to
     base `be`: bkstate.same_base) is fresh (BC_KS_FRESH); and keta (f64): the least kit ETA (`bcin`, designate.kit_eta: seconds until the
-    member pays Defense Breaches) among the members whose Landsraad 2 post (`bcl2`) is fresh, bks.KIT_ETA_NONE with none."""
+    member pays Defense Breaches) among the members bound to `be` and at war with `ld` whose Landsraad 2 post (`bcl2`) is fresh, bks.KIT_ETA_NONE with none."""
     post_land(fb, b, cx, fac, t)
     for mid, name in (('MDefenseSabotage', bks.KIT_BREACH), ('MGearSabotage', bks.KIT_SAB)):
         mp = _global_map(fb, b, cx, name)
@@ -133,6 +133,10 @@ def _emit_kit_posts(fb, b, cx, fac, be, st, t):
     fb.op('JSGte', a=k2, b=b.field(fs2, 'length'), offset='ks_ld')
     fx2 = b.call('hl.types.ArrayObj.getDyn', fs2, k2)
     fb.op('Incr', dst=k2)
+    bks.same_base(fb, b, cx, fx2, be, 'ks_ll')  # only members of this base's campaign (matching KIT_BREACH / KIT_SAB above)
+    ft2 = b.cast(fx2, 'ent.Faction')
+    fb.op('JNull', reg=ft2, offset='ks_ll')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, ft2, ld), offset='ks_ll')
     pv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LAND_L2), fx2)
     fb.op('JNull', reg=pv2, offset='ks_ll')
     fb.op('SafeCast', dst=q, src=pv2)
@@ -296,6 +300,10 @@ def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph):
     gx = b.call('hl.types.ArrayObj.getDyn', fs, gk)
     fb.op('Incr', dst=gk)
     bks.same_base(fb, b, cx, gx, be, 'fb_g')
+    gxb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_APPR_B), gx)
+    fb.op('JNull', reg=gxb, offset='fb_gb')
+    fb.op('JNotEq', a=gxb, b=fb.dyn(be), offset='fb_g')
+    fb.label('fb_gb')
     gav = b.call('haxe.ds.ObjectMap.get', gapm, gx)
     fb.op('JNull', reg=gav, offset='fb_g')
     fb.op('SafeCast', dst=tq, src=gav)
@@ -327,7 +335,7 @@ def _emit_phase(c):
     dg = c.dg
     # the phase (shared per base)
     bcp, bcpt, bcgo = (_global_map(fb, b, cx, n) for n in (bks.PHASE, bks.PHASE_T, bks.GO))
-    kit, ksab, keta = _emit_kit_posts(fb, b, cx, fac, be, st, t)
+    kit, ksab, keta = _emit_kit_posts(fb, b, cx, fac, ld, be, st, t)
     # the change's hold timer is per member (map `bccs` faction -> base -> since): one member's view held BC_HOLD s
     # moves the shared phase (a shared timer was reset by members seeing other numbers: Smugglers / Harkonnen read
     # P = 2 D for 3 min while Fremen's pass reset it every 10 s, match 2026-10-24 14:20)
@@ -482,17 +490,24 @@ def _emit_phase(c):
     spk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac))
     fb.op('JNull', reg=spk, offset='sp_pn')
     fb.op('JSLt', a=el, b=b.const('f64', BC_PRESS_RATE_T), offset='sp_pn')
-    fb.op('JSLte', a=mm_, b=zero, offset='sp_pn')
+    # compare pooled coalition mustered power (max(M, Mc)) against the coalition go bar so far partners (> BC_MUSTER_R)
+    # don't under-read the muster rate and release muster troops as spare
+    spm = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=spm, src=mc)
+    fb.op('JSGte', a=spm, b=mm_, offset='sp_mc')
+    fb.op('Mov', dst=spm, src=mm_)
+    fb.label('sp_mc')
+    fb.op('JSLte', a=spm, b=zero, offset='sp_pn')
     sprm, spbr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=sprm, src=spk)
     fb.op('Sub', dst=sprm, a=sprm, b=t)  # s the next strike can still land in
     fb.op('Mul', dst=spbr, a=dda, b=kkill)
-    fb.op('Sub', dst=spbr, a=spbr, b=mm_)  # the go bar still to gain
+    fb.op('Sub', dst=spbr, a=spbr, b=spm)  # the go bar still to gain
     fb.op('JSGte', a=spbr, b=zero, offset='sp_pg')
     fb.op('Mov', dst=spbr, src=zero)
     fb.label('sp_pg')
     fb.op('Mul', dst=spbr, a=spbr, b=el)
-    fb.op('SDiv', dst=spbr, a=spbr, b=mm_)  # s to the bar at the rate so far
+    fb.op('SDiv', dst=spbr, a=spbr, b=spm)  # s to the bar at the rate so far
     fb.op('Add', dst=spbr, a=spbr, b=b.const('f64', BC_KS_LEAD))
     fb.op('JSGte', a=sprm, b=spbr, offset='sp_pn')
     fb.op('Mov', dst=spq, src=zero)
@@ -665,9 +680,17 @@ def _emit_phase(c):
     # all still have the whole march ahead
     fb.op('Mul', dst=thr, a=dda, b=kkill)
     fb.op('JSLt', a=rch, b=thr, offset='p1b')
+    # this member must hold non-trivial mustered power itself (an empty faction must not solo-trigger), while the
+    # coalition-scale near bar reads pooled coalition mustered power max(M, Mc) so far partners (> BC_MUSTER_R) do not deadlock Phase 1
+    fb.op('JSLte', a=mm_, b=zero, offset='p1b')
+    mcl1 = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=mcl1, src=mc)
+    fb.op('JSGte', a=mcl1, b=mm_, offset='p1n1')
+    fb.op('Mov', dst=mcl1, src=mm_)
+    fb.label('p1n1')
     fb.op('Mul', dst=thr, a=dda, b=_ratio(fb, b, BC_GO_NEAR))
     fb.op('Mul', dst=thr, a=thr, b=bsc)  # scaled with the base's life like the go bar (kkill): a nearly dead base needs no ring's worth near
-    fb.op('JSLt', a=mm_, b=thr, offset='p1b')
+    fb.op('JSLt', a=mcl1, b=thr, offset='p1b')
     # ... and the go leaves as one stack: the coalition's mustered power (`mc`, every member's gated armies inside its staging circle) holds
     # the go bar itself. The reach above counts armies still on their way to the circle (Pm), a go on it sent the circle's part first and the
     # rest in columns that met the defenders apart (killplan 20261218-091121 go 1: Pm 1.32M, M 618k; go 2: M 1.12M one pass, 481k the next);
@@ -688,10 +711,16 @@ def _emit_phase(c):
                                           ('M', mm_), ('Pm', pm), ('nl', fb.dyn(anq)), ('kit', kit)])
     fb.op('JAlways', offset='p_set')  # no change hold: the window is shorter than it
     fb.label('p1b')
-    # a muster that doesn't reach go within BC_MUSTER_MAX: go at an even fight, else the exit test below
+    # a muster that doesn't reach go within BC_MUSTER_MAX: go at an even fight (pooled coalition power max(M, Mc), with non-zero local M), else the exit test below
     fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p1c')
+    fb.op('JSLte', a=mm_, b=zero, offset='p1c')
+    mcl2 = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=mcl2, src=mc)
+    fb.op('JSGte', a=mcl2, b=mm_, offset='p1n2')
+    fb.op('Mov', dst=mcl2, src=mm_)
+    fb.label('p1n2')
     fb.op('Mul', dst=thr, a=dd, b=_ratio(fb, b, BC_EVEN))  # D with the guns: parity with the army alone loses to them
-    fb.op('JSLt', a=mm_, b=thr, offset='p1c')
+    fb.op('JSLt', a=mcl2, b=thr, offset='p1c')
     kit_gate('2')
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
     fb.op('JAlways', offset='p_set')
@@ -792,9 +821,15 @@ def _emit_phase(c):
     fb.label('rg_a')
     fb.op('Mul', dst=rgt, a=dda, b=kkill)
     fb.op('JSLt', a=rgr, b=rgt, offset='rg_m')
+    fb.op('JSLte', a=mm_, b=zero, offset='rg_m')
+    mcl3 = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=mcl3, src=mc)
+    fb.op('JSGte', a=mcl3, b=mm_, offset='rg_mc')
+    fb.op('Mov', dst=mcl3, src=mm_)
+    fb.label('rg_mc')
     fb.op('Mul', dst=rgt, a=dda, b=_ratio(fb, b, BC_GO_NEAR))
     fb.op('Mul', dst=rgt, a=rgt, b=bsc)
-    fb.op('JSLt', a=mm_, b=rgt, offset='rg_m')
+    fb.op('JSLt', a=mcl3, b=rgt, offset='rg_m')
     # ... and the power the members' dispatch can send NOW (`bcgp`, posted each go pass by the armies `_ready_gate` accepts: not busy, healing,
     # refilling, held or claimed away) must reach the same near bar. M keeps a wave's armies as they are (a hurt wave must not end its
     # go by shrinking M), so right after a strike it still read the whole wave: killplan 20261218-000633 g2935, M 558k, Fremen 26 busy,
@@ -812,6 +847,10 @@ def _emit_phase(c):
     rfx3 = b.call('hl.types.ArrayObj.getDyn', rfs3, rk3)
     fb.op('Incr', dst=rk3)
     bks.same_base(fb, b, cx, rfx3, be, 'rg_l')
+    rpb3 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_PW_B), rfx3)
+    fb.op('JNull', reg=rpb3, offset='rg_pb')
+    fb.op('JNotEq', a=rpb3, b=fb.dyn(be), offset='rg_l')
+    fb.label('rg_pb')
     rpt3 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW_T), rfx3)
     fb.op('JNull', reg=rpt3, offset='rg_l')
     fb.op('SafeCast', dst=rq3, src=rpt3)

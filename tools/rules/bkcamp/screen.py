@@ -16,6 +16,7 @@ own power `pw` (what the screen avoids when it can)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.bkcamp.gobasis import GO_PW_B
 
 BC_SCR_R = 450   # a defender village this close to the base is read (the three groups stood 250-300 out; the base's own zone is the ring's)
 BC_SCR_T = 20    # s: the readings are refreshed this often per member (a standing group moves slowly; threat / cover cost a walk of the armies)
@@ -41,6 +42,18 @@ def emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t):
     # been posted yet (fall back to `MO_POST`), and pass 2 updates `bcsrz` once `go.py` posts `GO_PW` before departure
     own = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=own, src=b.const('f64', 0))
+    # ignore GO_PW posted for a different base or stale (> 2 * BC_T + 1) when switching campaign targets
+    gpb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_PW_B), fb.dyn(fac))
+    fb.op('JNull', reg=gpb, offset=u + 'gb')
+    fb.op('JNotEq', a=gpb, b=fb.dyn(be), offset=u + 'mo')
+    fb.label(u + 'gb')
+    gpt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW_T), fb.dyn(fac))
+    fb.op('JNull', reg=gpt, offset=u + 'gt')
+    gqa = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=gqa, src=gpt)
+    fb.op('Sub', dst=gqa, a=t, b=gqa)
+    fb.op('JSGt', a=gqa, b=b.const('f64', 2 * BC_T + 1), offset=u + 'mo')
+    fb.label(u + 'gt')
     ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW), fb.dyn(fac))
     fb.op('JNull', reg=ov, offset=u + 'mo')
     fb.op('SafeCast', dst=own, src=ov)
