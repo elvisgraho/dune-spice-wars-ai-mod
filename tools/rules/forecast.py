@@ -142,6 +142,8 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('bool'), cx.t('hl.types.ArrayObj')],
             cx.t('f64'))
     b = B(fb)
+    from rules import cost  # lazy: rules.cost imports the log helpers of rules.common
+    t0 = cost.start(fb, cx)
     res = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=res, src=b.const('f64', FC_NONE))
     guard = fb.try_()
@@ -350,6 +352,7 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('SDiv', dst=res, a=ours, b=theirs)
     fb.label('end')
     fb.end_try(guard)
+    cost.stop(fb, b, cx, 'hook.forecast_c' if contest else 'hook.forecast', t0)
     fb.op('Ret', ret=res)
     return fb.build()
 

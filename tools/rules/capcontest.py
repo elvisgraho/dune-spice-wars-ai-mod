@@ -67,7 +67,7 @@ def pa_near(fb, b, cx, ld, ve, v, dst):
     fb.op('SafeCast', dst=lim, src=ccd)
     fb.op('JSGt', a=lim, b=b.const('f64', CAP_PA_FIN_D), offset=u + 'x')
     fb.label(u + 'f')
-    _peace_ok(fb, b, cx, ld, v, u + 'x')
+    _peace_ok(fb, b, cx, ld, v, u + 'x', pub=True)
     vs = b.call('ent.Faction.getVillages', ld)
     fb.op('JNull', reg=vs, offset=u + 'x')
     k = fb.reg(cx.t('i32'))

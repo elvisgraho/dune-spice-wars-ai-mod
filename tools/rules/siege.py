@@ -80,11 +80,20 @@ def emit_fc_bar(fb, b, cx, fac, kind, fcbar):
     fb.label(done)
 
 
-def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing, pool=None, kind=None, pool_t=None):
+def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing, pool=None, kind=None, pool_t=None, pub=False):
     """`fcr` = our forecast ratio at the enemy village `s_e` over the window `fct` (rules/forecast.py: every army of ours that can
     be there in time vs the owner's armies, turrets and militia), `fco` / `fcth` its two sides with the joint press (rules/joint.py:
     the other plan members pressing this village count on our side) added: the launch gate 1d and the Annex pick's power drop
-    read the same number. Jumps to `missing` when the forecast left no sides. `pool_t` (register): the pool's own time limit when it differs from the window `fct` of the sides (the pool is every army in time within it, counted in full by the forecast). `pool` (register): receives the armies list; `kind` = the siege kind String register (None: Annex)."""
+    read the same number. Jumps to `missing` when the forecast left no sides. `pool_t` (register): the pool's own time limit when it differs from the window `fct` of the sides (the pool is every army in time within it, counted in full by the forecast). `pool` (register): receives the armies list; `kind` = the siege kind String register (None: Annex). With `pub=True`, performs no private field/claim, order, plan or coalition reads and jumps to `missing` (unknown)."""
+    if pub:
+        if pool is not None:
+            fb.op('Null', dst=pool)
+        zero = b.const('f64', 0)
+        fb.op('Mov', dst=fcr, src=zero)
+        fb.op('Mov', dst=fco, src=zero)
+        fb.op('Mov', dst=fcth, src=zero)
+        fb.op('JAlways', offset=missing)
+        return
     fcn = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=fcn)
     fct_true = fb.reg(cx.t('bool'))

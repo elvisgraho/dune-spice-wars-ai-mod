@@ -122,7 +122,9 @@ def build_bkill_tick(cx, helpers):
     st = _state(fb, b, cx)
     t = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(st, 'time'))
+    from rules import cost  # lazy: rules.cost imports the log helpers of rules.common
     _tick(fb, b, cx, t, BK_T, 'end')
+    cost.count(fb, b, cx, 'pass.bkill')
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=facs, offset='end')
     zero = b.const('f64', 0)
@@ -240,6 +242,7 @@ def build_bkill_tick(cx, helpers):
     fb.label('nlate')
     # rules/hegfinish.py: passive production + the next payable spice taxes + the captures that land in time (-1: failed)
     fb.op('Mov', dst=q, src=b.const('f64', -1))
+    cost.count(fb, b, cx, 'heg.fac')
     emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, q, H_WIN)
     # the estimate fails (-1) or finds no finish in ETA_MAX days (no payable tax and no passive production: nothing recurs): the
     # faction has no hegemony finish here; the leader's own days, if it is the leader, come from the position below (hv_far)
