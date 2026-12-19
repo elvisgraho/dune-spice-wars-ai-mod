@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from statistics import median
 
 DIMS = ('scenario', 'build', 'opposition', 'faction', 'seat', 'phase', 'route')
+COMBAT_DIMS = DIMS + ('opening_type', 'outcome_class')
 PHASES = ('attrition', 'muster', 'go', 'regroup')
 
 
@@ -110,17 +111,209 @@ def format_aggregate(groups):
     return lines
 
 
+def _session_key(rev):
+    return f"{(rev.get('source_sha256') or '?')[:16]}-s{rev.get('session')}"
+
+
+def _base_dims(rev, f):
+    ctx = rev.get('context') or {}
+    push_f = ((rev.get('push') or {}).get('faction') or {}).get(f) or {}
+    fin = ((rev.get('factions') or {}).get(f) or {}).get('finish') or {}
+    ph = (push_f.get('vs_leader') or {}).get('campaign_max_phase')
+    return {
+        'session': _session_key(rev),
+        'seed': ctx.get('seed'),
+        'faction': f,
+        'scenario': ctx.get('scenario') or 'unknown',
+        'build': (ctx.get('build') or 'unknown')[:10],
+        'opposition': _opposition(ctx),
+        'seat': 'slot' if ctx.get('seat') == f else 'other' if ctx.get('seat') else 'unknown',
+        'phase': PHASES[int(ph)] if ph is not None and 0 <= int(ph) < len(PHASES) else ('leader' if push_f.get('leader') else 'none'),
+        'route': fin.get('route') or 'unknown',
+    }
+
+
+def _dedup_revs(revs):
+    seen = {}
+    for rev in revs:
+        if not isinstance(rev, dict):
+            continue
+        key = (rev.get('source_sha256') or id(rev), rev.get('session'))
+        seen.setdefault(key, rev)
+    return list(seen.values())
+
+
+def aggregate_combat(revs, by=('faction', 'opening_type')):
+    """Group recurring combat openings and incidents by eligible matches, independent maps, and opening type.
+
+    Deduplicates reviews by (source_sha256, session) and counts each affected match and opening at most once,
+    so repeated log lines never increase priority or counts.
+    """
+    bad = [d for d in by if d not in COMBAT_DIMS]
+    if bad:
+        raise ValueError(f'unknown combat dimension {bad}; choose from {COMBAT_DIMS}')
+    base_dims = tuple(d for d in by if d in DIMS)
+    unique_revs = _dedup_revs(revs)
+
+    # Track eligible matches & independent maps per base_dims key
+    eligible_by_base = defaultdict(lambda: {'matches': set(), 'maps': set(), 'unknown_map_matches': set()})
+    groups = defaultdict(lambda: {
+        'base_key': None, 'matches_with_opening': set(), 'maps_with_opening': set(),
+        'unknown_map_matches': set(), 'openings': set(), 'confirmed_openings': set(),
+        'incidents': defaultdict(lambda: {
+            'matches': set(), 'maps': set(), 'unknown_map_matches': set(),
+            'openings': set(), 'lost_pr': [], 'elapsed_s': [],
+        }),
+    })
+
+    for rev in unique_revs:
+        combat = rev.get('combat')
+        if not combat:
+            continue
+        sk = _session_key(rev)
+        facs = list(combat.get('factions') or ())
+        for f in (rev.get('factions') or ()):
+            if f not in facs:
+                facs.append(f)
+        dims_by_f = {}
+        for f in facs:
+            bd = _base_dims(rev, f)
+            dims_by_f[f] = bd
+            bk = tuple(bd[d] for d in base_dims)
+            eb = eligible_by_base[bk]
+            eb['matches'].add(sk)
+            if bd['seed'] is not None:
+                eb['maps'].add(bd['seed'])
+            else:
+                eb['unknown_map_matches'].add(sk)
+
+        for op in combat.get('openings') or ():
+            f = op.get('actor')
+            if not f:
+                continue
+            bd = dims_by_f.get(f) or _base_dims(rev, f)
+            rec = dict(bd, opening_type=op.get('opening_type') or 'unknown',
+                       outcome_class=op.get('outcome_class') or 'unknown')
+            gk = tuple(rec[d] for d in by)
+            bk = tuple(bd[d] for d in base_dims)
+            g = groups[gk]
+            g['base_key'] = bk
+            g['matches_with_opening'].add(sk)
+            if bd['seed'] is not None:
+                g['maps_with_opening'].add(bd['seed'])
+            else:
+                g['unknown_map_matches'].add(sk)
+            okey = op.get('opening_key') or f"{sk}:{f}:{op.get('target_id')}:{op.get('opening_seq')}"
+            g['openings'].add(okey)
+            m = op.get('measures') or {}
+            if m.get('owner_became_actor') or (m.get('neutral_observed') and not m.get('fallback_action_omitted')) \
+                    or m.get('confirmed_removal') is True or m.get('outcome_state') == 'destroyed' \
+                    or m.get('elimination_confirmed'):
+                g['confirmed_openings'].add(okey)
+
+        for f, incs in (combat.get('incidents_by_faction') or {}).items():
+            bd = dims_by_f.get(f) or _base_dims(rev, f)
+            bk = tuple(bd[d] for d in base_dims)
+            # Deduplicate incidents per (opening_key, incident_kind) so repeated lines never inflate counts
+            seen_oi = set()
+            for inc in incs:
+                ik = inc.get('incident_kind') or 'unknown'
+                okey = inc.get('opening_key') or f"{sk}:{f}:{ik}"
+                if (okey, ik) in seen_oi:
+                    continue
+                seen_oi.add((okey, ik))
+                rec = dict(bd, opening_type=inc.get('opening_type') or 'unknown',
+                           outcome_class=inc.get('outcome_class') or 'unknown')
+                gk = tuple(rec[d] for d in by)
+                g = groups[gk]
+                g['base_key'] = bk
+                g['matches_with_opening'].add(sk)
+                if bd['seed'] is not None:
+                    g['maps_with_opening'].add(bd['seed'])
+                else:
+                    g['unknown_map_matches'].add(sk)
+                iv = g['incidents'][ik]
+                iv['matches'].add(sk)
+                if bd['seed'] is not None:
+                    iv['maps'].add(bd['seed'])
+                else:
+                    iv['unknown_map_matches'].add(sk)
+                iv['openings'].add(okey)
+                cost = inc.get('cost') or {}
+                if isinstance(cost.get('lost_pr'), (int, float)):
+                    iv['lost_pr'].append(cost['lost_pr'])
+                if isinstance(cost.get('elapsed_s'), (int, float)):
+                    iv['elapsed_s'].append(cost['elapsed_s'])
+
+    out = []
+    for key in sorted(groups, key=lambda k: tuple(str(x) for x in k)):
+        g = groups[key]
+        eb = eligible_by_base[g['base_key']]
+        ranked_incs = []
+        for ik, iv in g['incidents'].items():
+            risk = (max(iv['lost_pr']) if iv['lost_pr'] else 0.0) + (max(iv['elapsed_s']) / 600.0 if iv['elapsed_s'] else 0.0)
+            ranked_incs.append({
+                'incident_kind': ik,
+                'affected_matches': len(iv['matches']),
+                'eligible_matches': len(eb['matches']),
+                'independent_maps': len(iv['maps']),
+                'unknown_map_matches': len(iv['unknown_map_matches']),
+                'distinct_openings': len(iv['openings']),
+                'lost_pr': _stat(iv['lost_pr']),
+                'elapsed_s': _stat(iv['elapsed_s']),
+                '_rank': (len(iv['matches']), len(iv['maps']), round(risk, 3), len(iv['openings'])),
+            })
+        ranked_incs.sort(key=lambda x: (-x['_rank'][0], -x['_rank'][1], -x['_rank'][2], -x['_rank'][3], x['incident_kind']))
+        incidents_clean = [{k: v for k, v in x.items() if k != '_rank'} for x in ranked_incs]
+        out.append({
+            'key': dict(zip(by, key)),
+            'eligible_matches': len(eb['matches']),
+            'eligible_independent_maps': len(eb['maps']),
+            'matches_with_opening': len(g['matches_with_opening']),
+            'independent_maps': len(g['maps_with_opening']),
+            'unknown_map_matches': len(g['unknown_map_matches']),
+            'openings': len(g['openings']),
+            'confirmed_openings': len(g['confirmed_openings']),
+            'incidents': incidents_clean,
+        })
+    return out
+
+
+def format_combat_aggregate(groups):
+    lines = []
+    for g in groups:
+        k = ', '.join(f'{a} {b}' for a, b in g['key'].items())
+        incs = '; '.join(
+            f'{x["incident_kind"]} {x["affected_matches"]}/{x["eligible_matches"]} matches '
+            f'({x["independent_maps"]} maps, {x["distinct_openings"]} openings)'
+            for x in g['incidents']
+        ) or 'none'
+        lines.append(
+            f'{k}: {g["matches_with_opening"]}/{g["eligible_matches"]} eligible matches, '
+            f'{g["independent_maps"]} independent maps ({g["unknown_map_matches"]} unknown-map), '
+            f'{g["confirmed_openings"]}/{g["openings"]} confirmed openings | incidents: {incs}'
+        )
+    return lines
+
+
 def main(argv=None):
-    """python tools/strategyagg.py [--cache DIR] [--by DIM ...]: print the groups of the cached reviews."""
+    """python tools/strategyagg.py [--cache DIR] [--by DIM ...] [--combat]: print the groups of the cached reviews."""
     import argparse
     import strategyreview
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--cache', default=str(strategyreview.CACHE_DIR))
-    ap.add_argument('--by', nargs='+', default=['faction', 'route'], choices=DIMS)
+    ap.add_argument('--by', nargs='+', default=None)
+    ap.add_argument('--combat', action='store_true', help='group recurring combat openings and incidents')
     args = ap.parse_args(argv)
     revs = list(strategyreview.load_cached(args.cache).values())
-    print(f'{len(revs)} cached sessions (analyzer {strategyreview.ANALYZER_VERSION}); pattern findings, not a verdict on AI quality, no ranking')
-    print('\n'.join(format_aggregate(aggregate(revs, tuple(args.by)))))
+    if args.combat:
+        by = tuple(args.by or ('faction', 'opening_type'))
+        print(f'{len(revs)} cached sessions (analyzer {strategyreview.ANALYZER_VERSION}); combat openings by eligible matches, independent maps, and opening type')
+        print('\n'.join(format_combat_aggregate(aggregate_combat(revs, by))))
+    else:
+        by = tuple(args.by or ('faction', 'route'))
+        print(f'{len(revs)} cached sessions (analyzer {strategyreview.ANALYZER_VERSION}); pattern findings, not a verdict on AI quality, no ranking')
+        print('\n'.join(format_aggregate(aggregate(revs, by))))
     return 0
 
 

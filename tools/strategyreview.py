@@ -24,16 +24,20 @@ import json
 import math
 from pathlib import Path
 
+import combatreview
 import logdata
 import matchoutcome
 import strategypairs
 import strategyagg
 import strategypush
 
-REVIEW_VERSION = 4   # bump on any change of what this module returns
-# The cache key: this module's version plus the versions of the two tools whose output the review embeds, so a change of
-# either's content invalidates cached reviews (cached files of another key are ignored).
-ANALYZER_VERSION = f'{REVIEW_VERSION}.p{strategypairs.VERSION}.m{matchoutcome.VERSION}.u{strategypush.VERSION}'
+REVIEW_VERSION = 5   # bump on any change of what this module returns
+# The cache key: this module's version plus the versions of the embedded tools, so a change of
+# any tool's content invalidates cached reviews (cached files of another key are ignored).
+ANALYZER_VERSION = (
+    f'{REVIEW_VERSION}.p{strategypairs.VERSION}.m{matchoutcome.VERSION}'
+    f'.u{strategypush.VERSION}.c{combatreview.VERSION}'
+)
 DAY_S = 30            # game s per game day (rules/bkstate.DAY of the pinned build); assumed, no row states it
 H_WIN = 30000         # Hegemony score of a Hegemony win (rules/bkill.H_WIN)
 NONE_DAYS = 999       # the rows' "no finish / no estimate" days
@@ -857,12 +861,16 @@ def review(session_rows, session=1, source_sha256=None, schema=None, launch=None
     windows = [ep for ep in episodes if ep['objective'] != 'lead']
     assessed = [ep for ep in windows if ep['label'] != 'unknown']
     push = strategypush.analyze(cut_rows, race.factions, outcome, final_g, race.camp, race.forced, race.force_failed) if final_g is not None else None
+    combat = combatreview.analyze(cut_rows, session=session, source_sha256=source_sha256, factions=race.factions,
+                                  outcome=outcome, ai_off=ai_off, day_s=DAY_S)
+    for f, d in lines.items():
+        d['confirmed_effects'] = combat['confirmed_by_faction'].get(f, [])
     setup = (launch or {}).get('setup') or {}
     context = {'cohort': rec.get('cohort'), 'scenario': (launch or {}).get('scenario_name'),
                'build': ((launch or {}).get('git') or {}).get('revision'), 'build_dirty': ((launch or {}).get('git') or {}).get('dirty'),
                'seat': setup.get('slot_faction'), 'opposition': {f: c for f, c in (setup.get('controls') or {}).items()},
                'seed': setup.get('seed'), 'decision_record': any(r.get('e') == 'vdec' for r in cut_rows)}
-    rev = {'analyzer_version': ANALYZER_VERSION, 'push': push, 'context': context, 'session': session, 'source_sha256': source_sha256, 'available': bool(race.factions),
+    rev = {'analyzer_version': ANALYZER_VERSION, 'push': push, 'combat': combat, 'context': context, 'session': session, 'source_sha256': source_sha256, 'available': bool(race.factions),
            'result': outcome, 'coverage': _coverage(usable, session_rows, outcome, race, cut_rows, ai_off, launch),
            'factions': lines, 'timeline': race.timeline, 'pending': _pending(race, final_g, outcome),
            'episodes': [{k: v for k, v in ep.items() if k not in ('first', 'last', 'orders')} | {'forecast_first': ep['first']['forecast']}
@@ -945,6 +953,8 @@ def attach_comparison(rev, others):
         rev['comparison'] = {'source_sha256': o.get('source_sha256'), 'session': o.get('session'), 'max_phase': k[0],
                              'min_target_life': -k[1], 'outcome': o['result']['category'],
                              'caveat': 'scenario, build and settings equivalence not verified'}
+    if rev.get('combat'):
+        combatreview.attach_cross_match_comparisons(rev['combat'], others)
     return rev
 
 
@@ -1030,6 +1040,7 @@ def short(rev):
     push = rev.get('push')
     push_lines = [strategypush.push_line(d, push['window']) for d in push['faction'].values()] if push else []
     ledger_lines = [strategypush.ledger_line(f, push['ledger'].get(f, [])) for f in push['faction']] if push else []
+    combat_lines = combatreview.format_short_lines(rev.get('combat'))
     window_lines = []
     for ep in rev['episodes']:
         if ep['objective'] == 'lead':
@@ -1037,14 +1048,16 @@ def short(rev):
         st = ep.get('stall')
         window_lines.append(f'Window {ep["faction"]} {ep["objective"]} vs {ep["target"]} {_fmt_g(ep["g0"])}-{_fmt_g(ep["g1"])}: {ep["label"]}; '
                             + (f'stalled at {st["stage"]} ({st["status"]}): {st["basis"]}' if st else 'no stall stage for this objective'))
-    return {'result': result, 'factions': lines, 'push': push_lines, 'ledger': ledger_lines, 'window_list': window_lines, 'pairs': pair_lines, 'turning_points': tps, 'comparison': comparison, 'next': nexte,
+    return {'result': result, 'factions': lines, 'push': push_lines, 'ledger': ledger_lines, 'combat': combat_lines,
+            'window_list': window_lines, 'pairs': pair_lines, 'turning_points': tps, 'comparison': comparison, 'next': nexte,
             'windows': f'Windows: {c["raw_checks"]} raw checks, {c["distinct_windows"]} distinct, {c["assessed_windows"]} assessed, '
                        f'{c["feasible_windows"]} supported, {c["blocked_windows"]} blocked, {c["unresolved"]} unknown.'}
 
 
 def format_short(rev):
     s = short(rev)
-    return '\n'.join([s['result'], *s['factions'], *s['push'], *s['ledger'], *(f'Pair {x}' for x in s['pairs']),
+    return '\n'.join([s['result'], *s['factions'], *s['push'], *s['ledger'], *s.get('combat', []),
+                      *(f'Pair {x}' for x in s['pairs']),
                       *(f'Turning point {i}: {t}' for i, t in enumerate(s['turning_points'], 1)),
                       s['windows'], *s['window_list'], s['comparison'], s['next']])
 
@@ -1113,4 +1126,6 @@ def summarize_cache(cache_dir=CACHE_DIR, by=('faction', 'route')):
     return {'sessions': len(revs), 'outcomes': dict(Counter(r['result']['category'] for r in revs)),
             'intervention_windows': windows, 'assessed': assessed,
             'stall_stages': {k: {'windows': v['windows'], 'sessions': len(v['sessions'])} for k, v in stages.items()},
-            'groups': strategyagg.aggregate(revs, by), 'by': list(by)}
+            'groups': strategyagg.aggregate(revs, by),
+            'combat_groups': strategyagg.aggregate_combat(revs),
+            'by': list(by)}
