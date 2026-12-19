@@ -4,14 +4,16 @@ a row, a map or a register it writes, and every wrapper returns the original's r
 the funding decision (below).
 
 Funding the leader (docs/AI-POLICY.md "Trade funding", `_leader_gate`): a faction whose victory response (`vobj`)
-is intervene, disrupt or deny on a leader (`vtgt`) does not send (`sendTrade` wrapper: the original is not called, the
-result is `CannotProposeToFaction("leader")`, vanilla's doTrade ignores it; the construct has one String
-parameter, and a MakeEnum with another argument count crashes the JIT at load) and does not accept (`confirmTrade` wrapper: the
-vanilla refusal `refuseTrade` replaces the confirm) a resource deal with that leader that gives it what its nearest
-finish needs (`bkrt`: Spice and Influence for a Hegemony route, Influence for the Governor route, Solari for CHOAM),
-unless what we get is Spice while a tax is due within `LEAD_TAX_D` days and our stock is under its cost. A deal with
-a treaty (peace bundles, rules/peace.py) is never looked at. Row `dlead` (after the `dsend` / `dans` row of the same
-call) says what was fed, the route, our response, the verdict and whether the deficit exception applied.
+is intervene, disrupt or deny on a leader (`vtgt`, or the State's nearest finish `bkn` within `SOON_FEED_D` days), or
+that trails a late racer (`>= LATE_KEEP * LATE_HEG` hegemony), does not send (`sendTrade` wrapper: the original is not
+called, the result is `CannotProposeToFaction("leader")`, vanilla's doTrade ignores it; the construct has one String
+parameter, and a MakeEnum with another argument count crashes the JIT at load) and does not accept (`confirmTrade`
+wrapper: the vanilla refusal `refuseTrade` replaces the confirm) any resource deal giving that leader a tradable
+resource (`FEED_RES`: Spice, Influence, Solari, Intel, Plascrete, Water) or an economic/diplomatic agreement
+(`FEED_AGREEMENTS`), unless what we get is Spice while a tax is due within `LEAD_TAX_D` days and our stock is under its
+cost. Peace / safety treaties (`ImproveRelations`, `ForcePeace`, `AssassinationTreaty`; rules/peace.py) are never looked
+at. Row `dlead` (after the `dsend` / `dans` row of the same call) says what was fed, the route, our response, the verdict
+and whether the deficit exception applied.
 
 The engine's transaction methods are the only places every path goes through, so each is wrapped at all its direct
 call sites (vanilla's, ours, the UI's), the original called outside any trap:
@@ -79,9 +81,10 @@ BREAK = 'logic.state.DiplomacyManager.breakTreaty'
 STAT = 'logic.state.State.setDiplomaticStatus'
 WAR, START, END = 'logic.state.DiplomacyManager.declareWar', 'logic.state.DiplomacyManager.startTreaty', \
     'logic.state.DiplomacyManager.endTreaty'
-# Funding the leader (docs/AI-POLICY.md "Trade funding"): per resource, the leader routes (map `bkrt`) whose nearest finish
-# it feeds: Spice pays the Hegemony tax (+1000), Influence buys Annex (peaceful) and council votes, Solari buys CHOAM shares.
-FEED = (('Spice', ('heg',)), ('Influence', ('heg', 'gov')), ('Solari', ('choam',)))
+# Funding the leader (docs/AI-POLICY.md "Trade funding"): any tradable resource or economic/diplomatic agreement we give
+# a gated leader or late racer is refused unless what we get closes our own Spice tax shortage (`dfc`).
+FEED_RES = ('Spice', 'Influence', 'Solari', 'Intel', 'Plascrete', 'Water')
+FEED_AGREEMENTS = ('TradeAgreement', 'ResearchAgreement', 'PoliticalAgreement')
 LEAD_RESP = ('intervene', 'disrupt', 'deny')  # our responses that target a leader (map `vobj`; lead / accelerate / none do not)
 LEAD_REFUSE = 'CannotProposeToFaction'        # the EReason a refused send returns (vanilla's doTrade ignores it)
 SOON_FEED_D = 40                              # days: the State's nearest finish this near is a leader we do not fund (not measured; Fremen sat at 26-30 for the four sales of killplan 070433)
@@ -214,15 +217,6 @@ def _make_reason(fb, cx, fn, name, dst, *args):
     fb.op('MakeEnum', dst=dst, construct=k, args=list(args))
 
 
-def _is(fb, b, cx, s, name):
-    """Bool register: String `s` equals `name`."""
-    r, skip = _false(fb, cx), _uid('dis')
-    fb.op('JNotEq', a=b.call('String.__compare', s, fb.dyn(fb.string(name))), b=b.const('i32', 0), offset=skip)
-    fb.op('Bool', dst=r, value=True)
-    fb.label(skip)
-    return r
-
-
 def _has_res(fb, b, cx, text, name, nd):
     """i32 register: position of resource `name` in a trade list's Std.string text (`{qty : 5, res : Spice}`), -1 when
     absent. A list holds only entries of qty > 0 (TradeManager.addResource)."""
@@ -230,13 +224,14 @@ def _has_res(fb, b, cx, text, name, nd):
 
 
 def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
-    """Decide whether the deal `trd` between faction `us` (the one deciding) and `they` funds the leader our victory
-    response targets (docs/AI-POLICY.md "Trade funding"). `give` / `get` name the trade side that leaves / reaches us
-    ('sendRes' / 'receiveRes' on a send, the reverse on an answer). Sets `fed` (Dyn: the resource, null = the deal does not
-    fund the leader), `rt` (the leader's route), `rsp` (our response), `dfc` (true: what we get closes our own Spice
-    shortage, the deal stands) and `deny` (true: refuse). Fail-open: any null or throw leaves `deny` false. Run it in
-    its own trap. A deal with a treaty (peace bundle: rules/peace.py) is not looked at; a vanilla faction, a human and
-    a faction whose response does not target `they` neither (no entry in `vobj` / `vtgt`)."""
+    """Decide whether the deal `trd` between faction `us` (the one deciding) and `they` funds a leader our victory
+    response targets or a late racer we trail (docs/AI-POLICY.md "Trade funding"). `give` / `get` name the trade side
+    that leaves / reaches us ('sendRes' / 'receiveRes' on a send, the reverse on an answer). Sets `fed` (Dyn: the
+    resource or agreement, null = the deal does not fund the leader), `rt` (the leader's route, when known), `rsp` (our
+    response), `dfc` (true: what we get closes our own Spice shortage, the deal stands) and `deny` (true: refuse).
+    Fail-open: any null or throw leaves `deny` false. Run it in its own trap. Peace / safety treaties
+    (`ImproveRelations`, `ForcePeace`, `AssassinationTreaty`; rules/peace.py) are not looked at; a vanilla faction, a
+    human and a non-leader / non-racer partner neither."""
     end, found, nod = _uid('ldx'), _uid('ldf'), _uid('ldn')
     nd = _nul(fb, cx.t('dyn'))
     zero = b.const('i32', 0)
@@ -244,13 +239,6 @@ def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
         fb.op('JNull', reg=r_, offset=end)
     fb.op('JEq', a=us, b=they, offset=end)
     vanilla_gate(fb, b, us, end)
-    k = fb.reg(cx.t('i32'))
-    for side in ('sendRes', 'receiveRes'):  # no treaty on either side
-        tl, skip = fb.get(trd, side, 'treaties', 'length'), _uid('ldt')
-        fb.op('JNull', reg=tl, offset=skip)
-        fb.op('SafeCast', dst=k, src=tl)
-        fb.op('JSGt', a=k, b=zero, offset=end)
-        fb.label(skip)
     # the leader is the one we deal with: the one our response targets, or the State-wide nearest finish (`bkn`, the faction
     # every other rule reads as the race's leader) once it is within SOON_FEED_D days (killplan 070433: our plan named Atreides
     # until g4030 while Fremen, `soon` from g3310 at 26-30 days, bought four Influence offers and won)
@@ -294,29 +282,47 @@ def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
     fb.op('Bool', dst=rac, value=True)
     fb.label(race_hit)
     rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ROUTE_NAME), fb.dyn(they))
-    route, rnone, rgot = fb.reg(cx.t('String')), _uid('ldz'), _uid('ldw')
+    rnone, rgot = _uid('ldz'), _uid('ldw')
     fb.op('JNull', reg=rv, offset=rnone)
-    fb.op('Mov', dst=route, src=b.cast(rv, 'String'))
+    fb.op('Mov', dst=rt, src=fb.dyn(b.cast(rv, 'String')))
     fb.op('JAlways', offset=rgot)
     fb.label(rnone)
-    fb.op('JFalse', cond=rac, offset=end)
-    fb.op('Mov', dst=route, src=fb.string('heg'))
+    fb.op('JFalse', cond=rac, offset=rgot)
+    fb.op('Mov', dst=rt, src=fb.dyn(fb.string('heg')))
     fb.label(rgot)
-    fb.op('Mov', dst=rt, src=fb.dyn(route))
-    on = {nm: _is(fb, b, cx, route, nm) for nm in ('heg', 'choam', 'gov')}
-    nrh = _uid('ldk')
-    fb.op('JFalse', cond=rac, offset=nrh)
-    fb.op('Bool', dst=on['heg'], value=True)  # a late racer's Hegemony route is open whatever its nearest finish is
-    fb.label(nrh)
+    # Treaties: peace / safety / mixed treaty bundles stay with rules/peace.py and vanilla; pure economic / diplomatic
+    # agreements (Trade / Research / Political) with a gated leader or late racer are refused here.
+    k = fb.reg(cx.t('i32'))
+    has_t = _false(fb, cx)
+    agr_fed = _nul(fb, cx.t('String'))
+    for side in ('sendRes', 'receiveRes'):
+        tl, skip = fb.get(trd, side, 'treaties', 'length'), _uid('ldt')
+        fb.op('JNull', reg=tl, offset=skip)
+        fb.op('SafeCast', dst=k, src=tl)
+        fb.op('JSLte', a=k, b=zero, offset=skip)
+        fb.op('Bool', dst=has_t, value=True)
+        tx = b.call('$Std.string', fb.get(trd, side, 'treaties'))
+        fb.op('JNull', reg=tx, offset=end)
+        aok = _uid('lda')
+        for anm in FEED_AGREEMENTS:
+            anx = _uid('ldm')
+            fb.op('JNotEq', a=b.call('String.__compare', tx, fb.dyn(fb.string(f'[{anm}]'))), b=zero, offset=anx)
+            fb.op('Mov', dst=agr_fed, src=fb.string(anm))
+            fb.op('JAlways', offset=aok)
+            fb.label(anx)
+        fb.op('JAlways', offset=end)
+        fb.label(aok)
+        fb.label(skip)
+    noagr = _uid('ldna')
+    fb.op('JFalse', cond=has_t, offset=noagr)
+    fb.op('Mov', dst=fed, src=fb.dyn(agr_fed))
+    fb.op('JAlways', offset=found)
+    fb.label(noagr)
     gt = b.call('$Std.string', fb.get(trd, give, 'list'))
     fb.op('JNull', reg=gt, offset=end)
-    for res, routes in FEED:  # what we give that the leader's nearest finish needs
-        nx, yes = _uid('ldq'), _uid('ldy')
+    for res in FEED_RES:  # any tradable resource we give a gated leader or late racer (matches 125941 / 120413: Intel & Plascrete)
+        nx = _uid('ldp')
         fb.op('JSLt', a=_has_res(fb, b, cx, gt, res, nd), b=zero, offset=nx)
-        for rn in routes:
-            fb.op('JTrue', cond=on[rn], offset=yes)
-        fb.op('JAlways', offset=nx)
-        fb.label(yes)
         fb.op('Mov', dst=fed, src=fb.dyn(fb.string(res)))
         fb.op('JAlways', offset=found)
         fb.label(nx)
