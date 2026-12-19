@@ -643,8 +643,10 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     mb = b.call('ent.Faction.get_mainBase', x)
     fb.op('JNull', reg=mb, offset=skip)
     fb.op('Mov', dst=me, src=mb)
+    from rules import cost as cost_mod  # lazy: avoid shadowing the `cost` f64 register below
     vl = b.field(st, 'villages')
     fb.op('JNull', reg=vl, offset=skip)
+    cost_mod.count(fb, b, cx, 'heg.scan.pub' if pub else 'heg.scan.own')
     stock, aprod, cum, bd, d, cost, tmin, days = (fb.reg(cx.t('f64')) for _ in range(8))
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', x, b.const('i32', 6)))
     fb.op('Mov', dst=aprod, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', 6)))
@@ -766,6 +768,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Bool', dst=mil_ok, value=False)
         _peace_ok(fb, b, cx, x, w, lp, pub=pub)  # blocked militarily and peacefully: skip before ranking
         fb.label(vmd)
+        cost_mod.count(fb, b, cx, 'heg.cand.pub' if pub else 'heg.cand.own')
         # public: no raw Authority stock in candidate choice (slot days below use VH_STK)
         vnoa, vh2, nm_, ok2, occ2 = (_uid(p_) for p_ in ('vhna', 'vhn2', 'vhnm', 'vhok', 'vhoc'))
         fb.op('Mov', dst=d, src=b.const('f64', 10 ** 9))
@@ -839,6 +842,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
             fb.label(pw_nb + 'n')
             fb.op('Mov', dst=pw_bar, src=_ratio(fb, b, SIEGE_KEEP_BAR))
             fb.label(pw_fc)
+            cost_mod.count(fb, b, cx, 'heg.pw')
             emit_fc_ratio(fb, b, cx, helpers, x, we, pw_t, pw_r, pw_o, pw_h, pw_ok, pub=False)  # no reading: it stays
             fb.op('JSGte', a=pw_r, b=pw_bar, offset=pw_ok)
             b.call('haxe.ds.ObjectMap.set', pwf, fb.dyn(we), fb.dyn(t))
@@ -1093,7 +1097,9 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     tax = _heg_val(fb, b, cx, x, 'ImperialTaxPaid', VH_TAX)
     _drop_landed(fb, b, cx, x)  # before the scan throttle: a landing forces the scan below
     _charge_uhq(fb, b, cx, x, st)  # every pass (the scan below brings the ledger forward by income, then reads it)
+    from rules import cost  # lazy: rules.cost imports the log helpers of rules.common
     _throttle(fb, b, cx, 'vhscan', x, VH_T, scan_done)
+    cost.count(fb, b, cx, 'heg.scan')
     _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv)  # x's own picture (its orders count)
     _scan_captures(fb, b, cx, helpers, x, st, t, scan_done, vv, pub=True)  # the public picture (no order read)
     fb.label(scan_done)
@@ -1184,6 +1190,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     zero = b.const('f64', 0)
     f0, f1 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     # past the listed slots the captures go on (`_tail`; own picture from its last slot, public below)
+    t_fin = cost.start(fb, cx)
     tail_o = _tail(fb, b, cx, x, cd, vv, '')
     _bisect(fb, b, cx, h, pr, tt, cd, [zero] * len(cd), win, f0, tax)  # without any capture
     _bisect(fb, b, cx, h, pr, tt, cd, am, win, f1, tax, tail_o)  # with those that land in time
@@ -1205,6 +1212,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         fb.label(ons_)
     fg = fb.reg(cx.t('f64'))
     _bisect(fb, b, cx, h, pr, tt, cp, ap, win, fg, tax, _tail(fb, b, cx, x, cp, vv, 'p'))
+    cost.stop(fb, b, cx, 'heg.finish', t_fin)
     fb.op('Mov', dst=fin, src=fg)
     # what the finish depends on: the taxes and captures landed by it, the captures it dropped
     tn, cn, cm_ = (fb.reg(cx.t('i32')) for _ in range(3))

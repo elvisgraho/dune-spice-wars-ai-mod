@@ -23,6 +23,8 @@ def build_field(cx, helpers):
     gu = cx.fn('logic.ai.AIUnits.getUnits')
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('String')], cx.t('hl.types.ArrayObj'))
     b = B(fb)
+    from rules import cost  # lazy: rules.cost imports the log helpers of rules.common
+    t0 = cost.start(fb, cx)
     res = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=res)
     guard = fb.try_()
@@ -63,5 +65,6 @@ def build_field(cx, helpers):
     fb.op('Mov', dst=res, src=out)
     fb.label('end')
     fb.end_try(guard)
+    cost.stop(fb, b, cx, 'hook.field', t0)
     fb.op('Ret', ret=res)
     return fb.build()

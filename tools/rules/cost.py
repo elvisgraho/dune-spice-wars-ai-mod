@@ -23,6 +23,12 @@ Measured sections (names in the row; a repeated name gets `#2`, ...):
   section that wrote it.
 - `redir.<vanilla function>`: a rule wrapper vanilla calls through `_redirect` (rules/common.py), inclusive of any rule it
   calls.
+- counter-only slots (`cost.count`, no clock read so `us` stays 0): `pass.bkill` (actual observation passes after
+  throttle), `heg.fac` (living factions evaluated), `heg.scan` / `heg.scan.own` / `heg.scan.pub` (actual capture scans
+  after `VH_T` throttle), `heg.cand.own` / `heg.cand.pub` (eligible candidates ranked), `heg.pw` (candidates reaching
+  the power/field/forecast test). Timed sub-sections: `heg.finish` (`_bisect` finish calculation), `hook.field`
+  (`aimod_field`), `hook.forecast` / `hook.forecast_c` (`aimod_forecast`). No new shared global ObjectMaps are added:
+  all slots are pairs of `f64` globals owned by `_slots(cx)`, flushed and zeroed every `COST_T` game s.
 Sections nest (a rule's `log` time is inside its slot, a chain rule's redirected helper inside the chain), so slots do not
 add up; `tick`, `vanilla.updateBlockers`, `aware.scan` and the `obs.*` slots are disjoint from each other.
 
@@ -87,6 +93,17 @@ def now(fb, cx):
     t = fb.reg(cx.t('f64'))
     fb.op('Call0', dst=t, fun=build_clock(cx))
     return t
+
+
+def count(fb, b, cx, name):
+    """Counter-only slot `name`: calls += 1 (no clock read; `us` stays 0). No-op when COST_LOG is off."""
+    if not enabled():
+        return
+    _gs, gn = slot(cx, name)
+    n = fb.reg(cx.t('f64'))
+    fb.op('GetGlobal', dst=n, **{'global': gn})
+    fb.op('Add', dst=n, a=n, b=b.const('f64', 1))
+    fb.op('SetGlobal', src=n, **{'global': gn})
 
 
 def acc(fb, b, cx, name, d):
