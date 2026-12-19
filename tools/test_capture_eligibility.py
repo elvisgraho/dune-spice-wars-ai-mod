@@ -13,7 +13,8 @@ import json
 import unittest
 from pathlib import Path
 
-from campaign_probe import Arr, Obj, Probe
+from campaign_probe import Obj, Probe
+from test_emitted_sections_run import Arr
 from rules.annex.eligibility import PEACE_BLOCK_TRAITS, TARGET_BLOCK_TRAITS
 from rules.hegfinish import VH_FREE, VH_PKM, VH_VIL
 
