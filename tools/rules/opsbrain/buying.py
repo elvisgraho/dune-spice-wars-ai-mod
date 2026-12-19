@@ -186,13 +186,15 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idb))
     fb.op('JAlways', offset='as_d')
     fb.label('as_end')
-    # Defense Breaches reserve: the kit preparer (designate.kit_preparer) with Defense Breaches on offer (Landsraad 2, neither
-    # started nor held: the kit is wanted and missing) buys no other operation that leaves its Intel under the engine's quote
-    # of Defense Breaches. Killplan 590cda3d: the preparer sat at 39-260 Intel against the quote's 500 (+0.37/s) for the whole
-    # kit wait because 100 Intel operations (Gear Sabotage, Supply Drop, Sand Cloak ...) were bought as fast as it earned.
+    # Defense Breaches reserve: the kit preparer (designate.kit_preparer) with Defense Breaches unlocked (Landsraad 2) and
+    # neither started nor held (the kit is wanted and missing) buys no other operation that leaves its Intel under the engine's
+    # quote of Defense Breaches — including during muster before `due` (when MDefenseSabotage is withheld from `res` so vanilla
+    # does not buy it early, yet KIT_KEEP / KIT_NEED still bank Intel so the preparer hits `kit_gate` ready to buy immediately).
+    # Killplan 590cda3d: the preparer sat at 39-260 Intel against the quote's 500 (+0.37/s) for the whole kit wait because
+    # 100 Intel operations (Gear Sabotage, Supply Drop, Sand Cloak ...) were bought as fast as it earned.
     # Kept whatever the Intel: the kit itself (Administrative Burden, the other 500 Intel base-kill op, is held back like the
     # rest), Supply Drop (the campaign's, slots.py rule 3 cancels a held op to buy it), Cell Search (the answer to a detected
-    # assassination: Solari only) and Assassination (a valid use of Intel, never blocked)
+    # assassination: Solari only), Assassination (a valid use of Intel, never blocked), and Cease Fire while `due` is false.
     kri = fb.reg(cx.t('f64'))  # the reserve: the quote's Intel (0: no reserve this pass)
     fb.op('Mov', dst=kri, src=b.const('f64', 0))
     knm = _global_map(fb, b, cx, bks.KIT_NEED)  # the Intel the kit still lacks (tradegoods.py asks for it); gone unless set below
@@ -202,19 +204,29 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JFalse', cond=prep, offset='kr_end')
     kmm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=kmm, offset='kr_end')
+    # Scan getAvailableMissions (not `res`): when `due` is false, MDefenseSabotage was intentionally omitted from `keep` / `res`,
+    # so scanning `res` always saw kri=0 and made KIT_KEEP / KIT_NEED and the `due == False` MCeaseFire branch dead code.
+    kavm = b.call('logic.faction.MissionManager.getAvailableMissions', kmm)
+    fb.op('JNull', reg=kavm, offset='kr_end')
+    kavc = b.call('hl.types.ArrayObj.copy', kavm)  # the engine's mission arrays are shared statics
     kj = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kj, src=b.const('i32', 0))
     b.loop_head('kr_q')
-    fb.op('JSGte', a=kj, b=b.field(res, 'length'), offset='kr_qd')
-    elk = b.call('hl.types.ArrayObj.getDyn', res, kj)
+    fb.op('JSGte', a=kj, b=b.field(kavc, 'length'), offset='kr_qd')
+    elk = b.call('hl.types.ArrayObj.getDyn', kavc, kj)
     fb.op('Incr', dst=kj)
     fb.op('JNull', reg=elk, offset='kr_q')
-    idk = b.cast(fb.get(elk, 'inf', 'id'), 'String')
+    infk = fb.get(elk, 'inf')
+    fb.op('JNull', reg=infk, offset='kr_q')
+    idk = b.cast(fb.get(infk, 'id'), 'String')
     fb.op('JNull', reg=idk, offset='kr_q')
     fb.op('JNotEq', a=b.call('String.__compare', idk, fb.dyn(fb.string('MDefenseSabotage'))), b=b.const('i32', 0),
           offset='kr_q')
-    ckq = b.call('logic.faction.MissionManager.getMissionCost', kmm, fb.get(elk, 'inf'),
-                 b.cast(fb.get(elk, 'targetFaction'), 'ent.Faction'))
+    tfk = b.cast(fb.get(elk, 'targetFaction'), 'ent.Faction')
+    fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionLocked', kmm, infk, tfk), offset='kr_q')
+    fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionStarted', kmm, idk, tfk), offset='kr_q')
+    fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionComplete', kmm, idk, tfk), offset='kr_q')
+    ckq = b.call('logic.faction.MissionManager.getMissionCost', kmm, infk, tfk)
     fb.op('JNull', reg=ckq, offset='kr_qd')
     fb.op('Mov', dst=kri, src=b.call('$HTools.getResAmount', fb.string('Intel'), ckq))
     fb.label('kr_qd')
