@@ -5,6 +5,13 @@ its observation pass per faction. Passive net production + the next payable spic
 (docs/AI-POLICY.md "Hegemony finish", docs/LOG-CONTRACT.md)."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules.bkstate import DAY, ETA_MAX
+from rules.hegledger import (
+    PA_KIND, VH_OWNM, VH_PAID, VH_STK, VH_STT,
+    VH_AUTH_CAP as VH_AUTH_CAP, VH_UHQ as VH_UHQ,
+    _charge_uhq, _pa_auth_cost, _paid_annex,
+    emit_auth_wait, emit_ledger_advance, emit_ledger_charge_pa,
+    emit_ledger_owned_village, emit_ledger_unowned_village,
+)
 
 # ---- the Hegemony finish: passive rate + the next payable spice taxes + the captures that can land in time ----------
 def _heg_data():
@@ -60,134 +67,6 @@ def _village_value(fb, b, cx, ve, vv):
     return val
 
 
-def _pa_auth_cost(fb, b, cx, x, s, ability='PeacefullyAnnex'):
-    """f64 register = the Authority x really pays to Peaceful-Annex structure `s` (ent.Structure register): the Authority entry of the
-    engine's own `AbilityManager.getCost(PeacefullyAnnex, DisplayTarget.Structure(s))` (the Annex Authority x `VAnnexCostFactor`
-    x the faction's ability cost modifiers: Cultural Assimilation -20%), not `_annex_cost`. Killplan 20261218-100309: Marnit read
-    264 (`acand` c) against the 212 `pstart` took (0.803), so the public ledger fell 20-42 under `econ` `au` after every
-    purchase. 0 when the ability or its cost cannot be read (the caller keeps the Annex cost). `ability`: another ability id
-    (`_charge_uhq` prices `InstallUWHeadquarter` so)."""
-    fn = cx.fn('logic.faction.AbilityManager.getCost')
-    ft = cx.code.types[fn.type.value].definition
-    out, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=out, src=b.const('f64', 0))
-    done, head = _uid('vpd'), _uid('vpl')
-    abm = b.call('ent.Faction.get_abilities', x)
-    fb.op('JNull', reg=abm, offset=done)
-    data = fb.reg(cx.t('$Data'))
-    fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
-    inf = b.call('haxe.ds.StringMap.get', b.field(b.field(data, 'ability'), 'byId'), fb.string(ability))
-    fb.op('JNull', reg=inf, offset=done)
-    vinf = fb.reg(ft.args[1].value)  # the map's Dyn as getCost's virtual parameter (as orders.py reads a unit path)
-    fb.op('ToVirtual', dst=vinf, src=inf)
-    dt_t = cx.t('DisplayTarget')
-    names = [c.name.resolve(cx.code) for c in cx.code.types[dt_t].definition.constructs]
-    pdt = fb.reg(dt_t)
-    fb.op('MakeEnum', dst=pdt, construct=names.index('Structure'), args=[s])
-    nref = fb.reg(ft.args[3].value)
-    fb.op('Null', dst=nref)
-    arr = fb.reg(ft.ret.value)
-    fb.op('CallN', dst=arr, fun=fn.findex.value, args=[abm, vinf, pdt, nref])
-    fb.op('JNull', reg=arr, offset=done)
-    k = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=k, src=b.const('i32', 0))
-    b.loop_head(head)
-    fb.op('JSGte', a=k, b=b.field(arr, 'length'), offset=done)
-    e = b.call('hl.types.ArrayObj.getDyn', arr, k)
-    fb.op('Incr', dst=k)
-    rs = b.cast(fb.get(e, 'res'), 'String')
-    fb.op('JNull', reg=rs, offset=head)
-    fb.op('JNotEq', a=b.call('String.__compare', rs, fb.dyn(fb.string('Authority'))), b=b.const('i32', 0), offset=head)
-    qd = fb.get(e, 'qty')
-    fb.op('JNull', reg=qd, offset=head)
-    fb.op('SafeCast', dst=q, src=qd)
-    fb.op('Add', dst=out, a=out, b=q)
-    fb.op('JAlways', offset=head)
-    fb.label(done)
-    return out
-def _paid_annex(fb, b, cx, x, s):
-    """f64 register = the Authority faction `x` paid to START the Annex occupation of structure `s` (ent.Structure register): the engine
-    records it per village and faction when the siege starts (`SiegeComponent.implInlineStartOccupationAction`:
-    `Structure.factionData.map[x].lastCaptureCost` = the cost less its no-refund part, `lastCaptureNoRefund`; replicated state like
-    `Structure.capture`). The price at the START, not `_annex_cost` read when the occupation is first seen (it moves with the villages
-    the faction owns by then). 0 when there is no record (the caller keeps `_annex_cost`)."""
-    out, nr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=out, src=b.const('f64', 0))
-    done = _uid('vpa')
-    fd = b.field(s, 'factionData')
-    fb.op('JNull', reg=fd, offset=done)
-    mp = b.field(fd, 'map')
-    fb.op('JNull', reg=mp, offset=done)
-    rec = b.cast(b.call('haxe.ds.ObjectMap.get', b.cast(mp, 'haxe.ds.ObjectMap'), fb.dyn(x)), 'ent.FactionData')
-    fb.op('JNull', reg=rec, offset=done)
-    fb.op('Mov', dst=out, src=b.field(rec, 'lastCaptureCost'))
-    fb.op('Mov', dst=nr, src=b.field(rec, 'lastCaptureNoRefund'))
-    fb.op('Add', dst=out, a=out, b=nr)
-    fb.label(done)
-    return out
-
-
-def _charge_uhq(fb, b, cx, x, st):
-    """Every pass: debit the public Authority ledger (VH_STK) with the Underworld Headquarters `x` installed since the last pass. The
-    HQ stands on a village (`Structure.headquarter`, owner x: `hasUWHeadquarters`), so the count of villages hosting x's HQ is public,
-    and a rise is an install (killplan/match 20261218-140258 Smugglers: ~1000 Authority in 15 installs, none in the ledger, which sat
-    at 500 while `econ` `au` was 6-250: the ledger read every guess capture as affordable). The install of the n-th HQ (n - 1 exist) costs
-    the ability's base 5 + 5 per existing HQ (`InstallUWHeadquarter` x `RCostPerExistingHQ`, Smugglers.md), with the faction's cost
-    modifiers (Criminal Barons: ~0.68, killplan 091121): the engine's own `getCost` at the host village, read after the install (the
-    count includes it) and scaled back to the HQs it was paid for: per HQ = cost / (count + 1) x (HQs before + 1). No ledger yet, or
-    no earlier count (the first pass): nothing is charged, the count is stored. Floors the ledger at 0."""
-    u = _uid('vhq')
-    cnt, pf, per, sj, kk = (fb.reg(cx.t('f64')) for _ in range(5))
-    hv = fb.reg(cx.t('ent.Structure'))
-    j = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=cnt, src=b.const('f64', 0))
-    fb.op('Null', dst=hv)
-    vl = b.field(st, 'villages')
-    fb.op('JNull', reg=vl, offset=u + 'e')
-    fb.op('Mov', dst=j, src=b.const('i32', 0))
-    b.loop_head(u + 'l')
-    fb.op('JSGte', a=j, b=b.field(vl, 'length'), offset=u + 'd')
-    w = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, j), 'ent.Structure')
-    fb.op('Incr', dst=j)
-    fb.op('JNull', reg=w, offset=u + 'l')
-    fb.op('JFalse', cond=b.call('ent.Structure.hasUWHeadquarters', w, x), offset=u + 'l')
-    fb.op('Add', dst=cnt, a=cnt, b=b.const('f64', 1))
-    fb.op('Mov', dst=hv, src=w)
-    fb.op('JAlways', offset=u + 'l')
-    fb.label(u + 'd')
-    omap = _global_map(fb, b, cx, VH_UHQ)
-    pv = b.call('haxe.ds.ObjectMap.get', omap, fb.dyn(x))
-    b.call('haxe.ds.ObjectMap.set', omap, fb.dyn(x), fb.dyn(cnt))
-    fb.op('JNull', reg=pv, offset=u + 'e')  # the first pass: the count is the start
-    fb.op('SafeCast', dst=pf, src=pv)
-    fb.op('JSLte', a=cnt, b=pf, offset=u + 'e')  # no rise: no install
-    fb.op('JNull', reg=hv, offset=u + 'e')
-    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STK), fb.dyn(x))
-    fb.op('JNull', reg=sv, offset=u + 'e')  # no ledger yet: the first public scan reads the start stock
-    fb.op('Mov', dst=per, src=_pa_auth_cost(fb, b, cx, x, hv, 'InstallUWHeadquarter'))
-    fb.op('JSLte', a=per, b=b.const('f64', 0), offset=u + 'f')  # the engine's price read: its count + 1 HQs of it
-    fb.op('Add', dst=sj, a=cnt, b=b.const('f64', 1))
-    fb.op('SDiv', dst=per, a=per, b=sj)
-    fb.op('JAlways', offset=u + 'g')
-    fb.label(u + 'f')
-    fb.op('Mov', dst=per, src=b.const('f64', UHQ_AUTH))  # the face price
-    fb.label(u + 'g')
-    fb.op('Sub', dst=kk, a=cnt, b=pf)  # installs this pass; the j-th of them was priced at (HQs before + j) x per
-    fb.op('Add', dst=sj, a=cnt, b=pf)
-    fb.op('Add', dst=sj, a=sj, b=b.const('f64', 1))
-    fb.op('Mul', dst=sj, a=sj, b=kk)
-    fb.op('SDiv', dst=sj, a=sj, b=b.const('f64', 2))  # sum of (pf + 1 .. cnt)
-    fb.op('Mul', dst=sj, a=sj, b=per)
-    stk = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=stk, src=sv)
-    fb.op('Sub', dst=stk, a=stk, b=sj)
-    fb.op('JSGte', a=stk, b=b.const('f64', 0), offset=u + 'z')
-    fb.op('Mov', dst=stk, src=b.const('f64', 0))
-    fb.label(u + 'z')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_STK), fb.dyn(x), fb.dyn(stk))
-    fb.label(u + 'e')
-
-
 VH_T = 30        # s between capture scans per faction (the heavy part; the estimate itself runs every pass)
 VH_N = 3           # captures kept: the nearest neutral or enemy villages to the main base, in that order
 VH_TAXES = 3       # spice taxes projected (one per report, the next payable one and the two after it)
@@ -206,24 +85,6 @@ VH_STAT = ('vhs1', 'vhs2', 'vhs3')   # faction -> the k-th capture's verdict (ab
 VH_VALS = ('vhw1', 'vhw2', 'vhw3')   # faction -> hegemony the k-th capture adds (village, + VH_SPECIAL in a special region)
 VH_LIVE = ('vhl1', 'vhl2', 'vhl3')   # faction -> 1 when the k-th capture has a live Annex behind it (an order of the faction in
 #                                      Preparation..Action on that village, or its own Annex occupation running there); absent: a guess
-VH_AUTH_CAP = 500    # the Authority stock's cap (GENERAL "Authority": sitting at the 500 cap wastes income; every faction's `econ au` tops out there)
-VH_STK = 'vhstk'   # faction -> the PUBLIC ledger of its Authority stock (the stock itself is intel: information AuthorityStock). Public bookkeeping:
-#                    it starts at the stock the faction holds at its FIRST scan (the start stock, nothing spent yet: 60 in a normal match
-#                    (data `faction.startResources`), 500 in a killplan; normal match 20261218-125938: it started at VH_AUTH_CAP always, 440 over the real
-#                    stock at g10 and 112 over it at g7370, so every guess capture read as affordable and Atreides fin 4 read 22.8 d early), grows by the
-#                    faction's income (`getCachedResNetProd`, public, as `_tail` reads it) capped at VH_AUTH_CAP, and pays the Annex cost
-#                    (`_annex_cost`, the engine's own with the faction's modifiers; a Peaceful Annexation's is `_pa_auth_cost`, the ability's own
-#                    price: Cultural Assimilation -20%, killplan 100309 Marnit 212 paid vs 264 read, the ledger 17-42 under `econ` `au`)
-#                    of every capture first SEEN running (a Peaceful
-#                    Annexation's cost is paid at its start, an Annex occupation's at its siege) and of every Underworld Headquarters
-#                    install (`_charge_uhq`: match 140258 Smugglers, ledger 500 against `au` 6-250 for want of them). A guess slot's Authority wait is then
-#                    (cumulative cost - ledger) / income. It replaces `S = min(cap, 200 + income x idle days)` (Built (80), 464f793): a
-#                    prior of 200 after a purchase read the second village of an income-bound faction as free, and the finish landed three
-#                    guess slots together (killplan 20261218-091121 Atreides, `econ` `au` 3 / 19 / 36 / 51 right after its four purchases, 8-9
-#                    Authority a day, Annex ~120-185: `fin` 1-7 against 14-39 real days, the kill rejected for a leader that was 20 days out)
-VH_STT = 'vhstt'   # faction -> game time the ledger was last brought forward
-VH_PAID = 'vhpd'   # faction -> ObjectMap village -> game time its running capture was charged to the ledger (removed when it is the faction's)
-VH_UHQ = 'vhuq'    # faction -> number of villages hosting its Underworld Headquarters at the last pass (a rise is an install, `_charge_uhq`)
 VH_ORDER_GAP = 10.7  # days between one faction's Annex orders (8 orders over 4 factions in 641 s of
 #                      killplan 20261217-223720; Atreides' five villages g2761-3693 of killplan 20261218-000633 came every 10.4 days).
 #                      Past the listed capture slots the faction goes on taking one village (the map's village amount) per this (`_tail`)
@@ -238,7 +99,6 @@ VH_SEEN_GAP = 3 * VH_T  # s: a capture not seen executing for this long (scans c
 VH_CKM, VH_UAM = 'vhck', 'vhua'  # faction (+ 'p') -> mask (1 / 2 / 4) of the slots whose day the overdue clock / the Authority wait of an unpaid executing Annex decided (`vheg` `ck` / `ua`)
 VH_PKM = 'vhpk'    # faction (+ 'p' public) -> mask (1 / 2 / 4) of the capture slots that are a PEACEFUL Annex (running, or the likely next one)
 PA_DAYS = 5        # D ability `PeacefullyAnnex` otherEffects `CaptureDuration` (days; x `Capture_Duration_MRatio` of Embrace Culture, ignored)
-PA_KIND = 'PeacefullyAnnex'  # `CaptureComponent.captures` entry kind (`Structure.capture`; REVERSING "Peaceful annexation")
 VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
 VH_ACT = 'vhact'   # faction -> game time of its last PUBLIC capture activity: a village gained (`VH_OWN` count rose) or an Annex occupation / Peaceful
 #                    Annexation of its running (public scan). The days since are logged as `vheg` `ix`.
@@ -281,6 +141,9 @@ def _tail(fb, b, cx, x, caps, vv, sfx):
     fb.label(nc)
     fb.op('JSLte', a=cst, b=b.const('f64', 0), offset=nc + 'e')  # no cost read: the order gap alone
     fb.op('Mov', dst=ap, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', 6)))
+    fb.op('JSGte', a=ap, b=b.const('f64', 0), offset=nc + 'p')
+    fb.op('Mov', dst=ap, src=b.const('f64', 0))  # negative Authority income buys 0 tail captures, never subtracts Hegemony
+    fb.label(nc + 'p')
     fb.op('Mul', dst=ap, a=ap, b=vv)
     fb.op('SDiv', dst=ap, a=ap, b=cst)  # Hegemony per day the Authority income buys
     fb.op('JSGte', a=ap, b=rate, offset=nc + 'e')
@@ -606,8 +469,7 @@ def _guess_queue(fb, b, cx, x, t, stk, aprod, pkm, sfx, q_g, q_pe, q_c, q_v, q_w
             fb.label(ad)
             fb.op('Add', dst=cum, a=cum, b=q_c[j])
             fb.label(nx)
-        fb.op('Sub', dst=w, a=cum, b=stk)
-        fb.op('SDiv', dst=w, a=w, b=aprod)
+        emit_auth_wait(fb, b, cx, cum, stk, aprod, w, VH_BIG)
         g1 = _uid('vhqg')
         fb.op('Mov', dst=d, src=w)
         fb.op('JSGte', a=d, b=q_w[i], offset=g1)
@@ -650,34 +512,16 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     stock, aprod, cum, bd, d, cost, tmin, days = (fb.reg(cx.t('f64')) for _ in range(8))
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', x, b.const('i32', 6)))
     fb.op('Mov', dst=aprod, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', 6)))
-    ok = _uid('vha')
-    fb.op('JSGte', a=aprod, b=_ratio(fb, b, 0.01), offset=ok)
-    fb.op('Mov', dst=aprod, src=_ratio(fb, b, 0.01))
-    fb.label(ok)
-    stk = fb.reg(cx.t('f64'))  # the public Authority ledger (VH_STK), brought forward by the income since the last scan
-    if pub:
-        sn_ = _uid('vhsn')
-        fb.op('Mov', dst=stk, src=stock)  # the first scan: the match's START stock (60 in a normal match, 500 in a killplan; nothing is spent yet)
-        sv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STK), fb.dyn(x))
-        fb.op('JNull', reg=sv_, offset=sn_)
-        fb.op('SafeCast', dst=stk, src=sv_)
-        tv_, dt_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_STT), fb.dyn(x)), fb.reg(cx.t('f64'))
-        fb.op('JNull', reg=tv_, offset=sn_)
-        fb.op('SafeCast', dst=dt_, src=tv_)
-        fb.op('Sub', dst=dt_, a=t, b=dt_)
-        fb.op('SDiv', dst=dt_, a=dt_, b=b.const('f64', DAY))
-        fb.op('Mul', dst=dt_, a=dt_, b=aprod)
-        fb.op('Add', dst=stk, a=stk, b=dt_)
-        fb.op('JSLte', a=stk, b=b.const('f64', VH_AUTH_CAP), offset=sn_)
-        fb.op('Mov', dst=stk, src=b.const('f64', VH_AUTH_CAP))
-        fb.label(sn_)
+    stk = fb.reg(cx.t('f64'))  # the public Authority ledger (VH_STK), brought forward by signed income since the last scan
+    first_scan = emit_ledger_advance(fb, b, cx, x, t, stock, aprod, stk) if pub else None
     fb.op('Mov', dst=cum, src=b.const('f64', 0))
     j, i2 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     we, ae, ve = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
     picked = []
     due = _fac_map(fb, b, cx, VH_DUE + sfx, x)  # village -> the earliest landing game time forecast for x (the overdue clock below)
     seen = _fac_map(fb, b, cx, VH_SEEN + sfx, x)  # village -> game time x's capture of it was last seen executing
-    paid = _fac_map(fb, b, cx, VH_PAID, x) if pub else None  # village -> game time its running capture was charged to the ledger
+    paid = _fac_map(fb, b, cx, VH_PAID, x) if pub else None  # village -> debited PA cost (refunded on abort, cleared on land)
+    owned = _fac_map(fb, b, cx, VH_OWNM, x) if pub else None  # village -> 1 when owned at last public scan (public ownership debit)
     ckm, uam, pkm = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # what decided each slot's day; the Peaceful slots (logged by `vheg`)
     fb.op('Mov', dst=pkm, src=b.const('i32', 0))
     fb.op('Mov', dst=ckm, src=b.const('i32', 0))
@@ -701,8 +545,10 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         own_n = _uid('vhow')
         fb.op('JNotEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=own_n)
         fb.op('Add', dst=nown, a=nown, b=b.const('f64', 1))
+        emit_ledger_owned_village(fb, b, cx, x, fw, we, stk, paid, owned, first_scan)
         fb.op('JAlways', offset=fl)
         fb.label(own_n)
+        emit_ledger_unowned_village(fb, b, cx, x, fw, we, stk, paid, owned)
     else:
         fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=fl)
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', fw), offset=fl)
@@ -777,8 +623,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         if not pub:
             fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, w, x))
             fb.op('Add', dst=cost, a=cost, b=cum)
-            fb.op('Sub', dst=cost, a=cost, b=stock)
-            fb.op('SDiv', dst=cost, a=cost, b=aprod)
+            emit_auth_wait(fb, b, cx, cost, stock, aprod, cost, VH_BIG)
         fb.op('JFalse', cond=mil_ok, offset=vmp)
         if not pub:
             arr_, alen_ = _my_armies(fb, b, x, vnoa)
@@ -868,8 +713,6 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.label(mine)  # ours: the capture landed, its overdue clock ends (a village lost again starts a new one)
         b.call('haxe.ds.ObjectMap.remove', due, fb.dyn(we))
         b.call('haxe.ds.ObjectMap.remove', seen, fb.dyn(we))
-        if pub:
-            b.call('haxe.ds.ObjectMap.remove', paid, fb.dyn(we))
         fb.op('JAlways', offset=lp)
         fb.label(sdone)
         # a capture x is executing (a live Annex order, or its Annex occupation running) comes first, whatever the village's
@@ -896,14 +739,8 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('JSLte', a=pcl_, b=b.const('f64', 0), offset=lpc_)
         fb.op('Mov', dst=cost, src=pcl_)
         fb.label(lpc_)
-        if pub:  # the capture's cost leaves the public ledger the first time it is seen running (never twice; a landed village's mark goes at `mine`)
-            pj_ = _uid('vhpj')
-            fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', paid, fb.dyn(ve)), offset=pj_)
-            b.call('haxe.ds.ObjectMap.set', paid, fb.dyn(ve), fb.dyn(t))
-            fb.op('Sub', dst=stk, a=stk, b=cost)
-            fb.op('JSGte', a=stk, b=b.const('f64', 0), offset=pj_)
-            fb.op('Mov', dst=stk, src=b.const('f64', 0))
-            fb.label(pj_)
+        if pub:  # the running PA leaves the public ledger the first time it is seen (refunded on abort, cleared on land)
+            emit_ledger_charge_pa(fb, b, cx, ve, stk, paid, cost)
         lpe = _uid('vhpe')
         fb.op('JNotEq', a=lpk, b=b.const('i32', 0), offset=lpe)  # a running Peaceful Annexation: paid when it started
         if not pub:  # its Authority is spent (or about to be): the guesses behind it wait for the rest (public: a running occupation is paid, and idle restarts there)
@@ -912,8 +749,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
             lsg = b.field(lbest, 'siege')
             fb.op('JNull', reg=lsg, offset=lpaid)
             fb.op('JSGt', a=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', lsg), b=b.const('f64', 0), offset=lpaid)
-            fb.op('Sub', dst=days, a=cost, b=stock)  # nothing paid yet: the Authority wait of its own cost
-            fb.op('SDiv', dst=days, a=days, b=aprod)
+            emit_auth_wait(fb, b, cx, cost, stock, aprod, days, VH_BIG)  # nothing paid yet: the Authority wait of its own cost
             fb.op('JSLte', a=days, b=lbd, offset=lpaid)
             fb.op('Mov', dst=lbd, src=days)
             fb.op('Add', dst=uam, a=uam, b=b.const('i32', 1 << k))
@@ -943,11 +779,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.label(pcn_)
         fb.op('Add', dst=cum, a=cum, b=cost)
         fb.op('Mov', dst=q_c[k], src=cost)
-        fb.op('Sub', dst=days, a=cum, b=stock)
-        fb.op('SDiv', dst=days, a=days, b=aprod)
-        if pub:  # public wait uses VH_STK ledger + public income
-            fb.op('Sub', dst=days, a=cum, b=stk)
-            fb.op('SDiv', dst=days, a=days, b=aprod)
+        emit_auth_wait(fb, b, cx, cum, stk if pub else stock, aprod, days, VH_BIG)
         fb.op('Mov', dst=pw, src=days)
         fb.op('Mov', dst=ve, src=best)
         fb.op('Mov', dst=tmin, src=b.const('f64', 10 ** 9))
