@@ -75,7 +75,7 @@ class UnsafePassCacheEquiv(unittest.TestCase):
         )
         orig_micro = cx.fn('logic.ai.AIUnits.unitMicroManagement')
         micro_fn = next(g for g in p.code.functions if g.findex.value == micro_fid)
-        # Find the one untrapped Call* inside _micro_owner (orig_micro, or its cost.split proxy when COST_LOG is on)
+        # Find the one non-traplog untrapped Call* inside _micro_owner (orig_micro, or its cost.split proxy)
         depth, micro_call_fid = 0, None
         for op in micro_fn.ops:
             if op.op == 'Trap':
@@ -83,8 +83,10 @@ class UnsafePassCacheEquiv(unittest.TestCase):
             elif op.op == 'EndTrap':
                 depth -= 1
             elif depth == 0 and op.op.startswith('Call') and op.df.get('fun') is not None:
-                micro_call_fid = op.df['fun'].value
-                break
+                fid = op.df['fun'].value
+                if not p.built.get(fid, ('',))[0].endswith('build_traplog'):
+                    micro_call_fid = fid
+                    break
         self.assertIsNotNone(micro_call_fid)
         micro_nargs = len(cx.code.types[orig_micro.type.value].definition.args)
 
