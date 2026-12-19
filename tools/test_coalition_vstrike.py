@@ -16,6 +16,13 @@ from rules import bkstate as bks
 from rules.bkcamp.vstrike import VS_FRESH, VS_SKIP_T, VS_WAIT_MAX_T, VS_WAIT_PROG_T
 
 
+class Arr(list):
+    """An ArrayObj stand-in: Reflect.field(it, 'array') returns the backing list (matching test_emitted_sections_run)."""
+
+    def get(self, name):
+        return self if name == 'array' else None
+
+
 def _fresh():
     p = Probe.shared()
     p.maps = {i: {} for i in p.map_ids.values()}
@@ -35,7 +42,7 @@ class CoalitionCreditRevalidation(unittest.TestCase):
         village = Obj(posx=500, posy=0, owner=leader)
         other = Obj(posx=800, posy=0, owner=leader)
         p = _fresh()
-        p.setup('_emit_muster', fac=us, st=Obj(factions=[us, partner, leader, third]), t=t, vsm=True,
+        p.setup('_emit_muster', fac=us, st=Obj(factions=Arr([us, partner, leader, third])), t=t, vsm=True,
                 ffv=village, be=village, ffgk=100.0, ffneed=float(1 << 40), ffgo=False, gpq=0.0,
                 fftu=0.0, ffjc=0.0, zero=0.0)
         m = p.map_ids
@@ -89,7 +96,7 @@ class StrengthSeparation(unittest.TestCase):
         village = Obj(posx=500, posy=0, owner=leader)
         t = 300.0
         p = _fresh()
-        p.setup('_emit_muster', fac=us, st=Obj(factions=[us, partner, leader]), t=t, vsm=True,
+        p.setup('_emit_muster', fac=us, st=Obj(factions=Arr([us, partner, leader])), t=t, vsm=True,
                 ffv=village, be=village, ffgk=100.0, ffneed=float(1 << 40), ffgo=False, gpq=0.0,
                 fftu=0.0, ffjc=0.0, zero=0.0)
         m = p.map_ids
@@ -112,7 +119,7 @@ class StrengthSeparation(unittest.TestCase):
                                           (True, 250000.0, 0.0, 250000.0)):
             with self.subTest(launched=launched, arr=arr, sent=sent):
                 p = _fresh()
-                p.setup('_emit_muster', fac=us, st=Obj(factions=[us, partner, leader]), t=t, vsm=True, att=True,
+                p.setup('_emit_muster', fac=us, st=Obj(factions=Arr([us, partner, leader])), t=t, vsm=True, att=True,
                         ffv=village, be=village, my=[], mlen=0, orders=[], bcmc={}, zero=0.0,
                         ffp=0.0, ffh=0.0, ffq=0.0, ffjc=0.0, fftu=0.0, ffnf=0.0, ffrf=0.0, ffwy=0)
                 m = p.map_ids
@@ -158,7 +165,7 @@ class ArrivalWindowTargetSelection(unittest.TestCase):
         v1 = Obj(posx=200, posy=0, owner=leader, zone=Obj())
         v2 = Obj(posx=500, posy=0, owner=leader, zone=Obj())
         t = 300.0
-        st = Obj(villages=[v1, v2], factions=[us, partner, leader], time=t)
+        st = Obj(villages=[v1, v2], factions=Arr([us, partner, leader]), time=t)
         p = _fresh()
         p.setup('_emit_vstrike', fac=us, st=st, t=t, lo=False, cpm=False, npc=True, vsm=False)
         m = p.map_ids
@@ -210,7 +217,7 @@ class BoundedWaitAndBasePreservation(unittest.TestCase):
         a_march = Obj(posx=700, posy=0)
         p = _fresh()
         bcmc = {a_strike: t - 5.0, a_march: t - 5.0}
-        p.setup('_emit_muster', st=Obj(factions=[us, partner, leader]), t=t, fac=us, vsm=True, vs2=vs2, att=att,
+        p.setup('_emit_muster', st=Obj(factions=Arr([us, partner, leader])), t=t, fac=us, vsm=True, vs2=vs2, att=att,
                 ffv=village, be=village, ffgo=False, vsw_sh=False, ffgk=ffgk, ffgt=ffgt, ffneed=ffneed,
                 my=[a_strike, a_march], mlen=2, bcmc=bcmc)
         m = p.map_ids
