@@ -47,6 +47,7 @@ from rules.standpact import build_stand_pact
 from rules.dipobs import build_dip_observer
 from rules.offercap import build_offer_cap
 from rules.trade import build_trade
+from rules.tradepledge import build_trade_cmd
 from rules.pairs import build_pair_stance, build_pair_wake, build_pair_decide, build_order_war, build_order_nowar
 from rules.cgwar import build_cg_war
 from rules.worm import *  # noqa: F401,F403
@@ -488,6 +489,8 @@ def _install(cx, helpers, new_ids):
     victory = build_victory_tick(cx, helpers)  # rules/victory.py: the one victory decision, level = its projection
     bkprop = build_bkill_propose(cx, helpers)  # rules/bkill.py: proposals: war on the leader, coalition truce offers
     trtick = build_trade(cx, helpers, stance, new_ids)  # rules/trade.py: Spice need, offer, executor, incoming (after the peace gate, before the dip observer)
+    tcmd = build_trade_cmd(cx, helpers, stance, new_ids)  # rules/tradepledge.py: v4 quoteTrade/commitTrade + directed-pair reconciliation ahead of autonomous initiation
+    trtick = [tcmd, *trtick]
     bmarket = build_black_market(cx, helpers, new_ids)  # rules/blackmarket.py: a Spice tax gap the markets cannot close is bought from a black market
     pdec = build_pair_decide(cx, helpers, fpow, stance, pwake)  # rules/pairs.py: the one decision per pair (after every producer)
     # the campaign's own entry test: life / supply at its refill floor (BC_DEP_*), not vanilla's 0.9 (an army between the floors

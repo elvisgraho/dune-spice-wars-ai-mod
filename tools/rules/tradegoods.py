@@ -49,6 +49,7 @@ from rules.pactkeep import war_intent
 from rules.bkstate import (KIT_NEED, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
 from rules.trade import (war_trade_skip, C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
                          _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, auth_bound, upkeep_free, atb_zero)
+from rules.tradepledge import emit_trade_resv_res
 
 AUTH_ROW = 6   # resource sheet row Authority (a treaty's proposal cost: 10)
 TREATY_FOR = (('Influence', 'PoliticalAgreement'), ('Solari', 'TradeAgreement'))  # treaty `linkedResource`
@@ -205,8 +206,10 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
         fb.label(nx)
     fb.label('nfound')
     # ---- the sale: Spice above the store's cap fraction is wasted by the cap, and beyond the next tax it buys the need
-    sp = _f(fb, cx)
+    sp, sprsv = _f(fb, cx), _f(fb, cx)
     fb.op('Mov', dst=sp, src=b.call('ent.Faction.getResource', fac, b.const('i32', 0)))
+    emit_trade_resv_res(fb, b, cx, fac, 'Spice', sprsv)
+    fb.op('Sub', dst=sp, a=sp, b=sprsv)
     mxd = b.call('ent.Faction.getMaxResStock', fac, fb.string('Spice'))
     fb.op('JNull', reg=mxd, offset='nosell')
     mx, flo, ko = _f(fb, cx), _f(fb, cx), _f(fb, cx)
