@@ -8,12 +8,10 @@ import unittest
 from campaign_probe import Obj, Probe
 from goalspec import GAME_PATH as PATH
 from rules.goals import command_kinds
+from rules.pairs import _reasons
 from rules.thresholds import GOAL_POLL_T
 
 NOW_MS = 1_765_000_000_000
-SUCCESS = 1
-ALREADY_PENDING = 16
-MISSING_RES = 14
 
 
 class Arr(list):
@@ -112,6 +110,10 @@ class TradeEngine:
         self.next_ot = 105.375     # fractional float offer time (proves no integer truncation!)
         self.stance_map = {}       # (fac, peer) -> ST_* int
         self.gap_val = -1000000000.0
+        rnames = _reasons(p.frames['build_goals']['cx'])
+        self.r_succ = rnames.index('Success')
+        self.r_pend = rnames.index('AlreadyPendingTrade')
+        self.r_miss = rnames.index('MissingResources')
         # Resolve emitted dipobs wrapper function ids in build order
         self.dip_send_fid = next(f for f, v in p.built.items() if v[0].endswith('build_dip_send'))
         self.dip_cancel_fid, self.dip_refuse_fid, self.dip_confirm_fid = sorted(
@@ -163,13 +165,13 @@ class TradeEngine:
             self.answer_offer('confirm', receiver, sender)
         elif ans == 'refuse':
             self.answer_offer('refuse', receiver, sender)
-        return (SUCCESS,)
+        return (self.r_succ,)
 
     def orig_confirm(self, tm, sender):
         receiver = tm['owner']
-        rc = self.confirm_rc.get((sender, receiver), SUCCESS)
+        rc = self.confirm_rc.get((sender, receiver), self.r_succ)
         self.confirms.append((receiver, sender, rc))
-        if rc == SUCCESS:
+        if rc == self.r_succ:
             trade = self.pending.pop((sender, receiver), None)
             if trade is not None and trade in receiver['tradeManager']['tradeRequests']['array']:
                 receiver['tradeManager']['tradeRequests']['array'].remove(trade)
@@ -181,7 +183,7 @@ class TradeEngine:
         trade = self.pending.pop((sender, receiver), None)
         if trade is not None and trade in receiver['tradeManager']['tradeRequests']['array']:
             receiver['tradeManager']['tradeRequests']['array'].remove(trade)
-        return (SUCCESS,)
+        return (self.r_succ,)
 
     def orig_cancel(self, tm, sender):
         receiver = tm['owner']
@@ -189,7 +191,7 @@ class TradeEngine:
         trade = self.pending.pop((sender, receiver), None)
         if trade is not None and trade in receiver['tradeManager']['tradeRequests']['array']:
             receiver['tradeManager']['tradeRequests']['array'].remove(trade)
-        return (SUCCESS,)
+        return (self.r_succ,)
 
     def answer_offer(self, act_name, receiver, sender):
         """Simulate the receiver answering a pending offer through the real emitted `dipobs.build_dip_answer`."""
@@ -223,7 +225,7 @@ class TradeEngine:
             tm['activeTrade'] = None
 
         def check_start(tm, peer):
-            return (ALREADY_PENDING,) if (tm['owner'], peer) in self.pending else (SUCCESS,)
+            return (self.r_pend,) if (tm['owner'], peer) in self.pending else (self.r_succ,)
 
         def fmt_list(lst):
             return '[' + ','.join(f'{{qty : {int(e["qty"])}, res : {e["res"]}}}' for e in lst) + ']'
@@ -361,7 +363,7 @@ class TradeNegotiationTests(unittest.TestCase):
         self._install_handlers()
         vanilla = []
         frame = p.frames['build_trade_incoming']
-        p.handlers[frame['tid']] = lambda *a: vanilla.append('vanilla') or (SUCCESS,)
+        p.handlers[frame['tid']] = lambda *a: vanilla.append('vanilla') or (self.eng.r_succ,)
         trade = Obj(time=ot, style=0,
                     sendRes=make_side(sender, send_items, treaties=treaties),
                     receiveRes=make_side(receiver, recv_items, treaties=treaties))
@@ -478,7 +480,7 @@ class TradeNegotiationTests(unittest.TestCase):
         unrel_trade = Obj(time=0.0, sendRes=make_side(self.hark, [('Solari', 100)]),
                           receiveRes=make_side(self.atr, [('Plascrete', 100)]))
         res_unrel = self.eng._run_emitted_fn(self.p.code.fn(self.eng.dip_send_fid), {0: self.hark['tradeManager'], 1: unrel_trade, 2: 0})
-        self.assertNotEqual(res_unrel[0], SUCCESS)
+        self.assertNotEqual(res_unrel[0], self.eng.r_succ)
         self.assertEqual(len(self.eng.sends), 1)  # still only the 1 authorized send!
         self.assertEqual(self.events('dlead')[-1]['dn'], True)
 
@@ -489,7 +491,7 @@ class TradeNegotiationTests(unittest.TestCase):
                                  {0: self.hark, 1: self.frem, 2: 'Solari', 3: 100.0, 4: 'Plascrete', 5: 50.0,
                                   6: None, 7: 0.0, 8: 2, 9: None, 10: 0.0})
         self.run_tcmd(self.hark, t=500.0)  # even PAST original command deadline (400), pending receipt is KEPT!
-        self.assertEqual([g for g in self.gcmds() if g['did'] == 20 and g['stage'] in ('settled', 'refused', 'expired')], [])
+        self.assertEqual([g for g in self.gcmds() if g['did'] == 20 and g['stage'] in ('settled', 'refused', 'expired', 'unknown')], [])
         self.assertEqual(self.eng.cancels, [])  # never calls cancelTrade!
 
         # Now Atreides confirms the delayed offer -> aimod_tcmd reconciles exact directed-pair receipt with full float ot!
@@ -514,7 +516,7 @@ class TradeNegotiationTests(unittest.TestCase):
 
         # Case B: Delayed confirm FAILS in engine (MissingResources) -> dipobs replaces with refuseTrade -> receipt records 'refused'!
         self.eng.sync_answer[self.frem] = None
-        self.eng.confirm_rc[(self.hark, self.frem)] = MISSING_RES
+        self.eng.confirm_rc[(self.hark, self.frem)] = self.eng.r_miss
         self.write(cmd_update(2, tok, did=31, base=1, action=commit_act(
             peer='Fremen', give=(('Solari', 100),), ask=(('Plascrete', 100),), direction='send')))
         self.poll()
