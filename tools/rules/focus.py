@@ -9,8 +9,12 @@ independent (an army in no group keeps micro's per-zone focus). An army a flee, 
 leash holds is no member. Per group:
   - the enemies considered: visible, attackable (`canBeAttacked`), at war (or a neutral raider aimed at us), armed, within LOCAL of
     M, and hit-able by a member: the member's `aimod_leave` verdict is not a refusal, the engine's `Entity.canFightWith`
-    (alive, attackable, visible, reachable: air / ground) holds, and its power against the enemy's armor is above zero. A
-    member holding an occupation (M neutralised, within CAPL_R of it) is never taken off it;
+    (alive, attackable, visible, reachable: air / ground) holds, and its power against the enemy's armor is above zero. When
+    we are occupying M (`SiegeComponent.getOccupierFaction == fac`), one eligible occupier (`occupiedStructure == M`, non-flying,
+    preferring permanent `hasSafeRegen` with highest life; fallback nearest non-flying member within `CAPL_R` if none is in
+    occupation range) is kept in `mocc` to hold the gauge while surplus occupiers remain in the attack pool; an active contest
+    blocker (`contestingStructure == M`) gets positive unblock benefit even with low DPS, and non-contesting moving runners past
+    `CAPL_R` are let go so pursuit does not conflict with `spos.py`'s capture leash or break occupation;
   - per enemy: the members that can connect are taken best army-killer first (offensive potential against the enemy / against M's
     armor: the siege specialists last), each only if it shortens the kill by FGRP_GAIN and until the kill is quick (FGRP_QUICK_T:
     the rest is excess damage and stays on M). Kill time = the damage-weighted arrival of the detachment + the enemy's remaining
@@ -150,6 +154,30 @@ def build_focus(cx, helpers):
         for name, val in (('t0', t), ('l0', zero), ('lp', zero), ('tp', t), ('hit', zero), ('bl', ML), ('bt', t), ('bq', zero), ('bs', zero)):
             b.call('haxe.ds.ObjectMap.set', fk[name], fb.dyn(M), fb.dyn(val))
         fb.label(E('rh'))
+        if order is not None:
+            # Engine occupation state (SiegeComponent.updateOccupyingArmies / updateOccupationContenders):
+            # occupation range is post-radius 20 (`occupiedStructure == M` / `contestingStructure == M`), not CAPL_R=60.
+            our_occ, occ_cont = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+            fb.op('Bool', dst=our_occ, value=False)
+            fb.op('Bool', dst=occ_cont, value=False)
+            oms = fb.reg(cx.t('ent.Structure'))
+            fb.op('Null', dst=oms)
+            oms_ = b.as_a(M, 'ent.Structure', E('os_d'))
+            fb.op('Mov', dst=oms, src=oms_)
+            osg_ = b.field(oms_, 'siege')
+            fb.op('JNull', reg=osg_, offset=E('os_d'))
+            fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', osg_), b=fac, offset=E('os_d'))
+            fb.op('Bool', dst=our_occ, value=True)
+            fb.op('Mov', dst=occ_cont, src=b.field(osg_, 'contested'))
+            fb.label(E('os_d'))
+            keep_a, keep_p, keep_f = (fb.reg(cx.t('ent.Army')) for _ in range(3))
+            fb.op('Null', dst=keep_a)
+            fb.op('Null', dst=keep_p)
+            fb.op('Null', dst=keep_f)
+            keep_l, keep_pl, keep_fd = (fb.reg(cx.t('f64')) for _ in range(3))
+            fb.op('Mov', dst=keep_l, src=b.const('f64', -1))
+            fb.op('Mov', dst=keep_pl, src=b.const('f64', -1))
+            fb.op('Mov', dst=keep_fd, src=big)
         # ---- our side: the members
         mem = _new_array(fb, b, cx)
         ms, mob, mocc = _newmap(fb, b, cx), _newmap(fb, b, cx), _newmap(fb, b, cx)
@@ -183,10 +211,28 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=arm, src=b.call('ent.Entity.get_armor', ae))
         fb.op('Mov', dst=ob, src=ops(fb.dyn(stt), barm))
         if order is not None:
-            # an occupier of a neutralised structure holds the capture (the leash's, spos.py): counted, never taken off it
-            fb.op('JSGt', a=ML, b=zero, offset=E('nocc'))
+            # When we are occupying M, retain one eligible occupier (`occupiedStructure == M`, non-flying; preferring
+            # permanent `hasSafeRegen` and highest life so the keeper survives) instead of blanketing every army within
+            # CAPL_R. Surplus eligible occupiers stay in the attack pool so the smallest effective detachment can clear a
+            # contest blocker. Fallback when no member is currently in occupation range: keep the nearest non-flying
+            # member within CAPL_R so `release.py` rejoin can restore occupation without focus pulling it away.
+            fb.op('JFalse', cond=our_occ, offset=E('nocc'))
+            fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset=E('nocc'))
+            fb.op('JNotEq', a=b.field(a, 'occupiedStructure'), b=oms, offset=E('kfb'))
+            fb.op('JSLte', a=life, b=keep_l, offset=E('kp'))
+            fb.op('Mov', dst=keep_l, src=life)
+            fb.op('Mov', dst=keep_a, src=a)
+            fb.label(E('kp'))
+            fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', a), offset=E('nocc'))
+            fb.op('JSLte', a=life, b=keep_pl, offset=E('nocc'))
+            fb.op('Mov', dst=keep_pl, src=life)
+            fb.op('Mov', dst=keep_p, src=a)
+            fb.op('JAlways', offset=E('nocc'))
+            fb.label(E('kfb'))
             fb.op('JSGt', a=dmM, b=b.const('f64', CAPL_R), offset=E('nocc'))
-            b.call('haxe.ds.ObjectMap.set', mocc, fb.dyn(a), fb.dyn(one))
+            fb.op('JSGte', a=dmM, b=keep_fd, offset=E('nocc'))
+            fb.op('Mov', dst=keep_fd, src=dmM)
+            fb.op('Mov', dst=keep_f, src=a)
             fb.label(E('nocc'))
         fb.op('Incr', dst=n)
         fb.op('Add', dst=GL, a=GL, b=life)
@@ -199,6 +245,17 @@ def build_focus(cx, helpers):
         b.call('haxe.ds.ObjectMap.set', fgp, fb.dyn(a), fb.dyn(t))  # a member of a group this pass (released below if not assigned)
         fb.op('JAlways', offset=E('m'))
         fb.label(E('md'))
+        if order is not None:
+            fb.op('JFalse', cond=our_occ, offset=E('kdone'))
+            fb.op('JNull', reg=keep_p, offset=E('kuse'))
+            fb.op('Mov', dst=keep_a, src=keep_p)
+            fb.label(E('kuse'))
+            fb.op('JNotNull', reg=keep_a, offset=E('kset'))
+            fb.op('JNull', reg=keep_f, offset=E('kdone'))
+            fb.op('Mov', dst=keep_a, src=keep_f)
+            fb.label(E('kset'))
+            b.call('haxe.ds.ObjectMap.set', mocc, fb.dyn(keep_a), fb.dyn(one))
+            fb.label(E('kdone'))
         fb.op('JSLte', a=n, b=b.const('i32', 0), offset=E('e'))
         fb.op('JSLte', a=GL, b=zero, offset=E('e'))
         fb.op('SDiv', dst=GA, a=GAw, b=GL)
@@ -275,6 +332,8 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=ncand, src=b.const('i32', 0))
         dropped = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=dropped, value=False)
+        bcont = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=bcont, value=False)
         xi = fb.reg(cx.t('i32'))
         x = _army_loop(fb, b, armies, b.field(armies, 'length'), xi, E('x'), E('xd'))
         xe = fb.reg(cx.t('ent.Entity'))
@@ -289,7 +348,22 @@ def build_focus(cx, helpers):
         fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset=E('x'))
         fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', xe, fac), offset=E('x'))
         fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', xe, fac), offset=E('x'))
-        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', xe, M), b=b.const('f64', LOCAL), offset=E('x'))
+        dxM = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=dxM, src=b.call('ent.Entity.getDistTo', xe, M))
+        fb.op('JSGt', a=dxM, b=b.const('f64', LOCAL), offset=E('x'))
+        xcont = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=xcont, value=False)
+        if order is not None:
+            fb.op('JFalse', cond=our_occ, offset=E('xnc'))
+            fb.op('JFalse', cond=occ_cont, offset=E('xrun'))
+            fb.op('JNotEq', a=b.field(x, 'contestingStructure'), b=oms, offset=E('xrun'))
+            fb.op('Bool', dst=xcont, value=True)
+            fb.op('JAlways', offset=E('xnc'))
+            fb.label(E('xrun'))
+            # Let non-contesting fleeing runners go once outside CAPL_R so pursuit does not fight spos.py's capture leash
+            fb.op('JFalse', cond=b.call('ent.Unit.isMoving', x), offset=E('xnc'))
+            fb.op('JSGt', a=dxM, b=b.const('f64', CAPL_R), offset=E('x'))
+            fb.label(E('xnc'))
         lc, armc, rngc, spdc = (fb.reg(cx.t('f64')) for _ in range(4))
         fb.op('Mov', dst=lc, src=b.field(xe, 'life'))
         fb.op('JSLte', a=lc, b=zero, offset=E('x'))
@@ -297,7 +371,9 @@ def build_focus(cx, helpers):
         fb.op('JNull', reg=stc, offset=E('x'))
         dpsc = fb.reg(cx.t('f64'))
         fb.op('Mov', dst=dpsc, src=ops(fb.dyn(stc), GA))
+        fb.op('JTrue', cond=xcont, offset=E('xdps'))  # a contest blocker pauses the gauge even with low/zero DPS
         fb.op('JSLte', a=dpsc, b=zero, offset=E('x'))  # unarmed: nothing to remove
+        fb.label(E('xdps'))
         fb.op('Mov', dst=armc, src=b.call('ent.Entity.get_armor', xe))
         fb.op('Mov', dst=rngc, src=b.call('ent.Entity.get_attackRange', xe))
         fb.op('Mov', dst=spdc, src=b.call('ent.Unit.getSpeed', x, noref))
@@ -479,6 +555,13 @@ def build_focus(cx, helpers):
         fb.op('Add', dst=dk, a=dk, b=p_)  # M's guns hit the group for the extra siege time
         fb.label(E('dk3'))
         fb.op('Sub', dst=p_, a=dc, b=dk)
+        if order is not None:
+            fb.op('JFalse', cond=xcont, offset=E('ncb'))
+            fb.op('JSGte', a=p_, b=zero, offset=E('cb0'))
+            fb.op('Mov', dst=p_, src=zero)
+            fb.label(E('cb0'))
+            fb.op('Add', dst=p_, a=p_, b=GL)  # unblocking a contested occupation always beats idling on a paused gauge
+            fb.label(E('ncb'))
         fb.op('JSLte', a=p_, b=zero, offset=E('x'))  # the siege first: it does not matter before M falls, or the kill costs more
         fb.op('SDiv', dst=p_, a=p_, b=ttk)  # benefit per kill second
         fb.op('JNotEq', a=rtg, b=xe, offset=E('nst2'))
@@ -491,6 +574,7 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=bttk, src=ttk)
         fb.op('Mov', dst=bdc, src=dc)
         fb.op('Mov', dst=bdk, src=dk)
+        fb.op('Mov', dst=bcont, src=xcont)
         fb.op('JAlways', offset=E('x'))
         fb.label(E('xd'))
         # ---- the verdict
@@ -549,11 +633,16 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=act, src=fb.string('keep'))
         _throttle(fb, b, cx, 'fgrpk', M, FGRP_LOG_T, E('e'))
         fb.label(E('row'))
+        why_k = fb.reg(cx.t('String'))
+        fb.op('Mov', dst=why_k, src=fb.string('kill'))
+        fb.op('JFalse', cond=bcont, offset=E('wk'))
+        fb.op('Mov', dst=why_k, src=fb.string('contest'))
+        fb.label(E('wk'))
         nf = fb.reg(cx.t('f64'))
         fb.op('ToSFloat', dst=nf, src=n)
         naf = fb.reg(cx.t('f64'))
         fb.op('ToSFloat', dst=naf, src=na)
-        _log_ev(fb, b, cx, helpers, 'fgrp', [('f', fb.get(fac, 'kind')), ('act', act), ('why', 'kill'), ('tgt', bxe), ('M', M), ('n', nf),
+        _log_ev(fb, b, cx, helpers, 'fgrp', [('f', fb.get(fac, 'kind')), ('act', act), ('why', why_k), ('tgt', bxe), ('M', M), ('n', nf),
                                              ('na', naf), ('ttk', bttk), ('dc', bdc), ('dk', bdk), ('T', Tb)])
         fb.op('JAlways', offset=E('e'))
         # no enemy worth the detachment: the whole group holds its siege while an enemy is about; a standing focus ends
