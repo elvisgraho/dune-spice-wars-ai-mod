@@ -602,7 +602,9 @@ def build_spice_first(cx, helpers, new_ids, inner):
     fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, airfield] + gkn)
     fb.op('JNotNull', reg=ku, offset='afno')  # its Airfield stands or goes up: the Refinery's turn
     fb.op('JTrue', cond=_af_behind(fb, b, cx, sfe, 1, 'afno'), offset='afno')
-    fb.op('JTrue', cond=_af_spaced(fb, b, cx, s, sfe, 1, airfield, gk, gkn, ku), offset='afno')
+    sp = _af_spaced(fb, b, cx, s, sfe, 1, airfield, gk, gkn, ku)
+    _af_camp_stage_clear(fb, b, cx, s, sfe, 1, airfield, gk, gkn, ku, sp)
+    fb.op('JTrue', cond=sp, offset='afno')
     fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, airfield, dref] + cnul)
     fb.op('EnumIndex', dst=ri, value=rr)
     fb.op('JEq', a=ri, b=b.const('i32', rnames.index('Success')), offset='afyes')
@@ -883,6 +885,63 @@ def _af_can(fb, b, cx, up, airfield, district=0, only=None):
     return ok
 
 
+AF_CAMP_DROP_R = 80     # data building.Airfield props.airfieldRange: an existing Airfield this close already covers `s`
+AF_CAMP_STAGE_MIN = 90  # matches bkcamp BC_STAGE_MIN: staging structures stand outside the target base's guns (range 80)
+
+
+def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced):
+    """Clear `spaced` (bool reg) in place when `s` (`se`, our village on our land) is `fac`'s forwardmost owned
+    staging foothold for an active level-2 base-kill campaign against its bound target base `be`, and no existing
+    Airfield of `fac` (built or going up) already sits at least as close to `be` or within AF_CAMP_DROP_R of `s`.
+    Leaves `spaced` unchanged outside a level-2 campaign or on non-staging villages (killplan 20261219-171421:
+    Harkonnen's `Eshsud` Airfield, 808 from Arrakeen and 216 from staging foothold `Tuoin` at 666 from Arrakeen,
+    vetoed `Tuoin` `spaced` every minute)."""
+    from rules import bkstate as bks
+    from rules.armyclaims import _bk_target
+    u = _uid('afcs')
+    fb.op('JFalse', cond=spaced, offset=u + 'd')
+    bks.plan_level_below(fb, b, cx, fac, 2, u + 'd')
+    ld = _bk_target(fb, b, cx, fac, u + 'd')
+    be = bks.camp_base(fb, b, cx, fac, ld, u + 'd')
+    c_smin = b.const('f64', AF_CAMP_STAGE_MIN)
+    c_drop = b.const('f64', AF_CAMP_DROP_R)
+    dse = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dse, src=b.call('ent.Entity.getDistTo', se, be))
+    fb.op('JSLt', a=dse, b=c_smin, offset=u + 'd')
+    mine = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=mine, offset=u + 'd')
+    i = fb.reg(cx.t('i32'))
+    me = fb.reg(cx.t('ent.Entity'))
+    dst_ = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=i, b=b.field(mine, 'length'), offset=u + 'ok')
+    st = b.cast(b.call('hl.types.ArrayObj.getDyn', mine, i), 'ent.Structure')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=st, offset=u + 'l')
+    fb.op('JEq', a=st, b=s, offset=u + 'l')
+    fb.op('Mov', dst=me, src=st)
+    fb.op('Mov', dst=dst_, src=b.call('ent.Entity.getDistTo', me, be))
+    # another structure of ours on our land closer to `be` (>= AF_CAMP_STAGE_MIN): `s` is not our forward staging foothold
+    sz = b.call('ent.Entity.get_zone', me)
+    fb.op('JNull', reg=sz, offset=u + 'af')
+    fb.op('JNotEq', a=b.field(sz, 'owner'), b=fac, offset=u + 'af')
+    fb.op('JSLt', a=dst_, b=c_smin, offset=u + 'af')
+    fb.op('JSLt', a=dst_, b=dse, offset=u + 'd')
+    fb.label(u + 'af')
+    sup = b.field(st, 'upgrades')
+    fb.op('JNull', reg=sup, offset=u + 'l')
+    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[sup, airfield] + gkn)
+    fb.op('JNull', reg=ku, offset=u + 'l')
+    # existing Airfield at `st`: still blocks `s` if it sits at least as close to `be` or already covers `s`
+    fb.op('JSLte', a=dst_, b=dse, offset=u + 'd')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', se, me), b=c_drop, offset=u + 'd')
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'ok')
+    fb.op('Bool', dst=spaced, value=False)
+    fb.label(u + 'd')
+
+
 def build_airfield(cx, helpers, threat, new_ids, inner):
     """Airfield steering (user: remote villages get an Airfield to aid travel, then their battery; airfields spaced;
     none in a corner behind our base). Score wrapper for getBuildingStructureScore (pair {s, k}, f, context,
@@ -891,7 +950,9 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
       line from our nearest active main base B;
     - behind: for every other faction's active main base M, d(s, M) >= d(B, M) (s lies between us and the map border:
       Harkonnen's Harur, 309 west of Carthag at the map's edge, got a vanilla Airfield no army ever used);
-    - spaced: another Airfield of ours (Upgrades.getKind: built or going up) within AF_SPACING of s.
+    - spaced: another Airfield of ours (Upgrades.getKind: built or going up) within AF_SPACING of s, except when s is
+      our forwardmost owned staging foothold for an active level-2 base-kill campaign against bound base be and no
+      existing Airfield of ours sits at least as close to be or within AF_CAMP_DROP_R of s (`_af_camp_stage_clear`).
     want = remote, not behind, not spaced, no Airfield at s, and an Airfield can go up there now or once paid
     (checkAddUpgrade Success / MissingResources; Fremen: notForFactions, never).
     k = Airfield: want -> max(score, 0) + AF_BONUS (log `afield` s, sc, d, hops once per village per 60 s); behind or
@@ -968,6 +1029,7 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     fb.label('remote')
     behind = _af_behind(fb, b, cx, se, 1, 'end')
     spaced = _af_spaced(fb, b, cx, s, se, 1, airfield, gk, gkn, ku)
+    _af_camp_stage_clear(fb, b, cx, s, se, 1, airfield, gk, gkn, ku, spaced)
     fb.op('JFalse', cond=isaf, offset='bat')
     # --- Airfield pair
     fb.op('JTrue', cond=behind, offset='veto_b')
