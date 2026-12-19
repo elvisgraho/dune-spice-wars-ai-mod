@@ -65,9 +65,27 @@ class UnsafePassCacheEquiv(unittest.TestCase):
         own_fid = p.frame['own']
         pw_fid = p.frame['pw']
         terrain_fid = p.frame['terrain']
-        micro_fid = next(fid for fid, v in p.built.items() if v[0].endswith('_micro_owner'))
+        ai_owner_fid = cx.fn('logic.ai.AIModule.get_aiOwner').findex.value
+        micro_fid = next(
+            fid for fid, v in p.built.items()
+            if v[0].endswith('safe_heal')
+            and any(op.op.startswith('Call') and op.df.get('fun') is not None
+                    and op.df['fun'].value == ai_owner_fid
+                    for op in next(g for g in p.code.functions if g.findex.value == fid).ops)
+        )
         orig_micro = cx.fn('logic.ai.AIUnits.unitMicroManagement')
         micro_fn = next(g for g in p.code.functions if g.findex.value == micro_fid)
+        # Find the one untrapped Call* inside _micro_owner (orig_micro, or its cost.split proxy when COST_LOG is on)
+        depth, micro_call_fid = 0, None
+        for op in micro_fn.ops:
+            if op.op == 'Trap':
+                depth += 1
+            elif op.op == 'EndTrap':
+                depth -= 1
+            elif depth == 0 and op.op.startswith('Call') and op.df.get('fun') is not None:
+                micro_call_fid = op.df['fun'].value
+                break
+        self.assertIsNotNone(micro_call_fid)
         micro_nargs = len(cx.code.types[orig_micro.type.value].definition.args)
 
         us = Obj(kind='Fremen', structures=Obj(array=[]))
@@ -125,7 +143,7 @@ class UnsafePassCacheEquiv(unittest.TestCase):
             return None
 
         p.handlers = dict(base_handlers)
-        p.handlers[orig_micro.findex.value] = micro_body
+        p.handlers[micro_call_fid] = micro_body
         p.fb = types.SimpleNamespace(ops=micro_fn.ops, labels=p.built[micro_fid][1],
                                      regs=[r.value for r in micro_fn.regs])
         p.regs = {i: (Obj(owner=us) if i == 0 else 0.0) for i in range(micro_nargs)}
@@ -436,13 +454,17 @@ class HegScanCacheEquiv(unittest.TestCase):
         self.assertEqual(p.maps[p.map_ids[VH_WEAK]][us][v_weak], 100.0)
         self.assertEqual(p.maps[p.map_ids[VH_WEAK]][us][v_s1], -101.0)
 
-        # Scan 2 (t = 100 + VH_T + 1): flipping v_weak to strong invalidates the previous scan's VH_WEAK entries
+        # Scan 2 (t = 100 + VH_T = 130, crossing BK_T=10 boundary with dt=1 and VH_T=30 throttle):
+        # flipping v_weak to strong invalidates the previous scan's VH_WEAK entries (+100 and -101).
         fc_calls.clear()
         fc_ratio[v_weak] = 2.0
-        state['time'] = 100.0 + VH_T + 1.0
+        state['time'] = 100.0 + VH_T
         p.setup('build_bkill_tick')
         p.regs.update({0: Obj(controller=Obj(owner=us)), 1: 1.0})
         self.assertEqual(p.run(0, {'end'}), 'end')
+        self.assertEqual(fc_calls.count(1), 1)
+        self.assertEqual(fc_calls.count(2), 1)
+        self.assertEqual(fc_calls.count(3), 1)
         picked2 = [v['__uid'] if (v := p.maps[p.map_ids[m]].get(us)) is not None else None for m in VH_VIL]
         self.assertEqual(picked2, [1, 3, 2])
         self.assertEqual(len([p.maps[p.map_ids[m]].get(us) for m in VH_CAPS]), 3)
