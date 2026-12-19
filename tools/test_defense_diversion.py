@@ -26,7 +26,7 @@ class DefenseDiversionTests(unittest.TestCase):
                     occ_kind=None, progress=0.5, besieger=None, occupier=None,
                     village_x=0.0, target_x=400.0, armies=None, free_armies=None,
                     cand=None, etas=None, forecast_fn=None, sval_map=None, vheg_map=None,
-                    stake=1.0, now=100.0, pre_maps=None):
+                    stake=1.0, now=100.0, pre_maps=None, order=None):
         p = self.p.setup('build_defdiv')
         h = p.frame['helpers']
         us = Obj(kind='Harkonnen')
@@ -38,8 +38,14 @@ class DefenseDiversionTests(unittest.TestCase):
         target = Obj(__uid=20, placeName='TargetV', mainBase=False, owner=foe, posx=target_x, posy=0.0, siege=Obj())
         armies = list(armies or [])
         free_armies = list(free_armies or [])
-        order = Obj(__uid=41342, type=(MILITARY,), phase=phase, targetType=(T_STRUCT,),
-                    siegeAction=siege_action, target=target, units=armies)
+        if order is None:
+            order = Obj(__uid=41342, type=(MILITARY,), phase=phase, targetType=(T_STRUCT,),
+                        siegeAction=siege_action, target=target, units=armies)
+        else:
+            order['phase'] = phase
+            order['units'] = armies
+            order['target'] = target
+            order['siegeAction'] = siege_action
         orders = [order]
         if cand is None:
             cand = list(armies) + list(free_armies)
@@ -168,7 +174,7 @@ class DefenseDiversionTests(unittest.TestCase):
 
         # Once the order reaches Action, its cache entry is cleared and candidates stay untouched.
         end2, cand2, _, _, _, logs2, maps2 = self._run_defdiv(
-            armies=march, phase=ACTION, forecast_fn=fc,
+            armies=march, phase=ACTION, forecast_fn=fc, order=order,
             pre_maps={'ddvc': {order: Obj(v=None, t=100.0, act=2, n_ord=3, th=200.0, detach=[])}}
         )
         self.assertEqual(end2, 'end')
