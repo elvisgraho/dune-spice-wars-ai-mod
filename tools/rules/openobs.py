@@ -50,7 +50,7 @@ from rules.common import (
     _tick,
     _uid,
 )
-from rules.thresholds import CLAIM_TTL, LOCAL, MIN_LIFE, MIN_SUPPLY, PATROL, TURRET_H
+from rules.thresholds import CLAIM_TTL, LOCAL, MIN_LIFE, MIN_SUPPLY, PATROL, RES_AUTHORITY, TURRET_H
 
 # Shared global ObjectMap names (see module docstring for owner / key / cardinality / release)
 MAP_PREV = 'opprev'
@@ -414,7 +414,7 @@ def build_open_mkv(cx, helpers, militia, vis_en, stur, new_ids):
     return fid
 
 
-def build_open_mkb(cx, vis_en, new_ids):
+def build_open_mkb(cx, militia, vis_en, stur, new_ids):
     """aimod_open_mkb(fac, state, bd: ent.BaseBuilding, d: f64, role: String) -> dynobj:
     materialize one compact visible hostile building target record using sight & public info only."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('logic.state.State'), cx.t('ent.BaseBuilding'),
@@ -431,12 +431,16 @@ def build_open_mkb(cx, vis_en, new_ids):
     pp = _nul(fb, cx.t('String'))
     occ = _init_bool(fb, cx, False)
     s_sil = _init_bool(fb, cx, False)
+    mil_pw = _init_f64(fb, b, cx, 0)
+    st_tur = _init_f64(fb, b, cx, 0)
     ow = b.call('ent.Entity.get_owner', bde)
     fb.op('JNull', reg=st, offset='st_done')
     ste = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ste, src=st)
     fb.op('Mov', dst=psid, src=b.field(ste, '__uid'))
     fb.op('Mov', dst=pp, src=b.field(st, 'placeName'))
+    fb.op('Call1', dst=mil_pw, fun=militia, arg0=st)
+    fb.op('Call1', dst=st_tur, fun=stur, arg0=st)
     fb.op('JNotNull', reg=ow, offset='ow_ok')
     fb.op('Mov', dst=ow, src=b.call('ent.Entity.get_owner', ste))
     fb.label('ow_ok')
@@ -474,6 +478,9 @@ def build_open_mkb(cx, vis_en, new_ids):
     fb.op('Mov', dst=tur_pw, src=b.call('$HPowerScore.offensivePotential', fb.dyn(bst), zero))
     fb.op('Mul', dst=tur_pw, a=tur_pw, b=b.const('f64', TURRET_H))
     fb.label('fire_done')
+    fb.op('JSLte', a=st_tur, b=tur_pw, offset='stur_done')
+    fb.op('Mov', dst=tur_pw, src=st_tur)
+    fb.label('stur_done')
     # Target class: 'bat' (firing battery/turret), 'air' (Airfield), 'eco' (working non-combat), 'bld' (silenced/other)
     bk = b.field(2, 'kind')
     cls = fb.reg(cx.t('String'))
@@ -507,7 +514,7 @@ def build_open_mkb(cx, vis_en, new_ids):
     b.put(obj, 'fire', fire)
     b.put(obj, 'wrk', wrk)
     b.put(obj, 'en', b.to_int(en_pw))
-    b.put(obj, 'mil', b.const('i32', 0))
+    b.put(obj, 'mil', b.to_int(mil_pw))
     b.put(obj, 'tur', b.to_int(tur_pw))
     b.put(obj, 'vh', b.const('i32', 0))
     b.put(obj, 'role', 4)
@@ -529,7 +536,7 @@ def build_open_observer(cx, helpers, pw, militia, new_ids):
     tgt_str = build_open_tstr(cx, new_ids)
     sig_fn = build_open_sig(cx, new_ids)
     mk_v = build_open_mkv(cx, helpers, militia, vis_en, stur, new_ids)
-    mk_b = build_open_mkb(cx, vis_en, new_ids)
+    mk_b = build_open_mkb(cx, militia, vis_en, stur, new_ids)
     timed = cost.enabled()
 
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
@@ -1029,10 +1036,11 @@ def build_open_observer(cx, helpers, pw, militia, new_ids):
     fb.op('Call1', dst=t_str, fun=tgt_str, arg0=tgts_arr)
     fk = _nul(fb, cx.t('String'))
     _fac_kind(fb, b, fk, fac)
+    au_f = b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))
 
     _log_ev(fb, b, cx, helpers, 'open', [
         ('f', fk), ('seq', seq_i), ('trg', trg),
-        ('n', n), ('np', np), ('nr', nr), ('nc', nc),
+        ('n', n), ('np', np), ('nr', nr), ('nc', nc), ('au', au_f),
         ('pw', pw_sum), ('hp', avg_hp), ('sup', avg_sup), ('ms', min_sup),
         ('x', gx), ('y', gy),
         ('a', a_str, 'list'), ('nt', nt), ('sk', sk), ('tgts', t_str, 'list'),

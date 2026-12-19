@@ -41,15 +41,18 @@ def _prep(*events):
     return logdata.prepare(out)
 
 
-def _open_row(g, f='Atreides', seq=1, trg='init', n=4, np=0, nr=4, nc=0, pw=300000,
+def _open_row(g, f='Atreides', seq=1, trg='init', n=4, np=0, nr=4, nc=0, au=150, pw=300000,
               hp=95, sup=90, ms=85, x=200, y=200, a=(101, 102, 103, 104), tgts=(), sk=0):
-    return {
+    row = {
         'e': 'open', 'f': f, 'seq': seq, 'trg': trg,
         'n': n, 'np': np, 'nr': nr, 'nc': nc,
         'pw': pw, 'hp': hp, 'sup': sup, 'ms': ms,
         'x': x, 'y': y, 'a': list(a),
         'nt': len(tgts), 'sk': sk, 'tgts': list(tgts), 'g': g,
     }
+    if au is not None:
+        row['au'] = au
+    return row
 
 
 def _tgt(tid, cls='vil', k='Village', p='Altar', ps=-1, o='Harkonnen', d=140,
@@ -110,6 +113,7 @@ class OpenObsBytecodeTests(unittest.TestCase):
             self.by_name['ent.Entity.canFight']: lambda e: e.get('canFight', True),
             self.by_name['ent.Entity.get_power']: lambda e: float(e.get('bpower', 0.0)),
             self.by_name['ent.Entity.get_attackRange']: lambda e: float(e.get('attackRange', 0.0)),
+            self.by_name['ent.Faction.getResource']: lambda f, rid: float(f.get('authority', 100.0)),
             self.by_name['logic.state.State.areAtPeace']: lambda st, f1, f2: frozenset((f1, f2)) in self.truces,
             self.by_name['$HCombatStats.buildingCombatStats']: lambda bd: bd.get('bstats', Obj(off=bd.get('bpower', 0.0))),
             self.by_name['$HPowerScore.offensivePotential']: lambda st, arm: float(st.get('off', 0.0)),
@@ -213,7 +217,8 @@ class OpenObsBytecodeTests(unittest.TestCase):
         self._exec(self.obs_fid, {0: mil, 1: 1.0})
         self.assertEqual(len(self.p.logs), 1)
         row1 = self._parse_open(self.p.logs[-1])
-        self.assertEqual((row1['f'], row1['seq'], row1['trg'], row1['n'], row1['nr']), ('Atreides', 1, 'init', 2, 2))
+        self.assertEqual((row1['f'], row1['seq'], row1['trg'], row1['n'], row1['nr'], row1['au']),
+                         ('Atreides', 1, 'init', 2, 2, 100))
         self.assertEqual(cr._parse_int_list(row1['a']), [101, 102])
         by_id = {t['id']: t for t in row1['tgts']}
         self.assertEqual(by_id[201]['war'], True)
@@ -245,18 +250,19 @@ class OpenObsBytecodeTests(unittest.TestCase):
         bat = Obj(__uid=501, kind='MissileBattery', owner=f_har, posx=220.0, posy=100.0,
                   working=True, canFight=True, bpower=120.0, attackRange=80.0, inVisibleCell=True)
         vil = Obj(__uid=201, kind='Village', placeName='Pelesek', owner=f_har, posx=220.0, posy=100.0,
-                  zone=zone, siege=sg, inVisibleCell=True, buildings=Obj(array=[bat]))
+                  militia=40000.0, zone=zone, siege=sg, inVisibleCell=True, buildings=Obj(array=[bat]))
         bat['structure'] = vil
         f_har['structures'] = Obj(array=[vil])
         self.state['factions'] = Obj(array=[f_atr, f_har])
         self.state['villages'] = []
 
-        # 1) Active firing battery
+        # 1) Active firing battery inherits parent village militia and active turret power
         self._exec(self.obs_fid, {0: mil, 1: 1.0})
         row1 = self._parse_open(self.p.logs[-1])
         self.assertEqual(len(row1['tgts']), 1)
         t1 = row1['tgts'][0]
-        self.assertEqual((t1['id'], t1['cls'], t1['ps'], t1['fire'], t1['wrk']), (501, 'bat', 201, True, True))
+        self.assertEqual((t1['id'], t1['cls'], t1['ps'], t1['fire'], t1['wrk'], t1['mil']),
+                         (501, 'bat', 201, True, True, 40000))
         self.assertGreater(t1['tur'], 0)
 
         # 2) Parent village occupied -> battery silenced (CF-3 rule) -> transition emits fire=False, tur=0
@@ -461,11 +467,11 @@ class OpenObsClassificationTests(unittest.TestCase):
     def test_wire_format_aireport_and_logschema_roundtrip(self):
         schema = {'open': [{'exact': True, 'src': 'openobs.py', 'fields': {
             'f': 'str', 'seq': 'int', 'trg': 'str',
-            'n': 'int', 'np': 'int', 'nr': 'int', 'nc': 'int',
+            'n': 'int', 'np': 'int', 'nr': 'int', 'nc': 'int', 'au': 'int',
             'pw': 'int', 'hp': 'int', 'sup': 'int', 'ms': 'int',
             'x': 'int', 'y': 'int', 'a': 'list', 'nt': 'int', 'sk': 'int', 'tgts': 'list',
         }}]}
-        row = _open_row(100.0, f='Atreides', seq=1, trg='init', tgts=[
+        row = _open_row(100.0, f='Atreides', seq=1, trg='init', au=120, tgts=[
             _tgt(201, p='Altar', o='Harkonnen', d=120),
             _tgt(202, p='Tabr-Out', o=None, war=False, tru=False, d=180),
         ])
@@ -473,11 +479,98 @@ class OpenObsClassificationTests(unittest.TestCase):
         line = 'AIMOD ' + _hx_str(row)
         parsed = logdata.prepare(aireport.parse_lines([line]), schema)[0]
         self.assertEqual((parsed['_parse'], parsed['_validation_errors']), ('full', []))
+        self.assertEqual(parsed['au'], 120)
         self.assertEqual(cr._parse_int_list(parsed['a']), [101, 102, 103, 104])
         self.assertEqual([t['id'] for t in parsed['tgts']], [201, 202])
         self.assertEqual(parsed['tgts'][1]['p'], 'Tabr-Out')
         self.assertIsNone(parsed['tgts'][1]['o'])
         self.assertEqual(logschema.check(parsed, schema), [])
+
+    def test_neutral_authority_annex_busy_traits_pannex_and_eco_precision(self):
+        rows = _prep(
+            # 1) Neutral village 301: faction lacks Authority (open.au=40 < acand c=130) -> justified_skip: no_authority
+            {'e': 'acand', 'f': 'Harkonnen', 'tgt': {'id': 301, 'k': 'Village', 'o': None, 'p': 'Lardah'},
+             'c': 130.0, 'cmin': 80.0, 's': 50.0, 'g': 90.0},
+            _open_row(100.0, f='Harkonnen', seq=1, au=40, pw=300000, tgts=[
+                _tgt(301, p='Lardah', o=None, war=False, mil=46500, d=200),
+            ]),
+
+            # 2) Neutral village 302: active Annex order already running on another village 399 -> annex_already_active
+            {'e': 'order', 'oid': 500, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'n': 4, 'tgt': {'id': 399, 'k': 'Village', 'o': None, 'p': 'OtherVil'}, 'g': 180.0},
+            _open_row(200.0, f='Harkonnen', seq=2, au=250, pw=300000, tgts=[
+                _tgt(302, p='Tuoin', o=None, war=False, mil=46500, d=200),
+            ]),
+            {'e': 'end', 'oid': 500, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'why': 'Success', 'tgt': {'id': 399, 'k': 'Village', 'o': None, 'p': 'OtherVil'}, 'g': 240.0},
+
+            # 3) Neutral village 303: global RenegadeControl trait from another faction's pannex -> untargetable_trait
+            _open_row(300.0, f='Harkonnen', seq=3, au=300, pw=300000, tgts=[
+                _tgt(303, p='Eyno', o=None, war=False, mil=0, d=200),
+            ]),
+            {'e': 'pannex', 'f': 'Atreides', 'tgt': {'id': 303, 'k': 'Village', 'o': None, 'p': 'Eyno'},
+             'r': 'RenegadeControl', 'g': 320.0},
+
+            # 4) Neutral village 304: failed pannex (NoVillageSelected / MissingResources) is NOT 'acted';
+            #    while nolaunch lookback 12s prior IS 'rejected_by_selector'
+            {'e': 'nolaunch', 'f': 'Harkonnen', 'k': 'Annex', 'r': 'NotEnoughArmies',
+             'tgt': {'id': 304, 'k': 'Village', 'o': None, 'p': 'Mar-dad'}, 'g': 388.0},
+            _open_row(400.0, f='Harkonnen', seq=4, au=300, pw=300000, tgts=[
+                _tgt(304, p='Mar-dad', o=None, war=False, mil=40500, d=200),
+            ]),
+
+            # 5) Atreides pannex failure (MissingResources) -> rejected_by_selector (NOT acted);
+            #    pannex Success -> acted (and invalidates stale pre-spend snap.au!)
+            {'e': 'snap', 'f': 'Atreides', 'armies': 8, 'structs': 6, 'au': 150.0, 'g': 470.0},
+            {'e': 'pannex', 'f': 'Atreides', 'tgt': {'id': 398, 'k': 'Village', 'o': None, 'p': 'Aynha'},
+             'r': 'Success', 'g': 471.0},
+            {'e': 'acand', 'f': 'Atreides', 'tgt': {'id': 305, 'k': 'Village', 'o': None, 'p': 'Mimha'},
+             'c': 131.0, 'cmin': 105.0, 's': 240.0, 'g': 475.0},
+            _open_row(480.0, f='Atreides', seq=1, au=None, pw=267000, tgts=[
+                _tgt(305, p='Mimha', o=None, war=False, mil=48000, d=200),
+                _tgt(306, p='BadPannex', o=None, war=False, mil=48000, d=200),
+            ]),
+            {'e': 'pannex', 'f': 'Atreides', 'tgt': {'id': 306, 'k': 'Village', 'o': None, 'p': 'BadPannex'},
+             'r': 'MissingResources([{qty : 50, res : Authority}])', 'g': 485.0},
+            {'e': 'snap', 'f': 'Atreides', 'armies': 8, 'structs': 7, 'au': 25.0, 'g': 500.0},
+
+            # 6) Child [eco] building on defended village inherits parent village militia -> insufficient_force;
+            #    standalone [eco] building without parent in row -> non_combat_building;
+            #    affordable uncontested neutral village 307 with no active Annex -> STILL probable_miss!
+            _open_row(600.0, f='Harkonnen', seq=5, au=300, pw=332715, tgts=[
+                _tgt(401, cls='vil', p='Tabdad', o='Smugglers', war=True, en=219500, mil=40500, d=200),
+                _tgt(402, cls='eco', k='Marketplace', p='Tabdad', ps=401, o='Smugglers', war=True, en=219500, mil=0, d=180),
+                _tgt(403, cls='eco', k='ResearchHub', p='Hadval', ps=499, o='Smugglers', war=True, en=166500, mil=0, d=220),
+                _tgt(307, cls='vil', p='FreeNeut', o=None, war=False, en=0, mil=40000, d=150),
+            ]),
+
+            # 7) Ongoing Defense order started 30s earlier + still active -> home_defense
+            {'e': 'order', 'oid': 600, 'f': 'Fremen', 'type': 'Defense(ent.Structure)', 'act': 'ArmyFight',
+             'n': 4, 'tgt': {'id': 701, 'k': 'Village', 'o': 'Fremen', 'p': 'Home'}, 'g': 670.0},
+            _open_row(700.0, f='Fremen', seq=1, au=300, pw=300000, tgts=[
+                _tgt(308, p='OppVil', o='Atreides', war=True, en=0, mil=40000, d=140),
+            ]),
+            {'e': 'end', 'oid': 600, 'f': 'Fremen', 'type': 'Defense(ent.Structure)', 'why': 'Success', 'g': 705.0},
+
+            {'e': 'win', 'f': 'Harkonnen', 'v': 'Hegemony', 'blk': 0, 'g': 850.0},
+        )
+        res = cr.analyze(rows, session=1, source_sha256='ef' * 32)
+        by_tid = {ep['target_id']: ep for ep in res['observed_openings']}
+        self.assertEqual((by_tid[301]['classification'], by_tid[301]['reason']), ('justified_skip', 'no_authority'))
+        self.assertEqual((by_tid[302]['classification'], by_tid[302]['reason']), ('justified_skip', 'annex_already_active'))
+        self.assertEqual((by_tid[303]['classification'], by_tid[303]['reason']), ('justified_skip', 'untargetable_trait:RenegadeControl'))
+        self.assertEqual(by_tid[304]['classification'], 'rejected_by_selector')
+        self.assertIn('nolaunch', by_tid[304]['reason'])
+        self.assertEqual((by_tid[305]['classification'], by_tid[305]['reason']), ('justified_skip', 'no_authority'))
+        self.assertEqual(by_tid[306]['classification'], 'rejected_by_selector')
+        self.assertIn('pannex:fail', by_tid[306]['reason'])
+        self.assertEqual((by_tid[401]['classification'], by_tid[401]['reason']), ('justified_skip', 'insufficient_force'))
+        self.assertEqual((by_tid[402]['classification'], by_tid[402]['reason']), ('justified_skip', 'insufficient_force'))
+        self.assertEqual((by_tid[403]['classification'], by_tid[403]['reason']), ('justified_skip', 'non_combat_building'))
+        self.assertEqual(by_tid[307]['classification'], 'probable_miss')
+        self.assertEqual(by_tid[308]['classification'], 'justified_skip')
+        self.assertIn('home_defense', by_tid[308]['reason'])
+        self.assertEqual([ep['target_id'] for ep in res['probable_misses']], [307])
 
 
 if __name__ == '__main__':

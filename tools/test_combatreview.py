@@ -635,6 +635,51 @@ class PreselectorOpeningsTests(unittest.TestCase):
         self.assertIn('ai_off', by_tid[912]['reason'])
         self.assertEqual(res['probable_misses'], [])
 
+    def test_annex_gauge_busy_other_preferred_and_pannex_success(self):
+        rows = prep(
+            # 1) Neutral village 920 skipped because Annexation gauge is busy on another village (raid:annexwait)
+            {'e': 'raid', 'f': 'Fremen', 'act': 'refuse', 'why': 'annexwait', 'st': 10.0, 'g': 95.0},
+            {'e': 'open', 'f': 'Fremen', 'seq': 1, 'trg': 'init', 'n': 5, 'np': 0, 'nr': 5, 'nc': 0, 'au': 120,
+             'pw': 200000, 'hp': 100, 'sup': 100, 'ms': 100, 'x': 100, 'y': 100, 'a': [1, 2, 3, 4, 5],
+             'nt': 1, 'sk': 0, 'tgts': [{'id': 920, 'cls': 'vil', 'k': 'Village', 'p': 'Qadlon', 'ps': -1, 'o': None,
+                                         'd': 180, 'war': False, 'tru': False, 'cba': True, 'occ': False,
+                                         'fire': False, 'wrk': True, 'en': 0, 'mil': 48000, 'tur': 0, 'vh': 100, 'role': 'val'}],
+             'g': 100.0},
+            # 2) Neutral village 921 skipped because ascore preferred another village 999 while affordable
+            {'e': 'ascore', 'f': 'Fremen', 'tgt': vil(999, 'BetterVil', None), 's': 110.0, 'c': 90.0, 'cmin': 90.0, 'g': 205.0},
+            {'e': 'open', 'f': 'Fremen', 'seq': 2, 'trg': 'chg', 'n': 5, 'np': 0, 'nr': 5, 'nc': 0, 'au': 200,
+             'pw': 200000, 'hp': 100, 'sup': 100, 'ms': 100, 'x': 100, 'y': 100, 'a': [1, 2, 3, 4, 5],
+             'nt': 1, 'sk': 0, 'tgts': [{'id': 921, 'cls': 'vil', 'k': 'Village', 'p': 'AltVil', 'ps': -1, 'o': None,
+                                         'd': 180, 'war': False, 'tru': False, 'cba': True, 'occ': False,
+                                         'fire': False, 'wrk': True, 'en': 0, 'mil': 48000, 'tur': 0, 'vh': 0, 'role': 'val'}],
+             'g': 200.0},
+            # 3) Neutral village 922 acted via pannex r=Success
+            {'e': 'open', 'f': 'Atreides', 'seq': 1, 'trg': 'init', 'n': 5, 'np': 0, 'nr': 5, 'nc': 0, 'au': 200,
+             'pw': 200000, 'hp': 100, 'sup': 100, 'ms': 100, 'x': 100, 'y': 100, 'a': [21, 22, 23, 24, 25],
+             'nt': 1, 'sk': 0, 'tgts': [{'id': 922, 'cls': 'vil', 'k': 'Village', 'p': 'Aynha', 'ps': -1, 'o': None,
+                                         'd': 180, 'war': False, 'tru': False, 'cba': True, 'occ': False,
+                                         'fire': False, 'wrk': True, 'en': 0, 'mil': 48000, 'tur': 0, 'vh': 0, 'role': 'val'}],
+             'g': 300.0},
+            {'e': 'pannex', 'f': 'Atreides', 'tgt': vil(922, 'Aynha', None), 'r': 'Success', 'g': 305.0},
+            # 4) Exposed rival village 923 during raid:annexwait STILL reports probable_miss (neutral-only skips never mask rival openings!)
+            {'e': 'raid', 'f': 'Fremen', 'act': 'refuse', 'why': 'annexwait', 'st': 10.0, 'g': 395.0},
+            {'e': 'open', 'f': 'Fremen', 'seq': 3, 'trg': 'chg', 'n': 5, 'np': 0, 'nr': 5, 'nc': 0, 'au': 20,
+             'pw': 300000, 'hp': 100, 'sup': 100, 'ms': 100, 'x': 100, 'y': 100, 'a': [1, 2, 3, 4, 5],
+             'nt': 1, 'sk': 0, 'tgts': [{'id': 923, 'cls': 'vil', 'k': 'Village', 'p': 'EnemyOpen', 'ps': -1, 'o': 'Harkonnen',
+                                         'd': 120, 'war': True, 'tru': False, 'cba': True, 'occ': False,
+                                         'fire': False, 'wrk': True, 'en': 0, 'mil': 40000, 'tur': 0, 'vh': 100, 'role': 'both'}],
+             'g': 400.0},
+            win(550.0),
+        )
+        res = cr.analyze(rows, session=1, source_sha256='03' * 32)
+        by_tid = {ep['target_id']: ep for ep in res['observed_openings']}
+        self.assertEqual(by_tid[920]['classification'], 'justified_skip')
+        self.assertIn('annex_gauge_busy', by_tid[920]['reason'])
+        self.assertEqual((by_tid[921]['classification'], by_tid[921]['reason']), ('justified_skip', 'annex_other_preferred'))
+        self.assertEqual((by_tid[922]['classification'], by_tid[922]['reason']), ('acted', 'pannex'))
+        self.assertEqual(by_tid[923]['classification'], 'probable_miss')
+        self.assertEqual([ep['target_id'] for ep in res['probable_misses']], [923])
+
 
 if __name__ == '__main__':
     unittest.main()
