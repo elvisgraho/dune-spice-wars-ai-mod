@@ -5,6 +5,7 @@ from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.tasks import _release_owner
 from rules.heal.homespare import home_spare, clear_idle_alarm
+from rules.heal.defdiv import build_defdiv
 
 
 def build_flee_stamp(cx, helpers, new_ids):
@@ -320,6 +321,40 @@ def _defense_extras(cx, helpers, idle, new_ids):
     home_spare(fb, b, cx, helpers, hcand, hfac, hst, 'hs_end')
     fb.label('hs_end')
     fb.end_try(guard2b)
+    # ordinary village Defense vs marching Annex (docs/AI-IMPROVEMENT-PLAN.md §5): before vanilla pickUnits can strip
+    # the incumbent pre-Action Annex order, check whether cover / free responders suffice, whether help arrives in time,
+    # whether a pre-Action-safe detachment keeps both objectives, or compare avoidable loss vs remaining Annex value
+    defdiv = build_defdiv(cx, helpers)
+    helpers['defdiv'] = defdiv
+    new_ids.add(defdiv)
+    guard2c = fb.try_()
+    dfac = b.field(b.field(0, 'controller'), 'owner')
+    fb.op('JNull', reg=dfac, offset='dd_end')
+    dav, _ = _vfield(fb, b, 1, 'allyStructure')
+    fb.op('JNull', reg=dav, offset='dd_end')
+    dst = fb.reg(cx.t('ent.Structure'))
+    fb.op('SafeCast', dst=dst, src=fb.dyn(dav))
+    fb.op('JNull', reg=dst, offset='dd_end')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', dst), offset='dd_end')
+    dcv, _ = _vfield(fb, b, 1, 'consideredUnits')
+    fb.op('JNull', reg=dcv, offset='dd_end')
+    dcand = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('SafeCast', dst=dcand, src=fb.dyn(dcv))
+    fb.op('JNull', reg=dcand, offset='dd_end')
+    dords = b.field(b.field(b.field(0, 'controller'), 'aiOrders'), 'orders')
+    fb.op('JNull', reg=dords, offset='dd_end')
+    dprio = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=dprio, src=b.const('i32', 0))
+    dpv, _ = _vfield(fb, b, 1, 'priority')
+    if fb.regs[dpv] == cx.t('i32'):
+        fb.op('Mov', dst=dprio, src=dpv)
+    else:
+        fb.op('JNull', reg=dpv, offset='dd_pdone')
+        fb.op('SafeCast', dst=dprio, src=fb.dyn(dpv))
+        fb.label('dd_pdone')
+    fb.op('CallN', dst=fb.reg(cx.t('void')), fun=defdiv, args=[dfac, dst, dcand, dords, dprio])
+    fb.label('dd_end')
+    fb.end_try(guard2c)
     fb.op('Call2', dst=res, fun=sites[0].df['fun'].value, arg0=0, arg1=1)
     # forecast gate (user): the Defense goes only if the battle forecast at the structure with
     # every army of ours that can be there within DEF_FC_T (defend; the rally's measure) is at least DEF_GATE; else none
