@@ -687,8 +687,8 @@ expires withdraws only future voluntary work.
   (`victory.py`, `choam.py` have no adviser input), *ban purchases* (`buyShares` is reached by `choam.py` `_stake_buy` and by
   vanilla `checkCHOAMShares` through virtual dispatch with no veto, so a ban would be false). Each becomes supported only when
   every writer it names is covered.
-- Requests: `probe` only; `proposeTrade` and `allocateBallot` return `unsupported` at admission until their owner registers
-  (see [Requests (v3)](TESTBED.md#requests-v3)).
+- The game registers `probe`, `proposeTrade` and `allocateBallot` ([Requests (v3)](TESTBED.md#requests-v3)).
+  The [steering audit](LLM-STEERING.md) documents a parser defect that hides these capabilities from the sidecar.
 
 ## 6. Implementation rules
 

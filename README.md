@@ -29,8 +29,10 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [AI-IMPROVEMENT-PLAN.md](docs/AI-IMPROVEMENT-PLAN.md) proposes the next changes to evaluation, forecasting, military commitments and runtime cost, with archive evidence and verification steps.
 - [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
 - [STRATEGY-FEEDBACK.md](docs/STRATEGY-FEEDBACK.md) proposes how to review four-player decisions and test whether patches improve winning chances.
-- [AUTONOMOUS-DIPLOMACY.md](docs/AUTONOMOUS-DIPLOMACY.md) designs autonomous trade, treaty and council decisions with optional LLM steering.
-- [STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md): what is still unbuilt in autonomous strategy (release gate, adviser kinds).
+- [COMBAT-FEEDBACK.md](docs/COMBAT-FEEDBACK.md) proposes how to flag missed attacks automatically and verify captures, liberations, kills and building destruction.
+- [AUTONOMOUS-DIPLOMACY.md](docs/AUTONOMOUS-DIPLOMACY.md) covers autonomous trade, treaty and council decisions.
+- [LLM-STEERING.md](docs/LLM-STEERING.md) is the external control plan for Landsraad votes, exact trades, peace, roleplay and player chat.
+- [STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md) covers the autonomous strategy release gate.
 - [strategy/GENERAL.md](docs/strategy/GENERAL.md) and the faction files: game knowledge;
   [DOCTRINE.md](docs/strategy/DOCTRINE.md) and [ARMORY-OPS.md](docs/strategy/ARMORY-OPS.md): unit and gear tables read
   by `rules/doctrine.py`; [CANDIDATES.md](docs/strategy/CANDIDATES.md): ideas that need log evidence first.

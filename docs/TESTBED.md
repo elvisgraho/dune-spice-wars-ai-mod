@@ -427,9 +427,8 @@ the adviser bans (`rules` slot) stay versioned state; a request lives in its own
   under the id is `rejected changed`. The publisher numbers ids, so a retry cannot happen by accident.
 - `gcap` (rq, v), logged with `gsess`: bit i of `rq` = `REQUEST_KINDS[i]` has an owner in this build. `probe` (bit 2) is
   the hook's own: it is taken and settled with no game effect, to check the whole path live. `allocateBallot` (bit 1) is
-  executed by `rules/ballotreq.py` inside the `placeVotes` wrapper; `proposeTrade` is rejected `unsupported` until its owner
-  lists the kind in `helpers['request_executors']` before `build_goals` runs and calls `request_take` / `request_report`
-  (rules/goals.py).
+  executed by `rules/ballotreq.py` inside the `placeVotes` wrapper. `proposeTrade` (bit 0) is registered by
+  `rules/trade.py` and handled by `aimod_treq` in `rules/tradegoods.py`. Check the actual mask for older builds.
 - `greq` (f, rid, rev, st, why, owner, eng, link, cost, nx, late), one per stage: `attempt` (recorded before the engine
   call; a request is taken once, so a crash can only leave it `unknown`, never run twice), `sent`, `settled`, `refused`,
   `failed`, `blocked` (why `control`: the faction stopped being mod-controlled AI), `expired` (lapsed before an owner took
@@ -476,7 +475,10 @@ It reads game.log with ReadWrite sharing: the running game holds the file open f
 ## Steered match (LLM sidecar, `tools/steer/`)
 
 An outside process follows `game.log`, builds a digest of one faction (about 0.6-1.5 KB, hard cap 4 KB), wakes a
-provider only on real events and writes `capture` goals through `goalfeed`. Guards and design are in the docstrings of `tools/steer/`. No bytecode change is needed; the game enforces `GOAL_HOLD_MAX` and `GOAL_STALE_MAX`.
+provider on events and publishes capture goals, declaration rules and menu requests through `goalfeed`.
+**Known issue at 1a8a333.** The log parser returns numeric fields as floats. The sidecar drops the request mask,
+request stages and rules revision updates at integer checks. See the [replay and proposed fixes](LLM-STEERING.md).
+The menu and acknowledgment descriptions below describe intended behavior.
 
 Command: `mod.cmd steer ...` (the same as `python tools\steer ...`). It is a `mod.cmd` subcommand because the other
 goal tools are (`mod.cmd goal`), the venv python is picked up, and the game paths resolve from `ai-mod` whatever

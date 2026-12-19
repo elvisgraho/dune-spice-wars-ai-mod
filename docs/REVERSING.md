@@ -6,6 +6,42 @@ Function ids (`f@N`) and constant indices (`valueCache[N]`) below were read on b
 
 **Build 26892463 (2.2.8.33028)** preserves the executable and data.cdb hashes. The opcode sequence changed in `$Main.resetPrefs` (preserves inputs and tutorial completion, then saves). The named AI and worm methods checked in hlboot.dat retained their opcode sequences. Both boots resolve all testbed patch sites and re-parse offline. Live startup remains unverified.
 
+## In-match chat
+
+Build 26892463, 19 December, inspected with `mod.cmd dec` by name. `ui.comp.ChatRoom.postUserMessage__impl`
+resolves the sender's faction from the player UID in the game or lobby and adds a UserMessage with text, date,
+userId, userName, userFaction and channel. `addMessage` calls `onNewMessage`. Its `__impl` appends to the message list,
+calls `onReceiveMessage` (empty body in the inspected function) and handles spectators. Appending alone gives no
+proof that a faction may see the message. `canUserSeeMessage` checks visibility, mutes and channel rules including
+Team, Dead and Direct. `ui.comp.ChatBox.getAllChannels` builds direct channels from other starting players and
+spectators with UIDs. **The availability filter rules out an ordinary AI whisper.** In
+`ChatBox.canUseChannel(Direct(userId))`, a resolved player with `isAI` fails both the in-game and game-ended
+branches. `ChatBox.sendMessage` uses the local user's identity and selected channel. Calling it for an AI reply
+risks attributing that reply to the human. A dedicated faction conversation needs its own recipient mapping and
+display. This was verified in code only. See [the steering plan](LLM-STEERING.md).
+
+## Checks for negotiated offers
+
+Build 26892463, 19 December, by name in `hlboot.dat`. These checks apply at different stages.
+
+- `TradeManager.checkStartTrade(target)` looks for this sender in the target's requests and checks the corresponding
+  cooldown. An offer going the other way has a different key. `proposeTrade` stamps game time and pushes the offer
+  into the recipient's list. `implConfirmTrade(from)` finds the first matching sender and owner, then checks the
+  recipient's resources and the agents. It has no argument for a quoted price or request ID. Compare the actual
+  pending object with the authorized terms immediately before confirming.
+- `TradeManager.checkSendTrade(a, style)` calls `implInlineSendTrade(a, style, false)`. The mutations that assign
+  style, debit stock, register the pending trade and propose it are under `callDo`. Use a valid trade object for
+  this check. `startTrade`, `addResource` and `addTreaty` operate on a manager's draft. Calling them just to preview
+  a chat offer could overwrite another draft.
+- `addTreaty` mirrors a bilateral treaty and can recursively add `ImproveRelations` when the requested treaty
+  excludes War and no pact is active or proposed. Inspect both resulting lists. `HDiplomacy.checkProposeTreaty`
+  checks allowed relationships, faction exclusions, proposal cooldown and status. Its explicit peace grace test is
+  for `MilitaryPressure`. The war grace check in `implSendTrade` is for style 1 (`ForcePeace`). A Normal pact
+  has its own cost via `getTreatyCosts`, even though `getProposeCost(Normal)` returns an empty list.
+- `TradeManager.regularUpdate` compares elapsed game time with `Time.fromDays(HTrade.getTradeDuration(t))`.
+  `Trading_TradeRequestDuration` is 2 days in both original and effective data, or 60 game seconds here.
+  `PD_HOLD` is 120 seconds of local diplomacy policy. Neither determines when an unsent adviser request expires.
+
 ## Engine
 
 - Shiro Games engine: Haxe → **HashLink bytecode** (`hlboot.dat`; `hlbootdx.dat` = DirectX build). `D4X.exe` is only a launcher. Names and source file/line survive; `.hx` sources are not shipped.
@@ -284,7 +320,15 @@ Observed by `rules/choam.py` (row `choam`, maps `chfin` / `chlim`; TESTBED "CHOA
 
 ## Landsraad council and the Governor charter (`logic.state.LandsraadManager`, `CouncilResolution`, `ResolutionManager`, `logic.ai.Politics`; names, ids differ per boot)
 
-Observed by `rules/council.py` (rows `cnf` `cnr` `cnv` `cnest`, maps `cnfin` / `cnlim`; LOG-CONTRACT "Council rows", TESTBED "Council rows"). Data: sheets `landsraadPhase`, `resolution` (`DuneGovernor` row), constants `Landsraad_*`, `Game_Victory_GovernorDuration`, `AI_Landsraad_*`. The mod has no rule that votes, invests or touches `Politics`: every council choice below is vanilla's.
+Observed by `rules/council.py` (rows `cnf` `cnr` `cnv` `cnest`, maps `cnfin` / `cnlim`; LOG-CONTRACT "Council rows", TESTBED "Council rows"). Data: sheets `landsraadPhase`, `resolution` (`DuneGovernor` row), constants `Landsraad_*`, `Game_Victory_GovernorDuration`, `AI_Landsraad_*`. The mod wraps placement and commitment and can invest on charters.
+
+### Delegated vote verification
+
+Checked on build 26892463. `CouncilResolution.getChoicesForPlayer` calls `getChoicesForHolder`, which copies `possibleChoices` and can reorder the voter's own entry. Use choice identity. `Politics.setVotes` replaces the resolution's ballot with a single detail and discards the `EReason` from `CouncilResolution.setVotes`. The latter can refuse a blocked or committed voter or insufficient room. `getPlayerVotes` sums every detail. Only `getPlayerVoteDetails` preserves the option and count. At close, `LandsraadManager.ceilVotes` returns immediately when the spendable budget covers the placed total. Otherwise it can resize details before payment and compilation. Read the resulting details via `lastCouncilResolutions`.
+
+In [the wrapper](../tools/rules/council.py), `CN_VOTED` records first placement. [allocateBallot](../tools/rules/ballotreq.py) runs after vanilla on that pass alone. Success exits that call. A later uncommitted call takes `cv_sk` then `cv_ag` into `cv_trim`, with no request exclusion. See [the voting plan](LLM-STEERING.md#2-landsraad-voting) for what this means for promises.
+
+### Council mechanics
 
 - **Schedule.** `LandsraadManager.initStates`: Closed -> Opening -> SpeakerReview -> PreCouncilReview -> Decide -> Votes -> Results -> Recap -> Opening ... (`get_nextStateKind`: Closed and Recap both go to Opening; Closed is the first wait only). Sheet durations (slow / fast config, `LandsraadState.getDurationInSeconds` by `Game.getLandsraadConfig`): Closed 600 s, Opening 1, SpeakerReview 30 / 90, PreCouncilReview 30 / 90, Decide 30 / 90, Votes 45 / 300, Results 3, Recap 600. Opening ... Results `usesCouncilTime`: they run on `data.landsraadTime`, the game clock is paused (`state.landsraadPause`); Closed and Recap run on game time, so a council opens every 600 game s = 20 days, the first at g 600. Next council = `state.time` + `LandsraadManager.getRemainingStateTime()` while `!isInCouncil()` (0 in one). Blocked by `isLandsraadBlockedFor` (state attribute 41 Block_Landsraad, `Game.PREFS.admin.noLandsraad`, a faction trait with attribute 41).
 - **Agenda** (`CouncilOpening.onEnter` -> `manager.clear`, opening resources, `initResolutionAnnounce`): `data.choosenCharter` (if set) is proposal slot 1; the rest are random valid resolutions up to `Landsraad_Resolutions_Propositions_Count` 3 (cooldown 2 councils, one per resolution type). When a Governor holds the charter and the chosen charter is not the Governor's (or none is chosen) a `LossOfRights` proposal is added. `CouncilSpeakerReview` lets the Council Speaker reroll (`LandsraadCharters_CouncilSpeaker_RerollCount` 1).
