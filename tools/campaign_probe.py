@@ -108,7 +108,7 @@ class Probe:
                         'build_pair_decide', 'build_pair_stance', 'build_cg_war', 'build_pair_wake', 'build_peace_gate', 'build_order_war', 'build_order_nowar',
                         'build_pannex_gate', 'build_discovery', 'build_defense_truce', '_peace_filter', 'build_peace_targets', 'build_treason_action',
                         'build_roleplay_ban', 'build_roleplay_on', 'build_roleplay_adv', 'build_joint', 'build_jsync',
-                        'build_win_avail', 'build_win_gated', 'build_win_plain', 'build_lose_row', 'build_outro_skip', 'build_assassin_rows', 'build_agent_kick', 'build_asn_update', 'build_asn_start', 'build_asn_end', 'build_asn_target', 'build_asn_investigate', 'build_cell_filter', 'build_trade_gap', 'build_trade_give', 'build_trade_exec', 'build_trade_incoming', 'build_trade_tick', 'build_trade_goods', 'build_trade_request'})
+                        'build_win_avail', 'build_win_gated', 'build_win_plain', 'build_lose_row', 'build_outro_skip', 'build_assassin_rows', 'build_agent_kick', 'build_asn_update', 'build_asn_start', 'build_asn_end', 'build_asn_target', 'build_asn_investigate', 'build_cell_filter', 'build_trade_gap', 'build_trade_give', 'build_trade_exec', 'build_trade_incoming', 'build_trade_tick', 'build_trade_goods', 'build_trade_request', 'build_airfield'})
 
     def __init__(self, wormtest=None, wanted=WANTED, optest=None, roleplay=None):
         """wormtest / optest: scenario `wormTest` / `opTest` configs, so the build also emits rules/wormtest.py /
