@@ -74,9 +74,15 @@ class DigestBuilder:
         if isinstance(g, (int, float)):
             self.g = max(self.g, float(g))
         kind, f = row.get('e'), row.get('f')
-        if kind == 'bthreat' and isinstance(row.get('eta'), (int, float)) and f:
-            self.eta[f] = row['eta']
-            self.seen[f] = self.g
+        if kind == 'bthreat':
+            viewer = row.get('viewer')
+            if viewer is not None and viewer != self.f:
+                return
+            if row.get('pub') is False and f != self.f:
+                return
+            if isinstance(row.get('eta'), (int, float)) and f:
+                self.eta[f] = row['eta']
+                self.seen[f] = self.g
             return
         if f != self.f:
             return

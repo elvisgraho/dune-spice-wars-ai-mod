@@ -24,7 +24,8 @@ carry this: vanilla's checkCHOAMShares reaches them through virtual dispatch (no
 
 The estimate is the faction's CAPABILITY, not its intent (vanilla's AI buys 20 shares only from a Solari surplus and
 never aims at 50%): days = max of three limits for the shares k still needed to pass 0.5 x the diluted total:
-  money  cost(k) = k x quote x (1 + CH_IMPACT x k / total) against free Solari (stock - reserved) + net rate x days;
+  money  cost(k) = k x quote x (1 + CH_IMPACT x k / total) against Solari stock + net rate x days (published `chfin`;
+         private reservations `sres` and `reserve.held` apply only to `_stake_buy`'s budget `free`);
   cd     buy cooldown left + k x CH_SAME_CD_D / total (the same-direction cooldown is 25 days x qty / total);
   pool   (k - open shares) / (CH_GEN_D x total per day): shares only come from the open pool, which share generation
          and the Minor Houses refill (rivals buying from the same pool are not modelled).
@@ -584,7 +585,7 @@ def build_choam_tick(cx, helpers):
         fb.op('Add', dst=k, a=k, b=one)
         return k
 
-    def limits(k):
+    def limits(k, cash):
         """d / lim = the largest of the money, cooldown and pool limits for k shares, each capped at CH_NONE."""
         dm, dc, dp, q, cost = (fb.reg(f64) for _ in range(5))
         u1, u2, u3, u4, u5, u6 = (_uid('chu') for _ in range(6))
@@ -594,10 +595,10 @@ def build_choam_tick(cx, helpers):
         fb.op('Mul', dst=cost, a=k, b=qb)
         fb.op('Mul', dst=cost, a=cost, b=q)
         fb.op('Mov', dst=dm, src=zero)
-        fb.op('JSLte', a=cost, b=free, offset=u1)
+        fb.op('JSLte', a=cost, b=cash, offset=u1)
         fb.op('Mov', dst=dm, src=none)
         fb.op('JSLte', a=net, b=zero, offset=u1)
-        fb.op('Sub', dst=dm, a=cost, b=free)
+        fb.op('Sub', dst=dm, a=cost, b=cash)
         fb.op('SDiv', dst=dm, a=dm, b=net)
         fb.op('JSLte', a=dm, b=none, offset=u1)
         fb.op('Mov', dst=dm, src=none)
@@ -687,10 +688,10 @@ def build_choam_tick(cx, helpers):
     fb.op('Mul', dst=bc, a=bc, b=bk)
     b.call('haxe.ds.ObjectMap.set', blkm, fb.dyn(x), fb.dyn(bk))
     b.call('haxe.ds.ObjectMap.set', blcm, fb.dyn(x), fb.dyn(bc))
-    limits(k0)
+    limits(k0, sol)  # published chfin/chlim must not leak private reserved Solari (`sres`, `reserve.held`)
     k1 = need(d)  # the total grew while the first estimate ran
     fb.op('Mov', dst=kf, src=k1)
-    limits(k1)
+    limits(k1, sol)
     fb.label('ch_set')
     b.call('haxe.ds.ObjectMap.set', fin, fb.dyn(x), fb.dyn(d))
     b.call('haxe.ds.ObjectMap.set', limm, fb.dyn(x), fb.dyn(lim))
