@@ -472,6 +472,8 @@ class Probe:
                     # f64 division follows IEEE as HashLink's does: 0/0 is NaN (rules/build.py `_nan_f`), x/0 is +-inf; an
                     # integer division by zero stays an error
                     r[d['dst']] = math.nan if a == 0 or a != a else math.copysign(math.inf, a)
+                elif name == 'SDiv' and self.fb.regs[d['dst']] == self.frame['cx'].t('i32'):
+                    r[d['dst']] = int(a / b)  # HL i32 SDiv truncates toward zero
                 else:
                     r[d['dst']] = {'Add': lambda: a+b, 'Sub': lambda: a-b,
                                    'Mul': lambda: a*b, 'SDiv': lambda: a/b}[name]()
