@@ -45,7 +45,7 @@ def _run_compiled(p, fid, args, handlers=None, maps=None, wars=None):
     ret_pc = next(i for i, op in enumerate(fn.ops) if op.op == 'Ret')
     stop = p.run(0, {ret_pc}, limit=40000)
     assert stop == ret_pc, f'did not reach Ret: {stop}'
-    return p.regs[fn.ops[ret_pc].df['ret'].value], p.logs
+    return p.regs.get(fn.ops[ret_pc].df['ret'].value), p.logs
 
 
 class Cover1EngineContractTests(unittest.TestCase):
@@ -137,6 +137,7 @@ class ReleaseAndSiegekeepTests(unittest.TestCase):
 
         w.p.handlers[w.fid['logic.ai.AIOrder.getTarget']] = lambda o: o.get('target')
         w.p.handlers[w.p.frames['build_retreat']['helpers']['forecast']] = fc_stub
+        w.p.handlers[w.p.frames['build_retreat']['land']] = lambda fac, e: 0.0
         if short_fn is not None:
             w.p.handlers[w.p.frames['build_retreat']['short']] = short_fn
         if mission_fn is not None:
