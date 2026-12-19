@@ -16,6 +16,7 @@ at start), so no later spend is pending: every rule that reads the live Authorit
 a row (choamcouncil 011037: Atreides' Authority 222 -> 28 at g1847, the Marnit annex, ours at g1997, no row)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
+from rules.annex.eligibility import emit_peace_block
 
 
 def build_pannex_gate(cx, helpers, new_ids):
@@ -39,6 +40,7 @@ def build_pannex_gate(cx, helpers, new_ids):
     fb.op('JNull', reg=s, offset='end')
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=se, src=s)
+    emit_peace_block(fb, b, cx, se, 'no', check_owner=False)  # vanilla already ran; block known traits before budget gate
     _pannex_ok(fb, b, cx, fac, se, 'no')
     fb.op('JAlways', offset='end')
     fb.label('no')

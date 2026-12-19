@@ -2,6 +2,7 @@
 Annexation where no army reaches"). Runs for every candidate no army reaches on a pass after a failed launch (the drop), and
 on any pass for the faction's capture focus alone (nothing is dropped then). Split out of scoring.py (size limit): the emitted code is unchanged."""
 from rules.common import *  # noqa: F401,F403
+from rules.annex.eligibility import emit_peace_block
 
 
 def emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw):
@@ -20,6 +21,7 @@ def emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw):
     rkab = b.call('ent.Faction.get_abilities', 1)
     fb.op('JNull', reg=rkab, offset=rkn)
     _pannex_holder(fb, b, cx, 1, rkn)  # only a faction with the ability is asked: the others log no `pa` (not `Invalid`)
+    emit_peace_block(fb, b, cx, rke, rkn, reason=rkpw, check_owner=False)  # owner checked above; skip _pannex_ok/checkUseAbilityOn on blocked targets
     _pannex_ok(fb, b, cx, 1, rke, rkn, rkpw, noreach=True)  # sets rkpw (row `areach`, field `pa`) to the failed test
     fb.op('Mov', dst=rkpw, src=fb.string('ord'))
     rkst = b.as_a(rke, 'ent.Structure', rkn)

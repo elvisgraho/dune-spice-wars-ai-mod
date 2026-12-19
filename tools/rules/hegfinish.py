@@ -357,19 +357,34 @@ def _bisect(fb, b, cx, h, pr, taxes, caps, amts, win, out, tax, tail=None):
 
 
 def _peace_ok(fb, b, cx, x, w, no):
-    """Fall through when faction `x` can take village `w` (ent.Structure register) by a Peaceful Annexation (Atreides: ability
-    `PeacefullyAnnex`) in the near future; else jump to `no`: neutral, not Devastated (D trait: `TAbility_Block` on the ability, and
-    an Untargetable village aborts a running capture), not `HostileVillage` (blocks the start), and our own launch gate
-    (`_pannex_ok`: villages, Influence, zone hops). Engine `CaptureComponent.implStartCapture`: owner null, no `NoCapture`."""
-    fk = b.cast(fb.get(x, 'kind'), 'String')
-    fb.op('JNull', reg=fk, offset=no)
-    fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0), offset=no)
+    """Fall through when faction `x` can take village `w` (ent.Structure register) by a Peaceful Annexation (ability
+    `PeacefullyAnnex`, holder checked via `_pannex_holder`) in the near future; else jump to `no`: target/method
+    eligibility (`emit_peace_block`: neutral, no TARGET_BLOCK_TRAITS / PEACE_BLOCK_TRAITS) and our own launch gate
+    (`_pannex_ok`: villages, Influence, zone hops)."""
+    from rules.annex.eligibility import emit_peace_block  # lazy: rules/annex/__init__.py imports scoring -> capcontest -> hegfinish
+    _pannex_holder(fb, b, cx, x, no)
     we = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=we, src=w)
-    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', we), offset=no)
-    _has_trait(fb, b, cx, w, 'Devastated', no)
-    _has_trait(fb, b, cx, w, 'HostileVillage', no)
+    emit_peace_block(fb, b, cx, we, no, check_owner=True)
     _pannex_ok(fb, b, cx, x, we, no)
+
+
+def _exec_public(fb, b, cx, x, w, yes):
+    """Jump to `yes` when faction `x` already has a public executing Annex on Structure `w`: a running Peaceful
+    Annexation (`Structure.capture.get(x, PA_KIND)`) or an Annex occupation (`siege.getOccupierFaction == x` and
+    `getOccupationActionKind == 'Annex'`). Public-safe: reads no AI order."""
+    chk_occ, done = _uid('veo'), _uid('ved')
+    pcc = b.cast(fb.get(w, 'capture'), 'ent.comp.CaptureComponent')
+    fb.op('JNull', reg=pcc, offset=chk_occ)
+    fb.op('JNotNull', reg=b.call('ent.comp.CaptureComponent.get', pcc, x, fb.string(PA_KIND)), offset=yes)
+    fb.label(chk_occ)
+    wg = b.field(w, 'siege')
+    fb.op('JNull', reg=wg, offset=done)
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', wg), b=x, offset=done)
+    kd = b.call('ent.comp.SiegeComponent.getOccupationActionKind', wg)
+    fb.op('JNull', reg=kd, offset=done)
+    fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=yes)
+    fb.label(done)
 
 
 def _live_annex(fb, b, cx, helpers, x, st, picked, lbest, lbd, lpk, t, orders=True):
@@ -646,6 +661,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     fb.op('Mov', dst=cmax, src=b.const('f64', 0))
     fb.op('Mov', dst=j, src=b.const('i32', 0))
     fl, fd = _uid('vhfl'), _uid('vhfd')
+    from rules.annex.eligibility import emit_peace_block, emit_target_block  # lazy: annex/__init__ imports hegfinish
     b.loop_head(fl)
     fb.op('JSGte', a=j, b=b.field(vl, 'length'), offset=fd)
     fw = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, j), 'ent.Structure')
@@ -661,6 +677,14 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     else:
         fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=fl)
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', fw), offset=fl)
+    vf_cnt, vf_mb = _uid('vhfc'), _uid('vhfm')
+    _exec_public(fb, b, cx, x, fw, vf_cnt)  # keep public executing captures so _tail subtracts their slot accurately
+    emit_target_block(fb, b, cx, we, vf_mb, fac=x)
+    fb.op('JAlways', offset=vf_cnt)
+    fb.label(vf_mb)
+    _pannex_holder(fb, b, cx, x, fl)
+    emit_peace_block(fb, b, cx, we, fl, check_owner=True)  # blocked for both routes: must not reappear in _tail
+    fb.label(vf_cnt)
     fb.op('Add', dst=nfree, a=nfree, b=b.const('f64', 1))
     fb.op('JAlways', offset=fl)
     fb.label(fd)
@@ -706,6 +730,15 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', w), offset=lp)
         for ex in picked:
             fb.op('JEq', a=w, b=ex, offset=lp)
+        mil_ok = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=mil_ok, value=True)
+        vmb, vmd, vmok, vmp = (_uid(p_) for p_ in ('vhmb', 'vhmd', 'vhmo', 'vhmp'))
+        emit_target_block(fb, b, cx, we, vmb, fac=x)
+        fb.op('JAlways', offset=vmd)
+        fb.label(vmb)
+        fb.op('Bool', dst=mil_ok, value=False)
+        _peace_ok(fb, b, cx, x, w, lp)  # blocked militarily and peacefully: skip before ranking
+        fb.label(vmd)
         # the candidate with the soonest landing, not the nearest to the main base (that missed Rab-mur: a cheap neutral village 384
         # from the army that Fremen took in 3.8 days while the three nearest were costly enemy villages, c 38 / 19 / 37): days =
         # max(the nearest army's straight walk, the Authority wait for its own cost on top of the picks before it) + the siege.
@@ -713,6 +746,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         # slot's own days below do (income-based, the stock is the public ledger VH_STK)
         vnoa, vh2, nm_, ok2, occ2 = (_uid(p_) for p_ in ('vhna', 'vhn2', 'vhnm', 'vhok', 'vhoc'))
         fb.op('Mov', dst=d, src=b.const('f64', 10 ** 9))
+        fb.op('JFalse', cond=mil_ok, offset=vmp)
         arr_, alen_ = _my_armies(fb, b, x, vnoa)
         ap_ = _army_loop(fb, b, arr_, alen_, i2, nm_, vnoa)
         fb.op('Mov', dst=ae, src=ap_)
@@ -738,6 +772,14 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=days, src=_ratio(fb, b, OCCUPY_DAYS))
         fb.label(occ2)
         fb.op('Add', dst=d, a=d, b=days)
+        fb.label(vmp)
+        if not pub:
+            fb.op('JTrue', cond=mil_ok, offset=vmok)
+            fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, w, x))
+            fb.op('Add', dst=cost, a=cost, b=cum)
+            fb.op('Sub', dst=cost, a=cost, b=stock)
+            fb.op('SDiv', dst=cost, a=cost, b=aprod)
+            fb.label(vmok)
         # a faction with the Peaceful Annexation (Atreides) takes a neutral village with no army: the Authority wait (`cost`, the
         # own picture only) + PA_DAYS, whichever lands sooner than the army route (killplan 20261218-005819: Kul-Al'nin, Qadram,
         # Aldalus, Damwahad, Aranin were taken so, 5 ArmySiege in the whole match)
@@ -912,6 +954,13 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.label(occ)
         fb.op('Add', dst=days, a=days, b=sd)
         fb.op('Mov', dst=q_s[k], src=sd)
+        gmb, gmd = _uid('vhgb'), _uid('vhgd')
+        emit_target_block(fb, b, cx, ve, gmb, fac=x)
+        fb.op('JAlways', offset=gmd)
+        fb.label(gmb)
+        fb.op('Mov', dst=days, src=b.const('f64', 10 ** 9))
+        fb.op('Mov', dst=q_w[k], src=b.const('f64', 10 ** 9))  # military blocked: _guess_queue must take peaceful route
+        fb.label(gmd)
         pn2 = _uid('vhq')  # the Peaceful route (Atreides): the Authority wait + PA_DAYS, no army walk; the sooner of the two
         _peace_ok(fb, b, cx, x, best, pn2)
         fb.op('Mov', dst=q_pe[k], src=b.const('i32', 1))
