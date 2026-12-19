@@ -29,6 +29,84 @@ CH_RUN_IMPACT = 10     # quote growth per unit of kb / total: ln(3473 / 2497) / 
 CH_COOLDOWN_D = 25     # days: the same-direction cooldown of the whole market (CMarket_Transaction_Same_Cooldown, docs/REVERSING.md "Cooldown")
 
 
+def pinned_frac(v):
+    """Exact `(num, den)` integer pair for a pinned threshold ratio `v` (e.g. 0.1 -> (1, 10), 0.3 -> (3, 10), 0.5 -> (1, 2))."""
+    fr = Fraction(v).limit_denominator(1000)
+    if abs(float(fr) - v) > 1e-12:
+        raise ValueError(f'CHOAM threshold {v!r} is not a pinned small fraction')
+    return fr.numerator, fr.denominator
+
+
+LINE_1_FRAC = pinned_frac(CH_LINE_1)
+WIN_FRAC = pinned_frac(0.5)
+
+
+def bonus_thresholds():
+    """Pinned `(ratio, (num, den))` pairs from `CMarket_Bonus_Thresholds` in `work/data.original.cdb` (ascending)."""
+    row = next(r for r in game_rows('constant') if r.get('id') == 'CMarket_Bonus_Thresholds')
+    vals = tuple((float(e['val']), pinned_frac(float(e['val']))) for e in row['values'])
+    if vals[0][1] != LINE_1_FRAC:
+        raise ValueError(f'CH_LINE_1 {CH_LINE_1!r} disagrees with CMarket_Bonus_Thresholds[0] {vals[0][0]!r}')
+    return vals
+
+
+def bonus_min(fb, b, cx, tot, num, den):
+    """f64 register: minimum integer shares required to strictly exceed `num / den` of `tot`: `floor(tot * num / den) + 1`.
+    Matches `ChoamMarket.updateFactionBonuses` (`thresholds[i] < getFactionSharesRatio(p)`, strict; equality yields 0 stacks).
+    Uses integer numerator/denominator in f64 + `ToInt` + `ToSFloat` (exact for whole totals, and compatible with both
+    HashLink and `campaign_probe`'s float `SDiv`)."""
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    prod, qi, out = fb.reg(f64), fb.reg(i32), fb.reg(f64)
+    if num == 1:
+        fb.op('Mov', dst=prod, src=tot)
+    else:
+        fb.op('Mul', dst=prod, a=tot, b=b.const('f64', num))
+    fb.op('SDiv', dst=prod, a=prod, b=b.const('f64', den))
+    fb.op('ToInt', dst=qi, src=prod)
+    fb.op('ToSFloat', dst=out, src=qi)
+    fb.op('Add', dst=out, a=out, b=b.const('f64', 1))
+    return out
+
+
+def bonus_shortfall(fb, b, cx, s, tot, num, den):
+    """f64 register: shares still needed to strictly exceed `num / den` of `tot` (`bonus_min - s`).
+    The single completion predicate: `<= 0` means the strict threshold is satisfied; `> 0` means more shares are needed."""
+    need = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=need, a=bonus_min(fb, b, cx, tot, num, den), b=s)
+    return need
+
+
+def bonus_line_index(fb, b, cx, tgt):
+    """i32 register: 1-based index into `bonus_thresholds()` when `tgt` matches a pinned bonus threshold, else 0."""
+    idx_r = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=idx_r, src=b.const('i32', 0))
+    end = _uid('chie')
+    for idx, (val, _frac) in enumerate(bonus_thresholds(), 1):
+        nx = _uid('chin')
+        fb.op('JNotEq', a=tgt, b=_ratio(fb, b, val), offset=nx)
+        fb.op('Mov', dst=idx_r, src=b.const('i32', idx))
+        fb.op('JAlways', offset=end)
+        fb.label(nx)
+    fb.label(end)
+    return idx_r
+
+
+def bonus_shortfall_for(fb, b, cx, s, tot, bline):
+    """f64 register: exact shortfall `bonus_min - s` for 1-based bonus line register `bline` (from `bonus_line_index`);
+    0 when `bline` matches no pinned bonus line."""
+    out = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=out, src=b.const('f64', 0))
+    end = _uid('chse')
+    for idx, (_val, (num, den)) in enumerate(bonus_thresholds(), 1):
+        nx = _uid('chsn')
+        fb.op('JNotEq', a=bline, b=b.const('i32', idx), offset=nx)
+        fb.op('Mov', dst=out, src=bonus_shortfall(fb, b, cx, s, tot, num, den))
+        fb.op('JAlways', offset=end)
+        fb.label(nx)
+    fb.label(end)
+    return out
+
+
 def null_arg(fb, cx, fn_name, index):
     """A null register of argument `index`'s type of game function `fn_name` (a Ref the callee reads as absent: the
     default sign / blockInstant, as vanilla's own callers pass it)."""
@@ -39,13 +117,13 @@ def null_arg(fb, cx, fn_name, index):
 
 
 def line_cost(fb, b, cx, s, tot, qb, skip):
-    """(kb, kf, c0) f64 registers: the shares still short of the first line (kb), kb / total (kf) and the whole path to the line at
-    the quote `qb` x the mean of exp(x) over the run (c0, Solari). Jumps to `skip` when the stake stands at or past the line."""
+    """(kb, kf, c0) f64 registers: the shares still short of strictly exceeding the first line (kb = `bonus_shortfall`),
+    kb / total (kf) and the whole path to the line at the quote `qb` x the mean of exp(x) over the run (c0, Solari).
+    Jumps to `skip` when the stake strictly exceeds the first line (`kb <= 0`)."""
     f64 = cx.t('f64')
-    line, kb, kf, xv, avg, c0 = (fb.reg(f64) for _ in range(6))
-    fb.op('Mul', dst=line, a=_ratio(fb, b, CH_LINE_1), b=tot)
-    fb.op('Sub', dst=kb, a=line, b=s)
-    fb.op('JSLte', a=kb, b=b.const('f64', 0), offset=skip)  # at the line: only dilution to rebuy, the lot logic decides
+    kf, xv, avg, c0 = (fb.reg(f64) for _ in range(4))
+    kb = bonus_shortfall(fb, b, cx, s, tot, *LINE_1_FRAC)
+    fb.op('JSLte', a=kb, b=b.const('f64', 0), offset=skip)  # strictly past the line: held
     # the whole path: the quote times the mean of exp(x) over the run, x = CH_RUN_IMPACT x kb / total (1 + x/2 + x^2/6 + x^3/24)
     fb.op('SDiv', dst=kf, a=kb, b=tot)
     fb.op('Mul', dst=xv, a=kf, b=b.const('f64', CH_RUN_IMPACT))
@@ -82,7 +160,7 @@ def hoard_target(fb, b, cx, kind, mode, tgt, s, tot, qb, free, wr, done):
 
 def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note):
     """Emitted inside `_stake_buy` before the lot is priced. Falls through when the faction buys on (not in plain stake mode,
-    a Corrino, at or past the first line, or the whole path to the line is paid). Else sets `why` (`path`) and jumps to `note`:
+    a Corrino, strictly past the first line, or the whole path to the line is paid). Else sets `why` (`path`) and jumps to `note`:
     nothing is bought, nothing is sold."""
     f64 = cx.t('f64')
     skip, lf = _uid('chps'), _uid('chpf')
@@ -114,13 +192,13 @@ def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note):
 def plan_stamp(fb, b, cx, x, t, s=None, tot=None):
     """Emitted in `_stake_buy`: map CH_PLAN[faction] = game time `t`, the research steer's stake-plan reading (rules/research.py
     `_choam_cut` / `_choam_request`: CHOAM Support and CHOAM Integration are worth Knowledge only to a faction that holds shares).
-    Two places stamp: with `s` / `tot` given, shares at or past the first line (`s` >= CH_LINE_1 x `tot`: the stake is held, whatever
-    the plan is now); without them, a pass with a target whose stake path is paid (after `path_check`). An unfunded plan, a besieged
-    base and a kind with no target stamp nothing, so the stamp lapses CH_PLAN_TTL s after the last pass that held or funded a stake."""
+    Two places stamp: with `s` / `tot` given, shares strictly past the first line (`bonus_shortfall` <= 0, i.e. the Prime Investor
+    bonus is active; equality earns 0 stacks); without them, a pass with a target whose stake path is paid (after `path_check`).
+    An unfunded plan, a besieged base and a kind with no target stamp nothing, so the stamp lapses CH_PLAN_TTL s after the last
+    pass that held or funded a stake."""
     skip = _uid('chpk')
     if s is not None:
-        line = fb.reg(cx.t('f64'))
-        fb.op('Mul', dst=line, a=_ratio(fb, b, CH_LINE_1), b=tot)
-        fb.op('JSLt', a=s, b=line, offset=skip)
+        kb = bonus_shortfall(fb, b, cx, s, tot, *LINE_1_FRAC)
+        fb.op('JSGt', a=kb, b=b.const('f64', 0), offset=skip)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, CH_PLAN), fb.dyn(x), fb.dyn(t))
     fb.label(skip)

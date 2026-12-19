@@ -38,7 +38,11 @@ from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules import reserve
 from rules.vgate import vanilla_gate
-from rules.chstake import null_arg as _null_arg, path_check, hoard_target, plan_stamp
+from rules.chstake import (
+    LINE_1_FRAC, WIN_FRAC,
+    bonus_line_index, bonus_shortfall, bonus_shortfall_for,
+    hoard_target, null_arg as _null_arg, path_check, plan_stamp,
+)
 
 
 def choam_finish(fb, b, cx, fac, dst, missing):
@@ -50,7 +54,9 @@ def choam_finish(fb, b, cx, fac, dst, missing):
 def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free, d):
     """The one purchase verb (docs/AI-POLICY.md "CHOAM stake"), emitted in the pass for faction register `x`: when the
     faction is an AI of ours (not a human, not in VANILLA_FACTIONS) with a stake target `tgt` (CH_STAKE by kind, raised
-    to CH_ROUTE_STAKE while map bkrt says its nearest finish is CHOAM) and more than a lot short of `tgt` x total, buy
+    to CH_ROUTE_STAKE while map bkrt says its nearest finish is CHOAM) and still short of it (bonus-mode lines and the
+    economic-victory bid use the strict engine threshold `floor(total * num / den) + 1`, so equality is not complete and a
+    shortfall smaller than a lot still buys; route 45%, block and Corrino keep the lot-sized shortfall), buy up to
     CH_BUY_LOT shares through `ChoamMarket.buyShares(n, f, null)`, the call vanilla's checkCHOAMShares makes (same
     EReason gate, same settlement). Budget: the lot's cost incl. price impact + CH_KEEP_SOL + CH_KEEP_D days of a
     deficit must fit in `free` (stock minus vanilla's reserved Solari and the Solari a waiting building pick holds: `reserve.held`). Dilution needs no code: the deficit is measured
@@ -191,18 +197,22 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     hd = _uid('chhd')
     hoard_target(fb, b, cx, kind, mode, tgt, s, tot, qb, free, wr, hd)  # a kind with no stake takes the first line from idle Solari only
     fb.label(hd)
-    plan_stamp(fb, b, cx, x, t, s, tot)   # shares at the first line: a held stake (the research steer values CHOAM Support)
-    nln, hold, l1s = _uid('chnln'), _uid('chhold'), fb.reg(f64)
+    plan_stamp(fb, b, cx, x, t, s, tot)   # shares strictly past the first line: a held bonus stake (the research steer values CHOAM Support)
+    bline = fb.reg(i32)
+    fb.op('Mov', dst=bline, src=zi)
+    nln, hold = _uid('chnln'), _uid('chhold')
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nln)
     fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Corrino'))), b=zi, offset=nln)
     fb.op('JSLte', a=tgt, b=zero, offset=nln)  # no stake in CH_STAKE (Atreides, Fremen, ...): no line to hold (govopen 073058: `chbuy m stake` tgt 10)
     c_l1 = _ratio(fb, b, CH_LINE_1)
-    fb.op('Mul', dst=l1s, a=c_l1, b=tot)
-    fb.op('JSLt', a=s, b=l1s, offset=hold)  # under the first line: that is the target
-    kb, kp, kc, kpo = (fb.reg(f64) for _ in range(4))
-    fb.op('Mul', dst=kb, a=tgt, b=tot)
-    fb.op('Sub', dst=kb, a=kb, b=s)  # shares still short of the second line
-    fb.op('JSLte', a=kb, b=zero, offset=nln)  # at it: maintenance against dilution
+    kb1 = bonus_shortfall(fb, b, cx, s, tot, *LINE_1_FRAC)
+    fb.op('JSGt', a=kb1, b=zero, offset=hold)  # strictly under the first line: that is the target
+    fb.op('Mov', dst=bline, src=bonus_line_index(fb, b, cx, tgt))
+    fb.op('JEq', a=bline, b=zi, offset=nln)  # non-pinned tgt (not a bonus line): leave alone
+    fb.op('JEq', a=bline, b=b.const('i32', 1), offset=nln)  # already targeting line 1: no second-line block test
+    kb = bonus_shortfall_for(fb, b, cx, s, tot, bline)
+    fb.op('JSLte', a=kb, b=zero, offset=nln)  # strictly past the second line: maintenance against dilution
+    kp, kc, kpo = (fb.reg(f64) for _ in range(3))
     fb.op('ToSFloat', dst=kpo, src=b.field(market, 'openShares'))
     fb.op('JSGt', a=kb, b=kpo, offset=hold)
     fb.op('SDiv', dst=kp, a=kb, b=tot)
@@ -216,20 +226,34 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('JSLte', a=kc, b=free, offset=nln)
     fb.label(hold)
     fb.op('Mov', dst=tgt, src=c_l1)
+    fb.op('Mov', dst=bline, src=b.const('i32', 1))
     fb.label(nln)
     fb.op('JSLte', a=tgt, b=zero, offset=nb)
-    # ---- shares short of it; within one lot: the stake is reached (later purchases are maintenance). The bid needs
-    # strictly more than half: it buys while the shortfall is not negative
-    want, thr = fb.reg(f64), fb.reg(f64)
+    # ---- shares short of it: bonus-mode lines and the economic-victory bid share the strict completion predicate
+    # (`bonus_shortfall` = floor(total * num / den) + 1 - s, complete iff <= 0); route (45%), block and Corrino (per-percent)
+    # are distinct motives and keep the lot-sized shortfall.
+    want, strict_cap = fb.reg(f64), fb.reg(i32)
+    fb.op('Mov', dst=strict_cap, src=zi)
+    wc_b, wc_w, wc_d, wc_ns, hit, short = (_uid(n) for n in ('chwb', 'chww', 'chwd', 'chns', 'chht', 'chs'))
+    fb.op('JEq', a=bline, b=zi, offset=wc_b)
+    fb.op('Mov', dst=want, src=bonus_shortfall_for(fb, b, cx, s, tot, bline))
+    fb.op('Mov', dst=strict_cap, src=b.const('i32', 1))
+    fb.op('JAlways', offset=wc_d)
+    fb.label(wc_b)
+    fb.op('JEq', a=bid, b=zi, offset=wc_w)
+    fb.op('Mov', dst=want, src=bonus_shortfall(fb, b, cx, s, tot, *WIN_FRAC))
+    fb.op('Mov', dst=strict_cap, src=b.const('i32', 1))
+    fb.op('JAlways', offset=wc_d)
+    fb.label(wc_w)
     fb.op('Mul', dst=want, a=tgt, b=tot)
     fb.op('Sub', dst=want, a=want, b=s)
-    fb.op('Mov', dst=thr, src=lot_f)
-    nt = _uid('chth')
-    fb.op('JEq', a=bid, b=zi, offset=nt)
-    fb.op('Mov', dst=thr, src=zero)
-    fb.label(nt)
-    short = _uid('chs')
-    fb.op('JSGte', a=want, b=thr, offset=short)
+    fb.label(wc_d)
+    fb.op('JEq', a=strict_cap, b=zi, offset=wc_ns)
+    fb.op('JSGt', a=want, b=zero, offset=short)
+    fb.op('JAlways', offset=hit)
+    fb.label(wc_ns)
+    fb.op('JSGte', a=want, b=lot_f, offset=short)
+    fb.label(hit)
     b.call('haxe.ds.ObjectMap.set', hitm, fb.dyn(x), fb.dyn(one))
     fb.op('JAlways', offset=nb)
     fb.label(short)
@@ -250,6 +274,13 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('JSLte', a=po, b=lot_f, offset=lk)
     fb.op('Mov', dst=lv, src=lot_f)
     fb.label(lk)
+    # strict-threshold modes (bonus and bid): cap the lot to the exact shortfall so we price and buy only what crosses the line
+    lmw = _uid('chlmw')
+    fb.op('JEq', a=strict_cap, b=zi, offset=lmw)
+    fb.op('JSLt', a=want, b=one, offset=lmw)
+    fb.op('JSLte', a=lv, b=want, offset=lmw)
+    fb.op('Mov', dst=lv, src=want)
+    fb.label(lmw)
     fb.op('ToInt', dst=li, src=lv)
     # ---- the budget
     cost, keep, q, px = (fb.reg(f64) for _ in range(4))
