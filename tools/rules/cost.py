@@ -20,6 +20,9 @@ Measured sections (names in the row; a repeated name gets `#2`, ...):
 - counter-only combat observer slots (`cost.count`): `obs.edmg.zero` (zero life-delta hits filtered at source),
   `obs.edmg.drop` (records dropped at `DMG_MAX_SRC` / `DMG_MAX_VICTIMS`), `obs.edmg.cap` (flush deferred at
   `DMG_FLUSH_CAP`).
+- pre-selector opening observer slots (rules/openobs.py, CF-4): `obs.open` (timed full target-enumeration scan) and
+  counter-only `obs.open.skip` (fast-path skip when no free/idle/patrolling group, between `OPEN_T` ticks with no
+  post-order-end wake, or unchanged snapshot suppressed by deduplication).
 - `hook.<query>`: one of our query functions, called from vanilla's closures and from the chain (`hook.unsafe`: the heal
   sort key, `hook.threat*`, `hook.own`), inclusive of what it calls.
 - `vanilla.<Class.fn>` (not `vanilla.updateBlockers`): the vanilla function a `redir.` wrapper calls; `redir.X` less

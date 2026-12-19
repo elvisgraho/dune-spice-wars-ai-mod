@@ -131,6 +131,7 @@ from rules.defkeep import build_defense_keep
 from rules.cfire import build_cfire, build_cfdec, build_cfocc, build_cfspare
 from rules.occhold import build_occhold
 from rules.combatobs import build_cobs_flush, build_combat_observer, build_edmg_emit
+from rules.openobs import build_open_observer
 
 
 def install(cx, helpers, new_ids):
@@ -460,6 +461,7 @@ def _install(cx, helpers, new_ids):
     sweep = sweep_stub(cx)  # the map sweep: swapped for the real one at the end (every map exists by then)
     edmg_emit = build_edmg_emit(cx, helpers, new_ids)  # rules/combatobs.py: shared `edmg` row emitter
     cobs_flush = build_cobs_flush(cx, edmg_emit)  # rules/combatobs.py: bounded periodic flush of `cdmg` / prune of `cocc`
+    openobs = build_open_observer(cx, helpers, pw, militia, new_ids)  # rules/openobs.py: read-only pre-selector opening observer
     new_ids.update({sweep, cobs_flush})
     # next Annex choices kept from raid and vanilla's Pillage gauge (rules/annexkeep.py; before raid, which reads them)
     akeep = build_annex_keep(cx, helpers, helpers['scores'])
@@ -491,7 +493,7 @@ def _install(cx, helpers, new_ids):
     bkcamp = build_bk_campaign(cx, helpers, pw, bkfree)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.update({bkill, victory, bkprop, pdec})
-    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact, *trtick, bmarket, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, cobs_flush, sweep])
+    chain = build_chain(cx, [intel, tasks, openobs, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact, *trtick, bmarket, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, cobs_flush, sweep])
     tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
     new_ids.update({bunker, drain, astall, rsguard, leash, opzone, pcdump, ride, sdrop, dmz, pguard, sact, sfire, focus, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spact, spos,
                     memory, intel, ops, tick})

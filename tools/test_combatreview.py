@@ -583,5 +583,58 @@ class ModPostMatchReviewTests(unittest.TestCase):
             rfm.assert_called_once()
 
 
+class PreselectorOpeningsTests(unittest.TestCase):
+    def test_pre_cf4_log_marks_open_absent_without_false_misses(self):
+        v = vil(1100, 'Plain', 'Harkonnen')
+        rows = prep(
+            {'e': 'order', 'oid': 1, 'f': 'Atreides', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'n': 4, 'ph': 2, 'tgt': v, 'g': 50.0},
+            win(200.0),
+        )
+        res = cr.analyze(rows, session=1, source_sha256='01' * 32)
+        self.assertEqual(cr.VERSION, 3)
+        self.assertIn('.c3', sr.ANALYZER_VERSION)
+        self.assertTrue(res['coverage_gaps']['preselector_open_absent'])
+        self.assertEqual(res['observed_openings'], [])
+        self.assertEqual(res['probable_misses'], [])
+
+    def test_selectors_ai_off_and_force_committed_elsewhere(self):
+        rows = prep(
+            # 1) Raid start acts on neutral village 910
+            {'e': 'open', 'f': 'Smugglers', 'seq': 1, 'trg': 'init', 'n': 3, 'np': 0, 'nr': 3, 'nc': 0,
+             'pw': 240000, 'hp': 95, 'sup': 95, 'ms': 90, 'x': 100, 'y': 100, 'a': [11, 12, 13],
+             'nt': 1, 'sk': 0, 'tgts': [{'id': 910, 'cls': 'vil', 'k': 'Village', 'p': 'N1', 'ps': -1, 'o': None,
+                                         'd': 130, 'war': False, 'tru': False, 'cba': True, 'occ': False,
+                                         'fire': False, 'wrk': True, 'en': 0, 'mil': 40000, 'tur': 0, 'vh': 0, 'role': 'both'}],
+             'g': 100.0},
+            {'e': 'raid', 'f': 'Smugglers', 'act': 'start', 'tgt': vil(910, 'N1', None), 'g': 104.0},
+            # 2) Same actors [11, 12, 13] committed elsewhere via dact on another target 999 -> justified_skip
+            {'e': 'open', 'f': 'Smugglers', 'seq': 2, 'trg': 'chg', 'n': 3, 'np': 0, 'nr': 3, 'nc': 0,
+             'pw': 240000, 'hp': 95, 'sup': 95, 'ms': 90, 'x': 100, 'y': 100, 'a': [11, 12, 13],
+             'nt': 1, 'sk': 0, 'tgts': [{'id': 911, 'cls': 'vil', 'k': 'Village', 'p': 'V2', 'ps': -1, 'o': 'Harkonnen',
+                                         'd': 130, 'war': True, 'tru': False, 'cba': True, 'occ': False,
+                                         'fire': False, 'wrk': True, 'en': 0, 'mil': 40000, 'tur': 0, 'vh': 0, 'role': 'both'}],
+             'g': 200.0},
+            {'e': 'dact', 'f': 'Smugglers', 'k': 'ArmyFight', 'a': army(11, 'S_Trooper', 'Smugglers'),
+             'tgt': army(999, 'H_Trooper', 'Harkonnen'), 'result': 'Success', 'g': 205.0},
+            # 3) Opening during AI-off -> coverage_gap, NEVER probable_miss
+            {'e': 'open', 'f': 'Smugglers', 'seq': 3, 'trg': 'chg', 'n': 3, 'np': 0, 'nr': 3, 'nc': 0,
+             'pw': 240000, 'hp': 95, 'sup': 95, 'ms': 90, 'x': 100, 'y': 100, 'a': [11, 12, 13],
+             'nt': 1, 'sk': 0, 'tgts': [{'id': 912, 'cls': 'vil', 'k': 'Village', 'p': 'V3', 'ps': -1, 'o': 'Harkonnen',
+                                         'd': 130, 'war': True, 'tru': False, 'cba': True, 'occ': False,
+                                         'fire': False, 'wrk': True, 'en': 0, 'mil': 40000, 'tur': 0, 'vh': 0, 'role': 'both'}],
+             'g': 300.0},
+            win(400.0),
+        )
+        res = cr.analyze(rows, session=1, source_sha256='02' * 32, ai_off=(('Smugglers', 295.0, 340.0),))
+        by_tid = {ep['target_id']: ep for ep in res['observed_openings']}
+        self.assertEqual(by_tid[910]['classification'], 'acted')
+        self.assertEqual(by_tid[911]['classification'], 'justified_skip')
+        self.assertIn('force_committed_elsewhere', by_tid[911]['reason'])
+        self.assertEqual(by_tid[912]['classification'], 'coverage_gap')
+        self.assertIn('ai_off', by_tid[912]['reason'])
+        self.assertEqual(res['probable_misses'], [])
+
+
 if __name__ == '__main__':
     unittest.main()

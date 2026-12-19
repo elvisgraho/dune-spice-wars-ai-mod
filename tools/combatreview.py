@@ -20,7 +20,7 @@ import matchoutcome
 import scorecard
 import strategypush
 
-VERSION = 2
+VERSION = 3
 
 SIEGE_ACTIONS = frozenset({'Annex', 'Liberate', 'Pillage', 'Raze', 'PillageSietch', 'Dismantle'})
 MAIN_BASE_KINDS = frozenset({
@@ -48,6 +48,17 @@ NEARBY_RELEASE_DIST = 120.0
 DIRECT_GROUP_GAP_S = 120.0
 RETRY_GAP_S = 600.0
 OUTCOME_CLASSES = ('annex', 'liberate', 'unit_fight', 'building', 'base_elim')
+OPEN_JOIN_WINDOW_S = 30.0
+OPEN_EPISODE_GAP_S = 65.0
+OPEN_MIN_ADV_RATIO = 1.5
+OPEN_MIN_HP = 75.0
+OPEN_MIN_SUP = 60.0
+OPEN_WALK_CONS_SPD = 5.0
+OPEN_WALK_OPT_SPD = 7.5
+OPEN_RELIEF_FAST_SPD = 7.5
+OPEN_RELIEF_SLOW_SPD = 5.0
+OPEN_DEFAULT_REACH = 480.0
+OPEN_CLASSIFICATIONS = ('acted', 'rejected_by_selector', 'justified_skip', 'coverage_gap', 'probable_miss')
 
 
 def _num(v):
@@ -2619,7 +2630,515 @@ def _pick_comparable_success(inc, openings):
     }
 
 
-def _collect_coverage_gaps(rows, openings, other_cov, unmatched_sfire, ai_off):
+def _parse_int_list(val):
+    if isinstance(val, (list, tuple)):
+        return [int(x) for x in val if _num(x)]
+    if isinstance(val, str):
+        s = val.strip()
+        if s.startswith('[') and s.endswith(']'):
+            s = s[1:-1].strip()
+        if not s:
+            return []
+        out = []
+        for part in s.split(','):
+            part = part.strip()
+            if part.lstrip('-').isdigit():
+                out.append(int(part))
+        return out
+    return []
+
+
+def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut_g):
+    """Ingest CF-4 `open` rows, join against subsequent selector/dispatch rows, compute conservative vs optimistic
+    latest useful departure offline, and classify into acted / rejected_by_selector / justified_skip / coverage_gap /
+    probable_miss."""
+    open_rows = []
+    last_seq = {}
+    seq_gaps = 0
+    capped_total = 0
+
+    # Index selector, dispatch, home-defense, trap, and aw enemy rows in one pass
+    actions_by_ft = defaultdict(list)      # (f, tid) -> [(g, line, tag, actor_ids)]
+    other_actions_by_f = defaultdict(list)  # f -> [(g, line, tid, tag, actor_ids)]
+    rejects_by_ft = defaultdict(list)      # (f, tid) -> [(g, line, tag, reason)]
+    rejects_by_fo = defaultdict(list)      # (f, owner) -> [(g, line, tag, reason)]
+    home_def_by_f = defaultdict(list)      # f -> [(g, line, tag)]
+    traps_by_f = defaultdict(list)         # f -> [(g, line, src)]
+    aw_by_f = defaultdict(list)            # f -> [(g, enemies)]
+
+    for r in rows:
+        k = r.get('e')
+        g = r.get('g')
+        if not _num(g):
+            continue
+        ln = _line(r)
+        f = r.get('f')
+
+        if k == 'open' and f:
+            seq = _int(r.get('seq'))
+            prev = last_seq.get(f)
+            has_seq_gap = bool(seq is not None and prev is not None and seq > prev + 1)
+            if has_seq_gap:
+                seq_gaps += 1
+            if seq is not None:
+                last_seq[f] = seq
+            sk = _int(r.get('sk')) or 0
+            if sk > 0:
+                capped_total += sk
+            open_rows.append((r, g, ln, seq, has_seq_gap))
+            continue
+
+        if k == 'aw' and f and isinstance(r.get('a'), list):
+            aw_by_f[f].append((g, r['a']))
+            continue
+
+        if k in ('rfail', 'trap') and f:
+            traps_by_f[f].append((g, ln, str(r.get('r') or r.get('src') or k)))
+            continue
+
+        if not f:
+            continue
+
+        # Home defense indicators
+        if k in ('sgnear', 'sphold', 'dkeep2'):
+            home_def_by_f[f].append((g, ln, k))
+        elif k == 'rally' and r.get('act') in ('rally', 'commit', 'here'):
+            home_def_by_f[f].append((g, ln, f"rally:{r.get('act')}"))
+        elif k == 'strat' and r.get('post') == 'defend':
+            home_def_by_f[f].append((g, ln, 'strat:defend'))
+        elif k == 'order' and _base_type(r.get('type')) == 'Defense':
+            home_def_by_f[f].append((g, ln, 'order:Defense'))
+
+        # Selector dispatches / actions
+        if k == 'order':
+            otype = _base_type(r.get('type'))
+            act = r.get('act')
+            if otype in ('Military', 'Defense') or act in ('ArmySiege', 'ArmyFight'):
+                tid = _ent_id(r.get('tgt'))
+                tag = f"order:{r.get('sa') or act or otype}"
+                aids = _arm_ids(r.get('armies'))
+                if tid is not None:
+                    actions_by_ft[(f, tid)].append((g, ln, tag, aids))
+                other_actions_by_f[f].append((g, ln, tid, tag, aids))
+            continue
+
+        if k == 'raid':
+            act = r.get('act')
+            tid = _ent_id(r.get('tgt'))
+            if act == 'start':
+                if tid is not None:
+                    actions_by_ft[(f, tid)].append((g, ln, 'raid:start', []))
+                other_actions_by_f[f].append((g, ln, tid, 'raid:start', []))
+            elif act in ('refuse', 'skip'):
+                why = str(r.get('why') or act)
+                if tid is not None:
+                    rejects_by_ft[(f, tid)].append((g, ln, f'raid:{act}', why))
+            continue
+
+        if k == 'hunt':
+            if r.get('act') == 'start':
+                tids = {x for x in (_ent_id(r.get('tgt')), _ent_id(r.get('anc'))) if x is not None}
+                for tid in tids:
+                    actions_by_ft[(f, tid)].append((g, ln, 'hunt:start', []))
+                other_actions_by_f[f].append((g, ln, next(iter(tids), None), 'hunt:start', []))
+            continue
+
+        if k == 'bcamp':
+            act = r.get('act')
+            tid = _ent_id(r.get('tgt'))
+            is_act = (
+                act in ('footgo', 'footann', 'raze', 'direct', 'kstrike', 'approach')
+                or (act == 'footalt' and r.get('ok') is True)
+                or (act in ('cmode', 'vstrike') and _int(r.get('run')) == 1)
+            )
+            is_rej = (
+                act in ('footx', 'vswait', 'vsrel', 'nogo', 'nowar', 'skip', 'footcap')
+                or (act == 'footalt' and r.get('ok') is False)
+                or (act in ('cmode', 'vstrike') and _int(r.get('run')) != 1)
+            )
+            if is_act:
+                if tid is not None:
+                    actions_by_ft[(f, tid)].append((g, ln, f'bcamp:{act}', []))
+                other_actions_by_f[f].append((g, ln, tid, f'bcamp:{act}', []))
+            elif is_rej and tid is not None:
+                rejects_by_ft[(f, tid)].append((g, ln, f'bcamp:{act}', str(r.get('why') or r.get('r') or act)))
+            continue
+
+        if k in ('pstart', 'pannex'):
+            tid = _ent_id(r.get('tgt'))
+            if tid is not None:
+                actions_by_ft[(f, tid)].append((g, ln, k, []))
+            other_actions_by_f[f].append((g, ln, tid, k, []))
+            continue
+
+        if k == 'fgrp':
+            act = r.get('act')
+            if act in ('set', 'keep'):
+                tids = {x for x in (_ent_id(r.get('tgt')), _ent_id(r.get('M'))) if x is not None}
+                for tid in tids:
+                    actions_by_ft[(f, tid)].append((g, ln, f'fgrp:{act}', []))
+                other_actions_by_f[f].append((g, ln, next(iter(tids), None), f'fgrp:{act}', []))
+            continue
+
+        if k == 'dact':
+            dk = r.get('k')
+            res = r.get('result')
+            if dk in ('ArmyFight', 'ArmySiege') and res != 'Invalid':
+                tid = _ent_id(r.get('tgt'))
+                aid = _ent_id(r.get('a'))
+                aids = [aid] if aid is not None else []
+                if tid is not None:
+                    actions_by_ft[(f, tid)].append((g, ln, f'dact:{dk}', aids))
+                other_actions_by_f[f].append((g, ln, tid, f'dact:{dk}', aids))
+            continue
+
+        if k in ('sfc', 'sfca'):
+            tid = _ent_id(r.get('tgt'))
+            if tid is not None and r.get('pass') is False:
+                rejects_by_ft[(f, tid)].append((g, ln, f'{k}:fail', f"fc={r.get('fc')}/{r.get('bar')}"))
+            continue
+
+        if k in ('space', 'nolaunch', 'apower', 'jwait', 'areach', 'nlarm'):
+            tid = _ent_id(r.get('tgt'))
+            if tid is not None:
+                rejects_by_ft[(f, tid)].append((g, ln, k, str(r.get('why') or r.get('r') or k)))
+            continue
+
+        if k == 'strat' and r.get('act') == 'drop':
+            tid = _ent_id(r.get('tgt'))
+            if tid is not None:
+                rejects_by_ft[(f, tid)].append((g, ln, 'strat:drop', str(r.get('why') or 'drop')))
+            continue
+
+        if k == 'pdec' and r.get('act') in ('blocked', 'wait'):
+            why = str(r.get('why') or r.get('r') or r.get('act'))
+            sid = _ent_id(r.get('s'))
+            if sid is not None:
+                rejects_by_ft[(f, sid)].append((g, ln, f"pdec:{r.get('act')}", why))
+            if r.get('to'):
+                rejects_by_fo[(f, r.get('to'))].append((g, ln, f"pdec:{r.get('act')}", why))
+            continue
+
+        if k == 'rpblk':
+            why = f"rpblk:{r.get('src') or 'ban'}"
+            sid = _ent_id(r.get('s'))
+            if sid is not None:
+                rejects_by_ft[(f, sid)].append((g, ln, 'rpblk', why))
+            if r.get('to'):
+                rejects_by_fo[(f, r.get('to'))].append((g, ln, 'rpblk', why))
+            continue
+
+    if not open_rows:
+        return [], {c: 0 for c in OPEN_CLASSIFICATIONS}, {
+            'preselector_open_absent': True,
+            'open_seq_gaps': 0,
+            'open_targets_capped': 0,
+            'open_coverage_gaps': 0,
+        }
+
+    def _window_close(tid, ps, g0):
+        closes = []
+        if _num(cut_g):
+            closes.append(float(cut_g))
+        for eid in (tid, ps):
+            if eid is None or eid <= 0:
+                continue
+            for tr in eidx.transitions.get(eid, ()):
+                tg = tr.get('first_new_g')
+                if _num(tg) and tg > g0:
+                    closes.append(float(tg))
+            for dt in eidx.deaths.get(eid, ()):
+                dg = dt.get('g')
+                if _num(dg) and dg > g0:
+                    closes.append(float(dg))
+            for bd in eidx.bldg_deaths.get(eid, ()):
+                dg = bd.get('g')
+                if _num(dg) and dg > g0:
+                    closes.append(float(dg))
+        return min(closes) if closes else None
+
+    def _already_dead(tid, g0):
+        for dt in eidx.deaths.get(tid, ()):
+            if _num(dt.get('g')) and dt['g'] <= g0:
+                return True
+        for bd in eidx.bldg_deaths.get(tid, ()):
+            if _num(bd.get('g')) and bd['g'] <= g0:
+                return True
+        return False
+
+    def _relief_times(f, tid, ps, tgt_owner, g0):
+        if tgt_owner is None:
+            return 180.0, 300.0
+        meta = eidx.meta.get(tid) or (eidx.meta.get(ps) if ps and ps > 0 else None) or {}
+        tx, ty = meta.get('x'), meta.get('y')
+        if _num(tx) and _num(ty):
+            best_d = None
+            for ag, enemies in aw_by_f.get(f, ()):
+                if abs(ag - g0) > 15.0:
+                    continue
+                for en in enemies:
+                    if not isinstance(en, dict) or en.get('o') != tgt_owner:
+                        continue
+                    dist = _dist(tx, ty, en.get('x'), en.get('y'))
+                    if dist is not None and dist > 250.0:
+                        if best_d is None or dist < best_d:
+                            best_d = dist
+            if best_d is not None:
+                return best_d / OPEN_RELIEF_FAST_SPD, best_d / OPEN_RELIEF_SLOW_SPD
+        return max(90.0, OPEN_DEFAULT_REACH / OPEN_WALK_CONS_SPD), 180.0
+
+    raw_records = []
+    for r, g0, ln, seq, has_seq_gap in open_rows:
+        f = r['f']
+        actors = _parse_int_list(r.get('a'))
+        actor_set = set(actors)
+        tgts = r.get('tgts') if isinstance(r.get('tgts'), list) else []
+        n_grp = _int(r.get('n')) or 0
+        nr = _int(r.get('nr')) if _num(r.get('nr')) else n_grp
+        nc = _int(r.get('nc')) or 0
+        our_pw = float(r['pw']) if _num(r.get('pw')) else None
+        hp = float(r['hp']) if _num(r.get('hp')) else 100.0
+        sup = float(r['sup']) if _num(r.get('sup')) else 100.0
+        g_win = g0 + OPEN_JOIN_WINDOW_S
+
+        for t in tgts:
+            if not isinstance(t, dict):
+                continue
+            tid = _int(t.get('id'))
+            if tid is None:
+                continue
+            ps = _int(t.get('ps'))
+            match_ids = {tid}
+            if ps is not None and ps > 0:
+                match_ids.add(ps)
+            cls = str(t.get('cls') or 'vil')
+            tgt_owner = t.get('o')
+            d_val = float(t['d']) if _num(t.get('d')) else None
+            tru = bool(t.get('tru'))
+            cba = True if t.get('cba') is None else bool(t.get('cba'))
+            fire = bool(t.get('fire'))
+            wrk = True if t.get('wrk') is None else bool(t.get('wrk'))
+            en_pw = float(t['en']) if _num(t.get('en')) else 0.0
+            mil_pw = float(t['mil']) if _num(t.get('mil')) else 0.0
+            tur_pw = float(t['tur']) if _num(t.get('tur')) else 0.0
+            vh = float(t['vh']) if _num(t.get('vh')) else 0.0
+            their_pw = (en_pw + mil_pw + tur_pw) if cls == 'vil' else (en_pw + (tur_pw if tur_pw > 0 else (50000.0 if fire else 0.0)))
+
+            # Timing bounds (conservative vs optimistic latest useful departure)
+            if d_val is not None:
+                t_walk_cons = d_val / OPEN_WALK_CONS_SPD
+                t_walk_opt = d_val / OPEN_WALK_OPT_SPD
+                t_eff_cons = 90.0 if cls == 'vil' else 35.0
+                t_eff_opt = 45.0 if cls == 'vil' else 15.0
+                t_rel_cons, t_rel_opt = _relief_times(f, tid, ps, tgt_owner, g0)
+                t_close = _window_close(tid, ps, g0)
+                avail_s = (t_close - g0) if t_close is not None else None
+                eff_rel_cons = min(t_rel_cons, avail_s) if avail_s is not None else t_rel_cons
+                eff_rel_opt = min(t_rel_opt, avail_s) if avail_s is not None else t_rel_opt
+                latest_dep_cons = g0 + eff_rel_cons - (t_walk_cons + 0.5 * t_eff_cons)
+                latest_dep_opt = g0 + eff_rel_opt - (t_walk_opt + 0.5 * t_eff_opt)
+                slack_cons = round(latest_dep_cons - g0, 1)
+                slack_opt = round(latest_dep_opt - g0, 1)
+                rem_match = (float(cut_g) - g0) if _num(cut_g) else None
+                has_time = slack_cons > 0.0 and (rem_match is None or rem_match >= t_walk_cons + 15.0)
+                timing = {
+                    't_walk_cons': round(t_walk_cons, 1),
+                    't_walk_opt': round(t_walk_opt, 1),
+                    't_relief_cons': round(eff_rel_cons, 1),
+                    't_relief_opt': round(eff_rel_opt, 1),
+                    'latest_dep_cons': round(latest_dep_cons, 1),
+                    'latest_dep_opt': round(latest_dep_opt, 1),
+                    'slack_cons': slack_cons,
+                    'slack_opt': slack_opt,
+                }
+            else:
+                has_time = False
+                timing = None
+
+            # 1) Acted?
+            matched_acts = []
+            for mid in match_ids:
+                for ag, aln, tag, _ in actions_by_ft.get((f, mid), ()):
+                    if g0 <= ag <= g_win:
+                        matched_acts.append((ag, aln, tag))
+            matched_acts.sort()
+
+            # 2) Rejected by selector?
+            matched_rejs = []
+            for mid in match_ids:
+                for rg, rln, tag, why in rejects_by_ft.get((f, mid), ()):
+                    if g0 <= rg <= g_win:
+                        matched_rejs.append((rg, rln, tag, why))
+            if tgt_owner:
+                for rg, rln, tag, why in rejects_by_fo.get((f, tgt_owner), ()):
+                    if g0 <= rg <= g_win:
+                        matched_rejs.append((rg, rln, tag, why))
+            matched_rejs.sort()
+
+            # 3) Coverage gaps?
+            gap_reasons = []
+            if _ai_off_overlaps(ai_off, f, g0, g_win):
+                gap_reasons.append('ai_off')
+            if _num(cut_g) and (float(cut_g) - g0) < 10.0:
+                gap_reasons.append('match_cut_before_window')
+            if has_seq_gap:
+                gap_reasons.append('seq_gap')
+            trap_hits = [tr for tr in traps_by_f.get(f, ()) if g0 <= tr[0] <= g_win]
+            if trap_hits:
+                gap_reasons.append(f'trap:{trap_hits[0][2]}')
+            if d_val is None or our_pw is None:
+                gap_reasons.append('missing_metrics')
+
+            # 4) Justified skip checks
+            home_hits = [hd for hd in home_def_by_f.get(f, ()) if (g0 - 10.0) <= hd[0] <= g_win]
+            committed_elsewhere = False
+            other_sel = []
+            for ag, aln, otid, tag, oaids in other_actions_by_f.get(f, ()):
+                if g0 <= ag <= g_win and otid not in match_ids:
+                    if actor_set and oaids and (actor_set & set(oaids)):
+                        committed_elsewhere = True
+                        other_sel.append(tag)
+                    elif nc >= n_grp > 0 and tag.startswith(('order:', 'raid:', 'hunt:', 'bcamp:')):
+                        committed_elsewhere = True
+                        other_sel.append(tag)
+
+            adv_ok = bool(
+                n_grp >= 1 and nr >= 1 and hp >= OPEN_MIN_HP and sup >= OPEN_MIN_SUP
+                and our_pw is not None and our_pw > 0
+                and (their_pw <= 0 or our_pw >= OPEN_MIN_ADV_RATIO * their_pw)
+            )
+
+            src_lines = _lines(ln, [x[1] for x in matched_acts], [x[1] for x in matched_rejs])
+            if matched_acts:
+                classification = 'acted'
+                reason = matched_acts[0][2]
+                selectors = sorted({x[2] for x in matched_acts})
+                response_dt = round(matched_acts[0][0] - g0, 1)
+            elif matched_rejs:
+                classification = 'rejected_by_selector'
+                reason = f'{matched_rejs[0][2]}:{matched_rejs[0][3]}'
+                selectors = sorted({x[2] for x in matched_rejs})
+                response_dt = round(matched_rejs[0][0] - g0, 1)
+            elif gap_reasons:
+                classification = 'coverage_gap'
+                reason = ','.join(gap_reasons)
+                selectors = []
+                response_dt = None
+            elif tru:
+                classification = 'justified_skip'
+                reason = 'truce'
+                selectors = []
+                response_dt = None
+            elif not cba:
+                classification = 'justified_skip'
+                reason = 'unattackable'
+                selectors = []
+                response_dt = None
+            elif (cls != 'vil' and not fire and not wrk) or _already_dead(tid, g0):
+                classification = 'justified_skip'
+                reason = 'silenced_or_inactive'
+                selectors = []
+                response_dt = None
+            elif home_hits:
+                classification = 'justified_skip'
+                reason = f'home_defense:{home_hits[0][2]}'
+                selectors = [home_hits[0][2]]
+                response_dt = None
+            elif committed_elsewhere:
+                classification = 'justified_skip'
+                reason = f'force_committed_elsewhere:{other_sel[0]}'
+                selectors = sorted(set(other_sel))
+                response_dt = None
+            elif not adv_ok:
+                classification = 'justified_skip'
+                reason = 'insufficient_force'
+                selectors = []
+                response_dt = None
+            elif not has_time:
+                classification = 'justified_skip'
+                reason = 'no_time_to_act'
+                selectors = []
+                response_dt = None
+            else:
+                classification = 'probable_miss'
+                reason = 'silent_with_advantage_and_time'
+                selectors = []
+                response_dt = None
+
+            raw_records.append({
+                'archive_hash': archive_hash,
+                'session': session,
+                'f': f,
+                'seq_start': seq,
+                'seq_end': seq,
+                'g0': g0,
+                'g1': g0,
+                'trg': r.get('trg'),
+                'target_id': tid,
+                'parent_id': ps if ps is not None and ps > 0 else None,
+                'target_class': cls,
+                'target_kind': t.get('k'),
+                'target_name': t.get('p') or t.get('k') or f'#{tid}',
+                'target_owner': tgt_owner,
+                'distance': d_val,
+                'our_pw': our_pw,
+                'their_pw': round(their_pw, 1),
+                'vh': vh,
+                'n': n_grp,
+                'nr': nr,
+                'hp': hp,
+                'sup': sup,
+                'actors': actors,
+                'classification': classification,
+                'reason': reason,
+                'matched_selectors': selectors,
+                'response_dt': response_dt,
+                'timing': timing,
+                'source_lines': src_lines,
+            })
+
+    # Deduplicate consecutive observations of the same (f, target_id, target_owner) episode
+    prio = {'acted': 5, 'rejected_by_selector': 4, 'coverage_gap': 3, 'justified_skip': 2, 'probable_miss': 1}
+    by_key = defaultdict(list)
+    for rec in raw_records:
+        by_key[(rec['f'], rec['target_id'], rec['target_owner'])].append(rec)
+
+    episodes = []
+    for key_recs in by_key.values():
+        key_recs.sort(key=lambda x: (x['g0'], x['seq_start'] or 0))
+        cur = None
+        for rec in key_recs:
+            if cur is not None and (rec['g0'] - cur['g1']) <= OPEN_EPISODE_GAP_S:
+                cur['g1'] = rec['g0']
+                if rec['seq_end'] is not None:
+                    cur['seq_end'] = rec['seq_end']
+                cur['source_lines'] = _lines(cur['source_lines'], rec['source_lines'])
+                if prio[rec['classification']] > prio[cur['classification']]:
+                    cur['classification'] = rec['classification']
+                    cur['reason'] = rec['reason']
+                    cur['matched_selectors'] = rec['matched_selectors']
+                    cur['response_dt'] = rec['response_dt']
+            else:
+                if cur is not None:
+                    episodes.append(cur)
+                cur = dict(rec)
+        if cur is not None:
+            episodes.append(cur)
+
+    episodes.sort(key=lambda x: (x['g0'], x['f'], x['target_id']))
+    counts = {c: 0 for c in OPEN_CLASSIFICATIONS}
+    for ep in episodes:
+        counts[ep['classification']] += 1
+    cov_meta = {
+        'preselector_open_absent': False,
+        'open_seq_gaps': seq_gaps,
+        'open_targets_capped': capped_total,
+        'open_coverage_gaps': counts['coverage_gap'],
+    }
+    return episodes, counts, cov_meta
+
+
+def _collect_coverage_gaps(rows, openings, other_cov, unmatched_sfire, ai_off, open_cov=None):
     present_kinds = {r.get('e') for r in rows if isinstance(r, dict)}
     cf2_absent = [k for k in CF2_KINDS if not any(alias in present_kinds for alias in CF2_ALIASES[k])]
     odeads = [r for r in rows if r.get('e') == 'odead']
@@ -2643,6 +3162,12 @@ def _collect_coverage_gaps(rows, openings, other_cov, unmatched_sfire, ai_off):
     )
     ai_off_openings = sum(1 for op in openings if op.get('ai_off_overlap'))
 
+    open_cov = open_cov or {
+        'preselector_open_absent': True,
+        'open_seq_gaps': 0,
+        'open_targets_capped': 0,
+        'open_coverage_gaps': 0,
+    }
     return {
         'hostile_orders_total': len(hostile_orders),
         'sfire_missing_on_hostile_orders': hostile_no_sfire,
@@ -2659,6 +3184,10 @@ def _collect_coverage_gaps(rows, openings, other_cov, unmatched_sfire, ai_off):
         'ownership_interval_only': interval_only_transfers,
         'ai_off_overlapping_openings': ai_off_openings,
         'cf2_outcome_events_absent': cf2_absent,
+        'preselector_open_absent': open_cov['preselector_open_absent'],
+        'open_seq_gaps': open_cov['open_seq_gaps'],
+        'open_targets_capped': open_cov['open_targets_capped'],
+        'open_coverage_gaps': open_cov['open_coverage_gaps'],
     }
 
 
@@ -2711,12 +3240,18 @@ def analyze(cut_rows, session=1, source_sha256=None, factions=None, outcome=None
     openings, outcomes = _build_openings_and_outcomes(
         all_attempts, refusals, eidx, session, archive_hash, ai_off, day_s, cut_g
     )
+    obs_openings, obs_counts, obs_cov = _analyze_preselector_openings(
+        usable_rows, eidx, session, archive_hash, ai_off, cut_g
+    )
 
     # All factions seen
     seen_facs = list(factions or ())
     for op in openings:
         if op['actor'] and op['actor'] not in seen_facs:
             seen_facs.append(op['actor'])
+    for ep in obs_openings:
+        if ep['f'] and ep['f'] not in seen_facs:
+            seen_facs.append(ep['f'])
 
     # Per-faction lead incident + comparable success
     incidents_by_faction = {}
@@ -2746,7 +3281,24 @@ def analyze(cut_rows, session=1, source_sha256=None, factions=None, outcome=None
         for f in seen_facs
     }
 
-    coverage_gaps = _collect_coverage_gaps(usable_rows, openings, other_cov, unmatched_sfire, ai_off)
+    coverage_gaps = _collect_coverage_gaps(usable_rows, openings, other_cov, unmatched_sfire, ai_off, obs_cov)
+    probable_misses = sorted(
+        [ep for ep in obs_openings if ep['classification'] == 'probable_miss'],
+        key=lambda x: (-x.get('vh', 0), -(x.get('timing') or {}).get('slack_cons', 0), x['g0']),
+    )
+    probable_misses_by_faction = {
+        f: [ep for ep in probable_misses if ep['f'] == f]
+        for f in seen_facs
+    }
+    obs_summary = {
+        'total': len(obs_openings),
+        **obs_counts,
+        'by_faction': {
+            f: {c: sum(1 for ep in obs_openings if ep['f'] == f and ep['classification'] == c)
+                for c in OPEN_CLASSIFICATIONS}
+            for f in seen_facs
+        },
+    }
     order_stats = {
         f: {f'{act}:{kind}': n for (act, kind), n in sorted(cnt.items())}
         for f, cnt in sorted(siege_counts.items())
@@ -2764,6 +3316,10 @@ def analyze(cut_rows, session=1, source_sha256=None, factions=None, outcome=None
         'confirmed_by_faction': confirmed_by_faction,
         'openings': openings,
         'outcomes': outcomes,
+        'observed_openings': obs_openings,
+        'observed_openings_summary': obs_summary,
+        'probable_misses': probable_misses,
+        'probable_misses_by_faction': probable_misses_by_faction,
         'coverage_gaps': coverage_gaps,
         'order_stats': order_stats,
         'odead_counts': dict(odead_counts),
@@ -2871,6 +3427,29 @@ def format_short_lines(combat):
             line += f" | Compare: {tag}{comp['faction']} {comp['target_name']} ({comp['opening_type']}; {diffs})"
         lines.append(line)
 
+    obs_sum = combat.get('observed_openings_summary') or {}
+    if obs_sum.get('total', 0) > 0:
+        lines.append(
+            f"Pre-selector openings: {obs_sum['total']} "
+            f"(acted {obs_sum.get('acted', 0)}, rejected {obs_sum.get('rejected_by_selector', 0)}, "
+            f"justified {obs_sum.get('justified_skip', 0)}, probable_miss {obs_sum.get('probable_miss', 0)}, "
+            f"gap {obs_sum.get('coverage_gap', 0)})."
+        )
+    pm_by_f = combat.get('probable_misses_by_faction') or {}
+    for fac in combat.get('factions') or sorted(pm_by_f):
+        pms = pm_by_f.get(fac) or []
+        if not pms:
+            continue
+        pm = pms[0]
+        tm = pm.get('timing') or {}
+        seq_txt = f"seq {pm['seq_start']}..{pm['seq_end']}" if pm['seq_start'] != pm['seq_end'] else f"seq {pm['seq_start']}"
+        lines.append(
+            f"Combat probable miss {fac} [{pm['target_class']}] {pm['target_name']} "
+            f"({_fmt_g(pm['g0'])}-{_fmt_g(pm['g1'])}, {seq_txt}): "
+            f"pw {int(pm['our_pw'] or 0)} vs {int(pm['their_pw'] or 0)}, d={int(pm['distance'] or 0)}, "
+            f"slack_cons={tm.get('slack_cons')}s (opt {tm.get('slack_opt')}s); no selector acted or rejected."
+        )
+
     cg = combat.get('coverage_gaps') or {}
     gaps = []
     if cg.get('sfire_missing_on_hostile_orders'):
@@ -2885,6 +3464,10 @@ def format_short_lines(combat):
         gaps.append(f"{cg['ownership_interval_only']} transfers inferred from intervals (no owner_chg)")
     if cg.get('cf2_outcome_events_absent'):
         gaps.append(f"absent outcome events: {', '.join(cg['cf2_outcome_events_absent'])}")
+    if cg.get('open_seq_gaps'):
+        gaps.append(f"{cg['open_seq_gaps']} pre-selector open seq gaps")
+    if cg.get('open_coverage_gaps'):
+        gaps.append(f"{cg['open_coverage_gaps']} open episodes with incomplete coverage")
     if gaps:
         lines.append('Combat coverage gaps (missing evidence, not mistakes): ' + '; '.join(gaps) + '.')
     return lines
@@ -2909,5 +3492,15 @@ def format_detail_lines(combat):
                 f"  Incident {fac} {inc['incident_kind']} {inc['ids'].get('target_name')} "
                 f"({_fmt_g(inc['interval']['g0'])}-{_fmt_g(inc['interval']['g1'])}): {inc['first_supported_break']} "
                 f"[lines {inc.get('source_lines', [])[:6]}]"
+            )
+        pms = (combat.get('probable_misses_by_faction') or {}).get(fac) or []
+        for pm in pms[:10]:
+            tm = pm.get('timing') or {}
+            lines.append(
+                f"  Probable miss {fac} [{pm['target_class']}] {pm['target_name']} "
+                f"({_fmt_g(pm['g0'])}-{_fmt_g(pm['g1'])}, seq {pm['seq_start']}..{pm['seq_end']}): "
+                f"pw {int(pm['our_pw'] or 0)} vs {int(pm['their_pw'] or 0)}, d={int(pm['distance'] or 0)}, "
+                f"dep_cons={_fmt_g(tm.get('latest_dep_cons'))} / dep_opt={_fmt_g(tm.get('latest_dep_opt'))}, "
+                f"actors={pm.get('actors', [])[:6]} [lines {pm.get('source_lines', [])[:6]}]"
             )
     return lines
