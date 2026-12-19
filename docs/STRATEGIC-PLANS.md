@@ -1,7 +1,7 @@
 # Autonomous strategy and diplomacy: what is not built yet
 
-Victory decisions, pair decisions, CHOAM, Governor, campaigns and declaration bans have local implementations.
-Ordinary trades still rely on vanilla for generation and much of acceptance. [Autonomous diplomacy](AUTONOMOUS-DIPLOMACY.md)
+Victory decisions, pair decisions, CHOAM, Governor, campaigns, ordinary trade generation, and declaration bans have local
+implementations; incoming trade acceptance still delegates non-Spice/non-Influence offers to vanilla. [Autonomous diplomacy](AUTONOMOUS-DIPLOMACY.md)
 describes the remaining trade and adviser work. [AI-POLICY.md](AI-POLICY.md) describes current behavior and
 [progress.md](../progress.md) lists open live checks.
 Principle that stays: every faction must form objectives, change partners, compare routes and finish a match with no
@@ -48,5 +48,5 @@ changing targets); keep roleplay adherence apart from competitive evaluation.
 
 ## Unverified design points from the first audit
 
-- Default Conflict is weak evidence of a diversion (`common._bk_split`); compare visible engagement and arrival windows
+- Default Conflict is weak evidence of a diversion (`armyclaims._bk_split`); compare visible engagement and arrival windows
   before discounting a leader's forces.
