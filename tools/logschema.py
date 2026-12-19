@@ -6,7 +6,7 @@ from pathlib import Path
 
 WRITER = frozenset({'e', 't', 'g'})  # e: the kind; build_log stamps t (app s) and g (game s) on every row
 TAGS = frozenset({'str', 'int', 'num', 'bool', 'ent', 'list', 'any'})
-KEY_TAGS = {'f': 'str', 'tf': 'str'}  # a field of this key is always this tag (f: the faction's kind, read through a dyn register; tf: the kind of the owner of a campaign's base, or '-')
+KEY_TAGS = {'f': 'str', 'tf': 'str', 'aid': 'int', 'cid': 'int'}  # a field of this key is always this tag (f: the faction's kind, read through a dyn register; tf: the kind of the owner of a campaign's base, or '-'; aid: order-linked forecast attempt id; cid: campaign generation id)
 _KIND = re.compile(r'[a-z][A-Za-z0-9_]*')
 SCHEMA = {}  # kind -> [{'fields': {field: tag}, 'exact': bool, 'src': the first site that logs it}]
 DECLARED = []  # one entry per emitted log call of this build (test_log_schema: as many as Call ops to the log helper)

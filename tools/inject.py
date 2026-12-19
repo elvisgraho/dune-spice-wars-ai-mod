@@ -564,6 +564,10 @@ def wrapper(cx, target, event, before, after, helpers, src=None, micro_repeats=F
         emit = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=emit, value=event in ('micro', 'fightb', 'fpw'))  # micro / fightb / fpw: a logging error keeps the observation; uleave: only the callback's gate logs
         ctx.update(emit=emit, micro_repeats=micro_repeats)
+    if event == 'order':
+        fc_pend = fb.reg(cx.t('dyn'))
+        fb.op('Null', dst=fc_pend)
+        ctx['fc_pend'] = fc_pend
     if before:
         guard = fb.try_()
         before(fb, d, ctx)
@@ -805,8 +809,10 @@ def _stop_before(fb, d, c):
     _siege_arm(fb, d, c, o, tgt)
     from aware import B
     from rules.heal.rcause import rc_put
+    from rules.forecast import emit_fc_clear_order
     # `rc`: the retreat stage of ours that forced the fight balance to 0 for this faction within RETREAT_LATCH_T (rules/heal/rcause.py)
     rc_put(fb, B(fb), fb.cx, fb.get(o, 'orders', 'controller', 'owner'), lambda cause: put(fb, d, 'rc', cause))
+    emit_fc_clear_order(fb, B(fb), fb.cx, o)
 
 
 FIGHT_ROW_GAP = 2  # s of game time: `fightb` / `fpw` rows per order (vanilla evaluates every fight order about 10 x a second)
@@ -852,6 +858,14 @@ def _pw_after(fb, d, c):
     put(fb, d, 'en', fb.get(r, 'enemy', 'powerScore'))
 
 
+def _order_before(fb, d, c):
+    from aware import B
+    from rules.forecast import emit_fc_pop_pending
+    b = B(fb)
+    fac = b.field(b.field(c['args'][0], 'controller'), 'owner')
+    emit_fc_pop_pending(fb, b, fb.cx, fac, c['fc_pend'])
+
+
 def _order_after(fb, d, c):
     a = c['args']  # this, type, prio, units, target, action, siegeAction, ...
     put(fb, d, 'oid', fb.get(c['res'], '__uid'))
@@ -869,6 +883,15 @@ def _order_after(fb, d, c):
     fb.op('Call2', dst=arm, fun=c['arm'], arg0=a[3], arg1=fb.dyn(a[4]))
     put(fb, d, 'arm', arm)
     fb.label(skip)
+    from aware import B
+    from rules.forecast import emit_fc_bind_order
+    b = B(fb)
+    fc_skip = f'_ofc{len(fb.ops)}'
+    fc_fac = b.field(b.field(a[0], 'controller'), 'owner')
+    fc_aid = fb.reg(fb.cx.t('f64'))
+    emit_fc_bind_order(fb, b, fb.cx, c['fc_pend'], c['res'], fc_fac, a[4], a[6], fc_aid, fc_skip)
+    put(fb, d, 'aid', b.to_int(fc_aid))
+    fb.label(fc_skip)
 
 
 def _order_target(fb, o):
@@ -964,6 +987,9 @@ def _end_before(fb, d, c):
     tgt = _order_fields(fb, d, a[1], c)
     put(fb, d, 'why', fb.dyn(a[2]))
     _siege_arm(fb, d, c, a[1], tgt)
+    from aware import B
+    from rules.forecast import emit_fc_clear_order
+    emit_fc_clear_order(fb, B(fb), fb.cx, a[1])
 
 
 def _phase_before(fb, d, c):
@@ -1001,7 +1027,7 @@ PER_CALLER = object()  # caller spec: one wrapper per calling function, logged a
 EVENTS = [
     ('pick', 'logic.ai.AIUnits.pickUnits', None, None, _pick_after),
     ('pw', '$HPowerScore.compute', 'logic.ai.AIUnits.pickUnits', None, _pw_after),
-    ('order', 'logic.ai.AIOrders.addOrder', None, None, _order_after),
+    ('order', 'logic.ai.AIOrders.addOrder', None, _order_before, _order_after),
     ('end', 'logic.ai.AIOrders.removeOrder', None, _end_before, None),
     ('phase', 'logic.ai.AIOrder.changePhase', None, _phase_before, _phase_to),
     ('phase', 'logic.ai.AIOrder.nextPhase', None, _phase_before, _next_after),

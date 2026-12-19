@@ -403,6 +403,8 @@ class Probe:
             elif name == 'EndTrap':
                 if self.traps:  # a run can start inside a Trap's range
                     self.traps.pop()
+            elif name == 'Rethrow':
+                raise Throw(r[d['exc']])
             elif name in ('Mov', 'SafeCast', 'UnsafeCast', 'ToDyn', 'ToSFloat', 'ToVirtual'):
                 r[d['dst']] = r[d['src']]
             elif name == 'Int':

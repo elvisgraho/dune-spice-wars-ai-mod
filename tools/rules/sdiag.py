@@ -6,9 +6,13 @@ pick from 684 away), while other militia fights at 2-4x lost < 25%. The order ro
 at what health and supply, so no fix can be chosen yet (AI-POLICY §1.1).
 
 aimod_sact(mil, dt), in the tick chain every SACT_CHECK s: each of our Military orders on a structure in Action logs
-`sact` once per target per SACT_T s: tgt, sa (siege action), H = aimod_militia(target), M = sum aimod_pw, hn =
-militia squads, so / sh = their summed offensivePotential / health, ao / ah = ours (square-law check), and
-armies = [{k kind, hp %, sup / ms supply, regen (hasSafeRegen)}]. Fails safe: in a trap.
+`sact` once per order (keyed by order in map `fcsao`, cleared on stop/end and swept by sweep.py): oid, aid (linked attempt
+ID from map `fcord`, null when unlinked), lk, cid (campaign gen on a main base, else null), tgt, sa (siege action),
+fgt / win / fo / ft / fta / ftl / ftc / ftm / ftj / np / nsel / sel / apw / nmiss / miss (null when unlinked — never 0),
+tl (baseline target life), H = aimod_militia(target), M = sum aimod_pw, hn = militia squads, so / sh = their summed
+offensivePotential / health, ao / ah = ours (square-law check), and armies = [{k kind, hp %, sup / ms supply, regen}].
+On later Action ticks before `fcsdo[order]` is set, the first observed life drop on the target or attacker stack emits a
+separate `sdmg` row (distinguishing entering Action from first damage). Fails safe: in a trap.
 
 aimod_sfire(mil, dt), every SFIRE_CHECK s: for each of our Military orders in Action on a structure of a faction at war
 with us, one `sfire` row per target per SFIRE_T s while at least one attacker stands within COVER_R of it. Attackers =
@@ -20,9 +24,10 @@ ao% (attackers: count, count within SFIRE_IN 80 = inside a base's guns, summed c
 target's life and max life, whole numbers). A reader pairs consecutive rows of a target: attackers' life lost per s
 against cv, target life lost per attacker-s (tools/scorecard.py siege_fire). Logging only."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules import bkstate as bks
+from rules.forecast import FC_ORD, FC_SACT_BASE, FC_SACT_ORD, FC_SDMG_ORD, emit_fc_order_aid
 
 SACT_CHECK = 3   # s: scan period (Action lasts ~60-200 s)
-SACT_T = 300     # s: one row per target per this (a siege of the same village again later logs again)
 SFIRE_CHECK = 5  # s: `sfire` scan period
 SFIRE_T = 4      # s: one `sfire` row per target per this (so one per scan)
 SFIRE_IN = 80    # `ni`: attackers this close to the target are inside a main base's guns (bkcamp BC_GUN_R)
@@ -60,16 +65,20 @@ def build_sact(cx, helpers, pw, militia):
     fb.op('JNull', reg=tgt, offset='o')
     units = b.field(o, 'units')
     fb.op('JNull', reg=units, offset='o')
-    _throttle(fb, b, cx, 'sact', tgt, SACT_T, 'o')
     s = b.cast(fb.dyn(tgt), 'ent.Structure')
-    fb.op('Mov', dst=h, src=b.const('f64', 0))
+    zero = b.const('f64', 0)
+    # Per-order Action tracking: first Action emits `sact`; later Action ticks watch for first damage (`sdmg`).
+    sao_m = _global_map(fb, b, cx, FC_SACT_ORD)
+    sdo_m = _global_map(fb, b, cx, FC_SDMG_ORD)
+    sab_m = _global_map(fb, b, cx, FC_SACT_BASE)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', sao_m, fb.dyn(o)), offset='sdmg_chk')
+    fb.op('Mov', dst=h, src=zero)
     fb.op('JNull', reg=s, offset='noh')
     fb.op('Call1', dst=h, fun=militia, arg0=s)
     fb.label('noh')
     # square-law inputs (Lanchester: a fight goes by total damage x total health, our measure sums dps x hp per
     # squad): militia squads with health hn, their sum of offensivePotential so / health sh; ours ao / ah below
     hn, so, sh, ao, ah, q = (fb.reg(cx.t('f64')) for _ in range(6))
-    zero = b.const('f64', 0)
     for r_ in (hn, so, sh, ao, ah):
         fb.op('Mov', dst=r_, src=zero)
     fb.op('JNull', reg=s, offset='sqd')
@@ -118,22 +127,145 @@ def build_sact(cx, helpers, pw, militia):
     b.call('hl.types.ArrayObj.push', arr, fb.dyn(e))
     fb.op('JAlways', offset='u')
     fb.label('udone')
-    # the launch forecast of this target (rules/forecast.py launch record, maps `sfo` ... keyed by the place; 0 when
-    # none was judged): fo = ours (timely armies + turrets + militia, x terrain), ft = theirs = fta (armies: threat in
-    # reach of T, at least the owner's armies as known) + ftc (turret cover) + ftm (militia as judged). H above is the
-    # militia alone, so ft / H is not a like-for-like ratio: compare H with ftm and M with fo
-    fo, ft, fta, ftc, ftm = (fb.reg(cx.t('f64')) for _ in range(5))
-    for r_, mn_ in ((fo, 'sfo'), (ft, 'sft'), (fta, 'sfa'), (ftc, 'sfv'), (ftm, 'sfm')):
-        lbl = _uid('sfr')
-        fb.op('Mov', dst=r_, src=zero)
-        sfv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mn_), fb.dyn(tgt))
-        fb.op('JNull', reg=sfv, offset=lbl)
-        fb.op('SafeCast', dst=r_, src=sfv)
-        fb.label(lbl)
-    _log_ev(fb, b, cx, helpers, 'sact', [('f', fb.get(fac, 'kind')), ('tgt', tgt),
-                                         ('sa', b.cast(fb.get(o, 'siegeAction'), 'String')), ('H', h), ('M', m),
-                                         ('hn', hn), ('so', so), ('sh', sh), ('ao', ao), ('ah', ah), ('fo', fo),
-                                         ('ft', ft), ('fta', fta), ('ftc', ftc), ('ftm', ftm), ('armies', arr)])
+    # Store first-Action timestamp and damage baseline for this order (cleared on stop/end and swept).
+    cur_tl = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=cur_tl, src=b.field(tgt, 'life'))
+    b.call('haxe.ds.ObjectMap.set', sao_m, fb.dyn(o), fb.dyn(t))
+    base_o = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=base_o)
+    b.put(base_o, 't0', t)
+    b.put(base_o, 'tl0', cur_tl)
+    b.put(base_o, 'ah0', ah)
+    b.put(base_o, 'nu0', un)
+    b.call('haxe.ds.ObjectMap.set', sab_m, fb.dyn(o), fb.dyn(base_o))
+    # Campaign ID on main-base orders (null otherwise).
+    cid_d = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=cid_d)
+    fb.op('JNull', reg=s, offset='sac_nocid')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', s), offset='sac_nocid')
+    fb.op('Mov', dst=cid_d, src=fb.dyn(b.to_int(bks.camp_gen(fb, b, cx, fac))))
+    fb.label('sac_nocid')
+    # Read the order-bound launch forecast record (`fcord[o]`). Every field stays null when unlinked (never 0).
+    lk = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=lk, value=False)
+    aid_d, fgt_d, win_d, fo_d, ft_d, fta_d, ftl_d, ftc_d, ftm_d, ftj_d, np_d, nsel_d, sel_d, apw_d, nmiss_d, miss_d = (
+        fb.reg(cx.t('dyn')) for _ in range(16))
+    for _dr in (aid_d, fgt_d, win_d, fo_d, ft_d, fta_d, ftl_d, ftc_d, ftm_d, ftj_d, np_d, nsel_d, sel_d, apw_d,
+                nmiss_d, miss_d):
+        fb.op('Null', dst=_dr)
+    fcv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, FC_ORD), fb.dyn(o))
+    fb.op('JNull', reg=fcv, offset='sac_unlk')
+    fcr = fb.reg(cx.t('dynobj'))
+    fb.op('SafeCast', dst=fcr, src=fcv)
+    fb.op('JNull', reg=fcr, offset='sac_unlk')
+    fb.op('Bool', dst=lk, value=True)
+    tmp_f = fb.reg(cx.t('f64'))
+    for _dr, _fk in ((aid_d, 'aid'), (win_d, 'win'), (fo_d, 'fo'), (ft_d, 'ft'), (fta_d, 'fta'), (ftl_d, 'ftl'),
+                     (ftc_d, 'ftc'), (ftm_d, 'ftm'), (ftj_d, 'ftj')):
+        fb.op('DynGet', dst=tmp_f, obj=fcr, field=cx.s(_fk))
+        fb.op('Mov', dst=_dr, src=fb.dyn(b.to_int(tmp_f)))
+    fb.op('DynGet', dst=tmp_f, obj=fcr, field=cx.s('t'))
+    fb.op('Mov', dst=fgt_d, src=fb.dyn(tmp_f))
+    tmp_i = fb.reg(cx.t('i32'))
+    for _dr, _ik in ((np_d, 'np'), (nsel_d, 'nsel')):
+        fb.op('DynGet', dst=tmp_i, obj=fcr, field=cx.s(_ik))
+        fb.op('Mov', dst=_dr, src=fb.dyn(tmp_i))
+    # Selected membership, arriving power (selected members still in order and alive), and missing members.
+    sel_arr = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('DynGet', dst=sel_arr, obj=fcr, field=cx.s('sel'))
+    fb.op('JNull', reg=sel_arr, offset='sac_unlk')
+    sel_ids, miss_ids = _new_array(fb, b, cx), _new_array(fb, b, cx)
+    apw_f = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=apw_f, src=zero)
+    nmiss_i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=nmiss_i, src=b.const('i32', 0))
+    mj = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=mj, src=b.const('i32', 0))
+    b.loop_head('ms')
+    fb.op('JSGte', a=mj, b=b.field(sel_arr, 'length'), offset='ms_done')
+    mu = b.cast(b.call('hl.types.ArrayObj.getDyn', sel_arr, mj), 'ent.Army')
+    fb.op('Incr', dst=mj)
+    fb.op('JNull', reg=mu, offset='ms')
+    b.call('hl.types.ArrayObj.push', sel_ids, fb.get(mu, '__uid'))
+    mue = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=mue, src=mu)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', mue), offset='ms_miss')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', units, fb.dyn(mu)), offset='ms_miss')
+    fb.op('Call1', dst=p, fun=pw, arg0=mu)
+    fb.op('Add', dst=apw_f, a=apw_f, b=p)
+    fb.op('JAlways', offset='ms')
+    fb.label('ms_miss')
+    fb.op('Incr', dst=nmiss_i)
+    b.call('hl.types.ArrayObj.push', miss_ids, fb.get(mu, '__uid'))
+    fb.op('JAlways', offset='ms')
+    fb.label('ms_done')
+    fb.op('Mov', dst=sel_d, src=fb.dyn(sel_ids))
+    fb.op('Mov', dst=miss_d, src=fb.dyn(miss_ids))
+    fb.op('Mov', dst=apw_d, src=fb.dyn(b.to_int(apw_f)))
+    fb.op('Mov', dst=nmiss_d, src=fb.dyn(nmiss_i))
+    fb.label('sac_unlk')
+    _log_ev(fb, b, cx, helpers, 'sact', [('f', fb.get(fac, 'kind')), ('oid', fb.get(o, '__uid')),
+                                         ('aid', aid_d, 'int'), ('lk', lk), ('cid', cid_d, 'int'), ('tgt', tgt),
+                                         ('sa', b.cast(fb.get(o, 'siegeAction'), 'String')), ('tl', cur_tl),
+                                         ('fgt', fgt_d, 'num'), ('win', win_d, 'int'), ('H', h), ('M', m),
+                                         ('hn', hn), ('so', so), ('sh', sh), ('ao', ao), ('ah', ah),
+                                         ('fo', fo_d, 'int'), ('ft', ft_d, 'int'), ('fta', fta_d, 'int'),
+                                         ('ftl', ftl_d, 'int'), ('ftc', ftc_d, 'int'), ('ftm', ftm_d, 'int'),
+                                         ('ftj', ftj_d, 'int'), ('np', np_d, 'int'), ('nsel', nsel_d, 'int'),
+                                         ('sel', sel_d, 'list'), ('apw', apw_d, 'int'), ('nmiss', nmiss_d, 'int'),
+                                         ('miss', miss_d, 'list'), ('armies', arr)])
+    fb.op('JAlways', offset='o')
+    # Subsequent Action ticks: emit `sdmg` once when target or attacker life first drops below the Action baseline.
+    fb.label('sdmg_chk')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', sdo_m, fb.dyn(o)), offset='o')
+    bv = b.call('haxe.ds.ObjectMap.get', sab_m, fb.dyn(o))
+    fb.op('JNull', reg=bv, offset='o')
+    bobj = fb.reg(cx.t('dynobj'))
+    fb.op('SafeCast', dst=bobj, src=bv)
+    fb.op('JNull', reg=bobj, offset='o')
+    b_t0, b_tl0, b_ah0, d_tl, d_ah, d_q, d_dt = (fb.reg(cx.t('f64')) for _ in range(7))
+    b_nu0 = fb.reg(cx.t('i32'))
+    fb.op('DynGet', dst=b_t0, obj=bobj, field=cx.s('t0'))
+    fb.op('DynGet', dst=b_tl0, obj=bobj, field=cx.s('tl0'))
+    fb.op('DynGet', dst=b_ah0, obj=bobj, field=cx.s('ah0'))
+    fb.op('DynGet', dst=b_nu0, obj=bobj, field=cx.s('nu0'))
+    fb.op('Mov', dst=d_tl, src=b.field(tgt, 'life'))
+    fb.op('Mov', dst=d_ah, src=zero)
+    dmg_why = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=dmg_why, src=fb.string('tgt'))
+    fb.op('JSLt', a=d_tl, b=b_tl0, offset='sdmg_emit')
+    fb.op('JNotEq', a=b.field(units, 'length'), b=b_nu0, offset='o')
+    dj = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=dj, src=b.const('i32', 0))
+    b.loop_head('da')
+    fb.op('JSGte', a=dj, b=b.field(units, 'length'), offset='da_done')
+    du = b.cast(b.call('hl.types.ArrayObj.getDyn', units, dj), 'ent.Army')
+    fb.op('Incr', dst=dj)
+    fb.op('JNull', reg=du, offset='da')
+    dust = b.call('$HCombatStats.unitCombatStats', du)
+    fb.op('JNull', reg=dust, offset='da')
+    fb.op('SafeCast', dst=d_q, src=fb.get(dust, 'health'))
+    fb.op('Add', dst=d_ah, a=d_ah, b=d_q)
+    fb.op('JAlways', offset='da')
+    fb.label('da_done')
+    fb.op('JSGte', a=d_ah, b=b_ah0, offset='o')
+    fb.op('Mov', dst=dmg_why, src=fb.string('atk'))
+    fb.label('sdmg_emit')
+    b.call('haxe.ds.ObjectMap.set', sdo_m, fb.dyn(o), fb.dyn(t))
+    fb.op('Sub', dst=d_dt, a=t, b=b_t0)
+    sd_aid = fb.reg(cx.t('dyn'))
+    emit_fc_order_aid(fb, b, cx, o, sd_aid)
+    sd_cid = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=sd_cid)
+    fb.op('JNull', reg=s, offset='sd_nocid')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', s), offset='sd_nocid')
+    fb.op('Mov', dst=sd_cid, src=fb.dyn(b.to_int(bks.camp_gen(fb, b, cx, fac))))
+    fb.label('sd_nocid')
+    _log_ev(fb, b, cx, helpers, 'sdmg', [('f', fb.get(fac, 'kind')), ('oid', fb.get(o, '__uid')),
+                                         ('aid', sd_aid, 'int'), ('cid', sd_cid, 'int'), ('tgt', tgt),
+                                         ('sa', b.cast(fb.get(o, 'siegeAction'), 'String')),
+                                         ('dt', fb.dyn(d_dt), 'num'), ('tl', d_tl), ('tl0', b_tl0),
+                                         ('ah', d_ah), ('ah0', b_ah0), ('why', dmg_why)])
     fb.op('JAlways', offset='o')
     fb.label('end')
     fb.end_try(guard)
@@ -241,8 +373,17 @@ def build_sfire(cx, helpers, cover):
     fb.op('Mov', dst=ctd, src=b.call('ent.comp.SiegeComponent.isOccupationContested', ssg))
     fb.op('Mov', dst=ocp, src=b.call('ent.comp.SiegeComponent.isOccupied', ssg))
     fb.label('nssg')
-    _log_ev(fb, b, cx, helpers, 'sfire', [('f', fb.get(fac, 'kind')), ('tgt', tgt),
-                                          ('mb', b.call('ent.Structure.get_isMainBase', st)), ('cv', cv), ('n', n),
+    sf_aid = fb.reg(cx.t('dyn'))
+    emit_fc_order_aid(fb, b, cx, o, sf_aid)
+    sf_cid = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=sf_cid)
+    sf_mb = b.call('ent.Structure.get_isMainBase', st)
+    fb.op('JFalse', cond=sf_mb, offset='sf_nocid')
+    fb.op('Mov', dst=sf_cid, src=fb.dyn(b.to_int(bks.camp_gen(fb, b, cx, fac))))
+    fb.label('sf_nocid')
+    _log_ev(fb, b, cx, helpers, 'sfire', [('f', fb.get(fac, 'kind')), ('oid', fb.get(o, '__uid')),
+                                          ('aid', sf_aid, 'int'), ('cid', sf_cid, 'int'), ('tgt', tgt),
+                                          ('mb', sf_mb), ('cv', cv), ('n', n),
                                           ('ni', ni), ('dn', dn), ('ah', ah), ('ao%', ao), ('tl', tl), ('tm', tm),
                                           ('pr%', spr), ('oc', oc), ('ml', mil), ('ct', ctd), ('od', ocp)])
     fb.op('JAlways', offset='o')

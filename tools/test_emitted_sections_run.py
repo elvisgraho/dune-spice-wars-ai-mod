@@ -567,17 +567,14 @@ class EmittedSectionsRun(unittest.TestCase):
         p = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0, ta=600000,
                          tc=100000, tm=300000, tfl=0, st=Obj())
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
-        p.regs.update({0: fac, 1: place, 3: True})  # an attack on a structure: the launch record is written
+        p.regs.update({0: fac, 1: place, 3: True})  # synchronous sides stay; persistent place-keyed record removed (§2)
         self.reaches(p, 'nojoint', {'end'})
-        self.assertEqual(p.maps[p.map_ids['sfo']][place], 700000)
-        self.assertEqual(p.maps[p.map_ids['sfm']][place], 300000)
-        p2 = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0, ta=0, tc=0,
-                          tm=0, tfl=0, st=Obj())
-        p2.maps = p.maps
-        p2.regs.update({0: fac, 1: place, 3: True})
-        p2.maps[p.map_ids['sfo']][place] = 1
-        self.reaches(p2, 'nojoint', {'end'})
-        self.assertEqual(p.maps[p.map_ids['sfo']][place], 1)  # the first record within FC_KEEP stays
+        self.assertEqual(p.maps[p.map_ids['fco']][fac], 700000)
+        self.assertEqual(p.maps[p.map_ids['fco_t']][fac], 700000)
+        self.assertEqual(p.maps[p.map_ids['fct']][fac], 1000000)
+        self.assertEqual(p.maps[p.map_ids['fct_raw']][fac], 1000000)
+        for removed in ('sfq', 'sfo', 'sft', 'sfa', 'sfm'):  # `sfv` still exists in rules/annex/scoring.py (unrelated)
+            self.assertNotIn(removed, p.map_ids)
 
     def test_siege_window_per_kind_is_shared_by_gate_and_join(self):
         from rules.siege import siege_window
