@@ -9,7 +9,7 @@ from rules.bkcamp.phase import BC_KS_KIT_WAIT
 from rules.bkcamp.capkeep import owned_member, siege_ours
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
-from rules.bkcamp.vstrike import vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_need, vs_open, vs_power, vs_rank, vs_shift, vs_turret, vs_walk, vs_xthrottle
+from rules.bkcamp.vstrike import vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_need, vs_open, vs_power, vs_rank, vs_shift, vs_skip_check, vs_turret, vs_wait_check, vs_walk, vs_xthrottle
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
@@ -521,10 +521,9 @@ def _emit_muster(c):
     fb.op('JEq', a=ffbf, b=fac, offset='ffl_pay')
     fb.op('JEq', a=ffof, b=fac, offset='ffl_pay')
     _has_trait(fb, b, cx, ffs, 'Devastated', 'ffl')
-    # a village nobody can attack (the engine's `canBeAttacked`: untargetable, dead, NoFight zone) is no candidate whatever its trait
-    # (killplan 20261217-203635: Smugglers' pick held Marnit g2235-3195 with `footsg` `ba` false in 22 of 22 rows and no army ever near;
-    # 201717: Harkonnen's Tuo, `vl` 0 `ba` false g2730-3310): the siege order ends at once on it (REVERSING `ArmySiege ends`), so the
-    # pack gathered for a capture that could not start and the armies it held did nothing
+    vs_skip_check(fb, b, cx, fac, t, vsm, ffc, 'ffl')  # skip strike village timed out by bounded wait so muster reassesses a weaker target
+    # a village nobody can attack (`canBeAttacked`: untargetable, dead, NoFight zone) is no candidate whatever its trait
+    # (killplan 20261217-203635 Marnit / 201717 Tuo: ArmySiege ends at once on it, so the pack gathered for nothing)
     fb.label('ffl_nb')
     fb.op('JTrue', cond=b.call('ent.Entity.canBeAttacked', ffc, fac), offset='ffl_ba')
     fb.op('Add', dst=ffub, a=ffub, b=b.const('f64', 1))
@@ -914,7 +913,7 @@ def _emit_muster(c):
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, be, ffv, ffpa, ffpk, ffpw, pxa, pxb)
     fb.op('JNotNull', reg=ffv, offset='fs_go')
-    vs_l2(fb, b, cx, fac, t, lo, vsm, vs2, ffnk)  # level 2, phase 0, no chain village and the entry bar unmet: the leader's strike village instead of idling
+    vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk)  # level 2, phase 0, no chain village and the entry bar unmet: the leader's strike village instead of idling
     # a partner's siege to back (`fsv`, set only outside attrition or in a village strike) keeps the muster: the pick yielded to it (`footx` why 1)
     # and the armies standing at the village stay claimed, one owner across the switch from our own capture of it to backing it. Tested before
     # the attrition exit: 153731 Atreides' Eyno capture (`footcap` jc 357k, 12 of 15 armies in the ring, claim won over a Patrol) ended `footx`
@@ -928,10 +927,11 @@ def _emit_muster(c):
     # vanilla's fight retreat sent them home at 1315 s): they gather at BC_FF_GATHER_D from the village on our
     # staging's side; the siege goes out once ours there and at the village (BC_AT_RING of either) hold ffneed, and
     # stays out BC_FF_GO_T s (map `bcffgo` village -> launch time). Log `bcamp` act footgo (tgt, K)
-    ffgo = fb.reg(cx.t('bool'))
+    ffgo, vsw_sh = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ffgo, value=True)
-    gpx, gpy, gpq, gpd = (fb.reg(cx.t('f64')) for _ in range(4))
-    for r_ in (gpx, gpy, gpq, gpd):
+    fb.op('Bool', dst=vsw_sh, value=False)
+    gpx, gpy, gpq, gpd, ffgk, ffgt = (fb.reg(cx.t('f64')) for _ in range(6))
+    for r_ in (gpx, gpy, gpq, gpd, ffgk, ffgt):
         fb.op('Mov', dst=r_, src=zero)
     fb.op('JNull', reg=ffv, offset='ffg_d')
     fb.op('Mov', dst=gpx, src=b.field(ffv, 'posx'))
@@ -964,11 +964,10 @@ def _emit_muster(c):
     fb.label('ffg_p')
     ffgm = _global_map(fb, b, cx, bks.FOOT_GO)
     _age(fb, b, cx, ffgm, ffv, t, 'ffg_k', dst=gpq)
-    vs_shift(fb, b, cx, fac, vsm, ffv, be, gpq, ffgo, 'ffg_d')  # a village strike: this member's own launch is its walk's difference after the coalition's
+    vs_shift(fb, b, cx, fac, vsm, ffv, be, gpq, ffgo, 'ffg_d', held=vsw_sh)  # a village strike: bounded arrival-sync shift after coalition launch
     fb.op('JSLte', a=gpq, b=b.const('f64', BC_FF_GO_T), offset='ffg_d')  # launched: stays out
     fb.label('ffg_k')
     fb.op('Bool', dst=ffgo, value=False)
-    ffgk = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffgk, src=zero)
     ffgj = fb.reg(cx.t('i32'))
     ffga = _army_loop(fb, b, my, mlen, ffgj, 'ffgl', 'ffgld')
@@ -996,15 +995,15 @@ def _emit_muster(c):
     fb.op('Add', dst=ffgk, a=ffgk, b=gpq)
     fb.op('JAlways', offset='ffgl')
     fb.label('ffgld')
-    ffgt = fb.reg(cx.t('f64'))
     vs_launch(fb, b, cx, helpers, st, t, fac, vsm, ffv, be, ffgk, ffneed, ffgt)  # a village strike: the partners' gathered power counts, ours is posted
     fb.op('JSLt', a=ffgt, b=ffneed, offset='ffg_d')
     fb.op('JSLte', a=ffgk, b=zero, offset='ffg_d')
     b.call('haxe.ds.ObjectMap.set', ffgm, fb.dyn(ffv), fb.dyn(t))
     fb.op('Bool', dst=ffgo, value=True)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footgo'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('K', ffgk)])
-    vs_shift(fb, b, cx, fac, vsm, ffv, be, gpq, ffgo, 'ffg_d', fresh=True)  # ... also the launching member's own
+    vs_shift(fb, b, cx, fac, vsm, ffv, be, gpq, ffgo, 'ffg_d', fresh=True, held=vsw_sh)  # ... also the launching member's own
     fb.label('ffg_d')
+    vs_wait_check(fb, b, cx, helpers, st, t, fac, vsm, vs2, att, ffv, be, ffgo, vsw_sh, ffgk, ffgt, ffneed, my, mlen, bcmc, 'end')
     # Route to the gathering point's zone before launch, not into the village's zone.
     fgz = fb.reg(cx.t('ent.Zone'))
     fb.op('Null', dst=fgz)
@@ -1271,7 +1270,7 @@ def _emit_muster(c):
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mud')
-    vs_held(fb, b, cx, fac, vsm, ffv, be, t, my, mlen, pw)  # a village strike: the power at V (or arriving) is the partners' credit once the launch is out
+    vs_held(fb, b, cx, fac, vsm, ffv, fsv, be, ffgo, t, my, mlen, pw)  # a village strike: separate arrived (`VS_ARR`) and dispatched (`VS_SENT`) posts
     # `mskip`: the claim loop's village gate refused armies of a capture / foothold backing (`gl` on life, `gs` on the walk's supply, `n` sent
     # this pass), once per 30 s: a pack that formed (`footgo`) with no army walking names its gate here
     fb.op('JSGt', a=ngl, b=b.const('i32', 0), offset='mu_sk')
