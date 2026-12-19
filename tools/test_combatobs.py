@@ -363,7 +363,7 @@ class CombatObsTests(unittest.TestCase):
     def test_all_new_and_updated_rows_pass_logschema(self):
         schema = self.p.log_schema
         samples = [
-            {'e': 'sown', 's': _ent(10, o='Atreides'), 'o0': None, 'o1': 'Atreides', 'src': 'siege', 'init': False, 'ab': False, 't': 1.0, 'g': 2.0},
+            {'e': 'sown', 's': _ent(10, owner='Atreides'), 'o0': None, 'o1': 'Atreides', 'src': 'siege', 'init': False, 'ab': False, 't': 1.0, 'g': 2.0},
             {'e': 'sdone', 's': _ent(10), 'f': 'Atreides', 'rk': None, 'sa': 'Liberate', 'o0': 'Harkonnen', 'o1': None, 't': 1.0, 'g': 2.0},
             {'e': 'edmg', 'v': _ent(50, 'A_Trooper', 'Harkonnen'), 'src': _ent(61, 'A_Trooper', 'Atreides'), 'ak': 'Melee',
              'n': 3, 'd': 45, 'hl': 0, 'l0': 100, 'l1': 55, 't0': 10, 't1': 12, 'why': 'death', 't': 1.0, 'g': 12.0},
