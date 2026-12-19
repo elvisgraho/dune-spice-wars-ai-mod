@@ -1,15 +1,11 @@
 # AI improvement plan: remaining work
 
-Built items (§1 benchmark/pilot validation, §2 order-linked siege forecasts, §3a capture eligibility, §3b + CHOAM strategy, §4 visibility separation and `cost.py` scan instrumentation, §5 order attribution and `rules/heal/defdiv.py`, §6 coalition `vstrike`/`muster`) live in code (see [README](../README.md#where-built-designs-live-their-plan-docs-are-deleted-git-history-has-them) and git history through `e1d124d`). Open live checks are tracked in [progress.md](../progress.md).
+Built items (§1 benchmark/pilot validation, §2 order-linked siege forecasts, §3a capture eligibility, §3b + CHOAM strategy, §4 visibility separation, `cost.py` scan instrumentation, and `destinations.py`/`world.py`/`fieldable.py`/`hegfinish.py` single-pass/single-tick perf optimizations, §5 order attribution and `rules/heal/defdiv.py`, §6 coalition `vstrike`/`muster`) live in code (see [README](../README.md#where-built-designs-live-their-plan-docs-are-deleted-git-history-has-them) and git history). Open live checks are tracked in [progress.md](../progress.md).
 
-## 1. Performance and caching (remaining §4)
+## 1. Follow-up performance (remaining §4)
 
-Wait for live `cost.py` scan measurements (`pass.bkill`, `heg.*`, `hook.field`, `hook.forecast*`) before adding broad caching.
-
-- Respect the existing `VH_T` scan throttle and landing invalidation. Inside one scan, collect live captures first, evaluate reusable village facts once per subject and permitted perspective, and cache expensive power checks lazily after cheap eligibility and time bounds. Recompute cumulative Authority, prior picks, and arrival order per slot. Avoid unbounded per-army maps.
-- If duplicate public work remains, compute only common observations once per simulation interval. Keep faction decisions and proposals on their own schedules, and never cache a decision across a change of owner, visibility, war, supply, mission membership, or forecast horizon.
-- Profile [heal/destinations.py](../tools/rules/heal/destinations.py) (`hook.unsafe`) next. Reuse shared threat components within one evaluation pass only; keep self exclusion, route crossings, sticky destination, and current rally danger candidate-specific.
-- **Accept** a performance-only change only when equivalent-input comparisons preserve results, both boots pass frame and chain checks, and repeated matched runs improve measured cost without losing responsiveness. Report scan counts, mean and upper-tail window cost, simulation speed, memory, and log volume separately; instrument per-update maxima if stutter is the complaint.
+- Check live `cost` rows after the `destinations.py`/`world.py`/`fieldable.py`/`hegfinish.py` pass. Next low-risk target if `hook.field` / `vsup` remains heavy: `tools/rules/vsup.py` (`vwk` keyed by `_global_map` instead of `_fac_map`, causing cross-faction eviction of `PathGrid.getFullPath` results).
+- Accept performance-only changes only when equivalent-input tests preserve results, both boots pass `bcheck` frame/chain checks, and matched runs improve measured cost without losing responsiveness. Report scan counts, mean/upper-tail window cost, speed, memory, and log volume separately; instrument per-update maxima if stutter is the complaint.
 
 ## 2. Debt-disband military cost (deferred §6)
 
