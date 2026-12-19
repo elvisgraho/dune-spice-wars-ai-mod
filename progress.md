@@ -6,6 +6,7 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 
 ## Status
 
+- 19 December review of a04df75. [AI improvement plan](docs/AI-IMPROVEMENT-PLAN.md) covers the benchmark difficulty mismatch, order-level forecast attribution, blocked captures, CHOAM thresholds, visibility and mission conflicts. Documentation only. The next unchanged `normal` run still needs to check (214)–(218).
 - Pinned build 26892463. A match runs only through Steam; close the game before `testbed`/`install`.
 - Pushed 1666380 (checked: bcheck incl. `chain`, opzone, suite 770 OK): Built (214)-(218) from `182515`, all unrun. The
   loop stopped 2026-12-18 at the user's word: the next `normal` match checks (214)-(218); the 182515 findings not built
@@ -1030,8 +1031,10 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
   (g) No joint strike on the leader: three coalitions g4730-6750, Fremen `footx` why 5 every sample, `vswait` g5715
   K 334k + gc 605k < need 1.22M while pooled P 1.33M sat at 12 places; each member waits on `K + gc >= need` alone.
   (h) Atreides' 14-19 free armies idle in capture mode g4770-5705 (`footx` why 4, Authority 6-108 vs `cm` 262-357).
-  (i) Harkonnen's Odnun Annexes (g3890, 4419, 5373) cancelled 50-70 s in by its own prio-5 Defense orders; the `afu`
-  `stuck` back-off held g5068-5220 with Authority 438-472 over the 444 need.
+  (i) Harkonnen at Odnun. Order 41342 overlapped priority-5 Defense 43087 (4 of 5 armies, L59418).
+  Order 55306 ended via `removeUnit` amid multiple Defense orders (L70053–70085). Trace the removals.
+  Order 68572 ended via `AIOrders.onEvent` on the Diplomatic Congresses peace tick (L91182–91193).
+  Separately, the `afu` `stuck` back-off held g5068-5220 with Authority 438-472 over the 444 need.
   (j) Smugglers never scored a Crafts Workshop at Hay-ur after Valuable Trinkets finished (g3069; slot-full /
   `econ._passive_swap` path).
   (k) Influence idle at the cap: Smugglers 46 of 161 snaps from g1800, Harkonnen paid 0 in 11 councils.

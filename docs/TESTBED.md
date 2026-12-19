@@ -768,7 +768,8 @@ The templates are `bench-normal`, `bench-late` and `bench-late-adv`. Each prep w
 Compare runs at a common game time. By default the report rounds the shortest finished run down to
 five minutes. Set `--horizon` explicitly when comparing revisions and check that every run covers it.
 The 130-cell testbed differs from a standard skirmish. Non-slot AI uses Insane and the slot reads
-Medium after `ai true`. Hegemony, political and economic victory are disabled. Keep data pack, game build,
+Medium after `ai true`. Hegemony, political and economic victory are enabled in `bench-enabled` and disabled
+in the other benchmark templates. Keep data pack, game build,
 speed and rendering settings identical across arms.
 
 **Controls.** Seed: `seed N` in the O macro (`bench.py` writes it per run). It fixes the geography and village layout, not combat or AI

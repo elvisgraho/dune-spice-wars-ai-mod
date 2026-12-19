@@ -26,6 +26,7 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [TESTBED.md](docs/TESTBED.md): scenarios, unattended matches and log/export formats.
 - [REVERSING.md](docs/REVERSING.md): verified engine facts, hook points and function identities.
 - [AI-POLICY.md](docs/AI-POLICY.md) explains decision ownership, current behavior and known limits.
+- [AI-IMPROVEMENT-PLAN.md](docs/AI-IMPROVEMENT-PLAN.md) proposes the next changes to evaluation, forecasting, military commitments and runtime cost, with archive evidence and verification steps.
 - [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
 - [STRATEGY-FEEDBACK.md](docs/STRATEGY-FEEDBACK.md) proposes how to review four-player decisions and test whether patches improve winning chances.
 - [AUTONOMOUS-DIPLOMACY.md](docs/AUTONOMOUS-DIPLOMACY.md) designs autonomous trade, treaty and council decisions with optional LLM steering.
