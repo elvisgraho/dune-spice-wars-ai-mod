@@ -73,7 +73,6 @@ leaves its field null, never the original's call changed."""
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import vanilla_gate
 from rules.bkstate import V_RESP, V_TGT, ROUTE_NAME, DAY, T_ANS, T_ANSF, SOON, SOON_D, LATE_HEG, LATE_KEEP
-from rules.tradepledge import emit_dip_answer_auth, emit_dip_answer_rcpt, emit_dip_send_auth
 
 SEND, CONFIRM, REFUSE = 'logic.TradeManager.sendTrade', 'logic.TradeManager.confirmTrade', \
     'logic.TradeManager.refuseTrade'
@@ -477,6 +476,7 @@ def _chk_facts(fb, b, cx, sf, rf, ck, ht):
 
 def build_dip_send(cx, helpers, new_ids):
     """Wrapper of TradeManager.sendTrade(trade, style) -> `dsend` (module doc)."""
+    from rules.tradepledge import emit_dip_send_auth
     tid, args, ret_t, fb, b = _shell(cx, SEND)
     sf, rf = _nul(fb, cx.t('ent.Faction')), _nul(fb, cx.t('ent.Faction'))
     st0, st1 = _nul(fb, cx.t('String')), _nul(fb, cx.t('String'))
@@ -537,6 +537,7 @@ def build_dip_send(cx, helpers, new_ids):
 def build_dip_answer(cx, helpers, new_ids, act):
     """Wrapper of TradeManager.confirmTrade / refuseTrade / cancelTrade(from) -> `dans` act confirm | refuse | cancel
     (module doc); a cancel has no exp."""
+    from rules.tradepledge import emit_dip_answer_auth, emit_dip_answer_rcpt
     tid, args, ret_t, fb, b = _shell(cx, {'confirm': CONFIRM, 'refuse': REFUSE, 'cancel': CANCEL}[act])
     af, sf = _nul(fb, cx.t('ent.Faction')), _nul(fb, cx.t('ent.Faction'))  # the receiver (us), the sender (from)
     st0, st1 = _nul(fb, cx.t('String')), _nul(fb, cx.t('String'))
