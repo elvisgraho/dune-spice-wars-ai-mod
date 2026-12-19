@@ -3,14 +3,16 @@ exact `mod.cmd` commands for each, and the paired comparison of two arms from th
 
     bench.py new NAME [--tier pilot|standard|late|enabled] [--vanilla] [--focal]  write work/bench/NAME.json
     bench.py plan NAME [--only ID ...] [--limit N] [--run]                        print the commands (--run: execute, one at a time)
-    bench.py prep NAME ID                                                         write testbed/scenarios/bench_run.json for one run
-    bench.py finish NAME ID [--archive LOG]                                       attach an archive, write its metrics
-    bench.py status NAME                                                          runs done / pending, time left
+    bench.py prep NAME ID                                                         freeze scenario + expected run identity
+    bench.py finish NAME ID [--archive LOG]                                       attach an archive, validate, write metrics
+    bench.py status NAME                                                          runs done / comparable / quarantined / attempts
     bench.py report NAME [--a base --b exp | --ctrl] [--horizon MIN] [--scenario S]  paired comparison
 
 A run is one match: seed (`seed N` in the O macro: the map), rotation (the four factions' order and so the slot indexes,
 rotated left by r; humanSlot stays 1), arm (`base`: every faction runs the mod; `mixed`: VANILLA_FACTIONS on the faction at list index
-`vanilla_idx`; `focal`: one mod seat, the human slot, against three vanilla seats). One matrix is one build: to compare two builds, run the same matrix at two git revisions and read both reports. Nothing here runs in parallel and nothing runs without --run. Metrics: tools/benchmetrics.py."""
+`vanilla_idx`; `focal`: one mod seat, the human slot, against three vanilla seats). One matrix is one build: to compare two builds,
+run the same matrix at two git revisions and compare both matrices. Nothing here runs in parallel and nothing runs without --run.
+Metrics: tools/benchmetrics.py."""
 import argparse
 import datetime
 import json
@@ -22,6 +24,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import benchmetrics  # noqa: E402
+import logarchive  # noqa: E402
 import matchoutcome  # noqa: E402
 
 MOD = TOOLS.parent
@@ -44,6 +47,16 @@ TIERS = {  # scenarios, seeds, rotations, reps
     'enabled': (['enabled'], SEEDS[:1], [0, 1, 2, 3], 1),  # bench-enabled: Hegemony, Political, Economy victories unblocked
 }
 LATE_BOOST_MACRO = ['resAll Hegemony 8000', 'res Hegemony 14000', 'speed 4']  # late.json's L macro
+AI_DIFFICULTIES = ('Easy', 'Normal', 'Hard', 'Insane')
+REQUIRED_BOOTS = ('hlboot.dat', 'hlbootdx.dat')
+DESCRIPTIVE_KEYS = frozenset({'_doc', 'name'})
+SETTINGS_KEYS = (
+    'seed', 'factions', 'slot', 'slot_faction', 'controls', 'difficulty', 'fog', 'map_cells',
+    'start_resources', 'armies', 'faction_resources', 'resource_caps', 'constants', 'grant_developments',
+    'macros', 'speed', 'late_minutes', 'blocking', 'allow_victories', 'blocked_victories',
+    'enabled_victories', 'switches', 'forced', 'roleplay', 'time_cap_real_s',
+)
+DAMAGE_REASONS = frozenset({'truncated', 'unknown_winner', 'missing_hook', 'no_session'})
 
 
 def die(msg):
@@ -76,6 +89,77 @@ def run_by_id(m, rid):
 def factions_for(run):
     k = run['rotation'] % len(BASE_FACTIONS)
     return BASE_FACTIONS[k:] + BASE_FACTIONS[:k]
+
+
+def normalize_difficulty(value):
+    """Canonical difficulty level ('Easy'|'Normal'|'Hard'|'Insane'); omitted/empty defaults to 'Insane' (mod.py default)."""
+    if value is None or str(value).strip() == '':
+        return 'Insane'
+    tok = str(value).strip().split()[0]
+    for d in AI_DIFFICULTIES:
+        if tok.lower() == d.lower():
+            return d
+    return tok
+
+
+def _clean_scenario(sc):
+    """Scenario dict without descriptive metadata (`_doc`, `name`)."""
+    return {k: v for k, v in (sc or {}).items() if k not in DESCRIPTIVE_KEYS}
+
+
+def scenario_digest(sc):
+    """SHA-256 of canonical effective scenario (ignoring `_doc` and `name`)."""
+    return logarchive.digest(json.dumps(_clean_scenario(sc), sort_keys=True, separators=(',', ':')).encode('utf-8'))
+
+
+def _norm_macros(macros):
+    if macros is None:
+        return None
+    return {str(k): [str(line).strip() for line in lines] for k, lines in sorted((macros or {}).items()) if isinstance(lines, list)}
+
+
+def _norm_switches(switches):
+    return {k: v for k, v in (switches or {}).items() if v not in (False, [], None)}
+
+
+def effective_settings(sc=None, setup=None, time_cap_real_s=None):
+    """Canonical effective settings dict combining `logarchive.derive_setup(sc)` and scenario-level keys."""
+    has_sc = isinstance(sc, dict)
+    clean_sc = _clean_scenario(sc) if has_sc else {}
+    if setup is None:
+        setup = logarchive.derive_setup(clean_sc) if has_sc else {}
+    raw_diff = clean_sc.get('aiDifficulty') if 'aiDifficulty' in clean_sc else setup.get('difficulty')
+    blocking = bool(setup.get('blocking'))
+    allow = sorted(setup.get('allow_victories') or [])
+    blocked = sorted(setup['blocked_victories']) if setup.get('blocked_victories') is not None else None
+    enabled = sorted(setup['enabled_victories']) if setup.get('enabled_victories') is not None else None
+    return {
+        'seed': setup.get('seed'),
+        'factions': list(setup.get('factions') or []),
+        'slot': setup.get('slot'),
+        'slot_faction': setup.get('slot_faction'),
+        'controls': dict(setup.get('controls') or {}),
+        'difficulty': normalize_difficulty(raw_diff),
+        'fog': setup.get('fog') if 'fog' in setup else (not bool(clean_sc.get('noFog')) if has_sc else None),
+        'map_cells': clean_sc.get('mapCells') if has_sc else None,
+        'start_resources': dict(setup.get('start_resources') or {}) if ('start_resources' in setup or has_sc) else None,
+        'armies': dict(setup.get('armies') or {}) if ('armies' in setup or has_sc) else None,
+        'faction_resources': dict(setup.get('faction_resources') or {}) if ('faction_resources' in setup or has_sc) else None,
+        'resource_caps': dict(clean_sc.get('resourceCaps') or {}) if has_sc else None,
+        'constants': dict(setup.get('constants') or {}) if ('constants' in setup or has_sc) else None,
+        'grant_developments': dict(setup.get('grant_developments') or {}) if ('grant_developments' in setup or has_sc) else None,
+        'macros': _norm_macros(clean_sc.get('macros') or {}) if has_sc else None,
+        'speed': setup.get('speed') if 'speed' in setup else clean_sc.get('speed'),
+        'late_minutes': (setup.get('late_minutes') if setup.get('late_minutes') is not None else clean_sc.get('lateMinutes')) or 0,
+        'blocking': blocking,
+        'allow_victories': allow,
+        'blocked_victories': blocked,
+        'enabled_victories': enabled,
+        'switches': _norm_switches(setup.get('switches') or {}),
+        'forced': dict(setup.get('forced') or {}),
+        'roleplay': setup.get('roleplay') or None,
+        'time_cap_real_s': time_cap_real_s,
+    }
 
 
 def resolve(m, run):
@@ -154,7 +238,7 @@ def cmd_new(a):
                 for rot in rots:
                     for rep in range(reps):
                         run = {'id': f'{sc}-s{seed}-r{rot}-{arm}-{rep}', 'scenario': sc, 'seed': seed, 'rotation': rot,
-                               'arm': arm, 'rep': rep, 'status': 'pending'}
+                               'arm': arm, 'rep': rep, 'status': 'pending', 'attempts': []}
                         if a.game_min:
                             run['game_min'] = a.game_min
                         runs.append(run)
@@ -192,6 +276,30 @@ def cmd_plan(a):
         print('\n'.join(commands(m, r)))
 
 
+def _attempt_snapshot(run):
+    """Snapshot the current attempt fields so retries never silently replace a failed/prior attempt."""
+    keys = ('status', 'started', 'finished', 'failed_at', 'rc', 'tail', 'archive', 'sha256',
+            'health', 'outcome', 'binding', 'validation', 'comparable', 'switches_ok', 'g_end', 'dropped')
+    return {k: run[k] for k in keys if k in run}
+
+
+def _archive_prior_attempt(run):
+    """Preserve the prior attempt on `run['attempts']` when retrying or re-finishing."""
+    if run.get('status') in ('failed', 'done', 'quarantined') or run.get('archive'):
+        snap = _attempt_snapshot(run)
+        if snap:
+            attempts = run.setdefault('attempts', [])
+            if not attempts or attempts[-1] != snap:
+                attempts.append(snap)
+
+
+def _record_failed_attempt(run, label, rc=None, tail=''):
+    now = datetime.datetime.now().isoformat(timespec='seconds')
+    val = {'comparable': False, 'categories': ['failed_start'], 'issues': [f'status:failed@{label}'], 'sha256': None}
+    run.update(status='failed', failed_at=label, rc=rc, tail=tail, comparable=False, validation=val, finished=now)
+    run.setdefault('attempts', []).append(_attempt_snapshot(run))
+
+
 def run_one(m, run):
     print(f'== {run["id"]}', flush=True)
     sc, info = resolve(m, run)
@@ -201,7 +309,7 @@ def run_one(m, run):
         print('  ' + label, flush=True)
         p = mod_cmd(*args)
         if p.returncode:
-            run.update(status='failed', failed_at=label, rc=p.returncode, tail=(p.stdout + p.stderr)[-400:])
+            _record_failed_attempt(run, label, rc=p.returncode, tail=(p.stdout + p.stderr)[-400:])
             save_matrix(m)
             return False
     p = mod_cmd('log', '--score')
@@ -210,57 +318,201 @@ def run_one(m, run):
     mt = re.search(r'^Archive: (.+)$', p.stdout, re.M)
     health = next((ln for ln in p.stdout.splitlines() if ln.startswith('HEALTH')), '')
     if not mt:
-        run.update(status='failed', failed_at='archive', tail=p.stdout[-400:])
+        _record_failed_attempt(run, 'archive', rc=p.returncode, tail=p.stdout[-400:])
         save_matrix(m)
         return False
     return finish(m, run, Path(mt.group(1).strip()), health)
 
 
-def prep(m, run, sc=None, info=None):
+def prep(m, run, sc=None, info=None, expected_binding=None):
+    """Freeze the resolved scenario and expected run identity on `run`; preserve any prior attempt on retry."""
+    _archive_prior_attempt(run)
     if sc is None:
         sc, info = resolve(m, run)
     BENCH.joinpath(m['name']).mkdir(parents=True, exist_ok=True)
     text = json.dumps(sc, indent=2) + '\n'
+    scen_file = BENCH / m['name'] / f'{run["id"]}.scenario.json'
     (SCEN / f'{RUN_SCENARIO}.json').write_text(text, encoding='utf-8')
-    (BENCH / m['name'] / f'{run["id"]}.scenario.json').write_text(text, encoding='utf-8')
+    scen_file.write_text(text, encoding='utf-8')
+    cap_s = round(match_minutes(m, run) * 60)
+    expected = {
+        'scenario': _clean_scenario(sc),
+        'scenario_sha256': scenario_digest(sc),
+        'settings': effective_settings(sc, time_cap_real_s=cap_s),
+        'info': dict(info),
+        'time_cap_real_s': cap_s,
+    }
+    bind = expected_binding if expected_binding is not None else (run.get('intended_binding') or m.get('intended_binding'))
+    if bind:
+        expected['binding'] = dict(bind)
+    for k in ('failed_at', 'rc', 'tail', 'archive', 'sha256', 'outcome', 'binding', 'validation', 'comparable', 'finished'):
+        run.pop(k, None)
     run.update(info, status='running', started=datetime.datetime.now().isoformat(timespec='seconds'),
-               minutes=match_minutes(m, run))
+               minutes=match_minutes(m, run), scenario_file=str(scen_file), expected=expected)
     save_matrix(m)
 
 
+def expected_for_run(m, run):
+    """Frozen (scenario, info, settings, expected_binding) from `prep` (or saved scenario_file).
+    Never reconstructs expectations from today's template."""
+    exp = run.get('expected')
+    if isinstance(exp, dict) and isinstance(exp.get('scenario'), dict):
+        settings = exp.get('settings') or effective_settings(exp['scenario'], time_cap_real_s=exp.get('time_cap_real_s'))
+        info = exp.get('info') or {k: run.get(k) for k in ('slot', 'vanilla', 'factions') if k in run}
+        return exp['scenario'], info, settings, exp.get('binding') or run.get('intended_binding') or m.get('intended_binding')
+    sf = run.get('scenario_file')
+    if sf and Path(sf).exists():
+        sc = _clean_scenario(json.loads(Path(sf).read_text(encoding='utf-8')))
+        setup = logarchive.derive_setup(sc)
+        vanilla = list((setup.get('switches') or {}).get('VANILLA_FACTIONS') or [])
+        info = {'slot': setup.get('slot_faction'), 'vanilla': vanilla, 'factions': list(setup.get('factions') or [])}
+        return sc, info, effective_settings(sc, setup=setup), run.get('intended_binding') or m.get('intended_binding')
+    return None, None, None, run.get('intended_binding') or m.get('intended_binding')
+
+
 def expected_switches(sc):
-    return {k: v for k, v in sc.get('switches', {}).items() if v not in (False, [], None)}
+    return _norm_switches((sc or {}).get('switches', {}))
 
 
-def launch_diff(launch, sc, info):
-    """What the archive's bound launch record says against what this run asked for: [] when it agrees, else one text per
-    difference; None when the archive has no launch record (old file or unbound log: unknown, never assumed to agree)."""
+def effective_binding(launch, meta=None):
+    """Extract actual runtime binding (game build, revision, dirty state, pack, both boot hashes, steering hashes)."""
+    git = (launch or {}).get('git') or {}
+    pack = (launch or {}).get('pack')
+    boot_sha = dict((launch or {}).get('boot_sha256') or {})
+    installed = (meta or {}).get('installed_boots') or {}
+    installed_sha = {n: (rec or {}).get('patched') for n, rec in installed.items()} if isinstance(installed, dict) else {}
+    game_build = ((launch or {}).get('game_build')
+                  or (pack.get('game_build') if isinstance(pack, dict) else None)
+                  or (meta or {}).get('game_build'))
+    return {
+        'status': (launch or {}).get('status', 'unknown'),
+        'game_build': game_build,
+        'revision': git.get('revision'),
+        'dirty': git.get('dirty'),
+        'dirty_sha256': git.get('dirty_sha256'),
+        'pack': dict(pack) if isinstance(pack, dict) else pack,
+        'boot_sha256': boot_sha,
+        'installed_boot_sha256': installed_sha,
+        'goals_sha256_at_launch': (launch or {}).get('goals_sha256_at_launch'),
+        'goals_sha256_at_end': ((launch or {}).get('match') or {}).get('goals_sha256_at_end'),
+    }
+
+
+def binding_issues(binding, expected=None):
+    """Validate actual binding completeness, launch-vs-installed boot hashes, steering, and intended build match.
+    Returns {'missing': [str], 'mismatch': [str], 'steering': [str]}."""
+    missing, mismatch, steering = [], [], []
+    if not isinstance(binding, dict):
+        return {'missing': ['missing_launch'], 'mismatch': [], 'steering': []}
+    st = binding.get('status')
+    if st != 'bound':
+        missing.append(f'launch_status:{st or "unknown"}')
+    if not binding.get('game_build'):
+        missing.append('missing_game_build')
+    if not binding.get('revision'):
+        missing.append('missing_revision')
+    if binding.get('dirty') is None:
+        missing.append('missing_dirty_state')
+    pack = binding.get('pack')
+    if not isinstance(pack, dict) or not pack.get('sha256'):
+        missing.append('missing_pack')
+    boots = binding.get('boot_sha256') or {}
+    for bn in REQUIRED_BOOTS:
+        if not boots.get(bn):
+            missing.append(f'missing_boot:{bn}')
+    inst = binding.get('installed_boot_sha256') or {}
+    if not inst:
+        missing.append('missing_installed_boots')
+    else:
+        for bn, h in sorted(boots.items()):
+            if bn not in inst:
+                missing.append(f'missing_installed_boot:{bn}')
+            elif inst[bn] != h:
+                mismatch.append(f'installed_boot:{bn} launch {str(h)[:10]} != installed {str(inst[bn])[:10]}')
+        for bn in sorted(inst):
+            if bn not in boots:
+                mismatch.append(f'installed_boot_unlisted:{bn}')
+    # Compare against intended build binding (candidate and baseline boots may differ per run).
+    if isinstance(expected, dict):
+        if expected.get('game_build') is not None and binding.get('game_build') != expected.get('game_build'):
+            mismatch.append(f'game_build: got {binding.get("game_build")!r} != intended {expected.get("game_build")!r}')
+        if expected.get('revision') is not None and binding.get('revision') != expected.get('revision'):
+            mismatch.append(f'revision: got {binding.get("revision")!r} != intended {expected.get("revision")!r}')
+        if expected.get('dirty') is not None and binding.get('dirty') != expected.get('dirty'):
+            mismatch.append(f'dirty: got {binding.get("dirty")!r} != intended {expected.get("dirty")!r}')
+        exp_pack = expected.get('pack_sha256') or ((expected.get('pack') or {}).get('sha256') if isinstance(expected.get('pack'), dict) else None)
+        got_pack = pack.get('sha256') if isinstance(pack, dict) else None
+        if exp_pack is not None and got_pack != exp_pack:
+            mismatch.append(f'pack_sha256: got {got_pack!r} != intended {exp_pack!r}')
+        exp_boots = expected.get('boot_sha256')
+        if isinstance(exp_boots, dict):
+            for bn, eh in sorted(exp_boots.items()):
+                if boots.get(bn) != eh:
+                    mismatch.append(f'boot:{bn} got {str(boots.get(bn))[:10]} != intended {str(eh)[:10]}')
+            for bn in sorted(set(boots) - set(exp_boots)):
+                mismatch.append(f'unexpected_boot:{bn}')
+    # Steering: unexpected goals file at launch or end, or mid-run change.
+    gl = binding.get('goals_sha256_at_launch')
+    ge = binding.get('goals_sha256_at_end')
+    exp_goals = expected.get('goals_sha256') if isinstance(expected, dict) else None
+    allow_steering = bool(expected.get('allow_steering')) if isinstance(expected, dict) else False
+    if not allow_steering:
+        if gl is not None and gl != exp_goals:
+            steering.append(f'goals_at_launch:{str(gl)[:10]}')
+        if ge is not None and ge != exp_goals:
+            steering.append(f'goals_at_end:{str(ge)[:10]}')
+    if gl != ge:
+        steering.append(f'goals_changed:{str(gl)[:10]}->{str(ge)[:10]}')
+    return {'missing': missing, 'mismatch': mismatch, 'steering': steering}
+
+
+def launch_diff(launch, sc, info=None, expected_settings=None, time_cap_real_s=None):
+    """Compare archive's bound launch record against effective expected settings.
+    Returns [] when it agrees, list of difference strings when it differs, or None when launch (or expected scenario) is absent."""
     if not launch:
         return None
-    setup = launch.get('setup') or {}
-    asked = {'factions': info['factions'], 'slot_faction': info['slot'], 'seed': int(sc['macros']['O'][0].split()[1]),
-             'allow_victories': list(sc.get('allowVictories') or []), 'speed': sc.get('speed'),
-             'controls': {f: ('vanilla' if f in info['vanilla'] else 'mod') for f in info['factions']}}
-    return [f'{k}: launched {setup.get(k)!r}, asked {v!r}' for k, v in asked.items() if setup.get(k) != v]
+    if expected_settings is None and not isinstance(sc, dict):
+        return None
+    want = dict(expected_settings) if expected_settings is not None else effective_settings(sc, time_cap_real_s=time_cap_real_s)
+    if info and expected_settings is None:
+        want['factions'] = list(info.get('factions', want['factions']))
+        want['slot_faction'] = info.get('slot', want['slot_faction'])
+        want['controls'] = {f: ('vanilla' if f in info.get('vanilla', []) else 'mod') for f in want['factions']}
+    got_sc = launch.get('scenario') if isinstance(launch.get('scenario'), dict) else None
+    got_cap = (launch.get('match') or {}).get('time_cap_real_s')
+    got = effective_settings(got_sc, setup=launch.get('setup') or {}, time_cap_real_s=got_cap)
+    diffs = []
+    for k in SETTINGS_KEYS:
+        if k == 'time_cap_real_s' and want.get(k) is None:
+            continue
+        if got.get(k) != want.get(k):
+            diffs.append(f'{k}: launched {got.get(k)!r}, asked {want.get(k)!r}')
+    return diffs
 
 
-def read_outcome(archive, events, sc, info):
+def read_outcome(archive, events, sc, info, expected_settings=None, meta=None, inspection=None):
     """The outcome record of the run's match: the session `benchmetrics.load` read, classified from its `win` row
-    (tools/matchoutcome.py). Keeps what a report needs: category, reason, winner and reward, the cutting row, flags, cohort
-    and the launch check."""
+    (tools/matchoutcome.py). Keeps category, reason, winner, reward, flags, cohort, binding, and launch check."""
     rec = matchoutcome.analyze_archive(archive)
     sid = events[0]['_session'] if events else None
     s = next((x for x in rec['sessions'] if x['session'] == sid), None)
+    if inspection is None:
+        inspection = logarchive.inspect_archive(Path(archive))
+    if meta is None:
+        meta = inspection.get('metadata') or {}
+    launch = logarchive.launch_facts(inspection)
+    binding = effective_binding(launch, meta)
+    ldiff = launch_diff(launch, sc, info, expected_settings=expected_settings) if launch else None
     if s is None:
-        return {'category': 'censored', 'reason': 'no_session', 'reward': None, 'flags': ['no_rows'], 'clean': False,
-                'sha256': rec['sha256'], 'launch': rec['launch']}
-    import logarchive
-    launch = logarchive.launch_facts(logarchive.inspect_archive(Path(archive)))
+        return {'category': 'censored', 'reason': 'no_session', 'winner': None, 'victory': None, 'reward': None,
+                'flags': ['no_rows'], 'clean': False, 'sha256': rec['sha256'], 'launch': rec['launch'],
+                'build': rec['build'], 'dirty': rec.get('dirty'), 'sessions': len(rec['sessions']),
+                'launch_diff': ldiff, 'binding': binding}
     return {'category': s['category'], 'reason': s['reason'], 'winner': s['winner'], 'victory': s['victory'], 'blk': s['blk'],
             'g': s['g'], 'ref': s['ref'], 'cut_ref': s['cut_ref'], 'reward': s['reward'], 'flags': s['flags'], 'clean': s['clean'],
             'cohort': s['cohort'], 'issues': s['issues'], 'sessions': len(rec['sessions']), 'sha256': rec['sha256'],
-            'launch': rec['launch'], 'build': rec['build'], 'launch_diff': launch_diff(launch, sc, info),
-            'engine_routes': s['engine_routes'], 'planner_routes': s['planner_routes']}
+            'launch': rec['launch'], 'build': rec['build'], 'dirty': rec.get('dirty'), 'launch_diff': ldiff,
+            'binding': binding, 'engine_routes': s['engine_routes'], 'planner_routes': s['planner_routes']}
 
 
 def outcome_line(o):
@@ -271,24 +523,107 @@ def outcome_line(o):
             + ('' if not diff else f'; LAUNCH DIFFERS: {"; ".join(diff)}'))
 
 
+def validate_run(run, seen_hashes=None, intended_binding=None):
+    """Separate a finished run from a comparable one.
+    Returns {'comparable': bool, 'categories': [str], 'issues': [str], 'sha256': str|None}."""
+    cats, issues = [], []
+    if run.get('status') != 'done':
+        cats.append('failed_start')
+        issues.append(f'status:{run.get("status")}' + (f'@{run.get("failed_at")}' if run.get('failed_at') else ''))
+    if not isinstance(run.get('expected'), dict) and not run.get('scenario_file'):
+        cats.append('missing_setup')
+        issues.append('missing frozen expected setup (`bench.py prep` not run)')
+    o = run.get('outcome') or {}
+    sha = run.get('sha256') or o.get('sha256')
+    if sha and seen_hashes is not None and sha in seen_hashes:
+        cats.append('duplicate')
+        issues.append(f'duplicate content sha256 {sha[:12]} (matches {seen_hashes[sha]})')
+    binding = run.get('binding') or o.get('binding')
+    exp_bind = intended_binding
+    if exp_bind is None and isinstance(run.get('expected'), dict):
+        exp_bind = run['expected'].get('binding')
+    if not binding:
+        cats.append('missing_binding')
+        issues.append('missing binding record')
+    else:
+        bi = binding_issues(binding, expected=exp_bind)
+        if bi['missing']:
+            cats.append('missing_binding')
+            issues.extend(bi['missing'])
+        if bi['mismatch']:
+            cats.append('binding_mismatch')
+            issues.extend(bi['mismatch'])
+        if bi['steering']:
+            cats.append('unexpected_steering')
+            issues.extend(bi['steering'])
+    ldiff = o.get('launch_diff')
+    if ldiff is None and o.get('launch') in ('bound', 'bound_launch_only'):
+        cats.append('missing_setup')
+        issues.append('launch_diff unavailable (missing expected scenario)')
+    elif ldiff:
+        cats.append('launch_mismatch')
+        issues.extend(ldiff)
+    if run.get('switches_ok') is False:
+        if 'launch_mismatch' not in cats:
+            cats.append('launch_mismatch')
+        issues.append('installed switches differ from expected')
+    flags = o.get('flags') or []
+    reason = o.get('reason')
+    sessions = o.get('sessions')
+    # Note: clean timeout (`censored` / `timeout` with no damage flags) is NOT a damaged session; it keeps reward=None.
+    if flags or reason in DAMAGE_REASONS or (isinstance(sessions, int) and sessions > 1):
+        cats.append('damaged_session')
+        if flags:
+            issues.append(f'flags:{",".join(flags)}')
+        if reason in DAMAGE_REASONS:
+            issues.append(f'reason:{reason}')
+        if isinstance(sessions, int) and sessions > 1:
+            issues.append(f'multiple_sessions:{sessions}')
+    cats = list(dict.fromkeys(cats))
+    return {'comparable': not cats, 'categories': cats, 'issues': issues, 'sha256': sha}
+
+
 def finish(m, run, archive, health=''):
-    """Attach an archive: metrics at full length, and a check that the archived boot record carries the arm's VANILLA_FACTIONS."""
-    sc, info = resolve(m, run)
-    meta = json.loads(archive.with_suffix('.meta.json').read_text(encoding='utf-8'))
-    got = {k: v for k, v in meta['installed_boots']['hlboot.dat'].get('switches', {}).items() if v not in (False, [], None)}
+    """Attach an archive: metrics at full length, frozen-setup check, binding check, duplicate check.
+    Never silently replaces a prior attempt; never reconstructs expectations from today's template."""
+    archive = Path(archive)
+    _archive_prior_attempt(run)
+    exp_sc, exp_info, exp_settings, exp_bind = expected_for_run(m, run)
+    inspection = logarchive.inspect_archive(archive)
+    meta = inspection.get('metadata') or {}
+    installed = meta.get('installed_boots') or {}
+    got_switches = None
+    if 'hlboot.dat' in installed and isinstance(installed['hlboot.dat'], dict):
+        got_switches = _norm_switches(installed['hlboot.dat'].get('switches', {}))
+    switches_ok = (got_switches == expected_switches(exp_sc)) if (got_switches is not None and exp_sc is not None) else None
     events, dropped = benchmetrics.load(archive)
-    outcome = read_outcome(archive, events, sc, info)
+    outcome = read_outcome(archive, events, exp_sc, exp_info, expected_settings=exp_settings, meta=meta, inspection=inspection)
     res = benchmetrics.metrics(events, outcome=outcome)
     (BENCH / m['name']).mkdir(parents=True, exist_ok=True)
     (BENCH / m['name'] / f'{run["id"]}.metrics.json').write_text(json.dumps(res, indent=1, default=str), encoding='utf-8')
     seat = {f: v['seat'] for f, v in res['factions'].items() if v.get('seat')}
-    run.update(info, status='done', archive=str(archive), health=health, dropped=dropped, outcome=outcome,
-               switches_ok=got == expected_switches(sc), g_end=res['match'].get('g_end'), winner_inferred=res['match'].get('winner_inferred'), rate=res['match'].get('rate'),
-               seat=seat, finished=datetime.datetime.now().isoformat(timespec='seconds'))
+    seen = {}
+    for other in m['runs']:
+        if other['id'] == run['id']:
+            continue
+        osh = other.get('sha256') or (other.get('outcome') or {}).get('sha256')
+        if osh:
+            seen[osh] = other['id']
+    info_update = exp_info or {}
+    run.update(info_update, status='done', archive=str(archive), sha256=outcome.get('sha256'), health=health,
+               dropped=dropped, outcome=outcome, binding=outcome.get('binding'), switches_ok=switches_ok,
+               g_end=res['match'].get('g_end'), winner_inferred=res['match'].get('winner_inferred'),
+               rate=res['match'].get('rate'), seat=seat,
+               finished=datetime.datetime.now().isoformat(timespec='seconds'))
+    val = validate_run(run, seen_hashes=seen, intended_binding=exp_bind)
+    run['validation'] = val
+    run['comparable'] = val['comparable']
+    run.setdefault('attempts', []).append(_attempt_snapshot(run))
     save_matrix(m)
     print(f'  outcome: {outcome_line(outcome)}')
-    print(f'  done: {res["match"].get("g_end", 0) / 60:.1f} game min, {health or "health not read"}'
-          + ('' if run['switches_ok'] else f' | SWITCHES DIFFER: archive {got} vs arm {expected_switches(sc)}'))
+    print(f'  comparable: {val["comparable"]}' + ('' if val['comparable'] else f' ({", ".join(val["categories"])}: {"; ".join(val["issues"])})'))
+    print(f'  done: {(res["match"].get("g_end") or 0) / 60:.1f} game min, {health or "health not read"}'
+          + ('' if switches_ok is not False else f' | SWITCHES DIFFER: archive {got_switches} vs expected {expected_switches(exp_sc)}'))
     return True
 
 
@@ -297,7 +632,7 @@ def cmd_prep(a):
     run = run_by_id(m, a.id)
     prep(m, run)
     print(f'wrote {SCEN / (RUN_SCENARIO + ".json")}: seed {run["seed"]}, factions {run["factions"]}, slot {run["slot"]}, '
-          f'vanilla {run["vanilla"]}, {match_minutes(m, run)} real min')
+          f'vanilla {run["vanilla"]}, diff {run["expected"]["settings"]["difficulty"]}, {match_minutes(m, run)} real min')
 
 
 def cmd_finish(a):
@@ -315,43 +650,125 @@ def cmd_finish(a):
     finish(m, run, archive)
 
 
+def partition_runs(m, scenario=None):
+    """Validate every run for `scenario` (or all scenarios) in order, quarantining duplicates, unbound runs,
+    mismatches, missing setup, unexpected steering, damaged sessions, and failed starts.
+    Returns (comparable, quarantined)."""
+    seen = {}
+    comparable, quarantined = [], []
+    intended = m.get('intended_binding')
+    for r in m['runs']:
+        if scenario is not None and r['scenario'] != scenario:
+            continue
+        val = validate_run(r, seen_hashes=seen, intended_binding=intended)
+        sha = val.get('sha256')
+        if sha and sha not in seen:
+            seen[sha] = r['id']
+        if val['comparable']:
+            comparable.append(r)
+        else:
+            quarantined.append((r, val))
+    return comparable, quarantined
+
+
+def attempt_summary(runs):
+    """Count every attempt (including retries, crashes, failed starts, timeouts, quarantined runs) per revision."""
+    per = {}
+    for r in runs:
+        attempts = r.get('attempts') or [_attempt_snapshot(r)]
+        for att in attempts:
+            o = att.get('outcome') or {}
+            b = att.get('binding') or o.get('binding') or {}
+            rev = b.get('revision') or o.get('build') or 'unknown'
+            t = per.setdefault(rev, {'attempts': 0, 'done': 0, 'comparable': 0, 'failed': 0, 'crashes': 0,
+                                     'timeouts': 0, 'wins': 0, 'milestones': 0, 'censored': 0, 'dirty': 0,
+                                     'quarantine': {}})
+            t['attempts'] += 1
+            st = att.get('status')
+            if st == 'done':
+                t['done'] += 1
+            elif st == 'failed':
+                t['failed'] += 1
+            if att.get('comparable'):
+                t['comparable'] += 1
+            if b.get('dirty') or o.get('dirty'):
+                t['dirty'] += 1
+            cat, reason = o.get('category'), o.get('reason')
+            if cat == 'win':
+                t['wins'] += 1
+            elif cat == 'milestone':
+                t['milestones'] += 1
+            elif cat == 'censored':
+                t['censored'] += 1
+                if reason == 'timeout':
+                    t['timeouts'] += 1
+                if reason == 'truncated':
+                    t['crashes'] += 1
+            if 'bad_build' in (o.get('flags') or []) or att.get('failed_at') == 'match':
+                t['crashes'] += 1
+            val = att.get('validation') or {}
+            for c in val.get('categories') or []:
+                t['quarantine'][c] = t['quarantine'].get(c, 0) + 1
+    return per
+
+
+def format_attempt_summary(summary):
+    lines = ['attempts per revision (includes excluded/quarantined, failed starts, crashes and timeouts):']
+    for rev, t in sorted(summary.items()):
+        q = ', '.join(f'{k} {v}' for k, v in sorted(t['quarantine'].items())) or '-'
+        lines.append(
+            f"  {rev[:12]}: attempts {t['attempts']}, done {t['done']}, comparable {t['comparable']}, "
+            f"failed {t['failed']}, crashes {t['crashes']}, timeouts {t['timeouts']}, "
+            f"wins {t['wins']}, milestones {t['milestones']}, censored {t['censored']}, dirty {t['dirty']}; quarantine {q}"
+        )
+    return '\n'.join(lines)
+
+
 def cmd_status(a):
     m = load_matrix(a.name)
+    comparable, quarantined = partition_runs(m)
     left = [r for r in m['runs'] if r['status'] != 'done']
     for st in ('done', 'running', 'failed', 'pending'):
-        print(f'{st:8} {sum(r["status"] == st for r in m["runs"])}')
+        print(f'{st:12} {sum(r["status"] == st for r in m["runs"])}')
+    print(f'comparable   {len(comparable)}')
+    print(f'quarantined  {len(quarantined)}')
     print(f'about {estimate(m, left):.1f} h left')
+    print(format_attempt_summary(attempt_summary(m['runs'])))
     print(outcome_table([r for r in m['runs'] if r['status'] == 'done']))
-    for r in m['runs']:
-        if r['status'] == 'done' and not r.get('switches_ok', True):
-            print(f'SWITCH MISMATCH {r["id"]}')
-        if r['status'] == 'done' and (r.get('outcome') or {}).get('launch_diff'):
-            print(f'LAUNCH DIFFERS {r["id"]}: ' + '; '.join(r['outcome']['launch_diff']))
-        if r['status'] == 'failed':
-            print(f'FAILED {r["id"]} at {r.get("failed_at")} rc {r.get("rc")}')
+    for r, val in quarantined:
+        if r['status'] in ('done', 'failed'):
+            print(f'QUARANTINED {r["id"]} [{",".join(val["categories"])}]: {"; ".join(val["issues"])}')
 
 
 # ---- report ---------------------------------------------------------------------------------------------------------
 
-def collect(m, scenario, horizon):
-    """Per-faction records of every finished run of a scenario, read at one horizon (game min; default the shortest
-    run's, rounded down to 5)."""
-    runs = [r for r in m['runs'] if r['status'] == 'done' and r['scenario'] == scenario]
-    if horizon is None and runs:
-        horizon = int(min(r['g_end'] for r in runs if r.get('g_end')) // 300) * 5
+def collect_checked(m, scenario, horizon=None):
+    """Quarantine incompatible runs BEFORE choosing the horizon, then load per-faction records for comparable runs only.
+    Returns (recs, horizon, comparable, quarantined)."""
+    comparable, quarantined = partition_runs(m, scenario)
+    if horizon is None and comparable:
+        ends = [r['g_end'] for r in comparable if r.get('g_end')]
+        horizon = int(min(ends) // 300) * 5 if ends else None
     recs = []
-    for r in runs:
+    for r in comparable:
         events, _ = benchmetrics.load(r['archive'])
         res = benchmetrics.metrics(events, horizon, outcome=r.get('outcome'))
         for f, mm in res['factions'].items():
             recs.append({'run': r, 'faction': f, 'slot': f == r['slot'], 'ctrl': 'vanilla' if f in r['vanilla'] else 'mod',
                          'm': mm, 'winner_inferred': res['match'].get('winner_inferred')})
-    return recs, horizon, runs
+    return recs, horizon, comparable, quarantined
+
+
+def collect(m, scenario, horizon):
+    """Per-faction records of comparable runs of a scenario, read at one horizon (game min; default the shortest
+    comparable run's, rounded down to 5). Incompatible runs are quarantined before choosing the horizon."""
+    recs, horizon, comparable, _ = collect_checked(m, scenario, horizon)
+    return recs, horizon, comparable
 
 
 def outcome_table(runs):
     """Per arm: finished runs by outcome category, censor reasons, damage flags and launch checks. Censored runs have no
-    reward; a clean pair needs both runs finished."""
+    reward; a clean pair needs both runs finished and comparable."""
     per = {}
     for r in runs:
         o = r.get('outcome') or {'category': 'unclassified', 'reason': None, 'flags': [], 'launch': 'unknown'}
@@ -374,16 +791,14 @@ def cmd_report(a):
     m = load_matrix(a.name)
     scenarios = [a.scenario] if a.scenario else sorted({r['scenario'] for r in m['runs']})
     for sc in scenarios:
-        recs, horizon, runs = collect(m, sc, a.horizon)
+        recs, horizon, runs, quarantined = collect_checked(m, sc, a.horizon)
+        all_sc = [r for r in m['runs'] if r['scenario'] == sc]
         if not runs:
-            print(f'\n## {sc}: no finished runs')
+            print(f'\n## {sc}: no comparable runs ({len(quarantined)} quarantined)')
+            print(format_attempt_summary(attempt_summary(all_sc)))
             continue
-        bad = [r['id'] for r in runs if not r.get('switches_ok', True)]
-        print(f'\n## {sc}: {len(runs)} runs read to game minute {horizon}; slot faction '
-              + ('included' if a.include_slot else 'excluded (its AI reads Medium after `ai true`)')
-              + (f'; SWITCH MISMATCH in {bad}' if bad else ''))
-        # the slot seat of a `focal` run IS the mod seat under test: it stays in (its AI reads Medium after `ai true`, the
-        # vanilla seats' Insane: a handicap on the focal side that every focal result carries)
+        print(f'\n## {sc}: {len(runs)} comparable runs ({len(quarantined)} quarantined) read to game minute {horizon}; slot faction '
+              + ('included' if a.include_slot else 'excluded (its AI reads Medium after `ai true`)'))
         recs = [x for x in recs if a.include_slot or not x['slot'] or x['run']['arm'] == 'focal']
         if a.ctrl:
             units = [{'unit': (sc, x['run']['seed'], x['faction']), 'arm': x['ctrl'], 'm': x['m']}
@@ -403,6 +818,7 @@ def cmd_report(a):
             print('repeat spread (sd of matches with identical seed, seating, arm): '
                   + ', '.join(f'{k} {v:.2f}' for k, v in got.items()))
         print(outcome_table(runs))
+        print(format_attempt_summary(attempt_summary(all_sc)))
         if any(r['arm'] == 'focal' for r in runs):
             print('focal arm: the focal seat is the human slot (AI reads Medium after `ai true`) against three vanilla Insane seats; '
                   'report that limitation with every focal result and do not read it as a head-to-head against an old build')

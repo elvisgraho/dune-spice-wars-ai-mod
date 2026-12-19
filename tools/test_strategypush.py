@@ -217,14 +217,15 @@ class Pilot(unittest.TestCase):
                         'blocked_victories': ['Hegemony'], 'enabled_victories': ['Supremacy']}}
 
     def rows(self, sol=100.0, au=500.0):
-        return prep({'e': 'call', 'f': 'Atreides', 'fn': 'x.set_isAI', 'g': 0.0}, {'e': 'snap', 'f': 'Atreides', 'g': 0.0, 'sol': sol, 'au': au},
+        return prep({'e': 'call', 'f': 'Atreides', 'fn': 'Faction.set_isAI', 'src': 'Player.__constructor__', 'a1': True, 'r': True, 'g': 0.0},
+                    {'e': 'snap', 'f': 'Atreides', 'g': 0.0, 'sol': sol, 'au': au},
                     {'e': 'win', 'f': 'Atreides', 'v': 'Hegemony', 'blk': 1, 'g': 9.0})
 
     def status(self, checks):
         return {c['check']: c['status'] for c in checks}
 
     def test_agreeing_launch_is_ok_and_the_storage_cap_explains_a_clamped_stock(self):
-        st = self.status(pilotcheck.check(self.rows(), self.LAUNCH, {'a.dat': {'patched': 'h1', 'patches': ['ai-log']}}))
+        st = self.status(pilotcheck.check(self.rows(), self.LAUNCH, {'a.dat': {'patched': 'h1', 'patches': ['ai-log'], 'switches': {}}}))
         self.assertEqual((st['boots'], st['start resources'], st['victory handling'], st['controls']), ('ok',) * 4)
 
     def test_ai_seats_get_the_difficulty_bonus_and_the_slot_does_not(self):
