@@ -49,6 +49,12 @@ DIRECT_GROUP_GAP_S = 120.0
 RETRY_GAP_S = 600.0
 OUTCOME_CLASSES = ('annex', 'liberate', 'unit_fight', 'building', 'base_elim')
 OPEN_JOIN_WINDOW_S = 30.0
+OPEN_REJ_LOOKBACK_S = 20.0
+OPEN_TRAIT_WINDOW_S = 75.0
+OPEN_STORM_WINDOW_S = 30.0
+OPEN_AUTH_SCAN_WINDOW_S = 60.0
+OPEN_ANNEX_FALLBACK_DUR_S = 200.0
+OPEN_DEF_FALLBACK_DUR_S = 90.0
 OPEN_EPISODE_GAP_S = 65.0
 OPEN_MIN_ADV_RATIO = 1.5
 OPEN_MIN_HP = 75.0
@@ -59,6 +65,8 @@ OPEN_RELIEF_FAST_SPD = 7.5
 OPEN_RELIEF_SLOW_SPD = 5.0
 OPEN_DEFAULT_REACH = 480.0
 OPEN_CLASSIFICATIONS = ('acted', 'rejected_by_selector', 'justified_skip', 'coverage_gap', 'probable_miss')
+OPEN_UNTARGETABLE_TRAITS = ('RenegadeControl', 'Devastated', 'Storm_Village')
+OPEN_PANNEX_REJ_PREFIXES = ('MissingResources', 'IsInCombat', 'hop', 'ord')
 
 
 def _num(v):
@@ -2657,12 +2665,22 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
     seq_gaps = 0
     capped_total = 0
 
-    # Index selector, dispatch, home-defense, trap, and aw enemy rows in one pass
+    # Index selector, dispatch, home-defense, trap, Authority/Annex state, traits, and aw enemy rows in one pass
     actions_by_ft = defaultdict(list)      # (f, tid) -> [(g, line, tag, actor_ids)]
     other_actions_by_f = defaultdict(list)  # f -> [(g, line, tid, tag, actor_ids)]
     rejects_by_ft = defaultdict(list)      # (f, tid) -> [(g, line, tag, reason)]
     rejects_by_fo = defaultdict(list)      # (f, owner) -> [(g, line, tag, reason)]
     home_def_by_f = defaultdict(list)      # f -> [(g, line, tag)]
+    def_starts_by_f = defaultdict(list)    # f -> [(g, line, oid)]
+    annex_starts_by_f = defaultdict(list)  # f -> [(g, line, oid, tid)]
+    order_end_by_fo = {}                   # (f, oid) -> earliest stop/end g
+    annex_busy_by_f = defaultdict(list)    # f -> [(g, line, tid, tag)]
+    ares_by_f = defaultdict(list)          # f -> [(g, line, tid, au, need)]
+    snaps_by_f = defaultdict(list)         # f -> [(g, au)]
+    pannex_spend_by_f = defaultdict(list)  # f -> [g]
+    acand_by_ft = defaultdict(list)        # (f, tid) -> [(g, c, cmin, s)]
+    ascore_by_f = defaultdict(list)        # f -> [(g, line, best_tid, c, cmin, s)]
+    untargetable_by_t = defaultdict(list)  # tid -> [(g, line, trait)]
     traps_by_f = defaultdict(list)         # f -> [(g, line, src)]
     aw_by_f = defaultdict(list)            # f -> [(g, enemies)]
 
@@ -2699,6 +2717,50 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
         if not f:
             continue
 
+        if k == 'snap' and f:
+            if _num(r.get('au')):
+                snaps_by_f[f].append((g, float(r['au'])))
+            continue
+
+        if k == 'acand' and f:
+            tid = _ent_id(r.get('tgt'))
+            c_val = r.get('c')
+            if tid is not None and _num(c_val):
+                cmin_val = float(r['cmin']) if _num(r.get('cmin')) else None
+                s_val = float(r['s']) if _num(r.get('s')) else None
+                acand_by_ft[(f, tid)].append((g, float(c_val), cmin_val, s_val))
+            continue
+
+        if k == 'ascore' and f:
+            tid = _ent_id(r.get('tgt'))
+            c_val = float(r['c']) if _num(r.get('c')) else None
+            cmin_val = float(r['cmin']) if _num(r.get('cmin')) else None
+            s_val = float(r['s']) if _num(r.get('s')) else None
+            ascore_by_f[f].append((g, ln, tid, c_val, cmin_val, s_val))
+            continue
+
+        if k == 'ares' and f:
+            ares_by_f[f].append((g, ln, _ent_id(r.get('tgt')), r.get('au'), r.get('need')))
+            continue
+
+        if k == 'untgt' and f:
+            sid = _ent_id(r.get('s'))
+            if sid is not None:
+                uk = str(r.get('k') or 'block')
+                rejects_by_ft[(f, sid)].append((g, ln, f'untgt:{uk}', 'untargetable'))
+                untargetable_by_t[sid].append((g, ln, 'untgt'))
+            continue
+
+        if k in ('stop', 'end') and f:
+            oid = _int(r.get('oid'))
+            if oid is not None:
+                prev_eg = order_end_by_fo.get((f, oid))
+                if prev_eg is None or g < prev_eg:
+                    order_end_by_fo[(f, oid)] = g
+            if _base_type(r.get('type')) == 'Defense':
+                home_def_by_f[f].append((g, ln, f'{k}:Defense'))
+            continue
+
         # Home defense indicators
         if k in ('sgnear', 'sphold', 'dkeep2'):
             home_def_by_f[f].append((g, ln, k))
@@ -2708,11 +2770,14 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
             home_def_by_f[f].append((g, ln, 'strat:defend'))
         elif k == 'order' and _base_type(r.get('type')) == 'Defense':
             home_def_by_f[f].append((g, ln, 'order:Defense'))
+            def_starts_by_f[f].append((g, ln, _int(r.get('oid'))))
 
         # Selector dispatches / actions
         if k == 'order':
             otype = _base_type(r.get('type'))
             act = r.get('act')
+            if r.get('sa') == 'Annex':
+                annex_starts_by_f[f].append((g, ln, _int(r.get('oid')), _ent_id(r.get('tgt'))))
             if otype in ('Military', 'Defense') or act in ('ArmySiege', 'ArmyFight'):
                 tid = _ent_id(r.get('tgt'))
                 tag = f"order:{r.get('sa') or act or otype}"
@@ -2725,12 +2790,16 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
         if k == 'raid':
             act = r.get('act')
             tid = _ent_id(r.get('tgt'))
+            why = str(r.get('why') or act)
             if act == 'start':
                 if tid is not None:
                     actions_by_ft[(f, tid)].append((g, ln, 'raid:start', []))
                 other_actions_by_f[f].append((g, ln, tid, 'raid:start', []))
             elif act in ('refuse', 'skip'):
-                why = str(r.get('why') or act)
+                if act == 'refuse' and why == 'dfn':
+                    home_def_by_f[f].append((g, ln, 'raid:dfn'))
+                elif act == 'refuse' and why == 'annexwait':
+                    annex_busy_by_f[f].append((g, ln, None, 'raid:annexwait'))
                 if tid is not None:
                     rejects_by_ft[(f, tid)].append((g, ln, f'raid:{act}', why))
             continue
@@ -2764,11 +2833,29 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
                 rejects_by_ft[(f, tid)].append((g, ln, f'bcamp:{act}', str(r.get('why') or r.get('r') or act)))
             continue
 
-        if k in ('pstart', 'pannex'):
+        if k == 'pstart':
             tid = _ent_id(r.get('tgt'))
             if tid is not None:
                 actions_by_ft[(f, tid)].append((g, ln, k, []))
             other_actions_by_f[f].append((g, ln, tid, k, []))
+            continue
+
+        if k == 'pannex':
+            tid = _ent_id(r.get('tgt'))
+            rv = r.get('r')
+            if rv in (None, 'Success'):
+                if tid is not None:
+                    actions_by_ft[(f, tid)].append((g, ln, k, []))
+                other_actions_by_f[f].append((g, ln, tid, k, []))
+                pannex_spend_by_f[f].append(g)
+            elif tid is not None:
+                rs = str(rv)
+                matched_tr = next((tr for tr in OPEN_UNTARGETABLE_TRAITS if rs.startswith(tr)), None)
+                if matched_tr is not None:
+                    untargetable_by_t[tid].append((g, ln, matched_tr))
+                    rejects_by_ft[(f, tid)].append((g, ln, 'pannex:trait', matched_tr))
+                elif rs.startswith(OPEN_PANNEX_REJ_PREFIXES):
+                    rejects_by_ft[(f, tid)].append((g, ln, 'pannex:fail', rs.split('(')[0]))
             continue
 
         if k == 'fgrp':
@@ -2800,8 +2887,11 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
 
         if k in ('space', 'nolaunch', 'apower', 'jwait', 'areach', 'nlarm'):
             tid = _ent_id(r.get('tgt'))
+            why = str(r.get('why') or r.get('r') or k)
             if tid is not None:
-                rejects_by_ft[(f, tid)].append((g, ln, k, str(r.get('why') or r.get('r') or k)))
+                rejects_by_ft[(f, tid)].append((g, ln, k, why))
+            if k in ('space', 'nolaunch') and r.get('k') == 'Annex':
+                annex_busy_by_f[f].append((g, ln, tid, f'{k}:Annex:{why}'))
             continue
 
         if k == 'strat' and r.get('act') == 'drop':
@@ -2887,12 +2977,101 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
                 return best_d / OPEN_RELIEF_FAST_SPD, best_d / OPEN_RELIEF_SLOW_SPD
         return max(90.0, OPEN_DEFAULT_REACH / OPEN_WALK_CONS_SPD), 180.0
 
+    # Build bounded Defense and Annex order intervals from order -> stop/end
+    def_intervals_by_f = defaultdict(list)
+    for f, starts in def_starts_by_f.items():
+        for sg, ln, oid in starts:
+            eg = order_end_by_fo.get((f, oid)) if oid is not None else None
+            if eg is None or eg < sg:
+                eg = sg + OPEN_DEF_FALLBACK_DUR_S
+            def_intervals_by_f[f].append((sg, eg, ln, 'order:Defense'))
+
+    annex_intervals_by_f = defaultdict(list)
+    for f, starts in annex_starts_by_f.items():
+        for sg, ln, oid, atid in starts:
+            eg = order_end_by_fo.get((f, oid)) if oid is not None else None
+            if eg is None or eg < sg:
+                eg = sg + OPEN_ANNEX_FALLBACK_DUR_S
+            annex_intervals_by_f[f].append((sg, eg, ln, atid))
+
+    def _faction_authority(f, open_row, g0):
+        if _num(open_row.get('au')):
+            return float(open_row['au'])
+        snaps = snaps_by_f.get(f)
+        if not snaps:
+            return None
+        prev_s = None
+        next_s = None
+        for sg, sau in snaps:
+            if sg <= g0 + 5.0:
+                if (g0 - sg) <= 35.0:
+                    prev_s = (sg, sau)
+            elif (sg - g0) <= 35.0:
+                next_s = (sg, sau)
+                break
+        if prev_s is not None:
+            pg_spent = any(prev_s[0] < pg <= g0 for pg in pannex_spend_by_f.get(f, ()))
+            if pg_spent and next_s is not None:
+                return next_s[1]
+            return prev_s[1]
+        return next_s[1] if next_s is not None else None
+
+    def _neutral_annex_skip(f, tid, open_row, g0, g_win):
+        # 1) Authority affordability (exact acand cost for tid, else faction minimum Annex cost cmin, or active ares reserve)
+        au_est = _faction_authority(f, open_row, g0)
+        best_ac = None
+        for ag, c_val, cmin_val, s_val in acand_by_ft.get((f, tid), ()):
+            if abs(ag - g0) <= OPEN_AUTH_SCAN_WINDOW_S:
+                if best_ac is None or abs(ag - g0) < abs(best_ac[0] - g0):
+                    best_ac = (ag, c_val, cmin_val, s_val)
+        best_as = None
+        for ag, aln, btid, c_val, cmin_val, s_val in ascore_by_f.get(f, ()):
+            if (g0 - OPEN_AUTH_SCAN_WINDOW_S) <= ag <= g_win:
+                if best_as is None or abs(ag - g0) < abs(best_as[0] - g0):
+                    best_as = (ag, aln, btid, c_val, cmin_val, s_val)
+        req_au = None
+        if best_ac is not None:
+            req_au = best_ac[1]
+        elif best_as is not None and best_as[4] is not None:
+            req_au = best_as[4]
+        if au_est is not None and req_au is not None and au_est < req_au:
+            return 'no_authority', []
+        for ag, aln, atid, a_au, a_need in ares_by_f.get(f, ()):
+            if (g0 - 30.0) <= ag <= g_win and (_num(a_au) and _num(a_need) and float(a_au) < float(a_need)):
+                return 'no_authority:ares', ['ares']
+
+        # 2) Active Annex order already running on another village
+        for sg, eg, aln, atid in annex_intervals_by_f.get(f, ()):
+            if atid != tid and sg <= g_win and eg >= (g0 - 5.0):
+                return 'annex_already_active', ['order:Annex']
+
+        # 3) Annexation gauge already busy / waiting on another village (`annexwait` / `space:Annex` / `nolaunch:Annex`)
+        for ag, aln, atid, tag in annex_busy_by_f.get(f, ()):
+            if (g0 - OPEN_REJ_LOOKBACK_S) <= ag <= g_win and (atid is None or atid != tid):
+                return f'annex_gauge_busy:{tag}', [tag]
+
+        # 4) Annex selector explicitly scored expansion candidates and preferred another village
+        if best_as is not None and best_as[2] is not None and best_as[2] != tid:
+            if (g0 - 30.0) <= best_as[0] <= g_win:
+                return 'annex_other_preferred', ['ascore']
+        return None, []
+
     raw_records = []
     for r, g0, ln, seq, has_seq_gap in open_rows:
         f = r['f']
         actors = _parse_int_list(r.get('a'))
         actor_set = set(actors)
         tgts = r.get('tgts') if isinstance(r.get('tgts'), list) else []
+        # Map village militia/turret in the same `open` row so legacy building rows (mil=0) inherit parent village defense
+        vil_def_by_id = {}
+        for vt in tgts:
+            if isinstance(vt, dict) and str(vt.get('cls') or 'vil') == 'vil':
+                vid = _int(vt.get('id'))
+                if vid is not None:
+                    vil_def_by_id[vid] = (
+                        float(vt['mil']) if _num(vt.get('mil')) else 0.0,
+                        float(vt['tur']) if _num(vt.get('tur')) else 0.0,
+                    )
         n_grp = _int(r.get('n')) or 0
         nr = _int(r.get('nr')) if _num(r.get('nr')) else n_grp
         nc = _int(r.get('nc')) or 0
@@ -2922,7 +3101,13 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
             mil_pw = float(t['mil']) if _num(t.get('mil')) else 0.0
             tur_pw = float(t['tur']) if _num(t.get('tur')) else 0.0
             vh = float(t['vh']) if _num(t.get('vh')) else 0.0
-            their_pw = (en_pw + mil_pw + tur_pw) if cls == 'vil' else (en_pw + (tur_pw if tur_pw > 0 else (50000.0 if fire else 0.0)))
+            if cls == 'vil':
+                their_pw = en_pw + mil_pw + tur_pw
+            else:
+                p_mil, p_tur = vil_def_by_id.get(ps, (0.0, 0.0)) if (ps is not None and ps > 0) else (0.0, 0.0)
+                eff_mil = max(mil_pw, p_mil)
+                eff_tur = max(tur_pw, p_tur)
+                their_pw = en_pw + eff_mil + (eff_tur if eff_tur > 0 else (50000.0 if fire else 0.0))
 
             # Timing bounds (conservative vs optimistic latest useful departure)
             if d_val is not None:
@@ -2963,17 +3148,17 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
                         matched_acts.append((ag, aln, tag))
             matched_acts.sort()
 
-            # 2) Rejected by selector?
+            # 2) Rejected by selector? (include brief lookback for rejections emitted just before an open chg/end row)
             matched_rejs = []
             for mid in match_ids:
                 for rg, rln, tag, why in rejects_by_ft.get((f, mid), ()):
-                    if g0 <= rg <= g_win:
+                    if (g0 - OPEN_REJ_LOOKBACK_S) <= rg <= g_win:
                         matched_rejs.append((rg, rln, tag, why))
             if tgt_owner:
                 for rg, rln, tag, why in rejects_by_fo.get((f, tgt_owner), ()):
                     if g0 <= rg <= g_win:
                         matched_rejs.append((rg, rln, tag, why))
-            matched_rejs.sort()
+            matched_rejs.sort(key=lambda x: (0 if x[0] >= g0 else 1, abs(x[0] - g0), x[1]))
 
             # 3) Coverage gaps?
             gap_reasons = []
@@ -2991,6 +3176,21 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
 
             # 4) Justified skip checks
             home_hits = [hd for hd in home_def_by_f.get(f, ()) if (g0 - 10.0) <= hd[0] <= g_win]
+            if not home_hits:
+                for sg, eg, dln, dtag in def_intervals_by_f.get(f, ()):
+                    if sg <= g_win and eg >= (g0 - 10.0):
+                        home_hits.append((sg, dln, dtag))
+                        break
+            trait_hits = []
+            for mid in match_ids:
+                for tg, tln, tr in untargetable_by_t.get(mid, ()):
+                    win_s = OPEN_STORM_WINDOW_S if tr == 'Storm_Village' else OPEN_TRAIT_WINDOW_S
+                    if abs(tg - g0) <= win_s:
+                        trait_hits.append((abs(tg - g0), tln, tr))
+            trait_hits.sort()
+            neutral_skip_reason, neutral_skip_sels = (None, [])
+            if cls == 'vil' and tgt_owner is None:
+                neutral_skip_reason, neutral_skip_sels = _neutral_annex_skip(f, tid, r, g0, g_win)
             committed_elsewhere = False
             other_sel = []
             for ag, aln, otid, tag, oaids in other_actions_by_f.get(f, ()):
@@ -3034,6 +3234,11 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
                 reason = 'unattackable'
                 selectors = []
                 response_dt = None
+            elif trait_hits:
+                classification = 'justified_skip'
+                reason = f'untargetable_trait:{trait_hits[0][2]}'
+                selectors = []
+                response_dt = None
             elif (cls != 'vil' and not fire and not wrk) or _already_dead(tid, g0):
                 classification = 'justified_skip'
                 reason = 'silenced_or_inactive'
@@ -3057,6 +3262,16 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
             elif not has_time:
                 classification = 'justified_skip'
                 reason = 'no_time_to_act'
+                selectors = []
+                response_dt = None
+            elif neutral_skip_reason is not None:
+                classification = 'justified_skip'
+                reason = neutral_skip_reason
+                selectors = neutral_skip_sels
+                response_dt = None
+            elif cls == 'eco':
+                classification = 'justified_skip'
+                reason = 'non_combat_building'
                 selectors = []
                 response_dt = None
             else:
