@@ -1,7 +1,7 @@
 """Ordinary village Defense vs marching Annex diversion check (docs/AI-IMPROVEMENT-PLAN.md §5).
 
 At `_defense_extras` in `rules/heal/picks.py`, before vanilla `pickUnits` can strip units from an incumbent order,
-`aimod_defdiv` handles **only** a real overlap between an ordinary village Defense (non-main-base, priority < 10,
+`aimod_defdiv` handles **only** a real overlap between an ordinary village Defense (non-main-base, not `allIn`,
 not rally-committed, faction siege/occupation, not pillage) and a pre-Action marching Annex order (`MILITARY`,
 `1 <= phase < ACTION`, `T_STRUCT`, `siegeAction == 'Annex'`, target != threatened village).
 
@@ -117,21 +117,21 @@ def _emit_defdiv_log(fb, b, cx, helpers, fac, village, o, tgt, ph, act_s, why_s,
 
 
 def build_defdiv(cx, helpers):
-    """aimod_defdiv(fac, village, cand, orders, prio) -> void (modifies `cand` in place)."""
+    """aimod_defdiv(fac, village, cand, orders, all_in) -> void (modifies `cand` in place)."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure'), cx.t('hl.types.ArrayObj'),
-                 cx.t('hl.types.ArrayObj'), cx.t('i32')], cx.t('void'))
+                 cx.t('hl.types.ArrayObj'), cx.t('bool')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
     guard = fb.try_()
 
-    fac, village, cand, orders, prio = 0, 1, 2, 3, 4
+    fac, village, cand, orders, all_in = 0, 1, 2, 3, 4
     fb.op('JNull', reg=fac, offset='end')
     fb.op('JNull', reg=village, offset='end')
     fb.op('JNull', reg=cand, offset='end')
     fb.op('JNull', reg=orders, offset='end')
     fb.op('JSLte', a=b.field(cand, 'length'), b=b.const('i32', 0), offset='end')
-    # Preserve imminent main-base Defense and high-priority Defense.
-    fb.op('JSGte', a=prio, b=b.const('i32', 10), offset='end')
+    # Preserve imminent main-base Defense and explicit all-in Defense (e.g. rally commits).
+    fb.op('JTrue', cond=all_in, offset='end')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', village), offset='end')
 
     now = fb.reg(cx.t('f64'))
@@ -520,9 +520,9 @@ def build_defdiv(cx, helpers):
     fb.op('Sub', dst=vi, a=vi, b=b.const('i32', 1))
     ws = b.as_a(b.call('hl.types.ArrayObj.getDyn', vls, vi), 'ent.Structure', 'dd_svl')
     fb.op('JEq', a=ws, b=village, offset='dd_svl')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ws), b=fac, offset='dd_svl')
     we = fb.reg(ent_t)
     fb.op('Mov', dst=we, src=ws)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', we), b=fac, offset='dd_svl')
     fb.op('Mov', dst=d_wt, src=b.call('ent.Entity.getDistTo', we, tgt_e))
     fb.op('JSGte', a=d_wt, b=d_vt, offset='dd_svl')
     fb.op('Bool', dst=sup_anchor, value=False)

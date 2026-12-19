@@ -22,7 +22,7 @@ class DefenseDiversionTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.p = None
 
-    def _run_defdiv(self, *, prio=5, main_base=False, siege_action='Annex', phase=3,
+    def _run_defdiv(self, *, all_in=False, main_base=False, siege_action='Annex', phase=3,
                     occ_kind=None, progress=0.5, besieger=None, occupier=None,
                     village_x=0.0, target_x=400.0, armies=None, free_armies=None,
                     cand=None, etas=None, forecast_fn=None, sval_map=None, vheg_map=None,
@@ -78,7 +78,7 @@ class DefenseDiversionTests(unittest.TestCase):
         p.handlers[h['sval']] = lambda fac, s: float((sval_map or {}).get(s.get('__uid'), 500.0))
         p.handlers[h['aval']] = lambda a: float(a.get('pw', 100.0))
         p.handlers[h['ent']] = lambda e: {'uid': e.get('__uid'), 'k': e.get('placeName', '')}
-        p.regs.update({0: us, 1: village, 2: cand, 3: orders, 4: prio})
+        p.regs.update({0: us, 1: village, 2: cand, 3: orders, 4: all_in})
         end = p.run(0, {'end'})
         return end, cand, order, village, target, p.logs, p.maps
 
@@ -179,7 +179,7 @@ class DefenseDiversionTests(unittest.TestCase):
     def test_protected_main_base_and_non_annex_untouched(self):
         march = [_army(i, pw=100.0) for i in range(1, 6)]
         for kwargs in (
-            {'prio': 10, 'armies': march},
+            {'all_in': True, 'armies': march},
             {'main_base': True, 'armies': march},
             {'siege_action': 'Pillage', 'armies': march},
         ):
