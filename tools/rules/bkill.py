@@ -34,7 +34,7 @@ order, every BK_T s per faction, and share their state through global maps (rule
    the third qualifier, whatever the ETAs say (GENERAL "Leader containment": ~3-4k ahead).
    A RACE (the top and the second faction both >= LATE_HEG): the top is the leader at any lead (RACE_LEAD), so a tie of ETAs no longer
    leaves 20k-30k without a response (killplan 140258); the other racer is the leader's RIVAL (map `bkrv`, `bkill act rival` /
-   `rival_off`; within LEAD_HEG x RIVAL_KEEP of it), and rules/victory.py makes the rival the target of the leader's own decision.
+   `rival_off`; within the contender band LEAD_HEG x LEAD_KEEP to enter, x RIVAL_KEEP to keep), and rules/victory.py makes the rival the target of the leader's own decision.
 2. `rules/victory.py` `build_victory_tick` DECIDES: the one owner of the response, target, reason, needs and the level
    (map `bkv`: 0 none, 1 disrupt, 2 intervene, a projection of the response). Rows `bkill` act level and `vplan`.
 3. `build_bkill_propose` (`aimod_bkprop`) PROPOSES (stage 2, level >= 1, so disrupt or intervene; a `deny` label alone
@@ -560,11 +560,12 @@ def build_bkill_tick(cx, helpers):
     _log_ev(fb, b, cx, helpers, 'bkill', [('f', fb.get(fac, 'kind')), ('act', 'leader'), ('tgt', fb.get(cand, 'kind')),
                                           ('eta_l', best), ('eta_2', best2), ('real', bi1), ('real_2', bi2)])
     fb.label('lv')
-    # the leader's RIVAL (map `bkrv`, read by rules/victory.py only): the other racer. In a race (the leader and the next hegemony faction
-    # both late, the second less than LEAD_HEG behind: a lead of LEAD_HEG or more is a lone leader, above) the leader's own response is
-    # against that faction, as every other faction's is against the leader: the racers act against each other, not only build (user:
-    # "if the ai did nothing between 20 and 30k it clearly screwed up"). Hysteresis on both edges (LATE_KEEP, RIVAL_KEEP): the rival
-    # stays while it is within the wider band, so a tax or a cut of a village does not flip the leader between a race war and `lead`
+    # the leader's RIVAL (map `bkrv`): the other racer. In a race (the leader and the next hegemony faction both late, the second less
+    # than LEAD_HEG x LEAD_KEEP = 1750 behind — matching `heg_contender`, refining 032d7c4's 3500/4900 after normal matches
+    # 20261219-125941 (min gap 2145) and 20261219-120413 (gap 3485) falsely flagged coalition partner Fremen as rival and triggered
+    # backstab `vtg2` wars while real two-racer matches 20261218-153731 (gap 328 -> -2666) and 20261218-140258 (gap 400..1600) sit well
+    # inside 1750) the leader's own response is against that faction, as every other faction's is against the leader. Hysteresis on both
+    # edges (LATE_KEEP, RIVAL_KEEP on the contender band: 1750 enter, 2450 keep) prevents tax/village flips between race war and `lead`
     bkrv = _global_map(fb, b, cx, RIVAL)
     rvf, rvo = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
     rvh, rvq, rvg = (fb.reg(cx.t('f64')) for _ in range(3))
@@ -580,10 +581,10 @@ def build_bkill_tick(cx, helpers):
     fb.label('rv_c')
     fb.op('JNull', reg=rvf, offset='rv_d')
     fb.op('Mov', dst=rvq, src=b.const('f64', LATE_HEG))
-    fb.op('Mov', dst=rvg, src=b.const('f64', LEAD_HEG))
+    fb.op('Mov', dst=rvg, src=b.const('f64', LEAD_HEG * LEAD_KEEP))
     fb.op('JNotEq', a=rvo, b=rvf, offset='rv_t')
     fb.op('Mov', dst=rvq, src=b.const('f64', LATE_HEG * LATE_KEEP))
-    fb.op('Mov', dst=rvg, src=b.const('f64', LEAD_HEG * RIVAL_KEEP))
+    fb.op('Mov', dst=rvg, src=b.const('f64', LEAD_HEG * LEAD_KEEP * RIVAL_KEEP))
     fb.label('rv_t')
     fb.op('JSLt', a=rvh, b=rvq, offset='rv_n')
     fb.op('Mov', dst=rvq, src=b.call('ent.Faction.getResource', cur, b.const('i32', 7)))

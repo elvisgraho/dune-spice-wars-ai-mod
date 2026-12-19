@@ -885,18 +885,41 @@ def build_victory_tick(cx, helpers):
     # the SECOND racer (map `vtg2`, docs/AI-POLICY.md "Two racers"): a faction at level >= 1 whose target is one of the two racers (the
     # consensus leader `bkl`, its rival `bkrv`) also fights the other one: war, no truce, its villages denied (rules/bkill.py propose,
     # pairs.py stance, raidlaunch.py). Never the base campaign: that stays on `vtgt` (a base falls to nobody on one try, and a campaign
-    # split over two bases takes neither). State, not a faction list: the racer that is not us and not our target
+    # split over two bases takes neither). State, not a faction list: the racer that is not us and not our target.
+    # Coalition-partner guard (refining 3f037f0 on matches 20261219-125941 g5340 and 20261219-120413 g7300): when `c2` is the rival
+    # (`bkrv`) AND is publicly at war with our primary target `tg` (actively fighting #1 alongside us), do not backstab it while it
+    # still strictly trails `tg` in Hegemony AND finishes strictly slower than `tg` (or has no finite finish) AND is not urgently
+    # finishing (<= BK_URG_ETA). Still activates `vtg2` immediately when `c2` is at peace with `tg` (free-riding), catches/overtakes
+    # `tg` in Hegemony (e.g. killplan 20261218-153731 g4730-6200), finishes at least as fast as `tg`, or enters <= BK_URG_ETA
     vt2 = _global_map(fb, b, cx, bks.V_TGT2)
     b.call('haxe.ds.ObjectMap.remove', vt2, fb.dyn(fac))
     fb.op('JNull', reg=tg, offset='v_t2d')
     fb.op('JSLt', a=lvl, b=b.const('i32', 1), offset='v_t2d')
     c2 = fb.reg(cx.t('ent.Faction'))
+    h2a, h2b = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     for mp_ in ('bkl', bks.RIVAL):
         nx_ = _uid('vt2n')
         fb.op('Mov', dst=c2, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mp_), sk), 'ent.Faction'))
         fb.op('JNull', reg=c2, offset=nx_)
         fb.op('JEq', a=c2, b=fac, offset=nx_)
         fb.op('JEq', a=c2, b=tg, offset=nx_)
+        if mp_ == bks.RIVAL:
+            ok_ = _uid('vt2k')
+            fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, c2, tg), offset=ok_)
+            fb.op('Mov', dst=h2a, src=b.call('ent.Faction.getResource', c2, b.const('i32', 7)))
+            fb.op('Mov', dst=h2b, src=b.call('ent.Faction.getResource', tg, b.const('i32', 7)))
+            fb.op('JSGte', a=h2a, b=h2b, offset=ok_)
+            dv2 = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(c2))
+            fb.op('JNull', reg=dv2, offset=nx_)
+            fb.op('SafeCast', dst=h2a, src=dv2)
+            fb.op('JSGte', a=h2a, b=b.const('f64', ETA_MAX), offset=nx_)
+            fb.op('JSLte', a=h2a, b=b.const('f64', BK_URG_ETA), offset=ok_)
+            dv1 = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(tg))
+            fb.op('JNull', reg=dv1, offset=ok_)
+            fb.op('SafeCast', dst=h2b, src=dv1)
+            fb.op('JSLte', a=h2a, b=h2b, offset=ok_)
+            fb.op('JAlways', offset=nx_)
+            fb.label(ok_)
         b.call('haxe.ds.ObjectMap.set', vt2, fb.dyn(fac), fb.dyn(c2))
         fb.op('JAlways', offset='v_t2d')
         fb.label(nx_)
