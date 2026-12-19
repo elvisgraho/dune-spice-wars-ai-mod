@@ -10,10 +10,14 @@ never was.
 Each pass of a stake-mode faction under its first line (not Corrino: its buff is per 1%, not per line) prices the whole
 shortfall to the line (`c0`) and buys on only while it is paid: the free Solari less the war's own Solari and the kept floor
 (`F`), plus the net income over the run itself (a run of `kb` shares takes CH_COOLDOWN_D x kb / total days: the same-direction
-cooldown is 25 days per whole market, whatever the lot). Else nothing is bought and nothing is sold (why `path`). The price of the
-block is the quote times the average of exp(CH_RUN_IMPACT x kb / total) over the run: buying drains the pool and the quote
-follows the pool, not the engine's 1.5 / total per share (match 20261218-125938: 40 shares took the quote from 25 to 35 and it
-went on to 43 with no purchase, a 1.5 / total model said +6%).
+cooldown is 25 days per whole market, whatever the lot). Else nothing is bought and nothing is sold (why `path`). The run's
+average share price combines the two engine terms from decompiled `ChoamMarket.implInlineBuyShares` and `computeSharesPrice`
+(f@14253): multiplicative transaction + Minor Houses ratio rise `qb x (1 + CH_RUN_MUL x kf)` plus the additive pool-drain drift
+`(CH_RUN_ADD / total) x kf` (`CMarket_Share_Price_NullAugment 3000 / totalShares` x volatility over the run). Overturns
+08da5e4's pure exponential `CH_RUN_IMPACT = 10` fit (match 20261218-125938 g1528-1558, where `qb` was still climbing toward
+`getTargetPrice` even with 0 purchases: in 20261219-102441 with 0 buys `qb` rose 28.3 -> 49.6, and `exp(10 x kf)` overpriced
+Harkonnen's 10% run at g6737 by +42%, 11846 vs 8354 actual, blocking all 90 Harkonnen passes even at 11676 free Solari;
+20261218-182515 Atreides' live 100-share run paid 5650 = 1.22x initial quote).
 
 Built after match 20261218-125938 (689d0d3), which refuted the earlier design (c5681f4: sell a stranded stake): Harkonnen bought
 310 shares for 15846 Solari and sold 315 for 10336, 63 runs of 8 lots up and 8 down. Every sale was q -5, our lot, never
@@ -25,7 +29,8 @@ holds what it bought and never sells; it starts only a run that the Solari in ha
 from rules.common import *  # noqa: F401,F403
 from rules.solcarry import solari_carry
 
-CH_RUN_IMPACT = 10     # quote growth per unit of kb / total: ln(3473 / 2497) / (35 / 1058) = 10 (match 20261218-125938, g1528-1558, open 236 -> 191)
+CH_RUN_MUL = 1.0       # multiplicative average rise per unit of kb / total (transaction impact 0.75 + Minor Houses ratio shift)
+CH_RUN_ADD = 150000    # additive pool-drain drift scale divided by totalShares per unit of kb / total (CMarket_Share_Price_NullAugment 3000 x BuyFactor 1.4 x 10 ticks/d x 12.5 d x ~0.29 vol)
 CH_COOLDOWN_D = 25     # days: the same-direction cooldown of the whole market (CMarket_Transaction_Same_Cooldown, docs/REVERSING.md "Cooldown")
 
 
@@ -116,25 +121,30 @@ def null_arg(fb, cx, fn_name, index):
     return r
 
 
+def run_cost(fb, b, cx, kb, tot, qb):
+    """(kf, avg, c0) f64 registers for buying `kb` shares from quote `qb` at total `tot`:
+    `kf = kb / tot`, `avg = qb x (1 + CH_RUN_MUL x kf) + (CH_RUN_ADD / tot) x kf`, `c0 = avg x kb`.
+    Shared by line 1 (`line_cost` / `path_check` / `hoard_target`) and the line 2 (10% -> 30%) block test."""
+    f64 = cx.t('f64')
+    kf, mul, add, avg, c0 = (fb.reg(f64) for _ in range(5))
+    fb.op('SDiv', dst=kf, a=kb, b=tot)
+    fb.op('Mul', dst=mul, a=kf, b=_ratio(fb, b, CH_RUN_MUL))
+    fb.op('Add', dst=mul, a=mul, b=b.const('f64', 1))
+    fb.op('Mul', dst=avg, a=qb, b=mul)
+    fb.op('SDiv', dst=add, a=b.const('f64', CH_RUN_ADD), b=tot)
+    fb.op('Mul', dst=add, a=add, b=kf)
+    fb.op('Add', dst=avg, a=avg, b=add)
+    fb.op('Mul', dst=c0, a=avg, b=kb)
+    return kf, avg, c0
+
+
 def line_cost(fb, b, cx, s, tot, qb, skip):
     """(kb, kf, c0) f64 registers: the shares still short of strictly exceeding the first line (kb = `bonus_shortfall`),
-    kb / total (kf) and the whole path to the line at the quote `qb` x the mean of exp(x) over the run (c0, Solari).
+    kb / total (kf) and the whole path to the line via `run_cost` (c0, Solari).
     Jumps to `skip` when the stake strictly exceeds the first line (`kb <= 0`)."""
-    f64 = cx.t('f64')
-    kf, xv, avg, c0 = (fb.reg(f64) for _ in range(4))
     kb = bonus_shortfall(fb, b, cx, s, tot, *LINE_1_FRAC)
     fb.op('JSLte', a=kb, b=b.const('f64', 0), offset=skip)  # strictly past the line: held
-    # the whole path: the quote times the mean of exp(x) over the run, x = CH_RUN_IMPACT x kb / total (1 + x/2 + x^2/6 + x^3/24)
-    fb.op('SDiv', dst=kf, a=kb, b=tot)
-    fb.op('Mul', dst=xv, a=kf, b=b.const('f64', CH_RUN_IMPACT))
-    fb.op('Mul', dst=avg, a=xv, b=b.const('f64', 1 / 24))
-    fb.op('Add', dst=avg, a=avg, b=b.const('f64', 1 / 6))
-    fb.op('Mul', dst=avg, a=avg, b=xv)
-    fb.op('Add', dst=avg, a=avg, b=b.const('f64', 0.5))
-    fb.op('Mul', dst=avg, a=avg, b=xv)
-    fb.op('Add', dst=avg, a=avg, b=b.const('f64', 1))
-    fb.op('Mul', dst=avg, a=avg, b=qb)
-    fb.op('Mul', dst=c0, a=avg, b=kb)
+    kf, _, c0 = run_cost(fb, b, cx, kb, tot, qb)
     return kb, kf, c0
 
 
