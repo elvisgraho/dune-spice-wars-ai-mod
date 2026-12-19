@@ -802,6 +802,11 @@ def _dact_before(fb, d, c):
     fb.label(u)
 
 
+def _dact_after(fb, d, c):
+    """Return value (`EReason`) of vanilla fight micro's doAction, matching `commands._dact_log`'s `result`."""
+    put(fb, d, 'result', fb.dyn(c['res']))
+
+
 def _stop_before(fb, d, c):
     o = c['args'][0]
     tgt = _order_fields(fb, d, o, c)
@@ -1037,7 +1042,7 @@ EVENTS = [
     ('snap', 'logic.ai.AIController.dailyUpdate', None, _snap_before, None),
     ('fight', 'logic.ai.AIUnits.initFight', None, None, _fight_after),
     ('micro', 'logic.ai.AIUnits.changeArmyMicro', None, _micro_before, None),
-    ('dact', 'ent.Entity.doAction', 'logic.ai.AIUnits.unitMicroManagement', _dact_before, None),  # micro's commands
+    ('dact', 'ent.Entity.doAction', 'logic.ai.AIUnits.unitMicroManagement', _dact_before, _dact_after),  # micro's commands
     ('stop', 'logic.ai.AIOrder.stop', PER_CALLER, _stop_before, None),  # src = which code cancelled it
 ]
 

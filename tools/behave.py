@@ -130,6 +130,7 @@ from rules.orders import *  # noqa: F401,F403
 from rules.defkeep import build_defense_keep
 from rules.cfire import build_cfire, build_cfdec, build_cfocc, build_cfspare
 from rules.occhold import build_occhold
+from rules.combatobs import build_cobs_flush, build_combat_observer, build_edmg_emit
 
 
 def install(cx, helpers, new_ids):
@@ -457,7 +458,9 @@ def _install(cx, helpers, new_ids):
     release = build_release(cx, helpers, relunits, threat, neutral, cover)  # rules/release.py
     bunker = build_bunker(cx, helpers, pw, militia)  # rules/bunker.py: silence a capture's bunker partner
     sweep = sweep_stub(cx)  # the map sweep: swapped for the real one at the end (every map exists by then)
-    new_ids.add(sweep)
+    edmg_emit = build_edmg_emit(cx, helpers, new_ids)  # rules/combatobs.py: shared `edmg` row emitter
+    cobs_flush = build_cobs_flush(cx, edmg_emit)  # rules/combatobs.py: bounded periodic flush of `cdmg` / prune of `cocc`
+    new_ids.update({sweep, cobs_flush})
     # next Annex choices kept from raid and vanilla's Pillage gauge (rules/annexkeep.py; before raid, which reads them)
     akeep = build_annex_keep(cx, helpers, helpers['scores'])
     new_ids.add(akeep)
@@ -488,7 +491,7 @@ def _install(cx, helpers, new_ids):
     bkcamp = build_bk_campaign(cx, helpers, pw, bkfree)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.update({bkill, victory, bkprop, pdec})
-    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact, *trtick, bmarket, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, sweep])
+    chain = build_chain(cx, [intel, tasks, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact, *trtick, bmarket, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, cobs_flush, sweep])
     tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
     new_ids.update({bunker, drain, astall, rsguard, leash, opzone, pcdump, ride, sdrop, dmz, pguard, sact, sfire, focus, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spact, spos,
                     memory, intel, ops, tick})
@@ -499,6 +502,7 @@ def _install(cx, helpers, new_ids):
     report.update(log_worm_kill(cx, helpers, new_ids))
     report.update(build_wind_fallback(cx, helpers, new_ids))  # last: also redirects our own rules' calls
     report.update(build_dip_observer(cx, helpers, new_ids))  # rules/dipobs.py: `dsend` `dans` `dwar` `dtrt` `dtend` rows (observer only)
+    report.update(build_combat_observer(cx, helpers, new_ids, edmg_emit))  # rules/combatobs.py: `sown` `sdone` `edmg` `edead` `bdead` `occ` rows (observer only)
     report.update(build_offer_cap(cx))  # rules/offercap.py: vanilla doTrade's offer gives its own finalQty, not the whole stock
     report.update(build_council_observer(cx, helpers, new_ids))  # rules/council.py: `cnf` `cnr` `cnv` rows at each council's close (observer only)
     report.update(build_council_speaker_observer(cx, helpers, new_ids))  # rules/councilspk.py: the Speaker rerolls LossOfRights while it holds a charter

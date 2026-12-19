@@ -703,14 +703,21 @@ def _emit_muster(c):
     fb.op('JNotNull', reg=b.field(ffsg2, 'occupationAction'), offset='ff_ann')
     # no Annex (the Authority went meanwhile): Liberate, else Pillage, so the occupation resolves and the armies move
     # on (user: a capture waiting for Authority froze them); the capture ends (FOOT_ANNEX / our claim dropped)
+    ffsa = fb.reg(cx.t('String'))
+    fb.op('Null', dst=ffsa)
+    ffno, ffok = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ffno, value=False)
+    fb.op('Bool', dst=ffok, value=True)
     for act_ in ('Liberate', 'Pillage'):
         if act_ == 'Pillage':
             vs_if(fb, vsm, ffv, be, 'ff_log')  # the strike village is never pillaged: Devastated 20 d, it keeps the leader's workshop passive and blocks our capture (GENERAL "Pillage", REVERSING "Crafts Workshop reading")
-        fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=ffsg2, arg1=fb.string(act_), arg2=fac, arg3=fffr)
+        fb.op('Mov', dst=ffsa, src=fb.string(act_))
+        fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=ffsg2, arg1=ffsa, arg2=fac, arg3=fffr)
         fb.op('JNotNull', reg=b.field(ffsg2, 'occupationAction'), offset='ff_alt')
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footalt'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('sa', ffsa), ('ok', ffno), ('r', ffer)])
     fb.op('JAlways', offset='ff_log')
     fb.label('ff_alt')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footalt'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('r', ffer)])
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footalt'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('sa', ffsa), ('ok', ffok), ('r', ffer)])
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', ffbv, fb.dyn(ffv))
     fb.op('JAlways', offset='ff_log')
