@@ -858,9 +858,11 @@ def _build_cover1(cx):
     fb.label('village')
     sg = b.field(s, 'siege')
     fb.op('JNull', reg=sg, offset='stats')
-    fb.op('JNotNull', reg=b.field(sg, 'besiegingFaction'), offset='done')  # being annexed / pillaged: silent
-    # turrets: each powered, built building from where it stands, by its own attack range (+ TURRET_SPREAD fade); a
-    # powered building without an attack (range 0) or still in construction never covers
+    # AutoAttackComponent.isFightReady (f@11717 std / f@11716 dx) silences village buildings on
+    # siege.isOccupied() (occupier != null), not besiegingFaction != null: batteries keep firing during the militia fight
+    fb.op('JNotNull', reg=b.field(sg, 'occupier'), offset='done')
+    # turrets: each powered, combat-ready, working building from where it stands, by its own attack range (+ TURRET_SPREAD fade); a
+    # powered building without an attack (range 0), unable to fight, or non-working (status 2 disabled / 3 construction) never covers
     fb.label('stats')
     bp = b.field(s, 'buildings')
     fb.op('JNull', reg=bp, offset='done')
@@ -877,7 +879,8 @@ def _build_cover1(cx):
     fb.op('Incr', dst=k)
     fb.op('JNull', reg=bd, offset='kl')
     fb.op('JSLte', a=b.call('ent.Entity.get_power', bd), b=zero, offset='kl')
-    fb.op('JTrue', cond=b.call('ent.BaseBuilding.get_inConstruction', bd), offset='kl')  # status 3: not built yet
+    fb.op('JFalse', cond=b.call('ent.Entity.canFight', bd), offset='kl')  # dead or NoFight (AutoAttackComponent.isFightReady)
+    fb.op('JFalse', cond=b.call('ent.BaseBuilding.get_isWorking', bd), offset='kl')  # status 2 disabled or 3 in construction
     # w = (range + SPREAD - d) / SPREAD, capped at 1: full within range, 0 at range + SPREAD
     fb.op('Mov', dst=w, src=b.call('ent.Entity.get_attackRange', bd))
     fb.op('JSLte', a=w, b=zero, offset='kl')
@@ -921,8 +924,8 @@ def build_cover(cx, helpers):
     `exclude`) owned by fac (own) or by a faction at war with fac (not own), each of its combat stats without health
     (turrets = buildings with power, main base guns; militia have health and are skipped) adds offensivePotential x
     TURRET_H to the result (an active main base's guns x MB_GUN_W), and is pushed into `res` when res is not null
-    (for vanilla power reports; a main base's MB_GUN_W times). Silent: a besieged village (its turrets stop while it
-    is annexed / pillaged) and dead main bases. Guest structures (zone owner != their owner: Smugglers' Underworld
+    (for vanilla power reports; a main base's MB_GUN_W times). Silent: an occupied village (`SiegeComponent.occupier != null`,
+    matching `AutoAttackComponent.isFightReady`; turrets still fire during the militia fight) and dead main bases. Guest structures (zone owner != their owner: Smugglers' Underworld
     HQs) are skipped. Each structure is read by aimod_cover1 in its own trap: one that throws adds nothing (its
     pushes into res are rolled back) and is logged `cvbad` (f = asking faction, s = the structure, own; once per structure per 60 s)."""
     one_s = _build_cover1(cx)

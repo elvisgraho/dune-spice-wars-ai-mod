@@ -150,7 +150,7 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.op('JNull', reg=orders, offset='end')
     zero, local = b.const('f64', 0), b.const('f64', LOCAL)
     k, ix, rn, un = (fb.reg(cx.t('i32')) for _ in range(4))
-    d, q, pr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    d, q, pr, kp = (fb.reg(cx.t('f64')) for _ in range(4))
     anx = fb.reg(cx.t('bool'))
     ve = fb.reg(cx.t('ent.Entity'))
     no_ent = fb.reg(cx.t('ent.Entity'))
@@ -273,6 +273,7 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.label('rj_ok')
     fb.op('JSLte', a=pr, b=zero, offset='o')  # release: only once the occupation runs
     fb.op('JSLt', a=un, b=b.const('i32', 2), offset='o')
+    fb.op('JTrue', cond=b.field(sg, 'contested'), offset='o')  # contested: never release while a blocker pauses progress
     # danger: hostile armies that can walk in before the occupation ends (radius = its remaining time x CONTEST_SPD,
     # at least REACT_R: user, captures take long, worth keeping the armies while an enemy army could come; capture
     # speed doesn't depend on the army count), raiders there, enemy guns over it. A stalled occupation keeps all.
@@ -287,7 +288,17 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.op('CallN', dst=q, fun=cover, args=[fac, ve, no_ent, t_false, no_arr])
     fb.op('Add', dst=d, a=d, b=q)
     fb.op('JSGt', a=d, b=zero, offset='o')
-    fb.op('Call3', dst=rn, fun=relunits, arg0=o, arg1=anx, arg2=zero)  # nothing in reach: no floor
+    # On an at-war faction's village, keep at least the owner's expected relief (aimod_owner_pw, the same floor
+    # forecast.py / siegekeep.py uses for `sinc`) so we don't strip a progressing Liberate/Annex down to 1-3 units
+    # while unseen enemy armies can still arrive (Altar 144005). Neutral villages keep 0 (1 keeper finishes alone).
+    fb.op('Mov', dst=kp, src=zero)
+    sow = b.call('ent.Entity.get_owner', ve)
+    fb.op('JNull', reg=sow, offset='rel_go')
+    fb.op('JEq', a=sow, b=fac, offset='rel_go')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, sow), offset='rel_go')
+    fb.op('Call2', dst=kp, fun=helpers['owner_pw'], arg0=fac, arg1=s)
+    fb.label('rel_go')
+    fb.op('Call3', dst=rn, fun=relunits, arg0=o, arg1=anx, arg2=kp)
     fb.op('JSLte', a=rn, b=b.const('i32', 0), offset='o')
     rnf, unf = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=rnf, src=rn)
