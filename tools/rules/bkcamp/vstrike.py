@@ -70,6 +70,7 @@ VS_WAIT_PROG_T = 60     # s without gathered-power growth (`VS_WAIT_MIN_GROW`) b
 VS_WAIT_MAX_T = 120     # s hard bounded wait at the gathering point before release / reassessment
 VS_WAIT_MIN_GROW = 10000  # gathered-power increase counted as evidence of progress
 VS_SKIP_T = BC_FF_GO_T  # s a timed-out strike village is skipped locally so muster reassesses a weaker target
+VS_KEEP_K = 1.0         # post-launch keep bar on V (`vs_power` while `bcffgo` is live): prevents 5-s post-launch abort on minor H jitter / walk spread (111248 Arkanim g6860) while still aborting if outnumbered (< 1.0x H)
 
 
 def vs_post(fb, b, cx, fac, ve, t, kind, val):
@@ -519,6 +520,7 @@ def vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc):
     fb.op('JSLt', a=ga, b=b.const('f64', 0), offset=skip + 'l')
     fb.op('JSGt', a=ga, b=b.const('f64', BC_FF_GO_T), offset=skip + 'l')
     fb.op('Bool', dst=lau, value=True)
+    fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, VS_KEEP_K))
     fb.label(skip + 'l')
     vs_credit(fb, b, cx, st, t, fac, tgt, bks.VS_FREE, ffjc, late=(lau, bks.VS_ARR, bks.VS_SENT))
     fb.op('Add', dst=ffp, a=ffp, b=ffjc)
