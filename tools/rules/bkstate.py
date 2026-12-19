@@ -533,10 +533,14 @@ SIEGE_READ_T = 5          # s: the threat reading's age (a loop over every army;
 def own_base_siege(fb, b, cx, fac, yes):
     """Jump to `yes` when faction `fac`'s own main base is under real or imminent attack, else fall through (the one
     predicate of "the base needs its fighting power first"; AI-POLICY "Base siege spending"): (1) the base is in a fight
-    (`Entity.isFighting`: combat infos) and below full life (it heals only inside the Landsraad window, so any loss is
-    damage taken, REVERSING "Base regen window"), or (2) enemy armies are at the door: the fog-of-war threat
+    (`Entity.isFighting`: combat infos) and has lost life in THIS combat (`Entity.lifeLostInCombat > 0`, reset to 0 by
+    `startCombat`/`endCombat` and incremented by `set_life` on damage while fighting; reading `lifeRatio < 1` instead
+    fired permanently after any earlier scratch because a main base never heals outside `SpacingGuildRessources`, so
+    firing its own missiles at adjacent-village oppression rebels triggered `own_base_siege`, vetoed economy/CHOAM and
+    launched prio-10 Defenses in both 20261219 normal matches), or (2) enemy armies are at the door: the fog-of-war threat
     reading (`aimod_threat`: at-war armies, or raiders aimed at `fac`, seen or remembered within SIEGE_NEAR_R = LOCAL of
-    the base, plus movers that arrive within HORIZON s of that ring) is above 0. A campaign that is only planned or mustering far away is neither (it held a leader's whole economy shut
+    the base, plus movers that arrive within HORIZON s of that ring) is above 0 and our defense forecast at the base is
+    below DEF_GATE. A campaign that is only planned or mustering far away is neither (it held a leader's whole economy shut
     for 2000 s with no army near: killplan 20261218-100309, the e2cc238 campaign-live leg). Reads engine state and
     sightings only, never the `own_base_sample` rate maps (written by a campaign member's sweep); leg 2 is read per
     faction every SIEGE_READ_T s (maps `sgnt` / `sgnv`). Row `sgnear` (f, th) per base per 30 s when only leg 2 holds.
@@ -548,8 +552,7 @@ def own_base_siege(fb, b, cx, fac, yes):
     me = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=me, src=mb)
     fb.op('JFalse', cond=b.call('ent.Entity.isFighting', me), offset=u + 'c')
-    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', me), b=b.const('f64', 1), offset=u + 'c')
-    fb.op('JAlways', offset=yes)
+    fb.op('JSGt', a=b.field(me, 'lifeLostInCombat'), b=b.const('f64', 0), offset=yes)
     fb.label(u + 'c')
     t = b.field(_state(fb, b, cx), 'time')
     tm, vm = _global_map(fb, b, cx, 'sgnt'), _global_map(fb, b, cx, 'sgnv')

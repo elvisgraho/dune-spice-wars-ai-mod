@@ -20,7 +20,8 @@ class AuthBuildRuns(unittest.TestCase):
         cls.p = None  # one build is ~1.1 GB
 
     def _run(self, kind, stock=40.0, auth_stock=40.0, net=8.0, add='MissingResources', siege=False):
-        fac = Obj(kind='Atreides', base=Obj(isFighting=siege, life=0.5, posx=0, posy=0, mainBase=True))
+        fac = Obj(kind='Atreides', base=Obj(isFighting=siege, life=0.5, lifeLostInCombat=200.0 if siege else 0.0,
+                                            posx=0, posy=0, mainBase=True))
         p = self.p.setup('build_auth_build')
         ids = {}
         for i, n in p.names.items():
