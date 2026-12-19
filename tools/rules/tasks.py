@@ -217,11 +217,13 @@ def _pay_row(fb, b, cx, helpers, o, why, once=False):
     fb.end_try(g)
 
 
-def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielded):
+def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielded, def_tgt=None):
     """Compare the campaign's accepted objective to every live order holding its member (`kind` = the order type).
-    Only a Military Annex of the same village executes the capture. Never change a claim here. A member in a Patrol / Discovery order (the order predates the claim: the muster
-    claims every free army, a Patrol one too) is taken out of it, so only the campaign commands it (capconflict x87
-    in match 2026-12-16 12:26: the Patrol's Regroup Move and the campaign's Move for up to 3 min)."""
+    Only a Military Annex of the same village executes the capture. Never change a claim here. A member in a Patrol /
+    Discovery order (the order predates the claim: the muster claims every free army, a Patrol one too) or a distant
+    non-main-base Defense order (not P_MAINBASE, farther than LOCAL from the defended village and closer to the capture
+    target than to that village) is taken out of it so only the campaign commands it; yielding jumps to `cap_done` so a
+    resolved conflict logs `capyield` without also logging `capconflict`."""
     guard = fb.try_()
     fb.label('cap_check')
     target = _map_val(fb, b, cx, targets, a, 'cap_done', typ='ent.Entity')
@@ -244,14 +246,34 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielde
     fb.label('cap_other')
     yu = _uid('cy')
     fb.op('JEq', a=kind, b=b.const('i32', DISCOVERY), offset=yu + 'y')
-    fb.op('JNotEq', a=kind, b=b.const('i32', PATROL), offset=yu + 'n')
+    fb.op('JEq', a=kind, b=b.const('i32', PATROL), offset=yu + 'y')
+    # Distant non-main-base village Defense must not hijack an army committed to an active campaign capture
+    # (match 194701: Za-Al'esek capture armies 7-25 from target pulled by Defense prio=10 655 away; 190130:
+    # Hal-Al'fir armies pulled 530 away). Main-base Defense (P_MAINBASE) and close-by village Defense
+    # (within LOCAL, or closer to the defended village than to the capture target) keep the army.
+    if def_tgt is not None:
+        fb.op('JNotEq', a=kind, b=b.const('i32', DEFENSE), offset=yu + 'n')
+        fb.op('JNull', reg=def_tgt, offset=yu + 'n')
+        fb.op('Mov', dst=order_target, src=def_tgt)
+        fb.op('JSGte', a=pr, b=b.const('f64', P_MAINBASE), offset=yu + 'n')
+        ddef, dcap = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        ae = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=ae, src=a)
+        fb.op('Mov', dst=ddef, src=b.call('ent.Entity.getDistTo', ae, def_tgt))
+        fb.op('JSLte', a=ddef, b=b.const('f64', LOCAL), offset=yu + 'n')
+        fb.op('Mov', dst=dcap, src=b.call('ent.Entity.getDistTo', ae, target))
+        fb.op('JSGte', a=dcap, b=ddef, offset=yu + 'n')
+    else:
+        fb.op('JAlways', offset=yu + 'n')
     fb.label(yu + 'y')
     _take_army(fb, b, cx, o, a)
     fb.op('Bool', dst=yielded, value=True)
-    # one `capyield` row per army per 30 s: the Patrol / Discovery order (ot) it was taken out of, for the mission
-    _throttle(fb, b, cx, 'capyield', a, 30, yu + 'n')
+    # one `capyield` row per army per 30 s: the Patrol / Discovery / distant village Defense order (ot) it was taken out of;
+    # jump to `cap_done` so a yielded conflict does not also log `capconflict`
+    _throttle(fb, b, cx, 'capyield', a, 30, 'cap_done')
     _log_ev(fb, b, cx, helpers, 'capyield', [
         ('f', fb.get(fac, 'kind')), ('a', a), ('mission', target), ('ot', kind), ('oid', fb.get(o, '__uid'))])
+    fb.op('JAlways', offset='cap_done')
     fb.label(yu + 'n')
     _throttle(fb, b, cx, 'capwarn', a, CLAIM_TTL, 'cap_done')
     _log_ev(fb, b, cx, helpers, 'capconflict', [
@@ -294,6 +316,7 @@ def build_tasks_tick(cx, helpers):
     ot = b.field(o, 'type')
     fb.op('EnumIndex', dst=ix, value=ot)
     fb.op('Mov', dst=pr, src=b.const('f64', P_IDLE))
+    fb.op('Null', dst=de)
     fb.op('JEq', a=ix, b=b.const('i32', MILITARY), offset='mil')
     fb.op('JEq', a=ix, b=b.const('i32', DEFENSE), offset='dfn')
     fb.op('JNotEq', a=ix, b=b.const('i32', RESUPPLY), offset='set')
@@ -336,11 +359,18 @@ def build_tasks_tick(cx, helpers):
     _siege_memory(fb, b, cx, helpers, fac, o, t, units)
     _pay_row(fb, b, cx, helpers, o, 'paid', once=True)  # the capture's cost is paid once an occupation action runs
     fb.label('set')
-    a = _army_loop(fb, b, units, b.field(units, 'length'), j, 'u', 'o', transported=True)
+    fb.op('Mov', dst=j, src=b.field(units, 'length'))
+    b.loop_head('u')
+    fb.op('JSLte', a=j, b=b.const('i32', 0), offset='o')
+    fb.op('Sub', dst=j, a=j, b=b.const('i32', 1))
+    fb.op('JSGte', a=j, b=b.field(units, 'length'), offset='u')
+    a = b.as_a(b.call('hl.types.ArrayObj.getDyn', units, j), 'ent.Army', 'u')
+    fb.op('JTrue', cond=b.field(a, 'isMilitia'), offset='u')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', a), offset='u')
     fb.op('EnumIndex', dst=ix, value=ot)
     fb.op('Bool', dst=cyd, value=False)
-    _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, ix, cyd)
-    fb.op('JTrue', cond=cyd, offset='o')  # the order lost an army (or ended): its list changed, next order
+    _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, ix, cyd, def_tgt=de)
+    fb.op('JTrue', cond=cyd, offset='u')  # removed from `units` (or order stopped on last unit): continue backwards over remaining members
     # a live higher claim stays (its owner refreshes it, else it lapses): the rally's gather walk rides a Patrol order
     _claimed(fb, b, cx, a, pr, t, 'u', 'uset')
     fb.label('uset')

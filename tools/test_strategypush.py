@@ -401,6 +401,44 @@ class OrderAttribution(unittest.TestCase):
         self.assertEqual(res[(1, 1)]['possible_interference'], [])
         self.assertEqual(res[(2, 1)]['status'], 'possible_interference')
 
+    def test_sinc_stop_rc_is_observed_and_excluded_from_siege_abandoned(self):
+        tgt = {'id': 77, 'k': 'Village', 'o': None, 'p': 'Eynun'}
+        rows = [
+            self._row('order', 20.0, 1, oid=901, f='Fremen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=5),
+            self._row('ocan', 30.0, 2, oid=901, f='Fremen', sa='Annex', ph=3, n=5, tgt=tgt, by=902, bt=2, bp=5, bn=2, sh=1),
+            self._row('end', 55.0, 3, oid=901, f='Fremen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=5, ph=5, why='Cancel'),
+            self._row('stop', 55.0, 4, oid=901, f='Fremen', src='AIUnits.unitMicroManagement', rc='sinc',
+                      type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=5, ph=5, why='Cancel'),
+        ]
+        a = sp.attribute_orders(rows, only_cancelled=True)[0]
+        self.assertEqual(a['status'], 'observed')
+        self.assertEqual(a['stop_rc'], 'sinc')
+        self.assertEqual(a['observed_cause']['kind'], 'retreat_cancel')
+        self.assertEqual(a['observed_cause']['rc'], 'sinc')
+        self.assertIn('rc sinc', sp.format_attribution(a))
+        raw = [{k: v for k, v in r.items() if k not in ('_line', '_session')} for r in rows]
+        rev = match(raw)
+        self.assertFalse(any(e['kind'] in ('siege_abandoned', 'siege_cancelled_early') for e in rev['push']['ledger']['Fremen']))
+        self.assertTrue(any(c['oid'] == 901 and c['observed_cause']['kind'] == 'retreat_cancel'
+                            and c['observed_cause']['rc'] == 'sinc' for c in rev['push']['order_cancels']))
+
+    def test_non_sinc_stop_rc_is_attributed_not_silently_excluded(self):
+        tgt = {'id': 78, 'k': 'Village', 'o': 'Atreides', 'p': 'Lardah'}
+        rows = [
+            self._row('order', 20.0, 1, oid=905, f='Fremen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=5),
+            self._row('end', 50.0, 2, oid=905, f='Fremen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=5, ph=5, why='Cancel'),
+            self._row('stop', 50.0, 3, oid=905, f='Fremen', src='AIUnits.unitMicroManagement', rc='disengage',
+                      type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=5, ph=5, why='Cancel'),
+        ]
+        a = sp.attribute_orders(rows, only_cancelled=True)[0]
+        self.assertEqual(a['status'], 'observed')
+        self.assertEqual(a['stop_rc'], 'disengage')
+        self.assertEqual(a['observed_cause']['kind'], 'retreat_cancel')
+        raw = [{k: v for k, v in r.items() if k not in ('_line', '_session')} for r in rows]
+        led = match(raw)['push']['ledger']['Fremen']
+        e = next(x for x in led if x['kind'] == 'siege_abandoned')
+        self.assertIn('rc disengage', e['reason'])
+
 
 if __name__ == '__main__':
     unittest.main()

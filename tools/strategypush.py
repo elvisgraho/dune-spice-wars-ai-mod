@@ -34,7 +34,7 @@ LEDGER_KINDS = {
     'fed_leader_trade': 'a settled trade with the leader while the actor planned against it or the leader was past 20k',
     'truce_with_leader': 'a truce / pact with the leader accepted or offered under the same condition',
     'ballot_for_leader': 'a council ballot that named the leader as beneficiary (cnact vote ch), same condition',
-    'siege_abandoned': 'a siege order (Annex / Liberate / Pillage) cancelled in phase 5 after it began; cost not in rows',
+    'siege_abandoned': 'a siege order (Annex / Liberate / Pillage) cancelled in phase 5 after it began (excluding world cancels, deliberate redeploys, council truces, and sinc incoming-force retreats); cost not in rows',
     'siege_cancelled_early': 'a siege order cancelled before the siege phase (its end row names the phase) for a reason that is the actor\'s own: no world cancel (tcan place 5 / 6 / 7) and no deliberate redeploy (dstop from raid / drain / disc / ops); cost not in rows',
     'siege_failed': 'a siege walk-plan failure (wfail): the order could not be built',
     'shares_no_route': 'CHOAM shares bought above the first level line (10%) and held under the second (30%), no CHOAM finish forecast in any later row of the actor, and the leader not on a CHOAM route',
@@ -53,10 +53,12 @@ def _num(v):
 
 
 # a siege cancel that is not a bad action of the actor: the world ended it (`tcan` place 5 owner at Peace, 6 target cannot be attacked,
-# 7 besieged by another: docs/TESTBED.md `tcan`) or the actor redeployed the armies on purpose (`dstop` from the raid / drain / discovery /
-# ops builders, which take the armies for another order)
+# 7 besieged by another: docs/TESTBED.md `tcan`), the actor redeployed the armies on purpose (`dstop` from the raid / drain / discovery /
+# ops builders, which take the armies for another order), or the incoming-force siege keep (`stop` with `rc == 'sinc'`) pulled back
+# from an unwinnable fight
 EXTERNAL_TCAN = (5, 6, 7)
 REDEPLOY_SRC = ('raid.', 'drain.', 'disc.', 'ops')
+RETREAT_KEEP_RC = ('sinc',)
 
 
 def _not_a_bad_action(w):
@@ -64,6 +66,8 @@ def _not_a_bad_action(w):
         return False
     if w.get('e') == 'tcan':
         return w.get('w') in EXTERNAL_TCAN
+    if w.get('e') == 'stop':
+        return _clean_src(w.get('rc')) in RETREAT_KEEP_RC
     return w.get('e') == 'dstop' and str(w.get('src') or '').startswith(REDEPLOY_SRC)
 
 
@@ -347,6 +351,7 @@ def attribute_orders(rows, only_cancelled=False, lo=None, hi=None):
         target_owners = {x for x in (o0, o1) if x and x != faction}
         parties = sorted({faction} | target_owners) if faction else sorted(target_owners)
         stop_src = _clean_src(st.get('src')) if st else None
+        stop_rc = _clean_src(st.get('rc')) if st else None
         elapsed_s = round(end_g - start_g, 1) if (end_g is not None and start_g is not None) else None
         ev_lines = [_line(o), _line(e), _line(st)]
 
@@ -390,6 +395,7 @@ def attribute_orders(rows, only_cancelled=False, lo=None, hi=None):
                 observed = {
                     'kind': 'diplomatic_truce',
                     'stop_src': stop_src,
+            'stop_rc': stop_rc,
                     'parties': sorted({x for r in matched_tr for x in (r.get('f'), r.get('to')) if x}),
                     'transitions': [{'e': r['e'], 'f': r.get('f'), 'to': r.get('to'), 'k': r.get('k'),
                                      'st0': r.get('st0'), 'st1': r.get('st1'), 'g': r['g'], 'line': _line(r)}
@@ -406,6 +412,10 @@ def attribute_orders(rows, only_cancelled=False, lo=None, hi=None):
                 w = tc_list[0]
                 observed = {'kind': 'termination_cancel', 'w': w.get('w'), 'g': w['g'], 'lines': _lines(_line(w))}
                 ev_lines.append(_line(w))
+            elif stop_rc and stop_src != 'AIOrder.removeUnit':
+                observed = {'kind': 'retreat_cancel', 'rc': stop_rc, 'stop_src': stop_src,
+                            'g': st['g'], 'lines': _lines(_line(st))}
+                ev_lines.append(_line(st))
             elif near_ul or stop_src == 'AIOrder.removeUnit':
                 rems = [{'via': r.get('via'), 'armies': _arm_ids(r.get('arm')), 'n_before': _int_or(r.get('n')),
                          'ph': _int_or(r.get('ph')), 'g': r['g'], 'line': _line(r)} for r in near_ul]
@@ -418,6 +428,10 @@ def attribute_orders(rows, only_cancelled=False, lo=None, hi=None):
                 w = near_ds[0]
                 observed = {'kind': 'mod_stop', 'k': w.get('k'), 'src': w.get('src'), 'g': w['g'], 'lines': _lines(_line(w))}
                 ev_lines.append(_line(w))
+            elif stop_rc:
+                observed = {'kind': 'retreat_cancel', 'rc': stop_rc, 'stop_src': stop_src,
+                            'g': st['g'], 'lines': _lines(_line(st))}
+                ev_lines.append(_line(st))
 
         # Possible interference (kept strictly separate from observed_cause)
         interference = []
@@ -510,6 +524,7 @@ def attribute_orders(rows, only_cancelled=False, lo=None, hi=None):
             'elapsed_s': elapsed_s,
             'elapsed_note': ELAPSED_NOTE,
             'stop_src': stop_src,
+            'stop_rc': stop_rc,
             'status': status,
             'observed_cause': observed,
             'possible_interference': interference,
@@ -544,6 +559,8 @@ def format_attribution(a):
             parts.append(f'termination closure cancel (tcan, place {oc.get("w")})')
         elif k == 'mod_stop':
             parts.append(f'our own stop (dstop {oc.get("k")}, src {oc.get("src")})')
+        elif k == 'retreat_cancel':
+            parts.append(f'retreat cancel (rc {oc.get("rc")}, src {oc.get("stop_src") or "none"})')
     elif a.get('status') == 'unknown':
         parts.append('no reason row (no wfail, tcan, dstop, uleave, truce or ocan of this order)')
     elif a.get('status') == 'survived':
@@ -575,9 +592,13 @@ class _Idx:
         for r in by['order']:
             if r.get('act') == 'ArmySiege' and r.get('oid') is not None:
                 self.orders.setdefault(r['oid'], r)
+        self.ends, self.stop_rows = {}, {}
         for r in by['end'] + by['stop']:
             if r.get('oid') in self.orders and r['oid'] not in self.ends:
                 self.ends[r['oid']] = r
+        for r in by['stop']:
+            if r.get('oid') in self.orders and r['oid'] not in self.stop_rows:
+                self.stop_rows[r['oid']] = r
         self.why = {}   # oid -> the cancel's reason row (wfail / tcan / ocan)
         for r in by['wfail'] + by['tcan'] + by['ocan']:
             self.why.setdefault(r.get('oid'), r)
@@ -858,11 +879,16 @@ def _ledger(idx, leader, lead_at, factions, trades, push, window, final_g, force
         w = idx.why.get(oid)
         if not w:   # our own `dstop` of the order (the last one up to the end row)
             w = next((x for x in reversed(idx.stops.get(oid, ())) if x['g'] <= e['g'] + 1), None)
+        if not w:
+            w = idx.stop_rows.get(oid)
         if _not_a_bad_action(w):
             continue
         attr = (attr_by_key or {}).get((_sess(o), oid))
-        if attr and (attr.get('observed_cause') or {}).get('kind') == 'diplomatic_truce' and attr['observed_cause'].get('council'):
+        oc = (attr.get('observed_cause') or {}) if attr else {}
+        if oc.get('kind') == 'diplomatic_truce' and oc.get('council'):
             continue   # council-forced Diplomatic Congresses truce: not the actor's own bad action (still in push['order_cancels'])
+        if oc.get('kind') == 'retreat_cancel' and oc.get('rc') in RETREAT_KEEP_RC:
+            continue   # incoming-force siege keep (`sinc`): valid retreat from an unwinnable fight (still in push['order_cancels'])
         if attr:
             cause = format_attribution(attr)
         else:
