@@ -1007,6 +1007,46 @@ def cmd_log(args):
 
 
 EARLY_RATE = 3.75  # game s per real s at x4 over the first minutes (measured on nine archives)
+STALE_LOG_SLACK_NS = 2_000_000_000  # 2 s filesystem mtime granularity slack for fresh-log check
+_REVIEWED_MATCH_ARCHIVES = set()
+
+
+def review_fresh_match(log_path, prev_sha, started_ns, *, reviewed=None):
+    """Reuse the cached `cmd_log` review once per fresh archive after an unattended match, rejecting stale logs."""
+    import logarchive
+    log_path = Path(log_path)
+    if not log_path.exists():
+        print('Post-match review skipped: missing game.log.')
+        return {'status': 'rejected', 'reason': 'missing'}
+    raw = log_path.read_bytes()
+    cur_sha = logarchive.digest(raw)
+    cur_mtime = log_path.stat().st_mtime_ns
+    if prev_sha is not None and cur_sha == prev_sha:
+        print('Post-match review skipped: stale game.log (unchanged since match start).')
+        return {'status': 'rejected', 'reason': 'unchanged', 'sha256': cur_sha}
+    if started_ns is not None and cur_mtime < started_ns - STALE_LOG_SLACK_NS:
+        print('Post-match review skipped: stale game.log (older than match start).')
+        return {'status': 'rejected', 'reason': 'stale_mtime', 'sha256': cur_sha}
+    if b'AIMOD {' not in raw:
+        print('Post-match review skipped: game.log contains no AIMOD telemetry.')
+        return {'status': 'rejected', 'reason': 'no_aimod', 'sha256': cur_sha}
+    seen = reviewed if reviewed is not None else _REVIEWED_MATCH_ARCHIVES
+    persisted = load_state().get('last_reviewed_match_archive') if reviewed is None else None
+    if cur_sha in seen or persisted == cur_sha:
+        return {'status': 'already_reviewed', 'sha256': cur_sha, 'reused': True}
+    is_game_log = log_path.resolve() == (GAME / 'game.log').resolve()
+    log_args = argparse.Namespace(
+        file=None if is_game_log else str(log_path), faction=None, all=False, raw=False, details=False,
+        json=False, events_jsonl=False, event=None, entity=None, order=None, session=None,
+        strict=False, score=False, around=None, worm_episodes=False, window=60,
+    )
+    _, report = cmd_log(log_args)
+    seen.add(cur_sha)
+    if reviewed is None:
+        state = load_state()
+        state['last_reviewed_match_archive'] = cur_sha
+        save_state(state)
+    return {'status': 'reviewed', 'sha256': cur_sha, 'archive': report.get('archive'), 'strategy': report.get('strategy')}
 
 
 def match_args(sc, minutes, fg=False):
@@ -1029,7 +1069,10 @@ def run_match(minutes, fg=False):
               'if the rate keeps up (measure it)')
     import logarchive
     from goalspec import GAME_PATH
+    log_path = GAME / 'game.log'
+    prev_sha = sha256(log_path) if log_path.exists() else None
     started = datetime.datetime.now().astimezone()
+    started_ns = int(started.timestamp() * 10 ** 9)
     proc = subprocess.Popen(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
                              str(Path(__file__).with_name('match.ps1'))] + match_args(sc, minutes, fg),
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
@@ -1044,13 +1087,17 @@ def run_match(minutes, fg=False):
     if isinstance(state.get('launch'), dict):
         goals = GAME / GAME_PATH
         state['launch']['match'] = {'minutes': minutes, 'time_cap_real_s': round(minutes * 60), 'started': started.isoformat(timespec='seconds'),
-                                    'started_ns': int(started.timestamp() * 10 ** 9), 'ended_ns': int(ended.timestamp() * 10 ** 9),
+                                    'started_ns': started_ns, 'ended_ns': int(ended.timestamp() * 10 ** 9),
                                     'rc': rc, 'stop': stop, 'end': end_line, 'foreground_input': bool(fg),
                                     'goals_sha256_at_end': sha256(goals) if goals.exists() else None,
                                     # the driver's own lines (key presses, P / L confirmations, late boost): the only record of
                                     # what was pressed when (2026-12-17 pivot4: "L never applied" could not be told from "never pressed")
                                     'driver_log': [ln.rstrip() for ln in out][-400:]}
         save_state(state)
+    try:
+        review_fresh_match(log_path, prev_sha, started_ns)
+    except Exception as exc:
+        print(f'Post-match review failed (match exit status preserved): {type(exc).__name__}: {exc}', file=sys.stderr)
     if rc:
         raise SystemExit(rc)
 
