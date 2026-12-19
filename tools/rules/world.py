@@ -119,6 +119,27 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     now = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=now, src=b.field(state, 'time'))
     qx, qy = b.field(1, 'posx'), b.field(1, 'posy')
+    # Hoist loop-invariant properties of query entity `1` and single-call 1-entry war memo (no cross-call state)
+    lxo = fb.reg(cx.t('ent.Faction'))
+    lwar = fb.reg(cx.t('bool'))
+    fb.op('Null', dst=lxo)
+    fb.op('Bool', dst=lwar, value=False)
+    if discount:
+        p_ours = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=p_ours, value=False)
+        qz0 = b.call('ent.Entity.get_zone', 1)
+        po_d = _uid('pod')
+        fb.op('JNull', reg=qz0, offset=po_d)
+        fb.op('JNotEq', a=b.field(qz0, 'owner'), b=0, offset=po_d)
+        fb.op('Bool', dst=p_ours, value=True)
+        fb.label(po_d)
+        psg = fb.get(1, 'siege')
+        p_own = fb.reg(cx.t('ent.Faction'))
+        fb.op('Null', dst=p_own)
+        ps_d = _uid('psd')
+        fb.op('JNull', reg=psg, offset=ps_d)
+        fb.op('Mov', dst=p_own, src=b.call('ent.Entity.get_owner', 1))
+        fb.label(ps_d)
 
     if prey:
         win = fb.reg(cx.t('f64'))
@@ -126,6 +147,10 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
         fb.op('JSGte', a=win, b=2, offset='winok')
         fb.op('Mov', dst=win, src=2)
         fb.label('winok')
+        lpxo = fb.reg(cx.t('ent.Faction'))
+        lpwar = fb.reg(cx.t('bool'))
+        fb.op('Null', dst=lpxo)
+        fb.op('Bool', dst=lpwar, value=False)
 
     def ghost(live, radius=2):
         gp = _ghost(fb, b, cx, 0, mp, now, x, live, 'loop', qx, qy, radius, busy=discount)
@@ -144,7 +169,15 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     ghost('near')
     fb.label('owned')
     fb.op('JEq', a=xo, b=0, offset='loop')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, 0, xo), offset='loop')
+    war_chk, war_ok = _uid('wc'), _uid('wo')
+    fb.op('JNotEq', a=xo, b=lxo, offset=war_chk)
+    fb.op('JTrue', cond=lwar, offset=war_ok)
+    fb.op('JAlways', offset='loop')
+    fb.label(war_chk)
+    fb.op('Mov', dst=lxo, src=xo)
+    fb.op('Mov', dst=lwar, src=b.call('logic.state.State.areAtWar', state, 0, xo))
+    fb.op('JFalse', cond=lwar, offset='loop')
+    fb.label(war_ok)
     if stats:
         fb.op('JEq', a=xo, b=3, offset='loop')
     # Decide whose reinforcements these are before _ghost can add their remembered power.
@@ -155,14 +188,19 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
         fb.op('Bool', dst=third, value=False)
         fb.op('JNull', reg=3, offset='range_ready')
         fb.op('JEq', a=xo, b=3, offset='range_ready')  # the prey's own armies
+        pw_ok = _uid('pwo')
+        fb.op('JEq', a=xo, b=lpxo, offset=pw_ok)
+        fb.op('Mov', dst=lpxo, src=xo)
+        fb.op('Mov', dst=lpwar, src=b.call('logic.state.State.areAtWar', state, 3, xo))
+        fb.label(pw_ok)
         if rival_local:
-            fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, 3, xo), offset='notrival')  # the prey's rival:
+            fb.op('JFalse', cond=lpwar, offset='notrival')  # the prey's rival:
             fb.op('Mov', dst=radius, src=b.const('f64', LOCAL))  # not a defender, in the fight only where it stands (sightings
             fb.op('Bool', dst=third, value=True)  # and live armies by the third-party range test below, fog-aware like the rest)
             fb.op('JAlways', offset='range_ready')
             fb.label('notrival')
         else:
-            fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, 3, xo), offset='loop')  # the prey's rival
+            fb.op('JTrue', cond=lpwar, offset='loop')  # the prey's rival
         fb.op('Mov', dst=radius, src=win)
         fb.op('Bool', dst=third, value=True)
         fb.label('range_ready')
@@ -170,7 +208,8 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     fb.label('olive')
     if prey:
         fb.op('JFalse', cond=third, offset='near')
-        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, 1), b=radius, offset='count')
+        fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', x, 1))
+        fb.op('JSLte', a=d, b=radius, offset='count')
         fb.op('JAlways', offset='loop')
     fb.label('near')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', x, 1))
@@ -195,23 +234,20 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     fb.op('JNull', reg=occ, offset=full)
     oe = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=oe, src=occ)
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', oe), b=b.call('ent.Entity.get_owner', x), offset=full)  # resting home
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', oe), b=xo, offset=full)  # resting home
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', oe, 1), b=b.const('f64', BUSY_R), offset=full)
     # p is a structure of the army's own faction (we attack its village): its Defense outranks the capture, it
     # comes at full strength (Smugglers raided Aidval next to Fremen's Annex of Gur-Al'lulah, counted at OCC_W)
-    xow = b.call('ent.Entity.get_owner', x)
-    fb.op('JNull', reg=xow, offset=full + 'o')
-    fb.op('JNull', reg=fb.get(1, 'siege'), offset=full + 'o')  # p a structure (a hunted army gets no Defense)
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', 1), b=xow, offset=full)
+    fb.op('JNull', reg=xo, offset=full + 'o')
+    fb.op('JNull', reg=psg, offset=full + 'o')  # p a structure (a hunted army gets no Defense)
+    fb.op('JEq', a=p_own, b=xo, offset=full)
     fb.label(full + 'o')
     fb.op('Call1', dst=p, fun=pw, arg0=x)
     # defending (p on our land): BUSY_W; an offensive (p off our land: hunt / raid / press target): OCC_W, the
     # break-off weight, so a busy stack next door still deters attacks on it
     bw = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=bw, src=_ratio(fb, b, OCC_W))
-    bz = b.call('ent.Entity.get_zone', 1)
-    fb.op('JNull', reg=bz, offset=full + 'w')
-    fb.op('JNotEq', a=b.field(bz, 'owner'), b=0, offset=full + 'w')
+    fb.op('JFalse', cond=p_ours, offset=full + 'w')
     fb.op('Mov', dst=bw, src=_ratio(fb, b, BUSY_W))
     fb.label(full + 'w')
     fb.op('Mul', dst=p, a=p, b=bw)
@@ -222,14 +258,12 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     # p on our land, the army off it and not moving: OUT_W (it has to walk in first; Atreides should defend inside
     # their land while Fremen stand liberating outside it)
     inl = _uid('inl')
-    qz = b.call('ent.Entity.get_zone', 1)
-    fb.op('JNull', reg=qz, offset=inl)
-    fb.op('JNotEq', a=b.field(qz, 'owner'), b=0, offset=inl)
+    fb.op('JFalse', cond=p_ours, offset=inl)
     xz = b.call('ent.Entity.get_zone', x)
     fb.op('JNull', reg=xz, offset=inl)
     fb.op('JEq', a=b.field(xz, 'owner'), b=0, offset=inl)
     fb.op('JTrue', cond=b.call('ent.Unit.isMoving', x), offset=inl)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, 1), b=b.const('f64', OUT_R), offset=inl)  # at the border
+    fb.op('JSLte', a=d, b=b.const('f64', OUT_R), offset=inl)  # at the border
     fb.op('Mul', dst=p, a=p, b=_ratio(fb, b, OUT_W))
     fb.label(inl)
     fb.op('Add', dst=tot, a=tot, b=p)

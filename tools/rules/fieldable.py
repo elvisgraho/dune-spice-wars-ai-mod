@@ -17,9 +17,39 @@ gate read ours 765k (every army that could walk there in the window, fc 186) and
 Null on any error (the forecast then counts every army in time, as before)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _claimed
+from rules.travel import SHUTTLE_MIN
+
+
+def _sub_map(fb, b, cx, parent, key):
+    """ObjectMap register = `parent[key]` (created on first use)."""
+    u = _uid('fsm')
+    om_t = cx.t('haxe.ds.ObjectMap')
+    r = fb.reg(om_t)
+    cur = b.call('haxe.ds.ObjectMap.get', parent, fb.dyn(key))
+    fb.op('JNull', reg=cur, offset=u + 'n')
+    fb.op('Mov', dst=r, src=b.cast(cur, 'haxe.ds.ObjectMap'))
+    fb.op('JAlways', offset=u + 'h')
+    fb.label(u + 'n')
+    fb.op('New', dst=r)
+    v = fb.reg(cx.t('void'))
+    fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=r)
+    b.call('haxe.ds.ObjectMap.set', parent, fb.dyn(key), fb.dyn(r))
+    fb.label(u + 'h')
+    return r
 
 
 def build_field(cx, helpers):
+    """aimod_field(fac, s, T, kind) -> ArrayObj of fac's siege-pool armies able to reach s within T and pass `vsupd`.
+    Zero-cache fast paths:
+    - straight walk <= T skips `helpers['eta']` (since `eta = min(walk, shuttle) <= walk`); walk > T and dist < SHUTTLE_MIN skips army;
+    - `maxSupply <= 0` skips `helpers['vsupd']` (since `vcore` returns true immediately for supply-less armies).
+    Single-tick `vsupd` cache ownership:
+    - owner/writer: `build_field` (map `fvsp`)
+    - key: `State -> f64` tick stamp, plus `fac -> s -> army -> dynobj{x, y, sx, sy, su, ms, sn, ow, sd, wf, wn, ws, ok}`
+    - perspective: strictly per `(fac, s, army)`; never caches `AIUnits.getUnits`, claims, `kind`, or horizon `T`
+    - validity: cleared via `ObjectMap.clear` on every new `state.time`, and even within one tick re-validated against
+      army/target position, army supply/maxSupply, target owner, faction structure count, `sdfree`, `wfree`, `wfreen`, `wslot`
+    - release: `ObjectMap.clear(fvsp)` on every tick advance (registered in GLOBALS for `sweep.py`)."""
     gu = cx.fn('logic.ai.AIUnits.getUnits')
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('String')], cx.t('hl.types.ArrayObj'))
     b = B(fb)
@@ -39,12 +69,42 @@ def build_field(cx, helpers):
     fb.op('Call2', dst=idle, fun=gu.findex.value, arg0=aiu, arg1=qa)
     fb.op('JNull', reg=idle, offset='end')
     out = _new_array(fb, b, cx)
+    st = _state(fb, b, cx)
     t = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    fb.op('Mov', dst=t, src=b.field(st, 'time'))
+    fvsp = _global_map(fb, b, cx, 'fvsp')
+    fsv = b.call('haxe.ds.ObjectMap.get', fvsp, fb.dyn(st))
+    fb.op('JNull', reg=fsv, offset='fvrst')
+    fst = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=fst, src=fsv)
+    fb.op('JEq', a=fst, b=t, offset='fvok')
+    fb.label('fvrst')
+    b.call('haxe.ds.ObjectMap.clear', fvsp)
+    b.call('haxe.ds.ObjectMap.set', fvsp, fb.dyn(st), fb.dyn(t))
+    fb.label('fvok')
+    smap = _sub_map(fb, b, cx, _sub_map(fb, b, cx, fvsp, 0), 1)
+    # Loop-invariant vsupd dependencies of (fac, s) for within-tick validation
+    sx_, sy_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=sx_, src=b.field(1, 'posx'))
+    fb.op('Mov', dst=sy_, src=b.field(1, 'posy'))
+    s_ow = fb.dyn(b.call('ent.Entity.get_owner', 1))
+    sn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=sn, src=b.const('i32', -1))
+    sa_ = b.cast(fb.get(0, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sa_, offset='snok')
+    fb.op('Mov', dst=sn, src=b.field(sa_, 'length'))
+    fb.label('snok')
+    sd_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'), fb.dyn(0))
+    wf_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfree'), fb.dyn(0))
+    wn_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfreen'), fb.dyn(0))
+    ws_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wslot'), fb.dyn(1))
+    spd, shmin, zero = b.const('f64', CONTEST_SPD), b.const('f64', SHUTTLE_MIN), b.const('f64', 0)
+    one_i, zero_i = b.const('i32', 1), b.const('i32', 0)
     j = fb.reg(cx.t('i32'))
     ae = fb.reg(cx.t('ent.Entity'))
     ok = fb.reg(cx.t('bool'))
-    d = fb.reg(cx.t('f64'))
+    d, raw_d, ms, ax, ay, su, tmpf = (fb.reg(cx.t('f64')) for _ in range(7))
+    tmpi = fb.reg(cx.t('i32'))
     a = _army_loop(fb, b, idle, b.field(idle, 'length'), j, 'a', 'ret')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='a')
     fb.op('Mov', dst=ae, src=a)
@@ -55,10 +115,63 @@ def build_field(cx, helpers):
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ae), b=_ratio(fb, b, PICK_LIFE), offset='a')
     _claimed(fb, b, cx, a, b.const('f64', SIEGE_P), t, 'a', 'cfree')
     fb.label('cfree')
+    # aimod_eta = min(walk, shuttle) <= walk: when straight walk <= T, arrival is guaranteed without airfield queries;
+    # when walk > T and dist < SHUTTLE_MIN, aimod_eta returns walk > T with no shuttle possible.
+    fb.op('Mov', dst=raw_d, src=b.call('ent.Entity.getDistTo', ae, 1))
+    fb.op('SDiv', dst=d, a=raw_d, b=spd)
+    fb.op('JSLte', a=d, b=2, offset='eta_ok')
+    fb.op('JSLt', a=raw_d, b=shmin, offset='a')
     fb.op('Call3', dst=d, fun=helpers['eta'], arg0=0, arg1=ae, arg2=1)
     fb.op('JSGt', a=d, b=2, offset='a')
+    fb.label('eta_ok')
+    # aimod_vsupc returns true immediately for armies without supply (maxSupply <= 0)
+    fb.op('Mov', dst=ms, src=b.call('ent.Army.get_maxSupply', a))
+    fb.op('JSLte', a=ms, b=zero, offset='sup_ok')
+    fb.op('Mov', dst=ax, src=b.field(ae, 'posx'))
+    fb.op('Mov', dst=ay, src=b.field(ae, 'posy'))
+    fb.op('Mov', dst=su, src=b.call('ent.Army.get_supply', a))
+    rec = b.call('haxe.ds.ObjectMap.get', smap, fb.dyn(a))
+    fb.op('JNull', reg=rec, offset='vmiss')
+    for fk, cur_f in (('x', ax), ('y', ay), ('sx', sx_), ('sy', sy_), ('su', su), ('ms', ms)):
+        gv = fb.get(rec, fk)
+        fb.op('JNull', reg=gv, offset='vmiss')
+        fb.op('SafeCast', dst=tmpf, src=gv)
+        fb.op('JNotEq', a=tmpf, b=cur_f, offset='vmiss')
+    gv = fb.get(rec, 'sn')
+    fb.op('JNull', reg=gv, offset='vmiss')
+    fb.op('SafeCast', dst=tmpi, src=gv)
+    fb.op('JNotEq', a=tmpi, b=sn, offset='vmiss')
+    for dk, cur_d in (('ow', s_ow), ('sd', sd_), ('wf', wf_), ('wn', wn_), ('ws', ws_)):
+        fb.op('JNotEq', a=fb.get(rec, dk), b=cur_d, offset='vmiss')
+    gv = fb.get(rec, 'ok')
+    fb.op('JNull', reg=gv, offset='vmiss')
+    fb.op('SafeCast', dst=tmpi, src=gv)
+    fb.op('JEq', a=tmpi, b=zero_i, offset='a')
+    fb.op('JAlways', offset='sup_ok')
+    fb.label('vmiss')
     fb.op('Call3', dst=ok, fun=helpers['vsupd'], arg0=0, arg1=a, arg2=1)
+    nr = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=nr)
+    b.put(nr, 'x', ax)
+    b.put(nr, 'y', ay)
+    b.put(nr, 'sx', sx_)
+    b.put(nr, 'sy', sy_)
+    b.put(nr, 'su', su)
+    b.put(nr, 'ms', ms)
+    b.put(nr, 'sn', sn)
+    b.put(nr, 'ow', s_ow)
+    b.put(nr, 'sd', sd_)
+    b.put(nr, 'wf', wf_)
+    b.put(nr, 'wn', wn_)
+    b.put(nr, 'ws', ws_)
+    fb.op('Mov', dst=tmpi, src=zero_i)
+    fb.op('JFalse', cond=ok, offset='vset')
+    fb.op('Mov', dst=tmpi, src=one_i)
+    fb.label('vset')
+    b.put(nr, 'ok', tmpi)
+    b.call('haxe.ds.ObjectMap.set', smap, fb.dyn(a), fb.dyn(nr))
     fb.op('JFalse', cond=ok, offset='a')
+    fb.label('sup_ok')
     b.call('hl.types.ArrayObj.push', out, fb.dyn(a))
     fb.op('JAlways', offset='a')
     fb.label('ret')

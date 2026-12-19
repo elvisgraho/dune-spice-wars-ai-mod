@@ -3,6 +3,26 @@ from rules.common import *  # noqa: F401,F403
 from rules.vgate import gate_site
 
 
+def _pass_cached_f64(fb, b, cx, pass_on, map_name, owner, key_ent, dst, compute_fn):
+    """Read or fill f64 register `dst` in the micro-pass cache `map_name` (owner -> key_ent -> f64) when `pass_on` is
+    true; otherwise run `compute_fn(dst)` uncached. Keeps `inner` definitely assigned on every path."""
+    u = _uid('upc')
+    miss, done = u + 'm', u + 'd'
+    inner = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    fb.op('Null', dst=inner)
+    fb.op('JFalse', cond=pass_on, offset=miss)
+    fb.op('Mov', dst=inner, src=_fac_map(fb, b, cx, map_name, owner))
+    cv = b.call('haxe.ds.ObjectMap.get', inner, fb.dyn(key_ent))
+    fb.op('JNull', reg=cv, offset=miss)
+    fb.op('SafeCast', dst=dst, src=cv)
+    fb.op('JAlways', offset=done)
+    fb.label(miss)
+    compute_fn(dst)
+    fb.op('JNull', reg=inner, offset=done)
+    b.call('haxe.ds.ObjectMap.set', inner, fb.dyn(key_ent), fb.dyn(dst))
+    fb.label(done)
+
+
 def build_unsafe(cx, threat, own, pw, terrain):
     """aimod_unsafe(s, self, sticky, fac) -> judged for s's owner, else fac, else self's owner (an ownerless allied
     sietch: Fremen kept retreating to Karlon in Atreides land, into the fight there, rated safe as owner-less);
@@ -12,7 +32,11 @@ def build_unsafe(cx, threat, own, pw, terrain):
     or when self's straight walk to s passes within CROSS_R of the owner's structure under at-war siege (besieger or
     occupier at war with the owner, threat within LOCAL >= RALLY_MIN_H), of an at-war faction's village with that much
     power around it (the walk past an enemy village's militia and guns), or of the rally's danger structure (_crosses; not one
-    self stands within CROSS_R of: that fight is the retreat logic's)."""
+    self stands within CROSS_R of: that fight is the retreat logic's).
+    Single-pass cache (owned and cleared on entry & exit by `_micro_owner`): when `umf[state]` is set and `umt[state]`
+    equals `state.time`, reuses `threat(owner, s, SAFE_R)` (`uht`), `threat(owner, ce, LOCAL)` (`uhtl`), and
+    `own(owner, s, SAFE_R, null)` (`uho`, only when `self == null` or `getDistTo(self, s) > SAFE_R`) per `(owner, ent)`.
+    Self exclusion (when `self` is within `SAFE_R`), route crossings, `sticky`, and rally danger stay candidate-specific."""
     fb = FB(cx, [cx.t('ent.Structure'), cx.t('ent.Army'), cx.t('bool'), cx.t('ent.Faction')], cx.t('i32'))
     b = B(fb)
     from rules import cost  # lazy: rules.cost imports the log helpers of rules.common
@@ -29,6 +53,21 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.op('Mov', dst=owner, src=b.call('ent.Entity.get_owner', 1))
     fb.op('JNull', reg=owner, offset='end')
     fb.label('ownok')
+    st = _state(fb, b, cx)
+    now = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.field(st, 'time'))
+    # Active micro-pass check: cache is valid only while `_micro_owner` holds `umf[st]` at this exact `state.time`.
+    pass_on = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=pass_on, value=False)
+    pm_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'umf'), fb.dyn(st))
+    fb.op('JNull', reg=pm_, offset='pchk')
+    pt_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'umt'), fb.dyn(st))
+    fb.op('JNull', reg=pt_, offset='pchk')
+    ptf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=ptf, src=pt_)
+    fb.op('JNotEq', a=ptf, b=now, offset='pchk')
+    fb.op('Bool', dst=pass_on, value=True)
+    fb.label('pchk')
     s = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=s, src=0)
     # rally running: structures next to the danger are off limits
@@ -38,7 +77,7 @@ def build_unsafe(cx, threat, own, pw, terrain):
     rt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rlyt'), fb.dyn(owner))
     fb.op('JNull', reg=rt, offset='norly')
     fb.op('SafeCast', dst=rq, src=rt)
-    fb.op('Sub', dst=rq, a=b.field(_state(fb, b, cx), 'time'), b=rq)
+    fb.op('Sub', dst=rq, a=now, b=rq)
     fb.op('JSGt', a=rq, b=b.const('f64', RALLY_HOLD), offset='norly')
     re_ = b.cast(rd, 'ent.Entity')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', s, re_), b=b.const('f64', RALLY_MIN), offset='norly')
@@ -59,7 +98,7 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.op('Mov', dst=sy, src=b.field(s, 'posy'))
     fb.op('Mov', dst=ax, src=b.field(1, 'posx'))
     fb.op('Mov', dst=ay, src=b.field(1, 'posy'))
-    cr, ch = b.const('f64', CROSS_R), b.const('f64', RALLY_MIN_H)
+    cr, ch, loc_r = b.const('f64', CROSS_R), b.const('f64', RALLY_MIN_H), b.const('f64', LOCAL)
     ce = fb.reg(cx.t('ent.Entity'))
     cq = fb.reg(cx.t('f64'))
     cbf = fb.reg(cx.t('ent.Faction'))
@@ -74,7 +113,7 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.op('Incr', dst=ci)
     fb.op('JNull', reg=c, offset='cl')
     # an active siege (SiegeComponent is on every village: besieger or occupier set) by a faction at war with us;
-    # cheap tests first: this runs inside vanilla's heal sort, once per key
+    # cheap tests first: geometry (_crosses) before threat(owner, ce, LOCAL), matching loop 2
     csg = b.field(c, 'siege')
     fb.op('JNull', reg=csg, offset='cl')
     fb.op('Mov', dst=cbf, src=b.field(csg, 'besiegingFaction'))
@@ -86,20 +125,23 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.op('Mov', dst=ce, src=c)
     fb.op('JEq', a=ce, b=s, offset='cl')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', 1, ce), b=cr, offset='cl')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), owner, cbf), offset='cl')
-    fb.op('Call3', dst=cq, fun=threat, arg0=owner, arg1=ce, arg2=b.const('f64', LOCAL))
-    fb.op('JSLt', a=cq, b=ch, offset='cl')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, owner, cbf), offset='cl')
     fb.op('Mov', dst=px, src=b.field(ce, 'posx'))
     fb.op('Mov', dst=py, src=b.field(ce, 'posy'))
-    _crosses(fb, b, cx, ax, ay, sx, sy, px, py, CROSS_R, 'cross')
+    _crosses(fb, b, cx, ax, ay, sx, sy, px, py, CROSS_R, 'clh')
     fb.op('JAlways', offset='cl')
+    fb.label('clh')
+    _pass_cached_f64(fb, b, cx, pass_on, 'uhtl', owner, ce, cq,
+                     lambda d: fb.op('Call3', dst=d, fun=threat, arg0=owner, arg1=ce, arg2=loc_r))
+    fb.op('JSLt', a=cq, b=ch, offset='cl')
+    fb.op('JAlways', offset='cross')
     fb.label('crly')
     # ... or an enemy village with real power around it (an at-war faction's structure with a siege component, threat within LOCAL
     # >= RALLY_MIN_H: its militia, turrets and the armies at it): the walk to a supply point past it is a gauntlet whatever the
     # supply point itself reads (killplan 20261217-203635: Fremen's starving stack at 620,886 took the nearest sietch, Arslulah
     # 833,713, 47 from Ulval, over Arn-Al'nit 411 away on a clear line; both read contested). Not one self already stands within
     # CROSS_R of (that fight is the retreat logic's), nor s itself
-    xfs = b.cast(fb.get(_state(fb, b, cx), 'factions', 'array'), 'hl.types.ArrayObj')
+    xfs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=xfs, offset='xvd')
     xfi, xfn, xsi, xsn = (fb.reg(cx.t('i32')) for _ in range(4))
     xf = fb.reg(cx.t('ent.Faction'))
@@ -111,7 +153,7 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.op('Incr', dst=xfi)
     fb.op('JNull', reg=xf, offset='xvf')
     fb.op('JEq', a=xf, b=owner, offset='xvf')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), owner, xf), offset='xvf')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, owner, xf), offset='xvf')
     xss = b.cast(fb.get(xf, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=xss, offset='xvf')
     fb.op('Mov', dst=xsn, src=b.field(xss, 'length'))
@@ -130,7 +172,8 @@ def build_unsafe(cx, threat, own, pw, terrain):
     _crosses(fb, b, cx, ax, ay, sx, sy, px, py, CROSS_R, 'xvh')
     fb.op('JAlways', offset='xvs')
     fb.label('xvh')
-    fb.op('Call3', dst=cq, fun=threat, arg0=owner, arg1=ce, arg2=b.const('f64', LOCAL))
+    _pass_cached_f64(fb, b, cx, pass_on, 'uhtl', owner, ce, cq,
+                     lambda d: fb.op('Call3', dst=d, fun=threat, arg0=owner, arg1=ce, arg2=loc_r))
     fb.op('JSLt', a=cq, b=ch, offset='xvs')
     fb.op('JAlways', offset='cross')
     fb.label('xvd')
@@ -154,8 +197,22 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.label('ncr')
     rng = b.const('f64', SAFE_R)
     h, m = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Call3', dst=h, fun=threat, arg0=owner, arg1=s, arg2=rng)
+    _pass_cached_f64(fb, b, cx, pass_on, 'uht', owner, s, h,
+                     lambda d: fb.op('Call3', dst=d, fun=threat, arg0=owner, arg1=s, arg2=rng))
+    # m = own * terrain * (sticky ? STICKY : 1) >= 0, so h <= 0 is always safe (res is 0): skip own/terrain/pw
+    fb.op('JSLte', a=h, b=b.const('f64', 0), offset='end')
+    # When self is null or beyond SAFE_R of s, own(owner, s, SAFE_R, self) == own(owner, s, SAFE_R, null) bit-for-bit;
+    # when self stands within SAFE_R, keep the exact uncached self-excluded call.
+    fb.op('JNull', reg=1, offset='own_sh')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', 1, s), b=rng, offset='own_sh')
     fb.op('CallN', dst=m, fun=own, args=[owner, s, rng, 1])
+    fb.op('JAlways', offset='own_ok')
+    fb.label('own_sh')
+    nul_a = fb.reg(cx.t('ent.Army'))
+    fb.op('Null', dst=nul_a)
+    _pass_cached_f64(fb, b, cx, pass_on, 'uho', owner, s, m,
+                     lambda d: fb.op('CallN', dst=d, fun=own, args=[owner, s, rng, nul_a]))
+    fb.label('own_ok')
     tf = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=tf, fun=terrain, arg0=owner, arg1=b.call('ent.Entity.get_zone', s))
     fb.op('Mul', dst=m, a=m, b=tf)  # defending our own village: we heal and resupply there
@@ -412,20 +469,37 @@ def _retreat_commit(fb, b, cx, d, jf):
 
 def _micro_owner(cx, new_ids):
     """Both AIUnits.unitMicroManagement call sites (onReady, regularUpdate) -> wrapper: map `umf` (State -> the
-    faction whose micro runs) set around the call, so closures created and called inside it know their faction."""
+    faction whose micro runs) and single-pass threat/own cache for `build_unsafe` set around the call.
+    Cache ownership:
+    - writer/owner: `_micro_owner` (entry + exit) and `build_unsafe` (read/fill only while active)
+    - maps: `umf` (State -> Faction), `umt` (State -> f64 `state.time`), `uht` (owner -> Entity -> threat SAFE_R),
+      `uhtl` (owner -> Entity -> threat LOCAL), `uho` (owner -> Entity -> own SAFE_R without exclusion)
+    - perspective: outer key is `owner` (per-faction fog/war/own); never shared across factions
+    - validity: strictly one `AIUnits.unitMicroManagement` pass at one `state.time`
+    - release: `ObjectMap.clear` on `uht`/`uhtl`/`uho` and `remove` on `umf`/`umt` on both entry and exit (zero entries
+      retained between passes; registered in GLOBALS for sweep.py)."""
     orig = cx.fn('logic.ai.AIUnits.unitMicroManagement')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
     fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
     b = B(fb)
     g = fb.try_()
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'umf'), fb.dyn(_state(fb, b, cx)),
+    st = _state(fb, b, cx)
+    for nm in ('uht', 'uhtl', 'uho'):
+        b.call('haxe.ds.ObjectMap.clear', _global_map(fb, b, cx, nm))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'umf'), fb.dyn(st),
            fb.dyn(b.call('logic.ai.AIModule.get_aiOwner', 0)))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'umt'), fb.dyn(st),
+           fb.dyn(b.field(st, 'time')))
     fb.end_try(g)
     r = fb.reg(ft.ret.value)
     fb.op('CallN', dst=r, fun=orig.findex.value, args=list(range(len(args))))
     g2 = fb.try_()
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'umf'), fb.dyn(_state(fb, b, cx)))
+    st2 = _state(fb, b, cx)
+    for nm in ('uht', 'uhtl', 'uho'):
+        b.call('haxe.ds.ObjectMap.clear', _global_map(fb, b, cx, nm))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'umf'), fb.dyn(st2))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'umt'), fb.dyn(st2))
     fb.end_try(g2)
     fb.op('Ret', ret=r)
     w = fb.build()

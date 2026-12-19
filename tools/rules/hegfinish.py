@@ -738,9 +738,11 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=r_, src=b.const('f64', 0))
     bv = fb.reg(cx.t('f64'))  # Hegemony of the slot's current best candidate (a tie on the day goes to the dearer village)
     from rules.siege import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window  # here: rules/siege.py imports this module
-    pw_bar, pw_r, pw_o, pw_h, pw_t, pw_c = (fb.reg(cx.t('f64')) for _ in range(6))  # the power test of a candidate (below)
-    pwf = _fac_map(fb, b, cx, VH_WEAK, x) if not pub else None  # own view only: never share weak-candidate cache across views
+    pw_bar, pw_r, pw_o, pw_h, pw_t, pw_c, pw_neg = (fb.reg(cx.t('f64')) for _ in range(7))  # the power test of a candidate (below)
+    pwf = _fac_map(fb, b, cx, VH_WEAK, x) if not pub else None  # own view only: +t weak, -(t+1) strong for this scan
     fb.op('Mov', dst=pw_t, src=b.const('f64', siege_window('Annex')))
+    fb.op('Add', dst=pw_neg, a=t, b=b.const('f64', 1))
+    fb.op('Neg', dst=pw_neg, src=pw_neg)
     for k, name in enumerate(VH_CAPS):
         name = name + sfx
         best = fb.reg(cx.t('ent.Structure'))
@@ -820,20 +822,25 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         # (killplan 100309 g2640-2830: Marnit's slot moved 1 -> 3 as the armies moved, `fin` 13 -> 31)
         tk_ = _uid('vhtk')
         fb.op('JSGt', a=d, b=bd, offset=lp)
+        cv_ = _village_value(fb, b, cx, we, vv)
+        fb.op('JSLt', a=d, b=bd, offset=tk_)
+        fb.op('JSLte', a=cv_, b=bv, offset=lp)
+        fb.label(tk_)
         # own view: power test (enemy: `sfc`, neutral: `sinc`, besieged refused); PA needs none; public: unknown (kept)
         if not pub:
-            pw_no, pw_ok, pw_nb, pw_fc = (_uid(p_) for p_ in ('vhpn', 'vhpo', 'vhpb', 'vhpf'))
+            pw_no, pw_ok, pw_nb, pw_fc, pw_ps = (_uid(p_) for p_ in ('vhpn', 'vhpo', 'vhpb', 'vhpf', 'vhps'))
             _peace_ok(fb, b, cx, x, w, pw_no, pub=False)
             fb.op('JAlways', offset=pw_ok)
             fb.label(pw_no)
-            pw_ow = b.call('ent.Entity.get_owner', we)
-            fb.op('JNull', reg=pw_ow, offset=pw_nb + 'n')
-            # judged too weak in this own scan already
+            # judged weak (+t) or strong (-(t+1)) in this own scan already (enemy and neutral alike)
             pw_pv, pw_cn = b.call('haxe.ds.ObjectMap.get', pwf, fb.dyn(we)), _uid('vhpc')
             fb.op('JNull', reg=pw_pv, offset=pw_cn)
             fb.op('SafeCast', dst=pw_c, src=pw_pv)
             fb.op('JSGte', a=pw_c, b=t, offset=lp)
+            fb.op('JEq', a=pw_c, b=pw_neg, offset=pw_ok)
             fb.label(pw_cn)
+            pw_ow = b.call('ent.Entity.get_owner', we)
+            fb.op('JNull', reg=pw_ow, offset=pw_nb + 'n')
             emit_besieged(fb, b, cx, x, w, pw_nb)
             fb.op('JAlways', offset=lp)  # besieged by another faction: the launch gate refuses it
             fb.label(pw_nb)
@@ -843,23 +850,18 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
             fb.op('Mov', dst=pw_bar, src=_ratio(fb, b, SIEGE_KEEP_BAR))
             fb.label(pw_fc)
             cost_mod.count(fb, b, cx, 'heg.pw')
-            emit_fc_ratio(fb, b, cx, helpers, x, we, pw_t, pw_r, pw_o, pw_h, pw_ok, pub=False)  # no reading: it stays
-            fb.op('JSGte', a=pw_r, b=pw_bar, offset=pw_ok)
+            emit_fc_ratio(fb, b, cx, helpers, x, we, pw_t, pw_r, pw_o, pw_h, pw_ps, pub=False)  # no reading: it stays
+            fb.op('JSGte', a=pw_r, b=pw_bar, offset=pw_ps)
             b.call('haxe.ds.ObjectMap.set', pwf, fb.dyn(we), fb.dyn(t))
             fb.op('JAlways', offset=lp)
+            fb.label(pw_ps)
+            b.call('haxe.ds.ObjectMap.set', pwf, fb.dyn(we), fb.dyn(pw_neg))
             fb.label(pw_ok)
         else:
             pw_ok = _uid('vhpo')
             emit_fc_ratio(fb, b, cx, helpers, x, we, pw_t, pw_r, pw_o, pw_h, pw_ok, pub=True)  # public: no claims/orders/hidden armies -> unknown
             fb.label(pw_ok)
-        fb.op('JSLt', a=d, b=bd, offset=tk_)
-        cv_ = _village_value(fb, b, cx, we, vv)
-        fb.op('JSLte', a=cv_, b=bv, offset=lp)
         fb.op('Mov', dst=bv, src=cv_)
-        fb.op('JAlways', offset=tk_ + 'e')
-        fb.label(tk_)
-        fb.op('Mov', dst=bv, src=_village_value(fb, b, cx, we, vv))
-        fb.label(tk_ + 'e')
         fb.op('Mov', dst=bd, src=d)
         fb.op('Mov', dst=best, src=w)
         fb.op('JAlways', offset=lp)
