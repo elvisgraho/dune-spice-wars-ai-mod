@@ -57,7 +57,7 @@ from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
 
-VS_STALE_T = 600        # s the strike village holds with no pack launched on it before the next best replaces it
+VS_STALE_T = 240        # s the strike village holds with no pack launched on it before rotating (was 600 guess in cc8f8b5; 20261219-125941 locked guarded Lardah 600+600 s with 0 launches)
 VS_FRESH = 4 * BC_T     # s a member's post / offer / commitment counts (the muster posts every pass, BC_T)
 VS_LOG_T = 30           # s between `vstrike` / `vswait` / `vsrel` rows per faction
 VS_ARR_T = 45           # s: a dispatched partner army walking to V counts as `VS_SENT` when it arrives within this walk (`vs_held`)
@@ -423,6 +423,19 @@ def vs_if(fb, vsm, x, y, target=None, mov=None):
     fb.label(skip)
 
 
+def vs_leader_vil(fb, vsm, ve, be, owner, ld, target):
+    """In a village strike (`vsm`), when `ve` is the strike village `be` OR owned by the leader `ld` (non-null): jump to `target`.
+    Any leader village can be Liberated for 0 Authority (stripping Hegemony, Spice, Crafts Workshop, and supply) when Annex cost exceeds
+    Authority, and must never be Pillaged (Pillage leaves ownership and workshop intact; 20261219-125941 Fremen g5710-6490 dropped 5-8
+    Atreides villages/pass on `ncost`, Smugglers g6070-6365 dropped 100% of reachable Atreides villages on `ncost`)."""
+    skip = _uid('vslv')
+    fb.op('JFalse', cond=vsm, offset=skip)
+    fb.op('JEq', a=ve, b=be, offset=target)
+    fb.op('JNull', reg=owner, offset=skip)
+    fb.op('JEq', a=owner, b=ld, offset=target)
+    fb.label(skip)
+
+
 def vs_skip_check(fb, b, cx, fac, t, vsm, ffc, skip_lbl):
     """Muster candidate loop (after our own siege/occupation shortcut, before `ffl_nb`): in a village strike (`vsm`), skip a candidate `ffc`
     that `fac` recently timed out / released from (`VS_SKIP`, valid for `VS_SKIP_T` s) so the scan immediately reassesses a weaker target."""
@@ -697,11 +710,12 @@ def vs_wait_check(fb, b, cx, helpers, st, t, fac, vsm, vs2, att, ffv, be, ffgo, 
     u = 'vsw_'
     fb.label('vs_wt')
     fb.op('JFalse', cond=vsm, offset='vs_wt_d')
-    fb.op('JNull', reg=ffv, offset='vs_wt_d')
-    fb.op('JNotEq', a=ffv, b=be, offset='vs_wt_d')
     wv_m, wt_m, wpt_m, wpk_m = (_global_map(fb, b, cx, n) for n in bks.VS_WAIT)
+    fb.op('JNull', reg=ffv, offset=u + 'clr')
+    fb.op('JNotEq', a=ffv, b=be, offset=u + 'clr')
     fb.op('JFalse', cond=ffgo, offset=u + 'ck')
-    # launched and leaving: clear pre-launch wait state and continue
+    # launched and leaving, or switched away from V: clear pre-launch wait state and continue
+    fb.label(u + 'clr')
     vs_clear_kind(fb, b, cx, fac, bks.VS_WAIT)
     fb.op('JAlways', offset='vs_wt_d')
     fb.label(u + 'ck')
@@ -754,7 +768,10 @@ def vs_wait_check(fb, b, cx, helpers, st, t, fac, vsm, vs2, att, ffv, be, ffgo, 
     fb.label(u + 'of')
     fb.op('Add', dst=q, a=q, b=q2)
     fb.op('JSLt', a=q, b=ffneed, offset=u + 'rnp')  # necessary partner gone (peace/eliminated/target/withdrew/expired)
-    # 5. Track wait start and evidence of gathered-power progress (`ffgt`)
+    # 5. Track wait start and evidence of gathered-power progress (`ffgt`): do not start/burn the
+    # gather-wait budget while no army has reached the gathering point yet (`ffgt <= 0`, still in
+    # transit across own territory; 20261219-125941 Fremen Fon-Al'bu g6535-6690). Still checks KILL_FIT.
+    fb.op('JSLte', a=ffgt, b=b.const('f64', 0), offset=u + 'kf')
     wvv = b.call('haxe.ds.ObjectMap.get', wv_m, fb.dyn(fac))
     fb.op('JNull', reg=wvv, offset=u + 'init')
     fb.op('JNotEq', a=b.cast(wvv, 'ent.Entity'), b=ffv, offset=u + 'init')
