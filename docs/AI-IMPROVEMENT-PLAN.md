@@ -4,7 +4,7 @@ Built items (§1 benchmark/pilot validation, §2 order-linked siege forecasts, �
 
 ## 1. Follow-up performance (remaining §4)
 
-- Check live `cost` rows after the `destinations.py`/`world.py`/`fieldable.py`/`hegfinish.py` pass. Next low-risk target if `hook.field` / `vsup` remains heavy: `tools/rules/vsup.py` (`vwk` keyed by `_global_map` instead of `_fac_map`, causing cross-faction eviction of `PathGrid.getFullPath` results).
+- `destinations.py`/`world.py`/`fieldable.py`/`hegfinish.py` single-pass/single-tick optimizations and `vsup.py` per-faction `vwk` + zone-run coalescing are built. Check live `cost` rows before adding any further caching.
 - Accept performance-only changes only when equivalent-input tests preserve results, both boots pass `bcheck` frame/chain checks, and matched runs improve measured cost without losing responsiveness. Report scan counts, mean/upper-tail window cost, speed, memory, and log volume separately; instrument per-update maxima if stutter is the complaint.
 
 ## 2. Debt-disband military cost (deferred §6)
