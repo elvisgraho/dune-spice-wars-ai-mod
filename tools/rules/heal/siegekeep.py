@@ -6,7 +6,9 @@ from rules.heal.rcause import rc_note
 
 def _rt_sinc(rc):
     """Judge: a running siege of an at-war village whose side can't hold once the owner's force arrives leaves as one; logs `sinc`."""
-    (fb, zforce, b, cx, bal, helpers, raw,) = _take(rc, 'fb zforce b cx bal helpers raw')
+    from rules.armyclaims import _emerg_held
+    from rules.micro import flee_owned
+    (fb, zforce, b, cx, bal, helpers, raw, mission, short,) = _take(rc, 'fb zforce b cx bal helpers raw mission short')
     # incoming force (govlead 065454, g1070-1410: Fremen's 11-army Liberate of Tuo-Al'mah read local b 6-88, the warzone raw
     # 100 / adj 900-5800 (village militia only), until Atreides' home blob (12 armies, 528k) walked in from 235 away: 7 armies
     # fled one by one, 13 -> 5 Fremen, the order cancelled with 3 left). The warzone sees only who stands in it. A Military
@@ -36,6 +38,11 @@ def _rt_sinc(rc):
     fb.op('Mov', dst=sT, src=b.const('f64', SIEGE_INC_T))
     sdef = fb.reg(cx.t('bool'))  # attack False: a keep judgement leaves no launch record (forecast.py `sfo` ...)
     fb.op('Bool', dst=sdef, value=False)
+    sadd, si2, si3 = (fb.reg(cx.t('i32')) for _ in range(3))
+    srad, sf_age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    sae = fb.reg(cx.t('ent.Entity'))
+    sfo = fb.reg(cx.t('logic.ai.AIOrder'))
+    sok = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=sk, src=b.field(sords, 'length'))
     b.loop_head('sil')
     fb.op('JSLte', a=sk, b=b.const('i32', 0), offset='si_end')
@@ -94,12 +101,71 @@ def _rt_sinc(rc):
     # the siege's own armies in full (committed), against everything that can be there within that horizon
     fb.op('CallN', dst=sfc, fun=helpers['forecast'], args=[1, sse, sT, sdef, sun])
     fb.op('JSGte', a=sfc, b=_ratio(fb, b, SIEGE_KEEP_BAR), offset='sil')
+    # Before latching a warzone retreat on a progressing or contested occupation, check whether nearby uncommitted/free
+    # friendly armies (standing within warzone contact range FLEE_R and able to arrive within sT, not committed to another
+    # mission or non-Patrol order, not fleeing/worm-held/dying/short) can immediately support; deduplicate IDs against sun.
+    fb.op('Mov', dst=sadd, src=b.const('i32', 0))
+    fb.op('JSGt', a=_spr, b=b.const('f64', 0), offset='sin_sup')
+    ssg = b.field(sst, 'siege')
+    fb.op('JNull', reg=ssg, offset='sin_fail')
+    fb.op('JFalse', cond=b.field(ssg, 'contested'), offset='sin_fail')
+    fb.label('sin_sup')
+    smy, smlen = _my_armies(fb, b, 1, 'sin_fail')
+    sall = _new_array(fb, b, cx)
+    su2 = _army_loop(fb, b, sun, b.field(sun, 'length'), si2, 'sio', 'siod')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', sall, fb.dyn(su2)), offset='sio')
+    b.call('hl.types.ArrayObj.push', sall, fb.dyn(su2))
+    fb.op('JAlways', offset='sio')
+    fb.label('siod')
+    fb.op('Mul', dst=srad, a=sT, b=b.const('f64', CONTEST_SPD))
+    fb.op('JSGte', a=srad, b=b.const('f64', 35), offset='sir_lo')
+    fb.op('Mov', dst=srad, src=b.const('f64', 35))
+    fb.label('sir_lo')
+    fb.op('JSLte', a=srad, b=b.const('f64', FLEE_R), offset='sir_hi')
+    fb.op('Mov', dst=srad, src=b.const('f64', FLEE_R))
+    fb.label('sir_hi')
+    sa2 = _army_loop(fb, b, smy, smlen, si3, 'sif', 'sifd')
+    fb.op('JNotNull', reg=b.field(sa2, 'harvestComponent'), offset='sif')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', sall, fb.dyn(sa2)), offset='sif')
+    fb.op('Mov', dst=sae, src=sa2)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', sae, sse), b=srad, offset='sif')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', sae), b=_ratio(fb, b, PICK_LIFE), offset='sif')
+    fb.op('Call2', dst=sok, fun=short, arg0=1, arg1=sa2)
+    fb.op('JTrue', cond=sok, offset='sif')
+    flee_owned(fb, b, cx, sa2, snow, 'sif_nf')
+    fb.op('JAlways', offset='sif')
+    fb.label('sif_nf')
+    _age(fb, b, cx, _global_map(fb, b, cx, 'fled'), sa2, snow, 'sif_nfd', dst=sf_age)
+    fb.op('JSLt', a=sf_age, b=b.const('f64', RLOCK_FLEE_T), offset='sif')
+    fb.label('sif_nfd')
+    _age(fb, b, cx, _global_map(fb, b, cx, 'wfled'), sa2, snow, 'sif_nwf', dst=sf_age)
+    fb.op('JSLt', a=sf_age, b=b.const('f64', WORM_HOLD), offset='sif')
+    fb.label('sif_nwf')
+    fb.op('Bool', dst=sok, value=False)
+    _emerg_held(fb, b, cx, sa2, sok, 'sif_ne')
+    fb.op('JAlways', offset='sif')
+    fb.label('sif_ne')
+    fb.op('Call2', dst=sok, fun=mission, arg0=1, arg1=sa2)
+    fb.op('JTrue', cond=sok, offset='sif')
+    _order_of(fb, b, cx, 1, sa2, sfo, 'sif_add')
+    fb.op('EnumIndex', dst=sx, value=b.field(sfo, 'type'))
+    fb.op('JNotEq', a=sx, b=b.const('i32', PATROL), offset='sif')
+    fb.label('sif_add')
+    b.call('hl.types.ArrayObj.push', sall, fb.dyn(sa2))
+    fb.op('Incr', dst=sadd)
+    fb.op('JAlways', offset='sif')
+    fb.label('sifd')
+    fb.op('JSLte', a=sadd, b=b.const('i32', 0), offset='sin_fail')
+    fb.op('CallN', dst=sfc, fun=helpers['forecast'], args=[1, sse, sT, sdef, sall])
+    fb.op('JSGte', a=sfc, b=_ratio(fb, b, SIEGE_KEEP_BAR), offset='sil')
+    fb.label('sin_fail')
     fb.op('Mov', dst=bal, src=b.const('f64', 0))
     fb.op('Bool', dst=zforce, value=True)
     b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'rlatch', 1), fb.dyn(0),
            fb.dyn(b.field(_state(fb, b, cx), 'time')))  # the latch: _rt_latch holds this fight at 0 for RETREAT_LATCH_T s
     rc_note(fb, b, cx, 1, 'sinc')  # the `stop` row of the cancel that follows reads it (`rc`, heal/rcause.py)
     _log_ev(fb, b, cx, helpers, 'sinc', [('f', fb.get(1, 'kind')), ('tgt', sst), ('raw%', raw), ('fc%', sfc),
-                                         ('n', fb.dyn(b.field(sun, 'length'))), ('x', scx), ('y', scy)])
+                                         ('n', fb.dyn(b.field(sun, 'length'))), ('add', fb.dyn(sadd)),
+                                         ('x', scx), ('y', scy)])
     fb.label('si_end')
     fb.end_try(g7)
