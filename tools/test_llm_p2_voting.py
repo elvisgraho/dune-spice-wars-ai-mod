@@ -365,7 +365,7 @@ class VotingPledgeTests(unittest.TestCase):
             rev += 1
             with self.subTest(want=want, kw=kw):
                 self.p.logs.clear()
-                self.write(pledge_update(rev, tok, did=100 + rev, base=0, **kw))
+                self.write(pledge_update(rev, tok, base=0, **{'did': 100 + rev, **kw}))
                 self.poll()
                 self.assertEqual([(a['status'], a['why']) for a in self.acks()], [('rejected', want)])
                 self.assertEqual(self.traps(), [])
@@ -440,17 +440,19 @@ class VotingPledgeTests(unittest.TestCase):
         self.run_vote(eng, self.hark, obj='none')
         self.assertEqual([(g['did'], g['stage'], g['why']) for g in self.gcmds()], [(23, 'inapplicable', 'choice_unavailable')])
         self.assertEqual(eng.get_votes(gov, self.hark), 0)
-        # Absent proposal (rerolled away) -> inapplicable why=absent and claim released
+        # Absent proposal on the next council (rerolled away) -> inapplicable why=absent and claim released
+        self.council_closed = 3
         self.p.logs.clear()
-        self.write(pledge_update(2, tok, did=24, base=1, council=3, resolution='DuneGovernor',
+        self.write(pledge_update(2, tok, did=24, base=1, council=4, resolution='DuneGovernor',
                                  choice={'support': False}, votes=40, max_inf=100))
         self.poll()
+        self.assertEqual([(a['status'], a['why']) for a in self.acks()], [('accepted', None)])
         self.p.logs.clear()
         other = Obj(kind='WaterRegulation', possibleChoices=Obj(array=Arr([(1, True), (1, False)])), votes=Obj(map=Obj()))
-        eng2 = BallotEngine([self.hark, self.atr], [other], council_closed=2)
+        eng2 = BallotEngine([self.hark, self.atr], [other], council_closed=3)
         self.run_vote(eng2, self.hark, obj='none')
         self.assertEqual([(g['did'], g['stage'], g['why']) for g in self.gcmds()], [(24, 'inapplicable', 'absent')])
-        self.assertNotIn('3', self.p.maps[self.p.map_ids['cnplg']][self.hark])
+        self.assertNotIn('4', self.p.maps[self.p.map_ids['cnplg']][self.hark])
 
     def test_claim_v3_allocate_ballot_rejected_with_conflict_when_pledge_active(self):
         tok = self.session()
