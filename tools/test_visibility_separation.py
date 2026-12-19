@@ -92,8 +92,9 @@ class HegemonyPublicVisibility(unittest.TestCase):
         ord_list = []
         v_neu = Obj(__uid=11, owner=None, posx=3000.0, posy=0.0, siege=None, capture=None,
                     traits={}, attackable=True, mainBase=False)
-        v_enm = Obj(__uid=22, owner=enemy, posx=600.0, posy=0.0, siege=None, capture=None,
-                    traits={}, attackable=True, mainBase=False)
+        v_enm = Obj(__uid=22, owner=enemy, posx=600.0, posy=0.0,
+                    siege=Obj(isUnderSiege=False, occupier=None, progress=0.0, kind=None),
+                    capture=None, traits={}, attackable=True, mainBase=False)
         if mutate:
             v_enm['siege'] = Obj(isUnderSiege=True, occupier=None, progress=0.9, kind='Annex')
             ord_list.append(Obj(type=MILITARY, phase=ACTION, targetType=T_STRUCT,
@@ -132,6 +133,7 @@ class HegemonyPublicVisibility(unittest.TestCase):
             'logic.ai.AIOrder.getTarget': lambda o: o['target'],
             'ent.comp.CaptureComponent.get': lambda cc, f, k: cc.get('entry') if (f is us and k == PA_KIND) else None,
             'ent.comp.SiegeComponent.getOccupierFaction': lambda sg: us if mutate else None,
+            'ent.comp.SiegeComponent.getOccupationActionCost': lambda sg, k, n, f: Arr([Obj(qty=120.0)]),
             'ent.comp.SiegeComponent.getOccupationActionKind': lambda sg: sg.get('kind'),
             'ent.comp.SiegeComponent.getOccupationActionProgress': lambda sg: sg.get('progress', 0.0),
         }
