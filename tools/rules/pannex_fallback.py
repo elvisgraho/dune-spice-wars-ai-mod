@@ -2,6 +2,7 @@
 reaches"). Split out of siege.py (size limit): the emitted code is unchanged."""
 from rules.common import *  # noqa: F401,F403
 from rules.bkstate import denial_need as bks_denial_need
+from rules.annex.eligibility import emit_peace_block
 
 
 def emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void):
@@ -87,8 +88,7 @@ def emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void):
     fb.op('JEq', a=pcv, b=pte, offset='pa_next')  # the pick was the first candidate
     fb.op('Mov', dst=pse, src=pcv)
     fb.label('pa_cand')
-    fb.op('Mov', dst=cwhy, src=fb.string('own'))
-    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', pse), offset='pa_next')  # the ability takes a neutral village
+    emit_peace_block(fb, b, cx, pse, 'pa_next', reason=cwhy, check_owner=True)  # neutral and unblocked before ranking / budget / engine call
     # a neutral village in the public slots of the leader of our plan (level >= 1) goes first: the ability takes no army, so it
     # draws none off the base kill, and a village that falls to our capture is not the leader's (killplan 082449: Rabnah / Za-iel
     # +1800 each went to the leader's own Peaceful Annex, 700+ from every member's land). Not nearer-first, the pick or not

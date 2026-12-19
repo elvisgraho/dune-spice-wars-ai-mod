@@ -4,7 +4,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_split, _bk_target
 from rules.capcontest import _forecast_capture, _forecast_lands_soon, _annex_soon, annex_now
 from rules.vgate import gate_site
-from rules.forecast import FC_MAX_R
+from rules.forecast import FC_MAX_R, FC_STAGE_GATE, emit_fc_clear_pending, emit_fc_next_id, emit_fc_set_pending
 from rules.pannex_fallback import emit_pannex_fallback
 from rules.intel import _seen_map, _rec_get, _rec_of
 from rules.bkstate import H_WIN
@@ -470,10 +470,16 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('Mov', dst=why, src=fb.string('space'))
     tgt = fb.reg(st_t)  # the target we launch (s, or the bunker village)
     fb.op('Mov', dst=tgt, src=2)
+    fc_fac = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=fc_fac)
+    fc_pend_rec = fb.reg(cx.t('dynobj'))
+    fb.op('Null', dst=fc_pend_rec)
     guard = fb.try_()
     fb.op('JNull', reg=2, offset='done')
     fac = b.field(b.field(0, 'controller'), 'owner')
     fb.op('JNull', reg=fac, offset='done')
+    fb.op('Mov', dst=fc_fac, src=fac)
+    emit_fc_clear_pending(fb, b, cx, fac)
     orders = b.field(b.field(b.field(0, 'controller'), 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset='done')
     n = b.field(orders, 'length')
@@ -607,38 +613,57 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fco, fcth = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fcn_pool = fb.reg(cx.t('hl.types.ArrayObj'))
     emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, 'fc_skip', fcn_pool, 1)
+    # Assign an attempt ID at the actual gate and read the forecast parts even when `sfc` is throttled (AI-IMPROVEMENT-PLAN §2).
+    fc_aid = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=fc_aid, src=b.const('f64', 0))
+    fc_pass_b = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fc_pass_b, value=False)
+    fb.op('JSLt', a=fcr, b=fcbar, offset='fc_pbf')
+    fb.op('Bool', dst=fc_pass_b, value=True)
+    fb.label('fc_pbf')
+    fcpm = {}
+    for mk in ('a', 'f', 'c', 'm', 'j'):
+        pv = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=pv, src=b.const('f64', 0))
+        fcpm[mk] = pv
+    fcnp = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=fcnp, src=b.const('i32', -1))  # -1: no pool (error: every army in time)
+    fcthp_d = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=fcthp_d)
     guard_f = fb.try_()
-    _throttle(fb, b, cx, 'sfcx', fac, 10, 'fc_nolog')
+    emit_fc_next_id(fb, b, cx, _state(fb, b, cx), fc_aid)
+    # the parts of both sides (forecast.py maps `fcp_*`, the pool `aimod_field` built): theirs = ta (their armies, owner floor
+    # included) + tc (turrets) + tm (militia) - pj (partner credit); fl = what the owner floor lifted ta by (aimod_owner_pw over
+    # the armies measure); thp = the plain at-war-with-us threat over the same radius (thp - (ta - fl) = the owner's rivals dropped
+    # beyond LOCAL); n = armies in the pool
+    for mk in ('a', 'f', 'c', 'm', 'j'):
+        pr = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fcp_' + mk), fb.dyn(fac))
+        fb.op('JNull', reg=pr, offset=f'fc_np{mk}')
+        fb.op('SafeCast', dst=fcpm[mk], src=pr)
+        fb.label(f'fc_np{mk}')
+    fb.op('JNull', reg=fcn_pool, offset='fc_nopool')
+    fb.op('Mov', dst=fcnp, src=b.field(fcn_pool, 'length'))
+    fb.label('fc_nopool')
+    _throttle(fb, b, cx, 'sfcx', fac, 10, 'fc_throttled')
     # pc: 1 when we are at Peace / Tribute with the owner (checkOrderTerminations cancels a siege on it in Waiting)
     fcpc = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=fcpc, src=b.const('i32', 0))
     fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', _state(fb, b, cx), fac, fcow), offset='fc_peace0')
     fb.op('Mov', dst=fcpc, src=b.const('i32', 1))
     fb.label('fc_peace0')
-    # the parts of both sides (forecast.py maps `fcp_*`, the pool `aimod_field` built): theirs = ta (their armies, owner floor
-    # included) + tc (turrets) + tm (militia) - pj (partner credit); fl = what the owner floor lifted ta by (aimod_owner_pw over
-    # the armies measure); thp = the plain at-war-with-us threat over the same radius (thp - (ta - fl) = the owner's rivals dropped
-    # beyond LOCAL); n = armies in the pool
-    fcpm = {}
-    for mk in ('a', 'f', 'c', 'm', 'j'):
-        pv = fb.reg(cx.t('f64'))
-        fb.op('Mov', dst=pv, src=b.const('f64', 0))
-        pr = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fcp_' + mk), fb.dyn(fac))
-        fb.op('JNull', reg=pr, offset=f'fc_np{mk}')
-        fb.op('SafeCast', dst=pv, src=pr)
-        fb.label(f'fc_np{mk}')
-        fcpm[mk] = pv
     fcthp = fb.reg(cx.t('f64'))
     fb.op('Call3', dst=fcthp, fun=helpers['threat'], arg0=fac, arg1=s_e, arg2=b.const('f64', FC_MAX_R))
-    fcnp = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=fcnp, src=b.const('i32', -1))  # -1: no pool (error: every army in time)
-    fb.op('JNull', reg=fcn_pool, offset='fc_nopool')
-    fb.op('Mov', dst=fcnp, src=b.field(fcn_pool, 'length'))
-    fb.label('fc_nopool')
-    _log_ev(fb, b, cx, helpers, 'sfc', [('f', fb.get(fac, 'kind')), ('k', 1), ('tgt', s_e), ('fc%', fcr), ('ours', fco),
+    fb.op('Mov', dst=fcthp_d, src=fb.dyn(fcthp))
+    _log_ev(fb, b, cx, helpers, 'sfc', [('f', fb.get(fac, 'kind')), ('aid', b.to_int(fc_aid)), ('k', 1), ('tgt', s_e),
+                                        ('win', fct), ('pass', fc_pass_b), ('fc%', fcr), ('ours', fco),
                                         ('theirs', fcth), ('pc', fb.dyn(fcpc)), ('bar', fcbar), ('ta', fcpm['a']),
                                         ('fl', fcpm['f']), ('tc', fcpm['c']), ('tm', fcpm['m']), ('pj', fcpm['j']),
                                         ('thp', fcthp), ('n', fb.dyn(fcnp))])
+    fb.op('JAlways', offset='fc_nolog')
+    fb.label('fc_throttled')
+    _log_ev(fb, b, cx, helpers, 'sfca', [('f', fb.get(fac, 'kind')), ('aid', b.to_int(fc_aid)), ('k', 1), ('tgt', s_e),
+                                         ('win', fct), ('pass', fc_pass_b), ('fc%', fcr), ('bar%', fcbar), ('ours', fco),
+                                         ('theirs', fcth), ('pj', fcpm['j']), ('n', fb.dyn(fcnp))])
     fb.label('fc_nolog')
     fb.end_try(guard_f)
     fb.op('JSGte', a=fcr, b=fcbar, offset='fc_pass')
@@ -647,8 +672,42 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('Bool', dst=blocked, value=True)
     fb.op('Bool', dst=decay, value=True)
     fb.op('JAlways', offset='done')
-    # passed: the launch's pool and bar for the siege-join (the order must field what the gate judged)
+    # passed: record the attempt locally (published to `fcpend` only right before `orig` runs) and keep `sfp` / `sfb` for join
     fb.label('fc_pass')
+    guard_r = fb.try_()
+    fb.op('JSLte', a=fc_aid, b=b.const('f64', 0), offset='fc_norec')
+    fc_rec = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=fc_rec)
+    b.put(fc_rec, 'aid', fc_aid)
+    b.put(fc_rec, 'st', b.const('i32', FC_STAGE_GATE))
+    fc_ok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fc_ok, value=True)
+    b.put(fc_rec, 'ok', fc_ok)
+    b.put(fc_rec, 'fac', fac)
+    b.put(fc_rec, 'tgt', s_e)
+    b.put(fc_rec, 'sa', 1)
+    b.put(fc_rec, 't', b.field(_state(fb, b, cx), 'time'))
+    b.put(fc_rec, 'win', fct)
+    b.put(fc_rec, 'bar', fcbar)
+    b.put(fc_rec, 'fc', fcr)
+    b.put(fc_rec, 'fo', fco)
+    b.put(fc_rec, 'ft', fcth)
+    b.put(fc_rec, 'fta', fcpm['a'])
+    b.put(fc_rec, 'ftl', fcpm['f'])
+    b.put(fc_rec, 'ftc', fcpm['c'])
+    b.put(fc_rec, 'ftm', fcpm['m'])
+    b.put(fc_rec, 'ftj', fcpm['j'])
+    b.put(fc_rec, 'thp', fcthp_d)
+    fc_pcopy = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Null', dst=fc_pcopy)
+    fb.op('JNull', reg=fcn_pool, offset='fc_nppc')
+    fb.op('Mov', dst=fc_pcopy, src=b.call('hl.types.ArrayObj.copy', fcn_pool))
+    fb.label('fc_nppc')
+    b.put(fc_rec, 'pool', fc_pcopy)
+    b.put(fc_rec, 'np', fcnp)
+    fb.op('Mov', dst=fc_pend_rec, src=fc_rec)
+    fb.label('fc_norec')
+    fb.end_try(guard_r)
     fb.op('JNull', reg=fcn_pool, offset='fc_skip')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfp'), fb.dyn(s_e), fb.dyn(fcn_pool))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfb'), fb.dyn(s_e), fb.dyn(fcbar))
@@ -739,6 +798,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', bo), b=ve, offset='bv')
     fb.op('JAlways', offset='bo')
     fb.label('bswap')
+    fb.op('Null', dst=fc_pend_rec)  # bunker swap targets another village: do not carry the old gate attempt
     guard_l = fb.try_()
     _throttle(fb, b, cx, 'bunkx', fac, 10, 'bnolog')  # vanilla re-fires the gauge every few s: once per 10 s
     _log_ev(fb, b, cx, helpers, 'bunker', [('f', fb.get(fac, 'kind')), ('k', 1), ('tgt', ve), ('was', 2),
@@ -870,7 +930,25 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     # a refused launch (blocked) still gets step 4: the Peaceful Annexation needs no army, so a gauge pick the armies
     # may not take now (spacing, forecast, defend, an enemy village) must not keep it from a neutral village
     fb.op('JTrue', cond=blocked, offset='pa_try')
+    g_fcs = fb.try_()
+    fb.op('JNull', reg=fc_pend_rec, offset='fc_nopub')
+    fb.op('JNull', reg=fc_fac, offset='fc_nopub')
+    emit_fc_set_pending(fb, b, cx, fc_fac, fc_pend_rec)
+    fb.label('fc_nopub')
+    fb.end_try(g_fcs)
+    fc_exc = fb.reg(cx.t('dyn'))
+    fb.op('Trap', exc=fc_exc, offset='fc_orig_trap')
     fb.op('Call4', dst=void, fun=orig.findex.value, arg0=0, arg1=1, arg2=tgt, arg3=3)
+    fb.op('EndTrap', exc=fc_exc)
+    g_fcc = fb.try_()
+    emit_fc_clear_pending(fb, b, cx, fc_fac)
+    fb.end_try(g_fcc)
+    fb.op('JAlways', offset='pa_try')
+    fb.label('fc_orig_trap')
+    g_fct = fb.try_()
+    emit_fc_clear_pending(fb, b, cx, fc_fac)
+    fb.end_try(g_fct)
+    fb.op('Rethrow', exc=fc_exc)
     fb.label('pa_try')
     pdone, pwhy = emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void)  # 4. peaceful annex fallback
     fb.op('JFalse', cond=pdone, offset='pa_skip')

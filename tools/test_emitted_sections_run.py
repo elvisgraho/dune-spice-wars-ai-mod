@@ -567,17 +567,14 @@ class EmittedSectionsRun(unittest.TestCase):
         p = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0, ta=600000,
                          tc=100000, tm=300000, tfl=0, st=Obj())
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
-        p.regs.update({0: fac, 1: place, 3: True})  # an attack on a structure: the launch record is written
+        p.regs.update({0: fac, 1: place, 3: True})  # synchronous sides stay; persistent place-keyed record removed (§2)
         self.reaches(p, 'nojoint', {'end'})
-        self.assertEqual(p.maps[p.map_ids['sfo']][place], 700000)
-        self.assertEqual(p.maps[p.map_ids['sfm']][place], 300000)
-        p2 = self.p.setup('build_forecast', theirs=1000000, ours=700000, ours_t=700000, jh=350000, zero=0, ta=0, tc=0,
-                          tm=0, tfl=0, st=Obj())
-        p2.maps = p.maps
-        p2.regs.update({0: fac, 1: place, 3: True})
-        p2.maps[p.map_ids['sfo']][place] = 1
-        self.reaches(p2, 'nojoint', {'end'})
-        self.assertEqual(p.maps[p.map_ids['sfo']][place], 1)  # the first record within FC_KEEP stays
+        self.assertEqual(p.maps[p.map_ids['fco']][fac], 700000)
+        self.assertEqual(p.maps[p.map_ids['fco_t']][fac], 700000)
+        self.assertEqual(p.maps[p.map_ids['fct']][fac], 1000000)
+        self.assertEqual(p.maps[p.map_ids['fct_raw']][fac], 1000000)
+        for removed in ('sfq', 'sfo', 'sft', 'sfa', 'sfm'):  # `sfv` still exists in rules/annex/scoring.py (unrelated)
+            self.assertNotIn(removed, p.map_ids)
 
     def test_siege_window_per_kind_is_shared_by_gate_and_join(self):
         from rules.siege import siege_window
@@ -2398,6 +2395,161 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertEqual(sorted(r['src'] for r in rows), ['ai', 'mod', 'mod'])  # each record written once
         self.assertTrue(calls and all(n <= 5 for n in calls))
         self.assertTrue(all(n <= 3 for n in calls[-1:]))
+
+    def _run_choam_pass(self, state, by_name):
+        p = self.p
+        frame = p.frames['build_choam_tick']
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.maps[frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        p.setup('build_choam_tick')
+        p.regs.update({0: Obj(), 1: 1.0})
+        self.reaches(p, 0, {'end'})
+
+    def _choam_handlers(self, calls, buy_result, quote):
+        def buy(m, n, f, ref):
+            calls.append(n)
+            if buy_result[0] == 1:
+                f['shares'] += n
+                f['sol'] -= n * quote[0]
+                m['openShares'] -= n
+            return buy_result[0]
+        return {'logic.state.ChoamMarket.isMarketOpen': lambda m: True,
+                'logic.state.ChoamMarket.getHolder': lambda m, f: f,
+                'logic.state.ChoamMarket.getFactionSharesRatio': lambda m, f: f['shares'] / m['totalShares'],
+                'logic.state.ChoamMarket.getShareBuyPrice': lambda m, f: quote[0],
+                'logic.state.ChoamMarket.getShareSellPrice': lambda m, f: 25.0,
+                'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
+                'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: buy_result[0],
+                'logic.state.ChoamMarket.buyShares': buy,
+                'logic.state.ChoamMarket.sellShares': lambda m, n, f, ref: 1,
+                'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 0.0,
+                'ent.Faction.get_mainBase': lambda f: f['mainBase'],
+                'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
+                'ent.Faction.getCachedResNetProd': lambda f, i: f['net']}
+
+    def test_choam_bonus_threshold_strict_contract(self):
+        """rules/choam.py + chstake.py: strict bonus threshold `floor(tot * num / den) + 1` covers equality,
+        one share below/above, line 2, non-divisible total 1649 -> 165, and plan_stamp."""
+        cases = (
+            # (kind, total, shares, open, sol, expected_calls, expect_hit, expect_plan_when_unfunded)
+            ('Smugglers', 1000, 99.0, 100, 9000.0, [2], False, False),
+            ('Smugglers', 1000, 100.0, 100, 9000.0, [1], False, False),  # equality is NOT complete
+            ('Smugglers', 1000, 101.0, 100, 9000.0, [], True, True),
+            ('Smugglers', 1000, 300.0, 100, 9000.0, [1], False, True),   # line 2 equality buys 1; line 1 held
+            ('Smugglers', 1000, 301.0, 100, 9000.0, [], True, True),
+            ('Smugglers', 1649, 160.0, 100, 9000.0, [5], False, False),  # 160 -> 165 crosses strict 10%
+            ('Smugglers', 1649, 164.0, 100, 9000.0, [1], False, False),  # 164 < 165 buys exact 1 share
+            ('Smugglers', 1649, 165.0, 100, 9000.0, [], True, True),
+            ('Atreides', 1649, 160.0, 100, 20000.0, [5], False, False),  # hoard target finishes 160 -> 165
+            ('Atreides', 1649, 165.0, 100, 20000.0, [], None, True),    # hoard target returns to 0 once line 1 is held
+        )
+        for kind, tot, shares, pool, sol, want_calls, want_hit, want_plan in cases:
+            with self.subTest(kind=kind, tot=tot, shares=shares):
+                self.setUp()
+                calls, res, quote = [], [1], [40.0]
+                us = Obj(kind=kind, mainBase=Obj(), shares=shares, sol=sol, net=40.0,
+                         aiController=Obj(resourceManager=Obj()))
+                market = Obj(totalShares=tot, openShares=pool, minorHousesShares=500)
+                state = Obj(time=100.0, factions=Arr([us]), choamMarket=market)
+                self._run_choam_pass(state, self._choam_handlers(calls, res, quote))
+                self.assertEqual(calls, want_calls)
+                if want_hit is not None:
+                    self.assertEqual(us in self.p.maps[self.p.map_ids['chhit']], want_hit)
+                if shares in (100.0, 101.0, 164.0, 165.0):
+                    # Unfunded pass checks held-stake plan_stamp directly (equality and 164/1649 must NOT stamp).
+                    self.setUp()
+                    calls2 = []
+                    poor = Obj(kind=kind, mainBase=Obj(), shares=shares, sol=400.0, net=0.0,
+                               aiController=Obj(resourceManager=Obj()))
+                    market2 = Obj(totalShares=tot, openShares=pool, minorHousesShares=500)
+                    state2 = Obj(time=200.0, factions=Arr([poor]), choamMarket=market2)
+                    self._run_choam_pass(state2, self._choam_handlers(calls2, [1], [40.0]))
+                    self.assertEqual(calls2, [])
+                    self.assertEqual(poor in self.p.maps[self.p.map_ids['chplan']], want_plan)
+
+    def test_choam_dilution_small_pool_refusal_and_distinct_motives(self):
+        """rules/choam.py + chstake.py: dilution re-triggers maintenance against the new denominator, a pool smaller
+        than a lot is priced and sent whole, a refused buy does not mark completion, tight budget for exact shortfall
+        succeeds without overbuying, and route/Corrino/bid remain distinct motives."""
+        # 1. Dilution: 101/1000 (hit) -> total 1040 (min 105) -> maintenance buys exact 4 shares
+        calls, res, quote = [], [1], [40.0]
+        us = Obj(kind='Smugglers', mainBase=Obj(), shares=101.0, sol=9000.0, net=40.0,
+                 aiController=Obj(resourceManager=Obj()))
+        market = Obj(totalShares=1000, openShares=100, minorHousesShares=500)
+        state = Obj(time=100.0, factions=Arr([us]), choamMarket=market)
+        self._run_choam_pass(state, self._choam_handlers(calls, res, quote))
+        self.assertEqual(calls, [])
+        self.assertIn(us, self.p.maps[self.p.map_ids['chhit']])
+        market['totalShares'] = 1040
+        state['time'] = 110.0
+        self._run_choam_pass(state, self._choam_handlers(calls, res, quote))
+        self.assertEqual(calls, [4])
+        self.assertEqual(us['shares'], 105.0)
+        rows = [r for r in self.p.logs if r.get('e') == 'chbuy']
+        self.assertEqual(rows[-1]['why'], 'keep')
+        self.assertEqual(rows[-1]['n'], 4.0)
+
+        # 2. Small pool at 160/1649: pool=3 sends 3, then next pass with pool=10 sends exact remaining 2
+        self.setUp()
+        calls, res, quote = [], [1], [40.0]
+        us = Obj(kind='Smugglers', mainBase=Obj(), shares=160.0, sol=9000.0, net=40.0,
+                 aiController=Obj(resourceManager=Obj()))
+        market = Obj(totalShares=1649, openShares=3, minorHousesShares=500)
+        state = Obj(time=200.0, factions=Arr([us]), choamMarket=market)
+        self._run_choam_pass(state, self._choam_handlers(calls, res, quote))
+        market['openShares'] = 10
+        state['time'] = 210.0
+        self._run_choam_pass(state, self._choam_handlers(calls, res, quote))
+        self.assertEqual(calls, [3, 2])
+        self.assertEqual(us['shares'], 165.0)
+
+        # 3. Refused buy at 164/1649 does not set chhit or spend Solari
+        self.setUp()
+        calls, res, quote = [], [7], [40.0]
+        us = Obj(kind='Smugglers', mainBase=Obj(), shares=164.0, sol=9000.0, net=40.0,
+                 aiController=Obj(resourceManager=Obj()))
+        market = Obj(totalShares=1649, openShares=100, minorHousesShares=500)
+        state = Obj(time=300.0, factions=Arr([us]), choamMarket=market)
+        self._run_choam_pass(state, self._choam_handlers(calls, res, quote))
+        self.assertEqual(calls, [1])
+        self.assertEqual(us['shares'], 164.0)
+        self.assertNotIn(us, self.p.maps[self.p.map_ids['chhit']])
+        rows = [r for r in self.p.logs if r.get('e') == 'chbuy']
+        self.assertEqual(rows[-1]['why'], 'refused')
+        self.assertEqual(rows[-1]['n'], 0.0)
+
+        # 4. Tight budget at 164/1649: covers 1 share + keep (400), not 5 shares -> still completes with 1 share
+        self.setUp()
+        calls, res, quote = [], [1], [40.0]
+        us = Obj(kind='Smugglers', mainBase=Obj(), shares=164.0, sol=460.0, net=40.0,
+                 aiController=Obj(resourceManager=Obj()))
+        market = Obj(totalShares=1649, openShares=100, minorHousesShares=500)
+        state = Obj(time=400.0, factions=Arr([us]), choamMarket=market)
+        self._run_choam_pass(state, self._choam_handlers(calls, res, quote))
+        self.assertEqual(calls, [1])
+        self.assertEqual(us['shares'], 165.0)
+
+        # 5. Distinct motives: route (45%) and Corrino keep lot-sized shortfall; bid (> 50% strict) buys exact 1 share
+        for kind, route, tot, shares, sol, net, want_calls, want_bid in (
+            ('Smugglers', 'choam', 1000, 446.0, 2000.0, 10.0, [], False),  # dm ~29d >= CH_BID_D: stays in route mode
+            ('Corrino', None, 1000, 296.0, 9000.0, 40.0, [], False),
+            ('Smugglers', 'choam', 1000, 500.0, 9000.0, 40.0, [1], True),
+            ('Smugglers', 'choam', 1000, 501.0, 9000.0, 40.0, [], True),
+            ('Smugglers', 'choam', 1001, 500.0, 9000.0, 40.0, [1], True),
+            ('Smugglers', 'choam', 1001, 501.0, 9000.0, 40.0, [], True),
+        ):
+            with self.subTest(motive=(kind, route, tot, shares)):
+                self.setUp()
+                calls, res, quote = [], [1], [40.0]
+                us = Obj(kind=kind, mainBase=Obj(), shares=shares, sol=sol, net=net,
+                         aiController=Obj(resourceManager=Obj()))
+                if route:
+                    self.p.maps[self.p.map_ids['bkrt']][us] = route
+                market = Obj(totalShares=tot, openShares=100, minorHousesShares=500)
+                state = Obj(time=500.0, factions=Arr([us]), choamMarket=market)
+                self._run_choam_pass(state, self._choam_handlers(calls, res, quote))
+                self.assertEqual(calls, want_calls)
+                self.assertEqual(us in self.p.maps[self.p.map_ids['chbid']], want_bid)
 
     def test_cfhold_clocks_stand_still_under_a_cease_fire_on_the_base(self):
         fac, base = Obj(kind='Smugglers'), Obj()

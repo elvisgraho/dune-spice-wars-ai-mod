@@ -25,8 +25,115 @@ FC_MAX_R = 900     # their armies counted within at most this (a long T must not
 FC_NONE = 1 << 20  # ratio when their side is 0
 PARTNER_W = 0.7    # a base-kill partner's army at the leader's structure takes this much off the leader's side (it
                    # fights its own plan, not ours) ...
-FC_KEEP = 120      # s: a place's launch record (`sfo` ...) is kept this long against later judgements
 PARTNER_FLOOR = 0.3  # ... the leader's side never below this share of itself
+
+# Order-linked forecast state (AI-IMPROVEMENT-PLAN §2, diagnostics only):
+FC_SEQ = 'fcseq'          # state -> f64 monotonic attempt ID counter (1, 2, 3, ...)
+FC_PEND = 'fcpend'        # faction -> pending attempt dynobj (between siege gate, join selection and addOrder)
+FC_ORD = 'fcord'          # AIOrder -> bound attempt dynobj (cleared on stop/end and swept by sweep.py)
+FC_SACT_ORD = 'fcsao'     # AIOrder -> game time sact fired (once per order, cleared on stop/end and swept)
+FC_SDMG_ORD = 'fcsdo'     # AIOrder -> game time sdmg fired (first damage in Action, cleared on stop/end and swept)
+FC_SACT_BASE = 'fcsab'    # AIOrder -> dynobj {t0, tl0, ah0, nu0} baseline at sact (cleared on stop/end and swept)
+FC_STAGE_GATE = 1         # created at siege.py gate 1d
+FC_STAGE_SEL = 2          # selected with non-empty res in join.py
+
+
+def emit_fc_clear_pending(fb, b, cx, fac):
+    """Remove any pending attempt for faction `fac` (safe if fac is null or absent)."""
+    sk = _uid('fcpcl')
+    fb.op('JNull', reg=fac, offset=sk)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, FC_PEND), fb.dyn(fac))
+    fb.label(sk)
+
+
+def emit_fc_clear_order(fb, b, cx, order):
+    """Remove order-keyed forecast diagnostics state when an order stops or ends."""
+    sk = _uid('fcocl')
+    fb.op('JNull', reg=order, offset=sk)
+    for mn in (FC_ORD, FC_SACT_ORD, FC_SDMG_ORD, FC_SACT_BASE):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, mn), fb.dyn(order))
+    fb.label(sk)
+
+
+def emit_fc_next_id(fb, b, cx, state, dst):
+    """Allocate the next monotonic attempt ID (f64: 1, 2, 3, ...) into `dst` (keyed by `state`)."""
+    sm = _global_map(fb, b, cx, FC_SEQ)
+    q = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=q, src=b.const('f64', 0))
+    got = b.call('haxe.ds.ObjectMap.get', sm, fb.dyn(state))
+    sk = _uid('fcsq')
+    fb.op('JNull', reg=got, offset=sk)
+    fb.op('SafeCast', dst=q, src=got)
+    fb.label(sk)
+    fb.op('Add', dst=dst, a=q, b=b.const('f64', 1))
+    b.call('haxe.ds.ObjectMap.set', sm, fb.dyn(state), fb.dyn(dst))
+
+
+def emit_fc_set_pending(fb, b, cx, fac, rec):
+    """Store pending attempt dynobj `rec` for faction `fac`."""
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, FC_PEND), fb.dyn(fac), fb.dyn(rec))
+
+
+def emit_fc_pop_pending(fb, b, cx, fac, dst):
+    """Read and immediately remove pending attempt for `fac` into dyn reg `dst` (nested calls see null)."""
+    pm = _global_map(fb, b, cx, FC_PEND)
+    fb.op('Null', dst=dst)
+    sk = _uid('fcpop')
+    fb.op('JNull', reg=fac, offset=sk)
+    fb.op('Mov', dst=dst, src=b.call('haxe.ds.ObjectMap.get', pm, fb.dyn(fac)))
+    b.call('haxe.ds.ObjectMap.remove', pm, fb.dyn(fac))
+    fb.label(sk)
+
+
+def emit_fc_bind_order(fb, b, cx, pending, order, fac, tgt, sa, aid_dst, skip):
+    """Bind popped `pending` attempt to returned `order` when stage, ok, actor, target and siegeAction match.
+    Sets `aid_dst` (f64) and falls through on bind; jumps to `skip` otherwise (order stays unlinked)."""
+    fb.op('JNull', reg=pending, offset=skip)
+    fb.op('JNull', reg=order, offset=skip)
+    fb.op('JNull', reg=fac, offset=skip)
+    fb.op('JNull', reg=tgt, offset=skip)
+    fb.op('JNull', reg=sa, offset=skip)
+    rec = fb.reg(cx.t('dynobj'))
+    fb.op('SafeCast', dst=rec, src=pending)
+    fb.op('JNull', reg=rec, offset=skip)
+    st_r = fb.reg(cx.t('i32'))
+    fb.op('DynGet', dst=st_r, obj=rec, field=cx.s('st'))
+    fb.op('JNotEq', a=st_r, b=b.const('i32', FC_STAGE_SEL), offset=skip)
+    ok_r = fb.reg(cx.t('bool'))
+    fb.op('DynGet', dst=ok_r, obj=rec, field=cx.s('ok'))
+    fb.op('JFalse', cond=ok_r, offset=skip)
+    rfac = fb.reg(cx.t('ent.Faction'))
+    fb.op('DynGet', dst=rfac, obj=rec, field=cx.s('fac'))
+    fb.op('JNull', reg=rfac, offset=skip)
+    fb.op('JNotEq', a=rfac, b=fac, offset=skip)
+    rtgt = fb.reg(cx.t('ent.Entity'))
+    fb.op('DynGet', dst=rtgt, obj=rec, field=cx.s('tgt'))
+    fb.op('JNull', reg=rtgt, offset=skip)
+    fb.op('JNotEq', a=rtgt, b=tgt, offset=skip)
+    rsa = fb.reg(cx.t('String'))
+    fb.op('DynGet', dst=rsa, obj=rec, field=cx.s('sa'))
+    fb.op('JNull', reg=rsa, offset=skip)
+    fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(rsa)), b=b.const('i32', 0), offset=skip)
+    fb.op('DynGet', dst=aid_dst, obj=rec, field=cx.s('aid'))
+    b.put(rec, 'oid', fb.get(order, '__uid'))
+    b.put(rec, 'ot', b.field(_state(fb, b, cx), 'time'))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, FC_ORD), fb.dyn(order), fb.dyn(rec))
+
+
+def emit_fc_order_aid(fb, b, cx, order, dst_dyn):
+    """Put boxed i32 attempt ID for `order` into dyn reg `dst_dyn`, or null when unlinked."""
+    fb.op('Null', dst=dst_dyn)
+    sk = _uid('fcoa')
+    fb.op('JNull', reg=order, offset=sk)
+    rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, FC_ORD), fb.dyn(order))
+    fb.op('JNull', reg=rv, offset=sk)
+    rec = fb.reg(cx.t('dynobj'))
+    fb.op('SafeCast', dst=rec, src=rv)
+    fb.op('JNull', reg=rec, offset=sk)
+    aid_f = fb.reg(cx.t('f64'))
+    fb.op('DynGet', dst=aid_f, obj=rec, field=cx.s('aid'))
+    fb.op('Mov', dst=dst_dyn, src=fb.dyn(b.to_int(aid_f)))
+    fb.label(sk)
 
 
 def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, mission, owner_pw, dthreat, contest=False):
@@ -44,7 +151,7 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, mn), fb.dyn(0), fb.dyn(zero))
     fb.op('JNull', reg=1, offset='end')
     ours, theirs, q, r, d = (fb.reg(cx.t('f64')) for _ in range(5))
-    # their side's parts (maps `sfa` / `sfv` / `sfm` with the launch record below): armies (threat, owner floor),
+    # their side's parts (maps `fcp_*` for the launch gate's attempt record): armies (threat, owner floor),
     # turret cover, militia
     ta, tc, tm, tfl = (fb.reg(cx.t('f64')) for _ in range(4))  # tfl: what the owner floor added to the armies
     for r_ in (ta, tc, tm, tfl):
@@ -231,27 +338,8 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.label('noterr')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fco'), fb.dyn(0), fb.dyn(ours))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fco_t'), fb.dyn(0), fb.dyn(ours_t))
-    # launch record per place (rules/sdiag.py `sact` reads it at first contact): the first attack judgement of a
-    # structure in FC_KEEP s stays (a later judgement of the same place, by a hunt or a raid, doesn't replace the
-    # launch's sides)
-    # a judgement with none of our armies in it (a scan whose armies were all busy or too far) is no launch: it would hold
-    # the record for FC_KEEP s and `sact` read `fo` 0 for the real launch's judgement (134810: Pillage `fo` median 0, 19 rows)
-    fb.op('JFalse', cond=3, offset='nrec')
-    fb.op('JNull', reg=st, offset='nrec')
-    fb.op('JSLte', a=ours, b=zero, offset='nrec')
-    qm = _global_map(fb, b, cx, 'sfq')
-    rnow = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rnow, src=b.field(_state(fb, b, cx), 'time'))
-    rv = b.call('haxe.ds.ObjectMap.get', qm, fb.dyn(1))
-    fb.op('JNull', reg=rv, offset='rset')
-    fb.op('SafeCast', dst=q, src=rv)
-    fb.op('Sub', dst=q, a=rnow, b=q)
-    fb.op('JSLt', a=q, b=b.const('f64', FC_KEEP), offset='nrec')
-    fb.label('rset')
-    b.call('haxe.ds.ObjectMap.set', qm, fb.dyn(1), fb.dyn(rnow))
-    for mn, rg in (('sfo', ours), ('sft', theirs), ('sfa', ta), ('sfv', tc), ('sfm', tm)):
-        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, mn), fb.dyn(1), fb.dyn(rg))
-    fb.label('nrec')
+    # Persistent launch recording was removed from this generic query (AI-IMPROVEMENT-PLAN §2):
+    # attempts are recorded at siege.py's gate, carried through join.py, and bound to AIOrder in inject.py.
     # the parts of this call's sides per faction (the launch gate's `sfc` row): their armies (ta, after the owner floor's lift
     # tfl: ta - tfl is what the armies measure read), turret cover tc, militia tm, partner credit jh taken off
     for mn, rg in (('fcp_a', ta), ('fcp_f', tfl), ('fcp_c', tc), ('fcp_m', tm), ('fcp_j', jh)):

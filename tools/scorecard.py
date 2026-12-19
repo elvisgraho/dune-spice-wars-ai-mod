@@ -503,9 +503,9 @@ def _live_construction(ev):
 
 
 def _live_liberate(ev):
-    sfc, sact, wf = ev['sfc'], ev['sact'], ev['wfail']
+    sfc, sfca, sact, sdmg, wf = ev['sfc'], ev['sfca'], ev['sact'], ev['sdmg'], ev['wfail']
     ends = [e for e in ev['end'] if e.get('sa') == 'Liberate' and e.get('why') == 'Cancel']
-    if not (sfc or sact or wf):
+    if not (sfc or sfca or sact or sdmg or wf):
         return []
     by = collections.defaultdict(list)
     for e in sfc:
@@ -516,15 +516,32 @@ def _live_liberate(ev):
             continue
         prev = [s for s in by.get((e.get('f'), _ek(e.get('tgt'))), []) if (_n(s.get('g')) or 0) <= (_n(e.get('g')) or 0)]
         wait['no sfc' if not prev else f"pc {prev[-1].get('pc')}"] += 1
-    out = [f'liberation: sfc {len(sfc)} (pc {_cnt(e.get("pc") for e in sfc)}) | Liberate Waiting cancels {sum(wait.values())} '
-           f'({_cnt(wait.elements())}) | Action cancels {sum(1 for e in ends if _n(e.get("ph")) == 5)} | wfail {len(wf)} '
-           f'(with oid {sum(1 for e in wf if e.get("oid") is not None)}, sa {_cnt(e.get("sa") for e in wf)})']
-    for sa in ('Liberate', 'Pillage'):
-        rows = [e for e in sact if e.get('sa') == sa]
-        if rows:
+    out = [f'liberation: sfc {len(sfc)} (pc {_cnt(e.get("pc") for e in sfc)})'
+           + (f', sfca {len(sfca)}' if sfca else '')
+           + f' | Liberate Waiting cancels {sum(wait.values())} ({_cnt(wait.elements())})'
+           f' | Action cancels {sum(1 for e in ends if _n(e.get("ph")) == 5)}'
+           f' | wfail {len(wf)} (with oid {sum(1 for e in wf if e.get("oid") is not None)}, sa {_cnt(e.get("sa") for e in wf)})'
+           + (f' | sdmg {len(sdmg)}' if sdmg else '')]
+    # Partition sact rows into order-linked, unlinked, and historic place-only (pre-§2 logs without lk/oid).
+    # Keep absent forecasts (None) distinct from 0.
+    linked = [e for e in sact if e.get('lk') is True or e.get('aid') is not None]
+    unlinked = [e for e in sact if ('lk' in e or 'oid' in e) and not (e.get('lk') is True or e.get('aid') is not None)]
+    historic = [e for e in sact if 'lk' not in e and 'oid' not in e]
+    if sact:
+        out.append(f'  sact attribution: linked {len(linked)}, unlinked {len(unlinked)}'
+                   + (f', historic unverified (place-only) {len(historic)}' if historic else ''))
+    for label, bucket in (('linked', linked), ('unverified place-only', historic)):
+        for sa in ('Liberate', 'Pillage'):
+            rows = [e for e in bucket if e.get('sa') == sa]
+            if not rows:
+                continue
+            absent_fo = sum(1 for e in rows if e.get('fo') is None)
+            absent_ft = sum(1 for e in rows if e.get('ft') is None)
             fm = [a / m for a, m in ((_n(e.get('fo')), _n(e.get('M'))) for e in rows) if a is not None and m]
             fh = [a / h for a, h in ((_n(e.get('ft')), _n(e.get('H'))) for e in rows) if a is not None and h]
-            out.append(f'  sact {sa} {len(rows)}: fo/M {_rng(fm, 2)} ft/H {_rng(fh, 2)}')
+            tag = ' [unverified]' if label != 'linked' else ''
+            abs_note = f' (absent fo {absent_fo}, ft {absent_ft})' if (absent_fo or absent_ft) else ''
+            out.append(f'  sact {sa}{tag} {len(rows)}: fo/M {_rng(fm, 2)} ft/H {_rng(fh, 2)}{abs_note}')
     return out
 
 
@@ -1166,7 +1183,7 @@ def _live_roleplay(ev):
 
 
 LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opick', 'oppress', 'bstall', 'esteer', 'sfc',
-              'sact', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'chbuy', 'econ',
+              'sfca', 'sact', 'sdmg', 'wfail', 'dmz', 'pguard', 'pdec', 'opfail', 'end', 'dsend', 'dans', 'dwar', 'dtrt', 'dtend', 'choam', 'chbuy', 'econ',
               'cnf', 'cnr', 'cnv', 'cnest', 'opsurv', 'opcell', 'opcfail', 'rsteer', 'cfire', 'cfhold', 'opcast', 'snap', 'vheg', 'afocus', 'gfx',
               'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk', 'dstat', 'rpon', 'rpoff', 'rpblk', 'dtru', 'hadd', 'tpay')
 
