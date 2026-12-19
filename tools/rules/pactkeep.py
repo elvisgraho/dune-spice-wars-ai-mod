@@ -27,10 +27,19 @@ WAR_KINDS = (PK_DMZ, PK_GUARD, PK_BKWAR)
 
 def war_intent(fb, b, cx, fac, x, no, t=None):
     """Fall through when `fac` holds a war decision on `x` (module doc); jump to `no` when it does not. `t`: f64 register
-    with the game time (read from the state when None)."""
+    with the game time (read from the state when None). An active peace commitment suppresses war intent and drops stale
+    war proposals / wake records so expiry never replays an old war."""
     if t is None:
         t = fb.reg(cx.t('f64'))
         fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    from rules.peacepledge import _clear_war_records, emit_peace_hold_jump
+    ph_hit, ph_done = _uid('pwh'), _uid('pwd')
+    emit_peace_hold_jump(fb, b, cx, fac, x, t, ph_hit)
+    fb.op('JAlways', offset=ph_done)
+    fb.label(ph_hit)
+    _clear_war_records(fb, b, cx, fac, x)
+    fb.op('JAlways', offset=no)
+    fb.label(ph_done)
     q = fb.reg(cx.t('f64'))
     yes = _uid('wiy')
     for k in WAR_KINDS:

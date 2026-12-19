@@ -30,7 +30,8 @@ siege on it, another faction is still publicly at war with it and its real finis
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import vanilla_gate
 from rules.bkstate import REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP
-from rules.pairs import _pair_map, invalid_reason, propose, _pact_quote, ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE
+from rules.pairs import _pair_map, _reasons, invalid_reason, propose, _pact_quote, ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE
+from rules.peacepledge import emit_peace_preapproved
 
 
 def build_peace_gate(cx, helpers, stance, new_ids):
@@ -151,6 +152,38 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         fb.op('JEq', a=xf, b=sender, offset=head)
         fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', xf), offset=head)
         fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, xf, sender), offset=head)
+
+    # Delegated `seekTruce` preapproval (rules/peacepledge.py): honor an exact bilateral Normal ImproveRelations pact
+    # (no extra items/treaties) AHEAD of leader, coalition, racer, and siege heuristics, and activate protection
+    # immediately on confirm before another decision can undo it.
+    emit_peace_preapproved(fb, b, cx, fac, sender, state, 'no_pre')
+    pstl = fb.get(trade, 'style')
+    fb.op('JNull', reg=pstl, offset='pre_stl_ok')
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('Normal'), fb.dyn(b.call('$Std.string', pstl))),
+          b=b.const('i32', 0), offset='no_pre')
+    fb.label('pre_stl_ok')
+    exact_pact('no_pre')
+    tm_p = b.field(fac, 'tradeManager')
+    fb.op('JNull', reg=tm_p, offset='end')
+    so_p = fb.reg(cx.t('ent.Object'))
+    fb.op('Mov', dst=so_p, src=sender)
+    fb.op('Bool', dst=done, value=True)
+    fb.op('Mov', dst=res, src=b.call('logic.TradeManager.confirmTrade', tm_p, so_p))
+    if 'peace_activate' in helpers:
+        psucc = _reasons(cx).index('Success')
+        pri = fb.reg(cx.t('i32'))
+        fb.op('JNull', reg=res, offset='pre_chk_aw')
+        fb.op('EnumIndex', dst=pri, value=res)
+        fb.op('JEq', a=pri, b=b.const('i32', psucc), offset='pre_act')
+        fb.label('pre_chk_aw')
+        fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, fac, sender), offset='pre_log')
+        fb.label('pre_act')
+        fb.op('Call3', dst=fb.reg(cx.t('void')), fun=helpers['peace_activate'], arg0=fac, arg1=sender, arg2=state)
+        fb.label('pre_log')
+    _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'accept'), ('from', fb.get(sender, 'kind')),
+                                          ('why', 'pledge'), ('nt', nm)])
+    fb.op('JAlways', offset='end')
+    fb.label('no_pre')
 
     # the pair's stance (rules/pairs.py `aimod_pstance`, the same reading the pair decision acts on): the leader our
     # victory response targets gets its offers refused, a coalition member's pact is accepted (partner up means truce)

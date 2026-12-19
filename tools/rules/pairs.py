@@ -60,9 +60,9 @@ from rules.bkstate import DAY, T_BUSY, V_TGT, heg_contender, plan_did
 from rules.councilobj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 from rules.commands import HOSTILE_ACTIONS, _treason_target, _treason_log
 
-PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND = 1, 2, 3, 4, 5, 6, 7
+PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND, PK_PLEDGE = 1, 2, 3, 4, 5, 6, 7, 8
 PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coalition', PK_FORCE: 'force', PK_BREAK: 'break',
-           PK_STAND: 'stand'}
+           PK_STAND: 'stand', PK_PLEDGE: 'pledge'}
 SP_FLOOR = 'spfl'  # faction -> the Influence its Standing pact proposal keeps (rules/standpact.py writes it, the dispatcher reads it)
 WAR, TRUCE, FORCE = 0, 1, 2      # action classes: one wake record per pair and class
 ST_NONE, ST_LEADER, ST_PARTNER = 0, 1, 2
@@ -132,18 +132,19 @@ def _rpblk_row(fb, b, cx, helpers, fac, victim, src, s, mp, ep, stc, live, inf):
     entry (read from the build's policy constants) and -1 otherwise; `s` the structure the opportunity is about
     (register, may be null)."""
     from rules.roleplay import _arr, _rules, _scan
+    from rules.peacepledge import emit_peace_rpblk_fill
     rule, until, by = fb.reg(cx.t('i32')), fb.reg(cx.t('dyn')), fb.reg(cx.t('dyn'))
     fb.op('Mov', dst=rule, src=b.const('i32', -1))
     fb.op('Null', dst=until)
     fb.op('Null', dst=by)
-    done = _uid('rpd')
+    done, pfill = _uid('rpd'), _uid('rpp')
     arr = _arr(fb, b, cx, fac, False)
-    fb.op('JNull', reg=arr, offset=done)
+    fb.op('JNull', reg=arr, offset=pfill)
     fk, vk = b.field(fac, 'kind'), b.field(victim, 'kind')
-    fb.op('JNull', reg=fk, offset=done)
-    fb.op('JNull', reg=vk, offset=done)
+    fb.op('JNull', reg=fk, offset=pfill)
+    fb.op('JNull', reg=vk, offset=pfill)
     e = _scan(fb, b, cx, arr, vk)
-    fb.op('JNull', reg=e, offset=done)
+    fb.op('JNull', reg=e, offset=pfill)
     fb.op('Mov', dst=by, src=fb.get(e, 'src'))
     eu = fb.get(e, 'until')
     skip = _uid('rpu')
@@ -160,6 +161,9 @@ def _rpblk_row(fb, b, cx, helpers, fac, victim, src, s, mp, ep, stc, live, inf):
             fb.op('Mov', dst=rule, src=b.const('i32', idx))
             fb.op('JAlways', offset=done)
             fb.label(nxt)
+    fb.op('JAlways', offset=done)
+    fb.label(pfill)
+    emit_peace_rpblk_fill(fb, b, cx, fac, victim, by, until)
     fb.label(done)
     _log_ev(fb, b, cx, helpers, 'rpblk', [('f', fb.get(fac, 'kind')), ('to', fb.get(victim, 'kind')), ('src', src),
                                           ('by', by), ('rule', rule), ('until', until), ('s', s), ('M', mp), ('E', ep),
@@ -469,7 +473,9 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     xo = fb.reg(cx.t('ent.Object'))
     i, live, lost, stc, ri, tri, n, cap, acted, zero = (fb.reg(cx.t('i32')) for _ in range(10))
     q, oa, ep = (fb.reg(cx.t('f64')) for _ in range(3))
-    has = {k: fb.reg(cx.t('bool')) for k in kinds}
+    from rules.peacepledge import emit_peace_find_waiting, emit_peace_mark_offered
+    has = {k: fb.reg(cx.t('bool')) for k in (*kinds, PK_PLEDGE)}
+    pcmd_c = fb.reg(cx.t('dyn'))
     aw, offer, rowed = (fb.reg(cx.t('bool')) for _ in range(3))
     fb.op('Mov', dst=zero, src=b.const('i32', 0))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
@@ -491,6 +497,13 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.op('Add', dst=live, a=live, b=b.const('i32', 1 << (k - 1)))
         fb.label(miss)
         b.call('haxe.ds.ObjectMap.remove', pp[k], fb.dyn(x))
+    fb.op('Bool', dst=has[PK_PLEDGE], value=False)
+    fb.op('Null', dst=pcmd_c)
+    no_pcmd = _uid('npc')
+    emit_peace_find_waiting(fb, b, cx, fac, x, t, pcmd_c, no_pcmd)
+    fb.op('Bool', dst=has[PK_PLEDGE], value=True)
+    fb.op('Add', dst=live, a=live, b=b.const('i32', 1 << (PK_PLEDGE - 1)))
+    fb.label(no_pcmd)
     fb.op('JEq', a=live, b=zero, offset='pf')
     # the pair assessment: engine facts, our evidence (provenance: the dmz observation, its age), our stance
     fb.op('Mov', dst=aw, src=b.call('logic.state.State.areAtWar', st, fac, x))
@@ -545,8 +558,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             _log_ev(fb, b, cx, helpers, 'bkill', [('f', f_), ('act', 'war'), ('tgt', to_), ('r', fb.dyn(ri))])
         elif k == PK_TRUCE:
             _log_ev(fb, b, cx, helpers, 'bkill', [('f', f_), ('act', 'truce'), ('to', to_), ('r', fb.dyn(ri))])
-        elif k in (PK_BREAK, PK_STAND):
-            pass  # the `pdec` row (act truce, why break / stand) is the record
+        elif k in (PK_BREAK, PK_STAND, PK_PLEDGE):
+            pass  # the `pdec` row (act truce, why break / stand / pledge) is the record
         else:
             _log_ev(fb, b, cx, helpers, 'fpeace', [('f', f_), ('to', to_), ('s', sv), ('r', ri)])
 
@@ -719,12 +732,14 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             fb.op('JNotEq', a=stc, b=b.const('i32', ST_PARTNER), offset=nxt)  # members only (stance re-read now)
         elif k == PK_STAND:
             fb.op('JNotEq', a=stc, b=b.const('i32', ST_NONE), offset=nxt)  # neither the leader we target nor a coalition member (their own pacts)
+        elif k == PK_PLEDGE:
+            pass  # delegated seekTruce overrides leader/stance heuristics
         else:
             fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # never peace with the plan's target (force, break)
         wake_ok(cls, nxt)
-        if k in (PK_TRUCE, PK_BREAK, PK_STAND):
+        if k in (PK_TRUCE, PK_BREAK, PK_STAND, PK_PLEDGE):
             # an equivalent offer of theirs is already waiting in our requests (sendRes.object = them): the peace gate
-            # answers it (accepts a member's exact pact), so a second offer of ours would be a double response
+            # answers it (accepts a member's / preapproved exact pact), so a second offer of ours would be a double response
             il, idn = _uid('inl'), _uid('ind')
             reqs = b.cast(fb.get(tm, 'tradeRequests', 'array'), 'hl.types.ArrayObj')
             fb.op('JNull', reg=reqs, offset=idn)
@@ -736,6 +751,12 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             fb.op('Incr', dst=ik)
             fb.op('JNull', reg=rq, offset=il)
             fb.op('JNotEq', a=b.cast(fb.get(rq, 'sendRes', 'object'), 'ent.Object'), b=x, offset=il)
+            if k == PK_PLEDGE:
+                for pside in ('sendRes', 'receiveRes'):
+                    ptx = b.call('$Std.string', fb.get(rq, pside, 'treaties'))
+                    fb.op('JNull', reg=ptx, offset=il)
+                    fb.op('JNotEq', a=b.call('String.__compare', ptx, fb.dyn(fb.string('[ImproveRelations]'))),
+                          b=zero, offset=il)
             fb.op('JAlways', offset=nxt)
             fb.label(idn)
         if k == PK_FORCE:  # Influence is one budget: one forced send per FP_RETRY s, whichever pair it is for
@@ -748,6 +769,19 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         # (MissingResources), so nothing is sent; one `pdec` act wait why `quote` per PD_LOG s and pair
         pq, pgo = _uid('pqo'), _uid('pqg')
         pquote = _pact_quote(fb, b, cx, tm, fac, x, k == PK_FORCE)
+        if k == PK_PLEDGE:  # delegated seekTruce: enforce maxInfluence cap on actual Normal treaty cost
+            pc_ok, pc_go = _uid('pco'), _uid('pcg')
+            pc_ci, pc_cf = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
+            fb.op('DynGet', dst=pc_ci, obj=pcmd_c, field=cx.s('maxInf'))
+            fb.op('ToSFloat', dst=pc_cf, src=pc_ci)
+            fb.op('JSLte', a=pquote, b=pc_cf, offset=pc_ok)
+            _age(fb, b, cx, lgm, x, t, pc_go, dst=q)
+            fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
+            fb.label(pc_go)
+            b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
+            row('wait', 'cap')
+            fb.op('JAlways', offset=nxt)
+            fb.label(pc_ok)
         if k == PK_STAND:  # only the Influence above the floor its producer kept (the surplus path's: reserves, Annex price, keep share of the cap)
             sfl = fb.reg(cx.t('f64'))
             _map_val(fb, b, cx, _global_map(fb, b, cx, SP_FLOOR), fac, nxt, dst=sfl)
@@ -799,13 +833,16 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             ld = _bk_target(fb, b, cx, fac, nol)  # the pact's purpose: the leader our plan targets now
             b.call('haxe.ds.ObjectMap.set', ppt, fb.dyn(x), fb.dyn(ld))
             fb.label(nol)
+        elif k == PK_PLEDGE:
+            emit_peace_mark_offered(fb, b, cx, helpers, fac, x, pcmd_c, t, pquote)
         fb.label(done)
         fb.op('Mov', dst=acted, src=b.const('i32', k))
         action_row(k)
         row('force' if k == PK_FORCE else 'truce', PK_NAME[k], k)
         fb.op('JAlways', offset='pdone')
 
-    plan = [(PK_BKWAR, lambda nx: war(PK_BKWAR, nx)),
+    plan = [(PK_PLEDGE, lambda nx: offer_pact(PK_PLEDGE, TRUCE, normal, nx)),
+            (PK_BKWAR, lambda nx: war(PK_BKWAR, nx)),
             (PK_TRUCE, lambda nx: offer_pact(PK_TRUCE, TRUCE, normal, nx)),
             (PK_BREAK, lambda nx: offer_pact(PK_BREAK, TRUCE, normal, nx)),
             (PK_FORCE, lambda nx: offer_pact(PK_FORCE, FORCE, force, nx)),
