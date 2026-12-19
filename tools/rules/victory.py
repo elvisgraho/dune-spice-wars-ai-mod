@@ -554,14 +554,15 @@ def build_victory_tick(cx, helpers):
     fb.op('Sub', dst=pdu, a=pdu, b=t)
     fb.op('SDiv', dst=pdu, a=pdu, b=b.const('f64', DAY))  # days to the stack's due on the ring (negative: overdue)
     fb.op('Mov', dst=mode, src=fb.string('arr'))
-    fb.op('JAlways', offset='v_pabs')
+    fb.op('JSGte', a=pdu, b=b.const('f64', 0), offset='v_pab2')
+    fb.op('Sub', dst=pdu, a=b.const('f64', 0), b=pdu)  # overdue `arr` counts again
+    fb.op('JAlways', offset='v_pab2')
     fb.label('v_nodue')
     fb.op('JNotEq', a=cpi, b=b.const('i32', 1), offset='v_att')  # a go / regroup with no due: restarts as an assembly
-    fb.op('Sub', dst=pdu, a=_ratio(fb, b, VP_ASM_D), b=pex)  # the muster: what is left of the prior assembly (negative: overdue)
+    fb.op('Sub', dst=pdu, a=_ratio(fb, b, VP_ASM_D), b=pex)  # Phase-1 muster: remaining assembly clamped at 0 (never inflate `lnd` / lock out VK_FLOORL when overdue)
     fb.op('Mov', dst=mode, src=fb.string('asm'))
-    fb.label('v_pabs')
     fb.op('JSGte', a=pdu, b=b.const('f64', 0), offset='v_pab2')
-    fb.op('Sub', dst=pdu, a=b.const('f64', 0), b=pdu)  # overdue counts again
+    fb.op('Mov', dst=pdu, src=b.const('f64', 0))
     fb.label('v_pab2')
     fb.op('Add', dst=raw, a=dd, b=pdu)
     fb.op('Mov', dst=lnd, src=pdu)

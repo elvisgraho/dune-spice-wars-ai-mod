@@ -9,9 +9,10 @@ from rules.worm import _no_worm_zone
 BC_KS_RING = BC_ARR_RING  # (shared.py: the supply projection's ring) kit strike: the assembly ring's radius from the base (guns reach 80) ...
 BC_KS_SAFE = 125     # ... a ring bearing is safe when no turret village lies nearer than this to its point (battery range 80 + the on-point tolerance BC_KS_AT 45: the stack spreads around its point)
 BC_KS_TUR_R = 220    # ... the leader's villages this close to the base with turret cover count (the retired raze.py field / turret-village targets)
-BC_KS_SAND = 0.5     # ... a safe bearing whose ring point is open to worms (sand in a zone with worm activity) loses this much key (the key of a safe
-                     # bearing is the dot product with the away direction + 2: 22 degrees off costs 0.08, 60 degrees 0.5): killplan 190306: 116 of the
-                     # game's 274 `wflee` rows and 3 of its 8 `weaten` stood within 70 of the ring point (590, 816), worms 0-8 from armies on it
+BC_KS_SAND = 3       # ... a safe bearing whose ring point is open to worms (sand in a zone with worm activity) loses this much key: safe rock
+                     # bearings score dot + 5 (4..6) vs open sand dot + 2 (1..3) vs unsafe turret bearings (0..1) vs gun-crossing (-10), so ANY safe
+                     # non-sand bearing on the non-crossing semicircle beats open sand (194701 Tabr: sand=true ring lost 5 armies to worms) while
+                     # safe sand still beats turret exposure and never crosses the base's guns
 KS_BEARINGS = 16
 KS_COS, KS_SIN = math.cos(2 * math.pi / KS_BEARINGS), math.sin(2 * math.pi / KS_BEARINGS)
 KS_SCALE = 1000000  # the bearing step's cos / sin enter as int / KS_SCALE (constants are i32)
@@ -135,12 +136,12 @@ def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st):
     fb.op('Mul', dst=key, a=ux, b=ax)
     fb.op('Mul', dst=q, a=uy, b=ay)
     fb.op('Add', dst=key, a=key, b=q)
-    fb.op('Add', dst=key, a=key, b=b.const('f64', 2))
-    # worms: a ring point on rock, or on sand where no worm can strike (_no_worm_zone), keeps its key; open sand loses BC_KS_SAND
+    fb.op('Add', dst=key, a=key, b=b.const('f64', 5))
+    # worms: a ring point on rock, or on sand where no worm can strike (_no_worm_zone), scores 4..6; open sand loses BC_KS_SAND (1..3)
     fb.op('JNull', reg=rwd, offset='ks_ck')
     fb.op('JFalse', cond=b.call('world.WorldBase.isSandAt', rwd, px, py), offset='ks_ck')
     _no_worm_zone(fb, b, cx, b.call('world.World.getZoneAt', rwd, px, py), 'ks_ck')
-    fb.op('Sub', dst=key, a=key, b=_ratio(fb, b, BC_KS_SAND))
+    fb.op('Sub', dst=key, a=key, b=b.const('f64', BC_KS_SAND))
     fb.op('JAlways', offset='ks_ck')
     fb.label('ks_us')
     fb.op('Mov', dst=key, src=b.call('hxd.$Math.sqrt', m2))

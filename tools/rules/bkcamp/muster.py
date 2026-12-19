@@ -1135,6 +1135,7 @@ def _emit_muster(c):
     fb.label('mu_owned')
     fb.op('JTrue', cond=fighting, offset='mu')
     _skip_striking(fb, b, cx, helpers, x, 'mu')  # in an en-route strike (rules/strike.py) or waiting out a worm
+    fb.op('JTrue', cond=cfm, offset='mu_st')  # cfhold pullback marcher returns to staging, never diverted to ffv/fsv
     fb.op('JNull', reg=ffv, offset='mu_nff')
     ffxd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffxd, src=b.call('ent.Entity.getDistTo', x, ffv))
@@ -1183,6 +1184,7 @@ def _emit_muster(c):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'foot'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', fsv)])
     fb.op('JAlways', offset='mu')
     fb.label('mu_st')
+    fb.op('JNull', reg=stg, offset='mu')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, stg), b=b.const('f64', BC_STAGE_AT), offset='mu')
     _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu')
     # around the deep desert (aimod_route): while the staging zone isn't the next zone on a desert-free zone path,

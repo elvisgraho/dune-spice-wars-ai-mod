@@ -53,7 +53,8 @@ PREP = 2    # AIOrder.phase Preparation
 BC_SD_R = 250    # base-kill drop: our armies this close to the leader's base count: the attack itself, where they stand
                  # and fight (user 2026-10-25: Fremen dropped 26 s into its walk, just outside its land, a zone it then
                  # left; 600 took walkers in) ...
-BC_SD_N = 3      # ... at least this many (any supply: the march's arrival floor counts on the drop, shared `_drop_credit`)
+BC_SD_N = 3      # ... at least this many (any supply once STRIKE commits: the march's arrival floor counts on the drop, shared `_drop_credit`)
+BC_SD_PRE_LOW = 0.4  # ... before STRIKE commits, only cast on the base's zone if BC_SD_N+ non-mech armies are already INSIDE it and at least one is <= this supply share
 
 
 def _ready_drops(fb, b, cx, fac, none):
@@ -424,6 +425,16 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('Mov', dst=cbest, src=zero)
     cbz = fb.reg(cx.t('ent.Zone'))
     fb.op('Null', dst=cbz)
+    cbbz = b.call('ent.Entity.get_zone', cbe)
+    csk = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=csk, value=False)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(cbe)), offset='cb_nsk')
+    fb.op('Bool', dst=csk, value=True)
+    fb.label('cb_nsk')
+    cinz = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cinz, src=zi)
+    clow = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=clow, value=False)
     ck = fb.reg(cx.t('i32'))
     cae = fb.reg(cx.t('ent.Entity'))
     ca = _army_loop(fb, b, cmy, cmlen, ck, 'cbk', 'cbkd')
@@ -433,12 +444,18 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JSLte', a=cms, b=zero, offset='cbk')
     fb.op('Mov', dst=cae, src=ca)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', cae, cbe), b=b.const('f64', BC_SD_R), offset='cbk')
+    cza = b.call('ent.Entity.get_zone', cae)
+    fb.op('JNull', reg=cza, offset='cbk')
+    fb.op('JEq', a=b.field(cza, 'owner'), b=fac, offset='cbk')  # our land: no drain there, never counts toward base drop
     fb.op('SDiv', dst=cr, a=b.call('ent.Army.get_supply', ca), b=cms)
     fb.op('Add', dst=csum, a=csum, b=cr)
     fb.op('Incr', dst=cn)
-    cza = b.call('ent.Entity.get_zone', cae)
-    fb.op('JNull', reg=cza, offset='cbk')
-    fb.op('JEq', a=b.field(cza, 'owner'), b=fac, offset='cbk')  # our land: no drain there
+    fb.op('JNull', reg=cbbz, offset='cb_nz')
+    fb.op('JNotEq', a=cza, b=cbbz, offset='cb_nz')
+    fb.op('Incr', dst=cinz)
+    fb.op('JSGt', a=cr, b=_ratio(fb, b, BC_SD_PRE_LOW), offset='cb_nz')
+    fb.op('Bool', dst=clow, value=True)
+    fb.label('cb_nz')
     fb.op('Call1', dst=cp_, fun=pw, arg0=ca)
     fb.op('JSLte', a=cp_, b=cbest, offset='cbk')
     fb.op('Mov', dst=cbest, src=cp_)
@@ -450,6 +467,15 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JSLte', a=cn, b=zi, offset='cb_mean')
     fb.op('SDiv', dst=csum, a=csum, b=cnf)
     fb.label('cb_mean')
+    # before bks.STRIKE commits, hold the 90 s base-zone drop unless BC_SD_N+ non-mech armies are already inside the
+    # base's own zone (`cbbz`) and at least one is down to <= BC_SD_PRE_LOW supply share (avoids burning the drop on
+    # pre-strike armies sitting outside `cbbz` while saving in-zone stacks from starving: 194701 Tabr)
+    fb.op('JTrue', cond=csk, offset='cb_ok')
+    fb.op('JSLt', a=cinz, b=b.const('i32', BC_SD_N), offset='cb_hold')
+    fb.op('JTrue', cond=clow, offset='cb_ok')
+    fb.label('cb_hold')
+    fb.op('Null', dst=cbz)
+    fb.label('cb_ok')
     # what the trigger saw, every 30 s in a live go (the drop never fired in 6 matches; armies' supply unknown)
     _throttle(fb, b, cx, 'sdbkl', fac, 30, 'cb_lg')
     _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'see'), ('why', 'basekill'),
@@ -462,9 +488,9 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.label('cb_go')
     # on the base's own zone, where the attack fights (user 2026-10-25: Smugglers dropped on its strongest army's zone
     # mid-walk and ran past it)
-    cbbz = b.call('ent.Entity.get_zone', cbe)
-    fb.op('JNull', reg=cbbz, offset='cb_bz')
-    fb.op('Mov', dst=cbz, src=cbbz)
+    cbbz2 = b.call('ent.Entity.get_zone', cbe)
+    fb.op('JNull', reg=cbbz2, offset='cb_bz')
+    fb.op('Mov', dst=cbz, src=cbbz2)
     fb.label('cb_bz')
     cxp = b.call('haxe.ds.ObjectMap.get', sdz, fb.dyn(cbz))
     fb.op('JNull', reg=cxp, offset='cb_new')

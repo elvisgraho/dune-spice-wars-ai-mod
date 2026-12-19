@@ -8,6 +8,7 @@ from rules.bkcamp.member import BC_GUN_R
 from rules.bkcamp.numbers import BC_D_FRESH
 from rules.bkcamp.screen import emit_kroute, emit_screen
 from rules.bkcamp.ring import BC_KS_RING, _emit_ring
+from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B
 
 BC_AP_STEP = 25      # strike point: the staging -> base line sampled this often (our land's edge, deep desert)
 BC_APPROACH = 250    # go: the strike point this far from the base (outside its guns, range 80), on our staging side;
@@ -312,7 +313,12 @@ def _emit_go(c):
     # with 7 of 12, the 5 slow ones at su 16-24 %)
     bks.march_member(fb, b, cx, y, 'gr_mk', 'gr_en', be=be, fac=fac)
     fb.label('gr_mk')
+    # a marcher in the campaign's own en-route strike (strike.py pass 3, map `strc`) is still a committed marcher of this go:
+    # `_ready_gate` rejects `striking == True` as `hold`, which zeroed GO_PW / GO_PW_NOW / GO_PW_ARR and triggered false `kabort`
+    # / premature solo commits (matching `gz_mk` / `raze.py` `strc` bypass)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strc'), fb.dyn(y)), offset='gr_ma')
     _ready_gate(fb, b, cx, helpers, orders, y, t, gwhy, 'gr_sk', refill=False, worm='gr_wm')
+    fb.label('gr_ma')
     _arrive_gate(fb, b, cx, helpers, y, be, 'gr_st', 'gr_mok', route=True, march=True)
     fb.op('JAlways', offset='gr_rg')
     fb.label('gr_st')
@@ -329,8 +335,19 @@ def _emit_go(c):
     fb.op('Add', dst=gpw, a=gpw, b=gqx)  # member's dispatch-ready go power (`bcgp`): every ready campaign army, at staging or marching
     fb.op('JFalse', cond=apok, offset='gr_np')
     _dist2(fb, b, y, apx, apy, gdq, gsq2)
-    fb.op('JSGt', a=gdq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gr_ar')
-    fb.op('JAlways', offset='gr_ry')
+    fb.op('JSLte', a=gdq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gr_ry')
+    # armies already inside/at the assembly ring radius around B (`BC_KS_RING + BC_KS_AT`), or departed marchers / fighting
+    # armies pulled off `(apx, apy)` within `BC_APPROACH + 60` of B, count as present on the ring (`gprs`), not stuck in `gr_ar`
+    # where `gprs == 0` fires `go_nr` / `kabort` and blocks `kstrike` (194701: 7-11 armies inside 80 of B, sup 463-720k, ring 0-70k).
+    # Non-marchers still waiting at staging or a foothold beyond `BC_KS_RING + BC_KS_AT` still go to `gr_ar`.
+    gbd_ = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=gbd_, src=b.call('ent.Entity.getDistTo', y, be))
+    fb.op('JSLte', a=gbd_, b=b.const('f64', BC_KS_RING + BC_KS_AT), offset='gr_ry')
+    fb.op('JSGt', a=gbd_, b=b.const('f64', BC_APPROACH + 60), offset='gr_ar')
+    bks.march_member(fb, b, cx, y, 'gr_ry', 'gr_fb', be=be, fac=fac)
+    fb.label('gr_fb')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset='gr_ry')
+    fb.op('JAlways', offset='gr_ar')
     fb.label('gr_np')  # no strike point: the ring is the base's surroundings
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, be), b=b.const('f64', BC_APPROACH + 60), offset='gr_d')
     fb.label('gr_ry')
@@ -434,6 +451,7 @@ def _emit_go(c):
     bcgp, bcgpt = _global_map(fb, b, cx, bks.GO_PW), _global_map(fb, b, cx, bks.GO_PW_T)
     b.call('haxe.ds.ObjectMap.set', bcgp, fb.dyn(fac), fb.dyn(gpw))
     b.call('haxe.ds.ObjectMap.set', bcgpt, fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, GO_PW_B), fb.dyn(fac), fb.dyn(be))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_NOW), fb.dyn(fac), fb.dyn(gprs))  # ready power only
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_ARR), fb.dyn(fac), fb.dyn(gparr))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_SUP), fb.dyn(fac), fb.dyn(gsup))
@@ -453,6 +471,10 @@ def _emit_go(c):
     _throttle(fb, b, cx, 'bcarv', fac, 60, 'ar_d')
     gas = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=gas, src=zero)
+    arab = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_APPR_B), fb.dyn(fac))
+    fb.op('JNull', reg=arab, offset='ar_ab')
+    fb.op('JNotEq', a=arab, b=fb.dyn(be), offset='ar_na')
+    fb.label('ar_ab')
     _age(fb, b, cx, _global_map(fb, b, cx, bks.GO_APPR), fac, t, 'ar_na', dst=gas)
     fb.label('ar_na')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'onring'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
@@ -465,6 +487,10 @@ def _emit_go(c):
     bcet = _global_map(fb, b, cx, bks.GO_ETA)
     gev = fb.reg(cx.t('f64'))
     fb.label('et_a')
+    etb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_APPR_B), fb.dyn(fac))
+    fb.op('JNull', reg=etb, offset='et_ab')
+    fb.op('JNotEq', a=etb, b=fb.dyn(be), offset='et_p')
+    fb.label('et_ab')
     eto = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_APPR), fb.dyn(fac))
     fb.op('JNull', reg=eto, offset='et_p')
     fb.op('SafeCast', dst=gev, src=eto)
@@ -566,6 +592,10 @@ def _emit_go(c):
     # were out of reach, `gofoot`, until after `kdue`) joins as the stack it is, not one army at a time (killplan 20261218-052625: Harkonnen's
     # 15 ready armies at Zay-dak, d 541, `skip late` g2765-2905 and vanilla used 3 of them; the bar is 240fea0's, whose rows were the
     # singles of members that had left)
+    glab = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_APPR_B), fb.dyn(fac))
+    fb.op('JNull', reg=glab, offset='gz_lab')
+    fb.op('JNotEq', a=glab, b=fb.dyn(be), offset='gz_lt')
+    fb.label('gz_lab')
     gla = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_APPR), fb.dyn(fac))
     fb.op('JNull', reg=gla, offset='gz_lt')
     fb.op('SafeCast', dst=hfq, src=gla)
@@ -698,6 +728,11 @@ def _emit_go(c):
     # this member's gather clock: the first pass of this go that sent its armies (`bcapt`; the commit's clocks read the base's
     # latest one, so a member whose armies left late, e.g. after its foothold wait, is not counted out by the go time)
     apm = _global_map(fb, b, cx, bks.GO_APPR)
+    apbm = _global_map(fb, b, cx, GO_APPR_B)
+    apbv = b.call('haxe.ds.ObjectMap.get', apbm, fb.dyn(fac))
+    fb.op('JNull', reg=apbv, offset='ad_ab')
+    fb.op('JNotEq', a=apbv, b=fb.dyn(be), offset='ad_set')
+    fb.label('ad_ab')
     apo = b.call('haxe.ds.ObjectMap.get', apm, fb.dyn(fac))
     fb.op('JNull', reg=apo, offset='ad_set')
     apq = fb.reg(cx.t('f64'))
@@ -705,6 +740,7 @@ def _emit_go(c):
     fb.op('JSGte', a=apq, b=gt, offset='ad_done')
     fb.label('ad_set')
     b.call('haxe.ds.ObjectMap.set', apm, fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', apbm, fb.dyn(fac), fb.dyn(be))
     # a stack that leaves late moves the planned arrival with it (killplan 20261218-082449: `kdue` 1255 was fixed by the first pass with a walk, the
     # members' armies sat in the foothold hold / `gofoot` until g1340, then walked 58 / 80 s; at g1370 Smugglers' 16 armies were 50 s out, "cannot
     # reach the ring before kdue + BC_KS_GATHER_MAX" (`gr_ar`), `arr` 0, and the `arrive` commit sent Fremen's 2 armies (197k vs Da 400k) in alone
@@ -823,9 +859,14 @@ def _emit_go(c):
     fb.op('SafeCast', dst=rq2, src=rmv2)
     fb.op('Add', dst=rms, a=rms, b=rq2)
     fb.label('rsl_ms')
+    rpb2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_PW_B), rfx2)
+    fb.op('JNull', reg=rpb2, offset='rsl_pb')
+    fb.op('JNotEq', a=rpb2, b=fb.dyn(be), offset='rsl')
+    fb.label('rsl_pb')
     rpt2 = b.call('haxe.ds.ObjectMap.get', bcgpt, rfx2)
     fb.op('JNull', reg=rpt2, offset='rsl')
     fb.op('SafeCast', dst=rq2, src=rpt2)
+    fb.op('JSLt', a=rq2, b=gt, offset='rsl')  # post from a prior go before re-arm
     fb.op('Sub', dst=rq2, a=t, b=rq2)
     fb.op('JSGt', a=rq2, b=b.const('f64', 2 * BC_T + 1), offset='rsl')
     rev2 = b.call('haxe.ds.ObjectMap.get', bcet, rfx2)  # its stack's walk (a fresh member's)
@@ -893,6 +934,10 @@ def _emit_go(c):
     fb.op('SafeCast', dst=gwk, src=dpv)
     fb.op('Sub', dst=gdep, a=kdue, b=gwk)
     fb.label('dp_d')
+    dpab = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_APPR_B), fb.dyn(fac))
+    fb.op('JNull', reg=dpab, offset='dp_ab')
+    fb.op('JNotEq', a=dpab, b=fb.dyn(be), offset='dp_n')
+    fb.label('dp_ab')
     dpa = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_APPR), fb.dyn(fac))
     fb.op('JNull', reg=dpa, offset='dp_n')
     fb.op('SafeCast', dst=gev, src=dpa)
@@ -920,6 +965,10 @@ def _emit_go(c):
     dpf = b.call('hl.types.ArrayObj.getDyn', dpfs, dpk)
     fb.op('Incr', dst=dpk)
     bks.same_base(fb, b, cx, dpf, be, 'dpl')
+    dpfb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_APPR_B), dpf)
+    fb.op('JNull', reg=dpfb, offset='dpl_b')
+    fb.op('JNotEq', a=dpfb, b=fb.dyn(be), offset='dpl')
+    fb.label('dpl_b')
     dpao = b.call('haxe.ds.ObjectMap.get', dpap, dpf)
     fb.op('JNull', reg=dpao, offset='dpl')
     fb.op('SafeCast', dst=q, src=dpao)

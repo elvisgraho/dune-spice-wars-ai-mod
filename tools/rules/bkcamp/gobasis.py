@@ -8,6 +8,9 @@ from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.bkcamp.shared import BC_T
 
+GO_PW_B = 'bcgpb'    # faction -> base B that GO_PW / GO_PW_T / GO_PW_NOW / GO_PW_ARR / GO_PW_SUP / GO_ETA were posted for
+GO_APPR_B = 'bcapb'  # faction -> base B that GO_APPR was stamped for
+
 
 def build_gobasis(cx, helpers):
     """aimod_gobasis(be, log) -> the sum of the fresh `bcgp` posts of the factions bound to `be` in this go; -1 when no reading stands (no go, a member
@@ -34,7 +37,7 @@ def build_gobasis(cx, helpers):
     nfr, k, li = (fb.reg(cx.t('i32')) for _ in range(3))
     fb.op('Mov', dst=nfr, src=b.const('i32', 0))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
-    sent, anys, miss = (fb.reg(cx.t('bool')) for _ in range(3))
+    sent, anys, miss, fresh = (fb.reg(cx.t('bool')) for _ in range(4))
     fb.op('Bool', dst=anys, value=False)
     fb.op('Bool', dst=miss, value=False)
     b.loop_head('gb_l')
@@ -44,6 +47,14 @@ def build_gobasis(cx, helpers):
     bks.same_base(fb, b, cx, fx, be, 'gb_l')
     ft = b.cast(fx, 'ent.Faction')
     fb.op('Bool', dst=sent, value=False)
+    fb.op('Bool', dst=fresh, value=False)
+    fb.op('Mov', dst=tq, src=b.const('f64', -1))  # the post's age (-1: none fresh for this base/go)
+    # no go has started on `be` yet (gt == 0, e.g. first-go `gomc` before `bcgo[be] = t`): ignore prior-base GO_APPR / GO_PW
+    fb.op('JSLte', a=gt, b=b.const('f64', 0), offset='gb_ms')
+    apb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_APPR_B), fx)
+    fb.op('JNull', reg=apb, offset='gb_apb')
+    fb.op('JNotEq', a=apb, b=fb.dyn(be), offset='gb_ns')
+    fb.label('gb_apb')
     av = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_APPR), fx)
     fb.op('JNull', reg=av, offset='gb_ns')
     fb.op('SafeCast', dst=q, src=av)
@@ -51,13 +62,20 @@ def build_gobasis(cx, helpers):
     fb.op('Bool', dst=sent, value=True)
     fb.op('Bool', dst=anys, value=True)
     fb.label('gb_ns')
-    fb.op('Mov', dst=tq, src=b.const('f64', -1))  # the post's age (-1: none since the go time)
+    gpb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_PW_B), fx)
+    fb.op('JNull', reg=gpb, offset='gb_gpb')
+    fb.op('JNotEq', a=gpb, b=fb.dyn(be), offset='gb_ms')
+    fb.label('gb_gpb')
     pt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW_T), fx)
     fb.op('JNull', reg=pt, offset='gb_ms')
     fb.op('SafeCast', dst=q, src=pt)
     fb.op('JSLt', a=q, b=gt, offset='gb_ms')
     fb.op('Sub', dst=tq, a=now, b=q)
-    fb.op('JSGt', a=tq, b=b.const('f64', 2 * BC_T + 1), offset='gb_ms')  # stale post (member left phase 2 / peace)
+    fb.op('JSLte', a=tq, b=b.const('f64', 2 * BC_T + 1), offset='gb_fr')  # stale post (member left phase 2 / peace)
+    fb.op('Mov', dst=tq, src=b.const('f64', -1))
+    fb.op('JAlways', offset='gb_ms')
+    fb.label('gb_fr')
+    fb.op('Bool', dst=fresh, value=True)
     fb.op('Incr', dst=nfr)
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW), fx)
     fb.op('JNull', reg=pv, offset='gb_lg')
@@ -76,12 +94,23 @@ def build_gobasis(cx, helpers):
     fb.label('gb_lg')
     fb.op('JFalse', cond=lg, offset='gb_nl')
     mo, gf, pw = (fb.reg(cx.t('f64')) for _ in range(3))
-    for dst, name in ((mo, bks.MO_POST), (gf, bks.GF_POST), (pw, bks.GO_PW)):
+    for dst in (mo, gf, pw):
         fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    ppb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST_B), fx)
+    fb.op('JNull', reg=ppb, offset='gb_pb')
+    fb.op('JNotEq', a=ppb, b=fb.dyn(be), offset='gb_pbd')
+    fb.label('gb_pb')
+    for dst, name in ((mo, bks.MO_POST), (gf, bks.GF_POST)):
         v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, name), fx)
         fb.op('JNull', reg=v, offset='gb_s' + name)
         fb.op('SafeCast', dst=dst, src=v)
         fb.label('gb_s' + name)
+    fb.label('gb_pbd')
+    fb.op('JFalse', cond=fresh, offset='gb_spw')
+    vpw = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW), fx)
+    fb.op('JNull', reg=vpw, offset='gb_spw')
+    fb.op('SafeCast', dst=pw, src=vpw)
+    fb.label('gb_spw')
     _log_ev(fb, b, cx, helpers, 'gomc', [('f', fb.get(ft, 'kind')), ('tgt', be), ('mo', mo), ('gfar', gf), ('gp', pw), ('age', tq), ('sent', sent)])
     fb.label('gb_nl')
     fb.op('JAlways', offset='gb_l')
