@@ -833,6 +833,7 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('Mov', dst=req, src=_ratio(fb, b, SITE_REQ))  # a renegade base or a sietch: SITE_REQ, as at launch (siege-join)
     fb.op('JAlways', offset='owned')
     fb.label('nrb')
+    fb.op('Mov', dst=keepb, src=_ratio(fb, b, SIEGE_KEEP_BAR))  # neutral villages are judged by `sinc` too (heal/siegekeep.py): cut below the keep bar instead of walking in to cancel
     fb.op('JSGte', a=b.field(b.call('ent.Faction.getVillages', fac), 'length'), b=b.const('i32', EARLY_VILLAGES),
           offset='owned')
     fb.op('Mov', dst=req, src=_ratio(fb, b, EARLY_REQ))  # opening (as at launch)
@@ -860,9 +861,10 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, PART_X))
     fb.label('all')
     fb.op('JSGte', a=m, b=q, offset='sgo')
-    # an owned village whose force is all there (no member on the way that reaches the fight: the near stack is the whole force, as
-    # above) and below the keep's bar of their side: waiting changes nothing, `sinc` cancels it on arrival (match 153731: Gur-nun's 14
-    # armies at M / H 0.54 walked in 44 s to be cancelled at fc 46). Leave now, by the same forecast: the armies are free again
+    # a village (owned or neutral; not a main base, sietch, or renegade base) whose force is all there (no member on the way
+    # that reaches the fight: the near stack is the whole force, as above) and below the keep's bar of their side: waiting
+    # changes nothing, `sinc` cancels it on arrival (match 153731: Gur-nun's 14 armies at M / H 0.54 walked in 44 s to be
+    # cancelled at fc 46). Leave now, by the same forecast: the armies are free again
     fb.op('JSLte', a=keepb, b=zero, offset='nocut')
     fb.op('JSGte', a=near, b=un, offset='cutj')
     fb.op('JSGt', a=nsoon, b=zi, offset='nocut')
