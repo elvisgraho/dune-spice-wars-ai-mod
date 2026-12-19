@@ -2,7 +2,7 @@
 
 Victory decisions, pair decisions, CHOAM, Governor, campaigns and declaration bans have local implementations.
 Mod factions generate ordinary trades locally and still defer some incoming decisions to vanilla.
-[Autonomous diplomacy](AUTONOMOUS-DIPLOMACY.md) covers local trade, treaties and voting. [AI-POLICY.md](AI-POLICY.md) describes current behavior and [progress.md](../progress.md) lists open live checks.
+[Autonomous diplomacy](AUTONOMOUS-DIPLOMACY.md) covers remaining local trade work. [AI-POLICY.md](AI-POLICY.md) describes current behavior and [progress.md](../progress.md) lists open live checks.
 
 Every faction must form objectives, change partners, compare routes and finish a match with no provider, sidecar, goals file or log reader running.
 
@@ -23,5 +23,5 @@ failed taxes and parallel progress. Claim stronger play only when comparable mat
 
 ## Unverified design points from the first audit
 
-- Default Conflict is weak evidence of a diversion (`common._bk_split`); compare visible engagement and arrival windows
+- Default Conflict is weak evidence of a diversion (`armyclaims._bk_split`); compare visible engagement and arrival windows
   before discounting a leader's forces.

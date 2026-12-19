@@ -26,13 +26,14 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [TESTBED.md](docs/TESTBED.md): scenarios, unattended matches and log/export formats.
 - [REVERSING.md](docs/REVERSING.md): verified engine facts, hook points and function identities.
 - [AI-POLICY.md](docs/AI-POLICY.md) explains decision ownership, current behavior and known limits.
-- [AI-IMPROVEMENT-PLAN.md](docs/AI-IMPROVEMENT-PLAN.md) proposes the next changes to evaluation, forecasting, military commitments and runtime cost, with archive evidence and verification steps.
+- [AI-IMPROVEMENT-PLAN.md](docs/AI-IMPROVEMENT-PLAN.md): remaining unbuilt items (post-measurement caching, deferred debt-disband cost, refactor guardrails).
 - [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
-- [STRATEGY-FEEDBACK.md](docs/STRATEGY-FEEDBACK.md) proposes how to review four-player decisions and test whether patches improve winning chances.
+- [STRATEGY-FEEDBACK.md](docs/STRATEGY-FEEDBACK.md): remaining unbuilt review joins, sparse instrumentation, and post-pilot win model.
 - [COMBAT-FEEDBACK.md](docs/COMBAT-FEEDBACK.md) proposes how to flag missed attacks automatically and verify captures, liberations, kills and building destruction.
-- [AUTONOMOUS-DIPLOMACY.md](docs/AUTONOMOUS-DIPLOMACY.md) covers autonomous trade, treaty and council decisions.
+- [AUTONOMOUS-DIPLOMACY.md](docs/AUTONOMOUS-DIPLOMACY.md): remaining unbuilt local trade terms/valuation and live checks ([LLM-STEERING.md](docs/LLM-STEERING.md) owns external control).
 - [LLM-STEERING.md](docs/LLM-STEERING.md) is the external control plan for Landsraad votes, exact trades, peace, roleplay and player chat.
-- [STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md) covers the autonomous strategy release gate.
+- [COMBAT-PUSH.md](docs/COMBAT-PUSH.md): remaining unbuilt item 4 (concentration beyond base-kill, gated on items 1–3 live checks).
+- [STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md): autonomous strategy release gate and unverified design points.
 - [strategy/GENERAL.md](docs/strategy/GENERAL.md) and the faction files: game knowledge;
   [DOCTRINE.md](docs/strategy/DOCTRINE.md) and [ARMORY-OPS.md](docs/strategy/ARMORY-OPS.md): unit and gear tables read
   by `rules/doctrine.py`; [CANDIDATES.md](docs/strategy/CANDIDATES.md): ideas that need log evidence first.
@@ -51,6 +52,10 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - LLM steering sidecar: `tools/steer/` (TESTBED "Steered match"). Fast testing key `speed`: TESTBED.
   Mixed play with vanilla AIs: `VANILLA_FACTIONS`, `rules/vgate.py`. Mod compatibility: `rules/opsbrain/kinds.py`,
   `pack_check` in `tools/mod.py`.
+- Capture eligibility, CHOAM thresholds/pricing, visibility separation, order-linked siege forecasts, defense diversion, and coalition `vstrike`/`muster`: `rules/annex/eligibility.py`, `rules/choam.py`, `rules/chstake.py`, `rules/hegfinish.py`, `rules/cost.py`, `rules/forecast.py`, `rules/sdiag.py`, `rules/heal/defdiv.py`, `rules/bkcamp/vstrike.py`, `rules/bkcamp/muster.py`, `tools/bench.py`, `tools/pilotcheck.py`.
+- March membership, contact leave, and group focus: `rules/bkstate.py`, `rules/leave.py`, `rules/focus.py` (AI-POLICY "March membership", "Contact on the march", "Group focus").
+- Autonomous trading, council observation, and v3 requests: `rules/trade.py`, `rules/tradegoods.py`, `rules/council.py`, `rules/cgwar.py`, `rules/ballotreq.py`, `tools/tradeledger.py`, `tools/steer/menus.py`, `tools/steer/requests.py`.
+- Four-player strategy review, economy/assassination joins, and decision records (former `STRATEGY-EVIDENCE.md` deleted): `tools/matchoutcome.py`, `tools/strategyreview.py`, `tools/strategypush.py`, `tools/strategypairs.py`, `tools/strategyagg.py`, `tools/strategyexp.py`, `tools/econjoin.py`, `tools/ownership_report.py`, `rules/opsbrain/assassin.py`.
 
 ## Change and verify AI behavior
 
