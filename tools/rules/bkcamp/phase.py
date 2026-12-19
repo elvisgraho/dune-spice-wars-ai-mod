@@ -821,7 +821,7 @@ def _emit_phase(c):
     fb.label('rg_a')
     fb.op('Mul', dst=rgt, a=dda, b=kkill)
     fb.op('JSLt', a=rgr, b=rgt, offset='rg_m')
-    fb.op('JSLte', a=mm_, b=zero, offset='rg_m')
+    fb.op('JSLte', a=mm_, b=b.const('f64', 0), offset='rg_m')
     mcl3 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=mcl3, src=mc)
     fb.op('JSGte', a=mcl3, b=mm_, offset='rg_mc')

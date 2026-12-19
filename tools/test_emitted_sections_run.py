@@ -404,7 +404,7 @@ class EmittedSectionsRun(unittest.TestCase):
                                          ('ready short', max(kk, BC_GO_NEAR) * da + 1, 0.0, BC_GO_NEAR * da - 1, 1)):
             with self.subTest(why=why):
                 fac, base = Obj(), Obj(life=0.5)
-                p = self.p.setup('_emit_phase', bsc=1.0, mc=1300.0, fac=fac, be=base, ph=2, nph=2, mm_=mm, pm=pm, dda=da, kkill=kk, t=now,
+                p = self.p.setup('_emit_phase', bsc=1.0, mc=mm, fac=fac, be=base, ph=2, nph=2, mm_=mm, pm=pm, dda=da, kkill=kk, t=now,
                                  st=Obj(factions=Arr([fac])))
                 for name, value in ((bks.CAMP_BASE, base), (bks.GO_PW_T, now), (bks.GO_PW, mm if ready is None else ready)):
                     p.maps[p.map_ids[name]][fac] = value

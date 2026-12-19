@@ -311,8 +311,10 @@ def _emit_go(c):
     # fell under it mid-march was dropped from `arr` while the march loop still walked it in, the `arrive` commit (nothing arriving) went in
     # without it and the wave dispatch refused it `skip refill` on the ring (killplan 20261218-070433: `arr` 406k at g2625, 35k at g2655, wave g2675
     # with 7 of 12, the 5 slow ones at su 16-24 %)
+    gmm = fb.reg(cx.t('bool'))
     bks.march_member(fb, b, cx, y, 'gr_mk', 'gr_en', be=be, fac=fac)
     fb.label('gr_mk')
+    fb.op('Bool', dst=gmm, value=True)
     # a marcher in the campaign's own en-route strike (strike.py pass 3, map `strc`) is still a committed marcher of this go:
     # `_ready_gate` rejects `striking == True` as `hold`, which zeroed GO_PW / GO_PW_NOW / GO_PW_ARR and triggered false `kabort`
     # / premature solo commits (matching `gz_mk` / `raze.py` `strc` bypass)
@@ -325,6 +327,7 @@ def _emit_go(c):
     fb.op('Mov', dst=gwhy, src=fb.string('starved'))
     fb.op('JAlways', offset='gr_sk')
     fb.label('gr_en')
+    fb.op('Bool', dst=gmm, value=False)
     _ready_gate(fb, b, cx, helpers, orders, y, t, gwhy, 'gr_sk', refill=True, worm='gr_wm', be=be)
     fb.label('gr_rg')
     fb.op('JSLte', a=gmyw, b=gmtr, offset='gr_mw')
@@ -340,12 +343,10 @@ def _emit_go(c):
     # armies pulled off `(apx, apy)` within `BC_APPROACH + 60` of B, count as present on the ring (`gprs`), not stuck in `gr_ar`
     # where `gprs == 0` fires `go_nr` / `kabort` and blocks `kstrike` (194701: 7-11 armies inside 80 of B, sup 463-720k, ring 0-70k).
     # Non-marchers still waiting at staging or a foothold beyond `BC_KS_RING + BC_KS_AT` still go to `gr_ar`.
-    gbd_ = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=gbd_, src=b.call('ent.Entity.getDistTo', y, be))
-    fb.op('JSLte', a=gbd_, b=b.const('f64', BC_KS_RING + BC_KS_AT), offset='gr_ry')
-    fb.op('JSGt', a=gbd_, b=b.const('f64', BC_APPROACH + 60), offset='gr_ar')
-    bks.march_member(fb, b, cx, y, 'gr_ry', 'gr_fb', be=be, fac=fac)
-    fb.label('gr_fb')
+    fb.op('Mov', dst=gdq, src=b.call('ent.Entity.getDistTo', y, be))
+    fb.op('JSLte', a=gdq, b=b.const('f64', BC_KS_RING + BC_KS_AT), offset='gr_ry')
+    fb.op('JSGt', a=gdq, b=b.const('f64', BC_APPROACH + 60), offset='gr_ar')
+    fb.op('JTrue', cond=gmm, offset='gr_ry')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset='gr_ry')
     fb.op('JAlways', offset='gr_ar')
     fb.label('gr_np')  # no strike point: the ring is the base's surroundings
@@ -449,12 +450,13 @@ def _emit_go(c):
     # our dispatch-ready go power (`gpw`: every army in `garr` that passed `_ready_gate` above, wherever it stands),
     # posted each pass (maps `bcgp` / `bcgpt` faction -> power / time; read by gobasis.py, phase.py `p_rearm`, screen.py)
     bcgp, bcgpt = _global_map(fb, b, cx, bks.GO_PW), _global_map(fb, b, cx, bks.GO_PW_T)
-    b.call('haxe.ds.ObjectMap.set', bcgp, fb.dyn(fac), fb.dyn(gpw))
-    b.call('haxe.ds.ObjectMap.set', bcgpt, fb.dyn(fac), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, GO_PW_B), fb.dyn(fac), fb.dyn(be))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_NOW), fb.dyn(fac), fb.dyn(gprs))  # ready power only
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_ARR), fb.dyn(fac), fb.dyn(gparr))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_SUP), fb.dyn(fac), fb.dyn(gsup))
+    dfac_ = fb.dyn(fac)
+    b.call('haxe.ds.ObjectMap.set', bcgp, dfac_, fb.dyn(gpw))
+    b.call('haxe.ds.ObjectMap.set', bcgpt, dfac_, fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, GO_PW_B), dfac_, fb.dyn(be))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_NOW), dfac_, fb.dyn(gprs))  # ready power only
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_ARR), dfac_, fb.dyn(gparr))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_PW_SUP), dfac_, fb.dyn(gsup))
     # wave armies of this go still in the campaign area (`bcsw`): the trade's armies-gone count (phase.py `kitend`)
     kwn, kwq, kwk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kwn, src=zero)
@@ -934,11 +936,13 @@ def _emit_go(c):
     fb.op('SafeCast', dst=gwk, src=dpv)
     fb.op('Sub', dst=gdep, a=kdue, b=gwk)
     fb.label('dp_d')
-    dpab = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_APPR_B), fb.dyn(fac))
+    dpap = _global_map(fb, b, cx, bks.GO_APPR)
+    dpapb = _global_map(fb, b, cx, GO_APPR_B)
+    dpab = b.call('haxe.ds.ObjectMap.get', dpapb, fb.dyn(fac))
     fb.op('JNull', reg=dpab, offset='dp_ab')
     fb.op('JNotEq', a=dpab, b=fb.dyn(be), offset='dp_n')
     fb.label('dp_ab')
-    dpa = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_APPR), fb.dyn(fac))
+    dpa = b.call('haxe.ds.ObjectMap.get', dpap, fb.dyn(fac))
     fb.op('JNull', reg=dpa, offset='dp_n')
     fb.op('SafeCast', dst=gev, src=dpa)
     fb.op('JSLt', a=gev, b=gt, offset='dp_n')
@@ -959,13 +963,12 @@ def _emit_go(c):
     fb.op('JNull', reg=dpfs, offset='dp_sl')
     dpk = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=dpk, src=b.const('i32', 0))
-    dpap = _global_map(fb, b, cx, bks.GO_APPR)
     b.loop_head('dpl')
     fb.op('JSGte', a=dpk, b=b.field(dpfs, 'length'), offset='dp_sl')
     dpf = b.call('hl.types.ArrayObj.getDyn', dpfs, dpk)
     fb.op('Incr', dst=dpk)
     bks.same_base(fb, b, cx, dpf, be, 'dpl')
-    dpfb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_APPR_B), dpf)
+    dpfb = b.call('haxe.ds.ObjectMap.get', dpapb, dpf)
     fb.op('JNull', reg=dpfb, offset='dpl_b')
     fb.op('JNotEq', a=dpfb, b=fb.dyn(be), offset='dpl')
     fb.label('dpl_b')

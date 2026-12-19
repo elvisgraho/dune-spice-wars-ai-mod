@@ -63,10 +63,11 @@ class GoStrcAndNearBaseRingTests(unittest.TestCase):
                 marchers=(), strc=(), striking_set=()):
         fac = fac if fac is not None else Obj(kind='Fremen')
         leader = Obj(kind='Atreides')
-        base = Obj(posx=0.0, posy=0.0, owner=leader)
+        base = Obj(posx=0.0, posy=0.0, owner=leader, mainBase=True)
         p = _fresh()
         m = p.map_ids
         p.maps[m[bks.GO]][base] = gt
+        p.maps[m[bks.PHASE]][base] = 2
         for a in marchers:
             a['owner'] = fac
             p.maps[m[bks.MARCH_GO]][a] = gt
@@ -127,7 +128,7 @@ class GoStrcAndNearBaseRingTests(unittest.TestCase):
 
     def test_1b_raze_dr_wv_ok_launches_near_base_armies_into_wave(self):
         fac = Obj(kind='Fremen')
-        base = Obj(posx=0.0, posy=0.0)
+        base = Obj(posx=0.0, posy=0.0, mainBase=True)
         gt = 5415.0
         for name, army, is_marcher, want in (
             ('inside ring radius off ap', Obj(posx=0.0, posy=120.0, owner=fac), False, 'dr_sp'),
@@ -138,6 +139,7 @@ class GoStrcAndNearBaseRingTests(unittest.TestCase):
                 p = _fresh()
                 m = p.map_ids
                 p.maps[m[bks.GO]][base] = gt
+                p.maps[m[bks.PHASE]][base] = 2
                 if is_marcher:
                     p.maps[m[bks.MARCH_GO]][army] = gt
                     p.maps[m[bks.MARCH_BASE]][army] = base
@@ -357,6 +359,7 @@ class RazeHopAdmitAndMusterCfholdTests(unittest.TestCase):
         ok_idx = [c.name.resolve(cx.code) for c in cx.code.types[rt].definition.constructs].index('Success')
         by_name = {
             'ent.Entity.getActionDesc': lambda e: None,
+            'ent.MobileEntity.get_pathGrid': lambda e: None,
             'ent.Zone.getCenter': lambda z: z.get('center'),
             'ent.Entity.doAction': lambda *a: (ok_idx, ()),
         }
@@ -393,6 +396,7 @@ class SdropBasekillAndVictoryAsmTests(unittest.TestCase):
         leader['mainBases'] = [base]
         p = _fresh()
         m = p.map_ids
+        p.maps[m[bks.PLAN_LEVEL]][fac] = 2
         p.maps[m[bks.V_TGT]][fac] = leader
         p.maps[m[bks.CAMP_BASE]][fac] = base
         p.maps[m[bks.PHASE]][base] = 2

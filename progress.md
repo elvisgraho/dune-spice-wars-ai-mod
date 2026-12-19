@@ -6,7 +6,12 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 
 ## Status
 
-- 19 December [LLM steering](docs/LLM-STEERING.md): **All 6 phases implemented and verified offline + live smoke** (`bcheck` 0 issues both boots at 477 funcs / 371,762 ops, 405/405 Wave B + 406/406 Wave A tests OK; live `normal` `20261219-194701` (`4b07312`): HEALTH OK, 0 exceptions/traps, 136,405/136,405 core contracts `invalid=0`, 17.9 min / `×6.5`, `gcap {rq: 7, cmd: 63, v: 4}`, `gfar-mobilize` reached `muster`/`go` on both `Tabr` (`gather arr=782k`) and `Arrakeen`, `dlead 28/28` refused, CF-4 `probable_miss=0`; live interactive human/provider fulfillment checks remain next):
+- **Base-kill conversion fix wave (built & offline-verified, pending live `killplan` + `normal` match; `namecheck` 0 issues, `bcheck` 0 issues both boots at 477 funcs / 373,211 ops, 303/303 unit tests OK):**
+  - **`bkcamp/go.py`, `gobasis.py`, `phase.py`, `raze.py`, `muster.py`, `ring.py`, `screen.py`, `sdrop.py`, `victory.py` (`b2245e7`):** Fixed `go.py` `strc` zeroing `GO_PW`/`gprs`, `gprs`/`dr_wv_ok` ring-only blind spot excluding near-base armies (`kstrike` had fired 0/13 on Dec 19), stale cross-base `GO_PW`/`GO_APPR` posts (`GO_PW_B`/`GO_APPR_B`), `kring` non-sand preference (`ring.py`), multi-member Phase 1 `mm_` vs `mc` deadlock + `keta` `same_base`/`areAtWar` filter (`phase.py`), `raze.py` `_route_move` hop `_march_admit`, `muster.py` `cfhold` `ffv` bypass, `sdrop.py` pre-/post-strike base-kill timing, and `victory.py` overdue `asm` clamp (`test_bkcamp_kill_conversion.py`).
+  - **`focus.py`, `strike.py`, `leave.py`, `heal/picks.py`, `heal/retreat.py` (`27c828d`):** Gated campaign focus and `ArmySiege(be)` on active `bks.STRIKE`, capped `focus` enemy distance at `BK_ENGAGE_R=70` and fixed `fgrp end` on empty groups, stopped `strike.py`/`leave.py` from pulling pre-commit ring armies into base guns, and un-gated `bks.march_member` Resupply/supply-penalty immunity from the 8 s `CLAIMED` TTL (`test_focus_and_march_guards.py`).
+  - **`opsbrain/buying.py`, `ballotviews.py`, `cgwar.py` (`2d71be9`):** Restored pre-`kit_due` `KIT_KEEP`/`KIT_NEED` Intel reserve (`526257a` regression, keeping `MCeaseFire` spared when `due=False`), suppressed ephemeral DMZ/racer peace credit in `aimod_cgwar`, and penalized Diplomatic Congresses votes that end an active coalition assault (`test_kit_reserve_and_congress.py`).
+  - **`join.py`, `strategypush.py`, `tasks.py`, `solcarry.py` (`d643906`):** Enabled `sengcut` (`SIEGE_KEEP_BAR`) on neutral villages + `rc='sinc'` recognition in `strategypush.py`, yielded distant non-main-base `Defense` and fixed `Patrol` `capyield -> capconflict` fall-through in `tasks.py`, and prioritized non-defending cuts ahead of threatened village defenders in `solcarry.py` (`test_siege_capture_disband.py`).
+- 19 December [LLM steering](docs/LLM-STEERING.md): **All 6 phases implemented and verified offline + live smoke** (`bcheck` 0 issues both boots at 477 funcs / 371,762 ops, 405/405 Wave B + 406/406 Wave A tests OK; live `normal` `20261219-194701` (`4b07312`): HEALTH OK, 0 exceptions/traps, 136,405/136,405 core contracts `invalid=0`, 17.9 min / `×6.5`, `gcap {rq: 7, cmd: 63, v: 4}`, `gfar-mobilize` reached `muster`/`go` on both `Tabr` (`gather arr=782k`) and `Arrakeen`, `dlead 28/28` refused, CF-4 `probable_miss=0`; live interactive human/provider checks deferred for later):
   - **Phase 1 (`f038ee2`):** Schema-declared integer normalization (`tools/steer/normalize.py`) across live/replay/catch-up, >4 MB backward `gsess` catch-up, single-pass menu reading, frozen immutable menu snapshots & deadline capping, explicit `adopt_session` with per-slot `baseRevision` reset and stale-session rejection under lock, 4,096-byte `CapacityError`, `conversation_rev`, ack-gated cancellation, v4 `command` envelope (`test_llm_p1_delivery.py`).
   - **Phase 2 (`586dcf5`):** v4 `command` slot (`goalcmd`, `gcap.cmd` bit 1 = `pledgeVote`) in `rules/goals.py` + `rules/councilpledge.py` (`council.py` 1,293 lines, `councilsteer.py`, `ballotreq.py`): pre-opening registration, `EResolutionChoice` identity matching, snapshot/restore + discretionary reclaim, multi-pass protection & `maxInfluence` enforcement, v3 conflict guard, commit/close `getPlayerVoteDetails` verification (`test_llm_p2_voting.py`).
   - **Phase 3 (`7d3fa44`, `6bc5ea4`):** v4 `quoteTrade` (bit 2, read-only exact Normal resource quote with War/leader warnings & `TR_RESV`+`CN_PLG` accounting) and `commitTrade` (bit 4, 1-turn send or single-use reversed incoming preapproval) in `rules/tradepledge.py` (1,294 lines), `aimod_tcmd` reconciliation/send ahead of autonomous trade in `behave.py`, directed-pair settlement receipts (`TR_RCPT` with full float `ot` & monotonic `att`), and single-decision `dipobs` `dlead` bypass (`TR_AUTH`; `test_llm_p3_trade.py`).
@@ -89,23 +94,13 @@ Last checked against archives: `20261217-221611` (build 5930df2, killplan), `211
 
 ## Open: seen live and wrong (rows contradict the fix)
 
-- `182515` (normal, 07c724c), found and not built (the loop stopped 2026-12-18 at the user's word):
-  (b) Diplomatic Congresses ballot `ballotviews._judge_congress` credits +16 per war a win ends, though the voter's own `dmz`
-  / base-kill plan or the winner re-declares it at the grace end: Fremen paid 60 (g2401, re-declared g2735 by its `dmz`) and
-  260 (g5403, Harkonnen-Atreides and Harkonnen-Fremen re-declared ~310 s later), freeing the race leader; (203) failed.
-  (d) `sol-balance` shed Smugglers' Qafdud defence (10 `soldis` g2500) as Harkonnen's campaign on it opened (`bcamp` vd 10
-  g2505, `footgo` g2710); it reads no threat on the village the army holds.
-  (e) Fremen's O-waz Annex g5789 at `sfc` `ta` 354k while `thp` was 835k and Atreides' 1.0-1.35M stack stood ~130 away;
-  `sinc` cancel g5912 with no `sengcut` first ((193) failed); the Gur-nun strike muster fell 590k -> 175k.
+- `182515` (normal, 07c724c), remaining open items (items (b)/(d)/(e)/(i) built above, pending live verification):
   (f) Atreides' finishing Annexes 800+ away (Nunin g6373, Alifras g6662) while Fremen took its Sablat (g6610, `cneed`
   `dm` 876): the finishing bar weighs no home-defence cost.
   (g) No joint strike on the leader: three coalitions g4730-6750, Fremen `footx` why 5 every sample, `vswait` g5715
   K 334k + gc 605k < need 1.22M while pooled P 1.33M sat at 12 places; each member waits on `K + gc >= need` alone.
   (h) Atreides' 14-19 free armies idle in capture mode g4770-5705 (`footx` why 4, Authority 6-108 vs `cm` 262-357).
-  (i) Harkonnen at Odnun. Order 41342 overlapped priority-5 Defense 43087 (4 of 5 armies, L59418).
-  Order 55306 ended via `removeUnit` amid multiple Defense orders (L70053–70085). Trace the removals.
-  Order 68572 ended via `AIOrders.onEvent` on the Diplomatic Congresses peace tick (L91182–91193).
-  Separately, the `afu` `stuck` back-off held g5068-5220 with Authority 438-472 over the 444 need.
+  (i-tail) Separately, the `afu` `stuck` back-off held g5068-5220 with Authority 438-472 over the 444 need.
   (j) Smugglers never scored a Crafts Workshop at Hay-ur after Valuable Trinkets finished (g3069; slot-full /
   `econ._passive_swap` path).
   (k) Influence idle at the cap: Smugglers 46 of 161 snaps from g1800, Harkonnen paid 0 in 11 councils.
