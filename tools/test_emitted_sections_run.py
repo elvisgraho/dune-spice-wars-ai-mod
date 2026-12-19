@@ -95,6 +95,7 @@ class EmittedSectionsRun(unittest.TestCase):
         active, nearer = Obj(), Obj()
         p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, ffc=active, oce=active, ocap=True, ffq=200, ffbd=10, ffv=nearer, ffst=False, ffth=False,
                          fac=Obj(), be=Obj(posx=900, posy=0), ffms=235.0, ffrc=False)
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0), world=Obj()))
         self.reaches(p, 'ffl_pick', {'ffl', 'ffl_d'})
 
     def test_muster_power_test_runs_per_candidate(self):

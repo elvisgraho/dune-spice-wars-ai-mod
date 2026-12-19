@@ -29,7 +29,7 @@ import unittest
 
 from campaign_probe import Obj, Probe
 from rules import bkstate as bks
-from rules.thresholds import MILITARY, SD_OP, T_STRUCT
+from rules.thresholds import MILITARY, SD_CHECK, SD_OP, T_STRUCT
 
 
 class Arr(list):
@@ -214,7 +214,7 @@ class SdropFootholdAndPrepTests(unittest.TestCase):
         cx = p.frame['cx']
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=500.0)))
         p.handlers.update(self._sdrop_handlers(cx, complete=[], started=[Obj(id=SD_OP)]))
-        p.regs[0] = mil
+        p.regs.update({0: mil, 1: float(SD_CHECK)})
         self.assertEqual(p.run(0, {'end'}), 'end')
         self.assertEqual(p.maps[p.map_ids[bks.DROP_PREP]].get(fac), 500.0)
         self.assertNotIn(fac, p.maps[p.map_ids[bks.DROP_HELD]])
@@ -237,7 +237,7 @@ class SdropFootholdAndPrepTests(unittest.TestCase):
                 p.maps[p.map_ids[bks.FOOT_CLAIM]][fv] = fac
                 p.maps[p.map_ids[bks.FOOT_CLAIM_T]][fv] = 595.0
                 p.handlers.update(self._sdrop_handlers(cx, complete=[Obj(id=SD_OP, hasBeenUsed=False)]))
-                p.regs[0] = mil
+                p.regs.update({0: mil, 1: float(SD_CHECK)})
                 self.assertEqual(p.run(0, {'end'}), 'end')
                 self.assertEqual([r for r in p.logs if r.get('e') == 'trap'], [])
                 casts = [r for r in p.logs if r.get('e') == 'sdrop' and r.get('act') == 'cast' and r.get('why') == 'foot']
@@ -267,7 +267,7 @@ class SdropFootholdAndPrepTests(unittest.TestCase):
         p.maps[p.map_ids[bks.FOOT_CLAIM_T]][fv] = 695.0
         p.handlers.update(self._sdrop_handlers(cx, complete=[Obj(id=SD_OP, hasBeenUsed=False)]))
         p.handlers[p.frame['land']] = lambda f, e: 400.0
-        p.regs[0] = mil
+        p.regs.update({0: mil, 1: float(SD_CHECK)})
         self.assertEqual(p.run(0, {'end'}), 'end')
         self.assertNotIn(fac, p.maps[p.map_ids[bks.DROP_LOCK]])
         self.assertEqual(p.maps[p.map_ids[bks.DROP_FREE]].get(fac), 700.0)
