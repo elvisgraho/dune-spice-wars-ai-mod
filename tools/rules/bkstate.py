@@ -186,6 +186,9 @@ DROP_CAMP = 'sdcamp'   # faction -> last sdrop pass that held a ready Supply Dro
                        # writes it; the campaign's supply projection `shared._drop_credit` reads it within SD_FRESH)
 DROP_HELD = 'sdhd'     # faction -> last sdrop pass that found a complete, unused Supply Drop (whatever it is locked to): the muster's
                        # entry projection counts it, because the reservation (`sdcamp`) only starts once the muster has begun
+DROP_PREP = 'sdpr'     # faction -> last sdrop pass that found a Supply Drop started (in preparation, <= ~60 s to ready):
+                       # `_drop_credit(prep=True)` counts it in `full=True` reach projections (Pm / gfar / _foot_reach) so renewing a drop
+                       # does not cliff-drop Pm during phase 0/1; actual go dispatch (`full=False`) still requires a complete drop
 
 # ---- the per-faction campaign target (docs/AI-POLICY.md "Campaign target"). The enemy faction is the faction's own victory
 # decision (`V_TGT`, read through common `_bk_target`); these two name the exact base and the generation.

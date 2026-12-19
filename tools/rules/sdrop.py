@@ -42,6 +42,8 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 from rules.opsbrain.loadouts import ops_scores
+from rules.bkcamp.vleg import BC_VIL_ARR
+from rules.bkcamp.muster import FF_CLAIM_T
 from rules.vgate import vanilla_gate
 
 ENGAGE = 4  # AIOrder.phase Engage (common: REGROUP 3, ACTION 5)
@@ -84,6 +86,50 @@ def _ready_drops(fb, b, cx, fac, none):
     return nd
 
 
+def _started_drop(fb, b, cx, fac, yes):
+    """Jump to `yes` when faction `fac` has a Supply Drop started (in preparation); else fall through."""
+    u = _uid('sdp')
+    zi = b.const('i32', 0)
+    mm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=mm, offset=u + 'd')
+    gsm = cx.fn('logic.faction.MissionManager.getStartedMissions')
+    fnull = fb.reg(cx.code.types[gsm.type.value].definition.args[1].value)
+    fb.op('Null', dst=fnull)
+    ops = b.call('logic.faction.MissionManager.getStartedMissions', mm, fnull)
+    fb.op('JNull', reg=ops, offset=u + 'd')
+    i = fb.reg(cx.t('i32'))
+    sdop = fb.dyn(fb.string(SD_OP))
+    fb.op('Mov', dst=i, src=zi)
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=i, b=b.field(ops, 'length'), offset=u + 'd')
+    m = b.cast(b.call('hl.types.ArrayObj.getDyn', ops, i), 'logic.faction.Mission')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=m, offset=u + 'l')
+    mid = b.field(m, 'id')
+    fb.op('JNull', reg=mid, offset=u + 'l')
+    fb.op('JEq', a=b.call('String.__compare', mid, sdop), b=zi, offset=yes)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
+
+
+def _foot_active(fb, b, cx, fac, t, no):
+    """Return `ent.Entity` register holding `fac`'s active foothold / step capture (`FOOT_ANNEX`, not owned by `fac` yet,
+    fresh `FOOT_CLAIM` by `fac` within `FF_CLAIM_T`), else jump to `no`."""
+    fv = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=fv)
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
+    fb.op('JNull', reg=v, offset=no)
+    fb.op('SafeCast', dst=fv, src=v)
+    fb.op('JNull', reg=fv, offset=no)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', fv), b=fac, offset=no)
+    cl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_CLAIM), fb.dyn(fv))
+    fb.op('JNull', reg=cl, offset=no)
+    fb.op('JNotEq', a=b.cast(cl, 'ent.Faction'), b=fac, offset=no)
+    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_CLAIM_T), fv, t, no)
+    fb.op('JSGte', a=age, b=b.const('f64', FF_CLAIM_T), offset=no)
+    return fv
+
+
 def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
@@ -106,6 +152,13 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     # muster has begun, and the muster begins only when the projection reaches the base; killplan 120610)
     held = _global_map(fb, b, cx, bks.DROP_HELD)
     b.call('haxe.ds.ObjectMap.remove', held, fb.dyn(fac))
+    prep = _global_map(fb, b, cx, bks.DROP_PREP)
+    b.call('haxe.ds.ObjectMap.remove', prep, fb.dyn(fac))
+    _started_drop(fb, b, cx, fac, 'sd_pr_y')
+    fb.op('JAlways', offset='sd_pr_d')
+    fb.label('sd_pr_y')
+    b.call('haxe.ds.ObjectMap.set', prep, fb.dyn(fac), fb.dyn(t))
+    fb.label('sd_pr_d')
     nd = _ready_drops(fb, b, cx, fac, 'nodrop')
     b.call('haxe.ds.ObjectMap.set', held, fb.dyn(fac), fb.dyn(t))
     zi, zero, one_f = b.const('i32', 0), b.const('f64', 0), b.const('f64', 1)
@@ -313,6 +366,15 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
           offset='lo_dn')
     fb.op('JAlways', offset='lo')
     fb.label('lo_dn')
+    # active foothold / step capture (`FOOT_ANNEX` claimed fresh by us): keep our free drop for it (or a leader village)
+    # so an unrelated neutral vanilla trip does not steal the drop while `_village_leg` counts on it
+    fafv = _foot_active(fb, b, cx, fac, t, 'lo_fa')
+    fb.op('JEq', a=ve, b=fafv, offset='lo_fa')
+    fal = _bk_target(fb, b, cx, fac, 'lo_fa2')
+    fb.op('JEq', a=b.field(z, 'owner'), b=fal, offset='lo_fa')
+    fb.label('lo_fa2')
+    fb.op('JAlways', offset='lo')
+    fb.label('lo_fa')
     # need = what an army must still hold at the target: the militia fight (RAID_ARRIVE) and the walk home from it
     tneed = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=tneed, fun=land, arg0=fac, arg1=ve)
@@ -419,6 +481,54 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'fail'), ('why', 'basekill'), ('z', cbz)])
     fb.label('emerg2')
     fb.op('JTrue', cond=rsv, offset='end')  # reserved for the campaign
+    # foothold / step capture drop: `_village_leg` lowers the arrival floor from BC_VIL_ARR to SUP_RESERVE when a free
+    # drop is held, so cast on our active FOOT_ANNEX zone once BC_SD_N+ non-mech armies are within BC_SD_R of it and
+    # at least one is losing supply below BC_VIL_ARR (or <= SD_LOW of max supply)
+    ftv = _foot_active(fb, b, cx, fac, t, 'ft_end')
+    ftz = b.call('ent.Entity.get_zone', ftv)
+    fb.op('JNull', reg=ftz, offset='ft_end')
+    fb.op('JEq', a=b.field(ftz, 'owner'), b=fac, offset='ft_end')
+    ftx = b.call('haxe.ds.ObjectMap.get', sdz, fb.dyn(ftz))
+    fb.op('JNull', reg=ftx, offset='ft_new')
+    fb.op('SafeCast', dst=q, src=ftx)
+    fb.op('JSGt', a=q, b=t, offset='ft_end')  # our drop already runs there
+    fb.label('ft_new')
+    fmy, fmlen = _my_armies(fb, b, fac, 'ft_end')
+    fn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=fn, src=zi)
+    fneed = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fneed, value=False)
+    fk = fb.reg(cx.t('i32'))
+    fae = fb.reg(cx.t('ent.Entity'))
+    fsu, fms, flr = (fb.reg(cx.t('f64')) for _ in range(3))
+    fa = _army_loop(fb, b, fmy, fmlen, fk, 'fta', 'ftad')
+    fb.op('JNotNull', reg=b.field(fa, 'harvestComponent'), offset='fta')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', fa), offset='fta')
+    fb.op('Mov', dst=fms, src=b.call('ent.Army.get_maxSupply', fa))
+    fb.op('JSLte', a=fms, b=zero, offset='fta')
+    fb.op('Mov', dst=fae, src=fa)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fae, ftv), b=b.const('f64', BC_SD_R), offset='fta')
+    fb.op('Incr', dst=fn)
+    fb.op('JFalse', cond=b.call('ent.Army.isLosingSupply', fa), offset='fta')
+    fb.op('Mov', dst=fsu, src=b.call('ent.Army.get_supply', fa))
+    fb.op('JSLte', a=fsu, b=_ratio(fb, b, BC_VIL_ARR), offset='ft_lo')
+    fb.op('SDiv', dst=flr, a=fsu, b=fms)
+    fb.op('JSGt', a=flr, b=_ratio(fb, b, SD_LOW), offset='fta')
+    fb.label('ft_lo')
+    fb.op('Bool', dst=fneed, value=True)
+    fb.op('JAlways', offset='fta')
+    fb.label('ftad')
+    fb.op('JFalse', cond=fneed, offset='ft_end')
+    fb.op('JSLt', a=fn, b=b.const('i32', BC_SD_N), offset='ft_end')
+    fb.op('Mov', dst=z, src=ftz)
+    cast_drop('ft_fail')
+    _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'cast'), ('why', 'foot'),
+                                          ('tgt', ftv), ('n', fb.dyn(fn))])
+    fb.op('JAlways', offset='end')
+    fb.label('ft_fail')
+    _throttle(fb, b, cx, 'sdftf', fac, 30, 'ft_end')
+    _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'fail'), ('why', 'foot'), ('tgt', ftv)])
+    fb.label('ft_end')
     my, mlen = _my_armies(fb, b, fac, 'end')
     best, p, ld, bsup, bld = (fb.reg(cx.t('f64')) for _ in range(5))
     fb.op('Mov', dst=best, src=zero)
@@ -586,6 +696,16 @@ def build_sdrop_trip(cx, helpers, new_ids):
           b=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(own)), offset='tr_dn')
     fb.op('JAlways', offset='end')
     fb.label('tr_dn')
+    # active foothold / step capture: same filter as step 2 so unrelated neutral trips don't steal the free drop
+    tft = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tft, src=b.field(_state(fb, b, cx), 'time'))
+    tfv = _foot_active(fb, b, cx, own, tft, 'tr_fa')
+    fb.op('JEq', a=fb.dyn(b.call('logic.ai.AIOrder.getTarget', ordr)), b=fb.dyn(tfv), offset='tr_fa')
+    tfl = _bk_target(fb, b, cx, own, 'tr_fa2')
+    fb.op('JEq', a=b.field(tz, 'owner'), b=tfl, offset='tr_fa')
+    fb.label('tr_fa2')
+    fb.op('JAlways', offset='end')
+    fb.label('tr_fa')
     # Expiry or a slot cancellation can take the drop between passes, even from a locked trip.
     fb.label('verify')
     _ready_drops(fb, b, cx, own, 'gone')

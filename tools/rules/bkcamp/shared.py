@@ -196,13 +196,27 @@ def _refill_gate(fb, b, cx, a, refill, ok, q=None):
     fb.label(ok)
 
 
-def _drop_credit(fb, b, cx, fac, be, yes):
+def _safe_time(fb, b, cx, dst, no):
+    """Read `$Game.inst.state.time` into f64 register `dst`, jumping to `no` if `$Game` / `inst` / `state` is null."""
+    gw = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gw, **{'global': cx.global_of('$Game')})
+    fb.op('JNull', reg=gw, offset=no)
+    gi = b.field(gw, 'inst')
+    fb.op('JNull', reg=gi, offset=no)
+    gs = b.field(gi, 'state')
+    fb.op('JNull', reg=gs, offset=no)
+    fb.op('Mov', dst=dst, src=b.field(gs, 'time'))
+
+
+def _drop_credit(fb, b, cx, fac, be, yes, *, prep=False):
     """Jump to `yes` when our Supply Drop serves the campaign on base `be`: sdrop holds a ready one reserved for the live
-    campaign (map `sdcamp`, seen within SD_FRESH s) or it already runs on the base's zone (`sdz` expiry still ahead). The
-    one source of truth is rules/sdrop.py, which casts it (campaign trigger) and writes both maps. Falls through otherwise."""
+    campaign (map `sdcamp`, seen within SD_FRESH s), holds any complete drop (`sdhd`), or it already runs on the base's zone
+    (`sdz` expiry still ahead). When `prep=True` (`full=True` reach projections: Pm / gfar / _foot_reach), a Supply Drop already
+    started in preparation (`sdpr`, <= ~60 s to ready) also counts so renewal does not cliff-drop Pm during phase 0/1; actual
+    dispatch (`full=False`) still requires a complete drop. Falls through otherwise."""
     u = _uid('dc')
     t, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    _safe_time(fb, b, cx, t, u + 'n')
     v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_CAMP), fb.dyn(fac))
     fb.op('JNull', reg=v, offset=u + 'z')
     fb.op('SafeCast', dst=q, src=v)
@@ -213,10 +227,17 @@ def _drop_credit(fb, b, cx, fac, be, yes):
     # base, so a projection that ignored the held drop could never start the muster that reserves it (killplan 120610:
     # 66% of P failed the arrival gate for 85 days with ready drops going to trips, no muster, no drop cast)
     v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_HELD), fb.dyn(fac))
-    fb.op('JNull', reg=v, offset=u + 'h')
+    fb.op('JNull', reg=v, offset=u + 'p')
     fb.op('SafeCast', dst=q, src=v)
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSLte', a=q, b=b.const('f64', SD_FRESH), offset=yes)
+    fb.label(u + 'p')
+    if prep:
+        v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_PREP), fb.dyn(fac))
+        fb.op('JNull', reg=v, offset=u + 'h')
+        fb.op('SafeCast', dst=q, src=v)
+        fb.op('Sub', dst=q, a=t, b=q)
+        fb.op('JSLte', a=q, b=b.const('f64', SD_FRESH), offset=yes)
     fb.label(u + 'h')
     z = b.call('ent.Entity.get_zone', be)
     fb.op('JNull', reg=z, offset=u + 'n')
@@ -358,7 +379,7 @@ def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False
     fb.op('Mov', dst=rr, src=b.const('f64', BC_ARR_RING))
     fb.op('Mov', dst=lf, src=_ratio(fb, b, BC_DEP_LIFE))
     fb.op('Mov', dst=fc, src=_ratio(fb, b, BC_ARR_FIGHT_S * SUP_DRAIN_S))
-    _drop_credit(fb, b, cx, fac, bb, u + 'cr')
+    _drop_credit(fb, b, cx, fac, bb, u + 'cr', prep=full)
     fb.op('JAlways', offset=u + 'nc')
     fb.label(u + 'cr')
     fb.op('Bool', dst=cr, value=True)
@@ -492,25 +513,33 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
 
 def _foot_reach(fb, b, cx, helpers, fac, c, be, ms, out):
     """`out` (a bool register) = capturing village `c` puts the base `be` inside the march's reach: the projection of
-    `_arrive_gate(full=True)` for an army of max supply `ms` (an f64 register) standing on our land. The walk off the no-drain
-    ground to the ring is min(`aimod_ndland`(base), the distance of `c` to the base, as `c` becomes our land) - BC_ARR_RING
-    (floored at 0); it costs SUP_U per unit and the army must keep BC_DEP_LIFE life after the dry rest of the walk and the ring fight (`_arrive_gate`). Not `_arrive_gate`'s
-    code (its behavior is unchanged): the same terms, asked of a village not ours yet (killplan 173548: Run-riyah 610 from
-    the base left `gfar` = `po` for 1300 s, Za-iel 447 / Zay-dak 533 put the armies in reach)."""
+    `_arrive_gate(full=True)` for an army of max supply `ms` (an f64 register) standing on our land (with `_drop_credit(prep=True)`
+    matching `_arrive_gate(full=True)`). The walk off the no-drain ground to the ring is min(`aimod_ndland`(base), the distance
+    of `c` to the base, as `c` becomes our land) - rr (BC_DROP_IN with drop credit, else BC_ARR_RING, floored at 0); it costs
+    SUP_U per unit and the army must keep BC_DEP_LIFE life after the dry rest of the walk and the ring fight (`_arrive_gate`)."""
     u = _uid('fr')
-    d, lb, cap = (fb.reg(cx.t('f64')) for _ in range(3))
+    d, lb, cap, rr, fc = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('Mov', dst=rr, src=b.const('f64', BC_ARR_RING))
+    fb.op('Mov', dst=fc, src=_ratio(fb, b, BC_ARR_FIGHT_S * SUP_DRAIN_S))
+    _drop_credit(fb, b, cx, fac, be, u + 'cr', prep=True)
+    fb.op('JAlways', offset=u + 'nc')
+    fb.label(u + 'cr')
+    fb.op('Mov', dst=rr, src=b.const('f64', BC_DROP_IN))
+    fb.op('Mov', dst=fc, src=b.const('f64', 0))
+    fb.label(u + 'nc')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', c, be))
     fb.op('Call2', dst=lb, fun=helpers['ndland'], arg0=fac, arg1=be)
     fb.op('JSLte', a=lb, b=d, offset=u + 'a')
     fb.op('Mov', dst=lb, src=d)
     fb.label(u + 'a')
-    fb.op('Sub', dst=lb, a=lb, b=b.const('f64', BC_ARR_RING))
+    fb.op('Sub', dst=lb, a=lb, b=rr)
     fb.op('JSGte', a=lb, b=b.const('f64', 0), offset=u + 'b')
     fb.op('Mov', dst=lb, src=b.const('f64', 0))
     fb.label(u + 'b')
     fb.op('Mul', dst=lb, a=lb, b=_ratio(fb, b, SUP_U))
     # the shortfall the army may walk dry: (1 - BC_DEP_LIFE) of a day's 50 supply, less the ring fight's drain (`_arrive_gate`)
-    fb.op('Add', dst=cap, a=ms, b=_ratio(fb, b, (1 - BC_DEP_LIFE) * SUP_DRAIN_S * 30 - BC_ARR_FIGHT_S * SUP_DRAIN_S))
+    fb.op('Add', dst=cap, a=ms, b=_ratio(fb, b, (1 - BC_DEP_LIFE) * SUP_DRAIN_S * 30))
+    fb.op('Sub', dst=cap, a=cap, b=fc)
     fb.op('Bool', dst=out, value=True)
     fb.op('JSLte', a=lb, b=cap, offset=u + 'c')
     fb.op('Bool', dst=out, value=False)
