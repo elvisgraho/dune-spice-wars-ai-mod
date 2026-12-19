@@ -25,6 +25,8 @@ BC_LATE_H = LATE_HEG * LATE_KEEP  # hegemony: a leader this far into the race to
                      # P 2.5-3.5 Da, the far members' 0.6-1.2M `gfar` all game) with ONE strike in the match (Fremen 514k, base 99 -> 85); the bars ask a
                      # force that wins in one go, but no faction kills the base on the first try and the damage stays (user: strikes early and repeat)
 BC_HOLD = 20         # s a phase change's condition must hold
+BC_GOHOLD = BC_T * 0.8  # s `kgohold` (2 -> 1) must hold: one confirmation pass (< BC_T for tick jitter), so a failed Mc basis
+                        # returns to muster inside go.py's 2*BC_T+1 pre-departure sync window (11 s) before any member marches solo
 BC_COMMIT = 600      # s: no return to attrition sooner than this after leaving it
 BC_REGROUP = 120     # s of regroup before mustering again
 BC_GO_MAX = 300      # s: a try lasts at most this, then regroup (300: a Raze dead in Waiting gets its drop and a retry) (match 2026-10-24 15:00: one failed try, then go held
@@ -851,6 +853,14 @@ def _emit_phase(c):
     fb.label('p_held')
     fb.op('SafeCast', dst=q, src=cv)
     fb.op('Sub', dst=q, a=t, b=q)
+    # 2 -> 1 (`kgohold`, gobasis.py) must decide inside go.py's 2*BC_T+1 pre-departure sync window (11 s),
+    # before a single member launches `approach` at +15 s and locks out `gobasis` (163040 g5415-5430):
+    # one confirmation pass (`BC_GOHOLD`) instead of BC_HOLD (20 s).
+    fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset='p_hb')
+    fb.op('JNotEq', a=nph, b=b.const('i32', 1), offset='p_hb')
+    fb.op('JSLt', a=q, b=b.const('f64', BC_GOHOLD), offset='act')
+    fb.op('JAlways', offset='p_set')
+    fb.label('p_hb')
     fb.op('JSLt', a=q, b=b.const('f64', BC_HOLD), offset='act')
     fb.label('p_set')
     b.call('haxe.ds.ObjectMap.remove', bccs, fb.dyn(be))

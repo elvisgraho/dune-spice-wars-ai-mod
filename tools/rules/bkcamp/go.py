@@ -13,8 +13,6 @@ BC_AP_STEP = 25      # strike point: the staging -> base line sampled this often
 BC_APPROACH = 250    # go: the strike point this far from the base (outside its guns, range 80), on our staging side;
                      # match 35: every Raze from 150 died InvalidRallySlots (the base's buildings leave no free
                      # slots), from 241-332 (matches 33 / 34) they reached Action
-BC_RZ_MIN = 200      # a Raze takes no army nearer the base than this (its rally slots would sit among the buildings)
-BC_RZ_SUP = 0.6      # ... nor one below this supply share (vanilla: path cost <= 0.7 x the lowest army's supply)
 BC_RING_K = 1.0      # the go strikes once the members' ready power >= this x D ...
 BC_RING_M = 0.7      # ... or >= this x the strongest member's M (most of the mustered force at the strike points) ...
 BC_KS_DA_K = 0.6     # ... or the ring's power >= this x Da = D - Dg (the defender's armies; the guns only reach inside 80, the ring stands at 100). Match 141526: the Atreides
@@ -108,9 +106,10 @@ def _emit_go(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(fac), fb.dyn(gt))  # heal.py's wave test
     bcl = _global_map(fb, b, cx, bks.LAUNCH)
     fb.label('go_new')
-    garr, rarr = _new_array(fb, b, cx), _new_array(fb, b, cx)
-    gprs = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=gprs, src=b.const('f64', 0))
+    garr = _new_array(fb, b, cx)
+    gprs, gpw = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=gprs, src=zero)
+    fb.op('Mov', dst=gpw, src=zero)  # member's dispatch-ready go power (`bcgp`), wherever the army stands
     # logging: this member's armies counted at / near the ring, and of them inside the guns
     gpn, gp80 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=gpn, src=b.const('i32', 0))
@@ -246,7 +245,11 @@ def _emit_go(c):
     fb.op('JSLte', a=gcq, b=b.const('f64', BC_CLAIM_KEEP), offset='ga_in')
     fb.label('ga_ncm')
     fb.op('JNull', reg=stg, offset='ga')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, stg), b=b.const('f64', BC_STAGE_AT + 50), offset='ga')
+    # same staging circle as numbers.py (`inm`): within `gcr` of B and on the staging side (`gcr - 50` of `stg`)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, be), b=gcr, offset='ga')
+    gsc = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=gsc, a=gcr, b=b.const('f64', 50))
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, stg), b=gsc, offset='ga')
     fb.label('ga_in')
     # an army in another order of priority >= BC_PRIO stays out: vanilla addOrder returns null for the whole order
     # when any of its armies is (AIOrders.addOrder busyUnits; match 2026-10-24 20:02: 5 Smugglers fights and a 4-army
@@ -323,6 +326,7 @@ def _emit_go(c):
     fb.label('gr_mw')
     gqx = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=gqx, fun=pw, arg0=y)
+    fb.op('Add', dst=gpw, a=gpw, b=gqx)  # member's dispatch-ready go power (`bcgp`): every ready campaign army, at staging or marching
     fb.op('JFalse', cond=apok, offset='gr_np')
     _dist2(fb, b, y, apx, apy, gdq, gsq2)
     fb.op('JSGt', a=gdq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gr_ar')
@@ -412,55 +416,21 @@ def _emit_go(c):
     _dist2(fb, b, ye, apx, apy, grx, gry)
     fb.op('JSGt', a=grx, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='ga_low')
     fb.label('ga_ring')
-    # a Raze never takes an army inside B's own zone (vanilla rallies a structure attack outside the target's zone and
-    # searched back out: match 34, Fremen's 1-army Razes at the ring's inner edge died InvalidRallySlots 4 x in 7 s;
-    # match 32, 17 x). Fights (army targets) have no such rally: they keep it
-    gin = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=gin, value=False)
-    fb.op('JEq', a=b.call('ent.Entity.get_zone', ye), b=b.call('ent.Entity.get_zone', be), offset='ga_zi')
-    # ... and only from the strike point (our land's edge: vanilla rallies there; an army nearer the base walks back
-    # to it first and its path is priced from where it stands)
-    fb.op('JFalse', cond=apok, offset='ga_zp')
-    gzx, gzy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    _dist2(fb, b, ye, apx, apy, gzx, gzy)
-    fb.op('JSGt', a=gzx, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='ga_zi')
-    fb.label('ga_zp')
-    fb.op('JSLt', a=b.call('ent.Entity.getDistTo', ye, be), b=b.const('f64', BC_RZ_MIN), offset='ga_zi')
-    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', y), b=b.const('f64', 0), offset='ga_zo')
-    fb.op('JSGte', a=b.call('ent.Army.get_supply', y), b=b.call('ent.Army.get_maxSupply', y), offset='ga_zo')
-    gzs = fb.reg(cx.t('f64'))
-    fb.op('SDiv', dst=gzs, a=b.call('ent.Army.get_supply', y), b=b.call('ent.Army.get_maxSupply', y))
-    fb.op('JSGte', a=gzs, b=_ratio(fb, b, BC_RZ_SUP), offset='ga_zo')
-    fb.label('ga_zi')
-    fb.op('Bool', dst=gin, value=True)
-    fb.label('ga_zo')
-    gsr = _supply_share(fb, b, cx, y, 'ga_ok')
+    gsr = _supply_share(fb, b, cx, y, 'ga')
     fb.op('JSLte', a=gsr, b=zero, offset='ga_ls')
-    fb.op('JAlways', offset='ga_ok')
+    fb.op('JAlways', offset='ga')
     fb.label('ga_ls')
     fb.op('Incr', dst=nlsp)
     fb.label('ga_low')
     fb.op('Incr', dst=nlow)
-    fb.op('JAlways', offset='ga')
-    fb.label('ga_ok')
-    fb.op('JTrue', cond=gin, offset='ga')
-    b.call('hl.types.ArrayObj.push', rarr, fb.dyn(y))
     fb.op('JAlways', offset='ga')
     fb.label('gad')
     # prefer the slowest walk among ready armies (`gmtr`), falling back to `gmt` only when none are ready yet
     fb.op('JSLte', a=gmtr, b=zero, offset='et_rg')
     fb.op('Mov', dst=gmt, src=gmtr)
     fb.label('et_rg')
-    # our go power (the armies that pass the supply filter), posted each pass (maps `bcgp` / `bcgpt` faction ->
-    # power / time)
-    gpw, gpq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=gpw, src=zero)
-    gpk = fb.reg(cx.t('i32'))
-    gpa = _army_loop(fb, b, rarr, b.field(rarr, 'length'), gpk, 'gp', 'gpd')
-    fb.op('Call1', dst=gpq, fun=pw, arg0=gpa)
-    fb.op('Add', dst=gpw, a=gpw, b=gpq)
-    fb.op('JAlways', offset='gp')
-    fb.label('gpd')
+    # our dispatch-ready go power (`gpw`: every army in `garr` that passed `_ready_gate` above, wherever it stands),
+    # posted each pass (maps `bcgp` / `bcgpt` faction -> power / time; read by gobasis.py, phase.py `p_rearm`, screen.py)
     bcgp, bcgpt = _global_map(fb, b, cx, bks.GO_PW), _global_map(fb, b, cx, bks.GO_PW_T)
     b.call('haxe.ds.ObjectMap.set', bcgp, fb.dyn(fac), fb.dyn(gpw))
     b.call('haxe.ds.ObjectMap.set', bcgpt, fb.dyn(fac), fb.dyn(t))

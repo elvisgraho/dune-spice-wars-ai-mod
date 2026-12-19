@@ -37,13 +37,21 @@ def emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t):
     done = u + 'd'
     fb.op('JNull', reg=apz, offset=done)
     fb.op('JNull', reg=ld, offset=done)
-    _throttle(fb, b, cx, 'bcscr', fac, BC_SCR_T, done)
+    # refresh the column's own power every pass (not behind the 20 s village-scan throttle): on pass 1 of a go `GO_PW` has not
+    # been posted yet (fall back to `MO_POST`), and pass 2 updates `bcsrz` once `go.py` posts `GO_PW` before departure
     own = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=own, src=b.const('f64', 0))
     ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW), fb.dyn(fac))
-    fb.op('JNull', reg=ov, offset=u + 'o')
+    fb.op('JNull', reg=ov, offset=u + 'mo')
     fb.op('SafeCast', dst=own, src=ov)
+    fb.op('JSGt', a=own, b=b.const('f64', 0), offset=u + 'o')
+    fb.label(u + 'mo')
+    mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.MO_POST), fb.dyn(fac))
+    fb.op('JNull', reg=mv, offset=u + 'o')
+    fb.op('SafeCast', dst=own, src=mv)
     fb.label(u + 'o')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcsrz'), fb.dyn(fac), fb.dyn(own))
+    _throttle(fb, b, cx, 'bcscr', fac, BC_SCR_T, done)
     bz = fb.reg(cx.t('ent.Zone'))
     fb.op('Mov', dst=bz, src=b.call('ent.Entity.get_zone', be))
     blk, vmp = _fresh_map(fb, b, cx), _fresh_map(fb, b, cx)
@@ -85,7 +93,7 @@ def emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t):
     b.call('haxe.ds.ObjectMap.set', vmp, fb.dyn(sz), fb.dyn(se))
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'e')
-    for name, val in (('bcsrb', blk), ('bcsrv', vmp), ('bcsrz', own), ('bcsrd', apz), ('bcsrt', t)):
+    for name, val in (('bcsrb', blk), ('bcsrv', vmp), ('bcsrd', apz), ('bcsrt', t)):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fb.dyn(fac), fb.dyn(val))
     fb.label(done)
 

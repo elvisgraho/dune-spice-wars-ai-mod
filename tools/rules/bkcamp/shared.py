@@ -627,9 +627,10 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     rows were Annex sieges of neutral villages 530-1260 from the base, with its armies at 310-550 supply) is taken out of
     that order (`_take_army`: the order's other armies keep it) once every other test here has passed, and the caller's claim
     follows. A siege of the base owner's own village is never taken (it serves the plan), nor an order of priority BC_PRIO or
-    more, nor any other order type. The count call (`worm` given) never takes."""
+    more, nor any other order type. The count call (`worm` given) counts takeable orders as ready without taking them."""
     u = _uid('rg')
-    take = refill and worm is None and be is not None
+    can_take = refill and be is not None
+    take = can_take and worm is None
     tk = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=tk, value=False)
     oo = fb.reg(cx.t('logic.ai.AIOrder'))
@@ -641,9 +642,10 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     _foreign_order(fb, b, cx, orders, army, u + 'bz', ot, oo)
     fb.op('JAlways', offset=u + 'od')
     fb.label(u + 'bz')
-    if take:
+    if can_take:
         _takeable(fb, b, cx, army, ot, oo, be, u + 'nt')
-        fb.op('Bool', dst=tk, value=True)
+        if take:
+            fb.op('Bool', dst=tk, value=True)
         fb.op('JAlways', offset=u + 'od')
     fb.label(u + 'nt')
     b.call('haxe.ds.ObjectMap.set', bom, fb.dyn(army), fb.dyn(ot))

@@ -6,12 +6,13 @@ an army of the go has been sent, the go's basis is the power its members can sen
 reach test and the supply filter), read every pass against the same bar that started it."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
+from rules.bkcamp.shared import BC_T
 
 
 def build_gobasis(cx, helpers):
     """aimod_gobasis(be, log) -> the sum of the fresh `bcgp` posts of the factions bound to `be` in this go; -1 when no reading stands (no go, a member
-    has sent armies in this go, or no member has posted since the go time). `log`: one `gomc` row per member (its Mc post `mo`, its gfar power, its go
-    power, the post's age, whether it sent): the reading of what the go started on."""
+    has sent armies in this go, no fresh post since the go time, or an active level-2 at-war member has not posted yet inside the first 2 * BC_T s).
+    `log`: one `gomc` row per member (its Mc post `mo`, its gfar power, its go power, the post's age, whether it sent): the reading of what the go started on."""
     fb = FB(cx, [cx.t('ent.Entity'), cx.t('bool')], cx.t('f64'))
     b = B(fb)
     be, lg = 0, 1
@@ -26,17 +27,22 @@ def build_gobasis(cx, helpers):
     fb.op('Mov', dst=now, src=b.field(st, 'time'))
     fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=fs, offset='end')
+    ow = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=ow, src=b.call('ent.Entity.get_owner', be))
+    lv_m = _global_map(fb, b, cx, bks.PLAN_LEVEL)
     fb.op('Mov', dst=sm, src=b.const('f64', 0))
-    nfr, k = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    nfr, k, li = (fb.reg(cx.t('i32')) for _ in range(3))
     fb.op('Mov', dst=nfr, src=b.const('i32', 0))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
-    sent, anys = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    sent, anys, miss = (fb.reg(cx.t('bool')) for _ in range(3))
     fb.op('Bool', dst=anys, value=False)
+    fb.op('Bool', dst=miss, value=False)
     b.loop_head('gb_l')
     fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset='gb_d')
     fx = b.call('hl.types.ArrayObj.getDyn', fs, k)
     fb.op('Incr', dst=k)
     bks.same_base(fb, b, cx, fx, be, 'gb_l')
+    ft = b.cast(fx, 'ent.Faction')
     fb.op('Bool', dst=sent, value=False)
     av = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_APPR), fx)
     fb.op('JNull', reg=av, offset='gb_ns')
@@ -47,15 +53,26 @@ def build_gobasis(cx, helpers):
     fb.label('gb_ns')
     fb.op('Mov', dst=tq, src=b.const('f64', -1))  # the post's age (-1: none since the go time)
     pt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW_T), fx)
-    fb.op('JNull', reg=pt, offset='gb_lg')
+    fb.op('JNull', reg=pt, offset='gb_ms')
     fb.op('SafeCast', dst=q, src=pt)
-    fb.op('JSLt', a=q, b=gt, offset='gb_lg')
+    fb.op('JSLt', a=q, b=gt, offset='gb_ms')
     fb.op('Sub', dst=tq, a=now, b=q)
+    fb.op('JSGt', a=tq, b=b.const('f64', 2 * BC_T + 1), offset='gb_ms')  # stale post (member left phase 2 / peace)
     fb.op('Incr', dst=nfr)
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW), fx)
     fb.op('JNull', reg=pv, offset='gb_lg')
     fb.op('SafeCast', dst=q, src=pv)
     fb.op('Add', dst=sm, a=sm, b=q)
+    fb.op('JAlways', offset='gb_lg')
+    fb.label('gb_ms')  # not freshly posted in this go: check whether it is an active phase-2 member still due to post
+    fb.op('JNull', reg=ow, offset='gb_lg')
+    fb.op('JNull', reg=ft, offset='gb_lg')
+    lv = b.call('haxe.ds.ObjectMap.get', lv_m, fx)
+    fb.op('JNull', reg=lv, offset='gb_lg')
+    fb.op('SafeCast', dst=li, src=lv)
+    fb.op('JSLt', a=li, b=b.const('i32', 2), offset='gb_lg')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, ft, ow), offset='gb_lg')
+    fb.op('Bool', dst=miss, value=True)
     fb.label('gb_lg')
     fb.op('JFalse', cond=lg, offset='gb_nl')
     mo, gf, pw = (fb.reg(cx.t('f64')) for _ in range(3))
@@ -65,13 +82,16 @@ def build_gobasis(cx, helpers):
         fb.op('JNull', reg=v, offset='gb_s' + name)
         fb.op('SafeCast', dst=dst, src=v)
         fb.label('gb_s' + name)
-    ft = b.cast(fx, 'ent.Faction')
     _log_ev(fb, b, cx, helpers, 'gomc', [('f', fb.get(ft, 'kind')), ('tgt', be), ('mo', mo), ('gfar', gf), ('gp', pw), ('age', tq), ('sent', sent)])
     fb.label('gb_nl')
     fb.op('JAlways', offset='gb_l')
     fb.label('gb_d')
     fb.op('JTrue', cond=anys, offset='end')  # an army of the go has been sent: no reading (the march is judged by `kfbad` / the ring)
     fb.op('JSLte', a=nfr, b=b.const('i32', 0), offset='end')
+    fb.op('JFalse', cond=miss, offset='gb_ret')
+    fb.op('Sub', dst=q, a=now, b=gt)
+    fb.op('JSLt', a=q, b=b.const('f64', 2 * BC_T), offset='end')  # wait up to 2 passes for every active member to post before judging the go
+    fb.label('gb_ret')
     fb.op('Mov', dst=res, src=sm)
     fb.label('end')
     fb.op('Ret', ret=res)
@@ -81,7 +101,7 @@ def build_gobasis(cx, helpers):
 def _emit_gobasis(fb, b, cx, helpers, fac, be, t, nph, dda, kkill):
     """phase.py, phase 2: while no army of the go has been sent, a go that started on Mc (map `bcgmc` 1; not the anvil, not the BC_MUSTER_MAX
     fallback, not a re-arm) must keep the bar it started on in the members' sendable power (`aimod_gobasis`). Under it the go is not launched as a
-    drip: the phase returns to the muster (2 -> 1, held BC_HOLD s like every change: `p_cond`; nothing failed, so no regroup wait) where the members'
+    drip: the phase returns to the muster (2 -> 1, held BC_GOHOLD s in `p_cond` so it decides before go.py's 2*BC_T+1 departure window; nothing failed, so no regroup wait) where the members'
     armies keep converting (Annex launches, foothold) until the power is there. Armies marching are never read here (the helper returns -1): a dip
     on the march is `kfbad`'s and the ring's. Row `kgohold` (gp = the sendable power, bar). Falls through otherwise."""
     gm = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_MC), fb.dyn(be))
