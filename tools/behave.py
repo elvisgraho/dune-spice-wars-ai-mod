@@ -80,6 +80,7 @@ from rules.bkill import build_bkill_propose, build_bkill_tick  # noqa: E402
 from rules.choam import build_choam_tick  # noqa: E402
 from rules.council import build_council_tick, build_council_observer  # noqa: E402
 from rules.councilpledge import build_pledge_cmd  # noqa: E402
+from rules.peacepledge import build_peace_activate, build_peace_cmd, build_peace_hold  # noqa: E402
 from rules.councilspk import build_council_speaker_observer  # noqa: E402
 from rules.victory import build_victory_tick  # noqa: E402
 from rules.bkcamp import build_bk_campaign  # noqa: E402
@@ -336,6 +337,9 @@ def _install(cx, helpers, new_ids):
     stance = build_pair_stance(cx, defend)  # rules/pairs.py: the directed pair reading (leader / member / held siege); the war producers read it too
     dmz = build_dmz(cx, helpers, fpow, defend, stance)  # rules/dmz.py: border observation, truce-break proposal
     pguard = build_pguard(cx, helpers, fpow, defend, pw, stance)  # rules/dmz.py: truce-break proposal over our next Annex
+    helpers['peace_hold'] = build_peace_hold(cx, helpers)  # rules/peacepledge.py: unified pair-protection lookup (read by roleplay.aimod_rpban)
+    helpers['peace_activate'] = build_peace_activate(cx, helpers)  # rules/peacepledge.py: immediate activation on incoming truce confirm (peace.py)
+    new_ids.update({helpers['peace_hold'], helpers['peace_activate']})
     helpers['rpon'] = build_roleplay_on(cx, helpers)
     helpers['rpban'] = build_roleplay_ban(cx, helpers)  # orders may ask before the first pair tick
     helpers['rpadv'] = build_roleplay_adv(cx, helpers)  # rules/roleplay.py: the adviser's ban list entry (after rpon: it calls it)
@@ -485,6 +489,7 @@ def _install(cx, helpers, new_ids):
     helpers['request_executors'] = (*helpers.get('request_executors', ()), 'allocateBallot')  # rules/ballotreq.py runs it in the placeVotes wrapper (before build_goals reads the kinds)
     helpers['cmd_pledgeVote'] = build_pledge_cmd(cx, helpers, new_ids)  # rules/councilpledge.py: v4 pledgeVote admission
     helpers['command_executors'] = (*helpers.get('command_executors', ()), 'pledgeVote')  # advertised in gcap.cmd before build_goals reads the kinds
+    ptick = build_peace_cmd(cx, helpers, new_ids)  # rules/peacepledge.py: v4 seekTruce/keepPeace/reviseDecision + lifecycle tick
     bkill = build_bkill_tick(cx, helpers)  # rules/bkill.py: victory observation (routes, ETAs, leader)
     victory = build_victory_tick(cx, helpers)  # rules/victory.py: the one victory decision, level = its projection
     bkprop = build_bkill_propose(cx, helpers)  # rules/bkill.py: proposals: war on the leader, coalition truce offers
@@ -499,7 +504,7 @@ def _install(cx, helpers, new_ids):
     bkcamp = build_bk_campaign(cx, helpers, pw, bkfree)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.update({bkill, victory, bkprop, pdec})
-    chain = build_chain(cx, [intel, tasks, openobs, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact, *trtick, bmarket, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, cobs_flush, sweep])
+    chain = build_chain(cx, [intel, tasks, openobs, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ptick, ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact, *trtick, bmarket, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, cobs_flush, sweep])
     tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
     new_ids.update({bunker, drain, astall, rsguard, leash, opzone, pcdump, ride, sdrop, dmz, pguard, sact, sfire, focus, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spact, spos,
                     memory, intel, ops, tick})
