@@ -108,7 +108,7 @@ class Probe:
                         'build_pair_decide', 'build_pair_stance', 'build_cg_war', 'build_pair_wake', 'build_peace_gate', 'build_order_war', 'build_order_nowar',
                         'build_pannex_gate', 'build_discovery', 'build_defense_truce', '_peace_filter', 'build_peace_targets', 'build_treason_action',
                         'build_roleplay_ban', 'build_roleplay_on', 'build_roleplay_adv', 'build_joint', 'build_jsync',
-                        'build_win_avail', 'build_win_gated', 'build_win_plain', 'build_lose_row', 'build_outro_skip', 'build_assassin_rows', 'build_agent_kick', 'build_asn_update', 'build_asn_start', 'build_asn_end', 'build_asn_target', 'build_asn_investigate', 'build_cell_filter', 'build_trade_gap', 'build_trade_give', 'build_trade_exec', 'build_trade_incoming', 'build_trade_tick', 'build_trade_goods', 'build_trade_request', 'build_airfield'})
+                        'build_win_avail', 'build_win_gated', 'build_win_plain', 'build_lose_row', 'build_outro_skip', 'build_assassin_rows', 'build_agent_kick', 'build_asn_update', 'build_asn_start', 'build_asn_end', 'build_asn_target', 'build_asn_investigate', 'build_cell_filter', 'build_trade_gap', 'build_trade_give', 'build_trade_exec', 'build_trade_incoming', 'build_trade_tick', 'build_trade_goods', 'build_trade_request', 'build_quote_trade_cmd', 'build_commit_trade_cmd', 'build_trade_cmd_tick', 'build_airfield'})
 
     def __init__(self, wormtest=None, wanted=WANTED, optest=None, roleplay=None):
         """wormtest / optest: scenario `wormTest` / `opTest` configs, so the build also emits rules/wormtest.py /
@@ -220,13 +220,14 @@ class Probe:
             return self.handlers[fid](*args)
         if ('agate', fid) in self.frames:
             return self.agate(fid, *args)
-        if self.built.get(fid, ('',))[0].endswith('build_pledge_cmd') and 'build_pledge_cmd' in self.frames:
-            child = copy.copy(self)
-            child.frame = self.frames['build_pledge_cmd']
-            child.fb = child.frame['fb']
-            child.regs, child.traps = {i: a for i, a in enumerate(args)}, []
-            child.run(0, {'ret'})
-            return child.regs[child.frame['res']]
+        for cmd_b in ('build_pledge_cmd', 'build_quote_trade_cmd', 'build_commit_trade_cmd'):
+            if self.built.get(fid, ('',))[0].endswith(cmd_b) and cmd_b in self.frames:
+                child = copy.copy(self)
+                child.frame = self.frames[cmd_b]
+                child.fb = child.frame['fb']
+                child.regs, child.traps = {i: a for i, a in enumerate(args)}, []
+                child.run(0, {'ret'})
+                return child.regs[child.frame['res']]
         if fid == self.array_native:
             return []
         if fid == self.array_alloc:

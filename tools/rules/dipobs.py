@@ -73,6 +73,7 @@ leaves its field null, never the original's call changed."""
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import vanilla_gate
 from rules.bkstate import V_RESP, V_TGT, ROUTE_NAME, DAY, T_ANS, T_ANSF, SOON, SOON_D, LATE_HEG, LATE_KEEP
+from rules.tradepledge import emit_dip_answer_auth, emit_dip_answer_rcpt, emit_dip_send_auth
 
 SEND, CONFIRM, REFUSE = 'logic.TradeManager.sendTrade', 'logic.TradeManager.confirmTrade', \
     'logic.TradeManager.refuseTrade'
@@ -505,6 +506,7 @@ def build_dip_send(cx, helpers, new_ids):
     lead = _lead_state(fb, cx)  # the offer would fund the leader our response targets: not sent (module doc)
     g3 = fb.try_()
     _leader_gate(fb, b, cx, sf, rf, 1, 'sendRes', 'receiveRes', lead[0], lead[2], lead[3], lead[4], lead[1])
+    emit_dip_send_auth(fb, b, cx, sf, rf, 1, lead[0])
     fb.end_try(g3)
     fb.op('JFalse', cond=lead[0], offset='ds_orig')
     _make_reason(fb, cx, SEND, LEAD_REFUSE, res, fb.string('leader'))  # CannotProposeToFaction(String)
@@ -590,8 +592,9 @@ def build_dip_answer(cx, helpers, new_ids, act):
                                              ('gr', hold['gr']), ('gt', hold['gt'])])
         if act == 'confirm' and why != 'confirm':
             _log_lead(fb, b, cx, helpers, 'answer', af, sf, lead, ot)
+        skip = _uid('dpa')
+        emit_dip_answer_rcpt(fb, b, cx, sf, af, trd, ot, row_act, why, ri, one, exp, skip)
         if row_act != 'cancel':  # post the answer for the sender's `tsettle` (rules/trade.py): a confirm that did not settle posts nothing
-            skip = _uid('dpa')
             if row_act == 'confirm':
                 fb.op('JNotEq', a=ri, b=one, offset=skip)
             fb.op('JNull', reg=sf, offset=skip)
@@ -599,7 +602,7 @@ def build_dip_answer(cx, helpers, new_ids, act):
             b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, T_ANS), fb.dyn(sf),
                    fb.dyn(fb.string('accepted' if row_act == 'confirm' else 'declined')))
             b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, T_ANSF), fb.dyn(sf), fb.dyn(af))
-            fb.label(skip)
+        fb.label(skip)
         fb.end_try(g2)
 
     if act == 'confirm':  # an acceptance that would fund the leader our response targets is the vanilla refusal instead
@@ -607,6 +610,7 @@ def build_dip_answer(cx, helpers, new_ids, act):
         g3 = fb.try_()
         fb.op('JNull', reg=trd, offset='da_nolead')
         _leader_gate(fb, b, cx, af, sf, trd, 'receiveRes', 'sendRes', lead[0], lead[2], lead[3], lead[4], lead[1])
+        emit_dip_answer_auth(fb, b, cx, af, sf, trd, lead[0])
         fb.label('da_nolead')
         fb.end_try(g3)
         fb.op('JFalse', cond=lead[0], offset='da_orig')

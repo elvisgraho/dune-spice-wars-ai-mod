@@ -731,6 +731,17 @@ T_NEEDAT = 'tna'    # faction -> dyn object {<resource>: time of the goods pass'
 T_FIN = 'tfn'       # faction -> String settled | refused: how the last pending offer ended (the adviser executor reports it)
 T_ANS, T_ANSF = 'tans', 'tansf'  # sender -> 'accepted' / 'declined' (the receiver's answer, posted by the `dans` wrapper) and the receiver
 
+# ---- delegated trade commands & directed-pair receipts (rules/tradepledge.py, docs/LLM-STEERING.md §3)
+TR_QUOTES = 'trqts'     # actor -> StringMap(qid -> short-lived read-only quote dynobj)
+TR_DID = 'trdid'        # actor -> StringMap(Std.string(did) -> decision record dynobj: idempotency & conflict ledger)
+TR_RESV = 'trrsv'       # actor -> StringMap(resName -> f64 active reserved give amount across commitments)
+TR_SEND = 'trsnd'       # pair map: actor -> (peer -> queued delegated send commitment dynobj)
+TR_PRE = 'trpre'        # pair map: actor -> (peer -> active single-use incoming preapproval dynobj)
+TR_RCPT = 'trrcp'       # pair map: sender -> (recipient -> active directed-pair settlement receipt dynobj)
+TR_AUTH = 'trath'       # pair map: actor -> (peer -> one-shot exact final-veto auth dynobj for dipobs)
+TR_SEND_CTX = 'trctx'   # actor -> active delegated send context dynobj during aimod_texec call
+TR_SEQ = 'trseq'        # actor -> i32 monotonic local attempt ID counter
+
 
 def heg_contender(fb, b, cx, x, leader, yes):
     """Jump to `yes` when faction register `x` is a hegemony contender of `leader` (register): late (>= LATE_KEEP x LATE_HEG) and not

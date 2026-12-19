@@ -51,8 +51,10 @@ from rules.councilobj import inf_reserve
 from rules import reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (DAY, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK, T_ROW, KIT_KEEP,
-                           T_WRATIO, T_PREM, T_TRIES, T_TAXKEY, T_ATT, T_REFUSED, T_LOGGED, T_DKEY, T_CAND, T_PAYN, T_NEEDS, T_SETTLED,
-                           T_CTR, T_CTRO, T_GDKEY, T_FIN, T_ANS, T_ANSF, denial_need, plan_did)
+                           T_WRATIO, T_PREM, T_TRIES, T_TAXKEY, T_ATT, T_REFUSED, T_LOGGED, T_DKEY, T_CAND, T_PAYN, T_SETTLED,
+                           T_CTR, T_CTRO, T_FIN, T_ANS, T_ANSF, plan_did)
+from rules.tradepledge import (emit_texec_after_send, emit_texec_before_send, emit_trade_preapprove,
+                               emit_trade_resv_by_idx, emit_trade_resv_incoming)
 
 NONE = -1000000000  # tgap's answer when there is no tax to project
 C_BAD, C_BUSY, C_DRAFT, C_NODRAFT, C_ITEMS, C_WEIGHT, C_TRADABLE, C_UNLOCK = -1, -2, -3, -4, -5, -6, -7, -8
@@ -211,6 +213,9 @@ def build_trade_give(cx):
     av = _f(fb, cx)
     fb.op('Sub', dst=av, a=b.call('ent.Faction.getResource', 0, 1), b=3)
     fb.op('Sub', dst=av, a=av, b=4)
+    trv = _f(fb, cx)
+    emit_trade_resv_by_idx(fb, b, cx, 0, 1, trv)
+    fb.op('Sub', dst=av, a=av, b=trv)
     fb.op('JSLt', a=av, b=units, offset='end')
     fb.op('Mov', dst=res, src=units)
     fb.label('end')
@@ -379,10 +384,12 @@ def build_trade_exec(cx, helpers):
     fb.op('Mul', dst=need, a=rw, b=7)
     fb.op('JSLt', a=sw, b=need, offset='rst')
     fb.label('wok')
+    emit_texec_before_send(fb, b, cx, 0, 1, trade, res, 'rst')
     style = fb.reg(style_t)
     fb.op('MakeEnum', dst=style, construct=normal_k, args=[])
     fb.op('EnumIndex', dst=ri, value=b.call('logic.TradeManager.sendTrade', tm, trade, style))
     fb.op('Mov', dst=res, src=ri)
+    emit_texec_after_send(fb, b, cx, 0, 1, trade, ri, succ, 'delsent')
     fb.op('JNotEq', a=ri, b=b.const('i32', succ), offset='rst')
     fb.op('Mov', dst=otd, src=fb.get(trade, 'time'))
     _mset(fb, b, _global_map(fb, b, cx, T_OT), 0, otd)
@@ -421,6 +428,9 @@ def build_trade_exec(cx, helpers):
     _mset(fb, b, _global_map(fb, b, cx, T_ROW), 0, 8)
     fb.label('sdone')
     _mset(fb, b, _global_map(fb, b, cx, T_SETTLE), 0, stl)
+    fb.op('JAlways', offset='fin')
+    fb.label('delsent')
+    fb.op('Mov', dst=otd, src=fb.get(trade, 'time'))
     fb.op('JAlways', offset='fin')
     fb.label('rst')  # an unsent exit with our draft: reset it (the engine's own, emptied; never another's)
     b.call('logic.TradeManager.resetTrade', tm, trade)
@@ -548,6 +558,12 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     fb.op('JSLte', a=b.call('hl.types.ArrayDyn.get_length', params), b=b.const('i32', 0), offset='end')
     trade = b.call('hl.types.ArrayDyn.getDyn', params, b.const('i32', 0))
     fb.op('JNull', reg=trade, offset='end')
+    so = fb.get(trade, 'sendRes', 'object')
+    fb.op('JNull', reg=so, offset='end')
+    fb.op('JFalse', cond=b.call('hl.BaseType.check', _faction_class_of(fb, cx), so), offset='end')
+    sender = b.cast(so, 'ent.Faction')
+    fb.op('JEq', a=sender, b=fac, offset='end')
+    emit_trade_preapprove(fb, b, cx, helpers, fac, sender, trade, res, done, 'end')
     k = _i(fb, cx)
     # an Agreement (Trade / Research / Political) bundle is read below against our war decision on its sender
     agr, ndy, atx = fb.reg(cx.t('bool')), _nul(fb, cx.t('dyn')), _uid('tag')
@@ -566,11 +582,6 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
         fb.op('JSGt', a=k, b=b.const('i32', 0), offset='end')
         fb.label(skip)
     fb.label(atx)
-    so = fb.get(trade, 'sendRes', 'object')
-    fb.op('JNull', reg=so, offset='end')
-    fb.op('JFalse', cond=b.call('hl.BaseType.check', _faction_class_of(fb, cx), so), offset='end')
-    sender = b.cast(so, 'ent.Faction')
-    fb.op('JEq', a=sender, b=fac, offset='end')
     get_l = b.cast(fb.get(trade, 'sendRes', 'list'), 'hl.types.ArrayObj')
     pay_l = b.cast(fb.get(trade, 'receiveRes', 'list'), 'hl.types.ArrayObj')
     gs, ps, pi = _f(fb, cx), _f(fb, cx), _f(fb, cx)
@@ -628,6 +639,7 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
         fb.op('Mov', dst=why, src=fb.string('held'))
         fb.op('JAlways', offset='act')
         fb.label(nhd)
+    emit_trade_resv_incoming(fb, b, cx, fac, pay_l, why, 'act')
     fb.op('JSLte', a=pi, b=zero, offset='end')
     stock, rsv = _f(fb, cx), _f(fb, cx)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
@@ -1121,6 +1133,7 @@ def build_trade(cx, helpers, stance, new_ids):
     refuseTrade call sites). Registers the `proposeTrade` request executor (helpers['request_executors'], read by build_goals)."""
     from rules.tradegoods import _no_start, build_trade_goods, build_trade_request  # it imports this module's helpers
     gap = build_trade_gap(cx)
+    helpers['tgap'] = gap
     give = build_trade_give(cx)
     execf = build_trade_exec(cx, helpers)
     helpers['texec'] = execf  # the one entry for complete terms (module doc): rules/trade.py `aimod_texec`
@@ -1132,7 +1145,7 @@ def build_trade(cx, helpers, stance, new_ids):
     for name in ('checkSavingTrade', 'checkIntentionTrade', 'checkDumpTrade'):  # vanilla's initiation: the goods pass and the tick own it
         _no_start(cx, 'logic.ai.Trading.' + name, new_ids)
     new_ids.update({gap, give, execf, tick, goods, treq})
-    return [tick, goods, treq]
+    return [treq, tick, goods]
 
 
 def build_spice_hold(cx, helpers, new_ids):
