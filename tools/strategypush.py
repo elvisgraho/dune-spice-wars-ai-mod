@@ -17,7 +17,7 @@ row and every entry carries its log lines. A choice no row shows is never inferr
 """
 from collections import Counter, defaultdict
 
-VERSION = 3
+VERSION = 4
 H_WIN = 30000
 H_WINDOW = 20000
 ACTIVE = ('intervene', 'disrupt', 'deny', 'accelerate')
@@ -26,6 +26,10 @@ TAKE = ('Annex', 'Liberate')      # sieges that change the village owner
 PACT_S = 120                      # a war declared within this many game s of a pact with the same partner is contradictory
 LINE1_BP, LINE2_BP = 1000, 3000      # CHOAM level lines in basis points (data CMarket_Bonus_Thresholds 0.1 / 0.3; REVERSING "CHOAM market")
 DRAIN_S = 300                     # a leader h drop is attributed to a capture that ended within this many game s before it
+ORDER_TYPES = {1: 'Military', 2: 'Defense', 4: 'Resupply', 5: 'Discovery', 6: 'Patrol'}
+TRUCE_TICK_S = 1.0                # join window (game s) for same-tick dtrt / dstat / cnr / cnv / uleave rows
+CONCURRENT_DEF_S = 2.0            # diagnostic window (game s) for concurrent same-faction Defense orders
+ELAPSED_NOTE = 'diagnostic only; time already spent is a sunk cost'
 LEDGER_KINDS = {
     'fed_leader_trade': 'a settled trade with the leader while the actor planned against it or the leader was past 20k',
     'truce_with_leader': 'a truce / pact with the leader accepted or offered under the same condition',
@@ -90,6 +94,473 @@ def _at(series, g):
             break
         out = x
     return out
+
+
+def _sess(r):
+    return r.get('_session', 1)
+
+
+def _line(r):
+    return r.get('_line') if r else None
+
+
+def _lines(*items):
+    return sorted({x for x in items if x is not None})
+
+
+def _arm_ids(text):
+    return [int(p.split('/')[0]) for p in (text or '').split('|') if p and p[0].isdigit()]
+
+
+def _clean_src(src):
+    return None if src in (None, '', '<none>') else str(src)
+
+
+def _base_type(t):
+    return (t or '').split('(')[0]
+
+
+def _order_type_name(bt, order_row=None):
+    if bt is not None:
+        try:
+            name = ORDER_TYPES.get(int(bt))
+            if name:
+                return name
+        except (TypeError, ValueError):
+            pass
+    return _base_type((order_row or {}).get('type')) or '?'
+
+
+def _int_or(v):
+    return int(v) if _num(v) and float(v).is_integer() else v
+
+
+def _match_tkeeps(tkeeps, orders, meta):
+    """Join `tkeep` rows (which carry no `oid`) to live orders by (session, faction), army id, phase, and unit count.
+    Returns (by_key, unmatched) where `by_key[(s, oid)]` is a list of matched tkeep dicts."""
+    by_key = defaultdict(list)
+    by_sf = defaultdict(list)
+    for key, rec in meta.items():
+        if rec['faction']:
+            by_sf[(key[0], rec['faction'])].append((key, rec))
+    unmatched = []
+    for r in tkeeps:
+        s, g, f = _sess(r), r.get('g'), r.get('f')
+        rline = _line(r)
+        a = r.get('a') if isinstance(r.get('a'), dict) else {}
+        aid = _int_or(a.get('id'))
+        ph, n = _int_or(r.get('ph')), _int_or(r.get('n'))
+        if not _num(g) or not f:
+            unmatched.append(r)
+            continue
+        scored = []
+        for key, rec in by_sf.get((s, f), ()):
+            if rec['start_g'] is not None:
+                if g < rec['start_g'] - 1e-6:
+                    continue
+                if abs(g - rec['start_g']) <= 1e-6 and rline is not None and rec['start_line'] is not None and rline < rec['start_line']:
+                    continue
+            if rec['end_g'] is not None and g > rec['end_g'] + TRUCE_TICK_S:
+                continue
+            o_ph = rec['phase_at'](g)
+            if o_ph is not None and ph is not None and o_ph != ph:
+                continue
+            in_arm = aid is not None and aid in rec['arm']
+            n_before = rec['n_at'](g)
+            n_ok = _num(n) and _num(n_before) and int(n_before) == int(n) + 1
+            if in_arm and n_ok:
+                tier = 1
+            elif in_arm and (n_before is None or not _num(n) or int(n) < int(n_before)):
+                tier = 2
+            elif not rec['arm'] and o_ph is not None and ph is not None and o_ph == ph and n_ok:
+                tier = 3
+            else:
+                continue
+            scored.append((tier, key, rec))
+        if not scored:
+            unmatched.append(r)
+            continue
+        best = min(x[0] for x in scored)
+        winners = [x for x in scored if x[0] == best]
+        ambig = len(winners) > 1
+        for tier, key, rec in winners:
+            if _num(n):
+                rec['n_hist'].append((g, int(n)))
+                rec['n_hist'].sort(key=lambda x: x[0])
+            by_key[key].append({'army_id': aid, 'n': n, 'ph': ph, 'g': g, 'line': rline,
+                                'match_tier': tier, 'ambiguous': ambig})
+    return by_key, unmatched
+
+
+def attribute_orders(rows, only_cancelled=False, lo=None, hi=None):
+    """Join `order`, `phase`, `end`, `stop`, `ocan`, `uleave`, `tkeep`, `wfail`, `tcan`, `dstop`, `dtrt`, `dstat`
+    and council outcomes (`cnr`, `cnv`) by session, order, and affected parties.
+
+    Separates:
+      - `observed_cause`: a row that directly observes why the order ended (diplomatic truce on `AIOrders.onEvent`
+        with co-timed War->Peace `dstat`/`dtrt` + optional `DiplomaticCongresses` council outcome; `uleave` /
+        `AIOrder.removeUnit`; `wfail`; `tcan`; `dstop`).
+      - `possible_interference`: overlapping / concurrent rows that do not prove they cancelled the order (`ocan`
+        overlap, matched `tkeep` survival trim, concurrent same-faction Defense orders).
+      - `status`: `'observed'`, `'possible_interference'`, `'unknown'`, or `'survived'` (non-Cancel orders).
+
+    `ocan` alone is never classified as a kill (`killed_by_overlap` is always False). Elapsed time (`elapsed_s`) is
+    reported strictly as diagnostic evidence, never as a sunk-cost justification."""
+    inwin = lambda g: g is not None and (lo is None or g >= lo * 60) and (hi is None or g < hi * 60)  # noqa: E731
+    by = defaultdict(list)
+    for r in rows:
+        if isinstance(r, dict) and r.get('e'):
+            by[r['e']].append(r)
+
+    orders = {}
+    phases = defaultdict(list)
+    ends = {}
+    stops = {}
+    dstops = defaultdict(list)
+    ocans = defaultdict(list)
+    uleaves = defaultdict(list)
+    wfails = defaultdict(list)
+    tcans = defaultdict(list)
+
+    for r in by['order']:
+        if r.get('oid') is not None and _num(r.get('g')):
+            orders.setdefault((_sess(r), r['oid']), r)
+    for r in by['phase']:
+        if r.get('oid') is not None and _num(r.get('g')):
+            phases[(_sess(r), r['oid'])].append(r)
+    for r in by['end']:
+        if r.get('oid') is not None and _num(r.get('g')):
+            ends.setdefault((_sess(r), r['oid']), r)
+    for r in by['stop']:
+        if r.get('oid') is not None and _num(r.get('g')):
+            stops.setdefault((_sess(r), r['oid']), r)
+    for r in by['dstop']:
+        if r.get('oid') is not None and _num(r.get('g')):
+            dstops[(_sess(r), r['oid'])].append(r)
+    for r in by['ocan']:
+        if r.get('oid') is not None and _num(r.get('g')):
+            ocans[(_sess(r), r['oid'])].append(r)
+    for r in by['uleave']:
+        if r.get('oid') is not None and _num(r.get('g')):
+            uleaves[(_sess(r), r['oid'])].append(r)
+    for r in by['wfail']:
+        if r.get('oid') is not None and _num(r.get('g')):
+            wfails[(_sess(r), r['oid'])].append(r)
+    for r in by['tcan']:
+        if r.get('oid') is not None and _num(r.get('g')):
+            tcans[(_sess(r), r['oid'])].append(r)
+
+    all_keys = set(orders) | set(ends) | set(stops) | set(ocans) | set(uleaves) | set(wfails) | set(tcans)
+    meta = {}
+    def_by_sf = defaultdict(list)
+    for key in all_keys:
+        o = orders.get(key)
+        e = ends.get(key)
+        st = stops.get(key)
+        faction = (o or e or st or {}).get('f') or next(
+            (r.get('f') for r in (ocans[key] + uleaves[key] + wfails[key] + tcans[key]) if r.get('f')), None)
+        arm = set()
+        for src_r in [o, e, st] + phases[key] + uleaves[key]:
+            if src_r:
+                arm.update(_arm_ids(src_r.get('arm')))
+        ph_hist = []
+        if o and o.get('ph') is not None:
+            ph_hist.append((o['g'], _int_or(o['ph'])))
+        for p in phases[key]:
+            # `phase` logs the new phase (`to` / first row) and then the old phase (`ph` / second row) at the same `g`
+            p_val = p.get('to') if p.get('to') is not None else p.get('ph')
+            if p_val is not None:
+                ph_hist.append((p['g'], _int_or(p_val)))
+        for x in ocans[key] + uleaves[key]:
+            if x.get('ph') is not None:
+                ph_hist.append((x['g'], _int_or(x['ph'])))
+        ph_hist.sort(key=lambda x: x[0])
+        n_hist = []
+        for src_r in [o] + phases[key]:
+            if src_r and _num(src_r.get('n')):
+                n_hist.append((src_r['g'], int(src_r['n'])))
+        n_hist.sort(key=lambda x: x[0])
+        end_row = e or st
+        end_g = end_row['g'] if end_row else None
+        start_g = o['g'] if o else None
+
+        def _phase_at(g, _ph=ph_hist, _e=e, _st=st):
+            x = _at(_ph, g)
+            if x:
+                return x[1]
+            v = (_e or _st or {}).get('ph')
+            return _int_or(v) if v is not None else None
+
+        def _n_at(g, _nh=n_hist):
+            x = _at(_nh, g)
+            return x[1] if x else None
+
+        meta[key] = {'faction': faction, 'arm': arm, 'start_g': start_g, 'start_line': _line(o), 'end_g': end_g,
+                     'phase_at': _phase_at, 'n_at': _n_at, 'n_hist': n_hist}
+        if o and _base_type(o.get('type')) == 'Defense' and faction:
+            def_by_sf[(key[0], faction)].append(o)
+
+    tkeeps_by_key, _ = _match_tkeeps(sorted(by['tkeep'], key=lambda x: x.get('g') or 0), orders, meta)
+
+    peace_by_s = defaultdict(list)
+    for r in by['dstat'] + by['dtrt']:
+        if _num(r.get('g')) and r.get('st0') == 'War' and r.get('st1') == 'Peace' and r.get('f') and r.get('to'):
+            peace_by_s[_sess(r)].append(r)
+    cnr_by_s = defaultdict(list)
+    for r in by['cnr']:
+        if _num(r.get('g')) and r.get('r') == 'DiplomaticCongresses' and (_num(r.get('v0')) or 0) > 0:
+            cnr_by_s[_sess(r)].append(r)
+    cnv_by_key = defaultdict(list)
+    for r in by['cnv']:
+        if r.get('r') == 'DiplomaticCongresses':
+            cnv_by_key[(_sess(r), r.get('n'), r.get('r'))].append(r)
+
+    out = []
+    for key in all_keys:
+        s, oid = key
+        o = orders.get(key)
+        e = ends.get(key)
+        st = stops.get(key)
+        oc_list = sorted(ocans[key], key=lambda x: x['g'])
+        ul_list = sorted(uleaves[key], key=lambda x: x['g'])
+        tk_list = sorted(tkeeps_by_key.get(key, ()), key=lambda x: x['g'])
+        wf_list = sorted(wfails[key], key=lambda x: x['g'])
+        tc_list = sorted(tcans[key], key=lambda x: x['g'])
+        ds_list = sorted(dstops[key], key=lambda x: x['g'])
+        if not (e or st or oc_list or ul_list or tk_list or wf_list or tc_list):
+            continue
+        end_row = e or st
+        end_g = end_row['g'] if end_row else None
+        start_g = o['g'] if o else None
+        outcome = (e or st or {}).get('why') or 'open'
+        if only_cancelled and outcome != 'Cancel':
+            continue
+        ref_g = end_g if end_g is not None else (oc_list[-1]['g'] if oc_list else (ul_list[-1]['g'] if ul_list else start_g))
+        if (lo is not None or hi is not None) and not inwin(ref_g):
+            continue
+        faction = meta[key]['faction']
+        o_tgt = (o or {}).get('tgt') if isinstance((o or {}).get('tgt'), dict) else {}
+        e_tgt = (end_row or {}).get('tgt') if isinstance((end_row or {}).get('tgt'), dict) else {}
+        tgt = e_tgt or o_tgt or ((oc_list[0].get('tgt') if oc_list and isinstance(oc_list[0].get('tgt'), dict) else {}) if oc_list else {})
+        o0 = o_tgt.get('o') if o_tgt else None
+        o1 = e_tgt.get('o') if e_tgt else (end_row or {}).get('tf')
+        target_owners = {x for x in (o0, o1) if x and x != faction}
+        parties = sorted({faction} | target_owners) if faction else sorted(target_owners)
+        stop_src = _clean_src(st.get('src')) if st else None
+        elapsed_s = round(end_g - start_g, 1) if (end_g is not None and start_g is not None) else None
+        ev_lines = [_line(o), _line(e), _line(st)]
+
+        # Match diplomatic War->Peace transitions and Diplomatic Congresses outcomes near end_g
+        matched_tr = []
+        council_info = None
+        if end_g is not None and faction and target_owners:
+            for r in peace_by_s.get(s, ()):
+                if abs(r['g'] - end_g) <= TRUCE_TICK_S:
+                    tr_parties = {r.get('f'), r.get('to')}
+                    if faction in tr_parties and (tr_parties & target_owners):
+                        matched_tr.append(r)
+            if matched_tr:
+                cong = [r for r in cnr_by_s.get(s, ()) if abs(r['g'] - end_g) <= TRUCE_TICK_S]
+                if cong:
+                    w = cong[0]
+                    ballots = [
+                        {'f': v.get('f'), 'v': v.get('v'), 'on_winning_side': v.get('w'), 'line': _line(v)}
+                        for v in cnv_by_key.get((s, w.get('n'), w.get('r')), ())
+                        if v.get('f') in ({faction} | target_owners)
+                    ]
+                    council_info = {
+                        'n': _int_or(w.get('n')),
+                        'resolution': w.get('r'),
+                        'winner': w.get('wk'),
+                        'votes': [_int_or(w.get('v0')), _int_or(w.get('v1'))],
+                        'line': _line(w),
+                        'ballots': ballots,
+                    }
+
+        # Observed cause (only direct cancellation evidence; never `ocan` alone)
+        observed = None
+        if outcome == 'Cancel':
+            near_ul = [r for r in ul_list if end_g is None or abs(r['g'] - end_g) <= TRUCE_TICK_S]
+            near_ds = [r for r in reversed(ds_list) if end_g is None or r['g'] <= end_g + TRUCE_TICK_S]
+            if matched_tr and stop_src in ('AIOrders.onEvent', None):
+                c_lines = [_line(r) for r in matched_tr]
+                if council_info:
+                    c_lines.append(council_info['line'])
+                    c_lines.extend(b['line'] for b in council_info['ballots'])
+                observed = {
+                    'kind': 'diplomatic_truce',
+                    'stop_src': stop_src,
+                    'parties': sorted({x for r in matched_tr for x in (r.get('f'), r.get('to')) if x}),
+                    'transitions': [{'e': r['e'], 'f': r.get('f'), 'to': r.get('to'), 'k': r.get('k'),
+                                     'st0': r.get('st0'), 'st1': r.get('st1'), 'g': r['g'], 'line': _line(r)}
+                                    for r in matched_tr],
+                    'council': council_info,
+                    'lines': _lines(*c_lines),
+                }
+                ev_lines.extend(c_lines)
+            elif wf_list:
+                w = wf_list[0]
+                observed = {'kind': 'walk_plan_failed', 'reason': w.get('r'), 'g': w['g'], 'lines': _lines(_line(w))}
+                ev_lines.append(_line(w))
+            elif tc_list:
+                w = tc_list[0]
+                observed = {'kind': 'termination_cancel', 'w': w.get('w'), 'g': w['g'], 'lines': _lines(_line(w))}
+                ev_lines.append(_line(w))
+            elif near_ul or stop_src == 'AIOrder.removeUnit':
+                rems = [{'via': r.get('via'), 'armies': _arm_ids(r.get('arm')), 'n_before': _int_or(r.get('n')),
+                         'ph': _int_or(r.get('ph')), 'g': r['g'], 'line': _line(r)} for r in near_ul]
+                armies = sorted({aid for x in rems for aid in x['armies']})
+                u_lines = _lines(_line(st), *(x['line'] for x in rems))
+                observed = {'kind': 'unit_removal', 'stop_src': stop_src, 'removals': rems,
+                            'armies': armies, 'lines': u_lines}
+                ev_lines.extend(u_lines)
+            elif near_ds:
+                w = near_ds[0]
+                observed = {'kind': 'mod_stop', 'k': w.get('k'), 'src': w.get('src'), 'g': w['g'], 'lines': _lines(_line(w))}
+                ev_lines.append(_line(w))
+
+        # Possible interference (kept strictly separate from observed_cause)
+        interference = []
+        ocan_by_ids = set()
+        for r in oc_list:
+            by_oid = r.get('by')
+            valid_by = by_oid is not None and (_num(by_oid) and int(by_oid) >= 0)
+            if valid_by:
+                ocan_by_ids.add(by_oid)
+            by_ord = orders.get((s, by_oid)) if valid_by else None
+            dt_s = round(end_g - r['g'], 3) if end_g is not None else None
+            kept_after = (
+                outcome != 'Cancel'
+                or any(t['g'] >= r['g'] for t in tk_list)
+                or any(u['g'] > r['g'] + 1e-6 for u in ul_list)
+                or (dt_s is not None and dt_s > TRUCE_TICK_S)
+            )
+            interference.append({
+                'kind': 'order_overlap',
+                'by': _int_or(by_oid) if valid_by else None,
+                'bt': _int_or(r.get('bt')),
+                'by_type': _order_type_name(r.get('bt'), by_ord),
+                'bp': _int_or(r.get('bp')),
+                'bn': _int_or(r.get('bn')),
+                'sh': _int_or(r.get('sh')),
+                'n': _int_or(r.get('n')),
+                'ph': _int_or(r.get('ph')),
+                'g': r['g'],
+                'dt_s': dt_s,
+                'same_tick': dt_s is not None and abs(dt_s) <= TRUCE_TICK_S,
+                'kept_after': kept_after,
+                'line': _line(r),
+            })
+            ev_lines.append(_line(r))
+
+        for t in tk_list:
+            interference.append({
+                'kind': 'survived_trim',
+                'army_id': t['army_id'],
+                'n': t['n'],
+                'ph': t['ph'],
+                'g': t['g'],
+                'ambiguous': t['ambiguous'],
+                'line': t['line'],
+            })
+            ev_lines.append(t['line'])
+
+        if outcome == 'Cancel' and end_g is not None and faction and not (observed and observed['kind'] == 'diplomatic_truce'):
+            for d_ord in def_by_sf.get((s, faction), ()):
+                d_oid = d_ord.get('oid')
+                if d_oid == oid or d_oid in ocan_by_ids:
+                    continue
+                if -1e-6 <= end_g - d_ord['g'] <= CONCURRENT_DEF_S:
+                    interference.append({
+                        'kind': 'concurrent_order',
+                        'by': _int_or(d_oid),
+                        'by_type': _base_type(d_ord.get('type')) or 'Defense',
+                        'bp': _int_or(d_ord.get('prio')),
+                        'bn': _int_or(d_ord.get('n')),
+                        'g': d_ord['g'],
+                        'dt_s': round(end_g - d_ord['g'], 3),
+                        'line': _line(d_ord),
+                    })
+                    ev_lines.append(_line(d_ord))
+
+        if observed is not None:
+            status = 'observed'
+        elif outcome != 'Cancel':
+            status = 'survived'
+        elif interference:
+            status = 'possible_interference'
+        else:
+            status = 'unknown'
+
+        out.append({
+            'session': s,
+            'oid': _int_or(oid),
+            'faction': faction,
+            'type': _base_type((o or end_row or {}).get('type')) or None,
+            'act': (o or end_row or {}).get('act'),
+            'sa': (o or end_row or (oc_list[0] if oc_list else {})).get('sa'),
+            'tgt': tgt.get('p') or tgt.get('k'),
+            'target_owner_at_order': o0,
+            'target_owner_at_end': o1,
+            'parties': parties,
+            'start_g': start_g,
+            'end_g': end_g,
+            'phase': _int_or((end_row or (oc_list[-1] if oc_list else {}) or {}).get('ph')),
+            'outcome': outcome,
+            'elapsed_s': elapsed_s,
+            'elapsed_note': ELAPSED_NOTE,
+            'stop_src': stop_src,
+            'status': status,
+            'observed_cause': observed,
+            'possible_interference': interference,
+            'killed_by_overlap': False,
+            'lines': _lines(*ev_lines),
+        })
+    out.sort(key=lambda x: (x['session'], x['end_g'] if x['end_g'] is not None else (x['start_g'] or 0), x['oid']))
+    return out
+
+
+def format_attribution(a):
+    """Readable one-line diagnostic summary of an `attribute_orders` entry."""
+    oc = a.get('observed_cause')
+    pi = a.get('possible_interference') or []
+    parts = []
+    if oc:
+        k = oc['kind']
+        if k == 'diplomatic_truce':
+            c = oc.get('council')
+            tr = f'diplomatic truce ({"/".join(oc["parties"])} War->Peace'
+            if c:
+                tr += f', council #{c["n"]} {c["resolution"]} winner {c["winner"]}'
+            if oc.get('stop_src'):
+                tr += f', {oc["stop_src"]}'
+            parts.append(tr + ')')
+        elif k == 'unit_removal':
+            arm = ','.join(str(x) for x in oc['armies']) or '?'
+            parts.append(f'unit removal (uleave [{arm}], src {oc.get("stop_src") or "none"})')
+        elif k == 'walk_plan_failed':
+            parts.append(f'walk plan failed ({oc.get("reason")})')
+        elif k == 'termination_cancel':
+            parts.append(f'termination closure cancel (tcan, place {oc.get("w")})')
+        elif k == 'mod_stop':
+            parts.append(f'our own stop (dstop {oc.get("k")}, src {oc.get("src")})')
+    elif a.get('status') == 'unknown':
+        parts.append('no reason row (no wfail, tcan, dstop, uleave, truce or ocan of this order)')
+    elif a.get('status') == 'survived':
+        parts.append(f'not cancelled (outcome {a.get("outcome")})')
+    pi_parts = []
+    for x in pi:
+        if x['kind'] == 'order_overlap':
+            kept = ', kept after' if x.get('kept_after') else ''
+            pi_parts.append(f'ocan overlap by {x["by_type"]} {x["by"]} prio {x["bp"]} sharing {x["sh"]}/{x["n"]}{kept}')
+        elif x['kind'] == 'survived_trim':
+            pi_parts.append(f'tkeep survived trim army {x["army_id"]} n={x["n"]} ph={x["ph"]}')
+        elif x['kind'] == 'concurrent_order':
+            pi_parts.append(f'concurrent {x["by_type"]} {x["by"]} prio {x["bp"]} n={x["bn"]}')
+    if pi_parts:
+        label = 'possible interference: ' if not oc else 'also saw: '
+        parts.append(label + '; '.join(pi_parts))
+    return '; '.join(parts)
 
 
 class _Idx:
@@ -283,10 +754,14 @@ def analyze(rows, factions, outcome, final_g, camps, forced, force_failed=()):
                             'drops': len(drops), 'drops_h': sum(x['from'] - x['to'] for x in drops)}
         d['decisions'] = _decisions(idx, f)
         push[f] = d
-    ledger = _ledger(idx, leader, lead_at, factions, trades, push, window, final_g, force_failed)
+    order_attr = attribute_orders(rows, only_cancelled=False)
+    attr_by_key = {(a['session'], a['oid']): a for a in order_attr}
+    ledger = _ledger(idx, leader, lead_at, factions, trades, push, window, final_g, force_failed, attr_by_key)
     return {'version': VERSION, 'leader': leader, 'leader_basis': leader_basis, 'leader_since': leader_since,
             'winner': outcome.get('faction') if outcome.get('category') != 'censored' else None, 'window': list(window) if window else None,
             'crossing': {'faction': crossing[1], 'g': crossing[0]} if crossing else None, 'faction': push, 'ledger': ledger,
+            'order_cancels': [a for a in order_attr if a['outcome'] == 'Cancel'],
+            'order_overlaps': [a for a in order_attr if a['outcome'] != 'Cancel' and a['possible_interference']],
             'leader_drops': drops, 'unsupported': list(UNSUPPORTED)}
 
 
@@ -323,7 +798,7 @@ def _entry(kind, f, g, line, cost, reason, lines, idx, leader, vd=None, dg=None,
                  'closeness': round(h[1] / H_WIN, 3) if h else None, 'rule': LEDGER_KINDS[kind]}, **extra)
 
 
-def _ledger(idx, leader, lead_at, factions, trades, push, window, final_g, force_failed=()):
+def _ledger(idx, leader, lead_at, factions, trades, push, window, final_g, force_failed=(), attr_by_key=None):
     """leader: the one in force at the cut (route / own-leader reads); lead_at(g): the leader in force at a row's own time. A row
     is judged against lead_at(its g), so a partner of the match winner is not a partner of the leader unless it was the leader then."""
     out = {f: [] for f in factions}
@@ -385,19 +860,28 @@ def _ledger(idx, leader, lead_at, factions, trades, push, window, final_g, force
             w = next((x for x in reversed(idx.stops.get(oid, ())) if x['g'] <= e['g'] + 1), None)
         if _not_a_bad_action(w):
             continue
-        cause = (f'walk plan failed ({w.get("r")})' if w and w.get('e') == 'wfail'
-                 else f'a new order took its armies (ocan, order {w.get("by")}, type {w.get("bt")})' if w and w.get('e') == 'ocan'
-                 else f'termination closure cancel (tcan, place {w.get("w")})' if w and w.get('e') == 'tcan'
-                 else f'our own stop (dstop {w.get("k")}, src {w.get("src")})' if w else 'no reason row (no wfail, tcan, ocan or dstop of this order)')
+        attr = (attr_by_key or {}).get((_sess(o), oid))
+        if attr and (attr.get('observed_cause') or {}).get('kind') == 'diplomatic_truce' and attr['observed_cause'].get('council'):
+            continue   # council-forced Diplomatic Congresses truce: not the actor's own bad action (still in push['order_cancels'])
+        if attr:
+            cause = format_attribution(attr)
+        else:
+            cause = (f'walk plan failed ({w.get("r")})' if w and w.get('e') == 'wfail'
+                     else f'a new order took its armies (ocan, order {w.get("by")}, type {w.get("bt")})' if w and w.get('e') == 'ocan'
+                     else f'termination closure cancel (tcan, place {w.get("w")})' if w and w.get('e') == 'tcan'
+                     else f'our own stop (dstop {w.get("k")}, src {w.get("src")})' if w else 'no reason row (no wfail, tcan, ocan or dstop of this order)')
         tgt = dict(o.get('tgt') or {})
         o0 = tgt.get('o')
         if isinstance(e.get('tgt'), dict) and e['tgt'].get('o') != o0:   # the owner changed between the order and its end
             tgt['o'] = e['tgt'].get('o')
             tgt['p'] = f'{tgt.get("p")} (owner {o0 or "neutral"} at the order, {e["tgt"].get("o") or "neutral"} at its end)'
+        extra_lines = [o['_line'], e['_line']] + ([w['_line']] if w else []) + (attr['lines'] if attr else [])
         out[o['f']].append(_entry('siege_abandoned' if late else 'siege_cancelled_early', o['f'], e['g'], e['_line'], {},
                                   f'{o.get("sa")} on {tgt.get("p") or tgt.get("k")} ({tgt.get("o") or "neutral"}) cancelled in phase {e.get("ph")} after {life:.0f} s; {cause}',
-                                  [o['_line'], e['_line']] + ([w['_line']] if w else []), idx, lead_at(e['g']), dg=o['g'], oid=oid, sa=o.get('sa'),
-                                  vs_leader=lead_at(o['g']) in (o0, tgt.get('o')), life_s=round(life, 1)))
+                                  extra_lines, idx, lead_at(e['g']), dg=o['g'], oid=oid, sa=o.get('sa'),
+                                  vs_leader=lead_at(o['g']) in (o0, tgt.get('o')), life_s=round(life, 1),
+                                  elapsed_s=attr['elapsed_s'] if attr else round(life, 1), elapsed_note=ELAPSED_NOTE,
+                                  attribution=attr))
     for r in idx.by['wfail']:
         tgt = r.get('tgt') or {}
         out[r['f']].append(_entry('siege_failed', r['f'], r['g'], r['_line'], {}, f'{r.get("sa")} on {tgt.get("p") or tgt.get("k")}: {r.get("r")}',
@@ -545,5 +1029,10 @@ def detail_lines(push):
             out.append('    ' + decision_line(d))
         for e in push['ledger'].get(f, ()):
             out.append(f'    {_g(e["g"])} {e["kind"]} cost {_fmt_cost(e["cost"])} | {e["reason"]} | rule: {e["rule"]} | decision {e["decision"]} | lines {e["lines"]}')
+    if push.get('order_cancels'):
+        out.append('  Order cancel attribution (elapsed_s is diagnostic only; time already spent is a sunk cost):')
+        for a in push['order_cancels']:
+            el = f'{a["elapsed_s"]:.1f} s' if a['elapsed_s'] is not None else '?'
+            out.append(f'    s{a["session"]} oid {a["oid"]} {a["faction"]} {a["sa"] or a["type"]} -> {a["tgt"]} [{a["status"]}] elapsed {el} | {format_attribution(a)} | lines {a["lines"]}')
     out.append('  Not supported by the rows: ' + '; '.join(push['unsupported']))
     return out

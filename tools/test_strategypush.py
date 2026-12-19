@@ -264,5 +264,142 @@ class Pilot(unittest.TestCase):
         self.assertEqual(self.status(pilotcheck.check(self.rows(), self.LAUNCH, None))['boots'], 'unknown')
 
 
+class OrderAttribution(unittest.TestCase):
+    def _row(self, e, g, line=None, session=1, **kw):
+        d = {'e': e, 'g': g, '_session': session, **kw}
+        if line is not None:
+            d['_line'] = line
+        return d
+
+    def test_ocan_followed_by_tkeep_is_not_classified_as_killed_by_overlap(self):
+        tgt = {'id': 1109, 'k': 'Village', 'o': None, 'p': 'Odnun'}
+        rows = [
+            self._row('order', 100.0, 1, oid=10, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt,
+                      n=6, arm='1/100/-|2/100/-|3/100/-|4/100/-|5/100/-|6/100/-'),
+            self._row('phase', 102.0, 2, oid=10, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=6, ph=3),
+            self._row('ocan', 110.0, 3, oid=10, f='Harkonnen', sa='Annex', ph=3, n=6, tgt=tgt, by=20, bt=2, bp=5, bn=2, sh=1),
+            self._row('tkeep', 110.2, 4, f='Harkonnen', a={'id': 1}, n=5, ph=3),
+            self._row('end', 150.0, 5, oid=10, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt,
+                      n=5, ph=3, why='Success'),
+        ]
+        res = sp.attribute_orders(rows)
+        self.assertEqual(len(res), 1)
+        a = res[0]
+        self.assertEqual(a['status'], 'survived')
+        self.assertIsNone(a['observed_cause'])
+        self.assertFalse(a['killed_by_overlap'])
+        oc = next(x for x in a['possible_interference'] if x['kind'] == 'order_overlap')
+        self.assertTrue(oc['kept_after'])
+        self.assertTrue(any(x['kind'] == 'survived_trim' and x['army_id'] == 1 for x in a['possible_interference']))
+        # Even if a later Cancel arrives with no other row, ocan + tkeep must stay possible_interference (never an observed kill)
+        rows[-1] = self._row('end', 150.0, 5, oid=10, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt,
+                             n=5, ph=3, why='Cancel')
+        a2 = sp.attribute_orders(rows, only_cancelled=True)[0]
+        self.assertEqual(a2['status'], 'possible_interference')
+        self.assertIsNone(a2['observed_cause'])
+        self.assertFalse(a2['killed_by_overlap'])
+        self.assertTrue(next(x for x in a2['possible_interference'] if x['kind'] == 'order_overlap')['kept_after'])
+
+    def test_ocan_plus_cancel_with_shared_units_is_possible_interference(self):
+        tgt = {'id': 1109, 'k': 'Village', 'o': None, 'p': 'Odnun'}
+        rows = [
+            self._row('order', 3890.0, 10, oid=41342, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt,
+                      n=6, arm='14319/332/-|6316/340/-|29102/345/-|8370/348/-|14243/363/-|13468/339/-'),
+            self._row('phase', 3892.0, 11, oid=41342, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=6, ph=3),
+            self._row('order', 3961.8, 12, oid=43087, f='Harkonnen', type='Defense(ent.Structure)', prio=5, n=5),
+            self._row('ocan', 3961.85, 13, oid=41342, f='Harkonnen', sa='Annex', ph=3, n=5, tgt=tgt, by=43087, bt=2, bp=5, bn=5, sh=4),
+            self._row('end', 3961.85, 14, oid=41342, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=5, ph=3, why='Cancel'),
+            self._row('stop', 3961.85, 15, oid=41342, f='Harkonnen', src='<none>', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=5, ph=3, why='Cancel'),
+        ]
+        a = sp.attribute_orders(rows, only_cancelled=True)[0]
+        self.assertEqual(a['status'], 'possible_interference')
+        self.assertIsNone(a['observed_cause'])
+        self.assertFalse(a['killed_by_overlap'])
+        self.assertIsNone(a['stop_src'])
+        self.assertEqual(a['elapsed_s'], 71.8)
+        self.assertIn('sunk cost', a['elapsed_note'])
+        self.assertEqual(len(a['possible_interference']), 1)
+        ov = a['possible_interference'][0]
+        self.assertEqual((ov['kind'], ov['by'], ov['by_type'], ov['bp'], ov['sh'], ov['n']),
+                         ('order_overlap', 43087, 'Defense', 5, 4, 5))
+        self.assertFalse(ov['kept_after'])
+
+    def test_uleave_is_separated_from_concurrent_ocan_and_defense_orders(self):
+        tgt = {'id': 1109, 'k': 'Village', 'o': None, 'p': 'Odnun'}
+        rows = [
+            self._row('order', 4419.5, 1, oid=55306, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt,
+                      n=8, arm='29325/296/-|14319/300/-|45631/301/-|22096/302/-|23130/304/-|28440/305/-|8127/309/-|29102/313/-'),
+            self._row('phase', 4422.0, 2, oid=55306, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=8, ph=3),
+            self._row('tkeep', 4470.53, 3, f='Harkonnen', a={'id': 29325}, n=7, ph=3),
+            self._row('order', 4470.53, 4, oid=56530, f='Harkonnen', type='Defense(ent.Structure)', prio=10, n=11),
+            self._row('order', 4470.53, 5, oid=56555, f='Harkonnen', type='Defense(ent.Structure)', prio=5, n=2),
+            self._row('ocan', 4470.95, 6, oid=55306, f='Harkonnen', sa='Annex', ph=3, n=7, tgt=tgt, by=56555, bt=2, bp=5, bn=2, sh=1),
+            self._row('phase', 4471.00, 7, oid=56555, f='Harkonnen', type='Defense(ent.Structure)', n=2, ph=2),
+            # tkeep for unit 23130 in ph=2 n=1 belongs to 56555, not 55306 (ph=3)
+            self._row('tkeep', 4471.00, 8, f='Harkonnen', a={'id': 23130}, n=1, ph=2),
+            self._row('order', 4471.00, 9, oid=56579, f='Harkonnen', type='Defense(ent.Structure)', prio=10, n=13),
+            self._row('end', 4471.00, 10, oid=55306, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt,
+                      n=5, ph=3, why='Cancel', arm='45631/326/-|22096/313/-|28440/318/-|8127/296/-|29102/307/-'),
+            self._row('stop', 4471.00, 11, oid=55306, f='Harkonnen', src='AIOrder.removeUnit', type='Military', act='ArmySiege',
+                      sa='Annex', tgt=tgt, n=5, ph=3, why='Cancel'),
+            self._row('uleave', 4471.00, 12, oid=55306, f='Harkonnen', via='removeUnit', ph=3, n=6, tgt=tgt, arm='14319/324/-'),
+        ]
+        a = sp.attribute_orders(rows, only_cancelled=True)[0]
+        self.assertEqual(a['status'], 'observed')
+        self.assertEqual(a['observed_cause']['kind'], 'unit_removal')
+        self.assertEqual(a['observed_cause']['armies'], [14319])
+        pi_kinds = {(x['kind'], x.get('by') or x.get('army_id')) for x in a['possible_interference']}
+        self.assertIn(('order_overlap', 56555), pi_kinds)
+        self.assertIn(('survived_trim', 29325), pi_kinds)
+        self.assertNotIn(('survived_trim', 23130), pi_kinds)
+        self.assertIn(('concurrent_order', 56530), pi_kinds)
+        self.assertIn(('concurrent_order', 56579), pi_kinds)
+        self.assertTrue(next(x for x in a['possible_interference'] if x['kind'] == 'order_overlap')['kept_after'])
+
+    def test_council_war_to_peace_truce_is_observed_diplomatic_cause_and_not_bad_action(self):
+        tgt = {'id': 1109, 'k': 'Village', 'o': 'Fremen', 'p': 'Odnun'}
+        rows = [
+            self._row('order', 5373.0, 1, oid=68572, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=6),
+            self._row('dstat', 5403.14, 2, f='Harkonnen', to='Atreides', st0='War', st1='Peace'),
+            self._row('dtrt', 5403.14, 3, f='Harkonnen', to='Atreides', k='ImproveRelations', st0='War', st1='Peace'),
+            self._row('dstat', 5403.14, 4, f='Harkonnen', to='Fremen', st0='War', st1='Peace'),
+            self._row('end', 5403.14, 5, oid=68572, f='Harkonnen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, tf='Fremen', n=6, ph=3, why='Cancel'),
+            self._row('stop', 5403.14, 6, oid=68572, f='Harkonnen', src='AIOrders.onEvent', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, tf='Fremen', n=6, ph=3, why='Cancel'),
+            self._row('dtrt', 5403.14, 7, f='Harkonnen', to='Fremen', k='ImproveRelations', st0='War', st1='Peace'),
+            self._row('cnr', 5403.14, 8, n=9, r='DiplomaticCongresses', v0=295, v1=32, wi=0, wk='Harkonnen'),
+            self._row('cnv', 5403.14, 9, n=9, r='DiplomaticCongresses', f='Fremen', v=260, w=True),
+        ]
+        a = sp.attribute_orders(rows, only_cancelled=True)[0]
+        self.assertEqual(a['status'], 'observed')
+        self.assertEqual(a['elapsed_s'], 30.1)
+        oc = a['observed_cause']
+        self.assertEqual(oc['kind'], 'diplomatic_truce')
+        self.assertEqual(oc['parties'], ['Fremen', 'Harkonnen'])
+        self.assertEqual(oc['council']['resolution'], 'DiplomaticCongresses')
+        self.assertEqual(oc['council']['n'], 9)
+        self.assertTrue(all({t['f'], t['to']} == {'Harkonnen', 'Fremen'} for t in oc['transitions']))
+        # In full push review: present in order_cancels, NOT flagged as actor's bad action in ledger
+        raw = [{k: v for k, v in r.items() if k not in ('_line', '_session')} for r in rows]
+        rev = sr.review(prep(*(race_rows(10.0, h=21000.0) + raw + race_rows(5500.0, h=21500.0) + [win(5600.0)])))
+        self.assertFalse(any(e['kind'] in ('siege_cancelled_early', 'siege_abandoned') for e in rev['push']['ledger']['Harkonnen']))
+        self.assertTrue(any(c['oid'] == 68572 and c['observed_cause']['kind'] == 'diplomatic_truce' for c in rev['push']['order_cancels']))
+
+    def test_unknown_missing_evidence_and_session_isolation(self):
+        tgt = {'id': 5, 'k': 'Village', 'o': None, 'p': 'V'}
+        rows = [
+            self._row('order', 10.0, 1, session=1, oid=1, f='Fremen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=4),
+            self._row('end', 25.0, 2, session=1, oid=1, f='Fremen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=4, ph=3, why='Cancel'),
+            # Same oid=1 in session 2 has an ocan; it must not leak into session 1
+            self._row('order', 10.0, 3, session=2, oid=1, f='Fremen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=4),
+            self._row('ocan', 25.0, 4, session=2, oid=1, f='Fremen', sa='Annex', ph=3, n=4, tgt=tgt, by=99, bt=2, bp=5, bn=3, sh=2),
+            self._row('end', 25.0, 5, session=2, oid=1, f='Fremen', type='Military', act='ArmySiege', sa='Annex', tgt=tgt, n=4, ph=3, why='Cancel'),
+        ]
+        res = {(a['session'], a['oid']): a for a in sp.attribute_orders(rows, only_cancelled=True)}
+        self.assertEqual(res[(1, 1)]['status'], 'unknown')
+        self.assertIsNone(res[(1, 1)]['observed_cause'])
+        self.assertEqual(res[(1, 1)]['possible_interference'], [])
+        self.assertEqual(res[(2, 1)]['status'], 'possible_interference')
+
+
 if __name__ == '__main__':
     unittest.main()

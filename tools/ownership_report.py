@@ -25,6 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import logdata  # noqa: E402
+import strategypush  # noqa: E402
 
 CONFLICT_S, WHOLE_S, RESUME_S, PRESS_S, BLOCK_S = 1.0, 2.0, 240.0, 15.0, 60.0
 EMERGENCY = ('worm.build_worm_flee', 'rsguard.build_rsguard', 'leash.', 'strand.build_strand',
@@ -34,7 +35,8 @@ VANILLA_EMERG =('AIUnits.unitMicroManagement',)
 ASK = {'rally.build_rally': 65, 'gather.build_gather': 65, 'stage.build_stage': 65, 'bkcamp.build_bk_campaign': 65}  # others FREE_P 40
 TYPES = {1: 'Military', 2: 'Defense', 4: 'Resupply', 5: 'Discovery', 6: 'Patrol'}
 ACTION = 5
-KINDS = ['dact', 'dstop', 'order', 'phase', 'end', 'stop', 'claimx', 'capconflict', 'ownrel', 'strat', 'capyield']
+KINDS = ['dact', 'dstop', 'order', 'phase', 'end', 'stop', 'claimx', 'capconflict', 'ownrel', 'strat', 'capyield',
+         'ocan', 'uleave', 'tkeep', 'dtrt', 'dstat', 'cnr', 'cnv', 'wfail', 'tcan']
 
 
 def arm_ids(text):
@@ -230,6 +232,17 @@ COLS = ['conflict.ours/ours', 'conflict.ours/vanilla', 'conflict.vanilla/vanilla
         'emerg.mission', 'lost', 'claimx', 'capconflict', 'capyield', 'press', 'press.fast', 'press.slow', 'press.none', 'press.siegeblocked']
 
 
+def attribute_cancels(events, lo=None, hi=None):
+    """Join `ocan`, `uleave`, `tkeep`, `stop`, `end`, `wfail`, `tcan`, `dstop`, `dtrt`, `dstat`, and council outcomes
+    by session, order, and affected parties. Returns `(cancels, survived_overlaps)` where `cancels` separates
+    `observed`, `possible_interference`, and `unknown`, and `survived_overlaps` holds non-cancelled orders that saw
+    `ocan` / `tkeep`."""
+    attr = strategypush.attribute_orders(events, only_cancelled=False, lo=lo, hi=hi)
+    cancels = [a for a in attr if a['outcome'] == 'Cancel']
+    survived = [a for a in attr if a['outcome'] != 'Cancel' and a['possible_interference']]
+    return cancels, survived
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('log')
@@ -240,13 +253,18 @@ def main():
     a = ap.parse_args()
     events, dropped = logdata.load_events(a.log, kinds=KINDS)
     cnt, pairs, ex, press = analyse(events, a.lo, a.hi)
+    cancels, survived = attribute_cancels(events, a.lo, a.hi)
+    c_status = Counter(x['status'] for x in cancels)
+    c_obs = Counter(x['observed_cause']['kind'] for x in cancels if x['observed_cause'])
     tot = defaultdict(Counter)
     for (f, m), c in cnt.items():
         tot[f].update(c)
     if a.json:
         print(json.dumps({'totals': {f: dict(c) for f, c in tot.items()},
                           'by_minute': {f'{f}@{m}': dict(c) for (f, m), c in sorted(cnt.items(), key=str)},
-                          'pairs': [[*k, v] for k, v in pairs.most_common(40)], 'examples': ex, 'press': press}))
+                          'pairs': [[*k, v] for k, v in pairs.most_common(40)], 'examples': ex, 'press': press,
+                          'cancel_status': dict(c_status), 'cancel_observed': dict(c_obs),
+                          'cancels': cancels, 'survived_overlaps': survived}))
         return
     print('dropped rows:', dropped)
     short = [c.replace('conflict.', 'c.').replace('vanilla', 'van') for c in COLS]
@@ -273,6 +291,14 @@ def main():
     print('\npresses %d, no order within %ds: %d' % (len(press), PRESS_S, len(slow)))
     for p in slow[:8]:
         print('  ', p)
+    print('\norder cancels %d (status: %s; observed: %s); survived ocan/tkeep overlaps: %d'
+          % (len(cancels), dict(c_status), dict(c_obs), len(survived)))
+    print('  elapsed_s is diagnostic only; time already spent is a sunk cost')
+    for x in [c for c in cancels if c['type'] == 'Military' or c['status'] != 'observed'][:12]:
+        el = f'{x["elapsed_s"]:.1f}s' if x['elapsed_s'] is not None else '?'
+        print('   s%s oid %s %s %s -> %s [%s] elapsed %s | %s'
+              % (x['session'], x['oid'], x['faction'], x['sa'] or x['type'], x['tgt'], x['status'], el,
+                 strategypush.format_attribution(x)))
 
 
 if __name__ == '__main__':
