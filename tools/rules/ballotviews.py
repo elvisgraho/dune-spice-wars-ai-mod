@@ -1,6 +1,7 @@
 """Open-ballot readers shared by the council observer (rules/council.py), the per-council assessment row `cnasm` and the
 `allocateBallot` executor (rules/ballotreq.py): the choice of a resolution as text or faction, the votes every holder put on a
 choice (nothing is written), and the assessment itself. Split from council.py (the 1,300-line rule limit)."""
+from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.dipobs import _nul
 from rules.racewar import emit_racer
@@ -310,24 +311,116 @@ def _assess(fb, b, cx, helpers, fac, st, lm, arr, np_, gov):
     fb.end_try(g)
 
 
-CG_OWN = 16  # one war of our own (aimod_cgwar) outweighs any number of coalition wars on our target (lexicographic: <= 15 players)
+CG_OWN = 16           # one war of our own to keep (`aimod_cgwar == +1`) costs this much
+CG_END = 6            # one war of our own we genuinely want ended (`aimod_cgwar == -1`) credits this much (asymmetric: never cancels a kept war or active coalition assault)
+CG_CO_BASE = 1        # war between two others on a racer or `tgt` with no active base-kill campaign
+CG_CO_BK = 4          # coalition war on `tgt` while our base-kill plan is active (`PLAN_LEVEL >= 2` or `PHASE` in {1, 2})
+CG_CO_MUSTER = 12     # coalition member actively mustering (`PHASE == 1`, fresh `M_POST > 0` on `be`)
+CG_CO_ASSAULT = 24    # coalition member actively assaulting (`PHASE == 2` with fresh `KS_WAVE`/`GO_PW` on `be`, or besieging `be` / a racer's main base)
+
+
+def _emit_base_siege(fb, b, cx, target_fac, attacker_fac, yes):
+    """Jump to `yes` when `attacker_fac` is publicly besieging `target_fac`'s main base; else fall through."""
+    no = _uid('bsg')
+    rmb = b.call('ent.Faction.get_mainBase', target_fac)
+    fb.op('JNull', reg=rmb, offset=no)
+    rsg = b.field(rmb, 'siege')
+    fb.op('JNull', reg=rsg, offset=no)
+    fb.op('JEq', a=b.field(rsg, 'besiegingFaction'), b=attacker_fac, offset=yes)
+    fb.label(no)
+
+
+def _emit_active_assault(fb, b, cx, be, bs, bph, mem, tnow, yes):
+    """Jump to `yes` when coalition member `mem` is actively assaulting our target base `be` (`bs` as ent.Structure,
+    `bph` = `PHASE[be]`): either publicly besieging `bs`, or in Phase 2 (`bph == 2`) with a fresh `KS_WAVE > 0` or
+    `GO_PW > 0` post bound to `be` (`same_base`). Reads only public siege state and shared coalition campaign posts."""
+    f64 = cx.t('f64')
+    nsg, nkw, no = _uid('caa'), _uid('cak'), _uid('can')
+    fb.op('JNull', reg=bs, offset=nsg)
+    sg = b.field(bs, 'siege')
+    fb.op('JNull', reg=sg, offset=nsg)
+    fb.op('JEq', a=b.field(sg, 'besiegingFaction'), b=mem, offset=yes)
+    fb.label(nsg)
+    fb.op('JNull', reg=be, offset=no)
+    fb.op('JNotEq', a=bph, b=b.const('i32', 2), offset=no)
+    bks.same_base(fb, b, cx, fb.dyn(mem), be, no)
+    age, val = fb.reg(f64), fb.reg(f64)
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.KS_WAVE_T), mem, tnow, nkw, dst=age)
+    fb.op('JSGt', a=age, b=b.const('f64', bks.PREP_FRESH), offset=nkw)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.KS_WAVE), mem, nkw, dst=val)
+    fb.op('JSGt', a=val, b=b.const('f64', 0), offset=yes)
+    fb.label(nkw)
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.GO_PW_T), mem, tnow, no, dst=age)
+    fb.op('JSGt', a=age, b=b.const('f64', bks.PREP_FRESH), offset=no)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.GO_PW), mem, no, dst=val)
+    fb.op('JSGt', a=val, b=b.const('f64', 0), offset=yes)
+    fb.label(no)
+
+
+def _emit_active_muster(fb, b, cx, be, bph, mem, tnow, yes):
+    """Jump to `yes` when `bph == 1` (muster) and coalition member `mem` has a fresh `M_POST > 0` for `be`."""
+    f64 = cx.t('f64')
+    no = _uid('cam')
+    fb.op('JNull', reg=be, offset=no)
+    fb.op('JNotEq', a=bph, b=b.const('i32', 1), offset=no)
+    mb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.M_POST_B), fb.dyn(mem))
+    fb.op('JNotEq', a=mb, b=fb.dyn(be), offset=no)
+    age, val = fb.reg(f64), fb.reg(f64)
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.M_POST_T), mem, tnow, no, dst=age)
+    fb.op('JSGt', a=age, b=b.const('f64', bks.PREP_FRESH), offset=no)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.M_POST), mem, no, dst=val)
+    fb.op('JSGt', a=val, b=b.const('f64', 0), offset=yes)
+    fb.label(no)
 
 
 def _cg_score(fb, b, cx, helpers, st, facs, nf, fac, tgt, te, sc):
     """i32 register `sc` = what a win of faction register `te` does to faction `fac` in the Diplomatic Congresses vote: the
     winner is forced into ImproveRelations with every player it is not at peace with (`Faction_ForceTruce`, docs/REVERSING.md
     "Diplomatic Congresses result"), so every war of `te` ends, nobody can refuse. Per war of `te` (the pair, other side x):
-    a war of ours (te or x is `fac`) is valued by `aimod_cgwar` (+1 a war worth keeping, -1 one we want ended: the score
-    moves by -CG_OWN or +CG_OWN); a war between two others costs 1 when one of them is a racer (rules/racewar.py: the public
-    leader or the late Hegemony band: the pressure on the race ends, whoever the voter is) or the faction register `tgt` (the
-    plan's target, null with none); any other war is nothing to us. Every voter outside the war reads the same public numbers,
-    so the leader's opponents score the candidates alike and pile on one (the tie-break below), not on the candidate each own
-    war favours. Higher is better."""
-    i32 = cx.t('i32')
-    zi, one = b.const('i32', 0), b.const('i32', 1)
-    lp, dn, ox, ot, av, co = (_uid(p) for p in ('cgsl', 'cgsd', 'cgsx', 'cgst', 'cgsa', 'cgsc'))
-    ix, v = fb.reg(i32), fb.reg(i32)
+    - a war of ours (`te` or `x` is `fac`) is valued by `aimod_cgwar`: +1 kept war costs `CG_OWN` (or `CG_CO_ASSAULT` if we
+      ourselves are actively assaulting `tgt`'s base `be`, keeping all assaulters symmetric), -1 genuinely unwanted war adds
+      `CG_END`, 0 ephemeral/neutral war adds nothing;
+    - a war between two others on our `tgt` costs `CG_CO_BASE` (1), rising to `CG_CO_BK` (4) while our base-kill plan or
+      Phase 1/2 campaign is active, `CG_CO_MUSTER` (12) for an actively mustering member, and `CG_CO_ASSAULT` (24) for an
+      active Phase 2 assaulter or besieger of `be` (outweighing `CG_END`, preventing coalition self-sabotage);
+    - any other war between two others with a racer (rules/racewar.py) costs `CG_CO_BASE` (or `CG_CO_ASSAULT` when a racer's
+      main base is publicly besieged by the other side); any other war is nothing. Higher is better."""
+    i32, f64 = cx.t('i32'), cx.t('f64')
+    zi = b.const('i32', 0)
+    tnow = fb.reg(f64)
+    fb.op('Mov', dst=tnow, src=b.field(st, 'time'))
+    blv = fb.reg(i32)  # our own plan level (`PLAN_LEVEL[fac]`), 0 if absent
+    fb.op('Mov', dst=blv, src=zi)
+    lvv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    lvd = _uid('cgl')
+    fb.op('JNull', reg=lvv, offset=lvd)
+    fb.op('SafeCast', dst=blv, src=lvv)
+    fb.label(lvd)
+    be = fb.reg(cx.t('ent.Entity'))
+    bs = fb.reg(cx.t('ent.Structure'))
+    bph = fb.reg(i32)
+    fb.op('Null', dst=be)
+    fb.op('Null', dst=bs)
+    fb.op('Mov', dst=bph, src=b.const('i32', -1))
+    nbe, nph = _uid('cgb'), _uid('cgp')
+    fb.op('JNull', reg=tgt, offset=nbe)
+    be_ = bks.camp_base(fb, b, cx, fac, tgt, nbe)
+    fb.op('Mov', dst=be, src=be_)
+    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(be))
+    fb.op('JNull', reg=phv, offset=nph)
+    fb.op('SafeCast', dst=bph, src=phv)
+    fb.label(nph)
+    bs_ = b.as_a(be, 'ent.Structure', nbe)
+    fb.op('Mov', dst=bs, src=bs_)
+    fb.label(nbe)
+
+    lp, dn, ox, ot, av, oend, oas = (_uid(p) for p in ('cgsl', 'cgsd', 'cgsx', 'cgst', 'cgsa', 'cgse', 'cgso'))
+    ct1, ct2, ctb, ctm, cta, ctw = (_uid(p) for p in ('cg1', 'cg2', 'cgbk', 'cgms', 'cgas', 'cgwt'))
+    rcr, rca, subp = (_uid(p) for p in ('cgr', 'cgra', 'cgsp'))
+    ix, v, pen = fb.reg(i32), fb.reg(i32), fb.reg(i32)
     x = fb.reg(cx.t('ent.Faction'))
+    oth = fb.reg(cx.t('ent.Faction'))
+    mem = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=sc, src=zi)
     fb.op('Mov', dst=ix, src=zi)
     b.loop_head(lp)
@@ -339,22 +432,66 @@ def _cg_score(fb, b, cx, helpers, st, facs, nf, fac, tgt, te, sc):
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, te, x), offset=lp)
     fb.op('JEq', a=te, b=fac, offset=ox)
     fb.op('JEq', a=x, b=fac, offset=ot)
-    emit_racer(fb, b, cx, st, te, co)
-    emit_racer(fb, b, cx, st, x, co)
-    fb.op('JNull', reg=tgt, offset=lp)
-    fb.op('JEq', a=te, b=tgt, offset=co)
-    fb.op('JNotEq', a=x, b=tgt, offset=lp)
-    fb.label(co)
-    fb.op('Sub', dst=sc, a=sc, b=one)
+    # War between two others: check coalition war on our `tgt` first, then racer war.
+    fb.op('JNull', reg=tgt, offset=ctw)
+    fb.op('JEq', a=te, b=tgt, offset=ct1)
+    fb.op('JEq', a=x, b=tgt, offset=ct2)
+    fb.op('JAlways', offset=ctw)
+    fb.label(ct1)
+    fb.op('Mov', dst=mem, src=x)
+    fb.op('JAlways', offset=ctb)
+    fb.label(ct2)
+    fb.op('Mov', dst=mem, src=te)
+    fb.label(ctb)
+    fb.op('Mov', dst=pen, src=b.const('i32', CG_CO_BASE))
+    fb.op('JSGte', a=blv, b=b.const('i32', 2), offset=ctm)
+    fb.op('JEq', a=bph, b=b.const('i32', 1), offset=ctm)
+    fb.op('JNotEq', a=bph, b=b.const('i32', 2), offset=cta)
+    fb.label(ctm)
+    fb.op('Mov', dst=pen, src=b.const('i32', CG_CO_BK))
+    fb.label(cta)
+    _emit_active_muster(fb, b, cx, be, bph, mem, tnow, rca + 'm')
+    fb.op('JAlways', offset=rca + 'a')
+    fb.label(rca + 'm')
+    fb.op('Mov', dst=pen, src=b.const('i32', CG_CO_MUSTER))
+    fb.label(rca + 'a')
+    _emit_active_assault(fb, b, cx, be, bs, bph, mem, tnow, rca)
+    fb.op('JAlways', offset=subp)
+    # Not a war on `tgt`: check if either side is a racer (rules/racewar.py).
+    fb.label(ctw)
+    emit_racer(fb, b, cx, st, te, rcr)
+    emit_racer(fb, b, cx, st, x, rcr)
     fb.op('JAlways', offset=lp)
+    fb.label(rcr)
+    fb.op('Mov', dst=pen, src=b.const('i32', CG_CO_BASE))
+    _emit_base_siege(fb, b, cx, te, x, rca)
+    _emit_base_siege(fb, b, cx, x, te, rca)
+    fb.op('JAlways', offset=subp)
+    fb.label(rca)
+    fb.op('Mov', dst=pen, src=b.const('i32', CG_CO_ASSAULT))
+    fb.label(subp)
+    fb.op('Sub', dst=sc, a=sc, b=pen)
+    fb.op('JAlways', offset=lp)
+    # Our own war (`te == fac` or `x == fac`):
     fb.label(ox)
-    fb.op('Call2', dst=v, fun=helpers['cgwar'], arg0=fac, arg1=x)
+    fb.op('Mov', dst=oth, src=x)
     fb.op('JAlways', offset=av)
     fb.label(ot)
-    fb.op('Call2', dst=v, fun=helpers['cgwar'], arg0=fac, arg1=te)
+    fb.op('Mov', dst=oth, src=te)
     fb.label(av)
-    fb.op('Mul', dst=v, a=v, b=b.const('i32', CG_OWN))
-    fb.op('Sub', dst=sc, a=sc, b=v)
+    fb.op('Call2', dst=v, fun=helpers['cgwar'], arg0=fac, arg1=oth)
+    fb.op('JEq', a=v, b=zi, offset=lp)
+    fb.op('JSLt', a=v, b=zi, offset=oend)
+    fb.op('Mov', dst=pen, src=b.const('i32', CG_OWN))
+    fb.op('JNull', reg=tgt, offset=subp)
+    fb.op('JNotEq', a=oth, b=tgt, offset=subp)
+    _emit_active_assault(fb, b, cx, be, bs, bph, fac, tnow, oas)
+    fb.op('JAlways', offset=subp)
+    fb.label(oas)
+    fb.op('Mov', dst=pen, src=b.const('i32', CG_CO_ASSAULT))
+    fb.op('JAlways', offset=subp)
+    fb.label(oend)
+    fb.op('Add', dst=sc, a=sc, b=b.const('i32', CG_END))
     fb.op('JAlways', offset=lp)
     fb.label(dn)
 
