@@ -6,7 +6,7 @@ Covers:
 2. `tools/rules/join.py` (`build_join`): opening expansion (`structs <= 2` or neutral 1-hop Annex)
    allows `cst = 110` at `sup = 150` (`0.85 * 150 = 127.5`), while non-opening still drops it at `SD_VAN_K (0.70)`.
 3. `tools/rules/deploybase.py` (`build_deploybase_res`, `build_deploybase_exec`):
-   - suppresses & clears `DeployMainBase` Solari/Authority reservations while `sol < DEPLOY_RES_SOL (2200)`,
+   - suppresses & clears `DeployMainBase` Solari/Authority reservations while `sol < DEPLOY_RES_SOL (1200)` or living combat armies `< DEPLOY_RES_MIN_ARMIES (6)`,
    - deploys 2nd `ImpBase` when `sol >= 3100 && au >= 100`,
    - selects a forward staging village near `vtgt` when `bkv >= 2` (and falls back on null placement),
    - selects an economic expansion village far from existing `ImpBase`s when `bkv < 2`,
@@ -161,6 +161,7 @@ class CorrinoOpeningAndDeployProbeTests(unittest.TestCase):
 
     def test_deploybase_res_suppresses_below_2200_and_passes_above(self):
         from campaign_probe import Obj
+        from rules.deploybase import DEPLOY_RES_MIN_ARMIES, DEPLOY_RES_SOL
 
         p = self.p
         _, cx, _ = _setup_built(p, 'deploybase.build_deploybase_res')
@@ -168,25 +169,42 @@ class CorrinoOpeningAndDeployProbeTests(unittest.TestCase):
         for i, n in p.names.items():
             ids.setdefault(n, i)
 
+        def _combat_armies(n):
+            return Obj(array=[Obj(isMilitia=False, isDead=False, harvestComponent=None) for _ in range(n)])
+
         removed, reserved = [], []
         rm = Obj()
-        fac = Obj(kind='Corrino', sol=1500.0)
+        fac = Obj(kind='Corrino', sol=float(DEPLOY_RES_SOL - 200), armies=_combat_armies(DEPLOY_RES_MIN_ARMIES))
         ctrl = Obj(owner=fac, resourceManager=rm)
         p.handlers = {
             ids['ent.Faction.getResource']: lambda f, r: f['sol'],
             ids['logic.ai.ResourceManager.removeReservedResources']: lambda m, src: (removed.append(src) or True),
             ids['logic.ai.AIController.reserveResources']: lambda *a: (reserved.append(a[2]) or []),
         }
+        # (a) Below DEPLOY_RES_SOL (even with >= DEPLOY_RES_MIN_ARMIES living combat armies): suppressed
         p.regs.update({0: ctrl, 1: (3, 'DeployMainBase'), 2: 'Solari', 3: 3000.0, 4: 3, 5: 900.0, 6: False, 7: None})
         self.assertEqual(p.run(0, {'ret'}, limit=20000), 'ret')
+        self.assertEqual([e for e in p.logs if e.get('e') == 'trap'], [])
         self.assertEqual(len(removed), 1)
         self.assertEqual(reserved, [])
 
-        # Above DEPLOY_RES_SOL (2200): passes through to vanilla reserveResources
-        fac['sol'] = 2400.0
+        # (b) At/above DEPLOY_RES_SOL (1500.0) but living combat armies < DEPLOY_RES_MIN_ARMIES (3): suppressed
+        fac['sol'] = float(DEPLOY_RES_SOL + 300)
+        fac['armies'] = _combat_armies(max(0, DEPLOY_RES_MIN_ARMIES - 3))
         removed.clear()
         p.regs.update({0: ctrl, 1: (3, 'DeployMainBase'), 2: 'Solari', 3: 3000.0, 4: 3, 5: 900.0, 6: False, 7: None})
         self.assertEqual(p.run(0, {'ret'}, limit=20000), 'ret')
+        self.assertEqual([e for e in p.logs if e.get('e') == 'trap'], [])
+        self.assertEqual(len(removed), 1)
+        self.assertEqual(reserved, [])
+
+        # (c) At/above DEPLOY_RES_SOL (1500.0) AND living combat armies >= DEPLOY_RES_MIN_ARMIES (6): passes through
+        fac['sol'] = float(DEPLOY_RES_SOL + 300)
+        fac['armies'] = _combat_armies(DEPLOY_RES_MIN_ARMIES)
+        removed.clear()
+        p.regs.update({0: ctrl, 1: (3, 'DeployMainBase'), 2: 'Solari', 3: 3000.0, 4: 3, 5: 900.0, 6: False, 7: None})
+        self.assertEqual(p.run(0, {'ret'}, limit=20000), 'ret')
+        self.assertEqual([e for e in p.logs if e.get('e') == 'trap'], [])
         self.assertEqual(removed, [])
         self.assertEqual(reserved, ['Solari'])
 

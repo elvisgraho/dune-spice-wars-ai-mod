@@ -5,7 +5,8 @@ Two engine bugs kept Corrino at 1 ImpBase while starving gear & elite/drone recr
    That permanent `sres = 3000` blocks `checkEquipments` (prio 0), `C_Drone` (prio 1), `C_Elite` (prio 0),
    and CHOAM buying even when Solari is far below 3000.
    Fix (`build_deploybase_res`): wrap `AIController.reserveResources` call sites inside `ResourceManager.dailyUpdate`;
-   while `sol < DEPLOY_RES_SOL (2200)`, clear any `DeployMainBase` reservation and skip re-reserving.
+   while `sol < DEPLOY_RES_SOL (1200)` or living combat armies `< DEPLOY_RES_MIN_ARMIES (6)`, clear any
+   `DeployMainBase` reservation and skip re-reserving.
 2. `AIController.checkMainBaseDeployment` refuses to deploy unless `compareGoals("Solari", ..., -3000) >= 0`,
    which stayed false for 6,200+ s even with 3,000+ Solari in hand, and vanilla scoring ignores `vtgt`.
    Fix (`build_deploybase_exec`): wrap `AIController.checkMainBaseDeployment` (called from `regularUpdate`);
@@ -21,7 +22,8 @@ from rules import bkstate as bks
 from rules.vgate import gate_site, vanilla_gate
 
 DEPLOY_ABILITY = 'DeployMainBase'
-DEPLOY_RES_SOL = 2200   # suppress DeployMainBase reservation below this Solari so gear/recruits are never starved
+DEPLOY_RES_SOL = 1200   # suppress DeployMainBase reservation below this Solari so early econ is never starved
+DEPLOY_RES_MIN_ARMIES = 6  # ... or below this many living combat armies so post-wipe army rebuilds are never starved
 DEPLOY_SOL = 3100       # deploy 2nd/3rd ImpBase once Solari >= 3100 (3000 cost + 100 buffer)
 DEPLOY_AU = 100         # deploy once Authority >= 100
 DEPLOY_FWD_MIN = 180    # safe staging distance from vtgt's Main Base (outside base guns 80 + margin)
@@ -31,8 +33,8 @@ DEPLOY_TRIES = 8        # max candidate villages tried per tick if placement ret
 
 def build_deploybase_res(cx, helpers, new_ids):
     """Wrap `AIController.reserveResources` calls inside `ResourceManager.dailyUpdate`: suppress `DeployMainBase`
-    reservations (and clear any stale one) while `sol < DEPLOY_RES_SOL` so `sres=3000` does not starve armory
-    gear or `C_Drone` / `C_Elite` recruitment."""
+    reservations (and clear any stale one) while `sol < DEPLOY_RES_SOL` or living combat armies `<
+    DEPLOY_RES_MIN_ARMIES` so `sres=3000` does not starve early economy or post-wipe army rebuilds."""
     du = cx.fn('logic.ai.ResourceManager.dailyUpdate')
     rr = cx.fn('logic.ai.AIController.reserveResources')
     sites = [op for op in du.ops if op.op.startswith('Call') and op.df.get('fun') is not None
@@ -53,7 +55,18 @@ def build_deploybase_res(cx, helpers, new_ids):
     fb.op('JNull', reg=fac, offset='end')
     vanilla_gate(fb, b, fac, 'end')
     sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
-    fb.op('JSGte', a=sol, b=b.const('f64', DEPLOY_RES_SOL), offset='end')
+    fb.op('JSLt', a=sol, b=b.const('f64', DEPLOY_RES_SOL), offset='suppress')
+    arr, alen = _my_armies(fb, b, fac, 'end')  # null-safe if fac.armies is absent
+    cnt = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cnt, src=b.const('i32', 0))
+    i = fb.reg(cx.t('i32'))
+    a = _army_loop(fb, b, arr, alen, i, 'arm_lp', 'arm_done', transported=True)
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='arm_lp')
+    fb.op('Incr', dst=cnt)
+    fb.op('JAlways', offset='arm_lp')
+    fb.label('arm_done')
+    fb.op('JSGte', a=cnt, b=b.const('i32', DEPLOY_RES_MIN_ARMIES), offset='end')
+    fb.label('suppress')
     rm = b.field(0, 'resourceManager')
     fb.op('JNull', reg=rm, offset='rm_done')
     b.call('logic.ai.ResourceManager.removeReservedResources', rm, 1)

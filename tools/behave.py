@@ -137,7 +137,7 @@ from rules.army import (
     build_buy_log, build_cp_defense, build_cp_need, build_cp_overflow,
     build_defense_truce, build_mp_gate, build_peace_targets, build_treason_action,
 )
-from rules.doctrine import build_doctrine
+from rules.doctrine import build_doctrine, build_gear_gate
 from rules.research import build_research_steer
 from rules.deploybase import build_deploybase
 from rules.siegespend import build_siege_choam
@@ -417,6 +417,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_treason_action(cx, helpers, new_ids))  # ... no ArmyFight / ArmySiege from checkActionOrder on a faction we are not at war with (treason)
     report.update(build_buy_log(cx, helpers, new_ids))  # ... `buyx`: why a unit buy failed (diagnostic)
     report.update(build_doctrine(cx, helpers, new_ids))  # rules/doctrine.py: unit mixes + gear sets from docs/strategy
+    report.update(build_gear_gate(cx, helpers, new_ids))  # rules/doctrine.py: armory gear Solari goal gate
     report.update(build_research_steer(cx, helpers, new_ids))  # rules/research.py: Siege Incentives while a leader must be killed
     report.update(build_deploybase(cx, helpers, new_ids))  # rules/deploybase.py: unblock DeployMainBase sres=3000 starvation & forward 2nd/3rd ImpBase deployment
     report.update(build_oppress(cx, helpers, new_ids))  # Harkonnen oppress when Manpower >= OPP_MP

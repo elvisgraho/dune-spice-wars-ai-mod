@@ -5,7 +5,7 @@ from rules.armyclaims import _bk_partner
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
-from rules.bkcamp.phase import BC_KS_KIT_WAIT
+from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
 from rules.bkcamp.capkeep import ff_gather_point, owned_member, pillage_order_on, siege_ours
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
@@ -28,6 +28,8 @@ BC_FF_K_SOLO = 1.15  # solo foothold/step capture multiplier (coalition keeps BC
 BC_FF_OWN_W = 0.45   # enemy stepping-stone defense floor: share of global owner_pw (replaces 1.0)
 BC_FF_MIL = 150000
 BC_PINX_T = 30       # the pinx row (why the pin lost) at most this often per faction
+BC_ANN_YIELD_S = 7   # Phase-0 idle muster yields P_RALLY claims when owned structures < this ...
+BC_ANN_YIELD_AU = 150  # ... and Authority >= this (vanilla Annex can grab armies to expand)
 
 
 def parse_campaign_target(raw):
@@ -1007,6 +1009,29 @@ def _emit_muster(c):
     fb.op('Bool', dst=muwk, value=False)
     fb.label('muwk_d')
     ngm = fb.reg(cx.t('f64'))  # lowest supply among the armies the walk gate refused this pass (`mskip` `sp`)
+    # Phase-0 idle muster Annex yield: when ph == 0, no foothold capture (ffv == null), not urgent,
+    # owned structs < BC_ANN_YIELD_S and Authority >= BC_ANN_YIELD_AU, skip P_RALLY claims so vanilla Annex can expand
+    p0yld = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=p0yld, value=False)
+    fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset='p0y_d')
+    fb.op('JNotNull', reg=ffv, offset='p0y_d')
+    p0ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_ETA), fb.dyn(ld))
+    fb.op('JNull', reg=p0ev, offset='p0y_r')
+    fb.op('SafeCast', dst=ngm, src=p0ev)
+    fb.op('JSLte', a=ngm, b=b.const('f64', BC_URG_ETA), offset='p0y_d')
+    fb.label('p0y_r')
+    p0rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(ld))
+    fb.op('JNull', reg=p0rv, offset='p0y_s')
+    fb.op('SafeCast', dst=ngm, src=p0rv)
+    fb.op('JSLte', a=ngm, b=zero, offset='p0y_s')
+    fb.op('JSLte', a=ngm, b=b.const('f64', BC_SOLO_URG_ETA), offset='p0y_d')
+    fb.label('p0y_s')
+    p0s = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=p0s, offset='p0y_d')
+    fb.op('JSGte', a=b.field(p0s, 'length'), b=b.const('i32', BC_ANN_YIELD_S), offset='p0y_d')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), b=b.const('f64', BC_ANN_YIELD_AU), offset='p0y_d')
+    fb.op('Bool', dst=p0yld, value=True)
+    fb.label('p0y_d')
     fb.op('Mov', dst=ngm, src=b.const('f64', 1 << 30))
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
@@ -1133,6 +1158,7 @@ def _emit_muster(c):
     _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', march=(fac, be))  # a held marcher renews at P_RAZE (its claim, not a rally's); a refusal ends its membership
     fb.op('JAlways', offset='mcf_c')
     fb.label('mcf_n')
+    fb.op('JTrue', cond=p0yld, offset='mu')
     _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', capture=ffv)
     fb.label('mcf_c')
     muhq = fb.reg(cx.t('f64'))

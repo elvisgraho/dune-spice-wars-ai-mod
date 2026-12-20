@@ -18,7 +18,9 @@ from rules.bkcamp.shared import ATB_TRUCE_NODRAIN
 from rules.pairs import PD_EVICT_T, PK_BKWAR, ST_LEADER
 from rules.research import KEYS, candidates, factions
 from rules.thresholds import CH_FINISH, CH_LIMIT, CH_LOT, RES_FUEL
-from rules.victory import VK_EH, VK_EJ, VK_ET, VK_FLOORL, VK_L0, VK_T0, VP_ASM_D
+from rules.victory import (
+    PROACTIVE_MIN_STRUCTS, PROACTIVE_START, VK_EH, VK_EJ, VK_ET, VK_FLOORL, VK_L0, VK_T0, VP_ASM_D,
+)
 
 
 class Arr(list):
@@ -227,8 +229,9 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
         resp, lvl, tgt, tg2 = self._run_victory(
             us=us0, others=[e1, e2], bkenr=0, bkl=us0, bke={us0: 5.0, e1: 1.0}, bkd={e1: 1.0}, bkrt={e1: 'heg'})
         self.assertEqual((resp, lvl, tgt, tg2), ('none', 0, None, None))
-        # >= 8 armies -> selects nearest enemy e1 at bkv=2 even when us would be `lead` or e1 > 30k Hegemony; vtg2 unset
-        us8 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=36000.0, armies=_armies(8))
+        # >= PROACTIVE_START armies -> selects nearest enemy e1 at bkv=2 even when us would be `lead` or e1 > 30k Hegemony; vtg2 unset
+        us8 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=36000.0,
+                  armies=_armies(PROACTIVE_START), structures=_structs(PROACTIVE_MIN_STRUCTS))
         resp, lvl, tgt, tg2 = self._run_victory(
             us=us8, others=[e1, e2], bkenr=0, bkl=e2, bke={us8: 5.0, e1: 1.0, e2: 2.0}, bkd={e1: 1.0, e2: 2.0}, bkrt={e2: 'heg'})
         self.assertEqual((resp, lvl, tgt, tg2), ('intervene', 2, e1, None))
@@ -250,8 +253,9 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
         # No leader, 0 armies -> none / 0
         us0 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0)
         self.assertEqual(self._run_victory(us=us0, others=[e1, e2], bkenr=7)[:3], ('none', 0, None))
-        # No leader, 8 armies -> proactive target picked (nearest on equal known power: e2)
-        us8 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0, armies=_armies(8))
+        # No leader, PROACTIVE_START armies -> proactive target picked (nearest on equal known power: e2)
+        us8 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0,
+                  armies=_armies(PROACTIVE_START), structures=_structs(PROACTIVE_MIN_STRUCTS))
         self.assertEqual(self._run_victory(us=us8, others=[e1, e2], bkenr=7)[:3], ('intervene', 2, e2))
         # Leading without a rival, 8 armies -> proactive target picked instead of idling in `lead`
         self.assertEqual(
@@ -262,7 +266,8 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
         near = Obj(kind='Harkonnen', mainBase=Obj(posx=416.0, posy=0.0, mainBase=True), h=14000.0, pw=500.0)
         far = Obj(kind='Smugglers', mainBase=Obj(posx=951.0, posy=0.0, mainBase=True), h=10000.0, pw=100.0)
         # Closer stronger neighbor beats weaker cross-map enemy (fallback to get_mainBase when mainBases is absent)
-        us = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0, armies=_armies(8))
+        us = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0,
+                 armies=_armies(PROACTIVE_START), structures=_structs(PROACTIVE_MIN_STRUCTS))
         self.assertEqual(self._run_victory(us=us, others=[far, near], bkenr=0)[:3], ('intervene', 2, near))
         # Equal distance breaks ties by lowest fog-visible fpow
         eq_hi = Obj(kind='Harkonnen', mainBase=Obj(posx=400.0, posy=0.0, mainBase=True), h=12000.0, pw=500.0)
@@ -271,11 +276,13 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
         # Multi-base (_base_dist): 2nd active ImpBase near `far` makes `far` closer (101 vs 416)
         mb1 = Obj(posx=0.0, posy=0.0, mainBase=True)
         mb2 = Obj(posx=850.0, posy=0.0, mainBase=True)
-        us_2b = Obj(kind='Corrino', mainBase=mb1, mainBases=Arr([mb1, mb2]), h=12000.0, armies=_armies(8))
+        us_2b = Obj(kind='Corrino', mainBase=mb1, mainBases=Arr([mb1, mb2]), h=12000.0,
+                    armies=_armies(PROACTIVE_START), structures=_structs(PROACTIVE_MIN_STRUCTS))
         self.assertEqual(self._run_victory(us=us_2b, others=[near, far], bkenr=0)[:3], ('intervene', 2, far))
         # Inactive 2nd base is ignored by _base_dist -> picks `near`
         mb2_off = Obj(posx=850.0, posy=0.0, mainBase=False)
-        us_1a = Obj(kind='Corrino', mainBase=mb1, mainBases=Arr([mb1, mb2_off]), h=12000.0, armies=_armies(8))
+        us_1a = Obj(kind='Corrino', mainBase=mb1, mainBases=Arr([mb1, mb2_off]), h=12000.0,
+                    armies=_armies(PROACTIVE_START), structures=_structs(PROACTIVE_MIN_STRUCTS))
         self.assertEqual(self._run_victory(us=us_1a, others=[near, far], bkenr=0)[:3], ('intervene', 2, near))
 
     def test_active_assassination_override_and_vp_close_finish(self):
@@ -373,14 +380,14 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
     def test_proactive_early_maturity_gate_only_gates_fresh_launches(self):
         near = Obj(kind='Harkonnen', mainBase=Obj(posx=200.0, posy=0.0, mainBase=True, life=1.0), h=12000.0, pw=200.0)
         att = Obj(kind='Smugglers', mainBase=Obj(posx=800.0, posy=0.0, mainBase=True, life=1.0), h=12000.0, pw=300.0)
-        # Fresh launch blocked when structures < 4; launches at >= 4
+        # Fresh launch blocked when structures < PROACTIVE_MIN_STRUCTS; launches at >= PROACTIVE_MIN_STRUCTS
         us_early = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0,
-                       armies=_armies(8), structures=_structs(3))
+                       armies=_armies(PROACTIVE_START), structures=_structs(PROACTIVE_MIN_STRUCTS - 1))
         self.assertEqual(self._run_victory(us=us_early, others=[near], bkenr=7)[:3], ('none', 0, None))
         us_mature = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0,
-                        armies=_armies(8), structures=_structs(4))
+                        armies=_armies(PROACTIVE_START), structures=_structs(PROACTIVE_MIN_STRUCTS))
         self.assertEqual(self._run_victory(us=us_mature, others=[near], bkenr=7)[:3], ('intervene', 2, near))
-        # Sticky incumbent and active-assassination override are NOT gated on structures >= 4
+        # Sticky incumbent and active-assassination override are NOT gated on structures >= PROACTIVE_MIN_STRUCTS
         us_stk = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0,
                      armies=_armies(5), structures=_structs(1))
         self.assertEqual(

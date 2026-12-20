@@ -77,7 +77,8 @@ class GoStrcAndNearBaseRingTests(unittest.TestCase):
         p.setup('_emit_go', fac=fac, be=base, stg=stg, gcr=gcr, my=armies, mlen=len(armies), j=0,
                 orders=[], t=t, gt=gt, zero=0.0, spd_ref=None, gmt=0.0, gmtr=0.0,
                 apok=True, apx=130.0, apy=0.0, garr=[], grdy=[], gpw=0.0, gprs=0.0, gsup=0.0,
-                gparr=0.0, ghold=0.0, gpn=0, gp80=0, nlow=0, nlsp=0, nbusy=0, ndd=0, nrch=0)
+                gparr=0.0, ghold=0.0, gpn=0, gp80=0, nlow=0, nlsp=0, nbusy=0, ndd=0, nrch=0,
+                amp_g=0, amp_r=0)
         hp, cx = p.frame['helpers'], p.frame['cx']
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=t)))
         by_name = {'ent.Entity.isFighting': lambda e: e.get('fighting', False)}
@@ -265,7 +266,8 @@ class PhaseCoalitionMcAndKetaTests(unittest.TestCase):
         # mc=900k  -> (1.0M-900k)*60/900k = 6.7s + 150 = 156.7 <= 230 (keeps spq!)
         p.maps[p.map_ids[bks.KILL_FIT]][fac] = 330.0
         p.setup('_emit_phase', fac=fac, be=base, el=float(BC_PRESS_RATE_T + 30), t=100.0,
-                dda=800.0, kkill=1.25, mm_=300.0, mc=900.0, spq=500.0, zero=0.0)
+                dda=800.0, kkill=1.25, pot_bar=1000.0, kill_bar=1000.0, out_bar=1000.0,
+                solo=False, solo_flr=False, mm_=300.0, mc=900.0, spq=500.0, zero=0.0)
         self.assertEqual(p.run('sp_pk', {'sp_pn'}), 'sp_pn')
         self.assertEqual(p.regs[p.frame['spq']], 500.0)
 
@@ -275,16 +277,18 @@ class PhaseCoalitionMcAndKetaTests(unittest.TestCase):
         # Active partner with mm_=400 (< 600), mc=1300 (>= 1250) -> advances to p_cond (nph=2)
         p = _fresh()
         p.setup('_emit_phase', bsc=1.0, mc=1300.0, fac=fac, be=base, ph=1, nph=1, dd=1000.0,
-                mm_=400.0, pm=1300.0, mn=0.0, thr=0.0, dda=1000.0, kkill=1.25, kout=1.25, el=10.0, t=100.0,
-                urg=False, kit=True, ksab=False, keta=1e9, zero=0.0, anv=False, anq=-1, gmc=0)
+                mm_=400.0, pm=1300.0, mn=0.0, thr=0.0, dda=1000.0, kkill=1.25, kout=1.25,
+                pot_bar=1250.0, kill_bar=1250.0, out_bar=1250.0, solo=False, solo_flr=False,
+                el=10.0, t=100.0, urg=False, kit=True, ksab=False, keta=1e9, zero=0.0, anv=False, anq=-1, gmc=0)
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         self.assertEqual(p.run('p1', {'p_cond', 'p_none'}), 'p_cond')
         self.assertEqual(p.regs[p.frame['nph']], 2)
         # Empty faction (mm_=0, mc=1300) must NOT solo-trigger 1 -> 2
         p2 = _fresh()
         p2.setup('_emit_phase', bsc=1.0, mc=1300.0, fac=fac, be=base, ph=1, nph=1, dd=1000.0,
-                 mm_=0.0, pm=1300.0, mn=0.0, thr=0.0, dda=1000.0, kkill=1.25, kout=1.25, el=10.0, t=100.0,
-                 urg=False, kit=True, ksab=False, keta=1e9, zero=0.0, anv=False, anq=-1, gmc=0)
+                 mm_=0.0, pm=1300.0, mn=0.0, thr=0.0, dda=1000.0, kkill=1.25, kout=1.25,
+                 pot_bar=1250.0, kill_bar=1250.0, out_bar=1250.0, solo=False, solo_flr=False,
+                 el=10.0, t=100.0, urg=False, kit=True, ksab=False, keta=1e9, zero=0.0, anv=False, anq=-1, gmc=0)
         p2.maps[p2.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         self.assertEqual(p2.run('p1', {'p_cond', 'p_none'}), 'p_none')
 
@@ -293,8 +297,9 @@ class PhaseCoalitionMcAndKetaTests(unittest.TestCase):
         # p1b: el >= BC_MUSTER_MAX, dd=1000 -> BC_EVEN*dd=1000; mm_=450, mc=1100 -> p_set (nph=2)
         p = _fresh()
         p.setup('_emit_phase', bsc=1.0, mc=1100.0, fac=fac, be=base, ph=1, nph=1, dd=1000.0,
-                mm_=450.0, pm=1100.0, thr=0.0, dda=1000.0, kkill=1.25, kout=1.25, el=float(BC_MUSTER_MAX + 5), t=400.0,
-                urg=False, kit=True, ksab=False, keta=1e9, zero=0.0, anv=False, anq=-1, gmc=0)
+                mm_=450.0, pm=1100.0, thr=0.0, dda=1000.0, kkill=1.25, kout=1.25,
+                pot_bar=1250.0, kill_bar=1250.0, out_bar=1250.0, solo=False, solo_flr=False,
+                el=float(BC_MUSTER_MAX + 5), t=400.0, urg=False, kit=True, ksab=False, keta=1e9, zero=0.0, anv=False, anq=-1, gmc=0)
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=400.0)))
         self.assertEqual(p.run('p1b', {'p_set', 'p_none', 'p_cond'}), 'p_set')
         self.assertEqual(p.regs[p.frame['nph']], 2)
@@ -308,7 +313,8 @@ class PhaseCoalitionMcAndKetaTests(unittest.TestCase):
             p2.maps[m[bks.GO_PW]][f] = gp
             p2.maps[m[GO_PW_B]][f] = base
         p2.setup('_emit_phase', bsc=1.0, mc=1300.0, fac=fac, be=base, ph=2, nph=2, mm_=400.0, pm=1300.0,
-                 dda=1000.0, kkill=1.25, t=1000.0, zero=0.0, st=Obj(factions=Arr([fac, partner])))
+                 dda=1000.0, kkill=1.25, pot_bar=1250.0, kill_bar=1250.0, out_bar=1250.0,
+                 solo=False, solo_flr=False, t=1000.0, zero=0.0, st=Obj(factions=Arr([fac, partner])))
         self.assertEqual(p2.run('p_rearm', {'p_set'}), 'p_set')
         self.assertEqual(p2.regs[p2.frame['nph']], 2)
 

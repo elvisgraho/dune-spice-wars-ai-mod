@@ -28,7 +28,8 @@ def _cf_present(fb, b, cx, mm, yes):
     mission_present(fb, b, cx, mm, 'MCeaseFire', yes)
 
 
-OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage')  # wanted ops vanilla's candidate filter drops wrongly: added back
+BK_SAVE_OPS = ('MInterdictionZone', 'MOrbitalStrike')  # high-value base-kill ops: restored from vanilla's filter & saved for once Supply Drop is held
+OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage') + BK_SAVE_OPS  # wanted ops vanilla's candidate filter drops wrongly: added back
 
 
 def build_ops_buy(cx, helpers, new_ids):
@@ -237,6 +238,12 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLte', a=kgap, b=b.const('f64', 0), offset='kr_ng')
     b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(kgap))
     fb.label('kr_ng')
+    ksolo = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ksolo, value=False)
+    ksv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
+    fb.op('JNull', reg=ksv, offset='kr_ns')
+    fb.op('SafeCast', dst=ksolo, src=ksv)
+    fb.label('kr_ns')
     kn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kn, src=b.field(res, 'length'))
     b.loop_head('kr_d')  # backwards: removal shifts the tail
@@ -246,13 +253,17 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=ekd, offset='kr_d')
     idd = b.cast(fb.get(ekd, 'inf', 'id'), 'String')
     fb.op('JNull', reg=idd, offset='kr_d')
-    for keepid in ('MDefenseSabotage', 'Assassination', 'CellSearch', 'MSupplyDrop'):
+    for keepid in ('MDefenseSabotage', 'Assassination', 'CellSearch', 'MSupplyDrop', 'MInterdictionZone'):
         fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='kr_d')
     # no strike due: the Intel is not the kit's yet, so Cease Fire (Atreides' defence of the base, same 500 Intel) is not held
     # back by the kit reserve; with the strike due it is (the kit is on offer then)
     fb.op('JTrue', cond=due, offset='kr_cf')
     fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MCeaseFire'))), b=b.const('i32', 0), offset='kr_d')
     fb.label('kr_cf')
+    # solo campaign skips waiting on Defense Breaches (phase.py kit_gate), so Orbital Strike is free to buy
+    fb.op('JFalse', cond=ksolo, offset='kr_os')
+    fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MOrbitalStrike'))), b=b.const('i32', 0), offset='kr_d')
+    fb.label('kr_os')
     ckd = b.call('logic.faction.MissionManager.getMissionCost', kmm, fb.get(ekd, 'inf'),
                  b.cast(fb.get(ekd, 'targetFaction'), 'ent.Faction'))
     fb.op('JNull', reg=ckd, offset='kr_d')
@@ -325,6 +336,83 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idc))
     fb.op('JAlways', offset='cr_d')
     fb.label('cr_end')
+    # Base-kill high-Intel op reserve (BK_SAVE_OPS, e.g. MInterdictionZone 200 / MOrbitalStrike 500): when a level >= 2
+    # base-kill member already holds/prepares Supply Drop and has an unlocked, unheld BK_SAVE_OPS candidate in `res`,
+    # hold back cheaper ops (such as 100-Intel Gear Sabotage or non-racer Infiltration Cells) that would leave Intel
+    # under the cheapest present BK_SAVE_OPS quote, preventing the 100-Intel drain trap.
+    bks.plan_level_below(fb, b, cx, fac, 2, 'or_end')
+    orm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=orm, offset='or_end')
+    mission_present(fb, b, cx, orm, 'MSupplyDrop', 'or_sd')
+    fb.op('JAlways', offset='or_end')
+    fb.label('or_sd')
+    ori = fb.reg(cx.t('f64'))  # minimum positive Intel quote among BK_SAVE_OPS candidates in `res` (0: none)
+    fb.op('Mov', dst=ori, src=b.const('f64', 0))
+    orj = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=orj, src=b.const('i32', 0))
+    b.loop_head('or_q')
+    fb.op('JSGte', a=orj, b=b.field(res, 'length'), offset='or_qd')
+    elo = b.call('hl.types.ArrayObj.getDyn', res, orj)
+    fb.op('Incr', dst=orj)
+    fb.op('JNull', reg=elo, offset='or_q')
+    info = fb.get(elo, 'inf')
+    fb.op('JNull', reg=info, offset='or_q')
+    ido = b.cast(fb.get(info, 'id'), 'String')
+    fb.op('JNull', reg=ido, offset='or_q')
+    or_hit = _uid('orh')
+    for saveid in BK_SAVE_OPS:
+        fb.op('JEq', a=b.call('String.__compare', ido, fb.dyn(fb.string(saveid))), b=b.const('i32', 0), offset=or_hit)
+    fb.op('JAlways', offset='or_q')
+    fb.label(or_hit)
+    coq = b.call('logic.faction.MissionManager.getMissionCost', orm, info,
+                 b.cast(fb.get(elo, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=coq, offset='or_q')
+    oqi = b.call('$HTools.getResAmount', fb.string('Intel'), coq)
+    fb.op('JSLte', a=oqi, b=b.const('f64', 0), offset='or_q')
+    fb.op('JSLte', a=ori, b=b.const('f64', 0), offset='or_set')
+    fb.op('JSGte', a=oqi, b=ori, offset='or_q')
+    fb.label('or_set')
+    fb.op('Mov', dst=ori, src=oqi)
+    fb.op('JAlways', offset='or_q')
+    fb.label('or_qd')
+    fb.op('JSLte', a=ori, b=b.const('f64', 0), offset='or_end')
+    # post KIT_KEEP / KIT_NEED if neither the kit reserve nor Cease Fire reserve already posted one (so trades keep saved Intel)
+    ogk = b.call('haxe.ds.ObjectMap.get', kkm, fb.dyn(fac))
+    fb.op('JNotNull', reg=ogk, offset='or_np')
+    b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(ori))
+    ogp = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=ogp, a=ori, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)))
+    fb.op('JSLte', a=ogp, b=b.const('f64', 0), offset='or_np')
+    b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(ogp))
+    fb.label('or_np')
+    oas = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac))
+    orn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=orn, src=b.field(res, 'length'))
+    b.loop_head('or_d')  # backwards: removal shifts the tail
+    fb.op('JSLte', a=orn, b=b.const('i32', 0), offset='or_end')
+    fb.op('Sub', dst=orn, a=orn, b=b.const('i32', 1))
+    eod = b.call('hl.types.ArrayObj.getDyn', res, orn)
+    fb.op('JNull', reg=eod, offset='or_d')
+    iddo = b.cast(fb.get(eod, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=iddo, offset='or_d')
+    for keepid in ('Assassination', 'CellSearch', 'MSupplyDrop', 'MCeaseFire') + BK_OPS + BK_SAVE_OPS:
+        fb.op('JEq', a=b.call('String.__compare', iddo, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='or_d')
+    # keep InfiltrationCells only while actively racing an assassination target (otherwise 100-Intel drain)
+    fb.op('JNull', reg=oas, offset='or_x')
+    fb.op('JEq', a=b.call('String.__compare', iddo, fb.dyn(fb.string('InfiltrationCells'))), b=b.const('i32', 0), offset='or_d')
+    fb.label('or_x')
+    cod = b.call('logic.faction.MissionManager.getMissionCost', orm, fb.get(eod, 'inf'),
+                 b.cast(fb.get(eod, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=cod, offset='or_d')
+    oci = b.call('$HTools.getResAmount', fb.string('Intel'), cod)
+    fb.op('JSLte', a=oci, b=b.const('f64', 0), offset='or_d')  # costs no Intel
+    oleft = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=oleft, a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)), b=oci)
+    fb.op('JSGte', a=oleft, b=ori, offset='or_d')  # still leaves the saved op's Intel
+    b.call('hl.types.ArrayObj.splice', res, orn, b.const('i32', 1))
+    b.call('hl.types.ArrayObj.push', dids, fb.dyn(iddo))
+    fb.op('JAlways', offset='or_d')
+    fb.label('or_end')
     # Affordability (killplan 144005): vanilla's checkMissions buys nothing unless the Intel stock covers the dearest
     # candidate's Intel price (`maxIntel` over every candidate, affordable or not), then picks by score whatever it can
     # or cannot pay. A 500-Intel want (Awaken the People, Communication Jamming, Toxic Vapors, Cease Fire) therefore froze every

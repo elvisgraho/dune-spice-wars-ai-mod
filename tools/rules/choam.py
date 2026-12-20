@@ -51,6 +51,8 @@ from rules.chstake import (
     hoard_target, null_arg as _null_arg, path_check, plan_stamp, run_cost,
 )
 
+CH_BASE_SAVE_T = 2700  # s (Day 90): pause voluntary `stake` buying while countAllMainBases() < get_mainBaseMax()
+
 
 def choam_finish(fb, b, cx, fac, dst, missing):
     """f64 register `dst` = faction `fac`'s plausible days to a CHOAM majority (CH_FINISH); jump to `missing` when the
@@ -108,7 +110,8 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     rival's share: there is no deny purchase (docs/REVERSING.md "CHOAM market"). The lot's average price `px` (quote x
     price impact) above the mode's `ceil` is not bought (why `price`); only a successful `buyShares` spends Solari, so a
     blocked or dear market costs nothing. A besieged own base (`bkstate.own_base_siege`) holds the plain `stake` mode (why `defend`): the
-    Solari goes to fighting power first; route / bid / block are the way to end the match and keep buying."""
+    Solari goes to fighting power first; similarly, from Day 90 (`CH_BASE_SAVE_T`) while `countAllMainBases() < get_mainBaseMax()`,
+    plain `stake` waits (why `base`) so the faction saves cleanly for its next Main Base; route / bid / block are the way to end the match and keep buying."""
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     nb = _uid('chnb')
     zero, one, zi = b.const('f64', 0), b.const('f64', 1), b.const('i32', 0)
@@ -361,6 +364,16 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mov', dst=why, src=fb.string('defend'))
     fb.op('JAlways', offset=note)
     fb.label(sg)
+    # saving for an additional Main Base (Day 90+, countAllMainBases < mainBaseMax): pause plain voluntary `stake`
+    # buying (why `base`, nothing spent); anti-leader `block`, `route`, and `bid` keep buying
+    mb_ok = _uid('chmb')
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=mb_ok)
+    fb.op('JSLt', a=t, b=b.const('f64', CH_BASE_SAVE_T), offset=mb_ok)
+    fb.op('JSGte', a=b.call('ent.Faction.countAllMainBases', x),
+          b=b.call('ent.Faction.get_mainBaseMax', x), offset=mb_ok)
+    fb.op('Mov', dst=why, src=fb.string('base'))
+    fb.op('JAlways', offset=note)
+    fb.label(mb_ok)
     path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note)
     plan_stamp(fb, b, cx, x, t)   # the path is paid (or a route / bid / block): a funded stake plan
     pool_ok, px_ok = _uid('chpo'), _uid('chpx')

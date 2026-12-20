@@ -137,9 +137,9 @@ VP_KEEP = 0.8    # a running campaign continues while the remaining kill x this 
 VP_DAMAGED = 0.7  # leader main base life ratio at or below this: a finish of a damaged base, not a fresh campaign
 VR_REVIEW = 120   # s: the next review of a response
 VR_REVIEW_NEAR = 30  # s: ... while the leader's finish is imminent
-PROACTIVE_START = 8       # living combat armies (non-militia, non-harvester) to launch a proactive 1-by-1 base kill
+PROACTIVE_START = 10      # living combat armies (non-militia, non-harvester) to launch a proactive 1-by-1 base kill
 PROACTIVE_KEEP = 5        # ... to keep an already-active proactive base kill on a living target across battle losses
-PROACTIVE_MIN_STRUCTS = 4 # minimum owned structures to launch a fresh proactive base kill (null-safe if absent)
+PROACTIVE_MIN_STRUCTS = 7 # minimum owned structures to launch a fresh proactive base kill (null-safe if absent)
 PROACTIVE_STALL_HP = 0.95 # sticky proactive target still above this life ratio can trigger the gfar stall breaker
 PROACTIVE_STALL_T = 300   # s on an undamaged sticky proactive target with P > 0 and Pm <= 0 before re-picking nearest
 RESPONSES = ('none', 'lead', 'accelerate', 'intervene', 'disrupt', 'deny')

@@ -9,6 +9,7 @@ from rules.armyclaims import _bk_target
 from rules.opsbrain.designate import kit_preparer
 from rules.opsbrain.asnrace import ASN_FAC_AGENTS
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
+from rules.opsbrain.loadouts import WANTS
 from rules.opsbrain.slots import _assassination
 from rules.vgate import gate_site
 
@@ -119,8 +120,8 @@ def build_agent_steer(cx, helpers, new_ids):
     b.call('haxe.ds.StringMap.set', res, fb.string('IField'), fb.dyn(b.const('f64', AG_W * AG_OPEN)))
     fb.op('Mov', dst=top, src=fb.string('IField+open'))
     fb.label('open_d')
-    # 2. base-kill Spacing Guild 1 (MSupplyDrop needs ISpaceGuild 1; above opening IField, below IFaction+asn / ILandsraad+bk):
-    # any level >= 2 base-kill member with 0 agents on ISpaceGuild boosts it above opening IField and loadout ranks
+    # 2. base-kill Spacing Guild (MSupplyDrop needs ISpaceGuild 1; Guild-2 op factions in AG_GUILD2_FACS need ISpaceGuild 2):
+    # above opening IField, below IFaction+asn / ILandsraad+bk
     bg_kv = _global_map(fb, b, cx, bks.PLAN_LEVEL)
     bg_lv = b.call('haxe.ds.ObjectMap.get', bg_kv, fb.dyn(1))
     fb.op('JNull', reg=bg_lv, offset='bkg_d')
@@ -132,8 +133,9 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('JNull', reg=bg_sp, offset='bkg_d')
     bg_as = fb.reg(gaf_r)
     fb.op('Call2', dst=bg_as, fun=gaf.findex.value, arg0=fb.string('ISpaceGuild'), arg1=tnul)
+    bg_n = _guild_target(fb, b, cx, kind)
     fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', bg_sp, bg_as),
-          b=b.const('i32', AG_GUILD_N), offset='bkg_d')
+          b=bg_n, offset='bkg_d')
     b.call('haxe.ds.StringMap.set', res, fb.string('ISpaceGuild'), fb.dyn(b.const('f64', AG_W * AG_GUILD)))
     fb.op('Mov', dst=top, src=fb.string('ISpaceGuild+bk'))
     fb.label('bkg_d')
@@ -232,6 +234,35 @@ AG_LAND_N = 2   # agents the loadout wants on Landsraad (Cease Fire and Defense 
 
 
 AG_GUILD_N = 1  # agents a level >= 2 base-kill member needs on Spacing Guild (MSupplyDrop requires Guild 1)
+
+
+AG_GUILD2_N = 2  # agents a level >= 2 base-kill member with a Guild-2 loadout op needs on Spacing Guild
+
+
+_GUILD2_OPS = frozenset(
+    r['id'] for r in game_rows('mission')
+    if any(q.get('category') == 'ISpaceGuild' and q.get('level', 0) >= 2 for q in r.get('requiredLevels', []))
+)
+AG_GUILD2_FACS = tuple(
+    fk for fk, ws in WANTS.items()
+    if any(mid in _GUILD2_OPS for mid, _ in ws)
+)  # data-derived from WANTS + mission.requiredLevels (e.g. Corrino MOrbitalStrike, Smugglers MSmugglingOperation, Harkonnen MToxicVapors)
+
+
+def _guild_target(fb, b, cx, kind):
+    """i32 reg: AG_GUILD2_N for factions whose WANTS include a Spacing Guild >= 2 op, else AG_GUILD_N."""
+    tgt = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=tgt, src=b.const('i32', AG_GUILD_N))
+    done = _uid('g2d')
+    fb.op('JNull', reg=kind, offset=done)
+    for fk in AG_GUILD2_FACS:
+        sk = _uid('g2')
+        fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string(fk))), b=b.const('i32', 0), offset=sk)
+        fb.op('Mov', dst=tgt, src=b.const('i32', AG_GUILD2_N))
+        fb.op('JAlways', offset=done)
+        fb.label(sk)
+    fb.label(done)
+    return tgt
 
 
 AG_DONORS = [('ICounterIntel', 0), ('IField', AG_AUTH_N), ('IChoam', 2), ('ISpaceGuild', 2)]   # (category, agents it keeps), first donor first
@@ -362,8 +393,8 @@ def build_agent_kick(cx, helpers, new_ids):
         fb.label(nx)
         if cat == 'ICounterIntel':
             _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, land, have, flags)
-    # Spacing Guild 1 for any level >= 2 base-kill campaign member (unlocks MSupplyDrop for _drop_credit / _village_leg):
-    # once Landsraad is satisfied (or not wanted), move one excess agent onto ISpaceGuild if it holds 0 agents
+    # Spacing Guild for any level >= 2 base-kill campaign member (1 for MSupplyDrop; 2 for AG_GUILD2_FACS Guild-2 ops):
+    # once Landsraad is satisfied (or not wanted), move one excess agent onto ISpaceGuild until it holds min(slots, target)
     fb.label('gchk')
     glv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
     fb.op('JNull', reg=glv, offset='end')
@@ -372,9 +403,16 @@ def build_agent_kick(cx, helpers, new_ids):
     fb.op('JSLt', a=gli, b=b.const('i32', 2), offset='end')
     guild = fb.reg(gaf_r)
     fb.op('Call2', dst=guild, fun=gaf.findex.value, arg0=fb.string('ISpaceGuild'), arg1=tn)
-    fb.op('JSLte', a=b.call(nb_slots, spm, guild), b=b.const('i32', 0), offset='end')
+    gwant = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=gwant, src=b.call(nb_slots, spm, guild))
+    fb.op('JSLte', a=gwant, b=b.const('i32', 0), offset='end')
+    gtgt = _guild_target(fb, b, cx, b.cast(fb.get(fac, 'kind'), 'String'))
+    gw2 = _uid('kgw')
+    fb.op('JSLte', a=gwant, b=gtgt, offset=gw2)
+    fb.op('Mov', dst=gwant, src=gtgt)
+    fb.label(gw2)
     ghave = b.call(nb_on, spm, guild)
-    fb.op('JSGte', a=ghave, b=b.const('i32', AG_GUILD_N), offset='end')
+    fb.op('JSGte', a=ghave, b=gwant, offset='end')
     for cat, floor in AG_GUILD_DONORS:
         nx = _uid('kgd')
         if cat == 'ICounterIntel':

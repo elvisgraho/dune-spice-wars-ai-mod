@@ -37,7 +37,7 @@ from rules.armyclaims import _bk_target
 from rules.common import *  # noqa: F401,F403
 from rules.opsbrain.designate import kit_due, kit_preparer
 
-KEEP_BK = ('MSupplyDrop', 'CellSearch', 'MCeaseFire', 'MGearSabotage') + BK_OPS  # never the victim of the campaign requests (Defense Sabotage is half the kit)
+KEEP_BK = ('MSupplyDrop', 'CellSearch', 'MCeaseFire', 'MGearSabotage', 'MOrbitalStrike', 'MInterdictionZone') + BK_OPS  # never the victim of the campaign requests (Defense Sabotage is half the kit)
 
 
 def _assassination(fb, b, fac, none):

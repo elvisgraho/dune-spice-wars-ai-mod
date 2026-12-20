@@ -5,7 +5,8 @@ from rules import bkstate as bks
 from rules.commands import _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.member import BC_GUN_R
-from rules.bkcamp.numbers import BC_D_FRESH
+from rules.bkcamp.numbers import BC_AMP_K, BC_AMP_MIN, BC_D_FRESH
+from rules.focus import struct_amp_units
 from rules.bkcamp.screen import emit_kroute, emit_screen
 from rules.bkcamp.ring import BC_KS_RING, _emit_ring
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B
@@ -237,6 +238,12 @@ def _emit_go(c):
     fb.op('Mov', dst=gparr, src=zero)
     fb.op('Mov', dst=ghold, src=zero)
     grdy = _new_array(fb, b, cx)
+    amp_kinds = sorted(struct_amp_units())
+    if amp_kinds:
+        amp_g, amp_r = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=amp_g, src=b.const('i32', 0))
+        fb.op('Mov', dst=amp_r, src=b.const('i32', 0))
+        is_amp = fb.reg(cx.t('bool'))
     y = _army_loop(fb, b, my, mlen, j, 'ga', 'gad')
     fb.op('Mov', dst=gmyw, src=zero)
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='ga')
@@ -345,6 +352,18 @@ def _emit_go(c):
     gqx = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=gqx, fun=pw, arg0=y)
     fb.op('Add', dst=gpw, a=gpw, b=gqx)  # member's dispatch-ready go power (`bcgp`): every ready campaign army, at staging or marching
+    if amp_kinds:
+        fb.op('Bool', dst=is_amp, value=False)
+        fb.op('JFalse', cond=b.call('ent.Unit.hasControl', y), offset='gr_ampd')
+        gak = b.cast(fb.get(y, 'kind'), 'String')
+        fb.op('JNull', reg=gak, offset='gr_ampd')
+        for ak_ in amp_kinds:
+            fb.op('JEq', a=b.call('String.__compare', gak, fb.dyn(fb.string(ak_))), b=b.const('i32', 0), offset='gr_amph')
+        fb.op('JAlways', offset='gr_ampd')
+        fb.label('gr_amph')
+        fb.op('Bool', dst=is_amp, value=True)
+        fb.op('Incr', dst=amp_g)
+        fb.label('gr_ampd')
     fb.op('JFalse', cond=apok, offset='gr_np')
     _dist2(fb, b, y, apx, apy, gdq, gsq2)
     fb.op('JSLte', a=gdq, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gr_ry')
@@ -362,6 +381,10 @@ def _emit_go(c):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, be), b=b.const('f64', BC_APPROACH + 60), offset='gr_d')
     fb.label('gr_ry')
     fb.op('Add', dst=gprs, a=gprs, b=gqx)
+    if amp_kinds:
+        fb.op('JFalse', cond=is_amp, offset='gr_ram')
+        fb.op('Incr', dst=amp_r)
+        fb.label('gr_ram')
     fb.op('Incr', dst=gpn)
     b.call('hl.types.ArrayObj.push', grdy, fb.dyn(y))
     i8d = fb.reg(cx.t('f64'))
@@ -456,6 +479,15 @@ def _emit_go(c):
     fb.op('JSLte', a=gmtr, b=zero, offset='et_rg')
     fb.op('Mov', dst=gmt, src=gmtr)
     fb.label('et_rg')
+    # BC_AMP_K parity with numbers.py: credit structure-amplifying units (>= BC_AMP_MIN ready controllable) on gpw and gprs
+    # so bcgp / gobasis / ring match Mc / Pm / M in effective-siege-power units
+    if amp_kinds:
+        fb.op('JSLt', a=amp_g, b=b.const('i32', BC_AMP_MIN), offset='ga_ampg')
+        fb.op('Mul', dst=gpw, a=gpw, b=_ratio(fb, b, BC_AMP_K))
+        fb.label('ga_ampg')
+        fb.op('JSLt', a=amp_r, b=b.const('i32', BC_AMP_MIN), offset='ga_ampr')
+        fb.op('Mul', dst=gprs, a=gprs, b=_ratio(fb, b, BC_AMP_K))
+        fb.label('ga_ampr')
     # our dispatch-ready go power (`gpw`: every army in `garr` that passed `_ready_gate` above, wherever it stands),
     # posted each pass (maps `bcgp` / `bcgpt` faction -> power / time; read by gobasis.py, phase.py `p_rearm`, screen.py)
     bcgp, bcgpt = _global_map(fb, b, cx, bks.GO_PW), _global_map(fb, b, cx, bks.GO_PW_T)

@@ -10,6 +10,7 @@ from rules.bkcamp.shared import BC_T
 
 GO_PW_B = 'bcgpb'    # faction -> base B that GO_PW / GO_PW_T / GO_PW_NOW / GO_PW_ARR / GO_PW_SUP / GO_ETA were posted for
 GO_APPR_B = 'bcapb'  # faction -> base B that GO_APPR was stamped for
+GOBASIS_HYST = 0.90  # hysteresis on kill_bar: absorbs +-5-10% Da jitter across the 5-10s pre-departure sync window while catching real dropouts
 
 
 def build_gobasis(cx, helpers):
@@ -127,12 +128,13 @@ def build_gobasis(cx, helpers):
     return fb.build()
 
 
-def _emit_gobasis(fb, b, cx, helpers, fac, be, t, nph, dda, kkill):
+def _emit_gobasis(fb, b, cx, helpers, fac, be, t, nph, kill_bar):
     """phase.py, phase 2: while no army of the go has been sent, a go that started on Mc (map `bcgmc` 1; not the anvil, not the BC_MUSTER_MAX
-    fallback, not a re-arm) must keep the bar it started on in the members' sendable power (`aimod_gobasis`). Under it the go is not launched as a
-    drip: the phase returns to the muster (2 -> 1, held BC_GOHOLD s in `p_cond` so it decides before go.py's 2*BC_T+1 departure window; nothing failed, so no regroup wait) where the members'
-    armies keep converting (Annex launches, foothold) until the power is there. Armies marching are never read here (the helper returns -1): a dip
-    on the march is `kfbad`'s and the ring's. Row `kgohold` (gp = the sendable power, bar). Falls through otherwise."""
+    fallback, not a re-arm) must keep GOBASIS_HYST x the bar it started on (`kill_bar`, unified with solo floor) in the members' sendable power
+    (`aimod_gobasis`). Under it the go is not launched as a drip: the phase returns to the muster (2 -> 1, held BC_GOHOLD s in `p_cond` so it
+    decides before go.py's 2*BC_T+1 departure window; nothing failed, so no regroup wait) where the members' armies keep converting (Annex launches,
+    foothold) until the power is there. Armies marching are never read here (the helper returns -1): a dip on the march is `kfbad`'s and the ring's.
+    Row `kgohold` (gp = the sendable power, bar = kill_bar * GOBASIS_HYST). Falls through otherwise."""
     gm = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_MC), fb.dyn(be))
     fb.op('JNull', reg=gm, offset='gh_ok')
     gmi, lgf = fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
@@ -142,7 +144,7 @@ def _emit_gobasis(fb, b, cx, helpers, fac, be, t, nph, dda, kkill):
     gp, bar = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Call2', dst=gp, fun=helpers['gobasis'], arg0=be, arg1=lgf)
     fb.op('JSLt', a=gp, b=b.const('f64', 0), offset='gh_ok')
-    fb.op('Mul', dst=bar, a=dda, b=kkill)
+    fb.op('Mul', dst=bar, a=kill_bar, b=_ratio(fb, b, GOBASIS_HYST))
     fb.op('JSGte', a=gp, b=bar, offset='gh_ok')
     _throttle(fb, b, cx, 'kgohold', fac, 30, 'gh_nl')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kgohold'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),

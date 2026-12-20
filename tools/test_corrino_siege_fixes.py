@@ -718,14 +718,14 @@ class SoloBkcampWave3ProbeTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.p = None
 
-    def _run_phase_from_bars(self, *, ph, dd, dg, po, pp, pm, pmo, mm_, mc, kit=False, el=10.0):
+    def _run_phase_from_bars(self, *, ph, dd, dg, po, pp, pm, pmo, mm_, mc, kit=False, el=10.0, life=1.0):
         from campaign_probe import Obj
 
         p = self.p.setup('_emit_phase')
         cx = p.frame['cx']
         fac = Obj(kind='Corrino')
         ld = Obj(kind='Atreides')
-        be = Obj(life=1.0)
+        be = Obj(life=life)
         p.maps = {i: {} for i in p.map_ids.values()}
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
         p.logs = []
@@ -753,48 +753,76 @@ class SoloBkcampWave3ProbeTests(unittest.TestCase):
         self.assertAlmostEqual(p2.regs[p2.frame['kda']], 150_000.0)
 
     def test_solo_phase_0_1_2_clears_at_1_05_da_while_coalition_keeps_coalition_bars(self):
-        from rules.bkcamp.phase import BC_KILL, BC_MUSTER_MAX, BC_POT
+        from rules.bkcamp.phase import BC_KILL, BC_MUSTER_MAX, BC_POT, BC_SOLO_MIN_KILL, BC_SOLO_MIN_P
 
-        # D=1.0M, Dg=600k -> Da=400k; 1.05 * Da = 420k
-        da = 400_000.0
-        force = 1.05 * da
+        # (a) Weak solo stack (Pm = 300k at 100% HP, Da = 200k, non-urgent) is BLOCKED by solo mass floor (550k / 500k)
+        weak = 300_000.0
+        stop_w, pw = self._run_phase_from_bars(
+            ph=0, dd=800_000.0, dg=600_000.0,
+            po=weak, pp=weak, pm=weak, pmo=weak, mm_=weak, mc=weak, life=1.0,
+        )
+        self.assertEqual(stop_w, 'p_none')
+        self.assertTrue(pw.regs[pw.frame['solo']])
+        self.assertTrue(pw.regs[pw.frame['solo_flr']])
+        self.assertAlmostEqual(pw.regs[pw.frame['pot_bar']], BC_SOLO_MIN_P)
+        self.assertAlmostEqual(pw.regs[pw.frame['kill_bar']], BC_SOLO_MIN_KILL)
 
-        # Solo (pp == po): Phase 0 -> 1 clears at Pm = 1.05 * Da
+        # (b) Full solo stack (Pm = M = Mc = 600k at 100% HP, Da = 520k -> Pm/Da = 1.15):
+        # clears solo 1.0 * Da and 550k/500k floor (Phase 0 -> 1 -> 2), while coalition (1.65 / 1.5 * Da) stays blocked
+        force = 600_000.0
         stop0, p0 = self._run_phase_from_bars(
-            ph=0, dd=1_000_000.0, dg=600_000.0,
-            po=force, pp=force, pm=force, pmo=force, mm_=force, mc=force,
+            ph=0, dd=1_120_000.0, dg=600_000.0,
+            po=force, pp=force, pm=force, pmo=force, mm_=force, mc=force, life=1.0,
         )
         self.assertEqual(stop0, 'p_cond')
         self.assertEqual(p0.regs[p0.frame['nph']], 1)
         self.assertTrue(p0.regs[p0.frame['solo']])
 
-        # Solo (pp == po): Phase 1 -> 2 clears at Pm = M = Mc = 1.05 * Da with 0 s kit wait (kit=False)
         stop1, p1 = self._run_phase_from_bars(
-            ph=1, dd=1_000_000.0, dg=600_000.0,
-            po=force, pp=force, pm=force, pmo=force, mm_=force, mc=force, kit=False,
+            ph=1, dd=1_120_000.0, dg=600_000.0,
+            po=force, pp=force, pm=force, pmo=force, mm_=force, mc=force, kit=False, life=1.0,
         )
         self.assertEqual(stop1, 'p_cond')
         self.assertEqual(p1.regs[p1.frame['nph']], 2)
 
-        # Solo BC_MUSTER_MAX fallback (p1b): below kkill (0.90 * Da) so p1 falls into p1b, clears at 0.87 * Da >= 0.85 * Da (< 1.0 * D)
-        low = 0.87 * da
-        stop1b, p1b = self._run_phase_from_bars(
-            ph=1, dd=1_000_000.0, dg=600_000.0,
-            po=low, pp=low, pm=0.80 * da, pmo=0.80 * da, mm_=low, mc=low,
-            kit=False, el=float(BC_MUSTER_MAX + 5),
-        )
-        self.assertEqual(stop1b, 'p_set')
-        self.assertEqual(p1b.regs[p1b.frame['nph']], 2)
-
-        # Coalition (pp > po * 1.05): keeps exact coalition bars (1.65 / 1.50) and does NOT enter at 1.05 * Da
+        # Coalition (pp > po * 1.05) at same 600k vs Da = 520k: keeps exact coalition bars (1.65 / 1.50) and stays blocked
         stop_c, pc = self._run_phase_from_bars(
-            ph=0, dd=1_000_000.0, dg=600_000.0,
-            po=0.5 * force, pp=force, pm=force, pmo=0.5 * force, mm_=force, mc=force,
+            ph=0, dd=1_120_000.0, dg=600_000.0,
+            po=0.5 * force, pp=force, pm=force, pmo=0.5 * force, mm_=force, mc=force, life=1.0,
         )
         self.assertEqual(stop_c, 'p_none')
         self.assertFalse(pc.regs[pc.frame['solo']])
         self.assertAlmostEqual(pc.regs[pc.frame['kpot']], BC_POT)
         self.assertAlmostEqual(pc.regs[pc.frame['kkill']], BC_KILL)
+
+        # Solo BC_MUSTER_MAX fallback (p1b): Da = 650k -> kill_bar = 585k, p1b bar = max(0.85 * 650k, 500k) = 552.5k;
+        # force = 0.87 * 650k = 565.5k falls into p1b and clears (still < 1.0 * D = 1.25M)
+        da_hi = 650_000.0
+        low = 0.87 * da_hi
+        stop1b, p1b = self._run_phase_from_bars(
+            ph=1, dd=1_250_000.0, dg=600_000.0,
+            po=low, pp=low, pm=0.80 * da_hi, pmo=0.80 * da_hi, mm_=low, mc=low,
+            kit=False, el=float(BC_MUSTER_MAX + 5), life=1.0,
+        )
+        self.assertEqual(stop1b, 'p_set')
+        self.assertEqual(p1b.regs[p1b.frame['nph']], 2)
+
+        # (c) Wounded base (hp = 0.25 -> sqrt(hp) = 0.5 -> solo floor drops to 275k / 250k): Pm = 300k clears solo 0 -> 1 -> 2
+        stop_w0, pw0 = self._run_phase_from_bars(
+            ph=0, dd=800_000.0, dg=600_000.0,
+            po=weak, pp=weak, pm=weak, pmo=weak, mm_=weak, mc=weak, life=0.25,
+        )
+        self.assertEqual(stop_w0, 'p_cond')
+        self.assertEqual(pw0.regs[pw0.frame['nph']], 1)
+        self.assertAlmostEqual(pw0.regs[pw0.frame['pot_bar']], 0.5 * BC_SOLO_MIN_P)
+
+        stop_w1, pw1 = self._run_phase_from_bars(
+            ph=1, dd=800_000.0, dg=600_000.0,
+            po=weak, pp=weak, pm=weak, pmo=weak, mm_=weak, mc=weak, kit=False, life=0.25,
+        )
+        self.assertEqual(stop_w1, 'p_cond')
+        self.assertEqual(pw1.regs[pw1.frame['nph']], 2)
+        self.assertAlmostEqual(pw1.regs[pw1.frame['kill_bar']], 0.5 * BC_SOLO_MIN_KILL)
 
 
 if __name__ == '__main__':

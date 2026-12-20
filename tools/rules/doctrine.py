@@ -25,12 +25,21 @@ the docs are the data.
   replaces off-set gear and is never replaced by it. Counter swap (anti-air): while at least AIR_MIN visible at-war
   armies are air (Ship / Frigate kinds) and AIR_PCT of the visible at-war armies (map `dair`, AIR_HOLD since the last
   such look; log `dcounter`), the faction's first armory unit with Bird Slayer / Whistling Ammo gets that gear at
-  + AIR_W over the set's first gear. `gear` logs each change the AI applies (f, u, gr, slot, r). Fails safe: vanilla's result on error."""
+  + AIR_W over the set's first gear. `gear` logs each change the AI applies (f, u, gr, slot, r).
+- Gear gate (`gear-gate`): the ResourceManager.compareGoals call in AIController.checkEquipments is wrapped so
+  non-Military aiTypes (which require compareGoals >= 1) and low-soln Military AIs are not starved of armory gear.
+  For `"Solari"`, when free Solari (`sol - sres`) covers `cost + keep` (`GEAR_KEEP_SOL`, or `GEAR_KEEP_SOL_BK` while
+  `bkv >= 2`) and `solari_carry` covers `cost / NEED_DAYS`, returns 1; otherwise vanilla's answer stands. Fails safe:
+  vanilla's result on error."""
 import re
 from pathlib import Path
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.vgate import gate_site
+from rules import bkstate as bks
+from rules.army import _one_site
+from rules.need import NEED_DAYS
+from rules.solcarry import solari_carry
+from rules.vgate import gate_site, vanilla_gate
 
 EARLY_T = 1200     # s: Early column before this game time (~day 40), Late after
 SET_HOLD = 600     # s: a mode is kept at least this long (gear changes cost 500 Solari each: Fremen re-geared 20 x
@@ -41,6 +50,9 @@ OVER = 10          # percentage points: a kind this far above its weight isn't b
 MOD_K = 0.2        # a kind outside the faction's table keeps this share of vanilla's score
 GEAR_W = 100       # gear set bonus (vanilla gear scores: data aiWeights, mostly 0, + combo bonuses)
 GEAR_FIRST = 10    # ... + this for the set's first-listed gear (the only slot early)
+GEAR_KEEP_SOL = 300.0     # free Solari buffer kept after buying armory gear (outside base-kill)
+GEAR_KEEP_SOL_BK = 200.0  # ... while bkv >= 2 (active base-kill assault)
+GEAR_COST_FALLBACK = 500.0  # fallback Solari cost when compareGoals stock delta >= 0
 AIR_MIN = 3        # anti-air counter: at least this many visible at-war air armies ...
 AIR_PCT = 20       # ... making at least this percent of the visible at-war armies ...
 AIR_HOLD = 600     # s: ... switch the counter on for this long (map `dair` faction -> since)
@@ -818,6 +830,63 @@ def build_gear_log(cx, helpers, new_ids):
     sites[0].df['fun'].value = w
     new_ids.add(w)
     return {'gear-log': 1}
+
+
+def build_gear_gate(cx, helpers, new_ids):
+    """Wrapper of AIController.checkEquipments' ResourceManager.compareGoals call (see module doc):
+    returns 1 for `"Solari"` when `sol - sres >= cost + keep` (`GEAR_KEEP_SOL` normal, `GEAR_KEEP_SOL_BK` at
+    `bkv >= 2`) and `solari_carry - cost / NEED_DAYS >= 0`, else vanilla's answer."""
+    cg = cx.fn('logic.ai.ResourceManager.compareGoals')
+    site = _one_site(cx, 'logic.ai.AIController.checkEquipments', 'logic.ai.ResourceManager.compareGoals')
+    ct = cx.code.types[cg.type.value].definition
+    fb = FB(cx, [x.value for x in ct.args], ct.ret.value, fun_type=cg.type.value)
+    b = B(fb)
+    f64 = cx.t('f64')
+    r = fb.reg(ct.ret.value)
+    fb.op('CallN', dst=r, fun=site.df['fun'].value, args=list(range(len(ct.args))))
+    guard = fb.try_()
+    one = b.const('i32', 1)
+    fb.op('JSGte', a=r, b=one, offset='end')  # vanilla already passes both Military (0) and non-Military (1)
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Solari'))), b=b.const('i32', 0), offset='end')
+    ctrl = b.field(0, 'controller')
+    fb.op('JNull', reg=ctrl, offset='end')
+    fac = b.cast(b.field(ctrl, 'owner'), 'ent.Faction')
+    fb.op('JNull', reg=fac, offset='end')
+    vanilla_gate(fb, b, fac, 'end')
+    zero = b.const('f64', 0)
+    cost = fb.reg(f64)
+    fb.op('Mov', dst=cost, src=b.const('f64', GEAR_COST_FALLBACK))
+    fb.op('JNull', reg=6, offset='no_d')
+    delta = fb.reg(f64)
+    fb.op('Unref', dst=delta, src=6)
+    fb.op('JSGte', a=delta, b=zero, offset='no_d')
+    fb.op('Sub', dst=cost, a=zero, b=delta)
+    fb.label('no_d')
+    _, sol, carry = solari_carry(fb, b, cx, fac)
+    sres = b.call('logic.ai.ResourceManager.getReservedResources', 0, fb.string('Solari'), b.const('i32', -1))
+    free = fb.reg(f64)
+    fb.op('Sub', dst=free, a=sol, b=sres)
+    keep = fb.reg(f64)
+    fb.op('Mov', dst=keep, src=b.const('f64', GEAR_KEEP_SOL))
+    bks.plan_level_below(fb, b, cx, fac, 2, 'no_bk')
+    fb.op('Mov', dst=keep, src=b.const('f64', GEAR_KEEP_SOL_BK))
+    fb.label('no_bk')
+    need = fb.reg(f64)
+    fb.op('Add', dst=need, a=cost, b=keep)
+    fb.op('JSLt', a=free, b=need, offset='end')
+    after = fb.reg(f64)
+    fb.op('SDiv', dst=after, a=cost, b=b.const('f64', NEED_DAYS))
+    fb.op('Sub', dst=after, a=carry, b=after)
+    fb.op('JSLt', a=after, b=zero, offset='end')
+    fb.op('Mov', dst=r, src=one)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=r)
+    w = fb.build()
+    gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))
+    new_ids.add(w)
+    return {'gear-gate': 1}
 
 
 def build_doctrine(cx, helpers, new_ids):

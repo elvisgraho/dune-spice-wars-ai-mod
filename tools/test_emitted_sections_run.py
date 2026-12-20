@@ -54,7 +54,7 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_muster_member_loop_runs(self):
         a, target = Obj(posx=100, posy=0, isFighting=True, free=False), Obj(posx=100, posy=0)
         p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, my=[a], mlen=1, ffv=target, bcmc={a: 99}, t=100, orders=[], att=False, cfh=False,
-                         fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
+                         p0yld=False, fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
         p.maps[p.map_ids['tkp']][a] = 65
         p.maps[p.map_ids['tkt']][a] = 99
         p.maps[p.map_ids['bccap']][a] = target
@@ -64,7 +64,7 @@ class EmittedSectionsRun(unittest.TestCase):
         """A fighting army the capture record (`bccap`) holds for the village, its member stamp gone, runs the claim loop to its end."""
         a, target = Obj(posx=100, posy=0, isFighting=True, free=False), Obj(posx=100, posy=0)
         p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, my=[a], mlen=1, ffv=target, bcmc={}, t=100, orders=[], att=False, cfh=False,
-                         fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
+                         p0yld=False, fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
         p.maps[p.map_ids['bccap']][a] = target
         self.reaches(p, p.fb.labels['mu'] - 1, {'mud'})
 
@@ -329,7 +329,8 @@ class EmittedSectionsRun(unittest.TestCase):
                          thr=0.0)
         self.reaches(p, 'p2k', {'p_none', 'p_cond'})
         p = self.p.setup('_emit_phase', bsc=1.0, mc=1300.0, fac=fac, be=base, ph=1, nph=1, dd=1000.0, mm_=1300.0, pm=1300.0, mn=0.0,
-                         thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0, anv=False, anq=-1)
+                         thr=0.0, dda=1000.0, kkill=1.25, pot_bar=1250.0, kill_bar=1250.0, out_bar=1250.0, solo=False, solo_flr=False,
+                         el=10.0, urg=False, kit=True, zero=0.0, anv=False, anq=-1)
         self.reaches(p, 'p1', {'p_none', 'p_cond'})
         # regroup's spare block (every free army spare) runs through to the reach map section
         p = self.p.setup('_emit_phase', bsc=1.0, mc=1300.0, fac=fac, be=base, ph=3, nph=3, zero=0.0)
@@ -345,7 +346,8 @@ class EmittedSectionsRun(unittest.TestCase):
         self.assertNotIn(base2, p.maps[p.map_ids['bcsat']])
         # the base's regen / armor window (resolution SpacingGuildRessources) holds the muster instead of sending the go
         p = self.p.setup('_emit_phase', bsc=1.0, mc=1300.0, fac=Obj(kind='F'), be=Obj(atb={523: 0.05}), ph=1, nph=1, dd=1000.0, mm_=1300.0, pm=1300.0,
-                         mn=0.0, thr=0.0, dda=1000.0, kkill=1.25, el=10.0, urg=False, kit=True, zero=0.0, t=100.0, anv=False, anq=-1)
+                         mn=0.0, thr=0.0, dda=1000.0, kkill=1.25, pot_bar=1250.0, kill_bar=1250.0, out_bar=1250.0, solo=False, solo_flr=False,
+                         el=10.0, urg=False, kit=True, zero=0.0, t=100.0, anv=False, anq=-1)
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))  # the log throttle reads the game clock
         self.reaches(p, 'p1', {'p_none'})
 
@@ -357,7 +359,8 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(kit=kit, urg=urg):
                 base, fac = Obj(life=0.9), Obj(kind='F')
                 p = self.p.setup('_emit_phase', bsc=1.0, mc=1300.0, fac=fac, be=base, ph=2, nph=2, t=200.0, kit=kit, urg=urg,
-                                 st=Obj(factions=Arr([]), time=200.0), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25)
+                                 st=Obj(factions=Arr([]), time=200.0), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25,
+                                 pot_bar=1250.0, kill_bar=1250.0, out_bar=1250.0, solo=False, solo_flr=False)
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=200.0)))
                 for name, value in ((bks.STRIKE, 100.0), (bks.KS_HP0, 1.0), (bks.KS_PEAK, 14.0), (bks.KS_BAD, 100.0)):
                     p.maps[p.map_ids[name]][base] = value
@@ -377,7 +380,8 @@ class EmittedSectionsRun(unittest.TestCase):
             with self.subTest(why=why):
                 base, fac = Obj(life=life), Obj(kind='F')
                 p = self.p.setup('_emit_phase', bsc=1.0, mc=1300.0, fac=fac, be=base, ph=2, nph=3, t=now, el=10.0,
-                                 st=Obj(factions=Arr([fac]), time=now), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25)
+                                 st=Obj(factions=Arr([fac]), time=now), mm_=1300.0, pm=1300.0, dda=1000.0, kkill=1.25,
+                                 pot_bar=1250.0, kill_bar=1250.0, out_bar=1250.0, solo=False, solo_flr=False)
                 for name, value in ((bks.CAMP_BASE, base), (bks.GO_PW_T, now), (bks.GO_PW, 1300.0)):
                     p.maps[p.map_ids[name]][fac] = value
                 p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=Obj(time=now)))
@@ -404,8 +408,9 @@ class EmittedSectionsRun(unittest.TestCase):
                                          ('ready short', max(kk, BC_GO_NEAR) * da + 1, 0.0, BC_GO_NEAR * da - 1, 1)):
             with self.subTest(why=why):
                 fac, base = Obj(), Obj(life=0.5)
-                p = self.p.setup('_emit_phase', bsc=1.0, mc=mm, fac=fac, be=base, ph=2, nph=2, mm_=mm, pm=pm, dda=da, kkill=kk, t=now,
-                                 st=Obj(factions=Arr([fac])))
+                p = self.p.setup('_emit_phase', bsc=1.0, mc=mm, fac=fac, be=base, ph=2, nph=2, mm_=mm, pm=pm, dda=da, kkill=kk,
+                                 pot_bar=da * kk, kill_bar=da * kk, out_bar=da * kk, solo=False, solo_flr=False,
+                                 t=now, st=Obj(factions=Arr([fac])))
                 for name, value in ((bks.CAMP_BASE, base), (bks.GO_PW_T, now), (bks.GO_PW, mm if ready is None else ready)):
                     p.maps[p.map_ids[name]][fac] = value
                 self.assertEqual(p.run('p_rearm', {'p_set'}), 'p_set')
@@ -3741,7 +3746,7 @@ class EmittedSectionsRun(unittest.TestCase):
     def test_a_refused_muster_claim_marks_nothing(self):
         a, owned = Obj(), {}
         p = self.p.setup('_emit_muster', vsm=False, vs2=False, fftu=0.0, ffjc=0.0, my=[a], mlen=1, ffv=Obj(), bcmc=owned, t=100, orders=[], att=True, ffsp=0, cfh=False,
-                         ffcap=50000, fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
+                         p0yld=False, ffcap=50000, fac=Obj(), zero=0, relo=False, relq=0.0, rhd=0.0, nrl=0, spo=False, spq=0.0, nsp=0, cfo=0)
         p.handlers[p.frame['helpers']['claim']] = lambda army, rank: False
         self.reaches(p, p.fb.labels['mu'] - 1, {'mud'})
         self.assertFalse(owned)
