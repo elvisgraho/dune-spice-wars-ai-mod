@@ -12,8 +12,8 @@ that stays at or under the release keeps its 10 s as before. Logs `vret` (f, raw
 nm = protected marchers (bkstate.march_member) of ours within FLEE_R of the fight, nj = those farther, within MARCH_JOIN_R: a
 retreat with nm > 0 is the row to read for why the stack's raise did not hold at that call."""
 from rules.common import *  # noqa: F401,F403
+from rules.common import _take
 from rules import bkstate as bks
-from rules.bkcamp.shared import _take
 
 
 def vanilla_latch(rc):

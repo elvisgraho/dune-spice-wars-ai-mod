@@ -1,5 +1,6 @@
-"""Base-kill campaign: what more than one section uses: the emitter context (`_take` / `_give`), the refill gate,
-and the shared constants (docs/AI-POLICY.md, base-kill campaign)."""
+"""Base-kill campaign: what more than one section uses: the refill gate, arrival projection, and campaign-local
+constants (docs/AI-POLICY.md, base-kill campaign). Emitter context (`_take` / `_give`) lives in `rules.common`;
+shared campaign thresholds (`BC_DR_AT`, `BC_FF_GO_T`, ...) live in `rules.thresholds`."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _claimed, _emerg_held
 from rules import bkstate as bks
@@ -24,9 +25,7 @@ BC_GO_WIN = 60       # s: a member launches within this of the go time (once per
 BC_STAGE_AT = 150    # an army this close to its staging structure has mustered
 BC_MOVE_T = 20       # s: an army is sent to the staging structure at most this often
 BC_CLAIM_KEEP = 20   # s: an army the campaign claimed this recently stays in it wherever it walks
-BC_DR_AT = 300       # direct raze: an army this close to the base gets ArmySiege on it (the action walks it in; a Move
-                     # to the base stopped short of 100 and nobody sieged, match 43), else it walks there ...
-BC_DR_T = 2          # ... re-sent this often while idle there (an idle army: at once)
+BC_DR_T = 2          # direct raze: re-sent this often while idle within BC_DR_AT (an idle army: at once)
 BC_DR_BUSY_T = 20    # ... and this often while it has an action running (its ArmySiege walk: not restarted)
 BC_DEP_SUP = 0.5     # muster / direct raze before its wave left: below this supply share or BC_DEP_LIFE life an army
 BC_DEP_LIFE = 0.6    # isn't taken (vanilla resupplies it first)
@@ -44,21 +43,10 @@ BC_DROP_IN = 60      # with a drop credited (`_drop_credit`) the projection ends
                      # radius; the raze steps the wave into the zone while the drop runs)
 BC_AT_RING = 120    # an army this close to the strike point is ready to strike
 BC_FOOT_NEAR = 350   # our staging structure this close to the base is the strike point (a foothold: our land)
-BC_FF_GO_T = 180     # ... and the siege, once out (they hold BC_FF_K x H there), stays out this many s
 BC_SKIP_T = 20       # s: one `skip` row per army and reason at most this often
 BC_PRIO = 4          # the assault's order priority (vanilla's Raze)
 BC_TAKE_LIFE = 0.9   # a Resupply order of an army at this life or more is a trip for supply (vanilla's checkUnits sends the heal trip below 0.9): the dispatch takes it, as it takes a
                      # neutral siege (a guess: killplan 20261218-000633, 33 busy rows of Fremen / Smugglers armies at 90-100 % life on Resupply with supply that reaches the base)
-
-
-def _take(c, names):
-    """The values of `names` (space-separated) in the emitter context `c` (build_bk_campaign's sections), as a tuple."""
-    return tuple(getattr(c, n) for n in names.split())
-
-
-def _give(c, **kv):
-    """Hand names to the later sections (attributes of the emitter context `c`)."""
-    c.__dict__.update(kv)
 
 
 def _claim_member(fb, b, cx, helpers, members, army, now, refused, priority=P_RALLY, *, capture=None, march=None):

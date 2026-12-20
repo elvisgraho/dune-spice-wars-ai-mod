@@ -1,6 +1,7 @@
 """Base-kill campaign (stage 3; docs/AI-POLICY.md): `build_bk_campaign` emits one
-bytecode function per pass from its section emitters (one module each, in pass order): numbers, phase, member,
-muster, go, raze. Campaign state: rules/bkstate.py; the base-kill plan (threat picture, leader, levels):
+bytecode function per pass from its prologue entries (capmode, vstrike) and section emitters (one module each, in pass
+order): numbers, cfhold, phase, member, muster, go, raze (sharing context via `rules.common._take`/`_give`). Campaign
+state: rules/bkstate.py; shared thresholds: rules/thresholds.py; the base-kill plan (threat picture, leader, levels):
 rules/bkill.py."""
 from types import SimpleNamespace
 

@@ -891,6 +891,9 @@ BC_PRESS_LATE = 30
 # seconds before, and no siege order hit an Atreides village in the match (Atreides won by Hegemony g7502). A guess: the go bar is what
 # a go needs; the 0.5 slack was the refill margin of a base attack that now only does damage
 BC_PRESS_SPARE_K = 1.0
+BC_DR_AT = 300       # direct raze: an army this close to the base gets ArmySiege on it (the action walks it in; a Move
+                     # to the base stopped short of 100 and nobody sieged, match 43), else it walks there
+BC_FF_GO_T = 180     # foothold capture: once the siege is out (they hold BC_FF_K x H there), it stays out this many s
 
 
 # ---- task claims (rules/tasks.py, AI-POLICY Task claims)

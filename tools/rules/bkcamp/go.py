@@ -24,7 +24,7 @@ BC_HELD_FREE_T = 30  # an army held on its ground more than this many s before i
 BC_KS_GATHER_MAX = 120  # ... s after the stack was due on the ring (`kdue`: the go time + the longest walk of a member, map `bcgdu`) the wave enters
                      # whatever the ring holds (a ring under the floor ends the go). The clocks count from the planned arrival, not from a dispatch: the march is not a wait
 BC_KS_SLIP_MAX = BC_FF_GO_T  # ... a member whose stack first leaves later than `kdue` moves the due to its landing time when the slip is at most this (the longest a capture hold keeps
-                     # a member out, shared.py; killplan 20261218-082449: due 1255, left g1340, landing 1398 / 1420 = 143 / 165 s later); later: a straggler
+                     # a member out, thresholds.py; killplan 20261218-082449: due 1255, left g1340, landing 1398 / 1420 = 143 / 165 s later); later: a straggler
 BC_KS_PLATEAU = 60  # ... arrival plateau (`kstrike why plateau`): the ring + arriving power has not grown by BC_KS_GROW x the floor for this
                      # many s from BC_KS_DECIDE_T on: a ring at the floor strikes now, one under it ends the go (`kabort`), neither waits out
                      # the max (175800: 6 of 8 strikes went at the 10-day timeout, the ring formed in days 8-9 at best)

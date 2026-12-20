@@ -1,8 +1,10 @@
 """Healing and fight retreat builders.
 
-retreat owns mission eligibility and fight balance; destinations owns healing
-structure selection; picks owns army eligibility and retreat stamps. Each module
-uses rules.common and has no dependency on the other healing modules.
+retreat owns mission eligibility and fight balance (delegating stages to
+homehold, marchhold/marchtrade, siegekeep, vlatch, and rcause); destinations
+owns healing structure selection; picks owns army eligibility and retreat stamps
+(using homespare and defdiv). Modules share rules.common/rules.thresholds and
+rules.bkstate, and do not import rules.bkcamp.
 """
 from rules.heal.retreat import build_mission, fix_retreat_all, build_retreat
 from rules.heal.destinations import build_unsafe, safe_heal

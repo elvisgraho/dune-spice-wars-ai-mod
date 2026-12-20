@@ -1,6 +1,6 @@
 """Fight retreat, incoming-force keep of a running siege (`sinc`, stage of heal/retreat.py build_retreat)."""
 from rules.common import *  # noqa: F401,F403
-from rules.bkcamp.shared import _take
+from rules.common import _take
 from rules.heal.rcause import rc_note
 
 

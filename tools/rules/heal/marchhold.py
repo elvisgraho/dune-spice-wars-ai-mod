@@ -1,8 +1,8 @@
 """The march stack's fight judge (split out of heal/retreat.py, size limit; code moved verbatim): a fight with one of our go's marchers in it counts the whole march stack."""
 from rules.common import *  # noqa: F401,F403
+from rules.common import _take
 from rules.armyclaims import _bk_partner
 from rules import bkstate as bks
-from rules.bkcamp.shared import _take
 from rules.heal.marchtrade import _march_trade
 
 

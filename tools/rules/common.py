@@ -1198,3 +1198,13 @@ def _slot_test_units(fb, b, cx, units, tgt, noslot, orders):
     fb.op('JTrue', cond=noslot, offset=u + 'd')
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'd')
+
+
+def _take(c, names):
+    """The values of `names` (space-separated) in the emitter context `c`, as a tuple."""
+    return tuple(getattr(c, n) for n in names.split())
+
+
+def _give(c, **kv):
+    """Hand names to the later sections (attributes of the emitter context `c`)."""
+    c.__dict__.update(kv)

@@ -1,6 +1,6 @@
 """Own-base fight hold: `_rt_mbd` finds a main-base Defense at the fight, `_rt_homehold` holds the fight (heal/retreat.py stages)."""
 from rules.common import *  # noqa: F401,F403
-from rules.bkcamp.shared import _take
+from rules.common import _take
 from rules.army import _one_site
 from rules.vgate import gate_site
 

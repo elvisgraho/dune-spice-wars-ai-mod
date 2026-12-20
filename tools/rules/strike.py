@@ -213,7 +213,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Null', dst=cbase)
     cstrike = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=cstrike, value=False)
-    from rules.bkcamp.shared import BC_ARR_RING, BC_DR_AT, BC_KS_AT  # (shared imports micro, as this module does)
+    from rules.bkcamp.shared import BC_ARR_RING, BC_KS_AT  # (shared imports micro, as this module does)
     cbl = _bk_target(fb, b, cx, fac, 'camp_d')
     cbb = bks.camp_base(fb, b, cx, fac, cbl, 'camp_d')  # the exact base this faction's campaign is bound to
     fb.op('Mov', dst=cbase, src=cbb)

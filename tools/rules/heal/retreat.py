@@ -2,10 +2,11 @@
 from types import SimpleNamespace
 
 from rules.common import *  # noqa: F401,F403
+from rules.common import _take, _give
+from rules.thresholds import BC_DR_AT, BC_FF_GO_T
 from rules.armyclaims import _bk_partner, _bk_target, _campaign_owned
 from rules.vgate import gate_site
 from rules import bkstate as bks
-from rules.bkcamp.shared import BC_DR_AT, BC_FF_GO_T, _take, _give
 from rules.rotate import rotate_block
 from rules.heal.homehold import _rt_mbd, _rt_homehold
 from rules.heal.vlatch import vanilla_latch

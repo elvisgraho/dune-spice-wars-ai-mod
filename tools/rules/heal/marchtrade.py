@@ -1,8 +1,8 @@
 """March stack trade: the measured trade of a fight with one of our go's marchers in it (retreat.py `_rt_march`; read by bkcamp/phase.py `kfbad`)."""
 from rules.common import *  # noqa: F401,F403
+from rules.common import _take
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
-from rules.bkcamp.shared import _take
 
 
 def _march_trade(rc, mall, men, mnf, min_):
