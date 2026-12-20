@@ -15,7 +15,7 @@ resource need is bought with the give of the lowest opportunity cost (Manpower i
 executor's second give). With no need and no sale an agreement is offered alone (a treaty-only bundle, the same item on both
 sides): the treaty whose `linkedResource` (data: Political Influence, Trade Solari; Research Knowledge has no prodGoals, so it is never sought: REVERSING "compareGoals on a resource with no goals") has its production under
 the faction's goal band, unlocked for us, not active with the partner, Authority above TR_AUTH_MIN, no capture waiting on
-Authority (`denial_need`) and not Authority-bound (`trade.auth_bound`: a fresh Annex reserve above the Authority stock). Partner: every living faction except an at-war one, the leader our plan targets, a pair with an open
+Authority (`denial_need`) and not Authority-bound (`annexstamp.auth_bound`: a fresh Annex reserve above the Authority stock). Partner: every living faction except an at-war one, the leader our plan targets, a pair with an open
 offer of the pair dispatcher or one tried within TR_RETRY, a pair the engine refuses; score = the partner's stock above the
 floor we assume (TR_KEEP_*) x the acceptance estimate x 2 when we refused its offer within TR_CTR_TTL.
 
@@ -42,13 +42,14 @@ action) only shortens a delay nothing reads now.
 Rows (docs/LOG-CONTRACT.md): `tneed` (variant res / own), `tdec` (variant res / own), `tquote`, `tlink`; the request's `greq`. Fails
 safe: each section in a trap."""
 from rules.common import *  # noqa: F401,F403
+from rules.annexstamp import auth_bound
 from rules.pairs import _pair_map, _reasons, ST_LEADER
 from rules.councilobj import inf_reserve
 from rules import reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (KIT_NEED, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
 from rules.trade import (war_trade_skip, C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
-                         _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, auth_bound, upkeep_free, atb_zero)
+                         _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, upkeep_free, atb_zero)
 from rules.tradepledge import emit_trade_resv_res
 
 AUTH_ROW = 6   # resource sheet row Authority (a treaty's proposal cost: 10)

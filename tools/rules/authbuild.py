@@ -12,7 +12,7 @@ leader it did all match (a base-kill campaign live on it; Arrakeen at 39925 / 40
 
 - **Value** (score wrapper on getBuildingStructureScore, outside econ-score): for a pair of an Authority kind (`auth_kinds`:
   data, state 0, attribute target Authority with `TRes_Prod_ARatio` or `TRes_Prod_Flat`) that can go up (checkAddUpgrade
-  Success / MissingResources / TRANSIENT, not full) while `trade.auth_bound` holds (a fresh Annex reserve above the stock): the
+  Success / MissingResources / TRANSIENT, not full) while `annexstamp.auth_bound` holds (a fresh Annex reserve above the stock): the
   Authority it adds = (ratio x net Authority production + flat) x days it works; days = days left to the earliest forecast
   finish (`vhfin0`, uhq `_days_left`) less the days to save what is missing (shortfall / net production per resource; a short
   resource with no net production is out of reach: no value). The Annex it buys is the next one (`acmin`): worth = that
@@ -27,6 +27,7 @@ leader it did all match (a base-kill campaign live on it; Arrakeen at 39925 / 40
   again while the base is besieged and the value is nil, so a besieged faction builds the hall only for its Authority.
 Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.annexstamp import auth_bound
 from rules import bkstate as bks
 from rules.build import _af_can, _nan_f
 from rules.reserve import put_cost, reach_net
@@ -81,7 +82,6 @@ def build_auth_build(cx, helpers, new_ids, inner):
     """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by wonder-steer instead of `inner`
     (the econ score under it); see the module doc. NaN (an invalid, banned or besieged pair) is kept for every pair but an
     Authority kind that econ let through under siege. Fails safe: inner's score on error."""
-    from rules.trade import auth_bound   # local: trade reaches the council and research rules
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
     ft = cx.code.types[orig.type.value].definition
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)

@@ -10,7 +10,7 @@ from rules.annex.hold import focus_yields, ring_yields
 from rules.annex.rivalpa import rival_race
 from rules.annex.swapgate import swap_waits
 from rules.annex.pick import drop_unaffordable, wake_gauge
-from rules.annexstamp import stamp_best, stamp_candidate, stamp_count
+from rules.annexstamp import stamp_best, stamp_candidate, stamp_count, stamp_reserve
 
 
 def _annex_value(fb, b, cx, helpers, res, mine, mn):
@@ -352,18 +352,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JAlways', offset='an1')
     fb.label('an1d')
     stamp_count(fb, b, cx, fac, ncn)
-    # Annex reserve: the cheapest neutral candidate's Authority cost per faction (maps `acmin` / `acmt` time), read by
-    # the Underworld HQ cap (rules/uhq.py) so escalating HQ installs don't eat the next easy Annex. Enemy villages
-    # don't hold it (user: with the map taken, Smugglers saved 175-205 Authority for Atreides' Hadras and the like
-    # and were refused 24 HQs at 15, match 2026-10-23 21:0x): none neutral -> no reserve
-    acm_lbl = _uid('an_acm')
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'acmin'), fb.dyn(fac))  # none neutral: no reserve now
-    fb.op('JSGte', a=cnmin, b=big, offset=acm_lbl)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'acmin'), fb.dyn(fac), fb.dyn(cnmin))
-    acmt_now = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=acmt_now, src=b.field(_state(fb, b, cx), 'time'))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'acmt'), fb.dyn(fac), fb.dyn(acmt_now))
-    fb.label(acm_lbl)
+    stamp_reserve(fb, b, cx, fac, cnmin, big)
     # pass 2: rescore
     best = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=best)

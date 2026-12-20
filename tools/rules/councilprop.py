@@ -10,7 +10,7 @@ assessment says and the faction was out-voted at g600 (Atreides 110 votes with I
 `aup` x1.3 for g600-1200).
 
 `emit_prop_ballot` (called from `build_council_vote` for a faction with no council objective, in the place of the Diplomatic Congresses
-branch when that resolution is not on the agenda): when `trade.auth_bound` holds (a fresh Annex reserve above the Authority stock) and
+branch when that resolution is not on the agenda): when `annexstamp.auth_bound` holds (a fresh Annex reserve above the Authority stock) and
 `ImperialPropaganda` is on the agenda, the faction backs its own candidacy against the best other candidate (the open ballot on it +
 what its faction may still cast), through the same sizing as the Diplomatic Congresses ballot (cheapest sufficient vote within the
 free votes and the Influence above the reserves; not coverable: nothing is spent, `fl keep`). What it is worth: the extra Authority
@@ -19,6 +19,7 @@ rival's reach + 1 votes, may not exceed `ex` x PROP_VOTES_PER_AUTH, else vanilla
 Authority gained, `pg` the Annex cost gap, `pr` the price in votes, `cap` the most worth paying) then the ballot's `vote` row with obj
 `propaganda`. Not here: Diplomatic Congresses, Governor and charter ballots (their own objectives)."""
 from rules.common import *  # noqa: F401,F403
+from rules.annexstamp import auth_bound
 from rules.ballotviews import _faction_list, _open_votes, _null_arg
 from rules.councilterr import emit_terr_ballot  # noqa: F401  (re-exported: build_council_vote calls it next to emit_prop_ballot)
 from rules.councillead import emit_lead_ballot
@@ -42,7 +43,6 @@ def emit_prop_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, ch, rvf, rvc
     (vanilla's ballot stands) unless it fills resolution register `tr`, choice `ch`, the rival `rvf` / `rvc` and sets `cng` 1, `shr` 1,
     `obj` `propaganda`, then jumps to `cv_go` (the sized ballot). `arr` / `np_`: the agenda; `lm` the Landsraad manager."""
     from rules.council import _pick_choice   # council imports this module: late
-    from rules.trade import auth_bound       # trade reaches the council rules: late
     f64, i32 = cx.t('f64'), cx.t('i32')
     fb.label('cv_pp')
     zi, one = b.const('i32', 0), b.const('i32', 1)   # b.const writes where it is called: after the label every path to cv_pp passes

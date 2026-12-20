@@ -80,6 +80,7 @@ from collections import namedtuple
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules.bkstate import DAY, REAL_ETA, ROUTE_NAME, V_RESP, own_base_siege, plan_level_below
 from rules.common import _age, _global_map, _log_ev, _map_val, _ratio, _state, _uid
+from rules.annexstamp import auth_bound
 from rules.armyclaims import _bk_target
 from rules.build import redirect_all
 from rules.wrappers import _call_orig, _shell
@@ -401,14 +402,13 @@ def _cap_request(fb, b, cx, fac, now, res):
     does not fit: bonuses are never stacked from a second source, but these two add. Vanilla weighs both slots for the
     Military AI type alone (data aiWeights), so Atreides / Smugglers held cp 40 and Harkonnen all of killplan 061533 with
     Manpower full and 1-5k Solari idle (govlead 065454). Research costs Knowledge only.
-    Authority-bound too (`trade.auth_bound`: a fresh Annex reserve above the Authority stock, capped or not): the T3 slot
+    Authority-bound too (`annexstamp.auth_bound`: a fresh Annex reserve above the Authority stock, capped or not): the T3 slot
     is asked at RR_P_AUTH (the dearer of that and RR_P_CAP2). It carries the only research Authority source a faction of
     the four has without a replacement row (Military Propaganda, TMilitaryPropaganda +20% Authority production while no faction
     fields more CP); Paracompass' +20% is on the Arrakis agents' 1 each, Embrace Culture / Outpost Logistics are the grow
     owner's. Killplan 20261218-091121: Smugglers cp 65, cpf 0 g1080-3510, Authority 9-234 under a 202 Annex, no HighCommand
     all game. The `rsteer` mask reads bit `cap` for both."""
     from rules.army import CP_RES, CP_SHORT   # local: army does not import research, but the build rules it reaches may
-    from rules.trade import auth_bound   # local: trade reaches the council and army rules
     yes, done, nau = _uid('rcy'), _uid('rcd'), _uid('rcu')
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)), b=b.const('f64', CP_SHORT),
           offset=yes)
