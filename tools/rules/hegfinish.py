@@ -13,6 +13,7 @@ from rules.hegledger import (
     emit_ledger_owned_village, emit_ledger_unowned_village,
 )
 from rules.hegvalue import VH_PERIOD, VH_TAX, VH_VILLAGE, _heg_val
+from rules.pannexpolicy import _pannex_holder, _pannex_ok
 from rules.siegeforecast import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window
 
 # ---- the Hegemony finish: passive rate + the next payable spice taxes + the captures that can land in time ----------

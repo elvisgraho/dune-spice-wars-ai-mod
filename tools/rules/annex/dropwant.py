@@ -9,6 +9,7 @@ banked behind supply, and a free Supply Drop (map `sdfree`, rules/sdrop.py) is w
 loadout ranks fifth (Harkonnen: after Sleeper Agents, Combat Drugs, Scavenger Team, Decoy Thumper). The stamp (map `sdwant`
 faction -> time) is read by `opsbrain/loadouts.py ops_scores`, which ranks MSupplyDrop first while it is fresh."""
 from rules.common import *  # noqa: F401,F403
+from rules.pannexpolicy import _pannex_holder
 
 
 def emit_drop_want(fb, b, cx, helpers, rke):

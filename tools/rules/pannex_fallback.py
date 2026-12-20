@@ -3,6 +3,7 @@ reaches"). Split out of siege.py (size limit): the emitted code is unchanged."""
 from rules.common import *  # noqa: F401,F403
 from rules.bkstate import denial_need as bks_denial_need
 from rules.annex.eligibility import emit_peace_block
+from rules.pannexpolicy import _pannex_call, _pannex_holder, _pannex_ok
 
 
 def emit_pannex_fallback(fb, b, cx, helpers, blocked, why, tgt, void):

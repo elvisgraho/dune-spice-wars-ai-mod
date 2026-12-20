@@ -19,8 +19,9 @@ no Influence). One village per pass. A refusal is logged as `pannex` (`r` = the 
 occupied, MissingResources), once per village per 60 s, so a neutral village the ability cannot take says why.
 """
 from rules.common import *  # noqa: F401,F403
-from rules.common import _log_ev, _pannex_holder, _state, _throttle, _uid
+from rules.common import _log_ev, _state, _throttle, _uid
 from rules.annex.pannexreach import emit_pannex_reach
+from rules.pannexpolicy import _pannex_holder
 
 
 def emit_pannex_sweep(fb, b, cx, helpers):

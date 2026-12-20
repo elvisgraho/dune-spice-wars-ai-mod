@@ -10,6 +10,7 @@ from rules.annex.valuation import _annex_value
 from rules.annex.pannexreach import emit_pannex_reach
 from rules.annex.dropwant import emit_drop_want
 from rules.annex.pannexsweep import emit_pannex_sweep
+from rules.pannexpolicy import _pannex_holder
 from rules.annex.supplyblock import build_supply_block  # noqa: F401  re-exported (rules/annex/__init__.py)
 from rules.goals import _capture_focus
 from rules.capcontest import public_slot_uid

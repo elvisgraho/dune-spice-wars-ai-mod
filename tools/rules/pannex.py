@@ -17,6 +17,7 @@ a row (choamcouncil 011037: Atreides' Authority 222 -> 28 at g1847, the Marnit a
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.annex.eligibility import emit_peace_block
+from rules.pannexpolicy import _pannex_ok
 
 
 def build_pannex_gate(cx, helpers, new_ids):

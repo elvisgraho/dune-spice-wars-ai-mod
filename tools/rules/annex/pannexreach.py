@@ -3,6 +3,7 @@ Annexation where no army reaches"). Runs for every candidate no army reaches on 
 on any pass for the faction's capture focus alone (nothing is dropped then). Split out of scoring.py (size limit): the emitted code is unchanged."""
 from rules.common import *  # noqa: F401,F403
 from rules.annex.eligibility import emit_peace_block
+from rules.pannexpolicy import _pannex_call, _pannex_holder, _pannex_ok
 
 
 def emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw):
