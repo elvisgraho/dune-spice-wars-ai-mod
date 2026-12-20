@@ -632,6 +632,16 @@
       "expected": null,
       "value": 5,
       "why": "see the first Main_ entry"
+    },
+    {
+      "sheet": "constant",
+      "id": "AI_MainBaseDeploy_ReservedRes_MinTimeDays",
+      "path": [
+        "value"
+      ],
+      "expected": 90,
+      "value": 50,
+      "why": "Corrino unlocks DeployMainBase at 5k Hegemony (~day 50, g=1500); vanilla's 90-day wait (g=2700) delayed Base #2 Solari saving by 40 days."
     }
   ]
 }

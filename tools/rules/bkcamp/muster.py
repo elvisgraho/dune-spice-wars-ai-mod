@@ -10,7 +10,9 @@ from rules.bkcamp.capkeep import ff_gather_point, owned_member, pillage_order_on
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.vleg import BC_VIL_ARR, _village_leg
-from rules.bkcamp.vstrike import vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need, vs_open, vs_power, vs_rank, vs_shift, vs_skip_check, vs_turret, vs_wait_check, vs_walk, vs_xthrottle
+from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
+                                    vs_open, vs_p0_yield, vs_power, vs_rank, vs_shift, vs_skip_check, vs_solo_bait_cand,
+                                    vs_solo_bait_init, vs_turret, vs_wait_check, vs_walk, vs_xthrottle)
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
@@ -24,7 +26,6 @@ BC_ATT_R = 900       # attrition: our capture takes free armies within this of t
 BC_ATT_K = 2.0       # ... until their power reaches this x the capture's H (threat + militia)
 BC_FF_R = 250        # ... our free muster power >= BC_FF_K x (at-war armies within BC_FF_R of it + BC_FF_MIL)
 BC_FF_K = 1.5
-BC_FF_K_SOLO = 1.15  # solo foothold/step capture multiplier (coalition keeps BC_FF_K = 1.5)
 BC_FF_OWN_W = 0.45   # enemy stepping-stone defense floor: share of global owner_pw (replaces 1.0)
 BC_FF_MIL = 150000
 BC_PINX_T = 30       # the pinx row (why the pin lost) at most this often per faction
@@ -145,8 +146,8 @@ def _emit_muster(c):
     """Muster / regroup / attrition: partner foothold backing, our own foothold / stepping-stone capture (as one
     pack), the staging walk. A scenario `campaignTarget` {faction: village} pins that faction's capture to the village
     (see the foothold capture below); without it nothing here is emitted."""
-    (_ours_claimed, _route_move, add, at, att, b, bcmc, be, cfh, cpm, ctrl, cx, fac, fb, ffcap, ffneed, ffsp, free, helpers,
-     j, ld, lo, mlen, my, n, ok, orders, ph, pw, relo, relq, spo, spq, st, stg, t, vs2, vsm, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be cfh cpm ctrl cx fac fb ffcap ffneed ffsp free helpers j ld lo '
+    (_ours_claimed, _route_move, add, at, att, b, bcmc, be, cfh, cpm, ctrl, cx, dd, dg, fac, fb, ffcap, ffneed, ffsp, free, helpers,
+     j, ld, lo, mc, mlen, my, n, ok, orders, ph, pw, relo, relq, spo, spq, st, stg, t, vs2, vsm, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be cfh cpm ctrl cx dd dg fac fb ffcap ffneed ffsp free helpers j ld lo mc '
         'mlen my n ok orders ph pw relo relq spo spq st stg t vs2 vsm zero')
     fb.label('mu_start')  # (also a go member with no campaign armies: it musters / takes its foothold or step)
     # muster / regroup: free armies to our staging structure (found above)
@@ -291,6 +292,9 @@ def _emit_muster(c):
     ffng, ffnl2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffng, src=zero)
     fb.op('Mov', dst=ffnl2, src=zero)
+    sbait = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=sbait, value=False)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac))
     if pinned:
         fb.op('JTrue', cond=ffpa, offset='ff_srch')
     fb.op('JNull', reg=fsv, offset='ff_nf')
@@ -300,6 +304,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=stg, offset='ff_srch')
     fb.op('JTrue', cond=cpm, offset='ff_srch')  # capture mode (capmode.py): `be` is a village, our staging near it is no base reach: the scan runs
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffse, be), b=b.const('f64', BC_FOOT_NEAR), offset='ff_srch')
+    vs_solo_bait_init(fb, b, cx, fac, lo, cpm, ph, dd, dg, mc, sbait, 'ff_srch')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 3))
     fb.op('JAlways', offset='ff_d')
     fb.label('ff_srch')
@@ -444,6 +449,7 @@ def _emit_muster(c):
     fb.op('JSLt', a=ffdb, b=b.const('f64', FF_MIN), offset='ffl')
     fb.label('ffl_fm')
     fb.op('Bool', dst=ffst, value=False)
+    vs_solo_bait_cand(fb, b, sbait, ffc, ld, ffdb, 'ffl', 'ffl_ft')
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
     vs_open(fb, b, vsm, ffc, ld, ocap, oce, 'ffl_ft')  # a strike pass: a neutral / leader village or the running capture needs no direction toward V
     fb.op('JNull', reg=stg, offset='ffl')
@@ -543,6 +549,7 @@ def _emit_muster(c):
         fb.op('Add', dst=ffnc, a=ffnc, b=b.const('f64', 1))
         fb.op('Mov', dst=ffcc, src=_annex_cost(fb, b, cx, ffs, fac))
         vs_leader_vil(fb, vsm, ffc, be, ffo, ld, 'ffl_pay')  # strike pass: any leader village needs no Annex cost (0-Authority Liberate fallback)
+        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac)), offset='ffl_pay')
         fb.op('JSLte', a=ffcc, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), offset='ffl_pay')
         fb.op('Add', dst=ffnk, a=ffnk, b=b.const('f64', 1))
         fb.op('JSGte', a=ffcc, b=ffcm, offset='ffl')
@@ -636,8 +643,11 @@ def _emit_muster(c):
     fb.label('ffl_d')
     fb.op('JNotNull', reg=ffv, offset='ffl_h')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 4))
-    fb.op('JSLte', a=ffnp, b=zero, offset='ff_d')
+    fb.op('JSLte', a=ffnp, b=zero, offset='ffl_xb')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 5))  # a candidate the power test refused: the pick ended on power
+    fb.label('ffl_xb')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac)), offset='ff_d')
+    fb.op('Mov', dst=ffwy, src=b.const('i32', 3))
     fb.op('JAlways', offset='ff_d')
     fb.label('ffl_h')
     # strong enough: our free muster power vs the at-war armies near it + a militia (the candidate loop's test, for the pick:
@@ -658,7 +668,13 @@ def _emit_muster(c):
     fb.label('ff_ok')
     fb.op('Mul', dst=ffcap, a=ffh, b=_ratio(fb, b, BC_ATT_K))  # the attrition send cap
     fb.op('Mul', dst=ffneed, a=ffh, b=_ratio(fb, b, BC_FF_K))
-    vs_need(fb, b, vsm, ffv, be, ffh, ffcap, ffneed)  # a village strike: no send cap, the BK_PRESS need for V
+    ffsv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
+    fb.op('JNull', reg=ffsv2, offset='ff_nks')
+    fb.op('SafeCast', dst=ffsb, src=ffsv2)
+    fb.op('JFalse', cond=ffsb, offset='ff_nks')
+    fb.op('Mul', dst=ffneed, a=ffh, b=_ratio(fb, b, BC_FF_K_SOLO))
+    fb.label('ff_nks')
+    vs_need(fb, b, vsm, ffv, be, ffh, ffcap, ffneed)  # a village strike: no send cap, the BK_PRESS / BC_FF_K_SOLO need for V
     b.call('haxe.ds.ObjectMap.set', ffbv, fb.dyn(ffv), fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.set', ffbt, fb.dyn(ffv), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac), fb.dyn(ffv))  # held through a go
@@ -1009,29 +1025,8 @@ def _emit_muster(c):
     fb.op('Bool', dst=muwk, value=False)
     fb.label('muwk_d')
     ngm = fb.reg(cx.t('f64'))  # lowest supply among the armies the walk gate refused this pass (`mskip` `sp`)
-    # Phase-0 idle muster Annex yield: when ph == 0, no foothold capture (ffv == null), not urgent,
-    # owned structs < BC_ANN_YIELD_S and Authority >= BC_ANN_YIELD_AU, skip P_RALLY claims so vanilla Annex can expand
     p0yld = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=p0yld, value=False)
-    fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset='p0y_d')
-    fb.op('JNotNull', reg=ffv, offset='p0y_d')
-    p0ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_ETA), fb.dyn(ld))
-    fb.op('JNull', reg=p0ev, offset='p0y_r')
-    fb.op('SafeCast', dst=ngm, src=p0ev)
-    fb.op('JSLte', a=ngm, b=b.const('f64', BC_URG_ETA), offset='p0y_d')
-    fb.label('p0y_r')
-    p0rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(ld))
-    fb.op('JNull', reg=p0rv, offset='p0y_s')
-    fb.op('SafeCast', dst=ngm, src=p0rv)
-    fb.op('JSLte', a=ngm, b=zero, offset='p0y_s')
-    fb.op('JSLte', a=ngm, b=b.const('f64', BC_SOLO_URG_ETA), offset='p0y_d')
-    fb.label('p0y_s')
-    p0s = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=p0s, offset='p0y_d')
-    fb.op('JSGte', a=b.field(p0s, 'length'), b=b.const('i32', BC_ANN_YIELD_S), offset='p0y_d')
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), b=b.const('f64', BC_ANN_YIELD_AU), offset='p0y_d')
-    fb.op('Bool', dst=p0yld, value=True)
-    fb.label('p0y_d')
+    vs_p0_yield(fb, b, cx, fac, ld, ph, ffv, t, zero, ngm, p0yld, BC_URG_ETA, BC_SOLO_URG_ETA, BC_ANN_YIELD_S, BC_ANN_YIELD_AU)
     fb.op('Mov', dst=ngm, src=b.const('f64', 1 << 30))
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')

@@ -74,6 +74,18 @@ SOL_BAL_T = 15        # s: sol-balance pace per faction (vanilla's CP deficit pa
 KEEP_LAST = 1000000000   # sol-balance key added to an army holding one of our orders in Action: it goes last
 ASN_MIN_ARMIES = 2    # living combat armies kept under a detected assassination (sol-recruit floor & sol-balance stop)
 INVESTIGATE_T = 7     # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
+SOL_CARRY_FLOOR = 500  # positive free Solari above this adds (hv - floor) / (2 * NEED_DAYS) to lasting carry
+SOL_BUF_SMOOTH = 600   # at or above this Solari stock, lasting/spend carry uses symmetric ema_slow (ignores 2-day troughs)
+BOTTLENECK_SOL = 400   # minimum Solari stock for critical bottleneck buildings to bypass hard carry NaN veto
+UPKEEP_EXEMPT = frozenset({  # Solari-generating & multiplier buildings exempt from hard NaN carry vetoes
+    'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks',
+    'Main_ChoamBranch', 'Main_Monument', 'SpiceSilos', 'InvestmentOffice',
+})
+BOTTLENECK_EXEMPT = (  # (kinds, resource index, net-prod threshold): exempt from carry NaN when stock >= BOTTLENECK_SOL
+    (('FuelCellFactory', 'Main_FusionPlant'), RES_FUEL, 15),
+    (('DewCollector', 'WindTrap'), RES_WATER, 18),
+    (('ResearchHub',), RES_KNOWLEDGE, 10),
+)
 
 
 def _qty(fb, b, v):
@@ -114,7 +126,7 @@ def upkeep_table(priced):
         cut = any(a.get('ref') == 'Army_TResUpkeep_MRatio' and (a.get('target') or {}).get('resource') == 'Solari'
                   and float(a.get('val') or 0) < 1 for a in attrs)
         spice = sum(float(a.get('val') or 0) for a in attrs if a.get('ref') == 'Harvester_Prod_MRatio' and not a.get('faction'))
-        if qty - gain > 0 and not cut:
+        if qty - gain > 0 and not cut and r['id'] not in UPKEEP_EXEMPT:
             out[r['id']] = (qty - gain, r['id'] in priced, spice * harvest_base() * spice_solari())
     return out
 
@@ -181,11 +193,14 @@ def solari_carry(fb, b, cx, fac, persist=False, lasting=False):
     b.call('haxe.ds.ObjectMap.set', emap, fb.dyn(fac), fb.dyn(ema))
     b.call('haxe.ds.ObjectMap.set', efm, fb.dyn(fac), fb.dyn(emf))
     b.call('haxe.ds.ObjectMap.set', emt, fb.dyn(fac), fb.dyn(tnow))
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
     fb.op('Mov', dst=net, src=ema)
+    if not persist:
+        # With a healthy cash buffer (>= SOL_BUF_SMOOTH), use symmetric slow EMA so 2-day Spice-tax dips don't freeze builds/recruits
+        fb.op('JSGte', a=stock, b=b.const('f64', SOL_BUF_SMOOTH), offset=u + 'm')
     fb.op('JSGte' if persist else 'JSLte', a=ema, b=emf, offset=u + 'm')   # spend on the lower mean, cut (persist) on the higher
     fb.op('Mov', dst=net, src=emf)
     fb.label(u + 'm')
-    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
     # the Solari a waiting building pick holds for itself (rules/reserve.py ledger `held`) is no carry: it is saved for that pick, not
     # spread over NEED_DAYS as upkeep room (153731 Harkonnen: 944-956 Solari held for a 1000 Command Post carried +95 a day, so
     # village fillers, Marketplaces and recruits passed on it and the stock fell to 36 at -50..-190 a day, the Command Post never
@@ -201,11 +216,15 @@ def solari_carry(fb, b, cx, fac, persist=False, lasting=False):
     fb.label(u2 + 'b')
     fb.op('Sub', dst=hv, a=stock, b=hv)   # the stock free to carry upkeep
     if lasting:
-        # a lasting upkeep (a unit, a building) runs for the rest of the match: a one-off stock (a pillage windfall: 607 after
-        # VillagePillaged +449, 164535 Smugglers g2237, then 10 units admitted on carry +50 at net -23) does not carry it, only a
-        # net that persists does; a debt still counts, it is repaid out of the net
+        # Bank-assisted runway for lasting upkeeps: debt (hv < 0) counts in full (hv / NEED_DAYS); 0..SOL_CARRY_FLOOR contributes 0;
+        # surplus free stock above SOL_CARRY_FLOOR contributes (hv - SOL_CARRY_FLOOR) / (2 * NEED_DAYS)
         fb.op('JSLte', a=hv, b=b.const('f64', 0), offset=u2 + 'l')
+        fb.op('JSGt', a=hv, b=b.const('f64', SOL_CARRY_FLOOR), offset=u2 + 'p')
         fb.op('Mov', dst=hv, src=b.const('f64', 0))
+        fb.op('JAlways', offset=u2 + 'l')
+        fb.label(u2 + 'p')
+        fb.op('Sub', dst=hv, a=hv, b=b.const('f64', SOL_CARRY_FLOOR))
+        fb.op('SDiv', dst=hv, a=hv, b=b.const('f64', 2))
         fb.label(u2 + 'l')
     fb.op('SDiv', dst=carry, a=hv, b=b.const('f64', NEED_DAYS))
     fb.op('Add', dst=carry, a=carry, b=net)
@@ -262,9 +281,21 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
     fb.op('JSLte', a=cu, b=zero, offset=u + 'ok')
     # every upkeep lasts the match (a building until it is razed, a unit until it is shed): the net that persists carries it, not a
     # one-off stock (`lasting`; 164535: RecruitmentOffice / DataCenter admitted on stock 541-714 at soln -9 .. -33)
-    net, _, carry = solari_carry(fb, b, cx, 1, lasting=True)
+    net, stock, carry = solari_carry(fb, b, cx, 1, lasting=True)
     fb.op('Sub', dst=carry, a=carry, b=cu)
     fb.op('JSGte', a=carry, b=zero, offset=u + 'ok')
+    # Critical bottleneck buildings bypass the hard NaN carry veto when cash >= BOTTLENECK_SOL and their resource is short
+    fb.op('JSLt', a=stock, b=b.const('f64', BOTTLENECK_SOL), offset=u + 'no')
+    for bi, (kinds, ri, thr) in enumerate(BOTTLENECK_EXEMPT):
+        nxt_b, hit_b = f'{u}bn{bi}', f'{u}bh{bi}'
+        for k_ in kinds:
+            fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(k_))), b=b.const('i32', 0), offset=hit_b)
+        fb.op('JAlways', offset=nxt_b)
+        fb.label(hit_b)
+        fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', ri)), b=b.const('f64', thr), offset=u + 'ok')
+        fb.op('JAlways', offset=u + 'no')
+        fb.label(nxt_b)
+    fb.label(u + 'no')
     fb.op('Mov', dst=why, src=fb.string('carry'))
     fb.op('JAlways', offset='nan')
     fb.label(u + 'ok')

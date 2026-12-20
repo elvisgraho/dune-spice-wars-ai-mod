@@ -57,6 +57,10 @@ ROT_MOVED = 'rotm'  # army -> game time it left
 ROT_PHASE = 'rotp'  # army -> 0 walking out, 1 seen alive beyond ROT_SAFE_D, 2 released
 ROT_LIST = 'rotl'   # faction -> ArrayObj of the armies it tracks
 ROT_LIFE0 = 'rotv'  # army -> its life when it left (rows `hp0`: health regained = hp - hp0)
+ROT_LONGRANGE_R = 80.0   # main-base gun range: units outranging > 80 take 0 base damage and never rotate
+ROT_FINISH_LIFE = 0.40   # base lifeRatio at or below which we fight to finish the base instead of rotating
+ROT_BREACH_DUR = 90.0    # s: Defense Breaches (MDefenseSabotage) duration (OPS_DUR)
+ROT_HOME_MAX = 350.0     # max distance to nearest safe structure for starting a rotation
 
 
 def _rot_list(fb, b, cx, fac):
@@ -79,14 +83,16 @@ def _row(fb, b, cx, helpers, act, ae, hp, d, age, ph, h0, why=''):
                                         ('d', d), ('age', age), ('why', why), ('ph', ph)])
 
 
-def _home_move(fb, b, cx, helpers, a, ae, rejected, gone=None):
+def _home_move(fb, b, cx, helpers, a, ae, rejected, gone=None, max_d=None):
     """Move army `a` (register; ae = the same army as an ent.Entity) to our nearest SAFE structure (strand._nearest_home
     strict: aimod_unsafe level 1 and 2 skipped, a dead heal target skipped); jump to `gone` (default `rejected`) when no
-    structure of ours is safe for it, to `rejected` when the army is within ROT_HOME_R of it (nothing to send) or the Move
-    fails."""
+    structure of ours is safe for it, to `rejected` when the army is within ROT_HOME_R of it (nothing to send), farther
+    than `max_d` (when given), or the Move fails."""
     near, nd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
     _nearest_home(fb, b, cx, helpers, 1, a, ae, near, nd, gone or rejected, _uid('rth'), strict=True)
     fb.op('JSLte', a=nd, b=b.const('f64', ROT_HOME_R), offset=rejected)
+    if max_d is not None:
+        fb.op('JSGt', a=nd, b=b.const('f64', max_d), offset=rejected)
     _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), 1, rejected=rejected)
 
 
@@ -198,17 +204,38 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     fb.op('JSLte', a=bal, b=_ratio(fb, b, RETREAT), offset=end)
     t = _age(fb, b, cx, _global_map(fb, b, cx, bks.RAZE_ACT), 1, now, end)
     fb.op('JSGt', a=t, b=b.const('f64', BK_DR_LIVE), offset=end)
+    # Never rotate during a finishing push (be <= 40% HP) or an active Defense Breaches window on be.
+    fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', be), b=_ratio(fb, b, ROT_FINISH_LIFE), offset=end)
+    no_br, no_tr = _uid('rtbr'), _uid('rttr')
+    bra = _age(fb, b, cx, _global_map(fb, b, cx, bks.BREACH_CAST), be, now, no_br)
+    fb.op('JSLt', a=bra, b=b.const('f64', ROT_BREACH_DUR), offset=end)
+    fb.label(no_br)
+    btm = b.call('ent.Object.get_traits', be)
+    fb.op('JNull', reg=btm, offset=no_tr)
+    hf = cx.fn('logic.TraitsManager.has')
+    ha = [a_.value for a_ in cx.code.types[hf.type.value].definition.args]
+    hregs = [btm, fb.string('TDefenseSabotage_MainBase')]
+    for k_ in range(2, len(ha)):
+        r_ = fb.reg(ha[k_])
+        fb.op('Null', dst=r_)
+        hregs.append(r_)
+    hres = fb.reg(cx.t('bool'))
+    fb.op('CallN', dst=hres, fun=hf.findex.value, args=hregs)
+    fb.op('JTrue', cond=hres, offset=end)
+    fb.label(no_tr)
     c = b.call('logic.state.Warzone.get_centroid', 0)
     fb.op('JNull', reg=c, offset=end)
     wx, wy = b.field(c, 'x'), b.field(c, 'y')
+    st = _state(fb, b, cx)
+    all_armies = b.field(st, 'armies')
     marr, mlen = _my_armies(fb, b, 1, end)
     mt, mp = _global_map(fb, b, cx, ROT_MOVED), _global_map(fb, b, cx, ROT_PHASE)
     r_life = _ratio(fb, b, ROT_LIFE)
     zero = b.const('f64', 0)
-    i = fb.reg(cx.t('i32'))
+    i, ej = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     dx, dy, wl, d = (fb.reg(cx.t('f64')) for _ in range(4))
     ae = fb.reg(cx.t('ent.Entity'))
-    head, done = _uid('rtsh'), _uid('rtsd')
+    head, done, pur_h, no_pur = _uid('rtsh'), _uid('rtsd'), _uid('rtph'), _uid('rtpn')
     a = _army_loop(fb, b, marr, mlen, i, head, done)
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=head)
     _dist2(fb, b, a, wx, wy, dx, dy)
@@ -221,8 +248,23 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, be))
     fb.op('JSGt', a=d, b=b.const('f64', ROT_R), offset=head)
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', mt, fb.dyn(a)), offset=head)
+    # Never rotate deployables (4s stationary undeploy = death) or long-range artillery (> 80 takes 0 base damage).
+    fb.op('JTrue', cond=b.call('ent.Unit.canUndeploy', a), offset=head)
     fb.op('Mov', dst=ae, src=a)
-    _home_move(fb, b, cx, helpers, a, ae, head)
+    fb.op('JSGt', a=b.call('ent.Entity.get_attackRange', ae), b=b.const('f64', ROT_LONGRANGE_R), offset=head)
+    # Never rotate under active defender pursuit: any visible at-war enemy army within FLEE_R (80) of `a`.
+    fb.op('JNull', reg=all_armies, offset=no_pur)
+    ex = _army_loop(fb, b, all_armies, b.field(all_armies, 'length'), ej, pur_h, no_pur)
+    fb.op('JNotNull', reg=b.field(ex, 'harvestComponent'), offset=pur_h)
+    exo = b.call('ent.Entity.get_owner', ex)
+    fb.op('JNull', reg=exo, offset=pur_h)
+    fb.op('JEq', a=exo, b=1, offset=pur_h)
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ex, 1), offset=pur_h)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ex, ae), b=b.const('f64', FLEE_R), offset=pur_h)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 1, exo), offset=pur_h)
+    fb.op('JAlways', offset=head)
+    fb.label(no_pur)
+    _home_move(fb, b, cx, helpers, a, ae, head, max_d=ROT_HOME_MAX)
     life = b.call('ent.Entity.get_lifeRatio', a)
     b.call('haxe.ds.ObjectMap.set', mt, fb.dyn(a), fb.dyn(now))
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(a), fb.dyn(zero))

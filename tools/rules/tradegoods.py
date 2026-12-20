@@ -55,6 +55,9 @@ from rules.tradepledge import emit_trade_resv_res
 AUTH_ROW = 6   # resource sheet row Authority (a treaty's proposal cost: 10)
 TREATY_FOR = (('Influence', 'PoliticalAgreement'), ('Solari', 'TradeAgreement'))  # treaty `linkedResource`
 NEED_RES = ('Influence', 'Solari', 'Plascrete', 'Intel')
+PC_SELL_MIN = 600.0   # Plascrete stock above which surplus may be sold to non-war partners
+PC_SELL_KEEP = 450.0  # Plascrete stock retained when liquidating surplus (pc - 450)
+PC_SELL_PROD = 35.0   # minimum net Plascrete production/day required to liquidate surplus
 
 
 def _goal(fb, b, cx, rm, cg, cgt, name, which):
@@ -143,16 +146,18 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     b = B(fb)
     void = fb.reg(cx.t('void'))
     zero, one = b.const('f64', 0), b.const('f64', 1)
-    t, nmiss, nw, sellq, wsp, prem, keepr, aq0, askq, q = (_f(fb, cx) for _ in range(10))
-    nres, nown, ncq, tname, lbl = (fb.reg(cx.t('String')) for _ in range(5))
+    t, nmiss, nw, sellq, wsp, wsell, prem, keepr, aq0, askq, q = (_f(fb, cx) for _ in range(11))
+    nres, nown, ncq, tname, lbl, sellnm = (fb.reg(cx.t('String')) for _ in range(6))
     nrow = _i(fb, cx)
     for r_ in (nmiss, nw, sellq):
         fb.op('Mov', dst=r_, src=zero)
+    fb.op('Mov', dst=wsell, src=one)
     fb.op('Mov', dst=nrow, src=b.const('i32', 0))
     for r_ in (nres, tname):
         fb.op('Null', dst=r_)
     for r_ in (nown, ncq):
         fb.op('Mov', dst=r_, src=fb.string('-'))
+    fb.op('Mov', dst=sellnm, src=fb.string('Spice'))
     guard = fb.try_()
     fac = b.field(b.field(0, 'controller'), 'owner')
     fb.op('JNull', reg=fac, offset='end')
@@ -260,6 +265,31 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('ToSFloat', dst=sellq, src=b.to_int(q))
     fb.op('Mul', dst=sellq, a=sellq, b=b.const('f64', TR_UNIT))
     fb.label('nosell')
+    # ---- surplus Plascrete sale: when pc > 600 and pcn >= 35 (and no Spice sale / not asking for Plascrete),
+    # offer pc - 450 to non-war partners for Solari (e.g. Base #2 saving) or Intel (when KIT_NEED > 0)
+    fb.op('JSGt', a=sellq, b=zero, offset='nopcsell')
+    fb.op('JNull', reg=nres, offset='pc_chk')
+    fb.op('JEq', a=b.call('String.__compare', nres, fb.string('Plascrete')), b=b.const('i32', 0), offset='nopcsell')
+    fb.label('pc_chk')
+    pc_, pcr_, pcn_ = _f(fb, cx), _f(fb, cx), _f(fb, cx)
+    fb.op('Mov', dst=pc_, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_PLASCRETE)))
+    emit_trade_resv_res(fb, b, cx, fac, 'Plascrete', pcr_)
+    fb.op('Sub', dst=pc_, a=pc_, b=pcr_)
+    reserve.held(fb, b, cx, fac, 'Plascrete', pcr_)
+    fb.op('Sub', dst=pc_, a=pc_, b=pcr_)
+    fb.op('JSLte', a=pc_, b=b.const('f64', PC_SELL_MIN), offset='nopcsell')
+    fb.op('Mov', dst=pcn_, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_PLASCRETE)))
+    fb.op('JSLt', a=pcn_, b=b.const('f64', PC_SELL_PROD), offset='nopcsell')
+    fb.op('Sub', dst=sellq, a=pc_, b=b.const('f64', PC_SELL_KEEP))
+    fb.op('JSGte', a=sellq, b=b.const('f64', TR_UNIT * 2), offset='pcunit')
+    fb.op('Mov', dst=sellq, src=zero)
+    fb.op('JAlways', offset='nopcsell')
+    fb.label('pcunit')
+    fb.op('SDiv', dst=q, a=sellq, b=b.const('f64', TR_UNIT))
+    fb.op('ToSFloat', dst=sellq, src=b.to_int(q))
+    fb.op('Mul', dst=sellq, a=sellq, b=b.const('f64', TR_UNIT))
+    fb.op('Mov', dst=sellnm, src=fb.string('Plascrete'))
+    fb.label('nopcsell')
     fb.op('JNotNull', reg=nres, offset='nheld')  # every short need was offered for lately and nothing is for sale: wait
     fb.op('JFalse', cond=held, offset='nheld')
     fb.op('JSLte', a=sellq, b=zero, offset='end')
@@ -359,6 +389,10 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('Mul', dst=wsp, a=b.call('logic.state.SpiceReport.getRate', sr), b=_ratio(fb, b, 1.5))
     fb.op('Add', dst=wsp, a=wsp, b=one)
     fb.label('gws')
+    fb.op('Mov', dst=wsell, src=wsp)
+    fb.op('JNotEq', a=b.call('String.__compare', sellnm, fb.string('Plascrete')), b=b.const('i32', 0), offset='gwsp')
+    fb.op('Mov', dst=wsell, src=b.const('f64', TR_WEIGHT['Plascrete']))
+    fb.label('gwsp')
     fb.op('Mov', dst=prem, src=_ratio(fb, b, TR_PREM))
     _map_val(fb, b, cx, _global_map(fb, b, cx, T_PREM), fac, 'gpm', dst=prem)
     fb.label('gpm')
@@ -415,6 +449,11 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)  # also rewrites the siege record `psh`
     fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset='gpl')
     war_trade_skip(fb, b, cx, st, fac, x, gpsh, gpbs, t, 'gpl')  # at war is no skip (REVERSING "Trade at war"); a siege or a war decision is
+    # surplus Plascrete liquidation: non-war partners only
+    fb.op('JSLte', a=sellq, b=zero, offset='gp_nw')
+    fb.op('JNotEq', a=b.call('String.__compare', sellnm, fb.string('Plascrete')), b=b.const('i32', 0), offset='gp_nw')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='gpl')
+    fb.label('gp_nw')
     pa, pb_, pc = _uid('gpa'), _uid('gpb'), _uid('gpc')
     a_ = _age(fb, b, cx, pto, x, t, pa, dst=q)
     fb.op('JSLte', a=a_, b=b.const('f64', PD_HOLD), offset='gpl')
@@ -473,7 +512,7 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('Mul', dst=sw_, a=nw, b=prem)
     fb.op('Mov', dst=aq0, src=nmiss)
     fb.op('JSLte', a=sellq, b=zero, offset='aq0ok')
-    fb.op('Mul', dst=q, a=sellq, b=wsp)  # selling: what the Spice is worth in the ask resource
+    fb.op('Mul', dst=q, a=sellq, b=wsell)  # selling: what the surplus (Spice or Plascrete) is worth in the ask resource
     fb.op('SDiv', dst=q, a=q, b=sw_)
     fb.op('JSLte', a=nmiss, b=zero, offset='aqs')  # no need: the sale's worth; a smaller need: the need
     fb.op('JSLt', a=nmiss, b=q, offset='aq0ok')
@@ -495,12 +534,12 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     needw = _f(fb, cx)
     fb.op('Mul', dst=needw, a=askq, b=sw_)
     fb.op('JSLte', a=sellq, b=zero, offset='gbuy')
-    fb.op('SDiv', dst=gq, a=needw, b=wsp)  # Spice for the ask, at most the sale
+    fb.op('SDiv', dst=gq, a=needw, b=wsell)  # sold surplus (Spice or Plascrete) for the ask, at most the sale
     _ceil_unit(fb, b, cx, gq, gq)
     fb.op('JSLte', a=gq, b=sellq, offset='gsel')
     fb.op('Mov', dst=gq, src=sellq)
     fb.label('gsel')
-    fb.op('Mov', dst=gnm, src=fb.string('Spice'))
+    fb.op('Mov', dst=gnm, src=sellnm)
     fb.op('JAlways', offset='gdone')
     fb.label('gbuy')
     _pick_give(fb, b, cx, fac, give, [nres], needw, rsv, sres, gnm, gq)

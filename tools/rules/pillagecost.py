@@ -31,12 +31,21 @@ from rules.bkstate import plan_did
 from rules.hegvalue import _heg_val, VH_VILLAGE
 from rules.uhq import _days_left
 
+PILL_CASH_SOL = 500  # skip Authority protection veto when Solari stock < this (cash crunch)
+PILL_CASH_NET = 10   # ... or Solari net production < this
+PILL_IDLE_AU = 150   # ... or Authority stock >= this (already sitting on idle Authority)
+
 
 def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
     """Neutral village v (Structure register; ve the same as Entity) for faction fac: fall through when pillaging it costs more
     Hegemony than it loots, else jump to `no` (see module doc)."""
     u = _uid('pdr')
     zero = b.const('f64', 0)
+    # Cash crunch or idle Authority: never over-veto fast ~1,000-Solari neutral pillages
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', PILL_CASH_SOL), offset=no)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', PILL_CASH_NET), offset=no)
     has = cx.fn('ent.Object.hasAttribute')
     hat = [a.value for a in cx.code.types[has.type.value].definition.args]
     hobj, href, hfac = fb.reg(hat[0]), fb.reg(hat[2]), fb.reg(hat[3])
@@ -52,6 +61,7 @@ def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
     _has_trait(fb, b, cx, v, 'Pillaged', no)  # already taxed
     au, prod, days, hz, reach = (fb.reg(cx.t('f64')) for _ in range(5))
     fb.op('Mov', dst=au, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSGte', a=au, b=b.const('f64', PILL_IDLE_AU), offset=no)
     fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
     fb.op('JSGte', a=prod, b=zero, offset=u + 'p')
     fb.op('Mov', dst=prod, src=zero)

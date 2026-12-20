@@ -349,6 +349,11 @@ def build_bkill_tick(cx, helpers):
     fb.op('JNotEq', a=x, b=gov, offset='tl_g')
     fb.op('SDiv', dst=gd, a=grem, b=b.const('f64', DAY))
     fb.label('tl_g')
+    fb.op('JNotEq', a=rraw, b=b.const('i32', 0), offset='tl_log')
+    fb.op('Mov', dst=eta, src=b.const('f64', ETA_MAX))
+    fb.op('Mov', dst=rd, src=b.const('f64', ETA_MAX))
+    fb.op('Mov', dst=rr, src=fb.string('none'))
+    fb.label('tl_log')
     _log_ev(fb, b, cx, helpers, 'bthreat', [('f', fb.get(x, 'kind')), ('h', h), ('r', r), ('c%', c), ('gov', gd),
                                             ('eta', eta), ('d', rd), ('rt', fb.dyn(rr))])
     fb.op('JAlways', offset='p2')
@@ -358,6 +363,7 @@ def build_bkill_tick(cx, helpers):
     bkl, bkcand, bkct = (_global_map(fb, b, cx, n) for n in ('bkl', 'bkcand', 'bkct'))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.ROUTES_ON), sk, fb.dyn(rmask))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.ROUTES_RAW), sk, fb.dyn(rraw))
+    fb.op('JEq', a=rraw, b=b.const('i32', 0), offset='sn_clr')
     fb.op('JNull', reg=leadi, offset='sn_clr')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SOON), sk, fb.dyn(leadi))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SOON_D), sk, fb.dyn(bi1))
@@ -647,6 +653,27 @@ def build_bkill_tick(cx, helpers):
     fb.op('Add', dst=q, a=d, b=b.const('f64', 1))
     b.call('haxe.ds.ObjectMap.set', bke, fb.dyn(cur), fb.dyn(q))
     fb.label('hv_d')
+    # Domination-only (no timed victory enabled: ROUTES_RAW == 0): keep leader-selection heuristics above separate from
+    # actual enabled victory deadlines. Publish ETA_MAX to PLAN_ETA (`bke`) and REAL_ETA (`bkd`), 'none' to ROUTE_NAME
+    # (`bkrt`), and remove disabled per-route finishes (`bkdh`, `bkdc`, `bkdg`) so downstream urgency (`urg`, `solo_flr`,
+    # `kit_gate`, research, peace, capcontest) is never falsely triggered by a disabled victory.
+    fb.op('JNotEq', a=rraw, b=b.const('i32', 0), offset='end')
+    fb.op('Mov', dst=d, src=b.const('f64', ETA_MAX))
+    fb.op('Mov', dst=rr, src=fb.string('none'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('dom_c')
+    fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset='end')
+    fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=x, offset='dom_c')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='dom_c')
+    xd_ = fb.dyn(x)
+    b.call('haxe.ds.ObjectMap.set', bke, xd_, fb.dyn(d))
+    b.call('haxe.ds.ObjectMap.set', bkd, xd_, fb.dyn(d))
+    b.call('haxe.ds.ObjectMap.set', bkrt, xd_, fb.dyn(rr))
+    for m_ in (bkdh, bkdc, bkdg):
+        b.call('haxe.ds.ObjectMap.remove', m_, xd_)
+    fb.op('JAlways', offset='dom_c')
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

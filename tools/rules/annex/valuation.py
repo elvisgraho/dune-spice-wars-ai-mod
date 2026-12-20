@@ -11,6 +11,9 @@ from rules.annex.swapgate import swap_waits
 from rules.annex.pick import drop_unaffordable, wake_gauge
 from rules.annexstamp import stamp_best, stamp_candidate, stamp_count, stamp_reserve
 
+CORRINO_ADJ_W = 1.35  # Corrino Annex factor for getDistanceToPlayerBase == 1 (ImperialTaxes + Megalopolis + ImperialAdministration)
+ANNEX_PRECIOUS = 25   # general flat Annex bonus for PreciousMetals (ProcessingPlant net +16 Solari/day)
+
 
 def _annex_value(fb, b, cx, helpers, res, mine, mn):
     """Annex only (k = arg 2): value per cost on top of vanilla's score (closure f40995: -10 / zone of distance,
@@ -460,6 +463,12 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JNull', reg=b.call('ent.Zone.getSietch', z), offset='an_nsi')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_SIETCH))
     fb.label('an_nsi')
+    # Rare Elements (PreciousMetals zone trait -> ProcessingPlant net +16 Solari/day): general flat bonus
+    _has_trait(fb, b, cx, z, 'PreciousMetals', 'an_pm_y')
+    fb.op('JAlways', offset='an_pm_n')
+    fb.label('an_pm_y')
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_PRECIOUS))
+    fb.label('an_pm_n')
     # first spice village: SPICE_ANY factions lose vanilla's +100
     # ... not on the village of the leader our plan names (level >= 1): that Annex is worth its Hegemony cut, not its spice (Fremen's
     # Alifin / Tuo-Al'mah / Aegnih of Atreides, v0 100-120, were floored to ANNEX_FLOOR by these two subtractions while Authority sat at
@@ -594,6 +603,12 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', se, te), b=b.const('f64', BUNKER_R), offset='an_mbl')
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, BUNKER_MB))
     fb.label('an_mb')
+    # Corrino adjacent-village ring (getDistanceToPlayerBase == 1): ImperialTaxes + Megalopolis + ImperialAdministration
+    fb.op('JNull', reg=kd, offset='an_cor')
+    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('Corrino'))), b=zi, offset='an_cor')
+    fb.op('JNotEq', a=hz2, b=b.const('i32', 1), offset='an_cor')
+    fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, CORRINO_ADJ_W))
+    fb.label('an_cor')
     # another faction's village within ANNEX_EBASE_R of its owner's active main base: its home under the base guns,
     # x ANNEX_EBASE_W (user: Fremen's top Annex was Smugglers' Zayras, 110 from Tuek, picked 10+ times without the
     # 9-12 armies the guns ask for while Had-fir, 183 out, waited; DMZ_BASE_R likewise drops the DMZ bonus there)

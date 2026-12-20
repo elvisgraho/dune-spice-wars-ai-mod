@@ -35,7 +35,7 @@ from rules.joint import joint_clear, joint_post, JCN
 from rules.intel import _rec_get, _rec_of, _seen_map
 from rules.bkcamp.shared import _arrive_gate
 from rules.bkcamp.vstrike import vs_yield
-from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
+from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE, _can_pay
 from rules.pressready import _camp_holds, _press_reach, _launch_ready, _army_ready  # noqa: F401  raid.py imports some via strat
 from rules.siegeforecast import SIEGE_WINDOW_CAP
 
@@ -574,7 +574,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
         fb.op('Mov', dst=_r, src=s_dash)
     cand_d, r_m, r_mt, r_cov, r_h = (fb.reg(cx.t('f64')) for _ in range(5))
     r_act, r_why, r_clr = (fb.reg(cx.t('String')) for _ in range(3))
-    # Baseline neutral Annex opportunity (once per pass, zero PathGrid calls): best reachable neutral Annex value & cost
+    # Baseline neutral Annex opportunity (once per pass, zero PathGrid calls): best feasible, affordable neutral Annex value & cost
     fb.op('Mov', dst=base_val, src=zero)
     fb.op('Mov', dst=base_auth, src=zero)
     fb.op('Mov', dst=i, src=zi)
@@ -592,7 +592,59 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JFalse', cond=b.call('ent.Faction.isInVisibleCell', fac, ve), offset='nb')
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', ve, fac), offset='nb')
     fb.op('JFalse', cond=b.call('logic.ai.AIMilitary.isInSupplyRange', 0, ve), offset='nb')
-    fb.op('CallN', dst=q, fun=helpers['oppcost'], args=[fac, nv, null_f, pm_anx_i, zero, zero, zero, zero, t_false])
+    fb.op('Call2', dst=d, fun=land, arg0=fac, arg1=ve)
+    fb.op('JSGt', a=d, b=front_r, offset='nb')
+    _has_action(fb, b, cx, nv, fac, 'Annex', 'nb_act', 'nb')
+    fb.label('nb_act')
+    _can_pay(fb, b, cx, ctrl, nv, fac, 'Annex', 'nb')
+    # Neutral village defense: own militia + local raiders / hostile threat / enemy cover (zero PathGrid calls)
+    fb.op('Mov', dst=h, src=zero)
+    nba = b.call('$HCombatStats.structureCombatStats', nv)
+    fb.op('JNull', reg=nba, offset='nb_md')
+    fb.op('Mov', dst=idx, src=zi)
+    nbn = b.field(nba, 'length')
+    b.loop_head('nb_ml')
+    fb.op('JSGte', a=idx, b=nbn, offset='nb_md')
+    nbs = b.call('hl.types.ArrayObj.getDyn', nba, idx)
+    fb.op('Incr', dst=idx)
+    fb.op('JNull', reg=nbs, offset='nb_ml')
+    fb.op('Mov', dst=p, src=b.call('$HPowerScore.singlePowerScore', nbs))
+    fb.op('JSLte', a=p, b=zero, offset='nb_ml')
+    fb.op('Add', dst=h, a=h, b=p)
+    fb.op('JAlways', offset='nb_ml')
+    fb.label('nb_md')
+    fb.op('Call3', dst=q, fun=neutral, arg0=fac, arg1=ve, arg2=local)
+    fb.op('Add', dst=h, a=h, b=q)
+    fb.op('Call3', dst=q, fun=threat, arg0=fac, arg1=ve, arg2=local)
+    fb.op('Add', dst=h, a=h, b=q)
+    cover_at(q, ve, False)
+    fb.op('Add', dst=h, a=h, b=q)
+    # Nearby free offensive force within FRONT_R, capped at spare power S: must clear ENTER x defense / terrain
+    fb.op('Mov', dst=m, src=zero)
+    y = _army_loop(fb, b, my_armies, mlen, j, 'nb_a', 'nb_ad')
+    fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='nb_a')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, ve), b=front_r, offset='nb_a')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset='nb_a')
+    fb.op('Call2', dst=ok, fun=raidable, arg0=y, arg1=orders)
+    fb.op('JFalse', cond=ok, offset='nb_a')
+    fb.op('Call1', dst=p, fun=pw, arg0=y)
+    fb.op('Add', dst=m, a=m, b=p)
+    fb.op('JAlways', offset='nb_a')
+    fb.label('nb_ad')
+    fb.op('JSLte', a=m, b=S, offset='nb_sc')
+    fb.op('Mov', dst=m, src=S)
+    fb.label('nb_sc')
+    fb.op('JSLte', a=m, b=zero, offset='nb')
+    fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', ve))
+    fb.op('Mul', dst=q, a=m, b=tf)
+    fb.op('Mul', dst=r, a=h, b=enter)
+    fb.op('JSLt', a=q, b=r, offset='nb')
+    # Size committed force to min(m, 2 x h) so surplus power elsewhere doesn't inflate the 5% loss floor
+    fb.op('Mul', dst=r, a=h, b=b.const('f64', 2))
+    fb.op('JSLte', a=r, b=m, offset='nb_pw')
+    fb.op('Mov', dst=r, src=m)
+    fb.label('nb_pw')
+    fb.op('CallN', dst=q, fun=helpers['oppcost'], args=[fac, nv, null_f, pm_anx_i, r, h, zero, zero, t_false])
     fb.op('JSLte', a=q, b=base_val, offset='nb')
     fb.op('Mov', dst=base_val, src=q)
     fb.op('Mov', dst=base_auth, src=_annex_cost(fb, b, cx, nv, fac, 'Annex'))
@@ -632,16 +684,21 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     kdu = _uid('ksd')
     kbq, kbh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kbq, src=b.const('f64', 0))
-    # the cheapest leader village the coalition's armies reach: its need (their side x BK_PRESS), posted as `spn` at the scan's end for the
-    # base campaign's muster share (bkcamp/phase.py), 0 = none reachable. Computed for a village with an army of ours in reach even when
-    # none is free, which is the case the campaign's claim creates (a pick needs a free army, so no target could post its need)
-    kmn, kab = fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
+    # the cheapest feasible leader village our armies reach: its need (their side x BK_PRESS), posted as `spn` at the scan's end for the
+    # base campaign's muster share (bkcamp/phase.py), 0 = none feasible. A village with only campaign-held armies in reach counts only when
+    # at least one held army is fit and passes the launch supply check (`kfh`), never on distance alone
+    kmn, kfh = fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))
     fb.op('Mov', dst=kmn, src=b.const('f64', 0))
-    fb.op('Mov', dst=kab, src=zi)
-    kmq = fb.reg(cx.t('f64'))
+    fb.op('Bool', dst=kfh, value=False)
+    kmq, ye = fb.reg(cx.t('f64')), fb.reg(cx.t('ent.Entity'))
 
     def need_min():
         u = _uid('nmn')
+        fb.op('JFalse', cond=b.call('ent.Faction.isInVisibleCell', fac, ve), offset=u + 'nm')
+        fb.op('JFalse', cond=lib_only, offset=u + 'ao')
+        fb.op('JTrue', cond=b.call('logic.ai.AIMilitary.isInSupplyRange', 0, ve), offset=u + 'ao')
+        _has_action(fb, b, cx, v, fac, 'Liberate', u + 'ao', u + 'nm')
+        fb.label(u + 'ao')
         fb.op('Mul', dst=kmq, a=h, b=_ratio(fb, b, BK_PRESS))
         fb.op('JSLte', a=kmq, b=b.const('f64', 0), offset=u + 'nm')
         fb.op('JSLte', a=kmn, b=b.const('f64', 0), offset=u + 'sm')
@@ -728,7 +785,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JSGte', a=psd, b=ksd, offset=kdu + 'n')
     fb.op('Mov', dst=ksd, src=psd)
     fb.label(kdu + 'n')
-    fb.op('Mov', dst=kab, src=kar)
+    fb.op('Bool', dst=kfh, value=False)
     y = _army_loop(fb, b, my_armies, mlen, j, 'rc', 'rcdone')
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='rc')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', y, ve))
@@ -751,6 +808,22 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.label('kah')  # the live campaign holds it (`ah`)
     fb.op('JFalse', cond=bkp, offset='rc')
     fb.op('Incr', dst=kah)
+    fb.op('JTrue', cond=kfh, offset='rc')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset='rc')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', y), offset='rc')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', y), b=_ratio(fb, b, RAID_LIFE), offset='rc')
+    fb.op('Call2', dst=q, fun=helpers['trip'], arg0=y, arg1=ve)
+    fb.op('JSLte', a=d, b=b.const('f64', 1), offset='kah_nl')
+    fb.op('Mov', dst=ye, src=y)
+    fb.op('Call2', dst=p, fun=land, arg0=fac, arg1=ye)
+    fb.op('Add', dst=p, a=p, b=psd)
+    fb.op('JSGte', a=p, b=d, offset='kah_nl')
+    fb.op('Mul', dst=q, a=q, b=p)
+    fb.op('SDiv', dst=q, a=q, b=d)
+    fb.label('kah_nl')
+    fb.op('CallN', dst=ok, fun=helpers['raidsup'], args=[y, q, psd, t_true, ve])
+    fb.op('JFalse', cond=ok, offset='rc')
+    fb.op('Bool', dst=kfh, value=True)
     fb.op('JAlways', offset='rc')
     fb.label('kas')  # the supply budget refused it (the other gates are `ar` - `ay` - `as` - `ah`)
     fb.op('Incr', dst=kas_v)
@@ -772,7 +845,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.label('rcdone')
     fb.op('JSLt', a=dm, b=big, offset='rcok')  # none of our spare armies in reach
     fb.op('JFalse', cond=bkp, offset='rc_rej')
-    fb.op('JSLte', a=kar, b=kab, offset='kn_nr')  # an army of ours (held or not) in reach: this village's need counts for the base's share
+    fb.op('JFalse', cond=kfh, offset='kn_nr')  # only a supply-feasible held army counts this village's need for the base's share
     their_side(h, v)
     need_min()
     fb.label('kn_nr')

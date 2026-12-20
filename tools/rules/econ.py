@@ -1,77 +1,21 @@
-"""Economy buildout (user: the AI decides badly what to build; resources drop for a while (Harkonnen rebellions,
-Landsraad resolutions, revolts) and it must not panic over it).
+"""Economy buildout (`econ-score`, `bres`/`bstall`, `rdem`, `demo-gate`, `goal-smooth`).
 
-- `econ-score` (score wrapper on the scoring closure's getBuildingStructureScore chain, between wonder-steer and
-  spice-first): a pair whose build stalled at that village (`bstall` below) scores NaN until its ban ends (full village: until its capacity changes); a producer
-  of a valued resource (value_table: flat / per-wind production from the data in effect) scores + ECON_K x (output x
-  quirk factor x value - upkeep x value), value from RES_VALUE (a resource in
-  surplus is worth ~0, a short one ~2 x its base; RES_SOFT: Water's need above a net 18 / day counts x 0.3);
-  Water Extractor + WX_BONUS on top (user: always, after turret and airfield); a per-wind water producer below WATER_EFF
-  water per Solari upkeep at its village's wind is NaN while net water >= 18 (why weakwater). NaN stays NaN. Logs `esteer` (s, k, sc vanilla, why, new) once per village per 60 s.
-- besieged base (same wrapper, `bkstate.own_base_siege`; docs/AI-POLICY.md "Base siege spending"): every pair whose kind is not in the data's
-  Military domain (or a Plascrete factory) scores NaN (why `defend`) while the faction's own main base is besieged; the Command Post
-  (Main_Command, +10 CP) scores + STAND_BONUS, as a battery at a threatened village does.
-- `water-rank` (same wrapper, per-wind water producers: Dew Collector, Fremen Wind Trap; user: water in the best-wind
-  villages first, and the 2-3 low-wind villages next to the main base still get some): while net water < WATER_NEED
-  25, + WFIRST_W x q at an open village (< WPER_VIL of them there, buildable without a demolition) whose wind is the
-  best among our open villages, else + WMB_W x q at an open village next to our main base (getDistanceToPlayerBase 1)
-  while >= WMB_MIN of ours are; q = 1 below 18 net, fading to 0 at 25. Such main-base neighbours are exempt from
-  weakwater while net water < 25. Logs `wrank` (s, k, w wind, best, mb, wat net, sc vanilla, b bonus, new) once per
-  village per 60 s.
-- `bres` / `bstall`: the checkAddUpgrade call in BuildingManager.checkBuildings (the picked pair) -> wrapper: per
-  village (Upgrades) the picked k and since when it has been refused (maps `bstk` village -> kind -> since; Success or a full
-  village ends that kind's timed streak).
-  Full village (VillageUpgradesLimitReached: the engine's own test at all 18 return sites of Upgrades.implInlineAddUpgrade is
-  `inf.group != 0 && extensionSlots != null && Structure.getEmptyOutpostSlots() <= 0`, not the district slot count; vanilla then demolishes the lowest-scored building if it scores below the pick, else nothing happens):
-  two refusals of k within FULL_BAN s (`bstgt` first one, per village and kind) ban that pair for FULL_BAN s (`bstc` = ban
-  end; `econ-score` NaN, why `full`; the 2nd refusal also bans EVERY kind there, key `*`: vanilla picks the best kind first, so
-  once that one failed the replace test no lower pick will pass it, yet the pair ban alone let ~11 kinds queue up two
-  refusals each per village per 900 s, match 2026-12-17 15:11, 792 `bstall` r 157 = 364 pairs, none above 2 per 900 s)
-  WHILE the village is full (`getEmptyOutpostSlots` <= 0, read at scoring
-  time: a freed slot lifts the ban at once, so a pick that can really go up is never blocked). A capacity change does
-  not reset it (it did: vanilla's replace path demolishes a building on every refusal, the freed slot went to another
-  kind, the reset let the same pair be refused and demolish again: 348 `bstall` r 157 over 40 pairs, up to 20 each,
-  134810). A pick whose structure already has a build request for another kind scores NaN (why `req`): the slot a
-  replace demolition freed goes to the request it was made for, not to the next pick. Success of k ends its own records, not the village-wide ban (the slot it took makes the village full again: 20261217-165117 village 894, 4 kinds in 620 s, each Success lifted the ban and the next kind was refused twice). A pair's own expired entry never hides the village-wide ban. Bans are per kind so alternating picks keep their own history. Any
-  other refusal (resources, combat, ...): the same k refused for BSTALL_T s (BSTALL_RES_T while only resources are
-  missing: saving is fine for a while) is banned there for BSTALL_BAN s (map `bstb` village -> kind -> until). Vanilla
-  re-picked one pair every ~30 s for 30-60 min while nothing else went up there (Atreides' Listening Post at Al-mur
-  52x 24:02-61:54, Fremen's Plascrete Factory at Tuo-Al'nit 50x, match 2026-10-23 18:17; later logs: 270 of 305
-  stalls were full villages, 91 village / building pairs, Research Hub at Rab-mur 16x). Logs `bres` (s, k, r result
-  name index) per village per 60 s, `bstall` (s, k, r, for s since the first refusal of an unbroken run: map `bstl` = the pair's last refusal; one further than BSTALL_GAP back starts the run over).
-- `rdem`: vanilla's replace demolition (`build_rdem`, docstring).
-- `demo-gate`: the compareGoals call in BuildingManager.regularUpdate (vanilla demolishes the first aiRelatedBuildings
-  building of a resource at a random village every 15 s while its net rate AND stock are above goal (= 2)) ->
-  wrapper: 2 only once that has held for DEMO_HOLD s (maps `dsur` ResourceManager -> StringMap res -> since; one
-  demolition per DEMO_HOLD), else 1; never for Manpower (its building is the Recruitment Office: the army is always
-  at the CP cap, user rule). A dip in upkeep (an army lost) made a surplus for seconds. Logs `dsur` (res).
-- `goal-smooth`: the compareGoals call in HScoring.prepareContext (over / under-producing resources: building scores
-  -2 / +6 for their aiRelatedBuildings) -> wrapper: an exponential average of vanilla's result per resource
-  (GOAL_TAU s; maps `gsm` / `gst` ResourceManager -> StringMap res -> average / time), rounded half away from 0: a
-  production drop must last ~GOAL_TAU s before the buildout turns towards that resource, and a short surplus doesn't
-  push it away (vanilla flips on any one reading).
-- plascrete (user: vanilla builds plascrete factories until +100 / day and more): the value model prices it out once
-  plascrete is plentiful (a quirk village's factor still counts); `pcdump` (late game, stock >= PC_DUMP): one factory
-  without a quirk leaves a full village per PC_DUMP_T s; vanilla's own Plascrete surplus demolition (random village,
-  quirks too) is off.
-  *Unverified:* quirks that convert plascrete into Solari etc. aren't seen by the upgrade factor.
-- faction buildings (FACTION_BUILD, strategy docs: Bazaar, Al-Gaib Temple, Council Chamber, Interrogation Center,
-  Black Market Branch from BMB_HQS Underworld HQs, Office of Order: 2 x on a spice / special village, elsewhere
-  while net Solari > 0) + FACTION_W where
-  checkAddUpgrade allows it without a demolition (`esteer` why faction); Nuclear Silo NaN (why nuke).
-- passive Hegemony (Crafts Workshop, 8 / day, special regions only (trait R_SpecialGeneric authorizes it; the unlock is Valuable Trinkets, Harkonnen's Symbols
-  of Authority), 150 Plascrete, upkeep 25 Solari + 2 Water): + `_passive_worth` (PASSIVE_HEG_PRICE x 8 x (1 + h / 30000), a day of Hegemony counts more the nearer the finish) for every faction (`esteer` why `passive`, own throttle); a full special village without one demolishes the first of
-  the present priced building of lowest live worth, if below the workshop's (`swap_kinds`, `_res_value` prices, `_passive_worth`;
-  `_passive_swap`, log `cdem`, why `swap`: every other pair NaN for TRES_T s, the workshop too until the slot is free), because vanilla's replace path compares vanilla scores only (workshop -2 .. 17).
-- Solari carry (rules/solcarry.py `upkeep-pick`): a pair adding Solari upkeep the persistent net cannot carry (net of the Spice income it adds) scores NaN (why `carry`); a kind the model
-  does not price pays its upkeep at the Solari value (`esteer` why `upkeep`). Also `sol-recruit` / `sol-balance` there.
-- need (rules/need.py, `_res_value`): the target rate rises by what the highest-valued waiting pick is short of (map `rvq`), the bank to its cost, and stock above the
-  bank counts as income over NEED_DAYS: a resource every main pick waits on is not read as a surplus, a rich stock is not read as short.
-- RES_CAPPED (Manpower, `Faction.getMaxResStock`): a producer's day of output counts up to the room left under the cap, so a
-  Recruitment Office at 300 Manpower scores its vanilla score only (20261218-182515: 5 Atreides / 2 Fremen offices at the cap, 150
-  Plascrete each, while a Main_* building waited on Plascrete).
-- Manpower (user: +4 / +11 a day can't rebuild a wiped army): its RES_VALUE target 20 / day and bank 300 price
-  Recruitment Offices up while short; vanilla's Manpower goals stay (raising them would starve crews / militia).
+- `econ-score` (on `getBuildingStructureScore`, between wonder-steer and spice-first):
+  * `solcarry.emit_upkeep_pick`: upkeep beyond carry -> NaN (`carry`); unpriced kinds pay upkeep at Solari value.
+  * `_passive_swap` + `_passive_worth`: Crafts Workshop (+8 Heg/day) boosted & swaps lowest-worth building on full special villages.
+  * `bstall` / `full` / `req` bans: stalled pairs, full-village bans (lifted when a slot frees), and pending build requests -> NaN.
+  * `own_base_siege`: non-Military/non-Plascrete -> NaN (`defend`); `Main_Command` + `STAND_BONUS`.
+  * `FACTION_BUILD`: + `FACTION_W` where `_can_add` allows (`OppressionHeadquarter`, `Main_BlackMarketBranch`, `SpiceSilos`,
+    `InvestmentOffice`, plus Corrino/Main high-ROI wings). `NuclearSilo` -> NaN (`nuke`).
+  * `MonitoringStation`: hard-capped at `MON_CAP` per faction (`moncap`); penalized on last slot when fuel/intel needed.
+  * Value model (`value_table` / `_res_value` / `RES_VALUE`): + `ECON_K x (output x factor x value - upkeep x value)`,
+    capped resources (`RES_CAPPED`), `RES_SOFT` water floor, `water-rank` wind steering & `weakwater` filter,
+    `WaterExtractor` + `WX_BONUS`, `FuelCellFactory` + `FC_BONUS` when `dfuel` and net FuelCell < `FC_NEED`,
+    `PlascreteFactory` - `PC_EXCESS_PEN` when `pcn >= PC_NET_CAP` or `pc >= PC_STOCK_CAP`.
+- `bres` / `bstall`: wraps `checkAddUpgrade` in `BuildingManager.checkBuildings`. Tracks full-village bans (`bstc` / `FULL_BAN`)
+  and non-full stalls (`bstk` / `bstb`), excluding `WBUSY` (`ConstructionInProgress`, `UpgradeInProgress`, `SameConstructionInProgress`).
+- `rdem`, `bstart`, `bdone`, `hadd`: observer wrappers for replace demolition, build start/done, and discrete Hegemony.
+- `demo-gate` / `goal-smooth`: stabilize vanilla surplus demolition (`DEMO_HOLD`, `NO_DEMO`) and goal scoring (`GOAL_TAU`).
 Fails safe: every wrapper returns vanilla's value on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
@@ -91,12 +35,20 @@ FULL_ALL = '*'    # key in `bstc` of the village-wide full ban (no kind is named
 DEMO_HOLD = 300     # s: vanilla's surplus demolition only after the surplus held this long, then one per this
 GOAL_TAU = 120      # s: averaging time of the over / under-producing goal readings used by building scores
 PC_BUILD = ('PlascreteFactory', 'SIHiddenPlascreteFactory')  # resource Plascrete aiRelatedBuildings
-PC_DUMP = 2500      # plascrete stock: from here a plascrete factory without a quirk is removed from a full village ...
-PC_DUMP_T = 300     # ... one per this many s per faction (user: late game, make room for other buildings)
+PC_DUMP = 700       # plascrete stock: triggers bleed-dump (pcn >= 45 & soln < 40) or full-village dump (pcdump.py)
+PC_DUMP_T = 300     # ... one per this many s per faction
+PC_NET_CAP = 30     # net Plascrete/day at or above which new PlascreteFactory gets PC_EXCESS_PEN
+PC_STOCK_CAP = 450  # Plascrete stock at or above which new PlascreteFactory gets PC_EXCESS_PEN
+PC_EXCESS_PEN = 60  # score penalty on excess PlascreteFactory (prevents -20 Sol/day bleed)
+MON_CAP = 3         # hard cap on MonitoringStation count per faction (prevents zero-upkeep slot spam)
+MON_SLOT_PEN = 25   # score penalty on MonitoringStation in a village's last slot when fuel/intel are short
+FC_NEED = 25        # net FuelCell below which a dfuel faction gets FC_BONUS on FuelCellFactory
+FC_BONUS = 25       # score bonus for FuelCellFactory while dfuel & net FuelCell < FC_NEED
 FACTION_BUILD = ('Main_Bazaar', 'Main_Temple', 'Main_CouncilChamber', 'Main_InterrogationCenter',
-                 'Main_BlackMarketBranch', 'OppressionHeadquarter')  # faction buildings the strategy docs rate
-FACTION_W = 15      # ... + this where one can go up without a demolition (user: faction buildings never got built:
-                    # 0 of these in match 2026-10-23 20:41 but Smugglers' Black Market Branch at 63 min)
+                 'Main_BlackMarketBranch', 'OppressionHeadquarter',
+                 'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks', 'Main_ChoamBranch',
+                 'Main_IntelAgency', 'Main_Monument', 'InvestmentOffice', 'SpiceSilos')
+FACTION_W = 15      # + this where one can go up without a demolition
 BMB_HQS = 3         # Black Market Branch (+1% spice / plascrete / manpower / intel per Underworld HQ): from this many HQs
 NUKE = ('NuclearSilo',)  # never: NukeTargeting is aiProhibited for Economy / Military / Statecraft AIs (3000 spent
                          # for nothing; Harkonnen picked it at 5 villages, Smugglers 3)
@@ -120,11 +72,8 @@ WBUSY = ('ConstructionInProgress', 'UpgradeInProgress', 'SameConstructionInProgr
 WPER_VIL = 3        # open = fewer than this many per-wind water buildings there and one can go up without a demolition
 WBEST_T = 5         # s: per-faction cache of the best open wind / main-base neighbour count
 RES_VALUE = {'Solari': (1, 150, 2000), 'Plascrete': (2, 30, 500), 'Manpower': (12, 20, 300), 'Water': (4, 25, 0),
-             'Knowledge': (25, 20, 0), 'Influence': (20, 4, 50), 'Intel': (6, 6, 200), 'FuelCell': (6, 15, 0),
-             'CommandPoint': (10, 4, 0)}   # CommandPoint: net = free points; target 4 = the cheapest army unit's CP upkeep (rules/mainrank.py
-                                           # cp_need), so a faction at its CP cap (net 0: 2 x 10 a point) prices the Command Post's +10 CP at
-                                           # 200 against the Fusion Plant's +10 FuelCell at 120 (153731 Harkonnen: sc 145 vs 58), and a
-                                           # faction with free points (net >= 8) at 0. The Command Post is the only producer (data)
+             'Knowledge': (25, 20, 0), 'Influence': (20, 4, 50), 'Intel': (10, 14, 550), 'FuelCell': (6, 15, 0),
+             'CommandPoint': (10, 4, 0)}   # Intel bank 550 keeps DataCenter positive up to MDefenseSabotage (500 Intel)
 RES_GATE = {'FuelCell': 'dfuel'}  # valued only for a faction whose doctrine style fields fuel units (rules/doctrine.py
                                   # map `dfuel`); else 0, and a building making only it keeps vanilla's score
 BANK_W = 0.5        # stock shortfall weight in need
@@ -630,6 +579,40 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('sgn')
     _is(fb, b, ks, FACTION_BUILD, 'fac')
     _is(fb, b, ks, NUKE, 'nuke')
+    # MonitoringStation zero-upkeep slot-spam cap: NaN at >= MON_CAP owned; penalize on last slot when fuel/intel short
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('MonitoringStation'))), b=b.const('i32', 0), offset='nmon')
+    mgkc = cx.fn('logic.Upgrades.getKindCount')
+    mnref = fb.reg(cx.code.types[mgkc.type.value].definition.args[2].value)
+    fb.op('Null', dst=mnref)
+    mcnt, mcur, mi = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Mov', dst=mcnt, src=b.const('i32', 0))
+    mss = b.cast(fb.get(1, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=mss, offset='mond')
+    fb.op('Mov', dst=mi, src=b.const('i32', 0))
+    b.loop_head('monl')
+    fb.op('JSGte', a=mi, b=b.field(mss, 'length'), offset='mond')
+    mst = b.cast(b.call('hl.types.ArrayObj.getDyn', mss, mi), 'ent.Structure')
+    fb.op('Incr', dst=mi)
+    fb.op('JNull', reg=mst, offset='monl')
+    mup = b.field(mst, 'upgrades')
+    fb.op('JNull', reg=mup, offset='monl')
+    fb.op('Call3', dst=mcur, fun=mgkc.findex.value, arg0=mup, arg1=ks, arg2=mnref)
+    fb.op('Add', dst=mcnt, a=mcnt, b=mcur)
+    fb.op('JAlways', offset='monl')
+    fb.label('mond')
+    fb.op('JSLt', a=mcnt, b=b.const('i32', MON_CAP), offset='monok')
+    fb.op('Mov', dst=why, src=fb.string('moncap'))
+    fb.op('JAlways', offset='nan')
+    fb.label('monok')
+    fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 1), offset='end')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_INTEL)), b=b.const('f64', 400), offset='monpen')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset='end')
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)), b=b.const('f64', 15), offset='end')
+    fb.label('monpen')
+    fb.op('Sub', dst=res, a=res, b=b.const('f64', MON_SLOT_PEN))
+    fb.op('Mov', dst=why, src=fb.string('moncap'))
+    fb.op('JAlways', offset='log')
+    fb.label('nmon')
     # passive Hegemony: + `_passive_worth` for every faction (killplan 5df3d8a7: Atreides unlocked the workshop d41, scored
     # it vanilla -2 and first picked it d106; the game ends at 30k Hegemony whatever a faction's route, so the passive
     # 8 / day is worth building for all). `_passive_swap` (top of this function) frees the slot of a full village
@@ -755,6 +738,21 @@ def build_econ_score(cx, helpers, new_ids, inner):
         fb.op('Add', dst=res, a=res, b=acc)
         if bid == 'WaterExtractor':  # user: always, after the turret / airfield
             fb.op('Add', dst=res, a=res, b=b.const('f64', WX_BONUS))
+        if bid == 'FuelCellFactory':  # dfuel already verified above: boost while FuelCell net < FC_NEED
+            fu_ = _uid('fcf')
+            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)),
+                  b=b.const('f64', FC_NEED), offset=fu_)
+            fb.op('Add', dst=res, a=res, b=b.const('f64', FC_BONUS))
+            fb.label(fu_)
+        if bid == 'PlascreteFactory':  # penalize new -20 Sol/day factories once Plascrete net >= 30 or stock >= 450
+            pu_ = _uid('pcx')
+            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_PLASCRETE)),
+                  b=b.const('f64', PC_NET_CAP), offset=pu_ + 'p')
+            fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_PLASCRETE)),
+                  b=b.const('f64', PC_STOCK_CAP), offset=pu_ + 'x')
+            fb.label(pu_ + 'p')
+            fb.op('Sub', dst=res, a=res, b=b.const('f64', PC_EXCESS_PEN))
+            fb.label(pu_ + 'x')
         fb.op('Mov', dst=why, src=fb.string('value'))
         if wprod:
             fb.op('Add', dst=res, a=res, b=wb)
@@ -795,7 +793,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     # Black Market Branch: from BMB_HQS Underworld HQs
     fb.label('fbmb')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_BlackMarketBranch'))),
-          b=b.const('i32', 0), offset='fadd')
+          b=b.const('i32', 0), offset='fsp')
     hn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=hn, src=b.const('i32', 0))
     hss = b.cast(fb.get(1, 'structures', 'array'), 'hl.types.ArrayObj')
@@ -815,6 +813,17 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JAlways', offset='hq')
     fb.label('hqd')
     fb.op('JSLt', a=hn, b=b.const('i32', BMB_HQS), offset='end')
+    fb.op('JAlways', offset='fadd')
+    # SpiceSilos: boost on Spice villages; InvestmentOffice: boost when net Solari > 0
+    fb.label('fsp')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpiceSilos'))), b=b.const('i32', 0), offset='finv')
+    sz = b.call('ent.Entity.get_zone', se)
+    fb.op('JNull', reg=sz, offset='end')
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', sz), offset='end')
+    fb.op('JAlways', offset='fadd')
+    fb.label('finv')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('InvestmentOffice'))), b=b.const('i32', 0), offset='fadd')
+    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)), b=b.const('f64', 0), offset='end')
     fb.label('fadd')
     fb.op('Add', dst=res, a=res, b=b.const('f64', FACTION_W))
     fb.op('Mov', dst=why, src=fb.string('faction'))
@@ -891,6 +900,14 @@ def build_bres(cx, helpers, new_ids):
     b.call('haxe.ds.StringMap.set', stm, 1, fb.dyn(t))
     fb.op('JAlways', offset='end')
     fb.label('tstall')
+    # Active construction/upgrade is NOT a stall (prevents Main_FusionPlant / Main_* bans while another wing builds)
+    for nm in WBUSY:
+        fb.op('JEq', a=ri, b=b.const('i32', rnames.index(nm)), offset='wbusy')
+    fb.op('JAlways', offset='nobusy')
+    fb.label('wbusy')
+    b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, 'bstk', 0), 1)
+    fb.op('JAlways', offset='end')
+    fb.label('nobusy')
     # any other refusal: this kind's own streak (per village and kind: picks that alternate between two kinds must
     # each keep their history, one record per village was reset by every switch and never reached the limit)
     rm, lm = (_sub_map(fb, b, cx, n_, 0) for n_ in ('bstk', 'bstl'))

@@ -6,7 +6,7 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules.vgate import gate_site
-from rules.opsbrain.designate import kit_due, kit_preparer
+from rules.opsbrain.designate import kit_due, kit_preparer, land_level
 from rules.opsbrain.asnrace import emit_need, mission_present
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
@@ -21,6 +21,8 @@ OPB_LOG = 120  # s: `opbuy` (buy candidates after the loadout filter) log period
 # eaten the start 1000, it was bought 260 s later (g3600) and the base fell with nothing held.
 CF_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MCeaseFire' for q in r['cost']
                 if q['res'] == 'Intel')
+DS_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseSabotage' for q in r['cost']
+                if q['res'] == 'Intel')
 
 
 def _cf_present(fb, b, cx, mm, yes):
@@ -28,7 +30,7 @@ def _cf_present(fb, b, cx, mm, yes):
     mission_present(fb, b, cx, mm, 'MCeaseFire', yes)
 
 
-BK_SAVE_OPS = ('MInterdictionZone', 'MOrbitalStrike')  # high-value base-kill ops: restored from vanilla's filter & saved for once Supply Drop is held
+BK_SAVE_OPS = ('MInterdictionZone',)  # high-value base-kill ops: restored from vanilla's filter & saved for once Supply Drop is held
 OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage') + BK_SAVE_OPS  # wanted ops vanilla's candidate filter drops wrongly: added back
 
 
@@ -69,6 +71,8 @@ def build_ops_buy(cx, helpers, new_ids):
     # leader (rules/opsbrain/designate.py). No other member's plan level or held ops are read (private).
     prep = fb.reg(cx.t('bool'))  # set below: this faction prepares the kit (the Intel reserve further down)
     fb.op('Bool', dst=prep, value=False)
+    kres = fb.reg(cx.t('bool'))  # set below: reserve 500 Intel for MDefenseSabotage (preparer, or pre-war bkv >= 2 with Landsraad 2)
+    fb.op('Bool', dst=kres, value=False)
     due = fb.reg(cx.t('bool'))  # set below: the base-kill ops are on offer (the strike is due)
     fb.op('Bool', dst=due, value=False)
     bkl = _bk_target(fb, b, cx, fac, 'bko_end')
@@ -79,9 +83,15 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('SafeCast', dst=bli, src=blv)
     fb.op('JSLt', a=bli, b=b.const('i32', 2), offset='bko_end')
     # at war with the leader (both ops need War / Hostility: a member whose declaration was refused would hold one
-    # it can't cast); kit_preparer also tests it
+    # it can't cast); before war is declared, still bank 500 Intel once Landsraad 2 is unlocked so Strike 1 has the kit
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, fac, bkl), offset='bko_war')
+    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='bko_end')
+    fb.op('Bool', dst=kres, value=True)
+    fb.op('JAlways', offset='bko_end')
+    fb.label('bko_war')
     kit_preparer(fb, b, cx, state, fac, bkl, 'bko_end')
     fb.op('Bool', dst=prep, value=True)
+    fb.op('Bool', dst=kres, value=True)
     # ... but the ops are offered only when the strike they serve is due (`due`): the campaign's kit gate waits on Defense
     # Breaches (map KIT_WANT, fresh) or the go runs (phase 2). Offered from the plan on they were bought at the first 500 Intel and
     # sat held uncast for 29 days (20261218-164535: Atreides, Intel 497 -> 2 at g6062, its Cease Fire never available again);
@@ -202,13 +212,14 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('haxe.ds.ObjectMap.remove', knm, fb.dyn(fac))
     kkm = _global_map(fb, b, cx, bks.KIT_KEEP)  # the quote itself: the trade gives keep it (a gap of 0 still holds the Intel)
     b.call('haxe.ds.ObjectMap.remove', kkm, fb.dyn(fac))
-    fb.op('JFalse', cond=prep, offset='kr_end')
+    fb.op('JFalse', cond=kres, offset='kr_end')
     kmm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=kmm, offset='kr_end')
+    mission_present(fb, b, cx, kmm, 'MDefenseSabotage', 'kr_end')
     # Scan getAvailableMissions (not `res`): when `due` is false, MDefenseSabotage was intentionally omitted from `keep` / `res`,
     # so scanning `res` always saw kri=0 and made KIT_KEEP / KIT_NEED and the `due == False` MCeaseFire branch dead code.
     kavm = b.call('logic.faction.MissionManager.getAvailableMissions', kmm)
-    fb.op('JNull', reg=kavm, offset='kr_end')
+    fb.op('JNull', reg=kavm, offset='kr_qd')
     kavc = b.call('hl.types.ArrayObj.copy', kavm)  # the engine's mission arrays are shared statics
     kj = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kj, src=b.const('i32', 0))
@@ -231,19 +242,16 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=ckq, offset='kr_qd')
     fb.op('Mov', dst=kri, src=b.call('$HTools.getResAmount', fb.string('Intel'), ckq))
     fb.label('kr_qd')
-    fb.op('JSLte', a=kri, b=b.const('f64', 0), offset='kr_end')
+    fb.op('JSGt', a=kri, b=b.const('f64', 0), offset='kr_ok')
+    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='kr_end')
+    fb.op('Mov', dst=kri, src=b.const('f64', DS_INTEL))
+    fb.label('kr_ok')
     b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(kri))
     kgap = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=kgap, a=kri, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)))
     fb.op('JSLte', a=kgap, b=b.const('f64', 0), offset='kr_ng')
     b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(kgap))
     fb.label('kr_ng')
-    ksolo = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=ksolo, value=False)
-    ksv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
-    fb.op('JNull', reg=ksv, offset='kr_ns')
-    fb.op('SafeCast', dst=ksolo, src=ksv)
-    fb.label('kr_ns')
     kn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kn, src=b.field(res, 'length'))
     b.loop_head('kr_d')  # backwards: removal shifts the tail
@@ -253,17 +261,13 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=ekd, offset='kr_d')
     idd = b.cast(fb.get(ekd, 'inf', 'id'), 'String')
     fb.op('JNull', reg=idd, offset='kr_d')
-    for keepid in ('MDefenseSabotage', 'Assassination', 'CellSearch', 'MSupplyDrop', 'MInterdictionZone'):
+    for keepid in ('MDefenseSabotage', 'Assassination', 'CellSearch', 'MSupplyDrop'):
         fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='kr_d')
     # no strike due: the Intel is not the kit's yet, so Cease Fire (Atreides' defence of the base, same 500 Intel) is not held
     # back by the kit reserve; with the strike due it is (the kit is on offer then)
     fb.op('JTrue', cond=due, offset='kr_cf')
     fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MCeaseFire'))), b=b.const('i32', 0), offset='kr_d')
     fb.label('kr_cf')
-    # solo campaign skips waiting on Defense Breaches (phase.py kit_gate), so Orbital Strike is free to buy
-    fb.op('JFalse', cond=ksolo, offset='kr_os')
-    fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MOrbitalStrike'))), b=b.const('i32', 0), offset='kr_d')
-    fb.label('kr_os')
     ckd = b.call('logic.faction.MissionManager.getMissionCost', kmm, fb.get(ekd, 'inf'),
                  b.cast(fb.get(ekd, 'targetFaction'), 'ent.Faction'))
     fb.op('JNull', reg=ckd, offset='kr_d')
@@ -336,7 +340,7 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idc))
     fb.op('JAlways', offset='cr_d')
     fb.label('cr_end')
-    # Base-kill high-Intel op reserve (BK_SAVE_OPS, e.g. MInterdictionZone 200 / MOrbitalStrike 500): when a level >= 2
+    # Base-kill high-Intel op reserve (BK_SAVE_OPS, e.g. MInterdictionZone 200): when a level >= 2
     # base-kill member already holds/prepares Supply Drop and has an unlocked, unheld BK_SAVE_OPS candidate in `res`,
     # hold back cheaper ops (such as 100-Intel Gear Sabotage or non-racer Infiltration Cells) that would leave Intel
     # under the cheapest present BK_SAVE_OPS quote, preventing the 100-Intel drain trap.

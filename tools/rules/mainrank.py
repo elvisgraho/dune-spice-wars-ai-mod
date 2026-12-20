@@ -42,6 +42,13 @@ from rules.reserve import put_cost
 
 CP_RES = 13   # resource sheet index of CommandPoint (net a day = free Command Points)
 _NOT_ARMY = ('Ship', 'Drone', 'Harvester', 'Ornithopter', 'Conquest', 'Aramsham')
+ECON_MAIN_RESERVE_DAYS = 45   # relaxed horizon for Solari/Intel-generating Main Base buildings (vs RESERVE_DAYS = 20)
+ECON_MAIN_KINDS = (
+    'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks',
+    'Main_ChoamBranch', 'Main_IntelAgency', 'Main_Monument',
+)
+MAINB_DIST_BONUS = 25         # ImpBase district progression / completion score bonus
+MAINB_MONUMENT_BONUS = 40     # ImpBase Main_Monument score bonus once >= 1 L2/L3 district is completed
 
 
 def cp_need():
@@ -89,19 +96,31 @@ from rules.uhq import _days_left
 
 
 def main_kinds():
-    """{building id: ((resource index, cost qty), ...)} for every `Main_*` building that costs something and is not an Authority
-    kind (data in effect)."""
+    """{building id: ((resource index, cost qty), ...)} for every `Main_*` building that costs something (including
+    ECON_MAIN_KINDS such as Main_AdministrativeHall so they get the 45-day horizon and district-completion bonus when
+    not already boosted by authbuild)."""
     ridx = {r['id']: i for i, r in enumerate(game_rows('resource', False))}
     auth = auth_kinds()
     out = {}
     for r in game_rows('building', False):
-        if not str(r['id']).startswith('Main_') or r['id'] in auth:
+        if not str(r['id']).startswith('Main_'):
+            continue
+        if r['id'] in auth and r['id'] not in ECON_MAIN_KINDS:
             continue
         cost = tuple((ridx[c['res']], float(c.get('qty') or 0)) for c in ((r.get('states') or [{}])[0].get('cost') or [])
                      if c.get('res') in ridx and float(c.get('qty') or 0) > 0)
         if cost:
             out[r['id']] = cost
     return out
+
+
+def main_domains():
+    """{domain: tuple of Main_* building ids} for Economy / Military / Statecraft (from data `building`)."""
+    out = {'Economy': [], 'Military': [], 'Statecraft': []}
+    for r in game_rows('building', False):
+        if str(r['id']).startswith('Main_') and r.get('domain') in out:
+            out[r['domain']].append(r['id'])
+    return {d: tuple(sorted(v)) for d, v in out.items()}
 
 
 def _cp_thr(fb, b, cx, need, need_d, fac=1):
@@ -121,21 +140,107 @@ def _cp_thr(fb, b, cx, need, need_d, fac=1):
 
 def reach_days(fb, b, cx, fac, ks, dst):
     """dst (f64 reg) = the days a pick's shortfall may take to pay for the reservation to hold it (`ks`: the kind, a String reg, or None
-    when the caller knows it is the Command Post; `fac`: the faction): RESERVE_DAYS, but for the Command Post of a faction at its CP cap (net CommandPoint below the cheapest army unit's
-    upkeep) the days left. The cap is why: no unit fits, so the Solari has no other use than upkeep room, and the Command Post
-    (+10 CP, army Solari upkeep x0.7) is the only building that turns it into fielded armies. 20 days of +12..+50 a day pays 240-1000
-    Solari, so it read unreachable all match (164535: `bres` r16 of Main_Command 1500-2000 s per faction, no `rwait`, the stall
-    streak banning it, while Missile Batteries, Marketplaces, a Refinery and an Airfield took the Plascrete and added Solari upkeep
-    that held the net at ~0); the net itself must still be > 0 (`_wait_days`) and the wait inside the days left."""
+    when the caller knows it is the Command Post; `fac`: the faction): RESERVE_DAYS (20), ECON_MAIN_RESERVE_DAYS (45) for
+    Solari/Intel-generating Main Base buildings (`ECON_MAIN_KINDS`), and for the Command Post of a faction at its CP cap (net
+    CommandPoint below the cheapest army unit's upkeep) the days left."""
     need = cp_need()
     need_d = min(need.values()) if need else 3.0
     done = _uid('mrh')
     fb.op('Mov', dst=dst, src=b.const('f64', RESERVE_DAYS))
     if ks is not None:
+        for ek_ in ECON_MAIN_KINDS:
+            nx = _uid('mre')
+            fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(ek_))), b=b.const('i32', 0), offset=nx)
+            fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
+            fb.op('JAlways', offset=done)
+            fb.label(nx)
         fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset=done)
     thr = _cp_thr(fb, b, cx, need, need_d, fac)
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)), b=thr, offset=done)
     _days_left(fb, b, cx, dst)
+    fb.label(done)
+
+
+def _emit_impbase_district_bonus(fb, b, cx, s, ks, res, domains):
+    """Add ImpBase district progression/completion bonus (+MAINB_DIST_BONUS = +25) or Main_Monument bonus
+    (+MAINB_MONUMENT_BONUS = +40 once >= 1 L2/L3 district is completed, +25 once >= 1 district exists) to `res`.
+    Null-safe on `s.kind` and `s.buildings`."""
+    done = _uid('mdb')
+    sk = b.field(s, 'kind')
+    fb.op('JNull', reg=sk, offset=done)
+    fb.op('JNotEq', a=b.call('String.__compare', sk, fb.dyn(fb.string('ImpBase'))), b=b.const('i32', 0), offset=done)
+    bp = b.field(s, 'buildings')
+    fb.op('JNull', reg=bp, offset=done)
+    arr = b.cast(b.field(bp, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=done)
+    i32 = cx.t('i32')
+    zi, i1, i2, i3, i4 = (b.const('i32', v) for v in (0, 1, 2, 3, 4))
+    n_ec, n_mi, n_st, tot, bi = (fb.reg(i32) for _ in range(5))
+    for r_ in (n_ec, n_mi, n_st, bi):
+        fb.op('Mov', dst=r_, src=zi)
+    lp, ldone = _uid('mdl'), _uid('mdd')
+    blen = b.field(arr, 'length')
+    b.loop_head(lp)
+    fb.op('JSGte', a=bi, b=blen, offset=ldone)
+    bd = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, bi), 'ent.BaseBuilding')
+    fb.op('Incr', dst=bi)
+    fb.op('JNull', reg=bd, offset=lp)
+    bk = b.field(bd, 'kind')
+    fb.op('JNull', reg=bk, offset=lp)
+    for dname, dreg in (('Economy', n_ec), ('Military', n_mi), ('Statecraft', n_st)):
+        for bid in domains[dname]:
+            nx = _uid('mdk')
+            fb.op('JNotEq', a=b.call('String.__compare', bk, fb.dyn(fb.string(bid))), b=zi, offset=nx)
+            fb.op('Incr', dst=dreg)
+            fb.op('JAlways', offset=lp)
+            fb.label(nx)
+    fb.op('JAlways', offset=lp)
+    fb.label(ldone)
+    fb.op('Add', dst=tot, a=n_ec, b=n_mi)
+    fb.op('Add', dst=tot, a=tot, b=n_st)
+    # Main_Monument: doubles all completed district bonuses (+30 Sol + 10% Sol -> +60 Sol + 20% Sol)
+    nmon, mon_hi, mon_lo = _uid('mdm'), _uid('mdh'), _uid('mdo')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Monument'))), b=zi, offset=nmon)
+    fb.op('JSGte', a=n_ec, b=i2, offset=mon_hi)
+    fb.op('JSGte', a=n_mi, b=i2, offset=mon_hi)
+    fb.op('JSGte', a=n_st, b=i2, offset=mon_hi)
+    fb.op('JSGte', a=tot, b=i1, offset=mon_lo)
+    fb.op('JAlways', offset=done)
+    fb.label(mon_hi)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_MONUMENT_BONUS))
+    fb.op('JAlways', offset=done)
+    fb.label(mon_lo)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_DIST_BONUS))
+    fb.op('JAlways', offset=done)
+    fb.label(nmon)
+    # Non-Monument: +MAINB_DIST_BONUS when progressing/finishing an Economy, Military, or Statecraft district
+    dom_n = fb.reg(i32)
+    is_ec = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=dom_n, src=b.const('i32', -1))
+    fb.op('Bool', dst=is_ec, value=False)
+    chk_d, add_b = _uid('mdc'), _uid('mda')
+    for dname, dreg in (('Economy', n_ec), ('Military', n_mi), ('Statecraft', n_st)):
+        for bid in domains[dname]:
+            if bid == 'Main_Monument':
+                continue
+            nx = _uid('mds')
+            fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(bid))), b=zi, offset=nx)
+            fb.op('Mov', dst=dom_n, src=dreg)
+            if dname == 'Economy':
+                fb.op('Bool', dst=is_ec, value=True)
+            fb.op('JAlways', offset=chk_d)
+            fb.label(nx)
+    fb.op('JAlways', offset=done)
+    fb.label(chk_d)
+    fb.op('JEq', a=dom_n, b=i1, offset=add_b)
+    fb.op('JEq', a=dom_n, b=i2, offset=add_b)
+    fb.op('JFalse', cond=is_ec, offset=done)
+    fb.op('JEq', a=dom_n, b=i3, offset=add_b)
+    fb.op('JEq', a=dom_n, b=i4, offset=add_b)
+    fb.op('JNotEq', a=dom_n, b=zi, offset=done)
+    fb.op('JNotEq', a=tot, b=zi, offset=done)
+    fb.label(add_b)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_DIST_BONUS))
     fb.label(done)
 
 
@@ -148,6 +253,8 @@ def build_main_rank(cx, helpers, new_ids, inner):
     b = B(fb)
     kinds = main_kinds()
     use = main_use()
+    domains = main_domains()
+    auth_set = set(auth_kinds())
     nd = district_count()
     need = cp_need()
     need_d = min(need.values()) if need else 3.0
@@ -168,77 +275,114 @@ def build_main_rank(cx, helpers, new_ids, inner):
     ks = b.cast(k, 'String')
     now = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
-    # one body per distinct behaviour (cost, use test, the Command Post's unlock), not per kind: the kinds that share all three are one
-    # group behind one label (25 kinds unrolled took the frame to 115 KB; the chain of wrappers nests every frame, see bcheck CHAIN_BUDGET)
-    groups = {}
+    # Match ks against main_kinds() and dispatch by (cost_idx, kuse) into one shared ranking tail per distinct cost
+    # (only 2 distinct costs across all Main_* kinds, keeping the frame tiny inside the nested score chain).
+    cost_list = sorted(set(kinds.values()))
+    cost_idx = {c: i for i, c in enumerate(cost_list)}
+    c_reg = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=c_reg, src=b.const('i32', 0))
+    u_reg = fb.reg(cx.t('i32'))  # 0: none, 1: recruit, 2: bank
+    fb.op('Mov', dst=u_reg, src=b.const('i32', 0))
+    u_code = {None: 0, 'recruit': 1, 'bank': 2}
     for kid in sorted(kinds):
-        groups.setdefault((kinds[kid], use.get(kid), kid == 'Main_Command'), []).append(kid)
-    for n_, (_, members) in enumerate(groups.items()):
-        for kid in members:
-            fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(kid))), b=b.const('i32', 0), offset=f'mk{n_}')
+        nx = _uid('mkn')
+        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(kid))), b=b.const('i32', 0), offset=nx)
+        fb.op('Mov', dst=c_reg, src=b.const('i32', cost_idx[kinds[kid]]))
+        fb.op('Mov', dst=u_reg, src=b.const('i32', u_code[use.get(kid)]))
+        fb.op('JAlways', offset='m_chk')
+        fb.label(nx)
     fb.op('JAlways', offset='end')
-    for n_, ((cost, kuse, is_cmd), _) in enumerate(groups.items()):
-        fb.label(f'mk{n_}')
-        s = b.cast(so, 'ent.Structure')
-        fb.op('JNull', reg=s, offset='end')
-        up = b.field(s, 'upgrades')
-        fb.op('JNull', reg=up, offset='end')
-        okd = _uid('mrd')
-        for d_ in range(nd):   # a main base has several districts: the kind goes up if any of them takes it (district 0 alone filled up after the first buildings)
-            fb.op('JTrue', cond=_af_can(fb, b, cx, up, ks, d_), offset=okd)
-        for d_ in range(nd):   # none takes it: a full district is NotEnoughSpace; any other refusal is not this rule's (vanilla's score stays)
-            fb.op('JFalse', cond=_af_can(fb, b, cx, up, ks, d_, ('NotEnoughSpace',)), offset='end')
-        fb.op('JAlways', offset='dsp')
-        fb.label(okd)
-        if kuse == 'recruit':   # units to field: net CommandPoint reaches the cheapest army unit's upkeep (as the Command Post's test)
-            ok_u = _uid('mru')
-            thr = _cp_thr(fb, b, cx, need, need_d)
-            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=thr, offset=ok_u)
-            fb.op('JAlways', offset='duse')
-            fb.label(ok_u)
-        elif kuse == 'bank':   # Influence at CN_SURPLUS_KEEP of its cap: the capacity / the charter and vote discounts have a bank to work on
-            ok_u = _uid('mru')
-            mx = b.call('ent.Faction.getMaxResStock', 1, fb.string('Influence'))
-            fb.op('JNull', reg=mx, offset=ok_u)
-            cap = fb.reg(cx.t('f64'))
-            fb.op('SafeCast', dst=cap, src=mx)
-            fb.op('Mul', dst=cap, a=cap, b=b.const('f64', CN_SURPLUS_KEEP))
-            fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_INFLUENCE)), b=cap, offset=ok_u)
-            rv, nores, nopl = fb.reg(cx.t('f64')), _uid('mrv'), _uid('mrp')   # a live plan: the council objective's reserve (Governor / charter, CN_RESERVE) ...
-            _map_val(fb, b, cx, _global_map(fb, b, cx, CN_RESERVE), 1, nores, dst=rv)
-            fb.op('JSGt', a=rv, b=b.const('f64', 0), offset=ok_u)
-            fb.label(nores)
-            age = fb.reg(cx.t('f64'))   # ... or the surplus investment that clicked within a beat (CN_PLAN)
-            _age(fb, b, cx, _global_map(fb, b, cx, CN_PLAN), 1, now, nopl, dst=age)
-            fb.op('JSLte', a=age, b=b.const('f64', CN_BEAT), offset=ok_u)
-            fb.label(nopl)
-            fb.op('JAlways', offset='duse')
-            fb.label(ok_u)
-        wait = fb.reg(cx.t('f64'))
-        _wait_days(fb, b, cx, 1, cost, wait, 'end')   # no net production of a short resource: out of reach, not ranked
-        horizon = fb.reg(cx.t('f64'))
-        if is_cmd:
-            reach_days(fb, b, cx, 1, None, horizon)   # the Command Post at the CP cap: the days left
-        else:
-            fb.op('Mov', dst=horizon, src=b.const('f64', RESERVE_DAYS))
-        fb.op('JSGt', a=wait, b=horizon, offset='end')
-        fb.op('JSGte', a=res, b=b.const('f64', 0), offset=f'mp{n_}')
-        fb.op('Mov', dst=res, src=b.const('f64', 0))
-        fb.label(f'mp{n_}')
-        fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
-        if is_cmd:   # what it unlocks: +10 Command Points. Capped (no unit fits) with its Solari in stock: above every other main-base building
-            skp = _uid('mrc')
-            thr = _cp_thr(fb, b, cx, need, need_d)   # the faction's cheapest army unit in Command Points
-            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=thr, offset=skp)
-            for ri_, qty_ in cost:
-                if rids[ri_] == 'Solari':
-                    fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri_)), b=b.const('f64', qty_), offset=skp)
-            fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
-            fb.label(skp)
-        put_cost(fb, b, cx, 1, cost, rids, ks, res, now)   # the reservation: this pair's score on its cost while it is short of any of it
-        _throttle(fb, b, cx, 'mrank', 1, 60, 'end')
-        _log_ev(fb, b, cx, helpers, 'mrank', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('w', wait), ('new', res)])
-        fb.op('JAlways', offset='end')
+
+    fb.label('m_chk')
+    s = b.cast(so, 'ent.Structure')
+    fb.op('JNull', reg=s, offset='end')
+    up = b.field(s, 'upgrades')
+    fb.op('JNull', reg=up, offset='end')
+    for d_ in range(nd):   # a main base has several districts: the kind goes up if any of them takes it
+        fb.op('JTrue', cond=_af_can(fb, b, cx, up, ks, d_), offset='m_okd')
+    for d_ in range(nd):   # none takes it: full district -> NotEnoughSpace; any other refusal keeps vanilla's score
+        fb.op('JFalse', cond=_af_can(fb, b, cx, up, ks, d_, ('NotEnoughSpace',)), offset='end')
+    fb.op('JAlways', offset='dsp')
+    fb.label('m_okd')
+
+    # Usable-now tests (emitted once)
+    fb.op('JEq', a=u_reg, b=b.const('i32', 0), offset='m_oku')
+    fb.op('JEq', a=u_reg, b=b.const('i32', 2), offset='m_ubank')
+    # recruit: net CommandPoint reaches the cheapest army unit's upkeep
+    thr_u = _cp_thr(fb, b, cx, need, need_d)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=thr_u, offset='m_oku')
+    fb.op('JAlways', offset='duse')
+    fb.label('m_ubank')
+    # bank: Influence at CN_SURPLUS_KEEP of its cap, or live council reserve / surplus plan
+    mx = b.call('ent.Faction.getMaxResStock', 1, fb.string('Influence'))
+    fb.op('JNull', reg=mx, offset='m_oku')
+    cap = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=cap, src=mx)
+    fb.op('Mul', dst=cap, a=cap, b=b.const('f64', CN_SURPLUS_KEEP))
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_INFLUENCE)), b=cap, offset='m_oku')
+    rv = fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, CN_RESERVE), 1, 'm_nores', dst=rv)
+    fb.op('JSGt', a=rv, b=b.const('f64', 0), offset='m_oku')
+    fb.label('m_nores')
+    age = fb.reg(cx.t('f64'))
+    _age(fb, b, cx, _global_map(fb, b, cx, CN_PLAN), 1, now, 'm_nopl', dst=age)
+    fb.op('JSLte', a=age, b=b.const('f64', CN_BEAT), offset='m_oku')
+    fb.label('m_nopl')
+    fb.op('JAlways', offset='duse')
+    fb.label('m_oku')
+
+    # Wait days (one branch per distinct cost, typically 2)
+    wait = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=wait, src=b.const('f64', 0))
+    for ci, cost in enumerate(cost_list):
+        nx = _uid('mcw')
+        fb.op('JNotEq', a=c_reg, b=b.const('i32', ci), offset=nx)
+        _wait_days(fb, b, cx, 1, cost, wait, 'end')
+        fb.op('JAlways', offset='m_wok')
+        fb.label(nx)
+    fb.label('m_wok')
+
+    horizon = fb.reg(cx.t('f64'))
+    reach_days(fb, b, cx, 1, ks, horizon)
+    fb.op('JSGt', a=wait, b=horizon, offset='end')
+
+    # Lift by MAINB_RANK (skipping a second lift if authbuild already boosted an auth kind >= MAINB_RANK)
+    for ak in sorted(auth_set & set(kinds)):
+        nx = _uid('mka')
+        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(ak))), b=b.const('i32', 0), offset=nx)
+        fb.op('JSGte', a=res, b=b.const('f64', MAINB_RANK), offset='m_lifted')
+        fb.label(nx)
+    fb.op('JSGte', a=res, b=b.const('f64', 0), offset='m_pos')
+    fb.op('Mov', dst=res, src=b.const('f64', 0))
+    fb.label('m_pos')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
+    fb.label('m_lifted')
+
+    # Command Post unlock bonus when CP-capped with Solari in stock
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset='m_ncmd')
+    thr_c = _cp_thr(fb, b, cx, need, need_d)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=thr_c, offset='m_ncmd')
+    for ri_, qty_ in kinds.get('Main_Command', ()):
+        if rids[ri_] == 'Solari':
+            fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri_)), b=b.const('f64', qty_), offset='m_ncmd')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
+    fb.label('m_ncmd')
+
+    # ImpBase district completion & Main_Monument bonus
+    _emit_impbase_district_bonus(fb, b, cx, s, ks, res, domains)
+
+    # Record reservation cost (per distinct cost)
+    for ci, cost in enumerate(cost_list):
+        nx = _uid('mcp')
+        fb.op('JNotEq', a=c_reg, b=b.const('i32', ci), offset=nx)
+        put_cost(fb, b, cx, 1, cost, rids, ks, res, now)
+        fb.op('JAlways', offset='m_pok')
+        fb.label(nx)
+    fb.label('m_pok')
+    _throttle(fb, b, cx, 'mrank', 1, 60, 'end')
+    _log_ev(fb, b, cx, helpers, 'mrank', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('w', wait), ('new', res)])
+    fb.op('JAlways', offset='end')
+
     for lab, why in (('dsp', 'space'), ('duse', 'use')):   # dropped: the pair is not buildable now
         fb.label(lab)
         fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))

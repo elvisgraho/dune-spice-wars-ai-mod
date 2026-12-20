@@ -105,18 +105,25 @@ KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST), Key('effect', ANNEX_ALL
         Key('unlock', PASSIVE_BUILDING), Key('unlock', COMMAND_POST),
         Key('effect', KNOW, 'Knowledge'), Key('dev', 'HighCommand'),
         Key('dev', 'AegisoftheUnderworld'), Key('dev', 'StructuredWarehouses'),
-        Key('effect', EQUIP_SLOT), Key('unlock', FUSION_PLANT))   # every key a request may carry (index = the stored key id)
+        Key('effect', EQUIP_SLOT), Key('unlock', FUSION_PLANT),
+        Key('dev', 'ImperialTaxes', 'Corrino'), Key('dev', 'ImperialResearchers', 'Corrino'),
+        Key('dev', 'ImperialAdministration', 'Corrino'), Key('dev', 'DiplomaticSpying', 'Corrino'),
+        Key('dev', 'SpyingLogistic', 'Corrino'))   # every key a request may carry (index = the stored key id)
 GROW_ORDER = (2, 6, 1, 3)   # the grow owner's keys in the order it asks for them (cheapest tier first, Knowledge before the owned-village Annex term); see `_grow_key`
 GROW_EXTRA = {'Smugglers': (8,)}   # per faction, after GROW_ORDER: Illicit Methods (key 8, the `dev` slot of Outpost Logistics: Pillaged +100% x 0, +1 Arrakis agent slot = Authority)
+GROW_CORRINO_CORE = (12, 13, 14)   # Corrino econ snowball: SolidMaterials -> AdvancedEngineering -> ImperialTaxes, ImperialResearchers, ImperialAdministration
+GROW_CORRINO_LATE = (15, 16, 1)    # Corrino macro follow-up after CAP (Main_Command / DefenseSystems): DiplomaticSpying, SpyingLogistic, OutpostLogistics (Main_Monument)
+RR_P_CORRINO_CORE = 47             # ahead of T3 military (35/41), passive (44), cap (42); yields to defend (100) / active campaign (50)
+RR_P_CORRINO_LATE = 41.5           # yields to CAP (42: Main_Command + DefenseSystems), still ahead of T3 military (41/35) & CHOAM (30)
 OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap', 'choam')   # every owner (bit 1 << index in the `req` mask)
 CAMPAIGN, GROW, PASSIVE, DEFEND, CAP, CHOAM = OWNERS
-CHOAM_TECHS = ('GridexPlane', 'StructuredWarehouses', 'CHOAMManipulation')   # CHOAM Integration, CHOAM Support, and Corrino's CHOAM Manipulation: worth Knowledge only to a faction with >= 10% shares and >= 2000 Solari
+CHOAM_TECHS = ('StructuredWarehouses', 'CHOAMManipulation')   # CHOAM Support and Corrino's CHOAM Manipulation (GridexPlane / Main_ChoamBranch kept unpenalized: +0.8 Spice rate at 0 extra shares)
 CHOAM_REQ_MIN_SHARES = 0.10   # minimum CHOAM share ratio before requesting/allowing CHOAM Support / CHOAMManipulation
 CHOAM_REQ_MIN_SOL = 2000      # minimum Solari stock before requesting/allowing CHOAM Support / CHOAMManipulation
 VOL_MATURE_STRUCTS = 7        # owned structures (6 villages + 1 main base) at which voluntary Phase-0 campaign research stops yielding to grow
 CAP_STAGES = (5, 7)   # the cap owner's keys in order: the Command Post unlock (Military T1: +5 CP, the building's +10), then Military Propaganda's slot (HighCommand: +10 CP)
 CAP_FUEL_KEY = KEYS.index(Key('unlock', FUSION_PLANT))   # index 11: Main_FusionPlant unlock for dfuel factions
-CAP_FUEL_MIN = 5   # net FuelCell production below this requests KEYS[CAP_FUEL_KEY] for dfuel factions
+CAP_FUEL_MIN = 25   # net FuelCell production below this requests KEYS[CAP_FUEL_KEY] for dfuel factions (5 C_Drones need 25-30 FC)
 PASSIVE_ROW = 'rpsl'   # map: faction -> last passive-unlock state logged as `rpass` (1 the workshop can pay / 0 not)
 CHOAM_ROW = 'rchl'   # map: faction -> last stake-plan state logged as `rchoam` (1 live / 0 none)
 RR_PICK, RR_SERVED = 'rrpk', 'rrsv'   # maps faction -> its last pick (String, '-' none) / served-owner mask (f64): the `rdev` rows read them
@@ -178,6 +185,8 @@ def candidates(fac, key):
     elif key.kind == 'unlock':
         slots = [s for s, r in rows.items() if not r.get('faction') and _unlocks(rows[rp.get(s, s)], key.ref)]
     elif key.kind == 'dev':
+        if key.res is not None and key.res != fac:
+            return []
         slots = [rows[key.ref].get('replaces') or key.ref]
     else:
         raise ValueError(f'research: unknown key kind {key.kind!r}')
@@ -286,18 +295,34 @@ def _ladder_key(fb, b, cx, name, res, kr, post, order):
 
 
 def _grow_request(fb, b, cx, fac, now, res):
-    """The grow owner: always (no victory response, no deadline), the faction's next expansion source (`_ladder_key`)."""
+    """The grow owner: always (no victory response, no deadline), the faction's next expansion source (`_ladder_key`).
+    Corrino follows its two-stage macro ladder: core economy snowball (`GROW_CORRINO_CORE` at `RR_P_CORRINO_CORE = 47`)
+    before `CAP` (`Main_Command` / `DefenseSystems`), then statecraft/expansion follow-up (`GROW_CORRINO_LATE` at
+    `RR_P_CORRINO_LATE = 41.5`) ahead of T3 military and CHOAM."""
     done, post = _uid('rrd'), _uid('rrp')
-    kr = fb.reg(cx.t('f64'))
+    kr, pr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=pr, src=b.const('f64', RR_P_GROW))
     for name in factions():
         nf = _uid('rrf')
         _is_fac(fb, b, cx, fac, name, nf)
-        _ladder_key(fb, b, cx, name, res, kr, post, GROW_ORDER + GROW_EXTRA.get(name, ()))
+        if name == 'Corrino':
+            for k in GROW_CORRINO_CORE:
+                nxt = _uid('rrn')
+                for t, _ in candidates(name, KEYS[k]):
+                    fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t)), offset=nxt)
+                fb.op('Mov', dst=kr, src=b.const('f64', k))
+                fb.op('Mov', dst=pr, src=b.const('f64', RR_P_CORRINO_CORE))
+                fb.op('JAlways', offset=post)
+                fb.label(nxt)
+            fb.op('Mov', dst=pr, src=_ratio(fb, b, RR_P_CORRINO_LATE))
+            _ladder_key(fb, b, cx, name, res, kr, post, GROW_CORRINO_LATE)
+        else:
+            _ladder_key(fb, b, cx, name, res, kr, post, GROW_ORDER + GROW_EXTRA.get(name, ()))
         fb.label(nf)
     withdraw_research_request(fb, b, cx, fac, GROW)   # no development rows for this faction kind: no request
     fb.op('JAlways', offset=done)
     fb.label(post)
-    _post_key_reg(fb, b, cx, fac, GROW, kr, b.const('f64', RR_P_GROW), None, now)
+    _post_key_reg(fb, b, cx, fac, GROW, kr, pr, None, now)
     fb.label(done)
 
 
@@ -701,7 +726,7 @@ def _faction(fb, b, cx, fac, res, dvl, now, owners, s):
     cands = plan(fac)
     keyed = {k for k, _, _ in cands}
     for ki in range(len(KEYS)):   # a key with no source in this tree: a live request reads why `tree`
-        if ki in keyed:
+        if ki in keyed or (KEYS[ki].kind == 'dev' and KEYS[ki].res not in (None, fac)):
             continue
         for live, k, _, _ in owners:
             sk = _uid('rtr')

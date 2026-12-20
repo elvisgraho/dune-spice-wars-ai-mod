@@ -19,7 +19,7 @@ AGENT_CATS = {
     'Harkonnen': ['IField', 'IChoam', 'ISpaceGuild', 'ICounterIntel'],
     'Smugglers': ['ISpaceGuild', 'IChoam', 'IField', 'ICounterIntel'],
     'Fremen': ['IField', 'ISpaceGuild', 'IChoam', 'ICounterIntel'],
-    'Corrino': ['ISpaceGuild', 'ICounterIntel'], 'Ecaz': ['ISpaceGuild', 'ICounterIntel'],
+    'Corrino': ['IChoam', 'ISpaceGuild'], 'Ecaz': ['ISpaceGuild', 'ICounterIntel'],
     'Vernius': ['ISpaceGuild', 'ICounterIntel'],
 }  # ICounterIntel last: every faction sat at level 0 there (match 00:25), Atreides needed 7 Cell Searches in 10 min
 
@@ -30,10 +30,19 @@ AG_W = 10000   # score of the first wanted category with a free slot (vanilla's 
 AG_OPEN = 1000   # ... times this for the opening Authority (IField) pick, which goes before the loadout's first category
 
 
-AG_GUILD = 2000  # ... times this for a level >= 2 base-kill member's Spacing Guild 1 (MSupplyDrop; above opening Field, below IFaction+asn / ILandsraad+bk)
+AG_GUILD = 2000  # ... times this for a level >= 2 base-kill member's Spacing Guild 1 (MSupplyDrop; above opening Field, below IFaction+war / IFaction+asn / ILandsraad+bk)
 
 
-AG_ASN = 10000   # ... times this for the Faction category of an assassination target (above opening Field and Guild, below the kit's Landsraad)
+AG_WAR_INT = 5000  # ... times this for War IFaction (+3/+5 Intel/day) when bkv >= 2, Landsraad/Guild met, Intel < AG_WAR_INT_CAP
+
+
+AG_WAR_INT_N = 2   # War IFaction agents targeted for Intel income (+6/+10 Intel/day) before spare agents fill CHOAM
+
+
+AG_WAR_INT_CAP = 500.0  # stop boosting War IFaction once Intel reaches Defense Breaches' 500-Intel threshold
+
+
+AG_ASN = 10000   # ... times this for the Faction category of an assassination target (above opening Field, Guild and War Intel, below the kit's Landsraad)
 
 
 AG_BK = 100000   # ... times this for the base-kill Landsraad pick (a tier above the opening pick; AG_W x AG_BK must fit an i32 constant)
@@ -42,7 +51,10 @@ AG_BK = 100000   # ... times this for the base-kill Landsraad pick (a tier above
 AG_CI = 200000   # ... times this for Counter-Intel while an enemy assassination against us is detected (above ILandsraad+bk; AG_W x AG_CI = 2e9 fits signed i32)
 
 
-AG_AUTH_N = 2   # opening: Arrakis (IField, +1 Authority per agent) first until it holds this many agents (user)
+AG_AUTH_N = 2       # opening: Arrakis (IField, +1 Authority per agent) first until it holds this many agents (user)
+AG_AUTH_LATE_N = 1  # ... drops to 1 once Authority >= AG_AUTH_CAP or state.time >= AG_AUTH_T (keeps MGearSabotage unlocked)
+AG_AUTH_CAP = 120.0
+AG_AUTH_T = 1500.0
 
 
 def build_agent_steer(cx, helpers, new_ids):
@@ -102,30 +114,40 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('Mov', dst=top, src=fb.string('ICounterIntel+def'))
     fb.op('JAlways', offset='agl')
     fb.label('ci_d')
-    # priority boosts emitted in ascending score order (IField+open < ISpaceGuild+bk < IFaction+asn < ILandsraad+bk)
+    # priority boosts emitted in ascending score order (IField+open < ISpaceGuild+bk < IFaction+war < IFaction+asn < ILandsraad+bk)
     # so `top` always records the true highest-scoring boosted category without lower tiers overwriting higher ones
     gaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
     gaf_a = [a_.value for a_ in cx.code.types[gaf.type.value].definition.args]
     gaf_r = cx.code.types[gaf.type.value].definition.ret.value
     tnul = fb.reg(gaf_a[1])
     fb.op('Null', dst=tnul)
-    # 1. opening Authority (IField) pick: until IField holds AG_AUTH_N agents
+    st = _state(fb, b, cx)
+    # 1. opening Authority (IField) pick: AG_AUTH_N early, dropping to AG_AUTH_LATE_N once Authority >= AG_AUTH_CAP or time >= AG_AUTH_T
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('IField')), offset='open_d')
     asg = fb.reg(gaf_r)
     fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('IField'), arg1=tnul)
     spm = b.call('ent.Faction.get_spyManager', 1)
     fb.op('JNull', reg=spm, offset='open_d')
     nf = b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg)
-    fb.op('JSGte', a=nf, b=b.const('i32', AG_AUTH_N), offset='open_d')
+    open_n = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=open_n, src=b.const('i32', AG_AUTH_N))
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)),
+          b=b.const('f64', AG_AUTH_CAP), offset='open_1')
+    fb.op('JSLt', a=b.field(st, 'time'), b=b.const('f64', AG_AUTH_T), offset='open_n')
+    fb.label('open_1')
+    fb.op('Mov', dst=open_n, src=b.const('i32', AG_AUTH_LATE_N))
+    fb.label('open_n')
+    fb.op('JSGte', a=nf, b=open_n, offset='open_d')
     b.call('haxe.ds.StringMap.set', res, fb.string('IField'), fb.dyn(b.const('f64', AG_W * AG_OPEN)))
     fb.op('Mov', dst=top, src=fb.string('IField+open'))
     fb.label('open_d')
     # 2. base-kill Spacing Guild (MSupplyDrop needs ISpaceGuild 1; Guild-2 op factions in AG_GUILD2_FACS need ISpaceGuild 2):
-    # above opening IField, below IFaction+asn / ILandsraad+bk
+    # above opening IField, below IFaction+war / IFaction+asn / ILandsraad+bk
+    bg_li = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=bg_li, src=b.const('i32', 0))
     bg_kv = _global_map(fb, b, cx, bks.PLAN_LEVEL)
     bg_lv = b.call('haxe.ds.ObjectMap.get', bg_kv, fb.dyn(1))
     fb.op('JNull', reg=bg_lv, offset='bkg_d')
-    bg_li = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=bg_li, src=bg_lv)
     fb.op('JSLt', a=bg_li, b=b.const('i32', 2), offset='bkg_d')
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('ISpaceGuild')), offset='bkg_d')
@@ -139,6 +161,53 @@ def build_agent_steer(cx, helpers, new_ids):
     b.call('haxe.ds.StringMap.set', res, fb.string('ISpaceGuild'), fb.dyn(b.const('f64', AG_W * AG_GUILD)))
     fb.op('Mov', dst=top, src=fb.string('ISpaceGuild+bk'))
     fb.label('bkg_d')
+    # 2b. War IFaction Intel farming (+3/+5 Intel/day per agent): when bkv >= 2, no active assassination on us,
+    # ILandsraad >= AG_LAND_N, ISpaceGuild >= _guild_target, Intel < AG_WAR_INT_CAP, and at war with a rival,
+    # steer up to AG_WAR_INT_N agents onto IFaction so base-kill members fund 500-Intel MDefenseSabotage.
+    fb.op('JSLt', a=bg_li, b=b.const('i32', 2), offset='wi_d')
+    _assassination(fb, b, 1, 'wi_na')
+    fb.op('JAlways', offset='wi_d')
+    fb.label('wi_na')
+    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('IFaction')), offset='wi_d')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_INTEL)),
+          b=b.const('f64', AG_WAR_INT_CAP), offset='wi_d')
+    wi_sp = b.call('ent.Faction.get_spyManager', 1)
+    fb.op('JNull', reg=wi_sp, offset='wi_d')
+    wi_la = fb.reg(gaf_r)
+    fb.op('Call2', dst=wi_la, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tnul)
+    fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', wi_sp, wi_la),
+          b=b.const('i32', AG_LAND_N), offset='wi_d')
+    wi_ga = fb.reg(gaf_r)
+    fb.op('Call2', dst=wi_ga, fun=gaf.findex.value, arg0=fb.string('ISpaceGuild'), arg1=tnul)
+    wi_gn = _guild_target(fb, b, cx, kind)
+    fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', wi_sp, wi_ga),
+          b=wi_gn, offset='wi_d')
+    wi_fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=wi_fs, offset='wi_d')
+    wi_war = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=wi_war, value=False)
+    wi_cnt = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=wi_cnt, src=b.const('i32', 0))
+    wi_fa = fb.reg(gaf_r)
+    wi_i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=wi_i, src=b.const('i32', 0))
+    b.loop_head('wi_l')
+    fb.op('JSGte', a=wi_i, b=b.field(wi_fs, 'length'), offset='wi_ld')
+    wi_f = b.cast(b.call('hl.types.ArrayObj.getDyn', wi_fs, wi_i), 'ent.Faction')
+    fb.op('Incr', dst=wi_i)
+    fb.op('JNull', reg=wi_f, offset='wi_l')
+    fb.op('JEq', a=wi_f, b=1, offset='wi_l')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 1, wi_f), offset='wi_l')
+    fb.op('Bool', dst=wi_war, value=True)
+    fb.op('Call2', dst=wi_fa, fun=gaf.findex.value, arg0=fb.string('IFaction'), arg1=wi_f)
+    fb.op('Add', dst=wi_cnt, a=wi_cnt, b=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', wi_sp, wi_fa))
+    fb.op('JAlways', offset='wi_l')
+    fb.label('wi_ld')
+    fb.op('JFalse', cond=wi_war, offset='wi_d')
+    fb.op('JSGte', a=wi_cnt, b=b.const('i32', AG_WAR_INT_N), offset='wi_d')
+    b.call('haxe.ds.StringMap.set', res, fb.string('IFaction'), fb.dyn(b.const('f64', AG_W * AG_WAR_INT)))
+    fb.op('Mov', dst=top, src=fb.string('IFaction+war'))
+    fb.label('wi_d')
     # 3. assassination of a racer (asnrace.py, map ASN_TARGET): the Faction category on the target gets the next agents until
     # it holds ASN_FAC_AGENTS (level 3, `Assassination` needs it; the agents there also produce Intel per day). Above the
     # loadout ranks, opening Field, and Guild, below the kit's Landsraad; Atreides keeps its Cease Fire agents (AG_LAND_N on
@@ -195,7 +264,7 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('Mov', dst=bkwhy, src=fb.string('have'))
     fb.op('JSGte', a=bmy, b=b.const('i32', AG_LAND_N), offset='bkl_x')  # ours already
     fb.op('Mov', dst=bkwhy, src=fb.string('notme'))
-    kit_preparer(fb, b, cx, _state(fb, b, cx), 1, bkl, 'bkl_x')
+    kit_preparer(fb, b, cx, st, 1, bkl, 'bkl_x')
     b.call('haxe.ds.StringMap.set', res, fb.string('ILandsraad'), fb.dyn(b.const('f64', AG_W * AG_BK)))
     fb.op('Mov', dst=top, src=fb.string('ILandsraad+bk'))
     _throttle(fb, b, cx, 'bkland', 1, 60, 'agl')
@@ -259,7 +328,7 @@ _GUILD2_OPS = frozenset(
 AG_GUILD2_FACS = tuple(
     fk for fk, ws in WANTS.items()
     if any(mid in _GUILD2_OPS for mid, _ in ws)
-)  # data-derived from WANTS + mission.requiredLevels (e.g. Corrino MOrbitalStrike, Smugglers MSmugglingOperation, Harkonnen MToxicVapors)
+)  # data-derived from WANTS + mission.requiredLevels (e.g. Smugglers MSmugglingOperation, Harkonnen MToxicVapors)
 
 
 def _guild_target(fb, b, cx, kind):

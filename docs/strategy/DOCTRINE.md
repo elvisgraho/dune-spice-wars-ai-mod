@@ -222,41 +222,41 @@ Scavenging drones loot and fight (500 health, 16 power), stealth Banshees scout 
 ## Corrino
 
 #### Style Legion (40)
-Conscript lines with Wensicia, 2-3 Incinerators max Exotic Compounds burn (`C_Special_Debuff` stackingLimit=1), paired with Artillery Drones (outranging Main Base 96 vs 80) and Sardaukar executes (T, W).
+Conscript lines with Wensicia, 2-3 Incinerators max Exotic Compounds burn (`C_Special_Debuff` stackingLimit=1), paired with Artillery Drones (outranging Main Base 96 vs 80) and Sardaukar executes (T, W); Hammer is 0 in Siege (Main Base `+100%` anti-air `Main_Demo` 1-shot trap).
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Conscript Swordsman | 45 | 25 | 20 | 30 |
-| Conscript Rifleman | 40 | 20 | 10 | 30 |
+| Conscript Swordsman | 45 | 25 | 15 | 30 |
+| Conscript Rifleman | 40 | 20 | 5 | 30 |
 | Incinerator | 15 | 15 | 20 | 10 |
-| Artillery Drone | 0 | 20 | 25 | 15 |
-| Sardaukar | 0 | 20 | 15 | 15 |
-| Hammer | 0 | 0 | 5 | 0 |
+| Artillery Drone | 0 | 20 | 30 | 15 |
+| Sardaukar | 0 | 20 | 25 | 15 |
+| Hammer | 0 | 0 | 0 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 
 #### Style Bombardment (30)
-W: Artillery Drone battery from range (96 vs Main Base 80) with a Cronos frigate on top, 2-3 Incinerators for full burn amplification, Sardaukar to execute defenders, and Hammers to bomb defenses.
+W: Artillery Drone battery from range (96 vs Main Base 80) with a Cronos frigate on top, 2-3 Incinerators for full burn amplification, and Sardaukar to execute defenders (Hammer is 0 in Siege: Main Base `+100%` anti-air `Main_Demo` trap).
+
+| Unit | Early | Late | Siege | Hold |
+|---|---|---|---|---|
+| Conscript Swordsman | 45 | 20 | 12 | 30 |
+| Conscript Rifleman | 40 | 15 | 3 | 25 |
+| Incinerator | 15 | 15 | 20 | 10 |
+| Artillery Drone | 0 | 30 | 35 | 20 |
+| Sardaukar | 0 | 15 | 25 | 15 |
+| Hammer | 0 | 5 | 0 | 0 |
+| Cronos | 0 | 0 | 5 | 0 |
+
+#### Style Pyre (30)
+User: Incinerator burn-stack core (20% = 2-3 surviving flamers maxing Exotic Compounds at 1.5 stacks/s since `C_Special_Debuff` has stackingLimit=1) paired with Artillery Drones and Sardaukar for high DPS/CP base kills while Conscripts screen.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Conscript Swordsman | 45 | 20 | 15 | 30 |
-| Conscript Rifleman | 40 | 15 | 5 | 25 |
-| Incinerator | 15 | 15 | 15 | 10 |
-| Artillery Drone | 0 | 30 | 35 | 20 |
-| Sardaukar | 0 | 15 | 15 | 15 |
-| Hammer | 0 | 5 | 10 | 0 |
-| Cronos | 0 | 0 | 5 | 0 |
-
-#### Style Pyre (30)
-User: Incinerator burn-stack core (15-20% = 2-3 surviving flamers maxing Exotic Compounds at 1.5 stacks/s since `C_Special_Debuff` has stackingLimit=1) paired with Artillery Drones and Sardaukar for high DPS/CP base kills while Conscripts screen.
-
-| Unit | Early | Late | Siege | Hold |
-|---|---|---|---|---|
-| Conscript Swordsman | 45 | 20 | 20 | 30 |
-| Conscript Rifleman | 35 | 20 | 10 | 30 |
+| Conscript Rifleman | 35 | 20 | 0 | 30 |
 | Incinerator | 20 | 20 | 20 | 15 |
-| Artillery Drone | 0 | 20 | 25 | 10 |
-| Sardaukar | 0 | 20 | 20 | 15 |
+| Artillery Drone | 0 | 20 | 30 | 10 |
+| Sardaukar | 0 | 20 | 30 | 15 |
 | Hammer | 0 | 0 | 0 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 

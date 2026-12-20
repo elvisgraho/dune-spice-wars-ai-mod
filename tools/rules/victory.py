@@ -48,8 +48,9 @@ real finish or of the base's life relaunches it, over the VP_SAFE margin).
 - finish  the base is damaged (lr <= VP_DAMAGED): the same formula (the remaining hp only through lr), label only.
 - run     our response already is intervene on this leader: (raw without assembly) x VP_KEEP, below the start edge, so
           deadline jitter does not downgrade and relaunch it.
-          Until a strike is committed (no damage taken) the pre-strike days are the campaign's own: muster = prior assembly left, a go on
-          the walk (`arr`) = its stack's GO_DUE, overdue counted again; a Phase-0 hold or regrouped go keeps prior VP_ASM_D without inflating by elapsed days.
+          Until a strike is committed (no damage taken) the pre-strike days are the campaign's own: Phase-0 attrition or Phase-3 regroup
+          keeps full prior VP_ASM_D; Phase-1 muster counts elapsed time from actual Phase-1 entry (`PHASE_T`) floored by remaining muster
+          progress + remaining travel (`VP_ASM_MIN_D..VP_ASM_D`); Phase-2 go (`arr`) uses fresh `GO_DUE - t` clamped >= 0, else remaining walk.
 - floor   a running intervene dropped on its days (`rej kill`) leaves its `raw` as `VK_FLOOR`: the fresh estimate of the same leader is no shorter, so a
           prior assembly cannot relaunch what the stack's real walk just priced out (the 10 s level flip of killplan 091121).
 - press   (hegemony leader, the whole kill does not fit) `lnd` = the days until the campaign's next strike can land: a fresh start VP_ASM_D (no
@@ -75,7 +76,7 @@ from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
 from rules.cfire import CF_TRAIT
-from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MIN
+from rules.thresholds import CONTEST_SPD, KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MIN
 from rules.vproact import (  # noqa: F401  re-exported for callers & unit tests
     PROACTIVE_KEEP, PROACTIVE_MIN_STRUCTS, PROACTIVE_STALL_HP, PROACTIVE_STALL_T, PROACTIVE_START,
     _own_combat_count, _proactive_target,
@@ -106,6 +107,8 @@ VP_BASE_HP = 40000   # a main base's hp (REVERSING "Base death"); a Corrino base
 VP_EXTRA = 0.75      # an additional active main base of the leader (Corrino has up to 2): its hp as a share of VP_BASE_HP
 VP_PACE = 0.0104     # life ratio of a base a campaign takes off per game day, counted from its first damage (the 20 campaigns above)
 VP_ASM_D = 11 / KILL_DAYS_DIV  # days from the decision to the first strike: median of 11 / 6 / 10 / 40 / 41 (the five first strikes of the 3 matches); the test lever divides it too (else a fresh kd stays >= 11 x VP_SAFE)
+VP_ASM_MIN_D = 2 / KILL_DAYS_DIV  # days: minimum remaining travel / approach floor while still assembling in Phase 1 (never collapses to 0 against an undamaged base)
+VP_DUE_STALE_S = 120  # s: matches BC_KS_GATHER_MAX; a Phase-2 GO_DUE older than this with no strike / damage falls back to remaining walk
 VP_FULL_D = 1 / VP_PACE / KILL_DAYS_DIV  # days of one whole base (96; a scenario's test lever divides it)
 VP_REARM_D = VP_REARM_S / DAY  # days from the end of a strike to the next one's first damage (the campaign's own timetable: 19)
 VP_CLOSE = 0.55      # a leader's base at or below this life ratio is a kill close to done: it outranks switching to a new consensus leader
@@ -164,6 +167,35 @@ def _map_str(fb, b, m, key, dst, missing):
     v = b.call('haxe.ds.ObjectMap.get', m, fb.dyn(key))
     fb.op('JNull', reg=v, offset=missing)
     fb.op('Mov', dst=dst, src=b.cast(v, 'String'))
+
+
+def _emit_travel_d(fb, b, cx, fac, cbe, dst):
+    """dst (f64) = remaining walk days from staging (or own main base) to `cbe`, clamped to [VP_ASM_MIN_D, VP_ASM_D]."""
+    u = _uid('vtr')
+    fb.op('Mov', dst=dst, src=_ratio(fb, b, VP_ASM_MIN_D))
+    fb.op('JNull', reg=cbe, offset=u + 'd')
+    fb.op('JNull', reg=fac, offset=u + 'd')
+    se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=se)
+    stv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STAGING), fb.dyn(fac))
+    fb.op('JNull', reg=stv, offset=u + 'mb')
+    fb.op('Mov', dst=se, src=b.cast(stv, 'ent.Entity'))
+    fb.op('JAlways', offset=u + 'go')
+    fb.label(u + 'mb')
+    mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb, offset=u + 'd')
+    fb.op('Mov', dst=se, src=mb)
+    fb.label(u + 'go')
+    fb.op('JNull', reg=se, offset=u + 'd')
+    dd_ = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dd_, src=b.call('ent.Entity.getDistTo', se, cbe))
+    fb.op('JSLte', a=dd_, b=b.const('f64', 0), offset=u + 'd')
+    fb.op('SDiv', dst=dd_, a=dd_, b=b.const('f64', float(CONTEST_SPD * DAY * KILL_DAYS_DIV)))
+    fb.op('JSLt', a=dd_, b=_ratio(fb, b, VP_ASM_MIN_D), offset=u + 'd')
+    fb.op('Mov', dst=dst, src=dd_)
+    fb.op('JSLte', a=dst, b=_ratio(fb, b, VP_ASM_D), offset=u + 'd')
+    fb.op('Mov', dst=dst, src=_ratio(fb, b, VP_ASM_D))
+    fb.label(u + 'd')
 
 
 def build_victory_tick(cx, helpers):
@@ -565,21 +597,19 @@ def build_victory_tick(cx, helpers):
     # formed). In attrition (phase 0, or no phase yet) nothing has assembled or arrived: killplan 120610 held `run` for 1700 s with
     # every campaign sample in phase 0 (Pm / Da 0.27 against the entry bar 1.65), the assembly days never counted again
     cbe = bks.camp_base(fb, b, cx, fac, cur, 'v_nrun')
-    # the days before the first strike are the campaign's own, not the prior's, until a strike is committed or the base has lost life
-    # (killplan 030945: the assembly + walk + kit wait took 30 days of a plan that read kd 3 and held `intervene` 940 g): the muster
-    # counts what is left of the prior assembly, an overdue muster counts its overdue again (rules/hegfinish.py's overdue rule: a plan
-    # that is late is no nearer than it is late), a go on the walk counts the stack's due time on the ring (map GO_DUE: the go time + the
-    # longest member walk, this target from where the armies stand), a stack past its due counts the overdue again. A go that regrouped
-    # (no due) restarts: at least the prior assembly, and no less than the decision has already taken
-    pex, pdu = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    # the days before the first strike are the campaign's own, not the prior's, until a strike is committed or the base has lost life:
+    # - Phase 0 (attrition) or Phase 3 (regroup): assembly has not started / restarted -> full prior VP_ASM_D.
+    # - Phase 1 (muster): elapsed assembly is measured from actual Phase-1 entry `bks.PHASE_T[cbe]` (never decision start `VK_T0`,
+    #   which includes earlier Phase-0 attrition), floored by remaining muster progress (`MO_POST / PM_POST`) + remaining travel
+    #   (`STAGING` / `mainBase` -> `cbe`, >= VP_ASM_MIN_D) so a stalled muster against an undamaged base never predicts 0 days.
+    # - Phase 2 (go/strike): fresh `GO_DUE[cbe] - t` clamped >= 0 (within VP_DUE_STALE_S past due), else remaining walk (`trv`).
+    pex, pdu, trv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     pfl = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=pfl, value=False)
     fb.op('Mov', dst=pex, src=b.const('f64', 0))
     fb.op('Mov', dst=pdu, src=b.const('f64', 0))
-    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_T0), fac, 'v_pnf', dst=pex)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VK_T0), fb.dyn(fac)), offset='v_pnf')
     _map_val(fb, b, cx, _global_map(fb, b, cx, VK_L0), fac, 'v_pnf', dst=pdu)
-    fb.op('Sub', dst=pex, a=t, b=pex)
-    fb.op('SDiv', dst=pex, a=pex, b=b.const('f64', DAY))  # days the decision has run
     fb.op('Sub', dst=pdu, a=pdu, b=lr)  # the life ratio taken off since it began
     fb.op('JSGt', a=pdu, b=_ratio(fb, b, 0.01), offset='v_pnf')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(cbe)), offset='v_pnf')
@@ -593,9 +623,10 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=mode, src=fb.string('run'))
     fb.op('Mov', dst=raw, src=dd)  # assembled already
     fb.op('JTrue', cond=pfl, offset='v_pfl')
-    # after a strike (or damage): the next one lands at the stack's due when the go has one (a re-arm in place, overdue counted again), else
-    # after the campaign's own re-arm
+    # after a strike (or damage): the next one lands at the stack's due when in Phase 2 with a due (a re-arm in place, overdue counted again),
+    # else after the campaign's own re-arm
     fb.op('Mov', dst=lnd, src=_ratio(fb, b, VP_REARM_D))
+    fb.op('JNotEq', a=cpi, b=b.const('i32', 2), offset='v_run')
     dvr = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(cbe))
     fb.op('JNull', reg=dvr, offset='v_run')
     fb.op('SafeCast', dst=lnd, src=dvr)
@@ -605,21 +636,61 @@ def build_victory_tick(cx, helpers):
     fb.op('Sub', dst=lnd, a=b.const('f64', 0), b=lnd)
     fb.op('JAlways', offset='v_run')
     fb.label('v_pfl')
+    # Phase 2 (go/strike): use fresh GO_DUE - t (clamped >= 0); stale GO_DUE in Phase 1/3 is ignored.
+    fb.op('JNotEq', a=cpi, b=b.const('i32', 2), offset='v_nodue')
     dvv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(cbe))
     fb.op('JNull', reg=dvv, offset='v_nodue')
     fb.op('SafeCast', dst=pdu, src=dvv)
     fb.op('Sub', dst=pdu, a=pdu, b=t)
-    fb.op('SDiv', dst=pdu, a=pdu, b=b.const('f64', DAY))  # days to the stack's due on the ring (negative: overdue)
+    fb.op('JSLt', a=pdu, b=b.const('f64', float(-VP_DUE_STALE_S)), offset='v_nodue')
+    fb.op('SDiv', dst=pdu, a=pdu, b=b.const('f64', DAY))
     fb.op('Mov', dst=mode, src=fb.string('arr'))
     fb.op('JSGte', a=pdu, b=b.const('f64', 0), offset='v_pab2')
-    fb.op('Sub', dst=pdu, a=b.const('f64', 0), b=pdu)  # overdue `arr` counts again
+    fb.op('Mov', dst=pdu, src=b.const('f64', 0))
     fb.op('JAlways', offset='v_pab2')
     fb.label('v_nodue')
-    fb.op('JNotEq', a=cpi, b=b.const('i32', 1), offset='v_att')  # a go / regroup with no due: restarts as an assembly
-    fb.op('Sub', dst=pdu, a=_ratio(fb, b, VP_ASM_D), b=pex)  # Phase-1 muster: remaining assembly clamped at 0 (never inflate `lnd` / lock out VK_FLOORL when overdue)
+    fb.op('JEq', a=cpi, b=b.const('i32', 1), offset='v_p12')
+    fb.op('JNotEq', a=cpi, b=b.const('i32', 2), offset='v_att')  # Phase 3 regroup with no due: restarts as full assembly
+    fb.label('v_p12')
+    _emit_travel_d(fb, b, cx, fac, cbe, trv)
+    fb.op('JNotEq', a=cpi, b=b.const('i32', 2), offset='v_p1')
+    # Phase 2 with no/stale GO_DUE: remaining walk from staging (or own main base) to target base
+    fb.op('Mov', dst=pdu, src=trv)
+    fb.op('Mov', dst=mode, src=fb.string('arr'))
+    fb.op('JAlways', offset='v_pab2')
+    fb.label('v_p1')
+    # Phase 1 (muster): elapsed assembly from actual Phase-1 entry `PHASE_T[cbe]` (absent -> 0 elapsed, full VP_ASM_D)
+    fb.op('Mov', dst=pex, src=b.const('f64', 0))
+    ptv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE_T), fb.dyn(cbe))
+    fb.op('JNull', reg=ptv, offset='v_ptd')
+    fb.op('SafeCast', dst=pex, src=ptv)
+    fb.op('Sub', dst=pex, a=t, b=pex)
+    fb.op('SDiv', dst=pex, a=pex, b=b.const('f64', DAY))
+    fb.op('JSGte', a=pex, b=b.const('f64', 0), offset='v_ptd')
+    fb.op('Mov', dst=pex, src=b.const('f64', 0))
+    fb.label('v_ptd')
+    # Actual muster progress floor: add unmustered share (1 - clamp(MO_POST / PM_POST, 0, 1)) of (VP_ASM_D - trv) onto trv
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(fac)), b=fb.dyn(cbe), offset='v_mpd')
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.P_POST_T), fac, t, 'v_mpd', dst=xs)
+    fb.op('JSGt', a=xs, b=b.const('f64', bks.BC_D_FRESH), offset='v_mpd')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), fac, 'v_mpd', dst=xs)
+    fb.op('JSLte', a=xs, b=b.const('f64', 0), offset='v_mpd')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.MO_POST), fac, 'v_mpd', dst=ob)
+    fb.op('SDiv', dst=ob, a=ob, b=xs)
+    fb.op('JSGte', a=ob, b=b.const('f64', 0), offset='v_mp0')
+    fb.op('Mov', dst=ob, src=b.const('f64', 0))
+    fb.label('v_mp0')
+    fb.op('JSGte', a=ob, b=_ratio(fb, b, 1), offset='v_mpd')
+    fb.op('Sub', dst=ob, a=_ratio(fb, b, 1), b=ob)
+    fb.op('Sub', dst=xs, a=_ratio(fb, b, VP_ASM_D), b=trv)
+    fb.op('JSLte', a=xs, b=b.const('f64', 0), offset='v_mpd')
+    fb.op('Mul', dst=xs, a=xs, b=ob)
+    fb.op('Add', dst=trv, a=trv, b=xs)
+    fb.label('v_mpd')
+    fb.op('Sub', dst=pdu, a=_ratio(fb, b, VP_ASM_D), b=pex)
     fb.op('Mov', dst=mode, src=fb.string('asm'))
-    fb.op('JSGte', a=pdu, b=b.const('f64', 0), offset='v_pab2')
-    fb.op('Mov', dst=pdu, src=b.const('f64', 0))
+    fb.op('JSGte', a=pdu, b=trv, offset='v_pab2')
+    fb.op('Mov', dst=pdu, src=trv)
     fb.label('v_pab2')
     fb.op('Add', dst=raw, a=dd, b=pdu)
     fb.op('Mov', dst=lnd, src=pdu)

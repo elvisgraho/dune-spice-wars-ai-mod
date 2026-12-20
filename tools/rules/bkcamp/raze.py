@@ -6,7 +6,7 @@ from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_APPROACH, BC_KS_AT, BC_KS_RING
 from rules.leave import divert_log
-from rules.focus import focus_assigned
+from rules.focus import focus_assigned, struct_amp_units
 
 BC_COH_FAR = 1450    # one column: a walker farther than this from the base is no anchor (a straggler far behind)
 BC_DR_SUP = 0.15     # ... unless below this supply share (starving; 0.3 dropped Fremen's walkers 550 out, before the
@@ -17,6 +17,26 @@ BC_COH = 150         # direct raze: an army this much nearer the base than its m
 BC_WAVE_JOIN = 40    # ... an army reaching the strike point this many s after its wave left follows it
 BC_WAVE2_K = 0.5     # ... a second wave in the same go needs this share of the first wave's power
 BC_PACK_WORM_T = 40  # ... and no walker of ours waits out a worm (it holds the wave at most this many s)
+BC_LONGRANGE_R = 80.0   # main-base gun range: units with attackRange > this outrange base guns
+BC_STANDOFF_MIN = 82.0  # stand-off siege band floor (outside 80u gun circle)
+BC_RANGE_MARGIN = 2.0   # effective firing range margin (attackRange - this)
+BC_IMMOBILE_SPD = 0.1   # deployed zero-speed unit threshold for out-of-range unfreeze
+BC_UNFREEZE_T = 6       # s: throttle on unfreeze Move (> 4 s undeploy so an active undeploy completes)
+
+
+def _heavy_demo_units():
+    """Unit ids carrying HeavyDemo_Trait (data-derived from game_rows; vanilla: C_Drone*, C_Ship, F_Frigate)."""
+    units = {u['id']: u for u in game_rows('unit', False)}
+    out = set()
+    for uid, u in units.items():
+        x, seen = u, set()
+        while x is not None and x['id'] not in seen:
+            seen.add(x['id'])
+            if any(tr.get('ref') == 'HeavyDemo_Trait' for tr in (x.get('traits') or [])):
+                out.add(uid)
+                break
+            x = units.get(x.get('inherits'))
+    return out
 
 
 def _emit_raze(c):
@@ -26,16 +46,17 @@ def _emit_raze(c):
      ld, mm_, n, orders, pw, st, stg, t, zero,) = _take(c, '_route_move apok apx apy apz b bcl bcmc be cx dd fac fb garr gprs gsup ghold gt '
         'helpers ld mm_ n orders pw st stg t zero')
     fb.label('go_dr')
-    b.call('haxe.ds.ObjectMap.set', bcl, fb.dyn(fac), fb.dyn(t))
+    fac_d0, t_d0, i0_0 = fb.dyn(fac), fb.dyn(t), b.const('i32', 0)
+    b.call('haxe.ds.ObjectMap.set', bcl, fac_d0, t_d0)
     _late_member_wave(fb, b, cx, fac, be, t, gt, BC_WAVE_JOIN)  # a member late to the committed strike waits for the pack bar (shared.py)
     # no walk timers: the wave leaves the ring together
     dwq, dwm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # scratch below
     djx, djy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the stack's fight point a walker is called to (`_march_join`)
     fb.label('dw_go')
     dns, dfg = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=n, src=b.const('i32', 0))
-    fb.op('Mov', dst=dns, src=b.const('i32', 0))
-    fb.op('Mov', dst=dfg, src=b.const('i32', 0))  # ours fighting near the base
+    fb.op('Mov', dst=n, src=i0_0)
+    fb.op('Mov', dst=dns, src=i0_0)
+    fb.op('Mov', dst=dfg, src=i0_0)  # ours fighting near the base
     dk = fb.reg(cx.t('i32'))
     dq, dmn = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=dmn, src=b.const('f64', 1 << 20))
@@ -46,12 +67,13 @@ def _emit_raze(c):
     fb.op('Bool', dst=dleft, value=False)
     drear = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=drear, src=zero)
+    m_sent = _global_map(fb, b, cx, bks.SENT)
     drk = fb.reg(cx.t('i32'))
     drx_ = _army_loop(fb, b, garr, b.field(garr, 'length'), drk, 'drr', 'drrd')
     fb.op('JNotNull', reg=b.field(drx_, 'harvestComponent'), offset='drr')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', drx_), b=_ratio(fb, b, LIFE_CRIT), offset='drr')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', drx_), b=b.const('f64', float(LIFE_CRIT)), offset='drr')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', drx_), offset='drr')
-    drkv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SENT), fb.dyn(drx_))  # one we send (not resupplying)
+    drkv = b.call('haxe.ds.ObjectMap.get', m_sent, fb.dyn(drx_))  # one we send (not resupplying)
     fb.op('JNull', reg=drkv, offset='drr')
     fb.op('SafeCast', dst=dq, src=drkv)
     fb.op('Sub', dst=dq, a=t, b=dq)
@@ -85,7 +107,7 @@ def _emit_raze(c):
     dpq = fb.reg(cx.t('f64'))
     dgone = fb.reg(cx.t('bool'))  # this go's wave already left
     fb.op('Bool', dst=dgone, value=False)
-    dgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WAVE_GONE), fb.dyn(fac))
+    dgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WAVE_GONE), fac_d0)
     fb.op('JNull', reg=dgv, offset='dg_d')
     fb.op('SafeCast', dst=dpq, src=dgv)
     fb.op('JSLt', a=dpq, b=gt, offset='dg_d')
@@ -108,6 +130,11 @@ def _emit_raze(c):
     fb.label('bdz_x')
     fb.op('Null', dst=bdz)
     fb.label('bdz_d')
+    siege_spec_kinds = sorted(struct_amp_units() | _heavy_demo_units())
+    dxe = fb.reg(cx.t('ent.Entity'))
+    dr_rng, dr_eff, dr_spd = (fb.reg(cx.t('f64')) for _ in range(3))
+    dr_sref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
+    fb.op('Null', dst=dr_sref)
     dwhy = fb.reg(cx.t('String'))
     dx_ = _army_loop(fb, b, garr, b.field(garr, 'length'), dk, 'dr', 'drd')
     fb.op('JNotNull', reg=b.field(dx_, 'harvestComponent'), offset='dr')
@@ -141,7 +168,7 @@ def _emit_raze(c):
     # still ours before the strike / worm skip: a worm-held army (waiting on rock) kept its claim lapsing and dropped out
     # of the campaign after BC_CLAIM_KEEP (match 54: Fremen's 10 walkers 10 -> 0 on its own sand, 118 worm holds, none dead)
     _claim_member(fb, b, cx, helpers, bcmc, dx_, t, 'dr_cl', P_RAZE)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SENT), fb.dyn(dx_), fb.dyn(t))  # stays in garr
+    b.call('haxe.ds.ObjectMap.set', m_sent, fb.dyn(dx_), t_d0)  # stays in garr
     fb.op('Mov', dst=dq, src=b.call('ent.Entity.getDistTo', dx_, be))
     fb.op('JSGte', a=dq, b=dmn, offset='dr_mn')
     fb.op('Mov', dst=dmn, src=dq)
@@ -244,17 +271,39 @@ def _emit_raze(c):
     # rest stood at the strike point while the front was beaten back); later ones form a second wave once they hold
     # BC_DR_PACK_K of the walkers still here and at least BC_WAVE2_K of the first wave's power (map `bcdepw`), else
     # they wait for the next go without holding this one
+    fac_d2, t_d2, dx_d2 = fb.dyn(fac), fb.dyn(t), fb.dyn(dx_)
+    m_wg2, m_wl2, m_wpw2 = (_global_map(fb, b, cx, n_) for n_ in (bks.WAVE_GONE, bks.WAVE_LEFT, bks.WAVE_PW))
     fb.op('JFalse', cond=dgone, offset='dr_w1')
-    wjq = _age(fb, b, cx, _global_map(fb, b, cx, bks.WAVE_GONE), fac, t, 'dr_wj_n')
+    wjq = _age(fb, b, cx, m_wg2, fac_d2, t, 'dr_wj_n')
     fb.op('JSGt', a=wjq, b=b.const('f64', BC_WAVE_JOIN), offset='dr_wj_n')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WAVE_LEFT), fb.dyn(dx_), fb.dyn(t))  # joins it
+    fb.label('dr_spec_go')
+    b.call('haxe.ds.ObjectMap.set', m_wl2, dx_d2, t_d2)  # joins it
     fb.op('Bool', dst=ddep, value=True)
     fb.op('JAlways', offset='dr_go')
     fb.label('dr_wj_n')
-    w1v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WAVE_PW), fb.dyn(fac))
+    # When STRIKE is already live (`dgone`), never stall siege specialists (HeavyDemo_Trait, struct_amp_units, or
+    # attackRange > 80) at dr_late: let late-arriving artillery/amplifiers join dr_go immediately.
+    fb.op('Mov', dst=dxe, src=dx_)
+    fb.op('JSGt', a=b.call('ent.Entity.get_attackRange', dxe), b=b.const('f64', BC_LONGRANGE_R), offset='dr_spec_go')
+    if siege_spec_kinds:
+        dspk = b.cast(fb.get(dx_, 'kind'), 'String')
+        fb.op('JNull', reg=dspk, offset='dr_spec_no')
+        ssb, ssn, ssr, ssd, ssc = (fb.reg(cx.t('bytes')), fb.reg(cx.t('i32')), fb.reg(cx.t('String')),
+                                   fb.reg(cx.t('dyn')), fb.reg(cx.t('i32')))
+        i0_s = b.const('i32', 0)
+        s_alloc, s_cmp = cx.fn('$String.__alloc__').findex.value, cx.fn('String.__compare').findex.value
+        for sk_ in siege_spec_kinds:
+            fb.op('String', dst=ssb, ptr=cx.s(sk_))
+            fb.op('Int', dst=ssn, ptr=cx.code.add_i32(len(sk_.encode('utf-16-le')) // 2).value)
+            fb.op('Call2', dst=ssr, fun=s_alloc, arg0=ssb, arg1=ssn)
+            fb.op('Mov', dst=ssd, src=ssr)
+            fb.op('Call2', dst=ssc, fun=s_cmp, arg0=dspk, arg1=ssd)
+            fb.op('JEq', a=ssc, b=i0_s, offset='dr_spec_go')
+        fb.label('dr_spec_no')
+    w1v = b.call('haxe.ds.ObjectMap.get', m_wpw2, fac_d2)
     fb.op('JNull', reg=w1v, offset='dr_late')
     fb.op('SafeCast', dst=dpq, src=w1v)
-    fb.op('Mul', dst=dpq, a=dpq, b=_ratio(fb, b, BC_WAVE2_K))
+    fb.op('Mul', dst=dpq, a=dpq, b=b.const('f64', float(BC_WAVE2_K)))
     fb.op('JSLt', a=dpk, b=dpq, offset='dr_late')
     fb.label('dr_w1')
     fb.op('JSLte', a=dpk, b=zero, offset='dr_late')  # nobody counted at the ring yet (a newly claimed army)
@@ -265,7 +314,7 @@ def _emit_raze(c):
     bcpw = _global_map(fb, b, cx, bks.WORM_WAIT)
     fb.op('JTrue', cond=dleft, offset='dr_pw_ok')
     fb.op('JSLte', a=dwh, b=zero, offset='dr_pw_ok')
-    pwv = b.call('haxe.ds.ObjectMap.get', bcpw, fb.dyn(fac))
+    pwv = b.call('haxe.ds.ObjectMap.get', bcpw, fac_d2)
     fb.op('JNull', reg=pwv, offset='dr_pw_n')
     pwq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=pwq, src=pwv)
@@ -274,13 +323,13 @@ def _emit_raze(c):
     fb.op('JSLt', a=pwq, b=b.const('f64', BC_PACK_WORM_T), offset='dr_late')
     fb.op('JAlways', offset='dr_pw_ok')
     fb.label('dr_pw_n')
-    b.call('haxe.ds.ObjectMap.set', bcpw, fb.dyn(fac), fb.dyn(t))
-    _throttle(fb, b, cx, 'bcpwl', fac, 30, 'dr_late')
+    b.call('haxe.ds.ObjectMap.set', bcpw, fac_d2, t_d2)
+    _throttle(fb, b, cx, 'bcpwl', fac_d2, 30, 'dr_late')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'wormwait'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('W', dwh),
                                           ('K', dpk), ('A', dall)])
     fb.op('JAlways', offset='dr_late')
     fb.label('dr_pw_ok')
-    b.call('haxe.ds.ObjectMap.remove', bcpw, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', bcpw, fac_d2)
     # one `wave` row per wave: the base's life now (what the earlier waves left it), the time since the previous wave of
     # this go left, this wave's power `K`, and the wave armies the coalition still has (`nw`: the survivors of the earlier ones)
     fb.op('JTrue', cond=dleft, offset='dr_wl')
@@ -288,20 +337,20 @@ def _emit_raze(c):
     fb.op('Mov', dst=dsn, src=zero)
     fb.op('Mov', dst=dnw, src=zero)
     fb.op('JFalse', cond=dgone, offset='dr_wa')
-    _age(fb, b, cx, _global_map(fb, b, cx, bks.WAVE_GONE), fac, t, 'dr_wa', dst=dsn)
+    _age(fb, b, cx, m_wg2, fac_d2, t, 'dr_wa', dst=dsn)
     fb.label('dr_wa')
-    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.KS_WAVE), fac, 'dr_wn', dst=dnw)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.KS_WAVE), fac_d2, 'dr_wn', dst=dnw)
     fb.label('dr_wn')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'wave'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('K', dpk), ('A', dall),
                                           ('since', dsn), ('nw', dnw), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.label('dr_wl')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WAVE_GONE), fb.dyn(fac), fb.dyn(t))  # the wave leaves
+    b.call('haxe.ds.ObjectMap.set', m_wg2, fac_d2, t_d2)  # the wave leaves
     fb.op('JTrue', cond=dgone, offset='dr_w2')  # (a second wave keeps the first wave's power)
     fb.op('JTrue', cond=dleft, offset='dr_w2')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WAVE_PW), fb.dyn(fac), fb.dyn(dpk))
+    b.call('haxe.ds.ObjectMap.set', m_wpw2, fac_d2, fb.dyn(dpk))
     fb.label('dr_w2')
     fb.op('Bool', dst=dleft, value=True)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WAVE_LEFT), fb.dyn(dx_), fb.dyn(t))  # ... with this army
+    b.call('haxe.ds.ObjectMap.set', m_wl2, dx_d2, t_d2)  # ... with this army
     fb.op('Bool', dst=ddep, value=True)
     fb.op('JAlways', offset='dr_go')
     fb.label('dr_late')
@@ -349,29 +398,54 @@ def _emit_raze(c):
     fb.op('JAlways', offset='dr')
     # ---- in a wave, inside BC_DR_AT: the base
     fb.label('dr_in')
-    # Enter the base's drop zone (the wave's objective is the base).
+    # Enter the base's drop zone (the wave's objective is the base); skip for long-range artillery (> 80) or deployed
+    # units so C_Drone never marches from safe d=88 into point-blank gun fire.
+    f_lr = b.const('f64', BC_LONGRANGE_R)
+    bex_i, bey_i = b.field(be, 'posx'), b.field(be, 'posy')
+    fb.op('Mov', dst=dxe, src=dx_)
+    fb.op('Mov', dst=dr_rng, src=b.call('ent.Entity.get_attackRange', dxe))
     fb.op('JNull', reg=bdz, offset='dr_in2')
     fb.op('JEq', a=b.call('ent.Entity.get_zone', dx_), b=bdz, offset='dr_in2')
+    fb.op('JSGt', a=dr_rng, b=f_lr, offset='dr_in2')
+    fb.op('JTrue', cond=b.call('ent.Unit.canUndeploy', dx_), offset='dr_in2')
     _throttle(fb, b, cx, 'bcsdi', dx_, BC_SD_IN_T, 'dr_actn')
-    _move_to(fb, b, cx, dx_, b.field(be, 'posx'), b.field(be, 'posy'), fac, rejected='dr_mf')
+    _move_to(fb, b, cx, dx_, bex_i, bey_i, fac, rejected='dr_mf')
     fb.op('JAlways', offset='dr_actn')
     fb.label('dr_in2')
     # the siege target is B
     dstg = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=dstg, src=be)
     _treason_target(fb, b, cx, fac, dstg, 'dr_tz')  # B's owner is not at war with us any more (a peace landed): no ArmySiege, the army leaves the wave
+    fb.op('Sub', dst=dr_eff, a=dr_rng, b=b.const('f64', BC_RANGE_MARGIN))
+    # Unfreeze deployed/zero-speed unit out of range (dist > attackRange - 2): Move auto-undeploys C_Drone_Deployed,
+    # whereas ArmySiege leaves it frozen indefinitely.
+    fb.op('JSLte', a=dq, b=dr_eff, offset='dr_in_rng')
+    fb.op('JTrue', cond=b.call('ent.Unit.canUndeploy', dx_), offset='dr_unf')
+    fb.op('Mov', dst=dr_spd, src=b.call('ent.Unit.getSpeed', dx_, dr_sref))
+    fb.op('JSGt', a=dr_spd, b=b.const('f64', BC_IMMOBILE_SPD), offset='dr_in_rng')
+    fb.label('dr_unf')
+    _throttle(fb, b, cx, 'bcunf', dx_, BC_UNFREEZE_T, 'dr_acts')
+    _move_to(fb, b, cx, dx_, bex_i, bey_i, fac, rejected='dr_mf')
+    fb.op('JAlways', offset='dr_acts')
+    fb.label('dr_in_rng')
     fb.op('JFalse', cond=dchase, offset='dr_nch')
     # a chase is not a siege walk: the idle cadence, not BC_DR_BUSY_T; the army returns to its objective (`divert` back)
     divert_log(fb, b, cx, helpers, fac, dx_, 'back', 'raze', dstg, throttle=True, skip='dr_idle')
     fb.op('JAlways', offset='dr_idle')
     fb.label('dr_nch')
+    # Stand-off siege positioning: a long-range unit (> 80) already in [82, attackRange - 2] replaces any inward Move
+    # with ArmySiege(be) directly and never walks into the 80u gun circle.
+    fb.op('JSLte', a=dr_rng, b=f_lr, offset='dr_ns')
+    fb.op('JSLt', a=dq, b=b.const('f64', BC_STANDOFF_MIN), offset='dr_ns')
+    fb.op('JSGt', a=dq, b=dr_eff, offset='dr_ns')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMoving', dx_), offset='dr_idle')
+    fb.label('dr_ns')
     # re-sent only when idle (a running ArmySiege walk was re-sent every pass); a busy army
     # (another action) at most every BC_DR_BUSY_T s
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', dx_), offset='dr_idle')
     _throttle(fb, b, cx, 'bcdsb', dx_, BC_DR_BUSY_T, 'dr_acts')
     fb.label('dr_idle')
     _throttle(fb, b, cx, 'bcds', dx_, BC_DR_T, 'dr_acts')
-    dxe = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=dxe, src=dx_)
     _do_on(fb, b, cx, dxe, 'ArmySiege', dstg, fac)
     fb.label('dr_acts')
@@ -399,6 +473,7 @@ def _emit_raze(c):
     bks.march_release(fb, b, cx, helpers, dx_, 'loss', 'rejected')
     fb.op('JAlways', offset='dr')
     fb.label('drd')
+    fac_d3, t_d3 = fb.dyn(fac), fb.dyn(t)
     dnf = fb.reg(cx.t('i32'))  # `direct` nf: ours fighting near the base (dfg before n / ns join it); n counts walkers only
     fb.op('Mov', dst=dnf, src=dfg)
     # the go holds only while this raze does something: armies walking in, sent to siege or fighting at the base
@@ -406,9 +481,9 @@ def _emit_raze(c):
     fb.op('Add', dst=dfg, a=dfg, b=n)
     fb.op('Add', dst=dfg, a=dfg, b=dns)
     fb.op('JSLte', a=dfg, b=b.const('i32', 0), offset='dr_nh')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.RAZE_ACT), fb.dyn(fac), fb.dyn(t))  # holds the go
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.RAZE_ACT), fac_d3, t_d3)  # holds the go
     # the doctrine's Siege mode (unit mix / gear for structures), as a Raze order would mark it (tasks._siege_mark)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SIEGE_MARK), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SIEGE_MARK), fac_d3, t_d3)
     fb.label('dr_nh')
     # occupied by us with no occupation action yet: the Raze
     dsg = b.field(b.cast(fb.dyn(be), 'ent.Structure'), 'siege')
@@ -426,10 +501,10 @@ def _emit_raze(c):
     fb.op('Call4', dst=der, fun=soa.findex.value, arg0=dsg, arg1=fb.string('Raze'), arg2=fac, arg3=dfr)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('cg', bks.camp_gen(fb, b, cx, fac)), ('act', 'raze'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('r', der)])
     fb.label('dr_log')
-    _throttle(fb, b, cx, 'bcdl', fac, 20, 'end')
+    _throttle(fb, b, cx, 'bcdl', fac_d3, 20, 'end')
     dwa = fb.reg(cx.t('f64'))  # the time since this go's wave left: contact is the first row with ns > 0
     fb.op('Mov', dst=dwa, src=zero)
-    _age(fb, b, cx, _global_map(fb, b, cx, bks.WAVE_GONE), fac, t, 'dr_nwa', dst=dwa)
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.WAVE_GONE), fac_d3, t, 'dr_nwa', dst=dwa)
     fb.label('dr_nwa')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('cg', bks.camp_gen(fb, b, cx, fac)), ('act', 'direct'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
                                           ('n', fb.dyn(n)), ('ns', fb.dyn(dns)), ('nf', fb.dyn(dnf)), ('dmin', dmn), ('age', dwa),

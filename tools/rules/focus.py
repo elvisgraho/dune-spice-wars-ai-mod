@@ -43,6 +43,27 @@ from rules.world import _raider_vs
 
 BIG = 1000000000  # "never": a time no estimate reaches
 FK = ('t0', 'l0', 'lp', 'tp', 'hit', 'bl', 'bt', 'bq', 'bs')  # per-faction per-structure f64 state (maps `fk<name>`); `fktg` / `fkbn`: entities
+FGRP_QUICK_T = 5.0       # s: lowered from 8.0 so melee/Sardaukar detachments burst down berserkers (H_Demo)
+FGRP_RANK_TTK_MIN = 4.0  # s: clamp ttk denominator in benefit/ttk ranking so 1s low-HP spikes don't thrash focus
+FGRP_LONGRANGE_R = 80.0  # main-base gun range: long-range artillery (> 80) stays pinned on M in base-kill attacks
+
+
+def _siege_artillery_units():
+    """Ground unit ids carrying HeavyDemo_Trait (data-derived from game_rows; vanilla: {'C_Drone', 'C_Drone_Deployed'})."""
+    units = {u['id']: u for u in game_rows('unit', False)}
+    out = set()
+    for uid, u in units.items():
+        traits_u = set()
+        x, seen = u, set()
+        while x is not None and x['id'] not in seen:
+            seen.add(x['id'])
+            for te in x.get('traits') or []:
+                if te.get('ref'):
+                    traits_u.add(te['ref'])
+            x = units.get(x.get('inherits'))
+        if 'HeavyDemo_Trait' in traits_u and 'AirToGround_Trait' not in traits_u:
+            out.add(uid)
+    return out
 
 
 def struct_amp_units():
@@ -184,7 +205,7 @@ def build_focus(cx, helpers):
     fb.op('JAlways', offset='p0')
     fb.label('p0d')
 
-    amp_kinds = sorted(struct_amp_units())
+    pin_kinds = sorted(struct_amp_units() | _siege_artillery_units())
 
     def group(tag, units, M, order):
         """One group of our armies `units` (an ArrayObj of ent.Army) on structure `M`; `order`: its AIOrder or None (the campaign)."""
@@ -283,19 +304,21 @@ def build_focus(cx, helpers):
             fb.op('Mov', dst=keep_fd, src=dmM)
             fb.op('Mov', dst=keep_f, src=a)
             fb.label(E('nocc'))
-        elif amp_kinds:
-            # Keep structure-amplifying units (e.g. Corrino Incinerators stacking Burned_Trait on the Main Base)
-            # locked on M during base-kill attacks: mark mocc (skipped by the detachment pool at E('y')) and fgm
-            # (so micro refuses ArmyFight even when no non-amplifier remains) without distorting SD, Tb, or obS.
-            ak = b.cast(fb.get(a, 'kind'), 'String')
-            fb.op('JNull', reg=ak, offset=E('namp'))
-            for sk in amp_kinds:
-                nx_sk = _uid('fga')
-                fb.op('JNotEq', a=b.call('String.__compare', ak, fb.dyn(fb.string(sk))), b=b.const('i32', 0), offset=nx_sk)
-                b.call('haxe.ds.ObjectMap.set', mocc, fb.dyn(a), fb.dyn(one))
-                b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(a), fb.dyn(t))
-                fb.op('JAlways', offset=E('namp'))
-                fb.label(nx_sk)
+        else:
+            # Keep structure-amplifying units (e.g. Corrino Incinerators stacking Burned_Trait) and siege artillery
+            # (attackRange > 80, deployed canUndeploy, or ground HeavyDemo_Trait C_Drone*) locked on M during base-kill
+            # attacks: mark mocc (skipped by the detachment pool at E('y')) and fgm (so micro refuses ArmyFight).
+            fb.op('JSGt', a=b.call('ent.Entity.get_attackRange', ae), b=b.const('f64', FGRP_LONGRANGE_R), offset=E('pin'))
+            fb.op('JTrue', cond=b.call('ent.Unit.canUndeploy', a), offset=E('pin'))
+            if pin_kinds:
+                ak = b.cast(fb.get(a, 'kind'), 'String')
+                fb.op('JNull', reg=ak, offset=E('namp'))
+                for sk in pin_kinds:
+                    fb.op('JEq', a=b.call('String.__compare', ak, fb.dyn(fb.string(sk))), b=b.const('i32', 0), offset=E('pin'))
+            fb.op('JAlways', offset=E('namp'))
+            fb.label(E('pin'))
+            b.call('haxe.ds.ObjectMap.set', mocc, fb.dyn(a), fb.dyn(one))
+            b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(a), fb.dyn(t))
             fb.label(E('namp'))
         fb.op('Incr', dst=n)
         fb.op('Add', dst=GL, a=GL, b=life)
@@ -626,7 +649,11 @@ def build_focus(cx, helpers):
             fb.op('Add', dst=p_, a=p_, b=GL)  # unblocking a contested occupation always beats idling on a paused gauge
             fb.label(E('ncb'))
         fb.op('JSLte', a=p_, b=zero, offset=E('x'))  # the siege first: it does not matter before M falls, or the kill costs more
-        fb.op('SDiv', dst=p_, a=p_, b=ttk)  # benefit per kill second
+        fb.op('Mov', dst=rq, src=ttk)
+        fb.op('JSGte', a=rq, b=b.const('f64', FGRP_RANK_TTK_MIN), offset=E('rttk'))
+        fb.op('Mov', dst=rq, src=b.const('f64', FGRP_RANK_TTK_MIN))
+        fb.label(E('rttk'))
+        fb.op('SDiv', dst=p_, a=p_, b=rq)  # benefit per kill second (clamped >= FGRP_RANK_TTK_MIN)
         fb.op('JNotEq', a=rtg, b=xe, offset=E('nst2'))
         fb.op('Mul', dst=p_, a=p_, b=b.const('f64', FGRP_STICK_K))
         fb.label(E('nst2'))

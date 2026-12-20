@@ -41,7 +41,6 @@ longer a target; `weaten` carries moves (-1: no episode)."""
 import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _rallying
 from rules.commands import _move_to, _order_change, _take_army
 
 WFREE_T = 5  # game s: one `wfree` row per army this often
@@ -920,12 +919,11 @@ def worm_dest_open(fb, b, cx, opts, held):
 
 def build_wormheld(cx, rally=True, zone=True):
     """aimod_wormheld(army) -> true while worm-flee moved it less than WORM_HOLD s ago (map `wfled`) and a sandworm
-    (State.worms) is within WORM_NEAR of it: it waits on the rock instead of being re-ordered over the sand; also
-    while it walks to a rally point (a live P_RALLY claim, rules/rally.py / armyclaims._rallying). Never in a zone the worm can't
-    strike (_no_worm_zone). rally=False (aimod_wormonly): the worm part only, for the march skips (strike.py
-    strike_skip, common._skip_striking): a rally's armies join a contest hunt right at its commit, and skipping their
-    march there could leave them standing in Regroup. zone=False (aimod_wormnear): in a protected zone too, for micro's
-    our-hold, which then holds only a command whose target lies in a zone the worm can strike (worm_dest_open)."""
+    (State.worms) is within WORM_NEAR of it: it waits on the rock instead of being re-ordered over the sand. Never
+    holds for P_RALLY rallying (holding rallying armies blocked Resupply for 3,500+ s with 0 worms present; `rally`
+    kept as a legacy parameter for caller compatibility). Never in a zone the worm can't strike (_no_worm_zone).
+    zone=False (aimod_wormnear): in a protected zone too, for micro's our-hold, which then holds only a command whose
+    target lies in a zone the worm can strike (worm_dest_open)."""
     fb = FB(cx, [cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     ok = fb.reg(cx.t('bool'))
@@ -934,16 +932,6 @@ def build_wormheld(cx, rally=True, zone=True):
     fb.op('JNull', reg=0, offset='end')
     st = _state(fb, b, cx)
     q = fb.reg(cx.t('f64'))
-    # walking to a rally point (rules/rally.py): held too
-    if not rally:
-        fb.op('JAlways', offset='norly')
-    fb.op('Mov', dst=q, src=b.field(st, 'time'))
-    ra = b.as_a(0, 'ent.Army', 'norly')
-    _rallying(fb, b, cx, ra, q, 'rlyes', 'norly')
-    fb.label('rlyes')
-    fb.op('Bool', dst=ok, value=True)
-    fb.op('JAlways', offset='end')
-    fb.label('norly')
     # in a zone the worm can't strike (thumper-protected neighbour, main-base zone): nothing to wait for (Fremen
     # stood 60+ s at the edge of Aeg-wahad's Decoy Thumper region, out of Resupply / Defense)
     if zone:

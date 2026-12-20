@@ -22,21 +22,24 @@ from rules import bkstate as bks
 from rules.vgate import gate_site, vanilla_gate
 
 DEPLOY_ABILITY = 'DeployMainBase'
-DEPLOY_RES_SOL = 1200   # suppress DeployMainBase reservation below this Solari so early econ is never starved
-DEPLOY_RES_MIN_ARMIES = 6  # ... or below this many living combat armies so post-wipe army rebuilds are never starved
-DEPLOY_SOL = 3100       # deploy 2nd/3rd ImpBase once Solari >= 3100 (3000 cost + 100 buffer)
-DEPLOY_AU = 100         # deploy once Authority >= 100
-DEPLOY_FWD_MIN = 180    # safe staging distance from vtgt's Main Base (outside base guns 80 + margin)
-DEPLOY_FWD_MAX = 450    # preferred forward staging radius from vtgt's Main Base
-DEPLOY_TRIES = 8        # max candidate villages tried per tick if placement returns null
+DEPLOY_RES_MAP = 'dbres'        # global ObjectMap: faction -> 1.0 while DeployMainBase reserve hysteresis is active
+DEPLOY_RES_SOL = 1000.0         # start reserving DeployMainBase once Solari >= 1000 and armies >= 6
+DEPLOY_RES_MIN_ARMIES = 6       # ... minimum living combat armies to start reserving
+DEPLOY_RES_DROP_SOL = 400.0     # hysteresis drop floor: once active, only cancel below 400 Solari ...
+DEPLOY_RES_DROP_ARMIES = 4      # ... or below 4 living combat armies (or own_base_siege)
+DEPLOY_SOL = 3100               # deploy 2nd/3rd ImpBase once Solari >= 3100 (3000 cost + 100 buffer)
+DEPLOY_AU = 100                 # deploy once Authority >= 100
+DEPLOY_FWD_MIN = 180            # safe staging distance from vtgt's Main Base (outside base guns 80 + margin)
+DEPLOY_FWD_MAX = 450            # preferred forward staging radius from vtgt's Main Base
+DEPLOY_TRIES = 8                # max candidate villages tried per tick if placement returns null
 
 
 def build_deploybase_res(cx, helpers, new_ids):
-    """Wrap `AIController.reserveResources` calls inside `ResourceManager.dailyUpdate`: suppress `DeployMainBase`
-    reservations (and clear any stale one) while `sol < DEPLOY_RES_SOL` or living combat armies `<
-    DEPLOY_RES_MIN_ARMIES` so `sres=3000` does not starve early economy or post-wipe army rebuilds. Once both gates
-    pass, pass `Null` for `arg5` (timer) so the full `3000` Solari is reserved immediately instead of ramping over
-    30 days (`900s`)."""
+    """Wrap `AIController.reserveResources` calls inside `ResourceManager.dailyUpdate` with hysteresis (`dbres`):
+    start reserving once `sol >= DEPLOY_RES_SOL (1000)` and living combat armies `>= DEPLOY_RES_MIN_ARMIES (6)`;
+    once active, only cancel (`removeReservedResources`) if `sol < DEPLOY_RES_DROP_SOL (400)` or living combat
+    armies `< DEPLOY_RES_DROP_ARMIES (4)` or `own_base_siege`. While active, pass `Null` for `arg5` (timer) so
+    the full `3000` Solari is reserved immediately instead of ramping over 30 days (`900s`)."""
     du = cx.fn('logic.ai.ResourceManager.dailyUpdate')
     rr = cx.fn('logic.ai.AIController.reserveResources')
     sites = [op for op in du.ops if op.op.startswith('Call') and op.df.get('fun') is not None
@@ -61,7 +64,6 @@ def build_deploybase_res(cx, helpers, new_ids):
     fb.op('JNull', reg=fac, offset='end')
     vanilla_gate(fb, b, fac, 'end')
     sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
-    fb.op('JSLt', a=sol, b=b.const('f64', DEPLOY_RES_SOL), offset='suppress')
     arr, alen = _my_armies(fb, b, fac, 'end')  # null-safe if fac.armies is absent
     cnt = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=cnt, src=b.const('i32', 0))
@@ -71,10 +73,30 @@ def build_deploybase_res(cx, helpers, new_ids):
     fb.op('Incr', dst=cnt)
     fb.op('JAlways', offset='arm_lp')
     fb.label('arm_done')
+    dbm = _global_map(fb, b, cx, DEPLOY_RES_MAP)
+    act = b.call('haxe.ds.ObjectMap.get', dbm, fb.dyn(fac))
+    # own_base_siege cancels Base #2 saving immediately (guarded null-safe on $Game.inst.state for minimal fixtures)
+    gs = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gs, **{'global': cx.global_of('$Game')})
+    fb.op('JNull', reg=gs, offset='siege_ok')
+    gi = b.field(gs, 'inst')
+    fb.op('JNull', reg=gi, offset='siege_ok')
+    fb.op('JNull', reg=b.field(gi, 'state'), offset='siege_ok')
+    bks.own_base_siege(fb, b, cx, fac, 'suppress')
+    fb.label('siege_ok')
+    fb.op('JNotNull', reg=act, offset='active')
+    fb.op('JSLt', a=sol, b=b.const('f64', DEPLOY_RES_SOL), offset='suppress')
     fb.op('JSLt', a=cnt, b=b.const('i32', DEPLOY_RES_MIN_ARMIES), offset='suppress')
+    b.call('haxe.ds.ObjectMap.set', dbm, fb.dyn(fac), fb.dyn(b.const('f64', 1)))
+    fb.op('JAlways', offset='keep_res')
+    fb.label('active')
+    fb.op('JSLt', a=sol, b=b.const('f64', DEPLOY_RES_DROP_SOL), offset='suppress')
+    fb.op('JSLt', a=cnt, b=b.const('i32', DEPLOY_RES_DROP_ARMIES), offset='suppress')
+    fb.label('keep_res')
     fb.op('Null', dst=t_arg)
     fb.op('JAlways', offset='end')
     fb.label('suppress')
+    b.call('haxe.ds.ObjectMap.remove', dbm, fb.dyn(fac))
     rm = b.field(0, 'resourceManager')
     fb.op('JNull', reg=rm, offset='rm_done')
     b.call('logic.ai.ResourceManager.removeReservedResources', rm, 1)
@@ -293,6 +315,7 @@ def build_deploybase_exec(cx, helpers, new_ids):
         ('sol', sol), ('au', au), ('r', eri),
     ])
     fb.op('JNotEq', a=eri, b=b.const('i32', succ_idx), offset='try_lp')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac))
     fb.op('Bool', dst=done_dep, value=True)
     fb.op('JAlways', offset='end')
 

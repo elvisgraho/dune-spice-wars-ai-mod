@@ -93,7 +93,7 @@ Gear: Conscript Swordsman / Rifleman {Small Formation: -1 CP, 65% damage and hea
 | Swordsman | Live Reformation + Small Formation (Wensicia) / Supporting Tactics (else) | Live Reformation + Parrying | Supporting Tactics + Parrying |
 | Rifleman | Live Reformation + Small Formation / Supporting Tactics | Live Reformation + Supporting Tactics | Live Reformation + Supporting Tactics |
 | Incinerator | Phosphorus Mix + Exotic Compounds | Exotic Compounds + Terrifying Mask (user: several flamers stack the burn on the base; D: Exotic Compounds needs 2+ incinerators on the target, Terrifying Mask -1% damage taken per burn stack; Wide Nozzle cuts range to 0.7) | Phosphorus Mix + Terrifying Mask |
-| Artillery Drone | Long Cannons + Heavy Loads | Incendiary Ammo + Long Cannons (out-range turrets, burn) | Long Cannons + Heavy Loads |
+| Artillery Drone | Long Cannons + Heavy Loads | Long Cannons + Heavy Loads (out-range turrets 96 > 80; Incendiary Ammo uses OnDamageUnit = 0 on Main Bases) | Long Cannons + Heavy Loads |
 | Sardaukar | Battlefield Frenzy + Parrying | Battlefield Frenzy + Parrying | Parrying + Frightening Reputation |
 
 Counters: anti-air Rifleman / Drone Whistling Ammo. Burn stacks on a main base (T) are the reason incinerators belong in the Siege set (verify that structures take `Burned_Trait`).

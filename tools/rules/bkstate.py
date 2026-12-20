@@ -7,7 +7,9 @@ one try (phase 2) from its go time `GO` on. Times are game seconds (State.time).
 level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by common
 `_bk_target`) are not campaign state; only the two the campaign and the ops brain read are named here (PLAN_LEVEL,
 PLAN_ETA). The victory observation / decision maps are named below."""
-from rules.common import _age, _global_map, _log_ev, _map_val, _ratio, _state, _throttle, _uid
+import weakref
+
+from rules.common import GLOBALS, _age, _global_map, _log_ev, _map_val, _ratio, _state, _throttle, _uid
 from rules.thresholds import BC_M_R, BC_PRESS_LATE, CLAIM_TTL, CONTEST_SPD, DEF_FC_T, DEF_GATE, DEN_FRESH, LOCAL, RES_AUTHORITY
 
 # ---- per base B: the shared phase
@@ -357,35 +359,109 @@ def press_late(fb, b, cx, fac, be, army, no):
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', army, be), b=b.const('f64', BC_M_R), offset=no)
 
 
+def _gmap_id(cx, name):
+    """Global index of added ObjectMap `name` (registering its global slot without allocating function registers)."""
+    if name not in GLOBALS or GLOBALS[name][0]() is not cx.code:
+        from crashlink.core import tIndex
+        ti = tIndex()
+        ti.value = cx.t('haxe.ds.ObjectMap')
+        cx.code.global_types.append(ti)
+        GLOBALS[name] = (weakref.ref(cx.code), len(cx.code.global_types) - 1)
+    return GLOBALS[name][1]
+
+
 def march_member(fb, b, cx, army, yes, no, be=None, fac=None):
     """Jump to `yes` when `army` is a protected marcher, else to `no` (docs/AI-POLICY.md "March membership"). The record (maps
     MARCH_GO / MARCH_BASE) is bound to the army's faction (`fac`, when given), the exact base (`be`, when given; else the
-    recorded one) and the go: it holds only while that base is still an active main base, in phase 2 (the go), and its go time is the one the army was
-    admitted in. A new go, a phase change or a rebound base ends it with no timer of its own (the go's lifetime is the bound);
-    a reader that finds it ended treats the army as free, `_march_sweep` (bkcamp/shared.py) deletes it and logs why."""
-    gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, MARCH_GO), fb.dyn(army))
+    recorded one), an active level-2 campaign on that target/base (when victory state is present), and the go: it holds only
+    while that base is alive and an active main base, in phase 2 (the go), and its go time is the one the army was admitted in.
+    When the owner leaves the level-2 campaign or switches target/base, MARCH_GO / MARCH_BASE are removed immediately so
+    abandoned campaigns never permanently lock armies out of claims or Resupply; phase/go transitions leave the record for
+    `_march_sweep` (bkcamp/shared.py) to delete and log why."""
+    u = _uid('mm')
+    inv, chk_cb, chk_go = u + 'inv', u + 'cb', u + 'go'
+    get_fn = cx.fn('haxe.ds.ObjectMap.get').findex.value
+    rm_fn = cx.fn('haxe.ds.ObjectMap.remove').findex.value
+    own_fn = cx.fn('ent.Entity.get_owner').findex.value
+    mp = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    ad = fb.dyn(army)
+    gv, mb, dv = (fb.reg(cx.t('dyn')) for _ in range(3))
+    g_mg, g_mb = _gmap_id(cx, MARCH_GO), _gmap_id(cx, MARCH_BASE)
+    fb.op('GetGlobal', dst=mp, **{'global': g_mg})
+    fb.op('JNull', reg=mp, offset=no)
+    fb.op('Call2', dst=gv, fun=get_fn, arg0=mp, arg1=ad)
     fb.op('JNull', reg=gv, offset=no)
-    mb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, MARCH_BASE), fb.dyn(army))
+    fb.op('GetGlobal', dst=mp, **{'global': g_mb})
+    fb.op('JNull', reg=mp, offset=no)
+    fb.op('Call2', dst=mb, fun=get_fn, arg0=mp, arg1=ad)
     fb.op('JNull', reg=mb, offset=no)
     # a base that died (the kill, or the faction's elimination: `Structure.die`, state Dead) ends the march with no campaign pass to
     # say so: nobody runs the base's phase again, so its phase and go record would hold the army as a marcher for the rest of the match
-    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(mb, 'ent.Structure')), offset=no)
+    mbs = fb.reg(cx.t('ent.Structure'))
+    mbe = fb.reg(cx.t('ent.Entity'))
+    b1 = fb.reg(cx.t('bool'))
+    fb.op('SafeCast', dst=mbs, src=mb)
+    fb.op('Mov', dst=mbe, src=mbs)
+    fb.op('Call1', dst=b1, fun=cx.fn('ent.Entity.isDead').findex.value, arg0=mbe)
+    fb.op('JTrue', cond=b1, offset=no)
+    fb.op('Call1', dst=b1, fun=cx.fn('ent.Structure.get_isActiveMainBase').findex.value, arg0=mbs)
+    fb.op('JFalse', cond=b1, offset=no)
     if be is not None:
         fb.op('JNotEq', a=mb, b=fb.dyn(be), offset=no)
-    if fac is not None:
-        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', army), b=fac, offset=no)
-    cur = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO), mb)
-    fb.op('JNull', reg=cur, offset=no)
-    ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, PHASE), mb)
-    fb.op('JNull', reg=ph, offset=no)
+    own = fb.reg(cx.t('ent.Faction'))
     pi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=pi, src=ph)
-    fb.op('JNotEq', a=pi, b=b.const('i32', 2), offset=no)
+    c2 = b.const('i32', 2)
+    fb.op('Call1', dst=own, fun=own_fn, arg0=army)
+    if fac is not None:
+        fb.op('JNotEq', a=own, b=fac, offset=no)
+    fb.op('JNull', reg=own, offset=chk_go)
+    # Campaign membership check: when victory state (`PLAN_LEVEL`) is present for `own`, verify it is still in an active
+    # level-2 campaign targeting `mb`'s owner (and `CAMP_BASE`, when present, still matches `mb`). Leaving or switching
+    # campaigns removes MARCH_GO / MARCH_BASE immediately so abandoned marches never permanently lock units.
+    od = fb.dyn(own)
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, PLAN_LEVEL)})
+    fb.op('JNull', reg=mp, offset=chk_cb)
+    fb.op('Call2', dst=dv, fun=get_fn, arg0=mp, arg1=od)
+    fb.op('JNull', reg=dv, offset=chk_cb)
+    fb.op('SafeCast', dst=pi, src=dv)
+    fb.op('JSLt', a=pi, b=c2, offset=inv)
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, V_TGT)})
+    fb.op('JNull', reg=mp, offset=inv)
+    fb.op('Call2', dst=dv, fun=get_fn, arg0=mp, arg1=od)
+    fb.op('JNull', reg=dv, offset=inv)
+    f1, f2 = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
+    fb.op('SafeCast', dst=f1, src=dv)
+    fb.op('Call1', dst=f2, fun=own_fn, arg0=mbe)
+    fb.op('JNull', reg=f2, offset=inv)
+    fb.op('JNotEq', a=f1, b=f2, offset=inv)
+    fb.label(chk_cb)
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, CAMP_BASE)})
+    fb.op('JNull', reg=mp, offset=chk_go)
+    fb.op('Call2', dst=dv, fun=get_fn, arg0=mp, arg1=od)
+    fb.op('JNull', reg=dv, offset=chk_go)
+    fb.op('JNotEq', a=dv, b=mb, offset=inv)
+    fb.label(chk_go)
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, GO)})
+    fb.op('JNull', reg=mp, offset=no)
+    fb.op('Call2', dst=dv, fun=get_fn, arg0=mp, arg1=mb)
+    fb.op('JNull', reg=dv, offset=no)
     gq, cq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=gq, src=gv)
-    fb.op('SafeCast', dst=cq, src=cur)
+    fb.op('SafeCast', dst=cq, src=dv)
     fb.op('JNotEq', a=gq, b=cq, offset=no)
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, PHASE)})
+    fb.op('JNull', reg=mp, offset=no)
+    fb.op('Call2', dst=dv, fun=get_fn, arg0=mp, arg1=mb)
+    fb.op('JNull', reg=dv, offset=no)
+    fb.op('SafeCast', dst=pi, src=dv)
+    fb.op('JNotEq', a=pi, b=c2, offset=no)
     fb.op('JAlways', offset=yes)
+    fb.label(inv)
+    fb.op('GetGlobal', dst=mp, **{'global': g_mg})
+    fb.op('Call2', dst=b1, fun=rm_fn, arg0=mp, arg1=ad)
+    fb.op('GetGlobal', dst=mp, **{'global': g_mb})
+    fb.op('Call2', dst=b1, fun=rm_fn, arg0=mp, arg1=ad)
+    fb.op('JAlways', offset=no)
 
 
 def march_admit(fb, b, cx, helpers, army, fac, be):
@@ -442,20 +518,38 @@ def march_release(fb, b, cx, helpers, army, act, why):
 
 
 def own_base_sample(fb, b, cx, fac, t):
-    """Sample faction `fac`'s own main base once per member pass (no regen counts while it is shot: REVERSING "Base regen
-    window": a base heals only outside combat, so a drop is damage taken). While its life ratio drops, the rate is the loss
-    since the drop began over the time since (maps OWN_*); a sample that does not drop ends the loss and clears the rate:
-    the time to fall is then unknown."""
+    """Sample every active main base of faction `fac` once per member pass (`fac.mainBases`, including Corrino's 2nd/3rd
+    deployed `ImpBase`s, with `get_mainBase` fallback when absent/empty; no regen counts while shot: REVERSING "Base
+    regen window"). While a base's life ratio drops, its rate is the loss since the drop began over the time since
+    (maps OWN_* keyed per base); a sample that does not drop ends the loss and clears the rate."""
     u = _uid('obs')
+    hpl, hpt, hp0, t0, rate = (_global_map(fb, b, cx, n) for n in (OWN_HPL, OWN_HPT, OWN_HP0, OWN_T0, OWN_RATE))
+    me = fb.reg(cx.t('ent.Entity'))
+    lq, tq, dq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    mbs = b.field(fac, 'mainBases')
+    k, seen = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    fb.op('Mov', dst=seen, src=b.const('i32', 0))
+    fb.op('JNull', reg=mbs, offset=u + 'fb')
+    b.loop_head(u + 'lp')
+    fb.op('JSGte', a=k, b=b.field(mbs, 'length'), offset=u + 'fb')
+    ms = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, k), 'ent.Structure')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=ms, offset=u + 'lp')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', ms), offset=u + 'lp')
+    fb.op('Mov', dst=me, src=ms)
+    fb.op('Incr', dst=seen)
+    fb.op('JAlways', offset=u + 'do')
+    fb.label(u + 'fb')
+    fb.op('JSGt', a=seen, b=b.const('i32', 0), offset=u + 'd')
     mb = b.call('ent.Faction.get_mainBase', fac)
     fb.op('JNull', reg=mb, offset=u + 'd')
-    me = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=me, src=mb)
+    fb.op('Mov', dst=seen, src=b.const('i32', -1))
+    fb.label(u + 'do')
     hp = b.call('ent.Entity.get_lifeRatio', me)
-    hpl, hpt, hp0, t0, rate = (_global_map(fb, b, cx, n) for n in (OWN_HPL, OWN_HPT, OWN_HP0, OWN_T0, OWN_RATE))
     lv = b.call('haxe.ds.ObjectMap.get', hpl, fb.dyn(me))
     fb.op('JNull', reg=lv, offset=u + 'set')
-    lq, tq, dq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=lq, src=lv)
     fb.op('JSLt', a=hp, b=lq, offset=u + 'drop')
     for m in (hp0, t0, rate):  # not dropping: the loss ended
@@ -476,6 +570,8 @@ def own_base_sample(fb, b, cx, fac, t):
     fb.label(u + 'set')
     b.call('haxe.ds.ObjectMap.set', hpl, fb.dyn(me), fb.dyn(hp))
     b.call('haxe.ds.ObjectMap.set', hpt, fb.dyn(me), fb.dyn(t))
+    fb.op('JSLt', a=seen, b=b.const('i32', 0), offset=u + 'd')
+    fb.op('JAlways', offset=u + 'lp')
     fb.label(u + 'd')
 
 
@@ -559,48 +655,91 @@ def own_base_siege(fb, b, cx, fac, yes):
     for 2000 s with no army near: killplan 20261218-100309, the e2cc238 campaign-live leg). Reads engine state and
     sightings only, never the `own_base_sample` rate maps (written by a campaign member's sweep); leg 2 is read per
     faction every SIEGE_READ_T s (maps `sgnt` / `sgnv`). Row `sgnear` (f, th) per base per 30 s when only leg 2 holds.
-    Corrino's second base is not read (`get_mainBase` only)."""
+    Checks every active main base in `fac.mainBases` (including Corrino's 2nd/3rd deployed `ImpBase`s, with
+    `get_mainBase` fallback when absent/empty)."""
     u = _uid('obg')
     helpers = cx.helpers
+    me = fb.reg(cx.t('ent.Entity'))
+    mbs = b.field(fac, 'mainBases')
+    k, seen = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    fb.op('Mov', dst=seen, src=b.const('i32', 0))
+    fb.op('JNull', reg=mbs, offset=u + 'f1')
+    b.loop_head(u + 'l1')
+    fb.op('JSGte', a=k, b=b.field(mbs, 'length'), offset=u + 'f1')
+    ms = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, k), 'ent.Structure')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=ms, offset=u + 'l1')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', ms), offset=u + 'l1')
+    fb.op('Mov', dst=me, src=ms)
+    fb.op('Incr', dst=seen)
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', me), offset=u + 'l1')
+    fb.op('JSGt', a=b.field(me, 'lifeLostInCombat'), b=b.const('f64', 0), offset=yes)
+    fb.op('JAlways', offset=u + 'l1')
+    fb.label(u + 'f1')
+    fb.op('JSGt', a=seen, b=b.const('i32', 0), offset=u + 'c')
     mb = b.call('ent.Faction.get_mainBase', fac)
     fb.op('JNull', reg=mb, offset=u + 'n')
-    me = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=me, src=mb)
     fb.op('JFalse', cond=b.call('ent.Entity.isFighting', me), offset=u + 'c')
     fb.op('JSGt', a=b.field(me, 'lifeLostInCombat'), b=b.const('f64', 0), offset=yes)
     fb.label(u + 'c')
     t = b.field(_state(fb, b, cx), 'time')
     tm, vm = _global_map(fb, b, cx, 'sgnt'), _global_map(fb, b, cx, 'sgnv')
-    th, age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    th, mth, age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _age(fb, b, cx, tm, fac, t, u + 'rd', dst=age)
     fb.op('JSGte', a=age, b=b.const('f64', SIEGE_READ_T), offset=u + 'rd')
-    _map_val(fb, b, cx, vm, fac, u + 'rd', dst=th)
+    _map_val(fb, b, cx, vm, fac, u + 'rd', dst=mth)
     fb.op('JAlways', offset=u + 't')
     fb.label(u + 'rd')
+    fb.op('Mov', dst=mth, src=b.const('f64', 0))
+    fc, thr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    nul, atk = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('bool'))
+    fb.op('Null', dst=nul)
+    fb.op('Bool', dst=atk, value=False)
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    fb.op('Mov', dst=seen, src=b.const('i32', 0))
+    fb.op('JNull', reg=mbs, offset=u + 'f2')
+    b.loop_head(u + 'l2')
+    fb.op('JSGte', a=k, b=b.field(mbs, 'length'), offset=u + 'f2')
+    ms2 = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, k), 'ent.Structure')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=ms2, offset=u + 'l2')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', ms2), offset=u + 'l2')
+    fb.op('Mov', dst=me, src=ms2)
+    fb.op('Incr', dst=seen)
+    fb.op('JAlways', offset=u + 'ck')
+    fb.label(u + 'f2')
+    fb.op('JSGt', a=seen, b=b.const('i32', 0), offset=u + 'sv')
+    mb2 = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb2, offset=u + 'sv')
+    fb.op('Mov', dst=me, src=mb2)
+    fb.op('Mov', dst=seen, src=b.const('i32', -1))
+    fb.label(u + 'ck')
     fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=me, arg2=b.const('f64', SIEGE_NEAR_R))
     # a passing raid is not a siege: the forecast at the base (the Defense gate's measure, DEF_GATE over DEF_FC_T) must say our side
     # does not hold against what can be there; a base that holds spends as usual (killplan 20261218-112940: Smugglers' g437-470 raid
     # and 83066 at the door held its Refinery off until g613). Row `sgfc` (f, th, fc) per base per 30 s when the reading was > 0
-    fb.op('JSLte', a=th, b=b.const('f64', 0), offset=u + 'fz')
-    fc, thr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    nul, atk = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('bool'))
+    fb.op('JSLte', a=th, b=b.const('f64', 0), offset=u + 'nx')
     fb.op('Mov', dst=thr, src=th)
-    fb.op('Null', dst=nul)
-    fb.op('Bool', dst=atk, value=False)
     fb.op('CallN', dst=fc, fun=helpers['forecast'], args=[fac, me, b.const('f64', DEF_FC_T), atk, nul])
     _throttle(fb, b, cx, 'sgfr', me, 30, u + 'fy')
     _log_ev(fb, b, cx, helpers, 'sgfc', [('f', fb.get(fac, 'kind')), ('th', thr), ('fc', fc)])
     fb.label(u + 'fy')
-    fb.op('JSLt', a=fc, b=_ratio(fb, b, DEF_GATE), offset=u + 'fz')
-    fb.op('Mov', dst=th, src=b.const('f64', 0))
-    fb.label(u + 'fz')
-    b.call('haxe.ds.ObjectMap.set', tm, fb.dyn(fac), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', vm, fb.dyn(fac), fb.dyn(th))
-    fb.op('JSLte', a=th, b=b.const('f64', 0), offset=u + 'n')
-    _throttle(fb, b, cx, 'sgnr', me, 30, u + 't')
+    fb.op('JSGte', a=fc, b=_ratio(fb, b, DEF_GATE), offset=u + 'nx')
+    fb.op('JSLte', a=th, b=mth, offset=u + 'sg')
+    fb.op('Mov', dst=mth, src=th)
+    fb.label(u + 'sg')
+    _throttle(fb, b, cx, 'sgnr', me, 30, u + 'nx')
     _log_ev(fb, b, cx, helpers, 'sgnear', [('f', fb.get(fac, 'kind')), ('th', th)])
+    fb.label(u + 'nx')
+    fb.op('JSLt', a=seen, b=b.const('i32', 0), offset=u + 'sv')
+    fb.op('JAlways', offset=u + 'l2')
+    fb.label(u + 'sv')
+    b.call('haxe.ds.ObjectMap.set', tm, fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', vm, fb.dyn(fac), fb.dyn(mth))
     fb.label(u + 't')
-    fb.op('JSLte', a=th, b=b.const('f64', 0), offset=u + 'n')
+    fb.op('JSLte', a=mth, b=b.const('f64', 0), offset=u + 'n')
     fb.op('JAlways', offset=yes)
     fb.label(u + 'n')
 

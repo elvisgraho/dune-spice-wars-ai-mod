@@ -19,6 +19,7 @@ RULE_LOG_GROUP = 'opsbrain'  # stable dact source; independent of this module's 
 
 ENGAGE = 4
 SAB_R = 130  # Defense Sabotage: cast once an order army is this close to the target (turret range 80 + ~8 s)
+BREACH_R = 100  # Defense Breaches (MDefenseSabotage): tighter than BC_BREACH_R (130) so all 90 s land during active base contact
 AWAKE_HOPS = 2  # Awaken the People: on a village of the target's owner at least this many zones from our target
 OPH_T = 60   # s: `ophold` snapshot period per faction
 OPS_ABILITY = {
@@ -190,9 +191,9 @@ class Ops:
         fb.label(u + 'ok')
 
 
-def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end, *, march_ok=False):
+def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end, *, march_ok=False, rad=BC_BREACH_R):
     """Base-kill ops: loop the armies and fall through with (army, distance) of one at war with leader `bkl`, within
-    BC_BREACH_R of its base `blbe`, of its owner's current go's wave (`bcdpa` >= `bcgt`; with `march_ok=True`, also a
+    `rad` (default BC_BREACH_R) of its base `blbe`, of its owner's current go's wave (`bcdpa` >= `bcgt`; with `march_ok=True`, also a
     current-go marcher `march_member` approaching/on the ring). Jumps to `miss` when none, `end` when no armies."""
     bsa = b.field(state, 'armies')
     fb.op('JNull', reg=bsa, offset=end)
@@ -203,7 +204,7 @@ def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end, *, march_ok=F
     fb.op('JEq', a=bao, b=bkl, offset=loop)
     bdd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=bdd, src=b.call('ent.Entity.getDistTo', bax, blbe))
-    fb.op('JSGt', a=bdd, b=b.const('f64', BC_BREACH_R), offset=loop)
+    fb.op('JSGt', a=bdd, b=b.const('f64', rad), offset=loop)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, bao, bkl), offset=loop)
     if march_ok:
         u_ = _uid('bwa')
@@ -266,31 +267,18 @@ def _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state):
 
 
 def _bk_corrino_ops(fb, b, cx, o_, lst, fac, t, state):
-    """Corrino base-kill ops during PHASE == 2 (live campaign, marcher/wave within BC_BREACH_R of target Main Base):
-    MOrbitalStrike (apply.need=0 Zone, hits Main Base & defenders as wave approaches ring; opzone skips campaign armies)
-    and MInterdictionZone (apply.need=3 Village, NOT MainBase: blocks leader's nearest Airfield/village Shuttle)."""
+    """Corrino base-kill op during PHASE == 2 (live campaign, marcher/wave within BC_BREACH_R of target Main Base):
+    MInterdictionZone (apply.need=3 Village, NOT MainBase: blocks leader's nearest Airfield/village Shuttle)."""
     g = fb.try_()
     kl = _bk_target(fb, b, cx, fac, 'co_end')
     kbe = bks.camp_base(fb, b, cx, fac, kl, 'co_end')
+    miz = o_.held(lst, 'MInterdictionZone', 'co_end')
     ct = fb.reg(cx.t('f64'))
     _bk_live_go(fb, b, cx, kbe, t, ct, 'co_end')
-    cax, cd = _bk_wave_arrival(fb, b, cx, state, kl, kbe, 'co_a', 'co_end', 'co_end', march_ok=True)
-    # 1. MOrbitalStrike on Main Base zone (`apply.need = 0` Zone; cooldown `bcos` = OPS_DUR)
-    mos = o_.held(lst, 'MOrbitalStrike', 'co_iz')
-    bcos = _global_map(fb, b, cx, 'bcos')
-    _bk_cd(fb, b, bcos, kbe, t, ct, 'co_iz', 'co_osg')
-    kz = b.call('ent.Entity.get_zone', kbe)
-    fb.op('JNull', reg=kz, offset='co_iz')
-    o_.attr(kz, ATTR_OPBLOCK, 'co_iz')
-    o_.ztrait(kz, 'OrbitalStrike', 'co_iz')
-    o_.cast('MOrbitalStrike', mos, 'basekill', 'co_iz', zone=kz, extra=[('a', cax), ('d', cd)])
-    b.call('haxe.ds.ObjectMap.set', bcos, fb.dyn(kbe), fb.dyn(t))
-    fb.op('JAlways', offset='co_end')
-    # 2. MInterdictionZone on leader's reconned village nearest Main Base (prefer Airfield; `apply.need = 3` Village)
-    fb.label('co_iz')
-    miz = o_.held(lst, 'MInterdictionZone', 'co_end')
     bciz = _global_map(fb, b, cx, 'bciz')
     _bk_cd(fb, b, bciz, kbe, t, ct, 'co_end', 'co_izg')
+    _bk_wave_arrival(fb, b, cx, state, kl, kbe, 'co_a', 'co_end', 'co_end', march_ok=True)
+    # MInterdictionZone on leader's reconned village nearest Main Base (prefer Airfield; `apply.need = 3` Village)
     sts = b.cast(fb.get(kl, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset='co_end')
     iv, vve = fb.reg(cx.t('ent.Structure')), fb.reg(cx.t('ent.Entity'))
@@ -664,7 +652,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     # map only knows our coalition's casts)
     o_.ztrait(blb, 'TDefenseSabotage_MainBase', 'bk_ox')
     fb.op('Mov', dst=bkowhy, src=fb.string('noarmy'))
-    bax, bdd = _bk_wave_arrival(fb, b, cx, state, bkl, blbe, 'bk_a', 'bk_ox', 'bk_end')
+    bax, bdd = _bk_wave_arrival(fb, b, cx, state, bkl, blbe, 'bk_a', 'bk_ox', 'bk_end', rad=BREACH_R)
     o_.cast('MDefenseSabotage', mds, 'basekill', 'bk_end', struct=blb, extra=[('a', bax), ('d', bdd)])
     b.call('haxe.ds.ObjectMap.set', bcds, fb.dyn(blbe), fb.dyn(t))
     fb.op('JAlways', offset='bk_end')
@@ -1175,6 +1163,14 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
 
     # ---- 5 sieges
     g = fb.try_()
+    bk_live = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=bk_live, value=False)
+    s_bkl = _bk_target(fb, b, cx, fac, 's_nlv')
+    s_kbe = bks.camp_base(fb, b, cx, fac, s_bkl, 's_nlv')
+    s_ct = fb.reg(cx.t('f64'))
+    _bk_live_go(fb, b, cx, s_kbe, t, s_ct, 's_nlv')
+    fb.op('Bool', dst=bk_live, value=True)
+    fb.label('s_nlv')
     order_loop('s_o', 's_end', REGROUP, ACTION)
     # Smugglers: a Cease Fire on our target -> jam it (removes every op trait there; ours too: no drop of ours there)
     is_kind('Smugglers', 's_cf')
@@ -1257,20 +1253,24 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     o_.cast('MAwakePeople', maw, 'distract', 's_aw', struct=av, extra=[('tgt', se)])
     fb.op('JAlways', offset='s_cast')
     fb.label('s_aw')
-    # Defense Sabotage at Engage / Action: its turrets a large share of its side, once our armies are about to come
-    # under the guns (one within SAB_R of the target): it lasts 90 s, and cast at Engage with the armies 364-397 out
-    # it covered ~17 s of Fremen's Pillage of Qalgah (Action 73 s later; user: wrong time, match 2026-10-23 22:4x)
+    # Defense Sabotage (MGearSabotage): reserve for Main Base during live Phase 2 go (_bk_kit_sabotage);
+    # outside Phase 2, cast unconditionally in Action (ph == 5) on any turreted enemy village (cover > 0) so held
+    # ops win fights instead of rotting, and keep OPS_SAB_SHARE for early Engage (ph == 4) casts.
+    fb.op('JTrue', cond=bk_live, offset='s_o')
     fb.op('JSLt', a=ph, b=b.const('i32', ENGAGE), offset='s_o')
     order_power(mpow, SAB_R)
     fb.op('JSLte', a=mpow, b=zero, offset='s_o')
     mgs = o_.held(lst, 'MGearSabotage', 's_o')
+    o_.ztrait(z, 'TGearSabotage', 's_o')
     fb.op('CallN', dst=q, fun=cover, args=[fac, se, nul_e, fno, nul_arr])
     fb.op('JSLte', a=q, b=zero, offset='s_o')
     their_side(hpow)
+    fb.op('JEq', a=ph, b=b.const('i32', ACTION), offset='s_gs_go')
     fb.op('Mul', dst=d, a=hpow, b=_ratio(fb, b, OPS_SAB_SHARE))
     fb.op('JSLt', a=q, b=d, offset='s_o')
+    fb.label('s_gs_go')
     o_.cast('MGearSabotage', mgs, 'turrets', 's_o', zone=z, extra=[('s', se), ('T', q), ('H', hpow)])
-    fb.op('JAlways', offset='s_o')
+    fb.op('JAlways', offset='s_cast')
     fb.label('s_cast')
     fb.op('Bool', dst=casted, value=True)
     fb.label('s_end')

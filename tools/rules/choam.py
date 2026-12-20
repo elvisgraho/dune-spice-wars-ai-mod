@@ -54,6 +54,8 @@ from rules.chstake import (
 )
 
 CH_BASE_SAVE_T = 2700  # s (Day 90): pause voluntary `stake` buying while countAllMainBases() < get_mainBaseMax()
+CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
+CH_STAKE_FLOOR = 1000  # min (sol - sres - lot_cost) kept after voluntary `stake` buy (prevents draining into solgate)
 
 
 def choam_finish(fb, b, cx, fac, dst, missing):
@@ -92,7 +94,7 @@ def _pub_sol_net(fb, b, cx, fac, t, dst):
     fb.op('Mov', dst=dst, src=ema)
 
 
-def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free, d):
+def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net, free, d):
     """The one purchase verb (docs/AI-POLICY.md "CHOAM stake"), emitted in the pass for faction register `x`: when the
     faction is an AI of ours (not a human, not in VANILLA_FACTIONS) with a stake target `tgt` (CH_STAKE by kind, raised
     to CH_ROUTE_STAKE while map bkrt says its nearest finish is CHOAM) and still short of it (bonus-mode lines and the
@@ -368,12 +370,13 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.label(lmw)
     fb.op('ToInt', dst=li, src=lv)
     # ---- the budget
-    cost, keep, q, px = (fb.reg(f64) for _ in range(4))
+    cost, lcost, keep, q, px = (fb.reg(f64) for _ in range(5))
     fb.op('SDiv', dst=q, a=lv, b=tot)
     fb.op('Mul', dst=q, a=q, b=c_imp)
     fb.op('Add', dst=q, a=q, b=one)
     fb.op('Mul', dst=px, a=qb, b=q)  # the lot's average price per share
-    fb.op('Mul', dst=cost, a=lv, b=px)
+    fb.op('Mul', dst=lcost, a=lv, b=px)
+    fb.op('Mov', dst=cost, src=lcost)
     fb.op('Mov', dst=keep, src=zero)
     nk = _uid('chd')
     fb.op('JNotEq', a=bid, b=zi, offset=nk)  # the bid keeps no deficit days: the win ends the match
@@ -408,9 +411,17 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mov', dst=why, src=fb.string('base'))
     fb.op('JAlways', offset=note)
     fb.label(mb_ok)
+    # voluntary `stake` only: fill the army first (pause when free CP > CH_STAKE_CPF); never blocks block / route / bid
+    cp_ok = _uid('chcp')
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=cp_ok)
+    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_CP)),
+          b=b.const('f64', CH_STAKE_CPF), offset=cp_ok)
+    fb.op('Mov', dst=why, src=fb.string('army'))
+    fb.op('JAlways', offset=note)
+    fb.label(cp_ok)
     path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note)
     plan_stamp(fb, b, cx, x, t)   # the path is paid (or a route / bid / block): a funded stake plan
-    pool_ok, px_ok = _uid('chpo'), _uid('chpx')
+    pool_ok, px_ok, stk_ok = _uid('chpo'), _uid('chpx'), _uid('chst')
     fb.op('JSGte', a=lv, b=one, offset=pool_ok)  # an empty pool: nothing to buy, nothing called
     fb.op('Mov', dst=why, src=fb.string('pool'))
     fb.op('JAlways', offset=note)
@@ -419,12 +430,21 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mov', dst=why, src=fb.string('price'))
     fb.op('JAlways', offset=note)
     fb.label(px_ok)
-    fb.op('JSLte', a=cost, b=free, offset=buy)
+    fb.op('JSLte', a=cost, b=free, offset=stk_ok)
     fb.op('Mov', dst=why, src=fb.string('budget'))
     wrc = fb.reg(f64)
     fb.op('Sub', dst=wrc, a=cost, b=wr)
     fb.op('JSGt', a=wrc, b=free, offset=note)  # short even without the war's share: plain budget
     fb.op('Mov', dst=why, src=fb.string('war'))  # affordable but for the war's Solari
+    fb.op('JAlways', offset=note)
+    fb.label(stk_ok)
+    # voluntary `stake` only: keep sol - sres - lot_cost >= CH_STAKE_FLOOR so buying shares never drains straight into solgate
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=buy)
+    srem = fb.reg(f64)
+    fb.op('Sub', dst=srem, a=sol, b=sres)
+    fb.op('Sub', dst=srem, a=srem, b=lcost)
+    fb.op('JSGte', a=srem, b=b.const('f64', CH_STAKE_FLOOR), offset=buy)
+    fb.op('Mov', dst=why, src=fb.string('budget'))
     fb.op('JAlways', offset=note)
     fb.label(buy)
     fb.op('EnumIndex', dst=ri, value=b.call('logic.state.ChoamMarket.buyShares', market, li, x,
@@ -911,7 +931,7 @@ def build_choam_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', chop, fb.dyn(x), fb.dyn(opn))
     b.call('haxe.ds.ObjectMap.set', chsl, fb.dyn(x), fb.dyn(sol))
     _txn_rows(fb, b, cx, helpers, market, x)  # the settled transactions since the last pass (before our own buy of this pass)
-    _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free, d)  # after the stores: the next pass logs `buy`
+    _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net, free, d)  # after the stores: the next pass logs `buy`
     fb.op('JAlways', offset='ch_l')
     fb.label('end')
     fb.end_try(guard)
