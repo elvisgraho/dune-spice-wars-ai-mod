@@ -187,5 +187,233 @@ class CorrinoFocusProbeTests(unittest.TestCase):
         self.assertIn(incin, fgm)
 
 
+@unittest.skipUnless(_HAS_PROBE, 'requires work/data.original.cdb and backup/hlboot.dat')
+class AgentAssassinationSurvivalProbeTests(unittest.TestCase):
+    """Emitted-bytecode contract tests for `build_agent_kick` and `build_agent_steer` survival fixes."""
+
+    @classmethod
+    def setUpClass(cls):
+        from campaign_probe import Probe
+        cls.p = Probe.shared()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.p = None
+
+    def _run_kick(self, *, counts, detected=False, level=2, slots=2, kind='Corrino'):
+        from campaign_probe import Obj
+        from rules import bkstate as bks
+
+        p = self.p.setup('build_agent_kick')
+        cx = p.frame['cx']
+        lead = Obj(kind='Atreides')
+        us = Obj(
+            kind=kind,
+            spyManager=Obj(),
+            stateData=Obj(assassinationDetected=Obj(array=[lead] if detected else [])),
+        )
+        state = Obj(time=1200.0, factions=Obj(array=[us, lead]))
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=state))
+        p.wars = {frozenset((us, lead))}
+        p.maps[p.map_ids[bks.PLAN_LEVEL]][us] = level
+        p.maps[p.map_ids[bks.V_TGT]][us] = lead
+        p.logs = []
+        p.calls = []
+
+        counts = dict(counts)
+        agents = {}
+
+        def donor(spying, cat, faction):
+            if counts.get(cat, 0) <= 0:
+                return None
+            agents[cat] = agents.get(cat) or Obj(cat=cat)
+            return agents[cat]
+
+        def assign(agent, goal, *flags):
+            counts[agent['cat']] -= 1
+            counts[goal] = counts.get(goal, 0) + 1
+            agent['cat'] = goal
+
+        by_name = {
+            'ent.Faction.get_spyManager': lambda f: f.get('spyManager'),
+            '$HSpying.getAssignmentFromInfiltration': lambda c, f: c,
+            'logic.faction.SpyManager.getNbSlots': lambda s, a: slots,
+            'logic.faction.SpyManager.getNbAgentsAssignedOnSlot': lambda s, a: counts.get(a, 0),
+            'logic.ai.Spying.getRandomAgentInAssignment': donor,
+            'logic.faction.Agent.assign': assign,
+        }
+        p.handlers = {cx.fn(name).findex.value: fn for name, fn in by_name.items()}
+        p.regs.update({0: Obj(f=us)})
+        stop = p.run(0, {'end'})
+        self.assertEqual(stop, 'end')
+        self.assertEqual([e for e in p.logs if e.get('e') == 'trap'], [])
+        return p, counts
+
+    def _run_steer(self, *, offered, counts, levels=None, detected=False, level=2, asn_target=False, kind='Corrino'):
+        from campaign_probe import Obj
+        from rules import bkstate as bks
+
+        p = self.p.setup('build_agent_steer')
+        cx = p.frame['cx']
+        lead = Obj(kind='Atreides')
+        us = Obj(
+            kind=kind,
+            spyManager=Obj(),
+            stateData=Obj(assassinationDetected=Obj(array=[lead] if detected else [])),
+        )
+        state = Obj(time=1200.0, factions=Obj(array=[us, lead]))
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=state))
+        p.wars = {frozenset((us, lead))}
+        p.maps[p.map_ids[bks.PLAN_LEVEL]][us] = level
+        p.maps[p.map_ids[bks.V_TGT]][us] = lead
+        if asn_target:
+            p.maps[p.map_ids[bks.ASN_TARGET]][us] = lead
+        p.logs = []
+        p.calls = []
+
+        scores = {cat: 1.0 for cat in offered}
+        counts = dict(counts)
+        levels = dict(levels or {})
+        by_name = {
+            'logic.ai.$HScoring.agentAssignments': lambda ids, f: scores,
+            'haxe.ds.StringMap.exists': lambda m, k: k in m,
+            'ent.Faction.get_spyManager': lambda f: f.get('spyManager'),
+            '$HSpying.getAssignmentFromInfiltration': lambda c, f: c,
+            'logic.faction.SpyManager.getNbAgentsAssignedOnSlot': lambda s, a: counts.get(a, 0),
+            'logic.faction.SpyManager.getCurrentLevel': lambda s, a, r: levels.get(a, 0),
+            'logic.faction.SpyManager.getCurrentAgentsNb': lambda s: sum(counts.values()),
+        }
+        p.handlers = {cx.fn(name).findex.value: fn for name, fn in by_name.items()}
+        p.regs.update({0: list(offered), 1: us})
+        stop = p.run(0, {'end'})
+        self.assertEqual(stop, 'end')
+        self.assertEqual([e for e in p.logs if e.get('e') == 'trap'], [])
+        return p, scores
+
+    def test_agent_kick_never_evicts_counter_intel_when_assassination_detected(self):
+        # lchk: only ICounterIntel has spare agents -> must not be evicted
+        p1, c1 = self._run_kick(
+            counts={'ICounterIntel': 2, 'IField': 2, 'IChoam': 2, 'ISpaceGuild': 2, 'ILandsraad': 0},
+            detected=True,
+        )
+        self.assertEqual(c1['ICounterIntel'], 2)
+        self.assertEqual(c1['ILandsraad'], 0)
+        self.assertEqual([e for e in p1.logs if e.get('e') == 'agmove'], [])
+
+        # lchk: when IField has excess above its floor, evict IField and keep ICounterIntel untouched
+        p2, c2 = self._run_kick(
+            counts={'ICounterIntel': 2, 'IField': 3, 'IChoam': 2, 'ISpaceGuild': 2, 'ILandsraad': 0},
+            detected=True,
+        )
+        self.assertEqual(c2['ICounterIntel'], 2)
+        self.assertEqual(c2['IField'], 2)
+        self.assertEqual(c2['ILandsraad'], 1)
+        moves2 = [e for e in p2.logs if e.get('e') == 'agmove']
+        self.assertEqual(len(moves2), 1)
+        self.assertEqual(moves2[0]['src'], 'IField')
+
+        # gchk: Landsraad already satisfied, ISpaceGuild=0 -> must not evict ICounterIntel, may evict IChoam
+        p3, c3 = self._run_kick(
+            counts={'ICounterIntel': 2, 'IField': 2, 'IChoam': 2, 'ILandsraad': 2, 'ISpaceGuild': 0},
+            detected=True,
+        )
+        self.assertEqual(c3['ICounterIntel'], 2)
+        self.assertEqual(c3['IChoam'], 1)
+        self.assertEqual(c3['ISpaceGuild'], 1)
+        moves3 = [e for e in p3.logs if e.get('e') == 'agmove']
+        self.assertEqual(len(moves3), 1)
+        self.assertEqual(moves3[0]['src'], 'IChoam')
+
+    def test_agent_kick_evicts_counter_intel_when_no_assassination_detected(self):
+        # lchk: empty assassinationDetected -> ICounterIntel remains an eligible donor
+        p1, c1 = self._run_kick(
+            counts={'ICounterIntel': 2, 'IField': 2, 'IChoam': 2, 'ISpaceGuild': 2, 'ILandsraad': 0},
+            detected=False,
+        )
+        self.assertEqual(c1['ICounterIntel'], 1)
+        self.assertEqual(c1['ILandsraad'], 1)
+        moves1 = [e for e in p1.logs if e.get('e') == 'agmove']
+        self.assertEqual(len(moves1), 1)
+        self.assertEqual(moves1[0]['src'], 'ICounterIntel')
+
+        # gchk: empty assassinationDetected -> ICounterIntel remains an eligible guild donor
+        p2, c2 = self._run_kick(
+            counts={'ICounterIntel': 2, 'IField': 2, 'IChoam': 1, 'ILandsraad': 2, 'ISpaceGuild': 0},
+            detected=False,
+        )
+        self.assertEqual(c2['ICounterIntel'], 1)
+        self.assertEqual(c2['ISpaceGuild'], 1)
+        moves2 = [e for e in p2.logs if e.get('e') == 'agmove']
+        self.assertEqual(len(moves2), 1)
+        self.assertEqual(moves2[0]['src'], 'ICounterIntel')
+
+    def test_agent_steer_boosts_landsraad_despite_lagging_level_on_reroll(self):
+        offered = ('ILandsraad', 'ISpaceGuild', 'IField', 'ICounterIntel')
+        # During rerollAgentAssignments, assigned count drops to 0 while getCurrentLevel still lags at 2
+        p1, s1 = self._run_steer(
+            offered=offered,
+            counts={'ILandsraad': 0, 'ISpaceGuild': 0, 'IField': 0, 'ICounterIntel': 0},
+            levels={'ILandsraad': 2},
+            detected=False,
+        )
+        self.assertGreater(s1['ILandsraad'], max(v for k, v in s1.items() if k != 'ILandsraad'))
+        self.assertTrue(any(e.get('e') == 'bkland' for e in p1.logs))
+        self.assertFalse(any(e.get('e') == 'bklandx' and e.get('why') == 'have' for e in p1.logs))
+
+        # Once AG_LAND_N agents are assigned, ILandsraad is no longer boosted as kit priority
+        p2, s2 = self._run_steer(
+            offered=offered,
+            counts={'ILandsraad': 2, 'ISpaceGuild': 0, 'IField': 2, 'ICounterIntel': 0},
+            levels={'ILandsraad': 2},
+            detected=False,
+        )
+        self.assertLess(s2['ILandsraad'], s2['ISpaceGuild'])
+        self.assertTrue(any(e.get('e') == 'bklandx' and e.get('why') == 'have' for e in p2.logs))
+
+    def test_agent_steer_boosts_faction_asn_despite_lagging_level_on_reroll(self):
+        offered = ('IFaction', 'ISpaceGuild', 'IField', 'ICounterIntel')
+        _, s1 = self._run_steer(
+            offered=offered,
+            counts={'IFaction': 0, 'ISpaceGuild': 1, 'IField': 2, 'ICounterIntel': 0},
+            levels={'IFaction': 3},
+            detected=False,
+            level=0,
+            asn_target=True,
+        )
+        self.assertGreater(s1['IFaction'], max(v for k, v in s1.items() if k != 'IFaction'))
+
+        _, s2 = self._run_steer(
+            offered=offered,
+            counts={'IFaction': 3, 'ISpaceGuild': 1, 'IField': 2, 'ICounterIntel': 0},
+            levels={'IFaction': 3},
+            detected=False,
+            level=0,
+            asn_target=True,
+        )
+        self.assertLess(s2['IFaction'], s2['ISpaceGuild'])
+
+    def test_agent_steer_boosts_counter_intel_highest_during_assassination(self):
+        # Even for a kit preparer needing ILandsraad, active assassination puts ICounterIntel first
+        p1, s1 = self._run_steer(
+            offered=('ILandsraad', 'ISpaceGuild', 'IField', 'ICounterIntel'),
+            counts={'ILandsraad': 0, 'ISpaceGuild': 0, 'IField': 0, 'ICounterIntel': 0},
+            detected=True,
+        )
+        self.assertGreater(s1['ICounterIntel'], max(v for k, v in s1.items() if k != 'ICounterIntel'))
+        opags = [e for e in p1.logs if e.get('e') == 'opag']
+        self.assertEqual(len(opags), 1)
+        self.assertEqual(opags[0]['top'], 'ICounterIntel+def')
+
+        # Once ICounterIntel slots are full (no longer offered in res), ILandsraad+bk resumes top priority
+        _, s2 = self._run_steer(
+            offered=('ILandsraad', 'ISpaceGuild', 'IField'),
+            counts={'ILandsraad': 0, 'ISpaceGuild': 0, 'IField': 0, 'ICounterIntel': 3},
+            detected=True,
+        )
+        self.assertGreater(s2['ILandsraad'], max(v for k, v in s2.items() if k != 'ILandsraad'))
+
+
 if __name__ == '__main__':
     unittest.main()

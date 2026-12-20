@@ -9,6 +9,7 @@ from rules.armyclaims import _bk_target
 from rules.opsbrain.designate import kit_preparer
 from rules.opsbrain.asnrace import ASN_FAC_AGENTS
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
+from rules.opsbrain.slots import _assassination
 from rules.vgate import gate_site
 
 
@@ -35,6 +36,9 @@ AG_ASN = 10000   # ... times this for the Faction category of an assassination t
 
 
 AG_BK = 100000   # ... times this for the base-kill Landsraad pick (a tier above the opening pick; AG_W x AG_BK must fit an i32 constant)
+
+
+AG_CI = 200000   # ... times this for Counter-Intel while an enemy assassination against us is detected (above ILandsraad+bk; AG_W x AG_CI = 2e9 fits signed i32)
 
 
 AG_AUTH_N = 2   # opening: Arrakis (IField, +1 Authority per agent) first until it holds this many agents (user)
@@ -89,13 +93,18 @@ def build_agent_steer(cx, helpers, new_ids):
     # at level >= 2, once per 120 s: noslot = vanilla offered no Landsraad slot, have = ours already, notme = another
     # faction at war with the leader prepares the kit, or we are not at war with it)
     fb.label('auth')
+    # survival: while an enemy assassination against us is detected, Counter-Intel takes highest priority
+    # over campaign/opening/assassination-race boosts so rerolls and new agents fill ICounterIntel slots first
+    _assassination(fb, b, 1, 'ci_d')
+    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('ICounterIntel')), offset='ci_d')
+    b.call('haxe.ds.StringMap.set', res, fb.string('ICounterIntel'), fb.dyn(b.const('f64', AG_W * AG_CI)))
+    fb.op('Mov', dst=top, src=fb.string('ICounterIntel+def'))
+    fb.op('JAlways', offset='agl')
+    fb.label('ci_d')
     bgaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
     bgaf_a = [a_.value for a_ in cx.code.types[bgaf.type.value].definition.args]
-    bgcl = cx.fn('logic.faction.SpyManager.getCurrentLevel')
-    bgcl_a = [a_.value for a_ in cx.code.types[bgcl.type.value].definition.args]
-    btn, brn = fb.reg(bgaf_a[1]), fb.reg(bgcl_a[2])
+    btn = fb.reg(bgaf_a[1])
     fb.op('Null', dst=btn)
-    fb.op('Null', dst=brn)
     bkwhy = fb.reg(cx.t('String'))
     fb.op('Mov', dst=bkwhy, src=fb.string('noslot'))
     bkl = _bk_target(fb, b, cx, 1, 'bkl_d')
@@ -110,10 +119,9 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('Call2', dst=basg, fun=bgaf.findex.value, arg0=fb.string('ILandsraad'), arg1=btn)
     bspm = b.call('ent.Faction.get_spyManager', 1)
     fb.op('JNull', reg=bspm, offset='bkl_d')
-    bmy = fb.reg(cx.t('i32'))
-    fb.op('Call3', dst=bmy, fun=bgcl.findex.value, arg0=bspm, arg1=basg, arg2=brn)
+    bmy = b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', bspm, basg)
     fb.op('Mov', dst=bkwhy, src=fb.string('have'))
-    fb.op('JSGte', a=bmy, b=b.const('i32', 2), offset='bkl_x')  # ours already
+    fb.op('JSGte', a=bmy, b=b.const('i32', AG_LAND_N), offset='bkl_x')  # ours already
     fb.op('Mov', dst=bkwhy, src=fb.string('notme'))
     kit_preparer(fb, b, cx, _state(fb, b, cx), 1, bkl, 'bkl_x')
     b.call('haxe.ds.StringMap.set', res, fb.string('ILandsraad'), fb.dyn(b.const('f64', AG_W * AG_BK)))
@@ -159,14 +167,10 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('JNull', reg=ar_spm, offset='ar_d')
     ar_nul = fb.reg(cx.code.types[ar_gaf.type.value].definition.args[1].value)
     fb.op('Null', dst=ar_nul)
-    ar_cl = cx.fn('logic.faction.SpyManager.getCurrentLevel')
-    ar_rn = fb.reg(cx.code.types[ar_cl.type.value].definition.args[2].value)
-    fb.op('Null', dst=ar_rn)
     ar_fa = fb.reg(cx.code.types[ar_gaf.type.value].definition.ret.value)
     fb.op('Call2', dst=ar_fa, fun=ar_gaf.findex.value, arg0=fb.string('IFaction'), arg1=ar_t)
-    ar_lv = fb.reg(cx.t('i32'))
-    fb.op('Call3', dst=ar_lv, fun=ar_cl.findex.value, arg0=ar_spm, arg1=ar_fa, arg2=ar_rn)
-    fb.op('JSGte', a=ar_lv, b=b.const('i32', ASN_FAC_AGENTS), offset='ar_d')
+    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', ar_spm, ar_fa),
+          b=b.const('i32', ASN_FAC_AGENTS), offset='ar_d')
     ar_k = b.cast(fb.get(1, 'kind'), 'String')
     fb.op('JNull', reg=ar_k, offset='ar_go')
     fb.op('JNotEq', a=b.call('String.__compare', ar_k, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0), offset='ar_go')
@@ -314,6 +318,11 @@ def build_agent_kick(cx, helpers, new_ids):
     fb.op('JSGte', a=have, b=want, offset='gchk')  # the level's target follows the agent count (the level itself climbs ~1 per 150-300 s): enough already
     for cat, floor in AG_DONORS:
         nx = _uid('kd')
+        if cat == 'ICounterIntel':
+            ci_ok = _uid('kci')
+            _assassination(fb, b, fac, ci_ok)
+            fb.op('JAlways', offset=nx)
+            fb.label(ci_ok)
         dn = fb.reg(gaf_r)
         fb.op('Call2', dst=dn, fun=gaf.findex.value, arg0=fb.string(cat), arg1=tn)
         fb.op('JSLte', a=b.call(nb_on, spm, dn), b=b.const('i32', floor), offset=nx)  # it keeps its floor
@@ -340,6 +349,11 @@ def build_agent_kick(cx, helpers, new_ids):
     fb.op('JSGte', a=ghave, b=b.const('i32', AG_GUILD_N), offset='end')
     for cat, floor in AG_GUILD_DONORS:
         nx = _uid('kgd')
+        if cat == 'ICounterIntel':
+            ci_ok = _uid('kgci')
+            _assassination(fb, b, fac, ci_ok)
+            fb.op('JAlways', offset=nx)
+            fb.label(ci_ok)
         dn = fb.reg(gaf_r)
         fb.op('Call2', dst=dn, fun=gaf.findex.value, arg0=fb.string(cat), arg1=tn)
         fb.op('JSLte', a=b.call(nb_on, spm, dn), b=b.const('i32', floor), offset=nx)

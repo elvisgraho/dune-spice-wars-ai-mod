@@ -130,7 +130,8 @@ class RoutesRawTests(unittest.TestCase):
 
 class ProactiveBaseKillVictoryTests(unittest.TestCase):
     def _run_victory(self, *, us, others, bkenr, bkl=None, bke=None, bkd=None, bkrt=None,
-                     prev_bkv=None, prev_vtgt=None, prev_vobj=None, fpow=None, now=100.0):
+                     prev_bkv=None, prev_vtgt=None, prev_vobj=None, prev_vdid=None,
+                     p_post=None, pm_post=None, fpow=None, now=100.0):
         p = _fresh()
         state = Obj(time=now, factions=Arr([us, *others]))
         p.setup('build_victory_tick')
@@ -153,6 +154,12 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
             p.maps[ids[bks.V_TGT]][us] = prev_vtgt
         if prev_vobj is not None:
             p.maps[ids[bks.V_RESP]][us] = prev_vobj
+        if prev_vdid is not None:
+            p.maps[ids[bks.V_DID]][us] = prev_vdid
+        if p_post is not None:
+            p.maps[ids[bks.P_POST]][us] = p_post
+        if pm_post is not None:
+            p.maps[ids[bks.PM_POST]][us] = pm_post
         by_name = {
             'ent.Faction.get_mainBase': lambda f: f.get('mainBase'),
             'ent.Faction.getResource': lambda f, i: f.get('h', 0.0),
@@ -172,7 +179,7 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
         resp, lvl, tgt, tg2 = self._run_victory(
             us=us0, others=[e1, e2], bkenr=0, bkl=us0, bke={us0: 5.0, e1: 1.0}, bkd={e1: 1.0}, bkrt={e1: 'heg'})
         self.assertEqual((resp, lvl, tgt, tg2), ('none', 0, None, None))
-        # >= 8 armies -> selects weakest enemy e1 at bkv=2 even when us would be `lead` or e1 > 30k Hegemony; vtg2 unset
+        # >= 8 armies -> selects nearest enemy e1 at bkv=2 even when us would be `lead` or e1 > 30k Hegemony; vtg2 unset
         us8 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=36000.0, armies=_armies(8))
         resp, lvl, tgt, tg2 = self._run_victory(
             us=us8, others=[e1, e2], bkenr=0, bkl=e2, bke={us8: 5.0, e1: 1.0, e2: 2.0}, bkd={e1: 1.0, e2: 2.0}, bkrt={e2: 'heg'})
@@ -202,6 +209,85 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
         self.assertEqual(
             self._run_victory(us=us8, others=[e1, e2], bkenr=7, bkl=us8, bke={us8: 25.0}, bkd={us8: 24.0}, bkrt={us8: 'heg'})[:3],
             ('intervene', 2, e2))
+
+    def test_distance_first_and_multi_base_selection(self):
+        near = Obj(kind='Harkonnen', mainBase=Obj(posx=416.0, posy=0.0, mainBase=True), h=14000.0, pw=500.0)
+        far = Obj(kind='Smugglers', mainBase=Obj(posx=951.0, posy=0.0, mainBase=True), h=10000.0, pw=100.0)
+        # Closer stronger neighbor beats weaker cross-map enemy (fallback to get_mainBase when mainBases is absent)
+        us = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0, armies=_armies(8))
+        self.assertEqual(self._run_victory(us=us, others=[far, near], bkenr=0)[:3], ('intervene', 2, near))
+        # Equal distance breaks ties by lowest fog-visible fpow
+        eq_hi = Obj(kind='Harkonnen', mainBase=Obj(posx=400.0, posy=0.0, mainBase=True), h=12000.0, pw=500.0)
+        eq_lo = Obj(kind='Smugglers', mainBase=Obj(posx=-400.0, posy=0.0, mainBase=True), h=12000.0, pw=100.0)
+        self.assertEqual(self._run_victory(us=us, others=[eq_hi, eq_lo], bkenr=0)[:3], ('intervene', 2, eq_lo))
+        # Multi-base (_base_dist): 2nd active ImpBase near `far` makes `far` closer (101 vs 416)
+        mb1 = Obj(posx=0.0, posy=0.0, mainBase=True)
+        mb2 = Obj(posx=850.0, posy=0.0, mainBase=True)
+        us_2b = Obj(kind='Corrino', mainBase=mb1, mainBases=Arr([mb1, mb2]), h=12000.0, armies=_armies(8))
+        self.assertEqual(self._run_victory(us=us_2b, others=[near, far], bkenr=0)[:3], ('intervene', 2, far))
+        # Inactive 2nd base is ignored by _base_dist -> picks `near`
+        mb2_off = Obj(posx=850.0, posy=0.0, mainBase=False)
+        us_1a = Obj(kind='Corrino', mainBase=mb1, mainBases=Arr([mb1, mb2_off]), h=12000.0, armies=_armies(8))
+        self.assertEqual(self._run_victory(us=us_1a, others=[near, far], bkenr=0)[:3], ('intervene', 2, near))
+
+    def test_active_assassination_override_and_vp_close_finish(self):
+        e1 = Obj(kind='Smugglers', mainBase=Obj(posx=100.0, posy=0.0, mainBase=True, life=1.0), h=10000.0, pw=100.0)
+        att = Obj(kind='Harkonnen', mainBase=Obj(posx=900.0, posy=0.0, mainBase=True, life=1.0), h=12000.0, pw=500.0)
+        # Detected assassin overrides undamaged sticky incumbent even at PROACTIVE_KEEP (5 armies)
+        us5 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0, armies=_armies(5),
+                  stateData=Obj(assassinationDetected=Arr([att])))
+        self.assertEqual(
+            self._run_victory(us=us5, others=[e1, att], bkenr=0, prev_bkv=2, prev_vtgt=e1, prev_vobj='intervene')[:3],
+            ('intervene', 2, att))
+        # Fresh pick also immediately targets detected assassin over closer enemy
+        us8 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0, armies=_armies(8),
+                  stateData=Obj(assassinationDetected=Arr([att])))
+        self.assertEqual(self._run_victory(us=us8, others=[e1, att], bkenr=0)[:3], ('intervene', 2, att))
+        # Heavily damaged sticky incumbent (lifeRatio <= VP_CLOSE = 0.25) finishes the kill instead of switching
+        e1['mainBase']['life'] = 0.20
+        self.assertEqual(
+            self._run_victory(us=us5, others=[e1, att], bkenr=0, prev_bkv=2, prev_vtgt=e1, prev_vobj='intervene')[:3],
+            ('intervene', 2, e1))
+        # Eliminated assassin or self-entry does not override sticky incumbent
+        e1['mainBase']['life'] = 1.0
+        dead_att = Obj(kind='Harkonnen', mainBase=None, h=12000.0, pw=100.0)
+        us5_dead = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0, armies=_armies(5),
+                       stateData=Obj(assassinationDetected=Arr([dead_att])))
+        self.assertEqual(
+            self._run_victory(us=us5_dead, others=[e1, dead_att], bkenr=0,
+                              prev_bkv=2, prev_vtgt=e1, prev_vobj='intervene')[:3],
+            ('intervene', 2, e1))
+
+    def test_gfar_stall_breaker_on_sticky_incumbent(self):
+        far = Obj(kind='Smugglers', mainBase=Obj(posx=951.0, posy=0.0, mainBase=True, life=1.0), h=10000.0, pw=100.0)
+        near = Obj(kind='Harkonnen', mainBase=Obj(posx=416.0, posy=0.0, mainBase=True, life=1.0), h=12000.0, pw=500.0)
+        us8 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0, armies=_armies(8))
+        # Undamaged sticky target + >= 300s + P_POST > 0 + PM_POST <= 0 -> breaks sticky and picks closer neighbor
+        self.assertEqual(
+            self._run_victory(us=us8, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
+                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0)[:3],
+            ('intervene', 2, near))
+        # Under 300s -> stays sticky
+        self.assertEqual(
+            self._run_victory(us=us8, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
+                              prev_vobj='intervene', prev_vdid=100, now=399.0, p_post=800.0, pm_post=0.0)[:3],
+            ('intervene', 2, far))
+        # Reachable force present (PM_POST > 0) -> stays sticky
+        self.assertEqual(
+            self._run_victory(us=us8, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
+                              prev_vobj='intervene', prev_vdid=100, now=500.0, p_post=800.0, pm_post=150.0)[:3],
+            ('intervene', 2, far))
+        # Missing or zero P_POST -> stays sticky
+        self.assertEqual(
+            self._run_victory(us=us8, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
+                              prev_vobj='intervene', prev_vdid=100, now=500.0, p_post=0.0, pm_post=0.0)[:3],
+            ('intervene', 2, far))
+        # Damaged target (lifeRatio <= 0.95) -> stays sticky even with PM_POST == 0 after 300s
+        far['mainBase']['life'] = 0.90
+        self.assertEqual(
+            self._run_victory(us=us8, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
+                              prev_vobj='intervene', prev_vdid=100, now=500.0, p_post=800.0, pm_post=0.0)[:3],
+            ('intervene', 2, far))
 
     def test_non_heg_press_launches_when_ready_and_strike_fits(self):
         lead = Obj(kind='Atreides', mainBase=Obj(posx=100.0, posy=0.0, mainBase=True), h=18000.0, pw=200.0)
