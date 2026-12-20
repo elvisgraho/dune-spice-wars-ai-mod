@@ -63,12 +63,11 @@ def _emit_da(fb, b, cx, dd, dg, label):
 
 
 
-def _emit_go(c):
-    """The go: re-claims, the strike point, gather / approach, the foothold hold, the strike commit."""
-    (_ours_claimed, b, bcgo, bcmc, be, cx, dd, dg, fac, fb, free, gm, helpers, j, ld, mlen, mm_, mn, my, n, ok,
-     orders, pw, q, st, stg, t, zero,) = _take(c, '_ours_claimed b bcgo bcmc be cx dd dg fac fb free gm helpers j ld mlen mm_ mn my n ok orders pw q '
-        'st stg t zero')
-    fb.label('go')
+def _emit_go_claim_renewal(c):
+    """Opening claim-renewal loop of the go: keep campaign armies within the staging radius claimed through `gcd`.
+    Returns `(gcr, gca)` so `_emit_go` keeps the radius register `gcr` and exposes `gca` in its frame for probes."""
+    (_ours_claimed, b, bcmc, be, cx, fac, fb, free, helpers, mlen, my, ok, orders, stg, t) = _take(
+        c, '_ours_claimed b bcmc be cx fac fb free helpers mlen my ok orders stg t')
     # every pass of the go, before anything else: our armies in the campaign area (within BC_MUSTER_R of the base,
     # or no farther from it than our staging structure + 200) that are free or still hold our claim are claimed
     # P_RALLY again (a supporter waiting on its running fight returned early and its other armies' claims lapsed
@@ -100,6 +99,16 @@ def _emit_go(c):
     _claim_member(fb, b, cx, helpers, bcmc, gca, t, 'gcl', march=(fac, be))  # a marcher renews at the assault's priority, every other at the rally's
     fb.op('JAlways', offset='gcl')
     fb.label('gcd')
+    return gcr, gca
+
+
+def _emit_go(c):
+    """The go: re-claims, the strike point, gather / approach, the foothold hold, the strike commit."""
+    (b, bcgo, bcmc, be, cx, dd, dg, fac, fb, gm, helpers, j, ld, mlen, mm_, mn, my, n,
+     orders, pw, q, st, stg, t, zero,) = _take(c, 'b bcgo bcmc be cx dd dg fac fb gm helpers j ld mlen mm_ mn my n orders pw q '
+        'st stg t zero')
+    fb.label('go')
+    gcr, gca = _emit_go_claim_renewal(c)  # noqa: F841  (gca kept in _emit_go frame for campaign_probe)
     gv = b.call('haxe.ds.ObjectMap.get', bcgo, fb.dyn(be))
     fb.op('JNull', reg=gv, offset='end')
     gt = fb.reg(cx.t('f64'))
