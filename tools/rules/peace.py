@@ -29,9 +29,28 @@ siege on it, another faction is still publicly at war with it and its real finis
 """
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import vanilla_gate
-from rules.bkstate import REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP
+from rules.bkstate import REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, PHASE, V_TGT, camp_base, plan_level_below
 from rules.pairs import _pair_map, _reasons, invalid_reason, propose, _pact_quote, ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE
 from rules.peacepledge import emit_peace_preapproved
+
+
+def _active_bk_campaign(fb, b, cx, fac, sender, yes):
+    """Jump to `yes` when `fac` has an active base-kill campaign against `sender` (plan level >= 2, `vtgt == sender`,
+    bound/main base in `PHASE >= 1`: muster, go, or regroup); else fall through. Because `bkcamp` issues direct
+    `doAction` commands (orderless), `psh` is always null for it."""
+    no = _uid('abk')
+    plan_level_below(fb, b, cx, fac, 2, no)
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=tv, offset=no)
+    fb.op('JNotEq', a=b.cast(tv, 'ent.Faction'), b=sender, offset=no)
+    be = camp_base(fb, b, cx, fac, sender, no)
+    fb.op('JNull', reg=be, offset=no)
+    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, PHASE), fb.dyn(be))
+    fb.op('JNull', reg=phv, offset=no)
+    phi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=phi, src=phv)
+    fb.op('JSGte', a=phi, b=b.const('i32', 1), offset=yes)
+    fb.label(no)
 
 
 def build_peace_gate(cx, helpers, stance, new_ids):
@@ -132,6 +151,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         the line where the game is decided by the push on it (the win is at 30k and a leader that late climbs by taxes and villages
         whatever a days forecast reads), so no member leaves a live push on it. Else jump to `nogo`."""
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), offset=nogo)
+        _active_bk_campaign(fb, b, cx, fac, sender, nogo)
         fb.op('JSGte', a=b.call('ent.Faction.getResource', sender, b.const('i32', 7)), b=b.const('f64', LATE_HEG * LATE_KEEP),
               offset=nogo)
         ld = fb.reg(cx.t('f64'))
@@ -192,8 +212,15 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=sender)
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset='not_leader')
     # the defensive exception first (the module doc: every offer while one of our structures is besieged goes to vanilla,
-    # peace may be what saves it): the stance records the besieged structure (pair map `pbs`) before it returns
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender)), offset='end')
+    # peace may be what saves it): the stance records the besieged structure (pair map `pbs`) before it returns.
+    # During an active base-kill campaign (phase >= 1) against `sender`, only a siege on our own MAIN BASE delegates to
+    # vanilla — a minor village raid must not let the target buy peace and abort a live Main Base assault.
+    pbsv = b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender))
+    fb.op('JNull', reg=pbsv, offset='l_npbs')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', b.cast(pbsv, 'ent.Structure')), offset='end')
+    _active_bk_campaign(fb, b, cx, fac, sender, 'l_npbs')
+    fb.op('JAlways', offset='end')
+    fb.label('l_npbs')
     # the besieged leader's break: exactly its pact, while we hold no siege on it, the coalition goes on without us and it
     # is no threat by its days (`peel`); everything else of the leader's is refused
     peel('lrefuse')

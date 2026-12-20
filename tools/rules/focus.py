@@ -45,6 +45,41 @@ BIG = 1000000000  # "never": a time no estimate reaches
 FK = ('t0', 'l0', 'lp', 'tp', 'hit', 'bl', 'bt', 'bq', 'bs')  # per-faction per-structure f64 state (maps `fk<name>`); `fktg` / `fkbn`: entities
 
 
+def struct_amp_units():
+    """Unit ids whose trait applies a damage-received amplifier to any fight target (including structures):
+    attribute `Unit_FightTarget_OnDamage_ApplyTTrait` (not `OnDamageUnit`) whose target/chained trait grants
+    positive `Entity_DamageReceived_ARatio` (data-derived from game_rows; vanilla: {'C_Special'})."""
+    units = {u['id']: u for u in game_rows('unit', False)}
+    traits = {t['id']: t for t in game_rows('trait', False)}
+
+    def amplifies(tid, seen=None):
+        seen = set() if seen is None else seen
+        if not tid or tid in seen or tid not in traits:
+            return False
+        seen.add(tid)
+        for a in traits[tid].get('attributes') or []:
+            if a.get('ref') == 'Entity_DamageReceived_ARatio' and (a.get('val') or 0) > 0:
+                return True
+            sub = (a.get('target') or {}).get('trait')
+            if sub and amplifies(sub, seen):
+                return True
+        return False
+
+    out = set()
+    for uid, u in units.items():
+        x, seen_u = u, set()
+        while x is not None and x['id'] not in seen_u:
+            seen_u.add(x['id'])
+            for te in x.get('traits') or []:
+                tr = traits.get(te.get('ref')) or {}
+                for a in tr.get('attributes') or []:
+                    if a.get('ref') == 'Unit_FightTarget_OnDamage_ApplyTTrait':
+                        if amplifies((a.get('target') or {}).get('trait')):
+                            out.add(uid)
+            x = units.get(x.get('inherits'))
+    return out
+
+
 def _newmap(fb, b, cx):
     """A fresh local haxe.ds.ObjectMap."""
     r = fb.reg(cx.t('haxe.ds.ObjectMap'))
@@ -149,6 +184,8 @@ def build_focus(cx, helpers):
     fb.op('JAlways', offset='p0')
     fb.label('p0d')
 
+    amp_kinds = sorted(struct_amp_units())
+
     def group(tag, units, M, order):
         """One group of our armies `units` (an ArrayObj of ent.Army) on structure `M`; `order`: its AIOrder or None (the campaign)."""
         u = _uid('fg' + tag)
@@ -246,6 +283,20 @@ def build_focus(cx, helpers):
             fb.op('Mov', dst=keep_fd, src=dmM)
             fb.op('Mov', dst=keep_f, src=a)
             fb.label(E('nocc'))
+        elif amp_kinds:
+            # Keep structure-amplifying units (e.g. Corrino Incinerators stacking Burned_Trait on the Main Base)
+            # locked on M during base-kill attacks: mark mocc (skipped by the detachment pool at E('y')) and fgm
+            # (so micro refuses ArmyFight even when no non-amplifier remains) without distorting SD, Tb, or obS.
+            ak = b.cast(fb.get(a, 'kind'), 'String')
+            fb.op('JNull', reg=ak, offset=E('namp'))
+            for sk in amp_kinds:
+                nx_sk = _uid('fga')
+                fb.op('JNotEq', a=b.call('String.__compare', ak, fb.dyn(fb.string(sk))), b=b.const('i32', 0), offset=nx_sk)
+                b.call('haxe.ds.ObjectMap.set', mocc, fb.dyn(a), fb.dyn(one))
+                b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(a), fb.dyn(t))
+                fb.op('JAlways', offset=E('namp'))
+                fb.label(nx_sk)
+            fb.label(E('namp'))
         fb.op('Incr', dst=n)
         fb.op('Add', dst=GL, a=GL, b=life)
         fb.op('Mul', dst=arm, a=arm, b=life)

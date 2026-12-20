@@ -158,6 +158,7 @@ ROUTE_CHOAM = 'bkdc'   # faction -> days to its CHOAM finish (absent: route off 
 ROUTE_GOV = 'bkdg'     # faction -> days left on its Governor countdown (absent: route off or not the charter owner)
 ROUTE_NAME = 'bkrt'    # faction -> the route of REAL_ETA: "heg" / "choam" / "gov" / "none"
 ROUTES_ON = 'bken'     # State -> bit mask of the enabled routes (1 heg, 2 choam, 4 gov), Game.isVictoryAvailable
+ROUTES_RAW = 'bkenr'   # State -> raw pre-fallback bit mask (0..7) of Game.isVictoryAvailable (0 = Domination-only)
 SOON = 'bkn'           # State -> the faction with the nearest real finish (consensus leader or not)
 SOON_D = 'bkns'        # State -> its days
 # the faction's own victory decision (rules/victory.py): response, target, fallback, next review, what it still needs

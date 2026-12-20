@@ -15,6 +15,7 @@ already holding the kit keeps the role. Each member checks only itself against t
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.vgate import vanilla_gate
 
 
 def land_level(fb, b, cx, fac):
@@ -130,6 +131,7 @@ def kit_preparer(fb, b, cx, state, fac, bkl, no):
     fb.op('JNull', reg=f, offset=u)
     fb.op('JEq', a=f, b=bkl, offset=u)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, f, bkl), offset=u)
+    vanilla_gate(fb, b, f, u)  # vanilla factions do not run our opsbrain and must not win kit-preparer ties
     fb.op('Mov', dst=tr, src=b.const('i32', 0))
     for name, rank in ((bks.LAND_L2, 1), (bks.KIT_BREACH, 2)):
         nx = _uid('kpn')

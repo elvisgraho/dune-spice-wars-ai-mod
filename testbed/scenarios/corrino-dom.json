@@ -1,0 +1,52 @@
+{
+  "_doc": "Corrino base-kill 1v3: modded Corrino (slot 0, Medium AI constants after `ai true`, no Insane cheat bonus) against three vanilla Insane AIs (Atreides, Harkonnen, Smugglers via VANILLA_FACTIONS). Real game start with ALL victories enabled (Hegemony, Political, Economy + Domination/Assassination) so vanilla Insane AIs can win any way while we test Corrino reliably winning via 1-by-1 base kills.",
+  "startResources": {},
+  "armies": {},
+  "factions": [
+    "Corrino",
+    "Atreides",
+    "Harkonnen",
+    "Smugglers"
+  ],
+  "humanSlot": 0,
+  "mapCells": 130,
+  "noFog": false,
+  "macros": {
+    "O": [
+      "seed 5705907",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "info"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "constants": {},
+  "lateMinutes": 0,
+  "speed": 8,
+  "grantDevelopments": {},
+  "allowVictories": [
+    "Hegemony",
+    "Political",
+    "Economy"
+  ],
+  "switches": {
+    "VANILLA_FACTIONS": [
+      "Atreides",
+      "Harkonnen",
+      "Smugglers"
+    ]
+  }
+}

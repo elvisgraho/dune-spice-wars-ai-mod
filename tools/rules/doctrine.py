@@ -194,8 +194,13 @@ def parse_armory(path=DOCS / 'ARMORY-OPS.md'):
         row, bad = {}, False
         for s, cell in zip(SETS, cells[1:4]):
             ids = []
-            for g in re.sub(r'\(.*?\)', '', cell).replace('*', '').split('+'):
-                g = g.strip().lower()
+            # Strip parenthetical notes except `(else)` so `/` alternatives can prefer the fallback branch
+            # without splitting on `+` inside prose notes (e.g. `2+ incinerators`, `early: Stealth + Endocrine`).
+            for raw in re.sub(r'\((?!\s*else\s*\))[^()]*\)', '', cell).replace('*', '').split('+'):
+                if '/' in raw:
+                    alts = raw.split('/')
+                    raw = next((a for a in alts if re.search(r'\(\s*else\s*\)', a, re.I)), alts[-1])
+                g = re.sub(r'\(.*?\)', '', raw).strip().lower()
                 hit = [v for k, v in opts.items() if k == g] or [v for k, v in opts.items() if g and (g in k or k in g)]
                 if not hit:
                     if not _modded():

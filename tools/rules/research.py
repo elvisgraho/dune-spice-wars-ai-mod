@@ -78,7 +78,7 @@ last pick (maps `rrpk` / `rrsv`, written at every pick call, not only on a chang
 from collections import namedtuple
 
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
-from rules.bkstate import DAY, REAL_ETA, ROUTE_NAME, V_RESP, own_base_siege, plan_level_below
+from rules.bkstate import DAY, ETA_MAX, REAL_ETA, ROUTE_NAME, V_RESP, own_base_siege, plan_level_below
 from rules.common import _age, _global_map, _log_ev, _map_val, _ratio, _state, _uid
 from rules.annexstamp import auth_bound
 from rules.armyclaims import _bk_target
@@ -91,6 +91,7 @@ from rules.victory import VK_RAW
 from rules.vgate import gate_site
 
 BONUS = 'Unit_DamageVsMainBases_ARatio'
+EQUIP_SLOT = 'Unlock_EquipmentSlot'   # 2nd equipment slot (val > 0 skips SurvivalTraining val=0): ImperialCommand / ArmyLogistics / WaterBatteries / IndustrialScavenging / StalwartAlliance / BloodCommand
 Key = namedtuple('Key', 'kind ref res', defaults=(None,))
 ANNEX_COST = 'Outpost_NumberCost_MRatio'   # Outpost Logistics: the owned-village term of every Annex cost x0.7
 ANNEX_ALL = 'Faction_Outpost_Cost_MRatio'   # Local Dialect Studies (T0, not replaced for Atreides): every Annex cost x0.85
@@ -101,7 +102,8 @@ KNOW = 'TRes_ProdPerVillageOwned_Flat'   # Lay of the Land: +0.5 Knowledge per o
 KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST), Key('effect', ANNEX_ALL), Key('effect', ANNEX_PEACE),
         Key('unlock', PASSIVE_BUILDING), Key('unlock', COMMAND_POST),
         Key('effect', KNOW, 'Knowledge'), Key('dev', 'HighCommand'),
-        Key('dev', 'AegisoftheUnderworld'), Key('dev', 'StructuredWarehouses'))   # every key a request may carry (index = the stored key id)
+        Key('dev', 'AegisoftheUnderworld'), Key('dev', 'StructuredWarehouses'),
+        Key('effect', EQUIP_SLOT))   # every key a request may carry (index = the stored key id)
 GROW_ORDER = (2, 6, 1, 3)   # the grow owner's keys in the order it asks for them (cheapest tier first, Knowledge before the owned-village Annex term); see `_grow_key`
 GROW_EXTRA = {'Smugglers': (8,)}   # per faction, after GROW_ORDER: Illicit Methods (key 8, the `dev` slot of Outpost Logistics: Pillaged +100% x 0, +1 Arrakis agent slot = Authority)
 OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap', 'choam')   # every owner (bit 1 << index in the `req` mask)
@@ -442,15 +444,19 @@ def _cap_request(fb, b, cx, fac, now, res):
     fb.label(done)
 
 
-def _campaign_request(fb, b, cx, fac, now, gain):
-    """The campaign owner: plan level 2 against a leader with a real finish ETA -> request Siege Incentives by the
-    leader's finish less the kill time; else withdraw."""
-    wd, done, dl_ok = _uid('rcw'), _uid('rcd'), _uid('rck')
+def _campaign_request(fb, b, cx, fac, now, gain, res):
+    """The campaign owner: plan level 2 against a target -> ladder 2nd equipment slot (`KEYS[10]`) before Siege
+    Incentives (`KEYS[0]`). When the target has a finite real finish ETA (`REAL_ETA < ETA_MAX`), deadline is that
+    finish less kill time / gain; when absent or `>= ETA_MAX` (Domination-only / proactive kill), deadline is 0 (none).
+    Withdraws below level 2 or with no target."""
+    wd, done, dl_ok, post = _uid('rcw'), _uid('rcd'), _uid('rck'), _uid('rcp')
     plan_level_below(fb, b, cx, fac, 2, wd)
     ld = _bk_target(fb, b, cx, fac, wd)
-    days = _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), ld, wd)
     dl = fb.reg(cx.t('f64'))
-    kd = _map_val(fb, b, cx, _global_map(fb, b, cx, VK_RAW), fac, wd)  # rules/victory.py: the kill days it needs now
+    fb.op('Mov', dst=dl, src=b.const('f64', 0))   # 0: no deadline (proactive / Domination-only campaign)
+    days = _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), ld, dl_ok)
+    fb.op('JSGte', a=days, b=b.const('f64', ETA_MAX), offset=dl_ok)
+    kd = _map_val(fb, b, cx, _global_map(fb, b, cx, VK_RAW), fac, dl_ok)  # rules/victory.py: the kill days it needs now
     fb.op('SDiv', dst=kd, a=kd, b=_ratio(fb, b, gain))
     fb.op('Sub', dst=dl, a=days, b=kd)
     fb.op('Mul', dst=dl, a=dl, b=b.const('f64', DAY))
@@ -458,7 +464,21 @@ def _campaign_request(fb, b, cx, fac, now, gain):
     fb.op('JSGte', a=dl, b=b.const('f64', 1), offset=dl_ok)
     fb.op('Mov', dst=dl, src=b.const('f64', 1))   # past already: 1 s is never 'no deadline' (0)
     fb.label(dl_ok)
-    post_research_request(fb, b, cx, fac, CAMPAIGN, KEYS[0], b.const('f64', RR_P_CAMPAIGN), dl, now)
+    kr = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=kr, src=b.const('f64', 0))   # default: KEYS[0] (Siege Incentives)
+    for name in factions():
+        nf = _uid('rnf')
+        _is_fac(fb, b, cx, fac, name, nf)
+        for t, _ in candidates(name, KEYS[10]):
+            nx = _uid('rnx')
+            fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t)), offset=nx)
+            fb.op('Mov', dst=kr, src=b.const('f64', 10))
+            fb.op('JAlways', offset=post)
+            fb.label(nx)
+        fb.op('JAlways', offset=post)
+        fb.label(nf)
+    fb.label(post)
+    _post_key_reg(fb, b, cx, fac, CAMPAIGN, kr, b.const('f64', RR_P_CAMPAIGN), dl, now)
     fb.op('JAlways', offset=done)
     fb.label(wd)
     withdraw_research_request(fb, b, cx, fac, CAMPAIGN)
@@ -528,54 +548,79 @@ def _choam_request(fb, b, cx, fac, now):
 
 # ---- the pick
 
-def _note(fb, b, why, code):
+def _note(fb, why, code_reg):
     s = _uid('rnt')
-    fb.op('JSGte', a=why, b=b.const('i32', code), offset=s)
-    fb.op('Mov', dst=why, src=b.const('i32', code))
+    fb.op('JSGte', a=why, b=code_reg, offset=s)
+    fb.op('Mov', dst=why, src=code_reg)
     fb.label(s)
 
 
-def _chain_stats(fb, b, cx, res, dvl, chain):
+def _chain_stats(fb, b, res, dvl, chain, slot, s):
     """(T days, n items, bad): the unresearched part of `chain` (items absent from the score map are done)."""
-    f64 = cx.t('f64')
-    tt, ns, sc = (fb.reg(f64) for _ in range(3))
-    bad = fb.reg(cx.t('bool'))
-    fb.op('Mov', dst=tt, src=b.const('f64', 0))
-    fb.op('Mov', dst=ns, src=b.const('f64', 0))
-    fb.op('Mov', dst=sc, src=b.const('f64', 1))
+    tt, ns, bad = slot
+    fb.op('Mov', dst=tt, src=s.f0)
+    fb.op('Mov', dst=ns, src=s.f0)
+    fb.op('Mov', dst=s.csc, src=s.f1)
     fb.op('Bool', dst=bad, value=False)
     for cid, growth in chain:
         skip, good = _uid('ri'), _uid('rg')
-        fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(cid)), offset=skip)
-        d = b.call('logic.faction.Developments.getDevelopmentDuration', dvl, fb.string(cid))
-        fb.op('JSGt', a=d, b=b.const('f64', 0), offset=good)
+        cs = s.strs[cid]
+        fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, cs), offset=skip)
+        d = b.call('logic.faction.Developments.getDevelopmentDuration', dvl, cs)
+        fb.op('JSGt', a=d, b=s.f0, offset=good)
         fb.op('Bool', dst=bad, value=True)
         fb.label(good)
-        left = fb.reg(f64)   # progress already made is not researched again
-        fb.op('Sub', dst=left, a=b.const('f64', 1), b=b.call('logic.faction.Developments.getDevProgress', dvl, fb.string(cid)))
-        fb.op('Mul', dst=d, a=d, b=left)
-        fb.op('Mul', dst=d, a=d, b=sc)
+        fb.op('Sub', dst=s.cleft, a=s.f1, b=b.call('logic.faction.Developments.getDevProgress', dvl, cs))
+        fb.op('Mul', dst=d, a=d, b=s.cleft)
+        fb.op('Mul', dst=d, a=d, b=s.csc)
         fb.op('Add', dst=tt, a=tt, b=d)
-        fb.op('Add', dst=ns, a=ns, b=b.const('f64', 1))
-        fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, growth))
+        fb.op('Add', dst=ns, a=ns, b=s.f1)
+        fb.op('Mul', dst=s.csc, a=s.csc, b=s.growth[growth])
         fb.label(skip)
     return tt, ns, bad
 
 
 class _Pick:
-    """The registers the faction blocks share: the best request so far and why nothing was picked."""
+    """The registers the faction blocks share: the best request so far, why nothing was picked, and shared constants,
+    scratch, string, and per-candidate slots reused across the 7 mutually-exclusive faction branches (keeps
+    `build_research_steer`'s stack frame well under `FRAME_BUDGET`)."""
 
     def __init__(self, fb, b, cx):
-        f64, i32 = cx.t('f64'), cx.t('i32')
+        f64, i32, bl = cx.t('f64'), cx.t('i32'), cx.t('bool')
         self.p, self.t, self.n, self.left = (fb.reg(f64) for _ in range(4))
         self.k, self.why = fb.reg(i32), fb.reg(i32)   # candidate number + 1 (0: none); WHY code
         self.pick = fb.reg(cx.t('String'))
         self.srv = [fb.reg(i32) for _ in OWNERS]   # 1: the pick serves this owner
-        for r in (self.p, self.t, self.n, self.left):
-            fb.op('Mov', dst=r, src=b.const('f64', 0))
+        self.f0 = b.const('f64', 0)
+        self.f1 = b.const('f64', 1)
+        self.fday = b.const('f64', DAY)
+        self.fw = b.const('f64', RR_W)
+        self.i0 = b.const('i32', 0)
+        self.i1 = b.const('i32', 1)
+        self.fk = [b.const('f64', ki) for ki in range(len(KEYS))]
+        self.whyc = [b.const('i32', code) for code in range(len(WHY))]
+        plans = [plan(f) for f in factions()]
+        max_cands = max(len(pl) for pl in plans)
+        self.ci = [b.const('i32', i + 1) for i in range(max_cands)]
+        self.dleft, self.need, self.sc0, self.cleft, self.csc = (fb.reg(f64) for _ in range(5))
+        for r in (self.p, self.t, self.n, self.left, self.dleft, self.need, self.sc0, self.cleft, self.csc):
+            fb.op('Mov', dst=r, src=self.f0)
         for r in (self.k, self.why, *self.srv):
-            fb.op('Mov', dst=r, src=b.const('i32', 0))
+            fb.op('Mov', dst=r, src=self.i0)
         fb.op('Mov', dst=self.pick, src=fb.string('-'))
+        self.haves = [fb.reg(bl) for _ in range(len(KEYS))]
+        for h in self.haves:
+            fb.op('Bool', dst=h, value=False)
+        self.stats = [(fb.reg(f64), fb.reg(f64), fb.reg(bl)) for _ in range(max_cands)]
+        for tt, ns, bad in self.stats:
+            fb.op('Mov', dst=tt, src=self.f0)
+            fb.op('Mov', dst=ns, src=self.f0)
+            fb.op('Bool', dst=bad, value=False)
+        devs = sorted({cid for pl in plans for _, t, ch in pl for cid, _ in ch}
+                      | {t for pl in plans for _, t, _ in pl})
+        self.strs = {cid: fb.string(cid) for cid in devs}
+        growths = sorted({g for pl in plans for _, _, ch in pl for _, g in ch})
+        self.growth = {g: _ratio(fb, b, g) for g in growths}
 
 
 def _faction(fb, b, cx, fac, res, dvl, now, owners, s):
@@ -588,71 +633,68 @@ def _faction(fb, b, cx, fac, res, dvl, now, owners, s):
         for live, k, _, _ in owners:
             sk = _uid('rtr')
             fb.op('JFalse', cond=live, offset=sk)
-            fb.op('JNotEq', a=k, b=b.const('f64', ki), offset=sk)
-            _note(fb, b, s.why, WHY.index('tree'))
+            fb.op('JNotEq', a=k, b=s.fk[ki], offset=sk)
+            _note(fb, s.why, s.whyc[WHY.index('tree')])
             fb.label(sk)
-    haves = {}   # key -> a source already researched (absent from the score map): never a second source
-    for ki in sorted(keyed):
-        h = fb.reg(cx.t('bool'))
+    for ki in sorted(keyed):   # key -> a source already researched (absent from the score map): never a second source
+        h = s.haves[ki]
         fb.op('Bool', dst=h, value=False)
         for k, t, _ in cands:
             if k == ki:
                 nxt = _uid('rhv')
-                fb.op('JNotNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t)), offset=nxt)
+                fb.op('JNotNull', reg=b.call('haxe.ds.StringMap.get', res, s.strs[t]), offset=nxt)
                 fb.op('Bool', dst=h, value=True)
                 fb.label(nxt)
-        haves[ki] = h
-    stats = [_chain_stats(fb, b, cx, res, dvl, ch) for _, _, ch in cands]
+    stats = [_chain_stats(fb, b, res, dvl, ch, s.stats[ci], s) for ci, (_, _, ch) in enumerate(cands)]
     for live, k, p, d in owners:
         for ci, (ki, t, ch) in enumerate(cands):
             tt, ns, bad = stats[ci]
             skip, nh, nb, okdl = _uid('rsk'), _uid('rnh'), _uid('rnb'), _uid('rdl')
             fb.op('JFalse', cond=live, offset=skip)
-            fb.op('JNotEq', a=k, b=b.const('f64', ki), offset=skip)
-            fb.op('JFalse', cond=haves[ki], offset=nh)
-            _note(fb, b, s.why, WHY.index('have'))
+            fb.op('JNotEq', a=k, b=s.fk[ki], offset=skip)
+            fb.op('JFalse', cond=s.haves[ki], offset=nh)
+            _note(fb, s.why, s.whyc[WHY.index('have')])
             fb.op('JAlways', offset=skip)
             fb.label(nh)
             fb.op('JFalse', cond=bad, offset=nb)
-            _note(fb, b, s.why, WHY.index('nospeed'))
+            _note(fb, s.why, s.whyc[WHY.index('nospeed')])
             fb.op('JAlways', offset=skip)
             fb.label(nb)
-            dleft, need = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-            fb.op('Mov', dst=dleft, src=b.const('f64', 0))
-            fb.op('JSLte', a=d, b=b.const('f64', 0), offset=okdl)   # no deadline
-            fb.op('Sub', dst=dleft, a=d, b=now)
-            fb.op('Mul', dst=need, a=tt, b=b.const('f64', DAY))
-            fb.op('JSLte', a=need, b=dleft, offset=okdl)
-            _note(fb, b, s.why, WHY.index('late'))
+            fb.op('Mov', dst=s.dleft, src=s.f0)
+            fb.op('JSLte', a=d, b=s.f0, offset=okdl)   # no deadline
+            fb.op('Sub', dst=s.dleft, a=d, b=now)
+            fb.op('Mul', dst=s.need, a=tt, b=s.fday)
+            fb.op('JSLte', a=s.need, b=s.dleft, offset=okdl)
+            _note(fb, s.why, s.whyc[WHY.index('late')])
             fb.op('JAlways', offset=skip)
             fb.label(okdl)
             fb.op('JSLte', a=p, b=s.p, offset=skip)   # a lower or equal priority (an earlier owner on a tie) stays
             fb.op('Mov', dst=s.p, src=p)
-            fb.op('Mov', dst=s.k, src=b.const('i32', ci + 1))
+            fb.op('Mov', dst=s.k, src=s.ci[ci])
             fb.op('Mov', dst=s.t, src=tt)
             fb.op('Mov', dst=s.n, src=ns)
-            fb.op('Mov', dst=s.left, src=dleft)
+            fb.op('Mov', dst=s.left, src=s.dleft)
             fb.label(skip)
     done = _uid('rpd')
-    fb.op('JEq', a=s.k, b=b.const('i32', 0), offset=done)
+    fb.op('JEq', a=s.k, b=s.i0, offset=done)
     for ci, (ki, t, ch) in enumerate(cands):
         nxt = _uid('rpn')
-        fb.op('JNotEq', a=s.k, b=b.const('i32', ci + 1), offset=nxt)
-        sc0 = fb.reg(cx.t('f64'))
-        fb.op('SafeCast', dst=sc0, src=b.call('haxe.ds.StringMap.get', res, fb.string(t)))
-        fb.op('Add', dst=sc0, a=sc0, b=b.const('f64', RR_W))
-        b.call('haxe.ds.StringMap.set', res, fb.string(t), fb.dyn(sc0))
-        fb.op('Mov', dst=s.pick, src=fb.string(t))
+        fb.op('JNotEq', a=s.k, b=s.ci[ci], offset=nxt)
+        ts = s.strs[t]
+        fb.op('SafeCast', dst=s.sc0, src=b.call('haxe.ds.StringMap.get', res, ts))
+        fb.op('Add', dst=s.sc0, a=s.sc0, b=s.fw)
+        b.call('haxe.ds.StringMap.set', res, ts, fb.dyn(s.sc0))
+        fb.op('Mov', dst=s.pick, src=ts)
         chain_ids = {i for i, _ in ch}
         for o, (live, k, _, _) in enumerate(owners):   # the owners this chain serves: their target is on it
             for kj, tj, _ in cands:
                 if tj in chain_ids:
                     s2 = _uid('rsv')
                     fb.op('JFalse', cond=live, offset=s2)
-                    fb.op('JNotEq', a=k, b=b.const('f64', kj), offset=s2)
-                    fb.op('Mov', dst=s.srv[o], src=b.const('i32', 1))
+                    fb.op('JNotEq', a=k, b=s.fk[kj], offset=s2)
+                    fb.op('Mov', dst=s.srv[o], src=s.i1)
                     fb.label(s2)
-        fb.op('Mov', dst=s.why, src=b.const('i32', WHY.index('pick')))
+        fb.op('Mov', dst=s.why, src=s.whyc[WHY.index('pick')])
         fb.op('JAlways', offset=done)
         fb.label(nxt)
     fb.label(done)
@@ -677,7 +719,7 @@ def build_research_steer(cx, helpers, new_ids):
     fb.op('JNull', reg=res, offset='end')
     fb.op('JNull', reg=1, offset='end')
     now = b.field(_state(fb, b, cx), 'time')
-    _campaign_request(fb, b, cx, 1, now, gain)
+    _campaign_request(fb, b, cx, 1, now, gain, res)
     _grow_request(fb, b, cx, 1, now, res)
     _passive_request(fb, b, cx, 1, now)
     _defend_request(fb, b, cx, 1, now)

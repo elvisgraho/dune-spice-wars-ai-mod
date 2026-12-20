@@ -18,7 +18,9 @@ WANTS = {
                   ('MScavengerTeam', None), ('MPoisonReserves', None), ('MGearSabotage', None)],
     'Fremen': [('MDecoyThumper', None), ('MSandCloak', None), ('MSupplyDrop', None), ('MAwakePeople', None),
                ('MGearSabotage', None)],
-    'Corrino': [('MSupplyDrop', None)], 'Ecaz': [('MSupplyDrop', None)], 'Vernius': [('MSupplyDrop', None)],
+    'Corrino': [('MSupplyDrop', None), ('MGearSabotage', None)],
+    'Ecaz': [('MSupplyDrop', None), ('MGearSabotage', None)],
+    'Vernius': [('MSupplyDrop', None), ('MGearSabotage', None)],
 }
 
 

@@ -75,12 +75,15 @@ THREAT_LOG = 60    # s
 
 
 def _routes_enabled(fb, b, cx):
-    """(heg, choam, gov) bool registers and the i32 bit mask (1 / 2 / 4) of the routes the game enables
-    (`Game.isVictoryAvailable(EndReason)`: config.gameplay blockedVictories / victories; no config = all on). None
-    enabled reads as all on (testbed: victories blocked, the boosted late / raze scenarios still need a leader)."""
+    """(heg, choam, gov) bool registers, the post-fallback i32 bit mask (1 / 2 / 4, `ROUTES_ON`), and the raw
+    pre-fallback i32 bit mask (0..7, `ROUTES_RAW`) of the routes the game enables (`Game.isVictoryAvailable(EndReason)`:
+    config.gameplay blockedVictories / victories; no config = all on). None enabled still reads as all on in `ROUTES_ON`
+    (testbed: victories blocked, the boosted late / raze scenarios still need a leader) while `ROUTES_RAW` records 0."""
     eh, ec, eg = (fb.reg(cx.t('bool')) for _ in range(3))
     for r_ in (eh, ec, eg):
         fb.op('Bool', dst=r_, value=True)
+    raw_mask = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=raw_mask, src=b.const('i32', 7))
     gm = fb.reg(cx.t('$Game'))
     fb.op('GetGlobal', dst=gm, **{'global': cx.global_of('$Game')})
     gi = b.field(gm, 'inst')
@@ -94,9 +97,14 @@ def _routes_enabled(fb, b, cx):
         from boot import enum_singletons
         glob = cx.endreason_globals = enum_singletons(cx.code, 'logic.state.EndReason')[1]
     er = fb.reg(et)
-    for r_, nm in ((eh, 'Hegemony'), (ec, 'Economy'), (eg, 'Political')):
+    fb.op('Mov', dst=raw_mask, src=b.const('i32', 0))
+    for r_, nm, bit in ((eh, 'Hegemony', 1), (ec, 'Economy', 2), (eg, 'Political', 4)):
         fb.op('GetGlobal', dst=er, **{'global': glob[nm]})
         fb.op('Mov', dst=r_, src=b.call('Game.isVictoryAvailable', gi, er))
+        skip_r = _uid('rtr')
+        fb.op('JFalse', cond=r_, offset=skip_r)
+        fb.op('Add', dst=raw_mask, a=raw_mask, b=b.const('i32', bit))
+        fb.label(skip_r)
     for r_ in (eh, ec, eg):
         fb.op('JTrue', cond=r_, offset=ok)
     for r_ in (eh, ec, eg):
@@ -109,7 +117,7 @@ def _routes_enabled(fb, b, cx):
         fb.op('JFalse', cond=r_, offset=skip)
         fb.op('Add', dst=mask, a=mask, b=b.const('i32', bit))
         fb.label(skip)
-    return eh, ec, eg, mask
+    return eh, ec, eg, mask, raw_mask
 
 
 def build_bkill_tick(cx, helpers):
@@ -172,7 +180,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('JNull', reg=gr, offset='nogov')
     fb.op('SafeCast', dst=grem, src=fb.dyn(gr))
     fb.label('nogov')
-    eh, ec, eg, rmask = _routes_enabled(fb, b, cx)
+    eh, ec, eg, rmask, rraw = _routes_enabled(fb, b, cx)
     # pass 2: ETA per faction on each enabled route, the best two (padded, for ratios) and the best two real finishes
     late = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=late, value=False)
@@ -349,6 +357,7 @@ def build_bkill_tick(cx, helpers):
     sk = fb.dyn(st)
     bkl, bkcand, bkct = (_global_map(fb, b, cx, n) for n in ('bkl', 'bkcand', 'bkct'))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.ROUTES_ON), sk, fb.dyn(rmask))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.ROUTES_RAW), sk, fb.dyn(rraw))
     fb.op('JNull', reg=leadi, offset='sn_clr')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SOON), sk, fb.dyn(leadi))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SOON_D), sk, fb.dyn(bi1))
