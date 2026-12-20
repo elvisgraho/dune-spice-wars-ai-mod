@@ -46,6 +46,8 @@ def cap_site(f, add, get, i32, f64):
 
 
 def build_offer_cap(cx):
+    if VANILLA_FACTIONS:  # modded factions never call doTrade (tradegoods._no_start); keep doTrade pure vanilla for VANILLA_FACTIONS
+        return {'offer-cap': 0}
     f = cx.fn(DO_TRADE)
     i, fin = cap_site(f, cx.fn(ADD).findex.value, cx.fn(GET).findex.value, cx.t('i32'), cx.t('f64'))
     f.ops[i].df['arg2'].value = fin

@@ -416,6 +416,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JNull', reg=0, offset='cv_ae')
     fa = b.as_a(b.call('logic.ai.AIModule.get_aiOwner', 0), 'ent.Faction', 'cv_ae')
     fb.op('JNull', reg=fa, offset='cv_ae')
+    vanilla_gate(fb, b, fa, 'cv_ae')  # rules/vgate.py: vanilla always runs placeVotes without CN_VOTED repeat-skip
     sa = _state(fb, b, cx)
     fb.op('JNull', reg=sa, offset='cv_ae')
     la = b.field(sa, 'landsraad')

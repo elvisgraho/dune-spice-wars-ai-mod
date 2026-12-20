@@ -1,6 +1,6 @@
 """Healing destination safety, distance penalties and retreat gathering points."""
 from rules.common import *  # noqa: F401,F403
-from rules.vgate import gate_site
+from rules.vgate import gate_site, vanilla_gate
 
 
 def _pass_cached_f64(fb, b, cx, pass_on, map_name, owner, key_ent, dst, compute_fn):
@@ -559,6 +559,12 @@ def safe_heal(cx, unsafe, new_ids, threat_now, own, pw, threat, helpers):
                 fb.label(done)
                 fb.end_try(g2)
             guard = fb.try_()
+            if args[0] == cx.t('logic.state.Warzone') and VANILLA_FACTIONS:
+                # retreating faction from _micro_owner (`umf[state]`): null means _micro_owner was gated off (vanilla)
+                # or absent -> return vanilla `d` (never fail open on null or gate on candidate structure's owner)
+                vmo = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'umf'), fb.dyn(_state(fb, b, cx)))
+                fb.op('JNull', reg=vmo, offset='sh_van')
+                vanilla_gate(fb, b, b.cast(vmo, 'ent.Faction'), 'sh_van')
             me = fb.reg(army_t)
             fb.op('Null', dst=me)
             # judging faction: the structure's owner; an ownerless one (allied sietch) for the asking side: the army's
@@ -692,10 +698,15 @@ def safe_heal(cx, unsafe, new_ids, threat_now, own, pw, threat, helpers):
             _gather_point(fb, b, cx, jf, d, d0, lvl, args[0] == army_t)
             if args[0] == cx.t('logic.state.Warzone'):
                 _retreat_commit(fb, b, cx, d, jf)
+                if VANILLA_FACTIONS:
+                    fb.label('sh_van')
             fb.end_try(guard)
             fb.op('Ret', ret=d)
             w = fb.build()
-            gate_site(cx, op, w, new_ids, 1 if args[0] == cx.t('logic.state.Warzone') else 0, ('@owner',))  # rules/vgate.py
+            if args[0] == cx.t('logic.state.Warzone'):
+                op.df['fun'].value = w  # gated inside `w` on retreating faction (`umf`), not structure owner
+            else:
+                gate_site(cx, op, w, new_ids, 0, ('@owner',))  # rules/vgate.py
             new_ids.add(w)
         report[f'safe-heal:{caller.split(".")[-1]}'] = len(refs)
     return report

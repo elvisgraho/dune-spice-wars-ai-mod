@@ -2,7 +2,7 @@
 campaign holds, an army's reach to a press village, and whether an army may launch (campaign hold, spare / release stamps,
 supply budget). Split out of strat.py (rule size limit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _bk_target
+from rules.armyclaims import _bk_target, _claimed
 from rules import bkstate as bks
 from rules.bkcamp.shared import _arrive_gate
 
@@ -163,3 +163,64 @@ def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_ski
 def _army_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None, hold_skip=None):
     """The press's test for a spare army (pick and keep): the launch's (`_launch_ready`)."""
     _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip, hold_skip)
+
+
+def build_raid_why(cx, pw):
+    """aimod_raidwhy(y, orders, rec, dy, ly) -> String: first real failing gate of `_launch_ready` / `raidable` for
+    army `y` in priority order: 'fight', 'ctrl', 'worm', 'life', 'zpw', 'claim', 'busy', 'rec', or '-'."""
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('hl.types.ArrayObj'), cx.t('bool'), cx.t('f64'), cx.t('f64')], cx.t('String'))
+    b = B(fb)
+    res = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=res, src=fb.string('-'))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', 0), offset='r_fight')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', 0), offset='r_ctrl')
+    tnow = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
+    wf = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfled'), fb.dyn(0))
+    fb.op('JNull', reg=wf, offset='wf_ok')
+    wft = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=wft, src=wf)
+    fb.op('Sub', dst=wft, a=tnow, b=wft)
+    fb.op('JSLt', a=wft, b=b.const('f64', WORM_HOLD), offset='r_worm')
+    fb.label('wf_ok')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=_ratio(fb, b, RAID_LIFE), offset='r_life')
+    p = fb.reg(cx.t('f64'))
+    fb.op('Call1', dst=p, fun=pw, arg0=0)
+    fb.op('JSLte', a=p, b=b.const('f64', 0), offset='r_zpw')
+    _claimed(fb, b, cx, 0, b.const('f64', FREE_P), tnow, 'r_claim', 'clfree')
+    fb.label('clfree')
+    fb.op('JNull', reg=1, offset='rec_chk')
+    n = b.field(1, 'length')
+    i = fb.reg(cx.t('i32'))
+    idx = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    patrol = b.const('i32', PATROL)
+    resupply = b.const('i32', RESUPPLY)
+    me = fb.dyn(0)
+    b.loop_head('ord')
+    fb.op('JSGte', a=i, b=n, offset='rec_chk')
+    oo = b.cast(b.call('hl.types.ArrayObj.getDyn', 1, i), 'logic.ai.AIOrder')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=oo, offset='ord')
+    fb.op('EnumIndex', dst=idx, value=b.field(oo, 'type'))
+    fb.op('JEq', a=idx, b=patrol, offset='ord')
+    fb.op('JEq', a=idx, b=resupply, offset='ord')
+    units = b.field(oo, 'units')
+    fb.op('JNull', reg=units, offset='ord')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', units, me), offset='r_busy')
+    fb.op('JAlways', offset='ord')
+    fb.label('rec_chk')
+    fb.op('JFalse', cond=2, offset='end')
+    fb.op('JSGt', a=3, b=4, offset='r_rec')
+    fb.op('JAlways', offset='end')
+    for lbl, name in (('r_fight', 'fight'), ('r_ctrl', 'ctrl'), ('r_worm', 'worm'), ('r_life', 'life'),
+                      ('r_zpw', 'zpw'), ('r_claim', 'claim'), ('r_busy', 'busy'), ('r_rec', 'rec')):
+        fb.label(lbl)
+        fb.op('Mov', dst=res, src=fb.string(name))
+        fb.op('JAlways', offset='end')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    return fb.build()

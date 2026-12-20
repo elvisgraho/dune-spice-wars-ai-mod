@@ -72,6 +72,8 @@ SOLGATE_LOG_T = 30    # s: `solgate` log throttle per faction
 FAST_DAYS = 3         # days of the fast Solari net mean (solari_carry): a fall shows within days, not NEED_DAYS
 SOL_BAL_T = 15        # s: sol-balance pace per faction (vanilla's CP deficit pacing, rules/army.py CP_DISBAND_T)
 KEEP_LAST = 1000000000   # sol-balance key added to an army holding one of our orders in Action: it goes last
+ASN_MIN_ARMIES = 2    # living combat armies kept under a detected assassination (sol-recruit floor & sol-balance stop)
+INVESTIGATE_T = 7     # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
 
 
 def _qty(fb, b, v):
@@ -290,6 +292,7 @@ def _sites(cx, caller, target):
 def build_sol_recruit(cx, helpers, new_ids):
     """`sol-recruit` (module doc): the compareGoals calls of checkCommandPoint (3: Solari, CommandPoint, Manpower) and
     AIUnits.buyUnit (1: CommandPoint) go through one wrapper that changes only a "CommandPoint" answer of 0 / -1 (buy) to +1."""
+    from rules.opsbrain.slots import _assassination
     cg = cx.fn('logic.ai.ResourceManager.compareGoals')
     sites = (_sites(cx, 'logic.ai.ResourceManager.checkCommandPoint', 'logic.ai.ResourceManager.compareGoals')
              + _sites(cx, 'logic.ai.AIUnits.buyUnit', 'logic.ai.ResourceManager.compareGoals'))
@@ -307,6 +310,19 @@ def build_sol_recruit(cx, helpers, new_ids):
     fac = b.cast(b.field(b.field(0, 'controller'), 'owner'), 'ent.Faction')
     fb.op('JNull', reg=fac, offset='end')
     bks.own_base_siege(fb, b, cx, fac, 'end')   # the existential fight first: a real siege re-recruits whatever the carry
+    # Under an active detected assassination, never block recruiting below ASN_MIN_ARMIES living combat armies so a
+    # wiped-out faction can always field 1-2 units to run `InvestigateVillage` regardless of lagging EMA `solgate`.
+    _assassination(fb, b, fac, 'no_asn')
+    arr, alen = _my_armies(fb, b, fac, 'end')   # null armies => 0 combat armies (< 2) => allow recruit
+    acnt, ai = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=acnt, src=b.const('i32', 0))
+    aa = _army_loop(fb, b, arr, alen, ai, 'asn_lp', 'asn_dn', transported=True)
+    fb.op('JNotNull', reg=b.field(aa, 'harvestComponent'), offset='asn_lp')
+    fb.op('Incr', dst=acnt)
+    fb.op('JAlways', offset='asn_lp')
+    fb.label('asn_dn')
+    fb.op('JSLt', a=acnt, b=b.const('i32', ASN_MIN_ARMIES), offset='end')
+    fb.label('no_asn')
     net, stock, carry = solari_carry(fb, b, cx, fac, lasting=True)   # a unit's upkeep lasts: the persistent net carries it, not a one-off stock
     fb.op('JSGte', a=carry, b=_qty(fb, b, unit_floor()), offset='end')
     fb.op('Mov', dst=r, src=b.const('i32', 1))
@@ -364,6 +380,7 @@ def build_sol_buy(cx, helpers, new_ids):
 
 def build_sol_balance(cx, helpers, new_ids, pw):
     """`sol-balance` (module doc): the checkManpower call in ResourceManager.checkResources -> wrapper (ResourceManager) -> void."""
+    from rules.opsbrain.slots import _assassination
     cm = cx.fn('logic.ai.ResourceManager.checkManpower')
     site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkManpower')
     up_t = cx.code.types[cx.fn('ent.Entity.getUpkeep').type.value].definition.args[2].value
@@ -388,6 +405,11 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.label('sgy')
     fb.op('Bool', dst=sg, value=True)
     fb.label('sgn')
+    asn = fb.reg(cx.t('bool'))  # detected assassination: keep >= ASN_MIN_ARMIES combat units & protect active investigators
+    fb.op('Bool', dst=asn, value=False)
+    _assassination(fb, b, fac, 'asnn')
+    fb.op('Bool', dst=asn, value=True)
+    fb.label('asnn')
     mb = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=mb, src=b.call('ent.Faction.get_mainBase', fac))
     # Owned villages currently under siege, in combat, or facing nearby visible/approaching hostile armies
@@ -440,6 +462,9 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     ti, oix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     b.loop_head('sel')
     fb.op('JSGte', a=got, b=need, offset='orig')
+    fb.op('JFalse', cond=asn, offset='sel_go')
+    fb.op('JSLte', a=b.field(cands, 'length'), b=b.const('i32', ASN_MIN_ARMIES), offset='orig')
+    fb.label('sel_go')
     fb.op('Null', dst=best)
     fb.op('Mov', dst=bk, src=b.const('f64', 2 * KEEP_LAST))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
@@ -448,6 +473,35 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     c = b.cast(b.call('hl.types.ArrayObj.getDyn', cands, k), 'ent.Army')
     fb.op('Incr', dst=k)
     fb.op('JNull', reg=c, offset='mn')
+    # Under an active detected assassination, never disband a unit currently on an Investigate order (hard skip).
+    fb.op('JFalse', cond=asn, offset='ninv')
+    ictl = b.field(fac, 'aiController')
+    fb.op('JNull', reg=ictl, offset='ninv')
+    iaio = b.field(ictl, 'aiOrders')
+    fb.op('JNull', reg=iaio, offset='ninv')
+    iords = b.field(iaio, 'orders')
+    fb.op('JNull', reg=iords, offset='ninv')
+    ii = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ii, src=b.const('i32', 0))
+    b.loop_head('il')
+    fb.op('JSGte', a=ii, b=b.field(iords, 'length'), offset='ninv')
+    io = b.cast(b.call('hl.types.ArrayObj.getDyn', iords, ii), 'logic.ai.AIOrder')
+    fb.op('Incr', dst=ii)
+    fb.op('JNull', reg=io, offset='il')
+    iot = b.field(io, 'type')
+    fb.op('JNull', reg=iot, offset='il_act')
+    fb.op('EnumIndex', dst=oix, value=iot)
+    fb.op('JEq', a=oix, b=b.const('i32', INVESTIGATE_T), offset='il_u')
+    fb.label('il_act')
+    ioa = b.cast(fb.get(io, 'action'), 'String')
+    fb.op('JNull', reg=ioa, offset='il')
+    fb.op('JNotEq', a=b.call('String.__compare', ioa, fb.dyn(fb.string('InvestigateVillage'))), b=b.const('i32', 0), offset='il')
+    fb.label('il_u')
+    iou = b.field(io, 'units')
+    fb.op('JNull', reg=iou, offset='il')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', iou, fb.dyn(c)), offset='mn')
+    fb.op('JAlways', offset='il')
+    fb.label('ninv')
     key = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=key, fun=pw, arg0=c)   # power per Solari of upkeep: the least of it goes first
     fb.op('SDiv', dst=key, a=key, b=b.call('ent.Entity.getUpkeep', c, ks, nul))

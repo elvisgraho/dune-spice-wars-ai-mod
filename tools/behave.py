@@ -47,6 +47,10 @@ from rules.disc import build_disc_abort, build_discovery
 from rules.raid import build_raid
 from rules.vsup import build_vsup_core, build_vsup
 from rules.annexkeep import build_annex_keep, build_annex_wait
+from rules.pressready import build_raid_why
+from rules.pressmode import build_lib_listed, build_press_mode
+from rules.pressdiag import build_sup_diag, build_press_rej
+from rules.oppcost import build_oppcost
 from rules.strat import build_fpow, build_strat
 from rules.stratlevers import strat_levers
 from rules.strand import build_patrol_gate, build_strand
@@ -337,6 +341,14 @@ def _install(cx, helpers, new_ids):
     new_ids.add(helpers['gobasis'])
     relunits = build_relunits(cx, pw)  # rules/release.py: who leaves an occupation under way (release, raid split)
     new_ids.add(relunits)
+    helpers['raidwhy'] = build_raid_why(cx, pw)  # rules/pressready.py: first failing gate of _launch_ready / raidable
+    helpers['liblisted'] = build_lib_listed(cx)  # rules/pressmode.py: tick-cached getSiegeableVillages("Liberate") check
+    helpers['pressmode'] = build_press_mode(cx, helpers)  # rules/pressmode.py: executable press mode (after dmzv, dmzin, ddclean, liblisted)
+    helpers['supdiag'] = build_sup_diag(cx, helpers, land)  # rules/pressdiag.py: cached raidsup failure classification
+    helpers['pressrej'] = build_press_rej(cx, helpers)  # rules/pressdiag.py: change-gated selector rejection row
+    helpers['oppcost'] = build_oppcost(cx, helpers)  # rules/oppcost.py: 20-day incremental opportunity-cost & race-delta check
+    new_ids.update({helpers['raidwhy'], helpers['liblisted'], helpers['pressmode'],
+                    helpers['supdiag'], helpers['pressrej'], helpers['oppcost']})
     raid = build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend, militia, threat, free,
                       home, homeown, helpers['scores'], neutral, relunits, sqr)
     fpow = build_fpow(cx, pw)

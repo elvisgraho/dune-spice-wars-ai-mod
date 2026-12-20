@@ -76,6 +76,10 @@ from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
 from rules.cfire import CF_TRAIT
 from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MIN
+from rules.vproact import (  # noqa: F401  re-exported for callers & unit tests
+    PROACTIVE_KEEP, PROACTIVE_MIN_STRUCTS, PROACTIVE_STALL_HP, PROACTIVE_STALL_T, PROACTIVE_START,
+    _own_combat_count, _proactive_target,
+)
 
 VPLAN_LOG = 60    # s between `vplan` rows per faction
 SELF_RACE = 1.0   # our own ETA at most this x the leader's: we race, we don't join. 1.0: a faction that finishes AFTER the leader
@@ -137,166 +141,8 @@ VP_KEEP = 0.8    # a running campaign continues while the remaining kill x this 
 VP_DAMAGED = 0.7  # leader main base life ratio at or below this: a finish of a damaged base, not a fresh campaign
 VR_REVIEW = 120   # s: the next review of a response
 VR_REVIEW_NEAR = 30  # s: ... while the leader's finish is imminent
-PROACTIVE_START = 10      # living combat armies (non-militia, non-harvester) to launch a proactive 1-by-1 base kill
-PROACTIVE_KEEP = 5        # ... to keep an already-active proactive base kill on a living target across battle losses
-PROACTIVE_MIN_STRUCTS = 7 # minimum owned structures to launch a fresh proactive base kill (null-safe if absent)
-PROACTIVE_STALL_HP = 0.95 # sticky proactive target still above this life ratio can trigger the gfar stall breaker
-PROACTIVE_STALL_T = 300   # s on an undamaged sticky proactive target with P > 0 and Pm <= 0 before re-picking nearest
 RESPONSES = ('none', 'lead', 'accelerate', 'intervene', 'disrupt', 'deny')
 LEVEL = {'intervene': 2, 'disrupt': 1}  # the one projection to the military level; every other response is 0
-
-
-def _own_combat_count(fb, b, cx, fac):
-    """i32 register: count of `fac`'s living non-militia, non-harvester combat armies (transported included so worm/shuttle
-    transit does not flicker readiness; null/missing `armies` returns 0 cleanly)."""
-    cnt = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=cnt, src=b.const('i32', 0))
-    done, lp = _uid('occ'), _uid('ocl')
-    arr, alen = _my_armies(fb, b, fac, done)
-    i = fb.reg(cx.t('i32'))
-    a = _army_loop(fb, b, arr, alen, i, lp, done, transported=True)
-    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=lp)
-    fb.op('Incr', dst=cnt)
-    fb.op('JAlways', offset=lp)
-    fb.label(done)
-    return cnt
-
-
-def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no):
-    """Select a proactive 1-by-1 base-kill target into `dst` (ent.Faction) and fall through; jump to `no` when `fac`
-    lacks military readiness or has no living opponent.
-    1. Sticky incumbent check (`bkv >= 2` on a living `vtgt` `!= fac` with `get_mainBase != null`, down to
-       `PROACTIVE_KEEP` combat armies): if the incumbent base is already heavily damaged (`lifeRatio <= VP_CLOSE`),
-       finish the kill immediately.
-    2. Active-assassination counter-target override: if `fac.stateData.assassinationDetected[0]` is a living enemy
-       (`!= fac`, `get_mainBase != null`), target it immediately (overrides undamaged sticky incumbent).
-    3. Sticky incumbent hold & `gfar` stall breaker: keep sticky incumbent `ot` while alive unless its base is still
-       near full HP (`lifeRatio > PROACTIVE_STALL_HP`), we have been on `ot` for at least `PROACTIVE_STALL_T` s
-       (`t - vdid[fac] >= PROACTIVE_STALL_T`), and `P_POST[fac] > 0` with `PM_POST[fac] <= 0` (zero reachable force),
-       in which case search (at `PROACTIVE_KEEP`, no maturity gate) for a strictly closer alternative living enemy
-       (`xf != ot`), keeping `ot` if none exists (never aborting to `none`).
-    4. Otherwise require `PROACTIVE_START` combat armies and `fac.structures.array.length >= PROACTIVE_MIN_STRUCTS`
-       (null-safe if `structures` is absent) and pick the living enemy with the shortest distance from `fac`'s nearest
-       active Main Base (`_base_dist`, falling back to `getDistTo(own_mb, xmb)` if `fac.mainBases` has no active base),
-       breaking ties by lowest fog-visible `helpers['fpow'](xf, fac)`."""
-    u = _uid('pro')
-    own_mb = b.call('ent.Faction.get_mainBase', fac)
-    fb.op('JNull', reg=own_mb, offset=no)
-    cnt = _own_combat_count(fb, b, cx, fac)
-    fb.op('JSLt', a=cnt, b=b.const('i32', PROACTIVE_KEEP), offset=no)
-    ot = fb.reg(cx.t('ent.Faction'))
-    fb.op('Null', dst=ot)
-    ot_mb = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=ot_mb)
-    ot_lr = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=ot_lr, src=b.const('f64', 1))
-    stall = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=stall, value=False)
-    ot_dist = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=ot_dist, src=b.const('f64', 0))
-    own_e = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=own_e, src=own_mb)
-    xe = fb.reg(cx.t('ent.Entity'))
-    bks.plan_level_below(fb, b, cx, fac, 2, u + 'asn')
-    otv = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac))
-    fb.op('JNull', reg=otv, offset=u + 'asn')
-    ot0 = b.cast(otv, 'ent.Faction')
-    fb.op('JEq', a=ot0, b=fac, offset=u + 'asn')
-    ot_mb0 = b.call('ent.Faction.get_mainBase', ot0)
-    fb.op('JNull', reg=ot_mb0, offset=u + 'asn')
-    fb.op('Mov', dst=ot, src=ot0)
-    fb.op('Mov', dst=ot_mb, src=ot_mb0)
-    fb.op('Mov', dst=ot_lr, src=b.call('ent.Entity.get_lifeRatio', ot_mb))
-    fb.op('JSGt', a=ot_lr, b=_ratio(fb, b, VP_CLOSE), offset=u + 'asn')
-    fb.op('Mov', dst=dst, src=ot)
-    fb.op('JAlways', offset=u + 'ok')
-    fb.label(u + 'asn')
-    det = b.cast(fb.get(fac, 'stateData', 'assassinationDetected', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=det, offset=u + 'stk')
-    fb.op('JSLte', a=b.field(det, 'length'), b=b.const('i32', 0), offset=u + 'stk')
-    att = b.cast(b.call('hl.types.ArrayObj.getDyn', det, b.const('i32', 0)), 'ent.Faction')
-    fb.op('JNull', reg=att, offset=u + 'stk')
-    fb.op('JEq', a=att, b=fac, offset=u + 'stk')
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', att), offset=u + 'stk')
-    fb.op('Mov', dst=dst, src=att)
-    fb.op('JAlways', offset=u + 'ok')
-    fb.label(u + 'stk')
-    fb.op('JNull', reg=ot, offset=u + 'new')
-    fb.op('JSLte', a=ot_lr, b=_ratio(fb, b, PROACTIVE_STALL_HP), offset=u + 'keep')
-    did_i = fb.reg(cx.t('i32'))
-    _map_val(fb, b, cx, vdid, fac, u + 'keep', dst=did_i, typ='i32')
-    age = fb.reg(cx.t('f64'))
-    fb.op('ToSFloat', dst=age, src=did_i)
-    fb.op('Sub', dst=age, a=t, b=age)
-    fb.op('JSLt', a=age, b=b.const('f64', PROACTIVE_STALL_T), offset=u + 'keep')
-    pv = fb.reg(cx.t('f64'))
-    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.P_POST), fac, u + 'keep', dst=pv)
-    fb.op('JSLte', a=pv, b=b.const('f64', 0), offset=u + 'keep')
-    pmv = fb.reg(cx.t('f64'))
-    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), fac, u + 'keep', dst=pmv)
-    fb.op('JSGt', a=pmv, b=b.const('f64', 0), offset=u + 'keep')
-    fb.op('Bool', dst=stall, value=True)
-    fb.op('Mov', dst=ot_dist, src=_base_dist(fb, b, ot_mb, fac))
-    fb.op('JSLt', a=ot_dist, b=b.const('f64', 1 << 29), offset=u + 'pick')
-    fb.op('Mov', dst=ot_dist, src=b.call('ent.Entity.getDistTo', own_e, ot_mb))
-    fb.op('JAlways', offset=u + 'pick')
-    fb.label(u + 'keep')
-    fb.op('Mov', dst=dst, src=ot)
-    fb.op('JAlways', offset=u + 'ok')
-    fb.label(u + 'new')
-    fb.op('JSLt', a=cnt, b=b.const('i32', PROACTIVE_START), offset=no)
-    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=sts, offset=u + 'pick')
-    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', PROACTIVE_MIN_STRUCTS), offset=no)
-    fb.label(u + 'pick')
-    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=facs, offset=u + 'none')
-    best = fb.reg(cx.t('ent.Faction'))
-    fb.op('Null', dst=best)
-    bpw, bdist = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=bpw, src=b.const('f64', 0))
-    fb.op('Mov', dst=bdist, src=b.const('f64', 0))
-    i = fb.reg(cx.t('i32'))
-    xf = fb.reg(cx.t('ent.Faction'))
-    pw, dist = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=i, src=b.const('i32', 0))
-    b.loop_head(u + 'lp')
-    fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset=u + 'ld')
-    fb.op('Mov', dst=xf, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction'))
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=xf, offset=u + 'lp')
-    fb.op('JEq', a=xf, b=fac, offset=u + 'lp')
-    fb.op('JFalse', cond=stall, offset=u + 'not')
-    fb.op('JEq', a=xf, b=ot, offset=u + 'lp')
-    fb.label(u + 'not')
-    xmb = b.call('ent.Faction.get_mainBase', xf)
-    fb.op('JNull', reg=xmb, offset=u + 'lp')
-    fb.op('Mov', dst=dist, src=_base_dist(fb, b, xmb, fac))
-    fb.op('JSLt', a=dist, b=b.const('f64', 1 << 29), offset=u + 'bd')
-    fb.op('Mov', dst=xe, src=xmb)
-    fb.op('Mov', dst=dist, src=b.call('ent.Entity.getDistTo', own_e, xe))
-    fb.label(u + 'bd')
-    fb.op('JFalse', cond=stall, offset=u + 'nsd')
-    fb.op('JSGte', a=dist, b=ot_dist, offset=u + 'lp')
-    fb.label(u + 'nsd')
-    fb.op('Call2', dst=pw, fun=helpers['fpow'], arg0=xf, arg1=fac)
-    fb.op('JNull', reg=best, offset=u + 'take')
-    fb.op('JSGt', a=dist, b=bdist, offset=u + 'lp')
-    fb.op('JSLt', a=dist, b=bdist, offset=u + 'take')
-    fb.op('JSGte', a=pw, b=bpw, offset=u + 'lp')
-    fb.label(u + 'take')
-    fb.op('Mov', dst=best, src=xf)
-    fb.op('Mov', dst=bpw, src=pw)
-    fb.op('Mov', dst=bdist, src=dist)
-    fb.op('JAlways', offset=u + 'lp')
-    fb.label(u + 'ld')
-    fb.op('JNull', reg=best, offset=u + 'none')
-    fb.op('Mov', dst=dst, src=best)
-    fb.op('JAlways', offset=u + 'ok')
-    fb.label(u + 'none')
-    fb.op('JTrue', cond=stall, offset=u + 'keep')
-    fb.op('JAlways', offset=no)
-    fb.label(u + 'ok')
 
 
 def _ne(fb, b, s, lit, skip):
@@ -435,7 +281,7 @@ def build_victory_tick(cx, helpers):
     # if we lack readiness, jump to `v_set` preserving `cur`/`resp` (`none` or `lead`); else commit `cur = pt`, `proact = True`.
     pt = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=pt)
-    _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, pt, 'v_set')
+    _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, pt, 'v_set', vp_close=VP_CLOSE)
     fb.op('Mov', dst=cur, src=pt)
     fb.op('Mov', dst=el, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=elr, src=b.const('f64', ETA_MAX))
@@ -942,6 +788,15 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('deny'))
     # ---- the response sets the level (the one projection), the needs and the fallback
     fb.label('v_set')
+    pro_i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pro_i, src=b.const('i32', 0))
+    vpro = _global_map(fb, b, cx, bks.V_PROACT)
+    b.call('haxe.ds.ObjectMap.remove', vpro, fb.dyn(fac))
+    fb.op('JFalse', cond=proact, offset='v_prn')
+    _ne(fb, b, resp, 'intervene', 'v_prn')
+    fb.op('Mov', dst=pro_i, src=b.const('i32', 1))
+    b.call('haxe.ds.ObjectMap.set', vpro, fb.dyn(fac), fb.dyn(pro_i))
+    fb.label('v_prn')
     # the whole kill does not fit a hegemony leader's finish and no strike is out (`press`): the base strike is damage, the finish is cut by
     # the leader's villages, so the campaign's armies it has not sent to the ring once its own due passed are released to them (bkstate
     # `press_late`; killplan 20261218-140258: three members held a go that never struck for 400 g while Atreides won by Hegemony, `lnd` the
@@ -1201,7 +1056,8 @@ def build_victory_tick(cx, helpers):
                                          ('tgt', fb.get(cur, 'kind')), ('rl', fb.dyn(rl)), ('rs', fb.dyn(rs)),
                                          ('alt', fb.dyn(fbk)), ('iv', fb.dyn(ist)), ('bind', fb.dyn(bnd)),
                                          ('gap', fb.dyn(gap)), ('est', fb.dyn(est)), ('need', fb.dyn(nd)),
-                                         ('el', el), ('es', es), ('kd', need), ('elr', elr), ('rev', rev)])
+                                         ('el', el), ('es', es), ('kd', need), ('elr', elr), ('rev', rev),
+                                         ('pro', fb.dyn(pro_i))])
     fb.label('v_nodec')
     # ---- the plan row, after the level is stored
     _throttle(fb, b, cx, 'vplanl', fac, VPLAN_LOG, 'v_end')
@@ -1243,7 +1099,7 @@ def build_victory_tick(cx, helpers):
            ('es', es), ('kd', need), ('hp%', lr), ('mode', fb.dyn(mode)), ('rej', fb.dyn(rj)),
            ('why', fb.dyn(resp)), ('lvl', fb.dyn(lvl)), ('elr', elr), ('en', fb.dyn(en)), ('need', fb.dyn(nd)),
            ('gap', fb.dyn(gap)), ('fb', fb.dyn(fbk)), ('imm', fb.dyn(imm)), ('rev', rev), ('soon', fb.get(soon, 'kind')),
-           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw), ('kl', lnd), ('rch', rcr), ('ru', fb.dyn(rue)), ('did', did)]
+           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw), ('kl', lnd), ('rch', rcr), ('ru', fb.dyn(rue)), ('did', did), ('pro', fb.dyn(pro_i))]
     fb.op('JNull', reg=cur, offset='v_nolead')
     _log_ev(fb, b, cx, helpers, 'vplan', row[:1] + [('lead', fb.get(cur, 'kind'))] + row[1:])
     fb.op('JAlways', offset='v_end')

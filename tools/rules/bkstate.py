@@ -170,6 +170,9 @@ V_FALL = 'vfb'       # faction -> String: the response it falls back to when thi
 V_REV = 'vrev'         # faction -> game time of the next review (the incumbent's hysteresis ends there)
 V_NEED = 'vneed'       # faction -> String: what the response still needs (route / kit / villages / market / vote)
 V_DID = 'vdid'         # faction -> i32 decision id: the game second its current (response, target) began; stable across `vplan.rev`
+V_PROACT = 'vpro'      # faction -> i32 1 when victory.py picked a voluntary/proactive target with no real victory deadline (absent otherwise)
+V_STALL_SKIP = 'vpst'  # per faction (_fac_map): enemy faction -> game time it was stall-skipped (cooldown PROACTIVE_STALL_T)
+BC_D_FRESH = 30        # s: posted defense / power readings (D_OWN, P_POST, PM_POST) count this long (matches bkcamp/numbers.py)
 SIEGE_MARK = 'dsiege'  # faction -> time its doctrine Siege mode was last marked (rules/tasks.py `_siege_mark`; doctrine.py reads it)
 STAY_LOG = 'murs'      # army -> last `stay` refill log of the muster (one per 30 s)
 WIN_MEDIAN = 'bcdam'   # faction -> running median of Da (the strike window, bkcamp/member.py)
@@ -319,6 +322,15 @@ def plan_level_below(fb, b, cx, fac, level, skip):
     li = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=li, src=lv)
     fb.op('JSLt', a=li, b=b.const('i32', level), offset=skip)
+
+
+def plan_voluntary(fb, b, cx, fac, no):
+    """Jump to `no` unless `fac` has an active voluntary/proactive plan (V_PROACT == 1)."""
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_PROACT), fb.dyn(fac))
+    fb.op('JNull', reg=pv, offset=no)
+    pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=pi, src=pv)
+    fb.op('JNotEq', a=pi, b=b.const('i32', 1), offset=no)
 
 
 def wave_left(fb, b, cx, army, missing, dst=None):

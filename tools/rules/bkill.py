@@ -697,6 +697,10 @@ def build_bkill_propose(cx, helpers):
     fb.label('truce')
     tq, pq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the cheapest coalition truce this pass would offer (0: none)
     fb.op('Mov', dst=tq, src=b.const('f64', 0))
+    # Voluntary proactive pick: no forced coalition truces with third parties (EARLY-PRESSURE Stage 3A).
+    bks.plan_voluntary(fb, b, cx, fac, 'bk_rtr')
+    fb.op('JAlways', offset='war2')
+    fb.label('bk_rtr')
     xd, cd_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # x's real finish days, the leader's (ETA_MAX: unknown)
     fb.op('Mov', dst=cd_, src=b.const('f64', ETA_MAX))
     rc2 = fb.reg(cx.t('ent.Faction'))  # our second racer (null: none), no truce partner

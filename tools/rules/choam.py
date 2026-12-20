@@ -43,6 +43,8 @@ faction -> String. Absent while the market is closed or the faction has no main 
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules import reserve
+from rules.opsbrain.asnrace import ASN_START_SOLARI, mission_present
+from rules.opsbrain.designate import KIT_DUE_T
 from rules.solcarry import solari_carry
 from rules.vgate import vanilla_gate
 from rules.chstake import (
@@ -204,20 +206,38 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mov', dst=mode, src=fb.string('block'))
     fb.label(nbk)
     # ---- the war's own Solari first (plain stake only; why `war`): the kit, the command-point refill and the deficit carried to the
-    # target leader's finish. A CHOAM leader (blocking it is the purchase's purpose) and every other mode keep the whole budget
-    wr, nwr = fb.reg(f64), _uid('chwr')
+    # target leader's finish, plus Assassination start Solari when ASN_TARGET is pending. A CHOAM leader (blocking it is the
+    # purchase's purpose) and every other mode (`block`, `bid`, `route`) keep the whole budget
+    wr, nwr, wasn = fb.reg(f64), _uid('chwr'), _uid('chas')
     fb.op('Mov', dst=wr, src=zero)
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nwr)
-    bks.plan_level_below(fb, b, cx, x, 1, nwr)
+    bks.plan_level_below(fb, b, cx, x, 1, wasn)
     wl = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(x)), 'ent.Faction')
-    fb.op('JNull', reg=wl, offset=nwr)
+    fb.op('JNull', reg=wl, offset=wasn)
     wrt, wnc = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(wl)), _uid('chwn')
     fb.op('JNull', reg=wrt, offset=wnc)
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(wrt, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=wnc)
-    fb.op('JAlways', offset=nwr)
+    fb.op('JAlways', offset=wasn)
     fb.label(wnc)
-    nkit = _uid('chwk')
+    nkit, akit = _uid('chwk'), _uid('chwa')
     bks.plan_level_below(fb, b, cx, x, 2, nkit)  # Defense Breaches kit only for level-2 base-kill (`intervene`), not level-1 `disrupt`
+    # voluntary campaign in idle Phase 0 without fresh KIT_WANT: don't hold CH_WAR_KIT_SOL against a cheap CHOAM bonus
+    bks.plan_voluntary(fb, b, cx, x, akit)
+    wbe = bks.camp_base(fb, b, cx, x, wl, nkit)
+    wph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(wbe))
+    wph_n = _uid('chwp')
+    fb.op('JNull', reg=wph, offset=wph_n)
+    wphi = fb.reg(i32)
+    fb.op('SafeCast', dst=wphi, src=wph)
+    fb.op('JSGte', a=wphi, b=b.const('i32', 1), offset=akit)
+    fb.label(wph_n)
+    wkv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_WANT), fb.dyn(wbe))
+    fb.op('JNull', reg=wkv, offset=nkit)
+    wkt = fb.reg(f64)
+    fb.op('SafeCast', dst=wkt, src=wkv)
+    fb.op('Sub', dst=wkt, a=t, b=wkt)
+    fb.op('JSGt', a=wkt, b=b.const('f64', KIT_DUE_T), offset=nkit)
+    fb.label(akit)
     fb.op('Mov', dst=wr, src=b.const('f64', CH_WAR_KIT_SOL))
     fb.label(nkit)
     wcp = fb.reg(f64)
@@ -233,6 +253,20 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, net, free,
     fb.op('Mul', dst=wcp, a=wcp, b=wd)
     fb.op('Add', dst=wr, a=wr, b=wcp)
     fb.label(wdn)
+    fb.label(wasn)
+    # assassination start Solari (stake mode only): reserve ASN_START_SOLARI while ASN_TARGET is set and Assassination is not paid
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(x)), offset=nwr)
+    wspm = b.call('ent.Faction.get_spyManager', x)
+    wsp_n = _uid('chws')
+    fb.op('JNull', reg=wspm, offset=wsp_n)
+    fb.op('JTrue', cond=b.call('logic.faction.SpyManager.isAssassinating', wspm), offset=nwr)
+    fb.label(wsp_n)
+    wmm = b.call('ent.Faction.get_missionManager', x)
+    wmm_n = _uid('chwm')
+    fb.op('JNull', reg=wmm, offset=wmm_n)
+    mission_present(fb, b, cx, wmm, 'Assassination', nwr)
+    fb.label(wmm_n)
+    fb.op('Add', dst=wr, a=wr, b=b.const('f64', ASN_START_SOLARI))
     fb.label(nwr)
     # ---- the stake line (mode stake, not Corrino): shares between the level lines return nothing (CMarket_Bonus_1 at 10%: Mercenaries,
     # +2 Influence; the 15% army power is Bonus_2 at 30%). Below the first line the target is that line; past it the target stays the

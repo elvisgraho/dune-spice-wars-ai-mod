@@ -1284,6 +1284,56 @@ class ComparableSuccessParityTests(unittest.TestCase):
                 )
                 self.assertEqual(comp['source_lines'], donor_name_op['source_lines'])
 
+    def test_strat_rej_and_raid_diag_refusal_parsing(self):
+        v_en = vil(7101, 'Eshsud', 'Atreides')
+        v_sup = vil(7102, 'Tabdad', 'Harkonnen')
+        rows = prep(
+            {'e': 'open', 'f': 'Fremen', 'seq': 1, 'trg': 'init', 'n': 4, 'np': 0, 'nr': 4, 'nc': 0,
+             'pw': 220000, 'hp': 95, 'sup': 95, 'ms': 100, 'x': 100, 'y': 100, 'a': [41, 42, 43, 44],
+             'nt': 1, 'sk': 0, 'tgts': [{'id': 7101, 'cls': 'vil', 'k': 'Village', 'p': 'Eshsud', 'ps': -1,
+                                         'o': 'Atreides', 'd': 160, 'war': True, 'tru': False, 'cba': True,
+                                         'occ': False, 'fire': False, 'wrk': True, 'en': 0, 'mil': 40000,
+                                         'tur': 0, 'vh': 0, 'role': 'both'}],
+             'g': 100.0},
+            {'e': 'strat', 'f': 'Fremen', 'act': 'rej', 'tgt': v_en, 'sa': 'Liberate', 'why': 'liblist',
+             'clr': 'reach', 'pm': 180000, 'pt': 140000, 'dc': 25000, 'th': 95000, 'g': 103.0},
+            {'e': 'raid', 'f': 'Fremen', 'act': 'refuse', 'tgt': v_en, 'why': 'ready',
+             'arw': 'busy', 'g': 110.0},
+            {'e': 'raid', 'f': 'Fremen', 'act': 'skip', 'tgt': v_sup, 'why': 'ready',
+             'sw': 'sup_path', 'g': 115.0},
+            {'e': 'raid', 'f': 'Fremen', 'act': 'refuse', 'tgt': v_sup, 'why': 'home', 'g': 120.0},
+            win(200.0),
+        )
+        eidx = cr._EntityIndex(rows)
+        _atts, refusals, _cov = cr._reconstruct_other_paths(rows, 1, eidx)
+        strat_refs = [r for r in refusals if r['path'] == 'strat_selector']
+        self.assertEqual(len(strat_refs), 1)
+        sref = strat_refs[0]
+        self.assertEqual(sref['actor'], 'Fremen')
+        self.assertEqual(sref['target_id'], 7101)
+        self.assertEqual(sref['objective'], 'Liberate')
+        self.assertEqual(sref['reason'], 'liblist')
+        self.assertEqual(sref['clear'], 'reach')
+        self.assertEqual(sref['committed_pw'], 180000)
+        self.assertEqual(sref['timely_pw'], 140000)
+        self.assertEqual(sref['defender_cover'], 25000)
+        self.assertEqual(sref['their_pw'], 95000)
+
+        raid_refs = [r for r in refusals if r['path'] == 'raid']
+        self.assertEqual(len(raid_refs), 3)
+        self.assertEqual(raid_refs[0]['army_why'], 'busy')
+        self.assertNotIn('sup_why', raid_refs[0])
+        self.assertEqual(raid_refs[1]['sup_why'], 'sup_path')
+        self.assertNotIn('army_why', raid_refs[1])
+        self.assertNotIn('army_why', raid_refs[2])
+        self.assertNotIn('sup_why', raid_refs[2])
+
+        res = cr.analyze(rows, session=1, source_sha256='07' * 32)
+        by_tid = {ep['target_id']: ep for ep in res['observed_openings']}
+        self.assertEqual(by_tid[7101]['classification'], 'rejected_by_selector')
+        self.assertEqual(by_tid[7101]['matched_selectors'], ['raid:refuse', 'strat:rej:Liberate'])
+        self.assertEqual(by_tid[7101]['reason'], 'strat:rej:Liberate:liblist:reach')
+
 
 if __name__ == '__main__':
     unittest.main()

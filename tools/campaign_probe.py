@@ -51,6 +51,10 @@ def _capture(wanted, frames):
         if code.co_name == '_pick_life_wrapper':  # one per getUnits caller: kept under ('pick_life', tag)
             frames[('pick_life', loc['tag'])] = loc
             return
+        if code.co_name == '_redirect':  # strat_levers builds 4 wrappers; keep press-target's locals at its redirect
+            if loc.get('target') == 'logic.ai.Diplomacy.getTargetStatus':
+                frames['press-target'] = dict(sys._getframe(2).f_locals)
+            return
         frames[('agate', retval) if code.co_name == 'build_agate' else code.co_name] = loc
 
     try:
@@ -109,7 +113,8 @@ class Probe:
                         'build_pair_decide', 'build_pair_stance', 'build_cg_war', 'build_pair_wake', 'build_peace_gate', 'build_order_war', 'build_order_nowar',
                         'build_pannex_gate', 'build_discovery', 'build_defense_truce', '_peace_filter', 'build_peace_targets', 'build_treason_action',
                         'build_roleplay_ban', 'build_roleplay_on', 'build_roleplay_adv', 'build_joint', 'build_jsync',
-                        'build_win_avail', 'build_win_gated', 'build_win_plain', 'build_lose_row', 'build_outro_skip', 'build_assassin_rows', 'build_agent_steer', 'build_agent_kick', 'build_asn_update', 'build_asn_start', 'build_asn_end', 'build_asn_target', 'build_asn_investigate', 'build_cell_filter', 'build_trade_gap', 'build_trade_give', 'build_trade_exec', 'build_trade_incoming', 'build_trade_tick', 'build_trade_goods', 'build_trade_request', 'build_quote_trade_cmd', 'build_commit_trade_cmd', 'build_trade_cmd_tick', 'build_airfield'})
+                        'build_win_avail', 'build_win_gated', 'build_win_plain', 'build_lose_row', 'build_outro_skip', 'build_assassin_rows', 'build_agent_steer', 'build_agent_kick', 'build_asn_update', 'build_asn_start', 'build_asn_end', 'build_asn_target', 'build_asn_investigate', 'build_cell_filter', 'build_trade_gap', 'build_trade_give', 'build_trade_exec', 'build_trade_incoming', 'build_trade_tick', 'build_trade_goods', 'build_trade_request', 'build_quote_trade_cmd', 'build_commit_trade_cmd', 'build_trade_cmd_tick', 'build_airfield',
+                        '_redirect', 'strat_levers', 'build_raid_why', 'build_press_mode', 'build_lib_listed', 'build_oppcost', 'build_asnrace', 'build_strat', 'build_raid', 'raid_launch'})
 
     def __init__(self, wormtest=None, wanted=WANTED, optest=None, roleplay=None):
         """wormtest / optest: scenario `wormTest` / `opTest` configs, so the build also emits rules/wormtest.py /
@@ -343,6 +348,8 @@ class Probe:
             return args[0].get('abilities', {})
         if name.endswith('AbilityManager.getCost'):  # (abilities, ability row, DisplayTarget, ref): a fixture's `abilityCost` [{res, qty}] (rules/hegfinish.py `_pa_auth_cost`)
             return list(args[0].get('abilityCost', [])) if hasattr(args[0], 'get') else []
+        if name.endswith('SpyManager.isAssassinating'):
+            return bool(args[0].get('assassinating', False)) if hasattr(args[0], 'get') else False
         if name.endswith('TraitsManager.has'):
             return args[1] in args[0]
         if name.endswith('areAtWar'):
@@ -501,10 +508,12 @@ class Probe:
                 jump = (r[d['reg']] is None) == (name == 'JNull')
             elif name in ('JTrue', 'JFalse'):
                 jump = bool(r[d['cond']]) == (name == 'JTrue')
-            elif name in ('JEq', 'JNotEq', 'JSLt', 'JSLte', 'JSGt', 'JSGte'):
+            elif name in ('JEq', 'JNotEq', 'JSLt', 'JSLte', 'JSGt', 'JSGte', 'JNotLt', 'JNotLte', 'JNotGt', 'JNotGte'):
                 a, b = r[d['a']], r[d['b']]
                 jump = {'JEq': lambda: a == b, 'JNotEq': lambda: a != b, 'JSLt': lambda: a < b,
-                        'JSLte': lambda: a <= b, 'JSGt': lambda: a > b, 'JSGte': lambda: a >= b}[name]()
+                        'JSLte': lambda: a <= b, 'JSGt': lambda: a > b, 'JSGte': lambda: a >= b,
+                        'JNotLt': lambda: not (a < b), 'JNotLte': lambda: not (a <= b),
+                        'JNotGt': lambda: not (a > b), 'JNotGte': lambda: not (a >= b)}[name]()
             elif name == 'JAlways':
                 jump = True
             elif name.startswith('Call'):

@@ -337,6 +337,7 @@ def _build_steal_cancel(cx, helpers, new_ids):
                                          ('ph', fb.dyn(b.field(0, 'phase'))), ('n', fb.dyn(b.field(u0, 'length'))),
                                          ('tgt', te), ('by', fb.dyn(byid)), ('bt', fb.dyn(bt)), ('bp', fb.dyn(bp)),
                                          ('bn', fb.dyn(bn)), ('sh', fb.dyn(sh))])
+    vanilla_gate(fb, b, fac, 'orig')  # rules/vgate.py: vanilla cancels as usual after the `ocan` observer row
     # keep (as take-keep above, the other path of the same cancel): a siege of at least KEEP_MIN armies before Action that loses
     # at most 1 / KEEP_SHARE of them to the completing order gives up the shared armies and goes on, instead of the whole order
     # cancelled for one shared army (match 140258: Harkonnen's 13-army Annex of Tuoin walked 83 s, `ocan` sh 1 by a Defense of 4)

@@ -56,6 +56,7 @@ kind k), n / cap / oa the dmz observation and its age, s the proposal's village,
 the base-kill war waits, act wait why `reserve`, while inf - the engine's own quote (`_war_cost`) < res; vanilla's order war is refused the same way)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target, _bk_target2
+from rules import bkstate as bks
 from rules.bkstate import DAY, T_BUSY, V_TGT, heg_contender, plan_did
 from rules.councilobj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 from rules.commands import HOSTILE_ACTIONS, _move_to, _treason_target, _treason_log
@@ -211,11 +212,14 @@ def _armies_hold(fb, b, cx, kept, fac, e, hold):
 
 
 def _plan_hold(fb, b, cx, fac, e, hold):
-    """Jump to `hold` when our victory response targets a leader (`_bk_target`: level >= 1) and `e` is not that leader: a war
-    on another faction splits the strength the plan needs (the one reading for dmz, pguard and the order war; the base-kill
-    war on the leader is the plan itself and never asks)."""
-    free = _uid('phf')
+    """Jump to `hold` when our victory response targets a real threat leader (`_bk_target`: level >= 1, not voluntary)
+    and `e` is not that leader: a war on another faction splits the strength the plan needs (the one reading for dmz,
+    pguard and the order war; the base-kill war on the leader is the plan itself and never asks)."""
+    free, real = _uid('phf'), _uid('phr')
     ld = _bk_target(fb, b, cx, fac, free)
+    bks.plan_voluntary(fb, b, cx, fac, real)
+    fb.op('JAlways', offset=free)
+    fb.label(real)
     fb.op('JNotEq', a=ld, b=e, offset=hold)
     fb.label(free)
 
@@ -271,6 +275,11 @@ def build_pair_stance(cx, defend):
     fb.op('Mov', dst=res, src=b.const('i32', ST_LEADER))
     fb.op('JAlways', offset='nobk')
     fb.label(st2)
+    # Voluntary proactive pick: never classify third parties as coalition partners (`ST_PARTNER`).
+    stp = _uid('stp')
+    bks.plan_voluntary(fb, b, cx, 0, stp)
+    fb.op('JAlways', offset='nobk')
+    fb.label(stp)
     # a coalition member is a faction PUBLICLY at war with the leader our plan names (a shared enemy now). Its own plan
     # level (`bkv`) is its private decision: it does not say whom it targets (it may name another leader, or us), so it is
     # no evidence of a common target and is never read here

@@ -78,6 +78,7 @@ last pick (maps `rrpk` / `rrsv`, written at every pick call, not only on a chang
 from collections import namedtuple
 
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
+from rules import bkstate as bks
 from rules.bkstate import DAY, ETA_MAX, REAL_ETA, ROUTE_NAME, V_RESP, own_base_siege, plan_level_below
 from rules.common import _age, _global_map, _log_ev, _map_val, _ratio, _state, _uid
 from rules.annexstamp import auth_bound
@@ -478,14 +479,36 @@ def _cap_request(fb, b, cx, fac, now, res):
 def _campaign_request(fb, b, cx, fac, now, gain, res):
     """The campaign owner: plan level 2 against a target -> ladder 2nd equipment slot (`KEYS[10]`) before Siege
     Incentives (`KEYS[0]`). When the target has a finite real finish ETA (`REAL_ETA < ETA_MAX`), deadline is that
-    finish less kill time / gain; when absent or `>= ETA_MAX` (Domination-only / proactive kill), deadline is 0 (none).
-    Withdraws below level 2 or with no target."""
+    finish less kill time / gain; when voluntary (`plan_voluntary`), deadline binds to `now + SOON_D[st] * DAY` when
+    finite, and idle Phase 0 lowers priority below core expansion (`RR_P_GROW`). Withdraws below level 2 or with no target."""
     wd, done, dl_ok, post = _uid('rcw'), _uid('rcd'), _uid('rck'), _uid('rcp')
+    nvol, ph0, vdl = _uid('rcv'), _uid('rcz'), _uid('rcy')
     plan_level_below(fb, b, cx, fac, 2, wd)
     ld = _bk_target(fb, b, cx, fac, wd)
-    dl = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=dl, src=b.const('f64', 0))   # 0: no deadline (proactive / Domination-only campaign)
-    days = _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), ld, dl_ok)
+    f64 = cx.t('f64')
+    dl, pri, days = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=dl, src=b.const('f64', 0))   # 0: no deadline (Domination-only / no finite race finish)
+    fb.op('Mov', dst=pri, src=b.const('f64', RR_P_CAMPAIGN))
+    bks.plan_voluntary(fb, b, cx, fac, nvol)
+    # voluntary campaign: Phase 0 stays below core expansion/eco priorities; deadline follows SOON_D[st] when finite
+    vbe = bks.camp_base(fb, b, cx, fac, ld, ph0)
+    vph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(vbe))
+    fb.op('JNull', reg=vph, offset=ph0)
+    vpi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=vpi, src=vph)
+    fb.op('JSGte', a=vpi, b=b.const('i32', 1), offset=vdl)
+    fb.label(ph0)
+    fb.op('Mov', dst=pri, src=b.const('f64', max(1, RR_P_CHOAM - 1)))
+    fb.label(vdl)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.SOON_D), _state(fb, b, cx), dl_ok, dst=days)
+    fb.op('JSGte', a=days, b=b.const('f64', ETA_MAX), offset=dl_ok)
+    fb.op('Mul', dst=dl, a=days, b=b.const('f64', DAY))
+    fb.op('Add', dst=dl, a=dl, b=now)
+    fb.op('JSGte', a=dl, b=b.const('f64', 1), offset=dl_ok)
+    fb.op('Mov', dst=dl, src=b.const('f64', 1))   # past already: 1 s is never 'no deadline' (0)
+    fb.op('JAlways', offset=dl_ok)
+    fb.label(nvol)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), ld, dl_ok, dst=days)
     fb.op('JSGte', a=days, b=b.const('f64', ETA_MAX), offset=dl_ok)
     kd = _map_val(fb, b, cx, _global_map(fb, b, cx, VK_RAW), fac, dl_ok)  # rules/victory.py: the kill days it needs now
     fb.op('SDiv', dst=kd, a=kd, b=_ratio(fb, b, gain))
@@ -495,7 +518,7 @@ def _campaign_request(fb, b, cx, fac, now, gain, res):
     fb.op('JSGte', a=dl, b=b.const('f64', 1), offset=dl_ok)
     fb.op('Mov', dst=dl, src=b.const('f64', 1))   # past already: 1 s is never 'no deadline' (0)
     fb.label(dl_ok)
-    kr = fb.reg(cx.t('f64'))
+    kr = fb.reg(f64)
     fb.op('Mov', dst=kr, src=b.const('f64', 0))   # default: KEYS[0] (Siege Incentives)
     for name in factions():
         nf = _uid('rnf')
@@ -509,7 +532,7 @@ def _campaign_request(fb, b, cx, fac, now, gain, res):
         fb.op('JAlways', offset=post)
         fb.label(nf)
     fb.label(post)
-    _post_key_reg(fb, b, cx, fac, CAMPAIGN, kr, b.const('f64', RR_P_CAMPAIGN), dl, now)
+    _post_key_reg(fb, b, cx, fac, CAMPAIGN, kr, pri, dl, now)
     fb.op('JAlways', offset=done)
     fb.label(wd)
     withdraw_research_request(fb, b, cx, fac, CAMPAIGN)

@@ -5,7 +5,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.common import _take, _give
 from rules.thresholds import BC_DR_AT, BC_FF_GO_T
 from rules.armyclaims import _bk_partner, _bk_target, _campaign_owned
-from rules.vgate import gate_site
+from rules.vgate import gate_site, vanilla_gate
 from rules import bkstate as bks
 from rules.rotate import rotate_block
 from rules.heal.homehold import _rt_mbd, _rt_homehold
@@ -142,7 +142,8 @@ def fix_retreat_all(cx):
     so checkPower is vanilla's fight-age test alone (AI_Fight time >= AI_UnitMicroManagement_PowerBalanceCheck_Delay, 5 s). A lost fight then
     retreats and cancels its related orders, stragglers included (policy: no trickling in)."""
     f = cx.fn('logic.ai.AIUnits.unitMicroManagement')
-    cont = cx.fn('hl.types.ArrayObj.contains').findex.value
+    cf = cx.fn('hl.types.ArrayObj.contains')
+    cont = cf.findex.value
     ops = f.ops
     hits = []
     for i in range(3, len(ops)):
@@ -159,6 +160,31 @@ def fix_retreat_all(cx):
     if not any(ops[k].op == 'JFalse' and ops[k].df['cond'].value == r and ops[k + 3].op == 'Call3'
                for k in range(i, min(i + 120, len(ops) - 3))):
         raise ValueError('retreat-all: the cleared flag is not the balance check guard')
+    if VANILLA_FACTIONS:
+        # keep the straggler check for VANILLA_FACTIONS (null `umf` = _micro_owner gated off, or listed faction)
+        # while skipping it for modded factions (return True so `JTrue` jumps past `checkPower = false`)
+        ft = cx.code.types[cf.type.value].definition
+        fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=cf.type.value)
+        b = B(fb)
+        res = fb.reg(cx.t('bool'))
+        van = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=van, value=True)
+        g = fb.try_()
+        mo = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'umf'), fb.dyn(_state(fb, b, cx)))
+        fb.op('JNull', reg=mo, offset='ra_end')
+        vanilla_gate(fb, b, b.cast(mo, 'ent.Faction'), 'ra_end')
+        fb.op('Bool', dst=van, value=False)
+        fb.label('ra_end')
+        fb.end_try(g)
+        fb.op('JTrue', cond=van, offset='ra_van')
+        fb.op('Bool', dst=res, value=True)
+        fb.op('Ret', ret=res)
+        fb.label('ra_van')
+        fb.op('Call2', dst=res, fun=cont, arg0=0, arg1=1)
+        fb.op('Ret', ret=res)
+        w = fb.build()
+        ops[i - 3].df['fun'].value = w
+        return {'retreat-all': f'op{i - 3} gated contains -> f{w}'}
     ops[i].df['dst'].value = ops[i].df['src'].value
     return {'retreat-all': f'op{i} Mov r{r} <- false -> no-op'}
 

@@ -7,7 +7,7 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules.opsbrain.designate import kit_preparer
-from rules.opsbrain.asnrace import ASN_FAC_AGENTS
+from rules.opsbrain.asnrace import ASN_FAC_AGENTS, ASN_OTHER_CATS
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
 from rules.opsbrain.loadouts import WANTS
 from rules.opsbrain.slots import _assassination
@@ -142,26 +142,39 @@ def build_agent_steer(cx, helpers, new_ids):
     # 3. assassination of a racer (asnrace.py, map ASN_TARGET): the Faction category on the target gets the next agents until
     # it holds ASN_FAC_AGENTS (level 3, `Assassination` needs it; the agents there also produce Intel per day). Above the
     # loadout ranks, opening Field, and Guild, below the kit's Landsraad; Atreides keeps its Cease Fire agents (AG_LAND_N on
-    # Landsraad) first. The other four categories each need level 1, which the loadout ranks fill anyway.
+    # Landsraad) first. Once IFaction holds >= 1 agent, any category in ASN_OTHER_CATS currently at 0 assigned agents is also
+    # boosted to AG_W * AG_ASN so all 5 Assassination requirements fill instead of starving level-1 slots.
     ar_t = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(1)), 'ent.Faction')
     fb.op('JNull', reg=ar_t, offset='ar_d')
-    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('IFaction')), offset='ar_d')
     ar_spm = b.call('ent.Faction.get_spyManager', 1)
     fb.op('JNull', reg=ar_spm, offset='ar_d')
     ar_fa = fb.reg(gaf_r)
     fb.op('Call2', dst=ar_fa, fun=gaf.findex.value, arg0=fb.string('IFaction'), arg1=ar_t)
-    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', ar_spm, ar_fa),
-          b=b.const('i32', ASN_FAC_AGENTS), offset='ar_d')
+    ar_fn = b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', ar_spm, ar_fa)
+    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('IFaction')), offset='ar_oth')
+    fb.op('JSGte', a=ar_fn, b=b.const('i32', ASN_FAC_AGENTS), offset='ar_oth')
     ar_k = b.cast(fb.get(1, 'kind'), 'String')
     fb.op('JNull', reg=ar_k, offset='ar_go')
     fb.op('JNotEq', a=b.call('String.__compare', ar_k, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0), offset='ar_go')
     ar_la = fb.reg(gaf_r)
     fb.op('Call2', dst=ar_la, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tnul)
     fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', ar_spm, ar_la),
-          b=b.const('i32', AG_LAND_N), offset='ar_d')
+          b=b.const('i32', AG_LAND_N), offset='ar_oth')
     fb.label('ar_go')
     b.call('haxe.ds.StringMap.set', res, fb.string('IFaction'), fb.dyn(b.const('f64', AG_W * AG_ASN)))
     fb.op('Mov', dst=top, src=fb.string('IFaction+asn'))
+    fb.label('ar_oth')
+    fb.op('JSLt', a=ar_fn, b=b.const('i32', 1), offset='ar_d')
+    ar_oa = fb.reg(gaf_r)
+    for cat, req_lvl in ASN_OTHER_CATS:
+        os = _uid('aro')
+        fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string(cat)), offset=os)
+        fb.op('Call2', dst=ar_oa, fun=gaf.findex.value, arg0=fb.string(cat), arg1=tnul)
+        fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', ar_spm, ar_oa),
+              b=b.const('i32', req_lvl), offset=os)
+        b.call('haxe.ds.StringMap.set', res, fb.string(cat), fb.dyn(b.const('f64', AG_W * AG_ASN)))
+        fb.op('Mov', dst=top, src=fb.string(cat + '+asn'))
+        fb.label(os)
     fb.label('ar_d')
     # 4. base-kill Landsraad kit preparer (highest priority below Counter-Intel survival)
     bkwhy = fb.reg(cx.t('String'))
@@ -271,13 +284,14 @@ AG_DONORS = [('ICounterIntel', 0), ('IField', AG_AUTH_N), ('IChoam', 2), ('ISpac
 AG_GUILD_DONORS = [('ICounterIntel', 0), ('IField', AG_AUTH_N), ('IChoam', 1), ('IField', 1)]   # donors for Spacing Guild 1 (drains excess Field > 2 and CHOAM > 1 first, then Field down to 1 so MGearSabotage stays unlocked; never takes Landsraad)
 
 
-def _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, target, have, flags):
-    """Pull one agent from any non-ASN_TARGET IFaction slot onto `target` (`land` or `guild`), logging `agmove`."""
+def _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, target, have, flags, is_asn):
+    """Pull one agent from any non-ASN_TARGET (and non-running assassinationTarget) IFaction slot onto `target`, logging `agmove`."""
     u = _uid('kfd')
     done = u + 'd'
     fs = b.cast(fb.get(_state(fb, b, cx), 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=fs, offset=done)
     asn_t = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac)), 'ent.Faction')
+    cur_t = b.field(0, 'assassinationTarget')
     k = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     b.loop_head(u)
@@ -290,6 +304,11 @@ def _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, target,
     fb.op('JNull', reg=asn_t, offset=na)
     fb.op('JEq', a=f, b=asn_t, offset=u)
     fb.label(na)
+    nb = u + 'b'
+    fb.op('JFalse', cond=is_asn, offset=nb)
+    fb.op('JNull', reg=cur_t, offset=nb)
+    fb.op('JEq', a=f, b=cur_t, offset=u)
+    fb.label(nb)
     dn = fb.reg(gaf_r)
     fb.op('Call2', dst=dn, fun=gaf.findex.value, arg0=fb.string('IFaction'), arg1=f)
     fb.op('JSLte', a=b.call(nb_on, spm, dn), b=b.const('i32', 0), offset=u)
@@ -331,6 +350,7 @@ def build_agent_kick(cx, helpers, new_ids):
     fb.op('JNull', reg=fac, offset='end')
     spm = b.call('ent.Faction.get_spyManager', fac)
     fb.op('JNull', reg=spm, offset='end')
+    is_asn = b.call('logic.faction.SpyManager.isAssassinating', spm)
     gaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
     gaf_a = [a_.value for a_ in cx.code.types[gaf.type.value].definition.args]
     gaf_r = cx.code.types[gaf.type.value].definition.ret.value
@@ -382,7 +402,13 @@ def build_agent_kick(cx, helpers, new_ids):
             fb.label(ci_ok)
         dn = fb.reg(gaf_r)
         fb.op('Call2', dst=dn, fun=gaf.findex.value, arg0=fb.string(cat), arg1=tn)
-        fb.op('JSLte', a=b.call(nb_on, spm, dn), b=b.const('i32', floor), offset=nx)  # it keeps its floor
+        cur_n = b.call(nb_on, spm, dn)
+        fb.op('JSLte', a=cur_n, b=b.const('i32', floor), offset=nx)  # it keeps its floor
+        if floor < 1:  # while assassinating, never pull any donor category below 1 agent
+            fl_ok = _uid('kfl')
+            fb.op('JFalse', cond=is_asn, offset=fl_ok)
+            fb.op('JSLte', a=cur_n, b=b.const('i32', 1), offset=nx)
+            fb.label(fl_ok)
         ag = b.call('logic.ai.Spying.getRandomAgentInAssignment', 0, fb.string(cat), nofac)
         fb.op('JNull', reg=ag, offset=nx)
         b.call('logic.faction.Agent.assign', ag, land, *flags)
@@ -392,7 +418,7 @@ def build_agent_kick(cx, helpers, new_ids):
         fb.op('JAlways', offset='end')
         fb.label(nx)
         if cat == 'ICounterIntel':
-            _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, land, have, flags)
+            _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, land, have, flags, is_asn)
     # Spacing Guild for any level >= 2 base-kill campaign member (1 for MSupplyDrop; 2 for AG_GUILD2_FACS Guild-2 ops):
     # once Landsraad is satisfied (or not wanted), move one excess agent onto ISpaceGuild until it holds min(slots, target)
     fb.label('gchk')
@@ -422,7 +448,13 @@ def build_agent_kick(cx, helpers, new_ids):
             fb.label(ci_ok)
         dn = fb.reg(gaf_r)
         fb.op('Call2', dst=dn, fun=gaf.findex.value, arg0=fb.string(cat), arg1=tn)
-        fb.op('JSLte', a=b.call(nb_on, spm, dn), b=b.const('i32', floor), offset=nx)
+        cur_n = b.call(nb_on, spm, dn)
+        fb.op('JSLte', a=cur_n, b=b.const('i32', floor), offset=nx)
+        if floor < 1:  # while assassinating, never pull any donor category below 1 agent
+            fl_ok = _uid('kgfl')
+            fb.op('JFalse', cond=is_asn, offset=fl_ok)
+            fb.op('JSLte', a=cur_n, b=b.const('i32', 1), offset=nx)
+            fb.label(fl_ok)
         ag = b.call('logic.ai.Spying.getRandomAgentInAssignment', 0, fb.string(cat), nofac)
         fb.op('JNull', reg=ag, offset=nx)
         b.call('logic.faction.Agent.assign', ag, guild, *flags)
@@ -432,7 +464,7 @@ def build_agent_kick(cx, helpers, new_ids):
         fb.op('JAlways', offset='end')
         fb.label(nx)
         if cat == 'ICounterIntel':
-            _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, guild, ghave, flags)
+            _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, guild, ghave, flags, is_asn)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Call1', dst=void, fun=orig.findex.value, arg0=0)  # vanilla, outside any trap

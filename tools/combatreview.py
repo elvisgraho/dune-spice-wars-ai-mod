@@ -1226,12 +1226,34 @@ def _reconstruct_other_paths(rows, session, eidx):
                     'source_lines': [ln],
                 })
             elif r.get('act') in ('skip', 'refuse'):
-                refusals.append({
+                ref = {
                     'path': 'raid', 'actor': f, 'target_id': tid,
                     'target_name': tgt.get('p') or tgt.get('k'), 'target_kind': tgt.get('k'),
                     'starting_owner': tgt.get('o'), 'objective': 'Pillage',
                     'g': g, 'reason': str(r.get('why') or r.get('act')), 'line': ln,
-                })
+                }
+                if r.get('arw') is not None:
+                    ref['army_why'] = str(r.get('arw'))
+                if r.get('sw') is not None:
+                    ref['sup_why'] = str(r.get('sw'))
+                refusals.append(ref)
+
+        elif k == 'strat' and r.get('act') == 'rej':
+            tgt = r.get('tgt')
+            tid = _ent_id(tgt)
+            if tid is None:
+                continue
+            refusals.append({
+                'path': 'strat_selector', 'actor': f, 'target_id': tid,
+                'target_name': tgt.get('p') or tgt.get('k'), 'target_kind': tgt.get('k'),
+                'starting_owner': tgt.get('o'), 'objective': str(r.get('sa') or 'any'),
+                'g': g, 'reason': str(r.get('why') or 'rej'), 'clear': str(r.get('clr') or 'none'),
+                'committed_pw': r.get('pm') if _num(r.get('pm')) else None,
+                'timely_pw': r.get('pt') if _num(r.get('pt')) else None,
+                'defender_cover': r.get('dc') if _num(r.get('dc')) else None,
+                'their_pw': r.get('th') if _num(r.get('th')) else None,
+                'line': ln,
+            })
 
         elif k == 'hunt':
             tgt = r.get('tgt')
@@ -3070,6 +3092,15 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
             tid = _ent_id(r.get('tgt'))
             if tid is not None:
                 rejects_by_ft[(f, tid)].append((g, ln, 'strat:drop', str(r.get('why') or 'drop')))
+            continue
+
+        if k == 'strat' and r.get('act') == 'rej':
+            tid = _ent_id(r.get('tgt'))
+            if tid is not None:
+                sa = str(r.get('sa') or 'any')
+                why = str(r.get('why') or 'rej')
+                clr = str(r.get('clr') or 'none')
+                rejects_by_ft[(f, tid)].append((g, ln, f'strat:rej:{sa}', f'{why}:{clr}'))
             continue
 
         if k == 'pdec' and r.get('act') in ('blocked', 'wait'):

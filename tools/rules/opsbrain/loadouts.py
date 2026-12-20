@@ -100,12 +100,12 @@ def ops_scores(fb, b, cx, res, fac):
         fb.label(sk)
     _wants_for(fb, b, cx, fac, state, emit)
     # an assassination against us is detected and no Cell Search is started or held (it is a candidate only then): the
-    # slot the arbiter (slots.py) frees goes to it, above every want and the campaign's Supply Drop (observed: data
-    # weight 40, below every want of rank <= 3)
+    # slot the arbiter (slots.py) frees goes to it, strictly above every want, the campaign's Supply Drop (+2), sdwant
+    # Supply Drop (+3), InfiltrationCells (+4), and Assassination (+5) (observed: data weight 40, below rank <= 3 wants)
     csk = _uid('scs')
     _assassination(fb, b, fac, csk)
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('CellSearch')), offset=csk)
-    b.call('haxe.ds.StringMap.set', res, fb.string('CellSearch'), fb.dyn(b.const('f64', OPS_W + 3 * OPS_W_STEP)))
+    b.call('haxe.ds.StringMap.set', res, fb.string('CellSearch'), fb.dyn(b.const('f64', OPS_W + 6 * OPS_W_STEP)))
     fb.label(csk)
     # offered only in a base-kill plan (opsbuy): Defense Breaches above every want, Administrative Burden below them
     # (user: used rarely, once the enemy army is wiped)

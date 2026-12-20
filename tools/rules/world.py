@@ -3,7 +3,7 @@ us), neutral raiders, terrain, own power, free armies, our land, supply budget, 
 defensive posture. Each builder appends one function and returns its findex."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_split, _claimed, _bk_target
-from rules.intel import _ghost, _seen_map, _known_rec, _rec_get
+from rules.intel import _ghost, _seen_map
 
 
 def build_pw(cx):
@@ -699,7 +699,9 @@ def build_raidsup(cx, vcore):
     b = B(fb)
     res = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=res, value=True)
-    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=0, offset='ret')
+    rsw = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=rsw, src=b.const('i32', 0))
     ms = b.call('ent.Army.get_maxSupply', 0)
     fb.op('JSLte', a=ms, b=b.const('f64', 0), offset='end')
     fb.op('Bool', dst=res, value=False)
@@ -763,7 +765,9 @@ def build_raidsup(cx, vcore):
     lift = fb.reg(cx.t('bool'))
     _vreach(fb, b, cx, rown, 4, lift)  # a free drop only counts where the engine's sdrop-trip lifts the read
     fb.op('Call4', dst=vok, fun=vcore, arg0=0, arg1=vleg, arg2=lift, arg3=4)  # the shared vanilla check (build_vsup_core)
+    fb.op('Mov', dst=rsw, src=b.const('i32', 1))  # 1 = engine path check
     fb.op('JFalse', cond=vok, offset='end')
+    fb.op('Mov', dst=rsw, src=b.const('i32', 2))  # 2 = arrival reserve
     fb.op('JSLt', a=arrive, b=q, offset='end')
     # an owned village: the refill is earned only when the siege ends, and the owner's armies stall it (Smugglers' Liberate of
     # Qadwaz: 3 Fremen armies in the circle, 110 s at no progress, armies 444 from home at 6-34 supply): the way home must be
@@ -793,6 +797,7 @@ def build_raidsup(cx, vcore):
     owi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=owi, src=owv)
     fb.op('JSGt', a=owi, b=b.const('i32', 1), offset='ow_no')
+    fb.op('Mov', dst=rsw, src=b.const('i32', 0))
     fb.op('Bool', dst=res, value=True)
     fb.op('JAlways', offset='end')
     fb.label('ow_no')
@@ -800,9 +805,13 @@ def build_raidsup(cx, vcore):
     need = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=need, src=_ratio(fb, b, SUP_RESERVE))
     fb.op('Add', dst=need, a=need, b=q)
+    fb.op('Mov', dst=rsw, src=b.const('i32', 3))  # 3 = return trip
     fb.op('JSLt', a=arrive, b=need, offset='end')
+    fb.op('Mov', dst=rsw, src=b.const('i32', 0))  # 0 = ok
     fb.op('Bool', dst=res, value=True)
     fb.label('end')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rswhy'), fb.dyn(0), fb.dyn(rsw))
+    fb.label('ret')
     fb.op('Ret', ret=res)
     return fb.build()
 

@@ -5,6 +5,7 @@ from rules.bkstate import plan_did
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target, _bk_target2, _claimed
 from rules.strat import _has_action, _press_why
+from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
 from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
 from rules.bkcamp.vstrike import vs_released, vs_yield
 from rules.hegsrc import HS_RAID_W, leader_near
@@ -117,12 +118,18 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     _tick(fb, b, cx, t, START, 'end')
     # commit gap and defensive posture
     lastmap = _global_map(fb, b, cx, 'raid')
-    retrymap = _global_map(fb, b, cx, 'rlaunch')  # village -> last raid launch on it
-    # the director's press (rules/strat.py): annex mode = vanilla's siege takes it, never pillaged; pillage mode =
-    # this rule takes it first (its annex-choice exclusion doesn't apply)
+    retrymap = _fac_map(fb, b, cx, 'rlaunch', fac)  # our last launch or failed militia check per village
+    # the director's press (rules/strat.py): annex mode = vanilla's siege takes it, never pillaged; pillage / liberate
+    # mode = this rule takes it first (its annex-choice exclusion doesn't apply)
     pvd = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spv'), fb.dyn(fac))
     pan = fb.reg(cx.t('bool'))
     fb.op('SafeCast', dst=pan, src=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spa'), fb.dyn(fac)))
+    pm_act = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pm_act, src=zi)
+    pm_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spm'), fb.dyn(fac))
+    fb.op('JNull', reg=pm_v, offset='pm_n')
+    fb.op('SafeCast', dst=pm_act, src=pm_v)
+    fb.label('pm_n')
     pref = fb.reg(cx.t('bool'))
     eff = fb.reg(cx.t('f64'))
     last = b.call('haxe.ds.ObjectMap.get', lastmap, fb.dyn(fac))
@@ -243,6 +250,17 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Null', dst=nodyn)
     b.call('haxe.ds.ObjectMap.set', scan, fb.dyn(fac), nodyn)
     vn = b.field(cands, 'length')
+    # shortlisted Liberate press (Stage 2): if Pillage's list omitted `pvd` while `spm` resolved PM_LIBERATE, inject it
+    # only when vanilla's Liberate list admits it (`helpers['liblisted']`)
+    fb.op('JNull', reg=pvd, offset='libinj_d')
+    fb.op('JNotEq', a=pm_act, b=b.const('i32', PM_LIBERATE), offset='libinj_d')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', cands, pvd), offset='libinj_d')
+    pvs = b.as_a(pvd, 'ent.Structure', 'libinj_d')
+    fb.op('Call2', dst=ok, fun=helpers['liblisted'], arg0=fac, arg1=pvs)
+    fb.op('JFalse', cond=ok, offset='libinj_d')
+    b.call('hl.types.ArrayObj.push', cands, pvd)
+    fb.op('Incr', dst=vn)
+    fb.label('libinj_d')
     # vanilla's next Annex choices (as tryAnnexation -> tryAction picks them): never raided
     annex_s = fb.string('Annex')
     aargs = b.call('$HAI.getDefaultStructureArgs', annex_s)
@@ -321,6 +339,10 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     rej_why, rej_why_c = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
     why_ready, why_weak, why_home = fb.string('ready'), fb.string('weak'), fb.string('home')
     fb.op('Mov', dst=rej_why, src=why_ready)
+    dash_s, sup_s, hold_s = fb.string('-'), fb.string('sup'), fb.string('hold')
+    dash_d = fb.dyn(dash_s)
+    arw, rej_arw = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
+    fb.op('Mov', dst=rej_arw, src=dash_s)
     nbh = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=nbh, src=zi)
     # the pressed village's way through this pass (`prw`, logged by the press's drop row): in vanilla's list or not
@@ -396,9 +418,10 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JNotEq', a=fb.dyn(ve), b=pvd, offset='notpress')
     _press_why(fb, b, cx, fac, 'annex')
     fb.op('JTrue', cond=pan, offset='v')  # pressed for Annex: the siege takes it
+    fb.op('JEq', a=pm_act, b=b.const('i32', PM_ANNEX), offset='v')
     _press_why(fb, b, cx, fac, 'cand')
     fb.op('Bool', dst=pref, value=True)
-    fb.op('JAlways', offset='mbdone')  # pressed for pillage: no annex-choice / bunker exclusion
+    fb.op('JAlways', offset='mbdone')  # pressed for pillage / liberate: no annex-choice / bunker exclusion
     fb.label('notpress')
     # not behind another faction's main base (BEHIND_E): no pillage tours across the map (the director's press
     # target above is its own call)
@@ -412,6 +435,9 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Bool', dst=fcap, value=False)
     fb.op('JNotNull', reg=vo, offset='race_ok')
     rcld = _bk_target(fb, b, cx, fac, 'race_ok')
+    bks.plan_voluntary(fb, b, cx, fac, 'rc_real')
+    fb.op('JAlways', offset='race_ok')  # voluntary target: never block neutral income raids
+    fb.label('rc_real')
     # one of the leader's forecast captures (rules/capcontest.py) is never a race skip: the ranking below sends it nearer (cf4f37e
     # sat after this skip, which refused every one of them: killplan 20261218-000633 Sha-dud / Damwahad / Arn-Al'nit / Zay-dak,
     # 12-32 `skip race` rows each, then Atreides captured them). Any other neutral village while the base campaign is live
@@ -668,9 +694,16 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Bool', dst=vlib, value=False)
     rlead = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rlead, value=False)
+    fb.op('JFalse', cond=pref, offset='dmz_np')
+    fb.op('JEq', a=pm_act, b=b.const('i32', PM_LIBERATE), offset='dmz_lb')
+    fb.op('JEq', a=pm_act, b=b.const('i32', PM_PILLAGE), offset='dmz_t2')
+    fb.label('dmz_np')
     fb.op('Call2', dst=ok, fun=helpers['dmzv'], arg0=fac, arg1=v)
     fb.op('JTrue', cond=ok, offset='dmz_lb')
     rpl = _bk_target(fb, b, cx, fac, 'dmz_t2')
+    bks.plan_voluntary(fb, b, cx, fac, 'dmz_rpl')
+    fb.op('JAlways', offset='dmz_t2')  # voluntary target: Pillage stays legal
+    fb.label('dmz_rpl')
     fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=rpl, offset='dmz_lh')
     fb.label('dmz_t2')
     # ... and of our second racer (`vtg2`, AI-POLICY "Two racers"): a Pillage cuts its Hegemony no more than the leader's
@@ -696,7 +729,13 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.label('dmz_no')
     fb.op('JTrue', cond=rlead, offset='v')
     fb.op('JFalse', cond=pref, offset='v')
+    fb.op('JEq', a=pm_act, b=b.const('i32', PM_LIBERATE), offset='v')
     fb.label('dmz_ok')
+    fb.op('JFalse', cond=pref, offset='pmp_ok')
+    fb.op('JTrue', cond=vlib, offset='pmp_ok')
+    fb.op('JNotEq', a=pm_act, b=b.const('i32', PM_PILLAGE), offset='pmp_ok')
+    _has_action(fb, b, cx, v, fac, 'Pillage', 'pmp_ok', 'v')
+    fb.label('pmp_ok')
     # our raid force there (+ our turret cover), with the supply for the raid and the way home; our armies at home
     fb.op('Call2', dst=sd, fun=land, arg0=fac, arg1=ve)
     fb.op('Add', dst=lim, a=sd, b=home_m)
@@ -710,6 +749,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Mov', dst=nhold, src=zi)
     for r_ in (nfg, nlf, nck):
         fb.op('Mov', dst=r_, src=zi)
+    fb.op('Mov', dst=arw, src=dash_s)
     fb.op('Mov', dst=mh, src=zero)
     fb.op('Mov', dst=rr, src=raid_r)
     fb.op('JFalse', cond=pref, offset='rrd')
@@ -725,7 +765,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     y = _army_loop(fb, b, my_armies, mlen, k, 'y', 'ydone')
     fb.op('Mov', dst=ye, src=y)
     fb.op('Mov', dst=ly, src=big)
-    fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='yraid')
+    fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='y')
     fb.op('Call2', dst=ly, fun=land, arg0=fac, arg1=ye)
     fb.op('JSGt', a=ly, b=lim, offset='yraid')
     fb.op('Call1', dst=p, fun=pw, arg0=y)
@@ -748,9 +788,9 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Mov', dst=dall, src=dy)
     fb.label('yall')
     # in a fight: micro holds it (a new order stalls in Regroup and, being a mission, keeps it chasing)
-    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, 'y', 'ysup', 'yhold')  # the press pick runs the same test
+    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, 'yfail', 'ysup', 'yhold')  # the press pick runs the same test
     fb.op('JFalse', cond=rec, offset='yrecok')
-    fb.op('JSGt', a=dy, b=ly, offset='y')  # recovering: the village must be nearer than our land
+    fb.op('JSGt', a=dy, b=ly, offset='yfail')  # recovering: the village must be nearer than our land
     fb.label('yrecok')
     fb.op('Call1', dst=p, fun=pw, arg0=y)
     fb.op('Add', dst=m, a=m, b=p)
@@ -761,11 +801,19 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JSGte', a=dy, b=dmin, offset='y')
     fb.op('Mov', dst=dmin, src=dy)
     fb.op('JAlways', offset='y')
+    fb.label('yfail')
+    fb.op('JNotEq', a=b.call('String.__compare', arw, dash_d), b=zi, offset='y')
+    fb.op('CallN', dst=arw, fun=helpers['raidwhy'], args=[y, orders, rec, dy, ly])
+    fb.op('JAlways', offset='y')
     fb.label('ysup')
     fb.op('Incr', dst=nsup)
+    fb.op('JNotEq', a=b.call('String.__compare', arw, dash_d), b=zi, offset='y')
+    fb.op('Mov', dst=arw, src=sup_s)
     fb.op('JAlways', offset='y')
     fb.label('yhold')
     fb.op('Incr', dst=nhold)
+    fb.op('JNotEq', a=b.call('String.__compare', arw, dash_d), b=zi, offset='y')
+    fb.op('Mov', dst=arw, src=hold_s)
     fb.op('JAlways', offset='y')
     fb.label('ydone')
     fb.op('JSGt', a=nr, b=zi, offset='nrnear')
@@ -941,7 +989,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.label('refpd')
     fb.op('JSGte', a=dall, b=rej_d, offset='v')
     for dst, src in ((rej, ve), (rej_d, dall), (rej_h, hq), (rej_c, cq), (rej_mi, mq), (rej_m, m), (rej_tf, tf),
-                     (rej_sd, sd), (rej_nr, nr), (rej_n, nready), (rej_ns, nsup), (rej_nh, nhold), (rej_nf, nfg), (rej_nl, nlf), (rej_nk, nck), (rej_why, rej_why_c), (rej_hh, hh),
+                     (rej_sd, sd), (rej_nr, nr), (rej_n, nready), (rej_ns, nsup), (rej_nh, nhold), (rej_nf, nfg), (rej_nl, nlf), (rej_nk, nck), (rej_why, rej_why_c), (rej_arw, arw), (rej_hh, hh),
                      (rej_ms, ms)):
         fb.op('Mov', dst=dst, src=src)
     fb.op('JAlways', offset='v')
@@ -957,7 +1005,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
                                          ('tgt', rej), ('H', rej_h), ('C', rej_c), ('Mi', rej_mi), ('M', rej_m),
                                          ('tf%', rej_tf), ('nr', rej_nr), ('n', rej_n), ('ns', rej_ns), ('nh', rej_nh), ('nf', rej_nf), ('nl', rej_nl), ('nk', rej_nk), ('dm', rej_d),
                                          ('sd', rej_sd), ('hh', rej_hh), ('ms', rej_ms), ('ax', ax), ('nc', vn),
-                                         ('rec', rec), ('alt', best), ('bh', nbh)])
+                                         ('rec', rec), ('alt', best), ('bh', nbh), ('arw', rej_arw)])
     fb.label('rlogd')
     fb.op('JNotNull', reg=best, offset='launch')
     fb.op('JAlways', offset='end')
@@ -994,6 +1042,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Null', dst=ny)
     fb.op('Mov', dst=nd, src=big)
     y = _army_loop(fb, b, my_armies, mlen, k, 'g', 'gdone')
+    fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='g')
     fb.op('Mov', dst=dy, src=b.call('ent.Entity.getDistTo', y, best))
     fb.op('JSGt', a=dy, b=best_rr, offset='g')
     fb.op('JSGte', a=dy, b=nd, offset='g')

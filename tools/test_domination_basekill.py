@@ -175,7 +175,8 @@ class RoutesRawTests(unittest.TestCase):
 class ProactiveBaseKillVictoryTests(unittest.TestCase):
     def _run_victory(self, *, us, others, bkenr, bkl=None, bke=None, bkd=None, bkrt=None,
                      prev_bkv=None, prev_vtgt=None, prev_vobj=None, prev_vdid=None,
-                     p_post=None, pm_post=None, fpow=None, now=100.0, wars=None, extra_maps=None):
+                     p_post=None, pm_post=None, p_post_b=None, p_post_t=None,
+                     fpow=None, now=100.0, wars=None, extra_maps=None):
         p = _fresh()
         state = Obj(time=now, factions=Arr([us, *others]))
         p.setup('build_victory_tick')
@@ -206,6 +207,10 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
             p.maps[ids[bks.P_POST]][us] = p_post
         if pm_post is not None:
             p.maps[ids[bks.PM_POST]][us] = pm_post
+        if p_post_b is not None:
+            p.maps[ids[bks.P_POST_B]][us] = p_post_b
+        if p_post_t is not None:
+            p.maps[ids[bks.P_POST_T]][us] = p_post_t
         for mname, entries in (extra_maps or {}).items():
             for k, v in entries.items():
                 p.maps[ids[mname]][k] = v
@@ -334,48 +339,56 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
         far = Obj(kind='Smugglers', mainBase=Obj(posx=951.0, posy=0.0, mainBase=True, life=1.0), h=10000.0, pw=100.0)
         near = Obj(kind='Harkonnen', mainBase=Obj(posx=416.0, posy=0.0, mainBase=True, life=1.0), h=12000.0, pw=500.0)
         us8 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0, armies=_armies(8))
-        # Undamaged sticky target + >= 300s + P_POST > 0 + PM_POST <= 0 -> breaks sticky and picks closer neighbor
+        # Undamaged sticky target + >= 300s + fresh base-bound P_POST > 0 + PM_POST <= 0 -> breaks sticky and picks closer neighbor
         self.assertEqual(
             self._run_victory(us=us8, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
-                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0)[:3],
+                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0,
+                              p_post_b=far['mainBase'], p_post_t=400.0)[:3],
             ('intervene', 2, near))
         # Under 300s -> stays sticky
         self.assertEqual(
             self._run_victory(us=us8, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
-                              prev_vobj='intervene', prev_vdid=100, now=399.0, p_post=800.0, pm_post=0.0)[:3],
+                              prev_vobj='intervene', prev_vdid=100, now=399.0, p_post=800.0, pm_post=0.0,
+                              p_post_b=far['mainBase'], p_post_t=399.0)[:3],
             ('intervene', 2, far))
         # Reachable force present (PM_POST > 0) -> stays sticky
         self.assertEqual(
             self._run_victory(us=us8, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
-                              prev_vobj='intervene', prev_vdid=100, now=500.0, p_post=800.0, pm_post=150.0)[:3],
+                              prev_vobj='intervene', prev_vdid=100, now=500.0, p_post=800.0, pm_post=150.0,
+                              p_post_b=far['mainBase'], p_post_t=500.0)[:3],
             ('intervene', 2, far))
         # Missing or zero P_POST -> stays sticky
         self.assertEqual(
             self._run_victory(us=us8, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
-                              prev_vobj='intervene', prev_vdid=100, now=500.0, p_post=0.0, pm_post=0.0)[:3],
+                              prev_vobj='intervene', prev_vdid=100, now=500.0, p_post=0.0, pm_post=0.0,
+                              p_post_b=far['mainBase'], p_post_t=500.0)[:3],
             ('intervene', 2, far))
         # Damaged target (lifeRatio <= 0.95) -> stays sticky even with PM_POST == 0 after 300s
         far['mainBase']['life'] = 0.90
         self.assertEqual(
             self._run_victory(us=us8, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
-                              prev_vobj='intervene', prev_vdid=100, now=500.0, p_post=800.0, pm_post=0.0)[:3],
+                              prev_vobj='intervene', prev_vdid=100, now=500.0, p_post=800.0, pm_post=0.0,
+                              p_post_b=far['mainBase'], p_post_t=500.0)[:3],
             ('intervene', 2, far))
-        # Stall breaker at cnt == 6 (PROACTIVE_KEEP <= cnt < PROACTIVE_START) NEVER aborts to none (lvl=0):
-        # switches to strictly closer alternative when one exists, else keeps sticky incumbent `ot`.
+        # Stall breaker at cnt == 6 (PROACTIVE_KEEP <= cnt < PROACTIVE_START): switches across all legal
+        # alternatives (not locked to strictly closer bases), and releases cleanly to none (lvl=0) when none exists.
         far['mainBase']['life'] = 1.0
         us6 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0, armies=_armies(6))
         self.assertEqual(
             self._run_victory(us=us6, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
-                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0)[:3],
+                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0,
+                              p_post_b=far['mainBase'], p_post_t=400.0)[:3],
             ('intervene', 2, near))
         self.assertEqual(
             self._run_victory(us=us6, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=near,
-                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0)[:3],
-            ('intervene', 2, near))
+                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0,
+                              p_post_b=near['mainBase'], p_post_t=400.0)[:3],
+            ('intervene', 2, far))
         self.assertEqual(
             self._run_victory(us=us6, others=[far], bkenr=0, prev_bkv=2, prev_vtgt=far,
-                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0)[:3],
-            ('intervene', 2, far))
+                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0,
+                              p_post_b=far['mainBase'], p_post_t=400.0)[:3],
+            ('none', 0, None))
 
     def test_proactive_early_maturity_gate_only_gates_fresh_launches(self):
         near = Obj(kind='Harkonnen', mainBase=Obj(posx=200.0, posy=0.0, mainBase=True, life=1.0), h=12000.0, pw=200.0)

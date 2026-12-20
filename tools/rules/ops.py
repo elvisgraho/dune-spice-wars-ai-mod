@@ -255,6 +255,7 @@ def build_ops_keep(cx, new_ids):
     res = fb.reg(cx.t('bool'))
     fb.op('Call1', dst=res, fun=orig.findex.value, arg0=0)  # vanilla first: it null-checks the mission
     fb.op('JFalse', cond=res, offset='ret')
+    vanilla_gate_path(fb, b, 0, ('owner',), 'ret')  # rules/vgate.py: vanilla sweep cancels held ops as usual
     mid = b.field(0, 'id')
     fb.op('JNull', reg=mid, offset='ret')
     for keep_id in OPS_KEPT:

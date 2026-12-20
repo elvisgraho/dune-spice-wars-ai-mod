@@ -595,6 +595,10 @@ def build_dip_answer(cx, helpers, new_ids, act):
         rc = fb.reg(cx.t('i32'))
         fb.op('Mov', dst=rc, src=one)  # a failed read leaves Success: no refusal
         g4 = fb.try_()
+        if VANILLA_FACTIONS:
+            fb.op('JNull', reg=af, offset='dc_chk')
+            vanilla_gate(fb, b, af, 'dc_end')  # rules/vgate.py: vanilla leaves failed confirm as-is (rc stays one -> no refuse/log)
+            fb.label('dc_chk')
         fb.op('Mov', dst=rc, src=_result(fb, cx, res))
         fb.op('JEq', a=rc, b=one, offset='dc_end')
         fb.op('Mov', dst=res2, src=b.call('logic.TradeManager.refuseTrade', 0, 1))

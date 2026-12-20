@@ -1157,6 +1157,7 @@ def build_spice_hold(cx, helpers, new_ids):
     keeping part of it buys nothing and its sale is worth Solari) and the tax is inside TR_WINDOW, row `spxout` (f, need, cov
     = production to the tax plus the pool, pool, rem, pd, stk, cost) says so."""
     from rules.blackmarket import _offer  # here: the black market module is a sibling rule, not an import of this one
+    from rules.opsbrain.slots import _assassination
     spice_q, sol_q = _offer()
     site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkSpiceExchange')
     fb = FB(cx, [cx.t('logic.ai.ResourceManager')], cx.t('void'))
@@ -1169,6 +1170,14 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('JNull', reg=fac, offset='end')
     cm = b.call('ent.Faction.get_contractManager', fac)
     fb.op('JNull', reg=cm, offset='end')
+    # Assassination survival: when an assassination against us is detected and Solari < 250 (cannot cover CellSearch 200
+    # + investigator), force tradeRatio = 0 (sell 100% of Spice for Solari) and skip Spice-tax hold so debt cannot freeze us.
+    _assassination(fb, b, fac, 'no_asn')
+    asol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSGte', a=asol, b=b.const('f64', 250), offset='no_asn')
+    b.call('logic.faction.Contracts.setTradeRatio', cm, zero)
+    fb.op('JAlways', offset='end')
+    fb.label('no_asn')
     need, rem, pd, want, tr, cov, pool, buf = (_f(fb, cx) for _ in range(8))
     cost = b.call('ent.Faction.getCurrentContractCost', fac)
     stock = b.call('ent.Faction.getResource', fac, b.const('i32', 0))
