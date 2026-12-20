@@ -2,11 +2,15 @@
 
 Runs when a faction has no real victory deadline (Domination-only, no consensus leader, or leading with no rival):
 - Preserves a half-dead sticky incumbent (`lifeRatio <= vp_close`) and counters any detected assassin immediately.
-- Validates `P_POST` / `PM_POST` against the incumbent's bound base (`P_POST_B`) and freshness (`P_POST_T <= BC_D_FRESH`)
-  and recognizes active village siege progress (`spv[fac]` owned by `ot` with `siege.besiegingFaction == fac`) before
-  declaring a stall.
-- On stall, records a `V_STALL_SKIP` cooldown (`PROACTIVE_STALL_T` s) for `ot` and re-picks across all legal enemies
-  (not locked to strictly closer bases), releasing cleanly to `none`/`lead` when no legal replacement exists.
+- Validates `P_POST` / `PM_POST` / `GF_POST` against the incumbent's bound base (`P_POST_B`), freshness
+  (`P_POST_T <= BC_D_FRESH`), inactive campaign phase (`PHASE < 1`), and absence of recent `GO`/`STRIKE`
+  (`< PROACTIVE_STALL_T`), and recognizes active village siege progress (`spv[fac]` owned by `ot` with
+  `siege.besiegingFaction == fac`) before declaring a stall.
+- On stall, records a `V_STALL_SKIP` cooldown (`PROACTIVE_STALL_T - 5` s to absorb tick jitter) for `ot` and re-picks
+  across all legal enemies (not locked to strictly closer bases), releasing cleanly to `none`/`lead` when no legal
+  replacement exists.
+- On a fresh pick (`stall == False`), avoids locking onto a guaranteed-`gfar` far target (`act_ok == 0`,
+  `bdist > FRONT_R`) when a closer living non-self enemy exists (e.g. on a short Peace grace period).
 - Ranks legal candidates by actionability first (living non-main-base village within `FRONT_R`), then main-base
   distance (`_base_dist` with `get_mainBase` fallback), then lowest fog-visible `fpow`."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
@@ -109,8 +113,22 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JNull', reg=psg, offset=u + 'nvs')
     fb.op('JEq', a=b.field(psg, 'besiegingFaction'), b=fac, offset=u + 'keep')
     fb.label(u + 'nvs')
-    # Validate that P_POST / PM_POST belong to `ot`'s campaign base and are fresh (<= BC_D_FRESH).
+    # Active campaign phase (1=muster, 2=go/strike, 3=regroup) or recent go/strike (< PROACTIVE_STALL_T) is NOT stalled.
     ot_be = bks.camp_base(fb, b, cx, fac, ot, u + 'keep')
+    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(ot_be))
+    fb.op('JNull', reg=phv, offset=u + 'nph')
+    phi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=phi, src=phv)
+    fb.op('JSGte', a=phi, b=b.const('i32', 1), offset=u + 'keep')
+    fb.label(u + 'nph')
+    go_age = fb.reg(cx.t('f64'))
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.GO), ot_be, t, u + 'ngo', dst=go_age)
+    fb.op('JSLt', a=go_age, b=b.const('f64', PROACTIVE_STALL_T), offset=u + 'keep')
+    fb.label(u + 'ngo')
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.STRIKE), ot_be, t, u + 'nstr', dst=go_age)
+    fb.op('JSLt', a=go_age, b=b.const('f64', PROACTIVE_STALL_T), offset=u + 'keep')
+    fb.label(u + 'nstr')
+    # Validate that P_POST / PM_POST belong to `ot`'s campaign base and are fresh (<= BC_D_FRESH).
     ppb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(fac))
     fb.op('JNotEq', a=ppb, b=fb.dyn(ot_be), offset=u + 'keep')
     ppt = fb.reg(cx.t('f64'))
@@ -122,6 +140,12 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     pmv = fb.reg(cx.t('f64'))
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), fac, u + 'keep', dst=pmv)
     fb.op('JSGt', a=pmv, b=b.const('f64', 0), offset=u + 'keep')
+    # Confirm gfar caused Pm == 0: explicit GF_POST <= 0 (always written with P_POST in live games) means transient
+    # busy/flee/heal/resupply rather than gfar -> keep incumbent (absent/null falls through for minimal fixtures).
+    gfv = fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.GF_POST), fac, u + 'ngf', dst=gfv)
+    fb.op('JSLte', a=gfv, b=b.const('f64', 0), offset=u + 'keep')
+    fb.label(u + 'ngf')
     fb.op('Bool', dst=stall, value=True)
     b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, bks.V_STALL_SKIP, fac), fb.dyn(ot), fb.dyn(t))
     fb.op('JAlways', offset=u + 'pick')
@@ -152,7 +176,8 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('Mov', dst=bact, src=b.const('i32', 0))
     i, vi, mi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     xf = fb.reg(cx.t('ent.Faction'))
-    pw, dist, skt, vd = (fb.reg(cx.t('f64')) for _ in range(4))
+    pw, dist, skt, vd, min_dist = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('Mov', dst=min_dist, src=b.const('f64', 1 << 30))
     ve, me = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head(u + 'lp')
@@ -164,12 +189,21 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JFalse', cond=stall, offset=u + 'not')
     fb.op('JEq', a=xf, b=ot, offset=u + 'lp')
     fb.label(u + 'not')
-    # Stall-skip cooldown (`V_STALL_SKIP[fac][xf]`, PROACTIVE_STALL_T s).
+    # Stall-skip cooldown (`V_STALL_SKIP[fac][xf]`, PROACTIVE_STALL_T - 5 s to absorb tick jitter).
     _age(fb, b, cx, skm, xf, t, u + 'nsk', dst=skt)
-    fb.op('JSLt', a=skt, b=b.const('f64', PROACTIVE_STALL_T), offset=u + 'lp')
+    fb.op('JSLt', a=skt, b=b.const('f64', PROACTIVE_STALL_T - 5), offset=u + 'lp')
     fb.label(u + 'nsk')
     xmb = b.call('ent.Faction.get_mainBase', xf)
     fb.op('JNull', reg=xmb, offset=u + 'lp')
+    # Compute base distance for every living non-self enemy before legality so `min_dist` sees Peace-grace neighbors.
+    fb.op('Mov', dst=dist, src=_base_dist(fb, b, xmb, fac))
+    fb.op('JSLt', a=dist, b=b.const('f64', 1 << 29), offset=u + 'bd')
+    fb.op('Mov', dst=xe, src=xmb)
+    fb.op('Mov', dst=dist, src=b.call('ent.Entity.getDistTo', own_e, xe))
+    fb.label(u + 'bd')
+    fb.op('JSGte', a=dist, b=min_dist, offset=u + 'nmd')
+    fb.op('Mov', dst=min_dist, src=dist)
+    fb.label(u + 'nmd')
     # Legality: already at war, or checkDeclareWar in {Success, MissingResources} (null-safe when diplomacy absent).
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, xf), offset=u + 'leg')
     fb.op('JNull', reg=dip, offset=u + 'leg')
@@ -218,11 +252,6 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.label(u + 'act1')
     fb.op('Mov', dst=act_ok, src=b.const('i32', 1))
     fb.label(u + 'actd')
-    fb.op('Mov', dst=dist, src=_base_dist(fb, b, xmb, fac))
-    fb.op('JSLt', a=dist, b=b.const('f64', 1 << 29), offset=u + 'bd')
-    fb.op('Mov', dst=xe, src=xmb)
-    fb.op('Mov', dst=dist, src=b.call('ent.Entity.getDistTo', own_e, xe))
-    fb.label(u + 'bd')
     fb.op('Call2', dst=pw, fun=helpers['fpow'], arg0=xf, arg1=fac)
     fb.op('JNull', reg=best, offset=u + 'take')
     fb.op('JSLt', a=act_ok, b=bact, offset=u + 'lp')
@@ -238,5 +267,12 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JAlways', offset=u + 'lp')
     fb.label(u + 'ld')
     fb.op('JNull', reg=best, offset=no)
+    # Fresh pick: don't lock onto a guaranteed-gfar far target (`bact == 0`, `bdist > FRONT_R`) when a closer living
+    # enemy exists (e.g. on a short Peace grace period).
+    fb.op('JTrue', cond=stall, offset=u + 'use')
+    fb.op('JNotEq', a=bact, b=b.const('i32', 0), offset=u + 'use')
+    fb.op('JSLte', a=bdist, b=front_r, offset=u + 'use')
+    fb.op('JSLt', a=min_dist, b=bdist, offset=no)
+    fb.label(u + 'use')
     fb.op('Mov', dst=dst, src=best)
     fb.label(u + 'ok')

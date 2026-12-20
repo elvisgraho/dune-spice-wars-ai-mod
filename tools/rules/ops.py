@@ -14,13 +14,14 @@ from rules.opsbrain.loadouts import OPS_VANILLA, WANTS, WANTS_DEFAULT, _ops_miss
 from rules.vgate import vanilla_gate_path
 
 OPG_LOG = 120  # s between `opgate` rows per target (a refused launch re-fires every 0.5 s)
-# Held ops the 15 day sweep never cancels: the base-kill kit and every loadout op priced >= OPS_KEEP_INTEL Intel (a sweep
-# refunds at Mission_Refund_Ratio 0.5, so each 15 day cycle of an unused 200-500 Intel op burned half its price: killplan
-# 153731, Atreides' Cease Fire held g3854-4218 and refunded, rebought; Fremen / Smugglers cycled Decoy Thumper, Extraction
-# Network ... with ~0 Intel income). Cheaper situational ops keep cycling: that frees their slot and costs 50 Intel.
+# Held ops the 15 day sweep never cancels: the base-kill kit, campaign Supply Drop (`MSupplyDrop`), and every loadout op
+# priced >= OPS_KEEP_INTEL Intel (a sweep refunds at Mission_Refund_Ratio 0.5, so each 15 day cycle of an unused
+# 200-500 Intel op burned half its price: killplan 153731, Atreides' Cease Fire held g3854-4218 and refunded, rebought;
+# Fremen / Smugglers cycled Decoy Thumper, Extraction Network ... with ~0 Intel income). Cheaper situational ops keep
+# cycling: that frees their slot and costs 50 Intel.
 OPS_KEEP_INTEL = 200
 OPS_KEPT = tuple(dict.fromkeys(
-    ['MDefenseSabotage', 'MGearSabotage'] +
+    ['MDefenseSabotage', 'MGearSabotage', 'MSupplyDrop'] +
     [mid for ws in list(WANTS.values()) + [WANTS_DEFAULT] for mid, _ in ws
      for r in game_rows('mission') if r['id'] == mid
      for q in r.get('cost', []) if q['res'] == 'Intel' and q['qty'] >= OPS_KEEP_INTEL]))

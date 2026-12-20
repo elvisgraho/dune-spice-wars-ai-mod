@@ -71,6 +71,7 @@ CP_RES = 13           # resource sheet index of CommandPoint
 SOLGATE_LOG_T = 30    # s: `solgate` log throttle per faction
 FAST_DAYS = 3         # days of the fast Solari net mean (solari_carry): a fall shows within days, not NEED_DAYS
 SOL_BAL_T = 15        # s: sol-balance pace per faction (vanilla's CP deficit pacing, rules/army.py CP_DISBAND_T)
+SOL_RECOVER_FLOOR = -500  # Solari stock floor above which a cash-flow-positive (`net >= 0`) debt self-heals without disbanding units
 KEEP_LAST = 1000000000   # sol-balance key added to an army holding one of our orders in Action: it goes last
 ASN_MIN_ARMIES = 2    # living combat armies kept under a detected assassination (sol-recruit floor & sol-balance stop)
 INVESTIGATE_T = 7     # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
@@ -380,6 +381,7 @@ def build_sol_buy(cx, helpers, new_ids):
 
 def build_sol_balance(cx, helpers, new_ids, pw):
     """`sol-balance` (module doc): the checkManpower call in ResourceManager.checkResources -> wrapper (ResourceManager) -> void."""
+    from rules.armyclaims import _bk_target
     from rules.opsbrain.slots import _assassination
     cm = cx.fn('logic.ai.ResourceManager.checkManpower')
     site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkManpower')
@@ -397,6 +399,24 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('JSGte', a=stock, b=zero, offset='orig')   # no debt
     fb.op('JSGte', a=cv, b=zero, offset='orig')
+    # Mild & recovering debt: already cash-flow positive (`net >= 0`) and not catastrophically insolvent
+    # (`stock > SOL_RECOVER_FLOOR`): let the economy self-heal instead of irreversibly deleting combat units
+    # (Match #7 g=4930..5089 disbanded all C_Special + C_Elite at net +2..+22, stock -49..-235).
+    fb.op('JSLt', a=net, b=zero, offset='sol_cut')
+    fb.op('JSGt', a=stock, b=b.const('f64', SOL_RECOVER_FLOOR), offset='orig')
+    fb.label('sol_cut')
+    # Active committed Phase-2 base-kill strike on fac's bound target base: do not disband mid-strike
+    # (Match #7 g=4202..4217 disbanded 9 of 19 Carthag strike units mid-assault).
+    bk_ld = _bk_target(fb, b, cx, fac, 'no_bks')
+    bk_be = bks.camp_base(fb, b, cx, fac, bk_ld, 'no_bks')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(bk_be, 'ent.Structure')), offset='no_bks')
+    bk_ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(bk_be))
+    fb.op('JNull', reg=bk_ph, offset='no_bks')
+    bk_pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=bk_pi, src=bk_ph)
+    fb.op('JNotEq', a=bk_pi, b=b.const('i32', 2), offset='no_bks')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(bk_be)), offset='orig')
+    fb.label('no_bks')
     _throttle(fb, b, cx, 'solbal', fac, SOL_BAL_T, 'orig')
     sg = fb.reg(cx.t('bool'))   # a real base siege (bkstate.own_base_siege with its forecast leg): committed armies are no candidates
     fb.op('Bool', dst=sg, value=False)
@@ -462,6 +482,9 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     ti, oix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     b.loop_head('sel')
     fb.op('JSGte', a=got, b=need, offset='orig')
+    fb.op('JSLt', a=net, b=zero, offset='sel_nc')
+    fb.op('JSGt', a=stock, b=b.const('f64', SOL_RECOVER_FLOOR), offset='orig')
+    fb.label('sel_nc')
     fb.op('JFalse', cond=asn, offset='sel_go')
     fb.op('JSLte', a=b.field(cands, 'length'), b=b.const('i32', ASN_MIN_ARMIES), offset='orig')
     fb.label('sel_go')
@@ -502,16 +525,9 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', iou, fb.dyn(c)), offset='mn')
     fb.op('JAlways', offset='il')
     fb.label('ninv')
-    key = fb.reg(cx.t('f64'))
-    fb.op('Call1', dst=key, fun=pw, arg0=c)   # power per Solari of upkeep: the least of it goes first
-    fb.op('SDiv', dst=key, a=key, b=b.call('ent.Entity.getUpkeep', c, ks, nul))
-    # committed: a protected marcher, a live claim at the raze priority or above (the campaign's members, the main base's defenders),
-    # an army in combat, an army near the base while it is besieged, an army standing near a threatened owned village (`tvs`),
-    # or an army in one of our Defense orders or any order at REGROUP+. Its value is the fight it is in: it goes
-    # last, and under a real base siege not at all
-    fb.op('Mov', dst=ce, src=c)
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ce), offset='kl')
-    bks.march_member(fb, b, cx, c, 'kl', 'nmk')
+    # Hard-skip active Phase-2 base-kill marchers (`bks.march_member`) and armies holding a live claim >= P_RAZE
+    # (90: base-kill strike / main-base defense) so `sol-balance` never guts an active strike wave.
+    bks.march_member(fb, b, cx, c, 'mn', 'nmk')
     fb.label('nmk')
     cpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(c))
     fb.op('JNull', reg=cpv, offset='ncl')
@@ -521,8 +537,16 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     cage = fb.reg(cx.t('f64'))
     _age(fb, b, cx, _global_map(fb, b, cx, 'tkt'), c, tnow, 'ncl', dst=cage)
     fb.op('JSGt', a=cage, b=b.const('f64', CLAIM_TTL), offset='ncl')
-    fb.op('JAlways', offset='kl')
+    fb.op('JAlways', offset='mn')
     fb.label('ncl')
+    key = fb.reg(cx.t('f64'))
+    fb.op('Call1', dst=key, fun=pw, arg0=c)   # power per Solari of upkeep: the least of it goes first
+    fb.op('SDiv', dst=key, a=key, b=b.call('ent.Entity.getUpkeep', c, ks, nul))
+    # committed: an army in combat, an army near the base while it is besieged, an army standing near a threatened owned village (`tvs`),
+    # or an army in one of our Defense orders or any order at REGROUP+. Its value is the fight it is in: it goes
+    # last, and under a real base siege not at all
+    fb.op('Mov', dst=ce, src=c)
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ce), offset='kl')
     fb.op('JFalse', cond=sg, offset='nnb')
     fb.op('JNull', reg=mb, offset='nnb')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ce, mb), b=b.const('f64', bks.SIEGE_NEAR_R), offset='nnb')

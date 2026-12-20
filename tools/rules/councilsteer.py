@@ -15,13 +15,17 @@ council.py (docs/AI-POLICY.md "Council steering"):
   to it when no faction that can still commit may answer (`topup`). Both read a faction that has placed a ballot but not
   committed by that ballot (`_pending`), since `build_council_commit` keeps every AI ballot open until the end of the phase."""
 from rules.common import *  # noqa: F401,F403
-from rules.ballotviews import _faction_list, _null_arg, _open_votes, _same_choice
+from rules.ballotviews import _faction_list, _null_arg, _open_votes, _pick_choice, _same_choice
 from rules.councilgate import emit_seat_unbeatable
 from rules.councilpledge import emit_pledge_cap_clamp, emit_pledge_skip
 
 LM = 'logic.state.LandsraadManager.'
 CR = 'logic.state.CouncilResolution.'
 CN_TIE_VOTES = 9  # Landsraad_MinorHouses_MaxTieBreaker_Votes: a tie adds up to this many random minor-house votes
+CN_SI_MIN_SHARES = 30       # CHOAM shares at or above which SaleIncentive's -20 Solari/share fine is guarded
+CN_SI_FINE_PER_SHARE = 20   # data trait Res_SaleIncentive (TRes_OnCouncilOpening_PerTRes2_Flat): -20 Solari per CHOAMShare
+CN_SI_SOL_RATIO = 0.6       # fine >= sol * 0.6 triggers bankruptcy protection
+CN_SI_SOL_FLOOR = 400       # ... or sol - fine < 400
 
 
 def emit_watch(fb, b, cx, x, lm, facs, nf, rsv, tag, rival=None):
@@ -710,3 +714,123 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
              ('want', keep), ('cap', best), ('ld', reach), ('sd', base), ('inf', stock),
              ('inf2', b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp)), ('obj', obj), ('res', ok)])
     fb.op('JAlways', offset=lp)
+
+
+def emit_sale_incentive_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj):
+    """Self-harm & bankruptcy guard for `SaleIncentive` (data trait `Res_SaleIncentive`: `TRes_OnCouncilOpening_PerTRes2_Flat`
+    = -20 Solari per CHOAMShare at next council opening; Match #7 c6 g3601 passed `yes` 282-153 after `lost` dropped Corrino's
+    70 `no` votes despite 186 usable votes, fining Corrino 112 x 20 = -2,240 Solari at c7 opening g4201.37 -> -836.8 Solari
+    and Atreides 352 x 20 = -7,040 Solari -> -4,821 Solari).
+    When `fac` holds >= CN_SI_MIN_SHARES (30) CHOAM shares and `fine = shares * 20` satisfies `fine >= sol * 0.6` or
+    `sol - fine < 400`, and `SaleIncentive` is on the agenda as a yes/no vote (and not LLM-pledged):
+    1. Unconditionally zero any ballot `fac` placed on `yes` (never self-nuke Solari).
+    2. If `no` does not already beat `yes_open + _answer(yes) + CN_TIE_VOTES`, place the step-rounded winning margin on `no`
+       using leftover votes (`getFactionVotesLeft`, sparing any objective ballot already placed) when affordable within
+       `stock - inf_reserve` (clamped by `emit_pledge_cap_clamp`); otherwise roll back. Row `cnact` act `noharm`."""
+    from rules.councilobj import inf_reserve
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    end = _uid('sge')
+    g = fb.try_()
+    shares = fb.reg(f64)
+    fb.op('Mov', dst=shares, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SHARE)))
+    fb.op('JSLt', a=shares, b=b.const('f64', CN_SI_MIN_SHARES), offset=end)
+    sol, fine, lims, rem = (fb.reg(f64) for _ in range(4))
+    fb.op('Mov', dst=sol, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
+    fb.op('Mul', dst=fine, a=shares, b=b.const('f64', CN_SI_FINE_PER_SHARE))
+    fb.op('Mul', dst=lims, a=sol, b=b.const('f64', CN_SI_SOL_RATIO))
+    dng = _uid('sgd')
+    fb.op('JSGte', a=fine, b=lims, offset=dng)
+    fb.op('Sub', dst=rem, a=sol, b=fine)
+    fb.op('JSGte', a=rem, b=b.const('f64', CN_SI_SOL_FLOOR), offset=end)
+    fb.label(dng)
+    crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
+    r = fb.reg(crt)
+    j = fb.reg(i32)
+    fb.op('Mov', dst=j, src=zi)
+    lp = _uid('sgl')
+    b.loop_head(lp)
+    fb.op('JSGte', a=j, b=np_, offset=end)
+    fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=r, offset=lp)
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(r, 'kind'), 'String'), fb.dyn(fb.string('SaleIncentive'))),
+          b=zi, offset=lp)
+    emit_pledge_skip(fb, b, cx, fac, lm, r, end)
+    ych, nch, mc = fb.reg(ect), fb.reg(ect), fb.reg(ect)
+    fb.op('Null', dst=ych)
+    fb.op('Null', dst=nch)
+    fkd = fb.dyn(fb.string(''))
+    _pick_choice(fb, b, cx, r, 'yes', fkd, ych)
+    _pick_choice(fb, b, cx, r, 'no', fkd, nch)
+    fb.op('JNull', reg=ych, offset=end)
+    fb.op('JNull', reg=nch, offset=end)
+    mine, mine_no = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
+    fb.op('Mov', dst=mine_no, src=zi)
+    nyes, chkno = _uid('sgy'), _uid('sgn')
+    fb.op('JSLte', a=mine, b=zi, offset=chkno)
+    _first_choice(fb, b, r, fac, zi, mc, chkno)
+    _same_choice(fb, b, cx, mc, ych, nyes)
+    # Part 1: never cast votes for `yes` on SaleIncentive when the fine threatens Solari bankruptcy
+    b.call('logic.ai.Politics.setVotes', 0, r, ych, zi)
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(fac, 'kind')), ('act', 'noharm'), ('r', 'SaleIncentive'), ('n', mine), ('want', zi),
+             ('inf', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))), ('obj', obj),
+             ('ch', 'yes'), ('res', one)])
+    fb.op('JAlways', offset=chkno)
+    fb.label(nyes)
+    _same_choice(fb, b, cx, mc, nch, chkno)
+    fb.op('Mov', dst=mine_no, src=mine)
+    fb.label(chkno)
+    # Part 2: actively defend `no` when `yes` threatens to pass and leftover votes above `inf_reserve` can defeat it
+    facs, nf = _faction_list(fb, b, st, end)
+    yv, nv, ans, start, fd = (fb.reg(i32) for _ in range(5))
+    _open_votes(fb, b, cx, r, facs, nf, ych, yv)
+    _open_votes(fb, b, cx, r, facs, nf, nch, nv)
+    _turn_of(fb, b, cx, lm, facs, nf, fac, start, fd)
+    _answer(fb, b, cx, lm, facs, nf, fac, r, nch, ans, start, fd)
+    opp, base, need, want, free, avail = (fb.reg(i32) for _ in range(6))
+    fb.op('Add', dst=opp, a=yv, b=ans)
+    fb.op('Add', dst=opp, a=opp, b=b.const('i32', CN_TIE_VOTES))
+    fb.op('JSGt', a=nv, b=opp, offset=end)
+    fb.op('Sub', dst=base, a=nv, b=mine_no)
+    fb.op('Sub', dst=need, a=opp, b=base)
+    fb.op('Incr', dst=need)
+    fb.op('JSLte', a=need, b=zi, offset=end)
+    q, q2, pb, stock, rsv = (fb.reg(f64) for _ in range(5))
+    fb.op('ToSFloat', dst=q, src=need)
+    fb.op('Add', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP))
+    fb.op('Mul', dst=want, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, fac))
+    gf = _uid('sgfr')
+    fb.op('JSGte', a=want, b=free, offset=gf)
+    fb.op('Mov', dst=want, src=free)
+    fb.label(gf)
+    fb.op('JSLte', a=want, b=mine_no, offset=end)
+    nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
+    fb.op('Add', dst=avail, a=mine_no, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3))
+    fb.op('JSGt', a=want, b=avail, offset=end)
+    nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
+    inf_reserve(fb, b, cx, fac, rsv)
+    fb.op('ToSFloat', dst=pb, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    b.call('logic.ai.Politics.setVotes', 0, r, nch, want)
+    fb.op('ToSFloat', dst=q, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    fb.op('Sub', dst=q2, a=stock, b=rsv)
+    emit_pledge_cap_clamp(fb, b, cx, fac, lm, q2)
+    ok = fb.reg(i32)
+    fb.op('Mov', dst=ok, src=one)
+    tk = _uid('sgtk')
+    fb.op('JSLte', a=q, b=q2, offset=tk)
+    fb.op('JSLte', a=q, b=pb, offset=tk)
+    b.call('logic.ai.Politics.setVotes', 0, r, nch, mine_no)
+    fb.op('Mov', dst=ok, src=zi)
+    fb.label(tk)
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(fac, 'kind')), ('act', 'noharm'), ('r', 'SaleIncentive'), ('n', mine_no), ('want', want),
+             ('cap', yv), ('ld', opp), ('sd', base), ('inf', stock),
+             ('inf2', b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp)), ('obj', obj), ('ch', 'no'), ('res', ok)])
+    fb.label(end)
+    fb.end_try(g)

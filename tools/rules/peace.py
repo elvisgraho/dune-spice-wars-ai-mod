@@ -29,7 +29,7 @@ siege on it, another faction is still publicly at war with it and its real finis
 """
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import vanilla_gate
-from rules.bkstate import REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, PHASE, V_TGT, camp_base, plan_level_below
+from rules.bkstate import REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, PHASE, V_TGT, camp_base, plan_level_below, plan_voluntary
 from rules.pairs import _pair_map, _reasons, invalid_reason, propose, _pact_quote, ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE
 from rules.peacepledge import emit_peace_preapproved
 
@@ -152,6 +152,10 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         whatever a days forecast reads), so no member leaves a live push on it. Else jump to `nogo`."""
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), offset=nogo)
         _active_bk_campaign(fb, b, cx, fac, sender, nogo)
+        peel_ok = _uid('pok')
+        plan_voluntary(fb, b, cx, fac, peel_ok)
+        fb.op('JAlways', offset=nogo)
+        fb.label(peel_ok)
         fb.op('JSGte', a=b.call('ent.Faction.getResource', sender, b.const('i32', 7)), b=b.const('f64', LATE_HEG * LATE_KEEP),
               offset=nogo)
         ld = fb.reg(cx.t('f64'))

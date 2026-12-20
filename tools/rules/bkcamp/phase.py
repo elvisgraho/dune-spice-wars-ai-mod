@@ -16,14 +16,14 @@ BC_POT = BC_KILL * 1.1  # attrition -> muster: the coalition's whole army >= thi
                      # moves +-20% inside one muster: killplan 050843, Da 567k-880k)
 BC_MUSTER_MAX = 300  # s: a muster still short of go after this: go at M >= BC_EVEN x D (solo: BC_EVEN_SOLO x Da), else exit test
 BC_EVEN = 1.0
-BC_EVEN_SOLO = 0.85  # solo BC_MUSTER_MAX fallback bar on Da (not 1.0 x D with 600k guns)
+BC_EVEN_SOLO = 1.10  # solo BC_MUSTER_MAX fallback bar on Da (keeps timeout solo stronger than Da without 600k guns)
 BC_SOLO_RATIO = 1.05 # pp <= po x this: no meaningful coalition partner force posted (solo campaign)
-BC_POT_SOLO = 1.0    # solo attrition -> muster bar on Da (coalition keeps BC_POT = 1.65)
-BC_KILL_SOLO = 0.9   # solo muster -> go bar on Da (coalition keeps BC_KILL = 1.5)
+BC_POT_SOLO = 1.35   # solo attrition -> muster bar on Da (coalition keeps BC_POT = 1.65)
+BC_KILL_SOLO = 1.25  # solo muster -> go bar on Da (coalition keeps BC_KILL = 1.5)
 BC_POT_SOLO_URG = 0.85  # solo urgent / late attrition -> muster bar on Da
 BC_KILL_SOLO_URG = 0.8  # solo urgent / late muster -> go bar on Da
-BC_SOLO_MIN_P = 550000.0     # solo 0->1 minimum reachable power Pm (at 100% HP, x sqrt(hp))
-BC_SOLO_MIN_KILL = 500000.0  # solo 1->2 / p1b / p_rearm / gobasis minimum power (at 100% HP, x sqrt(hp))
+BC_SOLO_MIN_P = 580000.0     # solo 0->1 minimum reachable power Pm (at 100% HP, x sqrt(hp))
+BC_SOLO_MIN_KILL = 540000.0  # solo 1->2 / p1b / p_rearm / gobasis minimum power (at 100% HP, x sqrt(hp))
 BC_SOLO_URG_ETA = 20.0       # days: bypass solo floor when urg OR leader REAL_ETA <= 20d
 BC_URG_ETA = 10     # days: the leader this close to winning (map `bke`) -> urgent: the bars below replace BC_POT / BC_KILL
 BC_POT_URG = 1.2    # (match 2026-10-24 18:00: P 1.5M vs D 1.2M all match, ETA 1 day, the coalition never
@@ -645,19 +645,25 @@ def _emit_phase(c):
         fb.op('JTrue', cond=kit, offset=ok_)
         fb.op('JTrue', cond=urg, offset=ok_)
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_WANT), fb.dyn(be), fb.dyn(t))  # the strike is due and waits for a kit: the preparer buys it now (buying.py)
-        # solo campaign with MDefenseSabotage neither held nor started (`kit` is False; held/started already passed above):
-        # do not stall 120-600 s waiting on Defense Breaches — launch immediately (0 s wait); coalition kit_gate stays intact
-        ksv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
-        fb.op('JNull', reg=ksv, offset=f'kg_cs{tag}')
-        fb.op('SafeCast', dst=sol_b, src=ksv)
-        fb.op('JTrue', cond=sol_b, offset=ok_)
-        fb.label(f'kg_cs{tag}')
         # the long wait only while the soonest member can pay Defense Breaches inside it (its ETA, `kit_eta`, within what the wait
         # has left: killplan 5df0e23c, Smugglers 367 Intel of 500 at +0.13/s waited the whole 600 s for nothing); else the short one
         lim = fb.reg(cx.t('f64'))
         kw_ = fb.reg(cx.t('f64'))
         fb.op('Mov', dst=lim, src=b.const('f64', BC_KS_KIT_WAIT))
         fb.op('Add', dst=kw_, a=keta, b=el)
+        # solo campaign with MDefenseSabotage neither held nor started (`kit` is False; held/started already passed above):
+        # bypass with 0 s wait ONLY when urgent (`not solo_flr`: urg or 0 < REAL_ETA <= BC_SOLO_URG_ETA) OR when MDefenseSabotage
+        # is infeasible (`keta < 0` or `keta + el > BC_KS_KIT_WAIT`, e.g. ILandsraad < 2 or low Intel income — never hang or wait
+        # BC_KS_NOPREP); non-urgent solo with feasible keta (including keta == 0 payable now) waits in kit_gate up to BC_KS_KIT_WAIT
+        # (bounded by KILL_FIT and kittimeout). Coalition (`sol_b == False`) stays 100% untouched.
+        ksv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
+        fb.op('JNull', reg=ksv, offset=f'kg_cs{tag}')
+        fb.op('SafeCast', dst=sol_b, src=ksv)
+        fb.op('JFalse', cond=sol_b, offset=f'kg_cs{tag}')
+        fb.op('JFalse', cond=solo_flr, offset=ok_)
+        fb.op('JSLt', a=keta, b=zero, offset=ok_)
+        fb.op('JSGt', a=kw_, b=lim, offset=ok_)
+        fb.label(f'kg_cs{tag}')
         fb.op('JSLte', a=kw_, b=lim, offset=f'kg_l{tag}')
         fb.op('Mov', dst=lim, src=b.const('f64', BC_KS_NOPREP))
         fb.label(f'kg_l{tag}')
@@ -779,7 +785,7 @@ def _emit_phase(c):
     fb.label('p1n2')
     fb.op('Mul', dst=thr, a=dd, b=_ratio(fb, b, BC_EVEN))  # coalition: D with the guns (parity with army alone loses to them)
     fb.op('JFalse', cond=solo, offset='p1b_t')
-    fb.op('Mul', dst=thr, a=dda, b=_ratio(fb, b, BC_EVEN_SOLO))  # solo: 0.85 * Da (never times out against 600k guns)
+    fb.op('Mul', dst=thr, a=dda, b=_ratio(fb, b, BC_EVEN_SOLO))  # solo: 1.10 * Da (never times out against 600k guns)
     fb.op('JFalse', cond=solo_flr, offset='p1b_t')
     fb.op('Mul', dst=thr, a=thr, b=bsc)
     fb.op('Mul', dst=q, a=b.const('f64', BC_SOLO_MIN_KILL), b=bsc)

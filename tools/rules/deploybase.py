@@ -34,7 +34,9 @@ DEPLOY_TRIES = 8        # max candidate villages tried per tick if placement ret
 def build_deploybase_res(cx, helpers, new_ids):
     """Wrap `AIController.reserveResources` calls inside `ResourceManager.dailyUpdate`: suppress `DeployMainBase`
     reservations (and clear any stale one) while `sol < DEPLOY_RES_SOL` or living combat armies `<
-    DEPLOY_RES_MIN_ARMIES` so `sres=3000` does not starve early economy or post-wipe army rebuilds."""
+    DEPLOY_RES_MIN_ARMIES` so `sres=3000` does not starve early economy or post-wipe army rebuilds. Once both gates
+    pass, pass `Null` for `arg5` (timer) so the full `3000` Solari is reserved immediately instead of ramping over
+    30 days (`900s`)."""
     du = cx.fn('logic.ai.ResourceManager.dailyUpdate')
     rr = cx.fn('logic.ai.AIController.reserveResources')
     sites = [op for op in du.ops if op.op.startswith('Call') and op.df.get('fun') is not None
@@ -43,12 +45,16 @@ def build_deploybase_res(cx, helpers, new_ids):
         raise ValueError(f'deploybase-res: expected 2 reserveResources calls in dailyUpdate, found {len(sites)}')
     ft = cx.code.types[rr.type.value].definition
     args = [a.value for a in ft.args]
+    if len(args) != 8 or cx.code.types[args[5]].kind.value != 19:
+        raise ValueError('deploybase-res: reserveResources expected 8 args with Null<f64> timer at arg5')
     fb = FB(cx, args, ft.ret.value, fun_type=rr.type.value)
     b = B(fb)
     res = fb.reg(ft.ret.value)
     fb.op('Null', dst=res)
     skip = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=skip, value=False)
+    t_arg = fb.reg(args[5])
+    fb.op('Mov', dst=t_arg, src=5)
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     fac = b.field(0, 'owner')
@@ -65,7 +71,9 @@ def build_deploybase_res(cx, helpers, new_ids):
     fb.op('Incr', dst=cnt)
     fb.op('JAlways', offset='arm_lp')
     fb.label('arm_done')
-    fb.op('JSGte', a=cnt, b=b.const('i32', DEPLOY_RES_MIN_ARMIES), offset='end')
+    fb.op('JSLt', a=cnt, b=b.const('i32', DEPLOY_RES_MIN_ARMIES), offset='suppress')
+    fb.op('Null', dst=t_arg)
+    fb.op('JAlways', offset='end')
     fb.label('suppress')
     rm = b.field(0, 'resourceManager')
     fb.op('JNull', reg=rm, offset='rm_done')
@@ -75,7 +83,7 @@ def build_deploybase_res(cx, helpers, new_ids):
     fb.label('end')
     fb.end_try(guard)
     fb.op('JTrue', cond=skip, offset='ret')
-    fb.op('CallN', dst=res, fun=rr.findex.value, args=list(range(len(args))))
+    fb.op('CallN', dst=res, fun=rr.findex.value, args=[0, 1, 2, 3, 4, t_arg, 6, 7])
     fb.label('ret')
     fb.op('Ret', ret=res)
     wf = fb.build()

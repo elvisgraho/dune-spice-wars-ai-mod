@@ -9,7 +9,7 @@ from rules.bkcamp.shared import *  # noqa: F401,F403
 BC_FC_T = 120        # s: the base's defense = the battle forecast's their side at it over this window
 BC_D_FRESH = 30      # s: a member's posted defense reading counts this long
 BC_AMP_MIN = 2       # living controllable structure-amplifying units (e.g. Corrino C_Special) needed for burn-stacking credit
-BC_AMP_K = 1.25      # power multiplier for po / pmo (and mo when >= BC_AMP_MIN in muster) with burn-stacking active
+BC_AMP_K = 1.0       # power multiplier for po / pmo (and mo when >= BC_AMP_MIN in muster); 1.0 keeps raw army power authoritative (burn-stacking adds 0 power vs enemy armies Da)
 
 
 # the `mflux` state codes: where an own army stood in the member's M / Pm this pass (0 = not seen before)
