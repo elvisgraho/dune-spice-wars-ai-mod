@@ -174,6 +174,12 @@ V_NEED = 'vneed'       # faction -> String: what the response still needs (route
 V_DID = 'vdid'         # faction -> i32 decision id: the game second its current (response, target) began; stable across `vplan.rev`
 V_PROACT = 'vpro'      # faction -> i32 1 when victory.py picked a voluntary/proactive target with no real victory deadline (absent otherwise)
 V_STALL_SKIP = 'vpst'  # per faction (_fac_map): enemy faction -> game time it was stall-skipped (cooldown PROACTIVE_STALL_T)
+PREV_TGT = 'vpft'      # faction -> remembered previous enemy faction across army recovery (never holds active claims/marches)
+PREV_BASE = 'vpfb'     # faction -> remembered previous enemy base entity (bound to PREV_TGT)
+PREV_HP = 'vpfh'       # faction -> f64 last verified life ratio of PREV_BASE when remembered
+PREV_T = 'vpftm'       # faction -> f64 game time the remembered front was stored (staleness TTL PREV_FRONT_TTL)
+PREV_FRONT_TTL = 1200  # s (40 game days): remembered front expires without recovery
+PREV_DMG_HP = 0.95     # base life ratio below which a remembered/candidate base counts as already damaged
 BC_D_FRESH = 30        # s: posted defense / power readings (D_OWN, P_POST, PM_POST) count this long (matches bkcamp/numbers.py)
 SIEGE_MARK = 'dsiege'  # faction -> time its doctrine Siege mode was last marked (rules/tasks.py `_siege_mark`; doctrine.py reads it)
 STAY_LOG = 'murs'      # army -> last `stay` refill log of the muster (one per 30 s)
@@ -333,6 +339,66 @@ def plan_voluntary(fb, b, cx, fac, no):
     pi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=pi, src=pv)
     fb.op('JNotEq', a=pi, b=b.const('i32', 1), offset=no)
+
+
+def set_prev_front(fb, b, cx, fac, enemy, base, hp, t):
+    """Record a bounded remembered front `(enemy, base, hp, t)` for `fac` across army recovery (separate from active claims)."""
+    u = _uid('spf')
+    fb.op('JNull', reg=enemy, offset=u)
+    fb.op('JNull', reg=base, offset=u)
+    fb.op('JEq', a=enemy, b=fac, offset=u)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, PREV_TGT), fb.dyn(fac), fb.dyn(enemy))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, PREV_BASE), fb.dyn(fac), fb.dyn(base))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, PREV_HP), fb.dyn(fac), fb.dyn(hp))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, PREV_T), fb.dyn(fac), fb.dyn(t))
+    fb.label(u)
+
+
+def clear_prev_front(fb, b, cx, fac):
+    """Clear any remembered front for `fac`."""
+    for name in (PREV_TGT, PREV_BASE, PREV_HP, PREV_T):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(fac))
+
+
+def valid_prev_front(fb, b, cx, st, fac, t, dst_fac, dst_base, dst_hp, missing, ttl=PREV_FRONT_TTL):
+    """Read and revalidate `fac`'s remembered front into `(dst_fac, dst_base, dst_hp)` (live HP ratio).
+    Clears stale, dead, inactive-base, or explicit-Peace records and jumps to `missing` when none is valid."""
+    u = _uid('vpf')
+    ptv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, PREV_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=ptv, offset=missing)
+    pbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, PREV_BASE), fb.dyn(fac))
+    fb.op('JNull', reg=pbv, offset=u + 'clr')
+    age = fb.reg(cx.t('f64'))
+    _age(fb, b, cx, _global_map(fb, b, cx, PREV_T), fac, t, u + 'clr', dst=age)
+    fb.op('JSGt', a=age, b=b.const('f64', ttl), offset=u + 'clr')
+    ef = b.as_a(ptv, 'ent.Faction', u + 'clr')
+    fb.op('JEq', a=ef, b=fac, offset=u + 'clr')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtPeace', st, fac, ef), offset=u + 'clr')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', ef), offset=u + 'clr')
+    bs = b.as_a(pbv, 'ent.Structure', u + 'clr')
+    be = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=be, src=bs)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', be), offset=u + 'clr')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', bs), offset=u + 'clr')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', be), b=ef, offset=u + 'clr')
+    fb.op('Mov', dst=dst_fac, src=ef)
+    fb.op('Mov', dst=dst_base, src=be)
+    fb.op('Mov', dst=dst_hp, src=b.call('ent.Entity.get_lifeRatio', be))
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'clr')
+    clear_prev_front(fb, b, cx, fac)
+    fb.op('JAlways', offset=missing)
+    fb.label(u + 'ok')
+
+
+def revalidate_prev_front(fb, b, cx, st, fac, t, ttl=PREV_FRONT_TTL):
+    """Clear `fac`'s remembered front when stale, dead, no longer an active Main Base, or at explicit Peace."""
+    u = _uid('rpf')
+    df = fb.reg(cx.t('ent.Faction'))
+    db = fb.reg(cx.t('ent.Entity'))
+    dh = fb.reg(cx.t('f64'))
+    valid_prev_front(fb, b, cx, st, fac, t, df, db, dh, u, ttl=ttl)
+    fb.label(u)
 
 
 def wave_left(fb, b, cx, army, missing, dst=None):

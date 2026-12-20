@@ -79,7 +79,7 @@ from rules.cfire import CF_TRAIT
 from rules.thresholds import CONTEST_SPD, KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MIN
 from rules.vproact import (  # noqa: F401  re-exported for callers & unit tests
     PROACTIVE_KEEP, PROACTIVE_MIN_STRUCTS, PROACTIVE_STALL_HP, PROACTIVE_STALL_T, PROACTIVE_START,
-    _own_combat_count, _proactive_target,
+    _emit_vdec_diag, _own_combat_count, _proactive_target,
 )
 
 VPLAN_LOG = 60    # s between `vplan` rows per faction
@@ -282,6 +282,14 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=rcr, src=b.const('f64', -1))
     proact = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=proact, value=False)
+    br = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=br, src=fb.string('-'))
+    lcnt = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=lcnt, src=b.const('i32', -1))
+    cad = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=cad, src=b.const('f64', -1))
+    cbd = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=cbd, src=b.const('f64', -1))
     fb.op('JTrue', cond=dom_only, offset='v_pro_dom')
     fb.op('JNull', reg=cur, offset='v_pro_try')
     ev = b.call('haxe.ds.ObjectMap.get', bke, fb.dyn(cur))
@@ -313,7 +321,8 @@ def build_victory_tick(cx, helpers):
     # if we lack readiness, jump to `v_set` preserving `cur`/`resp` (`none` or `lead`); else commit `cur = pt`, `proact = True`.
     pt = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=pt)
-    _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, pt, 'v_set', vp_close=VP_CLOSE)
+    _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, pt, 'v_set', vp_close=VP_CLOSE,
+                      out_br=br, out_cnt=lcnt, out_ad=cad, out_bd=cbd)
     fb.op('Mov', dst=cur, src=pt)
     fb.op('Mov', dst=el, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=elr, src=b.const('f64', ETA_MAX))
@@ -324,6 +333,7 @@ def build_victory_tick(cx, helpers):
     fb.label('v_lead')
     fb.op('Mov', dst=resp, src=fb.string('lead'))
     fb.op('JEq', a=cur, b=fac, offset='v_pro_try')
+    fb.op('Mov', dst=br, src=fb.string('urg'))
     fb.label('v_inc')
     # ---- the incumbent: its response, held until its review, only against the same leader
     inc = fb.reg(cx.t('String'))
@@ -362,6 +372,7 @@ def build_victory_tick(cx, helpers):
     fb.op('JSGte', a=es, b=b.const('f64', ETA_MAX), offset='v_nrace')
     fb.op('JSGt', a=es, b=q, offset='v_nrace')
     fb.op('Mov', dst=resp, src=fb.string('accelerate'))
+    fb.op('Mov', dst=br, src=fb.string('race'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_nrace')
     # ---- kill close outranks switching (docs/AI-POLICY.md "Campaign target"): our incumbent intervene is on another faction than the
@@ -403,6 +414,9 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=cur, src=otg2)
     fb.op('Bool', dst=clo, value=True)
     fb.op('Mov', dst=inc, src=fb.string('intervene'))
+    fb.op('Mov', dst=br, src=fb.string('close'))
+    fb.op('JFalse', cond=ph2h, offset='v_nc')
+    fb.op('Mov', dst=br, src=fb.string('ph2'))
     fb.label('v_nc')
     # ---- a rejected kill's finish bounds a later reading (VK_EJ): between two passes the leader's real finish only comes nearer unless it
     # LOST hegemony (a village taken, its capture undone), so a reading above the aged rejected one is the forecast's slot churn, not news
@@ -820,6 +834,7 @@ def build_victory_tick(cx, helpers):
     fb.op('JFalse', cond=clo, offset='v_nrs')  # a close kill that does not fit: the plan is about the consensus leader again
     fb.op('Mov', dst=cur, src=ldr)
     fb.op('Bool', dst=clo, value=False)
+    fb.op('Mov', dst=br, src=fb.string('urg'))
     fb.label('v_nrs')
     _ne(fb, b, rl, 'heg', 'v_nhg')
     fb.op('Mov', dst=resp, src=fb.string('disrupt'))
@@ -902,6 +917,17 @@ def build_victory_tick(cx, helpers):
         _ne(fb, b, resp, name, skip)
         fb.op('Mov', dst=lvl, src=b.const('i32', n))
         fb.label(skip)
+    # Remembered front lifecycle (CORRINO-FRONT #4): urgent non-proactive military plans clear it; inactive ticks revalidate it.
+    fb.op('JTrue', cond=proact, offset='v_pfd')
+    fb.op('JSLt', a=lvl, b=b.const('i32', 1), offset='v_pfv')
+    bks.clear_prev_front(fb, b, cx, fac)
+    fb.op('JAlways', offset='v_pfd')
+    fb.label('v_pfv')
+    _ne(fb, b, br, 'drop', 'v_pfv2')
+    fb.op('JAlways', offset='v_pfd')
+    fb.label('v_pfv2')
+    bks.revalidate_prev_front(fb, b, cx, st, fac, t)
+    fb.label('v_pfd')
     _when(fb, b, resp, 'lead', [(nd, 'route')])
     _when(fb, b, resp, 'accelerate', [(nd, 'route'), (fbk, 'deny')])
     _when(fb, b, resp, 'intervene', [(nd, 'kit'), (fbk, 'deny')])
@@ -962,9 +988,9 @@ def build_victory_tick(cx, helpers):
     trg = fb.reg(cx.t('String'))
     fb.op('Bool', dst=ndc, value=True)
     fb.op('Mov', dst=trg, src=fb.string('resp'))
-    fb.op('JTrue', cond=rch, offset='v_cd')
     otg = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=otg, src=b.cast(b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac)), 'ent.Faction'))
+    fb.op('JTrue', cond=rch, offset='v_cd')
     fb.op('JEq', a=otg, b=tg, offset='v_stg')
     fb.op('Mov', dst=trg, src=fb.string('tgt'))
     fb.op('JAlways', offset='v_cd')
@@ -1122,9 +1148,13 @@ def build_victory_tick(cx, helpers):
     _when(fb, b, rj, 'kill', [(ist, 'rej'), (bnd, 'kill')])
     _when(fb, b, resp, 'intervene', [(ist, 'chosen'), (bnd, 'finish'), (est, 'kill')])
     _when(fb, b, resp, 'accelerate', [(bnd, 'race'), (est, 'race')])
+    ob_e, tb_e, pa_age, pf_e = _emit_vdec_diag(fb, b, cx, fac, t, otg, tg, lcnt, cad, cbd)
     _log_ev(fb, b, cx, helpers, 'vdec', [('f', fb.get(fac, 'kind')), ('did', did), ('trg', fb.dyn(trg)),
                                          ('prev', fb.dyn(pv)), ('why', fb.dyn(resp)), ('lvl', fb.dyn(lvl)),
-                                         ('tgt', fb.get(cur, 'kind')), ('rl', fb.dyn(rl)), ('rs', fb.dyn(rs)),
+                                         ('tgt', fb.get(cur, 'kind')), ('otgt', fb.get(otg, 'kind')),
+                                         ('ob', ob_e), ('tb', tb_e), ('br', br), ('cnt', lcnt),
+                                         ('ad', cad), ('bd', cbd), ('pa', pa_age), ('pf', fb.get(pf_e, 'kind')),
+                                         ('rl', fb.dyn(rl)), ('rs', fb.dyn(rs)),
                                          ('alt', fb.dyn(fbk)), ('iv', fb.dyn(ist)), ('bind', fb.dyn(bnd)),
                                          ('gap', fb.dyn(gap)), ('est', fb.dyn(est)), ('need', fb.dyn(nd)),
                                          ('el', el), ('es', es), ('kd', need), ('elr', elr), ('rev', rev),

@@ -317,7 +317,12 @@ def _emit_numbers(c):
     fb.label('m_tn')
     _age(fb, b, cx, bcmc, a, t, 'm_bz', dst=mage)
     fb.op('JSGt', a=mage, b=b.const('f64', CLAIM_TTL), offset='m_bz')
-    _rallying(fb, b, cx, a, t, 'm_fok', 'm_bz')
+    _rallying(fb, b, cx, a, t, 'm_fok', 'm_tm')
+    fb.label('m_tm')
+    # departing / on-ring Phase-2 marchers hold P_RAZE + march_member (rejected by `_rallying` -> `m_tm`);
+    # count them in M (matching member.py `_ours_claimed`) unless held by a non-takeable foreign order (`mot >= 0`)
+    fb.op('JSGte', a=mot, b=b.const('i32', 0), offset='m_bz')
+    bks.march_member(fb, b, cx, a, 'm_fok', 'm_bz', be=be, fac=fac)
     fb.label('m_fok')
     fb.label('m_ng')
     fb.op('Add', dst=pm, a=pm, b=q)

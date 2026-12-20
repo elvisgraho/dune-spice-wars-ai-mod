@@ -200,6 +200,7 @@ def _emit_raze(c):
     fb.op('Bool', dst=dchase, value=True)
     fb.op('JAlways', offset='dr_nf')
     fb.label('dr_pos')
+    fb.op('JEq', a=dft, b=be, offset='dr_fg')  # long-range artillery (e.g. C_Drone at d=88) already sieging be is not chasing
     fb.op('JSLte', a=dq, b=b.const('f64', BK_ENGAGE_R), offset='dr_fg')
     fb.op('Bool', dst=dchase, value=True)
     fb.op('JAlways', offset='dr_nf')
@@ -398,6 +399,15 @@ def _emit_raze(c):
     fb.op('JAlways', offset='dr')
     # ---- in a wave, inside BC_DR_AT: the base
     fb.label('dr_in')
+    # Never overwrite an active defender fight (isFighting with target != be and dchase == False) with Supply Drop Move or ArmySiege(be).
+    fb.op('JTrue', cond=dchase, offset='dr_in_ok')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', dx_), offset='dr_in_ok')
+    fb.op('Mov', dst=dxe, src=b.call('ent.Entity.getFightingTarget', dx_))
+    fb.op('JNull', reg=dxe, offset='dr_in_ok')
+    fb.op('JEq', a=dxe, b=be, offset='dr_in_ok')
+    fb.op('Incr', dst=dfg)
+    fb.op('JAlways', offset='dr')
+    fb.label('dr_in_ok')
     # Enter the base's drop zone (the wave's objective is the base); skip for long-range artillery (> 80) or deployed
     # units so C_Drone never marches from safe d=88 into point-blank gun fire.
     f_lr = b.const('f64', BC_LONGRANGE_R)

@@ -11,10 +11,10 @@ with no destination is no marcher and nothing is refused). A negative verdict re
   LV_FIRE   1  fights from where it stands: `e` is within LV_FIRE_R of `a`, or is shooting `a` itself: no walk, no route left
   LV_BLOCK  2  `e` is no farther from the destination than `a` (it stands on the next leg) and the walk to it and back on the
                route (dist(a, e) + dist(e, d) - dist(a, d)) still reaches the go's strike window in time
-  LV_ENGAGE 3  a wave member (left with this go's wave) and `e` is within BK_ENGAGE_R of the base: a defender that engages
-               the siege there (micro's fight, as before)
-  LV_CHASE -1  a wave member and `e` is an army farther than BK_ENGAGE_R from the base (killplan 190306: two Hawks 70-110 out
-               drew a wave 60-130 from Arrakeen, base 99 -> 86); the former micro `wave_chase`, unchanged
+  LV_ENGAGE 3  a wave member (left with this go's wave) and `e` is contesting the siege or our approach (within BK_ENGAGE_R of
+               the base, blocking ahead within dist(a, be) + 25, within a.attackRange + 25, or fighting a friendly army nearby)
+  LV_CHASE -1  a wave member and `e` is genuinely pulling/kiting our army AWAY from the base (farther than BK_ENGAGE_R and
+               farther than dist(a, be) + 25, outside LV_FIRE_R and attackRange + 25, and not fighting our army)
   LV_BEHIND -2 `e` is farther from the destination than `a`: behind or beside the column (a scout at the tail must not pull
                the front back; a runner falling back to its base draws the stack off its target: Fremen's Annex of
                Harrekh, 12 armies died under Carthag)
@@ -35,16 +35,18 @@ LV_OK, LV_FIRE, LV_BLOCK, LV_ENGAGE = 0, 1, 2, 3
 LV_CHASE, LV_BEHIND, LV_LATE, LV_OFFROUTE = -1, -2, -3, -4
 LV_BLOCK_X = 35  # extra walk (there and back, beyond the leg) at which an enemy still stands on the marcher's route (a guess: one LV_FIRE_R)
 LV_FIRE_R = 35  # an army this close to an enemy shoots it where it stands (a Hawk's range 35, the BK_ENGAGE_R note; a guess)
+LV_APPROACH_PAD = 25  # enemy within dist(a, be) + this or a.attackRange + this is blocking/contesting approach, not kiting
+LV_ALLY_FIGHT_R = 180  # enemy fighting a friendly army within this of `a` is contesting our battle, not kiting away
 DIVERT_T = 10   # s: a refusal row per army and source at most this often
 
 
 def wave_chase(fb, b, cx, army, fac, te, t, no, member=None):
-    """Fall through when `army` is a wave member of the base-kill campaign (left with a wave of its faction's current go
-    within DR_WAVE_T s, map WAVE_LEFT >= GO_TIME, still claimed) and `te` is an army farther than BK_ENGAGE_R from the
-    campaign's base: a chase, not a defender that engages the siege at the base. Jump to `no` when `army` is no wave member
-    (or `te` no army), and to `member` (default `no`) when it is one and `te` engages at the base. A fight state holds
-    one target (REVERSING "ArmySiege ends"), so an army on a Hawk deals the base nothing (killplan 190306: two Hawks at
-    70-110 out drew Smugglers' wave 60-130 from Arrakeen, base 99 -> 86). `fac` = the faction register, `t` = state time."""
+    """Fall through ONLY when `army` is a wave member of the base-kill campaign (left with a wave of its faction's current go
+    within DR_WAVE_T s, map WAVE_LEFT >= GO_TIME, still claimed) and `te` is genuinely pulling/kiting our army AWAY from the
+    campaign's base: farther than BK_ENGAGE_R from `be`, farther than dist(army, be) + LV_APPROACH_PAD, farther than
+    army.attackRange + LV_APPROACH_PAD from `army`, and not fighting a nearby friendly army. Jump to `no` when `army` is no
+    wave member (or `te` no army), and to `member` (default `no`) when it is one and `te` is contesting the siege/approach.
+    `fac` = the faction register, `t` = state time."""
     u = _uid('wch')
     b.as_a(te, 'ent.Army', no)
     wl = bks.wave_left(fb, b, cx, army, no)
@@ -59,7 +61,31 @@ def wave_chase(fb, b, cx, army, fac, te, t, no, member=None):
     fb.label(u + 'co')
     ld = _bk_target(fb, b, cx, fac, no)
     be = bks.camp_base(fb, b, cx, fac, ld, no)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', te, be), b=b.const('f64', BK_ENGAGE_R), offset=member or no)
+    eng = member or no
+    dte = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dte, src=b.call('ent.Entity.getDistTo', te, be))
+    fb.op('JSLte', a=dte, b=b.const('f64', BK_ENGAGE_R), offset=eng)
+    # Do not refuse an enemy blocking/contesting our approach to the base (dist(e, be) <= dist(a, be) + 25)
+    dab = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dab, src=b.call('ent.Entity.getDistTo', army, be))
+    fb.op('Add', dst=dab, a=dab, b=b.const('f64', LV_APPROACH_PAD))
+    fb.op('JSLte', a=dte, b=dab, offset=eng)
+    # Do not refuse an enemy within weapon engagement range + 25 of our army
+    dat = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dat, src=b.call('ent.Entity.getDistTo', army, te))
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=army)
+    rng = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rng, src=b.call('ent.Entity.get_attackRange', ae))
+    fb.op('Add', dst=rng, a=rng, b=b.const('f64', LV_APPROACH_PAD))
+    fb.op('JSLte', a=dat, b=rng, offset=eng)
+    # Do not refuse an enemy actively fighting a friendly army within our local battle
+    fb.op('JSGt', a=dat, b=b.const('f64', LV_ALLY_FIGHT_R), offset=u + 'nf')
+    ft = b.call('ent.Entity.getFightingTarget', te)
+    fb.op('JNull', reg=ft, offset=u + 'nf')
+    b.as_a(ft, 'ent.Army', u + 'nf')
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', ft), b=fac, offset=eng)
+    fb.label(u + 'nf')
 
 
 def build_leave(cx):
@@ -80,15 +106,7 @@ def build_leave(cx):
     fb.op('JNull', reg=fac, offset='end')
     t = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
-    # a wave member of the campaign's current go fights only what engages the siege at the base
-    wave_chase(fb, b, cx, army, fac, enemy, t, 'lv_nw', member='lv_en')
-    fb.op('Mov', dst=res, src=b.const('i32', LV_CHASE))
-    fb.op('JAlways', offset='end')
-    fb.label('lv_en')
-    fb.op('Mov', dst=res, src=b.const('i32', LV_ENGAGE))
-    fb.op('JAlways', offset='end')
-    fb.label('lv_nw')
-    # fire from where it stands: no walk to the enemy, nothing left of the route
+    # fire from where it stands (self-defense): ALWAYS above wave_chase so kiting guard never blocks fighting back
     dae, ded, dad, dq = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=dae, src=b.call('ent.Entity.getDistTo', 0, 1))
     fb.op('JSGt', a=dae, b=b.const('f64', LV_FIRE_R), offset='lv_nf')
@@ -96,11 +114,19 @@ def build_leave(cx):
     fb.op('JAlways', offset='end')
     fb.label('lv_nf')
     ft = b.call('ent.Entity.getFightingTarget', 1)
-    fb.op('JNull', reg=ft, offset='lv_d')
-    fb.op('JNotEq', a=ft, b=0, offset='lv_d')  # it is shooting this very army
+    fb.op('JNull', reg=ft, offset='lv_wc')
+    fb.op('JNotEq', a=ft, b=0, offset='lv_wc')  # it is shooting this very army
     fb.op('Mov', dst=res, src=b.const('i32', LV_FIRE))
     fb.op('JAlways', offset='end')
-    fb.label('lv_d')
+    fb.label('lv_wc')
+    # a wave member of the campaign's current go refuses only enemies genuinely kiting away from the base
+    wave_chase(fb, b, cx, army, fac, enemy, t, 'lv_nw', member='lv_en')
+    fb.op('Mov', dst=res, src=b.const('i32', LV_CHASE))
+    fb.op('JAlways', offset='end')
+    fb.label('lv_en')
+    fb.op('Mov', dst=res, src=b.const('i32', LV_ENGAGE))
+    fb.op('JAlways', offset='end')
+    fb.label('lv_nw')
     dest = fb.reg(ent)
     ringm = fb.reg(cx.t('bool'))  # the verdict reads the leg to the ring point (set below)
     fb.op('Bool', dst=ringm, value=False)

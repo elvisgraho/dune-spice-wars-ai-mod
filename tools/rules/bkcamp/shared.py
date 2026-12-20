@@ -4,9 +4,10 @@ shared campaign thresholds (`BC_DR_AT`, `BC_FF_GO_T`, ...) live in `rules.thresh
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _claimed, _emerg_held
 from rules import bkstate as bks
-from rules.commands import _do_on, _move_to, _take_army
+from rules.commands import _do_on, _move_to, _take_army  # noqa: F401  re-exported via star import (vstrike.py)
 from rules.tasks import _release_owner
 from rules.micro import flee_owned
+from rules.travel import SHUTTLE_MIN
 
 
 def __getattr__(name):
@@ -566,11 +567,11 @@ def _foreign_order(fb, b, cx, orders, army, yes, ot=None, oo=None):
 def _takeable(fb, b, cx, army, ot, oo, be, no):
     """The one test of "the base outranks this siege" (the dispatch's take in `_ready_gate`, and M / Pm in numbers.py count
     such an army as available): `ot` / `oo` = the order type index and the AIOrder `_foreign_order` found for the army; falls
-    through when it is a Military order of priority under BC_PRIO on a structure whose owner is not the base `be`'s owner (a
-    neutral or third-party village, never the leader's own, and not the army's own faction's running foothold capture, the
-    village in map `bcfan`: go.py holds that member out of the go, so the siege is not available to the base: killplan
-    20261217-194621, Fremen's 829k of Pm sat in its Ulval siege and started the go; nor a neutral village within
-    BC_FOOT_NEAR of the base: a foothold Annex vanilla picked by the FOOT_W weight), else jumps to `no`."""
+    through when it is a Discovery order, a Resupply at >= BC_TAKE_LIFE, or a pre-Action Military order of priority under
+    BC_PRIO on a structure (never any village order already in phase >= ACTION, so an Annex / Pillage / Liberate in Action
+    finishes its militia fight / occupation instead of wasting cleared militia; never a leader-village press released by
+    `press_late`; never the army's own faction's running foothold capture in map `bcfan`: go.py holds that member out of
+    the go; nor a neutral village within BC_FOOT_NEAR of the base), else jumps to `no`."""
     u_ok = _uid('tk')
     # a Discovery (scouting, claim priority 10) is never worth an army the campaign wants; a Resupply of an army at BC_TAKE_LIFE or more
     # is a supply trip, not a heal (killplan 20261218-000633: 20 Discovery and ~30 Resupply busy rows of healthy armies of Fremen / Smugglers
@@ -582,16 +583,18 @@ def _takeable(fb, b, cx, army, ot, oo, be, no):
     fb.label(u_ok + 'm')
     fb.op('JNotEq', a=ot, b=b.const('i32', MILITARY), offset=no)
     fb.op('JSGte', a=b.field(oo, 'priority'), b=b.const('i32', BC_PRIO), offset=no)
+    # Any Military village siege already in Action (or Retreat) finishes its militia fight / occupation (Annex / Pillage / Liberate),
+    # whether on a neutral, third-party, or leader village — never strip armies mid-Action and waste cleared militia
+    fb.op('JSGte', a=b.field(oo, 'phase'), b=b.const('i32', ACTION), offset=no)
     vs = b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', no)
     ve = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ve, src=vs)
     bl = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=bl, src=be)
     # the leader's own village (a press: Annex / Liberate / Pillage): taken too while the order is still walking in or engaging, never once
-    # it is in Action (an occupation under way finishes). User 2026-12-18: once the go fires the stack goes; overturns 91ac76e / c6c27ad's
+    # it is in Action (guarded above). User 2026-12-18: once the go fires the stack goes; overturns 91ac76e / c6c27ad's
     # "never taken" (the press served the plan only while the campaign stayed in attrition: `strat drop why camp` ends it at the go anyway)
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=u_ok + 'v')
-    fb.op('JSGte', a=b.field(oo, 'phase'), b=b.const('i32', ACTION), offset=no)
     # ... nor once a `press` response released it (the go's due passed with the army not on the ring: bkstate `press_late`), else the go's
     # dispatch would take back what the press was freed for each pass
     bks.press_late(fb, b, cx, b.call('ent.Entity.get_owner', army), be, army, u_ok + 'pk')
@@ -685,6 +688,9 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     fb.op('JTrue', cond=r, offset=u + 'ho')
     fb.op('Call1', dst=r, fun=helpers['wormonly'], arg0=e)
     fb.op('JTrue', cond=r, offset=u + 'wm')
+    # Active non-main-base village occupation (e.g. muster footalt Pillage / footann Annex with no vanilla AIOrder): let it finish
+    fb.op('Call1', dst=r, fun=helpers['occhold'], arg0=army)
+    fb.op('JTrue', cond=r, offset=u + 'ho')
     _claimed(fb, b, cx, army, _ratio(fb, b, P_RAZE), t, u + 'cl', u + 'ok')
     for lab, name in ((u + 'dy', 'dying'), (u + 'rf', 'refill'), (u + 'ho', 'hold'), (u + 'wm', 'worm'), (u + 'cl', 'claim')):
         if lab == u + 'rf' and not refill:
@@ -856,3 +862,141 @@ def _base_atb(fb, b, cx, be, atb):
     fb.op('Mov', dst=gfac, src=b.call('ent.Entity.get_owner', be))
     fb.op('Call4', dst=r, fun=gav.findex.value, arg0=gobj, arg1=b.const('i32', atb), arg2=gref, arg3=gfac)
     return r
+
+
+def _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, muv, muhq, muap, snj, muix, skip, pat, route):
+    """Muster staging dispatch (`muster.py` `mu_st`):
+    1) Skip armies already within BC_STAGE_AT of `stg`.
+    2) Skip armies already in a live `Patrol(stg)` order so an in-progress Walk -> Shuttle -> Walk is never cancelled
+       and restarted every BC_MOVE_T s (`build_free` has `patrol_ok=True`).
+    3) Throttle `bcmv` per army (BC_MOVE_T s -> `skip`).
+    4) Airlift / shuttle bypass: when dist(x, stg) >= SHUTTLE_MIN and `aimod_eta(fac, x, stg)` beats straight walking
+       by > 1 s (airfield or active main base near both ends, e.g. Corrino Base #1 -> Base #2; `Faction.getAirfields`
+       is also the source of vanilla `usableAirfields`), jump straight to `pat` (`mu_pat`) so vanilla's Patrol order
+       (`AIOrders.findPathSteps`) plans `Walk -> Shuttle -> Walk` instead of `_route_move` zone-hopping with plain Move
+       (which never shuttles). Also allow `pat` when `fac` holds `ATB_TRUCE_NODRAIN` (Corrino Imperial Command: truce
+       airfields) and the straight line crosses no deep desert. Falls through at `route` to `_route_move` otherwise."""
+    u = _uid('mss')
+    fb.op('Mov', dst=muv, src=x)
+    fb.op('Mov', dst=muhq, src=b.call('ent.Entity.getDistTo', muv, stg))
+    fb.op('JSLte', a=muhq, b=b.const('f64', BC_STAGE_AT), offset=skip)
+    fb.op('Mov', dst=snj, src=b.field(orders, 'length'))
+    b.loop_head(u + 'o')
+    fb.op('JSLte', a=snj, b=b.const('i32', 0), offset=u + 't')
+    fb.op('Sub', dst=snj, a=snj, b=b.const('i32', 1))
+    po = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, snj), 'logic.ai.AIOrder', u + 'o')
+    pou = b.field(po, 'units')
+    fb.op('JNull', reg=pou, offset=u + 'o')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', pou, fb.dyn(x)), offset=u + 'o')
+    fb.op('EnumIndex', dst=muix, value=b.field(po, 'type'))
+    fb.op('JNotEq', a=muix, b=b.const('i32', PATROL), offset=u + 'o')
+    fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', po), b=stg, offset=skip)
+    fb.op('JAlways', offset=u + 'o')
+    fb.label(u + 't')
+    _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, skip)
+    fb.op('JSLt', a=muhq, b=b.const('f64', SHUTTLE_MIN), offset=route)
+    fb.op('Call3', dst=muap, fun=helpers['eta'], arg0=fac, arg1=muv, arg2=stg)
+    fb.op('SDiv', dst=muhq, a=muhq, b=b.const('f64', CONTEST_SPD))
+    fb.op('Sub', dst=muhq, a=muhq, b=b.const('f64', 1))
+    fb.op('JSLt', a=muap, b=muhq, offset=pat)
+    if 'ddline' in helpers:
+        has = cx.fn('ent.Object.hasAttribute')
+        ht = [a_.value for a_ in cx.code.types[has.type.value].definition.args]
+        hobj, href, hfac = fb.reg(ht[0]), fb.reg(ht[2]), fb.reg(ht[3])
+        fb.op('Mov', dst=hobj, src=fac)
+        fb.op('Null', dst=href)
+        fb.op('Null', dst=hfac)
+        hres = fb.reg(cx.t('bool'))
+        fb.op('Call4', dst=hres, fun=has.findex.value, arg0=hobj, arg1=b.const('i32', ATB_TRUCE_NODRAIN), arg2=href, arg3=hfac)
+        fb.op('JFalse', cond=hres, offset=route)
+        fb.op('Call2', dst=hres, fun=helpers['ddline'], arg0=muv, arg1=stg)
+        fb.op('JFalse', cond=hres, offset=pat)
+    fb.label(route)
+
+
+def _emit_orphan_occ(cx, helpers, arg_types):
+    """Orphaned village occupation sweeper emitted as its own HashLink function (called from `muster.py` inside
+    `build_bk_campaign`'s trap, adding 0 registers to `build_bk_campaign`). Keep this name non-`build_*` so
+    `inject._trap_src()` stays attributed to `bkcamp.build_bk_campaign`.
+    Args: `(fac, st, be, ld, vsm, ffv)` -> void.
+    When direct `ArmySiege` (`sa=null`, e.g. `footgo`) wins militia on a village after `footcap` already switched `ffv`
+    elsewhere (Had-Al'po bug: militia died with `occupationAction == null` and nothing ever started Annex / Liberate /
+    Pillage), scan `st.villages` for any living non-`ffv` village not owned by `fac` with `siege.getOccupierFaction()
+    == fac` and `siege.occupationAction == null`, and immediately start Annex -> Liberate (if enemy-owned) -> Pillage
+    (skipping Pillage on a leader village during a village strike `vsm`), logging `footann` / `footalt`."""
+    fb = FB(cx, arg_types, cx.t('void'))
+    b = B(fb)
+    fac, st, be, ld, vsm, ffv = 0, 1, 2, 3, 4, 5
+    void = fb.reg(cx.t('void'))
+    fb.op('JNull', reg=fac, offset='oo_d')
+    fb.op('JNull', reg=st, offset='oo_d')
+    vils = b.field(st, 'villages')
+    fb.op('JNull', reg=vils, offset='oo_d')
+    ffsoa = cx.fn('ent.comp.SiegeComponent.startOccupationAction')
+    ffsat = [a_.value for a_ in cx.code.types[ffsoa.type.value].definition.args]
+    fffr = fb.reg(ffsat[3])
+    fb.op('Null', dst=fffr)
+    ffer = fb.reg(cx.code.types[ffsoa.type.value].definition.ret.value)
+    sa = fb.reg(cx.t('String'))
+    fb.op('Null', dst=sa)
+    no_b, ok_b = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=no_b, value=False)
+    fb.op('Bool', dst=ok_b, value=True)
+    ove = fb.reg(cx.t('ent.Entity'))
+    fcm = _global_map(fb, b, cx, bks.FOOT_CLAIM)
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head('oo_l')
+    fb.op('JSGte', a=k, b=b.field(vils, 'length'), offset='oo_d')
+    ovs = b.cast(b.call('hl.types.ArrayObj.getDyn', vils, k), 'ent.Structure')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=ovs, offset='oo_l')
+    fb.op('Mov', dst=ove, src=ovs)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ove), offset='oo_l')
+    fb.op('JEq', a=ove, b=ffv, offset='oo_l')  # ffv was just handled above ff_d
+    own = b.call('ent.Entity.get_owner', ove)
+    fb.op('JEq', a=own, b=fac, offset='oo_l')
+    sg = b.field(ovs, 'siege')
+    fb.op('JNull', reg=sg, offset='oo_l')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset='oo_l')
+    fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_l')
+    fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=sg, arg1=fb.string('Annex'), arg2=fac, arg3=fffr)
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footann'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ove), ('r', ffer)])
+    fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_l')
+    fb.op('JNull', reg=own, offset='oo_pil')
+    fb.op('Mov', dst=sa, src=fb.string('Liberate'))
+    fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=sg, arg1=sa, arg2=fac, arg3=fffr)
+    fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_alt')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footalt'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ove), ('sa', sa), ('ok', no_b), ('r', ffer)])
+    fb.label('oo_pil')
+    # strike pass (`vsm`): never Pillage a leader village (keeps ownership & workshop; Liberate ran above)
+    fb.op('JFalse', cond=vsm, offset='oo_pgo')
+    fb.op('JEq', a=ove, b=be, offset='oo_l')
+    fb.op('JNull', reg=own, offset='oo_pgo')
+    fb.op('JEq', a=own, b=ld, offset='oo_l')
+    fb.label('oo_pgo')
+    fb.op('Mov', dst=sa, src=fb.string('Pillage'))
+    fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=sg, arg1=sa, arg2=fac, arg3=fffr)
+    fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_alt')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footalt'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ove), ('sa', sa), ('ok', no_b), ('r', ffer)])
+    fb.op('JAlways', offset='oo_l')
+    fb.label('oo_alt')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footalt'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ove), ('sa', sa), ('ok', ok_b), ('r', ffer)])
+    fcv = b.call('haxe.ds.ObjectMap.get', fcm, fb.dyn(ove))
+    fb.op('JNull', reg=fcv, offset='oo_l')
+    fb.op('JNotEq', a=b.cast(fcv, 'ent.Faction'), b=fac, offset='oo_l')
+    b.call('haxe.ds.ObjectMap.remove', fcm, fb.dyn(ove))
+    fb.op('JAlways', offset='oo_l')
+    fb.label('oo_d')
+    fb.op('Ret', ret=void)
+    return fb.build()
+
+
+def _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, new_ids=None, *, void=None):
+    """Emit `_emit_orphan_occ`, register it in `new_ids`, and call it from `muster.py` (0 regs added to `build_bk_campaign`)."""
+    fid = _emit_orphan_occ(cx, helpers, [fb.regs[r] for r in (fac, st, be, ld, vsm, ffv)])
+    if new_ids is not None:
+        new_ids.add(fid)
+    dst = fb.reg(cx.t('void')) if void is None else void
+    fb.op('CallN', dst=dst, fun=fid, args=[fac, st, be, ld, vsm, ffv])
+    return fid

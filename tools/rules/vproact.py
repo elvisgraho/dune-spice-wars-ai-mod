@@ -1,18 +1,21 @@
-"""Proactive 1-by-1 base-kill targeting (extracted from rules/victory.py, EARLY-PRESSURE Stage 3A).
+"""Proactive 1-by-1 base-kill targeting (extracted from rules/victory.py, EARLY-PRESSURE Stage 3A; CORRINO-FRONT #1b & #4).
 
 Runs when a faction has no real victory deadline (Domination-only, no consensus leader, or leading with no rival):
 - Preserves a half-dead sticky incumbent (`lifeRatio <= vp_close`) and counters any detected assassin immediately.
+- When an active level-2 campaign drops below `PROACTIVE_KEEP` combat armies to rebuild, records a bounded remembered
+  front (`bks.PREV_TGT`/`PREV_BASE`/`PREV_HP`/`PREV_T`) without keeping `PLAN_LEVEL = 2` or active army/kit claims.
 - Validates `P_POST` / `PM_POST` / `GF_POST` against the incumbent's bound base (`P_POST_B`), freshness
   (`P_POST_T <= BC_D_FRESH`), inactive campaign phase (`PHASE < 1`), and absence of recent `GO`/`STRIKE`
   (`< PROACTIVE_STALL_T`), and recognizes active village siege progress (`spv[fac]` owned by `ot` with
   `siege.besiegingFaction == fac`) before declaring a stall.
-- On stall, records a `V_STALL_SKIP` cooldown (`PROACTIVE_STALL_T - 5` s to absorb tick jitter) for `ot` and re-picks
-  across all legal enemies (not locked to strictly closer bases), releasing cleanly to `none`/`lead` when no legal
-  replacement exists.
+- On stall, records a `V_STALL_SKIP` cooldown (`PROACTIVE_STALL_T - 5` s to absorb tick jitter) for `ot`, clears any
+  remembered front, and re-picks across all legal enemies, releasing cleanly to `none`/`lead` when none exist.
 - On a fresh pick (`stall == False`), avoids locking onto a guaranteed-`gfar` far target (`act_ok == 0`,
   `bdist > FRONT_R`) when a closer living non-self enemy exists (e.g. on a short Peace grace period).
-- Ranks legal candidates by actionability first (living non-main-base village within `FRONT_R`), then main-base
-  distance (`_base_dist` with `get_mainBase` fallback), then lowest fog-visible `fpow`."""
+- Ranks legal candidates by actionability first (enemy base or village within `FRONT_R`, or already-damaged remembered
+  front), then effective distance blending actual combat army proximity (`PROACT_ARMY_W` = 75%) and nearest own active
+  base distance (25%), adjusted for active War, Peace/Truce break cost, prior base damage, and valid remembered front,
+  then lowest fog-visible `fpow`."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules import bkstate as bks
 from rules.pairs import _reasons
@@ -22,6 +25,11 @@ PROACTIVE_KEEP = 5        # ... to keep an already-active proactive base kill on
 PROACTIVE_MIN_STRUCTS = 7 # minimum owned structures to launch a fresh proactive base kill (null-safe if absent)
 PROACTIVE_STALL_HP = 0.95 # sticky proactive target still above this life ratio can trigger the gfar stall breaker
 PROACTIVE_STALL_T = 300   # s on an undamaged sticky proactive target with fresh P > 0 and Pm <= 0 before stall-skip
+PROACT_ARMY_W = 0.75      # share of actual combat army mean distance vs nearest active own base distance (0.25)
+PROACT_WAR_BONUS = 150.0  # effective distance credit (u) for continuing an active War
+PROACT_PEACE_PEN = 250.0  # effective distance penalty (u) for breaking Peace / Truce
+PROACT_DMG_BONUS = 400.0  # effective distance credit (u) x (1 - lifeRatio) when base lifeRatio < PREV_DMG_HP
+PROACT_PREV_BONUS = 300.0 # effective distance credit (u) for resuming a valid remembered front (damaged or at War)
 
 
 def _own_combat_count(fb, b, cx, fac):
@@ -40,26 +48,134 @@ def _own_combat_count(fb, b, cx, fac):
     return cnt
 
 
-def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_close=0.55):
+def _army_mean_dist(fb, b, cx, fac, target_e, fallback_d, dst):
+    """dst (f64) = mean distance of `fac`'s living ground combat armies (non-militia, non-harvester) to `target_e`,
+    falling back to `fallback_d` when none exist."""
+    u = _uid('amd')
+    fb.op('Mov', dst=dst, src=fallback_d)
+    fb.op('JNull', reg=target_e, offset=u + 'd')
+    arr, alen = _my_armies(fb, b, fac, u + 'd')
+    i = fb.reg(cx.t('i32'))
+    n = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=n, src=b.const('i32', 0))
+    acc = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=acc, src=b.const('f64', 0))
+    ae = fb.reg(cx.t('ent.Entity'))
+    a = _army_loop(fb, b, arr, alen, i, u + 'lp', u + 'fn', transported=False)
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'lp')
+    fb.op('Mov', dst=ae, src=a)
+    fb.op('Add', dst=acc, a=acc, b=b.call('ent.Entity.getDistTo', ae, target_e))
+    fb.op('Incr', dst=n)
+    fb.op('JAlways', offset=u + 'lp')
+    fb.label(u + 'fn')
+    fb.op('JSLte', a=n, b=b.const('i32', 0), offset=u + 'd')
+    nf = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=nf, src=n)
+    fb.op('SDiv', dst=dst, a=acc, b=nf)
+    fb.label(u + 'd')
+
+
+def _emit_vdec_diag(fb, b, cx, fac, t, otg, tg, lcnt, cad, cbd):
+    """Populate decision-switch diagnostics on `vdec` (only runs when `ndc` is True): returns `(ob_e, tb_e, pa_age, pf_e)`
+    and fills `lcnt` / `cad` / `cbd` when not already set by `_proactive_target`."""
+    u = _uid('vdd')
+    ob_e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=ob_e)
+    fb.op('JNull', reg=otg, offset=u + 'nob')
+    fb.op('Mov', dst=ob_e, src=bks.camp_base(fb, b, cx, fac, otg, u + 'nob'))
+    fb.label(u + 'nob')
+    tb_e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=tb_e)
+    fb.op('JNull', reg=tg, offset=u + 'ntb')
+    fb.op('Mov', dst=tb_e, src=bks.camp_base(fb, b, cx, fac, tg, u + 'ntb'))
+    fb.label(u + 'ntb')
+    pa_age = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=pa_age, src=b.const('f64', -1))
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.P_POST_T), fac, t, u + 'npa', dst=pa_age)
+    fb.label(u + 'npa')
+    pf_e = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=pf_e)
+    pfv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PREV_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=pfv, offset=u + 'npf')
+    fb.op('Mov', dst=pf_e, src=b.as_a(pfv, 'ent.Faction', u + 'npf'))
+    fb.label(u + 'npf')
+    fb.op('JSGte', a=lcnt, b=b.const('i32', 0), offset=u + 'cnt')
+    fb.op('Mov', dst=lcnt, src=_own_combat_count(fb, b, cx, fac))
+    fb.label(u + 'cnt')
+    fb.op('JNull', reg=tb_e, offset=u + 'dad')
+    fb.op('JSGte', a=cbd, b=b.const('f64', 0), offset=u + 'dad')
+    dd = _base_dist(fb, b, tb_e, fac)
+    fb.op('JSGte', a=dd, b=b.const('f64', 1 << 29), offset=u + 'bdf')
+    fb.op('Mov', dst=cbd, src=dd)
+    fb.op('JAlways', offset=u + 'bdo')
+    fb.label(u + 'bdf')
+    omb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=omb, offset=u + 'dad')
+    oe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=oe, src=omb)
+    fb.op('Mov', dst=cbd, src=b.call('ent.Entity.getDistTo', oe, tb_e))
+    fb.label(u + 'bdo')
+    _army_mean_dist(fb, b, cx, fac, tb_e, cbd, cad)
+    fb.label(u + 'dad')
+    return ob_e, tb_e, pa_age, pf_e
+
+
+def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_close=0.55,
+                      out_br=None, out_cnt=None, out_ad=None, out_bd=None):
     """Select a proactive 1-by-1 base-kill target into `dst` (ent.Faction) and fall through; jump to `no` when `fac`
     lacks military readiness or has no legal replacement.
-    1. Sticky incumbent check (`bkv >= 2` on a living `vtgt != fac` with `get_mainBase != null`, down to `PROACTIVE_KEEP`
+    1. Below `PROACTIVE_KEEP`: if dropping from an active level-2 campaign on a live active Main Base (not at Peace),
+       record `(enemy, base, hp, t)` into `bks.PREV_*` so army recovery remembers the front without holding claims.
+    2. Sticky incumbent check (`bkv >= 2` on a living `vtgt != fac` with `get_mainBase != null`, down to `PROACTIVE_KEEP`
        combat armies): if the incumbent base is already heavily damaged (`lifeRatio <= vp_close`), finish the kill.
-    2. Active-assassination counter-target override: if `fac.stateData.assassinationDetected[0]` is a living enemy
-       (`!= fac`, `get_mainBase != null`), target it immediately.
-    3. Sticky incumbent hold & validated stall breaker: keep sticky incumbent `ot` while alive unless its base is still
+    3. Active-assassination counter-target override: if `fac.stateData.assassinationDetected[0]` is a living enemy
+       (`!= fac`, `get_mainBase != null`), target it immediately and clear any remembered front.
+    4. Sticky incumbent hold & validated stall breaker: keep sticky incumbent `ot` while alive unless its base is still
        near full HP (`lifeRatio > PROACTIVE_STALL_HP`), we have been on `ot` for at least `PROACTIVE_STALL_T` s, no
        active village siege against `ot` is underway (`spv[fac]`), and a fresh (`<= BC_D_FRESH`) base-bound
-       (`P_POST_B == ot_be`) reading reports `P_POST > 0` and `PM_POST <= 0`. On stall, stamp `V_STALL_SKIP[fac][ot] = t`
-       and search legal alternatives (at `PROACTIVE_KEEP`, no maturity gate), releasing cleanly (`no`) if none exist.
-    4. Otherwise require `PROACTIVE_START` combat armies and `fac.structures.array.length >= PROACTIVE_MIN_STRUCTS`
-       (null-safe if `structures` absent), then pick the best legal, non-stall-skipped living enemy ranked by
-       `(act_ok DESC, dist ASC, fpow ASC)`."""
+       (`P_POST_B == ot_be`) reading reports `P_POST > 0` and `PM_POST <= 0`. On stall, stamp `V_STALL_SKIP[fac][ot] = t`,
+       clear remembered front, and search legal alternatives, releasing cleanly (`no`) if none exist.
+    5. Otherwise require `PROACTIVE_START` combat armies and `fac.structures.array.length >= PROACTIVE_MIN_STRUCTS`
+       (null-safe if `structures` absent), revalidate any remembered front (`bks.valid_prev_front`), and pick the best
+       legal, non-stall-skipped living enemy ranked by `(act_ok DESC, eff_d ASC, fpow ASC)` where `eff_d` blends
+       actual combat army proximity (75%) + base distance (25%), adjusted for War/Peace, base damage, and remembered front."""
     u = _uid('pro')
+
+    def _br(text):
+        if out_br is not None:
+            fb.op('Mov', dst=out_br, src=fb.string(text))
+
+    _br('low')
+    if out_cnt is not None:
+        fb.op('Mov', dst=out_cnt, src=b.const('i32', 0))
+    if out_ad is not None:
+        fb.op('Mov', dst=out_ad, src=b.const('f64', -1))
+    if out_bd is not None:
+        fb.op('Mov', dst=out_bd, src=b.const('f64', -1))
     own_mb = b.call('ent.Faction.get_mainBase', fac)
     fb.op('JNull', reg=own_mb, offset=no)
     cnt = _own_combat_count(fb, b, cx, fac)
-    fb.op('JSLt', a=cnt, b=b.const('i32', PROACTIVE_KEEP), offset=no)
+    if out_cnt is not None:
+        fb.op('Mov', dst=out_cnt, src=cnt)
+    fb.op('JSGte', a=cnt, b=b.const('i32', PROACTIVE_KEEP), offset=u + 'kpok')
+    # Dropping below PROACTIVE_KEEP: remember the active level-2 front (without keeping claims or PLAN_LEVEL=2).
+    bks.plan_level_below(fb, b, cx, fac, 2, u + 'kpl')
+    dr_v = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac))
+    fb.op('JNull', reg=dr_v, offset=u + 'kpl')
+    dr_f = b.as_a(dr_v, 'ent.Faction', u + 'kpl')
+    fb.op('JEq', a=dr_f, b=fac, offset=u + 'kpl')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtPeace', st, fac, dr_f), offset=u + 'kpl')
+    dr_be = bks.camp_base(fb, b, cx, fac, dr_f, u + 'kpl')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', dr_be), offset=u + 'kpl')
+    dr_bs = b.as_a(dr_be, 'ent.Structure', u + 'kpl')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', dr_bs), offset=u + 'kpl')
+    bks.set_prev_front(fb, b, cx, fac, dr_f, dr_be, b.call('ent.Entity.get_lifeRatio', dr_be), t)
+    _br('drop')
+    fb.op('JAlways', offset=no)
+    fb.label(u + 'kpl')
+    _br('low')
+    fb.op('JAlways', offset=no)
+    fb.label(u + 'kpok')
     ot = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=ot)
     ot_mb = fb.reg(cx.t('ent.Entity'))
@@ -82,6 +198,7 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('Mov', dst=ot_mb, src=ot_mb0)
     fb.op('Mov', dst=ot_lr, src=b.call('ent.Entity.get_lifeRatio', ot_mb))
     fb.op('JSGt', a=ot_lr, b=_ratio(fb, b, vp_close), offset=u + 'asn')
+    _br('close')
     fb.op('Mov', dst=dst, src=ot)
     fb.op('JAlways', offset=u + 'ok')
     fb.label(u + 'asn')
@@ -92,6 +209,8 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JNull', reg=att, offset=u + 'stk')
     fb.op('JEq', a=att, b=fac, offset=u + 'stk')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', att), offset=u + 'stk')
+    bks.clear_prev_front(fb, b, cx, fac)
+    _br('asn')
     fb.op('Mov', dst=dst, src=att)
     fb.op('JAlways', offset=u + 'ok')
     fb.label(u + 'stk')
@@ -148,18 +267,31 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.label(u + 'ngf')
     fb.op('Bool', dst=stall, value=True)
     b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, bks.V_STALL_SKIP, fac), fb.dyn(ot), fb.dyn(t))
+    bks.clear_prev_front(fb, b, cx, fac)
     fb.op('JAlways', offset=u + 'pick')
     fb.label(u + 'keep')
+    _br('keep')
     fb.op('Mov', dst=dst, src=ot)
     fb.op('JAlways', offset=u + 'ok')
     fb.label(u + 'new')
-    fb.op('JSLt', a=cnt, b=b.const('i32', PROACTIVE_START), offset=no)
+    fb.op('JSLt', a=cnt, b=b.const('i32', PROACTIVE_START), offset=u + 'lo2')
     sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset=u + 'pick')
-    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', PROACTIVE_MIN_STRUCTS), offset=no)
+    fb.op('JSGte', a=b.field(sts, 'length'), b=b.const('i32', PROACTIVE_MIN_STRUCTS), offset=u + 'pick')
+    fb.label(u + 'lo2')
+    _br('low')
+    fb.op('JAlways', offset=no)
     fb.label(u + 'pick')
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=facs, offset=no)
+    fb.op('JNull', reg=facs, offset=u + 'non')
+    pf_f = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=pf_f)
+    pf_b = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=pf_b)
+    pf_hp = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=pf_hp, src=b.const('f64', 1))
+    bks.valid_prev_front(fb, b, cx, st, fac, t, pf_f, pf_b, pf_hp, u + 'npf')
+    fb.label(u + 'npf')
     skm = _fac_map(fb, b, cx, bks.V_STALL_SKIP, fac)
     own_sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     rnames = _reasons(cx)
@@ -169,14 +301,17 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     front_r = b.const('f64', FRONT_R)
     best = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=best)
-    bpw, bdist = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=bpw, src=b.const('f64', 0))
-    fb.op('Mov', dst=bdist, src=b.const('f64', 0))
+    bpw, bdist, beff, badist = (fb.reg(cx.t('f64')) for _ in range(4))
+    for r_ in (bpw, bdist, beff, badist):
+        fb.op('Mov', dst=r_, src=b.const('f64', 0))
     bact, act_ok, cki = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=bact, src=b.const('i32', 0))
+    b_pf, b_war, at_war, is_pf = (fb.reg(cx.t('bool')) for _ in range(4))
+    fb.op('Bool', dst=b_pf, value=False)
+    fb.op('Bool', dst=b_war, value=False)
     i, vi, mi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     xf = fb.reg(cx.t('ent.Faction'))
-    pw, dist, skt, vd, min_dist = (fb.reg(cx.t('f64')) for _ in range(5))
+    pw, dist, army_d, eff_d, tmp_d, xlr, skt, vd, min_dist = (fb.reg(cx.t('f64')) for _ in range(9))
     fb.op('Mov', dst=min_dist, src=b.const('f64', 1 << 30))
     ve, me = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
@@ -195,17 +330,23 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.label(u + 'nsk')
     xmb = b.call('ent.Faction.get_mainBase', xf)
     fb.op('JNull', reg=xmb, offset=u + 'lp')
-    # Compute base distance for every living non-self enemy before legality so `min_dist` sees Peace-grace neighbors.
-    fb.op('Mov', dst=dist, src=_base_dist(fb, b, xmb, fac))
-    fb.op('JSLt', a=dist, b=b.const('f64', 1 << 29), offset=u + 'bd')
     fb.op('Mov', dst=xe, src=xmb)
+    fb.op('JNull', reg=pf_f, offset=u + 'xbe')
+    fb.op('JNotEq', a=xf, b=pf_f, offset=u + 'xbe')
+    fb.op('JNull', reg=pf_b, offset=u + 'xbe')
+    fb.op('Mov', dst=xe, src=pf_b)
+    fb.label(u + 'xbe')
+    # Compute base distance for every living non-self enemy before legality so `min_dist` sees Peace-grace neighbors.
+    fb.op('Mov', dst=dist, src=_base_dist(fb, b, xe, fac))
+    fb.op('JSLt', a=dist, b=b.const('f64', 1 << 29), offset=u + 'bd')
     fb.op('Mov', dst=dist, src=b.call('ent.Entity.getDistTo', own_e, xe))
     fb.label(u + 'bd')
     fb.op('JSGte', a=dist, b=min_dist, offset=u + 'nmd')
     fb.op('Mov', dst=min_dist, src=dist)
     fb.label(u + 'nmd')
     # Legality: already at war, or checkDeclareWar in {Success, MissingResources} (null-safe when diplomacy absent).
-    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, xf), offset=u + 'leg')
+    fb.op('Mov', dst=at_war, src=b.call('logic.state.State.areAtWar', st, fac, xf))
+    fb.op('JTrue', cond=at_war, offset=u + 'leg')
     fb.op('JNull', reg=dip, offset=u + 'leg')
     ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dip, fac, xf)
     fb.op('JNull', reg=ck, offset=u + 'leg')
@@ -213,8 +354,14 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JEq', a=cki, b=ok_suc, offset=u + 'leg')
     fb.op('JNotEq', a=cki, b=ok_res, offset=u + 'lp')
     fb.label(u + 'leg')
-    # Actionability (`act_ok`): 1 if `xf` holds a living non-main-base village within FRONT_R of our base/land, else 0.
+    fb.op('Mov', dst=xlr, src=b.call('ent.Entity.get_lifeRatio', xe))
+    # Actionability (`act_ok`): 1 if base is within FRONT_R, or damaged remembered front, or village within FRONT_R.
     fb.op('Mov', dst=act_ok, src=b.const('i32', 0))
+    fb.op('JSLte', a=dist, b=front_r, offset=u + 'act1')
+    fb.op('JNull', reg=pf_f, offset=u + 'av')
+    fb.op('JNotEq', a=xf, b=pf_f, offset=u + 'av')
+    fb.op('JSLt', a=xlr, b=_ratio(fb, b, bks.PREV_DMG_HP), offset=u + 'act1')
+    fb.label(u + 'av')
     xst = b.cast(fb.get(xf, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=xst, offset=u + 'actd')
     fb.op('Mov', dst=vi, src=b.const('i32', 0))
@@ -252,27 +399,78 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.label(u + 'act1')
     fb.op('Mov', dst=act_ok, src=b.const('i32', 1))
     fb.label(u + 'actd')
+    # Real combat army proximity blended with nearest active base distance, plus war/peace, damage, and remembered front.
+    _army_mean_dist(fb, b, cx, fac, xe, dist, army_d)
+    fb.op('Mul', dst=eff_d, a=army_d, b=_ratio(fb, b, PROACT_ARMY_W))
+    fb.op('Mul', dst=tmp_d, a=dist, b=_ratio(fb, b, 1.0 - PROACT_ARMY_W))
+    fb.op('Add', dst=eff_d, a=eff_d, b=tmp_d)
+    fb.op('JFalse', cond=at_war, offset=u + 'nwr')
+    fb.op('Sub', dst=eff_d, a=eff_d, b=b.const('f64', PROACT_WAR_BONUS))
+    fb.op('JAlways', offset=u + 'dpd')
+    fb.label(u + 'nwr')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', st, fac, xf), offset=u + 'dpd')
+    fb.op('Add', dst=eff_d, a=eff_d, b=b.const('f64', PROACT_PEACE_PEN))
+    fb.label(u + 'dpd')
+    fb.op('JSGte', a=xlr, b=_ratio(fb, b, bks.PREV_DMG_HP), offset=u + 'ndg')
+    fb.op('Sub', dst=tmp_d, a=_ratio(fb, b, 1.0), b=xlr)
+    fb.op('JSLte', a=tmp_d, b=b.const('f64', 0), offset=u + 'ndg')
+    fb.op('Mul', dst=tmp_d, a=tmp_d, b=b.const('f64', PROACT_DMG_BONUS))
+    fb.op('Sub', dst=eff_d, a=eff_d, b=tmp_d)
+    fb.label(u + 'ndg')
+    fb.op('Bool', dst=is_pf, value=False)
+    fb.op('JNull', reg=pf_f, offset=u + 'npb')
+    fb.op('JNotEq', a=xf, b=pf_f, offset=u + 'npb')
+    fb.op('JTrue', cond=at_war, offset=u + 'pfy')
+    fb.op('JSGte', a=xlr, b=_ratio(fb, b, bks.PREV_DMG_HP), offset=u + 'npb')
+    fb.label(u + 'pfy')
+    fb.op('Bool', dst=is_pf, value=True)
+    fb.op('Sub', dst=eff_d, a=eff_d, b=b.const('f64', PROACT_PREV_BONUS))
+    fb.label(u + 'npb')
     fb.op('Call2', dst=pw, fun=helpers['fpow'], arg0=xf, arg1=fac)
     fb.op('JNull', reg=best, offset=u + 'take')
     fb.op('JSLt', a=act_ok, b=bact, offset=u + 'lp')
     fb.op('JSGt', a=act_ok, b=bact, offset=u + 'take')
-    fb.op('JSGt', a=dist, b=bdist, offset=u + 'lp')
-    fb.op('JSLt', a=dist, b=bdist, offset=u + 'take')
+    fb.op('JSGt', a=eff_d, b=beff, offset=u + 'lp')
+    fb.op('JSLt', a=eff_d, b=beff, offset=u + 'take')
     fb.op('JSGte', a=pw, b=bpw, offset=u + 'lp')
     fb.label(u + 'take')
     fb.op('Mov', dst=best, src=xf)
     fb.op('Mov', dst=bact, src=act_ok)
     fb.op('Mov', dst=bpw, src=pw)
     fb.op('Mov', dst=bdist, src=dist)
+    fb.op('Mov', dst=beff, src=eff_d)
+    fb.op('Mov', dst=badist, src=army_d)
+    fb.op('Mov', dst=b_pf, src=is_pf)
+    fb.op('Mov', dst=b_war, src=at_war)
     fb.op('JAlways', offset=u + 'lp')
     fb.label(u + 'ld')
-    fb.op('JNull', reg=best, offset=no)
+    fb.op('JNull', reg=best, offset=u + 'non')
     # Fresh pick: don't lock onto a guaranteed-gfar far target (`bact == 0`, `bdist > FRONT_R`) when a closer living
     # enemy exists (e.g. on a short Peace grace period).
     fb.op('JTrue', cond=stall, offset=u + 'use')
     fb.op('JNotEq', a=bact, b=b.const('i32', 0), offset=u + 'use')
     fb.op('JSLte', a=bdist, b=front_r, offset=u + 'use')
-    fb.op('JSLt', a=min_dist, b=bdist, offset=no)
+    fb.op('JSLt', a=min_dist, b=bdist, offset=u + 'non')
     fb.label(u + 'use')
+    bks.clear_prev_front(fb, b, cx, fac)
+    if out_ad is not None:
+        fb.op('Mov', dst=out_ad, src=badist)
+    if out_bd is not None:
+        fb.op('Mov', dst=out_bd, src=bdist)
+    if out_br is not None:
+        fb.op('Mov', dst=out_br, src=fb.string('army'))
+        fb.op('JFalse', cond=b_war, offset=u + 'br1')
+        fb.op('Mov', dst=out_br, src=fb.string('war'))
+        fb.label(u + 'br1')
+        fb.op('JFalse', cond=b_pf, offset=u + 'br2')
+        fb.op('Mov', dst=out_br, src=fb.string('prev'))
+        fb.label(u + 'br2')
+        fb.op('JFalse', cond=stall, offset=u + 'br3')
+        fb.op('Mov', dst=out_br, src=fb.string('stall'))
+        fb.label(u + 'br3')
     fb.op('Mov', dst=dst, src=best)
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'non')
+    _br('none')
+    fb.op('JAlways', offset=no)
     fb.label(u + 'ok')

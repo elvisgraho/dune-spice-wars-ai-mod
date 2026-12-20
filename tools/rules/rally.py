@@ -45,6 +45,7 @@ elsewhere would walk an army that stands together at D away and back (Harkonnen 
 Logs `rally` (D, R, H, M, n moved) once per faction per 10 s. In a trap."""
 from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules import bkstate as bks
 from rules.armyclaims import _campaign_owned
 from rules.vgate import gate_site
 
@@ -863,13 +864,93 @@ def build_rpoint(cx, helpers, threat, new_ids):
     fb.op('JNull', reg=0, offset='end')
     # our rally runs: recruits join the gathered force
     rp = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rlyp'), fb.dyn(0))
-    fb.op('JNull', reg=rp, offset='judge')
+    fb.op('JNull', reg=rp, offset='camp')
     re_ = b.cast(rp, 'ent.Entity')
-    fb.op('JNull', reg=re_, offset='judge')
+    fb.op('JNull', reg=re_, offset='camp')
     fb.op('Mov', dst=se, src=re_)
     fb.op('Mov', dst=nx, src=b.field(re_, 'posx'))
     fb.op('Mov', dst=ny, src=b.field(re_, 'posy'))
     fb.op('Mov', dst=why, src=fb.string('rally'))
+    fb.op('JAlways', offset='log')
+    fb.label('camp')
+    # active level-2 campaign: deploy recruits to our forward staging airfield / main base (e.g. Corrino Base #2) or
+    # safe forward staging village instead of leaving them at mainBases[0] (Base #1)
+    clv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(0))
+    fb.op('JNull', reg=clv, offset='judge')
+    cli = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=cli, src=clv)
+    fb.op('JSLt', a=cli, b=b.const('i32', 2), offset='judge')
+    csv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STAGING), fb.dyn(0))
+    fb.op('JNull', reg=csv, offset='judge')
+    cs = b.cast(csv, 'ent.Entity')
+    fb.op('JNull', reg=cs, offset='judge')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', cs), offset='judge')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', cs), b=0, offset='judge')
+    cmb = b.call('ent.Faction.get_mainBase', 0)
+    cmbe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=cmbe)
+    cafd = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=cafd, src=b.const('f64', 1 << 30))
+    fb.op('JNull', reg=cmb, offset='c_nmb')
+    fb.op('Mov', dst=cmbe, src=cmb)
+    fb.op('Mov', dst=cafd, src=b.call('ent.Entity.getDistTo', cmbe, cs))
+    fb.label('c_nmb')
+    # prefer our own alive airfield (including active main bases like Base #2, airfieldRange 80) nearest `cs`
+    # when strictly closer to `cs` than Base #1 (`cmbe`), so recruits shuttle straight to Base #2 / forward Airfield
+    caf = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=caf)
+    ga_ = cx.fn('ent.Faction.getAirfields')
+    gat = [a_.value for a_ in cx.code.types[ga_.type.value].definition.args]
+    gnul = fb.reg(gat[1])
+    fb.op('Null', dst=gnul)
+    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
+    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=0, arg1=gnul)
+    fb.op('JNull', reg=afs0, offset='c_afd')
+    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
+    ci = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ci, src=b.const('i32', 0))
+    cad = fb.reg(cx.t('f64'))
+    b.loop_head('c_af')
+    fb.op('JSGte', a=ci, b=b.field(afs, 'length'), offset='c_afd')
+    ae = b.cast(b.call('hl.types.ArrayObj.getDyn', afs, ci), 'ent.Entity')
+    fb.op('Incr', dst=ci)
+    fb.op('JNull', reg=ae, offset='c_af')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ae), offset='c_af')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ae), b=0, offset='c_af')
+    fb.op('JEq', a=ae, b=cmbe, offset='c_af')
+    fb.op('Mov', dst=cad, src=b.call('ent.Entity.getDistTo', ae, cs))
+    fb.op('JSGte', a=cad, b=cafd, offset='c_af')
+    fb.op('Mov', dst=cafd, src=cad)
+    fb.op('Mov', dst=caf, src=ae)
+    fb.op('JAlways', offset='c_af')
+    fb.label('c_afd')
+    fb.op('JNull', reg=caf, offset='c_noaf')
+    fb.op('Mov', dst=cs, src=caf)
+    fb.op('JAlways', offset='c_safe')
+    fb.label('c_noaf')
+    fb.op('JEq', a=cs, b=cmbe, offset='judge')  # staging is Base #1 itself: keep native recruit point / judge
+    if 'ddline' in helpers:
+        fb.op('JNull', reg=cmbe, offset='c_safe')
+        cdl = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=cdl, fun=helpers['ddline'], arg0=cmbe, arg1=cs)
+        fb.op('JTrue', cond=cdl, offset='judge')  # no forward airfield and deep desert in between: don't walk recruits into desert
+    fb.label('c_safe')
+    fb.op('Call3', dst=h, fun=threat, arg0=0, arg1=cs, arg2=b.const('f64', LOCAL))
+    fb.op('JSLt', a=h, b=b.const('f64', RALLY_MIN_H), offset='c_ok')
+    cfa = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=cfa, value=False)
+    cna = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Null', dst=cna)
+    fb.op('CallN', dst=m, fun=helpers['forecast'], args=[0, cs, b.const('f64', RP_FC_T), cfa, cna])
+    fb.op('JSGte', a=m, b=b.const('f64', 1), offset='c_ok')
+    fb.op('Mov', dst=h, src=b.const('f64', 0))
+    fb.op('Mov', dst=m, src=b.const('f64', 0))
+    fb.op('JAlways', offset='judge')
+    fb.label('c_ok')
+    fb.op('Mov', dst=se, src=cs)
+    fb.op('Mov', dst=nx, src=b.field(cs, 'posx'))
+    fb.op('Mov', dst=ny, src=b.field(cs, 'posy'))
+    fb.op('Mov', dst=why, src=fb.string('camp'))
     fb.op('JAlways', offset='log')
     fb.label('judge')
     # the structure of ours at vanilla's point
@@ -927,4 +1008,53 @@ def build_rpoint(cx, helpers, threat, new_ids):
     new_ids.add(w)
     for op in sites:
         gate_site(cx, op, w, new_ids, 0, ())  # rules/vgate.py
-    return {'rpoint': 1}
+    # When no warzone is active (or getClosestAirfieldAsync returned null), checkRallyPoint calls resetRallyPoint
+    # directly: route it through `w` while a defensive rally or level-2 campaign staging is active so recruits still
+    # deploy to Base #2 / the active front between fights.
+    rst = cx.fn('ent.Faction.resetRallyPoint')
+    rft = cx.code.types[rst.type.value].definition
+    rargs = [a_.value for a_ in rft.args]
+    rsites = [op for fn_ in (crp, cfn) for op in fn_.ops
+              if op.op.startswith('Call') and op.df.get('fun') is not None
+              and op.df['fun'].value == rst.findex.value]
+    if rsites and len(rargs) == 1:
+        rfb = FB(cx, rargs, rft.ret.value, fun_type=rst.type.value)
+        rb = B(rfb)
+        use = rfb.reg(cx.t('bool'))
+        rfb.op('Bool', dst=use, value=False)
+        mx, my = rfb.reg(cx.t('f64')), rfb.reg(cx.t('f64'))
+        rfb.op('Mov', dst=mx, src=rb.const('f64', 0))
+        rfb.op('Mov', dst=my, src=rb.const('f64', 0))
+        rguard = rfb.try_()
+        rfb.op('JNull', reg=0, offset='end')
+        rfb.op('JNotNull', reg=rb.call('haxe.ds.ObjectMap.get', _global_map(rfb, rb, cx, 'rlyp'), rfb.dyn(0)), offset='hit')
+        rlv = rb.call('haxe.ds.ObjectMap.get', _global_map(rfb, rb, cx, bks.PLAN_LEVEL), rfb.dyn(0))
+        rfb.op('JNull', reg=rlv, offset='end')
+        rli = rfb.reg(cx.t('i32'))
+        rfb.op('SafeCast', dst=rli, src=rlv)
+        rfb.op('JSLt', a=rli, b=rb.const('i32', 2), offset='end')
+        rfb.op('JNull', reg=rb.call('haxe.ds.ObjectMap.get', _global_map(rfb, rb, cx, bks.STAGING), rfb.dyn(0)), offset='end')
+        rfb.label('hit')
+        rmb = rb.call('ent.Faction.get_mainBase', 0)
+        rfb.op('JNull', reg=rmb, offset='end')
+        rfb.op('Mov', dst=mx, src=rb.field(rmb, 'originalRecruitPointX'))
+        rfb.op('Mov', dst=my, src=rb.field(rmb, 'originalRecruitPointY'))
+        rfb.op('Bool', dst=use, value=True)
+        rfb.label('end')
+        rfb.end_try(rguard)
+        rres = rfb.reg(rft.ret.value)
+        rfb.op('JFalse', cond=use, offset='van')
+        if rft.ret.value == ft.ret.value:
+            rfb.op('Call3', dst=rres, fun=w, arg0=0, arg1=mx, arg2=my)
+        else:
+            wres = rfb.reg(ft.ret.value)
+            rfb.op('Call3', dst=wres, fun=w, arg0=0, arg1=mx, arg2=my)
+        rfb.op('Ret', ret=rres)
+        rfb.label('van')
+        rfb.op('Call1', dst=rres, fun=rst.findex.value, arg0=0)
+        rfb.op('Ret', ret=rres)
+        rw = rfb.build()
+        new_ids.add(rw)
+        for op in rsites:
+            gate_site(cx, op, rw, new_ids, 0, ())  # rules/vgate.py
+    return {'rpoint': len(sites) + (len(rsites) if len(rargs) == 1 else 0)}

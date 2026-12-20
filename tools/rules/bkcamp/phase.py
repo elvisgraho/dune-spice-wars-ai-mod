@@ -3,7 +3,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.opsbrain.designate import post_land
-from rules.bkcamp.go import BC_KS_DA_K, _emit_da
+from rules.bkcamp.go import BC_KS_DA_K, BC_SOLO_HARD_MIN, _emit_da
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B, _emit_gobasis, _emit_gomc_row
 from rules.bkill import LATE_HEG, LATE_KEEP
 from rules.focus import struct_amp_units
@@ -26,7 +26,9 @@ BC_KILL_SOLO_URG = 0.8  # solo urgent / late muster -> go bar on Da
 BC_SOLO_GUN_BASE = 480000.0  # solo base gun floor before siege_k scaling (at 100% HP, x sqrt(hp))
 BC_SOLO_MIN_P = BC_SOLO_GUN_BASE  # exported alias for solo 0->1 base gun floor
 BC_SOLO_MIN_KILL = 440000.0  # solo 1->2 base gun floor before siege_k scaling (at 100% HP, x sqrt(hp))
-BC_SOLO_HARD_MIN = 320000.0  # solo minimum floor clamp (x sqrt(hp)) under CP-maturity or siege_k scaling
+BC_SOLO_URG_MIN_K = 0.65     # urgent solo keeps this share of BC_SOLO_HARD_MIN (x sqrt(hp)) as gun floor (~208k at 100% HP, ~157k at 57% HP)
+BC_SOLO_NEAR_KILL_K = 0.5    # solo 1->2 near-base floor: at least min(0.5 * kill_bar, 0.45 * pmo) mustered near target
+BC_SOLO_NEAR_PMO_K = 0.45
 BC_SOLO_CP_MIN = 55.0        # CP cap required for solo CP-maturity floor override
 BC_SOLO_CP_UTIL = 0.85       # CP utilization ratio ((cap - free) / cap) for solo CP-maturity
 BC_SOLO_REACH_K = 0.75       # reachable army share (pmo >= 0.75 * po) and staging share (0.75 * pmo) for CP-maturity
@@ -556,13 +558,20 @@ def _emit_phase(c):
     fb.op('Mov', dst=flr_k, src=zero)
     fb.op('Mov', dst=siege_k, src=b.const('f64', 1))
     fb.op('JFalse', cond=solo, offset='sf_d')
-    fb.op('JTrue', cond=urg, offset='sf_d')
+    fb.op('JTrue', cond=urg, offset='sf_urg')
     fb.op('JEq', a=rraw, b=i0_0, offset='sf_on')  # domination-only: synthetic REAL_ETA never bypasses solo floor
     sfev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), ld_db)
     fb.op('JNull', reg=sfev, offset='sf_on')
     fb.op('SafeCast', dst=thr, src=sfev)
     fb.op('JSLte', a=thr, b=zero, offset='sf_on')
-    fb.op('JSLte', a=thr, b=b.const('f64', BC_SOLO_URG_ETA), offset='sf_d')
+    fb.op('JSLte', a=thr, b=b.const('f64', BC_SOLO_URG_ETA), offset='sf_urg')
+    fb.op('JAlways', offset='sf_on')
+    fb.label('sf_urg')
+    # urgent solo still runs leaner than CP-maturity / siege_k and keeps solo_flr=False for 0 s kit-gate bypass,
+    # but keeps a hard minimum gun floor (BC_SOLO_HARD_MIN * BC_SOLO_URG_MIN_K * bsc) so 1 unit never musters/launches
+    fb.op('Mul', dst=flr_p, a=b.const('f64', float(BC_SOLO_HARD_MIN * BC_SOLO_URG_MIN_K)), b=bsc)
+    fb.op('Mov', dst=flr_k, src=flr_p)
+    fb.op('JAlways', offset='sf_ap')
     fb.label('sf_on')
     fb.op('Bool', dst=solo_flr, value=True)
     # data-derived siege_k from ready struct_amp_units() + HeavyDemo_Trait units + MDefenseSabotage kit
@@ -875,6 +884,15 @@ def _emit_phase(c):
     fb.label('p1n1')
     fb.op('Mul', dst=thr, a=dda, b=b.const('f64', float(BC_GO_NEAR)))
     fb.op('Mul', dst=thr, a=thr, b=bsc)  # scaled with the base's life like the go bar (kkill): a nearly dead base needs no ring's worth near
+    fb.op('JFalse', cond=solo, offset='p1n1_t')
+    fb.op('Mul', dst=q, a=kill_bar, b=b.const('f64', float(BC_SOLO_NEAR_KILL_K)))
+    fb.op('Mul', dst=siege_k, a=pmo, b=b.const('f64', float(BC_SOLO_NEAR_PMO_K)))
+    fb.op('JSLte', a=q, b=siege_k, offset='p1n1_m')
+    fb.op('Mov', dst=q, src=siege_k)
+    fb.label('p1n1_m')
+    fb.op('JSGte', a=thr, b=q, offset='p1n1_t')
+    fb.op('Mov', dst=thr, src=q)
+    fb.label('p1n1_t')
     fb.op('JSLt', a=mcl1, b=thr, offset='p1b')
     # ... and the go leaves as one stack: the coalition's mustered power (`mc`, every member's gated armies inside its staging circle) holds
     # the go bar itself. The reach above counts armies still on their way to the circle (Pm), a go on it sent the circle's part first and the
@@ -908,7 +926,6 @@ def _emit_phase(c):
     fb.op('Mul', dst=thr, a=dd, b=b.const('f64', float(BC_EVEN)))  # coalition: D with the guns (parity with army alone loses to them)
     fb.op('JFalse', cond=solo, offset='p1b_t')
     fb.op('Mul', dst=thr, a=dda, b=b.const('f64', float(BC_EVEN_SOLO)))  # solo: 1.05 * Da (never times out against 600k guns)
-    fb.op('JFalse', cond=solo_flr, offset='p1b_t')
     fb.op('Mul', dst=thr, a=thr, b=bsc)
     fb.op('JSGte', a=thr, b=flr_k, offset='p1b_t')
     fb.op('Mov', dst=thr, src=flr_k)

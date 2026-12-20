@@ -736,6 +736,7 @@ def _emit_muster(c):
                                           ('H', ffh), ('step', ffbs), ('rch', ffrc), ('tp', fftp), ('tu', fftu), ('jc', ffjc)])
     emit_footsg(fb, b, cx, helpers, fac, ffv, be, my, mlen, BC_VIL_ARR)  # `footsg` (footdiag.py): the capture's siege as the engine holds it, and what our armies near it do
     fb.label('ff_d')
+    _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, c.new_ids, void=c.void)
     # denial reading (AI-POLICY "Denial reading"; maps `bcden` / `bcdnk`, read by annex/scoring + valuation, strat, sdrop):
     # our foothold / step capture is bound by Authority (the pick ended with every candidate refused on the Annex cost, why 4)
     # or runs and needs its cost kept: the leader's territory is then the denial we can still afford, so neutral Annexes
@@ -1117,6 +1118,10 @@ def _emit_muster(c):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_ATT_R), offset='mu')  # far: vanilla's
     fb.op('JSGte', a=ffsp, b=ffcap, offset='mu')  # enough sent: the rest stays vanilla's
     fb.label('mu_att')
+    # Active non-main-base village occupation (Annex / Pillage / Liberate, notably a `footalt` Pillage that `_pillaging` skipped on the
+    # next pass): keep it claimed at P_RALLY (never released as spare/kit-wait/p0yld) and hold it on the village until it finishes
+    fb.op('Call1', dst=ok, fun=helpers['occhold'], arg0=x)
+    fb.op('JTrue', cond=ok, offset='mu_nsp')
     fb.op('JTrue', cond=cfm, offset='mu_nsp')  # held marcher: no kit-wait release, no spare (it would stay on enemy ground)
     fb.op('JFalse', cond=relo, offset='mu_nrel')
     fb.op('JNotNull', reg=ffv, offset='mu_nrel')
@@ -1153,7 +1158,9 @@ def _emit_muster(c):
     _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', march=(fac, be))  # a held marcher renews at P_RAZE (its claim, not a rally's); a refusal ends its membership
     fb.op('JAlways', offset='mcf_c')
     fb.label('mcf_n')
+    fb.op('JTrue', cond=ok, offset='mcf_cl')  # active village occupation: keep P_RALLY claim even during p0yld
     fb.op('JTrue', cond=p0yld, offset='mu')
+    fb.label('mcf_cl')
     _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', capture=ffv)
     fb.label('mcf_c')
     muhq = fb.reg(cx.t('f64'))
@@ -1166,6 +1173,7 @@ def _emit_muster(c):
     fb.label('mu_owned')
     fb.op('JTrue', cond=fighting, offset='mu')
     _skip_striking(fb, b, cx, helpers, x, 'mu')  # in an en-route strike (rules/strike.py) or waiting out a worm
+    fb.op('JTrue', cond=ok, offset='mu')  # active village occupation: stay in range until Annex / Pillage / Liberate finishes
     fb.op('JTrue', cond=cfm, offset='mu_st')  # cfhold pullback marcher returns to staging, never diverted to ffv/fsv
     fb.op('JNull', reg=ffv, offset='mu_nff')
     ffxd = fb.reg(cx.t('f64'))
@@ -1216,11 +1224,9 @@ def _emit_muster(c):
     fb.op('JAlways', offset='mu')
     fb.label('mu_st')
     fb.op('JNull', reg=stg, offset='mu')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, stg), b=b.const('f64', BC_STAGE_AT), offset='mu')
-    _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu')
-    # around the deep desert (aimod_route): while the staging zone isn't the next zone on a desert-free zone path,
-    # walk to the next zone's centre; vanilla's Patrol path goes straight over it (user 2026-10-24: they just die in
-    # the deep desert, not running around it)
+    # leave armies already in Patrol(stg), throttle bcmv, and jump straight to mu_pat when a shuttle beats walking
+    # (aimod_eta < walk, e.g. Base #1 -> Base #2 / forward Airfield); otherwise route around deep desert
+    _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, muv, muhq, muap, snj, muix, 'mu', 'mu_pat', 'mu_rt')
     _route_move(x, stg, 'mu_pat', 'mu')
     fb.label('mu_pat')
     # no free cell beside the staging structure for this army (common._slot_test): vanilla cancels its Patrol in

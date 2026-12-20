@@ -49,6 +49,8 @@ BC_KS_DECIDE_T = 60   # ... from this many s after the stack was due, ring + arr
 BC_DEPLOY_LEAD = 10.0  # s: 2 * deployTime + 2 departure lead for deployed / speed<1 deployables (C_Drone)
 BC_UNDEPLOY_PAD = 15.0  # pre-undeploy idle campaign deployables when dist(z, be) > attackRange + this
 BC_UNDEPLOY_T = 10     # s: per-army throttle on muster/pre-departure tryUndeploy
+BC_SOLO_HARD_MIN = 320000.0  # solo minimum floor clamp (x sqrt(hp)); shared with phase.py
+BC_KS_SOLO_FLOOR_K = 0.5     # solo ring floor share of BC_SOLO_HARD_MIN (x sqrt(hp)): 160k at 100% HP, ~121k at 57% HP
 
 
 def _emit_walk_time(fb, b, cx, helpers, unit, be, spd_ref, gmq, gst, glead, zero, tag, f_ring_at=None):
@@ -1098,6 +1100,15 @@ def _emit_go(c):
     kmk = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=kmk, a=q, b=b.const('f64', float(BC_KS_RING_M)))
     fb.op('Mov', dst=kfl, src=kneed)
+    # solo ring floor: never let a 1-unit stray commit into 600k base guns on any strike path (`bar`, `arrive`, `melt`, `plateau`, `timeout`)
+    ks_sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fac_ds)
+    fb.op('JNull', reg=ks_sv, offset='ks_fl')
+    fb.op('SafeCast', dst=glead, src=ks_sv)
+    fb.op('JFalse', cond=glead, offset='ks_fl')
+    fb.op('Mul', dst=rq2, a=q, b=b.const('f64', float(BC_SOLO_HARD_MIN * BC_KS_SOLO_FLOOR_K)))
+    fb.op('JSGte', a=kfl, b=rq2, offset='ks_fl')
+    fb.op('Mov', dst=kfl, src=rq2)
+    fb.label('ks_fl')
     # the ring's peak this go (map `bcsrp`, dropped with the go by phase.py): a ring that stood at the floor and has shrunk since
     # is being fought where it waits (killplan 165117: ring 872k at g2230, defender's armies 520-740k on it from g2234, 356k at
     # g2305), so waiting for the mass or the arrivals only feeds it to the defenders: `ks_mt` commits what is left
@@ -1163,11 +1174,16 @@ def _emit_go(c):
     fb.op('JSGte', a=rsum, b=rq2, offset='ks_bar')
     # ... or most of the mustered force arrived (user 2026-10-24: Smugglers struck alone at the 120 s cap with the
     # ring at 0.45 x D while Fremen's 12 and Harkonnen's 5 armies were still marching; the supporters never fought)
+    fb.op('JSLte', a=gm, b=zero, offset='ks_rm')
+    fb.op('JSLt', a=rsum, b=kfl, offset='ks_rm')
     fb.op('Mul', dst=rq2, a=gm, b=b.const('f64', float(BC_RING_M)))
     fb.op('JSGte', a=rsum, b=rq2, offset='ks_bw')
+    fb.label('ks_rm')
     fb.op('Mul', dst=rq2, a=kda, b=b.const('f64', float(BC_KS_DA_K)))
     # ... and the ring holds BC_KS_RING_M x M too (the commit is the coalition's, not one near member's)
     fb.op('JSLt', a=rsum, b=rq2, offset='ks_mf')
+    fb.op('JSLte', a=gm, b=zero, offset='ks_mt')
+    fb.op('JSLt', a=rsum, b=kfl, offset='ks_mt')
     fb.op('Mul', dst=rq2, a=gm, b=kmk)
     fb.op('JSGte', a=rsum, b=rq2, offset='ks_bw')
     # ... or the ring holds the Da bar, is under the mass bar and has melted below BC_KS_MELT of its peak: commit it now
@@ -1203,7 +1219,7 @@ def _emit_go(c):
     # what the bar needs judged: Da / Dg, M / Mn, this member's armies on the ring and inside 80
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'gather'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('ring', rsum), ('D', dd),
                                           ('Da', kda), ('Dg', dg), ('M', gm), ('Msum', rms), ('Mn', mn), ('n', fb.dyn(gpn)), ('n80', fb.dyn(gp80)),
-                                          ('arr', rsarr), ('sup', gsup), ('hold', ghold), ('need', kneed), ('due', kdue)])
+                                          ('arr', rsarr), ('sup', gsup), ('hold', ghold), ('need', kfl), ('due', kdue)])
     fb.op('JAlways', offset='gap')
     fb.label('go_nr')
     _throttle(fb, b, cx, 'bcng', fac, 30, 'gap')  # the log only: the march still runs (review 2026-10-25)
@@ -1225,7 +1241,7 @@ def _emit_go(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_GIVEUP), be_dk, t_dk)
     _throttle(fb, b, cx, 'bcgu', fac, 30, 'gap')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kabort'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('s', q), ('ring', rsum),
-                                          ('arr', rsarr), ('need', kneed), ('D', dd), ('Da', kda), ('M', gm), ('Msum', rms), ('nm', ksnm), ('sup', gsup),
+                                          ('arr', rsarr), ('need', kfl), ('D', dd), ('Da', kda), ('M', gm), ('Msum', rms), ('nm', ksnm), ('sup', gsup),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='gap')
     # arrival sync: the ring holds the bar, but a member's armies are still on their way in (within BC_KS_ARR_R of the ring point,

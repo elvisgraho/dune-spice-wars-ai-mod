@@ -84,32 +84,27 @@ def _rt_sinc(rc):
     fb.op('Add', dst=sdx, a=sdx, b=sdy)
     fb.op('JSGt', a=sdx, b=b.const('f64', BK_BAL_NEAR * BK_BAL_NEAR), offset='siu')
     _throttle(fb, b, cx, 'sinc', so, SINC_T, 'sil')
-    # the horizon is what the capture still needs, SIEGE_INC_T at most (release.py's reading: an army that cannot walk in before the
-    # occupation ends does not contest it; the forecast's radius is horizon x CONTEST_SPD, at least LOCAL). Killplan 20261218-112940:
-    # 9 Fremen Annexes of neutral villages ended `Cancel` by this keep at `fc` 15-70 in the first seconds of the occupation (`apay` why
-    # retreat `pr` 3, a 1.5-day Annex = 45 s) while the local fight read `fightb` b 2-8000 against militia; the armies it counted stood
-    # 291-330 from Eynun for hundreds of s (the same `aw` coordinates in every row), 60 s x 6 = 360 reached them, 44 s x 6 = 264 does not.
-    # No occupation yet (the militia fight) or a stalled one: the whole SIEGE_INC_T
+    # the horizon is what the capture still needs, SIEGE_INC_T at most (HORIZON for a neutral village: a freshly cleared
+    # neutral only needs ~15-45 s, so an at-war enemy 300+ u away must not cancel it at pr == 0; forecast clamps to LOCAL).
     fb.op('Mov', dst=sT, src=b.const('f64', SIEGE_INC_T))
+    fb.op('JNotNull', reg=sow, offset='sin_nt')
+    fb.op('Mov', dst=sT, src=b.const('f64', HORIZON))
+    fb.label('sin_nt')
     snow = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=snow, src=b.field(_state(fb, b, cx), 'time'))
-    srem, _spr = _cap_rem(fb, b, cx, sst, snow, 'sin_tk', 'sin_tk')
+    srem, _ = _cap_rem(fb, b, cx, sst, snow, 'sin_tk', 'sin_tk')
     fb.op('JSLte', a=srem, b=b.const('f64', 0), offset='sin_tk')
-    fb.op('JSGte', a=srem, b=b.const('f64', SIEGE_INC_T), offset='sin_tk')
+    fb.op('JSGte', a=srem, b=sT, offset='sin_tk')
     fb.op('Mov', dst=sT, src=srem)
     fb.label('sin_tk')
     # the siege's own armies in full (committed), against everything that can be there within that horizon
     fb.op('CallN', dst=sfc, fun=helpers['forecast'], args=[1, sse, sT, sdef, sun])
     fb.op('JSGte', a=sfc, b=_ratio(fb, b, SIEGE_KEEP_BAR), offset='sil')
-    # Before latching a warzone retreat on a progressing or contested occupation, check whether nearby uncommitted/free
-    # friendly armies (standing within warzone contact range FLEE_R and able to arrive within sT, not committed to another
-    # mission or non-Patrol order, not fleeing/worm-held/dying/short) can immediately support; deduplicate IDs against sun.
+    # Before latching a warzone retreat on an Action-phase siege (including pr == 0 right as/after militia dies), check
+    # whether nearby uncommitted/free friendly armies (standing within warzone contact range FLEE_R and able to arrive
+    # within sT, not committed to another mission or non-Patrol order, not fleeing/worm-held/dying/short) can immediately
+    # support; deduplicate IDs against sun.
     fb.op('Mov', dst=sadd, src=b.const('i32', 0))
-    fb.op('JSGt', a=_spr, b=b.const('f64', 0), offset='sin_sup')
-    ssg = b.field(sst, 'siege')
-    fb.op('JNull', reg=ssg, offset='sin_fail')
-    fb.op('JFalse', cond=b.field(ssg, 'contested'), offset='sin_fail')
-    fb.label('sin_sup')
     smy, smlen = _my_armies(fb, b, 1, 'sin_fail')
     sall = _new_array(fb, b, cx)
     su2 = _army_loop(fb, b, sun, b.field(sun, 'length'), si2, 'sio', 'siod')

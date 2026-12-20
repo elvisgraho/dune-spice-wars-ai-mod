@@ -3,6 +3,7 @@ Pillage of a neutral village may skip the race rule. Split out of raid.py (rule 
 read one test."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.deploybase import DEPLOY_AU, DEPLOY_RES_MAP
 from rules.hegfinish import VH_CAPS, VH_LIVE, VH_UIDS, _peace_ok
 
 
@@ -117,7 +118,10 @@ def _forecast_lands_soon(fb, b, cx, ld, ve, no):
 
 
 def _annex_soon(fb, b, cx, fac):
-    """f64 register: the Authority fac can pay within RAID_ANNEX_SOON s (stock + that long of its non-negative net production, a per-DAY figure x s / CAP_DAY; was x s: 45 days, killplan 082449 Smugglers au 78-107 read as 330+ against Annex cost 175-205, `skip annex` on every village g1521-1740)."""
+    """f64 register: the Authority fac can pay within RAID_ANNEX_SOON s (stock net of prio->3 vanilla reservations and any
+    active DeployMainBase Authority reserve in `dbres`, plus that long of its non-negative net production, a per-DAY figure
+    x s / CAP_DAY; agrees with annex/valuation.py's getMissingResources(cost, prio=3) and avoids Annex/Pillage deadlock when
+    Base #2's 100 Au reserve is held)."""
     zero = b.const('f64', 0)
     u = _uid('aso')
     prod = fb.reg(cx.t('f64'))
@@ -125,9 +129,35 @@ def _annex_soon(fb, b, cx, fac):
     fb.op('JSGte', a=prod, b=zero, offset=u)
     fb.op('Mov', dst=prod, src=zero)
     fb.label(u)
+    avail = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=avail, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    rv = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rv, src=zero)
+    ctl = b.field(fac, 'aiController')
+    fb.op('JNull', reg=ctl, offset=u + 'nr')
+    rm = b.field(ctl, 'resourceManager')
+    fb.op('JNull', reg=rm, offset=u + 'nr')
+    fb.op('Mov', dst=rv, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, fb.string('Authority'),
+                                    b.const('i32', 3)))
+    fb.op('JSLte', a=rv, b=zero, offset=u + 'nr')
+    fb.op('Sub', dst=avail, a=avail, b=rv)
+    fb.label(u + 'nr')
+    # Active DeployMainBase save (`dbres`, prio 3 -> not counted in rv above) holds DEPLOY_AU (100) Authority:
+    # deduct the uncovered portion so `annex_now` returns False and allows neutral Pillage while saving for Base #2.
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac)),
+          offset=u + 'nd')
+    dep_au = b.const('f64', DEPLOY_AU)
+    fb.op('JSGte', a=rv, b=dep_au, offset=u + 'nd')
+    rem_dep = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rem_dep, src=dep_au)
+    fb.op('JSLte', a=rv, b=zero, offset=u + 'dr')
+    fb.op('Sub', dst=rem_dep, a=dep_au, b=rv)
+    fb.label(u + 'dr')
+    fb.op('Sub', dst=avail, a=avail, b=rem_dep)
+    fb.label(u + 'nd')
     soon = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=soon, a=prod, b=b.const('f64', RAID_ANNEX_SOON / CAP_DAY))  # getCachedResNetProd is per DAY (econ `aun` 7 = 7.1 / day of stock): s / CAP_DAY days
-    fb.op('Add', dst=soon, a=soon, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('Add', dst=soon, a=soon, b=avail)
     return soon
 
 
