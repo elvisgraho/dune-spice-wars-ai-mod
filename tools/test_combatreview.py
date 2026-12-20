@@ -1028,5 +1028,262 @@ class CrossMatchDiffEvidenceTests(unittest.TestCase):
         self.assertIn('release: incident released 0 vs success released 2', zero_diffs)
 
 
+class ComparableSuccessParityTests(unittest.TestCase):
+    @staticmethod
+    def _norm(obj):
+        return json.loads(json.dumps(obj, allow_nan=False))
+
+    def test_same_match_and_cross_match_record_schema_caveats_flags_and_source_lines(self):
+        donor_rows, target_rows = FreshVsCachedParityTests._two_match_rows()
+        sha_donor = 'a1' * 32
+        sha_target = 'b2' * 32
+        donor_rev = sr.review(donor_rows, 1, sha_donor)
+        raw_combat = cr.analyze(target_rows, session=1, source_sha256=sha_target, factions=list(FACS))
+        reloaded_combat = self._norm(raw_combat)
+
+        fresh_combat = cr.attach_cross_match_comparisons(raw_combat, [donor_rev])
+        cached_combat = cr.attach_cross_match_comparisons(reloaded_combat, [donor_rev])
+        self.assertEqual(self._norm(fresh_combat), self._norm(cached_combat))
+
+        same_op = next(o for o in fresh_combat['openings'] if o['target_name'] == 'SameMatchAnnex')
+        donor_op = next(o for o in donor_rev['combat']['openings'] if o['target_name'] == 'DonorLib')
+        self.assertTrue(same_op['source_lines'])
+        self.assertTrue(donor_op['source_lines'])
+
+        same_keys = [
+            'archive_hash', 'session', 'faction', 'opening_key', 'opening_type',
+            'target_id', 'target_name', 'oid', 'interval', 'max_pr', 'n_end',
+            'contested', 'same_faction', 'same_opening_type', 'caveat',
+            'what_first_differed', 'source_lines',
+        ]
+        cross_keys = [
+            'archive_hash', 'session', 'faction', 'opening_key', 'opening_type',
+            'target_id', 'target_name', 'oid', 'interval', 'max_pr', 'n_end',
+            'contested', 'cross_match', 'caveat', 'what_first_differed',
+            'source_lines',
+        ]
+
+        for label, combat in (('fresh', fresh_combat), ('cached', cached_combat)):
+            with self.subTest(path=label):
+                atr_inc = combat['incidents_by_faction']['Atreides'][0]
+                atr_comp = atr_inc['comparable_success']
+                self.assertEqual(list(atr_comp.keys()), same_keys)
+                self.assertNotIn('cross_match', atr_comp)
+                self.assertEqual(atr_comp, {
+                    'archive_hash': sha_target,
+                    'session': 1,
+                    'faction': 'Atreides',
+                    'opening_key': same_op['opening_key'],
+                    'opening_type': 'annex_hostile',
+                    'target_id': 3001,
+                    'target_name': 'SameMatchAnnex',
+                    'oid': 3001,
+                    'interval': {'g0': 110.0, 'g1': 150.0},
+                    'max_pr': 95,
+                    'n_end': 7,
+                    'contested': False,
+                    'same_faction': True,
+                    'same_opening_type': True,
+                    'caveat': 'different opposition and timing; descriptive comparison only',
+                    'what_first_differed': atr_inc['what_first_differed'],
+                    'source_lines': same_op['source_lines'],
+                })
+
+                hark_inc = combat['incidents_by_faction']['Harkonnen'][0]
+                hark_comp = hark_inc['comparable_success']
+                self.assertEqual(combat['lead_incidents']['Harkonnen'], hark_inc)
+                self.assertEqual(list(hark_comp.keys()), cross_keys)
+                self.assertNotIn('same_faction', hark_comp)
+                self.assertNotIn('same_opening_type', hark_comp)
+                self.assertEqual(hark_comp, {
+                    'archive_hash': sha_donor,
+                    'session': 1,
+                    'faction': 'Harkonnen',
+                    'opening_key': donor_op['opening_key'],
+                    'opening_type': 'liberate_hostile',
+                    'target_id': 2001,
+                    'target_name': 'DonorLib',
+                    'oid': 2001,
+                    'interval': {'g0': 110.0, 'g1': 150.0},
+                    'max_pr': 96,
+                    'n_end': 10,
+                    'contested': False,
+                    'cross_match': True,
+                    'caveat': 'cross-match comparison; scenario, opposition, and timing equivalence not verified',
+                    'what_first_differed': hark_inc['what_first_differed'],
+                    'source_lines': donor_op['source_lines'],
+                })
+
+        # Same-match flags accurately record False when best local success is another faction and opening_type
+        v_neu = vil(5101, 'NeuAnnex', None)
+        v_atr = vil(5101, 'NeuAnnex', 'Atreides')
+        v_host = vil(5102, 'HostileFail', 'Fremen')
+        mixed_rows = prep(*(race_rows(100.0) + [
+            {'e': 'order', 'oid': 5101, 'f': 'Atreides', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'n': 6, 'ph': 2, 'tgt': v_neu, 'g': 110.0},
+            {'e': 'sfire', 'f': 'Atreides', 'tgt': v_neu, 'mb': False, 'cv': 0, 'n': 6, 'dn': 0, 'pr': 90,
+             'oc': 6, 'od': True, 'ct': False, 'g': 140.0},
+            {'e': 'end', 'oid': 5101, 'f': 'Atreides', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'why': 'Success', 'n': 6, 'ph': 5, 'tgt': v_atr, 'g': 150.0},
+            {'e': 'order', 'oid': 5102, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'n': 7, 'ph': 2, 'tgt': v_host, 'g': 200.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': v_host, 'mb': False, 'cv': 0, 'n': 7, 'dn': 2, 'pr': 70,
+             'oc': 6, 'od': True, 'ct': True, 'g': 230.0},
+            {'e': 'sinc', 'f': 'Harkonnen', 'tgt': v_host, 'raw': 18, 'fc': 24, 'n': 4, 'g': 235.0},
+            {'e': 'end', 'oid': 5102, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'why': 'Cancel', 'n': 4, 'ph': 5, 'tgt': v_host, 'g': 235.0},
+            {'e': 'stop', 'src': 'AIUnits.unitMicroManagement', 'rc': 'sinc', 'oid': 5102, 'f': 'Harkonnen',
+             'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex', 'why': 'Cancel', 'n': 4, 'ph': 5,
+             'tgt': v_host, 'g': 235.0},
+            win(300.0, 'Atreides', blk=0),
+        ]))
+        mixed_combat = cr.analyze(mixed_rows, session=1, source_sha256='e1' * 32, factions=list(FACS))
+        mixed_comp = mixed_combat['incidents_by_faction']['Harkonnen'][0]['comparable_success']
+        self.assertEqual(list(mixed_comp.keys()), same_keys)
+        self.assertEqual(mixed_comp['target_name'], 'NeuAnnex')
+        self.assertIs(mixed_comp['same_faction'], False)
+        self.assertIs(mixed_comp['same_opening_type'], False)
+        self.assertNotIn('cross_match', mixed_comp)
+        self.assertEqual(mixed_comp['caveat'], 'different opposition and timing; descriptive comparison only')
+
+    def test_ranking_rules_local_target_id_vs_cross_match_target_name(self):
+        # 1. Local/same-match ranks by target_id (not target_name) and preserves hostile starting_owner tie-breaker
+        v_same_f = vil(5201, 'RetakenVil', 'Fremen')
+        v_same_n = vil(5201, 'RetakenVil', None)
+        v_same_s = vil(5201, 'RetakenVil', 'Smugglers')
+        v_other_f = vil(5202, 'OtherHigherPr', 'Fremen')
+        v_other_n = vil(5202, 'OtherHigherPr', None)
+        local_rows = prep(*(race_rows(100.0) + [
+            {'e': 'order', 'oid': 5201, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'n': 8, 'ph': 2, 'tgt': v_same_f, 'g': 110.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': v_same_f, 'mb': False, 'cv': 0, 'n': 8, 'dn': 0, 'pr': 82,
+             'oc': 8, 'od': True, 'ct': False, 'g': 130.0},
+            {'e': 'end', 'oid': 5201, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'why': 'Success', 'n': 8, 'ph': 5, 'tgt': v_same_n, 'g': 140.0},
+            {'e': 'order', 'oid': 5202, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'n': 10, 'ph': 2, 'tgt': v_other_f, 'g': 150.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': v_other_f, 'mb': False, 'cv': 0, 'n': 10, 'dn': 0, 'pr': 99,
+             'oc': 10, 'od': True, 'ct': False, 'g': 170.0},
+            {'e': 'end', 'oid': 5202, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'why': 'Success', 'n': 10, 'ph': 5, 'tgt': v_other_n, 'g': 180.0},
+            {'e': 'order', 'oid': 5203, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'n': 9, 'ph': 2, 'tgt': v_same_s, 'g': 220.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': v_same_s, 'mb': False, 'cv': 0, 'n': 9, 'dn': 2, 'pr': 65,
+             'oc': 8, 'od': True, 'ct': True, 'g': 245.0},
+            {'e': 'sinc', 'f': 'Harkonnen', 'tgt': v_same_s, 'raw': 18, 'fc': 24, 'n': 5, 'g': 255.0},
+            {'e': 'end', 'oid': 5203, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'why': 'Cancel', 'n': 5, 'ph': 5, 'tgt': v_same_s, 'g': 255.0},
+            {'e': 'stop', 'src': 'AIUnits.unitMicroManagement', 'rc': 'sinc', 'oid': 5203, 'f': 'Harkonnen',
+             'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate', 'why': 'Cancel', 'n': 5, 'ph': 5,
+             'tgt': v_same_s, 'g': 255.0},
+            win(300.0, 'Atreides', blk=0),
+        ]))
+        local_combat = cr.analyze(local_rows, session=1, source_sha256='f1' * 32, factions=list(FACS))
+        local_inc = local_combat['incidents_by_faction']['Harkonnen'][0]
+        local_comp = local_inc['comparable_success']
+        same_id_op = next(
+            o for o in local_combat['openings']
+            if o['target_id'] == 5201 and o['opening_key'] != local_inc['opening_key']
+        )
+        self.assertEqual(local_comp['target_id'], 5201)
+        self.assertEqual(local_comp['oid'], 5201)
+        self.assertEqual(local_comp['max_pr'], 82)
+        self.assertEqual(local_comp['source_lines'], same_id_op['source_lines'])
+
+        # Even if the other candidate matches target_name with higher max_pr, local ranking still picks target_id
+        renamed_ops = self._norm(local_combat['openings'])
+        for op in renamed_ops:
+            if op['opening_key'] == same_id_op['opening_key']:
+                op['target_name'] = 'DifferentName'
+            elif op['target_id'] == 5202:
+                op['target_name'] = 'RetakenVil'
+        comp_by_id = cr._pick_comparable_success(local_inc, renamed_ops)
+        self.assertEqual(comp_by_id['target_id'], 5201)
+        self.assertEqual(comp_by_id['target_name'], 'DifferentName')
+        self.assertEqual(comp_by_id['oid'], 5201)
+
+        # When neither matches target_id, local ranking still prefers hostile starting_owner over higher max_pr
+        inc_op = next(o for o in renamed_ops if o['opening_key'] == local_inc['opening_key'])
+        base_cand = next(o for o in renamed_ops if o['target_id'] == 5202)
+        hostile_cand = self._norm(base_cand)
+        hostile_cand['opening_key'] = 'local:hostile'
+        hostile_cand['target_id'] = 5298
+        hostile_cand['starting_owner'] = 'Fremen'
+        hostile_cand['measures']['max_pr'] = 75
+        neutral_cand = self._norm(base_cand)
+        neutral_cand['opening_key'] = 'local:neutral'
+        neutral_cand['target_id'] = 5299
+        neutral_cand['starting_owner'] = None
+        neutral_cand['measures']['max_pr'] = 99
+        comp_hostile = cr._pick_comparable_success(local_inc, [inc_op, neutral_cand, hostile_cand])
+        self.assertEqual(comp_hostile['opening_key'], 'local:hostile')
+        self.assertEqual(comp_hostile['target_id'], 5298)
+
+        # 2. Cross-match ranks by target_name (NOT target_id or max_pr)
+        sha_donor = 'e5' * 32
+        sha_target = 'f6' * 32
+        d_id_f = vil(6001, 'DifferentDonorName', 'Fremen')
+        d_id_n = vil(6001, 'DifferentDonorName', None)
+        d_name_f = vil(7777, 'Run-riyah', 'Fremen')
+        d_name_n = vil(7777, 'Run-riyah', None)
+        donor_rows = prep(*(race_rows(100.0) + [
+            {'e': 'order', 'oid': 6101, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'n': 10, 'ph': 2, 'tgt': d_id_f, 'g': 110.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': d_id_f, 'mb': False, 'cv': 0, 'n': 10, 'dn': 0, 'pr': 99,
+             'oc': 10, 'od': True, 'ct': False, 'g': 130.0},
+            {'e': 'end', 'oid': 6101, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'why': 'Success', 'n': 10, 'ph': 5, 'tgt': d_id_n, 'g': 140.0},
+            {'e': 'order', 'oid': 6102, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'n': 8, 'ph': 2, 'tgt': d_name_f, 'g': 160.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': d_name_f, 'mb': False, 'cv': 0, 'n': 8, 'dn': 0, 'pr': 84,
+             'oc': 8, 'od': True, 'ct': False, 'g': 180.0},
+            {'e': 'end', 'oid': 6102, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'why': 'Success', 'n': 8, 'ph': 5, 'tgt': d_name_n, 'g': 190.0},
+            win(250.0, 'Atreides', blk=0),
+        ]))
+        t_vil = vil(6001, 'Run-riyah', 'Smugglers')
+        target_rows = prep(*(race_rows(100.0) + [
+            {'e': 'order', 'oid': 6201, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'n': 9, 'ph': 2, 'tgt': t_vil, 'g': 200.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': t_vil, 'mb': False, 'cv': 0, 'n': 9, 'dn': 2, 'pr': 70,
+             'oc': 8, 'od': True, 'ct': True, 'g': 225.0},
+            {'e': 'sinc', 'f': 'Harkonnen', 'tgt': t_vil, 'raw': 18, 'fc': 24, 'n': 5, 'g': 235.0},
+            {'e': 'end', 'oid': 6201, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'why': 'Cancel', 'n': 5, 'ph': 5, 'tgt': t_vil, 'g': 235.0},
+            {'e': 'stop', 'src': 'AIUnits.unitMicroManagement', 'rc': 'sinc', 'oid': 6201, 'f': 'Harkonnen',
+             'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate', 'why': 'Cancel', 'n': 5, 'ph': 5,
+             'tgt': t_vil, 'g': 235.0},
+            win(300.0, 'Atreides', blk=0),
+        ]))
+        donor_rev = sr.review(donor_rows, 2, sha_donor)
+        donor_name_op = next(o for o in donor_rev['combat']['openings'] if o['target_name'] == 'Run-riyah')
+        raw_target = cr.analyze(target_rows, session=1, source_sha256=sha_target, factions=list(FACS))
+        reloaded_target = self._norm(raw_target)
+
+        fresh_cross = cr.attach_cross_match_comparisons(raw_target, [donor_rev])
+        cached_cross = cr.attach_cross_match_comparisons(reloaded_target, [donor_rev])
+        self.assertEqual(self._norm(fresh_cross), self._norm(cached_cross))
+
+        for label, combat in (('fresh', fresh_cross), ('cached', cached_cross)):
+            with self.subTest(path=label):
+                inc = combat['incidents_by_faction']['Harkonnen'][0]
+                self.assertEqual(combat['lead_incidents']['Harkonnen'], inc)
+                comp = inc['comparable_success']
+                self.assertEqual(comp['archive_hash'], sha_donor)
+                self.assertEqual(comp['session'], 2)
+                self.assertEqual(comp['target_id'], 7777)
+                self.assertEqual(comp['target_name'], 'Run-riyah')
+                self.assertEqual(comp['oid'], 6102)
+                self.assertEqual(comp['max_pr'], 84)
+                self.assertIs(comp['cross_match'], True)
+                self.assertNotIn('same_faction', comp)
+                self.assertNotIn('same_opening_type', comp)
+                self.assertEqual(
+                    comp['caveat'],
+                    'cross-match comparison; scenario, opposition, and timing equivalence not verified',
+                )
+                self.assertEqual(comp['source_lines'], donor_name_op['source_lines'])
+
+
 if __name__ == '__main__':
     unittest.main()

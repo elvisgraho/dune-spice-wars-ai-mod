@@ -2708,6 +2708,18 @@ def _incident_from_opening(op, all_openings):
     return None
 
 
+_SAME_MATCH_CAVEAT = 'different opposition and timing; descriptive comparison only'
+_CROSS_MATCH_CAVEAT = 'cross-match comparison; scenario, opposition, and timing equivalence not verified'
+
+
+def _primary_success_attempt(op):
+    satts = op.get('attempts') or []
+    return next(
+        (a for a in satts if a.get('path') == 'order' and a.get('outcome') == 'Success'),
+        satts[0] if satts else {},
+    )
+
+
 def _diff_against_success(inc, succ, inc_opening=None):
     """Build concrete `what_first_differed` list comparing an incident against a comparable successful opening."""
     diffs = []
@@ -2715,8 +2727,7 @@ def _diff_against_success(inc, succ, inc_opening=None):
     if not isinstance(im, dict):
         im = _incident_metrics_from_opening(inc_opening, inc) if isinstance(inc_opening, dict) else {}
     sm = succ.get('measures') or {}
-    satts = succ.get('attempts') or []
-    s_ord = next((a for a in satts if a.get('path') == 'order' and a.get('outcome') == 'Success'), satts[0] if satts else {})
+    s_ord = _primary_success_attempt(succ)
 
     i_rel = _int(im.get('released_n'))
     s_rel = _attempt_released_n(s_ord)
@@ -2748,6 +2759,35 @@ def _diff_against_success(inc, succ, inc_opening=None):
     return diffs
 
 
+def _build_comparable_success(inc, best, *, inc_opening=None, cross_match=False):
+    """Build a `comparable_success` record for a selected same-match or cross-match opening."""
+    s_ord = _primary_success_attempt(best)
+    comp = {
+        'archive_hash': best['archive_hash'],
+        'session': best['session'],
+        'faction': best['actor'],
+        'opening_key': best['opening_key'],
+        'opening_type': best['opening_type'],
+        'target_id': best['target_id'],
+        'target_name': best['target_name'],
+        'oid': s_ord.get('oid'),
+        'interval': {'g0': best['g_start'], 'g1': best['g_end']},
+        'max_pr': best['measures'].get('max_pr'),
+        'n_end': s_ord.get('n_end'),
+        'contested': (s_ord.get('sfire') or {}).get('contested'),
+    }
+    if cross_match:
+        comp['cross_match'] = True
+        comp['caveat'] = _CROSS_MATCH_CAVEAT
+    else:
+        comp['same_faction'] = best['actor'] == inc['faction']
+        comp['same_opening_type'] = best['opening_type'] == inc['opening_type']
+        comp['caveat'] = _SAME_MATCH_CAVEAT
+    comp['what_first_differed'] = _diff_against_success(inc, best, inc_opening=inc_opening)
+    comp['source_lines'] = best['source_lines']
+    return comp
+
+
 def _pick_comparable_success(inc, openings):
     """Find best comparable successful opening in the same session (preferring same faction, same class/hostility)."""
     cands = [
@@ -2766,28 +2806,8 @@ def _pick_comparable_success(inc, openings):
         1 if o['starting_owner'] not in (None, o['actor']) else 0,
         (o['measures'].get('max_pr') or 0),
     ))
-    satts = best.get('attempts') or []
-    s_ord = next((a for a in satts if a['path'] == 'order' and a.get('outcome') == 'Success'), satts[0] if satts else {})
     inc_op = next((o for o in openings if isinstance(o, dict) and o.get('opening_key') == inc.get('opening_key')), None)
-    return {
-        'archive_hash': best['archive_hash'],
-        'session': best['session'],
-        'faction': best['actor'],
-        'opening_key': best['opening_key'],
-        'opening_type': best['opening_type'],
-        'target_id': best['target_id'],
-        'target_name': best['target_name'],
-        'oid': s_ord.get('oid'),
-        'interval': {'g0': best['g_start'], 'g1': best['g_end']},
-        'max_pr': best['measures'].get('max_pr'),
-        'n_end': s_ord.get('n_end'),
-        'contested': (s_ord.get('sfire') or {}).get('contested'),
-        'same_faction': best['actor'] == inc['faction'],
-        'same_opening_type': best['opening_type'] == inc['opening_type'],
-        'caveat': 'different opposition and timing; descriptive comparison only',
-        'what_first_differed': _diff_against_success(inc, best, inc_opening=inc_op),
-        'source_lines': best['source_lines'],
-    }
+    return _build_comparable_success(inc, best, inc_opening=inc_op, cross_match=False)
 
 
 def _parse_int_list(val):
@@ -3755,27 +3775,8 @@ def attach_cross_match_comparisons(combat, other_revs):
             1 if o['target_name'] == inc['ids'].get('target_name') else 0,
             (o['measures'].get('max_pr') or 0),
         ))
-        satts = best.get('attempts') or []
-        s_ord = next((a for a in satts if a['path'] == 'order' and a.get('outcome') == 'Success'), satts[0] if satts else {})
         inc_op = openings_by_key.get(inc.get('opening_key'))
-        comp = {
-            'archive_hash': best['archive_hash'],
-            'session': best['session'],
-            'faction': best['actor'],
-            'opening_key': best['opening_key'],
-            'opening_type': best['opening_type'],
-            'target_id': best['target_id'],
-            'target_name': best['target_name'],
-            'oid': s_ord.get('oid'),
-            'interval': {'g0': best['g_start'], 'g1': best['g_end']},
-            'max_pr': best['measures'].get('max_pr'),
-            'n_end': s_ord.get('n_end'),
-            'contested': (s_ord.get('sfire') or {}).get('contested'),
-            'cross_match': True,
-            'caveat': 'cross-match comparison; scenario, opposition, and timing equivalence not verified',
-            'what_first_differed': _diff_against_success(inc, best, inc_opening=inc_op),
-            'source_lines': best['source_lines'],
-        }
+        comp = _build_comparable_success(inc, best, inc_opening=inc_op, cross_match=True)
         if isinstance(by_fac, dict) and by_fac.get(fac):
             auth = by_fac[fac][0]
             auth['comparable_success'] = comp
