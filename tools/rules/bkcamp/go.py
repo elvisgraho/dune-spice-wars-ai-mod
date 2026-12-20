@@ -41,6 +41,7 @@ BC_KS_TO_K = 0.5     # ... the ring commits at the timeout, the plateau and the 
                      # it no strike (6 of 8 strikes of 20261216 went at the timeout, three with zero ring power) and the go restages
 BC_KS_MELT = 0.1     # ... a ring below this share under its peak this go, holding the Da bar, strikes now (`kstrike why melt`): waiting on the
                      # mass or the arrivals it is fought where it stands. A guess (killplan 165117: 872k -> 757k -> 630k -> 467k -> 356k in 75 s)
+BC_KS_MELT_SHARE = 0.70  # ... and at least this share of ring + arriving power (`rtot`) must be on the ring (no half-arrived split commit)
 BC_KS_SPD_MIN = 0.5  # ... the army speed read for a walk time counts within these shares of CONTEST_SPD (aw spd 6-8.4): a bad reading moves a
 BC_KS_SPD_MAX = 2.0  # departure by at most a factor of two (a guess)
 BC_DEP_TOL = BC_T * 0.5  # s: departure tolerance (half a pass cadence: rounds to nearest pass and eliminates IEEE-754 (t+gwk)-gwk > t stalls; 120413 Fremen g6155-6205)
@@ -1181,23 +1182,20 @@ def _emit_go(c):
     fb.label('ks_rm')
     fb.op('Mul', dst=rq2, a=kda, b=b.const('f64', float(BC_KS_DA_K)))
     # ... and the ring holds BC_KS_RING_M x M too (the commit is the coalition's, not one near member's)
-    fb.op('JSLt', a=rsum, b=rq2, offset='ks_mf')
+    fb.op('JSLt', a=rsum, b=rq2, offset='ks_mt')
     fb.op('JSLte', a=gm, b=zero, offset='ks_mt')
-    fb.op('JSLt', a=rsum, b=kfl, offset='ks_mt')
+    fb.op('JSLt', a=rsum, b=kfl, offset='ks_rs')
     fb.op('Mul', dst=rq2, a=gm, b=kmk)
     fb.op('JSGte', a=rsum, b=rq2, offset='ks_bw')
-    # ... or the ring holds the Da bar, is under the mass bar and has melted below BC_KS_MELT of its peak: commit it now
+    # ... or the ring holds the floor (`kfl`), has most of the wave on ring (`rsum >= BC_KS_MELT_SHARE * rtot`), and has melted below BC_KS_MELT of its peak: commit now
     fb.label('ks_mt')
+    fb.op('JSLt', a=rsum, b=kfl, offset='ks_rs')
+    fb.op('Mul', dst=rq2, a=rtot, b=b.const('f64', float(BC_KS_MELT_SHARE)))
+    fb.op('JSLt', a=rsum, b=rq2, offset='ks_rs')
     fb.op('Mul', dst=rq2, a=rpk, b=b.const('f64', float(1 - BC_KS_MELT)))
     fb.op('JSGte', a=rnr, b=rq2, offset='ks_rs')
     fb.op('Mov', dst=ksw, src=fb.string('melt'))
     fb.op('JAlways', offset='ks_go')
-    fb.label('ks_mf')
-    # a ring under the Da bar but at the floor is fought where it waits just as well (killplan 20261218-052625 go 2: ring 218k vs floor 170k and
-    # 63-89k arriving, held 50 s on the ring against the defenders' 360k, 218k -> 196k -> 0, `kabort` g2285, no damage): the melt test
-    # commits it too, the floor being the ring that can do damage (2f76ae6 put the melt at the Da bar, the floor of the other commits)
-    fb.op('JSLt', a=rsum, b=kfl, offset='ks_rs')
-    fb.op('JAlways', offset='ks_mt')
     fb.label('ks_rs')
     # ... or the stack is due on the ring (`kdue` passed), the ring holds the floor and nothing is still arriving (`arrive`): it walked in as one,
     # every second on the ring is paid in supply, and the mass bar no longer holds the commit

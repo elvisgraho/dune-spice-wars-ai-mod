@@ -42,32 +42,29 @@ PC_STOCK_CAP = 450  # Plascrete stock at or above which new PlascreteFactory get
 PC_EXCESS_PEN = 60  # score penalty on excess PlascreteFactory (prevents -20 Sol/day bleed)
 MON_CAP = 3         # hard cap on MonitoringStation count per faction (prevents zero-upkeep slot spam)
 MON_SLOT_PEN = 25   # score penalty on MonitoringStation in a village's last slot when fuel/intel are short
+FC_LOW = 15         # net FuelCell below which dfuel & Solari >= FC_LOW_SOL gets FC_LOW_BONUS on FuelCellFactory
+FC_LOW_SOL = 350    # minimum Solari stock for strong FuelCellFactory / DataCenter bonus
+FC_LOW_BONUS = 50   # strong FuelCellFactory bonus when dfuel & fc_free < FC_LOW & Solari >= FC_LOW_SOL
 FC_NEED = 25        # net FuelCell below which a dfuel faction gets FC_BONUS on FuelCellFactory
-FC_BONUS = 25       # score bonus for FuelCellFactory while dfuel & net FuelCell < FC_NEED
+FC_BONUS = 25       # mild FuelCellFactory bonus while dfuel & FC_LOW <= net FuelCell < FC_NEED
+DC_MIN_T = 900      # s: game time after which low-Intel DataCenter bonus activates
+DC_INTEL_MIN = 12   # net Intel/day below which DataCenter gets DC_BONUS (after DC_MIN_T & Solari >= FC_LOW_SOL)
+DC_BONUS = 35       # score bonus for DataCenter while t >= DC_MIN_T & net Intel < DC_INTEL_MIN & Solari >= FC_LOW_SOL
 FACTION_BUILD = ('Main_Bazaar', 'Main_Temple', 'Main_CouncilChamber', 'Main_InterrogationCenter',
                  'Main_BlackMarketBranch', 'OppressionHeadquarter',
                  'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks', 'Main_ChoamBranch',
                  'Main_IntelAgency', 'Main_Monument', 'InvestmentOffice', 'SpiceSilos')
 FACTION_W = 15      # + this where one can go up without a demolition
-BMB_HQS = 3         # Black Market Branch (+1% spice / plascrete / manpower / intel per Underworld HQ): from this many HQs
-NUKE = ('NuclearSilo',)  # never: NukeTargeting is aiProhibited for Economy / Military / Statecraft AIs (3000 spent
-                         # for nothing; Harkonnen picked it at 5 villages, Smugglers 3)
-# Economy value model: resource -> (base worth per unit in Solari terms, target net
-# rate per day, target stock or 0). value = base x max(0, 1 + need); need = clamp((target - net) / target, -1, 1)
-# + BANK_W x (bank - stock) / bank while below the bank. A producer's score + ECON_K x (output x quirk factor x value
-# - upkeep at the current values): a resource in surplus is worth ~0 (no more water / plascrete buildings), a short
-# one ~2 x base (Manpower at +4 / +11 with nothing banked: user; Solari upkeep counts as Solari gets short)
-RES_SOFT = {'Water': (18, 0.3)}  # resource -> (floor, weight): at or above the floor net rate / day the need towards
-                                 # the target counts only x weight (user: 25 water is a good target, but many play the
-                                 # whole game on 18 or less: below 18 it is urgent, 18-25 a mild want)
-WATER_EFF = 1.0     # a per-wind water producer making less water / day than this x its Solari upkeep (Dew Collector
-                    # at wind 2: 2 for 4) is dropped (NaN, log `esteer` why weakwater) while net water >= the floor
-WATER_NEED = 25     # net water / day below which per-wind water buildings (Dew Collector, Wind Trap) are steered:
-WFIRST_W = 20       # + this x q at an open village with the best wind among our open villages (user: water in the
-                    # best-wind villages first; q = 1 below RES_SOFT's floor 18, fading to 0 at WATER_NEED) ...
-WMB_W = 10          # ... else + this x q at a village next to our main base while >= WMB_MIN of ours are (user: the
-WMB_MIN = 2         # 2-3 low-wind villages around the base got none; Insulated Valley later helps wind <= 2), and
-                    # weakwater doesn't drop it there while net water < WATER_NEED
+BMB_HQS = 3         # Black Market Branch: from this many Underworld HQs
+NUKE = ('NuclearSilo',)  # never: NukeTargeting is aiProhibited for Economy / Military / Statecraft AIs
+# Economy value model: resource -> (base Solari worth, target net/day, target stock or 0).
+# value = base x max(0, 1 + need); score += ECON_K x (output x quirk factor x value - upkeep x value).
+RES_SOFT = {'Water': (18, 0.3)}  # resource -> (floor, weight): above floor net/day, need counts x weight
+WATER_EFF = 1.0     # per-wind water producer making < this x Solari upkeep is dropped while net water >= floor
+WATER_NEED = 25     # net water / day below which per-wind water buildings are steered:
+WFIRST_W = 20       # + this x q at an open village with best wind (q = 1 below floor 18, fading to 0 at WATER_NEED)
+WMB_W = 10          # ... else + this x q next to our main base while >= WMB_MIN of ours are
+WMB_MIN = 2         # minimum neighbour villages for WMB_W / weakwater bypass
 WBUSY = ('ConstructionInProgress', 'UpgradeInProgress', 'SameConstructionInProgress')  # open while busy
 WPER_VIL = 3        # open = fewer than this many per-wind water buildings there and one can go up without a demolition
 WBEST_T = 5         # s: per-faction cache of the best open wind / main-base neighbour count
@@ -313,13 +310,7 @@ def passive_workshop():
 
 
 def _passive_worth(fb, b, cx, dst):
-    """dst = what one passive building is worth the faction (register 1) now, in the score units of the value model: its
-    Hegemony per day (`passive_workshop`) x PASSIVE_HEG_PRICE x (1 + h / H_WIN) (h / H_WIN capped at 1): a day of Hegemony counts
-    more the nearer the 30k that ends the game, because the other routes (captures, a special region) dry up and the
-    per-day comparison with the model's resource producers has no time term to discount (killplan 20261218-144005: the
-    share-left factor (H_WIN - h) / H_WIN (Built (160)) read 36 at 18.8k, 27 at 20.8k against ~57 of Solari + Water upkeep
-    priced while Solari was short; Harkonnen's only special village, Pelesek, got a Dew Collector and an Airfield instead and
-    stood at 21.1k with 8 Hegemony a day unbuilt; killplan 20261218-140258's early read, 96 at h 0, is unchanged)."""
+    """dst = passive workshop worth in value-model units: Heg/day x PASSIVE_HEG_PRICE x (1 + min(1, h / H_WIN))."""
     heg, _ = passive_workshop()
     hv = b.call('ent.Faction.getResource', 1, b.const('i32', 7))   # Hegemony (siege.py RES_HEGEMONY)
     fb.op('Mov', dst=dst, src=hv)
@@ -333,18 +324,8 @@ def _passive_worth(fb, b, cx, dst):
 
 
 def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
-    """Passive Hegemony swap, inside `econ-score` before its bans (labels `nan`, `cpend` = fall through). Vanilla's replace
-    path (VillageUpgradesLimitReached) demolishes the lowest-scored building only when it scores below the pick on
-    vanilla's own score (the re-scorings in checkBuildings skip every steer), so a Crafts Workshop (vanilla -2 .. 17,
-    killplan 5df3d8a7 `bstall` r 157 at Atreides Sha-dud / Zay-dak, Fremen Hal-Al'fir / Rab-mur 13) never took a slot.
-    Same remedy as turret-steer's and spice-first's: a FULL special-region village of ours without a workshop, the
-    workshop's check refused for the slot limit and its cost affordable now: the present priced kind (`swap_kinds`) with the
-    lowest live worth, if that is below the workshop's (`_passive_worth` minus its upkeep, same prices), is
-    demolished (`removeUpgrade(uid, null)`, log `cdem` f, s, k, v its worth, w the workshop's; map `cres` village -> when). For TRES_T s every other pair
-    there scores NaN (why `swap`), the workshop too while no slot is free, so the freed slot goes to it (boosted by
-    `_passive_worth` below) and neither vanilla's replace path nor another pick spends it. Fires only from the Crafts pair's
-    own scoring; none of the kinds present: nothing happens (vanilla's replace path, the `bres` bans). Never while our
-    own base is besieged (`bkstate.own_base_siege`): the `defend` filter keeps only Military kinds then."""
+    """Swap lowest-worth priced building on a full special village for CraftsWorkshop when affordable and higher-worth
+    (logs `cdem`, holds slot in `cres` for TRES_T). Disabled while our own base is besieged."""
     from rules.research import PASSIVE_BUILDING   # local: research imports the build rules
     fb.op('JNull', reg=up, offset='cpend')
     # besieged: the `defend` filter drops the workshop, so the freed slot went to a MilitaryBase (20261218-091121 g1118)
@@ -738,12 +719,27 @@ def build_econ_score(cx, helpers, new_ids, inner):
         fb.op('Add', dst=res, a=res, b=acc)
         if bid == 'WaterExtractor':  # user: always, after the turret / airfield
             fb.op('Add', dst=res, a=res, b=b.const('f64', WX_BONUS))
-        if bid == 'FuelCellFactory':  # dfuel already verified above: boost while FuelCell net < FC_NEED
+        if bid == 'FuelCellFactory':  # dfuel verified above: +50 if fc < 15 & Sol >= 350, else +25 if fc < 25
             fu_ = _uid('fcf')
-            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)),
-                  b=b.const('f64', FC_NEED), offset=fu_)
+            fcn = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL))
+            fb.op('JSGte', a=fcn, b=b.const('f64', FC_NEED), offset=fu_ + 'd')
+            fb.op('JSGte', a=fcn, b=b.const('f64', FC_LOW), offset=fu_ + 'm')
+            fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_SOLARI)),
+                  b=b.const('f64', FC_LOW_SOL), offset=fu_ + 'm')
+            fb.op('Add', dst=res, a=res, b=b.const('f64', FC_LOW_BONUS))
+            fb.op('JAlways', offset=fu_ + 'd')
+            fb.label(fu_ + 'm')
             fb.op('Add', dst=res, a=res, b=b.const('f64', FC_BONUS))
-            fb.label(fu_)
+            fb.label(fu_ + 'd')
+        if bid == 'DataCenter':  # boost after early game when Intel prod < 12/d & Solari healthy
+            du_ = _uid('dcf')
+            fb.op('JSLt', a=t, b=b.const('f64', DC_MIN_T), offset=du_)
+            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_INTEL)),
+                  b=b.const('f64', DC_INTEL_MIN), offset=du_)
+            fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_SOLARI)),
+                  b=b.const('f64', FC_LOW_SOL), offset=du_)
+            fb.op('Add', dst=res, a=res, b=b.const('f64', DC_BONUS))
+            fb.label(du_)
         if bid == 'PlascreteFactory':  # penalize new -20 Sol/day factories once Plascrete net >= 30 or stock >= 450
             pu_ = _uid('pcx')
             fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_PLASCRETE)),

@@ -213,7 +213,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Null', dst=cbase)
     cstrike = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=cstrike, value=False)
-    from rules.bkcamp.shared import BC_ARR_RING, BC_KS_AT  # (shared imports micro, as this module does)
+    from rules.bkcamp.shared import BC_ARR_RING  # (shared imports micro, as this module does)
     cbl = _bk_target(fb, b, cx, fac, 'camp_d')
     cbb = bks.camp_base(fb, b, cx, fac, cbl, 'camp_d')  # the exact base this faction's campaign is bound to
     fb.op('Mov', dst=cbase, src=cbb)
@@ -228,6 +228,9 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JSLt', a=csq, b=cgbq, offset='cst_d')
     fb.op('Bool', dst=cstrike, value=True)
     fb.label('cst_d')
+    # Active Phase-2 march_member armies marching to the rally ring (pre-commit) or en route (> BC_DR_AT)
+    # must NOT be hijacked by build_strike onto stray passing ships/snipers (Match #12 Bug #1: Atr W1/W2).
+    fb.op('JFalse', cond=cstrike, offset='camp_d')
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     ck = fb.reg(cx.t('i32'))
     cq = fb.reg(cx.t('f64'))
@@ -239,16 +242,11 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Sub', dst=cq, a=t, b=cq)
     fb.op('JSGt', a=cq, b=b.const('f64', STRIKE_BC_T), offset='cg')
     # ... and only a protected marcher of this go (`bks.march_member`, admitted at its departure): an army the campaign claimed on its
-    # own ground and holds until the stack's departure (go.py `gdep`) is no marcher yet. Killplan 20261218-000633 g2546: Fremen's held
-    # stack went `strike why camp` at Atreides troopers 150-300 out, drifted to the base one army at a time and bled in the field fights
-    # before its walk (due g2653) began
+    # own ground and holds until the stack's departure (go.py `gdep`) is no marcher yet.
     bks.march_member(fb, b, cx, ca, 'cg_mm', 'cg', be=cbase)
     fb.label('cg_mm')
-    # Pre-commit ring-waiting marchers (within BC_ARR_RING + BC_KS_AT of the base while bks.STRIKE is inactive)
-    # hold on the ring instead of being recruited by en-route strike into the base's guns.
-    fb.op('JTrue', cond=cstrike, offset='cg_pc')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ca, cbase), b=b.const('f64', BC_ARR_RING + BC_KS_AT), offset='cg')
-    fb.label('cg_pc')
+    # Never hijack en-route marchers outside BC_DR_AT onto stray passing enemies (leave self-defense to vanilla/proximity).
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ca, cbase), b=b.const('f64', BC_DR_AT), offset='cg')
     # the siege owns a wave member of this go within BC_DR_AT of the base (the raze's ArmySiege and micro's fight at the base:
     # COMBAT-PUSH 2): the en-route strike never recruits it, and a strike it was in ends (`siege`, pass 1)
     cgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(fac))
@@ -256,7 +254,6 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('SafeCast', dst=cq, src=cgv)
     cwl = bks.wave_left(fb, b, cx, ca, 'cg_ns')
     fb.op('JSLt', a=cwl, b=cq, offset='cg_ns')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ca, cbase), b=b.const('f64', BC_DR_AT), offset='cg_ns')
     fb.op('JAlways', offset='cg')
     fb.label('cg_ns')
     b.call('hl.types.ArrayObj.push', camp, fb.dyn(ca))
@@ -320,6 +317,9 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Mov', dst=un, src=b.field(camp, 'length'))
     fb.op('JAlways', offset='r_chk')
     fb.label('r_ord')
+    # An active Phase-2 march_member belongs to the base-kill march, never an order strike.
+    bks.march_member(fb, b, cx, a, 'stop', 'r_nm')
+    fb.label('r_nm')
     # its order: still ours, still has it, and still marching: in Action the occupier belongs to spos's capture leash
     # (Atreides 55119 at Ur-Al'gah: strike's ArmyFight at a running trooper and the leash's Move back alternated every
     # 5 s for 14 s, ended by `time`, match 2026-12-16 15:26)
@@ -506,6 +506,8 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Mov', dst=un, src=b.field(units, 'length'))
     a2 = _army_loop(fb, b, units, un, j, 'u', 'o')
     fb.op('JNotNull', reg=b.field(a2, 'harvestComponent'), offset='u')
+    bks.march_member(fb, b, cx, a2, 'u', 'u_nm')  # never hijack active Phase-2 marchers onto en-route enemies
+    fb.label('u_nm')
     fb.op('Mov', dst=ae, src=a2)
     fb.op('Call1', dst=st, fun=striking, arg0=ae)
     fb.op('JTrue', cond=st, offset='u')
@@ -558,6 +560,8 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Mov', dst=bd, src=jr)  # only armies that can reach it before it gets away (STRIKE_JOIN_R)
     y = _army_loop(fb, b, units, un, k, 'g', 'gsel')
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='g')
+    bks.march_member(fb, b, cx, y, 'g', 'g_nm')  # never recruit active Phase-2 marchers into order strikes
+    fb.label('g_nm')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', y, ee))
     fb.op('JSGt', a=d, b=bd, offset='g')
     fb.op('Mov', dst=ye, src=y)

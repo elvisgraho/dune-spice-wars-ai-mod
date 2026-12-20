@@ -4,8 +4,12 @@ from rules.common import _take
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 
-MARCH_TRADE_STRIKE_LOSS = 0.42  # committed base-kill strike (`bks.STRIKE[be]` active): require >= 42% peak loss (vs 25% en-route) before `mtrd`
-MARCH_TRADE_STRIKE_E = 0.75     # committed base-kill strike: require fighting stack Sin < 0.75 * E (vs 1.0 * E en-route) before `mtrd`
+MARCH_TRADE_STRIKE_LOSS = 0.42  # committed base-kill strike (`bks.STRIKE[be]` active): require >= 42% peak loss before `mtrd`
+MARCH_TRADE_STRIKE_E = 0.75     # committed base-kill strike: require fighting stack Sin < 0.75 * E before `mtrd`
+MARCH_TRADE_MIN_N = 4           # minimum peak march stack count (`mbn`) for a real engagement sample (not a 1-3 unit chip)
+MARCH_TRADE_MIN_PEAK = 120000   # minimum peak march stack power (`mbo`) before `mtrd` can abort a committed strike
+MARCH_TRADE_MIN_LOSS_PW = 60000 # minimum absolute power lost (`po - mour`) so a tiny scratch never stamps `mbbad`
+MARCH_TRADE_MIN_IN = 0.25       # minimum share of remaining march stack (`min_ / mour`) in this warzone (excludes detached stragglers)
 
 
 def _march_trade(rc, mall, men, mnf, min_):
@@ -15,35 +19,36 @@ def _march_trade(rc, mall, men, mnf, min_):
     # (g1385-1435) for the base's 40000 -> 38428, Harkonnen's 417k -> 302k at g1892-1925 against visible Atreides power that stayed 405-431k,
     # `mbal` st 50-470 x. `st` is not a trade: it scales the local balance by (stack / the armies in the zone) ^ MARCH_LAW, but the enemy
     # side stays the warzone's own, so a stack with 1-3 armies at the contact reads 100 x whatever the enemy has around it.
-    # The trade is measured instead, per warzone: S = the power of every march member (any distance, the stack as a whole), E = the visible
-    # at-war power within MARCH_JOIN_R of the fight, B = the campaign base's life ratio; each against its value when the fight was first read
-    # (peak S / peak E; a warzone not read for MARCH_TRADE_GAP s starts anew). Bad: the stack lost MARCH_TRADE_LOSS of its peak and that
-    # is more than the enemy lost (share of its peak) and more than the base's damage earns (MARCH_TRADE_BASE armies per 1% of life, the kit
-    # strike's bar, as a share of the stack's armies). A good trade keeps the hold and the call-in: a stack that takes the base down, or
-    # wears the defenders down faster than itself, plows on. A bad one gets nothing from this pass and stamps `mbbad` (faction -> time):
-    # the go reads it (bkcamp/phase.py `kfbad`) and ends in regroup, which releases every marcher together. Logs `mtrd`.
+    # The trade is measured instead, per warzone, ONLY while a committed strike (`bks.STRIKE[be] >= bks.GO[be]`) is actually active
+    # (Match #12 Bug #1: never abort an entire 14-18 unit campaign en route before `due` because 2-6 stragglers took chip damage 500u away):
+    # S = the power of every march member (any distance, the stack as a whole), E = the visible at-war power within MARCH_JOIN_R of the fight,
+    # B = the campaign base's life ratio; each against its value when the fight was first read (peak S / peak E / peak n; a warzone not read for
+    # MARCH_TRADE_GAP s starts anew). Bad: real engagement sample (peak n >= MARCH_TRADE_MIN_N, peak S >= MARCH_TRADE_MIN_PEAK, at least
+    # MARCH_TRADE_MIN_IN of remaining S in this warzone, absolute loss >= MARCH_TRADE_MIN_LOSS_PW) AND the stack lost MARCH_TRADE_STRIKE_LOSS
+    # of its peak, more than the enemy lost (share of its peak) and more than the base's damage earns (MARCH_TRADE_BASE armies per 1% of life,
+    # as a share of the stack's armies), and Sin < MARCH_TRADE_STRIKE_E * E. A bad trade stamps `mbbad` (faction -> time) and `rlatch`. Logs `mtrd`.
     zero = b.const('f64', 0)
-    t, mour, po, pe, h0, hnow, q = (fb.reg(cx.t('f64')) for _ in range(7))
+    t, mour, po, pe, pn, h0, hnow, q = (fb.reg(cx.t('f64')) for _ in range(8))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('Mov', dst=mour, src=mall)
     fb.op('JSLte', a=mour, b=zero, offset='mt_ok')
-    mt_sk = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=mt_sk, value=False)
-    fb.op('Mov', dst=hnow, src=zero)
-    mld = _bk_target(fb, b, cx, 1, 'mt_nb')
-    mbe_ = bks.camp_base(fb, b, cx, 1, mld, 'mt_nb')  # the campaign base this faction is bound to
-    fb.op('Mov', dst=hnow, src=b.call('ent.Entity.get_lifeRatio', mbe_))
-    # committed base-kill strike (bks.STRIKE[be] non-null and > 0): widen loss & S/E bars so 20 s of base-gun contact doesn't abort
+    # Hard gate: only evaluate/stamp `mbbad` when `bks.STRIKE[be]` is active for the current go (non-null, > 0, >= GO).
+    mld = _bk_target(fb, b, cx, 1, 'mt_ok')
+    mbe_ = bks.camp_base(fb, b, cx, 1, mld, 'mt_ok')  # the campaign base this faction is bound to
     skv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(mbe_))
-    fb.op('JNull', reg=skv, offset='mt_nb')
+    fb.op('JNull', reg=skv, offset='mt_ok')
     fb.op('SafeCast', dst=q, src=skv)
-    fb.op('JSLte', a=q, b=zero, offset='mt_nb')
-    fb.op('Bool', dst=mt_sk, value=True)
-    fb.label('mt_nb')
+    fb.op('JSLte', a=q, b=zero, offset='mt_ok')
+    gov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), fb.dyn(mbe_))
+    fb.op('JNull', reg=gov, offset='mt_ok')
+    fb.op('SafeCast', dst=h0, src=gov)
+    fb.op('JSLt', a=q, b=h0, offset='mt_ok')
+    fb.op('Mov', dst=hnow, src=b.call('ent.Entity.get_lifeRatio', mbe_))
     fb.op('Mov', dst=po, src=mour)
     fb.op('Mov', dst=pe, src=men)
+    fb.op('Mov', dst=pn, src=mnf)
     fb.op('Mov', dst=h0, src=hnow)
-    ms, mo_, me_, mh_ = (_global_map(fb, b, cx, n) for n in ('mbs', 'mbo', 'mbe', 'mbh'))
+    ms, mo_, me_, mh_, mn_ = (_global_map(fb, b, cx, n) for n in ('mbs', 'mbo', 'mbe', 'mbh', 'mbn'))
     sv = b.call('haxe.ds.ObjectMap.get', ms, fb.dyn(0))
     fb.op('JNull', reg=sv, offset='mt_ts')
     fb.op('SafeCast', dst=q, src=sv)
@@ -57,21 +62,27 @@ def _march_trade(rc, mall, men, mnf, min_):
     fb.op('JSLte', a=q, b=pe, offset='mt_p2')
     fb.op('Mov', dst=pe, src=q)
     fb.label('mt_p2')
+    _map_val(fb, b, cx, mn_, 0, 'mt_p3', dst=q)
+    fb.op('JSLte', a=q, b=pn, offset='mt_p3')
+    fb.op('Mov', dst=pn, src=q)
+    fb.label('mt_p3')
     _map_val(fb, b, cx, mh_, 0, 'mt_ts', dst=h0)
     fb.label('mt_ts')
     b.call('haxe.ds.ObjectMap.set', ms, fb.dyn(0), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', mo_, fb.dyn(0), fb.dyn(po))
     b.call('haxe.ds.ObjectMap.set', me_, fb.dyn(0), fb.dyn(pe))
     b.call('haxe.ds.ObjectMap.set', mh_, fb.dyn(0), fb.dyn(h0))
+    b.call('haxe.ds.ObjectMap.set', mn_, fb.dyn(0), fb.dyn(pn))
+    # Require a real engagement sample (not a 1-3 unit detached chip or trivial scratch):
+    fb.op('JSLt', a=pn, b=b.const('f64', MARCH_TRADE_MIN_N), offset='mt_ok')
+    fb.op('JSLt', a=po, b=b.const('f64', MARCH_TRADE_MIN_PEAK), offset='mt_ok')
+    fb.op('Mul', dst=q, a=mour, b=_ratio(fb, b, MARCH_TRADE_MIN_IN))
+    fb.op('JSLt', a=min_, b=q, offset='mt_ok')
     dlo, dle, dlh, cr = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Sub', dst=q, a=po, b=mour)
+    fb.op('JSLt', a=q, b=b.const('f64', MARCH_TRADE_MIN_LOSS_PW), offset='mt_ok')
     fb.op('SDiv', dst=dlo, a=q, b=po)
-    mt_loss = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=mt_loss, src=_ratio(fb, b, MARCH_TRADE_LOSS))
-    fb.op('JFalse', cond=mt_sk, offset='mt_ls')
-    fb.op('Mov', dst=mt_loss, src=_ratio(fb, b, MARCH_TRADE_STRIKE_LOSS))
-    fb.label('mt_ls')
-    fb.op('JSLt', a=dlo, b=mt_loss, offset='mt_ok')
+    fb.op('JSLt', a=dlo, b=_ratio(fb, b, MARCH_TRADE_STRIKE_LOSS), offset='mt_ok')
     fb.op('Mov', dst=dle, src=zero)
     fb.op('JSLte', a=pe, b=zero, offset='mt_de')
     fb.op('Sub', dst=q, a=pe, b=men)
@@ -94,14 +105,9 @@ def _march_trade(rc, mall, men, mnf, min_):
     fb.label('mt_cr')
     fb.op('JSGte', a=cr, b=dlo, offset='mt_ok')  # the trade pays: the hold stands
     # a fight the stack still wins on the ground is no lost one: S lost more than E in shares, but the march members in the fight (within MARCH_JOIN_R,
-    # the fighting armies counted: `min_`) still hold at least the visible enemy's power there. 20261218-153731 g5331: 18 armies lost 27 % of their peak,
-    # Atreides' 15 lost 22 %, S 472k against E 458k; the go regrouped and released the 14 armies in contact to flee one by one. The shares say who bled
-    # more, not who holds the field; a stack that is the weaker side now is the bad trade
+    # the fighting armies counted: `min_`) still hold at least MARCH_TRADE_STRIKE_E of the visible enemy's power there.
     mt_e = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=mt_e, src=men)
-    fb.op('JFalse', cond=mt_sk, offset='mt_en')
     fb.op('Mul', dst=mt_e, a=men, b=_ratio(fb, b, MARCH_TRADE_STRIKE_E))
-    fb.label('mt_en')
     fb.op('JSGte', a=min_, b=mt_e, offset='mt_ok')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'mbbad'), fb.dyn(1), fb.dyn(t))
     # the stack that reads a bad trade leaves the fight as one body: this fight and every other warzone the march judges in these passes (the trade is

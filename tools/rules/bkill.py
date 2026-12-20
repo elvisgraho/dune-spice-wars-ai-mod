@@ -74,6 +74,8 @@ LEAD_CONFIRM = 90  # s a new candidate must hold
 KEEP_K = 1.25      # a sitting leader is kept up to ETA_Q x this (crowned at <= ETA_Q; review: the rate steps every
                    # a rate step, an ETA around ETA_Q dropped and re-crowned the leader, war / truce each time)
 THREAT_LOG = 60    # s
+TRUCE_SIEGE_R = 150.0  # units: proximity to x's Main Base counting as an active siege (skip coalition PK_TRUCE)
+TRUCE_SIEGE_N = 3      # living combat armies of ours within TRUCE_SIEGE_R of x's Main Base -> skip PK_TRUCE
 
 
 def _routes_enabled(fb, b, cx):
@@ -772,6 +774,35 @@ def build_bkill_propose(cx, helpers):
     # we name too (a shared enemy now), the same reading as the stance (rules/pairs.py `aimod_pstance`)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, x, cur), offset='tr')
     fb.label('tr_go')
+    # Never propose a coalition truce to a faction whose Main Base we are actively striking (STRIKE != null with
+    # PHASE == 2 or CAMP_BASE[fac] == xbe) or physically sieging (>= TRUCE_SIEGE_N combat armies within TRUCE_SIEGE_R).
+    xbe = bks.camp_base(fb, b, cx, fac, x, 'tr_pr')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', xbe), offset='tr_pr')
+    xsk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(xbe))
+    fb.op('JNull', reg=xsk, offset='tr_nr')
+    xcb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAMP_BASE), fb.dyn(fac))
+    fb.op('JNull', reg=xcb, offset='tr_ph')
+    fb.op('JEq', a=b.cast(xcb, 'ent.Entity'), b=xbe, offset='tr')
+    fb.label('tr_ph')
+    xph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(xbe))
+    fb.op('JNull', reg=xph, offset='tr_nr')
+    xpi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=xpi, src=xph)
+    fb.op('JEq', a=xpi, b=b.const('i32', 2), offset='tr')
+    fb.label('tr_nr')
+    narr, nlen = _my_armies(fb, b, fac, 'tr_pr')
+    ni = fb.reg(cx.t('i32'))
+    ncnt = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ncnt, src=b.const('i32', 0))
+    nae = fb.reg(cx.t('ent.Entity'))
+    na = _army_loop(fb, b, narr, nlen, ni, 'tr_al', 'tr_pr', transported=False)
+    fb.op('JNotNull', reg=b.field(na, 'harvestComponent'), offset='tr_al')
+    fb.op('Mov', dst=nae, src=na)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', nae, xbe), b=b.const('f64', TRUCE_SIEGE_R), offset='tr_al')
+    fb.op('Incr', dst=ncnt)
+    fb.op('JSGte', a=ncnt, b=b.const('i32', TRUCE_SIEGE_N), offset='tr')
+    fb.op('JAlways', offset='tr_al')
+    fb.label('tr_pr')
     propose(fb, b, cx, fac, x, PK_TRUCE, t)
     fb.op('Mov', dst=pq, src=_pact_quote(fb, b, cx, None, fac, x, False))
     fb.op('JSLte', a=pq, b=b.const('f64', 0), offset='tr')

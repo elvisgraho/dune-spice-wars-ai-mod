@@ -3,7 +3,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.opsbrain.designate import post_land
-from rules.bkcamp.go import BC_KS_DA_K, BC_SOLO_HARD_MIN, _emit_da
+from rules.bkcamp.go import BC_KS_DA_FLOOR, BC_KS_DA_K, BC_SOLO_HARD_MIN, _emit_da
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B, _emit_gobasis, _emit_gomc_row
 from rules.bkill import LATE_HEG, LATE_KEEP
 from rules.focus import struct_amp_units
@@ -72,6 +72,11 @@ BC_KS_TRADE = MARCH_TRADE_BASE  # (thresholds.py: 0.6; also the march stack's ba
 BC_KS_BAD_T = 60     # s the trade reads bad before the go ends
 BC_KS_STALL = 60     # s: a strike whose base life has not dropped by BC_KS_DROP for this long is spent (the go re-arms in place)
 BC_KS_DROP = 0.001   # a life ratio drop that counts as damage (40 of 40000 hp)
+BC_KS_CLR_K = 1.25   # kitend skip: defenders cleared when Da <= BC_KS_DA_FLOOR * 1.25 (187.5k: virtually 0 defenders left)
+BC_KS_CLR_MN = 150000  # ... and surviving near-base power Mn >= 150k (or >= BC_KS_CLR_N live wave armies) keeps sieging
+BC_KS_CLR_N = 3      # ... minimum live wave armies to keep sieging an undefended base
+BC_KS_DOM_K = 1.15   # kitend skip: surviving near-base power Mn >= 1.15 * Da (and >= BC_KS_DOM_MN) dominates defenders
+BC_KS_DOM_MN = 200000  # ... minimum near-base power Mn for dominance skip
 BC_ANV_NL = 2        # anvil (Plan B): the strike window is open (Da under half its median for BC_WIN_T s: member.py) AND the leader keeps at
                      # most this many armies within its home radius. The window alone is not enough: killplan 132825 g1075 read Da 343k
                      # against a median 815k while `Larm` stayed 9 (a D reading dip, not an army away). A guess, no archive had a real absence
@@ -233,14 +238,14 @@ def _emit_kit_posts(fb, b, cx, fac, ld, be, st, t):
     return kit, sab, keta
 
 
-def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero):
+def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero, dda, mn, be_d):
     """Kit strike: the go ends on the measured trade instead of M / D (jumps `p_none` while the go goes on; ends in
     regroup through `p_set` once the trade has read bad BC_KS_BAD_T s). Wave armies gone = the most the coalition
     had in the campaign area this go (`bcspk`) minus those there now (members' `bcsw`, fresh); base life taken =
-    B's life ratio at the strike commit (`bcsh0`) minus now. Bad: BC_KS_LOST_MIN gone and more than BC_KS_TRADE per 1%.
+    B's life ratio at the strike commit (`bcsh0`) minus now. Bad: BC_KS_LOST_MIN gone and more than BC_KS_TRADE per 1%,
+    unless defenders are cleared with a surviving siege force or near-base power Mn still dominates Da.
     Nothing before the strike commit. Log `bcamp` act kitend; the go then re-arms in place (kit held or urgent) or regroups."""
     fb.label('ks_tr')
-    be_d = fb.dyn(be)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d), offset='p_none')
     h0v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_HP0), be_d)
     fb.op('JNull', reg=h0v, offset='p_none')
@@ -286,6 +291,25 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero):
     fb.label('ks_dp')
     fb.op('Mul', dst=q, a=dhp, b=b.const('f64', int(round(BC_KS_TRADE * 100))))
     fb.op('JSLte', a=lost, b=q, offset='ks_good')
+    # Do not abort a winning fight or an undefended-base siege (focus.py clears defenders before hitting the base, so
+    # early defender-fight losses leave dhp small): keep pounding & clear KS_BAD when defenders are wiped with a
+    # surviving siege force, or while near-base power Mn still dominates remaining defenders Da.
+    fb.op('Int', dst=k, ptr=cx.code.add_i32(int(round(BC_KS_DA_FLOOR * BC_KS_CLR_K))).value)
+    fb.op('ToSFloat', dst=q, src=k)
+    fb.op('JSGt', a=dda, b=q, offset='ks_dom')
+    fb.op('Int', dst=k, ptr=cx.code.add_i32(BC_KS_CLR_MN).value)
+    fb.op('ToSFloat', dst=q, src=k)
+    fb.op('JSGte', a=mn, b=q, offset='ks_good')
+    fb.op('Int', dst=k, ptr=cx.code.add_i32(BC_KS_CLR_N).value)
+    fb.op('ToSFloat', dst=q, src=k)
+    fb.op('JSGte', a=now, b=q, offset='ks_good')
+    fb.label('ks_dom')
+    fb.op('Int', dst=k, ptr=cx.code.add_i32(BC_KS_DOM_MN).value)
+    fb.op('ToSFloat', dst=q, src=k)
+    fb.op('JSLt', a=mn, b=q, offset='ks_chk')
+    fb.op('Mul', dst=q, a=dda, b=b.const('f64', float(BC_KS_DOM_K)))
+    fb.op('JSGte', a=mn, b=q, offset='ks_good')
+    fb.label('ks_chk')
     bv = b.call('haxe.ds.ObjectMap.get', bdm, be_d)
     fb.op('JNotNull', reg=bv, offset='ks_bt')
     b.call('haxe.ds.ObjectMap.set', bdm, be_d, fb.dyn(t))
@@ -344,14 +368,13 @@ def _emit_spent(fb, b, cx, helpers, fac, be, t, nph):
     fb.label('ss_ok')
 
 
-def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph):
-    """The go ends in regroup while a march fight of this base's campaign reads a bad trade (heal/retreat.py `_march_trade`: the
-    stack lost MARCH_TRADE_LOSS of its power, more than the enemy and the base's damage pay back; map `mbbad` faction -> the last pass
-    that read bad). Any member of the base's campaign, a stamp from this go (>= its go time) not older than MARCH_BAD_T s. Works before
-    and after the strike commit (the kit trade `kitend` counts only wave armies after the commit, and the strike's damage clock waits
-    out BC_KS_STALL): killplan 082449 left Fremen's stack in its fight 50 s while 15 armies became 5. Falls through otherwise. Log `bcamp`
-    act `kfbad` (the stamp's age)."""
-    be_d = fb.dyn(be)
+def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph, be_d):
+    """The go ends in regroup while a committed strike's march fight of this base's campaign reads a bad trade (heal/retreat.py
+    `_march_trade`: the stack lost MARCH_TRADE_LOSS of its power, more than the enemy and the base's damage pay back; map `mbbad`
+    faction -> the last pass that read bad). Requires active STRIKE on `be` so en-route waves before strike commit are never aborted
+    by `kfbad`. Any member of the base's campaign, a stamp from this go (>= its go time) not older than MARCH_BAD_T s. Falls through
+    otherwise. Log `bcamp` act `kfbad` (the stamp's age)."""
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d), offset='fb_ok')
     gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), be_d)
     fb.op('JNull', reg=gv, offset='fb_ok')
     gt, q, tq = (fb.reg(cx.t('f64')) for _ in range(3))
@@ -1079,7 +1102,7 @@ def _emit_phase(c):
     fb.op('JAlways', offset='p_set')
     fb.label('p2_ng')
     _emit_spent(fb, b, cx, helpers, fac, be, t, nph)  # a spent strike re-arms the go (below the time caps: they bound a go, not a campaign)
-    _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph)  # a stack whose fight trades badly regroups
+    _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph, be_d2)  # a committed strike whose fight trades badly regroups
     _emit_gobasis(fb, b, cx, helpers, fac, be, t, nph, kill_bar)  # a go on Mc keeps its bar until an army is sent (2 -> 1)
     # the go's time caps count from the stack's planned arrival on the ring (map `bcgdu`, go.py `kdue`: the go time + the longest member walk,
     # fixed at the first pass with a walk), as the strike's own clocks do: the march is not a wait (killplan 20261217-182854: the re-armed go
@@ -1127,7 +1150,7 @@ def _emit_phase(c):
     fb.op('JSGt', a=rlq, b=b.const('f64', BK_DR_LIVE), offset='p2r')
     fb.label('p2k')
     fb.op('Mov', dst=nph, src=ph)
-    _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero)  # the go ends on the trade: every path jumps
+    _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero, dda, mn, be_d2)  # the go ends on the trade: every path jumps
     fb.label('p3')  # regroup -> muster after BC_REGROUP
     fb.op('JSLt', a=el, b=b.const('f64', BC_REGROUP), offset='p_none')
     fb.op('Mov', dst=nph, src=b.const('i32', 1))

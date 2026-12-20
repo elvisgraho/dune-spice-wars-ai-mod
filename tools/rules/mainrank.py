@@ -49,6 +49,10 @@ ECON_MAIN_KINDS = (
 )
 MAINB_DIST_BONUS = 25         # ImpBase district progression / completion score bonus
 MAINB_MONUMENT_BONUS = 40     # ImpBase Main_Monument score bonus once >= 1 L2/L3 district is completed
+MAINB_FUSION_BONUS = 40       # Main_FusionPlant bonus when dfuel & net FuelCell < MAINB_FUSION_FC
+MAINB_FUSION_FC = 15          # net/free FuelCell below which Main_FusionPlant gets priority
+MAINB_INTEL_BONUS = 35        # Main_IntelAgency bonus when net Intel/day < MAINB_INTEL_MIN & core up / Base #2+
+MAINB_INTEL_MIN = 15          # net Intel/day below which Main_IntelAgency gets priority
 
 
 def cp_need():
@@ -154,6 +158,14 @@ def reach_days(fb, b, cx, fac, ks, dst):
             fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
             fb.op('JAlways', offset=done)
             fb.label(nx)
+        nfp = _uid('mrf')
+        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_FusionPlant'))), b=b.const('i32', 0), offset=nfp)
+        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=done)
+        fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_FUEL)),
+              b=b.const('f64', MAINB_FUSION_FC), offset=done)
+        fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
+        fb.op('JAlways', offset=done)
+        fb.label(nfp)
         fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset=done)
     thr = _cp_thr(fb, b, cx, need, need_d, fac)
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)), b=thr, offset=done)
@@ -241,6 +253,56 @@ def _emit_impbase_district_bonus(fb, b, cx, s, ks, res, domains):
     fb.op('JNotEq', a=tot, b=zi, offset=done)
     fb.label(add_b)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_DIST_BONUS))
+    fb.label(done)
+
+
+def _emit_intel_agency_bonus(fb, b, cx, s, ks, res):
+    """Add +MAINB_INTEL_BONUS to Main_IntelAgency when net Intel/day < MAINB_INTEL_MIN and either `s` is a 2nd+
+    main base or core Economy (Main_AdministrativeHall / Main_RecyclingVats*) and Main_Command are up."""
+    done, add_b, chk_mb, lp, ldone = (_uid('mi' + c) for c in ('d', 'a', 'c', 'l', 'e'))
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_IntelAgency'))), b=b.const('i32', 0), offset=done)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_INTEL)),
+          b=b.const('f64', MAINB_INTEL_MIN), offset=done)
+    mb0 = b.call('ent.Faction.get_mainBase', 1)
+    fb.op('JNull', reg=mb0, offset=chk_mb)
+    fb.op('JNotEq', a=s, b=mb0, offset=add_b)  # Base #2+: elevate Main_IntelAgency immediately
+    fb.label(chk_mb)
+    mbs = b.field(1, 'mainBases')
+    fb.op('JNull', reg=mbs, offset=done)
+    gkc = cx.fn('logic.Upgrades.getKindCount')
+    nref = fb.reg(cx.code.types[gkc.type.value].definition.args[2].value)
+    fb.op('Null', dst=nref)
+    has_ec, has_cm = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=has_ec, value=False)
+    fb.op('Bool', dst=has_cm, value=False)
+    mi, cnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    zi = b.const('i32', 0)
+    fb.op('Mov', dst=mi, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=mi, b=b.field(mbs, 'length'), offset=ldone)
+    ms = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, mi), 'ent.Structure')
+    fb.op('Incr', dst=mi)
+    fb.op('JNull', reg=ms, offset=lp)
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', ms), offset=lp)
+    mup = b.field(ms, 'upgrades')
+    fb.op('JNull', reg=mup, offset=lp)
+    ncm = _uid('mic')
+    fb.op('Call3', dst=cnt, fun=gkc.findex.value, arg0=mup, arg1=fb.string('Main_Command'), arg2=nref)
+    fb.op('JSLte', a=cnt, b=zi, offset=ncm)
+    fb.op('Bool', dst=has_cm, value=True)
+    fb.label(ncm)
+    for ek in ('Main_AdministrativeHall', 'Main_RecyclingVats', 'Main_RecyclingVats_Fremen'):
+        nek = _uid('mie')
+        fb.op('Call3', dst=cnt, fun=gkc.findex.value, arg0=mup, arg1=fb.string(ek), arg2=nref)
+        fb.op('JSLte', a=cnt, b=zi, offset=nek)
+        fb.op('Bool', dst=has_ec, value=True)
+        fb.label(nek)
+    fb.op('JAlways', offset=lp)
+    fb.label(ldone)
+    fb.op('JFalse', cond=has_ec, offset=done)
+    fb.op('JFalse', cond=has_cm, offset=done)
+    fb.label(add_b)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_INTEL_BONUS))
     fb.label(done)
 
 
@@ -367,6 +429,17 @@ def build_main_rank(cx, helpers, new_ids, inner):
             fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri_)), b=b.const('f64', qty_), offset='m_ncmd')
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
     fb.label('m_ncmd')
+
+    # Fusion Plant priority when dfuel & free FuelCell < MAINB_FUSION_FC (applies on any active Main Base)
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_FusionPlant'))), b=b.const('i32', 0), offset='m_nfp')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset='m_nfp')
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)),
+          b=b.const('f64', MAINB_FUSION_FC), offset='m_nfp')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_FUSION_BONUS))
+    fb.label('m_nfp')
+
+    # Early Intel Agency priority once core Econ + Command are up (or on Base #2+) while net Intel/day < MAINB_INTEL_MIN
+    _emit_intel_agency_bonus(fb, b, cx, s, ks, res)
 
     # ImpBase district completion & Main_Monument bonus
     _emit_impbase_district_bonus(fb, b, cx, s, ks, res, domains)
