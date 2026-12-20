@@ -73,18 +73,28 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
    A direct `D4X.exe` launch is not a valid test of patched boot files.
 6. For a data-pack release, run `testbed off`, then `install`.
 
-### What offline tests may check
+### Testing Policy (enforced by `tools/check_test_policy.py`)
 
-Offline checks guard correctness. Judge gameplay in live matches against a comparable baseline.
-For a documentation-only change, review the referenced code, links and diff. Editing parsed doctrine or
-gear tables counts as a behavior change.
+- **Do NOT add new `test_*.py` files for AI rules, strategies, heuristics, thresholds, or new emitted sections.**
+  Bytecode and section correctness across both boots (`hlboot.dat` & `hlbootdx.dat`) is verified automatically
+  by `tools/bcheck.py` and `tools/namecheck.py`.
+- **Live matches (`mod.cmd match`) are the ONLY judge of AI play.** Never write fake-engine / `campaign_probe`
+  simulations, mock unit/faction fixtures, or source-text/constant-pinning tests for AI behavior.
+- **Never benchmark against vanilla AI.** Evaluate play from first-principles Dune: Spice Wars mechanics
+  (`work/data.effective.cdb`) and optimal play.
+- **What tests ARE allowed:** Pure tooling/compiler/log-parser/harness infrastructure (`bcheck`, `bhash`,
+  `namecheck`, `logdata`, `combatreview`, `scenario_config`, etc.) and hard engine-safety /
+  `VANILLA_FACTIONS` isolation contracts. If an existing test blocks a better AI behavior, delete or fix
+  the test — never weaken the AI to satisfy a test.
+- **Enforced in code by `tools/check_test_policy.py`** (no boot, <1 s): blocks any new `test_*.py` importing
+  `campaign_probe`, importing `rules.*`, or reading `tools/rules/*.py` source text. For a documentation-only
+  change, review the referenced code, links and diff; editing parsed doctrine or gear tables counts as a
+  behavior change.
 
-- Check engine and data contracts, including valid emitted instructions, wrapper call counts on each
-  path, cleanup of claims and dead entities, and readable log rows. Keep a plain execution smoke for a
-  new section with no other coverage. Exercise error and cleanup paths when those contracts change.
-  An emitted `MakeEnum` must give exactly the construct's parameter count (bcheck rule `enum`, an error, never
-  baselined): a wrong count crashes D4X.exe at load, which no AI-behavior test would show.
-- **Argument types (bcheck rule `argtype`).** HashLink moves a call argument into the callee's slot as it is; it
+Bytecode invariants enforced automatically by `tools/bcheck.py`:
+- **Enum constructors (bcheck rule `enum`, never baselined):** An emitted `MakeEnum` must give exactly the
+  construct's parameter count; a wrong count crashes D4X.exe at load.
+- **Argument types (bcheck rule `argtype`):** HashLink moves a call argument into the callee's slot as it is; it
   converts nothing. A pointer argument must already have the parameter's layout: the same type, an obj of a
   subclass for a parent-class parameter, any vdynamic (obj, enum, fun, array, virtual, dynobj, Null<T>, Dyn) for a
   Dyn parameter (bytes, hl.Type, abstract and Ref need `ToDyn` first), a Virtual of the same field list for a
@@ -92,21 +102,6 @@ gear tables counts as a behavior change.
   or Null<T> parameter is not judged (no op shows what it holds). `B.call` converts to a Virtual parameter itself;
   a hand-written `fb.op('CallN', ...)` does not. Covers Call0-4, CallN, CallMethod / CallThis (callee found by proto
   index up the super chain) and CallClosure on a fun-typed register. Accepted like `unassigned` in the baseline.
-- Check tooling against malformed input, repeated events, missing data and session boundaries.
-  Keep fixtures independent of preferred targets, transient phase choices, tuned thresholds and exact prose.
-- For a decision with several valid answers, supply the choice as test input and check its consequences.
-  For example, a rejected attack must contribute no committed power. Which army tries next, or whether
-  to try again, belongs in live evaluation. Keep explicit player constraints and engine rules enforceable.
-- Ask of every new assertion: if a smarter AI chose differently here, would this fail? If yes, it steers; do not write
-  it. Assert invariants instead: the run reaches any legitimate exit (list every exit in the stop set), values stay
-  in range or in the offered set, a result is monotone in an input, claims and records are released, one call per
-  command, a row is readable. Do not pin the exit label, return branch, count of actions, chosen target, reserve,
-  threshold or formula output of a decision. A comment that says "no assertion on a number" does not make an
-  assertion on its consequence neutral. When a live match exposes a bad choice, the test for the fix covers the
-  contract it broke (a trap, a stale claim, an unreadable row), never the replacement choice.
-- Investigate a failure first. Fix a regression if the contract still applies. If a check encoded an
-  obsolete preference, replace that assertion with the invariant it was meant to protect and explain the
-  change. Retain independent coverage. A passing smoke test establishes execution only.
 
 Patch code by function name and expected instruction, never by a function ID shared between boot files.
 Both `hlboot.dat` and `hlbootdx.dat` must patch and re-parse. Keep CastleDB row order and IDs unchanged;
@@ -156,15 +151,17 @@ A pure refactor must produce byte-identical boot files. From `ai-mod/`, save a f
 ```powershell
 .venv\Scripts\python.exe tools\bhash.py --save work\refactor-before.json
 .venv\Scripts\python.exe tools\check_rule_size.py
+.venv\Scripts\python.exe tools\check_test_policy.py
 .venv\Scripts\python.exe tools\bhash.py --check work\refactor-before.json
 .venv\Scripts\python.exe tools\bcheck.py
 ```
 
 `bhash` fixes `PYTHONHASHSEED=0`, refuses to overwrite a baseline, and fails if either boot's hash or size changes.
 Tool regression tests run with `.venv\Scripts\python.exe -m unittest discover -s tools -p 'test_*.py'`.
-Smoke tests run each emitted rule section over plain engine fixtures and check only that it reaches its end
-(`tools/campaign_probe.py`, `tools/test_emitted_sections_run.py`). `$env:AIMOD_TEST_BOOT='hlbootdx.dat'` selects the
-DirectX boot for that targeted test module; the default is `hlboot.dat`.
+`tools/campaign_probe.py` and the existing allowlisted probe tests (`tools/test_emitted_sections_run.py`, etc.)
+are frozen legacy/contract checks — do NOT add new `campaign_probe` or per-section test files (enforced by
+`tools/check_test_policy.py`). `$env:AIMOD_TEST_BOOT='hlbootdx.dat'` selects the DirectX boot for that targeted
+test module; the default is `hlboot.dat`.
 Each probe build of a boot file holds about 1.1 GB (~4 s to parse, ~13 s to emit). Every test class that builds in
 `setUpClass` drops the build in `tearDownClass` (`tools/test_suite_memory.py` fails without that); one `discover` peaks
 at 2.2 GB and takes ~3 min per boot. Test classes on the default build share one build per process (`Probe.shared()`,

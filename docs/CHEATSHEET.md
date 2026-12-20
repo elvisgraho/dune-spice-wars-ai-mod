@@ -35,6 +35,7 @@ Close the game before `testbed on/off`, `install` and `uninstall`.
 | `build` / `install` | Build / install the AI mod data pack only (release; testbed must be off) |
 | `uninstall` | Remove everything we installed |
 | `.venv\Scripts\python.exe tools\bcheck.py` | Offline lint of the appended functions; must report 0 issues before a match (`--scenario wormtest` / `opzone`: with the scenario-gated rule) |
+| `.venv\Scripts\python.exe tools\check_test_policy.py` | Enforce Testing Policy (<1 s, no boot): blocks new `campaign_probe`, `rules.*`, and rule-source-reading tests |
 | `.venv\Scripts\python.exe tools\bhash.py` | Hashes of both built boot files; equal before / after = a pure refactor |
 | `find <regex>…` | Search game function names (`--strings` for text). Several patterns = OR |
 | `dec <name or id>… [--asm]` | Decompile a game function (or raw disassembly) |

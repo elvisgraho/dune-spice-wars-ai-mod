@@ -724,8 +724,11 @@ Scope of control and enforcement points:
 3. What information could this faction know? Which units can actually arrive and pay for the trip?
 4. What makes the plan continue, pause, resume, finish or release? What if the target vanishes?
 5. What proves the change worked? Name one outcome and a cost that could erase the gain.
-6. Which evidence is available? Separate source inspection, offline correctness, live coverage and
-   matched gameplay results. Record unobserved cases as inconclusive.
+6. Which evidence is available? Separate source inspection, offline correctness (`tools/bcheck.py`,
+   `tools/namecheck.py`), live coverage and matched gameplay results. Record unobserved cases as inconclusive.
+   Never add `campaign_probe` / mock-engine / rule-behavior unit tests (enforced by `tools/check_test_policy.py`),
+   and never benchmark against vanilla AI — evaluate play from first-principles Dune: Spice Wars mechanics
+   (`work/data.effective.cdb`) and optimal play in live matches (`mod.cmd match`).
 
 For example, evaluate a pressure fix by **enemy objectives completed and retained per game hour**,
 with losses and home territory as costs. Also report opportunities, launches and cancellations so

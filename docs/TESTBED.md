@@ -761,7 +761,11 @@ into a status that is not working. `rdev` act `cut` (rules/research.py): a rival
 `prog` the progress lost x100) or removed it from the queue (`hit` 2); `by` the patenting faction. tools/econjoin.py joins all of them.
 Live check line (`_live_misc_rows`): `research steering:` rsteer count by `why` and `pick`; the same function prints `cease fire:` (`cfire` by choice / why) and `toxic vapors:` (`opcast` op MToxicVapors per faction).
 
-## Benchmark (normal-resource and late-game, several seeds, rotated seating, baseline vs experimental)
+## Benchmark (normal-resource and late-game, several seeds, rotated seating, revision vs revision)
+
+> **Never benchmark against vanilla AI to judge AI quality.** Evaluate play from first-principles Dune: Spice Wars
+> mechanics (`work/data.effective.cdb`) and optimal play across matched live runs. `VANILLA_FACTIONS` (`--vanilla` /
+> `mixed` / `focal`) exists only to verify mixed-play isolation and compatibility, not as a quality bar.
 
 Use `tools/bench.py` for the matrix and paired summaries. `tools/benchmetrics.py LOG` reports a single match.
 The templates are `bench-normal`, `bench-late` and `bench-late-adv`. Each prep writes the same generated
@@ -850,9 +854,11 @@ It checks the emitted AI functions. A live run still needs the installed patches
 
 `python tools/namecheck.py [files]` is the 2-second check that loads no boot: it resolves every F405 name (ruff's star-import noise) against what the star imports really export and prints only names defined nowhere (a NameError at build time).
 
+`python tools/check_test_policy.py` (<1 s, no boot) enforces the Testing Policy: blocks any new `test_*.py` importing `campaign_probe`, importing `rules.*`, or reading `tools/rules/*.py` source text.
+
 A build is `boot.load` (crashlink parses ~13 MB of HashLink bytecode into ~1.1 GB of Python objects, ~8-12 s) plus `inject.apply` (~12-15 s) plus, for bcheck, the lint (~3 s). `boot.apply` (`testbed on`) adds `serialise` and a second parse of its output. Measured: bcheck of both boots 52 s (2 builds; `VANILLA_FACTIONS` its own process, 53 s), the suite ~80 s per boot, lifecycle 47 s.
 
-A check does each unique piece once. What a test may assert is fixed by README "What offline tests may check": a section's test reaches its exit and checks contracts, never which choice the AI makes.
+A check does each unique piece once. Offline testing rules are fixed by README "Testing Policy" and enforced by `tools/check_test_policy.py`: do NOT add new `test_*.py` files for AI rules, strategies, heuristics, thresholds, or new emitted sections — `bcheck.py` and `namecheck.py` verify bytecode/section validity across both boots, and live matches (`mod.cmd match`) are the only judge of AI play. Existing `campaign_probe` tests are frozen allowlisted legacy/contract checks.
 - The default build of the suite's boot is linted by `tools/test_bcheck.py` on `Probe.shared()` (the build every test module
   already shares). `bcheck.py` has no second build for it. `Probe` records `n0` / `n1` (the appended functions) and
   `built` (a copy of `FB.BUILT`: a later build rewrites the global), and builds with `FB.TRACK_SRC` because the baseline

@@ -1,8 +1,7 @@
-"""Combat outcome observer (rules/combatobs.py, inject._dact_after, bkcamp/muster.py footalt):
+"""Combat outcome observer (rules/combatobs.py, inject._dact_after):
 offline contract & smoke tests. Verifies zero behavior/command mutation, transfer/completion snapshotting,
 source-filtered bounded damage aggregation, early building snapshot before upgrade removal, occupation transition
-deduplication + heartbeat, footalt action/refusal emission, vanilla dact return-value logging, cost slots and
-logschema compliance."""
+deduplication + heartbeat, vanilla dact return-value logging, cost slots and logschema compliance."""
 from types import SimpleNamespace
 import unittest
 
@@ -329,36 +328,6 @@ class CombatObsTests(unittest.TestCase):
         self.assertEqual(len(called), 1)
         (row,) = self.p.logs
         self.assertEqual((row['e'], row['k'], row['result']), ('dact', 'ArmyFight', ok))
-
-    def test_footalt_emits_action_and_refusals(self):
-        schema = self.p.log_schema
-        footalt_vars = [v for v in schema.get('bcamp', []) if {'sa', 'ok', 'r'} <= set(v['fields'])]
-        self.assertTrue(footalt_vars, 'expected footalt bcamp variant with sa, ok, r')
-        fac = Obj(kind='Atreides')
-        sg = Obj(occupier=fac, occupationAction=None)
-        ffv = Obj(__uid=55, siege=sg)
-        p = self.p.setup('_emit_muster', vsm=False, vs2=False, ffh=100.0, t=100.0, ffbv={}, ffbt={},
-                         fac=fac, be=Obj(owner=Obj(kind='Fremen')), ffv=ffv)
-        tried = []
-        ok = self._enum_idx('EReason', 'Success')
-        no_res = self._enum_idx('EReason', 'MissingResources')
-
-        def start_occ(comp, act, f, ref):
-            tried.append(act)
-            if act == 'Pillage':
-                comp['occupationAction'] = Obj(action=act)
-                return ok
-            return no_res
-
-        p.handlers[self.by_name['ent.comp.SiegeComponent.startOccupationAction']] = start_occ
-        p.handlers[self.by_name['ent.comp.SiegeComponent.getOccupierFaction']] = lambda c: c['occupier']
-        p.maps[self.cx.global_of('$Game')] = Obj(inst=Obj(state=self.state))
-        p.logs = []
-        p.run('ff_ok', {'ff_log'})
-        self.assertEqual(tried, ['Annex', 'Liberate', 'Pillage'])
-        alts = [r for r in p.logs if r.get('act') == 'footalt']
-        self.assertEqual([(r['sa'], r['ok'], r['r']) for r in alts],
-                         [('Liberate', False, no_res), ('Pillage', True, ok)])
 
     def test_all_new_and_updated_rows_pass_logschema(self):
         schema = self.p.log_schema

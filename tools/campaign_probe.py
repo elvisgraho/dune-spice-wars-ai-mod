@@ -1,4 +1,12 @@
-"""Execute bounded sections of emitted campaign bytecode with explicit engine fixtures."""
+"""Execute bounded sections of emitted campaign bytecode with explicit engine fixtures.
+
+WARNING — DO NOT WRITE NEW TESTS AGAINST `campaign_probe.py`.
+This harness is frozen for a small allowlisted set of legacy/contract checks only.
+Adding any new `test_*.py` file that imports `campaign_probe` is forbidden by the
+repository Testing Policy (CLAUDE.md, ai-mod/README.md) and fails `tools/check_test_policy.py`.
+Bytecode/section validity across both boots is checked automatically by `tools/bcheck.py`
+and `tools/namecheck.py`; live matches (`mod.cmd match`) are the ONLY judge of AI play.
+"""
 import contextlib
 import copy
 import math
@@ -403,6 +411,18 @@ class Probe:
             return args[0].get('hegemonyData', {'_hegemony': True})
         if name.endswith('HegemonyData.getValue'):  # (hd, source id, modifier ref): the data row's amount, like the engine's own lookup
             return self.hegemony_amount(args[1])
+        if name.endswith('Unit.canUndeploy'):
+            return bool(args[0].get('canUndeploy', False)) if hasattr(args[0], 'get') else False
+        if name.endswith('Unit.tryUndeploy'):
+            return True
+        if name.endswith('get_attackRange'):
+            return float(args[0].get('attackRange', 10.0)) if hasattr(args[0], 'get') else 10.0
+        if name.endswith('getCachedResProd'):
+            return float(args[0].get('resProd', {}).get(args[1], 0.0)) if hasattr(args[0], 'get') else 0.0
+        if name.endswith('getCachedResNetProd'):
+            return float(args[0].get('resNet', {}).get(args[1], 0.0)) if hasattr(args[0], 'get') else 0.0
+        if name.endswith('ent.Faction.getResource'):
+            return float(args[0].get('res', {}).get(args[1], 0.0)) if hasattr(args[0], 'get') else 0.0
         raise AssertionError(f'unsupported call {name} (function {fid}, emitted by {self.built.get(fid, (None,))[0]}) {args}')
 
     def run(self, start, stops, limit=40000, before_op=None):
@@ -474,7 +494,7 @@ class Probe:
                 elif field == 'lifeLostInCombat':
                     r[d['dst']] = obj.get(field, 0.0)
                 else:
-                    r[d['dst']] = obj.get(field)
+                    r[d['dst']] = obj.get(field) if hasattr(obj, 'get') else None
             elif name == 'DynGet':
                 r[d['dst']] = r[d['obj']].get(self.code.strings.value[d['field']])
             elif name == 'ToInt':
