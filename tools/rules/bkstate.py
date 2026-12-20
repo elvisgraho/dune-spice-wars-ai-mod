@@ -8,7 +8,6 @@ level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by c
 `_bk_target`) are not campaign state; only the two the campaign and the ops brain read are named here (PLAN_LEVEL,
 PLAN_ETA). The victory observation / decision maps are named below."""
 from rules.common import _age, _global_map, _log_ev, _map_val, _ratio, _state, _throttle, _uid
-from rules.armyclaims import _bk_target
 from rules.thresholds import BC_M_R, BC_PRESS_LATE, CLAIM_TTL, CONTEST_SPD, DEF_FC_T, DEF_GATE, DEN_FRESH, LOCAL, RES_AUTHORITY
 
 # ---- per base B: the shared phase

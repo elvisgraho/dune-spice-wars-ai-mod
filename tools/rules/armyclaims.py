@@ -2,6 +2,7 @@
 pick and rally reads (_claimed, _rallying, _campaign_owned, _pick_filter), and the faction's own campaign target
 (_bk_target, _bk_partner, _bk_split). Split out of common.py (rule size limit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules import bkstate as bks
 
 
 def _bk_partner(fb, b, cx, fac, e, yes):
@@ -93,7 +94,6 @@ def _claimed(fb, b, cx, a, prio, t, held, free):
     """Jump to `held` if army a is held by an emergency owner (_emerg_held), is a protected marcher (bkstate `march_member`) and
     prio is under P_RAZE, holds a live claim above register prio at time t, or an equal one owned by a mission (map
     bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`."""
-    from rules import bkstate as bks  # bkstate imports this module
     u = _uid('cl')
     cp, ct = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=cp, src=b.const('f64', EMERG_P))  # an emergency owner's hold outranks every claim and ask
@@ -127,49 +127,41 @@ def _claimed(fb, b, cx, a, prio, t, held, free):
     return cp
 
 
+def _read_bk_target(fb, b, cx, fac, map_key, no):
+    """Read a victory target faction from `map_key` when `fac`'s `PLAN_LEVEL` is >= 1 and the target is non-null and not
+    `fac`, else jump to `no`."""
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=lv, offset=no)
+    li = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=li, src=lv)
+    fb.op('JSLt', a=li, b=b.const('i32', 1), offset=no)
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, map_key), fb.dyn(fac))
+    fb.op('JNull', reg=tv, offset=no)
+    ld = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=ld, src=b.cast(tv, 'ent.Faction'))
+    fb.op('JNull', reg=ld, offset=no)
+    fb.op('JEq', a=ld, b=fac, offset=no)
+    return ld
+
+
 def _bk_target(fb, b, cx, fac, no):
     """The faction's own campaign target (docs/AI-POLICY.md "Campaign target"): the enemy faction register when fac's level is
     >= 1 (disrupt / intervene), else jump to `no`. The target is fac's victory decision (rules/victory.py: map `vtgt`
     faction -> the leader its response is about), never a State-wide reading, so another faction's decision cannot move
     it. A deny, accelerate or lead response is level 0, so a label alone never makes the leader a target. Map `bkv`
     faction -> level (the projection of the response). The exact base is bkstate.camp_base (map `bcb`)."""
-    from rules import bkstate as bks  # bkstate imports this module
-    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(fac))
-    fb.op('JNull', reg=lv, offset=no)
-    li = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=li, src=lv)
-    fb.op('JSLt', a=li, b=b.const('i32', 1), offset=no)
-    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
-    fb.op('JNull', reg=tv, offset=no)
-    ld = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=ld, src=b.cast(tv, 'ent.Faction'))
-    fb.op('JNull', reg=ld, offset=no)
-    fb.op('JEq', a=ld, b=fac, offset=no)
-    return ld
+    return _read_bk_target(fb, b, cx, fac, bks.V_TGT, no)
 
 
 def _bk_target2(fb, b, cx, fac, no):
     """The faction's SECOND racer (map `vtg2`, rules/victory.py; docs/AI-POLICY.md "Two racers"): the other racer that is not our
     `_bk_target`, while our level is >= 1; else jump to `no`. A war / village-denial target only: the base campaign never reads it."""
-    from rules import bkstate as bks  # bkstate imports this module
-    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(fac))
-    fb.op('JNull', reg=lv, offset=no)
-    li = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=li, src=lv)
-    fb.op('JSLt', a=li, b=b.const('i32', 1), offset=no)
-    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT2), fb.dyn(fac))
-    fb.op('JNull', reg=tv, offset=no)
-    ld = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=ld, src=b.cast(tv, 'ent.Faction'))
-    fb.op('JNull', reg=ld, offset=no)
-    fb.op('JEq', a=ld, b=fac, offset=no)
-    return ld
+    return _read_bk_target(fb, b, cx, fac, bks.V_TGT2, no)
 
 
 def _rallying(fb, b, cx, a, t, yes, no):
     """Jump to `yes` if army a holds a live rally claim (P_RALLY: walking to a rally point) at time t, else to `no`. A protected
     marcher (bkstate `march_member`) never reads as rallying."""
-    from rules import bkstate as bks  # bkstate imports this module
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(a))
     fb.op('JNull', reg=pv, offset=no)
     tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkt'), fb.dyn(a))
@@ -189,7 +181,6 @@ def _capture_record(fb, b, cx, a, yes):
     refused claim), else fall through. Its claim is P_RALLY like a rally walker's, but it is the capture's pack, not a gatherer: a rule
     that takes rally walkers for its own task (the hunt's contest) must not take it (match 153731: Atreides' contest of its own Sadram, V 0,
     took 5 of the 13 armies of the Eyno foothold capture at g6010; the power test then failed, `footx` why 5, and the capture never ran)."""
-    from rules import bkstate as bks  # bkstate imports this module
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a)), offset=yes)
 
 
@@ -198,7 +189,6 @@ def _campaign_owned(fb, b, cx, a, t, yes, no):
     bkstate.CLAIMED: muster, ring march, strike, direct raze; each pass renews it every BC_T s) within CLAIM_TTL s. The one
     definition of "a ring / raze army is the campaign's until its go ends": a rule that moves armies on its own account
     (rally, vanilla micro's Reposition, the fight retreat's Resupply) reads this instead of adding its own exception."""
-    from rules import bkstate as bks  # bkstate imports this module
     cv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CLAIMED), fb.dyn(a))
     fb.op('JNull', reg=cv, offset=no)
     ct = fb.reg(cx.t('f64'))
