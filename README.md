@@ -26,7 +26,7 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [TESTBED.md](docs/TESTBED.md): scenarios, unattended matches and log/export formats.
 - [REVERSING.md](docs/REVERSING.md): verified engine facts, hook points and function identities.
 - [AI-POLICY.md](docs/AI-POLICY.md) explains decision ownership, current behavior and known limits.
-- [AI-IMPROVEMENT-PLAN.md](docs/AI-IMPROVEMENT-PLAN.md): remaining unbuilt items (post-measurement caching, deferred debt-disband cost, refactor guardrails).
+- [AI-IMPROVEMENT-PLAN.md](docs/AI-IMPROVEMENT-PLAN.md) covers measured caching, deferred debt-disband cost and experiment guardrails.
 - [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
 - [STRATEGY-FEEDBACK.md](docs/STRATEGY-FEEDBACK.md): remaining unbuilt review joins, sparse instrumentation, and post-pilot win model.
 - [COMBAT-FEEDBACK.md](docs/COMBAT-FEEDBACK.md): remaining unbuilt survivor wake-up (outcome review, engine events, opening observer, and combat fixes are built).

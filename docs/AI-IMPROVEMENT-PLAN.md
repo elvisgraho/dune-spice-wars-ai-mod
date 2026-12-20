@@ -18,6 +18,7 @@ Only pursue if insolvency-driven defensive disbands recur after live checks of t
 
 Supplementing [README refactor checks](../README.md#code-structure-and-refactor-checks):
 
-- Move one domain concern at a time with explicit imports (reducing wildcard imports of `rules.common` and removing the lazy dependency from `common.py` to council policy as callers migrate). Split candidate observation, evaluation, and dispatch in existing packages as those areas change while preserving diagnostic module names.
+- Move one domain concern at a time with explicit imports (convert wildcard imports of `rules.common` as files change, rather than mass rewrites). Split candidate observation, evaluation, and dispatch in existing packages as those areas change while preserving diagnostic module names.
+
 - Document ownership beside each new shared map (writer, key, perspective, validity, and release path). Prefer an existing owner and a short-lived result. Extract Python emitters before adding runtime calls, and check combined frame depth when a runtime split is required.
 - Record one hypothesis, competing explanation, metric, and harm to watch in [strategyexp.py](../tools/strategyexp.py), citing archives and verdicts. Mark unexercised cases inconclusive and use a focused scenario. Revert an isolated behavior change when observed cost outweighs benefit while keeping useful diagnostics.
