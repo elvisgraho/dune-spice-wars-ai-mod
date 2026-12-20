@@ -14,7 +14,7 @@ order, every BK_T s per faction, and share their state through global maps (rule
    - Governor: rules/council.py `cnfin` (holder countdown, next election or charter hold), map `bkdg`;
    Each faction keeps its real days to the nearest enabled finish (`bkd`, clamped at 0, the deadline) and its route
    (`bkrt`); the padded ETA for ratios `bke` is the minimum of the old leader inputs (CHOAM only from a clear top holder:
-   CHOAM_MIN while nobody else is at CHOAM_RIVAL) + 1 day (several factions past the win line, possible in a testbed match
+   CHOAM_MIN, or CHOAM_EARLY_MIN with finish <= CHOAM_EARLY_D, while nobody else is at CHOAM_RIVAL) + 1 day (several factions past the win line, possible in a testbed match
    that never ends, read as a tie, not one leader). The two never mix: ratios use `bke`, deadlines `bkd`. Late gate: anyone
    at >= LATE_HEG hegemony, a governor, a CHOAM threat or a real finish within IMMINENT_D days. Log `bthreat` (f, h, r,
    c%, gov days or -1, eta; d real days, rt route) per X per THREAT_LOG s. The nearest real finish with or without a
@@ -56,8 +56,10 @@ from rules.councilobj import gov_finish
 from rules.hegfinish import emit_heg_finish
 
 # H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K: rules/bkstate.py (the stance and the truce read the same band)
-CHOAM_MIN = 0.38   # user: one faction above ~38% CHOAM ... (the coalition's clear top holder)
-CHOAM_RIVAL = 0.30  # ... while nobody else is close
+CHOAM_MIN = 0.38       # user: one faction above ~38% CHOAM ... (the coalition's clear top holder)
+CHOAM_EARLY_MIN = 0.32  # early CHOAM threat: top holder at >= 32% with finish <= CHOAM_EARLY_D days
+CHOAM_EARLY_D = 55.0   # days: finish horizon for early CHOAM threat detection
+CHOAM_RIVAL = 0.25     # ... while nobody else is close (blocking rival threshold)
 ETA_Q = 80         # days: a leader's ETA at most this
 LEAD_RATIO = 0.7   # a new leader's ETA <= this x the next best (crabs: a close race forms no coalition)
 SWITCH_RATIO = 0.6  # another faction replaces the sitting leader only at <= this x its ETA
@@ -286,7 +288,10 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=rd, src=d)
     fb.op('Mov', dst=rr, src=fb.string('choam'))
     fb.label('ce_r')
-    fb.op('JSLt', a=c, b=_ratio(fb, b, CHOAM_MIN), offset='ce_d')
+    fb.op('JSGte', a=c, b=_ratio(fb, b, CHOAM_MIN), offset='ce_q')
+    fb.op('JSLt', a=c, b=_ratio(fb, b, CHOAM_EARLY_MIN), offset='ce_d')
+    fb.op('JSGt', a=d, b=b.const('f64', CHOAM_EARLY_D), offset='ce_d')
+    fb.label('ce_q')
     fb.op('JSLt', a=c, b=cm1, offset='ce_d')
     fb.op('JSGte', a=cm2, b=_ratio(fb, b, CHOAM_RIVAL), offset='ce_d')
     fb.op('Bool', dst=late, value=True)

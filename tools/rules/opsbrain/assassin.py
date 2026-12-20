@@ -23,6 +23,8 @@ Rows (sparse: on change, never a heartbeat):
          now. With the stock and the upkeep the funding runway is readable.
   `opinv` f, v, nc, by: an Investigate order finished on village v: nc cells destroyed (0 = the engine's
          "InvestigationFailed"), by = the owner of the first one.
+  `opinvr` f, v, n, oid: a soft-locked Investigate(v) order in Action (no live unit executing InvestigateVillage for
+         >= INV_STUCK_T s, or 0 units) was cancelled so vanilla checkInvestigateVillages re-dispatches it at once.
   `opcsf` f, n, drop: the Cell Search candidate filter dropped `drop` of `n` villages (below).
 
 Cell Search candidate filter (the defect of match 20261217-103134: Harkonnen searched village 864 twice, 20 s apart):
@@ -40,6 +42,7 @@ from rules.opsbrain.asnrace import emit_race
 
 ASN_BANDS = 5   # `opatk` prog rows: one per fifth of the cap (progress / Const.valueCache[492])
 CSF_LOG = 30    # s: `opcsf` period per faction
+INV_STUCK_T = 5 # s: grace window before cancelling an Investigate(v) order in Action with no unit doing InvestigateVillage
 
 
 def _wrap(cx, name):
@@ -387,8 +390,147 @@ def build_cell_filter(cx, helpers, new_ids):
     return 1
 
 
+def build_cell_zone_fix(cx, new_ids):
+    """CellSearch stale `args.zone` fix in `Spying.tryLaunchOperation`: vanilla allocates one `args` object (`zone == null`),
+    loops `faction.zones` calling `canUseAbilityOn('CellSearch', args)` (where `$HAbility.initDefaultArgs` permanently writes
+    `args.zone = first_village.get_zone()`), then after `cellSearch` + `pickMapWeight` writes only `args.struct = picked`
+    without clearing `args.zone`. `AbilityManager.getApplyTarget` reads `args.zone` (apply.need == 0), hitting the first
+    village forever. Clearing `args.zone = null` whenever `args.struct != null` lets `initDefaultArgs` derive `args.zone`
+    from `args.struct.get_zone()`. Gated via `gate_site`: vanilla factions keep vanilla's call."""
+    orig, args, fb, _ = _wrap(cx, 'logic.faction.AbilityManager.useAbilityOn')
+    caller = cx.fn('logic.ai.Spying.tryLaunchOperation')
+    cs_id = cx.fn('logic.ai.$HScoring.cellSearch').findex.value
+    ua_id = orig.findex.value
+    cs_hits = [i for i, op in enumerate(caller.ops) if op.op.startswith('Call') and op.df.get('fun') is not None
+               and op.df['fun'].value == cs_id]
+    if len(cs_hits) != 1:
+        raise ValueError(f'cell-search-zone: expected 1 cellSearch call in tryLaunchOperation, found {len(cs_hits)}')
+    ua_i = next((i for i in range(cs_hits[0] + 1, len(caller.ops))
+                 if caller.ops[i].op.startswith('Call') and caller.ops[i].df.get('fun') is not None
+                 and caller.ops[i].df['fun'].value == ua_id), None)
+    if ua_i is None or ua_i - cs_hits[0] >= 80:
+        raise ValueError(f'cell-search-zone: CellSearch useAbilityOn site not found after cellSearch op {cs_hits[0]}')
+    vt = cx.code.types[args[2]].definition
+    flds = {fld.name.resolve(cx.code): (idx, fld.type.value) for idx, fld in enumerate(vt.fields)}
+    struct_i, struct_t = flds['struct']
+    zone_i, zone_t = flds['zone']
+    res = fb.reg(fb.ret)
+    guard = fb.try_()
+    fb.op('JNull', reg=2, offset='end')
+    st = fb.reg(struct_t)
+    fb.op('Field', dst=st, obj=2, field=struct_i)
+    fb.op('JNull', reg=st, offset='end')
+    zn = fb.reg(zone_t)
+    fb.op('Null', dst=zn)
+    fb.op('SetField', obj=2, field=zone_i, src=zn)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('CallN', dst=res, fun=ua_id, args=list(range(len(args))))
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    gate_site(cx, caller.ops[ua_i], w, new_ids, 0, ('owner',))  # rules/vgate.py: AbilityManager.owner -> ent.Faction
+    return 1
+
+
+def build_inv_recover(cx, helpers, new_ids):
+    """Defense-in-depth soft-locked `Investigate(v)` recovery: wraps `Spying.regularUpdate`'s `checkInvestigateVillages`
+    call (gated via `gate_site`). Vanilla `checkEngageOrder` only promotes `Investigate(v)` to `phase == ACTION (5)` once
+    its unit is already executing `InvestigateVillage`; once in `ACTION`, `checkActionOrder` never re-issues the action and
+    `checkOrderTerminations` never cancels it if interrupted (worm flee, fight, micro). Any `Investigate(v)` order in
+    `ACTION` with 0 units, or with no live unit running `InvestigateVillage` for >= INV_STUCK_T s, is stopped with Cancel
+    right before `checkInvestigateVillages` runs so vanilla immediately re-dispatches the nearest free unit."""
+    orig, args, fb, b = _wrap(cx, 'logic.ai.Spying.checkInvestigateVillages')
+    inv_i = _enum_index(cx, 'logic.ai.AIOrderType', 'Investigate')
+    reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
+    void = fb.reg(fb.ret)
+    guard = fb.try_()
+    cancel = fb.reg(reason)
+    fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
+    fb.op('JNull', reg=0, offset='end')
+    fac = b.field(0, 'f')
+    fb.op('JNull', reg=fac, offset='end')
+    ctrl = b.field(0, 'controller')
+    fb.op('JNull', reg=ctrl, offset='end')
+    aio = b.field(ctrl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset='end')
+    ords = b.field(aio, 'orders')
+    fb.op('JNull', reg=ords, offset='end')
+    now = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    mp = _global_map(fb, b, cx, 'invst')
+    k, j, ix, nu = (fb.reg(cx.t('i32')) for _ in range(4))
+    ok = fb.reg(cx.t('bool'))
+    ft0, age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=k, src=b.field(ords, 'length'))
+    b.loop_head('ir_o')
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='end')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', 'ir_o')
+    ot = b.field(o, 'type')
+    fb.op('JNull', reg=ot, offset='ir_o')
+    fb.op('EnumIndex', dst=ix, value=ot)
+    fb.op('JNotEq', a=ix, b=b.const('i32', inv_i), offset='ir_o')
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='ir_o')
+    fb.op('Bool', dst=ok, value=False)
+    fb.op('Mov', dst=nu, src=b.const('i32', 0))
+    ou = b.field(o, 'units')
+    fb.op('JNull', reg=ou, offset='ir_chk')
+    fb.op('Mov', dst=nu, src=b.field(ou, 'length'))
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    b.loop_head('ir_u')
+    fb.op('JSGte', a=j, b=nu, offset='ir_chk')
+    u = b.as_a(b.call('hl.types.ArrayObj.getDyn', ou, j), 'ent.Entity', 'ir_un')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', u), offset='ir_un')
+    ak = b.call('ent.Entity.getCurrentActionKind', u)
+    fb.op('JNull', reg=ak, offset='ir_un')
+    fb.op('JNotEq', a=b.call('String.__compare', ak, fb.dyn(fb.string('InvestigateVillage'))),
+          b=b.const('i32', 0), offset='ir_un')
+    fb.op('Bool', dst=ok, value=True)
+    fb.op('JAlways', offset='ir_chk')
+    fb.label('ir_un')
+    fb.op('Incr', dst=j)
+    fb.op('JAlways', offset='ir_u')
+    fb.label('ir_chk')
+    od = fb.dyn(o)
+    fb.op('JFalse', cond=ok, offset='ir_bad')
+    b.call('haxe.ds.ObjectMap.remove', mp, od)
+    fb.op('JAlways', offset='ir_o')
+    fb.label('ir_bad')
+    fb.op('JSLte', a=nu, b=b.const('i32', 0), offset='ir_stop')
+    fv = b.call('haxe.ds.ObjectMap.get', mp, od)
+    fb.op('JNotNull', reg=fv, offset='ir_age')
+    b.call('haxe.ds.ObjectMap.set', mp, od, fb.dyn(now))
+    fb.op('JAlways', offset='ir_o')
+    fb.label('ir_age')
+    fb.op('SafeCast', dst=ft0, src=fv)
+    fb.op('Sub', dst=age, a=now, b=ft0)
+    fb.op('JSLt', a=age, b=b.const('f64', INV_STUCK_T), offset='ir_o')
+    fb.label('ir_stop')
+    b.call('haxe.ds.ObjectMap.remove', mp, od)
+    st = fb.reg(cx.t('ent.Structure'))
+    fb.op('EnumField', dst=st, value=ot, construct=inv_i, field=0)
+    b.call('logic.ai.AIOrder.stop', o, cancel)
+    _log_ev(fb, b, cx, helpers, 'opinvr', [('f', fb.get(fac, 'kind')), ('v', st),
+                                           ('n', fb.dyn(nu)), ('oid', fb.get(o, '__uid'))])
+    fb.op('JAlways', offset='ir_o')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('CallN', dst=void, fun=orig.findex.value, args=list(range(len(args))))  # vanilla, outside any trap
+    fb.op('Ret', ret=void)
+    w = fb.build()
+    new_ids.add(w)
+    caller = cx.fn('logic.ai.Spying.regularUpdate')
+    sites = [op for op in caller.ops if op.op.startswith('Call') and op.df.get('fun') is not None
+             and op.df['fun'].value == orig.findex.value]
+    if len(sites) != 1:
+        raise ValueError(f'investigate-recover: expected 1 checkInvestigateVillages call in regularUpdate, found {len(sites)}')
+    gate_site(cx, sites[0], w, new_ids, 0, ('f',))  # rules/vgate.py: vanilla factions skip recovery
+    return 1
+
+
 def build_assassin_rows(cx, helpers, new_ids):
-    """The assassination observation wrappers and the Cell Search candidate filter (module doc)."""
+    """The assassination observation wrappers, Cell Search fixes, and Investigate soft-lock recovery (module doc)."""
     return {'assassin-update': build_asn_update(cx, helpers, new_ids),
             'assassin-start': build_asn_start(cx, helpers, new_ids),
             'assassin-cancel': build_asn_end(cx, helpers, new_ids, 'logic.faction.SpyManager.doCancelAssassination',
@@ -396,4 +538,6 @@ def build_assassin_rows(cx, helpers, new_ids):
             'assassin-done': build_asn_end(cx, helpers, new_ids, 'logic.faction.SpyManager.assassinationDone', 'done', False),
             'assassin-target': build_asn_target(cx, helpers, new_ids),
             'assassin-investigate': build_asn_investigate(cx, helpers, new_ids),
-            'cell-search-filter': build_cell_filter(cx, helpers, new_ids)}
+            'cell-search-zone': build_cell_zone_fix(cx, new_ids),
+            'cell-search-filter': build_cell_filter(cx, helpers, new_ids),
+            'investigate-recover': build_inv_recover(cx, helpers, new_ids)}

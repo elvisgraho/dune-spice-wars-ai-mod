@@ -115,6 +115,8 @@ GROW_CORRINO_CORE = (12, 13, 14)   # Corrino econ snowball: SolidMaterials -> Ad
 GROW_CORRINO_LATE = (15, 16, 1)    # Corrino macro follow-up after CAP (Main_Command / DefenseSystems): DiplomaticSpying, SpyingLogistic, OutpostLogistics (Main_Monument)
 RR_P_CORRINO_CORE = 47             # ahead of T3 military (35/41), passive (44), cap (42); yields to defend (100) / active campaign (50)
 RR_P_CORRINO_LATE = 41.5           # yields to CAP (42: Main_Command + DefenseSystems), still ahead of T3 military (41/35) & CHOAM (30)
+RR_P_CAP_CAPPED = 52               # stage-0 Command Post unlock while CP-capped (cpf < CP_SHORT): beats voluntary campaign (50) & Corrino core (47), yields to urgent finite-deadline campaign (55) & defend (100)
+RR_P_CAMPAIGN_URG = 55             # non-voluntary campaign (`pro=0`) with finite REAL_ETA deadline: beats capped CP unlock (52), yields to defend (100)
 OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap', 'choam')   # every owner (bit 1 << index in the `req` mask)
 CAMPAIGN, GROW, PASSIVE, DEFEND, CAP, CHOAM = OWNERS
 CHOAM_TECHS = ('StructuredWarehouses', 'CHOAMManipulation')   # CHOAM Support and Corrino's CHOAM Manipulation (GridexPlane / Main_ChoamBranch kept unpenalized: +0.8 Spice rate at 0 extra shares)
@@ -430,7 +432,8 @@ def _defend_request(fb, b, cx, fac, now):
 def _cap_request(fb, b, cx, fac, now, res):
     """The cap owner: while the faction's free Command Points are below CP_SHORT (rules/army.py: its army is at its cap and
     no unit fits) it asks for more CP, the Military T1 slot (Command Post: +5 CP and the building's +10; Atreides'
-    Post-Trauma Reintegration, Ecaz' Martial Perfectionism, Vernius' Guild Collaboration) at RR_P_CAP, then (after
+    Post-Trauma Reintegration, Ecaz' Martial Perfectionism, Vernius' Guild Collaboration) at RR_P_CAP_CAPPED (52, above
+    voluntary campaign 50 and Corrino core 47, below urgent finite-deadline campaign 55 and defend 100), then (after
     stage 0 Command Post when capped, or even before CP-capped so Main Base still has free slots) if the faction rolled
     a FuelCell doctrine (`dfuel[fac]` set) with net FuelCell production below CAP_FUEL_MIN and its `Main_FusionPlant`
     unlock (`KEYS[11]`: DefenseSystems / IndustrialScavenging / InspiringStandart; skipped for factions with none like
@@ -467,7 +470,7 @@ def _cap_request(fb, b, cx, fac, now, res):
         fb.op('JFalse', cond=capped, offset=nxt1)
         fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t1)), offset=nxt1)   # source not yet researched
         fb.op('Mov', dst=kr, src=b.const('f64', CAP_STAGES[0]))
-        fb.op('Mov', dst=pr, src=b.const('f64', RR_P_CAP))
+        fb.op('Mov', dst=pr, src=b.const('f64', RR_P_CAP_CAPPED))
         fb.op('JAlways', offset=post)
         fb.label(nxt1)
         f_cands = candidates(name, KEYS[CAP_FUEL_KEY])
@@ -545,6 +548,7 @@ def _campaign_request(fb, b, cx, fac, now, gain, res):
     _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), ld, dl_ok, dst=days)
     fb.op('JSGte', a=days, b=b.const('f64', ETA_MAX), offset=dl_ok)
     kd = _map_val(fb, b, cx, _global_map(fb, b, cx, VK_RAW), fac, dl_ok)  # rules/victory.py: the kill days it needs now
+    fb.op('Mov', dst=pri, src=b.const('f64', RR_P_CAMPAIGN_URG))
     fb.op('SDiv', dst=kd, a=kd, b=_ratio(fb, b, gain))
     fb.op('Sub', dst=dl, a=days, b=kd)
     fb.op('Mul', dst=dl, a=dl, b=b.const('f64', DAY))

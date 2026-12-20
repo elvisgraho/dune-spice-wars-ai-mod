@@ -19,7 +19,8 @@ AGENT_CATS = {
     'Harkonnen': ['IField', 'IChoam', 'ISpaceGuild', 'ICounterIntel'],
     'Smugglers': ['ISpaceGuild', 'IChoam', 'IField', 'ICounterIntel'],
     'Fremen': ['IField', 'ISpaceGuild', 'IChoam', 'ICounterIntel'],
-    'Corrino': ['IChoam', 'ISpaceGuild'], 'Ecaz': ['ISpaceGuild', 'ICounterIntel'],
+    'Corrino': ['IChoam', 'ISpaceGuild', 'ICounterIntel'],
+    'Ecaz': ['ISpaceGuild', 'ICounterIntel'],
     'Vernius': ['ISpaceGuild', 'ICounterIntel'],
 }  # ICounterIntel last: every faction sat at level 0 there (match 00:25), Atreides needed 7 Cell Searches in 10 min
 

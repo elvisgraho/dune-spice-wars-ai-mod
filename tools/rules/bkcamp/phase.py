@@ -21,6 +21,8 @@ BC_EVEN_SOLO = 1.05  # solo BC_MUSTER_MAX fallback bar on Da (keeps timeout solo
 BC_SOLO_RATIO = 1.05 # pp <= po x this: no meaningful coalition partner force posted (solo campaign)
 BC_POT_SOLO = 1.25   # solo attrition -> muster bar on Da (coalition keeps BC_POT = 1.65)
 BC_KILL_SOLO = 1.15  # solo muster -> go bar on Da (coalition keeps BC_KILL = 1.5)
+BC_POT_SOLO_MAT = 1.05   # CP-mature solo attrition -> muster bar on Da (matches BC_EVEN_SOLO; breaks Phase-0 deadlock at maxed CP)
+BC_KILL_SOLO_MAT = 1.00  # CP-mature solo muster -> go bar on Da
 BC_POT_SOLO_URG = 0.85  # solo urgent / late attrition -> muster bar on Da
 BC_KILL_SOLO_URG = 0.8  # solo urgent / late muster -> go bar on Da
 BC_SOLO_GUN_BASE = 480000.0  # solo base gun floor before siege_k scaling (at 100% HP, x sqrt(hp))
@@ -634,9 +636,20 @@ def _emit_phase(c):
     fb.op('JSLt', a=pmo, b=thr, offset='sf_cm')
     fb.op('Bool', dst=cp_mat, value=True)
     fb.label('sf_cm')
-    # effective solo gun floor: CP-mature uses hard min + 0.75 * pmo staging floor; else siege_k-scaled floor (>= hard min)
+    # effective solo gun floor: CP-mature uses hard min + 0.75 * pmo staging floor and caps non-urgent kpot/kkill at
+    # BC_POT_SOLO_MAT / BC_KILL_SOLO_MAT (x sqrt(hp)); else siege_k-scaled floor (>= hard min)
     fb.op('Mul', dst=q, a=b.const('f64', BC_SOLO_HARD_MIN), b=bsc)
     fb.op('JFalse', cond=cp_mat, offset='sf_sk')
+    fb.op('Mul', dst=thr, a=b.const('f64', float(BC_POT_SOLO_MAT)), b=bsc)
+    fb.op('JSLte', a=kpot, b=thr, offset='sf_mp')
+    fb.op('Mov', dst=kpot, src=thr)
+    fb.op('Mul', dst=pot_bar, a=dda, b=kpot)
+    fb.label('sf_mp')
+    fb.op('Mul', dst=thr, a=b.const('f64', float(BC_KILL_SOLO_MAT)), b=bsc)
+    fb.op('JSLte', a=kkill, b=thr, offset='sf_mk')
+    fb.op('Mov', dst=kkill, src=thr)
+    fb.op('Mul', dst=kill_bar, a=dda, b=kkill)
+    fb.label('sf_mk')
     fb.op('Mov', dst=flr_p, src=q)
     fb.op('Mul', dst=flr_k, a=pmo, b=f_rk)
     fb.op('JSGte', a=flr_k, b=q, offset='sf_ap')

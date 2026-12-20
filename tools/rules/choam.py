@@ -56,6 +56,7 @@ from rules.chstake import (
 CH_BASE_SAVE_T = 2700  # s (Day 90): pause voluntary `stake` buying while countAllMainBases() < get_mainBaseMax()
 CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
 CH_STAKE_FLOOR = 1000  # min (sol - sres - lot_cost) kept after voluntary `stake` buy (prevents draining into solgate)
+CH_BLOCK_D = 55.0      # days: max chfin of a CHOAM-route target to enter incremental `block` mode
 
 
 def choam_finish(fb, b, cx, fac, dst, missing):
@@ -175,9 +176,10 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('JSGte', a=tgt, b=c_route, offset=nr)
     fb.op('Mov', dst=tgt, src=c_route)
     fb.label(nr)
-    # ---- the block: the faction's victory target is a CHOAM-route leader with a real finish (chfin under CH_NONE) that the other
-    # holders do not hold off yet (chblk: the shares they still need); buying them ourselves removes them from the pool the
-    # leader can only draw from. Only when the whole block fits the free Solari and the price ceiling (a half block is no block)
+    # ---- the block: the faction's victory target is a CHOAM-route leader with a real finish within CH_BLOCK_D days that
+    # the other holders do not hold off yet (chblk > 0: the shares they still need); buying them incrementally removes them
+    # from the pool the leader can only draw from, gated per lot by CH_BLOCK_PX and the normal lot budget (CH_BLOCK_COST
+    # `chblc` stays full-block so victory.py still decides military intervene/disrupt vs passive deny).
     nbk = _uid('chnbk')
     fb.op('JNotEq', a=bid, b=zi, offset=nbk)
     ldr = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(x)), 'ent.Faction')
@@ -186,24 +188,26 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     lrt = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(ldr))
     fb.op('JNull', reg=lrt, offset=nbk)
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(lrt, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=nbk)
-    dl, bkn, bkc, bpx = fb.reg(f64), fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    dl, bkn, bpx = fb.reg(f64), fb.reg(f64), fb.reg(f64)
     _map_val(fb, b, cx, _global_map(fb, b, cx, CH_FINISH), ldr, nbk, dst=dl)
-    fb.op('JSGte', a=dl, b=b.const('f64', CH_NONE), offset=nbk)
+    fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_D), offset=nbk)
     _map_val(fb, b, cx, _global_map(fb, b, cx, CH_BLOCK), ldr, nbk, dst=bkn)
+    fb.op('JSLte', a=bkn, b=zero, offset=nbk)
     fb.op('JSGte', a=bkn, b=lot_f, offset='chbkl')
     fb.op('Mov', dst=bkn, src=lot_f)  # less than a lot short: one lot is the least a purchase can be
     fb.label('chbkl')
-    fb.op('SDiv', dst=bpx, a=bkn, b=tot)
+    fb.op('SDiv', dst=bpx, a=lot_f, b=tot)
     fb.op('Mul', dst=bpx, a=bpx, b=c_imp)
     fb.op('Add', dst=bpx, a=bpx, b=one)
-    fb.op('Mul', dst=bpx, a=bpx, b=qb)  # the block's average price per share
+    fb.op('Mul', dst=bpx, a=bpx, b=qb)  # one lot's average price per share (per-lot gate, not full-block lump sum)
     fb.op('JSGt', a=bpx, b=b.const('f64', CH_BLOCK_PX), offset=nbk)
-    fb.op('Mul', dst=bkc, a=bpx, b=bkn)
-    fb.op('JSGt', a=bkc, b=free, offset=nbk)
+    fb.op('Add', dst=bkn, a=bkn, b=b.const('f64', 0.01))  # guard float rounding when bkn == lot_f
     fb.op('Add', dst=bkn, a=bkn, b=s)
     fb.op('SDiv', dst=bkn, a=bkn, b=tot)  # the stake that holds the block
-    fb.op('JSLte', a=bkn, b=tgt, offset=nbk)
+    bkt = _uid('chbkt')
+    fb.op('JSLte', a=bkn, b=tgt, offset=bkt)
     fb.op('Mov', dst=tgt, src=bkn)
+    fb.label(bkt)
     fb.op('Mov', dst=ceil, src=b.const('f64', CH_BLOCK_PX))
     fb.op('Mov', dst=mode, src=fb.string('block'))
     fb.label(nbk)
@@ -221,18 +225,27 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(wrt, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=wnc)
     fb.op('JAlways', offset=wasn)
     fb.label(wnc)
-    nkit, akit = _uid('chwk'), _uid('chwa')
-    bks.plan_level_below(fb, b, cx, x, 2, nkit)  # Defense Breaches kit only for level-2 base-kill (`intervene`), not level-1 `disrupt`
-    # voluntary campaign in idle Phase 0 without fresh KIT_WANT: don't hold CH_WAR_KIT_SOL against a cheap CHOAM bonus
-    bks.plan_voluntary(fb, b, cx, x, akit)
-    wbe = bks.camp_base(fb, b, cx, x, wl, nkit)
+    # voluntary campaign still in idle Phase 0 (PHASE == 0 or null): waive CH_WAR_CP_SOL (CH_STAKE_FLOOR still protects
+    # army/Base #2 Solari) and skip CH_WAR_KIT_SOL unless KIT_WANT is fresh
+    vol_p0 = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=vol_p0, value=False)
+    vp_d, vp_ph = _uid('chvp'), _uid('chvph')
+    wbe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=wbe)
+    bks.plan_voluntary(fb, b, cx, x, vp_d)
+    fb.op('Mov', dst=wbe, src=bks.camp_base(fb, b, cx, x, wl, vp_ph))
     wph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(wbe))
-    wph_n = _uid('chwp')
-    fb.op('JNull', reg=wph, offset=wph_n)
+    fb.op('JNull', reg=wph, offset=vp_ph)
     wphi = fb.reg(i32)
     fb.op('SafeCast', dst=wphi, src=wph)
-    fb.op('JSGte', a=wphi, b=b.const('i32', 1), offset=akit)
-    fb.label(wph_n)
+    fb.op('JSGte', a=wphi, b=b.const('i32', 1), offset=vp_d)
+    fb.label(vp_ph)
+    fb.op('Bool', dst=vol_p0, value=True)
+    fb.label(vp_d)
+    nkit, akit = _uid('chwk'), _uid('chwa')
+    bks.plan_level_below(fb, b, cx, x, 2, nkit)  # Defense Breaches kit only for level-2 base-kill (`intervene`), not level-1 `disrupt`
+    fb.op('JFalse', cond=vol_p0, offset=akit)
+    fb.op('JNull', reg=wbe, offset=nkit)
     wkv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_WANT), fb.dyn(wbe))
     fb.op('JNull', reg=wkv, offset=nkit)
     wkt = fb.reg(f64)
@@ -243,9 +256,13 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('Mov', dst=wr, src=b.const('f64', CH_WAR_KIT_SOL))
     fb.label(nkit)
     wcp = fb.reg(f64)
+    fb.op('Mov', dst=wcp, src=zero)
+    ncp = _uid('chwcp')
+    fb.op('JTrue', cond=vol_p0, offset=ncp)
     fb.op('Mov', dst=wcp, src=b.call('ent.Faction.getCachedResProd', x, b.const('i32', RES_CP)))
     fb.op('Mul', dst=wcp, a=wcp, b=b.const('f64', CH_WAR_CP_SOL))
     fb.op('Add', dst=wr, a=wr, b=wcp)
+    fb.label(ncp)
     wd, wdn = fb.reg(f64), _uid('chwd')
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), wl, wdn, dst=wd)  # days to the leader's finish (absent: none)
     fb.op('JSGte', a=wd, b=b.const('f64', bks.ETA_MAX), offset=wdn)

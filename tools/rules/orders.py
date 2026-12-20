@@ -34,6 +34,7 @@ from rules.vgate import gate_site, vanilla_gate
 from rules.tasks import _pay_row, _release_owner
 
 MILITARY_T = 1     # AIOrderType Military
+PREPARATION = 2    # AIOrder.phase: 0 Paused, 1 Waiting/Planning (async pathfinders in flight -> never unlink), 2 Preparation, 3 Regroup, 4 Engage, 5 Action
 KEEP_MIN = 4       # order-keep: only orders of at least this many armies ...
 KEEP_SHARE = 4     # ... losing at most 1 / this of them (a 3-army Annex down to 2 is re-sized by vanilla's relaunch)
 BKEEP_T = 30       # s: siege keep: a target whose last besieger of ours died keeps the order this long for a new one
@@ -342,7 +343,9 @@ def _build_steal_cancel(cx, helpers, new_ids):
     # at most 1 / KEEP_SHARE of them to the completing order gives up the shared armies and goes on, instead of the whole order
     # cancelled for one shared army (match 140258: Harkonnen's 13-army Annex of Tuoin walked 83 s, `ocan` sh 1 by a Defense of 4)
     fb.op('JSLt', a=byid, b=b.const('i32', 0), offset='orig')
-    fb.op('JSGte', a=b.field(0, 'phase'), b=b.const('i32', ACTION), offset='orig')
+    scph = b.field(0, 'phase')
+    fb.op('JSLt', a=scph, b=b.const('i32', PREPARATION), offset='orig')  # ph < 2 (Planning/Paused): async pathfinders still hold pre-unlink units
+    fb.op('JSGte', a=scph, b=b.const('i32', ACTION), offset='orig')
     kn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kn, src=b.field(u0, 'length'))
     fb.op('JSLt', a=kn, b=b.const('i32', KEEP_MIN), offset='orig')
@@ -456,10 +459,11 @@ def build_order_keep(cx, helpers, new_ids):
                                           ('ci', fb.dyn(nci)), ('db', fb.dyn(odb))])
     fb.op('JAlways', offset='lg')
     fb.label('lgd')
-    # keep: our Military order before Action with armies left
+    # keep: our Military order after Planning and before Action with armies left
     ix = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ix, value=b.field(0, 'type'))
     fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY_T), offset='orig')
+    fb.op('JSLt', a=ph, b=b.const('i32', PREPARATION), offset='orig')  # ph < 2 (Planning/Paused): async pathfinders still hold pre-unlink units
     fb.op('JSGte', a=ph, b=b.const('i32', ACTION), offset='orig')
     left = fb.reg(cx.t('i32'))
     fb.op('Sub', dst=left, a=n0, b=inn)
@@ -526,6 +530,7 @@ def build_take_keep(cx, helpers, new_ids):
     fb.op('JAlways', offset='milq')
     fb.label('lite')
     lph = b.field(0, 'phase')
+    fb.op('JSLt', a=lph, b=b.const('i32', PREPARATION), offset='orig')  # ph < 2 (Planning/Paused): async pathfinders still hold pre-unlink units
     fb.op('JSGte', a=lph, b=b.const('i32', ACTION), offset='orig')
     lou = b.field(0, 'units')
     fb.op('JNull', reg=lou, offset='orig')
@@ -541,6 +546,7 @@ def build_take_keep(cx, helpers, new_ids):
     fb.label('milq')
     fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY_T), offset='orig')
     ph = b.field(0, 'phase')
+    fb.op('JSLt', a=ph, b=b.const('i32', PREPARATION), offset='orig')  # ph < 2 (Planning/Paused): async pathfinders still hold pre-unlink units
     fb.op('JSGte', a=ph, b=b.const('i32', ACTION), offset='orig')
     ou = b.field(0, 'units')
     fb.op('JNull', reg=ou, offset='orig')
