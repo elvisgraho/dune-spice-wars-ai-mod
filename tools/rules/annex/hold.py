@@ -10,10 +10,15 @@ frees Authority production for the dearer one). Both hooks are emitted into valu
 - `focus_yields`: `goalhold` (rules/goals.py) keeps the best candidate while it is the target of a capture goal; for the
   faction's own focus (record rev 0, rules/annex/focus.py) it does not when the target is far, so `aswap` walks the top 3
   to an affordable one. An external goal (rev above 0) is its owner's and keeps its hold.
+- `denial_hold`: keeps the best candidate while `bkstate.denial_need` is fresh, the best is the leader's own village
+  (`_bk_target`), its missing Authority is under `DEN_HOLD_GAP` of its cost, and the shortfall comes in within
+  `DEN_SAVE_FRAC` of the leader's finish estimate at net production (no swap to a cheaper neutral).
 Rows `ayield` (f, why ring / focus, tgt the dearer village, to the affordable one (ring), c its cost, eta s to afford it, au
 stock) once per ASCORE_T per faction."""
 from rules.common import *  # noqa: F401,F403
-from rules.common import _annex_cost, _global_map, _ratio, _uid
+from rules.common import _annex_cost, _global_map, _map_val, _ratio, _uid
+from rules.armyclaims import _bk_target
+from rules import bkstate as bks
 
 
 def authority_eta(fb, b, cx, fac, cost):
@@ -86,3 +91,30 @@ def focus_yields(fb, b, cx, fac, best, yes):
     fb.op('JAlways', offset=yes)
     fb.label(no)
     return eta
+
+
+def denial_hold(fb, b, cx, fac, best, miss, zi, zero, stand):
+    """Jump to `stand` when the denial hold keeps `best` (bkstate `denial_need`: our foothold capture is bound by Authority
+    and the base is out of our reach): `best` is the leader's own village, unaffordable by under DEN_HOLD_GAP of its cost,
+    and the missing Authority comes in within DEN_SAVE_FRAC of the days to the leader's finish at our production (no swap
+    to a cheaper neutral: its capture takes 600 Hegemony off the leader and puts it on us; the swap spent it elsewhere).
+    Falls through otherwise. Uses the caller's existing zero registers `zi` (i32 0) and `zero` (f64 0)."""
+    dnl = _uid('dnh')
+    fb.op('JNull', reg=miss, offset=dnl)
+    fb.op('JSLte', a=b.field(miss, 'length'), b=zi, offset=dnl)
+    bks.denial_need(fb, b, cx, fac, dnl)
+    dnb = _bk_target(fb, b, cx, fac, dnl)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', best), b=dnb, offset=dnl)
+    dnq, dnc, dnp, dnd = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('DynGet', dst=dnq, obj=b.call('hl.types.ArrayObj.getDyn', miss, zi), field=cx.s('qty'))
+    fb.op('Mul', dst=dnc, a=_annex_cost(fb, b, cx, b.cast(fb.dyn(best), 'ent.Structure'), fac), b=_ratio(fb, b, DEN_HOLD_GAP))
+    fb.op('JSGt', a=dnq, b=dnc, offset=dnl)
+    fb.op('Mov', dst=dnp, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JSLte', a=dnp, b=zero, offset=dnl)
+    fb.op('Mov', dst=dnd, src=b.const('f64', bks.ETA_MAX))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), dnb, dnl + 'e', dst=dnd)
+    fb.label(dnl + 'e')
+    fb.op('SDiv', dst=dnq, a=dnq, b=dnp)
+    fb.op('Mul', dst=dnd, a=dnd, b=b.const('f64', DEN_SAVE_FRAC))
+    fb.op('JSLte', a=dnq, b=dnd, offset=stand)
+    fb.label(dnl)

@@ -5,8 +5,7 @@ Scoring owns the candidate list, registers and enclosing trap.
 """
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
-from rules import bkstate as bks
-from rules.annex.hold import focus_yields, ring_yields
+from rules.annex.hold import denial_hold, focus_yields, ring_yields
 from rules.annex.rivalpa import rival_race
 from rules.annex.swapgate import swap_waits
 from rules.annex.pick import drop_unaffordable, wake_gauge
@@ -1151,29 +1150,9 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
                                                ('c', _annex_cost(fb, b, cx, b.cast(fb.dyn(t1), 'ent.Structure'), fac)), ('eta', gy_eta),
                                                ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
         fb.label('af1g')
-    # denial hold (bkstate `denial_need`: our foothold capture is bound by Authority and the base is out of our reach): the
-    # best is the leader's own village, unaffordable by under DEN_HOLD_GAP of its cost, and the missing Authority comes in
-    # within DEN_SAVE_FRAC of the days to the leader's finish at our production: it stands like the pressed village (no
-    # swap to a cheaper neutral). Its capture takes 600 Hegemony off the leader and puts it on us; the swap spent it elsewhere
-    dnl = _uid('dnh')
-    fb.op('JNull', reg=miss1, offset=dnl)
-    fb.op('JSLte', a=b.field(miss1, 'length'), b=zi, offset=dnl)
-    bks.denial_need(fb, b, cx, fac, dnl)
-    dnb = _bk_target(fb, b, cx, fac, dnl)
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', t1), b=dnb, offset=dnl)
-    dnq, dnc, dnp, dnd = (fb.reg(cx.t('f64')) for _ in range(4))
-    fb.op('DynGet', dst=dnq, obj=b.call('hl.types.ArrayObj.getDyn', miss1, zi), field=cx.s('qty'))
-    fb.op('Mul', dst=dnc, a=_annex_cost(fb, b, cx, b.cast(fb.dyn(t1), 'ent.Structure'), fac), b=_ratio(fb, b, DEN_HOLD_GAP))
-    fb.op('JSGt', a=dnq, b=dnc, offset=dnl)
-    fb.op('Mov', dst=dnp, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
-    fb.op('JSLte', a=dnp, b=zero, offset=dnl)
-    fb.op('Mov', dst=dnd, src=b.const('f64', bks.ETA_MAX))
-    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), dnb, dnl + 'e', dst=dnd)
-    fb.label(dnl + 'e')
-    fb.op('SDiv', dst=dnq, a=dnq, b=dnp)
-    fb.op('Mul', dst=dnd, a=dnd, b=b.const('f64', DEN_SAVE_FRAC))
-    fb.op('JSLte', a=dnq, b=dnd, offset='an_lgb0')
-    fb.label(dnl)
+    # denial hold (rules/annex/hold.py): the leader's village stands while its shortfall comes in within DEN_SAVE_FRAC of
+    # the leader's finish estimate
+    denial_hold(fb, b, cx, fac, t1, miss1, zi, zero, 'an_lgb0')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', aswt, fb.dyn(fac)), offset='aswt_ok')
     b.call('haxe.ds.ObjectMap.set', aswt, fb.dyn(fac), fb.dyn(now))
     fb.label('aswt_ok')
