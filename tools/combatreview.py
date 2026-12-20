@@ -20,7 +20,7 @@ import matchoutcome
 import scorecard
 import strategypush
 
-VERSION = 4
+VERSION = 5
 
 SIEGE_ACTIONS = frozenset({'Annex', 'Liberate', 'Pillage', 'Raze', 'PillageSietch', 'Dismantle'})
 MAIN_BASE_KINDS = frozenset({
@@ -2299,6 +2299,156 @@ def _is_successful_opening(op):
     return False
 
 
+def _attempt_released_n(att):
+    """Return known release count for a tracked order attempt, or None when release data is absent/unsupported."""
+    if not isinstance(att, dict):
+        return None
+    if att.get('path') != 'order' or att.get('oid') is None:
+        return None
+    if 'release' not in att:
+        return None
+    rel = att['release']
+    if rel is None:
+        return 0
+    if isinstance(rel, dict):
+        return _int(rel.get('released_n'))
+    return None
+
+
+def _attempt_contested(att):
+    """Return observed opposition state for an attempt, or None when neither sfire nor occ observed it."""
+    if not isinstance(att, dict):
+        return None
+    sfire = att.get('sfire')
+    if not isinstance(sfire, dict):
+        return None
+    val = sfire.get('contested')
+    if not isinstance(val, bool):
+        return None
+    if sfire.get('missing') and not val and not att.get('occ_states'):
+        return None
+    return val
+
+
+def _best_cancel_attempt(atts):
+    ord_atts = [a for a in (atts or ()) if isinstance(a, dict) and a.get('path') == 'order' and a.get('oid') is not None]
+    cancels = [a for a in ord_atts if a.get('outcome') == 'Cancel']
+    if not cancels:
+        return None
+    return max(cancels, key=lambda a: (
+        1 if (a.get('release') and a.get('stop_rc') == 'sinc') else 0,
+        (a.get('sfire') or {}).get('max_pr') or -1,
+        1 if a.get('reached_action') else 0,
+    ))
+
+
+def _incident_metrics_from_opening(op, inc=None):
+    """Recover incident comparison metrics from its opening record (leaving unsupported metrics None)."""
+    if not isinstance(op, dict):
+        return {}
+    atts = op.get('attempts') or []
+    m = op.get('measures') or {}
+    kind = inc.get('incident_kind') if isinstance(inc, dict) else None
+    ids = (inc.get('ids') or {}) if isinstance(inc, dict) else {}
+
+    oid = ids.get('oid')
+    if oid is not None:
+        att = next((a for a in atts if isinstance(a, dict) and a.get('path') == 'order' and a.get('oid') == oid), None)
+        if att is None:
+            return {}
+        return {
+            'max_pr': (att.get('sfire') or {}).get('max_pr'),
+            'n_end': att.get('n_end'),
+            'contested': _attempt_contested(att),
+            'released_n': _attempt_released_n(att),
+            'max_dn': (att.get('sfire') or {}).get('max_dn'),
+        }
+
+    if kind in (
+        'release_then_sinc_retreat',
+        'diplomatic_truce_cancel',
+        'sinc_retreat_with_unknown_building_outcome',
+        'sinc_retreat_hostile',
+        'hostile_owner_changed_cancel',
+        'hostile_siege_cancel',
+    ):
+        att = _best_cancel_attempt(atts)
+        if att is None:
+            return {}
+        return {
+            'max_pr': (att.get('sfire') or {}).get('max_pr'),
+            'n_end': att.get('n_end'),
+            'contested': _attempt_contested(att),
+            'released_n': _attempt_released_n(att),
+            'max_dn': (att.get('sfire') or {}).get('max_dn'),
+        }
+
+    if kind == 'fallback_action_omitted' or (kind is None and m.get('fallback_action_omitted')):
+        return {'max_pr': None, 'n_end': None, 'contested': None, 'released_n': None, 'max_dn': None}
+
+    if kind == 'capture_cut_short_by_deadline' or (kind is None and m.get('cut_short_before_transfer')):
+        ord_atts = [a for a in atts if isinstance(a, dict) and a.get('path') == 'order' and a.get('oid') is not None]
+        open_ord = next((a for a in ord_atts if a.get('outcome') == 'open'), ord_atts[0] if ord_atts else None)
+        if open_ord is not None:
+            cont = _attempt_contested(open_ord)
+            rel_n = _attempt_released_n(open_ord)
+            max_dn = (open_ord.get('sfire') or {}).get('max_dn')
+        else:
+            cont = (
+                True if m.get('contested_observed') is True
+                else (False if m.get('contested_observed') is False and m.get('sfire_samples') else None)
+            )
+            rel_n = None
+            max_dn = None
+        return {
+            'max_pr': m.get('max_pr'),
+            'n_end': None,
+            'contested': cont,
+            'released_n': rel_n,
+            'max_dn': max_dn,
+        }
+
+    if kind == 'rejected_hostile_launch':
+        aid = ids.get('aid')
+        r0 = next(
+            (a for a in atts if isinstance(a, dict) and a.get('stage') == 'rejected_launch'
+             and (aid is None or a.get('aid') == aid)),
+            None,
+        )
+        if r0 is None:
+            r0 = next((a for a in atts if isinstance(a, dict) and a.get('stage') == 'rejected_launch'), None)
+        return {'max_pr': None, 'n_end': r0.get('n_start') if r0 else None, 'contested': None, 'released_n': None, 'max_dn': None}
+
+    if kind == 'selector_refusal_bottleneck':
+        return {'max_pr': None, 'n_end': None, 'contested': None, 'released_n': None, 'max_dn': None}
+
+    if kind == 'target_survived_after_attack':
+        return {'max_pr': None, 'n_end': m.get('attackers_count'), 'contested': None, 'released_n': None, 'max_dn': None}
+
+    if kind == 'building_outcome_unknown':
+        return {'max_pr': None, 'n_end': m.get('attacker_count'), 'contested': None, 'released_n': None, 'max_dn': None}
+
+    if kind is None:
+        att = _best_cancel_attempt(atts)
+        if att is not None:
+            return {
+                'max_pr': (att.get('sfire') or {}).get('max_pr'),
+                'n_end': att.get('n_end'),
+                'contested': _attempt_contested(att),
+                'released_n': _attempt_released_n(att),
+                'max_dn': (att.get('sfire') or {}).get('max_dn'),
+            }
+        r0 = next((a for a in atts if isinstance(a, dict) and a.get('stage') == 'rejected_launch'), None)
+        if r0 is not None:
+            return {'max_pr': None, 'n_end': r0.get('n_start'), 'contested': None, 'released_n': None, 'max_dn': None}
+        if op.get('outcome_class') == 'unit_fight':
+            return {'max_pr': None, 'n_end': m.get('attackers_count'), 'contested': None, 'released_n': None, 'max_dn': None}
+        if op.get('outcome_class') == 'building':
+            return {'max_pr': None, 'n_end': m.get('attacker_count'), 'contested': None, 'released_n': None, 'max_dn': None}
+
+    return {}
+
+
 def _incident_from_opening(op, all_openings):
     """Evaluate one opening for a supported consequential incident (returns None if routine / unsupported)."""
     oc = op['outcome_class']
@@ -2308,17 +2458,14 @@ def _incident_from_opening(op, all_openings):
     start_o = op['starting_owner']
     is_hostile = start_o not in (None, actor)
 
+    def _with_metrics(inc):
+        inc['_metrics'] = _incident_metrics_from_opening(op, inc)
+        return inc
+
     # 1. Hostile Annex/Liberate order cancelled after progress or via sinc / truce / release-then-sinc
     if oc in ('annex', 'liberate') and (is_hostile or op['opening_type'] == 'annex_changed_owner') and not _is_successful_opening(op):
-        ord_atts = [a for a in atts if a['path'] == 'order' and a.get('oid') is not None]
-        cancels = [a for a in ord_atts if a.get('outcome') == 'Cancel']
-        if cancels:
-            # Pick the most informative cancelled attempt (highest progress, never raw log count)
-            best_c = max(cancels, key=lambda a: (
-                1 if (a.get('release') and a.get('stop_rc') == 'sinc') else 0,
-                (a.get('sfire') or {}).get('max_pr') or -1,
-                1 if a.get('reached_action') else 0,
-            ))
+        best_c = _best_cancel_attempt(atts)
+        if best_c is not None:
             pr = (best_c.get('sfire') or {}).get('max_pr')
             ocause = best_c.get('observed_cause') or {}
             rel = best_c.get('release')
@@ -2408,7 +2555,7 @@ def _incident_from_opening(op, all_openings):
                 cost['elapsed_s'] = best_c['elapsed_s']
 
             src_lines = _lines(op['source_lines'], *(b['source_lines'] for b in linked_bldg))
-            return {
+            return _with_metrics({
                 'incident_kind': kind,
                 'priority': priority,
                 'archive_hash': op['archive_hash'],
@@ -2434,15 +2581,11 @@ def _incident_from_opening(op, all_openings):
                 'uncertainty': uncertainty,
                 'what_would_disprove': disprove,
                 'source_lines': src_lines,
-                '_metrics': {
-                    'max_pr': pr, 'n_end': best_c.get('n_end'), 'contested': (best_c.get('sfire') or {}).get('contested'),
-                    'released_n': rel['released_n'] if rel else 0, 'max_dn': (best_c.get('sfire') or {}).get('max_dn'),
-                },
-            }
+            })
 
         # Campaign fallback omitted or cut short before transfer
         if m.get('fallback_action_omitted'):
-            return {
+            return _with_metrics({
                 'incident_kind': 'fallback_action_omitted',
                 'priority': (50, 0),
                 'archive_hash': op['archive_hash'], 'session': op['session'], 'faction': actor,
@@ -2457,11 +2600,10 @@ def _incident_from_opening(op, all_openings):
                 'uncertainty': 'Cannot attribute the fallback to Liberate vs Pillage without the action field.',
                 'what_would_disprove': 'Explicit siege completion event naming the action.',
                 'source_lines': op['source_lines'],
-                '_metrics': {'max_pr': None, 'n_end': None, 'contested': None, 'released_n': 0, 'max_dn': None},
-            }
+            })
 
         if m.get('cut_short_before_transfer'):
-            return {
+            return _with_metrics({
                 'incident_kind': 'capture_cut_short_by_deadline',
                 'priority': (55, 0),
                 'archive_hash': op['archive_hash'], 'session': op['session'], 'faction': actor,
@@ -2476,13 +2618,12 @@ def _incident_from_opening(op, all_openings):
                 'uncertainty': 'Earlier occupation benefit or interrupted transfer cannot be observed after cut.',
                 'what_would_disprove': 'Observed ownership transfer before the match ended.',
                 'source_lines': op['source_lines'],
-                '_metrics': {'max_pr': m.get('max_pr'), 'n_end': None, 'contested': m.get('contested_observed'), 'released_n': 0, 'max_dn': None},
-            }
+            })
 
         # Rejected launch on hostile target
         if any(a.get('stage') == 'rejected_launch' for a in atts):
             r0 = next(a for a in atts if a.get('stage') == 'rejected_launch')
-            return {
+            return _with_metrics({
                 'incident_kind': 'rejected_hostile_launch',
                 'priority': (35, 0),
                 'archive_hash': op['archive_hash'], 'session': op['session'], 'faction': actor,
@@ -2497,13 +2638,12 @@ def _incident_from_opening(op, all_openings):
                 'uncertainty': 'Whether a stronger detachment could have succeeded is unproven offline.',
                 'what_would_disprove': 'Observed defender strength confirming the attack would have failed.',
                 'source_lines': op['source_lines'],
-                '_metrics': {'max_pr': None, 'n_end': r0.get('n_start'), 'contested': None, 'released_n': 0, 'max_dn': None},
-            }
+            })
 
         # Selector refusal bottleneck (vstrike + footx without dispatch)
         if not atts and op['refusals']:
             rf = op['refusals'][0]
-            return {
+            return _with_metrics({
                 'incident_kind': 'selector_refusal_bottleneck',
                 'priority': (30, 0),
                 'archive_hash': op['archive_hash'], 'session': op['session'], 'faction': actor,
@@ -2521,13 +2661,12 @@ def _incident_from_opening(op, all_openings):
                 'uncertainty': rf.get('note') or 'footx pb/pn are independent extremes; does not prove target was exposed or armies idle.',
                 'what_would_disprove': 'Per-village candidate readiness showing insufficient power for this specific target.',
                 'source_lines': op['source_lines'],
-                '_metrics': {'max_pr': None, 'n_end': None, 'contested': None, 'released_n': 0, 'max_dn': None},
-            }
+            })
 
     # 2. Unit fight where target escaped alive (possible finishing opportunity, e.g. #8768)
     if oc == 'unit_fight' and m.get('confirmed_removal') is False and m.get('seen_alive_after'):
         alive = m['seen_alive_after']
-        return {
+        return _with_metrics({
             'incident_kind': 'target_survived_after_attack',
             'priority': (40, 0),
             'archive_hash': op['archive_hash'], 'session': op['session'], 'faction': actor,
@@ -2545,12 +2684,11 @@ def _incident_from_opening(op, all_openings):
             'uncertainty': 'Target health during withdrawal is not tied to entity ID in aw rows.',
             'what_would_disprove': 'Evidence that pursuing would have sacrificed a higher-value objective or been unreachable.',
             'source_lines': op['source_lines'],
-            '_metrics': {'max_pr': None, 'n_end': m.get('attackers_count'), 'contested': None, 'released_n': 0, 'max_dn': None},
-        }
+        })
 
     # 3. Building attack with completely unknown result (when not already folded into a hostile siege incident)
     if oc == 'building' and m.get('outcome_state') == 'unknown' and m.get('attack_calls', 0) > 0:
-        return {
+        return _with_metrics({
             'incident_kind': 'building_outcome_unknown',
             'priority': (25, m['attack_calls']),
             'archive_hash': op['archive_hash'], 'session': op['session'], 'faction': actor,
@@ -2565,33 +2703,46 @@ def _incident_from_opening(op, all_openings):
             'uncertainty': 'Issued attacks lack result/damage confirmation; downstream effect unknown.',
             'what_would_disprove': 'CF-2 damage/destruction telemetry confirming the building fell or remained intact.',
             'source_lines': op['source_lines'],
-            '_metrics': {'max_pr': None, 'n_end': m.get('attacker_count'), 'contested': None, 'released_n': 0, 'max_dn': None},
-        }
+        })
 
     return None
 
 
-def _diff_against_success(inc, succ):
+def _diff_against_success(inc, succ, inc_opening=None):
     """Build concrete `what_first_differed` list comparing an incident against a comparable successful opening."""
     diffs = []
-    im = inc.get('_metrics') or {}
+    im = inc.get('_metrics')
+    if not isinstance(im, dict):
+        im = _incident_metrics_from_opening(inc_opening, inc) if isinstance(inc_opening, dict) else {}
     sm = succ.get('measures') or {}
     satts = succ.get('attempts') or []
-    s_ord = next((a for a in satts if a['path'] == 'order' and a.get('outcome') == 'Success'), satts[0] if satts else {})
-    s_rel = (s_ord.get('release') or {}).get('released_n', 0)
-    if (im.get('released_n') or 0) != s_rel:
-        diffs.append(f"release: incident released {im.get('released_n') or 0} vs success released {s_rel}")
-    s_cont = (s_ord.get('sfire') or {}).get('contested')
-    if im.get('contested') is not None and s_cont is not None and im['contested'] != s_cont:
-        diffs.append(f"opposition: incident {'contested' if im['contested'] else 'uncontested'} vs success {'contested' if s_cont else 'uncontested'}")
-    s_n = s_ord.get('n_end')
-    if im.get('n_end') is not None and s_n is not None and im['n_end'] != s_n:
-        diffs.append(f"end_members: incident {im['n_end']} vs success {s_n}")
-    s_pr = sm.get('max_pr')
-    if im.get('max_pr') is not None and s_pr is not None:
-        diffs.append(f"progress: incident max_pr {im['max_pr']:.0f}% vs success max_pr {s_pr:.0f}%")
-    if succ.get('g_start') is not None and inc['interval'].get('g0') is not None:
-        diffs.append(f"timing: incident at {_fmt_g(inc['interval']['g0'])} vs success at {_fmt_g(succ['g_start'])}")
+    s_ord = next((a for a in satts if a.get('path') == 'order' and a.get('outcome') == 'Success'), satts[0] if satts else {})
+
+    i_rel = _int(im.get('released_n'))
+    s_rel = _attempt_released_n(s_ord)
+    if i_rel is not None and s_rel is not None and i_rel != s_rel:
+        diffs.append(f"release: incident released {i_rel} vs success released {s_rel}")
+
+    i_cont = im.get('contested') if isinstance(im.get('contested'), bool) else None
+    s_cont = _attempt_contested(s_ord)
+    if i_cont is not None and s_cont is not None and i_cont != s_cont:
+        diffs.append(f"opposition: incident {'contested' if i_cont else 'uncontested'} vs success {'contested' if s_cont else 'uncontested'}")
+
+    i_n = _int(im.get('n_end'))
+    s_n = _int(s_ord.get('n_end'))
+    if i_n is not None and s_n is not None and i_n != s_n:
+        diffs.append(f"end_members: incident {i_n} vs success {s_n}")
+
+    i_pr = im.get('max_pr') if _num(im.get('max_pr')) else None
+    s_pr = sm.get('max_pr') if _num(sm.get('max_pr')) else None
+    if i_pr is not None and s_pr is not None:
+        diffs.append(f"progress: incident max_pr {i_pr:.0f}% vs success max_pr {s_pr:.0f}%")
+
+    i_g0 = (inc.get('interval') or {}).get('g0')
+    s_g0 = succ.get('g_start')
+    if _num(s_g0) and _num(i_g0):
+        diffs.append(f"timing: incident at {_fmt_g(i_g0)} vs success at {_fmt_g(s_g0)}")
+
     if not diffs:
         diffs.append(f"outcome: incident {inc['observed_effect']} vs success on {succ['target_name']} ({succ['opening_type']})")
     return diffs
@@ -2617,6 +2768,7 @@ def _pick_comparable_success(inc, openings):
     ))
     satts = best.get('attempts') or []
     s_ord = next((a for a in satts if a['path'] == 'order' and a.get('outcome') == 'Success'), satts[0] if satts else {})
+    inc_op = next((o for o in openings if isinstance(o, dict) and o.get('opening_key') == inc.get('opening_key')), None)
     return {
         'archive_hash': best['archive_hash'],
         'session': best['session'],
@@ -2633,7 +2785,7 @@ def _pick_comparable_success(inc, openings):
         'same_faction': best['actor'] == inc['faction'],
         'same_opening_type': best['opening_type'] == inc['opening_type'],
         'caveat': 'different opposition and timing; descriptive comparison only',
-        'what_first_differed': _diff_against_success(inc, best),
+        'what_first_differed': _diff_against_success(inc, best, inc_opening=inc_op),
         'source_lines': best['source_lines'],
     }
 
@@ -3582,6 +3734,12 @@ def attach_cross_match_comparisons(combat, other_revs):
     if not other_openings:
         return combat
 
+    openings_by_key = {
+        o['opening_key']: o
+        for o in (combat.get('openings') or ())
+        if isinstance(o, dict) and o.get('opening_key') is not None
+    }
+
     for fac, inc in leads.items():
         if not inc or inc.get('comparable_success') is not None:
             continue
@@ -3599,6 +3757,7 @@ def attach_cross_match_comparisons(combat, other_revs):
         ))
         satts = best.get('attempts') or []
         s_ord = next((a for a in satts if a['path'] == 'order' and a.get('outcome') == 'Success'), satts[0] if satts else {})
+        inc_op = openings_by_key.get(inc.get('opening_key'))
         comp = {
             'archive_hash': best['archive_hash'],
             'session': best['session'],
@@ -3614,7 +3773,7 @@ def attach_cross_match_comparisons(combat, other_revs):
             'contested': (s_ord.get('sfire') or {}).get('contested'),
             'cross_match': True,
             'caveat': 'cross-match comparison; scenario, opposition, and timing equivalence not verified',
-            'what_first_differed': _diff_against_success(inc, best),
+            'what_first_differed': _diff_against_success(inc, best, inc_opening=inc_op),
             'source_lines': best['source_lines'],
         }
         if isinstance(by_fac, dict) and by_fac.get(fac):

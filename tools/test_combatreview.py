@@ -758,8 +758,8 @@ class FreshVsCachedParityTests(unittest.TestCase):
         return donor_rows, target_rows
 
     def test_fresh_and_cached_combat_results_match_and_cache_omits_cross_match(self):
-        self.assertEqual(cr.VERSION, 4)
-        self.assertIn('.c4', sr.ANALYZER_VERSION)
+        self.assertEqual(cr.VERSION, 5)
+        self.assertIn('.c5', sr.ANALYZER_VERSION)
 
         donor_rows, target_rows = self._two_match_rows()
         sha_donor = 'a1' * 32
@@ -767,8 +767,8 @@ class FreshVsCachedParityTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             cache_dir = Path(tmp)
-            # Older .c3 cache entry must be excluded by ANALYZER_VERSION
-            old_ver = sr.ANALYZER_VERSION.replace(f'.c{cr.VERSION}', '.c3')
+            # Older .c4 cache entry must be excluded by ANALYZER_VERSION
+            old_ver = sr.ANALYZER_VERSION.replace(f'.c{cr.VERSION}', '.c4')
             old_path = cache_dir / f'{sha_target[:16]}-s1-v{old_ver}.json'
             old_path.write_text(json.dumps({
                 'analyzer_version': old_ver,
@@ -842,7 +842,10 @@ class FreshVsCachedParityTests(unittest.TestCase):
                 self.assertEqual(hark_ranked['comparable_success']['target_name'], 'DonorLib')
                 self.assertEqual(hark_ranked['comparable_success']['cross_match'], True)
                 self.assertEqual(hark_ranked['what_first_differed'], hark_ranked['comparable_success']['what_first_differed'])
-                self.assertTrue(hark_ranked['what_first_differed'])
+                self.assertNotIn('_metrics', hark_ranked)
+                self.assertIn('opposition: incident contested vs success uncontested', hark_ranked['what_first_differed'])
+                self.assertIn('end_members: incident 5 vs success 10', hark_ranked['what_first_differed'])
+                self.assertIn('progress: incident max_pr 78% vs success max_pr 96%', hark_ranked['what_first_differed'])
                 # Non-lead incident stays without a cross-match comparison
                 self.assertEqual(hark_list[1]['ids']['target_name'], 'LowerPrVil')
                 self.assertIsNone(hark_list[1]['comparable_success'])
@@ -879,6 +882,150 @@ class FreshVsCachedParityTests(unittest.TestCase):
             cached_attached['lead_incidents']['Harkonnen'],
             cached_attached['incidents_by_faction']['Harkonnen'][0],
         )
+
+
+class CrossMatchDiffEvidenceTests(unittest.TestCase):
+    @staticmethod
+    def _norm(obj):
+        return json.loads(json.dumps(obj, allow_nan=False))
+
+    @staticmethod
+    def _equal_release_rows():
+        d_f = vil(4001, 'DonorRelLib', 'Fremen')
+        d_n = vil(4001, 'DonorRelLib', None)
+        donor_rows = prep(*(race_rows(100.0) + [
+            {'e': 'order', 'oid': 4001, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'n': 10, 'ph': 2, 'tgt': d_f, 'g': 110.0},
+            {'e': 'release', 'f': 'Harkonnen', 'tgt': d_f, 'sa': 'Liberate', 'n': 2, 'of': 10, 'pr': 45, 'g': 125.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': d_f, 'mb': False, 'cv': 0, 'n': 8, 'dn': 0, 'pr': 96,
+             'oc': 8, 'od': True, 'ct': False, 'g': 140.0},
+            {'e': 'end', 'oid': 4001, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'why': 'Success', 'n': 8, 'ph': 5, 'tgt': d_n, 'g': 150.0},
+            win(250.0, 'Atreides', blk=0),
+        ]))
+
+        t_s = vil(4002, 'TargetRelLib', 'Smugglers')
+        target_rows = prep(*(race_rows(100.0) + [
+            {'e': 'order', 'oid': 4002, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'n': 10, 'ph': 2, 'tgt': t_s, 'g': 200.0},
+            {'e': 'release', 'f': 'Harkonnen', 'tgt': t_s, 'sa': 'Liberate', 'n': 2, 'of': 10, 'pr': 40, 'g': 215.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': t_s, 'mb': False, 'cv': 0, 'n': 8, 'dn': 2, 'pr': 74,
+             'oc': 7, 'od': True, 'ct': True, 'g': 230.0},
+            {'e': 'sinc', 'f': 'Harkonnen', 'tgt': t_s, 'raw': 18, 'fc': 24, 'n': 5, 'g': 235.0},
+            {'e': 'end', 'oid': 4002, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'why': 'Cancel', 'n': 5, 'ph': 5, 'tgt': t_s, 'g': 235.0},
+            {'e': 'stop', 'src': 'AIUnits.unitMicroManagement', 'rc': 'sinc', 'oid': 4002, 'f': 'Harkonnen',
+             'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate', 'why': 'Cancel', 'n': 5, 'ph': 5,
+             'tgt': t_s, 'g': 235.0},
+            win(320.0, 'Atreides', blk=0),
+        ]))
+        return donor_rows, target_rows
+
+    def test_cross_match_equal_known_releases_recovers_opening_facts_without_false_release_diff(self):
+        donor_rows, target_rows = self._equal_release_rows()
+        sha_donor = 'c3' * 32
+        sha_target = 'd4' * 32
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp)
+            sr.cached_review(donor_rows, sha_donor, 1, cache_dir)
+            fresh = sr.cached_review(target_rows, sha_target, 1, cache_dir)
+            stored = json.loads(sr.cache_file(cache_dir, sha_target, 1).read_text(encoding='utf-8'))
+            self.assertNotIn('_metrics', stored['combat']['incidents_by_faction']['Harkonnen'][0])
+            with patch.object(sr, 'review', side_effect=AssertionError('cached_review should reload cache')):
+                cached = sr.cached_review(target_rows, sha_target, 1, cache_dir)
+
+        self.assertEqual(self._norm(fresh['combat']), self._norm(cached['combat']))
+
+        for label, combat in (('fresh', fresh['combat']), ('cached', cached['combat'])):
+            with self.subTest(path=label):
+                inc = combat['incidents_by_faction']['Harkonnen'][0]
+                self.assertEqual(combat['lead_incidents']['Harkonnen'], inc)
+                self.assertNotIn('_metrics', inc)
+                self.assertEqual(inc['incident_kind'], 'release_then_sinc_retreat')
+                self.assertEqual(inc['comparable_success']['target_name'], 'DonorRelLib')
+                diffs = inc['what_first_differed']
+                self.assertEqual(diffs, inc['comparable_success']['what_first_differed'])
+                # Both orders released 2 armies: must NOT emit a false 0-vs-2 release diff
+                self.assertFalse(any(d.startswith('release:') for d in diffs), diffs)
+                # Real differences must be recovered from the incident's opening on both fresh and cached reads
+                self.assertEqual(diffs, [
+                    'opposition: incident contested vs success uncontested',
+                    'end_members: incident 5 vs success 8',
+                    'progress: incident max_pr 74% vs success max_pr 96%',
+                    'timing: incident at g200 vs success at g110',
+                ])
+
+    def test_diff_omits_unsupported_metrics_and_never_infers_zero_from_missing_data(self):
+        donor_rows, target_rows = self._equal_release_rows()
+        sha_donor = 'c3' * 32
+        sha_target = 'd4' * 32
+        donor_rev = sr.review(donor_rows, 1, sha_donor)
+        succ_op = donor_rev['combat']['openings'][0]
+
+        # 1. Stripped incident with no _metrics and no opening lookup must omit unsupported diffs (never 0 vs 2)
+        raw_combat = cr.analyze(target_rows, session=1, source_sha256=sha_target, factions=list(FACS))
+        stripped_inc = self._norm(raw_combat['incidents_by_faction']['Harkonnen'][0])
+        self.assertNotIn('_metrics', stripped_inc)
+        diffs_no_opening = cr._diff_against_success(stripped_inc, succ_op)
+        self.assertFalse(any(d.startswith('release:') for d in diffs_no_opening), diffs_no_opening)
+        self.assertFalse(any(d.startswith('opposition:') for d in diffs_no_opening), diffs_no_opening)
+        self.assertFalse(any(d.startswith('end_members:') for d in diffs_no_opening), diffs_no_opening)
+        self.assertFalse(any(d.startswith('progress:') for d in diffs_no_opening), diffs_no_opening)
+        self.assertEqual(diffs_no_opening, ['timing: incident at g200 vs success at g110'])
+
+        # Missing timing too -> falls back to outcome only
+        stripped_no_time = dict(stripped_inc, interval={'g0': None, 'g1': None})
+        diffs_outcome_only = cr._diff_against_success(stripped_no_time, succ_op)
+        self.assertEqual(diffs_outcome_only, ['outcome: incident cancelled_no_transfer vs success on DonorRelLib (liberate_hostile)'])
+
+        # 2. Incident with known metrics vs comparable success with missing/None fields must omit unsupported diffs
+        inc_known = dict(stripped_inc, _metrics={
+            'max_pr': 74, 'n_end': 5, 'contested': True, 'released_n': 2, 'max_dn': 2,
+        })
+        succ_missing_key = self._norm(succ_op)
+        del succ_missing_key['attempts'][0]['release']
+        succ_missing_key['attempts'][0]['n_end'] = None
+        succ_missing_key['attempts'][0]['sfire'] = {
+            'samples': 0, 'missing': True, 'max_pr': None, 'occupied': False, 'contested': False,
+        }
+        succ_missing_key['attempts'][0]['occ_states'] = []
+        succ_missing_key['measures']['max_pr'] = None
+        diffs_succ_missing = cr._diff_against_success(inc_known, succ_missing_key)
+        self.assertEqual(diffs_succ_missing, ['timing: incident at g200 vs success at g110'])
+
+        # Explicit None released_n on success dict must also be treated as missing, not 0
+        succ_none_rel = self._norm(succ_op)
+        succ_none_rel['attempts'][0]['release'] = {'g': 125.0, 'released_n': None}
+        diffs_none_rel = cr._diff_against_success(inc_known, succ_none_rel)
+        self.assertFalse(any(d.startswith('release:') for d in diffs_none_rel), diffs_none_rel)
+
+        # Non-order comparable success (e.g. direct campaign) has no order release tracking -> must omit release diff
+        succ_non_order = self._norm(succ_op)
+        succ_non_order['attempts'] = [{'attempt_id': 'camp:1', 'path': 'campaign', 'outcome': 'started'}]
+        diffs_non_order = cr._diff_against_success(inc_known, succ_non_order)
+        self.assertFalse(any(d.startswith('release:') for d in diffs_non_order), diffs_non_order)
+
+        # 3. Cross-match attachment when the incident's own opening lacks release/sfire/n_end telemetry omits those diffs
+        partial_combat = self._norm(raw_combat)
+        inc_op = next(o for o in partial_combat['openings'] if o['opening_key'] == stripped_inc['opening_key'])
+        del inc_op['attempts'][0]['release']
+        inc_op['attempts'][0]['n_end'] = None
+        inc_op['attempts'][0]['sfire'] = {
+            'samples': 0, 'missing': True, 'max_pr': None, 'occupied': False, 'contested': False,
+        }
+        inc_op['attempts'][0]['occ_states'] = []
+        cr.attach_cross_match_comparisons(partial_combat, [donor_rev])
+        attached_diffs = partial_combat['incidents_by_faction']['Harkonnen'][0]['what_first_differed']
+        self.assertEqual(attached_diffs, ['timing: incident at g200 vs success at g110'])
+
+        # 4. Known 0 releases on a tracked order vs known 2 releases on donor IS still reported accurately
+        zero_rel_combat = self._norm(raw_combat)
+        zero_op = next(o for o in zero_rel_combat['openings'] if o['opening_key'] == stripped_inc['opening_key'])
+        zero_op['attempts'][0]['release'] = None
+        cr.attach_cross_match_comparisons(zero_rel_combat, [donor_rev])
+        zero_diffs = zero_rel_combat['incidents_by_faction']['Harkonnen'][0]['what_first_differed']
+        self.assertIn('release: incident released 0 vs success released 2', zero_diffs)
 
 
 if __name__ == '__main__':
