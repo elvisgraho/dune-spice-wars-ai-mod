@@ -30,10 +30,8 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
 - [STRATEGY-FEEDBACK.md](docs/STRATEGY-FEEDBACK.md): remaining unbuilt review joins, sparse instrumentation, and post-pilot win model.
 - [COMBAT-FEEDBACK.md](docs/COMBAT-FEEDBACK.md): remaining unbuilt survivor wake-up (outcome review, engine events, opening observer, and combat fixes are built).
-- [AUTONOMOUS-DIPLOMACY.md](docs/AUTONOMOUS-DIPLOMACY.md): remaining unbuilt local trade terms/valuation and live checks ([LLM-STEERING.md](docs/LLM-STEERING.md) owns external control).
-- [LLM-STEERING.md](docs/LLM-STEERING.md) is the external control plan for Landsraad votes, exact trades, peace, roleplay and player chat.
+- [AUTONOMOUS-DIPLOMACY.md](docs/AUTONOMOUS-DIPLOMACY.md): remaining unbuilt local trade terms/valuation and live checks.
 - [COMBAT-PUSH.md](docs/COMBAT-PUSH.md): remaining unbuilt item 4 (concentration beyond base-kill, gated on items 1–3 live checks).
-- [STRATEGIC-PLANS.md](docs/STRATEGIC-PLANS.md): autonomous strategy release gate and unverified design points.
 - [strategy/GENERAL.md](docs/strategy/GENERAL.md) and the faction files: game knowledge;
   [DOCTRINE.md](docs/strategy/DOCTRINE.md) and [ARMORY-OPS.md](docs/strategy/ARMORY-OPS.md): unit and gear tables read
   by `rules/doctrine.py`; [CANDIDATES.md](docs/strategy/CANDIDATES.md): ideas that need log evidence first.
@@ -49,13 +47,14 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - Worm escapes and rides live in `rules/worm.py` and `rules/ride.py`. See AI-POLICY under field decisions.
 - Mission ownership, command funnel (`dstop`), goals transport and weights: `rules/commands.py`, `claim.py`,
   `rules/goals.py`, `tools/goalfeed.py`; TESTBED "Goal transport".
-- LLM steering sidecar: `tools/steer/` (TESTBED "Steered match"). Fast testing key `speed`: TESTBED.
+- Delegated steering (v4 voting/trade/peace commands, sidecar, private skirmish chat panel, and local MCP server): `tools/goalspec.py`, `tools/goalfeed.py`, `tools/steer/`, `rules/goals.py`, `rules/councilpledge.py`, `rules/tradepledge.py`, `rules/peacepledge.py` (policy in AI-POLICY, usage in TESTBED "Commands (v4)" / "Steered match"). Fast testing key `speed`: TESTBED.
   Mixed play with vanilla AIs: `VANILLA_FACTIONS`, `rules/vgate.py`. Mod compatibility: `rules/opsbrain/kinds.py`,
   `pack_check` in `tools/mod.py`.
 - Capture eligibility, CHOAM thresholds/pricing, visibility separation, order-linked siege forecasts, defense diversion, and coalition `vstrike`/`muster`: `rules/annex/eligibility.py`, `rules/choam.py`, `rules/chstake.py`, `rules/hegfinish.py`, `rules/cost.py`, `rules/forecast.py`, `rules/sdiag.py`, `rules/heal/defdiv.py`, `rules/bkcamp/vstrike.py`, `rules/bkcamp/muster.py`, `tools/bench.py`, `tools/pilotcheck.py`.
 - March membership, contact leave, and group focus: `rules/bkstate.py`, `rules/leave.py`, `rules/focus.py` (AI-POLICY "March membership", "Contact on the march", "Group focus").
 - Autonomous trading, council observation, and v3 requests: `rules/trade.py`, `rules/tradegoods.py`, `rules/council.py`, `rules/cgwar.py`, `rules/ballotreq.py`, `tools/tradeledger.py`, `tools/steer/menus.py`, `tools/steer/requests.py`.
-- Four-player strategy review, economy/assassination joins, and decision records (former `STRATEGY-EVIDENCE.md` deleted): `tools/matchoutcome.py`, `tools/strategyreview.py`, `tools/strategypush.py`, `tools/strategypairs.py`, `tools/strategyagg.py`, `tools/strategyexp.py`, `tools/econjoin.py`, `tools/ownership_report.py`, `rules/opsbrain/assassin.py`.
+- Four-player strategy review, economy/assassination joins, and decision records: `tools/matchoutcome.py`, `tools/strategyreview.py`, `tools/strategypush.py`, `tools/strategypairs.py`, `tools/strategyagg.py`, `tools/strategyexp.py`, `tools/econjoin.py`, `tools/ownership_report.py`, `rules/opsbrain/assassin.py`.
+- Shared facts & helper ownership: `tools/combatreview.py` (v5 authoritative `incidents_by_faction` + opening fact recovery), `rules/orders._order_stop_check`, `goalspec.COMMAND_CAP_BITS` + `rules/goals.command_handlers`, `rules/heal/` decoupled from `rules/bkcamp/` via `rules/common.py` (`_take`/`_give`) and `rules/thresholds.py` (`BC_DR_AT`/`BC_FF_GO_T`), `rules/annexstamp.py` (`stamp_reserve`/`auth_bound`) + `rules/annex/hold.denial_hold`, `rules/ballotviews._pick_choice` + `rules/councilsteer._first_choice`.
 
 ## Change and verify AI behavior
 

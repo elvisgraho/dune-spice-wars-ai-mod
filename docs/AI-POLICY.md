@@ -677,23 +677,25 @@ replacement and reload. A provider budget decision can precede rejection by the 
 in total structures can come from an unrelated capture. Attribute success to the named target.
 On provider silence the local rules must remain usable. Keep provider calls outside the game.
 
-**Adviser operations (v3).** `goalspec.CAPABILITIES` lists every operation with its game-side owner or the reason it has
-none; the digest advertises only what the build's `gcap` reports. The game owns restrictions, the delegated faction,
-spending ceilings and obligations: a provider cannot grant itself access or clear an emergency response, and advice that
-expires withdraws only future voluntary work.
+**Adviser operations and delegated steering (v3/v4).** `goalspec.CAPABILITIES` lists every v1–v3 operation with its game-side owner or the reason it has none; `gcap` advertises both v3 (`rq`) and v4 (`cmd`) executors installed in the build. The game checks, executes, and verifies every delegated decision; the local AI advises on cost, chooses tactics, and plays the rest of the match independently.
 
-- Supported: capture goal; `forbidDeclaration` (voluntary declarations only). Its writers, all behind `aimod_rpban`: the
-  pair decision's `war()` (every proposal source: dmz, pguard, bk), the order-war closure, and the veto of vanilla hostile
-  operations in `ops.py`. Not covered, so never promised: treason by an army at peace, an incoming forced war, a vanilla-run
-  actor, and any new declaration writer a later change adds without calling `aimod_rpban`.
-- Unsupported (no owner, so not advertised): preference and objective (nothing reads them); no gifts, no Intel transfer, no
-  assassination (`trade.py` and vanilla `Trading.regularUpdate` / Spying start without a gate); "avoid economic victory" in
-  its three scopes: *devalue* the route (no ranking owner), *exclude* it from finish choices and route spending
-  (`victory.py`, `choam.py` have no adviser input), *ban purchases* (`buyShares` is reached by `choam.py` `_stake_buy` and by
-  vanilla `checkCHOAMShares` through virtual dispatch with no veto, so a ban would be false). Each becomes supported only when
-  every writer it names is covered.
-- The game registers `probe`, `proposeTrade` and `allocateBallot` ([Requests (v3)](TESTBED.md#requests-v3)).
-  The [steering audit](LLM-STEERING.md) documents a parser defect that hides these capabilities from the sidecar.
+Authority hierarchy (applied at admission and again before any irreversible engine action):
+
+1. **Engine and host constraints.** Current match (`gsess`), mod-controlled actor, visible facts, legal engine actions, actual available funds, existing obligations, scenario bans, and host-configured `HostPermissions` (`steer/interface.py`: rolling and per-deal resource ceilings; ordinary trades, truces, and vote pledges may be delegated per seat, while gifts, ForcePeace, tax-reserve spending, and voluntary betrayal default off and require explicit host grants). Neither a model nor a chat participant can alter host grants or escalate authority.
+2. **Accepted commitments.** Game-owned records enforced ahead of local scoring (`cnplg`/`cnplglk`, `TR_SEND`/`TR_PRE`, `PC_LIST`/`PC_DID`). A fresh forecast, leader flip, rebel uprising, or provider outage cannot silently reverse a promise. Conflicting replacements are rejected atomically with the existing commitment `edid`; changes require explicit `reviseDecision` or host-authorized breach.
+3. **Delegated decisions.** Within those bounds, the model may accept an unfavorable price, support a rival, decline a war, or concede a siege. Local recommendations and autonomous vote reserves are advice unless explicitly protected.
+4. **Local discretion.** Uncommitted actions, defense, and play without directives remain autonomous. A blocked or expired action releases only its own claim and never retracts a sent offer or committed ballot.
+
+Scope of control and enforcement points:
+
+- **Desired state (v1/v2):** `capture` goal (`rules/goals.py`); `forbidDeclaration` (`rules/roleplay.py` via `aimod_rpban` at `pairs.py` `war()`, the order-war closure, and `ops.py` hostile operation vetoes; does not cover treason, forced wars, vanilla actors, or any new declaration writer not calling `aimod_rpban`).
+- **One-shot v3 requests (`gcap.rq` mask 7; [Requests (v3)](TESTBED.md#requests-v3)):** `proposeTrade` (bit 0, `rules/tradegoods.py`), `allocateBallot` (bit 1, `rules/ballotreq.py`), and `probe` (bit 2, `rules/goals.py`).
+- **Delegated v4 commands (`gcap.cmd` mask 63, slot `goalcmd`, released on admission once the durable obligation is stored; [Commands (v4)](TESTBED.md#commands-v4)):**
+  - `pledgeVote` (bit 1, `rules/councilpledge.py`): durable per-`(faction, council)` ballot pledge (tagged `faction`, `support`, or `abstain` with 0 votes; positive multiples of 10 otherwise; whole-ballot `maxInfluence`). At the `Votes` pass, snapshots the ballot, reclaims discretionary votes as needed, locks the resolution in `cnplglk` across every subsequent `council.py`/`councilsteer.py` pass, rejects conflicting v3 `allocateBallot`, restores on failure, and verifies exact option, count, and Influence via `getPlayerVoteDetails` before commit and on `lastCouncilResolutions` at close.
+  - `quoteTrade` (bit 2) and `commitTrade` (bit 4, `rules/tradepledge.py`): read-only exact Normal resource quote (works with zero `tquote` rows; zero draft or reservation; allows War and `ST_LEADER` with warnings), firm 1-turn `send` or single-use reversed `receive` preapproval (`aimod_tcmd` runs ahead of autonomous trade in `behave.py`), item-for-item final draft validation, directed-pair settlement receipts (`TR_RCPT`, full float `ot`, monotonic `att`), and single-decision `dipobs` `dlead` bypass (`TR_AUTH`: still logs the warning, consumes once, never leaks).
+  - `seekTruce` (bit 8), `keepPeace` (bit 16), and `reviseDecision` (bit 32, `rules/peacepledge.py`): durable directed-pair peace commitments (`PC_LIST`/`PC_DID`) routed as Normal `ImproveRelations` via `pairs.py` (`PK_PLEDGE`, respecting `maxInfluence` and cooldowns; never ForcePeace grace) or exact bilateral incoming preapproval in `peace.py` ahead of leader/siege heuristics. Enforced through `roleplay.aimod_rpban` and `pactkeep.war_intent`, clearing stale war-wake records on activation and expiry and releasing restraint immediately on opponent betrayal.
+- **Shared budget and exact-point matching:** single accounting across `TR_RESV` (active trade reservations) and `CN_PLG` (active vote pledges). Previews reserve nothing; a reservation is replaced by the engine debit or released exactly once on send, consumption, expiry, or failure. Every delegated execution matches exact actor, peer/council, direction, canonical terms, and decision ID at the point of action (no blanket `llmActive` bypass).
+- **Unsupported (not advertised):** preference and deadline objective (no owner reads them); `noGifts`, `noIntelTransfer`, `noAssassination` (vanilla `Trading.regularUpdate` and Spying start without a gate); "avoid economic victory" in its three scopes (`economic.prefer`, `economic.exclude`, `economic.purchaseBan`: `victory.py`, `choam.py`, and vanilla `checkCHOAMShares` have no adviser veto). Each becomes supported only when every writer it names is gated.
 
 ## 6. Implementation rules
 

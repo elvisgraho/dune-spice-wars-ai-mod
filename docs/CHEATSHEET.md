@@ -38,6 +38,8 @@ Close the game before `testbed on/off`, `install` and `uninstall`.
 | `.venv\Scripts\python.exe tools\bhash.py` | Hashes of both built boot files; equal before / after = a pure refactor |
 | `find <regex>…` | Search game function names (`--strings` for text). Several patterns = OR |
 | `dec <name or id>… [--asm]` | Decompile a game function (or raw disassembly) |
+| `callers <regex> [--in PREFIX…] [--boot hl\|dx]` | Who calls functions matching a callee regex, read directly from bytecode ops (no decompiling) |
+| `uses <regex> [--kind call,read,write,string,global] [--in PREFIX…] [--boot hl\|dx]` | Where calls, field reads/writes, string constants, or globals matching a regex occur in bytecode |
 | `index` | Rebuild the function/string index in `work/` |
 
 One-time setup: `powershell -ExecutionPolicy Bypass -File ai-mod\setup.ps1`
