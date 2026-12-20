@@ -467,6 +467,15 @@ def launch_check():
 
 
 BUILD_ROOTS = ('boot.py', 'inject.py', 'microtrace.py', 'aware.py', 'behave.py')  # tools/ files the boot patch starts from
+BUILD_DATA = (  # repo files compiled into the patched boots (boot.py, rules/doctrine.py)
+    ('testbed', 'ailog.json'),
+    ('docs', 'strategy', 'DOCTRINE.md'),
+    ('docs', 'strategy', 'ARMORY-OPS.md'),
+)
+BUILD_WORK_DATA = (  # CastleDB inputs read by rules/game_data.py (original is read even when effective exists)
+    'data.original.cdb',
+    'data.effective.cdb',
+)
 
 
 def build_sources():
@@ -495,16 +504,27 @@ def build_sources():
     return sorted(seen)
 
 
+def build_inputs():
+    """(hash label, path) pairs for every source and data file compiled into the patched boots."""
+    entries = [(f.relative_to(MOD).as_posix(), f) for f in build_sources()]
+    for parts in BUILD_DATA:
+        entries.append(('/'.join(parts), MOD.joinpath(*parts)))
+    for name in BUILD_WORK_DATA:
+        path = WORK / name
+        if path.exists():
+            entries.append((f'work/{name}', path))
+    return entries
+
+
 def tool_hash():
-    """Changes whenever the patch code changes, forcing a re-patch."""
+    """Changes whenever patch code or compiled build data changes, forcing a re-patch."""
     h = hashlib.sha256()
-    files = build_sources() + [MOD / 'testbed' / 'ailog.json']
-    if (WORK / 'data.effective.cdb').exists():  # other mods' content
-        files.append(WORK / 'data.effective.cdb')
-    for f in files:
-        h.update(f.relative_to(MOD).as_posix().encode() + b'\0' + f.read_bytes())
+    for label, path in build_inputs():
+        data = path.read_bytes()
+        h.update(label.encode('utf-8') + b'\0' + f'{len(data)}\0'.encode('ascii') + data)
     try:
-        h.update(importlib.metadata.version('crashlink').encode())  # the bytecode library the build rewrites with
+        version = importlib.metadata.version('crashlink').encode('utf-8')  # the bytecode library the build rewrites with
+        h.update(b'pkg:crashlink\0' + f'{len(version)}\0'.encode('ascii') + version)
     except importlib.metadata.PackageNotFoundError:
         pass
     return h.hexdigest()[:16]
