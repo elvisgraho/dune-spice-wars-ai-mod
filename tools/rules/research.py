@@ -98,18 +98,21 @@ ANNEX_ALL = 'Faction_Outpost_Cost_MRatio'   # Local Dialect Studies (T0, not rep
 ANNEX_PEACE = 'Outpost_PeacefulAnnex_TRes_Cost_MRatio'   # Atreides' Embrace Culture (replaces Outpost Logistics): PeacefullyAnnex x0.8
 PASSIVE_BUILDING = 'CraftsWorkshop'   # the passive-Hegemony building (GENERAL: 8 / day each, special regions only)
 COMMAND_POST = 'Main_Command'   # the Command Post: +10 CP (data `building` Main_Command), unlocked by the Military T1 development (+5 CP)
+FUSION_PLANT = 'Main_FusionPlant'   # the Fusion Plant (+10 FuelCell, Main Base building), unlocked by DefenseSystems / IndustrialScavenging / InspiringStandart
 KNOW = 'TRes_ProdPerVillageOwned_Flat'   # Lay of the Land: +0.5 Knowledge per owned village (Fremen's Freedom Fighters: Solari)
 KEYS = (Key('effect', BONUS), Key('effect', ANNEX_COST), Key('effect', ANNEX_ALL), Key('effect', ANNEX_PEACE),
         Key('unlock', PASSIVE_BUILDING), Key('unlock', COMMAND_POST),
         Key('effect', KNOW, 'Knowledge'), Key('dev', 'HighCommand'),
         Key('dev', 'AegisoftheUnderworld'), Key('dev', 'StructuredWarehouses'),
-        Key('effect', EQUIP_SLOT))   # every key a request may carry (index = the stored key id)
+        Key('effect', EQUIP_SLOT), Key('unlock', FUSION_PLANT))   # every key a request may carry (index = the stored key id)
 GROW_ORDER = (2, 6, 1, 3)   # the grow owner's keys in the order it asks for them (cheapest tier first, Knowledge before the owned-village Annex term); see `_grow_key`
 GROW_EXTRA = {'Smugglers': (8,)}   # per faction, after GROW_ORDER: Illicit Methods (key 8, the `dev` slot of Outpost Logistics: Pillaged +100% x 0, +1 Arrakis agent slot = Authority)
 OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap', 'choam')   # every owner (bit 1 << index in the `req` mask)
 CAMPAIGN, GROW, PASSIVE, DEFEND, CAP, CHOAM = OWNERS
 CHOAM_TECHS = ('GridexPlane', 'StructuredWarehouses')   # CHOAM Integration (Branch building, +1 CHOAM agent slot, rate preview) and CHOAM Support (-15% share price, +0.1 Solari rate per share): worth Knowledge only to a faction with shares
 CAP_STAGES = (5, 7)   # the cap owner's keys in order: the Command Post unlock (Military T1: +5 CP, the building's +10), then Military Propaganda's slot (HighCommand: +10 CP)
+CAP_FUEL_KEY = KEYS.index(Key('unlock', FUSION_PLANT))   # index 11: Main_FusionPlant unlock for dfuel factions
+CAP_FUEL_MIN = 5   # net FuelCell production below this requests KEYS[CAP_FUEL_KEY] for dfuel factions
 PASSIVE_ROW = 'rpsl'   # map: faction -> last passive-unlock state logged as `rpass` (1 the workshop can pay / 0 not)
 CHOAM_ROW = 'rchl'   # map: faction -> last stake-plan state logged as `rchoam` (1 live / 0 none)
 RR_PICK, RR_SERVED = 'rrpk', 'rrsv'   # maps faction -> its last pick (String, '-' none) / served-owner mask (f64): the `rdev` rows read them
@@ -398,48 +401,74 @@ def _defend_request(fb, b, cx, fac, now):
 def _cap_request(fb, b, cx, fac, now, res):
     """The cap owner: while the faction's free Command Points are below CP_SHORT (rules/army.py: its army is at its cap and
     no unit fits) it asks for more CP, the Military T1 slot (Command Post: +5 CP and the building's +10; Atreides'
-    Post-Trauma Reintegration, Ecaz' Martial Perfectionism, Vernius' Guild Collaboration) at RR_P_CAP, then, with that
-    source had and still capped, the Military T3 slot (HighCommand: +10 CP, `dev` key, its own faction rows) at RR_P_CAP2;
-    else withdraw. Free CP is the engine's net CommandPoint production, the same reading as `cp-need`. The `effect` form
-    does not fit: bonuses are never stacked from a second source, but these two add. Vanilla weighs both slots for the
-    Military AI type alone (data aiWeights), so Atreides / Smugglers held cp 40 and Harkonnen all of killplan 061533 with
-    Manpower full and 1-5k Solari idle (govlead 065454). Research costs Knowledge only.
-    Authority-bound too (`annexstamp.auth_bound`: a fresh Annex reserve above the Authority stock, capped or not): the T3 slot
-    is asked at RR_P_AUTH (the dearer of that and RR_P_CAP2). It carries the only research Authority source a faction of
-    the four has without a replacement row (Military Propaganda, TMilitaryPropaganda +20% Authority production while no faction
-    fields more CP); Paracompass' +20% is on the Arrakis agents' 1 each, Embrace Culture / Outpost Logistics are the grow
-    owner's. Killplan 20261218-091121: Smugglers cp 65, cpf 0 g1080-3510, Authority 9-234 under a 202 Annex, no HighCommand
-    all game. The `rsteer` mask reads bit `cap` for both."""
+    Post-Trauma Reintegration, Ecaz' Martial Perfectionism, Vernius' Guild Collaboration) at RR_P_CAP, then (after
+    stage 0 Command Post when capped, or even before CP-capped so Main Base still has free slots) if the faction rolled
+    a FuelCell doctrine (`dfuel[fac]` set) with net FuelCell production below CAP_FUEL_MIN and its `Main_FusionPlant`
+    unlock (`KEYS[11]`: DefenseSystems / IndustrialScavenging / InspiringStandart; skipped for factions with none like
+    Fremen) is still available in `res`, it asks for `KEYS[11]` at RR_P_CAP; then, with stage 0 had and still capped,
+    the Military T3 slot (HighCommand: +10 CP, `dev` key, its own faction rows) at RR_P_CAP2; else withdraw.
+    Authority-bound too (`annexstamp.auth_bound`: a fresh Annex reserve above the Authority stock, capped or not): the
+    T3 slot is asked at RR_P_AUTH (the dearer of that and RR_P_CAP2). The `rsteer` mask reads bit `cap` for all."""
     from rules.army import CP_RES, CP_SHORT   # local: army does not import research, but the build rules it reaches may
-    yes, done, nau = _uid('rcy'), _uid('rcd'), _uid('rcu')
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)), b=b.const('f64', CP_SHORT),
-          offset=yes)
-    # not capped: an Authority-bound faction (a fresh Annex reserve above its stock) still asks for the Military T3 slot
-    # (HighCommand: +20% Authority while no faction fields more CP, +10 CP) at RR_P_AUTH; else withdraw
-    auth_bound(fb, b, cx, fac, nau)
-    post_research_request(fb, b, cx, fac, CAP, KEYS[CAP_STAGES[1]], b.const('f64', RR_P_AUTH), None, now)
-    fb.op('JAlways', offset=done)
-    fb.label(nau)
-    withdraw_research_request(fb, b, cx, fac, CAP)
-    fb.op('JAlways', offset=done)
-    fb.label(yes)
+    f64 = cx.t('f64')
+    kr, pr = fb.reg(f64), fb.reg(f64)
+    capped, dfuel_need = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    ncp, nfu, in_loop, stage2, nc2, post, wd, done = (
+        _uid(p) for p in ('rcp', 'rfu', 'rcl', 'rc2', 'rcs', 'rco', 'rcw', 'rcd'))
+    fb.op('Bool', dst=capped, value=False)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)),
+          b=b.const('f64', CP_SHORT), offset=ncp)
+    fb.op('Bool', dst=capped, value=True)
+    fb.label(ncp)
+    fb.op('Bool', dst=dfuel_need, value=False)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=nfu)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_FUEL)),
+          b=b.const('f64', CAP_FUEL_MIN), offset=nfu)
+    fb.op('Bool', dst=dfuel_need, value=True)
+    fb.label(nfu)
+    fb.op('JTrue', cond=capped, offset=in_loop)
+    fb.op('JTrue', cond=dfuel_need, offset=in_loop)
+    fb.op('JAlways', offset=stage2)
+    fb.label(in_loop)
     for name in factions():
         nf = _uid('rcf')
         _is_fac(fb, b, cx, fac, name, nf)
         (t1, _), = candidates(name, KEYS[CAP_STAGES[0]])
-        nxt = _uid('rcn')
-        fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t1)), offset=nxt)   # source not yet researched
-        post_research_request(fb, b, cx, fac, CAP, KEYS[CAP_STAGES[0]], b.const('f64', RR_P_CAP), None, now)
-        fb.op('JAlways', offset=done)
-        fb.label(nxt)
-        pr2, nab = fb.reg(cx.t('f64')), _uid('rcb')
-        fb.op('Mov', dst=pr2, src=b.const('f64', RR_P_CAP2))
-        auth_bound(fb, b, cx, fac, nab)   # Authority-bound as well: the slot is worth the dearer priority
-        fb.op('Mov', dst=pr2, src=b.const('f64', max(RR_P_CAP2, RR_P_AUTH)))
-        fb.label(nab)
-        post_research_request(fb, b, cx, fac, CAP, KEYS[CAP_STAGES[1]], pr2, None, now)
-        fb.op('JAlways', offset=done)
+        nxt1 = _uid('rcn')
+        fb.op('JFalse', cond=capped, offset=nxt1)
+        fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(t1)), offset=nxt1)   # source not yet researched
+        fb.op('Mov', dst=kr, src=b.const('f64', CAP_STAGES[0]))
+        fb.op('Mov', dst=pr, src=b.const('f64', RR_P_CAP))
+        fb.op('JAlways', offset=post)
+        fb.label(nxt1)
+        f_cands = candidates(name, KEYS[CAP_FUEL_KEY])
+        if f_cands:
+            nxtf = _uid('rcm')
+            fb.op('JFalse', cond=dfuel_need, offset=nxtf)
+            for tf, _ in f_cands:
+                fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(tf)), offset=nxtf)
+            fb.op('Mov', dst=kr, src=b.const('f64', CAP_FUEL_KEY))
+            fb.op('Mov', dst=pr, src=b.const('f64', RR_P_CAP))
+            fb.op('JAlways', offset=post)
+            fb.label(nxtf)
+        fb.op('JAlways', offset=stage2)
         fb.label(nf)
+    fb.op('JAlways', offset=wd)
+    fb.label(stage2)
+    fb.op('JFalse', cond=capped, offset=nc2)
+    fb.op('Mov', dst=kr, src=b.const('f64', CAP_STAGES[1]))
+    fb.op('Mov', dst=pr, src=b.const('f64', RR_P_CAP2))
+    auth_bound(fb, b, cx, fac, post)   # Authority-bound as well: the slot is worth the dearer priority
+    fb.op('Mov', dst=pr, src=b.const('f64', max(RR_P_CAP2, RR_P_AUTH)))
+    fb.op('JAlways', offset=post)
+    fb.label(nc2)
+    auth_bound(fb, b, cx, fac, wd)
+    fb.op('Mov', dst=kr, src=b.const('f64', CAP_STAGES[1]))
+    fb.op('Mov', dst=pr, src=b.const('f64', RR_P_AUTH))
+    fb.label(post)
+    _post_key_reg(fb, b, cx, fac, CAP, kr, pr, None, now)
+    fb.op('JAlways', offset=done)
+    fb.label(wd)
     withdraw_research_request(fb, b, cx, fac, CAP)
     fb.label(done)
 

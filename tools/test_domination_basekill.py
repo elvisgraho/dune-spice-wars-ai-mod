@@ -13,8 +13,11 @@ import unittest
 
 from campaign_probe import Obj, Probe
 from rules import bkstate as bks
+from rules.army import CP_RES
 from rules.pairs import ST_LEADER
 from rules.research import KEYS, candidates, factions
+from rules.thresholds import RES_FUEL
+from rules.victory import VK_FLOORL, VK_L0, VK_T0, VP_ASM_D
 
 
 class Arr(list):
@@ -54,7 +57,7 @@ class ResearchCampaignEquipSlotTests(unittest.TestCase):
             self.assertEqual(got, expected, fac)
             self.assertNotIn('SurvivalTraining', got, fac)
 
-    def _run_rsteer(self, fac_kind, scores, real_eta):
+    def _run_rsteer(self, fac_kind, scores, real_eta, *, dfuel=False, res_prod=None):
         p = _fresh()
         fac = Obj(kind=fac_kind)
         ld = Obj(kind='Harkonnen')
@@ -72,8 +75,11 @@ class ResearchCampaignEquipSlotTests(unittest.TestCase):
             ids['logic.faction.Developments.getDevProgress']: lambda d, k: 0.0,
         }
         if 'ent.Faction.getCachedResNetProd' in ids:
-            p.handlers[ids['ent.Faction.getCachedResNetProd']] = lambda f, i: 10.0
+            p.handlers[ids['ent.Faction.getCachedResNetProd']] = (
+                (lambda f, i: res_prod.get(i, 10.0)) if res_prod is not None else (lambda f, i: 10.0))
         p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=st))
+        if dfuel:
+            p.maps[p.map_ids['dfuel']][fac] = 1
         p.maps[p.map_ids['bkv']][fac] = 2
         p.maps[p.map_ids[bks.V_TGT]][fac] = ld
         if real_eta is not None:
@@ -82,6 +88,37 @@ class ResearchCampaignEquipSlotTests(unittest.TestCase):
         p.regs.update({0: [], 1: fac, 2: None, 3: None})
         self.assertEqual(p.run(0, {'end'}), 'end')
         return p, fac
+
+    def test_keys_11_resolves_fusion_plant_and_cap_requests_for_dfuel(self):
+        want = {
+            'Atreides': ['DefenseSystems'],
+            'Corrino': ['DefenseSystems'],
+            'Ecaz': ['InspiringStandart'],
+            'Fremen': [],
+            'Harkonnen': ['DefenseSystems'],
+            'Smugglers': ['IndustrialScavenging'],
+            'Vernius': ['DefenseSystems'],
+        }
+        self.assertEqual(set(factions()), set(want))
+        for fac_name, expected in want.items():
+            self.assertEqual([t for t, _ in candidates(fac_name, KEYS[11])], expected, fac_name)
+        # dfuel set + FuelCell net prod < 5 (even before CP-capped): _cap_request asks for KEYS[11]
+        scores = Obj({'SurvivalTraining': 0.0, 'DefenseSystems': 0.0})
+        p, fac = self._run_rsteer('Corrino', scores, None, dfuel=True, res_prod={CP_RES: 10.0, RES_FUEL: 0.0})
+        self.assertEqual(p.maps[p.map_ids['rrt_cap']].get(fac), 100.0)
+        self.assertEqual(p.maps[p.map_ids['rrk_cap']].get(fac), 11.0)
+        # CP-capped with stage-0 Command Post (CalltoArms) still unresearched: stage 0 wins first
+        scores_both = Obj({'SurvivalTraining': 0.0, 'CalltoArms': 0.0, 'DefenseSystems': 0.0})
+        p, fac = self._run_rsteer('Corrino', scores_both, None, dfuel=True, res_prod={CP_RES: 2.0, RES_FUEL: 0.0})
+        self.assertEqual(p.maps[p.map_ids['rrk_cap']].get(fac), 5.0)
+        # CP-capped after CalltoArms researched: requests KEYS[11] before HighCommand
+        p, fac = self._run_rsteer('Corrino', scores, None, dfuel=True, res_prod={CP_RES: 2.0, RES_FUEL: 0.0})
+        self.assertEqual(p.maps[p.map_ids['rrk_cap']].get(fac), 11.0)
+        # FuelCell net prod >= 5 or dfuel unset or Fremen (no Main_FusionPlant): withdraws cap when uncapped
+        for fac_name, df, fuel in (('Corrino', True, 5.0), ('Corrino', False, 0.0), ('Fremen', True, 0.0)):
+            with self.subTest(fac=fac_name, dfuel=df, fuel=fuel):
+                p, fac = self._run_rsteer(fac_name, scores, None, dfuel=df, res_prod={CP_RES: 10.0, RES_FUEL: fuel})
+                self.assertNotIn(fac, p.maps[p.map_ids['rrt_cap']])
 
     def test_campaign_request_posts_without_deadline_and_ladders_equip_slot(self):
         # REAL_ETA absent or >= ETA_MAX: must post with dl == 0 (never withdraw), laddering KEYS[10] before KEYS[0]
@@ -131,13 +168,15 @@ class RoutesRawTests(unittest.TestCase):
 class ProactiveBaseKillVictoryTests(unittest.TestCase):
     def _run_victory(self, *, us, others, bkenr, bkl=None, bke=None, bkd=None, bkrt=None,
                      prev_bkv=None, prev_vtgt=None, prev_vobj=None, prev_vdid=None,
-                     p_post=None, pm_post=None, fpow=None, now=100.0):
+                     p_post=None, pm_post=None, fpow=None, now=100.0, wars=None, extra_maps=None):
         p = _fresh()
         state = Obj(time=now, factions=Arr([us, *others]))
         p.setup('build_victory_tick')
         cx = p.frame['cx']
         ids = p.map_ids
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=state))
+        if wars:
+            p.wars = set(wars)
         if bkenr is not None:
             p.maps[ids[bks.ROUTES_RAW]][state] = bkenr
         if bkl is not None:
@@ -160,6 +199,9 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
             p.maps[ids[bks.P_POST]][us] = p_post
         if pm_post is not None:
             p.maps[ids[bks.PM_POST]][us] = pm_post
+        for mname, entries in (extra_maps or {}).items():
+            for k, v in entries.items():
+                p.maps[ids[mname]][k] = v
         by_name = {
             'ent.Faction.get_mainBase': lambda f: f.get('mainBase'),
             'ent.Faction.getResource': lambda f, i: f.get('h', 0.0),
@@ -168,6 +210,7 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
         p.handlers[p.frame['helpers']['fpow']] = fpow or (lambda f, obs: f.get('pw', 0.0))
         p.regs.update({0: Obj(controller=Obj(owner=us)), 1: 1.0})
         self.assertEqual(p.run(0, {'end'}), 'end')
+        self._last_probe = p
         return (p.maps[ids[bks.V_RESP]].get(us), p.maps[ids[bks.PLAN_LEVEL]].get(us),
                 p.maps[ids[bks.V_TGT]].get(us), p.maps[ids[bks.V_TGT2]].get(us))
 
@@ -243,11 +286,28 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
         us8 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0, armies=_armies(8),
                   stateData=Obj(assassinationDetected=Arr([att])))
         self.assertEqual(self._run_victory(us=us8, others=[e1, att], bkenr=0)[:3], ('intervene', 2, att))
-        # Heavily damaged sticky incumbent (lifeRatio <= VP_CLOSE = 0.25) finishes the kill instead of switching
-        e1['mainBase']['life'] = 0.20
+        # Sticky incumbent above VP_CLOSE = 0.55 (0.65) yields to assassin override
+        e1['mainBase']['life'] = 0.65
+        self.assertEqual(
+            self._run_victory(us=us5, others=[e1, att], bkenr=0, prev_bkv=2, prev_vtgt=e1, prev_vobj='intervene')[:3],
+            ('intervene', 2, att))
+        # Half-dead sticky incumbent (lifeRatio = 0.48 <= VP_CLOSE = 0.55) finishes the kill instead of switching
+        e1['mainBase']['life'] = 0.48
         self.assertEqual(
             self._run_victory(us=us5, others=[e1, att], bkenr=0, prev_bkv=2, prev_vtgt=e1, prev_vobj='intervene')[:3],
             ('intervene', 2, e1))
+        # Consensus-leader switch: 0.48-HP base stays to finish kill while 0.65-HP base switches to new consensus leader
+        self.assertEqual(
+            self._run_victory(us=us8, others=[e1, att], bkenr=7, bkl=att,
+                              bke={att: 61.0, us8: 120.0}, bkd={att: 60.0}, bkrt={att: 'heg', us8: 'heg'},
+                              prev_bkv=2, prev_vtgt=e1, prev_vobj='intervene', wars={frozenset({us8, e1})})[:3],
+            ('intervene', 2, e1))
+        e1['mainBase']['life'] = 0.65
+        self.assertEqual(
+            self._run_victory(us=us8, others=[e1, att], bkenr=7, bkl=att,
+                              bke={att: 61.0, us8: 120.0}, bkd={att: 60.0}, bkrt={att: 'heg', us8: 'heg'},
+                              prev_bkv=2, prev_vtgt=e1, prev_vobj='intervene', wars={frozenset({us8, e1})})[:3],
+            ('intervene', 2, att))
         # Eliminated assassin or self-entry does not override sticky incumbent
         e1['mainBase']['life'] = 1.0
         dead_att = Obj(kind='Harkonnen', mainBase=None, h=12000.0, pw=100.0)
@@ -298,6 +358,25 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
                     us=us8, others=[lead], bkenr=7, bkl=lead,
                     bke={lead: 31.0, us8: 80.0}, bkd={lead: 30.0}, bkrt={lead: route, us8: 'heg'})
                 self.assertEqual((resp, lvl, tgt), ('intervene', 2, lead))
+
+    def test_v_att_large_pex_keeps_vp_asm_d_without_poisoning_vk_floorl(self):
+        # 40 elapsed days in Phase-0 attrition must keep lnd/kl == VP_ASM_D (11), never reject press or poison VK_FLOORL
+        lead_base = Obj(posx=100.0, posy=0.0, mainBase=True, life=1.0)
+        lead = Obj(kind='Atreides', mainBase=lead_base, h=20000.0, pw=200.0)
+        us = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=14000.0, armies=_armies(8))
+        now = 100.0 + 40.0 * bks.DAY
+        resp, lvl, tgt, _ = self._run_victory(
+            us=us, others=[lead], bkenr=7, bkl=lead,
+            bke={lead: 31.0, us: 80.0}, bkd={lead: 30.0}, bkrt={lead: 'heg', us: 'heg'},
+            prev_bkv=2, prev_vtgt=lead, prev_vobj='intervene', now=now,
+            extra_maps={VK_T0: {us: 100.0}, VK_L0: {us: 1.0}, bks.PHASE: {lead_base: 0}})
+        p = self._last_probe
+        self.assertEqual((resp, lvl, tgt), ('intervene', 2, lead))
+        self.assertAlmostEqual(p.regs[p.frame['lnd']], VP_ASM_D, places=6)
+        self.assertNotIn(us, p.maps[p.map_ids[VK_FLOORL]])
+        vplans = [r for r in p.logs if r.get('e') == 'vplan']
+        self.assertTrue(vplans)
+        self.assertEqual(vplans[-1]['kl'], int(VP_ASM_D))
 
 
 class PeaceGateActiveCampaignTests(unittest.TestCase):

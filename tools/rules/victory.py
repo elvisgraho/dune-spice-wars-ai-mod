@@ -49,7 +49,7 @@ real finish or of the base's life relaunches it, over the VP_SAFE margin).
 - run     our response already is intervene on this leader: (raw without assembly) x VP_KEEP, below the start edge, so
           deadline jitter does not downgrade and relaunch it.
           Until a strike is committed (no damage taken) the pre-strike days are the campaign's own: muster = prior assembly left, a go on
-          the walk (`arr`) = its stack's GO_DUE, overdue counted again; a regrouped go restarts at max(prior, days already taken).
+          the walk (`arr`) = its stack's GO_DUE, overdue counted again; a Phase-0 hold or regrouped go keeps prior VP_ASM_D without inflating by elapsed days.
 - floor   a running intervene dropped on its days (`rej kill`) leaves its `raw` as `VK_FLOOR`: the fresh estimate of the same leader is no shorter, so a
           prior assembly cannot relaunch what the stack's real walk just priced out (the 10 s level flip of killplan 091121).
 - press   (hegemony leader, the whole kill does not fit) `lnd` = the days until the campaign's next strike can land: a fresh start VP_ASM_D (no
@@ -104,9 +104,9 @@ VP_PACE = 0.0104     # life ratio of a base a campaign takes off per game day, c
 VP_ASM_D = 11 / KILL_DAYS_DIV  # days from the decision to the first strike: median of 11 / 6 / 10 / 40 / 41 (the five first strikes of the 3 matches); the test lever divides it too (else a fresh kd stays >= 11 x VP_SAFE)
 VP_FULL_D = 1 / VP_PACE / KILL_DAYS_DIV  # days of one whole base (96; a scenario's test lever divides it)
 VP_REARM_D = VP_REARM_S / DAY  # days from the end of a strike to the next one's first damage (the campaign's own timetable: 19)
-VP_CLOSE = 0.25      # a leader's base at or below this life ratio is a kill close to done: it outranks switching to a new consensus leader
-                     # while the remaining kill (prior pace x VP_KEEP) still ends before that leader's real finish. A guess: no archive base fell
-                     # under 0.66, so it has never fired; docs/AI-POLICY.md "Campaign target" (kill close)
+VP_CLOSE = 0.55      # a leader's base at or below this life ratio is a kill close to done: it outranks switching to a new consensus leader
+                     # while the remaining kill (prior pace x VP_KEEP) still ends before that leader's real finish (finishes a half-dead
+                     # main base like 48%-HP Carthag instead of abandoning it for a free truce); docs/AI-POLICY.md "Campaign target" (kill close)
 VK_RAW = 'vkdy'      # faction -> the kill days it needs now, without the safety / keep factors (rules/research.py reads it)
 VK_T0 = 'vkt0'       # faction -> game time its intervene started on this leader (the observed progress is measured from here)
 VK_L0 = 'vkl0'       # faction -> the leader's main base life ratio at that time
@@ -729,12 +729,8 @@ def build_victory_tick(cx, helpers):
     fb.label('v_run')
     fb.op('Mul', dst=need, a=raw, b=_ratio(fb, b, VP_KEEP))
     fb.op('JAlways', offset='v_need')
-    fb.label('v_att')  # held, still assembling: the keep factor stays (no relaunch on jitter), the assembly days count
+    fb.label('v_att')  # held, still assembling (Phase 0 attrition or regroup without due): keep prior VP_ASM_D (never inflate `lnd` / poison VK_FLOORL with elapsed days `pex`, matching Phase-1 `v_nodue`)
     fb.op('Mov', dst=pdu, src=_ratio(fb, b, VP_ASM_D))
-    fb.op('JFalse', cond=pfl, offset='v_atn')
-    fb.op('JSGte', a=pdu, b=pex, offset='v_atn')
-    fb.op('Mov', dst=pdu, src=pex)  # no less than this decision has already taken without a strike
-    fb.label('v_atn')
     fb.op('Add', dst=raw, a=dd, b=pdu)
     fb.op('Mov', dst=lnd, src=pdu)
     fb.op('Mul', dst=need, a=raw, b=_ratio(fb, b, VP_KEEP))

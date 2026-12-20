@@ -336,7 +336,7 @@ class AgentKickGuildTests(unittest.TestCase):
         self.assertEqual(counts.get('ILandsraad', 0), 0)
 
     def test_never_steals_below_floors_or_for_level_below_2(self):
-        _, c1 = self._run_kick(level=2, counts={'IField': 2, 'ILandsraad': 2, 'IChoam': 1, 'ISpaceGuild': 0})
+        _, c1 = self._run_kick(level=2, counts={'IField': 1, 'ILandsraad': 2, 'IChoam': 1, 'ISpaceGuild': 0})
         self.assertEqual(c1['ISpaceGuild'], 0)
         _, c2 = self._run_kick(level=1, counts={'IField': 4, 'IChoam': 3, 'ISpaceGuild': 0})
         self.assertEqual(c2['ISpaceGuild'], 0)

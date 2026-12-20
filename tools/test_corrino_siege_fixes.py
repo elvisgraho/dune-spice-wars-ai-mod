@@ -10,6 +10,7 @@ Covers:
 """
 import ast
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -200,35 +201,42 @@ class AgentAssassinationSurvivalProbeTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.p = None
 
-    def _run_kick(self, *, counts, detected=False, level=2, slots=2, kind='Corrino'):
+    def _run_kick(self, *, counts, detected=False, level=2, slots=2, kind='Corrino',
+                  lead=None, extra_factions=(), asn_target=None):
         from campaign_probe import Obj
         from rules import bkstate as bks
 
         p = self.p.setup('build_agent_kick')
         cx = p.frame['cx']
-        lead = Obj(kind='Atreides')
+        lead = lead if lead is not None else Obj(kind='Atreides')
         us = Obj(
             kind=kind,
             spyManager=Obj(),
             stateData=Obj(assassinationDetected=Obj(array=[lead] if detected else [])),
         )
-        state = Obj(time=1200.0, factions=Obj(array=[us, lead]))
+        state = Obj(time=1200.0, factions=Obj(array=[us, lead, *extra_factions]))
         p.maps = {i: {} for i in p.map_ids.values()}
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=state))
         p.wars = {frozenset((us, lead))}
         p.maps[p.map_ids[bks.PLAN_LEVEL]][us] = level
         p.maps[p.map_ids[bks.V_TGT]][us] = lead
+        if asn_target is not None:
+            p.maps[p.map_ids[bks.ASN_TARGET]][us] = asn_target
         p.logs = []
         p.calls = []
 
         counts = dict(counts)
         agents = {}
 
+        def slot_key(cat, faction):
+            return (cat, faction) if cat == 'IFaction' else cat
+
         def donor(spying, cat, faction):
-            if counts.get(cat, 0) <= 0:
+            k = slot_key(cat, faction)
+            if counts.get(k, 0) <= 0:
                 return None
-            agents[cat] = agents.get(cat) or Obj(cat=cat)
-            return agents[cat]
+            agents[k] = agents.get(k) or Obj(cat=k)
+            return agents[k]
 
         def assign(agent, goal, *flags):
             counts[agent['cat']] -= 1
@@ -237,7 +245,7 @@ class AgentAssassinationSurvivalProbeTests(unittest.TestCase):
 
         by_name = {
             'ent.Faction.get_spyManager': lambda f: f.get('spyManager'),
-            '$HSpying.getAssignmentFromInfiltration': lambda c, f: c,
+            '$HSpying.getAssignmentFromInfiltration': slot_key,
             'logic.faction.SpyManager.getNbSlots': lambda s, a: slots,
             'logic.faction.SpyManager.getNbAgentsAssignedOnSlot': lambda s, a: counts.get(a, 0),
             'logic.ai.Spying.getRandomAgentInAssignment': donor,
@@ -413,6 +421,178 @@ class AgentAssassinationSurvivalProbeTests(unittest.TestCase):
             detected=True,
         )
         self.assertGreater(s2['ILandsraad'], max(v for k, v in s2.items() if k != 'ILandsraad'))
+
+    def test_agent_steer_ranks_guild_above_opening_field_for_base_kill_member(self):
+        # Level >= 2 base-kill member with IField < AG_AUTH_N and ISpaceGuild == 0 must rank ISpaceGuild+bk above
+        # IField+open and must not overwrite opag `top` with IField+open
+        p, scores = self._run_steer(
+            offered=('ILandsraad', 'ISpaceGuild', 'IField', 'IChoam', 'ICounterIntel'),
+            counts={'ILandsraad': 2, 'ISpaceGuild': 0, 'IField': 0, 'IChoam': 0, 'ICounterIntel': 0},
+            detected=False,
+            level=2,
+        )
+        self.assertGreater(scores['ISpaceGuild'], scores['IField'])
+        opags = [e for e in p.logs if e.get('e') == 'opag']
+        self.assertEqual(len(opags), 1)
+        self.assertEqual(opags[0]['top'], 'ISpaceGuild+bk')
+
+    def test_agent_kick_pulls_non_asn_faction_agent_and_protects_asn_target(self):
+        from campaign_probe import Obj
+
+        lead = Obj(kind='Atreides')
+        other = Obj(kind='Harkonnen')
+
+        # gchk: non-ASN_TARGET IFaction slot donates to ISpaceGuild before draining IField/IChoam,
+        # while ASN_TARGET (`lead`) keeps its infiltration agents untouched
+        p1, c1 = self._run_kick(
+            counts={('IFaction', lead): 3, ('IFaction', other): 1,
+                    'IField': 2, 'IChoam': 2, 'ILandsraad': 2, 'ISpaceGuild': 0},
+            lead=lead,
+            extra_factions=(other,),
+            asn_target=lead,
+        )
+        self.assertEqual(c1[('IFaction', lead)], 3)
+        self.assertEqual(c1[('IFaction', other)], 0)
+        self.assertEqual(c1['ISpaceGuild'], 1)
+        self.assertEqual(c1['IField'], 2)
+        self.assertEqual(c1['IChoam'], 2)
+        moves1 = [e for e in p1.logs if e.get('e') == 'agmove']
+        self.assertEqual(len(moves1), 1)
+        self.assertEqual(moves1[0]['src'], 'IFaction')
+
+        # gchk: when ONLY ASN_TARGET has IFaction agents and IField/IChoam are at floor 1, nothing is stolen
+        p2, c2 = self._run_kick(
+            counts={('IFaction', lead): 3, 'IField': 1, 'IChoam': 1, 'ILandsraad': 2, 'ISpaceGuild': 0},
+            lead=lead,
+            extra_factions=(other,),
+            asn_target=lead,
+        )
+        self.assertEqual(c2[('IFaction', lead)], 3)
+        self.assertEqual(c2['ISpaceGuild'], 0)
+        self.assertEqual([e for e in p2.logs if e.get('e') == 'agmove'], [])
+
+        # gchk: when IField=2 and IChoam=1 (no CI or non-ASN IFaction), lowers IField to floor 1 for ISpaceGuild 1
+        p3, c3 = self._run_kick(
+            counts={'IField': 2, 'IChoam': 1, 'ILandsraad': 2, 'ISpaceGuild': 0},
+            lead=lead,
+            extra_factions=(other,),
+            asn_target=lead,
+        )
+        self.assertEqual(c3['IField'], 1)
+        self.assertEqual(c3['ISpaceGuild'], 1)
+        moves3 = [e for e in p3.logs if e.get('e') == 'agmove']
+        self.assertEqual(len(moves3), 1)
+        self.assertEqual(moves3[0]['src'], 'IField')
+
+        # lchk: ILandsraad also pulls from non-ASN_TARGET IFaction while protecting ASN_TARGET
+        p4, c4 = self._run_kick(
+            counts={('IFaction', lead): 3, ('IFaction', other): 1, 'IField': 2, 'ILandsraad': 0},
+            lead=lead,
+            extra_factions=(other,),
+            asn_target=lead,
+        )
+        self.assertEqual(c4[('IFaction', lead)], 3)
+        self.assertEqual(c4[('IFaction', other)], 0)
+        self.assertEqual(c4['ILandsraad'], 1)
+        moves4 = [e for e in p4.logs if e.get('e') == 'agmove']
+        self.assertEqual(len(moves4), 1)
+        self.assertEqual(moves4[0]['src'], 'IFaction')
+
+
+@unittest.skipUnless(_HAS_PROBE, 'requires work/data.original.cdb and backup/hlboot.dat')
+class UnitPickRenormalizationProbeTests(unittest.TestCase):
+    """Emitted-bytecode contract tests for `build_unit_pick` weight renormalization."""
+
+    @classmethod
+    def setUpClass(cls):
+        from campaign_probe import Probe
+        cls.p = Probe.shared()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.p = None
+
+    def _run_unit_pick(self, *, kind, style_idx, col, offered, recruitable, army_kinds):
+        from campaign_probe import Obj
+
+        p = self.p.setup('build_agent_steer')
+        cx = p.frame['cx']
+        dpick_fid, (_, dpick_labels, _) = next(
+            (fid, info) for fid, info in p.built.items() if info[0].endswith('build_unit_pick')
+        )
+        dmode_fid = next(fid for fid, info in p.built.items() if info[0].endswith('build_dmode'))
+        fn = next(f for f in p.code.functions if f.findex.value == dpick_fid)
+        p.fb = SimpleNamespace(ops=fn.ops, regs=[r.value for r in fn.regs], labels=dpick_labels)
+        p.traps = []
+        p.logs = []
+        p.calls = []
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=1200.0)))
+
+        mb = Obj(recruitments=Obj(array=[]))
+        fac = Obj(kind=kind, base=mb, units=Obj(array=[Obj(kind=k) for k in army_kinds]))
+        p.maps[p.map_ids['dsty']][fac] = style_idx
+        arr = list(offered)
+        res_map = {}
+
+        def buyable(items, f, extra):
+            res_map.clear()
+            for k in items:
+                res_map[k] = 10.0
+            return res_map
+
+        def splice(items, idx, n):
+            out = items[idx:idx + n]
+            del items[idx:idx + n]
+            return out
+
+        by_name = {
+            'ent.Structure.checkRecruit': lambda s, k, *rest: (1,) if k in recruitable else (0,),
+            'hl.types.ArrayObj.splice': splice,
+            'logic.ai.$HScoring.buyableUnits': buyable,
+        }
+        p.handlers = {cx.fn(name).findex.value: fn_ for name, fn_ in by_name.items()}
+        p.handlers[dmode_fid] = lambda f: col
+        p.regs = {0: arr, 1: fac, 2: None}
+        stop = p.run(0, {'end'}, limit=80000)
+        self.assertEqual(stop, 'end')
+        self.assertEqual([e for e in p.logs if e.get('e') == 'trap'], [])
+        return p, res_map
+
+    def test_unit_pick_renormalizes_when_only_half_weight_kinds_recruitable(self):
+        from rules.doctrine import parse_doctrine
+
+        styles = parse_doctrine()['Corrino']
+        style_idx, (_, _, tab) = next((i, s) for i, s in enumerate(styles) if s[0] == 'Bombardment')
+        siege_pos = {k: cells[2] for k, cells in tab.items() if cells[2] > 0}
+        # Only the 3 infantry kinds (weights 20 + 15 + 15 = 50%) are recruitable; heavy/air kinds (50%) fail checkRecruit
+        infantry = ('C_Trooper', 'C_Soldier', 'C_Special')
+        for k in infantry:
+            self.assertIn(k, siege_pos)
+        self.assertEqual(sum(siege_pos[k] for k in infantry), 50)
+
+        # Army consists 100% of the 3 infantry kinds in their exact relative ratio (40/30/30):
+        # without renormalization all 3 fail w - sh >= -OVER and res becomes empty (recruitment freeze)
+        army = ['C_Trooper'] * 4 + ['C_Soldier'] * 3 + ['C_Special'] * 3
+        p, res = self._run_unit_pick(
+            kind='Corrino',
+            style_idx=style_idx,
+            col=2,
+            offered=list(siege_pos.keys()),
+            recruitable=set(infantry),
+            army_kinds=army,
+        )
+        self.assertTrue(res, 'renormalization must keep recruitable kinds in res instead of freezing recruitment')
+        for k in infantry:
+            self.assertIn(k, res)
+            self.assertGreater(res[k], 0.0)
+        for k in siege_pos:
+            if k not in infantry:
+                self.assertNotIn(k, res)
+        dpicks = [e for e in p.logs if e.get('e') == 'dpick']
+        self.assertEqual(len(dpicks), 1)
+        self.assertIsNotNone(dpicks[0]['top'])
+        self.assertGreaterEqual(dpicks[0]['sc'], 1)
 
 
 if __name__ == '__main__':
