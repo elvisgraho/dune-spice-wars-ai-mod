@@ -125,22 +125,29 @@ def usable(event):
     return event.get('_parse', 'full') == 'full' and not event['_validation_errors']
 
 
-def load_events(path, kinds=None):
-    """(usable events, dropped) of one log file, the way `mod log` reads it: the same line numbering (`str.splitlines`
-    of the UTF-8 text, so `_line` is the real 1-based log line), the schema of the build that wrote an archived log
-    (None when the archive is unverified or the log is not an archive), and the same rows kept (`usable`).
-    kinds: only rows of these `e` kinds are parsed (a 40 MB log parses in seconds); `_line` stays the real line.
-    dropped: {'failed'|'salvaged'|'invalid': count} of the wanted rows that were left out, so a caller can say so."""
+def load_prepared(path, kinds=None):
+    """(prepared rows, schema) of one log file, the way `mod log` reads it: the same line numbering (`str.splitlines`
+    of the UTF-8 text, so `_line` is the real 1-based log line) and the schema of the build that wrote an archived log
+    (None when the archive is unverified or the log is not an archive).
+    kinds: only rows of these `e` kinds are parsed (a 40 MB log parses in seconds); blank lines are preserved for
+    filtered events so `_line` stays the real line, and filtering happens before session detection."""
     from pathlib import Path
     import aireport
     import logarchive
-    raw = Path(path).read_bytes()
+    path = Path(path)
+    raw = path.read_bytes()
     lines = raw.decode('utf-8', errors='replace').splitlines()
     if kinds:
         want = tuple('AIMOD {e : %s,' % k for k in kinds)
         lines = [ln if any(w in ln for w in want) else '' for ln in lines]
-    schema = logarchive.log_schema(Path(path), logarchive.inspect_archive(Path(path), raw))
-    prepared = prepare(aireport.parse_lines(lines), schema)
+    schema = logarchive.log_schema(path, logarchive.inspect_archive(path, raw))
+    return prepare(aireport.parse_lines(lines), schema), schema
+
+
+def load_events(path, kinds=None):
+    """(usable events, dropped) of one log file, using `load_prepared` and keeping only `usable` rows.
+    dropped: {'failed'|'salvaged'|'invalid': count} of the wanted rows that were left out, so a caller can say so."""
+    prepared, _ = load_prepared(path, kinds)
     dropped = Counter()
     for e in prepared:
         if not usable(e):

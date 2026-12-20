@@ -9,10 +9,12 @@ import unittest
 from unittest.mock import patch
 
 import aireport
+import econjoin
 import logarchive
 import logdata
 import logfeedback
 import mod
+import tradeledger
 from test_logfeedback import event, folder
 
 
@@ -159,6 +161,78 @@ class ExportCliTests(unittest.TestCase):
             result = self.run_cli(log, '--json', '--strict')
             self.assertEqual(result.returncode, 2)
             self.assertEqual(json.loads(result.stdout)['coverage']['validation']['invalid_events'], 1)
+
+
+class ReaderTests(unittest.TestCase):
+    def test_five_line_fixture_keeps_lines_sessions_parse_failure_and_reader_parity(self):
+        with folder() as path:
+            log = path / 'fixture.log'
+            log.write_text('\n'.join([
+                'AIMOD {e : snap, f : Atreides, armies : 1, structs : 2, g : 10, t : 10}',
+                'unrelated engine text',
+                'AIMOD {e : noise, f : Atreides, g : 100, t : 100}',
+                'AIMOD {e : snap, f : Atreides, armies : 1, structs : 2, g : 2, t : 2}',
+                'AIMOD {e : snap, f : Atreides, armies : 1',
+            ]) + '\n', encoding='utf-8')
+
+            prepared, schema = logdata.load_prepared(log, ('snap',))
+            self.assertIsNone(schema)
+            self.assertEqual([e['_line'] for e in prepared], [1, 4, 5])
+            self.assertEqual([e['_session'] for e in prepared], [1, 2, 2])
+            self.assertEqual([e['_parse'] for e in prepared], ['full', 'full', 'failed'])
+
+            events, dropped = logdata.load_events(log, ('snap',))
+            self.assertEqual([e['_line'] for e in events], [1, 4])
+            self.assertEqual([e['_session'] for e in events], [1, 2])
+            self.assertEqual(dropped, {'failed': 1})
+
+            for reader in (econjoin.load_rows, tradeledger.load_rows):
+                rows, reader_schema = reader(log)
+                self.assertIsNone(reader_schema)
+                self.assertEqual(rows, events)
+
+    def test_kinds_filter_preserves_blank_lines_and_runs_before_session_detection(self):
+        with folder() as path:
+            log = path / 'reset_in_filtered_kind.log'
+            log.write_text('\n'.join([
+                'AIMOD {e : snap, f : Atreides, armies : 1, structs : 2, g : 10, t : 10}',
+                'AIMOD {e : noise, f : Atreides, g : 1, t : 1}',
+                'AIMOD {e : snap, f : Atreides, armies : 1, structs : 2, g : 20, t : 20}',
+            ]) + '\n', encoding='utf-8')
+
+            all_rows, _ = logdata.load_prepared(log)
+            self.assertEqual([(e['_line'], e['_session']) for e in all_rows], [(1, 1), (2, 2), (3, 2)])
+
+            filtered, _ = logdata.load_prepared(log, ('snap',))
+            self.assertEqual([(e['_line'], e['_session']) for e in filtered], [(1, 1), (3, 1)])
+            for reader in (econjoin.load_rows, tradeledger.load_rows):
+                rows, _ = reader(log)
+                self.assertEqual([(e['_line'], e['_session']) for e in rows], [(1, 1), (3, 1)])
+
+    def test_verified_archive_returns_schema_and_counts_dropped_rows(self):
+        schema = {'snap': [{'fields': {'f': 'str', 'armies': 'int', 'structs': 'int'}, 'exact': True, 'src': 'test.py:1'}]}
+        raw = ('\n'.join([
+            'AIMOD {e : snap, f : Atreides, armies : 1, structs : 2, g : 10, t : 10}',
+            'AIMOD {e : snap, f : Atreides, armies : 1, structs : 2, extra : 9, g : 20, t : 20}',
+            'AIMOD {e : snap, f : Atreides, g : 30, bad : [1',
+            'AIMOD {e : snap, f : Atreides, armies : 1',
+        ]) + '\n').encode('utf-8')
+        with folder() as path:
+            log = logarchive.archive(raw, path, {'source_map_matches_build': True,
+                                                 'installed_boots': {'hlboot.dat': {'log_schema': schema}}})
+            prepared, got_schema = logdata.load_prepared(log, ('snap',))
+            self.assertEqual(got_schema, schema)
+            self.assertEqual([e['_line'] for e in prepared], [1, 2, 3, 4])
+            self.assertTrue(prepared[1]['_validation_errors'])
+
+            events, dropped = logdata.load_events(log, ('snap',))
+            self.assertEqual([e['_line'] for e in events], [1])
+            self.assertEqual(dropped, {'invalid': 1, 'salvaged': 1, 'failed': 1})
+
+            for reader in (econjoin.load_rows, tradeledger.load_rows):
+                rows, reader_schema = reader(log)
+                self.assertEqual(reader_schema, schema)
+                self.assertEqual(rows, events)
 
 
 if __name__ == '__main__':

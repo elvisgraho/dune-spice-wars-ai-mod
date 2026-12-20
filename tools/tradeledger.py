@@ -294,15 +294,8 @@ def summarize(results):
 
 
 def load_rows(path):
-    """(prepared rows of KINDS, schema) of one archive or log, with `mod log`'s line numbering and session split."""
-    import aireport
-    import logarchive
-    path = Path(path)
-    raw = path.read_bytes()
-    schema = logarchive.log_schema(path, logarchive.inspect_archive(path, raw))
-    want = tuple('AIMOD {e : %s,' % k for k in KINDS)
-    lines = [ln if any(w in ln for w in want) else '' for ln in raw.decode('utf-8', errors='replace').splitlines()]
-    rows = logdata.prepare(aireport.parse_lines(lines), schema)
+    """(usable rows of KINDS, schema) of one archive or log, with `mod log`'s line numbering and session split."""
+    rows, schema = logdata.load_prepared(path, KINDS)
     return [e for e in rows if logdata.usable(e)], schema
 
 
