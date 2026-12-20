@@ -501,7 +501,7 @@ def _install(cx, helpers, new_ids):
     # the campaign's own entry test: life / supply at its refill floor (BC_DEP_*), not vanilla's 0.9 (an army between the floors
     # fell to vanilla's Resupply trip, 400-900 away, while M counted it); below the floor vanilla heals it
     bkfree = build_free(cx, pw, BC_DEP_LIFE, BC_DEP_SUP)
-    bkcamp = build_bk_campaign(cx, helpers, pw, bkfree)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
+    bkcamp = build_bk_campaign(cx, helpers, pw, bkfree, new_ids)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.update({bkill, victory, bkprop, pdec})
     chain = build_chain(cx, [intel, tasks, openobs, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ptick, ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact, *trtick, bmarket, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, cobs_flush, sweep])

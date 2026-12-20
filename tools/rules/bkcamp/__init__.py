@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target, _rallying
 from rules import bkstate as bks
-from rules.commands import _do_on, _move_to
+from rules.commands import _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.numbers import _emit_numbers
 from rules.bkcamp.cfhold import _emit_cfhold
@@ -28,8 +28,12 @@ BC_TRACE = ('act', 'go', 'go_new', 'gad', 'go_raze', 'go_ef', 'gap', 'gzd', 'go_
 BC_PASS_T = 10       # s: one `bcpass` row per faction this often
 
 
-def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
-    """A member at peace with the target while its plan still holds level 2 (a forced peace or its grace): no numbers, no phase,
+def _emit_npstage(cx, helpers, free, arg_types):
+    """Peace-staging helper emitted as its own HashLink function (called from `build_bk_campaign` inside its existing trap).
+    Args: `(fac, be, stg, t, ctrl)` with the caller's exact register types; returns void. Keep this name non-`build_*` so
+    `inject._trap_src()` stays attributed to `bkcamp.build_bk_campaign` (command `dact.src` and trap diagnostics).
+
+    A member at peace with the target while its plan still holds level 2 (a forced peace or its grace): no numbers, no phase,
     no go. Two modes, by the peace's time left (`left` s: the engine's PeaceGracePeriod on the pair,
     `$HDiplomacy.getRemainingPeaceOfferingGracePeriod`, read rounded down; the pair re-declares when it ends, rules/pairs.py)
     against BC_NP_BACK (the time an army needs for a capture trip and the walk back to staging):
@@ -43,6 +47,10 @@ def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
       floors and the strike skips; one in a strike, a waiting worm or an order of its own is left to vanilla), so the stack
       stands at staging when the war returns. Log `bcamp` act `nowar` (tgt the base, s the staging, n the armies held), once
       per 30 s. The claims lapse CLAIM_TTL s after the plan or the pass stops."""
+    fb = FB(cx, arg_types, cx.t('void'))
+    b = B(fb)
+    fac, be, stg, t, ctrl = 0, 1, 2, 3, 4
+    void = fb.reg(cx.t('void'))
     u = 'npst_'  # fixed labels: emitted once, and the smoke test starts at `npst_s`
     fb.label(u + 's')
     n = fb.reg(cx.t('i32'))
@@ -116,9 +124,23 @@ def _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free):
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'nrel'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
                                           ('n', fb.dyn(n)), ('na', fb.dyn(na)), ('left', left)])
     fb.label(u + 'd')
+    fb.op('Ret', ret=void)
+    fid = fb.build()
+    return fid
 
 
-def build_bk_campaign(cx, helpers, pw, free):
+def _emit_npstage_call(fb, cx, helpers, fac, be, stg, t, ctrl, free, new_ids=None, *, void=None):
+    """Emit the peace-staging helper function, register it in `new_ids`, and emit the parent call inside
+    `build_bk_campaign`'s trap. Non-`build_*` helper names preserve `bkcamp.build_bk_campaign` source attribution."""
+    npstage = _emit_npstage(cx, helpers, free, [fb.regs[r] for r in (fac, be, stg, t, ctrl)])
+    if new_ids is not None:
+        new_ids.add(npstage)
+    dst = fb.reg(cx.t('void')) if void is None else void
+    fb.op('CallN', dst=dst, fun=npstage, args=[fac, be, stg, t, ctrl])
+    return npstage
+
+
+def build_bk_campaign(cx, helpers, pw, free, new_ids=None):
     """aimod_bkcamp(mil, dt): the base-kill campaign (stage 3, first slice). Every BC_T s per
     faction at level 2 (assault) against its target L (its own victory decision) with the base B it is bound to (map `bcb`):
     (A level-1 (disrupt) member runs only the attrition capture of the muster part: `lo`, aimed at the coalition's one village strike target of the
@@ -273,7 +295,7 @@ def build_bk_campaign(cx, helpers, pw, free):
     fb.label('sg_ok')
     fb.op('JFalse', cond=npc, offset='np_war')
     fb.op('JTrue', cond=lo, offset='end')  # a disrupt member at peace has no staging to keep
-    _emit_npstage(fb, b, cx, helpers, fac, be, stg, t, ctrl, free)
+    npstage = _emit_npstage_call(fb, cx, helpers, fac, be, stg, t, ctrl, free, new_ids, void=void)
     fb.op('JAlways', offset='end')
     fb.label('np_war')
     c = SimpleNamespace(**locals())  # the context the per-section emitters share (their locals)
