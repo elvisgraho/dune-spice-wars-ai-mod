@@ -30,7 +30,7 @@ Lifecycle of a durable vote pledge per `(faction, council)`:
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _null_arg
 from rules.councilpay import CNPAY_PI
-from rules.dipobs import _nul
+from rules.wrappers import _nul
 from rules.goals import T_INT, _if_type, _only_fields, _typeof
 
 LM = 'logic.state.LandsraadManager.'

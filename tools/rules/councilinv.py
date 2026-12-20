@@ -73,7 +73,7 @@ WaterSellerUnion, 350 LandsraadRepresentative, 450 the Governor; the Standing ca
 councils, Atreides 210 -> 469 with its Embassy), so the Governor's 450 is a late-game door for the others and the pact's +4 a council each is a small part of it"""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _null_arg, _choice_faction
-from rules.dipobs import _nul
+from rules.wrappers import _nul
 from rules.councilsteer import CN_TIE_VOTES
 from rules.infplan import emit_inf_floor, emit_charter_reach, emit_council_income
 from rules.vgate import vanilla_gate

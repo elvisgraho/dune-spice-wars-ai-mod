@@ -3,7 +3,7 @@
 choice (nothing is written), and the assessment itself. Split from council.py (the 1,300-line rule limit)."""
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
-from rules.dipobs import _nul
+from rules.wrappers import _nul
 from rules.racewar import emit_racer
 
 LM = 'logic.state.LandsraadManager.'

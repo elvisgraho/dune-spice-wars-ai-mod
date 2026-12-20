@@ -19,7 +19,7 @@ until the next Votes phase or lapses `expired` (nothing was done)."""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _choice_text, _null_arg
 from rules.councilpledge import emit_pledge_conflict
-from rules.dipobs import _nul
+from rules.wrappers import _nul
 from rules.goals import request_take, request_report, _if_type, T_INT
 
 KIND = 'allocateBallot'

@@ -42,6 +42,7 @@ from inject import FB, _sites
 from rules import cost
 from rules.build import redirect_all
 from rules.common import _global_map, _log_ev, _new_array, _state, _throttle, _tick, _uid
+from rules.wrappers import _call_orig, _false, _nul, _shell, _zero
 
 # Engine method targets (resolved by name in both boots)
 FN_CHANGE_OWNER = 'ent.Structure.changeOwner'
@@ -92,41 +93,6 @@ SOWN_SRC = {
     'logic.faction.AbilityManager.doUseAbility': 'ability',
     'ent.Structure.rpcChangeOwner__impl': 'rpc',
 }
-
-
-def _shell(cx, name):
-    """(orig_id, arg_types, ret_type, fb, b) for a wrapper matching `name`'s exact signature."""
-    orig = cx.fn(name)
-    ft = cx.code.types[orig.type.value].definition
-    args = [a.value for a in ft.args]
-    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
-    return orig.findex.value, args, ft.ret.value, fb, B(fb)
-
-
-def _call_orig(fb, res, tid, n):
-    """Call original `tid` with registers 0..n-1 outside any trap."""
-    if n <= 4:
-        fb.op(f'Call{n}', dst=res, fun=tid, **{f'arg{i}': i for i in range(n)})
-    else:
-        fb.op('CallN', dst=res, fun=tid, args=list(range(n)))
-
-
-def _nul(fb, t):
-    r = fb.reg(t)
-    fb.op('Null', dst=r)
-    return r
-
-
-def _false(fb, cx):
-    r = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=r, value=False)
-    return r
-
-
-def _zero(fb, b, cx, t='f64'):
-    r = fb.reg(cx.t(t))
-    fb.op('Mov', dst=r, src=b.const(t, 0))
-    return r
 
 
 def _init_i32(fb, b, cx, val):

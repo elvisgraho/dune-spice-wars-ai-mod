@@ -43,7 +43,7 @@ from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.ballotreq import emit_allocate_ballot
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress, _later_free  # noqa: F401
-from rules.dipobs import _shell, _call_orig, _nul
+from rules.wrappers import _shell, _call_orig, _nul
 from rules.councilsteer import emit_lost_drop, emit_shed, emit_surplus_cut
 from rules.councilpool import emit_pursue_ask, emit_cg_share
 from rules.councilprop import emit_prop_ballot, emit_terr_ballot, emit_lost_then_lead

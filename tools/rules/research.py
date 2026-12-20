@@ -82,7 +82,7 @@ from rules.bkstate import DAY, REAL_ETA, ROUTE_NAME, V_RESP, own_base_siege, pla
 from rules.common import _age, _global_map, _log_ev, _map_val, _ratio, _state, _uid
 from rules.armyclaims import _bk_target
 from rules.build import redirect_all
-from rules.dipobs import _call_orig, _shell
+from rules.wrappers import _call_orig, _shell
 from rules.doctrine import _is_fac
 from rules.game_data import game_rows
 from rules.hegfinish import VH_CAPS, VH_SPECIAL, VH_VALS

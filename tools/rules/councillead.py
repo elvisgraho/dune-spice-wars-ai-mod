@@ -62,7 +62,7 @@ each charter's first election is +20 Standing and 2000 Solari toward the Governo
 Row `ch` `deny`."""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list, _open_votes, _null_arg
-from rules.dipobs import _nul
+from rules.wrappers import _nul
 from rules.councilden import emit_defence, emit_pool_room
 from rules.hegvalue import RES_HEGEMONY
 

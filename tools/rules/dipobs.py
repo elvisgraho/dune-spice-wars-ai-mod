@@ -73,6 +73,7 @@ leaves its field null, never the original's call changed."""
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import vanilla_gate
 from rules.bkstate import V_RESP, V_TGT, ROUTE_NAME, DAY, T_ANS, T_ANSF, SOON, SOON_D, LATE_HEG, LATE_KEEP
+from rules.wrappers import _call_orig, _false, _nul, _shell, _zero
 
 SEND, CONFIRM, REFUSE = 'logic.TradeManager.sendTrade', 'logic.TradeManager.confirmTrade', \
     'logic.TradeManager.refuseTrade'
@@ -94,41 +95,6 @@ CHK_TREATIES = ('ResearchAgreement', 'TradeAgreement', 'PoliticalAgreement', 'Im
 CHK_RES = ('Spice', 'Solari', 'Plascrete', 'Intel', 'Influence', 'Water')
 CHK_KEYS = ('ic', 'ir', 'uks', 'ukr', 'tds', 'tdr', 'ad', 'mo')
 TERMS = ('sres', 'rres', 'sag', 'rag', 'stre', 'rtre', 'sw', 'rw')  # the term fields of a trade, in row order
-
-
-def _shell(cx, name):
-    """(original id, its arg types, its return type, FB, B) of a wrapper with the original's exact signature."""
-    orig = cx.fn(name)
-    ft = cx.code.types[orig.type.value].definition
-    args = [a.value for a in ft.args]
-    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
-    return orig.findex.value, args, ft.ret.value, fb, B(fb)
-
-
-def _call_orig(fb, res, tid, n):
-    """res = original(arg0 .. arg n-1), outside any trap: its result and its throws are the caller's."""
-    if n <= 4:
-        fb.op(f'Call{n}', dst=res, fun=tid, **{f'arg{i}': i for i in range(n)})
-    else:
-        fb.op('CallN', dst=res, fun=tid, args=list(range(n)))
-
-
-def _nul(fb, t):
-    r = fb.reg(t)
-    fb.op('Null', dst=r)
-    return r
-
-
-def _false(fb, cx):
-    r = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=r, value=False)
-    return r
-
-
-def _zero(fb, b, cx, t='f64'):
-    r = fb.reg(cx.t(t))
-    fb.op('Mov', dst=r, src=b.const(t, 0))
-    return r
 
 
 def _faction(fb, b, src):

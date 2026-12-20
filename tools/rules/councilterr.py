@@ -25,7 +25,7 @@ set, `res` 1 when they stand. Only public facts: zone ownership, the open ballot
 failure here never costs the other ballots."""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list, _open_votes, _null_arg
-from rules.dipobs import _nul
+from rules.wrappers import _nul
 
 LM = 'logic.state.LandsraadManager.'
 CR = 'logic.state.CouncilResolution.'

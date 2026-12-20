@@ -4,7 +4,7 @@ small map / string helpers the council builders share (docs/AI-POLICY.md "Counci
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress  # noqa: F401
-from rules.dipobs import _nul
+from rules.wrappers import _nul
 from rules.councilsteer import emit_watch, emit_outbid, CN_TIE_VOTES
 from rules.councilinv import emit_surplus_invest, emit_skip_own_charter  # noqa: F401
 from rules.vgate import vanilla_gate

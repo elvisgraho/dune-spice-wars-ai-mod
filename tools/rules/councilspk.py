@@ -17,7 +17,7 @@ Holding no charter, LossOfRights costs the faction nothing and it is left on the
 vanilla body then runs unchanged, so the Governor holder's own reroll finds none left or none to do. Row `cnact` act `reroll`
 (`r` LossOfRights, `n` the charters held, `res` the engine's EReason index: 1 = Success)."""
 from rules.common import *  # noqa: F401,F403
-from rules.dipobs import _shell, _call_orig, _nul
+from rules.wrappers import _shell, _call_orig, _nul
 from rules.ballotviews import _null_arg
 from rules.vgate import vanilla_gate
 
