@@ -42,7 +42,7 @@ UNVERIFIED live: what the order's Action does to a blocked target while kept (it
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.opzone import _op_left
-from rules.orders import _closure
+from rules.orders import _closure, _order_stop_check
 from rules.siegeforecast import siege_window, SIEGE_FC_ENTER
 from rules.vgate import gate_site
 
@@ -272,17 +272,9 @@ def build_cfire(cx, helpers, new_ids):
     """Wrapper on the closure's cancel call number CF_SITE (see module doc): a siege order cancelled with reason Cancel is kept when
     `aimod_cfdec` (the shared decision) waits."""
     f = _closure(cx)
-    order_t, void_t = cx.t('logic.ai.AIOrder'), cx.t('void')
+    void_t = cx.t('void')
     funs = {g.findex.value: g for g in cx.code.functions}
-
-    def is_cancel(op):
-        g = funs.get(op.df['fun'].value) if op.op == 'Call2' else None
-        if g is None:
-            return False
-        d = cx.code.types[g.type.value].definition
-        return [a.value for a in d.args][:1] == [order_t] and len(d.args) == 2 and d.ret.value == void_t \
-            and cx.code.types[d.args[1].value].definition.name.resolve(cx.code) == 'ent.ActionEndReason'
-
+    is_cancel = _order_stop_check(cx, funs)
     sites = [op for op in f.ops if is_cancel(op)]
     if len(sites) <= CF_SITE:
         raise ValueError(f'cfire: expected more than {CF_SITE} cancel calls in the order closure, found {len(sites)}')

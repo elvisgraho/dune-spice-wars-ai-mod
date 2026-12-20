@@ -55,6 +55,23 @@ def _closure(cx):
     return hits[0]
 
 
+def _order_stop_check(cx, funs):
+    """Predicate matching a Call2 to any `(AIOrder, ActionEndReason) -> Void` function in `funs` (the installer's
+    current findex -> Function map; earlier installers can add wrappers with the same signature). Signature alone
+    cannot tell a Cancel from a Success / Fail stop."""
+    order_t, void_t = cx.t('logic.ai.AIOrder'), cx.t('void')
+
+    def is_stop(op):
+        g = funs.get(op.df['fun'].value) if op.op == 'Call2' else None
+        if g is None:
+            return False
+        d = cx.code.types[g.type.value].definition
+        return [a.value for a in d.args][:1] == [order_t] and len(d.args) == 2 and d.ret.value == void_t \
+            and cx.code.types[d.args[1].value].definition.name.resolve(cx.code) == 'ent.ActionEndReason'
+
+    return is_stop
+
+
 def build_siege_keep(cx, helpers, new_ids):
     """Wrap the cancel call after the closure's besieger test (see module doc). Locator: the first Field read of
     SiegeComponent.isUnderSiege, the InstanceClosure after it (the besieger predicate), then the next Call2 of the
@@ -62,20 +79,13 @@ def build_siege_keep(cx, helpers, new_ids):
     f = _closure(cx)
     st = cx.t('ent.comp.SiegeComponent')
     fi = cx.field(st, 'isUnderSiege')
-    order_t, void_t = cx.t('logic.ai.AIOrder'), cx.t('void')
+    void_t = cx.t('void')
     ops = f.ops
     k0 = next(i for i, op in enumerate(ops) if op.op == 'Field' and f.regs[op.df['obj'].value].value == st
               and op.df['field'].value == fi)
     k1 = next(i for i in range(k0, len(ops)) if ops[i].op == 'InstanceClosure')
     funs = {g.findex.value: g for g in cx.code.functions}
-
-    def is_cancel(op):
-        g = funs.get(op.df['fun'].value) if op.op == 'Call2' else None
-        if g is None:
-            return False
-        d = cx.code.types[g.type.value].definition
-        return [a.value for a in d.args][:1] == [order_t] and len(d.args) == 2 and d.ret.value == void_t             and cx.code.types[d.args[1].value].definition.name.resolve(cx.code) == 'ent.ActionEndReason'
-
+    is_cancel = _order_stop_check(cx, funs)
     k2 = next(i for i in range(k1, len(ops)) if is_cancel(ops[i]))
     site = ops[k2]
     fid = site.df['fun'].value
@@ -176,17 +186,9 @@ def build_term_cancel(cx, helpers, new_ids):
     Why: Liberates died in Waiting 0.5 s after launch with `stop src <none>`, `wfail` silent on 2 of 6, and no cause
     could be told from the rows (`sfc` pc was 0 on all). Runs before siege-keep, which wraps the last cancel."""
     f = _closure(cx)
-    order_t, void_t = cx.t('logic.ai.AIOrder'), cx.t('void')
+    void_t = cx.t('void')
     funs = {g.findex.value: g for g in cx.code.functions}
-
-    def is_cancel(op):
-        g = funs.get(op.df['fun'].value) if op.op == 'Call2' else None
-        if g is None:
-            return False
-        d = cx.code.types[g.type.value].definition
-        return [a.value for a in d.args][:1] == [order_t] and len(d.args) == 2 and d.ret.value == void_t \
-            and cx.code.types[d.args[1].value].definition.name.resolve(cx.code) == 'ent.ActionEndReason'
-
+    is_cancel = _order_stop_check(cx, funs)
     sites = [op for op in f.ops if is_cancel(op)]
     made = {}
     for w_i, op in enumerate(sites):
@@ -257,15 +259,7 @@ def _build_steal_cancel(cx, helpers, new_ids):
     completed order (arg 1)."""
     order_t, void_t = cx.t('logic.ai.AIOrder'), cx.t('void')
     funs = {g.findex.value: g for g in cx.code.functions}
-
-    def is_cancel(op):
-        g = funs.get(op.df['fun'].value) if op.op == 'Call2' else None
-        if g is None:
-            return False
-        d = cx.code.types[g.type.value].definition
-        return [a.value for a in d.args][:1] == [order_t] and len(d.args) == 2 and d.ret.value == void_t \
-            and cx.code.types[d.args[1].value].definition.name.resolve(cx.code) == 'ent.ActionEndReason'
-
+    is_cancel = _order_stop_check(cx, funs)
     # by shape, not by the calls earlier installers redirect (removeUnits, declareWar): (ctx, AIOrder, reason) -> Void
     # with two cancels of its own order (reg 1) and one of another order
     hits = []

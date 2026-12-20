@@ -21,24 +21,15 @@ and a quiet base are untouched. Logs `dkeep2` (f, s, oid) once per order per 10 
 from rules.common import *  # noqa: F401,F403
 from rules.bkstate import own_base_siege
 from rules.vgate import gate_site
-from rules.orders import _closure
+from rules.orders import _closure, _order_stop_check
 
 SUCCESS = 0  # ent.ActionEndReason: Success Fail Cancel Override
 
 
 def build_defense_keep(cx, helpers, new_ids):
     f = _closure(cx)
-    order_t, void_t = cx.t('logic.ai.AIOrder'), cx.t('void')
     funs = {g.findex.value: g for g in cx.code.functions}
-
-    def is_stop(op):
-        g = funs.get(op.df['fun'].value) if op.op == 'Call2' else None
-        if g is None:
-            return False
-        d = cx.code.types[g.type.value].definition
-        return [a.value for a in d.args][:1] == [order_t] and len(d.args) == 2 and d.ret.value == void_t \
-            and cx.code.types[d.args[1].value].definition.name.resolve(cx.code) == 'ent.ActionEndReason'
-
+    is_stop = _order_stop_check(cx, funs)
     sites = [op for op in f.ops if is_stop(op)]
     if not sites:
         raise ValueError('defense-keep: no stop call in the termination closure')
