@@ -222,44 +222,41 @@ Scavenging drones loot and fight (500 health, 16 power), stealth Banshees scout 
 ## Corrino
 
 #### Style Legion (40)
-Conscript lines with Wensicia, flamers break armor and kill bases, only 1-2 Sardaukar (they compete for executes) (T, W).
+Conscript lines with Wensicia, 2-3 Incinerators max Exotic Compounds burn (`C_Special_Debuff` stackingLimit=1), paired with Artillery Drones (outranging Main Base 96 vs 80) and Sardaukar executes (T, W).
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Conscript Swordsman | 45 | 30 | 25 | 35 |
-| Conscript Rifleman | 40 | 35 | 20 | 40 |
-| Incinerator | 15 | 15 | 30 | 10 |
-| Artillery Drone | 0 | 5 | 10 | 5 |
-| Sardaukar | 0 | 15 | 10 | 10 |
+| Conscript Swordsman | 45 | 25 | 20 | 30 |
+| Conscript Rifleman | 40 | 20 | 10 | 30 |
+| Incinerator | 15 | 15 | 20 | 10 |
+| Artillery Drone | 0 | 20 | 25 | 15 |
+| Sardaukar | 0 | 20 | 15 | 15 |
 | Hammer | 0 | 0 | 5 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 
 #### Style Bombardment (30)
-W: ~10 cannon drones from range with a frigate on top vs bases; artillery out-ranges bunkers, Hammers bomb defenses.
+W: Artillery Drone battery from range (96 vs Main Base 80) with a Cronos frigate on top, 2-3 Incinerators for full burn amplification, Sardaukar to execute defenders, and Hammers to bomb defenses.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Conscript Swordsman | 45 | 30 | 20 | 35 |
-| Conscript Rifleman | 40 | 25 | 15 | 30 |
-| Incinerator | 15 | 10 | 15 | 10 |
-| Artillery Drone | 0 | 20 | 30 | 15 |
-| Sardaukar | 0 | 10 | 5 | 10 |
+| Conscript Swordsman | 45 | 20 | 15 | 30 |
+| Conscript Rifleman | 40 | 15 | 5 | 25 |
+| Incinerator | 15 | 15 | 15 | 10 |
+| Artillery Drone | 0 | 30 | 35 | 20 |
+| Sardaukar | 0 | 15 | 15 | 15 |
 | Hammer | 0 | 5 | 10 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 
 #### Style Pyre (30)
-User: Corrino's base strategy: enough Incinerators (more than survive the approach) stack the burn on a main base
-with the armory's Exotic Compounds (D: burn 50% faster from 2+ incinerators) and Terrifying Mask (less damage taken
-per burn stack). The flamer core is built in Late (units change only as they die: they must exist when the assault
-starts); Siege replaces losses with more flamers. Conscripts screen, Sardaukar execute.
+User: Incinerator burn-stack core (15-20% = 2-3 surviving flamers maxing Exotic Compounds at 1.5 stacks/s since `C_Special_Debuff` has stackingLimit=1) paired with Artillery Drones and Sardaukar for high DPS/CP base kills while Conscripts screen.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Conscript Swordsman | 45 | 30 | 25 | 35 |
-| Conscript Rifleman | 35 | 25 | 15 | 35 |
-| Incinerator | 20 | 30 | 45 | 15 |
-| Artillery Drone | 0 | 0 | 5 | 0 |
-| Sardaukar | 0 | 15 | 5 | 15 |
+| Conscript Swordsman | 45 | 20 | 20 | 30 |
+| Conscript Rifleman | 35 | 20 | 10 | 30 |
+| Incinerator | 20 | 20 | 20 | 15 |
+| Artillery Drone | 0 | 20 | 25 | 10 |
+| Sardaukar | 0 | 20 | 20 | 15 |
 | Hammer | 0 | 0 | 0 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 

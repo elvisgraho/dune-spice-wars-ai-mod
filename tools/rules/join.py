@@ -14,6 +14,58 @@ from rules.forecast import (FC_PEND, FC_STAGE_GATE, FC_STAGE_SEL, emit_fc_pop_pe
 JOIN_FC_T = NEUTRAL_FC_T  # s: a siege's forecast window (the walk in, the militia fight, the start of the capture) for every target the
                 # launch gate 1d doesn't judge (neutral village, sietch, renegade base, main base) and the task board's
                 # forecast; an owned village is sized over the gate's own window (rules/siege.py siege_window, map `sfw`)
+OPEN_VSUP_K = 0.85  # supply cap factor for opening expansion (<= 2 structs) or neutral 1-hop Annex (up from SD_VAN_K 0.70):
+                    # covers Corrino's adjacent opening village (cst 107..115 vs 150 x 0.85 = 127.5), leaving 35-43 supply + resupply
+
+
+def _is_open_expand(fb, b, cx, fac, target_ent):
+    """Bool reg: True during opening expansion (`fac.structures.array.length <= 2`: main base + at most 1 village)
+    OR when `target_ent` is a neutral village 1 hop (adjacent zone) from a zone owned by `fac`."""
+    u = _uid('opx')
+    out = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=out, value=False)
+    fb.op('JNull', reg=fac, offset=u + 'd')
+    sa = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sa, offset=u + 'n1')
+    fb.op('JSGt', a=b.field(sa, 'length'), b=b.const('i32', 2), offset=u + 'n1')
+    fb.op('Bool', dst=out, value=True)
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'n1')
+    fb.op('JNull', reg=target_ent, offset=u + 'd')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', target_ent), offset=u + 'd')
+    tst = b.as_a(target_ent, 'ent.Structure', u + 'd')
+    fb.op('JFalse', cond=b.call('ent.Structure.isVillage', tst), offset=u + 'd')
+    tz = b.call('ent.Entity.get_zone', target_ent)
+    fb.op('JNull', reg=tz, offset=u + 'd')
+    nbrs = b.field(tz, 'neighbors')
+    fb.op('JNull', reg=nbrs, offset=u + 'd')
+    ni = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ni, src=b.const('i32', 0))
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=ni, b=b.field(nbrs, 'length'), offset=u + 'd')
+    nzd = b.call('hl.types.ArrayObj.getDyn', nbrs, ni)
+    fb.op('Incr', dst=ni)
+    fb.op('JNull', reg=nzd, offset=u + 'l')
+    nz = b.as_a(nzd, 'ent.Zone', u + 'l')
+    fb.op('JNotEq', a=b.field(nz, 'owner'), b=fac, offset=u + 'l')
+    fb.op('Bool', dst=out, value=True)
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'd')
+    return out
+
+
+def _open_vsup_pass(fb, b, cx, is_open, army, pass_lbl):
+    """When `is_open` holds and `vsupd` rejected `army`, allow the walk if its priced cost (`vsq[army]`) fits
+    within `OPEN_VSUP_K x supply` (0.85 vs vanilla's SD_VAN_K 0.70)."""
+    u = _uid('ovp')
+    fb.op('JFalse', cond=is_open, offset=u + 'd')
+    ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'vsq'), fb.dyn(army))
+    fb.op('JNull', reg=ov, offset=u + 'd')
+    oc, ocap = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=oc, src=ov)
+    fb.op('Mul', dst=ocap, a=b.call('ent.Army.get_supply', army), b=_ratio(fb, b, OPEN_VSUP_K))
+    fb.op('JSLte', a=oc, b=ocap, offset=pass_lbl)
+    fb.label(u + 'd')
 
 
 def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, new_ids, neutral, sqr):
@@ -172,6 +224,8 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.op('JSGt', a=sdq0, b=b.const('f64', SD_FRESH), offset='trip0')
     fb.op('Bool', dst=trip0, value=False)
     fb.label('trip0')
+    tfac0 = b.field(b.field(0, 'controller'), 'owner')
+    open0 = _is_open_expand(fb, b, cx, tfac0, s0)
     fb.op('Mov', dst=fi0, src=b.field(cand0, 'length'))
     b.loop_head('fdl')  # backwards: removal shifts the tail
     fb.op('JSLte', a=fi0, b=b.const('i32', 0), offset='fd_done')
@@ -183,12 +237,12 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     # distance) leaves the candidates: picked, it cancels the whole order at once with InsufficientSupply (Fremen's
     # Annex of Rabnih 06:10 / 25:15 / 26:32, Cancel +1 s each); with nobody in reach vanilla gets NotEnoughArmies
     # the shared check (rules/world.py aimod_vsup: leg off our land, ride, deep desert, a free drop's cap)
-    tfac0 = b.field(b.field(0, 'controller'), 'owner')
     s0e = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=s0e, src=s0)
     fvk = fb.reg(cx.t('bool'))
     fb.op('Call3', dst=fvk, fun=helpers['vsupd'], arg0=tfac0, arg1=fa0, arg2=s0e)
     fb.op('JTrue', cond=fvk, offset='fdtrip')
+    _open_vsup_pass(fb, b, cx, open0, fa0, 'fdtrip')
     b.call('hl.types.ArrayObj.remove', cand0, fb.dyn(fa0))
     _throttle(fb, b, cx, 'trippick', fa0, PICK_LOG_T, 'fdl')
     # the check's own numbers for this army (maps `vsq` / `vsk`, as ride.py's `wfail`): cst = the priced walk, cap = what it may
@@ -359,6 +413,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     sqm = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=sqm, src=_ratio(fb, b, SQ_MIN))
     _nbump(fb, b, cx, fac, s, sqm)  # a neutral village whose militia beat us lately: a little more
+    open2 = _is_open_expand(fb, b, cx, fac, s)
     fb.op('JTrue', cond=emp, offset='jdone')
     b.loop_head('jo')
     fb.op('JSLt', a=m, b=q, offset='jgo')
@@ -393,7 +448,10 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     # Rabnih 06:10 / 26:32, add=1, Cancel +1 s InsufficientSupply). Path ~ SUP_U x straight distance (margin incl.)
     jvk = fb.reg(cx.t('bool'))
     fb.op('Call3', dst=jvk, fun=helpers['vsupd'], arg0=fac, arg1=a, arg2=s)  # the shared check (rules/vsup.py aimod_vsupd: a free drop lifts a near order that fails the plain read)
-    fb.op('JFalse', cond=jvk, offset='jl')
+    fb.op('JTrue', cond=jvk, offset='jvk_ok')
+    _open_vsup_pass(fb, b, cx, open2, a, 'jvk_ok')
+    fb.op('JAlways', offset='jl')
+    fb.label('jvk_ok')
     fb.op('Mov', dst=best, src=a)
     fb.op('Mov', dst=bd, src=dd)
     fb.op('JAlways', offset='jl')

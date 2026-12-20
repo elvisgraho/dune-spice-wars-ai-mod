@@ -1,0 +1,291 @@
+"""Corrino 2nd/3rd Main Base (`DeployMainBase`) starvation fix and forward deployment.
+
+Two engine bugs kept Corrino at 1 ImpBase while starving gear & elite/drone recruitment:
+1. `ResourceManager.dailyUpdate` reserves `3000 Solari + 100 Authority` at `aiPrio = 3` from day 90 on.
+   That permanent `sres = 3000` blocks `checkEquipments` (prio 0), `C_Drone` (prio 1), `C_Elite` (prio 0),
+   and CHOAM buying even when Solari is far below 3000.
+   Fix (`build_deploybase_res`): wrap `AIController.reserveResources` call sites inside `ResourceManager.dailyUpdate`;
+   while `sol < DEPLOY_RES_SOL (2200)`, clear any `DeployMainBase` reservation and skip re-reserving.
+2. `AIController.checkMainBaseDeployment` refuses to deploy unless `compareGoals("Solari", ..., -3000) >= 0`,
+   which stayed false for 6,200+ s even with 3,000+ Solari in hand, and vanilla scoring ignores `vtgt`.
+   Fix (`build_deploybase_exec`): wrap `AIController.checkMainBaseDeployment` (called from `regularUpdate`);
+   when `DeployMainBase` is unlocked, `countAllMainBases() < get_mainBaseMax()`, `sol >= 3100`, and `au >= 100`,
+   scan reconned neutral or own non-special, non-spice villages, pick a forward staging village near `vtgt`'s
+   main base when `bkv >= 2` (preferring `180..450` units from `vtgt`'s main base) or the best economic
+   expansion village farthest from existing `ImpBase`s otherwise, place via `getMainBaseDeployPlacement`
+   (falling back to next candidates if null), and invoke `AbilityManager.useAbilityOn("DeployMainBase", ...)`.
+
+Both wrappers are gated with `gate_site` + `vanilla_gate` so `VANILLA_FACTIONS` stay pure vanilla."""
+from rules.common import *  # noqa: F401,F403
+from rules import bkstate as bks
+from rules.vgate import gate_site, vanilla_gate
+
+DEPLOY_ABILITY = 'DeployMainBase'
+DEPLOY_RES_SOL = 2200   # suppress DeployMainBase reservation below this Solari so gear/recruits are never starved
+DEPLOY_SOL = 3100       # deploy 2nd/3rd ImpBase once Solari >= 3100 (3000 cost + 100 buffer)
+DEPLOY_AU = 100         # deploy once Authority >= 100
+DEPLOY_FWD_MIN = 180    # safe staging distance from vtgt's Main Base (outside base guns 80 + margin)
+DEPLOY_FWD_MAX = 450    # preferred forward staging radius from vtgt's Main Base
+DEPLOY_TRIES = 8        # max candidate villages tried per tick if placement returns null
+
+
+def build_deploybase_res(cx, helpers, new_ids):
+    """Wrap `AIController.reserveResources` calls inside `ResourceManager.dailyUpdate`: suppress `DeployMainBase`
+    reservations (and clear any stale one) while `sol < DEPLOY_RES_SOL` so `sres=3000` does not starve armory
+    gear or `C_Drone` / `C_Elite` recruitment."""
+    du = cx.fn('logic.ai.ResourceManager.dailyUpdate')
+    rr = cx.fn('logic.ai.AIController.reserveResources')
+    sites = [op for op in du.ops if op.op.startswith('Call') and op.df.get('fun') is not None
+             and op.df['fun'].value == rr.findex.value]
+    if len(sites) != 2:
+        raise ValueError(f'deploybase-res: expected 2 reserveResources calls in dailyUpdate, found {len(sites)}')
+    ft = cx.code.types[rr.type.value].definition
+    args = [a.value for a in ft.args]
+    fb = FB(cx, args, ft.ret.value, fun_type=rr.type.value)
+    b = B(fb)
+    res = fb.reg(ft.ret.value)
+    fb.op('Null', dst=res)
+    skip = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=skip, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fac = b.field(0, 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    vanilla_gate(fb, b, fac, 'end')
+    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSGte', a=sol, b=b.const('f64', DEPLOY_RES_SOL), offset='end')
+    rm = b.field(0, 'resourceManager')
+    fb.op('JNull', reg=rm, offset='rm_done')
+    b.call('logic.ai.ResourceManager.removeReservedResources', rm, 1)
+    fb.label('rm_done')
+    fb.op('Bool', dst=skip, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('JTrue', cond=skip, offset='ret')
+    fb.op('CallN', dst=res, fun=rr.findex.value, args=list(range(len(args))))
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    wf = fb.build()
+    new_ids.add(wf)
+    for op in sites:
+        gate_site(cx, op, wf, new_ids, 0, ('owner',))
+    return {'deploybase-res': len(sites)}
+
+
+def build_deploybase_exec(cx, helpers, new_ids):
+    """Wrap `AIController.checkMainBaseDeployment` (in `AIController.regularUpdate`): reliably deploy Corrino's
+    2nd/3rd `ImpBase` once `sol >= DEPLOY_SOL` and `au >= DEPLOY_AU`, preferring a forward staging village near
+    `vtgt`'s Main Base when `bkv >= 2` or the farthest economic expansion village from existing `ImpBase`s."""
+    ru = cx.fn('logic.ai.AIController.regularUpdate')
+    orig = cx.fn('logic.ai.AIController.checkMainBaseDeployment')
+    sites = [op for op in ru.ops if op.op.startswith('Call') and op.df.get('fun') is not None
+             and op.df['fun'].value == orig.findex.value]
+    if len(sites) != 1:
+        raise ValueError(f'deploybase: expected 1 checkMainBaseDeployment call in regularUpdate, found {len(sites)}')
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    void = fb.reg(ft.ret.value)
+    done_dep = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=done_dep, value=False)
+
+    # Resolve enum indices and virtual types at build time
+    et = cx.code.types[cx.fn('ent.Entity.hasUnlocked').type.value].definition.args[1].value
+    et_cons = cx.code.types[et].definition.constructs
+    k_ab = [c.name.resolve(cx.code) for c in et_cons].index('ETAbility')
+    if [p.value for p in et_cons[k_ab].params] != [cx.t('String')]:
+        raise ValueError('deploybase: ETAbility must take one String')
+    dt_t = cx.t('DisplayTarget')
+    dt_struct_idx = [c.name.resolve(cx.code) for c in cx.code.types[dt_t].definition.constructs].index('Structure')
+    uao = cx.fn('logic.faction.AbilityManager.useAbilityOn')
+    uao_ft = cx.code.types[uao.type.value].definition
+    args_vt = uao_ft.args[2].value
+    pt_vt = next(f.type.value for f in cx.code.types[args_vt].definition.fields if f.name.resolve(cx.code) == 'point')
+    succ_idx = [c.name.resolve(cx.code) for c in cx.code.types[cx.t('EReason')].definition.constructs].index('Success')
+
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fac = b.field(0, 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    vanilla_gate(fb, b, fac, 'end')
+    ent_f = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ent_f, src=fac)
+    ek = fb.reg(et)
+    fb.op('MakeEnum', dst=ek, construct=k_ab, args=[fb.string(DEPLOY_ABILITY)])
+    fb.op('JFalse', cond=b.call('ent.Entity.hasUnlocked', ent_f, ek), offset='end')
+    fb.op('JSGte', a=b.call('ent.Faction.countAllMainBases', fac),
+          b=b.call('ent.Faction.get_mainBaseMax', fac), offset='end')
+    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSLt', a=sol, b=b.const('f64', DEPLOY_SOL), offset='end')
+    au = b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))
+    fb.op('JSLt', a=au, b=b.const('f64', DEPLOY_AU), offset='end')
+
+    # Active base-kill target (bkv >= 2 with living vtgt main base) -> forward staging mode
+    tgt_mb = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=tgt_mb)
+    fwd = fb.reg(i32)
+    fb.op('Mov', dst=fwd, src=b.const('i32', 0))
+    bkv_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=bkv_v, offset='no_vtgt')
+    bkv_f = fb.reg(f64)
+    fb.op('SafeCast', dst=bkv_f, src=bkv_v)
+    fb.op('JSLt', a=bkv_f, b=b.const('f64', 2), offset='no_vtgt')
+    vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=vt_v, offset='no_vtgt')
+    vf = b.as_a(vt_v, 'ent.Faction', 'no_vtgt')
+    vmb = b.call('ent.Faction.get_mainBase', vf)
+    fb.op('JNull', reg=vmb, offset='no_vtgt')
+    fb.op('Mov', dst=tgt_mb, src=vmb)
+    fb.op('Mov', dst=fwd, src=b.const('i32', 1))
+    fb.label('no_vtgt')
+
+    my_mbs = b.call('ent.Faction.getAllMainBases', fac)
+    vl = b.field(_state(fb, b, cx), 'villages')
+    fb.op('JNull', reg=vl, offset='end')
+
+    tried = _new_array(fb, b, cx)
+    tries = fb.reg(i32)
+    fb.op('Mov', dst=tries, src=b.const('i32', 0))
+    zero = b.const('f64', 0)
+    big_d = b.const('f64', 1 << 30)
+    neg_inf = fb.reg(f64)
+    fb.op('Neg', dst=neg_inf, src=big_d)
+    best = fb.reg(cx.t('ent.Structure'))
+    fb.op('Null', dst=best)
+    best_sc, best_d, sc, dd, md = (fb.reg(f64) for _ in range(5))
+    for _r in (best_sc, best_d, sc, dd, md):
+        fb.op('Mov', dst=_r, src=zero)
+    vi, mi = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=vi, src=b.const('i32', 0))
+    fb.op('Mov', dst=mi, src=b.const('i32', 0))
+    st_e, mb_e = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=st_e)
+    fb.op('Null', dst=mb_e)
+
+    b.loop_head('try_lp')
+    fb.op('JSGte', a=tries, b=b.const('i32', DEPLOY_TRIES), offset='end')
+    fb.op('Incr', dst=tries)
+    fb.op('Null', dst=best)
+    fb.op('Mov', dst=best_sc, src=neg_inf)
+    fb.op('Mov', dst=best_d, src=zero)
+    fb.op('Mov', dst=vi, src=b.const('i32', 0))
+
+    b.loop_head('vil_lp')
+    fb.op('JSGte', a=vi, b=b.field(vl, 'length'), offset='vil_done')
+    vd = b.call('hl.types.ArrayObj.getDyn', vl, vi)
+    fb.op('Incr', dst=vi)
+    st = b.as_a(vd, 'ent.Structure', 'vil_lp')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', tried, fb.dyn(st)), offset='vil_lp')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='vil_lp')
+    fb.op('Mov', dst=st_e, src=st)
+    own = b.call('ent.Entity.get_owner', st_e)
+    fb.op('JNull', reg=own, offset='own_ok')
+    fb.op('JNotEq', a=own, b=fac, offset='vil_lp')
+    fb.label('own_ok')
+    fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', st, fac), offset='vil_lp')
+    z = b.call('ent.Entity.get_zone', st_e)
+    fb.op('JNull', reg=z, offset='vil_lp')
+    fb.op('JTrue', cond=b.call('ent.Zone.isInteresting', z), offset='vil_lp')
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', z), offset='vil_lp')
+
+    fb.op('JNull', reg=tgt_mb, offset='econ_sc')
+    fb.op('Mov', dst=dd, src=b.call('ent.Entity.getDistTo', st_e, tgt_mb))
+    fb.op('JSGte', a=dd, b=b.const('f64', DEPLOY_FWD_MIN), offset='fwd_hi')
+    fb.op('Sub', dst=sc, a=b.const('f64', DEPLOY_FWD_MIN), b=dd)
+    fb.op('Sub', dst=sc, a=b.const('f64', 1000), b=sc)
+    fb.op('JAlways', offset='fwd_own')
+    fb.label('fwd_hi')
+    fb.op('JSGt', a=dd, b=b.const('f64', DEPLOY_FWD_MAX), offset='fwd_far')
+    fb.op('Sub', dst=sc, a=b.const('f64', 10000), b=dd)
+    fb.op('JAlways', offset='fwd_own')
+    fb.label('fwd_far')
+    fb.op('Sub', dst=sc, a=b.const('f64', 5000), b=dd)
+    fb.label('fwd_own')
+    fb.op('JNotEq', a=own, b=fac, offset='sc_cmp')
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', 50))
+    fb.op('JAlways', offset='sc_cmp')
+
+    fb.label('econ_sc')
+    fb.op('Mov', dst=dd, src=big_d)
+    fb.op('JNull', reg=my_mbs, offset='mb_fb')
+    fb.op('Mov', dst=mi, src=b.const('i32', 0))
+    b.loop_head('mb_lp')
+    fb.op('JSGte', a=mi, b=b.field(my_mbs, 'length'), offset='mb_fb')
+    mbd = b.call('hl.types.ArrayObj.getDyn', my_mbs, mi)
+    fb.op('Incr', dst=mi)
+    mb = b.as_a(mbd, 'ent.Structure', 'mb_lp')
+    fb.op('Mov', dst=mb_e, src=mb)
+    fb.op('Mov', dst=md, src=b.call('ent.Entity.getDistTo', st_e, mb_e))
+    fb.op('JSGte', a=md, b=dd, offset='mb_lp')
+    fb.op('Mov', dst=dd, src=md)
+    fb.op('JAlways', offset='mb_lp')
+    fb.label('mb_fb')
+    fb.op('JSLt', a=dd, b=big_d, offset='econ_ok')
+    fb.op('Mov', dst=dd, src=zero)
+    mb0 = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb0, offset='econ_ok')
+    fb.op('Mov', dst=mb_e, src=mb0)
+    fb.op('Mov', dst=dd, src=b.call('ent.Entity.getDistTo', st_e, mb_e))
+    fb.label('econ_ok')
+    fb.op('Mov', dst=sc, src=dd)
+
+    fb.label('sc_cmp')
+    fb.op('JSLte', a=sc, b=best_sc, offset='vil_lp')
+    fb.op('Mov', dst=best, src=st)
+    fb.op('Mov', dst=best_sc, src=sc)
+    fb.op('Mov', dst=best_d, src=dd)
+    fb.op('JAlways', offset='vil_lp')
+
+    fb.label('vil_done')
+    fb.op('JNull', reg=best, offset='end')
+    b.call('hl.types.ArrayObj.push', tried, fb.dyn(best))
+    pt = b.call('logic.ai.AIController.getMainBaseDeployPlacement', 0, best)
+    fb.op('JNull', reg=pt, offset='try_lp')
+
+    abm = b.call('ent.Faction.get_abilities', fac)
+    fb.op('JNull', reg=abm, offset='end')
+    pdt = fb.reg(dt_t)
+    fb.op('MakeEnum', dst=pdt, construct=dt_struct_idx, args=[best])
+    pdo = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=pdo)
+    fb.op('DynSet', obj=pdo, field=cx.s('src'), src=fb.dyn(pdt))
+    fb.op('DynSet', obj=pdo, field=cx.s('struct'), src=fb.dyn(best))
+    pv = fb.reg(pt_vt)
+    fb.op('ToVirtual', dst=pv, src=pt)
+    fb.op('DynSet', obj=pdo, field=cx.s('point'), src=fb.dyn(pv))
+    pva = fb.reg(args_vt)
+    fb.op('ToVirtual', dst=pva, src=pdo)
+    n3, n4 = fb.reg(uao_ft.args[3].value), fb.reg(uao_ft.args[4].value)
+    fb.op('Null', dst=n3)
+    fb.op('Null', dst=n4)
+    er = fb.reg(uao_ft.ret.value)
+    fb.op('CallN', dst=er, fun=uao.findex.value, args=[abm, fb.string(DEPLOY_ABILITY), pva, n3, n4])
+    eri = fb.reg(i32)
+    fb.op('EnumIndex', dst=eri, value=er)
+    fb.op('JEq', a=eri, b=b.const('i32', succ_idx), offset='dep_log')
+    _throttle(fb, b, cx, 'depbase_f', fac, 60, 'try_lp')
+    fb.label('dep_log')
+    _log_ev(fb, b, cx, helpers, 'depbase', [
+        ('f', fb.get(fac, 'kind')), ('tgt', best), ('fwd', fwd), ('d', best_d),
+        ('sol', sol), ('au', au), ('r', eri),
+    ])
+    fb.op('JNotEq', a=eri, b=b.const('i32', succ_idx), offset='try_lp')
+    fb.op('Bool', dst=done_dep, value=True)
+    fb.op('JAlways', offset='end')
+
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('JTrue', cond=done_dep, offset='ret')
+    fb.op('Call1', dst=void, fun=orig.findex.value, arg0=0)
+    fb.label('ret')
+    fb.op('Ret', ret=void)
+    wf = fb.build()
+    new_ids.add(wf)
+    gate_site(cx, sites[0], wf, new_ids, 0, ('owner',))
+    return {'deploybase': len(sites)}
+
+
+def build_deploybase(cx, helpers, new_ids):
+    return {**build_deploybase_res(cx, helpers, new_ids), **build_deploybase_exec(cx, helpers, new_ids)}

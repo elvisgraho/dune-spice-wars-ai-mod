@@ -28,10 +28,9 @@ BC_CLAIM_KEEP = 20   # s: an army the campaign claimed this recently stays in it
 BC_DR_T = 2          # direct raze: re-sent this often while idle within BC_DR_AT (an idle army: at once)
 BC_DR_BUSY_T = 20    # ... and this often while it has an action running (its ArmySiege walk: not restarted)
 BC_DEP_SUP = 0.5     # muster / direct raze before its wave left: below this supply share or BC_DEP_LIFE life an army
-BC_DEP_LIFE = 0.6    # isn't taken (vanilla resupplies it first)
+BC_DEP_LIFE = 0.51  # isn't taken (vanilla resupplies it first; > 0.50 so a 0-supply army at dist 0 still refills under BC_ARR_FIGHT_S = 15)
 BC_VAN_SUP = 0.9     # AI_UnitSupply_LowValue (data): vanilla sends an idle army under this supply share to resupply; at or above it none does
-BC_ARR_FIGHT_S = 30  # s of ring fight the arrival projection charges in supply (one day: the ring melts within ~35 s, killplan 20261217-231522; the drain
-                     # does not rise in a fight, `Army_Supply_DrainCombatRatio` 1, so it is the walk's drain continued; a guess)
+BC_ARR_FIGHT_S = 15  # s of ring fight the arrival projection charges in supply (relaxed from 30 so full stacks reach ~400-550u)
 BC_ARR_LIFE_DMG = 0.4  # ... and the life an army must keep at its end when the base is damaged (below BC_DMG_LIFE): finished by what arrives (a guess)
 BC_DMG_LIFE = 0.6    # a base below this life share is a damaged one (no regen, REVERSING 'Main-base Raze'; a guess, killplan 590cda3d: hp 29 waited 555 s for a kit): the go waits for no kit
                      # (phase.py kit_gate) and its arrival gate asks only the starving floor of an army on our land (`_arrive_gate`): the mass a kill needs shrinks with sqrt(life)
@@ -39,8 +38,8 @@ BC_KS_AT = 45        # go.py's ring: an army this close to the ring point is on 
 BC_ARR_RING = 130    # the assembly ring's radius from the base (go.py BC_KS_RING): the march's supply projection ends there. Gun range 80 + the on-point
                      # tolerance BC_KS_AT 45 + 5: an army 'on the ring' stands up to BC_KS_AT nearer the base than its point and must still be outside the guns
                      # (was 100: killplan 20261217-221611, 26 `in80` rows before the strike, every one at 55-79 from the base, the ring point at 100)
-BC_DROP_IN = 60      # with a drop credited (`_drop_credit`) the projection ends this far from the base: inside its zone (unverified
-                     # radius; the raze steps the wave into the zone while the drop runs)
+BC_DROP_IN = 60      # legacy constant kept for reference (drop credit now keeps rr = BC_ARR_RING and adds SD_DROP_BONUS)
+SD_DROP_BONUS = 60   # supply credited when `_drop_credit` passes (extends reach ~170u to ~550-650u without shrinking rr)
 BC_AT_RING = 120    # an army this close to the strike point is ready to strike
 BC_FOOT_NEAR = 350   # our staging structure this close to the base is the strike point (a foothold: our land)
 BC_SKIP_T = 20       # s: one `skip` row per army and reason at most this often
@@ -371,7 +370,6 @@ def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False
     fb.op('JAlways', offset=u + 'nc')
     fb.label(u + 'cr')
     fb.op('Bool', dst=cr, value=True)
-    fb.op('Mov', dst=rr, src=b.const('f64', BC_DROP_IN))
     fb.op('Mov', dst=fc, src=b.const('f64', 0))
     fb.label(u + 'nc')
     if march:
@@ -446,6 +444,9 @@ def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False
             fb.op('Mov', dst=sup, src=b.call('ent.Army.get_maxSupply', a))
             if idle:
                 fb.label(u2 + 'vs')
+        fb.op('JFalse', cond=cr, offset=u2 + 'nd')
+        fb.op('Add', dst=sup, a=sup, b=b.const('f64', SD_DROP_BONUS))
+        fb.label(u2 + 'nd')
         fb.op('Sub', dst=leg, a=sup, b=leg)
         fb.op('Sub', dst=leg, a=fc, b=leg)  # the supply it falls short of (<= 0: none)
         fb.op('JSLte', a=leg, b=b.const('f64', 0), offset=okl)
@@ -512,8 +513,7 @@ def _foot_reach(fb, b, cx, helpers, fac, c, be, ms, out):
     _drop_credit(fb, b, cx, fac, be, u + 'cr', prep=True)
     fb.op('JAlways', offset=u + 'nc')
     fb.label(u + 'cr')
-    fb.op('Mov', dst=rr, src=b.const('f64', BC_DROP_IN))
-    fb.op('Mov', dst=fc, src=b.const('f64', 0))
+    fb.op('Mov', dst=fc, src=b.const('f64', -SD_DROP_BONUS))
     fb.label(u + 'nc')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', c, be))
     fb.op('Call2', dst=lb, fun=helpers['ndland'], arg0=fac, arg1=be)

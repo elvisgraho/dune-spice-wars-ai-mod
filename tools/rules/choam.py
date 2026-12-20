@@ -28,9 +28,10 @@ never aims at 50%): days = max of three limits for the shares k still needed to 
          CH_NET_EMA_D-day EMA of `getCachedResNetProd`, no private reserves or `solema`) x days (published `chfin`;
          private reservations `sres` and `reserve.held` apply only to `_stake_buy`'s budget `free`);
   cd     buy cooldown left + k x CH_SAME_CD_D / total (the same-direction cooldown is 25 days x qty / total);
-  pool   shares beyond `openShares`: up to `minorHousesShares` release from Minor Houses + share generation at
-         `(CH_MH_RELEASE_D + CH_GEN_D) x total` per day (decompiled `ChoamMarket.minorHousesSales` f@14266), any
-         remainder beyond `openShares + minorHousesShares` at `CH_GEN_D x total` per day.
+  pool   shares beyond `openShares`: when `openShares >= CH_LOT`, up to `minorHousesShares` release from Minor Houses +
+         share generation at `(CH_MH_RELEASE_D + CH_GEN_D) x total` per day (decompiled `ChoamMarket.minorHousesSales`
+         f@14266), any remainder beyond `openShares + minorHousesShares` at `CH_GEN_D x total` per day; when
+         `openShares < CH_LOT` (cannot fill a single 20-share vanilla lot now), generation rate `CH_GEN_D x total` only.
 Two passes (the total grows by CH_GEN_D per day). The competition (maps chcap / chtake, limit `held`): active rival buyers
 (holders with >= CH_RIVAL_MIN of the total, uniform across AIs and humans) bounded by their cash + public smoothed income over
 this faction's own finish horizon `d` days, their buy cooldown over `d` days, and market supply. A rival who sells Solari to a contender, a Landsraad freeze, a
@@ -509,6 +510,7 @@ def build_choam_tick(cx, helpers):
     fb.op('ToSFloat', dst=mh, src=b.field(market, 'minorHousesShares'))
     fb.op('JSLte', a=tot, b=zero, offset='end')
     lot = b.const('i32', CH_LOT)
+    lot_f = b.const('f64', CH_LOT)
     chsh, chtt, chrs, chlr, fin, limm = (_global_map(fb, b, cx, n) for n in
                                          ('chsh', 'chtt', 'chrs', 'chlr', CH_FINISH, CH_LIMIT))
     i = fb.reg(i32)
@@ -639,7 +641,7 @@ def build_choam_tick(cx, helpers):
     def limits(k, cash, rate):
         """d / lim = the largest of the money, cooldown and pool limits for k shares, each capped at CH_NONE."""
         dm, dc, dp, q, cost, rem, mhr = (fb.reg(f64) for _ in range(7))
-        u1, u2, u3, u3m, u4, u5, u6 = (_uid('chu') for _ in range(7))
+        u1, u2, u3, u3m, u3g, u4, u5, u6 = (_uid('chu') for _ in range(8))
         fb.op('SDiv', dst=q, a=k, b=tot)
         fb.op('Mul', dst=q, a=q, b=c_imp)
         fb.op('Add', dst=q, a=q, b=one)
@@ -664,6 +666,9 @@ def build_choam_tick(cx, helpers):
         fb.op('Mov', dst=dp, src=zero)
         fb.op('JSLte', a=k, b=opn, offset=u3)
         fb.op('Sub', dst=rem, a=k, b=opn)
+        # When openShares < CH_LOT (20), vanilla cannot buy a 20-share lot to trigger Minor Houses sales;
+        # pace pool-wait days using generation rate CH_GEN_D instead of CH_MH_RELEASE_D + CH_GEN_D.
+        fb.op('JSLt', a=opn, b=lot_f, offset=u3g)
         fb.op('Mul', dst=mhr, a=tot, b=c_mh_gen)  # Minor Houses release + share generation per day
         fb.op('JSGt', a=rem, b=mh, offset=u3m)
         fb.op('SDiv', dst=dp, a=rem, b=mhr)
@@ -671,6 +676,7 @@ def build_choam_tick(cx, helpers):
         fb.label(u3m)
         fb.op('SDiv', dst=dp, a=mh, b=mhr)
         fb.op('Sub', dst=rem, a=rem, b=mh)
+        fb.label(u3g)
         fb.op('Mul', dst=q, a=tot, b=c_gen)
         fb.op('SDiv', dst=rem, a=rem, b=q)
         fb.op('Add', dst=dp, a=dp, b=rem)

@@ -11,6 +11,7 @@ SIEGE_PILLAGE_S = 60      # s: a Pillage takes 2 days
 SIEGE_ATR_LIB = 1.1
 SIEGE_WALK_S = 100        # s: the walk to the village: match 152618's enemy Annex / Liberate took 261-351 s from order to success, 81-171 s
                           # over the 180 s action (aimod_forecast's armies arrive within the window, so the window is walk + action)
+SIEGE_WINDOW_CAP = 90     # s: cap threat-aggregation window (~540u realistic response radius; 280 s = 1,680u summed the whole map and vetoed border attacks)
 SIEGE_FC_ENTER = 1.2      # launch bar on the forecast ratio (RAID_FC_ENTER: bolder than ENTER; ours is every army that can be there)
 SIEGE_FC_FINISH = 0.75    # ... for the FINISHING Annex: our Hegemony + this village's reaches H_WIN, so a capture ends the game and the
                           # stack is spent on it (the fight is lost at worst: armies are re-recruited, the win is not); killplan 052625:
@@ -20,15 +21,16 @@ NEUTRAL_FC_T = 90         # s: the window a NEUTRAL village's launch is judged o
 
 
 def siege_window(kind, atreides=False):
-    """The action window (s) a siege of an owned village is judged over: the walk + the action (Pillage SIEGE_PILLAGE_S;
-    an Atreides Liberate SIEGE_ATR_LIB x longer; every other kind SIEGE_ANNEX_S). The one reader of the three: launch gate 1d
-    (judges the forecast over it, records it per target in map `sfw`) and siege-join (rules/join.py: sizes the force over the
-    same window, so the order is sized against the side the gate saw)."""
+    """The action window (s) a siege of an owned village is judged over: walk + action capped at SIEGE_WINDOW_CAP (90 s,
+    ~540u response radius). The one reader of the three: launch gate 1d (judges the forecast over it, records it per target
+    in map `sfw`) and siege-join (rules/join.py: sizes the force over the same window, so the order is sized against the side the gate saw)."""
     if kind == 'Pillage':
-        return SIEGE_WALK_S + SIEGE_PILLAGE_S
-    if kind == 'Liberate' and atreides:
-        return SIEGE_WALK_S + SIEGE_ANNEX_S * SIEGE_ATR_LIB
-    return SIEGE_WALK_S + SIEGE_ANNEX_S
+        w = SIEGE_WALK_S + SIEGE_PILLAGE_S
+    elif kind == 'Liberate' and atreides:
+        w = SIEGE_WALK_S + SIEGE_ANNEX_S * SIEGE_ATR_LIB
+    else:
+        w = SIEGE_WALK_S + SIEGE_ANNEX_S
+    return min(w, SIEGE_WINDOW_CAP)
 
 
 def emit_besieged(fb, b, cx, fac, st, free):

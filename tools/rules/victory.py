@@ -139,6 +139,7 @@ VR_REVIEW = 120   # s: the next review of a response
 VR_REVIEW_NEAR = 30  # s: ... while the leader's finish is imminent
 PROACTIVE_START = 8       # living combat armies (non-militia, non-harvester) to launch a proactive 1-by-1 base kill
 PROACTIVE_KEEP = 5        # ... to keep an already-active proactive base kill on a living target across battle losses
+PROACTIVE_MIN_STRUCTS = 4 # minimum owned structures to launch a fresh proactive base kill (null-safe if absent)
 PROACTIVE_STALL_HP = 0.95 # sticky proactive target still above this life ratio can trigger the gfar stall breaker
 PROACTIVE_STALL_T = 300   # s on an undamaged sticky proactive target with P > 0 and Pm <= 0 before re-picking nearest
 RESPONSES = ('none', 'lead', 'accelerate', 'intervene', 'disrupt', 'deny')
@@ -172,10 +173,12 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no):
     3. Sticky incumbent hold & `gfar` stall breaker: keep sticky incumbent `ot` while alive unless its base is still
        near full HP (`lifeRatio > PROACTIVE_STALL_HP`), we have been on `ot` for at least `PROACTIVE_STALL_T` s
        (`t - vdid[fac] >= PROACTIVE_STALL_T`), and `P_POST[fac] > 0` with `PM_POST[fac] <= 0` (zero reachable force),
-       in which case fall through to re-pick the nearest living enemy.
-    4. Otherwise require `PROACTIVE_START` combat armies and pick the living enemy with the shortest distance from
-       `fac`'s nearest active Main Base (`_base_dist`, falling back to `getDistTo(own_mb, xmb)` if `fac.mainBases` has
-       no active base), breaking ties by lowest fog-visible `helpers['fpow'](xf, fac)`."""
+       in which case search (at `PROACTIVE_KEEP`, no maturity gate) for a strictly closer alternative living enemy
+       (`xf != ot`), keeping `ot` if none exists (never aborting to `none`).
+    4. Otherwise require `PROACTIVE_START` combat armies and `fac.structures.array.length >= PROACTIVE_MIN_STRUCTS`
+       (null-safe if `structures` is absent) and pick the living enemy with the shortest distance from `fac`'s nearest
+       active Main Base (`_base_dist`, falling back to `getDistTo(own_mb, xmb)` if `fac.mainBases` has no active base),
+       breaking ties by lowest fog-visible `helpers['fpow'](xf, fac)`."""
     u = _uid('pro')
     own_mb = b.call('ent.Faction.get_mainBase', fac)
     fb.op('JNull', reg=own_mb, offset=no)
@@ -183,16 +186,26 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no):
     fb.op('JSLt', a=cnt, b=b.const('i32', PROACTIVE_KEEP), offset=no)
     ot = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=ot)
+    ot_mb = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=ot_mb)
     ot_lr = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ot_lr, src=b.const('f64', 1))
+    stall = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=stall, value=False)
+    ot_dist = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ot_dist, src=b.const('f64', 0))
+    own_e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=own_e, src=own_mb)
+    xe = fb.reg(cx.t('ent.Entity'))
     bks.plan_level_below(fb, b, cx, fac, 2, u + 'asn')
     otv = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac))
     fb.op('JNull', reg=otv, offset=u + 'asn')
     ot0 = b.cast(otv, 'ent.Faction')
     fb.op('JEq', a=ot0, b=fac, offset=u + 'asn')
-    ot_mb = b.call('ent.Faction.get_mainBase', ot0)
-    fb.op('JNull', reg=ot_mb, offset=u + 'asn')
+    ot_mb0 = b.call('ent.Faction.get_mainBase', ot0)
+    fb.op('JNull', reg=ot_mb0, offset=u + 'asn')
     fb.op('Mov', dst=ot, src=ot0)
+    fb.op('Mov', dst=ot_mb, src=ot_mb0)
     fb.op('Mov', dst=ot_lr, src=b.call('ent.Entity.get_lifeRatio', ot_mb))
     fb.op('JSGt', a=ot_lr, b=_ratio(fb, b, VP_CLOSE), offset=u + 'asn')
     fb.op('Mov', dst=dst, src=ot)
@@ -222,25 +235,30 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no):
     pmv = fb.reg(cx.t('f64'))
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), fac, u + 'keep', dst=pmv)
     fb.op('JSGt', a=pmv, b=b.const('f64', 0), offset=u + 'keep')
-    fb.op('JAlways', offset=u + 'new')
+    fb.op('Bool', dst=stall, value=True)
+    fb.op('Mov', dst=ot_dist, src=_base_dist(fb, b, ot_mb, fac))
+    fb.op('JSLt', a=ot_dist, b=b.const('f64', 1 << 29), offset=u + 'pick')
+    fb.op('Mov', dst=ot_dist, src=b.call('ent.Entity.getDistTo', own_e, ot_mb))
+    fb.op('JAlways', offset=u + 'pick')
     fb.label(u + 'keep')
     fb.op('Mov', dst=dst, src=ot)
     fb.op('JAlways', offset=u + 'ok')
     fb.label(u + 'new')
     fb.op('JSLt', a=cnt, b=b.const('i32', PROACTIVE_START), offset=no)
+    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset=u + 'pick')
+    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', PROACTIVE_MIN_STRUCTS), offset=no)
+    fb.label(u + 'pick')
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=facs, offset=no)
+    fb.op('JNull', reg=facs, offset=u + 'none')
     best = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=best)
     bpw, bdist = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=bpw, src=b.const('f64', 0))
     fb.op('Mov', dst=bdist, src=b.const('f64', 0))
-    own_e = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=own_e, src=own_mb)
     i = fb.reg(cx.t('i32'))
     xf = fb.reg(cx.t('ent.Faction'))
     pw, dist = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    xe = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head(u + 'lp')
     fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset=u + 'ld')
@@ -248,6 +266,9 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no):
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=xf, offset=u + 'lp')
     fb.op('JEq', a=xf, b=fac, offset=u + 'lp')
+    fb.op('JFalse', cond=stall, offset=u + 'not')
+    fb.op('JEq', a=xf, b=ot, offset=u + 'lp')
+    fb.label(u + 'not')
     xmb = b.call('ent.Faction.get_mainBase', xf)
     fb.op('JNull', reg=xmb, offset=u + 'lp')
     fb.op('Mov', dst=dist, src=_base_dist(fb, b, xmb, fac))
@@ -255,6 +276,9 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no):
     fb.op('Mov', dst=xe, src=xmb)
     fb.op('Mov', dst=dist, src=b.call('ent.Entity.getDistTo', own_e, xe))
     fb.label(u + 'bd')
+    fb.op('JFalse', cond=stall, offset=u + 'nsd')
+    fb.op('JSGte', a=dist, b=ot_dist, offset=u + 'lp')
+    fb.label(u + 'nsd')
     fb.op('Call2', dst=pw, fun=helpers['fpow'], arg0=xf, arg1=fac)
     fb.op('JNull', reg=best, offset=u + 'take')
     fb.op('JSGt', a=dist, b=bdist, offset=u + 'lp')
@@ -266,8 +290,12 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no):
     fb.op('Mov', dst=bdist, src=dist)
     fb.op('JAlways', offset=u + 'lp')
     fb.label(u + 'ld')
-    fb.op('JNull', reg=best, offset=no)
+    fb.op('JNull', reg=best, offset=u + 'none')
     fb.op('Mov', dst=dst, src=best)
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'none')
+    fb.op('JTrue', cond=stall, offset=u + 'keep')
+    fb.op('JAlways', offset=no)
     fb.label(u + 'ok')
 
 
@@ -388,6 +416,8 @@ def build_victory_tick(cx, helpers):
     rdv = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(cur))
     fb.op('JNull', reg=rdv, offset='v_rd')
     fb.op('SafeCast', dst=elr, src=rdv)
+    fb.op('JSGte', a=elr, b=b.const('f64', 0), offset='v_rd')
+    fb.op('Mov', dst=elr, src=b.const('f64', 0))
     fb.label('v_rd')
     _map_str(fb, b, bkrt, cur, rl, 'v_rl')
     fb.label('v_rl')
@@ -514,6 +544,13 @@ def build_victory_tick(cx, helpers):
     fb.op('Sub', dst=eft, a=t, b=eft)
     fb.op('SDiv', dst=eft, a=eft, b=b.const('f64', DAY))
     fb.op('Sub', dst=efj, a=efj, b=eft)  # the rejected finish, aged by the days since
+    # If the old rejected deadline already passed (`efj <= 0`) and the leader STILL has not won, clear VK_EJ
+    # instead of poisoning `elr` negative and permanently locking out `intervene`.
+    fb.op('JSGt', a=efj, b=b.const('f64', 0), offset='v_efok')
+    for m_ in (VK_EJ, VK_ET, VK_EH):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
+    fb.op('JAlways', offset='v_efn')
+    fb.label('v_efok')
     fb.op('JSGte', a=efj, b=elr, offset='v_efn')
     fb.op('Mov', dst=elr, src=efj)
     fb.label('v_efn')
@@ -819,18 +856,14 @@ def build_victory_tick(cx, helpers):
     # (normal 20261218-112940: Atreides named leader at g5270, elr 54 -> 0, `kd` 672, `rej kill`, no campaign in 1600 s). The leader's
     # villages are still taken: the level-2 campaign in attrition is what denies them (rules/bkcamp, annex/scoring.py). A finish nearer than the
     # next strike lands is what `disrupt` is for: all armies on the villages
+    pcnt = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pcnt, src=b.const('i32', 0))
     _ne(fb, b, rl, 'heg', 'v_prs_nh')
     fb.op('JAlways', offset='v_prs_go')
     fb.label('v_prs_nh')
-    # Non-hegemony leader (CHOAM / Governor): still launch/keep base-kill `press` if we already field a
-    # base-kill-ready army (PROACTIVE_START fresh, PROACTIVE_KEEP running) and the next strike lands before `elr`.
-    pcnt = _own_combat_count(fb, b, cx, fac)
-    pmin = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=pmin, src=b.const('i32', PROACTIVE_START))
-    _ne(fb, b, inc, 'intervene', 'v_prs_mn')
-    fb.op('Mov', dst=pmin, src=b.const('i32', PROACTIVE_KEEP))
-    fb.label('v_prs_mn')
-    fb.op('JSLt', a=pcnt, b=pmin, offset='v_rjt')
+    # Non-hegemony leader (CHOAM / Governor): launch/keep base-kill `press` while we field a combat army (`PROACTIVE_KEEP`).
+    fb.op('Mov', dst=pcnt, src=_own_combat_count(fb, b, cx, fac))
+    fb.op('JSLt', a=pcnt, b=b.const('i32', PROACTIVE_KEEP), offset='v_rjt')
     fb.label('v_prs_go')
     fb.op('JSLte', a=raw, b=b.const('f64', 0), offset='v_rjt')
     fb.op('SDiv', dst=xs, a=need, b=raw)
@@ -875,6 +908,20 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('disrupt'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_nhg')
+    # Non-hegemony real threat (`choam` / `gov`): when we field a combat army (`pcnt >= PROACTIVE_KEEP`), killing its
+    # Main Base (`intervene`, lvl=2) is the ONLY hard counter — never disarm into `deny (lvl=0)`!
+    fb.op('JSLt', a=pcnt, b=b.const('i32', PROACTIVE_KEEP), offset='v_nhg_lo')
+    _ne(fb, b, rl, 'choam', 'v_nhg_gv')
+    fb.op('JAlways', offset='v_nhg_iv')
+    fb.label('v_nhg_gv')
+    _ne(fb, b, rl, 'gov', 'v_nhg_lo')
+    fb.label('v_nhg_iv')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(t))
+    fb.op('Mov', dst=mode, src=fb.string('press'))
+    fb.op('Mov', dst=rj, src=fb.string('-'))
+    fb.op('Mov', dst=resp, src=fb.string('intervene'))
+    fb.op('JAlways', offset='v_set')
+    fb.label('v_nhg_lo')
     # a CHOAM leader whose finish is limited by Solari: the war on its villages (devastated: -50% production) is the one
     # counter that acts on that limit (a buy cannot dilute it; shares do not move with a war). Another limit: deny.
     _ne(fb, b, rl, 'choam', 'v_deny')

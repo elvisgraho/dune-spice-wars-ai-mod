@@ -147,12 +147,11 @@ class DropPrepAndFootReachTests(unittest.TestCase):
         disp_fid = hp[('agate', False, True, False, False)]
         fac = Obj(kind='Fremen')
         base = Obj(posx=0.0, posy=0.0, owner=Obj(kind='Atreides'), zone=Obj(id=9))
-        # dist = 560, ms = 185:
-        # without drop: (560 - 130)*0.35 = 150.5, fight=50 -> short 15.5 -> dry 0.31 -> life 0.69 >= 0.6? Use dist=600, ms=180:
-        # without drop: (600 - 130)*0.35 = 164.5, fight=50 -> short 34.5 -> dry 0.69 -> life 0.31 < 0.6 (FAIL)
-        # with drop:    (600 - 60)*0.35 = 189.0, fight=0  -> short 9.0  -> dry 0.18 -> life 0.82 >= 0.6 (PASS)
-        army = Obj(posx=600.0, posy=0.0, owner=fac, supply=180.0, maxSupply=180.0, life=1.0)
-        p.handlers = {hp['ndland']: lambda f, e: 600.0, hp['rlenw']: _straight, hp['rlenws']: _straight}
+        # dist = 700, ms = 180:
+        # without drop: (700 - 130)*0.35 = 199.5, fight=25 -> short 44.5 -> dry 0.89 -> life 0.11 < 0.45 (FAIL)
+        # with drop:    (700 - 130)*0.35 = 199.5, fight=0, +60 bonus -> well within 240 (PASS)
+        army = Obj(posx=700.0, posy=0.0, owner=fac, supply=180.0, maxSupply=180.0, life=1.0)
+        p.handlers = {hp['ndland']: lambda f, e: 700.0, hp['rlenw']: _straight, hp['rlenws']: _straight}
         cx = p.frames[('agate', full_fid)]['cx']
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=5330.0)))
         # No drop at all: both fail
@@ -167,19 +166,19 @@ class DropPrepAndFootReachTests(unittest.TestCase):
         self.assertTrue(p.agate(disp_fid, army, base))
 
     def test_foot_reach_credits_held_or_preparing_drop(self):
-        # Candidate 580 from base at ms=180: out of reach without drop (fail), in reach with DROP_PREP / DROP_HELD (pass)
+        # Candidate 680 from base at ms=180: out of reach without drop (fail), in reach with DROP_PREP / DROP_HELD (pass)
         fac = Obj(kind='Harkonnen')
-        cand = Obj(posx=580.0, posy=0.0)
+        cand = Obj(posx=680.0, posy=0.0)
         base = Obj(posx=0.0, posy=0.0, zone=Obj(id=9))
         for drop_map, want in ((None, False), (bks.DROP_PREP, True), (bks.DROP_HELD, True)):
             with self.subTest(drop_map=drop_map):
                 p = _fresh()
-                p.setup('_emit_muster', fac=fac, ffc=cand, be=base, ffms=180.0, ffrc=False, ffq=580.0,
-                        ffst=True, ffth=False, vsm=False, vs2=False, ocap=False, ffbd=99999.0, stg=Obj(posx=700.0, posy=0.0),
-                        ffse=Obj(posx=700.0, posy=0.0))
+                p.setup('_emit_muster', fac=fac, ffc=cand, be=base, ffms=180.0, ffrc=False, ffq=680.0,
+                        ffst=True, ffth=False, vsm=False, vs2=False, ocap=False, ffbd=99999.0, stg=Obj(posx=800.0, posy=0.0),
+                        ffse=Obj(posx=800.0, posy=0.0))
                 hp, cx = p.frame['helpers'], p.frame['cx']
                 p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=1000.0)))
-                p.handlers[hp['ndland']] = lambda f, e: 700.0
+                p.handlers[hp['ndland']] = lambda f, e: 800.0
                 if drop_map is not None:
                     p.maps[p.map_ids[drop_map]][fac] = 999.0
                 self.assertEqual(p.run('ffl_tk', {'ffl_rk'}), 'ffl_rk')

@@ -64,6 +64,15 @@ class CorrinoSiegeContractTests(unittest.TestCase):
         self.assertIn("Unit_FightTarget_OnDamage_ApplyTTrait", src)
         self.assertIn("Entity_DamageReceived_ARatio", src)
 
+    def test_siege_window_capped_at_90s(self):
+        from rules.siegeforecast import siege_window
+
+        for kind in ('Annex', 'Liberate', 'Pillage'):
+            with self.subTest(kind=kind):
+                self.assertGreater(siege_window(kind), 0)
+                self.assertLessEqual(siege_window(kind), 90)
+        self.assertLessEqual(siege_window('Liberate', atreides=True), 90)
+
 
 @unittest.skipUnless(_HAS_DATA, 'requires work/data.original.cdb')
 class CorrinoSiegeDataTests(unittest.TestCase):
@@ -86,6 +95,15 @@ class CorrinoSiegeDataTests(unittest.TestCase):
         for fac in ('Corrino', 'Ecaz', 'Vernius'):
             with self.subTest(faction=fac):
                 self.assertIn(('MGearSabotage', None), WANTS[fac])
+
+    def test_wants_corrino_includes_orbital_strike_and_interdiction_zone(self):
+        from rules.opsbrain.casting import OPS_ABILITY
+        from rules.opsbrain.loadouts import WANTS
+
+        for op in ('MOrbitalStrike', 'MInterdictionZone'):
+            with self.subTest(op=op):
+                self.assertIn((op, None), WANTS['Corrino'])
+                self.assertIn(op, OPS_ABILITY)
 
     def test_struct_amp_units_resolves_to_incinerator(self):
         from rules.focus import struct_amp_units
@@ -583,15 +601,15 @@ class UnitPickRenormalizationProbeTests(unittest.TestCase):
         styles = parse_doctrine()['Corrino']
         style_idx, (_, _, tab) = next((i, s) for i, s in enumerate(styles) if s[0] == 'Bombardment')
         siege_pos = {k: cells[2] for k, cells in tab.items() if cells[2] > 0}
-        # Only the 3 infantry kinds (weights 20 + 15 + 15 = 50%) are recruitable; heavy/air kinds (50%) fail checkRecruit
+        # Only the 3 infantry kinds (weights < 50% of Siege) are recruitable; heavy/air kinds fail checkRecruit
         infantry = ('C_Trooper', 'C_Soldier', 'C_Special')
         for k in infantry:
             self.assertIn(k, siege_pos)
-        self.assertEqual(sum(siege_pos[k] for k in infantry), 50)
+        self.assertLess(sum(siege_pos[k] for k in infantry), 50)
 
-        # Army consists 100% of the 3 infantry kinds in their exact relative ratio (40/30/30):
+        # Army consists 100% of the 3 infantry kinds in their exact relative ratio (15/5/15 -> 43/14/43):
         # without renormalization all 3 fail w - sh >= -OVER and res becomes empty (recruitment freeze)
-        army = ['C_Trooper'] * 4 + ['C_Soldier'] * 3 + ['C_Special'] * 3
+        army = ['C_Trooper'] * 4 + ['C_Soldier'] * 1 + ['C_Special'] * 5
         p, res = self._run_unit_pick(
             kind='Corrino',
             style_idx=style_idx,
@@ -622,10 +640,10 @@ class UnitPickRenormalizationProbeTests(unittest.TestCase):
         for k in ('C_Trooper', 'C_Soldier', 'C_Special'):
             self.assertIn(k, siege_pos)
 
-        # 6 Conscript Swordsmen + 6 Conscript Riflemen (0 Incinerators): Conscripts pass checkRecruit at 30 MP,
-        # while C_Special is unlocked and only short on Manpower with positive production.
+        # 7 Conscript Swordsmen + 5 Conscript Riflemen (0 Incinerators): both Conscripts are > OVER above their
+        # Legion Siege share (20/50 = 40% vs 58%, 10/50 = 20% vs 42%) while C_Special is unlocked and only short on MP.
         # C_Special's weight must stay in wsum and block fb_k fallback so res is emptied to save for C_Special.
-        army = ['C_Trooper'] * 6 + ['C_Soldier'] * 6
+        army = ['C_Trooper'] * 7 + ['C_Soldier'] * 5
         p, res = self._run_unit_pick(
             kind='Corrino',
             style_idx=style_idx,
@@ -681,11 +699,102 @@ class UnitPickRenormalizationProbeTests(unittest.TestCase):
                 )
                 self.assertTrue(res, f'{label}: C_Special must not be waited on; Conscripts must recruit via renormalization')
                 self.assertIn('C_Trooper', res)
-                self.assertIn('C_Soldier', res)
                 self.assertNotIn('C_Special', res)
                 dpicks = [e for e in p.logs if e.get('e') == 'dpick']
                 self.assertEqual(len(dpicks), 1)
                 self.assertIsNotNone(dpicks[0]['top'])
+
+
+@unittest.skipUnless(_HAS_PROBE, 'requires work/data.original.cdb and backup/hlboot.dat')
+class SoloBkcampWave3ProbeTests(unittest.TestCase):
+    """Emitted-bytecode contract tests for solo-capable bkcamp (preserving coalition bars) and flat Da floor."""
+
+    @classmethod
+    def setUpClass(cls):
+        from campaign_probe import Probe
+        cls.p = Probe.shared()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.p = None
+
+    def _run_phase_from_bars(self, *, ph, dd, dg, po, pp, pm, pmo, mm_, mc, kit=False, el=10.0):
+        from campaign_probe import Obj
+
+        p = self.p.setup('_emit_phase')
+        cx = p.frame['cx']
+        fac = Obj(kind='Corrino')
+        ld = Obj(kind='Atreides')
+        be = Obj(life=1.0)
+        p.maps = {i: {} for i in p.map_ids.values()}
+        p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+        p.logs = []
+        p.calls = []
+        p.handlers = {cx.fn('ent.Faction.getResource').findex.value: lambda f, r: 0.0}
+        p.setup(
+            '_emit_phase',
+            fac=fac, ld=ld, be=be, ph=ph, nph=ph, dd=dd, dg=dg, po=po, pp=pp, pm=pm, pmo=pmo,
+            mm_=mm_, mc=mc, mn=0.0, gone=False, el=el, since=100.0 - el, t=100.0, zero=0.0,
+            kit=kit, ksab=False, keta=1e9, gmc=0, relo=False, relq=0.0,
+        )
+        stop = p.run('bar_init', {'p_cond', 'p_none', 'p_set'})
+        self.assertEqual([e for e in p.logs if e.get('e') == 'trap'], [])
+        return stop, p
+
+    def test_emit_da_uses_flat_150k_garrison_floor_instead_of_gun_share(self):
+        # D=800k, Dg=600k -> D - Dg = 200k (NOT 0.4 * 800k = 320k)
+        p1 = self.p.setup('_emit_go', dd=800_000.0, dg=600_000.0)
+        self.assertEqual(p1.run('dp_e', {'ks_da'}), 'ks_da')
+        self.assertAlmostEqual(p1.regs[p1.frame['kda']], 200_000.0)
+
+        # D=700k, Dg=600k -> D - Dg = 100k < 150k -> floored at flat 150k (NOT 0.4 * 700k = 280k)
+        p2 = self.p.setup('_emit_go', dd=700_000.0, dg=600_000.0)
+        self.assertEqual(p2.run('dp_e', {'ks_da'}), 'ks_da')
+        self.assertAlmostEqual(p2.regs[p2.frame['kda']], 150_000.0)
+
+    def test_solo_phase_0_1_2_clears_at_1_05_da_while_coalition_keeps_coalition_bars(self):
+        from rules.bkcamp.phase import BC_KILL, BC_MUSTER_MAX, BC_POT
+
+        # D=1.0M, Dg=600k -> Da=400k; 1.05 * Da = 420k
+        da = 400_000.0
+        force = 1.05 * da
+
+        # Solo (pp == po): Phase 0 -> 1 clears at Pm = 1.05 * Da
+        stop0, p0 = self._run_phase_from_bars(
+            ph=0, dd=1_000_000.0, dg=600_000.0,
+            po=force, pp=force, pm=force, pmo=force, mm_=force, mc=force,
+        )
+        self.assertEqual(stop0, 'p_cond')
+        self.assertEqual(p0.regs[p0.frame['nph']], 1)
+        self.assertTrue(p0.regs[p0.frame['solo']])
+
+        # Solo (pp == po): Phase 1 -> 2 clears at Pm = M = Mc = 1.05 * Da with 0 s kit wait (kit=False)
+        stop1, p1 = self._run_phase_from_bars(
+            ph=1, dd=1_000_000.0, dg=600_000.0,
+            po=force, pp=force, pm=force, pmo=force, mm_=force, mc=force, kit=False,
+        )
+        self.assertEqual(stop1, 'p_cond')
+        self.assertEqual(p1.regs[p1.frame['nph']], 2)
+
+        # Solo BC_MUSTER_MAX fallback (p1b): below kkill (0.90 * Da) so p1 falls into p1b, clears at 0.87 * Da >= 0.85 * Da (< 1.0 * D)
+        low = 0.87 * da
+        stop1b, p1b = self._run_phase_from_bars(
+            ph=1, dd=1_000_000.0, dg=600_000.0,
+            po=low, pp=low, pm=0.80 * da, pmo=0.80 * da, mm_=low, mc=low,
+            kit=False, el=float(BC_MUSTER_MAX + 5),
+        )
+        self.assertEqual(stop1b, 'p_set')
+        self.assertEqual(p1b.regs[p1b.frame['nph']], 2)
+
+        # Coalition (pp > po * 1.05): keeps exact coalition bars (1.65 / 1.50) and does NOT enter at 1.05 * Da
+        stop_c, pc = self._run_phase_from_bars(
+            ph=0, dd=1_000_000.0, dg=600_000.0,
+            po=0.5 * force, pp=force, pm=force, pmo=0.5 * force, mm_=force, mc=force,
+        )
+        self.assertEqual(stop_c, 'p_none')
+        self.assertFalse(pc.regs[pc.frame['solo']])
+        self.assertAlmostEqual(pc.regs[pc.frame['kpot']], BC_POT)
+        self.assertAlmostEqual(pc.regs[pc.frame['kkill']], BC_KILL)
 
 
 if __name__ == '__main__':

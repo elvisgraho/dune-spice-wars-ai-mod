@@ -17,8 +17,8 @@ from rules.army import CP_RES
 from rules.bkcamp.shared import ATB_TRUCE_NODRAIN
 from rules.pairs import PD_EVICT_T, PK_BKWAR, ST_LEADER
 from rules.research import KEYS, candidates, factions
-from rules.thresholds import RES_FUEL
-from rules.victory import VK_FLOORL, VK_L0, VK_T0, VP_ASM_D
+from rules.thresholds import CH_FINISH, CH_LIMIT, CH_LOT, RES_FUEL
+from rules.victory import VK_EH, VK_EJ, VK_ET, VK_FLOORL, VK_L0, VK_T0, VP_ASM_D
 
 
 class Arr(list):
@@ -39,6 +39,10 @@ def _fresh():
 
 def _armies(n):
     return Obj(array=Arr([Obj(isMilitia=False, isDead=False, harvestComponent=None) for _ in range(n)]))
+
+
+def _structs(n):
+    return Obj(array=Arr([Obj() for _ in range(n)]))
 
 
 class ResearchCampaignEquipSlotTests(unittest.TestCase):
@@ -349,6 +353,90 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
             self._run_victory(us=us8, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
                               prev_vobj='intervene', prev_vdid=100, now=500.0, p_post=800.0, pm_post=0.0)[:3],
             ('intervene', 2, far))
+        # Stall breaker at cnt == 6 (PROACTIVE_KEEP <= cnt < PROACTIVE_START) NEVER aborts to none (lvl=0):
+        # switches to strictly closer alternative when one exists, else keeps sticky incumbent `ot`.
+        far['mainBase']['life'] = 1.0
+        us6 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0, armies=_armies(6))
+        self.assertEqual(
+            self._run_victory(us=us6, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=far,
+                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0)[:3],
+            ('intervene', 2, near))
+        self.assertEqual(
+            self._run_victory(us=us6, others=[far, near], bkenr=0, prev_bkv=2, prev_vtgt=near,
+                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0)[:3],
+            ('intervene', 2, near))
+        self.assertEqual(
+            self._run_victory(us=us6, others=[far], bkenr=0, prev_bkv=2, prev_vtgt=far,
+                              prev_vobj='intervene', prev_vdid=100, now=400.0, p_post=800.0, pm_post=0.0)[:3],
+            ('intervene', 2, far))
+
+    def test_proactive_early_maturity_gate_only_gates_fresh_launches(self):
+        near = Obj(kind='Harkonnen', mainBase=Obj(posx=200.0, posy=0.0, mainBase=True, life=1.0), h=12000.0, pw=200.0)
+        att = Obj(kind='Smugglers', mainBase=Obj(posx=800.0, posy=0.0, mainBase=True, life=1.0), h=12000.0, pw=300.0)
+        # Fresh launch blocked when structures < 4; launches at >= 4
+        us_early = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0,
+                       armies=_armies(8), structures=_structs(3))
+        self.assertEqual(self._run_victory(us=us_early, others=[near], bkenr=7)[:3], ('none', 0, None))
+        us_mature = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0,
+                        armies=_armies(8), structures=_structs(4))
+        self.assertEqual(self._run_victory(us=us_mature, others=[near], bkenr=7)[:3], ('intervene', 2, near))
+        # Sticky incumbent and active-assassination override are NOT gated on structures >= 4
+        us_stk = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0,
+                     armies=_armies(5), structures=_structs(1))
+        self.assertEqual(
+            self._run_victory(us=us_stk, others=[near], bkenr=0, prev_bkv=2, prev_vtgt=near, prev_vobj='intervene')[:3],
+            ('intervene', 2, near))
+        us_asn = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=12000.0,
+                     armies=_armies(5), structures=_structs(1), stateData=Obj(assassinationDetected=Arr([att])))
+        self.assertEqual(self._run_victory(us=us_asn, others=[near, att], bkenr=0)[:3], ('intervene', 2, att))
+
+    def test_expired_vk_ej_clears_instead_of_poisoning_elr_negative(self):
+        lead = Obj(kind='Atreides', mainBase=Obj(posx=100.0, posy=0.0, mainBase=True, life=1.0), h=21000.0, pw=200.0)
+        us = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=14000.0, armies=_armies(8))
+        # Old rejected deadline (2d at t=100) aged 44 days -> efj = -42 <= 0: must clear VK_EJ, keep fresh elr=30,
+        # and allow intervene (lvl=2) instead of locking it out with a negative elr.
+        now = 100.0 + 44.0 * bks.DAY
+        resp, lvl, tgt, _ = self._run_victory(
+            us=us, others=[lead], bkenr=7, bkl=lead,
+            bke={lead: 31.0, us: 90.0}, bkd={lead: 30.0}, bkrt={lead: 'heg', us: 'heg'},
+            prev_bkv=1, prev_vtgt=lead, prev_vobj='disrupt', now=now,
+            extra_maps={VK_EJ: {us: 2.0}, VK_ET: {us: 100.0}, VK_EH: {us: 20000.0}})
+        p = self._last_probe
+        self.assertEqual((resp, lvl, tgt), ('intervene', 2, lead))
+        self.assertNotIn(us, p.maps[p.map_ids[VK_EJ]])
+        vplans = [r for r in p.logs if r.get('e') == 'vplan']
+        self.assertTrue(vplans and vplans[-1]['elr'] >= 0)
+        # Even when intervene is rejected (0 armies on gov threat), expired VK_EJ is ignored and raw negative elr floors at 0
+        us0 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=14000.0)
+        resp0, lvl0, _, _ = self._run_victory(
+            us=us0, others=[lead], bkenr=7, bkl=lead,
+            bke={lead: 1.0, us0: 90.0}, bkd={lead: -5.0}, bkrt={lead: 'gov', us0: 'heg'},
+            prev_bkv=0, prev_vtgt=lead, prev_vobj='deny', now=now,
+            extra_maps={VK_EJ: {us0: 2.0}, VK_ET: {us0: 100.0}, VK_EH: {us0: 20000.0}})
+        p0 = self._last_probe
+        self.assertEqual((resp0, lvl0), ('deny', 0))
+        self.assertGreaterEqual(p0.maps[p0.map_ids[VK_EJ]][us0], 0.0)
+
+    def test_choam_and_gov_short_elr_stays_intervene_when_combat_ready(self):
+        lead = Obj(kind='Atreides', mainBase=Obj(posx=100.0, posy=0.0, mainBase=True, life=1.0), h=18000.0, pw=200.0)
+        us5 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=14000.0, armies=_armies(5))
+        us0 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=14000.0)
+        for route, lim in (('choam', 'pool'), ('choam', 'cd'), ('gov', None)):
+            extra = {CH_LIMIT: {lead: lim}} if lim is not None else None
+            for elr in (1.0, 5.0):
+                with self.subTest(route=route, lim=lim, elr=elr):
+                    resp, lvl, tgt, _ = self._run_victory(
+                        us=us5, others=[lead], bkenr=7, bkl=lead,
+                        bke={lead: elr + 1.0, us5: 80.0}, bkd={lead: elr}, bkrt={lead: route, us5: 'heg'},
+                        extra_maps=extra)
+                    self.assertEqual((resp, lvl, tgt), ('intervene', 2, lead))
+                    self.assertEqual(self._last_probe.maps[self._last_probe.map_ids[bks.KILL_FIT]][us5], 100.0)
+            # Without a combat army (pcnt == 0 < PROACTIVE_KEEP), fallback stays deny (lvl=0)
+            resp0, lvl0, _, _ = self._run_victory(
+                us=us0, others=[lead], bkenr=7, bkl=lead,
+                bke={lead: 2.0, us0: 80.0}, bkd={lead: 1.0}, bkrt={lead: route, us0: 'heg'},
+                extra_maps=extra)
+            self.assertEqual((resp0, lvl0), ('deny', 0))
 
     def test_non_heg_press_launches_when_ready_and_strike_fits(self):
         lead = Obj(kind='Atreides', mainBase=Obj(posx=100.0, posy=0.0, mainBase=True), h=18000.0, pw=200.0)
@@ -431,7 +519,7 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
 
 
 class PeaceGateActiveCampaignTests(unittest.TestCase):
-    def _run_gate(self, *, active_phase=None, pbs_struct=None, days=300.0):
+    def _run_gate(self, *, active_phase=None, pbs_struct=None, days=300.0, resources=0):
         p = _fresh()
         us = Obj(kind='Corrino', mainBase=Obj(mainBase=True), tradeManager=Obj(activeTrade=None),
                  aiController=Obj(aiOrders=Obj(orders=[])))
@@ -470,7 +558,7 @@ class PeaceGateActiveCampaignTests(unittest.TestCase):
         for fid, v in p.built.items():
             if v[0].endswith('build_trade_incoming'):
                 p.handlers[fid] = p.handlers[frame['tid']]
-        side = lambda f: Obj(object=f, list=Obj(length=0), agents=Obj(length=0),
+        side = lambda f: Obj(object=f, list=Obj(length=resources), agents=Obj(length=0),
                              treaties=Obj(length=1, text='[ImproveRelations]'))
         alert = Obj(fkind=[Obj(sendRes=side(them), receiveRes=side(us))])
         p.wars = {frozenset({us, them}), frozenset({other, them})}
@@ -491,8 +579,55 @@ class PeaceGateActiveCampaignTests(unittest.TestCase):
         self.assertEqual(self._run_gate(active_phase=2, pbs_struct=village), ['refuse'])
         # Active base-kill campaign + our own main base besieged -> vanilla (peace may save our main base)
         self.assertEqual(self._run_gate(active_phase=2, pbs_struct=own_base), ['vanilla'])
-        # No active base-kill campaign + minor village raid -> vanilla (unchanged)
-        self.assertEqual(self._run_gate(active_phase=None, pbs_struct=village), ['vanilla'])
+        # Phase 0 (or no phase yet) + minor village raid + bundled truce -> refuse (never sell out active war target)
+        self.assertEqual(self._run_gate(active_phase=0, pbs_struct=village, resources=1), ['refuse'])
+        self.assertEqual(self._run_gate(active_phase=None, pbs_struct=village, resources=1), ['refuse'])
+        # Phase 0 (or no phase yet) + our own main base besieged -> vanilla (peace may save our capital)
+        self.assertEqual(self._run_gate(active_phase=0, pbs_struct=own_base, resources=1), ['vanilla'])
+        self.assertEqual(self._run_gate(active_phase=None, pbs_struct=own_base, resources=1), ['vanilla'])
+
+
+class ChoamStalledPoolEtaTests(unittest.TestCase):
+    def _run_chfin(self, open_shares, *, shares=575.0, total=1250, mh=400):
+        p = _fresh()
+        us = Obj(kind='Atreides', mainBase=Obj(), shares=shares, sol=50000.0, net=500.0,
+                 aiController=Obj(resourceManager=Obj()))
+        market = Obj(totalShares=total, openShares=open_shares, minorHousesShares=mh)
+        state = Obj(time=100.0, factions=Arr([us]), choamMarket=market)
+        p.setup('build_choam_tick')
+        p.maps[p.frame['cx'].global_of('$Game')] = Obj(inst=Obj(state=state))
+        by_name = {
+            'logic.state.ChoamMarket.isMarketOpen': lambda m: True,
+            'logic.state.ChoamMarket.getHolder': lambda m, f: f,
+            'logic.state.ChoamMarket.getFactionSharesRatio': lambda m, f: f['shares'] / m['totalShares'],
+            'logic.state.ChoamMarket.getShareBuyPrice': lambda m, f: 40.0,
+            'logic.state.ChoamMarket.getShareSellPrice': lambda m, f: 25.0,
+            'logic.state.ChoamMarket.getTimeToNextTransaction': lambda m, f, sign: 0.0,
+            'logic.state.ChoamMarket.checkBuyShares': lambda m, n, f, ref: 1,
+            'logic.state.ChoamMarket.buyShares': lambda m, n, f, ref: 1,
+            'logic.state.ChoamMarket.sellShares': lambda m, n, f, ref: 1,
+            'logic.ai.ResourceManager.getReservedResources': lambda rm, k, prio: 0.0,
+            'ent.Faction.get_mainBase': lambda f: f['mainBase'],
+            'ent.Faction.getResource': lambda f, i: f['shares'] if i == 46 else f['sol'],
+            'ent.Faction.getCachedResNetProd': lambda f, i: f['net'],
+            'ent.Faction.getCachedResProd': lambda f, i: 50.0,
+        }
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        p.regs.update({0: Obj(), 1: 1.0})
+        self.assertEqual(p.run(0, {'end'}), 'end')
+        return p.maps[p.map_ids[CH_FINISH]][us], p.maps[p.map_ids[CH_LIMIT]][us]
+
+    def test_open_below_lot_paces_at_generation_rate_not_mh_release(self):
+        # Need ~51 shares: when openShares < CH_LOT (14 < 20), pool wait uses CH_GEN_D (slow), not CH_MH_RELEASE_D;
+        # once openShares >= CH_LOT (20), Minor Houses release applies and ETA drops sharply.
+        eta_stalled, lim_stalled = self._run_chfin(CH_LOT - 6)
+        eta_active, _ = self._run_chfin(CH_LOT)
+        self.assertEqual(lim_stalled, 'pool')
+        self.assertGreater(eta_stalled, eta_active * 3.0)
+        # When openShares already covers the shortfall (open >= need), pool wait is 0 even if open < CH_LOT.
+        eta_covered, lim_covered = self._run_chfin(CH_LOT - 5, shares=616.0)
+        self.assertNotEqual(lim_covered, 'pool')
+        self.assertLess(eta_covered, eta_stalled)
 
 
 class StagingAndPairsEvictionTests(unittest.TestCase):

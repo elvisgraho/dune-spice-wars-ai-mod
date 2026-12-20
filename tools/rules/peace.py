@@ -211,15 +211,12 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     stc = fb.reg(cx.t('i32'))
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=sender)
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset='not_leader')
-    # the defensive exception first (the module doc: every offer while one of our structures is besieged goes to vanilla,
-    # peace may be what saves it): the stance records the besieged structure (pair map `pbs`) before it returns.
-    # During an active base-kill campaign (phase >= 1) against `sender`, only a siege on our own MAIN BASE delegates to
-    # vanilla — a minor village raid must not let the target buy peace and abort a live Main Base assault.
+    # Defensive exception for our active war target (`ST_LEADER`): ONLY a siege on our own MAIN BASE delegates to
+    # vanilla (peace may save our capital). A minor village raid must never let our active war target buy peace — even
+    # at PHASE == 0 before the base-kill muster forms.
     pbsv = b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender))
     fb.op('JNull', reg=pbsv, offset='l_npbs')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', b.cast(pbsv, 'ent.Structure')), offset='end')
-    _active_bk_campaign(fb, b, cx, fac, sender, 'l_npbs')
-    fb.op('JAlways', offset='end')
     fb.label('l_npbs')
     # the besieged leader's break: exactly its pact, while we hold no siege on it, the coalition goes on without us and it
     # is no threat by its days (`peel`); everything else of the leader's is refused

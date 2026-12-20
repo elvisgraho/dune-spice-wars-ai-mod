@@ -3,10 +3,13 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _rallying, _campaign_owned, _emerg_held
 from rules import bkstate as bks
 from rules.micro import flee_owned
+from rules.focus import struct_amp_units
 from rules.bkcamp.shared import *  # noqa: F401,F403
 
 BC_FC_T = 120        # s: the base's defense = the battle forecast's their side at it over this window
 BC_D_FRESH = 30      # s: a member's posted defense reading counts this long
+BC_AMP_MIN = 2       # living controllable structure-amplifying units (e.g. Corrino C_Special) needed for burn-stacking credit
+BC_AMP_K = 1.25      # power multiplier for po / pmo (and mo when >= BC_AMP_MIN in muster) with burn-stacking active
 
 
 # the `mflux` state codes: where an own army stood in the member's M / Pm this pass (0 = not seen before)
@@ -201,6 +204,7 @@ def _emit_numbers(c):
     fb.op('Add', dst=mn, a=mn, b=q)
     fb.op('JAlways', offset='ma')
     fb.label('mcount')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset='ma')  # skip uncontrollable companions (e.g. C_LazaTiger) that fail aimod_free and leak into bo
     fb.op('Mov', dst=mot, src=b.const('i32', -1))  # the busy kind below reads the order this army was found in, none yet
     fb.op('Call1', dst=q, fun=pw, arg0=a)
     fb.op('Add', dst=pp, a=pp, b=q)
@@ -433,6 +437,45 @@ def _emit_numbers(c):
     fb.label('mf_log')
     _log_ev(fb, b, cx, helpers, 'mflux', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('tf', bks.tgt_kind(fb, b, cx, be)), ('a', fids), ('from', ffrm), ('to', fto), ('more', fb.dyn(fmore))])
     fb.label('mf_end')
+    # credit data-derived structure-amplifying units (focus.struct_amp_units(), e.g. Corrino C_Special Incinerators):
+    # >= BC_AMP_MIN living controllable units in fac's stack activates ExoticCompounds burn-stacking (x BC_AMP_K on
+    # po / pmo, and on mo / mm_ when >= BC_AMP_MIN are in muster FLUX_M). Runs after `mad` so `ma - 2` stays intact.
+    amp_kinds = sorted(struct_amp_units())
+    if amp_kinds:
+        amp_n, amp_m = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=amp_n, src=b.const('i32', 0))
+        fb.op('Mov', dst=amp_m, src=b.const('i32', 0))
+        ama = _army_loop(fb, b, sarr, b.field(sarr, 'length'), k, 'amp_l', 'amp_d')
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ama), b=fac, offset='amp_l')
+        fb.op('JNotNull', reg=b.field(ama, 'harvestComponent'), offset='amp_l')
+        fb.op('JFalse', cond=b.call('ent.Unit.hasControl', ama), offset='amp_l')
+        amk = b.cast(fb.get(ama, 'kind'), 'String')
+        fb.op('JNull', reg=amk, offset='amp_l')
+        for ak_ in amp_kinds:
+            fb.op('JEq', a=b.call('String.__compare', amk, fb.dyn(fb.string(ak_))), b=b.const('i32', 0), offset='amp_hit')
+        fb.op('JAlways', offset='amp_l')
+        fb.label('amp_hit')
+        fb.op('Incr', dst=amp_n)
+        amv = b.call('haxe.ds.ObjectMap.get', bcmx, fb.dyn(ama))
+        fb.op('JNull', reg=amv, offset='amp_l')
+        fb.op('SafeCast', dst=scode, src=amv)
+        fb.op('JNotEq', a=scode, b=b.const('i32', FLUX_M), offset='amp_l')
+        fb.op('Incr', dst=amp_m)
+        fb.op('JAlways', offset='amp_l')
+        fb.label('amp_d')
+        fb.op('JSLt', a=amp_n, b=b.const('i32', BC_AMP_MIN), offset='amp_ns')
+        fb.op('Mul', dst=q, a=po, b=_ratio(fb, b, BC_AMP_K - 1.0))
+        fb.op('Add', dst=po, a=po, b=q)
+        fb.op('Add', dst=pp, a=pp, b=q)
+        fb.op('Mul', dst=q, a=pmo, b=_ratio(fb, b, BC_AMP_K - 1.0))
+        fb.op('Add', dst=pmo, a=pmo, b=q)
+        fb.op('Add', dst=pm, a=pm, b=q)
+        fb.label('amp_ns')
+        fb.op('JSLt', a=amp_m, b=b.const('i32', BC_AMP_MIN), offset='amp_end')
+        fb.op('Mul', dst=q, a=mo, b=_ratio(fb, b, BC_AMP_K - 1.0))
+        fb.op('Add', dst=mo, a=mo, b=q)
+        fb.op('Add', dst=mm_, a=mm_, b=q)
+        fb.label('amp_end')
     # the `pmx` row (diagnostic, no behavior): why P exceeds Pm, per reason (a pass's armies sum to P - Pm; one row per
     # faction per 60 s)
     # this member's own P / Pm, posted for the others (maps `bcpo` / `bcpq` faction -> power, `bcpot` when, `bcpob` the base): every
@@ -510,4 +553,4 @@ def _emit_numbers(c):
     fb.op('Mov', dst=gm, src=gmq)
     fb.op('JAlways', offset='gml')
     fb.label('gm_d')
-    _give(c, dd=dd, dg=dg, dk=dk, gm=gm, mc=mc, mm_=mm_, mn=mn, pm=pm, pmo=pmo, pp=pp, q=q, sarr=sarr)
+    _give(c, dd=dd, dg=dg, dk=dk, gm=gm, mc=mc, mm_=mm_, mn=mn, pm=pm, pmo=pmo, po=po, pp=pp, q=q, sarr=sarr)

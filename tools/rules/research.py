@@ -109,7 +109,9 @@ GROW_ORDER = (2, 6, 1, 3)   # the grow owner's keys in the order it asks for the
 GROW_EXTRA = {'Smugglers': (8,)}   # per faction, after GROW_ORDER: Illicit Methods (key 8, the `dev` slot of Outpost Logistics: Pillaged +100% x 0, +1 Arrakis agent slot = Authority)
 OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap', 'choam')   # every owner (bit 1 << index in the `req` mask)
 CAMPAIGN, GROW, PASSIVE, DEFEND, CAP, CHOAM = OWNERS
-CHOAM_TECHS = ('GridexPlane', 'StructuredWarehouses')   # CHOAM Integration (Branch building, +1 CHOAM agent slot, rate preview) and CHOAM Support (-15% share price, +0.1 Solari rate per share): worth Knowledge only to a faction with shares
+CHOAM_TECHS = ('GridexPlane', 'StructuredWarehouses', 'CHOAMManipulation')   # CHOAM Integration, CHOAM Support, and Corrino's CHOAM Manipulation: worth Knowledge only to a faction with >= 10% shares and >= 2000 Solari
+CHOAM_REQ_MIN_SHARES = 0.10   # minimum CHOAM share ratio before requesting/allowing CHOAM Support / CHOAMManipulation
+CHOAM_REQ_MIN_SOL = 2000      # minimum Solari stock before requesting/allowing CHOAM Support / CHOAMManipulation
 CAP_STAGES = (5, 7)   # the cap owner's keys in order: the Command Post unlock (Military T1: +5 CP, the building's +10), then Military Propaganda's slot (HighCommand: +10 CP)
 CAP_FUEL_KEY = KEYS.index(Key('unlock', FUSION_PLANT))   # index 11: Main_FusionPlant unlock for dfuel factions
 CAP_FUEL_MIN = 5   # net FuelCell production below this requests KEYS[CAP_FUEL_KEY] for dfuel factions
@@ -516,9 +518,19 @@ def _campaign_request(fb, b, cx, fac, now, gain, res):
 
 def _choam_live(fb, b, cx, fac, now, no):
     """Jump to `no` unless faction register `fac` has a live CHOAM stake plan: map CH_PLAN (rules/chstake.py `plan_stamp`: shares at
-    the first line, or a stake whose path to it is paid) stamped within CH_PLAN_TTL s."""
+    the first line, or a stake whose path to it is paid) stamped within CH_PLAN_TTL s, AND holds at least CHOAM_REQ_MIN_SHARES
+    (10%) of CHOAM shares AND at least CHOAM_REQ_MIN_SOL (2000) Solari (guards Corrino from spending 60+ days on CHOAMManipulation
+    when shares or Solari are low)."""
     age = _age(fb, b, cx, _global_map(fb, b, cx, CH_PLAN), fac, now, no)
     fb.op('JSGt', a=age, b=b.const('f64', CH_PLAN_TTL), offset=no)
+    u = _uid('chm')
+    mkt = b.field(_state(fb, b, cx), 'choamMarket')
+    fb.op('JNull', reg=mkt, offset=u)
+    shr = b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, fac)
+    fb.op('JSLt', a=shr, b=_ratio(fb, b, CHOAM_REQ_MIN_SHARES), offset=no)
+    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSLt', a=sol, b=b.const('f64', CHOAM_REQ_MIN_SOL), offset=no)
+    fb.label(u)
 
 
 def _live_row(fb, b, cx, helpers, fac, st, row_map, event, field):

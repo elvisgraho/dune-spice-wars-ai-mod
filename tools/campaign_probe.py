@@ -272,6 +272,8 @@ class Probe:
             return args[0].get('speed', 6.0)
         if name.endswith(('isDead', 'isTransported', 'isFighting', 'isMoving', 'isWormTarget', 'canBeWormTarget')):
             return args[0].get(name.split('.')[-1], False)
+        if name.endswith('hasControl'):
+            return args[0].get('hasControl', True)
         if name.endswith('getCurrentPathLength'):
             return args[0].get('pathLength')
         if name.endswith('getCurrentWormActivity'):

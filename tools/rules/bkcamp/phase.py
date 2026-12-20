@@ -15,8 +15,14 @@ BC_POT = BC_KILL * 1.1  # attrition -> muster: the coalition's whole army >= thi
                      # (muster -> attrition has no bar of its own: the reach under BC_KILL x Da, after BC_COMMIT. An exit bar under the go
                      # bar (it was 1.3) left a reach between the two where the muster could neither go nor leave, and the base's Da
                      # moves +-20% inside one muster: killplan 050843, Da 567k-880k)
-BC_MUSTER_MAX = 300  # s: a muster still short of go after this: go at M >= BC_EVEN x D (else the exit test below, as before)
+BC_MUSTER_MAX = 300  # s: a muster still short of go after this: go at M >= BC_EVEN x D (solo: BC_EVEN_SOLO x Da), else exit test
 BC_EVEN = 1.0
+BC_EVEN_SOLO = 0.85  # solo BC_MUSTER_MAX fallback bar on Da (not 1.0 x D with 600k guns)
+BC_SOLO_RATIO = 1.05 # pp <= po x this: no meaningful coalition partner force posted (solo campaign)
+BC_POT_SOLO = 1.0    # solo attrition -> muster bar on Da (coalition keeps BC_POT = 1.65)
+BC_KILL_SOLO = 0.9   # solo muster -> go bar on Da (coalition keeps BC_KILL = 1.5)
+BC_POT_SOLO_URG = 0.85  # solo urgent / late attrition -> muster bar on Da
+BC_KILL_SOLO_URG = 0.8  # solo urgent / late muster -> go bar on Da
 BC_URG_ETA = 10     # days: the leader this close to winning (map `bke`) -> urgent: the bars below replace BC_POT / BC_KILL
 BC_POT_URG = 1.2    # (match 2026-10-24 18:00: P 1.5M vs D 1.2M all match, ETA 1 day, the coalition never
 BC_KILL_URG = 1.25  # mustered; better a thin go than a leader's win)
@@ -325,7 +331,7 @@ def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph):
 
 def _emit_phase(c):
     """The shared phase machine per base B (attrition / muster / go / regroup) and its change log."""
-    (b, be, cx, dd, fac, fb, helpers, ld, mc, mm_, mn, pm, pmo, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mc mm_ mn pm pmo pp q st t zero')
+    (b, be, cx, dd, fac, fb, helpers, ld, mc, mm_, mn, pm, pmo, po, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mc mm_ mn pm pmo po pp q st t zero')
     # kit wait release (`kit_gate`): relo = this pass lets the muster free the armies beyond relq (this member's share of the go bar)
     relo, relq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     gmc = fb.reg(cx.t('i32'))  # 1 when this pass's muster -> go change rests on Mc (map `bcgmc`, gobasis.py); the anvil, the fallback and a re-arm leave 0
@@ -384,6 +390,7 @@ def _emit_phase(c):
     # the bars: urgent (the leader's ETA <= BC_URG_ETA) or normal
     kpot, kkill, kout = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     urg = fb.reg(cx.t('bool'))
+    fb.label('bar_init')
     fb.op('Bool', dst=urg, value=False)
     fb.op('Mov', dst=kpot, src=_ratio(fb, b, BC_POT))
     fb.op('Mov', dst=kkill, src=_ratio(fb, b, BC_KILL))
@@ -405,6 +412,23 @@ def _emit_phase(c):
     fb.op('Mov', dst=kpot, src=_ratio(fb, b, BC_POT_URG))
     fb.op('Mov', dst=kkill, src=_ratio(fb, b, BC_KILL_URG))
     fb.label(lh_d)
+    # solo detection: zero meaningful coalition partner force posted (pp <= po * BC_SOLO_RATIO).
+    # Coalition campaigns (pp > po * BC_SOLO_RATIO) keep the exact coalition bars above untouched.
+    # Posted to map `bcsol` (fac -> bool) so kit_gate, p1b and muster._ff_power read it safely (absent = False).
+    solo, sol_b = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=solo, value=False)
+    fb.op('Mul', dst=thr, a=po, b=_ratio(fb, b, BC_SOLO_RATIO))
+    fb.op('JSGt', a=pp, b=thr, offset='solo_d')
+    fb.op('Bool', dst=solo, value=True)
+    fb.op('Mov', dst=kpot, src=_ratio(fb, b, BC_POT_SOLO))
+    fb.op('Mov', dst=kkill, src=_ratio(fb, b, BC_KILL_SOLO))
+    fb.op('JTrue', cond=urg, offset='solo_u')
+    fb.op('JFalse', cond=late, offset='solo_d')
+    fb.label('solo_u')
+    fb.op('Mov', dst=kpot, src=_ratio(fb, b, BC_POT_SOLO_URG))
+    fb.op('Mov', dst=kkill, src=_ratio(fb, b, BC_KILL_SOLO_URG))
+    fb.label('solo_d')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac), fb.dyn(solo))
     # a struck base needs fewer armies to die: damage ~ N^2 (REVERSING "Base-kill arithmetic"), so the armies a kill needs scale
     # with sqrt(life ratio), the law the strike's ring bar already follows (go.py `kmk`, 1ecb7bb), and the damage is permanent (no
     # regen outside the Landsraad window). The entry, go and exit bars scale with it too, all three by the same factor (no band
@@ -591,6 +615,13 @@ def _emit_phase(c):
         fb.op('JTrue', cond=kit, offset=ok_)
         fb.op('JTrue', cond=urg, offset=ok_)
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_WANT), fb.dyn(be), fb.dyn(t))  # the strike is due and waits for a kit: the preparer buys it now (buying.py)
+        # solo campaign with MDefenseSabotage neither held nor started (`kit` is False; held/started already passed above):
+        # do not stall 120-600 s waiting on Defense Breaches — launch immediately (0 s wait); coalition kit_gate stays intact
+        ksv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
+        fb.op('JNull', reg=ksv, offset=f'kg_cs{tag}')
+        fb.op('SafeCast', dst=sol_b, src=ksv)
+        fb.op('JTrue', cond=sol_b, offset=ok_)
+        fb.label(f'kg_cs{tag}')
         # the long wait only while the soonest member can pay Defense Breaches inside it (its ETA, `kit_eta`, within what the wait
         # has left: killplan 5df0e23c, Smugglers 367 Intel of 500 at +0.13/s waited the whole 600 s for nothing); else the short one
         lim = fb.reg(cx.t('f64'))
@@ -719,7 +750,13 @@ def _emit_phase(c):
     fb.op('JSGte', a=mcl2, b=mm_, offset='p1n2')
     fb.op('Mov', dst=mcl2, src=mm_)
     fb.label('p1n2')
-    fb.op('Mul', dst=thr, a=dd, b=_ratio(fb, b, BC_EVEN))  # D with the guns: parity with the army alone loses to them
+    fb.op('Mul', dst=thr, a=dd, b=_ratio(fb, b, BC_EVEN))  # coalition: D with the guns (parity with army alone loses to them)
+    p1bs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
+    fb.op('JNull', reg=p1bs, offset='p1b_t')
+    fb.op('SafeCast', dst=sol_b, src=p1bs)
+    fb.op('JFalse', cond=sol_b, offset='p1b_t')
+    fb.op('Mul', dst=thr, a=dda, b=_ratio(fb, b, BC_EVEN_SOLO))  # solo: 0.85 * Da (never times out against 600k guns)
+    fb.label('p1b_t')
     fb.op('JSLt', a=mcl2, b=thr, offset='p1c')
     kit_gate('2')
     fb.op('Mov', dst=nph, src=b.const('i32', 2))

@@ -24,6 +24,8 @@ BC_ATT_R = 900       # attrition: our capture takes free armies within this of t
 BC_ATT_K = 2.0       # ... until their power reaches this x the capture's H (threat + militia)
 BC_FF_R = 250        # ... our free muster power >= BC_FF_K x (at-war armies within BC_FF_R of it + BC_FF_MIL)
 BC_FF_K = 1.5
+BC_FF_K_SOLO = 1.15  # solo foothold/step capture multiplier (coalition keeps BC_FF_K = 1.5)
+BC_FF_OWN_W = 0.45   # enemy stepping-stone defense floor: share of global owner_pw (replaces 1.0)
 BC_FF_MIL = 150000
 BC_PINX_T = 30       # the pinx row (why the pin lost) at most this often per faction
 
@@ -317,6 +319,7 @@ def _emit_muster(c):
     ffbd, ffq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffbd, src=b.const('f64', 1 << 20))
     ffc = fb.reg(cx.t('ent.Entity'))
+    ffsb = fb.reg(cx.t('bool'))
 
     def _ff_power(tgt, tag):
         """Sets `ffp` (our free muster power for a capture at `tgt`: free or already ours, in attrition within BC_ATT_R of it, above
@@ -367,12 +370,19 @@ def _emit_muster(c):
         ffoe = b.as_a(tgt, 'ent.Structure', lp + '_ow')
         ffoq = fb.reg(cx.t('f64'))
         fb.op('Call2', dst=ffoq, fun=helpers['owner_pw'], arg0=fac, arg1=ffoe)
+        fb.op('Mul', dst=ffoq, a=ffoq, b=_ratio(fb, b, BC_FF_OWN_W))
         fb.op('JSLte', a=ffoq, b=ffh, offset=lp + '_ow')
         fb.op('Mov', dst=ffh, src=ffoq)
         fb.label(lp + '_ow')
         vs_turret(fb, b, cx, helpers, fac, tgt, ffh, fftu)  # the defender's turrets count
         fb.op('Add', dst=ffh, a=ffh, b=b.const('f64', BC_FF_MIL))
         fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K))
+        ffsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
+        fb.op('JNull', reg=ffsv, offset=lp + '_ks')
+        fb.op('SafeCast', dst=ffsb, src=ffsv)
+        fb.op('JFalse', cond=ffsb, offset=lp + '_ks')
+        fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K_SOLO))
+        fb.label(lp + '_ks')
         vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc)  # a village strike's V: BK_PRESS bar, the partners' power joins ffp
 
     # stepping stones (user 2026-10-25, match 61: Fremen, far from Arrakeen, did nothing for 17 min; it could have

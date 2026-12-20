@@ -18,56 +18,27 @@ RULE_LOG_GROUP = 'opsbrain'  # stable dact source; independent of this module's 
 
 
 ENGAGE = 4
-
-
 SAB_R = 130  # Defense Sabotage: cast once an order army is this close to the target (turret range 80 + ~8 s)
-
-
 AWAKE_HOPS = 2  # Awaken the People: on a village of the target's owner at least this many zones from our target
-
-
 OPH_T = 60   # s: `ophold` snapshot period per faction
-
-
 OPS_ABILITY = {
     'MScavengerTeam': 'ScavengerTeam', 'MDecoyThumper': 'WormCalling', 'MGearSabotage': 'GearSabotage',
     'MCeaseFire': 'CeaseFire', 'MCombatDrugs': 'CombatDrugs', 'MSleeperAgents': 'SleeperAgent',
     'MCommunicationJamming': 'CommunicationJamming', 'MPoisonReserves': 'PoisonReserves',
     'MSmugglingOperation': 'ExtractionNetwork', 'MSandCloak': 'SandCloak', 'MAwakePeople': 'CrowdManipulation',
     'MDefenseSabotage': 'DefenseSabotage', 'MAdministrativeBurden': 'AdministrativeBurden', 'MToxicVapors': 'ToxicVapors',
+    'MOrbitalStrike': 'OrbitalStrike', 'MInterdictionZone': 'InterdictionZone',
 }
-
-
 OPS_BOLD = ('MSleeperAgents', 'MCombatDrugs')  # fight retreat x OPS_BOLD_K in their zone while they run
-
-
 OPS_DUR = 90  # s: an operation's effect (3 days)
-
-
 OPS_FC_T = RALLY_R // CONTEST_SPD  # s: the forecast window for 'can we hold it' (the walk of RALLY_R)
-
-
 ATTR_NOFIGHT = 626     # attribute NoFight (Cease Fire)
-
-
 ATTR_OPBLOCK = 75      # attribute Operation_Block (Communication Jamming)
-
-
 JAM_MIN_OPS = 2        # Communication Jamming in a fight: at least this many enemy op traits in the zone (user)
-
-
 EXN_R = 300            # open circle: our armies in trouble this close step in (~50 s walk, the network lasts 90 s)
-
-
 EXN_LIFE = 0.6         # ... trouble: life at most this ...
-
-
 EXN_SUP = 0.3          # ... or supply at most this share, or retreating (Resupply), or orderless in a hostile zone
-
-
 EXN_MOVE_T = 8         # s between moves per army
-
-
 EXTRACT_R = 29         # Extraction Network circle radius around the village (trait TExtractionNetwork, attr 1403)
 
 
@@ -219,11 +190,10 @@ class Ops:
         fb.label(u + 'ok')
 
 
-def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end):
+def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end, *, march_ok=False):
     """Base-kill ops: loop the armies and fall through with (army, distance) of one at war with leader `bkl`, within
-    BC_BREACH_R of its base `blbe`, of its owner's current go's wave (`bcdpa` >= `bcgt`, an army idling near B does not
-    time the cast; the campaign's own maps, no plan level is read: the owner is publicly at war with the leader). Jumps
-    to `miss` when none, `end` when state has no armies."""
+    BC_BREACH_R of its base `blbe`, of its owner's current go's wave (`bcdpa` >= `bcgt`; with `march_ok=True`, also a
+    current-go marcher `march_member` approaching/on the ring). Jumps to `miss` when none, `end` when no armies."""
     bsa = b.field(state, 'armies')
     fb.op('JNull', reg=bsa, offset=end)
     bak = fb.reg(cx.t('i32'))
@@ -234,49 +204,134 @@ def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end):
     bdd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=bdd, src=b.call('ent.Entity.getDistTo', bax, blbe))
     fb.op('JSGt', a=bdd, b=b.const('f64', BC_BREACH_R), offset=loop)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, bao, bkl), offset=loop)
+    if march_ok:
+        u_ = _uid('bwa')
+        bks.march_member(fb, b, cx, bax, u_ + 'y', u_ + 'w', be=blbe, fac=bao)
+        fb.label(u_ + 'w')
     bwl = bks.wave_left(fb, b, cx, bax, loop)
     bgt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(bao))
     fb.op('JNull', reg=bgt, offset=loop)
     bgq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=bgq, src=bgt)
     fb.op('JSLt', a=bwl, b=bgq, offset=loop)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, bao, bkl), offset=loop)
+    if march_ok:
+        fb.label(u_ + 'y')
     return bax, bdd
+
+
+def _bk_live_go(fb, b, cx, kbe, t, ct, miss):
+    """Fall through when base `kbe` is in live PHASE == 2 (SEEN within BK_LIVE_T); else jump to `miss`."""
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(kbe))
+    fb.op('JNull', reg=pv, offset=miss)
+    pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=pi, src=pv)
+    fb.op('JNotEq', a=pi, b=b.const('i32', 2), offset=miss)
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SEEN), fb.dyn(kbe))
+    fb.op('JNull', reg=sv, offset=miss)
+    fb.op('SafeCast', dst=ct, src=sv)
+    fb.op('Sub', dst=ct, a=t, b=ct)
+    fb.op('JSGt', a=ct, b=b.const('f64', BK_LIVE_T), offset=miss)
+
+
+def _bk_cd(fb, b, mp, kbe, t, ct, miss, go_lbl):
+    """Jump to `miss` if map `mp` recorded a cast on `kbe` less than OPS_DUR ago; else place `go_lbl`."""
+    cv = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(kbe))
+    fb.op('JNull', reg=cv, offset=go_lbl)
+    fb.op('SafeCast', dst=ct, src=cv)
+    fb.op('Sub', dst=ct, a=t, b=ct)
+    fb.op('JSLt', a=ct, b=b.const('f64', OPS_DUR), offset=miss)
+    fb.label(go_lbl)
 
 
 def _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state):
     """Kit ops: Defense Sabotage (MGearSabotage, -30% gun power, 90 s) on the leader's base zone under the Breaches'
     arrival condition (a wave army of the current go within BC_BREACH_R of the base), so both 90 s effects overlap the
-    wave's arrival. It sits behind no order phase (the direct raze has no order; match 20261216-102437 held it 127 times
-    and never cast it). One cast per base per OPS_DUR across the coalition (map `bcgs` B -> cast time)."""
+    wave's arrival. One cast per base per OPS_DUR across the coalition (map `bcgs` B -> cast time)."""
     g = fb.try_()
     kl = _bk_target(fb, b, cx, fac, 'kg_end')
-    kbe = bks.camp_base(fb, b, cx, fac, kl, 'kg_end')  # the base this faction's campaign is bound to
+    kbe = bks.camp_base(fb, b, cx, fac, kl, 'kg_end')
     mgs = o_.held(lst, 'MGearSabotage', 'kg_end')
     ct = fb.reg(cx.t('f64'))
-    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(kbe))
-    fb.op('JNull', reg=pv, offset='kg_end')
-    pi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=pi, src=pv)
-    fb.op('JNotEq', a=pi, b=b.const('i32', 2), offset='kg_end')
-    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SEEN), fb.dyn(kbe))
-    fb.op('JNull', reg=sv, offset='kg_end')
-    fb.op('SafeCast', dst=ct, src=sv)
-    fb.op('Sub', dst=ct, a=t, b=ct)
-    fb.op('JSGt', a=ct, b=b.const('f64', BK_LIVE_T), offset='kg_end')
+    _bk_live_go(fb, b, cx, kbe, t, ct, 'kg_end')
     bcgs = _global_map(fb, b, cx, bks.GEAR_SAB_CAST)
-    cv = b.call('haxe.ds.ObjectMap.get', bcgs, fb.dyn(kbe))
-    fb.op('JNull', reg=cv, offset='kg_go')
-    fb.op('SafeCast', dst=ct, src=cv)
-    fb.op('Sub', dst=ct, a=t, b=ct)
-    fb.op('JSLt', a=ct, b=b.const('f64', OPS_DUR), offset='kg_end')
-    fb.label('kg_go')
+    _bk_cd(fb, b, bcgs, kbe, t, ct, 'kg_end', 'kg_go')
     kz = b.call('ent.Entity.get_zone', kbe)
     fb.op('JNull', reg=kz, offset='kg_end')
     kax, kd = _bk_wave_arrival(fb, b, cx, state, kl, kbe, 'kg_a', 'kg_end', 'kg_end')
     o_.cast('MGearSabotage', mgs, 'basekill', 'kg_end', zone=kz, extra=[('a', kax), ('d', kd)])
     b.call('haxe.ds.ObjectMap.set', bcgs, fb.dyn(kbe), fb.dyn(t))
     fb.label('kg_end')
+    fb.end_try(g)
+
+
+def _bk_corrino_ops(fb, b, cx, o_, lst, fac, t, state):
+    """Corrino base-kill ops during PHASE == 2 (live campaign, marcher/wave within BC_BREACH_R of target Main Base):
+    MOrbitalStrike (apply.need=0 Zone, hits Main Base & defenders as wave approaches ring; opzone skips campaign armies)
+    and MInterdictionZone (apply.need=3 Village, NOT MainBase: blocks leader's nearest Airfield/village Shuttle)."""
+    g = fb.try_()
+    kl = _bk_target(fb, b, cx, fac, 'co_end')
+    kbe = bks.camp_base(fb, b, cx, fac, kl, 'co_end')
+    ct = fb.reg(cx.t('f64'))
+    _bk_live_go(fb, b, cx, kbe, t, ct, 'co_end')
+    cax, cd = _bk_wave_arrival(fb, b, cx, state, kl, kbe, 'co_a', 'co_end', 'co_end', march_ok=True)
+    # 1. MOrbitalStrike on Main Base zone (`apply.need = 0` Zone; cooldown `bcos` = OPS_DUR)
+    mos = o_.held(lst, 'MOrbitalStrike', 'co_iz')
+    bcos = _global_map(fb, b, cx, 'bcos')
+    _bk_cd(fb, b, bcos, kbe, t, ct, 'co_iz', 'co_osg')
+    kz = b.call('ent.Entity.get_zone', kbe)
+    fb.op('JNull', reg=kz, offset='co_iz')
+    o_.attr(kz, ATTR_OPBLOCK, 'co_iz')
+    o_.ztrait(kz, 'OrbitalStrike', 'co_iz')
+    o_.cast('MOrbitalStrike', mos, 'basekill', 'co_iz', zone=kz, extra=[('a', cax), ('d', cd)])
+    b.call('haxe.ds.ObjectMap.set', bcos, fb.dyn(kbe), fb.dyn(t))
+    fb.op('JAlways', offset='co_end')
+    # 2. MInterdictionZone on leader's reconned village nearest Main Base (prefer Airfield; `apply.need = 3` Village)
+    fb.label('co_iz')
+    miz = o_.held(lst, 'MInterdictionZone', 'co_end')
+    bciz = _global_map(fb, b, cx, 'bciz')
+    _bk_cd(fb, b, bciz, kbe, t, ct, 'co_end', 'co_izg')
+    sts = b.cast(fb.get(kl, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset='co_end')
+    iv, vve = fb.reg(cx.t('ent.Structure')), fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=iv)
+    bd, vk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=bd, src=b.const('f64', 1 << 20))
+    gk = cx.fn('logic.Upgrades.getKind')
+    gkn = [fb.reg(a_.value) for a_ in cx.code.types[gk.type.value].definition.args[2:]]
+    for r_ in gkn:
+        fb.op('Null', dst=r_)
+    ku, afs, ii = fb.reg(cx.code.types[gk.type.value].definition.ret.value), fb.string('Airfield'), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ii, src=b.const('i32', 0))
+    b.loop_head('co_vl')
+    fb.op('JSGte', a=ii, b=b.field(sts, 'length'), offset='co_vd')
+    vv = b.cast(b.call('hl.types.ArrayObj.getDyn', sts, ii), 'ent.Structure')
+    fb.op('Incr', dst=ii)
+    fb.op('JNull', reg=vv, offset='co_vl')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', vv), offset='co_vl')
+    fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', vv, fac), offset='co_vl')
+    fb.op('Mov', dst=vve, src=vv)
+    vz = b.call('ent.Entity.get_zone', vve)
+    fb.op('JNull', reg=vz, offset='co_vl')
+    fb.op('JNotEq', a=b.field(vz, 'owner'), b=kl, offset='co_vl')
+    o_.attr(vz, ATTR_OPBLOCK, 'co_vl')
+    o_.ztrait(vz, 'TInterdictionZone', 'co_vl')
+    fb.op('Mov', dst=vk, src=b.call('ent.Entity.getDistTo', vve, kbe))
+    up = b.field(vv, 'upgrades')
+    fb.op('JNull', reg=up, offset='co_naf')
+    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, afs] + gkn)
+    fb.op('JNull', reg=ku, offset='co_naf')
+    fb.op('Sub', dst=vk, a=vk, b=b.const('f64', 10000))
+    fb.label('co_naf')
+    fb.op('JSGte', a=vk, b=bd, offset='co_vl')
+    fb.op('Mov', dst=bd, src=vk)
+    fb.op('Mov', dst=iv, src=vv)
+    fb.op('JAlways', offset='co_vl')
+    fb.label('co_vd')
+    fb.op('JNull', reg=iv, offset='co_end')
+    o_.cast('MInterdictionZone', miz, 'basekill', 'co_end', struct=iv, extra=[('tgt', kbe)])
+    b.call('haxe.ds.ObjectMap.set', bciz, fb.dyn(kbe), fb.dyn(t))
+    fb.label('co_end')
     fb.end_try(g)
 
 
@@ -619,6 +674,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.label('bk_end')
     fb.end_try(g0)
     _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state)
+    _bk_corrino_ops(fb, b, cx, o_, lst, fac, t, state)
     _bk_cf_jam(fb, b, cx, o_, lst, fac, t)  # Smugglers: Comms Jam on a Cease Fire over the base we strike
 
     # ---- 1 extract (Smugglers): a siege going badly far from home

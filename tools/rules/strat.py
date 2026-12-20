@@ -40,6 +40,8 @@ from rules.pressready import _camp_holds, _press_reach, _launch_ready, _army_rea
 POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # index RECOVER_POST = recover
 
 PRESS_FC_T = 60  # s: the press keep's forecast window before our occupation of it runs
+PRESS = 1.6      # local softness bar for non-bkv border village presses (relaxed from KILL = 3.0 so idle armies push)
+PRESS_CP_CAP = 8 # free CommandPoint <= this (army near CP cap): skip global T < fpow(enemy) veto; local softness still decides
 
 
 def _press_why(fb, b, cx, fac, why):
@@ -622,11 +624,12 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JAlways', offset='v')
     fb.label('frok')
     # never poke the stronger side, except an enclave of its between our regions (aimod_encl, rules/dmz.py: user,
-    # Atreides 492k never pressed Harkonnen 756k, Harkonnen's Wal-po sat between Tuodalus and Aynnit): the local
-    # softness test below still decides
+    # Atreides 492k never pressed Harkonnen 756k, Harkonnen's Wal-po sat between Tuodalus and Aynnit) or when our free
+    # CP is near cap (<= PRESS_CP_CAP: a full army idling at home pushes locally soft border villages): local softness still decides
     fb.op('JTrue', cond=bkp, offset='encok')
     fb.op('Call2', dst=ok, fun=helpers['encl'], arg0=fac, arg1=v)
     fb.op('JTrue', cond=ok, offset='encok')
+    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP)), b=b.const('f64', PRESS_CP_CAP), offset='encok')
     fb.op('Call2', dst=et, fun=fpow, arg0=vo, arg1=fac)
     fb.op('JSLt', a=T, b=et, offset='v')
     fb.label('encok')

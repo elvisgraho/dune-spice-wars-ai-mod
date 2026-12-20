@@ -19,7 +19,7 @@ BC_RING_M = 0.7      # ... or >= this x the strongest member's M (most of the mu
 BC_KS_DA_K = 0.6     # ... or the ring's power >= this x Da = D - Dg (the defender's armies; the guns only reach inside 80, the ring stands at 100). Match 141526: the Atreides
                      # power that engaged our armies at the ring (`retreat` en) was 416k-600k = 0.55-0.75 x Da, and the coalition's ring power peaked at 0.81 / 0.60 / 0.82 x Da in goes 1-3
                      # (never above 0.49 x D, which carries 600k of gun cover): the bar sits at parity with what meets the ring
-BC_KS_DA_MIN = 0.4   # ... Da never reads below this share of D
+BC_KS_DA_FLOOR = 150000  # ... Da never reads below this flat garrison floor (replaces 0.4 * D gun-cover inflation)
 BC_HELD_FREE_T = 30  # an army held on its ground more than this many s before its stack's departure is free of the campaign (a guess)
 BC_KS_GATHER_MAX = 120  # ... s after the stack was due on the ring (`kdue`: the go time + the longest walk of a member, map `bcgdu`) the wave enters
                      # whatever the ring holds (a ring under the floor ends the go). The clocks count from the planned arrival, not from a dispatch: the march is not a wait
@@ -48,13 +48,13 @@ BC_KS_DECIDE_T = 60   # ... from this many s after the stack was due, ring + arr
 
 
 def _emit_da(fb, b, cx, dd, dg, label):
-    """The kit strike's defender power Da = D - Dg (the guns only reach inside 80), floored at BC_KS_DA_MIN x D (a fog
-    reading below the cover would pass a bar with one army; Da / D was 0.42-0.64). One definition for the ring bar
-    (go.py) and the phase bars (phase.py). `label` is a free label name for the floor's jump."""
+    """The kit strike's defender power Da = D - Dg (the guns only reach inside 80), floored at BC_KS_DA_FLOOR
+    (a flat garrison floor, not 0.4 x D carrying 600k of gun cover). One definition for the ring bar (go.py) and
+    the phase bars (phase.py). `label` is a free label name for the floor's jump."""
     kda = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=kda, a=dd, b=dg)
     kdf = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=kdf, a=dd, b=_ratio(fb, b, BC_KS_DA_MIN))
+    fb.op('Mov', dst=kdf, src=b.const('f64', BC_KS_DA_FLOOR))
     fb.op('JSGte', a=kda, b=kdf, offset=label)
     fb.op('Mov', dst=kda, src=kdf)
     fb.label(label)
@@ -995,7 +995,7 @@ def _emit_go(c):
     # only a ring that can still fight, else the go restages); from BC_KS_DECIDE_T s on, a go whose ring plus the armies
     # still arriving can never reach the bar's floor restages at once (map `bcsgu`, read by the phase) instead of
     # waiting out the timer
-    kda = _emit_da(fb, b, cx, dd, dg, 'ks_da')  # Da = D - Dg, floored at BC_KS_DA_MIN x D
+    kda = _emit_da(fb, b, cx, dd, dg, 'ks_da')  # Da = D - Dg, floored at BC_KS_DA_FLOOR
     kneed = fb.reg(cx.t('f64'))  # the floor: BC_KS_TO_K x the Da bar
     fb.op('Mul', dst=kneed, a=kda, b=_ratio(fb, b, BC_KS_DA_K * BC_KS_TO_K))
     # the floor shrinks with the base's remaining life, as the mass bar and the phase bars do (damage ~ N^2: the armies that shoot the rest off scale
