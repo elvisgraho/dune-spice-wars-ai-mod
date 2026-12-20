@@ -456,13 +456,26 @@ class FactionInterface:
         if not isinstance(faction, str) or not faction:
             raise ValueError(f'faction must be a non-empty string, got {faction!r}')
         self.faction = faction
-        self.match = match
         self.permissions = permissions or HostPermissions()
         self.publish = publish
         self.sidecar = sidecar
+        self._next_did = 1
+        self._init_match_state(
+            match,
+            initial_stocks=initial_stocks,
+            initial_pairs=initial_pairs,
+            tax_next_g=tax_next_g,
+        )
+
+    def _init_match_state(self, match: str | None = None, *,
+                          initial_stocks: dict[str, int] | None = None,
+                          initial_pairs: dict[str, str] | None = None,
+                          tax_next_g: float | None = None):
+        """Initialize or reset all match-scoped state while preserving host config and monotonic IDs."""
+        self.match: str | None = match if isinstance(match, str) and match else None
         self.now: float = 0.0
         self.paused: bool = False
-        self.tax_next_g: float | None = tax_next_g
+        self.tax_next_g: float | None = None if tax_next_g is None else float(tax_next_g)
         self.stocks: dict[str, int] = {}
         if initial_stocks:
             for k, v in initial_stocks.items():
@@ -477,9 +490,9 @@ class FactionInterface:
         self.quotes: dict[str, TradeQuote] = {}
         self.decisions: dict[int, DecisionRecord] = {}
         self._quote_seq = 0
-        self._next_did = 1
         self._cmd_rev_acc = 0
         self._last_war_initiator: dict[str, tuple[str, float]] = {}
+        self._sync_next_did()
 
     # ---- host / test configuration helpers (never exposed as model/MCP tools)
     def set_permissions(self, permissions: HostPermissions):
@@ -508,20 +521,34 @@ class FactionInterface:
             self.councils[num] = CouncilState(council=num)
         return self.councils[num]
 
+    def _sync_next_did(self) -> int:
+        book = getattr(self.sidecar, 'book', None)
+        if book is not None:
+            if hasattr(book, 'sync_next_did'):
+                self._next_did = max(self._next_did, book.sync_next_did(self._next_did))
+            else:
+                self._next_did = max(self._next_did, book.next_did)
+                book.next_did = self._next_did
+        return self._next_did
+
     def _alloc_did(self, requested: int | None = None) -> int:
-        if self.sidecar is not None and hasattr(self.sidecar, 'book'):
-            self._next_did = max(self._next_did, self.sidecar.book.next_did)
+        book = getattr(self.sidecar, 'book', None)
+        if book is not None and hasattr(book, 'alloc_did'):
+            did = book.alloc_did(requested, min_next=self._next_did)
+            self._next_did = max(self._next_did, book.next_did)
+            return did
+        self._sync_next_did()
         if requested is not None:
             if not _is_int(requested) or requested < 1:
                 raise ValueError(f'decisionId must be a positive integer, got {requested!r}')
             self._next_did = max(self._next_did, requested + 1)
-            if self.sidecar is not None and hasattr(self.sidecar, 'book'):
-                self.sidecar.book.next_did = max(self.sidecar.book.next_did, self._next_did)
+            if book is not None:
+                book.next_did = max(book.next_did, self._next_did)
             return requested
         did = self._next_did
         self._next_did += 1
-        if self.sidecar is not None and hasattr(self.sidecar, 'book'):
-            self.sidecar.book.next_did = max(self.sidecar.book.next_did, self._next_did)
+        if book is not None:
+            book.next_did = max(book.next_did, self._next_did)
         return did
 
     def _next_quote_id(self, action_canon: str) -> str:
@@ -529,33 +556,35 @@ class FactionInterface:
         digest = hashlib.sha256(f'{self.match}:{self.faction}:{self._quote_seq}:{action_canon}'.encode('utf-8')).hexdigest()[:10]
         return f'q-{self._quote_seq}-{digest}'
 
-    def _reset_session(self, new_match: str):
-        self.match = new_match
-        self.quotes.clear()
-        self.budget.reset()
-        self.pairs.clear()
-        self.councils.clear()
-        self.decisions.clear()
-        self._cmd_rev_acc = 0
-        self._last_war_initiator.clear()
+    def _row_session_ok(self, row: dict) -> bool:
+        tok = row.get('match') if row.get('match') is not None else row.get('tok')
+        if tok is not None and self.match is not None and tok != self.match:
+            return False
+        return True
 
     # ---- game row observation
     def observe(self, row: dict) -> list[dict]:
         """Fold one normalized AIMOD row into live visible state. Returns notable state notices."""
         row = normalize_row(row)
         notices: list[dict] = []
-        g = row.get('g')
-        if isinstance(g, (int, float)) and not isinstance(g, bool) and math.isfinite(g):
-            self.now = max(self.now, float(g))
         kind = row.get('e')
+        g = row.get('g')
+        valid_g = isinstance(g, (int, float)) and not isinstance(g, bool) and math.isfinite(g)
         if kind == 'gsess':
             tok = row.get('tok')
-            if isinstance(tok, str) and tok and tok != self.match:
-                if self.match is not None:
-                    self._reset_session(tok)
-                else:
-                    self.match = tok
+            if isinstance(tok, str) and tok:
+                if tok != self.match:
+                    if self.match is not None:
+                        self._init_match_state(tok)
+                    else:
+                        self.match = tok
+                if valid_g:
+                    self.now = max(self.now, float(g))
             return notices
+        if not self._row_session_ok(row):
+            return notices
+        if valid_g:
+            self.now = max(self.now, float(g))
         if kind == 'snap' and row.get('f') == self.faction:
             for short, canon in SNAP_RESOURCE_MAP.items():
                 val = row.get(short)
@@ -585,7 +614,7 @@ class FactionInterface:
             return self._observe_council_row(row)
         if kind == 'gack' and row.get('f') == self.faction and row.get('op') == 'command':
             rev = row.get('rev')
-            if row.get('status') == 'accepted' and isinstance(rev, int):
+            if row.get('status') == 'accepted' and _is_int(rev):
                 self._cmd_rev_acc = max(self._cmd_rev_acc, rev)
             return notices
         if kind == 'gcmd' and row.get('f') == self.faction:
@@ -768,7 +797,12 @@ class FactionInterface:
         notices: list[dict] = []
         did = row.get('did')
         stage = row.get('st')
-        if not isinstance(did, int) or did not in self.decisions:
+        if not _is_int(did):
+            return notices
+        if did >= self._next_did:
+            self._next_did = did + 1
+            self._sync_next_did()
+        if did not in self.decisions:
             return notices
         rec = self.decisions[did]
         why = str(row.get('why') or '')

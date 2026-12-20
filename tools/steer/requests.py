@@ -671,5 +671,26 @@ class RequestBook:
         self._bump('unresolved')
         return fl
 
+    def sync_next_did(self, min_next=1):
+        """Keep v4 decisionId allocation monotonic with external callers (e.g. FactionInterface)."""
+        if isinstance(min_next, int) and not isinstance(min_next, bool) and min_next > self.next_did:
+            self.next_did = min_next
+        return self.next_did
+
+    def alloc_did(self, requested=None, min_next=1):
+        """Allocate or reserve a positive monotonic v4 decisionId."""
+        self.sync_next_did(min_next)
+        if requested is not None:
+            if isinstance(requested, bool) or not isinstance(requested, int) or requested < 1:
+                raise ValueError(f'decisionId must be a positive integer, got {requested!r}')
+            self.next_did = max(self.next_did, requested + 1)
+            return requested
+        did = self.next_did
+        self.next_did += 1
+        return did
+
     def reset(self):
+        prev_rid, prev_did = self.next_rid, self.next_did
         self.__init__(self.f, self.lim)
+        self.next_rid = max(self.next_rid, prev_rid)
+        self.next_did = max(self.next_did, prev_did)

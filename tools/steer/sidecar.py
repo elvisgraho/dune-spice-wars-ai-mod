@@ -121,7 +121,11 @@ class Sidecar:
         """Everything keyed to one match's game clock. A new match restarts that clock at 0, so keeping any of it
         leaves the sidecar silent or carrying stale revisions."""
         self.world = Ownership()
+        prev_book = getattr(self, 'book', None)
         self.book = RequestBook(self.f, self.lim)
+        if prev_book is not None:
+            self.book.next_rid = max(self.book.next_rid, prev_book.next_rid)
+            self.book.next_did = max(self.book.next_did, prev_book.next_did)
         self.builder = DigestBuilder(self.f, self.lim, self.world, self.book)
         self.req_entry = {}  # request id -> (LedgerEntry, game s of the write), closed when the game reports it over
         self.offered = set()  # menu ids the digest showed at the last row: a new one is an `opportunity`

@@ -437,6 +437,7 @@ class DialogueCoordinator:
             self.commitment_limiter.reset()
             self.conditional_trades.clear()
             self.pending_notifications.clear()
+            self.thread_revs.clear()
             self._bump_conv_rev('session_switch')
             return notices
 
