@@ -61,7 +61,7 @@ left there (`lost` dropped it behind the leader's tentative 583 that it cut to 9
 each charter's first election is +20 Standing and 2000 Solari toward the Governor's 450, and the first one is the prerequisite.
 Row `ch` `deny`."""
 from rules.common import *  # noqa: F401,F403
-from rules.ballotviews import _faction_list, _open_votes, _null_arg
+from rules.ballotviews import _faction_list, _open_votes, _null_arg, _pick_choice
 from rules.wrappers import _nul
 from rules.councilden import emit_defence, emit_pool_room
 from rules.hegvalue import RES_HEGEMONY
@@ -88,7 +88,6 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     else sets (or leaves) our ballot on each listed faction vote (module doc) and falls through; every failure or nothing at
     stake falls through too, with vanilla's ballot untouched (or, once decided, replaced)."""
     from rules.councilobj import inf_reserve, _ne   # council imports this module's caller: late
-    from rules.council import _pick_choice
     from rules.councilpay import emit_inf_cap
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one, two = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)

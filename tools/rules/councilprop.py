@@ -20,7 +20,7 @@ Authority gained, `pg` the Annex cost gap, `pr` the price in votes, `cap` the mo
 `propaganda`. Not here: Diplomatic Congresses, Governor and charter ballots (their own objectives)."""
 from rules.common import *  # noqa: F401,F403
 from rules.annexstamp import auth_bound
-from rules.ballotviews import _faction_list, _open_votes, _null_arg
+from rules.ballotviews import _faction_list, _open_votes, _null_arg, _pick_choice
 from rules.councilterr import emit_terr_ballot  # noqa: F401  (re-exported: build_council_vote calls it next to emit_prop_ballot)
 from rules.councillead import emit_lead_ballot
 
@@ -42,7 +42,6 @@ def emit_prop_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, ch, rvf, rvc
     """Emitted where `build_council_vote` lands when no Diplomatic Congresses vote is on the agenda (label `cv_pp`): jumps to `cv_trim`
     (vanilla's ballot stands) unless it fills resolution register `tr`, choice `ch`, the rival `rvf` / `rvc` and sets `cng` 1, `shr` 1,
     `obj` `propaganda`, then jumps to `cv_go` (the sized ballot). `arr` / `np_`: the agenda; `lm` the Landsraad manager."""
-    from rules.council import _pick_choice   # council imports this module: late
     f64, i32 = cx.t('f64'), cx.t('i32')
     fb.label('cv_pp')
     zi, one = b.const('i32', 0), b.const('i32', 1)   # b.const writes where it is called: after the label every path to cv_pp passes

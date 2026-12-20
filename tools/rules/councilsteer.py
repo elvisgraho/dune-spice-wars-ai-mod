@@ -409,6 +409,19 @@ def _turn_of(fb, b, cx, lm, facs, nf, fac, start, fd):
     fb.label(fe)
 
 
+def _first_choice(fb, b, r, fac, zi, dst, skip):
+    """Read the first ballot entry's `voteOption` from `getPlayerVoteDetails(r, fac)` into choice register `dst`, jumping
+    to `skip` when the details list, first entry, or `voteOption` is absent/empty."""
+    det = b.call(CR + 'getPlayerVoteDetails', r, fac)
+    fb.op('JNull', reg=det, offset=skip)
+    fb.op('JSLte', a=b.field(det, 'length'), b=zi, offset=skip)
+    e0 = b.call('hl.types.ArrayObj.getDyn', det, zi)
+    fb.op('JNull', reg=e0, offset=skip)
+    o0 = fb.get(e0, 'voteOption')
+    fb.op('JNull', reg=o0, offset=skip)
+    fb.op('Mov', dst=dst, src=b.cast(o0, 'EResolutionChoice'))
+
+
 def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     """Each resolution of the agenda (`arr`, `np_` entries) where `fac` holds votes (vanilla's ballot: one choice) and the
     open ballot already decides against it is zeroed, so the Influence those votes would cost stays. Decided: the votes
@@ -439,14 +452,7 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     emit_pledge_skip(fb, b, cx, fac, lm, r, lp)
     fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
     fb.op('JSLte', a=mine, b=zi, offset=lp)
-    det = b.call(CR + 'getPlayerVoteDetails', r, fac)  # our ballot: its choice is the first (only) entry
-    fb.op('JNull', reg=det, offset=lp)
-    fb.op('JSLte', a=b.field(det, 'length'), b=zi, offset=lp)
-    e0 = b.call('hl.types.ArrayObj.getDyn', det, zi)
-    fb.op('JNull', reg=e0, offset=lp)
-    o0 = fb.get(e0, 'voteOption')
-    fb.op('JNull', reg=o0, offset=lp)
-    fb.op('Mov', dst=mine_c, src=b.cast(o0, 'EResolutionChoice'))
+    _first_choice(fb, b, r, fac, zi, mine_c, lp)  # our ballot: its choice is the first (only) entry
     # free votes cost no Influence: dropping them saves nothing (govlead 050737: Smugglers 50 / Atreides 100 free votes
     # zeroed at C2-C5), so only a ballot that pays is judged
     fb.op('JSLte', a=mine, b=b.call(CR + 'getFreeVotes', r, fac), offset=lp)
@@ -563,14 +569,7 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal, lea
             fb.label(shok)
         fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
         fb.op('JSLte', a=mine, b=b.call(CR + 'getFreeVotes', r, fac), offset=lp)  # nothing paid there
-        det = b.call(CR + 'getPlayerVoteDetails', r, fac)
-        fb.op('JNull', reg=det, offset=lp)
-        fb.op('JSLte', a=b.field(det, 'length'), b=zi, offset=lp)
-        e0 = b.call('hl.types.ArrayObj.getDyn', det, zi)
-        fb.op('JNull', reg=e0, offset=lp)
-        o0 = fb.get(e0, 'voteOption')
-        fb.op('JNull', reg=o0, offset=lp)
-        fb.op('Mov', dst=mine_c, src=b.cast(o0, 'EResolutionChoice'))
+        _first_choice(fb, b, r, fac, zi, mine_c, lp)
         if p == 0:  # the first pass leaves a ballot that leads the open ballot
             _open_votes(fb, b, cx, r, facs, nf, mine_c, ours)
             ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
@@ -637,14 +636,7 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
     fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, fac))
     fb.op('JSLte', a=mine, b=free, offset=lp)  # nothing paid there
-    det = b.call(CR + 'getPlayerVoteDetails', r, fac)
-    fb.op('JNull', reg=det, offset=lp)
-    fb.op('JSLte', a=b.field(det, 'length'), b=zi, offset=lp)
-    e0 = b.call('hl.types.ArrayObj.getDyn', det, zi)
-    fb.op('JNull', reg=e0, offset=lp)
-    o0 = fb.get(e0, 'voteOption')
-    fb.op('JNull', reg=o0, offset=lp)
-    fb.op('Mov', dst=mine_c, src=b.cast(o0, 'EResolutionChoice'))
+    _first_choice(fb, b, r, fac, zi, mine_c, lp)
     _open_votes(fb, b, cx, r, facs, nf, mine_c, ours)
     ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=ca, offset=lp)

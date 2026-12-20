@@ -24,7 +24,7 @@ votes, `sd` ours, `rc` the reach still to come, `gp` the margin, `cap` the worth
 set, `res` 1 when they stand. Only public facts: zone ownership, the open ballot, commit status, the public leader. Own trap: a
 failure here never costs the other ballots."""
 from rules.common import *  # noqa: F401,F403
-from rules.ballotviews import _faction_list, _open_votes, _null_arg
+from rules.ballotviews import _faction_list, _open_votes, _null_arg, _pick_choice
 from rules.wrappers import _nul
 
 LM = 'logic.state.LandsraadManager.'
@@ -89,7 +89,6 @@ def emit_terr_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     sets or clears our ballot on `TerritoryContest` (module doc) and falls through; every failure or nothing at stake falls
     through too, with vanilla's ballot untouched."""
     from rules.councilobj import inf_reserve, _ne   # council imports this module: late
-    from rules.council import _pick_choice
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     step = b.const('f64', CN_VOTE_STEP)

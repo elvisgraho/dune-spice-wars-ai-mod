@@ -1,6 +1,6 @@
 """Open-ballot readers shared by the council observer (rules/council.py), the per-council assessment row `cnasm` and the
-`allocateBallot` executor (rules/ballotreq.py): the choice of a resolution as text or faction, the votes every holder put on a
-choice (nothing is written), and the assessment itself. Split from council.py (the 1,300-line rule limit)."""
+`allocateBallot` executor (rules/ballotreq.py): the choice of a resolution as text, faction or first matching offered
+option, the votes every holder put on a choice (nothing is written), and the assessment itself. Split from council.py (the 1,300-line rule limit)."""
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.wrappers import _nul
@@ -130,6 +130,44 @@ def _choice_faction(fb, b, cx, e, dst):
     te = fb.reg(mb.constructs[fi].params[0].value)
     fb.op('EnumField', dst=te, value=e, construct=fi, field=0)
     fb.op('Mov', dst=dst, src=te)
+    fb.label(done)
+
+
+def _pick_choice(fb, b, cx, tr, mode, fkd, dst):
+    """`dst` (EResolutionChoice, null on entry) = the first possible choice of resolution `tr` that fits `mode`: `yes` /
+    `no` (RCSupport true / false), `self` (RCFaction of the faction whose kind is the dyn String register `fkd`) or
+    `other` (the first RCFaction of a faction whose kind is not `fkd`)."""
+    i32 = cx.t('i32')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    mb = cx.code.types[cx.t('EResolutionChoice')].definition
+    names = [k.name.resolve(cx.code) for k in mb.constructs]
+    fi, si = names.index('RCFaction'), names.index('RCSupport')
+    done, lp = _uid('cnpd'), _uid('cnpl')
+    arr = b.cast(fb.get(tr, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=done)
+    n = b.field(arr, 'length')
+    i = fb.reg(i32)
+    fb.op('Mov', dst=i, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=i, b=n, offset=done)
+    e = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'EResolutionChoice')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=lp)
+    ix = fb.reg(i32)
+    fb.op('EnumIndex', dst=ix, value=e)
+    if mode in ('self', 'other'):
+        fb.op('JNotEq', a=ix, b=zi, offset=lp)
+        te = fb.reg(mb.constructs[fi].params[0].value)
+        fb.op('EnumField', dst=te, value=e, construct=fi, field=0)
+        fb.op('JNull', reg=te, offset=lp)
+        fb.op('JNotEq' if mode == 'self' else 'JEq',
+              a=b.call('String.__compare', b.cast(fb.get(te, 'kind'), 'String'), fkd), b=zi, offset=lp)
+    else:
+        fb.op('JNotEq', a=ix, b=one, offset=lp)
+        tb = fb.reg(mb.constructs[si].params[0].value)
+        fb.op('EnumField', dst=tb, value=e, construct=si, field=0)
+        fb.op('JFalse' if mode == 'yes' else 'JTrue', cond=tb, offset=lp)
+    fb.op('Mov', dst=dst, src=e)
     fb.label(done)
 
 
