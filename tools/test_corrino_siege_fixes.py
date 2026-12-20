@@ -501,7 +501,7 @@ class AgentAssassinationSurvivalProbeTests(unittest.TestCase):
 
 @unittest.skipUnless(_HAS_PROBE, 'requires work/data.original.cdb and backup/hlboot.dat')
 class UnitPickRenormalizationProbeTests(unittest.TestCase):
-    """Emitted-bytecode contract tests for `build_unit_pick` weight renormalization."""
+    """Emitted-bytecode contract tests for `build_unit_pick` weight renormalization and Manpower/Solari wait-hold."""
 
     @classmethod
     def setUpClass(cls):
@@ -512,8 +512,10 @@ class UnitPickRenormalizationProbeTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.p = None
 
-    def _run_unit_pick(self, *, kind, style_idx, col, offered, recruitable, army_kinds):
+    def _run_unit_pick(self, *, kind, style_idx, col, offered, recruitable, army_kinds,
+                       missing=None, res_prod=None):
         from campaign_probe import Obj
+        from rules.thresholds import DEN_RES_MP, RES_SOLARI
 
         p = self.p.setup('build_agent_steer')
         cx = p.frame['cx']
@@ -529,11 +531,19 @@ class UnitPickRenormalizationProbeTests(unittest.TestCase):
         p.maps = {i: {} for i in p.map_ids.values()}
         p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=1200.0)))
 
+        cr = cx.fn('ent.Structure.checkRecruit')
+        er_def = p.code.types[p.code.types[cr.type.value].definition.ret.value].definition
+        er_names = [c.name.resolve(p.code) for c in er_def.constructs]
+        ok_idx = er_names.index('Success')
+        mr_idx = er_names.index('MissingResources')
+
         mb = Obj(recruitments=Obj(array=[]))
         fac = Obj(kind=kind, base=mb, units=Obj(array=[Obj(kind=k) for k in army_kinds]))
         p.maps[p.map_ids['dsty']][fac] = style_idx
         arr = list(offered)
         res_map = {}
+        missing_map = missing or {}
+        prod_map = {DEN_RES_MP: 20.0, RES_SOLARI: 100.0} if res_prod is None else res_prod
 
         def buyable(items, f, extra):
             res_map.clear()
@@ -546,8 +556,16 @@ class UnitPickRenormalizationProbeTests(unittest.TestCase):
             del items[idx:idx + n]
             return out
 
+        def check_recruit(s, k, *rest):
+            if k in recruitable:
+                return (ok_idx,)
+            if k in missing_map:
+                return (mr_idx, [Obj(**m) if isinstance(m, dict) else m for m in missing_map[k]])
+            return (0,)
+
         by_name = {
-            'ent.Structure.checkRecruit': lambda s, k, *rest: (1,) if k in recruitable else (0,),
+            'ent.Structure.checkRecruit': check_recruit,
+            'ent.Faction.getResourceProduction': lambda f, rid, *rest: prod_map.get(rid, 0.0),
             'hl.types.ArrayObj.splice': splice,
             'logic.ai.$HScoring.buyableUnits': buyable,
         }
@@ -593,6 +611,81 @@ class UnitPickRenormalizationProbeTests(unittest.TestCase):
         self.assertEqual(len(dpicks), 1)
         self.assertIsNotNone(dpicks[0]['top'])
         self.assertGreaterEqual(dpicks[0]['sc'], 1)
+
+    def test_unit_pick_holds_manpower_for_incinerator_instead_of_spamming_conscripts(self):
+        from rules.doctrine import parse_doctrine
+        from rules.thresholds import DEN_RES_MP, RES_SOLARI
+
+        styles = parse_doctrine()['Corrino']
+        style_idx, (_, _, tab) = next((i, s) for i, s in enumerate(styles) if s[0] == 'Legion')
+        siege_pos = {k: cells[2] for k, cells in tab.items() if cells[2] > 0}
+        for k in ('C_Trooper', 'C_Soldier', 'C_Special'):
+            self.assertIn(k, siege_pos)
+
+        # 6 Conscript Swordsmen + 6 Conscript Riflemen (0 Incinerators): Conscripts pass checkRecruit at 30 MP,
+        # while C_Special is unlocked and only short on Manpower with positive production.
+        # C_Special's weight must stay in wsum and block fb_k fallback so res is emptied to save for C_Special.
+        army = ['C_Trooper'] * 6 + ['C_Soldier'] * 6
+        p, res = self._run_unit_pick(
+            kind='Corrino',
+            style_idx=style_idx,
+            col=2,
+            offered=list(siege_pos.keys()),
+            recruitable={'C_Trooper', 'C_Soldier'},
+            missing={'C_Special': [{'res': 'Manpower', 'qty': 20.0}]},
+            res_prod={DEN_RES_MP: 15.0, RES_SOLARI: 100.0},
+            army_kinds=army,
+        )
+        self.assertEqual(res, {}, 'res must stay empty so Corrino saves Manpower for C_Special instead of buying Conscripts')
+        dpicks = [e for e in p.logs if e.get('e') == 'dpick']
+        self.assertEqual(len(dpicks), 1)
+        self.assertIsNone(dpicks[0]['top'])
+
+    def test_unit_pick_does_not_wait_on_non_waitable_resource_or_non_positive_production(self):
+        from rules.doctrine import parse_doctrine
+        from rules.thresholds import DEN_RES_MP, RES_SOLARI
+
+        styles = parse_doctrine()['Corrino']
+        style_idx, (_, _, tab) = next((i, s) for i, s in enumerate(styles) if s[0] == 'Legion')
+        siege_pos = {k: cells[2] for k, cells in tab.items() if cells[2] > 0}
+        army = ['C_Trooper'] * 6 + ['C_Soldier'] * 6
+
+        cases = (
+            (
+                'command_point_shortfall',
+                {'C_Special': [{'res': 'CommandPoint', 'qty': 2.0}]},
+                {DEN_RES_MP: 15.0, RES_SOLARI: 100.0},
+            ),
+            (
+                'non_positive_manpower_production',
+                {'C_Special': [{'res': 'Manpower', 'qty': 20.0}]},
+                {DEN_RES_MP: 0.0, RES_SOLARI: 100.0},
+            ),
+            (
+                'mixed_manpower_and_fuelcell_shortfall',
+                {'C_Special': [{'res': 'Manpower', 'qty': 20.0}, {'res': 'FuelCell', 'qty': 1.0}]},
+                {DEN_RES_MP: 15.0, RES_SOLARI: 100.0},
+            ),
+        )
+        for label, missing, res_prod in cases:
+            with self.subTest(case=label):
+                p, res = self._run_unit_pick(
+                    kind='Corrino',
+                    style_idx=style_idx,
+                    col=2,
+                    offered=list(siege_pos.keys()),
+                    recruitable={'C_Trooper', 'C_Soldier'},
+                    missing=missing,
+                    res_prod=res_prod,
+                    army_kinds=army,
+                )
+                self.assertTrue(res, f'{label}: C_Special must not be waited on; Conscripts must recruit via renormalization')
+                self.assertIn('C_Trooper', res)
+                self.assertIn('C_Soldier', res)
+                self.assertNotIn('C_Special', res)
+                dpicks = [e for e in p.logs if e.get('e') == 'dpick']
+                self.assertEqual(len(dpicks), 1)
+                self.assertIsNotNone(dpicks[0]['top'])
 
 
 if __name__ == '__main__':

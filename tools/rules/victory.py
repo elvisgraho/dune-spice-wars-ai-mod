@@ -107,6 +107,8 @@ VP_REARM_D = VP_REARM_S / DAY  # days from the end of a strike to the next one's
 VP_CLOSE = 0.55      # a leader's base at or below this life ratio is a kill close to done: it outranks switching to a new consensus leader
                      # while the remaining kill (prior pace x VP_KEEP) still ends before that leader's real finish (finishes a half-dead
                      # main base like 48%-HP Carthag instead of abandoning it for a free truce); docs/AI-POLICY.md "Campaign target" (kill close)
+VP_STRIKE_HOLD_D = 45.0  # days: minimum real finish `elr` of a new consensus leader to keep an active Phase-2 (`go`/`arr`/`STRIKE`)
+                         # base assault on the incumbent target instead of aborting mid-strike (a strike takes ~7-12 days)
 VK_RAW = 'vkdy'      # faction -> the kill days it needs now, without the safety / keep factors (rules/research.py reads it)
 VK_T0 = 'vkt0'       # faction -> game time its intervene started on this leader (the observed progress is measured from here)
 VK_L0 = 'vkl0'       # faction -> the leader's main base life ratio at that time
@@ -462,6 +464,8 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=ldr, src=cur)
     clo = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=clo, value=False)
+    ph2h = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ph2h, value=False)
     ovr = b.call('haxe.ds.ObjectMap.get', vobj, fb.dyn(fac))
     fb.op('JNull', reg=ovr, offset='v_nc')
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(ovr, 'String'), fb.dyn(fb.string('intervene'))), b=b.const('i32', 0),
@@ -471,13 +475,23 @@ def build_victory_tick(cx, helpers):
     fb.op('JNull', reg=otg2, offset='v_nc')
     fb.op('JEq', a=otg2, b=cur, offset='v_nc')
     fb.op('JEq', a=otg2, b=fac, offset='v_nc')
-    obe2 = b.call('ent.Faction.get_mainBase', otg2)
-    fb.op('JNull', reg=obe2, offset='v_nc')
+    obe2 = bks.camp_base(fb, b, cx, fac, otg2, 'v_nc')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, otg2), offset='v_nc')
     fb.op('Mov', dst=q, src=b.call('ent.Entity.get_lifeRatio', obe2))
-    fb.op('JSGt', a=q, b=_ratio(fb, b, VP_CLOSE), offset='v_nc')
+    fb.op('JSGt', a=q, b=_ratio(fb, b, VP_CLOSE), offset='v_ph2')
     fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, VP_FULL_D * VP_KEEP))
-    fb.op('JSGt', a=q, b=elr, offset='v_nc')
+    fb.op('JSLte', a=q, b=elr, offset='v_keep')
+    fb.label('v_ph2')
+    # active Phase-2 strike (`go`/`arr`/`STRIKE`, strictly == 2, never Phase 3 regroup): finish the live assault
+    # instead of aborting mid-strike when a new consensus leader still has >= VP_STRIKE_HOLD_D days left
+    fb.op('JSLt', a=elr, b=b.const('f64', VP_STRIKE_HOLD_D), offset='v_nc')
+    ph2v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(obe2))
+    fb.op('JNull', reg=ph2v, offset='v_nc')
+    ph2i = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=ph2i, src=ph2v)
+    fb.op('JNotEq', a=ph2i, b=b.const('i32', 2), offset='v_nc')
+    fb.op('Bool', dst=ph2h, value=True)
+    fb.label('v_keep')
     fb.op('Mov', dst=cur, src=otg2)
     fb.op('Bool', dst=clo, value=True)
     fb.op('Mov', dst=inc, src=fb.string('intervene'))
@@ -835,7 +849,9 @@ def build_victory_tick(cx, helpers):
     fb.label('v_rjt')
     # a strike on the base (or its Cease Fire, or one that has taken nothing yet) is not rejected by a cadence: the incumbent holds until
     # the strike's own end (spent / abort / bad trade: a regroup), then the plan is priced again, from the last cycle's pace
+    fb.op('JTrue', cond=ph2h, offset='v_rjh')
     fb.op('JFalse', cond=nrj, offset='v_rej')
+    fb.label('v_rjh')
     _ne(fb, b, inc, 'intervene', 'v_rej')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(t))  # no idle slack to give the kit wait
     fb.op('Mov', dst=resp, src=fb.string('intervene'))

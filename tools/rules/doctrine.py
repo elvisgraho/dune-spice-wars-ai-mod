@@ -360,24 +360,46 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
         raise ValueError(f'dpick: expected 1 buyableUnits call in pickBuyableUnit, found {len(sites)}')
     cr = cx.fn('ent.Structure.checkRecruit')
     crt = cx.code.types[cr.type.value].definition
+    er_def = cx.code.types[crt.ret.value].definition
+    er_names = [c.name.resolve(cx.code) for c in er_def.constructs]
+    ok_idx = er_names.index('Success')
+    mr_idx = er_names.index('MissingResources')
+    marr_t = er_def.constructs[mr_idx].params[0].value
+    gp = cx.fn('ent.Faction.getResourceProduction')
     ft = cx.code.types[bu.type.value].definition
     fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=bu.type.value)
     b = B(fb)
     res = fb.reg(ft.ret.value)
     drop, i, ri = (fb.reg(cx.t('i32')) for _ in range(3))
     fb.op('Mov', dst=drop, src=b.const('i32', 0))
-    # affordable now: drop kinds the main base refuses
+    has_wait = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=has_wait, value=False)
+    wait_arr = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Null', dst=wait_arr)
+    # affordable now: drop kinds the main base refuses; record kinds only waiting on Manpower/Solari (with positive
+    # production) in wait_arr so cheap units don't renormalize away their share and starve them (e.g. 30-MP Conscripts
+    # starving 50-MP Incinerators)
     g0 = fb.try_()
     fb.op('JNull', reg=0, offset='a_end')
     fb.op('JNull', reg=1, offset='a_end')
     mb = b.call('ent.Faction.get_mainBase', 1)
     fb.op('JNull', reg=mb, offset='a_end')
+    fb.op('Mov', dst=wait_arr, src=_new_array(fb, b, cx))
     nulls = []
     for a in crt.args[2:]:
         r = fb.reg(a.value)
         fb.op('Null', dst=r)  # as AIUnits.buyUnit calls it
         nulls.append(r)
+    gp_nulls = []
+    for t_ in [a.value for a in cx.code.types[gp.type.value].definition.args][2:]:
+        r_ = fb.reg(t_)
+        fb.op('Null', dst=r_)
+        gp_nulls.append(r_)
     rr = fb.reg(crt.ret.value)
+    marr = fb.reg(marr_t)
+    mi, mlen = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    rnm = fb.reg(cx.t('String'))
+    prod = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=i, src=b.field(0, 'length'))
     b.loop_head('a')
     fb.op('JSLte', a=i, b=b.const('i32', 0), offset='a_end')
@@ -386,7 +408,34 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('JNull', reg=k, offset='a')
     fb.op('CallN', dst=rr, fun=cr.findex.value, args=[mb, k] + nulls)
     fb.op('EnumIndex', dst=ri, value=rr)
-    fb.op('JEq', a=ri, b=b.const('i32', 1), offset='a')  # Success
+    fb.op('JEq', a=ri, b=b.const('i32', ok_idx), offset='a')  # Success
+    fb.op('JNotEq', a=ri, b=b.const('i32', mr_idx), offset='a_drop')
+    fb.op('EnumField', dst=marr, value=rr, construct=mr_idx, field=0)
+    fb.op('JNull', reg=marr, offset='a_drop')
+    fb.op('Mov', dst=mlen, src=b.field(marr, 'length'))
+    fb.op('JSLte', a=mlen, b=b.const('i32', 0), offset='a_drop')
+    fb.op('Mov', dst=mi, src=b.const('i32', 0))
+    b.loop_head('mr')
+    fb.op('JSGte', a=mi, b=mlen, offset='mr_ok')
+    item = b.call('hl.types.ArrayObj.getDyn', marr, mi)
+    fb.op('Incr', dst=mi)
+    fb.op('JNull', reg=item, offset='a_drop')
+    fb.op('DynGet', dst=rnm, obj=item, field=cx.s('res'))
+    fb.op('JNull', reg=rnm, offset='a_drop')
+    fb.op('JNotEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('Manpower'))), b=b.const('i32', 0),
+          offset='mr_sol')
+    fb.op('CallN', dst=prod, fun=gp.findex.value, args=[1, b.const('i32', DEN_RES_MP)] + gp_nulls)
+    fb.op('JSGt', a=prod, b=b.const('f64', 0), offset='mr')
+    fb.op('JAlways', offset='a_drop')
+    fb.label('mr_sol')
+    fb.op('JNotEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('Solari'))), b=b.const('i32', 0),
+          offset='a_drop')
+    fb.op('CallN', dst=prod, fun=gp.findex.value, args=[1, b.const('i32', RES_SOLARI)] + gp_nulls)
+    fb.op('JSGt', a=prod, b=b.const('f64', 0), offset='mr')
+    fb.op('JAlways', offset='a_drop')
+    fb.label('mr_ok')
+    b.call('hl.types.ArrayObj.push', wait_arr, fb.dyn(k))
+    fb.label('a_drop')
     b.call('hl.types.ArrayObj.splice', 0, i, b.const('i32', 1))
     fb.op('Incr', dst=drop)
     fb.op('JAlways', offset='a')
@@ -456,13 +505,13 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     total = fb.reg(cx.t('f64'))
     _count_kinds(fb, b, cx, 1, tm, cnt, total, al)
     w, sh, sc, best, wsum, fb_sc = (fb.reg(cx.t('f64')) for _ in range(6))
-    # renormalize positive weights over the surviving recruitable kinds (after loop `a` spliced out unrecruitable ones)
-    # so locked/unaffordable heavy kinds (e.g. Siege C_Drone/C_Ship/C_Frigate = 50%) cannot leave all recruitable kinds
-    # failing `w - sh >= -OVER` and emptying `res`
+    # renormalize positive weights over surviving recruitable kinds + Manpower/Solari-waitable kinds (wait_arr):
+    # locked/CP/FuelCell-blocked heavy kinds (e.g. Siege C_Drone/C_Ship/C_Frigate = 50%) cannot freeze recruitment,
+    # while unlocked kinds only waiting ~15s for Manpower/Solari keep their share so cheap units don't starve them
     fb.op('Mov', dst=wsum, src=b.const('f64', 0))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('ws')
-    fb.op('JSGte', a=i, b=b.field(0, 'length'), offset='ws_d')
+    fb.op('JSGte', a=i, b=b.field(0, 'length'), offset='ws_w')
     kw = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, i), 'String')
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=kw, offset='ws')
@@ -472,6 +521,21 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('JSLte', a=w, b=b.const('f64', 0), offset='ws')
     fb.op('Add', dst=wsum, a=wsum, b=w)
     fb.op('JAlways', offset='ws')
+    fb.label('ws_w')
+    fb.op('JNull', reg=wait_arr, offset='ws_d')
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('ww')
+    fb.op('JSGte', a=i, b=b.field(wait_arr, 'length'), offset='ws_d')
+    wk = b.cast(b.call('hl.types.ArrayObj.getDyn', wait_arr, i), 'String')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=wk, offset='ww')
+    wvw2 = b.call('haxe.ds.StringMap.get', tm, wk)
+    fb.op('JNull', reg=wvw2, offset='ww')
+    fb.op('SafeCast', dst=w, src=wvw2)
+    fb.op('JSLte', a=w, b=b.const('f64', 0), offset='ww')
+    fb.op('Add', dst=wsum, a=wsum, b=w)
+    fb.op('Bool', dst=has_wait, value=True)
+    fb.op('JAlways', offset='ww')
     fb.label('ws_d')
     fb.op('Mov', dst=best, src=b.const('f64', -1))
     bk = fb.reg(cx.t('String'))
@@ -535,6 +599,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('JAlways', offset='s')
     fb.label('s_done')
     fb.op('JNotNull', reg=bk, offset='log')
+    fb.op('JTrue', cond=has_wait, offset='log')
     fb.op('JNull', reg=fb_k, offset='log')
     fb.op('Mov', dst=best, src=b.const('f64', 1))
     fb.op('Mov', dst=bk, src=fb_k)

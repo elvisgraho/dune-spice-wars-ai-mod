@@ -14,7 +14,8 @@ import unittest
 from campaign_probe import Obj, Probe
 from rules import bkstate as bks
 from rules.army import CP_RES
-from rules.pairs import ST_LEADER
+from rules.bkcamp.shared import ATB_TRUCE_NODRAIN
+from rules.pairs import PD_EVICT_T, PK_BKWAR, ST_LEADER
 from rules.research import KEYS, candidates, factions
 from rules.thresholds import RES_FUEL
 from rules.victory import VK_FLOORL, VK_L0, VK_T0, VP_ASM_D
@@ -378,6 +379,56 @@ class ProactiveBaseKillVictoryTests(unittest.TestCase):
         self.assertTrue(vplans)
         self.assertEqual(vplans[-1]['kl'], int(VP_ASM_D))
 
+    def test_phase2_active_strike_incumbent_protected_against_new_leader(self):
+        carthag = Obj(posx=100.0, posy=0.0, mainBase=True, life=1.0)
+        hark = Obj(kind='Harkonnen', mainBase=carthag, h=14000.0, pw=200.0)
+        atr = Obj(kind='Atreides', mainBase=Obj(posx=500.0, posy=0.0, mainBase=True, life=1.0), h=20500.0, pw=300.0)
+        us = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=14000.0, armies=_armies(8))
+        wars = {frozenset({us, hark})}
+        # Active Phase-2 strike at 100% HP holds incumbent when new leader has elr = 96d or 50d
+        for elr in (96.0, 50.0):
+            with self.subTest(elr=elr, phase=2):
+                resp, lvl, tgt, _ = self._run_victory(
+                    us=us, others=[hark, atr], bkenr=7, bkl=atr,
+                    bke={atr: elr + 1.0, us: 180.0}, bkd={atr: elr}, bkrt={atr: 'heg', us: 'heg'},
+                    prev_bkv=2, prev_vtgt=hark, prev_vobj='intervene', wars=wars,
+                    extra_maps={bks.PHASE: {carthag: 2}, VK_T0: {us: 50.0}, VK_L0: {us: 1.0}})
+                self.assertEqual((resp, lvl, tgt), ('intervene', 2, hark))
+        # Non-hegemony new leader with < PROACTIVE_KEEP armies still holds active Phase-2 strike at elr = 60d
+        us3 = Obj(kind='Corrino', mainBase=Obj(posx=0.0, posy=0.0, mainBase=True), h=14000.0, armies=_armies(3))
+        resp, lvl, tgt, _ = self._run_victory(
+            us=us3, others=[hark, atr], bkenr=7, bkl=atr,
+            bke={atr: 61.0, us3: 180.0}, bkd={atr: 60.0}, bkrt={atr: 'choam', us3: 'heg'},
+            prev_bkv=2, prev_vtgt=hark, prev_vobj='intervene', wars={frozenset({us3, hark})},
+            extra_maps={bks.PHASE: {carthag: 2}})
+        self.assertEqual((resp, lvl, tgt), ('intervene', 2, hark))
+        # Yields when PHASE == 3 (regroup) or PHASE == 0 (attrition)
+        for ph in (3, 0):
+            with self.subTest(phase=ph):
+                _, _, tgt, _ = self._run_victory(
+                    us=us, others=[hark, atr], bkenr=7, bkl=atr,
+                    bke={atr: 97.0, us: 180.0}, bkd={atr: 96.0}, bkrt={atr: 'heg', us: 'heg'},
+                    prev_bkv=2, prev_vtgt=hark, prev_vobj='intervene', wars=wars,
+                    extra_maps={bks.PHASE: {carthag: ph}})
+                self.assertIs(tgt, atr)
+        # Yields when new leader is urgent (elr = 20d < 45d) even in PHASE == 2
+        _, _, tgt, _ = self._run_victory(
+            us=us, others=[hark, atr], bkenr=7, bkl=atr,
+            bke={atr: 21.0, us: 180.0}, bkd={atr: 20.0}, bkrt={atr: 'heg', us: 'heg'},
+            prev_bkv=2, prev_vtgt=hark, prev_vobj='intervene', wars=wars,
+            extra_maps={bks.PHASE: {carthag: 2}})
+        self.assertIs(tgt, atr)
+        # Multi-base incumbent (Corrino 2nd base bound via CAMP_BASE) keys PHASE on the bound base
+        b1 = Obj(posx=100.0, posy=0.0, mainBase=True, life=1.0)
+        b2 = Obj(posx=150.0, posy=0.0, mainBase=True, life=1.0)
+        cor_tgt = Obj(kind='Corrino', mainBase=b1, mainBases=Arr([b1, b2]), h=14000.0, pw=200.0)
+        resp, lvl, tgt, _ = self._run_victory(
+            us=us, others=[cor_tgt, atr], bkenr=7, bkl=atr,
+            bke={atr: 97.0, us: 180.0}, bkd={atr: 96.0}, bkrt={atr: 'heg', us: 'heg'},
+            prev_bkv=2, prev_vtgt=cor_tgt, prev_vobj='intervene', wars={frozenset({us, cor_tgt})},
+            extra_maps={bks.CAMP_BASE: {us: b2}, bks.PHASE: {b1: 0, b2: 2}})
+        self.assertEqual((resp, lvl, tgt), ('intervene', 2, cor_tgt))
+
 
 class PeaceGateActiveCampaignTests(unittest.TestCase):
     def _run_gate(self, *, active_phase=None, pbs_struct=None, days=300.0):
@@ -442,6 +493,109 @@ class PeaceGateActiveCampaignTests(unittest.TestCase):
         self.assertEqual(self._run_gate(active_phase=2, pbs_struct=own_base), ['vanilla'])
         # No active base-kill campaign + minor village raid -> vanilla (unchanged)
         self.assertEqual(self._run_gate(active_phase=None, pbs_struct=village), ['vanilla'])
+
+
+class StagingAndPairsEvictionTests(unittest.TestCase):
+    """Regression contracts for InfiltrationCell / target-zone staging deadlock and pairs.py armies_wait eviction."""
+
+    def test_bkcamp_staging_rejects_infiltration_cell_and_target_zone_under_imperial_command(self):
+        # Probe objects built with explicit factions so Peace + ATB_TRUCE_NODRAIN makes _nodrain_zone True
+        p = _fresh()
+        ld = Obj(kind='Smugglers')
+        ally = Obj(kind='Atreides')
+        fac = Obj(kind='Corrino', attributes={ATB_TRUCE_NODRAIN})
+        be = Obj(posx=0.0, posy=0.0, owner=ld)
+        cell_in_tgt = Obj(kind='InfiltrationCell', posx=150.0, posy=0.0, zone=Obj(owner=ld))
+        hq_in_tgt = Obj(kind='UWHeadquarters', posx=180.0, posy=0.0, zone=Obj(owner=ld))
+        cell_in_ally = Obj(kind='InfiltrationCell', posx=200.0, posy=0.0, zone=Obj(owner=ally))
+        own_village = Obj(kind='Village', posx=350.0, posy=0.0, zone=Obj(owner=fac))
+
+        def pick(structs):
+            fac['structures'] = Obj(array=Arr(structs))
+            p.setup('build_bk_campaign', fac=fac, ld=ld, be=be)
+            cx = p.frame['cx']
+            p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=Obj(time=100.0)))
+            peace = {frozenset({fac, ld}), frozenset({fac, ally})}
+            p.handlers = {
+                fid: (lambda st, a, b: frozenset({a, b}) in peace)
+                for fid, n in p.names.items() if n == 'logic.state.State.areAtPeace'
+            }
+            self.assertEqual(p.run('be_d', {'sgd'}), 'sgd')
+            return p.regs[p.frame['stg']]
+
+        # Rejects closer InfiltrationCell in target zone, non-cell structure in target zone, and InfiltrationCell in ally zone
+        self.assertIs(pick([cell_in_tgt, hq_in_tgt, cell_in_ally, own_village]), own_village)
+        # When only invalid candidates exist, selects None instead of staging in enemy territory or on an InfiltrationCell
+        self.assertIsNone(pick([cell_in_tgt, hq_in_tgt, cell_in_ally]))
+
+    def test_pairs_armies_wait_blocks_war_evicts_toward_main_base_and_is_null_safe(self):
+        p = _fresh()
+        p.setup('build_pair_decide')
+        frame = p.frame
+        cx = frame['cx']
+        ids = p.map_ids
+        da = cx.fn('ent.Entity.doAction')
+        da_ret = cx.code.types[da.type.value].definition.ret.value
+        ok_idx = [c.name.resolve(cx.code) for c in cx.code.types[da_ret].definition.constructs].index('Success')
+
+        them = Obj(kind='Smugglers', mainBase=Obj(posx=900.0, posy=0.0, zone=Obj(owner=None)))
+        us = Obj(kind='Corrino', tradeManager=Obj(activeTrade=None),
+                 aiController=Obj(aiOrders=Obj(orders=[])))
+        us['mainBase'] = Obj(posx=120.0, posy=240.0, zone=Obj(owner=us))
+        combat_in_enemy = Obj(zone=Obj(owner=them), isMilitia=False, isDead=False, harvestComponent=None)
+        harv_in_enemy = Obj(zone=Obj(owner=them), isMilitia=False, isDead=False, harvestComponent=Obj())
+        militia_in_enemy = Obj(zone=Obj(owner=them), isMilitia=True, isDead=False, harvestComponent=None)
+        combat_at_home = Obj(zone=Obj(owner=us), isMilitia=False, isDead=False, harvestComponent=None)
+        us['armies'] = Obj(array=Arr([combat_in_enemy, harv_in_enemy, militia_in_enemy, combat_at_home]))
+
+        moves, war_checks, wars_decl = [], [], []
+        by_name = {
+            'ent.Faction.get_mainBase': lambda f: f.get('mainBase'),
+            'ent.Faction.getResource': lambda f, i: 200.0,
+            'ent.MobileEntity.get_pathGrid': lambda a: None,
+            'ent.Entity.doAction': lambda a, k, opt, f: (
+                moves.append((a, k, opt['actionTarget'][1]['x'], opt['actionTarget'][1]['y'])), (ok_idx,))[1],
+            'logic.state.DiplomacyManager.checkDeclareWar': lambda dm, f, e: (war_checks.append((f, e)), (ok_idx,))[1],
+            'logic.state.DiplomacyManager.declareWar': lambda dm, f, e: (wars_decl.append((f, e)), (ok_idx,))[1],
+        }
+        p.handlers = {fid: by_name[n] for fid, n in p.names.items() if n in by_name}
+        for fid, v in p.built.items():
+            if v[0].endswith('build_dip_war'):
+                p.handlers[fid] = by_name['logic.state.DiplomacyManager.declareWar']
+        p.handlers[frame['helpers']['rpon']] = lambda f: None
+        p.handlers[frame['helpers']['rpban']] = lambda f, e: False
+        p.handlers[frame['fpow']] = lambda a, b: 100.0
+        p.handlers[frame['stance']] = lambda f, e: ST_LEADER
+        p.handlers[frame['wake']] = lambda f, e, c, r: None
+
+        def step(now):
+            state = Obj(time=now, factions=Arr([us, them]), diplomacy=Obj())
+            p.maps[cx.global_of('$Game')] = Obj(inst=Obj(state=state))
+            p.maps[ids['pa0']][us] = Obj({them: 90.0})
+            p.maps[ids[f'pp{PK_BKWAR}']][us] = Obj({them: now - 1.0})
+            p.regs.clear()
+            p.traps.clear()
+            p.regs.update({0: Obj(controller=Obj(owner=us)), 1: 1.0})
+            self.assertEqual(p.run(0, {'end'}), 'end')
+
+        # First pass: war stays blocked, only living combat army in enemy territory gets evicted toward main base
+        step(100.0)
+        self.assertEqual((war_checks, wars_decl), ([], []))
+        self.assertIn(them, p.maps[ids['pa0']][us])
+        self.assertEqual(moves, [(combat_in_enemy, 'Move', 120.0, 240.0)])
+        # Second pass within PD_EVICT_T: throttled (no move spam)
+        step(105.0)
+        self.assertEqual(len(moves), 1)
+        # Third pass after PD_EVICT_T: eviction re-issued
+        step(100.0 + PD_EVICT_T + 5.0)
+        self.assertEqual(len(moves), 2)
+        # Null-safe when mainBase is None: war still blocked, no moves, no trap
+        moves.clear()
+        p.maps[ids['pwev']].clear()
+        us['mainBase'] = None
+        step(100.0 + 2 * PD_EVICT_T + 10.0)
+        self.assertEqual((war_checks, wars_decl, moves), ([], [], []))
+        self.assertEqual([r for r in p.logs if r.get('e') == 'trap'], [])
 
 
 if __name__ == '__main__':

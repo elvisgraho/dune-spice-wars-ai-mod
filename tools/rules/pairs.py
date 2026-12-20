@@ -58,12 +58,13 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _bk_target2
 from rules.bkstate import DAY, T_BUSY, V_TGT, heg_contender, plan_did
 from rules.councilobj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
-from rules.commands import HOSTILE_ACTIONS, _treason_target, _treason_log
+from rules.commands import HOSTILE_ACTIONS, _move_to, _treason_target, _treason_log
 
 PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND, PK_PLEDGE = 1, 2, 3, 4, 5, 6, 7, 8
 PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coalition', PK_FORCE: 'force', PK_BREAK: 'break',
            PK_STAND: 'stand', PK_PLEDGE: 'pledge'}
 SP_FLOOR = 'spfl'  # faction -> the Influence its Standing pact proposal keeps (rules/standpact.py writes it, the dispatcher reads it)
+PD_EVICT_T = 20    # s: evict a blocking army from a peace partner's zone at most this often per army
 WAR, TRUCE, FORCE = 0, 1, 2      # action classes: one wake record per pair and class
 ST_NONE, ST_LEADER, ST_PARTNER = 0, 1, 2
 ENGAGE = REGROUP + 1  # AIOrder.phase Engage; Action = ACTION
@@ -585,11 +586,29 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
 
     def armies_wait(nxt):
         """The last refusal was UnitsInEnemyTerritory and an army of ours still stands in a zone `x` owns: the war waits
-        (`pdec` act wait why `armies`, throttled PD_LOG s per pair) and asks the engine again only when no army does."""
-        free, go = _uid('awf'), _uid('awg')
+        (`pdec` act wait why `armies`, throttled PD_LOG s per pair) and asks the engine again only when no army does.
+        Defense-in-depth eviction: walk any living non-militia non-harvester army of ours still in `x`'s territory back
+        toward our main base (throttled `PD_EVICT_T` s per army) so a stranded stack cannot deadlock declareWar."""
+        free, go, ev_done, ev_l = _uid('awf'), _uid('awg'), _uid('awe'), _uid('awl')
         _armies_hold(fb, b, cx, pa0, fac, x, go)
         fb.op('JAlways', offset=free)
         fb.label(go)
+        mb = b.call('ent.Faction.get_mainBase', fac)
+        fb.op('JNull', reg=mb, offset=ev_done)
+        mbz = b.call('ent.Entity.get_zone', mb)
+        fb.op('JNull', reg=mbz, offset=ev_done)
+        fb.op('JEq', a=b.field(mbz, 'owner'), b=x, offset=ev_done)
+        arr, alen = _my_armies(fb, b, fac, ev_done)
+        ek = fb.reg(cx.t('i32'))
+        ea = _army_loop(fb, b, arr, alen, ek, ev_l, ev_done)
+        fb.op('JNotNull', reg=b.field(ea, 'harvestComponent'), offset=ev_l)
+        ez = b.call('ent.Entity.get_zone', ea)
+        fb.op('JNull', reg=ez, offset=ev_l)
+        fb.op('JNotEq', a=b.field(ez, 'owner'), b=x, offset=ev_l)
+        _throttle(fb, b, cx, 'pwev', ea, PD_EVICT_T, ev_l)
+        _move_to(fb, b, cx, ea, b.field(mb, 'posx'), b.field(mb, 'posy'), fac)
+        fb.op('JAlways', offset=ev_l)
+        fb.label(ev_done)
         _age(fb, b, cx, lgm, x, t, go + 'l', dst=q)
         fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
         fb.label(go + 'l')
