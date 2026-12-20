@@ -7,7 +7,8 @@ is waited for when the pick is a plain village (killplan 20261218-153731 Smuggle
 at 147 Authority, `aswap` g3200-3460, landed g4482 at 5 a day; 144005 Harkonnen's Pelesek swapped to Tuoin / Lardah)."""
 from rules.common import *  # noqa: F401,F403
 from rules.common import _annex_cost, _uid
-from rules.hegfinish import _village_value, VH_VILLAGE
+from rules.hegfinish import _village_value
+from rules.hegvalue import VH_VILLAGE
 
 
 def swap_waits(fb, b, cx, fac, t1, pick, miss1, stand):

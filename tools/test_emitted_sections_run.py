@@ -578,7 +578,7 @@ class EmittedSectionsRun(unittest.TestCase):
             self.assertNotIn(removed, p.map_ids)
 
     def test_siege_window_per_kind_is_shared_by_gate_and_join(self):
-        from rules.siege import siege_window
+        from rules.siegeforecast import siege_window
         for kind in ('Annex', 'Liberate', 'Pillage'):
             self.assertGreater(siege_window(kind), 0)  # a positive window for every siege kind
         src = Path(__file__).parent / 'rules'

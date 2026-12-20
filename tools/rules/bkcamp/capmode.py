@@ -37,6 +37,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.muster import FF_CLAIM_T
+from rules.siegeforecast import emit_fc_bar, emit_fc_ratio, siege_window
 
 CAP_ARMIES = 4       # free armies that make a stack (the CP cap is 12-19 armies; one big stack, not a pair)
 CAP_IDLE_T = 120     # s the free stack stood idle before capture mode starts (vanilla's own launches take armies first)
@@ -49,7 +50,6 @@ def _cap_power(fb, b, cx, helpers, fac, s, se, weak):
     """Jumps to `weak` when the enemy village `se` (`s` its ent.Structure register) is under the launch gate's bar for an Annex of ours
     (`siege.emit_fc_bar` / `emit_fc_ratio`, the Annex pick's power drop reads the same); falls through otherwise. A main base is not
     judged (the base kill has its own gates) and a forecast with no sides stays (no reading)."""
-    from rules.siege import emit_fc_bar, emit_fc_ratio, siege_window  # lazy: siege imports the chain that imports this module's package
     ok = _uid('cpo')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=ok)
     fct, fcr, fcbar, fco, fcth = (fb.reg(cx.t('f64')) for _ in range(5))

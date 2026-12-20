@@ -6,7 +6,7 @@ from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
 from rules.joint import joint_launch
-from rules.siege import emit_fc_bar, NEUTRAL_FC_T
+from rules.siegeforecast import emit_fc_bar, NEUTRAL_FC_T
 from rules.commands import _order_change
 from rules.forecast import (FC_PEND, FC_STAGE_GATE, FC_STAGE_SEL, emit_fc_pop_pending, emit_fc_set_pending)
 

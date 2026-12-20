@@ -12,44 +12,10 @@ from rules.hegledger import (
     emit_auth_wait, emit_ledger_advance, emit_ledger_charge_pa,
     emit_ledger_owned_village, emit_ledger_unowned_village,
 )
+from rules.hegvalue import VH_PERIOD, VH_TAX, VH_VILLAGE, _heg_val
+from rules.siegeforecast import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window
 
 # ---- the Hegemony finish: passive rate + the next payable spice taxes + the captures that can land in time ----------
-def _heg_data():
-    """(hegemony per village, per tax paid, days between spice reports) from this build's data; GENERAL's figures if the
-    rows are unreadable (medium map village 600, `ImperialTaxPaid` 1000, `CCT_Spice_Report_Frequency` 25). The village and tax
-    here are only the FALLBACK of `_heg_val`: the amount depends on the match's map size (`ControlledRegions`: Small 800 /
-    Medium 600 / Large 430 / ..., and the engine's own fallback `amount[0]` = 800 for a map type the list lacks: the testbed's
-    `AllFactions`, killplan 125641 read w1 600 where every village landed +800), so the running match's own value is read."""
-    try:
-        rows = {r['id']: r for r in game_rows('hegemony')}
-        vil = next(a['val'] for a in rows['ControlledRegions']['amount'] if a.get('mapType') == 'Medium')
-        tax = rows['ImperialTaxPaid']['amount'][0]['val']
-        per = next(r['value'] for r in game_rows('constant') if r['id'] == 'CCT_Spice_Report_Frequency')
-        return int(vil), int(tax), int(per)
-    except (KeyError, StopIteration, IndexError, TypeError):
-        return 600, 1000, 25
-
-
-VH_VILLAGE, VH_TAX, VH_PERIOD = _heg_data()
-
-
-def _heg_val(fb, b, cx, x, key, fallback):
-    """f64 register = faction `x`'s hegemony amount for source `key` as the engine reads it (`HegemonyData.getValue`: the amount
-    row of the running map size, then the faction's modifiers); `fallback` when the data is unreachable or reads 0."""
-    out = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=out, src=b.const('f64', fallback))
-    ok = _uid('vhq')
-    hd = b.call('ent.Faction.get_hegemonyData', x)
-    fb.op('JNull', reg=hd, offset=ok)
-    nd = fb.reg(cx.t('dyn'))
-    fb.op('Null', dst=nd)
-    v = b.call('ent.HegemonyData.getValue', hd, fb.string(key), nd)
-    fb.op('JSLte', a=v, b=b.const('f64', 0), offset=ok)
-    fb.op('Mov', dst=out, src=v)
-    fb.label(ok)
-    return out
-
-
 def _village_value(fb, b, cx, ve, vv):
     """f64 register = the Hegemony village `ve` (ent.Entity register) adds when it lands: the map's village amount `vv`, plus VH_SPECIAL
     when it lies in a special region (its region's props.aiWeight >= 20, as rules/annex/valuation.py)."""
@@ -583,7 +549,6 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     for r_ in q_c + q_v + q_w + q_s:
         fb.op('Mov', dst=r_, src=b.const('f64', 0))
     bv = fb.reg(cx.t('f64'))  # Hegemony of the slot's current best candidate (a tie on the day goes to the dearer village)
-    from rules.siege import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window  # here: rules/siege.py imports this module
     pw_bar, pw_r, pw_o, pw_h, pw_t, pw_c, pw_neg = (fb.reg(cx.t('f64')) for _ in range(7))  # the power test of a candidate (below)
     pwf = _fac_map(fb, b, cx, VH_WEAK, x) if not pub else None  # own view only: +t weak, -(t+1) strong for this scan
     fb.op('Mov', dst=pw_t, src=b.const('f64', siege_window('Annex')))

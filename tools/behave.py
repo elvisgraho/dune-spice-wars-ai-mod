@@ -30,7 +30,10 @@ from rules.heal import (
     safe_heal, build_flee_stamp, pick_life, no_regen_heal, build_base_alarm,
 )
 from rules.hunt import build_hunt
-from rules.siege import *  # noqa: F401,F403
+from rules.siege import (
+    fix_busy_siege, build_owner_pw, build_turret_stats,
+    build_spacing, build_wind_fallback,
+)
 from rules.ddclean import build_ddclean
 from rules.annex import build_supply_block, build_scoring
 from rules.join import *  # noqa: F401,F403

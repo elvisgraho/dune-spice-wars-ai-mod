@@ -43,7 +43,7 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.opzone import _op_left
 from rules.orders import _closure
-from rules.siege import siege_window, SIEGE_FC_ENTER
+from rules.siegeforecast import siege_window, SIEGE_FC_ENTER
 from rules.vgate import gate_site
 
 CF_SITE = 6   # the closure's cancel call "target can't be attacked": the index counts EVERY (AIOrder, ActionEndReason) call

@@ -28,7 +28,7 @@ Annex pipeline takes another village at its price, which is the only thing the p
 act=skip why=pillcost (au, c = the Annex cost, lost / gain in Hegemony, d days to the finish), once per 60 s per village."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.bkstate import plan_did
-from rules.hegfinish import _heg_val, VH_VILLAGE
+from rules.hegvalue import _heg_val, VH_VILLAGE
 from rules.uhq import _days_left
 
 

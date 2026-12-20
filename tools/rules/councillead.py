@@ -64,6 +64,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list, _open_votes, _null_arg
 from rules.dipobs import _nul
 from rules.councilden import emit_defence, emit_pool_room
+from rules.hegvalue import RES_HEGEMONY
 
 LM = 'logic.state.LandsraadManager.'
 CR = 'logic.state.CouncilResolution.'
@@ -89,7 +90,6 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     from rules.councilobj import inf_reserve, _ne   # council imports this module's caller: late
     from rules.council import _pick_choice
     from rules.councilpay import emit_inf_cap
-    from rules.siege import RES_HEGEMONY
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one, two = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
     npass = b.const('i32', 3)   # passes over the agenda: the charter denial, the real Malus / Bonus votes, the CHOAM Malus ones

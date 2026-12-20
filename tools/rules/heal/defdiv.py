@@ -21,7 +21,7 @@ from rules.armyclaims import _bk_target, _emerg_held
 from rules.common import *  # noqa: F401,F403
 from rules.forecast import FC_MAX_R
 from rules.orders import KEEP_MIN, KEEP_SHARE
-from rules.siege import SIEGE_FC_ENTER
+from rules.siegeforecast import SIEGE_FC_ENTER
 
 DEFDIV_MAP = 'ddvc'
 DEFDIV_LOG = 'ddvl'

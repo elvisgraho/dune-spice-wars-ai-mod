@@ -42,7 +42,7 @@ host-gain extensions were built.
 Fails safe: every wrapper runs vanilla on error (trap), and the score wrappers keep vanilla's value."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.hegfinish import _heg_val, VH_VILLAGE
+from rules.hegvalue import _heg_val, VH_VILLAGE
 
 
 def _nan(fb, b, cx):

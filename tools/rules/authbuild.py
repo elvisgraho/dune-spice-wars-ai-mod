@@ -30,7 +30,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.build import _af_can, _nan_f
 from rules.reserve import put_cost, reach_net
-from rules.hegfinish import _heg_val, VH_VILLAGE
+from rules.hegvalue import _heg_val, VH_VILLAGE
 from rules.uhq import _days_left
 
 AUTH_RATIO_REF = 'TRes_Prod_ARatio'   # data attribute: x production of the target resource (data building row, scope 2)

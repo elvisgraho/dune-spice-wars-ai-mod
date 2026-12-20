@@ -30,7 +30,7 @@ faction."""
 from rules.common import *  # noqa: F401,F403
 from rules.common import _global_map, _log_ev, _state, _throttle, _uid
 from rules.goals import _capture_focus
-from rules.siege import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window, NEUTRAL_FC_T
+from rules.siegeforecast import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window, NEUTRAL_FC_T
 
 
 def build_power_drop(cx, helpers, new_ids):
