@@ -36,7 +36,7 @@ from campaign_probe import Obj, Probe
 from rules import bkstate as bks
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B
 from rules.bkcamp.phase import BC_MUSTER_MAX, BC_PRESS_RATE_T
-from rules.sdrop import BC_SD_N, BC_SD_PRE_LOW
+from rules.sdrop import BC_SD_N, BC_SD_PRE_LOW, BC_SD_R
 from rules.victory import VP_ASM_D
 
 
@@ -419,8 +419,9 @@ class SdropBasekillAndVictoryAsmTests(unittest.TestCase):
         bz = Obj(owner=leader, id=9)
         adj_z = Obj(owner=leader, id=8)
         own_z = Obj(owner=fac, id=1)
-        # Pre-strike, 3 armies outside bz (in adjacent enemy zone at 200): HOLD
-        outside = [Obj(posx=200.0, posy=0.0, supply=30.0, maxSupply=100.0, zone=adj_z, power=100.0) for _ in range(BC_SD_N)]
+        # Pre-strike, 3 armies outside bz (in adjacent enemy zone within BC_SD_R): HOLD
+        in_r = float(BC_SD_R - 10)
+        outside = [Obj(posx=in_r, posy=0.0, supply=30.0, maxSupply=100.0, zone=adj_z, power=100.0) for _ in range(BC_SD_N)]
         stop, _ = self._run_basekill_sdrop(outside, strike=False, base_zone=bz, fac=fac, leader=leader)
         self.assertEqual(stop, 'emerg2')
         # Pre-strike, 3 armies inside bz at high supply (0.85 > BC_SD_PRE_LOW): HOLD
@@ -439,7 +440,7 @@ class SdropBasekillAndVictoryAsmTests(unittest.TestCase):
         stop, _ = self._run_basekill_sdrop(outside, strike=True, base_zone=bz, fac=fac, leader=leader)
         self.assertEqual(stop, 'cb_go')
         # Post-strike, armies on own land do NOT count toward BC_SD_N
-        on_own = [Obj(posx=200.0, posy=0.0, supply=80.0, maxSupply=100.0, zone=own_z, power=100.0) for _ in range(BC_SD_N)]
+        on_own = [Obj(posx=in_r, posy=0.0, supply=80.0, maxSupply=100.0, zone=own_z, power=100.0) for _ in range(BC_SD_N)]
         stop, _ = self._run_basekill_sdrop(on_own, strike=True, base_zone=bz, fac=fac, leader=leader)
         self.assertEqual(stop, 'emerg2')
 

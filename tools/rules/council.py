@@ -1120,7 +1120,7 @@ def build_council_vote(cx, helpers, new_ids):
              ('inf', stock), ('inf2', pi0), ('obj', obj), ('res', one)])
     emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_cap')
     fb.label('cv_cap')
-    emit_sale_incentive_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj)
+    emit_sale_incentive_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
     emit_pledge_cap_enforce(fb, b, cx, helpers, fac, lm, arr, np_)
     fb.label('cv_end')
     fb.end_try(g)

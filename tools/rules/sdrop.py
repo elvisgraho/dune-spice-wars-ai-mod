@@ -50,9 +50,8 @@ ENGAGE = 4  # AIOrder.phase Engage (common: REGROUP 3, ACTION 5)
 PREP = 2    # AIOrder.phase Preparation
 
 
-BC_SD_R = 250    # base-kill drop: our armies this close to the leader's base count: the attack itself, where they stand
-                 # and fight (user 2026-10-25: Fremen dropped 26 s into its walk, just outside its land, a zone it then
-                 # left; 600 took walkers in) ...
+BC_SD_R = 130    # base-kill drop: our armies this close to the leader's base count (matches BC_BREACH_R / SAB_R 130:
+                 # main base range 80 + ~8 s walk-in, avoiding 40 s of 90 s duration burned on walk-in at 250) ...
 BC_SD_N = 3      # ... at least this many (any supply once STRIKE commits: the march's arrival floor counts on the drop, shared `_drop_credit`)
 BC_SD_PRE_LOW = 0.4  # ... before STRIKE commits, only cast on the base's zone if BC_SD_N+ non-mech armies are already INSIDE it and at least one is <= this supply share
 

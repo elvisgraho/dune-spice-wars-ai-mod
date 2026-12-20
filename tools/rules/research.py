@@ -113,6 +113,7 @@ CAMPAIGN, GROW, PASSIVE, DEFEND, CAP, CHOAM = OWNERS
 CHOAM_TECHS = ('GridexPlane', 'StructuredWarehouses', 'CHOAMManipulation')   # CHOAM Integration, CHOAM Support, and Corrino's CHOAM Manipulation: worth Knowledge only to a faction with >= 10% shares and >= 2000 Solari
 CHOAM_REQ_MIN_SHARES = 0.10   # minimum CHOAM share ratio before requesting/allowing CHOAM Support / CHOAMManipulation
 CHOAM_REQ_MIN_SOL = 2000      # minimum Solari stock before requesting/allowing CHOAM Support / CHOAMManipulation
+VOL_MATURE_STRUCTS = 7        # owned structures (6 villages + 1 main base) at which voluntary Phase-0 campaign research stops yielding to grow
 CAP_STAGES = (5, 7)   # the cap owner's keys in order: the Command Post unlock (Military T1: +5 CP, the building's +10), then Military Propaganda's slot (HighCommand: +10 CP)
 CAP_FUEL_KEY = KEYS.index(Key('unlock', FUSION_PLANT))   # index 11: Main_FusionPlant unlock for dfuel factions
 CAP_FUEL_MIN = 5   # net FuelCell production below this requests KEYS[CAP_FUEL_KEY] for dfuel factions
@@ -480,9 +481,10 @@ def _campaign_request(fb, b, cx, fac, now, gain, res):
     """The campaign owner: plan level 2 against a target -> ladder 2nd equipment slot (`KEYS[10]`) before Siege
     Incentives (`KEYS[0]`). When the target has a finite real finish ETA (`REAL_ETA < ETA_MAX`), deadline is that
     finish less kill time / gain; when voluntary (`plan_voluntary`), deadline binds to `now + SOON_D[st] * DAY` when
-    finite, and idle Phase 0 lowers priority below core expansion (`RR_P_GROW`). Withdraws below level 2 or with no target."""
+    finite, and idle Phase 0 yields below core expansion (`RR_P_GROW`) only while immature (`structures < VOL_MATURE_STRUCTS`),
+    returning to `RR_P_GROW + 5` (50) once mature (`>= 7` structures). Withdraws below level 2 or with no target."""
     wd, done, dl_ok, post = _uid('rcw'), _uid('rcd'), _uid('rck'), _uid('rcp')
-    nvol, ph0, vdl = _uid('rcv'), _uid('rcz'), _uid('rcy')
+    nvol, ph0, vlo, vdl = _uid('rcv'), _uid('rcz'), _uid('rcu'), _uid('rcy')
     plan_level_below(fb, b, cx, fac, 2, wd)
     ld = _bk_target(fb, b, cx, fac, wd)
     f64 = cx.t('f64')
@@ -490,7 +492,8 @@ def _campaign_request(fb, b, cx, fac, now, gain, res):
     fb.op('Mov', dst=dl, src=b.const('f64', 0))   # 0: no deadline (Domination-only / no finite race finish)
     fb.op('Mov', dst=pri, src=b.const('f64', RR_P_CAMPAIGN))
     bks.plan_voluntary(fb, b, cx, fac, nvol)
-    # voluntary campaign: Phase 0 stays below core expansion/eco priorities; deadline follows SOON_D[st] when finite
+    # voluntary campaign: Phase 0 yields below core expansion only while immature (< VOL_MATURE_STRUCTS structures);
+    # once mature (6 villages + 1 base), restore RR_P_GROW + 5 (50) so SupportStructures finishes before Strike 1
     vbe = bks.camp_base(fb, b, cx, fac, ld, ph0)
     vph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(vbe))
     fb.op('JNull', reg=vph, offset=ph0)
@@ -498,6 +501,12 @@ def _campaign_request(fb, b, cx, fac, now, gain, res):
     fb.op('SafeCast', dst=vpi, src=vph)
     fb.op('JSGte', a=vpi, b=b.const('i32', 1), offset=vdl)
     fb.label(ph0)
+    vst = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=vst, offset=vlo)
+    fb.op('JSLt', a=b.field(vst, 'length'), b=b.const('i32', VOL_MATURE_STRUCTS), offset=vlo)
+    fb.op('Mov', dst=pri, src=b.const('f64', RR_P_GROW + 5))
+    fb.op('JAlways', offset=vdl)
+    fb.label(vlo)
     fb.op('Mov', dst=pri, src=b.const('f64', max(1, RR_P_CHOAM - 1)))
     fb.label(vdl)
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.SOON_D), _state(fb, b, cx), dl_ok, dst=days)

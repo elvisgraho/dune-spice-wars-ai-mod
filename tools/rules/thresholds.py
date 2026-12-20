@@ -873,7 +873,7 @@ BK_LIVE_T = 30  # s: base-kill ops are cast only while a member ran the campaign
 # commit within a minute, so the held mass keeps a wider margin than in a kit wait (a guess)
 BC_SPARE_K = 1.5
 SPARE_FRESH = 20    # s: a spare stamp counts this long (campaign pass BC_T 5 + CLAIM_TTL 8: the old claim lapses before the press launches)
-BC_BREACH_R = 250   # Defense Breaches: cast once a wave army of the member's current go is this close to the leader's base (main base range 80)
+BC_BREACH_R = 130   # Defense Breaches / base-kill ops: cast once a wave army of the member's current go is this close to the leader's base (matches village SAB_R 130: main base range 80 + ~8 s walk-in)
 BC_M_R = 450        # a member's armies this close to the base count in the near M (the muster ring BC_MUSTER_R; match 074636: of
                     # Fremen's M 1.55M only 0.59M stood within 250)
 # a campaign member at peace with its target (bkcamp `_emit_npstage`): its armies are released to the rest of the AI while the peace

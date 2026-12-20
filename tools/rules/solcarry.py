@@ -71,7 +71,6 @@ CP_RES = 13           # resource sheet index of CommandPoint
 SOLGATE_LOG_T = 30    # s: `solgate` log throttle per faction
 FAST_DAYS = 3         # days of the fast Solari net mean (solari_carry): a fall shows within days, not NEED_DAYS
 SOL_BAL_T = 15        # s: sol-balance pace per faction (vanilla's CP deficit pacing, rules/army.py CP_DISBAND_T)
-SOL_RECOVER_FLOOR = -500  # Solari stock floor above which a cash-flow-positive (`net >= 0`) debt self-heals without disbanding units
 KEEP_LAST = 1000000000   # sol-balance key added to an army holding one of our orders in Action: it goes last
 ASN_MIN_ARMIES = 2    # living combat armies kept under a detected assassination (sol-recruit floor & sol-balance stop)
 INVESTIGATE_T = 7     # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
@@ -399,14 +398,11 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('JSGte', a=stock, b=zero, offset='orig')   # no debt
     fb.op('JSGte', a=cv, b=zero, offset='orig')
-    # Mild & recovering debt: already cash-flow positive (`net >= 0`) and not catastrophically insolvent
-    # (`stock > SOL_RECOVER_FLOOR`): let the economy self-heal instead of irreversibly deleting combat units
-    # (Match #7 g=4930..5089 disbanded all C_Special + C_Elite at net +2..+22, stock -49..-235).
-    fb.op('JSLt', a=net, b=zero, offset='sol_cut')
-    fb.op('JSGt', a=stock, b=b.const('f64', SOL_RECOVER_FLOOR), offset='orig')
-    fb.label('sol_cut')
-    # Active committed Phase-2 base-kill strike on fac's bound target base: do not disband mid-strike
-    # (Match #7 g=4202..4217 disbanded 9 of 19 Carthag strike units mid-assault).
+    # Already cash-flow positive (`net >= 0`): debt is self-healing and disbanding units cannot add Solari to stock
+    # (Match #7 g=4930..5089; Match #8 g=5403 deleted 12 units at net=+30, stock=-1040).
+    fb.op('JSGte', a=net, b=zero, offset='orig')
+    # Active Phase-2 base-kill (both GO march and STRIKE combat) on fac's bound target base: do not disband
+    # (Match #7 g=4202..4217 disbanded mid-assault; Match #8 g=3386.5 disbanded C_Drone_Deployed during GO march).
     bk_ld = _bk_target(fb, b, cx, fac, 'no_bks')
     bk_be = bks.camp_base(fb, b, cx, fac, bk_ld, 'no_bks')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(bk_be, 'ent.Structure')), offset='no_bks')
@@ -414,8 +410,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('JNull', reg=bk_ph, offset='no_bks')
     bk_pi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=bk_pi, src=bk_ph)
-    fb.op('JNotEq', a=bk_pi, b=b.const('i32', 2), offset='no_bks')
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(bk_be)), offset='orig')
+    fb.op('JEq', a=bk_pi, b=b.const('i32', 2), offset='orig')
     fb.label('no_bks')
     _throttle(fb, b, cx, 'solbal', fac, SOL_BAL_T, 'orig')
     sg = fb.reg(cx.t('bool'))   # a real base siege (bkstate.own_base_siege with its forecast leg): committed armies are no candidates
@@ -482,9 +477,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     ti, oix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     b.loop_head('sel')
     fb.op('JSGte', a=got, b=need, offset='orig')
-    fb.op('JSLt', a=net, b=zero, offset='sel_nc')
-    fb.op('JSGt', a=stock, b=b.const('f64', SOL_RECOVER_FLOOR), offset='orig')
-    fb.label('sel_nc')
+    fb.op('JSGte', a=net, b=zero, offset='orig')
     fb.op('JFalse', cond=asn, offset='sel_go')
     fb.op('JSLte', a=b.field(cands, 'length'), b=b.const('i32', ASN_MIN_ARMIES), offset='orig')
     fb.label('sel_go')
