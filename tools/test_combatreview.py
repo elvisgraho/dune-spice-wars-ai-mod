@@ -592,8 +592,8 @@ class PreselectorOpeningsTests(unittest.TestCase):
             win(200.0),
         )
         res = cr.analyze(rows, session=1, source_sha256='01' * 32)
-        self.assertEqual(cr.VERSION, 3)
-        self.assertIn('.c3', sr.ANALYZER_VERSION)
+        self.assertGreaterEqual(cr.VERSION, 3)
+        self.assertIn(f'.c{cr.VERSION}', sr.ANALYZER_VERSION)
         self.assertTrue(res['coverage_gaps']['preselector_open_absent'])
         self.assertEqual(res['observed_openings'], [])
         self.assertEqual(res['probable_misses'], [])
@@ -679,6 +679,206 @@ class PreselectorOpeningsTests(unittest.TestCase):
         self.assertEqual((by_tid[922]['classification'], by_tid[922]['reason']), ('acted', 'pannex'))
         self.assertEqual(by_tid[923]['classification'], 'probable_miss')
         self.assertEqual([ep['target_id'] for ep in res['probable_misses']], [923])
+
+
+class FreshVsCachedParityTests(unittest.TestCase):
+    @staticmethod
+    def _norm(obj):
+        return json.loads(json.dumps(obj, allow_nan=False))
+
+    @staticmethod
+    def _two_match_rows():
+        d_lib_f = vil(2001, 'DonorLib', 'Fremen')
+        d_lib_n = vil(2001, 'DonorLib', None)
+        d_ann_f = vil(2002, 'DonorAtrAnnex', 'Fremen')
+        d_ann_a = vil(2002, 'DonorAtrAnnex', 'Atreides')
+        donor_rows = prep(*(race_rows(100.0) + [
+            {'e': 'order', 'oid': 2001, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'n': 10, 'ph': 2, 'tgt': d_lib_f, 'g': 110.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': d_lib_f, 'mb': False, 'cv': 0, 'n': 10, 'dn': 0, 'pr': 96,
+             'oc': 10, 'od': True, 'ct': False, 'g': 140.0},
+            {'e': 'end', 'oid': 2001, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'why': 'Success', 'n': 10, 'ph': 5, 'tgt': d_lib_n, 'g': 150.0},
+            {'e': 'order', 'oid': 2002, 'f': 'Atreides', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'n': 8, 'ph': 2, 'tgt': d_ann_f, 'g': 160.0},
+            {'e': 'sfire', 'f': 'Atreides', 'tgt': d_ann_f, 'mb': False, 'cv': 0, 'n': 8, 'dn': 0, 'pr': 99,
+             'oc': 8, 'od': True, 'ct': False, 'g': 190.0},
+            {'e': 'end', 'oid': 2002, 'f': 'Atreides', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'why': 'Success', 'n': 8, 'ph': 5, 'tgt': d_ann_a, 'g': 200.0},
+            win(250.0, 'Atreides', blk=0),
+        ]))
+
+        same_f = vil(3001, 'SameMatchAnnex', 'Fremen')
+        same_a = vil(3001, 'SameMatchAnnex', 'Atreides')
+        atr_fail = vil(3002, 'AtrAnnexFail', 'Fremen')
+        hark_lead = vil(3003, 'Run-riyah', 'Smugglers')
+        hark_sub = vil(3004, 'LowerPrVil', 'Smugglers')
+        target_rows = prep(*(race_rows(100.0) + [
+            # Atreides: same-match Annex success + Annex incident -> same-match takes precedence over DonorAtrAnnex
+            {'e': 'order', 'oid': 3001, 'f': 'Atreides', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'n': 7, 'ph': 2, 'tgt': same_f, 'g': 110.0},
+            {'e': 'sfire', 'f': 'Atreides', 'tgt': same_f, 'mb': False, 'cv': 0, 'n': 7, 'dn': 0, 'pr': 95,
+             'oc': 7, 'od': True, 'ct': False, 'g': 140.0},
+            {'e': 'end', 'oid': 3001, 'f': 'Atreides', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'why': 'Success', 'n': 7, 'ph': 5, 'tgt': same_a, 'g': 150.0},
+            {'e': 'order', 'oid': 3002, 'f': 'Atreides', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'n': 6, 'ph': 2, 'tgt': atr_fail, 'g': 160.0},
+            {'e': 'sfire', 'f': 'Atreides', 'tgt': atr_fail, 'mb': False, 'cv': 0, 'n': 6, 'dn': 2, 'pr': 62,
+             'oc': 5, 'od': True, 'ct': True, 'g': 185.0},
+            {'e': 'sinc', 'f': 'Atreides', 'tgt': atr_fail, 'raw': 20, 'fc': 25, 'n': 4, 'g': 190.0},
+            {'e': 'end', 'oid': 3002, 'f': 'Atreides', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex',
+             'why': 'Cancel', 'n': 4, 'ph': 5, 'tgt': atr_fail, 'g': 190.0},
+            {'e': 'stop', 'src': 'AIUnits.unitMicroManagement', 'rc': 'sinc', 'oid': 3002, 'f': 'Atreides',
+             'type': 'Military', 'act': 'ArmySiege', 'sa': 'Annex', 'why': 'Cancel', 'n': 4, 'ph': 5,
+             'tgt': atr_fail, 'g': 190.0},
+            # Harkonnen: no same-match Liberate success -> lead falls back to cross-match DonorLib; second stays unattached
+            {'e': 'order', 'oid': 3003, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'n': 9, 'ph': 2, 'tgt': hark_lead, 'g': 200.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': hark_lead, 'mb': False, 'cv': 0, 'n': 9, 'dn': 2, 'pr': 78,
+             'oc': 8, 'od': True, 'ct': True, 'g': 230.0},
+            {'e': 'sinc', 'f': 'Harkonnen', 'tgt': hark_lead, 'raw': 18, 'fc': 24, 'n': 5, 'g': 235.0},
+            {'e': 'end', 'oid': 3003, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'why': 'Cancel', 'n': 5, 'ph': 5, 'tgt': hark_lead, 'g': 235.0},
+            {'e': 'stop', 'src': 'AIUnits.unitMicroManagement', 'rc': 'sinc', 'oid': 3003, 'f': 'Harkonnen',
+             'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate', 'why': 'Cancel', 'n': 5, 'ph': 5,
+             'tgt': hark_lead, 'g': 235.0},
+            {'e': 'order', 'oid': 3004, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'n': 6, 'ph': 2, 'tgt': hark_sub, 'g': 240.0},
+            {'e': 'sfire', 'f': 'Harkonnen', 'tgt': hark_sub, 'mb': False, 'cv': 0, 'n': 6, 'dn': 1, 'pr': 25,
+             'oc': 5, 'od': True, 'ct': True, 'g': 255.0},
+            {'e': 'sinc', 'f': 'Harkonnen', 'tgt': hark_sub, 'raw': 15, 'fc': 20, 'n': 4, 'g': 260.0},
+            {'e': 'end', 'oid': 3004, 'f': 'Harkonnen', 'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate',
+             'why': 'Cancel', 'n': 4, 'ph': 5, 'tgt': hark_sub, 'g': 260.0},
+            {'e': 'stop', 'src': 'AIUnits.unitMicroManagement', 'rc': 'sinc', 'oid': 3004, 'f': 'Harkonnen',
+             'type': 'Military', 'act': 'ArmySiege', 'sa': 'Liberate', 'why': 'Cancel', 'n': 4, 'ph': 5,
+             'tgt': hark_sub, 'g': 260.0},
+            # Fremen & Smugglers have no incidents (empty factions preserved in both views)
+            win(320.0, 'Atreides', blk=0),
+        ]))
+        return donor_rows, target_rows
+
+    def test_fresh_and_cached_combat_results_match_and_cache_omits_cross_match(self):
+        self.assertEqual(cr.VERSION, 4)
+        self.assertIn('.c4', sr.ANALYZER_VERSION)
+
+        donor_rows, target_rows = self._two_match_rows()
+        sha_donor = 'a1' * 32
+        sha_target = 'b2' * 32
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_dir = Path(tmp)
+            # Older .c3 cache entry must be excluded by ANALYZER_VERSION
+            old_ver = sr.ANALYZER_VERSION.replace(f'.c{cr.VERSION}', '.c3')
+            old_path = cache_dir / f'{sha_target[:16]}-s1-v{old_ver}.json'
+            old_path.write_text(json.dumps({
+                'analyzer_version': old_ver,
+                'source_sha256': sha_target,
+                'session': 1,
+                'combat': {'stale': True},
+            }), encoding='utf-8')
+            self.assertEqual(sr.load_cached(cache_dir), {})
+
+            # Fix the available cross-match comparison donor in cache first
+            sr.cached_review(donor_rows, sha_donor, 1, cache_dir)
+            self.assertTrue(sr.cache_file(cache_dir, sha_donor, 1).is_file())
+
+            # Fresh read: analyzes, writes cache payload without cross-match comparisons, then attaches comparisons
+            fresh = sr.cached_review(target_rows, sha_target, 1, cache_dir)
+            target_cache = sr.cache_file(cache_dir, sha_target, 1)
+            self.assertTrue(target_cache.is_file())
+
+            # Stored cache payload must NOT persist other-match comparisons
+            stored = json.loads(target_cache.read_text(encoding='utf-8'))
+            self.assertIsNone(stored['comparison'])
+            stored_combat = stored['combat']
+            self.assertEqual(stored_combat['incidents_by_faction']['Fremen'], [])
+            self.assertIsNone(stored_combat['lead_incidents']['Fremen'])
+            self.assertEqual(stored_combat['incidents_by_faction']['Smugglers'], [])
+            self.assertIsNone(stored_combat['lead_incidents']['Smugglers'])
+            self.assertIsNone(stored_combat['incidents_by_faction']['Harkonnen'][0]['comparable_success'])
+            self.assertIsNone(stored_combat['lead_incidents']['Harkonnen']['comparable_success'])
+            self.assertEqual(
+                stored_combat['incidents_by_faction']['Atreides'][0]['comparable_success']['archive_hash'],
+                sha_target,
+            )
+            for incs in stored_combat['incidents_by_faction'].values():
+                for inc in incs:
+                    comp = inc.get('comparable_success')
+                    self.assertFalse(bool(comp and comp.get('cross_match')))
+            for inc in stored_combat['lead_incidents'].values():
+                comp = inc.get('comparable_success') if inc else None
+                self.assertFalse(bool(comp and comp.get('cross_match')))
+
+            # Cached read: force JSON reload path (fail if review() is called) with the same fixed donor in cache
+            with patch.object(sr, 'review', side_effect=AssertionError('cached_review should reload cache')):
+                cached = sr.cached_review(target_rows, sha_target, 1, cache_dir)
+
+        # Entire normalized combat result must match between fresh and cached paths (by value, not identity)
+        self.assertEqual(self._norm(fresh['combat']), self._norm(cached['combat']))
+
+        for label, combat in (('fresh', fresh['combat']), ('cached', cached['combat'])):
+            with self.subTest(path=label):
+                # (a) No incident: empty factions preserved in both public views
+                for fac in ('Fremen', 'Smugglers'):
+                    self.assertEqual(combat['incidents_by_faction'][fac], [])
+                    self.assertIsNone(combat['lead_incidents'][fac])
+
+                # (b) Same-match success takes precedence over cross-match donor
+                atr_ranked = combat['incidents_by_faction']['Atreides'][0]
+                atr_lead = combat['lead_incidents']['Atreides']
+                self.assertEqual(atr_lead, atr_ranked)
+                self.assertEqual(atr_ranked['comparable_success']['archive_hash'], sha_target)
+                self.assertEqual(atr_ranked['comparable_success']['target_name'], 'SameMatchAnnex')
+                self.assertFalse(bool(atr_ranked['comparable_success'].get('cross_match')))
+
+                # (c) Cross-match fallback updates both authoritative ranked list and lead view consistently
+                hark_list = combat['incidents_by_faction']['Harkonnen']
+                self.assertEqual(len(hark_list), 2)
+                hark_ranked = hark_list[0]
+                hark_lead = combat['lead_incidents']['Harkonnen']
+                self.assertEqual(hark_lead, hark_ranked)
+                self.assertEqual(hark_ranked['ids']['target_name'], 'Run-riyah')
+                self.assertEqual(hark_ranked['comparable_success']['archive_hash'], sha_donor)
+                self.assertEqual(hark_ranked['comparable_success']['target_name'], 'DonorLib')
+                self.assertEqual(hark_ranked['comparable_success']['cross_match'], True)
+                self.assertEqual(hark_ranked['what_first_differed'], hark_ranked['comparable_success']['what_first_differed'])
+                self.assertTrue(hark_ranked['what_first_differed'])
+                # Non-lead incident stays without a cross-match comparison
+                self.assertEqual(hark_list[1]['ids']['target_name'], 'LowerPrVil')
+                self.assertIsNone(hark_list[1]['comparable_success'])
+
+    def test_attach_cross_match_rebuilds_leads_from_authoritative_ranked_list_after_json_roundtrip(self):
+        donor_rows, target_rows = self._two_match_rows()
+        sha_donor = 'a1' * 32
+        sha_target = 'b2' * 32
+        donor_rev = sr.review(donor_rows, 1, sha_donor)
+        raw_combat = cr.analyze(target_rows, session=1, source_sha256=sha_target, factions=list(FACS))
+
+        # Force JSON round trip (splits lead_incidents and incidents_by_faction into distinct dicts)
+        reloaded = self._norm(raw_combat)
+        reloaded['lead_incidents'] = {'Harkonnen': {'stale': True}}
+
+        # Even with no other reviews, lead_incidents is derived from authoritative incidents_by_faction
+        cr.attach_cross_match_comparisons(reloaded, [])
+        self.assertEqual(list(reloaded['lead_incidents'].keys()), list(FACS))
+        self.assertIsNone(reloaded['lead_incidents']['Fremen'])
+        self.assertIsNone(reloaded['lead_incidents']['Smugglers'])
+        self.assertEqual(reloaded['lead_incidents']['Atreides'], reloaded['incidents_by_faction']['Atreides'][0])
+        self.assertEqual(reloaded['lead_incidents']['Harkonnen'], reloaded['incidents_by_faction']['Harkonnen'][0])
+        self.assertIsNone(reloaded['incidents_by_faction']['Harkonnen'][0]['comparable_success'])
+
+        # With fixed donor review, fresh vs JSON-reloaded produce identical normalized combat results
+        fresh_attached = cr.attach_cross_match_comparisons(raw_combat, [donor_rev])
+        cached_attached = cr.attach_cross_match_comparisons(reloaded, [donor_rev])
+        self.assertEqual(self._norm(fresh_attached), self._norm(cached_attached))
+        self.assertEqual(
+            cached_attached['incidents_by_faction']['Harkonnen'][0]['comparable_success']['target_name'],
+            'DonorLib',
+        )
+        self.assertEqual(
+            cached_attached['lead_incidents']['Harkonnen'],
+            cached_attached['incidents_by_faction']['Harkonnen'][0],
+        )
 
 
 if __name__ == '__main__':

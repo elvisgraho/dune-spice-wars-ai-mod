@@ -414,8 +414,8 @@ class OpenObsClassificationTests(unittest.TestCase):
             {'e': 'win', 'f': 'Atreides', 'v': 'Hegemony', 'blk': 0, 'g': 700.0},
         )
         res = cr.analyze(rows, session=1, source_sha256='ab' * 32)
-        self.assertEqual(cr.VERSION, 3)
-        self.assertIn('.c3', sr.ANALYZER_VERSION)
+        self.assertGreaterEqual(cr.VERSION, 3)
+        self.assertIn(f'.c{cr.VERSION}', sr.ANALYZER_VERSION)
 
         by_tid = {ep['target_id']: ep for ep in res['observed_openings']}
         self.assertEqual(by_tid[201]['classification'], 'acted')

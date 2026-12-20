@@ -20,7 +20,7 @@ import matchoutcome
 import scorecard
 import strategypush
 
-VERSION = 3
+VERSION = 4
 
 SIEGE_ACTIONS = frozenset({'Annex', 'Liberate', 'Pillage', 'Raze', 'PillageSietch', 'Dismantle'})
 MAIN_BASE_KINDS = frozenset({
@@ -3468,9 +3468,8 @@ def analyze(cut_rows, session=1, source_sha256=None, factions=None, outcome=None
         if ep['f'] and ep['f'] not in seen_facs:
             seen_facs.append(ep['f'])
 
-    # Per-faction lead incident + comparable success
+    # Per-faction ranked incidents (authoritative) + derived lead view
     incidents_by_faction = {}
-    lead_incidents = {}
     for f in seen_facs:
         f_ops = [o for o in openings if o['actor'] == f]
         f_incs = []
@@ -3487,7 +3486,7 @@ def analyze(cut_rows, session=1, source_sha256=None, factions=None, outcome=None
             item['what_first_differed'] = comp['what_first_differed'] if comp else []
             cleaned.append(item)
         incidents_by_faction[f] = cleaned
-        lead_incidents[f] = cleaned[0] if cleaned else None
+    lead_incidents = derive_lead_incidents(incidents_by_faction, seen_facs)
 
     # Deduplicated confirmed effects across ALL opponents (extending beyond strategypush._takes leader-only view)
     confirmed_effects = [u for u in outcomes if u['status'] == 'confirmed']
@@ -3551,9 +3550,26 @@ def analyze_session(session_rows, session=1, source_sha256=None, schema=None, la
     return analyze(cut_all, session=session, source_sha256=source_sha256, outcome=outcome, ai_off=ai_off, day_s=day_s)
 
 
+def derive_lead_incidents(incidents_by_faction, factions=None):
+    """Derive the per-faction lead view from the authoritative `incidents_by_faction` mapping, preserving empty factions."""
+    by_fac = incidents_by_faction if isinstance(incidents_by_faction, dict) else {}
+    order = list(factions or ())
+    for fac in by_fac:
+        if fac not in order:
+            order.append(fac)
+    return {fac: (by_fac[fac][0] if by_fac.get(fac) else None) for fac in order}
+
+
 def attach_cross_match_comparisons(combat, other_revs):
     """Attach a comparable successful opening from other cached reviews when a lead incident has no same-match success."""
-    if not combat or not combat.get('lead_incidents'):
+    if not combat:
+        return combat
+    by_fac = combat.get('incidents_by_faction')
+    if isinstance(by_fac, dict):
+        # incidents_by_faction is authoritative: rebuild lead_incidents before attaching on both fresh and cached paths.
+        combat['lead_incidents'] = derive_lead_incidents(by_fac, combat.get('factions'))
+    leads = combat.get('lead_incidents')
+    if not leads:
         return combat
     other_openings = []
     for orev in other_revs:
@@ -3566,7 +3582,7 @@ def attach_cross_match_comparisons(combat, other_revs):
     if not other_openings:
         return combat
 
-    for fac, inc in combat['lead_incidents'].items():
+    for fac, inc in leads.items():
         if not inc or inc.get('comparable_success') is not None:
             continue
         cands = [
@@ -3601,8 +3617,14 @@ def attach_cross_match_comparisons(combat, other_revs):
             'what_first_differed': _diff_against_success(inc, best),
             'source_lines': best['source_lines'],
         }
-        inc['comparable_success'] = comp
-        inc['what_first_differed'] = comp['what_first_differed']
+        if isinstance(by_fac, dict) and by_fac.get(fac):
+            auth = by_fac[fac][0]
+            auth['comparable_success'] = comp
+            auth['what_first_differed'] = comp['what_first_differed']
+            leads[fac] = auth
+        else:
+            inc['comparable_success'] = comp
+            inc['what_first_differed'] = comp['what_first_differed']
     return combat
 
 
