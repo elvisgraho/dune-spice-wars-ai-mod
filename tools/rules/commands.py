@@ -3,14 +3,13 @@ from rules.common import *  # noqa: F401,F403
 
 RULE_LOG_GROUP = 'worm'  # preserve legacy fallback IDs for command helpers
 
-DACT = None  # behave.install sets the helpers while rules build: our doAction sends log `dact` (src = the rule)
-
 
 def _dact_log(fb, b, cx, who, kind, fac, result, tgt=None, point=None, order=None, why=None, to=None):
     """Log `dact` (a, k, tgt / tx ty, f, src = the building rule) for a command one of our rules sends;
     in its own trap, never throws into the caller. A command refused before it was sent carries `why` (treason) and
     `to` (the faction `tgt` belongs to for the engine: `_treason_target`); its `result` is Invalid."""
-    if DACT is None:
+    helpers = getattr(cx, 'helpers', None)
+    if helpers is None:
         return
     from inject import _trap_src
     g = fb.try_()
@@ -27,7 +26,7 @@ def _dact_log(fb, b, cx, who, kind, fac, result, tgt=None, point=None, order=Non
     if to is not None:
         fields.append(('to', fb.get(to, 'kind')))
     fields.append(('f', fb.get(fac, 'kind')))  # a null faction throws here: this row is skipped (the trap)
-    _log_ev(fb, b, cx, DACT, 'dact', fields)
+    _log_ev(fb, b, cx, helpers, 'dact', fields)
     fb.end_try(g)
 
 
@@ -219,7 +218,8 @@ def _do_on(fb, b, cx, unit, action, target, fac):
 def _dstop_log(fb, b, cx, order, kind, army=None):
     """Log `dstop` (k, src = the building rule, oid, ph, ot, n, a for a taken army, f): the
     engine's own `stop` row names no caller for our rules (277 of 414 in match 2026-12-15 were `<none>`). Own trap."""
-    if DACT is None:
+    helpers = getattr(cx, 'helpers', None)
+    if helpers is None:
         return
     from inject import _trap_src
     g = fb.try_()
@@ -229,10 +229,10 @@ def _dstop_log(fb, b, cx, order, kind, army=None):
               ('ot', ot), ('n', b.field(b.field(order, 'units'), 'length'))]
     if army is not None:
         who = fb.reg(cx.t('dyn'))
-        fb.op('Call1', dst=who, fun=DACT['ent'], arg0=fb.dyn(army))
+        fb.op('Call1', dst=who, fun=helpers['ent'], arg0=fb.dyn(army))
         fields.append(('a', who))
     fields.append(('f', fb.get(order, 'orders', 'controller', 'owner', 'kind')))
-    _log_ev(fb, b, cx, DACT, 'dstop', fields)
+    _log_ev(fb, b, cx, helpers, 'dstop', fields)
     fb.end_try(g)
 
 

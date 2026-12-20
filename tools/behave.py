@@ -164,13 +164,16 @@ def install(cx, helpers, new_ids):
         new_ids.add(traplog)
         FB.trap_hook = make_trap_hook(traplog)
     CRUMBS.clear()
-    import rules.commands as _commands
-    _commands.DACT = helpers  # our doAction sends log `dact`
-    cx.helpers = helpers  # rules/bkstate.py own_base_siege reads the threat query and the log helper without a signature change
+    had_helpers = hasattr(cx, 'helpers')
+    prev_helpers = cx.helpers if had_helpers else None
+    cx.helpers = helpers  # rules/commands.py and rules/bkstate.py read this build's helpers from the context
     try:
         return _install(cx, helpers, new_ids)
     finally:
-        _commands.DACT = None
+        if had_helpers:
+            cx.helpers = prev_helpers
+        elif hasattr(cx, 'helpers'):
+            delattr(cx, 'helpers')
         FB.trap_hook = None
         import json
         from pathlib import Path
