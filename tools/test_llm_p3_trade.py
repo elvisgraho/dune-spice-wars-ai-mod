@@ -387,8 +387,10 @@ class TradeNegotiationTests(unittest.TestCase):
 
     # ---- 1. Read-only quoteTrade
     def test_quote_trade_readonly_war_and_leader_warnings_and_blockers(self):
-        self.assertEqual(command_kinds({'command_executors': ('pledgeVote', 'quoteTrade', 'commitTrade')}),
-                         ('pledgeVote', 'quoteTrade', 'commitTrade'))
+        self.assertEqual(
+            command_kinds({'cmd_pledgeVote': 10, 'cmd_quoteTrade': 11, 'cmd_commitTrade': 12}),
+            ('pledgeVote', 'quoteTrade', 'commitTrade'),
+        )
         tok = self.session()
         caps = self.events('gcap')
         self.assertEqual(caps[0]['cmd'] & 7, 7)  # bits 1 (pledgeVote) | 2 (quoteTrade) | 4 (commitTrade)

@@ -499,7 +499,6 @@ def _install(cx, helpers, new_ids):
     new_ids.add(council)
     helpers['request_executors'] = (*helpers.get('request_executors', ()), 'allocateBallot')  # rules/ballotreq.py runs it in the placeVotes wrapper (before build_goals reads the kinds)
     helpers['cmd_pledgeVote'] = build_pledge_cmd(cx, helpers, new_ids)  # rules/councilpledge.py: v4 pledgeVote admission
-    helpers['command_executors'] = (*helpers.get('command_executors', ()), 'pledgeVote')  # advertised in gcap.cmd before build_goals reads the kinds
     ptick = build_peace_cmd(cx, helpers, new_ids)  # rules/peacepledge.py: v4 seekTruce/keepPeace/reviseDecision + lifecycle tick
     bkill = build_bkill_tick(cx, helpers)  # rules/bkill.py: victory observation (routes, ETAs, leader)
     victory = build_victory_tick(cx, helpers)  # rules/victory.py: the one victory decision, level = its projection

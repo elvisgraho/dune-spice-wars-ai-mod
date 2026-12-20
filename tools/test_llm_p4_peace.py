@@ -276,8 +276,10 @@ class PeacePledgeTests(unittest.TestCase):
     # ---- 1. keepPeace admission & deadline validation
     def test_keep_peace_at_peace_activates_and_at_war_refuses(self):
         check_command_action({'kind': 'keepPeace', 'peer': 'Atreides', 'until': 600})
-        self.assertEqual(command_kinds({'command_executors': ('seekTruce', 'keepPeace', 'reviseDecision')}),
-                         ('seekTruce', 'keepPeace', 'reviseDecision'))
+        self.assertEqual(
+            command_kinds({'cmd_seekTruce': 20, 'cmd_keepPeace': 21, 'cmd_reviseDecision': 22}),
+            ('seekTruce', 'keepPeace', 'reviseDecision'),
+        )
         tok = self.session()
         caps = self.events('gcap')
         self.assertEqual(len(caps), 1)

@@ -1290,5 +1290,4 @@ def build_trade_cmd(cx, helpers, stance, new_ids):
     gap, execf = helpers['tgap'], helpers['texec']
     helpers['cmd_quoteTrade'] = build_quote_trade_cmd(cx, helpers, stance, gap, new_ids)
     helpers['cmd_commitTrade'] = build_commit_trade_cmd(cx, helpers, stance, gap, new_ids)
-    helpers['command_executors'] = (*helpers.get('command_executors', ()), 'quoteTrade', 'commitTrade')
     return build_trade_cmd_tick(cx, helpers, gap, execf, new_ids)

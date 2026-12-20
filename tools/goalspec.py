@@ -61,7 +61,6 @@ ACTION_SHAPE = {
 
 # ---- v4 commands
 # Delegated command kinds advertised in `gcap.cmd` (integer bitmask) only when the game build installs their executor.
-COMMAND_KINDS = ('pledgeVote', 'quoteTrade', 'commitTrade', 'seekTruce', 'keepPeace', 'reviseDecision')
 COMMAND_CAP_BITS = {
     'pledgeVote': 1,
     'quoteTrade': 2,
@@ -70,6 +69,7 @@ COMMAND_CAP_BITS = {
     'keepPeace': 16,
     'reviseDecision': 32,
 }
+COMMAND_KINDS = tuple(COMMAND_CAP_BITS)
 TRADE_DIRECTIONS = ('send', 'receive')
 COMMAND_STAGES = ('admitted', 'recorded', 'placed', 'committed', 'verified', 'attempt', 'sent', 'settled',
                   'refused', 'failed', 'blocked', 'expired', 'unknown', 'inapplicable', 'cancelled', 'unverifiable',

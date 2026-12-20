@@ -422,6 +422,162 @@ class GoalTransportTests(unittest.TestCase):
                 self.tick(100.0)
                 self.assertEqual([(a['status'], a['why']) for a in self.acks()], [('rejected', 'version')])
 
+    def test_command_capabilities_derive_from_installed_handlers(self):
+        import itertools
+        from goalspec import COMMAND_CAP_BITS, COMMAND_KINDS
+        from rules.goals import command_handlers, command_kinds, command_mask
+        from steer.model import Limits
+        from steer.requests import RequestBook
+
+        self.assertEqual(command_handlers({}), ())
+        self.assertEqual(command_kinds({}), ())
+        self.assertEqual(command_mask(()), 0)
+        # Parallel tuple writes are ignored; None is missing; function ID 0 is installed.
+        self.assertEqual(command_handlers({'command_executors': ('pledgeVote',)}), ())
+        self.assertEqual(command_handlers({'cmd_pledgeVote': None}), ())
+        self.assertEqual(command_handlers({'cmd_pledgeVote': 0}), (('pledgeVote', 0),))
+        self.assertEqual(command_handlers({'cmd_bogus': 99}), ())
+
+        # Sparse wire example independent of the mapping under test: cmd=17 <-> pledgeVote + keepPeace.
+        sparse = command_handlers({'cmd_pledgeVote': 0, 'cmd_keepPeace': 7})
+        self.assertEqual(sparse, (('pledgeVote', 0), ('keepPeace', 7)))
+        self.assertEqual(command_mask(sparse), 17)
+        sparse_book = RequestBook('Harkonnen', Limits())
+        sparse_book.observe({'e': 'gcap', 'rq': 0, 'cmd': 17, 'v': 4, 'g': 0.0}, 0.0)
+        self.assertEqual(sparse_book.cmd_caps, frozenset({'pledgeVote', 'keepPeace'}))
+
+        # All 64 subsets agree between installed handlers, explicit bitmask, and sidecar decode.
+        for bits in itertools.product((False, True), repeat=len(COMMAND_KINDS)):
+            subset = tuple(k for k, on in zip(COMMAND_KINDS, bits) if on)
+            helpers = {'cmd_' + k: i if on else None for i, (k, on) in enumerate(zip(COMMAND_KINDS, bits))}
+            selected = command_handlers(helpers)
+            self.assertEqual(tuple(k for k, _ in selected), subset)
+            self.assertEqual(command_kinds(helpers), subset)
+            mask = command_mask(selected)
+            self.assertEqual(mask, sum(COMMAND_CAP_BITS[k] for k in subset))
+            book = RequestBook('Harkonnen', Limits())
+            book.observe({'e': 'gcap', 'rq': 0, 'cmd': mask, 'v': 4, 'g': 0.0}, 0.0)
+            self.assertEqual(book.cmd_caps, frozenset(subset))
+
+    def _build_partial_goals(self, partial_helpers):
+        """Emit `build_goals` for a handler subset without mutating `Probe.shared().code`, `GLOBALS`, or `logschema`."""
+        from copy import copy
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import weakref
+        import logschema
+        from inject import FB
+        from rules import common
+        from rules.goals import build_goals
+
+        frame = self.p.frames['build_goals']
+        real_cx = frame['cx']
+        real_code = real_cx.code
+
+        class CodeProxy:
+            def __init__(self):
+                self.ints = list(real_code.ints)
+
+            def __getattr__(self, name):
+                return getattr(real_code, name)
+
+            def add_i32(self, value):
+                for i, entry in enumerate(self.ints):
+                    if entry.value == value:
+                        return SimpleNamespace(value=i)
+                self.ints.append(SimpleNamespace(value=value))
+                return SimpleNamespace(value=len(self.ints) - 1)
+
+        code_proxy = CodeProxy()
+        cx_proxy = copy(real_cx)
+        cx_proxy.code = code_proxy
+        built = {}
+
+        def fake_build(fb_self):
+            for idx, field, name in fb_self.fix:
+                fb_self.ops[idx].df[field].value = fb_self.labels[name] - (idx + 1)
+            built['fb'] = fb_self
+            return -1
+
+        saved_globals = {name: (weakref.ref(code_proxy), g) for name, g in self.p.map_ids.items()}
+        with (patch.dict(common.GLOBALS, saved_globals, clear=True),
+              patch.object(FB, 'build', fake_build),
+              patch.object(FB, 'trap_hook', None),
+              patch.object(FB, 'crumb', None),
+              patch.object(logschema, 'declare', lambda *a, **kw: None)):
+            build_goals(cx_proxy, partial_helpers, set())
+
+        child = copy(self.p)
+        child.code = code_proxy
+        child.frame = {'fb': built['fb'], 'cx': cx_proxy, 'helpers': partial_helpers}
+        child.fb = built['fb']
+        child.maps = self.p.maps
+        child.logs = self.p.logs
+        child.handlers = dict(self.p.handlers)
+        return child
+
+    def test_missing_command_handlers_are_omitted_from_gcap_and_rejected_unsupported(self):
+        from steer.model import Limits
+        from steer.requests import RequestBook
+
+        full_helpers = self.p.frames['build_goals']['helpers']
+        partial = {k: v for k, v in full_helpers.items() if not (isinstance(k, str) and k.startswith('cmd_'))}
+        partial['cmd_pledgeVote'] = full_helpers['cmd_pledgeVote']
+        partial['cmd_keepPeace'] = full_helpers['cmd_keepPeace']
+        partial['cmd_quoteTrade'] = None  # explicitly missing
+        partial['command_executors'] = ('quoteTrade', 'commitTrade')  # ignored legacy key
+
+        child = self._build_partial_goals(partial)
+        dispatched = []
+        child.handlers[partial['cmd_keepPeace']] = lambda fac, st, u, rec: (dispatched.append(u['action']['kind']), None)[1]
+
+        def run_tick(t):
+            self.state['time'] = t
+            child.regs = {0: Obj(), 1: 1.0}
+            child.traps = []
+            child.calls = []
+            child.maps[self.game] = Obj(inst=Obj(state=self.state))
+            self.assertEqual(child.run(0, {'end'}, limit=200000), 'end')
+
+        def cmd(rev, tok, did, action, base=0):
+            return {'v': 4, 'match': tok, 'faction': 'Harkonnen', 'revision': rev, 'baseRevision': base,
+                    'observedGameS': 100, 'expiresGameS': 400, 'op': 'command',
+                    'decisionId': did, 'policyRev': 1, 'expectedRev': 0, 'action': action}
+
+        run_tick(100.0)
+        tok = self.events('gsess')[0]['tok']
+        caps = self.events('gcap')
+        self.assertEqual(len(caps), 1)
+        self.assertEqual(caps[0]['cmd'], 17)  # pledgeVote (1) | keepPeace (16)
+        book = RequestBook('Harkonnen', Limits())
+        book.observe(caps[0], 100.0)
+        self.assertEqual(book.cmd_caps, frozenset({'pledgeVote', 'keepPeace'}))
+
+        cases = [
+            (1, 10, {'kind': 'quoteTrade', 'peer': 'Fremen', 'give': [{'res': 'Spice', 'qty': 10}],
+                     'ask': [{'res': 'Solari', 'qty': 20}], 'direction': 'send'}),
+            (2, 11, {'kind': 'commitTrade', 'quoteId': 'q1'}),
+            (3, 12, {'kind': 'bogus'}),
+            (4, 13, {'kind': 'probe'}),
+            (5, 14, {'kind': 'keepPeace', 'peer': 'Fremen', 'until': 600}),
+        ]
+        for idx, (rev, did, action) in enumerate(cases, start=1):
+            self.write(cmd(rev, tok, did, action))
+            run_tick(100.0 + idx * GOAL_POLL_T)
+
+        self.assertEqual(
+            [(a['rev'], a['status'], a['why'], a['kind']) for a in self.acks()],
+            [
+                (1, 'rejected', 'unsupported', 'quoteTrade'),
+                (2, 'rejected', 'unsupported', 'commitTrade'),
+                (3, 'rejected', 'kind', None),
+                (4, 'rejected', 'kind', 'probe'),
+                (5, 'accepted', None, 'keepPeace'),
+            ],
+        )
+        self.assertEqual(dispatched, ['keepPeace'])
+        self.assertEqual(self.traps(), [])
+
 
 if __name__ == '__main__':
     unittest.main()

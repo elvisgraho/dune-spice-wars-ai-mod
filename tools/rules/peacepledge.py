@@ -975,7 +975,6 @@ def build_peace_cmd(cx, helpers, new_ids):
     helpers['cmd_seekTruce'] = build_seek_truce_cmd(cx, helpers, new_ids)
     helpers['cmd_keepPeace'] = build_keep_peace_cmd(cx, helpers, new_ids)
     helpers['cmd_reviseDecision'] = build_revise_cmd(cx, helpers, new_ids)
-    helpers['command_executors'] = (*helpers.get('command_executors', ()), 'seekTruce', 'keepPeace', 'reviseDecision')
     ptick = build_peace_tick(cx, helpers)
     new_ids.add(ptick)
     return ptick

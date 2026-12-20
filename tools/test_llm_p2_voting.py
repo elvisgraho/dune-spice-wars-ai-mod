@@ -299,7 +299,8 @@ class VotingPledgeTests(unittest.TestCase):
 
     # ---- 1. Admission
     def test_admission_gcap_and_valid_choices_release_slot_immediately(self):
-        self.assertEqual(command_kinds({'command_executors': ('pledgeVote',)}), ('pledgeVote',))
+        self.assertEqual(command_kinds({'cmd_pledgeVote': 10}), ('pledgeVote',))
+        self.assertEqual(command_kinds({'command_executors': ('pledgeVote',)}), ())
         tok = self.session()
         caps = self.events('gcap')
         self.assertEqual(len(caps), 1)
