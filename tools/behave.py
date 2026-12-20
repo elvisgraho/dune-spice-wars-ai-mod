@@ -21,10 +21,16 @@ busy-siege
 (vanilla null fix in the getUnits busy filter), shuttle-null (vanilla null fix in the order-termination Shuttle loop). Each logs its decisions: retreat, heal, hunt, space, bunker, disc, join, sengage, raid.
 Entry and exit conditions of a rule measure the same quantity at the same place and are set apart (hysteresis), so a
 plan can't start and stop on alternate checks."""
-from rules.common import *  # noqa: F401,F403
+from inject import FB
+from rules.common import build_chain
+from rules.thresholds import DISC_HORIZON, FLEE_ETA, PICK_LIFE, RAID_LIFE
 from rules.crumbs import CRUMBS, TRAP_LOG, build_traplog, make_trap_hook
-from rules.world import *  # noqa: F401,F403
-from rules.defend import *  # noqa: F401,F403
+from rules.world import (
+    build_cover, build_free, build_home, build_land, build_militia,
+    build_neutral, build_own, build_pw, build_raidsup, build_short,
+    build_sieged, build_silence, build_supok, build_terrain, build_threat,
+)
+from rules.defend import build_defend
 from rules.heal import (
     build_mission, fix_retreat_all, build_retreat, build_unsafe,
     safe_heal, build_flee_stamp, pick_life, no_regen_heal, build_base_alarm,
@@ -36,24 +42,25 @@ from rules.siege import (
 )
 from rules.ddclean import build_ddclean
 from rules.annex import build_supply_block, build_scoring
-from rules.join import *  # noqa: F401,F403
-from rules.disc import *  # noqa: F401,F403
-from rules.raid import *  # noqa: F401,F403
+from rules.join import build_join, build_siege_engage
+from rules.disc import build_disc_abort, build_discovery
+from rules.raid import build_raid
 from rules.vsup import build_vsup_core, build_vsup
 from rules.annexkeep import build_annex_keep, build_annex_wait
-from rules.strat import *  # noqa: F401,F403
-from rules.strand import *  # noqa: F401,F403
-from rules.memory import *  # noqa: F401,F403
-from rules.deploy import *  # noqa: F401,F403
-from rules.peace import *  # noqa: F401,F403
+from rules.strat import build_fpow, build_strat
+from rules.stratlevers import strat_levers
+from rules.strand import build_patrol_gate, build_strand
+from rules.memory import build_danger, build_memory, harvest_fields, harvest_flee
+from rules.deploy import build_aa_gate, build_ability_gate, build_air, build_undeploy
+from rules.peace import build_force_peace, build_peace_gate, build_treaty_scope
 from rules.standpact import build_stand_pact
 from rules.dipobs import build_dip_observer
 from rules.offercap import build_offer_cap
-from rules.trade import build_trade
+from rules.trade import build_spice_hold, build_trade
 from rules.tradepledge import build_trade_cmd
 from rules.pairs import build_pair_stance, build_pair_wake, build_pair_decide, build_order_war, build_order_nowar
 from rules.cgwar import build_cg_war
-from rules.worm import *  # noqa: F401,F403
+from rules.worm import build_worm_flee, build_worm_release, build_wormheld, log_worm_kill
 from rules.optest import build_op_test
 from rules.winend import build_win_end
 from rules.elim import build_elim
@@ -63,37 +70,39 @@ from rules.goals import build_goal_hold, build_goal_lead, build_goal_weight, bui
 from rules.annex.focus import build_annex_focus
 from rules.annex.powerdrop import build_power_drop
 from rules.annex.stall import build_astall
-from rules.desert import *  # noqa: F401,F403
-from rules.stage import *  # noqa: F401,F403
-from rules.gather import *  # noqa: F401,F403
-from rules.rally import *  # noqa: F401,F403
-from rules.spos import *  # noqa: F401,F403
-from rules.tension import *  # noqa: F401,F403
-from rules.build import *  # noqa: F401,F403
-from rules.uhq import *  # noqa: F401,F403
+from rules.desert import build_desert_step
+from rules.stage import build_stage
+from rules.gather import build_gather, gather_busy
+from rules.rally import build_rally, build_rpoint
+from rules.spos import build_keep_capture, build_spos
+from rules.tension import build_tension, build_tension_tick
+from rules.build import build_airfield, build_bpick, build_spice_first, build_turret_steer, build_wonder
+from rules.uhq import (
+    build_uhq_best_gain, build_uhq_cap, build_uhq_ext,
+    build_uhq_pay, build_uhq_place, build_uhq_value,
+)
 from rules.blackmarket import build_black_market  # Spice tax: the black market's Spice for Solari
 from rules.uhqgate import build_uhq_goal, build_uhq_try  # Underworld HQ install: Solari goal gate, refusal rows
-from rules.sdiag import *  # noqa: F401,F403
-from rules.release import *  # noqa: F401,F403
-from rules.bunker import *  # noqa: F401,F403
-from rules.pannex import *  # noqa: F401,F403
-from rules.sdrop import *  # noqa: F401,F403
+from rules.sdiag import build_sact, build_sfire
+from rules.release import build_release, build_relunits
+from rules.bunker import build_bunker
+from rules.pannex import build_pannex_gate
+from rules.sdrop import build_sdrop, build_sdrop_buy, build_sdrop_trip
 from rules.intel import build_intel
-from rules.bkill import build_bkill_propose, build_bkill_tick  # noqa: E402
-from rules.choam import build_choam_tick  # noqa: E402
-from rules.council import build_council_tick, build_council_observer  # noqa: E402
-from rules.councilpledge import build_pledge_cmd  # noqa: E402
-from rules.peacepledge import build_peace_activate, build_peace_cmd, build_peace_hold  # noqa: E402
-from rules.councilspk import build_council_speaker_observer  # noqa: E402
-from rules.victory import build_victory_tick  # noqa: E402
-from rules.bkcamp import build_bk_campaign  # noqa: E402
-from rules.bkcamp.shared import build_ndland, build_agate  # noqa: E402
-from rules.denwait import build_denwait  # noqa: E402
-from rules.bkcamp.gobasis import build_gobasis  # noqa: E402
-from rules.bkcamp.shared import BC_DEP_LIFE, BC_DEP_SUP  # noqa: E402
-from rules.micro import fix_micro_inputs  # noqa: E402
-from rules.leave import build_leave  # noqa: E402
-from rules.focus import build_focus  # noqa: E402
+from rules.bkill import build_bkill_propose, build_bkill_tick
+from rules.choam import build_choam_tick
+from rules.council import build_council_tick, build_council_observer
+from rules.councilpledge import build_pledge_cmd
+from rules.peacepledge import build_peace_activate, build_peace_cmd, build_peace_hold
+from rules.councilspk import build_council_speaker_observer
+from rules.victory import build_victory_tick
+from rules.bkcamp import build_bk_campaign
+from rules.bkcamp.shared import BC_DEP_LIFE, BC_DEP_SUP, build_agate, build_ndland
+from rules.denwait import build_denwait
+from rules.bkcamp.gobasis import build_gobasis
+from rules.micro import fix_micro_inputs
+from rules.leave import build_leave
+from rules.focus import build_focus
 from rules.opsbrain import build_ops, build_ops_buy, build_agent_steer, build_assassin_rows
 from rules.drain import build_drain
 from rules.sqlaw import build_sqr
@@ -115,24 +124,30 @@ from rules.solcarry import build_sol_recruit, build_sol_balance, build_sol_buy
 from rules.econ import build_econ_score, build_bres, build_demo_gate, build_goal_smooth
 from rules.pcdump import build_pcdump
 from rules.ride import build_wplan, build_wride, build_ride_tick
-from rules.ops import *  # noqa: F401,F403
-from rules.fopen import *  # noqa: F401,F403
-from rules.isai import *  # noqa: F401,F403
+from rules.ops import build_ops_block, build_ops_gate
+from rules.fopen import build_fopen
+from rules.isai import build_isai_guard
 from rules.vgate import gate_tick
-from rules.dmz import *  # noqa: F401,F403
+from rules.dmz import build_dmz, build_dmzin, build_dmzv, build_encl, build_pguard
 from rules.vheg import build_vheg, build_stake
-from rules.claim import *  # noqa: F401,F403
-from rules.strike import *  # noqa: F401,F403
-from rules.sweep import *  # noqa: F401,F403
-from rules.army import *  # noqa: F401,F403
-from rules.doctrine import build_doctrine  # noqa: E402
-from rules.research import build_research_steer  # noqa: E402
-from rules.siegespend import build_siege_choam  # noqa: E402
-from rules.trade import build_spice_hold  # noqa: E402
-from rules.questhold import build_quest_hold  # noqa: E402
-from rules.taxprobe import build_tax_settle  # noqa: E402
+from rules.claim import build_fclaim
+from rules.strike import build_strike, build_striking, strike_skip
+from rules.sweep import install_sweep, sweep_stub
+from rules.army import (
+    build_buy_log, build_cp_defense, build_cp_need, build_cp_overflow,
+    build_defense_truce, build_mp_gate, build_peace_targets, build_treason_action,
+)
+from rules.doctrine import build_doctrine
+from rules.research import build_research_steer
+from rules.siegespend import build_siege_choam
+from rules.questhold import build_quest_hold
+from rules.taxprobe import build_tax_settle
 from rules.oppress import build_oppress
-from rules.orders import *  # noqa: F401,F403
+from rules.orders import (
+    build_empty_resupply, build_noslot_resupply, build_order_keep,
+    build_siege_keep, build_stop_stamps, build_take_keep,
+    build_term_cancel, build_term_probe, fix_shuttle_null,
+)
 from rules.defkeep import build_defense_keep
 from rules.cfire import build_cfire, build_cfdec, build_cfocc, build_cfspare
 from rules.occhold import build_occhold
@@ -507,7 +522,29 @@ def _install(cx, helpers, new_ids):
     bkcamp = build_bk_campaign(cx, helpers, pw, bkfree, new_ids)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
     new_ids.add(bkcamp)
     new_ids.update({bkill, victory, bkprop, pdec})
-    chain = build_chain(cx, [intel, tasks, openobs, ride, memory, wormflee, wormrel, *build_worm_test(cx, helpers, new_ids), *build_op_test(cx, helpers, new_ids), *build_goals(cx, helpers, new_ids), ptick, ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact, *trtick, bmarket, pdec, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops, drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker, sact, sfire, cobs_flush, sweep])
+    # Play order per faction tick (wrapped by gate_tick below so VANILLA_FACTIONS skip the whole chain).
+    # Build order matters too: register executors above before build_goals reads them inline here;
+    # lifted vsupd / screened rlenws build before plain vsup / rlen (campaign_probe keeps the last frame);
+    # late redirects (wind_fallback, observers, resupply guards) and install_sweep's stub swap run after.
+    chain = build_chain(cx, [
+        # 1. Intel, task claims, opening snapshot, worm/route state, danger memory, worm holds (ahead of selection)
+        intel, tasks, openobs, ride, memory, wormflee, wormrel,
+        # 2. Inline test harnesses and goal/command selection (build_goals reads registered executors above)
+        *build_worm_test(cx, helpers, new_ids),
+        *build_op_test(cx, helpers, new_ids),
+        *build_goals(cx, helpers, new_ids),
+        # 3. Diplomacy, economy, victory, and pair-decision producers (trtick reconciles commands ahead of autonomous trading)
+        ptick, ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact,
+        *trtick, bmarket,
+        # 4. Pair decisions (one diplomatic decision per pair, after every producer above)
+        pdec,
+        # 5. Strategic posture, campaigns, combat picks, and economy cleanup (akeep before raid; hunt/raid claim armies)
+        bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops,
+        # 6. Order maintenance, engagement, and movement (strike before focus; strand after hunt/raid)
+        drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker,
+        # 7. Diagnostics, combat observer flush, and map sweep at the end (stub here; install_sweep swaps in the real sweep last)
+        sact, sfire, cobs_flush, sweep,
+    ])
     tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
     new_ids.update({bunker, drain, astall, rsguard, leash, opzone, pcdump, ride, sdrop, dmz, pguard, sact, sfire, focus, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spact, spos,
                     memory, intel, ops, tick})

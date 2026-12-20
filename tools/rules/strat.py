@@ -36,7 +36,6 @@ from rules.intel import _rec_get, _rec_of, _seen_map
 from rules.bkcamp.shared import _arrive_gate
 from rules.bkcamp.vstrike import vs_yield
 from rules.pressready import _camp_holds, _press_reach, _launch_ready, _army_ready  # noqa: F401  raid.py imports some via strat
-from rules.stratlevers import strat_levers  # noqa: F401  behave.py imports it via strat
 
 POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # index RECOVER_POST = recover
 
