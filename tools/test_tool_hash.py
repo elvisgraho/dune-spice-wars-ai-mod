@@ -86,7 +86,8 @@ class _Sandbox:
         # Stub builder deliberately returns identical bytes every time to prove invalidation relies on tool_hash,
         # not on offline output byte comparison.
         def stub_build(todo, patch_ids, wormtest=None, campaign_target=None, optest=None, roleplay=None):
-            return {name: (b'patched-' + name.encode(), {'ai-log': {'ok': True}}) for name in todo}
+            return {name: (b'patched-' + name.encode(), {'ai-log': {'ok': True, 'crumbs': ['rules/doctrine.py:1']}})
+                    for name in todo}
 
         self.stack.enter_context(patch.object(mod, 'MOD', self.mod_dir))
         self.stack.enter_context(patch.object(mod, 'GAME', self.game))
@@ -244,7 +245,6 @@ class ToolHashInvalidationTests(unittest.TestCase):
             state, ids = {}, list(mod.TESTBED_BOOT_PATCHES)
             mod.patch_boots(state, ids)
             mod.save_state(state)
-            _write(sb.work / 'crumbs.json', '["rules/doctrine.py:1"]\n')
 
             def run_log(tag):
                 payload = json.dumps({'e': 'dmode', 'g': 10, 't': 10, 'f': 'Atreides', 'm': 1, 'tag': tag})

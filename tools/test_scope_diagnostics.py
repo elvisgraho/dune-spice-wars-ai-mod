@@ -1,5 +1,9 @@
-"""Step 5 diagnostics scoping tests: context-scoped helpers (`5a`) and no stale `commands.DACT`."""
+"""Step 5 diagnostics scoping tests: context-scoped helpers (`5a`) and build-bound source maps (`5b`)."""
 import ast
+import contextlib
+import io
+import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -13,6 +17,10 @@ if str(_TOOLS) not in sys.path:
     sys.path.insert(0, str(_TOOLS))
 
 from inject import FB  # noqa: E402
+import logarchive  # noqa: E402
+import logdata  # noqa: E402
+import mod  # noqa: E402
+from test_tool_hash import _Sandbox, _log_args, _write  # noqa: E402
 
 _HAS_CDB = (_ROOT / 'work' / 'data.original.cdb').is_file()
 _HAS_PROBE = _HAS_CDB and (_ROOT / 'backup' / 'hlboot.dat').is_file()
@@ -194,14 +202,9 @@ class _FakeMoveCx:
 
 class ContextHelpersScopeTests(unittest.TestCase):
     def _run_install(self, cx, helpers, fake_install):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / 'work').mkdir()
-            fake_behave_file = root / 'tools' / 'behave.py'
-            with patch.object(behave, '__file__', str(fake_behave_file)), \
-                    patch.object(behave, 'TRAP_LOG', False), \
-                    patch.object(behave, '_install', side_effect=fake_install):
-                return behave.install(cx, helpers, set())
+        with patch.object(behave, 'TRAP_LOG', False), \
+                patch.object(behave, '_install', side_effect=fake_install):
+            return behave.install(cx, helpers, set())
 
     def test_commands_module_has_no_dact_global(self):
         self.assertFalse(hasattr(commands, 'DACT'))
@@ -251,17 +254,12 @@ class ContextHelpersScopeTests(unittest.TestCase):
         for has_prior, prior in ((False, None), (True, {'keep': 1}), (True, None)):
             with self.subTest(has_prior=has_prior, prior=prior):
                 cx = SimpleNamespace(helpers=prior) if has_prior else SimpleNamespace()
-                with tempfile.TemporaryDirectory() as tmp:
-                    root = Path(tmp)
-                    (root / 'work').mkdir()
-                    fake_behave_file = root / 'tools' / 'behave.py'
-                    with patch.object(behave, '__file__', str(fake_behave_file)), \
-                            patch.object(behave, 'TRAP_LOG', True), \
-                            patch.object(behave, 'build_traplog', return_value=42), \
-                            patch.object(behave, 'make_trap_hook', return_value=lambda *a: None), \
-                            patch.object(behave, '_install', side_effect=boom):
-                        with self.assertRaisesRegex(RuntimeError, 'injected _install failure'):
-                            behave.install(cx, {'log': 7}, set())
+                with patch.object(behave, 'TRAP_LOG', True), \
+                        patch.object(behave, 'build_traplog', return_value=42), \
+                        patch.object(behave, 'make_trap_hook', return_value=lambda *a: None), \
+                        patch.object(behave, '_install', side_effect=boom):
+                    with self.assertRaisesRegex(RuntimeError, 'injected _install failure'):
+                        behave.install(cx, {'log': 7}, set())
                 self.assertIsNone(FB.trap_hook)
                 if has_prior:
                     self.assertTrue(hasattr(cx, 'helpers'))
@@ -358,6 +356,214 @@ class CommandLoggingTests(unittest.TestCase):
                 self.assertLess(do_idx, jne_idx)
                 self.assertLess(jne_idx, ourmv_idx)
                 self.assertLess(ourmv_idx, label_idx)
+
+
+class BuildBoundCrumbsTests(unittest.TestCase):
+    def test_install_returns_crumbs_copy_and_never_writes_work_crumbs_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            work = root / 'work'
+            work.mkdir()
+            fake_behave_file = root / 'tools' / 'behave.py'
+
+            def build_a(_cx, _helpers, _new_ids):
+                behave.CRUMBS.extend(['hunt.py:10', 'strat.py:20'])
+                return {'ok': 1}, 100
+
+            def build_b_fails(_cx, _helpers, _new_ids):
+                behave.CRUMBS.extend(['broken.py:99'])
+                raise RuntimeError('build B failed')
+
+            with patch.object(behave, '__file__', str(fake_behave_file)), \
+                    patch.object(behave, 'TRAP_LOG', False):
+                with patch.object(behave, '_install', side_effect=build_a):
+                    rep_a, tick_a = behave.install(SimpleNamespace(), {'log': 1}, set())
+                self.assertEqual(tick_a, 100)
+                self.assertEqual(rep_a['crumbs'], ['hunt.py:10', 'strat.py:20'])
+                self.assertFalse((work / 'crumbs.json').exists())
+
+                # Subsequent failed offline build mutates CRUMBS but must not touch rep_a or write work/crumbs.json.
+                with patch.object(behave, '_install', side_effect=build_b_fails):
+                    with self.assertRaisesRegex(RuntimeError, 'build B failed'):
+                        behave.install(SimpleNamespace(), {'log': 2}, set())
+                self.assertEqual(rep_a['crumbs'], ['hunt.py:10', 'strat.py:20'])
+                self.assertFalse((work / 'crumbs.json').exists())
+                self.assertEqual(list(work.glob('crumbs*.tmp')), [])
+
+    def test_install_a_offline_b_failed_build_and_single_boot_rebuild_isolation(self):
+        schema_a = {'rfail': [{'fields': {'f': 'str', 'r': 'str', 'at': 'int'}, 'exact': True, 'src': 'a.py:1'}]}
+        crumbs_a = ['build_a.py:11']
+        crumbs_b = ['build_b.py:99']
+
+        with tempfile.TemporaryDirectory() as tmp, _Sandbox(tmp) as sb:
+            state, ids = {}, list(mod.TESTBED_BOOT_PATCHES)
+            current_build = {'tag': b'A', 'crumbs': crumbs_a, 'schema': schema_a, 'fail': False}
+
+            def dynamic_build(todo, patch_ids, wormtest=None, campaign_target=None, optest=None, roleplay=None):
+                if current_build['fail']:
+                    raise RuntimeError('simulated build failure')
+                return {
+                    name: (
+                        b'patched-' + current_build['tag'] + b'-' + name.encode(),
+                        {'ai-log': {'ok': True, 'log_schema': current_build['schema'],
+                                    'crumbs': list(current_build['crumbs'])}},
+                    )
+                    for name in todo
+                }
+
+            sb.built.side_effect = dynamic_build
+
+            def run_rfail_log(g_clock):
+                line = f'AIMOD {{e : rfail, f : Atreides, r : hunt, at : 0, g : {g_clock}, t : {g_clock}}}\n'
+                log_path = _write(sb.game / 'game.log', line)
+                newest_boot = max((sb.game / n).stat().st_mtime_ns for n in mod.BOOTS)
+                os.utime(log_path, ns=(newest_boot + 1_000_000_000, newest_boot + 1_000_000_000))
+                _, report = mod.cmd_log(_log_args())
+                archived = Path(report['archive'])
+                rfail_findings = [f for f in report['findings'] if f['kind'] == 'rfail']
+                return report, archived, rfail_findings
+
+            # 1. Install build A: crumbs popped from printable report and stored on both boot records.
+            out_buf = io.StringIO()
+            with contextlib.redirect_stdout(out_buf):
+                mod.patch_boots(state, ids)
+            printed = out_buf.getvalue()
+            self.assertNotIn('build_a.py:11', printed)
+            self.assertNotIn("'crumbs'", printed)
+            self.assertNotIn("'log_schema'", printed)
+            for name in mod.BOOTS:
+                self.assertEqual(state['boot'][name]['crumbs'], crumbs_a)
+                self.assertEqual(state['boot'][name]['log_schema'], schema_a)
+            self.assertFalse((sb.work / 'crumbs.json').exists())
+
+            report, archived, findings = run_rfail_log(10)
+            self.assertTrue(report['source_map_available'])
+            self.assertEqual(logarchive.source_map(archived), crumbs_a)
+            self.assertEqual(logarchive.log_schema(archived), schema_a)
+            self.assertEqual(findings[0]['message'], 'hunt: build_a.py:11')
+
+            # 2. Offline build B (via behave.install) + even a stray work/crumbs.json cannot hijack A's logs.
+            with patch.object(behave, 'TRAP_LOG', False), \
+                    patch.object(behave, '_install', side_effect=lambda *_a: (behave.CRUMBS.extend(crumbs_b) or {'ok': 1}, 1)):
+                offline_rep, _ = behave.install(SimpleNamespace(), {'log': 1}, set())
+            self.assertEqual(offline_rep['crumbs'], crumbs_b)
+            self.assertFalse((sb.work / 'crumbs.json').exists())
+            _write(sb.work / 'crumbs.json', json.dumps(crumbs_b))  # stray file on disk must be ignored
+
+            report, archived, findings = run_rfail_log(20)
+            self.assertTrue(report['source_map_available'])
+            self.assertEqual(logarchive.source_map(archived), crumbs_a)
+            self.assertEqual(findings[0]['message'], 'hunt: build_a.py:11')
+
+            # 3. A failed build_boots leaves installed state and A's source map untouched.
+            first, second = mod.BOOTS
+            _write(sb.game / first, b'vanilla ' + first.encode())
+            current_build['fail'] = True
+            with self.assertRaisesRegex(RuntimeError, 'simulated build failure'):
+                mod.patch_boots(state, ids)
+            self.assertEqual(state['boot'][first]['crumbs'], crumbs_a)
+            self.assertEqual(state['boot'][second]['crumbs'], crumbs_a)
+            # Restore first boot's patched bytes from build A to verify A's state stayed intact.
+            _write(sb.game / first, b'patched-A-' + first.encode())
+            report, archived, findings = run_rfail_log(30)
+            self.assertTrue(report['source_map_available'])
+            self.assertEqual(findings[0]['message'], 'hunt: build_a.py:11')
+
+            # 4. Rebuilding ONLY one boot with build B's crumbs creates a conflict -> unknown source map (never B!).
+            current_build.update(tag=b'B', crumbs=crumbs_b, fail=False)
+            _write(sb.game / first, b'vanilla ' + first.encode())
+            mod.patch_boots(state, ids)
+            self.assertEqual(sb.last_todo(), [first])
+            self.assertEqual(state['boot'][first]['crumbs'], crumbs_b)
+            self.assertEqual(state['boot'][second]['crumbs'], crumbs_a)
+
+            report, archived, findings = run_rfail_log(40)
+            self.assertFalse(report['source_map_available'])
+            self.assertIsNone(logarchive.source_map(archived))
+            self.assertNotIn('build_b.py:99', findings[0]['message'])
+            self.assertNotIn('build_a.py:11', findings[0]['message'])
+            self.assertIn('step 0', findings[0]['message'])
+
+            # 5. Once the second boot is also rebuilt with build B so both agree, build B's locations apply.
+            _write(sb.game / second, b'vanilla ' + second.encode())
+            mod.patch_boots(state, ids)
+            self.assertEqual(sb.last_todo(), [second])
+            report, archived, findings = run_rfail_log(50)
+            self.assertTrue(report['source_map_available'])
+            self.assertEqual(logarchive.source_map(archived), crumbs_b)
+            self.assertEqual(findings[0]['message'], 'hunt: build_b.py:99')
+
+            # 6. Source drift for build C without rebuilding both boots revokes trust (even if only one boot updates).
+            _write(sb.mod_dir / 'tools' / 'rules' / 'doctrine.py', 'RULE_V = 99\n')
+            report, archived, findings = run_rfail_log(60)
+            self.assertFalse(report['source_map_available'])
+            self.assertIsNone(logarchive.source_map(archived))
+            self.assertIn('step 0', findings[0]['message'])
+            # Simulate a partial state where only the first boot carries the new tool hash and crumbs.
+            state['boot'][first]['tool'] = mod.tool_hash()
+            state['boot'][first]['crumbs'] = ['build_c.py:77']
+            mod.save_state(state)
+            report, archived, findings = run_rfail_log(70)
+            self.assertFalse(report['source_map_available'])
+            self.assertIsNone(logarchive.source_map(archived))
+            self.assertNotIn('build_c.py:77', findings[0]['message'])
+            self.assertIn('step 0', findings[0]['message'])
+
+    def test_legacy_boot_records_leave_source_map_unknown_while_preserving_verified_schema(self):
+        schema = {'rfail': [{'fields': {'f': 'str', 'r': 'str', 'at': 'int'}, 'exact': True, 'src': 'legacy.py:1'}]}
+
+        with tempfile.TemporaryDirectory() as tmp, _Sandbox(tmp) as sb:
+            state, ids = {}, list(mod.TESTBED_BOOT_PATCHES)
+            sb.built.side_effect = lambda todo, *_a, **_kw: {
+                name: (b'patched-' + name.encode(), {'ai-log': {'ok': True, 'log_schema': schema}})
+                for name in todo
+            }
+            mod.patch_boots(state, ids)
+            # Strip 'crumbs' completely to simulate pre-5b state.json records, and plant a stray work/crumbs.json.
+            for rec in state['boot'].values():
+                rec.pop('crumbs', None)
+            mod.save_state(state)
+            _write(sb.work / 'crumbs.json', '["unverified.py:55"]\n')
+
+            log_path = _write(sb.game / 'game.log',
+                              'AIMOD {e : rfail, f : Atreides, r : hunt, at : 0, g : 15, t : 15}\n')
+            newest_boot = max((sb.game / n).stat().st_mtime_ns for n in mod.BOOTS)
+            os.utime(log_path, ns=(newest_boot + 1_000_000_000, newest_boot + 1_000_000_000))
+
+            _, report = mod.cmd_log(_log_args())
+            archived = Path(report['archive'])
+            self.assertFalse(report['source_map_available'])
+            self.assertIsNone(logarchive.source_map(archived))
+            self.assertEqual(logarchive.log_schema(archived), schema)
+            _, loaded_schema = logdata.load_prepared(archived)
+            self.assertEqual(loaded_schema, schema)
+            rfail = [f for f in report['findings'] if f['kind'] == 'rfail'][0]
+            self.assertIn('step 0', rfail['message'])
+            self.assertNotIn('unverified.py:55', rfail['message'])
+
+    def test_existing_verified_archives_keep_frozen_source_map_and_schema(self):
+        schema = {'rfail': [{'fields': {'f': 'str', 'r': 'str', 'at': 'int'}, 'exact': True, 'src': 'arch.py:1'}]}
+        raw = b'AIMOD {e : rfail, f : Atreides, r : hunt, at : 0, g : 25, t : 25}\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            # Pre-5b archive shape: top-level crumbs + source_map_matches_build, installed_boots without per-boot crumbs.
+            archived = logarchive.archive(raw, Path(tmp), {
+                'installed_boots': {
+                    'hlboot.dat': {'log_schema': schema},
+                    'hlbootdx.dat': {'log_schema': schema},
+                },
+                'crumbs': ['archived_rule.py:42'],
+                'source_map_matches_build': True,
+            })
+            self.assertEqual(logarchive.source_map(archived), ['archived_rule.py:42'])
+            self.assertEqual(logarchive.log_schema(archived), schema)
+            _, loaded_schema = logdata.load_prepared(archived)
+            self.assertEqual(loaded_schema, schema)
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                _, report = mod.cmd_log(_log_args(file=str(archived)))
+            self.assertTrue(report['source_map_available'])
+            rfail = [f for f in report['findings'] if f['kind'] == 'rfail'][0]
+            self.assertEqual(rfail['message'], 'hunt: archived_rule.py:42')
 
 
 @unittest.skipUnless(_HAS_PROBE, 'requires work/data.original.cdb and backup/hlboot.dat')

@@ -617,13 +617,16 @@ def patch_boots(state, patch_ids, wormtest=None, campaign_target=None, switches=
                 f.flush()
                 os.fsync(f.fileno())
             staged[name] = tmp
-            schema = report.get('ai-log', {}).pop('log_schema', None)  # docs/LOG-CONTRACT.md: archived with each log
+            ai_report = report.get('ai-log')
+            schema = ai_report.pop('log_schema', None) if isinstance(ai_report, dict) else None  # docs/LOG-CONTRACT.md: archived with each log
+            crumbs = ai_report.pop('crumbs', None) if isinstance(ai_report, dict) else None  # rules/crumbs.py: archived with each log
             reports[name] = report
             recs[name] = {'patches': patch_ids, 'patched': hashlib.sha256(out).hexdigest(), 'tool': tool,
                           'wormTest': wormtest, 'campaignTarget': campaign_target, 'opTest': optest,
                           'roleplay': roleplay,
                           'switches': switches or {},
-                          'log_schema': schema}
+                          'log_schema': schema,
+                          'crumbs': crumbs}
         if staged:
             require_game_closed()  # `testbed on` builds for minutes; a Steam launch could have started meanwhile
             state['pending'] = list(staged)
@@ -916,6 +919,33 @@ def health(path, text=None):
     return f'HEALTH: {errors} game exceptions ({ours} through injected code: {verdict}). {top}' + trap_s
 
 
+def _installed_crumbs(installed):
+    """Source-location map agreed on by every installed boot record; None when missing, invalid, or conflicting."""
+    if set(installed) != set(BOOTS):
+        return None
+    maps, configs = [], []
+    for name in BOOTS:
+        rec = installed.get(name)
+        if not isinstance(rec, dict):
+            return None
+        cmap = rec.get('crumbs')
+        if not isinstance(cmap, list) or not all(isinstance(line, str) for line in cmap):
+            return None
+        maps.append(cmap)
+        configs.append((
+            rec.get('tool'),
+            tuple(rec.get('patches') or ()),
+            json.dumps(rec.get('wormTest'), sort_keys=True),
+            rec.get('campaignTarget'),
+            json.dumps(rec.get('opTest'), sort_keys=True),
+            json.dumps(rec.get('roleplay'), sort_keys=True),
+            json.dumps(rec.get('switches') or {}, sort_keys=True),
+        ))
+    if any(cfg != configs[0] for cfg in configs[1:]) or any(m != maps[0] for m in maps[1:]):
+        return None
+    return list(maps[0])
+
+
 def cmd_log(args):
     import aireport
     import logarchive
@@ -939,12 +969,12 @@ def cmd_log(args):
     if not args.file and 'AIMOD {' in text:
         installed = load_state().get('boot', {})
         tools_match = (set(installed) == set(BOOTS)
+                       and all(isinstance(installed[name], dict) for name in BOOTS)
                        and {record.get('tool') for record in installed.values()} == {tool_hash()})
-        boots_match = tools_match and all(sha256(GAME / name) == installed[name]['patched'] for name in BOOTS)
+        boots_match = tools_match and all(sha256(GAME / name) == installed[name].get('patched') for name in BOOTS)
         log_is_newer = boots_match and src.stat().st_mtime_ns >= max((GAME / name).stat().st_mtime_ns for name in BOOTS)
         tools_match = bool(tools_match and boots_match and log_is_newer)
-        if tools_match and (WORK / 'crumbs.json').exists():
-            crumbs = json.loads((WORK / 'crumbs.json').read_text(encoding='utf-8'))
+        crumbs = _installed_crumbs(installed) if tools_match else None
         memory = GAME / 'game.memory.json'  # match.ps1's D4X.exe memory samples; only the match that wrote this log counts
         samples = (json.loads(memory.read_text(encoding='utf-8-sig'))  # PowerShell 5.1 writes a BOM
                    if memory.exists() and memory.stat().st_mtime >= src.stat().st_mtime - 120 else None)

@@ -5,7 +5,7 @@ from aware import B  # noqa: F401
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 
 
-CRUMBS = []        # step id -> 'module.py:line' (_crumb_begin), reset per build, written to work/crumbs.json
+CRUMBS = []        # step id -> 'module.py:line' (_crumb_begin), reset per build, returned in the build report
 CRUMB_LOG_T = 30   # s: `rfail` at most this often per rule and faction
 
 

@@ -168,25 +168,15 @@ def install(cx, helpers, new_ids):
     prev_helpers = cx.helpers if had_helpers else None
     cx.helpers = helpers  # rules/commands.py and rules/bkstate.py read this build's helpers from the context
     try:
-        return _install(cx, helpers, new_ids)
+        report, tick = _install(cx, helpers, new_ids)
+        report['crumbs'] = list(CRUMBS)
+        return report, tick
     finally:
         if had_helpers:
             cx.helpers = prev_helpers
         elif hasattr(cx, 'helpers'):
             delattr(cx, 'helpers')
         FB.trap_hook = None
-        import json
-        from pathlib import Path
-        import os
-        out = Path(__file__).resolve().parents[1] / 'work' / 'crumbs.json'
-        # `rfail` at -> source line (tools/aireport.py). Both boot files build the same table, in parallel processes
-        # (mod.patch_boots): write a private temp file and swap it in; a swap blocked by the other writer is fine
-        tmp = out.with_name(f'crumbs.{os.getpid()}.tmp')
-        tmp.write_text(json.dumps(CRUMBS), encoding='utf-8')
-        try:
-            os.replace(tmp, out)
-        except OSError:
-            tmp.unlink(missing_ok=True)
 
 
 def _install(cx, helpers, new_ids):
