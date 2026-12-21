@@ -59,15 +59,15 @@ CH_BASE_SAVE_T = 2700  # s (Day 90): pause voluntary `stake` buying while countA
 CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
 CH_STAKE_FLOOR = 1000  # min (sol - sres - lot_cost) kept after voluntary `stake` buy (prevents draining into solgate)
 CH_ARMY_SURPLUS = 2000  # extra Solari cushion above full CP refill + wr + CH_STAKE_FLOOR + lot to bypass Manpower-stalled `why=army`
-CH_STAKE_SURPLUS_SOL = 6000  # min (free - wr) Solari for late-game cash-flooded stake scaling (ceiling + line-2 stepping)
+CH_STAKE_SURPLUS_SOL = 3500  # min (free - wr) Solari for late-game cash-flooded stake scaling (ceiling + line-2 stepping)
 CH_STAKE_SURPLUS_NET = 50    # min Solari net/day to raise voluntary `stake` price ceiling above CH_STAKE_PX
 CH_STAKE_SURPLUS_PX = 380    # raised voluntary `stake` price ceiling when cash-flooded (below CH_ROUTE_PX 450)
 CH_LINE_2 = 0.30       # second CHOAM bonus threshold (CMarket_Bonus_2: +15% army power, +200 max Influence)
 CH_BLOCK_D = 55.0      # days: max chfin of a CHOAM-route target to enter incremental `block` mode
 CH_BLOCK_FEAS = 0.35   # min fraction of full CH_BLOCK_COST (`chblc`) that free + max(0, net) * dl must fund to enter `block`
-CH_BLOCK_WARCHEST = 8000  # Solari: free warchest bypassing CH_BLOCK_FEAS against an active CHOAM leader (also needs >= CH_BLOCK_MIN_LOTS)
+CH_BLOCK_WARCHEST = 4000  # Solari: free warchest bypassing CH_BLOCK_FEAS against an active CHOAM leader (also needs >= CH_BLOCK_MIN_LOTS)
 CH_BLOCK_IMMINENT_D = 25  # days: leader finish horizon below which bcap >= leader's actual shares-to-50% cost also enters `block`
-CH_BLOCK_MIN_LOTS = 5     # min full CH_BUY_LOT lots affordable immediately in `free` for warchest / imminent `block` bypasses
+CH_BLOCK_MIN_LOTS = 2     # min full CH_BUY_LOT lots affordable immediately in `free` for warchest / imminent `block` bypasses
 CH_BLOCK_WAR_BP = 2000  # basis points (20%): own CHOAM share below which level-2 base-kill skips `block` when cash is tight
 CH_BLOCK_WAR_SOL = 1600  # Solari: min cash for incremental `block` during level-2 base-kill when own share < CH_BLOCK_WAR_BP
 CH_GROW_BP = 2500      # basis points (25%): share threshold above which money-limited dm accounts for Solari economy growth
@@ -215,10 +215,10 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('Mul', dst=bpx, a=bpx, b=qb)  # one lot's average price per share (per-lot gate, not full-block lump sum)
     fb.op('JSGt', a=bpx, b=b.const('f64', CH_BLOCK_PX), offset=nbk)
     # Feasibility gate: skip `block` mode unless (1) free cash + positive net income over `dl` days funds >= CH_BLOCK_FEAS
-    # (35%) of 99-day CH_BLOCK_COST (`chblc`), OR (2) warchest immediate denial (`free >= CH_BLOCK_WARCHEST` and >= 5 full lots),
-    # OR (3) imminent leader (`dl < CH_BLOCK_IMMINENT_D`), >= 5 full lots in `free`, and `bcap` covers the leader's actual
+    # (35%) of 99-day CH_BLOCK_COST (`chblc`), OR (2) warchest immediate denial (`free >= CH_BLOCK_WARCHEST` and >= CH_BLOCK_MIN_LOTS full lots),
+    # OR (3) imminent leader (`dl < CH_BLOCK_IMMINENT_D`), >= CH_BLOCK_MIN_LOTS full lots in `free`, and `bcap` covers the leader's actual
     # remaining shares-to-50% cost (prevents 99-day dilution from locking out rich defenders as `dl -> 0`).
-    blc, bcap, binc, b5l, ldc = (fb.reg(f64) for _ in range(5))
+    blc, bcap, binc, bml, ldc = (fb.reg(f64) for _ in range(5))
     bf_ok, bf_nn = _uid('chbf'), _uid('chbn')
     _map_val(fb, b, cx, _global_map(fb, b, cx, CH_BLOCK_COST), ldr, bf_ok, dst=blc)
     fb.op('JSLte', a=blc, b=zero, offset=bf_ok)
@@ -230,8 +230,8 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.label(bf_nn)
     fb.op('Mul', dst=blc, a=blc, b=_ratio(fb, b, CH_BLOCK_FEAS))
     fb.op('JSGte', a=bcap, b=blc, offset=bf_ok)
-    fb.op('Mul', dst=b5l, a=bpx, b=b.const('f64', CH_BLOCK_MIN_LOTS * CH_BUY_LOT))
-    fb.op('JSLt', a=free, b=b5l, offset=nbk)
+    fb.op('Mul', dst=bml, a=bpx, b=b.const('f64', CH_BLOCK_MIN_LOTS * CH_BUY_LOT))
+    fb.op('JSLt', a=free, b=bml, offset=nbk)
     fb.op('JSGte', a=free, b=b.const('f64', CH_BLOCK_WARCHEST), offset=bf_ok)
     fb.op('JSGte', a=dl, b=b.const('f64', CH_BLOCK_IMMINENT_D), offset=nbk)
     ldn = bonus_shortfall(fb, b, cx, b.call('ent.Faction.getResource', ldr, b.const('i32', RES_SHARE)), tot, *WIN_FRAC)

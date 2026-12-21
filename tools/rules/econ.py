@@ -47,7 +47,7 @@ DC_BONUS = 35       # score bonus for DataCenter while t >= DC_MIN_T & net Intel
 FACTION_BUILD = ('Main_Bazaar', 'Main_Temple', 'Main_CouncilChamber', 'Main_InterrogationCenter',
                  'Main_BlackMarketBranch', 'OppressionHeadquarter', 'MaintenanceCenter',
                  'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks', 'Main_ChoamBranch',
-                 'Main_IntelAgency', 'Main_Monument', 'InvestmentOffice', 'PropagandaOffice', 'SpiceSilos')
+                 'Main_IntelAgency', 'Main_Monument', 'InvestmentOffice', 'SpiceSilos')
 FACTION_W, SILO_W, MAINT_W = 15, 25, 28  # boosts: generic faction, SpiceSilos (own/adj Spice), MaintenanceCenter (cluster)
 MAINT_MIN_BLD = 2                        # MaintenanceCenter min cluster buildings
 BMB_HQS = 3         # Black Market Branch: from this many Underworld HQs
@@ -833,7 +833,6 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JAlways', offset='flog')
     fb.label('finv')
     fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('InvestmentOffice'))), b=b.const('i32', 0), offset='fqrk')
-    fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('PropagandaOffice'))), b=b.const('i32', 0), offset='fqrk')
     fb.label('fadd')
     fb.op('Add', dst=res, a=res, b=b.const('f64', FACTION_W))
     fb.label('flog')
@@ -845,7 +844,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     rv_sol, rv_pc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _res_value(fb, b, cx, 1, RES_SOLARI, rv_sol)
     _res_value(fb, b, cx, 1, RES_PLASCRETE, rv_pc)
-    emit_quirk_building_bonus(fb, b, cx, s, 1, up, ks, wz, qf, res, rv_sol, rv_pc)
+    emit_quirk_building_bonus(fb, b, cx, s, 1, up, ks, wz, qf, res, rv_sol, rv_pc, nan_lbl='nan')
     fb.op('JSLt', a=res, b=v0, offset='log')
     fb.op('JSGt', a=res, b=v0, offset='log')
     fb.op('JAlways', offset='end')

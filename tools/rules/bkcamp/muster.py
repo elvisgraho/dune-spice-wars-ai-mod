@@ -602,6 +602,10 @@ def _emit_muster(c):
     fb.op('JEq', a=ffc, b=oce, offset='ffl_d')
     fb.op('JAlways', offset='ffl')
     fb.label('ffl_d')
+    # include unaffordable candidates (`ffcm`) in `ffca` so `why=4` posts `bks.CHAIN`/`CHAIN_NEED` instead of leaving `1<<20`
+    fb.op('JSGte', a=ffcm, b=ffca, offset='ffl_cmca')
+    fb.op('Mov', dst=ffca, src=ffcm)
+    fb.label('ffl_cmca')
     fb.op('JNotNull', reg=ffv, offset='ffl_h')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 4))
     fb.op('JSLte', a=ffnp, b=zero, offset='ffl_xb')

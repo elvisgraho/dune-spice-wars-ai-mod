@@ -6,15 +6,19 @@ Reads `ent.Structure.villageTraits` (`hxbit.ArrayProxyData.array` of trait ID st
 `HardWorkers`, `WellDiggers`, `StrongNetwork`, `Plunderers`). Scores `InvestmentOffice`, Corrino `PropagandaOffice`,
 quirk-matched domain outputs, 3-domain completion, Corrino 4-same-domain upkeep consolidation, and `ProcessingPlant`.
 """
+from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 
 INV_SOL_NET_MIN = -10     # min net Solari/day for InvestmentOffice unless Solari stock >= INV_SOL_STOCK_MIN
 INV_SOL_STOCK_MIN = 200   # fallback Solari stock floor for InvestmentOffice when net Solari < INV_SOL_NET_MIN
 INV_BONUS_LO = 30         # InvestmentOffice score boost on 1 econ quirk / Spice+ing_hw / special region
 INV_BONUS_HI = 50         # InvestmentOffice score boost on >=2 econ quirks or 1-hop Corrino with >=1 econ quirk
-PROP_AUTH_NET_MIN = 2.5   # min net Authority/day before Corrino builds PropagandaOffice (-1 Auth/day upkeep)
-PROP_OCC_MIN = 2          # min occupied building slots on a 1-hop Corrino village for PropagandaOffice
+PROP_AUTH_NET_MIN = 6.0   # min net Authority/day before Corrino builds PropagandaOffice (-1 Auth/day upkeep; post-build >= 5.0/day)
+PROP_VILLAGES_MIN = 8     # min owned villages before Corrino builds PropagandaOffice (preserve Authority during expansion)
+PROP_MAX_BUILT = 2        # empire-wide cap on PropagandaOffice (caps permanent Authority drain at -2.0/day)
+PROP_OCC_MIN = 3          # min occupied building slots on a qualifying high-output village for PropagandaOffice
 PROP_BONUS = 35           # PropagandaOffice score boost on qualifying Corrino villages
+PROP_PEN = 250.0          # fallback PropagandaOffice score penalty when called without a hard-veto `nan_lbl`
 THREE_DOM_BONUS = 28      # bonus to complete the 3rd domain on SupplyChains / Versatile / IntersectingData villages
 COR_CONS2_BONUS = 14      # Corrino AdministrativeConsolidation synergy at domainCount == 2 (Economy / Statecraft)
 COR_CONS3_BONUS = 24      # Corrino AdministrativeConsolidation synergy at domainCount == 3 (completes 4-same -20% upkeep)
@@ -134,9 +138,10 @@ def emit_village_quirk_flags(fb, b, cx, s):
     return out
 
 
-def _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, done, dom_chk):
-    """Score `InvestmentOffice` (+30/+50) and Corrino `PropagandaOffice` (+35). Ineligible picks exit to `done`;
-    eligible picks add their bonus and jump to `dom_chk` to also receive Statecraft domain/consolidation synergy."""
+def _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, gkc, nref, done, dom_chk, nan_lbl=None):
+    """Score `InvestmentOffice` (+30/+50) and Corrino `PropagandaOffice` (+35 on qualifying high-output villages,
+    else hard NaN veto via `nan_lbl` / `-PROP_PEN` so permanent -1 Authority/day upkeep never starves expansion).
+    Eligible picks add their bonus and jump to `dom_chk` to also receive Statecraft domain/consolidation synergy."""
     zi, i1, i2 = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
     u = _uid('qip')
     # InvestmentOffice: sol_net >= -10 or sol >= 200; n_econ >= 1 or (Spice & has_ing_hw) or special (aiWeight >= 20)
@@ -168,33 +173,67 @@ def _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, done, dom_chk
     fb.op('Add', dst=res, a=res, b=b.const('f64', INV_BONUS_HI))
     fb.op('JAlways', offset=dom_chk)
 
-    # PropagandaOffice (Corrino-only): auth_net >= 2.5 AND (1-hop & occ >= 2 OR Spice OR PreciousMetals OR n_sol >= 1)
+    # PropagandaOffice (Corrino-only, -1.0 Auth/day permanent upkeep):
+    # Hard-veto (NaN via `nan_lbl`, else -PROP_PEN) unless ALL hold:
+    #   auth_net >= 6.0, owned villages >= 8, built PropagandaOffice < 2,
+    #   no fresh DENY/CHAIN foothold reserve, empty slot > 0, occ >= 3,
+    #   AND high-output village (1-hop ring OR n_econ >= 2 OR Spice OR PreciousMetals).
     fb.label(u + 'pr')
     fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('PropagandaOffice'))), b=zi, offset=u + 'nx')
     fb.op('JFalse', cond=is_cor, offset=done)
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)),
-          b=_ratio(fb, b, PROP_AUTH_NET_MIN), offset=done)
-    fb.op('JSGte', a=qf['n_sol'], b=i1, offset=u + 'pok')
-    fb.op('JNotEq', a=hops, b=i1, offset=u + 'pz')
+          b=b.const('f64', PROP_AUTH_NET_MIN), offset=u + 'pv')
+    pvs = b.call('ent.Faction.getVillages', fac)
+    fb.op('JNull', reg=pvs, offset=u + 'pv')
+    pvlen = b.field(pvs, 'length')
+    fb.op('JSLt', a=pvlen, b=b.const('i32', PROP_VILLAGES_MIN), offset=u + 'pv')
+    pcnt, pcur, pi = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Mov', dst=pcnt, src=zi)
+    fb.op('Mov', dst=pi, src=zi)
+    b.loop_head(u + 'pl')
+    fb.op('JSGte', a=pi, b=pvlen, offset=u + 'pld')
+    pst = b.cast(b.call('hl.types.ArrayObj.getDyn', pvs, pi), 'ent.Structure')
+    fb.op('Incr', dst=pi)
+    fb.op('JNull', reg=pst, offset=u + 'pl')
+    pup = b.field(pst, 'upgrades')
+    fb.op('JNull', reg=pup, offset=u + 'pl')
+    fb.op('Call3', dst=pcur, fun=gkc.findex.value, arg0=pup, arg1=k, arg2=nref)
+    fb.op('Add', dst=pcnt, a=pcnt, b=pcur)
+    fb.op('JAlways', offset=u + 'pl')
+    fb.label(u + 'pld')
+    fb.op('JSGte', a=pcnt, b=b.const('i32', PROP_MAX_BUILT), offset=u + 'pv')
+    bks.denial_need(fb, b, cx, fac, u + 'pnd')
+    fb.op('JAlways', offset=u + 'pv')
+    fb.label(u + 'pnd')
+    bks.chain_need(fb, b, cx, fac, u + 'pnc')
+    fb.op('JAlways', offset=u + 'pv')
+    fb.label(u + 'pnc')
+    fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset=u + 'pv')
     gos = cx.fn('ent.Structure.getOccupiedOutpostSlots')
     gnul = fb.reg(cx.code.types[gos.type.value].definition.args[1].value)
     fb.op('Null', dst=gnul)
     occ = fb.reg(cx.t('i32'))
     fb.op('Call2', dst=occ, fun=gos.findex.value, arg0=s, arg1=gnul)
-    fb.op('JSGte', a=occ, b=b.const('i32', PROP_OCC_MIN), offset=u + 'pok')
-    fb.label(u + 'pz')
-    fb.op('JNull', reg=z, offset=done)
+    fb.op('JSLt', a=occ, b=b.const('i32', PROP_OCC_MIN), offset=u + 'pv')
+    fb.op('JEq', a=hops, b=i1, offset=u + 'pok')
+    fb.op('JSGte', a=qf['n_econ'], b=i2, offset=u + 'pok')
+    fb.op('JNull', reg=z, offset=u + 'pv')
     fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', z), offset=u + 'pok')
     fb.op('JTrue', cond=b.call('ent.Zone.hasNaturalResourceOptimizedWithBuilding', z, fb.string('ProcessingPlant')),
           offset=u + 'pok')
-    fb.op('JAlways', offset=done)
+    fb.label(u + 'pv')
+    if nan_lbl is not None:
+        fb.op('JAlways', offset=nan_lbl)
+    else:
+        fb.op('Sub', dst=res, a=res, b=b.const('f64', PROP_PEN))
+        fb.op('JAlways', offset=done)
     fb.label(u + 'pok')
     fb.op('Add', dst=res, a=res, b=b.const('f64', PROP_BONUS))
     fb.op('JAlways', offset=dom_chk)
     fb.label(u + 'nx')
 
 
-def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_pc):
+def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_pc, nan_lbl=None):
     """Add village quirk-stacking, InvestmentOffice, PropagandaOffice, ProcessingPlant, 3-domain completion,
     and Corrino 4-same-domain AdministrativeConsolidation bonuses to `res` (village structures only)."""
     i32, f64 = cx.t('i32'), cx.t('f64')
@@ -244,7 +283,7 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
     fb.label(u + 'sd')
 
     # InvestmentOffice & PropagandaOffice
-    _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, done, dom_chk)
+    _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, gkc, nref, done, dom_chk, nan_lbl=nan_lbl)
 
     # WaterTraders -> +1.0 * stacks * wind * rv_sol on DewCollector
     fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('DewCollector'))), b=zi, offset=u + 'ng')

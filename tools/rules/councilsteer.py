@@ -27,6 +27,10 @@ CN_SI_MIN_SHARES = 30       # CHOAM shares at or above which SaleIncentive's -20
 CN_SI_FINE_PER_SHARE = 20   # data trait Res_SaleIncentive (TRes_OnCouncilOpening_PerTRes2_Flat): -20 Solari per CHOAMShare
 CN_SI_SOL_RATIO = 0.6       # fine >= sol * 0.6 triggers bankruptcy protection
 CN_SI_SOL_FLOOR = 400       # ... or sol - fine < 400
+CN_WR_MIN_VILS = 5          # controlled villages at or above which WaterRegulation (-1 Auth/day/village x 20d) is opposed
+CN_WR_AUP_MIN = 5.0         # net Authority/day below which any controlled village triggers WaterRegulation opposition
+CN_WR_INF_PER_VIL = 40.0    # max extra Influence willing to spend per controlled village to block WaterRegulation (2 Inf/Auth)
+CN_WR_PINCH_INF = 120.0     # extra Influence budget added when net Authority/day < CN_WR_AUP_MIN
 # CDB-derived (`resolution` + `trait` sheets, `data.effective.cdb`): bonus resolutions granting Main Base health regen
 # (`Entity_HealthRegenPerDay_Flat`) or armor (`Entity_Armor_Flat`). Only `SpacingGuildRessources` matches
 # (`Res_SpacingGuildRessources` -> `MainBase_GainTTrait: Res_SpacingGuildRessources_MainBase`: +10 armor, +5% HP/day for 600s).
@@ -724,7 +728,7 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
 def _emit_defend_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr, facs, nf,
                         r, def_ch, prev_ch, prev_mine, mine_def, opp_votes, def_votes,
                         done_lbl, act_ok, act_skip, fl_shed, r_log, ch_log,
-                        spare_si=False, best_other_def=None):
+                        spare_si=False, best_other_def=None, max_add_inf=None):
     """Shared ballot-defense engine for `emit_sale_incentive_guard` and `emit_base_regen_guard`.
     Defends `def_ch` on resolution `r` against `opp_votes + _answer(def_ch)` (+ `CN_TIE_VOTES` for `want_safe`, falling back
     to `want_min` without the tie cushion). Sheds non-objective, non-pledged ballots (`r2 != r`, `r2 != tr`, non-charters first;
@@ -781,6 +785,13 @@ def _emit_defend_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr, facs
     fb.op('JSGte', a=lim_inf, b=pb, offset=lpb)
     fb.op('Mov', dst=lim_inf, src=pb)
     fb.label(lpb)
+    if max_add_inf is not None:
+        wcap = fb.reg(f64)
+        fb.op('Add', dst=wcap, a=pb, b=max_add_inf)
+        lwc = _uid('sglw')
+        fb.op('JSLte', a=lim_inf, b=wcap, offset=lwc)
+        fb.op('Mov', dst=lim_inf, src=wcap)
+        fb.label(lwc)
     emit_pledge_cap_clamp(fb, b, cx, fac, lm, lim_inf)
     oth, max_av, sh_goal, k, m2 = (fb.reg(i32) for _ in range(5))
     r2, c2 = fb.reg(crt), fb.reg(ect)
@@ -996,6 +1007,90 @@ def emit_sale_incentive_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr
     _emit_defend_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr, facs, nf,
                         r, nch, nch, mine_no, mine_no, yv, nv,
                         end, 'noharm', 'noharm_skip', 'noharm', 'SaleIncentive', 'no')
+    fb.label(end)
+    fb.end_try(g)
+    _emit_water_regulation_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
+
+
+def _emit_water_regulation_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None):
+    """Self-harm & Authority-pinch guard for `WaterRegulation` (data trait `Res_WaterRegulation`:
+    `TRes_ProdPerVillageOwned_Flat` = -1 Authority/day per controlled village for 20 days / 600 s).
+    Match #25 C12 g7203: `WaterRegulation` passed `yes` (222 vs 63) with Corrino pledging 0 votes despite
+    holding 7 villages and low Authority production, causing a -128 Au bleed during base-kill foothold saving.
+    Triggers for any modded AI faction owning >= 1 village when controlled villages >= CN_WR_MIN_VILS (5) OR
+    net Authority/day < CN_WR_AUP_MIN (5.0).
+    1. Unconditionally zero any ballot `fac` placed on `yes`.
+    2. Actively defend `no` via `_emit_defend_ballot` (sparing `tr` and `SaleIncentive`, respecting `inf_reserve`
+       and pledge cap, with incremental Influence capped at `vlen * CN_WR_INF_PER_VIL + (CN_WR_PINCH_INF if pinched)`).
+       Row `cnact` act `wreg` / `wreg_skip` (and `noharm` when zeroing a `yes` ballot)."""
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    end = _uid('wre')
+    g = fb.try_()
+    vs = b.call('ent.Faction.getVillages', fac)
+    fb.op('JNull', reg=vs, offset=end)
+    vlen = fb.reg(i32)
+    fb.op('Mov', dst=vlen, src=b.field(vs, 'length'))
+    fb.op('JSLte', a=vlen, b=zi, offset=end)
+    aup, max_add = fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=aup, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('ToSFloat', dst=max_add, src=vlen)
+    fb.op('Mul', dst=max_add, a=max_add, b=b.const('f64', CN_WR_INF_PER_VIL))
+    pinch, go = _uid('wrp'), _uid('wrg')
+    fb.op('JSLt', a=aup, b=b.const('f64', CN_WR_AUP_MIN), offset=pinch)
+    fb.op('JSLt', a=vlen, b=b.const('i32', CN_WR_MIN_VILS), offset=end)
+    fb.op('JAlways', offset=go)
+    fb.label(pinch)
+    fb.op('Add', dst=max_add, a=max_add, b=b.const('f64', CN_WR_PINCH_INF))
+    fb.label(go)
+    crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
+    r = fb.reg(crt)
+    j = fb.reg(i32)
+    fb.op('Mov', dst=j, src=zi)
+    lp = _uid('wrl')
+    b.loop_head(lp)
+    fb.op('JSGte', a=j, b=np_, offset=end)
+    fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=r, offset=lp)
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(r, 'kind'), 'String'), fb.dyn(fb.string('WaterRegulation'))),
+          b=zi, offset=lp)
+    emit_pledge_skip(fb, b, cx, fac, lm, r, end)
+    ych, nch, mc = fb.reg(ect), fb.reg(ect), fb.reg(ect)
+    fb.op('Null', dst=ych)
+    fb.op('Null', dst=nch)
+    fkd = fb.dyn(fb.string(''))
+    _pick_choice(fb, b, cx, r, 'yes', fkd, ych)
+    _pick_choice(fb, b, cx, r, 'no', fkd, nch)
+    fb.op('JNull', reg=ych, offset=end)
+    fb.op('JNull', reg=nch, offset=end)
+    mine, mine_no = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
+    fb.op('Mov', dst=mine_no, src=zi)
+    nyes, chkno = _uid('wry'), _uid('wrn')
+    fb.op('JSLte', a=mine, b=zi, offset=chkno)
+    _first_choice(fb, b, r, fac, zi, mc, chkno)
+    _same_choice(fb, b, cx, mc, ych, nyes)
+    # Part 1: never cast votes for `yes` on WaterRegulation when it bleeds our Authority
+    b.call('logic.ai.Politics.setVotes', 0, r, ych, zi)
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(fac, 'kind')), ('act', 'noharm'), ('r', 'WaterRegulation'), ('n', mine), ('want', zi),
+             ('inf', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))), ('obj', obj),
+             ('ch', 'yes'), ('res', one)])
+    fb.op('JAlways', offset=chkno)
+    fb.label(nyes)
+    _same_choice(fb, b, cx, mc, nch, chkno)
+    fb.op('Mov', dst=mine_no, src=mine)
+    fb.label(chkno)
+    # Part 2: actively defend `no` when `yes` threatens to pass (sparing tr and SaleIncentive)
+    facs, nf = _faction_list(fb, b, st, end)
+    yv, nv = fb.reg(i32), fb.reg(i32)
+    _open_votes(fb, b, cx, r, facs, nf, ych, yv)
+    _open_votes(fb, b, cx, r, facs, nf, nch, nv)
+    _emit_defend_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr, facs, nf,
+                        r, nch, nch, mine_no, mine_no, yv, nv,
+                        end, 'wreg', 'wreg_skip', 'wreg', 'WaterRegulation', 'no',
+                        spare_si=True, max_add_inf=max_add)
     fb.label(end)
     fb.end_try(g)
 
