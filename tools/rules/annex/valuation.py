@@ -80,6 +80,20 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
         fb.op('Bool', dst=exempt, value=True)
         fb.label(lbl)
     fb.label('an_kd')
+    # Fuel-unit faction (ANNEX_GEOTHERMAL_FACS or doctrine `dfuel`): values GeothermalEnergy (+ANNEX_GEOTHERMAL)
+    geo_want = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=geo_want, value=False)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset='an_gdf')
+    fb.op('Bool', dst=geo_want, value=True)
+    fb.op('JAlways', offset='an_gd')
+    fb.label('an_gdf')
+    fb.op('JNull', reg=kd, offset='an_gd')
+    for nm in ANNEX_GEOTHERMAL_FACS:
+        lbl = _uid('gx')
+        fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(nm))), b=zi, offset=lbl)
+        fb.op('Bool', dst=geo_want, value=True)
+        fb.label(lbl)
+    fb.label('an_gd')
     nsp = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=nsp, src=b.const('i32', 1))
     nsd = fb.get(fac, 'cacheData', 'numSpiceVillages')
@@ -469,6 +483,13 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_pm_y')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_PRECIOUS))
     fb.label('an_pm_n')
+    # Energy Sources (GeothermalEnergy zone trait -> FuelCellFactory +10 FC): flat bonus for fuel-unit factions
+    fb.op('JFalse', cond=geo_want, offset='an_ge_n')
+    _has_trait(fb, b, cx, z, 'GeothermalEnergy', 'an_ge_y')
+    fb.op('JAlways', offset='an_ge_n')
+    fb.label('an_ge_y')
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_GEOTHERMAL))
+    fb.label('an_ge_n')
     # first spice village: SPICE_ANY factions lose vanilla's +100
     # ... not on the village of the leader our plan names (level >= 1): that Annex is worth its Hegemony cut, not its spice (Fremen's
     # Alifin / Tuo-Al'mah / Aegnih of Atreides, v0 100-120, were floored to ANNEX_FLOOR by these two subtractions while Authority sat at

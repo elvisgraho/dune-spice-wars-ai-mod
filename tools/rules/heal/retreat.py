@@ -16,15 +16,28 @@ from rules.heal.marchhold import _rt_march
 
 
 
+def _sdrop_active(fb, b, cx, fac, a, yes, no):
+    """Jump to `yes` when `fac` has an active friendly Supply Drop (bks.DROP_ZONES) on `a`'s zone, else to `no`."""
+    z = b.call('ent.Entity.get_zone', a)
+    fb.op('JNull', reg=z, offset=no)
+    v = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(z))
+    fb.op('JNull', reg=v, offset=no)
+    exp = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=exp, src=v)
+    fb.op('JSGt', a=exp, b=b.field(_state(fb, b, cx), 'time'), offset=yes)
+    fb.op('JAlways', offset=no)
+
+
 def _wave_near(fb, b, cx, wx, wy, wave, dist):
     """The fight at centroid (wx, wy) as the base campaign sees it. wave (f64 register) = 1 when one of our armies within
-    FLEE_R of it left with a wave of our faction's current go (map WAVE_LEFT >= GO_TIME, within DR_WAVE_T s: the
-    resupply hold's test, heal/picks.py), else 0; dist (f64) = the nearest such army's distance to the campaign base B
-    (the campaign's bound base, bkstate.camp_base), -1 when there is none or no go / base."""
+    its effective hold radius (FLEE_R, or max(FLEE_R, attackRange + 60) for an active march_member so stand-off siege
+    artillery such as deployed C_Drone stays counted) left with a wave of our faction's current go (map WAVE_LEFT >=
+    GO_TIME, within DR_WAVE_T s: the resupply hold's test, heal/picks.py), else 0; dist (f64) = the nearest such army's
+    distance to the campaign base B (the campaign's bound base, bkstate.camp_base), -1 when there is none or no go / base."""
     zero = b.const('f64', 0)
     fb.op('Mov', dst=wave, src=zero)
     fb.op('Mov', dst=dist, src=b.const('f64', -1))
-    done, head, upd = _uid('wnd'), _uid('wnl'), _uid('wnu')
+    done, head, upd, in_r, mm_y = _uid('wnd'), _uid('wnl'), _uid('wnu'), _uid('wni'), _uid('wnm')
     ld = _bk_target(fb, b, cx, 1, done)
     gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(1))
     fb.op('JNull', reg=gv, offset=done)
@@ -34,10 +47,22 @@ def _wave_near(fb, b, cx, wx, wy, wave, dist):
     now = b.field(_state(fb, b, cx), 'time')
     arr, alen = _my_armies(fb, b, 1, done)
     i = fb.reg(cx.t('i32'))
+    f_flee, f_flee2, f_pad = b.const('f64', FLEE_R), b.const('f64', FLEE_R * FLEE_R), b.const('f64', 60)
+    dx, dy, reff = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    ae = fb.reg(cx.t('ent.Entity'))
     a = _army_loop(fb, b, arr, alen, i, head, done)
-    dx, dy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _dist2(fb, b, a, wx, wy, dx, dy)
-    fb.op('JSGt', a=dx, b=b.const('f64', FLEE_R * FLEE_R), offset=head)
+    fb.op('JSLte', a=dx, b=f_flee2, offset=in_r)
+    # Stand-off siege artillery (e.g. LongCannons C_Drone_Deployed, attackRange=96 -> r_eff=156) sits past FLEE_R from
+    # the centroid: keep active march_member armies inside max(FLEE_R, attackRange + 60) so _wave_hold doesn't drop them.
+    bks.march_member(fb, b, cx, a, mm_y, head, be=be, fac=1)
+    fb.label(mm_y)
+    fb.op('Mov', dst=ae, src=a)
+    fb.op('Add', dst=reff, a=b.call('ent.Entity.get_attackRange', ae), b=f_pad)
+    fb.op('JSLte', a=reff, b=f_flee, offset=head)
+    fb.op('Mul', dst=reff, a=reff, b=reff)
+    fb.op('JSGt', a=dx, b=reff, offset=head)
+    fb.label(in_r)
     wl = bks.wave_left(fb, b, cx, a, head)
     fb.op('JSLt', a=wl, b=gt, offset=head)
     fb.op('Sub', dst=wl, a=now, b=wl)
@@ -101,8 +126,10 @@ def build_mission(cx):
     fb.label('mnm')
     _campaign_owned(fb, b, cx, 1, b.field(_state(fb, b, cx), 'time'), 'bcown', 'nobc')
     fb.label('bcown')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', 1), offset='bcyes')  # mechanical units have no supply
     sq = _supply_share(fb, b, cx, 1, 'bcyes')  # no supply tracked: owned counts
-    fb.op('JSLt', a=sq, b=_ratio(fb, b, DR_HOLD_SUP), offset='nobc')  # starving (the short loop's floor): judged by its orders
+    fb.op('JSGte', a=sq, b=_ratio(fb, b, DR_HOLD_SUP), offset='bcyes')
+    _sdrop_active(fb, b, cx, 0, 1, 'bcyes', 'nobc')  # active friendly Supply Drop refills it; else starving -> judged by orders
     fb.label('bcyes')
     fb.op('Bool', dst=res, value=True)
     fb.op('JAlways', offset='end')
@@ -292,20 +319,18 @@ def _rt_supply(rc):
     # a base-campaign army is the campaign's until its go ends (armyclaims._campaign_owned): not short here, so neither the
     # supply penalty nor the recall pulls it off the ring at full supply (Harkonnen 22908, match 152618). Dying (< LIFE_CRIT)
     # or starving (supply share < DR_HOLD_SUP, raze.py's BC_DR_SUP floor) it is judged like any other army
-    # a protected marcher (bks.march_member) is not short regardless of CLAIMED's 8 s TTL (e.g. a strc skirmish > 8 s): the
-    # sweep's life projection releases it when it starves, and only a dying one (< LIFE_CRIT) is judged here. Other
-    # base-campaign armies stay gated by `_campaign_owned` and the DR_HOLD_SUP share floor.
-    bks.march_member(fb, b, cx, a, 'sfmm', 'sf_co')
-    fb.label('sfmm')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='sfco')
-    fb.op('JAlways', offset='sfl')
+    # a protected marcher (bks.march_member) is protected regardless of CLAIMED's 8 s TTL (e.g. a strc skirmish > 8 s),
+    # but like other campaign armies it is still released to `short` when dying (< LIFE_CRIT) or starving (hasSupply and
+    # supply share < DR_HOLD_SUP with no active friendly Supply Drop on its zone) so ground units do not starve to 0 supply.
+    bks.march_member(fb, b, cx, a, 'sfown', 'sf_co')
     fb.label('sf_co')
     _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'sfown', 'sfco')
     fb.label('sfown')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='sfco')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='sfl')
     sfq = _supply_share(fb, b, cx, a, 'sfl')
-    fb.op('JSLt', a=sfq, b=_ratio(fb, b, DR_HOLD_SUP), offset='sfco')
-    fb.op('JAlways', offset='sfl')
+    fb.op('JSGte', a=sfq, b=_ratio(fb, b, DR_HOLD_SUP), offset='sfl')
+    _sdrop_active(fb, b, cx, 1, a, 'sfl', 'sfco')
     fb.label('sfco')
     fb.op('Call2', dst=ok, fun=short, arg0=1, arg1=a)
     fb.op('JFalse', cond=ok, offset='sfl')

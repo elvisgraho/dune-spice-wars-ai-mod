@@ -58,6 +58,29 @@ AG_AUTH_CAP = 120.0
 AG_AUTH_T = 1500.0
 
 
+def _land_target(fb, b, cx, st, fac, no):
+    """ent.Faction reg: active level >= 2 base-kill target, else valid remembered front (`bks.PREV_TGT`) during wave
+    recovery; jumps to `no` when neither holds."""
+    u = _uid('lkt')
+    bkl = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=bkl)
+    blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=blv, offset=u + 'pf')
+    bli = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=bli, src=blv)
+    fb.op('JSLt', a=bli, b=b.const('i32', 2), offset=u + 'pf')
+    fb.op('Mov', dst=bkl, src=_bk_target(fb, b, cx, fac, u + 'pf'))
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'pf')
+    pf_b = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=pf_b)
+    pf_hp = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=pf_hp, src=b.const('f64', 1))
+    bks.valid_prev_front(fb, b, cx, st, fac, b.field(st, 'time'), bkl, pf_b, pf_hp, no)
+    fb.label(u + 'ok')
+    return bkl
+
+
 def build_agent_steer(cx, helpers, new_ids):
     """agent-steer: Spying.checkAgentAssignments' HScoring.agentAssignments call -> wrapper: vanilla's category
     scores, then the first category of the faction's AGENT_CATS still offered (it has a free slot) scores AG_W, so
@@ -246,16 +269,11 @@ def build_agent_steer(cx, helpers, new_ids):
         fb.op('Mov', dst=top, src=fb.string(cat + '+asn'))
         fb.label(os)
     fb.label('ar_d')
-    # 4. base-kill Landsraad kit preparer (highest priority below Counter-Intel survival)
+    # 4. base-kill Landsraad kit preparer (highest priority below Counter-Intel survival;
+    # stays active across wave-recovery dips while a valid remembered front bks.PREV_TGT stands so 600-tick rerolls never wipe ILandsraad)
     bkwhy = fb.reg(cx.t('String'))
     fb.op('Mov', dst=bkwhy, src=fb.string('noslot'))
-    bkl = _bk_target(fb, b, cx, 1, 'agl')
-    bkv = _global_map(fb, b, cx, bks.PLAN_LEVEL)
-    blv = b.call('haxe.ds.ObjectMap.get', bkv, fb.dyn(1))  # our own level
-    fb.op('JNull', reg=blv, offset='agl')
-    bli = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=bli, src=blv)
-    fb.op('JSLt', a=bli, b=b.const('i32', 2), offset='agl')
+    bkl = _land_target(fb, b, cx, st, 1, 'agl')
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('ILandsraad')), offset='bkl_x')
     basg = fb.reg(gaf_r)
     fb.op('Call2', dst=basg, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tnul)
@@ -348,7 +366,7 @@ def _guild_target(fb, b, cx, kind):
     return tgt
 
 
-AG_DONORS = [('ICounterIntel', 0), ('IField', AG_AUTH_N), ('IChoam', 2), ('ISpaceGuild', 2)]   # (category, agents it keeps), first donor first
+AG_DONORS = [('ICounterIntel', 0), ('IField', AG_AUTH_LATE_N), ('IChoam', 1), ('ISpaceGuild', 1)]   # (category, agents it keeps), first donor first: keeps Field >= 1 (MGearSabotage) and Guild >= 1 (MSupplyDrop) while freeing 2nd agents for Landsraad L2
 
 
 AG_GUILD_DONORS = [('ICounterIntel', 0), ('IField', AG_AUTH_N), ('IChoam', 1), ('IField', 1)]   # donors for Spacing Guild 1 (drains excess Field > 2 and CHOAM > 1 first, then Field down to 1 so MGearSabotage stays unlocked; never takes Landsraad)
@@ -437,20 +455,16 @@ def build_agent_kick(cx, helpers, new_ids):
         fb.op('Null', dst=r_)
         flags.append(r_)
     # Atreides always wants Landsraad 2 (Cease Fire, AGENT_CATS rank 0); another faction only as the kit preparer (own plan
-    # level >= 2, base-kill target, designate.kit_preparer); non-preparer level >= 2 members still fall through to `gchk`
-    # for Spacing Guild 1 (MSupplyDrop)
+    # level >= 2 or valid remembered front bks.PREV_TGT during wave recovery, designate.kit_preparer); non-preparer level >= 2
+    # members still fall through to `gchk` for Spacing Guild 1 (MSupplyDrop)
     nat = _uid('kna')
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(fac, 'kind'), 'String'), fb.dyn(fb.string('Atreides'))),
           b=b.const('i32', 0), offset=nat)
     fb.op('JAlways', offset='lchk')
     fb.label(nat)
-    blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
-    fb.op('JNull', reg=blv, offset='end')
-    bli = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=bli, src=blv)
-    fb.op('JSLt', a=bli, b=b.const('i32', 2), offset='end')
-    bkl = _bk_target(fb, b, cx, fac, 'end')
-    kit_preparer(fb, b, cx, _state(fb, b, cx), fac, bkl, 'gchk')
+    kst = _state(fb, b, cx)
+    bkl = _land_target(fb, b, cx, kst, fac, 'end')
+    kit_preparer(fb, b, cx, kst, fac, bkl, 'gchk')
     fb.label('lchk')
     land = fb.reg(gaf_r)
     fb.op('Call2', dst=land, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tn)

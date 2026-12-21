@@ -658,6 +658,20 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
 
 
 
+def _sdrop_active(fb, b, cx, a, yes, no):
+    """Jump to `yes` when `a`'s owner has an active friendly Supply Drop (bks.DROP_ZONES) on `a`'s zone, else to `no`."""
+    z = b.call('ent.Entity.get_zone', a)
+    fb.op('JNull', reg=z, offset=no)
+    fac = b.call('ent.Entity.get_owner', a)
+    fb.op('JNull', reg=fac, offset=no)
+    v = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(z))
+    fb.op('JNull', reg=v, offset=no)
+    exp = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=exp, src=v)
+    fb.op('JSGt', a=exp, b=b.field(_state(fb, b, cx), 'time'), offset=yes)
+    fb.op('JAlways', offset=no)
+
+
 def no_regen_heal(cx, helpers, new_ids):
     """no-regen-heal: vanilla checkUnits orders Resupply(1,1) for any army with life < AI_UnitLife_LowValue (0.9), but
     the order's termination test (closure f40841) checks life only when `hasSafeRegen()` (attribute
@@ -726,18 +740,18 @@ def no_regen_heal(cx, helpers, new_ids):
     # DR_HOLD_SUP = raze.py's BC_DR_SUP, the raze's own release floor): attrition from 0 supply is what kills it
     # (REVERSING.md Army_Supply_NoSupplies_MaxHealthDamageRatio), then the normal Resupply runs
     # a protected marcher (bks.march_member: admitted to the go by `_arrive_gate`'s life projection) stays out of Resupply
-    # independently of CLAIMED's 8 s TTL (a strc skirmish > 8 s pauses CLAIMED refresh); only a dying one (< LIFE_CRIT) goes.
-    # Non-marcher campaign armies keep `_campaign_owned` and the DR_HOLD_SUP share floor.
-    bks.march_member(fb, b, cx, a, 'bc_mm', 'bc_co')
-    fb.label('bc_mm')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='bc_go')
-    fb.op('JAlways', offset='bc_ok')
+    # independently of CLAIMED's 8 s TTL (a strc skirmish > 8 s pauses CLAIMED refresh), but like other campaign armies it
+    # still releases when dying (< LIFE_CRIT) or starving (hasSupply and supply share < DR_HOLD_SUP with no active friendly
+    # Supply Drop on its zone) so ground units do not starve to 0 supply and die on site.
+    bks.march_member(fb, b, cx, a, 'bc_own', 'bc_co')
     fb.label('bc_co')
     _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'bc_own', 'bc_go')
     fb.label('bc_own')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='bc_go')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='bc_ok')
     bcq = _supply_share(fb, b, cx, a, 'bc_ok')
-    fb.op('JSLt', a=bcq, b=_ratio(fb, b, DR_HOLD_SUP), offset='bc_go')
+    fb.op('JSGte', a=bcq, b=_ratio(fb, b, DR_HOLD_SUP), offset='bc_ok')
+    _sdrop_active(fb, b, cx, a, 'bc_ok', 'bc_go')
     fb.label('bc_ok')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
     _throttle(fb, b, cx, 'stay', a, 30, 'l')
@@ -812,10 +826,10 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.op('Sub', dst=dkq, a=b.field(_state(fb, b, cx), 'time'), b=dkq)
     fb.op('JSGt', a=dkq, b=b.const('f64', DR_HOLD_T), offset='dk_go')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='dk_go')
-    bks.march_member(fb, b, cx, a, 'dk_hold', 'dk_nm')  # a protected marcher: the sweep's projection decides (see `bc_nm`)
-    fb.label('dk_nm')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='dk_hold')
     _supply_share(fb, b, cx, a, 'dk_hold', q=dkq)
-    fb.op('JSLt', a=dkq, b=_ratio(fb, b, DR_HOLD_SUP), offset='dk_go')
+    fb.op('JSGte', a=dkq, b=_ratio(fb, b, DR_HOLD_SUP), offset='dk_hold')
+    _sdrop_active(fb, b, cx, a, 'dk_hold', 'dk_go')
     fb.label('dk_hold')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
     _throttle(fb, b, cx, 'stay', a, 30, 'l')

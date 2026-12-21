@@ -51,7 +51,7 @@ MAINB_DIST_BONUS = 25         # ImpBase district progression / completion score 
 MAINB_MONUMENT_BONUS = 40     # ImpBase Main_Monument score bonus once >= 1 L2/L3 district is completed
 MAINB_FUSION_BONUS = 40       # Main_FusionPlant bonus when dfuel & net FuelCell < MAINB_FUSION_FC
 MAINB_FUSION_FC = 15          # net/free FuelCell below which Main_FusionPlant gets priority
-MAINB_INTEL_BONUS = 35        # Main_IntelAgency bonus when net Intel/day < MAINB_INTEL_MIN & core up / Base #2+
+MAINB_INTEL_BONUS = 85        # Main_IntelAgency bonus when net Intel/day < MAINB_INTEL_MIN & core up / Base #2+ (0+45+85=130 > Monument 104 / RecyclingVats 119, < FusionPlant 213 / Command 236)
 MAINB_INTEL_MIN = 15          # net Intel/day below which Main_IntelAgency gets priority
 
 

@@ -52,8 +52,10 @@ PREP = 2    # AIOrder.phase Preparation
 
 BC_SD_R = 130    # base-kill drop: our armies this close to the leader's base count (matches BC_BREACH_R / SAB_R 130:
                  # main base range 80 + ~8 s walk-in, avoiding 40 s of 90 s duration burned on walk-in at 250) ...
-BC_SD_N = 3      # ... at least this many (any supply once STRIKE commits: the march's arrival floor counts on the drop, shared `_drop_credit`)
-BC_SD_PRE_LOW = 0.4  # ... before STRIKE commits, only cast on the base's zone if BC_SD_N+ non-mech armies are already INSIDE it and at least one is <= this supply share
+BC_SD_N = 3      # ... at least this many non-mech armies off our land ...
+BC_SD_PRE_LOW = 0.4      # ... before STRIKE commits, only cast on the base's zone if BC_SD_N+ non-mech armies are already INSIDE it and at least one is <= this supply share
+BC_SD_STRIKE_LOW = 0.4   # ... once STRIKE commits, hold fire on healthy arrival waves until at least one non-mech army within BC_SD_R is <= this supply share ...
+BC_SD_STRIKE_MEAN = 0.45 # ... OR mean supply share across non-mech armies within BC_SD_R is <= this share
 
 
 def _ready_drops(fb, b, cx, fac, none):
@@ -400,9 +402,10 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     # 3. emergency: the strongest stranded army that stays in its zone
     fb.label('emerg')
     # base-kill campaign (rules/bkill.py; user 2026-10-24: the base attack uses ops its members prepare): while the
-    # campaign on the leader's base is in go and live, BC_SD_N+ of our non-mech armies within BC_SD_R of the base at
-    # any mean supply get our drop on the base's zone (outside our land), unless a drop
-    # already runs there (supporters walking 500+ through enemy land were recalled at supply 0 next to Arrakeen)
+    # campaign on the leader's base is in go and live, BC_SD_N+ of our non-mech armies within BC_SD_R of the base
+    # (outside our land) get our drop on the base's zone once supply actually drains (<= BC_SD_STRIKE_LOW on any army
+    # or mean <= BC_SD_STRIKE_MEAN under STRIKE; <= BC_SD_PRE_LOW in-zone before STRIKE), unless a drop already runs
+    # there (supporters walking 500+ through enemy land were recalled at supply 0 next to Arrakeen)
     cbl = _bk_target(fb, b, cx, fac, 'emerg2')
     cbe = bks.camp_base(fb, b, cx, fac, cbl, 'emerg2')
     cpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cbe))
@@ -434,6 +437,10 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('Mov', dst=cinz, src=zi)
     clow = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=clow, value=False)
+    csklow = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=csklow, value=False)
+    cpre_lo = _ratio(fb, b, BC_SD_PRE_LOW)
+    csk_lo = _ratio(fb, b, BC_SD_STRIKE_LOW)
     ck = fb.reg(cx.t('i32'))
     cae = fb.reg(cx.t('ent.Entity'))
     ca = _army_loop(fb, b, cmy, cmlen, ck, 'cbk', 'cbkd')
@@ -449,10 +456,13 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('SDiv', dst=cr, a=b.call('ent.Army.get_supply', ca), b=cms)
     fb.op('Add', dst=csum, a=csum, b=cr)
     fb.op('Incr', dst=cn)
+    fb.op('JSGt', a=cr, b=csk_lo, offset='cb_nsl')
+    fb.op('Bool', dst=csklow, value=True)
+    fb.label('cb_nsl')
     fb.op('JNull', reg=cbbz, offset='cb_nz')
     fb.op('JNotEq', a=cza, b=cbbz, offset='cb_nz')
     fb.op('Incr', dst=cinz)
-    fb.op('JSGt', a=cr, b=_ratio(fb, b, BC_SD_PRE_LOW), offset='cb_nz')
+    fb.op('JSGt', a=cr, b=cpre_lo, offset='cb_nz')
     fb.op('Bool', dst=clow, value=True)
     fb.label('cb_nz')
     fb.op('Call1', dst=cp_, fun=pw, arg0=ca)
@@ -468,10 +478,18 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.label('cb_mean')
     # before bks.STRIKE commits, hold the 90 s base-zone drop unless BC_SD_N+ non-mech armies are already inside the
     # base's own zone (`cbbz`) and at least one is down to <= BC_SD_PRE_LOW supply share (avoids burning the drop on
-    # pre-strike armies sitting outside `cbbz` while saving in-zone stacks from starving: 194701 Tabr)
-    fb.op('JTrue', cond=csk, offset='cb_ok')
+    # pre-strike armies sitting outside `cbbz` while saving in-zone stacks from starving: 194701 Tabr).
+    # Once bks.STRIKE commits, still hold fire on healthy arrival waves (e.g. 56-85% supply) until at least one
+    # non-mech army within BC_SD_R is <= BC_SD_STRIKE_LOW OR mean supply across them is <= BC_SD_STRIKE_MEAN, so
+    # the 90 s duration covers the critical second half of the siege instead of expiring right before starvation.
+    fb.op('JTrue', cond=csk, offset='cb_sk')
     fb.op('JSLt', a=cinz, b=b.const('i32', BC_SD_N), offset='cb_hold')
     fb.op('JTrue', cond=clow, offset='cb_ok')
+    fb.op('JAlways', offset='cb_hold')
+    fb.label('cb_sk')
+    fb.op('JSLt', a=cn, b=b.const('i32', BC_SD_N), offset='cb_hold')
+    fb.op('JTrue', cond=csklow, offset='cb_ok')
+    fb.op('JSLte', a=csum, b=_ratio(fb, b, BC_SD_STRIKE_MEAN), offset='cb_ok')
     fb.label('cb_hold')
     fb.op('Null', dst=cbz)
     fb.label('cb_ok')
@@ -482,8 +500,6 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.label('cb_lg')
     fb.op('JNull', reg=cbz, offset='emerg2')
     fb.op('JSLt', a=cn, b=b.const('i32', BC_SD_N), offset='emerg2')
-    # the wave at the base gets the drop at any supply (matches 20261216-102437: 9-13 armies stood there at 61-98%, so
-    # a supply gate on the cast held every drop)
     fb.label('cb_go')
     # on the base's own zone, where the attack fights (user 2026-10-25: Smugglers dropped on its strongest army's zone
     # mid-walk and ran past it)
