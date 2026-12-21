@@ -558,7 +558,7 @@ def _emit_phase(c):
     fb.op('JSLte', a=thr, b=b.const('f64', BC_SOLO_URG_ETA), offset='sf_urg')
     fb.op('JAlways', offset='sf_on')
     fb.label('sf_urg')
-    # urgent solo keeps solo_flr=False (0 s kit-gate bypass) and hard min gun floor (BC_SOLO_HARD_MIN * 0.65 * bsc);
+    # urgent solo keeps solo_flr=False (kit-gate bypass unless kit_st==2) and hard min gun floor (BC_SOLO_HARD_MIN * 0.65 * bsc);
     # when urg and CP-maxed (cp_cap >= 55 && util >= 0.85), cap kpot/kkill at 0.70 / 0.65 (x sqrt(hp))
     fb.op('Mul', dst=flr_p, a=b.const('f64', float(BC_SOLO_HARD_MIN * BC_SOLO_URG_MIN_K)), b=bsc)
     fb.op('Mov', dst=flr_k, src=flr_p)
@@ -1025,14 +1025,14 @@ def _emit_phase(c):
     fb.op('Mov', dst=lim, src=thr)
     fb.label('kg_wc')
     fb.op('JSGte', a=el, b=lim, offset='kg_to')
-    # solo (!kit): bypass if urgent (!solo_flr); kit_st==2 waits up to lim (180 s, even if passive keta > lim);
+    # solo (!kit): kit_st==2 waits up to lim (180 s, bounded by KILL_FIT below); else bypass if urgent (!solo_flr);
     # kit_st==1 waits up to BC_KS_WAIT_L1 (90 s) for L2; else bypass if keta < 0 or keta + el > lim.
     ksv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fac_db)
     fb.op('JNull', reg=ksv, offset='kg_cs')
     fb.op('SafeCast', dst=sol_b, src=ksv)
     fb.op('JFalse', cond=sol_b, offset='kg_cs')
-    fb.op('JFalse', cond=solo_flr, offset='kg_ok')
     fb.op('JEq', a=kit_st, b=i2_r, offset='kg_l')
+    fb.op('JFalse', cond=solo_flr, offset='kg_ok')
     fb.op('Int', dst=ki, ptr=cx.code.add_i32(1).value)
     fb.op('JNotEq', a=kit_st, b=ki, offset='kg_s0')
     fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_WAIT_L1).value)

@@ -41,6 +41,7 @@ vanilla's case. Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
+from rules.opsbrain.asnrace import mission_present
 from rules.opsbrain.loadouts import ops_scores
 from rules.bkcamp.vleg import BC_VIL_ARR
 from rules.bkcamp.muster import FF_CLAIM_T
@@ -56,6 +57,7 @@ BC_SD_N = 3      # ... at least this many non-mech armies off our land ...
 BC_SD_PRE_LOW = 0.4      # ... before STRIKE commits, only cast on the base's zone if BC_SD_N+ non-mech armies are already INSIDE it and at least one is <= this supply share
 BC_SD_STRIKE_LOW = 0.4   # ... once STRIKE commits, hold fire on healthy arrival waves until at least one non-mech army within BC_SD_R is <= this supply share ...
 BC_SD_STRIKE_MEAN = 0.45 # ... OR mean supply share across non-mech armies within BC_SD_R is <= this share
+BC_SD_FOOT_RESCUE = 0.25 # pre-strike level-2 neutral foothold without MDefenseSabotage: cast only on urgent supply rescue (<= 25% share) instead of casual BC_VIL_ARR (~40-45%)
 
 
 def _ready_drops(fb, b, cx, fac, none):
@@ -677,11 +679,36 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('SafeCast', dst=q, src=ftx)
     fb.op('JSGt', a=q, b=t, offset='ft_end')  # our drop already runs there
     fb.label('ft_new')
+    # Pre-strike neutral foothold guard (Match #22 g3441 Mimbat): when PLAN_LEVEL >= 2, PHASE != 2,
+    # and MDefenseSabotage is not started/held (so buying.py's Intel reserve blocks replacing a spent
+    # Supply Drop), do not casually spend our only drop at BC_VIL_ARR (~40-45% supply) on a neutral
+    # foothold — require genuine supply-death danger (supply share <= BC_SD_FOOT_RESCUE).
+    ft_guard = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ft_guard, value=False)
+    fb.op('JNotNull', reg=b.field(ftz, 'owner'), offset='ft_gn')  # enemy foothold: normal threshold
+    bks.plan_level_below(fb, b, cx, fac, 2, 'ft_gn')
+    ft_bl = _bk_target(fb, b, cx, fac, 'ft_gph')
+    ft_be = bks.camp_base(fb, b, cx, fac, ft_bl, 'ft_gph')
+    ft_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(ft_be))
+    fb.op('JNull', reg=ft_pv, offset='ft_gph')
+    ft_pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=ft_pi, src=ft_pv)
+    fb.op('JEq', a=ft_pi, b=b.const('i32', 2), offset='ft_gn')  # Phase-2 strike: not pre-strike
+    fb.label('ft_gph')
+    ft_mm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=ft_mm, offset='ft_gy')
+    mission_present(fb, b, cx, ft_mm, 'MDefenseSabotage', 'ft_gn')
+    fb.label('ft_gy')
+    fb.op('Bool', dst=ft_guard, value=True)
+    fb.label('ft_gn')
     fmy, fmlen = _my_armies(fb, b, fac, 'ft_end')
     fn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=fn, src=zi)
     fneed = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=fneed, value=False)
+    f_arr = _ratio(fb, b, BC_VIL_ARR)
+    f_low = _ratio(fb, b, SD_LOW)
+    f_resc = _ratio(fb, b, BC_SD_FOOT_RESCUE)
     fk = fb.reg(cx.t('i32'))
     fae = fb.reg(cx.t('ent.Entity'))
     fsu, fms, flr = (fb.reg(cx.t('f64')) for _ in range(3))
@@ -695,9 +722,13 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('Incr', dst=fn)
     fb.op('JFalse', cond=b.call('ent.Army.isLosingSupply', fa), offset='fta')
     fb.op('Mov', dst=fsu, src=b.call('ent.Army.get_supply', fa))
-    fb.op('JSLte', a=fsu, b=_ratio(fb, b, BC_VIL_ARR), offset='ft_lo')
     fb.op('SDiv', dst=flr, a=fsu, b=fms)
-    fb.op('JSGt', a=flr, b=_ratio(fb, b, SD_LOW), offset='fta')
+    fb.op('JTrue', cond=ft_guard, offset='ft_gd')
+    fb.op('JSLte', a=fsu, b=f_arr, offset='ft_lo')
+    fb.op('JSGt', a=flr, b=f_low, offset='fta')
+    fb.op('JAlways', offset='ft_lo')
+    fb.label('ft_gd')
+    fb.op('JSGt', a=flr, b=f_resc, offset='fta')
     fb.label('ft_lo')
     fb.op('Bool', dst=fneed, value=True)
     fb.op('JAlways', offset='fta')

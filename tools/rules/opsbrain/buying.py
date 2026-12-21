@@ -26,7 +26,9 @@ DS_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseSa
 DS_SOLARI = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseSabotage' for q in r['cost']
                  if q['res'] == 'Solari')
 DS_SOL_INT_MIN = 200.0  # Intel floor to activate the MDefenseSabotage Solari reserve (before buildings drain Solari to 0)
-DS_SD_INT_MAX = 250.0   # Intel cap for urgent Phase-2 MSupplyDrop exemption under MDefenseSabotage reserve (Match #17 Bug #3A)
+DS_SD_INT_MAX = 250.0   # Intel cap for unconditional Phase-2 MSupplyDrop exemption under MDefenseSabotage reserve (Match #17 Bug #3A)
+DS_SD_P2_INT_MAX = 420.0  # Hard Intel cap in Phase 2: once >= 420 Intel, hold for MDefenseSabotage (Match #22)
+DS_SD_P2_ETA_S = 90.0   # s (3 days): allow Phase-2 MSupplyDrop under DS_SD_P2_INT_MAX when MDefenseSabotage takes > 90 s at net Intel prod
 DS_KEEP_INT_MIN = 250.0  # Intel floor to keep MDefenseSabotage reserve across brief lvl 2->0 blinks while at war with live leader `bkl` (Match #20 Bug #1a)
 KIT_SOL_MAP = 'bckrs'   # faction -> Solari quote reserved for MDefenseSabotage (read by solcarry.py)
 KIT_SOL_T_MAP = 'bckrt'  # faction -> State.time when KIT_SOL_MAP was posted (freshness TTL in solcarry.py)
@@ -349,16 +351,17 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLte', a=kgap, b=b.const('f64', 0), offset='kr_ng')
     b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(kgap))
     fb.label('kr_ng')
-    # Urgent MSupplyDrop exemption (Match #17 Bug #3A): under kres (!has_ds), only exempt MSupplyDrop from the
-    # MDefenseSabotage Intel reserve when ALL of: (a) PHASE == 2 (actively in a Phase-2 strike/march — never exempt
-    # in Phase 0/1/3 or via DROP_CAMP alone), (b) k_int < DS_SD_INT_MAX (250.0, tightened from 350.0 so we climb
-    # straight to 500 instead of looping 280 -> 180 -> 280), and (c) no MSupplyDrop is already started or held.
+    # Urgent MSupplyDrop exemption (Match #17 Bug #3A, Match #22): under kres (!has_ds), only exempt MSupplyDrop from
+    # the MDefenseSabotage Intel reserve when ALL of: (a) PHASE == 2 (actively in a Phase-2 strike/march — never
+    # exempt in Phase 0/1/3 or via DROP_CAMP alone), (b) no MSupplyDrop is already started or held, (c) k_int < kri,
+    # and (d) EITHER k_int < DS_SD_INT_MAX (250.0) OR MDefenseSabotage is not imminently affordable during this strike
+    # (k_int < DS_SD_P2_INT_MAX (420.0) AND k_int + 3 * net_intel_per_day < kri, i.e. > DS_SD_P2_ETA_S (90 s) away).
     k_int = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
     k_sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
     k_sdok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=k_sdok, value=False)
-    fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_INT_MAX), offset='kr_sdd')
     fb.op('JSGte', a=k_int, b=kri, offset='kr_sdd')
+    fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_P2_INT_MAX), offset='kr_sdd')
     fb.op('JNull', reg=bkl_r, offset='kr_sdd')
     k_be = bks.camp_base(fb, b, cx, fac, bkl_r, 'kr_sdd')
     k_ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(k_be))
@@ -367,6 +370,14 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('SafeCast', dst=k_pi, src=k_ph)
     fb.op('JNotEq', a=k_pi, b=b.const('i32', 2), offset='kr_sdd')
     mission_present(fb, b, cx, kmm, 'MSupplyDrop', 'kr_sdd')
+    fb.op('JSLt', a=k_int, b=b.const('f64', DS_SD_INT_MAX), offset='kr_sd_y')
+    k_ip = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_INTEL))
+    fb.op('JSLte', a=k_ip, b=b.const('f64', 0), offset='kr_sd_y')
+    k_proj = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=k_proj, a=k_ip, b=b.const('f64', DS_SD_P2_ETA_S / bks.KIT_DAY_S))
+    fb.op('Add', dst=k_proj, a=k_int, b=k_proj)
+    fb.op('JSGte', a=k_proj, b=kri, offset='kr_sdd')
+    fb.label('kr_sd_y')
     fb.op('Bool', dst=k_sdok, value=True)
     fb.label('kr_sdd')
     # Prioritize MDefenseSabotage over every non-essential op (including MSupplyDrop, which outscores it in loadouts.py)

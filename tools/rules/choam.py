@@ -47,7 +47,7 @@ from rules import bkstate as bks
 from rules import reserve
 from rules.opsbrain.asnrace import ASN_START_SOLARI, mission_present
 from rules.opsbrain.designate import KIT_DUE_T
-from rules.solcarry import solari_carry
+from rules.solcarry import KIT_SOL_MAP, KIT_SOL_PAD, KIT_SOL_T_MAP, KIT_SOL_TTL, solari_carry
 from rules.vgate import vanilla_gate
 from rules.chstake import (
     CH_COOLDOWN_D, LINE_1_FRAC, WIN_FRAC,
@@ -59,6 +59,8 @@ CH_BASE_SAVE_T = 2700  # s (Day 90): pause voluntary `stake` buying while countA
 CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
 CH_STAKE_FLOOR = 1000  # min (sol - sres - lot_cost) kept after voluntary `stake` buy (prevents draining into solgate)
 CH_BLOCK_D = 55.0      # days: max chfin of a CHOAM-route target to enter incremental `block` mode
+CH_BLOCK_WAR_BP = 2000  # basis points (20%): own CHOAM share below which level-2 base-kill skips `block` when cash is tight
+CH_BLOCK_WAR_SOL = 1600  # Solari: min cash for incremental `block` during level-2 base-kill when own share < CH_BLOCK_WAR_BP
 CH_GROW_BP = 2500      # basis points (25%): share threshold above which money-limited dm accounts for Solari economy growth
 CH_GROW_HALF = 0.009   # per day (0.5 x 1.8%/day): average-rate slope over multi-decade buy horizons (counters EMA lag + scaling)
 CH_GROW_CAP = 1.50     # max effective-rate multiplier on money-limited dm (bounded so stalled/poor holders still hit CH_NONE)
@@ -198,6 +200,14 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_D), offset=nbk)
     _map_val(fb, b, cx, _global_map(fb, b, cx, CH_BLOCK), ldr, nbk, dst=bkn)
     fb.op('JSLte', a=bkn, b=zero, offset=nbk)
+    # Active level-2 base-kill (`PLAN_LEVEL >= 2`) against the CHOAM leader while far behind in shares (`bp < CH_BLOCK_WAR_BP`)
+    # and below `CH_BLOCK_WAR_SOL`: skip futile incremental `block` buys so Solari funds `MDefenseSabotage` and army rebuilds.
+    bkw_ok = _uid('chbkw')
+    fb.op('JSGte', a=bp, b=b.const('f64', CH_BLOCK_WAR_BP), offset=bkw_ok)
+    fb.op('JSGte', a=sol, b=b.const('f64', CH_BLOCK_WAR_SOL), offset=bkw_ok)
+    bks.plan_level_below(fb, b, cx, x, 2, bkw_ok)
+    fb.op('JAlways', offset=nbk)
+    fb.label(bkw_ok)
     fb.op('JSGte', a=bkn, b=lot_f, offset='chbkl')
     fb.op('Mov', dst=bkn, src=lot_f)  # less than a lot short: one lot is the least a purchase can be
     fb.label('chbkl')
@@ -714,6 +724,21 @@ def build_choam_tick(cx, helpers):
     hsol = fb.reg(f64)
     reserve.held(fb, b, cx, x, 'Solari', hsol)   # the Solari a waiting building pick holds (rules/reserve.py): the stake pays from what is above it
     fb.op('Sub', dst=free, a=free, b=hsol)
+    # Subtract active fresh MDefenseSabotage kit Solari reserve (`bckrs + KIT_SOL_PAD`, within KIT_SOL_TTL)
+    # so NO CHOAM buy mode (stake / route / bid / block) can drop Solari below the kit floor (Match #22).
+    krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fb.dyn(x))
+    fb.op('JNull', reg=krsv, offset='ch_nk')
+    krtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_T_MAP), fb.dyn(x))
+    fb.op('JNull', reg=krtv, offset='ch_nk')
+    kage, ksol = fb.reg(f64), fb.reg(f64)
+    fb.op('SafeCast', dst=kage, src=krtv)
+    fb.op('Sub', dst=kage, a=t, b=kage)
+    fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset='ch_nk')
+    fb.op('SafeCast', dst=ksol, src=krsv)
+    fb.op('JSLte', a=ksol, b=zero, offset='ch_nk')
+    fb.op('Add', dst=ksol, a=ksol, b=b.const('f64', KIT_SOL_PAD))
+    fb.op('Sub', dst=free, a=free, b=ksol)
+    fb.label('ch_nk')
     fb.op('JSGte', a=free, b=zero, offset='ch_fr')
     fb.op('Mov', dst=free, src=zero)
     fb.label('ch_fr')

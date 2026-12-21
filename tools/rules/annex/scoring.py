@@ -505,7 +505,11 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('SDiv', dst=dnwp, a=dnwp, b=b.const('f64', bks.DAY))
     fb.op('Add', dst=dnip, a=dnip, b=dnwp)
     fb.label('dnv_nw')
+    # Cap cheap-bypass threshold at RACE_REF * DEN_CHEAP (96.25) so a 2-step foothold reserve (328..500) never opens a 115..175 Au loophole.
     fb.op('Mul', dst=dnth, a=dnn, b=_ratio(fb, b, DEN_CHEAP))
+    fb.op('JSLte', a=dnth, b=b.const('f64', RACE_REF * DEN_CHEAP), offset='dnv_tc')
+    fb.op('Mov', dst=dnth, src=b.const('f64', RACE_REF * DEN_CHEAP))
+    fb.label('dnv_tc')
     dnmb = b.call('ent.Faction.get_mainBase', 1)
     fb.op('JNull', reg=dnmb, offset='dnv_d')
     dnme = fb.reg(cx.t('ent.Entity'))
@@ -522,18 +526,19 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=dne, src=dns)
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', dne), offset='dnv')   # the leader's / another's: stays
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset='dnv')
-    fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnth, offset='dnv')
+    dnco = _annex_cost(fb, b, cx, dns, 1)
+    fb.op('JSLte', a=dnco, b=dnth, offset='dnv')
     # an Annex we can pay while still holding the need (the reading's cost or the race reference) delays nothing. Killplan
     # 20261218-000633 Harkonnen sat at the 500 Authority cap g2520-2760 (reading need 215, `footx` why 5, armies short) and every
     # pass dropped 6-8 Annexes that left 285+ above the need: the income past the cap was lost. Extends 2d945da's exception from
     # the race reference (rd 0) to the reading (rd 1); a cost-bound capture (why 4, au under the need) never passes it
-    fb.op('JSLte', a=_annex_cost(fb, b, cx, dns, 1), b=dnip, offset='dnv')   # the stock above the need plus what the idle wait produced: stays
+    fb.op('JSLte', a=dnco, b=dnip, offset='dnv')   # the stock above the need plus what the idle wait produced: stays
     # a stepping stone of the village reach steer (LV_MIN..w from a leader village) stays only when it does not delay the
     # foothold capture the reading keeps Authority for (muster.py: the foothold near the leader's base, bound by Authority):
     # our Authority after paying it still covers the capture's `need`. Smugglers' foothold came at g3140 with the reading
     # up g1420-2300, so a stone that took that Authority would have held the base attack back (killplan 20261217-173548)
     fb.op('JSLte', a=lvon, b=b.const('i32', 0), offset='dnv_x')
-    fb.op('JSGt', a=_annex_cost(fb, b, cx, dns, 1), b=dnaf, offset='dnv_x')   # the stone would eat the capture's Authority: dropped
+    fb.op('JSGt', a=dnco, b=dnaf, offset='dnv_x')   # the stone would eat the capture's Authority: dropped
     fb.op('Mov', dst=lvk, src=b.const('i32', 0))
     b.loop_head('dnv_s')
     fb.op('JSGte', a=lvk, b=b.field(lvs, 'length'), offset='dnv_x')

@@ -21,6 +21,8 @@ BC_STEP_KEY = 4000   # (pick order: every foothold before any step)
 BC_REACH_KEY = 8000  # (pick order: after every candidate whose capture puts the base in the march's reach; above any key)
 BC_THIRD_KEY = 16000  # (pick order: a third party's village (at war with us, not the leader's) after every neutral / leader candidate)
 FF_AUTH = 150        # ... with this much Authority (an Annex costs it) ...
+BC_STEP_ADD = 60     # next-step Annex cost reserve above current step's cost (village-count + hop rise)
+BC_STEP_MIN = 230    # floor for the next foothold step's Annex cost (Match #22: Mimbat 98 -> Ey-Al'mah 213)
 FF_CLAIM_T = 60      # ... not claimed by another member within this many s ...
 BC_ATT_R = 900       # attrition: our capture takes free armies within this of the village ...
 BC_ATT_K = 2.0       # ... until their power reaches this x the capture's H (threat + militia)
@@ -292,6 +294,9 @@ def _emit_muster(c):
     ffng, ffnl2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffng, src=zero)
     fb.op('Mov', dst=ffnl2, src=zero)
+    ffbs, ffrc, ffhf = (fb.reg(cx.t('bool')) for _ in range(3))  # pick is a step / puts base in reach / any non-step cand reached ffl_cl
+    for r_ in (ffbs, ffrc, ffhf):
+        fb.op('Bool', dst=r_, value=False)
     sbait = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=sbait, value=False)
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac))
@@ -402,10 +407,8 @@ def _emit_muster(c):
     fb.op('JNull', reg=stg, offset='ffsd_d')
     fb.op('Mov', dst=ffsd, src=b.call('ent.Entity.getDistTo', ffse, be))
     fb.label('ffsd_d')
-    ffst, ffbs = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))  # this candidate is a step / the pick is one
-    fb.op('Bool', dst=ffbs, value=False)
-    # a third party's village (owner at war with us, neither neutral nor the leader): the same pick, ranked after every neutral / leader
-    # candidate (BC_THIRD_KEY); `ffth` this candidate, `fftp` the pick (`tp` on footcap)
+    ffst = fb.reg(cx.t('bool'))  # this candidate is a step (`ffbs` declared before first `ff_d` exit)
+    # a third party's village (owner at war with us, neither neutral nor the leader): ranked last (BC_THIRD_KEY)
     ffth, fftp = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ffth, value=False)
     fb.op('Bool', dst=fftp, value=False)
@@ -419,15 +422,8 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffms, src=b.call('ent.Army.get_maxSupply', ffma))
     fb.op('JAlways', offset='ffm')
     fb.label('ffmd')
-    # the stack's own reach from our land is the walk's supply cost, asked per candidate of `_village_leg` (the claim loop's gate, from our
-    # staging with the largest max supply): (max supply - BC_VIL_ARR) / SUP_U (230 -> 465, 150 -> 237, 300 -> 665) off our land, the
-    # village's distance to our land when that is shorter. No fixed floor under it (46b2f0d kept the baseline's 450: killplan
-    # 20261218-043714, max supply 150, picked Tuo-Al'mah / Za-iel that no army could walk to). A dry army loses up to its whole max
-    # health a day (data Army_Supply_NoSupplies_MaxHealthDamageRatio 1) and max supply is per faction (125 -> 250 over a game,
-    # Smugglers 200-420), not per stack
-    ffrc = fb.reg(cx.t('bool'))  # the candidate's capture puts the base in reach
-    # candidates the scan dropped: `ng` not nearer the base than our staging (a village past FF_MIN, beyond BC_FOOT_NEAR), `nl` out of the
-    # stack's supply reach (`_village_leg` with the largest max supply `ms`): `nc` 0 with `nl` > 0 = the reach, not the map
+    # stack reach from our land is `_village_leg` with `ffms` (no fixed floor; dry armies lose up to full life/day)
+    # `ng` not nearer base than staging, `nl` out of supply reach (`ffrc` declared before first `ff_d` exit)
     b.loop_head('ffl')
     fb.op('JSGte', a=ffk, b=b.field(ffvl, 'length'), offset='ffl_d')
     ffs = b.cast(b.call('hl.types.ArrayObj.getDyn', ffvl, ffk), 'ent.Structure')
@@ -574,6 +570,9 @@ def _emit_muster(c):
         fb.op('JAlways', offset='ffl')
     fb.label('ffl_cl')
     if not pinned:  # the cheapest cost among the candidates no other member holds (affordable or not): the chain reading below
+        fb.op('JTrue', cond=ffst, offset='ffl_hf')
+        fb.op('Bool', dst=ffhf, value=True)
+        fb.label('ffl_hf')
         fb.op('JSGte', a=ffcc, b=ffca, offset='ffl_ca')
         fb.op('Mov', dst=ffca, src=ffcc)
         fb.label('ffl_ca')
@@ -723,6 +722,7 @@ def _emit_muster(c):
         fb.label('ff_pl')
     # our armies at the running capture's village, every pass (`ffsn`; the `footsg` count below is throttled): the denial hold's idle stamp reads it
     fb.op('JNull', reg=ffv, offset='sn_d')
+    _foot_reach(fb, b, cx, helpers, fac, ffv, be, ffms, ffrc)  # `rch` for both `footcap` log and `dn_run` stepping-stone reserve
     # the campaign's own siege under a Cease Fire (killplan 20261218-100309: 15 armies idle ~350 s on Arn-Al'nit, no `cfire` row): the shared decision
     fb.op('CallN', dst=cfo, fun=helpers['cfocc'], args=[fac, ffv])
     snj = fb.reg(cx.t('i32'))
@@ -733,31 +733,22 @@ def _emit_muster(c):
     fb.op('JAlways', offset='snl')
     fb.label('sn_d')
     _throttle(fb, b, cx, 'bcffl', fac, 30, 'ff_d')
-    _foot_reach(fb, b, cx, helpers, fac, ffv, be, ffms, ffrc)  # `rch`: the pick's capture puts the base in reach
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footcap'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('P', ffp),
                                           ('H', ffh), ('step', ffbs), ('rch', ffrc), ('tp', fftp), ('tu', fftu), ('jc', ffjc)])
     emit_footsg(fb, b, cx, helpers, fac, ffv, be, my, mlen, BC_VIL_ARR)  # `footsg` (footdiag.py): the capture's siege as the engine holds it, and what our armies near it do
     fb.label('ff_d')
     _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, c.new_ids, void=c.void)
-    # denial reading (AI-POLICY "Denial reading"; maps `bcden` / `bcdnk`, read by annex/scoring + valuation, strat, sdrop):
-    # our foothold / step capture is bound by Authority (the pick ended with every candidate refused on the Annex cost, why 4)
-    # or runs and needs its cost kept: the leader's territory is then the denial we can still afford, so neutral Annexes
-    # that would delay the capture are held back and the Supply Drop stays for leader / foothold targets. No reading when
-    # the capture is dearer than the Authority cap (never affordable), the leader's finish is nearer than DEN_MIN_D days
-    # (no time left for the Annex and the walk), or the pick ended on a claim (more Authority does not help; the power test holds it, below)
-    ffdn = fb.reg(cx.t('f64'))
+    # denial reading (`bcden` / `bcdnk`, read by annex/scoring + valuation, strat, sdrop): holds Authority for a running or
+    # Authority/power-bound foothold capture (and both steps when the active pick is a stepping stone / leaves `be` out of reach).
+    ffdn, ffdn0, ffnx = (fb.reg(cx.t('f64')) for _ in range(3))
+    for r_ in (ffdn, ffdn0, ffnx):
+        fb.op('Mov', dst=r_, src=zero)
     ffdp = fb.reg(cx.t('f64'))  # 1: this pass posted the reading (logged by `footx`)
     fb.op('Mov', dst=ffdp, src=zero)
     ffcp = fb.reg(cx.t('f64'))  # 1: this pass posted the chain reading (logged by `footx`)
     fb.op('Mov', dst=ffcp, src=zero)
-    # capture mode (capmode.py): no plan, so no denial / reach / chain reading (the leader's finish and the base's reach are not its
-    # question, and a reading would hold the neutral Annexes and the Supply Drop back for a capture that is only a hop)
-    fb.op('JTrue', cond=cpm, offset='cr_d')
-    # reach reading (bks.FOOT_REACH, read by annex/scoring.py's race reference): the pick found no foothold to buy because our staging is
-    # already within BC_FOOT_NEAR of the base (why 3) or a partner's foothold is backed (why 1). Killplan 20261218-000633 Fremen: why 3 on
-    # all 39 rows, never priced a foothold, so RACE_REF 275 stayed its need and dropped every
-    # neutral Annex over 96 Authority while it climbed 72 -> 452 (one village in 2700 s). A priced pick (why 4 / 5) or a running capture
-    # clears it; a pass with no scan (why 0) leaves it
+    fb.op('JTrue', cond=cpm, offset='cr_d')  # capture mode: no plan, no denial / reach / chain reading
+    # reach reading (`bks.FOOT_REACH`): staging within BC_FOOT_NEAR (why 3) or backing partner (why 1); cleared on priced pick / run
     fb.op('JNotNull', reg=ffv, offset='rc_no')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='rc_d')
     fb.op('JEq', a=ffwy, b=b.const('i32', 1), offset='rc_yes')
@@ -770,51 +761,66 @@ def _emit_muster(c):
     fb.label('rc_d')
     fb.op('JNotNull', reg=ffv, offset='dn_run')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='dn_d')   # no scan this pass: the last reading stands until it lapses
-    # the pick ended on the power test (why 5): the capture is only waiting for armies, and it needs its cost when they come. The reading
-    # held through it too (the cheapest candidate's cost `ffca`): killplan 20261217-221611 Harkonnen, Tuo-Al'mah why 5 g2765-2800 with au
-    # 292-301 vs cost 202, the reading dropped, Tuoin (1259 from the base) Annexed g2772 and charged -131 g2826, then cost-bound (au 171
-    # vs 218, why 4) until g3015. Overturns 6c0e8e9's "more Authority does not help" for why 5
+    # why 5 (waiting on armies): hold `ffca` (+ next step if only stepping stones exist so Authority isn't burned before launch)
     fb.op('JEq', a=ffwy, b=b.const('i32', 4), offset='dn_w4')
     fb.op('JNotEq', a=ffwy, b=b.const('i32', 5), offset='dn_no')
     fb.op('JSLte', a=ffnc, b=zero, offset='dn_no')
     fb.op('Mov', dst=ffdn, src=ffca)
-    fb.op('JAlways', offset='dn_chk')
+    fb.op('Mov', dst=ffdn0, src=ffca)
+    fb.op('JTrue', cond=ffhf, offset='dn_chk')
+    fb.op('JAlways', offset='dn_2s')
     fb.label('dn_w4')
     fb.op('JSGt', a=ffnc, b=zero, offset='dn_w4c')
-    # no candidate to test, but one whose block (Just Freed after a Liberate, Taxed) ends: its cost is kept for it if the wait fits (below)
     fb.op('JSLte', a=ffup, b=zero, offset='dn_no')
     fb.op('Mov', dst=ffpd, src=b.const('f64', 1))
     fb.op('Mov', dst=ffdn, src=ffuc)
+    fb.op('Mov', dst=ffdn0, src=ffuc)
     fb.op('JAlways', offset='dn_chk')
     fb.label('dn_w4c')
     fb.op('JSLt', a=ffnk, b=ffnc, offset='dn_no')
     fb.op('Mov', dst=ffdn, src=ffcm)
+    fb.op('Mov', dst=ffdn0, src=ffcm)
     fb.op('JAlways', offset='dn_chk')
     fb.label('dn_run')
-    fb.op('Mov', dst=ffdn, src=_annex_cost(fb, b, cx, b.cast(fb.dyn(ffv), 'ent.Structure'), fac))
+    dnst = b.cast(fb.dyn(ffv), 'ent.Structure')
+    fb.op('Mov', dst=ffdn, src=_annex_cost(fb, b, cx, dnst, fac))
+    fb.op('Mov', dst=ffdn0, src=ffdn)
+    # stepping stone (`ffbs`) or base still out of reach (`!ffrc`): reserve step 2 immediately too (Match #22: Mimbat 98 -> Ey-Al'mah 213)
+    fb.op('JTrue', cond=ffbs, offset='dn_rs')
+    fb.op('JTrue', cond=ffrc, offset='dn_chk')
+    fb.label('dn_rs')
+    dnsg = b.field(dnst, 'siege')
+    fb.op('JNull', reg=dnsg, offset='dn_2s')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', dnsg), b=fac, offset='dn_2s')
+    fb.op('JNull', reg=b.field(dnsg, 'occupationAction'), offset='dn_2s')
+    fb.op('Mov', dst=ffdn0, src=zero)  # step 1 Annex already paid: hold only step 2 without any gap while occupation finishes
+    fb.label('dn_2s')
+    fb.op('Add', dst=ffnx, a=ffdn, b=b.const('f64', BC_STEP_ADD))
+    fb.op('JSGte', a=ffnx, b=b.const('f64', BC_STEP_MIN), offset='dn_2m')
+    fb.op('Mov', dst=ffnx, src=b.const('f64', BC_STEP_MIN))
+    fb.label('dn_2m')
+    fb.op('Add', dst=ffdn, a=ffdn0, b=ffnx)  # paid: 0 + next; unpaid: step1 + next
+    fb.op('JSLte', a=ffdn, b=b.const('f64', DEN_AUTH_CAP), offset='dn_chk')
+    fb.op('Mov', dst=ffdn, src=b.const('f64', DEN_AUTH_CAP))
     fb.label('dn_chk')
-    # the persistent foothold cost (bks.FOOT_COST): every path here holds a real Annex cost in `ffdn` (the running capture's, the cheapest
-    # candidate's, a waited-for candidate's). It outlives the denial reading's lapse (DEN_SAVE_FRAC / DEN_MIN_D / the cap): killplan
-    # 20261217-231522 g3720-3790 `footx` `ca` 1048576, the reading gone, and a Gdak Annex took 123-146 Authority from the foothold
+    # persistent foothold cost (`bks.FOOT_COST`); cap / save-time test uses immediate step cost `ffdn0` so a 2-step reserve never drops `DENY`
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_COST), fb.dyn(fac), fb.dyn(ffdn))
-    fb.op('JSGt', a=ffdn, b=b.const('f64', DEN_AUTH_CAP), offset='dn_no')
+    fb.op('JSGt', a=ffdn0, b=b.const('f64', DEN_AUTH_CAP), offset='dn_no')
     dnd = fb.reg(cx.t('f64'))  # the leader's days to its finish (absent: none known)
     fb.op('Mov', dst=dnd, src=b.const('f64', bks.ETA_MAX))
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), ld, 'dn_eta', dst=dnd)
     fb.label('dn_eta')
     fb.op('JSLt', a=dnd, b=b.const('f64', DEN_MIN_D), offset='dn_no')
-    # a candidate we wait for (untargetable now): its block ends within DEN_SAVE_FRAC of the days to the finish (the same share the
-    # saving gets; a day is 30 s, GENERAL), else the hold would outlast the use
+    # waited-for untargetable candidate: block must end within DEN_SAVE_FRAC of days to finish
     fb.op('JSLte', a=ffpd, b=zero, offset='dn_pw')
     dnw = fb.reg(cx.t('f64'))
     fb.op('SDiv', dst=dnw, a=fful, b=b.const('f64', 30))
     fb.op('Mul', dst=ffwl, a=dnd, b=b.const('f64', DEN_SAVE_FRAC))
     fb.op('JSGt', a=dnw, b=ffwl, offset='dn_no')
     fb.label('dn_pw')
-    # the saving fits the time left: the missing Authority at its production (per day, REVERSING "How Hegemony is gained"
-    # reads `getCachedResNetProd` the same way) within DEN_SAVE_FRAC of the days to the leader's finish; none produced, none saved
+    # missing Authority of immediate step (`ffdn0`) must be savable within DEN_SAVE_FRAC of days to leader finish
     dng, dnp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=dng, a=ffdn, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('Sub', dst=dng, a=ffdn0, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
     fb.op('JSLte', a=dng, b=zero, offset='dn_set')   # affordable now: kept for the capture
     fb.op('Mov', dst=dnp, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
     fb.op('JSLte', a=dnp, b=zero, offset='dn_no')
