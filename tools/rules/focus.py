@@ -58,7 +58,9 @@ FGRP_INSTANT_HP = 0.06   # Main Base lifeRatio at or below which (with Tb <= FGR
 FGRP_INSTANT_T = 6.0     # s: Main Base fall time for instant faction-kill override
 FGRP_CONTEST_R = 80.0    # enemy within this distance of ANY group member is actively contesting our army
 FGRP_INCOMING_R = 115.0  # moving incoming enemy or standing focus rtg hysteresis reach from ANY group member
-FGRP_AMP_PIN_R = 45.0    # struct_amp_units (C_Special) pin to M when !finish_race only if already within burn proximity
+FGRP_AMP_PIN_R = 75.0    # struct_amp_units (C_Special) pin to non-Main-Base M within burn + approach proximity (center-to-center; Carthag firing dist 35.3-58.5u)
+FGRP_AMP_APPROACH_R = 145.0  # struct_amp_units (C_Special) pin to enemy Main Base inside missile/staging-ring approach so 1-armor flamers rush to burn range instead of brawling under missiles
+FGRP_BASE_FOOT_R = 38.0  # Main Base footprint + melee reach margin for center-to-center getDistTo(w, M) <= attackRange + FGRP_BASE_FOOT_R (melee 25-38u, C_Special 35.3-58.5u)
 FGRP_VIP_NEAR_R = 35.0   # enemy within this distance of an mamp flamer gets VIP-protection priority
 FGRP_VIP_BOOST = 3.0     # effective dpsc multiplier for enemies targeting/diving mamp flamers or mart artillery
 FGRP_MELEE_R = 20.0      # attackRange at or below which a diver targeting artillery unpins that artillery unit
@@ -289,6 +291,12 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=dmemM, src=big)
         if order is None:
             mamp, mart = _newmap(fb, b, cx), _newmap(fb, b, cx)
+            amp_pin_r = fb.reg(cx.t('f64'))
+            fb.op('Mov', dst=amp_pin_r, src=b.const('f64', FGRP_AMP_PIN_R))
+            mb_s = b.as_a(M, 'ent.Structure', E('mb_d'))
+            fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', mb_s), offset=E('mb_d'))
+            fb.op('Mov', dst=amp_pin_r, src=b.const('f64', FGRP_AMP_APPROACH_R))
+            fb.label(E('mb_d'))
         n = fb.reg(cx.t('i32'))
         fb.op('Mov', dst=n, src=b.const('i32', 0))
         ki = fb.reg(cx.t('i32'))
@@ -350,8 +358,8 @@ def build_focus(cx, helpers):
             # Classify siege specialists for base-kill attacks:
             # - mart: long-range artillery (attackRange > 80, deployed canUndeploy, or ground HeavyDemo_Trait C_Drone*)
             # - mamp: structure damage amplifiers (e.g. Corrino C_Special Incinerators)
-            # Artillery starts pinned in mocc; flamers only pin to M when already in burn proximity (<= 45u) so they
-            # never suicide-walk solo past defenders (finish_race below pins all flamers). fgm is stamped at verdict.
+            # Artillery starts pinned in mocc; flamers pin to M within amp_pin_r (145u on enemy Main Base so 1-armor
+            # flamers rush into ~50u burn range instead of brawling under missiles; 75u otherwise). fgm is stamped at verdict.
             fb.op('JSGt', a=b.call('ent.Entity.get_attackRange', ae), b=b.const('f64', FGRP_LONGRANGE_R), offset=E('part'))
             fb.op('JTrue', cond=b.call('ent.Unit.canUndeploy', a), offset=E('part'))
             if art_kinds or amp_kinds:
@@ -368,7 +376,7 @@ def build_focus(cx, helpers):
             fb.op('JAlways', offset=E('namp'))
             fb.label(E('pamp'))
             b.call('haxe.ds.ObjectMap.set', mamp, fb.dyn(a), fb.dyn(one))
-            fb.op('JSGt', a=dmM, b=b.const('f64', FGRP_AMP_PIN_R), offset=E('namp'))
+            fb.op('JSGt', a=dmM, b=amp_pin_r, offset=E('namp'))
             b.call('haxe.ds.ObjectMap.set', mocc, fb.dyn(a), fb.dyn(one))
             fb.label(E('namp'))
         fb.op('Incr', dst=n)
@@ -675,13 +683,14 @@ def build_focus(cx, helpers):
             fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mamp, fb.dyn(y)), offset=E('yv_d'))
             fb.op('Bool', dst=xvip, value=True)
             fb.label(E('yv_d'))
-            # Pinned siege specialists stay on M unless !finish_race and directly targeted (flamer by anyone it can hit, artillery by melee)
+            # Pinned siege specialists stay on M: mamp flamers always stay pinned (frontline peels with 3x VIP priority);
+            # mart artillery unpins only when !finish_race and directly targeted by a melee diver.
             fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mocc, fb.dyn(y)), offset=E('ym_ok'))
             fb.op('JTrue', cond=finish_race, offset=E('y'))
+            fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', mamp, fb.dyn(y)), offset=E('y'))
             fb.op('JNull', reg=xft, offset=E('y'))
             fb.op('JNotEq', a=xft, b=ye, offset=E('y'))
             can_hit_target(fb, b, cx, ye, xe, E('y'), atkref)
-            fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', mamp, fb.dyn(y)), offset=E('ym_ok'))
             fb.op('JSGt', a=rngc, b=b.const('f64', FGRP_MELEE_R), offset=E('y'))
             fb.label(E('ym_ok'))
         else:
@@ -938,10 +947,12 @@ def build_focus(cx, helpers):
         fb.label(E('wh'))
         fb.op('JTrue', cond=finish_race, offset=E('wh_s'))
         if order is None:
-            # Don't let zone micro reverse the decision for a unit already able to hit the base.
+            # Don't let zone micro reverse the decision for a unit already able to hit the base (center-to-center
+            # getDistTo includes M's footprint + melee reach, so add FGRP_BASE_FOOT_R to attackRange).
             # The column outside firing range remains free to fight locally.
-            fb.op('JSLte', a=b.call('ent.Entity.getDistTo', w, M),
-                  b=b.call('ent.Entity.get_attackRange', w), offset=E('wh_s'))
+            wr_ = fb.reg(cx.t('f64'))
+            fb.op('Add', dst=wr_, a=b.call('ent.Entity.get_attackRange', w), b=b.const('f64', FGRP_BASE_FOOT_R))
+            fb.op('JSLte', a=b.call('ent.Entity.getDistTo', w, M), b=wr_, offset=E('wh_s'))
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mocc, fb.dyn(w)), offset=E('w'))
         fb.label(E('wh_s'))
         b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(w), fb.dyn(t))

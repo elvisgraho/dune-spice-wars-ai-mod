@@ -62,6 +62,10 @@ CH_ARMY_SURPLUS = 2000  # extra Solari cushion above full CP refill + wr + CH_ST
 CH_STAKE_SURPLUS_SOL = 3500  # min (free - wr) Solari for late-game cash-flooded stake scaling (ceiling + line-2 stepping)
 CH_STAKE_SURPLUS_NET = 50    # min Solari net/day to raise voluntary `stake` price ceiling above CH_STAKE_PX
 CH_STAKE_SURPLUS_PX = 380    # raised voluntary `stake` price ceiling when cash-flooded (below CH_ROUTE_PX 450)
+CH_STAKE_HOARD_SOL = 10000   # min (free - wr) Solari for high-hoard voluntary `stake` price ceiling tier
+CH_STAKE_HOARD_PX = 550      # raised voluntary `stake` price ceiling at >= 10k idle surplus
+CH_STAKE_MEGA_SOL = 20000    # min (free - wr) Solari for mega-hoard voluntary `stake` price ceiling tier (+ Corrino > 30% step)
+CH_STAKE_MEGA_PX = 750       # raised voluntary `stake` price ceiling at >= 20k idle surplus
 CH_LINE_2 = 0.30       # second CHOAM bonus threshold (CMarket_Bonus_2: +15% army power, +200 max Influence)
 CH_BLOCK_D = 55.0      # days: max chfin of a CHOAM-route target to enter incremental `block` mode
 CH_BLOCK_FEAS = 0.35   # min fraction of full CH_BLOCK_COST (`chblc`) that free + max(0, net) * dl must fund to enter `block`
@@ -340,8 +344,10 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.label(wmm_n)
     fb.op('Add', dst=wr, a=wr, b=b.const('f64', ASN_START_SOLARI))
     fb.label(nwr)
-    # Genuine idle cash surplus (`free - wr`) in plain `stake` mode raises `ceil` from CH_STAKE_PX (200) to
-    # CH_STAKE_SURPLUS_PX (380) so late-game factions do not hoard 25k-40k dead Solari when quotes rise past 200.
+    # Genuine idle cash surplus (`free - wr`) in plain `stake` mode raises `ceil` in tiers from CH_STAKE_PX (200) ->
+    # CH_STAKE_SURPLUS_PX (380 at >= 3.5k) -> CH_STAKE_HOARD_PX (550 at >= 10k) -> CH_STAKE_MEGA_PX (750 at >= 20k)
+    # when `net >= CH_STAKE_SURPLUS_NET` (50/day), so late-game factions do not hoard 15k-42k dead Solari when quotes
+    # climb past 380. Both the CH_LINE_2 block check (`kp > ceil`) and the buy-time gate (`px <= ceil`) read `ceil`.
     sur = fb.reg(f64)
     fb.op('Sub', dst=sur, a=free, b=wr)
     sc_ok = _uid('chsc')
@@ -349,6 +355,10 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('JSLt', a=sur, b=b.const('f64', CH_STAKE_SURPLUS_SOL), offset=sc_ok)
     fb.op('JSLt', a=net, b=b.const('f64', CH_STAKE_SURPLUS_NET), offset=sc_ok)
     fb.op('Mov', dst=ceil, src=b.const('f64', CH_STAKE_SURPLUS_PX))
+    fb.op('JSLt', a=sur, b=b.const('f64', CH_STAKE_HOARD_SOL), offset=sc_ok)
+    fb.op('Mov', dst=ceil, src=b.const('f64', CH_STAKE_HOARD_PX))
+    fb.op('JSLt', a=sur, b=b.const('f64', CH_STAKE_MEGA_SOL), offset=sc_ok)
+    fb.op('Mov', dst=ceil, src=b.const('f64', CH_STAKE_MEGA_PX))
     fb.label(sc_ok)
     # ---- the stake line (mode stake, not Corrino): shares between the level lines return nothing (CMarket_Bonus_1 at 10%: Mercenaries,
     # +2 Influence; the 15% army power is Bonus_2 at 30%). Below the first line the target is that line; past it the target stays the
@@ -360,11 +370,12 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     hoard_target(fb, b, cx, kind, mode, tgt, s, tot, qb, free, wr, hd)  # a kind with no stake takes the first line from idle Solari only
     fb.label(hd)
     plan_stamp(fb, b, cx, x, t, s, tot)   # shares strictly past the first line: a held bonus stake (the research steer values CHOAM Support)
-    bline = fb.reg(i32)
+    bline, strict_cap = fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=bline, src=zi)
-    nln, hold = _uid('chnln'), _uid('chhold')
+    fb.op('Mov', dst=strict_cap, src=zi)
+    nln, hold, cex = _uid('chnln'), _uid('chhold'), _uid('chcx')
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nln)
-    corrino_stake_exempt(fb, b, cx, x, kind, net, nln, free=free, wr=wr)
+    corrino_stake_exempt(fb, b, cx, x, kind, net, cex, free=free, wr=wr)
     c_l1 = _ratio(fb, b, CH_LINE_1)
     kb1 = bonus_shortfall(fb, b, cx, s, tot, *LINE_1_FRAC)
     # A non-CH_STAKE faction (tgt <= 0) already past line 1 with massive idle surplus (`sur >= CH_STAKE_SURPLUS_SOL`, `net > 0`)
@@ -409,20 +420,28 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.label(hold)
     fb.op('Mov', dst=tgt, src=c_l1)
     fb.op('Mov', dst=bline, src=b.const('i32', 1))
+    fb.op('JAlways', offset=nln)
+    fb.label(cex)
+    # Corrino (exempt, per-1% buff): when flooded with mega idle surplus (`sur >= CH_STAKE_MEGA_SOL`),
+    # lift the 30% CH_STAKE cap so it keeps stepping toward strict > 50% Economy win while shares are open.
+    fb.op('JSLt', a=sur, b=b.const('f64', CH_STAKE_MEGA_SOL), offset=nln)
+    fb.op('Mov', dst=tgt, src=_ratio(fb, b, 0.5))
+    fb.op('Mov', dst=strict_cap, src=b.const('i32', 1))
     fb.label(nln)
     fb.op('JSLte', a=tgt, b=zero, offset=nb)
-    # ---- shares short of it: bonus-mode lines and the economic-victory bid share the strict completion predicate
-    # (`bonus_shortfall` = floor(total * num / den) + 1 - s, complete iff <= 0); route (45%), block and Corrino (per-percent)
-    # are distinct motives and keep the lot-sized shortfall.
-    want, strict_cap = fb.reg(f64), fb.reg(i32)
-    fb.op('Mov', dst=strict_cap, src=zi)
-    wc_b, wc_w, wc_d, wc_ns, hit, short = (_uid(n) for n in ('chwb', 'chww', 'chwd', 'chns', 'chht', 'chs'))
+    # ---- shares short of it: bonus-mode lines and the economic-victory bid (plus mega-hoard Corrino) share the strict
+    # completion predicate (`bonus_shortfall` = floor(total * num / den) + 1 - s, complete iff <= 0); route (45%), block
+    # and sub-mega Corrino (per-percent) are distinct motives and keep the lot-sized shortfall.
+    want = fb.reg(f64)
+    wc_b, wc_win, wc_w, wc_d, wc_ns, hit, short = (_uid(n) for n in ('chwb', 'chwi', 'chww', 'chwd', 'chns', 'chht', 'chs'))
     fb.op('JEq', a=bline, b=zi, offset=wc_b)
     fb.op('Mov', dst=want, src=bonus_shortfall_for(fb, b, cx, s, tot, bline))
     fb.op('Mov', dst=strict_cap, src=b.const('i32', 1))
     fb.op('JAlways', offset=wc_d)
     fb.label(wc_b)
-    fb.op('JEq', a=bid, b=zi, offset=wc_w)
+    fb.op('JNotEq', a=bid, b=zi, offset=wc_win)
+    fb.op('JEq', a=strict_cap, b=zi, offset=wc_w)
+    fb.label(wc_win)
     fb.op('Mov', dst=want, src=bonus_shortfall(fb, b, cx, s, tot, *WIN_FRAC))
     fb.op('Mov', dst=strict_cap, src=b.const('i32', 1))
     fb.op('JAlways', offset=wc_d)

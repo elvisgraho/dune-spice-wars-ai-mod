@@ -2,8 +2,10 @@
 
 Runs when a faction has no real victory deadline (Domination-only, no consensus leader, or leading with no rival):
 - Preserves a half-dead sticky incumbent (`lifeRatio <= vp_close`) and counters any detected assassin immediately.
-- When an active level-2 campaign drops below `PROACTIVE_KEEP` combat armies to rebuild, records a bounded remembered
-  front (`bks.PREV_TGT`/`PREV_BASE`/`PREV_HP`/`PREV_T`) without keeping `PLAN_LEVEL = 2` or active army/kit claims.
+- When an active level-2 campaign drops below `PROACTIVE_KEEP` combat armies: if the incumbent target base is already
+  visibly damaged (`lifeRatio <= PROACTIVE_DMG_HOLD_HP`), keep `PLAN_LEVEL = 2` alive down to `PROACTIVE_KEEP_DMG`
+  armies while solvent (`sol >= 0`, `sol_net >= 0`) and not under own-base siege so `bkcamp` regroups & rebuilds;
+  otherwise record a bounded remembered front (`bks.PREV_TGT`/`PREV_BASE`/`PREV_HP`/`PREV_T`) and drop cleanly.
 - Validates `P_POST` / `PM_POST` / `GF_POST` against the incumbent's bound base (`P_POST_B`), freshness
   (`P_POST_T <= BC_D_FRESH`), inactive campaign phase (`PHASE < 1`), and absence of recent `GO`/`STRIKE`
   (`< PROACTIVE_STALL_T`), and recognizes active village siege progress (`spv[fac]` owned by `ot` with
@@ -21,7 +23,9 @@ from rules import bkstate as bks
 from rules.pairs import _reasons
 
 PROACTIVE_START = 10      # living combat armies (non-militia, non-harvester) to launch a proactive 1-by-1 base kill
-PROACTIVE_KEEP = 5        # ... to keep an already-active proactive base kill on a living target across battle losses
+PROACTIVE_KEEP = 5        # ... to keep an already-active proactive base kill on an undamaged target across battle losses
+PROACTIVE_KEEP_DMG = 1    # ... lowered floor when the incumbent target base is visibly damaged (<= PROACTIVE_DMG_HOLD_HP)
+PROACTIVE_DMG_HOLD_HP = 0.85  # incumbent base life ratio at or below which post-wave casualties regroup instead of dropping lvl=2
 PROACTIVE_MIN_STRUCTS = 7 # minimum owned structures to launch a fresh proactive base kill (null-safe if absent)
 PROACTIVE_STALL_HP = 0.95 # sticky proactive target still above this life ratio can trigger the gfar stall breaker
 PROACTIVE_STALL_T = 300   # s on an undamaged sticky proactive target with fresh P > 0 and Pm <= 0 before stall-skip
@@ -132,8 +136,10 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
                       out_br=None, out_cnt=None, out_ad=None, out_bd=None):
     """Select a proactive 1-by-1 base-kill target into `dst` (ent.Faction) and fall through; jump to `no` when `fac`
     lacks military readiness or has no legal replacement.
-    1. Below `PROACTIVE_KEEP`: if dropping from an active level-2 campaign on a live active Main Base (not at Peace),
-       record `(enemy, base, hp, t)` into `bks.PREV_*` so army recovery remembers the front without holding claims.
+    1. Below `PROACTIVE_KEEP`: if on an active level-2 campaign against a live active Main Base (not at Peace) that is
+       already visibly damaged (`lifeRatio <= PROACTIVE_DMG_HOLD_HP`), hold `PLAN_LEVEL = 2` down to `PROACTIVE_KEEP_DMG`
+       armies while solvent (`sol >= 0`, `sol_net >= 0`) and not under own-base siege; otherwise record
+       `(enemy, base, hp, t)` into `bks.PREV_*` (when `< PREV_DMG_HP`) and drop cleanly without holding claims.
     2. Sticky incumbent check (`bkv >= 2` on a living `vtgt != fac` with `get_mainBase != null`, down to `PROACTIVE_KEEP`
        combat armies): if the incumbent base is already heavily damaged (`lifeRatio <= vp_close`), finish the kill.
     3. Active-assassination counter-target override: if `fac.stateData.assassinationDetected[0]` is a living enemy
@@ -178,6 +184,23 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     dr_bs = b.as_a(dr_be, 'ent.Structure', u + 'kpl')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', dr_bs), offset=u + 'kpl')
     dr_hp = b.call('ent.Entity.get_lifeRatio', dr_be)
+    # Damaged incumbent hold: when the incumbent target base is already visibly damaged (<= PROACTIVE_DMG_HOLD_HP),
+    # keep lvl=2 down to PROACTIVE_KEEP_DMG armies (while solvent and not under own-base siege) so bkcamp cleanly
+    # regroups and rebuilds instead of tearing down the campaign after every wave.
+    fb.op('JSLt', a=cnt, b=b.const('i32', PROACTIVE_KEEP_DMG), offset=u + 'kdr')
+    fb.op('JSGt', a=dr_hp, b=_ratio(fb, b, PROACTIVE_DMG_HOLD_HP), offset=u + 'kdr')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)), b=b.const('f64', 0), offset=u + 'kdr')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)), b=b.const('f64', 0), offset=u + 'kdr')
+    cx_h = getattr(cx, 'helpers', None) or {}
+    if 'threat' in cx_h and 'forecast' in cx_h:
+        bks.own_base_siege(fb, b, cx, fac, u + 'kdr')
+    _br('keep')
+    fb.op('JSGt', a=dr_hp, b=_ratio(fb, b, vp_close), offset=u + 'kdh')
+    _br('close')
+    fb.label(u + 'kdh')
+    fb.op('Mov', dst=dst, src=dr_f)
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'kdr')
     fb.op('JSGte', a=dr_hp, b=_ratio(fb, b, bks.PREV_DMG_HP), offset=u + 'kpc')
     bks.set_prev_front(fb, b, cx, fac, dr_f, dr_be, dr_hp, t)
     fb.op('JAlways', offset=u + 'kpd')
@@ -208,8 +231,7 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JNull', reg=otv, offset=u + 'asn')
     ot0 = b.cast(otv, 'ent.Faction')
     fb.op('JEq', a=ot0, b=fac, offset=u + 'asn')
-    ot_mb0 = b.call('ent.Faction.get_mainBase', ot0)
-    fb.op('JNull', reg=ot_mb0, offset=u + 'asn')
+    ot_mb0 = bks.camp_base(fb, b, cx, fac, ot0, u + 'asn')
     fb.op('Mov', dst=ot, src=ot0)
     fb.op('Mov', dst=ot_mb, src=ot_mb0)
     fb.op('Mov', dst=ot_lr, src=b.call('ent.Entity.get_lifeRatio', ot_mb))

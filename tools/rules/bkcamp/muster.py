@@ -17,7 +17,7 @@ from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, 
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
-# (a stepping stone: any village nearer the base than our staging that the stack can walk to; BC_STEP_GAIN 150 gone)
+BC_STEP_MIN_GAIN = 80.0  # minimum distance gain toward base for a stepping stone (blocks sideways Authority sinks)
 BC_STEP_KEY = 4000   # (pick order: every foothold before any step)
 BC_REACH_KEY = 8000  # (pick order: after every candidate whose capture puts the base in the march's reach; above any key)
 BC_THIRD_KEY = 16000  # (pick order: a third party's village (at war with us, not the leader's) after every neutral / leader candidate)
@@ -410,14 +410,14 @@ def _emit_muster(c):
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
     vs_open(fb, b, vsm, ffc, ld, ocap, oce, 'ffl_ft')  # a strike pass: a neutral / leader village or the running capture needs no direction toward V
     fb.op('JNull', reg=stg, offset='ffl')
-    fb.op('JSGte', a=ffdb, b=ffsd, offset='ffl_ng')  # not nearer the base than our staging at all: no step
+    fb.op('Add', dst=ffq, a=ffdb, b=b.const('f64', BC_STEP_MIN_GAIN))
+    fb.op('JSGt', a=ffq, b=ffsd, offset='ffl_ng')  # gain < BC_STEP_MIN_GAIN toward base: no sideways step
     fb.label('ffl_sgk')
     _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True)  # out of the stack's supply reach
     fb.op('Bool', dst=ffst, value=True)
     fb.op('JAlways', offset='ffl_k')
-    # a step is any village nearer the base than our staging that the stack can walk to (killplan 20261218-091121: Fremen, staging a sietch
-    # 365 out, max supply ~124, `footx` why 4 `nc` 0 g870-2865 at Authority 500: the pick took only a step gaining BC_STEP_GAIN 150 or putting
-    # the base in reach, and a stack with a short reach can only walk short hops; the pick still takes the step that gains most)
+    # a step must gain >= BC_STEP_MIN_GAIN toward the base (Match #27: 0.62u/2.03u sideways hops burned 655 Authority)
+    # and stay within the stack's supply reach (BC_STEP_GAIN 150 had blocked short-reach hops in killplan 20261218-091121)
     fb.label('ffl_ng')
     fb.op('Add', dst=ffng, a=ffng, b=b.const('f64', 1))
     fb.op('JAlways', offset='ffl')

@@ -351,15 +351,20 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLte', a=kgap, b=b.const('f64', 0), offset='kr_ng')
     b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(kgap))
     fb.label('kr_ng')
-    # Urgent MSupplyDrop exemption (Match #17 Bug #3A, Match #22): under kres (!has_ds), only exempt MSupplyDrop from
-    # the MDefenseSabotage Intel reserve when ALL of: (a) PHASE == 2 (actively in a Phase-2 strike/march — never
-    # exempt in Phase 0/1/3 or via DROP_CAMP alone), (b) no MSupplyDrop is already started or held, (c) k_int < kri,
-    # and (d) EITHER k_int < DS_SD_INT_MAX (250.0) OR MDefenseSabotage is not imminently affordable during this strike
-    # (k_int < DS_SD_P2_INT_MAX (420.0) AND k_int + 3 * net_intel_per_day < kri, i.e. > DS_SD_P2_ETA_S (90 s) away).
+    # Urgent MSupplyDrop & fallback MGearSabotage exemptions (Match #17 Bug #3A, Match #22, Match #27):
+    # Under kres (!has_ds), when k_int < kri and active campaign PHASE >= 1 (1 muster, 2 go, 3 regroup):
+    #  1) k_sdok (Priority 1, MSupplyDrop): PHASE == 2, no MSupplyDrop started/held, and EITHER k_int < DS_SD_INT_MAX (250)
+    #     OR MDefenseSabotage takes > DS_SD_P2_ETA_S (90 s) at net Intel prod (with k_int < DS_SD_P2_INT_MAX (420)).
+    #  2) k_gsok (Priority 2, MGearSabotage — breaks Match #27 1,156 s MSupplyDrop vs 500-Intel deadlock): MSupplyDrop is
+    #     already started/held, no MGearSabotage is started/held, fac is at war with bkl_r, k_int < DS_SD_INT_MAX (250),
+    #     and MDefenseSabotage cannot be reached within DS_SD_P2_ETA_S (90 s) at net Intel prod. Once k_int >= 250 or
+    #     90 s projection reaches kri, both hold cleanly for MDefenseSabotage.
     k_int = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
     k_sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
     k_sdok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=k_sdok, value=False)
+    k_gsok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=k_gsok, value=False)
     fb.op('JSGte', a=k_int, b=kri, offset='kr_sdd')
     fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_P2_INT_MAX), offset='kr_sdd')
     fb.op('JNull', reg=bkl_r, offset='kr_sdd')
@@ -368,8 +373,9 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=k_ph, offset='kr_sdd')
     k_pi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=k_pi, src=k_ph)
+    fb.op('JSLt', a=k_pi, b=b.const('i32', 1), offset='kr_sdd')
+    mission_present(fb, b, cx, kmm, 'MSupplyDrop', 'kr_gs_chk')
     fb.op('JNotEq', a=k_pi, b=b.const('i32', 2), offset='kr_sdd')
-    mission_present(fb, b, cx, kmm, 'MSupplyDrop', 'kr_sdd')
     fb.op('JSLt', a=k_int, b=b.const('f64', DS_SD_INT_MAX), offset='kr_sd_y')
     k_ip = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_INTEL))
     fb.op('JSLte', a=k_ip, b=b.const('f64', 0), offset='kr_sd_y')
@@ -379,6 +385,19 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSGte', a=k_proj, b=kri, offset='kr_sdd')
     fb.label('kr_sd_y')
     fb.op('Bool', dst=k_sdok, value=True)
+    fb.op('JAlways', offset='kr_sdd')
+    fb.label('kr_gs_chk')
+    fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_INT_MAX), offset='kr_sdd')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, bkl_r), offset='kr_sdd')
+    mission_present(fb, b, cx, kmm, 'MGearSabotage', 'kr_sdd')
+    k_gip = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_INTEL))
+    fb.op('JSLte', a=k_gip, b=b.const('f64', 0), offset='kr_gs_y')
+    k_gproj = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=k_gproj, a=k_gip, b=b.const('f64', DS_SD_P2_ETA_S / bks.KIT_DAY_S))
+    fb.op('Add', dst=k_gproj, a=k_int, b=k_gproj)
+    fb.op('JSGte', a=k_gproj, b=kri, offset='kr_sdd')
+    fb.label('kr_gs_y')
+    fb.op('Bool', dst=k_gsok, value=True)
     fb.label('kr_sdd')
     # Prioritize MDefenseSabotage over every non-essential op (including MSupplyDrop, which outscores it in loadouts.py)
     # whenever MDefenseSabotage is offered in `res` and affordable right now (`k_int >= kri` and `k_sol >= krs`).
@@ -440,6 +459,9 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JFalse', cond=k_sdok, offset='kr_nsd')
     fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0), offset='kr_d')
     fb.label('kr_nsd')
+    fb.op('JFalse', cond=k_gsok, offset='kr_ngs')
+    fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MGearSabotage'))), b=b.const('i32', 0), offset='kr_d')
+    fb.label('kr_ngs')
     # kit not on offer (pre-war, non-preparer, or Atreides under own_base_siege): Cease Fire (Atreides' defence of the
     # base, same 500 Intel) is not held back by the kit reserve; when MDefenseSabotage is on offer it is
     fb.op('JTrue', cond=ds_offer, offset='kr_cf')
