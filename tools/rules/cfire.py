@@ -250,6 +250,7 @@ def build_cfspare(cx, helpers):
     j = fb.reg(cx.t('i32'))
     a = _army_loop(fb, b, my, mlen, j, 'cs_l', 'cs_d')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='cs_l')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='cs_l')
     dq = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=dq, src=b.call('ent.Entity.getDistTo', a, 2))
     fb.op('JSGte', a=dq, b=dmin, offset='cs_m')

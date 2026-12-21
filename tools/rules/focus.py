@@ -56,11 +56,12 @@ FGRP_RACE_SCAN_R = 150.0 # enemy distance from M counted in finish-race survival
 FGRP_RACE_SURV = 0.45    # abort finish-race if ignoring defenders + M's guns deals >= this share of group life GL
 FGRP_INSTANT_HP = 0.06   # Main Base lifeRatio at or below which (with Tb <= FGRP_INSTANT_T) instant faction-kill overrides survival
 FGRP_INSTANT_T = 6.0     # s: Main Base fall time for instant faction-kill override
-FGRP_CONTEST_R = 80.0    # enemy within this distance of ANY group member is actively contesting our army
+FGRP_CONTEST_R = 90.0    # enemy within this distance of ANY group member is actively contesting our army
 FGRP_INCOMING_R = 115.0  # moving incoming enemy or standing focus rtg hysteresis reach from ANY group member
+FGRP_ARMY_THREAT_M = 200.0  # when at_base and !finish_race, max enemy dist from M for army-relative engagement (dmin <= FGRP_CONTEST_R)
+FGRP_JOIN_MAX_T = 12.0   # s: in !finish_race base-assault defender crush, all frontline fighters within this walk time join
 FGRP_AMP_PIN_R = 75.0    # struct_amp_units (C_Special) pin to non-Main-Base M within burn + approach proximity (center-to-center; Carthag firing dist 35.3-58.5u)
 FGRP_AMP_APPROACH_R = 145.0  # struct_amp_units (C_Special) pin to enemy Main Base inside missile/staging-ring approach so 1-armor flamers rush to burn range instead of brawling under missiles
-FGRP_BASE_FOOT_R = 38.0  # Main Base footprint + melee reach margin for center-to-center getDistTo(w, M) <= attackRange + FGRP_BASE_FOOT_R (melee 25-38u, C_Special 35.3-58.5u)
 FGRP_VIP_NEAR_R = 35.0   # enemy within this distance of an mamp flamer gets VIP-protection priority
 FGRP_VIP_BOOST = 3.0     # effective dpsc multiplier for enemies targeting/diving mamp flamers or mart artillery
 FGRP_MELEE_R = 20.0      # attackRange at or below which a diver targeting artillery unpins that artillery unit
@@ -291,6 +292,8 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=dmemM, src=big)
         if order is None:
             mamp, mart = _newmap(fb, b, cx), _newmap(fb, b, cx)
+            nfront = fb.reg(cx.t('i32'))
+            fb.op('Mov', dst=nfront, src=b.const('i32', 0))
             amp_pin_r = fb.reg(cx.t('f64'))
             fb.op('Mov', dst=amp_pin_r, src=b.const('f64', FGRP_AMP_PIN_R))
             mb_s = b.as_a(M, 'ent.Structure', E('mb_d'))
@@ -364,11 +367,13 @@ def build_focus(cx, helpers):
             fb.op('JTrue', cond=b.call('ent.Unit.canUndeploy', a), offset=E('part'))
             if art_kinds or amp_kinds:
                 ak = b.cast(fb.get(a, 'kind'), 'String')
-                fb.op('JNull', reg=ak, offset=E('namp'))
+                fb.op('JNull', reg=ak, offset=E('pfront'))
                 for sk in art_kinds:
                     fb.op('JEq', a=b.call('String.__compare', ak, fb.dyn(fb.string(sk))), b=b.const('i32', 0), offset=E('part'))
                 for sk in amp_kinds:
                     fb.op('JEq', a=b.call('String.__compare', ak, fb.dyn(fb.string(sk))), b=b.const('i32', 0), offset=E('pamp'))
+            fb.label(E('pfront'))
+            fb.op('Incr', dst=nfront)
             fb.op('JAlways', offset=E('namp'))
             fb.label(E('part'))
             b.call('haxe.ds.ObjectMap.set', mart, fb.dyn(a), fb.dyn(one))
@@ -538,9 +543,19 @@ def build_focus(cx, helpers):
             fb.op('JAlways', offset=E('brm'))
         fb.label(E('fr_d'))
         if order is None:
+            # Unpin mamp flamers when !finish_race and no frontline screen remains (avoid fhold-freezing sole survivors).
+            fb.op('JTrue', cond=finish_race, offset=E('unp_d'))
+            fb.op('JSGt', a=nfront, b=b.const('i32', 0), offset=E('unp_d'))
+            upi = fb.reg(cx.t('i32'))
+            upa = _army_loop(fb, b, mem, b.field(mem, 'length'), upi, E('unp'), E('unp_d'))
+            fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mamp, fb.dyn(upa)), offset=E('unp'))
+            b.call('haxe.ds.ObjectMap.remove', mocc, fb.dyn(upa))
+            fb.op('JAlways', offset=E('unp'))
+            fb.label(E('unp_d'))
             # Main-base siege perimeter: once our force is already at M (dmemM <= FGRP_SIEGE_AT_R), do not chase
-            # defenders outside the base / Supply Drop perimeter (prevents 135-154u detours off a sabotaged base and
-            # out of MSupplyDrop). Keep full army-relative engagement while approaching (dmemM > FGRP_SIEGE_AT_R).
+            # distant defenders outside the base / Supply Drop perimeter (prevents 135-154u detours off a sabotaged base
+            # and out of MSupplyDrop), while still engaging any army-relative threat within FGRP_CONTEST_R (90u) of our
+            # units (checked after dmin is computed). Keep full army-relative engagement while approaching.
             at_base = fb.reg(cx.t('bool'))
             fb.op('Bool', dst=at_base, value=False)
             fb.op('JSGt', a=dmemM, b=b.const('f64', FGRP_SIEGE_AT_R), offset=E('ab_d'))
@@ -614,14 +629,6 @@ def build_focus(cx, helpers):
             fb.label(E('xvset'))
             fb.op('Bool', dst=xvip, value=True)
         fb.label(E('xnft'))
-        if order is None:
-            # Already at Main Base (dmemM <= 95): only engage enemies contesting M (<= 95u; <= 85u under friendly
-            # Supply Drop) OR actively targeting a group member right on the perimeter (<= 115u). Never chase > 115u.
-            fb.op('JFalse', cond=at_base, offset=E('xab_ok'))
-            fb.op('JSLte', a=dxM, b=siege_r, offset=E('xab_ok'))
-            fb.op('JFalse', cond=xtgt, offset=E('x'))
-            fb.op('JSGt', a=dxM, b=b.const('f64', FGRP_SIEGE_FIRE_R), offset=E('x'))
-            fb.label(E('xab_ok'))
         # Coarse bounding-sphere reject (every group member is within FGRP_MEM_R of M)
         fb.op('JTrue', cond=xnear, offset=E('xnr'))
         fb.op('JSGt', a=dxM, b=b.const('f64', FGRP_MEM_R + FGRP_INCOMING_R), offset=E('x'))
@@ -745,6 +752,18 @@ def build_focus(cx, helpers):
         fb.op('JSGt', a=dxM, b=xtmp, offset=E('x'))
         fb.label(E('xok2'))
         if order is None:
+            # Already at Main Base (dmemM <= 95): army-relative threat comes first — never blind-spot an enemy army
+            # within FGRP_CONTEST_R (90u) of our units when !finish_race and dxM <= FGRP_ARMY_THREAT_M (200u).
+            # Otherwise only engage enemies within siege_r (95u; 85u under Supply Drop) or firing at us <= 115u.
+            fb.op('JFalse', cond=at_base, offset=E('xab_ok'))
+            fb.op('JSLte', a=dxM, b=siege_r, offset=E('xab_ok'))
+            fb.op('JTrue', cond=finish_race, offset=E('xab_f'))
+            fb.op('JSGt', a=dmin, b=b.const('f64', FGRP_CONTEST_R), offset=E('xab_f'))
+            fb.op('JSLte', a=dxM, b=b.const('f64', FGRP_ARMY_THREAT_M), offset=E('xab_ok'))
+            fb.label(E('xab_f'))
+            fb.op('JFalse', cond=xtgt, offset=E('x'))
+            fb.op('JSGt', a=dxM, b=b.const('f64', FGRP_SIEGE_FIRE_R), offset=E('x'))
+            fb.label(E('xab_ok'))
             # Active Supply Drop on M's zone: stay inside the drop hammering M instead of walking out > 85u for stray
             # melee that is not diving a VIP (flamer/artillery) and has not reached melee range of any member yet.
             fb.op('JFalse', cond=has_drop, offset=E('xdp_ok'))
@@ -783,7 +802,11 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=ocb, src=_map_val(fb, b, cx, mo_, bm, E('gr')))
         fb.op('Mov', dst=thb, src=_map_val(fb, b, cx, mt_, bm, E('gr')))
         if order is None:
+            # In !finish_race defender crush, ops() overestimates DPS (~5-10x) so raw ttk drops to ~1s; do not
+            # drop combat-range frontline brawlers (walk time <= FGRP_JOIN_MAX_T = 12s) on thb >= ttk.
             fb.op('JTrue', cond=finish_race, offset=E('gadd'))
+            fb.op('JSLte', a=dps, b=zero, offset=E('gadd'))
+            fb.op('JSLte', a=thb, b=b.const('f64', FGRP_JOIN_MAX_T), offset=E('gadd'))
             fb.op('JSGte', a=thb, b=ttk, offset=E('gd'))
             fb.label(E('gadd'))
         fb.op('Add', dst=d2, a=dps, b=ocb)
@@ -946,13 +969,6 @@ def build_focus(cx, helpers):
         fb.op('JAlways', offset=E('w'))
         fb.label(E('wh'))
         fb.op('JTrue', cond=finish_race, offset=E('wh_s'))
-        if order is None:
-            # Don't let zone micro reverse the decision for a unit already able to hit the base (center-to-center
-            # getDistTo includes M's footprint + melee reach, so add FGRP_BASE_FOOT_R to attackRange).
-            # The column outside firing range remains free to fight locally.
-            wr_ = fb.reg(cx.t('f64'))
-            fb.op('Add', dst=wr_, a=b.call('ent.Entity.get_attackRange', w), b=b.const('f64', FGRP_BASE_FOOT_R))
-            fb.op('JSLte', a=b.call('ent.Entity.getDistTo', w, M), b=wr_, offset=E('wh_s'))
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mocc, fb.dyn(w)), offset=E('w'))
         fb.label(E('wh_s'))
         b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(w), fb.dyn(t))

@@ -306,6 +306,7 @@ def _emit_muster(c):
         ffj = fb.reg(cx.t('i32'))
         ffa = _army_loop(fb, b, my, mlen, ffj, lp, lpd)
         fb.op('JNotNull', reg=b.field(ffa, 'harvestComponent'), offset=lp)
+        fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ffa), offset=lp)
         fb.op('Call2', dst=ok, fun=free, arg0=ffa, arg1=orders)
         fb.op('JTrue', cond=ok, offset=lp + '_ok')
         _ours_claimed(ffa, lp + '_ok', lp + '_nf')
@@ -692,6 +693,7 @@ def _emit_muster(c):
     snj = fb.reg(cx.t('i32'))
     sna = _army_loop(fb, b, my, mlen, snj, 'snl', 'sn_d')
     fb.op('JNotNull', reg=b.field(sna, 'harvestComponent'), offset='snl')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', sna), offset='snl')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', sna, ffv), b=b.const('f64', BC_DR_AT), offset='snl')
     fb.op('Incr', dst=ffsn)
     fb.op('JAlways', offset='snl')
@@ -925,6 +927,7 @@ def _emit_muster(c):
     ffgj = fb.reg(cx.t('i32'))
     ffga = _army_loop(fb, b, my, mlen, ffgj, 'ffgl', 'ffgld')
     fb.op('JNotNull', reg=b.field(ffga, 'harvestComponent'), offset='ffgl')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ffga), offset='ffgl')
     # The pack may count only armies that its executor can actually send.
     fb.op('Call2', dst=ok, fun=free, arg0=ffga, arg1=orders)
     fb.op('JTrue', cond=ok, offset='ffgl_free')
@@ -1003,6 +1006,7 @@ def _emit_muster(c):
     fb.op('Mov', dst=ngm, src=b.const('f64', 1 << 30))
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
+    mufly = b.call('ent.Unit.isFlying', x)
     # a Cease Fire on the base's zone holds the go (cfhold.py): a protected marcher of this go (`cfm`) is pulled off enemy ground by
     # this pass. Its record is the go's, so its claim renews at the assault's priority (below) and the gates that would leave it
     # standing there (refill, kit release, spare, a stale stamp) do not apply: the walk to staging is the refill
@@ -1145,6 +1149,7 @@ def _emit_muster(c):
     fb.op('Mov', dst=muap, src=muhq)
     fb.op('JNull', reg=ffv, offset='mu_owned')
     fb.op('JTrue', cond=ok, offset='mu_owned')  # occhold keeper on another village doesn't consume ffv's ffcap
+    fb.op('JTrue', cond=mufly, offset='mu_owned')  # flyers cannot occupy/capture: never consume ffcap
     fb.op('Add', dst=ffsp, a=ffsp, b=muap)
     fb.label('mu_owned')
     fb.op('JTrue', cond=fighting, offset='mu')
@@ -1178,7 +1183,11 @@ def _emit_muster(c):
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mu_ffl')
-    # launched: siege it from BC_DR_AT (the action walks the army in), else walk there
+    # launched: siege it from BC_DR_AT (the action walks the army in), else walk there; flyers never ArmySiege
+    fb.op('JFalse', cond=mufly, offset='mu_ffg')
+    fb.op('JSLte', a=ffxd, b=b.const('f64', BC_AT_RING), offset='mu')
+    fb.op('JAlways', offset='mu_ffw')
+    fb.label('mu_ffg')
     fb.op('JSGt', a=ffxd, b=b.const('f64', BC_DR_AT), offset='mu_ffw')
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', x), offset='mu_ffi')  # idle: now; busy: every BC_DR_BUSY_T
     _throttle(fb, b, cx, 'bcffb', x, BC_DR_BUSY_T, 'mu')

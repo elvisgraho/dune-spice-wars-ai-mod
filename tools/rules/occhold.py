@@ -4,7 +4,7 @@ Engine (`SiegeComponent.updateOccupation`): occupation speed does NOT scale with
 occupies at the exact same speed as 19 units. Holding every occupying army froze entire stacks for 165+ s.
 
 Rule: `aimod_occhold(army) -> bool`, read by heal/picks.py `no_regen_heal` (the Resupply pull):
-- Fast-reject (`False`): null/no `occupiedStructure`, no `occupationAction`, not our occupation, main base, out of
+- Fast-reject (`False`): null/no `occupiedStructure`, no `occupationAction`, not our occupation, main base, flying, out of
   occupation range, life < LIFE_CRIT, or supply share < DR_HOLD_SUP.
 - Active combat (`sg.contested` or `sg.hasActiveMilitia()`): hold all in-range armies (`True`).
 - Uncontested active occupation: scan `sg.occupyingArmies` for the single designated keeper = weakest eligible
@@ -32,6 +32,7 @@ def build_occhold(cx, helpers):
     fb.op('JNull', reg=own, offset='end')
     fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=own, offset='end')  # not our occupation
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', oc), offset='end')  # the base-kill campaign's own
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', 0), offset='end')  # flyers cannot occupy
     fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, 0), offset='end')  # out of range
     life_min, sup_min = _ratio(fb, b, LIFE_CRIT), _ratio(fb, b, DR_HOLD_SUP)
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=life_min, offset='end')
@@ -113,7 +114,6 @@ def build_occhold(cx, helpers):
     fb.op('Mov', dst=best, src=bestr)
     fb.label('p1k')
     fb.op('JNotNull', reg=weak, offset='has_kp')
-    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', 0), offset='end')
     fb.op('JAlways', offset='hold')
     fb.label('has_kp')
     fb.op('JEq', a=0, b=weak, offset='hold')

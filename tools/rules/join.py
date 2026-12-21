@@ -959,7 +959,7 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('Bool', dst=t_true, value=True)
     no_arr = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=no_arr)
-    i, j, idx, near, nfar, nsoon = (fb.reg(cx.t('i32')) for _ in range(6))
+    i, j, idx, near, nfar, nsoon, nground = (fb.reg(cx.t('i32')) for _ in range(7))
     h, m, p, q, tf, req, du, keepb = (fb.reg(cx.t('f64')) for _ in range(8))
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
@@ -991,11 +991,14 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('Mov', dst=near, src=zi)
     fb.op('Mov', dst=nfar, src=zi)
     fb.op('Mov', dst=nsoon, src=zi)
+    fb.op('Mov', dst=nground, src=zi)
     u = _army_loop(fb, b, units, un, j, 'u', 'udone')
     fb.op('Mov', dst=du, src=b.call('ent.Entity.getDistTo', u, se))
     fb.op('JSGt', a=du, b=at, offset='ufar')
     b.call('hl.types.ArrayObj.push', narr, fb.dyn(u))
     fb.op('Incr', dst=near)
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', u), offset='u')
+    fb.op('Incr', dst=nground)
     fb.op('JAlways', offset='u')
     fb.label('ufar')
     fb.op('Incr', dst=nfar)
@@ -1004,6 +1007,7 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('JAlways', offset='u')
     fb.label('udone')
     fb.op('JSLte', a=near, b=zi, offset='o')
+    fb.op('JSLte', a=nground, b=zi, offset='o')  # never advance to Engage without at least one ground unit at target
     # the battle forecast (rules/forecast.py) with them over SENGAGE_FC_T: ours = they +
     # our cover (attack), x terrain; theirs = what can be there, cover, militia; + neutral raiders at it (the forecast
     # counts only raiders aimed at us; these fight whoever contests the village)

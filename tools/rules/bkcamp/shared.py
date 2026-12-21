@@ -1040,7 +1040,7 @@ def _emit_fh_check(cx, helpers, arg_types, *, da_floor, da_k, solo_floor, go_pw_
       2 = hold in `foothold` (throttled log emitted -> caller jumps to `mu_start`).
     Never stalls Phase 2 if ANY of: (a) `t - gt > BC_FH_MAX_T`, (b) `stg != null && dist(stg, be) <= BC_FH_STG_D`,
     (c) `gprs` or coalition `rsum` already holds `>= min(BC_FH_RING_PW, BC_FH_FLOOR_K * kfl)` (> 0),
-    (d) `FOOT_ANNEX` is not actively occupied by `fac` (or running a non-Annex occupation like Liberate/Pillage),
+    (d) `FOOT_ANNEX` is not actively occupied or besieged by `fac` (or running a non-Annex occupation like Liberate/Pillage),
     or (e) `GO_DUE - bcet <= t`."""
     fb = FB(cx, arg_types, cx.t('i32'))
     b = B(fb)
@@ -1062,8 +1062,10 @@ def _emit_fh_check(cx, helpers, arg_types, *, da_floor, da_k, solo_floor, go_pw_
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', fhe), offset='fh_rm')
     fhg = b.field(fhs, 'siege')
     fb.op('JNull', reg=fhg, offset='fh_rm')
-    # (d) Must already be occupied by us (and if an action started, it must be Annex, never Liberate/Pillage).
-    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', fhg), b=fac, offset='fh_rm')
+    # (d) Must be occupied or actively besieged by us (and if an action started, it must be Annex, never Liberate/Pillage).
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', fhg), b=fac, offset='fh_occ')
+    fb.op('JNotEq', a=b.field(fhg, 'besiegingFaction'), b=fac, offset='fh_rm')
+    fb.label('fh_occ')
     fb.op('JNull', reg=b.field(fhg, 'occupationAction'), offset='fh_cap')
     fhk = b.call('ent.comp.SiegeComponent.getOccupationActionKind', fhg)
     fb.op('JNull', reg=fhk, offset='fh_rm')
@@ -1251,8 +1253,14 @@ def _emit_orphan_occ(cx, helpers, arg_types):
 
 
 def _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, new_ids=None, *, void=None):
-    """Emit `_emit_orphan_occ`, register it in `new_ids`, and call it from `muster.py` (0 regs added to `build_bk_campaign`)."""
-    fid = _emit_orphan_occ(cx, helpers, [fb.regs[r] for r in (fac, st, be, ld, vsm, ffv)])
+    """Emit `_emit_orphan_occ` (cached in `helpers`), register it in `new_ids`, and call it (`ffv=None` sweeps all villages)."""
+    if ffv is None:
+        ffv = fb.reg(cx.t('ent.Entity'))
+        fb.op('Null', dst=ffv)
+    fid = helpers.get('_orphan_occ')
+    if fid is None:
+        fid = _emit_orphan_occ(cx, helpers, [fb.regs[r] for r in (fac, st, be, ld, vsm, ffv)])
+        helpers['_orphan_occ'] = fid
     if new_ids is not None:
         new_ids.add(fid)
     dst = fb.reg(cx.t('void')) if void is None else void

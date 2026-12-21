@@ -252,9 +252,9 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.op('Mov', dst=rjd, src=b.const('f64', 1 << 30))
     rji = fb.reg(cx.t('i32'))
     ra = _army_loop(fb, b, units, un, rji, 'rjl', 'rjd')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ra), offset='rjl')  # flyers cannot occupy: never suppress rejoin
     fb.op('JEq', a=b.field(ra, 'occupiedStructure'), b=s, offset='rj_ok')  # held: carry on with release
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ra), offset='rj_ok')  # a fight there: micro decides
-    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ra), offset='rjl')
     fb.op('JNotNull', reg=b.field(ra, 'harvestComponent'), offset='rjl')
     fb.op('Mov', dst=rjq, src=b.call('ent.Entity.getDistTo', ra, ve))
     fb.op('JSGte', a=rjq, b=rjd, offset='rjl')

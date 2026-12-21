@@ -314,9 +314,15 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     # group focus (rules/focus.py, COMBAT-PUSH 3: which enemy the group on this mission fights, chosen among the fights aimod_leave
     # lets through): an army the pass assigned gets its ArmyFight on the group's target (not micro's pick or the zone focus; the
-    # old-target stickiness `fgok` does not hold it), an army it stamped as holding its siege gets no ArmyFight at an army
+    # old-target stickiness `fgok` does not hold it), and vanilla WarZone ArmySiege does not overwrite that active ArmyFight;
+    # an army it stamped as holding its siege gets no ArmyFight at an army.
     fb.op('JNull', reg=3, offset='gf_no')
-    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset='gf_no')
+    gf_sg = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=gf_sg, value=False)
+    fb.op('JEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset='gf_chk')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmySiege'))), b=b.const('i32', 0), offset='gf_no')
+    fb.op('Bool', dst=gf_sg, value=True)
+    fb.label('gf_chk')
     fge = fb.reg(cx.t('ent.Entity'))
     focus_assigned(fb, b, cx, 3, army, t, fge, 'gf_h')
     gnul = fb.reg(cx.t('ent.Entity'))
@@ -324,6 +330,12 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     glv = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=glv, fun=helpers['leave'], arg0=army, arg1=fge, arg2=gnul)
     fb.op('JSLt', a=glv, b=b.const('i32', 0), offset='gf_no')  # no longer worth it: the usual decisions below
+    fb.op('JFalse', cond=gf_sg, offset='gf_af')
+    # Vanilla WarZone ArmySiege must not overwrite an active focus ArmyFight (mirrors raze.py:180).
+    fb.op('JEq', a=te, b=fge, offset='gf_no')
+    fb.op('Bool', dst=skip, value=True)
+    fb.op('JAlways', offset='chk_d')
+    fb.label('gf_af')
     # Focus sent this order directly. While walking, getFightingTarget can still be null on every micro tick.
     focus_sent(fb, b, cx, army, fge, t, 'gf_sent')
     fb.op('JAlways', offset='gf_issue')
@@ -341,6 +353,7 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.op('Bool', dst=fgok, value=True)
     fb.op('JAlways', offset='fc_d')
     fb.label('gf_h')
+    fb.op('JTrue', cond=gf_sg, offset='gf_no')  # focus_held holds siege (refuses ArmyFight at an army, never ArmySiege)
     focus_held(fb, b, cx, army, t, 'gf_no')
     b.as_a(te, 'ent.Army', 'gf_no')  # a fight with an army only
     fb.op('Bool', dst=skip, value=True)

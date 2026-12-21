@@ -295,9 +295,9 @@ def _emit_go_far_shuttle(cx, helpers, shuttle_fn, arg_types):
 def _emit_go(c):
     """The go: re-claims, the strike point, gather / approach, the foothold hold, the strike commit."""
     (add, at, b, bcgo, bcmc, be, ctrl, cx, dd, dg, fac, fb, gm, helpers, j, ld, mlen, mm_, mn, my, n,
-     new_ids, ok, orders, pw, q, st, stg, t, void, zero,) = _take(
+     new_ids, ok, orders, pw, q, st, stg, t, void, vsm, zero,) = _take(
         c, 'add at b bcgo bcmc be ctrl cx dd dg fac fb gm helpers j ld mlen mm_ mn my n '
-           'new_ids ok orders pw q st stg t void zero')
+           'new_ids ok orders pw q st stg t void vsm zero')
     go_shuttle = _emit_go_shuttle(cx, helpers, add, at,
         [fb.regs[fac], cx.t('ent.Army'), fb.regs[stg], fb.regs[be], fb.regs[orders], fb.regs[ctrl]])
     go_far_shuttle = _emit_go_far_shuttle(cx, helpers, go_shuttle,
@@ -306,6 +306,7 @@ def _emit_go(c):
     if new_ids is not None:
         new_ids.update((go_shuttle, go_far_shuttle, gfar_hold))
     fb.label('go')
+    _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, None, new_ids, void=void)
     gcr, gca = _emit_go_claim_renewal(c, gfar_hold)  # noqa: F841  (gca kept in _emit_go frame for campaign_probe)
     gv = b.call('haxe.ds.ObjectMap.get', bcgo, fb.dyn(be))
     fb.op('JNull', reg=gv, offset='end')
