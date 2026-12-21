@@ -1,29 +1,30 @@
-"""Corrino 2nd/3rd Main Base (`DeployMainBase`) starvation fix and forward deployment.
+"""Corrino 2nd/3rd Main Base (`DeployMainBase`) starvation fix and forward/hub deployment.
 
 Two engine bugs kept Corrino at 1 ImpBase while starving gear & elite/drone recruitment:
-1. `ResourceManager.dailyUpdate` reserves `3000 Solari + 100 Authority` at `aiPrio = 3` from day 90 on.
+1. `ResourceManager.dailyUpdate` reserves `3000 Solari + 100 Authority` at `aiPrio = 3` from day 50 on.
    That permanent `sres = 3000` blocks `checkEquipments` (prio 0), `C_Drone` (prio 1), `C_Elite` (prio 0),
    and CHOAM buying even when Solari is far below 3000.
    Fix (`build_deploybase_res`): wrap `AIController.reserveResources` call sites inside `ResourceManager.dailyUpdate`;
-   while `sol < DEPLOY_RES_SOL (2200)`, living combat armies `< DEPLOY_RES_MIN_ARMIES (6)`, or `sol_net` is below
-   `DEPLOY_RES_PEACE_NET (75)` (`DEPLOY_RES_FWD_NET (35)` when `fwd == 1`), clear any `DeployMainBase` reservation
-   and skip re-reserving (dropping once active if `sol < 1500`, armies `< 4`, `own_base_siege`, or `sol_net` collapses
-   while still saving).
+   while `sol < DEPLOY_RES_SOL (1200)`, living combat armies `< DEPLOY_RES_MIN_ARMIES (6)`, or `sol_net` is below
+   `DEPLOY_RES_PEACE_NET (40)` (`DEPLOY_RES_FWD_NET (25)` when `fwd == 1`), clear any `DeployMainBase` reservation
+   and skip re-reserving (dropping once active if `sol < 600`, armies `< 4`, `own_base_siege`, or `sol_net` collapses
+   while still saving). Because `doctrine.py` keeps `RECRUIT_SAVE_SOL = 2200`, recruiting stays live while saving.
 2. `AIController.checkMainBaseDeployment` refuses to deploy unless `compareGoals("Solari", ..., -3000) >= 0`,
-   which stayed false for 6,200+ s even with 3,000+ Solari in hand, and vanilla scoring ignores `vtgt`.
+   which stayed false for 6,200+ s even with 3,000+ Solari in hand, and vanilla scoring ignores `vtgt` and ring value.
    Fix (`build_deploybase_exec`): wrap `AIController.checkMainBaseDeployment` (called from `regularUpdate`);
-   when `DeployMainBase` is unlocked, `countAllMainBases() < get_mainBaseMax()`, `au >= 100`, and solvency holds
-   (live `AbilityManager.getCost` Solari cost + cushion: peacetime `fwd == 0` requires `sol_net >= 65`, no living
-   rival visibly booming (`CHOAM >= 15%` or `Hegemony >= 13,000`), and `sol >= cost + 800` or `sol >= cost + 500`
-   with `sol_net >= 85`; campaign `fwd == 1` requires `sol >= cost + 250`; both also preserve an active `bckrs`
-   `MDefenseSabotage` Solari reserve + 20 pad), scan reconned neutral or own non-special, non-spice villages at least
-   `DEPLOY_PEACE_MIN_D (180u)` from every existing own Main Base (never razing our home ring), pick a forward staging
-   village near `vtgt`'s main base when `bkv >= 2` (preferred pass `<= 400u` so `gfar` accepts assault armies,
-   preferring `180..350u` with clamped near-side bias `-0.20 * max(0, own_d - 220)`), or fall back cleanly in the same
-   call (`fwd = 2`) to connected expansion scoring (`180..600u` from existing `ImpBase`s, peaking near `350u`,
-   `>= 260u` from every enemy active Main Base, plus 1-hop neighbor ring value for adjacent neutral/owned villages,
-   Spice, `PreciousMetals`, and Solari/Econ quirks, gently biased toward `vtgt` when falling back). Both modes heavily
-   penalize razing an own village (`-DEPLOY_OWN_PEN`) so neutral villages always win when available. Place via
+   when `DeployMainBase` is unlocked, `countAllMainBases() < get_mainBaseMax()`, `au >= 100`, not `own_base_siege`,
+   and solvency holds (live `AbilityManager.getCost` Solari cost + cushion: peacetime `fwd == 0` requires
+   `sol_net >= 25` and `sol >= cost + 400` or `sol >= cost + 250` with `sol_net >= 55`; campaign `fwd == 1` requires
+   `sol >= cost + 250`; both also preserve an active `bckrs` `MDefenseSabotage` Solari reserve + 20 pad and pending
+   Action-phase Annex Authority), scan reconned neutral or own non-special, non-spice villages at least
+   `DEPLOY_PEACE_MIN_D (180u)` from every existing own Main Base (never razing our home ring) and not actively
+   besieged or overrun by visible hostile combat armies (`>= 2` within `120u`). Pick a forward staging village near
+   `vtgt`'s main base when `bkv >= 2` (preferred pass `<= 400u` so `gfar` accepts assault armies, preferring `180..350u`
+   with clamped near-side bias `-0.20 * max(0, own_d - 220)`), or score connected 1-hop ring hubs (`180..600u` from
+   existing `ImpBase`s, peaking near `350u`, `>= 260u` from every enemy active Main Base, plus 1-hop neighbor ring
+   value for neutral/owned villages, Spice, Special Regions, `PreciousMetals`, and Solari/Econ quirks, gently biased
+   toward `vtgt` when falling back or the highest-threat living rival in peacetime). Both modes heavily penalize razing
+   an own village (`-DEPLOY_OWN_PEN`) so neutral villages always win when available. Place via
    `getMainBaseDeployPlacement` (falling back to next candidates if null), invoke `AbilityManager.useAbilityOn`, and
    emit a throttled `depbase` (`r = -1`) diagnostic row if no candidate succeeds so deployment can never go dark.
 
@@ -35,39 +36,43 @@ from rules.vgate import gate_site, vanilla_gate
 
 DEPLOY_ABILITY = 'DeployMainBase'
 DEPLOY_RES_MAP = 'dbres'        # global ObjectMap: faction -> 1.0 while DeployMainBase reserve hysteresis is active
-DEPLOY_RES_SOL = 2200.0         # start reserving DeployMainBase once Solari >= 2200, armies >= 6, and net Solari is strong
+DEPLOY_RES_SOL = 1200.0         # start reserving DeployMainBase once Solari >= 1200, armies >= 6, and net Solari is positive
 DEPLOY_RES_MIN_ARMIES = 6       # ... minimum living combat armies to start reserving
-DEPLOY_RES_DROP_SOL = 1500.0    # hysteresis drop floor: once active, only cancel below 1500 Solari ...
+DEPLOY_RES_DROP_SOL = 600.0     # hysteresis drop floor: once active, only cancel below 600 Solari ...
 DEPLOY_RES_DROP_ARMIES = 4      # ... or below 4 living combat armies (or own_base_siege / collapsed sol_net)
-DEPLOY_RES_PEACE_NET = 75.0     # peacetime minimum net Solari/day to activate DeployMainBase reservation
-DEPLOY_RES_FWD_NET = 35.0       # active campaign (fwd == 1) minimum net Solari/day to activate DeployMainBase reservation
-DEPLOY_RES_DROP_PEACE_NET = 25.0  # peacetime hysteresis drop floor on net Solari/day while still saving (< 3000 Sol)
+DEPLOY_RES_PEACE_NET = 40.0     # peacetime minimum net Solari/day to activate DeployMainBase reservation
+DEPLOY_RES_FWD_NET = 25.0       # active campaign (fwd == 1) minimum net Solari/day to activate DeployMainBase reservation
+DEPLOY_RES_DROP_PEACE_NET = 15.0  # peacetime hysteresis drop floor on net Solari/day while still saving (< 3000 Sol)
 DEPLOY_RES_DROP_FWD_NET = 0.0   # active campaign hysteresis drop floor on net Solari/day while still saving (< 3000 Sol)
 DEPLOY_BASE_COST = 3000.0       # fallback Solari cost of DeployMainBase if AbilityManager.getCost is unavailable
 DEPLOY_SOL = 3100               # legacy baseline (3000 + 100); live exec uses live cost + solvency cushions below
 DEPLOY_AU = 100                 # deploy once Authority >= 100
-DEPLOY_PEACE_MIN_NET = 65.0     # peacetime (fwd == 0) minimum net Solari/day to avoid post-deploy bankruptcy
-DEPLOY_PEACE_STRONG_NET = 85.0  # peacetime net Solari/day qualifying for the lighter post-deploy Solari cushion
-DEPLOY_PEACE_BUF_HI = 800.0     # peacetime post-deploy Solari cushion when sol_net is in [65, 85)
-DEPLOY_PEACE_BUF_LO = 500.0     # peacetime post-deploy Solari cushion when sol_net >= 85
+DEPLOY_PEACE_MIN_NET = 25.0     # peacetime (fwd == 0) minimum net Solari/day to avoid post-deploy bankruptcy
+DEPLOY_PEACE_STRONG_NET = 55.0  # peacetime net Solari/day qualifying for the lighter post-deploy Solari cushion
+DEPLOY_PEACE_BUF_HI = 400.0     # peacetime post-deploy Solari cushion when sol_net is in [25, 55)
+DEPLOY_PEACE_BUF_LO = 250.0     # peacetime post-deploy Solari cushion when sol_net >= 55 (clears sres=3000 cleanly)
 DEPLOY_FWD_BUF = 250.0          # campaign (fwd == 1) post-deploy Solari cushion (shuttles & immediate upkeep)
-DEPLOY_RIVAL_CHOAM = 0.15       # rival CHOAM share ratio (>= 15%, bp >= 1500) that defers peacetime Base #2
-DEPLOY_RIVAL_HEG = 13000.0      # rival Hegemony (>= 13,000) that defers peacetime Base #2 for a forward campaign base
 RES_HEGEMONY = 7                # resource sheet row of Hegemony (ent.Faction.getResource)
+DEPLOY_THREAT_CHOAM_W = 30000.0 # public CHOAM ratio weight when picking peacetime threat bias target (15% -> +4500)
+DEPLOY_THREAT_WAR_W = 4000.0    # active war bonus when picking peacetime threat bias target
+DEPLOY_OVERRUN_R = 120.0        # radius around candidate village to check for visible hostile combat armies
+DEPLOY_OVERRUN_MIN = 2          # visible at-war combat armies within DEPLOY_OVERRUN_R -> overrun tile, hard-reject
 DEPLOY_FWD_MIN = 180            # safe staging distance from vtgt's Main Base (outside base guns 80 + margin)
 DEPLOY_FWD_IDEAL = 350          # strongly preferred forward staging upper bound (<= BC_FOOT_NEAR)
 DEPLOY_FWD_MAX = 400            # preferred forward pass upper bound from vtgt's Main Base (falls back to econ_sc if empty)
 DEPLOY_FWD_OWN_BIAS = 0.20      # near-side bias on fwd == 1 (-0.20 * max(0, own_d - DEPLOY_FWD_OWN_CLAMP)) vs cross-map islands
 DEPLOY_FWD_OWN_CLAMP = 220.0    # floor below which fwd == 1 own_d bias is zero (never pull Base #2 toward Base #1)
-DEPLOY_FB_TGT_BIAS = 0.25       # gentle forward bias (-0.25 * dist_to_vtgt) when fwd == 1 falls back to econ_sc (fwd == 2)
+DEPLOY_FB_TGT_BIAS = 0.25       # gentle forward bias (-0.25 * dist_to_tgt_mb) in econ_sc toward vtgt / leading threat
 DEPLOY_PEACE_MIN_D = 180.0      # hard min distance from any existing own ImpBase in BOTH modes (protect home ring)
 DEPLOY_PEACE_IDEAL_D = 350.0    # peacetime ideal 2-3 hop expansion staging distance from existing ImpBase(s)
 DEPLOY_PEACE_MAX_D = 600.0      # peacetime hard max distance from existing ImpBase(s) (never split empire across map)
 DEPLOY_PEACE_ENEMY_MIN = 260.0  # peacetime hard min distance from any enemy active Main Base (avoid vproact bait)
 DEPLOY_OWN_PEN = 2500.0         # score penalty in BOTH modes for razing an own village (neutral always beats own; safe own still beats <180u enemy-gun zone)
-DEPLOY_RING_VIL = 120.0         # peacetime 1-hop neutral/owned neighbor village bonus (+3W, -10% cost, +1 quirk stack, +10 Sol/d)
-DEPLOY_RING_SPICE = 180.0       # peacetime 1-hop neighbor Spice bonus (3x Harvester quirk stacking)
-DEPLOY_RING_ECON = 100.0        # peacetime 1-hop neighbor PreciousMetals or Solari/Econ quirk bonus
+DEPLOY_RING_VIL = 120.0         # 1-hop neutral/owned neighbor village bonus (+3W, -10% cost, +1 quirk stack, +10 Sol/d)
+DEPLOY_RING_OWN_BONUS = 60.0    # extra 1-hop bonus when neighbor village is already owned by Corrino (immediate passive payoff)
+DEPLOY_RING_SPICE = 180.0       # 1-hop neighbor Spice bonus (3x Harvester quirk stacking)
+DEPLOY_RING_SPEC = 140.0        # 1-hop neighbor Special Region bonus (protects & doubles adjacent special region)
+DEPLOY_RING_ECON = 100.0        # 1-hop neighbor PreciousMetals or Solari/Econ quirk bonus
 DEPLOY_TRIES = 8                # max candidate villages tried per tick if placement returns null
 SOL_QUIRK_IDS = (
     'Merchants', 'DataBrokers', 'SupplyChains', 'WaterTraders', 'GlassSculptors',
@@ -208,11 +213,82 @@ def _check_fwd(fb, b, cx, fac, tgt_mb=None):
     return fwd
 
 
+def _pick_threat_mb(fb, b, cx, fac, st_g, facs, tgt_mb):
+    """Set `tgt_mb` to the highest-threat living rival's Main Base (public Hegemony + CHOAM share + at-war bonus)
+    so peacetime `econ_sc` biases connected 1-hop ring hubs toward the leading rival / contested mid-map."""
+    u = _uid('ptm')
+    done, lp, mkt_dn, no_ch, no_w = u + 'd', u + 'l', u + 'm', u + 'c', u + 'w'
+    fb.op('JNull', reg=facs, offset=done)
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    mkt = b.field(st_g, 'choamMarket')
+    mkt_open = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=mkt_open, value=False)
+    fb.op('JNull', reg=mkt, offset=mkt_dn)
+    fb.op('Mov', dst=mkt_open, src=b.call('logic.state.ChoamMarket.isMarketOpen', mkt))
+    fb.label(mkt_dn)
+    best_t, cur_t, ch_t = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    fb.op('Neg', dst=best_t, src=b.const('f64', 1.0))
+    fb.op('Mov', dst=cur_t, src=b.const('f64', 0))
+    fb.op('Mov', dst=ch_t, src=b.const('f64', 0))
+    bi = fb.reg(i32)
+    fb.op('Mov', dst=bi, src=b.const('i32', 0))
+    b.loop_head(lp)
+    fb.op('JSGte', a=bi, b=b.field(facs, 'length'), offset=done)
+    rf = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, bi), 'ent.Faction')
+    fb.op('Incr', dst=bi)
+    fb.op('JNull', reg=rf, offset=lp)
+    fb.op('JEq', a=rf, b=fac, offset=lp)
+    rmb = b.call('ent.Faction.get_mainBase', rf)
+    fb.op('JNull', reg=rmb, offset=lp)
+    fb.op('Mov', dst=cur_t, src=b.call('ent.Faction.getResource', rf, b.const('i32', RES_HEGEMONY)))
+    fb.op('JFalse', cond=mkt_open, offset=no_ch)
+    fb.op('Mul', dst=ch_t, a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, rf),
+          b=b.const('f64', DEPLOY_THREAT_CHOAM_W))
+    fb.op('Add', dst=cur_t, a=cur_t, b=ch_t)
+    fb.label(no_ch)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st_g, fac, rf), offset=no_w)
+    fb.op('Add', dst=cur_t, a=cur_t, b=b.const('f64', DEPLOY_THREAT_WAR_W))
+    fb.label(no_w)
+    fb.op('JSLte', a=cur_t, b=best_t, offset=lp)
+    fb.op('Mov', dst=best_t, src=cur_t)
+    fb.op('Mov', dst=tgt_mb, src=rmb)
+    fb.op('JAlways', offset=lp)
+    fb.label(done)
+
+
+def _reject_hot_tile(fb, b, cx, fac, st_g, st, st_e, own, armies, ai, en_cnt, hot):
+    """Jump to `hot` when candidate village `st` is actively besieged by a non-own force (visible or own)
+    or has `>= DEPLOY_OVERRUN_MIN` visible at-war hostile combat armies within `DEPLOY_OVERRUN_R` (FoW-safe)."""
+    u = _uid('rht')
+    sg_ok, ov_lp, ov_ok = u + 'so', u + 'ol', u + 'oo'
+    sg = b.field(st, 'siege')
+    fb.op('JNull', reg=sg, offset=sg_ok)
+    fb.op('JFalse', cond=b.field(sg, 'isUnderSiege'), offset=sg_ok)
+    fb.op('JEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset=sg_ok)
+    fb.op('JEq', a=own, b=fac, offset=hot)
+    fb.op('JTrue', cond=b.call('ent.Entity.isVisibleForFaction', st_e, fac), offset=hot)
+    fb.label(sg_ok)
+    fb.op('JNull', reg=armies, offset=ov_ok)
+    fb.op('Mov', dst=en_cnt, src=b.const('i32', 0))
+    ea = _army_loop(fb, b, armies, b.field(armies, 'length'), ai, ov_lp, ov_ok)
+    fb.op('JNotNull', reg=b.field(ea, 'harvestComponent'), offset=ov_lp)
+    eo = b.call('ent.Entity.get_owner', ea)
+    fb.op('JNull', reg=eo, offset=ov_lp)
+    fb.op('JEq', a=eo, b=fac, offset=ov_lp)
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ea, fac), offset=ov_lp)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', st_e, ea), b=b.const('f64', DEPLOY_OVERRUN_R), offset=ov_lp)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st_g, fac, eo), offset=ov_lp)
+    fb.op('Incr', dst=en_cnt)
+    fb.op('JSGte', a=en_cnt, b=b.const('i32', DEPLOY_OVERRUN_MIN), offset=hot)
+    fb.op('JAlways', offset=ov_lp)
+    fb.label(ov_ok)
+
+
 def build_deploybase_res(cx, helpers, new_ids):
     """Wrap `AIController.reserveResources` calls inside `ResourceManager.dailyUpdate` with hysteresis (`dbres`):
-    start reserving once `sol >= DEPLOY_RES_SOL (2200)`, living combat armies `>= DEPLOY_RES_MIN_ARMIES (6)`, and
-    `sol_net >= DEPLOY_RES_PEACE_NET (75)` (`DEPLOY_RES_FWD_NET (35)` when `fwd == 1`); once active, cancel
-    (`removeReservedResources`) if `sol < DEPLOY_RES_DROP_SOL (1500)`, armies `< DEPLOY_RES_DROP_ARMIES (4)`,
+    start reserving once `sol >= DEPLOY_RES_SOL (1200)`, living combat armies `>= DEPLOY_RES_MIN_ARMIES (6)`, and
+    `sol_net >= DEPLOY_RES_PEACE_NET (40)` (`DEPLOY_RES_FWD_NET (25)` when `fwd == 1`); once active, cancel
+    (`removeReservedResources`) if `sol < DEPLOY_RES_DROP_SOL (600)`, armies `< DEPLOY_RES_DROP_ARMIES (4)`,
     `own_base_siege`, or `sol_net` collapses while still saving (`< DEPLOY_BASE_COST`). While active, pass `Null`
     for `arg5` (timer) so the full `3000` Solari is reserved immediately instead of ramping over 30 days (`900s`)."""
     du = cx.fn('logic.ai.ResourceManager.dailyUpdate')
@@ -307,10 +383,10 @@ def build_deploybase_res(cx, helpers, new_ids):
 
 def build_deploybase_exec(cx, helpers, new_ids):
     """Wrap `AIController.checkMainBaseDeployment` (in `AIController.regularUpdate`): reliably deploy Corrino's
-    2nd/3rd `ImpBase` once `au >= DEPLOY_AU` and economic solvency holds (mode-aware Solari cushion + peacetime
-    `sol_net >= 65` + rival-boom deferral + `bckrs` kit protection), preferring a forward staging village near
-    `vtgt`'s Main Base when `bkv >= 2` or a connected, enemy-capital-safe expansion village (`<= 600u`, ideal `~350u`)
-    in peacetime."""
+    2nd/3rd `ImpBase` once `au >= DEPLOY_AU`, not `own_base_siege`, and economic solvency holds (mode-aware Solari
+    cushion + peacetime `sol_net >= 25` + `bckrs` kit protection + pending Annex Authority), preferring a forward
+    staging village near `vtgt`'s Main Base when `bkv >= 2` or a connected, enemy-capital-safe, overrun-safe 1-hop
+    ring hub (`180..600u`, ideal `~350u`, biased toward the leading rival / contested mid-map) in peacetime."""
     ru = cx.fn('logic.ai.AIController.regularUpdate')
     orig = cx.fn('logic.ai.AIController.checkMainBaseDeployment')
     sites = [op for op in ru.ops if op.op.startswith('Call') and op.df.get('fun') is not None
@@ -361,7 +437,7 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('Null', dst=tgt_mb)
     fwd = _check_fwd(fb, b, cx, fac, tgt_mb=tgt_mb)
 
-    # Null-safe State read (used for bckrt freshness, village scan, and enemy main base proximity)
+    # Null-safe State read (used for own_base_siege, bckrt freshness, village scan, and enemy proximity)
     st_g = fb.reg(cx.t('logic.state.State'))
     fb.op('Null', dst=st_g)
     gs = fb.reg(cx.t('$Game'))
@@ -370,10 +446,12 @@ def build_deploybase_exec(cx, helpers, new_ids):
     gi = b.field(gs, 'inst')
     fb.op('JNull', reg=gi, offset='st_ok')
     fb.op('Mov', dst=st_g, src=b.field(gi, 'state'))
+    fb.op('JNull', reg=st_g, offset='st_ok')
+    bks.own_base_siege(fb, b, cx, fac, 'defer_dep')
     fb.label('st_ok')
 
     # Economic solvency guard:
-    # - fwd == 0 (peacetime): require sol_net >= 65 AND (sol >= cost + 800 OR (sol >= cost + 500 AND sol_net >= 85))
+    # - fwd == 0 (peacetime): require sol_net >= 25 AND (sol >= cost + 400 OR (sol >= cost + 250 AND sol_net >= 55))
     # - fwd == 1 (active base-kill campaign): require sol >= cost + 250 (keeps shuttles & immediate upkeep funded)
     # - Both modes: if MDefenseSabotage kit Solari reserve (`bckrs` / `bckrt`) is fresh, keep sol >= cost + bckrs + 20.
     sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
@@ -448,35 +526,14 @@ def build_deploybase_exec(cx, helpers, new_ids):
     vl = b.field(st_g, 'villages')
     fb.op('JNull', reg=vl, offset='end')
     facs = b.cast(fb.get(st_g, 'factions', 'array'), 'hl.types.ArrayObj')
+    armies = b.field(st_g, 'armies')
 
-    # Peacetime (fwd == 0) threat coordination: if any living rival already has a visible boom
-    # (CHOAM >= 15% or Hegemony >= 13,000) before our level-2 campaign target locks, defer the one-time
-    # DeployMainBase so Corrino saves its forward base (`fwd == 1`) to project directly onto the real threat.
-    fb.op('JNotEq', a=fwd, b=b.const('i32', 0), offset='boom_ok')
-    fb.op('JNull', reg=facs, offset='boom_ok')
-    mkt = b.field(st_g, 'choamMarket')
-    mkt_open = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=mkt_open, value=False)
-    fb.op('JNull', reg=mkt, offset='mkt_chk_dn')
-    fb.op('Mov', dst=mkt_open, src=b.call('logic.state.ChoamMarket.isMarketOpen', mkt))
-    fb.label('mkt_chk_dn')
-    boom_c = _ratio(fb, b, DEPLOY_RIVAL_CHOAM)
-    bi = fb.reg(i32)
-    fb.op('Mov', dst=bi, src=b.const('i32', 0))
-    b.loop_head('boom_lp')
-    fb.op('JSGte', a=bi, b=b.field(facs, 'length'), offset='boom_ok')
-    rf = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, bi), 'ent.Faction')
-    fb.op('Incr', dst=bi)
-    fb.op('JNull', reg=rf, offset='boom_lp')
-    fb.op('JEq', a=rf, b=fac, offset='boom_lp')
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', rf), offset='boom_lp')
-    fb.op('JSGte', a=b.call('ent.Faction.getResource', rf, b.const('i32', RES_HEGEMONY)),
-          b=b.const('f64', DEPLOY_RIVAL_HEG), offset='defer_dep')
-    fb.op('JFalse', cond=mkt_open, offset='boom_lp')
-    fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, rf),
-          b=boom_c, offset='defer_dep')
-    fb.op('JAlways', offset='boom_lp')
-    fb.label('boom_ok')
+    # Peacetime (fwd == 0) threat-hub bias: do NOT defer Base #2 when a rival booms; instead bias our connected
+    # 1-hop ring hub toward the highest-threat living rival (public Hegemony + CHOAM + at-war) so Base #2 both
+    # accelerates Corrino's double-building economy and projects a forward rally/shuttle hub onto contested mid-map.
+    fb.op('JNotEq', a=fwd, b=b.const('i32', 0), offset='threat_ok')
+    _pick_threat_mb(fb, b, cx, fac, st_g, facs, tgt_mb)
+    fb.label('threat_ok')
 
     tried = _new_array(fb, b, cx)
     tries = fb.reg(i32)
@@ -533,6 +590,8 @@ def build_deploybase_exec(cx, helpers, new_ids):
     # Hard spacing floor in BOTH modes: never drop Base #2/#3 < DEPLOY_PEACE_MIN_D (180u) from an own ImpBase
     _min_mb_dist(fb, b, fac, my_mbs, st_e, mb_e, mi, md, own_d, big_d, zero)
     fb.op('JSLt', a=own_d, b=b.const('f64', DEPLOY_PEACE_MIN_D), offset='vil_lp')
+    # Hard safety filter in BOTH modes: never drop into an active enemy siege or hostile-overrun tile (FoW-safe)
+    _reject_hot_tile(fb, b, cx, fac, st_g, st, st_e, own, armies, fmi, fi, 'vil_lp')
 
     fb.op('JNotEq', a=fwd, b=b.const('i32', 1), offset='econ_sc')
     fb.op('JNull', reg=tgt_mb, offset='econ_sc')
@@ -589,7 +648,7 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('Neg', dst=sc, src=sc)
     fb.label('abs_ok')
     fb.op('Sub', dst=sc, a=b.const('f64', 1000.0), b=sc)
-    # When falling back from fwd == 1 (tgt_mb != null), bias gently toward vtgt so Base #2 still steps forward
+    # Bias gently toward tgt_mb (vtgt on fwd == 2 fallback, or highest-threat living rival in peacetime)
     fb.op('JNull', reg=tgt_mb, offset='ring_sc')
     fb.op('Mov', dst=md, src=b.call('ent.Entity.getDistTo', st_e, tgt_mb))
     fb.op('Mul', dst=md, a=md, b=fb_bias)
@@ -611,11 +670,15 @@ def build_deploybase_exec(cx, helpers, new_ids):
     nvo = b.call('ent.Entity.get_owner', nv_e)
     fb.op('JNull', reg=nvo, offset='nb_own_ok')
     fb.op('JNotEq', a=nvo, b=fac, offset='nb_lp')
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_OWN_BONUS))
     fb.label('nb_own_ok')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_VIL))
     fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', nz), offset='nb_nsp')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_SPICE))
     fb.label('nb_nsp')
+    fb.op('JFalse', cond=b.call('ent.Zone.isInteresting', nz), offset='nb_nspec')
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_SPEC))
+    fb.label('nb_nspec')
     # +100 if neighbor zone has PreciousMetals (FoW-safe) OR reconned neighbor village has a Solari/Econ quirk
     _has_fac_trait(fb, b, cx, nz, fac, 'PreciousMetals', 'nb_ec_y')
     fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', nv, fac), offset='nb_lp')

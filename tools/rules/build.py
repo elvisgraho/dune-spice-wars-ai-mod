@@ -459,15 +459,17 @@ def build_spice_first(cx, helpers, new_ids, inner):
     """Spice first (user: the first building on a spice village is its harvester): score wrapper for
     getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by turret-steer instead of `inner`. For a
     village s of ours on our land whose zone has spice (Zone.hasSpice) and holds no Refinery yet (Upgrades.getKind),
-    while a Refinery can go up there now or once paid (checkAddUpgrade Success / MissingResources): the Refinery pair
-    scores max(score, 0) + SPICE_FIRST_W, every other pair on that village NaN (dropped), so vanilla's weighted pick
-    (Insane: best 2) can't put a Marketplace or a battery first and the village saves for its harvester. Vanilla gave
-    the Refinery base + aiWeight 10, below village-bonus buildings (upgrade factor x 10) and under-produced resources.
-    Refinery not buildable (notForFactions Fremen / Vernius, locked, occupied): untouched. Full village without one
-    (VillageUpgradesLimitReached): when the Refinery is affordable now the first of TURRET_DEMOLISH present is demolished
-    (log `sdem` f, s, k; map `sres` village -> when; affordable at the Refinery's own aiPrio REFINERY_PRIO), and for TRES_T s every other pair there is NaN. A remote village that wants
-    an Airfield (airfield-steer's test) builds that first: untouched until its Airfield stands or goes up (log `rfaf`
-    s). Log `rfirst` (s, sc vanilla) once per village per 60 s. Fails safe: inner's score on error."""
+    while a Refinery can go up there now, once paid, or once transient combat/occupation clears (checkAddUpgrade
+    Success / MissingResources / TRANSIENT): the Refinery pair scores max(score, 0) + SPICE_FIRST_W, every other pair
+    on that village NaN (dropped), so vanilla's weighted pick (Insane: best 2) can't put a Marketplace, DewCollector,
+    or battery first (including via addBuildRequest across a transient IsInCombat tick right after annexation) and the
+    village saves for its harvester. Vanilla gave the Refinery base + aiWeight 10, below village-bonus buildings
+    (upgrade factor x 10) and under-produced resources. Refinery not buildable (notForFactions Fremen / Vernius,
+    locked): untouched. Full village without one (VillageUpgradesLimitReached): when the Refinery is affordable now
+    the first of TURRET_DEMOLISH present is demolished (log `sdem` f, s, k; map `sres` village -> when; affordable at
+    the Refinery's own aiPrio REFINERY_PRIO), and for TRES_T s every other pair there is NaN. A remote village that
+    wants an Airfield (airfield-steer's test) builds that first: untouched until its Airfield stands or goes up (log
+    `rfaf` s). Log `rfirst` (s, sc vanilla) once per village per 60 s. Fails safe: inner's score on error."""
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
     ft = cx.code.types[orig.type.value].definition
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
@@ -522,21 +524,28 @@ def build_spice_first(cx, helpers, new_ids, inner):
     ri = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri, value=rr)
     _write_names(rnames)
-    fb.op('JEq', a=ri, b=b.const('i32', rnames.index('Success')), offset='can')
-    fb.op('JEq', a=ri, b=b.const('i32', rnames.index('MissingResources')), offset='can')
-    # a spice village of ours where no Refinery can go up (full of an earlier owner's buildings after a capture,
-    # occupied, ...): untouched, logged `rnot` (r = checkAddUpgrade result, named in mod log via work/eresult.json)
-    # once per village per 300 s: the evidence for a demolition path (as turret-steer's) if full villages show up
-    # transient (a building going up, a fight at the village): the next scoring after it lifts it; not logged
-    for nm in ('ConstructionInProgress', 'IsInCombat', 'UpgradeInProgress'):
-        fb.op('JEq', a=ri, b=b.const('i32', rnames.index(nm)), offset='end')
+    rc = fb.reg(cx.t('i32'))
+    # Success / MissingResources / TRANSIENT (IsInCombat, IsOccupied, StabilityTooLow): checkBuildings creates a
+    # pending addBuildRequest on TRANSIENT (REVERSING.md), so hold the Refinery boost and mask competing pairs on
+    # this village to NaN across brief combat ticks (Match #30: Adwaz r=50 let DewCollector steal the queue for 120s).
+    # Long sieges cannot deadlock other villages: masking is per-village, reserve does not lock resources on TRANSIENT,
+    # and econ `bres` stall-bans (Adwaz, Refinery) after BSTALL_T.
+    for nm in ('Success', 'MissingResources') + TRANSIENT:
+        fb.op('Int', dst=rc, ptr=cx.code.add_i32(rnames.index(nm)).value)
+        fb.op('JEq', a=ri, b=rc, offset='can')
+    # busy (a building or upgrade already going up): checkBuildings does nothing on them (no build request), so do
+    # not boost Refinery here (would waste the faction's pick while busy) and do not log `rnot`.
+    for nm in ('ConstructionInProgress', 'UpgradeInProgress'):
+        fb.op('Int', dst=rc, ptr=cx.code.add_i32(rnames.index(nm)).value)
+        fb.op('JEq', a=ri, b=rc, offset='end')
     # a FULL spice village (it filled up while the Refinery was still locked, or came full of an earlier owner's
     # buildings): vanilla picks the Refinery, finds no slot and demolishes nothing (checkBuildings' replace path only
     # removes a building scoring below the pick on vanilla's own score, 8 here); `bres` then bans the pair as full and
     # the village stays without a harvester for the rest of the match (logs: Walgah 2753-5300 g, Tuo-Al'mah 866-5472 g).
     # Same remedy as turret-steer: when the Refinery is affordable now, demolish the first of TURRET_DEMOLISH present
     # (log `sdem`), and for TRES_T s every other pair there is dropped so vanilla can't refill the slot.
-    fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='rnl')
+    fb.op('Int', dst=rc, ptr=cx.code.add_i32(rnames.index('VillageUpgradesLimitReached')).value)
+    fb.op('JNotEq', a=ri, b=rc, offset='rnl')
     kf = fb.get(0, 'k')
     fb.op('JNull', reg=kf, offset='end')
     isref_f = b.call('String.__compare', b.cast(kf, 'String'), fb.dyn(refinery))
@@ -625,8 +634,10 @@ def build_spice_first(cx, helpers, new_ids, inner):
     fb.label('afwant')
     fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, airfield, dref] + cnul)
     fb.op('EnumIndex', dst=ri, value=rr)
-    fb.op('JEq', a=ri, b=b.const('i32', rnames.index('Success')), offset='afyes')
-    fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('MissingResources')), offset='afno')
+    for nm in ('Success', 'MissingResources') + TRANSIENT:
+        fb.op('Int', dst=rc, ptr=cx.code.add_i32(rnames.index(nm)).value)
+        fb.op('JEq', a=ri, b=rc, offset='afyes')
+    fb.op('JAlways', offset='afno')
     fb.label('afyes')
     _throttle(fb, b, cx, 'rfaf', sfe, 60, 'end')
     _log_ev(fb, b, cx, helpers, 'rfaf', [('f', fb.get(1, 'kind')), ('s', sfe)])

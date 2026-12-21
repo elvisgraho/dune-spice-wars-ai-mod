@@ -56,6 +56,11 @@ RSV_S, RSV_T, RSV_SC = 'rvs', 'rvt', 'rsc'   # maps: faction -> StringMap resour
 RSV_K = 'rvk'   # map: faction -> StringMap resource id -> kind of the pick that holds it (its own pair is never held by its own record)
 RSV_C = 'rvc'   # map: faction -> StringMap resource id -> the units of it the held pick costs (written for every resource of its cost while it waits, not only the short ones; the ledger's reserved amount)
 RSV_Q = 'rvq'   # map: faction -> StringMap resource id -> what the held pick is still short of (units; rules/need.py reads it as demand)
+RSV_H = 'rvh'   # map: faction -> StringMap resource id -> game time the current continuous hold began (caps rhold stalls)
+RSV_CD = 'rvcd' # map: faction -> StringMap resource id -> game time until which rhold is paused after a hold timeout
+RHOLD_MAX_T = 180      # s (6 game days): max continuous hold before releasing so village economy never freezes indefinitely
+RHOLD_COOL_T = 90      # s (3 game days): breathing window after a hold timeout before the same resource may re-hold
+PC_FACT_YIELD_Q = 180  # Plascrete shortfall at or below which PlascreteFactory yields so an almost-funded Main_* lands cleanly
 
 
 def _spend_table():
@@ -74,6 +79,23 @@ def _spend_table():
             if float(c.get('qty') or 0) > 0 and out.get(c.get('res'), 0.0) * RESERVE_DAYS <= float(c['qty']):
                 users.setdefault(c.get('res'), set()).add(r['id'])
     return [(rid, sorted(users[rid])) for rid in (r['id'] for r in game_rows('resource', False)) if rid in users]
+
+
+def _self_producers():
+    """{resource id: [building ids]} for producers excluded from `_spend_table` (pay back their cost within RESERVE_DAYS,
+    e.g. PlascreteFactory): they still yield when the waiting pick's shortfall <= PC_FACT_YIELD_Q so it lands cleanly."""
+    out = {}
+    for r in game_rows('building', False):
+        st = (r.get('states') or [{}])[0]
+        prod = {}
+        for a in st.get('attributes') or []:
+            if a.get('ref') == 'TRes_Prod_Flat' and not a.get('faction'):
+                rs = (a.get('target') or {}).get('resource')
+                prod[rs] = prod.get(rs, 0.0) + float(a.get('val') or 0)
+        for c in st.get('cost') or []:
+            if float(c.get('qty') or 0) > 0 and prod.get(c.get('res'), 0.0) * RESERVE_DAYS > float(c['qty']):
+                out.setdefault(c.get('res'), set()).add(r['id'])
+    return {rid: sorted(ks) for rid, ks in out.items()}
 
 
 def ai_prio():
@@ -114,6 +136,16 @@ def cost_map(fb, b, cx, fac):
     return _sub(fb, b, cx, RSV_C, fac)
 
 
+def start_map(fb, b, cx, fac):
+    """Faction `fac`'s StringMap resource id -> game time the current continuous hold began (`rvh`)."""
+    return _sub(fb, b, cx, RSV_H, fac)
+
+
+def cool_map(fb, b, cx, fac):
+    """Faction `fac`'s StringMap resource id -> game time until which rhold is paused after a timeout (`rvcd`)."""
+    return _sub(fb, b, cx, RSV_CD, fac)
+
+
 def held(fb, b, cx, fac, rid, dst):
     """dst (f64 reg) = the units of resource id `rid` (str) that a fresh record's pick holds for itself (map `rvc`), else 0: the
     ledger every other spender reads (docs/AI-POLICY.md "Resource reservation"): it pays from stock - held, as the picks below the
@@ -152,6 +184,7 @@ def put_cost(fb, b, cx, fac, cost, rids, kind, score, now):
     covers: the hold wrapper yields only to a shortfall) and the cost in `rvc` (what the ledger keeps back). Nothing for a pick the stock pays."""
     hsm, htm = rec_maps(fb, b, cx, fac)
     hqm, hkm, hcm = qty_map(fb, b, cx, fac), kind_map(fb, b, cx, fac), cost_map(fb, b, cx, fac)
+    hhm, hcdm = start_map(fb, b, cx, fac), cool_map(fb, b, cx, fac)
     go, done = _uid('pcg'), _uid('pcd')
     for ri, qty in cost:
         fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', ri)), b=b.const('f64', qty), offset=go)
@@ -164,17 +197,30 @@ def put_cost(fb, b, cx, fac, cost, rids, kind, score, now):
         fb.op('JSGte', a=short, b=b.const('f64', 0), offset=ok)
         fb.op('Mov', dst=short, src=b.const('f64', 0))
         fb.label(ok)
-        put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rids[ri]), kind, score, short, now, hcm, b.const('f64', qty))
+        put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rids[ri]), kind, score, short, now, hcm, b.const('f64', qty),
+            hhm=hhm, hcdm=hcdm)
     fb.label(done)
 
 
-def put(fb, b, cx, hsm, htm, hqm, hkm, key, kind, score, qty, now, hcm=None, cost=None):
+def put(fb, b, cx, hsm, htm, hqm, hkm, key, kind, score, qty, now, hcm=None, cost=None, hhm=None, hcdm=None, keep_hhm=False):
     """Note `score` as the held score of resource id `key` (String reg) at time `now`, `qty` (f64 reg: what the pick is still
     short of) in `hqm` and `kind` (String reg) in `hkm`, unless a fresh record of a higher score stands. The record's own pick
     (same kind) always replaces it: its score drifts down by the day (days left, Hegemony weight), and a lower score must not
     leave the older, higher note standing to hold the pick off its own resource (`rhold` k Main_AdministrativeHall sc 435 hs 437).
-    `hcm` / `cost` (f64): the pick's cost of the resource, noted with it (`held`)."""
+    `hcm` / `cost` (f64): the pick's cost of the resource, noted with it (`held`).
+    `hhm` (`rvh`): preserves the continuous hold start time across refreshes; `hcdm` (`rvcd`): skips re-locking during cooldown;
+    `keep_hhm`: when writing zero-shortfall `cost` rows before `miss` rows, keep active `hhm` intact while clearing stale expired entries."""
     go, skip = _uid('rpt'), _uid('rpk')
+    if hcdm is not None:
+        cdv = b.call('haxe.ds.StringMap.get', hcdm, key)
+        ncd = _uid('rpc')
+        fb.op('JNull', reg=cdv, offset=ncd)
+        cdf = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=cdf, src=cdv)
+        fb.op('JSLt', a=now, b=cdf, offset=skip)
+        fb.label(ncd)
+    fresh = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fresh, value=False)
     cur = b.call('haxe.ds.StringMap.get', hsm, key)
     fb.op('JNull', reg=cur, offset=go)
     ct = b.call('haxe.ds.StringMap.get', htm, key)
@@ -183,6 +229,7 @@ def put(fb, b, cx, hsm, htm, hqm, hkm, key, kind, score, qty, now, hcm=None, cos
     fb.op('SafeCast', dst=age, src=ct)
     fb.op('Sub', dst=age, a=now, b=age)
     fb.op('JSGt', a=age, b=b.const('f64', RESERVE_T), offset=go)
+    fb.op('Bool', dst=fresh, value=True)
     hkd = b.call('haxe.ds.StringMap.get', hkm, key)
     nok = _uid('rpn')
     fb.op('JNull', reg=hkd, offset=nok)
@@ -198,7 +245,41 @@ def put(fb, b, cx, hsm, htm, hqm, hkm, key, kind, score, qty, now, hcm=None, cos
     b.call('haxe.ds.StringMap.set', hkm, key, fb.dyn(kind))
     if hcm is not None:
         b.call('haxe.ds.StringMap.set', hcm, key, fb.dyn(cost))
+    if hhm is not None:
+        hh_done = _uid('rhh')
+        if keep_hhm:
+            fb.op('JTrue', cond=fresh, offset=hh_done)
+            b.call('haxe.ds.StringMap.remove', hhm, key)
+        else:
+            hh_set = _uid('rhs')
+            fb.op('JSGt', a=qty, b=b.const('f64', 0), offset=hh_set)
+            b.call('haxe.ds.StringMap.remove', hhm, key)
+            fb.op('JAlways', offset=hh_done)
+            fb.label(hh_set)
+            fb.op('JFalse', cond=fresh, offset=hh_set + 'w')
+            fb.op('JNotNull', reg=b.call('haxe.ds.StringMap.get', hhm, key), offset=hh_done)
+            fb.label(hh_set + 'w')
+            b.call('haxe.ds.StringMap.set', hhm, key, fb.dyn(now))
+        fb.label(hh_done)
     fb.label(skip)
+
+
+def _for_entries(fb, b, cx, arr, body):
+    """Loop over `arr` ([{res, qty}], non-null) and emit `body(rs, q)` once (avoids 77x unrolling when resource index is unused)."""
+    i, rs, q = fb.reg(cx.t('i32')), fb.reg(cx.t('String')), fb.reg(cx.t('f64'))
+    top, done = _uid('ret'), _uid('red')
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head(top)
+    fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=done)
+    it = b.call('hl.types.ArrayObj.getDyn', arr, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=it, offset=top)
+    fb.op('DynGet', dst=rs, obj=it, field=cx.s('res'))
+    fb.op('DynGet', dst=q, obj=it, field=cx.s('qty'))
+    fb.op('JNull', reg=rs, offset=top)
+    body(rs, q)
+    fb.op('JAlways', offset=top)
+    fb.label(done)
 
 
 def _each_missing(fb, b, cx, miss, rids, body):
@@ -257,6 +338,8 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     hqm = qty_map(fb, b, cx, fac)
     hkm = kind_map(fb, b, cx, fac)
     hcm = cost_map(fb, b, cx, fac)
+    hhm = start_map(fb, b, cx, fac)
+    hcdm = cool_map(fb, b, cx, fac)
     rids = [x['id'] for x in game_rows('resource', False)]
     gc = cx.fn('logic.Upgrades.getCost')
     gcn = []
@@ -333,9 +416,9 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     fb.op('SafeCast', dst=hkr, src=hkg)
     fb.label(hkq)
     # every resource of the cost is held, the stock that covers it too (units short 0, the cost in `rvc`); then the short ones
-    # carry their shortfall (the pick's own record is replaced: `put`)
-    _each_missing(fb, b, cx, cost, rids, lambda i, rid, c: put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rid), ks, score, zero, now, hcm, c))
-    _each_missing(fb, b, cx, miss, rids, lambda i, rid, q: put(fb, b, cx, hsm, htm, hqm, hkm, fb.string(rid), ks, score, q, now))
+    # carry their shortfall (the pick's own record is replaced: `put`; `keep_hhm=True` on `cost` keeps active start time while clearing stale entries)
+    _for_entries(fb, b, cx, cost, lambda rs, c: put(fb, b, cx, hsm, htm, hqm, hkm, rs, ks, score, zero, now, hcm, c, hhm=hhm, hcdm=hcdm, keep_hhm=True))
+    _for_entries(fb, b, cx, miss, lambda rs, q: put(fb, b, cx, hsm, htm, hqm, hkm, rs, ks, score, q, now, hhm=hhm, hcdm=hcdm))
     # a pick that waits on income inside the horizon is not stalled: its streak (map `bstk`, rules/econ.py `bres`, which reads it
     # after this wrapper) starts over, as at Success
     b.call('haxe.ds.StringMap.remove', _sub(fb, b, cx, 'bstk', 0), 1)
@@ -358,20 +441,17 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     fb.op('JAlways', offset='end')
     fb.label('built')
 
-    def clear(i, rid, q):   # the resources it cost: a record at or below its score ends (a higher-valued pick still waits)
+    def clear(rs, q):   # the resources it cost: a record at or below its score ends (a higher-valued pick still waits)
         nxt = _uid('rbn')
-        hv = b.call('haxe.ds.StringMap.get', hsm, fb.string(rid))
+        hv = b.call('haxe.ds.StringMap.get', hsm, rs)
         fb.op('JNull', reg=hv, offset=nxt)
         h = fb.reg(cx.t('f64'))
         fb.op('SafeCast', dst=h, src=hv)
         fb.op('JSGt', a=h, b=score, offset=nxt)
-        b.call('haxe.ds.StringMap.remove', hsm, fb.string(rid))
-        b.call('haxe.ds.StringMap.remove', htm, fb.string(rid))
-        b.call('haxe.ds.StringMap.remove', hqm, fb.string(rid))
-        b.call('haxe.ds.StringMap.remove', hkm, fb.string(rid))
-        b.call('haxe.ds.StringMap.remove', hcm, fb.string(rid))
+        for dm_ in (hsm, htm, hqm, hkm, hcm, hhm, hcdm):
+            b.call('haxe.ds.StringMap.remove', dm_, rs)
         fb.label(nxt)
-    _each_missing(fb, b, cx, cost, rids, clear)
+    _for_entries(fb, b, cx, cost, clear)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=r)
@@ -390,6 +470,7 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
     b = B(fb)
     spend = _spend_table()
+    selfp = _self_producers()
     res = fb.reg(cx.t('f64'))
     fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
     guard = fb.try_()
@@ -421,22 +502,41 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
     hsm, htm = rec_maps(fb, b, cx, 1)
     hkm = kind_map(fb, b, cx, 1)
     hqm = qty_map(fb, b, cx, 1)
-    hq = fb.reg(cx.t('f64'))
+    hcm = cost_map(fb, b, cx, 1)
+    hhm = start_map(fb, b, cx, 1)
+    hcdm = cool_map(fb, b, cx, 1)
+    hq, hst, cd_end = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     hrs, hk = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
     for rid, users in spend:
         nxt = _uid('rhn')
-        hv = b.call('haxe.ds.StringMap.get', hsm, fb.string(rid))
+        rkey = fb.string(rid)
+        hv = b.call('haxe.ds.StringMap.get', hsm, rkey)
         fb.op('JNull', reg=hv, offset=nxt)
-        ht = b.call('haxe.ds.StringMap.get', htm, fb.string(rid))
+        ht = b.call('haxe.ds.StringMap.get', htm, rkey)
         fb.op('JNull', reg=ht, offset=nxt)
         fb.op('SafeCast', dst=age, src=ht)
         fb.op('Sub', dst=age, a=now, b=age)
         fb.op('JSGt', a=age, b=b.const('f64', RESERVE_T), offset=nxt)   # lapsed: the pick is built, gone, banned or out of reach
-        hqd = b.call('haxe.ds.StringMap.get', hqm, fb.string(rid))
+        hqd = b.call('haxe.ds.StringMap.get', hqm, rkey)
         fb.op('JNull', reg=hqd, offset=nxt)
         fb.op('SafeCast', dst=hq, src=hqd)
         fb.op('JSLte', a=hq, b=b.const('f64', 0), offset=nxt)   # the stock covers it for the pick: only a shortfall holds a pair off (the ledger's `held` keeps the rest back from the other spenders)
-        hkd = b.call('haxe.ds.StringMap.get', hkm, fb.string(rid))
+        # Release a stalled hold after RHOLD_MAX_T s and pause re-locking for RHOLD_COOL_T s so village economy never freezes
+        hhv = b.call('haxe.ds.StringMap.get', hhm, rkey)
+        hok = _uid('rht')
+        fb.op('JNull', reg=hhv, offset=hok)
+        fb.op('SafeCast', dst=hst, src=hhv)
+        fb.op('Sub', dst=hst, a=now, b=hst)
+        fb.op('JSLte', a=hst, b=b.const('f64', RHOLD_MAX_T), offset=hok)
+        for dm_ in (hsm, htm, hqm, hkm, hcm, hhm):
+            b.call('haxe.ds.StringMap.remove', dm_, rkey)
+        fb.op('Add', dst=cd_end, a=now, b=b.const('f64', RHOLD_COOL_T))
+        b.call('haxe.ds.StringMap.set', hcdm, rkey, fb.dyn(cd_end))
+        _throttle(fb, b, cx, 'rrel', 1, 60, nxt)
+        _log_ev(fb, b, cx, helpers, 'rrel', [('f', fb.get(1, 'kind')), ('res', rkey), ('for', hst)])
+        fb.op('JAlways', offset=nxt)
+        fb.label(hok)
+        hkd = b.call('haxe.ds.StringMap.get', hkm, rkey)
         nok = _uid('rhk')
         fb.op('JNull', reg=hkd, offset=nok)
         fb.op('SafeCast', dst=hk, src=hkd)
@@ -444,9 +544,14 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
         fb.label(nok)
         fb.op('SafeCast', dst=hs, src=hv)
         fb.op('JSGte', a=cmp_, b=hs, offset=nxt)    # worth at least the waiting pick: not held
-        fb.op('Mov', dst=hrs, src=fb.string(rid))
+        fb.op('Mov', dst=hrs, src=rkey)
         for i in users:
             fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(i))), b=b.const('i32', 0), offset='hit')
+        if rid in selfp:
+            # Self-producers (PlascreteFactory) yield once the waiting pick is almost funded (shortfall <= PC_FACT_YIELD_Q)
+            fb.op('JSGt', a=hq, b=b.const('f64', PC_FACT_YIELD_Q), offset=nxt)
+            for sp_ in selfp[rid]:
+                fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(sp_))), b=b.const('i32', 0), offset='hit')
         fb.label(nxt)
     fb.op('JAlways', offset='end')
     fb.label('hit')

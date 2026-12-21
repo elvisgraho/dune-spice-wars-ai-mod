@@ -27,6 +27,23 @@ MERCH_SOL_PER_BLD = 3     # Merchants: +3 Solari/day per Economy building per qu
 DBROK_SOL_PER_BLD = 3     # DataBrokers: +3 Solari/day per Statecraft building per quirk stack
 DMIN_PC_PER_BLD = 1       # DesertMiners: +1 Plascrete/day per Economy building per quirk stack
 GLASS_SOL_PER_FAC = 5     # GlassSculptors: 0.5 x 10 Plascrete = +5 Solari/day per PlascreteFactory per quirk stack
+COR_DUP_BONUS = (         # Corrino 1-hop 2x stacking bonuses on high-ROI buildings (when count == 1 & empty slot > 0)
+    ('SpiceSilos', 24),
+    ('InvestmentOffice', 26),
+    ('ResearchHub', 22),
+    ('Marketplace', 18),
+    ('CraftsWorkshop', 25),
+)
+RH_KN_LOW = 10            # net Knowledge/day below which ResearchHub gets RH_LOW_BONUS
+RH_KN_MID = 14            # net Knowledge/day below which ResearchHub gets RH_MID_BONUS
+RH_LOW_BONUS = 24         # early Knowledge ramp bonus for ResearchHub when kn < RH_KN_LOW
+RH_MID_BONUS = 12         # mid Knowledge ramp bonus for ResearchHub when RH_KN_LOW <= kn < RH_KN_MID
+RH_WATER_MIN = 8          # min net Water/day for ResearchHub ramp bonus (preserves Water basics)
+RH_SOL_NET_MIN = 20       # min net Solari/day for ResearchHub ramp bonus (unless Solari stock >= RH_SOL_STOCK_MIN)
+RH_SOL_STOCK_MIN = 400    # fallback Solari stock floor for ResearchHub ramp bonus
+PC_NET_BASE = 45          # base Plascrete/day excess-penalty cap (plus PC_NET_PER_VIL x owned villages)
+PC_NET_PER_VIL = 10       # additional Plascrete/day headroom per owned village before excess penalty fires
+PC_STOCK_NET_MIN = 65     # min net Plascrete/day before stock >= PC_STOCK_CAP triggers excess penalty
 
 ECO_DOM_QUIRKS = frozenset({'Merchants', 'DesertMiners'})
 STATE_DOM_QUIRKS = frozenset({'DataBrokers', 'StrongNetwork'})
@@ -233,6 +250,114 @@ def _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, gkc, nref, do
     fb.label(u + 'nx')
 
 
+def emit_pc_excess_pen(fb, b, cx, fac, fct, qf, res, pc_stock_cap, pc_excess_pen, pc_net_floor):
+    """Apply `-pc_excess_pen` to non-quirk `PlascreteFactory` once net Plascrete/day reaches the village-scaled cap
+    `max(pc_net_floor, PC_NET_BASE + PC_NET_PER_VIL * villages)` or stock >= `pc_stock_cap` with net >= `PC_STOCK_NET_MIN`."""
+    f64 = cx.t('f64')
+    u = _uid('pcx')
+    done, pen = u + 'x', u + 'p'
+    fb.op('JSGt', a=fct, b=b.const('f64', 1), offset=done)
+    fb.op('JTrue', cond=qf['has_glass'], offset=done)
+    pcn = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_PLASCRETE))
+    cap, nv = fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=cap, src=b.const('f64', pc_net_floor))
+    vs = b.call('ent.Faction.getVillages', fac)
+    fb.op('JNull', reg=vs, offset=u + 'nc')
+    fb.op('ToSFloat', dst=nv, src=b.field(vs, 'length'))
+    fb.op('Mul', dst=nv, a=nv, b=b.const('f64', PC_NET_PER_VIL))
+    fb.op('Add', dst=nv, a=nv, b=b.const('f64', PC_NET_BASE))
+    fb.op('JSLte', a=nv, b=cap, offset=u + 'nc')
+    fb.op('Mov', dst=cap, src=nv)
+    fb.label(u + 'nc')
+    fb.op('JSGte', a=pcn, b=cap, offset=pen)
+    fb.op('JSLt', a=pcn, b=b.const('f64', PC_STOCK_NET_MIN), offset=done)
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_PLASCRETE)),
+          b=b.const('f64', pc_stock_cap), offset=done)
+    fb.label(pen)
+    fb.op('Sub', dst=res, a=res, b=b.const('f64', pc_excess_pen))
+    fb.label(done)
+
+
+def _emit_mb_adj_hops(fb, b, cx, fac, z, hops):
+    """Set `hops = 1` if zone `z` borders ANY owned active Main Base in `fac.mainBases` (covers Base #1 and Base #2)."""
+    i32 = cx.t('i32')
+    zi, i1 = b.const('i32', 0), b.const('i32', 1)
+    u = _uid('mbh')
+    done, ml, nl = u + 'd', u + 'ml', u + 'nl'
+    fb.op('JEq', a=hops, b=i1, offset=done)
+    fb.op('JNull', reg=z, offset=done)
+    mbs = b.field(fac, 'mainBases')
+    fb.op('JNull', reg=mbs, offset=done)
+    znb = b.field(z, 'neighbors')
+    fb.op('JNull', reg=znb, offset=done)
+    mi, ni = fb.reg(i32), fb.reg(i32)
+    me = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=mi, src=zi)
+    b.loop_head(ml)
+    fb.op('JSGte', a=mi, b=b.field(mbs, 'length'), offset=done)
+    ms = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, mi), 'ent.Structure')
+    fb.op('Incr', dst=mi)
+    fb.op('JNull', reg=ms, offset=ml)
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', ms), offset=ml)
+    fb.op('Mov', dst=me, src=ms)
+    mz = b.call('ent.Entity.get_zone', me)
+    fb.op('JNull', reg=mz, offset=ml)
+    fb.op('Mov', dst=ni, src=zi)
+    b.loop_head(nl)
+    fb.op('JSGte', a=ni, b=b.field(znb, 'length'), offset=ml)
+    nz = b.cast(b.call('hl.types.ArrayObj.getDyn', znb, ni), 'ent.Zone')
+    fb.op('Incr', dst=ni)
+    fb.op('JNull', reg=nz, offset=nl)
+    fb.op('JNotEq', a=nz, b=mz, offset=nl)
+    fb.op('Mov', dst=hops, src=i1)
+    fb.label(done)
+
+
+def _emit_rh_ramp(fb, b, cx, fac, k, res):
+    """Boost `ResearchHub` early/midgame while Knowledge lags (`< RH_KN_LOW` -> `+RH_LOW_BONUS`, `< RH_KN_MID` ->
+    `+RH_MID_BONUS`), gated on Water >= `RH_WATER_MIN` and Solari net >= `RH_SOL_NET_MIN` or stock >= `RH_SOL_STOCK_MIN`."""
+    u = _uid('rhr')
+    done, sok, mid = u + 'd', u + 's', u + 'm'
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('ResearchHub'))), b=b.const('i32', 0), offset=done)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
+          b=b.const('f64', RH_WATER_MIN), offset=done)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', RH_SOL_NET_MIN), offset=sok)
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', RH_SOL_STOCK_MIN), offset=done)
+    fb.label(sok)
+    kn = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_KNOWLEDGE))
+    fb.op('JSGte', a=kn, b=b.const('f64', RH_KN_LOW), offset=mid)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', RH_LOW_BONUS))
+    fb.op('JAlways', offset=done)
+    fb.label(mid)
+    fb.op('JSGte', a=kn, b=b.const('f64', RH_KN_MID), offset=done)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', RH_MID_BONUS))
+    fb.label(done)
+
+
+def _emit_cor_double_stack(fb, b, cx, s, up, k, res, is_cor, hops, gkc, nref):
+    """Reward Corrino 2x stacking of high-ROI buildings (`COR_DUP_BONUS`) on 1-hop Main-Base-adjacent villages
+    when an empty slot exists and the village already holds exactly 1 copy of `k`."""
+    i32 = cx.t('i32')
+    zi, i1 = b.const('i32', 0), b.const('i32', 1)
+    u = _uid('cds')
+    done = u + 'd'
+    fb.op('JFalse', cond=is_cor, offset=done)
+    fb.op('JNotEq', a=hops, b=i1, offset=done)
+    fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset=done)
+    kcnt = fb.reg(i32)
+    fb.op('Call3', dst=kcnt, fun=gkc.findex.value, arg0=up, arg1=k, arg2=nref)
+    fb.op('JNotEq', a=kcnt, b=i1, offset=done)
+    for bid, bonus in COR_DUP_BONUS:
+        nx = _uid('cdx')
+        fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string(bid))), b=zi, offset=nx)
+        fb.op('Add', dst=res, a=res, b=b.const('f64', bonus))
+        fb.op('JAlways', offset=done)
+        fb.label(nx)
+    fb.label(done)
+
+
 def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_pc, nan_lbl=None):
     """Add village quirk-stacking, InvestmentOffice, PropagandaOffice, ProcessingPlant, 3-domain completion,
     and Corrino 4-same-domain AdministrativeConsolidation bonuses to `res` (village structures only)."""
@@ -265,6 +390,7 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
     fb.op('Null', dst=gnull)
     fb.op('Call3', dst=hops, fun=gdb.findex.value, arg0=z, arg1=fac, arg2=gnull)
     fb.label(u + 'nh')
+    _emit_mb_adj_hops(fb, b, cx, fac, z, hops)
 
     stacks, tmp = fb.reg(f64), fb.reg(f64)
     fb.op('Mov', dst=stacks, src=b.const('f64', 1))
@@ -279,7 +405,8 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
     icnt = fb.reg(i32)
     fb.op('Call3', dst=icnt, fun=gkc.findex.value, arg0=up, arg1=fb.string('InvestmentOffice'), arg2=nref)
     fb.op('JSLte', a=icnt, b=zi, offset=u + 'sd')
-    fb.op('Add', dst=stacks, a=stacks, b=b.const('f64', 1))
+    fb.op('ToSFloat', dst=tmp, src=icnt)
+    fb.op('Add', dst=stacks, a=stacks, b=tmp)
     fb.label(u + 'sd')
 
     # InvestmentOffice & PropagandaOffice
@@ -307,8 +434,13 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
 
     # ProcessingPlant -> +22 priority boost on PreciousMetals villages
     fb.label(u + 'np')
-    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('ProcessingPlant'))), b=zi, offset=dom_chk)
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('ProcessingPlant'))), b=zi, offset=u + 'rh')
     fb.op('Add', dst=res, a=res, b=b.const('f64', PROC_PLANT_BONUS))
+    fb.op('JAlways', offset=dom_chk)
+
+    # ResearchHub early/mid Knowledge ramp
+    fb.label(u + 'rh')
+    _emit_rh_ramp(fb, b, cx, fac, k, res)
 
     # Classify village building into Economy (1), Statecraft (2), or Military (3)
     fb.label(dom_chk)
@@ -373,14 +505,18 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
 
     # Corrino 4-same-domain AdministrativeConsolidation synergy (Economy / Statecraft): +14 at 2, +24 at 3
     fb.label(u + 'cor')
-    fb.op('JFalse', cond=is_cor, offset=done)
-    fb.op('JEq', a=dom_c, b=i3, offset=done)
+    fb.op('JFalse', cond=is_cor, offset=u + 'dup')
+    fb.op('JEq', a=dom_c, b=i3, offset=u + 'dup')
     fb.op('JEq', a=cnt, b=i2, offset=u + 'c2')
     fb.op('JEq', a=cnt, b=i3, offset=u + 'c3')
-    fb.op('JAlways', offset=done)
+    fb.op('JAlways', offset=u + 'dup')
     fb.label(u + 'c2')
     fb.op('Add', dst=res, a=res, b=b.const('f64', COR_CONS2_BONUS))
-    fb.op('JAlways', offset=done)
+    fb.op('JAlways', offset=u + 'dup')
     fb.label(u + 'c3')
     fb.op('Add', dst=res, a=res, b=b.const('f64', COR_CONS3_BONUS))
+
+    # Corrino 1-hop 2x stacking of high-ROI buildings (SpiceSilos, InvestmentOffice, ResearchHub, Marketplace, CraftsWorkshop)
+    fb.label(u + 'dup')
+    _emit_cor_double_stack(fb, b, cx, s, up, k, res, is_cor, hops, gkc, nref)
     fb.label(done)

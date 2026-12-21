@@ -37,10 +37,10 @@ CUT_FLOOR = -500.0      # below any vanilla HScoring score (~-60..+100), above -
 TIER1_PRIO = 55.0       # emergency / urgent campaign priority threshold
 TIER1_DL_D = 25.0       # tight feasible deadline threshold (days)
 HYST_BONUS = 1.5        # continuity bonus when goal matches previous RR_GOAL
-FINISH_BONUS = 4.0      # completion bonus when n_left == 1 on a multi-step (len >= 2) chain with prio >= 44.0
+FINISH_BONUS = 4.0      # completion bonus when n_left == 1 on the active RR_GOAL multi-step (len >= 2) chain with prio >= 44.0
 FINISH_MIN_PRIO = 44.0  # minimum priority eligible for the finish-what-you-started completion bonus
 WSJF_CAP = 25.0         # cap on Tier-2 WSJF term so it never overrides Tier 1
-SWAP_BAND = 4.0         # close Tier-2 priority band for pairwise step-growth A-vs-B swap
+SWAP_BAND = 2.0         # close Tier-2 priority band for pairwise step-growth A-vs-B swap (keeps lower-prio military from jumping econ multipliers)
 WINDOW_GAP = 15.0       # max priority gap for deadline-window preservation swap
 
 _SLOTS = [(oi, sl) for oi in range(len(OWNERS)) for sl in range(MAX_CANDS_PER_OWNER)]
@@ -620,14 +620,19 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
             fb.op('Bool', dst=goal_eq[u_idx], value=True)
             fb.label(neq)
     for s_idx in range(num_s):
-        sk_p = _uid('gp')
+        sk_p, chk_f = _uid('gp'), _uid('gf')
         fb.op('JFalse', cond=s_ok[s_idx], offset=sk_p)
         for tu in targets:
             nt = _uid('gt')
             fb.op('JNotEq', a=s_goal[s_idx], b=u_consts[tu], offset=nt)
             fb.op('Mov', dst=s_prev[s_idx], src=goal_eq[tu])
-            fb.op('JAlways', offset=sk_p)
+            fb.op('JAlways', offset=chk_f)
             fb.label(nt)
+        fb.label(chk_f)
+        # Finish-what-you-started bonus applies only when continuing the active RR_GOAL (`s_prev`),
+        # preventing unstarted military branches from hitchhiking on completed prerequisites.
+        fb.op('JTrue', cond=s_prev[s_idx], offset=sk_p)
+        fb.op('Bool', dst=s_fin[s_idx], value=False)
         fb.label(sk_p)
 
     # ---- Phase 4: merge candidates sharing the same `next_node`

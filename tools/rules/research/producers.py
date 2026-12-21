@@ -24,14 +24,15 @@ from rules.common import B, FB, _age, _global_map, _map_val, _ratio, _state, _ui
 from rules.doctrine import _is_fac
 from rules.hegfinish import VH_CAPS, VH_SPECIAL, VH_VALS
 from rules.research.catalog import (
-    BONUS, BUILDINGS, CAMPAIGN, CAP, CHOAM, CHOAM_TECHS, COMMAND_POST,
-    FACTION_CATALOG, FUSION_PLANT, GROW, KEYS, MONUMENT, PASSIVE, PASSIVE_BUILDING,
+    BONUS, BUILDINGS, CAMPAIGN, CAP, CHOAM, CHOAM_BRANCH, CHOAM_TECHS, COMMAND_POST,
+    FACTION_CATALOG, FUSION_PLANT, GROW, HARVESTER_WORKS, KEYS, MONUMENT, PASSIVE,
+    PASSIVE_BUILDING, SPICE_SILOS,
     K_ANNEX_ALL, K_ANNEX_COST, K_ATR_BEAUTY, K_ATR_CULT, K_ATR_MERC,
     K_AUTH_PROP, K_CHOAM_SUP, K_CMD_POST, K_CP5, K_ECAZ_ART, K_EQUIP_SLOT,
     K_CORR_ADMIN, K_CORR_DIP, K_CORR_GND, K_CORR_RES, K_CORR_SPY, K_CORR_TAX,
-    K_FREM_FAITH, K_FREM_HEG, K_FUSION, K_HARK_BUTCH, K_HARK_FEAR, K_HARK_SYM,
-    K_HIGH_CMD, K_KNOW, K_MONUMENT, K_SIEGE, K_SMUG_AEGIS, K_SMUG_BOSS, K_SMUG_LOOT,
-    K_VERN_EXCH, K_VERN_SEQ, K_VERN_WBAT, K_WORKSHOP,
+    K_FREM_FAITH, K_FREM_HEG, K_FUSION, K_GRIDEX, K_HARK_BUTCH, K_HARK_FEAR, K_HARK_SYM,
+    K_HIGH_CMD, K_KNOW, K_MOD_PARTS, K_MONUMENT, K_SIEGE, K_SMUG_AEGIS, K_SMUG_BOSS,
+    K_SMUG_LOOT, K_VERN_EXCH, K_VERN_SEQ, K_VERN_WBAT, K_WORKSHOP,
     candidates, effect_gain, factions,
 )
 from rules.research.state import (
@@ -55,6 +56,8 @@ CAP_FUEL_PRE_PRIO = 45.5      # K_FUSION priority when fc_cap < 10 before Main_F
 CAP_FUEL_EARLY_STRUCTS = 5    # minimum owned structures to boost K_FUSION to RR_P_FUEL_EARLY (51.0)
 CAP_FUEL_EARLY_SOL_NET = 40.0 # minimum Solari net/day (or stock >= CAP_FUEL_EARLY_SOL) to boost K_FUSION early
 CAP_FUEL_EARLY_SOL = 600.0    # minimum Solari stock (alternative to sol_net) to boost K_FUSION early
+CAP_HC_PEACE_PRIO = 46.0      # sustained CP-capped K_HIGH_CMD priority outside active level-2 campaigns (yields to econ multipliers)
+ECON_MULT_PRIO = 47.0         # early-midgame economy multiplier unlock priority (ModularParts / GridexPlane)
 PREP_MIN_STRUCTS = 6          # pre-campaign prep structure threshold (generalizes pending Corrino prep)
 PREP_MIN_CP_USED = 30.0       # pre-campaign prep fielded CP threshold
 
@@ -76,6 +79,7 @@ EV_GROW_OPP = 31.0            # faction-specific economic / tactical opportunity
 EV_GROW_CORR_CORE = 32.0      # Corrino core economy snowball
 EV_GROW_CORR_LATE = 33.0      # Corrino follow-up statecraft / expansion
 EV_GROW_MONUMENT = 34.0       # Corrino AdministrativeConsolidation -> Main_Monument unlock
+EV_GROW_ECON = 35.0           # high-ROI economy multiplier unlock (ModularParts / GridexPlane)
 
 # ---- CDB-derived build durations (days to first use after unlock)
 
@@ -83,6 +87,9 @@ _WORKSHOP_DAYS = float(BUILDINGS[PASSIVE_BUILDING]['build_days'])
 _CMD_POST_DAYS = float(BUILDINGS[COMMAND_POST]['build_days'])
 _FUSION_DAYS = float(BUILDINGS[FUSION_PLANT]['build_days'])
 _MONUMENT_DAYS = float(BUILDINGS[MONUMENT]['build_days'])
+_SILOS_DAYS = float(BUILDINGS[SPICE_SILOS]['build_days'])
+_HARV_WORKS_DAYS = float(BUILDINGS[HARVESTER_WORKS]['build_days'])
+_CHOAM_BRANCH_DAYS = float(BUILDINGS[CHOAM_BRANCH]['build_days'])
 
 # ---- declarative foundation ladders per faction: (key_idx, prio, use_d, val_d, ev_code)
 
@@ -91,39 +98,53 @@ _GROW_FOUNDATIONS = {
         (K_ANNEX_ALL, float(RR_P_GROW), 1.0, 54.0, EV_GROW_CORE),
         (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
         (K_ATR_CULT, float(RR_P_GROW), 3.0, 44.0, EV_GROW_OPP),
+        (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
+        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
     ),
     'Corrino': (
         (K_CORR_ADMIN, float(RR_P_CORRINO_CORE), 0.0, 60.0, EV_GROW_CORR_CORE),
-        (K_CORR_TAX, float(RR_P_CORRINO_CORE), 0.0, 58.0, EV_GROW_CORR_CORE),
-        (K_MONUMENT, 45.5, _MONUMENT_DAYS, 46.0, EV_GROW_MONUMENT),
+        (K_MOD_PARTS, float(RR_P_CORRINO_CORE), _SILOS_DAYS, 58.0, EV_GROW_ECON),
+        (K_CORR_TAX, float(RR_P_CORRINO_CORE), 0.0, 56.0, EV_GROW_CORR_CORE),
         (K_CORR_RES, float(RR_P_CORRINO_CORE), 0.0, 52.0, EV_GROW_CORR_CORE),
+        (K_GRIDEX, float(RR_P_CORRINO_CORE), _CHOAM_BRANCH_DAYS, 50.0, EV_GROW_ECON),
+        (K_MONUMENT, 45.5, _MONUMENT_DAYS, 46.0, EV_GROW_MONUMENT),
         (K_ANNEX_COST, float(RR_P_CORRINO_LATE), 2.0, 34.0, EV_GROW_CORR_LATE),
     ),
     'Ecaz': (
         (K_ANNEX_ALL, float(RR_P_GROW), 1.0, 54.0, EV_GROW_CORE),
         (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
+        (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
         (K_ANNEX_COST, float(RR_P_GROW), 2.0, 44.0, EV_GROW_CORE),
+        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
     ),
     'Fremen': (
         (K_ANNEX_ALL, float(RR_P_GROW), 1.0, 54.0, EV_GROW_CORE),
+        (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
         (K_ANNEX_COST, float(RR_P_GROW), 2.0, 46.0, EV_GROW_CORE),
         (K_FREM_HEG, 44.0, 0.0, 44.0, EV_GROW_OPP),
+        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
     ),
     'Harkonnen': (
         (K_ANNEX_ALL, float(RR_P_GROW), 1.0, 54.0, EV_GROW_CORE),
         (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
         (K_HARK_FEAR, float(RR_P_GROW), 1.0, 46.0, EV_GROW_OPP),
+        (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
         (K_ANNEX_COST, float(RR_P_GROW), 2.0, 44.0, EV_GROW_CORE),
+        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
     ),
     'Smugglers': (
         (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
         (K_SMUG_AEGIS, float(RR_P_GROW), 3.0, 44.0, EV_GROW_OPP),
+        (K_MOD_PARTS, ECON_MULT_PRIO, _HARV_WORKS_DAYS, 52.0, EV_GROW_ECON),
+        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
         (K_SMUG_BOSS, 43.0, 2.0, 38.0, EV_GROW_OPP),
     ),
     'Vernius': (
         (K_VERN_SEQ, float(RR_P_GROW), 0.0, 56.0, EV_GROW_OPP),
         (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
+        (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
         (K_ANNEX_COST, float(RR_P_GROW), 2.0, 44.0, EV_GROW_CORE),
+        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
     ),
 }
 
@@ -146,13 +167,15 @@ _BASE_FLOATS = (
     float(RR_P_GROW), float(RR_P_CORRINO_CORE), float(RR_P_CORRINO_LATE),
     _VOL_LO_PRIO, _VOL_MAT_SIEGE_PRIO, _VOL_MAT_GEAR_PRIO, _AUTH_CAP_PRIO,
     float(CAP_FUEL_MIN), float(CAP_FUEL_EARLY), float(CAP_FUEL_PRE_PRIO),
-    float(CAP_FUEL_EARLY_SOL_NET), float(CAP_FUEL_EARLY_SOL), float(PREP_MIN_CP_USED),
+    float(CAP_FUEL_EARLY_SOL_NET), float(CAP_FUEL_EARLY_SOL), float(CAP_HC_PEACE_PRIO),
+    float(ECON_MULT_PRIO), float(PREP_MIN_CP_USED),
     float(CHOAM_REQ_MIN_SOL), float(VP_ASM_D), float(VP_ASM_MIN_D),
     _WORKSHOP_DAYS, _CMD_POST_DAYS, _FUSION_DAYS, _MONUMENT_DAYS,
+    _SILOS_DAYS, _HARV_WORKS_DAYS, _CHOAM_BRANCH_DAYS,
     EV_NONE, EV_PASSIVE_SPEC, EV_CHOAM_PLAN, EV_CAP_CP, EV_CAP_FUEL,
     EV_CAP_FUEL_EARLY, EV_CAP_CMD, EV_CAP_AUTH, EV_CAMP_URG, EV_CAMP_ACTIVE,
     EV_CAMP_PREP, EV_GROW_CORE, EV_GROW_OPP, EV_GROW_CORR_CORE,
-    EV_GROW_CORR_LATE, EV_GROW_MONUMENT,
+    EV_GROW_CORR_LATE, EV_GROW_MONUMENT, EV_GROW_ECON,
 )
 
 
@@ -426,15 +449,21 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
     fb.label(nfe1)
     fb.label(nfe2)
 
-    # HighCommand priority when CP-capped: RR_P_CAP_CAPPED (52.0) once sustained (>= 45 CP used & solvent)
+    # HighCommand priority when CP-capped and sustained (>= 45 CP used & solvent):
+    # RR_P_CAP_CAPPED (52.0) during active level-2 campaigns, else CAP_HC_PEACE_PRIO (46.0)
+    # so T3 HighCommand beats late statecraft/annex discounts without starving core economy multipliers.
     hc_pri, hc_val = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=hc_pri, src=s.f(RR_P_CAP2))
     fb.op('Mov', dst=hc_val, src=s.f(34.0))
-    nhc = _uid('rhc')
+    nhc, nhc_war = _uid('rhc'), _uid('rhcw')
     fb.op('JSLt', a=snap.cp_used, b=s.f(45.0), offset=nhc)
     fb.op('JSLt', a=snap.sol_net, b=s.f(25.0), offset=nhc)
+    fb.op('Mov', dst=hc_pri, src=s.f(CAP_HC_PEACE_PRIO))
+    fb.op('Mov', dst=hc_val, src=s.f(46.0))
+    fb.op('JSLt', a=snap.plan_lvl, b=k2, offset=nhc_war)
     fb.op('Mov', dst=hc_pri, src=s.f(RR_P_CAP_CAPPED))
     fb.op('Mov', dst=hc_val, src=s.f(48.0))
+    fb.label(nhc_war)
     fb.label(nhc)
 
     cap_done = _uid('rcdn')
@@ -662,9 +691,9 @@ def _emit_campaign_owner(fb, b, cx, fac, res, st, snap, now, gain, s):
 
     fb.label(prep_l1)
     fb.op('Mov', dst=pri_s, src=s.f(46.0))
-    fb.op('Mov', dst=pri_g, src=s.f(48.0))
+    fb.op('Mov', dst=pri_g, src=s.f(46.0))
     fb.op('Mov', dst=val_s, src=s.f(48.0))
-    fb.op('Mov', dst=val_g, src=s.f(54.0))
+    fb.op('Mov', dst=val_g, src=s.f(52.0))
     fb.op('Mov', dst=ev_c, src=s.f(EV_CAMP_PREP))
     fb.label(prep_ok)
     # Never speculatively prep K_SIEGE while winning peacefully (V_RESP is 'lead' or 'accelerate')
@@ -913,10 +942,12 @@ def build_research_producers(cx, helpers, new_ids):
 
 __all__ = [
     'CHOAM_REQ_MIN_SHARES', 'CHOAM_REQ_MIN_SOL', 'VOL_MATURE_STRUCTS',
-    'CAP_FUEL_MIN', 'CAP_FUEL_EARLY', 'PREP_MIN_STRUCTS', 'PREP_MIN_CP_USED',
+    'CAP_FUEL_MIN', 'CAP_FUEL_EARLY', 'CAP_HC_PEACE_PRIO', 'ECON_MULT_PRIO',
+    'PREP_MIN_STRUCTS', 'PREP_MIN_CP_USED',
     'EV_NONE', 'EV_PASSIVE_SPEC', 'EV_CHOAM_PLAN',
     'EV_CAP_CP', 'EV_CAP_FUEL', 'EV_CAP_FUEL_EARLY', 'EV_CAP_CMD', 'EV_CAP_AUTH',
     'EV_CAMP_URG', 'EV_CAMP_ACTIVE', 'EV_CAMP_PREP',
-    'EV_GROW_CORE', 'EV_GROW_OPP', 'EV_GROW_CORR_CORE', 'EV_GROW_CORR_LATE', 'EV_GROW_MONUMENT',
+    'EV_GROW_CORE', 'EV_GROW_OPP', 'EV_GROW_CORR_CORE', 'EV_GROW_CORR_LATE',
+    'EV_GROW_MONUMENT', 'EV_GROW_ECON',
     'build_research_producers',
 ]

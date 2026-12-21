@@ -51,7 +51,7 @@ from rules.solcarry import KIT_SOL_PAD, emit_kit_reserve, solari_carry
 from rules.vgate import vanilla_gate
 from rules.chstake import (
     CH_COOLDOWN_D, LINE_1_FRAC, WIN_FRAC,
-    bonus_line_index, bonus_shortfall, bonus_shortfall_for, corrino_stake_exempt,
+    active_l2_camp, bonus_line_index, bonus_shortfall, bonus_shortfall_for, corrino_stake_exempt,
     hoard_target, null_arg as _null_arg, path_check, plan_stamp, run_cost,
 )
 
@@ -111,7 +111,7 @@ def _pub_sol_net(fb, b, cx, fac, t, dst):
     fb.op('Mov', dst=dst, src=ema)
 
 
-def _stake_buy(fb, b, cx, helpers, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held):
+def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held):
     """The one purchase verb (docs/AI-POLICY.md "CHOAM stake"), emitted in the pass for faction register `x`: when the
     faction is an AI of ours (not a human, not in VANILLA_FACTIONS) with a stake target `tgt` (CH_STAKE by kind, raised
     to CH_ROUTE_STAKE while map bkrt says its nearest finish is CHOAM) and still short of it (bonus-mode lines and the
@@ -147,6 +147,7 @@ def _stake_buy(fb, b, cx, helpers, market, facs, x, t, s, bp, tot, qb, sol, sres
     minem = _global_map(fb, b, cx, CH_MINE)
     fb.op('JNull', reg=b.field(x, 'aiController'), offset=nb)  # a human buys by hand
     vanilla_gate(fb, b, x, nb)
+    act_l2 = active_l2_camp(fb, b, cx, st, x)  # True only when PLAN_LEVEL >= 2, at war with V_TGT, and PHASE >= 1
     # ---- the target share of the total
     tgt, rt = fb.reg(f64), fb.reg(string)
     fb.op('Mov', dst=tgt, src=zero)
@@ -264,12 +265,13 @@ def _stake_buy(fb, b, cx, helpers, market, facs, x, t, s, bp, tot, qb, sol, sres
     fb.op('Mul', dst=ldc, a=ldc, b=ldn)
     fb.op('JSLt', a=bcap, b=ldc, offset=nbk)
     fb.label(bf_ok)
-    # Active level-2 base-kill (`PLAN_LEVEL >= 2`) against the CHOAM leader while far behind in shares (`bp < CH_BLOCK_WAR_BP`)
-    # and below `CH_BLOCK_WAR_SOL`: skip futile incremental `block` buys so Solari funds `MDefenseSabotage` and army rebuilds.
+    # Active level-2 base-kill (`act_l2`: PLAN_LEVEL >= 2, at war with V_TGT, and PHASE >= 1 — never stalled in `nowar` / Phase 0)
+    # while far behind in shares (`bp < CH_BLOCK_WAR_BP`) and below `CH_BLOCK_WAR_SOL`: skip futile incremental `block` buys
+    # so Solari funds `MDefenseSabotage` and army rebuilds.
     bkw_ok = _uid('chbkw')
     fb.op('JSGte', a=bp, b=b.const('f64', CH_BLOCK_WAR_BP), offset=bkw_ok)
     fb.op('JSGte', a=sol, b=b.const('f64', CH_BLOCK_WAR_SOL), offset=bkw_ok)
-    bks.plan_level_below(fb, b, cx, x, 2, bkw_ok)
+    fb.op('JFalse', cond=act_l2, offset=bkw_ok)
     fb.op('JAlways', offset=nbk)
     fb.label(bkw_ok)
     fb.op('JSGte', a=bkn, b=lot_f, offset='chbkl')
@@ -401,7 +403,7 @@ def _stake_buy(fb, b, cx, helpers, market, facs, x, t, s, bp, tot, qb, sol, sres
     fb.op('Mov', dst=strict_cap, src=zi)
     nln, hold, cex = _uid('chnln'), _uid('chhold'), _uid('chcx')
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nln)
-    corrino_stake_exempt(fb, b, cx, x, kind, net, cex, free=free, wr=wr)
+    corrino_stake_exempt(fb, b, cx, x, kind, net, cex, free=free, wr=wr, qb=qb, active_l2=act_l2)
     c_l1 = _ratio(fb, b, CH_LINE_1)
     kb1 = bonus_shortfall(fb, b, cx, s, tot, *LINE_1_FRAC)
     # A non-CH_STAKE faction (tgt <= 0) already past line 1 with massive idle surplus (`sur >= CH_STAKE_SURPLUS_SOL`, `net > 0`)
@@ -557,7 +559,7 @@ def _stake_buy(fb, b, cx, helpers, market, facs, x, t, s, bp, tot, qb, sol, sres
     fb.op('Mov', dst=why, src=fb.string('army'))
     fb.op('JAlways', offset=note)
     fb.label(cp_ok)
-    path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note, sol_net=net)
+    path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note, sol_net=net, active_l2=act_l2)
     plan_stamp(fb, b, cx, x, t)   # the path is paid (or a route / bid / block): a funded stake plan
     pool_ok, px_ok, stk_ok = _uid('chpo'), _uid('chpx'), _uid('chst')
     fb.op('JSGte', a=lv, b=one, offset=pool_ok)  # an empty pool: nothing to buy, nothing called
@@ -1086,7 +1088,7 @@ def build_choam_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', chop, fb.dyn(x), fb.dyn(opn))
     b.call('haxe.ds.ObjectMap.set', chsl, fb.dyn(x), fb.dyn(sol))
     _txn_rows(fb, b, cx, helpers, market, x)  # the settled transactions since the last pass (before our own buy of this pass)
-    _stake_buy(fb, b, cx, helpers, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held)  # after the stores: the next pass logs `buy`
+    _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held)  # after the stores: the next pass logs `buy`
     fb.op('JAlways', offset='ch_l')
     fb.label('end')
     fb.end_try(guard)

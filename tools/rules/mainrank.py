@@ -45,7 +45,7 @@ _NOT_ARMY = ('Ship', 'Drone', 'Harvester', 'Ornithopter', 'Conquest', 'Aramsham'
 ECON_MAIN_RESERVE_DAYS = 45   # relaxed horizon for Solari/Intel-generating Main Base buildings (vs RESERVE_DAYS = 20)
 ECON_MAIN_KINDS = (
     'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks',
-    'Main_ChoamBranch', 'Main_IntelAgency', 'Main_Monument',
+    'Main_ChoamBranch', 'Main_IntelAgency', 'Main_Monument', 'Main_ResearchCenter',
 )
 MAINB_DIST_BONUS = 25         # ImpBase district progression / completion score bonus
 MAINB_MONUMENT_BONUS = 40     # ImpBase Main_Monument score bonus once >= 1 non-Econ L2/L3 district is completed
@@ -62,6 +62,9 @@ MAINB_CHOAM_REFS = 2          # min owned Spice Refineries for Main_ChoamBranch 
 MAINB_CHOAM_SPP = 45          # min gross Spice/day for Main_ChoamBranch bonus (also covers Fremen/Vernius)
 MAINB_CMD_UPK_BONUS = 35      # Main_Command bonus once cp_used >= MAINB_CMD_CP_USED (-30% army Solari upkeep ROI)
 MAINB_CMD_CP_USED = 30        # army CP used at or above which Main_Command gets upkeep-ROI priority
+MAINB_RESEARCH_BONUS = 45     # Main_ResearchCenter priority boost while net Knowledge/day < MAINB_RESEARCH_KN_MAX
+MAINB_RESEARCH_BASE = 25      # Main_ResearchCenter baseline boost once net Knowledge/day >= MAINB_RESEARCH_KN_MAX
+MAINB_RESEARCH_KN_MAX = 16    # net Knowledge/day below which Main_ResearchCenter gets full MAINB_RESEARCH_BONUS
 
 
 def cp_need():
@@ -381,6 +384,20 @@ def _emit_mason_guild_bonus(fb, b, cx, ks, res):
     fb.label(done)
 
 
+def _emit_research_center_bonus(fb, b, cx, ks, res):
+    """Add +MAINB_RESEARCH_BONUS (when net Knowledge/day < MAINB_RESEARCH_KN_MAX) or +MAINB_RESEARCH_BASE to
+    Main_ResearchCenter (+20% Knowledge & research Hegemony) while staying behind ChoamBranch / HarvesterWorks / Command."""
+    done, base_b = _uid('mrcd'), _uid('mrcb')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_ResearchCenter'))), b=b.const('i32', 0), offset=done)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_KNOWLEDGE)),
+          b=b.const('f64', MAINB_RESEARCH_KN_MAX), offset=base_b)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RESEARCH_BONUS))
+    fb.op('JAlways', offset=done)
+    fb.label(base_b)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RESEARCH_BASE))
+    fb.label(done)
+
+
 def build_main_rank(cx, helpers, new_ids, inner):
     """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by wonder-steer instead of `inner`
     (auth-build under it); see the module doc. NaN is kept. Fails safe: inner's score on error."""
@@ -525,6 +542,9 @@ def build_main_rank(cx, helpers, new_ids, inner):
 
     # Mason Guild priority once >= MAINB_MASON_FULL full villages stand (+10 Solari/day per full village)
     _emit_mason_guild_bonus(fb, b, cx, ks, res)
+
+    # Research Center priority (+20% Knowledge & research Hegemony; stronger while Knowledge < MAINB_RESEARCH_KN_MAX)
+    _emit_research_center_bonus(fb, b, cx, ks, res)
 
     # Early Intel Agency priority once core Econ + Command are up (or on Base #2+) while net Intel/day < MAINB_INTEL_MIN
     _emit_intel_agency_bonus(fb, b, cx, s, ks, res)

@@ -15,7 +15,7 @@ from rules.build import _nan_f, _write_names, redirect_all
 from rules.authbuild import auth_kinds
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
-from rules.quirks import emit_quirk_building_bonus, emit_village_quirk_flags
+from rules.quirks import emit_pc_excess_pen, emit_quirk_building_bonus, emit_village_quirk_flags
 from rules.solcarry import emit_upkeep_pick
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
@@ -30,9 +30,9 @@ GOAL_TAU = 120      # s: averaging time of the over / under-producing goal readi
 PC_BUILD = ('PlascreteFactory', 'SIHiddenPlascreteFactory')  # resource Plascrete aiRelatedBuildings
 PC_DUMP = 700       # plascrete stock: triggers bleed-dump (pcn >= 45 & soln < 40) or full-village dump (pcdump.py)
 PC_DUMP_T = 300     # ... one per this many s per faction
-PC_NET_CAP = 55     # net Plascrete/day at or above which non-quirk PlascreteFactory gets PC_EXCESS_PEN
-PC_STOCK_CAP = 450  # Plascrete stock at or above which new PlascreteFactory gets PC_EXCESS_PEN
-PC_EXCESS_PEN = 60  # score penalty on excess PlascreteFactory (prevents -20 Sol/day bleed)
+PC_NET_CAP = 75     # minimum net Plascrete/day floor (scales +10/village in quirks.emit_pc_excess_pen) before excess penalty
+PC_STOCK_CAP = 900  # Plascrete stock (with net >= 65/d) at or above which non-quirk PlascreteFactory gets PC_EXCESS_PEN
+PC_EXCESS_PEN = 40  # score penalty on excess PlascreteFactory (prevents -20 Sol/day bleed without starving growth)
 MON_CAP = 3         # hard cap on MonitoringStation count per faction (prevents zero-upkeep slot spam)
 MON_SLOT_PEN = 25   # score penalty on MonitoringStation in a village's last slot when fuel/intel are short
 FC_LOW = 20         # net FuelCell below which dfuel gets FC_LOW_BONUS on FuelCellFactory (unlocks 3-4 C_Drones)
@@ -63,8 +63,8 @@ WMB_MIN = 2         # minimum neighbour villages for WMB_W / weakwater bypass
 WBUSY = ('ConstructionInProgress', 'UpgradeInProgress', 'SameConstructionInProgress')  # open while busy
 WPER_VIL = 3        # open = fewer than this many per-wind water buildings there and one can go up without a demolition
 WBEST_T = 5         # s: per-faction cache of the best open wind / main-base neighbour count
-RES_VALUE = {'Solari': (1, 150, 2000), 'Plascrete': (2, 30, 500), 'Manpower': (8, 12, 250), 'Water': (4, 25, 0),
-             'Knowledge': (25, 20, 0), 'Influence': (20, 4, 50), 'Intel': (10, 14, 550), 'FuelCell': (6, 20, 0),
+RES_VALUE = {'Solari': (1, 150, 2000), 'Plascrete': (3, 80, 700), 'Manpower': (8, 12, 250), 'Water': (4, 25, 0),
+             'Knowledge': (32, 20, 0), 'Influence': (20, 4, 50), 'Intel': (10, 14, 550), 'FuelCell': (6, 20, 0),
              'CommandPoint': (10, 4, 0)}   # Intel bank 550 keeps DataCenter positive up to MDefenseSabotage (500 Intel)
 RES_GATE = {'FuelCell': 'dfuel'}  # valued only for a faction whose doctrine style fields fuel units (rules/doctrine.py
                                   # map `dfuel`); else 0, and a building making only it keeps vanilla's score
@@ -586,10 +586,10 @@ def build_econ_score(cx, helpers, new_ids, inner):
     _passive_worth(fb, b, cx, pw)
     fb.op('Add', dst=res, a=res, b=pw)
     fb.op('Mov', dst=why, src=fb.string('passive'))
-    _throttle(fb, b, cx, 'pasv', se, 60, 'end')   # its own throttle: `esteer`'s per village is spent by the other pairs
+    _throttle(fb, b, cx, 'pasv', se, 60, 'qbonus')   # its own throttle: `esteer`'s per village is spent by the other pairs
     _log_ev(fb, b, cx, helpers, 'esteer', [('f', fb.get(1, 'kind')), ('s', se), ('k', ks), ('sc', v0), ('why', why),
                                            ('new', res)])
-    fb.op('JAlways', offset='end')
+    fb.op('JAlways', offset='qbonus')
     fb.label('ncraft')
     vt = value_table()
     vids = sorted(vt)
@@ -713,17 +713,8 @@ def build_econ_score(cx, helpers, new_ids, inner):
                   b=b.const('f64', FC_LOW_SOL), offset=du_)
             fb.op('Add', dst=res, a=res, b=b.const('f64', DC_BONUS))
             fb.label(du_)
-        if bid == 'PlascreteFactory':  # penalize excess non-quirk factories once net >= PC_NET_CAP or stock >= PC_STOCK_CAP
-            pu_ = _uid('pcx')
-            fb.op('JSGt', a=fct, b=b.const('f64', 1), offset=pu_ + 'x')
-            fb.op('JTrue', cond=qf['has_glass'], offset=pu_ + 'x')
-            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_PLASCRETE)),
-                  b=b.const('f64', PC_NET_CAP), offset=pu_ + 'p')
-            fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_PLASCRETE)),
-                  b=b.const('f64', PC_STOCK_CAP), offset=pu_ + 'x')
-            fb.label(pu_ + 'p')
-            fb.op('Sub', dst=res, a=res, b=b.const('f64', PC_EXCESS_PEN))
-            fb.label(pu_ + 'x')
+        if bid == 'PlascreteFactory':  # village-scaled excess penalty on non-quirk factories (rules/quirks.py)
+            emit_pc_excess_pen(fb, b, cx, 1, fct, qf, res, PC_STOCK_CAP, PC_EXCESS_PEN, PC_NET_CAP)
         fb.op('Mov', dst=why, src=fb.string('value'))
         if wprod:
             fb.op('Add', dst=res, a=res, b=wb)

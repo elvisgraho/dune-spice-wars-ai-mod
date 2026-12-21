@@ -20,6 +20,9 @@ PASSIVE_BUILDING = 'CraftsWorkshop'   # passive-Hegemony building (+8/day in spe
 COMMAND_POST = 'Main_Command'   # Command Post (+10 CP, -30% army Solari upkeep)
 FUSION_PLANT = 'Main_FusionPlant'   # Fusion Plant (+10 FuelCell, Main Base building)
 MONUMENT = 'Main_Monument'   # Corrino Monument (+10 Hegemony/day, extra district bonus)
+SPICE_SILOS = 'SpiceSilos'   # +20% Spice prod in region & adjacent (ModularParts / faction repl)
+HARVESTER_WORKS = 'Main_HarvesterWorks'   # Main Base Harvester Works (+1 Harvester slot & crew)
+CHOAM_BRANCH = 'Main_ChoamBranch'   # Main Base CHOAM Branch (+30% Spice-to-Solari exchange; GridexPlane)
 KNOW = 'TRes_ProdPerVillageOwned_Flat'   # Lay of the Land: +0.5 Knowledge per owned village
 AUTH_PROP_TRAIT = 'TMilitaryPropaganda'   # HighCommand conditional Authority trait (Atreides / Ecaz / Fremen only)
 
@@ -68,6 +71,9 @@ KEYS = (
     Key('dev', 'SequentialThinking', 'Vernius'),            # 34 K_VERN_SEQ
     Key('dev', 'TechnologicalExchange', 'Vernius'),         # 35 K_VERN_EXCH
     Key('dev', 'WaterBatteries', 'Vernius'),                # 36 K_VERN_WBAT
+    # ---- economy multiplier keys (resolve faction replacements automatically across all 7 factions)
+    Key('dev', 'ModularParts'),                             # 37 K_MOD_PARTS (SpiceSilos / Main_HarvesterWorks / crew)
+    Key('dev', 'GridexPlane'),                              # 38 K_GRIDEX (Main_ChoamBranch / CHOAM agent slot)
 )
 
 # ---- named key index constants
@@ -109,6 +115,8 @@ K_ECAZ_ART = 33
 K_VERN_SEQ = 34
 K_VERN_EXCH = 35
 K_VERN_WBAT = 36
+K_MOD_PARTS = 37
+K_GRIDEX = 38
 
 # ---- owners & shared compatibility tables
 
@@ -140,10 +148,12 @@ TRACKED_BUILDINGS = (
     COMMAND_POST,
     FUSION_PLANT,
     MONUMENT,
+    SPICE_SILOS,
+    HARVESTER_WORKS,
     'MissileBattery',
     'ResearchHub',
     'Airfield',
-    'Main_ChoamBranch',
+    CHOAM_BRANCH,
     'Main_MilitaryAcademy',
 )
 
