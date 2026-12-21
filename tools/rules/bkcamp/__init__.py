@@ -9,7 +9,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _rallying
 from rules import bkstate as bks
 from rules.commands import _move_to
-from rules.warready import emit_war_ready_eta
+from rules.warready import WR_CODE_UNITS, emit_war_ready_eta
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.numbers import _emit_numbers
 from rules.bkcamp.cfhold import _emit_cfhold
@@ -30,7 +30,96 @@ BC_TRACE = ('act', 'go', 'go_new', 'gad', 'go_raze', 'go_ef', 'gap', 'gzd', 'go_
 BC_PASS_T = 10       # s: one `bcpass` row per faction this often
 
 
-def _emit_npstage(cx, helpers, free, arg_types):
+def _emit_r74_evict(cx, helpers, arg_types):
+    """UnitsInEnemyTerritory (r=74) active withdrawal helper (own HL fn, 0 extra regs in `_emit_npstage` / `build_bk_campaign`).
+    Args: `(fac, ow, stg, my, mlen)` -> void. Moves every living non-harvester army of `fac` standing in a zone owned by
+    `ow` to the nearest safe own structure or discovered neutral non-deep-desert village (fallback `stg`), undeploying first
+    when `canUndeploy` is true, so `r=74` clears promptly instead of waiting indefinitely."""
+    fb = FB(cx, arg_types, cx.t('void'))
+    b = B(fb)
+    fac, ow, stg, my, mlen = 0, 1, 2, 3, 4
+    void = fb.reg(cx.t('void'))
+    fb.op('JNull', reg=fac, offset='r74_d')
+    fb.op('JNull', reg=ow, offset='r74_d')
+    fb.op('JNull', reg=my, offset='r74_d')
+    st = _state(fb, b, cx)
+    ss = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    vils = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Null', dst=vils)
+    fb.op('JNull', reg=st, offset='r74_nv')
+    fb.op('Mov', dst=vils, src=b.field(st, 'villages'))
+    fb.label('r74_nv')
+    tu_fn = cx.fn('ent.Unit.tryUndeploy')
+    ua, uo = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    ur = fb.reg(cx.code.types[tu_fn.type.value].definition.args[1].value)
+    fb.op('Bool', dst=ua, value=False)
+    fb.op('Ref', dst=ur, src=ua)
+    k, si = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    bd, sd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    ae, rtgt, ce = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
+    a = _army_loop(fb, b, my, mlen, k, 'r74_l', 'r74_d')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='r74_l')
+    az = b.call('ent.Entity.get_zone', a)
+    fb.op('JNull', reg=az, offset='r74_l')
+    fb.op('JNotEq', a=b.field(az, 'owner'), b=ow, offset='r74_l')
+    _throttle(fb, b, cx, 'npwev', a, 15, 'r74_l')
+    fb.op('JFalse', cond=b.call('ent.Unit.canUndeploy', a), offset='r74_mv')
+    fb.op('Call2', dst=uo, fun=tu_fn.findex.value, arg0=a, arg1=ur)
+    fb.op('JAlways', offset='r74_l')
+    fb.label('r74_mv')
+    fb.op('Mov', dst=ae, src=a)
+    fb.op('Mov', dst=rtgt, src=stg)
+    fb.op('Mov', dst=bd, src=b.const('f64', 1 << 29))
+    fb.op('JNull', reg=stg, offset='r74_os')
+    fb.op('Mov', dst=bd, src=b.call('ent.Entity.getDistTo', ae, stg))
+    fb.label('r74_os')
+    fb.op('JNull', reg=ss, offset='r74_vs')
+    fb.op('Mov', dst=si, src=b.const('i32', 0))
+    b.loop_head('r74_ol')
+    fb.op('JSGte', a=si, b=b.field(ss, 'length'), offset='r74_vs')
+    cs = b.cast(b.call('hl.types.ArrayObj.getDyn', ss, si), 'ent.Structure')
+    fb.op('Incr', dst=si)
+    fb.op('JNull', reg=cs, offset='r74_ol')
+    fb.op('Mov', dst=ce, src=cs)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ce), offset='r74_ol')
+    cz = b.call('ent.Entity.get_zone', ce)
+    fb.op('JNull', reg=cz, offset='r74_ol')
+    fb.op('JEq', a=b.field(cz, 'owner'), b=ow, offset='r74_ol')
+    fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', ae, ce))
+    fb.op('JSGte', a=sd, b=bd, offset='r74_ol')
+    fb.op('Mov', dst=bd, src=sd)
+    fb.op('Mov', dst=rtgt, src=ce)
+    fb.op('JAlways', offset='r74_ol')
+    fb.label('r74_vs')
+    fb.op('JNull', reg=vils, offset='r74_go')
+    fb.op('Mov', dst=si, src=b.const('i32', 0))
+    b.loop_head('r74_vl')
+    fb.op('JSGte', a=si, b=b.field(vils, 'length'), offset='r74_go')
+    cv = b.cast(b.call('hl.types.ArrayObj.getDyn', vils, si), 'ent.Structure')
+    fb.op('Incr', dst=si)
+    fb.op('JNull', reg=cv, offset='r74_vl')
+    fb.op('Mov', dst=ce, src=cv)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ce), offset='r74_vl')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', ce), offset='r74_vl')
+    vz = b.call('ent.Entity.get_zone', ce)
+    fb.op('JNull', reg=vz, offset='r74_vl')
+    fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', vz, fb.dyn(fac)), offset='r74_vl')
+    fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', vz), offset='r74_vl')
+    fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', ae, ce))
+    fb.op('JSGte', a=sd, b=bd, offset='r74_vl')
+    fb.op('Mov', dst=bd, src=sd)
+    fb.op('Mov', dst=rtgt, src=ce)
+    fb.op('JAlways', offset='r74_vl')
+    fb.label('r74_go')
+    fb.op('JNull', reg=rtgt, offset='r74_l')
+    _move_to(fb, b, cx, a, b.field(rtgt, 'posx'), b.field(rtgt, 'posy'), fac)
+    fb.op('JAlways', offset='r74_l')
+    fb.label('r74_d')
+    fb.op('Ret', ret=void)
+    return fb.build()
+
+
+def _emit_npstage(cx, helpers, free, arg_types, new_ids=None):
     """Peace-staging helper emitted as its own HashLink function (called from `build_bk_campaign` inside its existing trap).
     Args: `(fac, be, stg, t, ctrl)` with the caller's exact register types; returns void. Keep this name non-`build_*` so
     `inject._trap_src()` stays attributed to `bkcamp.build_bk_campaign` (command `dact.src` and trap diagnostics).
@@ -66,6 +155,8 @@ def _emit_npstage(cx, helpers, free, arg_types):
     fb.op('Bool', dst=rc, value=False)
     left = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=left, src=b.const('f64', 0))
+    wrc = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=wrc, src=b.const('f64', 0))
     na = fb.reg(cx.t('i32'))  # the member's army count for `nrel`, set on every path (`mlen` only after the null tests)
     fb.op('Mov', dst=na, src=b.const('i32', 0))
     fb.op('JNull', reg=stg, offset=u + 'e')
@@ -75,10 +166,12 @@ def _emit_npstage(cx, helpers, free, arg_types):
     fb.op('Mov', dst=na, src=mlen)
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     # shared war-readiness wait against the walk back; unknown / missing data: hold staged (short safety margin), never recall
+    ow = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=ow)
     fb.op('JNull', reg=be, offset=u + 'nl')
-    ow = b.call('ent.Entity.get_owner', be)
+    fb.op('Mov', dst=ow, src=b.call('ent.Entity.get_owner', be))
     fb.op('JNull', reg=ow, offset=u + 'nl')
-    emit_war_ready_eta(fb, b, cx, fac, ow, t, left, unknown_lbl=u + 'nl', forbidden_lbl=u + 'fr')
+    emit_war_ready_eta(fb, b, cx, fac, ow, t, left, dst_code=wrc, unknown_lbl=u + 'nl', forbidden_lbl=u + 'fr')
     fb.op('Bool', dst=rc, value=True)
     fb.op('JSLte', a=left, b=b.const('f64', BC_NP_BACK), offset=u + 'nl')
     fb.label(u + 'fr')
@@ -87,17 +180,31 @@ def _emit_npstage(cx, helpers, free, arg_types):
     fb.label(u + 'nl')
     fb.op('JFalse', cond=rel, offset=u + 'h')
     k2 = fb.reg(cx.t('i32'))
-    x2 = _army_loop(fb, b, my, mlen, k2, u + 'rl', u + 'e')
+    x2 = _army_loop(fb, b, my, mlen, k2, u + 'rl', u + 'ev')
     bks.march_release(fb, b, cx, helpers, x2, 'release', 'peace')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', bcmc, fb.dyn(x2)), offset=u + 'rl')
     b.call('haxe.ds.ObjectMap.remove', bcmc, fb.dyn(x2))
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset=u + 'rl')
+    fb.label(u + 'ev')
+    fb.op('JNotEq', a=wrc, b=b.const('f64', WR_CODE_UNITS), offset=u + 'e')
+    r74_fn = _emit_r74_evict(cx, helpers, [fb.regs[r_] for r_ in (fac, ow, stg, my, mlen)])
+    if new_ids is not None:
+        new_ids.add(r74_fn)
+    fb.op('CallN', dst=void, fun=r74_fn, args=[fac, ow, stg, my, mlen])
+    fb.op('JAlways', offset=u + 'e')
     fb.label(u + 'h')
     k = fb.reg(cx.t('i32'))
     ok = fb.reg(cx.t('bool'))
     far = fb.reg(cx.t('bool'))
     ocq, d = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    if 'eta' in helpers:
+        muv = fb.reg(cx.t('ent.Entity'))
+        muhq, muap = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        snj, muix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+        mns = fb.reg(cx.t('bool'))
+        add = cx.fn('logic.ai.AIOrders.addOrder')
+        at = [x_.value for x_ in cx.code.types[add.type.value].definition.args]
     x = _army_loop(fb, b, my, mlen, k, u + 'l', u + 'e')
     fb.op('Bool', dst=far, value=False)
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset=u + 'l')
@@ -117,8 +224,34 @@ def _emit_npstage(cx, helpers, free, arg_types):
     _claim_member(fb, b, cx, helpers, bcmc, x, t, u + 'l')
     fb.op('Incr', dst=n)
     fb.op('JFalse', cond=far, offset=u + 'l')
-    _throttle(fb, b, cx, 'bcnm', x, BC_MOVE_T, u + 'l')
-    _move_to(fb, b, cx, x, b.field(stg, 'posx'), b.field(stg, 'posy'), fac)
+    if 'eta' in helpers:
+        # Airfield shuttle staging (matching muster.py `mu_st`): preserve active Patrol(stg), step into nearest own
+        # Airfield circle when shuttle beats walking (e.g. Base #1 -> forward Base #2), and issue Patrol(stg) for shuttle lift
+        _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, ctrl, muv, muhq, muap, snj, muix,
+                        u + 'l', u + 'pat', u + 'rt', new_ids=new_ids)
+        fb.op('JAlways', offset=u + 'mv')
+        fb.label(u + 'pat')
+        fb.op('Bool', dst=mns, value=False)
+        _slot_test(fb, b, cx, b.field(x, 'posx'), b.field(x, 'posy'), stg, mns, b.field(ctrl, 'aiOrders'))
+        fb.op('JTrue', cond=mns, offset=u + 'mv')
+        parr = _new_array(fb, b, cx)
+        b.call('hl.types.ArrayObj.push', parr, fb.dyn(x))
+        pk = fb.reg(cx.t('logic.ai.AIOrderType'))
+        fb.op('MakeEnum', dst=pk, construct=PATROL, args=[stg])
+        pnul = []
+        for n_ in (6, 7, 8, 9, 10):
+            r_ = fb.reg(at[n_])
+            fb.op('Null', dst=r_)
+            pnul.append(r_)
+        pres = fb.reg(cx.t('logic.ai.AIOrder'))
+        fb.op('CallN', dst=pres, fun=helpers.get('addOrder', add.findex.value),
+              args=[b.field(ctrl, 'aiOrders'), pk, b.const('i32', 0), parr, stg, fb.string('Move')] + pnul)
+        fb.op('JAlways', offset=u + 'l')
+        fb.label(u + 'mv')
+        _move_to(fb, b, cx, x, b.field(stg, 'posx'), b.field(stg, 'posy'), fac)
+    else:
+        _throttle(fb, b, cx, 'bcnm', x, BC_MOVE_T, u + 'l')
+        _move_to(fb, b, cx, x, b.field(stg, 'posx'), b.field(stg, 'posy'), fac)
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'e')
     fb.op('JTrue', cond=rel, offset=u + 'r')
@@ -139,7 +272,7 @@ def _emit_npstage(cx, helpers, free, arg_types):
 def _emit_npstage_call(fb, cx, helpers, fac, be, stg, t, ctrl, free, new_ids=None, *, void=None):
     """Emit the peace-staging helper function, register it in `new_ids`, and emit the parent call inside
     `build_bk_campaign`'s trap. Non-`build_*` helper names preserve `bkcamp.build_bk_campaign` source attribution."""
-    npstage = _emit_npstage(cx, helpers, free, [fb.regs[r] for r in (fac, be, stg, t, ctrl)])
+    npstage = _emit_npstage(cx, helpers, free, [fb.regs[r] for r in (fac, be, stg, t, ctrl)], new_ids=new_ids)
     if new_ids is not None:
         new_ids.add(npstage)
     dst = fb.reg(cx.t('void')) if void is None else void

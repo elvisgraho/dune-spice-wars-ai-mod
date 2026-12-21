@@ -734,8 +734,18 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JAlways', offset='mm')
     fb.label('mme')
     fb.label('mmd')
-    # lost lately (rules/tasks.py siege memory, map `sxf` per faction: target -> when one of our captures there lost
-    # half its armies in Action): dropped for SX_MEM (Harkonnen re-ran Waldah / Admara 4 x each). Logs `sxblock`
+    h1gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
+    h1gn = fb.reg(cx.code.types[h1gdb.type.value].definition.args[2].value)
+    fb.op('Null', dst=h1gn)
+    h1hp = fb.reg(cx.t('i32'))
+    def _j_home1(ent, yes):
+        sk = _uid('h1s')
+        hz_ = b.call('ent.Entity.get_zone', ent)
+        fb.op('JNull', reg=hz_, offset=sk)
+        fb.op('Call3', dst=h1hp, fun=h1gdb.findex.value, arg0=hz_, arg1=1, arg2=h1gn)
+        fb.op('JEq', a=h1hp, b=b.const('i32', 1), offset=yes)
+        fb.label(sk)
+    # lost lately (rules/tasks.py siege memory, map `sxf` per faction): dropped for SX_MEM (SX_HOME_MEM on 1-hop MB ring). Logs `sxblock`
     sxm = _fac_map(fb, b, cx, 'sxf', 1)
     sxt = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=sxt, src=b.field(_state(fb, b, cx), 'time'))
@@ -751,6 +761,9 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('SafeCast', dst=sxq, src=sxv)
     fb.op('Sub', dst=sxq, a=sxt, b=sxq)
     fb.op('JSGt', a=sxq, b=b.const('f64', SX_MEM), offset='sx')
+    fb.op('JSLte', a=sxq, b=b.const('f64', SX_HOME_MEM), offset='sx_rm')
+    _j_home1(use, 'sx')
+    fb.label('sx_rm')
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(use))
     fb.op('Incr', dst=csx)
     _throttle(fb, b, cx, 'sxblock', use, 60, 'sx')
@@ -909,9 +922,6 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=rki, src=b.const('i32', 0))
     rke = fb.reg(cx.t('ent.Entity'))
     rkok, rkha = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    rkgd = cx.fn('ent.Zone.getDistanceToPlayerBase')
-    rkgn = fb.reg(cx.code.types[rkgd.type.value].definition.args[2].value)
-    fb.op('Null', dst=rkgn)
     b.loop_head('rkc')
     fb.op('JSGte', a=rki, b=n, offset='rkdone')
     fb.op('Mov', dst=rke, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, rki), 'ent.Entity'))
@@ -930,7 +940,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JTrue', cond=rkok, offset='rkc')
     fb.op('JAlways', offset='rka')
     fb.label('rkrm')
-    emit_base1_reach(fb, b, cx, 1, rke, rkha, rkgd, rkgn, 'rkc')  # 1-hop Main Base ring (incl. ImpBase #2) is reachable
+    emit_base1_reach(fb, b, cx, 1, rke, rkha, h1gdb, h1gn, 'rkc')  # 1-hop Main Base ring (incl. ImpBase #2) is reachable
     emit_drop_want(fb, b, cx, helpers, rke)  # a faction without the ability: a payable village behind supply wants a Supply Drop (annex/dropwant.py)
     emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw)  # neutral: the Peaceful Annexation first (annex/pannexreach.py)
     fb.op('JFalse', cond=rkg, offset='rkc')  # the focus stays a candidate: an army that comes within reach still annexes it
@@ -979,6 +989,7 @@ def build_scoring(cx, new_ids, helpers):
     tdk = fb.reg(cx.t('bool'))  # a DMZ village (its owner listed for the DMZ): kept, the DMZ step below decides
     fb.op('Call2', dst=tdk, fun=helpers['dmzv'], arg0=1, arg1=gst)
     fb.op('JTrue', cond=tdk, offset='tg')
+    _j_home1(gse, 'tg')  # enemy-held 1-hop village bordering any owned Main Base stays targetable
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(gse))
     fb.op('JAlways', offset='tg')
     fb.label('tgdone')
@@ -1022,9 +1033,6 @@ def build_scoring(cx, new_ids, helpers):
     # RENEG_ADD, the first strike target whenever the Dismantle gauge fires
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Dismantle'))), b=b.const('i32', 0),
           offset='rgdone')
-    rgd = cx.fn('ent.Zone.getDistanceToPlayerBase')
-    rgn = fb.reg(cx.code.types[rgd.type.value].definition.args[2].value)
-    fb.op('Null', dst=rgn)
     ri_, rh = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     rq, rse = fb.reg(cx.t('f64')), fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ri_, src=b.const('i32', 0))
@@ -1036,7 +1044,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=rse, src=rst)
     rz = b.call('ent.Entity.get_zone', rse)
     fb.op('JNull', reg=rz, offset='rgl')
-    fb.op('Call3', dst=rh, fun=rgd.findex.value, arg0=rz, arg1=1, arg2=rgn)
+    fb.op('Call3', dst=rh, fun=h1gdb.findex.value, arg0=rz, arg1=1, arg2=h1gn)
     fb.op('JSGt', a=rh, b=b.const('i32', RENEG_HOPS), offset='rgl')
     rv0 = b.call('haxe.ds.ObjectMap.get', res, fb.dyn(rse))
     fb.op('JNull', reg=rv0, offset='rgl')
@@ -1059,6 +1067,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='dmk')
     fb.op('Int', dst=dmode, ptr=cx.code.add_i32(3).value)
     fb.op('JEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Liberate'))), b=b.const('i32', 0), offset='dmk')
+    fb.op('Int', dst=dmode, ptr=cx.code.add_i32(0).value)
     fb.op('JAlways', offset='dmdone')
     fb.label('dmk')
     di = fb.reg(cx.t('i32'))
@@ -1079,6 +1088,7 @@ def build_scoring(cx, new_ids, helpers):
     # Authority to annex, Liberate blocked by a rally, to pillage a neutral village beyond it: "never burnt" makes
     # sense near our base, not there): farther than DMZ_HOME_R from our main base and its Annex cost above the
     # Authority we hold -> it stays a plain Pillage target (log `dmzp`)
+    _j_home1(dse, 'dm_rm')  # never pillage a DMZ village bordering Base #1 or #2
     dmb = b.call('ent.Faction.get_mainBase', 1)
     fb.op('JNull', reg=dmb, offset='dm_rm')
     dmbe = fb.reg(cx.t('ent.Entity'))
@@ -1197,6 +1207,17 @@ def build_scoring(cx, new_ids, helpers):
     fb.label('nstk')
     fb.op('SafeCast', dst=sc, src=v)
     fb.op('JSLte', a=sc, b=zero, offset='s')
+    # Enemy-held 1-hop village bordering any owned Main Base (Base #1/#2): top reclaim priority in Annex / Liberate
+    fb.op('JSLt', a=dmode, b=b.const('i32', 2), offset='nhr')
+    hro = b.call('ent.Entity.get_owner', se)
+    fb.op('JNull', reg=hro, offset='nhr')
+    fb.op('JEq', a=hro, b=1, offset='nhr')
+    _j_home1(se, 'hry')
+    fb.op('JAlways', offset='nhr')
+    fb.label('hry')
+    fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, HOME_RECLAIM_W))
+    b.call('haxe.ds.ObjectMap.set', res, fb.dyn(se), fb.dyn(sc))
+    fb.label('nhr')
     fb.op('Mov', dst=j, src=b.const('i32', 0))
     b.loop_head('m')
     fb.op('JSGte', a=j, b=mn, offset='s')

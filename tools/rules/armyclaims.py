@@ -51,6 +51,119 @@ EMERG_UNTIL = 'emu'  # army -> game time its emergency owner holds it until (the
 EMERG_BY = 'emb'     # army -> who holds it (EMERG_ROT / EMERG_OPZ)
 EMERG_ROT, EMERG_OPZ = 1, 2
 EMERG_P = 1000  # the priority an emergency hold reads as in `_claimed` (above every ask, P_MAINBASE 100 included)  # rules/rotate.py base-kill rotation, rules/opzone.py operation-zone exit
+SURPLUS_AU_EXEMPT = 180.0  # surplus Authority floor allowing neutral 1-hop / Spice Annex picks through P_RALLY in Phase 1/3
+
+
+def build_in_military_order(cx):
+    """aimod_in_mil_order(a: ent.Army) -> bool: True when army `a` is currently in a live MILITARY AIOrder of its owner.
+    Cached once per image (`cx.__dict__['_in_mil_order_fid']`) so `_rallying` adds only 1 bool register at call sites."""
+    fid = cx.__dict__.get('_in_mil_order_fid')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Army')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fac = b.call('ent.Entity.get_owner', 0)
+    ord_ = fb.reg(cx.t('logic.ai.AIOrder'))
+    _order_of(fb, b, cx, fac, 0, ord_, 'end')
+    ix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ix, value=b.field(ord_, 'type'))
+    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='end')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_in_mil_order_fid'] = fid
+    return fid
+
+
+def build_siege_rally_exempt(cx):
+    """aimod_siege_exempt(fac: ent.Faction, tgt: ent.Entity, kind: String) -> i32:
+    Whether a siege pick / fieldable forecast for `(fac, tgt, kind)` may bypass `P_RALLY` staging claims (never
+    `EMERG_P`, `march_member` / `P_RAZE`, `P_MAINBASE`, `P_CONTEST`, or `P_CAPTURE`):
+    - `2`: enemy-held 1-hop Main-Base-adjacent village (touching Base #1 or #2, at war, Annex/Liberate/null kind) ->
+           home-ring reclaim bypasses `P_RALLY` even with `CAPTURE_TARGET` set;
+    - `1`: neutral 1-hop Main-Base-adjacent OR discovered Spice village (Annex/null kind, affordable, not Phase 2 Go,
+           and Phase 0 / `nowar` / no campaign OR surplus Authority `>= SURPLUS_AU_EXEMPT`) -> bypasses plain `P_RALLY`
+           without `CAPTURE_TARGET`;
+    - `0`: no exemption. When `tgt` is null, reads `acbs[fac]` (annex/valuation's best Annex candidate)."""
+    fid = cx.__dict__.get('_siege_exempt_fid')
+    if fid is not None:
+        return fid
+    i32 = cx.t('i32')
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('String')], i32)
+    b = B(fb)
+    res = fb.reg(i32)
+    fb.op('Mov', dst=res, src=b.const('i32', 0))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset='end')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    te = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=te, src=1)
+    fb.op('JNotNull', reg=te, offset='has_t')
+    acv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acbs'), fb.dyn(0))
+    fb.op('JNull', reg=acv, offset='end')
+    fb.op('SafeCast', dst=te, src=acv)
+    fb.op('JNull', reg=te, offset='end')
+    fb.label('has_t')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', te), offset='end')
+    ts = b.as_a(fb.dyn(te), 'ent.Structure', 'end')
+    z = b.call('ent.Entity.get_zone', te)
+    fb.op('JNull', reg=z, offset='end')
+    gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
+    gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
+    fb.op('Null', dst=gnull)
+    hops = fb.reg(i32)
+    fb.op('Call3', dst=hops, fun=gdb.findex.value, arg0=z, arg1=0, arg2=gnull)
+    own = b.call('ent.Entity.get_owner', te)
+    fb.op('JNull', reg=own, offset='neut')
+    # Enemy-held 1-hop home-ring reclaim: Annex / Liberate / null kind, at war, touches any active owned Main Base
+    fb.op('JEq', a=own, b=0, offset='end')
+    fb.op('JNotEq', a=hops, b=one, offset='end')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, own), offset='end')
+    fb.op('JNull', reg=2, offset='ret2')
+    fb.op('JEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=zi, offset='ret2')
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Liberate'))), b=zi, offset='end')
+    fb.label('ret2')
+    fb.op('Mov', dst=res, src=b.const('i32', 2))
+    fb.op('JAlways', offset='end')
+    # Neutral 1-hop or discovered Spice village: Annex / null kind, affordable, not Phase 2 Go, Phase 0/nowar or surplus Au
+    fb.label('neut')
+    fb.op('JNull', reg=2, offset='nk_ok')
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=zi, offset='end')
+    fb.label('nk_ok')
+    fb.op('JEq', a=hops, b=one, offset='nt_qual')
+    fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', z, fb.dyn(0)), offset='end')
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', z), offset='end')
+    fb.label('nt_qual')
+    cost = _annex_cost(fb, b, cx, ts, 0)
+    fb.op('JSLte', a=cost, b=b.const('f64', 0), offset='end')
+    au = b.call('ent.Faction.getResource', 0, b.const('i32', RES_AUTHORITY))
+    fb.op('JSLt', a=au, b=cost, offset='end')
+    bkt = _bk_target(fb, b, cx, 0, 'ret1')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, bkt), offset='ret1')  # nowar: allow
+    cb = bks.camp_base(fb, b, cx, 0, bkt, 'ret1')
+    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
+    fb.op('JNull', reg=phv, offset='ret1')
+    ph = fb.reg(i32)
+    fb.op('SafeCast', dst=ph, src=phv)
+    fb.op('JEq', a=ph, b=zi, offset='ret1')  # Phase 0: allow
+    fb.op('JEq', a=ph, b=b.const('i32', 2), offset='end')  # Phase 2 active base assault: keep campaign armies
+    fb.op('JSLt', a=au, b=b.const('f64', SURPLUS_AU_EXEMPT), offset='end')  # Phase 1/3: require surplus Authority
+    fb.label('ret1')
+    fb.op('Mov', dst=res, src=one)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_siege_exempt_fid'] = fid
+    return fid
 
 
 def _emerg_set(fb, b, cx, army, owner, span):
@@ -90,10 +203,13 @@ def _emerg_held(fb, b, cx, army, ok, end, not_owner=None):
     fb.op('Bool', dst=ok, value=True)
 
 
-def _claimed(fb, b, cx, a, prio, t, held, free):
+def _claimed(fb, b, cx, a, prio, t, held, free, *, siege_exempt=None):
     """Jump to `held` if army a is held by an emergency owner (_emerg_held), is a protected marcher (bkstate `march_member`) and
     prio is under P_RAZE, holds a live claim above register prio at time t, or an equal one owned by a mission (map
-    bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`."""
+    bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`. When `siege_exempt` is provided (from `_pick_filter`
+    `tag='siege'`) or called from `fieldable.build_field` (`(Faction, Entity, f64, String)`), a live `P_RALLY` claim yields to
+    1-hop home-ring reclaims (`ex == 2`, even with `CAPTURE_TARGET`) and neutral 1-hop/Spice expansion (`ex == 1`, without
+    `CAPTURE_TARGET`)."""
     u = _uid('cl')
     cp, ct = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=cp, src=b.const('f64', EMERG_P))  # an emergency owner's hold outranks every claim and ask
@@ -119,6 +235,21 @@ def _claimed(fb, b, cx, a, prio, t, held, free):
     fb.op('SafeCast', dst=ct, src=tv)
     fb.op('Sub', dst=ct, a=t, b=ct)
     fb.op('JSGt', a=ct, b=b.const('f64', CLAIM_TTL), offset=free)
+    # Siege rally exemption (1-hop home-ring reclaim / neutral 1-hop or Spice expansion): only applies to P_RALLY claims
+    is_field = (siege_exempt is None and fb._nargs == 4
+                and fb.regs[:4] == [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('String')])
+    if siege_exempt is not None or is_field:
+        fb.op('JNotEq', a=cp, b=b.const('f64', P_RALLY), offset=u + 'nex')
+        if siege_exempt is not None:
+            ex = siege_exempt
+        else:
+            ex = fb.reg(cx.t('i32'))
+            fb.op('Call3', dst=ex, fun=build_siege_rally_exempt(cx), arg0=0, arg1=1, arg2=3)
+        fb.op('JSLte', a=ex, b=b.const('i32', 0), offset=u + 'nex')
+        fb.op('JEq', a=ex, b=b.const('i32', 2), offset=free)
+        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a)),
+              offset=free)
+        fb.label(u + 'nex')
     fb.op('JSGt', a=cp, b=prio, offset=held)
     fb.op('JNotEq', a=cp, b=prio, offset=free)
     owner = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a))
@@ -172,6 +303,9 @@ def _rallying(fb, b, cx, a, t, yes, no):
     fb.op('Sub', dst=ct, a=t, b=ct)
     fb.op('JSGt', a=ct, b=b.const('f64', CLAIM_TTL), offset=no)
     fb.op('JNotEq', a=cp, b=b.const('f64', P_RALLY), offset=no)
+    im = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=im, fun=build_in_military_order(cx), arg0=a)
+    fb.op('JTrue', cond=im, offset=no)  # an army already picked into a live MILITARY order is not rallying
     # a marcher's claim is the assault's, never a rally walk (its first pass is claimed at P_RALLY before the send is accepted)
     bks.march_member(fb, b, cx, a, no, yes)
 
@@ -204,13 +338,42 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
     u = _uid('pf')
     t = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    sex = None
+    if tag == 'siege':
+        # Compute 1-hop home-ring / Spice siege rally exemption once per getUnits call (Annex qprio=3 -> 1/2,
+        # Liberate/Pillage qprio=1 -> 2 only when acbs is an enemy-held 1-hop village; Raze qprio=4 -> 0).
+        sex = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=sex, src=b.const('i32', 0))
+        qfac = b.field(b.field(0, 'controller'), 'owner')
+        fb.op('JNull', reg=qfac, offset=u + 'sx')
+        qpr = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=qpr, src=b.const('i32', 0))
+        qpv, _ = _vfield(fb, b, 1, 'priority')
+        if fb.regs[qpv] == cx.t('i32'):
+            fb.op('Mov', dst=qpr, src=qpv)
+        else:
+            fb.op('JNull', reg=qpv, offset=u + 'qp')
+            fb.op('SafeCast', dst=qpr, src=fb.dyn(qpv))
+            fb.label(u + 'qp')
+        qne = fb.reg(cx.t('ent.Entity'))
+        fb.op('Null', dst=qne)
+        qk = fb.reg(cx.t('String'))
+        fb.op('JNotEq', a=qpr, b=b.const('i32', 3), offset=u + 'q1')
+        fb.op('Mov', dst=qk, src=fb.string('Annex'))
+        fb.op('Call3', dst=sex, fun=build_siege_rally_exempt(cx), arg0=qfac, arg1=qne, arg2=qk)
+        fb.op('JAlways', offset=u + 'sx')
+        fb.label(u + 'q1')
+        fb.op('JNotEq', a=qpr, b=b.const('i32', 1), offset=u + 'sx')
+        fb.op('Mov', dst=qk, src=fb.string('Liberate'))
+        fb.op('Call3', dst=sex, fun=build_siege_rally_exempt(cx), arg0=qfac, arg1=qne, arg2=qk)
+        fb.label(u + 'sx')
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.field(res, 'length'))
     b.loop_head(u)
     fb.op('JSLte', a=i, b=b.const('i32', 0), offset=keep_lbl)
     fb.op('Sub', dst=i, a=i, b=b.const('i32', 1))
     a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', u)
-    cp = _claimed(fb, b, cx, a, ask, t, u + 'h', u)
+    cp = _claimed(fb, b, cx, a, ask, t, u + 'h', u, siege_exempt=sex)
     fb.label(u + 'h')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
     _throttle(fb, b, cx, 'claimx', a, 30, u)

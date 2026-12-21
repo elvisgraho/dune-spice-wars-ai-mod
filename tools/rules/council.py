@@ -50,7 +50,7 @@ from rules.councilprop import emit_prop_ballot, emit_terr_ballot, emit_lost_then
 from rules.councilpay import emit_pay_before, emit_pay_after, emit_inf_cap
 from rules.councilpledge import emit_pledge_apply, emit_pledge_filter, emit_pledge_cap_enforce, emit_pledge_commit, emit_pledge_close
 from rules.vgate import vanilla_gate
-from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, emit_skip_own_charter, LM
+from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, emit_skip_own_charter, _clamp_sub, emit_post_vote_jump, emit_choam_neg_contest, LM
 
 CLOSE = 'logic.state.LandsraadManager.closeVotes'
 PLACE = 'logic.ai.Politics.placeVotes'
@@ -940,6 +940,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=want, src=w2)
     fb.label('cvs_end')
     fb.op('JNotEq', a=isd, b=zi, offset='cvs_set')  # deny replaces vanilla's ballot on the resolution, even by fewer votes
+    fb.op('JEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('dilute'))), b=zi, offset='cvs_set')
     fb.op('JSLte', a=want, b=cur, offset='cv_cap')
     fb.label('cvs_set')
     exr = fb.reg(i32)
@@ -974,7 +975,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.label('cvs_rf')
     inf_reserve(fb, b, cx, fac, sfl)
     fb.label('cvs_ra')
-    fb.op('Sub', dst=sfa, a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)), b=sfl)
+    _clamp_sub(fb, b, sfa, b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)), sfl)
     emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, True, sfa, shd)
     now = b.call(CR + 'getPlayerVotes', tr, fac)
     pi = b.call(LM + 'getFactionPlacedInfluence', lm, fac, _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2))
@@ -1017,7 +1018,7 @@ def build_council_vote(cx, helpers, new_ids):
              ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('nd', ndn), ('va', van), ('pl', pl), ('inf', inf0),
              ('inf2', pi), ('obj', obj), ('res', ok), ('ch', chs), ('sk', sk), ('ag', shr), ('fl', fls), ('cgs', scb), ('cgr', scr), ('ab', abn), ('ak', abk), ('df', dfn),
              ('vd', bks.plan_did(fb, b, cx, fac))])
-    fb.op('JAlways', offset='cv_cap')
+    emit_post_vote_jump(fb, b, cng, want, obj, 'cv_cap', 'cv_trim')
     # Diplomatic Congresses with no candidate at all outside the leader (the member pick found none): our ballot on it is
     # removed, the paid and the free votes alike (vanilla's own ballot, placed before this wrapper, may have backed the leader)
     fb.label('cv_abs')
@@ -1071,8 +1072,8 @@ def build_council_vote(cx, helpers, new_ids):
     fb.label('cv_tl')
     fb.op('JSLte', a=rv, b=zf, offset='cv_cap')
     stock = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))
-    fb.op('Sub', dst=allow, a=stock, b=rv)
-    fb.op('Sub', dst=oallow, a=stock, b=ocost)
+    _clamp_sub(fb, b, allow, stock, rv)
+    _clamp_sub(fb, b, oallow, stock, ocost)
     fb.op('Sub', dst=wsh, a=wcost, b=stock)
     fb.op('JSGte', a=wsh, b=zf, offset='cv_ws')
     fb.op('Mov', dst=wsh, src=zf)
@@ -1156,6 +1157,7 @@ def build_council_vote(cx, helpers, new_ids):
              ('inf', stock), ('inf2', pi0), ('obj', obj), ('res', one)])
     emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_cap')
     fb.label('cv_cap')
+    emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
     emit_sale_incentive_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
     emit_base_regen_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
     emit_pledge_cap_enforce(fb, b, cx, helpers, fac, lm, arr, np_)

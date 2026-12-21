@@ -52,7 +52,7 @@ when the besieger's armies are gone) and V's clock restarts while a partner or w
 Log `bcamp` act `vstrike` (f, vd, tf, tgt V, hw its Hegemony weight), `vswait`, and `vsrel` (bounded-wait release), once per VS_LOG_T s per faction;
 the capture logs the usual `footx` / `footcap` (with `tu` the turret cover and `jc` the partners' credit) / `footgo` / `footann` rows."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _bk_target
+from rules.armyclaims import _bk_target, build_siege_rally_exempt
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
@@ -1105,6 +1105,13 @@ def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk):
     ra = _age(fb, b, cx, _global_map(fb, b, cx, bks.REACH_T), fac, t, skip)
     fb.op('JSGt', a=ra, b=b.const('f64', bks.REACH_FRESH), offset=skip)
     fb.op('JSGte', a=rq, b=b.const('f64', 1), offset=skip)
+    # Home-ring reclaim outranks a level-2 village strike: don't divert Phase-0 armies cross-map when an enemy holds a 1-hop ring village
+    hre, hrk = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('String'))
+    fb.op('Null', dst=hre)
+    fb.op('Null', dst=hrk)
+    hrx = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=hrx, fun=build_siege_rally_exempt(cx), arg0=fac, arg1=hre, arg2=hrk)
+    fb.op('JEq', a=hrx, b=b.const('i32', 2), offset=skip)
     fb.op('Bool', dst=vs2, value=True)
     fb.op('JAlways', offset='vsx_s')
     fb.label(skip)
@@ -1221,6 +1228,13 @@ def vs_p0_yield(fb, b, cx, fac, ld, ph, ffv, t, zero, tmp, p0yld, urg_eta, solo_
     fb.op('JSGt', a=ra, b=b.const('f64', bks.REACH_FRESH), offset=u + 'a')
     fb.op('JSLt', a=rq, b=b.const('f64', 1), offset=u + 'y')
     fb.label(u + 'a')
+    # Also yield P_RALLY in Phase 0 when our best Annex target (`acbs`) is a 1-hop home-ring reclaim or affordable 1-hop/Spice village
+    y_e, y_k = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('String'))
+    fb.op('Null', dst=y_e)
+    fb.op('Null', dst=y_k)
+    y_ex = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=y_ex, fun=build_siege_rally_exempt(cx), arg0=fac, arg1=y_e, arg2=y_k)
+    fb.op('JSGt', a=y_ex, b=b.const('i32', 0), offset=u + 'y')
     p0s = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=p0s, offset=u + 'd')
     fb.op('JSGte', a=b.field(p0s, 'length'), b=b.const('i32', ann_s), offset=u + 'd')

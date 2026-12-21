@@ -775,22 +775,59 @@ def build_bkill_propose(cx, helpers):
     fb.op('JEq', a=cur, b=fac, offset='end')
     atw = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=atw, src=b.call('logic.state.State.areAtWar', st, fac, cur))
-    # coalition truce (user: partner up means truce, broken when the plan turns on them: the war proposal below
-    # declares war on a new leader): every other alive faction at war with us that isn't the leader and is publicly at
-    # war with it too (or human)
+    # Leader war (`PK_BKWAR` on `cur` and second racer `vtg2`) takes strict priority over third-party coalition truces:
+    # never suppress `PK_BKWAR` on a pending truce quote `tq`, and never inflate `WAR_RESERVE` with `tq` (Match #30: a
+    # 150-Inf Harkonnen truce quote suppressed `PK_BKWAR` on 28%->34% CHOAM leader Atreides for 736s and froze councils).
+    # `WAR_RESERVE` holds ONLY the live `_war_cost(fac, cur)` when not yet at war with `cur` and `checkDeclareWar`
+    # returns Success or MissingResources.
+    r2 = _bk_target2(fb, b, cx, fac, 'warb')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, r2), offset='warb')
+    propose(fb, b, cx, fac, r2, PK_BKWAR, t)
+    fb.label('warb')
+    wq = fb.reg(cx.t('f64'))
+    wq_ok = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=wq, src=b.const('f64', 0))
+    fb.op('Bool', dst=wq_ok, value=True)
+    fb.op('JTrue', cond=atw, offset='truce')
+    fb.op('Mov', dst=wq, src=_war_cost(fb, b, cx, fac, cur, valid=wq_ok))
+    rnames = _reasons(cx)
+    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', b.field(st, 'diplomacy'), fac, cur)
+    ckn = _uid('ckn')
+    fb.op('JNull', reg=ck, offset=ckn)
+    cki = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=cki, value=ck)
+    nwr = _uid('nwr')
+    fb.op('JFalse', cond=wq_ok, offset=ckn)
+    fb.op('JSLte', a=wq, b=b.const('f64', 0), offset=ckn)
+    fb.op('JEq', a=cki, b=b.const('i32', rnames.index('Success')), offset=nwr)
+    fb.op('JNotEq', a=cki, b=b.const('i32', rnames.index('MissingResources')), offset=ckn)
+    fb.label(nwr)
+    b.call('haxe.ds.ObjectMap.set', wrm, fb.dyn(fac), fb.dyn(wq))
+    fb.label(ckn)
+    propose(fb, b, cx, fac, cur, PK_BKWAR, t)
+    # Coalition truce (user: partner up means truce, broken when the plan turns on them): every other alive faction at
+    # war with us that is not `cur` / `V_TGT2` / `bkl` / `bkcand` / a close win contender, is publicly at war with `cur`
+    # too (or human, or a non-threat side war at lvl >= 2), has none of our living combat armies inside its territory,
+    # and never spends Influence below live `_war_cost(fac, cur)` while at peace with `cur`.
     fb.label('truce')
-    tq, pq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the cheapest coalition truce this pass would offer (0: none)
-    fb.op('Mov', dst=tq, src=b.const('f64', 0))
     # Voluntary proactive pick: no forced coalition truces with third parties (EARLY-PRESSURE Stage 3A).
     bks.plan_voluntary(fb, b, cx, fac, 'bk_rtr')
-    fb.op('JAlways', offset='war2')
+    fb.op('JAlways', offset='end')
     fb.label('bk_rtr')
+    rem_inf, pq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rem_inf, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
+    fb.op('JTrue', cond=atw, offset='tr_bud')
+    fb.op('JFalse', cond=wq_ok, offset='tr_bud')
+    fb.op('Sub', dst=rem_inf, a=rem_inf, b=wq)
+    fb.label('tr_bud')
     xd, cd_, cclose = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # x's real finish, leader's, leader + close margin
-    coal = fb.reg(cx.t('bool'))  # True: coalition partner (or human); False: lvl>=2 side-war truce (never holds tq)
-    fb.op('Bool', dst=coal, value=True)
     fb.op('Mov', dst=cd_, src=b.const('f64', ETA_MAX))
     rc2 = fb.reg(cx.t('ent.Faction'))  # our second racer (null: none), no truce partner
     fb.op('Mov', dst=rc2, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT2), fb.dyn(fac)), 'ent.Faction'))
+    bkl_f = fb.reg(cx.t('ent.Faction'))  # State consensus leader (null: none), never a truce partner
+    fb.op('Mov', dst=bkl_f, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction'))
+    bkc_f = fb.reg(cx.t('ent.Faction'))  # State pending leader candidate (null: none), never a truce partner
+    fb.op('Mov', dst=bkc_f, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkcand'), fb.dyn(st)), 'ent.Faction'))
     cdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(cur))
     fb.op('JNull', reg=cdv, offset='tr_l')
     fb.op('SafeCast', dst=cd_, src=cdv)
@@ -799,13 +836,15 @@ def build_bkill_propose(cx, helpers):
     ti = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ti, src=b.const('i32', 0))
     b.loop_head('tr')
-    fb.op('JSGte', a=ti, b=b.field(facs, 'length'), offset='war2')
+    fb.op('JSGte', a=ti, b=b.field(facs, 'length'), offset='end')
     fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, ti), 'ent.Faction'))
     fb.op('Incr', dst=ti)
     fb.op('JNull', reg=x, offset='tr')
     fb.op('JEq', a=x, b=fac, offset='tr')
     fb.op('JEq', a=x, b=cur, offset='tr')
-    fb.op('JEq', a=x, b=rc2, offset='tr')  # the second racer is a war target too (below), never a truce partner
+    fb.op('JEq', a=x, b=rc2, offset='tr')  # the second racer is a war target too, never a truce partner
+    fb.op('JEq', a=x, b=bkl_f, offset='tr')
+    fb.op('JEq', a=x, b=bkc_f, offset='tr')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='tr')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='tr')
     # never a truce with a hegemony contender of the leader (late, within the leader's own band: bkstate `heg_contender`): the other
@@ -823,21 +862,23 @@ def build_bkill_propose(cx, helpers):
     fb.op('JSGt', a=xd, b=cclose, offset='tr_ok')
     fb.op('JAlways', offset='tr')
     fb.label('tr_ok')
-    fb.op('Bool', dst=coal, value=True)
     fb.op('JFalse', cond=b.call('ent.Faction.get_isAIPlayer', x), offset='tr_go')  # a human decides itself
     # a public fact, never another AI's plan level (`bkv`, its private decision): `x` is publicly at war with the leader
     # we name too (a shared enemy now), the same reading as the stance (rules/pairs.py `aimod_pstance`)
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, x, cur), offset='tr_go')
     # Active base-kill campaign (lvl >= 2): end non-threat side wars immediately instead of fighting a two-front war
-    # while waiting for `x` (e.g. a vanilla AI) to declare war on `cur`. Do not hold `tq` on a non-coalition side war
-    # (`coal = False`), or a refusal by `x` would block `PK_BKWAR` on `cur` when `atw == False`.
+    # while waiting for `x` (e.g. a vanilla AI) to declare war on `cur`.
     fb.op('JSLt', a=lvl, b=b.const('i32', 2), offset='tr')
-    fb.op('Bool', dst=coal, value=False)
     fb.label('tr_go')
     # Never propose a coalition truce to a faction whose Main Base we are actively striking (STRIKE != null with
-    # PHASE == 2 or CAMP_BASE[fac] == xbe) or physically sieging (>= TRUCE_SIEGE_N combat armies within TRUCE_SIEGE_R).
-    xbe = bks.camp_base(fb, b, cx, fac, x, 'tr_pr')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', xbe), offset='tr_pr')
+    # PHASE == 2 or CAMP_BASE[fac] == xbe), physically sieging (>= TRUCE_SIEGE_N combat armies within TRUCE_SIEGE_R),
+    # or while ANY of our own living non-harvester armies stands inside `x`'s territory (FoW-safe: reads only our own
+    # armies' zone owner; prevents instant self-broken truces and 150-Inf quote spikes like Match #30 g3390).
+    xbe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=xbe)
+    xbe_r = bks.camp_base(fb, b, cx, fac, x, 'tr_nr')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', xbe_r), offset='tr_nr')
+    fb.op('Mov', dst=xbe, src=xbe_r)
     xsk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(xbe))
     fb.op('JNull', reg=xsk, offset='tr_nr')
     xcb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAMP_BASE), fb.dyn(fac))
@@ -857,56 +898,28 @@ def build_bkill_propose(cx, helpers):
     nae = fb.reg(cx.t('ent.Entity'))
     na = _army_loop(fb, b, narr, nlen, ni, 'tr_al', 'tr_pr', transported=False)
     fb.op('JNotNull', reg=b.field(na, 'harvestComponent'), offset='tr_al')
+    nz = b.call('ent.Entity.get_zone', na)
+    fb.op('JNull', reg=nz, offset='tr_nd')
+    fb.op('JEq', a=b.field(nz, 'owner'), b=x, offset='tr')
+    fb.label('tr_nd')
+    fb.op('JNull', reg=xbe, offset='tr_al')
     fb.op('Mov', dst=nae, src=na)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', nae, xbe), b=b.const('f64', TRUCE_SIEGE_R), offset='tr_al')
     fb.op('Incr', dst=ncnt)
     fb.op('JSGte', a=ncnt, b=b.const('i32', TRUCE_SIEGE_N), offset='tr')
     fb.op('JAlways', offset='tr_al')
     fb.label('tr_pr')
-    propose(fb, b, cx, fac, x, PK_TRUCE, t)
-    fb.op('JFalse', cond=coal, offset='tr')
+    # When at peace with `cur`, a coalition truce must never spend Influence below live `_war_cost(fac, cur)` (tracked
+    # across multiple partners in `rem_inf` so even two truces in one pass cannot drain below `wq`).
+    fb.op('JTrue', cond=atw, offset='tr_send')
     fb.op('Mov', dst=pq, src=_pact_quote(fb, b, cx, None, fac, x, False))
-    fb.op('JSLte', a=pq, b=b.const('f64', 0), offset='tr')
-    fb.op('JSLte', a=tq, b=b.const('f64', 0), offset='tr_m')
-    fb.op('JSGte', a=pq, b=tq, offset='tr')
-    fb.label('tr_m')
-    fb.op('Mov', dst=tq, src=pq)
+    fb.op('JSLte', a=pq, b=b.const('f64', 0), offset='tr_send')  # free pact (0 Inf) never drains war funds
+    fb.op('JFalse', cond=wq_ok, offset='tr')  # unreadable war quote on `cur`: do not spend Influence on a truce
+    fb.op('JSGt', a=pq, b=rem_inf, offset='tr')
+    fb.op('Sub', dst=rem_inf, a=rem_inf, b=pq)
+    fb.label('tr_send')
+    propose(fb, b, cx, fac, x, PK_TRUCE, t)
     fb.op('JAlways', offset='tr')
-    # the war on the leader comes after the coalition's truces (a faction at war with a member fights the coalition it
-    # needs; Smugglers 112940 g5270-6870: at war with Harkonnen and Fremen, 35 -> 0 Influence against a 50 war quote, truces
-    # waiting on the Influence the war chest was keeping for the leader). While a truce is pending the chest is that truce's
-    # price (the cheapest) and no war on the leader is proposed; with none pending, the chest is the war quote, only for a
-    # war the engine accepts or lacks only the Influence for (checkDeclareWar Success / MissingResources). Any other
-    # refusal (grace, units in their land, ally, liege) holds no Influence: pdec's wake record waits it out.
-    # the SECOND racer (map `vtg2`, rules/victory.py; docs/AI-POLICY.md "Two racers"): the other half of the race to 30k is at war with us too
-    # while our level is >= 1, not only the leader we target (killplan 20261218-153731: Harkonnen and Smugglers fought Fremen, the ETA
-    # leader, and kept treaties with Atreides until g6500, 250 g before its Hegemony win at 29829). Its war is proposed whatever the truces
-    # wait on (a faction at war with a racer is no coalition's burden: the stance below makes it a leader for the dispatcher and the peace gate)
-    fb.label('war2')
-    r2 = _bk_target2(fb, b, cx, fac, 'warb')
-    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, r2), offset='warb')
-    propose(fb, b, cx, fac, r2, PK_BKWAR, t)
-    fb.label('warb')
-    fb.op('JTrue', cond=atw, offset='end')
-    fb.op('JSLte', a=tq, b=b.const('f64', 0), offset='wr_w')
-    b.call('haxe.ds.ObjectMap.set', wrm, fb.dyn(fac), fb.dyn(tq))
-    fb.op('JAlways', offset='end')
-    fb.label('wr_w')
-    rnames = _reasons(cx)
-    ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', b.field(st, 'diplomacy'), fac, cur)
-    ckn = _uid('ckn')
-    fb.op('JNull', reg=ck, offset=ckn)
-    cki = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=cki, value=ck)
-    nwr = _uid('nwr')
-    wq = _war_cost(fb, b, cx, fac, cur)
-    fb.op('JSLte', a=wq, b=b.const('f64', 0), offset=ckn)
-    fb.op('JEq', a=cki, b=b.const('i32', rnames.index('Success')), offset=nwr)
-    fb.op('JNotEq', a=cki, b=b.const('i32', rnames.index('MissingResources')), offset=ckn)
-    fb.label(nwr)
-    b.call('haxe.ds.ObjectMap.set', wrm, fb.dyn(fac), fb.dyn(wq))
-    fb.label(ckn)
-    propose(fb, b, cx, fac, cur, PK_BKWAR, t)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

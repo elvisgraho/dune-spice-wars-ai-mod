@@ -6,10 +6,32 @@ from rules import bkstate as bks
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress  # noqa: F401
 from rules.wrappers import _nul
 from rules.councilsteer import emit_watch, emit_outbid, CN_TIE_VOTES
-from rules.councilinv import emit_surplus_invest, emit_skip_own_charter  # noqa: F401
+from rules.councilinv import emit_surplus_invest, emit_skip_own_charter, emit_choam_neg_contest  # noqa: F401
 from rules.vgate import vanilla_gate
 
 LM = 'logic.state.LandsraadManager.'
+CN_DIL_RIVAL = 0.18  # rival CHOAM share ratio (>= 18%) that triggers proactive `dilute` when we are not leading CHOAM
+
+
+def _clamp_sub(fb, b, dst, a, sub_b):
+    """f64 `dst` = max(0.0, `a` - `sub_b`). Prevents negative Influence allowances from zeroing free standing votes."""
+    zf = b.const('f64', 0)
+    ok = _uid('csb')
+    fb.op('Sub', dst=dst, a=a, b=sub_b)
+    fb.op('JSGte', a=dst, b=zf, offset=ok)
+    fb.op('Mov', dst=dst, src=zf)
+    fb.label(ok)
+
+
+def emit_post_vote_jump(fb, b, cng, want, obj, cap_lbl, trim_lbl):
+    """Exit `cv_go`: a real objective ballot (`cng == 0` or `want > 0`) goes to `cap_lbl`; a no-op `cng` pass (`want <= 0`,
+    e.g. DiplomaticCongresses already decided) restores `obj = 'none'` and falls through to `trim_lbl` so `cut`/`topup`/`lead`
+    still run for the last voter."""
+    zi = b.const('i32', 0)
+    fb.op('JEq', a=cng, b=zi, offset=cap_lbl)
+    fb.op('JSGt', a=want, b=zi, offset=cap_lbl)
+    fb.op('Mov', dst=obj, src=fb.string('none'))
+    fb.op('JAlways', offset=trim_lbl)
 
 
 def inf_reserve(fb, b, cx, fac, dst, objective=True):
@@ -172,28 +194,42 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('Mov', dst=sc2, src=zi)
     fb.op('Mov', dst=obj, src=fb.string('none'))
     fb.op('Mov', dst=rs, src=fb.string('none'))
+    fb.op('Mov', dst=xr, src=fb.string('none'))
     fb.op('Mov', dst=rsv, src=zero)
     fb.op('JNull', reg=b.field(x, 'aiController'), offset=off)  # a human / a VANILLA_FACTIONS faction: nothing at all
     vanilla_gate(fb, b, x, off)
-    _drop_hopeless(fb, b, cx, x, hold, el, lm, facs, nf, clear)
-    _mstr(fb, b, vobj, x, rs, clear)
-    _mstr(fb, b, bkrt, x, xr, clear)
-    _ne(fb, b, rs, 'deny', own)
+    chk_dil, chk_id, id_go = _uid('cnodp'), _uid('cnoid'), _uid('cnoig')
+    _drop_hopeless(fb, b, cx, x, hold, el, lm, facs, nf, chk_dil)
+    _mstr(fb, b, vobj, x, rs, chk_dil)
+    _mstr(fb, b, bkrt, x, xr, chk_dil)
+    lrt = fb.reg(string)
+    _ne(fb, b, rs, 'deny', chk_id)
     # deny: the leader the response is about must itself be on the Governor route, and not us
     tv = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(x))
-    fb.op('JNull', reg=tv, offset=clear)
+    fb.op('JNull', reg=tv, offset=chk_dil)
     tg = b.cast(tv, 'ent.Faction')
-    fb.op('JEq', a=tg, b=x, offset=clear)
+    fb.op('JEq', a=tg, b=x, offset=chk_dil)
     fb.op('Mov', dst=tgf, src=tg)
-    lrt = fb.reg(string)
-    _mstr(fb, b, bkrt, tg, lrt, clear)
+    _mstr(fb, b, bkrt, tg, lrt, chk_dil)
     _ne(fb, b, lrt, 'gov', 'cnodc')
     fb.op('Mov', dst=obj, src=fb.string('deny'))
     fb.op('JAlways', offset=setd)
+    # intervene / disrupt against a CHOAM-route leader also takes `dilute` (Match #30 g4201: Corrino in `intervene`
+    # against 35.8% CHOAM Atreides missed `dilute` because only `deny` entered this path)
+    fb.label(chk_id)
+    fb.op('JEq', a=b.call('String.__compare', rs, fb.dyn(fb.string('intervene'))), b=zi, offset=id_go)
+    _ne(fb, b, rs, 'disrupt', own)
+    fb.label(id_go)
+    tv2 = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(x))
+    fb.op('JNull', reg=tv2, offset=chk_dil)
+    tg2 = b.cast(tv2, 'ent.Faction')
+    fb.op('JEq', a=tg2, b=x, offset=chk_dil)
+    fb.op('Mov', dst=tgf, src=tg2)
+    _mstr(fb, b, bkrt, tg2, lrt, chk_dil)
     # a CHOAM leader: the CHOAMDilution resolution takes 20% of every player's own shares (REVERSING "CHOAM market"), so
     # only a faction with a small stake that is not on the CHOAM route itself votes it (objective `dilute`)
     fb.label('cnodc')
-    _ne(fb, b, lrt, 'choam', clear)
+    _ne(fb, b, lrt, 'choam', chk_dil)
     _ne(fb, b, xr, 'choam', 'cnodk')
     fb.op('JAlways', offset=clear)
     fb.label('cnodk')
@@ -206,17 +242,54 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('Mov', dst=obj, src=fb.string('dilute'))
     fb.op('JAlways', offset=setd)
     fb.label(own)
-    _ne(fb, b, xr, 'gov', clear)
+    _ne(fb, b, xr, 'gov', chk_dil)
     for lit in ('lead', 'none'):  # `none`: no leader yet, the faction's own best route is the Governor (its own opportunity)
         fb.op('JEq', a=b.call('String.__compare', rs, fb.dyn(fb.string(lit))), b=zi, offset=okr)
-    _ne(fb, b, rs, 'accelerate', clear)
+    _ne(fb, b, rs, 'accelerate', chk_dil)
     fb.label(okr)
     fb.op('JSLt', a=hold, b=one, offset=pch)
     fb.op('Mov', dst=obj, src=fb.string('hold'))
     fb.op('JAlways', offset=setd)
     fb.label(pch)
-    fb.op('JSLt', a=el, b=one, offset=clear)
+    fb.op('JSLt', a=el, b=one, offset=chk_dil)
     fb.op('Mov', dst=obj, src=fb.string('pursue'))
+    fb.op('JAlways', offset=setd)
+    # proactive CHOAM dilution: when no Governor/leader-CHOAM objective fired, any living rival holding >= CN_DIL_RIVAL
+    # (18%) CHOAM shares and strictly more than ours triggers `dilute` (unless we are on CHOAM route or >= CN_DIL_OWN)
+    fb.label(chk_dil)
+    fb.op('Null', dst=tgf)
+    _ne(fb, b, xr, 'choam', 'cnodx')
+    fb.op('JAlways', offset=clear)
+    fb.label('cnodx')
+    dst2 = _state(fb, b, cx)
+    fb.op('JNull', reg=dst2, offset=clear)
+    dmk2 = b.field(dst2, 'choamMarket')
+    fb.op('JNull', reg=dmk2, offset=clear)
+    osh, rsh, bsh = (fb.reg(f64) for _ in range(3))
+    fb.op('Mov', dst=osh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', dmk2, x))
+    fb.op('JSGte', a=osh, b=_ratio(fb, b, CN_DIL_OWN), offset=clear)
+    fb.op('Mov', dst=bsh, src=zero)
+    di = fb.reg(i32)
+    dy = fb.reg(cx.t('ent.Faction'))
+    dlp, ddn = _uid('cndl'), _uid('cndd')
+    fb.op('Mov', dst=di, src=zi)
+    b.loop_head(dlp)
+    fb.op('JSGte', a=di, b=nf, offset=ddn)
+    fb.op('Mov', dst=dy, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, di), 'ent.Faction'))
+    fb.op('Incr', dst=di)
+    fb.op('JNull', reg=dy, offset=dlp)
+    fb.op('JEq', a=dy, b=x, offset=dlp)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', dy), offset=dlp)
+    fb.op('Mov', dst=rsh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', dmk2, dy))
+    fb.op('JSLte', a=rsh, b=bsh, offset=dlp)
+    fb.op('Mov', dst=bsh, src=rsh)
+    fb.op('Mov', dst=tgf, src=dy)
+    fb.op('JAlways', offset=dlp)
+    fb.label(ddn)
+    fb.op('JNull', reg=tgf, offset=clear)
+    fb.op('JSLt', a=bsh, b=_ratio(fb, b, CN_DIL_RIVAL), offset=clear)
+    fb.op('JSLte', a=bsh, b=osh, offset=clear)
+    fb.op('Mov', dst=obj, src=fb.string('dilute'))
     fb.label(setd)
     # ---- the reserve: the usable votes of the side we must beat, less our own vote income, plus the clicks the charter needs
     opp, ut = fb.reg(f64), fb.reg(f64)

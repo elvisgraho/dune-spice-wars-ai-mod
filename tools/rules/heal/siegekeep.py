@@ -36,8 +36,8 @@ def _rt_sinc(rc):
     sse = fb.reg(cx.t('ent.Entity'))
     sT = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=sT, src=b.const('f64', SIEGE_INC_T))
-    sdef = fb.reg(cx.t('bool'))  # attack False: a keep judgement leaves no launch record (forecast.py `sfo` ...)
-    fb.op('Bool', dst=sdef, value=False)
+    sdef = fb.reg(cx.t('bool'))  # attack True: forecast uses dthreat (rival_local=True) so third-party rivals don't count as owner's defenders
+    fb.op('Bool', dst=sdef, value=True)
     sadd, si2, si3 = (fb.reg(cx.t('i32')) for _ in range(3))
     srad, sf_age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     sae = fb.reg(cx.t('ent.Entity'))
@@ -89,6 +89,28 @@ def _rt_sinc(rc):
     fb.op('Mov', dst=sT, src=b.const('f64', SIEGE_INC_T))
     fb.op('JNotNull', reg=sow, offset='sin_nt')
     fb.op('Mov', dst=sT, src=b.const('f64', HORIZON))
+    # Neutral village (`sow == null`) with raw >= 1.0: only run `sinc` when a visible hostile combat army
+    # (at-war owner or neutral raider targeting us) is within SINC_NEUT_R (blocks ghost / 200-380u false aborts).
+    fb.op('JSLt', a=raw, b=b.const('f64', 1), offset='sin_nt')
+    snst = _state(fb, b, cx)
+    snar = b.field(snst, 'armies')
+    fb.op('JNull', reg=snar, offset='sil')
+    snk = fb.reg(cx.t('i32'))
+    sna = _army_loop(fb, b, snar, b.field(snar, 'length'), snk, 'snl', 'sil')
+    fb.op('JNotNull', reg=b.field(sna, 'harvestComponent'), offset='snl')
+    sno = b.call('ent.Entity.get_owner', sna)
+    fb.op('JNotNull', reg=sno, offset='sn_ow')
+    snrd = b.field(sna, 'raid')
+    fb.op('JNull', reg=snrd, offset='snl')
+    fb.op('JNotEq', a=b.field(snrd, 'targetFaction'), b=1, offset='snl')
+    fb.op('JAlways', offset='sn_vis')
+    fb.label('sn_ow')
+    fb.op('JEq', a=sno, b=1, offset='snl')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', snst, 1, sno), offset='snl')
+    fb.label('sn_vis')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', sna, 1), offset='snl')
+    fb.op('Mov', dst=sae, src=sna)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', sae, sse), b=b.const('f64', SINC_NEUT_R), offset='snl')
     fb.label('sin_nt')
     snow = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=snow, src=b.field(_state(fb, b, cx), 'time'))
@@ -97,9 +119,16 @@ def _rt_sinc(rc):
     fb.op('JSGte', a=srem, b=sT, offset='sin_tk')
     fb.op('Mov', dst=sT, src=srem)
     fb.label('sin_tk')
+    # When locally crushing enemy units (raw >= SINC_WIN_RAW, strictly above vanilla's 1.0 no-enemy sentinel),
+    # relax keep bar to SINC_WIN_BAR so winning sieges finish unless genuinely overwhelmed.
+    sbar = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=sbar, src=_ratio(fb, b, SIEGE_KEEP_BAR))
+    fb.op('JSLt', a=raw, b=b.const('f64', SINC_WIN_RAW), offset='sin_bk')
+    fb.op('Mov', dst=sbar, src=_ratio(fb, b, SINC_WIN_BAR))
+    fb.label('sin_bk')
     # the siege's own armies in full (committed), against everything that can be there within that horizon
     fb.op('CallN', dst=sfc, fun=helpers['forecast'], args=[1, sse, sT, sdef, sun])
-    fb.op('JSGte', a=sfc, b=_ratio(fb, b, SIEGE_KEEP_BAR), offset='sil')
+    fb.op('JSGte', a=sfc, b=sbar, offset='sil')
     # Before latching a warzone retreat on an Action-phase siege (including pr == 0 right as/after militia dies), check
     # whether nearby uncommitted/free friendly armies (standing within warzone contact range FLEE_R and able to arrive
     # within sT, not committed to another mission or non-Patrol order, not fleeing/worm-held/dying/short) can immediately
@@ -152,7 +181,7 @@ def _rt_sinc(rc):
     fb.label('sifd')
     fb.op('JSLte', a=sadd, b=b.const('i32', 0), offset='sin_fail')
     fb.op('CallN', dst=sfc, fun=helpers['forecast'], args=[1, sse, sT, sdef, sall])
-    fb.op('JSGte', a=sfc, b=_ratio(fb, b, SIEGE_KEEP_BAR), offset='sil')
+    fb.op('JSGte', a=sfc, b=sbar, offset='sil')
     fb.label('sin_fail')
     fb.op('Mov', dst=bal, src=b.const('f64', 0))
     fb.op('Bool', dst=zforce, value=True)

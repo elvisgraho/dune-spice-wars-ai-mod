@@ -696,6 +696,9 @@ SIEGE_KEEP_BAR = 0.75  # ... the siege's own armies / their side (armies, turret
                    # launching: an owned village launches at SIEGE_FC_ENTER (rules/siege.py gate 1d) and a neutral one at the same bar
                    # (join.py steps 2a / 4, annex/powerdrop.py; 164535: neutral launches at 0.75-0.9 lost armies)
 SINC_T = 3         # s: `sinc` judges an order at most this often (a held verdict rides the RETREAT_LATCH_T latch)
+SINC_NEUT_R = CONTACT  # neutral `sinc` gate: require raw < 1 or a visible hostile army within this (blocks ghost / 200-380u aborts)
+SINC_WIN_RAW = 2.0 # owned `sinc`: when locally crushing enemy units (raw >= this, > vanilla's 1.0 no-enemy sentinel),
+SINC_WIN_BAR = 0.50  # ... relax keep bar to this so winning sieges finish unless genuinely overwhelmed
 PURSUIT_STALE = 3  # s: a warzone record not refreshed for this long belongs to an earlier fight (the balance is read
                    # every tick while the fight runs)
 GIVEUP_T = 90      # s: an army a chase gave up on (`chase` abort) isn't chased again for this long (it outruns us;
@@ -917,7 +920,9 @@ P_RAZE = 90       # the base-kill direct raze (rules/bkill.py): above contests, 
                   # contest hunt on Rebels at Harkonnen's Gurlat took its 11 campaign armies off the walk to Arrakeen)
 FREE_P = P_CHASE  # what aimod_free asks: an army held above a chase isn't free
 SX_MIN = 3      # siege memory (rules/tasks.py): an Action this big at least ...
-SX_MEM = 600      # s: ... that lost half its armies marks its target lost for its faction this long (annex scoring drops it)
+SX_MEM = 150      # s: ... that lost half its armies / retreated marks its target lost for its faction this long (was 600; 10 min locked out home ring)
+SX_HOME_MEM = 60  # s: shorter lost-siege backoff for 1-hop Main Base ring villages (Base #1 or #2)
+HOME_RECLAIM_W = 2.0  # Annex / Liberate score x this for an enemy-held 1-hop village bordering any owned Main Base
 SX_FC = 1.0         # ... and the order's survivors read a battle forecast below this at the target (over SX_FC_T)
 SX_FC_T = 60
 
