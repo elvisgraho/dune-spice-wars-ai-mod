@@ -9,10 +9,14 @@ research(rows)      every engine research (`rdev` start -> done / cut): forecast
                     Economic Investigation council results (`cnr`) whose 20-day window opened or closed during it (the
                     forecast is stale then). Who a passed resolution applies to is NOT in the row: the window is listed for
                     every faction as a candidate cause, never as a finding.
-first_use(rows)     for every unlock a request served (`rdev` done with `req` bits): the first later use of the effect. Route
-                    (bit 2): the first `order` with sa Annex of that faction. Campaign (bit 1): the first `bcamp` state row
-                    with hp < 100 (main-base damage). `before_deadline`: the unlock came before the pick's own deadline
-                    (`rsteer` dl). Nothing later = unused.
+first_use(rows)     for every completed development (`rdev` done with `req` bits or a tracked consumer dev): the first
+                    later consumer event (`pstart` peaceful annex, `sdone` pillage/liberate/annex, `uhqtry` HQ install,
+                    `bdone` unlocked building, `gear` slot-1 success, `bcamp` main-base hp < 100, `chbuy` share buy,
+                    or fallback `order` Annex). `before_deadline`: unlock before the pick's deadline (`rsteer` dl).
+                    `censored`: unused before the log ended without a verified `win blk=0`.
+decisions(rows)     every sparse `rdec` research decision (`seq`, `f`, `w_next`, `w_goal`, `w_own`, `alt_next`, `alt_own`,
+                    `ev`, `eta`, `use`, `dlsrc`, `why`) joined to the subsequent `rdev` start/done/cut to distinguish
+                    followed picks, fallback, different draws, superseded picks, patent cuts and open observations.
 build(rows)         every `bstart`: the steer at the pick (`esteer` why / new, `wrank`), the refusals before it (`bres` by
                     result, `bstall`), the `bdone` completion on the same (structure, kind), the build days, and the faction's
                     `snap` net rates before the start and after the completion (upkeep and output, with the number of other
@@ -52,8 +56,35 @@ SUCCESS = 1
 TAX = 1000.0                  # base tax reward (docs/strategy/GENERAL.md); modifiers and grants are the residual
 TAX_TOL = 0.5                 # a residual of at least this x TAX in an interval holding a tax crossing is the tax
 ONE_OFF = 100.0               # Solari: a drop beyond what the net rate explains smaller than this is noise
-KINDS = ('rdev', 'rsteer', 'cnr', 'snap', 'bstart', 'bdone', 'esteer', 'wrank', 'bres', 'bstall', 'gear', 'fight', 'order',
-         'bcamp', 'vheg', 'gfx', 'econ', 'buyx', 'chbuy', 'opcast', 'dsend', 'pick', 'hadd', 'win')
+KINDS = ('rdev', 'rsteer', 'rdec', 'cnr', 'snap', 'bstart', 'bdone', 'esteer', 'wrank', 'bres', 'bstall', 'gear', 'fight',
+         'order', 'pstart', 'sdone', 'uhqtry', 'bcamp', 'vheg', 'gfx', 'econ', 'buyx', 'chbuy', 'opcast', 'dsend', 'pick',
+         'hadd', 'win')
+OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap', 'choam')
+DEV_BUILDINGS = {
+    'WaterSellersContacts': 'CraftsWorkshop',
+    'SymbolsOfAuthority': 'CraftsWorkshop',
+    'CalltoArms': 'Main_Command',
+    'NewHomeland': 'Main_Command',
+    'GuildCollaboration': 'Main_Command',
+    'LogisticalFlourish': 'Main_Command',
+    'DefenseSystems': 'Main_FusionPlant',
+    'InspiringStandart': 'Main_FusionPlant',
+    'IndustrialScavenging': 'Main_FusionPlant',
+    'AdministrativeConsolidation': 'Main_Monument',
+    'BorderDefense': 'MissileBattery',
+    'GridexPlane': 'Main_ChoamBranch',
+}
+DEV_GEAR = frozenset({'ArmyLogistics', 'ImperialCommand', 'StalwartAlliance', 'BloodCommand', 'IndustrialScavenging',
+                      'WaterBatteries'})
+DEV_PEACEFUL = frozenset({'EmbraceCulture'})
+DEV_PILLAGE = frozenset({'OrganizedLooting', 'InstillFear'})
+DEV_UHQ = frozenset({'UnderworldBosses', 'CriminalPast', 'UndergroundNetwork', 'UnderworldContacts'})
+DEV_SIEGE = frozenset({'SupportStructures'})
+DEV_CHOAM = frozenset({'StructuredWarehouses', 'CHOAMManipulation'})
+DEV_ANNEX = frozenset({'LocalDialectStudies', 'OutpostLogistics', 'AegisoftheUnderworld'})
+DEV_LIBERATE = frozenset({'SpreadingTheFaith'})
+KNOWN_CONSUMER_DEVS = (frozenset(DEV_BUILDINGS) | DEV_GEAR | DEV_PEACEFUL | DEV_PILLAGE | DEV_UHQ
+                       | DEV_SIEGE | DEV_CHOAM | DEV_ANNEX | DEV_LIBERATE)
 
 
 def _num(v):
@@ -99,8 +130,72 @@ def _windows(rows, day_s):
     return out
 
 
+def _rdec_before(decs, f, g, dev=None):
+    cand = [x for x in decs if x.get('f') == f and (dev is None or dev in (x.get('w_next'), x.get('w_goal')))]
+    return _before(cand, g)
+
+
+def decisions(rows, day_s=DAY_S):
+    """Parse sparse `rdec` research decision rows and join each against subsequent `rdev` start / done / cut rows."""
+    by = _by(rows, ('rdec', 'rdev'))
+    decs_by_f = defaultdict(list)
+    for r in by['rdec']:
+        decs_by_f[r.get('f')].append(r)
+    rdevs_by_f = defaultdict(list)
+    for r in by['rdev']:
+        rdevs_by_f[r.get('f')].append(r)
+    out = []
+    for f, fdecs in decs_by_f.items():
+        fdevs = rdevs_by_f[f]
+        for idx, r in enumerate(fdecs):
+            g0 = r['g']
+            g_next = fdecs[idx + 1]['g'] if idx + 1 < len(fdecs) else float('inf')
+            w_next = r.get('w_next')
+            w_goal = r.get('w_goal')
+            eta_raw = _num(r.get('eta'))
+            use_raw = _num(r.get('use'))
+            st = next((d for d in fdevs if d.get('act') == 'start' and g0 <= d['g'] < g_next), None)
+            started_dev = st.get('dev') if st else None
+            started_g = st['g'] if st else None
+            if w_next in (None, '-', ''):
+                outcome = 'fallback'
+            elif started_dev is None:
+                outcome = 'superseded' if idx + 1 < len(fdecs) else 'open'
+            elif started_dev in (w_next, w_goal):
+                outcome = 'followed'
+            else:
+                outcome = 'different_draw'
+            end_ev = (next((d for d in fdevs if d.get('dev') == started_dev and d.get('act') in ('done', 'cut')
+                            and d['g'] >= started_g), None) if st else None)
+            out.append({
+                'seq': r.get('seq'),
+                'f': f,
+                'g': g0,
+                'w_next': w_next,
+                'w_goal': w_goal,
+                'w_own': r.get('w_own'),
+                'alt_next': r.get('alt_next'),
+                'alt_own': r.get('alt_own'),
+                'ev': r.get('ev'),
+                'eta_days': eta_raw / 100.0 if eta_raw and eta_raw > 0 else None,
+                'use_days': use_raw / 100.0 if use_raw and use_raw > 0 else None,
+                'dlsrc': r.get('dlsrc'),
+                'why': r.get('why'),
+                'started_dev': started_dev,
+                'started_g': started_g,
+                'start_lag_days': (started_g - g0) / day_s if started_g is not None else None,
+                'outcome': outcome,
+                'end': end_ev.get('act') if end_ev else None,
+                'end_g': end_ev['g'] if end_ev else None,
+                'cut_by': end_ev.get('by') if end_ev and end_ev.get('act') == 'cut' else None,
+            })
+    out.sort(key=lambda x: (x['g'], x['f'] or '', x['seq'] if x['seq'] is not None else -1))
+    return out
+
+
 def research(rows, day_s=DAY_S):
     ev = [r for r in rows if r.get('e') == 'rdev']
+    decs = [r for r in rows if r.get('e') == 'rdec']
     wins = _windows(rows, day_s)
     open_, out, last_done = {}, [], {}
     for r in ev:
@@ -109,16 +204,20 @@ def research(rows, day_s=DAY_S):
             gap = None
             if f in last_done and last_done[f][1] == 0:
                 gap = (r['g'] - last_done[f][0]) / day_s
+            dec = _rdec_before(decs, f, r['g'])
             open_[(f, dev)] = {'f': f, 'dev': dev, 'g0': r['g'], 'forecast_days': (_num(r.get('dur')) or 0) / 100.0 or None,
                                'cost': r.get('cost'), 'pick': r.get('pk'), 'req': r.get('req'), 'idle_before_days': gap,
-                               'end': None, 'g1': None, 'actual_days': None, 'ratio': None, 'by': None, 'prog': None}
+                               'end': None, 'g1': None, 'actual_days': None, 'ratio': None, 'by': None, 'prog': None,
+                               'rdec_seq': dec.get('seq') if dec else None}
         elif act in ('done', 'cut'):
             o = open_.pop((f, dev), None)
             if act == 'done':
                 last_done[f] = (r['g'], r.get('q'))
             if o is None:
-                out.append({'f': f, 'dev': dev, 'end': act, 'g1': r['g'], 'unmatched': True, 'pick': r.get('pk'), 'req': r.get('req'),
-                            'by': r.get('by')})
+                dec = _rdec_before(decs, f, r['g'])
+                out.append({'f': f, 'dev': dev, 'end': act, 'g1': r['g'], 'unmatched': True, 'grant': act == 'done',
+                            'pick': r.get('pk'), 'req': r.get('req'), 'by': r.get('by'),
+                            'rdec_seq': dec.get('seq') if dec else None})
                 continue
             o.update(end=act, g1=r['g'], actual_days=(r['g'] - o['g0']) / day_s, by=r.get('by'), prog=(_num(r.get('prog')) or 0) / 100.0)
             if o['forecast_days']:
@@ -134,27 +233,96 @@ def research(rows, day_s=DAY_S):
     return out
 
 
+def _match_consumer(dev, owner, f, g, by):
+    """Return (consumer_kind, matching_row_or_None) for completed `dev` of faction `f` after time `g`."""
+    checks = []
+    if dev in DEV_PEACEFUL:
+        checks.append(('pstart', next((x for x in by['pstart'] if x.get('f') == f and x['g'] > g), None)))
+    if dev in DEV_PILLAGE:
+        checks.append(('sdone', next((x for x in by['sdone'] if x.get('f') == f and x['g'] > g and x.get('sa') == 'Pillage'), None)))
+    if dev in DEV_UHQ:
+        checks.append(('uhqtry', next((x for x in by['uhqtry'] if x.get('f') == f and x['g'] > g
+                                       and x.get('rs') in (None, SUCCESS, 'Success')), None)))
+    if dev in DEV_BUILDINGS:
+        bkind = DEV_BUILDINGS[dev]
+        checks.append(('bdone', next((x for x in by['bdone'] if x.get('f') == f and x['g'] > g and x.get('k') == bkind), None)))
+    if dev in DEV_GEAR:
+        checks.append(('gear', next((x for x in by['gear'] if x.get('f') == f and x['g'] > g and x.get('r') == SUCCESS), None)))
+    if dev in DEV_SIEGE:
+        checks.append(('bcamp', next((x for x in by['bcamp'] if x.get('f') == f and x['g'] > g
+                                      and x.get('act') == 'state' and (_num(x.get('hp')) or 100) < 100), None)))
+    if dev in DEV_CHOAM:
+        checks.append(('chbuy', next((x for x in by['chbuy'] if x.get('f') == f and x['g'] > g
+                                      and (_num(x.get('n')) or 0) > 0), None)))
+    if dev in DEV_ANNEX:
+        ord_ev = next((x for x in by['order'] if x.get('f') == f and x['g'] > g and x.get('sa') == 'Annex'), None)
+        sd_ev = next((x for x in by['sdone'] if x.get('f') == f and x['g'] > g and x.get('sa') == 'Annex'), None)
+        checks.append(('order', ord_ev))
+        checks.append(('sdone', sd_ev))
+    if dev in DEV_LIBERATE:
+        checks.append(('sdone', next((x for x in by['sdone'] if x.get('f') == f and x['g'] > g and x.get('sa') == 'Liberate'), None)))
+
+    if not checks:
+        if owner == 'grow':
+            checks.append(('order', next((x for x in by['order'] if x.get('f') == f and x['g'] > g and x.get('sa') == 'Annex'), None)))
+        elif owner == 'campaign':
+            checks.append(('bcamp', next((x for x in by['bcamp'] if x.get('f') == f and x['g'] > g
+                                          and x.get('act') == 'state' and (_num(x.get('hp')) or 100) < 100), None)))
+        elif owner == 'passive':
+            checks.append(('bdone', next((x for x in by['bdone'] if x.get('f') == f and x['g'] > g
+                                          and x.get('k') == 'CraftsWorkshop'), None)))
+        elif owner == 'choam':
+            checks.append(('chbuy', next((x for x in by['chbuy'] if x.get('f') == f and x['g'] > g
+                                          and (_num(x.get('n')) or 0) > 0), None)))
+        elif owner in ('cap', 'defend'):
+            checks.append(('bdone', next((x for x in by['bdone'] if x.get('f') == f and x['g'] > g
+                                          and x.get('k') in ('Main_Command', 'Main_FusionPlant', 'MissileBattery')), None)))
+        else:
+            return None, None
+
+    hits = [(k, ev) for k, ev in checks if ev is not None]
+    if hits:
+        return min(hits, key=lambda kv: kv[1]['g'])
+    return checks[0][0], None
+
+
 def first_use(rows, day_s=DAY_S):
-    by = _by(rows, ('rdev', 'rsteer', 'order', 'bcamp'))
+    by = _by(rows, ('rdev', 'rsteer', 'rdec', 'order', 'bcamp', 'pstart', 'sdone', 'uhqtry', 'bdone', 'gear', 'chbuy', 'win'))
+    has_win = any(r.get('blk') == 0 for r in by['win'])
     out = []
     for r in by['rdev']:
-        req = int(r.get('req') or 0)
-        if r.get('act') != 'done' or not req:
+        if r.get('act') != 'done':
             continue
-        f, g = r['f'], r['g']
-        for bit, owner in ((2, 'grow'), (1, 'campaign')):
-            if not req & bit:
+        req = int(r.get('req') or 0)
+        f, g, dev = r['f'], r['g'], r['dev']
+        owners = [owner for i, owner in enumerate(OWNERS) if req & (1 << i)]
+        dec = _rdec_before(by['rdec'], f, g, dev=dev) or _rdec_before(by['rdec'], f, g)
+        if not owners:
+            if dev not in KNOWN_CONSUMER_DEVS:
                 continue
-            if owner == 'grow':
-                use = next((x for x in by['order'] if x.get('f') == f and x['g'] > g and x.get('sa') == 'Annex'), None)
-            else:
-                use = next((x for x in by['bcamp'] if x.get('f') == f and x['g'] > g and x.get('act') == 'state'
-                            and (_num(x.get('hp')) or 100) < 100), None)
-            pick = _before([x for x in by['rsteer'] if x.get('f') == f and x.get('pick') == r.get('dev')], g)
-            dl = (_num(pick.get('dl')) or 0) / 100.0 if pick else 0
-            out.append({'f': f, 'dev': r['dev'], 'owner': owner, 'g_done': g, 'first_use_g': use['g'] if use else None,
-                        'lag_days': (use['g'] - g) / day_s if use else None, 'unused': use is None,
-                        'before_deadline': (g <= pick['g'] + dl * day_s) if pick and dl > 0 else None})
+            owners = [dec['w_own'] if dec and dec.get('w_own') not in (None, '-', '') else 'fallback']
+        pick = _before([x for x in by['rsteer'] if x.get('f') == f and x.get('pick') == dev], g)
+        dl = (_num(pick.get('dl')) or 0) / 100.0 if pick else 0
+        use_raw = _num(dec.get('use')) if dec else None
+        for owner in owners:
+            consumer, use = _match_consumer(dev, owner, f, g, by)
+            if consumer is None:
+                continue
+            out.append({
+                'f': f,
+                'dev': dev,
+                'owner': owner,
+                'consumer': consumer,
+                'g_done': g,
+                'first_use_g': use['g'] if use else None,
+                'lag_days': (use['g'] - g) / day_s if use else None,
+                'unused': use is None,
+                'censored': use is None and not has_win,
+                'before_deadline': (g <= pick['g'] + dl * day_s) if pick and dl > 0 else None,
+                'rdec_seq': dec.get('seq') if dec else None,
+                'pred_use_days': use_raw / 100.0 if use_raw and use_raw > 0 else None,
+                'dlsrc': dec.get('dlsrc') if dec else None,
+            })
     return out
 
 
@@ -315,8 +483,8 @@ def heg(rows, day_s=DAY_S, village=None):
     return out
 
 
-PARTS = {'research': lambda r: {'research': research(r), 'first_use': first_use(r)}, 'build': build, 'gear': gear,
-         'economy': economy, 'heg': heg}
+PARTS = {'research': lambda r: {'research': research(r), 'decisions': decisions(r), 'first_use': first_use(r)},
+         'build': build, 'gear': gear, 'economy': economy, 'heg': heg}
 
 
 def load_rows(path):

@@ -1,8 +1,21 @@
-"""Research requests (rules/research.py): the effective-tree tables read from the data resolve. The wrapper itself is
+"""Research requests (rules/research): the effective-tree tables read from the data resolve. The wrapper itself is
 built by bcheck / every boot build and smoke-run in test_emitted_sections_run.py; no AI choice is tested here."""
+import importlib.util
+from pathlib import Path
 import unittest
 
+from rules import research as _research_mod
 from rules.research import BONUS, CAP_STAGES, KEYS, Key, candidates, effect_gain, factions, plan
+
+if hasattr(_research_mod, 'candidates_steps'):
+    _cat = _research_mod
+else:
+    _spec = importlib.util.spec_from_file_location(
+        '_research_catalog',
+        Path(__file__).resolve().parent / 'rules' / 'research' / 'catalog.py',
+    )
+    _cat = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_cat)
 
 
 class ResearchTree(unittest.TestCase):
@@ -72,6 +85,84 @@ class ResearchTree(unittest.TestCase):
         self.assertEqual((target, [i for i, _ in chain][-3:]), ('SymbolsOfAuthority', ['InstillFear', 'MonitoringNetworks', 'SymbolsOfAuthority']))
         for fac in factions():
             self.assertEqual(len(candidates(fac, key)), 1, fac)
+
+
+class ResearchCatalog(unittest.TestCase):
+    """Static CDB data-fact checks for `rules/research/catalog.py`."""
+
+    def test_auth_prop_trait_resolves_only_for_atreides_ecaz_fremen(self):
+        key = _cat.KEYS[_cat.K_AUTH_PROP]
+        self.assertEqual(key, _cat.Key('trait', 'TMilitaryPropaganda'))
+        matched = {f for f in _cat.factions() if _cat.candidates(f, key)}
+        self.assertEqual(matched, {'Atreides', 'Ecaz', 'Fremen'})
+        for f in ('Corrino', 'Harkonnen', 'Smugglers', 'Vernius'):
+            self.assertEqual(_cat.candidates(f, key), [], f)
+            self.assertFalse(_cat.FACTION_CATALOG[f]['has_auth_prop'], f)
+        for f in matched:
+            self.assertEqual([t for t, _ in _cat.candidates(f, key)], ['HighCommand'], f)
+            self.assertTrue(_cat.FACTION_CATALOG[f]['has_auth_prop'], f)
+
+    def test_ecaz_cp5_splits_from_command_post_unlock(self):
+        (cp5_t, _), = _cat.candidates('Ecaz', _cat.KEYS[_cat.K_CP5])
+        (cmd_t, cmd_ch), = _cat.candidates('Ecaz', _cat.KEYS[_cat.K_CMD_POST])
+        self.assertEqual(cp5_t, 'MartialPerfectionism')
+        self.assertEqual(cmd_t, 'LogisticalFlourish')
+        self.assertIn(cp5_t, [cid for cid, _ in cmd_ch])
+        self.assertTrue(_cat.FACTION_CATALOG['Ecaz']['cp5_splits_cmd_post'])
+        for f in _cat.factions():
+            if f == 'Ecaz':
+                continue
+            (t_cp, _), = _cat.candidates(f, _cat.KEYS[_cat.K_CP5])
+            (t_cmd, _), = _cat.candidates(f, _cat.KEYS[_cat.K_CMD_POST])
+            self.assertEqual(t_cp, t_cmd, f)
+            self.assertFalse(_cat.FACTION_CATALOG[f]['cp5_splits_cmd_post'], f)
+
+    def test_corrino_monument_unlock_resolves_to_administrative_consolidation(self):
+        key = _cat.KEYS[_cat.K_MONUMENT]
+        self.assertEqual(key, _cat.Key('unlock', 'Main_Monument'))
+        self.assertEqual([t for t, _ in _cat.candidates('Corrino', key)], ['AdministrativeConsolidation'])
+        for f in _cat.factions():
+            if f != 'Corrino':
+                self.assertEqual(_cat.candidates(f, key), [], f)
+        mon = _cat.FACTION_CATALOG['Corrino']['buildings']['Main_Monument']
+        self.assertEqual(mon['unlocked_by'], 'AdministrativeConsolidation')
+        self.assertGreater(mon['build_days'], 0)
+
+    def test_candidates_steps_returns_positive_tier_steps_matching_growth(self):
+        self.assertGreater(_cat.DEV_SCALE, 1.0)
+        for fac in _cat.factions():
+            for key in _cat.KEYS:
+                c_growth = _cat.candidates(fac, key)
+                c_steps = _cat.candidates_steps(fac, key)
+                self.assertEqual([t for t, _ in c_growth], [t for t, _ in c_steps], (fac, key))
+                for (_, ch_g), (_, ch_s) in zip(c_growth, c_steps):
+                    self.assertEqual([cid for cid, _ in ch_g], [cid for cid, _ in ch_s], (fac, key))
+                    for (cid, g), (_, st) in zip(ch_g, ch_s):
+                        self.assertIsInstance(st, int, (fac, cid))
+                        self.assertGreater(st, 0, (fac, cid))
+                        self.assertAlmostEqual(g, _cat.DEV_SCALE ** st, places=9)
+
+    def test_defense_slot_keys_resolve_faction_replacements(self):
+        self.assertEqual([t for t, _ in _cat.candidates('Atreides', _cat.KEYS[_cat.K_SPEC_IMG])], ['VeteranMilitia'])
+        self.assertEqual([t for t, _ in _cat.candidates('Fremen', _cat.KEYS[_cat.K_SPEC_IMG])], ['AdvancedThumpers'])
+        self.assertEqual([t for t, _ in _cat.candidates('Ecaz', _cat.KEYS[_cat.K_SPEC_IMG])], ['PridefulCrown'])
+        self.assertEqual([t for t, _ in _cat.candidates('Vernius', _cat.KEYS[_cat.K_BORDER_DEF])], ['AutomatedDefenses'])
+        self.assertEqual([t for t, _ in _cat.candidates('Corrino', _cat.KEYS[_cat.K_COUNTER_M])], ['EmperorEyes'])
+        self.assertEqual([t for t, _ in _cat.candidates('Smugglers', _cat.KEYS[_cat.K_COUNTER_M])], ['SecurityDetails'])
+        for fac in _cat.factions():
+            for k in (_cat.K_SPEC_IMG, _cat.K_BORDER_DEF, _cat.K_COUNTER_M):
+                self.assertEqual(len(_cat.candidates(fac, _cat.KEYS[k])), 1, (fac, k))
+
+    def test_combined_nodes_and_catalog_validation(self):
+        _cat.check_catalog()
+        self.assertEqual(set(_cat.FACTION_CATALOG['Harkonnen']['combined_nodes']['BloodCommand']), {'cp10', 'equip2'})
+        self.assertEqual(set(_cat.FACTION_CATALOG['Smugglers']['combined_nodes']['IndustrialScavenging']), {'equip2', 'fusion'})
+        for key in _cat.KEYS:
+            if key.kind == 'dev' and key.res is not None:
+                self.assertTrue(_cat.candidates(key.res, key), key)
+                for f in _cat.factions():
+                    if f != key.res:
+                        self.assertEqual(_cat.candidates(f, key), [], (f, key))
 
 
 if __name__ == '__main__':

@@ -1,0 +1,271 @@
+"""Defensive research threat evaluator (`build_research_defend` -> HL helper `aimod_rdef`).
+
+Populates the `defend` owner's two candidate slots (`0..1`) in strict threat priority order,
+without touching any building demolition or unit recall policy:
+  1. Active own-base siege (`own_base_siege`):
+     - Slot 0: `K_CP5` (fallback `K_HIGH_CMD` if `K_CP5` is already owned)
+     - Slot 1: `K_EQUIP_SLOT` (fallback `K_SPEC_IMG` if `K_EQUIP_SLOT` is already owned)
+     - Urgent priority `RR_P_CAMPAIGN_URG` (55.0), tight deadline `now + 12 * DAY`, `val_d = 120.0`.
+  2. Detected enemy assassination against `fac` (`opsbrain/slots._assassination`, null-safe):
+     - Slot 0: `K_COUNTER_M` (`CounterMeasures` / Corrino `EmperorEyes` / etc.) at priority 53.0,
+       deadline `now + 20 * DAY`, `val_d = 90.0` (falls through to Priority 3 if already owned).
+  3. Frontier / war threat (at war with >= 1 living rival & `structs >= 5`):
+     - Slot 0: `K_SPEC_IMG` (`SpectralImaging` / `VeteranMilitia` / `AdvancedThumpers` / `PridefulCrown`)
+       at priority 43.0, `val_d = 38.0`.
+     - Slot 1: `K_BORDER_DEF` (`BorderDefense` / `AutomatedDefenses`) at priority 40.5, `val_d = 34.0`
+       when `sol_net >= 35` & `structs >= 7`.
+"""
+from rules.bkstate import DAY
+from rules.common import B, FB, _state, _uid
+from rules.doctrine import _is_fac
+from rules.opsbrain.slots import _assassination
+from rules.research.catalog import (
+    BUILDINGS,
+    DEFEND,
+    K_BORDER_DEF,
+    K_COUNTER_M,
+    K_CP5,
+    K_EQUIP_SLOT,
+    K_HIGH_CMD,
+    K_SPEC_IMG,
+    KEYS,
+    candidates,
+    factions,
+)
+from rules.research.state import (
+    RR_P_CAMPAIGN_URG,
+    clear_owner_slots,
+    clear_slot,
+    emit_snap,
+    lit,
+    post_candidate,
+)
+
+# ---- defense priorities, deadlines, and thresholds
+
+DEF_PRIO_SIEGE = float(RR_P_CAMPAIGN_URG)  # 55.0
+DEF_PRIO_ASSASSIN = 53.0
+DEF_PRIO_WAR_MIL = 43.0
+DEF_PRIO_WAR_BORDER = 40.5
+
+DEF_SIEGE_DL_DAYS = 12.0
+DEF_ASSASSIN_DL_DAYS = 20.0
+DEF_WAR_MIN_STRUCTS = 5
+DEF_BORDER_MIN_STRUCTS = 7
+DEF_BORDER_MIN_SOL_NET = 35.0
+
+DEF_SIEGE_VAL = 120.0
+DEF_ASSASSIN_VAL = 90.0
+DEF_WAR_MIL_VAL = 38.0
+DEF_WAR_BORDER_VAL = 34.0
+
+# ---- evidence codes (`ev_code` written to `rre_defend*` and surfaced in `rdec.ev`)
+
+EV_DEF_SIEGE = 40.0
+EV_DEF_ASSASSIN = 41.0
+EV_DEF_WAR_MILITIA = 42.0
+EV_DEF_WAR_BORDER = 43.0
+
+_BATTERY_DAYS = float(BUILDINGS['MissileBattery']['build_days'])
+_DEF_KEYS = (K_CP5, K_HIGH_CMD, K_EQUIP_SLOT, K_COUNTER_M, K_SPEC_IMG, K_BORDER_DEF)
+
+
+class _DefScratch:
+    """Pre-initialized constants, dev string pool, and 2-slot candidate registers for `defend`."""
+
+    def __init__(self, fb, b, cx):
+        f64, bl = cx.t('f64'), cx.t('bool')
+        floats = {
+            0.0, 1.0,
+            DEF_PRIO_SIEGE, DEF_PRIO_ASSASSIN, DEF_PRIO_WAR_MIL, DEF_PRIO_WAR_BORDER,
+            DEF_SIEGE_DL_DAYS * DAY, DEF_ASSASSIN_DL_DAYS * DAY,
+            DEF_BORDER_MIN_SOL_NET,
+            DEF_SIEGE_VAL, DEF_ASSASSIN_VAL, DEF_WAR_MIL_VAL, DEF_WAR_BORDER_VAL,
+            EV_DEF_SIEGE, EV_DEF_ASSASSIN, EV_DEF_WAR_MILITIA, EV_DEF_WAR_BORDER,
+            _BATTERY_DAYS,
+            *(float(ki) for ki in _DEF_KEYS),
+        }
+        self.fc = {v: b.const('f64', v) for v in sorted(floats)}
+        self.f0 = self.fc[0.0]
+        self.i0 = b.const('i32', 0)
+        self.s0 = (fb.reg(bl),) + tuple(fb.reg(f64) for _ in range(6))
+        self.s1 = (fb.reg(bl),) + tuple(fb.reg(f64) for _ in range(6))
+        for sl in (self.s0, self.s1):
+            fb.op('Bool', dst=sl[0], value=False)
+            for reg in sl[1:]:
+                fb.op('Mov', dst=reg, src=self.f0)
+        devs = {
+            t
+            for fac_name in factions()
+            for ki in _DEF_KEYS
+            for t, _ in candidates(fac_name, KEYS[ki])
+        }
+        self.strs = {cid: fb.string(cid) for cid in sorted(devs)}
+
+    def f(self, v):
+        return self.fc[float(v)]
+
+    def str(self, cid):
+        return self.strs[cid]
+
+
+def _src_f64(fb, cx, s, val):
+    if isinstance(val, float):
+        return s.fc[val]
+    if isinstance(val, int) and not isinstance(val, bool):
+        if not 0 <= val < len(fb.regs) or fb.regs[val] != cx.t('f64'):
+            raise ValueError(f'defend: expected f64 reg or float literal, got {val!r}')
+        return val
+    raise TypeError(f'defend: unsupported f64 source {val!r}')
+
+
+def _set_slot(fb, cx, sl, s, key_idx, prio, dl, use_d, val_d, ev_code):
+    ok, kr, pr, dr, ur, vr, er = sl
+    fb.op('Bool', dst=ok, value=True)
+    for dst, val in ((kr, key_idx), (pr, prio), (dr, dl), (ur, use_d), (vr, val_d), (er, ev_code)):
+        fb.op('Mov', dst=dst, src=_src_f64(fb, cx, s, val))
+
+
+def _avail_key(fb, b, res, s, fac_name, ki, miss_lbl):
+    """Fall through when `KEYS[ki]` has an unresearched target in `res`; else jump to `miss_lbl`."""
+    cands = candidates(fac_name, KEYS[ki])
+    if not cands:
+        fb.op('JAlways', offset=miss_lbl)
+        return
+    if len(cands) == 1:
+        fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, s.str(cands[0][0])), offset=miss_lbl)
+        return
+    hit = _uid('dav')
+    for t, _ in cands:
+        fb.op('JNotNull', reg=b.call('haxe.ds.StringMap.get', res, s.str(t)), offset=hit)
+    fb.op('JAlways', offset=miss_lbl)
+    fb.label(hit)
+
+
+def _emit_has_war(fb, b, cx, st, fac, s, at_war_lbl, no_war_lbl):
+    """Jump to `at_war_lbl` when `fac` is publicly at war with >= 1 living rival faction; else `no_war_lbl`."""
+    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset=no_war_lbl)
+    fi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=fi, src=s.i0)
+    lp = _uid('dwl')
+    b.loop_head(lp)
+    fb.op('JSGte', a=fi, b=b.field(facs, 'length'), offset=no_war_lbl)
+    other = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, fi), 'ent.Faction')
+    fb.op('Incr', dst=fi)
+    fb.op('JNull', reg=other, offset=lp)
+    fb.op('JEq', a=other, b=fac, offset=lp)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', other), offset=lp)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, other), offset=lp)
+    fb.op('JAlways', offset=at_war_lbl)
+
+
+def build_research_defend(cx, helpers, new_ids):
+    """Build standalone HL helper `(fac, res, dvl, now) -> void` for the `defend` research owner."""
+    _ = helpers
+    fb = FB(cx, [
+        cx.t('ent.Faction'),
+        cx.t('haxe.ds.StringMap'),
+        cx.t('logic.faction.Developments'),
+        cx.t('f64'),
+    ], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNull', reg=2, offset='end')
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset='end')
+
+    clear_owner_slots(fb, b, cx, 0, DEFEND)
+    snap = emit_snap(fb, b, cx, 0, st, 3)
+    s = _DefScratch(fb, b, cx)
+
+    dl_r = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dl_r, src=s.f0)
+
+    # ---- Priority 1: Active own-base siege (`own_base_siege`)
+    fb.op('JFalse', cond=snap.base_siege, offset='p2_ass')
+    fb.op('Add', dst=dl_r, a=3, b=s.f(DEF_SIEGE_DL_DAYS * DAY))
+    for name in factions():
+        nf = _uid('dsf')
+        _is_fac(fb, b, cx, 0, name, nf)
+        s0_fb, s1_chk, s1_fb = _uid('ds0f'), _uid('ds1c'), _uid('ds1f')
+        _avail_key(fb, b, 1, s, name, K_CP5, s0_fb)
+        _set_slot(fb, cx, s.s0, s, lit(K_CP5), lit(DEF_PRIO_SIEGE), dl_r, lit(0.0), lit(DEF_SIEGE_VAL), lit(EV_DEF_SIEGE))
+        fb.op('JAlways', offset=s1_chk)
+        fb.label(s0_fb)
+        _avail_key(fb, b, 1, s, name, K_HIGH_CMD, s1_chk)
+        _set_slot(fb, cx, s.s0, s, lit(K_HIGH_CMD), lit(DEF_PRIO_SIEGE), dl_r, lit(0.0), lit(DEF_SIEGE_VAL), lit(EV_DEF_SIEGE))
+        fb.label(s1_chk)
+        _avail_key(fb, b, 1, s, name, K_EQUIP_SLOT, s1_fb)
+        _set_slot(fb, cx, s.s1, s, lit(K_EQUIP_SLOT), lit(DEF_PRIO_SIEGE), dl_r, lit(1.0), lit(DEF_SIEGE_VAL), lit(EV_DEF_SIEGE))
+        fb.op('JAlways', offset='commit_def')
+        fb.label(s1_fb)
+        _avail_key(fb, b, 1, s, name, K_SPEC_IMG, 'commit_def')
+        _set_slot(fb, cx, s.s1, s, lit(K_SPEC_IMG), lit(DEF_PRIO_SIEGE), dl_r, lit(1.0), lit(DEF_SIEGE_VAL), lit(EV_DEF_SIEGE))
+        fb.op('JAlways', offset='commit_def')
+        fb.label(nf)
+    fb.op('JAlways', offset='commit_def')
+
+    # ---- Priority 2: Detected enemy assassination targeting `fac`
+    fb.label('p2_ass')
+    _assassination(fb, b, 0, 'p3_war')
+    fb.op('Add', dst=dl_r, a=3, b=s.f(DEF_ASSASSIN_DL_DAYS * DAY))
+    for name in factions():
+        nf = _uid('daf')
+        _is_fac(fb, b, cx, 0, name, nf)
+        _avail_key(fb, b, 1, s, name, K_COUNTER_M, 'p3_war')
+        _set_slot(fb, cx, s.s0, s, lit(K_COUNTER_M), lit(DEF_PRIO_ASSASSIN), dl_r, lit(0.0), lit(DEF_ASSASSIN_VAL), lit(EV_DEF_ASSASSIN))
+        fb.op('JAlways', offset='commit_def')
+        fb.label(nf)
+
+    # ---- Priority 3: Frontier / war threat (`structs >= 5` & at war with >= 1 living rival)
+    fb.label('p3_war')
+    fb.op('JSLt', a=snap.structs, b=b.const('i32', DEF_WAR_MIN_STRUCTS), offset='end')
+    _emit_has_war(fb, b, cx, st, 0, s, 'at_war', 'end')
+    fb.label('at_war')
+    i7 = b.const('i32', DEF_BORDER_MIN_STRUCTS)
+    for name in factions():
+        nf = _uid('dwf')
+        _is_fac(fb, b, cx, 0, name, nf)
+        w1 = _uid('dw1')
+        _avail_key(fb, b, 1, s, name, K_SPEC_IMG, w1)
+        _set_slot(fb, cx, s.s0, s, lit(K_SPEC_IMG), lit(DEF_PRIO_WAR_MIL), lit(0.0), lit(1.0), lit(DEF_WAR_MIL_VAL), lit(EV_DEF_WAR_MILITIA))
+        fb.label(w1)
+        fb.op('JSLt', a=snap.structs, b=i7, offset='commit_def')
+        fb.op('JSLt', a=snap.sol_net, b=s.f(DEF_BORDER_MIN_SOL_NET), offset='commit_def')
+        _avail_key(fb, b, 1, s, name, K_BORDER_DEF, 'commit_def')
+        _set_slot(fb, cx, s.s1, s, lit(K_BORDER_DEF), lit(DEF_PRIO_WAR_BORDER), lit(0.0), lit(_BATTERY_DAYS), lit(DEF_WAR_BORDER_VAL), lit(EV_DEF_WAR_BORDER))
+        fb.op('JAlways', offset='commit_def')
+        fb.label(nf)
+
+    # ---- shared 2-slot commit
+    fb.label('commit_def')
+    for slot_i, sl in enumerate((s.s0, s.s1)):
+        ok, kr, pr, dr, ur, vr, er = sl
+        clr, dn = _uid('dco'), _uid('dcd')
+        fb.op('JFalse', cond=ok, offset=clr)
+        post_candidate(fb, b, cx, 0, DEFEND, slot_i, kr, pr, dr, ur, vr, er, 3)
+        fb.op('JAlways', offset=dn)
+        fb.label(clr)
+        clear_slot(fb, b, cx, 0, DEFEND, slot_i)
+        fb.label(dn)
+
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+__all__ = [
+    'DEF_PRIO_SIEGE', 'DEF_PRIO_ASSASSIN', 'DEF_PRIO_WAR_MIL', 'DEF_PRIO_WAR_BORDER',
+    'DEF_SIEGE_DL_DAYS', 'DEF_ASSASSIN_DL_DAYS',
+    'DEF_WAR_MIN_STRUCTS', 'DEF_BORDER_MIN_STRUCTS', 'DEF_BORDER_MIN_SOL_NET',
+    'EV_DEF_SIEGE', 'EV_DEF_ASSASSIN', 'EV_DEF_WAR_MILITIA', 'EV_DEF_WAR_BORDER',
+    'build_research_defend',
+]
