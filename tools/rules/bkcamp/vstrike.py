@@ -76,6 +76,11 @@ BC_BAIT_MIN = 100       # solo defender-baiting: border leader villages >= 100u 
 BC_BAIT_MAX = 450       # ... and <= 450u from base
 BC_BAIT_DA_K = 0.45     # ... when defenders are camped at home (Da >= 0.45 * Mc ...
 BC_BAIT_NL = 4          # ... or nlead >= 4 leader armies within home radius)
+VS_NEUT_SPICE1 = 2.0    # neutral fallback weight bonus in `vs_rank`: Spice #1 (`nsp == 0`, non-SPICE_ANY)
+VS_NEUT_SPICE2 = 1.5    # ... Spice #2 (`nsp == 1`, non-SPICE_ANY)
+VS_NEUT_SPICE3 = 0.5    # ... Spice #3 (`nsp == 2`, non-SPICE_ANY)
+VS_NEUT_COR1 = 0.75     # ... Corrino 1-hop Main Base ring (`Zone.getDistanceToPlayerBase == 1`, covers Base #1 & #2)
+VS_NEUT_ACBS = 0.4      # ... matches `annex/valuation.py`'s cached best Annex candidate (`acbs[fac] == s`)
 
 
 def _clear_maps(fb, cx, df, names):
@@ -507,10 +512,79 @@ def vs_open(fb, b, vsm, ffc, ld, ocap, oce, yes):
     fb.label(skip)
 
 
-def vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq):
-    """Muster candidate loop, strike pass: a neutral village or a village of the leader other than V ranks by its Hegemony weight
-    (1 / (1 + HEG_PREF x `aimod_vheg`), the distance to V as the tie), after V (-1) and before every step / foothold of the plain ranking:
-    the stack that cannot beat V takes the village it can, the special-region one first (`vs_open`)."""
+def _build_vs_neut_w(cx):
+    """aimod_vs_neut_w(fac, s) -> f64: strategic weight for a neutral fallback village in `vs_rank`
+    (added to `HEG_PREF * aimod_vheg(s)` before `1 / (1 + w)`):
+    - Discovered Spice field (non-SPICE_ANY factions): +VS_NEUT_SPICE1 (`nsp == 0`), +VS_NEUT_SPICE2 (`nsp == 1`),
+      +VS_NEUT_SPICE3 (`nsp == 2`);
+    - Corrino 1-hop Main Base ring (`Zone.getDistanceToPlayerBase(z, fac, null) == 1`, covers Base #1 and #2):
+      +VS_NEUT_COR1;
+    - Matches `annex/valuation.py`'s cached best Annex candidate (`acbs[fac] == s`): +VS_NEUT_ACBS.
+    Fails safe to 0.0 inside a trap."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure')], cx.t('f64'))
+    b = B(fb)
+    res = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=res, src=b.const('f64', 0))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    z = b.call('ent.Entity.get_zone', 1)
+    fb.op('JNull', reg=z, offset='end')
+    zi = b.const('i32', 0)
+    kd = b.field(0, 'kind')
+    # 1. Discovered Spice field (non-SPICE_ANY factions): strongly reward nsp < 2, moderately nsp == 2
+    fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', z, fb.dyn(0)), offset='sp_d')
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', z), offset='sp_d')
+    fb.op('JNull', reg=kd, offset='sp_chk')
+    for nm in SPICE_ANY:
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(nm))), b=zi, offset='sp_d')
+    fb.label('sp_chk')
+    nsp = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=nsp, src=b.const('i32', 1))
+    nsd = fb.get(0, 'cacheData', 'numSpiceVillages')
+    fb.op('JNull', reg=nsd, offset='sp_n')
+    fb.op('SafeCast', dst=nsp, src=nsd)
+    fb.label('sp_n')
+    fb.op('JSGt', a=nsp, b=zi, offset='sp_1')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', float(VS_NEUT_SPICE1)))
+    fb.op('JAlways', offset='sp_d')
+    fb.label('sp_1')
+    fb.op('JNotEq', a=nsp, b=b.const('i32', 1), offset='sp_2')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', float(VS_NEUT_SPICE2)))
+    fb.op('JAlways', offset='sp_d')
+    fb.label('sp_2')
+    fb.op('JNotEq', a=nsp, b=b.const('i32', 2), offset='sp_d')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', float(VS_NEUT_SPICE3)))
+    fb.label('sp_d')
+    # 2. Corrino 1-hop Main Base ring (Zone.getDistanceToPlayerBase == 1 covers Base #1 and #2 natively)
+    fb.op('JNull', reg=kd, offset='cor_d')
+    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('Corrino'))), b=zi, offset='cor_d')
+    gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
+    gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
+    fb.op('Null', dst=gnull)
+    hops = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=hops, fun=gdb.findex.value, arg0=z, arg1=0, arg2=gnull)
+    fb.op('JNotEq', a=hops, b=b.const('i32', 1), offset='cor_d')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', float(VS_NEUT_COR1)))
+    fb.label('cor_d')
+    # 3. Cached Annex valuation best (`acbs[fac] == s`, stamped by `annex/valuation.py`)
+    se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=se, src=1)
+    bsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acbs'), fb.dyn(0))
+    fb.op('JNull', reg=bsv, offset='end')
+    fb.op('JNotEq', a=b.cast(bsv, 'ent.Entity'), b=se, offset='end')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', float(VS_NEUT_ACBS)))
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq, *, fac=None, new_ids=None):
+    """Muster candidate loop, strike pass: a neutral village or a village of the leader other than V ranks by its
+    Hegemony weight (and, for neutral fallbacks when `fac` is passed, Spice / Corrino 1-hop / Annex-best strategic
+    weight: 1 / (1 + HEG_PREF x `aimod_vheg` + neutral_w), with distance to V as the tie), after V (-1) and before
+    every step / foothold of the plain ranking (`vs_open`). Enemy leader village ranking stays untouched."""
     skip = _uid('vsk')
     fb.op('JFalse', cond=vsm, offset=skip)
     fb.op('JEq', a=ffc, b=be, offset=skip)
@@ -519,11 +593,21 @@ def vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq):
     fb.op('JNotEq', a=o, b=ld, offset=skip)
     fb.label(skip + 'o')
     f1 = b.const('f64', 1)
+    tie = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=ffq, fun=helpers['vheg'], arg0=ffs)
     fb.op('Mul', dst=ffq, a=ffq, b=b.const('f64', float(HEG_PREF)))
+    if fac is not None:
+        fb.op('JNotNull', reg=o, offset=skip + 'nw')
+        key = '_vs_neut_w'
+        if key not in helpers:
+            helpers[key] = _build_vs_neut_w(cx)
+        if new_ids is not None:
+            new_ids.add(helpers[key])
+        fb.op('Call2', dst=tie, fun=helpers[key], arg0=fac, arg1=ffs)
+        fb.op('Add', dst=ffq, a=ffq, b=tie)
+        fb.label(skip + 'nw')
     fb.op('Add', dst=ffq, a=ffq, b=f1)
     fb.op('SDiv', dst=ffq, a=f1, b=ffq)
-    tie = fb.reg(cx.t('f64'))
     fb.op('SDiv', dst=tie, a=ffdb, b=b.const('f64', 1000000))
     fb.op('Add', dst=ffq, a=ffq, b=tie)
     fb.label(skip)

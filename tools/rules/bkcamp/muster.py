@@ -34,6 +34,7 @@ BC_FF_MIL = 150000
 BC_PINX_T = 30       # the pinx row (why the pin lost) at most this often per faction
 BC_ANN_YIELD_S = 7   # Phase-0 idle muster yields P_RALLY claims when owned structures < this ...
 BC_ANN_YIELD_AU = 150  # ... and Authority >= this (vanilla Annex can grab armies to expand)
+BC_OCC_RING = 20     # occupation ring radius: recenter drifted `occhold` keeper on `ffv` via `ArmySiege` when > this
 
 
 def parse_campaign_target(raw):
@@ -578,7 +579,7 @@ def _emit_muster(c):
     fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_REACH_KEY))
     fb.label('ffl_rk')
     vs_if(fb, vsm, ffc, be, mov=(ffq, b.const('f64', -1)))  # the strike village ranks before every step / foothold (its power test passed above)
-    vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq)  # then the neutral / leader village by its Hegemony weight
+    vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq, fac=fac, new_ids=c.new_ids)  # neutral (strategic) / leader village ranking
     if pinned:
         fb.op('JFalse', cond=ffpin, offset='ffl_npk')
         fb.op('Mov', dst=ffv, src=ffc)
@@ -1144,9 +1145,20 @@ def _emit_muster(c):
     fb.label('mu_owned')
     fb.op('JTrue', cond=fighting, offset='mu')
     _skip_striking(fb, b, cx, helpers, x, 'mu')  # in an en-route strike (rules/strike.py) or waiting out a worm
-    fb.op('JTrue', cond=ok, offset='mu')  # active village occupation: stay in range until Annex / Pillage / Liberate finishes
+    fb.op('JFalse', cond=ok, offset='mu_nok')
+    # active village occupation: stay put on another village, or on `ffv` inside `BC_OCC_RING`; recenter drifted keeper on `ffv`
+    fb.op('JNull', reg=ffv, offset='mu')
+    oc_s = b.field(x, 'occupiedStructure')
+    fb.op('JNull', reg=oc_s, offset='mu')
+    oc_e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=oc_e, src=oc_s)
+    fb.op('JNotEq', a=oc_e, b=ffv, offset='mu')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_OCC_RING), offset='mu')
+    fb.op('JAlways', offset='mu_ocf')
+    fb.label('mu_nok')
     fb.op('JTrue', cond=cfm, offset='mu_st')  # cfhold pullback marcher returns to staging, never diverted to ffv/fsv
     fb.op('JNull', reg=ffv, offset='mu_nff')
+    fb.label('mu_ocf')
     ffxd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffxd, src=b.call('ent.Entity.getDistTo', x, ffv))
     # not launched yet (above): to the gathering point; there, or already at the village, it waits

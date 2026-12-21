@@ -33,7 +33,8 @@ from rules.solcarry import solari_carry
 CH_RUN_MUL = 1.0       # multiplicative average rise per unit of kb / total (transaction impact 0.75 + Minor Houses ratio shift)
 CH_RUN_ADD = 150000    # additive pool-drain drift scale divided by totalShares per unit of kb / total (CMarket_Share_Price_NullAugment 3000 x BuyFactor 1.4 x 10 ticks/d x 12.5 d x ~0.29 vol)
 CH_COOLDOWN_D = 25     # days: the same-direction cooldown of the whole market (CMarket_Transaction_Same_Cooldown, docs/REVERSING.md "Cooldown")
-CH_CORRINO_STAKE_NET = 120.0  # min Solari net/day for Corrino's per-1% `stake` exemption (also requires PLAN_LEVEL < 2)
+CH_CORRINO_STAKE_NET = 120.0  # min Solari net/day for Corrino's per-1% `stake` exemption
+CH_CORRINO_CAMP_SURPLUS = 3500.0  # min (free - wr) Solari to keep Corrino exempt even during a level-2 base-kill campaign
 
 
 def pinned_frac(v):
@@ -170,28 +171,36 @@ def hoard_target(fb, b, cx, kind, mode, tgt, s, tot, qb, free, wr, done):
     fb.op('Mov', dst=tgt, src=_ratio(fb, b, CH_LINE_1))
 
 
-def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt):
-    """Jump to `exempt` when `x` is Corrino with strong Solari surplus (`sol_net >= CH_CORRINO_STAKE_NET`) and NOT in an
-    active level-2 base-kill campaign (`PLAN_LEVEL < 2`). Otherwise fall through so Corrino obeys the standard stake-line
-    and `path_check` funding gates instead of leaking Solari into 5-share drips while broke or campaigning."""
+def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt, free=None, wr=None):
+    """Jump to `exempt` when `x` is Corrino with strong Solari surplus (`sol_net >= CH_CORRINO_STAKE_NET`) and either
+    NOT in an active level-2 base-kill campaign (`PLAN_LEVEL < 2`) OR holding genuine idle cash surplus
+    (`free - wr >= CH_CORRINO_CAMP_SURPLUS`). Otherwise fall through so Corrino obeys the standard stake-line and
+    `path_check` funding gates instead of leaking Solari into 5-share drips while broke or campaigning."""
     no = _uid('chce')
     fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Corrino'))), b=b.const('i32', 0), offset=no)
     if sol_net is None:
         sol_net = b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_SOLARI))
     fb.op('JSLt', a=sol_net, b=b.const('f64', CH_CORRINO_STAKE_NET), offset=no)
     bks.plan_level_below(fb, b, cx, x, 2, exempt)
+    if free is not None:
+        sur = fb.reg(cx.t('f64'))
+        if wr is not None:
+            fb.op('Sub', dst=sur, a=free, b=wr)
+        else:
+            fb.op('Mov', dst=sur, src=free)
+        fb.op('JSGte', a=sur, b=b.const('f64', CH_CORRINO_CAMP_SURPLUS), offset=exempt)
     fb.label(no)
 
 
 def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note, sol_net=None):
     """Emitted inside `_stake_buy` before the lot is priced. Falls through when the faction buys on (not in plain stake mode,
-    a surplus non-campaigning Corrino, strictly past the first line, or the whole path to the line is paid). Else sets
-    `why` (`path`) and jumps to `note`: nothing is bought, nothing is sold."""
+    a surplus non-campaigning or cash-surplus Corrino, strictly past the first line, or the whole path to the line is paid).
+    Else sets `why` (`path`) and jumps to `note`: nothing is bought, nothing is sold."""
     f64 = cx.t('f64')
     skip, lf = _uid('chps'), _uid('chpf')
     zero, zi = b.const('f64', 0), b.const('i32', 0)
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=skip)
-    corrino_stake_exempt(fb, b, cx, x, kind, sol_net, skip)
+    corrino_stake_exempt(fb, b, cx, x, kind, sol_net, skip, free=free, wr=wr)
     fb.op('JSLte', a=tgt, b=zero, offset=skip)
     f, inc = fb.reg(f64), fb.reg(f64)
     kb, kf, c0 = line_cost(fb, b, cx, s, tot, qb, skip)

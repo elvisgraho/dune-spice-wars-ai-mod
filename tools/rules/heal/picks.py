@@ -4,6 +4,7 @@ from rules.armyclaims import _claimed, _rallying, _campaign_owned, _pick_filter
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.tasks import _release_owner
+from rules.leave import occ_keeper
 from rules.heal.homespare import home_spare, clear_idle_alarm
 from rules.heal.defdiv import build_defdiv
 
@@ -448,6 +449,9 @@ def _defense_extras(cx, helpers, idle, new_ids):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, s), b=r, offset='l')
     fb.op('Call2', dst=ok, fun=idle, arg0=a, arg1=orders)
     fb.op('JFalse', cond=ok, offset='l')
+    occ_keeper(fb, b, cx, a, 'dex_nkp')
+    fb.op('JAlways', offset='l')
+    fb.label('dex_nkp')
     b.call('hl.types.ArrayObj.push', res, fb.dyn(a))
     _log_ev(fb, b, cx, helpers, 'lowpick', [('f', fb.get(fac, 'kind')), ('a', a), ('hp%', lr), ('src', 'extra')])
     fb.op('JAlways', offset='l')
@@ -586,6 +590,52 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.op('JAlways', offset='l')
         fb.label('nmbl')
     if tag in ('siege', 'defense'):
+        # Single designated occupation keeper (`occ_keeper`, rules/leave.py): protect the 1 keeper holding an active
+        # non-main-base occupation (`occupationAction != null`) from `siege` / `defense` / `ArmyFight` picks, while
+        # leaving extra escort armies free to respond. Exempt ONLY a truly desperate own-base emergency: main-base
+        # Defense (`prio >= 10`) with no other defenders available (`res.length <= 1`), an active main base below
+        # 0.85 HP, and active `own_base_siege`.
+        occ_keeper(fb, b, cx, a, 'nokp')
+        if tag == 'defense':
+            fb.op('JSLt', a=prio, b=b.const('i32', 10), offset='okp_rm')
+            fb.op('JSGt', a=b.field(res, 'length'), b=one, offset='okp_rm')
+            okf = b.field(b.field(0, 'controller'), 'owner')
+            fb.op('JNull', reg=okf, offset='okp_rm')
+            okmbs = b.field(okf, 'mainBases')
+            ok_dmg = fb.reg(cx.t('bool'))
+            fb.op('Bool', dst=ok_dmg, value=False)
+            ok_hp = _ratio(fb, b, 0.85)
+            ok_seen = fb.reg(cx.t('i32'))
+            fb.op('Mov', dst=ok_seen, src=zi)
+            ok_me = fb.reg(cx.t('ent.Entity'))
+            fb.op('JNull', reg=okmbs, offset='okp_fb')
+            ok_k = fb.reg(cx.t('i32'))
+            fb.op('Mov', dst=ok_k, src=zi)
+            b.loop_head('okp_ml')
+            fb.op('JSGte', a=ok_k, b=b.field(okmbs, 'length'), offset='okp_fb')
+            ok_ms = b.cast(b.call('hl.types.ArrayObj.getDyn', okmbs, ok_k), 'ent.Structure')
+            fb.op('Incr', dst=ok_k)
+            fb.op('JNull', reg=ok_ms, offset='okp_ml')
+            fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', ok_ms), offset='okp_ml')
+            fb.op('Incr', dst=ok_seen)
+            fb.op('Mov', dst=ok_me, src=ok_ms)
+            fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', ok_me), b=ok_hp, offset='okp_ml')
+            fb.op('Bool', dst=ok_dmg, value=True)
+            fb.op('JAlways', offset='okp_chk')
+            fb.label('okp_fb')
+            fb.op('JSGt', a=ok_seen, b=zi, offset='okp_chk')
+            ok_mb = b.call('ent.Faction.get_mainBase', okf)
+            fb.op('JNull', reg=ok_mb, offset='okp_chk')
+            fb.op('Mov', dst=ok_me, src=ok_mb)
+            fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', ok_me), b=ok_hp, offset='okp_chk')
+            fb.op('Bool', dst=ok_dmg, value=True)
+            fb.label('okp_chk')
+            fb.op('JFalse', cond=ok_dmg, offset='okp_rm')
+            bks.own_base_siege(fb, b, cx, okf, 'nokp')
+        fb.label('okp_rm')
+        b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+        fb.op('JAlways', offset='l')
+        fb.label('nokp')
         # the last army of one of our Military orders in Action finishes an occupation alone (rules/release.py split
         # the rest off): taking it empties the order (removeUnit cancels it). A main-base defense still may
         kords = b.field(b.field(b.field(0, 'controller'), 'aiOrders'), 'orders')

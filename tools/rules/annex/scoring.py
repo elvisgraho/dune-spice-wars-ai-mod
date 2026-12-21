@@ -11,7 +11,7 @@ from rules.annex.pannexreach import emit_pannex_reach
 from rules.annex.dropwant import emit_drop_want
 from rules.annex.pannexsweep import emit_pannex_sweep
 from rules.pannexpolicy import _pannex_holder
-from rules.annex.supplyblock import build_supply_block  # noqa: F401  re-exported (rules/annex/__init__.py)
+from rules.annex.supplyblock import build_supply_block, emit_aend_fresh, emit_base1_reach  # noqa: F401  re-exported (rules/annex/__init__.py)
 from rules.goals import _capture_focus
 from rules.capcontest import public_slot_uid
 from rules.pressmode import PM_ANNEX, PM_LIBERATE
@@ -885,12 +885,8 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Bool', dst=rkg, value=False)
     rkt = fb.reg(cx.t('i32'))  # the focus village's `__uid` (read only when rkg is false; 0 on the drop path)
     fb.op('Mov', dst=rkt, src=b.const('i32', 0))
-    rkv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aend'), fb.dyn(1))
     rk_yes, rk_pa, rk_body = _uid('rky'), _uid('rkq'), _uid('rkb')
-    fb.op('JNull', reg=rkv, offset=rk_pa)
-    rks = b.cast(rkv, 'String')
-    for nm_ in ('NotEnoughArmies', 'ArmyNotStrongEnough'):
-        fb.op('JEq', a=b.call('String.__compare', rks, fb.dyn(fb.string(nm_))), b=b.const('i32', 0), offset=rk_yes)
+    emit_aend_fresh(fb, b, cx, 1, ('NotEnoughArmies', 'ArmyNotStrongEnough'), rk_yes, rk_pa)
     fb.label(rk_pa)
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=rk_no)
     _pannex_holder(fb, b, cx, 1, rk_no)
@@ -909,7 +905,10 @@ def build_scoring(cx, new_ids, helpers):
     rki, rkj = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=rki, src=b.const('i32', 0))
     rke = fb.reg(cx.t('ent.Entity'))
-    rkok = fb.reg(cx.t('bool'))
+    rkok, rkha = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    rkgd = cx.fn('ent.Zone.getDistanceToPlayerBase')
+    rkgn = fb.reg(cx.code.types[rkgd.type.value].definition.args[2].value)
+    fb.op('Null', dst=rkgn)
     b.loop_head('rkc')
     fb.op('JSGte', a=rki, b=n, offset='rkdone')
     fb.op('Mov', dst=rke, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, rki), 'ent.Entity'))
@@ -920,12 +919,15 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNotEq', a=b.cast(fb.get(rke, '__uid'), 'i32'), b=rkt, offset='rkc')  # no drop: only the focus is judged
     fb.label(rkuo)
     rka, rkl = _my_armies(fb, b, 1, 'rkc')
+    fb.op('Bool', dst=rkha, value=False)
     rky = _army_loop(fb, b, rka, rkl, rkj, 'rka', 'rkrm')
     fb.op('JNotNull', reg=b.field(rky, 'harvestComponent'), offset='rka')
+    fb.op('Bool', dst=rkha, value=True)
     fb.op('Call3', dst=rkok, fun=helpers['vsupd'], arg0=1, arg1=rky, arg2=rke)
     fb.op('JTrue', cond=rkok, offset='rkc')
     fb.op('JAlways', offset='rka')
     fb.label('rkrm')
+    emit_base1_reach(fb, b, cx, 1, rke, rkha, rkgd, rkgn, 'rkc')  # 1-hop Main Base ring (incl. ImpBase #2) is reachable
     emit_drop_want(fb, b, cx, helpers, rke)  # a faction without the ability: a payable village behind supply wants a Supply Drop (annex/dropwant.py)
     emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw)  # neutral: the Peaceful Annexation first (annex/pannexreach.py)
     fb.op('JFalse', cond=rkg, offset='rkc')  # the focus stays a candidate: an army that comes within reach still annexes it

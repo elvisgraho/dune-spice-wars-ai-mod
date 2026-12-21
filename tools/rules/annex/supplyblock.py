@@ -5,6 +5,37 @@ Moved out of scoring.py (rule size limit); scoring.py re-exports `build_supply_b
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import gate_site
 
+AREACH_TTL = 60.0  # s: expire sticky NotEnoughArmies / ArmyNotStrongEnough `aend` lockout in `areach`
+
+
+def emit_aend_fresh(fb, b, cx, fac, reasons, yes, no):
+    """Jump to `yes` when `fac`'s last action-end reason (`aend`) matches one of `reasons` AND its timestamp
+    (`aendt`) is within AREACH_TTL s; otherwise jump to `no` (or fall through into `no`)."""
+    rkv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aend'), fb.dyn(fac))
+    fb.op('JNull', reg=rkv, offset=no)
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aendt'), fb.dyn(fac))
+    fb.op('JNull', reg=tv, offset=no)
+    ts = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=ts, src=tv)
+    fb.op('Sub', dst=ts, a=b.field(_state(fb, b, cx), 'time'), b=ts)
+    fb.op('JSGt', a=ts, b=b.const('f64', AREACH_TTL), offset=no)
+    rks = b.cast(rkv, 'String')
+    for nm_ in reasons:
+        fb.op('JEq', a=b.call('String.__compare', rks, fb.dyn(fb.string(nm_))), b=b.const('i32', 0), offset=yes)
+
+
+def emit_base1_reach(fb, b, cx, fac, ent, has_army, gdb, gnull, yes):
+    """Jump to `yes` (keep candidate reachable) when `fac` has >= 1 combat army (`has_army`) and `ent`'s zone
+    borders ANY active player Main Base (`getDistanceToPlayerBase(fac) == 1`, including ImpBase #2)."""
+    sk = _uid('rkb1')
+    fb.op('JFalse', cond=has_army, offset=sk)
+    z = b.call('ent.Entity.get_zone', ent)
+    fb.op('JNull', reg=z, offset=sk)
+    hp = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=hp, fun=gdb.findex.value, arg0=z, arg1=fac, arg2=gnull)
+    fb.op('JEq', a=hp, b=b.const('i32', 1), offset=yes)
+    fb.label(sk)
+
 
 def _army_state_row(fb, b, cx, helpers, names, ix, fac, rsn):
     """Row `nlarm` (f, r, ms, mf, df, rs, pt, dc, ot, au) when a siege launch ended without an army (NoAvailableArmy / NotEnoughArmies /
@@ -148,6 +179,7 @@ def build_supply_block(cx, helpers, new_ids):
     fb.label('er_d')
     fb.op('JNull', reg=rsn, offset='er_n')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'aend'), fb.dyn(fac), fb.dyn(rsn))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'aendt'), fb.dyn(fac), fb.dyn(b.field(_state(fb, b, cx), 'time')))
     fb.label('er_n')
     _army_state_row(fb, b, cx, helpers, names, ix, fac, rsn)
     fb.op('JNotEq', a=ix, b=b.const('i32', isup), offset='end')

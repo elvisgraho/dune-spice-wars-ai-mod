@@ -35,8 +35,51 @@ lt landing game time, tx next payable tax game time, 0 none) at each change. Ori
 adds a record, the weight and the hold are the goal hooks'."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules.common import _global_map, _log_ev, _ratio, _state, _uid
+from rules import bkstate as bks
 from rules.research import route_objective
 from rules.hegfinish import VH_CAPS, VH_STAT, VH_TAXT, VH_UIDS
+from rules.hegvalue import RES_HEGEMONY
+
+AFOC_HEG_FIN = 120.0   # days: `why: heg` counted-slot override only runs when Hegemony finish is genuinely close
+AFOC_HEG_MIN = 15000.0 # Hegemony stock threshold for `why: heg` counted-slot override
+AFOC_COR1_K = 0.75     # min score ratio for a non-spice, non-1-hop counted slot to replace a Corrino 1-hop village
+
+
+def _heg_urgent(fb, b, cx, fac):
+    """bool register = True when `fac` is genuinely close to a Hegemony finish (own Hegemony >= AFOC_HEG_MIN or
+    Hegemony ETA `bkdh` <= AFOC_HEG_FIN days). Gates `why: heg` / `hi=1` overrides off mid-game Annex choices."""
+    ok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ok, value=False)
+    yes, done = _uid('afhy'), _uid('afhd')
+    hv = b.call('ent.Faction.getResource', fac, b.const('i32', RES_HEGEMONY))
+    fb.op('JSGte', a=hv, b=b.const('f64', AFOC_HEG_MIN), offset=yes)
+    fv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_HEG), fb.dyn(fac))
+    fb.op('JNull', reg=fv, offset=done)
+    fd = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=fd, src=fv)
+    fb.op('JSGt', a=fd, b=b.const('f64', AFOC_HEG_FIN), offset=done)
+    fb.label(yes)
+    fb.op('Bool', dst=ok, value=True)
+    fb.label(done)
+    return ok
+
+
+def _ent_spice(fb, b, cx, ent, no):
+    """Jump to `no` unless `ent` is non-null and its zone has Spice."""
+    fb.op('JNull', reg=ent, offset=no)
+    z = b.call('ent.Entity.get_zone', ent)
+    fb.op('JNull', reg=z, offset=no)
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', z), offset=no)
+
+
+def _ent_cor1(fb, b, cx, fac, ent, gdb, gnull, no):
+    """Jump to `no` unless `ent` is non-null and its zone has getDistanceToPlayerBase(fac) == 1."""
+    fb.op('JNull', reg=ent, offset=no)
+    z = b.call('ent.Entity.get_zone', ent)
+    fb.op('JNull', reg=z, offset=no)
+    hp = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=hp, fun=gdb.findex.value, arg0=z, arg1=fac, arg2=gnull)
+    fb.op('JNotEq', a=hp, b=b.const('i32', 1), offset=no)
 
 
 def _slots(fb, b, cx, fac):
@@ -192,6 +235,10 @@ def build_annex_focus(cx, helpers, new_ids):
         fb.op('Mov', dst=r, src=b.const('f64', 0))
     best = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=best)
+    oent = fb.reg(cx.t('ent.Entity'))   # existing sl=0 focus entity & score (protected against weak `why: heg` swaps)
+    fb.op('Null', dst=oent)
+    osc = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=osc, src=b.const('f64', 0))
     swap, otgt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))   # swap 1: a vanilla-scored focus checks for a counted village
     fb.op('Mov', dst=swap, src=b.const('i32', 0))
     fb.op('Mov', dst=otgt, src=b.const('i32', -1))
@@ -213,7 +260,7 @@ def build_annex_focus(cx, helpers, new_ids):
     b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))   # our own, lapsed
     fb.op('JAlways', offset='choose')
     fb.label('mine')
-    _scan(fb, b, cx, 3, n, 'afm', 'afm_d', tgt, cnt, found, best, bs)
+    _scan(fb, b, cx, 3, n, 'afm', 'afm_d', tgt, cnt, found, best, bs, hit=oent)
     fb.label('afm_d')
     fb.op('JSGt', a=found, b=b.const('f64', 0), offset='keep')
     fb.op('JSLte', a=cnt, b=b.const('f64', 0), offset='end')   # a blocked scan: the record and its wait clock stay
@@ -243,6 +290,7 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('JSGt', a=sl0, b=zero, offset='end')
     fb.op('Mov', dst=swap, src=b.const('i32', 1))
     fb.op('Mov', dst=otgt, src=tgt)
+    fb.op('Mov', dst=osc, src=found)
     fb.op('JAlways', offset='choose')
     fb.label('choose')
     route_objective(fb, b, cx, 1, 'end')
@@ -251,8 +299,9 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('Mov', dst=bs, src=b.const('f64', 0))
     _scan(fb, b, cx, 3, n, 'afc', 'afc_d', None, cnt, found, best, bs, late=[lu for _s, _u, lu in slots])
     fb.label('afc_d')
-    # a capture the estimate counts (lands before the finish, saves days) is preferred over the best score; the first slot
-    # that is a valid candidate wins. Otherwise vanilla's best stays (a dropped village was skipped by the scan above)
+    # a capture the estimate counts (lands before the finish, saves days) is preferred over the best score ONLY when
+    # Hegemony is genuinely close (fin <= AFOC_HEG_FIN or own Hegemony >= AFOC_HEG_MIN); never swap off a needed Spice
+    # village (nsp < 2, non-SPICE_ANY) onto non-Spice, or off a Corrino 1-hop ring village onto a weak non-1-hop village
     slot = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=slot, src=b.const('i32', 0))
     hit = fb.reg(cx.t('ent.Entity'))
@@ -261,6 +310,72 @@ def build_annex_focus(cx, helpers, new_ids):
     ltime = fb.reg(cx.t('f64'))
     fb.op('Null', dst=hit)   # read only after a slot's scan found its village, but set on every path
     fb.op('Mov', dst=ltime, src=b.const('f64', 0))   # logged (lt) only with a slot, else unread
+    heg_ok = _heg_urgent(fb, b, cx, 1)
+    fb.op('JFalse', cond=heg_ok, offset='picked')
+    # protection baseline: existing sl=0 focus (`oent`/`osc`) on swap, else highest-scored candidate (`best`/`bs`)
+    ref_ent = fb.reg(cx.t('ent.Entity'))
+    ref_sc = fb.reg(cx.t('f64'))
+    ref_uid = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ref_ent, src=best)
+    fb.op('Mov', dst=ref_sc, src=bs)
+    fb.op('Mov', dst=ref_uid, src=b.const('i32', -1))
+    rb_n = _uid('afrn')
+    fb.op('JNull', reg=best, offset=rb_n)
+    fb.op('Mov', dst=ref_uid, src=b.cast(fb.get(best, '__uid'), 'i32'))
+    fb.label(rb_n)
+    rb_s = _uid('afrs')
+    fb.op('JEq', a=swap, b=zero, offset=rb_s)
+    fb.op('JNull', reg=oent, offset=rb_s)
+    fb.op('Mov', dst=ref_ent, src=oent)
+    fb.op('Mov', dst=ref_sc, src=osc)
+    fb.op('Mov', dst=ref_uid, src=otgt)
+    fb.label(rb_s)
+    exempt, is_cor = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=exempt, value=False)
+    fb.op('Bool', dst=is_cor, value=False)
+    fkd = b.field(1, 'kind')
+    kd_d = _uid('afkd')
+    fb.op('JNull', reg=fkd, offset=kd_d)
+    for nm_ in SPICE_ANY:
+        sx_ = _uid('afsx')
+        fb.op('JNotEq', a=b.call('String.__compare', fkd, fb.dyn(fb.string(nm_))), b=zero, offset=sx_)
+        fb.op('Bool', dst=exempt, value=True)
+        fb.label(sx_)
+    fb.op('JNotEq', a=b.call('String.__compare', fkd, fb.dyn(fb.string('Corrino'))), b=zero, offset=kd_d)
+    fb.op('Bool', dst=is_cor, value=True)
+    fb.label(kd_d)
+    nsp = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=nsp, src=b.const('i32', 1))
+    nsd = fb.get(1, 'cacheData', 'numSpiceVillages')
+    nsp_d = _uid('afns')
+    fb.op('JNull', reg=nsd, offset=nsp_d)
+    fb.op('SafeCast', dst=nsp, src=nsd)
+    fb.label(nsp_d)
+    need_sp = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=need_sp, value=False)
+    ns_no = _uid('afnn')
+    fb.op('JTrue', cond=exempt, offset=ns_no)
+    fb.op('JSGte', a=nsp, b=b.const('i32', 2), offset=ns_no)
+    fb.op('Bool', dst=need_sp, value=True)
+    fb.label(ns_no)
+    gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
+    gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
+    fb.op('Null', dst=gnull)
+    ref_sp, ref_c1 = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ref_sp, value=False)
+    fb.op('Bool', dst=ref_c1, value=False)
+    rsp_n = _uid('afrp')
+    fb.op('JFalse', cond=need_sp, offset=rsp_n)
+    _ent_spice(fb, b, cx, ref_ent, rsp_n)
+    fb.op('Bool', dst=ref_sp, value=True)
+    fb.label(rsp_n)
+    rc1_n = _uid('afrc')
+    fb.op('JFalse', cond=is_cor, offset=rc1_n)
+    _ent_cor1(fb, b, cx, 1, ref_ent, gdb, gnull, rc1_n)
+    fb.op('Bool', dst=ref_c1, value=True)
+    fb.label(rc1_n)
+    c1_min = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=c1_min, a=ref_sc, b=_ratio(fb, b, AFOC_COR1_K))
     # the first slot that is a valid candidate wins; one landing before the faction's next payable tax first (a village that
     # lands before it counts for that tax's Hegemony), when a tax is known
     for pas in (0, 1):
@@ -279,6 +394,23 @@ def build_annex_focus(cx, helpers, new_ids):
             _scan(fb, b, cx, 3, n, hd, hdn, u, cnt2, found, best2, bs2, hit=hit)
             fb.label(hdn)
             fb.op('JSLte', a=found, b=b.const('f64', 0), offset=nk)
+            ok_sl, chk_c1, chk_h1 = _uid('afo'), _uid('af1'), _uid('af2')
+            fb.op('JEq', a=u, b=ref_uid, offset=ok_sl)   # promoting our own focus/best is always allowed
+            fb.op('JFalse', cond=ref_sp, offset=chk_c1)
+            _ent_spice(fb, b, cx, hit, nk)               # never swap off Spice #1/#2 onto a non-Spice village
+            fb.op('JAlways', offset=ok_sl)
+            fb.label(chk_c1)
+            fb.op('JFalse', cond=ref_c1, offset=ok_sl)
+            fb.op('JFalse', cond=need_sp, offset=chk_h1)
+            _ent_spice(fb, b, cx, hit, chk_h1)           # Spice #1/#2 may replace a non-Spice 1-hop village
+            fb.op('JAlways', offset=ok_sl)
+            fb.label(chk_h1)
+            sc_chk = _uid('af3')
+            _ent_cor1(fb, b, cx, 1, hit, gdb, gnull, sc_chk)  # another 1-hop village is allowed
+            fb.op('JAlways', offset=ok_sl)
+            fb.label(sc_chk)
+            fb.op('JSLt', a=found, b=c1_min, offset=nk)  # reject weak non-spice, non-1-hop swap off Corrino 1-hop
+            fb.label(ok_sl)
             fb.op('Mov', dst=best, src=hit)
             fb.op('Mov', dst=bs, src=found)
             fb.op('Mov', dst=slot, src=b.const('i32', k + 1))

@@ -19,7 +19,8 @@ RULE_LOG_GROUP = 'opsbrain'  # stable dact source; independent of this module's 
 
 ENGAGE = 4
 SAB_R = 130  # Defense Sabotage: cast once an order army is this close to the target (turret range 80 + ~8 s)
-BREACH_R = 100  # Defense Breaches (MDefenseSabotage): tighter than BC_BREACH_R (130) so all 90 s land during active base contact
+BREACH_R = 100     # Defense Breaches / Sabotage: tighter than BC_BREACH_R (130) so all 90 s land during active base contact
+BASE_HIT_R = 85.0  # base-contact range (gun range 80 + 5u margin, matching bcamp n80)
 AWAKE_HOPS = 2  # Awaken the People: on a village of the target's owner at least this many zones from our target
 OPH_T = 60   # s: `ophold` snapshot period per faction
 OPS_ABILITY = {
@@ -191,34 +192,59 @@ class Ops:
         fb.label(u + 'ok')
 
 
-def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end, *, march_ok=False, rad=BC_BREACH_R):
-    """Base-kill ops: loop the armies and fall through with (army, distance) of one at war with leader `bkl`, within
-    `rad` (default BC_BREACH_R) of its base `blbe`, of its owner's current go's wave (`bcdpa` >= `bcgt`; with `march_ok=True`, also a
-    current-go marcher `march_member` approaching/on the ring). Jumps to `miss` when none, `end` when no armies."""
+def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end, *, march_ok=False, rad=BC_BREACH_R, require_strike=True):
+    """Base-kill ops: require committed strike (`STRIKE[blbe]`) when `require_strike`, then scan live at-war wave armies
+    (`bcdpa` >= `bcgt`; plus `march_member` when `march_ok`) and fall through with closest `(best_a, best_d)` only when
+    >= 2 are in base contact (`<= BASE_HIT_R`) AND (`n_in >= 3` or `n_in >= 2` with `2 * n_in >= n_wave`)."""
+    if require_strike:
+        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(blbe)), offset=miss)
     bsa = b.field(state, 'armies')
     fb.op('JNull', reg=bsa, offset=end)
-    bak = fb.reg(cx.t('i32'))
-    bax = _army_loop(fb, b, bsa, b.field(bsa, 'length'), bak, loop, miss)
+    u = _uid('bwa')
+    i0, c2 = b.const('i32', 0), b.const('i32', 2)
+    n_wave, n_in, n_hit, n2, bak = (fb.reg(cx.t('i32')) for _ in range(5))
+    for r in (n_wave, n_in, n_hit):
+        fb.op('Mov', dst=r, src=i0)
+    best_a = fb.reg(cx.t('ent.Army'))
+    fb.op('Null', dst=best_a)
+    best_d, bdd, bgq = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=best_d, src=b.const('f64', 1e9))
+    m_gt = _global_map(fb, b, cx, bks.GO_TIME)
+    bax = _army_loop(fb, b, bsa, b.field(bsa, 'length'), bak, loop, u + 'd')
     bao = b.call('ent.Entity.get_owner', bax)
     fb.op('JNull', reg=bao, offset=loop)
     fb.op('JEq', a=bao, b=bkl, offset=loop)
-    bdd = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=bdd, src=b.call('ent.Entity.getDistTo', bax, blbe))
-    fb.op('JSGt', a=bdd, b=b.const('f64', rad), offset=loop)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, bao, bkl), offset=loop)
     if march_ok:
-        u_ = _uid('bwa')
-        bks.march_member(fb, b, cx, bax, u_ + 'y', u_ + 'w', be=blbe, fac=bao)
-        fb.label(u_ + 'w')
+        bks.march_member(fb, b, cx, bax, u + 'y', u + 'w', be=blbe, fac=bao)
+        fb.label(u + 'w')
     bwl = bks.wave_left(fb, b, cx, bax, loop)
-    bgt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_TIME), fb.dyn(bao))
+    bgt = b.call('haxe.ds.ObjectMap.get', m_gt, fb.dyn(bao))
     fb.op('JNull', reg=bgt, offset=loop)
-    bgq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=bgq, src=bgt)
     fb.op('JSLt', a=bwl, b=bgq, offset=loop)
     if march_ok:
-        fb.label(u_ + 'y')
-    return bax, bdd
+        fb.label(u + 'y')
+    fb.op('Incr', dst=n_wave)
+    fb.op('Mov', dst=bdd, src=b.call('ent.Entity.getDistTo', bax, blbe))
+    fb.op('JSGt', a=bdd, b=b.const('f64', rad), offset=loop)
+    fb.op('Incr', dst=n_in)
+    fb.op('JSGt', a=bdd, b=b.const('f64', BASE_HIT_R), offset=u + 'nh')
+    fb.op('Incr', dst=n_hit)
+    fb.label(u + 'nh')
+    fb.op('JSGte', a=bdd, b=best_d, offset=loop)
+    fb.op('Mov', dst=best_d, src=bdd)
+    fb.op('Mov', dst=best_a, src=bax)
+    fb.op('JAlways', offset=loop)
+    fb.label(u + 'd')
+    fb.op('JSLt', a=n_in, b=c2, offset=miss)
+    fb.op('JSLt', a=n_hit, b=c2, offset=miss)
+    fb.op('JSGte', a=n_in, b=b.const('i32', 3), offset=u + 'ok')
+    fb.op('Add', dst=n2, a=n_in, b=n_in)
+    fb.op('JSLt', a=n2, b=n_wave, offset=miss)
+    fb.label(u + 'ok')
+    fb.op('JNull', reg=best_a, offset=miss)
+    return best_a, best_d
 
 
 def _bk_live_go(fb, b, cx, kbe, t, ct, miss):
@@ -246,9 +272,8 @@ def _bk_cd(fb, b, mp, kbe, t, ct, miss, go_lbl):
 
 
 def _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state):
-    """Kit ops: Defense Sabotage (MGearSabotage, -30% gun power, 90 s) on the leader's base zone under the Breaches'
-    arrival condition (a wave army of the current go within BC_BREACH_R of the base), so both 90 s effects overlap the
-    wave's arrival. One cast per base per OPS_DUR across the coalition (map `bcgs` B -> cast time)."""
+    """Kit ops: Defense Sabotage (MGearSabotage, -30% gun power, 90 s) on leader's base zone once the strike is committed
+    and the wave is in base contact (`rad=BREACH_R`), overlapping Breaches. One cast per base per OPS_DUR (`bcgs`)."""
     g = fb.try_()
     kl = _bk_target(fb, b, cx, fac, 'kg_end')
     kbe = bks.camp_base(fb, b, cx, fac, kl, 'kg_end')
@@ -259,7 +284,7 @@ def _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state):
     _bk_cd(fb, b, bcgs, kbe, t, ct, 'kg_end', 'kg_go')
     kz = b.call('ent.Entity.get_zone', kbe)
     fb.op('JNull', reg=kz, offset='kg_end')
-    kax, kd = _bk_wave_arrival(fb, b, cx, state, kl, kbe, 'kg_a', 'kg_end', 'kg_end')
+    kax, kd = _bk_wave_arrival(fb, b, cx, state, kl, kbe, 'kg_a', 'kg_end', 'kg_end', rad=BREACH_R)
     o_.cast('MGearSabotage', mgs, 'basekill', 'kg_end', zone=kz, extra=[('a', kax), ('d', kd)])
     b.call('haxe.ds.ObjectMap.set', bcgs, fb.dyn(kbe), fb.dyn(t))
     fb.label('kg_end')
@@ -267,7 +292,7 @@ def _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state):
 
 
 def _bk_corrino_ops(fb, b, cx, o_, lst, fac, t, state):
-    """Corrino base-kill op during PHASE == 2 (live campaign, marcher/wave within BC_BREACH_R of target Main Base):
+    """Corrino base-kill op during committed live strike (`STRIKE[kbe]`, wave/marchers in contact within `BC_BREACH_R`):
     MInterdictionZone (apply.need=3 Village, NOT MainBase: blocks leader's nearest Airfield/village Shuttle)."""
     g = fb.try_()
     kl = _bk_target(fb, b, cx, fac, 'co_end')
@@ -575,13 +600,9 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
         fb.op('CallN', dst=q, fun=cover, args=[fac, se, se, fno, nul_arr])
         fb.op('Add', dst=dst, a=dst, b=q)
 
-    # ---- 0 base kill (common.BK_OPS): Administrative Burden on the leader's base B once its army was wiped (user:
-    # only useful then, it adds rebuild time: its army as we last saw it, fpow, <= BK_AB_WIPE x its peak within
-    # BK_AB_PEAK_T, shared maps `bkpk` / `bkpkt` leader -> peak / time), any time in the plan; Defense Breaches while
-    # the campaign on B is in go (rules/bkill.py `bcp`) and live, once a wave army of the go's (a plan member at war with
-    # the leader, left with its go's wave) is within BC_BREACH_R of B (1.5 x damage while the walls are hit; the wave
-    # reaches 100 of B 40-235 s into a go, so a cast at go start spent its 90 s before it; opcast logs `d`, that distance); one cast per op per base per OPS_DUR
-    # across the coalition (maps `bcab` / `bcds` B -> cast time)
+    # ---- 0 base kill (common.BK_OPS): Administrative Burden once leader's army was wiped (fpow <= BK_AB_WIPE x peak
+    # within BK_AB_PEAK_T, maps `bkpk`/`bkpkt`); Defense Breaches during live committed strike (`bcp==2`, `STRIKE[blbe]`)
+    # once the wave is in multi-unit base contact (`_bk_wave_arrival`, `rad=BREACH_R`). Cooldown OPS_DUR (`bcab`/`bcds`).
     g0 = fb.try_()
     bkl = _bk_target(fb, b, cx, fac, 'bk_end')
     blbe = bks.camp_base(fb, b, cx, fac, bkl, 'bk_end')  # the base this faction's campaign is bound to
@@ -611,19 +632,12 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     bwq = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=bwq, a=bpk, b=_ratio(fb, b, BK_AB_WIPE))
     fb.op('JSGt', a=bcur, b=bwq, offset='bk_ph')
-    bcv = b.call('haxe.ds.ObjectMap.get', bcab, fb.dyn(blbe))
-    fb.op('JNull', reg=bcv, offset='bk_ab')
-    fb.op('SafeCast', dst=bct, src=bcv)
-    fb.op('Sub', dst=bct, a=t, b=bct)
-    fb.op('JSLt', a=bct, b=b.const('f64', OPS_DUR), offset='bk_ph')
-    fb.label('bk_ab')
+    _bk_cd(fb, b, bcab, blbe, t, bct, 'bk_ph', 'bk_ab')
     o_.cast('MAdministrativeBurden', mab, 'wiped', 'bk_ph', struct=blb, extra=[('H', bcur), ('pk', bpk)])
     b.call('haxe.ds.ObjectMap.set', bcab, fb.dyn(blbe), fb.dyn(t))
     fb.op('JAlways', offset='bk_end')  # one cast per tick
     fb.label('bk_ph')
-    # (diagnostic 2026-10-25, match 72: Smugglers held Defense Breaches from ~1700 s with coalition armies 31-81 from
-    # Arrakeen in a go, and nothing was cast or failed: `bkopx` (f, why) names the gate that stopped a holder, once per
-    # 60 s: phase / stale / recent / trait / noarmy)
+    # `bkopx` (f, why) logs the gate that stopped a holder, once per 60 s: phase / stale / recent / trait / noarmy
     bcds = _global_map(fb, b, cx, bks.BREACH_CAST)
     mds = o_.held(lst, 'MDefenseSabotage', 'bk_end')
     bkowhy = fb.reg(cx.t('String'))
@@ -634,23 +648,16 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('SafeCast', dst=bph, src=bphv)
     fb.op('JNotEq', a=bph, b=b.const('i32', 2), offset='bk_ox')
     fb.op('Mov', dst=bkowhy, src=fb.string('stale'))
-    # a live campaign only (a member ran it within BK_LIVE_T, map `bcseen`): the phase map keeps a stale go when every
-    # member drops out of level 2 (review 2026-10-24)
+    # live campaign only (`bcseen` within BK_LIVE_T; phase map keeps a stale go if all members drop out of level 2)
     bsnv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SEEN), fb.dyn(blbe))
     fb.op('JNull', reg=bsnv, offset='bk_ox')
     fb.op('SafeCast', dst=bct, src=bsnv)
     fb.op('Sub', dst=bct, a=t, b=bct)
     fb.op('JSGt', a=bct, b=b.const('f64', BK_LIVE_T), offset='bk_ox')
     fb.op('Mov', dst=bkowhy, src=fb.string('recent'))
-    bcv2 = b.call('haxe.ds.ObjectMap.get', bcds, fb.dyn(blbe))
-    fb.op('JNull', reg=bcv2, offset='bk_ds2')
-    fb.op('SafeCast', dst=bct, src=bcv2)
-    fb.op('Sub', dst=bct, a=t, b=bct)
-    fb.op('JSLt', a=bct, b=b.const('f64', OPS_DUR), offset='bk_ox')
-    fb.label('bk_ds2')
+    _bk_cd(fb, b, bcds, blbe, t, bct, 'bk_ox', 'bk_ds2')
     fb.op('Mov', dst=bkowhy, src=fb.string('trait'))
-    # ... and never while the base still carries the effect, whoever cast it (user 2026-10-25: don't stack it; the
-    # map only knows our coalition's casts)
+    # never stack while the base still carries the effect, whoever cast it
     o_.ztrait(blb, 'TDefenseSabotage_MainBase', 'bk_ox')
     fb.op('Mov', dst=bkowhy, src=fb.string('noarmy'))
     bax, bdd = _bk_wave_arrival(fb, b, cx, state, bkl, blbe, 'bk_a', 'bk_ox', 'bk_end', rad=BREACH_R)

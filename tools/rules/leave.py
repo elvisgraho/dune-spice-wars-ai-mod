@@ -26,13 +26,16 @@ with no destination is no marcher and nothing is refused). A negative verdict re
                one marcher (killplan 043714: Smugglers' 2435 and Fremen's marchers 250-290 out were sent by focus at a hero
                standing at the base, a Marauder 100 past the ring and A_Soldiers 100 west of the route: "no farther from the
                base than a" held for every defender; the stack moved 150 units in 60 g and was strung out into the fight)
+  LV_OCCLEASH -5 the designated keeper of an active non-main-base occupation (`occ_keeper`) refuses to chase an enemy
+               outside occupation range (`!isInOccupationRange`) and beyond its own weapon range (`dist > attackRange`),
+               preventing melee keepers from being kited off the occupation circle while letting ranged keepers shoot in range
 A fresh `flee` or emergency Move is never judged here: the callers leave an owned army alone before they ask."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.armyclaims import _campaign_owned, _bk_target
 
 LV_OK, LV_FIRE, LV_BLOCK, LV_ENGAGE = 0, 1, 2, 3
-LV_CHASE, LV_BEHIND, LV_LATE, LV_OFFROUTE = -1, -2, -3, -4
+LV_CHASE, LV_BEHIND, LV_LATE, LV_OFFROUTE, LV_OCCLEASH = -1, -2, -3, -4, -5
 LV_BLOCK_X = 35  # extra walk (there and back, beyond the leg) at which an enemy still stands on the marcher's route (a guess: one LV_FIRE_R)
 LV_FIRE_R = 35  # an army this close to an enemy shoots it where it stands (a Hawk's range 35, the BK_ENGAGE_R note; a guess)
 LV_APPROACH_PAD = 25  # enemy within dist(a, be) + this or a.attackRange + this is blocking/contesting approach, not kiting
@@ -64,6 +67,91 @@ def can_hit_target(fb, b, cx, attacker, target, no, ref=None):
         fb.op('Mov', dst=te, src=target)
     fb.op('JFalse', cond=b.call('ent.comp.AttackComponent.hasAnyEligibleAttackCombo', atk, te, ref), offset=no)
     fb.label(ok)
+
+
+def occ_keeper(fb, b, cx, army, no, *, occ_out=None, sg_out=None):
+    """Fall through ONLY when `army` (ent.Army register) is the single designated keeper of an active, non-main-base
+    occupation owned by `army`'s faction (`occupationAction != null`, `getOccupierFaction == owner`, `!isMainBase`,
+    `!isFlying`, `isInOccupationRange`). Among eligible ground occupiers in `sg.occupyingArmies` (lifeRatio >= LIFE_CRIT),
+    deterministically selects one keeper (preferring `hasSafeRegen` permanent over temporary, lowest `__uid` tie-break)
+    so extra escorts stay free while the single keeper holds the occupation gauge. Jumps to `no` otherwise."""
+    u = _uid('okp')
+    oc = b.field(army, 'occupiedStructure')
+    fb.op('JNull', reg=oc, offset=no)
+    sg = b.field(oc, 'siege')
+    fb.op('JNull', reg=sg, offset=no)
+    fb.op('JNull', reg=b.field(sg, 'occupationAction'), offset=no)
+    own = b.call('ent.Entity.get_owner', army)
+    fb.op('JNull', reg=own, offset=no)
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=own, offset=no)
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', oc), offset=no)
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', army), offset=no)
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, army), offset=no)
+    occ_apd = b.field(sg, 'occupyingArmies')
+    fb.op('JNull', reg=occ_apd, offset=u + 'ok')
+    occ_raw = b.field(occ_apd, 'array')
+    fb.op('JNull', reg=occ_raw, offset=u + 'ok')
+    occ_arr = b.cast(occ_raw, 'hl.types.ArrayObj')
+    fb.op('JNull', reg=occ_arr, offset=u + 'ok')
+    olen = b.field(occ_arr, 'length')
+    fb.op('JSLte', a=olen, b=b.const('i32', 0), offset=u + 'ok')
+    life_min = _ratio(fb, b, LIFE_CRIT)
+    big_i = b.const('i32', 0x7fffffff)
+    ki, ku = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    best, bestr = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('ent.Army'))
+    fb.op('Null', dst=best)
+    fb.op('Null', dst=bestr)
+    best_u, bestr_u = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=best_u, src=big_i)
+    fb.op('Mov', dst=bestr_u, src=big_i)
+    x = _army_loop(fb, b, occ_arr, olen, ki, u + 'lp', u + 'dn')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', x), b=own, offset=u + 'lp')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', x), offset=u + 'lp')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, x), offset=u + 'lp')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', x), b=life_min, offset=u + 'lp')
+    fb.op('Mov', dst=ku, src=b.field(x, '__uid'))
+    fb.op('JSGte', a=ku, b=best_u, offset=u + 'pr')
+    fb.op('Mov', dst=best_u, src=ku)
+    fb.op('Mov', dst=best, src=x)
+    fb.label(u + 'pr')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', x), offset=u + 'lp')
+    fb.op('JSGte', a=ku, b=bestr_u, offset=u + 'lp')
+    fb.op('Mov', dst=bestr_u, src=ku)
+    fb.op('Mov', dst=bestr, src=x)
+    fb.op('JAlways', offset=u + 'lp')
+    fb.label(u + 'dn')
+    fb.op('JNull', reg=bestr, offset=u + 'ck')
+    fb.op('Mov', dst=best, src=bestr)
+    fb.label(u + 'ck')
+    fb.op('JNull', reg=best, offset=u + 'fb')
+    fb.op('JNotEq', a=army, b=best, offset=no)
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'fb')
+    fb.op('JSGt', a=olen, b=b.const('i32', 1), offset=no)
+    fb.label(u + 'ok')
+    if occ_out is not None:
+        fb.op('Mov', dst=occ_out, src=oc)
+    if sg_out is not None:
+        fb.op('Mov', dst=sg_out, src=sg)
+
+
+def _live_capture_target(fb, b, cx, army, fac, t, no):
+    """Return `ent.Entity` register holding `army`'s live `bks.CAPTURE_TARGET` (alive, not already owned by `fac`,
+    and either fresh campaign-owned within `CLAIM_TTL` or actively besieged/occupied by `fac`), else jump to `no`."""
+    u = _uid('lct')
+    cap_v = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.CAPTURE_TARGET), army, no, typ='ent.Entity')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', cap_v), offset=no)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', cap_v), b=fac, offset=no)
+    _campaign_owned(fb, b, cx, army, t, u + 'live', u + 'sg')
+    fb.label(u + 'sg')
+    cap_s = b.as_a(cap_v, 'ent.Structure', no)
+    csg = b.field(cap_s, 'siege')
+    fb.op('JNull', reg=csg, offset=no)
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', csg), b=fac, offset=u + 'live')
+    fb.op('JEq', a=b.field(csg, 'besiegingFaction'), b=fac, offset=u + 'live')
+    fb.op('JAlways', offset=no)
+    fb.label(u + 'live')
+    return cap_v
 
 
 def wave_chase(fb, b, cx, army, fac, te, t, no, member=None):
@@ -140,9 +228,19 @@ def build_leave(cx):
     fb.op('JNull', reg=fac, offset='end')
     t = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
-    # fire from where it stands (self-defense): ALWAYS above wave_chase so kiting guard never blocks fighting back
     dae, ded, dad, dq = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=dae, src=b.call('ent.Entity.getDistTo', 0, 1))
+    # Designated occupation keeper leash BEFORE LV_FIRE: refuse chasing an enemy outside the occupation circle
+    # and beyond this army's own weapon range so melee keepers cannot be kited off an active occupation ring
+    # while ranged keepers can still shoot back in range and melee keepers can fight enemies inside the ring.
+    ksg = fb.reg(cx.t('ent.comp.SiegeComponent'))
+    occ_keeper(fb, b, cx, army, 'lv_nkp', sg_out=ksg)
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', ksg, enemy), offset='lv_nkp')
+    fb.op('JSLte', a=dae, b=b.call('ent.Entity.get_attackRange', 0), offset='lv_nkp')
+    fb.op('Mov', dst=res, src=b.const('i32', LV_OCCLEASH))
+    fb.op('JAlways', offset='end')
+    fb.label('lv_nkp')
+    # fire from where it stands (self-defense): ALWAYS above wave_chase so kiting guard never blocks fighting back
     fb.op('JSGt', a=dae, b=b.const('f64', LV_FIRE_R), offset='lv_nf')
     fb.op('Mov', dst=res, src=b.const('i32', LV_FIRE))
     fb.op('JAlways', offset='end')
@@ -153,6 +251,16 @@ def build_leave(cx):
     fb.op('Mov', dst=res, src=b.const('i32', LV_FIRE))
     fb.op('JAlways', offset='end')
     fb.label('lv_wc')
+    dest = fb.reg(ent)
+    ringm = fb.reg(cx.t('bool'))  # the verdict reads the leg to the ring point (set below)
+    fb.op('Bool', dst=ringm, value=False)
+    fb.op('Mov', dst=dest, src=2)
+    fb.op('JNotNull', reg=dest, offset='lv_wc2')
+    # Live capture target (`bks.CAPTURE_TARGET`) takes precedence over base-kill wave_chase / `be`
+    cap_v = _live_capture_target(fb, b, cx, army, fac, t, 'lv_wc2')
+    fb.op('Mov', dst=dest, src=cap_v)
+    fb.op('JAlways', offset='lv_hd')
+    fb.label('lv_wc2')
     # a wave member of the campaign's current go refuses only enemies genuinely kiting away from the base
     wave_chase(fb, b, cx, army, fac, enemy, t, 'lv_nw', member='lv_en')
     fb.op('Mov', dst=res, src=b.const('i32', LV_CHASE))
@@ -161,10 +269,6 @@ def build_leave(cx):
     fb.op('Mov', dst=res, src=b.const('i32', LV_ENGAGE))
     fb.op('JAlways', offset='end')
     fb.label('lv_nw')
-    dest = fb.reg(ent)
-    ringm = fb.reg(cx.t('bool'))  # the verdict reads the leg to the ring point (set below)
-    fb.op('Bool', dst=ringm, value=False)
-    fb.op('Mov', dst=dest, src=2)
     fb.op('JNotNull', reg=dest, offset='lv_hd')
     # no destination: the campaign's own marchers walk to its base; any other army is no marcher (nothing refused)
     _campaign_owned(fb, b, cx, army, t, 'lv_co', 'end')

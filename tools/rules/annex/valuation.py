@@ -11,9 +11,10 @@ from rules.annex.swapgate import swap_waits
 from rules.annex.pick import drop_unaffordable, wake_gauge
 from rules.annexstamp import stamp_best, stamp_candidate, stamp_count, stamp_reserve
 
-CORRINO_ADJ_W = 1.35  # Corrino Annex factor for getDistanceToPlayerBase == 1 (ImperialTaxes + Megalopolis + ImperialAdministration)
+CORRINO_ADJ_W = 1.65  # Corrino Annex factor for getDistanceToPlayerBase == 1 (ImperialTaxes + Megalopolis + ImperialAdministration)
+CORRINO_ADJ2_W = 2.2  # Corrino dual-base overlap: bordering >= 2 active Main Bases (buffs + quirks stack 2x natively)
 ANNEX_PRECIOUS = 60   # flat Annex bonus for PreciousMetals (survives Corrino 3x 2-hop distance penalty)
-ANNEX_QUIRK_COR1, ANNEX_QUIRK_BASE = 22, 12  # per Solari/Econ quirk: Corrino 1-hop (2-3x stacks) vs other
+ANNEX_QUIRK_COR1, ANNEX_QUIRK_BASE = 22, 12  # per Solari/Econ quirk: Corrino 1-hop (2-3x stacks; 2x on dual-base) vs other
 SOL_QUIRK_IDS = ('Merchants', 'DataBrokers', 'SupplyChains', 'WaterTraders', 'GlassSculptors',
                  'IngeniousMind', 'HardWorkers', 'Versatile', 'DesertMiners', 'WellDiggers')
 
@@ -59,13 +60,9 @@ def _spice_holds(fb, b, cx, fac, exempt, nsp, t1, pick, cost_of, zero, c2, stand
 
 
 def _annex_value(fb, b, cx, helpers, res, mine, mn):
-    """Annex only (k = arg 2): value per cost on top of vanilla's score (closure f40995: -10 / zone of distance, resource fields in the zone (SpiceArea 40, others 10), region aiWeight (specials 20, Pole 40), main-base proximity x Outpost_DistanceCost_MRatio, owned neighbours x 10, +100 for a spice village while we own none; no annex cost at all, and tryAction then reserves Authority and waits when the pick is unaffordable).
-    For each positive score: vanilla's per-zone distance counts only the zones from our territory (a village bordering our land: 1), VAN_HOPS_CAP at most (the rest added back); + the special table (ANNEX_SPECIALS by region id x faction, ANNEX_SPECIALS_EARLY while we own < ANNEX_SP_EARLY_N villages, ANNEX_SPECIAL for an unlisted special, Smugglers capped at ANNEX_SP_SMUG_CAP), + ANNEX_SIETCH with a sietch in the zone (Zone.getSietch); SPICE_ANY factions lose vanilla's first-spice +100 and its SpiceArea +ANNEX_SPICE_VAN; x (1 + CENTER_W x closeness to the map centre = mean village position, 0 at the farthest village; none within CENTER_BASE_R of another faction's main base; not for factions without Annex distance cost: Smugglers); factions with distance annex costs x the NEAR_W compactness factor (distance to our nearest structure on our land; applied after the ring terms, never below 1 for a feasible ring village: aimod_ddhold); x cmin / cost (real Authority cost: siege.getOccupationActionCost("Annex"), cmin = cheapest candidate: a village costing 2 cheap ones counts half); a spice village while we own none x ANNEX_SPICE1 (not SPICE_ANY);
-    Fremen deep desert (Zone.updateOwner: a deep desert goes to the single owner of every neighbour with a village or main base, if it has DeepDesert_Surounded_GainControl): x (1 + w x min(DD_CAP, sum over unowned deep deserts next to the candidate of chance / (1 + neighbours still missing after it))), w = DD_W with the attribute, DD_W_PRE for Fremen before it; chance x DD_ENEMY per missing neighbour owned by another faction and per one within DD_BASE_R of another faction's main base; 0 when another faction's main base zone borders it; x DD_LINK when the candidate borders none of our non-deep-desert zones (reaching it means crossing desert); then + DD_ADD x best chance x w (x DD_LINK, x cmin / cost): a flat bonus like ANNEX_SPECIAL; an uncontested ring (chance still 1) divides by 1 + DD_MISS_K x (missing - 1) instead of missing, and its flat bonus is DD_ADD_UC (user). floor ANNEX_FLOOR.
-    Focus ring: lowest rank = villages missing (one within DD_BASE_R of another faction's main base or with an at-war stack at it, aimod_threat within LOCAL, counts twice) + hops from our main base; the nearer on a tie. A missing village under at-war threat also halves the ring's chance (DD_ENEMY), like one held by another faction. Logs `acand` per candidate (v0, hops, sp, cf, cen, dd, c, cmin, s) once per ASCORE_T per faction.
-    Top 3: when the best scored is unaffordable now (AIController.getMissingResources of its cost at priority 3 non-empty) and the 2nd or 3rd is affordable, the unaffordable ones above it get 0.99 / 0.98 x its score (log `aswap` from, to, s); none affordable: vanilla reserves Authority and waits on the best, for ASWAP_WAIT s at most (map `aswt` faction -> since when the best is unaffordable): then the best affordable candidate anywhere, every one scored above it to 0.98 x its score (log `aswap` with wait). Never the pressed village. Holds yield (rules/annex/hold.py, log `ayield`): the ring hold lifts and `goalhold` lets the walk run for the own focus when the dearer target is over AHOLD_SOON s of Authority away and an affordable candidate exists.
-    Ring hold (same factions): a candidate next to an unowned deep desert is a ring village (map 'dring' -> now); when a candidate is on an uncontested ring in progress (aimod_ddhold) with fewer than DD_TRIES Annex launches (map 'dtries', counted by the launch gate), or one of our armies runs an Annex order on such a village, every candidate that isn't a ring village is dropped (Fremen Adur: the spice village was annexed while the ring around the uncontested desert was open; dropped, raid pillages it instead).
-    Logs `ascore` (ASCORE_T per faction): tgt = our best, s, c (its cost), cmin, vb = vanilla's best (before this), v0 its vanilla score, vs = its score now, n candidates, hold = candidates dropped by the ring hold (never the director's pressed village)."""
+    """Annex-only (k = arg 2) value-per-cost scoring on top of vanilla's scores: hop cap, specials, sietch,
+    PreciousMetals, quirks, Corrino 1-hop/dual-base ring, Geothermal, spice #1-#3, compactness, centre, cmin/cost,
+    Fremen deep-desert rings/hold, top-3 affordability swap, and `acand`/`ascore` logs."""
     fac = 1
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='end')
     n = b.field(0, 'length')
@@ -77,17 +74,16 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     annex = fb.string('Annex')
     gav = cx.fn('ent.Object.getAtbVal')
     gat = [a.value for a in cx.code.types[gav.type.value].definition.args]
-    gref, gfac = fb.reg(gat[2]), fb.reg(gat[3])
-    fb.op('Null', dst=gref)
-    fb.op('Null', dst=gfac)
-    gobj = fb.reg(gat[0])
+    gobj, gref, gfac = fb.reg(gat[0]), fb.reg(gat[2]), fb.reg(gat[3])
+    for r_ in (gref, gfac):
+        fb.op('Null', dst=r_)
     fb.op('Mov', dst=gobj, src=fac)
     dcr = fb.reg(cx.t('f64'))
     fb.op('Call4', dst=dcr, fun=gav.findex.value, arg0=gobj, arg1=b.const('i32', 952), arg2=gref, arg3=gfac)
-    # SPICE_ANY faction? first spice village owned?
-    exempt, is_cor = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=exempt, value=False)
-    fb.op('Bool', dst=is_cor, value=False)
+    # SPICE_ANY faction? Corrino? first spice village owned?
+    exempt, is_cor, cor_dual = (fb.reg(cx.t('bool')) for _ in range(3))
+    for r_ in (exempt, is_cor):
+        fb.op('Bool', dst=r_, value=False)
     kd = b.field(fac, 'kind')
     fb.op('JNull', reg=kd, offset='an_kd')
     for nm in SPICE_ANY:
@@ -120,9 +116,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_nsp')
     # Fremen deep desert weight: DD_W with DeepDesert_Surounded_GainControl, DD_W_PRE for Fremen before it
     ddw, dd, con, miss, bdd, cmx = (fb.reg(cx.t('f64')) for _ in range(6))
-    fb.op('Mov', dst=ddw, src=zero)
-    fb.op('Mov', dst=dd, src=zero)
-    fb.op('Mov', dst=bdd, src=zero)
+    for r_ in (ddw, dd, bdd):
+        fb.op('Mov', dst=r_, src=zero)
     one_f, den = _ratio(fb, b, 1), _ratio(fb, b, DD_ENEMY)
     k1, k2, k3, k4 = (fb.reg(cx.t('i32')) for _ in range(4))
     hm = fb.reg(cx.t('bool'))
@@ -142,21 +137,14 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     brs, brc, brdd, trq = (fb.reg(cx.t('f64')) for _ in range(4))
     for r in (brs, brc, brdd):
         fb.op('Mov', dst=r, src=zero)
-    # Smugglers' Stakkanov (OPER_ATB): isolated villages get +20% prod and 2x siege time
-    oper = fb.reg(cx.t('bool'))
-    _ohas = cx.fn('ent.Object.hasAttribute')
-    _oat = [a_.value for a_ in cx.code.types[_ohas.type.value].definition.args]
-    _oobj, _oref, _ofac = fb.reg(_oat[0]), fb.reg(_oat[2]), fb.reg(_oat[3])
-    fb.op('Mov', dst=_oobj, src=fac)
-    fb.op('Null', dst=_oref)
-    fb.op('Null', dst=_ofac)
-    fb.op('Call4', dst=oper, fun=_ohas.findex.value, arg0=_oobj, arg1=b.const('i32', OPER_ATB), arg2=_oref, arg3=_ofac)
+    # Smugglers' Stakkanov (OPER_ATB) + Fremen deep-desert attribute (DD_ATB)
+    oper, hres = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     has = cx.fn('ent.Object.hasAttribute')
     hat = [a.value for a in cx.code.types[has.type.value].definition.args]
     href, hfac = fb.reg(hat[2]), fb.reg(hat[3])
-    fb.op('Null', dst=href)
-    fb.op('Null', dst=hfac)
-    hres = fb.reg(cx.t('bool'))
+    for r_ in (href, hfac):
+        fb.op('Null', dst=r_)
+    fb.op('Call4', dst=oper, fun=has.findex.value, arg0=gobj, arg1=b.const('i32', OPER_ATB), arg2=href, arg3=hfac)
     fb.op('Call4', dst=hres, fun=has.findex.value, arg0=gobj, arg1=b.const('i32', DD_ATB), arg2=href, arg3=hfac)
     fb.op('JFalse', cond=hres, offset='an_dpre')
     fb.op('Mov', dst=ddw, src=_ratio(fb, b, DD_W))
@@ -341,12 +329,11 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     # pass 1: cheapest candidate cost, vanilla's best
     vb = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=vb)
-    fb.op('Mov', dst=v0, src=zero)
-    fb.op('Mov', dst=cmin, src=big)
-    cnmin = fb.reg(cx.t('f64'))  # ... and the cheapest neutral one (the Underworld HQ reserve's: an easy expansion)
-    fb.op('Mov', dst=cnmin, src=big)
-    ncn = fb.reg(cx.t('f64'))  # neutral candidates of this pass (rules/annexstamp.py: read by the Pillage cost)
-    fb.op('Mov', dst=ncn, src=zero)
+    cnmin, ncn = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # cheapest neutral cost & neutral count
+    for r_ in (v0, ncn):
+        fb.op('Mov', dst=r_, src=zero)
+    for r_ in (cmin, cnmin):
+        fb.op('Mov', dst=r_, src=big)
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('an1')
     fb.op('JSGte', a=i, b=n, offset='an1d')
@@ -379,8 +366,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     best = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=best)
     bs, bc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=bs, src=zero)
-    fb.op('Mov', dst=bc, src=zero)
+    for r_ in (bs, bc):
+        fb.op('Mov', dst=r_, src=zero)
     qmap, qmv = fb.reg(cx.t('haxe.ds.StringMap')), fb.reg(cx.t('void'))
     fb.op('New', dst=qmap)
     fb.op('Call1', dst=qmv, fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=qmap)
@@ -500,7 +487,31 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_pm_y')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_PRECIOUS))
     fb.label('an_pm_n')
-    # Solari/Econ quirks (villageTraits): +22 on Corrino 1-hop ring (2x-3x stacks), +12 otherwise (pre-cmin/c)
+    # Corrino dual-base overlap: >= 2 active Main Bases bordering z (buffs + quirks stack 2x natively)
+    fb.op('Bool', dst=cor_dual, value=False)
+    fb.op('JFalse', cond=is_cor, offset='an_cd_d')
+    fb.op('JNotEq', a=hz2, b=b.const('i32', 1), offset='an_cd_d')
+    mbs_c, nb_c = b.field(fac, 'mainBases'), b.field(z, 'neighbors')
+    for r_ in (mbs_c, nb_c):
+        fb.op('JNull', reg=r_, offset='an_cd_d')
+    fb.op('JSLt', a=b.field(mbs_c, 'length'), b=b.const('i32', 2), offset='an_cd_d')
+    for r_ in (k1, j):
+        fb.op('Mov', dst=r_, src=zi)
+    b.loop_head('an_cd_l')
+    fb.op('JSGte', a=j, b=b.field(mbs_c, 'length'), offset='an_cd_d')
+    mbc = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs_c, j), 'ent.Structure')
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=mbc, offset='an_cd_l')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mbc), offset='an_cd_l')
+    fb.op('Mov', dst=te, src=mbc)
+    mbz = b.call('ent.Entity.get_zone', te)
+    fb.op('JNull', reg=mbz, offset='an_cd_l')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', nb_c, fb.dyn(mbz)), offset='an_cd_l')
+    fb.op('Incr', dst=k1)
+    fb.op('JSLt', a=k1, b=b.const('i32', 2), offset='an_cd_l')
+    fb.op('Bool', dst=cor_dual, value=True)
+    fb.label('an_cd_d')
+    # Solari/Econ quirks (villageTraits): +44 dual-base Corrino, +22 1-hop Corrino, +12 otherwise (pre-cmin/c)
     fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', s2, fac), offset='an_qk_d')
     vta = b.cast(fb.get(s2, 'villageTraits', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=vta, offset='an_qk_d')
@@ -508,6 +519,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JFalse', cond=is_cor, offset='an_qk_r')
     fb.op('JNotEq', a=hz2, b=b.const('i32', 1), offset='an_qk_r')
     fb.op('Mov', dst=qadd, src=b.const('f64', ANNEX_QUIRK_COR1))
+    fb.op('JFalse', cond=cor_dual, offset='an_qk_r')
+    fb.op('Mov', dst=qadd, src=b.const('f64', 2 * ANNEX_QUIRK_COR1))
     fb.label('an_qk_r')
     fb.op('Mov', dst=j, src=zi)
     b.loop_head('an_qk_l')
@@ -537,17 +550,13 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', se), b=bkl, offset='an_nld')
     fb.op('Bool', dst=ldr, value=True)
     fb.label('an_nld')
-    fb.op('JFalse', cond=hs, offset='an_nsp1')
-    fb.op('JSGte', a=nsp, b=b.const('i32', 1), offset='an_nsp1')
-    fb.op('JFalse', cond=exempt, offset='an_nsp1')
-    fb.op('JTrue', cond=ldr, offset='an_nsp1')
-    fb.op('Sub', dst=sc, a=sc, b=b.const('f64', 100))
-    fb.label('an_nsp1')
-    # ... and vanilla's spice field value (SpiceArea +40) too: SPICE_ANY factions don't need spice fields
+    # SPICE_ANY factions lose vanilla's SpiceArea (+40) and first-spice (+100) bonuses (except base-kill leader village)
     fb.op('JFalse', cond=hs, offset='an_nsp2')
     fb.op('JFalse', cond=exempt, offset='an_nsp2')
     fb.op('JTrue', cond=ldr, offset='an_nsp2')
     fb.op('Sub', dst=sc, a=sc, b=b.const('f64', ANNEX_SPICE_VAN))
+    fb.op('JSGte', a=nsp, b=b.const('i32', 1), offset='an_nsp2')
+    fb.op('Sub', dst=sc, a=sc, b=b.const('f64', 100))
     fb.label('an_nsp2')
     # compactness (distance-cost factions): factor cf applied after deep-desert block
     fb.op('Mov', dst=cf, src=one_f)
@@ -657,10 +666,14 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', se, te), b=b.const('f64', BUNKER_R), offset='an_mbl')
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, BUNKER_MB))
     fb.label('an_mb')
-    # Corrino adjacent-village ring (getDistanceToPlayerBase == 1): ImperialTaxes + Megalopolis + ImperialAdministration
+    # Corrino adjacent-village ring (getDistanceToPlayerBase == 1): 1.65x (1 base) or 2.2x (dual-base overlap)
     fb.op('JFalse', cond=is_cor, offset='an_cor')
     fb.op('JNotEq', a=hz2, b=b.const('i32', 1), offset='an_cor')
+    fb.op('JTrue', cond=cor_dual, offset='an_cor2')
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, CORRINO_ADJ_W))
+    fb.op('JAlways', offset='an_cor')
+    fb.label('an_cor2')
+    fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, CORRINO_ADJ2_W))
     fb.label('an_cor')
     # another faction's village within ANNEX_EBASE_R of its owner's active main base: x ANNEX_EBASE_W
     eo = b.call('ent.Entity.get_owner', se)
@@ -694,9 +707,9 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JNull', reg=oz, offset='an_onl')
     fb.op('JNotEq', a=b.field(oz, 'owner'), b=fac, offset='an_onl')
     # a region of ours next to the candidate: not isolated; is that region's village isolated now?
-    fb.op('JNull', reg=b.call('ent.Zone.getVillage', oz), offset='an_onx')
+    fb.op('JNull', reg=b.call('ent.Zone.getVillage', oz), offset='an_onl')
     onb2 = b.field(oz, 'neighbors')
-    fb.op('JNull', reg=onb2, offset='an_onx')
+    fb.op('JNull', reg=onb2, offset='an_onl')
     fb.op('Mov', dst=ok2, src=zi)
     b.loop_head('an_on2')
     fb.op('JSGte', a=ok2, b=b.field(onb2, 'length'), offset='an_obrk')
@@ -707,8 +720,6 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JAlways', offset='an_on2')
     fb.label('an_obrk')
     fb.op('Bool', dst=obrk, value=True)
-    fb.op('JAlways', offset='an_onl')
-    fb.label('an_onx')
     fb.op('JAlways', offset='an_onl')
     fb.label('an_oiso')
     # isolated: no neighbour of ours seen? (obrk tracks a broken bonus; a neighbour of ours at all is checked below)
@@ -1102,16 +1113,12 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Incr', dst=nh)
     fb.op('JAlways', offset='an3')
     fb.label('an3d')
-    fb.op('Mov', dst=best, src=brest)
-    fb.op('Mov', dst=bs, src=brs)
-    fb.op('Mov', dst=bc, src=brc)
-    fb.op('Mov', dst=bdd, src=brdd)
+    for d_, s_ in ((best, brest), (bs, brs), (bc, brc), (bdd, brdd)):
+        fb.op('Mov', dst=d_, src=s_)
     if gld is not None:
         fb.op('JNull', reg=gld, offset='an_gl1')
-        fb.op('Mov', dst=best, src=gld)
-        fb.op('Mov', dst=bs, src=gbs)
-        fb.op('Mov', dst=bc, src=gbc)
-        fb.op('Mov', dst=bdd, src=zero)
+        for d_, s_ in ((best, gld), (bs, gbs), (bc, gbc), (bdd, zero)):
+            fb.op('Mov', dst=d_, src=s_)
         fb.label('an_gl1')
     fb.label('an_h3')
     # top 3: when the best is unaffordable and 2nd/3rd is affordable, drop unaffordable ones just below it
@@ -1135,14 +1142,10 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mov', dst=sc3, src=q)
     fb.op('Mov', dst=t3, src=se)
     fb.op('JSLte', a=sc3, b=sc2, offset='tp')  # bubble up
+    tmp = fb.reg(cx.t('ent.Entity'))
     for (ta, sa), (tb_, sb) in (((t2, sc2), (t3, sc3)), ((t1, sc1), (t2, sc2))):
-        fb.op('Mov', dst=q, src=sa)
-        fb.op('Mov', dst=sa, src=sb)
-        fb.op('Mov', dst=sb, src=q)
-        tmp = fb.reg(cx.t('ent.Entity'))
-        fb.op('Mov', dst=tmp, src=ta)
-        fb.op('Mov', dst=ta, src=tb_)
-        fb.op('Mov', dst=tb_, src=tmp)
+        for d_, s_ in ((q, sa), (sa, sb), (sb, q), (tmp, ta), (ta, tb_), (tb_, tmp)):
+            fb.op('Mov', dst=d_, src=s_)
         if ta is t2:
             fb.op('JSLte', a=sc2, b=sc1, offset='tp')
     fb.op('JAlways', offset='tp')

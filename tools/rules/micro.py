@@ -12,7 +12,7 @@ from rules.armyclaims import _emerg_held, _campaign_owned
 from rules.commands import _if_rejected, _action_entity, _treason_target, _treason_log
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log
-from rules.leave import divert_log, LV_CHASE, can_hit_target
+from rules.leave import divert_log, LV_CHASE, can_hit_target, _live_capture_target
 from rules.focus import focus_assigned, focus_held, focus_sent
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
@@ -369,6 +369,33 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     divert_log(fb, b, cx, helpers, 3, army, 'refuse', 'micro', te, code=lv, throttle=True, skip='chk_d')
     fb.op('JAlways', offset='chk_d')
     fb.label('wc_no')
+    # WarZone structure hijack guard: aimod_leave ignores non-Army targets, so vanilla WarZone micro could redirect
+    # an active capture/occupation army onto a different structure (e.g. Carthag#1951 while capturing Ye-Al'ras).
+    # Skip Attack(Structure) on any structure != our live CAPTURE_TARGET or our actively occupied non-main-base
+    # structure (`occupationAction != null`, in range). Legitimate base-kill attacks have no active CAPTURE_TARGET
+    # and no active village occupation, and attacks on `te == cap_v` / `te == oc` pass through normally.
+    tes = b.as_a(te, 'ent.Structure', 'sh_ok')
+    shf = b.call('ent.Entity.get_owner', army)
+    fb.op('JNull', reg=shf, offset='sh_ok')
+    cap_v = _live_capture_target(fb, b, cx, army, shf, t, 'sh_occ')
+    fb.op('JEq', a=cap_v, b=te, offset='sh_occ')
+    fb.op('Bool', dst=skip, value=True)
+    divert_log(fb, b, cx, helpers, shf, army, 'refuse', 'micro', te, why='capst', throttle=True, skip='chk_d')
+    fb.op('JAlways', offset='chk_d')
+    fb.label('sh_occ')
+    sh_oc = b.field(army, 'occupiedStructure')
+    fb.op('JNull', reg=sh_oc, offset='sh_ok')
+    fb.op('JEq', a=sh_oc, b=tes, offset='sh_ok')
+    sh_sg = b.field(sh_oc, 'siege')
+    fb.op('JNull', reg=sh_sg, offset='sh_ok')
+    fb.op('JNull', reg=b.field(sh_sg, 'occupationAction'), offset='sh_ok')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sh_sg), b=shf, offset='sh_ok')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', sh_oc), offset='sh_ok')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sh_sg, army), offset='sh_ok')
+    fb.op('Bool', dst=skip, value=True)
+    divert_log(fb, b, cx, helpers, shf, army, 'refuse', 'micro', te, why='occst', throttle=True, skip='chk_d')
+    fb.op('JAlways', offset='chk_d')
+    fb.label('sh_ok')
     # focus fire (user 2026-10-25, match 75: "humans take a stack and bash units one by one for faster kills"; Fremen's
     # armies at Qafnit spread over 2-4 targets per 10 s and were wiped): per faction and zone (map `ffoc` per faction:
     # the attacking army's zone -> target), reuse a valid focus within FOCUS_R of the attacking army.
