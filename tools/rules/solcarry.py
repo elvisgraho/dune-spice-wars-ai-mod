@@ -91,11 +91,12 @@ SOL_CARRY_FLOOR = 500  # positive free Solari above this adds (hv - floor) / (2 
 SOL_BUF_SMOOTH = 600   # at or above this Solari stock, lasting/spend carry uses symmetric ema_slow (ignores 2-day troughs)
 BOTTLENECK_SOL = 400   # minimum Solari stock for critical bottleneck buildings to bypass hard carry NaN veto
 CAMP_AIRFIELD_SOL = 150  # minimum Solari stock for Airfield to bypass carry NaN during PLAN_LEVEL >= 2
-KIT_SOL_MAP = 'bckrs'   # faction -> Solari quote reserved for MDefenseSabotage (posted by opsbrain/buying.py)
-KIT_SOL_T_MAP = 'bckrt'  # faction -> State.time when KIT_SOL_MAP was posted
-KIT_SOL_W_MAP = 'bckrw'  # faction -> State.time when Phase-1 kitwait is actively waiting on MDefenseSabotage
-KIT_SOL_TTL = 60        # s: freshness TTL for KIT_SOL_* posts
-KIT_SOL_PAD = 20        # Solari buffer above MDefenseSabotage quote (500 + 20 = 520)
+KIT_SOL_MAP = 'bckrs'      # faction -> Solari quote reserved for MDefenseSabotage (posted by opsbrain/buying.py)
+KIT_SOL_T_MAP = 'bckrt'    # faction -> State.time when KIT_SOL_MAP was posted
+KIT_SOL_W_MAP = 'bckrw'    # faction -> State.time when Phase-1 kitwait is actively waiting on MDefenseSabotage
+KIT_SOL_TGT_MAP = 'bckrf'  # faction -> target ent.Faction bound to KIT_SOL_MAP (invalidates on target change/peace/death)
+KIT_SOL_TTL = 60           # s: freshness TTL for KIT_SOL_* posts
+KIT_SOL_PAD = 20           # Solari buffer above MDefenseSabotage quote (500 + 20 = 520)
 KIT_SOL_DAYS = 10       # max days of positive Solari net to reach kit floor for pausing Solari-cost buildings when stock <= 0
 KIT_SOL_REC_INT = 350   # Intel floor to honor MDefenseSabotage Solari reserve in sol-recruit (even in Phase 0)
 KIT_SOL_REC_CP = 0.65   # min CP utilization (cp_used / cp_cap) before sol-recruit pauses for MDefenseSabotage
@@ -119,6 +120,72 @@ BOTTLENECK_EXEMPT = (  # (kinds, resource index, net-prod threshold): exempt fro
 
 def _qty(fb, b, v):
     return b.const('f64', int(v)) if v == int(v) else _ratio(fb, b, v)
+
+
+def clear_kit_reserve(fb, b, cx, fac):
+    """Invalidate `fac`'s MDefenseSabotage Solari reserve posts (`bckrs`, `bckrt`, `bckrw`, `bckrf`)."""
+    fk = fb.dyn(fac)
+    for name in (KIT_SOL_MAP, KIT_SOL_T_MAP, KIT_SOL_W_MAP, KIT_SOL_TGT_MAP):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fk)
+
+
+def emit_kit_reserve(fb, b, cx, fac, now, dst_f64, *, pad=KIT_SOL_PAD, missing=None, state=None):
+    """Load `fac`'s fresh, valid MDefenseSabotage Solari reserve (`bckrs` + `pad`, within `KIT_SOL_TTL` of `bckrt`)
+    into f64 register `dst_f64` (always initialized to 0.0).
+
+    Invalidates (`clear_kit_reserve`) and leaves `dst_f64 = 0.0` (jumping to `missing` when given) on:
+    - expired or negative-age timestamp (`now - bckrt < 0` or `> KIT_SOL_TTL`)
+    - non-positive quote (`bckrs <= 0`)
+    - payment (`MDefenseSabotage` already started or held in `fac.missionManager`)
+    - lost Landsraad access (`land_level(fac) < 1`)
+    - changed, eliminated, or explicit-Peace target (`bckrf` != live `V_TGT`, missing main base, or `areAtPeace`).
+    Fast-exits on the first lookup when `bckrs` is absent (human / vanilla factions never post `bckrs`)."""
+    from rules.opsbrain.asnrace import mission_present
+    from rules.opsbrain.designate import land_level
+    f64 = cx.t('f64')
+    zero = b.const('f64', 0)
+    u = _uid('kr')
+    miss = missing if missing is not None else u + 'end'
+    inv = u + 'inv'
+    fb.op('Mov', dst=dst_f64, src=zero)
+    fk = fb.dyn(fac)
+    krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fk)
+    fb.op('JNull', reg=krsv, offset=miss)
+    krtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_T_MAP), fk)
+    fb.op('JNull', reg=krtv, offset=inv)
+    kage, kval = fb.reg(f64), fb.reg(f64)
+    fb.op('SafeCast', dst=kage, src=krtv)
+    fb.op('Sub', dst=kage, a=now, b=kage)
+    fb.op('JSLt', a=kage, b=zero, offset=inv)
+    fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset=inv)
+    fb.op('SafeCast', dst=kval, src=krsv)
+    fb.op('JSLte', a=kval, b=zero, offset=inv)
+    kmm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=kmm, offset=u + 'll')
+    mission_present(fb, b, cx, kmm, 'MDefenseSabotage', inv)
+    fb.label(u + 'll')
+    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 1), offset=inv)
+    ktv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_TGT_MAP), fk)
+    fb.op('JNull', reg=ktv, offset=u + 'ok')
+    ktf = b.as_a(ktv, 'ent.Faction', inv)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', ktf), offset=inv)
+    kvt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fk)
+    fb.op('JNull', reg=kvt, offset=u + 'pc')
+    fb.op('JNotEq', a=b.as_a(kvt, 'ent.Faction', u + 'pc'), b=ktf, offset=inv)
+    fb.label(u + 'pc')
+    if state is not None:
+        fb.op('JTrue', cond=b.call('logic.state.State.areAtPeace', state, fac, ktf), offset=inv)
+    fb.label(u + 'ok')
+    if pad:
+        fb.op('Add', dst=dst_f64, a=kval, b=b.const('f64', float(pad)))
+    else:
+        fb.op('Mov', dst=dst_f64, src=kval)
+    fb.op('JAlways', offset=u + 'end')
+    fb.label(inv)
+    clear_kit_reserve(fb, b, cx, fac)
+    if missing is not None:
+        fb.op('JAlways', offset=miss)
+    fb.label(u + 'end')
 
 
 def spice_solari():
@@ -350,17 +417,9 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
     fb.op('Mov', dst=rfloor, src=zero)
     fb.op('Null', dst=rwhy)
     fb.op('Bool', dst=asn_on, value=False)
-    kage, kreq, kst, knet, krch, csol = (fb.reg(cx.t('f64')) for _ in range(6))
-    fac_k = fb.dyn(1)
-    krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fac_k)
-    fb.op('JNull', reg=krsv, offset=u + 'krs')
-    krtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_T_MAP), fac_k)
-    fb.op('JNull', reg=krtv, offset=u + 'krs')
-    fb.op('SafeCast', dst=kage, src=krtv)
-    fb.op('Sub', dst=kage, a=b.field(_state(fb, b, cx), 'time'), b=kage)
-    fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset=u + 'krs')
-    fb.op('SafeCast', dst=kreq, src=krsv)
-    fb.op('Add', dst=kreq, a=kreq, b=b.const('f64', KIT_SOL_PAD))
+    kreq, kst, knet, krch, csol = (fb.reg(cx.t('f64')) for _ in range(5))
+    kst_s = _state(fb, b, cx)
+    emit_kit_reserve(fb, b, cx, 1, b.field(kst_s, 'time'), kreq, pad=KIT_SOL_PAD, missing=u + 'krs', state=kst_s)
     fb.op('Mov', dst=kst, src=b.call('ent.Faction.getResource', 1, b.const('i32', RES_SOLARI)))
     fb.op('JSGt', a=kst, b=zero, offset=u + 'kset')
     fb.op('Mov', dst=knet, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)))
@@ -585,15 +644,10 @@ def build_sol_recruit(cx, helpers, new_ids):
     # (Phase-1 kitwait) OR Intel >= KIT_SOL_REC_INT (350), PROVIDED we already hold a solid army
     # (`cp_used >= KIT_SOL_REC_CP * cp_cap`, 65% CP) so recruitment never drains the last 500 Solari right
     # before MDefenseSabotage can be purchased while never blocking recovery after a wipe (Match #21).
-    krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fb.dyn(fac))
-    fb.op('JNull', reg=krsv, offset='end')
-    krtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_T_MAP), fb.dyn(fac))
-    fb.op('JNull', reg=krtv, offset='end')
-    ktnow = b.field(_state(fb, b, cx), 'time')
+    kst_r = _state(fb, b, cx)
+    ktnow = b.field(kst_r, 'time')
     kage, kreq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=kage, src=krtv)
-    fb.op('Sub', dst=kage, a=ktnow, b=kage)
-    fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset='end')
+    emit_kit_reserve(fb, b, cx, fac, ktnow, kreq, pad=KIT_SOL_PAD + KIT_SOL_REC_BUF, missing='end', state=kst_r)
     # Never pause recruiting during Phase-2 active strike / GO march on fac's bound target base.
     rk_ld = _bk_target(fb, b, cx, fac, 'rk_np2')
     rk_be = bks.camp_base(fb, b, cx, fac, rk_ld, 'rk_np2')
@@ -609,6 +663,7 @@ def build_sol_recruit(cx, helpers, new_ids):
     fb.op('JNull', reg=krwv, offset='rk_int')
     fb.op('SafeCast', dst=kage, src=krwv)
     fb.op('Sub', dst=kage, a=ktnow, b=kage)
+    fb.op('JSLt', a=kage, b=b.const('f64', 0), offset='rk_int')
     fb.op('JSLte', a=kage, b=b.const('f64', KIT_SOL_TTL), offset='rk_cp')
     fb.label('rk_int')
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
@@ -623,8 +678,6 @@ def build_sol_recruit(cx, helpers, new_ids):
     fb.op('Mul', dst=cp_min, a=cp_cap, b=b.const('f64', float(KIT_SOL_REC_CP)))
     fb.op('JSLt', a=cp_used, b=cp_min, offset='end')
     # Honor the Solari reserve (+ unit headroom so one recruit cannot dip below 520 before buying).
-    fb.op('SafeCast', dst=kreq, src=krsv)
-    fb.op('Add', dst=kreq, a=kreq, b=b.const('f64', KIT_SOL_PAD + KIT_SOL_REC_BUF))
     fb.op('JSGte', a=stock, b=kreq, offset='end')
     fb.label('gate_hit')
     fb.op('Mov', dst=r, src=b.const('i32', 1))

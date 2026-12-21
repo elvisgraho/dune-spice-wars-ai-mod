@@ -10,6 +10,9 @@ from rules.opsbrain.designate import kit_due, kit_preparer, land_level
 from rules.opsbrain.asnrace import emit_need, mission_present
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
+from rules.solcarry import (
+    KIT_SOL_MAP, KIT_SOL_T_MAP, KIT_SOL_TGT_MAP, KIT_SOL_TTL, KIT_SOL_W_MAP, clear_kit_reserve,
+)
 
 
 OPB_CHG = 30  # s: least gap between two `opbuy` rows written for a changed offer
@@ -30,9 +33,6 @@ DS_SD_INT_MAX = 250.0   # Intel cap for unconditional Phase-2 MSupplyDrop exempt
 DS_SD_P2_INT_MAX = 420.0  # Hard Intel cap in Phase 2: once >= 420 Intel, hold for MDefenseSabotage (Match #22)
 DS_SD_P2_ETA_S = 90.0   # s (3 days): allow Phase-2 MSupplyDrop under DS_SD_P2_INT_MAX when MDefenseSabotage takes > 90 s at net Intel prod
 DS_KEEP_INT_MIN = 250.0  # Intel floor to keep MDefenseSabotage reserve across brief lvl 2->0 blinks while at war with live leader `bkl` (Match #20 Bug #1a)
-KIT_SOL_MAP = 'bckrs'   # faction -> Solari quote reserved for MDefenseSabotage (read by solcarry.py)
-KIT_SOL_T_MAP = 'bckrt'  # faction -> State.time when KIT_SOL_MAP was posted (freshness TTL in solcarry.py)
-KIT_SOL_W_MAP = 'bckrw'  # faction -> State.time when Phase-1 kitwait is actively waiting on MDefenseSabotage
 
 
 def _cf_present(fb, b, cx, mm, yes):
@@ -111,7 +111,11 @@ def build_ops_buy(cx, helpers, new_ids):
     pf_hp = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pf_hp, src=b.const('f64', 1))
     bks.valid_prev_front(fb, b, cx, state, fac, b.field(state, 'time'), bkl_r, pf_b, pf_hp, 'bko_fb_ld')
-    fb.op('JAlways', offset='bko_chk')
+    # Changed target: if V_TGT already points at a different enemy faction, do not hold a reserve for the old front.
+    fb_vt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=fb_vt, offset='bko_chk')
+    fb.op('JEq', a=b.as_a(fb_vt, 'ent.Faction', 'bko_chk'), b=bkl_r, offset='bko_chk')
+    fb.op('Null', dst=bkl_r)
     fb.label('bko_fb_ld')
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
           b=b.const('f64', DS_KEEP_INT_MIN), offset='bko_end')
@@ -120,12 +124,17 @@ def build_ops_buy(cx, helpers, new_ids):
     ld_c = b.as_a(ld_v, 'ent.Faction', 'bko_end')
     fb.op('JEq', a=ld_c, b=fac, offset='bko_end')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, ld_c), offset='bko_end')
+    ld_vt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=ld_vt, offset='bko_fb_ok')
+    fb.op('JNotEq', a=b.as_a(ld_vt, 'ent.Faction', 'bko_fb_ok'), b=ld_c, offset='bko_end')
+    fb.label('bko_fb_ok')
     fb.op('Mov', dst=bkl_r, src=ld_c)
     fb.label('bko_chk')
     # at war with the leader (both ops need War / Hostility: a member whose declaration was refused would hold one
     # it can't cast); before war is declared, still bank 500 Intel once Landsraad 2 is unlocked (and Solari once
-    # Landsraad 1 + Intel >= DS_SOL_INT_MIN at PLAN_LEVEL >= 2) so Strike 1 has the kit
+    # Landsraad 1 + Intel >= DS_SOL_INT_MIN at PLAN_LEVEL >= 2) so Strike 1 has the kit — live level-2 only.
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, fac, bkl_r), offset='bko_war')
+    fb.op('JFalse', cond=lvl2, offset='bko_end')
     fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 1), offset='bko_end')
     fb.op('Bool', dst=kres, value=True)
     fb.op('JAlways', offset='bko_end')
@@ -292,18 +301,40 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('haxe.ds.ObjectMap.remove', knm, fb.dyn(fac))
     kkm = _global_map(fb, b, cx, bks.KIT_KEEP)  # the quote itself: the trade gives keep it (a gap of 0 still holds the Intel)
     b.call('haxe.ds.ObjectMap.remove', kkm, fb.dyn(fac))
+    # Snapshot any still-fresh Solari reserve timestamp & target before clearing so a remembered-front
+    # recovery pass (`lvl2 == False`) can preserve a live reserve across brief blinks without ever renewing `bckrt`
+    # from memory alone (Plan-Consistency 3B).
+    now_t = b.field(state, 'time')
+    prev_krt = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=prev_krt, src=b.const('f64', -1))
+    prev_krf = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=prev_krf)
     krsm = _global_map(fb, b, cx, KIT_SOL_MAP)
     krtm = _global_map(fb, b, cx, KIT_SOL_T_MAP)
     krwm = _global_map(fb, b, cx, KIT_SOL_W_MAP)
-    b.call('haxe.ds.ObjectMap.remove', krsm, fb.dyn(fac))
-    b.call('haxe.ds.ObjectMap.remove', krtm, fb.dyn(fac))
-    b.call('haxe.ds.ObjectMap.remove', krwm, fb.dyn(fac))
+    krfm = _global_map(fb, b, cx, KIT_SOL_TGT_MAP)
+    pk_tv = b.call('haxe.ds.ObjectMap.get', krtm, fb.dyn(fac))
+    fb.op('JNull', reg=pk_tv, offset='kr_pkd')
+    pk_t = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=pk_t, src=pk_tv)
+    pk_age = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=pk_age, a=now_t, b=pk_t)
+    fb.op('JSLt', a=pk_age, b=b.const('f64', 0), offset='kr_pkd')
+    fb.op('JSGt', a=pk_age, b=b.const('f64', KIT_SOL_TTL), offset='kr_pkd')
+    fb.op('Mov', dst=prev_krt, src=pk_t)
+    pk_fv = b.call('haxe.ds.ObjectMap.get', krfm, fb.dyn(fac))
+    fb.op('JNull', reg=pk_fv, offset='kr_pkd')
+    fb.op('Mov', dst=prev_krf, src=b.as_a(pk_fv, 'ent.Faction', 'kr_pkd'))
+    fb.label('kr_pkd')
+    clear_kit_reserve(fb, b, cx, fac)
     fb.op('JFalse', cond=kres, offset='kr_end')
     kmm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=kmm, offset='kr_end')
     mission_present(fb, b, cx, kmm, 'MDefenseSabotage', 'kr_end')
     # Scan getAvailableMissions (not `res`): when `due` is false, MDefenseSabotage was intentionally omitted from `keep` / `res`,
     # so scanning `res` always saw kri=0 and made KIT_KEEP / KIT_NEED and the `due == False` MCeaseFire branch dead code.
+    ds_locked = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ds_locked, value=False)
     kavm = b.call('logic.faction.MissionManager.getAvailableMissions', kmm)
     fb.op('JNull', reg=kavm, offset='kr_qd')
     kavc = b.call('hl.types.ArrayObj.copy', kavm)  # the engine's mission arrays are shared statics
@@ -321,7 +352,10 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNotEq', a=b.call('String.__compare', idk, fb.dyn(fb.string('MDefenseSabotage'))), b=b.const('i32', 0),
           offset='kr_q')
     tfk = b.cast(fb.get(elk, 'targetFaction'), 'ent.Faction')
-    fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionLocked', kmm, infk, tfk), offset='kr_q')
+    fb.op('JFalse', cond=b.call('logic.faction.MissionManager.isMissionLocked', kmm, infk, tfk), offset='kr_qnl')
+    fb.op('Bool', dst=ds_locked, value=True)
+    fb.op('JAlways', offset='kr_q')
+    fb.label('kr_qnl')
     fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionStarted', kmm, idk, tfk), offset='kr_q')
     fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionComplete', kmm, idk, tfk), offset='kr_q')
     ckq = b.call('logic.faction.MissionManager.getMissionCost', kmm, infk, tfk)
@@ -331,7 +365,12 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('kr_qd')
     fb.op('JSGt', a=kri, b=b.const('f64', 0), offset='kr_ok')
     k_ll = land_level(fb, b, cx, fac)
-    fb.op('JSGte', a=k_ll, b=b.const('i32', 2), offset='kr_fb2')
+    fb.op('JSLt', a=k_ll, b=b.const('i32', 2), offset='kr_l1')
+    fb.op('JTrue', cond=ds_locked, offset='kr_end')  # lost access to MDefenseSabotage
+    fb.op('Mov', dst=kri, src=b.const('f64', DS_INTEL))
+    fb.op('Mov', dst=krs, src=b.const('f64', DS_SOLARI))
+    fb.op('JAlways', offset='kr_ok')
+    fb.label('kr_l1')
     # At PLAN_LEVEL >= 2 and ILandsraad == 1 (1 level from unlocking MDefenseSabotage), still post the Solari
     # reserve once Intel >= DS_SOL_INT_MIN (200) so buildings don't drain the treasury to 0 before unlock (Match #21).
     fb.op('JSLt', a=k_ll, b=b.const('i32', 1), offset='kr_end')
@@ -339,11 +378,10 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
           b=b.const('f64', DS_SOL_INT_MIN), offset='kr_end')
     b.call('haxe.ds.ObjectMap.set', krsm, fb.dyn(fac), fb.dyn(b.const('f64', DS_SOLARI)))
-    b.call('haxe.ds.ObjectMap.set', krtm, fb.dyn(fac), fb.dyn(b.field(state, 'time')))
+    b.call('haxe.ds.ObjectMap.set', krtm, fb.dyn(fac), fb.dyn(now_t))
+    fb.op('JNull', reg=bkl_r, offset='kr_end')
+    b.call('haxe.ds.ObjectMap.set', krfm, fb.dyn(fac), fb.dyn(bkl_r))
     fb.op('JAlways', offset='kr_end')
-    fb.label('kr_fb2')
-    fb.op('Mov', dst=kri, src=b.const('f64', DS_INTEL))
-    fb.op('Mov', dst=krs, src=b.const('f64', DS_SOLARI))
     fb.label('kr_ok')
     b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(kri))
     kgap = fb.reg(cx.t('f64'))
@@ -421,18 +459,32 @@ def build_ops_buy(cx, helpers, new_ids):
           offset='kr_dsl')
     fb.op('Bool', dst=k_dsbuy, value=True)
     fb.label('kr_dsd')
-    # Solari reserve for MDefenseSabotage (Match #15 Bug #2, Match #21): once Intel >= DS_SOL_INT_MIN (200) with
-    # PLAN_LEVEL >= 2, ILandsraad >= 2, and !has_ds, post KIT_SOL_MAP / KIT_SOL_T_MAP so solcarry pauses
-    # non-essential Solari-cost buildings, and protect krs from rival ops in `kr_d` below; also post KIT_SOL_W_MAP
-    # when actively waiting in Phase-1 kitwait (due and PHASE != 2).
+    # Solari reserve for MDefenseSabotage (Match #15 Bug #2, Match #21, Plan-Consistency 3B):
+    # - Live level-2 (`lvl2 == True`): once Intel >= DS_SOL_INT_MIN (200) and krs > 0, post/refresh `bckrs`,
+    #   `bckrt = now_t`, `bckrf = bkl_r` (and `bckrw = now_t` when actively waiting in Phase-1 kitwait).
+    # - Remembered-front / blink fallback (`lvl2 == False`): memory alone CANNOT mint or renew `bckrt`; only
+    #   preserve an already-fresh `prev_krt` (within KIT_SOL_TTL) for the same target while `prep` holds.
     k_sres = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=k_sres, value=False)
     fb.op('JSLt', a=k_int, b=b.const('f64', DS_SOL_INT_MIN), offset='kr_sr_d')
     fb.op('JSLte', a=krs, b=b.const('f64', 0), offset='kr_sr_d')
+    ks_ts = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ks_ts, src=now_t)
+    fb.op('JTrue', cond=lvl2, offset='kr_sr_p')
+    fb.op('JFalse', cond=prep, offset='kr_sr_d')
+    fb.op('JSLt', a=prev_krt, b=b.const('f64', 0), offset='kr_sr_d')
+    fb.op('JNull', reg=prev_krf, offset='kr_sr_m')
+    fb.op('JNotEq', a=prev_krf, b=bkl_r, offset='kr_sr_d')
+    fb.label('kr_sr_m')
+    fb.op('Mov', dst=ks_ts, src=prev_krt)
+    fb.label('kr_sr_p')
     fb.op('Bool', dst=k_sres, value=True)
-    ks_t = fb.dyn(b.field(state, 'time'))
+    ks_t = fb.dyn(ks_ts)
     b.call('haxe.ds.ObjectMap.set', krsm, fb.dyn(fac), fb.dyn(krs))
     b.call('haxe.ds.ObjectMap.set', krtm, fb.dyn(fac), ks_t)
+    fb.op('JNull', reg=bkl_r, offset='kr_sr_nt')
+    b.call('haxe.ds.ObjectMap.set', krfm, fb.dyn(fac), fb.dyn(bkl_r))
+    fb.label('kr_sr_nt')
     fb.op('JFalse', cond=due, offset='kr_sr_d')
     fb.op('JNull', reg=bkl_r, offset='kr_sr_d')
     ks_be = bks.camp_base(fb, b, cx, fac, bkl_r, 'kr_sr_d')

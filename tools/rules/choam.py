@@ -47,7 +47,7 @@ from rules import bkstate as bks
 from rules import reserve
 from rules.opsbrain.asnrace import ASN_START_SOLARI, mission_present
 from rules.opsbrain.designate import KIT_DUE_T
-from rules.solcarry import KIT_SOL_MAP, KIT_SOL_PAD, KIT_SOL_T_MAP, KIT_SOL_TTL, solari_carry
+from rules.solcarry import KIT_SOL_PAD, emit_kit_reserve, solari_carry
 from rules.vgate import vanilla_gate
 from rules.chstake import (
     CH_COOLDOWN_D, LINE_1_FRAC, WIN_FRAC,
@@ -55,19 +55,15 @@ from rules.chstake import (
     hoard_target, null_arg as _null_arg, path_check, plan_stamp, run_cost,
 )
 
-CH_BASE_SAVE_T = 2700  # s (Day 90): pause voluntary `stake` buying while countAllMainBases() < get_mainBaseMax()
 CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
 CH_STAKE_FLOOR = 1000  # min (sol - sres - lot_cost) kept after voluntary `stake` buy (prevents draining into solgate)
 CH_ARMY_SURPLUS = 2000  # extra Solari cushion above full CP refill + wr + CH_STAKE_FLOOR + lot to bypass Manpower-stalled `why=army`
-CH_STAKE_SURPLUS_SOL = 3500  # min (free - wr) Solari for late-game cash-flooded stake scaling (ceiling + line-2 stepping)
-CH_STAKE_SURPLUS_NET = 50    # min Solari net/day to raise voluntary `stake` price ceiling above CH_STAKE_PX
-CH_STAKE_SURPLUS_PX = 380    # raised voluntary `stake` price ceiling when cash-flooded (below CH_ROUTE_PX 450)
-CH_STAKE_HOARD_SOL = 10000   # min (free - wr) Solari for high-hoard voluntary `stake` price ceiling tier
-CH_STAKE_HOARD_PX = 550      # raised voluntary `stake` price ceiling at >= 10k idle surplus
-CH_STAKE_MEGA_SOL = 20000    # min (free - wr) Solari for mega-hoard voluntary `stake` price ceiling tier (+ Corrino > 30% step)
-CH_STAKE_MEGA_PX = 750       # raised voluntary `stake` price ceiling at >= 20k idle surplus
+CH_STAKE_RAMP = 0.08         # Solari/share added to CH_STAKE_PX per Solari of idle surplus above CH_STAKE_FLOOR
+CH_STAKE_MAX_PX = 1000       # upper clamp of continuous voluntary `stake` price ceiling
+CH_STAKE_SURPLUS_SOL = 3500  # min (free - wr) Solari for late-game cash-flooded line-2 (30%) stepping
+CH_STAKE_MEGA_SOL = 12000    # min (free - wr) Solari for Corrino mega-hoard (> 30% -> 50% step)
 CH_LINE_2 = 0.30       # second CHOAM bonus threshold (CMarket_Bonus_2: +15% army power, +200 max Influence)
-CH_BLOCK_D = 55.0      # days: max chfin of a CHOAM-route target to enter incremental `block` mode
+CH_BLOCK_D = 55.0      # days: max chfin of any living CHOAM rival to enter incremental `block` mode
 CH_BLOCK_FEAS = 0.35   # min fraction of full CH_BLOCK_COST (`chblc`) that free + max(0, net) * dl must fund to enter `block`
 CH_BLOCK_WARCHEST = 4000  # Solari: free warchest bypassing CH_BLOCK_FEAS against an active CHOAM leader (also needs >= CH_BLOCK_MIN_LOTS)
 CH_BLOCK_IMMINENT_D = 25  # days: leader finish horizon below which bcap >= leader's actual shares-to-50% cost also enters `block`
@@ -115,7 +111,7 @@ def _pub_sol_net(fb, b, cx, fac, t, dst):
     fb.op('Mov', dst=dst, src=ema)
 
 
-def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net, free, d):
+def _stake_buy(fb, b, cx, helpers, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held):
     """The one purchase verb (docs/AI-POLICY.md "CHOAM stake"), emitted in the pass for faction register `x`: when the
     faction is an AI of ours (not a human, not in VANILLA_FACTIONS) with a stake target `tgt` (CH_STAKE by kind, raised
     to CH_ROUTE_STAKE while map bkrt says its nearest finish is CHOAM) and still short of it (bonus-mode lines and the
@@ -135,8 +131,8 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     rival's share: there is no deny purchase (docs/REVERSING.md "CHOAM market"). The lot's average price `px` (quote x
     price impact) above the mode's `ceil` is not bought (why `price`); only a successful `buyShares` spends Solari, so a
     blocked or dear market costs nothing. A besieged own base (`bkstate.own_base_siege`) holds the plain `stake` mode (why `defend`): the
-    Solari goes to fighting power first; similarly, from Day 90 (`CH_BASE_SAVE_T`) while `countAllMainBases() < get_mainBaseMax()`,
-    plain `stake` waits (why `base`) so the faction saves cleanly for its next Main Base; route / bid / block are the way to end the match and keep buying."""
+    Solari goes to fighting power first; Base #2 Solari is reserved via `sres` (subtracted from `free`), so `sres` is the single source
+    of truth; route / bid / block are the way to end the match and keep buying."""
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     nb = _uid('chnb')
     zero, one, zi = b.const('f64', 0), b.const('f64', 1), b.const('i32', 0)
@@ -196,28 +192,49 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('JSGte', a=tgt, b=c_route, offset=nr)
     fb.op('Mov', dst=tgt, src=c_route)
     fb.label(nr)
-    # ---- the block: the faction's victory target is a CHOAM-route leader with a real finish within CH_BLOCK_D days that
-    # the other holders do not hold off yet (chblk > 0: the shares they still need); buying them incrementally removes them
-    # from the pool the leader can only draw from, gated per lot by CH_BLOCK_PX and the normal lot budget (CH_BLOCK_COST
-    # `chblc` stays full-block so victory.py still decides military intervene/disrupt vs passive deny).
+    # ---- the block: scan all living rivals for the imminent CHOAM leader (lowest chfin <= CH_BLOCK_D with live
+    # bks.ROUTE_CHOAM — so disabled Economic victory never triggers — and unheld chblk > 0), regardless of V_TGT[x] or
+    # bkrt[rival]. Buying incrementally removes shares from the pool the leader can only draw from, gated per lot by
+    # CH_BLOCK_PX and the normal lot budget (CH_BLOCK_COST `chblc` stays full-block so victory.py still decides military
+    # intervene/disrupt vs passive deny).
     nbk = _uid('chnbk')
     fb.op('JNotEq', a=bid, b=zi, offset=nbk)
-    ldr = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(x)), 'ent.Faction')
-    fb.op('JNull', reg=ldr, offset=nbk)
-    fb.op('JEq', a=ldr, b=x, offset=nbk)
-    lrt = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(ldr))
-    fb.op('JNull', reg=lrt, offset=nbk)
-    fb.op('JNotEq', a=b.call('String.__compare', b.cast(lrt, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=nbk)
-    dl, bkn, bpx = fb.reg(f64), fb.reg(f64), fb.reg(f64)
-    _map_val(fb, b, cx, _global_map(fb, b, cx, CH_FINISH), ldr, nbk, dst=dl)
-    fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_D), offset=nbk)
-    _map_val(fb, b, cx, _global_map(fb, b, cx, CH_BLOCK), ldr, nbk, dst=bkn)
-    fb.op('JSLte', a=bkn, b=zero, offset=nbk)
+    ldr, cand = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
+    dl, cdl, bkn, cbkn, bpx = (fb.reg(f64) for _ in range(5))
     fb.op('SDiv', dst=bpx, a=lot_f, b=tot)
     fb.op('Mul', dst=bpx, a=bpx, b=c_imp)
     fb.op('Add', dst=bpx, a=bpx, b=one)
     fb.op('Mul', dst=bpx, a=bpx, b=qb)  # one lot's average price per share (per-lot gate, not full-block lump sum)
     fb.op('JSGt', a=bpx, b=b.const('f64', CH_BLOCK_PX), offset=nbk)
+    bi = fb.reg(i32)
+    fb.op('Null', dst=ldr)
+    fb.op('Mov', dst=dl, src=b.const('f64', CH_NONE))
+    fb.op('Mov', dst=bkn, src=zero)
+    bkdc = _global_map(fb, b, cx, bks.ROUTE_CHOAM)
+    finm = _global_map(fb, b, cx, CH_FINISH)
+    blkm = _global_map(fb, b, cx, CH_BLOCK)
+    c_bkd = b.const('f64', CH_BLOCK_D)
+    bkl_h, bkl_d = _uid('chblh'), _uid('chbld')
+    fb.op('Mov', dst=bi, src=zi)
+    b.loop_head(bkl_h)
+    fb.op('JSGte', a=bi, b=b.field(facs, 'length'), offset=bkl_d)
+    fb.op('Mov', dst=cand, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, bi), 'ent.Faction'))
+    fb.op('Incr', dst=bi)
+    fb.op('JNull', reg=cand, offset=bkl_h)
+    fb.op('JEq', a=cand, b=x, offset=bkl_h)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', cand), offset=bkl_h)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', bkdc, fb.dyn(cand)), offset=bkl_h)
+    _map_val(fb, b, cx, finm, cand, bkl_h, dst=cdl)
+    fb.op('JSGt', a=cdl, b=c_bkd, offset=bkl_h)
+    fb.op('JSGte', a=cdl, b=dl, offset=bkl_h)
+    _map_val(fb, b, cx, blkm, cand, bkl_h, dst=cbkn)
+    fb.op('JSLte', a=cbkn, b=zero, offset=bkl_h)
+    fb.op('Mov', dst=ldr, src=cand)
+    fb.op('Mov', dst=dl, src=cdl)
+    fb.op('Mov', dst=bkn, src=cbkn)
+    fb.op('JAlways', offset=bkl_h)
+    fb.label(bkl_d)
+    fb.op('JNull', reg=ldr, offset=nbk)
     # Feasibility gate: skip `block` mode unless (1) free cash + positive net income over `dl` days funds >= CH_BLOCK_FEAS
     # (35%) of 99-day CH_BLOCK_COST (`chblc`), OR (2) warchest immediate denial (`free >= CH_BLOCK_WARCHEST` and >= CH_BLOCK_MIN_LOTS full lots),
     # OR (3) imminent leader (`dl < CH_BLOCK_IMMINENT_D`), >= CH_BLOCK_MIN_LOTS full lots in `free`, and `bcap` covers the leader's actual
@@ -310,7 +327,13 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('Sub', dst=wkt, a=t, b=wkt)
     fb.op('JSGt', a=wkt, b=b.const('f64', KIT_DUE_T), offset=nkit)
     fb.label(akit)
-    fb.op('Mov', dst=wr, src=b.const('f64', CH_WAR_KIT_SOL))
+    # Count only the uncovered share of CH_WAR_KIT_SOL above `bck_held` (already subtracted from `free`) so a fresh
+    # Defense Sabotage quote (`bckrs + pad`) and `CH_WAR_KIT_SOL` never double-count the same operation; when `bckrs`
+    # is absent (`bck_held == 0`), the full CH_WAR_KIT_SOL fallback / follow-up allowance is preserved.
+    wrem = fb.reg(f64)
+    fb.op('Sub', dst=wrem, a=b.const('f64', CH_WAR_KIT_SOL), b=bck_held)
+    fb.op('JSLte', a=wrem, b=zero, offset=nkit)
+    fb.op('Mov', dst=wr, src=wrem)
     fb.label(nkit)
     wcp = fb.reg(f64)
     fb.op('Mov', dst=wcp, src=zero)
@@ -344,21 +367,24 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.label(wmm_n)
     fb.op('Add', dst=wr, a=wr, b=b.const('f64', ASN_START_SOLARI))
     fb.label(nwr)
-    # Genuine idle cash surplus (`free - wr`) in plain `stake` mode raises `ceil` in tiers from CH_STAKE_PX (200) ->
-    # CH_STAKE_SURPLUS_PX (380 at >= 3.5k) -> CH_STAKE_HOARD_PX (550 at >= 10k) -> CH_STAKE_MEGA_PX (750 at >= 20k)
-    # when `net >= CH_STAKE_SURPLUS_NET` (50/day), so late-game factions do not hoard 15k-42k dead Solari when quotes
-    # climb past 380. Both the CH_LINE_2 block check (`kp > ceil`) and the buy-time gate (`px <= ceil`) read `ceil`.
+    # Continuous voluntary `stake` price ceiling from idle cash surplus (`sur = free - wr`): when `net > 0` and
+    # `sur > CH_STAKE_FLOOR` (1000), `ceil = clamp(CH_STAKE_PX + (sur - CH_STAKE_FLOOR) * CH_STAKE_RAMP, CH_STAKE_PX, CH_STAKE_MAX_PX)`
+    # (200 at 1k -> 400 at 3.5k -> 600 at 6k -> 840 at 9k -> 1000 at >= 11k), eliminating discrete step-cliffs and dead hoards.
+    # Both the CH_LINE_2 block check (`kp > ceil`) and the buy-time gate (`px <= ceil`) read `ceil`.
     sur = fb.reg(f64)
     fb.op('Sub', dst=sur, a=free, b=wr)
-    sc_ok = _uid('chsc')
+    sc_ok, sc_cap = _uid('chsc'), _uid('chscc')
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=sc_ok)
-    fb.op('JSLt', a=sur, b=b.const('f64', CH_STAKE_SURPLUS_SOL), offset=sc_ok)
-    fb.op('JSLt', a=net, b=b.const('f64', CH_STAKE_SURPLUS_NET), offset=sc_ok)
-    fb.op('Mov', dst=ceil, src=b.const('f64', CH_STAKE_SURPLUS_PX))
-    fb.op('JSLt', a=sur, b=b.const('f64', CH_STAKE_HOARD_SOL), offset=sc_ok)
-    fb.op('Mov', dst=ceil, src=b.const('f64', CH_STAKE_HOARD_PX))
-    fb.op('JSLt', a=sur, b=b.const('f64', CH_STAKE_MEGA_SOL), offset=sc_ok)
-    fb.op('Mov', dst=ceil, src=b.const('f64', CH_STAKE_MEGA_PX))
+    fb.op('JSLte', a=net, b=zero, offset=sc_ok)
+    sp = fb.reg(f64)
+    fb.op('Sub', dst=sp, a=sur, b=b.const('f64', CH_STAKE_FLOOR))
+    fb.op('JSLte', a=sp, b=zero, offset=sc_ok)
+    fb.op('Mul', dst=sp, a=sp, b=_ratio(fb, b, CH_STAKE_RAMP))
+    fb.op('Add', dst=ceil, a=c_spx, b=sp)
+    c_smax = b.const('f64', CH_STAKE_MAX_PX)
+    fb.op('JSLte', a=ceil, b=c_smax, offset=sc_cap)
+    fb.op('Mov', dst=ceil, src=c_smax)
+    fb.label(sc_cap)
     fb.label(sc_ok)
     # ---- the stake line (mode stake, not Corrino): shares between the level lines return nothing (CMarket_Bonus_1 at 10%: Mercenaries,
     # +2 Influence; the 15% army power is Bonus_2 at 30%). Below the first line the target is that line; past it the target stays the
@@ -515,16 +541,6 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('Mov', dst=why, src=fb.string('defend'))
     fb.op('JAlways', offset=note)
     fb.label(sg)
-    # saving for an additional Main Base (Day 90+, countAllMainBases < mainBaseMax): pause plain voluntary `stake`
-    # buying (why `base`, nothing spent); anti-leader `block`, `route`, and `bid` keep buying
-    mb_ok = _uid('chmb')
-    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=mb_ok)
-    fb.op('JSLt', a=t, b=b.const('f64', CH_BASE_SAVE_T), offset=mb_ok)
-    fb.op('JSGte', a=b.call('ent.Faction.countAllMainBases', x),
-          b=b.call('ent.Faction.get_mainBaseMax', x), offset=mb_ok)
-    fb.op('Mov', dst=why, src=fb.string('base'))
-    fb.op('JAlways', offset=note)
-    fb.label(mb_ok)
     # voluntary `stake` only: fill the army first (pause when free CP > CH_STAKE_CPF), unless free Solari already covers
     # full missing-CP refill + war reserve + kept floor + lot + CH_ARMY_SURPLUS (Manpower-bottlenecked cash hoard);
     # never blocks block / route / bid
@@ -816,19 +832,9 @@ def build_choam_tick(cx, helpers):
     fb.op('Sub', dst=free, a=free, b=hsol)
     # Subtract active fresh MDefenseSabotage kit Solari reserve (`bckrs + KIT_SOL_PAD`, within KIT_SOL_TTL)
     # so NO CHOAM buy mode (stake / route / bid / block) can drop Solari below the kit floor (Match #22).
-    krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fb.dyn(x))
-    fb.op('JNull', reg=krsv, offset='ch_nk')
-    krtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_T_MAP), fb.dyn(x))
-    fb.op('JNull', reg=krtv, offset='ch_nk')
-    kage, ksol = fb.reg(f64), fb.reg(f64)
-    fb.op('SafeCast', dst=kage, src=krtv)
-    fb.op('Sub', dst=kage, a=t, b=kage)
-    fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset='ch_nk')
-    fb.op('SafeCast', dst=ksol, src=krsv)
-    fb.op('JSLte', a=ksol, b=zero, offset='ch_nk')
-    fb.op('Add', dst=ksol, a=ksol, b=b.const('f64', KIT_SOL_PAD))
-    fb.op('Sub', dst=free, a=free, b=ksol)
-    fb.label('ch_nk')
+    bck_held = fb.reg(f64)
+    emit_kit_reserve(fb, b, cx, x, t, bck_held, pad=KIT_SOL_PAD, state=st)
+    fb.op('Sub', dst=free, a=free, b=bck_held)
     fb.op('JSGte', a=free, b=zero, offset='ch_fr')
     fb.op('Mov', dst=free, src=zero)
     fb.label('ch_fr')
@@ -1080,7 +1086,7 @@ def build_choam_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', chop, fb.dyn(x), fb.dyn(opn))
     b.call('haxe.ds.ObjectMap.set', chsl, fb.dyn(x), fb.dyn(sol))
     _txn_rows(fb, b, cx, helpers, market, x)  # the settled transactions since the last pass (before our own buy of this pass)
-    _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net, free, d)  # after the stores: the next pass logs `buy`
+    _stake_buy(fb, b, cx, helpers, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held)  # after the stores: the next pass logs `buy`
     fb.op('JAlways', offset='ch_l')
     fb.label('end')
     fb.end_try(guard)
