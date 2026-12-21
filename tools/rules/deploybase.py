@@ -47,6 +47,9 @@ DEPLOY_RES_DROP_FWD_NET = 0.0   # active campaign hysteresis drop floor on net S
 DEPLOY_BASE_COST = 3000.0       # fallback Solari cost of DeployMainBase if AbilityManager.getCost is unavailable
 DEPLOY_SOL = 3100               # legacy baseline (3000 + 100); live exec uses live cost + solvency cushions below
 DEPLOY_AU = 100                 # deploy once Authority >= 100
+DEPLOY_AU_FOLLOW = 230          # Base #2 drop (100) + immediate 1-hop neighbor annexation cushion (130)
+DEPLOY_AU_FOLLOW_PRIO = 4       # > Annex aiPrio (3) so Annex preserves Base #2 + 1-hop Authority while dbres is active
+DEPLOY_AU_FOLLOW_ID = 94202     # unique ERRManual key for the Base #2 follow-up Authority reserve
 DEPLOY_PEACE_MIN_NET = 25.0     # peacetime (fwd == 0) minimum net Solari/day to avoid post-deploy bankruptcy
 DEPLOY_PEACE_STRONG_NET = 55.0  # peacetime net Solari/day qualifying for the lighter post-deploy Solari cushion
 DEPLOY_PEACE_BUF_HI = 400.0     # peacetime post-deploy Solari cushion when sol_net is in [25, 55)
@@ -284,6 +287,17 @@ def _reject_hot_tile(fb, b, cx, fac, st_g, st, st_e, own, armies, ai, en_cnt, ho
     fb.label(ov_ok)
 
 
+def _clear_au_follow(fb, b, cx, ctrl, err_t, err_man_idx):
+    """Remove our `ERRManual(DEPLOY_AU_FOLLOW_ID)` Base #2 follow-up Authority reserve from `ctrl.resourceManager`."""
+    u = _uid('caf')
+    rm = b.field(ctrl, 'resourceManager')
+    fb.op('JNull', reg=rm, offset=u)
+    ms = fb.reg(err_t)
+    fb.op('MakeEnum', dst=ms, construct=err_man_idx, args=[b.const('i32', DEPLOY_AU_FOLLOW_ID)])
+    b.call('logic.ai.ResourceManager.removeReservedResources', rm, ms)
+    fb.label(u)
+
+
 def build_deploybase_res(cx, helpers, new_ids):
     """Wrap `AIController.reserveResources` calls inside `ResourceManager.dailyUpdate` with hysteresis (`dbres`):
     start reserving once `sol >= DEPLOY_RES_SOL (1200)`, living combat armies `>= DEPLOY_RES_MIN_ARMIES (6)`, and
@@ -301,12 +315,19 @@ def build_deploybase_res(cx, helpers, new_ids):
     args = [a.value for a in ft.args]
     if len(args) != 8 or cx.code.types[args[5]].kind.value != 19:
         raise ValueError('deploybase-res: reserveResources expected 8 args with Null<f64> timer at arg5')
+    err_t = args[1]
+    err_cons = cx.code.types[err_t].definition.constructs
+    err_man_idx = [c.name.resolve(cx.code) for c in err_cons].index('ERRManual')
+    if [p.value for p in err_cons[err_man_idx].params] != [cx.t('i32')]:
+        raise ValueError('deploybase-res: ERRManual must take one i32')
     fb = FB(cx, args, ft.ret.value, fun_type=rr.type.value)
     b = B(fb)
     res = fb.reg(ft.ret.value)
     fb.op('Null', dst=res)
     skip = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=skip, value=False)
+    add_au_f = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=add_au_f, value=False)
     t_arg = fb.reg(args[5])
     fb.op('Mov', dst=t_arg, src=5)
     guard = fb.try_()
@@ -360,18 +381,43 @@ def build_deploybase_res(cx, helpers, new_ids):
     fb.op('JSLt', a=sol_net, b=req_net, offset='suppress')
     fb.label('keep_res')
     fb.op('Null', dst=t_arg)
+    fb.op('JNull', reg=2, offset='end')
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Authority'))), b=b.const('i32', 0), offset='end')
+    fb.op('Bool', dst=add_au_f, value=True)
     fb.op('JAlways', offset='end')
     fb.label('suppress')
     b.call('haxe.ds.ObjectMap.remove', dbm, fb.dyn(fac))
     rm = b.field(0, 'resourceManager')
     fb.op('JNull', reg=rm, offset='rm_done')
     b.call('logic.ai.ResourceManager.removeReservedResources', rm, 1)
+    ms_s = fb.reg(err_t)
+    fb.op('MakeEnum', dst=ms_s, construct=err_man_idx, args=[b.const('i32', DEPLOY_AU_FOLLOW_ID)])
+    b.call('logic.ai.ResourceManager.removeReservedResources', rm, ms_s)
     fb.label('rm_done')
     fb.op('Bool', dst=skip, value=True)
     fb.label('end')
     fb.end_try(guard)
     fb.op('JTrue', cond=skip, offset='ret')
     fb.op('CallN', dst=res, fun=rr.findex.value, args=[0, 1, 2, 3, 4, t_arg, 6, 7])
+    fb.op('JFalse', cond=add_au_f, offset='ret')
+    g_af = fb.try_()
+    ms_a = fb.reg(err_t)
+    fb.op('MakeEnum', dst=ms_a, construct=err_man_idx, args=[b.const('i32', DEPLOY_AU_FOLLOW_ID)])
+    af_q = fb.reg(args[3])
+    fb.op('ToDyn', dst=af_q, src=b.const('f64', DEPLOY_AU_FOLLOW))
+    af_p = fb.reg(args[4])
+    fb.op('ToDyn', dst=af_p, src=b.const('i32', DEPLOY_AU_FOLLOW_PRIO))
+    af_t = fb.reg(args[5])
+    fb.op('Null', dst=af_t)
+    af_b = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=af_b, value=False)
+    af_s = fb.reg(args[6])
+    fb.op('ToDyn', dst=af_s, src=af_b)
+    af_a = fb.reg(args[7])
+    fb.op('Null', dst=af_a)
+    af_r = fb.reg(ft.ret.value)
+    fb.op('CallN', dst=af_r, fun=rr.findex.value, args=[0, ms_a, fb.string('Authority'), af_q, af_p, af_t, af_s, af_a])
+    fb.end_try(g_af)
     fb.label('ret')
     fb.op('Ret', ret=res)
     wf = fb.build()
@@ -415,6 +461,9 @@ def build_deploybase_exec(cx, helpers, new_ids):
     args_vt = uao_ft.args[2].value
     pt_vt = next(f.type.value for f in cx.code.types[args_vt].definition.fields if f.name.resolve(cx.code) == 'point')
     succ_idx = [c.name.resolve(cx.code) for c in cx.code.types[cx.t('EReason')].definition.constructs].index('Success')
+    rmr = cx.fn('logic.ai.ResourceManager.removeReservedResources')
+    err_t = cx.code.types[rmr.type.value].definition.args[1].value
+    err_man_idx = [c.name.resolve(cx.code) for c in cx.code.types[err_t].definition.constructs].index('ERRManual')
 
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
@@ -426,8 +475,12 @@ def build_deploybase_exec(cx, helpers, new_ids):
     ek = fb.reg(et)
     fb.op('MakeEnum', dst=ek, construct=k_ab, args=[fb.string(DEPLOY_ABILITY)])
     fb.op('JFalse', cond=b.call('ent.Entity.hasUnlocked', ent_f, ek), offset='end')
-    fb.op('JSGte', a=b.call('ent.Faction.countAllMainBases', fac),
-          b=b.call('ent.Faction.get_mainBaseMax', fac), offset='end')
+    fb.op('JSLt', a=b.call('ent.Faction.countAllMainBases', fac),
+          b=b.call('ent.Faction.get_mainBaseMax', fac), offset='mb_need')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac))
+    _clear_au_follow(fb, b, cx, 0, err_t, err_man_idx)
+    fb.op('JAlways', offset='end')
+    fb.label('mb_need')
     au = b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))
     fb.op('JSLt', a=au, b=b.const('f64', DEPLOY_AU), offset='end')
 
@@ -734,6 +787,7 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('Null', dst=n3)
     fb.op('Null', dst=n4)
     er = fb.reg(uao_ft.ret.value)
+    _clear_au_follow(fb, b, cx, 0, err_t, err_man_idx)  # free prio-4 follow-up reserve before DeployMainBase (prio 3) check
     fb.op('CallN', dst=er, fun=uao.findex.value, args=[abm, fb.string(DEPLOY_ABILITY), pva, n3, n4])
     fb.op('EnumIndex', dst=eri, value=er)
     fb.op('JEq', a=eri, b=b.const('i32', succ_idx), offset='dep_log')

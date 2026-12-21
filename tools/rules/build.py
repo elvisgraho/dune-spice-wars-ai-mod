@@ -955,21 +955,32 @@ def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, d
     fb.op('JEq', a=st, b=s, offset=u + 'l')
     fb.op('Mov', dst=me, src=st)
     fb.op('Mov', dst=dst_, src=b.call('ent.Entity.getDistTo', me, be))
-    # another structure of ours on our land closer to `be` (>= AF_CAMP_STAGE_MIN): `s` is not our forward staging foothold
-    sz = b.call('ent.Entity.get_zone', me)
-    fb.op('JNull', reg=sz, offset=u + 'af')
-    fb.op('JNotEq', a=b.field(sz, 'owner'), b=fac, offset=u + 'af')
-    fb.op('JSLt', a=dst_, b=c_smin, offset=u + 'af')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', st), offset=u + 'v')
+    # active main base already has a built-in Airfield (range 80-92u); inactive/deploying base does not block `s`
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', st), offset=u + 'l')
+    fb.op('JSLt', a=dst_, b=c_smin, offset=u + 'l')
     fb.op('JSLt', a=dst_, b=dse, offset=u + 'd')
-    fb.label(u + 'af')
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'v')
     sup = b.field(st, 'upgrades')
-    fb.op('JNull', reg=sup, offset=u + 'l')
+    fb.op('JNull', reg=sup, offset=u + 'cl')
     fb.op('CallN', dst=ku, fun=gk.findex.value, args=[sup, airfield] + gkn)
-    fb.op('JNull', reg=ku, offset=u + 'l')
+    fb.op('JNull', reg=ku, offset=u + 'cl')
     # existing Airfield at `st`: still blocks `s` if it sits at least as close to `be` or already covers `s`
     fb.op('JSLte', a=dst_, b=dse, offset=u + 'd')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', se, me), b=c_drop, offset=u + 'd')
     fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'cl')
+    # closer owned village (>= AF_CAMP_STAGE_MIN) without an Airfield: blocks `s` only if it still has a free slot
+    # (a full village with no Airfield cannot stage an Airfield and must not block the next foothold behind it)
+    sz = b.call('ent.Entity.get_zone', me)
+    fb.op('JNull', reg=sz, offset=u + 'l')
+    fb.op('JNotEq', a=b.field(sz, 'owner'), b=fac, offset=u + 'l')
+    fb.op('JSLt', a=dst_, b=c_smin, offset=u + 'l')
+    fb.op('JSGte', a=dst_, b=dse, offset=u + 'l')
+    fb.op('JNull', reg=sup, offset=u + 'd')
+    fb.op('JTrue', cond=_af_can(fb, b, cx, sup, airfield, only=('VillageUpgradesLimitReached',)), offset=u + 'l')
+    fb.op('JAlways', offset=u + 'd')
     fb.label(u + 'ok')
     fb.op('Bool', dst=spaced, value=False)
     fb.op('Bool', dst=camp, value=True)
@@ -990,8 +1001,9 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
       existing Airfield of ours sits at least as close to be or within AF_CAMP_DROP_R of s (`_af_camp_stage_clear`).
     - want = (remote or camp_stage beyond AF_CAMP_BASE_MIN), not behind, not spaced, no Airfield at s, and an Airfield
       can go up there now or once paid (checkAddUpgrade Success / MissingResources; Fremen: notForFactions, never).
-    k = Airfield: want -> max(score, 0) + AF_BONUS (log `afield` s, sc, d, hops once per village per 60 s); behind or
-    spaced -> NaN, vanilla's own airfield pick dropped (log `afveto` s, why, d once per village per 60 s); else vanilla.
+    k = Airfield: want -> max(score, 0) + AF_BONUS (log `afield` s, sc, d, hops once per village per 60 s); behind,
+    spaced, or near (neither remote nor camp_stage: near-base territories don't need Airfields) -> NaN, vanilla's own
+    airfield pick dropped (log `afveto` s, why, d once per village per 60 s when vanilla sc > 0).
     k = MissileBattery while want: NaN (the Airfield first; turret-steer's boost / demolition wait for the next
     scoring), unless at-war power >= STAND_MIN_H stands within STAND_R (a standoff: the battery goes first) or
     turret-steer freed a slot there for the battery within TRES_T (map `tres`: that slot is the battery's). A full
@@ -1075,7 +1087,8 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     fb.op('JTrue', cond=behind, offset='veto_b')
     fb.op('JTrue', cond=spaced, offset='veto_s')
     fb.op('JTrue', cond=want_pos, offset='boost')
-    fb.op('JAlways', offset='end')  # not remote & not camp_stage: vanilla's own pick, spaced and not behind
+    fb.op('Mov', dst=why, src=fb.string('near'))
+    fb.op('JAlways', offset='veto')  # neither remote nor camp_stage: near-base territories don't need Airfields
     fb.label('veto_b')
     fb.op('Mov', dst=why, src=fb.string('behind'))
     fb.op('JAlways', offset='veto')
@@ -1085,6 +1098,7 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     vs = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=vs, src=res)
     fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
+    fb.op('JSLte', a=vs, b=b.const('f64', 0), offset='end')  # only log vetoes of positive vanilla scores (as tveto)
     _throttle(fb, b, cx, 'afveto', se, 60, 'end')
     _log_ev(fb, b, cx, helpers, 'afveto', [('f', fb.get(1, 'kind')), ('s', se), ('why', why), ('sc', vs), ('d', db)])
     fb.op('JAlways', offset='end')
@@ -1093,7 +1107,13 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     # Airfield standing (Atreides' Zadak: `afield` rows 17:00-66:00, Airfield picked at 17:00)
     fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, airfield] + gkn)
     fb.op('JNotNull', reg=ku, offset='end')
-    fb.op('JFalse', cond=_af_can(fb, b, cx, up, airfield), offset='end')
+    fb.op('JTrue', cond=_af_can(fb, b, cx, up, airfield), offset='af_go')
+    # busy (ConstructionInProgress / UpgradeInProgress): don't boost while busy, but hold `afw` so vanilla doesn't
+    # queue a competing building that steals the slot once construction ends (M30 Sablulah g=3330..3795)
+    fb.op('JFalse', cond=_af_can(fb, b, cx, up, airfield, only=('ConstructionInProgress', 'UpgradeInProgress')), offset='end')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'afw'), fb.dyn(se), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+    fb.op('JAlways', offset='end')
+    fb.label('af_go')
     v0 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=v0, src=res)
     fb.op('JSGte', a=res, b=b.const('f64', 0), offset='pos')

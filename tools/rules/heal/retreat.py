@@ -13,6 +13,7 @@ from rules.heal.vlatch import vanilla_latch
 from rules.heal.siegekeep import _rt_sinc
 from rules.heal.rcause import rc_note
 from rules.heal.marchhold import _rt_march
+from rules.worm import _worm_starving
 
 
 
@@ -340,12 +341,20 @@ def _rt_supply(rc):
     fb.op('Mul', dst=need, a=need, b=walk)
     fb.op('Mov', dst=dry, src=b.call('ent.Army.get_supply', a))
     fb.op('JSGte', a=dry, b=need, offset='notstr')
-    fb.op('Add', dst=dm, a=dm, b=p)
-    # doomed: the stretch it would walk at 0 supply kills it (DRY_DEATH_D x its health ratio)
+    # stranded vs doomed: compute dry stretch home vs DRY_DEATH_D * lifeRatio
     fb.op('Sub', dst=dry, a=need, b=dry)
     fb.op('SDiv', dst=dry, a=dry, b=walk)
     fb.op('Mul', dst=dlim, a=b.call('ent.Entity.get_lifeRatio', a), b=b.const('f64', DRY_DEATH_D))
-    fb.op('JSLt', a=dry, b=dlim, offset='sfl')
+    fb.op('JSGte', a=dry, b=dlim, offset='isdoom')
+    # Survivable walk home (dry < dlim) on sand with critical low supply (< WORM_SUP_CRIT): count as short (`notstr`)
+    # so SUP_PEN / recall pull it to safety BEFORE it starves to 0 supply and locks in as doomed.
+    fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', a), offset='isstr')
+    _worm_starving(fb, b, cx, a, 'notstr')
+    fb.label('isstr')
+    fb.op('Add', dst=dm, a=dm, b=p)
+    fb.op('JAlways', offset='sfl')
+    fb.label('isdoom')
+    fb.op('Add', dst=dm, a=dm, b=p)
     fb.op('Add', dst=dd, a=dd, b=p)
     fb.op('JAlways', offset='sfl')
     fb.label('notstr')

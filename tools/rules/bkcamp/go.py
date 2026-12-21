@@ -927,7 +927,7 @@ def _emit_go(c):
                                           ('n', fb.dyn(n)), ('walk', gwk), ('left', gev2), ('wait', gev3), ('su%', gsm)])
     fb.op('JAlways', offset='end')
     fb.label('go_raze')
-    # foothold Annex hold (`_emit_fh_check` in shared.py: 0=proceed, 1=won -> glead=True, 2=hold -> mu_start)
+    # foothold hold + deep-sand logistics gate (`_emit_fh_check` in shared.py: 0=proceed, 1=won -> glead, 2=hold -> mu_start)
     fb.op('Bool', dst=glead, value=False)  # True when our foothold just completed this pass (reused before `ks_fl`)
     be_dr = fb.dyn(be)
     f_ffgo = b.const('f64', BC_FF_GO_T)

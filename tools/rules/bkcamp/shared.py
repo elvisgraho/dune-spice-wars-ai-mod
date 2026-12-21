@@ -8,6 +8,7 @@ from rules.commands import _do_on, _move_to, _take_army  # noqa: F401  re-export
 from rules.tasks import _release_owner
 from rules.micro import flee_owned
 from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN
+from rules.worm import _worm_cohort_rock, _worm_starving
 
 
 def __getattr__(name):
@@ -50,7 +51,11 @@ BC_TAKE_LIFE = 0.9   # a Resupply order of an army at this life or more is a tri
                      # neutral siege (a guess: killplan 20261218-000633, 33 busy rows of Fremen / Smugglers armies at 90-100 % life on Resupply with supply that reaches the base)
 SHUTTLE_SOLARI = 20  # ability.Shuttle Solari cost (skip below 20 to avoid vanilla MissingResources Walk downgrade)
 BC_FH_MAX_T = 45.0   # hard cap (s after go time `gt`) on Phase-2 foothold hold
-BC_FH_STG_D = 450.0  # skip Phase-2 foothold hold when staging is already within this dist of `be`
+BC_FH_STG_D = 250.0  # skip Phase-2 foothold hold when staging is already within safe walk dist of `be`
+BC_DEEP_LOG_D = 250.0  # Phase-2 deep-sand march beyond this off-land dist requires foothold, Airfield shuttle, or held MSupplyDrop
+BC_DEEP_AF_D = 450.0   # max dist from `be` for a forward own Airfield (with >= 2 live airfields) to satisfy Phase-2 logistics
+BC_LOG_WAIT_T = 45.0   # s after go time `gt` to hold in `mu_start` waiting for logistics (75 s while DROP_PREP is cooking)
+BC_LOG_PREP_T = 75.0
 BC_FH_RING_PW = 250000.0  # skip Phase-2 foothold hold when ready ring power >= this ...
 BC_FH_FLOOR_K = 0.75  # ... or >= this share of ring floor `kfl`
 
@@ -117,12 +122,8 @@ def _march_admit(fb, b, cx, helpers, army, fac, be):
 
 
 def _march_sweep(fb, b, cx, helpers, my, mlen, fac, be, ph, t):
-    """Every pass of a member, in every phase: the records of its armies that no longer hold are deleted and logged (`bcmem`),
-    each once. The campaign ends one (`release`): the base is not the one it marches on (a rebound target), no longer an active
-    main base (the base fell: completion), at peace with its owner, or the go is over (phase left 2, or a new go). Another owner
-    took the army (`loss`): an emergency hold (rotation, operation-zone exit), micro's fight retreat (a Flee Move it has not
-    reached), a dying (< LIFE_CRIT) or starving (< DR_HOLD_SUP supply) army, which is the genuine withdrawal. A worm flee or a
-    refused claim ends it at the dispatch (`_ready_gate` skip, `_claim_member`). Never a timer: the go's lifetime is the bound."""
+    """Every pass of a member: drop stale march records (`bcmem` release: wrong base / dead / peace / phase != 2;
+    loss: emergency / flee / dying / starved). Bound by the go's lifetime."""
     u = 'msw_'  # one sweep per member pass: fixed labels (the smoke test starts at `msw`)
     fb.label('msw')
     bks.own_base_sample(fb, b, cx, fac, t)  # our own base's life and observed loss rate (the main-base Defense's time to fall)
@@ -327,31 +328,10 @@ def _detour(fb, b, cx, e, bb, leg):
 
 
 def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False):
-    """aimod_agate_*(army, base) -> bool: the arrival gate of one flag set, emitted once (not inlined at each of its ~14 call sites: it was a
-    third of `build_bk_campaign`'s frame); true = pass, false = refill. `_arrive_gate` calls it. The march's refill gate: jump to `refill` when army `a` is below BC_DEP_LIFE life, or cannot arrive at the ring and fight there
-    with enough life; label `ok` is placed after the test (an army without supply passes). Projection: supply on arrival = supply - SUP_U x
-    the leg walked off our own land to the ring (REVERSING / GENERAL: 50 supply a day off our land, ~0.28-0.35 per unit), less the
-    ring fight's drain (BC_ARR_FIGHT_S s, none under a Supply Drop); what is short is walked at 0 supply, which costs up to the whole
-    max health a day (`Army_Supply_NoSupplies_MaxHealthDamageRatio` 1, a day = 30 s = 50 supply), so the army must keep BC_DEP_LIFE
-    life at the end (BC_ARR_LIFE_DMG on a damaged main base). Not a supply share: the old floor (43b2ab7: arrive with 0.5 of max,
-    0.15 marching) refused every walk a stack could make with life to spare (killplan 20261217-231522: Harkonnen's / Smugglers'
-    0.4-0.9M `gfar` for 900 s while the leader closed on 30k; user: an army that arrives with enough life after the drain counts and
-    marches). `aimod_ndland` (build_ndland) = the distance to the army's faction's nearest structure on a zone where its armies don't
-    drain (`_nodrain_zone`: the game's own `alliedZones`); the leg is the base's distance to it or the army's route, the shorter.
-    `route`: the leg is the length of the zone-route walk the movers order (`aimod_rlen`: hops of `aimod_route`, killplan 20261217-203635:
-    Fremen's 10 armies passed the straight-line gate at ~97 supply for a route twice as long and the tail went dry 61 from Ulval);
-    the base-kill callers pass it, the village presses (vanilla orders) keep the straight line.
-    `march`: the same projection for an army already on the march (the sweep's, the go's and the wave's starving test: one test decides
-    who is counted, sent and pulled, no count -> march -> pull flip-flop): no entry life floor, the life it has now less the days it would
-    walk dry is the test; and only while the way back to our land is shorter than the walk still ahead (nearer the ring than home, it walks on).
-    `full`: the same projection for the army at its max supply and whole (diagnostic split of the gate's refusals in the
-    `pmx` row: it still refuses when the walk itself costs more than the army can carry, whatever its supply now).
-    `idle` (with `full`): the max supply is credited only to an army vanilla's idle resupply will take (supply share under
-    BC_VAN_SUP, `AI_UnitSupply_LowValue`: a Resupply trip to a village refills it, then it is the dispatch's again); at or above it
-    nothing refills the army, so it is judged at the supply it has. One supply for the member's reach test (`gfar`, `nrch`, Pm's
-    `sh`) and the dispatch's refill gate: killplan 20261218-052625, go 1: 12 of Smugglers' 15 armies stood 100 s at su 99-93 %
-    (no drain on our ground, no trip: vanilla starts one under 90 %), `gfar` passed them at max supply (`sh` 426k, Pm 652k opened the
-    go) and the dispatch refused them `skip refill` (the walk missed BC_DEP_LIFE by the 1-7 % share): held, never sent, never `gofoot`."""
+    """aimod_agate_*(army, base) -> bool: arrival supply/life projection emitted once per flag set (`_arrive_gate` calls it).
+    Projects supply after off-land leg (`SUP_U`/u) + ring fight (`BC_ARR_FIGHT_S`, 0 under Supply Drop) against `BC_DEP_LIFE`
+    (`BC_ARR_LIFE_DMG` on damaged main base). `route`: uses screened/plain zone-route walk (`bcsrk`). `march`: in-transit pull
+    only when walk runs dry past life floor while nearer home than ring. `full`/`idle`: max-supply reach test for `Pm`/`gfar`."""
     fb = FB(cx, [cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     a, be, refill, ok = 0, 1, 'no', 'yes'  # the arguments' registers; the labels the body jumps to
@@ -579,17 +559,9 @@ def _foreign_order(fb, b, cx, orders, army, yes, ot=None, oo=None):
 
 
 def _takeable(fb, b, cx, army, ot, oo, be, no):
-    """The one test of "the base outranks this siege" (the dispatch's take in `_ready_gate`, and M / Pm in numbers.py count
-    such an army as available): `ot` / `oo` = the order type index and the AIOrder `_foreign_order` found for the army; falls
-    through when it is a Discovery order, a Resupply at >= BC_TAKE_LIFE, or a pre-Action Military order of priority under
-    BC_PRIO on a structure (never any village order already in phase >= ACTION, so an Annex / Pillage / Liberate in Action
-    finishes its militia fight / occupation instead of wasting cleared militia; never a leader-village press released by
-    `press_late`; never the army's own faction's running foothold capture in map `bcfan`: go.py holds that member out of
-    the go; nor a neutral village within BC_FOOT_NEAR of the base), else jumps to `no`."""
+    """Falls through when `oo` (`ot`) can be taken for the base strike: Discovery, Resupply >= BC_TAKE_LIFE, or pre-Action
+    Military (< BC_PRIO) on a non-foothold structure (never Action sieges, `press_late`, `bcfan`, or neutral <= BC_FOOT_NEAR)."""
     u_ok = _uid('tk')
-    # a Discovery (scouting, claim priority 10) is never worth an army the campaign wants; a Resupply of an army at BC_TAKE_LIFE or more
-    # is a supply trip, not a heal (killplan 20261218-000633: 20 Discovery and ~30 Resupply busy rows of healthy armies of Fremen / Smugglers
-    # while the coalition's ring read 0-16k). The refill gate that follows in `_ready_gate` still decides whether it can arrive
     fb.op('JEq', a=ot, b=b.const('i32', DISCOVERY), offset=u_ok)
     fb.op('JNotEq', a=ot, b=b.const('i32', RESUPPLY), offset=u_ok + 'm')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, BC_TAKE_LIFE), offset=no)
@@ -597,29 +569,18 @@ def _takeable(fb, b, cx, army, ot, oo, be, no):
     fb.label(u_ok + 'm')
     fb.op('JNotEq', a=ot, b=b.const('i32', MILITARY), offset=no)
     fb.op('JSGte', a=b.field(oo, 'priority'), b=b.const('i32', BC_PRIO), offset=no)
-    # Any Military village siege already in Action (or Retreat) finishes its militia fight / occupation (Annex / Pillage / Liberate),
-    # whether on a neutral, third-party, or leader village — never strip armies mid-Action and waste cleared militia
     fb.op('JSGte', a=b.field(oo, 'phase'), b=b.const('i32', ACTION), offset=no)
     vs = b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', no)
     ve = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ve, src=vs)
     bl = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=bl, src=be)
-    # the leader's own village (a press: Annex / Liberate / Pillage): taken too while the order is still walking in or engaging, never once
-    # it is in Action (guarded above). User 2026-12-18: once the go fires the stack goes; overturns 91ac76e / c6c27ad's
-    # "never taken" (the press served the plan only while the campaign stayed in attrition: `strat drop why camp` ends it at the go anyway)
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=b.call('ent.Entity.get_owner', bl), offset=u_ok + 'v')
-    # ... nor once a `press` response released it (the go's due passed with the army not on the ring: bkstate `press_late`), else the go's
-    # dispatch would take back what the press was freed for each pass
     bks.press_late(fb, b, cx, b.call('ent.Entity.get_owner', army), be, army, u_ok + 'pk')
     fb.op('JAlways', offset=no)
     fb.label(u_ok + 'pk')
     fb.op('JAlways', offset=u_ok)
     fb.label(u_ok + 'v')
-    # a neutral village within BC_FOOT_NEAR of the base is a foothold / stepping stone (annex/scoring.py FOOT_W weights vanilla's
-    # Annex of it toward the base): its Annex is the campaign's own ground-taking, so the dispatch never breaks it (killplan
-    # 20261217-203635: the go took Fremen's 10 armies out of the Tuo-Al'mah Annex 104 s in, 313 from Arrakeen, left them on neutral
-    # land 45 s, marched them out starving and they ended piecemeal at Ulval). `bcfan` only knows the muster's own picks.
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', ve), offset=u_ok + 'f')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ve, bl), b=b.const('f64', BC_FOOT_NEAR), offset=no)
     fb.label(u_ok + 'f')
@@ -648,20 +609,8 @@ def _leader_press(fb, b, cx, ot, oo, be, no):
 
 
 def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=None, be=None):
-    """The one eligibility of the base-kill strike, for the commit (go.py counts the ready attackers) and the dispatch
-    (go.py's march to the ring point, raze.py's waves): the same army ids, the same checks. Jump to `skip` with the reason
-    in String register `why` when the army (any order holds it: busy; dying; refilling when `refill`; waiting out a strike
-    or a worm: hold / worm, to `worm` when given; a claim above the raze's P_RAZE: claim) is not available; fall through
-    when it is. A non-mutating test: the claims themselves stay with `_claim_member` (the one write is the diagnostic map
-    `bcbo` army -> AIOrderType index of the order that made it busy, cleared at each call, read by `_log_skip`).
-
-    The dispatch calls (refill gate on, no `worm` label: go.py's ring march, raze.py's first-wave dispatch) outrank a vanilla
-    siege: an army in a Military order of priority under BC_PRIO (an Annex / Pillage / Liberate walking siege) on a structure
-    that is not the base owner's (a neutral or third-party village; killplan 134810 / 125641: all 57 + 41 of Harkonnen's busy
-    rows were Annex sieges of neutral villages 530-1260 from the base, with its armies at 310-550 supply) is taken out of
-    that order (`_take_army`: the order's other armies keep it) once every other test here has passed, and the caller's claim
-    follows. A siege of the base owner's own village is never taken (it serves the plan), nor an order of priority BC_PRIO or
-    more, nor any other order type. The count call (`worm` given) counts takeable orders as ready without taking them."""
+    """Unified base-kill eligibility for commit and dispatch. Jumps to `skip` (or `worm` when worm-held) with `why`;
+    takes takeable orders when `refill and be is not None and worm is None`. Starving marchers release instead of worm-holding."""
     u = _uid('rg')
     can_take = refill and be is not None
     take = can_take and worm is None
@@ -700,14 +649,20 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     r = fb.reg(cx.t('bool'))
     fb.op('Call1', dst=r, fun=helpers['striking'], arg0=e)
     fb.op('JTrue', cond=r, offset=u + 'ho')
+    if worm is not None and not refill:
+        # Starving marcher must release to Resupply instead of renewing P_RAZE in `gz_wm` / `dr_wm`
+        _worm_starving(fb, b, cx, army, u + 'st')
     fb.op('Call1', dst=r, fun=helpers['wormonly'], arg0=e)
     fb.op('JTrue', cond=r, offset=u + 'wm')
+    if worm is not None:
+        # Keep non-fighting, non-starving on-rock wave teammates cohesive on rock while a worm is near a worm-fled teammate
+        _worm_cohort_rock(fb, b, cx, e, u + 'wm')
     # Active non-main-base village occupation (e.g. muster footalt Pillage / footann Annex with no vanilla AIOrder): let it finish
     fb.op('Call1', dst=r, fun=helpers['occhold'], arg0=army)
     fb.op('JTrue', cond=r, offset=u + 'ho')
     _claimed(fb, b, cx, army, _ratio(fb, b, P_RAZE), t, u + 'cl', u + 'ok')
-    for lab, name in ((u + 'dy', 'dying'), (u + 'rf', 'refill'), (u + 'ho', 'hold'), (u + 'wm', 'worm'), (u + 'cl', 'claim')):
-        if lab == u + 'rf' and not refill:
+    for lab, name in ((u + 'dy', 'dying'), (u + 'rf', 'refill'), (u + 'st', 'starved'), (u + 'ho', 'hold'), (u + 'wm', 'worm'), (u + 'cl', 'claim')):
+        if (lab == u + 'rf' and not refill) or (lab == u + 'st' and not (worm is not None and not refill)):
             continue
         fb.label(lab)
         fb.op('Mov', dst=why, src=fb.string(name))
@@ -759,12 +714,7 @@ def _log_skip(fb, b, cx, helpers, fac, be, army, why, done):
 
 
 def _march_slot(fb, b, cx, name, z, skip):
-    """The march's send slot for walker `z` (map `name`): a walker whose Move ended (no action) is sent its next hop at once; one still
-    walking at most every BC_MOVE_T s (jumps to `skip` otherwise). A hop ends where the zone route's next centre is, and the old fixed slot left
-    every army idle from its arrival to the next slot: armies whose hops are long enough to fill the slot never idled (killplan 020953 go 2380,
-    Harkonnen: hop 231 for the westmost army, 152 for the other six, which stood 12 s per slot at the zone edge; 150 behind after two slots,
-    then a lone army met 51k Atreides at raw 6). Walking continuously, a stack keeps the spacing it left with. go.py's march and raze.py's
-    wave loop use it."""
+    """Send slot for walker `z` (map `name`): idle walker sends next hop immediately; walking walker throttled to BC_MOVE_T."""
     u = _uid('ms')
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', z), offset=u + 'i')
     _throttle(fb, b, cx, name, z, BC_MOVE_T, skip)
@@ -824,14 +774,7 @@ def _march_join(fb, b, cx, z, fac, t, zx, zy, join):
 
 
 def _late_member_wave(fb, b, cx, fac, be, t, gt, join):
-    """A member that has not launched in this go `join` s after the strike commit is a late member (a far member whose
-    armies walk in one by one: killplan 134810, Harkonnen's three `wave` rows K 26k / 26k / 58k, each one army alone into the
-    guns 40-130 s after Fremen's 358k wave, nw 0 on the first): it joins the coalition's wave like a second wave of the
-    committing member. Stamps its wave gone time with the commit time (raze.py's `dgone`: an army reaching the ring after
-    `join` s waits for the pack bar, BC_WAVE2_K x the first wave's power) and its first wave power (`bcdepw`) with the
-    coalition's ring + arriving peak of this go (`bcsap`, an upper bound of the first wave). Nothing happens before the
-    commit, for a member that already launched or joined (its stamp is from this go), or without a peak. Called at the
-    entry of the direct raze (raze.py `go_dr`); the rest of the raze is unchanged."""
+    """Member joining > `join` s after strike commit stamps WAVE_GONE / WAVE_PW so late arrivals form a second wave."""
     u = _uid('lw')
     done = u + 'd'
     sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))
@@ -1033,27 +976,20 @@ def _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, ctrl, muv, muhq, mu
 
 
 def _emit_fh_check(cx, helpers, arg_types, *, da_floor, da_k, solo_floor, go_pw_b):
-    """Phase-2 foothold hold gate (own HL fn, 0 regs in build_bk_campaign).
-    `(fac, st, be, stg, t, gt, gprs, dd, dg, bcet) -> i32`:
-      0 = proceed to gather/strike (any stale FOOT_ANNEX / FOOT_SEEN / own FOOT_CLAIM cleared),
-      1 = foothold just completed (`owner == fac`; maps cleared -> caller sets `glead = True`),
-      2 = hold in `foothold` (throttled log emitted -> caller jumps to `mu_start`).
-    Never stalls Phase 2 if ANY of: (a) `t - gt > BC_FH_MAX_T`, (b) `stg != null && dist(stg, be) <= BC_FH_STG_D`,
-    (c) `gprs` or coalition `rsum` already holds `>= min(BC_FH_RING_PW, BC_FH_FLOOR_K * kfl)` (> 0),
-    (d) `FOOT_ANNEX` is not actively occupied or besieged by `fac` (or running a non-Annex occupation like Liberate/Pillage),
-    or (e) `GO_DUE - bcet <= t`."""
+    """Phase-2 foothold hold + deep-sand logistics gate (own HL fn, 0 regs in build_bk_campaign).
+    `(fac, st, be, stg, t, gt, gprs, dd, dg, bcet) -> i32`: 0=proceed, 1=foothold won, 2=hold -> mu_start."""
     fb = FB(cx, arg_types, cx.t('i32'))
     b = B(fb)
     fac, st, be, stg, t, gt, gprs, dd, dg, bcet = range(10)
     ret, fhe = fb.reg(cx.t('i32')), fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ret, src=b.const('i32', 0))
     fb.op('Null', dst=fhe)
-    fb.op('JNull', reg=fac, offset='fh_d')
-    fb.op('JNull', reg=be, offset='fh_d')
+    fb.op('JNull', reg=fac, offset='fh_ret')
+    fb.op('JNull', reg=be, offset='fh_ret')
     fac_d, be_d = fb.dyn(fac), fb.dyn(be)
     m_fann, m_fseen, m_fcl = (_global_map(fb, b, cx, n_) for n_ in (bks.FOOT_ANNEX, bks.FOOT_SEEN, bks.FOOT_CLAIM))
     fhv = b.call('haxe.ds.ObjectMap.get', m_fann, fac_d)
-    fb.op('JNull', reg=fhv, offset='fh_d')
+    fb.op('JNull', reg=fhv, offset='fh_log')
     fhs = b.cast(fhv, 'ent.Structure')
     fb.op('JNull', reg=fhs, offset='fh_rm')
     fb.op('Mov', dst=fhe, src=fhs)
@@ -1170,6 +1106,76 @@ def _emit_fh_check(cx, helpers, arg_types, *, da_floor, da_k, solo_floor, go_pw_
     fb.op('JNotEq', a=b.cast(fcv, 'ent.Faction'), b=fac, offset='fh_d')
     b.call('haxe.ds.ObjectMap.remove', m_fcl, fhe_rm)
     fb.label('fh_d')
+    fb.op('JNotEq', a=ret, b=b.const('i32', 0), offset='fh_ret')
+    fb.label('fh_log')
+    # Deep-sand Phase-2 logistics gate: marches > BC_DEEP_LOG_D off no-drain land require foothold (<= 250u),
+    # forward Airfield shuttle (>= 2 airfields, one <= BC_DEEP_AF_D), held MSupplyDrop, or Fremen worm ride.
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d), offset='fh_ret')
+    fb.op('JSGt', a=gprs, b=b.const('f64', 0), offset='fh_ret')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', be), b=_ratio(fb, b, BC_DMG_LIFE), offset='fh_ret')
+    dl_u = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcurg'), fac_d)
+    fb.op('JNull', reg=dl_u, offset='dl_nu')
+    dl_ub = fb.reg(cx.t('bool'))
+    fb.op('SafeCast', dst=dl_ub, src=dl_u)
+    fb.op('JTrue', cond=dl_ub, offset='fh_ret')
+    fb.label('dl_nu')
+    dl_nd = fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=dl_nd, fun=helpers['ndland'], arg0=fac, arg1=be)
+    fb.op('JSLte', a=dl_nd, b=b.const('f64', BC_DEEP_LOG_D), offset='fh_ret')
+    dl_se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=dl_se)
+    fb.op('JNull', reg=stg, offset='dl_ns')
+    fb.op('Mov', dst=dl_se, src=stg)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dl_se, be), b=b.const('f64', BC_DEEP_LOG_D), offset='fh_ret')
+    fb.label('dl_ns')
+    _drop_credit(fb, b, cx, fac, be, 'fh_ret', prep=False)
+    _ride_free(fb, b, cx, fac, t, 'dl_nr')
+    fb.op('JAlways', offset='fh_ret')
+    fb.label('dl_nr')
+    ga_ = cx.fn('ent.Faction.getAirfields')
+    gnul = fb.reg(cx.code.types[ga_.type.value].definition.args[1].value)
+    fb.op('Null', dst=gnul)
+    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
+    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=fac, arg1=gnul)
+    fb.op('JNull', reg=afs0, offset='dl_wait')
+    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
+    fb.op('JSLt', a=b.field(afs, 'length'), b=b.const('i32', 2), offset='dl_wait')
+    afi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=afi, src=b.const('i32', 0))
+    b.loop_head('dl_al')
+    fb.op('JSGte', a=afi, b=b.field(afs, 'length'), offset='dl_wait')
+    afe = b.as_a(b.call('hl.types.ArrayObj.getDyn', afs, afi), 'ent.Entity', 'dl_ai')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='dl_ai')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', afe, be), b=b.const('f64', BC_DEEP_AF_D), offset='fh_ret')
+    fb.label('dl_ai')
+    fb.op('Incr', dst=afi)
+    fb.op('JAlways', offset='dl_al')
+    fb.label('dl_wait')
+    dl_lim, dl_el = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dl_lim, src=b.const('f64', BC_LOG_WAIT_T))
+    dl_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_PREP), fac_d)
+    fb.op('JNull', reg=dl_pv, offset='dl_np')
+    fb.op('SafeCast', dst=dl_el, src=dl_pv)
+    fb.op('Sub', dst=dl_el, a=t, b=dl_el)
+    fb.op('JSGt', a=dl_el, b=b.const('f64', SD_FRESH), offset='dl_np')
+    fb.op('Mov', dst=dl_lim, src=b.const('f64', BC_LOG_PREP_T))
+    fb.label('dl_np')
+    fb.op('Sub', dst=dl_el, a=t, b=gt)
+    fb.op('JSLt', a=dl_el, b=dl_lim, offset='dl_hold')
+    fb.op('JSGt', a=dl_nd, b=b.const('f64', BC_FOOT_NEAR), offset='dl_give')
+    if 'ddline' in helpers:
+        fb.op('JNull', reg=dl_se, offset='fh_ret')
+        dl_dd = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=dl_dd, fun=helpers['ddline'], arg0=dl_se, arg1=be)
+        fb.op('JTrue', cond=dl_dd, offset='dl_give')
+    fb.op('JAlways', offset='fh_ret')
+    fb.label('dl_give')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_GIVEUP), be_d, fb.dyn(t))
+    fb.label('dl_hold')
+    fb.op('Mov', dst=ret, src=b.const('i32', 2))
+    _throttle(fb, b, cx, 'bcgfl', fac, 30, 'fh_ret')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'gofoot'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('n', b.const('i32', 0))])
+    fb.label('fh_ret')
     fb.op('Ret', ret=ret)
     return fb.build()
 

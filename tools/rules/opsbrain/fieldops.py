@@ -1,0 +1,329 @@
+"""Locked-in base-kill operation gates, Corrino/EMP base-kill ops, and field-battle / border-siege combat ops.
+
+Extracted from opsbrain/casting.py to keep casting.py well within the 1,300-line module limit and share helpers cleanly:
+  - `_bk_live_go`, `_bk_cd`: campaign Phase-2 liveness and per-base OPS_DUR cooldown checks.
+  - `_bk_wave_arrival`: locked-in base-contact gate requiring committed STRIKE, >= BK_OP_MIN_ARMIES (4) non-harvester
+    wave armies inside `rad`, >= BK_OP_MIN_HIT (3) inside BASE_HIT_R (75u) or directly targeting the Main Base,
+    >= BK_OP_MIN_LOCK (2) actively fighting on the base ring (targeting the Main Base or stationary-fighting inside
+    BASE_HIT_R), and (for MDefenseSabotage, `require_base_hit=True`) >= BK_OP_MIN_BASE (2) directly attacking the Main
+    Base (`getFightingTarget == blbe`). Eliminates shuffling-edge op waste (Match #32 g2380/3436/4446).
+  - `_bk_corrino_ops`: Corrino MInterdictionZone during a locked-in base strike, strictly filtered to reconned enemy
+    villages that actually hold an Airfield or Refinery (eliminates EReason 285 `NeedAirfieldOrRefinery` opfails).
+  - `_bk_emp_op`: MEMPBomb (-50% Main Base / MissileBattery / mechanical attack speed) on the base zone during a
+    locked-in Phase-2 assault.
+  - `_field_fight_ops`: Warzone field-battle triggers (>= 3 own combat armies vs >= 3 visible enemy combat armies) for
+    MEMPBomb (vs mechanical armies or turreted zones), MGearSabotage (turreted zones), and Corrino MInterdictionZone
+    (enemy Airfield / Refinery within FIELD_IZ_R of the fight).
+  - `_field_foot_siege_ops`: border-siege / direct-commanded foothold (`FOOT_ANNEX`) triggers for MGearSabotage and
+    MEMPBomb when >= 3 own non-harvester armies are fighting at a turreted enemy village outside a live Phase-2 base go.
+"""
+from rules import bkstate as bks
+from rules.armyclaims import _bk_target
+from rules.common import *  # noqa: F401,F403
+
+BREACH_R = 95.0        # base-kill ops engagement ring (tightened from 100 so units are committed, not approaching)
+BASE_HIT_R = 75.0      # base-contact ring (gun range 80 minus 5u margin: excludes 81-83u shuffling units)
+BK_OP_MIN_ARMIES = 4   # minimum non-harvester wave armies inside `rad`
+BK_OP_MIN_HIT = 3      # minimum wave armies inside BASE_HIT_R or directly targeting the Main Base
+BK_OP_MIN_LOCK = 2     # minimum wave armies actively fighting on the base ring
+BK_OP_MIN_BASE = 2     # minimum wave armies directly attacking the Main Base (`getFightingTarget == blbe`) for MDefenseSabotage
+FIELD_OP_MIN_N = 3     # field-battle / border-siege ops: >= 3 own combat armies (and >= 3 visible enemies in field fights)
+FIELD_IZ_R = 500.0     # MInterdictionZone field-battle search radius for enemy Airfield / Refinery around the fight
+OPS_DUR_F = 90         # s: operation duration (matches casting.OPS_DUR)
+
+
+def _bk_live_go(fb, b, cx, kbe, t, ct, miss):
+    """Fall through when base `kbe` is in live PHASE == 2 (SEEN within BK_LIVE_T); else jump to `miss`."""
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(kbe))
+    fb.op('JNull', reg=pv, offset=miss)
+    pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=pi, src=pv)
+    fb.op('JNotEq', a=pi, b=b.const('i32', 2), offset=miss)
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SEEN), fb.dyn(kbe))
+    fb.op('JNull', reg=sv, offset=miss)
+    fb.op('SafeCast', dst=ct, src=sv)
+    fb.op('Sub', dst=ct, a=t, b=ct)
+    fb.op('JSGt', a=ct, b=b.const('f64', BK_LIVE_T), offset=miss)
+
+
+def _bk_cd(fb, b, mp, kbe, t, ct, miss, go_lbl):
+    """Jump to `miss` if map `mp` recorded a cast on `kbe` less than OPS_DUR_F ago; else place `go_lbl`."""
+    cv = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(kbe))
+    fb.op('JNull', reg=cv, offset=go_lbl)
+    fb.op('SafeCast', dst=ct, src=cv)
+    fb.op('Sub', dst=ct, a=t, b=ct)
+    fb.op('JSLt', a=ct, b=b.const('f64', OPS_DUR_F), offset=miss)
+    fb.label(go_lbl)
+
+
+def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end, *,
+                     march_ok=False, rad=BREACH_R, require_strike=True, require_base_hit=False):
+    """Locked-in base-kill gate: require committed strike (`STRIKE[blbe]`) when `require_strike`, then scan live
+    non-harvester at-war wave armies (`bcdpa` >= `bcgt`; plus `march_member` when `march_ok`) and fall through with
+    closest `(best_a, best_d)` only when the force is genuinely locked in on `blbe`:
+      - n_in >= BK_OP_MIN_ARMIES (4) within `rad`
+      - n_hit >= BK_OP_MIN_HIT (3) within BASE_HIT_R (75u) OR directly targeting `blbe`
+      - n_lock >= BK_OP_MIN_LOCK (2) actively fighting on the base (`isFighting` AND (`getFightingTarget == blbe` OR
+        (d <= BASE_HIT_R AND not `isMoving`)))
+      - if `require_base_hit`: n_base >= BK_OP_MIN_BASE (2) directly attacking `blbe` (`getFightingTarget == blbe`)."""
+    if require_strike:
+        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(blbe)), offset=miss)
+    bsa = b.field(state, 'armies')
+    fb.op('JNull', reg=bsa, offset=end)
+    u = _uid('bwa')
+    i0 = b.const('i32', 0)
+    n_in, n_hit, n_lock, n_base, bak = (fb.reg(cx.t('i32')) for _ in range(5))
+    for r in (n_in, n_hit, n_lock, n_base):
+        fb.op('Mov', dst=r, src=i0)
+    best_a = fb.reg(cx.t('ent.Army'))
+    fb.op('Null', dst=best_a)
+    baxe = fb.reg(cx.t('ent.Entity'))
+    best_d, bdd, bgq = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=best_d, src=b.const('f64', 1e9))
+    m_gt = _global_map(fb, b, cx, bks.GO_TIME)
+    bax = _army_loop(fb, b, bsa, b.field(bsa, 'length'), bak, loop, u + 'd')
+    fb.op('JNotNull', reg=b.field(bax, 'harvestComponent'), offset=loop)
+    bao = b.call('ent.Entity.get_owner', bax)
+    fb.op('JNull', reg=bao, offset=loop)
+    fb.op('JEq', a=bao, b=bkl, offset=loop)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, bao, bkl), offset=loop)
+    if march_ok:
+        bks.march_member(fb, b, cx, bax, u + 'y', u + 'w', be=blbe, fac=bao)
+        fb.label(u + 'w')
+    bwl = bks.wave_left(fb, b, cx, bax, loop)
+    bgt = b.call('haxe.ds.ObjectMap.get', m_gt, fb.dyn(bao))
+    fb.op('JNull', reg=bgt, offset=loop)
+    fb.op('SafeCast', dst=bgq, src=bgt)
+    fb.op('JSLt', a=bwl, b=bgq, offset=loop)
+    if march_ok:
+        fb.label(u + 'y')
+    fb.op('Mov', dst=baxe, src=bax)
+    fb.op('Mov', dst=bdd, src=b.call('ent.Entity.getDistTo', baxe, blbe))
+    fb.op('JSGt', a=bdd, b=b.const('f64', rad), offset=loop)
+    fb.op('Incr', dst=n_in)
+    ft = b.call('ent.Entity.getFightingTarget', baxe)
+    is_fg = b.call('ent.Entity.isFighting', baxe)
+    fb.op('JFalse', cond=is_fg, offset=u + 'nb')
+    fb.op('JNotEq', a=ft, b=blbe, offset=u + 'nb')
+    fb.op('Incr', dst=n_base)
+    fb.op('Incr', dst=n_hit)
+    fb.op('Incr', dst=n_lock)
+    fb.op('JAlways', offset=u + 'bd')
+    fb.label(u + 'nb')
+    fb.op('JSGt', a=bdd, b=b.const('f64', BASE_HIT_R), offset=u + 'bd')
+    fb.op('Incr', dst=n_hit)
+    fb.op('JFalse', cond=is_fg, offset=u + 'bd')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMoving', bax), offset=u + 'bd')
+    fb.op('Incr', dst=n_lock)
+    fb.label(u + 'bd')
+    fb.op('JSGte', a=bdd, b=best_d, offset=loop)
+    fb.op('Mov', dst=best_d, src=bdd)
+    fb.op('Mov', dst=best_a, src=bax)
+    fb.op('JAlways', offset=loop)
+    fb.label(u + 'd')
+    fb.op('JSLt', a=n_in, b=b.const('i32', BK_OP_MIN_ARMIES), offset=miss)
+    fb.op('JSLt', a=n_hit, b=b.const('i32', BK_OP_MIN_HIT), offset=miss)
+    fb.op('JSLt', a=n_lock, b=b.const('i32', BK_OP_MIN_LOCK), offset=miss)
+    if require_base_hit:
+        fb.op('JSLt', a=n_base, b=b.const('i32', BK_OP_MIN_BASE), offset=miss)
+    fb.op('JNull', reg=best_a, offset=miss)
+    return best_a, best_d
+
+
+def _pick_iz_village(fb, b, cx, o_, fac, target_fac, ref_ent, max_d, opblock, none):
+    """Find `target_fac`'s best reconned village holding an Airfield (preferred) or Refinery (EReason 285
+    `NeedAirfieldOrRefinery` guard), nearest to `ref_ent` (within `max_d` if > 0), with no opblock or existing
+    TInterdictionZone. Returns `ent.Structure` reg, or jumps to `none`."""
+    u = _uid('izv')
+    sts = b.cast(fb.get(target_fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset=none)
+    iv = fb.reg(cx.t('ent.Structure'))
+    vve = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=iv)
+    bd, vk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=bd, src=b.const('f64', 1 << 20))
+    gk = cx.fn('logic.Upgrades.getKind')
+    gkn = [fb.reg(a_.value) for a_ in cx.code.types[gk.type.value].definition.args[2:]]
+    for r_ in gkn:
+        fb.op('Null', dst=r_)
+    ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
+    afs = fb.string('Airfield')
+    ii = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ii, src=b.const('i32', 0))
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=ii, b=b.field(sts, 'length'), offset=u + 'd')
+    vv = b.cast(b.call('hl.types.ArrayObj.getDyn', sts, ii), 'ent.Structure')
+    fb.op('Incr', dst=ii)
+    fb.op('JNull', reg=vv, offset=u + 'l')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', vv), offset=u + 'l')
+    fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', vv, fac), offset=u + 'l')
+    fb.op('Mov', dst=vve, src=vv)
+    vz = b.call('ent.Entity.get_zone', vve)
+    fb.op('JNull', reg=vz, offset=u + 'l')
+    fb.op('JNotEq', a=b.field(vz, 'owner'), b=target_fac, offset=u + 'l')
+    o_.attr(vz, opblock, u + 'l')
+    o_.ztrait(vz, 'TInterdictionZone', u + 'l')
+    fb.op('Mov', dst=vk, src=b.call('ent.Entity.getDistTo', vve, ref_ent))
+    if max_d > 0:
+        fb.op('JSGt', a=vk, b=b.const('f64', max_d), offset=u + 'l')
+    up = b.field(vv, 'upgrades')
+    fb.op('JNull', reg=up, offset=u + 'rf')
+    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, afs] + gkn)
+    fb.op('JNull', reg=ku, offset=u + 'rf')
+    fb.op('Sub', dst=vk, a=vk, b=b.const('f64', 10000))  # Airfield strongly preferred over Refinery
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'rf')
+    fb.op('JNull', reg=b.call('ent.Structure.get_refinery', vv), offset=u + 'l')
+    fb.label(u + 'ok')
+    fb.op('JSGte', a=vk, b=bd, offset=u + 'l')
+    fb.op('Mov', dst=bd, src=vk)
+    fb.op('Mov', dst=iv, src=vv)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
+    fb.op('JNull', reg=iv, offset=none)
+    return iv
+
+
+def _bk_corrino_ops(fb, b, cx, o_, lst, fac, t, state, opblock):
+    """Corrino base-kill op during locked-in live strike: MInterdictionZone on leader's nearest reconned Airfield
+    (or Refinery) village, blocking Shuttle reinforcements without triggering NeedAirfieldOrRefinery."""
+    g = fb.try_()
+    kl = _bk_target(fb, b, cx, fac, 'co_end')
+    kbe = bks.camp_base(fb, b, cx, fac, kl, 'co_end')
+    miz = o_.held(lst, 'MInterdictionZone', 'co_end')
+    ct = fb.reg(cx.t('f64'))
+    _bk_live_go(fb, b, cx, kbe, t, ct, 'co_end')
+    bciz = _global_map(fb, b, cx, 'bciz')
+    _bk_cd(fb, b, bciz, kbe, t, ct, 'co_end', 'co_izg')
+    _bk_wave_arrival(fb, b, cx, state, kl, kbe, 'co_a', 'co_end', 'co_end', march_ok=True, rad=BREACH_R)
+    iv = _pick_iz_village(fb, b, cx, o_, fac, kl, kbe, 0, opblock, 'co_end')
+    o_.cast('MInterdictionZone', miz, 'basekill', 'co_end', struct=iv, extra=[('tgt', kbe)])
+    b.call('haxe.ds.ObjectMap.set', bciz, fb.dyn(kbe), fb.dyn(t))
+    fb.label('co_end')
+    fb.end_try(g)
+
+
+def _bk_emp_op(fb, b, cx, o_, lst, fac, t, state, opblock):
+    """Base-kill MEMPBomb (-50% Main Base / mechanical attack speed, 90 s) on leader's base zone once the wave is
+    genuinely locked in (`_bk_wave_arrival`, `rad=BREACH_R`). Cooldown OPS_DUR_F in map `bcemp`."""
+    g = fb.try_()
+    kl = _bk_target(fb, b, cx, fac, 'be_end')
+    kbe = bks.camp_base(fb, b, cx, fac, kl, 'be_end')
+    memp = o_.held(lst, 'MEMPBomb', 'be_end')
+    ct = fb.reg(cx.t('f64'))
+    _bk_live_go(fb, b, cx, kbe, t, ct, 'be_end')
+    bcemp = _global_map(fb, b, cx, 'bcemp')
+    _bk_cd(fb, b, bcemp, kbe, t, ct, 'be_end', 'be_go')
+    kz = b.call('ent.Entity.get_zone', kbe)
+    fb.op('JNull', reg=kz, offset='be_end')
+    o_.attr(kz, opblock, 'be_end')
+    o_.ztrait(kz, 'TEMPBomb', 'be_end')
+    eax, ed = _bk_wave_arrival(fb, b, cx, state, kl, kbe, 'be_a', 'be_end', 'be_end', rad=BREACH_R)
+    o_.cast('MEMPBomb', memp, 'basekill', 'be_end', zone=kz, extra=[('a', eax), ('d', ed)])
+    b.call('haxe.ds.ObjectMap.set', bcemp, fb.dyn(kbe), fb.dyn(t))
+    fb.label('be_end')
+    fb.end_try(g)
+
+
+def _field_fight_ops(fb, b, cx, o_, lst, fac, cover, opp, z, ref_e, nours, n_en, n_emech, ext, bk_live,
+                     fno, nul_e, nul_arr, opblock, skip_lbl, cast_lbl):
+    """Field-battle combat ops inside casting.py's Warzone fight loop (outside live Phase-2 base go):
+      Requires a real multi-unit fight (`nours >= 3` own non-harvester armies AND `n_en >= 3` visible enemy combat armies).
+      1) MEMPBomb on `z` when enemy has visible mechanical units (`n_emech >= 1`) OR `z`'s village has enemy turret cover.
+      2) MGearSabotage on `z` when `z`'s village has enemy turret cover (`cover > 0`).
+      3) MInterdictionZone (Corrino) on `opp`'s nearest reconned Airfield / Refinery within FIELD_IZ_R of the fight."""
+    fb.op('JTrue', cond=bk_live, offset=skip_lbl)
+    fb.op('JSLt', a=nours, b=b.const('i32', FIELD_OP_MIN_N), offset=skip_lbl)
+    fb.op('JSLt', a=n_en, b=b.const('i32', FIELD_OP_MIN_N), offset=skip_lbl)
+    # Read enemy turret cover at z's village once (0 when z has no village or belongs to us)
+    fcv = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=fcv, src=b.const('f64', 0))
+    fvz = b.call('ent.Zone.getVillage', z)
+    fvze = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=fvze, src=ref_e)
+    fb.op('JNull', reg=fvz, offset='fo_nc')
+    fb.op('Mov', dst=fvze, src=fvz)
+    fb.op('JEq', a=b.field(z, 'owner'), b=fac, offset='fo_nc')
+    fb.op('CallN', dst=fcv, fun=cover, args=[fac, fvze, nul_e, fno, nul_arr])
+    fb.label('fo_nc')
+    # 1) MEMPBomb: vs visible mechanical enemy armies OR enemy turrets in this fight zone
+    femp = o_.held(lst, 'MEMPBomb', 'fo_gs')
+    o_.ztrait(z, 'TEMPBomb', 'fo_gs')
+    fb.op('JSGte', a=n_emech, b=b.const('i32', 1), offset='fo_emp_go')
+    fb.op('JSLte', a=fcv, b=b.const('f64', 0), offset='fo_gs')
+    fb.label('fo_emp_go')
+    o_.cast('MEMPBomb', femp, 'field', 'fo_gs', zone=z, extra=ext + [('n', fb.dyn(nours)), ('ne', fb.dyn(n_en))])
+    fb.op('JAlways', offset=cast_lbl)
+    # 2) MGearSabotage: enemy MissileBattery / MainBase guns in this fight zone (`cover > 0`)
+    fb.label('fo_gs')
+    fgs = o_.held(lst, 'MGearSabotage', 'fo_iz')
+    fb.op('JSLte', a=fcv, b=b.const('f64', 0), offset='fo_iz')
+    o_.ztrait(z, 'TGearSabotage', 'fo_iz')
+    o_.cast('MGearSabotage', fgs, 'field', 'fo_iz', zone=z, extra=ext + [('T', fcv), ('n', fb.dyn(nours))])
+    fb.op('JAlways', offset=cast_lbl)
+    # 3) MInterdictionZone (Corrino): deny enemy Airfield Shuttle / Carryall near this real >= 3v3 fight
+    fb.label('fo_iz')
+    fiz = o_.held(lst, 'MInterdictionZone', skip_lbl)
+    fb.op('JNull', reg=fvze, offset=skip_lbl)
+    fiv = _pick_iz_village(fb, b, cx, o_, fac, opp, fvze, FIELD_IZ_R, opblock, skip_lbl)
+    o_.cast('MInterdictionZone', fiz, 'field', skip_lbl, struct=fiv, extra=ext + [('n', fb.dyn(nours))])
+    fb.op('JAlways', offset=cast_lbl)
+
+
+def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, cover, bk_live, fno, nul_e, nul_arr, opblock, casted):
+    """Border-siege / direct-commanded foothold (`FOOT_ANNEX`) op pass: outside live Phase-2 base go, when `fac` has
+    >= 3 non-harvester armies within SAB_R (130u) of its active at-war foothold village (at least 1 actively fighting)
+    under enemy turret cover (`cover > 0`), cast MGearSabotage or MEMPBomb on the foothold's zone."""
+    from rules.bkcamp.muster import FF_CLAIM_T  # local: avoids bkcamp -> phase -> opsbrain -> fieldops cycle
+    g = fb.try_()
+    fb.op('JTrue', cond=casted, offset='fs_end')
+    fb.op('JTrue', cond=bk_live, offset='fs_end')
+    fv = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=fv)
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
+    fb.op('JNull', reg=v, offset='fs_end')
+    fb.op('SafeCast', dst=fv, src=v)
+    fb.op('JNull', reg=fv, offset='fs_end')
+    fvo = b.call('ent.Entity.get_owner', fv)
+    fb.op('JNull', reg=fvo, offset='fs_end')
+    fb.op('JEq', a=fvo, b=fac, offset='fs_end')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, fvo), offset='fs_end')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_CLAIM_T), fv, t, 'fs_end')
+    fb.op('JSGte', a=age, b=b.const('f64', FF_CLAIM_T), offset='fs_end')
+    fz = b.call('ent.Entity.get_zone', fv)
+    fb.op('JNull', reg=fz, offset='fs_end')
+    o_.attr(fz, opblock, 'fs_end')
+    fcv = fb.reg(cx.t('f64'))
+    fb.op('CallN', dst=fcv, fun=cover, args=[fac, fv, nul_e, fno, nul_arr])
+    fb.op('JSLte', a=fcv, b=b.const('f64', 0), offset='fs_end')
+    # Count our non-harvester armies within 130u of fv and require >= 3 with at least 1 actively fighting
+    fmy, fml = _my_armies(fb, b, fac, 'fs_end')
+    fn, ffg, fk = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Mov', dst=fn, src=b.const('i32', 0))
+    fb.op('Mov', dst=ffg, src=b.const('i32', 0))
+    fae = fb.reg(cx.t('ent.Entity'))
+    fa = _army_loop(fb, b, fmy, fml, fk, 'fs_a', 'fs_ad')
+    fb.op('JNotNull', reg=b.field(fa, 'harvestComponent'), offset='fs_a')
+    fb.op('Mov', dst=fae, src=fa)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fae, fv), b=b.const('f64', 130), offset='fs_a')
+    fb.op('Incr', dst=fn)
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', fae), offset='fs_a')
+    fb.op('Incr', dst=ffg)
+    fb.op('JAlways', offset='fs_a')
+    fb.label('fs_ad')
+    fb.op('JSLt', a=fn, b=b.const('i32', FIELD_OP_MIN_N), offset='fs_end')
+    fb.op('JSLt', a=ffg, b=b.const('i32', 1), offset='fs_end')
+    # 1) MGearSabotage on foothold's zone
+    mgs = o_.held(lst, 'MGearSabotage', 'fs_emp')
+    o_.ztrait(fz, 'TGearSabotage', 'fs_emp')
+    o_.cast('MGearSabotage', mgs, 'border', 'fs_emp', zone=fz, extra=[('s', fv), ('T', fcv), ('n', fb.dyn(fn))])
+    fb.op('Bool', dst=casted, value=True)
+    fb.op('JAlways', offset='fs_end')
+    # 2) MEMPBomb on foothold's zone
+    fb.label('fs_emp')
+    memp = o_.held(lst, 'MEMPBomb', 'fs_end')
+    o_.ztrait(fz, 'TEMPBomb', 'fs_end')
+    o_.cast('MEMPBomb', memp, 'border', 'fs_end', zone=fz, extra=[('s', fv), ('T', fcv), ('n', fb.dyn(fn))])
+    fb.op('Bool', dst=casted, value=True)
+    fb.label('fs_end')
+    fb.end_try(g)

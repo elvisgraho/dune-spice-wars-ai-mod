@@ -21,7 +21,7 @@ OPG_LOG = 120  # s between `opgate` rows per target (a refused launch re-fires e
 # cycling: that frees their slot and costs 50 Intel.
 OPS_KEEP_INTEL = 200
 OPS_KEPT = tuple(dict.fromkeys(
-    ['MDefenseSabotage', 'MGearSabotage', 'MSupplyDrop'] +
+    ['MDefenseSabotage', 'MGearSabotage', 'MSupplyDrop', 'MEMPBomb'] +
     [mid for ws in list(WANTS.values()) + [WANTS_DEFAULT] for mid, _ in ws
      for r in game_rows('mission') if r['id'] == mid
      for q in r.get('cost', []) if q['res'] == 'Intel' and q['qty'] >= OPS_KEEP_INTEL]))

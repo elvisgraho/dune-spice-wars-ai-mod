@@ -33,6 +33,7 @@ DS_SD_INT_MAX = 250.0   # Intel cap for unconditional Phase-2 MSupplyDrop exempt
 DS_SD_P2_INT_MAX = 420.0  # Hard Intel cap in Phase 2: once >= 420 Intel, hold for MDefenseSabotage (Match #22)
 DS_SD_P2_ETA_S = 90.0   # s (3 days): allow Phase-2 MSupplyDrop under DS_SD_P2_INT_MAX when MDefenseSabotage takes > 90 s at net Intel prod
 DS_KEEP_INT_MIN = 250.0  # Intel floor to keep MDefenseSabotage reserve across brief lvl 2->0 blinks while at war with live leader `bkl` (Match #20 Bug #1a)
+OPS_SURPLUS_INT = 300.0  # Abundant-Intel floor: when not saving for MDefenseSabotage, also offer MEMPBomb & MScavengerTeam so Intel doesn't hoard at 400+
 
 
 def _cf_present(fb, b, cx, mm, yes):
@@ -40,7 +41,7 @@ def _cf_present(fb, b, cx, mm, yes):
     mission_present(fb, b, cx, mm, 'MCeaseFire', yes)
 
 
-BK_SAVE_OPS = ('MInterdictionZone',)  # high-value base-kill ops: restored from vanilla's filter & saved for once Supply Drop is held
+BK_SAVE_OPS = ('MInterdictionZone', 'MEMPBomb')  # high-value base-kill / combat ops: restored from vanilla's filter & saved for once Supply Drop is held
 OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage') + BK_SAVE_OPS  # wanted ops vanilla's candidate filter drops wrongly: added back
 
 
@@ -192,6 +193,20 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('bko_setr')
     fb.op('Bool', dst=kres, value=True)
     fb.label('bko_end')
+    # Abundant-Intel spending expansion (>= OPS_SURPLUS_INT): when Intel is abundant and NOT actively saving for
+    # MDefenseSabotage (either kres is False, or MDefenseSabotage is already started/held), also offer MEMPBomb and
+    # MScavengerTeam so Intel converts into field/siege combat ops instead of hoarding at 400+.
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
+          b=b.const('f64', OPS_SURPLUS_INT), offset='sur_end')
+    fb.op('JFalse', cond=kres, offset='sur_ok')
+    smm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=smm, offset='sur_end')
+    mission_present(fb, b, cx, smm, 'MDefenseSabotage', 'sur_ok')
+    fb.op('JAlways', offset='sur_end')
+    fb.label('sur_ok')
+    for smid in ('MEMPBomb', 'MScavengerTeam'):
+        emit(smid, 0)
+    fb.label('sur_end')
     # drop candidates not kept (backwards)
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.field(res, 'length'))
@@ -248,8 +263,8 @@ def build_ops_buy(cx, helpers, new_ids):
         fb.op('JAlways', offset=u + 'd')
         fb.label(u + 'd')
     _wants_for(fb, b, cx, fac, state, restore)
-    # base-kill ops this faction may buy now (in `keep`: the plan gates above) too
-    for mid in BK_OPS:
+    # base-kill & surplus ops this faction may buy now (in `keep`: the plan/surplus gates above) too
+    for mid in BK_OPS + ('MEMPBomb',):
         if mid in OPS_RESTORE:
             u = _uid('rsb')
             fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', keep, fb.string(mid)), offset=u)
@@ -389,10 +404,12 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLte', a=kgap, b=b.const('f64', 0), offset='kr_ng')
     b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(kgap))
     fb.label('kr_ng')
-    # Urgent MSupplyDrop & fallback MGearSabotage exemptions (Match #17 Bug #3A, Match #22, Match #27):
+    # Urgent MSupplyDrop & fallback MGearSabotage exemptions (Match #17 Bug #3A, Match #22, Match #27, Match #30):
     # Under kres (!has_ds), when k_int < kri and active campaign PHASE >= 1 (1 muster, 2 go, 3 regroup):
-    #  1) k_sdok (Priority 1, MSupplyDrop): PHASE == 2, no MSupplyDrop started/held, and EITHER k_int < DS_SD_INT_MAX (250)
-    #     OR MDefenseSabotage takes > DS_SD_P2_ETA_S (90 s) at net Intel prod (with k_int < DS_SD_P2_INT_MAX (420)).
+    #  1) k_sdok (Priority 1, MSupplyDrop): PHASE >= 1 (pre-buy during Phase-1 muster / Phase-3 regroup BEFORE a deep-sand
+    #     Phase-2 march commits, as well as during Phase-2 go!), no MSupplyDrop started/held, and EITHER
+    #     k_int < DS_SD_INT_MAX (250) OR MDefenseSabotage takes > DS_SD_P2_ETA_S (90 s) at net Intel prod (with
+    #     k_int < DS_SD_P2_INT_MAX (420)).
     #  2) k_gsok (Priority 2, MGearSabotage — breaks Match #27 1,156 s MSupplyDrop vs 500-Intel deadlock): MSupplyDrop is
     #     already started/held, no MGearSabotage is started/held, fac is at war with bkl_r, k_int < DS_SD_INT_MAX (250),
     #     and MDefenseSabotage cannot be reached within DS_SD_P2_ETA_S (90 s) at net Intel prod. Once k_int >= 250 or
@@ -413,7 +430,6 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('SafeCast', dst=k_pi, src=k_ph)
     fb.op('JSLt', a=k_pi, b=b.const('i32', 1), offset='kr_sdd')
     mission_present(fb, b, cx, kmm, 'MSupplyDrop', 'kr_gs_chk')
-    fb.op('JNotEq', a=k_pi, b=b.const('i32', 2), offset='kr_sdd')
     fb.op('JSLt', a=k_int, b=b.const('f64', DS_SD_INT_MAX), offset='kr_sd_y')
     k_ip = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_INTEL))
     fb.op('JSLte', a=k_ip, b=b.const('f64', 0), offset='kr_sd_y')

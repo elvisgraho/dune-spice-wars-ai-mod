@@ -38,9 +38,19 @@ RH_KN_LOW = 10            # net Knowledge/day below which ResearchHub gets RH_LO
 RH_KN_MID = 14            # net Knowledge/day below which ResearchHub gets RH_MID_BONUS
 RH_LOW_BONUS = 24         # early Knowledge ramp bonus for ResearchHub when kn < RH_KN_LOW
 RH_MID_BONUS = 12         # mid Knowledge ramp bonus for ResearchHub when RH_KN_LOW <= kn < RH_KN_MID
-RH_WATER_MIN = 8          # min net Water/day for ResearchHub ramp bonus (preserves Water basics)
+RH_WATER_MIN = 10         # min net Water/day for ResearchHub ramp bonus (preserves Water headroom before deficit)
+RH_MAX_COR_1HOP = 2       # max ResearchHubs per village (matches Corrino 1-hop 2x passive; stops 3x/4x slot spam)
+RH_MAX_OTHER = 1          # max ResearchHubs getting ramp bonus on non-Corrino / non-1-hop villages
 RH_SOL_NET_MIN = 20       # min net Solari/day for ResearchHub ramp bonus (unless Solari stock >= RH_SOL_STOCK_MIN)
 RH_SOL_STOCK_MIN = 400    # fallback Solari stock floor for ResearchHub ramp bonus
+RES_NEED_CAP_NOBANK = 2   # max need for bank==0 resources (Water/Knowledge/FuelCell/CP); guards emit_need div-by-0 at stock < 0
+RES_NEED_CAP_BANK = 3     # max need for banked resources; guards Inf/NaN under extreme debt (int consts reuse B.const)
+WATER_EMERG_HI = 10       # net Water/day below which DewCollector gets tier-1 emergency boost (+40 best / +20 MB)
+WATER_EMERG_LO = 6        # net Water/day below which DewCollector gets tier-2 critical boost (+70 best / +35 fallback)
+WATER_EMERG_BEST1 = 40    # added atop WFIRST_W (20) -> +60 on best open wind when 6 <= wat < 10
+WATER_EMERG_BEST2 = 70    # added atop WFIRST_W (20) -> +90 on best open wind when wat < 6 (still < first-Spice Refinery)
+WATER_EMERG_ALT1 = 20     # added atop WMB_W (10) -> +30 on 1-hop MB village when 6 <= wat < 10
+WATER_EMERG_ALT2 = 35     # added atop WMB_W (10) -> +45 on 1-hop MB (or +35 on any open wind >= 2) when wat < 6
 PC_NET_BASE = 45          # base Plascrete/day excess-penalty cap (plus PC_NET_PER_VIL x owned villages)
 PC_NET_PER_VIL = 10       # additional Plascrete/day headroom per owned village before excess penalty fires
 PC_STOCK_NET_MIN = 65     # min net Plascrete/day before stock >= PC_STOCK_CAP triggers excess penalty
@@ -313,12 +323,65 @@ def _emit_mb_adj_hops(fb, b, cx, fac, z, hops):
     fb.label(done)
 
 
-def _emit_rh_ramp(fb, b, cx, fac, k, res):
-    """Boost `ResearchHub` early/midgame while Knowledge lags (`< RH_KN_LOW` -> `+RH_LOW_BONUS`, `< RH_KN_MID` ->
-    `+RH_MID_BONUS`), gated on Water >= `RH_WATER_MIN` and Solari net >= `RH_SOL_NET_MIN` or stock >= `RH_SOL_STOCK_MIN`."""
+def clamp_res_need(fb, b, cx, need, bank):
+    """Clamp `need` (f64 reg from `need.emit_need`) to `[-1, cap]` so `bank == 0` resources in deficit (`stock < 0`,
+    where `emit_need` divides `0 - stock` by `b2 == 0.0` -> `+Inf`) and `NaN` never corrupt `econ.py` scores to
+    `-2147483648` (`Inf`/`NaN`). Ordered `JSLte` fails on both `> cap` (`+Inf`) and `NaN`."""
+    cap_r = b.const('f64', RES_NEED_CAP_BANK if bank else RES_NEED_CAP_NOBANK)
+    neg1 = b.const('f64', -1)
+    u = _uid('crn')
+    fb.op('JSLte', a=need, b=cap_r, offset=u + 'hi')
+    fb.op('Mov', dst=need, src=cap_r)
+    fb.label(u + 'hi')
+    fb.op('JSGte', a=need, b=neg1, offset=u + 'ok')
+    fb.op('Mov', dst=need, src=neg1)
+    fb.label(u + 'ok')
+
+
+def emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb):
+    """Escalate per-wind Water (`DewCollector`) bonus `wb` when net Water/day < `WATER_EMERG_HI` (10), ramping harder
+    below `WATER_EMERG_LO` (6) so Water outscores ResearchHub / SpiceSilos / InvestmentOffice / Marketplace before Water
+    ever drops to 0, while staying below first-Spice `Refinery` (`SPICE_FIRST_W` + Spice income)."""
+    u = _uid('wem')
+    done = u + 'd'
+    fb.op('JFalse', cond=wopen, offset=done)
+    fb.op('JSGte', a=wn, b=b.const('f64', WATER_EMERG_HI), offset=done)
+    fb.op('JSLt', a=wn, b=b.const('f64', WATER_EMERG_LO), offset=u + 'lo')
+    fb.op('JSLt', a=wfr, b=best, offset=u + 'm1')
+    fb.op('Add', dst=wb, a=wb, b=b.const('f64', WATER_EMERG_BEST1))
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'm1')
+    fb.op('JFalse', cond=wmb, offset=done)
+    fb.op('Add', dst=wb, a=wb, b=b.const('f64', WATER_EMERG_ALT1))
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'lo')
+    fb.op('JSLt', a=wfr, b=best, offset=u + 'm2')
+    fb.op('Add', dst=wb, a=wb, b=b.const('f64', WATER_EMERG_BEST2))
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'm2')
+    fb.op('JTrue', cond=wmb, offset=u + 'a2')
+    fb.op('JSLt', a=wfr, b=b.const('f64', 2), offset=done)
+    fb.label(u + 'a2')
+    fb.op('Add', dst=wb, a=wb, b=b.const('f64', WATER_EMERG_ALT2))
+    fb.label(done)
+
+
+def _emit_rh_ramp(fb, b, cx, fac, up, k, res, is_cor, hops, gkc, nref, nan_lbl=None):
+    """Cap per-village `ResearchHub` stacking (`>= RH_MAX_COR_1HOP` (2) -> hard NaN veto via `nan_lbl` so no village
+    ever builds 3-4 ResearchHubs; `>= RH_MAX_OTHER` (1) on non-Corrino / non-1-hop skips ramp) and boost `ResearchHub`
+    while Knowledge lags (`< RH_KN_LOW` -> `+RH_LOW_BONUS`, `< RH_KN_MID` -> `+RH_MID_BONUS`), gated on Water >=
+    `RH_WATER_MIN` (10) and Solari net >= `RH_SOL_NET_MIN` or stock >= `RH_SOL_STOCK_MIN`."""
     u = _uid('rhr')
     done, sok, mid = u + 'd', u + 's', u + 'm'
-    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('ResearchHub'))), b=b.const('i32', 0), offset=done)
+    zi, i1 = b.const('i32', 0), b.const('i32', 1)
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('ResearchHub'))), b=zi, offset=done)
+    rcnt = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=rcnt, fun=gkc.findex.value, arg0=up, arg1=k, arg2=nref)
+    fb.op('JSGte', a=rcnt, b=b.const('i32', RH_MAX_COR_1HOP), offset=nan_lbl if nan_lbl is not None else done)
+    fb.op('JSLt', a=rcnt, b=b.const('i32', RH_MAX_OTHER), offset=u + 'rok')
+    fb.op('JFalse', cond=is_cor, offset=done)
+    fb.op('JNotEq', a=hops, b=i1, offset=done)
+    fb.label(u + 'rok')
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
           b=b.const('f64', RH_WATER_MIN), offset=done)
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
@@ -438,9 +501,9 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
     fb.op('Add', dst=res, a=res, b=b.const('f64', PROC_PLANT_BONUS))
     fb.op('JAlways', offset=dom_chk)
 
-    # ResearchHub early/mid Knowledge ramp
+    # ResearchHub per-village cap & early/mid Knowledge ramp
     fb.label(u + 'rh')
-    _emit_rh_ramp(fb, b, cx, fac, k, res)
+    _emit_rh_ramp(fb, b, cx, fac, up, k, res, is_cor, hops, gkc, nref, nan_lbl=nan_lbl)
 
     # Classify village building into Economy (1), Statecraft (2), or Military (3)
     fb.label(dom_chk)

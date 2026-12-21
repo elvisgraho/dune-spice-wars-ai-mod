@@ -42,8 +42,79 @@ import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.commands import _move_to, _order_change, _take_army
+from rules import bkstate as bks
 
 WFREE_T = 5  # game s: one `wfree` row per army this often
+WORM_SUP_CRIT = 0.35  # supply share below which a losing-supply army is not worm-locked to starve
+WORM_NEUT_CUT_B = 0.20  # lower `_remnant_cut` balance floor for healthy neutral village sieges (no enemy threat)
+WORM_NEUT_HP = 0.65  # minimum mean lifeRatio of remaining units on a neutral village siege to skip `wcut`
+
+
+def _worm_starving(fb, b, cx, a_ent, yes):
+    """Jump to `yes` when `a_ent` (ent.Army or ent.Entity) is a non-mech army losing supply below WORM_SUP_CRIT with no
+    active friendly Supply Drop on its zone; falls through otherwise."""
+    u = _uid('wst')
+    no = u + 'n'
+    if fb.regs[a_ent] == cx.t('ent.Army'):
+        sa = a_ent
+        fb.op('JNull', reg=sa, offset=no)
+    else:
+        sa = b.as_a(a_ent, 'ent.Army', no)
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', sa), offset=no)
+    fb.op('JTrue', cond=b.call('ent.Army.isGainingSupply', sa), offset=no)
+    sq = _supply_share(fb, b, cx, sa, no)
+    fb.op('JSGte', a=sq, b=_ratio(fb, b, WORM_SUP_CRIT), offset=no)
+    se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=se, src=sa)
+    sz = b.call('ent.Entity.get_zone', se)
+    fb.op('JNull', reg=sz, offset=yes)
+    sf = b.call('ent.Entity.get_owner', se)
+    fb.op('JNull', reg=sf, offset=yes)
+    sv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, sf), fb.dyn(sz))
+    fb.op('JNull', reg=sv, offset=yes)
+    sexp = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sexp, src=sv)
+    fb.op('JSGt', a=sexp, b=b.field(_state(fb, b, cx), 'time'), offset=no)
+    fb.op('JAlways', offset=yes)
+    fb.label(no)
+
+
+def _worm_cohort_rock(fb, b, cx, a_ent, held):
+    """Jump to `held` when a non-fighting, non-starving marcher already safely on rock (`!isOnSand`) stands within
+    WORM_NEAR of a live sandworm while a teammate of its faction recently worm-fled (`wfledf` within WORM_HOLD): keeps
+    the wave cohesive on rock instead of fracturing one by one onto deep sand."""
+    u = _uid('wcr')
+    no = u + 'n'
+    ae = a_ent if fb.regs[a_ent] == cx.t('ent.Entity') else fb.reg(cx.t('ent.Entity'))
+    if ae != a_ent:
+        fb.op('Mov', dst=ae, src=a_ent)
+    fb.op('JNull', reg=ae, offset=no)
+    fb.op('JTrue', cond=b.call('ent.Entity.isOnSand', ae), offset=no)
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset=no)
+    _no_worm_zone(fb, b, cx, b.call('ent.Entity.get_zone', ae), no)
+    _worm_starving(fb, b, cx, a_ent, no)
+    fac = b.call('ent.Entity.get_owner', ae)
+    fb.op('JNull', reg=fac, offset=no)
+    st = _state(fb, b, cx)
+    fv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfledf'), fb.dyn(fac))
+    fb.op('JNull', reg=fv, offset=no)
+    q = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=q, src=fv)
+    fb.op('Sub', dst=q, a=b.field(st, 'time'), b=q)
+    fb.op('JSGt', a=q, b=b.const('f64', WORM_HOLD), offset=no)
+    worms = b.field(st, 'worms')
+    fb.op('JNull', reg=worms, offset=no)
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    we = fb.reg(cx.t('ent.Entity'))
+    b.loop_head(u + 'w')
+    fb.op('JSGte', a=k, b=b.field(worms, 'length'), offset=no)
+    fb.op('Mov', dst=we, src=b.cast(b.call('hl.types.ArrayObj.getDyn', worms, k), 'ent.Sandworm'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=we, offset=u + 'w')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, we), b=b.const('f64', WORM_NEAR), offset=u + 'w')
+    fb.op('JAlways', offset=held)
+    fb.label(no)
 
 
 def _no_worm_zone(fb, b, cx, z, yes):
@@ -371,9 +442,36 @@ def _remnant_cut(fb, b, cx, helpers, ctrl, fac, o, cancel):
     fb.op('Mov', dst=wpr, src=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', wsg))
     fb.label(np_)
     fb.op('JSGt', a=wpr, b=b.const('f64', 0), offset=end)
+    # Healthy neutral village siege (not a sietch/renegade base, no at-war faction threat nearby):
+    # HPowerScore's count^3.8 exponent drops `ob` ~5x when 1 sand-edge unit (e.g. C_Drone_Deployed) steps off sand
+    # (Match #31 Sab-Al'mur: 3->2 dropped 1.55 -> 0.365 at 94-100% HP). Keep fighting down to WORM_NEUT_CUT_B.
+    wste = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=wste, src=wst)
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', wste), offset=ns_)
+    _strong_site(fb, b, wst, ns_)
+    fb.op('JSLt', a=ob, b=_ratio(fb, b, WORM_NEUT_CUT_B), offset=ns_)
+    if 'threat' in helpers:
+        wth = fb.reg(cx.t('f64'))
+        fb.op('Call3', dst=wth, fun=helpers['threat'], arg0=fac, arg1=wste, arg2=b.const('f64', LOCAL))
+        fb.op('JSGt', a=wth, b=b.const('f64', 0), offset=ns_)
+    wus = b.field(o, 'units')
+    fb.op('JNull', reg=wus, offset=ns_)
+    wi, wn = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    whp, wnf = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=wn, src=b.const('i32', 0))
+    fb.op('Mov', dst=whp, src=b.const('f64', 0))
+    wa = _army_loop(fb, b, wus, b.field(wus, 'length'), wi, ns_ + 'l', ns_ + 'd')
+    fb.op('Incr', dst=wn)
+    fb.op('Add', dst=whp, a=whp, b=b.call('ent.Entity.get_lifeRatio', wa))
+    fb.op('JAlways', offset=ns_ + 'l')
+    fb.label(ns_ + 'd')
+    fb.op('JSLt', a=wn, b=b.const('i32', 2), offset=ns_)
+    fb.op('ToSFloat', dst=wnf, src=wn)
+    fb.op('SDiv', dst=whp, a=whp, b=wnf)
+    fb.op('JSGte', a=whp, b=_ratio(fb, b, WORM_NEUT_HP), offset=end)
     fb.label(ns_)
     _log_ev(fb, b, cx, helpers, 'wcut', [('f', fb.get(fac, 'kind')), ('oid', fb.get(o, '__uid')),
-                                         ('n', b.field(b.field(o, 'units'), 'length')), ('b', ob)])
+                                         ('n', b.field(b.field(o, 'units'), 'length')), ('b%', ob)])
     _order_change(fb, b, cx, o, 'stop', cancel)
     fb.label(end)
     fb.end_try(g)
@@ -410,7 +508,7 @@ def build_worm_flee(cx, helpers):
             for n in range(WORM_DIRS)]
     ax, ay, px, py, r, q, d, wd = (fb.reg(cx.t('f64')) for _ in range(8))
     step, rmax = b.const('f64', WORM_STEP), b.const('f64', WORM_R)
-    rock, ok = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    rock = fb.reg(cx.t('bool'))
     mv = fb.reg(cx.t('ent.Army'))  # the army being moved
     still, pl = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))  # `wflee`: it stood when sent; the path length its Move got
     wepi = _global_map(fb, b, cx, 'wepi')  # warning episodes: army -> {t, x, y, pl, n, oid} (`wsafe` closes one)
@@ -691,6 +789,7 @@ def build_worm_flee(cx, helpers):
     fb.label('plok')
     _episode_note(fb, b, cx, wepi, mv, o, t, (ax, ay), pl)
     b.call('haxe.ds.ObjectMap.set', wfled, fb.dyn(mv), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'wfledf'), fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(mv))
     fb.op('JNull', reg=resume, offset='harvest')
     b.call('haxe.ds.ObjectMap.set', pending, fb.dyn(mv), fb.dyn(resume))
@@ -941,6 +1040,15 @@ def build_wormheld(cx, rally=True, zone=True):
     fb.op('SafeCast', dst=q, src=wv)
     fb.op('Sub', dst=q, a=b.field(st, 'time'), b=q)
     fb.op('JSGt', a=q, b=b.const('f64', WORM_HOLD), offset='end')
+    # Critically low-supply losing-supply armies (< WORM_SUP_CRIT, no Supply Drop) are released once off sand or not
+    # actively worm-targeted so whold/wormonly never freeze them on deep sand until 0 supply starvation death.
+    _worm_starving(fb, b, cx, 0, 'w_st')
+    fb.op('JAlways', offset='w_chk')
+    fb.label('w_st')
+    wsa = b.as_a(0, 'ent.Army', 'end')
+    fb.op('JFalse', cond=b.call('ent.Unit.isWormTarget', wsa), offset='end')
+    fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', 0), offset='end')
+    fb.label('w_chk')
     worms = b.field(st, 'worms')
     fb.op('JNull', reg=worms, offset='end')
     k = fb.reg(cx.t('i32'))

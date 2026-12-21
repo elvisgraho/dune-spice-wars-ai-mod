@@ -3,7 +3,7 @@ Pillage of a neutral village may skip the race rule. Split out of raid.py (rule 
 read one test."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.deploybase import DEPLOY_AU, DEPLOY_RES_MAP
+from rules.deploybase import DEPLOY_AU, DEPLOY_AU_FOLLOW, DEPLOY_RES_MAP
 from rules.hegfinish import VH_CAPS, VH_LIVE, VH_UIDS, _peace_ok
 
 
@@ -142,11 +142,11 @@ def _annex_soon(fb, b, cx, fac):
     fb.op('JSLte', a=rv, b=zero, offset=u + 'nr')
     fb.op('Sub', dst=avail, a=avail, b=rv)
     fb.label(u + 'nr')
-    # Active DeployMainBase save (`dbres`, prio 3 -> not counted in rv above) holds DEPLOY_AU (100) Authority:
-    # deduct the uncovered portion so `annex_now` returns False and allows neutral Pillage while saving for Base #2.
+    # Active DeployMainBase save (`dbres`) protects DEPLOY_AU_FOLLOW (230 = 100 drop + 130 1-hop follow-up) Authority:
+    # deduct any uncovered portion beyond `rv` so `annex_now` returns False and allows far neutral Pillage while saving.
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac)),
           offset=u + 'nd')
-    dep_au = b.const('f64', DEPLOY_AU)
+    dep_au = b.const('f64', DEPLOY_AU_FOLLOW)
     fb.op('JSGte', a=rv, b=dep_au, offset=u + 'nd')
     rem_dep = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rem_dep, src=dep_au)
@@ -199,8 +199,16 @@ def annex_afford(fb, b, cx, helpers, fac, ranked, sc, aff, okc):
     fb.op('JNull', reg=ranked, offset=u + 'x')
     fb.op('JNull', reg=sc, offset=u + 'x')
     soon = _annex_soon(fb, b, cx, fac)
+    # 1-hop Main-Base and discovered Spice neutral Pillage protection only deducts DEPLOY_AU (100), not the 130 follow-up
+    # cushion, so Corrino never scorches its own 1-hop ring or Spice fields while saving for Base #2.
+    soon_p = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=soon_p, src=soon)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac)),
+          offset=u + 'np')
+    fb.op('Add', dst=soon_p, a=soon_p, b=b.const('f64', DEPLOY_AU_FOLLOW - DEPLOY_AU))
+    fb.label(u + 'np')
     soon2 = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=soon2, a=soon, b=b.const('f64', 2))
+    fb.op('Mul', dst=soon2, a=soon_p, b=b.const('f64', 2))
     gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
     gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
     fb.op('Null', dst=gnull)

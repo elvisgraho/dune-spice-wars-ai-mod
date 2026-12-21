@@ -15,7 +15,8 @@ from rules.build import _nan_f, _write_names, redirect_all
 from rules.authbuild import auth_kinds
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
-from rules.quirks import emit_pc_excess_pen, emit_quirk_building_bonus, emit_village_quirk_flags
+from rules.quirks import (clamp_res_need, emit_pc_excess_pen, emit_quirk_building_bonus,
+                          emit_village_quirk_flags, emit_water_emerg)
 from rules.solcarry import emit_upkeep_pick
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
@@ -248,6 +249,7 @@ def _res_value(fb, b, cx, fac, ri, dst, bank=None):
     need = fb.reg(cx.t('f64'))
     u = _uid('rv')
     emit_need(fb, b, cx, fac, ri, rid, target, bank, RES_SOFT.get(rid), BANK_W, need)   # rules/need.py
+    clamp_res_need(fb, b, cx, need, bank)   # guard +Inf/NaN at bank==0 & stock<0 (rules/quirks.py)
     fb.op('Add', dst=dst, a=need, b=b.const('f64', 1))
     fb.op('JSGte', a=dst, b=b.const('f64', 0), offset=u + 'z')
     fb.op('Mov', dst=dst, src=b.const('f64', 0))
@@ -690,6 +692,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
             fb.op('JFalse', cond=wmb, offset=u + 'rd')
             fb.op('Mul', dst=wb, a=q, b=b.const('f64', WMB_W))
             fb.label(u + 'rd')
+            emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb)
         fb.op('Mul', dst=acc, a=acc, b=_ratio(fb, b, ECON_K))
         fb.op('Add', dst=res, a=res, b=acc)
         if bid == 'WaterExtractor':  # user: always, after the turret / airfield

@@ -18,9 +18,10 @@ WANTS = {
                   ('MScavengerTeam', None), ('MPoisonReserves', None), ('MGearSabotage', None)],
     'Fremen': [('MDecoyThumper', None), ('MSandCloak', None), ('MSupplyDrop', None), ('MAwakePeople', None),
                ('MGearSabotage', None)],
-    'Corrino': [('MSupplyDrop', None), ('MGearSabotage', None), ('MInterdictionZone', None)],
-    'Ecaz': [('MSupplyDrop', None), ('MGearSabotage', None)],
-    'Vernius': [('MSupplyDrop', None), ('MGearSabotage', None)],
+    'Corrino': [('MSupplyDrop', None), ('MGearSabotage', None), ('MInterdictionZone', None), ('MEMPBomb', 'war'),
+                ('MScavengerTeam', None)],
+    'Ecaz': [('MSupplyDrop', None), ('MScavengerTeam', None), ('MGearSabotage', None), ('MEMPBomb', 'war')],
+    'Vernius': [('MSupplyDrop', None), ('MScavengerTeam', None), ('MGearSabotage', None), ('MEMPBomb', 'war')],
 }
 
 
@@ -146,3 +147,15 @@ def ops_scores(fb, b, cx, res, fac):
         fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string(mid)), offset=sk)
         b.call('haxe.ds.StringMap.set', res, fb.string(mid), fb.dyn(b.const('f64', sc)))
         fb.label(sk)
+    # Surplus combat op offered by buying.py for factions without it in WANTS (e.g. MEMPBomb at >= 300 Intel): ensure
+    # positive weight above vanilla's 0-weight ties while staying below primary faction wants.
+    semp = _uid('sce')
+    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('MEMPBomb')), offset=semp)
+    ev = b.call('haxe.ds.StringMap.get', res, fb.string('MEMPBomb'))
+    fb.op('JNull', reg=ev, offset=semp + 's')
+    evf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=evf, src=ev)
+    fb.op('JSGt', a=evf, b=b.const('f64', 0), offset=semp)
+    fb.label(semp + 's')
+    b.call('haxe.ds.StringMap.set', res, fb.string('MEMPBomb'), fb.dyn(b.const('f64', OPS_W - 4 * OPS_W_STEP)))
+    fb.label(semp)

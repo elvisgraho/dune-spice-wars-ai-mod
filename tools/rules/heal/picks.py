@@ -7,6 +7,7 @@ from rules.tasks import _release_owner
 from rules.leave import occ_keeper
 from rules.heal.homespare import home_spare, clear_idle_alarm
 from rules.heal.defdiv import build_defdiv
+from rules.worm import _worm_starving
 
 
 def build_flee_stamp(cx, helpers, new_ids):
@@ -775,6 +776,9 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.op('JSLte', a=i, b=zi, offset='end')
     fb.op('Sub', dst=i, a=i, b=one)
     a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', 'l')
+    # Starving losing-supply armies (< WORM_SUP_CRIT, no Supply Drop) must never be worm-locked out of Resupply:
+    # worm_flee preserves Resupply orders while dodging and resumes walking home immediately once off sand.
+    _worm_starving(fb, b, cx, a, 'nwh')
     whr = fb.reg(cx.t('bool'))
     fb.op('Call1', dst=whr, fun=helpers['wormheld'], arg0=a)
     fb.op('JFalse', cond=whr, offset='nwh')
