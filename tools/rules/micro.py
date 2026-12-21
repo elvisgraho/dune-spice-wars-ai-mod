@@ -13,7 +13,7 @@ from rules.commands import _if_rejected, _action_entity, _treason_target, _treas
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log
 from rules.leave import divert_log, LV_CHASE, can_hit_target
-from rules.focus import focus_assigned, focus_held
+from rules.focus import focus_assigned, focus_held, focus_sent
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
@@ -291,6 +291,8 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     focus_zone = fb.reg(cx.t('ent.Zone'))
     fb.op('Null', dst=pending)
     fb.op('Null', dst=focus_zone)
+    fgok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fgok, value=False)
     t = b.const('f64', 0)
     g = fb.try_()
     army = b.as_a(0, 'ent.Army', 'chk_d')
@@ -313,8 +315,6 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     # group focus (rules/focus.py, COMBAT-PUSH 3: which enemy the group on this mission fights, chosen among the fights aimod_leave
     # lets through): an army the pass assigned gets its ArmyFight on the group's target (not micro's pick or the zone focus; the
     # old-target stickiness `fgok` does not hold it), an army it stamped as holding its siege gets no ArmyFight at an army
-    fgok = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=fgok, value=False)
     fb.op('JNull', reg=3, offset='gf_no')
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset='gf_no')
     fge = fb.reg(cx.t('ent.Entity'))
@@ -324,6 +324,13 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     glv = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=glv, fun=helpers['leave'], arg0=army, arg1=fge, arg2=gnul)
     fb.op('JSLt', a=glv, b=b.const('i32', 0), offset='gf_no')  # no longer worth it: the usual decisions below
+    # Focus sent this order directly. While walking, getFightingTarget can still be null on every micro tick.
+    focus_sent(fb, b, cx, army, fge, t, 'gf_sent')
+    fb.op('JAlways', offset='gf_issue')
+    fb.label('gf_sent')
+    fb.op('Bool', dst=skip, value=True)
+    fb.op('JAlways', offset='chk_d')
+    fb.label('gf_issue')
     gfo = fb.reg(cx.t('dynobj'))
     fb.op('New', dst=gfo)
     gft = fb.reg(et_t)
@@ -559,6 +566,10 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
         b.call('haxe.ds.ObjectMap.set', targets, fb.dyn(0), fb.dyn(pending))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'amk'), fb.dyn(0), fb.dyn(1))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'amt'), fb.dyn(0), fb.dyn(t))
+        fb.op('JFalse', cond=fgok, offset='am_nf')
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fgsent'), fb.dyn(0), fb.dyn(pending))
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fgsn'), fb.dyn(0), fb.dyn(t))
+        fb.label('am_nf')
         fb.op('JNull', reg=focus_zone, offset='am_d')
         b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'ffoc', 3), fb.dyn(focus_zone), fb.dyn(pending))
         fb.label('am_d')

@@ -16,21 +16,20 @@ leash holds is no member. Per group:
     occupation range) is kept in `mocc` to hold the gauge while surplus occupiers remain in the attack pool; an active contest
     blocker (`contestingStructure == M`) gets positive unblock benefit even with low DPS, and non-contesting moving runners past
     `CAPL_R` are let go so pursuit does not conflict with `spos.py`'s capture leash or break occupation;
-  - per enemy: the members that can connect are taken best army-killer first (offensive potential against the enemy / against M's
-    armor: the siege specialists last), each only if it shortens the kill by FGRP_GAIN and until the kill is quick (FGRP_QUICK_T:
-    the rest is excess damage and stays on M). Kill time = the damage-weighted arrival of the detachment + the enemy's remaining
+  - during a base assault, clear defenders in arrival order. Everyone who can land damage before the predicted kill joins.
+    In a finish race, take the best army-killers relative to their siege power until the kill is quick or the gain too small.
+    Kill time = the damage-weighted arrival of the detachment + the enemy's remaining
     health / its offensive potential (the engine's own `HPowerScore.offensivePotential` against the enemy's armor; armor is
     inside it). The observed health loss of the standing focus replaces the estimate when they differ by FGRP_OBS_K;
   - the benefit of killing it first = the damage it deals the group before M falls if we keep sieging, less the damage it
     deals while it is killed and M's own guns deal during the siege delay of the detachment. M's fall time is its health /
     the group's offensive potential against M (observed when the group sieged alone for FGRP_OBS_T s and the estimate is off).
-    An enemy that cannot matter before M falls has no benefit: the siege goes on, the base keeps first call. Ranked by benefit
-    per kill second (the quick kill that removes the most incoming damage first). The standing focus keeps its place unless a
+    Rank by benefit per kill second in a finish race and by threat per kill second otherwise. The standing focus keeps its place unless a
     challenger is FGRP_STICK_K x better, it is invalid (gone from the list: dead, hidden, unattackable, out of reach, refused
     by aimod_leave: a retreat past the wave guard ends the chase) or unproductive (no health loss for FGRP_STALL_T s);
   - the winner's detachment gets the target (maps `fgt` army -> enemy, `fgs` -> pass time, `fgg` -> M) and an ArmyFight from
-    this pass (re-sent every FGRP_RESEND_T s unless it already fights it); the rest of the group is stamped `fgm` (holds its
-    siege: micro refuses their ArmyFight at an army). A group whose enemies do not matter before M falls is stamped `fgm` whole.
+    this pass. Its accepted target and time suppress duplicate orders from micro. The `fgm` stamp protects siege specialists,
+    occupiers and unassigned attackers in base range. A finish race can hold the entire group on M.
     An army that was assigned last pass and is not now gets ArmySiege on M at once (only while M's owner is neutral, ours or at war with us: a peace is not broken by it), except a protected marcher of the campaign still beyond BC_ARR_RING + BC_KS_AT of M: it goes on with the go's march to the ring.
 Readers: micro.py (`focus_assigned` / `focus_held`: the assigned army's ArmyFight goes to the focus, a holder's is refused),
 raze.py (an assigned army is fighting, never re-sent ArmySiege), strike.py (`focus_pref`: the group's focus is the strike's
@@ -159,6 +158,16 @@ def focus_assigned(fb, b, cx, fac, army, t, fce, no):
     can_hit_target(fb, b, cx, army, fce, no)
 
 
+def focus_sent(fb, b, cx, army, target, t, skip):
+    """Skip a duplicate order only for the same army and the same recently accepted target."""
+    send = _uid('fgsend')
+    last = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fgsent'), fb.dyn(army))
+    fb.op('JNotEq', a=last, b=fb.dyn(target), offset=send)
+    age = _age(fb, b, cx, _global_map(fb, b, cx, 'fgsn'), army, t, send)
+    fb.op('JSLt', a=age, b=b.const('f64', FGRP_RESEND_T), offset=skip)
+    fb.label(send)
+
+
 def focus_held(fb, b, cx, army, t, no):
     """Fall through when the group pass stamped `army` as holding its siege (map `fgm`, FGRP_FRESH_T s); jump to `no` otherwise."""
     q = _age(fb, b, cx, _global_map(fb, b, cx, 'fgm'), army, t, no)
@@ -196,6 +205,7 @@ def build_focus(cx, helpers):
     fb.op('JNull', reg=armies, offset='end')
     my_armies, mlen = _my_armies(fb, b, fac, 'end')
     fgt, fgs, fgm, fgg, fgr, fgsn, fgp = (_global_map(fb, b, cx, n) for n in ('fgt', 'fgs', 'fgm', 'fgg', 'fgr', 'fgsn', 'fgp'))
+    fgsent = _global_map(fb, b, cx, 'fgsent')
     fk = {n: _fac_map(fb, b, cx, 'fk' + n, fac) for n in FK + ('tg', 'bn')}
     zero, one = b.const('f64', 0), b.const('f64', 1)
     big = b.const('f64', BIG)
@@ -689,7 +699,10 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=sm, src=b.call('ent.Unit.getSpeed', y, noref))
         fb.op('Mov', dst=th, src=zero)
         fb.op('JSLte', a=dm, b=rm, offset=E('th'))
-        fb.op('JSLte', a=sm, b=one, offset=E('thf'))  # (a stuck or slow army walks at 1)
+        if order is None:
+            # Deployed artillery cannot walk into range to chase a diver.
+            fb.op('JSLte', a=sm, b=zero, offset=E('y'))
+        fb.op('JSLte', a=sm, b=one, offset=E('thf'))
         fb.op('Sub', dst=th, a=dm, b=rm)
         fb.op('SDiv', dst=th, a=th, b=sm)
         fb.op('JAlways', offset=E('th'))
@@ -699,6 +712,12 @@ def build_focus(cx, helpers):
         obm = _map_val(fb, b, cx, mob, y, E('y'))
         fb.op('Add', dst=obm, a=obm, b=one)
         fb.op('SDiv', dst=obm, a=oc, b=obm)  # army-killing power per unit of siege power given up
+        if order is None:
+            # Largest rank first. In a field fight process arrivals in time order, including all in-range
+            # fighters together. This keeps every term in the damage-weighted kill time physically possible.
+            fb.op('JTrue', cond=finish_race, offset=E('ranked'))
+            fb.op('Sub', dst=obm, a=zero, b=th)
+            fb.label(E('ranked'))
         b.call('haxe.ds.ObjectMap.set', mr, fb.dyn(y), fb.dyn(obm))
         b.call('haxe.ds.ObjectMap.set', mt_, fb.dyn(y), fb.dyn(th))
         b.call('haxe.ds.ObjectMap.set', mo_, fb.dyn(y), fb.dyn(oc))
@@ -727,7 +746,7 @@ def build_focus(cx, helpers):
             fb.label(E('xdp_ok'))
         fb.op('JSLte', a=nel, b=b.const('i32', 0), offset=E('x'))
         fb.op('Incr', dst=ncand)
-        # the detachment: best army-killer first, each only if it shortens the kill, until the kill is quick
+        # A walker arriving after the current kill time contributes no damage. All later arrivals miss too.
         dps, wsum, ttk, obS = (fb.reg(cx.t('f64')) for _ in range(4))
         for r_ in (dps, wsum, obS):
             fb.op('Mov', dst=r_, src=zero)
@@ -740,7 +759,7 @@ def build_focus(cx, helpers):
         fb.op('JSGte', a=rr, b=nel, offset=E('gd'))
         fb.op('Incr', dst=rr)
         fb.op('Null', dst=bm)
-        fb.op('Mov', dst=bmr, src=b.const('f64', -1))
+        fb.op('Mov', dst=bmr, src=b.const('f64', -BIG))
         gi = fb.reg(cx.t('i32'))
         z = _army_loop(fb, b, mem, b.field(mem, 'length'), gi, E('gz'), E('gzd'))
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', mu, fb.dyn(z)), offset=E('gz'))
@@ -754,6 +773,10 @@ def build_focus(cx, helpers):
         b.call('haxe.ds.ObjectMap.set', mu, fb.dyn(bm), fb.dyn(one))
         fb.op('Mov', dst=ocb, src=_map_val(fb, b, cx, mo_, bm, E('gr')))
         fb.op('Mov', dst=thb, src=_map_val(fb, b, cx, mt_, bm, E('gr')))
+        if order is None:
+            fb.op('JTrue', cond=finish_race, offset=E('gadd'))
+            fb.op('JSGte', a=thb, b=ttk, offset=E('gd'))
+            fb.label(E('gadd'))
         fb.op('Add', dst=d2, a=dps, b=ocb)
         fb.op('Mul', dst=w2, a=ocb, b=thb)
         fb.op('Add', dst=w2, a=w2, b=wsum)
@@ -761,7 +784,7 @@ def build_focus(cx, helpers):
         fb.op('SDiv', dst=rq, a=lc, b=d2)
         fb.op('Add', dst=t2, a=t2, b=rq)
         fb.op('JSLte', a=dps, b=zero, offset=E('gacc'))  # the first always joins
-        fb.op('JFalse', cond=finish_race, offset=E('gacc'))  # !finish_race: commit ALL eligible non-pinned combat units
+        fb.op('JFalse', cond=finish_race, offset=E('gacc'))
         fb.op('Mul', dst=rq, a=ttk, b=_ratio(fb, b, 1 - FGRP_GAIN))
         fb.op('JSGte', a=t2, b=rq, offset=E('gr'))  # no real gain: it stays on M (a late arrival, excess damage)
         fb.label(E('gacc'))
@@ -906,12 +929,19 @@ def build_focus(cx, helpers):
         we = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=we, src=w)
         fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', we), b=bxe, offset=E('w'))
-        _throttle(fb, b, cx, 'fgsn', we, FGRP_RESEND_T, E('w'))
+        focus_sent(fb, b, cx, we, bxe, t, E('w'))
         res = _do_on(fb, b, cx, we, 'ArmyFight', bxe, fac)
         _if_rejected(fb, b, cx, res, E('w'))
+        b.call('haxe.ds.ObjectMap.set', fgsent, fb.dyn(we), fb.dyn(bxe))
+        b.call('haxe.ds.ObjectMap.set', fgsn, fb.dyn(we), fb.dyn(t))
         fb.op('JAlways', offset=E('w'))
         fb.label(E('wh'))
         fb.op('JTrue', cond=finish_race, offset=E('wh_s'))
+        if order is None:
+            # Don't let zone micro reverse the decision for a unit already able to hit the base.
+            # The column outside firing range remains free to fight locally.
+            fb.op('JSLte', a=b.call('ent.Entity.getDistTo', w, M),
+                  b=b.call('ent.Entity.get_attackRange', w), offset=E('wh_s'))
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mocc, fb.dyn(w)), offset=E('w'))
         fb.label(E('wh_s'))
         b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(w), fb.dyn(t))
@@ -1042,6 +1072,8 @@ def build_focus(cx, helpers):
     rmv = b.call('haxe.ds.ObjectMap.get', fgr, fb.dyn(ra))
     fb.op('JNull', reg=rmv, offset='rl')
     b.call('haxe.ds.ObjectMap.remove', fgr, fb.dyn(ra))
+    b.call('haxe.ds.ObjectMap.remove', fgsn, fb.dyn(ra))
+    b.call('haxe.ds.ObjectMap.remove', fgsent, fb.dyn(ra))
     rpq = _age(fb, b, cx, fgp, ra, t, 'rl')  # still a member of a group this pass (the order or the campaign went on)
     fb.op('JSGt', a=rpq, b=one, offset='rl')
     rtge = fb.reg(cx.t('ent.Entity'))
@@ -1079,7 +1111,6 @@ def build_focus(cx, helpers):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', rae, rtge), b=b.const('f64', BC_ARR_RING + BC_KS_AT), offset='rl')
     fb.label('rl_ok')
     _do_on(fb, b, cx, rae, 'ArmySiege', rtge, fac)
-    b.call('haxe.ds.ObjectMap.remove', fgsn, fb.dyn(ra))
     fb.op('JAlways', offset='rl')
     fb.label('rld')
     fb.label('end')

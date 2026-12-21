@@ -27,9 +27,11 @@ the docs are the data.
   such look; log `dcounter`), the faction's first armory unit with Bird Slayer / Whistling Ammo gets that gear at
   + AIR_W over the set's first gear. `gear` logs each change the AI applies (f, u, gr, slot, r).
 - Gear gate (`gear-gate`): the ResourceManager.compareGoals call in AIController.checkEquipments is wrapped so
-  non-Military aiTypes (which require compareGoals >= 1) and low-soln Military AIs are not starved of armory gear.
-  For `"Solari"`, when free Solari (`sol - sres`) covers `cost + keep` (`GEAR_KEEP_SOL`, or `GEAR_KEEP_SOL_BK` while
-  `bkv >= 2`) and `solari_carry` covers `cost / NEED_DAYS`, returns 1; otherwise vanilla's answer stands.
+  peace-time Solari discipline holds (`free = sol - sres >= cost + keep`, where `keep` is `GEAR_PEACE_SOL = 800`
+  outside `PLAN_LEVEL >= 2` and `GEAR_KEEP_SOL = 300` during active base-kill campaigns, blocking even vanilla passes
+  below the floor), while non-Military aiTypes and low-soln Military AIs pass when `free >= cost + keep` and
+  `solari_carry >= cost / NEED_DAYS`. Corrino's `C_Drone` `LongCannons` bypasses the buffer at `sol >= GEAR_DRONE_SOL`
+  (400), with `_drone_only_scores` keeping only `(C_Drone, LongCannons)` on that pass.
 - Recruit priority (`recruit-prio`): the AIController.hasResources call in ent.Structure.implInlineRecruit is wrapped
   so Solari-cost combat units (`C_Drone` prio 1, `C_Elite` prio 0) retry at `RECRUIT_PRIO` (3: bypasses `DeployMainBase`
   prio 3 `sres = 3000` while still respecting `Main_*` prio 5 and raw stock) during Siege (`dmode == 2`),
@@ -64,8 +66,12 @@ RECRUIT_SAVE_SOL = 2200.0  # peacetime Solari threshold below which recruit-prio
 MOD_K = 0.2        # a kind outside the faction's table keeps this share of vanilla's score
 GEAR_W = 100       # gear set bonus (vanilla gear scores: data aiWeights, mostly 0, + combo bonuses)
 GEAR_FIRST = 10    # ... + this for the set's first-listed gear (the only slot early)
-GEAR_KEEP_SOL = 300.0     # free Solari buffer kept after buying armory gear (outside base-kill)
-GEAR_KEEP_SOL_BK = 200.0  # ... while bkv >= 2 (active base-kill assault)
+DRONE_TARGET = 3.0        # target C_Drone (+ C_Drone_Deployed + queued) count when dfuel & fc >= DRONE_FUEL_MIN
+DRONE_FUEL_MIN = 5.0      # free FuelCell required to prioritize C_Drone over generic filler
+DRONE_PRIO_BONUS = 200.0  # score / wait-deficit bonus for C_Drone below DRONE_TARGET when fc >= DRONE_FUEL_MIN
+GEAR_PEACE_SOL = 800.0    # free Solari buffer kept after buying armory gear outside active PLAN_LEVEL >= 2 campaigns
+GEAR_KEEP_SOL = 300.0     # free Solari buffer kept after buying armory gear during active PLAN_LEVEL >= 2 campaigns
+GEAR_DRONE_SOL = 400.0    # raw Solari floor for Corrino C_Drone LongCannons bypass below the normal buffer
 GEAR_COST_FALLBACK = 500.0  # fallback Solari cost when compareGoals stock delta >= 0
 AIR_MIN = 3        # anti-air counter: at least this many visible at-war air armies ...
 AIR_PCT = 20       # ... making at least this percent of the visible at-war armies ...
@@ -559,6 +565,20 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     cnt = _new_smap(fb, b, cx)
     total = fb.reg(cx.t('f64'))
     _count_kinds(fb, b, cx, 1, tm, cnt, total, al)
+    # C_Drone priority: dfuel faction with >= DRONE_FUEL_MIN free FC and < DRONE_TARGET C_Drone (+ deployed/queued)
+    drone_prio = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=drone_prio, value=False)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', dfuel, fb.dyn(1)), offset='dp_d')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)),
+          b=b.const('f64', DRONE_FUEL_MIN), offset='dp_d')
+    dcv = b.call('haxe.ds.StringMap.get', cnt, fb.string('C_Drone'))
+    fb.op('JNull', reg=dcv, offset='dp_y')
+    dcnt = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=dcnt, src=dcv)
+    fb.op('JSGte', a=dcnt, b=b.const('f64', DRONE_TARGET), offset='dp_d')
+    fb.label('dp_y')
+    fb.op('Bool', dst=drone_prio, value=True)
+    fb.label('dp_d')
     w, sh, sc, best, wsum, fb_sc, w_raw, wait_def, aff_def = (fb.reg(cx.t('f64')) for _ in range(9))
     fb.op('Mov', dst=w_raw, src=b.const('f64', 0))
     fb.op('Mov', dst=wait_def, src=b.const('f64', -1000))
@@ -652,9 +672,15 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('SDiv', dst=sh, a=sh, b=total)
     fb.label('wh_nsh')
     fb.op('Sub', dst=sc, a=w, b=sh)
-    fb.op('JSLt', a=sc, b=b.const('f64', -OVER), offset='wh')
-    fb.op('Bool', dst=has_wait, value=True)
     fb.op('Sub', dst=w_raw, a=w_raw, b=sh)
+    fb.op('JFalse', cond=drone_prio, offset='wh_nd')
+    fb.op('JNotEq', a=b.call('String.__compare', wk2, fb.dyn(fb.string('C_Drone'))), b=b.const('i32', 0), offset='wh_nd')
+    fb.op('Add', dst=w_raw, a=w_raw, b=b.const('f64', DRONE_PRIO_BONUS))
+    fb.op('JAlways', offset='wh_ok')
+    fb.label('wh_nd')
+    fb.op('JSLt', a=sc, b=b.const('f64', -OVER), offset='wh')
+    fb.label('wh_ok')
+    fb.op('Bool', dst=has_wait, value=True)
     fb.op('JSLte', a=w_raw, b=wait_def, offset='wh')
     fb.op('Mov', dst=wait_def, src=w_raw)
     fb.op('JAlways', offset='wh')
@@ -697,6 +723,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Mov', dst=fb_sc, src=b.const('f64', 0))
     n_left = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n_left, src=b.const('i32', 0))
+    is_dp = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('s')
     fb.op('JSGte', a=i, b=b.field(0, 'length'), offset='s_done')
@@ -725,6 +752,12 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.label('nsh')
     fb.op('Sub', dst=sc, a=w, b=sh)
     fb.op('Sub', dst=w_raw, a=w_raw, b=sh)
+    fb.op('Bool', dst=is_dp, value=False)
+    fb.op('JFalse', cond=drone_prio, offset='dp_s')
+    fb.op('JNotEq', a=b.call('String.__compare', k2, fb.dyn(fb.string('C_Drone'))), b=b.const('i32', 0), offset='dp_s')
+    fb.op('Bool', dst=is_dp, value=True)
+    fb.op('Add', dst=w_raw, a=w_raw, b=b.const('f64', DRONE_PRIO_BONUS))
+    fb.label('dp_s')
     fb.op('JNull', reg=fb_k, offset='fb_set')
     fb.op('JSLte', a=sc, b=fb_sc, offset='fb_ok')
     fb.label('fb_set')
@@ -735,6 +768,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     # and piled up to ~30% of Harkonnen's army against 5%, match 2026-10-24 03:17); while a higher-CP unit waits on
     # CommandPoint near cap (cp_wait), also judge -OVER against raw doctrine share w_raw so 3-CP fillers cannot inflate
     # their cap and refill 3-CP holes
+    fb.op('JTrue', cond=is_dp, offset='nover')
     fb.op('JSLt', a=sc, b=b.const('f64', -OVER), offset='over')
     fb.op('JFalse', cond=cp_wait, offset='nover')
     fb.op('JSGte', a=w_raw, b=b.const('f64', -OVER), offset='nover')
@@ -749,6 +783,9 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Mov', dst=sc, src=b.const('f64', 0))
     fb.label('pos')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', 1))
+    fb.op('JFalse', cond=is_dp, offset='dp_b')
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', DRONE_PRIO_BONUS))
+    fb.label('dp_b')
     b.call('haxe.ds.StringMap.set', res, k2, fb.dyn(sc))
     fb.op('Incr', dst=n_left)
     fb.op('JSLte', a=sc, b=best, offset='s')
@@ -888,6 +925,112 @@ def _air_check(fb, b, cx, helpers, fac, airk):
     fb.label(u + 'x')
 
 
+def _first_slot_scores(cx, eqf, score):
+    """Keep the best feasible item per unit in the random shortlist while only slot zero is unlocked.
+
+    checkEquipments filters affordability and unlocks before scoring, but then samples the top N pairs.
+    A second choice for the same unit can win that draw. Leave replacement scoring intact.
+    """
+    ft = cx.code.types[eqf.type.value].definition
+    fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=eqf.type.value)
+    b = B(fb)
+    result = fb.reg(ft.ret.value)
+    fb.op('Call2', dst=result, fun=score, arg0=0, arg1=1)
+    guard = fb.try_()
+    for r in (0, 1, result):
+        fb.op('JNull', reg=r, offset='done')
+    eq = b.call('ent.Faction.get_equipments', 1)
+    fb.op('JNull', reg=eq, offset='done')
+    fb.op('JTrue', cond=b.call('logic.faction.Equipments.hasUnlockedSlot', eq, b.const('i32', 1)), offset='done')
+    best = _new_smap(fb, b, cx)
+    i = b.const('i32', 0)
+    b.loop_head('next')
+    fb.op('JSGte', a=i, b=b.field(0, 'length'), offset='done')
+    item = b.call('hl.types.ArrayObj.getDyn', 0, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=item, offset='next')
+    unit = b.cast(fb.get(item, 'unit', 'id'), 'String')
+    fb.op('JNull', reg=unit, offset='next')
+    value = _map_val(fb, b, cx, result, item, 'next')
+    previous = b.call('haxe.ds.StringMap.get', best, unit)
+    fb.op('JNull', reg=previous, offset='keep')
+    old = _map_val(fb, b, cx, result, previous, 'keep')
+    fb.op('JSGt', a=value, b=old, offset='replace')
+    b.call('haxe.ds.ObjectMap.remove', result, item)
+    fb.op('JAlways', offset='next')
+    fb.label('replace')
+    b.call('haxe.ds.ObjectMap.remove', result, previous)
+    fb.label('keep')
+    b.call('haxe.ds.StringMap.set', best, unit, item)
+    fb.op('JAlways', offset='next')
+    fb.label('done')
+    fb.end_try(guard)
+    fb.op('Ret', ret=result)
+    return fb.build()
+
+
+def _gear_slots(cx, new_ids):
+    """The AI scans capacity, but apply checks hasUnlockedSlot. Enter replacement logic at the first locked slot."""
+    name = 'logic.faction.Equipments.getMaxSlots'
+    site = _one_site(cx, 'logic.ai.AIController.checkEquipments', name)
+    fn = cx.fn(name)
+    ft = cx.code.types[fn.type.value].definition
+    fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=fn.type.value)
+    b = B(fb)
+    capacity = b.call(name, 0, 1)
+    guard = fb.try_()
+    # Slot zero has already passed canApply. Count additional contiguous unlocked slots only.
+    i = b.const('i32', 1)
+    b.loop_head('slot')
+    fb.op('JSGte', a=i, b=capacity, offset='done')
+    fb.op('JFalse', cond=b.call('logic.faction.Equipments.hasUnlockedSlot', 0, i), offset='locked')
+    fb.op('Incr', dst=i)
+    fb.op('JAlways', offset='slot')
+    fb.label('locked')
+    fb.op('Mov', dst=capacity, src=i)
+    fb.label('done')
+    fb.end_try(guard)
+    fb.op('Ret', ret=capacity)
+    w = fb.build()
+    gate_site(cx, site, w, new_ids, 0, ('owner',))
+    new_ids.add(w)
+
+
+def _drone_only_scores(cx, eqf, score):
+    """When `gear-gate` admitted a below-buffer pass only for Corrino's C_Drone LongCannons (`gdl`), strip other pairs."""
+    ft = cx.code.types[eqf.type.value].definition
+    fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=eqf.type.value)
+    b = B(fb)
+    result = fb.reg(ft.ret.value)
+    fb.op('Call2', dst=result, fun=score, arg0=0, arg1=1)
+    guard = fb.try_()
+    for r in (0, 1, result):
+        fb.op('JNull', reg=r, offset='done')
+    gdl = _global_map(fb, b, cx, 'gdl')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', gdl, fb.dyn(1)), offset='done')
+    b.call('haxe.ds.ObjectMap.remove', gdl, fb.dyn(1))
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('next')
+    fb.op('JSGte', a=i, b=b.field(0, 'length'), offset='done')
+    item = b.call('hl.types.ArrayObj.getDyn', 0, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=item, offset='next')
+    unit = b.cast(fb.get(item, 'unit', 'id'), 'String')
+    gear = b.cast(fb.get(item, 'equipment', 'id'), 'String')
+    fb.op('JNull', reg=unit, offset='drop')
+    fb.op('JNull', reg=gear, offset='drop')
+    fb.op('JNotEq', a=b.call('String.__compare', unit, fb.dyn(fb.string('C_Drone'))), b=b.const('i32', 0), offset='drop')
+    fb.op('JEq', a=b.call('String.__compare', gear, fb.dyn(fb.string('LongCannons'))), b=b.const('i32', 0), offset='next')
+    fb.label('drop')
+    b.call('haxe.ds.ObjectMap.remove', result, item)
+    fb.op('JAlways', offset='next')
+    fb.label('done')
+    fb.end_try(guard)
+    fb.op('Ret', ret=result)
+    return fb.build()
+
+
 def build_gear_pick(cx, helpers, armory, new_ids):
     """dgear wrapper on both HScoring.equipments calls in AIController.checkEquipments (see module doc)."""
     eqf = cx.fn('logic.ai.$HScoring.equipments')
@@ -987,9 +1130,12 @@ def build_gear_pick(cx, helpers, armory, new_ids):
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     wf = fb.build()
-    for s in sites:
-        gate_site(cx, s, wf, new_ids, 1, ())  # rules/vgate.py
-    new_ids.add(wf)
+    candidates = _first_slot_scores(cx, eqf, wf)
+    gated = _drone_only_scores(cx, eqf, candidates)
+    gate_site(cx, sites[0], gated, new_ids, 1, ())
+    gate_site(cx, sites[1], wf, new_ids, 1, ())
+    new_ids.update((wf, candidates, gated))
+    _gear_slots(cx, new_ids)
     return {'dgear': 2}
 
 
@@ -1022,8 +1168,9 @@ def build_gear_log(cx, helpers, new_ids):
 
 def build_gear_gate(cx, helpers, new_ids):
     """Wrapper of AIController.checkEquipments' ResourceManager.compareGoals call (see module doc):
-    returns 1 for `"Solari"` when `sol - sres >= cost + keep` (`GEAR_KEEP_SOL` normal, `GEAR_KEEP_SOL_BK` at
-    `bkv >= 2`) and `solari_carry - cost / NEED_DAYS >= 0`, else vanilla's answer."""
+    enforces `sol - sres >= cost + keep` (`GEAR_PEACE_SOL` outside `PLAN_LEVEL >= 2`, `GEAR_KEEP_SOL` during active
+    campaigns; returns -1 below floor except Corrino C_Drone LongCannons at `sol >= GEAR_DRONE_SOL`), and returns 1
+    above floor when `solari_carry - cost / NEED_DAYS >= 0`."""
     cg = cx.fn('logic.ai.ResourceManager.compareGoals')
     site = _one_site(cx, 'logic.ai.AIController.checkEquipments', 'logic.ai.ResourceManager.compareGoals')
     ct = cx.code.types[cg.type.value].definition
@@ -1034,7 +1181,6 @@ def build_gear_gate(cx, helpers, new_ids):
     fb.op('CallN', dst=r, fun=site.df['fun'].value, args=list(range(len(ct.args))))
     guard = fb.try_()
     one = b.const('i32', 1)
-    fb.op('JSGte', a=r, b=one, offset='end')  # vanilla already passes both Military (0) and non-Military (1)
     fb.op('JNull', reg=1, offset='end')
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Solari'))), b=b.const('i32', 0), offset='end')
     ctrl = b.field(0, 'controller')
@@ -1056,17 +1202,31 @@ def build_gear_gate(cx, helpers, new_ids):
     free = fb.reg(f64)
     fb.op('Sub', dst=free, a=sol, b=sres)
     keep = fb.reg(f64)
-    fb.op('Mov', dst=keep, src=b.const('f64', GEAR_KEEP_SOL))
+    fb.op('Mov', dst=keep, src=b.const('f64', GEAR_PEACE_SOL))
     bks.plan_level_below(fb, b, cx, fac, 2, 'no_bk')
-    fb.op('Mov', dst=keep, src=b.const('f64', GEAR_KEEP_SOL_BK))
+    fb.op('Mov', dst=keep, src=b.const('f64', GEAR_KEEP_SOL))
     fb.label('no_bk')
     need = fb.reg(f64)
     fb.op('Add', dst=need, a=cost, b=keep)
-    fb.op('JSLt', a=free, b=need, offset='end')
+    gdl = _global_map(fb, b, cx, 'gdl')
+    b.call('haxe.ds.ObjectMap.remove', gdl, fb.dyn(fac))
+    fb.op('JSLt', a=free, b=need, offset='low')
+    fb.op('JSGte', a=r, b=one, offset='end')
     after = fb.reg(f64)
     fb.op('SDiv', dst=after, a=cost, b=b.const('f64', NEED_DAYS))
     fb.op('Sub', dst=after, a=carry, b=after)
     fb.op('JSLt', a=after, b=zero, offset='end')
+    fb.op('Mov', dst=r, src=one)
+    fb.op('JAlways', offset='end')
+    fb.label('low')
+    fb.op('Mov', dst=r, src=b.const('i32', -1))
+    _is_fac(fb, b, cx, fac, 'Corrino', 'end')
+    fb.op('JSLt', a=sol, b=b.const('f64', GEAR_DRONE_SOL), offset='end')
+    eq = b.call('ent.Faction.get_equipments', fac)
+    fb.op('JNull', reg=eq, offset='end')
+    fb.op('JFalse', cond=b.call('logic.faction.Equipments.canApply', eq, fb.string('C_Drone'),
+                                fb.string('LongCannons'), b.const('i32', 0)), offset='end')
+    b.call('haxe.ds.ObjectMap.set', gdl, fb.dyn(fac), fb.dyn(one))
     fb.op('Mov', dst=r, src=one)
     fb.label('end')
     fb.end_try(guard)

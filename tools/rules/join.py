@@ -9,6 +9,8 @@ from rules.joint import joint_launch
 from rules.siegeforecast import emit_fc_bar, NEUTRAL_FC_T
 from rules.commands import _order_change
 from rules.forecast import (FC_PEND, FC_STAGE_GATE, FC_STAGE_SEL, emit_fc_pop_pending, emit_fc_set_pending)
+from rules.intel import _ghost, _seen_map
+from rules.world import _approaching, _raider_vs
 
 
 JOIN_FC_T = NEUTRAL_FC_T  # s: a siege's forecast window (the walk in, the militia fight, the start of the capture) for every target the
@@ -16,6 +18,115 @@ JOIN_FC_T = NEUTRAL_FC_T  # s: a siege's forecast window (the walk in, the milit
                 # forecast; an owned village is sized over the gate's own window (rules/siege.py siege_window, map `sfw`)
 OPEN_VSUP_K = 0.85  # supply cap factor for opening expansion (<= 2 structs) or neutral 1-hop Annex (up from SD_VAN_K 0.70):
                     # covers Corrino's adjacent opening village (cst 107..115 vs 150 x 0.85 = 127.5), leaving 35-43 supply + resupply
+NEUTRAL_THREAT_R = 220  # u: enemy-army threat radius on a neutral village (within 220u, inside its zone, or moving with path end <= 220u within HORIZON)
+
+
+def _build_neutral_vil_threat(cx, pw):
+    """aimod_nvil_threat(fac, tgt, r) -> FoW-safe hostile army power threatening a neutral village `tgt`:
+    counts only hostile armies within `r` of `tgt` (NEUTRAL_THREAT_R = 220u), inside `tgt`'s zone, or
+    actively moving to arrive within `r` inside HORIZON (path end <= r). Distant border armies standing
+    350u+ away across the border are NOT summed into neutral village H (owned villages keep full forecast)."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64')], cx.t('f64'))
+    b = B(fb)
+    tot = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tot, src=b.const('f64', 0))
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    state = _state(fb, b, cx)
+    armies = b.field(state, 'armies')
+    fb.op('JNull', reg=armies, offset='end')
+    alen = b.field(armies, 'length')
+    tz = b.call('ent.Entity.get_zone', 1)
+    horizon, zero = b.const('f64', HORIZON), b.const('f64', 0)
+    i = fb.reg(cx.t('i32'))
+    d, eta, p = (fb.reg(cx.t('f64')) for _ in range(3))
+    ref_t = cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value
+    noref = fb.reg(ref_t)
+    fb.op('Null', dst=noref)
+    mp = _seen_map(fb, b, cx, 0)
+    now = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.field(state, 'time'))
+    qx, qy = b.field(1, 'posx'), b.field(1, 'posy')
+    lxo = fb.reg(cx.t('ent.Faction'))
+    lwar = fb.reg(cx.t('bool'))
+    fb.op('Null', dst=lxo)
+    fb.op('Bool', dst=lwar, value=False)
+    x = _army_loop(fb, b, armies, alen, i, 'loop', 'end', transported=True)
+    fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='loop')
+    xo = b.call('ent.Entity.get_owner', x)
+    fb.op('JNotNull', reg=xo, offset='owned')
+    _raider_vs(fb, b, x, 0, 'rvis', 'loop')
+    fb.label('rvis')
+    gp0 = _ghost(fb, b, cx, 0, mp, now, x, 'live', 'loop', qx, qy, 2, busy=True)
+    fb.op('Add', dst=tot, a=tot, b=gp0)
+    fb.op('JAlways', offset='loop')
+    fb.label('owned')
+    fb.op('JEq', a=xo, b=0, offset='loop')
+    fb.op('JNotEq', a=xo, b=lxo, offset='wc')
+    fb.op('JTrue', cond=lwar, offset='wo')
+    fb.op('JAlways', offset='loop')
+    fb.label('wc')
+    fb.op('Mov', dst=lxo, src=xo)
+    fb.op('Mov', dst=lwar, src=b.call('logic.state.State.areAtWar', state, 0, xo))
+    fb.op('JFalse', cond=lwar, offset='loop')
+    fb.label('wo')
+    gp1 = _ghost(fb, b, cx, 0, mp, now, x, 'live', 'loop', qx, qy, 2, busy=True)
+    fb.op('Add', dst=tot, a=tot, b=gp1)
+    fb.op('JAlways', offset='loop')
+    fb.label('live')
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', x, 1))
+    fb.op('JSLte', a=d, b=2, offset='count')
+    fb.op('JNull', reg=tz, offset='chk_mv')
+    fb.op('JEq', a=b.call('ent.Entity.get_zone', x), b=tz, offset='count')
+    fb.label('chk_mv')
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', x), offset='loop')
+    spd = b.call('ent.Unit.getSpeed', x, noref)
+    fb.op('JSLte', a=spd, b=zero, offset='loop')
+    fb.op('Sub', dst=eta, a=d, b=2)
+    fb.op('SDiv', dst=eta, a=eta, b=spd)
+    fb.op('JSGt', a=eta, b=horizon, offset='loop')
+    _approaching(fb, b, cx, x, 1, d, 'loop', r=2)
+    fb.label('count')
+    occ = b.field(x, 'occupiedStructure')
+    fb.op('JNull', reg=occ, offset='full')
+    oe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=oe, src=occ)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', oe), b=xo, offset='full')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', oe, 1), b=b.const('f64', BUSY_R), offset='full')
+    fb.op('Call1', dst=p, fun=pw, arg0=x)
+    fb.op('Mul', dst=p, a=p, b=_ratio(fb, b, OCC_W))
+    fb.op('Add', dst=tot, a=tot, b=p)
+    fb.op('JAlways', offset='loop')
+    fb.label('full')
+    fb.op('Call1', dst=p, fun=pw, arg0=x)
+    fb.op('Add', dst=tot, a=tot, b=p)
+    fb.op('JAlways', offset='loop')
+    fb.label('end')
+    fb.op('Ret', ret=tot)
+    return fb.build()
+
+
+def _tighten_neutral_h(fb, b, cx, nt_fn, fac, s, st, h, tfw=None):
+    """For a neutral village (`owner == null`, `st.isVillage()`), replace `h` (forecast's `fct`: 540u threat + cover + militia)
+    with tightened local neutral-village threat (`nt_fn` within NEUTRAL_THREAT_R / same zone) + `fcp_c` + `fcp_m`.
+    Enemy-owned villages, sietches, renegade bases and main bases keep the full forecast `h` intact."""
+    u = _uid('nvh')
+    if tfw is not None:
+        fb.op('JNotNull', reg=tfw, offset=u)
+    fb.op('JNull', reg=st, offset=u)
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', s), offset=u)
+    fb.op('JFalse', cond=b.call('ent.Structure.isVillage', st), offset=u)
+    nt, nc, nm = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Call3', dst=nt, fun=nt_fn, arg0=fac, arg1=s, arg2=b.const('f64', NEUTRAL_THREAT_R))
+    fb.op('Mov', dst=nc, src=b.const('f64', 0))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, 'fcp_c'), fac, u + 'c', dst=nc)
+    fb.label(u + 'c')
+    fb.op('Mov', dst=nm, src=b.const('f64', 0))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, 'fcp_m'), fac, u + 'm', dst=nm)
+    fb.label(u + 'm')
+    fb.op('Add', dst=h, a=nt, b=nc)
+    fb.op('Add', dst=h, a=h, b=nm)
+    fb.label(u)
 
 
 def _is_open_expand(fb, b, cx, fac, target_ent):
@@ -109,6 +220,9 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     if len(inner) != 1:
         raise ValueError(f'siege-join: pickUnits call sites differ ({inner})')
     inner = inner.pop()  # the logging wrapper when installed (same signature)
+    nt_fn = _build_neutral_vil_threat(cx, pw)
+    new_ids.add(nt_fn)
+    helpers['nvil_threat'] = nt_fn
     ft = cx.code.types[pick.type.value].definition
     args = [a.value for a in ft.args]
     fb = FB(cx, args, ft.ret.value, fun_type=pick.type.value)
@@ -371,6 +485,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.label('win_done')
     fb.op('CallN', dst=fcq, fun=helpers['forecast'], args=[fac, s, win, t_true, res])
     _fc_sides(fb, b, cx, fac, fco_, h, 'done')
+    _tighten_neutral_h(fb, b, cx, nt_fn, fac, s, st, h, tfw=tfw)
     # neutral raiders at it working for themselves (renegades taking it over, another faction's raiders): they
     # fight whoever contests the village (threat counts only raiders aimed at us)
     fb.op('Call3', dst=q, fun=neutral, arg0=fac, arg1=s, arg2=b.const('f64', LOCAL))
@@ -878,6 +993,8 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fcv = fb.reg(cx.t('f64'))
     fb.op('CallN', dst=fcv, fun=helpers['forecast'], args=[fac, se, b.const('f64', SENGAGE_FC_T), t_true, narr])
     _fc_sides(fb, b, cx, fac, m, h, 'o')
+    if helpers.get('nvil_threat') is not None:
+        _tighten_neutral_h(fb, b, cx, helpers['nvil_threat'], fac, se, s, h)
     fb.op('Call3', dst=q, fun=neutral, arg0=fac, arg1=se, arg2=local)
     fb.op('Add', dst=h, a=h, b=q)
     fb.op('Mov', dst=tf, src=b.const('f64', 1))  # terrain is in the forecast's side

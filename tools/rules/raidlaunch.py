@@ -788,7 +788,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Mov', dst=dall, src=dy)
     fb.label('yall')
     # in a fight: micro holds it (a new order stalls in Regroup and, being a mission, keeps it chasing)
-    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, 'yfail', 'ysup', 'yhold')  # the press pick runs the same test
+    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, 'yfail', 'ysup', 'yhold', long_occ=vlib)  # short raid vs 6-day Liberate supply
     fb.op('JFalse', cond=rec, offset='yrecok')
     fb.op('JSGt', a=dy, b=ly, offset='yfail')  # recovering: the village must be nearer than our land
     fb.label('yrecok')
@@ -1051,7 +1051,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JSGt', a=b.field(arr, 'length'), b=zi, offset='gfly')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', y), offset='g')
     fb.label('gfly')
-    _launch_ready(fb, b, cx, helpers, y, best, best_sd, orders, raidable, 'g')
+    _launch_ready(fb, b, cx, helpers, y, best, best_sd, orders, raidable, 'g', long_occ=best_lib)
     fb.op('JFalse', cond=rec, offset='grecok')
     fb.op('Mov', dst=ye, src=y)
     fb.op('Call2', dst=q, fun=land, arg0=fac, arg1=ye)

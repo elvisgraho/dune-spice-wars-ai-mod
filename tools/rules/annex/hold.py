@@ -20,6 +20,9 @@ from rules.common import _annex_cost, _global_map, _map_val, _ratio, _uid
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 
+DEN_NONFOOT_AU_CAP = 180.0  # Authority cap for non-foothold denial_hold: never freeze neutral Annexes at 180+ Au for a non-foothold leader village
+DEN_NONFOOT_MAX_D = 5.0     # days (150 s): max save wait for a non-foothold leader village under denial_hold (active bkcamp FOOT_ANNEX keeps full DEN_SAVE_FRAC)
+
 
 def authority_eta(fb, b, cx, fac, cost):
     """f64 register: game s until the Authority stock covers `cost` (f64 register) at the faction's net production: 0 when it
@@ -34,6 +37,7 @@ def authority_eta(fb, b, cx, fac, cost):
     fb.op('Mov', dst=eta, src=b.const('f64', 1 << 30))
     fb.op('JSLte', a=prod, b=zero, offset=done)
     fb.op('SDiv', dst=eta, a=miss, b=prod)
+    fb.op('Mul', dst=eta, a=eta, b=b.const('f64', bks.DAY))  # getCachedResNetProd is per game day (DAY = 30 s)
     fb.label(done)
     return eta
 
@@ -93,11 +97,53 @@ def focus_yields(fb, b, cx, fac, best, yes):
     return eta
 
 
+def _has_affordable_neutral_spice(fb, b, cx, fac, au, zi, zero, yes):
+    """Jump to `yes` when `fac` is non-SPICE_ANY, owns < 2 Spice villages (`nsp < 2`), and the candidate list (arg reg 0)
+    contains a neutral Spice village affordable at current Authority stock `au`."""
+    no = _uid('dnsp')
+    kd = b.field(fac, 'kind')
+    fb.op('JNull', reg=kd, offset=no + 'k')
+    for nm in SPICE_ANY:
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(nm))), b=zi, offset=no)
+    fb.label(no + 'k')
+    nsp = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=nsp, src=b.const('i32', 1))
+    nsd = fb.get(fac, 'cacheData', 'numSpiceVillages')
+    fb.op('JNull', reg=nsd, offset=no + 'n')
+    fb.op('SafeCast', dst=nsp, src=nsd)
+    fb.label(no + 'n')
+    fb.op('JSGte', a=nsp, b=b.const('i32', 2), offset=no)
+    fb.op('JNull', reg=0, offset=no)
+    cn = b.field(0, 'length')
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=zi)
+    se = fb.reg(cx.t('ent.Entity'))
+    head = no + 'l'
+    b.loop_head(head)
+    fb.op('JSGte', a=i, b=cn, offset=no)
+    st = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, i), 'ent.Structure')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=st, offset=head)
+    fb.op('Mov', dst=se, src=st)
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', se), offset=head)
+    z = b.call('ent.Entity.get_zone', se)
+    fb.op('JNull', reg=z, offset=head)
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', z), offset=head)
+    c = _annex_cost(fb, b, cx, st, fac)
+    fb.op('JSLte', a=c, b=zero, offset=head)
+    fb.op('JSLte', a=c, b=au, offset=yes)
+    fb.op('JAlways', offset=head)
+    fb.label(no)
+
+
 def denial_hold(fb, b, cx, fac, best, miss, zi, zero, stand):
     """Jump to `stand` when the denial hold keeps `best` (bkstate `denial_need`: our foothold capture is bound by Authority
     and the base is out of our reach): `best` is the leader's own village, unaffordable by under DEN_HOLD_GAP of its cost,
     and the missing Authority comes in within DEN_SAVE_FRAC of the days to the leader's finish at our production (no swap
     to a cheaper neutral: its capture takes 600 Hegemony off the leader and puts it on us; the swap spent it elsewhere).
+    Never freezes an affordable neutral Spice village while a non-SPICE_ANY faction owns < 2 Spice villages. When `best` is
+    not our active bkcamp foothold (`FOOT_ANNEX`), also caps the Authority stock hold at DEN_NONFOOT_AU_CAP and save wait at
+    DEN_NONFOOT_MAX_D days so non-foothold holds do not starve the economy at 200+ Authority.
     Falls through otherwise. Uses the caller's existing zero registers `zi` (i32 0) and `zero` (f64 0)."""
     dnl = _uid('dnh')
     fb.op('JNull', reg=miss, offset=dnl)
@@ -105,6 +151,19 @@ def denial_hold(fb, b, cx, fac, best, miss, zi, zero, stand):
     bks.denial_need(fb, b, cx, fac, dnl)
     dnb = _bk_target(fb, b, cx, fac, dnl)
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', best), b=dnb, offset=dnl)
+    dnau = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dnau, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    _has_affordable_neutral_spice(fb, b, cx, fac, dnau, zi, zero, dnl)
+    dnfoot = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=dnfoot, value=False)
+    dnfan = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
+    fb.op('JNull', reg=dnfan, offset=dnl + 'nf')
+    fb.op('JNotEq', a=fb.dyn(best), b=dnfan, offset=dnl + 'nf')
+    fb.op('Bool', dst=dnfoot, value=True)
+    fb.label(dnl + 'nf')
+    fb.op('JTrue', cond=dnfoot, offset=dnl + 'ac')
+    fb.op('JSGte', a=dnau, b=b.const('f64', DEN_NONFOOT_AU_CAP), offset=dnl)
+    fb.label(dnl + 'ac')
     dnq, dnc, dnp, dnd = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('DynGet', dst=dnq, obj=b.call('hl.types.ArrayObj.getDyn', miss, zi), field=cx.s('qty'))
     fb.op('Mul', dst=dnc, a=_annex_cost(fb, b, cx, b.cast(fb.dyn(best), 'ent.Structure'), fac), b=_ratio(fb, b, DEN_HOLD_GAP))
@@ -116,5 +175,9 @@ def denial_hold(fb, b, cx, fac, best, miss, zi, zero, stand):
     fb.label(dnl + 'e')
     fb.op('SDiv', dst=dnq, a=dnq, b=dnp)
     fb.op('Mul', dst=dnd, a=dnd, b=b.const('f64', DEN_SAVE_FRAC))
+    fb.op('JTrue', cond=dnfoot, offset=dnl + 'dc')
+    fb.op('JSLte', a=dnd, b=b.const('f64', DEN_NONFOOT_MAX_D), offset=dnl + 'dc')
+    fb.op('Mov', dst=dnd, src=b.const('f64', DEN_NONFOOT_MAX_D))
+    fb.label(dnl + 'dc')
     fb.op('JSLte', a=dnq, b=dnd, offset=stand)
     fb.label(dnl)

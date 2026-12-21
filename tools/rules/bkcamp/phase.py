@@ -59,6 +59,7 @@ BC_KS_WAIT_L1 = 90      # s: solo kitwait cap while ILandsraad == 1 w/ >= 2 agen
 BC_KS_WAIT_INT = 250    # Intel floor for extended / solo L1-L2 kitwait
 BC_KS_UNSTART_EL = 240  # s: max Phase-1 elapsed time before unstarted kitwait stops blocking 1 -> 2
 BC_KS_UNSTART_L2 = 300  # s: Phase-1 elapsed cap when extended kitwait (BC_KS_WAIT_L2) is active
+BC_KS_WAIT_L2_NEAR, BC_KS_UNSTART_L2_NEAR, BC_KS_NEAR_INT, BC_KS_NEAR_SOL = 260, 380, 350, 500  # solo L2 near-buy kitwait cap / elapsed / Intel / Solari
 BC_KS_WAIT_LATE = 20    # s: grace window past elapsed cap so buying.py sees KIT_WANT on late arrival
 BC_KS_NOPREP = 120      # s: coalition wait cap when no member can pay Defense Breaches inside lim
 BC_REL_K = 1.2       # kitwait release: muster holds this x go bar (BC_KILL x Da), split by Pm share
@@ -509,6 +510,7 @@ def _emit_phase(c):
     fb.op('Mov', dst=kkill, src=b.const('f64', float(BC_KILL_SOLO_URG)))
     fb.label('solo_d')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcsol'), fac_db, fb.dyn(solo))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcurg'), fac_db, fb.dyn(urg))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcsmc'), fac_db, fb.dyn(mc))
     # damaged base needs fewer armies: damage ~ N^2, so entry/go/exit bars all scale with sqrt(lifeRatio) (permanent damage)
     bsc = fb.reg(cx.t('f64'))
@@ -998,7 +1000,7 @@ def _emit_phase(c):
     fb.label('kg_ks2')
     fb.op('Mov', dst=kit_st, src=i2_r)
     fb.label('kg_ksd')
-    # lim = min(ws_el + wmx, max(uel, ws_el + BC_KS_WAIT_LATE)); wmx=180 / uel=300 when kit_st==2 or 0 <= keta <= 180, else 120 / 240.
+    # lim = min(ws_el + wmx, max(uel, ws_el + BC_KS_WAIT_LATE)); wmx=180 / uel=300 for L2 (260/380 when solo L2 & Intel>=350 & Solari>=500), else 120/240.
     fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_WAIT_MAX).value)
     fb.op('ToSFloat', dst=thr, src=ki)
     fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_UNSTART_EL).value)
@@ -1009,10 +1011,14 @@ def _emit_phase(c):
     fb.op('ToSFloat', dst=lim, src=ki)
     fb.op('JSGt', a=keta, b=lim, offset='kg_wl')
     fb.label('kg_l2c')
-    fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_WAIT_L2).value)
-    fb.op('ToSFloat', dst=thr, src=ki)
-    fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_UNSTART_L2).value)
-    fb.op('ToSFloat', dst=q, src=ki)
+    fb.op('Mov', dst=thr, src=b.const('f64', float(BC_KS_WAIT_L2)))
+    fb.op('Mov', dst=q, src=b.const('f64', float(BC_KS_UNSTART_L2)))
+    fb.op('JFalse', cond=solo, offset='kg_wl')
+    fb.op('JNotEq', a=kit_st, b=i2_r, offset='kg_wl')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)), b=b.const('f64', float(BC_KS_NEAR_INT)), offset='kg_wl')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)), b=b.const('f64', float(BC_KS_NEAR_SOL)), offset='kg_wl')
+    fb.op('Mov', dst=thr, src=b.const('f64', float(BC_KS_WAIT_L2_NEAR)))
+    fb.op('Mov', dst=q, src=b.const('f64', float(BC_KS_UNSTART_L2_NEAR)))
     fb.label('kg_wl')
     fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_WAIT_LATE).value)
     fb.op('ToSFloat', dst=lim, src=ki)

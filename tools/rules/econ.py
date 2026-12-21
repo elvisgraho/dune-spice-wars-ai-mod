@@ -34,10 +34,10 @@ PC_STOCK_CAP = 450  # Plascrete stock at or above which new PlascreteFactory get
 PC_EXCESS_PEN = 60  # score penalty on excess PlascreteFactory (prevents -20 Sol/day bleed)
 MON_CAP = 3         # hard cap on MonitoringStation count per faction (prevents zero-upkeep slot spam)
 MON_SLOT_PEN = 25   # score penalty on MonitoringStation in a village's last slot when fuel/intel are short
-FC_LOW = 15         # net FuelCell below which dfuel & Solari >= FC_LOW_SOL gets FC_LOW_BONUS on FuelCellFactory
-FC_LOW_SOL = 300    # minimum Solari stock for strong FuelCellFactory / DataCenter bonus
-FC_LOW_BONUS = 90   # strong FuelCellFactory bonus when dfuel & fc_free < FC_LOW & Solari >= FC_LOW_SOL
-FC_NEED = 25        # net FuelCell below which a dfuel faction gets FC_BONUS on FuelCellFactory
+FC_LOW = 20         # net FuelCell below which dfuel gets FC_LOW_BONUS on FuelCellFactory (unlocks 3-4 C_Drones)
+FC_LOW_SOL = 300    # minimum Solari stock for DataCenter bonus
+FC_LOW_BONUS = 90   # strong FuelCellFactory bonus when dfuel & fc_free < FC_LOW (costs 150 Plascrete, 0 Solari)
+FC_NEED = 30        # net FuelCell below which a dfuel faction gets FC_BONUS on FuelCellFactory
 FC_BONUS = 25       # mild FuelCellFactory bonus while dfuel & FC_LOW <= net FuelCell < FC_NEED
 FC_UPK_MIN = 15     # min free FuelCell before dfuel builds 10-FC-upkeep village buildings (10 upkeep + 5 drone reserve)
 DC_MIN_T = 900      # s: game time after which low-Intel DataCenter bonus activates
@@ -64,7 +64,7 @@ WBUSY = ('ConstructionInProgress', 'UpgradeInProgress', 'SameConstructionInProgr
 WPER_VIL = 3        # open = fewer than this many per-wind water buildings there and one can go up without a demolition
 WBEST_T = 5         # s: per-faction cache of the best open wind / main-base neighbour count
 RES_VALUE = {'Solari': (1, 150, 2000), 'Plascrete': (2, 30, 500), 'Manpower': (8, 12, 250), 'Water': (4, 25, 0),
-             'Knowledge': (25, 20, 0), 'Influence': (20, 4, 50), 'Intel': (10, 14, 550), 'FuelCell': (6, 15, 0),
+             'Knowledge': (25, 20, 0), 'Influence': (20, 4, 50), 'Intel': (10, 14, 550), 'FuelCell': (6, 20, 0),
              'CommandPoint': (10, 4, 0)}   # Intel bank 550 keeps DataCenter positive up to MDefenseSabotage (500 Intel)
 RES_GATE = {'FuelCell': 'dfuel'}  # valued only for a faction whose doctrine style fields fuel units (rules/doctrine.py
                                   # map `dfuel`); else 0, and a building making only it keeps vanilla's score
@@ -692,13 +692,11 @@ def build_econ_score(cx, helpers, new_ids, inner):
         fb.op('Add', dst=res, a=res, b=acc)
         if bid == 'WaterExtractor':  # user: always, after the turret / airfield
             fb.op('Add', dst=res, a=res, b=b.const('f64', WX_BONUS))
-        if bid == 'FuelCellFactory':  # dfuel verified above: +90 if fc < 15 & Sol >= 300, else +25 if fc < 25
+        if bid == 'FuelCellFactory':  # dfuel verified above: +90 if fc < FC_LOW (20), else +25 if fc < FC_NEED (30)
             fu_ = _uid('fcf')
             fcn = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL))
             fb.op('JSGte', a=fcn, b=b.const('f64', FC_NEED), offset=fu_ + 'd')
             fb.op('JSGte', a=fcn, b=b.const('f64', FC_LOW), offset=fu_ + 'm')
-            fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_SOLARI)),
-                  b=b.const('f64', FC_LOW_SOL), offset=fu_ + 'm')
             fb.op('Add', dst=res, a=res, b=b.const('f64', FC_LOW_BONUS))
             fb.op('JAlways', offset=fu_ + 'd')
             fb.label(fu_ + 'm')

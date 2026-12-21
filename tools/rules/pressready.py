@@ -89,12 +89,119 @@ def _press_reach(fb, b, cx, fac, ve, prr, fc=False):
     fb.label(u + 'nb')
 
 
-def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None, hold_skip=None):
+def _owned_raidsup(fb, b, cx, helpers, y, cho, tdy, sd, ve, ok, long_occ=None):
+    """Supply budget for an enemy-owned village `ve`, separating short border raids (2-day Pillage / pre-valuation
+    feasibility in `strat.py`) from 6-day occupations (`long_occ` True in `raidlaunch.py` for Liberate):
+    - Engine path check: `helpers['vsupd'](cho, y, ve)` (`rsw = 1` on fail; models real PathGrid cost, worm rides, and
+      `sdrop-trip`'s near/far free-drop lift, while populating `vsq`/`vsk` for `pressdiag.py`).
+    - Outbound walk: `tdy` less worm ride leg at `SUP_U` (0.35/u, already 1.25x raw `SUP_WALK` 0.28/u) rather than
+      double-stacked `RAID_WALK_U` (0.70/u).
+    - Arrival fight reserve (`rsw = 2`): `supply - SUP_U * dto >= RAID_ARRIVE` (50; `SUP_RESERVE` with free Supply Drop).
+    - Free Supply Drop adds `SD_REFILL` (capped at `maxSupply`); no `OCC_REFILL` credited for owned targets (safe even if
+      defenders interrupt before completion); level-1 disrupt one-way waiver preserved.
+    - Return to safe ground (`rsw = 3`):
+      - short raid (`long_occ` None/False): `SUP_U * sd + SUP_RESERVE` (0.35 * (dto + sd) + 16.67; border villages 150-216
+        need 122-168 vs old 227-319, while deep 444-unit targets still need 328 / drop or ride).
+      - long 6-day occupation (`long_occ` True, Liberate): `RAID_WALK_U * sd + 2 * SUP_RESERVE` (keeps arrival clear of
+        `raid.py`'s `starve` abort line `0.70 * sd + 50` while cutting ~55-60 supply off the old double-0.70 budget).
+    Writes `rswhy[y]` (0 ok, 1 path, 2 arrive, 3 return) so `pressdiag.py` classifies any remaining failures cleanly."""
+    u = _uid('ors')
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    rsw = fb.reg(i32)
+    fb.op('Mov', dst=rsw, src=b.const('i32', 0))
+    fb.op('Bool', dst=ok, value=True)
+    ms = b.call('ent.Army.get_maxSupply', y)
+    fb.op('JSLte', a=ms, b=b.const('f64', 0), offset=u + 'end')
+    fb.op('Bool', dst=ok, value=False)
+
+    # 1. Vanilla engine path check (`vsupd`: real PathGrid + worm ride + `sdrop-trip` free-drop lift)
+    fb.op('Mov', dst=rsw, src=b.const('i32', 1))
+    vok = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=vok, fun=helpers['vsupd'], arg0=cho, arg1=y, arg2=ve)
+    fb.op('JFalse', cond=vok, offset=u + 'end')
+
+    # Outbound walk leg less any available worm ride
+    dto = fb.reg(f64)
+    fb.op('Mov', dst=dto, src=tdy)
+    tnow = fb.reg(f64)
+    fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
+    fb.op('JNull', reg=cho, offset=u + 'nr')
+    _ride_leg(fb, b, cx, cho, tnow, dto, s=ve)
+    fb.label(u + 'nr')
+
+    # Free Supply Drop check (non-mech + fresh `sdfree`)
+    sdok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=sdok, value=False)
+    arr_need = fb.reg(f64)
+    fb.op('Mov', dst=arr_need, src=_ratio(fb, b, RAID_ARRIVE))
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', y), offset=u + 'sdn')
+    fb.op('JNull', reg=cho, offset=u + 'sdn')
+    seen = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'), fb.dyn(cho))
+    fb.op('JNull', reg=seen, offset=u + 'sdn')
+    ts = fb.reg(f64)
+    fb.op('SafeCast', dst=ts, src=seen)
+    fb.op('Sub', dst=ts, a=tnow, b=ts)
+    fb.op('JSGt', a=ts, b=b.const('f64', SD_FRESH), offset=u + 'sdn')
+    fb.op('Mov', dst=arr_need, src=_ratio(fb, b, SUP_RESERVE))
+    fb.op('Bool', dst=sdok, value=True)
+    fb.label(u + 'sdn')
+
+    # 2. Arrival fight reserve (outbound priced at SUP_U = 0.35/u)
+    q, arrive = fb.reg(f64), fb.reg(f64)
+    fb.op('Mul', dst=q, a=dto, b=_ratio(fb, b, SUP_U))
+    fb.op('Sub', dst=arrive, a=b.call('ent.Army.get_supply', y), b=q)
+    fb.op('Mov', dst=rsw, src=b.const('i32', 2))
+    fb.op('JSLt', a=arrive, b=arr_need, offset=u + 'end')
+
+    # Supply Drop refill on target (capped at maxSupply; no OCC_REFILL credited for owned targets)
+    fb.op('JFalse', cond=sdok, offset=u + 'sdnr')
+    fb.op('Add', dst=arrive, a=arrive, b=b.const('f64', SD_REFILL))
+    fb.op('JSLte', a=arrive, b=ms, offset=u + 'sdnr')
+    fb.op('Mov', dst=arrive, src=ms)
+    fb.label(u + 'sdnr')
+
+    # Level-1 disrupt strike on the leader's own village keeps its one-way waiver (world.py:785-803)
+    sdo = b.call('ent.Entity.get_owner', ve)
+    fb.op('JNull', reg=sdo, offset=u + 'owno')
+    fb.op('JNull', reg=cho, offset=u + 'owno')
+    owl = _bk_target(fb, b, cx, cho, u + 'owno')
+    fb.op('JNotEq', a=sdo, b=owl, offset=u + 'owno')
+    owv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(cho))
+    fb.op('JNull', reg=owv, offset=u + 'owno')
+    owi = fb.reg(i32)
+    fb.op('SafeCast', dst=owi, src=owv)
+    fb.op('JSGt', a=owi, b=b.const('i32', 1), offset=u + 'owno')
+    fb.op('Mov', dst=rsw, src=b.const('i32', 0))
+    fb.op('Bool', dst=ok, value=True)
+    fb.op('JAlways', offset=u + 'end')
+    fb.label(u + 'owno')
+
+    # 3. Return trip to safe ground
+    ret_u, ret_res, need = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=ret_u, src=_ratio(fb, b, SUP_U))
+    fb.op('Mov', dst=ret_res, src=_ratio(fb, b, SUP_RESERVE))
+    if long_occ is not None:
+        fb.op('JFalse', cond=long_occ, offset=u + 'shrt')
+        fb.op('Mov', dst=ret_u, src=_ratio(fb, b, RAID_WALK_U))
+        fb.op('Mov', dst=ret_res, src=_ratio(fb, b, SUP_RESERVE * 2))
+        fb.label(u + 'shrt')
+    fb.op('Mul', dst=need, a=sd, b=ret_u)
+    fb.op('Add', dst=need, a=need, b=ret_res)
+    fb.op('Mov', dst=rsw, src=b.const('i32', 3))
+    fb.op('JSLt', a=arrive, b=need, offset=u + 'end')
+    fb.op('Mov', dst=rsw, src=b.const('i32', 0))
+    fb.op('Bool', dst=ok, value=True)
+    fb.label(u + 'end')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rswhy'), fb.dyn(y), fb.dyn(rsw))
+
+
+def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None, hold_skip=None, long_occ=None):
     """Jump to `skip` unless army y is one a siege launch on village ve can take: not fighting, raidable (no order of
-    another kind) and within the supply budget of the walk (aimod_raidsup; sd = our land's distance to ve). One test
-    for the press pick, the keep (`_press_force`) and raid's count and selection (rules/raid.py). `sup_skip`: where an army
-    that fails only the supply budget goes (the `bkpress` diagnostic counts those apart), else `skip`; `hold_skip`: likewise for an army
-    the live campaign holds (admitted by its gate and not spare)."""
+    another kind) and within the supply budget of the walk (neutral targets: aimod_raidsup; owned targets: `_owned_raidsup`
+    with `long_occ` separating 2-day Pillage / pre-valuation short raids from 6-day Liberate; sd = our land's distance to
+    ve). One test for the press pick, the keep (`_press_force`) and raid's count and selection (rules/raid.py). `sup_skip`:
+    where an army that fails only the supply budget goes (the `bkpress` diagnostic counts those apart), else `skip`;
+    `hold_skip`: likewise for an army the live campaign holds (admitted by its gate and not spare)."""
     u = _uid('lrd')
     ok = fb.reg(cx.t('bool'))
     # a live campaign past attrition keeps every army its arrival gate admits (the muster counts and claims it): only an army the
@@ -134,11 +241,6 @@ def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_ski
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset=skip)
     fb.op('Call2', dst=ok, fun=raidable, arg0=y, arg1=orders)
     fb.op('JFalse', cond=ok, offset=skip)
-    rdo = fb.reg(cx.t('bool'))  # an owned village: a worm ride may carry the army there (ride.py `npil`)
-    fb.op('Bool', dst=rdo, value=False)
-    fb.op('JNull', reg=b.call('ent.Entity.get_owner', ve), offset=u + 'n')
-    fb.op('Bool', dst=rdo, value=True)
-    fb.label(u + 'n')
     tdy = fb.reg(cx.t('f64'))  # the walk's supply distance: deep desert at its real drain (rules/travel.py)
     fb.op('Call2', dst=tdy, fun=helpers['trip'], arg0=y, arg1=ve)
     # only the leg off our land drains (GENERAL.md; vsup.py prices the engine's check the same way): an army standing inside
@@ -156,12 +258,20 @@ def _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_ski
     fb.op('Mul', dst=tdy, a=tdy, b=lgl)
     fb.op('SDiv', dst=tdy, a=tdy, b=stt)
     fb.label(u + 'nl')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', ve), offset=u + 'own')
+    rdo = fb.reg(cx.t('bool'))  # neutral village: keep aimod_raidsup unchanged (ride=False)
+    fb.op('Bool', dst=rdo, value=False)
     fb.op('CallN', dst=ok, fun=helpers['raidsup'], args=[y, tdy, sd, rdo, ve])
+    fb.op('JAlways', offset=u + 'supd')
+    fb.label(u + 'own')
+    _owned_raidsup(fb, b, cx, helpers, y, cho, tdy, sd, ve, ok, long_occ=long_occ)
+    fb.label(u + 'supd')
     fb.op('JFalse', cond=ok, offset=sup_skip or skip)
 
 
 def _army_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip=None, hold_skip=None):
-    """The press's test for a spare army (pick and keep): the launch's (`_launch_ready`)."""
+    """The press's test for a spare army (pick and keep): short-raid feasibility (`_launch_ready`, `long_occ=None`) so
+    exposed enemy border villages reach `pressmode` and `oppcost` before valuation."""
     _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, skip, sup_skip, hold_skip)
 
 

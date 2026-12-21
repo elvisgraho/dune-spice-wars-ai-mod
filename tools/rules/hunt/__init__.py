@@ -81,7 +81,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
         fb.op('Mov', dst=pf, src=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg))
         fb.label(lbl)
     gap = b.const('f64', HUNT_GAP)
-    zero, zi, one = b.const('f64', 0), b.const('i32', 0), b.const('i32', 1)
+    zero, zi, one, one_f = b.const('f64', 0), b.const('i32', 0), b.const('i32', 1), b.const('f64', 1)
     big = b.const('f64', 1 << 30)
     i, j, k = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     p, h, m, need, sd, sdx, tf = (fb.reg(cx.t('f64')) for _ in range(7))
@@ -147,6 +147,19 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
         fb.op('JSLt', a=ax_, b=b.const('f64', LOCAL * LOCAL), offset=skip)
         fb.label(la)
 
+    def _fac_throttle(name, key, period, skip):
+        """Per-faction throttle keyed by `(fac, key)` so two observers on the same contested village never suppress each other."""
+        mp = _fac_map(fb, b, cx, name, fac)
+        last = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(key))
+        go = _uid('fthr')
+        fb.op('JNull', reg=last, offset=go)
+        lf = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=lf, src=last)
+        fb.op('Sub', dst=lf, a=t, b=lf)
+        fb.op('JSLt', a=lf, b=b.const('f64', period), offset=skip)
+        fb.label(go)
+        b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(key), fb.dyn(t))
+
     _emit_running(
         _trip=_trip, abort=abort, b=b, besieger=besieger, big=big, close=close, cnt=cnt,
         conmap=conmap, contact=contact, contest_r=contest_r, core=core, cover_at=cover_at, cx=cx,
@@ -158,7 +171,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
         no_orders=no_orders, objmap=objmap, ok=ok, one=one, orders=orders, ourdd=ourdd, p=p,
         pd_map=pd_map, pf=pf, pp=pp, pp_map=pp_map, prog=prog, pt_map=pt_map, pw=pw, q=q, rdf=rdf,
         rpf=rpf, rtf=rtf, sd=sd, sdx=sdx, short=short, sieged=sieged, state=state,
-        sup_enter=sup_enter, supok=supok, t=t, tc=tc, terrain=terrain, tf=tf, threat_at=threat_at,
+        sup_enter=one_f, supok=supok, t=t, tc=tc, terrain=terrain, tf=tf, threat_at=threat_at,
         tm=tm, tripd=tripd, tv=tv, ve=ve, villages=villages, vis=vis, vlen=vlen, void=void,
         war=war, zero=zero, zi=zi,
     )
@@ -219,7 +232,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('gc_done')
     dmin, w, sc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     dmina = fb.reg(cx.t('ent.Entity'))  # the nearest free army (aimod_eta in the arrival test)
-    one_f, contest_w, dist0 = b.const('f64', 1), b.const('f64', CONTEST_W), b.const('f64', DIST0)
+    contest_w, dist0 = b.const('f64', CONTEST_W), b.const('f64', DIST0)
     neg1 = b.const('f64', -1)
     sup_k = fb.reg(cx.t('f64'))  # per-candidate supply budget multiplier (1.0 contests, SUP_ENTER chases/raiders)
     fb.op('Mov', dst=sup_k, src=sup_enter)
@@ -492,7 +505,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JNotEq', a=mode, b=one, offset='lt_diag_d')
     lq, lrem, _ = _late(fb, b, cx, v, dmin, t, 'lt_late', 'lt_ok', fac=fac, eta=(eta_fn, dmina))
     fb.label('lt_late')
-    _throttle(fb, b, cx, 'hlate', anc, 30, 'next')
+    _fac_throttle('hlate', anc, 30, 'next')
     fb.op('Mov', dst=need, src=zero)
     fb.op('Mov', dst=q, src=zero)
     fb.op('Mov', dst=c_eta, src=lq)
@@ -673,7 +686,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JSGte', a=rr, b=gather_r, offset='csf_go')
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', anc), offset='next')
     fb.label('csf_go')
-    _throttle(fb, b, cx, 'cskip', anc, 30, 'next')
+    _fac_throttle('cskip', anc, 30, 'next')
     fb.op('Mov', dst=dmin, src=neg1)
     fb.op('Mov', dst=need, src=zero)
     fb.op('Mov', dst=q, src=zero)
@@ -709,7 +722,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JSGte', a=rr, b=gather_r, offset='cscm_go')
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', anc), offset='next')
     fb.label('cscm_go')
-    _throttle(fb, b, cx, 'cskip', anc, 30, 'next')
+    _fac_throttle('cskip', anc, 30, 'next')
     fb.op('Mov', dst=c_cm, src=c_elg)
 
     fb.label('cs_log')
@@ -740,7 +753,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('fgdn')
     fb.op('JSLte', a=h, b=zero, offset='vcand')
     fb.op('Mov', dst=anc, src=ent_r)
-    _throttle(fb, b, cx, 'cfog', anc, 30, 'vcand')
+    _fac_throttle('cfog', anc, 30, 'vcand')
     fb.op('Mov', dst=m, src=zero)
     fb.op('Mov', dst=need, src=zero)
     fb.op('Mov', dst=q, src=zero)
