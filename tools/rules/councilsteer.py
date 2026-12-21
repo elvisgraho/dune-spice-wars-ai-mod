@@ -15,7 +15,8 @@ council.py (docs/AI-POLICY.md "Council steering"):
   to it when no faction that can still commit may answer (`topup`). Both read a faction that has placed a ballot but not
   committed by that ballot (`_pending`), since `build_council_commit` keeps every AI ballot open until the end of the phase."""
 from rules.common import *  # noqa: F401,F403
-from rules.ballotviews import _faction_list, _null_arg, _open_votes, _pick_choice, _same_choice
+from rules import bkstate as bks
+from rules.ballotviews import _choice_text, _faction_list, _null_arg, _open_votes, _pick_choice, _same_choice
 from rules.councilgate import emit_seat_unbeatable
 from rules.councilpledge import emit_pledge_cap_clamp, emit_pledge_skip
 
@@ -26,6 +27,10 @@ CN_SI_MIN_SHARES = 30       # CHOAM shares at or above which SaleIncentive's -20
 CN_SI_FINE_PER_SHARE = 20   # data trait Res_SaleIncentive (TRes_OnCouncilOpening_PerTRes2_Flat): -20 Solari per CHOAMShare
 CN_SI_SOL_RATIO = 0.6       # fine >= sol * 0.6 triggers bankruptcy protection
 CN_SI_SOL_FLOOR = 400       # ... or sol - fine < 400
+# CDB-derived (`resolution` + `trait` sheets, `data.effective.cdb`): bonus resolutions granting Main Base health regen
+# (`Entity_HealthRegenPerDay_Flat`) or armor (`Entity_Armor_Flat`). Only `SpacingGuildRessources` matches
+# (`Res_SpacingGuildRessources` -> `MainBase_GainTTrait: Res_SpacingGuildRessources_MainBase`: +10 armor, +5% HP/day for 600s).
+CN_BASE_REGEN_RES = ('SpacingGuildRessources',)
 
 
 def emit_watch(fb, b, cx, x, lm, facs, nf, rsv, tag, rival=None):
@@ -716,6 +721,204 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     fb.op('JAlways', offset=lp)
 
 
+def _emit_defend_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr, facs, nf,
+                        r, def_ch, prev_ch, prev_mine, mine_def, opp_votes, def_votes,
+                        done_lbl, act_ok, act_skip, fl_shed, r_log, ch_log,
+                        spare_si=False, best_other_def=None):
+    """Shared ballot-defense engine for `emit_sale_incentive_guard` and `emit_base_regen_guard`.
+    Defends `def_ch` on resolution `r` against `opp_votes + _answer(def_ch)` (+ `CN_TIE_VOTES` for `want_safe`, falling back
+    to `want_min` without the tie cushion). Sheds non-objective, non-pledged ballots (`r2 != r`, `r2 != tr`, non-charters first;
+    sparing `SaleIncentive` when `spare_si`) if needed for vote room or `inf_reserve` / pledge cap, rolling back to
+    `(prev_ch, prev_mine)` if unaffordable. Always exits via `done_lbl`."""
+    from rules.councilobj import inf_reserve
+    f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
+    crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    ans, start, fd = (fb.reg(i32) for _ in range(3))
+    _turn_of(fb, b, cx, lm, facs, nf, fac, start, fd)
+    _answer(fb, b, cx, lm, facs, nf, fac, r, def_ch, ans, start, fd)
+    opp_min, opp_safe, base, need_s, need_m, want_s, want_m, want, free, avail, now = (fb.reg(i32) for _ in range(11))
+    fb.op('Add', dst=opp_min, a=opp_votes, b=ans)
+    fb.op('Add', dst=opp_safe, a=opp_min, b=b.const('i32', CN_TIE_VOTES))
+    fb.op('JSGt', a=def_votes, b=opp_safe, offset=done_lbl)
+    if best_other_def is not None:
+        fb.op('JSGt', a=best_other_def, b=opp_safe, offset=done_lbl)
+    fb.op('Sub', dst=base, a=def_votes, b=mine_def)
+    fb.op('Sub', dst=need_s, a=opp_safe, b=base)
+    fb.op('Incr', dst=need_s)
+    fb.op('JSLte', a=need_s, b=zi, offset=done_lbl)
+    q, q2, pb, lim_inf, stock, rsv, over, othf = (fb.reg(f64) for _ in range(8))
+    fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, fac))
+
+    def _step_up(need_r, dst_r):
+        fb.op('ToSFloat', dst=q, src=need_r)
+        fb.op('Add', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP - 1))
+        fb.op('SDiv', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP))
+        fb.op('Mul', dst=dst_r, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))
+        gf = _uid('sgfr')
+        fb.op('JSGte', a=dst_r, b=free, offset=gf)
+        fb.op('Mov', dst=dst_r, src=free)
+        fb.label(gf)
+
+    _step_up(need_s, want_s)
+    fb.op('JSLte', a=want_s, b=mine_def, offset=done_lbl)
+    fb.op('Sub', dst=need_m, a=opp_min, b=base)
+    fb.op('Incr', dst=need_m)
+    fb.op('Mov', dst=want_m, src=zi)
+    wm_dn = _uid('sgwm')
+    fb.op('JSLte', a=need_m, b=zi, offset=wm_dn)
+    _step_up(need_m, want_m)
+    fb.label(wm_dn)
+    nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
+    nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
+    fb.op('Add', dst=avail, a=prev_mine, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3))
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
+    inf_reserve(fb, b, cx, fac, rsv)
+    fb.op('ToSFloat', dst=pb, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    fb.op('Sub', dst=q2, a=stock, b=rsv)
+    fb.op('Mov', dst=lim_inf, src=q2)
+    lpb = _uid('sglp')
+    fb.op('JSGte', a=lim_inf, b=pb, offset=lpb)
+    fb.op('Mov', dst=lim_inf, src=pb)
+    fb.label(lpb)
+    emit_pledge_cap_clamp(fb, b, cx, fac, lm, lim_inf)
+    oth, max_av, sh_goal, k, m2 = (fb.reg(i32) for _ in range(5))
+    r2, c2 = fb.reg(crt), fb.reg(ect)
+    skip_why = fb.reg(string)
+    fb.op('Mov', dst=skip_why, src=fb.string('-'))
+
+    def _skip_shed(r2_reg, lbl):
+        fb.op('JNull', reg=r2_reg, offset=lbl)
+        fb.op('JEq', a=r2_reg, b=r, offset=lbl)
+        if tr is not None:
+            fb.op('JEq', a=r2_reg, b=tr, offset=lbl)
+        if spare_si:
+            fb.op('JEq', a=b.call('String.__compare', b.cast(fb.get(r2_reg, 'kind'), 'String'),
+                                  fb.dyn(fb.string('SaleIncentive'))), b=zi, offset=lbl)
+        emit_pledge_skip(fb, b, cx, fac, lm, r2_reg, lbl)
+
+    def _sum_sheddable(dst_oth):
+        slp, sdn = _uid('sgol'), _uid('sgod')
+        fb.op('Mov', dst=dst_oth, src=zi)
+        fb.op('Mov', dst=k, src=zi)
+        b.loop_head(slp)
+        fb.op('JSGte', a=k, b=np_, offset=sdn)
+        fb.op('Mov', dst=r2, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, k), 'logic.state.CouncilResolution'))
+        fb.op('Incr', dst=k)
+        _skip_shed(r2, slp)
+        fb.op('Mov', dst=m2, src=b.call(CR + 'getPlayerVotes', r2, fac))
+        fb.op('JSLte', a=m2, b=zi, offset=slp)
+        fb.op('Add', dst=dst_oth, a=dst_oth, b=m2)
+        fb.op('JAlways', offset=slp)
+        fb.label(sdn)
+
+    def _shed_non_obj(stop_check):
+        sdn = _uid('sgsd')
+        for p in (0, 1):
+            slp, spe = _uid('sgsl'), _uid('sgsp')
+            fb.op('Mov', dst=k, src=zi)
+            b.loop_head(slp)
+            stop_check(sdn)
+            fb.op('JSGte', a=k, b=np_, offset=spe)
+            fb.op('Mov', dst=r2, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, k), 'logic.state.CouncilResolution'))
+            fb.op('Incr', dst=k)
+            _skip_shed(r2, slp)
+            if p == 0:
+                fb.op('JTrue', cond=b.call('$HResolutions.isCharter', b.cast(fb.get(r2, 'kind'), 'String')), offset=slp)
+            fb.op('Mov', dst=m2, src=b.call(CR + 'getPlayerVotes', r2, fac))
+            fb.op('JSLte', a=m2, b=zi, offset=slp)
+            _first_choice(fb, b, r2, fac, zi, c2, slp)
+            b.call('logic.ai.Politics.setVotes', 0, r2, c2, zi)
+            _log_ev(fb, b, cx, helpers, 'cnact',
+                    [('f', fb.get(fac, 'kind')), ('act', 'zero'), ('r', b.cast(fb.get(r2, 'kind'), 'String')),
+                     ('n', m2), ('inf', stock), ('obj', obj), ('fl', fl_shed), ('res', one)])
+            fb.op('JAlways', offset=slp)
+            fb.label(spe)
+        fb.label(sdn)
+
+    def _stop_room(stop_lbl):
+        fb.op('Add', dst=avail, a=prev_mine, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3))
+        fb.op('JSGte', a=avail, b=sh_goal, offset=stop_lbl)
+
+    def _stop_inf(stop_lbl):
+        fb.op('ToSFloat', dst=q, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+        fb.op('JSLte', a=q, b=lim_inf, offset=stop_lbl)
+
+    pick_w, sh_go, try_set, ok_set, log_skip = (_uid(s) for s in ('sgpw', 'sgsg', 'sgts', 'sgok', 'sgsk'))
+    # Reclaim non-objective ballots when `want_safe > avail` and shedding can reach `want_safe` (or `want_min` if `avail < want_min`)
+    fb.op('JSLte', a=want_s, b=avail, offset=pick_w)
+    _sum_sheddable(oth)
+    fb.op('JSLte', a=oth, b=zi, offset=pick_w)
+    fb.op('Add', dst=max_av, a=avail, b=oth)
+    fb.op('Mov', dst=sh_goal, src=want_s)
+    fb.op('JSGte', a=max_av, b=want_s, offset=sh_go)
+    fb.op('JSGte', a=avail, b=want_m, offset=pick_w)  # already cover want_min and shedding cannot reach want_safe
+    fb.op('JSLt', a=max_av, b=want_m, offset=pick_w)  # genuinely hopeless even after shedding: spare other ballots
+    fb.op('Mov', dst=sh_goal, src=want_m)
+    fb.label(sh_go)
+    _shed_non_obj(_stop_room)
+    fb.label(pick_w)
+    fb.op('Mov', dst=want, src=want_s)
+    fb.op('JSLte', a=want_s, b=avail, offset=try_set)
+    # Fall back to want_min (without +CN_TIE_VOTES) when want_safe still exceeds avail
+    fb.op('JSLte', a=want_m, b=mine_def, offset=done_lbl)  # already beating opp_min without extra votes
+    fb.op('Mov', dst=want, src=want_m)
+    fb.op('JSLte', a=want_m, b=avail, offset=try_set)
+    fb.op('Mov', dst=skip_why, src=fb.string('room'))
+    fb.op('JAlways', offset=log_skip)
+    # Attempt placement (at most 2 passes: want_safe, then want_min fallback if clipped by engine or Influence cap)
+    b.loop_head(try_set)
+    b.call('logic.ai.Politics.setVotes', 0, r, def_ch, want)
+    fb.op('Mov', dst=now, src=b.call(CR + 'getPlayerVotes', r, fac))
+    set_ok, eng_fail = _uid('sgso'), _uid('sgef')
+    fb.op('JSGte', a=now, b=want, offset=set_ok)
+    fb.op('JSLte', a=want, b=want_m, offset=eng_fail)
+    fb.op('JSLte', a=want_m, b=mine_def, offset=done_lbl)
+    fb.op('JSGt', a=want_m, b=avail, offset=eng_fail)
+    fb.op('Mov', dst=want, src=want_m)
+    fb.op('JAlways', offset=try_set)
+    fb.label(eng_fail)
+    fb.op('Mov', dst=skip_why, src=fb.string('engine'))
+    fb.op('JAlways', offset=log_skip)
+    fb.label(set_ok)
+    fb.op('ToSFloat', dst=q, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    fb.op('JSLte', a=q, b=lim_inf, offset=ok_set)
+    inf_sh, wm_rb, inf_fail = _uid('sgis'), _uid('sgrb'), _uid('sgif')
+    fb.op('JSLte', a=want, b=want_m, offset=inf_sh)
+    fb.op('JSLte', a=want_m, b=mine_def, offset=wm_rb)
+    fb.op('Mov', dst=want, src=want_m)
+    fb.op('JAlways', offset=try_set)
+    fb.label(wm_rb)
+    b.call('logic.ai.Politics.setVotes', 0, r, prev_ch, prev_mine)
+    fb.op('JAlways', offset=done_lbl)
+    # Already at want_min and over lim_inf: shed remaining non-objective ballots if they can close the Influence gap
+    fb.label(inf_sh)
+    _sum_sheddable(oth)
+    fb.op('JSLte', a=oth, b=zi, offset=inf_fail)
+    fb.op('Sub', dst=over, a=q, b=lim_inf)
+    fb.op('ToSFloat', dst=othf, src=oth)
+    fb.op('JSGt', a=over, b=othf, offset=inf_fail)
+    _shed_non_obj(_stop_inf)
+    fb.op('JSLte', a=q, b=lim_inf, offset=ok_set)
+    fb.label(inf_fail)
+    b.call('logic.ai.Politics.setVotes', 0, r, prev_ch, prev_mine)
+    fb.op('Mov', dst=skip_why, src=fb.string('inf'))
+    fb.op('JAlways', offset=log_skip)
+    fb.label(ok_set)
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(fac, 'kind')), ('act', act_ok), ('r', r_log), ('n', mine_def), ('want', want),
+             ('cap', opp_votes), ('ld', opp_safe), ('sd', base), ('lv', avail), ('inf', stock),
+             ('inf2', b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp)), ('obj', obj), ('ch', ch_log), ('res', one)])
+    fb.op('JAlways', offset=done_lbl)
+    fb.label(log_skip)
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(fac, 'kind')), ('act', act_skip), ('r', r_log), ('n', mine_def), ('want', want),
+             ('cap', opp_votes), ('ld', opp_min), ('sd', base), ('lv', avail), ('lim', b.to_int(lim_inf)),
+             ('inf', stock), ('inf2', b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp)),
+             ('fl', skip_why), ('obj', obj), ('ch', ch_log), ('res', zi)])
+    fb.op('JAlways', offset=done_lbl)
+
+
 def emit_sale_incentive_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None):
     """Self-harm & bankruptcy guard for `SaleIncentive` (data trait `Res_SaleIncentive`: `TRes_OnCouncilOpening_PerTRes2_Flat`
     = -20 Solari per CHOAMShare at next council opening; Match #7 c6 g3601 passed `yes` 282-153 after `lost` dropped Corrino's
@@ -730,8 +933,7 @@ def emit_sale_incentive_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr
        non-charters first) if that can reach `want_safe` (or `want_min` when `avail < want_min`). Place `want_safe`, falling
        back to `want_min` (and shedding remaining non-objective ballots for Influence cap if needed) before surrendering.
        Row `cnact` act `noharm` on placement, `zero` (`fl=noharm`) on shed, `noharm_skip` when genuinely unaffordable."""
-    from rules.councilobj import inf_reserve
-    f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
+    f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     end = _uid('sge')
     g = fb.try_()
@@ -788,185 +990,146 @@ def emit_sale_incentive_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr
     fb.label(chkno)
     # Part 2: actively defend `no` when `yes` threatens to pass (shedding non-objective ballots and dropping CN_TIE_VOTES before surrendering)
     facs, nf = _faction_list(fb, b, st, end)
-    yv, nv, ans, start, fd = (fb.reg(i32) for _ in range(5))
+    yv, nv = fb.reg(i32), fb.reg(i32)
     _open_votes(fb, b, cx, r, facs, nf, ych, yv)
     _open_votes(fb, b, cx, r, facs, nf, nch, nv)
-    _turn_of(fb, b, cx, lm, facs, nf, fac, start, fd)
-    _answer(fb, b, cx, lm, facs, nf, fac, r, nch, ans, start, fd)
-    opp_min, opp_safe, base, need_s, need_m, want_s, want_m, want, free, avail, now = (fb.reg(i32) for _ in range(11))
-    fb.op('Add', dst=opp_min, a=yv, b=ans)
-    fb.op('Add', dst=opp_safe, a=opp_min, b=b.const('i32', CN_TIE_VOTES))
-    fb.op('JSGt', a=nv, b=opp_safe, offset=end)
-    fb.op('Sub', dst=base, a=nv, b=mine_no)
-    fb.op('Sub', dst=need_s, a=opp_safe, b=base)
-    fb.op('Incr', dst=need_s)
-    fb.op('JSLte', a=need_s, b=zi, offset=end)
-    q, q2, pb, lim_inf, stock, rsv, over, othf = (fb.reg(f64) for _ in range(8))
-    fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, fac))
+    _emit_defend_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr, facs, nf,
+                        r, nch, nch, mine_no, mine_no, yv, nv,
+                        end, 'noharm', 'noharm_skip', 'noharm', 'SaleIncentive', 'no')
+    fb.label(end)
+    fb.end_try(g)
 
-    def _step_up(need_r, dst_r):
-        fb.op('ToSFloat', dst=q, src=need_r)
-        fb.op('Add', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP - 1))
-        fb.op('SDiv', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP))
-        fb.op('Mul', dst=dst_r, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))
-        gf = _uid('sgfr')
-        fb.op('JSGte', a=dst_r, b=free, offset=gf)
-        fb.op('Mov', dst=dst_r, src=free)
-        fb.label(gf)
 
-    _step_up(need_s, want_s)
-    fb.op('JSLte', a=want_s, b=mine_no, offset=end)
-    fb.op('Sub', dst=need_m, a=opp_min, b=base)
-    fb.op('Incr', dst=need_m)
-    fb.op('Mov', dst=want_m, src=zi)
-    wm_dn = _uid('sgwm')
-    fb.op('JSLte', a=need_m, b=zi, offset=wm_dn)
-    _step_up(need_m, want_m)
-    fb.label(wm_dn)
-    nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
-    nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
-    fb.op('Add', dst=avail, a=mine_no, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3))
-    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
-    inf_reserve(fb, b, cx, fac, rsv)
-    fb.op('ToSFloat', dst=pb, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
-    fb.op('Sub', dst=q2, a=stock, b=rsv)
-    fb.op('Mov', dst=lim_inf, src=q2)
-    lpb = _uid('sglp')
-    fb.op('JSGte', a=lim_inf, b=pb, offset=lpb)
-    fb.op('Mov', dst=lim_inf, src=pb)
-    fb.label(lpb)
-    emit_pledge_cap_clamp(fb, b, cx, fac, lm, lim_inf)
-    oth, max_av, sh_goal, k, m2 = (fb.reg(i32) for _ in range(5))
-    r2, c2 = fb.reg(crt), fb.reg(ect)
-    skip_why = fb.reg(string)
-    fb.op('Mov', dst=skip_why, src=fb.string('-'))
-
-    def _sum_sheddable(dst_oth):
-        slp, sdn = _uid('sgol'), _uid('sgod')
-        fb.op('Mov', dst=dst_oth, src=zi)
-        fb.op('Mov', dst=k, src=zi)
-        b.loop_head(slp)
-        fb.op('JSGte', a=k, b=np_, offset=sdn)
-        fb.op('Mov', dst=r2, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, k), 'logic.state.CouncilResolution'))
-        fb.op('Incr', dst=k)
-        fb.op('JNull', reg=r2, offset=slp)
-        fb.op('JEq', a=r2, b=r, offset=slp)
-        if tr is not None:
-            fb.op('JEq', a=r2, b=tr, offset=slp)
-        emit_pledge_skip(fb, b, cx, fac, lm, r2, slp)
-        fb.op('Mov', dst=m2, src=b.call(CR + 'getPlayerVotes', r2, fac))
-        fb.op('JSLte', a=m2, b=zi, offset=slp)
-        fb.op('Add', dst=dst_oth, a=dst_oth, b=m2)
-        fb.op('JAlways', offset=slp)
-        fb.label(sdn)
-
-    def _shed_non_obj(stop_check):
-        sdn = _uid('sgsd')
-        for p in (0, 1):
-            slp, spe = _uid('sgsl'), _uid('sgsp')
-            fb.op('Mov', dst=k, src=zi)
-            b.loop_head(slp)
-            stop_check(sdn)
-            fb.op('JSGte', a=k, b=np_, offset=spe)
-            fb.op('Mov', dst=r2, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, k), 'logic.state.CouncilResolution'))
-            fb.op('Incr', dst=k)
-            fb.op('JNull', reg=r2, offset=slp)
-            fb.op('JEq', a=r2, b=r, offset=slp)
-            if tr is not None:
-                fb.op('JEq', a=r2, b=tr, offset=slp)
-            emit_pledge_skip(fb, b, cx, fac, lm, r2, slp)
-            if p == 0:
-                fb.op('JTrue', cond=b.call('$HResolutions.isCharter', b.cast(fb.get(r2, 'kind'), 'String')), offset=slp)
-            fb.op('Mov', dst=m2, src=b.call(CR + 'getPlayerVotes', r2, fac))
-            fb.op('JSLte', a=m2, b=zi, offset=slp)
-            _first_choice(fb, b, r2, fac, zi, c2, slp)
-            b.call('logic.ai.Politics.setVotes', 0, r2, c2, zi)
-            _log_ev(fb, b, cx, helpers, 'cnact',
-                    [('f', fb.get(fac, 'kind')), ('act', 'zero'), ('r', b.cast(fb.get(r2, 'kind'), 'String')),
-                     ('n', m2), ('inf', stock), ('obj', obj), ('fl', 'noharm'), ('res', one)])
-            fb.op('JAlways', offset=slp)
-            fb.label(spe)
-        fb.label(sdn)
-
-    def _stop_room(done_lbl):
-        fb.op('Add', dst=avail, a=mine_no, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3))
-        fb.op('JSGte', a=avail, b=sh_goal, offset=done_lbl)
-
-    def _stop_inf(done_lbl):
-        fb.op('ToSFloat', dst=q, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
-        fb.op('JSLte', a=q, b=lim_inf, offset=done_lbl)
-
-    pick_w, sh_go, try_set, ok_set, log_skip = (_uid(s) for s in ('sgpw', 'sgsg', 'sgts', 'sgok', 'sgsk'))
-    # Reclaim non-objective ballots when `want_safe > avail` and shedding can reach `want_safe` (or `want_min` if `avail < want_min`)
-    fb.op('JSLte', a=want_s, b=avail, offset=pick_w)
-    _sum_sheddable(oth)
-    fb.op('JSLte', a=oth, b=zi, offset=pick_w)
-    fb.op('Add', dst=max_av, a=avail, b=oth)
-    fb.op('Mov', dst=sh_goal, src=want_s)
-    fb.op('JSGte', a=max_av, b=want_s, offset=sh_go)
-    fb.op('JSGte', a=avail, b=want_m, offset=pick_w)  # already cover want_min and shedding cannot reach want_safe
-    fb.op('JSLt', a=max_av, b=want_m, offset=pick_w)  # genuinely hopeless even after shedding: spare other ballots
-    fb.op('Mov', dst=sh_goal, src=want_m)
-    fb.label(sh_go)
-    _shed_non_obj(_stop_room)
-    fb.label(pick_w)
-    fb.op('Mov', dst=want, src=want_s)
-    fb.op('JSLte', a=want_s, b=avail, offset=try_set)
-    # Fall back to want_min (without +CN_TIE_VOTES) when want_safe still exceeds avail
-    fb.op('JSLte', a=want_m, b=mine_no, offset=end)  # already beating yv + ans without extra votes
-    fb.op('Mov', dst=want, src=want_m)
-    fb.op('JSLte', a=want_m, b=avail, offset=try_set)
-    fb.op('Mov', dst=skip_why, src=fb.string('room'))
-    fb.op('JAlways', offset=log_skip)
-    # Attempt placement (at most 2 passes: want_safe, then want_min fallback if clipped by engine or Influence cap)
-    b.loop_head(try_set)
-    b.call('logic.ai.Politics.setVotes', 0, r, nch, want)
-    fb.op('Mov', dst=now, src=b.call(CR + 'getPlayerVotes', r, fac))
-    set_ok, eng_fail = _uid('sgso'), _uid('sgef')
-    fb.op('JSGte', a=now, b=want, offset=set_ok)
-    fb.op('JSLte', a=want, b=want_m, offset=eng_fail)
-    fb.op('JSLte', a=want_m, b=mine_no, offset=end)
-    fb.op('JSGt', a=want_m, b=avail, offset=eng_fail)
-    fb.op('Mov', dst=want, src=want_m)
-    fb.op('JAlways', offset=try_set)
-    fb.label(eng_fail)
-    fb.op('Mov', dst=skip_why, src=fb.string('engine'))
-    fb.op('JAlways', offset=log_skip)
-    fb.label(set_ok)
-    fb.op('ToSFloat', dst=q, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
-    fb.op('JSLte', a=q, b=lim_inf, offset=ok_set)
-    inf_sh, wm_rb, inf_fail = _uid('sgis'), _uid('sgrb'), _uid('sgif')
-    fb.op('JSLte', a=want, b=want_m, offset=inf_sh)
-    fb.op('JSLte', a=want_m, b=mine_no, offset=wm_rb)
-    fb.op('Mov', dst=want, src=want_m)
-    fb.op('JAlways', offset=try_set)
-    fb.label(wm_rb)
-    b.call('logic.ai.Politics.setVotes', 0, r, nch, mine_no)
-    fb.op('JAlways', offset=end)
-    # Already at want_min and over lim_inf: shed remaining non-objective ballots if they can close the Influence gap
-    fb.label(inf_sh)
-    _sum_sheddable(oth)
-    fb.op('JSLte', a=oth, b=zi, offset=inf_fail)
-    fb.op('Sub', dst=over, a=q, b=lim_inf)
-    fb.op('ToSFloat', dst=othf, src=oth)
-    fb.op('JSGt', a=over, b=othf, offset=inf_fail)
-    _shed_non_obj(_stop_inf)
-    fb.op('JSLte', a=q, b=lim_inf, offset=ok_set)
-    fb.label(inf_fail)
-    b.call('logic.ai.Politics.setVotes', 0, r, nch, mine_no)
-    fb.op('Mov', dst=skip_why, src=fb.string('inf'))
-    fb.op('JAlways', offset=log_skip)
-    fb.label(ok_set)
+def emit_base_regen_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None):
+    """Deny `SpacingGuildRessources` (and any CDB-derived Main Base armor/regen resolution in `CN_BASE_REGEN_RES`) to our
+    active level-2 `bkill` target (`bks.V_TGT[fac]`, `bks.PLAN_LEVEL[fac] >= 2`). Match #20 C12 g7202.58 / C16 g9603.86:
+    Smugglers (Corrino's active level-2 bkill target at 81% HP) won `SpacingGuildRessources` uncontested (`17 vs 0`, `8 vs 1`),
+    healing `Tuek` `81% -> 100%` (+7,389 HP) and freezing Corrino's 785k army in `kwindow` for 565s while Corrino held 100
+    unused CouncilVote income (`pl=0`).
+    `SpacingGuildRessources` (`target=Faction`, `eligibilityConds`: `Me_MainBases_TotalHealthRatio <= 0.99`) only lists
+    factions with damaged main bases; when `tgt` is the sole eligible candidate the engine offers `RCSupport(false)` (`no`),
+    and when 2+ factions are eligible it offers other `RCFaction` candidates.
+    1. Unconditionally zero any ballot `fac` placed on `RCFaction(tgt)`.
+    2. Pick our counter-choice in priority order: `RCFaction(fac)` (ourselves, if eligible) -> `RCSupport(false)` (`no`, when
+       `tgt` is sole eligible candidate) -> non-target `RCFaction(other)` with the highest open votes.
+    3. Skip if `tgt` has 0 open votes and already committed, or if any non-target choice already safely beats `tgt`. Otherwise
+       defend our counter-choice via `_emit_defend_ballot` (respecting `inf_reserve`, pledge cap, and sparing `tr` and
+       `SaleIncentive`). Row `cnact` act `bregen` / `bregen_skip`."""
+    i32, string = cx.t('i32'), cx.t('String')
+    crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    end = _uid('bre')
+    g = fb.try_()
+    bks.plan_level_below(fb, b, cx, fac, 2, end)
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=tv, offset=end)
+    tgt = b.cast(tv, 'ent.Faction')
+    fb.op('JEq', a=tgt, b=fac, offset=end)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', tgt), offset=end)
+    facs, nf = _faction_list(fb, b, st, end)
+    fkd = fb.dyn(b.cast(fb.get(fac, 'kind'), 'String'))
+    tkd = fb.dyn(b.cast(fb.get(tgt, 'kind'), 'String'))
+    mb = cx.code.types[ect].definition
+    fi = [c_.name.resolve(cx.code) for c_ in mb.constructs].index('RCFaction')
+    r = fb.reg(crt)
+    kd, chs = fb.reg(string), fb.reg(string)
+    tch, def_ch, mc, prev_ch, best_oth, c = (fb.reg(ect) for _ in range(6))
+    j, k, nc, ix = (fb.reg(i32) for _ in range(4))
+    mine, prev_mine, mine_def, tv_open, dv_open, best_nt, best_ov, cv = (fb.reg(i32) for _ in range(8))
+    fb.op('Mov', dst=j, src=zi)
+    lp = _uid('brl')
+    b.loop_head(lp)
+    fb.op('JSGte', a=j, b=np_, offset=end)
+    fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=r, offset=lp)
+    fb.op('Mov', dst=kd, src=b.cast(fb.get(r, 'kind'), 'String'))
+    hit = _uid('brh')
+    for res_name in CN_BASE_REGEN_RES:
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(res_name))), b=zi, offset=hit)
+    fb.op('JAlways', offset=lp)
+    fb.label(hit)
+    emit_pledge_skip(fb, b, cx, fac, lm, r, lp)
+    fb.op('Null', dst=tch)
+    _pick_choice(fb, b, cx, r, 'self', tkd, tch)
+    fb.op('JNull', reg=tch, offset=lp)  # target is not a candidate on `r`
+    # Part 1: zero any ballot `fac` placed on `RCFaction(tgt)`; record any non-target ballot for rollback / room math
+    fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
+    fb.op('Mov', dst=prev_mine, src=zi)
+    fb.op('Mov', dst=mine_def, src=zi)
+    fb.op('Null', dst=prev_ch)
+    not_tgt, p1_dn = _uid('brnt'), _uid('brp1')
+    fb.op('JSLte', a=mine, b=zi, offset=p1_dn)
+    _first_choice(fb, b, r, fac, zi, mc, p1_dn)
+    _same_choice(fb, b, cx, mc, tch, not_tgt)
+    b.call('logic.ai.Politics.setVotes', 0, r, tch, zi)
     _log_ev(fb, b, cx, helpers, 'cnact',
-            [('f', fb.get(fac, 'kind')), ('act', 'noharm'), ('r', 'SaleIncentive'), ('n', mine_no), ('want', want),
-             ('cap', yv), ('ld', opp_safe), ('sd', base), ('lv', avail), ('inf', stock),
-             ('inf2', b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp)), ('obj', obj), ('ch', 'no'), ('res', one)])
-    fb.op('JAlways', offset=end)
-    fb.label(log_skip)
-    _log_ev(fb, b, cx, helpers, 'cnact',
-            [('f', fb.get(fac, 'kind')), ('act', 'noharm_skip'), ('r', 'SaleIncentive'), ('n', mine_no), ('want', want),
-             ('cap', yv), ('ld', opp_min), ('sd', base), ('lv', avail), ('lim', b.to_int(lim_inf)),
-             ('inf', stock), ('inf2', b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp)),
-             ('fl', skip_why), ('obj', obj), ('ch', 'no'), ('res', zi)])
+            [('f', fb.get(fac, 'kind')), ('act', 'bregen'), ('r', kd), ('n', mine), ('want', zi),
+             ('inf', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))), ('obj', obj),
+             ('ch', fb.get(tgt, 'kind')), ('res', one)])
+    fb.op('JAlways', offset=p1_dn)
+    fb.label(not_tgt)
+    fb.op('Mov', dst=prev_ch, src=mc)
+    fb.op('Mov', dst=prev_mine, src=mine)
+    fb.label(p1_dn)
+    # Part 2: pick counter-choice: self -> no -> best non-target RCFaction; also measure `best_nt` across all non-target choices
+    fb.op('Null', dst=def_ch)
+    _pick_choice(fb, b, cx, r, 'self', fkd, def_ch)
+    has_def = _uid('brhd')
+    fb.op('JNotNull', reg=def_ch, offset=has_def)
+    _pick_choice(fb, b, cx, r, 'no', fkd, def_ch)
+    fb.label(has_def)
+    ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ca, offset=lp)
+    fb.op('Mov', dst=nc, src=b.field(ca, 'length'))
+    fb.op('Mov', dst=best_nt, src=zi)
+    fb.op('Mov', dst=best_ov, src=b.const('i32', -1))
+    fb.op('Null', dst=best_oth)
+    fb.op('Mov', dst=k, src=zi)
+    cl, cd, cdiff = _uid('brcl'), _uid('brcd'), _uid('brcf')
+    b.loop_head(cl)
+    fb.op('JSGte', a=k, b=nc, offset=cd)
+    fb.op('Mov', dst=c, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca, k), 'EResolutionChoice'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=c, offset=cl)
+    _same_choice(fb, b, cx, c, tch, cdiff)
+    fb.op('JAlways', offset=cl)
+    fb.label(cdiff)
+    _open_votes(fb, b, cx, r, facs, nf, c, cv)
+    cmax = _uid('brcm')
+    fb.op('JSLte', a=cv, b=best_nt, offset=cmax)
+    fb.op('Mov', dst=best_nt, src=cv)
+    fb.label(cmax)
+    fb.op('EnumIndex', dst=ix, value=c)
+    fb.op('JNotEq', a=ix, b=b.const('i32', fi), offset=cl)
+    fb.op('JSLte', a=cv, b=best_ov, offset=cl)
+    fb.op('Mov', dst=best_ov, src=cv)
+    fb.op('Mov', dst=best_oth, src=c)
+    fb.op('JAlways', offset=cl)
+    fb.label(cd)
+    use_oth = _uid('bruo')
+    fb.op('JNotNull', reg=def_ch, offset=use_oth)
+    fb.op('Mov', dst=def_ch, src=best_oth)
+    fb.label(use_oth)
+    fb.op('JNull', reg=def_ch, offset=lp)
+    pc_ok, md_dn = _uid('brpc'), _uid('brmd')
+    fb.op('JNotNull', reg=prev_ch, offset=pc_ok)
+    fb.op('Mov', dst=prev_ch, src=def_ch)
+    fb.op('JAlways', offset=md_dn)
+    fb.label(pc_ok)
+    _same_choice(fb, b, cx, prev_ch, def_ch, md_dn)
+    fb.op('Mov', dst=mine_def, src=prev_mine)
+    fb.label(md_dn)
+    _open_votes(fb, b, cx, r, facs, nf, tch, tv_open)
+    tv_pos = _uid('brtp')
+    fb.op('JSGt', a=tv_open, b=zi, offset=tv_pos)
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', lm, tgt), offset=lp)  # 0 votes on committed target: nothing to beat
+    fb.label(tv_pos)
+    _open_votes(fb, b, cx, r, facs, nf, def_ch, dv_open)
+    _choice_text(fb, b, cx, def_ch, chs)
+    _emit_defend_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr, facs, nf,
+                        r, def_ch, prev_ch, prev_mine, mine_def, tv_open, dv_open,
+                        lp, 'bregen', 'bregen_skip', 'bregen', kd, chs,
+                        spare_si=True, best_other_def=best_nt)
     fb.label(end)
     fb.end_try(g)

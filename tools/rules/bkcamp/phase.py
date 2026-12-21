@@ -947,9 +947,10 @@ def _emit_phase(c):
     fb.label('kg_in')
     t_dk = fb.dyn(t)
     m_kto = _global_map(fb, b, cx, bks.KIT_TO)
-    # Hold in muster during base's regen / +10 armor Landsraad window (`kwindow`).
+    # Hold in muster during base's regen / +10 armor Landsraad window (`kwindow`); refresh PHASE_T so kwindow never burns kitwait/muster clocks.
     kwr = _base_atb(fb, b, cx, be, BC_ATB_REGEN)
     fb.op('JSLte', a=kwr, b=zero, offset='kg_nw')
+    b.call('haxe.ds.ObjectMap.set', bcpt, be_d0, t_dk)
     _throttle(fb, b, cx, 'bckwm', fac_db, 30, 'p_none')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kwindow'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('el', el),
                                           ('resregen', kwr), ('M', mm_), ('D', dd)])

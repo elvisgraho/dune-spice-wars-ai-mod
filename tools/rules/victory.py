@@ -56,6 +56,8 @@ real finish or of the base's life relaunches it, over the VP_SAFE margin).
 - press   (hegemony leader, the whole kill does not fit) `lnd` = the days until the campaign's next strike can land: a fresh start VP_ASM_D (no
           less than VK_FLOORL, the rejected plan's), a muster / walk its pre-strike days (`asm` / `arr`), after a strike the go's due or the
           re-arm VP_REARM_D; times the same factor as the kill (SAFE fresh, KEEP running). It fits while that is within `elr`.
+- 1v1     only 1 living rival faction remains (with a live active Main Base) and it is the target (`cur != fac`): killing its Main Base is an
+          instant Supremacy victory, so `intervene` (level 2) never rejects into `disrupt`/`deny` or diverts Phase-1 muster via `PRESS_CUT`.
 It compares against `elr`, the real days (the +1 day of `bke` is for ratios only). `raw` is stored per faction (`VK_RAW`) for
 rules/research.py's deadline.
 
@@ -795,6 +797,48 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_prs')
+    # ---- 1v1 endgame guard: when exactly 1 living rival faction remains (with a live active Main Base) and it is `cur`
+    # (`cur != fac`), killing its Main Base is an instant Supremacy victory — never reject `intervene (lvl 2)` via
+    # `rej kill` into `disrupt (lvl 1)` or `deny (lvl 0)` (nor divert Phase-1 muster via `PRESS_CUT`). Multi-enemy
+    # (`aliv >= 2`) falls through untouched to `v_prs_m`.
+    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset='v_prs_m')
+    aliv = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=aliv, src=b.const('i32', 0))
+    sole = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=sole)
+    fi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=fi, src=b.const('i32', 0))
+    xf = fb.reg(cx.t('ent.Faction'))
+    xme = fb.reg(cx.t('ent.Entity'))
+    b.loop_head('v_1vl')
+    fb.op('JSGte', a=fi, b=b.field(facs, 'length'), offset='v_1vd')
+    fb.op('Mov', dst=xf, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, fi), 'ent.Faction'))
+    fb.op('Incr', dst=fi)
+    fb.op('JNull', reg=xf, offset='v_1vl')
+    fb.op('JEq', a=xf, b=fac, offset='v_1vl')
+    xmb = b.call('ent.Faction.get_mainBase', xf)
+    fb.op('JNull', reg=xmb, offset='v_1vl')
+    fb.op('Mov', dst=xme, src=xmb)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', xme), offset='v_1vl')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', xmb), offset='v_1vl')
+    fb.op('Incr', dst=aliv)
+    fb.op('Mov', dst=sole, src=xf)
+    fb.op('JSGt', a=aliv, b=b.const('i32', 1), offset='v_prs_m')
+    fb.op('JAlways', offset='v_1vl')
+    fb.label('v_1vd')
+    fb.op('JNotEq', a=aliv, b=b.const('i32', 1), offset='v_prs_m')
+    fb.op('JNotEq', a=sole, b=cur, offset='v_prs_m')
+    fb.op('Mul', dst=xs, a=elr, b=b.const('f64', DAY))
+    fb.op('Add', dst=xs, a=xs, b=t)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(xs))
+    fb.op('JTrue', cond=liv, offset='v_1vm')
+    fb.op('Mov', dst=mode, src=fb.string('1v1'))
+    fb.label('v_1vm')
+    fb.op('Mov', dst=br, src=fb.string('1v1'))
+    fb.op('Mov', dst=resp, src=fb.string('intervene'))
+    fb.op('JAlways', offset='v_set')
+    fb.label('v_prs_m')
     # ---- the whole kill does not fit a hegemony leader's finish: the campaign still stands while its NEXT strike can land before that
     # finish (the same factor on the days: need / raw x lnd). A strike is not the kill: the damage stays (no regen outside the Landsraad
     # window, REVERSING "Base death"), strikes add up (a campaign takes a base in ~96 days, four of twenty did it in 26-52; `VP_PACE`), and the
