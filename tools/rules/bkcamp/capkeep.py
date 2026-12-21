@@ -47,11 +47,13 @@ def owned_member(fb, b, cx, army, village, yes):
     fb.label(u + 'n')
 
 
-def pillage_order_on(fb, b, cx, orders, target, yes):
-    """Jump to `yes` when `orders` (fac's live AIOrder array, may be null) holds a Military Pillage order targeting structure
-    register `target` (`ent.Structure`), else fall through. Prevents `muster.py` from adopting our own Pillage raid as a
-    campaign capture (111248 Smugglers `Yein` g6240-6340: 5-army Pillage raid `oid 76764` hijacked all 18 campaign armies)."""
-    u = _uid('plo')
+BC_FF_NEUT_MIL_MIN = 45000  # neutral village militia floor (~1.5 units)
+UNTARGET_IDS = ('FreedforAll', 'Freed', 'Taxed', 'NukeDevastated')  # village traits with attribute Untargetable
+
+
+def _order_on_actions(fb, b, cx, orders, target, actions, yes):
+    """Inline fallback: jump to `yes` when `orders` holds a Military order with `siegeAction` in `actions` targeting `target`."""
+    u = _uid('soo')
     fb.op('JNull', reg=orders, offset=u + 'd')
     i, idx = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.field(orders, 'length'))
@@ -65,11 +67,233 @@ def pillage_order_on(fb, b, cx, orders, target, yes):
     fb.op('JNotEq', a=idx, b=b.const('i32', MILITARY), offset=u + 'l')
     sa = b.cast(fb.get(o, 'siegeAction'), 'String')
     fb.op('JNull', reg=sa, offset=u + 'l')
-    fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Pillage'))), b=b.const('i32', 0), offset=u + 'l')
+    for act in actions:
+        fb.op('JEq', a=b.call('String.__compare', sa, fb.dyn(fb.string(act))), b=b.const('i32', 0), offset=u + 'm')
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'm')
     ts = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure', u + 'l')
     fb.op('JEq', a=ts, b=target, offset=yes)
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'd')
+
+
+def _build_order_on(cx, actions):
+    """aimod_order_on(orders, target) -> bool: live Military AIOrder on `target` (`ent.Structure`) with `siegeAction` in `actions`."""
+    fb = FB(cx, [cx.t('hl.types.ArrayObj'), cx.t('ent.Structure')], cx.t('bool'))
+    b = B(fb)
+    orders, target = 0, 1
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=orders, offset='end')
+    fb.op('JNull', reg=target, offset='end')
+    i, idx = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.field(orders, 'length'))
+    b.loop_head('l')
+    fb.op('JSLte', a=i, b=b.const('i32', 0), offset='end')
+    fb.op('Sub', dst=i, a=i, b=b.const('i32', 1))
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, i), 'logic.ai.AIOrder', 'l')
+    ot = b.field(o, 'type')
+    fb.op('JNull', reg=ot, offset='l')
+    fb.op('EnumIndex', dst=idx, value=ot)
+    fb.op('JNotEq', a=idx, b=b.const('i32', MILITARY), offset='l')
+    sa = b.cast(fb.get(o, 'siegeAction'), 'String')
+    fb.op('JNull', reg=sa, offset='l')
+    for act in actions:
+        fb.op('JEq', a=b.call('String.__compare', sa, fb.dyn(fb.string(act))), b=b.const('i32', 0), offset='m')
+    fb.op('JAlways', offset='l')
+    fb.label('m')
+    ts = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure', 'l')
+    fb.op('JNotEq', a=ts, b=target, offset='l')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def _order_on_call(fb, b, cx, orders, target, actions, key, yes, *, helpers=None, new_ids=None, tmp=None):
+    if helpers is not None:
+        if key not in helpers:
+            helpers[key] = _build_order_on(cx, actions)
+        if new_ids is not None:
+            new_ids.add(helpers[key])
+        r = fb.reg(cx.t('bool')) if tmp is None else tmp
+        fb.op('Call2', dst=r, fun=helpers[key], arg0=orders, arg1=target)
+        fb.op('JTrue', cond=r, offset=yes)
+        return
+    _order_on_actions(fb, b, cx, orders, target, actions, yes)
+
+
+def pillage_order_on(fb, b, cx, orders, target, yes, *, helpers=None, new_ids=None, tmp=None):
+    """Jump to `yes` when `orders` (fac's live AIOrder array, may be null) holds a Military Pillage order targeting structure
+    register `target` (`ent.Structure`), else fall through. Prevents `muster.py` from adopting our own Pillage raid as a
+    campaign capture (111248 Smugglers `Yein` g6240-6340: 5-army Pillage raid `oid 76764` hijacked all 18 campaign armies)."""
+    _order_on_call(fb, b, cx, orders, target, ('Pillage',), '_pil_ord', yes, helpers=helpers, new_ids=new_ids, tmp=tmp)
+
+
+def siege_order_on(fb, b, cx, orders, target, yes, *, helpers=None, new_ids=None, tmp=None):
+    """Jump to `yes` when `orders` holds a live Military Annex / Liberate / Pillage order targeting `target` (`ent.Structure`).
+    Stops `muster.py` from hijacking our own 2-army vanilla Annex/Liberate orders (Match #24 Corrino `Larnih #2`)."""
+    _order_on_call(fb, b, cx, orders, target, ('Annex', 'Liberate', 'Pillage'), '_siege_ord', yes,
+                   helpers=helpers, new_ids=new_ids, tmp=tmp)
+
+
+def skip_own_siege_order(fb, b, cx, orders, target, ent, be, yes, *, helpers=None, new_ids=None, tmp=None):
+    """Skip `target` (`ent.Structure`, same entity as `ent`) when `orders` already holds a live Military siege order
+    targeting it: any Annex/Liberate/Pillage when `ent != be`, or Pillage only when `ent == be`."""
+    u = _uid('sso')
+    fb.op('JEq', a=ent, b=be, offset=u + 'be')
+    siege_order_on(fb, b, cx, orders, target, yes, helpers=helpers, new_ids=new_ids, tmp=tmp)
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'be')
+    pillage_order_on(fb, b, cx, orders, target, yes, helpers=helpers, new_ids=new_ids, tmp=tmp)
+    fb.label(u + 'd')
+
+
+def _build_occ_uncontested(cx, helpers):
+    """aimod_occ_uncontested(fac, s) -> bool: true when `s` (`ent.Structure`) is already occupied by `fac` with a live
+    `occupationAction`, not `contested`, no `hasActiveMilitia()`, and zero local hostile threat (`threat(fac, s, LOCAL) <= 0`)."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure')], cx.t('bool'))
+    b = B(fb)
+    fac, s = 0, 1
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=s, offset='end')
+    sg = b.field(s, 'siege')
+    fb.op('JNull', reg=sg, offset='end')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset='end')
+    fb.op('JNull', reg=b.field(sg, 'occupationAction'), offset='end')
+    fb.op('JTrue', cond=b.field(sg, 'contested'), offset='end')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='end')
+    se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=se, src=s)
+    th = fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=se, arg2=b.const('f64', LOCAL))
+    fb.op('JSGt', a=th, b=b.const('f64', 0), offset='end')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def occ_uncontested_mine(fb, b, cx, helpers, fac, s, yes, *, new_ids=None, tmp=None):
+    """Jump to `yes` when structure `s` (`ent.Structure`) is occupied by `fac` with a running `occupationAction`,
+    uncontested, no active militia, and zero local hostile threat: the single `occhold` keeper finishes it while
+    the rest of the stack moves on (Match #24 Corrino `Had-Al'po` Liberate freeze)."""
+    key = '_occ_unc'
+    if key not in helpers:
+        helpers[key] = _build_occ_uncontested(cx, helpers)
+    if new_ids is not None:
+        new_ids.add(helpers[key])
+    r = fb.reg(cx.t('bool')) if tmp is None else tmp
+    fb.op('Call2', dst=r, fun=helpers[key], arg0=fac, arg1=s)
+    fb.op('JTrue', cond=r, offset=yes)
+
+
+def _build_ff_militia(cx, neutral_floor, enemy_mil):
+    """aimod_ff_militia(tgt) -> f64: militia term for `_ff_power` on entity `tgt`. Enemy-owned villages keep flat
+    `enemy_mil` (`BC_FF_MIL`), while neutral villages (`owner == null`) use real militia power floored at `neutral_floor`."""
+    fb = FB(cx, [cx.t('ent.Entity')], cx.t('f64'))
+    b = B(fb)
+    tot = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tot, src=b.const('f64', enemy_mil))
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', 0), offset='end')
+    zero = b.const('f64', 0)
+    floor = b.const('f64', neutral_floor)
+    fb.op('Mov', dst=tot, src=zero)
+    s = b.as_a(0, 'ent.Structure', 'fl')
+    arr = b.call('$HCombatStats.structureCombatStats', s)
+    fb.op('JNull', reg=arr, offset='fl')
+    n = b.field(arr, 'length')
+    i = b.const('i32', 0)
+    p = fb.reg(cx.t('f64'))
+    b.loop_head('l')
+    fb.op('JSGte', a=i, b=n, offset='fl')
+    st = b.call('hl.types.ArrayObj.getDyn', arr, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=st, offset='l')
+    fb.op('Mov', dst=p, src=b.call('$HPowerScore.singlePowerScore', st))
+    fb.op('JSLte', a=p, b=zero, offset='l')
+    fb.op('Add', dst=tot, a=tot, b=p)
+    fb.op('JAlways', offset='l')
+    fb.label('fl')
+    fb.op('JSGte', a=tot, b=floor, offset='end')
+    fb.op('Mov', dst=tot, src=floor)
+    fb.label('end')
+    fb.op('Ret', ret=tot)
+    return fb.build()
+
+
+def ff_militia_add(fb, cx, helpers, tgt, ffh, tmp, enemy_mil, *, neutral_floor=BC_FF_NEUT_MIL_MIN, new_ids=None):
+    """Add militia power of `tgt` (`ent.Entity`) to `ffh` (`f64` reg) using scratch `f64` reg `tmp`:
+    neutral villages use `max(real_militia, neutral_floor)`, enemy-owned villages keep `enemy_mil`."""
+    key = '_ff_mil'
+    if key not in helpers:
+        helpers[key] = _build_ff_militia(cx, neutral_floor, enemy_mil)
+    if new_ids is not None:
+        new_ids.add(helpers[key])
+    fb.op('Call1', dst=tmp, fun=helpers[key], arg0=tgt)
+    fb.op('Add', dst=ffh, a=ffh, b=tmp)
+
+
+def ff_send_cap(fb, b, att, vsm, x, ffv, be, ffsp, ffcap, att_r, skip, ok_lbl):
+    """Muster claim-loop send cap (`muster.py` `mu_ok`):
+    - No capture (`ffv == null`): bypass (`ok_lbl`).
+    - Distance cap (`att_r` = BC_ATT_R): applies only in non-strike attrition (`att && !vsm`), matching `_ff_power`.
+    - Power cap (`ffsp >= ffcap`): applies whenever `ffv` is neutral (`owner == null`) OR (`att && !(vsm && ffv == be)`).
+      Bypassed only on the contested enemy strike village (`vsm && ffv == be && owner != null`) or an enemy-owned
+      Phase-0/1 foothold (`!att && owner != null`)."""
+    u = _uid('ffsc')
+    fb.op('JNull', reg=ffv, offset=ok_lbl)
+    fb.op('JFalse', cond=att, offset=u + 'cap')
+    fb.op('JTrue', cond=vsm, offset=u + 'cap')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', att_r), offset=skip)
+    fb.label(u + 'cap')
+    fb.op('JNull', reg=b.call('ent.Entity.get_owner', ffv), offset=u + 'chk')
+    fb.op('JFalse', cond=att, offset=ok_lbl)
+    fb.op('JFalse', cond=vsm, offset=u + 'chk')
+    fb.op('JEq', a=ffv, b=be, offset=ok_lbl)
+    fb.label(u + 'chk')
+    fb.op('JSGte', a=ffsp, b=ffcap, offset=skip)
+
+
+def _untarget_left(fb, b, cx, obj, now, left):
+    """left (f64 reg) = seconds until the longest temporary application of an UNTARGET_IDS trait on `obj` ends
+    (`TraitsManager.getAppEndTime`: startTime + duration, null when not temporary); -1 when none."""
+    head, fin, done, hit = _uid('ulh'), _uid('ulf'), _uid('uld'), _uid('ulx')
+    fb.op('Mov', dst=left, src=b.const('f64', -1))
+    tm = b.call('ent.Object.get_traits', obj)
+    fb.op('JNull', reg=tm, offset=done)
+    arr = b.cast(fb.get(tm, 'applications', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=done)
+    i = fb.reg(cx.t('i32'))
+    best, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    fb.op('Mov', dst=best, src=b.const('f64', -1))
+    b.loop_head(head)
+    fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=fin)
+    app = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.Application')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=app, offset=head)
+    aid = b.field(app, 'id')
+    fb.op('JNull', reg=aid, offset=head)
+    for tid in UNTARGET_IDS:
+        fb.op('JEq', a=b.call('String.__compare', aid, fb.dyn(fb.string(tid))), b=b.const('i32', 0), offset=hit)
+    fb.op('JAlways', offset=head)
+    fb.label(hit)
+    fb.op('JNull', reg=b.field(app, 'style'), offset=head)
+    et = b.call('logic.TraitsManager.getAppEndTime', tm, app)
+    fb.op('JNull', reg=et, offset=head)
+    fb.op('SafeCast', dst=q, src=et)
+    fb.op('Sub', dst=q, a=q, b=now)
+    fb.op('JSLte', a=q, b=best, offset=head)
+    fb.op('Mov', dst=best, src=q)
+    fb.op('JAlways', offset=head)
+    fb.label(fin)
+    fb.op('JSLt', a=best, b=b.const('f64', 0), offset=done)
+    fb.op('Mov', dst=left, src=best)
+    fb.label(done)
 
 
 def nearest_nodrain_struct(fb, b, cx, fac, target, fallback, dst):

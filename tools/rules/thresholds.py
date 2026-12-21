@@ -177,10 +177,9 @@ RAID_TO = KILL     # raid force: nearest raid-ready armies first, until they hav
 HOME_M = 100       # raid home race: hostile armies within (target's distance to our land + this) of our land get
                    # there before the raiders could return (~17 s reaction margin)
 RECALL_R = DEFEND_R  # raid abort `defend`: a pillage this close to our besieged structure yields its armies
-RELEASE_SUP = MIN_SUPPLY  # release (rules/release.py): an army below this supply share stays on an occupation under way
-                   # (the pillage refill / the captured village resupplies it there; user). = vanilla's Resupply
-                   # trigger: at 0.75 an army at 80% was released and at once sent home by vanilla to resupply
-RELEASE_LIFE = MIN_LIFE  # ... on an Annex also one below this health (heals at the village once ours; vanilla Resupply)
+RELEASE_SUP = 0.55  # release (rules/release.py): an army below this supply share stays on an occupation under way
+                    # (0.9 trapped every unit that walked off-land; healthy combat units peel off immediately)
+RELEASE_LIFE = 0.65  # ... on an Annex also one below this health (0.9 trapped every unit that took 1 hit)
 RAID_GAP = 30      # s between two raid launches of one faction (commit, like HUNT_GAP)
 PICK_LIFE = 0.5    # vanilla mission picks (sieges, Defense, Discovery) skip armies below this life unless fighting
 DEF_GATE = 1.0     # vanilla Defense (checkStructures pick) goes only at this battle forecast with all our armies that can come (heal.py dgate)
@@ -647,6 +646,7 @@ EARLY_REQ = 1.0    # ... at launch and at the target: the 2 armies of a normal s
                    # 1.0 and NEUTRAL_REQ, and the AI waited instead of taking its first villages
 JOIN_R = HUNT_R    # siege launch: idle armies this close to the target may join (vanilla sends the minimum) ...
 JOIN_TO = KILL    # ... nearest first, until we have this x their power there (KILL: a fight over in seconds)
+NEUTRAL_JOIN_TO = 1.8  # neutral village top-up multiple (down from 3.0 -> 3-5 units instead of 7-11; keeps SQ_MIN 1.5)
 SIETCH_ARMIES = 8  # sietch / renegade-base strike: at least as many armies as the garrison it always spawns ...
 RENEGADE_ARMIES = 10  # ... (8 sietch defenders, 10 renegade-base defenders)
 SITE_REQ = HUNT_TO  # sietch / renegade-base strike: our armies vs its garrison at launch, after joining and to engage

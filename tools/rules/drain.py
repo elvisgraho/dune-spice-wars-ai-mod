@@ -20,8 +20,13 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.tasks import _pay_row
 
 DRAIN_CHECK = 2
-DRAIN_FC_T = 60   # s: the forecast window for the healthy armies left holding a capture after a split
-DRAIN_KEEP = 1.0  # ... they must hold at least an even fight, else the worn armies stay with them
+DRAIN_FC_T = 60     # s: the forecast window for the healthy armies left holding a capture after a split
+DRAIN_KEEP = 1.0    # ... they must hold at least an even fight, else the worn armies stay with them
+DRAIN_SMALL_N = 2   # orders with <= this many armies never peel a non-critical unit (leaving 1 triggers vanilla retreat)
+DRAIN_SMALL_AVG = 0.45  # ... while order mean HP >= this ...
+DRAIN_SMALL_HP = 0.30   # ... and the worn unit's own HP >= this (not about to die)
+DRAIN_CRUSH = 3.0   # overwhelmingly won siege (order power >= 3x remaining enemy/militia): finish instead of peeling
+DRAIN_CRUSH_HP = 0.35   # ... while the worn unit's HP >= this (still peel below this to prevent deaths)
 
 
 def build_drain(cx, helpers, militia, cover):
@@ -38,8 +43,11 @@ def build_drain(cx, helpers, militia, cover):
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset='end')
     k, ix, j, n = (fb.reg(cx.t('i32')) for _ in range(4))
-    avg, h0, pr, q, nf = (fb.reg(cx.t('f64')) for _ in range(5))
+    avg, h0, pr, q, nf, hfc, afc = (fb.reg(cx.t('f64')) for _ in range(7))
+    t_true, crush, small_ok = (fb.reg(cx.t('bool')) for _ in range(3))
+    fb.op('Bool', dst=t_true, value=True)
     zero = b.const('f64', 0)
+    fb.op('Mov', dst=hfc, src=zero)
     o = fb.reg(cx.t('logic.ai.AIOrder'))
     tgt = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=k, src=b.field(orders, 'length'))
@@ -154,16 +162,26 @@ def build_drain(cx, helpers, militia, cover):
     b.call('hl.types.ArrayObj.push', hl_, fb.dyn(hx))
     fb.op('JAlways', offset='hk')
     fb.label('hkd')
-    hfc = fb.reg(cx.t('f64'))
-    t_true = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=t_true, value=True)
     fb.op('CallN', dst=hfc, fun=helpers['forecast'], args=[fac, tgt, b.const('f64', DRAIN_FC_T), t_true, hl_])
     fb.op('JSGte', a=hfc, b=_ratio(fb, b, DRAIN_KEEP), offset='split')
+    fb.label('dr_hold')
     _throttle(fb, b, cx, 'drainh', o, 30, 'o')
     _log_ev(fb, b, cx, helpers, 'drain', [('f', fb.get(fac, 'kind')), ('act', 'hold'), ('s', tgt), ('hp%', avg),
                                           ('fc%', hfc), ('n', fb.dyn(nw)), ('of', fb.dyn(n))])
     fb.op('JAlways', offset='o')
     fb.label('split')
+    # Finish guard: never peel a non-critical unit off a <= 2-army siege (leaves 1 -> vanilla retreat) or a 3x-crushed fight
+    fb.op('Bool', dst=small_ok, value=False)
+    fb.op('JSGt', a=n, b=b.const('i32', DRAIN_SMALL_N), offset='sm_d')
+    fb.op('JSLt', a=avg, b=_ratio(fb, b, DRAIN_SMALL_AVG), offset='sm_d')
+    fb.op('Bool', dst=small_ok, value=True)
+    fb.label('sm_d')
+    fb.op('Bool', dst=crush, value=True)
+    fb.op('JSGte', a=hfc, b=_ratio(fb, b, DRAIN_CRUSH), offset='cr_d')
+    fb.op('CallN', dst=afc, fun=helpers['forecast'], args=[fac, tgt, b.const('f64', DRAIN_FC_T), t_true, units])
+    fb.op('JSGte', a=afc, b=_ratio(fb, b, DRAIN_CRUSH), offset='cr_d')
+    fb.op('Bool', dst=crush, value=False)
+    fb.label('cr_d')
     # split: the worn ones leave, backwards (removeUnit shrinks the list), never the last army
     ns = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ns, src=b.const('i32', 0))
@@ -180,17 +198,30 @@ def build_drain(cx, helpers, militia, cover):
     fb.op('SafeCast', dst=st, src=sv2)
     fb.op('Sub', dst=q, a=st, b=lr)
     fb.op('JSLt', a=q, b=_ratio(fb, b, DRAIN_DROP), offset='sp')
+    fb.op('JFalse', cond=small_ok, offset='sp_cr')
+    fb.op('JSGte', a=lr, b=_ratio(fb, b, DRAIN_SMALL_HP), offset='sp')
+    fb.label('sp_cr')
+    fb.op('JFalse', cond=crush, offset='sp_go')
+    fb.op('JSGte', a=lr, b=_ratio(fb, b, DRAIN_CRUSH_HP), offset='sp')
+    fb.label('sp_go')
     _take_army(fb, b, cx, o, x)
     b.call('haxe.ds.ObjectMap.remove', m0o, fb.dyn(x))
     b.call('haxe.ds.ObjectMap.remove', m0a, fb.dyn(x))
     fb.op('Incr', dst=ns)
     fb.op('JAlways', offset='sp')
     fb.label('spd')
-    fb.op('JSLte', a=ns, b=b.const('i32', 0), offset='o')
+    fb.op('JSLte', a=ns, b=b.const('i32', 0), offset='dr_hold')
     _log_ev(fb, b, cx, helpers, 'drain', [('f', fb.get(fac, 'kind')), ('act', 'split'), ('s', tgt), ('hp%', avg),
                                           ('hp0%', h0), ('pr%', pr), ('n', fb.dyn(ns)), ('of', fb.dyn(n))])
     fb.op('JAlways', offset='o')
     fb.label('dr_all')
+    # Finish guard: if all armies are worn but >= DRAIN_CRUSH_HP and order crushes >= 3x, hold to finish
+    fb.op('JSLt', a=avg, b=_ratio(fb, b, DRAIN_CRUSH_HP), offset='dr_can')
+    fb.op('CallN', dst=afc, fun=helpers['forecast'], args=[fac, tgt, b.const('f64', DRAIN_FC_T), t_true, units])
+    fb.op('JSLt', a=afc, b=_ratio(fb, b, DRAIN_CRUSH), offset='dr_can')
+    fb.op('Mov', dst=hfc, src=afc)
+    fb.op('JAlways', offset='dr_hold')
+    fb.label('dr_can')
     nb = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=nb, value=False)
     # a neutral village (militia only): no fear memory, a little more next time (user; `nbump`, common._nbump):

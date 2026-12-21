@@ -20,11 +20,11 @@ weakest were wiped by Atreides' relief). The caller checks phase Action and prog
 on the army count (user).
 
 aimod_release(mil, dt), tick chain every RELEASE_CHECK s: our Military Annex / Pillage / Liberate
-orders on a structure in Action with progress > 0 and 2+ armies, when no danger reaches the target before
-the occupation ends: aimod_threat within max(REACT_R, remaining time (_cap_rem) x CONTEST_SPD) (user: captures take
-long, worth keeping the armies while an enemy army could come; busy armies count at their discounted weight, so any
-enemy army in reach locks the order), neutral raiders there (aimod_neutral) and enemy turret cover (aimod_cover) all
-0; a stalled occupation is never released. Logs `release` (tgt, sa, n released, of).
+orders on a structure in Action with progress > 0 and 2+ armies, uncontested and with no active militia:
+computes proportional local danger within LOCAL (250u): threat(LOCAL) + neutral(LOCAL) + cover, and passes
+keep = ENTER x local_d / terrain (0 when local_d == 0; no 480-1080u binary veto and no global owner_pw floor)
+to relunits so excess healthy armies (>= RELEASE_LIFE, >= RELEASE_SUP) peel down to 1 permanent ground keeper.
+Logs `release` (tgt, sa, n released, of).
 Rejoin (same pass, any army count): an occupation under way (progress > 0, or one started in this siege with no
 militia alive and the siege still ours: a frozen capture may lose its progress) where no order army occupies the target
 and none fights: the nearest ground order army gets doAction("ArmySiege", EEntity(target)) (vanilla Action's own
@@ -274,29 +274,25 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.op('JSLte', a=pr, b=zero, offset='o')  # release: only once the occupation runs
     fb.op('JSLt', a=un, b=b.const('i32', 2), offset='o')
     fb.op('JTrue', cond=b.field(sg, 'contested'), offset='o')  # contested: never release while a blocker pauses progress
-    # danger: hostile armies that can walk in before the occupation ends (radius = its remaining time x CONTEST_SPD,
-    # at least REACT_R: user, captures take long, worth keeping the armies while an enemy army could come; capture
-    # speed doesn't depend on the army count), raiders there, enemy guns over it. A stalled occupation keeps all.
-    rem, _ = _cap_rem(fb, b, cx, s, t, 'o')
-    fb.op('Mul', dst=rem, a=rem, b=b.const('f64', CONTEST_SPD))
-    fb.op('JSGte', a=rem, b=b.const('f64', REACT_R), offset='rad')
-    fb.op('Mov', dst=rem, src=b.const('f64', REACT_R))
-    fb.label('rad')
-    fb.op('Call3', dst=d, fun=threat, arg0=fac, arg1=ve, arg2=rem)
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='o')
+    # Proportional local retention (within LOCAL = 250u): keep ENTER * local_d / tf (0.0 when local_d == 0 -> peel
+    # excess healthy armies down to 1 permanent ground keeper on both neutral and uncontested enemy occupations).
+    fb.op('Call3', dst=d, fun=threat, arg0=fac, arg1=ve, arg2=local)
     fb.op('Call3', dst=q, fun=neutral, arg0=fac, arg1=ve, arg2=local)
     fb.op('Add', dst=d, a=d, b=q)
     fb.op('CallN', dst=q, fun=cover, args=[fac, ve, no_ent, t_false, no_arr])
     fb.op('Add', dst=d, a=d, b=q)
-    fb.op('JSGt', a=d, b=zero, offset='o')
-    # On an at-war faction's village, keep at least the owner's expected relief (aimod_owner_pw, the same floor
-    # forecast.py / siegekeep.py uses for `sinc`) so we don't strip a progressing Liberate/Annex down to 1-3 units
-    # while unseen enemy armies can still arrive (Altar 144005). Neutral villages keep 0 (1 keeper finishes alone).
     fb.op('Mov', dst=kp, src=zero)
-    sow = b.call('ent.Entity.get_owner', ve)
-    fb.op('JNull', reg=sow, offset='rel_go')
-    fb.op('JEq', a=sow, b=fac, offset='rel_go')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, sow), offset='rel_go')
-    fb.op('Call2', dst=kp, fun=helpers['owner_pw'], arg0=fac, arg1=s)
+    fb.op('JSLte', a=d, b=zero, offset='rel_go')
+    tf = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tf, src=b.const('f64', 1.0))
+    if 'terrain' in helpers:
+        fb.op('Call2', dst=tf, fun=helpers['terrain'], arg0=fac, arg1=b.call('ent.Entity.get_zone', ve))
+        fb.op('JSGt', a=tf, b=zero, offset='rtf_ok')
+        fb.op('Mov', dst=tf, src=b.const('f64', 1.0))
+        fb.label('rtf_ok')
+    fb.op('Mul', dst=kp, a=d, b=_ratio(fb, b, ENTER))
+    fb.op('SDiv', dst=kp, a=kp, b=tf)
     fb.label('rel_go')
     fb.op('Call3', dst=rn, fun=relunits, arg0=o, arg1=anx, arg2=kp)
     fb.op('JSLte', a=rn, b=b.const('i32', 0), offset='o')

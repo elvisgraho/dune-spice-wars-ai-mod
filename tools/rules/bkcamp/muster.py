@@ -6,7 +6,8 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
-from rules.bkcamp.capkeep import ff_gather_point, owned_member, pillage_order_on, siege_ours
+from rules.bkcamp.capkeep import (_untarget_left, ff_gather_point, ff_militia_add, ff_send_cap, occ_uncontested_mine,
+                                    owned_member, siege_ours, skip_own_siege_order)
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.vleg import BC_VIL_ARR, _village_leg
@@ -43,49 +44,6 @@ def parse_campaign_target(raw):
         if not all(isinstance(x, str) and x for x in (faction, village)):
             raise ValueError(f'campaignTarget entries must be non-empty strings, got {faction!r}: {village!r}')
     return dict(raw)
-
-
-UNTARGET_IDS = ('FreedforAll', 'Freed', 'Taxed', 'NukeDevastated')  # village traits with attribute Untargetable (data `trait`), all type 1 / 2
-                                                                     # applications; Devastated is skipped before the scan; Ecaz Sanctuary is not here
-
-
-def _untarget_left(fb, b, cx, obj, now, left):
-    """left (f64 reg) = seconds until the longest temporary application of an UNTARGET_IDS trait on `obj` ends
-    (`TraitsManager.getAppEndTime`: startTime + duration, null when the application is not temporary); -1 when there is none, so a
-    village made untargetable by a permanent status (or by something this list does not know) reads -1. Falls through."""
-    head, fin, done, hit = _uid('ulh'), _uid('ulf'), _uid('uld'), _uid('ulx')
-    fb.op('Mov', dst=left, src=b.const('f64', -1))
-    tm = b.call('ent.Object.get_traits', obj)
-    fb.op('JNull', reg=tm, offset=done)
-    arr = b.cast(fb.get(tm, 'applications', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=arr, offset=done)
-    i = fb.reg(cx.t('i32'))
-    best, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=i, src=b.const('i32', 0))
-    fb.op('Mov', dst=best, src=b.const('f64', -1))
-    b.loop_head(head)
-    fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=fin)
-    app = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.Application')
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=app, offset=head)
-    aid = b.field(app, 'id')
-    fb.op('JNull', reg=aid, offset=head)
-    for tid in UNTARGET_IDS:
-        fb.op('JEq', a=b.call('String.__compare', aid, fb.dyn(fb.string(tid))), b=b.const('i32', 0), offset=hit)
-    fb.op('JAlways', offset=head)
-    fb.label(hit)
-    fb.op('JNull', reg=b.field(app, 'style'), offset=head)
-    et = b.call('logic.TraitsManager.getAppEndTime', tm, app)
-    fb.op('JNull', reg=et, offset=head)
-    fb.op('SafeCast', dst=q, src=et)
-    fb.op('Sub', dst=q, a=q, b=now)
-    fb.op('JSLte', a=q, b=best, offset=head)
-    fb.op('Mov', dst=best, src=q)
-    fb.op('JAlways', offset=head)
-    fb.label(fin)
-    fb.op('JSLt', a=best, b=b.const('f64', 0), offset=done)
-    fb.op('Mov', dst=left, src=best)
-    fb.label(done)
 
 
 def _emit_pin_name(fb, b, cx, fac, pinned):
@@ -389,7 +347,7 @@ def _emit_muster(c):
         fb.op('Mov', dst=ffh, src=ffoq)
         fb.label(lp + '_ow')
         vs_turret(fb, b, cx, helpers, fac, tgt, ffh, fftu)  # the defender's turrets count
-        fb.op('Add', dst=ffh, a=ffh, b=b.const('f64', BC_FF_MIL))
+        ff_militia_add(fb, cx, helpers, tgt, ffh, ffq, BC_FF_MIL, new_ids=c.new_ids)  # neutral: max(real militia, 45k); owned: BC_FF_MIL
         fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K))
         ffsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
         fb.op('JNull', reg=ffsv, offset=lp + '_ks')
@@ -502,7 +460,8 @@ def _emit_muster(c):
     fb.op('JAlways', offset='ffl_nbs')
     fb.label('ffl_us')
     _pillaging(fb, b, cx, ffs, 'ffl')
-    pillage_order_on(fb, b, cx, orders, ffs, 'ffl')
+    occ_uncontested_mine(fb, b, cx, helpers, fac, ffs, 'ffl', new_ids=c.new_ids, tmp=ok)
+    skip_own_siege_order(fb, b, cx, orders, ffs, ffc, be, 'ffl', helpers=helpers, new_ids=c.new_ids, tmp=ok)
     fb.op('JAlways', offset='ffl_pay')
     fb.label('ffl_nbs')
     _has_trait(fb, b, cx, ffs, 'Devastated', 'ffl')
@@ -521,7 +480,7 @@ def _emit_muster(c):
     fb.op('Mov', dst=fful, src=ffwl)
     fb.op('JAlways', offset='ffl')
     fb.label('ffl_ba')
-    pillage_order_on(fb, b, cx, orders, ffs, 'ffl')  # skip candidates our own Pillage raid is already marching to
+    skip_own_siege_order(fb, b, cx, orders, ffs, ffc, be, 'ffl', helpers=helpers, new_ids=c.new_ids, tmp=ok)
     # a neutral candidate is held against every faction's raid (map `bcffc`, FOOT_HOLD in rules/raid.py): killplan 190306 Smugglers'
     # own raid pillaged Run-riyah under both its `footgo`s (the raid's Pillage was the siege action, so no `footann`), Fremen / Harkonnen
     # pillaged Za-iel / Zay-dak: Devastated 20 days, the pick found no candidate (`footx` why 4 nc 0) from g1445 to g2150
@@ -1121,15 +1080,18 @@ def _emit_muster(c):
     owned_member(fb, b, cx, x, ffv, 'mu_ok')  # ... a recorded member of this capture too (capkeep.py)
     _ours_claimed(x, 'mu_ok', 'mu')
     fb.label('mu_ok')
-    fb.op('JFalse', cond=att, offset='mu_att')
-    fb.op('JTrue', cond=vsm, offset='mu_att')  # a village strike: the whole stack, the walk's supply gate above limits it
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_ATT_R), offset='mu')  # far: vanilla's
-    fb.op('JSGte', a=ffsp, b=ffcap, offset='mu')  # enough sent: the rest stays vanilla's
+    fb.op('JTrue', cond=cfm, offset='mu_att')
+    fb.op('Call1', dst=ok, fun=helpers['occhold'], arg0=x)
+    fb.op('JTrue', cond=ok, offset='mu_nsp')  # active village occupier stays claimed even when ffv's ffcap is full
+    ff_send_cap(fb, b, att, vsm, x, ffv, be, ffsp, ffcap, BC_ATT_R, 'mu', 'mu_fok')
+    fb.label('mu_fok')
+    fb.op('JAlways', offset='mu_ac')
     fb.label('mu_att')
     # Active non-main-base village occupation (Annex / Pillage / Liberate, notably a `footalt` Pillage that `_pillaging` skipped on the
     # next pass): keep it claimed at P_RALLY (never released as spare/kit-wait/p0yld) and hold it on the village until it finishes
     fb.op('Call1', dst=ok, fun=helpers['occhold'], arg0=x)
     fb.op('JTrue', cond=ok, offset='mu_nsp')
+    fb.label('mu_ac')
     fb.op('JTrue', cond=cfm, offset='mu_nsp')  # held marcher: no kit-wait release, no spare (it would stay on enemy ground)
     fb.op('JFalse', cond=relo, offset='mu_nrel')
     fb.op('JNotNull', reg=ffv, offset='mu_nrel')
@@ -1174,9 +1136,10 @@ def _emit_muster(c):
     muhq = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=muhq, fun=pw, arg0=x)
     fb.op('Add', dst=rhd, a=rhd, b=muhq)
-    fb.op('JFalse', cond=att, offset='mu_owned')
     muap = fb.reg(cx.t('f64'))
-    fb.op('Call1', dst=muap, fun=pw, arg0=x)
+    fb.op('Mov', dst=muap, src=muhq)
+    fb.op('JNull', reg=ffv, offset='mu_owned')
+    fb.op('JTrue', cond=ok, offset='mu_owned')  # occhold keeper on another village doesn't consume ffv's ffcap
     fb.op('Add', dst=ffsp, a=ffsp, b=muap)
     fb.label('mu_owned')
     fb.op('JTrue', cond=fighting, offset='mu')

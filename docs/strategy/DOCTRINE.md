@@ -222,39 +222,39 @@ Scavenging drones loot and fight (500 health, 16 power), stealth Banshees scout 
 ## Corrino
 
 #### Style Legion (40)
-Conscript lines with Wensicia, 3-4 Incinerators (25% Siege ensures burn stacking survives focus fire; `Burned_Trait` caps at 1.0/s on Main Bases, `ExoticCompounds` 1.5/s applies to defending `ent.Unit` targets, and `TerrifyingMask` cuts Main Base & defender damage up to -50% at 50 stacks), paired with Artillery Drones (outranging Main Base 96 vs 80) and Sardaukar executes (T, W); Hammer is 0 in Siege (Main Base `+100%` anti-air `Main_Demo` 1-shot trap).
+Conscript lines with Wensicia, 4-5 Incinerators (25% Late / 32% Siege ensures burn stacking survives focus fire; `Burned_Trait` caps at 1.0/s on Main Bases, `ExoticCompounds` 1.5/s applies to defending `ent.Unit` targets, and `TerrifyingMask` cuts Main Base & defender damage up to -50% at 50 stacks), paired with Artillery Drones (outranging Main Base 96 vs 80) and Sardaukar executes (T, W); Hammer is 0 in Siege (Main Base `+100%` anti-air `Main_Demo` 1-shot trap).
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Conscript Swordsman | 45 | 25 | 12 | 30 |
-| Conscript Rifleman | 40 | 20 | 3 | 30 |
-| Incinerator | 15 | 15 | 25 | 10 |
+| Conscript Swordsman | 45 | 20 | 8 | 30 |
+| Conscript Rifleman | 40 | 15 | 0 | 30 |
+| Incinerator | 15 | 25 | 32 | 10 |
 | Artillery Drone | 0 | 20 | 30 | 15 |
 | Sardaukar | 0 | 20 | 25 | 15 |
 | Hammer | 0 | 0 | 0 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 
 #### Style Bombardment (30)
-W: Artillery Drone battery from range (96 vs Main Base 80) with a Cronos frigate on top, 3-4 Incinerators (25% Siege) so burn stacking (`Burned_Trait` 1.0/s on Main Bases, `ExoticCompounds` 1.5/s on defending `ent.Unit` targets, `TerrifyingMask` up to -50% damage at 50 stacks) survives focus fire, and Sardaukar to execute defenders (Hammer is 0 in Siege: Main Base `+100%` anti-air `Main_Demo` trap).
+W: Artillery Drone battery from range (96 vs Main Base 80) with a Cronos frigate on top, 4-5 Incinerators (25% Late / 32% Siege) so burn stacking (`Burned_Trait` 1.0/s on Main Bases, `ExoticCompounds` 1.5/s on defending `ent.Unit` targets, `TerrifyingMask` up to -50% damage at 50 stacks) survives focus fire, and Sardaukar to execute defenders (Hammer is 0 in Siege: Main Base `+100%` anti-air `Main_Demo` trap).
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Conscript Swordsman | 45 | 20 | 10 | 30 |
-| Conscript Rifleman | 40 | 15 | 0 | 25 |
-| Incinerator | 15 | 15 | 25 | 10 |
-| Artillery Drone | 0 | 30 | 35 | 20 |
+| Conscript Swordsman | 45 | 15 | 5 | 30 |
+| Conscript Rifleman | 40 | 10 | 0 | 25 |
+| Incinerator | 15 | 25 | 32 | 10 |
+| Artillery Drone | 0 | 30 | 33 | 20 |
 | Sardaukar | 0 | 15 | 25 | 15 |
 | Hammer | 0 | 5 | 0 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 
 #### Style Pyre (30)
-User: Incinerator burn-stack core (28% Siege = 3-4 flamers so burn stacking survives focus fire: `Burned_Trait` caps at 1.0/s on Main Bases via `C_Special_Debuff` stackingLimit=1, `ExoticCompounds` 1.5/s applies to defending `ent.Unit` targets, and `TerrifyingMask` cuts Main Base & defender damage up to -50% at 50 stacks) paired with Artillery Drones and Sardaukar for high DPS/CP base kills while Conscripts screen.
+User: Incinerator burn-stack core (25% Late / 32% Siege = 4-5 flamers so burn stacking survives focus fire: `Burned_Trait` caps at 1.0/s on Main Bases via `C_Special_Debuff` stackingLimit=1, `ExoticCompounds` 1.5/s applies to defending `ent.Unit` targets, and `TerrifyingMask` cuts Main Base & defender damage up to -50% at 50 stacks) paired with Artillery Drones and Sardaukar for high DPS/CP base kills while Conscripts screen.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Conscript Swordsman | 45 | 20 | 12 | 30 |
-| Conscript Rifleman | 35 | 20 | 0 | 30 |
-| Incinerator | 20 | 20 | 28 | 15 |
+| Conscript Swordsman | 45 | 18 | 8 | 30 |
+| Conscript Rifleman | 35 | 17 | 0 | 30 |
+| Incinerator | 20 | 25 | 32 | 15 |
 | Artillery Drone | 0 | 20 | 28 | 10 |
 | Sardaukar | 0 | 20 | 27 | 15 |
 | Hammer | 0 | 0 | 0 | 0 |

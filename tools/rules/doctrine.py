@@ -1,42 +1,18 @@
-"""Army doctrine (user: steer vanilla's unit and gear picks by our strategy docs): docs/strategy/DOCTRINE.md (unit
-mixes per faction, mode and style) and docs/strategy/ARMORY-OPS.md (gear sets per mode) are parsed at build time;
-the docs are the data.
+"""Army doctrine: docs/strategy/DOCTRINE.md (unit mixes) and ARMORY-OPS.md (gear sets) parsed at build time.
 
-- Mode (`aimod_dmode(fac) -> column`): purpose Hold while the strat posture (map `spost`) is defend / recover,
-  Siege while map `dsiege` faction -> time is younger than SIEGE_T (rules/tasks.py: one of its Military orders at
-  Regroup or later on a main base or with Raze; rules/bkill.py: every campaign pass of a member at plan level >= 2,
-  so a faction committed to a base kill recruits and gears for it before the go; Siege = cracking a main base),
-  else Field. A new purpose is taken once it was the candidate for CAND_T s and the last switch is SET_HOLD s old
-  (gear costs 500 Solari a change, faction-wide). Column: Siege 2, Hold 3, else Early 0 (game time < EARLY_T) /
-  Late 1. Logs `dmode` (f, m) on a switch.
-- Units (`dpick`): the HScoring.buyableUnits call in $AIUnits.pickBuyableUnit is wrapped. Before it: kinds the main
-  base can't recruit now (`Structure.checkRecruit` != Success: cost, unlock, CP, training slots) leave the list:
-  vanilla's weighted pick among the top 2 never tested the cost, so a top-ranked Guild-Favor ship / frigate failed
-  every check and nothing was recruited (`buyx`: Smugglers / Harkonnen 31 / 18 free CP for 30+ min). After it, for
-  a faction with a table: score = the kind's weight (percent of the column) - its share of the faction's table
-  kinds (units + main-base queue) + 1 (at least 1); more than OVER points over its weight: removed; weight 0: removed (never recruited: fighter ships, early elites; a vanilla
-  unit of the faction missing from its table is weight 0); a kind not in the vanilla data (modded): vanilla's score
-  x MOD_K. The style is picked once per faction per match by the
-  heading weights (`$Math.random`; log `dstyle`); a style fielding Fuel Cell units marks map `dfuel` (the economy
-  values Fuel Cells for it, rules/econ.py). Logs `dpick` (f, st, col, n kinds offered, drop, top = the best-scored
-  kind, sc its score, tot = the faction's table units counted) per DPICK_T s.
-- Gear (`dgear`): both HScoring.equipments calls in AIController.checkEquipments are wrapped: each (unit, gear) of
-  the mode's set gets + GEAR_W (the first-listed gear + GEAR_FIRST: it fills the only early slot), so in-set gear
-  replaces off-set gear and is never replaced by it. Counter swap (anti-air): while at least AIR_MIN visible at-war
-  armies are air (Ship / Frigate kinds) and AIR_PCT of the visible at-war armies (map `dair`, AIR_HOLD since the last
-  such look; log `dcounter`), the faction's first armory unit with Bird Slayer / Whistling Ammo gets that gear at
-  + AIR_W over the set's first gear. `gear` logs each change the AI applies (f, u, gr, slot, r).
-- Gear gate (`gear-gate`): the ResourceManager.compareGoals call in AIController.checkEquipments is wrapped so
-  peace-time Solari discipline holds (`free = sol - sres >= cost + keep`, where `keep` is `GEAR_PEACE_SOL = 800`
-  outside `PLAN_LEVEL >= 2` and `GEAR_KEEP_SOL = 300` during active base-kill campaigns, blocking even vanilla passes
-  below the floor), while non-Military aiTypes and low-soln Military AIs pass when `free >= cost + keep` and
-  `solari_carry >= cost / NEED_DAYS`. Corrino's `C_Drone` `LongCannons` bypasses the buffer at `sol >= GEAR_DRONE_SOL`
-  (400), with `_drone_only_scores` keeping only `(C_Drone, LongCannons)` on that pass.
-- Recruit priority (`recruit-prio`): the AIController.hasResources call in ent.Structure.implInlineRecruit is wrapped
-  so Solari-cost combat units (`C_Drone` prio 1, `C_Elite` prio 0) retry at `RECRUIT_PRIO` (3: bypasses `DeployMainBase`
-  prio 3 `sres = 3000` while still respecting `Main_*` prio 5 and raw stock) during Siege (`dmode == 2`),
-  `own_base_siege`, or while Solari < `RECRUIT_SAVE_SOL`.
-Fails safe: vanilla's result on error."""
+- Mode (`aimod_dmode`): Hold (posture defend/recover), Siege (`dsiege` < SIEGE_T), else Early (< EARLY_T) / Late;
+  switches after CAND_T and SET_HOLD cooldown. Logs `dmode`.
+- Units (`dpick`): wraps HScoring.buyableUnits in pickBuyableUnit. Drops unrecruitable kinds (saving MP/Solari-waitable
+  in `wait_arr` and CP-blocked in `cp_arr`), scores by `weight - share + 1` (removing > OVER above weight), prioritizes
+  `C_Drone` (+200 up to 3 when `dfuel` & FC >= 5) and Corrino `C_Special` (+150 up to 4 in Siege or PLAN_LEVEL >= 2),
+  picks style once per match (`dstyle`, marking `dfuel`), logs `dpick` per DPICK_T.
+- Gear (`dgear`): wraps both HScoring.equipments calls in checkEquipments (+GEAR_W / +GEAR_FIRST, anti-air +AIR_W via
+  `dair`/`dcounter`, `_gear_slots` limits to contiguous unlocked slots); `gear` logs Equipments.apply.
+- Gear gate (`gear-gate`): wraps ResourceManager.compareGoals in checkEquipments. Free empty-slot upgrades (slot 0 or
+  unlocked slot 1; Equipments.apply costs 0 Solari) always pass (`delta >= 0` directly; below-buffer passes set `gdl`
+  so `_drone_only_scores` keeps empty-slot units + Corrino C_Drone LongCannons while stripping full-slot paid swaps).
+- Recruit priority (`recruit-prio`): retries Structure.implInlineRecruit hasResources at RECRUIT_PRIO (3) during Siege,
+  own_base_siege, or Solari < RECRUIT_SAVE_SOL. Fails safe: vanilla on error."""
 import re
 from pathlib import Path
 
@@ -69,10 +45,11 @@ GEAR_FIRST = 10    # ... + this for the set's first-listed gear (the only slot e
 DRONE_TARGET = 3.0        # target C_Drone (+ C_Drone_Deployed + queued) count when dfuel & fc >= DRONE_FUEL_MIN
 DRONE_FUEL_MIN = 5.0      # free FuelCell required to prioritize C_Drone over generic filler
 DRONE_PRIO_BONUS = 200.0  # score / wait-deficit bonus for C_Drone below DRONE_TARGET when fc >= DRONE_FUEL_MIN
-GEAR_PEACE_SOL = 800.0    # free Solari buffer kept after buying armory gear outside active PLAN_LEVEL >= 2 campaigns
-GEAR_KEEP_SOL = 300.0     # free Solari buffer kept after buying armory gear during active PLAN_LEVEL >= 2 campaigns
-GEAR_DRONE_SOL = 400.0    # raw Solari floor for Corrino C_Drone LongCannons bypass below the normal buffer
-GEAR_COST_FALLBACK = 500.0  # fallback Solari cost when compareGoals stock delta >= 0
+FLAMER_TARGET = 4.0       # target Corrino C_Special (+ queued) count during Siege or PLAN_LEVEL >= 2
+FLAMER_PRIO_BONUS = 150.0 # score / wait-deficit bonus for C_Special below FLAMER_TARGET (below DRONE_PRIO_BONUS)
+GEAR_PEACE_SOL = 800.0    # free Solari buffer kept after paid armory swaps outside PLAN_LEVEL >= 2 campaigns
+GEAR_KEEP_SOL = 300.0     # free Solari buffer kept after paid armory swaps during PLAN_LEVEL >= 2 campaigns
+GEAR_DRONE_SOL = 400.0    # raw Solari floor for Corrino C_Drone LongCannons paid-swap bypass below the normal buffer
 AIR_MIN = 3        # anti-air counter: at least this many visible at-war air armies ...
 AIR_PCT = 20       # ... making at least this percent of the visible at-war armies ...
 AIR_HOLD = 600     # s: ... switch the counter on for this long (map `dair` faction -> since)
@@ -414,9 +391,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Bool', dst=cp_wait, value=False)
     cp_arr = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=cp_arr)
-    # affordable now: drop kinds the main base refuses; record kinds waiting on Manpower/Solari within WAIT_MAX_DAYS
-    # (MissingResources) in wait_arr and kinds waiting only on CommandPoint upkeep (MissingUpkeepResources) in cp_arr
-    # so cheap units don't renormalize away their share and lock in 3-CP fillers
+    # Drop unrecruitable kinds; save MP/Solari-waitable (<= WAIT_MAX_DAYS) in wait_arr and CP-only blocked in cp_arr
     g0 = fb.try_()
     fb.op('JNull', reg=0, offset='a_end')
     fb.op('JNull', reg=1, offset='a_end')
@@ -579,12 +554,26 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.label('dp_y')
     fb.op('Bool', dst=drone_prio, value=True)
     fb.label('dp_d')
+    # Corrino C_Special floor: prioritize flamers up to FLAMER_TARGET during Siege (col == 2) or PLAN_LEVEL >= 2
+    flamer_prio = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=flamer_prio, value=False)
+    _is_fac(fb, b, cx, 1, 'Corrino', 'fp_d')
+    fb.op('JEq', a=col, b=b.const('i32', 2), offset='fp_c')
+    bks.plan_level_below(fb, b, cx, 1, 2, 'fp_d')
+    fb.label('fp_c')
+    fcv = b.call('haxe.ds.StringMap.get', cnt, fb.string('C_Special'))
+    fb.op('JNull', reg=fcv, offset='fp_y')
+    fcnt = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=fcnt, src=fcv)
+    fb.op('JSGte', a=fcnt, b=b.const('f64', FLAMER_TARGET), offset='fp_d')
+    fb.label('fp_y')
+    fb.op('Bool', dst=flamer_prio, value=True)
+    fb.label('fp_d')
     w, sh, sc, best, wsum, fb_sc, w_raw, wait_def, aff_def = (fb.reg(cx.t('f64')) for _ in range(9))
     fb.op('Mov', dst=w_raw, src=b.const('f64', 0))
     fb.op('Mov', dst=wait_def, src=b.const('f64', -1000))
     fb.op('Mov', dst=aff_def, src=b.const('f64', -1000))
-    # CP-hole hold gate: mature cap (>= CP_HOLD_CAP), < CP_HOLD_FREE free CP, near cap (used >= CP_HOLD_UTIL * cap),
-    # and at least one higher-CP candidate dropped purely for CommandPoint (+ optional MP/Solari)
+    # CP-hole hold gate: mature cap (>= CP_HOLD_CAP), < CP_HOLD_FREE free, near cap, and >= 1 CP-blocked kind
     cp_hold = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=cp_hold, value=False)
     fb.op('JNull', reg=cp_arr, offset='cp_chk_d')
@@ -599,10 +588,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('JSLt', a=sc, b=sh, offset='cp_chk_d')
     fb.op('Bool', dst=cp_hold, value=True)
     fb.label('cp_chk_d')
-    # renormalize positive weights over surviving recruitable kinds + Manpower/Solari-waitable kinds (wait_arr)
-    # + CommandPoint-blocked kinds when cp_hold holds (cp_arr): locked/FuelCell-blocked heavy kinds cannot freeze
-    # recruitment, while unlocked kinds waiting on MP/Solari or a 5-CP slot keep their share so 3-CP fillers don't
-    # inflate from 12% -> 80% and refill every 3-CP hole
+    # Renormalize positive weights over surviving + wait_arr + (when cp_hold) cp_arr kinds
     fb.op('Mov', dst=wsum, src=b.const('f64', 0))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('ws')
@@ -646,8 +632,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Add', dst=wsum, a=wsum, b=w)
     fb.op('JAlways', offset='wc')
     fb.label('ws_d')
-    # Only hold recruitment for wait_arr when at least one waitable unit would actually survive the -OVER cutoff
-    # (an already-overweight waitable unit must not block the fallback candidate and leave res empty -> buyx r=2).
+    # Hold for wait_arr only if at least one waitable unit survives -OVER (or priority bonus)
     fb.op('JNull', reg=wait_arr, offset='wh_d')
     fb.op('JSLte', a=wsum, b=b.const('f64', 0), offset='wh_d')
     fb.op('Mov', dst=i, src=b.const('i32', 0))
@@ -678,6 +663,11 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Add', dst=w_raw, a=w_raw, b=b.const('f64', DRONE_PRIO_BONUS))
     fb.op('JAlways', offset='wh_ok')
     fb.label('wh_nd')
+    fb.op('JFalse', cond=flamer_prio, offset='wh_nf')
+    fb.op('JNotEq', a=b.call('String.__compare', wk2, fb.dyn(fb.string('C_Special'))), b=b.const('i32', 0), offset='wh_nf')
+    fb.op('Add', dst=w_raw, a=w_raw, b=b.const('f64', FLAMER_PRIO_BONUS))
+    fb.op('JAlways', offset='wh_ok')
+    fb.label('wh_nf')
     fb.op('JSLt', a=sc, b=b.const('f64', -OVER), offset='wh')
     fb.label('wh_ok')
     fb.op('Bool', dst=has_wait, value=True)
@@ -685,8 +675,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Mov', dst=wait_def, src=w_raw)
     fb.op('JAlways', offset='wh')
     fb.label('wh_d')
-    # When near CP cap with < 5 free CP (cp_hold), check if any CP-blocked table unit in cp_arr would survive -OVER:
-    # if so, set cp_wait so over-target 3-CP fillers cannot exceed raw share + OVER or force-fill the empty-res fallback.
+    # Check if any CP-blocked table unit in cp_arr survives -OVER while cp_hold is active
     fb.op('JFalse', cond=cp_hold, offset='ch_d')
     fb.op('JNull', reg=cp_arr, offset='ch_d')
     fb.op('JSLte', a=wsum, b=b.const('f64', 0), offset='ch_d')
@@ -723,7 +712,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Mov', dst=fb_sc, src=b.const('f64', 0))
     n_left = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n_left, src=b.const('i32', 0))
-    is_dp = fb.reg(cx.t('bool'))
+    prio_b = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('s')
     fb.op('JSGte', a=i, b=b.field(0, 'length'), offset='s_done')
@@ -752,23 +741,26 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.label('nsh')
     fb.op('Sub', dst=sc, a=w, b=sh)
     fb.op('Sub', dst=w_raw, a=w_raw, b=sh)
-    fb.op('Bool', dst=is_dp, value=False)
+    fb.op('Mov', dst=prio_b, src=b.const('f64', 0))
     fb.op('JFalse', cond=drone_prio, offset='dp_s')
     fb.op('JNotEq', a=b.call('String.__compare', k2, fb.dyn(fb.string('C_Drone'))), b=b.const('i32', 0), offset='dp_s')
-    fb.op('Bool', dst=is_dp, value=True)
-    fb.op('Add', dst=w_raw, a=w_raw, b=b.const('f64', DRONE_PRIO_BONUS))
+    fb.op('Mov', dst=prio_b, src=b.const('f64', DRONE_PRIO_BONUS))
+    fb.op('JAlways', offset='pb_a')
     fb.label('dp_s')
+    fb.op('JFalse', cond=flamer_prio, offset='pb_d')
+    fb.op('JNotEq', a=b.call('String.__compare', k2, fb.dyn(fb.string('C_Special'))), b=b.const('i32', 0), offset='pb_d')
+    fb.op('Mov', dst=prio_b, src=b.const('f64', FLAMER_PRIO_BONUS))
+    fb.label('pb_a')
+    fb.op('Add', dst=w_raw, a=w_raw, b=prio_b)
+    fb.label('pb_d')
     fb.op('JNull', reg=fb_k, offset='fb_set')
     fb.op('JSLte', a=sc, b=fb_sc, offset='fb_ok')
     fb.label('fb_set')
     fb.op('Mov', dst=fb_sc, src=sc)
     fb.op('Mov', dst=fb_k, src=k2)
     fb.label('fb_ok')
-    # far over its weight: not bought (the 1-CP Combat Probe was the only kind fitting the last CP free after each loss
-    # and piled up to ~30% of Harkonnen's army against 5%, match 2026-10-24 03:17); while a higher-CP unit waits on
-    # CommandPoint near cap (cp_wait), also judge -OVER against raw doctrine share w_raw so 3-CP fillers cannot inflate
-    # their cap and refill 3-CP holes
-    fb.op('JTrue', cond=is_dp, offset='nover')
+    # Drop kinds > OVER above weight (also vs raw w_raw when cp_wait), unless priority-boosted
+    fb.op('JSGt', a=prio_b, b=b.const('f64', 0), offset='nover')
     fb.op('JSLt', a=sc, b=b.const('f64', -OVER), offset='over')
     fb.op('JFalse', cond=cp_wait, offset='nover')
     fb.op('JSGte', a=w_raw, b=b.const('f64', -OVER), offset='nover')
@@ -783,9 +775,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Mov', dst=sc, src=b.const('f64', 0))
     fb.label('pos')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', 1))
-    fb.op('JFalse', cond=is_dp, offset='dp_b')
-    fb.op('Add', dst=sc, a=sc, b=b.const('f64', DRONE_PRIO_BONUS))
-    fb.label('dp_b')
+    fb.op('Add', dst=sc, a=sc, b=prio_b)
     b.call('haxe.ds.StringMap.set', res, k2, fb.dyn(sc))
     fb.op('Incr', dst=n_left)
     fb.op('JSLte', a=sc, b=best, offset='s')
@@ -801,9 +791,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Incr', dst=n_left)
     fb.op('JAlways', offset='s')
     fb.label('s_done')
-    # Near-cap CP gate shared by both wait_arr hold paths: reserving CP for a wait_arr unit (Manpower/Solari with
-    # positive net prod) is valid only when the army is near cap (>= WAIT_CP_UTIL) and <= WAIT_CP_FREE CP stay free.
-    # Below that (e.g. post-wipeout rebuild or early game), never clear res or skip the fb_k empty-res fallback.
+    # Near-cap CP gate for wait_arr holds: only when >= WAIT_CP_UTIL used and <= WAIT_CP_FREE free
     wait_ok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=wait_ok, value=False)
     fb.op('JFalse', cond=has_wait, offset='wcp_d')
@@ -817,11 +805,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('JSLt', a=sc, b=sh, offset='wcp_d')
     fb.op('Bool', dst=wait_ok, value=True)
     fb.label('wcp_d')
-    # Reserve the last <= WAIT_CP_FREE CP near cap (>= WAIT_CP_UTIL) when a strongly under-target wait_arr unit
-    # (failed only Solari/Manpower with positive net prod: FuelCell & CommandPoint are already ready) beats every
-    # affordable table unit by WAIT_MARGIN and Solari net production is positive: stops MP-only fillers from draining
-    # cpf -> 0 while a 5-CP C_Drone waits 1-2 days for Solari. Never blocks when army is small (< WAIT_CP_UTIL),
-    # cpf > WAIT_CP_FREE, or Solari net <= 0.
+    # Reserve last <= WAIT_CP_FREE CP near cap when a wait_arr unit beats every affordable unit by WAIT_MARGIN
     fb.op('JFalse', cond=wait_ok, offset='wh_hold_d')
     fb.op('JSLte', a=n_left, b=b.const('i32', 0), offset='wh_hold_d')
     fb.op('JSLt', a=wait_def, b=b.const('f64', WAIT_DEF_MIN), offset='wh_hold_d')
@@ -997,7 +981,8 @@ def _gear_slots(cx, new_ids):
 
 
 def _drone_only_scores(cx, eqf, score):
-    """When `gear-gate` admitted a below-buffer pass only for Corrino's C_Drone LongCannons (`gdl`), strip other pairs."""
+    """When `gear-gate` admitted a below-buffer pass (`gdl`: 2 = empty unlocked slots only, 3 = empty slots or
+    Corrino C_Drone LongCannons), keep free empty-slot upgrades and strip full-slot paid replacements."""
     ft = cx.code.types[eqf.type.value].definition
     fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=eqf.type.value)
     b = B(fb)
@@ -1007,19 +992,37 @@ def _drone_only_scores(cx, eqf, score):
     for r in (0, 1, result):
         fb.op('JNull', reg=r, offset='done')
     gdl = _global_map(fb, b, cx, 'gdl')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', gdl, fb.dyn(1)), offset='done')
+    gv = b.call('haxe.ds.ObjectMap.get', gdl, fb.dyn(1))
+    fb.op('JNull', reg=gv, offset='done')
     b.call('haxe.ds.ObjectMap.remove', gdl, fb.dyn(1))
-    i = fb.reg(cx.t('i32'))
+    mode = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=mode, src=gv)
+    eq = b.call('ent.Faction.get_equipments', 1)
+    fb.op('JNull', reg=eq, offset='done')
+    i, s = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('next')
     fb.op('JSGte', a=i, b=b.field(0, 'length'), offset='done')
     item = b.call('hl.types.ArrayObj.getDyn', 0, i)
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=item, offset='next')
-    unit = b.cast(fb.get(item, 'unit', 'id'), 'String')
+    uobj = fb.get(item, 'unit')
+    fb.op('JNull', reg=uobj, offset='drop')
+    unit = b.cast(fb.get(uobj, 'id'), 'String')
     gear = b.cast(fb.get(item, 'equipment', 'id'), 'String')
     fb.op('JNull', reg=unit, offset='drop')
     fb.op('JNull', reg=gear, offset='drop')
+    used = b.call('logic.faction.Equipments.countCurrentFor', eq, uobj)
+    cap = b.call('logic.faction.Equipments.getMaxSlots', eq, unit)
+    fb.op('Mov', dst=s, src=b.const('i32', 0))
+    b.loop_head('sl')
+    fb.op('JSGte', a=s, b=cap, offset='sl_d')
+    fb.op('JFalse', cond=b.call('logic.faction.Equipments.hasUnlockedSlot', eq, s), offset='sl_d')
+    fb.op('Incr', dst=s)
+    fb.op('JAlways', offset='sl')
+    fb.label('sl_d')
+    fb.op('JSLt', a=used, b=s, offset='next')  # free empty unlocked slot (slot 0 or unlocked slot 1): keep
+    fb.op('JNotEq', a=mode, b=b.const('i32', 3), offset='drop')
     fb.op('JNotEq', a=b.call('String.__compare', unit, fb.dyn(fb.string('C_Drone'))), b=b.const('i32', 0), offset='drop')
     fb.op('JEq', a=b.call('String.__compare', gear, fb.dyn(fb.string('LongCannons'))), b=b.const('i32', 0), offset='next')
     fb.label('drop')
@@ -1167,10 +1170,8 @@ def build_gear_log(cx, helpers, new_ids):
 
 
 def build_gear_gate(cx, helpers, new_ids):
-    """Wrapper of AIController.checkEquipments' ResourceManager.compareGoals call (see module doc):
-    enforces `sol - sres >= cost + keep` (`GEAR_PEACE_SOL` outside `PLAN_LEVEL >= 2`, `GEAR_KEEP_SOL` during active
-    campaigns; returns -1 below floor except Corrino C_Drone LongCannons at `sol >= GEAR_DRONE_SOL`), and returns 1
-    above floor when `solari_carry - cost / NEED_DAYS >= 0`."""
+    """Wrap checkEquipments' compareGoals: zero-cost (`delta >= 0`) passes immediately; paid swaps require
+    `free >= cost + keep` & carry, else admit with `gdl` so `_drone_only_scores` keeps free empty-slot upgrades."""
     cg = cx.fn('logic.ai.ResourceManager.compareGoals')
     site = _one_site(cx, 'logic.ai.AIController.checkEquipments', 'logic.ai.ResourceManager.compareGoals')
     ct = cx.code.types[cg.type.value].definition
@@ -1189,14 +1190,12 @@ def build_gear_gate(cx, helpers, new_ids):
     fb.op('JNull', reg=fac, offset='end')
     vanilla_gate(fb, b, fac, 'end')
     zero = b.const('f64', 0)
-    cost = fb.reg(f64)
-    fb.op('Mov', dst=cost, src=b.const('f64', GEAR_COST_FALLBACK))
-    fb.op('JNull', reg=6, offset='no_d')
+    fb.op('JNull', reg=6, offset='free_d')
     delta = fb.reg(f64)
     fb.op('Unref', dst=delta, src=6)
-    fb.op('JSGte', a=delta, b=zero, offset='no_d')
+    fb.op('JSGte', a=delta, b=zero, offset='free_d')
+    cost = fb.reg(f64)
     fb.op('Sub', dst=cost, a=zero, b=delta)
-    fb.label('no_d')
     _, sol, carry = solari_carry(fb, b, cx, fac)
     sres = b.call('logic.ai.ResourceManager.getReservedResources', 0, fb.string('Solari'), b.const('i32', -1))
     free = fb.reg(f64)
@@ -1215,18 +1214,24 @@ def build_gear_gate(cx, helpers, new_ids):
     after = fb.reg(f64)
     fb.op('SDiv', dst=after, a=cost, b=b.const('f64', NEED_DAYS))
     fb.op('Sub', dst=after, a=carry, b=after)
-    fb.op('JSLt', a=after, b=zero, offset='end')
+    fb.op('JSLt', a=after, b=zero, offset='low')
     fb.op('Mov', dst=r, src=one)
     fb.op('JAlways', offset='end')
     fb.label('low')
-    fb.op('Mov', dst=r, src=b.const('i32', -1))
-    _is_fac(fb, b, cx, fac, 'Corrino', 'end')
-    fb.op('JSLt', a=sol, b=b.const('f64', GEAR_DRONE_SOL), offset='end')
+    mode = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=mode, src=b.const('i32', 2))  # 2 = free empty unlocked slots only
+    fb.op('Mov', dst=r, src=one)
+    _is_fac(fb, b, cx, fac, 'Corrino', 'set_gdl')
+    fb.op('JSLt', a=sol, b=b.const('f64', GEAR_DRONE_SOL), offset='set_gdl')
     eq = b.call('ent.Faction.get_equipments', fac)
-    fb.op('JNull', reg=eq, offset='end')
+    fb.op('JNull', reg=eq, offset='set_gdl')
     fb.op('JFalse', cond=b.call('logic.faction.Equipments.canApply', eq, fb.string('C_Drone'),
-                                fb.string('LongCannons'), b.const('i32', 0)), offset='end')
-    b.call('haxe.ds.ObjectMap.set', gdl, fb.dyn(fac), fb.dyn(one))
+                                fb.string('LongCannons'), b.const('i32', 0)), offset='set_gdl')
+    fb.op('Mov', dst=mode, src=b.const('i32', 3))  # 3 = free empty slots or Corrino C_Drone LongCannons
+    fb.label('set_gdl')
+    b.call('haxe.ds.ObjectMap.set', gdl, fb.dyn(fac), fb.dyn(mode))
+    fb.op('JAlways', offset='end')
+    fb.label('free_d')
     fb.op('Mov', dst=r, src=one)
     fb.label('end')
     fb.end_try(guard)
@@ -1238,10 +1243,7 @@ def build_gear_gate(cx, helpers, new_ids):
 
 
 def build_recruit_prio(cx, helpers, new_ids):
-    """recruit-prio wrapper on the AIController.hasResources call in ent.Structure.implInlineRecruit:
-    when vanilla fails due to a prio<=3 reservation (e.g. DeployMainBase sres=3000 blocking C_Drone prio=1 /
-    C_Elite prio=0), retry at RECRUIT_PRIO (3: bypasses prio<=3 while still respecting Main_* prio=5 and raw stock)
-    during Siege (dmode == 2), own_base_siege, or while Solari < RECRUIT_SAVE_SOL (2200)."""
+    """Wrap implInlineRecruit hasResources: retry at RECRUIT_PRIO (3) during Siege, own_base_siege, or Solari < 2200."""
     hr = cx.fn('logic.ai.AIController.hasResources')
     site = _one_site(cx, 'ent.Structure.implInlineRecruit', 'logic.ai.AIController.hasResources')
     ft = cx.code.types[hr.type.value].definition

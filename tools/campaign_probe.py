@@ -423,6 +423,9 @@ class Probe:
             return float(args[0].get('resNet', {}).get(args[1], 0.0)) if hasattr(args[0], 'get') else 0.0
         if name.endswith('ent.Faction.getResource'):
             return float(args[0].get('res', {}).get(args[1], 0.0)) if hasattr(args[0], 'get') else 0.0
+        if name.endswith('Faction.getVillages'):
+            arr = (args[0].get('structures') or {}).get('array', []) if hasattr(args[0], 'get') else []
+            return [s for s in arr if not (hasattr(s, 'get') and s.get('mainBase'))]
         raise AssertionError(f'unsupported call {name} (function {fid}, emitted by {self.built.get(fid, (None,))[0]}) {args}')
 
     def run(self, start, stops, limit=40000, before_op=None):

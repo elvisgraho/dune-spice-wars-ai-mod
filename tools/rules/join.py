@@ -223,6 +223,9 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     nt_fn = _build_neutral_vil_threat(cx, pw)
     new_ids.add(nt_fn)
     helpers['nvil_threat'] = nt_fn
+    helpers['pw'] = pw
+    helpers['terrain'] = terrain
+    helpers['neutral'] = neutral
     ft = cx.code.types[pick.type.value].definition
     args = [a.value for a in ft.args]
     fb = FB(cx, args, ft.ret.value, fun_type=pick.type.value)
@@ -492,7 +495,21 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.op('Add', dst=h, a=h, b=q)
     fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', s))
     _strong_tf(fb, b, tf, st)
-    fb.op('Mul', dst=q, a=h, b=_ratio(fb, b, JOIN_TO))
+    jto = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=jto, src=_ratio(fb, b, JOIN_TO))
+    fb.op('JNull', reg=st, offset='jto_d')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', s), offset='jto_d')
+    fb.op('JFalse', cond=b.call('ent.Structure.isVillage', st), offset='jto_d')
+    jsg = b.field(st, 'siege')
+    fb.op('JNull', reg=jsg, offset='jto_nv')
+    fb.op('JTrue', cond=b.field(jsg, 'contested'), offset='jto_d')
+    jbf = b.field(jsg, 'besiegingFaction')
+    fb.op('JNull', reg=jbf, offset='jto_nv')
+    fb.op('JNotEq', a=jbf, b=fac, offset='jto_d')
+    fb.label('jto_nv')
+    fb.op('Mov', dst=jto, src=_ratio(fb, b, NEUTRAL_JOIN_TO))
+    fb.label('jto_d')
+    fb.op('Mul', dst=q, a=h, b=jto)
     fb.op('SDiv', dst=q, a=q, b=tf)
     # ours: vanilla's pick (+ our turret cover there, x OWN_COVER_ATK; none at a sietch / renegade base)
     fb.op('CallN', dst=m, fun=cover, args=[fac, s, s, t_true, no_arr])

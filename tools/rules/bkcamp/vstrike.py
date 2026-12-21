@@ -648,16 +648,17 @@ def vs_held(fb, b, cx, fac, vsm, ffv, fsv, be, ffgo, t, my, mlen, pw):
 
 
 def vs_need(fb, b, vsm, ffv, be, ffh, ffcap, ffneed):
-    """The pick's send cap and launch need in a strike: no cap (the whole stack goes, user: plow through with all units),
-    BK_PRESS x ffh for V (or BC_FF_K_SOLO x ffh when solo `VS_VIL_N <= 1`)."""
+    """The pick's send cap and launch need in a strike: no cap on the contested enemy strike village V itself
+    (`vsm && ffv == be && owner != null`; neutral / fallback villages keep `ffcap = BC_ATT_K * ffh`),
+    and BK_PRESS x ffh for V (or BC_FF_K_SOLO x ffh when solo `VS_VIL_N <= 1`)."""
     skip = _uid('vsn')
     cx = fb.cx
     fb.op('JFalse', cond=vsm, offset=skip)
-    fb.op('Mov', dst=ffcap, src=b.const('f64', 1 << 30))
     fb.op('JNotEq', a=ffv, b=be, offset=skip)
-    fb.op('Mul', dst=ffneed, a=ffh, b=b.const('f64', float(BK_PRESS)))
     vno = b.call('ent.Entity.get_owner', ffv)
     fb.op('JNull', reg=vno, offset=skip)
+    fb.op('Mov', dst=ffcap, src=b.const('f64', 1 << 30))
+    fb.op('Mul', dst=ffneed, a=ffh, b=b.const('f64', float(BK_PRESS)))
     vnv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.VS_VIL_N), fb.dyn(vno))
     fb.op('JNull', reg=vnv, offset=skip)
     vnq = fb.reg(cx.t('f64'))
