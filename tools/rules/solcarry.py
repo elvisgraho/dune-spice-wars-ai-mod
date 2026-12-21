@@ -77,6 +77,13 @@ INVESTIGATE_T = 7     # AIOrderType Investigate (Basic Military Defense Protect 
 SOL_CARRY_FLOOR = 500  # positive free Solari above this adds (hv - floor) / (2 * NEED_DAYS) to lasting carry
 SOL_BUF_SMOOTH = 600   # at or above this Solari stock, lasting/spend carry uses symmetric ema_slow (ignores 2-day troughs)
 BOTTLENECK_SOL = 400   # minimum Solari stock for critical bottleneck buildings to bypass hard carry NaN veto
+KIT_SOL_MAP = 'bckrs'   # faction -> Solari quote reserved for MDefenseSabotage (posted by opsbrain/buying.py)
+KIT_SOL_T_MAP = 'bckrt'  # faction -> State.time when KIT_SOL_MAP was posted
+KIT_SOL_W_MAP = 'bckrw'  # faction -> State.time when Phase-1 kitwait is actively waiting on MDefenseSabotage
+KIT_SOL_TTL = 60        # s: freshness TTL for KIT_SOL_* posts
+KIT_SOL_PAD = 20        # Solari buffer above MDefenseSabotage quote (500 + 20 = 520)
+KIT_SOL_DAYS = 10       # max days of positive Solari net to reach kit floor for pausing Solari-cost buildings
+KIT_SOL_REC_DAYS = 4    # max days of positive Solari net to pause non-defense/non-assassination recruiting in kitwait
 UPKEEP_EXEMPT = frozenset({  # Solari-generating & multiplier buildings exempt from hard NaN carry vetoes
     'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks',
     'Main_ChoamBranch', 'Main_Monument', 'SpiceSilos', 'InvestmentOffice',
@@ -259,6 +266,61 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
         return
     u = _uid('uk')
     zero = b.const('f64', 0)
+    # Kit Solari reserve (Match #15 Bug #2): while opsbrain/buying.py posts a fresh MDefenseSabotage Solari reserve
+    # (`bckrs` / `bckrt`, PLAN_LEVEL >= 2, ILandsraad >= 2, !has_ds, intel >= 350), pause non-essential buildings whose
+    # Solari build cost would leave stock < krs + KIT_SOL_PAD (520) when sol_net > 0 and reachable within KIT_SOL_DAYS.
+    # Zero-Solari village buildings (Refinery, Marketplace, PlascreteFactory, MissileBattery, etc.) always pass.
+    fac_k = fb.dyn(1)
+    krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fac_k)
+    fb.op('JNull', reg=krsv, offset=u + 'krx')
+    krtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_T_MAP), fac_k)
+    fb.op('JNull', reg=krtv, offset=u + 'krx')
+    kage, kreq, kst, knet, krch, csol = (fb.reg(cx.t('f64')) for _ in range(6))
+    fb.op('SafeCast', dst=kage, src=krtv)
+    fb.op('Sub', dst=kage, a=b.field(_state(fb, b, cx), 'time'), b=kage)
+    fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset=u + 'krx')
+    bks.own_base_siege(fb, b, cx, 1, u + 'krx')
+    fb.op('Mov', dst=knet, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)))
+    fb.op('JSLte', a=knet, b=zero, offset=u + 'krx')
+    fb.op('SafeCast', dst=kreq, src=krsv)
+    fb.op('Add', dst=kreq, a=kreq, b=b.const('f64', KIT_SOL_PAD))
+    fb.op('Mov', dst=kst, src=b.call('ent.Faction.getResource', 1, b.const('i32', RES_SOLARI)))
+    fb.op('Mul', dst=krch, a=knet, b=b.const('f64', KIT_SOL_DAYS))
+    fb.op('Add', dst=krch, a=krch, b=kst)
+    fb.op('JSLt', a=krch, b=kreq, offset=u + 'krx')
+    ks_s = b.as_a(se, 'ent.Structure', u + 'krx')
+    ks_up = b.field(ks_s, 'upgrades')
+    fb.op('JNull', reg=ks_up, offset=u + 'krx')
+    gc = cx.fn('logic.Upgrades.getCost')
+    gcn = []
+    for t_ in [a.value for a in cx.code.types[gc.type.value].definition.args][2:]:
+        r_ = fb.reg(t_)
+        fb.op('Null', dst=r_)
+        gcn.append(r_)
+    kcost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
+    fb.op('CallN', dst=kcost, fun=gc.findex.value, args=[ks_up, ks] + gcn)
+    fb.op('JNull', reg=kcost, offset=u + 'krx')
+    fb.op('Mov', dst=csol, src=zero)
+    ki, krs_s, kq_f = fb.reg(cx.t('i32')), fb.reg(cx.t('String')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ki, src=b.const('i32', 0))
+    b.loop_head(u + 'kl')
+    fb.op('JSGte', a=ki, b=b.field(kcost, 'length'), offset=u + 'kd')
+    kit_e = b.call('hl.types.ArrayObj.getDyn', kcost, ki)
+    fb.op('Incr', dst=ki)
+    fb.op('JNull', reg=kit_e, offset=u + 'kl')
+    fb.op('DynGet', dst=krs_s, obj=kit_e, field=cx.s('res'))
+    fb.op('JNull', reg=krs_s, offset=u + 'kl')
+    fb.op('JNotEq', a=b.call('String.__compare', krs_s, fb.dyn(fb.string('Solari'))), b=b.const('i32', 0), offset=u + 'kl')
+    fb.op('DynGet', dst=kq_f, obj=kit_e, field=cx.s('qty'))
+    fb.op('Add', dst=csol, a=csol, b=kq_f)
+    fb.op('JAlways', offset=u + 'kl')
+    fb.label(u + 'kd')
+    fb.op('JSLte', a=csol, b=zero, offset=u + 'krx')
+    fb.op('Sub', dst=krch, a=kst, b=csol)
+    fb.op('JSGte', a=krch, b=kreq, offset=u + 'krx')
+    fb.op('Mov', dst=why, src=fb.string('kitres'))
+    fb.op('JAlways', offset='nan')
+    fb.label(u + 'krx')
     cu, ci, pu = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=cu, src=zero)
     fb.op('Mov', dst=ci, src=zero)
@@ -343,7 +405,10 @@ def build_sol_recruit(cx, helpers, new_ids):
     bks.own_base_siege(fb, b, cx, fac, 'end')   # the existential fight first: a real siege re-recruits whatever the carry
     # Under an active detected assassination, never block recruiting below ASN_MIN_ARMIES living combat armies so a
     # wiped-out faction can always field 1-2 units to run `InvestigateVillage` regardless of lagging EMA `solgate`.
+    is_asn = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=is_asn, value=False)
     _assassination(fb, b, fac, 'no_asn')
+    fb.op('Bool', dst=is_asn, value=True)
     arr, alen = _my_armies(fb, b, fac, 'end')   # null armies => 0 combat armies (< 2) => allow recruit
     acnt, ai = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=acnt, src=b.const('i32', 0))
@@ -355,7 +420,27 @@ def build_sol_recruit(cx, helpers, new_ids):
     fb.op('JSLt', a=acnt, b=b.const('i32', ASN_MIN_ARMIES), offset='end')
     fb.label('no_asn')
     net, stock, carry = solari_carry(fb, b, cx, fac, lasting=True)   # a unit's upkeep lasts: the persistent net carries it, not a one-off stock
-    fb.op('JSGte', a=carry, b=_qty(fb, b, unit_floor()), offset='end')
+    fb.op('JSLt', a=carry, b=_qty(fb, b, unit_floor()), offset='gate_hit')
+    # During active Phase-1 kitwait (`bckrw` fresh, posted by buying.py when due and PHASE != 2), briefly pause
+    # non-defense/non-assassination recruiting while stock < krs + KIT_SOL_PAD and reachable within KIT_SOL_REC_DAYS.
+    fb.op('JTrue', cond=is_asn, offset='end')
+    krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fb.dyn(fac))
+    fb.op('JNull', reg=krsv, offset='end')
+    krwv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_W_MAP), fb.dyn(fac))
+    fb.op('JNull', reg=krwv, offset='end')
+    kage, kreq, knet_i, krch = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('SafeCast', dst=kage, src=krwv)
+    fb.op('Sub', dst=kage, a=b.field(_state(fb, b, cx), 'time'), b=kage)
+    fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset='end')
+    fb.op('SafeCast', dst=kreq, src=krsv)
+    fb.op('Add', dst=kreq, a=kreq, b=b.const('f64', KIT_SOL_PAD))
+    fb.op('JSGte', a=stock, b=kreq, offset='end')
+    fb.op('Mov', dst=knet_i, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)))
+    fb.op('JSLte', a=knet_i, b=b.const('f64', 0), offset='end')
+    fb.op('Mul', dst=krch, a=knet_i, b=b.const('f64', KIT_SOL_REC_DAYS))
+    fb.op('Add', dst=krch, a=krch, b=stock)
+    fb.op('JSLt', a=krch, b=kreq, offset='end')
+    fb.label('gate_hit')
     fb.op('Mov', dst=r, src=b.const('i32', 1))
     _throttle(fb, b, cx, 'solgate', fac, SOLGATE_LOG_T, 'end')
     _log_ev(fb, b, cx, helpers, 'solgate', [('f', fb.get(fac, 'kind')), ('carry', carry), ('sol', stock), ('net', net)])

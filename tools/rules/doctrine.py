@@ -384,7 +384,6 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     ok_idx = er_names.index('Success')
     mr_idx = er_names.index('MissingResources')
     marr_t = er_def.constructs[mr_idx].params[0].value
-    gp = cx.fn('ent.Faction.getResourceProduction')
     ft = cx.code.types[bu.type.value].definition
     fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=bu.type.value)
     b = B(fb)
@@ -400,7 +399,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     cp_arr = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=cp_arr)
     # affordable now: drop kinds the main base refuses; record kinds only waiting on Manpower/Solari (with positive
-    # production) in wait_arr and kinds waiting on CommandPoint (plus optional Manpower/Solari) in cp_arr so cheap
+    # net production) in wait_arr and kinds waiting on CommandPoint (plus optional Manpower/Solari) in cp_arr so cheap
     # units don't renormalize away their share and lock in 3-CP fillers
     g0 = fb.try_()
     fb.op('JNull', reg=0, offset='a_end')
@@ -414,16 +413,10 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
         r = fb.reg(a.value)
         fb.op('Null', dst=r)  # as AIUnits.buyUnit calls it
         nulls.append(r)
-    gp_nulls = []
-    for t_ in [a.value for a in cx.code.types[gp.type.value].definition.args][2:]:
-        r_ = fb.reg(t_)
-        fb.op('Null', dst=r_)
-        gp_nulls.append(r_)
     rr = fb.reg(crt.ret.value)
     marr = fb.reg(marr_t)
     mi, mlen = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     rnm = fb.reg(cx.t('String'))
-    prod = fb.reg(cx.t('f64'))
     mr_cp = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=mr_cp, value=False)
     fb.op('Mov', dst=i, src=b.field(0, 'length'))
@@ -451,14 +444,14 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('JNull', reg=rnm, offset='a_drop')
     fb.op('JNotEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('Manpower'))), b=b.const('i32', 0),
           offset='mr_sol')
-    fb.op('CallN', dst=prod, fun=gp.findex.value, args=[1, b.const('i32', DEN_RES_MP)] + gp_nulls)
-    fb.op('JSGt', a=prod, b=b.const('f64', 0), offset='mr')
+    fb.op('JSGt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', DEN_RES_MP)),
+          b=b.const('f64', 0), offset='mr')
     fb.op('JAlways', offset='a_drop')
     fb.label('mr_sol')
     fb.op('JNotEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('Solari'))), b=b.const('i32', 0),
           offset='mr_cp')
-    fb.op('CallN', dst=prod, fun=gp.findex.value, args=[1, b.const('i32', RES_SOLARI)] + gp_nulls)
-    fb.op('JSGt', a=prod, b=b.const('f64', 0), offset='mr')
+    fb.op('JSGt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', 0), offset='mr')
     fb.op('JAlways', offset='a_drop')
     fb.label('mr_cp')
     fb.op('JNotEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('CommandPoint'))), b=b.const('i32', 0),
@@ -745,31 +738,41 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Incr', dst=n_left)
     fb.op('JAlways', offset='s')
     fb.label('s_done')
+    # Near-cap CP gate shared by both wait_arr hold paths: reserving CP for a wait_arr unit (Manpower/Solari with
+    # positive net prod) is valid only when the army is near cap (>= WAIT_CP_UTIL) and <= WAIT_CP_FREE CP stay free.
+    # Below that (e.g. post-wipeout rebuild or early game), never clear res or skip the fb_k empty-res fallback.
+    wait_ok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=wait_ok, value=False)
+    fb.op('JFalse', cond=has_wait, offset='wcp_d')
+    c_cp2 = b.const('i32', RES_CP)
+    w_cap = b.call('ent.Faction.getCachedResProd', 1, c_cp2)
+    fb.op('JSLte', a=w_cap, b=b.const('f64', 0), offset='wcp_d')
+    w_free = b.call('ent.Faction.getCachedResNetProd', 1, c_cp2)
+    fb.op('JSGt', a=w_free, b=b.const('f64', WAIT_CP_FREE), offset='wcp_d')
+    fb.op('Sub', dst=sc, a=w_cap, b=w_free)
+    fb.op('Mul', dst=sh, a=w_cap, b=b.const('f64', float(WAIT_CP_UTIL)))
+    fb.op('JSLt', a=sc, b=sh, offset='wcp_d')
+    fb.op('Bool', dst=wait_ok, value=True)
+    fb.label('wcp_d')
     # Reserve the last <= WAIT_CP_FREE CP near cap (>= WAIT_CP_UTIL) when a strongly under-target wait_arr unit
-    # (failed only Solari/Manpower: FuelCell & CommandPoint are already ready) beats every affordable table unit by
-    # WAIT_MARGIN and Solari net production is positive: stops MP-only fillers from draining cpf -> 0 while a 5-CP
-    # C_Drone waits 1-2 days for Solari. Never blocks when army is small (< WAIT_CP_UTIL) or Solari net <= 0.
+    # (failed only Solari/Manpower with positive net prod: FuelCell & CommandPoint are already ready) beats every
+    # affordable table unit by WAIT_MARGIN and Solari net production is positive: stops MP-only fillers from draining
+    # cpf -> 0 while a 5-CP C_Drone waits 1-2 days for Solari. Never blocks when army is small (< WAIT_CP_UTIL),
+    # cpf > WAIT_CP_FREE, or Solari net <= 0.
+    fb.op('JFalse', cond=wait_ok, offset='wh_hold_d')
     fb.op('JSLte', a=n_left, b=b.const('i32', 0), offset='wh_hold_d')
     fb.op('JSLt', a=wait_def, b=b.const('f64', WAIT_DEF_MIN), offset='wh_hold_d')
     fb.op('Add', dst=sc, a=aff_def, b=b.const('f64', WAIT_MARGIN))
     fb.op('JSLt', a=wait_def, b=sc, offset='wh_hold_d')
     fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
           b=b.const('f64', 0), offset='wh_hold_d')
-    c_cp2 = b.const('i32', RES_CP)
-    w_cap = b.call('ent.Faction.getCachedResProd', 1, c_cp2)
-    fb.op('JSLte', a=w_cap, b=b.const('f64', 0), offset='wh_hold_d')
-    w_free = b.call('ent.Faction.getCachedResNetProd', 1, c_cp2)
-    fb.op('JSGt', a=w_free, b=b.const('f64', WAIT_CP_FREE), offset='wh_hold_d')
-    fb.op('Sub', dst=sc, a=w_cap, b=w_free)
-    fb.op('Mul', dst=sh, a=w_cap, b=b.const('f64', float(WAIT_CP_UTIL)))
-    fb.op('JSLt', a=sc, b=sh, offset='wh_hold_d')
     fb.op('Mov', dst=res, src=_new_smap(fb, b, cx))
     fb.op('Mov', dst=n_left, src=b.const('i32', 0))
     fb.op('Mov', dst=best, src=b.const('f64', -1))
     fb.op('Null', dst=bk)
     fb.label('wh_hold_d')
     fb.op('JSGt', a=n_left, b=b.const('i32', 0), offset='log')
-    fb.op('JTrue', cond=has_wait, offset='log')
+    fb.op('JTrue', cond=wait_ok, offset='log')
     fb.op('JTrue', cond=cp_wait, offset='log')
     fb.op('JNull', reg=fb_k, offset='log')
     fb.op('Mov', dst=best, src=b.const('f64', 1))

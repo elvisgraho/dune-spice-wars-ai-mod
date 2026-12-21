@@ -23,6 +23,12 @@ CF_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MCeaseFire
                 if q['res'] == 'Intel')
 DS_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseSabotage' for q in r['cost']
                 if q['res'] == 'Intel')
+DS_SOLARI = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseSabotage' for q in r['cost']
+                 if q['res'] == 'Solari')
+DS_SOL_INT_MIN = 350.0  # Intel floor to activate the MDefenseSabotage Solari reserve (within ~1-2 days of 500 Intel)
+KIT_SOL_MAP = 'bckrs'   # faction -> Solari quote reserved for MDefenseSabotage (read by solcarry.py)
+KIT_SOL_T_MAP = 'bckrt'  # faction -> State.time when KIT_SOL_MAP was posted (freshness TTL in solcarry.py)
+KIT_SOL_W_MAP = 'bckrw'  # faction -> State.time when Phase-1 kitwait is actively waiting on MDefenseSabotage
 
 
 def _cf_present(fb, b, cx, mm, yes):
@@ -238,11 +244,19 @@ def build_ops_buy(cx, helpers, new_ids):
     # rest), Supply Drop (the campaign's, slots.py rule 3 cancels a held op to buy it), Cell Search (the answer to a detected
     # assassination: Solari only), Assassination (a valid use of Intel, never blocked), and Cease Fire while `due` is false.
     kri = fb.reg(cx.t('f64'))  # the reserve: the quote's Intel (0: no reserve this pass)
+    krs = fb.reg(cx.t('f64'))  # the quote's Solari (0: no Solari reserve this pass)
     fb.op('Mov', dst=kri, src=b.const('f64', 0))
+    fb.op('Mov', dst=krs, src=b.const('f64', 0))
     knm = _global_map(fb, b, cx, bks.KIT_NEED)  # the Intel the kit still lacks (tradegoods.py asks for it); gone unless set below
     b.call('haxe.ds.ObjectMap.remove', knm, fb.dyn(fac))
     kkm = _global_map(fb, b, cx, bks.KIT_KEEP)  # the quote itself: the trade gives keep it (a gap of 0 still holds the Intel)
     b.call('haxe.ds.ObjectMap.remove', kkm, fb.dyn(fac))
+    krsm = _global_map(fb, b, cx, KIT_SOL_MAP)
+    krtm = _global_map(fb, b, cx, KIT_SOL_T_MAP)
+    krwm = _global_map(fb, b, cx, KIT_SOL_W_MAP)
+    b.call('haxe.ds.ObjectMap.remove', krsm, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', krtm, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', krwm, fb.dyn(fac))
     fb.op('JFalse', cond=kres, offset='kr_end')
     kmm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=kmm, offset='kr_end')
@@ -272,10 +286,12 @@ def build_ops_buy(cx, helpers, new_ids):
     ckq = b.call('logic.faction.MissionManager.getMissionCost', kmm, infk, tfk)
     fb.op('JNull', reg=ckq, offset='kr_qd')
     fb.op('Mov', dst=kri, src=b.call('$HTools.getResAmount', fb.string('Intel'), ckq))
+    fb.op('Mov', dst=krs, src=b.call('$HTools.getResAmount', fb.string('Solari'), ckq))
     fb.label('kr_qd')
     fb.op('JSGt', a=kri, b=b.const('f64', 0), offset='kr_ok')
     fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='kr_end')
     fb.op('Mov', dst=kri, src=b.const('f64', DS_INTEL))
+    fb.op('Mov', dst=krs, src=b.const('f64', DS_SOLARI))
     fb.label('kr_ok')
     b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(kri))
     kgap = fb.reg(cx.t('f64'))
@@ -308,6 +324,30 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNotEq', a=k_pi, b=b.const('i32', 2), offset='kr_sdd')
     fb.op('Bool', dst=k_sdok, value=True)
     fb.label('kr_sdd')
+    # Solari reserve for MDefenseSabotage (Match #15 Bug #2): once Intel >= DS_SOL_INT_MIN (350, within ~1-2 days of 500
+    # or already >= 500) with PLAN_LEVEL >= 2, ILandsraad >= 2, and !has_ds, post KIT_SOL_MAP / KIT_SOL_T_MAP so solcarry
+    # pauses non-essential Solari-cost buildings, and protect krs from rival ops in `kr_d` below; also post KIT_SOL_W_MAP
+    # when actively waiting in Phase-1 kitwait (due and PHASE != 2).
+    k_sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    k_sres = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=k_sres, value=False)
+    fb.op('JSLt', a=k_int, b=b.const('f64', DS_SOL_INT_MIN), offset='kr_sr_d')
+    fb.op('JSLte', a=krs, b=b.const('f64', 0), offset='kr_sr_d')
+    fb.op('Bool', dst=k_sres, value=True)
+    ks_t = fb.dyn(b.field(state, 'time'))
+    b.call('haxe.ds.ObjectMap.set', krsm, fb.dyn(fac), fb.dyn(krs))
+    b.call('haxe.ds.ObjectMap.set', krtm, fb.dyn(fac), ks_t)
+    fb.op('JFalse', cond=due, offset='kr_sr_d')
+    fb.op('JNull', reg=bkl_r, offset='kr_sr_d')
+    ks_be = bks.camp_base(fb, b, cx, fac, bkl_r, 'kr_sr_d')
+    ks_ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(ks_be))
+    fb.op('JNull', reg=ks_ph, offset='kr_sr_w')
+    ks_pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=ks_pi, src=ks_ph)
+    fb.op('JEq', a=ks_pi, b=b.const('i32', 2), offset='kr_sr_d')  # Phase-2 strike: never pause unit recruiting
+    fb.label('kr_sr_w')
+    b.call('haxe.ds.ObjectMap.set', krwm, fb.dyn(fac), ks_t)
+    fb.label('kr_sr_d')
     kn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kn, src=b.field(res, 'length'))
     b.loop_head('kr_d')  # backwards: removal shifts the tail
@@ -331,10 +371,18 @@ def build_ops_buy(cx, helpers, new_ids):
                  b.cast(fb.get(ekd, 'targetFaction'), 'ent.Faction'))
     fb.op('JNull', reg=ckd, offset='kr_d')
     kci = b.call('$HTools.getResAmount', fb.string('Intel'), ckd)
-    fb.op('JSLte', a=kci, b=b.const('f64', 0), offset='kr_d')  # costs no Intel
+    fb.op('JSLte', a=kci, b=b.const('f64', 0), offset='kr_cs')  # costs no Intel: still check Solari reserve
     kleft = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=kleft, a=k_int, b=kci)
-    fb.op('JSGte', a=kleft, b=kri, offset='kr_d')  # still leaves the kit's Intel
+    fb.op('JSLt', a=kleft, b=kri, offset='kr_drp')  # would break the kit's Intel reserve
+    fb.label('kr_cs')
+    fb.op('JFalse', cond=k_sres, offset='kr_d')
+    kcs = b.call('$HTools.getResAmount', fb.string('Solari'), ckd)
+    fb.op('JSLte', a=kcs, b=b.const('f64', 0), offset='kr_d')  # costs no Solari
+    ksleft = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=ksleft, a=k_sol, b=kcs)
+    fb.op('JSGte', a=ksleft, b=krs, offset='kr_d')  # still leaves the kit's Solari
+    fb.label('kr_drp')
     b.call('hl.types.ArrayObj.splice', res, kn, b.const('i32', 1))
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idd))
     fb.op('JAlways', offset='kr_d')

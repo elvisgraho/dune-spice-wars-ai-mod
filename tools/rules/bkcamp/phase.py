@@ -59,6 +59,9 @@ BC_GO_CAP_DMG = 1200 # ... this long once the base is below BC_DMG_HP of its lif
 BC_DMG_HP = 0.97
 BC_STALE = 30       # s: a campaign no member ran this long is paused: its clocks stand still, a go re-arms at its force test
 BC_KS_KIT_WAIT = 600  # kit strike: a go waits for Defense Breaches held by a member this long into the muster
+BC_KS_WAIT_MAX = 120    # s: max time unstarted kitwait holds a ready army once it reaches kg_in
+BC_KS_UNSTART_EL = 240  # s: max Phase-1 elapsed time before unstarted kitwait stops blocking 1 -> 2
+BC_KS_WAIT_LATE = 20    # s: grace window past BC_KS_UNSTART_EL so buying.py sees KIT_WANT on late arrival
 BC_KS_NOPREP = 120   # s: with no member holding / starting Defense Breaches and none at Landsraad 2 (nobody can buy it), a go waits only this long
                      # (151125: ~540 s wait for a kit the designated member, at Landsraad 0 with every agent placed, could not start; a guess)
 BC_REL_K = 1.2       # kit wait release: the muster holds this x the go bar (BC_KILL x Da) across the coalition, split by each member's Pm share; its other armies are free for its own asks
@@ -1001,17 +1004,34 @@ def _emit_phase(c):
     fb.op('JTrue', cond=anv, offset='kg_ok')
     fb.op('JTrue', cond=kit, offset='kg_ok')
     fb.op('JTrue', cond=urg, offset='kg_ok')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_WANT), be_dk, t_dk)  # the strike is due and waits for a kit: the preparer buys it now (buying.py)
-    # the long wait only while the soonest member can pay Defense Breaches inside it (its ETA, `kit_eta`, within what the wait
-    # has left: killplan 5df0e23c, Smugglers 367 Intel of 500 at +0.13/s waited the whole 600 s for nothing); else the short one
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_WANT), be_dk, t_dk)  # strike due: preparer buys kit now
+    # Cap unstarted kitwait (!kit): record first wait in this muster (`bckws`, reset if < since);
+    # lim = min(ws_el + BC_KS_WAIT_MAX, max(BC_KS_UNSTART_EL, ws_el + BC_KS_WAIT_LATE)).
+    m_kws = _global_map(fb, b, cx, 'bckws')
     lim, kw_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=lim, src=b.const('f64', BC_KS_KIT_WAIT))
+    fb.op('Mov', dst=kw_, src=t)
+    wsv = b.call('haxe.ds.ObjectMap.get', m_kws, be_dk)
+    fb.op('JNull', reg=wsv, offset='kg_ws')
+    fb.op('SafeCast', dst=kw_, src=wsv)
+    fb.op('JSGte', a=kw_, b=since, offset='kg_wo')
+    fb.label('kg_ws')
+    fb.op('Mov', dst=kw_, src=t)
+    b.call('haxe.ds.ObjectMap.set', m_kws, be_dk, t_dk)
+    fb.label('kg_wo')
+    fb.op('Sub', dst=kw_, a=kw_, b=since)
+    f_uel, f_wmx = b.const('f64', BC_KS_UNSTART_EL), b.const('f64', BC_KS_WAIT_MAX)
+    fb.op('Add', dst=lim, a=kw_, b=b.const('f64', BC_KS_WAIT_LATE))
+    fb.op('JSGte', a=lim, b=f_uel, offset='kg_wm')
+    fb.op('Mov', dst=lim, src=f_uel)
+    fb.label('kg_wm')
+    fb.op('Add', dst=kw_, a=kw_, b=f_wmx)
+    fb.op('JSLte', a=lim, b=kw_, offset='kg_wc')
+    fb.op('Mov', dst=lim, src=kw_)
+    fb.label('kg_wc')
+    fb.op('JSGte', a=el, b=lim, offset='kg_to')
     fb.op('Add', dst=kw_, a=keta, b=el)
-    # solo campaign with MDefenseSabotage neither held nor started (`kit` is False; held/started already passed above):
-    # bypass with 0 s wait ONLY when urgent (`not solo_flr`: urg or 0 < REAL_ETA <= BC_SOLO_URG_ETA) OR when MDefenseSabotage
-    # is infeasible (`keta < 0` or `keta + el > BC_KS_KIT_WAIT`, e.g. ILandsraad < 2 or low Intel income — never hang or wait
-    # BC_KS_NOPREP); non-urgent solo with feasible keta (including keta == 0 payable now) waits in kit_gate up to BC_KS_KIT_WAIT
-    # (bounded by KILL_FIT and kittimeout). Coalition (`sol_b == False`) stays 100% untouched.
+    # solo (!kit): bypass immediately if urgent (!solo_flr) or infeasible (keta < 0 or keta + el > lim);
+    # non-urgent solo with feasible keta waits up to lim (bounded by KILL_FIT and kittimeout).
     ksv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fac_dk)
     fb.op('JNull', reg=ksv, offset='kg_cs')
     fb.op('SafeCast', dst=sol_b, src=ksv)
