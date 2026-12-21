@@ -8,6 +8,8 @@
   * `FACTION_BUILD`: + `FACTION_W` where `_can_add` allows (`OppressionHeadquarter`, `Main_BlackMarketBranch`, `SpiceSilos`,
     `InvestmentOffice`, plus Corrino/Main high-ROI wings). `NuclearSilo` -> NaN (`nuke`).
   * `MonitoringStation`: hard-capped at `MON_CAP` per faction (`moncap`); penalized on last slot when fuel/intel needed.
+  * `fc_upkeep_kinds()` (10-FC village buildings: `MilitaryFactory`, `ExperimentalAlloyFurnace`, `ResearchStation`):
+    NaN (`fcupk`) while `dfuel` is set and free FuelCell < `FC_UPK_MIN` (15: 10 upkeep + 5 drone reserve).
   * Value model (`value_table` / `_res_value` / `RES_VALUE`): + `ECON_K x (output x factor x value - upkeep x value)`,
     capped resources (`RES_CAPPED`), `RES_SOFT` water floor, `water-rank` wind steering & `weakwater` filter,
     `WaterExtractor` + `WX_BONUS`, `FuelCellFactory` + `FC_BONUS` when `dfuel` and net FuelCell < `FC_NEED`,
@@ -47,6 +49,7 @@ FC_LOW_SOL = 300    # minimum Solari stock for strong FuelCellFactory / DataCent
 FC_LOW_BONUS = 90   # strong FuelCellFactory bonus when dfuel & fc_free < FC_LOW & Solari >= FC_LOW_SOL
 FC_NEED = 25        # net FuelCell below which a dfuel faction gets FC_BONUS on FuelCellFactory
 FC_BONUS = 25       # mild FuelCellFactory bonus while dfuel & FC_LOW <= net FuelCell < FC_NEED
+FC_UPK_MIN = 15     # min free FuelCell before dfuel builds 10-FC-upkeep village buildings (10 upkeep + 5 drone reserve)
 DC_MIN_T = 900      # s: game time after which low-Intel DataCenter bonus activates
 DC_INTEL_MIN = 12   # net Intel/day below which DataCenter gets DC_BONUS (after DC_MIN_T & Solari >= FC_LOW_SOL)
 DC_BONUS = 35       # score bonus for DataCenter while t >= DC_MIN_T & net Intel < DC_INTEL_MIN & Solari >= FC_LOW_SOL
@@ -84,6 +87,15 @@ NO_DEMO = ('Manpower', 'Plascrete')  # vanilla surplus demolition off (Recruitme
 def siege_keep():
     """The building ids a besieged base still builds: the data's Military domain plus the Plascrete factories (the Command Post costs Plascrete)."""
     return sorted({r['id'] for r in game_rows('building', False) if r.get('domain') == 'Military'} | set(PC_BUILD) | set(auth_kinds()))  # + the Authority kinds: `auth-build` scores them
+
+
+def fc_upkeep_kinds():
+    """Non-nuke buildings whose first state consumes FuelCell upkeep (CDB: MilitaryFactory,
+    ExperimentalAlloyFurnace, ResearchStation; Airfield consumes 0 FC)."""
+    return sorted(r['id'] for r in game_rows('building', False)
+                  if r.get('id') not in NUKE
+                  and any(u.get('res') == 'FuelCell' and (u.get('qty') or 0) > 0
+                          for u in ((r.get('states') or [{}])[0].get('upkeep') or [])))
 
 
 def _is(fb, b, ks, ids, yes):
@@ -271,13 +283,8 @@ def _res_value(fb, b, cx, fac, ri, dst, bank=None):
 
 
 def swap_kinds():
-    """[(building id, [(res index, amount)], [(res index, qty)])]: the buildings `_passive_swap` can price from the data
-    alone. A kind is priced when its first state's attributes are all flat, unconditional-by-faction production of a valued
-    resource (TRes_Prod_Flat; at least one) and every upkeep resource is valued. A kind with any other attribute (a trait for
-    the villages around, stealth detection, a bonus to another building: SpiceSilos, MaintenanceCenter, ResearchStation,
-    MonitoringStation, Military Base ...) has its worth in effects nothing here prices, so it is not comparable and is never
-    a victim; nor is a per-wind producer (its output needs the zone), a Manpower / Plascrete producer (vanilla's surplus
-    demolition is off for them: NO_DEMO, `pcdump`), a main-base, special-investment, faction or nuke kind."""
+    """[(building id, [(res index, amount)], [(res index, qty)])]: buildings `_passive_swap` can price from flat
+    unconditional TRes_Prod_Flat outputs and valued upkeep (excludes quirks, per-wind, NO_DEMO, Main_*/SI*/MB*/faction/nuke)."""
     ids = [r['id'] for r in game_rows('resource', False)]
     skip = set(FACTION_BUILD) | set(NUKE)
     out = []
@@ -560,6 +567,16 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('sgn')
     _is(fb, b, ks, FACTION_BUILD, 'fac')
     _is(fb, b, ks, NUKE, 'nuke')
+    # Protect FuelCell budget for dfuel factions: block 10-FC-upkeep village buildings until fc_free >= FC_UPK_MIN
+    _is(fb, b, ks, fc_upkeep_kinds(), 'fcupk')
+    fb.op('JAlways', offset='nfcupk')
+    fb.label('fcupk')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset='nfcupk')
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)),
+          b=b.const('f64', FC_UPK_MIN), offset='nfcupk')
+    fb.op('Mov', dst=why, src=fb.string('fcupk'))
+    fb.op('JAlways', offset='nan')
+    fb.label('nfcupk')
     # MonitoringStation zero-upkeep slot-spam cap: NaN at >= MON_CAP owned; penalize on last slot when fuel/intel short
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('MonitoringStation'))), b=b.const('i32', 0), offset='nmon')
     mgkc = cx.fn('logic.Upgrades.getKindCount')
@@ -987,12 +1004,7 @@ def build_rdem_min(cx, new_ids):
 
 
 def build_rdem(cx, helpers, new_ids):
-    """`rdem` (observer only): vanilla's replace demolition. After a VillageUpgradesLimitReached refusal checkBuildings
-    scores every scored pair of the village whose kind it already holds (not the pick, not a masterpiece) and, when that
-    vanilla score is strictly below the pick's (no margin), removes the lowest with `removeUpgrade(uid, null)` and queues
-    the pick (decompiled 2026-12-17, REVERSING). The removeUpgrade call there is wrapped: one row per demolition: f, s,
-    k the demolished kind, sc% its score, pk the pick, ps% its score, sl the village's empty outpost slots before the
-    call. The lowest score comes from `build_rdem_min`, the pick from `bpick` (rules/build.py)."""
+    """`rdem` (observer only): wraps `removeUpgrade` in `checkBuildings` to log replace demolitions (f, s, k, sc%, pk, ps%, sl)."""
     rm = cx.fn('logic.Upgrades.removeUpgrade')
     cb = cx.fn('logic.ai.BuildingManager.checkBuildings')
     tid = rm.findex.value
@@ -1046,10 +1058,7 @@ def build_rdem(cx, helpers, new_ids):
 
 
 def build_build_start(cx, helpers, new_ids):
-    """`bstart` (observer only): vanilla `Upgrades.doAddUpgrade(uid, k, district, pos, invested)` is the one place a
-    construction really begins (the pick was accepted and paid; `bres` logs only refusals, `wrank` / `esteer` only
-    scores). Wrapper: vanilla first, then one row per start (f the owner, s the structure, k the kind, d the district
-    slot). Every faction, the vanilla ones too. The completion is `bdone` (`build_build_done`)."""
+    """`bstart` (observer only): wraps `Upgrades.doAddUpgrade` to log accepted construction starts (f, s, k, d)."""
     orig = cx.fn('logic.Upgrades.doAddUpgrade')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
@@ -1081,15 +1090,7 @@ def build_build_start(cx, helpers, new_ids):
 
 
 def build_build_done(cx, helpers, new_ids):
-    """`bdone` (observer only): a building became active. `BaseBuilding.updateStatus` calls the virtual
-    `onFinishConstruction` only when the status leaves 3 (under construction) or -1 and the building is then working,
-    so the call is both completion and activation (a building that finishes into status 2, conditions not met, is
-    silent until it is working and then still silent: only 3 / -1 -> working calls it). Overrides: `Building` and
-    `Refinery`, each calls `super.onFinishConstruction()` first (a direct call), so one wrapper of
-    `BaseBuilding.onFinishConstruction` covers all three when both its proto entry and the super call sites point at
-    it (`rules/build.py redirect_all`); a second wrapper on an override would log twice. Wrapper: vanilla first, then
-    one row (f the owner, s the structure, k the building kind). Joins `bstart` on (s, k); upkeep and output are read
-    offline from the `snap` net rates around it (tools/econjoin.py)."""
+    """`bdone` (observer only): wraps `BaseBuilding.onFinishConstruction` (`redirect_all`) to log completed buildings (f, s, k)."""
     orig = cx.fn('ent.BaseBuilding.onFinishConstruction')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
@@ -1114,13 +1115,7 @@ def build_build_done(cx, helpers, new_ids):
 
 
 def build_heg_add(cx, helpers, new_ids):
-    """`hadd` (observer only): a discrete Hegemony payment. `HegemonyData.addValue(k, v, newCount)` is the one place a
-    one-off source is added (`add(k)` = addValue(k, getValue(k)), the Spice Contract `ImperialTaxPaid` = 1000 x (1 +
-    Research Center 0.2), events, votes, Landsraad `TerritoryContest` 500, kills). `Faction.updateResource` also calls it
-    every tick for the accumulating sources (craft workshops ...): that call site is NOT redirected (no per-tick cost, and
-    no row for a passive source, `vheg p` has it). Level sources (villages, special regions, buildings, developments) are
-    set by `setProd`, not added: they stay in the ledger residual. Wrapper: vanilla first, then `hadd` (f the faction,
-    src the source id, v% the amount x100). Joined with `vheg` by tools/econjoin.py `heg`."""
+    """`hadd` (observer only): wraps `HegemonyData.addValue` (excluding `updateResource`) to log discrete Hegemony gains (f, src, v%)."""
     orig = cx.fn('ent.HegemonyData.addValue')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]

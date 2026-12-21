@@ -7,7 +7,7 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _take_army  # noqa: F401  re-exported via star import (vstrike.py)
 from rules.tasks import _release_owner
 from rules.micro import flee_owned
-from rules.travel import SHUTTLE_MIN
+from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN
 
 
 def __getattr__(name):
@@ -47,6 +47,11 @@ BC_SKIP_T = 20       # s: one `skip` row per army and reason at most this often
 BC_PRIO = 4          # the assault's order priority (vanilla's Raze)
 BC_TAKE_LIFE = 0.9   # a Resupply order of an army at this life or more is a trip for supply (vanilla's checkUnits sends the heal trip below 0.9): the dispatch takes it, as it takes a
                      # neutral siege (a guess: killplan 20261218-000633, 33 busy rows of Fremen / Smugglers armies at 90-100 % life on Resupply with supply that reaches the base)
+SHUTTLE_SOLARI = 20  # ability.Shuttle Solari cost (skip below 20 to avoid vanilla MissingResources Walk downgrade)
+BC_FH_MAX_T = 45.0   # hard cap (s after go time `gt`) on Phase-2 foothold hold
+BC_FH_STG_D = 450.0  # skip Phase-2 foothold hold when staging is already within this dist of `be`
+BC_FH_RING_PW = 250000.0  # skip Phase-2 foothold hold when ready ring power >= this ...
+BC_FH_FLOOR_K = 0.75  # ... or >= this share of ring floor `kfl`
 
 
 def _claim_member(fb, b, cx, helpers, members, army, now, refused, priority=P_RALLY, *, capture=None, march=None):
@@ -864,18 +869,115 @@ def _base_atb(fb, b, cx, be, atb):
     return r
 
 
-def _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, muv, muhq, muap, snj, muix, skip, pat, route):
+def _emit_airfield_step(cx, helpers, arg_types):
+    """Standalone HL helper (0 regs in build_bk_campaign): `(fac, a, stg, orders, ctrl) -> i32`.
+    0 = cannot shuttle / walk (Solari < 20, fighting, no slot, no airfield in range, or rejected Move),
+    1 = stepped toward nearest own airfield circle, undeploying, bcaf-throttled, or already in Patrol(stg),
+    2 = inside own airfield circle (`isInAirfieldRange`) + Solari >= 20, ready for `Patrol(stg)`."""
+    fb = FB(cx, arg_types, cx.t('i32'))
+    b = B(fb)
+    fac, a, stg, orders, ctrl = 0, 1, 2, 3, 4
+    ret, pold = fb.reg(cx.t('i32')), fb.reg(cx.t('logic.ai.AIOrder'))
+    fb.op('Mov', dst=ret, src=b.const('i32', 0))
+    fb.op('Null', dst=pold)
+    fb.op('JNull', reg=fac, offset='as_d')
+    fb.op('JNull', reg=a, offset='as_d')
+    fb.op('JNull', reg=stg, offset='as_d')
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=a)
+    ds = b.call('ent.Entity.getDistTo', ae, stg)
+    fb.op('JNull', reg=orders, offset='as_np')
+    k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    ad = fb.dyn(a)
+    fb.op('Mov', dst=k, src=b.field(orders, 'length'))
+    b.loop_head('as_ol')
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='as_np')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    po = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, k), 'logic.ai.AIOrder', 'as_ol')
+    pou = b.field(po, 'units')
+    fb.op('JNull', reg=pou, offset='as_ol')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', pou, ad), offset='as_ol')
+    fb.op('EnumIndex', dst=ix, value=b.field(po, 'type'))
+    fb.op('JNotEq', a=ix, b=b.const('i32', PATROL), offset='as_ol')
+    fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', po), b=stg, offset='as_act')
+    fb.op('Mov', dst=pold, src=po)
+    fb.op('JAlways', offset='as_ol')
+    fb.label('as_np')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)), b=b.const('f64', SHUTTLE_SOLARI), offset='as_d')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='as_d')
+    fb.op('JFalse', cond=b.call('ent.Unit.canUndeploy', a), offset='as_ud')
+    tu_fn = cx.fn('ent.Unit.tryUndeploy')
+    ua, uo = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    ur = fb.reg(cx.code.types[tu_fn.type.value].definition.args[1].value)
+    fb.op('Bool', dst=ua, value=False)
+    fb.op('Ref', dst=ur, src=ua)
+    fb.op('Call2', dst=uo, fun=tu_fn.findex.value, arg0=a, arg1=ur)
+    fb.op('JAlways', offset='as_act')
+    fb.label('as_ud')
+    fb.op('JNull', reg=ctrl, offset='as_d')
+    aio = b.field(ctrl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset='as_d')
+    mns = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=mns, value=False)
+    _slot_test(fb, b, cx, b.field(ae, 'posx'), b.field(ae, 'posy'), stg, mns, aio)
+    fb.op('JTrue', cond=mns, offset='as_d')
+    fb.op('JTrue', cond=b.call('ent.Entity.isInAirfieldRange', ae), offset='as_rdy')
+    ga_ = cx.fn('ent.Faction.getAirfields')
+    gnul = fb.reg(cx.code.types[ga_.type.value].definition.args[1].value)
+    fb.op('Null', dst=gnul)
+    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
+    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=fac, arg1=gnul)
+    fb.op('JNull', reg=afs0, offset='as_d')
+    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
+    naf, bsd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
+    fb.op('Null', dst=naf)
+    fb.op('Mov', dst=bsd, src=ds)
+    fb.op('JSLt', a=bsd, b=b.const('f64', SHUTTLE_MAXD), offset='as_ab')
+    fb.op('Mov', dst=bsd, src=b.const('f64', SHUTTLE_MAXD))
+    fb.label('as_ab')
+    afi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=afi, src=b.const('i32', 0))
+    b.loop_head('as_al')
+    fb.op('JSGte', a=afi, b=b.field(afs, 'length'), offset='as_ad')
+    afraw = b.call('hl.types.ArrayObj.getDyn', afs, afi)
+    fb.op('Incr', dst=afi)
+    afe = b.as_a(afraw, 'ent.Entity', 'as_al')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='as_al')
+    afd = b.call('ent.Entity.getDistTo', ae, afe)
+    fb.op('JSGte', a=afd, b=bsd, offset='as_al')
+    fb.op('Mov', dst=bsd, src=afd)
+    fb.op('Mov', dst=naf, src=afe)
+    fb.op('JAlways', offset='as_al')
+    fb.label('as_ad')
+    fb.op('JNull', reg=naf, offset='as_d')
+    _throttle(fb, b, cx, 'bcaf', a, BC_MOVE_T, 'as_act')
+    fb.op('JNull', reg=pold, offset='as_ao')
+    _take_army(fb, b, cx, pold, a)
+    fb.label('as_ao')
+    _move_to(fb, b, cx, a, b.field(naf, 'posx'), b.field(naf, 'posy'), fac, rejected='as_d')
+    fb.label('as_act')
+    fb.op('Mov', dst=ret, src=b.const('i32', 1))
+    fb.op('JAlways', offset='as_d')
+    fb.label('as_rdy')
+    fb.op('Mov', dst=ret, src=b.const('i32', 2))
+    fb.label('as_d')
+    fb.op('Ret', ret=ret)
+    return fb.build()
+
+
+def _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, ctrl, muv, muhq, muap, snj, muix, skip, pat, route, new_ids=None):
     """Muster staging dispatch (`muster.py` `mu_st`):
     1) Skip armies already within BC_STAGE_AT of `stg`.
     2) Skip armies already in a live `Patrol(stg)` order so an in-progress Walk -> Shuttle -> Walk is never cancelled
        and restarted every BC_MOVE_T s (`build_free` has `patrol_ok=True`).
-    3) Throttle `bcmv` per army (BC_MOVE_T s -> `skip`).
-    4) Airlift / shuttle bypass: when dist(x, stg) >= SHUTTLE_MIN and `aimod_eta(fac, x, stg)` beats straight walking
-       by > 1 s (airfield or active main base near both ends, e.g. Corrino Base #1 -> Base #2; `Faction.getAirfields`
-       is also the source of vanilla `usableAirfields`), jump straight to `pat` (`mu_pat`) so vanilla's Patrol order
-       (`AIOrders.findPathSteps`) plans `Walk -> Shuttle -> Walk` instead of `_route_move` zone-hopping with plain Move
-       (which never shuttles). Also allow `pat` when `fac` holds `ATB_TRUCE_NODRAIN` (Corrino Imperial Command: truce
-       airfields) and the straight line crosses no deep desert. Falls through at `route` to `_route_move` otherwise."""
+    3) Airlift / shuttle bypass: when dist(x, stg) >= SHUTTLE_MIN and `aimod_eta(fac, x, stg)` beats straight walking
+       by > 1 s (or `ATB_TRUCE_NODRAIN` with no deep desert on the line), call `_emit_airfield_step(fac, x, stg, orders, ctrl)`:
+       - `1`: stepped inside own airfield circle / undeploying / `bcaf`-throttled -> `skip` (no premature `Patrol`, no `bcmv` stamp);
+       - `2`: inside airfield circle + Solari >= 20 -> throttle `bcmv` and jump to `pat` (`mu_pat`);
+       - `0`: cannot shuttle -> throttle `bcmv` and fall through at `route` to `_route_move`."""
+    af_step = _emit_airfield_step(cx, helpers, [fb.regs[r] for r in (fac, x, stg, orders, ctrl)])
+    if new_ids is not None:
+        new_ids.add(af_step)
     u = _uid('mss')
     fb.op('Mov', dst=muv, src=x)
     fb.op('Mov', dst=muhq, src=b.call('ent.Entity.getDistTo', muv, stg))
@@ -893,12 +995,12 @@ def _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, muv, muhq, muap, sn
     fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', po), b=stg, offset=skip)
     fb.op('JAlways', offset=u + 'o')
     fb.label(u + 't')
-    _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, skip)
-    fb.op('JSLt', a=muhq, b=b.const('f64', SHUTTLE_MIN), offset=route)
+    fb.op('Mov', dst=muix, src=b.const('i32', 0))  # 0 = route/walk, 2 = inside airfield circle + Solari >= 20 -> pat
+    fb.op('JSLt', a=muhq, b=b.const('f64', SHUTTLE_MIN), offset=u + 'mv')
     fb.op('Call3', dst=muap, fun=helpers['eta'], arg0=fac, arg1=muv, arg2=stg)
     fb.op('SDiv', dst=muhq, a=muhq, b=b.const('f64', CONTEST_SPD))
     fb.op('Sub', dst=muhq, a=muhq, b=b.const('f64', 1))
-    fb.op('JSLt', a=muap, b=muhq, offset=pat)
+    fb.op('JSLt', a=muap, b=muhq, offset=u + 'af')
     if 'ddline' in helpers:
         has = cx.fn('ent.Object.hasAttribute')
         ht = [a_.value for a_ in cx.code.types[has.type.value].definition.args]
@@ -908,10 +1010,157 @@ def _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, muv, muhq, muap, sn
         fb.op('Null', dst=hfac)
         hres = fb.reg(cx.t('bool'))
         fb.op('Call4', dst=hres, fun=has.findex.value, arg0=hobj, arg1=b.const('i32', ATB_TRUCE_NODRAIN), arg2=href, arg3=hfac)
-        fb.op('JFalse', cond=hres, offset=route)
+        fb.op('JFalse', cond=hres, offset=u + 'mv')
         fb.op('Call2', dst=hres, fun=helpers['ddline'], arg0=muv, arg1=stg)
-        fb.op('JFalse', cond=hres, offset=pat)
+        fb.op('JFalse', cond=hres, offset=u + 'af')
+    fb.op('JAlways', offset=u + 'mv')
+    fb.label(u + 'af')
+    fb.op('CallN', dst=muix, fun=af_step, args=[fac, x, stg, orders, ctrl])
+    fb.op('JEq', a=muix, b=b.const('i32', 1), offset=skip)
+    fb.label(u + 'mv')
+    _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, skip)
+    fb.op('JEq', a=muix, b=b.const('i32', 2), offset=pat)
     fb.label(route)
+
+
+def _emit_fh_check(cx, helpers, arg_types, *, da_floor, da_k, solo_floor, go_pw_b):
+    """Phase-2 foothold hold gate (own HL fn, 0 regs in build_bk_campaign).
+    `(fac, st, be, stg, t, gt, gprs, dd, dg, bcet) -> i32`:
+      0 = proceed to gather/strike (any stale FOOT_ANNEX / FOOT_SEEN / own FOOT_CLAIM cleared),
+      1 = foothold just completed (`owner == fac`; maps cleared -> caller sets `glead = True`),
+      2 = hold in `foothold` (throttled log emitted -> caller jumps to `mu_start`).
+    Never stalls Phase 2 if ANY of: (a) `t - gt > BC_FH_MAX_T`, (b) `stg != null && dist(stg, be) <= BC_FH_STG_D`,
+    (c) `gprs` or coalition `rsum` already holds `>= min(BC_FH_RING_PW, BC_FH_FLOOR_K * kfl)` (> 0),
+    (d) `FOOT_ANNEX` is not actively occupied by `fac` (or running a non-Annex occupation like Liberate/Pillage),
+    or (e) `GO_DUE - bcet <= t`."""
+    fb = FB(cx, arg_types, cx.t('i32'))
+    b = B(fb)
+    fac, st, be, stg, t, gt, gprs, dd, dg, bcet = range(10)
+    ret, fhe = fb.reg(cx.t('i32')), fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ret, src=b.const('i32', 0))
+    fb.op('Null', dst=fhe)
+    fb.op('JNull', reg=fac, offset='fh_d')
+    fb.op('JNull', reg=be, offset='fh_d')
+    fac_d, be_d = fb.dyn(fac), fb.dyn(be)
+    m_fann, m_fseen, m_fcl = (_global_map(fb, b, cx, n_) for n_ in (bks.FOOT_ANNEX, bks.FOOT_SEEN, bks.FOOT_CLAIM))
+    fhv = b.call('haxe.ds.ObjectMap.get', m_fann, fac_d)
+    fb.op('JNull', reg=fhv, offset='fh_d')
+    fhs = b.cast(fhv, 'ent.Structure')
+    fb.op('JNull', reg=fhs, offset='fh_rm')
+    fb.op('Mov', dst=fhe, src=fhs)
+    fhe_d = fb.dyn(fhe)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', fhe), b=fac, offset='fh_won')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', fhe), offset='fh_rm')
+    fhg = b.field(fhs, 'siege')
+    fb.op('JNull', reg=fhg, offset='fh_rm')
+    # (d) Must already be occupied by us (and if an action started, it must be Annex, never Liberate/Pillage).
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', fhg), b=fac, offset='fh_rm')
+    fb.op('JNull', reg=b.field(fhg, 'occupationAction'), offset='fh_cap')
+    fhk = b.call('ent.comp.SiegeComponent.getOccupationActionKind', fhg)
+    fb.op('JNull', reg=fhk, offset='fh_rm')
+    fb.op('JNotEq', a=b.call('String.__compare', fhk, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='fh_rm')
+    fb.label('fh_cap')
+    # (a) Hard cap: never stall Phase 2 past BC_FH_MAX_T s after go time `gt`.
+    el = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=el, a=t, b=gt)
+    fb.op('JSGt', a=el, b=b.const('f64', BC_FH_MAX_T), offset='fh_rm')
+    # (b) Already have a forward staging structure within BC_FH_STG_D of `be`.
+    fb.op('JNull', reg=stg, offset='fh_ns')
+    sge = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=sge, src=stg)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', sge, be), b=b.const('f64', BC_FH_STG_D), offset='fh_rm')
+    fb.label('fh_ns')
+    # (c) Ring (`gprs` or coalition `rsum`) already holds a ready strike force (>= 250k or >= 0.75 * kfl).
+    zero = b.const('f64', 0)
+    kda, hpq, kfl = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Sub', dst=kda, a=dd, b=dg)
+    fb.op('JSGte', a=kda, b=b.const('f64', float(da_floor)), offset='fh_da')
+    fb.op('Mov', dst=kda, src=b.const('f64', float(da_floor)))
+    fb.label('fh_da')
+    fb.op('Mov', dst=hpq, src=b.call('hxd.$Math.sqrt', b.call('ent.Entity.get_lifeRatio', be)))
+    fb.op('Mul', dst=kfl, a=kda, b=b.const('f64', float(da_k)))
+    fb.op('Mul', dst=kfl, a=kfl, b=hpq)
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fac_d)
+    fb.op('JNull', reg=sv, offset='fh_fl')
+    sb = fb.reg(cx.t('bool'))
+    fb.op('SafeCast', dst=sb, src=sv)
+    fb.op('JFalse', cond=sb, offset='fh_fl')
+    fb.op('Mul', dst=el, a=hpq, b=b.const('f64', float(solo_floor)))
+    fb.op('JSGte', a=kfl, b=el, offset='fh_fl')
+    fb.op('Mov', dst=kfl, src=el)
+    fb.label('fh_fl')
+    fb.op('Mul', dst=kfl, a=kfl, b=b.const('f64', BC_FH_FLOOR_K))
+    fb.op('JSLte', a=kfl, b=b.const('f64', BC_FH_RING_PW), offset='fh_rt')
+    fb.op('Mov', dst=kfl, src=b.const('f64', BC_FH_RING_PW))
+    fb.label('fh_rt')
+    fb.op('JSLte', a=gprs, b=zero, offset='fh_rs')
+    fb.op('JSGte', a=gprs, b=kfl, offset='fh_rm')
+    fb.label('fh_rs')
+    rsum = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rsum, src=zero)
+    fb.op('JNull', reg=st, offset='fh_rsd')
+    rfs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=rfs, offset='fh_rsd')
+    m_pwb = _global_map(fb, b, cx, go_pw_b)
+    m_pwt, m_pwn = _global_map(fb, b, cx, bks.GO_PW_T), _global_map(fb, b, cx, bks.GO_PW_NOW)
+    rk = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=rk, src=b.const('i32', 0))
+    b.loop_head('fh_rl')
+    fb.op('JSGte', a=rk, b=b.field(rfs, 'length'), offset='fh_rsd')
+    rfx = b.call('hl.types.ArrayObj.getDyn', rfs, rk)
+    fb.op('Incr', dst=rk)
+    bks.same_base(fb, b, cx, rfx, be, 'fh_rl')
+    rpb = b.call('haxe.ds.ObjectMap.get', m_pwb, rfx)
+    fb.op('JNull', reg=rpb, offset='fh_rpb')
+    fb.op('JNotEq', a=rpb, b=be_d, offset='fh_rl')
+    fb.label('fh_rpb')
+    rpt = b.call('haxe.ds.ObjectMap.get', m_pwt, rfx)
+    fb.op('JNull', reg=rpt, offset='fh_rl')
+    fb.op('SafeCast', dst=el, src=rpt)
+    fb.op('JSLt', a=el, b=gt, offset='fh_rl')
+    fb.op('Sub', dst=el, a=t, b=el)
+    fb.op('JSGt', a=el, b=b.const('f64', 2 * BC_T + 1), offset='fh_rl')
+    rpn = b.call('haxe.ds.ObjectMap.get', m_pwn, rfx)
+    fb.op('JNull', reg=rpn, offset='fh_rl')
+    fb.op('SafeCast', dst=el, src=rpn)
+    fb.op('Add', dst=rsum, a=rsum, b=el)
+    fb.op('JAlways', offset='fh_rl')
+    fb.label('fh_rsd')
+    fb.op('JSLte', a=rsum, b=zero, offset='fh_due')
+    fb.op('JSGte', a=rsum, b=kfl, offset='fh_rm')
+    # (e) End hold when stack departure (`GO_DUE - bcet`) is due (ignore stale GO_DUE <= gt from a prior go).
+    fb.label('fh_due')
+    dhv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_DUE), be_d)
+    fb.op('JNull', reg=dhv, offset='fh_stay')
+    fb.op('JNull', reg=bcet, offset='fh_stay')
+    dhw = b.call('haxe.ds.ObjectMap.get', bcet, fac_d)
+    fb.op('JNull', reg=dhw, offset='fh_stay')
+    dhq, dhr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=dhq, src=dhv)
+    fb.op('JSLte', a=dhq, b=gt, offset='fh_stay')
+    fb.op('SafeCast', dst=dhr, src=dhw)
+    fb.op('Sub', dst=dhq, a=dhq, b=dhr)
+    fb.op('JSLte', a=dhq, b=t, offset='fh_rm')
+    fb.label('fh_stay')
+    b.call('haxe.ds.ObjectMap.set', m_fseen, fhe_d, fb.dyn(t))
+    fb.op('Mov', dst=ret, src=b.const('i32', 2))
+    _throttle(fb, b, cx, 'bcfhl', fac_d, 30, 'fh_d')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'foothold'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', fhe)])
+    fb.op('JAlways', offset='fh_d')
+    fb.label('fh_won')
+    fb.op('Mov', dst=ret, src=b.const('i32', 1))
+    fb.label('fh_rm')
+    b.call('haxe.ds.ObjectMap.remove', m_fann, fac_d)
+    fb.op('JNull', reg=fhe, offset='fh_d')
+    fhe_rm = fb.dyn(fhe)
+    b.call('haxe.ds.ObjectMap.remove', m_fseen, fhe_rm)
+    fcv = b.call('haxe.ds.ObjectMap.get', m_fcl, fhe_rm)
+    fb.op('JNull', reg=fcv, offset='fh_d')
+    fb.op('JNotEq', a=b.cast(fcv, 'ent.Faction'), b=fac, offset='fh_d')
+    b.call('haxe.ds.ObjectMap.remove', m_fcl, fhe_rm)
+    fb.label('fh_d')
+    fb.op('Ret', ret=ret)
+    return fb.build()
 
 
 def _emit_orphan_occ(cx, helpers, arg_types):

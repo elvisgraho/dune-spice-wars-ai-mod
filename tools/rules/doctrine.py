@@ -29,8 +29,12 @@ the docs are the data.
 - Gear gate (`gear-gate`): the ResourceManager.compareGoals call in AIController.checkEquipments is wrapped so
   non-Military aiTypes (which require compareGoals >= 1) and low-soln Military AIs are not starved of armory gear.
   For `"Solari"`, when free Solari (`sol - sres`) covers `cost + keep` (`GEAR_KEEP_SOL`, or `GEAR_KEEP_SOL_BK` while
-  `bkv >= 2`) and `solari_carry` covers `cost / NEED_DAYS`, returns 1; otherwise vanilla's answer stands. Fails safe:
-  vanilla's result on error."""
+  `bkv >= 2`) and `solari_carry` covers `cost / NEED_DAYS`, returns 1; otherwise vanilla's answer stands.
+- Recruit priority (`recruit-prio`): the AIController.hasResources call in ent.Structure.implInlineRecruit is wrapped
+  so Solari-cost combat units (`C_Drone` prio 1, `C_Elite` prio 0) retry at `RECRUIT_PRIO` (3: bypasses `DeployMainBase`
+  prio 3 `sres = 3000` while still respecting `Main_*` prio 5 and raw stock) during Siege (`dmode == 2`),
+  `own_base_siege`, or while Solari < `RECRUIT_SAVE_SOL`.
+Fails safe: vanilla's result on error."""
 import re
 from pathlib import Path
 
@@ -54,6 +58,9 @@ WAIT_CP_FREE = 8.0   # free CP at or below which buying a 4-CP filler leaves <5 
 WAIT_CP_UTIL = 0.75  # minimum CP utilization ((cap - free) / cap) to reserve the last CP for a wait_arr unit
 WAIT_DEF_MIN = 15.0  # minimum raw doctrine deficit (w_raw - sh) of a wait_arr unit to reserve the last CP
 WAIT_MARGIN = 5.0    # wait_arr top raw deficit must beat every affordable table unit's raw deficit by at least this
+WAIT_MAX_DAYS = 5.0  # max days of Solari/Manpower shortfall to hold CP in wait_arr (ignores long reservation blocks)
+RECRUIT_PRIO = 3     # elevated AIController.hasResources priority for recruitment (bypasses DeployMainBase prio=3, keeps Main_* prio=5)
+RECRUIT_SAVE_SOL = 2200.0  # peacetime Solari threshold below which recruit-prio applies (above this, let 3100 DeployMainBase finish saving)
 MOD_K = 0.2        # a kind outside the faction's table keeps this share of vanilla's score
 GEAR_W = 100       # gear set bonus (vanilla gear scores: data aiWeights, mostly 0, + combo bonuses)
 GEAR_FIRST = 10    # ... + this for the set's first-listed gear (the only slot early)
@@ -383,7 +390,10 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     er_names = [c.name.resolve(cx.code) for c in er_def.constructs]
     ok_idx = er_names.index('Success')
     mr_idx = er_names.index('MissingResources')
+    mur_idx = er_names.index('MissingUpkeepResources')
     marr_t = er_def.constructs[mr_idx].params[0].value
+    if er_def.constructs[mur_idx].params[0].value != marr_t:
+        raise ValueError('dpick: MissingUpkeepResources param type differs from MissingResources')
     ft = cx.code.types[bu.type.value].definition
     fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=bu.type.value)
     b = B(fb)
@@ -398,9 +408,9 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Bool', dst=cp_wait, value=False)
     cp_arr = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=cp_arr)
-    # affordable now: drop kinds the main base refuses; record kinds only waiting on Manpower/Solari (with positive
-    # net production) in wait_arr and kinds waiting on CommandPoint (plus optional Manpower/Solari) in cp_arr so cheap
-    # units don't renormalize away their share and lock in 3-CP fillers
+    # affordable now: drop kinds the main base refuses; record kinds waiting on Manpower/Solari within WAIT_MAX_DAYS
+    # (MissingResources) in wait_arr and kinds waiting only on CommandPoint upkeep (MissingUpkeepResources) in cp_arr
+    # so cheap units don't renormalize away their share and lock in 3-CP fillers
     g0 = fb.try_()
     fb.op('JNull', reg=0, offset='a_end')
     fb.op('JNull', reg=1, offset='a_end')
@@ -417,8 +427,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     marr = fb.reg(marr_t)
     mi, mlen = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     rnm = fb.reg(cx.t('String'))
-    mr_cp = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=mr_cp, value=False)
+    mq, mnet, mlim = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=i, src=b.field(0, 'length'))
     b.loop_head('a')
     fb.op('JSLte', a=i, b=b.const('i32', 0), offset='a_end')
@@ -428,13 +437,15 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('CallN', dst=rr, fun=cr.findex.value, args=[mb, k] + nulls)
     fb.op('EnumIndex', dst=ri, value=rr)
     fb.op('JEq', a=ri, b=b.const('i32', ok_idx), offset='a')  # Success
-    fb.op('JNotEq', a=ri, b=b.const('i32', mr_idx), offset='a_drop')
+    fb.op('JEq', a=ri, b=b.const('i32', mr_idx), offset='a_mr')
+    fb.op('JEq', a=ri, b=b.const('i32', mur_idx), offset='a_mur')
+    fb.op('JAlways', offset='a_drop')
+    fb.label('a_mr')
     fb.op('EnumField', dst=marr, value=rr, construct=mr_idx, field=0)
     fb.op('JNull', reg=marr, offset='a_drop')
     fb.op('Mov', dst=mlen, src=b.field(marr, 'length'))
     fb.op('JSLte', a=mlen, b=b.const('i32', 0), offset='a_drop')
     fb.op('Mov', dst=mi, src=b.const('i32', 0))
-    fb.op('Bool', dst=mr_cp, value=False)
     b.loop_head('mr')
     fb.op('JSGte', a=mi, b=mlen, offset='mr_ok')
     item = b.call('hl.types.ArrayObj.getDyn', marr, mi)
@@ -442,26 +453,41 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('JNull', reg=item, offset='a_drop')
     fb.op('DynGet', dst=rnm, obj=item, field=cx.s('res'))
     fb.op('JNull', reg=rnm, offset='a_drop')
+    fb.op('DynGet', dst=mq, obj=item, field=cx.s('qty'))
     fb.op('JNotEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('Manpower'))), b=b.const('i32', 0),
           offset='mr_sol')
-    fb.op('JSGt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', DEN_RES_MP)),
-          b=b.const('f64', 0), offset='mr')
+    fb.op('Mov', dst=mnet, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', DEN_RES_MP)))
+    fb.op('JSLte', a=mnet, b=b.const('f64', 0), offset='a_drop')
+    fb.op('Mul', dst=mlim, a=mnet, b=b.const('f64', WAIT_MAX_DAYS))
+    fb.op('JSLte', a=mq, b=mlim, offset='mr')
     fb.op('JAlways', offset='a_drop')
     fb.label('mr_sol')
     fb.op('JNotEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('Solari'))), b=b.const('i32', 0),
-          offset='mr_cp')
-    fb.op('JSGt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', 0), offset='mr')
-    fb.op('JAlways', offset='a_drop')
-    fb.label('mr_cp')
-    fb.op('JNotEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('CommandPoint'))), b=b.const('i32', 0),
           offset='a_drop')
-    fb.op('Bool', dst=mr_cp, value=True)
-    fb.op('JAlways', offset='mr')
+    fb.op('Mov', dst=mnet, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)))
+    fb.op('JSLte', a=mnet, b=b.const('f64', 0), offset='a_drop')
+    fb.op('Mul', dst=mlim, a=mnet, b=b.const('f64', WAIT_MAX_DAYS))
+    fb.op('JSLte', a=mq, b=mlim, offset='mr')
+    fb.op('JAlways', offset='a_drop')
     fb.label('mr_ok')
-    fb.op('JTrue', cond=mr_cp, offset='mr_cp_push')
     b.call('hl.types.ArrayObj.push', wait_arr, fb.dyn(k))
     fb.op('JAlways', offset='a_drop')
+    fb.label('a_mur')
+    fb.op('EnumField', dst=marr, value=rr, construct=mur_idx, field=0)
+    fb.op('JNull', reg=marr, offset='a_drop')
+    fb.op('Mov', dst=mlen, src=b.field(marr, 'length'))
+    fb.op('JSLte', a=mlen, b=b.const('i32', 0), offset='a_drop')
+    fb.op('Mov', dst=mi, src=b.const('i32', 0))
+    b.loop_head('mur')
+    fb.op('JSGte', a=mi, b=mlen, offset='mr_cp_push')
+    item2 = b.call('hl.types.ArrayObj.getDyn', marr, mi)
+    fb.op('Incr', dst=mi)
+    fb.op('JNull', reg=item2, offset='a_drop')
+    fb.op('DynGet', dst=rnm, obj=item2, field=cx.s('res'))
+    fb.op('JNull', reg=rnm, offset='a_drop')
+    fb.op('JNotEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('CommandPoint'))), b=b.const('i32', 0),
+          offset='a_drop')
+    fb.op('JAlways', offset='mur')
     fb.label('mr_cp_push')
     b.call('hl.types.ArrayObj.push', cp_arr, fb.dyn(k))
     fb.label('a_drop')
@@ -1051,11 +1077,56 @@ def build_gear_gate(cx, helpers, new_ids):
     return {'gear-gate': 1}
 
 
+def build_recruit_prio(cx, helpers, new_ids):
+    """recruit-prio wrapper on the AIController.hasResources call in ent.Structure.implInlineRecruit:
+    when vanilla fails due to a prio<=3 reservation (e.g. DeployMainBase sres=3000 blocking C_Drone prio=1 /
+    C_Elite prio=0), retry at RECRUIT_PRIO (3: bypasses prio<=3 while still respecting Main_* prio=5 and raw stock)
+    during Siege (dmode == 2), own_base_siege, or while Solari < RECRUIT_SAVE_SOL (2200)."""
+    hr = cx.fn('logic.ai.AIController.hasResources')
+    site = _one_site(cx, 'ent.Structure.implInlineRecruit', 'logic.ai.AIController.hasResources')
+    ft = cx.code.types[hr.type.value].definition
+    args = [a.value for a in ft.args]
+    fb = FB(cx, args, ft.ret.value, fun_type=hr.type.value)
+    b = B(fb)
+    res = fb.reg(ft.ret.value)
+    fb.op('Call3', dst=res, fun=hr.findex.value, arg0=0, arg1=1, arg2=2)  # vanilla, outside the trap
+    guard = fb.try_()
+    fb.op('JTrue', cond=res, offset='end')
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNull', reg=2, offset='chk_fac')
+    pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=pi, src=2)
+    fb.op('JSGte', a=pi, b=b.const('i32', RECRUIT_PRIO), offset='end')
+    fb.label('chk_fac')
+    fac = b.cast(b.field(0, 'owner'), 'ent.Faction')
+    fb.op('JNull', reg=fac, offset='end')
+    col = fb.reg(cx.t('i32'))
+    fb.op('Call1', dst=col, fun=helpers['dmode'], arg0=fac)
+    fb.op('JEq', a=col, b=b.const('i32', 2), offset='elev')
+    bks.own_base_siege(fb, b, cx, fac, 'elev')
+    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSLt', a=sol, b=b.const('f64', RECRUIT_SAVE_SOL), offset='elev')
+    fb.op('JAlways', offset='end')
+    fb.label('elev')
+    p3 = fb.reg(args[2])
+    fb.op('ToDyn', dst=p3, src=b.const('i32', RECRUIT_PRIO))
+    fb.op('Call3', dst=res, fun=hr.findex.value, arg0=0, arg1=1, arg2=p3)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    wf = fb.build()
+    gate_site(cx, site, wf, new_ids, 0, ('owner',))  # rules/vgate.py
+    new_ids.add(wf)
+    return {'recruit-prio': 1}
+
+
 def build_doctrine(cx, helpers, new_ids):
     doctrine, armory = parse_doctrine(), parse_armory()
     helpers['dmode'] = build_dmode(cx, helpers)
     new_ids.add(helpers['dmode'])
     rep = build_unit_pick(cx, helpers, doctrine, new_ids)
+    rep.update(build_recruit_prio(cx, helpers, new_ids))
     rep.update(build_gear_pick(cx, helpers, armory, new_ids))
     rep.update(build_gear_log(cx, helpers, new_ids))
     return rep

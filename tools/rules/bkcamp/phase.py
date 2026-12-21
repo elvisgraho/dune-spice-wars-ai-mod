@@ -47,37 +47,37 @@ BC_GOHOLD = BC_T * 0.8  # s `kgohold` (2 -> 1) must hold: one confirmation pass 
                         # returns to muster inside go.py's 2*BC_T+1 pre-departure sync window (11 s) before any member marches solo
 BC_COMMIT = 600      # s: no return to attrition sooner than this after leaving it
 BC_REGROUP = 120     # s of regroup before mustering again
-BC_GO_MAX = 300      # s: a try lasts at most this, then regroup (300: a Raze dead in Waiting gets its drop and a retry) (match 2026-10-24 15:00: one failed try, then go held
-                     # to the end with nobody launching again)
+BC_GO_MAX = 300      # s: a try lasts at most this, then regroup (300: a Raze dead in Waiting gets its drop and a retry)
 BC_GO_CAP = 600      # s: a go held by its live Raze ends after this anyway ...
 BC_GO_CAP_DMG = 1200 # ... this long once the base is below BC_DMG_HP of its life (keep pressing)
 BC_DMG_HP = 0.97
-BC_STALE = 30       # s: a campaign no member ran this long is paused: its clocks stand still, a go re-arms at its force test
-BC_KS_KIT_WAIT = 600  # kit strike: a go waits for Defense Breaches held by a member this long into the muster
+BC_STALE = 30        # s: paused campaign gap; clocks stand still, a go re-arms at its force test
+BC_KS_KIT_WAIT = 600 # kit strike: max muster wait for Defense Breaches
 BC_KS_WAIT_MAX = 120    # s: max time unstarted kitwait holds a ready army once it reaches kg_in
+BC_KS_WAIT_L2 = 180     # s: extended kitwait cap when ILandsraad >= 2 & Intel >= BC_KS_WAIT_INT (or partner keta <= 180)
+BC_KS_WAIT_L1 = 90      # s: solo kitwait cap while ILandsraad == 1 w/ >= 2 agents & Intel >= BC_KS_WAIT_INT
+BC_KS_WAIT_INT = 250    # Intel floor for extended / solo L1-L2 kitwait
 BC_KS_UNSTART_EL = 240  # s: max Phase-1 elapsed time before unstarted kitwait stops blocking 1 -> 2
-BC_KS_WAIT_LATE = 20    # s: grace window past BC_KS_UNSTART_EL so buying.py sees KIT_WANT on late arrival
-BC_KS_NOPREP = 120   # s: with no member holding / starting Defense Breaches and none at Landsraad 2 (nobody can buy it), a go waits only this long
-                     # (151125: ~540 s wait for a kit the designated member, at Landsraad 0 with every agent placed, could not start; a guess)
-BC_REL_K = 1.2       # kit wait release: the muster holds this x the go bar (BC_KILL x Da) across the coalition, split by each member's Pm share; its other armies are free for its own asks
-BC_REL_BACK = 150    # ... and only while the wait has this many s left (the march back from a far Annex / raid: ~130 s) ...
-BC_REL_ETA = 270     # ... and the soonest Landsraad 2 member's kit ETA (`kit_eta`: s until it pays Defense Breaches) is over this (was: best Intel under 400 = 100 Intel at ~0.37/s). Guesses, one run (killplan 590cda3d)
-BC_KS_LEAD = 150     # s from the go to its first damage: the approach walk (`approach` walk 84-86 in killplan 043714) and the ring's decide time. The kit wait counts it behind the kit's ETA against the kill's own clock (victory.py KILL_FIT). A guess
-BC_PRESS_RATE_T = 30  # s of muster before its gain rate (M / elapsed) is read for the `press` release below; a guess (a shorter muster is one army's walk, not a rate)
-BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (its pass runs every BC_T)
-BC_KS_LOST_MIN = 3   # kit strike: the trade is read once this many wave armies are gone from the campaign area ...
-BC_KS_TRADE = MARCH_TRADE_BASE  # (thresholds.py: 0.6; also the march stack's base credit) ... and is bad when more than this many are gone per 1% of the base's life taken since the strike
+BC_KS_UNSTART_L2 = 300  # s: Phase-1 elapsed cap when extended kitwait (BC_KS_WAIT_L2) is active
+BC_KS_WAIT_LATE = 20    # s: grace window past elapsed cap so buying.py sees KIT_WANT on late arrival
+BC_KS_NOPREP = 120      # s: coalition wait cap when no member can pay Defense Breaches inside lim
+BC_REL_K = 1.2       # kitwait release: muster holds this x go bar (BC_KILL x Da), split by Pm share
+BC_REL_BACK = 150    # ... only while the wait has this many s left (march back ~130 s) ...
+BC_REL_ETA = 270     # ... and soonest Landsraad 2 member's kit_eta is over this
+BC_KS_LEAD = 150     # s from go to first damage (approach walk + ring decide), checked against KILL_FIT
+BC_PRESS_RATE_T = 30 # s of muster before gain rate (M / elapsed) is read for press release
+BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (pass runs every BC_T)
+BC_KS_LOST_MIN = 3   # kit strike: trade read once this many wave armies are gone ...
+BC_KS_TRADE = MARCH_TRADE_BASE  # ... and bad when more than this many are gone per 1% base life taken
 BC_KS_BAD_T = 60     # s the trade reads bad before the go ends
-BC_KS_STALL = 60     # s: a strike whose base life has not dropped by BC_KS_DROP for this long is spent (the go re-arms in place)
-BC_KS_DROP = 0.001   # a life ratio drop that counts as damage (40 of 40000 hp)
-BC_KS_CLR_K = 1.25   # kitend skip: defenders cleared when Da <= BC_KS_DA_FLOOR * 1.25 (187.5k: virtually 0 defenders left)
-BC_KS_CLR_MN = 150000  # ... and surviving near-base power Mn >= 150k (or >= BC_KS_CLR_N live wave armies) keeps sieging
+BC_KS_STALL = 60     # s: a strike whose base life has not dropped by BC_KS_DROP is spent (re-arms)
+BC_KS_DROP = 0.001   # life ratio drop that counts as damage (40 of 40000 hp)
+BC_KS_CLR_K = 1.25   # kitend skip: defenders cleared when Da <= BC_KS_DA_FLOOR * 1.25 (187.5k)
+BC_KS_CLR_MN = 150000  # ... and surviving Mn >= 150k (or >= BC_KS_CLR_N wave armies) keeps sieging
 BC_KS_CLR_N = 3      # ... minimum live wave armies to keep sieging an undefended base
-BC_KS_DOM_K = 1.15   # kitend skip: surviving near-base power Mn >= 1.15 * Da (and >= BC_KS_DOM_MN) dominates defenders
+BC_KS_DOM_K = 1.15   # kitend skip: surviving Mn >= 1.15 * Da (and >= BC_KS_DOM_MN) dominates defenders
 BC_KS_DOM_MN = 200000  # ... minimum near-base power Mn for dominance skip
-BC_ANV_NL = 2        # anvil (Plan B): the strike window is open (Da under half its median for BC_WIN_T s: member.py) AND the leader keeps at
-                     # most this many armies within its home radius. The window alone is not enough: killplan 132825 g1075 read Da 343k
-                     # against a median 815k while `Larm` stayed 9 (a D reading dip, not an army away). A guess, no archive had a real absence
+BC_ANV_NL = 2        # anvil (Plan B): strike window open AND leader has <= this many armies at home
 
 
 def heavy_demo_units():
@@ -95,10 +95,10 @@ def heavy_demo_units():
     return out
 
 
-def _clear_maps(fb, cx, df, names):
+def _clear_maps(fb, cx, df, names, regs=None):
     """Remove key `df` (dyn) from each global ObjectMap in `names`, reusing 2 registers (`mp`, `rm`)."""
     om_t = cx.t('haxe.ds.ObjectMap')
-    mp, rm = fb.reg(om_t), fb.reg(cx.t('bool'))
+    mp, rm = regs if regs is not None else (fb.reg(om_t), fb.reg(cx.t('bool')))
     rm_fn = cx.fn('haxe.ds.ObjectMap.remove').findex.value
     for name in names:
         if name not in GLOBALS or GLOBALS[name][0]() is not cx.code:
@@ -112,6 +112,7 @@ def _clear_maps(fb, cx, df, names):
         fb.op('JNull', reg=mp, offset=sk)
         fb.op('Call2', dst=rm, fun=rm_fn, arg0=mp, arg1=df)
         fb.label(sk)
+    return mp, rm
 
 
 def _str_eq_any(fb, cx, s_reg, kinds, hit_lbl, i0, regs=None):
@@ -237,12 +238,7 @@ def _emit_kit_posts(fb, b, cx, fac, ld, be, st, t):
 
 
 def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero, dda, mn, be_d):
-    """Kit strike: the go ends on the measured trade instead of M / D (jumps `p_none` while the go goes on; ends in
-    regroup through `p_set` once the trade has read bad BC_KS_BAD_T s). Wave armies gone = the most the coalition
-    had in the campaign area this go (`bcspk`) minus those there now (members' `bcsw`, fresh); base life taken =
-    B's life ratio at the strike commit (`bcsh0`) minus now. Bad: BC_KS_LOST_MIN gone and more than BC_KS_TRADE per 1%,
-    unless defenders are cleared with a surviving siege force or near-base power Mn still dominates Da.
-    Nothing before the strike commit. Log `bcamp` act kitend; the go then re-arms in place (kit held or urgent) or regroups."""
+    """End go on measured trade (`kitend`) after BC_KS_BAD_T s bad losses per 1% HP, skipping when defenders are cleared or Mn dominates Da."""
     fb.label('ks_tr')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d), offset='p_none')
     h0v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_HP0), be_d)
@@ -318,10 +314,7 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero, dda, mn
     fb.op('JSLt', a=q, b=b.const('f64', BC_KS_BAD_T), offset='p_none')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kitend'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('lost', lost),
                                           ('peak', pk), ('dhp%', dhp)])
-    # the wave is lost: the go re-arms in place (phase 2 -> 2: a new go time, the strike markers and the ring dropped through
-    # p_set, the survivors and reinforcements regather at the ring) while a kit is held or the finish is urgent; else the
-    # kit is spent and the muster waits for the next one (regroup). A ring under the floor ends the go through `kabort`,
-    # the plan, the war and the regen window are the entry checks: nothing here guesses them
+    # Wave lost: re-arm in place (`p_rearm`) while kit is held or urgent; else regroup (`p_set`).
     fb.op('Mov', dst=nph, src=b.const('i32', 3))
     fb.op('JTrue', cond=kit, offset='ks_rearm')
     fb.op('JFalse', cond=urg, offset='p_set')
@@ -334,14 +327,7 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero, dda, mn
 
 
 def _emit_spent(fb, b, cx, helpers, fac, be, t, nph):
-    """A spent strike re-arms the go in place. Falls through while the strike goes on (no strike committed, or B's life dropped
-    by BC_KS_DROP within BC_KS_STALL s); once it has stood that long without damage it sets `nph` 2 and jumps `p_set` (phase 2 -> 2:
-    a new go time, so every wave stamp is old and the survivors, the healed and the late members regather at the ring; the strike
-    markers, the ring and the damage clock are dropped). Maps `bcsdh` / `bcsdt` (B -> its life ratio / the time of the last
-    damage reading) start at the first pass after the commit. Damage is permanent (REVERSING "Base death": no regen outside the
-    Landsraad window), so a spent strike must neither hold the go nor send the muster back to the start: killplan 125641 struck
-    once (g3420, base 100 -> 66), then single armies walking in held the go 900 g with M at 1.0-1.27M and no second ring.
-    Log `bcamp` act kspent (age = s since the last damage)."""
+    """Re-arm go (`p_rearm`, act `kspent`) if a committed strike deals < BC_KS_DROP damage for BC_KS_STALL s."""
     be_d = fb.dyn(be)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d), offset='ss_ok')
     sh, st_, sq, hnow = (fb.reg(cx.t('f64')) for _ in range(4))
@@ -367,11 +353,7 @@ def _emit_spent(fb, b, cx, helpers, fac, be, t, nph):
 
 
 def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph, be_d):
-    """The go ends in regroup while a committed strike's march fight of this base's campaign reads a bad trade (heal/retreat.py
-    `_march_trade`: the stack lost MARCH_TRADE_LOSS of its power, more than the enemy and the base's damage pay back; map `mbbad`
-    faction -> the last pass that read bad). Requires active STRIKE on `be` so en-route waves before strike commit are never aborted
-    by `kfbad`. Any member of the base's campaign, a stamp from this go (>= its go time) not older than MARCH_BAD_T s. Falls through
-    otherwise. Log `bcamp` act `kfbad` (the stamp's age)."""
+    """Regroup (`kfbad`) when a committed strike's march fight trades badly (`mbbad` within MARCH_BAD_T s) and no other stack still marches."""
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d), offset='fb_ok')
     gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), be_d)
     fb.op('JNull', reg=gv, offset='fb_ok')
@@ -394,10 +376,7 @@ def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph, be_d):
     fb.op('JSLt', a=tq, b=gt, offset='fb_l')
     fb.op('Sub', dst=q, a=t, b=tq)
     fb.op('JSGt', a=q, b=b.const('f64', MARCH_BAD_T), offset='fb_l')
-    # a bad trade ends the go only when no other member's stack is left to carry it: a member that has sent its armies in this go (`bcapt`
-    # >= the go time) and has no stamp of this go is still marching, and the ring it joins is judged by the commit's own floor (`kneed`,
-    # `kabort`), not by a fight the others were not in (killplan 20261218-100309 go 2: Fremen's marchers bled before the ring and the
-    # whole go regrouped at g2250 with the other stacks still walking). The stamped member's own part sits out the go (go.py `gobad`)
+    # Bad trade ends go only if no other member sent an army in this go (`bcapt >= go`) without a bad stamp.
     gk = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=gk, src=i0)
     gapm = _global_map(fb, b, cx, bks.GO_APPR)
@@ -802,9 +781,8 @@ def _emit_phase(c):
                                           ('ph', fb.dyn(ph)), ('pm', pm), ('bar', spg), ('rv', spr), ('tn', fb.dyn(sptn)), ('rq', spq)])
     fb.label('sp_pk')
     # `press` slow-muster release: if remaining time to KILL_FIT < time to reach kill_bar at rate M/el + BC_KS_LEAD, free all armies (spq = 0)
-    fac_dp = fb.dyn(fac)
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fac_dp), offset='sp_pn')
-    spk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KILL_FIT), fac_dp)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fac_db), offset='sp_pn')
+    spk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KILL_FIT), fac_db)
     fb.op('JNull', reg=spk, offset='sp_pn')
     fb.op('JSLt', a=el, b=b.const('f64', BC_PRESS_RATE_T), offset='sp_pn')
     # compare pooled coalition mustered power (max(M, Mc)) against the coalition go bar so far partners (> BC_MUSTER_R)
@@ -836,43 +814,39 @@ def _emit_phase(c):
     fb.label('sp_n3')
     fb.op('Bool', dst=spo, value=True)
     fb.label('sp_d')
-    fac_dr = fb.dyn(fac)
-    # the campaign's reach map (docs/AI-POLICY.md "Campaign reach"): the reachable power's share of the entry bar, posted every
-    # pass; REACH_S = since when it has read under 1 while the campaign sat in attrition (victory.py judges a kill on it)
+    # Campaign reach (`REACH` / `REACH_S`): reachable power's share of entry bar; REACH_S tracks attrition shortfall.
     fb.op('JSLte', a=dd, b=zero, offset='rr_d')
     rrq = fb.reg(cx.t('f64'))
     fb.op('JSLte', a=pot_bar, b=zero, offset='rr_d')
     fb.op('SDiv', dst=rrq, a=pm, b=pot_bar)
-    # a gap in the posts (level 1 runs no pass, or the plan lapsed) ends the old shortfall: the clock restarts with the campaign
     rrt_m, rrs = _global_map(fb, b, cx, bks.REACH_T), _global_map(fb, b, cx, bks.REACH_S)
     t_dp = fb.dyn(t)
-    rgv = b.call('haxe.ds.ObjectMap.get', rrt_m, fac_dr)
+    rgv = b.call('haxe.ds.ObjectMap.get', rrt_m, fac_db)
     fb.op('JNull', reg=rgv, offset='rr_gp')
     rgq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=rgq, src=rgv)
     fb.op('Sub', dst=rgq, a=t, b=rgq)
     fb.op('JSLte', a=rgq, b=b.const('f64', bks.REACH_FRESH), offset='rr_gk')
     fb.label('rr_gp')
-    b.call('haxe.ds.ObjectMap.remove', rrs, fac_dr)
+    b.call('haxe.ds.ObjectMap.remove', rrs, fac_db)
     fb.label('rr_gk')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.REACH), fac_dr, fb.dyn(rrq))
-    b.call('haxe.ds.ObjectMap.set', rrt_m, fac_dr, t_dp)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.REACH), fac_db, fb.dyn(rrq))
+    b.call('haxe.ds.ObjectMap.set', rrt_m, fac_db, t_dp)
     fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset='rr_clr')
     fb.op('JSGte', a=rrq, b=b.const('f64', 1), offset='rr_clr')
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', rrs, fac_dr), offset='rr_d')
-    b.call('haxe.ds.ObjectMap.set', rrs, fac_dr, t_dp)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', rrs, fac_db), offset='rr_d')
+    b.call('haxe.ds.ObjectMap.set', rrs, fac_db, t_dp)
     fb.op('JAlways', offset='rr_d')
     fb.label('rr_clr')
-    b.call('haxe.ds.ObjectMap.remove', rrs, fac_dr)
+    b.call('haxe.ds.ObjectMap.remove', rrs, fac_db)
     fb.label('rr_d')
-    # the anvil (Plan B, docs/AI-POLICY.md "Anvil"): this member's strike window is open and the leader's home army is gone:
-    # the go does not wait for the kit nor for the change's hold (the window is shorter than either)
+    # Anvil (Plan B): open strike window + leader home army <= BC_ANV_NL bypasses kit wait and hold.
     anv = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=anv, value=False)
     anq = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=anq, src=b.const('i32', -1))  # -1 = no reading (the anvil row only logs with anv, which needs one)
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WIN_OPEN), fac_dr), offset='an_d')
-    anv_nl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WIN_NL), fac_dr)
+    fb.op('Mov', dst=anq, src=b.const('i32', -1))
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WIN_OPEN), fac_db), offset='an_d')
+    anv_nl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WIN_NL), fac_db)
     fb.op('JNull', reg=anv_nl, offset='an_d')
     fb.op('SafeCast', dst=anq, src=anv_nl)
     fb.op('JSGt', a=anq, b=b.const('i32', BC_ANV_NL), offset='an_d')
@@ -929,12 +903,8 @@ def _emit_phase(c):
     fb.op('Mov', dst=thr, src=q)
     fb.label('p1n1_t')
     fb.op('JSLt', a=mcl1, b=thr, offset='p1b')
-    # ... and the go leaves as one stack: the coalition's mustered power (`mc`, every member's gated armies inside its staging circle) holds
-    # the go bar itself. The reach above counts armies still on their way to the circle (Pm), a go on it sent the circle's part first and the
-    # rest in columns that met the defenders apart (killplan 20261218-091121 go 1: Pm 1.32M, M 618k; go 2: M 1.12M one pass, 481k the next);
-    # the armies are mustered on our own ground meanwhile (no drain, healing), which waiting on the enemy's is not. A muster whose reach never
-    # walks in goes at the old test (reach + the ring's worth in the circle) after BC_MUSTER_MAX, as the even-fight test below does
-    fb.op('JTrue', cond=anv, offset='p1g')  # the anvil's window is shorter than any wait
+    # Wait for `mc >= kill_bar` (staged stack) until BC_MUSTER_MAX unless anvil window is open.
+    fb.op('JTrue', cond=anv, offset='p1g')
     fb.op('JSGte', a=mc, b=kill_bar, offset='p1m')
     fb.op('JSLt', a=el, b=f_mmax1, offset='p_none')
     fb.op('JAlways', offset='p1g')
@@ -973,27 +943,20 @@ def _emit_phase(c):
     fb.label('p1b_ok')
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
     fb.op('JAlways', offset='p_set')
-    # Shared kit strike gate (entered from `p1g` with `kg_b == False` and `p1b` with `kg_b == True`): a go starts only
-    # with Defense Breaches held by a member (or urgent, or BC_KS_KIT_WAIT s of muster; BC_KS_NOPREP s while no Landsraad 2
-    # member can pay Defense Breaches within the wait left: `keta` + elapsed > BC_KS_KIT_WAIT); else the muster stays (`p_none`).
+    # Shared kit strike gate (`p1g` kg_b=False, `p1b` kg_b=True): wait for Defense Breaches unless dmg/timeout/anvil/kit/urg.
     fb.label('kg_in')
-    be_dk, fac_dk, t_dk = fb.dyn(be), fb.dyn(fac), fb.dyn(t)
+    t_dk = fb.dyn(t)
     m_kto = _global_map(fb, b, cx, bks.KIT_TO)
-    # no go in the base's regen / +10 armor window (Landsraad SpacingGuildRessources, up to 20 days): the muster stays
-    # (or falls back to attrition on its own timer) instead of sending a wave at the 1-damage floor (log `kwindow`)
+    # Hold in muster during base's regen / +10 armor Landsraad window (`kwindow`).
     kwr = _base_atb(fb, b, cx, be, BC_ATB_REGEN)
     fb.op('JSLte', a=kwr, b=zero, offset='kg_nw')
-    _throttle(fb, b, cx, 'bckwm', fac_dk, 30, 'p_none')
+    _throttle(fb, b, cx, 'bckwm', fac_db, 30, 'p_none')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kwindow'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('el', el),
                                           ('resregen', kwr), ('M', mm_), ('D', dd)])
     fb.op('JAlways', offset='p_none')
     fb.label('kg_nw')
-    # a damaged base (no regen) is followed up at once: the kit was spent on the first strike and a second one is no reason to
-    # hold the muster (killplan 590cda3d: hp 29, 555 s of `kitwait` with M 1.6M against Da 0.7M)
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_DMG_LIFE)), offset='kg_ok')
-    # a wait that ran out stays out for this muster (map `bckto`): the Landsraad 2 post flickered false for one pass at el 180,
-    # the timeout row came, and the next pass read `kitwait` again with the lim back at BC_KS_KIT_WAIT
-    tov = b.call('haxe.ds.ObjectMap.get', m_kto, be_dk)
+    tov = b.call('haxe.ds.ObjectMap.get', m_kto, be_d0)
     fb.op('JNull', reg=tov, offset='kg_nt')
     tq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=tq, src=tov)
@@ -1002,52 +965,105 @@ def _emit_phase(c):
     fb.op('JTrue', cond=anv, offset='kg_ok')
     fb.op('JTrue', cond=kit, offset='kg_ok')
     fb.op('JTrue', cond=urg, offset='kg_ok')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_WANT), be_dk, t_dk)  # strike due: preparer buys kit now
-    # Cap unstarted kitwait (!kit): record first wait in this muster (`bckws`, reset if < since);
-    # lim = min(ws_el + BC_KS_WAIT_MAX, max(BC_KS_UNSTART_EL, ws_el + BC_KS_WAIT_LATE)).
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_WANT), be_d0, t_dk)
+    # Record first wait in this muster (`bckws`, reset if < since); compute kit_st:
+    # 2 = ILandsraad >= 2 & Intel >= 250 (180 s cap); 1 = ILandsraad == 1 w/ >= 2 agents & Intel >= 250 (90 s solo cap); 0 = normal.
     m_kws = _global_map(fb, b, cx, 'bckws')
     lim, kw_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kw_, src=t)
-    wsv = b.call('haxe.ds.ObjectMap.get', m_kws, be_dk)
+    wsv = b.call('haxe.ds.ObjectMap.get', m_kws, be_d0)
     fb.op('JNull', reg=wsv, offset='kg_ws')
     fb.op('SafeCast', dst=kw_, src=wsv)
     fb.op('JSGte', a=kw_, b=since, offset='kg_wo')
     fb.label('kg_ws')
     fb.op('Mov', dst=kw_, src=t)
-    b.call('haxe.ds.ObjectMap.set', m_kws, be_dk, t_dk)
+    b.call('haxe.ds.ObjectMap.set', m_kws, be_d0, t_dk)
     fb.label('kg_wo')
-    fb.op('Sub', dst=kw_, a=kw_, b=since)
-    f_uel, f_wmx = b.const('f64', BC_KS_UNSTART_EL), b.const('f64', BC_KS_WAIT_MAX)
-    fb.op('Add', dst=lim, a=kw_, b=b.const('f64', BC_KS_WAIT_LATE))
-    fb.op('JSGte', a=lim, b=f_uel, offset='kg_wm')
-    fb.op('Mov', dst=lim, src=f_uel)
+    fb.op('Sub', dst=kw_, a=kw_, b=since)  # kw_ = ws_el
+    kit_st, ki = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Int', dst=ki, ptr=cx.code.add_i32(RES_INTEL).value)
+    fb.op('Int', dst=kit_st, ptr=cx.code.add_i32(BC_KS_WAIT_INT).value)
+    fb.op('ToSFloat', dst=q, src=kit_st)
+    fb.op('Mov', dst=kit_st, src=i0_0)
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, ki), b=q, offset='kg_ksd')
+    kspm = b.call('ent.Faction.get_spyManager', fac)
+    fb.op('JNull', reg=kspm, offset='kg_ksd')
+    kgaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
+    kgcl = cx.fn('logic.faction.SpyManager.getCurrentLevel')
+    ktn = fb.reg(cx.code.types[kgaf.type.value].definition.args[1].value)
+    krn = fb.reg(cx.code.types[kgcl.type.value].definition.args[2].value)
+    fb.op('Null', dst=ktn)
+    fb.op('Null', dst=krn)
+    kasg = fb.reg(cx.code.types[kgaf.type.value].definition.ret.value)
+    fb.op('Call2', dst=kasg, fun=kgaf.findex.value, arg0=fb.string('ILandsraad'), arg1=ktn)
+    fb.op('Call3', dst=kit_st, fun=kgcl.findex.value, arg0=kspm, arg1=kasg, arg2=krn)
+    fb.op('JSGte', a=kit_st, b=i2_r, offset='kg_ks2')
+    fb.op('Int', dst=ki, ptr=cx.code.add_i32(1).value)
+    fb.op('JNotEq', a=kit_st, b=ki, offset='kg_ks0')
+    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', kspm, kasg), b=i2_r, offset='kg_ksd')
+    fb.label('kg_ks0')
+    fb.op('Mov', dst=kit_st, src=i0_0)
+    fb.op('JAlways', offset='kg_ksd')
+    fb.label('kg_ks2')
+    fb.op('Mov', dst=kit_st, src=i2_r)
+    fb.label('kg_ksd')
+    # lim = min(ws_el + wmx, max(uel, ws_el + BC_KS_WAIT_LATE)); wmx=180 / uel=300 when kit_st==2 or 0 <= keta <= 180, else 120 / 240.
+    fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_WAIT_MAX).value)
+    fb.op('ToSFloat', dst=thr, src=ki)
+    fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_UNSTART_EL).value)
+    fb.op('ToSFloat', dst=q, src=ki)
+    fb.op('JEq', a=kit_st, b=i2_r, offset='kg_l2c')
+    fb.op('JSLt', a=keta, b=zero, offset='kg_wl')
+    fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_WAIT_L2).value)
+    fb.op('ToSFloat', dst=lim, src=ki)
+    fb.op('JSGt', a=keta, b=lim, offset='kg_wl')
+    fb.label('kg_l2c')
+    fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_WAIT_L2).value)
+    fb.op('ToSFloat', dst=thr, src=ki)
+    fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_UNSTART_L2).value)
+    fb.op('ToSFloat', dst=q, src=ki)
+    fb.label('kg_wl')
+    fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_WAIT_LATE).value)
+    fb.op('ToSFloat', dst=lim, src=ki)
+    fb.op('Add', dst=lim, a=kw_, b=lim)
+    fb.op('JSGte', a=lim, b=q, offset='kg_wm')
+    fb.op('Mov', dst=lim, src=q)
     fb.label('kg_wm')
-    fb.op('Add', dst=kw_, a=kw_, b=f_wmx)
-    fb.op('JSLte', a=lim, b=kw_, offset='kg_wc')
-    fb.op('Mov', dst=lim, src=kw_)
+    fb.op('Add', dst=thr, a=kw_, b=thr)
+    fb.op('JSLte', a=lim, b=thr, offset='kg_wc')
+    fb.op('Mov', dst=lim, src=thr)
     fb.label('kg_wc')
     fb.op('JSGte', a=el, b=lim, offset='kg_to')
-    fb.op('Add', dst=kw_, a=keta, b=el)
-    # solo (!kit): bypass immediately if urgent (!solo_flr) or infeasible (keta < 0 or keta + el > lim);
-    # non-urgent solo with feasible keta waits up to lim (bounded by KILL_FIT and kittimeout).
-    ksv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fac_dk)
+    # solo (!kit): bypass if urgent (!solo_flr); kit_st==2 waits up to lim (180 s, even if passive keta > lim);
+    # kit_st==1 waits up to BC_KS_WAIT_L1 (90 s) for L2; else bypass if keta < 0 or keta + el > lim.
+    ksv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fac_db)
     fb.op('JNull', reg=ksv, offset='kg_cs')
     fb.op('SafeCast', dst=sol_b, src=ksv)
     fb.op('JFalse', cond=sol_b, offset='kg_cs')
     fb.op('JFalse', cond=solo_flr, offset='kg_ok')
+    fb.op('JEq', a=kit_st, b=i2_r, offset='kg_l')
+    fb.op('Int', dst=ki, ptr=cx.code.add_i32(1).value)
+    fb.op('JNotEq', a=kit_st, b=ki, offset='kg_s0')
+    fb.op('Int', dst=ki, ptr=cx.code.add_i32(BC_KS_WAIT_L1).value)
+    fb.op('ToSFloat', dst=thr, src=ki)
+    fb.op('Add', dst=thr, a=kw_, b=thr)
+    fb.op('JSLte', a=lim, b=thr, offset='kg_l')
+    fb.op('Mov', dst=lim, src=thr)
+    fb.op('JAlways', offset='kg_l')
+    fb.label('kg_s0')
     fb.op('JSLt', a=keta, b=zero, offset='kg_ok')
-    fb.op('JSGt', a=kw_, b=lim, offset='kg_ok')
+    fb.op('Add', dst=thr, a=keta, b=el)
+    fb.op('JSGt', a=thr, b=lim, offset='kg_ok')
+    fb.op('JAlways', offset='kg_l')
     fb.label('kg_cs')
-    fb.op('JSLte', a=kw_, b=lim, offset='kg_l')
+    fb.op('JEq', a=kit_st, b=i2_r, offset='kg_l')
+    fb.op('Add', dst=thr, a=keta, b=el)
+    fb.op('JSLte', a=thr, b=lim, offset='kg_l')
     fb.op('Mov', dst=lim, src=b.const('f64', BC_KS_NOPREP))
     fb.label('kg_l')
     fb.op('JSGte', a=el, b=lim, offset='kg_to')
-    # the kill's own clock (victory.py KILL_FIT, the time the kill estimate stops fitting the leader's finish while the campaign
-    # idles): the wait stands only while the kit can come, and the wave walk and strike after it, inside that. Waiting past it ends in
-    # `rej kill` (disrupt, no wave at all) instead of a wave without the kit; killplan 043714: wave 1 took the base to 74 %, the
-    # re-muster met its bars at g1855 and waited 215 s for a kit 90-700 s away, kd 15 -> 29 against elr 38 -> 31, `rej kill` g2070.
-    # No post (a kill with all the time there is) leaves the wait as it was. The go stays this muster's (KIT_TO)
-    kfv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KILL_FIT), fac_dk)
+    # Bound kitwait by KILL_FIT (time left before kill stops fitting leader's finish) so waiting never ends in `rej kill`.
+    kfv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KILL_FIT), fac_db)
     fb.op('JNull', reg=kfv, offset='kg_nf')
     kfq, krm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=kfq, src=kfv)
@@ -1058,14 +1074,13 @@ def _emit_phase(c):
     fb.label('kg_kr')
     fb.op('Add', dst=krm, a=krm, b=b.const('f64', BC_KS_LEAD))
     fb.op('JSGte', a=kfq, b=krm, offset='kg_nf')
-    b.call('haxe.ds.ObjectMap.set', m_kto, be_dk, t_dk)
-    _throttle(fb, b, cx, 'bckwf', fac_dk, 30, 'kg_ok')
+    b.call('haxe.ds.ObjectMap.set', m_kto, be_d0, t_dk)
+    _throttle(fb, b, cx, 'bckwf', fac_db, 30, 'kg_ok')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kitfit'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('el', el),
                                           ('M', mm_), ('D', dd), ('eta', keta), ('fit', kfq), ('rem', krm)])
     fb.op('JAlways', offset='kg_ok')
     fb.label('kg_nf')
-    # the wait goes on: the muster holds only this member's share of the go bar while the kit is still far (BC_REL_*), the
-    # rest of its armies serve its own Annex / raid / discovery / defense asks and come back when the release ends
+    # Release surplus armies above BC_REL_K * go_bar while wait has > BC_REL_BACK s left and keta > BC_REL_ETA.
     rwl = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=rwl, a=lim, b=b.const('f64', BC_REL_BACK))
     fb.op('JSGte', a=el, b=rwl, offset='kg_nr')
@@ -1077,55 +1092,45 @@ def _emit_phase(c):
     fb.op('SDiv', dst=relq, a=relq, b=pm)
     fb.op('Bool', dst=relo, value=True)
     fb.label('kg_nr')
-    _throttle(fb, b, cx, 'bckw', fac_dk, 30, 'p_none')
+    _throttle(fb, b, cx, 'bckw', fac_db, 30, 'p_none')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kitwait'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('el', el),
                                           ('M', mm_), ('D', dd), ('sab', ksab), ('eta', keta), ('rel', relo), ('rq', relq)])
     fb.op('JAlways', offset='p_none')
     fb.label('kg_to')
-    b.call('haxe.ds.ObjectMap.set', m_kto, be_dk, t_dk)
-    _throttle(fb, b, cx, 'bckwt', fac_dk, 30, 'kg_ok')
+    b.call('haxe.ds.ObjectMap.set', m_kto, be_d0, t_dk)
+    _throttle(fb, b, cx, 'bckwt', fac_db, 30, 'kg_ok')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kittimeout'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('el', el),
                                           ('M', mm_), ('D', dd), ('sab', ksab)])
     fb.label('kg_ok')
     fb.op('JTrue', cond=kg_b, offset='p1b_ok')
     fb.op('JAlways', offset='p1g_ok')
     fb.label('p1c')
-    # back to attrition only BC_COMMIT s after leaving it (map `bcat` base -> time) and with the go out of reach: the same
-    # reach `rch` the go bar reads, against the go bar (`kout`). The muster holds its armies only while the go can still come
-    # from them (they are walking in: M < BC_GO_NEAR x Da); a reach under the go bar cannot go, whatever the entry bar said
-    # (the old exit read Pm against 1.3 Da, under the 1.5 Da go bar: a reach between the two held every army claimed with
-    # no go and no exit; the commit time is measured from leaving attrition: review 2026-10-24)
+    # Return to attrition only BC_COMMIT s after leaving it (`bcat`) and when reach < out_bar.
     atq = _age(fb, b, cx, _global_map(fb, b, cx, bks.LEFT_ATT), be, t, 'p1o')
     fb.op('JSLt', a=atq, b=b.const('f64', BC_COMMIT), offset='p_none')
     fb.label('p1o')
-    fb.op('JSLte', a=dd, b=zero, offset='p1n')  # no reading: the potential bar is skipped (it would read 0)
+    fb.op('JSLte', a=dd, b=zero, offset='p1n')
     fb.op('JSGte', a=rch, b=out_bar, offset='p_none')
     fb.label('p1n')
-    fb.op('Mov', dst=nph, src=b.const('i32', 0))
+    fb.op('Mov', dst=nph, src=i0_0)
     fb.op('JAlways', offset='p_cond')
-    fb.label('p2')  # go -> regroup: the try's time is up, or too weak to go on
-    be_d2 = fb.dyn(be)
+    fb.label('p2')  # go -> regroup: giveup, spent, fightbad, gobasis, time cap, or bad trade
     fb.op('Mov', dst=nph, src=b.const('i32', 3))
-    # a member found, in this go, that the ring plus the armies still arriving cannot reach the strike's floor (go.py
-    # `kabort`; map `bcsgu`): regroup now, the muster reinforces and a new go restages the ring
-    gug = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_GIVEUP), be_d2)
+    gug = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KS_GIVEUP), be_d0)
     fb.op('JNull', reg=gug, offset='p2_ng')
     gugt, gugo = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=gugt, src=gug)
-    gugv = b.call('haxe.ds.ObjectMap.get', bcgo, be_d2)
+    gugv = b.call('haxe.ds.ObjectMap.get', bcgo, be_d0)
     fb.op('JNull', reg=gugv, offset='p2_ng')
     fb.op('SafeCast', dst=gugo, src=gugv)
-    fb.op('JSLt', a=gugt, b=gugo, offset='p2_ng')  # an older go's
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d2), offset='p2_ng')
+    fb.op('JSLt', a=gugt, b=gugo, offset='p2_ng')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d0), offset='p2_ng')
     fb.op('JAlways', offset='p_set')
     fb.label('p2_ng')
-    _emit_spent(fb, b, cx, helpers, fac, be, t, nph)  # a spent strike re-arms the go (below the time caps: they bound a go, not a campaign)
-    _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph, be_d2)  # a committed strike whose fight trades badly regroups
-    _emit_gobasis(fb, b, cx, helpers, fac, be, t, nph, kill_bar)  # a go on Mc keeps its bar until an army is sent (2 -> 1)
-    # the go's time caps count from the stack's planned arrival on the ring (map `bcgdu`, go.py `kdue`: the go time + the longest member walk,
-    # fixed at the first pass with a walk), as the strike's own clocks do: the march is not a wait (killplan 20261217-182854: the re-armed go
-    # was regrouped by a cap counted from its go time 140 s after the pack's release, while the ring leg still needed its decide time).
-    # Before the arrival the cap reads negative; no posted arrival (no member could walk to the base yet) counts from the go time
+    _emit_spent(fb, b, cx, helpers, fac, be, t, nph)
+    _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph, be_d0)
+    _emit_gobasis(fb, b, cx, helpers, fac, be, t, nph, kill_bar)
+    # Go time caps count from planned ring arrival (`bcgdu`, else go time) so march legs don't eat decide time.
     elc = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=elc, src=el)
     elq = fb.reg(cx.t('f64'))
@@ -1135,15 +1140,12 @@ def _emit_phase(c):
     fb.op('JSLt', a=elc, b=b.const('f64', BC_GO_MAX), offset='p2k')
     gcap = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP))
-    # a damaged base (no regen: REVERSING 'Main-base Raze') keeps the go longer
     fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_DMG_HP)), offset='gcap_d')
     fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP_DMG))
     fb.label('gcap_d')
-    fb.op('JSGte', a=elc, b=gcap, offset='p_set')  # never longer than the cap
-    # time is up, unless a member's direct raze of this go (map `bcdr` faction -> last pass, launched at >= the go
-    # time) ran within BK_DR_LIVE s (match 42: 6-14 armies walking 740-960 from their land were called back by the
-    # regroup at 300 s)
-    rgv = b.call('haxe.ds.ObjectMap.get', bcgo, fb.dyn(be))
+    fb.op('JSGte', a=elc, b=gcap, offset='p_set')
+    # Hold past BC_GO_MAX while a member's direct raze from this go (`bcdr` / `bcl`) ran within BK_DR_LIVE s.
+    rgv = b.call('haxe.ds.ObjectMap.get', bcgo, be_d0)
     fb.op('JNull', reg=rgv, offset='p_set')
     rgq, rlq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=rgq, src=rgv)
@@ -1168,21 +1170,17 @@ def _emit_phase(c):
     fb.op('JSGt', a=rlq, b=b.const('f64', BK_DR_LIVE), offset='p2r')
     fb.label('p2k')
     fb.op('Mov', dst=nph, src=ph)
-    _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero, dda, mn, be_d2)  # the go ends on the trade: every path jumps
+    _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero, dda, mn, be_d0)  # the go ends on the trade: every path jumps
     fb.label('p3')  # regroup -> muster after BC_REGROUP
     fb.op('JSLt', a=el, b=b.const('f64', BC_REGROUP), offset='p_none')
     fb.op('Mov', dst=nph, src=b.const('i32', 1))
     fb.op('JAlways', offset='p_set')  # a timed change: no hold
-    # a go that starts again in place (a spent strike `_emit_spent`, a lost wave with a kit or urgency `_emit_trade`) starts only where
-    # a go from the muster would: the reach at the go bar and the near power in the circle. Killplan 203635: the re-armed go 3 (g2450)
-    # read M 153k against a ring floor of 177k (Pm 438k, 15 wave armies dead or healing), marched 1-2 healed armies alone to the ring
-    # (`approach` n 2 / 1 / 1, `onring` 17k) and ended in `kabort` + 120 s regroup. Short of either test the campaign mustered instead
-    # (nothing failed, so no regroup wait); the muster's own go test, hold and exit bar then decide
+    # Re-arm go in place only when reach >= kill_bar, near power >= near bar, and dispatch-ready power (`bcgp`) >= near bar; else muster.
     fb.label('p_rearm')
     f0_r = b.const('f64', 0)
     rgr, rgt = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rgr, src=pm)
-    fb.op('JTrue', cond=solo, offset='rg_a')  # solo: own reachable pm only (exclude unbound passersby in mm_)
+    fb.op('JTrue', cond=solo, offset='rg_a')
     fb.op('JSLte', a=mm_, b=pm, offset='rg_a')
     fb.op('Mov', dst=rgr, src=mm_)
     fb.label('rg_a')
@@ -1190,7 +1188,7 @@ def _emit_phase(c):
     fb.op('JSLte', a=mm_, b=f0_r, offset='rg_m')
     mcl3 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=mcl3, src=mc)
-    fb.op('JTrue', cond=solo, offset='rg_mc')  # solo: own gated mc only (exclude unbound passersby in mm_)
+    fb.op('JTrue', cond=solo, offset='rg_mc')
     fb.op('JSGte', a=mcl3, b=mm_, offset='rg_mc')
     fb.op('Mov', dst=mcl3, src=mm_)
     fb.label('rg_mc')
@@ -1198,18 +1196,13 @@ def _emit_phase(c):
     fb.op('Mul', dst=rgt, a=dda, b=b.const('f64', float(BC_GO_NEAR)))
     fb.op('Mul', dst=rgt, a=rgt, b=bsc)
     fb.op('JSLt', a=mcl3, b=rgt, offset='rg_m')
-    # ... and the power the members' dispatch can send NOW (`bcgp`, posted each go pass by the armies `_ready_gate` accepts: not busy, healing,
-    # refilling, held or claimed away) must reach the same near bar. M keeps a wave's armies as they are (a hurt wave must not end its
-    # go by shrinking M), so right after a strike it still read the whole wave: killplan 20261218-000633 g2935, M 558k, Fremen 26 busy,
-    # Harkonnen 9 refill, Smugglers 10 claim; the ring read 16k and the go ended in `kabort` + 120 s regroup (g3095). Short of it the
-    # campaign musters (no regroup wait; its go test reads the dispatch-honest M of phase 1)
     rdy, rq3 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rdy, src=mm_)
     rfs3 = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=rfs3, offset='rg_rd')
     fb.op('Mov', dst=rdy, src=f0_r)
     rk3 = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=rk3, src=b.const('i32', 0))
+    fb.op('Mov', dst=rk3, src=i0_0)
     b.loop_head('rg_l')
     fb.op('JSGte', a=rk3, b=b.field(rfs3, 'length'), offset='rg_rd')
     rfx3 = b.call('hl.types.ArrayObj.getDyn', rfs3, rk3)
@@ -1217,7 +1210,7 @@ def _emit_phase(c):
     bks.same_base(fb, b, cx, rfx3, be, 'rg_l')
     rpb3 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_PW_B), rfx3)
     fb.op('JNull', reg=rpb3, offset='rg_pb')
-    fb.op('JNotEq', a=rpb3, b=fb.dyn(be), offset='rg_l')
+    fb.op('JNotEq', a=rpb3, b=be_d0, offset='rg_l')
     fb.label('rg_pb')
     rpt3 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW_T), rfx3)
     fb.op('JNull', reg=rpt3, offset='rg_l')
@@ -1235,59 +1228,59 @@ def _emit_phase(c):
     fb.op('Mov', dst=nph, src=b.const('i32', 1))
     fb.op('JAlways', offset='p_set')
     fb.label('p_none')
-    b.call('haxe.ds.ObjectMap.remove', bccs, fb.dyn(be))
+    b.call('haxe.ds.ObjectMap.remove', bccs, be_d0)
     fb.op('JAlways', offset='act')
-    fb.label('p_cond')  # the change's condition must hold BC_HOLD s, in the phase it started in (map `bccp`: another
-    # member's change left a running timer that then moved the next phase within 5 s; review 2026-10-24)
-    be_dc = fb.dyn(be)
+    fb.label('p_cond')  # condition must hold BC_HOLD s in the same (ph, nph) pair
     bccp = _fac_map(fb, b, cx, bks.COND_PHASE, fac)
     bccn = _fac_map(fb, b, cx, bks.COND_TO, fac)
-    cv = b.call('haxe.ds.ObjectMap.get', bccs, be_dc)
+    cv = b.call('haxe.ds.ObjectMap.get', bccs, be_d0)
     fb.op('JNull', reg=cv, offset='p_start')
-    cpv = b.call('haxe.ds.ObjectMap.get', bccp, be_dc)
+    cpv = b.call('haxe.ds.ObjectMap.get', bccp, be_d0)
     fb.op('JNull', reg=cpv, offset='p_start')
     cpi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=cpi, src=cpv)
     fb.op('JNotEq', a=cpi, b=ph, offset='p_start')
-    cnv = b.call('haxe.ds.ObjectMap.get', bccn, be_dc)
+    cnv = b.call('haxe.ds.ObjectMap.get', bccn, be_d0)
     fb.op('JNull', reg=cnv, offset='p_start')
     fb.op('SafeCast', dst=cpi, src=cnv)
     fb.op('JEq', a=cpi, b=nph, offset='p_held')
     fb.label('p_start')
-    b.call('haxe.ds.ObjectMap.set', bccs, be_dc, fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', bccp, be_dc, fb.dyn(ph))
-    b.call('haxe.ds.ObjectMap.set', bccn, be_dc, fb.dyn(nph))
+    b.call('haxe.ds.ObjectMap.set', bccs, be_d0, fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', bccp, be_d0, fb.dyn(ph))
+    b.call('haxe.ds.ObjectMap.set', bccn, be_d0, fb.dyn(nph))
     fb.op('JAlways', offset='act')
     fb.label('p_held')
     fb.op('SafeCast', dst=q, src=cv)
     fb.op('Sub', dst=q, a=t, b=q)
-    # 2 -> 1 (`kgohold`, gobasis.py) must decide inside go.py's 2*BC_T+1 pre-departure sync window (11 s),
-    # before a single member launches `approach` at +15 s and locks out `gobasis` (163040 g5415-5430):
-    # one confirmation pass (`BC_GOHOLD`) instead of BC_HOLD (20 s).
-    fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset='p_hb')
+    # 2 -> 1 (`kgohold`) uses BC_GOHOLD (< 11 s sync window) instead of BC_HOLD (20 s).
+    fb.op('JNotEq', a=ph, b=i2_r, offset='p_hb')
     fb.op('JNotEq', a=nph, b=b.const('i32', 1), offset='p_hb')
     fb.op('JSLt', a=q, b=b.const('f64', BC_GOHOLD), offset='act')
     fb.op('JAlways', offset='p_set')
     fb.label('p_hb')
     fb.op('JSLt', a=q, b=b.const('f64', BC_HOLD), offset='act')
     fb.label('p_set')
-    be_ds, t_ds = fb.dyn(be), fb.dyn(t)
-    b.call('haxe.ds.ObjectMap.remove', bccs, be_ds)
-    b.call('haxe.ds.ObjectMap.set', bcp, be_ds, fb.dyn(nph))
-    b.call('haxe.ds.ObjectMap.set', bcpt, be_ds, t_ds)
-    fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset='p_at')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.LEFT_ATT), be_ds, t_ds)  # left attrition
+    t_ds = fb.dyn(t)
+    b.call('haxe.ds.ObjectMap.remove', bccs, be_d0)
+    b.call('haxe.ds.ObjectMap.set', bcp, be_d0, fb.dyn(nph))
+    b.call('haxe.ds.ObjectMap.set', bcpt, be_d0, t_ds)
+    fb.op('JNotEq', a=ph, b=i0_0, offset='p_at')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.LEFT_ATT), be_d0, t_ds)
     fb.label('p_at')
-    fb.op('JNotEq', a=nph, b=b.const('i32', 2), offset='p_n2')
-    _emit_gomc_row(fb, b, cx, helpers, be)  # the members' readings the go starts on (before the go time moves)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_MC), be_ds, fb.dyn(gmc))
-    b.call('haxe.ds.ObjectMap.set', bcgo, be_ds, t_ds)
-    _clear_maps(fb, cx, be_ds, (bks.STRIKE, bks.KS_RING_T, bks.GO_DUE, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD,
-                                bks.KS_ARR_PK, bks.KS_ARR_T, bks.KS_RING_PK, bks.KS_DMG_HP, bks.KS_DMG_T))
+    cm_regs = (fb.reg(cx.t('haxe.ds.ObjectMap')), fb.reg(cx.t('bool')))
+    fb.op('JNotEq', a=nph, b=i2_r, offset='p_n2')
+    _emit_gomc_row(fb, b, cx, helpers, be)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_MC), be_d0, fb.dyn(gmc))
+    b.call('haxe.ds.ObjectMap.set', bcgo, be_d0, t_ds)
+    _clear_maps(fb, cx, be_d0, (bks.STRIKE, bks.KS_RING_T, bks.GO_DUE, bks.KS_PEAK, bks.KS_HP0, bks.KS_BAD,
+                                bks.KS_ARR_PK, bks.KS_ARR_T, bks.KS_RING_PK, bks.KS_DMG_HP, bks.KS_DMG_T), cm_regs)
     fb.op('JAlways', offset='p_log')
     fb.label('p_n2')
-    fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset='p_log')
-    _clear_maps(fb, cx, be_ds, (bks.STRIKE,))  # clear old strike flag on leaving phase 2 (regroup / muster / attrition)
+    fb.op('JNotEq', a=nph, b=b.const('i32', 1), offset='p_n1')
+    _clear_maps(fb, cx, be_d0, (bks.KIT_TO, 'bckws'), cm_regs)  # fresh muster: clear prior wave's kitwait latch & stamp
+    fb.label('p_n1')
+    fb.op('JNotEq', a=ph, b=i2_r, offset='p_log')
+    _clear_maps(fb, cx, be_d0, (bks.STRIKE,), cm_regs)  # clear old strike flag on leaving phase 2
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'phase'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('from', fb.dyn(ph)),
                                           ('to', fb.dyn(nph)), ('D', dd), ('Da', dda), ('M', mm_), ('Mn', mn), ('Mc', mc), ('P', pp), ('Pm', pm), ('urg', urg), ('late', late), ('kp', kpot), ('kk', kkill),

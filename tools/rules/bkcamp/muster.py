@@ -295,6 +295,8 @@ def _emit_muster(c):
     sbait = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=sbait, value=False)
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac))
+    # Never pick/launch a brand-new foothold capture during Phase 2 (_sweep_orphan_occ + occhold finish running occupations)
+    fb.op('JEq', a=ph, b=b.const('i32', 2), offset='ff_d')
     if pinned:
         fb.op('JTrue', cond=ffpa, offset='ff_srch')
     fb.op('JNull', reg=fsv, offset='ff_nf')
@@ -1226,7 +1228,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=stg, offset='mu')
     # leave armies already in Patrol(stg), throttle bcmv, and jump straight to mu_pat when a shuttle beats walking
     # (aimod_eta < walk, e.g. Base #1 -> Base #2 / forward Airfield); otherwise route around deep desert
-    _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, muv, muhq, muap, snj, muix, 'mu', 'mu_pat', 'mu_rt')
+    _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, ctrl, muv, muhq, muap, snj, muix, 'mu', 'mu_pat', 'mu_rt', new_ids=c.new_ids)
     _route_move(x, stg, 'mu_pat', 'mu')
     fb.label('mu_pat')
     # no free cell beside the staging structure for this army (common._slot_test): vanilla cancels its Patrol in
