@@ -32,9 +32,11 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.commands import _unlink_army
 from rules.vgate import gate_site, vanilla_gate
 from rules.tasks import _pay_row, _release_owner
+from rules.opsbrain.slots import _assassination
 
 MILITARY_T = 1     # AIOrderType Military
 PREPARATION = 2    # AIOrder.phase: 0 Paused, 1 Waiting/Planning (async pathfinders in flight -> never unlink), 2 Preparation, 3 Regroup, 4 Engage, 5 Action
+ENGAGE = 4
 KEEP_MIN = 4       # order-keep: only orders of at least this many armies ...
 KEEP_SHARE = 4     # ... losing at most 1 / this of them (a 3-army Annex down to 2 is re-sized by vanilla's relaunch)
 BKEEP_T = 30       # s: siege keep: a target whose last besieger of ours died keeps the order this long for a new one
@@ -607,7 +609,148 @@ def build_take_keep(cx, helpers, new_ids):
     for op in sites:
         gate_site(cx, op, w, new_ids, 0, ('orders', 'controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
-    return {'take-keep': len(sites)}
+    return {'take-keep': len(sites), **_build_inv_protect(cx, helpers, new_ids)}
+
+
+def _inv_enum(cx):
+    """Constructor index of `logic.ai.AIOrderType.Investigate` (resolved by name across boots)."""
+    for t in cx.code.types:
+        try:
+            d = t.definition
+            if d.name.resolve(cx.code) == 'logic.ai.AIOrderType' and getattr(d, 'constructs', None):
+                return [c.name.resolve(cx.code) for c in d.constructs].index('Investigate')
+        except (AttributeError, ValueError, IndexError):
+            continue
+    raise ValueError('inv-protect: logic.ai.AIOrderType.Investigate not found')
+
+
+def _own_mb_under_siege(fb, b, cx, fac, yes):
+    """Jump to `yes` only when one of `fac`'s active main bases is literally under siege
+    (`siege.isUnderSiege == True`, never mere `sgnear` proximity)."""
+    u = _uid('mbsg')
+    mbs = b.field(fac, 'mainBases')
+    k, seen = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    fb.op('Mov', dst=seen, src=b.const('i32', 0))
+    fb.op('JNull', reg=mbs, offset=u + 'f')
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=k, b=b.field(mbs, 'length'), offset=u + 'f')
+    ms = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, k), 'ent.Structure')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=ms, offset=u + 'l')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', ms), offset=u + 'l')
+    fb.op('Incr', dst=seen)
+    sg = b.field(ms, 'siege')
+    fb.op('JNull', reg=sg, offset=u + 'l')
+    fb.op('JTrue', cond=b.field(sg, 'isUnderSiege'), offset=yes)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'f')
+    fb.op('JSGt', a=seen, b=b.const('i32', 0), offset=u + 'n')
+    mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb, offset=u + 'n')
+    sg2 = b.field(mb, 'siege')
+    fb.op('JNull', reg=sg2, offset=u + 'n')
+    fb.op('JTrue', cond=b.field(sg2, 'isUnderSiege'), offset=yes)
+    fb.label(u + 'n')
+
+
+def _inv_protect_wrapper(cx, helpers, ft, fun_type, inner, tag, inv_i):
+    """Wrap an `AIUnits.getUnits` call site so living units currently executing a protected `Investigate` order
+    (`phase >= ENGAGE` or an assassination against `fac` is detected) cannot be stolen by Defense (including Main Base /
+    `sgnear` prio-10 picks), Military, Discovery, or Patrol — unless `tag == 'defense'` at priority >= 10 AND our own
+    Main Base is literally under siege (`siege.isUnderSiege`). Leaves `AIOrder.stop` (`build_inv_recover`,
+    `checkOrderTerminations`) untouched."""
+    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=fun_type)
+    b = B(fb)
+    res = fb.reg(ft.ret.value)
+    fb.op('Call2', dst=res, fun=inner, arg0=0, arg1=1)  # inner (pick-life / vanilla) first, outside any trap
+    guard = fb.try_()
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    fb.op('JNull', reg=res, offset='end')
+    fb.op('JSLte', a=b.field(res, 'length'), b=zi, offset='end')
+    ctrl = b.field(0, 'controller')
+    fb.op('JNull', reg=ctrl, offset='end')
+    fac = b.field(ctrl, 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    aio = b.field(ctrl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset='end')
+    ords = b.field(aio, 'orders')
+    fb.op('JNull', reg=ords, offset='end')
+    if tag == 'defense':
+        prio = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=prio, src=zi)
+        pv, _ = _vfield(fb, b, 1, 'priority')
+        if fb.regs[pv] == cx.t('i32'):
+            fb.op('Mov', dst=prio, src=pv)
+        else:  # Null<Int>
+            fb.op('JNull', reg=pv, offset='ip_pd')
+            fb.op('SafeCast', dst=prio, src=fb.dyn(pv))
+            fb.label('ip_pd')
+        fb.op('JSLt', a=prio, b=b.const('i32', 10), offset='ip_go')
+        _own_mb_under_siege(fb, b, cx, fac, 'end')
+        fb.label('ip_go')
+    k, j, ix, nu, iph = (fb.reg(cx.t('i32')) for _ in range(5))
+    fb.op('Mov', dst=k, src=b.field(ords, 'length'))
+    b.loop_head('ip_o')
+    fb.op('JSLte', a=k, b=zi, offset='end')
+    fb.op('Sub', dst=k, a=k, b=one)
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', 'ip_o')
+    ot = b.field(o, 'type')
+    fb.op('JNull', reg=ot, offset='ip_o')
+    fb.op('EnumIndex', dst=ix, value=ot)
+    fb.op('JNotEq', a=ix, b=b.const('i32', inv_i), offset='ip_o')
+    fb.op('Mov', dst=iph, src=b.field(o, 'phase'))
+    fb.op('JSGte', a=iph, b=b.const('i32', ENGAGE), offset='ip_p')
+    _assassination(fb, b, fac, 'ip_o')
+    fb.label('ip_p')
+    ou = b.field(o, 'units')
+    fb.op('JNull', reg=ou, offset='ip_o')
+    fb.op('Mov', dst=nu, src=b.field(ou, 'length'))
+    fb.op('Mov', dst=j, src=zi)
+    b.loop_head('ip_u')
+    fb.op('JSGte', a=j, b=nu, offset='ip_o')
+    u = b.as_a(b.call('hl.types.ArrayObj.getDyn', ou, j), 'ent.Entity', 'ip_un')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', u), offset='ip_un')
+    ud = fb.dyn(u)
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', res, ud), offset='ip_un')
+    b.call('hl.types.ArrayObj.remove', res, ud)
+    _throttle(fb, b, cx, 'invprot', u, 10, 'ip_un')
+    _log_ev(fb, b, cx, helpers, 'invprot', [('f', fb.get(fac, 'kind')), ('a', u),
+                                           ('src', tag), ('ph', fb.dyn(iph))])
+    fb.label('ip_un')
+    fb.op('Incr', dst=j)
+    fb.op('JAlways', offset='ip_u')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def _build_inv_protect(cx, helpers, new_ids):
+    """Protect active `Investigate` units at every combat/world `AIUnits.getUnits` site (stacks cleanly on `pick-life`,
+    gated via `gate_site` so `VANILLA_FACTIONS` keep vanilla's calls)."""
+    gu = cx.fn('logic.ai.AIUnits.getUnits')
+    inv_i = _inv_enum(cx)
+    ftypes = {f.findex.value: f.type.value for f in cx.code.functions}
+    ft = cx.code.types[gu.type.value].definition
+    n = 0
+    wrappers = {}
+    for caller, want, tag in (('logic.ai.AIMilitary.checkStructures', 1, 'defense'),
+                              ('logic.ai.AIMilitary.tryArmyAction', 1, 'siege'),
+                              ('logic.ai.AIController.checkWorldEvents', 2, 'discovery'),
+                              ('logic.ai.AIMilitary.checkPatrols', 1, 'patrol')):
+        sites = [op for op in cx.fn(caller).ops if op.op.startswith('Call') and op.df.get('fun') is not None
+                 and ftypes.get(op.df['fun'].value) == gu.type.value]
+        if len(sites) != want:
+            raise ValueError(f'inv-protect: expected {want} getUnits calls in {caller}, found {len(sites)}')
+        for op in sites:
+            key = (op.df['fun'].value, tag)
+            if key not in wrappers:
+                wrappers[key] = _inv_protect_wrapper(cx, helpers, ft, gu.type.value, op.df['fun'].value, tag, inv_i)
+                new_ids.add(wrappers[key])
+            gate_site(cx, op, wrappers[key], new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
+            n += 1
+    return {'inv-protect': n}
 
 
 def build_term_probe(cx, helpers, new_ids):

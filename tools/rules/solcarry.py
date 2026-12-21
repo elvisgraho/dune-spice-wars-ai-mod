@@ -78,6 +78,10 @@ KEEP_MID = 1000000        # sol-balance key added to mid-tier (3 < CP < 5) non-s
 KEEP_LAST = 10000000      # sol-balance key added to a committed army (fighting / defense / REGROUP+): shed after idle
 KEEP_SPEC = 1000000000    # sol-balance key added to siege specialists / high-tier units: shed only if no non-specialists left
 ASN_MIN_ARMIES = 2    # living combat armies kept under a detected assassination (sol-recruit floor & sol-balance stop)
+ASN_REC_MIN_ARMIES = 3  # min living combat armies required before pausing recruiting to save Solari for CellSearch
+CELL_SEARCH_SOL = 200.0   # Solari cost of CellSearch (data.effective.cdb)
+CELL_SEARCH_BUF = 220.0   # Solari floor (200 + 20 buffer) reserved for CellSearch during a detected assassination
+CELL_SEARCH_REC_DAYS = 4  # max days of positive Solari net to pause recruiting while saving for CellSearch
 INVESTIGATE_T = 7     # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
 SOL_CARRY_FLOOR = 500  # positive free Solari above this adds (hv - floor) / (2 * NEED_DAYS) to lasting carry
 SOL_BUF_SMOOTH = 600   # at or above this Solari stock, lasting/spend carry uses symmetric ema_slow (ignores 2-day troughs)
@@ -282,33 +286,62 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
     """`upkeep-pick` inside `econ-score` (module doc): `ks` the pair's kind, `se` its village, `v0` vanilla's score, `res` the running
     score, `why` the log reason; `price(fb, b, cx, fac, ri, dst)` the Solari value (`econ._res_value`); `priced` the kinds the
     value model prices. Jumps to label `nan` (why carry) when the pick cannot be carried; falls through otherwise."""
+    from rules.opsbrain.asnrace import mission_present
+    from rules.opsbrain.slots import _assassination
     table = upkeep_table(priced)
     if not table:
         return
     u = _uid('uk')
     zero = b.const('f64', 0)
-    # Kit Solari reserve (Match #15 Bug #2): while opsbrain/buying.py posts a fresh MDefenseSabotage Solari reserve
-    # (`bckrs` / `bckrt`, PLAN_LEVEL >= 2, ILandsraad >= 2, !has_ds, intel >= 350), pause non-essential buildings whose
-    # Solari build cost would leave stock < krs + KIT_SOL_PAD (520) when sol_net > 0 and reachable within KIT_SOL_DAYS.
-    # Zero-Solari village buildings (Refinery, Marketplace, PlascreteFactory, MissileBattery, etc.) always pass.
+    # Solari-cost building reserves:
+    # 1) Kit Solari reserve (`kitres`, Match #15 Bug #2): while opsbrain/buying.py posts a fresh MDefenseSabotage Solari
+    #    reserve (`bckrs` / `bckrt`, PLAN_LEVEL >= 2, ILandsraad >= 2, !has_ds, intel >= 350), pause buildings whose
+    #    Solari build cost leaves stock - csol < krs + KIT_SOL_PAD (520) when sol_net > 0 and reachable within KIT_SOL_DAYS.
+    # 2) Assassination CellSearch reserve (`asnres`, Match #18 Bug #2C): while an assassination is detected and CellSearch
+    #    is neither started nor held, pause Solari-cost buildings (`csol > 0`, i.e., Main_* / UHQ) that drop
+    #    stock - csol < CELL_SEARCH_BUF (220) when sol_net > 0.
+    # Neither applies during own_base_siege, and zero-Solari village buildings (Refinery, Marketplace, PlascreteFactory,
+    # MissileBattery, etc.) always pass.
+    rfloor = fb.reg(cx.t('f64'))
+    rwhy = fb.reg(cx.t('String'))
+    asn_on = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=rfloor, src=zero)
+    fb.op('Null', dst=rwhy)
+    fb.op('Bool', dst=asn_on, value=False)
+    kage, kreq, kst, knet, krch, csol = (fb.reg(cx.t('f64')) for _ in range(6))
     fac_k = fb.dyn(1)
     krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fac_k)
-    fb.op('JNull', reg=krsv, offset=u + 'krx')
+    fb.op('JNull', reg=krsv, offset=u + 'krs')
     krtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_T_MAP), fac_k)
-    fb.op('JNull', reg=krtv, offset=u + 'krx')
-    kage, kreq, kst, knet, krch, csol = (fb.reg(cx.t('f64')) for _ in range(6))
+    fb.op('JNull', reg=krtv, offset=u + 'krs')
     fb.op('SafeCast', dst=kage, src=krtv)
     fb.op('Sub', dst=kage, a=b.field(_state(fb, b, cx), 'time'), b=kage)
-    fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset=u + 'krx')
-    bks.own_base_siege(fb, b, cx, 1, u + 'krx')
+    fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset=u + 'krs')
     fb.op('Mov', dst=knet, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)))
-    fb.op('JSLte', a=knet, b=zero, offset=u + 'krx')
+    fb.op('JSLte', a=knet, b=zero, offset=u + 'krs')
     fb.op('SafeCast', dst=kreq, src=krsv)
     fb.op('Add', dst=kreq, a=kreq, b=b.const('f64', KIT_SOL_PAD))
     fb.op('Mov', dst=kst, src=b.call('ent.Faction.getResource', 1, b.const('i32', RES_SOLARI)))
     fb.op('Mul', dst=krch, a=knet, b=b.const('f64', KIT_SOL_DAYS))
     fb.op('Add', dst=krch, a=krch, b=kst)
-    fb.op('JSLt', a=krch, b=kreq, offset=u + 'krx')
+    fb.op('JSLt', a=krch, b=kreq, offset=u + 'krs')
+    fb.op('Mov', dst=rfloor, src=kreq)
+    fb.op('Mov', dst=rwhy, src=fb.string('kitres'))
+    fb.label(u + 'krs')
+    _assassination(fb, b, 1, u + 'arx')
+    amm = b.call('ent.Faction.get_missionManager', 1)
+    fb.op('JNull', reg=amm, offset=u + 'arx')
+    mission_present(fb, b, cx, amm, 'CellSearch', u + 'arx')
+    fb.op('Bool', dst=asn_on, value=True)
+    fb.op('JSGte', a=rfloor, b=b.const('f64', CELL_SEARCH_BUF), offset=u + 'arx')
+    fb.op('Mov', dst=rfloor, src=b.const('f64', CELL_SEARCH_BUF))
+    fb.op('Mov', dst=rwhy, src=fb.string('asnres'))
+    fb.label(u + 'arx')
+    fb.op('JSLte', a=rfloor, b=zero, offset=u + 'krx')
+    bks.own_base_siege(fb, b, cx, 1, u + 'krx')
+    fb.op('Mov', dst=knet, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)))
+    fb.op('JSLte', a=knet, b=zero, offset=u + 'krx')
+    fb.op('Mov', dst=kst, src=b.call('ent.Faction.getResource', 1, b.const('i32', RES_SOLARI)))
     ks_s = b.as_a(se, 'ent.Structure', u + 'krx')
     ks_up = b.field(ks_s, 'upgrades')
     fb.op('JNull', reg=ks_up, offset=u + 'krx')
@@ -338,8 +371,12 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
     fb.label(u + 'kd')
     fb.op('JSLte', a=csol, b=zero, offset=u + 'krx')
     fb.op('Sub', dst=krch, a=kst, b=csol)
-    fb.op('JSGte', a=krch, b=kreq, offset=u + 'krx')
-    fb.op('Mov', dst=why, src=fb.string('kitres'))
+    fb.op('JSGte', a=krch, b=rfloor, offset=u + 'krx')
+    fb.op('Mov', dst=why, src=rwhy)
+    fb.op('JFalse', cond=asn_on, offset=u + 'anw')
+    fb.op('JSGte', a=krch, b=b.const('f64', CELL_SEARCH_BUF), offset=u + 'anw')
+    fb.op('Mov', dst=why, src=fb.string('asnres'))
+    fb.label(u + 'anw')
     fb.op('JAlways', offset='nan')
     fb.label(u + 'krx')
     cu, ci, pu = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -406,6 +443,7 @@ def _sites(cx, caller, target):
 def build_sol_recruit(cx, helpers, new_ids):
     """`sol-recruit` (module doc): the compareGoals calls of checkCommandPoint (3: Solari, CommandPoint, Manpower) and
     AIUnits.buyUnit (1: CommandPoint) go through one wrapper that changes only a "CommandPoint" answer of 0 / -1 (buy) to +1."""
+    from rules.opsbrain.asnrace import mission_present
     from rules.opsbrain.slots import _assassination
     cg = cx.fn('logic.ai.ResourceManager.compareGoals')
     sites = (_sites(cx, 'logic.ai.ResourceManager.checkCommandPoint', 'logic.ai.ResourceManager.compareGoals')
@@ -428,11 +466,12 @@ def build_sol_recruit(cx, helpers, new_ids):
     # wiped-out faction can always field 1-2 units to run `InvestigateVillage` regardless of lagging EMA `solgate`.
     is_asn = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=is_asn, value=False)
+    acnt = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=acnt, src=b.const('i32', 0))
     _assassination(fb, b, fac, 'no_asn')
     fb.op('Bool', dst=is_asn, value=True)
     arr, alen = _my_armies(fb, b, fac, 'end')   # null armies => 0 combat armies (< 2) => allow recruit
-    acnt, ai = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=acnt, src=b.const('i32', 0))
+    ai = fb.reg(cx.t('i32'))
     aa = _army_loop(fb, b, arr, alen, ai, 'asn_lp', 'asn_dn', transported=True)
     fb.op('JNotNull', reg=b.field(aa, 'harvestComponent'), offset='asn_lp')
     fb.op('Incr', dst=acnt)
@@ -442,9 +481,26 @@ def build_sol_recruit(cx, helpers, new_ids):
     fb.label('no_asn')
     net, stock, carry = solari_carry(fb, b, cx, fac, lasting=True)   # a unit's upkeep lasts: the persistent net carries it, not a one-off stock
     fb.op('JSLt', a=carry, b=_qty(fb, b, unit_floor()), offset='gate_hit')
+    # Under a detected assassination (`!own_base_siege` checked above), if CellSearch is not yet started/held,
+    # stock < CELL_SEARCH_BUF (220), sol_net > 0, reachable within CELL_SEARCH_REC_DAYS (4 days), and we already
+    # have >= ASN_REC_MIN_ARMIES (3) living combat armies, briefly pause recruiting so Solari reaches 200+ and
+    # CellSearch starts immediately instead of starving at sol=199 (Match #18 Bug #2C).
+    fb.op('JFalse', cond=is_asn, offset='kit_chk')
+    fb.op('JSLt', a=acnt, b=b.const('i32', ASN_REC_MIN_ARMIES), offset='end')
+    fb.op('JSGte', a=stock, b=b.const('f64', CELL_SEARCH_BUF), offset='end')
+    amm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=amm, offset='end')
+    mission_present(fb, b, cx, amm, 'CellSearch', 'end')
+    anet_i, arch = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=anet_i, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)))
+    fb.op('JSLte', a=anet_i, b=b.const('f64', 0), offset='end')
+    fb.op('Mul', dst=arch, a=anet_i, b=b.const('f64', CELL_SEARCH_REC_DAYS))
+    fb.op('Add', dst=arch, a=arch, b=stock)
+    fb.op('JSLt', a=arch, b=b.const('f64', CELL_SEARCH_BUF), offset='end')
+    fb.op('JAlways', offset='gate_hit')
+    fb.label('kit_chk')
     # During active Phase-1 kitwait (`bckrw` fresh, posted by buying.py when due and PHASE != 2), briefly pause
     # non-defense/non-assassination recruiting while stock < krs + KIT_SOL_PAD and reachable within KIT_SOL_REC_DAYS.
-    fb.op('JTrue', cond=is_asn, offset='end')
     krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fb.dyn(fac))
     fb.op('JNull', reg=krsv, offset='end')
     krwv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_W_MAP), fb.dyn(fac))

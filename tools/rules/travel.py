@@ -1,20 +1,23 @@
 """Travel time with airfields (user: the AI walked to defenses it could have flown to from its main base).
 
 Vanilla plans Shuttle steps itself (AIOrders.findPathSteps: Walk to the nearest airfield in range, Shuttle, Walk; only
-for hops >= AI_Army_Shuttle_MinDist 250 and airfields within AI_Army_MaxWalkDist 2000; main bases have airfieldRange
-80 and count). Our arrival tests judged every army as walking the straight line, so an army at the main base that
-vanilla would fly in counted as unable to arrive (rally race, contest `late`).
+for hops >= AI_Army_Shuttle_MinDist 250 with walk_dist > AI_Army_Shuttle_CostFactor 1.85 x (gap_from + gap_to) and
+airfields within AI_Army_MaxWalkDist 2000; main bases have airfieldRange 80 and count). Our arrival tests judged every
+army as walking the straight line, so an army at the main base that vanilla would fly in counted as unable to arrive
+(rally race, contest `late`).
 
-aimod_eta(fac, from, to) -> s: min(walk, shuttle). walk = d / CONTEST_SPD; shuttle (d >= SHUTTLE_MIN only) =
-(gap(from) + gap(to)) / CONTEST_SPD + SHUTTLE_T, gap(x) = distance from x into the range of fac's nearest airfield
-(Faction.getAirfields: structures and buildings with an airfield range, main bases included; max(0, d - range)), none
-within SHUTTLE_MAXD: no shuttle. Fails safe: the walking time on error."""
+aimod_eta(fac, from, to) -> s: min(walk, shuttle). walk = d / CONTEST_SPD; shuttle (d >= SHUTTLE_MIN and
+d > SHUTTLE_COST_F * (gap(from) + gap(to)) only) = (gap(from) + gap(to)) / CONTEST_SPD + SHUTTLE_T, gap(x) = distance
+from x into the range of fac's nearest airfield (Faction.getAirfields: structures, base buildings, and armies with an
+airfield range, main bases included; max(0, d - range)), none within SHUTTLE_MAXD: no shuttle. Fails safe: the walking
+time on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.thresholds import _attr_index
 
 SHUTTLE_MIN = 250   # AI_Army_Shuttle_MinDist: vanilla shuttles only hops at least this long
 SHUTTLE_MAXD = 2000  # AI_Army_MaxWalkDist: an airfield farther than this from either end isn't used
 SHUTTLE_T = 20      # s: take-off, flight and landing (*unverified*: flight speed unmeasured)
+SHUTTLE_COST_F = 1.85  # AI_Army_Shuttle_CostFactor: vanilla findPathSteps requires walk_dist > 1.85 * (gap_from + gap_to)
 
 
 def build_eta(cx):
@@ -50,7 +53,22 @@ def build_eta(cx):
         fb.op('Incr', dst=i)
         fb.op('JNull', reg=e, offset=u)
         fb.op('Mov', dst=q, src=b.call('ent.Entity.getDistTo', end, e))
-        fb.op('Mov', dst=rng, src=b.call('ent.Entity.getAirfieldRange', e))
+        # Direct Call1 to ent.Entity.getAirfieldRange returns -1.0 (not virtual); dispatch overrides by class.
+        fb.op('Mov', dst=rng, src=b.const('f64', 0))
+        es = b.as_a(e, 'ent.Structure', u + 'ns')
+        fb.op('Mov', dst=rng, src=b.call('ent.Structure.getAirfieldRange', es))
+        fb.op('JAlways', offset=u + 'r')
+        fb.label(u + 'ns')
+        eb = b.as_a(e, 'ent.BaseBuilding', u + 'nb')
+        fb.op('Mov', dst=rng, src=b.call('ent.BaseBuilding.getAirfieldRange', eb))
+        fb.op('JAlways', offset=u + 'r')
+        fb.label(u + 'nb')
+        ea = b.as_a(e, 'ent.Army', u + 'r')
+        fb.op('Mov', dst=rng, src=b.call('ent.Army.getAirfieldRange', ea))
+        fb.label(u + 'r')
+        fb.op('JSGte', a=rng, b=b.const('f64', 0), offset=u + 'rp')
+        fb.op('Mov', dst=rng, src=b.const('f64', 0))
+        fb.label(u + 'rp')
         fb.op('Sub', dst=q, a=q, b=rng)
         fb.op('JSGte', a=q, b=b.const('f64', 0), offset=u + 'p')
         fb.op('Mov', dst=q, src=b.const('f64', 0))
@@ -61,6 +79,8 @@ def build_eta(cx):
         fb.label(u + 'd')
         fb.op('JSGte', a=gap, b=big, offset='end')  # no airfield of ours near this end
     fb.op('Add', dst=q, a=ga, b=gt)
+    fb.op('Mul', dst=rng, a=q, b=b.const('f64', SHUTTLE_COST_F))
+    fb.op('JSLte', a=d, b=rng, offset='end')  # vanilla AI_Army_Shuttle_CostFactor: walk_dist <= 1.85 * (ga + gt) -> no shuttle
     fb.op('SDiv', dst=q, a=q, b=spd)
     fb.op('Add', dst=q, a=q, b=b.const('f64', SHUTTLE_T))
     fb.op('JSGte', a=q, b=walk, offset='end')

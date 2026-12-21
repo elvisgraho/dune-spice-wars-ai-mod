@@ -396,6 +396,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
         b.put(e_, 'c', fb.string(cat))
         b.put(e_, 'l', lv)
         b.put(e_, 's', b.call('logic.faction.SpyManager.getNbSlots', spm, asg))
+        b.put(e_, 'a', b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg))
         b.call('hl.types.ArrayObj.push', infs, fb.dyn(e_))
     outs.append(('inf', infs))
     _log_ev(fb, b, cx, helpers, 'ophold', [('f', fb.get(fac, 'kind')),

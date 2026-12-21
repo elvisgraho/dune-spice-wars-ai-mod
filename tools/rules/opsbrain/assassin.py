@@ -23,8 +23,10 @@ Rows (sparse: on change, never a heartbeat):
          now. With the stock and the upkeep the funding runway is readable.
   `opinv` f, v, nc, by: an Investigate order finished on village v: nc cells destroyed (0 = the engine's
          "InvestigationFailed"), by = the owner of the first one.
-  `opinvr` f, v, n, oid: a soft-locked Investigate(v) order in Action (no live unit executing InvestigateVillage for
-         >= INV_STUCK_T s, or 0 units) was cancelled so vanilla checkInvestigateVillages re-dispatches it at once.
+  `opinvr` f, v, n, oid, ph, why: an Investigate(v) order was cancelled so vanilla checkInvestigateVillages re-dispatches
+         it cleanly: why `stuck` (Action with no live unit running InvestigateVillage for >= INV_STUCK_T s, or 0 units),
+         `far` (phase 2..4 unit > INV_FAR_R from v while a closer eligible army stands within INV_NEAR_R of v), or
+         `starve` (phase 2..4 unit > INV_STARVE_R from v with supply share < INV_STARVE_SUP).
   `opcsf` f, n, drop: the Cell Search candidate filter dropped `drop` of `n` villages (below).
 
 Cell Search candidate filter (the defect of match 20261217-103134: Harkonnen searched village 864 twice, 20 s apart):
@@ -40,9 +42,15 @@ from rules.common import *  # noqa: F401,F403
 from rules.vgate import gate_site
 from rules.opsbrain.asnrace import emit_race
 
-ASN_BANDS = 5   # `opatk` prog rows: one per fifth of the cap (progress / Const.valueCache[492])
-CSF_LOG = 30    # s: `opcsf` period per faction
-INV_STUCK_T = 5 # s: grace window before cancelling an Investigate(v) order in Action with no unit doing InvestigateVillage
+ASN_BANDS = 5        # `opatk` prog rows: one per fifth of the cap (progress / Const.valueCache[492])
+CSF_LOG = 30         # s: `opcsf` period per faction
+INV_STUCK_T = 5      # s: grace window before cancelling an Investigate(v) order in Action with no unit doing InvestigateVillage
+INV_PREP = 2         # AIOrder.phase: Preparation (2..4 = Preparation / Regroup / Engage)
+INV_FAR_R = 350      # u: Investigate(v) in phase 2..4 whose unit is farther than this swaps when a closer army is near v
+INV_NEAR_R = 250     # u: closer eligible army within this of v triggers the far-marcher rescue
+INV_NEAR_LIFE = 0.40 # minimum lifeRatio for the closer replacement army
+INV_STARVE_SUP = 0.25  # supply share below which a marcher farther than INV_STARVE_R is cancelled
+INV_STARVE_R = 150   # u: distance floor for the starving-marcher rescue
 
 
 def _wrap(cx, name):
@@ -433,15 +441,66 @@ def build_cell_zone_fix(cx, new_ids):
     return 1
 
 
+def _build_inv_getunits(cx, new_ids):
+    """Drop starving armies (`hasSupply && supply / maxSupply < INV_STARVE_SUP`) from `Spying.checkInvestigateVillages`'s
+    `getUnits` call so a cancelled starving marcher is not re-picked on the same tick (left free to Resupply). Gated via
+    `gate_site`: vanilla factions keep vanilla's call."""
+    gu = cx.fn('logic.ai.AIUnits.getUnits')
+    ftypes = {f.findex.value: f.type.value for f in cx.code.functions}
+    caller = cx.fn('logic.ai.Spying.checkInvestigateVillages')
+    sites = [op for op in caller.ops if op.op.startswith('Call') and op.df.get('fun') is not None
+             and ftypes.get(op.df['fun'].value) == gu.type.value]
+    if len(sites) != 1:
+        raise ValueError(f'investigate-recover: expected 1 getUnits call in checkInvestigateVillages, found {len(sites)}')
+    inner = sites[0].df['fun'].value
+    ft = cx.code.types[gu.type.value].definition
+    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=gu.type.value)
+    b = B(fb)
+    res = fb.reg(ft.ret.value)
+    fb.op('Call2', dst=res, fun=inner, arg0=0, arg1=1)  # vanilla first, outside any trap
+    guard = fb.try_()
+    fb.op('JNull', reg=res, offset='end')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    zero_f, floor = b.const('f64', 0), _ratio(fb, b, INV_STARVE_SUP)
+    i = fb.reg(cx.t('i32'))
+    ms, ss = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=i, src=b.field(res, 'length'))
+    b.loop_head('igu_l')
+    fb.op('JSLte', a=i, b=zi, offset='end')
+    fb.op('Sub', dst=i, a=i, b=one)
+    a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', 'igu_l')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='igu_l')
+    fb.op('Mov', dst=ms, src=b.call('ent.Army.get_maxSupply', a))
+    fb.op('JSLte', a=ms, b=zero_f, offset='igu_l')
+    fb.op('SDiv', dst=ss, a=b.call('ent.Army.get_supply', a), b=ms)
+    fb.op('JSGte', a=ss, b=floor, offset='igu_l')
+    b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+    fb.op('JAlways', offset='igu_l')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    gate_site(cx, sites[0], w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py: vanilla factions keep vanilla's pick
+    new_ids.add(w)
+    return 1
+
+
 def build_inv_recover(cx, helpers, new_ids):
-    """Defense-in-depth soft-locked `Investigate(v)` recovery: wraps `Spying.regularUpdate`'s `checkInvestigateVillages`
-    call (gated via `gate_site`). Vanilla `checkEngageOrder` only promotes `Investigate(v)` to `phase == ACTION (5)` once
-    its unit is already executing `InvestigateVillage`; once in `ACTION`, `checkActionOrder` never re-issues the action and
-    `checkOrderTerminations` never cancels it if interrupted (worm flee, fight, micro). Any `Investigate(v)` order in
-    `ACTION` with 0 units, or with no live unit running `InvestigateVillage` for >= INV_STUCK_T s, is stopped with Cancel
-    right before `checkInvestigateVillages` runs so vanilla immediately re-dispatches the nearest free unit."""
+    """Defense-in-depth `Investigate(v)` recovery: wraps `Spying.regularUpdate`'s `checkInvestigateVillages` call
+    (gated via `gate_site`).
+    1. `phase == ACTION (5)`: vanilla `checkActionOrder` never re-issues `InvestigateVillage` and `checkOrderTerminations`
+       never cancels an interrupted investigation. Any `Investigate(v)` in `ACTION` with 0 units, or with no live unit
+       running `InvestigateVillage` for >= INV_STUCK_T s, is cancelled (`why=stuck`).
+    2. `phase` in `2..4` (`PREPARATION`/`REGROUP`/`ENGAGE`): rescues desert death-marches where vanilla locked a distant
+       unit on `Investigate(v)`: cancels (`why=starve`) when its unit has `hasSupply` and `supply / maxSupply < INV_STARVE_SUP`
+       at `dist(u, v) > INV_STARVE_R`, or (`why=far`) when `dist(u, v) > INV_FAR_R` and a closer living, controllable,
+       non-harvester, non-militia, non-fighting, `lifeRatio >= INV_NEAR_LIFE` eligible army stands within `INV_NEAR_R` of `v`.
+    Stopping right before `checkInvestigateVillages` lets vanilla immediately re-dispatch the nearest healthy free unit."""
     orig, args, fb, b = _wrap(cx, 'logic.ai.Spying.checkInvestigateVillages')
     inv_i = _enum_index(cx, 'logic.ai.AIOrderType', 'Investigate')
+    no_inv_attr = [r['id'] for r in game_rows('attribute')].index('NoVillageInvestigation')
+    ha_fn = cx.fn('ent.Object.hasAttribute')
+    ha_args = [a.value for a in cx.code.types[ha_fn.type.value].definition.args]
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     void = fb.reg(fb.ret)
     guard = fb.try_()
@@ -459,9 +518,22 @@ def build_inv_recover(cx, helpers, new_ids):
     now = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     mp = _global_map(fb, b, cx, 'invst')
-    k, j, ix, nu = (fb.reg(cx.t('i32')) for _ in range(4))
+    k, j, wi, ix, nu, ph = (fb.reg(cx.t('i32')) for _ in range(6))
     ok = fb.reg(cx.t('bool'))
-    ft0, age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    ft0, age, du, dw, ms, ss = (fb.reg(cx.t('f64')) for _ in range(6))
+    st = fb.reg(cx.t('ent.Structure'))
+    ste, ue, we = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
+    ua = fb.reg(cx.t('ent.Army'))
+    wo = fb.reg(cx.t('logic.ai.AIOrder'))
+    why = fb.reg(cx.t('String'))
+    ha_n2, ha_n3 = fb.reg(ha_args[2]), fb.reg(ha_args[3])
+    fb.op('Null', dst=ha_n2)
+    fb.op('Null', dst=ha_n3)
+    fb.op('Null', dst=st)
+    fb.op('Mov', dst=why, src=fb.string('stuck'))
+    zero_f = b.const('f64', 0)
+    near_life = _ratio(fb, b, INV_NEAR_LIFE)
+    starve_sup = _ratio(fb, b, INV_STARVE_SUP)
     fb.op('Mov', dst=k, src=b.field(ords, 'length'))
     b.loop_head('ir_o')
     fb.op('JSLte', a=k, b=b.const('i32', 0), offset='end')
@@ -471,7 +543,69 @@ def build_inv_recover(cx, helpers, new_ids):
     fb.op('JNull', reg=ot, offset='ir_o')
     fb.op('EnumIndex', dst=ix, value=ot)
     fb.op('JNotEq', a=ix, b=b.const('i32', inv_i), offset='ir_o')
-    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='ir_o')
+    fb.op('EnumField', dst=st, value=ot, construct=inv_i, field=0)
+    fb.op('JNull', reg=st, offset='ir_o')
+    od = fb.dyn(o)
+    fb.op('Mov', dst=ph, src=b.field(o, 'phase'))
+    fb.op('JEq', a=ph, b=b.const('i32', ACTION), offset='ir_act')
+    fb.op('JSLt', a=ph, b=b.const('i32', INV_PREP), offset='ir_o')
+    fb.op('JSGt', a=ph, b=b.const('i32', ACTION - 1), offset='ir_o')
+    # phase 2..4: far/starving-marcher rescue
+    fb.op('Mov', dst=ste, src=st)
+    mou = b.field(o, 'units')
+    fb.op('JNull', reg=mou, offset='ir_o')
+    fb.op('Mov', dst=nu, src=b.field(mou, 'length'))
+    fb.op('JSLte', a=nu, b=b.const('i32', 0), offset='ir_o')
+    fb.op('Null', dst=ua)
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    b.loop_head('ir_mu')
+    fb.op('JSGte', a=j, b=nu, offset='ir_mchk')
+    mu = b.as_a(b.call('hl.types.ArrayObj.getDyn', mou, j), 'ent.Army', 'ir_mun')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', mu), offset='ir_mun')
+    fb.op('Mov', dst=ua, src=mu)
+    fb.op('JAlways', offset='ir_mchk')
+    fb.label('ir_mun')
+    fb.op('Incr', dst=j)
+    fb.op('JAlways', offset='ir_mu')
+    fb.label('ir_mchk')
+    fb.op('JNull', reg=ua, offset='ir_o')
+    fb.op('Mov', dst=ue, src=ua)
+    fb.op('Mov', dst=du, src=b.call('ent.Entity.getDistTo', ue, ste))
+    fb.op('JSLte', a=du, b=b.const('f64', INV_STARVE_R), offset='ir_far')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', ua), offset='ir_far')
+    fb.op('Mov', dst=ms, src=b.call('ent.Army.get_maxSupply', ua))
+    fb.op('JSLte', a=ms, b=zero_f, offset='ir_far')
+    fb.op('SDiv', dst=ss, a=b.call('ent.Army.get_supply', ua), b=ms)
+    fb.op('JSGte', a=ss, b=starve_sup, offset='ir_far')
+    fb.op('Mov', dst=why, src=fb.string('starve'))
+    fb.op('JAlways', offset='ir_stop')
+    fb.label('ir_far')
+    fb.op('JSLte', a=du, b=b.const('f64', INV_FAR_R), offset='ir_o')
+    mya, myl = _my_armies(fb, b, fac, 'ir_o')
+    w = _army_loop(fb, b, mya, myl, wi, 'ir_wl', 'ir_o')
+    fb.op('JEq', a=w, b=ua, offset='ir_wl')
+    fb.op('JNotNull', reg=b.field(w, 'harvestComponent'), offset='ir_wl')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', w), offset='ir_wl')
+    fb.op('JTrue', cond=b.call('ent.Object.hasAttribute', w, b.const('i32', no_inv_attr), ha_n2, ha_n3), offset='ir_wl')
+    fb.op('Mov', dst=we, src=w)
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', we), offset='ir_wl')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', we), b=near_life, offset='ir_wl')
+    fb.op('Mov', dst=dw, src=b.call('ent.Entity.getDistTo', we, ste))
+    fb.op('JSGt', a=dw, b=b.const('f64', INV_NEAR_R), offset='ir_wl')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', w), offset='ir_wsok')
+    fb.op('Mov', dst=ms, src=b.call('ent.Army.get_maxSupply', w))
+    fb.op('JSLte', a=ms, b=zero_f, offset='ir_wsok')
+    fb.op('SDiv', dst=ss, a=b.call('ent.Army.get_supply', w), b=ms)
+    fb.op('JSLt', a=ss, b=starve_sup, offset='ir_wl')
+    fb.label('ir_wsok')
+    _order_of(fb, b, cx, fac, we, wo, 'ir_wok')
+    fb.op('JSGte', a=b.field(wo, 'priority'), b=b.const('i32', 3), offset='ir_wl')
+    fb.label('ir_wok')
+    fb.op('Mov', dst=why, src=fb.string('far'))
+    fb.op('JAlways', offset='ir_stop')
+    # phase == ACTION (5): existing stuck-action recovery
+    fb.label('ir_act')
+    fb.op('Mov', dst=why, src=fb.string('stuck'))
     fb.op('Bool', dst=ok, value=False)
     fb.op('Mov', dst=nu, src=b.const('i32', 0))
     ou = b.field(o, 'units')
@@ -492,7 +626,6 @@ def build_inv_recover(cx, helpers, new_ids):
     fb.op('Incr', dst=j)
     fb.op('JAlways', offset='ir_u')
     fb.label('ir_chk')
-    od = fb.dyn(o)
     fb.op('JFalse', cond=ok, offset='ir_bad')
     b.call('haxe.ds.ObjectMap.remove', mp, od)
     fb.op('JAlways', offset='ir_o')
@@ -508,11 +641,10 @@ def build_inv_recover(cx, helpers, new_ids):
     fb.op('JSLt', a=age, b=b.const('f64', INV_STUCK_T), offset='ir_o')
     fb.label('ir_stop')
     b.call('haxe.ds.ObjectMap.remove', mp, od)
-    st = fb.reg(cx.t('ent.Structure'))
-    fb.op('EnumField', dst=st, value=ot, construct=inv_i, field=0)
     b.call('logic.ai.AIOrder.stop', o, cancel)
     _log_ev(fb, b, cx, helpers, 'opinvr', [('f', fb.get(fac, 'kind')), ('v', st),
-                                           ('n', fb.dyn(nu)), ('oid', fb.get(o, '__uid'))])
+                                           ('n', fb.dyn(nu)), ('oid', fb.get(o, '__uid')),
+                                           ('ph', fb.dyn(ph)), ('why', why)])
     fb.op('JAlways', offset='ir_o')
     fb.label('end')
     fb.end_try(guard)
@@ -526,6 +658,7 @@ def build_inv_recover(cx, helpers, new_ids):
     if len(sites) != 1:
         raise ValueError(f'investigate-recover: expected 1 checkInvestigateVillages call in regularUpdate, found {len(sites)}')
     gate_site(cx, sites[0], w, new_ids, 0, ('f',))  # rules/vgate.py: vanilla factions skip recovery
+    _build_inv_getunits(cx, new_ids)
     return 1
 
 
