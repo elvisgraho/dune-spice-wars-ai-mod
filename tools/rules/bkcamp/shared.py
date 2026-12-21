@@ -40,7 +40,8 @@ BC_ARR_RING = 130    # the assembly ring's radius from the base (go.py BC_KS_RIN
                      # tolerance BC_KS_AT 45 + 5: an army 'on the ring' stands up to BC_KS_AT nearer the base than its point and must still be outside the guns
                      # (was 100: killplan 20261217-221611, 26 `in80` rows before the strike, every one at 55-79 from the base, the ring point at 100)
 BC_DROP_IN = 60      # legacy constant kept for reference (drop credit now keeps rr = BC_ARR_RING and adds SD_DROP_BONUS)
-SD_DROP_BONUS = 60   # supply credited when `_drop_credit` passes (extends reach ~170u to ~550-650u without shrinking rr)
+SD_DROP_BONUS = 60   # supply credited when `_drop_credit` passes and `lb <= BC_DROP_MAX_LB` (extends reach ~170u without shrinking rr)
+BC_DROP_MAX_LB = 420.0  # max off-land leg `lb` (after `- BC_ARR_RING` and `* dtr`, ~550u straight) eligible for Supply Drop credit
 BC_AT_RING = 120    # an army this close to the strike point is ready to strike
 BC_FOOT_NEAR = 350   # our staging structure this close to the base is the strike point (a foothold: our land)
 BC_SKIP_T = 20       # s: one `skip` row per army and reason at most this often
@@ -451,6 +452,13 @@ def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False
             if idle:
                 fb.label(u2 + 'vs')
         fb.op('JFalse', cond=cr, offset=u2 + 'nd')
+        if not march:
+            # No Supply Drop credit without a real foothold (`lb > BC_DROP_MAX_LB`, ~550u straight): a drop burned
+            # mid-march cannot cover the ring fight too, so skip +SD_DROP_BONUS and restore ring fight cost `fc`.
+            fb.op('JSLte', a=lb, b=b.const('f64', BC_DROP_MAX_LB), offset=u2 + 'dc')
+            fb.op('Mov', dst=fc, src=_ratio(fb, b, BC_ARR_FIGHT_S * SUP_DRAIN_S))
+            fb.op('JAlways', offset=u2 + 'nd')
+            fb.label(u2 + 'dc')
         fb.op('Add', dst=sup, a=sup, b=b.const('f64', SD_DROP_BONUS))
         fb.label(u2 + 'nd')
         fb.op('Sub', dst=leg, a=sup, b=leg)
@@ -509,18 +517,13 @@ def _arrive_gate(fb, b, cx, helpers, a, be, refill, ok, *, full=False, route=Fal
 def _foot_reach(fb, b, cx, helpers, fac, c, be, ms, out):
     """`out` (a bool register) = capturing village `c` puts the base `be` inside the march's reach: the projection of
     `_arrive_gate(full=True)` for an army of max supply `ms` (an f64 register) standing on our land (with `_drop_credit(prep=True)`
-    matching `_arrive_gate(full=True)`). The walk off the no-drain ground to the ring is min(`aimod_ndland`(base), the distance
-    of `c` to the base, as `c` becomes our land) - rr (BC_DROP_IN with drop credit, else BC_ARR_RING, floored at 0); it costs
+    matching `_arrive_gate(full=True)`, gated on `lb <= BC_DROP_MAX_LB`). The walk off the no-drain ground to the ring is
+    min(`aimod_ndland`(base), the distance of `c` to the base, as `c` becomes our land) - BC_ARR_RING (floored at 0); it costs
     SUP_U per unit and the army must keep BC_DEP_LIFE life after the dry rest of the walk and the ring fight (`_arrive_gate`)."""
     u = _uid('fr')
     d, lb, cap, rr, fc = (fb.reg(cx.t('f64')) for _ in range(5))
     fb.op('Mov', dst=rr, src=b.const('f64', BC_ARR_RING))
     fb.op('Mov', dst=fc, src=_ratio(fb, b, BC_ARR_FIGHT_S * SUP_DRAIN_S))
-    _drop_credit(fb, b, cx, fac, be, u + 'cr', prep=True)
-    fb.op('JAlways', offset=u + 'nc')
-    fb.label(u + 'cr')
-    fb.op('Mov', dst=fc, src=b.const('f64', -SD_DROP_BONUS))
-    fb.label(u + 'nc')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', c, be))
     fb.op('Call2', dst=lb, fun=helpers['ndland'], arg0=fac, arg1=be)
     fb.op('JSLte', a=lb, b=d, offset=u + 'a')
@@ -530,6 +533,12 @@ def _foot_reach(fb, b, cx, helpers, fac, c, be, ms, out):
     fb.op('JSGte', a=lb, b=b.const('f64', 0), offset=u + 'b')
     fb.op('Mov', dst=lb, src=b.const('f64', 0))
     fb.label(u + 'b')
+    fb.op('JSGt', a=lb, b=b.const('f64', BC_DROP_MAX_LB), offset=u + 'nc')
+    _drop_credit(fb, b, cx, fac, be, u + 'cr', prep=True)
+    fb.op('JAlways', offset=u + 'nc')
+    fb.label(u + 'cr')
+    fb.op('Mov', dst=fc, src=b.const('f64', -SD_DROP_BONUS))
+    fb.label(u + 'nc')
     fb.op('Mul', dst=lb, a=lb, b=_ratio(fb, b, SUP_U))
     # the shortfall the army may walk dry: (1 - BC_DEP_LIFE) of a day's 50 supply, less the ring fight's drain (`_arrive_gate`)
     fb.op('Add', dst=cap, a=ms, b=_ratio(fb, b, (1 - BC_DEP_LIFE) * SUP_DRAIN_S * 30))

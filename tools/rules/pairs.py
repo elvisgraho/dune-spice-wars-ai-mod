@@ -757,7 +757,13 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.op('JFalse', cond=aw, offset=nxt)  # at peace already: nothing to offer
         fb.op('JNull', reg=tm, offset=nxt)
         if k == PK_TRUCE:
-            fb.op('JNotEq', a=stc, b=b.const('i32', ST_PARTNER), offset=nxt)  # members only (stance re-read now)
+            # Coalition members (`ST_PARTNER`) at any plan level, or any non-leader side-war enemy during an active
+            # base-kill campaign (`PLAN_LEVEL >= 2`; `bkill.py` already filtered threats and active sieges).
+            tr_ok = _uid('tro')
+            fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset=tr_ok)
+            fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)
+            bks.plan_level_below(fb, b, cx, fac, 2, nxt)
+            fb.label(tr_ok)
         elif k == PK_STAND:
             fb.op('JNotEq', a=stc, b=b.const('i32', ST_NONE), offset=nxt)  # neither the leader we target nor a coalition member (their own pacts)
         elif k == PK_PLEDGE:

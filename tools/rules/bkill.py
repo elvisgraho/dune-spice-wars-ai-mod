@@ -736,6 +736,8 @@ def build_bkill_propose(cx, helpers):
     fb.op('JAlways', offset='war2')
     fb.label('bk_rtr')
     xd, cd_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # x's real finish days, the leader's (ETA_MAX: unknown)
+    coal = fb.reg(cx.t('bool'))  # True: coalition partner (or human); False: lvl>=2 side-war truce (never holds tq)
+    fb.op('Bool', dst=coal, value=True)
     fb.op('Mov', dst=cd_, src=b.const('f64', ETA_MAX))
     rc2 = fb.reg(cx.t('ent.Faction'))  # our second racer (null: none), no truce partner
     fb.op('Mov', dst=rc2, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT2), fb.dyn(fac)), 'ent.Faction'))
@@ -769,10 +771,16 @@ def build_bkill_propose(cx, helpers):
     fb.op('JSGt', a=xd, b=cd_, offset='tr_ok')
     fb.op('JAlways', offset='tr')
     fb.label('tr_ok')
+    fb.op('Bool', dst=coal, value=True)
     fb.op('JFalse', cond=b.call('ent.Faction.get_isAIPlayer', x), offset='tr_go')  # a human decides itself
     # a public fact, never another AI's plan level (`bkv`, its private decision): `x` is publicly at war with the leader
     # we name too (a shared enemy now), the same reading as the stance (rules/pairs.py `aimod_pstance`)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, x, cur), offset='tr')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, x, cur), offset='tr_go')
+    # Active base-kill campaign (lvl >= 2): end non-threat side wars immediately instead of fighting a two-front war
+    # while waiting for `x` (e.g. a vanilla AI) to declare war on `cur`. Do not hold `tq` on a non-coalition side war
+    # (`coal = False`), or a refusal by `x` would block `PK_BKWAR` on `cur` when `atw == False`.
+    fb.op('JSLt', a=lvl, b=b.const('i32', 2), offset='tr')
+    fb.op('Bool', dst=coal, value=False)
     fb.label('tr_go')
     # Never propose a coalition truce to a faction whose Main Base we are actively striking (STRIKE != null with
     # PHASE == 2 or CAMP_BASE[fac] == xbe) or physically sieging (>= TRUCE_SIEGE_N combat armies within TRUCE_SIEGE_R).
@@ -804,6 +812,7 @@ def build_bkill_propose(cx, helpers):
     fb.op('JAlways', offset='tr_al')
     fb.label('tr_pr')
     propose(fb, b, cx, fac, x, PK_TRUCE, t)
+    fb.op('JFalse', cond=coal, offset='tr')
     fb.op('Mov', dst=pq, src=_pact_quote(fb, b, cx, None, fac, x, False))
     fb.op('JSLte', a=pq, b=b.const('f64', 0), offset='tr')
     fb.op('JSLte', a=tq, b=b.const('f64', 0), offset='tr_m')

@@ -90,6 +90,7 @@ INVESTIGATE_T = 7     # AIOrderType Investigate (Basic Military Defense Protect 
 SOL_CARRY_FLOOR = 500  # positive free Solari above this adds (hv - floor) / (2 * NEED_DAYS) to lasting carry
 SOL_BUF_SMOOTH = 600   # at or above this Solari stock, lasting/spend carry uses symmetric ema_slow (ignores 2-day troughs)
 BOTTLENECK_SOL = 400   # minimum Solari stock for critical bottleneck buildings to bypass hard carry NaN veto
+CAMP_AIRFIELD_SOL = 150  # minimum Solari stock for Airfield to bypass carry NaN during PLAN_LEVEL >= 2
 KIT_SOL_MAP = 'bckrs'   # faction -> Solari quote reserved for MDefenseSabotage (posted by opsbrain/buying.py)
 KIT_SOL_T_MAP = 'bckrt'  # faction -> State.time when KIT_SOL_MAP was posted
 KIT_SOL_W_MAP = 'bckrw'  # faction -> State.time when Phase-1 kitwait is actively waiting on MDefenseSabotage
@@ -449,6 +450,14 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
     net, stock, carry = solari_carry(fb, b, cx, 1, lasting=True)
     fb.op('Sub', dst=carry, a=carry, b=cu)
     fb.op('JSGte', a=carry, b=zero, offset=u + 'ok')
+    # Active level-2 base-kill campaign needs its forward staging Airfield (0 Solari build cost, 12 Solari/day upkeep)
+    # to shuttle the siege army: exempt Airfield from the hard NaN carry veto when PLAN_LEVEL >= 2 and stock >=
+    # CAMP_AIRFIELD_SOL (150), while keeping the upfront kitres/asnres reserve check above and upkeep score penalty below.
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Airfield'))), b=b.const('i32', 0), offset=u + 'naf')
+    fb.op('JSLt', a=stock, b=b.const('f64', CAMP_AIRFIELD_SOL), offset=u + 'no')
+    bks.plan_level_below(fb, b, cx, 1, 2, u + 'no')
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'naf')
     # Critical bottleneck buildings bypass the hard NaN carry veto when cash >= BOTTLENECK_SOL and their resource is short
     fb.op('JSLt', a=stock, b=b.const('f64', BOTTLENECK_SOL), offset=u + 'no')
     for bi, (kinds, ri, thr) in enumerate(BOTTLENECK_EXEMPT):
