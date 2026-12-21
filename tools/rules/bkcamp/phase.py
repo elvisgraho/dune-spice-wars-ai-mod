@@ -30,8 +30,9 @@ BC_SOLO_URG_MIN_K = 0.65     # urgent solo keeps this share of BC_SOLO_HARD_MIN 
 BC_SOLO_NEAR_KILL_K = 0.5    # solo 1->2 near-base floor: at least min(0.5 * kill_bar, 0.45 * pmo) mustered near target
 BC_SOLO_NEAR_PMO_K = 0.45
 BC_SOLO_CP_MIN = 55.0        # CP cap required for solo CP-maturity floor override
-BC_SOLO_CP_UTIL = 0.85       # CP utilization ratio ((cap - free) / cap) for solo CP-maturity
+BC_SOLO_CP_UTIL, BC_SOLO_CP_HOLD = 0.85, 0.72  # CP utilization ratio for solo CP-maturity (0.72 hysteresis once in Phase 1)
 BC_SOLO_REACH_K = 0.75       # reachable army share (pmo >= 0.75 * po) and staging share (0.75 * pmo) for CP-maturity
+BC_SOLO_STAGE_K = 0.80       # solo p1b timeout: M >= 0.80 * Pm relaxes floor clamp to min(flr_k, BC_SOLO_HARD_MIN / siege_k)
 BC_SOLO_AMP_MIN = 2          # ready struct_amp_units() count for x1.20 siege_k bonus
 BC_SOLO_AMP_K = 1.20
 BC_SOLO_DEMO_STEP = 0.06     # +0.06 siege_k per ready HeavyDemo_Trait unit ...
@@ -43,9 +44,8 @@ BC_POT_URG = 1.2    # (match 2026-10-24 18:00: P 1.5M vs D 1.2M all match, ETA 1
 BC_KILL_URG = 1.25  # mustered; better a thin go than a leader's win)
 BC_LATE_H = LATE_HEG * LATE_KEEP  # hegemony threshold (rules/bkill.py `late`): takes urgent bars at any ETA (damage stays; strike early)
 BC_HOLD = 20         # s a phase change's condition must hold
-BC_GOHOLD = BC_T * 0.8  # s `kgohold` (2 -> 1) must hold: one confirmation pass (< BC_T for tick jitter), so a failed Mc basis
-                        # returns to muster inside go.py's 2*BC_T+1 pre-departure sync window (11 s) before any member marches solo
-BC_COMMIT = 600      # s: no return to attrition sooner than this after leaving it
+BC_GOHOLD = BC_T * 0.8  # s `kgohold` (2 -> 1) hold: one pass (< BC_T) inside go.py's 11 s pre-departure sync window
+BC_COMMIT, BC_BANKRUPT_T = 600, 240  # s: attrition-return commit window; solo bankrupt dead-hold (Pm < out_bar, sol < 0) early exit
 BC_REGROUP = 120     # s of regroup before mustering again
 BC_GO_MAX = 300      # s: a try lasts at most this, then regroup (300: a Raze dead in Waiting gets its drop and a retry)
 BC_GO_CAP = 600      # s: a go held by its live Raze ends after this anyway ...
@@ -134,9 +134,7 @@ def _str_eq_any(fb, cx, s_reg, kinds, hit_lbl, i0, regs=None):
 
 
 def _kit_held(fb, b, cx, fac, mid, yes):
-    """Jump to `yes` when faction `fac` holds mission `mid` complete and unused, or has it started (in preparation: it will be
-    held within ~2 game days, killplan 134810 `ophold` started -> held in 62 s; the BC_KS_KIT_WAIT wait counts it). Both arrays
-    are the manager's one shared static scratch array (getMissions): each is scanned at once, before the next call."""
+    """Jump to `yes` if `fac` holds mission `mid` complete & unused or started (~2d prep); scans each getMissions scratch array in place."""
     no = _uid('kh')
     mm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=mm, offset=no)
@@ -167,10 +165,7 @@ def _kit_held(fb, b, cx, fac, mid, yes):
 
 
 def _emit_kit_posts(fb, b, cx, fac, ld, be, st, t):
-    """Kit strike: this member posts each pass whether it holds Defense Breaches / Defense Sabotage (maps `bckb` /
-    `bckg` faction -> pass time, removed when not held); returns bool registers (kit, sab): some member's post (bound to
-    base `be`: bkstate.same_base) is fresh (BC_KS_FRESH); and keta (f64): the least kit ETA (`bcin`, designate.kit_eta: seconds until the
-    member pays Defense Breaches) among the members bound to `be` and at war with `ld` whose Landsraad 2 post (`bcl2`) is fresh, bks.KIT_ETA_NONE with none."""
+    """Post Defense Breaches / Gear Sabotage (`bckb`/`bckg`); return (kit, sab) fresh for `be` and least at-war L2 `keta` (else KIT_ETA_NONE)."""
     post_land(fb, b, cx, fac, t)
     fac_d, t_d = fb.dyn(fac), fb.dyn(t)
     kit_maps = []
@@ -285,9 +280,7 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero, dda, mn
     fb.label('ks_dp')
     fb.op('Mul', dst=q, a=dhp, b=b.const('f64', int(round(BC_KS_TRADE * 100))))
     fb.op('JSLte', a=lost, b=q, offset='ks_good')
-    # Do not abort a winning fight or an undefended-base siege (focus.py clears defenders before hitting the base, so
-    # early defender-fight losses leave dhp small): keep pounding & clear KS_BAD when defenders are wiped with a
-    # surviving siege force, or while near-base power Mn still dominates remaining defenders Da.
+    # Keep pounding & clear KS_BAD when defenders are wiped with a surviving siege force or Mn dominates remaining Da.
     fb.op('Int', dst=k, ptr=cx.code.add_i32(int(round(BC_KS_DA_FLOOR * BC_KS_CLR_K))).value)
     fb.op('ToSFloat', dst=q, src=k)
     fb.op('JSGt', a=dda, b=q, offset='ks_dom')
@@ -414,7 +407,7 @@ def _emit_phase(c):
     # kit wait release (`kit_gate`): relo = this pass lets the muster free the armies beyond relq (this member's share of the go bar)
     relo, relq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     gmc = fb.reg(cx.t('i32'))  # 1 when this pass's muster -> go change rests on Mc (map `bcgmc`, gobasis.py); the anvil, the fallback and a re-arm leave 0
-    i0_0 = b.const('i32', 0)
+    i0_0, i1_1 = b.const('i32', 0), b.const('i32', 1)
     be_d0 = fb.dyn(be)
     fb.op('Mov', dst=gmc, src=i0_0)
     fb.op('Bool', dst=relo, value=False)
@@ -423,9 +416,7 @@ def _emit_phase(c):
     # the phase (shared per base)
     bcp, bcpt, bcgo = (_global_map(fb, b, cx, n) for n in (bks.PHASE, bks.PHASE_T, bks.GO))
     kit, ksab, keta = _emit_kit_posts(fb, b, cx, fac, ld, be, st, t)
-    # the change's hold timer is per member (map `bccs` faction -> base -> since): one member's view held BC_HOLD s
-    # moves the shared phase (a shared timer was reset by members seeing other numbers: Smugglers / Harkonnen read
-    # P = 2 D for 3 min while Fremen's pass reset it every 10 s, match 2026-10-24 14:20)
+    # per-member hold timer (`bccs` fac -> base -> since): one member's view held BC_HOLD s moves the shared phase
     bccs = _fac_map(fb, b, cx, bks.COND_SINCE, fac)
     ph, nph = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ph, src=i0_0)
@@ -446,8 +437,7 @@ def _emit_phase(c):
     bcseen = _global_map(fb, b, cx, bks.SEEN)
     snq = _age(fb, b, cx, bcseen, be_d0, t, 'seen_ok')
     fb.op('JSLte', a=snq, b=b.const('f64', BC_STALE), offset='seen_ok')
-    # one row (`why paused`, `age` s since the last pass); the first member to see the gap logs, the others read the phase /
-    # clocks it kept. Attrition has no clock: nothing to pause, no row
+    # one `why paused` row logged by first member seeing the gap; attrition has no clock so skip it
     fb.op('JEq', a=ph, b=i0_0, offset='seen_ok')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'phase'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('from', fb.dyn(ph)),
                                           ('to', fb.dyn(ph)), ('why', 'paused'), ('age', snq)])
@@ -491,8 +481,7 @@ def _emit_phase(c):
     fb.op('Mov', dst=kpot, src=f_kp_u)
     fb.op('Mov', dst=kkill, src=f_kk_u)
     fb.label('urg_d')
-    # a leader in the late hegemony race (>= BC_LATE_H) takes the same bars whatever its ETA says, but stays `urg` false: the kit wait and the
-    # trade re-arm keep their own rule (the urgency of the last BC_URG_ETA days). Only when Hegemony victory is actually enabled (bit 1 of ROUTES_RAW).
+    # late hegemony (>= BC_LATE_H, Hegemony bit 1 enabled) uses urgent bars while keeping `urg` False for kit wait / trade re-arm
     late, lh_d = fb.reg(cx.t('bool')), _uid('lh')
     fb.op('Bool', dst=late, value=False)
     rraw_h = fb.reg(cx.t('i32'))
@@ -505,9 +494,7 @@ def _emit_phase(c):
     fb.op('Mov', dst=kpot, src=f_kp_u)
     fb.op('Mov', dst=kkill, src=f_kk_u)
     fb.label(lh_d)
-    # solo detection: zero meaningful coalition partner force posted (pp <= po * BC_SOLO_RATIO).
-    # Coalition campaigns (pp > po * BC_SOLO_RATIO) keep the exact coalition bars above untouched.
-    # Posted to map `bcsol` (fac -> bool) so kit_gate, p1b and muster._ff_power read it safely (absent = False).
+    # solo detection (pp <= po * BC_SOLO_RATIO): coalition keeps bars untouched; posted to `bcsol` (fac -> bool)
     solo, sol_b = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=solo, value=False)
     fb.op('Mul', dst=thr, a=po, b=b.const('f64', float(BC_SOLO_RATIO)))
@@ -528,8 +515,7 @@ def _emit_phase(c):
     fb.op('Mov', dst=bsc, src=b.call('hxd.$Math.sqrt', b.call('ent.Entity.get_lifeRatio', be)))
     fb.op('Mul', dst=kpot, a=kpot, b=bsc)
     fb.op('Mul', dst=kkill, a=kkill, b=bsc)
-    # the exit bar: the go bar, or the entry bar when that is lower (urgent: a muster entered below the go bar must not leave
-    # at once)
+    # exit bar = min(kkill, kpot) so a muster entered below go bar does not leave immediately
     fb.op('Mov', dst=kout, src=kkill)
     fb.op('JSLte', a=kkill, b=kpot, offset='ko_d')
     fb.op('Mov', dst=kout, src=kpot)
@@ -550,13 +536,16 @@ def _emit_phase(c):
     fb.op('Mov', dst=flr_k, src=zero)
     fb.op('Mov', dst=siege_k, src=b.const('f64', 1))
     fb.op('JFalse', cond=solo, offset='sf_d')
-    # CP fullness: cp_cap >= 55 and (cp_cap - cp_free) / cp_cap >= 0.85 (reused by both sf_urg and sf_on)
+    # CP fullness: cp_cap >= 55 and util >= 0.85 (0.72 hysteresis once in Phase 1; reused by sf_urg and sf_on)
     c_cp = b.const('i32', RES_CP)
     cp_cap = b.call('ent.Faction.getCachedResProd', fac, c_cp)
     fb.op('JSLt', a=cp_cap, b=b.const('f64', BC_SOLO_CP_MIN), offset='sf_cf')
     cp_free = b.call('ent.Faction.getCachedResNetProd', fac, c_cp)
     fb.op('Sub', dst=q, a=cp_cap, b=cp_free)
     fb.op('Mul', dst=thr, a=cp_cap, b=b.const('f64', float(BC_SOLO_CP_UTIL)))
+    fb.op('JNotEq', a=ph, b=i1_1, offset='sf_cu')
+    fb.op('Mul', dst=thr, a=cp_cap, b=b.const('f64', float(BC_SOLO_CP_HOLD)))
+    fb.label('sf_cu')
     fb.op('JSLt', a=q, b=thr, offset='sf_cf')
     fb.op('Bool', dst=cp_mat, value=True)
     fb.label('sf_cf')
@@ -692,18 +681,13 @@ def _emit_phase(c):
     fb.op('JSLte', a=kill_bar, b=pot_bar, offset='sf_d')
     fb.op('Mov', dst=out_bar, src=pot_bar)
     fb.label('sf_d')
-    # spare armies (thresholds BC_SPARE_K, strat `_launch_ready`): while no strike is committed the campaign claims only this
-    # member's share of BC_SPARE_K x the go bar (Da x BC_KILL, split by reachable power: pmo / pm, like the kit wait release); the
-    # armies beyond it (spo / spq, read by muster.py and go.py) are left unclaimed for a leader village. Never in attrition (phase
-    # 0: every army is the press's already), never in the go (phase 2: the go claims and gathers every army, strike mass counts)
-    # nor with a strike out (the base outranks the village)
+    # spare armies (spo / spq for muster.py & go.py): in phase 1/3 claim only member's share of BC_SPARE_K * go bar, leaving excess for leader villages
     spo, spq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     fb.op('Bool', dst=spo, value=False)
     fb.op('Mov', dst=spq, src=zero)
-    fb.op('JSLt', a=ph, b=b.const('i32', 1), offset='sp_d')
-    fb.op('JEq', a=ph, b=b.const('i32', 2), offset='sp_d')
-    # Active phase-2 assaults (including any committed strike) already exit above; stale STRIKE from a prior assault
-    # must never suppress spare-army release during muster (phase 1) or regroup (phase 3).
+    fb.op('JSLt', a=ph, b=i1_1, offset='sp_d')
+    fb.op('JEq', a=ph, b=i2_r, offset='sp_d')
+    # Active phase-2 assaults exit above; stale STRIKE never suppresses spare-army release in muster/regroup.
     fb.op('JSLte', a=pm, b=zero, offset='sp_d')
     fb.op('JSLte', a=pmo, b=zero, offset='sp_d')
     fb.op('JSLte', a=dd, b=zero, offset='sp_d')
@@ -736,11 +720,10 @@ def _emit_phase(c):
     fb.op('Call2', dst=spvb, fun=cx.fn('ent.Entity.canBeAttacked').findex.value, arg0=spve, arg1=fac)
     fb.op('JFalse', cond=spvb, offset='sp_pr')
     fb.op('SafeCast', dst=spr, src=sppn)
-    fb.op('Mov', dst=sptn, src=b.const('i32', 1))
+    fb.op('Mov', dst=sptn, src=i1_1)
     fb.op('JAlways', offset='sp_pr')
     fb.label('sp_pu')
-    # No posted target (`spv` null): reserve `spn` only when `ld` actually has a live, attackable, unbesieged
-    # village in supply range (`AIMilitary.isInSupplyRange`), never for unreachable villages.
+    # No posted target (`spv` null): reserve `spn` only when `ld` has a live, attackable, unbesieged village in supply range.
     spvs = b.cast(fb.get(ld, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=spvs, offset='sp_pr')
     spvn = b.field(spvs, 'length')
@@ -785,8 +768,7 @@ def _emit_phase(c):
     spk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KILL_FIT), fac_db)
     fb.op('JNull', reg=spk, offset='sp_pn')
     fb.op('JSLt', a=el, b=b.const('f64', BC_PRESS_RATE_T), offset='sp_pn')
-    # compare pooled coalition mustered power (max(M, Mc)) against the coalition go bar so far partners (> BC_MUSTER_R)
-    # don't under-read the muster rate and release muster troops as spare
+    # compare pooled coalition mustered power (max(M, Mc)) against go bar so far partners don't under-read muster rate
     spm = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=spm, src=mc)
     fb.op('JTrue', cond=solo, offset='sp_mc')  # solo: own gated mc only (exclude unbound passersby in mm_)
@@ -863,7 +845,7 @@ def _emit_phase(c):
     fb.label('p0')  # attrition -> muster
     fb.op('JSLte', a=dd, b=zero, offset='p_none')  # the bars need a defense reading: every one would be 0
     fb.op('JSLt', a=pm, b=pot_bar, offset='p_none')  # Pm, not P: entry must mean the go is reachable
-    fb.op('Mov', dst=nph, src=b.const('i32', 1))
+    fb.op('Mov', dst=nph, src=i1_1)
     fb.op('JAlways', offset='p_cond')
     fb.label('p1')  # muster -> go / attrition
     # the reach is read on every path into the exit test (the no-reading path skips its bar but still passes it)
@@ -881,8 +863,7 @@ def _emit_phase(c):
     fb.label('p1d')
     # go bar checks reach = max(Pm, M) >= kill_bar plus a ring's worth already in the circle (M >= BC_GO_NEAR * Da * bsc)
     fb.op('JSLt', a=rch, b=kill_bar, offset='p1b')
-    # this member must hold non-trivial mustered power itself (an empty faction must not solo-trigger); coalition reads
-    # pooled max(M, Mc) so far partners (> BC_MUSTER_R) do not deadlock Phase 1, while solo reads own gated Mc only
+    # Require non-trivial own muster; coalition uses max(M, Mc), solo uses own gated Mc only.
     fb.op('JSLte', a=mm_, b=zero, offset='p1b')
     mcl1 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=mcl1, src=mc)
@@ -895,9 +876,9 @@ def _emit_phase(c):
     fb.op('Mul', dst=thr, a=thr, b=bsc)  # scaled with the base's life like the go bar (kkill): a nearly dead base needs no ring's worth near
     fb.op('JFalse', cond=solo, offset='p1n1_t')
     fb.op('Mul', dst=q, a=kill_bar, b=b.const('f64', float(BC_SOLO_NEAR_KILL_K)))
-    fb.op('Mul', dst=siege_k, a=pmo, b=b.const('f64', float(BC_SOLO_NEAR_PMO_K)))
-    fb.op('JSLte', a=q, b=siege_k, offset='p1n1_m')
-    fb.op('Mov', dst=q, src=siege_k)
+    fb.op('Mul', dst=flr_p, a=pmo, b=b.const('f64', float(BC_SOLO_NEAR_PMO_K)))
+    fb.op('JSLte', a=q, b=flr_p, offset='p1n1_m')
+    fb.op('Mov', dst=q, src=flr_p)
     fb.label('p1n1_m')
     fb.op('JSGte', a=thr, b=q, offset='p1n1_t')
     fb.op('Mov', dst=thr, src=q)
@@ -909,19 +890,19 @@ def _emit_phase(c):
     fb.op('JSLt', a=el, b=f_mmax1, offset='p_none')
     fb.op('JAlways', offset='p1g')
     fb.label('p1m')
-    fb.op('Mov', dst=gmc, src=b.const('i32', 1))
+    fb.op('Mov', dst=gmc, src=i1_1)
     fb.label('p1g')
     fb.op('Bool', dst=kg_b, value=False)
     fb.op('JAlways', offset='kg_in')
     fb.label('p1g_ok')
-    fb.op('Mov', dst=nph, src=b.const('i32', 2))
+    fb.op('Mov', dst=nph, src=i2_r)
     fb.op('JFalse', cond=anv, offset='p_cond')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'anvil'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('Da', dda),
                                           ('M', mm_), ('Pm', pm), ('nl', fb.dyn(anq)), ('kit', kit)])
     fb.op('JAlways', offset='p_set')  # no change hold: the window is shorter than it
     fb.label('p1b')
     # a muster that doesn't reach go within BC_MUSTER_MAX: go at an even fight (coalition max(M, Mc); solo own gated Mc), else the exit test below
-    fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='p1c')
+    fb.op('JSLt', a=el, b=f_mmax1, offset='p1c')
     fb.op('JSLte', a=mm_, b=zero, offset='p1c')
     mcl2 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=mcl2, src=mc)
@@ -934,14 +915,23 @@ def _emit_phase(c):
     fb.op('JFalse', cond=solo, offset='p1b_t')
     fb.op('Mul', dst=thr, a=dda, b=b.const('f64', float(BC_EVEN_SOLO)))  # solo: 1.05 * Da (never times out against 600k guns)
     fb.op('Mul', dst=thr, a=thr, b=bsc)
-    fb.op('JSGte', a=thr, b=flr_k, offset='p1b_t')
-    fb.op('Mov', dst=thr, src=flr_k)
+    fb.op('Mov', dst=flr_p, src=flr_k)  # solo p1b floor: relax to min(flr_k, BC_SOLO_HARD_MIN / siege_k * bsc) when >= 80% of Pm is staged
+    fb.op('JSLte', a=pm, b=zero, offset='p1b_f')
+    fb.op('Mul', dst=q, a=pm, b=b.const('f64', float(BC_SOLO_STAGE_K)))
+    fb.op('JSLt', a=mcl2, b=q, offset='p1b_f')
+    fb.op('SDiv', dst=q, a=b.const('f64', BC_SOLO_HARD_MIN), b=siege_k)
+    fb.op('Mul', dst=q, a=q, b=bsc)
+    fb.op('JSGte', a=q, b=flr_p, offset='p1b_f')
+    fb.op('Mov', dst=flr_p, src=q)
+    fb.label('p1b_f')
+    fb.op('JSGte', a=thr, b=flr_p, offset='p1b_t')
+    fb.op('Mov', dst=thr, src=flr_p)
     fb.label('p1b_t')
     fb.op('JSLt', a=mcl2, b=thr, offset='p1c')
     fb.op('Bool', dst=kg_b, value=True)
     fb.op('JAlways', offset='kg_in')
     fb.label('p1b_ok')
-    fb.op('Mov', dst=nph, src=b.const('i32', 2))
+    fb.op('Mov', dst=nph, src=i2_r)
     fb.op('JAlways', offset='p_set')
     # Shared kit strike gate (`p1g` kg_b=False, `p1b` kg_b=True): wait for Defense Breaches unless dmg/timeout/anvil/kit/urg.
     fb.label('kg_in')
@@ -1106,9 +1096,14 @@ def _emit_phase(c):
     fb.op('JTrue', cond=kg_b, offset='p1b_ok')
     fb.op('JAlways', offset='p1g_ok')
     fb.label('p1c')
-    # Return to attrition only BC_COMMIT s after leaving it (`bcat`) and when reach < out_bar.
+    # Return to attrition BC_COMMIT s after leaving it (`bcat`) when reach < out_bar; solo bankrupt dead-hold (el >= BC_BANKRUPT_T, Pm < out_bar, sol < 0) exits early.
     atq = _age(fb, b, cx, _global_map(fb, b, cx, bks.LEFT_ATT), be, t, 'p1o')
-    fb.op('JSLt', a=atq, b=b.const('f64', BC_COMMIT), offset='p_none')
+    fb.op('JSGte', a=atq, b=b.const('f64', BC_COMMIT), offset='p1o')
+    fb.op('JFalse', cond=solo, offset='p_none')
+    fb.op('JSLt', a=el, b=b.const('f64', BC_BANKRUPT_T), offset='p_none')
+    fb.op('JSLte', a=dd, b=zero, offset='p_none')
+    fb.op('JSGte', a=pm, b=out_bar, offset='p_none')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)), b=zero, offset='p_none')
     fb.label('p1o')
     fb.op('JSLte', a=dd, b=zero, offset='p1n')
     fb.op('JSGte', a=rch, b=out_bar, offset='p_none')
@@ -1174,7 +1169,7 @@ def _emit_phase(c):
     _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero, dda, mn, be_d0)  # the go ends on the trade: every path jumps
     fb.label('p3')  # regroup -> muster after BC_REGROUP
     fb.op('JSLt', a=el, b=b.const('f64', BC_REGROUP), offset='p_none')
-    fb.op('Mov', dst=nph, src=b.const('i32', 1))
+    fb.op('Mov', dst=nph, src=i1_1)
     fb.op('JAlways', offset='p_set')  # a timed change: no hold
     # Re-arm go in place only when reach >= kill_bar, near power >= near bar, and dispatch-ready power (`bcgp`) >= near bar; else muster.
     fb.label('p_rearm')
@@ -1226,7 +1221,7 @@ def _emit_phase(c):
     fb.label('rg_rd')
     fb.op('JSGte', a=rdy, b=rgt, offset='p_set')  # nph is 2 (set by the caller)
     fb.label('rg_m')
-    fb.op('Mov', dst=nph, src=b.const('i32', 1))
+    fb.op('Mov', dst=nph, src=i1_1)
     fb.op('JAlways', offset='p_set')
     fb.label('p_none')
     b.call('haxe.ds.ObjectMap.remove', bccs, be_d0)
@@ -1255,7 +1250,7 @@ def _emit_phase(c):
     fb.op('Sub', dst=q, a=t, b=q)
     # 2 -> 1 (`kgohold`) uses BC_GOHOLD (< 11 s sync window) instead of BC_HOLD (20 s).
     fb.op('JNotEq', a=ph, b=i2_r, offset='p_hb')
-    fb.op('JNotEq', a=nph, b=b.const('i32', 1), offset='p_hb')
+    fb.op('JNotEq', a=nph, b=i1_1, offset='p_hb')
     fb.op('JSLt', a=q, b=b.const('f64', BC_GOHOLD), offset='act')
     fb.op('JAlways', offset='p_set')
     fb.label('p_hb')
@@ -1277,7 +1272,7 @@ def _emit_phase(c):
                                 bks.KS_ARR_PK, bks.KS_ARR_T, bks.KS_RING_PK, bks.KS_DMG_HP, bks.KS_DMG_T), cm_regs)
     fb.op('JAlways', offset='p_log')
     fb.label('p_n2')
-    fb.op('JNotEq', a=nph, b=b.const('i32', 1), offset='p_n1')
+    fb.op('JNotEq', a=nph, b=i1_1, offset='p_n1')
     _clear_maps(fb, cx, be_d0, (bks.KIT_TO, 'bckws'), cm_regs)  # fresh muster: clear prior wave's kitwait latch & stamp
     fb.label('p_n1')
     fb.op('JNotEq', a=ph, b=i2_r, offset='p_log')

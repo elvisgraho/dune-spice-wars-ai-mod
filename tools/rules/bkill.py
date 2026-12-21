@@ -57,8 +57,8 @@ from rules.hegfinish import emit_heg_finish
 
 # H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K: rules/bkstate.py (the stance and the truce read the same band)
 CHOAM_MIN = 0.38       # user: one faction above ~38% CHOAM ... (the coalition's clear top holder)
-CHOAM_EARLY_MIN = 0.32  # early CHOAM threat: top holder at >= 32% with finish <= CHOAM_EARLY_D days
-CHOAM_EARLY_D = 55.0   # days: finish horizon for early CHOAM threat detection
+CHOAM_EARLY_MIN = 0.30  # early CHOAM threat: uncontested top holder at >= 30% (Board Member / dilution line) with finish <= CHOAM_EARLY_D days
+CHOAM_EARLY_D = 70.0   # days: finish horizon for early CHOAM threat detection (below ETA_Q=80; catches uncontested 30..37% runaways early)
 CHOAM_RIVAL = 0.25     # ... while nobody else is close (blocking rival threshold)
 ETA_Q = 80         # days: a leader's ETA at most this
 LEAD_RATIO = 0.7   # a new leader's ETA <= this x the next best (crabs: a close race forms no coalition)

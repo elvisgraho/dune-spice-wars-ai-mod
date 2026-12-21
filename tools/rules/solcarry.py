@@ -76,7 +76,11 @@ LOW_CP_MAX = 3            # CP <= 3 non-specialist infantry (e.g. C_Trooper, C_S
 SPEC_CP_MIN = 5           # CP >= 5 units (Elites, C_Special, C_Drone, ...) are protected as high-tier specialists
 KEEP_MID = 1000000        # sol-balance key added to mid-tier (3 < CP < 5) non-specialists: shed after CP <= 3
 KEEP_LAST = 10000000      # sol-balance key added to a committed army (fighting / defense / REGROUP+): shed after idle
-KEEP_SPEC = 1000000000    # sol-balance key added to siege specialists / high-tier units: shed only if no non-specialists left
+KEEP_SPEC = 100000000     # sol-balance key added to high-tier / elite units: shed only if no non-specialists left
+KEEP_SIEGE = 1000000000   # sol-balance key added to siege specialists (C_Drone*, C_Special): shed last even in crisis
+P1_CRISIS_SOL = -250      # Phase-1 muster: skip sol-balance unless debt < -250 AND persistent net < -15
+P1_CRISIS_NET = -15       # Phase-1 muster: persistent net floor required alongside P1_CRISIS_SOL for crisis disband
+SPEC_CRISIS_SOL = -400    # PLAN_LEVEL >= 2: hard-skip siege specialists (C_Drone*, C_Special) unless stock < -400
 ASN_MIN_ARMIES = 2    # living combat armies kept under a detected assassination (sol-recruit floor & sol-balance stop)
 ASN_REC_MIN_ARMIES = 3  # min living combat armies required before pausing recruiting to save Solari for CellSearch
 CELL_SEARCH_SOL = 200.0   # Solari cost of CellSearch (data.effective.cdb)
@@ -91,8 +95,13 @@ KIT_SOL_T_MAP = 'bckrt'  # faction -> State.time when KIT_SOL_MAP was posted
 KIT_SOL_W_MAP = 'bckrw'  # faction -> State.time when Phase-1 kitwait is actively waiting on MDefenseSabotage
 KIT_SOL_TTL = 60        # s: freshness TTL for KIT_SOL_* posts
 KIT_SOL_PAD = 20        # Solari buffer above MDefenseSabotage quote (500 + 20 = 520)
-KIT_SOL_DAYS = 10       # max days of positive Solari net to reach kit floor for pausing Solari-cost buildings
-KIT_SOL_REC_DAYS = 4    # max days of positive Solari net to pause non-defense/non-assassination recruiting in kitwait
+KIT_SOL_DAYS = 10       # max days of positive Solari net to reach kit floor for pausing Solari-cost buildings when stock <= 0
+KIT_SOL_REC_INT = 350   # Intel floor to honor MDefenseSabotage Solari reserve in sol-recruit (even in Phase 0)
+KIT_SOL_REC_CP = 0.65   # min CP utilization (cp_used / cp_cap) before sol-recruit pauses for MDefenseSabotage
+KIT_SOL_REC_BUF = 200   # headroom above kit floor (520 + 200 = 720) so one recruit does not drain below 520
+SOL_ECON_KINDS = frozenset({  # Solari-generating / multiplier buildings allowed when sol_net <= 0 under kitres/asnres
+    'Main_HarvesterWorks', 'Main_ChoamBranch', 'SpiceSilos', 'InvestmentOffice',
+})
 UPKEEP_EXEMPT = frozenset({  # Solari-generating & multiplier buildings exempt from hard NaN carry vetoes
     'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks',
     'Main_ChoamBranch', 'Main_Monument', 'SpiceSilos', 'InvestmentOffice',
@@ -157,13 +166,40 @@ def unit_floor():
     return best or 1
 
 
+def _sol_econ_kinds():
+    """Building ids with a Solari build cost that directly generate Solari/Spice or cut army Solari upkeep
+    (e.g. Main_Command, Main_HarvesterWorks, Main_ChoamBranch): exempted from kitres/asnres when sol_net <= 0
+    so a cash-negative faction can still build the economy fix that restores positive net."""
+    out = set()
+    for r in game_rows('building', False):
+        st = (r.get('states') or [{}])[0]
+        if not any(c.get('res') == 'Solari' and float(c.get('qty') or 0) > 0 for c in (st.get('cost') or [])):
+            continue
+        qty = sum(float(u.get('qty') or 0) for u in st.get('upkeep') or [] if u.get('res') == 'Solari')
+        attrs = st.get('attributes') or []
+        gain = sum(float(a.get('val') or 0) for a in attrs
+                   if a.get('ref') == 'TRes_Prod_Flat' and not a.get('faction') and (a.get('target') or {}).get('resource') == 'Solari')
+        cut = any(a.get('ref') == 'Army_TResUpkeep_MRatio' and (a.get('target') or {}).get('resource') == 'Solari'
+                  and float(a.get('val') or 0) < 1 for a in attrs)
+        spice = sum(float(a.get('val') or 0) for a in attrs if a.get('ref') == 'Harvester_Prod_MRatio' and not a.get('faction'))
+        if cut or spice > 0 or gain > qty or r['id'] in SOL_ECON_KINDS:
+            out.add(r['id'])
+    return sorted(out)
+
+
+def _siege_specialist_units():
+    """Data-derived siege specialist unit ids (ground HeavyDemo_Trait artillery C_Drone* and structure
+    damage amplifiers C_Special): hard-protected by `sol-balance` unless catastrophic bankruptcy."""
+    from rules.focus import _siege_artillery_units, struct_amp_units
+    return sorted(set(_siege_artillery_units()) | set(struct_amp_units()))
+
+
 def _specialist_units():
     """Data-derived siege specialist and elite unit ids protected by `sol-balance`: ground HeavyDemo_Trait artillery
     (C_Drone*), structure damage amplifiers (C_Special), and permanent elite/capital units whose base Solari upkeep
     is >= 4 x CP (e.g. C_Elite / *_Elite, still protected even if ArrakisHeroes or TSmallFormation lowers live CP
     from 5 to 4). Live CP >= SPEC_CP_MIN (5) and FuelCell > 0 checks in `build_sol_balance` cover all other heavy/fuel units."""
-    from rules.focus import _siege_artillery_units, struct_amp_units
-    out = set(_siege_artillery_units()) | set(struct_amp_units())
+    out = set(_siege_specialist_units())
     for r in game_rows('unit', False):
         up = {u.get('res'): float(u.get('qty') or 0) for u in ((r.get('costs') or {}).get('upkeep') or [])}
         cp = up.get('CommandPoint', 0)
@@ -294,14 +330,16 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
     u = _uid('uk')
     zero = b.const('f64', 0)
     # Solari-cost building reserves:
-    # 1) Kit Solari reserve (`kitres`, Match #15 Bug #2): while opsbrain/buying.py posts a fresh MDefenseSabotage Solari
-    #    reserve (`bckrs` / `bckrt`, PLAN_LEVEL >= 2, ILandsraad >= 2, !has_ds, intel >= 350), pause buildings whose
-    #    Solari build cost leaves stock - csol < krs + KIT_SOL_PAD (520) when sol_net > 0 and reachable within KIT_SOL_DAYS.
+    # 1) Kit Solari reserve (`kitres`, Match #15 Bug #2, Match #21): while opsbrain/buying.py posts a fresh
+    #    MDefenseSabotage Solari reserve (`bckrs` / `bckrt`, PLAN_LEVEL >= 2, ILandsraad >= 1, !has_ds, intel >= 200),
+    #    pause non-economy buildings whose Solari build cost leaves stock - csol < krs + KIT_SOL_PAD (520) whenever
+    #    stock > 0 (even if sol_net <= 0: spending positive cash on non-economy buildings worsens bankruptcy and kills
+    #    the sabotage buy) or sol_net > 0 reaches kreq within KIT_SOL_DAYS.
     # 2) Assassination CellSearch reserve (`asnres`, Match #18 Bug #2C): while an assassination is detected and CellSearch
     #    is neither started nor held, pause Solari-cost buildings (`csol > 0`, i.e., Main_* / UHQ) that drop
-    #    stock - csol < CELL_SEARCH_BUF (220) when sol_net > 0.
-    # Neither applies during own_base_siege, and zero-Solari village buildings (Refinery, Marketplace, PlascreteFactory,
-    # MissileBattery, etc.) always pass.
+    #    stock - csol < CELL_SEARCH_BUF (220) when sol_net > 0 or stock > 0 (non-economy).
+    # Neither applies during own_base_siege, zero-Solari village buildings always pass, and when sol_net <= 0
+    # Solari-generating / army-upkeep-cutting economy buildings (`_sol_econ_kinds`) still pass.
     rfloor = fb.reg(cx.t('f64'))
     rwhy = fb.reg(cx.t('String'))
     asn_on = fb.reg(cx.t('bool'))
@@ -317,14 +355,16 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
     fb.op('SafeCast', dst=kage, src=krtv)
     fb.op('Sub', dst=kage, a=b.field(_state(fb, b, cx), 'time'), b=kage)
     fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset=u + 'krs')
-    fb.op('Mov', dst=knet, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)))
-    fb.op('JSLte', a=knet, b=zero, offset=u + 'krs')
     fb.op('SafeCast', dst=kreq, src=krsv)
     fb.op('Add', dst=kreq, a=kreq, b=b.const('f64', KIT_SOL_PAD))
     fb.op('Mov', dst=kst, src=b.call('ent.Faction.getResource', 1, b.const('i32', RES_SOLARI)))
+    fb.op('JSGt', a=kst, b=zero, offset=u + 'kset')
+    fb.op('Mov', dst=knet, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)))
+    fb.op('JSLte', a=knet, b=zero, offset=u + 'krs')
     fb.op('Mul', dst=krch, a=knet, b=b.const('f64', KIT_SOL_DAYS))
     fb.op('Add', dst=krch, a=krch, b=kst)
     fb.op('JSLt', a=krch, b=kreq, offset=u + 'krs')
+    fb.label(u + 'kset')
     fb.op('Mov', dst=rfloor, src=kreq)
     fb.op('Mov', dst=rwhy, src=fb.string('kitres'))
     fb.label(u + 'krs')
@@ -339,9 +379,14 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
     fb.label(u + 'arx')
     fb.op('JSLte', a=rfloor, b=zero, offset=u + 'krx')
     bks.own_base_siege(fb, b, cx, 1, u + 'krx')
-    fb.op('Mov', dst=knet, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)))
-    fb.op('JSLte', a=knet, b=zero, offset=u + 'krx')
     fb.op('Mov', dst=kst, src=b.call('ent.Faction.getResource', 1, b.const('i32', RES_SOLARI)))
+    fb.op('Mov', dst=knet, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)))
+    fb.op('JSGt', a=knet, b=zero, offset=u + 'kgo')
+    fb.op('JSLte', a=kst, b=zero, offset=u + 'krx')
+    iz_k = b.const('i32', 0)
+    for ek in _sol_econ_kinds():
+        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(ek))), b=iz_k, offset=u + 'krx')
+    fb.label(u + 'kgo')
     ks_s = b.as_a(se, 'ent.Structure', u + 'krx')
     ks_up = b.field(ks_s, 'upgrades')
     fb.op('JNull', reg=ks_up, offset=u + 'krx')
@@ -499,24 +544,53 @@ def build_sol_recruit(cx, helpers, new_ids):
     fb.op('JSLt', a=arch, b=b.const('f64', CELL_SEARCH_BUF), offset='end')
     fb.op('JAlways', offset='gate_hit')
     fb.label('kit_chk')
-    # During active Phase-1 kitwait (`bckrw` fresh, posted by buying.py when due and PHASE != 2), briefly pause
-    # non-defense/non-assassination recruiting while stock < krs + KIT_SOL_PAD and reachable within KIT_SOL_REC_DAYS.
+    # When MDefenseSabotage Solari reserve (`bckrs` / `bckrt`) is fresh and we are NOT in Phase 2 (or under
+    # own_base_siege, checked above), honor the Solari reserve even in Phase 0 whenever EITHER `bckrw` is fresh
+    # (Phase-1 kitwait) OR Intel >= KIT_SOL_REC_INT (350), PROVIDED we already hold a solid army
+    # (`cp_used >= KIT_SOL_REC_CP * cp_cap`, 65% CP) so recruitment never drains the last 500 Solari right
+    # before MDefenseSabotage can be purchased while never blocking recovery after a wipe (Match #21).
+    from rules.armyclaims import _bk_target
     krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fb.dyn(fac))
     fb.op('JNull', reg=krsv, offset='end')
-    krwv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_W_MAP), fb.dyn(fac))
-    fb.op('JNull', reg=krwv, offset='end')
-    kage, kreq, knet_i, krch = (fb.reg(cx.t('f64')) for _ in range(4))
-    fb.op('SafeCast', dst=kage, src=krwv)
-    fb.op('Sub', dst=kage, a=b.field(_state(fb, b, cx), 'time'), b=kage)
+    krtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_T_MAP), fb.dyn(fac))
+    fb.op('JNull', reg=krtv, offset='end')
+    ktnow = b.field(_state(fb, b, cx), 'time')
+    kage, kreq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=kage, src=krtv)
+    fb.op('Sub', dst=kage, a=ktnow, b=kage)
     fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset='end')
+    # Never pause recruiting during Phase-2 active strike / GO march on fac's bound target base.
+    rk_ld = _bk_target(fb, b, cx, fac, 'rk_np2')
+    rk_be = bks.camp_base(fb, b, cx, fac, rk_ld, 'rk_np2')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(rk_be, 'ent.Structure')), offset='rk_np2')
+    rk_ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(rk_be))
+    fb.op('JNull', reg=rk_ph, offset='rk_np2')
+    rk_pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=rk_pi, src=rk_ph)
+    fb.op('JEq', a=rk_pi, b=b.const('i32', 2), offset='end')
+    fb.label('rk_np2')
+    # Trigger: fresh Phase-1 kitwait (`bckrw`) OR Intel >= KIT_SOL_REC_INT (350).
+    krwv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_W_MAP), fb.dyn(fac))
+    fb.op('JNull', reg=krwv, offset='rk_int')
+    fb.op('SafeCast', dst=kage, src=krwv)
+    fb.op('Sub', dst=kage, a=ktnow, b=kage)
+    fb.op('JSLte', a=kage, b=b.const('f64', KIT_SOL_TTL), offset='rk_cp')
+    fb.label('rk_int')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
+          b=b.const('f64', KIT_SOL_REC_INT), offset='end')
+    fb.label('rk_cp')
+    # Solid-army guard: never pause recruiting if wiped out or under 65% CP utilization.
+    cp_cap = b.call('ent.Faction.getCachedResProd', fac, b.const('i32', CP_RES))
+    fb.op('JSLte', a=cp_cap, b=b.const('f64', 0), offset='end')
+    cp_free = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES))
+    cp_used, cp_min = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=cp_used, a=cp_cap, b=cp_free)
+    fb.op('Mul', dst=cp_min, a=cp_cap, b=b.const('f64', float(KIT_SOL_REC_CP)))
+    fb.op('JSLt', a=cp_used, b=cp_min, offset='end')
+    # Honor the Solari reserve (+ unit headroom so one recruit cannot dip below 520 before buying).
     fb.op('SafeCast', dst=kreq, src=krsv)
-    fb.op('Add', dst=kreq, a=kreq, b=b.const('f64', KIT_SOL_PAD))
+    fb.op('Add', dst=kreq, a=kreq, b=b.const('f64', KIT_SOL_PAD + KIT_SOL_REC_BUF))
     fb.op('JSGte', a=stock, b=kreq, offset='end')
-    fb.op('Mov', dst=knet_i, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)))
-    fb.op('JSLte', a=knet_i, b=b.const('f64', 0), offset='end')
-    fb.op('Mul', dst=krch, a=knet_i, b=b.const('f64', KIT_SOL_REC_DAYS))
-    fb.op('Add', dst=krch, a=krch, b=stock)
-    fb.op('JSLt', a=krch, b=kreq, offset='end')
     fb.label('gate_hit')
     fb.op('Mov', dst=r, src=b.const('i32', 1))
     _throttle(fb, b, cx, 'solgate', fac, SOLGATE_LOG_T, 'end')
@@ -594,8 +668,15 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     # Already cash-flow positive (`net >= 0`): debt is self-healing and disbanding units cannot add Solari to stock
     # (Match #7 g=4930..5089; Match #8 g=5403 deleted 12 units at net=+30, stock=-1040).
     fb.op('JSGte', a=net, b=zero, offset='orig')
-    # Active Phase-2 base-kill (both GO march and STRIKE combat) on fac's bound target base: do not disband
-    # (Match #7 g=4202..4217 disbanded mid-assault; Match #8 g=3386.5 disbanded C_Drone_Deployed during GO march).
+    lvl2 = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=lvl2, value=False)
+    bks.plan_level_below(fb, b, cx, fac, 2, 'no_l2')
+    fb.op('Bool', dst=lvl2, value=True)
+    fb.label('no_l2')
+    # Active base-kill campaign on fac's bound target base:
+    # - Phase 2 (GO march / STRIKE combat): never disband (Match #7 g4202; Match #8 g3386).
+    # - Phase 1 (active muster): do not disband unless severe bankruptcy (stock < P1_CRISIS_SOL AND net < P1_CRISIS_NET),
+    #   so mild dips never gut the staged army or flip cp_util < 0.85 (Match #21 g2868..4074).
     bk_ld = _bk_target(fb, b, cx, fac, 'no_bks')
     bk_be = bks.camp_base(fb, b, cx, fac, bk_ld, 'no_bks')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(bk_be, 'ent.Structure')), offset='no_bks')
@@ -604,6 +685,9 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     bk_pi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=bk_pi, src=bk_ph)
     fb.op('JEq', a=bk_pi, b=b.const('i32', 2), offset='orig')
+    fb.op('JNotEq', a=bk_pi, b=b.const('i32', 1), offset='no_bks')
+    fb.op('JSGte', a=stock, b=b.const('f64', P1_CRISIS_SOL), offset='orig')
+    fb.op('JSGte', a=net, b=b.const('f64', P1_CRISIS_NET), offset='orig')
     fb.label('no_bks')
     _throttle(fb, b, cx, 'solbal', fac, SOL_BAL_T, 'orig')
     sg = fb.reg(cx.t('bool'))   # a real base siege (bkstate.own_base_siege with its forecast leg): committed armies are no candidates
@@ -664,14 +748,20 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.label('pick')
     fb.op('JSLte', a=b.field(cands, 'length'), b=b.const('i32', 0), offset='orig')
     spec_kinds = _specialist_units()
+    siege_kinds = _siege_specialist_units()
     spm = fb.reg(cx.t('haxe.ds.StringMap'))
     fb.op('New', dst=spm)
     v_sp = fb.reg(cx.t('void'))
     fb.op('Call1', dst=v_sp, fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=spm)
+    ssm = fb.reg(cx.t('haxe.ds.StringMap'))
+    fb.op('New', dst=ssm)
+    fb.op('Call1', dst=v_sp, fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=ssm)
     sp_one = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=sp_one, value=True)
     for sk in spec_kinds:
         b.call('haxe.ds.StringMap.set', spm, fb.string(sk), fb.dyn(sp_one))
+    for sk in siege_kinds:
+        b.call('haxe.ds.StringMap.set', ssm, fb.string(sk), fb.dyn(sp_one))
     need, got = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Sub', dst=need, a=zero, b=cv)
     fb.op('Mov', dst=got, src=zero)
@@ -688,7 +778,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('JSLte', a=b.field(cands, 'length'), b=b.const('i32', ASN_MIN_ARMIES), offset='orig')
     fb.label('sel_go')
     fb.op('Null', dst=best)
-    fb.op('Mov', dst=bk, src=b.const('f64', 2 * KEEP_SPEC))
+    fb.op('Mov', dst=bk, src=b.const('f64', 2 * KEEP_SIEGE))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     b.loop_head('mn')
     fb.op('JSGte', a=k, b=b.field(cands, 'length'), offset='mnd')
@@ -741,14 +831,26 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     key = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=key, fun=pw, arg0=c)   # power per Solari of upkeep: the least of it goes first
     fb.op('SDiv', dst=key, a=key, b=b.call('ent.Entity.getUpkeep', c, ks, nul))
-    # Tier protection (Match #16 Lever #4): shed low-tier infantry (CP <= 3, non-specialist) first,
-    # mid-tier (3 < CP < 5, non-specialist) next, and protect high-tier / siege specialists
-    # (HeavyDemo_Trait ground artillery, struct_amp_units, Elites, CP >= 5, or FuelCell > 0)
-    # whenever any non-specialist unit is still eligible to disband.
+    # Tier protection (Match #16 Lever #4, Match #21):
+    # - Hard-skip siege specialists (HeavyDemo_Trait artillery C_Drone*, struct_amp_units C_Special) unless
+    #   catastrophic bankruptcy (stock < SPEC_CRISIS_SOL = -400 when PLAN_LEVEL >= 2, else < P1_CRISIS_SOL = -250),
+    #   and even in crisis rank them at KEEP_SIEGE (above all non-siege-specialists).
+    # - Shed low-tier infantry (CP <= 3) first, mid-tier (3 < CP < 5) next, elites/heavy (KEEP_SPEC) after.
+    ck_s = b.cast(fb.get(c, 'kind'), 'String')
+    fb.op('JNull', reg=ck_s, offset='t_nsg')
+    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', ssm, ck_s), offset='t_nsg')
+    fb.op('JFalse', cond=lvl2, offset='t_sg0')
+    fb.op('JSGte', a=stock, b=b.const('f64', SPEC_CRISIS_SOL), offset='mn')
+    fb.op('JAlways', offset='t_sgk')
+    fb.label('t_sg0')
+    fb.op('JSGte', a=stock, b=b.const('f64', P1_CRISIS_SOL), offset='mn')
+    fb.label('t_sgk')
+    fb.op('Add', dst=key, a=key, b=b.const('f64', KEEP_SIEGE))
+    fb.op('JAlways', offset='t_dn')
+    fb.label('t_nsg')
     cp_c = b.call('ent.Entity.getUpkeep', c, ki, nul)
     fb.op('JSGte', a=cp_c, b=b.const('f64', SPEC_CP_MIN), offset='t_sp')
     fb.op('JSGt', a=b.call('ent.Entity.getUpkeep', c, kf, nul), b=zero, offset='t_sp')
-    ck_s = b.cast(fb.get(c, 'kind'), 'String')
     fb.op('JNull', reg=ck_s, offset='t_chk')
     fb.op('JTrue', cond=b.call('haxe.ds.StringMap.exists', spm, ck_s), offset='t_sp')
     fb.label('t_chk')

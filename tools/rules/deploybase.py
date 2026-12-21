@@ -10,15 +10,20 @@ Two engine bugs kept Corrino at 1 ImpBase while starving gear & elite/drone recr
 2. `AIController.checkMainBaseDeployment` refuses to deploy unless `compareGoals("Solari", ..., -3000) >= 0`,
    which stayed false for 6,200+ s even with 3,000+ Solari in hand, and vanilla scoring ignores `vtgt`.
    Fix (`build_deploybase_exec`): wrap `AIController.checkMainBaseDeployment` (called from `regularUpdate`);
-   when `DeployMainBase` is unlocked, `countAllMainBases() < get_mainBaseMax()`, `sol >= 3100`, and `au >= 100`,
-   scan reconned neutral or own non-special, non-spice villages, pick a forward staging village near `vtgt`'s
-   main base when `bkv >= 2` (preferring `180..450` units from `vtgt`'s main base) or the best economic
-   expansion village farthest from existing `ImpBase`s otherwise, place via `getMainBaseDeployPlacement`
-   (falling back to next candidates if null), and invoke `AbilityManager.useAbilityOn("DeployMainBase", ...)`.
+   when `DeployMainBase` is unlocked, `countAllMainBases() < get_mainBaseMax()`, `au >= 100`, and solvency holds
+   (live `AbilityManager.getCost` Solari cost + cushion: peacetime `fwd == 0` requires `sol_net >= 25` and
+   `sol >= cost + 800` or `sol >= cost + 500` with `sol_net >= 45`; campaign `fwd == 1` requires `sol >= cost + 250`;
+   both also preserve an active `bckrs` `MDefenseSabotage` Solari reserve + 20 pad), scan reconned neutral or own
+   non-special, non-spice villages, pick a forward staging village near `vtgt`'s main base when `bkv >= 2`
+   (preferring `180..450` units from `vtgt`'s main base) or a connected peacetime staging/expansion village
+   (`<= 600` units from existing `ImpBase`s, peaking near `350` units, and `>= 260` units from every enemy active
+   Main Base), place via `getMainBaseDeployPlacement` (falling back to next candidates if null), and invoke
+   `AbilityManager.useAbilityOn("DeployMainBase", ...)`.
 
 Both wrappers are gated with `gate_site` + `vanilla_gate` so `VANILLA_FACTIONS` stay pure vanilla."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
+from rules.solcarry import KIT_SOL_MAP, KIT_SOL_PAD, KIT_SOL_T_MAP, KIT_SOL_TTL
 from rules.vgate import gate_site, vanilla_gate
 
 DEPLOY_ABILITY = 'DeployMainBase'
@@ -27,11 +32,78 @@ DEPLOY_RES_SOL = 1000.0         # start reserving DeployMainBase once Solari >= 
 DEPLOY_RES_MIN_ARMIES = 6       # ... minimum living combat armies to start reserving
 DEPLOY_RES_DROP_SOL = 400.0     # hysteresis drop floor: once active, only cancel below 400 Solari ...
 DEPLOY_RES_DROP_ARMIES = 4      # ... or below 4 living combat armies (or own_base_siege)
-DEPLOY_SOL = 3100               # deploy 2nd/3rd ImpBase once Solari >= 3100 (3000 cost + 100 buffer)
+DEPLOY_BASE_COST = 3000.0       # fallback Solari cost of DeployMainBase if AbilityManager.getCost is unavailable
+DEPLOY_SOL = 3100               # legacy baseline (3000 + 100); live exec uses live cost + solvency cushions below
 DEPLOY_AU = 100                 # deploy once Authority >= 100
+DEPLOY_PEACE_MIN_NET = 25.0     # peacetime (fwd == 0) minimum net Solari/day to avoid post-deploy bankruptcy
+DEPLOY_PEACE_STRONG_NET = 45.0  # peacetime net Solari/day qualifying for the lighter post-deploy Solari cushion
+DEPLOY_PEACE_BUF_HI = 800.0     # peacetime post-deploy Solari cushion when sol_net is in [25, 45)
+DEPLOY_PEACE_BUF_LO = 500.0     # peacetime post-deploy Solari cushion when sol_net >= 45
+DEPLOY_FWD_BUF = 250.0          # campaign (fwd == 1) post-deploy Solari cushion (shuttles & immediate upkeep)
 DEPLOY_FWD_MIN = 180            # safe staging distance from vtgt's Main Base (outside base guns 80 + margin)
 DEPLOY_FWD_MAX = 450            # preferred forward staging radius from vtgt's Main Base
+DEPLOY_PEACE_MIN_D = 180.0      # peacetime preferred min distance from existing ImpBase(s) (avoid dropping next door)
+DEPLOY_PEACE_IDEAL_D = 350.0    # peacetime ideal 2-3 hop expansion staging distance from existing ImpBase(s)
+DEPLOY_PEACE_MAX_D = 600.0      # peacetime hard max distance from existing ImpBase(s) (never split empire across map)
+DEPLOY_PEACE_ENEMY_MIN = 260.0  # peacetime hard min distance from any enemy active Main Base (avoid vproact bait)
+DEPLOY_PEACE_NEAR_PEN = 300.0   # peacetime score penalty when closer than DEPLOY_PEACE_MIN_D to own ImpBase
+DEPLOY_PEACE_OWN_PEN = 150.0    # peacetime score penalty for razing our own village instead of taking a neutral one
 DEPLOY_TRIES = 8                # max candidate villages tried per tick if placement returns null
+
+
+def _deploy_sol_cost(fb, b, cx, fac, dt_t, dt_struct_idx):
+    """f64 register = live Solari cost of `DeployMainBase` via `AbilityManager.getCost`, falling back to
+    `DEPLOY_BASE_COST` (3000.0) when unavailable or non-positive (null-safe for minimal fixtures)."""
+    fn = cx.fn('logic.faction.AbilityManager.getCost')
+    ft = cx.code.types[fn.type.value].definition
+    f64 = cx.t('f64')
+    out, q = fb.reg(f64), fb.reg(f64)
+    zero = b.const('f64', 0)
+    fb.op('Mov', dst=out, src=zero)
+    fb.op('Mov', dst=q, src=zero)
+    fb_lbl, done, head = _uid('dc_fb'), _uid('dc_dn'), _uid('dc_lp')
+    abm = b.call('ent.Faction.get_abilities', fac)
+    fb.op('JNull', reg=abm, offset=fb_lbl)
+    mb0 = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb0, offset=fb_lbl)
+    data = fb.reg(cx.t('$Data'))
+    fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
+    fb.op('JNull', reg=data, offset=fb_lbl)
+    ab_tab = b.field(data, 'ability')
+    fb.op('JNull', reg=ab_tab, offset=fb_lbl)
+    ab_by = b.field(ab_tab, 'byId')
+    fb.op('JNull', reg=ab_by, offset=fb_lbl)
+    inf = b.call('haxe.ds.StringMap.get', ab_by, fb.string(DEPLOY_ABILITY))
+    fb.op('JNull', reg=inf, offset=fb_lbl)
+    vinf = fb.reg(ft.args[1].value)
+    fb.op('ToVirtual', dst=vinf, src=inf)
+    pdt = fb.reg(dt_t)
+    fb.op('MakeEnum', dst=pdt, construct=dt_struct_idx, args=[mb0])
+    nref = fb.reg(ft.args[3].value)
+    fb.op('Null', dst=nref)
+    arr = fb.reg(ft.ret.value)
+    fb.op('CallN', dst=arr, fun=fn.findex.value, args=[abm, vinf, pdt, nref])
+    fb.op('JNull', reg=arr, offset=fb_lbl)
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(head)
+    fb.op('JSGte', a=k, b=b.field(arr, 'length'), offset=fb_lbl)
+    e = b.call('hl.types.ArrayObj.getDyn', arr, k)
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=e, offset=head)
+    rs = b.cast(fb.get(e, 'res'), 'String')
+    fb.op('JNull', reg=rs, offset=head)
+    fb.op('JNotEq', a=b.call('String.__compare', rs, fb.dyn(fb.string('Solari'))), b=b.const('i32', 0), offset=head)
+    qd = fb.get(e, 'qty')
+    fb.op('JNull', reg=qd, offset=head)
+    fb.op('SafeCast', dst=q, src=qd)
+    fb.op('Add', dst=out, a=out, b=q)
+    fb.op('JAlways', offset=head)
+    fb.label(fb_lbl)
+    fb.op('JSGt', a=out, b=zero, offset=done)
+    fb.op('Mov', dst=out, src=b.const('f64', DEPLOY_BASE_COST))
+    fb.label(done)
+    return out
 
 
 def build_deploybase_res(cx, helpers, new_ids):
@@ -117,8 +189,9 @@ def build_deploybase_res(cx, helpers, new_ids):
 
 def build_deploybase_exec(cx, helpers, new_ids):
     """Wrap `AIController.checkMainBaseDeployment` (in `AIController.regularUpdate`): reliably deploy Corrino's
-    2nd/3rd `ImpBase` once `sol >= DEPLOY_SOL` and `au >= DEPLOY_AU`, preferring a forward staging village near
-    `vtgt`'s Main Base when `bkv >= 2` or the farthest economic expansion village from existing `ImpBase`s."""
+    2nd/3rd `ImpBase` once `au >= DEPLOY_AU` and economic solvency holds (mode-aware Solari cushion + peacetime
+    `sol_net >= 25` + `bckrs` kit protection), preferring a forward staging village near `vtgt`'s Main Base when
+    `bkv >= 2` or a connected, enemy-capital-safe expansion village (`<= 600u`, ideal `~350u`) in peacetime."""
     ru = cx.fn('logic.ai.AIController.regularUpdate')
     orig = cx.fn('logic.ai.AIController.checkMainBaseDeployment')
     sites = [op for op in ru.ops if op.op.startswith('Call') and op.df.get('fun') is not None
@@ -160,10 +233,78 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('JFalse', cond=b.call('ent.Entity.hasUnlocked', ent_f, ek), offset='end')
     fb.op('JSGte', a=b.call('ent.Faction.countAllMainBases', fac),
           b=b.call('ent.Faction.get_mainBaseMax', fac), offset='end')
-    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
-    fb.op('JSLt', a=sol, b=b.const('f64', DEPLOY_SOL), offset='end')
     au = b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))
     fb.op('JSLt', a=au, b=b.const('f64', DEPLOY_AU), offset='end')
+
+    # Active base-kill target (bkv >= 2 with living vtgt main base) -> forward staging mode
+    zero = b.const('f64', 0)
+    tgt_mb = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=tgt_mb)
+    fwd = fb.reg(i32)
+    fb.op('Mov', dst=fwd, src=b.const('i32', 0))
+    bkv_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=bkv_v, offset='no_vtgt')
+    bkv_f = fb.reg(f64)
+    fb.op('SafeCast', dst=bkv_f, src=bkv_v)
+    fb.op('JSLt', a=bkv_f, b=b.const('f64', 2), offset='no_vtgt')
+    vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=vt_v, offset='no_vtgt')
+    vf = b.as_a(vt_v, 'ent.Faction', 'no_vtgt')
+    vmb = b.call('ent.Faction.get_mainBase', vf)
+    fb.op('JNull', reg=vmb, offset='no_vtgt')
+    fb.op('Mov', dst=tgt_mb, src=vmb)
+    fb.op('Mov', dst=fwd, src=b.const('i32', 1))
+    fb.label('no_vtgt')
+
+    # Null-safe State read (used for bckrt freshness, village scan, and enemy main base proximity)
+    st_g = fb.reg(cx.t('logic.state.State'))
+    fb.op('Null', dst=st_g)
+    gs = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gs, **{'global': cx.global_of('$Game')})
+    fb.op('JNull', reg=gs, offset='st_ok')
+    gi = b.field(gs, 'inst')
+    fb.op('JNull', reg=gi, offset='st_ok')
+    fb.op('Mov', dst=st_g, src=b.field(gi, 'state'))
+    fb.label('st_ok')
+
+    # Economic solvency guard:
+    # - fwd == 0 (peacetime): require sol_net >= 25 AND (sol >= cost + 800 OR (sol >= cost + 500 AND sol_net >= 45))
+    # - fwd == 1 (active base-kill campaign): require sol >= cost + 250 (keeps shuttles & immediate upkeep funded)
+    # - Both modes: if MDefenseSabotage kit Solari reserve (`bckrs` / `bckrt`) is fresh, keep sol >= cost + bckrs + 20.
+    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    sol_net = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
+    cost = _deploy_sol_cost(fb, b, cx, fac, dt_t, dt_struct_idx)
+    req_sol, kage, krs, kreq = (fb.reg(f64) for _ in range(4))
+    for _r in (req_sol, kage, krs, kreq):
+        fb.op('Mov', dst=_r, src=zero)
+    fb.op('JNotEq', a=fwd, b=b.const('i32', 0), offset='sol_fwd')
+    fb.op('JSLt', a=sol_net, b=b.const('f64', DEPLOY_PEACE_MIN_NET), offset='defer_dep')
+    fb.op('JSGte', a=sol_net, b=b.const('f64', DEPLOY_PEACE_STRONG_NET), offset='sol_peace_lo')
+    fb.op('Add', dst=req_sol, a=cost, b=b.const('f64', DEPLOY_PEACE_BUF_HI))
+    fb.op('JAlways', offset='sol_kit')
+    fb.label('sol_peace_lo')
+    fb.op('Add', dst=req_sol, a=cost, b=b.const('f64', DEPLOY_PEACE_BUF_LO))
+    fb.op('JAlways', offset='sol_kit')
+    fb.label('sol_fwd')
+    fb.op('Add', dst=req_sol, a=cost, b=b.const('f64', DEPLOY_FWD_BUF))
+    fb.label('sol_kit')
+    fb.op('JNull', reg=st_g, offset='kit_done')
+    fac_k = fb.dyn(fac)
+    krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fac_k)
+    fb.op('JNull', reg=krsv, offset='kit_done')
+    krtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_T_MAP), fac_k)
+    fb.op('JNull', reg=krtv, offset='kit_done')
+    fb.op('SafeCast', dst=kage, src=krtv)
+    fb.op('Sub', dst=kage, a=b.field(st_g, 'time'), b=kage)
+    fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset='kit_done')
+    fb.op('SafeCast', dst=krs, src=krsv)
+    fb.op('JSLte', a=krs, b=zero, offset='kit_done')
+    fb.op('Add', dst=kreq, a=cost, b=krs)
+    fb.op('Add', dst=kreq, a=kreq, b=b.const('f64', KIT_SOL_PAD))
+    fb.op('JSLte', a=kreq, b=req_sol, offset='kit_done')
+    fb.op('Mov', dst=req_sol, src=kreq)
+    fb.label('kit_done')
+    fb.op('JSLt', a=sol, b=req_sol, offset='defer_dep')
 
     # Defer DeployMainBase while an active Action-phase Annex order still owes its Authority cost
     # (spending 100 Au right as militia dies starves the Annex into `astall why=idle`).
@@ -172,7 +313,7 @@ def build_deploybase_exec(cx, helpers, new_ids):
     ords = b.field(ao, 'orders')
     fb.op('JNull', reg=ords, offset='annex_ok')
     pend_au = fb.reg(f64)
-    fb.op('Mov', dst=pend_au, src=b.const('f64', 0))
+    fb.op('Mov', dst=pend_au, src=zero)
     oi, oix = fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=oi, src=b.const('i32', 0))
     b.loop_head('ao_lp')
@@ -196,62 +337,43 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('JNotNull', reg=b.field(ao_sg, 'occupationAction'), offset='ao_lp')
     fb.op('JNotEq', a=b.field(ao_sg, 'besiegingFaction'), b=fac, offset='ao_owe')
     fb.op('JSGt', a=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', ao_sg),
-          b=b.const('f64', 0), offset='ao_lp')
+          b=zero, offset='ao_lp')
     fb.label('ao_owe')
     fb.op('Add', dst=pend_au, a=pend_au, b=_annex_cost(fb, b, cx, ao_s, fac))
     fb.op('JAlways', offset='ao_lp')
     fb.label('ao_done')
-    fb.op('JSLte', a=pend_au, b=b.const('f64', 0), offset='annex_ok')
+    fb.op('JSLte', a=pend_au, b=zero, offset='annex_ok')
     fb.op('Add', dst=pend_au, a=pend_au, b=b.const('f64', DEPLOY_AU))
     fb.op('JSGte', a=au, b=pend_au, offset='annex_ok')
-    fb.op('Bool', dst=done_dep, value=True)
-    fb.op('JAlways', offset='end')
+    fb.op('JAlways', offset='defer_dep')
     fb.label('annex_ok')
 
-    # Active base-kill target (bkv >= 2 with living vtgt main base) -> forward staging mode
-    tgt_mb = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=tgt_mb)
-    fwd = fb.reg(i32)
-    fb.op('Mov', dst=fwd, src=b.const('i32', 0))
-    bkv_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
-    fb.op('JNull', reg=bkv_v, offset='no_vtgt')
-    bkv_f = fb.reg(f64)
-    fb.op('SafeCast', dst=bkv_f, src=bkv_v)
-    fb.op('JSLt', a=bkv_f, b=b.const('f64', 2), offset='no_vtgt')
-    vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
-    fb.op('JNull', reg=vt_v, offset='no_vtgt')
-    vf = b.as_a(vt_v, 'ent.Faction', 'no_vtgt')
-    vmb = b.call('ent.Faction.get_mainBase', vf)
-    fb.op('JNull', reg=vmb, offset='no_vtgt')
-    fb.op('Mov', dst=tgt_mb, src=vmb)
-    fb.op('Mov', dst=fwd, src=b.const('i32', 1))
-    fb.label('no_vtgt')
-
+    fb.op('JNull', reg=st_g, offset='end')
     my_mbs = b.call('ent.Faction.getAllMainBases', fac)
-    vl = b.field(_state(fb, b, cx), 'villages')
+    vl = b.field(st_g, 'villages')
     fb.op('JNull', reg=vl, offset='end')
+    facs = b.cast(fb.get(st_g, 'factions', 'array'), 'hl.types.ArrayObj')
 
     tried = _new_array(fb, b, cx)
     tries = fb.reg(i32)
     fb.op('Mov', dst=tries, src=b.const('i32', 0))
-    zero = b.const('f64', 0)
     big_d = b.const('f64', 1 << 30)
     neg_inf = fb.reg(f64)
     fb.op('Neg', dst=neg_inf, src=big_d)
     best = fb.reg(cx.t('ent.Structure'))
     fb.op('Null', dst=best)
-    best_sc, best_d, sc, dd, md = (fb.reg(f64) for _ in range(5))
-    for _r in (best_sc, best_d, sc, dd, md):
+    best_sc, best_d, sc, dd, md, ed = (fb.reg(f64) for _ in range(6))
+    for _r in (best_sc, best_d, sc, dd, md, ed):
         fb.op('Mov', dst=_r, src=zero)
-    vi, mi = fb.reg(i32), fb.reg(i32)
-    fb.op('Mov', dst=vi, src=b.const('i32', 0))
-    fb.op('Mov', dst=mi, src=b.const('i32', 0))
+    vi, mi, fi, fmi = (fb.reg(i32) for _ in range(4))
+    for _r in (vi, mi, fi, fmi):
+        fb.op('Mov', dst=_r, src=b.const('i32', 0))
     st_e, mb_e = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=st_e)
     fb.op('Null', dst=mb_e)
 
     b.loop_head('try_lp')
-    fb.op('JSGte', a=tries, b=b.const('i32', DEPLOY_TRIES), offset='end')
+    fb.op('JSGte', a=tries, b=b.const('i32', DEPLOY_TRIES), offset='defer_dep')
     fb.op('Incr', dst=tries)
     fb.op('Null', dst=best)
     fb.op('Mov', dst=best_sc, src=neg_inf)
@@ -315,7 +437,41 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('Mov', dst=mb_e, src=mb0)
     fb.op('Mov', dst=dd, src=b.call('ent.Entity.getDistTo', st_e, mb_e))
     fb.label('econ_ok')
-    fb.op('Mov', dst=sc, src=dd)
+    # Peacetime (fwd == 0) placement sanity: never split empire > 600u across map or drop < 260u from an enemy Main Base
+    fb.op('JSGt', a=dd, b=b.const('f64', DEPLOY_PEACE_MAX_D), offset='vil_lp')
+    fb.op('JNull', reg=facs, offset='ef_done')
+    fb.op('Mov', dst=fi, src=b.const('i32', 0))
+    b.loop_head('ef_lp')
+    fb.op('JSGte', a=fi, b=b.field(facs, 'length'), offset='ef_done')
+    of = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, fi), 'ent.Faction')
+    fb.op('Incr', dst=fi)
+    fb.op('JNull', reg=of, offset='ef_lp')
+    fb.op('JEq', a=of, b=fac, offset='ef_lp')
+    ombs = b.field(of, 'mainBases')
+    fb.op('JNull', reg=ombs, offset='ef_lp')
+    fb.op('Mov', dst=fmi, src=b.const('i32', 0))
+    b.loop_head('emb_lp')
+    fb.op('JSGte', a=fmi, b=b.field(ombs, 'length'), offset='ef_lp')
+    omb = b.cast(b.call('hl.types.ArrayObj.getDyn', ombs, fmi), 'ent.Structure')
+    fb.op('Incr', dst=fmi)
+    fb.op('JNull', reg=omb, offset='emb_lp')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', omb), offset='emb_lp')
+    fb.op('Mov', dst=mb_e, src=omb)
+    fb.op('Mov', dst=ed, src=b.call('ent.Entity.getDistTo', st_e, mb_e))
+    fb.op('JSLt', a=ed, b=b.const('f64', DEPLOY_PEACE_ENEMY_MIN), offset='vil_lp')
+    fb.op('JAlways', offset='emb_lp')
+    fb.label('ef_done')
+    # Tent score peaking at DEPLOY_PEACE_IDEAL_D (350u): 1000 - |dd - 350|, penalizing next-door (<180u) & own villages
+    fb.op('Sub', dst=sc, a=dd, b=b.const('f64', DEPLOY_PEACE_IDEAL_D))
+    fb.op('JSGte', a=sc, b=zero, offset='abs_ok')
+    fb.op('Neg', dst=sc, src=sc)
+    fb.label('abs_ok')
+    fb.op('Sub', dst=sc, a=b.const('f64', 1000.0), b=sc)
+    fb.op('JSGte', a=dd, b=b.const('f64', DEPLOY_PEACE_MIN_D), offset='near_ok')
+    fb.op('Sub', dst=sc, a=sc, b=b.const('f64', DEPLOY_PEACE_NEAR_PEN))
+    fb.label('near_ok')
+    fb.op('JNotEq', a=own, b=fac, offset='sc_cmp')
+    fb.op('Sub', dst=sc, a=sc, b=b.const('f64', DEPLOY_PEACE_OWN_PEN))
 
     fb.label('sc_cmp')
     fb.op('JSLte', a=sc, b=best_sc, offset='vil_lp')
@@ -325,7 +481,7 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('JAlways', offset='vil_lp')
 
     fb.label('vil_done')
-    fb.op('JNull', reg=best, offset='end')
+    fb.op('JNull', reg=best, offset='defer_dep')
     b.call('hl.types.ArrayObj.push', tried, fb.dyn(best))
     pt = b.call('logic.ai.AIController.getMainBaseDeployPlacement', 0, best)
     fb.op('JNull', reg=pt, offset='try_lp')
@@ -355,12 +511,12 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.label('dep_log')
     _log_ev(fb, b, cx, helpers, 'depbase', [
         ('f', fb.get(fac, 'kind')), ('tgt', best), ('fwd', fwd), ('d', best_d),
-        ('sol', sol), ('au', au), ('r', eri),
+        ('sol', sol), ('soln', sol_net), ('cost', cost), ('au', au), ('r', eri),
     ])
     fb.op('JNotEq', a=eri, b=b.const('i32', succ_idx), offset='try_lp')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac))
+    fb.label('defer_dep')
     fb.op('Bool', dst=done_dep, value=True)
-    fb.op('JAlways', offset='end')
 
     fb.label('end')
     fb.end_try(guard)

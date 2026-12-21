@@ -25,7 +25,7 @@ DS_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseSa
                 if q['res'] == 'Intel')
 DS_SOLARI = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseSabotage' for q in r['cost']
                  if q['res'] == 'Solari')
-DS_SOL_INT_MIN = 350.0  # Intel floor to activate the MDefenseSabotage Solari reserve (within ~1-2 days of 500 Intel)
+DS_SOL_INT_MIN = 200.0  # Intel floor to activate the MDefenseSabotage Solari reserve (before buildings drain Solari to 0)
 DS_SD_INT_MAX = 250.0   # Intel cap for urgent Phase-2 MSupplyDrop exemption under MDefenseSabotage reserve (Match #17 Bug #3A)
 DS_KEEP_INT_MIN = 250.0  # Intel floor to keep MDefenseSabotage reserve across brief lvl 2->0 blinks while at war with live leader `bkl` (Match #20 Bug #1a)
 KIT_SOL_MAP = 'bckrs'   # faction -> Solari quote reserved for MDefenseSabotage (read by solcarry.py)
@@ -121,9 +121,10 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Mov', dst=bkl_r, src=ld_c)
     fb.label('bko_chk')
     # at war with the leader (both ops need War / Hostility: a member whose declaration was refused would hold one
-    # it can't cast); before war is declared, still bank 500 Intel once Landsraad 2 is unlocked so Strike 1 has the kit
+    # it can't cast); before war is declared, still bank 500 Intel once Landsraad 2 is unlocked (and Solari once
+    # Landsraad 1 + Intel >= DS_SOL_INT_MIN at PLAN_LEVEL >= 2) so Strike 1 has the kit
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, fac, bkl_r), offset='bko_war')
-    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='bko_end')
+    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 1), offset='bko_end')
     fb.op('Bool', dst=kres, value=True)
     fb.op('JAlways', offset='bko_end')
     fb.label('bko_war')
@@ -327,7 +328,18 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Mov', dst=krs, src=b.call('$HTools.getResAmount', fb.string('Solari'), ckq))
     fb.label('kr_qd')
     fb.op('JSGt', a=kri, b=b.const('f64', 0), offset='kr_ok')
-    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='kr_end')
+    k_ll = land_level(fb, b, cx, fac)
+    fb.op('JSGte', a=k_ll, b=b.const('i32', 2), offset='kr_fb2')
+    # At PLAN_LEVEL >= 2 and ILandsraad == 1 (1 level from unlocking MDefenseSabotage), still post the Solari
+    # reserve once Intel >= DS_SOL_INT_MIN (200) so buildings don't drain the treasury to 0 before unlock (Match #21).
+    fb.op('JSLt', a=k_ll, b=b.const('i32', 1), offset='kr_end')
+    fb.op('JFalse', cond=lvl2, offset='kr_end')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
+          b=b.const('f64', DS_SOL_INT_MIN), offset='kr_end')
+    b.call('haxe.ds.ObjectMap.set', krsm, fb.dyn(fac), fb.dyn(b.const('f64', DS_SOLARI)))
+    b.call('haxe.ds.ObjectMap.set', krtm, fb.dyn(fac), fb.dyn(b.field(state, 'time')))
+    fb.op('JAlways', offset='kr_end')
+    fb.label('kr_fb2')
     fb.op('Mov', dst=kri, src=b.const('f64', DS_INTEL))
     fb.op('Mov', dst=krs, src=b.const('f64', DS_SOLARI))
     fb.label('kr_ok')
@@ -379,9 +391,9 @@ def build_ops_buy(cx, helpers, new_ids):
           offset='kr_dsl')
     fb.op('Bool', dst=k_dsbuy, value=True)
     fb.label('kr_dsd')
-    # Solari reserve for MDefenseSabotage (Match #15 Bug #2): once Intel >= DS_SOL_INT_MIN (350, within ~1-2 days of 500
-    # or already >= 500) with PLAN_LEVEL >= 2, ILandsraad >= 2, and !has_ds, post KIT_SOL_MAP / KIT_SOL_T_MAP so solcarry
-    # pauses non-essential Solari-cost buildings, and protect krs from rival ops in `kr_d` below; also post KIT_SOL_W_MAP
+    # Solari reserve for MDefenseSabotage (Match #15 Bug #2, Match #21): once Intel >= DS_SOL_INT_MIN (200) with
+    # PLAN_LEVEL >= 2, ILandsraad >= 2, and !has_ds, post KIT_SOL_MAP / KIT_SOL_T_MAP so solcarry pauses
+    # non-essential Solari-cost buildings, and protect krs from rival ops in `kr_d` below; also post KIT_SOL_W_MAP
     # when actively waiting in Phase-1 kitwait (due and PHASE != 2).
     k_sres = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=k_sres, value=False)

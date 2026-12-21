@@ -26,6 +26,8 @@ The estimate is the faction's CAPABILITY, not its intent (vanilla's AI buys 20 s
 never aims at 50%): days = max of three limits for the shares k still needed to pass 0.5 x the diluted total:
   money  cost(k) = k x quote x (1 + CH_IMPACT x k / total) against Solari stock + public smoothed net rate (`chne`,
          CH_NET_EMA_D-day EMA of `getCachedResNetProd`, no private reserves or `solema`) x days (published `chfin`;
+         when the holder already holds >= CH_GROW_BP shares, linear money-limit days are divided by the bounded economy
+         growth factor min(CH_GROW_CAP, 1 + CH_GROW_HALF x dm_lin) to counter late-game income scaling and EMA lag;
          private reservations `sres` and `reserve.held` apply only to `_stake_buy`'s budget `free`);
   cd     buy cooldown left + k x CH_SAME_CD_D / total (the same-direction cooldown is 25 days x qty / total);
   pool   shares beyond `openShares`: when `openShares >= CH_LOT`, up to `minorHousesShares` release from Minor Houses +
@@ -57,6 +59,9 @@ CH_BASE_SAVE_T = 2700  # s (Day 90): pause voluntary `stake` buying while countA
 CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
 CH_STAKE_FLOOR = 1000  # min (sol - sres - lot_cost) kept after voluntary `stake` buy (prevents draining into solgate)
 CH_BLOCK_D = 55.0      # days: max chfin of a CHOAM-route target to enter incremental `block` mode
+CH_GROW_BP = 2500      # basis points (25%): share threshold above which money-limited dm accounts for Solari economy growth
+CH_GROW_HALF = 0.009   # per day (0.5 x 1.8%/day): average-rate slope over multi-decade buy horizons (counters EMA lag + scaling)
+CH_GROW_CAP = 1.50     # max effective-rate multiplier on money-limited dm (bounded so stalled/poor holders still hit CH_NONE)
 
 
 def choam_finish(fb, b, cx, fac, dst, missing):
@@ -586,6 +591,8 @@ def build_choam_tick(cx, helpers):
     c_gen, c_imp = _ratio(fb, b, CH_GEN_D), _ratio(fb, b, CH_IMPACT)
     c_mh_gen = _ratio(fb, b, CH_MH_RELEASE_D + CH_GEN_D)
     c_same, c_day = b.const('f64', CH_SAME_CD_D), b.const('f64', CH_DAY_S)
+    c_gbp = b.const('f64', CH_GROW_BP)
+    c_ghalf, c_gcap = _ratio(fb, b, CH_GROW_HALF), _ratio(fb, b, CH_GROW_CAP)
     s_money, s_cd, s_pool = fb.string('money'), fb.string('cd'), fb.string('pool')
     s_now, s_win = fb.string('now'), fb.string('win')
     tot, opn, mh = fb.reg(f64), fb.reg(f64), fb.reg(f64)
@@ -725,7 +732,7 @@ def build_choam_tick(cx, helpers):
     def limits(k, cash, rate):
         """d / lim = the largest of the money, cooldown and pool limits for k shares, each capped at CH_NONE."""
         dm, dc, dp, q, cost, rem, mhr = (fb.reg(f64) for _ in range(7))
-        u1, u2, u3, u3m, u3g, u4, u5, u6 = (_uid('chu') for _ in range(8))
+        u1, u1g, u1c, u2, u3, u3m, u3g, u4, u5, u6 = (_uid('chu') for _ in range(10))
         fb.op('SDiv', dst=q, a=k, b=tot)
         fb.op('Mul', dst=q, a=q, b=c_imp)
         fb.op('Add', dst=q, a=q, b=one)
@@ -737,6 +744,16 @@ def build_choam_tick(cx, helpers):
         fb.op('JSLte', a=rate, b=zero, offset=u1)
         fb.op('Sub', dst=dm, a=cost, b=cash)
         fb.op('SDiv', dst=dm, a=dm, b=rate)
+        # Account for late-game Solari economy growth and 10-day EMA lag once holding >= CH_GROW_BP (25%):
+        # dm_adj = dm / min(CH_GROW_CAP, 1 + CH_GROW_HALF * dm); short horizons stay ~linear and poor holders still hit CH_NONE.
+        fb.op('JSLt', a=bp, b=c_gbp, offset=u1g)
+        fb.op('Mul', dst=q, a=dm, b=c_ghalf)
+        fb.op('Add', dst=q, a=q, b=one)
+        fb.op('JSLte', a=q, b=c_gcap, offset=u1c)
+        fb.op('Mov', dst=q, src=c_gcap)
+        fb.label(u1c)
+        fb.op('SDiv', dst=dm, a=dm, b=q)
+        fb.label(u1g)
         fb.op('JSLte', a=dm, b=none, offset=u1)
         fb.op('Mov', dst=dm, src=none)
         fb.label(u1)
