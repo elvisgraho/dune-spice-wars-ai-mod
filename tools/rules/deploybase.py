@@ -5,20 +5,22 @@ Two engine bugs kept Corrino at 1 ImpBase while starving gear & elite/drone recr
    That permanent `sres = 3000` blocks `checkEquipments` (prio 0), `C_Drone` (prio 1), `C_Elite` (prio 0),
    and CHOAM buying even when Solari is far below 3000.
    Fix (`build_deploybase_res`): wrap `AIController.reserveResources` call sites inside `ResourceManager.dailyUpdate`;
-   while `sol < DEPLOY_RES_SOL (1200)` or living combat armies `< DEPLOY_RES_MIN_ARMIES (6)`, clear any
-   `DeployMainBase` reservation and skip re-reserving.
+   while `sol < DEPLOY_RES_SOL (2200)`, living combat armies `< DEPLOY_RES_MIN_ARMIES (6)`, or `sol_net` is below
+   `DEPLOY_RES_PEACE_NET (75)` (`DEPLOY_RES_FWD_NET (35)` when `fwd == 1`), clear any `DeployMainBase` reservation
+   and skip re-reserving (dropping once active if `sol < 1500`, armies `< 4`, `own_base_siege`, or `sol_net` collapses
+   while still saving).
 2. `AIController.checkMainBaseDeployment` refuses to deploy unless `compareGoals("Solari", ..., -3000) >= 0`,
    which stayed false for 6,200+ s even with 3,000+ Solari in hand, and vanilla scoring ignores `vtgt`.
    Fix (`build_deploybase_exec`): wrap `AIController.checkMainBaseDeployment` (called from `regularUpdate`);
    when `DeployMainBase` is unlocked, `countAllMainBases() < get_mainBaseMax()`, `au >= 100`, and solvency holds
-   (live `AbilityManager.getCost` Solari cost + cushion: peacetime `fwd == 0` requires `sol_net >= 25` and
-   `sol >= cost + 800` or `sol >= cost + 500` with `sol_net >= 45`; campaign `fwd == 1` requires `sol >= cost + 250`;
-   both also preserve an active `bckrs` `MDefenseSabotage` Solari reserve + 20 pad), scan reconned neutral or own
-   non-special, non-spice villages, pick a forward staging village near `vtgt`'s main base when `bkv >= 2`
-   (preferring `180..450` units from `vtgt`'s main base) or a connected peacetime staging/expansion village
-   (`<= 600` units from existing `ImpBase`s, peaking near `350` units, and `>= 260` units from every enemy active
-   Main Base), place via `getMainBaseDeployPlacement` (falling back to next candidates if null), and invoke
-   `AbilityManager.useAbilityOn("DeployMainBase", ...)`.
+   (live `AbilityManager.getCost` Solari cost + cushion: peacetime `fwd == 0` requires `sol_net >= 65`, no living
+   rival visibly booming (`CHOAM >= 15%` or `Hegemony >= 13,000`), and `sol >= cost + 800` or `sol >= cost + 500`
+   with `sol_net >= 85`; campaign `fwd == 1` requires `sol >= cost + 250`; both also preserve an active `bckrs`
+   `MDefenseSabotage` Solari reserve + 20 pad), scan reconned neutral or own non-special, non-spice villages, pick
+   a forward staging village near `vtgt`'s main base when `bkv >= 2` (preferring `180..450` units from `vtgt`'s
+   main base) or a connected peacetime staging/expansion village (`<= 600` units from existing `ImpBase`s, peaking
+   near `350` units, and `>= 260` units from every enemy active Main Base), place via `getMainBaseDeployPlacement`
+   (falling back to next candidates if null), and invoke `AbilityManager.useAbilityOn("DeployMainBase", ...)`.
 
 Both wrappers are gated with `gate_site` + `vanilla_gate` so `VANILLA_FACTIONS` stay pure vanilla."""
 from rules.common import *  # noqa: F401,F403
@@ -28,18 +30,25 @@ from rules.vgate import gate_site, vanilla_gate
 
 DEPLOY_ABILITY = 'DeployMainBase'
 DEPLOY_RES_MAP = 'dbres'        # global ObjectMap: faction -> 1.0 while DeployMainBase reserve hysteresis is active
-DEPLOY_RES_SOL = 1000.0         # start reserving DeployMainBase once Solari >= 1000 and armies >= 6
+DEPLOY_RES_SOL = 2200.0         # start reserving DeployMainBase once Solari >= 2200, armies >= 6, and net Solari is strong
 DEPLOY_RES_MIN_ARMIES = 6       # ... minimum living combat armies to start reserving
-DEPLOY_RES_DROP_SOL = 400.0     # hysteresis drop floor: once active, only cancel below 400 Solari ...
-DEPLOY_RES_DROP_ARMIES = 4      # ... or below 4 living combat armies (or own_base_siege)
+DEPLOY_RES_DROP_SOL = 1500.0    # hysteresis drop floor: once active, only cancel below 1500 Solari ...
+DEPLOY_RES_DROP_ARMIES = 4      # ... or below 4 living combat armies (or own_base_siege / collapsed sol_net)
+DEPLOY_RES_PEACE_NET = 75.0     # peacetime minimum net Solari/day to activate DeployMainBase reservation
+DEPLOY_RES_FWD_NET = 35.0       # active campaign (fwd == 1) minimum net Solari/day to activate DeployMainBase reservation
+DEPLOY_RES_DROP_PEACE_NET = 25.0  # peacetime hysteresis drop floor on net Solari/day while still saving (< 3000 Sol)
+DEPLOY_RES_DROP_FWD_NET = 0.0   # active campaign hysteresis drop floor on net Solari/day while still saving (< 3000 Sol)
 DEPLOY_BASE_COST = 3000.0       # fallback Solari cost of DeployMainBase if AbilityManager.getCost is unavailable
 DEPLOY_SOL = 3100               # legacy baseline (3000 + 100); live exec uses live cost + solvency cushions below
 DEPLOY_AU = 100                 # deploy once Authority >= 100
-DEPLOY_PEACE_MIN_NET = 25.0     # peacetime (fwd == 0) minimum net Solari/day to avoid post-deploy bankruptcy
-DEPLOY_PEACE_STRONG_NET = 45.0  # peacetime net Solari/day qualifying for the lighter post-deploy Solari cushion
-DEPLOY_PEACE_BUF_HI = 800.0     # peacetime post-deploy Solari cushion when sol_net is in [25, 45)
-DEPLOY_PEACE_BUF_LO = 500.0     # peacetime post-deploy Solari cushion when sol_net >= 45
+DEPLOY_PEACE_MIN_NET = 65.0     # peacetime (fwd == 0) minimum net Solari/day to avoid post-deploy bankruptcy
+DEPLOY_PEACE_STRONG_NET = 85.0  # peacetime net Solari/day qualifying for the lighter post-deploy Solari cushion
+DEPLOY_PEACE_BUF_HI = 800.0     # peacetime post-deploy Solari cushion when sol_net is in [65, 85)
+DEPLOY_PEACE_BUF_LO = 500.0     # peacetime post-deploy Solari cushion when sol_net >= 85
 DEPLOY_FWD_BUF = 250.0          # campaign (fwd == 1) post-deploy Solari cushion (shuttles & immediate upkeep)
+DEPLOY_RIVAL_CHOAM = 0.15       # rival CHOAM share ratio (>= 15%, bp >= 1500) that defers peacetime Base #2
+DEPLOY_RIVAL_HEG = 13000.0      # rival Hegemony (>= 13,000) that defers peacetime Base #2 for a forward campaign base
+RES_HEGEMONY = 7                # resource sheet row of Hegemony (ent.Faction.getResource)
 DEPLOY_FWD_MIN = 180            # safe staging distance from vtgt's Main Base (outside base guns 80 + margin)
 DEPLOY_FWD_MAX = 450            # preferred forward staging radius from vtgt's Main Base
 DEPLOY_PEACE_MIN_D = 180.0      # peacetime preferred min distance from existing ImpBase(s) (avoid dropping next door)
@@ -106,12 +115,36 @@ def _deploy_sol_cost(fb, b, cx, fac, dt_t, dt_struct_idx):
     return out
 
 
+def _check_fwd(fb, b, cx, fac, tgt_mb=None):
+    """i32 register: 1 when `fac` has an active level-2 base-kill target (`bkv >= 2` with living `vtgt` main base),
+    else 0. If `tgt_mb` (`ent.Entity` register) is given, stores the target's main base there when returning 1."""
+    u = _uid('cfwd')
+    fwd = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=fwd, src=b.const('i32', 0))
+    bkv_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=bkv_v, offset=u)
+    bkv_f = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=bkv_f, src=bkv_v)
+    fb.op('JSLt', a=bkv_f, b=b.const('f64', 2), offset=u)
+    vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=vt_v, offset=u)
+    vf = b.as_a(vt_v, 'ent.Faction', u)
+    vmb = b.call('ent.Faction.get_mainBase', vf)
+    fb.op('JNull', reg=vmb, offset=u)
+    if tgt_mb is not None:
+        fb.op('Mov', dst=tgt_mb, src=vmb)
+    fb.op('Mov', dst=fwd, src=b.const('i32', 1))
+    fb.label(u)
+    return fwd
+
+
 def build_deploybase_res(cx, helpers, new_ids):
     """Wrap `AIController.reserveResources` calls inside `ResourceManager.dailyUpdate` with hysteresis (`dbres`):
-    start reserving once `sol >= DEPLOY_RES_SOL (1000)` and living combat armies `>= DEPLOY_RES_MIN_ARMIES (6)`;
-    once active, only cancel (`removeReservedResources`) if `sol < DEPLOY_RES_DROP_SOL (400)` or living combat
-    armies `< DEPLOY_RES_DROP_ARMIES (4)` or `own_base_siege`. While active, pass `Null` for `arg5` (timer) so
-    the full `3000` Solari is reserved immediately instead of ramping over 30 days (`900s`)."""
+    start reserving once `sol >= DEPLOY_RES_SOL (2200)`, living combat armies `>= DEPLOY_RES_MIN_ARMIES (6)`, and
+    `sol_net >= DEPLOY_RES_PEACE_NET (75)` (`DEPLOY_RES_FWD_NET (35)` when `fwd == 1`); once active, cancel
+    (`removeReservedResources`) if `sol < DEPLOY_RES_DROP_SOL (1500)`, armies `< DEPLOY_RES_DROP_ARMIES (4)`,
+    `own_base_siege`, or `sol_net` collapses while still saving (`< DEPLOY_BASE_COST`). While active, pass `Null`
+    for `arg5` (timer) so the full `3000` Solari is reserved immediately instead of ramping over 30 days (`900s`)."""
     du = cx.fn('logic.ai.ResourceManager.dailyUpdate')
     rr = cx.fn('logic.ai.AIController.reserveResources')
     sites = [op for op in du.ops if op.op.startswith('Call') and op.df.get('fun') is not None
@@ -136,6 +169,8 @@ def build_deploybase_res(cx, helpers, new_ids):
     fb.op('JNull', reg=fac, offset='end')
     vanilla_gate(fb, b, fac, 'end')
     sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    sol_net = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
+    fwd = _check_fwd(fb, b, cx, fac)
     arr, alen = _my_armies(fb, b, fac, 'end')  # null-safe if fac.armies is absent
     cnt = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=cnt, src=b.const('i32', 0))
@@ -156,14 +191,27 @@ def build_deploybase_res(cx, helpers, new_ids):
     fb.op('JNull', reg=b.field(gi, 'state'), offset='siege_ok')
     bks.own_base_siege(fb, b, cx, fac, 'suppress')
     fb.label('siege_ok')
+    req_net = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=req_net, src=b.const('f64', 0))
     fb.op('JNotNull', reg=act, offset='active')
     fb.op('JSLt', a=sol, b=b.const('f64', DEPLOY_RES_SOL), offset='suppress')
     fb.op('JSLt', a=cnt, b=b.const('i32', DEPLOY_RES_MIN_ARMIES), offset='suppress')
+    fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_RES_PEACE_NET))
+    fb.op('JEq', a=fwd, b=b.const('i32', 0), offset='act_net_chk')
+    fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_RES_FWD_NET))
+    fb.label('act_net_chk')
+    fb.op('JSLt', a=sol_net, b=req_net, offset='suppress')
     b.call('haxe.ds.ObjectMap.set', dbm, fb.dyn(fac), fb.dyn(b.const('f64', 1)))
     fb.op('JAlways', offset='keep_res')
     fb.label('active')
     fb.op('JSLt', a=sol, b=b.const('f64', DEPLOY_RES_DROP_SOL), offset='suppress')
     fb.op('JSLt', a=cnt, b=b.const('i32', DEPLOY_RES_DROP_ARMIES), offset='suppress')
+    fb.op('JSGte', a=sol, b=b.const('f64', DEPLOY_BASE_COST), offset='keep_res')
+    fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_RES_DROP_PEACE_NET))
+    fb.op('JEq', a=fwd, b=b.const('i32', 0), offset='drop_net_chk')
+    fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_RES_DROP_FWD_NET))
+    fb.label('drop_net_chk')
+    fb.op('JSLt', a=sol_net, b=req_net, offset='suppress')
     fb.label('keep_res')
     fb.op('Null', dst=t_arg)
     fb.op('JAlways', offset='end')
@@ -190,8 +238,9 @@ def build_deploybase_res(cx, helpers, new_ids):
 def build_deploybase_exec(cx, helpers, new_ids):
     """Wrap `AIController.checkMainBaseDeployment` (in `AIController.regularUpdate`): reliably deploy Corrino's
     2nd/3rd `ImpBase` once `au >= DEPLOY_AU` and economic solvency holds (mode-aware Solari cushion + peacetime
-    `sol_net >= 25` + `bckrs` kit protection), preferring a forward staging village near `vtgt`'s Main Base when
-    `bkv >= 2` or a connected, enemy-capital-safe expansion village (`<= 600u`, ideal `~350u`) in peacetime."""
+    `sol_net >= 65` + rival-boom deferral + `bckrs` kit protection), preferring a forward staging village near
+    `vtgt`'s Main Base when `bkv >= 2` or a connected, enemy-capital-safe expansion village (`<= 600u`, ideal `~350u`)
+    in peacetime."""
     ru = cx.fn('logic.ai.AIController.regularUpdate')
     orig = cx.fn('logic.ai.AIController.checkMainBaseDeployment')
     sites = [op for op in ru.ops if op.op.startswith('Call') and op.df.get('fun') is not None
@@ -240,21 +289,7 @@ def build_deploybase_exec(cx, helpers, new_ids):
     zero = b.const('f64', 0)
     tgt_mb = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=tgt_mb)
-    fwd = fb.reg(i32)
-    fb.op('Mov', dst=fwd, src=b.const('i32', 0))
-    bkv_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
-    fb.op('JNull', reg=bkv_v, offset='no_vtgt')
-    bkv_f = fb.reg(f64)
-    fb.op('SafeCast', dst=bkv_f, src=bkv_v)
-    fb.op('JSLt', a=bkv_f, b=b.const('f64', 2), offset='no_vtgt')
-    vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
-    fb.op('JNull', reg=vt_v, offset='no_vtgt')
-    vf = b.as_a(vt_v, 'ent.Faction', 'no_vtgt')
-    vmb = b.call('ent.Faction.get_mainBase', vf)
-    fb.op('JNull', reg=vmb, offset='no_vtgt')
-    fb.op('Mov', dst=tgt_mb, src=vmb)
-    fb.op('Mov', dst=fwd, src=b.const('i32', 1))
-    fb.label('no_vtgt')
+    fwd = _check_fwd(fb, b, cx, fac, tgt_mb=tgt_mb)
 
     # Null-safe State read (used for bckrt freshness, village scan, and enemy main base proximity)
     st_g = fb.reg(cx.t('logic.state.State'))
@@ -268,7 +303,7 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.label('st_ok')
 
     # Economic solvency guard:
-    # - fwd == 0 (peacetime): require sol_net >= 25 AND (sol >= cost + 800 OR (sol >= cost + 500 AND sol_net >= 45))
+    # - fwd == 0 (peacetime): require sol_net >= 65 AND (sol >= cost + 800 OR (sol >= cost + 500 AND sol_net >= 85))
     # - fwd == 1 (active base-kill campaign): require sol >= cost + 250 (keeps shuttles & immediate upkeep funded)
     # - Both modes: if MDefenseSabotage kit Solari reserve (`bckrs` / `bckrt`) is fresh, keep sol >= cost + bckrs + 20.
     sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
@@ -353,6 +388,35 @@ def build_deploybase_exec(cx, helpers, new_ids):
     vl = b.field(st_g, 'villages')
     fb.op('JNull', reg=vl, offset='end')
     facs = b.cast(fb.get(st_g, 'factions', 'array'), 'hl.types.ArrayObj')
+
+    # Peacetime (fwd == 0) threat coordination: if any living rival already has a visible boom
+    # (CHOAM >= 15% or Hegemony >= 13,000) before our level-2 campaign target locks, defer the one-time
+    # DeployMainBase so Corrino saves its forward base (`fwd == 1`) to project directly onto the real threat.
+    fb.op('JNotEq', a=fwd, b=b.const('i32', 0), offset='boom_ok')
+    fb.op('JNull', reg=facs, offset='boom_ok')
+    mkt = b.field(st_g, 'choamMarket')
+    mkt_open = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=mkt_open, value=False)
+    fb.op('JNull', reg=mkt, offset='mkt_chk_dn')
+    fb.op('Mov', dst=mkt_open, src=b.call('logic.state.ChoamMarket.isMarketOpen', mkt))
+    fb.label('mkt_chk_dn')
+    boom_c = _ratio(fb, b, DEPLOY_RIVAL_CHOAM)
+    bi = fb.reg(i32)
+    fb.op('Mov', dst=bi, src=b.const('i32', 0))
+    b.loop_head('boom_lp')
+    fb.op('JSGte', a=bi, b=b.field(facs, 'length'), offset='boom_ok')
+    rf = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, bi), 'ent.Faction')
+    fb.op('Incr', dst=bi)
+    fb.op('JNull', reg=rf, offset='boom_lp')
+    fb.op('JEq', a=rf, b=fac, offset='boom_lp')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', rf), offset='boom_lp')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', rf, b.const('i32', RES_HEGEMONY)),
+          b=b.const('f64', DEPLOY_RIVAL_HEG), offset='defer_dep')
+    fb.op('JFalse', cond=mkt_open, offset='boom_lp')
+    fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, rf),
+          b=boom_c, offset='defer_dep')
+    fb.op('JAlways', offset='boom_lp')
+    fb.label('boom_ok')
 
     tried = _new_array(fb, b, cx)
     tries = fb.reg(i32)

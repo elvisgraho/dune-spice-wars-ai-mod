@@ -43,6 +43,8 @@ trap, the vanilla score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 
+TURRET_EXPOSED_SOL = 40  # min net Solari/day for static map-exposure MissileBattery (standing threat stnd stays unconditional)
+
 
 def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=None):
     """Redirect the getBuildingStructureScore calls to the wrapper (see module doc). `inner`: a score wrapper with
@@ -102,6 +104,8 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     ne_o = fb.reg(cx.t('i32'))  # neighbour zones held by any other faction (base gate)
     cxs, cys = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     cen = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=ne_n, src=zi)
+    fb.op('Bool', dst=cen, value=False)
     fb.op('Mov', dst=hops, src=b.const('i32', 99))
     gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
     gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
@@ -243,6 +247,8 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     # battery while another building goes up there (the battery check reads ConstructionInProgress) gets nothing else
     # picked (NaN): when the construction ends, the boosted battery takes the slot; the other villages keep building
     fb.op('JNotNull', reg=get_kind(battery), offset='nres')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', TURRET_EXPOSED_SOL), offset='nres')
     exposed()
     fb.op('JFalse', cond=ex, offset='nres')
     battery_check()
@@ -262,6 +268,8 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     fb.op('Sub', dst=tq, a=now, b=tq)
     fb.op('JSGt', a=tq, b=b.const('f64', TRES_T), offset='end')
     fb.op('JNotNull', reg=get_kind(battery), offset='end')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', TURRET_EXPOSED_SOL), offset='end')
     exposed()
     fb.op('JFalse', cond=ex, offset='end')  # the front moved on: the village builds freely again
     zf = b.const('f64', 0)
@@ -272,7 +280,9 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     battery_check()
     h = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=h, src=b.const('f64', 0))
-    # exposed village without a battery: build one; full -> demolish by TURRET_DEMOLISH order when it's affordable
+    # exposed village without a battery: build one when net Solari >= TURRET_EXPOSED_SOL (standing threat below stays unconditional)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', TURRET_EXPOSED_SOL), offset='stand')
     exposed()
     fb.op('JFalse', cond=ex, offset='stand')
     fb.op('JNotNull', reg=get_kind(battery), offset='stand')

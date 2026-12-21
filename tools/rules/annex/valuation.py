@@ -33,6 +33,28 @@ def _has_fac_trait(fb, b, cx, obj, fac, tid, yes):
     fb.label(no)
 
 
+def _spice_holds(fb, b, cx, fac, exempt, nsp, t1, pick, cost_of, zero, c2, stand):
+    """Hold a Spice #1/#2 best over a non-spice pick while earning Authority and c(t1) <= ANNEX_SPICE_WAIT_K * c(pick)."""
+    sk = _uid('sph')
+    fb.op('JTrue', cond=exempt, offset=sk)
+    fb.op('JSGte', a=nsp, b=b.const('i32', 2), offset=sk)
+    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)), b=zero, offset=sk)
+    zt1 = b.call('ent.Entity.get_zone', t1)
+    fb.op('JNull', reg=zt1, offset=sk)
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', zt1), offset=sk)
+    zpk = b.call('ent.Entity.get_zone', pick)
+    fb.op('JNull', reg=zpk, offset=sk)
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', zpk), offset=sk)
+    c1 = fb.reg(cx.t('f64'))
+    cost_of(b.cast(fb.dyn(t1), 'ent.Structure'), c1)
+    fb.op('JSLte', a=c1, b=zero, offset=sk)
+    cost_of(b.cast(fb.dyn(pick), 'ent.Structure'), c2)
+    fb.op('JSLte', a=c2, b=zero, offset=sk)
+    fb.op('Mul', dst=c2, a=c2, b=_ratio(fb, b, ANNEX_SPICE_WAIT_K))
+    fb.op('JSLte', a=c1, b=c2, offset=stand)
+    fb.label(sk)
+
+
 def _annex_value(fb, b, cx, helpers, res, mine, mn):
     """Annex only (k = arg 2): value per cost on top of vanilla's score (closure f40995: -10 / zone of distance, resource fields in the zone (SpiceArea 40, others 10), region aiWeight (specials 20, Pole 40), main-base proximity x Outpost_DistanceCost_MRatio, owned neighbours x 10, +100 for a spice village while we own none; no annex cost at all, and tryAction then reserves Authority and waits when the pick is unaffordable).
     For each positive score: vanilla's per-zone distance counts only the zones from our territory (a village bordering our land: 1), VAN_HOPS_CAP at most (the rest added back); + the special table (ANNEX_SPECIALS by region id x faction, ANNEX_SPECIALS_EARLY while we own < ANNEX_SP_EARLY_N villages, ANNEX_SPECIAL for an unlisted special, Smugglers capped at ANNEX_SP_SMUG_CAP), + ANNEX_SIETCH with a sietch in the zone (Zone.getSietch); SPICE_ANY factions lose vanilla's first-spice +100 and its SpiceArea +ANNEX_SPICE_VAN; x (1 + CENTER_W x closeness to the map centre = mean village position, 0 at the farthest village; none within CENTER_BASE_R of another faction's main base; not for factions without Annex distance cost: Smugglers); factions with distance annex costs x the NEAR_W compactness factor (distance to our nearest structure on our land; applied after the ring terms, never below 1 for a feasible ring village: aimod_ddhold); x cmin / cost (real Authority cost: siege.getOccupationActionCost("Annex"), cmin = cheapest candidate: a village costing 2 cheap ones counts half); a spice village while we own none x ANNEX_SPICE1 (not SPICE_ANY);
@@ -114,9 +136,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     brs, brc, brdd, trq = (fb.reg(cx.t('f64')) for _ in range(4))
     for r in (brs, brc, brdd):
         fb.op('Mov', dst=r, src=b.const('f64', 0))
-    # Smugglers' councillor Stakkanov (trait OperativePassive, attribute OPER_ATB Village_NotAdjacentToSelfRegion_
-    # GainTTrait): a village with no region of ours next to it gets +20% production and enemy sieges there take twice
-    # as long (user: make sure they get the bonus)
+    # Smugglers' Stakkanov (OPER_ATB): isolated villages get +20% prod and 2x siege time
     oper = fb.reg(cx.t('bool'))
     _ohas = cx.fn('ent.Object.hasAttribute')
     _oat = [a_.value for a_ in cx.code.types[_ohas.type.value].definition.args]
@@ -141,10 +161,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('Fremen'))), b=zi, offset='an_dw')
     fb.op('Mov', dst=ddw, src=_ratio(fb, b, DD_W_PRE))
     fb.label('an_dw')
-    # the ring we work on (lowest rank = villages missing + hops: see an_hok) among unowned deep deserts next to a village that no
-    # other faction's main base borders and whose missing villages are all neutral (a held one stalls the ring: it
-    # must not halve a clean one); tie: fewest villages missing; the others count x DD_FAR (one ring at a time, not
-    # two half-done). No such desert: no focus penalty (hmin 999)
+    # focus ring: lowest rank = missing + hops among unowned deep deserts with all missing villages neutral (else hmin 999)
     gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
     gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
     fb.op('Null', dst=gnull)
@@ -195,14 +212,11 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JNull', reg=b.call('ent.Zone.getVillage', hmz), offset='an_hx')
     fb.op('JNotNull', reg=b.field(hmz, 'owner'), offset='an_hw')  # another faction holds one: stalled, no focus
     fb.op('Add', dst=hmis, a=hmis, b=one_f)
-    # a missing village within DD_BASE_R of another faction's main base counts twice (the far end of the map next
-    # to its capital: progress there stalls)
+    # missing village near another faction's main base or under at-war threat counts twice
     fb.op('JNull', reg=facs0, offset='an_hx')
     fb.op('Mov', dst=hvv, src=b.cast(b.call('ent.Zone.getVillage', hmz), 'ent.Entity'))
     fb.op('JNull', reg=hvv, offset='an_hx')
-    _unreach(fb, b, cx, hvv, now, 'an_hw', 1)  # a missing village out of supply reach: this ring can't close, no focus
-    # contested: an at-war stack at (or heading to) it counts one more (Fremen's near ring stalled on Aish-Al'nit, 100
-    # from Tabr, while Smugglers' 9 armies stood 216-360 from it; vanilla wanted 12 armies there)
+    _unreach(fb, b, cx, hvv, now, 'an_hw', 1)  # out of supply reach: ring cannot close
     fb.op('Call3', dst=hthr, fun=threat, arg0=fac, arg1=hvv, arg2=local_r)
     fb.op('JSLte', a=hthr, b=zero, offset='an_hnc')
     fb.op('Add', dst=hmis, a=hmis, b=one_f)
@@ -226,10 +240,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Add', dst=hmis, a=hmis, b=one_f)
     fb.op('JAlways', offset='an_hx')
     fb.label('an_hok')
-    # rank = villages missing (one near another faction's main base or under at-war threat counts twice) + hops from
-    # our main base: overall the cheapest ring to close, the nearer one on a tie (user: Fremen worked on a ring whose
-    # far end was contested while a nearer desert was the better choice). Every desert is ranked (no order-dependent
-    # pruning by hops)
+    # rank = missing (near-base / threatened counted twice) + hops from main base; nearer on tie
     hzf = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=hzf, src=hz)
     fb.op('Add', dst=hzf, a=hzf, b=hmis)
@@ -380,25 +391,16 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     z = b.call('ent.Entity.get_zone', se)
     fb.op('JNull', reg=z, offset='an2')
     fb.op('Mov', dst=vo, src=sc)
-    # vanilla's -10 per zone from our main base counts VAN_HOPS_CAP zones at most: add back the rest, before the
-    # positivity test (a far plain village scores <= 0 in vanilla: the cap must lift exactly those). Not for a
-    # faction without Annex distance cost (Smugglers: the per-zone score is its only brake on spreading), not for
-    # getDistanceToPlayerBase's 99 (no main base)
+    # cap vanilla's -10/zone distance penalty to territory hops <= VAN_HOPS_CAP (factions with distance cost, hz2 < 99)
     fb.op('Mov', dst=hz2, src=zi)
     fb.op('JSLte', a=dcr, b=zero, offset='an_hcap')
     fb.op('Call3', dst=hz2, fun=gdb.findex.value, arg0=z, arg1=fac, arg2=gnull)
     fb.op('JSGte', a=hz2, b=b.const('i32', 99), offset='an_hcap')
-    # ... and it counts the hops from our territory, not from our main base (user: Asw-anim / Sandrekh bordered our
-    # zones, 2+ hops from Tabr, and lost to Grimpo / Alif-tar on vanilla's -10 per zone): a village bordering our land
-    # counts 1 zone like one next to the main base; at most VAN_HOPS_CAP; the rest is added back
     gtd = cx.fn('ent.Zone.getDistanceToPlayerTerritory')
     gtt = [x.value for x in cx.code.types[gtd.type.value].definition.args]
     tpf, ttr = fb.reg(gtt[1]), fb.reg(gtt[2])
     fb.op('Mov', dst=tpf, src=fac)
-    # considerAirfields is Null<Bool> (Dynamic): a raw Bool stored there was read as a pointer and threw inside the
-    # scoring trap, so every Annex score of every faction with distance costs was lost (no `acand` / `ascore` rows,
-    # Annexation ended Invalid: Fremen made no Annex for 5 min at 500 authority). Null = false: territory hops only
-    fb.op('Null', dst=ttr)
+    fb.op('Null', dst=ttr)  # considerAirfields is Null<Bool> (Dynamic): Null = false (territory hops only)
     tz = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=tz, fun=gtd.findex.value, arg0=z, arg1=tpf, arg2=ttr)
     fb.op('JSGte', a=tz, b=b.const('i32', 1), offset='an_tz1')
@@ -413,6 +415,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mul', dst=hcf, a=hcf, b=b.const('f64', 10))
     fb.op('Add', dst=sc, a=sc, b=hcf)
     fb.label('an_hcap')
+    fb.op('Mov', dst=hs, src=b.call('ent.Zone.hasSpice', z))
     fb.op('Bool', dst=is_geo, value=False)
     fb.op('JFalse', cond=geo_want, offset='an_geo_d')
     _has_fac_trait(fb, b, cx, z, fac, 'GeothermalEnergy', 'an_geo_y')
@@ -420,11 +423,14 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_geo_y')
     fb.op('Bool', dst=is_geo, value=True)
     fb.label('an_geo_d')
-    # still not positive: vanilla's (unpicked) score stands, except for a reconned GeothermalEnergy village for a
-    # fuel-unit faction or a village of an uncontested deep-desert ring in progress (aimod_ddclean): starts at
-    # ANNEX_FLOOR so ANNEX_GEOTHERMAL / ring terms lift it (2-hop Geothermal villages score +10 - 20 = -10 <= 0)
+    # still not positive: rescue GeothermalEnergy (fuel-unit facs), 2nd Spice (non-SPICE_ANY), or uncontested ring
+    flpos = _uid('flp')
     fb.op('JSGt', a=sc, b=zero, offset='an_pos')
-    fb.op('JFalse', cond=is_geo, offset='an_geo_dd')
+    fb.op('JTrue', cond=is_geo, offset=flpos)
+    fb.op('JFalse', cond=hs, offset='an_geo_dd')
+    fb.op('JTrue', cond=exempt, offset='an_geo_dd')
+    fb.op('JNotEq', a=nsp, b=b.const('i32', 1), offset='an_geo_dd')
+    fb.label(flpos)
     fb.op('Mov', dst=sc, src=_ratio(fb, b, ANNEX_FLOOR))
     fb.op('JAlways', offset='an_pos')
     fb.label('an_geo_dd')
@@ -487,17 +493,20 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JFalse', cond=is_geo, offset='an_ge_n')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_GEOTHERMAL))
     fb.label('an_ge_n')
-    # first spice village: SPICE_ANY factions lose vanilla's +100
-    # ... not on the village of the leader our plan names (level >= 1): that Annex is worth its Hegemony cut, not its spice (Fremen's
-    # Alifin / Tuo-Al'mah / Aegnih of Atreides, v0 100-120, were floored to ANNEX_FLOOR by these two subtractions while Authority sat at
-    # the 500 cap, choamcouncil 233212; the spice rule is about a village taken for its own sake)
+    # 2nd spice village (nsp == 1, non-SPICE_ANY): flat pre-cmin/c bonus (vanilla only adds +100 for Spice #1)
+    sp2a = _uid('sp2a')
+    fb.op('JFalse', cond=hs, offset=sp2a)
+    fb.op('JTrue', cond=exempt, offset=sp2a)
+    fb.op('JNotEq', a=nsp, b=b.const('i32', 1), offset=sp2a)
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_SPICE2_ADD))
+    fb.label(sp2a)
+    # first spice village: SPICE_ANY factions lose vanilla's +100 (except on a base-kill leader village: Hegemony cut)
     ldr = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ldr, value=False)
     bkl = _bk_target(fb, b, cx, fac, 'an_nld')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', se), b=bkl, offset='an_nld')
     fb.op('Bool', dst=ldr, value=True)
     fb.label('an_nld')
-    fb.op('Mov', dst=hs, src=b.call('ent.Zone.hasSpice', z))
     fb.op('JFalse', cond=hs, offset='an_nsp1')
     fb.op('JSGte', a=nsp, b=b.const('i32', 1), offset='an_nsp1')
     fb.op('JFalse', cond=exempt, offset='an_nsp1')
@@ -627,9 +636,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JNotEq', a=hz2, b=b.const('i32', 1), offset='an_cor')
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, CORRINO_ADJ_W))
     fb.label('an_cor')
-    # another faction's village within ANNEX_EBASE_R of its owner's active main base: its home under the base guns,
-    # x ANNEX_EBASE_W (user: Fremen's top Annex was Smugglers' Zayras, 110 from Tuek, picked 10+ times without the
-    # 9-12 armies the guns ask for while Had-fir, 183 out, waited; DMZ_BASE_R likewise drops the DMZ bonus there)
+    # another faction's village within ANNEX_EBASE_R of its owner's active main base: x ANNEX_EBASE_W
     eo = b.call('ent.Entity.get_owner', se)
     fb.op('JNull', reg=eo, offset='an_eb')
     fb.op('JEq', a=eo, b=fac, offset='an_eb')
@@ -646,9 +653,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', se, te), b=b.const('f64', ANNEX_EBASE_R), offset='an_ebl')
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, ANNEX_EBASE_W))
     fb.label('an_eb')
-    # Stakkanov (oper): an isolated candidate (no neighbour region ours) or one next to our main base (user: good
-    # practice anyway) + OPER_ADD; one next to an isolated village of ours (its neighbours hold no other region of
-    # ours) - OPER_LOSS: taking it ends that village's bonus. Flat, not a factor: a top special still wins (user)
+    # Stakkanov (oper): isolated or main-base-adjacent + OPER_ADD; breaking an isolated village - OPER_LOSS
     fb.op('JFalse', cond=oper, offset='an_op')
     onb = b.field(z, 'neighbors')
     fb.op('JNull', reg=onb, offset='an_op')
@@ -701,11 +706,15 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_obk')
     fb.op('Sub', dst=sc, a=sc, b=b.const('f64', OPER_LOSS))
     fb.label('an_op')
-    # opening: a spice field first
+    # spice priority (non-SPICE_ANY, post-cmin/c): #1 x ANNEX_SPICE1, #2 x ANNEX_SPICE2, #3 x ANNEX_SPICE3
     fb.op('JFalse', cond=hs, offset='an_s1')
-    fb.op('JSGte', a=nsp, b=b.const('i32', 1), offset='an_s1')
     fb.op('JTrue', cond=exempt, offset='an_s1')
-    fb.op('Mul', dst=sc, a=sc, b=b.const('f64', ANNEX_SPICE1))
+    for _sn, _sm in ((0, ANNEX_SPICE1), (1, ANNEX_SPICE2), (2, ANNEX_SPICE3)):
+        _snx = _uid('spm')
+        fb.op('JSGte' if _sn == 0 else 'JNotEq', a=nsp, b=b.const('i32', 1 if _sn == 0 else _sn), offset=_snx)
+        fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, _sm))
+        fb.op('JAlways', offset='an_s1')
+        fb.label(_snx)
     fb.label('an_s1')
     # Fremen deep desert: surround it (all neighbours with a village / main base ours -> Zone.updateOwner gives it)
     fb.op('Bool', dst=isr, value=False)
@@ -780,9 +789,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JAlways', offset='an_e')  # once per missing neighbour
     fb.label('an_ed')
     fb.op('Add', dst=miss, a=miss, b=one_f)
-    # uncontested ring (no missing village owned by another faction, near another main base or under at-war threat:
-    # chance still 1): the villages still missing divide softly, 1 + DD_MISS_K x (missing - 1) (user: Fremen expanded
-    # east past an empty deep desert whose 5-missing ring gave its villages 12-20%)
+    # uncontested ring (chance == 1): divide softly by 1 + DD_MISS_K x (missing - 1)
     ucr, ddiv = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     fb.op('Bool', dst=ucr, value=False)
     fb.op('JSLt', a=con, b=one_f, offset='an_ucn')
@@ -939,11 +946,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
         fb.op('Mov', dst=bdd, src=zero)
         fb.op('JAlways', offset='an_lone')
         fb.label('an_gl0')
-    # scout wait (user): too few choices for an early village -> no Annex yet, the ornithopters discover more.
-    # Needed candidates by structures owned (main base included): Fremen / Vernius (no spice field needed first)
-    # SCOUT_FV (1st village 2, 2nd 3, 3rd 2), others SCOUT_ANY (2nd 2, 3rd 2); taken anyway after SCOUT_WAIT s
-    # of waiting (map `ascout` faction -> since when; reset once there are enough). The director's pressed
-    # village stands. Logs `scout` (f, tgt = our best, w = s waited, n, need) once per ASCORE_T
+    # scout wait: too few early choices -> drop candidates up to SCOUT_WAIT s so ornithopters reveal more (pressed stands)
     sw = _uid('sw')
     swm = _global_map(fb, b, cx, 'ascout')
     need = fb.reg(cx.t('i32'))
@@ -996,13 +999,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label(sw + 'reset')
     b.call('haxe.ds.ObjectMap.remove', swm, fb.dyn(fac))
     fb.label(sw)
-    # lone candidate: past the opening (we own > EARLY_VILLAGES structures), vanilla's only candidate is taken only
-    # if it adds something (ring / special region / spice); else dropped: no Annex now, the armies stay free and
-    # the supply range grows (Fremen annexed Ur-Al'nun, 181 from Tabr, the sole candidate, 30 s before ring
-    # villages entered range)
+    # lone candidate: while a deep-desert ring is open past EARLY_VILLAGES, drop a plain sole candidate so supply grows
     fb.op('JNotEq', a=n, b=b.const('i32', 1), offset='an_lone')
-    # only while a deep-desert ring is open for us (the case it was made for); others take their only candidate:
-    # waiting for the range to grow never ends when only an Annex grows it (Harkonnen x6, Smugglers x5 in 9 min)
     fb.op('JSLte', a=ddw, b=zero, offset='an_lone')
     fb.op('JSGte', a=hmin, b=b.const('i32', 999), offset='an_lone')
     fb.op('JSLte', a=mn, b=b.const('i32', EARLY_VILLAGES), offset='an_lone')
@@ -1099,9 +1097,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
         fb.op('Mov', dst=bdd, src=zero)
         fb.label('an_gl1')
     fb.label('an_h3')
-    # top 3: the best is unaffordable now (vanilla reserves Authority and waits on it; our retry block then walks the
-    # list one pick at a time) and the 2nd or 3rd is affordable -> the unaffordable ones above it drop just below it
-    # (Harkonnen: Aynnah MissingResources, Gun-ur retried, then the Liberation gauge sent 9 armies across the map)
+    # top 3: when the best is unaffordable and 2nd/3rd is affordable, drop unaffordable ones just below it
     t1, t2, t3 = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
     sc1, sc2, sc3 = (fb.reg(cx.t('f64')) for _ in range(3))
     for tr in (t1, t2, t3):
@@ -1136,7 +1132,6 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('tpd')
     ctl = b.field(fac, 'aiController')
     fb.op('JNull', reg=ctl, offset='an_lgb0')
-    aff = fb.reg(cx.t('bool'))
     prio3 = fb.dyn(b.const('i32', 3))
 
     gmr = cx.fn('logic.ai.AIController.getMissingResources')
@@ -1189,7 +1184,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', aswt, fb.dyn(fac)), offset='aswt_ok')
     b.call('haxe.ds.ObjectMap.set', aswt, fb.dyn(fac), fb.dyn(now))
     fb.label('aswt_ok')
-    pick, ps_ = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
+    pick, ps_, sc2c = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pick, src=t2)
     fb.op('Mov', dst=ps_, src=sc2)
     affordable(t2, 'af2no')
@@ -1203,15 +1198,14 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mul', dst=q, a=ps_, b=_ratio(fb, b, 0.98))
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(t2), fb.dyn(q))
     fb.label('afswap')
+    _spice_holds(fb, b, cx, fac, exempt, nsp, t1, pick, cost_of, zero, sc2c, 'an_lgb0')
     swap_waits(fb, b, cx, fac, t1, pick, miss1, 'an_lgb0')  # the swap's worth test (annex/swapgate.py)
     fb.op('Mul', dst=q, a=ps_, b=_ratio(fb, b, 0.99))
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(t1), fb.dyn(q))
     _throttle(fb, b, cx, 'aswap', fac, ASCORE_T, 'an_dro')
     _log_ev(fb, b, cx, helpers, 'aswap', [('f', fb.get(fac, 'kind')), ('from', t1), ('to', pick), ('s', ps_)])
     fb.op('JAlways', offset='an_dro')
-    # nothing affordable in the top 3 for ASWAP_WAIT s: the best affordable candidate anywhere, every (unaffordable)
-    # one scored above it drops just below it (Atreides waited 28 min on Arn-lab, c 131-148, with cheaper candidates
-    # at cmin 105-123 in the list; vanilla reserves Authority for its pick and launches nothing meanwhile)
+    # nothing affordable in the top 3 for ASWAP_WAIT s: best affordable candidate anywhere, demote unaffordable above it
     fb.label('af3no')
     wv = b.call('haxe.ds.ObjectMap.get', aswt, fb.dyn(fac))
     fb.op('JNull', reg=wv, offset='an_lgb0')
@@ -1239,6 +1233,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JAlways', offset='aw4')
     fb.label('aw4d')
     fb.op('JNull', reg=pick, offset='an_lgb0')
+    _spice_holds(fb, b, cx, fac, exempt, nsp, t1, pick, cost_of, zero, sc2c, 'an_lgb0')
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('aw5')
     fb.op('JSGte', a=i, b=n, offset='aw5d')

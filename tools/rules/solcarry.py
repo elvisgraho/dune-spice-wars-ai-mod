@@ -100,12 +100,14 @@ KIT_SOL_DAYS = 10       # max days of positive Solari net to reach kit floor for
 KIT_SOL_REC_INT = 350   # Intel floor to honor MDefenseSabotage Solari reserve in sol-recruit (even in Phase 0)
 KIT_SOL_REC_CP = 0.65   # min CP utilization (cp_used / cp_cap) before sol-recruit pauses for MDefenseSabotage
 KIT_SOL_REC_BUF = 200   # headroom above kit floor (520 + 200 = 720) so one recruit does not drain below 520
+RECRUIT_ECON_CP = 32          # CP used threshold above which peacetime recruiting keeps RECRUIT_ECON_HEADROOM Solari/day
+RECRUIT_ECON_HEADROOM = 20.0  # extra Solari/day carry floor above unit_floor() when cp_used >= 32 outside siege / L2 muster+assault
 SOL_ECON_KINDS = frozenset({  # Solari-generating / multiplier buildings allowed when sol_net <= 0 under kitres/asnres
     'Main_HarvesterWorks', 'Main_ChoamBranch', 'SpiceSilos', 'InvestmentOffice',
 })
 UPKEEP_EXEMPT = frozenset({  # Solari-generating & multiplier buildings exempt from hard NaN carry vetoes
     'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks',
-    'Main_ChoamBranch', 'Main_Monument', 'SpiceSilos', 'InvestmentOffice',
+    'Main_ChoamBranch', 'Main_Monument', 'SpiceSilos',
 })
 BOTTLENECK_EXEMPT = (  # (kinds, resource index, net-prod threshold): exempt from carry NaN when stock >= BOTTLENECK_SOL
     (('FuelCellFactory', 'Main_FusionPlant'), RES_FUEL, 15),
@@ -497,6 +499,7 @@ def _sites(cx, caller, target):
 def build_sol_recruit(cx, helpers, new_ids):
     """`sol-recruit` (module doc): the compareGoals calls of checkCommandPoint (3: Solari, CommandPoint, Manpower) and
     AIUnits.buyUnit (1: CommandPoint) go through one wrapper that changes only a "CommandPoint" answer of 0 / -1 (buy) to +1."""
+    from rules.armyclaims import _bk_target
     from rules.opsbrain.asnrace import mission_present
     from rules.opsbrain.slots import _assassination
     cg = cx.fn('logic.ai.ResourceManager.compareGoals')
@@ -534,7 +537,30 @@ def build_sol_recruit(cx, helpers, new_ids):
     fb.op('JSLt', a=acnt, b=b.const('i32', ASN_MIN_ARMIES), offset='end')
     fb.label('no_asn')
     net, stock, carry = solari_carry(fb, b, cx, fac, lasting=True)   # a unit's upkeep lasts: the persistent net carries it, not a one-off stock
-    fb.op('JSLt', a=carry, b=_qty(fb, b, unit_floor()), offset='gate_hit')
+    req_carry = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=req_carry, src=_qty(fb, b, unit_floor()))
+    # Outside own_base_siege (checked above) and outside an active level-2 base-kill muster/assault
+    # (PLAN_LEVEL >= 2 with PHASE >= 1), once cp_used >= RECRUIT_ECON_CP (32), add RECRUIT_ECON_HEADROOM (20.0)
+    # Solari/day to the required carry floor so peacetime/Phase-0 armies leave +20 Sol/d for economy & CHOAM.
+    ec_cap = b.call('ent.Faction.getCachedResProd', fac, b.const('i32', CP_RES))
+    fb.op('JSLte', a=ec_cap, b=b.const('f64', 0), offset='eh_done')
+    ec_free = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES))
+    ec_used = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=ec_used, a=ec_cap, b=ec_free)
+    fb.op('JSLt', a=ec_used, b=b.const('f64', RECRUIT_ECON_CP), offset='eh_done')
+    bks.plan_level_below(fb, b, cx, fac, 2, 'eh_add')
+    eh_ld = _bk_target(fb, b, cx, fac, 'eh_add')
+    eh_be = bks.camp_base(fb, b, cx, fac, eh_ld, 'eh_add')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(eh_be, 'ent.Structure')), offset='eh_add')
+    eh_ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(eh_be))
+    fb.op('JNull', reg=eh_ph, offset='eh_add')
+    eh_pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=eh_pi, src=eh_ph)
+    fb.op('JSGte', a=eh_pi, b=b.const('i32', 1), offset='eh_done')
+    fb.label('eh_add')
+    fb.op('Add', dst=req_carry, a=req_carry, b=b.const('f64', RECRUIT_ECON_HEADROOM))
+    fb.label('eh_done')
+    fb.op('JSLt', a=carry, b=req_carry, offset='gate_hit')
     # Under a detected assassination (`!own_base_siege` checked above), if CellSearch is not yet started/held,
     # stock < CELL_SEARCH_BUF (220), sol_net > 0, reachable within CELL_SEARCH_REC_DAYS (4 days), and we already
     # have >= ASN_REC_MIN_ARMIES (3) living combat armies, briefly pause recruiting so Solari reaches 200+ and
@@ -558,7 +584,6 @@ def build_sol_recruit(cx, helpers, new_ids):
     # (Phase-1 kitwait) OR Intel >= KIT_SOL_REC_INT (350), PROVIDED we already hold a solid army
     # (`cp_used >= KIT_SOL_REC_CP * cp_cap`, 65% CP) so recruitment never drains the last 500 Solari right
     # before MDefenseSabotage can be purchased while never blocking recovery after a wipe (Match #21).
-    from rules.armyclaims import _bk_target
     krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fb.dyn(fac))
     fb.op('JNull', reg=krsv, offset='end')
     krtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_T_MAP), fb.dyn(fac))

@@ -53,6 +53,12 @@ MAINB_FUSION_BONUS = 40       # Main_FusionPlant bonus when dfuel & net FuelCell
 MAINB_FUSION_FC = 15          # net/free FuelCell below which Main_FusionPlant gets priority
 MAINB_INTEL_BONUS = 85        # Main_IntelAgency bonus when net Intel/day < MAINB_INTEL_MIN & core up / Base #2+ (0+45+85=130 > Monument 104 / RecyclingVats 119, < FusionPlant 213 / Command 236)
 MAINB_INTEL_MIN = 15          # net Intel/day below which Main_IntelAgency gets priority
+RES_SPICE = 0                 # resource sheet index of Spice (getCachedResProd -> Spice/day)
+MAINB_CHOAM_BONUS = 45        # Main_ChoamBranch bonus once >= MAINB_CHOAM_REFS Refineries or Spice prod >= MAINB_CHOAM_SPP
+MAINB_CHOAM_REFS = 2          # min owned Spice Refineries for Main_ChoamBranch bonus
+MAINB_CHOAM_SPP = 45          # min gross Spice/day for Main_ChoamBranch bonus (also covers Fremen/Vernius)
+MAINB_CMD_UPK_BONUS = 35      # Main_Command bonus once cp_used >= MAINB_CMD_CP_USED (-30% army Solari upkeep ROI)
+MAINB_CMD_CP_USED = 30        # army CP used at or above which Main_Command gets upkeep-ROI priority
 
 
 def cp_need():
@@ -168,8 +174,15 @@ def reach_days(fb, b, cx, fac, ks, dst):
         fb.label(nfp)
         fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset=done)
     thr = _cp_thr(fb, b, cx, need, need_d, fac)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)), b=thr, offset=done)
+    cp_free = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES))
+    fb.op('JSGte', a=cp_free, b=thr, offset=done + 'u')
     _days_left(fb, b, cx, dst)
+    fb.op('JAlways', offset=done)
+    fb.label(done + 'u')
+    cp_used = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=cp_used, a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', CP_RES)), b=cp_free)
+    fb.op('JSLt', a=cp_used, b=b.const('f64', MAINB_CMD_CP_USED), offset=done)
+    fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
     fb.label(done)
 
 
@@ -306,6 +319,38 @@ def _emit_intel_agency_bonus(fb, b, cx, s, ks, res):
     fb.label(done)
 
 
+def _emit_choam_branch_bonus(fb, b, cx, ks, res):
+    """Add +MAINB_CHOAM_BONUS to Main_ChoamBranch once gross Spice/day >= MAINB_CHOAM_SPP or >= MAINB_CHOAM_REFS
+    owned Spice Refineries stand (resilient to worm recall and covers Fremen/Vernius via Spice prod)."""
+    done, add_b, lp = (_uid('mcb' + c) for c in ('d', 'a', 'l'))
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_ChoamBranch'))), b=b.const('i32', 0), offset=done)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResProd', 1, b.const('i32', RES_SPICE)),
+          b=b.const('f64', MAINB_CHOAM_SPP), offset=add_b)
+    vs = b.call('ent.Faction.getVillages', 1)
+    fb.op('JNull', reg=vs, offset=done)
+    gkc = cx.fn('logic.Upgrades.getKindCount')
+    nref = fb.reg(cx.code.types[gkc.type.value].definition.args[2].value)
+    fb.op('Null', dst=nref)
+    zi, i, refs, cnt = b.const('i32', 0), fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=zi)
+    fb.op('Mov', dst=refs, src=zi)
+    vlen = b.field(vs, 'length')
+    b.loop_head(lp)
+    fb.op('JSGte', a=i, b=vlen, offset=done)
+    v = b.cast(b.call('hl.types.ArrayObj.getDyn', vs, i), 'ent.Structure')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=v, offset=lp)
+    vup = b.field(v, 'upgrades')
+    fb.op('JNull', reg=vup, offset=lp)
+    fb.op('Call3', dst=cnt, fun=gkc.findex.value, arg0=vup, arg1=fb.string('Refinery'), arg2=nref)
+    fb.op('Add', dst=refs, a=refs, b=cnt)
+    fb.op('JSGte', a=refs, b=b.const('i32', MAINB_CHOAM_REFS), offset=add_b)
+    fb.op('JAlways', offset=lp)
+    fb.label(add_b)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_CHOAM_BONUS))
+    fb.label(done)
+
+
 def build_main_rank(cx, helpers, new_ids, inner):
     """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by wonder-steer instead of `inner`
     (auth-build under it); see the module doc. NaN is kept. Fails safe: inner's score on error."""
@@ -420,10 +465,17 @@ def build_main_rank(cx, helpers, new_ids, inner):
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
     fb.label('m_lifted')
 
-    # Command Post unlock bonus when CP-capped with Solari in stock
+    # Command Post: +MAINB_CMD_UPK_BONUS once cp_used >= MAINB_CMD_CP_USED (-30% army Solari upkeep ROI),
+    # plus +MAINB_RANK unlock bonus when CP-capped with Solari in stock
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset='m_ncmd')
+    cmd_free = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES))
+    cmd_used = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=cmd_used, a=b.call('ent.Faction.getCachedResProd', 1, b.const('i32', CP_RES)), b=cmd_free)
+    fb.op('JSLt', a=cmd_used, b=b.const('f64', MAINB_CMD_CP_USED), offset='m_cmdcp')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_CMD_UPK_BONUS))
+    fb.label('m_cmdcp')
     thr_c = _cp_thr(fb, b, cx, need, need_d)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=thr_c, offset='m_ncmd')
+    fb.op('JSGte', a=cmd_free, b=thr_c, offset='m_ncmd')
     for ri_, qty_ in kinds.get('Main_Command', ()):
         if rids[ri_] == 'Solari':
             fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri_)), b=b.const('f64', qty_), offset='m_ncmd')
@@ -437,6 +489,9 @@ def build_main_rank(cx, helpers, new_ids, inner):
           b=b.const('f64', MAINB_FUSION_FC), offset='m_nfp')
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_FUSION_BONUS))
     fb.label('m_nfp')
+
+    # CHOAM Branch priority once >= 2 Spice Refineries or gross Spice/day >= MAINB_CHOAM_SPP
+    _emit_choam_branch_bonus(fb, b, cx, ks, res)
 
     # Early Intel Agency priority once core Econ + Command are up (or on Base #2+) while net Intel/day < MAINB_INTEL_MIN
     _emit_intel_agency_bonus(fb, b, cx, s, ks, res)

@@ -1,24 +1,14 @@
 """Economy buildout (`econ-score`, `bres`/`bstall`, `rdem`, `demo-gate`, `goal-smooth`).
 
-- `econ-score` (on `getBuildingStructureScore`, between wonder-steer and spice-first):
-  * `solcarry.emit_upkeep_pick`: upkeep beyond carry -> NaN (`carry`); unpriced kinds pay upkeep at Solari value.
-  * `_passive_swap` + `_passive_worth`: Crafts Workshop (+8 Heg/day) boosted & swaps lowest-worth building on full special villages.
-  * `bstall` / `full` / `req` bans: stalled pairs, full-village bans (lifted when a slot frees), and pending build requests -> NaN.
-  * `own_base_siege`: non-Military/non-Plascrete -> NaN (`defend`); `Main_Command` + `STAND_BONUS`.
-  * `FACTION_BUILD`: + `FACTION_W` where `_can_add` allows (`OppressionHeadquarter`, `Main_BlackMarketBranch`, `SpiceSilos`,
-    `InvestmentOffice`, plus Corrino/Main high-ROI wings). `NuclearSilo` -> NaN (`nuke`).
-  * `MonitoringStation`: hard-capped at `MON_CAP` per faction (`moncap`); penalized on last slot when fuel/intel needed.
-  * `fc_upkeep_kinds()` (10-FC village buildings: `MilitaryFactory`, `ExperimentalAlloyFurnace`, `ResearchStation`):
-    NaN (`fcupk`) while `dfuel` is set and free FuelCell < `FC_UPK_MIN` (15: 10 upkeep + 5 drone reserve).
-  * Value model (`value_table` / `_res_value` / `RES_VALUE`): + `ECON_K x (output x factor x value - upkeep x value)`,
-    capped resources (`RES_CAPPED`), `RES_SOFT` water floor, `water-rank` wind steering & `weakwater` filter,
-    `WaterExtractor` + `WX_BONUS`, `FuelCellFactory` + `FC_BONUS` when `dfuel` and net FuelCell < `FC_NEED`,
-    `PlascreteFactory` - `PC_EXCESS_PEN` when `pcn >= PC_NET_CAP` or `pc >= PC_STOCK_CAP`.
-- `bres` / `bstall`: wraps `checkAddUpgrade` in `BuildingManager.checkBuildings`. Tracks full-village bans (`bstc` / `FULL_BAN`)
-  and non-full stalls (`bstk` / `bstb`), excluding `WBUSY` (`ConstructionInProgress`, `UpgradeInProgress`, `SameConstructionInProgress`).
-- `rdem`, `bstart`, `bdone`, `hadd`: observer wrappers for replace demolition, build start/done, and discrete Hegemony.
-- `demo-gate` / `goal-smooth`: stabilize vanilla surplus demolition (`DEMO_HOLD`, `NO_DEMO`) and goal scoring (`GOAL_TAU`).
-Fails safe: every wrapper returns vanilla's value on error."""
+- `econ-score` (`getBuildingStructureScore`, between wonder-steer and spice-first): `solcarry.emit_upkeep_pick` (upkeep
+  beyond carry -> NaN), `_passive_swap` + `_passive_worth` (Crafts Workshop), `bstall`/`full`/`req` bans, `own_base_siege`
+  (`Main_Command` + `STAND_BONUS`), `FACTION_BUILD` (`OppressionHeadquarter`, `Main_BlackMarketBranch`, `SpiceSilos`
+  +`SILO_W` on/adjacent to owned Spice, `MaintenanceCenter` +`MAINT_W` on `>=2`-building clusters, `InvestmentOffice`
+  gated on `sol_net >= 45` & econ quirk/special, plus Corrino/Main wings), `NuclearSilo` -> NaN, `MonitoringStation` cap,
+  `fc_upkeep_kinds()` FuelCell guard, and the value model (`RES_VALUE`, `RES_CAPPED`, `RES_SOFT`, water wind rank,
+  `WX_BONUS`, `FuelCellFactory`, `DataCenter`, `PlascreteFactory` excess penalty skipped on quirk villages).
+- `bres`/`bstall`, `rdem`, `bstart`, `bdone`, `hadd`, `demo-gate`, `goal-smooth`: refusal tracking, observers, demolition
+  and goal smoothing. Fails safe: every wrapper returns vanilla's value on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.build import _nan_f, _write_names, redirect_all
@@ -39,7 +29,7 @@ GOAL_TAU = 120      # s: averaging time of the over / under-producing goal readi
 PC_BUILD = ('PlascreteFactory', 'SIHiddenPlascreteFactory')  # resource Plascrete aiRelatedBuildings
 PC_DUMP = 700       # plascrete stock: triggers bleed-dump (pcn >= 45 & soln < 40) or full-village dump (pcdump.py)
 PC_DUMP_T = 300     # ... one per this many s per faction
-PC_NET_CAP = 30     # net Plascrete/day at or above which new PlascreteFactory gets PC_EXCESS_PEN
+PC_NET_CAP = 55     # net Plascrete/day at or above which non-quirk PlascreteFactory gets PC_EXCESS_PEN
 PC_STOCK_CAP = 450  # Plascrete stock at or above which new PlascreteFactory gets PC_EXCESS_PEN
 PC_EXCESS_PEN = 60  # score penalty on excess PlascreteFactory (prevents -20 Sol/day bleed)
 MON_CAP = 3         # hard cap on MonitoringStation count per faction (prevents zero-upkeep slot spam)
@@ -54,10 +44,12 @@ DC_MIN_T = 900      # s: game time after which low-Intel DataCenter bonus activa
 DC_INTEL_MIN = 12   # net Intel/day below which DataCenter gets DC_BONUS (after DC_MIN_T & Solari >= FC_LOW_SOL)
 DC_BONUS = 35       # score bonus for DataCenter while t >= DC_MIN_T & net Intel < DC_INTEL_MIN & Solari >= FC_LOW_SOL
 FACTION_BUILD = ('Main_Bazaar', 'Main_Temple', 'Main_CouncilChamber', 'Main_InterrogationCenter',
-                 'Main_BlackMarketBranch', 'OppressionHeadquarter',
+                 'Main_BlackMarketBranch', 'OppressionHeadquarter', 'MaintenanceCenter',
                  'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks', 'Main_ChoamBranch',
                  'Main_IntelAgency', 'Main_Monument', 'InvestmentOffice', 'SpiceSilos')
-FACTION_W = 15      # + this where one can go up without a demolition
+FACTION_W, SILO_W, MAINT_W = 15, 25, 28  # boosts: generic faction, SpiceSilos (own/adj Spice), MaintenanceCenter (cluster)
+MAINT_MIN_BLD, INV_SOL_MIN = 2, 45       # MaintenanceCenter min cluster buildings; InvestmentOffice min net Solari/day
+INV_QUIRK_KINDS = ('Marketplace', 'ProcessingPlant', 'PlascreteFactory', 'ResearchHub', 'DataCenter', 'FuelCellFactory')
 BMB_HQS = 3         # Black Market Branch: from this many Underworld HQs
 NUKE = ('NuclearSilo',)  # never: NukeTargeting is aiProhibited for Economy / Military / Statecraft AIs
 # Economy value model: resource -> (base Solari worth, target net/day, target stock or 0).
@@ -71,7 +63,7 @@ WMB_MIN = 2         # minimum neighbour villages for WMB_W / weakwater bypass
 WBUSY = ('ConstructionInProgress', 'UpgradeInProgress', 'SameConstructionInProgress')  # open while busy
 WPER_VIL = 3        # open = fewer than this many per-wind water buildings there and one can go up without a demolition
 WBEST_T = 5         # s: per-faction cache of the best open wind / main-base neighbour count
-RES_VALUE = {'Solari': (1, 150, 2000), 'Plascrete': (2, 30, 500), 'Manpower': (12, 20, 300), 'Water': (4, 25, 0),
+RES_VALUE = {'Solari': (1, 150, 2000), 'Plascrete': (2, 30, 500), 'Manpower': (8, 12, 250), 'Water': (4, 25, 0),
              'Knowledge': (25, 20, 0), 'Influence': (20, 4, 50), 'Intel': (10, 14, 550), 'FuelCell': (6, 15, 0),
              'CommandPoint': (10, 4, 0)}   # Intel bank 550 keeps DataCenter positive up to MDefenseSabotage (500 Intel)
 RES_GATE = {'FuelCell': 'dfuel'}  # valued only for a faction whose doctrine style fields fuel units (rules/doctrine.py
@@ -104,24 +96,19 @@ def _is(fb, b, ks, ids, yes):
 
 
 def _can_add(fb, b, cx, up, ks, extra=()):
-    """Bool register: Upgrades.checkAddUpgrade(up, ks) is Success, MissingResources, TRANSIENT or one of `extra`
-    (no demolition)."""
+    """Bool reg: checkAddUpgrade(up, ks) is Success/MissingResources/TRANSIENT/`extra` (no demolition)."""
     ca = cx.fn('logic.Upgrades.checkAddUpgrade')
     cat = [a.value for a in cx.code.types[ca.type.value].definition.args]
     cret = cx.code.types[ca.type.value].definition.ret.value
     rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[cret].definition.constructs]
     dref = fb.reg(cat[2])
     fb.op('Ref', dst=dref, src=b.const('i32', 0))
-    cnul = []
-    for t_ in cat[3:]:
-        r_ = fb.reg(t_)
+    cnul = [fb.reg(t_) for t_ in cat[3:]]
+    for r_ in cnul:
         fb.op('Null', dst=r_)
-        cnul.append(r_)
-    rr = fb.reg(cret)
+    rr, ri, ok = fb.reg(cret), fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
     fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, ks, dref] + cnul)
-    ri = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri, value=rr)
-    ok = fb.reg(cx.t('bool'))
     u = _uid('ca')
     fb.op('Bool', dst=ok, value=True)
     for nm in ('Success', 'MissingResources') + TRANSIENT + tuple(extra):
@@ -134,31 +121,22 @@ def _can_add(fb, b, cx, up, ks, extra=()):
 def _wind(fb, b, cx, z, dst):
     """dst (f64) = zone z's windForce (z non-null)."""
     wf = b.field(z, 'windForce')
-    if fb.regs[wf] != cx.t('f64'):
-        fb.op('ToSFloat', dst=dst, src=wf)
-    else:
-        fb.op('Mov', dst=dst, src=wf)
+    fb.op('ToSFloat' if fb.regs[wf] != cx.t('f64') else 'Mov', dst=dst, src=wf)
 
 
 def _wopen(fb, b, cx, up, ks, no):
-    """Jump to `no` unless village upgrades `up` (non-null) holds < WPER_VIL of ks and ks can go up there now or
-    once paid (no demolition)."""
+    """Jump to `no` unless `up` holds < WPER_VIL of ks and ks can go up without demolition (WBUSY still open)."""
     gkc = cx.fn('logic.Upgrades.getKindCount')
-    nref = fb.reg(cx.code.types[gkc.type.value].definition.args[2].value)
+    nref, n = fb.reg(cx.code.types[gkc.type.value].definition.args[2].value), fb.reg(cx.t('i32'))
     fb.op('Null', dst=nref)
-    n = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=n, fun=gkc.findex.value, arg0=up, arg1=ks, arg2=nref)
     fb.op('JSGte', a=n, b=b.const('i32', WPER_VIL), offset=no)
-    # busy building now is still open (at any moment most villages were mid-construction, so the best open wind read
-    # 2 or none (-1) and every candidate counted as best: no wind steering at all, match 2026-10-24 22:3x)
     fb.op('JFalse', cond=_can_add(fb, b, cx, up, ks, WBUSY), offset=no)
 
 
 def _wcache(fb, b, cx, t, ks):
-    """(best, nmb) f64 registers for faction reg 1 and per-wind water building ks: the best windForce among our open
-    villages (-1: none) and how many of our villages lie next to our main base (getDistanceToPlayerBase 1). Cached
-    per faction for WBEST_T s (maps `wct` / `wcw` / `wcm`; one per-wind water kind per faction: Fremen Wind Trap,
-    the others Dew Collector)."""
+    """(best, nmb) f64 regs for faction 1 & per-wind water kind ks: best open wind (-1: none) and main-base
+    neighbor village count, cached WBEST_T s in `wct`/`wcw`/`wcm`."""
     best, nmb, w, tf = (fb.reg(cx.t('f64')) for _ in range(4))
     u = _uid('wc')
     mt, mw, mm = (_global_map(fb, b, cx, n) for n in ('wct', 'wcw', 'wcm'))
@@ -363,12 +341,9 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     fb.op('SafeCast', dst=cawf, src=caw)
     fb.op('JSLt', a=cawf, b=b.const('f64', 20), offset='cpend')
     gk = cx.fn('logic.Upgrades.getKind')
-    gkt = [a.value for a in cx.code.types[gk.type.value].definition.args]
-    gkn = []
-    for t_ in gkt[2:]:
-        r_ = fb.reg(t_)
+    gkn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gk.type.value].definition.args][2:]]
+    for r_ in gkn:
         fb.op('Null', dst=r_)
-        gkn.append(r_)
     ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
     fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, craft] + gkn)
     fb.op('JNotNull', reg=ku, offset='cpend')                          # one workshop per village
@@ -378,11 +353,9 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[cret].definition.constructs]
     dref = fb.reg(cat[2])
     fb.op('Ref', dst=dref, src=b.const('i32', 0))
-    cnul = []
-    for t_ in cat[3:]:
-        r_ = fb.reg(t_)
+    cnul = [fb.reg(t_) for t_ in cat[3:]]
+    for r_ in cnul:
         fb.op('Null', dst=r_)
-        cnul.append(r_)
     rr = fb.reg(cret)
     fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, craft, dref] + cnul)
     cri = fb.reg(cx.t('i32'))
@@ -392,11 +365,9 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     ctl = b.field(1, 'aiController')
     fb.op('JNull', reg=ctl, offset='cpend')
     gc = cx.fn('logic.Upgrades.getCost')
-    gcn = []
-    for t_ in [a.value for a in cx.code.types[gc.type.value].definition.args][2:]:
-        r_ = fb.reg(t_)
+    gcn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gc.type.value].definition.args][2:]]
+    for r_ in gcn:
         fb.op('Null', dst=r_)
-        gcn.append(r_)
     cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
     fb.op('CallN', dst=cost, fun=gc.findex.value, args=[up, craft] + gcn)
     fb.op('JNull', reg=cost, offset='cpend')
@@ -508,8 +479,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JNull', reg=up, offset='nocap')
     fbm = _sub_map(fb, b, cx, 'bstc', up)
     funtil = fb.reg(cx.t('f64'))
-    # the pair's own entry counts only while it runs: an expired one (an earlier cycle's) must not hide the village-wide
-    # ban (live 20261217-165117: 87 of 92 refusals inside a ban were kinds with such a stale entry)
+    # Pair's own entry counts only while active; expired entry must not hide the village-wide `*` ban.
     banned = b.call('haxe.ds.StringMap.get', fbm, ks)
     fb.op('JNull', reg=banned, offset='fball')
     fb.op('SafeCast', dst=funtil, src=banned)
@@ -524,10 +494,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('full'))
     fb.op('JAlways', offset='nan')
     fb.label('nocap')
-    # the slot a replace demolition freed belongs to the pick it was made for: while BuildingManager.requests holds a
-    # request for this structure (`addBuildRequest`, one per structure), any other kind there scores NaN. Otherwise
-    # checkBuildings' next pick takes the slot, the request is refused for the full village, and the same replace path
-    # demolishes a second building for a request that is never served (doAddBuilding retries it every regularUpdate)
+    # Drop other kinds on a village with a pending BuildingManager request (`req`) so the freed slot isn't stolen.
     ctl = b.field(1, 'aiController')
     fb.op('JNull', reg=ctl, offset='noreq')
     bm = b.field(ctl, 'buildingManager')
@@ -549,9 +516,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('req'))
     fb.op('JAlways', offset='nan')
     fb.label('noreq')
-    # a besieged base's Solari and Plascrete go to fighting power first (docs/AI-POLICY.md "Base siege spending"): only a Military-domain
-    # building (data: Command Post, Recruitment Office, Airfield, Missile Battery, ...) and the Plascrete factory that pays the Command Post
-    # stay in the pick; every other pair scores NaN (why `defend`) until the siege is over
+    # Besieged main base: only Military / Plascrete / Authority stay in pick; Main_Command gets STAND_BONUS.
     bks.own_base_siege(fb, b, cx, 1, 'sgy')
     fb.op('JAlways', offset='sgn')
     fb.label('sgy')
@@ -611,9 +576,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('moncap'))
     fb.op('JAlways', offset='log')
     fb.label('nmon')
-    # passive Hegemony: + `_passive_worth` for every faction (killplan 5df3d8a7: Atreides unlocked the workshop d41, scored
-    # it vanilla -2 and first picked it d106; the game ends at 30k Hegemony whatever a faction's route, so the passive
-    # 8 / day is worth building for all). `_passive_swap` (top of this function) frees the slot of a full village
+    # Passive Hegemony: +`_passive_worth` for every faction (`_passive_swap` above frees full special villages).
     from rules.research import PASSIVE_BUILDING   # local: research imports the build rules
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(PASSIVE_BUILDING))), b=b.const('i32', 0),
           offset='ncraft')
@@ -628,8 +591,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('ncraft')
     vt = value_table()
     vids = sorted(vt)
-    # the village's zone before the jump table (fetched after it, it was never set: per-wind output counted wind 1
-    # and weakwater never fired, matches up to 2026-10-24)
+    # Zone fetched before jump table so per-wind output & weakwater always see it.
     wz = b.call('ent.Entity.get_zone', se)
     for n_, bid in enumerate(vids):
         fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(bid))), b=b.const('i32', 0), offset=f'vb{n_}')
@@ -663,10 +625,8 @@ def build_econ_score(cx, helpers, new_ids, inner):
                 fb.label(wk)
             fb.op('Mul', dst=amt, a=amt, b=fct)
             if game_rows('resource', False)[ri]['id'] in RES_CAPPED:
-                # a stock that cannot grow past its cap stores only what fits (user rule: the Recruitment Office's +3 Manpower a day
-                # at the 300 cap is lost): the day's output counts up to the room left
-                cu = _uid('cp')
-                croom = fb.reg(cx.t('f64'))
+                # Capped resource stock: day's output counts only up to remaining headroom below max stock.
+                cu, croom = _uid('cp'), fb.reg(cx.t('f64'))
                 cxm = b.call('ent.Faction.getMaxResStock', 1, fb.string(game_rows('resource', False)[ri]['id']))
                 fb.op('JNull', reg=cxm, offset=cu)
                 fb.op('SafeCast', dst=croom, src=cxm)
@@ -698,9 +658,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
             best, nmb = _wcache(fb, b, cx, t, ks)
             wmb, wopen = _wvillage(fb, b, cx, s, wz, ks, nmb)
             if sol > 0:
-                # weak water (user: Atreides built water on a 2-wind village): output / Solari upkeep < WATER_EFF
-                # while net water >= RES_SOFT's floor -> dropped; below the floor any water is welcome; a village next
-                # to our main base (wmb) is kept while net water < WATER_NEED (user: build there anyway)
+                # Weak water: output/Solari < WATER_EFF above soft floor -> dropped (kept near main base while < WATER_NEED).
                 ww = fb.reg(cx.t('f64'))
                 fb.op('JSLt', a=wn, b=b.const('f64', RES_SOFT['Water'][0]), offset=u + 'ok')
                 fb.op('Mul', dst=ww, a=wfr, b=b.const('f64', int(wa)) if wa == int(wa) else _ratio(fb, b, wa))
@@ -712,9 +670,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
                 fb.op('Mov', dst=why, src=fb.string('weakwater'))
                 fb.op('JAlways', offset='nan')
                 fb.label(u + 'ok')
-            # wind rank (user: water in the best-wind villages first): while net water < WATER_NEED, + WFIRST_W x q at
-            # an open village with the best wind among our open ones, else + WMB_W x q next to our main base;
-            # q = 1 below RES_SOFT's floor, fading to 0 at WATER_NEED
+            # Wind rank: while net water < WATER_NEED, +WFIRST_W*q at best open wind, else +WMB_W*q next to main base.
             fb.op('Mov', dst=wb, src=b.const('f64', 0))
             fb.op('JFalse', cond=wopen, offset=u + 'rd')
             fb.op('JSGte', a=wn, b=b.const('f64', WATER_NEED), offset=u + 'rd')
@@ -757,8 +713,9 @@ def build_econ_score(cx, helpers, new_ids, inner):
                   b=b.const('f64', FC_LOW_SOL), offset=du_)
             fb.op('Add', dst=res, a=res, b=b.const('f64', DC_BONUS))
             fb.label(du_)
-        if bid == 'PlascreteFactory':  # penalize new -20 Sol/day factories once Plascrete net >= 30 or stock >= 450
+        if bid == 'PlascreteFactory':  # penalize excess non-quirk factories once net >= PC_NET_CAP or stock >= PC_STOCK_CAP
             pu_ = _uid('pcx')
+            fb.op('JSGt', a=fct, b=b.const('f64', 1), offset=pu_ + 'x')
             fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_PLASCRETE)),
                   b=b.const('f64', PC_NET_CAP), offset=pu_ + 'p')
             fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_PLASCRETE)),
@@ -785,8 +742,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('fac')
     fb.op('JNull', reg=up, offset='end')
     fb.op('JFalse', cond=_can_add(fb, b, cx, up, ks), offset='end')  # full (a demolition) or not possible: vanilla's
-    # Office of Order (user: Harkonnen's economy core, it oppresses its village for free: +100% production): a spice
-    # or special village + 2 x FACTION_W; elsewhere + FACTION_W while our net Solari rate is positive (high upkeep)
+    # Office of Order: +2*FACTION_W on Spice/special villages; +FACTION_W elsewhere when net Solari > 0.
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('OppressionHeadquarter'))), b=b.const('i32', 0),
           offset='fbmb')
     oz = b.call('ent.Entity.get_zone', se)
@@ -827,18 +783,72 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('hqd')
     fb.op('JSLt', a=hn, b=b.const('i32', BMB_HQS), offset='end')
     fb.op('JAlways', offset='fadd')
-    # SpiceSilos: boost on Spice villages; InvestmentOffice: boost when net Solari > 0
+    # SpiceSilos (+SILO_W on/adjacent to owned Spice), MaintenanceCenter (+MAINT_W on >=2-bld cluster), InvestmentOffice (sol>=45 & quirk/special)
     fb.label('fsp')
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpiceSilos'))), b=b.const('i32', 0), offset='finv')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpiceSilos'))), b=b.const('i32', 0), offset='fmnt')
     sz = b.call('ent.Entity.get_zone', se)
     fb.op('JNull', reg=sz, offset='end')
-    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', sz), offset='end')
-    fb.op('JAlways', offset='fadd')
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', sz), offset='fsadd')
+    snb = b.field(sz, 'neighbors')
+    fb.op('JNull', reg=snb, offset='end')
+    sni = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=sni, src=b.const('i32', 0))
+    b.loop_head('spl')
+    fb.op('JSGte', a=sni, b=b.field(snb, 'length'), offset='end')
+    snz = b.cast(b.call('hl.types.ArrayObj.getDyn', snb, sni), 'ent.Zone')
+    fb.op('Incr', dst=sni)
+    fb.op('JNull', reg=snz, offset='spl')
+    fb.op('JNotEq', a=b.field(snz, 'owner'), b=1, offset='spl')
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', snz), offset='fsadd')
+    fb.op('JAlways', offset='spl')
+    fb.label('fsadd')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', SILO_W))
+    fb.op('JAlways', offset='flog')
+    # MaintenanceCenter & SpiceSilos & InvestmentOffice: compact cluster/adj/quirk checks
+    fb.label('fmnt')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('MaintenanceCenter'))), b=b.const('i32', 0), offset='finv')
+    mz = b.call('ent.Entity.get_zone', se)
+    fb.op('JNull', reg=mz, offset='end')
+    gos = cx.fn('ent.Structure.getOccupiedOutpostSlots')
+    gnul = fb.reg(cx.code.types[gos.type.value].definition.args[1].value)
+    fb.op('Null', dst=gnul)
+    mtot, mnc, mni = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Call2', dst=mtot, fun=gos.findex.value, arg0=s, arg1=gnul)
+    fb.op('JSGte', a=mtot, b=b.const('i32', MAINT_MIN_BLD), offset='fmadd')
+    mnb = b.field(mz, 'neighbors')
+    fb.op('JNull', reg=mnb, offset='end')
+    fb.op('Mov', dst=mni, src=b.const('i32', 0))
+    b.loop_head('mntl')
+    fb.op('JSGte', a=mni, b=b.field(mnb, 'length'), offset='end')
+    mnz = b.cast(b.call('hl.types.ArrayObj.getDyn', mnb, mni), 'ent.Zone')
+    fb.op('Incr', dst=mni)
+    fb.op('JNull', reg=mnz, offset='mntl')
+    fb.op('JNotEq', a=b.field(mnz, 'owner'), b=1, offset='mntl')
+    mnv = b.call('ent.Zone.getVillage', mnz)
+    fb.op('JNull', reg=mnv, offset='mntl')
+    fb.op('Call2', dst=mnc, fun=gos.findex.value, arg0=mnv, arg1=gnul)
+    fb.op('Add', dst=mtot, a=mtot, b=mnc)
+    fb.op('JSGte', a=mtot, b=b.const('i32', MAINT_MIN_BLD), offset='fmadd')
+    fb.op('JAlways', offset='mntl')
+    fb.label('fmadd')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINT_W))
+    fb.op('JAlways', offset='flog')
     fb.label('finv')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('InvestmentOffice'))), b=b.const('i32', 0), offset='fadd')
-    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)), b=b.const('f64', 0), offset='end')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)), b=b.const('f64', INV_SOL_MIN), offset='end')
+    for qk in INV_QUIRK_KINDS:
+        fb.op('JSGt', a=b.call('logic.Upgrades.getUpgradeFactor', up, fb.string(qk)), b=b.const('f64', 1), offset='fadd')
+    iz = b.call('ent.Entity.get_zone', se)
+    fb.op('JNull', reg=iz, offset='end')
+    iaw = fb.get(iz, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=iaw, offset='end')
+    iawf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=iawf, src=iaw)
+    fb.op('JSGte', a=iawf, b=b.const('f64', 20), offset='fadd')
+    fb.op('JAlways', offset='end')
     fb.label('fadd')
     fb.op('Add', dst=res, a=res, b=b.const('f64', FACTION_W))
+    fb.label('flog')
     fb.op('Mov', dst=why, src=fb.string('faction'))
     fb.op('JAlways', offset='log')
     fb.label('nan')
@@ -921,8 +931,7 @@ def build_bres(cx, helpers, new_ids):
     b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, 'bstk', 0), 1)
     fb.op('JAlways', offset='end')
     fb.label('nobusy')
-    # any other refusal: this kind's own streak (per village and kind: picks that alternate between two kinds must
-    # each keep their history, one record per village was reset by every switch and never reached the limit)
+    # Non-full refusal: per-village/kind streak so alternating picks keep separate histories.
     rm, lm = (_sub_map(fb, b, cx, n_, 0) for n_ in ('bstk', 'bstl'))
     sv = b.call('haxe.ds.StringMap.get', rm, 1)
     fb.op('JNull', reg=sv, offset='new')

@@ -316,9 +316,8 @@ WONDER_ADD = 10     # ... score = vanilla + this x m (additive: vanilla wonder s
 WONDER_MIN_M = 0.75  # ... m below this (far from our base and towards the middle): not there (veto `far`)
 TURRET_BASE_GATE = 1  # ... also a village bordering our main base's zone with this many zones of any other faction
                       # next to it (at war or not: treaties end): the way into our base (user)
-TURRET_DEMOLISH = ('Marketplace', 'MaintenanceCenter', 'ResearchHub')  # ... a full front village frees a slot
-                    # for it by demolishing the first of these present (Wholesale Market first), only when the battery
-                    # is affordable now; none present: it stays as it is
+TURRET_DEMOLISH = ('Marketplace', 'ResearchHub')  # ... a full front village frees a slot (keep MaintenanceCenter:
+                    # -20% building upkeep at 0 upkeep); only when the battery is affordable now; none present: stays as is
 TRES_T = 300        # s: after such a demolition, other buildings on that village are dropped from the scoring
                     # until its battery stands (vanilla would refill the slot and the next scoring demolish again)
 ATTR_PEACE_FORCE = 30  # attribute row Allow_PeaceForce (Atreides): may impose ImproveRelations for Influence
@@ -763,7 +762,12 @@ ANNEX_SPECIAL = 30  # Annex score + this for a village in a special region (regi
 ANNEX_SIETCH = 10  # Annex score + this for a village whose zone has a sietch (Zone.getSietch), before the cost ratio
 ANNEX_SPICE1 = 4    # Annex score x this for a spice village while we own none (vanilla +100 too), after the cost
                     # ratio and every other term (x2 could lose to a +50 special x centre x compactness): the first capture is a spice field
-                    # ratio: the opening takes a spice field first. Not for SPICE_ANY factions (harvest anywhere)
+                    # Not for SPICE_ANY factions (harvest anywhere)
+ANNEX_SPICE2 = 3.0  # ... 2nd spice village multiplier (nsp == 1), post-cmin/c (beats Corrino 1-hop + CORRINO_ADJ_W=1.35)
+ANNEX_SPICE2_ADD = 30  # ... flat pre-cmin/c bonus for 2nd spice village (nsp == 1; vanilla only adds +100 for Spice #1,
+                       # leaving 2-hop Corrino spice fields at v0=10-30 under 3x distance penalty; also rescues sc <= 0)
+ANNEX_SPICE3 = 1.7  # ... 3rd spice village multiplier (nsp == 2), post-cmin/c (beats 2-hop generic villages)
+ANNEX_SPICE_WAIT_K = 2.5  # afswap / ASWAP_WAIT hold: wait for a Spice #1/#2 best (nsp < 2) over a non-spice pick while c1 <= this x c2
 AF_NONE = no_building_factions('Airfield')  # never get one (vanilla: Fremen, worm rides instead; modded factions by data)
 SPICE_ANY = ('Fremen', 'Vernius')  # their first-spice bonus (vanilla +100) is removed
 ANNEX_SPICE_VAN = 40  # ... and vanilla's SpiceArea field value (+40) is removed for them too (they don't need spice fields)

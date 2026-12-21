@@ -51,7 +51,7 @@ from rules.solcarry import KIT_SOL_MAP, KIT_SOL_PAD, KIT_SOL_T_MAP, KIT_SOL_TTL,
 from rules.vgate import vanilla_gate
 from rules.chstake import (
     CH_COOLDOWN_D, LINE_1_FRAC, WIN_FRAC,
-    bonus_line_index, bonus_shortfall, bonus_shortfall_for,
+    bonus_line_index, bonus_shortfall, bonus_shortfall_for, corrino_stake_exempt,
     hoard_target, null_arg as _null_arg, path_check, plan_stamp, run_cost,
 )
 
@@ -59,6 +59,7 @@ CH_BASE_SAVE_T = 2700  # s (Day 90): pause voluntary `stake` buying while countA
 CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
 CH_STAKE_FLOOR = 1000  # min (sol - sres - lot_cost) kept after voluntary `stake` buy (prevents draining into solgate)
 CH_BLOCK_D = 55.0      # days: max chfin of a CHOAM-route target to enter incremental `block` mode
+CH_BLOCK_FEAS = 0.35   # min fraction of full CH_BLOCK_COST (`chblc`) that free + max(0, net) * dl must fund to enter `block`
 CH_BLOCK_WAR_BP = 2000  # basis points (20%): own CHOAM share below which level-2 base-kill skips `block` when cash is tight
 CH_BLOCK_WAR_SOL = 1600  # Solari: min cash for incremental `block` during level-2 base-kill when own share < CH_BLOCK_WAR_BP
 CH_GROW_BP = 2500      # basis points (25%): share threshold above which money-limited dm accounts for Solari economy growth
@@ -200,6 +201,21 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_D), offset=nbk)
     _map_val(fb, b, cx, _global_map(fb, b, cx, CH_BLOCK), ldr, nbk, dst=bkn)
     fb.op('JSLte', a=bkn, b=zero, offset=nbk)
+    # Feasibility gate: skip `block` mode unless free cash + positive net income over `dl` days can fund at least
+    # CH_BLOCK_FEAS (35%) of CH_BLOCK_COST (`chblc`), eliminating futile `block budget` spam and 5-share drips.
+    blc, bcap, binc = (fb.reg(f64) for _ in range(3))
+    bf_ok, bf_nn = _uid('chbf'), _uid('chbn')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, CH_BLOCK_COST), ldr, bf_ok, dst=blc)
+    fb.op('JSLte', a=blc, b=zero, offset=bf_ok)
+    fb.op('Mov', dst=bcap, src=free)
+    fb.op('JSLte', a=net, b=zero, offset=bf_nn)
+    fb.op('JSLte', a=dl, b=zero, offset=bf_nn)
+    fb.op('Mul', dst=binc, a=net, b=dl)
+    fb.op('Add', dst=bcap, a=bcap, b=binc)
+    fb.label(bf_nn)
+    fb.op('Mul', dst=blc, a=blc, b=_ratio(fb, b, CH_BLOCK_FEAS))
+    fb.op('JSLt', a=bcap, b=blc, offset=nbk)
+    fb.label(bf_ok)
     # Active level-2 base-kill (`PLAN_LEVEL >= 2`) against the CHOAM leader while far behind in shares (`bp < CH_BLOCK_WAR_BP`)
     # and below `CH_BLOCK_WAR_SOL`: skip futile incremental `block` buys so Solari funds `MDefenseSabotage` and army rebuilds.
     bkw_ok = _uid('chbkw')
@@ -315,7 +331,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('Mov', dst=bline, src=zi)
     nln, hold = _uid('chnln'), _uid('chhold')
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nln)
-    fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Corrino'))), b=zi, offset=nln)
+    corrino_stake_exempt(fb, b, cx, x, kind, net, nln)
     fb.op('JSLte', a=tgt, b=zero, offset=nln)  # no stake in CH_STAKE (Atreides, Fremen, ...): no line to hold (govopen 073058: `chbuy m stake` tgt 10)
     c_l1 = _ratio(fb, b, CH_LINE_1)
     kb1 = bonus_shortfall(fb, b, cx, s, tot, *LINE_1_FRAC)
@@ -451,7 +467,7 @@ def _stake_buy(fb, b, cx, helpers, market, x, t, s, bp, tot, qb, sol, sres, net,
     fb.op('Mov', dst=why, src=fb.string('army'))
     fb.op('JAlways', offset=note)
     fb.label(cp_ok)
-    path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note)
+    path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note, sol_net=net)
     plan_stamp(fb, b, cx, x, t)   # the path is paid (or a route / bid / block): a funded stake plan
     pool_ok, px_ok, stk_ok = _uid('chpo'), _uid('chpx'), _uid('chst')
     fb.op('JSGte', a=lv, b=one, offset=pool_ok)  # an empty pool: nothing to buy, nothing called
