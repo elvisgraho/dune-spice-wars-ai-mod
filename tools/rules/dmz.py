@@ -33,6 +33,9 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target
 from rules.pairs import _pair_map, propose, PK_DMZ, PK_GUARD, ST_PARTNER  # noqa: F401  (strat reads _pair_map from here)
 
+DMZ_OBS_FRESH = DMZ_T * 6  # s (30s): DMZ observation freshness window shared with peace.py
+DMZ_VIABLE_N = 2           # healthy combat armies within FRONT_R of target village for a viable border action
+
 
 def _borders(fb, b, cx, z, fac, yes):
     """Jump to `yes` when a neighbour region of zone z is owned by fac; fall through otherwise."""
@@ -243,8 +246,9 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('Mov', dst=t, src=b.field(state, 'time'))
     _tick(fb, b, cx, t, DMZ_T, 'end')
     cache = _pair_map(fb, b, cx, 'dmz', fac)
-    obs_n, obs_c, obs_e, obs_t = (_pair_map(fb, b, cx, nm, fac) for nm in ('dmzn', 'dmzc', 'dmze', 'dmzo'))
+    obs_n, obs_c, obs_e, obs_t, obs_v = (_pair_map(fb, b, cx, nm, fac) for nm in ('dmzn', 'dmzc', 'dmze', 'dmzo', 'dmzvia'))
     logm = _pair_map(fb, b, cx, 'dmzl', fac)
+    spost = _global_map(fb, b, cx, 'spost')
     facs = b.cast(fb.get(state, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=facs, offset='end')
     villages = b.field(state, 'villages')
@@ -257,9 +261,11 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string('Fremen'))), b=b.const('i32', 0), offset='nfr')
     fb.op('Bool', dst=fremen, value=True)
     fb.label('nfr')
-    k, i, n, cap, nz, zi_, enc = (fb.reg(cx.t('i32')) for _ in range(7))
+    k, i, n, cap, nz, zi_, enc, j, vcnt, via = (fb.reg(cx.t('i32')) for _ in range(10))
     mp, ep, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    dv = fb.reg(cx.t('ent.Structure'))  # the last village counted for E: the one the war would act on (pdec's `afford` gate)
+    dv = fb.reg(cx.t('ent.Structure'))   # target border/capture village (pdec's `afford` gate)
+    dve = fb.reg(cx.t('ent.Structure'))  # enclave village (preferred over non-enclave border villages when enc > 0)
+    dve_e, ae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     fb.op('Call2', dst=mp, fun=fpow, arg0=fac, arg1=fac)
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     b.loop_head('f')
@@ -273,6 +279,7 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('Mov', dst=cap, src=b.const('i32', 0))
     fb.op('Mov', dst=enc, src=b.const('i32', 0))
     fb.op('Null', dst=dv)
+    fb.op('Null', dst=dve)
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('v')
     fb.op('JSGte', a=i, b=vn, offset='vdone')
@@ -306,9 +313,13 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JAlways', offset='v')
     fb.label('ency')
     fb.op('Mov', dst=dv, src=v)
+    fb.op('Mov', dst=dve, src=v)
     fb.op('Incr', dst=enc)
     fb.op('JAlways', offset='v')
     fb.label('vdone')
+    fb.op('JNull', reg=dve, offset='nodve')
+    fb.op('Mov', dst=dv, src=dve)
+    fb.label('nodve')
     # E's regions next to ours (territory: village-less regions too); the cache holds this count
     fb.op('Mov', dst=nz, src=b.const('i32', 0))
     ezs = b.cast(fb.get(e, 'zones', 'array'), 'hl.types.ArrayObj')
@@ -332,15 +343,39 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     b.call('haxe.ds.ObjectMap.set', obs_c, fb.dyn(e), fb.dyn(cap))
     b.call('haxe.ds.ObjectMap.set', obs_e, fb.dyn(e), fb.dyn(enc))
     b.call('haxe.ds.ObjectMap.set', obs_t, fb.dyn(e), fb.dyn(t))
+    # Shared border-action viability (PLAN-CONSISTENCY §1D): fresh target village, not in RECOVER posture,
+    # living power >= RALLY_MIN_H, and >= DMZ_VIABLE_N healthy combat armies within FRONT_R of `dv`.
+    # Published for both war and peace pairs so peace.py and dmz.py judge feasibility on the same facts.
+    fb.op('Mov', dst=via, src=b.const('i32', 0))
+    fb.op('JSGte', a=n, b=b.const('i32', DMZ_PEACE), offset='vchk')
+    fb.op('JSGt', a=enc, b=b.const('i32', 0), offset='vchk')
+    fb.op('JSLt', a=n, b=b.const('i32', DMZ_PEACE - 1), offset='vset')
+    fb.op('JSLte', a=cap, b=b.const('i32', 0), offset='vset')
+    fb.label('vchk')
+    fb.op('JNull', reg=dv, offset='vset')
+    fb.op('JSLt', a=mp, b=b.const('f64', RALLY_MIN_H), offset='vset')
+    spv = b.call('haxe.ds.ObjectMap.get', spost, fb.dyn(fac))
+    fb.op('JNull', reg=spv, offset='vnrec')
+    spi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=spi, src=spv)
+    fb.op('JEq', a=spi, b=b.const('i32', RECOVER_POST), offset='vset')
+    fb.label('vnrec')
+    fb.op('Mov', dst=dve_e, src=dv)
+    fb.op('Mov', dst=vcnt, src=b.const('i32', 0))
+    marr, malen = _my_armies(fb, b, fac, 'vset')
+    ma = _army_loop(fb, b, marr, malen, j, 'dva', 'vset')
+    fb.op('JNotNull', reg=b.field(ma, 'harvestComponent'), offset='dva')
+    fb.op('Mov', dst=ae, src=ma)
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ae), b=_ratio(fb, b, RAID_LIFE), offset='dva')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, dve_e), b=b.const('f64', FRONT_R), offset='dva')
+    fb.op('Incr', dst=vcnt)
+    fb.op('JSLt', a=vcnt, b=b.const('i32', DMZ_VIABLE_N), offset='dva')
+    fb.op('Mov', dst=via, src=b.const('i32', 1))
+    fb.label('vset')
+    b.call('haxe.ds.ObjectMap.set', obs_v, fb.dyn(e), fb.dyn(via))
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', state, fac, e), offset='war')
-    # peace / truce: two border villages are tolerable; a third (held or being captured) breaks it. Only a PROPOSAL
-    # (rules/pairs.py PK_DMZ): the pair decision checks the engine's legality, the wake records and every other
-    # proposal for the pair, and declares (an ally: declareWar refuses with IsAlly, which it then waits out)
-    fb.op('JSGte', a=n, b=b.const('i32', DMZ_PEACE), offset='trig')
-    fb.op('JSGt', a=enc, b=b.const('i32', 0), offset='trig')  # an enclave of E between our regions (user)
-    fb.op('JSLt', a=n, b=b.const('i32', DMZ_PEACE - 1), offset='f')
-    fb.op('JSLte', a=cap, b=b.const('i32', 0), offset='f')
-    fb.label('trig')
+    # peace / truce: require fresh DMZ evidence AND a viable border action (`via == 1`) before proposing PK_DMZ
+    fb.op('JSLte', a=via, b=b.const('i32', 0), offset='f')
     # never against a base-kill partner (the plan's truce outranks the border rule: Smugglers declared war on
     # Harkonnen over 2 border villages mid-campaign, match 2026-10-24 16:05); the pair stance reads the partner from
     # public war status only (it also holds a pact we offered)
@@ -368,7 +403,7 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.label('lg')
     b.call('haxe.ds.ObjectMap.set', logm, fb.dyn(e), fb.dyn(t))
     _log_ev(fb, b, cx, helpers, 'dmz', [('f', fb.get(fac, 'kind')), ('act', 'on'), ('vs', fb.get(e, 'kind')),
-                                        ('n', nz), ('nv', n), ('cap', cap)])
+                                        ('n', nz), ('nv', n), ('cap', cap), ('enc', enc)])
     fb.op('JAlways', offset='f')
     fb.label('end')
     fb.end_try(guard)

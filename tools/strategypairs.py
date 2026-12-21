@@ -36,13 +36,15 @@ from collections import Counter, defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import matchoutcome  # noqa: E402
 
-VERSION = 2
+VERSION = 3
 TOL = 0.01                    # game seconds: rows of one tick carry the same g (ticks are >= 0.04 s apart)
 GRACE_DAYS = 10.0             # Diplomacy_DiplomaticStatusChange_GracePeriod_Days
 DAY_S = 30.0                  # game seconds per game day (tools/rules/bkstate.py DAY)
 R_SUCCESS, R_PEACE_GRACE, R_WAR_GRACE = 1, 28, 29
+PROPOSAL_BITS = ((1, 'dmz'), (2, 'pguard'), (4, 'bk'), (8, 'coalition'), (16, 'force'))
+ACTIVE_PLANS = ('intervene', 'disrupt')
 DIPLO_KINDS = ('dsend', 'dans', 'dstat', 'dtrt', 'dtend', 'dbrk', 'dwar', 'peace', 'pdec', 'fpeace', 'dlead', 'cnr', 'cnv',
-               'cnf', 'stop', 'vheg', 'bthreat', 'rpblk', 'win')
+               'cnf', 'stop', 'vheg', 'bthreat', 'rpblk', 'vdec', 'vplan', 'win')
 FACTIONS = ('Atreides', 'Harkonnen', 'Fremen', 'Smugglers', 'Corrino')
 
 
@@ -72,6 +74,17 @@ def _num(v):
 
 def _name(v):
     return v if isinstance(v, str) and v else None
+
+
+def _did(v):
+    iv = _int(v)
+    return iv if iv is not None and iv > 0 else None
+
+
+def _proposal_kinds(mask):
+    """Decode pdec `live` / `lost` bitmask (LOG-CONTRACT.md: 1 dmz, 2 pguard, 4 bk, 8 coalition, 16 force)."""
+    m = _int(mask)
+    return [name for bit, name in PROPOSAL_BITS if m & bit] if m and m > 0 else []
 
 
 def _treaties(v):
@@ -305,7 +318,8 @@ def _classify(ix, c, offers_by_pair, grace_s, last_g):
                 rec['ambiguity'].append('several dwar rows at this tick')
             pd = [r for r in ix.near('pdec', g) if r.get('f') == d['f'] and r.get('to') == d['to'] and r.get('act') == 'war']
             if pd:
-                rec['detail']['decision'] = {'why': pd[0].get('why'), 'stance': pd[0].get('st'), 'line': pd[0].get('_line')}
+                rec['detail']['decision'] = {'why': pd[0].get('why'), 'stance': pd[0].get('st'),
+                                             'did': _did(pd[0].get('vd')), 'line': pd[0].get('_line')}
                 ev.append(_ev(pd[0]))
             if tend:
                 rec['detail']['broke_truce_age_s'] = (_num(tend[0].get('age')) or 0) / 100.0
@@ -345,11 +359,12 @@ def _classify(ix, c, offers_by_pair, grace_s, last_g):
                 cost = (offer or {}).get('cost')
                 rec['paid'] = {sender: cost if cost else [{'res': 'Influence', 'qty': None, 'note': 'send row missing: forceCost 100 by data'}]}
                 rec['detail'].update(age_s=(_num(r.get('age')) or 0) / 100.0, offer_send_row=bool(offer and offer.get('sent')),
-                                     send_logged_after_confirm=bool(offer and offer.get('confirmed_before_send')))
+                                     send_logged_after_confirm=bool(offer and offer.get('confirmed_before_send')),
+                                     truce_kind='forced_peace')
                 for p in ix.near('pdec', g):
                     if p.get('f') == sender and p.get('to') == recip and p.get('act') == 'force':
                         rec['detail']['decision'] = {'why': p.get('why'), 'r': _int(p.get('r')), 'structure': p.get('s'),
-                                                     'line': p.get('_line')}
+                                                     'did': _did(p.get('vd')), 'line': p.get('_line')}
                         ev.append(_ev(p))
                 for p in ix.near('fpeace', g):
                     if p.get('f') == sender and p.get('to') == recip:
@@ -362,15 +377,35 @@ def _classify(ix, c, offers_by_pair, grace_s, last_g):
                 gate = [p for p in ix.near('peace', g) if p.get('f') == recip and p.get('from') == sender]
                 rec['detail']['receiver_gate'] = ([dict(_ev(p), act=p.get('act'), why=p.get('why')) for p in gate] if gate else
                                                   'no peace-gate row: vanilla value judgement accepted')
-                for p in ix.near('pdec', g):
-                    if p.get('f') == sender and p.get('to') == recip and p.get('act') == 'truce':
-                        rec['detail']['decision'] = {'why': p.get('why'), 'stance': p.get('st'), 'line': p.get('_line')}
+                send_g = offer['sent']['g'] if offer and offer.get('sent') else _num(r.get('ot'))
+                pdec_hits = []
+                for tg in (g, send_g):
+                    if tg is None:
+                        continue
+                    for p in ix.near('pdec', tg):
+                        if p.get('f') == sender and p.get('to') == recip and p.get('act') == 'truce':
+                            pdec_hits.append(p)
+                if pdec_hits:
+                    p = pdec_hits[0]
+                    rec['detail']['decision'] = {'why': p.get('why'), 'stance': p.get('st'),
+                                                 'did': _did(p.get('vd')), 'g': p['g'], 'line': p.get('_line')}
+                    ev.append(_ev(p))
+                dwhy = (rec['detail'].get('decision') or {}).get('why')
+                if dwhy == 'break':
+                    rec['detail']['truce_kind'] = 'emergency_break'
+                elif dwhy == 'coalition' or any(p.get('why') == 'coalition' for p in gate):
+                    rec['detail']['truce_kind'] = 'coalition'
+                elif not gate and not dwhy:
+                    rec['detail']['truce_kind'] = 'vanilla_or_mixed'
+                else:
+                    rec['detail']['truce_kind'] = dwhy or 'other'
         elif cong:
             w = cong[0]
             win = w.get('wk') if w.get('wk') in (a, b) else None
             rec.update(category='council_effect', actor=win, target=(b if win == a else a) if win else None)
             ev.append(_ev(w))
-            rec['detail'].update(resolution='DiplomaticCongresses', winner=w.get('wk'), votes=[w.get('v0'), w.get('v1')], council=w.get('n'))
+            rec['detail'].update(resolution='DiplomaticCongresses', winner=w.get('wk'), votes=[w.get('v0'), w.get('v1')],
+                                 council=w.get('n'), truce_kind='council')
             rec['voluntary'] = {x: (None if win is None else x == win) for x in (a, b)}
             if win is None:
                 rec['ambiguity'].append('the winner is not a party of the pair (the truce is with every faction the winner is at war with)')
@@ -394,10 +429,73 @@ def _classify(ix, c, offers_by_pair, grace_s, last_g):
     return rec
 
 
-def _followups(ix, rec, last_g):
-    """For each barred side: the first later attempt of the barred action, and whether the grace explains a refusal."""
+def _plan_rows_for(ix, faction):
+    """vdec rows for faction when present, else vplan heartbeats, each normalized to (g, line, plan, target, did)."""
+    vdecs = [r for r in ix.by.get('vdec', ()) if r.get('f') == faction]
+    if vdecs:
+        return [(r['g'], r.get('_line'), r.get('why'), r.get('tgt'), _did(r.get('did'))) for r in vdecs]
+    vplans = [r for r in ix.by.get('vplan', ()) if r.get('f') == faction]
+    return [(r['g'], r.get('_line'), r.get('plan'), r.get('lead'), _did(r.get('did'))) for r in vplans]
+
+
+def _interval_end(ix, rec, changes, last_g):
+    """End of the diplomatic interval starting at `rec`: next opposite status change (dwar/dstat), treaty expiry, or match_end."""
+    want_dir = 'war' if rec['direction'] == 'peace' else 'peace'
+    next_c = next((ch for ch in changes if ch['id'] > rec['id'] and ch['pair'] == rec['pair'] and ch['direction'] == want_dir), None)
+    if next_c is not None:
+        reason = ('dwar' if next_c['category'] == 'explicit_declaration' else 'dstat') if want_dir == 'war' else next_c['category']
+        dec = next_c['detail'].get('decision') or {}
+        return {'end_g': next_c['g'], 'end_line': next_c['line'], 'end_reason': reason, 'end_change_id': next_c['id'],
+                'end_actor': next_c['actor'], 'end_why': dec.get('why'), 'end_did': dec.get('did')}
+    if rec['direction'] == 'peace':
+        a, b = rec['pair'].split('|')
+        for r in ix.after('dtend', rec['g'] + TOL):
+            if r.get('k') == 'ImproveRelations' and _is_pair(r, 'f', 'to', a, b):
+                return {'end_g': r['g'], 'end_line': r.get('_line'), 'end_reason': 'expiry', 'end_change_id': None,
+                        'end_actor': None, 'end_why': None, 'end_did': None}
+    return {'end_g': last_g, 'end_line': ix.cut['line'] if ix.cut else None, 'end_reason': 'match_end',
+            'end_change_id': None, 'end_actor': None, 'end_why': None, 'end_did': None}
+
+
+def _coalesce_blockers(events):
+    """Coalesce consecutive identical blocker states while keeping every transition, proposal/live set, did, and grace boundary distinct."""
+    out = []
+    for ev in events:
+        if ev['kind'] in ('campaign_start', 'retarget', 'dwar'):
+            out.append(dict(ev, first_g=ev['g'], last_g=ev['g'], first_line=ev['line'], last_line=ev['line'], count=1))
+            continue
+        sig = (ev['kind'], ev.get('act'), ev.get('proposal_kind'), tuple(ev.get('live_proposals') or ()),
+               ev.get('blocker'), ev.get('did'), ev.get('inside_grace'))
+        if out and out[-1].get('_sig') == sig:
+            cur = out[-1]
+            cur['last_g'] = ev['g']
+            cur['last_line'] = ev['line']
+            cur['count'] += 1
+            if ev.get('inf') is not None:
+                cur['inf_last'] = ev['inf']
+            if ev.get('res') is not None:
+                cur['res_last'] = ev['res']
+            if ev.get('quote') not in (None, 'unknown'):
+                cur['quote'] = ev['quote']
+        else:
+            out.append({'_sig': sig, 'kind': ev['kind'], 'act': ev.get('act'), 'proposal_kind': ev.get('proposal_kind'),
+                        'live_proposals': list(ev.get('live_proposals') or ()), 'blocker': ev.get('blocker'),
+                        'reason': ev.get('reason'), 'did': ev.get('did'), 'inside_grace': ev.get('inside_grace'),
+                        'first_g': ev['g'], 'last_g': ev['g'], 'first_line': ev['line'], 'last_line': ev['line'],
+                        'count': 1, 'inf_first': ev.get('inf'), 'inf_last': ev.get('inf'),
+                        'res_last': ev.get('res'), 'quote': ev.get('quote', 'unknown')})
+    for item in out:
+        item.pop('_sig', None)
+    return out
+
+
+def _followups(ix, rec, changes, last_g):
+    """For each barred side: the first later attempt (preserved) AND the full interval timeline through blocker changes
+    to actual dwar/dstat, retarget, expiry, or match end."""
+    end_info = _interval_end(ix, rec, changes, last_g)
+    end_g = end_info['end_g']
     for c in rec['constrained']:
-        x, y, g0 = c['faction'], c['against'], rec['g']
+        x, y, g0, until_g = c['faction'], c['against'], rec['g'], c['until_g']
         war_side = c['barred'] == 'declare_war'
         first = None
         for kind in ('pdec', 'dwar'):
@@ -416,7 +514,138 @@ def _followups(ix, rec, last_g):
                     first = r
                 break
         c['first_attempt_after'] = (dict(_ev(first), kind=first['e'], r=_int(first.get('r')), reason=reason_name(first.get('r')),
-                                         inside_window=first['g'] < c['until_g']) if first else None)
+                                         why=first.get('why'), did=_did(first.get('vd')),
+                                         inside_window=first['g'] < until_g) if first else None)
+        hi = (end_g + TOL) if end_g is not None else float('inf')
+        events = []
+        want_acts = ('blocked', 'wait', 'war') if war_side else ('blocked', 'wait', 'force')
+        for r in ix.after('pdec', g0):
+            if r['g'] > hi:
+                break
+            if r.get('f') != x or r.get('to') != y or r.get('act') not in want_acts:
+                continue
+            if r['g'] < g0 + TOL and r.get('act') == 'force' and not war_side:
+                continue
+            act = r.get('act')
+            live = _proposal_kinds(r.get('live'))
+            lost = _proposal_kinds(r.get('lost'))
+            code = _int(r.get('r'))
+            rname = reason_name(code) if code is not None and code >= 0 else None
+            # Never collapse a multi-proposal wait to the highest-priority live bit
+            if act == 'wait':
+                pkind = live[0] if len(live) == 1 else ('multiple' if len(live) > 1 else None)
+                blocker = 'wait:' + str(r.get('why') or 'none')
+            else:
+                pkind = r.get('why')
+                blocker = rname if act == 'blocked' else None
+            events.append({'kind': 'pdec', 'g': r['g'], 'line': r.get('_line'), '_ord': r['_ord'], 'act': act,
+                           'why': r.get('why'), 'proposal_kind': pkind, 'live_proposals': live, 'lost_proposals': lost,
+                           'did': _did(r.get('vd')), 'stance': _int(r.get('st')), 'r': code, 'reason': rname,
+                           'blocker': blocker, 'inf': _num(r.get('inf')), 'res': _num(r.get('res')),
+                           'quote': r.get('quote') if r.get('quote') is not None else 'unknown',
+                           'inside_grace': r['g'] < until_g})
+        if war_side:
+            for r in ix.after('dwar', g0):
+                if r['g'] > hi:
+                    break
+                if r.get('f') != x or r.get('to') != y:
+                    continue
+                code = _int(r.get('r'))
+                pd = [p for p in ix.near('pdec', r['g']) if p.get('f') == x and p.get('to') == y and p.get('act') in ('war', 'blocked')]
+                events.append({'kind': 'dwar', 'g': r['g'], 'line': r.get('_line'), '_ord': r['_ord'],
+                               'act': 'war' if code == R_SUCCESS else 'blocked',
+                               'proposal_kind': pd[0].get('why') if pd else None,
+                               'did': _did(pd[0].get('vd')) if pd else None,
+                               'r': code, 'reason': reason_name(code),
+                               'blocker': None if code == R_SUCCESS else reason_name(code),
+                               'quote': 'unknown', 'inside_grace': r['g'] < until_g})
+            for r in ix.after('rpblk', g0):
+                if r['g'] > hi:
+                    break
+                if r.get('f') != x or r.get('to') != y:
+                    continue
+                events.append({'kind': 'rpblk', 'g': r['g'], 'line': r.get('_line'), '_ord': r['_ord'],
+                               'act': 'blocked', 'proposal_kind': r.get('src'), 'live_proposals': _proposal_kinds(r.get('live')),
+                               'did': None, 'r': None, 'reason': None,
+                               'blocker': 'rpblk:' + str(r.get('by') or 'unknown'), 'rule': r.get('rule'),
+                               'until': _num(r.get('until')), 'inf': _num(r.get('inf')), 'quote': 'unknown',
+                               'inside_grace': r['g'] < until_g})
+        # Campaign plan starts and retargets for x targeting y during this peace interval
+        camp_active_at_start, camp_start_ev, retarget_ev = False, None, None
+        if war_side:
+            prows = _plan_rows_for(ix, x)
+            before = [p for p in prows if p[0] <= g0 + TOL]
+            active = bool(before and before[-1][2] in ACTIVE_PLANS and before[-1][3] == y)
+            camp_active_at_start = active
+            for pg, pline, pplan, ptgt, pdid in prows:
+                if pg <= g0 + TOL or pg > hi:
+                    continue
+                now_active = pplan in ACTIVE_PLANS and ptgt == y
+                if not active and now_active:
+                    ev = {'kind': 'campaign_start', 'g': pg, 'line': pline, '_ord': 0, 'act': 'campaign',
+                          'proposal_kind': 'bk', 'did': pdid, 'plan': pplan, 'target': y,
+                          'blocker': None, 'inside_grace': pg < until_g}
+                    events.append(ev)
+                    if camp_start_ev is None:
+                        camp_start_ev = ev
+                elif active and not now_active:
+                    ev = {'kind': 'retarget', 'g': pg, 'line': pline, '_ord': 0, 'act': 'retarget',
+                          'proposal_kind': 'bk', 'did': pdid, 'from_target': y, 'to_target': ptgt,
+                          'to_plan': pplan, 'blocker': None, 'inside_grace': pg < until_g}
+                    events.append(ev)
+                    retarget_ev = ev
+                active = now_active
+        events.sort(key=lambda e: (e['g'], e.get('line') or 0, e.get('_ord') or 0))
+        for e in events:
+            e.pop('_ord', None)
+        # Fallback campaign start detection if no vdec/vplan existed in the log
+        if war_side and not camp_active_at_start and camp_start_ev is None:
+            bk_ev = next((e for e in events if e['kind'] == 'pdec' and (e.get('proposal_kind') == 'bk'
+                          or 'bk' in (e.get('live_proposals') or ()) or e.get('stance') == 1)), None)
+            if bk_ev:
+                camp_start_ev = {'g': bk_ev['g'], 'line': bk_ev['line'], 'did': bk_ev.get('did'), 'source': 'pdec_fallback'}
+        handoff = None
+        if war_side and camp_start_ev is not None:
+            prior_non_bk = [e for e in events if e['g'] < camp_start_ev['g'] - TOL and e['kind'] in ('pdec', 'rpblk')
+                            and e.get('proposal_kind') in ('dmz', 'pguard')]
+            if prior_non_bk:
+                cg = camp_start_ev['g']
+                cwait = round(end_g - cg, 2) if end_g is not None else None
+                coverlap = round(max(0.0, min(until_g, end_g) - cg), 2) if end_g is not None else 0.0
+                handoff = {'from_kind': prior_non_bk[0]['proposal_kind'], 'to_kind': 'bk',
+                           'from_first_g': prior_non_bk[0]['g'], 'from_first_line': prior_non_bk[0]['line'],
+                           'g': cg, 'line': camp_start_ev['line'], 'did': camp_start_ev.get('did'),
+                           'grace_until_g': until_g, 'grace_ended_before_handoff': until_g <= cg,
+                           'grace_gap_s': round(cg - until_g, 2), 'campaign_wait_s': cwait,
+                           'campaign_grace_overlap_s': coverlap}
+        wait_outcome = end_info['end_reason']
+        if retarget_ev is not None and (end_info['end_reason'] == 'match_end' or end_info['end_actor'] != x):
+            wait_outcome = 'retarget'
+        dec = rec['detail'].get('decision') or {}
+        c['interval'] = {
+            'key': '%s->%s@%d' % (x, y, rec['id']),
+            'pair': rec['pair'], 'directed_pair': '%s->%s' % (x, y),
+            'actor': x, 'target': y, 'change_id': rec['id'], 'direction': rec['direction'],
+            'category': rec['category'], 'truce_kind': rec['detail'].get('truce_kind'),
+            'truce_why': dec.get('why'), 'truce_decision_line': dec.get('line'),
+            'initiated_by_actor': rec['actor'] == x,
+            'start_g': g0, 'start_line': rec['line'],
+            'grace_until_g': until_g, 'grace_open_at_cutoff': c['open_at_cutoff'],
+            'end_g': end_g, 'end_line': end_info['end_line'], 'end_reason': end_info['end_reason'],
+            'wait_outcome': wait_outcome, 'end_change_id': end_info['end_change_id'],
+            'end_actor': end_info['end_actor'], 'end_why': end_info['end_why'], 'end_did': end_info['end_did'],
+            'duration_s': round(end_g - g0, 2) if end_g is not None else None,
+            'campaign_active_at_start': camp_active_at_start,
+            'campaign_start': ({'g': camp_start_ev['g'], 'line': camp_start_ev['line'],
+                                'did': camp_start_ev.get('did')} if camp_start_ev else None),
+            'handoff': handoff,
+            'retarget': ({'g': retarget_ev['g'], 'line': retarget_ev['line'], 'did': retarget_ev.get('did'),
+                          'to_target': retarget_ev.get('to_target'), 'to_plan': retarget_ev.get('to_plan')}
+                         if retarget_ev else None),
+            'first_attempt_after': c['first_attempt_after'],
+            'blocker_transitions': _coalesce_blockers(events),
+            'events': events,
+        }
 
 
 def _grace_check(ix, changes, grace_s):
@@ -540,7 +769,13 @@ def pair_histories(rows, day_s=DAY_S, grace_days=GRACE_DAYS, trade_days=None, re
             o = by_key.get((c['offer'][0], c['offer'][1], round(c['offer'][2] or 0, 4)))
             if o:
                 o['change'] = i
-        _followups(ix, c, ix.last_g)
+    peace_intervals = []
+    for c in changes:
+        _followups(ix, c, changes, ix.last_g)
+        if c['direction'] == 'peace':
+            for k in c['constrained']:
+                if k.get('interval'):
+                    peace_intervals.append(k['interval'])
     facs = sorted({x for r in ix.by.get('dstat', []) + ix.by.get('dsend', []) + ix.by.get('dans', []) + ix.by.get('pdec', [])
                    for x in (r.get('f'), r.get('to'), r.get('from')) if x in FACTIONS})
     pairs = {_pair(a, b): {'a': a, 'b': b, 'offers': [], 'draft_refusals': [], 'changes': [], 'attempts': [], 'waits': 0,
@@ -610,7 +845,7 @@ def pair_histories(rows, day_s=DAY_S, grace_days=GRACE_DAYS, trade_days=None, re
                          'missing_kinds': [k for k in ('dsend', 'dans', 'dstat', 'pdec') if not kinds.get(k)],
                          'changes_derived_without_dstat': sum(1 for c in changes if c['derived_from_dtrt_dwar'])},
             'params': {'day_s': day_s, 'grace_days': grace_days, 'grace_s': grace_s, 'trade_days': trade_days, 'response_s': window},
-            'pairs': pairs, 'changes': changes, 'grace_check': grace, 'noise': dict(noise)}
+            'pairs': pairs, 'changes': changes, 'peace_intervals': peace_intervals, 'grace_check': grace, 'noise': dict(noise)}
 
 
 def offer_records(rows, trade_days=None, day_s=DAY_S, extra=()):

@@ -30,7 +30,8 @@ siege on it, another faction is still publicly at war with it and its real finis
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import vanilla_gate
 from rules.bkstate import REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, PHASE, V_TGT, camp_base, plan_level_below, plan_voluntary
-from rules.pairs import _pair_map, _reasons, invalid_reason, propose, _pact_quote, ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE
+from rules.pairs import _pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote, ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE
+from rules.dmz import DMZ_OBS_FRESH
 from rules.peacepledge import emit_peace_preapproved
 
 
@@ -265,7 +266,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     # sender is in Engage or Action and none of our structures is besieged (peace may save it, policy §3b: accept when
     # losing). Vanilla's fight retreat cancels a siege that is losing, so an order still there is one we hold.
     hv = b.cast(b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), 'ent.Structure')
-    fb.op('JNull', reg=hv, offset='end')
+    fb.op('JNull', reg=hv, offset='dmz_chk')
     # the held order (row fields sa / ph): the Military order on hv in Engage / Action that aimod_pstance found (a
     # structure may carry several; the first one). Its own trap: a failed read leaves them null / -1, never the refusal.
     sa, ph = fb.reg(cx.t('dyn')), fb.reg(cx.t('i32'))
@@ -306,6 +307,83 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm, sender))
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
                                           ('tgt', hv), ('sa', sa), ('ph', ph), ('nt', nm)])
+    fb.op('JAlways', offset='end')
+    # DMZ border-conflict guard (PLAN-CONSISTENCY §1D): before delegating an ordinary voluntary incoming
+    # ImproveRelations offer (pure or mixed bundle) to vanilla, refuse when fresh DMZ observations show an active
+    # border trigger with viable force and no emergency need for peace (prevents accepting peace then slamming into
+    # PeaceGracePeriod 1-3 s later). Preserves pledges, coalition partners, emergency peace, forced styles & human control.
+    fb.label('dmz_chk')
+    fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset='end')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender)), offset='end')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, BREAK_RESERVE), fb.dyn(fac)), offset='end')
+    dstl = fb.get(trade, 'style')
+    fb.op('JNull', reg=dstl, offset='dmz_st_ok')
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('Normal'), fb.dyn(b.call('$Std.string', dstl))),
+          b=b.const('i32', 0), offset='end')
+    fb.label('dmz_st_ok')
+    dage = fb.reg(cx.t('f64'))
+    _age(fb, b, cx, _pair_map(fb, b, cx, 'dmzo', fac), sender, b.field(state, 'time'), 'end', dst=dage)
+    fb.op('JSLt', a=dage, b=b.const('f64', 0), offset='end')
+    fb.op('JSGt', a=dage, b=b.const('f64', DMZ_OBS_FRESH), offset='end')
+    has_ir = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=has_ir, value=False)
+    nd_ir = fb.reg(cx.code.types[cx.fn('String.indexOf').type.value].definition.args[2].value)
+    fb.op('Null', dst=nd_ir)
+    for side in ('sendRes', 'receiveRes'):
+        ixs = _uid('dir')
+        itx = b.call('$Std.string', fb.get(trade, side, 'treaties'))
+        fb.op('JNull', reg=itx, offset=ixs)
+        fb.op('JSLt', a=b.call('String.indexOf', itx, fb.string('ImproveRelations'), nd_ir),
+              b=b.const('i32', 0), offset=ixs)
+        fb.op('Bool', dst=has_ir, value=True)
+        fb.label(ixs)
+    fb.op('JFalse', cond=has_ir, offset='end')
+    dn, dc, de = (fb.reg(cx.t('i32')) for _ in range(3))
+    for mname, dst_r in (('dmzn', dn), ('dmzc', dc), ('dmze', de)):
+        ms = _uid('dms')
+        fb.op('Mov', dst=dst_r, src=b.const('i32', 0))
+        mv = b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, mname, fac), fb.dyn(sender))
+        fb.op('JNull', reg=mv, offset=ms)
+        fb.op('SafeCast', dst=dst_r, src=mv)
+        fb.label(ms)
+    fb.op('JSGte', a=dn, b=b.const('i32', DMZ_PEACE), offset='dmz_trig')
+    fb.op('JSGt', a=de, b=b.const('i32', 0), offset='dmz_trig')
+    fb.op('JSLt', a=dn, b=b.const('i32', DMZ_PEACE - 1), offset='end')
+    fb.op('JSLte', a=dc, b=b.const('i32', 0), offset='end')
+    fb.label('dmz_trig')
+    dvv = b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'dmzvia', fac), fb.dyn(sender))
+    fb.op('JNull', reg=dvv, offset='dmz_vok')
+    dvi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=dvi, src=dvv)
+    fb.op('JSLte', a=dvi, b=b.const('i32', 0), offset='end')
+    fb.label('dmz_vok')
+    _plan_hold(fb, b, cx, fac, sender, 'end')
+    spv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spost'), fb.dyn(fac))
+    fb.op('JNull', reg=spv, offset='dmz_nrec')
+    spi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=spi, src=spv)
+    fb.op('JEq', a=spi, b=b.const('i32', RECOVER_POST), offset='end')
+    fb.label('dmz_nrec')
+    if 'fpow' in helpers:
+        dmp, dep, dbq = (fb.reg(cx.t('f64')) for _ in range(3))
+        fb.op('Call2', dst=dmp, fun=helpers['fpow'], arg0=fac, arg1=fac)
+        fb.op('JSLt', a=dmp, b=b.const('f64', RALLY_MIN_H), offset='end')
+        fb.op('Call2', dst=dep, fun=helpers['fpow'], arg0=sender, arg1=fac)
+        fb.op('Mov', dst=dbq, src=_ratio(fb, b, DMZ_B))
+        dfk = b.field(fac, 'kind')
+        fb.op('JNull', reg=dfk, offset='dmz_bq')
+        fb.op('JNotEq', a=b.call('String.__compare', dfk, fb.dyn(fb.string('Fremen'))),
+              b=b.const('i32', 0), offset='dmz_bq')
+        fb.op('Mov', dst=dbq, src=_ratio(fb, b, DMZ_B_FREMEN))
+        fb.label('dmz_bq')
+        fb.op('Mul', dst=dbq, a=dbq, b=dep)
+        fb.op('JSLt', a=dmp, b=dbq, offset='end')
+    tm3 = b.field(fac, 'tradeManager')
+    fb.op('JNull', reg=tm3, offset='end')
+    fb.op('Bool', dst=done, value=True)
+    fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm3, sender))
+    _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
+                                          ('why', 'dmz'), ('nt', nm)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('JTrue', cond=done, offset='ret')

@@ -43,8 +43,11 @@ Wake conditions instead of retries (`aimod_pwake`, per pair and action class WAR
 time and `pf<c>` Influence needed): a refusal is recorded with its EReason and the pair waits for what the reason
 needs: PeaceGracePeriod / WarGracePeriod the remaining legal window (`HDiplomacy.getRemaining*GracePeriod`, days,
 read rounded down: the wait is the read plus one day from 2 days up, plus a tenth below, so it never ends early),
-MissingResources Influence grown by PD_FUNDS (a fallback only: a pact / ForcePeace offer is never sent below the engine's
-whole price, `_pact_quote`: treaty cost + the force cost, read afresh each pass, `pdec` act wait why `quote`), UnitsInEnemyTerritory (war only) no time
+MissingResources: for WAR, the pair's live `_war_quote` against current Influence (waking as soon as payable, even on
+a truce-count price drop or < PD_FUNDS stock gain; unreadable quote or refusal despite apparent funds uses a bounded
+`PD_WAR_RETRY` retry); for TRUCE / FORCE, Influence grown by PD_FUNDS (a fallback only: a pact / ForcePeace offer is
+never sent below the engine's whole price, `_pact_quote`: treaty cost + the force cost, read afresh each pass, `pdec`
+act wait why `quote`), UnitsInEnemyTerritory (war only) no time
 but the engine's own test, read each pass (map `pa0`, `_armies_hold`: any army of ours in a zone the victim owns; `pdec`
 act wait why `armies`, PD_LOG throttle), IsAlly / tribute PD_STATUS s, any other PD_OTHER s. A sent offer waits PD_HOLD s for its answer (a refusal or expiry both end by then). A success clears the
 records. Rows: the executed action keeps its producer's old row (`dmz` / `pguard` / `bkill` act war, `bkill` act truce,
@@ -66,32 +69,96 @@ PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coaliti
            PK_STAND: 'stand', PK_PLEDGE: 'pledge'}
 SP_FLOOR = 'spfl'  # faction -> the Influence its Standing pact proposal keeps (rules/standpact.py writes it, the dispatcher reads it)
 PD_EVICT_T = 20    # s: evict a blocking army from a peace partner's zone at most this often per army
+PD_WAR_RETRY = PD_OTHER  # s: bounded retry for a WAR MissingResources refusal with an unreadable quote or apparent funds
 WAR, TRUCE, FORCE = 0, 1, 2      # action classes: one wake record per pair and class
 ST_NONE, ST_LEADER, ST_PARTNER = 0, 1, 2
 ENGAGE = REGROUP + 1  # AIOrder.phase Engage; Action = ACTION
 
 
-def _war_cost(fb, b, cx, fac, victim):
-    """f64 register: the Influence `HDiplomacy.getWarDeclaringCosts(fac, victim)` quotes for a war declaration (the
-    engine's own price: base x (1 + attributes) x the truces we hold; empty = free, e.g. a tribute subject), the sum of
-    the quote's `qty` entries (REVERSING Diplomacy)."""
+def _war_quote(fb, b, cx, fac, victim):
+    """(cost: f64, valid: bool) registers for `HDiplomacy.getWarDeclaringCosts(fac, victim)` (base x (1 + attributes) x
+    truces held; empty array = free declaration, e.g. tribute subject or attr 1176). Carries validity separately:
+    `valid` is True with `cost >= 0` for a readable array (including empty -> 0.0), and False with `cost = -1.0` when
+    the array is null, an entry is null or missing `qty`, or any `qty` is negative."""
     dst, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    done, head = _uid('wcd'), _uid('wcl')
-    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    valid = fb.reg(cx.t('bool'))
+    bad, done, head = _uid('wcb'), _uid('wcd'), _uid('wcl')
+    fb.op('Mov', dst=dst, src=b.const('f64', -1))
+    fb.op('Bool', dst=valid, value=False)
+    fb.op('JNull', reg=fac, offset=done)
+    fb.op('JNull', reg=victim, offset=done)
     arr = b.call('$HDiplomacy.getWarDeclaringCosts', fac, victim)
     fb.op('JNull', reg=arr, offset=done)
+    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    fb.op('Bool', dst=valid, value=True)
     k = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     b.loop_head(head)
     fb.op('JSGte', a=k, b=b.field(arr, 'length'), offset=done)
-    qd = fb.get(b.call('hl.types.ArrayObj.getDyn', arr, k), 'qty')
+    el = b.call('hl.types.ArrayObj.getDyn', arr, k)
     fb.op('Incr', dst=k)
-    fb.op('JNull', reg=qd, offset=head)
+    fb.op('JNull', reg=el, offset=bad)
+    qd = fb.get(el, 'qty')
+    fb.op('JNull', reg=qd, offset=bad)
     fb.op('SafeCast', dst=q, src=qd)
+    fb.op('JSLt', a=q, b=b.const('f64', 0), offset=bad)
     fb.op('Add', dst=dst, a=dst, b=q)
     fb.op('JAlways', offset=head)
+    fb.label(bad)
+    fb.op('Mov', dst=dst, src=b.const('f64', -1))
+    fb.op('Bool', dst=valid, value=False)
     fb.label(done)
-    return dst
+    return dst, valid
+
+
+def _war_cost(fb, b, cx, fac, victim, valid=None):
+    """f64 register: the Influence `HDiplomacy.getWarDeclaringCosts(fac, victim)` quotes for a war declaration
+    (0.0 for a valid empty/free quote, -1.0 when unreadable/null). Writes `valid` (bool register) when given."""
+    cost, ok = _war_quote(fb, b, cx, fac, victim)
+    if valid is not None:
+        fb.op('Mov', dst=valid, src=ok)
+    return cost
+
+
+def _war_funds_payable(fb, b, cx, fac, victim, inf, unpayable, invalid, rsv=None):
+    """Shared WAR-only funds predicate: evaluates live `_war_quote(fac, victim)` against Influence `inf` (plus positive
+    `rsv` when given). Jumps to `invalid` on an unreadable quote, `unpayable` when `inf < required`, and falls through
+    when payable (including a valid free quote). Returns the `cost` f64 register (valid on fallthrough / `unpayable`)."""
+    cost, valid = _war_quote(fb, b, cx, fac, victim)
+    fb.op('JFalse', cond=valid, offset=invalid)
+    if rsv is None:
+        fb.op('JSLt', a=inf, b=cost, offset=unpayable)
+    else:
+        req = fb.reg(cx.t('f64'))
+        nr = _uid('wfn')
+        fb.op('Mov', dst=req, src=cost)
+        fb.op('JSLte', a=rsv, b=b.const('f64', 0), offset=nr)
+        fb.op('Add', dst=req, a=req, b=rsv)
+        fb.label(nr)
+        fb.op('JSLt', a=inf, b=req, offset=unpayable)
+    return cost
+
+
+def _war_wake_ok(fb, b, cx, fac, victim, t, inf, pw0, pf0, skip, q=None):
+    """Shared WAR wake check (used by `wake_ok` and `_war_ask`): honours `pw0` (grace / status / bounded retry), and on
+    a known funds refusal (`pf0` present) requotes `_war_funds_payable` live so a price drop or < PD_FUNDS gain wakes
+    immediately, with a bounded `PD_WAR_RETRY` retry if the live quote becomes unreadable."""
+    if q is None:
+        q = fb.reg(cx.t('f64'))
+    wt = fb.reg(cx.t('f64'))
+    no_wt, no_fn, bad_q = _uid('wwn'), _uid('wwf'), _uid('wwb')
+    fb.op('Mov', dst=wt, src=b.const('f64', -1))
+    _map_val(fb, b, cx, pw0, victim, no_wt, dst=wt)
+    fb.op('JSLt', a=t, b=wt, offset=skip)
+    fb.label(no_wt)
+    _map_val(fb, b, cx, pf0, victim, no_fn, dst=q)
+    _war_funds_payable(fb, b, cx, fac, victim, inf, unpayable=skip, invalid=bad_q)
+    fb.op('JAlways', offset=no_fn)
+    fb.label(bad_q)
+    fb.op('JSLt', a=wt, b=b.const('f64', 0), offset=no_fn)
+    fb.op('Add', dst=q, a=wt, b=b.const('f64', PD_WAR_RETRY))
+    fb.op('JSLt', a=t, b=q, offset=skip)
+    fb.label(no_fn)
 
 
 def _add_qty(fb, b, cx, dst, arr):
@@ -409,10 +476,21 @@ def build_pair_wake(cx):
     fb.op('Add', dst=wt, a=t, b=b.const('f64', PD_OTHER))
     fb.op('Bool', dst=ua, value=False)
     fb.op('JAlways', offset='save')
-    fb.label('funds')  # no time wait: Influence must have grown by PD_FUNDS since the refusal
+    fb.label('funds')  # WAR: live `_war_funds_payable` (bounded retry on unreadable quote / apparent funds); TRUCE/FORCE: +PD_FUNDS
+    inf = b.call('ent.Faction.getResource', 0, b.const('i32', RES_INFLUENCE))
+    fb.op('JEq', a=2, b=b.const('i32', WAR), offset='wfunds')
     fb.op('Mov', dst=wt, src=t)
-    fb.op('Add', dst=need, a=b.call('ent.Faction.getResource', 0, b.const('i32', RES_INFLUENCE)),
-          b=b.const('f64', PD_FUNDS))
+    fb.op('Add', dst=need, a=inf, b=b.const('f64', PD_FUNDS))
+    fb.op('JAlways', offset='save')
+    fb.label('wfunds')
+    wq = _war_funds_payable(fb, b, cx, 0, 1, inf, unpayable='wshort', invalid='wretry')
+    fb.label('wretry')  # unreadable quote, or engine refused MissingResources despite apparent funds -> bounded retry
+    fb.op('Add', dst=wt, a=t, b=b.const('f64', PD_WAR_RETRY))
+    fb.op('Mov', dst=need, src=b.const('f64', -1))
+    fb.op('JAlways', offset='save')
+    fb.label('wshort')  # genuine shortfall against current quote: wake as soon as payable (requoted live)
+    fb.op('Mov', dst=wt, src=t)
+    fb.op('Mov', dst=need, src=wq)
     fb.label('save')
     for c in (WAR, TRUCE, FORCE):
         nx = _uid('pwc')
@@ -575,6 +653,9 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
 
     def wake_ok(cls, skip):
         """Fall through when the pair's wake record of class cls says the action may be tried again."""
+        if cls == WAR:
+            _war_wake_ok(fb, b, cx, fac, x, t, inf, pwk[WAR], pfn[WAR], skip, q=q)
+            return
         a, c_ = _uid('wa'), _uid('wf')
         _map_val(fb, b, cx, pwk[cls], x, a, dst=q)
         fb.op('JSLt', a=t, b=q, offset=skip)
@@ -631,11 +712,11 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         (docs/AI-POLICY.md council): below reserve + the engine's quote for this war the war waits. The wake condition is the owner's live
         reserve, re-read every pass (a stale record would outlive the reserve): no engine call, one `pdec` act wait why
         `reserve` per PD_LOG s and pair. Not for the base-kill war: that war is the objective itself."""
-        ok, go = _uid('wrk'), _uid('wrg')
-        need = fb.reg(cx.t('f64'))
+        ok, wait_r, go = _uid('wrk'), _uid('wrw'), _uid('wrg')
         fb.op('JSLte', a=rsv, b=b.const('f64', 0), offset=ok)
-        fb.op('Add', dst=need, a=rsv, b=_war_cost(fb, b, cx, fac, x))
-        fb.op('JSGte', a=inf, b=need, offset=ok)
+        _war_funds_payable(fb, b, cx, fac, x, inf, unpayable=wait_r, invalid=wait_r, rsv=rsv)
+        fb.op('JAlways', offset=ok)
+        fb.label(wait_r)
         _age(fb, b, cx, lgm, x, t, go, dst=q)
         fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
         fb.label(go)
@@ -937,17 +1018,9 @@ def _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf
     fb.label(off)
     rok = _uid('orv')  # the council reserve (read above) is Influence this war must not spend
     fb.op('JSLte', a=rsv, b=b.const('f64', 0), offset=rok)
-    need = fb.reg(cx.t('f64'))
-    fb.op('Add', dst=need, a=rsv, b=_war_cost(fb, b, cx, fac, victim))
-    fb.op('JSLt', a=inf, b=need, offset=refuse)
+    _war_funds_payable(fb, b, cx, fac, victim, inf, unpayable=refuse, invalid=refuse, rsv=rsv)
     fb.label(rok)
-    a1, a2 = _uid('ow'), _uid('of')
-    _map_val(fb, b, cx, pw0, victim, a1, dst=q)  # the WAR wake record
-    fb.op('JSLt', a=t, b=q, offset=refuse)
-    fb.label(a1)
-    _map_val(fb, b, cx, pf0, victim, a2, dst=q)
-    fb.op('JSLt', a=inf, b=q, offset=refuse)
-    fb.label(a2)
+    _war_wake_ok(fb, b, cx, fac, victim, t, inf, pw0, pf0, refuse, q=q)
     pa0 = _pair_map(fb, b, cx, 'pa0', fac)
     _armies_hold(fb, b, cx, pa0, fac, victim, refuse)  # UnitsInEnemyTerritory: ask again once our armies left their land
     ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, victim)

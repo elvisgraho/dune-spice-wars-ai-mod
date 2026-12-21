@@ -5,33 +5,35 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _claimed
 from rules import bkstate as bks
 from rules.bkcamp.shared import _arrive_gate
+from rules.warready import emit_war_released
 
 
 def _np_released(fb, b, cx, fac, bkt, yes):
-    """Jump to `yes` when fac is at peace with its target `bkt` (Faction register, from `_bk_target`) and the peace has longer to
-    run than BC_NP_BACK (bkcamp `_emit_npstage`'s release mode: its armies are released, it runs no campaign pass of its own, and
-    the base's `bcseen` stamp is another member's). Else (at war, or in the recall window / no reading) fall through. One reading
-    for `_camp_live` and raid's race skip (killplan 070433: Smugglers at the forced peace g2620-2925 skipped every neutral village
-    `rcamp` / `race` for 300 g with 18 armies idle)."""
+    """Jump to `yes` when fac is at peace with its target `bkt` (Faction register, from `_bk_target`) and the shared war
+    readiness estimate (`rules/warready.py`) reports either a known wait longer than `BC_NP_BACK` (grace, pair wake, timed
+    hold, or concurrent Influence funding delay) or an indefinite `WR_FORBIDDEN` block (standing prohibition, nonpositive
+    income with deficit, or units in enemy territory). Else (at war, ready / within `BC_NP_BACK` recall window, or
+    `WR_UNKNOWN` missing data where we retain a short safety margin) fall through. One reading for `_emit_npstage`,
+    `_camp_live` and raid's race skip (killplan 070433: Smugglers skipped every neutral village `rcamp` / `race` for 300 g
+    forced peace; `090834`: Corrino held armies 440 s waiting on an unaffordable war after grace ended)."""
     u = _uid('npr')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, bkt), offset=u + 'w')
-    npl = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=npl, a=b.call('$HDiplomacy.getRemainingPeaceOfferingGracePeriod', fac, bkt), b=b.const('f64', bks.DAY))
-    fb.op('JSGt', a=npl, b=b.const('f64', BC_NP_BACK), offset=yes)
+    emit_war_released(fb, b, cx, fac, bkt, BC_NP_BACK, yes)
     fb.label(u + 'w')
 
 
-def _camp_live(fb, b, cx, fac, bkt, no, base):
+def _camp_live(fb, b, cx, fac, bkt, no, base, *, check_np=True):
     """Fall through when fac's base-kill campaign against leader `bkt` (Faction register, from `_bk_target`) is live and past
     attrition: fac is a member (level >= 2), a member ran the campaign within BK_LIVE_T (map `bcseen`: the phase map keeps a
     stale phase) and the bound base is in muster, go or regroup (phase != 0). `base` (Entity register) = that base. Else jump to
-    `no` with `base` unspecified."""
+    `no` with `base` unspecified. `check_np=False` skips the `_np_released` check when the caller already ran it."""
     lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
     fb.op('JNull', reg=lv, offset=no)
     li = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=li, src=lv)
     fb.op('JSLt', a=li, b=b.const('i32', 2), offset=no)
-    _np_released(fb, b, cx, fac, bkt, no)
+    if check_np:
+        _np_released(fb, b, cx, fac, bkt, no)
     cb = bks.camp_base(fb, b, cx, fac, bkt, no)
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
     fb.op('JNull', reg=pv, offset=no)

@@ -17,7 +17,7 @@ row and every entry carries its log lines. A choice no row shows is never inferr
 """
 from collections import Counter, defaultdict
 
-VERSION = 4
+VERSION = 5
 H_WIN = 30000
 H_WINDOW = 20000
 ACTIVE = ('intervene', 'disrupt', 'deny', 'accelerate')
@@ -196,7 +196,7 @@ def _match_tkeeps(tkeeps, orders, meta):
     return by_key, unmatched
 
 
-def attribute_orders(rows, only_cancelled=False, lo=None, hi=None):
+def attribute_orders(rows, only_cancelled=False, lo=None, hi=None, include_open=False):
     """Join `order`, `phase`, `end`, `stop`, `ocan`, `uleave`, `tkeep`, `wfail`, `tcan`, `dstop`, `dtrt`, `dstat`
     and council outcomes (`cnr`, `cnv`) by session, order, and affected parties.
 
@@ -331,7 +331,7 @@ def attribute_orders(rows, only_cancelled=False, lo=None, hi=None):
         wf_list = sorted(wfails[key], key=lambda x: x['g'])
         tc_list = sorted(tcans[key], key=lambda x: x['g'])
         ds_list = sorted(dstops[key], key=lambda x: x['g'])
-        if not (e or st or oc_list or ul_list or tk_list or wf_list or tc_list):
+        if not include_open and not (e or st or oc_list or ul_list or tk_list or wf_list or tc_list):
             continue
         end_row = e or st
         end_g = end_row['g'] if end_row else None
@@ -535,6 +535,113 @@ def attribute_orders(rows, only_cancelled=False, lo=None, hi=None):
     return out
 
 
+def orders_in_window(order_attr, faction, g0, g1, target=None, sub_lo=None):
+    """Compact summary of attributed orders of `faction` overlapping `[g0, g1]`.
+    `sub_lo`: optional sub-interval start (e.g. campaign selection time inside a longer peace interval) so orders active
+    during the campaign wait are tagged without losing earlier peace-interval context."""
+    matched = []
+    for a in order_attr:
+        if a.get('faction') != faction:
+            continue
+        s, e = a.get('start_g'), a.get('end_g')
+        if s is None and e is None:
+            continue
+        if s is None:
+            if not (g0 <= e <= g1):
+                continue
+        elif e is None:
+            if s > g1:
+                continue
+        elif s > g1 or e < g0:
+            continue
+        o0, o1 = a.get('target_owner_at_order'), a.get('target_owner_at_end')
+        oc = a.get('observed_cause')
+        in_sub = None
+        if sub_lo is not None:
+            in_sub = (e >= sub_lo) if e is not None else True
+        matched.append({
+            'oid': a['oid'], 'type': a['type'], 'act': a['act'], 'sa': a['sa'], 'tgt': a['tgt'],
+            'target_owner': o1 or o0, 'start_g': s, 'end_g': e, 'outcome': a['outcome'],
+            'status': a['status'], 'observed_cause': oc['kind'] if oc else None,
+            'vs_target': bool(target and target in (o0, o1)), 'in_campaign_wait': in_sub,
+            'lines': a['lines'],
+        })
+    by_to = Counter(f'{x["type"]}:{x["outcome"]}' for x in matched)
+    sub_matched = [x for x in matched if x['in_campaign_wait']] if sub_lo is not None else matched
+    sub_by_to = Counter(f'{x["type"]}:{x["outcome"]}' for x in sub_matched)
+    return {
+        'count': len(matched),
+        'by_type_outcome': dict(by_to),
+        'campaign_wait_count': len(sub_matched) if sub_lo is not None else None,
+        'campaign_wait_by_type_outcome': dict(sub_by_to) if sub_lo is not None else None,
+        'local_successes': [x for x in sub_matched if x['outcome'] == 'Success' and not x['vs_target']],
+        'orders': matched,
+    }
+
+
+_PHASE_NAMES = {0: 'attrition', 1: 'muster', 2: 'go', 3: 'regroup'}
+
+
+def post_war_followup(brows, end_g, hi_g):
+    """Phase changes, strikes (`kstrike`), and base damage after war declaration in `[end_g, hi_g]`."""
+    phases, strikes = [], []
+    first_muster = first_go = None
+    hp_start = hp_min = life_start = life_min = lifemax = first_dmg = min_life_at = None
+    for r in brows:
+        g = r['g']
+        if g < end_g - 0.01 or g > hi_g:
+            continue
+        act = r.get('act')
+        did = int(r['vd']) if _num(r.get('vd')) and r['vd'] > 0 else None
+        if act == 'phase':
+            fph = int(r['from']) if _num(r.get('from')) else None
+            tph = int(r['to']) if _num(r.get('to')) else None
+            phases.append({'g': g, 'line': r['_line'], 'did': did, 'from_ph': fph, 'to_ph': tph,
+                           'from_name': _PHASE_NAMES.get(fph, str(fph)), 'to_name': _PHASE_NAMES.get(tph, str(tph)),
+                           'hp': r.get('hp')})
+            if tph == 1 and first_muster is None:
+                first_muster = (g, r['_line'])
+            if tph == 2 and first_go is None:
+                first_go = (g, r['_line'])
+        elif act == 'state':
+            ph = int(r['ph']) if _num(r.get('ph')) else None
+            if ph == 1 and first_muster is None:
+                first_muster = (g, r['_line'])
+            if ph == 2 and first_go is None:
+                first_go = (g, r['_line'])
+        elif act == 'kstrike':
+            strikes.append({'g': g, 'line': r['_line'], 'did': did, 'why': r.get('why'),
+                            'hp': r.get('hp'), 'M': r.get('M'), 'D': r.get('D')})
+        if act == 'bcp' and _num(r.get('life')) and _num(r.get('lifemax')) and r['lifemax'] > 0:
+            lf, lm = float(r['life']), float(r['lifemax'])
+            lifemax = lm
+            if life_start is None:
+                life_start = lf
+            if lf < life_start and first_dmg is None:
+                first_dmg = (g, r['_line'])
+            if life_min is None or lf < life_min:
+                life_min, min_life_at = lf, (g, r['_line'])
+        if act in ('state', 'phase', 'kstrike') and _num(r.get('hp')):
+            hp = float(r['hp'])
+            if hp_start is None:
+                hp_start = hp
+            if hp_min is None or hp < hp_min:
+                hp_min = hp
+    fs = strikes[0] if strikes else None
+    return {
+        'phase_changes': phases,
+        'first_muster_g': first_muster[0] if first_muster else None, 'first_muster_line': first_muster[1] if first_muster else None,
+        'first_go_g': first_go[0] if first_go else None, 'first_go_line': first_go[1] if first_go else None,
+        'strikes': strikes, 'first_strike_g': fs['g'] if fs else None, 'first_strike_line': fs['line'] if fs else None,
+        'decl_to_strike_s': round(fs['g'] - end_g, 2) if fs else None,
+        'damage': {'hp_start': hp_start, 'hp_min': hp_min,
+                   'hp_drop': round(hp_start - hp_min, 2) if hp_start is not None and hp_min is not None else None,
+                   'life_start': life_start, 'life_min': life_min, 'lifemax': lifemax,
+                   'first_damage_g': first_dmg[0] if first_dmg else None, 'first_damage_line': first_dmg[1] if first_dmg else None,
+                   'min_life_g': min_life_at[0] if min_life_at else None, 'min_life_line': min_life_at[1] if min_life_at else None},
+    }
+
+
 def format_attribution(a):
     """Readable one-line diagnostic summary of an `attribute_orders` entry."""
     oc = a.get('observed_cause')
@@ -697,7 +804,7 @@ def _stock(idx, f, g):
     return {k: x[1].get(k) for k in ('sol', 'inf', 'au', 'spi')} if x else None
 
 
-def analyze(rows, factions, outcome, final_g, camps, forced, force_failed=()):
+def analyze(rows, factions, outcome, final_g, camps, forced, force_failed=(), order_attr=None):
     """rows: the review's cut rows. camps: `_Race.camp`. forced: `_Race.forced`. Returns the push dict and the ledger."""
     idx = _Idx(rows)
     leader, leader_basis, leader_since = _leader(idx, outcome, factions)
@@ -775,7 +882,10 @@ def analyze(rows, factions, outcome, final_g, camps, forced, force_failed=()):
                             'drops': len(drops), 'drops_h': sum(x['from'] - x['to'] for x in drops)}
         d['decisions'] = _decisions(idx, f)
         push[f] = d
-    order_attr = attribute_orders(rows, only_cancelled=False)
+    if order_attr is None:
+        order_attr = attribute_orders(rows, only_cancelled=False)
+    else:
+        order_attr = [a for a in order_attr if a['outcome'] != 'open' or a['possible_interference']]
     attr_by_key = {(a['session'], a['oid']): a for a in order_attr}
     ledger = _ledger(idx, leader, lead_at, factions, trades, push, window, final_g, force_failed, attr_by_key)
     return {'version': VERSION, 'leader': leader, 'leader_basis': leader_basis, 'leader_since': leader_since,

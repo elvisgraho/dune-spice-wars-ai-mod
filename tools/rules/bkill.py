@@ -76,6 +76,8 @@ KEEP_K = 1.25      # a sitting leader is kept up to ETA_Q x this (crowned at <= 
 THREAT_LOG = 60    # s
 TRUCE_SIEGE_R = 150.0  # units: proximity to x's Main Base counting as an active siege (skip coalition PK_TRUCE)
 TRUCE_SIEGE_N = 3      # living combat armies of ours within TRUCE_SIEGE_R of x's Main Base -> skip PK_TRUCE
+TRUCE_CLOSE_D = 20.0      # days: skip PK_TRUCE when rival's finish is within this of leader's (PLAN-CONSISTENCY §2A)
+TRUCE_CONTENDER_D = 75.0  # days: skip PK_TRUCE when rival's earliest enabled finish is <= this (credible win contender)
 
 
 def _routes_enabled(fb, b, cx):
@@ -783,16 +785,17 @@ def build_bkill_propose(cx, helpers):
     bks.plan_voluntary(fb, b, cx, fac, 'bk_rtr')
     fb.op('JAlways', offset='war2')
     fb.label('bk_rtr')
-    xd, cd_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # x's real finish days, the leader's (ETA_MAX: unknown)
+    xd, cd_, cclose = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # x's real finish, leader's, leader + close margin
     coal = fb.reg(cx.t('bool'))  # True: coalition partner (or human); False: lvl>=2 side-war truce (never holds tq)
     fb.op('Bool', dst=coal, value=True)
     fb.op('Mov', dst=cd_, src=b.const('f64', ETA_MAX))
     rc2 = fb.reg(cx.t('ent.Faction'))  # our second racer (null: none), no truce partner
     fb.op('Mov', dst=rc2, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT2), fb.dyn(fac)), 'ent.Faction'))
-    cdv =b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(cur))
+    cdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(cur))
     fb.op('JNull', reg=cdv, offset='tr_l')
     fb.op('SafeCast', dst=cd_, src=cdv)
     fb.label('tr_l')
+    fb.op('Add', dst=cclose, a=cd_, b=b.const('f64', TRUCE_CLOSE_D))
     ti = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ti, src=b.const('i32', 0))
     b.loop_head('tr')
@@ -809,14 +812,15 @@ def build_bkill_propose(cx, helpers):
     # half of the race gets no free time from our denial (killplan 20261217-231522 g3070: Smugglers and Harkonnen truced Atreides,
     # 23.4k against the new leader's 23.7k, the faction their siege was holding back)
     heg_contender(fb, b, cx, x, cur, 'tr')
-    # never a truce with the nearest finish: a faction whose real finish (`bkd`, public numbers) is within IMMINENT_D days, or no
-    # later than the leader's, is a contender the coalition may have to raid, not a partner (killplan 20261217-223720: the
-    # coalition against Atreides' 5-day guess truced Fremen, the real finisher, with Harkonnen and the Smugglers)
+    # Never sign a premature truce with a close runner-up or credible late-game win contender (PLAN-CONSISTENCY §2A):
+    # `REAL_ETA` (`bkd`) is the minimum enabled route finish (Hegemony / CHOAM / Governor). Skip PK_TRUCE when `x`'s
+    # earliest enabled finish is <= TRUCE_CONTENDER_D (75d) or within TRUCE_CLOSE_D (20d) of the leader's finish (`cd_`),
+    # keeping diplomatic status unchanged so a 1-tick forecast flip never locks us into a 300s PeaceGracePeriod.
     xdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(x))
     fb.op('JNull', reg=xdv, offset='tr_ok')
     fb.op('SafeCast', dst=xd, src=xdv)
-    fb.op('JSLte', a=xd, b=b.const('f64', IMMINENT_D), offset='tr')
-    fb.op('JSGt', a=xd, b=cd_, offset='tr_ok')
+    fb.op('JSLte', a=xd, b=b.const('f64', TRUCE_CONTENDER_D), offset='tr')
+    fb.op('JSGt', a=xd, b=cclose, offset='tr_ok')
     fb.op('JAlways', offset='tr')
     fb.label('tr_ok')
     fb.op('Bool', dst=coal, value=True)

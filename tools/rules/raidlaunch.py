@@ -484,10 +484,10 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JAlways', offset='race_ok')
     fb.label('rc_pn')
     pa_near(fb, b, cx, rcld, ve, v, fcap)
-    _np_released(fb, b, cx, fac, rcld, 'race_ok')  # at peace with the leader (released armies): no race to run, neutrals are free
+    _np_released(fb, b, cx, fac, rcld, 'race_ok')  # shared war-readiness release (long wait / indefinite block): no race to run, neutrals are free
     fb.label('rc_nfc')
     rcb = fb.reg(cx.t('ent.Entity'))
-    _camp_live(fb, b, cx, fac, rcld, 'rc_nl', rcb)
+    _camp_live(fb, b, cx, fac, rcld, 'rc_nl', rcb, check_np=False)
     _throttle(fb, b, cx, 'rrcamp', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
                                          ('why', fb.string('rcamp')), ('tgt', ve)])

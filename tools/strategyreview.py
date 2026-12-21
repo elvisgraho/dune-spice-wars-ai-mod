@@ -31,7 +31,7 @@ import strategypairs
 import strategyagg
 import strategypush
 
-REVIEW_VERSION = 5   # bump on any change of what this module returns
+REVIEW_VERSION = 6   # bump on any change of what this module returns
 # The cache key: this module's version plus the versions of the embedded tools, so a change of
 # any tool's content invalidates cached reviews (cached files of another key are ignored).
 ANALYZER_VERSION = (
@@ -830,6 +830,140 @@ def _coverage(usable, session_rows, outcome, race, cut_rows, ai_off, launch=None
             'unsupported': list(UNSUPPORTED)}
 
 
+def _all_ai_off_periods(rows):
+    """AI-off `(faction, from_g, to_g)` spans for every faction (extends matchoutcome.ai_off_periods to seats like Corrino)."""
+    state, since, out = {}, {}, []
+    for e in rows:
+        fn = e.get('fn')
+        if e.get('e') != 'call' or not isinstance(fn, str) or not fn.endswith('set_isAI') or not logdata.usable(e):
+            continue
+        on = e.get('a1') if isinstance(e.get('a1'), bool) else e.get('r')
+        f, g = e.get('f'), e.get('g')
+        if not isinstance(on, bool) or not _num(g) or not isinstance(f, str) or not f:
+            continue
+        if not on and state.get(f, True):
+            since[f] = float(g)
+        elif on and not state.get(f, True):
+            out.append((f, since.pop(f), float(g)))
+        state[f] = on
+    out.extend((f, g, None) for f, g in since.items())
+    return sorted(out, key=lambda p: (p[1], p[0]))
+
+
+def _control_of(launch, faction):
+    """Control mode of `faction` from launch `setup.controls`; explicit `'unknown'` when absent."""
+    ctrl = (((launch or {}).get('setup') or {}).get('controls') or {}).get(faction)
+    return str(ctrl) if isinstance(ctrl, str) and ctrl else 'unknown'
+
+
+def _ai_off_overlap(ai_off, faction, g0, g1):
+    """Total seconds of AI-off intervals for `faction` overlapping `[g0, g1]`."""
+    if not _num(g0) or not _num(g1) or g1 <= g0:
+        return 0.0
+    total = 0.0
+    for f, a, b in ai_off:
+        if f != faction or not _num(a):
+            continue
+        lo, hi = max(g0, a), min(g1, b if _num(b) else g1)
+        if hi > lo:
+            total += hi - lo
+    return total
+
+
+def _attribution_scope(launch, ai_off, faction, g0, g1):
+    ctrl = _control_of(launch, faction)
+    off_s = round(_ai_off_overlap(ai_off, faction, g0, g1), 2)
+    attr = 'unknown' if ctrl == 'unknown' else (ctrl == 'mod' and off_s == 0.0)
+    return {'control': ctrl, 'ai_off_s': off_s, 'fault_attributable': attr}
+
+
+def _declaration_checks(cut_rows, launch, ai_off):
+    """Audit successful `dwar` rows against co-timed `pdec`, launch `setup.controls`, and AI-off spans (separate from scorecard)."""
+    pdecs = [r for r in cut_rows if r.get('e') == 'pdec' and r.get('act') == 'war']
+    out = []
+    for r in cut_rows:
+        if r.get('e') != 'dwar' or r.get('r') != 1:
+            continue
+        f, to, g = r.get('f'), r.get('to'), r['g']
+        hit = next((p for p in pdecs if p.get('f') == f and p.get('to') == to and abs(p['g'] - g) <= 1.0), None)
+        ctrl = _control_of(launch, f)
+        off = any(af == f and a <= g and (b is None or g < b) for af, a, b in ai_off)
+        attr = 'unknown' if ctrl == 'unknown' else (ctrl == 'mod' and not off)
+        fault = False if hit else (True if attr is True else ('unknown' if attr == 'unknown' else False))
+        out.append({'g': g, 'line': r['_line'], 'actor': f, 'target': to, 'has_pdec': bool(hit),
+                    'pdec_line': hit['_line'] if hit else None, 'pdec_why': hit.get('why') if hit else None,
+                    'control': ctrl, 'ai_off': off, 'fault_attributable': attr, 'missing_pdec_fault': fault})
+    return out
+
+
+def _wait_traces(pairs, cut_rows, order_attr, launch, ai_off, final_g):
+    """Join `sections.pairs` peace intervals to `cnpay`, `bcamp` (`nowar`/`nrel`/phases/strikes/damage), and order attribution."""
+    cnpay_by_f = defaultdict(list)
+    bcamp_by_ft = defaultdict(list)
+    for r in cut_rows:
+        e = r.get('e')
+        if e == 'cnpay' and r.get('f'):
+            cnpay_by_f[r['f']].append(r)
+        elif e == 'bcamp' and r.get('f') and r.get('tf') not in (None, '-'):
+            bcamp_by_ft[(r['f'], r['tf'])].append(r)
+    peace_changes = defaultdict(list)
+    for ch in pairs.get('changes', ()):
+        if ch['direction'] == 'peace':
+            peace_changes[ch['pair']].append(ch['g'])
+    traces = []
+    for iv in pairs.get('peace_intervals', ()):
+        actor, target, g0, g1 = iv['actor'], iv['target'], iv['start_g'], iv['end_g']
+        hi = g1 if g1 is not None else (final_g if final_g is not None else g0)
+        brows = bcamp_by_ft.get((actor, target), ())
+        nowars = [r for r in brows if r.get('act') == 'nowar' and g0 - 0.01 <= r['g'] <= hi + 0.01]
+        nrels = [r for r in brows if r.get('act') == 'nrel' and g0 - 0.01 <= r['g'] <= hi + 0.01]
+        cnpays = [{'g': r['g'], 'line': r['_line'], 'council': int(r['n']) if _num(r.get('n')) else None,
+                   'inf_before': r.get('inf'), 'paid_inf': r.get('pi'), 'inf_after': r.get('inf2'),
+                   'au_before': r.get('au'), 'au_after': r.get('au2')}
+                  for r in cnpay_by_f.get(actor, ()) if g0 - 0.01 <= r['g'] <= hi + 0.01]
+        cs = iv.get('campaign_start')
+        camp_lo = cs['g'] if cs else (g0 if iv.get('campaign_active_at_start') else None)
+        post = None
+        if iv['end_reason'] in ('dwar', 'dstat') and g1 is not None:
+            next_p = next((pg for pg in peace_changes.get(iv['pair'], ()) if pg > g1 + 0.01), None)
+            post = strategypush.post_war_followup(brows, g1, next_p if next_p is not None else (final_g or g1))
+        traces.append({
+            'key': iv['key'], 'directed_pair': iv['directed_pair'], 'pair': iv['pair'],
+            'actor': actor, 'target': target, 'change_id': iv['change_id'],
+            'control': _attribution_scope(launch, ai_off, actor, g0, hi),
+            'target_control': _control_of(launch, target),
+            'peace': {'g': g0, 'line': iv['start_line'], 'category': iv['category'], 'truce_kind': iv['truce_kind'],
+                      'truce_why': iv['truce_why'], 'truce_decision_line': iv['truce_decision_line'],
+                      'initiated_by_actor': iv['initiated_by_actor'], 'grace_until_g': iv['grace_until_g'],
+                      'grace_open_at_cutoff': iv['grace_open_at_cutoff']},
+            'resolution': {'end_g': g1, 'end_line': iv['end_line'], 'end_reason': iv['end_reason'],
+                           'wait_outcome': iv['wait_outcome'], 'end_actor': iv['end_actor'],
+                           'end_why': iv['end_why'], 'end_did': iv['end_did'], 'duration_s': iv['duration_s']},
+            'first_attempt_after': iv['first_attempt_after'],
+            'campaign_active_at_start': iv['campaign_active_at_start'], 'campaign_start': cs,
+            'handoff': iv['handoff'], 'retarget': iv['retarget'],
+            'blocker_transitions': iv['blocker_transitions'], 'events': iv['events'],
+            'cnpay': cnpays,
+            'bcamp_wait': {
+                'nowar_count': len(nowars), 'nowar_first_g': nowars[0]['g'] if nowars else None,
+                'nowar_last_g': nowars[-1]['g'] if nowars else None,
+                'nowar_n_min': min((r.get('n') for r in nowars if _num(r.get('n'))), default=None),
+                'nowar_n_max': max((r.get('n') for r in nowars if _num(r.get('n'))), default=None),
+                'nowar_dids': sorted({int(r['vd']) for r in nowars if _num(r.get('vd')) and r['vd'] > 0}),
+                'nowar_samples': [{'g': r['g'], 'line': r['_line'],
+                                   'did': int(r['vd']) if _num(r.get('vd')) and r['vd'] > 0 else None,
+                                   'n': r.get('n')} for r in nowars],
+                'nrel_count': len(nrels),
+                'nrel_samples': [{'g': r['g'], 'line': r['_line'],
+                                  'did': int(r['vd']) if _num(r.get('vd')) and r['vd'] > 0 else None,
+                                  'n': r.get('n'), 'na': r.get('na'), 'left': r.get('left')} for r in nrels],
+            },
+            'local_orders': strategypush.orders_in_window(order_attr, actor, g0, hi, target=target, sub_lo=camp_lo),
+            'post_war': post,
+        })
+    return traces
+
+
 def review(session_rows, session=1, source_sha256=None, schema=None, launch=None, last_session=True):
     """The review of one session. session_rows: its prepared rows in file order (any validity). schema / launch /
     last_session are matchoutcome's inputs (the log contract, the launch record, whether no later session follows): they
@@ -860,7 +994,11 @@ def review(session_rows, session=1, source_sha256=None, schema=None, launch=None
     chains = _chains(race, outcome, pairs, episodes)
     windows = [ep for ep in episodes if ep['objective'] != 'lead']
     assessed = [ep for ep in windows if ep['label'] != 'unknown']
-    push = strategypush.analyze(cut_rows, race.factions, outcome, final_g, race.camp, race.forced, race.force_failed) if final_g is not None else None
+    order_attr = strategypush.attribute_orders(cut_rows, only_cancelled=False, include_open=True) if final_g is not None else []
+    push = strategypush.analyze(cut_rows, race.factions, outcome, final_g, race.camp, race.forced, race.force_failed, order_attr=order_attr) if final_g is not None else None
+    all_ai_off = _all_ai_off_periods(cut_all)
+    wait_traces = _wait_traces(pairs, cut_rows, order_attr, launch, all_ai_off, final_g)
+    decl_checks = _declaration_checks(cut_rows, launch, all_ai_off)
     combat = combatreview.analyze(cut_rows, session=session, source_sha256=source_sha256, factions=race.factions,
                                   outcome=outcome, ai_off=ai_off, day_s=DAY_S)
     for f, d in lines.items():
@@ -883,7 +1021,7 @@ def review(session_rows, session=1, source_sha256=None, schema=None, launch=None
            'questions': _questions(race, episodes, outcome, lines), 'chains': chains,
            'campaigns': _campaigns(race),
            'visibility': {'public_kinds': PUBLIC_KINDS, 'note': 'decision_view(entry, faction): own rows plus public kinds; other players\' plans, campaign state and market rows are retrospective only'},
-           'sections': {'pairs': pairs}, 'comparison': None, 'next_experiment': None}
+           'sections': {'pairs': pairs, 'wait_traces': wait_traces, 'declaration_checks': decl_checks}, 'comparison': None, 'next_experiment': None}
     rev['next_experiment'] = _next_experiment(rev)
     return rev
 
@@ -1037,6 +1175,20 @@ def short(rev):
     nexte = (f'Next: {nx["question"]} Needs: {nx["observation_needed"]}.' if nx else 'Next: none.')
     pr = rev['sections'].get('pairs')
     pair_lines = strategypairs.short_lines(pr) if pr else []
+    wait_lines = []
+    for wt in rev['sections'].get('wait_traces') or ():
+        bw, ho, pw = wt['bcamp_wait'], wt.get('handoff'), wt.get('post_war')
+        if not (wt['first_attempt_after'] or ho or bw['nowar_count'] or bw['nrel_count'] or wt['peace'].get('truce_why') == 'break'):
+            continue
+        kind = wt['peace'].get('truce_kind') or wt['peace'].get('category')
+        parts = [f'{wt["directed_pair"]} peace {_fmt_g(wt["peace"]["g"])}->{_fmt_g(wt["resolution"]["end_g"])} ({kind}, ctrl {wt["control"]["control"]})']
+        if ho:
+            parts.append(f'handoff {ho["from_kind"]}->{ho["to_kind"]} {_fmt_g(ho["g"])} did={ho["did"]} (grace overlap {ho["campaign_grace_overlap_s"]:g}s)')
+        if bw['nowar_count'] or bw['nrel_count']:
+            parts.append(f'nowar {bw["nowar_count"]} (n {bw["nowar_n_min"]}-{bw["nowar_n_max"]}) / nrel {bw["nrel_count"]}')
+        if pw and pw.get('first_strike_g') is not None:
+            parts.append(f'strike {_fmt_g(pw["first_strike_g"])} (+{pw["decl_to_strike_s"]:.0f}s)')
+        wait_lines.append(' | '.join(parts))
     push = rev.get('push')
     push_lines = [strategypush.push_line(d, push['window']) for d in push['faction'].values()] if push else []
     ledger_lines = [strategypush.ledger_line(f, push['ledger'].get(f, [])) for f in push['faction']] if push else []
@@ -1049,7 +1201,7 @@ def short(rev):
         window_lines.append(f'Window {ep["faction"]} {ep["objective"]} vs {ep["target"]} {_fmt_g(ep["g0"])}-{_fmt_g(ep["g1"])}: {ep["label"]}; '
                             + (f'stalled at {st["stage"]} ({st["status"]}): {st["basis"]}' if st else 'no stall stage for this objective'))
     return {'result': result, 'factions': lines, 'push': push_lines, 'ledger': ledger_lines, 'combat': combat_lines,
-            'window_list': window_lines, 'pairs': pair_lines, 'turning_points': tps, 'comparison': comparison, 'next': nexte,
+            'window_list': window_lines, 'pairs': pair_lines, 'wait_traces': wait_lines, 'turning_points': tps, 'comparison': comparison, 'next': nexte,
             'windows': f'Windows: {c["raw_checks"]} raw checks, {c["distinct_windows"]} distinct, {c["assessed_windows"]} assessed, '
                        f'{c["feasible_windows"]} supported, {c["blocked_windows"]} blocked, {c["unresolved"]} unknown.'}
 

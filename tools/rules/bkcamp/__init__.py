@@ -9,6 +9,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _rallying
 from rules import bkstate as bks
 from rules.commands import _move_to
+from rules.warready import emit_war_ready_eta
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.numbers import _emit_numbers
 from rules.bkcamp.cfhold import _emit_cfhold
@@ -34,20 +35,24 @@ def _emit_npstage(cx, helpers, free, arg_types):
     Args: `(fac, be, stg, t, ctrl)` with the caller's exact register types; returns void. Keep this name non-`build_*` so
     `inject._trap_src()` stays attributed to `bkcamp.build_bk_campaign` (command `dact.src` and trap diagnostics).
 
-    A member at peace with the target while its plan still holds level 2 (a forced peace or its grace): no numbers, no phase,
-    no go. Two modes, by the peace's time left (`left` s: the engine's PeaceGracePeriod on the pair,
-    `$HDiplomacy.getRemainingPeaceOfferingGracePeriod`, read rounded down; the pair re-declares when it ends, rules/pairs.py)
-    against BC_NP_BACK (the time an army needs for a capture trip and the walk back to staging):
-    - left above it (release): the campaign lets the armies go. Their claims are not renewed (they lapse in CLAIM_TTL s), a
-      protected marcher's membership ends (`bcmem` act release why peace: it would hold P_RAZE for the whole peace) and the
-      campaign stamp is dropped, so Annex picks, neutral captures and the rest of strat can use them (killplan
-      20261218-005819: Smugglers' 9 armies stood at staging for the whole 300 s peace, `nowar` n 5-9, while the leader went
-      27k -> 28k). Log `bcamp` act `nrel` (tgt the base, n released this pass, na all armies, left s of the peace), once per 30 s.
-    - left within it (recall): the armies that are mustered at the staging structure (or on their way there with our live
-      claim) stay claimed there, and a free army outside BC_STAGE_AT walks to it (plain Move, every BC_MOVE_T s, after the refill
-      floors and the strike skips; one in a strike, a waiting worm or an order of its own is left to vanilla), so the stack
-      stands at staging when the war returns. Log `bcamp` act `nowar` (tgt the base, s the staging, n the armies held), once
-      per 30 s. The claims lapse CLAIM_TTL s after the plan or the pass stops."""
+    A member at peace with the target while its plan still holds level 2 (forced peace, grace, funding wait, or block): no
+    numbers, no phase, no go. Uses the shared pair-owner readiness read (`rules/warready.py`: live status, grace, wake,
+    policy holds, live `_war_quote`, due obligations, and concurrent Influence saving) against `BC_NP_BACK` (the time an
+    army needs for a capture trip and the walk back to staging):
+    - known wait above `BC_NP_BACK` or indefinite `WR_FORBIDDEN` block (standing prohibition, nonpositive income with deficit,
+      or units in enemy territory -> release): the campaign lets the armies go. Their claims are not renewed (they lapse in
+      CLAIM_TTL s), a protected marcher's membership ends (`bcmem` act release why peace: it would hold P_RAZE indefinitely)
+      and the campaign stamp is dropped, so Annex picks, neutral captures and the rest of strat can use them (killplan
+      20261218-005819: Smugglers' 9 armies stood at staging for the whole 300 s peace; `090834`: Corrino held armies 440 s on
+      an unaffordable war after grace ended). Log `bcamp` act `nrel` (tgt the base, n released this pass, na all armies, left
+      s of the shared wait / `WR_INDEF_WAIT` on indefinite blocks), once per 30 s.
+    - ready or finite wait within `BC_NP_BACK` (recall): the armies that are mustered at the staging structure (or on their
+      way there with our live claim) stay claimed there, and a free army outside BC_STAGE_AT walks to it (plain Move, every
+      BC_MOVE_T s, after the refill floors and the strike skips; one in a strike, a waiting worm or an order of its own is
+      left to vanilla), so the planned stack arrives together at staging when the war returns. Log `bcamp` act `nowar` (tgt
+      the base, s the staging, n the armies held), once per 30 s.
+    - `WR_UNKNOWN` (missing / unreadable data): retain a short safety margin (hold already-staged armies, no far recall)
+      while keeping the live war check authoritative. The claims lapse CLAIM_TTL s after the plan or the pass stops."""
     fb = FB(cx, arg_types, cx.t('void'))
     b = B(fb)
     fac, be, stg, t, ctrl = 0, 1, 2, 3, 4
@@ -69,13 +74,14 @@ def _emit_npstage(cx, helpers, free, arg_types):
     my, mlen = _my_armies(fb, b, fac, u + 'e')
     fb.op('Mov', dst=na, src=mlen)
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
-    # the peace's time left against the walk back; no reading (no owner): hold, never recall
+    # shared war-readiness wait against the walk back; unknown / missing data: hold staged (short safety margin), never recall
     fb.op('JNull', reg=be, offset=u + 'nl')
     ow = b.call('ent.Entity.get_owner', be)
     fb.op('JNull', reg=ow, offset=u + 'nl')
-    fb.op('Mul', dst=left, a=b.call('$HDiplomacy.getRemainingPeaceOfferingGracePeriod', fac, ow), b=b.const('f64', bks.DAY))
+    emit_war_ready_eta(fb, b, cx, fac, ow, t, left, unknown_lbl=u + 'nl', forbidden_lbl=u + 'fr')
     fb.op('Bool', dst=rc, value=True)
     fb.op('JSLte', a=left, b=b.const('f64', BC_NP_BACK), offset=u + 'nl')
+    fb.label(u + 'fr')
     fb.op('Bool', dst=rc, value=False)
     fb.op('Bool', dst=rel, value=True)
     fb.label(u + 'nl')
