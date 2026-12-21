@@ -9,7 +9,8 @@ independent (an army in no group keeps micro's per-zone focus). An army a flee, 
 leash holds is no member. Per group:
   - the enemies considered: visible, attackable (`canBeAttacked`), at war (or a neutral raider aimed at us), armed, within BK_ENGAGE_R of
     M, and hit-able by a member: the member's `aimod_leave` verdict is not a refusal, the engine's `Entity.canFightWith`
-    (alive, attackable, visible, reachable: air / ground) holds, and its power against the enemy's armor is above zero. When
+    and `AttackComponent.hasAnyEligibleAttackCombo` (plane Ground/Air/All, ignoring maxRange) hold, and its power against
+    the enemy's armor is above zero. When
     we are occupying M (`SiegeComponent.getOccupierFaction == fac`), one eligible occupier (`occupiedStructure == M`, non-flying,
     preferring permanent `hasSafeRegen` with highest life; fallback nearest non-flying member within `CAPL_R` if none is in
     occupation range) is kept in `mocc` to hold the gauge while surplus occupiers remain in the attack pool; an active contest
@@ -39,6 +40,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.armyclaims import _emerg_held, _bk_target
 from rules.commands import _do_on, _if_rejected
+from rules.leave import can_hit_target, _atk_ignore_range_ref
 from rules.world import _raider_vs
 
 BIG = 1000000000  # "never": a time no estimate reaches
@@ -150,6 +152,7 @@ def focus_assigned(fb, b, cx, fac, army, t, fce, no):
     fb.op('JTrue', cond=b.call('ent.Entity.isTransported', fce), offset=no)
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', fce, fac), offset=no)
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', fce, fac), offset=no)
+    can_hit_target(fb, b, cx, army, fce, no)
 
 
 def focus_held(fb, b, cx, army, t, no):
@@ -198,6 +201,7 @@ def build_focus(cx, helpers):
     cfw_t = cx.code.types[cx.fn('ent.Entity.canFightWith').type.value].definition.args[2].value
     cfref = fb.reg(cfw_t)
     fb.op('Null', dst=cfref)
+    atkref = _atk_ignore_range_ref(fb, cx)
     nul_e = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=nul_e)
 
@@ -622,11 +626,12 @@ def build_focus(cx, helpers):
             fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mamp, fb.dyn(y)), offset=E('yv_d'))
             fb.op('Bool', dst=xvip, value=True)
             fb.label(E('yv_d'))
-            # Pinned siege specialists stay on M unless !finish_race and directly targeted (flamer by anyone, artillery by melee)
+            # Pinned siege specialists stay on M unless !finish_race and directly targeted (flamer by anyone it can hit, artillery by melee)
             fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mocc, fb.dyn(y)), offset=E('ym_ok'))
             fb.op('JTrue', cond=finish_race, offset=E('y'))
             fb.op('JNull', reg=xft, offset=E('y'))
             fb.op('JNotEq', a=xft, b=ye, offset=E('y'))
+            can_hit_target(fb, b, cx, ye, xe, E('y'), atkref)
             fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', mamp, fb.dyn(y)), offset=E('ym_ok'))
             fb.op('JSGt', a=rngc, b=b.const('f64', FGRP_MELEE_R), offset=E('y'))
             fb.label(E('ym_ok'))
@@ -636,6 +641,7 @@ def build_focus(cx, helpers):
         fb.op('Call3', dst=lvq, fun=helpers['leave'], arg0=ye, arg1=xe, arg2=nul_e)
         fb.op('JSLt', a=lvq, b=b.const('i32', 0), offset=E('y'))  # aimod_leave refuses this fight for this army
         fb.op('JFalse', cond=b.call('ent.Entity.canFightWith', ye, xe, cfref), offset=E('y'))
+        can_hit_target(fb, b, cx, ye, xe, E('y'), atkref)
         stm = b.call('haxe.ds.ObjectMap.get', ms, fb.dyn(y))
         fb.op('JNull', reg=stm, offset=E('y'))
         fb.op('Mov', dst=oc, src=ops(stm, armc))

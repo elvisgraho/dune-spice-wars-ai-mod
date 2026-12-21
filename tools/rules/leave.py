@@ -40,6 +40,32 @@ LV_ALLY_FIGHT_R = 180  # enemy fighting a friendly army within this of `a` is co
 DIVERT_T = 10   # s: a refusal row per army and source at most this often
 
 
+def _atk_ignore_range_ref(fb, cx):
+    """Null ref<bool> for AttackComponent.hasAnyEligibleAttackCombo's optional ?ignoreRange (null -> defaults true)."""
+    t = cx.code.types[cx.fn('ent.comp.AttackComponent.hasAnyEligibleAttackCombo').type.value].definition.args[2].value
+    r = fb.reg(t)
+    fb.op('Null', dst=r)
+    return r
+
+
+def can_hit_target(fb, b, cx, attacker, target, no, ref=None):
+    """Fall through when `attacker` (ent.Entity / ent.Army) has an eligible attack combo for `target`, ignoring maxRange
+    (exact engine idiom from ent.Army.canAutoFightWith / updateCurrentAction: plane Ground/Air/All, combo minRange, disarm;
+    note AttackComponent.canAttack enforces maxRange and rejects melee/ranged units not yet in weapon range).
+    Null-safe on `attacks == null` (minimal probe fixtures): falls through (allow). Jumps to `no` when ineligible."""
+    ok = _uid('ahit')
+    atk = b.field(attacker, 'attacks')
+    fb.op('JNull', reg=atk, offset=ok)
+    if ref is None:
+        ref = _atk_ignore_range_ref(fb, cx)
+    te = target
+    if fb.regs[target] != cx.t('ent.Entity'):
+        te = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=te, src=target)
+    fb.op('JFalse', cond=b.call('ent.comp.AttackComponent.hasAnyEligibleAttackCombo', atk, te, ref), offset=no)
+    fb.label(ok)
+
+
 def wave_chase(fb, b, cx, army, fac, te, t, no, member=None):
     """Fall through ONLY when `army` is a wave member of the base-kill campaign (left with a wave of its faction's current go
     within DR_WAVE_T s, map WAVE_LEFT >= GO_TIME, still claimed) and `te` is genuinely pulling/kiting our army AWAY from the
@@ -102,6 +128,14 @@ def build_leave(cx):
     fb.op('JNull', reg=1, offset='end')
     army = b.as_a(0, 'ent.Army', 'end')
     enemy = b.as_a(1, 'ent.Army', 'end')  # an army target only: a turret / structure target keeps its callers' rules
+    # Never divert or leave siege for an enemy this army's attack combos cannot hit (e.g. ground melee/flamer vs flying A_Ship):
+    # checked BEFORE LV_FIRE so standing under an untargetable ship never triggers self-defense refusal of ArmySiege.
+    can_hit_target(fb, b, cx, army, 1, 'lv_cant')
+    fb.op('JAlways', offset='lv_can')
+    fb.label('lv_cant')
+    fb.op('Mov', dst=res, src=b.const('i32', LV_CHASE))
+    fb.op('JAlways', offset='end')
+    fb.label('lv_can')
     fac = b.call('ent.Entity.get_owner', army)
     fb.op('JNull', reg=fac, offset='end')
     t = fb.reg(cx.t('f64'))

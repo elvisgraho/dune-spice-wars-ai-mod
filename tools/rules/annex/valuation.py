@@ -15,42 +15,32 @@ CORRINO_ADJ_W = 1.35  # Corrino Annex factor for getDistanceToPlayerBase == 1 (I
 ANNEX_PRECIOUS = 25   # general flat Annex bonus for PreciousMetals (ProcessingPlant net +16 Solari/day)
 
 
+def _has_fac_trait(fb, b, cx, obj, fac, tid, yes):
+    """Jump to `yes` when `obj` has trait `tid` for `fac` (TraitsManager.has arg4=forFaction, FoW-safe)."""
+    tm = b.call('ent.Object.get_traits', obj)
+    no = _uid('hfn')
+    fb.op('JNull', reg=tm, offset=no)
+    hf = cx.fn('logic.TraitsManager.has')
+    ha = [a.value for a in cx.code.types[hf.type.value].definition.args]
+    assert ha[4] == cx.t('ent.Faction'), f'TraitsManager.has arg4 mismatch: {ha[4]}'
+    regs = [tm, fb.string(tid)] + [fac if k == 4 else fb.reg(ha[k]) for k in range(2, len(ha))]
+    for k in range(2, len(ha)):
+        if k != 4:
+            fb.op('Null', dst=regs[k])
+    hr = fb.reg(cx.t('bool'))
+    fb.op('CallN', dst=hr, fun=hf.findex.value, args=regs)
+    fb.op('JTrue', cond=hr, offset=yes)
+    fb.label(no)
+
+
 def _annex_value(fb, b, cx, helpers, res, mine, mn):
-    """Annex only (k = arg 2): value per cost on top of vanilla's score (closure f40995: -10 / zone of distance,
-    resource fields in the zone (SpiceArea 40, others 10), region aiWeight (specials 20, Pole 40), main-base
-    proximity x Outpost_DistanceCost_MRatio, owned neighbours x 10, +100 for a spice village while we own none; no
-    annex cost at all, and tryAction then reserves Authority and waits when the pick is unaffordable). For each
-    positive score: vanilla's per-zone distance counts only the zones from our territory (a village bordering our land: 1), VAN_HOPS_CAP at most (the rest added back); + the special
-    table (ANNEX_SPECIALS by region id x faction, ANNEX_SPECIALS_EARLY while we own < ANNEX_SP_EARLY_N villages,
-    ANNEX_SPECIAL for an unlisted special, Smugglers capped at ANNEX_SP_SMUG_CAP), + ANNEX_SIETCH with a sietch in
-    the zone (Zone.getSietch); SPICE_ANY factions lose vanilla's first-spice +100 and its SpiceArea +ANNEX_SPICE_VAN; x (1 + CENTER_W x closeness to the
-    map centre = mean village position, 0 at the farthest village; none within CENTER_BASE_R of another faction's main
-    base; not for factions without Annex distance cost: Smugglers); factions with distance annex costs x the NEAR_W compactness factor (distance to our nearest structure on our
-    land; applied after the ring terms, never below 1 for a feasible ring village: aimod_ddhold); x cmin / cost (real Authority cost: siege.getOccupationActionCost("Annex"), cmin = cheapest candidate:
-    a village costing 2 cheap ones counts half); a spice village while we own none x ANNEX_SPICE1 (not SPICE_ANY);
-    Fremen deep desert (Zone.updateOwner: a deep desert goes to the single owner of every neighbour with a village
-    or main base, if it has DeepDesert_Surounded_GainControl): x (1 + w x min(DD_CAP, sum over unowned deep
-    deserts next to the candidate of chance / (1 + neighbours still missing after it))), w = DD_W with the
-    attribute, DD_W_PRE for Fremen before it; chance x DD_ENEMY per missing neighbour owned by another faction and
-    per one within DD_BASE_R of another faction's main base; 0 when another faction's main base zone borders it;
-    x DD_LINK when the candidate borders none of our non-deep-desert zones (reaching it means crossing desert);
-    then + DD_ADD x best chance x w (x DD_LINK, x cmin / cost): a flat bonus like ANNEX_SPECIAL; an uncontested ring
-    (chance still 1) divides by 1 + DD_MISS_K x (missing - 1) instead of missing, and its flat bonus is DD_ADD_UC (user). floor ANNEX_FLOOR.
-    Focus ring: lowest rank = villages missing (one within DD_BASE_R of another faction's main base or with an at-war
-    stack at it, aimod_threat within LOCAL, counts twice) + hops from our main base; the nearer on a tie. A missing
-    village under at-war threat also halves the ring's chance (DD_ENEMY), like one held by another faction. Logs `acand` per candidate (v0, hops, sp, cf, cen, dd, c, cmin, s) once per ASCORE_T per faction.
-    Top 3: when the best scored is unaffordable now (AIController.getMissingResources of its cost at priority 3 non-empty)
-    and the 2nd or 3rd is affordable, the unaffordable ones above it get 0.99 / 0.98 x its score (log `aswap` from, to,
-    s); none affordable: vanilla reserves Authority and waits on the best, for ASWAP_WAIT s at most (map `aswt` faction
-    -> since when the best is unaffordable): then the best affordable candidate anywhere, every one scored above it
-    to 0.98 x its score (log `aswap` with wait). Never the pressed village. Holds yield (rules/annex/hold.py, log `ayield`): the ring hold lifts and
-    `goalhold` lets the walk run for the own focus when the dearer target is over AHOLD_SOON s of Authority away and an affordable candidate exists. Ring hold (same factions): a candidate next to an unowned deep desert is a ring village (map
-    'dring' -> now); when a candidate is on an uncontested ring in progress (aimod_ddhold) with fewer than DD_TRIES
-    Annex launches (map 'dtries', counted by the launch gate), or one of our armies runs an Annex order on such a
-    village, every candidate that isn't a ring village is dropped (Fremen Adur: the spice village was annexed while
-    the ring around the uncontested desert was open; dropped, raid pillages it instead). Logs `ascore` (ASCORE_T per
-    faction): tgt = our best, s, c (its cost), cmin, vb = vanilla's best (before this), v0 its vanilla score, vs =
-    its score now, n candidates, hold = candidates dropped by the ring hold (never the director's pressed village)."""
+    """Annex only (k = arg 2): value per cost on top of vanilla's score (closure f40995: -10 / zone of distance, resource fields in the zone (SpiceArea 40, others 10), region aiWeight (specials 20, Pole 40), main-base proximity x Outpost_DistanceCost_MRatio, owned neighbours x 10, +100 for a spice village while we own none; no annex cost at all, and tryAction then reserves Authority and waits when the pick is unaffordable).
+    For each positive score: vanilla's per-zone distance counts only the zones from our territory (a village bordering our land: 1), VAN_HOPS_CAP at most (the rest added back); + the special table (ANNEX_SPECIALS by region id x faction, ANNEX_SPECIALS_EARLY while we own < ANNEX_SP_EARLY_N villages, ANNEX_SPECIAL for an unlisted special, Smugglers capped at ANNEX_SP_SMUG_CAP), + ANNEX_SIETCH with a sietch in the zone (Zone.getSietch); SPICE_ANY factions lose vanilla's first-spice +100 and its SpiceArea +ANNEX_SPICE_VAN; x (1 + CENTER_W x closeness to the map centre = mean village position, 0 at the farthest village; none within CENTER_BASE_R of another faction's main base; not for factions without Annex distance cost: Smugglers); factions with distance annex costs x the NEAR_W compactness factor (distance to our nearest structure on our land; applied after the ring terms, never below 1 for a feasible ring village: aimod_ddhold); x cmin / cost (real Authority cost: siege.getOccupationActionCost("Annex"), cmin = cheapest candidate: a village costing 2 cheap ones counts half); a spice village while we own none x ANNEX_SPICE1 (not SPICE_ANY);
+    Fremen deep desert (Zone.updateOwner: a deep desert goes to the single owner of every neighbour with a village or main base, if it has DeepDesert_Surounded_GainControl): x (1 + w x min(DD_CAP, sum over unowned deep deserts next to the candidate of chance / (1 + neighbours still missing after it))), w = DD_W with the attribute, DD_W_PRE for Fremen before it; chance x DD_ENEMY per missing neighbour owned by another faction and per one within DD_BASE_R of another faction's main base; 0 when another faction's main base zone borders it; x DD_LINK when the candidate borders none of our non-deep-desert zones (reaching it means crossing desert); then + DD_ADD x best chance x w (x DD_LINK, x cmin / cost): a flat bonus like ANNEX_SPECIAL; an uncontested ring (chance still 1) divides by 1 + DD_MISS_K x (missing - 1) instead of missing, and its flat bonus is DD_ADD_UC (user). floor ANNEX_FLOOR.
+    Focus ring: lowest rank = villages missing (one within DD_BASE_R of another faction's main base or with an at-war stack at it, aimod_threat within LOCAL, counts twice) + hops from our main base; the nearer on a tie. A missing village under at-war threat also halves the ring's chance (DD_ENEMY), like one held by another faction. Logs `acand` per candidate (v0, hops, sp, cf, cen, dd, c, cmin, s) once per ASCORE_T per faction.
+    Top 3: when the best scored is unaffordable now (AIController.getMissingResources of its cost at priority 3 non-empty) and the 2nd or 3rd is affordable, the unaffordable ones above it get 0.99 / 0.98 x its score (log `aswap` from, to, s); none affordable: vanilla reserves Authority and waits on the best, for ASWAP_WAIT s at most (map `aswt` faction -> since when the best is unaffordable): then the best affordable candidate anywhere, every one scored above it to 0.98 x its score (log `aswap` with wait). Never the pressed village. Holds yield (rules/annex/hold.py, log `ayield`): the ring hold lifts and `goalhold` lets the walk run for the own focus when the dearer target is over AHOLD_SOON s of Authority away and an affordable candidate exists.
+    Ring hold (same factions): a candidate next to an unowned deep desert is a ring village (map 'dring' -> now); when a candidate is on an uncontested ring in progress (aimod_ddhold) with fewer than DD_TRIES Annex launches (map 'dtries', counted by the launch gate), or one of our armies runs an Annex order on such a village, every candidate that isn't a ring village is dropped (Fremen Adur: the spice village was annexed while the ring around the uncontested desert was open; dropped, raid pillages it instead).
+    Logs `ascore` (ASCORE_T per faction): tgt = our best, s, c (its cost), cmin, vb = vanilla's best (before this), v0 its vanilla score, vs = its score now, n candidates, hold = candidates dropped by the ring hold (never the director's pressed village)."""
     fac = 1
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='end')
     n = b.field(0, 'length')
@@ -477,15 +467,15 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JNull', reg=b.call('ent.Zone.getSietch', z), offset='an_nsi')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_SIETCH))
     fb.label('an_nsi')
-    # Rare Elements (PreciousMetals zone trait -> ProcessingPlant net +16 Solari/day): general flat bonus
-    _has_trait(fb, b, cx, z, 'PreciousMetals', 'an_pm_y')
+    # Rare Elements (PreciousMetals reconned for `fac` -> ProcessingPlant net +16 Solari/day): general flat bonus
+    _has_fac_trait(fb, b, cx, z, fac, 'PreciousMetals', 'an_pm_y')
     fb.op('JAlways', offset='an_pm_n')
     fb.label('an_pm_y')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_PRECIOUS))
     fb.label('an_pm_n')
-    # Energy Sources (GeothermalEnergy zone trait -> FuelCellFactory +10 FC): flat bonus for fuel-unit factions
+    # Energy Sources (GeothermalEnergy reconned for `fac` -> FuelCellFactory +10 FC): flat bonus for fuel-unit factions
     fb.op('JFalse', cond=geo_want, offset='an_ge_n')
-    _has_trait(fb, b, cx, z, 'GeothermalEnergy', 'an_ge_y')
+    _has_fac_trait(fb, b, cx, z, fac, 'GeothermalEnergy', 'an_ge_y')
     fb.op('JAlways', offset='an_ge_n')
     fb.label('an_ge_y')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_GEOTHERMAL))

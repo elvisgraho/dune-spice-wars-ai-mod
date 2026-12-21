@@ -12,7 +12,7 @@ from rules.armyclaims import _emerg_held, _campaign_owned
 from rules.commands import _if_rejected, _action_entity, _treason_target, _treason_log
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log
-from rules.leave import divert_log, LV_CHASE
+from rules.leave import divert_log, LV_CHASE, can_hit_target
 from rules.focus import focus_assigned, focus_held
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
@@ -404,6 +404,14 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.label('fc_set')
     fb.op('Mov', dst=focus_zone, src=fcz)  # publish only if this army actually gets the order
     fb.label('fc_d')
+    # Hard plane/combo guard on every ArmyFight (covers vanilla picks, structure targets, and any path bypassing aimod_leave)
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset='af_ok')
+    can_hit_target(fb, b, cx, army, te, 'af_no')
+    fb.op('JAlways', offset='af_ok')
+    fb.label('af_no')
+    fb.op('Bool', dst=skip, value=True)
+    fb.op('JAlways', offset='chk_d')
+    fb.label('af_ok')
     # one owner across fights (an army in two fights got a Flee Move from one and an
     # ArmyFight from the other every tick): fleeing = an accepted Flee Move (maps `fmt` / `fmx` / `fmy`, at most FLEE_OWN_MAX s
     # old) to a point the army hasn't reached (FLEE_ARRIVE_R) -> no attack. The Flee site is not called while the army
@@ -492,6 +500,9 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     divert_log(fb, b, cx, helpers, 3, army, 'refuse', 'stick', lge, code=lv, throttle=True, skip='send')
     fb.op('JAlways', offset='send')
     fb.label('st_ok')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset='st_hit')
+    can_hit_target(fb, b, cx, army, lge, 'send')
+    fb.label('st_hit')
     ae2 = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae2, src=army)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae2, lge), b=b.const('f64', STICK_R), offset='send')

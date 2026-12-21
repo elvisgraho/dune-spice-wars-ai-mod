@@ -50,6 +50,10 @@ OVER = 10          # percentage points: a kind this far above its weight isn't b
 CP_HOLD_CAP = 45.0   # minimum CP cap before holding <5-CP holes for higher-CP units (Late/Siege)
 CP_HOLD_FREE = 5.0   # free CP below this cannot fit a 5-CP elite/special unit
 CP_HOLD_UTIL = 0.85  # minimum CP utilization ((cap - free) / cap) to hold small CP holes (never stalls rebuilds)
+WAIT_CP_FREE = 8.0   # free CP at or below which buying a 4-CP filler leaves <5 CP and locks out a waiting 5-CP unit
+WAIT_CP_UTIL = 0.75  # minimum CP utilization ((cap - free) / cap) to reserve the last CP for a wait_arr unit
+WAIT_DEF_MIN = 15.0  # minimum raw doctrine deficit (w_raw - sh) of a wait_arr unit to reserve the last CP
+WAIT_MARGIN = 5.0    # wait_arr top raw deficit must beat every affordable table unit's raw deficit by at least this
 MOD_K = 0.2        # a kind outside the faction's table keeps this share of vanilla's score
 GEAR_W = 100       # gear set bonus (vanilla gear scores: data aiWeights, mostly 0, + combo bonuses)
 GEAR_FIRST = 10    # ... + this for the set's first-listed gear (the only slot early)
@@ -536,8 +540,10 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     cnt = _new_smap(fb, b, cx)
     total = fb.reg(cx.t('f64'))
     _count_kinds(fb, b, cx, 1, tm, cnt, total, al)
-    w, sh, sc, best, wsum, fb_sc, w_raw = (fb.reg(cx.t('f64')) for _ in range(7))
+    w, sh, sc, best, wsum, fb_sc, w_raw, wait_def, aff_def = (fb.reg(cx.t('f64')) for _ in range(9))
     fb.op('Mov', dst=w_raw, src=b.const('f64', 0))
+    fb.op('Mov', dst=wait_def, src=b.const('f64', -1000))
+    fb.op('Mov', dst=aff_def, src=b.const('f64', -1000))
     # CP-hole hold gate: mature cap (>= CP_HOLD_CAP), < CP_HOLD_FREE free CP, near cap (used >= CP_HOLD_UTIL * cap),
     # and at least one higher-CP candidate dropped purely for CommandPoint (+ optional MP/Solari)
     cp_hold = fb.reg(cx.t('bool'))
@@ -615,6 +621,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('JNull', reg=wvw3, offset='wh')
     fb.op('SafeCast', dst=w, src=wvw3)
     fb.op('JSLte', a=w, b=b.const('f64', 0), offset='wh')
+    fb.op('Mov', dst=w_raw, src=w)
     fb.op('Mul', dst=w, a=w, b=b.const('f64', 100))
     fb.op('SDiv', dst=w, a=w, b=wsum)
     fb.op('Mov', dst=sh, src=b.const('f64', 0))
@@ -628,6 +635,10 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Sub', dst=sc, a=w, b=sh)
     fb.op('JSLt', a=sc, b=b.const('f64', -OVER), offset='wh')
     fb.op('Bool', dst=has_wait, value=True)
+    fb.op('Sub', dst=w_raw, a=w_raw, b=sh)
+    fb.op('JSLte', a=w_raw, b=wait_def, offset='wh')
+    fb.op('Mov', dst=wait_def, src=w_raw)
+    fb.op('JAlways', offset='wh')
     fb.label('wh_d')
     # When near CP cap with < 5 free CP (cp_hold), check if any CP-blocked table unit in cp_arr would survive -OVER:
     # if so, set cp_wait so over-target 3-CP fillers cannot exceed raw share + OVER or force-fill the empty-res fallback.
@@ -694,6 +705,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('SDiv', dst=sh, a=sh, b=total)
     fb.label('nsh')
     fb.op('Sub', dst=sc, a=w, b=sh)
+    fb.op('Sub', dst=w_raw, a=w_raw, b=sh)
     fb.op('JNull', reg=fb_k, offset='fb_set')
     fb.op('JSLte', a=sc, b=fb_sc, offset='fb_ok')
     fb.label('fb_set')
@@ -706,12 +718,14 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     # their cap and refill 3-CP holes
     fb.op('JSLt', a=sc, b=b.const('f64', -OVER), offset='over')
     fb.op('JFalse', cond=cp_wait, offset='nover')
-    fb.op('Sub', dst=w_raw, a=w_raw, b=sh)
     fb.op('JSGte', a=w_raw, b=b.const('f64', -OVER), offset='nover')
     fb.label('over')
     b.call('haxe.ds.StringMap.remove', res, k2)
     fb.op('JAlways', offset='s')
     fb.label('nover')
+    fb.op('JSLte', a=w_raw, b=aff_def, offset='aff_ok')
+    fb.op('Mov', dst=aff_def, src=w_raw)
+    fb.label('aff_ok')
     fb.op('JSGte', a=sc, b=b.const('f64', 0), offset='pos')
     fb.op('Mov', dst=sc, src=b.const('f64', 0))
     fb.label('pos')
@@ -731,6 +745,29 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Incr', dst=n_left)
     fb.op('JAlways', offset='s')
     fb.label('s_done')
+    # Reserve the last <= WAIT_CP_FREE CP near cap (>= WAIT_CP_UTIL) when a strongly under-target wait_arr unit
+    # (failed only Solari/Manpower: FuelCell & CommandPoint are already ready) beats every affordable table unit by
+    # WAIT_MARGIN and Solari net production is positive: stops MP-only fillers from draining cpf -> 0 while a 5-CP
+    # C_Drone waits 1-2 days for Solari. Never blocks when army is small (< WAIT_CP_UTIL) or Solari net <= 0.
+    fb.op('JSLte', a=n_left, b=b.const('i32', 0), offset='wh_hold_d')
+    fb.op('JSLt', a=wait_def, b=b.const('f64', WAIT_DEF_MIN), offset='wh_hold_d')
+    fb.op('Add', dst=sc, a=aff_def, b=b.const('f64', WAIT_MARGIN))
+    fb.op('JSLt', a=wait_def, b=sc, offset='wh_hold_d')
+    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', 0), offset='wh_hold_d')
+    c_cp2 = b.const('i32', RES_CP)
+    w_cap = b.call('ent.Faction.getCachedResProd', 1, c_cp2)
+    fb.op('JSLte', a=w_cap, b=b.const('f64', 0), offset='wh_hold_d')
+    w_free = b.call('ent.Faction.getCachedResNetProd', 1, c_cp2)
+    fb.op('JSGt', a=w_free, b=b.const('f64', WAIT_CP_FREE), offset='wh_hold_d')
+    fb.op('Sub', dst=sc, a=w_cap, b=w_free)
+    fb.op('Mul', dst=sh, a=w_cap, b=b.const('f64', float(WAIT_CP_UTIL)))
+    fb.op('JSLt', a=sc, b=sh, offset='wh_hold_d')
+    fb.op('Mov', dst=res, src=_new_smap(fb, b, cx))
+    fb.op('Mov', dst=n_left, src=b.const('i32', 0))
+    fb.op('Mov', dst=best, src=b.const('f64', -1))
+    fb.op('Null', dst=bk)
+    fb.label('wh_hold_d')
     fb.op('JSGt', a=n_left, b=b.const('i32', 0), offset='log')
     fb.op('JTrue', cond=has_wait, offset='log')
     fb.op('JTrue', cond=cp_wait, offset='log')

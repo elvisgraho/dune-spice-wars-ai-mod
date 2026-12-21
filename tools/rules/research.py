@@ -115,6 +115,7 @@ GROW_CORRINO_CORE = (12, 13, 14)   # Corrino econ snowball: SolidMaterials -> Ad
 GROW_CORRINO_LATE = (15, 16, 1)    # Corrino macro follow-up after CAP (Main_Command / DefenseSystems): DiplomaticSpying, SpyingLogistic, OutpostLogistics (Main_Monument)
 RR_P_CORRINO_CORE = 47             # ahead of T3 military (35/41), passive (44), cap (42); yields to defend (100) / active campaign (50)
 RR_P_CORRINO_LATE = 41.5           # yields to CAP (42: Main_Command + DefenseSystems), still ahead of T3 military (41/35) & CHOAM (30)
+RR_P_FUEL_EARLY = 51               # dfuel faction with < CAP_FUEL_EARLY FuelCell capacity: beats voluntary campaign (50) & Corrino core (47), yields to capped CP unlock (52), urgent campaign (55), defend (100)
 RR_P_CAP_CAPPED = 52               # stage-0 Command Post unlock while CP-capped (cpf < CP_SHORT): beats voluntary campaign (50) & Corrino core (47), yields to urgent finite-deadline campaign (55) & defend (100)
 RR_P_CAMPAIGN_URG = 55             # non-voluntary campaign (`pro=0`) with finite REAL_ETA deadline: beats capped CP unlock (52), yields to defend (100)
 OWNERS = ('campaign', 'grow', 'passive', 'defend', 'cap', 'choam')   # every owner (bit 1 << index in the `req` mask)
@@ -126,6 +127,7 @@ VOL_MATURE_STRUCTS = 7        # owned structures (6 villages + 1 main base) at w
 CAP_STAGES = (5, 7)   # the cap owner's keys in order: the Command Post unlock (Military T1: +5 CP, the building's +10), then Military Propaganda's slot (HighCommand: +10 CP)
 CAP_FUEL_KEY = KEYS.index(Key('unlock', FUSION_PLANT))   # index 11: Main_FusionPlant unlock for dfuel factions
 CAP_FUEL_MIN = 25   # net FuelCell production below this requests KEYS[CAP_FUEL_KEY] for dfuel factions (5 C_Drones need 25-30 FC)
+CAP_FUEL_EARLY = 10 # FuelCell capacity/net/stock below this boosts KEYS[CAP_FUEL_KEY] to RR_P_FUEL_EARLY (51) so Main_FusionPlant unlocks before voluntary campaign
 PASSIVE_ROW = 'rpsl'   # map: faction -> last passive-unlock state logged as `rpass` (1 the workshop can pay / 0 not)
 CHOAM_ROW = 'rchl'   # map: faction -> last stake-plan state logged as `rchoam` (1 live / 0 none)
 RR_PICK, RR_SERVED = 'rrpk', 'rrsv'   # maps faction -> its last pick (String, '-' none) / served-owner mask (f64): the `rdev` rows read them
@@ -437,26 +439,37 @@ def _cap_request(fb, b, cx, fac, now, res):
     stage 0 Command Post when capped, or even before CP-capped so Main Base still has free slots) if the faction rolled
     a FuelCell doctrine (`dfuel[fac]` set) with net FuelCell production below CAP_FUEL_MIN and its `Main_FusionPlant`
     unlock (`KEYS[11]`: DefenseSystems / IndustrialScavenging / InspiringStandart; skipped for factions with none like
-    Fremen) is still available in `res`, it asks for `KEYS[11]` at RR_P_CAP; then, with stage 0 had and still capped,
+    Fremen) is still available in `res`, it asks for `KEYS[11]` at RR_P_FUEL_EARLY (51) while FuelCell capacity, net
+    production, and stock are all below CAP_FUEL_EARLY (10: beats voluntary campaign 50 & Corrino core 47 so
+    Main_FusionPlant comes online before Waves 1-2; still below capped Command Post 52, urgent campaign 55, defend 100),
+    else RR_P_CAP (42); then, with stage 0 had and still capped,
     the Military T3 slot (HighCommand: +10 CP, `dev` key, its own faction rows) at RR_P_CAP2; else withdraw.
     Authority-bound too (`annexstamp.auth_bound`: a fresh Annex reserve above the Authority stock, capped or not): the
     T3 slot is asked at RR_P_AUTH (the dearer of that and RR_P_CAP2). The `rsteer` mask reads bit `cap` for all."""
     from rules.army import CP_RES, CP_SHORT   # local: army does not import research, but the build rules it reaches may
     f64 = cx.t('f64')
     kr, pr = fb.reg(f64), fb.reg(f64)
-    capped, dfuel_need = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    ncp, nfu, in_loop, stage2, nc2, post, wd, done = (
-        _uid(p) for p in ('rcp', 'rfu', 'rcl', 'rc2', 'rcs', 'rco', 'rcw', 'rcd'))
+    capped, dfuel_need, dfuel_early = fb.reg(cx.t('bool')), fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    ncp, nfu, nfe, in_loop, stage2, nc2, post, wd, done = (
+        _uid(p) for p in ('rcp', 'rfu', 'rfe', 'rcl', 'rc2', 'rcs', 'rco', 'rcw', 'rcd'))
     fb.op('Bool', dst=capped, value=False)
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)),
           b=b.const('f64', CP_SHORT), offset=ncp)
     fb.op('Bool', dst=capped, value=True)
     fb.label(ncp)
     fb.op('Bool', dst=dfuel_need, value=False)
+    fb.op('Bool', dst=dfuel_early, value=False)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=nfu)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_FUEL)),
-          b=b.const('f64', CAP_FUEL_MIN), offset=nfu)
+    fc_net = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_FUEL))
+    fb.op('JSGte', a=fc_net, b=b.const('f64', CAP_FUEL_MIN), offset=nfu)
     fb.op('Bool', dst=dfuel_need, value=True)
+    fc_cap = b.call('ent.Faction.getCachedResProd', fac, b.const('i32', RES_FUEL))
+    fb.op('JSGte', a=fc_cap, b=b.const('f64', CAP_FUEL_EARLY), offset=nfe)
+    fb.op('JSGte', a=fc_net, b=b.const('f64', CAP_FUEL_EARLY), offset=nfe)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_FUEL)),
+          b=b.const('f64', CAP_FUEL_EARLY), offset=nfe)
+    fb.op('Bool', dst=dfuel_early, value=True)
+    fb.label(nfe)
     fb.label(nfu)
     fb.op('JTrue', cond=capped, offset=in_loop)
     fb.op('JTrue', cond=dfuel_need, offset=in_loop)
@@ -475,12 +488,15 @@ def _cap_request(fb, b, cx, fac, now, res):
         fb.label(nxt1)
         f_cands = candidates(name, KEYS[CAP_FUEL_KEY])
         if f_cands:
-            nxtf = _uid('rcm')
+            nxtf, fe_done = _uid('rcm'), _uid('rcq')
             fb.op('JFalse', cond=dfuel_need, offset=nxtf)
             for tf, _ in f_cands:
                 fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', res, fb.string(tf)), offset=nxtf)
             fb.op('Mov', dst=kr, src=b.const('f64', CAP_FUEL_KEY))
             fb.op('Mov', dst=pr, src=b.const('f64', RR_P_CAP))
+            fb.op('JFalse', cond=dfuel_early, offset=fe_done)
+            fb.op('Mov', dst=pr, src=b.const('f64', RR_P_FUEL_EARLY))
+            fb.label(fe_done)
             fb.op('JAlways', offset=post)
             fb.label(nxtf)
         fb.op('JAlways', offset=stage2)
