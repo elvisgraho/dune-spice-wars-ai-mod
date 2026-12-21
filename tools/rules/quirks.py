@@ -1,0 +1,347 @@
+"""Village quirk-stacking and Corrino AdministrativeConsolidation scoring (`rules/econ.py` helper).
+
+Reads `ent.Structure.villageTraits` (`hxbit.ArrayProxyData.array` of trait ID strings) directly because
+`logic.Upgrades.getUpgradeFactor()` returns 1.0 on domain/conversion/all-domain village quirks (`Merchants`,
+`DataBrokers`, `DesertMiners`, `SupplyChains`, `Versatile`, `IntersectingData`, `WaterTraders`, `GlassSculptors`,
+`HardWorkers`, `WellDiggers`, `StrongNetwork`, `Plunderers`). Scores `InvestmentOffice`, Corrino `PropagandaOffice`,
+quirk-matched domain outputs, 3-domain completion, Corrino 4-same-domain upkeep consolidation, and `ProcessingPlant`.
+"""
+from rules.common import *  # noqa: F401,F403
+
+INV_SOL_NET_MIN = -10     # min net Solari/day for InvestmentOffice unless Solari stock >= INV_SOL_STOCK_MIN
+INV_SOL_STOCK_MIN = 200   # fallback Solari stock floor for InvestmentOffice when net Solari < INV_SOL_NET_MIN
+INV_BONUS_LO = 30         # InvestmentOffice score boost on 1 econ quirk / Spice+ing_hw / special region
+INV_BONUS_HI = 50         # InvestmentOffice score boost on >=2 econ quirks or 1-hop Corrino with >=1 econ quirk
+PROP_AUTH_NET_MIN = 2.5   # min net Authority/day before Corrino builds PropagandaOffice (-1 Auth/day upkeep)
+PROP_OCC_MIN = 2          # min occupied building slots on a 1-hop Corrino village for PropagandaOffice
+PROP_BONUS = 35           # PropagandaOffice score boost on qualifying Corrino villages
+THREE_DOM_BONUS = 28      # bonus to complete the 3rd domain on SupplyChains / Versatile / IntersectingData villages
+COR_CONS2_BONUS = 14      # Corrino AdministrativeConsolidation synergy at domainCount == 2 (Economy / Statecraft)
+COR_CONS3_BONUS = 24      # Corrino AdministrativeConsolidation synergy at domainCount == 3 (completes 4-same -20% upkeep)
+PROC_PLANT_BONUS = 22     # ProcessingPlant priority boost on PreciousMetals villages (+16..+42 net Solari/day)
+MERCH_SOL_PER_BLD = 3     # Merchants: +3 Solari/day per Economy building per quirk stack
+DBROK_SOL_PER_BLD = 3     # DataBrokers: +3 Solari/day per Statecraft building per quirk stack
+DMIN_PC_PER_BLD = 1       # DesertMiners: +1 Plascrete/day per Economy building per quirk stack
+GLASS_SOL_PER_FAC = 5     # GlassSculptors: 0.5 x 10 Plascrete = +5 Solari/day per PlascreteFactory per quirk stack
+
+ECO_DOM_QUIRKS = frozenset({'Merchants', 'DesertMiners'})
+STATE_DOM_QUIRKS = frozenset({'DataBrokers', 'StrongNetwork'})
+THREE_DOM_QUIRKS = frozenset({'SupplyChains', 'Versatile', 'IntersectingData'})
+WATER_QUIRKS = frozenset({'WaterTraders'})
+GLASS_QUIRKS = frozenset({'GlassSculptors'})
+ING_HW_QUIRKS = frozenset({'IngeniousMind', 'HardWorkers', 'Versatile'})
+_EXTRA_ECON_QUIRKS = frozenset({'WellDiggers', 'Scholarly', 'Industrious', 'Scientists', 'SecretHolders'})
+
+
+def _village_specialty_rows():
+    return [r for r in game_rows('trait', False)
+            if ((r.get('props') or {}).get('tip') or {}).get('cat') == 'VillageSpecialty']
+
+
+def sol_quirks():
+    """CDB-derived VillageSpecialty trait IDs that directly produce or multiply village Solari/Spice output."""
+    out = set()
+    for r in _village_specialty_rows():
+        tid = r['id']
+        if tid in ING_HW_QUIRKS:
+            out.add(tid)
+            continue
+        for a in r.get('attributes') or []:
+            if (a.get('target') or {}).get('resource') == 'Solari' and a.get('ref') != 'EnemyDeath_AllyRegionTResGain_Flat':
+                out.add(tid)
+                break
+    return frozenset(out)
+
+
+def econ_quirks():
+    """CDB-derived VillageSpecialty trait IDs worth multiplying with InvestmentOffice."""
+    valid = {r['id'] for r in _village_specialty_rows()}
+    wanted = (sol_quirks() | ECO_DOM_QUIRKS | STATE_DOM_QUIRKS | THREE_DOM_QUIRKS
+              | WATER_QUIRKS | GLASS_QUIRKS | _EXTRA_ECON_QUIRKS)
+    return frozenset(wanted & valid)
+
+
+SOL_QUIRKS = sol_quirks()
+ECON_QUIRKS = econ_quirks()
+
+
+def village_domain_kinds():
+    """{'Economy': tuple, 'Statecraft': tuple, 'Military': tuple} of buildable village buildings from CDB."""
+    out = {'Economy': [], 'Statecraft': [], 'Military': []}
+    for r in game_rows('building', False):
+        bid = r.get('id') or ''
+        dom = r.get('domain')
+        cat = ((r.get('props') or {}).get('tip') or {}).get('cat')
+        if (dom in out and cat in ('Buildings', 'MajorBuilding')
+                and not bid.startswith(('Main_', 'MB', 'SI')) and bid != 'NuclearSilo'):
+            out[dom].append(bid)
+    return {d: tuple(sorted(v)) for d, v in out.items()}
+
+
+def emit_village_quirk_flags(fb, b, cx, s):
+    """Read `s.villageTraits.array` once and return a dict of definitely-assigned count/bool registers:
+    `n_econ`, `n_sol`, `has_merch`, `has_dbrok`, `has_dmin`, `has_3dom`, `has_wtrad`, `has_glass`, `has_ing_hw`."""
+    i32, bty = cx.t('i32'), cx.t('bool')
+    zi = b.const('i32', 0)
+    n_econ, n_sol = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=n_econ, src=zi)
+    fb.op('Mov', dst=n_sol, src=zi)
+    flags = {nm: fb.reg(bty) for nm in (
+        'has_merch', 'has_dbrok', 'has_dmin', 'has_3dom', 'has_wtrad', 'has_glass', 'has_ing_hw',
+    )}
+    for r_ in flags.values():
+        fb.op('Bool', dst=r_, value=False)
+    u = _uid('vqf')
+    done, lp = u + 'd', u + 'l'
+    vt = b.field(s, 'villageTraits')
+    fb.op('JNull', reg=vt, offset=done)
+    arr = b.cast(b.field(vt, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=done)
+    idx = fb.reg(i32)
+    fb.op('Mov', dst=idx, src=zi)
+    vlen = b.field(arr, 'length')
+    b.loop_head(lp)
+    fb.op('JSGte', a=idx, b=vlen, offset=done)
+    tid = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, idx), 'String')
+    fb.op('Incr', dst=idx)
+    fb.op('JNull', reg=tid, offset=lp)
+    for t_id in sorted(ECON_QUIRKS):
+        nx = _uid('vqt')
+        fb.op('JNotEq', a=b.call('String.__compare', tid, fb.dyn(fb.string(t_id))), b=zi, offset=nx)
+        fb.op('Incr', dst=n_econ)
+        if t_id in SOL_QUIRKS:
+            fb.op('Incr', dst=n_sol)
+        if t_id == 'Merchants':
+            fb.op('Bool', dst=flags['has_merch'], value=True)
+        elif t_id == 'DataBrokers':
+            fb.op('Bool', dst=flags['has_dbrok'], value=True)
+        elif t_id == 'DesertMiners':
+            fb.op('Bool', dst=flags['has_dmin'], value=True)
+        if t_id in THREE_DOM_QUIRKS:
+            fb.op('Bool', dst=flags['has_3dom'], value=True)
+        if t_id in WATER_QUIRKS:
+            fb.op('Bool', dst=flags['has_wtrad'], value=True)
+        if t_id in GLASS_QUIRKS:
+            fb.op('Bool', dst=flags['has_glass'], value=True)
+        if t_id in ING_HW_QUIRKS:
+            fb.op('Bool', dst=flags['has_ing_hw'], value=True)
+        fb.op('JAlways', offset=lp)
+        fb.label(nx)
+    fb.op('JAlways', offset=lp)
+    fb.label(done)
+    out = {'n_econ': n_econ, 'n_sol': n_sol}
+    out.update(flags)
+    return out
+
+
+def _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, done, dom_chk):
+    """Score `InvestmentOffice` (+30/+50) and Corrino `PropagandaOffice` (+35). Ineligible picks exit to `done`;
+    eligible picks add their bonus and jump to `dom_chk` to also receive Statecraft domain/consolidation synergy."""
+    zi, i1, i2 = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
+    u = _uid('qip')
+    # InvestmentOffice: sol_net >= -10 or sol >= 200; n_econ >= 1 or (Spice & has_ing_hw) or special (aiWeight >= 20)
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('InvestmentOffice'))), b=zi, offset=u + 'pr')
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', INV_SOL_NET_MIN), offset=u + 'isok')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', INV_SOL_STOCK_MIN), offset=done)
+    fb.label(u + 'isok')
+    fb.op('JSGte', a=qf['n_econ'], b=i1, offset=u + 'iq')
+    fb.op('JNull', reg=z, offset=done)
+    fb.op('JFalse', cond=qf['has_ing_hw'], offset=u + 'isp')
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', z), offset=u + 'iq')
+    fb.label(u + 'isp')
+    iaw = fb.get(z, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=iaw, offset=done)
+    iawf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=iawf, src=iaw)
+    fb.op('JSLt', a=iawf, b=b.const('f64', 20), offset=done)
+    fb.label(u + 'iq')
+    fb.op('JSGte', a=qf['n_econ'], b=i2, offset=u + 'ihi')
+    fb.op('JFalse', cond=is_cor, offset=u + 'ilo')
+    fb.op('JNotEq', a=hops, b=i1, offset=u + 'ilo')
+    fb.op('JSGte', a=qf['n_econ'], b=i1, offset=u + 'ihi')
+    fb.label(u + 'ilo')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', INV_BONUS_LO))
+    fb.op('JAlways', offset=dom_chk)
+    fb.label(u + 'ihi')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', INV_BONUS_HI))
+    fb.op('JAlways', offset=dom_chk)
+
+    # PropagandaOffice (Corrino-only): auth_net >= 2.5 AND (1-hop & occ >= 2 OR Spice OR PreciousMetals OR n_sol >= 1)
+    fb.label(u + 'pr')
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('PropagandaOffice'))), b=zi, offset=u + 'nx')
+    fb.op('JFalse', cond=is_cor, offset=done)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)),
+          b=_ratio(fb, b, PROP_AUTH_NET_MIN), offset=done)
+    fb.op('JSGte', a=qf['n_sol'], b=i1, offset=u + 'pok')
+    fb.op('JNotEq', a=hops, b=i1, offset=u + 'pz')
+    gos = cx.fn('ent.Structure.getOccupiedOutpostSlots')
+    gnul = fb.reg(cx.code.types[gos.type.value].definition.args[1].value)
+    fb.op('Null', dst=gnul)
+    occ = fb.reg(cx.t('i32'))
+    fb.op('Call2', dst=occ, fun=gos.findex.value, arg0=s, arg1=gnul)
+    fb.op('JSGte', a=occ, b=b.const('i32', PROP_OCC_MIN), offset=u + 'pok')
+    fb.label(u + 'pz')
+    fb.op('JNull', reg=z, offset=done)
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', z), offset=u + 'pok')
+    fb.op('JTrue', cond=b.call('ent.Zone.hasNaturalResourceOptimizedWithBuilding', z, fb.string('ProcessingPlant')),
+          offset=u + 'pok')
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'pok')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', PROP_BONUS))
+    fb.op('JAlways', offset=dom_chk)
+    fb.label(u + 'nx')
+
+
+def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_pc):
+    """Add village quirk-stacking, InvestmentOffice, PropagandaOffice, ProcessingPlant, 3-domain completion,
+    and Corrino 4-same-domain AdministrativeConsolidation bonuses to `res` (village structures only)."""
+    i32, f64 = cx.t('i32'), cx.t('f64')
+    zi, i1, i2, i3 = (b.const('i32', v) for v in (0, 1, 2, 3))
+    u = _uid('qbb')
+    done, dom_chk = u + 'd', u + 'dc'
+    fb.op('JNull', reg=up, offset=done)
+    sk = b.field(s, 'kind')
+    fb.op('JNull', reg=sk, offset=done)
+    for vk in ('Village', 'VillageFortified'):
+        fb.op('JEq', a=b.call('String.__compare', sk, fb.dyn(fb.string(vk))), b=zi, offset=u + 'v')
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'v')
+
+    # Corrino flag, hop distance to active main base, and quirk stack count (1.0 .. 3.0)
+    is_cor = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=is_cor, value=False)
+    fk = fb.get(fac, 'kind')
+    fb.op('JNull', reg=fk, offset=u + 'nc')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(fk, 'String'), fb.dyn(fb.string('Corrino'))), b=zi, offset=u + 'nc')
+    fb.op('Bool', dst=is_cor, value=True)
+    fb.label(u + 'nc')
+
+    hops = fb.reg(i32)
+    fb.op('Mov', dst=hops, src=b.const('i32', -1))
+    fb.op('JNull', reg=z, offset=u + 'nh')
+    gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
+    gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
+    fb.op('Null', dst=gnull)
+    fb.op('Call3', dst=hops, fun=gdb.findex.value, arg0=z, arg1=fac, arg2=gnull)
+    fb.label(u + 'nh')
+
+    stacks, tmp = fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=stacks, src=b.const('f64', 1))
+    fb.op('Mov', dst=tmp, src=b.const('f64', 0))
+    fb.op('JFalse', cond=is_cor, offset=u + 'si')
+    fb.op('JNotEq', a=hops, b=i1, offset=u + 'si')
+    fb.op('Add', dst=stacks, a=stacks, b=b.const('f64', 1))
+    fb.label(u + 'si')
+    gkc = cx.fn('logic.Upgrades.getKindCount')
+    nref = fb.reg(cx.code.types[gkc.type.value].definition.args[2].value)
+    fb.op('Null', dst=nref)
+    icnt = fb.reg(i32)
+    fb.op('Call3', dst=icnt, fun=gkc.findex.value, arg0=up, arg1=fb.string('InvestmentOffice'), arg2=nref)
+    fb.op('JSLte', a=icnt, b=zi, offset=u + 'sd')
+    fb.op('Add', dst=stacks, a=stacks, b=b.const('f64', 1))
+    fb.label(u + 'sd')
+
+    # InvestmentOffice & PropagandaOffice
+    _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, done, dom_chk)
+
+    # WaterTraders -> +1.0 * stacks * wind * rv_sol on DewCollector
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('DewCollector'))), b=zi, offset=u + 'ng')
+    fb.op('JFalse', cond=qf['has_wtrad'], offset=dom_chk)
+    fb.op('JNull', reg=z, offset=dom_chk)
+    wf = b.field(z, 'windForce')
+    fb.op('ToSFloat' if fb.regs[wf] != f64 else 'Mov', dst=tmp, src=wf)
+    fb.op('Mul', dst=tmp, a=tmp, b=stacks)
+    fb.op('Mul', dst=tmp, a=tmp, b=rv_sol)
+    fb.op('Add', dst=res, a=res, b=tmp)
+    fb.op('JAlways', offset=dom_chk)
+
+    # GlassSculptors -> +0.5 * stacks * 10 * rv_sol on PlascreteFactory
+    fb.label(u + 'ng')
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('PlascreteFactory'))), b=zi, offset=u + 'np')
+    fb.op('JFalse', cond=qf['has_glass'], offset=dom_chk)
+    fb.op('Mul', dst=tmp, a=stacks, b=b.const('f64', GLASS_SOL_PER_FAC))
+    fb.op('Mul', dst=tmp, a=tmp, b=rv_sol)
+    fb.op('Add', dst=res, a=res, b=tmp)
+    fb.op('JAlways', offset=dom_chk)
+
+    # ProcessingPlant -> +22 priority boost on PreciousMetals villages
+    fb.label(u + 'np')
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('ProcessingPlant'))), b=zi, offset=dom_chk)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', PROC_PLANT_BONUS))
+
+    # Classify village building into Economy (1), Statecraft (2), or Military (3)
+    fb.label(dom_chk)
+    vdoms = village_domain_kinds()
+    dom_c = fb.reg(i32)
+    dom_s = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=dom_c, src=zi)
+    fb.op('Null', dst=dom_s)
+    for dcode, dname in ((1, 'Economy'), (2, 'Statecraft'), (3, 'Military')):
+        for bid in vdoms[dname]:
+            nx = _uid('qdm')
+            fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string(bid))), b=zi, offset=nx)
+            fb.op('Mov', dst=dom_c, src=b.const('i32', dcode))
+            fb.op('Mov', dst=dom_s, src=fb.string(dname))
+            fb.op('JAlways', offset=u + 'dh')
+            fb.label(nx)
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'dh')
+
+    # Quirk-matched domain value: Merchants / DesertMiners (Economy), DataBrokers (Statecraft)
+    fb.op('JNotEq', a=dom_c, b=i1, offset=u + 'dst')
+    fb.op('JFalse', cond=qf['has_merch'], offset=u + 'ddm')
+    fb.op('Mul', dst=tmp, a=stacks, b=b.const('f64', MERCH_SOL_PER_BLD))
+    fb.op('Mul', dst=tmp, a=tmp, b=rv_sol)
+    fb.op('Add', dst=res, a=res, b=tmp)
+    fb.label(u + 'ddm')
+    fb.op('JFalse', cond=qf['has_dmin'], offset=u + 'dcnt')
+    fb.op('Mul', dst=tmp, a=stacks, b=b.const('f64', DMIN_PC_PER_BLD))
+    fb.op('Mul', dst=tmp, a=tmp, b=rv_pc)
+    fb.op('Add', dst=res, a=res, b=tmp)
+    fb.op('JAlways', offset=u + 'dcnt')
+    fb.label(u + 'dst')
+    fb.op('JNotEq', a=dom_c, b=i2, offset=u + 'dcnt')
+    fb.op('JFalse', cond=qf['has_dbrok'], offset=u + 'dcnt')
+    fb.op('Mul', dst=tmp, a=stacks, b=b.const('f64', DBROK_SOL_PER_BLD))
+    fb.op('Mul', dst=tmp, a=tmp, b=rv_sol)
+    fb.op('Add', dst=res, a=res, b=tmp)
+
+    # domainCount(up, dom_s, null, null): shared by 3-domain completion and Corrino AdministrativeConsolidation
+    fb.label(u + 'dcnt')
+    dc = cx.fn('logic.Upgrades.domainCount')
+    dc_nstr = fb.reg(cx.t('String'))
+    dc_ndist = fb.reg(cx.code.types[dc.type.value].definition.args[3].value)
+    fb.op('Null', dst=dc_nstr)
+    fb.op('Null', dst=dc_ndist)
+    cnt = fb.reg(i32)
+    fb.op('Call4', dst=cnt, fun=dc.findex.value, arg0=up, arg1=dom_s, arg2=dc_nstr, arg3=dc_ndist)
+
+    # SupplyChains / Versatile / IntersectingData: +28 when completing the 3rd domain (cnt == 0 & other 2 >= 1)
+    fb.op('JFalse', cond=qf['has_3dom'], offset=u + 'cor')
+    fb.op('JNotEq', a=cnt, b=zi, offset=u + 'cor')
+    ndom, dcur = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=ndom, src=zi)
+    for dname in ('Economy', 'Statecraft', 'Military'):
+        skp = _uid('q3')
+        fb.op('Call4', dst=dcur, fun=dc.findex.value, arg0=up, arg1=fb.string(dname), arg2=dc_nstr, arg3=dc_ndist)
+        fb.op('JSLte', a=dcur, b=zi, offset=skp)
+        fb.op('Incr', dst=ndom)
+        fb.label(skp)
+    fb.op('JSLt', a=ndom, b=i2, offset=u + 'cor')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', THREE_DOM_BONUS))
+
+    # Corrino 4-same-domain AdministrativeConsolidation synergy (Economy / Statecraft): +14 at 2, +24 at 3
+    fb.label(u + 'cor')
+    fb.op('JFalse', cond=is_cor, offset=done)
+    fb.op('JEq', a=dom_c, b=i3, offset=done)
+    fb.op('JEq', a=cnt, b=i2, offset=u + 'c2')
+    fb.op('JEq', a=cnt, b=i3, offset=u + 'c3')
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'c2')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', COR_CONS2_BONUS))
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'c3')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', COR_CONS3_BONUS))
+    fb.label(done)

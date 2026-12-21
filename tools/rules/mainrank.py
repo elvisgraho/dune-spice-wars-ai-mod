@@ -48,7 +48,10 @@ ECON_MAIN_KINDS = (
     'Main_ChoamBranch', 'Main_IntelAgency', 'Main_Monument',
 )
 MAINB_DIST_BONUS = 25         # ImpBase district progression / completion score bonus
-MAINB_MONUMENT_BONUS = 40     # ImpBase Main_Monument score bonus once >= 1 L2/L3 district is completed
+MAINB_MONUMENT_BONUS = 40     # ImpBase Main_Monument score bonus once >= 1 non-Econ L2/L3 district is completed
+MAINB_MONUMENT_EC_BONUS = 95  # ImpBase Main_Monument bonus when Economy L2/L3 (n_ec >= 2) is active (beats IntelAgency +85)
+MAINB_MASON_BONUS = 25        # Main_MasonGuild bonus once >= MAINB_MASON_FULL full villages stand (+10 Sol/d each)
+MAINB_MASON_FULL = 3          # min owned villages with 0 empty building slots for Main_MasonGuild bonus
 MAINB_FUSION_BONUS = 40       # Main_FusionPlant bonus when dfuel & net FuelCell < MAINB_FUSION_FC
 MAINB_FUSION_FC = 15          # net/free FuelCell below which Main_FusionPlant gets priority
 MAINB_INTEL_BONUS = 85        # Main_IntelAgency bonus when net Intel/day < MAINB_INTEL_MIN & core up / Base #2+ (0+45+85=130 > Monument 104 / RecyclingVats 119, < FusionPlant 213 / Command 236)
@@ -223,13 +226,16 @@ def _emit_impbase_district_bonus(fb, b, cx, s, ks, res, domains):
     fb.label(ldone)
     fb.op('Add', dst=tot, a=n_ec, b=n_mi)
     fb.op('Add', dst=tot, a=tot, b=n_st)
-    # Main_Monument: doubles all completed district bonuses (+30 Sol + 10% Sol -> +60 Sol + 20% Sol)
-    nmon, mon_hi, mon_lo = _uid('mdm'), _uid('mdh'), _uid('mdo')
+    # Main_Monument: doubles all completed district bonuses (+95 on Economy L2/L3 to outrank IntelAgency +85)
+    nmon, mon_ec, mon_hi, mon_lo = _uid('mdm'), _uid('mde'), _uid('mdh'), _uid('mdo')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Monument'))), b=zi, offset=nmon)
-    fb.op('JSGte', a=n_ec, b=i2, offset=mon_hi)
+    fb.op('JSGte', a=n_ec, b=i2, offset=mon_ec)
     fb.op('JSGte', a=n_mi, b=i2, offset=mon_hi)
     fb.op('JSGte', a=n_st, b=i2, offset=mon_hi)
     fb.op('JSGte', a=tot, b=i1, offset=mon_lo)
+    fb.op('JAlways', offset=done)
+    fb.label(mon_ec)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_MONUMENT_EC_BONUS))
     fb.op('JAlways', offset=done)
     fb.label(mon_hi)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_MONUMENT_BONUS))
@@ -348,6 +354,30 @@ def _emit_choam_branch_bonus(fb, b, cx, ks, res):
     fb.op('JAlways', offset=lp)
     fb.label(add_b)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_CHOAM_BONUS))
+    fb.label(done)
+
+
+def _emit_mason_guild_bonus(fb, b, cx, ks, res):
+    """Add +MAINB_MASON_BONUS to Main_MasonGuild once >= MAINB_MASON_FULL owned villages have 0 empty slots."""
+    done, add_b, lp = (_uid('mmg' + c) for c in ('d', 'a', 'l'))
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_MasonGuild'))), b=b.const('i32', 0), offset=done)
+    vs = b.call('ent.Faction.getVillages', 1)
+    fb.op('JNull', reg=vs, offset=done)
+    zi, i, full = b.const('i32', 0), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=zi)
+    fb.op('Mov', dst=full, src=zi)
+    vlen = b.field(vs, 'length')
+    b.loop_head(lp)
+    fb.op('JSGte', a=i, b=vlen, offset=done)
+    v = b.cast(b.call('hl.types.ArrayObj.getDyn', vs, i), 'ent.Structure')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=v, offset=lp)
+    fb.op('JNotEq', a=b.call('ent.Structure.getEmptyOutpostSlots', v), b=zi, offset=lp)
+    fb.op('Incr', dst=full)
+    fb.op('JSGte', a=full, b=b.const('i32', MAINB_MASON_FULL), offset=add_b)
+    fb.op('JAlways', offset=lp)
+    fb.label(add_b)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_MASON_BONUS))
     fb.label(done)
 
 
@@ -492,6 +522,9 @@ def build_main_rank(cx, helpers, new_ids, inner):
 
     # CHOAM Branch priority once >= 2 Spice Refineries or gross Spice/day >= MAINB_CHOAM_SPP
     _emit_choam_branch_bonus(fb, b, cx, ks, res)
+
+    # Mason Guild priority once >= MAINB_MASON_FULL full villages stand (+10 Solari/day per full village)
+    _emit_mason_guild_bonus(fb, b, cx, ks, res)
 
     # Early Intel Agency priority once core Econ + Command are up (or on Base #2+) while net Intel/day < MAINB_INTEL_MIN
     _emit_intel_agency_bonus(fb, b, cx, s, ks, res)

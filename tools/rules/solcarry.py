@@ -103,11 +103,12 @@ KIT_SOL_REC_BUF = 200   # headroom above kit floor (520 + 200 = 720) so one recr
 RECRUIT_ECON_CP = 32          # CP used threshold above which peacetime recruiting keeps RECRUIT_ECON_HEADROOM Solari/day
 RECRUIT_ECON_HEADROOM = 20.0  # extra Solari/day carry floor above unit_floor() when cp_used >= 32 outside siege / L2 muster+assault
 SOL_ECON_KINDS = frozenset({  # Solari-generating / multiplier buildings allowed when sol_net <= 0 under kitres/asnres
-    'Main_HarvesterWorks', 'Main_ChoamBranch', 'SpiceSilos', 'InvestmentOffice',
+    'Main_HarvesterWorks', 'Main_ChoamBranch', 'SpiceSilos', 'InvestmentOffice', 'PropagandaOffice',
 })
 UPKEEP_EXEMPT = frozenset({  # Solari-generating & multiplier buildings exempt from hard NaN carry vetoes
     'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks',
     'Main_ChoamBranch', 'Main_Monument', 'SpiceSilos',
+    'InvestmentOffice', 'PropagandaOffice',
 })
 BOTTLENECK_EXEMPT = (  # (kinds, resource index, net-prod threshold): exempt from carry NaN when stock >= BOTTLENECK_SOL
     (('FuelCellFactory', 'Main_FusionPlant'), RES_FUEL, 15),

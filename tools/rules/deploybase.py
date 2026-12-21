@@ -17,9 +17,11 @@ Two engine bugs kept Corrino at 1 ImpBase while starving gear & elite/drone recr
    rival visibly booming (`CHOAM >= 15%` or `Hegemony >= 13,000`), and `sol >= cost + 800` or `sol >= cost + 500`
    with `sol_net >= 85`; campaign `fwd == 1` requires `sol >= cost + 250`; both also preserve an active `bckrs`
    `MDefenseSabotage` Solari reserve + 20 pad), scan reconned neutral or own non-special, non-spice villages, pick
-   a forward staging village near `vtgt`'s main base when `bkv >= 2` (preferring `180..450` units from `vtgt`'s
-   main base) or a connected peacetime staging/expansion village (`<= 600` units from existing `ImpBase`s, peaking
-   near `350` units, and `>= 260` units from every enemy active Main Base), place via `getMainBaseDeployPlacement`
+   a forward staging village near `vtgt`'s main base when `bkv >= 2` (hard max `<= 400` units so `gfar` accepts assault
+   armies, strongly preferring `180..350` units with a `-0.20 * dist_to_own_base` near-side bias) or a connected
+   peacetime staging/expansion village (`<= 600` units from existing `ImpBase`s, peaking near `350` units, `>= 260`
+   units from every enemy active Main Base, plus 1-hop neighbor ring value for adjacent neutral/owned villages, Spice,
+   `PreciousMetals`, and Solari/Econ quirks), place via `getMainBaseDeployPlacement`
    (falling back to next candidates if null), and invoke `AbilityManager.useAbilityOn("DeployMainBase", ...)`.
 
 Both wrappers are gated with `gate_site` + `vanilla_gate` so `VANILLA_FACTIONS` stay pure vanilla."""
@@ -50,14 +52,78 @@ DEPLOY_RIVAL_CHOAM = 0.15       # rival CHOAM share ratio (>= 15%, bp >= 1500) t
 DEPLOY_RIVAL_HEG = 13000.0      # rival Hegemony (>= 13,000) that defers peacetime Base #2 for a forward campaign base
 RES_HEGEMONY = 7                # resource sheet row of Hegemony (ent.Faction.getResource)
 DEPLOY_FWD_MIN = 180            # safe staging distance from vtgt's Main Base (outside base guns 80 + margin)
-DEPLOY_FWD_MAX = 450            # preferred forward staging radius from vtgt's Main Base
+DEPLOY_FWD_IDEAL = 350          # strongly preferred forward staging upper bound (<= BC_FOOT_NEAR)
+DEPLOY_FWD_MAX = 400            # hard max forward staging distance from vtgt's Main Base (inside gfar assault reach)
+DEPLOY_FWD_OWN_BIAS = 0.20      # near-side bias on fwd == 1 (-0.20 * dist_to_own_base) so Base #2 lands on our side
 DEPLOY_PEACE_MIN_D = 180.0      # peacetime preferred min distance from existing ImpBase(s) (avoid dropping next door)
 DEPLOY_PEACE_IDEAL_D = 350.0    # peacetime ideal 2-3 hop expansion staging distance from existing ImpBase(s)
 DEPLOY_PEACE_MAX_D = 600.0      # peacetime hard max distance from existing ImpBase(s) (never split empire across map)
 DEPLOY_PEACE_ENEMY_MIN = 260.0  # peacetime hard min distance from any enemy active Main Base (avoid vproact bait)
 DEPLOY_PEACE_NEAR_PEN = 300.0   # peacetime score penalty when closer than DEPLOY_PEACE_MIN_D to own ImpBase
 DEPLOY_PEACE_OWN_PEN = 150.0    # peacetime score penalty for razing our own village instead of taking a neutral one
+DEPLOY_RING_VIL = 120.0         # peacetime 1-hop neutral/owned neighbor village bonus (+3W, -10% cost, +1 quirk stack, +10 Sol/d)
+DEPLOY_RING_SPICE = 180.0       # peacetime 1-hop neighbor Spice bonus (3x Harvester quirk stacking)
+DEPLOY_RING_ECON = 100.0        # peacetime 1-hop neighbor PreciousMetals or Solari/Econ quirk bonus
 DEPLOY_TRIES = 8                # max candidate villages tried per tick if placement returns null
+SOL_QUIRK_IDS = (
+    'Merchants', 'DataBrokers', 'SupplyChains', 'WaterTraders', 'GlassSculptors',
+    'IngeniousMind', 'HardWorkers', 'Versatile', 'DesertMiners', 'WellDiggers',
+)
+
+
+def _has_fac_trait(fb, b, cx, obj, fac, tid, yes):
+    """Jump to `yes` when `obj` has trait `tid` for `fac` (TraitsManager.has arg4=forFaction, FoW-safe)."""
+    tm = b.call('ent.Object.get_traits', obj)
+    no = _uid('db_hfn')
+    fb.op('JNull', reg=tm, offset=no)
+    hf = cx.fn('logic.TraitsManager.has')
+    ha = [a.value for a in cx.code.types[hf.type.value].definition.args]
+    assert ha[4] == cx.t('ent.Faction'), f'TraitsManager.has arg4 mismatch: {ha[4]}'
+    regs = [tm, fb.string(tid)] + [fac if k == 4 else fb.reg(ha[k]) for k in range(2, len(ha))]
+    for k in range(2, len(ha)):
+        if k != 4:
+            fb.op('Null', dst=regs[k])
+    hr = fb.reg(cx.t('bool'))
+    fb.op('CallN', dst=hr, fun=hf.findex.value, args=regs)
+    fb.op('JTrue', cond=hr, offset=yes)
+    fb.label(no)
+
+
+def _new_quirk_map(fb, b, cx, one_f):
+    """Build a StringMap containing SOL_QUIRK_IDS -> 1.0 for O(1) villageTraits lookup."""
+    qm, qv = fb.reg(cx.t('haxe.ds.StringMap')), fb.reg(cx.t('void'))
+    fb.op('New', dst=qm)
+    fb.op('Call1', dst=qv, fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=qm)
+    qset, qone = cx.fn('haxe.ds.StringMap.set').findex.value, fb.dyn(one_f)
+    for qid in SOL_QUIRK_IDS:
+        fb.op('Call3', dst=qv, fun=qset, arg0=qm, arg1=fb.string(qid), arg2=qone)
+    return qm
+
+
+def _min_mb_dist(fb, b, fac, my_mbs, st_e, mb_e, mi, md, out_d, big_d, zero):
+    """Store distance from `st_e` to `fac`'s nearest ImpBase (fallback `get_mainBase`) in `out_d`."""
+    lp, fb_lbl, ok = _uid('mbl'), _uid('mbf'), _uid('mbk')
+    fb.op('Mov', dst=out_d, src=big_d)
+    fb.op('JNull', reg=my_mbs, offset=fb_lbl)
+    fb.op('Mov', dst=mi, src=b.const('i32', 0))
+    b.loop_head(lp)
+    fb.op('JSGte', a=mi, b=b.field(my_mbs, 'length'), offset=fb_lbl)
+    mbd = b.call('hl.types.ArrayObj.getDyn', my_mbs, mi)
+    fb.op('Incr', dst=mi)
+    mb = b.as_a(mbd, 'ent.Structure', lp)
+    fb.op('Mov', dst=mb_e, src=mb)
+    fb.op('Mov', dst=md, src=b.call('ent.Entity.getDistTo', st_e, mb_e))
+    fb.op('JSGte', a=md, b=out_d, offset=lp)
+    fb.op('Mov', dst=out_d, src=md)
+    fb.op('JAlways', offset=lp)
+    fb.label(fb_lbl)
+    fb.op('JSLt', a=out_d, b=big_d, offset=ok)
+    fb.op('Mov', dst=out_d, src=zero)
+    mb0 = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb0, offset=ok)
+    fb.op('Mov', dst=mb_e, src=mb0)
+    fb.op('Mov', dst=out_d, src=b.call('ent.Entity.getDistTo', st_e, mb_e))
+    fb.label(ok)
 
 
 def _deploy_sol_cost(fb, b, cx, fac, dt_t, dt_struct_idx):
@@ -426,15 +492,17 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('Neg', dst=neg_inf, src=big_d)
     best = fb.reg(cx.t('ent.Structure'))
     fb.op('Null', dst=best)
-    best_sc, best_d, sc, dd, md, ed = (fb.reg(f64) for _ in range(6))
-    for _r in (best_sc, best_d, sc, dd, md, ed):
+    best_sc, best_d, sc, dd, md, ed, own_d = (fb.reg(f64) for _ in range(7))
+    for _r in (best_sc, best_d, sc, dd, md, ed, own_d):
         fb.op('Mov', dst=_r, src=zero)
-    vi, mi, fi, fmi = (fb.reg(i32) for _ in range(4))
-    for _r in (vi, mi, fi, fmi):
+    vi, mi, fi, fmi, ni, qi = (fb.reg(i32) for _ in range(6))
+    for _r in (vi, mi, fi, fmi, ni, qi):
         fb.op('Mov', dst=_r, src=b.const('i32', 0))
-    st_e, mb_e = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=st_e)
-    fb.op('Null', dst=mb_e)
+    st_e, mb_e, nv_e = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
+    for _r in (st_e, mb_e, nv_e):
+        fb.op('Null', dst=_r)
+    qmap = _new_quirk_map(fb, b, cx, b.const('f64', 1.0))
+    fwd_bias = _ratio(fb, b, DEPLOY_FWD_OWN_BIAS)
 
     b.loop_head('try_lp')
     fb.op('JSGte', a=tries, b=b.const('i32', DEPLOY_TRIES), offset='defer_dep')
@@ -464,43 +532,29 @@ def build_deploybase_exec(cx, helpers, new_ids):
 
     fb.op('JNull', reg=tgt_mb, offset='econ_sc')
     fb.op('Mov', dst=dd, src=b.call('ent.Entity.getDistTo', st_e, tgt_mb))
+    # Hard cap: never drop fwd == 1 past DEPLOY_FWD_MAX (400u), where gfar rejects assault armies
+    fb.op('JSGt', a=dd, b=b.const('f64', DEPLOY_FWD_MAX), offset='vil_lp')
     fb.op('JSGte', a=dd, b=b.const('f64', DEPLOY_FWD_MIN), offset='fwd_hi')
     fb.op('Sub', dst=sc, a=b.const('f64', DEPLOY_FWD_MIN), b=dd)
     fb.op('Sub', dst=sc, a=b.const('f64', 1000), b=sc)
     fb.op('JAlways', offset='fwd_own')
     fb.label('fwd_hi')
-    fb.op('JSGt', a=dd, b=b.const('f64', DEPLOY_FWD_MAX), offset='fwd_far')
+    fb.op('JSGt', a=dd, b=b.const('f64', DEPLOY_FWD_IDEAL), offset='fwd_far')
     fb.op('Sub', dst=sc, a=b.const('f64', 10000), b=dd)
     fb.op('JAlways', offset='fwd_own')
     fb.label('fwd_far')
     fb.op('Sub', dst=sc, a=b.const('f64', 5000), b=dd)
     fb.label('fwd_own')
+    # Near-side bias: prefer landing on our side of tgt_mb (-0.20 * dist_to_own_base)
+    _min_mb_dist(fb, b, fac, my_mbs, st_e, mb_e, mi, md, own_d, big_d, zero)
+    fb.op('Mul', dst=md, a=own_d, b=fwd_bias)
+    fb.op('Sub', dst=sc, a=sc, b=md)
     fb.op('JNotEq', a=own, b=fac, offset='sc_cmp')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', 50))
     fb.op('JAlways', offset='sc_cmp')
 
     fb.label('econ_sc')
-    fb.op('Mov', dst=dd, src=big_d)
-    fb.op('JNull', reg=my_mbs, offset='mb_fb')
-    fb.op('Mov', dst=mi, src=b.const('i32', 0))
-    b.loop_head('mb_lp')
-    fb.op('JSGte', a=mi, b=b.field(my_mbs, 'length'), offset='mb_fb')
-    mbd = b.call('hl.types.ArrayObj.getDyn', my_mbs, mi)
-    fb.op('Incr', dst=mi)
-    mb = b.as_a(mbd, 'ent.Structure', 'mb_lp')
-    fb.op('Mov', dst=mb_e, src=mb)
-    fb.op('Mov', dst=md, src=b.call('ent.Entity.getDistTo', st_e, mb_e))
-    fb.op('JSGte', a=md, b=dd, offset='mb_lp')
-    fb.op('Mov', dst=dd, src=md)
-    fb.op('JAlways', offset='mb_lp')
-    fb.label('mb_fb')
-    fb.op('JSLt', a=dd, b=big_d, offset='econ_ok')
-    fb.op('Mov', dst=dd, src=zero)
-    mb0 = b.call('ent.Faction.get_mainBase', fac)
-    fb.op('JNull', reg=mb0, offset='econ_ok')
-    fb.op('Mov', dst=mb_e, src=mb0)
-    fb.op('Mov', dst=dd, src=b.call('ent.Entity.getDistTo', st_e, mb_e))
-    fb.label('econ_ok')
+    _min_mb_dist(fb, b, fac, my_mbs, st_e, mb_e, mi, md, dd, big_d, zero)
     # Peacetime (fwd == 0) placement sanity: never split empire > 600u across map or drop < 260u from an enemy Main Base
     fb.op('JSGt', a=dd, b=b.const('f64', DEPLOY_PEACE_MAX_D), offset='vil_lp')
     fb.op('JNull', reg=facs, offset='ef_done')
@@ -534,8 +588,45 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('JSGte', a=dd, b=b.const('f64', DEPLOY_PEACE_MIN_D), offset='near_ok')
     fb.op('Sub', dst=sc, a=sc, b=b.const('f64', DEPLOY_PEACE_NEAR_PEN))
     fb.label('near_ok')
-    fb.op('JNotEq', a=own, b=fac, offset='sc_cmp')
+    fb.op('JNotEq', a=own, b=fac, offset='ring_sc')
     fb.op('Sub', dst=sc, a=sc, b=b.const('f64', DEPLOY_PEACE_OWN_PEN))
+    fb.label('ring_sc')
+    # 1-hop neighbor ring economic scoring: adjacent villages gain +3W, -10% cost, +1 quirk stack, +10 Sol/d
+    nb = b.field(z, 'neighbors')
+    fb.op('JNull', reg=nb, offset='sc_cmp')
+    fb.op('Mov', dst=ni, src=b.const('i32', 0))
+    b.loop_head('nb_lp')
+    fb.op('JSGte', a=ni, b=b.field(nb, 'length'), offset='sc_cmp')
+    nzd = b.call('hl.types.ArrayObj.getDyn', nb, ni)
+    fb.op('Incr', dst=ni)
+    nz = b.as_a(nzd, 'ent.Zone', 'nb_lp')
+    nv = b.call('ent.Zone.getVillage', nz)
+    fb.op('JNull', reg=nv, offset='nb_lp')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', nv), offset='nb_lp')
+    fb.op('Mov', dst=nv_e, src=nv)
+    nvo = b.call('ent.Entity.get_owner', nv_e)
+    fb.op('JNull', reg=nvo, offset='nb_own_ok')
+    fb.op('JNotEq', a=nvo, b=fac, offset='nb_lp')
+    fb.label('nb_own_ok')
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_VIL))
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', nz), offset='nb_nsp')
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_SPICE))
+    fb.label('nb_nsp')
+    # +100 if neighbor zone has PreciousMetals (FoW-safe) OR reconned neighbor village has a Solari/Econ quirk
+    _has_fac_trait(fb, b, cx, nz, fac, 'PreciousMetals', 'nb_ec_y')
+    fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', nv, fac), offset='nb_lp')
+    vta = b.cast(fb.get(nv, 'villageTraits', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=vta, offset='nb_lp')
+    fb.op('Mov', dst=qi, src=b.const('i32', 0))
+    b.loop_head('nb_qk_lp')
+    fb.op('JSGte', a=qi, b=b.field(vta, 'length'), offset='nb_lp')
+    qel = b.call('hl.types.ArrayObj.getDyn', vta, qi)
+    fb.op('Incr', dst=qi)
+    fb.op('JNull', reg=qel, offset='nb_qk_lp')
+    fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', qmap, b.cast(qel, 'String')), offset='nb_qk_lp')
+    fb.label('nb_ec_y')
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_ECON))
+    fb.op('JAlways', offset='nb_lp')
 
     fb.label('sc_cmp')
     fb.op('JSLte', a=sc, b=best_sc, offset='vil_lp')
