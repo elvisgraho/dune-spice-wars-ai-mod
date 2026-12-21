@@ -299,12 +299,15 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLte', a=kgap, b=b.const('f64', 0), offset='kr_ng')
     b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(kgap))
     fb.label('kr_ng')
-    # Urgent MSupplyDrop exemption: only during an active Phase-2 strike (PHASE == 2 or fresh DROP_CAMP) and only while
-    # Intel < kri (once Intel >= kri, let MDefenseSabotage buy first whenever Intel - 100 < kri). Outside Phase 2,
-    # MSupplyDrop faces the same >= kri reserve check so repeated 100-Intel drops cannot drain the 500-Intel kit bank.
+    # Urgent MSupplyDrop exemption (Match #16 Lever #4): only during an active Phase-2 strike (PHASE == 2 or fresh
+    # DROP_CAMP) and only while Intel < DS_SOL_INT_MIN (350, early in the climb far from 500) and Intel < kri.
+    # Once 350 <= Intel < 500 (e.g. g2612 intel=426), hold Intel so MDefenseSabotage buys first; once
+    # Intel - op_intel_cost >= kri (surplus above 500), MSupplyDrop passes the normal >= kri reserve check below.
+    # Outside Phase 2, MSupplyDrop always faces the >= kri reserve check so repeated drops cannot drain the kit bank.
     k_sdok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=k_sdok, value=False)
     k_int = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
+    fb.op('JSGte', a=k_int, b=b.const('f64', DS_SOL_INT_MIN), offset='kr_sdd')
     fb.op('JSGte', a=k_int, b=kri, offset='kr_sdd')
     k_dcv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_CAMP), fb.dyn(fac))
     fb.op('JNull', reg=k_dcv, offset='kr_sdp')

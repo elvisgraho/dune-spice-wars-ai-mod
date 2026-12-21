@@ -71,7 +71,12 @@ CP_RES = 13           # resource sheet index of CommandPoint
 SOLGATE_LOG_T = 30    # s: `solgate` log throttle per faction
 FAST_DAYS = 3         # days of the fast Solari net mean (solari_carry): a fall shows within days, not NEED_DAYS
 SOL_BAL_T = 15        # s: sol-balance pace per faction (vanilla's CP deficit pacing, rules/army.py CP_DISBAND_T)
-KEEP_LAST = 1000000000   # sol-balance key added to an army holding one of our orders in Action: it goes last
+MAX_DISBAND_PER_TICK = 2  # at most 2 combat units disbanded per sol-balance tick so net prod / trades / spice settle
+LOW_CP_MAX = 3            # CP <= 3 non-specialist infantry (e.g. C_Trooper, C_Soldier) are shed first
+SPEC_CP_MIN = 5           # CP >= 5 units (Elites, C_Special, C_Drone, ...) are protected as high-tier specialists
+KEEP_MID = 1000000        # sol-balance key added to mid-tier (3 < CP < 5) non-specialists: shed after CP <= 3
+KEEP_LAST = 10000000      # sol-balance key added to a committed army (fighting / defense / REGROUP+): shed after idle
+KEEP_SPEC = 1000000000    # sol-balance key added to siege specialists / high-tier units: shed only if no non-specialists left
 ASN_MIN_ARMIES = 2    # living combat armies kept under a detected assassination (sol-recruit floor & sol-balance stop)
 INVESTIGATE_T = 7     # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
 SOL_CARRY_FLOOR = 500  # positive free Solari above this adds (hv - floor) / (2 * NEED_DAYS) to lasting carry
@@ -146,6 +151,22 @@ def unit_floor():
         if up.get('Solari', 0) > 0 and up.get('CommandPoint', 0) > 0 and (best is None or up['Solari'] < best):
             best = up['Solari']
     return best or 1
+
+
+def _specialist_units():
+    """Data-derived siege specialist and elite unit ids protected by `sol-balance`: ground HeavyDemo_Trait artillery
+    (C_Drone*), structure damage amplifiers (C_Special), and permanent elite/capital units whose base Solari upkeep
+    is >= 4 x CP (e.g. C_Elite / *_Elite, still protected even if ArrakisHeroes or TSmallFormation lowers live CP
+    from 5 to 4). Live CP >= SPEC_CP_MIN (5) and FuelCell > 0 checks in `build_sol_balance` cover all other heavy/fuel units."""
+    from rules.focus import _siege_artillery_units, struct_amp_units
+    out = set(_siege_artillery_units()) | set(struct_amp_units())
+    for r in game_rows('unit', False):
+        up = {u.get('res'): float(u.get('qty') or 0) for u in ((r.get('costs') or {}).get('upkeep') or [])}
+        cp = up.get('CommandPoint', 0)
+        traits = {t.get('ref') for t in (r.get('traits') or [])}
+        if cp > 0 and up.get('FuelCell', 0) == 0 and up.get('Solari', 0) >= 4 * cp and 'NoHealthRegen' not in traits:
+            out.add(r['id'])
+    return sorted(out)
 
 
 def _alpha(fb, b, dst, age, span, u):
@@ -508,7 +529,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fac = b.cast(b.field(b.field(0, 'controller'), 'owner'), 'ent.Faction')
     fb.op('JNull', reg=fac, offset='orig')
     zero = b.const('f64', 0)
-    ks, ki = b.const('i32', RES_SOLARI), b.const('i32', CP_RES)
+    ks, ki, kf = b.const('i32', RES_SOLARI), b.const('i32', CP_RES), b.const('i32', RES_FUEL)
     net, stock, cv = solari_carry(fb, b, cx, fac, persist=True)   # net: the persistent net (both means agree on a fall); cv: its carry, the debt repaid over the horizon or not
     tnow = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
@@ -585,20 +606,33 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     b.call('hl.types.ArrayObj.push', cands, fb.dyn(a))
     fb.op('JAlways', offset='scan')
     fb.label('pick')
+    fb.op('JSLte', a=b.field(cands, 'length'), b=b.const('i32', 0), offset='orig')
+    spec_kinds = _specialist_units()
+    spm = fb.reg(cx.t('haxe.ds.StringMap'))
+    fb.op('New', dst=spm)
+    v_sp = fb.reg(cx.t('void'))
+    fb.op('Call1', dst=v_sp, fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=spm)
+    sp_one = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=sp_one, value=True)
+    for sk in spec_kinds:
+        b.call('haxe.ds.StringMap.set', spm, fb.string(sk), fb.dyn(sp_one))
     need, got = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Sub', dst=need, a=zero, b=cv)
     fb.op('Mov', dst=got, src=zero)
+    dcnt = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=dcnt, src=b.const('i32', 0))
     best, bk, k = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
     ce = fb.reg(cx.t('ent.Entity'))
     ti, oix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     b.loop_head('sel')
+    fb.op('JSGte', a=dcnt, b=b.const('i32', MAX_DISBAND_PER_TICK), offset='orig')
     fb.op('JSGte', a=got, b=need, offset='orig')
     fb.op('JSGte', a=net, b=zero, offset='orig')
     fb.op('JFalse', cond=asn, offset='sel_go')
     fb.op('JSLte', a=b.field(cands, 'length'), b=b.const('i32', ASN_MIN_ARMIES), offset='orig')
     fb.label('sel_go')
     fb.op('Null', dst=best)
-    fb.op('Mov', dst=bk, src=b.const('f64', 2 * KEEP_LAST))
+    fb.op('Mov', dst=bk, src=b.const('f64', 2 * KEEP_SPEC))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     b.loop_head('mn')
     fb.op('JSGte', a=k, b=b.field(cands, 'length'), offset='mnd')
@@ -651,6 +685,23 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     key = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=key, fun=pw, arg0=c)   # power per Solari of upkeep: the least of it goes first
     fb.op('SDiv', dst=key, a=key, b=b.call('ent.Entity.getUpkeep', c, ks, nul))
+    # Tier protection (Match #16 Lever #4): shed low-tier infantry (CP <= 3, non-specialist) first,
+    # mid-tier (3 < CP < 5, non-specialist) next, and protect high-tier / siege specialists
+    # (HeavyDemo_Trait ground artillery, struct_amp_units, Elites, CP >= 5, or FuelCell > 0)
+    # whenever any non-specialist unit is still eligible to disband.
+    cp_c = b.call('ent.Entity.getUpkeep', c, ki, nul)
+    fb.op('JSGte', a=cp_c, b=b.const('f64', SPEC_CP_MIN), offset='t_sp')
+    fb.op('JSGt', a=b.call('ent.Entity.getUpkeep', c, kf, nul), b=zero, offset='t_sp')
+    ck_s = b.cast(fb.get(c, 'kind'), 'String')
+    fb.op('JNull', reg=ck_s, offset='t_chk')
+    fb.op('JTrue', cond=b.call('haxe.ds.StringMap.exists', spm, ck_s), offset='t_sp')
+    fb.label('t_chk')
+    fb.op('JSLte', a=cp_c, b=b.const('f64', LOW_CP_MAX), offset='t_dn')
+    fb.op('Add', dst=key, a=key, b=b.const('f64', KEEP_MID))
+    fb.op('JAlways', offset='t_dn')
+    fb.label('t_sp')
+    fb.op('Add', dst=key, a=key, b=b.const('f64', KEEP_SPEC))
+    fb.label('t_dn')
     # committed: an army in combat, an army near the base while it is besieged, an army standing near a threatened owned village (`tvs`),
     # or an army in one of our Defense orders or any order at REGROUP+. Its value is the fight it is in: it goes
     # last, and under a real base siege not at all
@@ -710,6 +761,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('ToSFloat', dst=rf, src=ri)
     _log_ev(fb, b, cx, helpers, 'soldis', [('f', fb.get(fac, 'kind')), ('a', best), ('sol', upb), ('net', net), ('stock', stock), ('r', rf)])
     fb.op('JNotEq', a=ri, b=b.const('i32', 1), offset='sel')   # refused: the next candidate
+    fb.op('Incr', dst=dcnt)
     fb.op('Add', dst=got, a=got, b=upb)
     credit_net(fb, b, cx, fac, net, upb)
     fb.op('JAlways', offset='sel')

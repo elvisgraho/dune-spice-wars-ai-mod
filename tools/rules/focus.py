@@ -63,6 +63,10 @@ FGRP_AMP_PIN_R = 45.0    # struct_amp_units (C_Special) pin to M when !finish_ra
 FGRP_VIP_NEAR_R = 35.0   # enemy within this distance of an mamp flamer gets VIP-protection priority
 FGRP_VIP_BOOST = 3.0     # effective dpsc multiplier for enemies targeting/diving mamp flamers or mart artillery
 FGRP_MELEE_R = 20.0      # attackRange at or below which a diver targeting artillery unpins that artillery unit
+FGRP_SIEGE_AT_R = 95.0   # base-kill group is ALREADY at M when closest member dmemM <= this
+FGRP_SIEGE_ENG_R = 95.0  # when at_base (dmemM <= 95), max enemy dist from M to engage unprovoked
+FGRP_SIEGE_FIRE_R = 115.0  # when at_base, max enemy dist from M even when actively targeting a group member (mmem)
+FGRP_DROP_ENG_R = 85.0   # tighter perimeter when a friendly Supply Drop (DROP_ZONES) is active on M's zone
 
 
 def _siege_artillery_units():
@@ -515,6 +519,30 @@ def build_focus(cx, helpers):
             b.call('haxe.ds.ObjectMap.set', mocc, fb.dyn(bra), fb.dyn(one))
             fb.op('JAlways', offset=E('brm'))
         fb.label(E('fr_d'))
+        if order is None:
+            # Main-base siege perimeter: once our force is already at M (dmemM <= FGRP_SIEGE_AT_R), do not chase
+            # defenders outside the base / Supply Drop perimeter (prevents 135-154u detours off a sabotaged base and
+            # out of MSupplyDrop). Keep full army-relative engagement while approaching (dmemM > FGRP_SIEGE_AT_R).
+            at_base = fb.reg(cx.t('bool'))
+            fb.op('Bool', dst=at_base, value=False)
+            fb.op('JSGt', a=dmemM, b=b.const('f64', FGRP_SIEGE_AT_R), offset=E('ab_d'))
+            fb.op('Bool', dst=at_base, value=True)
+            fb.label(E('ab_d'))
+            has_drop = fb.reg(cx.t('bool'))
+            fb.op('Bool', dst=has_drop, value=False)
+            siege_r = fb.reg(cx.t('f64'))
+            fb.op('Mov', dst=siege_r, src=b.const('f64', FGRP_SIEGE_ENG_R))
+            fb.op('JFalse', cond=at_base, offset=E('sd_d'))
+            sdz_ = b.call('ent.Entity.get_zone', M)
+            fb.op('JNull', reg=sdz_, offset=E('sd_d'))
+            sdv_ = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(sdz_))
+            fb.op('JNull', reg=sdv_, offset=E('sd_d'))
+            sdq_ = fb.reg(cx.t('f64'))
+            fb.op('SafeCast', dst=sdq_, src=sdv_)
+            fb.op('JSLte', a=sdq_, b=t, offset=E('sd_d'))
+            fb.op('Bool', dst=has_drop, value=True)
+            fb.op('Mov', dst=siege_r, src=b.const('f64', FGRP_DROP_ENG_R))
+            fb.label(E('sd_d'))
         # ---- the enemies
         bx = fb.reg(cx.t('ent.Army'))
         fb.op('Null', dst=bx)
@@ -551,6 +579,8 @@ def build_focus(cx, helpers):
         if order is None:
             xvip = fb.reg(cx.t('bool'))
             fb.op('Bool', dst=xvip, value=False)
+            xtgt = fb.reg(cx.t('bool'))
+            fb.op('Bool', dst=xtgt, value=False)
         xft = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=xft, src=b.call('ent.Entity.getFightingTarget', xe))
         fb.op('JSGt', a=dxM, b=b.const('f64', BK_ENGAGE_R), offset=E('xnm'))
@@ -560,11 +590,20 @@ def build_focus(cx, helpers):
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mmem, fb.dyn(xft)), offset=E('xnft'))
         fb.op('Bool', dst=xnear, value=True)
         if order is None:
+            fb.op('Bool', dst=xtgt, value=True)
             fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', mamp, fb.dyn(xft)), offset=E('xvset'))
             fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mart, fb.dyn(xft)), offset=E('xnft'))
             fb.label(E('xvset'))
             fb.op('Bool', dst=xvip, value=True)
         fb.label(E('xnft'))
+        if order is None:
+            # Already at Main Base (dmemM <= 95): only engage enemies contesting M (<= 95u; <= 85u under friendly
+            # Supply Drop) OR actively targeting a group member right on the perimeter (<= 115u). Never chase > 115u.
+            fb.op('JFalse', cond=at_base, offset=E('xab_ok'))
+            fb.op('JSLte', a=dxM, b=siege_r, offset=E('xab_ok'))
+            fb.op('JFalse', cond=xtgt, offset=E('x'))
+            fb.op('JSGt', a=dxM, b=b.const('f64', FGRP_SIEGE_FIRE_R), offset=E('x'))
+            fb.label(E('xab_ok'))
         # Coarse bounding-sphere reject (every group member is within FGRP_MEM_R of M)
         fb.op('JTrue', cond=xnear, offset=E('xnr'))
         fb.op('JSGt', a=dxM, b=b.const('f64', FGRP_MEM_R + FGRP_INCOMING_R), offset=E('x'))
@@ -677,6 +716,15 @@ def build_focus(cx, helpers):
         fb.op('Add', dst=xtmp, a=dmemM, b=b.const('f64', 25.0))
         fb.op('JSGt', a=dxM, b=xtmp, offset=E('x'))
         fb.label(E('xok2'))
+        if order is None:
+            # Active Supply Drop on M's zone: stay inside the drop hammering M instead of walking out > 85u for stray
+            # melee that is not diving a VIP (flamer/artillery) and has not reached melee range of any member yet.
+            fb.op('JFalse', cond=has_drop, offset=E('xdp_ok'))
+            fb.op('JSLte', a=dxM, b=b.const('f64', FGRP_DROP_ENG_R), offset=E('xdp_ok'))
+            fb.op('JTrue', cond=xvip, offset=E('xdp_ok'))
+            fb.op('JSGt', a=rngc, b=b.const('f64', FGRP_MELEE_R), offset=E('xdp_ok'))
+            fb.op('JSGt', a=dmin, b=rngc, offset=E('x'))
+            fb.label(E('xdp_ok'))
         fb.op('JSLte', a=nel, b=b.const('i32', 0), offset=E('x'))
         fb.op('Incr', dst=ncand)
         # the detachment: best army-killer first, each only if it shortens the kill, until the kill is quick

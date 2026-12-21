@@ -935,6 +935,12 @@ def build_rpoint(cx, helpers, threat, new_ids):
         fb.op('Call2', dst=cdl, fun=helpers['ddline'], arg0=cmbe, arg1=cs)
         fb.op('JTrue', cond=cdl, offset='judge')  # no forward airfield and deep desert in between: don't walk recruits into desert
     fb.label('c_safe')
+    # Active own forward Main Base (e.g. Corrino Base #2 landed near an enemy base): safe whenever HP >= 0.85,
+    # even if the enemy base's threat falls inside LOCAL (250u).
+    cst = b.as_a(cs, 'ent.Structure', 'c_th')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', cst), offset='c_th')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', cs), b=b.const('f64', 0.85), offset='c_ok')
+    fb.label('c_th')
     fb.op('Call3', dst=h, fun=threat, arg0=0, arg1=cs, arg2=b.const('f64', LOCAL))
     fb.op('JSLt', a=h, b=b.const('f64', RALLY_MIN_H), offset='c_ok')
     cfa = fb.reg(cx.t('bool'))
