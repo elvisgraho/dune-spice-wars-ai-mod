@@ -26,6 +26,7 @@ DS_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseSa
 DS_SOLARI = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseSabotage' for q in r['cost']
                  if q['res'] == 'Solari')
 DS_SOL_INT_MIN = 350.0  # Intel floor to activate the MDefenseSabotage Solari reserve (within ~1-2 days of 500 Intel)
+DS_SD_INT_MAX = 250.0   # Intel cap for urgent Phase-2 MSupplyDrop exemption under MDefenseSabotage reserve (Match #17 Bug #3A)
 KIT_SOL_MAP = 'bckrs'   # faction -> Solari quote reserved for MDefenseSabotage (read by solcarry.py)
 KIT_SOL_T_MAP = 'bckrt'  # faction -> State.time when KIT_SOL_MAP was posted (freshness TTL in solcarry.py)
 KIT_SOL_W_MAP = 'bckrw'  # faction -> State.time when Phase-1 kitwait is actively waiting on MDefenseSabotage
@@ -79,8 +80,10 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Bool', dst=prep, value=False)
     kres = fb.reg(cx.t('bool'))  # set below: reserve 500 Intel for MDefenseSabotage (preparer, or pre-war bkv >= 2 with Landsraad 2)
     fb.op('Bool', dst=kres, value=False)
-    due = fb.reg(cx.t('bool'))  # set below: the base-kill ops are on offer (the strike is due)
+    due = fb.reg(cx.t('bool'))  # set below: the strike is due (kit_due: Phase 2 or fresh KIT_WANT; gates MAdministrativeBurden & KIT_SOL_W_MAP)
     fb.op('Bool', dst=due, value=False)
+    ds_offer = fb.reg(cx.t('bool'))  # set below: MDefenseSabotage is offered this pass (all level-2 war phases when ILandsraad >= 2)
+    fb.op('Bool', dst=ds_offer, value=False)
     bkl_r = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=bkl_r)
     bkl = _bk_target(fb, b, cx, fac, 'bko_end')
@@ -101,18 +104,26 @@ def build_ops_buy(cx, helpers, new_ids):
     kit_preparer(fb, b, cx, state, fac, bkl, 'bko_nprep')
     fb.op('Bool', dst=prep, value=True)
     fb.op('Bool', dst=kres, value=True)
-    # ... but the ops are offered only when the strike they serve is due (`due`): the campaign's kit gate waits on Defense
-    # Breaches (map KIT_WANT, fresh) or the go runs (phase 2). Offered from the plan on they were bought at the first 500 Intel and
-    # sat held uncast for 29 days (20261218-164535: Atreides, Intel 497 -> 2 at g6062, its Cease Fire never available again);
-    # the Intel stayed reserved (kit reserve below) but unspent until then. Never a gate on the attack itself: the go and its
-    # kit wait are the campaign's (bkcamp/phase.py), a go without the kit goes as before. Atreides' base under siege takes the
-    # Intel for Cease Fire first (own_base_siege: the one "the base needs its power first" predicate)
+    # Match #17 Bug #3A: allow buying MDefenseSabotage in ALL level-2 campaign phases (0, 1, 2, 3) whenever
+    # ILandsraad >= 2 (and not Atreides under own_base_siege, which takes Cease Fire first), so the kit starts
+    # preparing during Phase-3 regroup / Phase-0 prep and is ready the instant the next wave launches.
+    # MAdministrativeBurden and Phase-1 kitwait recruiting pause (KIT_SOL_W_MAP) remain gated on `due` (`kit_due`).
     kit_due(fb, b, cx, state, fac, bkl, 'bko_nd')
     fb.op('Bool', dst=due, value=True)
-    fb.label('bko_nd')
-    fb.op('JFalse', cond=due, offset='bko_end')
+    fb.op('Bool', dst=ds_offer, value=True)
     for mid in BK_OPS:
         emit(mid, 0)
+    fb.op('JAlways', offset='bko_end')
+    fb.label('bko_nd')
+    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='bko_end')
+    bk_kd = b.cast(fb.get(fac, 'kind'), 'String')
+    fb.op('JNull', reg=bk_kd, offset='bko_ds')
+    fb.op('JNotEq', a=b.call('String.__compare', bk_kd, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0),
+          offset='bko_ds')
+    bks.own_base_siege(fb, b, cx, fac, 'bko_end')
+    fb.label('bko_ds')
+    fb.op('Bool', dst=ds_offer, value=True)
+    emit('MDefenseSabotage', 0)
     fb.op('JAlways', offset='bko_end')
     fb.label('bko_nprep')
     # At war with bkl (PLAN_LEVEL >= 2) but another partner currently holds kit_preparer: still bank 500 Intel while
@@ -299,25 +310,16 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLte', a=kgap, b=b.const('f64', 0), offset='kr_ng')
     b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(kgap))
     fb.label('kr_ng')
-    # Urgent MSupplyDrop exemption (Match #16 Lever #4): only during an active Phase-2 strike (PHASE == 2 or fresh
-    # DROP_CAMP) and only while Intel < DS_SOL_INT_MIN (350, early in the climb far from 500) and Intel < kri.
-    # Once 350 <= Intel < 500 (e.g. g2612 intel=426), hold Intel so MDefenseSabotage buys first; once
-    # Intel - op_intel_cost >= kri (surplus above 500), MSupplyDrop passes the normal >= kri reserve check below.
-    # Outside Phase 2, MSupplyDrop always faces the >= kri reserve check so repeated drops cannot drain the kit bank.
+    # Urgent MSupplyDrop exemption (Match #17 Bug #3A): under kres (!has_ds), only exempt MSupplyDrop from the
+    # MDefenseSabotage Intel reserve when ALL of: (a) PHASE == 2 (actively in a Phase-2 strike/march — never exempt
+    # in Phase 0/1/3 or via DROP_CAMP alone), (b) k_int < DS_SD_INT_MAX (250.0, tightened from 350.0 so we climb
+    # straight to 500 instead of looping 280 -> 180 -> 280), and (c) no MSupplyDrop is already started or held.
+    k_int = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
+    k_sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
     k_sdok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=k_sdok, value=False)
-    k_int = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
-    fb.op('JSGte', a=k_int, b=b.const('f64', DS_SOL_INT_MIN), offset='kr_sdd')
+    fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_INT_MAX), offset='kr_sdd')
     fb.op('JSGte', a=k_int, b=kri, offset='kr_sdd')
-    k_dcv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_CAMP), fb.dyn(fac))
-    fb.op('JNull', reg=k_dcv, offset='kr_sdp')
-    k_dcq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=k_dcq, src=k_dcv)
-    fb.op('Sub', dst=k_dcq, a=b.field(state, 'time'), b=k_dcq)
-    fb.op('JSGt', a=k_dcq, b=b.const('f64', SD_FRESH), offset='kr_sdp')
-    fb.op('Bool', dst=k_sdok, value=True)
-    fb.op('JAlways', offset='kr_sdd')
-    fb.label('kr_sdp')
     fb.op('JNull', reg=bkl_r, offset='kr_sdd')
     k_be = bks.camp_base(fb, b, cx, fac, bkl_r, 'kr_sdd')
     k_ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(k_be))
@@ -325,13 +327,35 @@ def build_ops_buy(cx, helpers, new_ids):
     k_pi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=k_pi, src=k_ph)
     fb.op('JNotEq', a=k_pi, b=b.const('i32', 2), offset='kr_sdd')
+    mission_present(fb, b, cx, kmm, 'MSupplyDrop', 'kr_sdd')
     fb.op('Bool', dst=k_sdok, value=True)
     fb.label('kr_sdd')
+    # Prioritize MDefenseSabotage over every non-essential op (including MSupplyDrop, which outscores it in loadouts.py)
+    # whenever MDefenseSabotage is offered in `res` and affordable right now (`k_int >= kri` and `k_sol >= krs`).
+    k_dsbuy = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=k_dsbuy, value=False)
+    fb.op('JFalse', cond=ds_offer, offset='kr_dsd')
+    fb.op('JSLt', a=k_int, b=kri, offset='kr_dsd')
+    fb.op('JSLt', a=k_sol, b=krs, offset='kr_dsd')
+    kd_i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=kd_i, src=b.const('i32', 0))
+    b.loop_head('kr_dsl')
+    fb.op('JSGte', a=kd_i, b=b.field(res, 'length'), offset='kr_dsd')
+    kd_e = b.call('hl.types.ArrayObj.getDyn', res, kd_i)
+    fb.op('Incr', dst=kd_i)
+    fb.op('JNull', reg=kd_e, offset='kr_dsl')
+    kd_inf = fb.get(kd_e, 'inf')
+    fb.op('JNull', reg=kd_inf, offset='kr_dsl')
+    kd_id = b.cast(fb.get(kd_inf, 'id'), 'String')
+    fb.op('JNull', reg=kd_id, offset='kr_dsl')
+    fb.op('JNotEq', a=b.call('String.__compare', kd_id, fb.dyn(fb.string('MDefenseSabotage'))), b=b.const('i32', 0),
+          offset='kr_dsl')
+    fb.op('Bool', dst=k_dsbuy, value=True)
+    fb.label('kr_dsd')
     # Solari reserve for MDefenseSabotage (Match #15 Bug #2): once Intel >= DS_SOL_INT_MIN (350, within ~1-2 days of 500
     # or already >= 500) with PLAN_LEVEL >= 2, ILandsraad >= 2, and !has_ds, post KIT_SOL_MAP / KIT_SOL_T_MAP so solcarry
     # pauses non-essential Solari-cost buildings, and protect krs from rival ops in `kr_d` below; also post KIT_SOL_W_MAP
     # when actively waiting in Phase-1 kitwait (due and PHASE != 2).
-    k_sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
     k_sres = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=k_sres, value=False)
     fb.op('JSLt', a=k_int, b=b.const('f64', DS_SOL_INT_MIN), offset='kr_sr_d')
@@ -362,12 +386,13 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=idd, offset='kr_d')
     for keepid in ('MDefenseSabotage', 'Assassination', 'CellSearch'):
         fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='kr_d')
+    fb.op('JTrue', cond=k_dsbuy, offset='kr_drp')  # MDefenseSabotage is affordable right now: buy it before any other op
     fb.op('JFalse', cond=k_sdok, offset='kr_nsd')
     fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0), offset='kr_d')
     fb.label('kr_nsd')
-    # no strike due: the Intel is not the kit's yet, so Cease Fire (Atreides' defence of the base, same 500 Intel) is not held
-    # back by the kit reserve; with the strike due it is (the kit is on offer then)
-    fb.op('JTrue', cond=due, offset='kr_cf')
+    # kit not on offer (pre-war, non-preparer, or Atreides under own_base_siege): Cease Fire (Atreides' defence of the
+    # base, same 500 Intel) is not held back by the kit reserve; when MDefenseSabotage is on offer it is
+    fb.op('JTrue', cond=ds_offer, offset='kr_cf')
     fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MCeaseFire'))), b=b.const('i32', 0), offset='kr_d')
     fb.label('kr_cf')
     ckd = b.call('logic.faction.MissionManager.getMissionCost', kmm, fb.get(ekd, 'inf'),

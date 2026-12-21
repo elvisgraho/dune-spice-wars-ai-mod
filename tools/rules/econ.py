@@ -43,8 +43,8 @@ PC_EXCESS_PEN = 60  # score penalty on excess PlascreteFactory (prevents -20 Sol
 MON_CAP = 3         # hard cap on MonitoringStation count per faction (prevents zero-upkeep slot spam)
 MON_SLOT_PEN = 25   # score penalty on MonitoringStation in a village's last slot when fuel/intel are short
 FC_LOW = 15         # net FuelCell below which dfuel & Solari >= FC_LOW_SOL gets FC_LOW_BONUS on FuelCellFactory
-FC_LOW_SOL = 350    # minimum Solari stock for strong FuelCellFactory / DataCenter bonus
-FC_LOW_BONUS = 50   # strong FuelCellFactory bonus when dfuel & fc_free < FC_LOW & Solari >= FC_LOW_SOL
+FC_LOW_SOL = 300    # minimum Solari stock for strong FuelCellFactory / DataCenter bonus
+FC_LOW_BONUS = 90   # strong FuelCellFactory bonus when dfuel & fc_free < FC_LOW & Solari >= FC_LOW_SOL
 FC_NEED = 25        # net FuelCell below which a dfuel faction gets FC_BONUS on FuelCellFactory
 FC_BONUS = 25       # mild FuelCellFactory bonus while dfuel & FC_LOW <= net FuelCell < FC_NEED
 DC_MIN_T = 900      # s: game time after which low-Intel DataCenter bonus activates
@@ -719,7 +719,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
         fb.op('Add', dst=res, a=res, b=acc)
         if bid == 'WaterExtractor':  # user: always, after the turret / airfield
             fb.op('Add', dst=res, a=res, b=b.const('f64', WX_BONUS))
-        if bid == 'FuelCellFactory':  # dfuel verified above: +50 if fc < 15 & Sol >= 350, else +25 if fc < 25
+        if bid == 'FuelCellFactory':  # dfuel verified above: +90 if fc < 15 & Sol >= 300, else +25 if fc < 25
             fu_ = _uid('fcf')
             fcn = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL))
             fb.op('JSGte', a=fcn, b=b.const('f64', FC_NEED), offset=fu_ + 'd')

@@ -37,6 +37,7 @@ BC_UNDEPLOY_PAD = 15.0  # pre-undeploy idle campaign deployables when dist(z, be
 BC_UNDEPLOY_T = 10     # s: per-army throttle on muster/pre-departure tryUndeploy
 BC_SOLO_HARD_MIN = 320000.0  # solo minimum floor clamp (x sqrt(hp)); shared with phase.py
 BC_KS_SOLO_FLOOR_K = 0.5     # solo ring floor share of BC_SOLO_HARD_MIN (x sqrt(hp))
+BC_STAGE_HOLD_P = 20  # staged gfar hold: above P_IDLE (10, blocks checkPatrols) and below P_HEAL (30, keeps Annex/Resupply open)
 
 
 def _emit_walk_time(fb, b, cx, helpers, unit, be, spd_ref, gmq, gst, glead, zero, tag, f_ring_at=None):
@@ -80,20 +81,36 @@ def _emit_da(fb, b, cx, dd, dg, label):
     return kda
 
 
+def _emit_gfar_hold(cx, helpers, arg_types):
+    """Hold staged `gfar` army at BC_STAGE_HOLD_P (above P_IDLE checkPatrols, below P_HEAL Annex/Resupply). Own HL fn."""
+    fb = FB(cx, arg_types, cx.t('void'))
+    b, void = B(fb), fb.reg(cx.t('void'))
+    fb.op('JNull', reg=0, offset='gfh_d')
+    fb.op('JTrue', cond=2, offset='gfh_c')
+    _foreign_order(fb, b, cx, 3, 0, 'gfh_d')
+    ad = fb.dyn(0)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), ad), offset='gfh_d')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkp'), ad, fb.dyn(b.const('f64', BC_STAGE_HOLD_P)))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkt'), ad, fb.dyn(1))
+    fb.op('JAlways', offset='gfh_d')
+    fb.label('gfh_c')
+    fb.op('Call2', dst=fb.reg(cx.t('bool')), fun=helpers['claim'], arg0=0, arg1=b.const('f64', BC_STAGE_HOLD_P))
+    fb.label('gfh_d')
+    fb.op('Ret', ret=void)
+    return fb.build()
 
 
-def _emit_go_claim_renewal(c):
+def _emit_go_claim_renewal(c, gfar_hold):
     """Opening claim-renewal loop of the go: keep campaign armies within the staging radius claimed through `gcd`.
     Returns `(gcr, gca)` so `_emit_go` keeps the radius register `gcr` and exposes `gca` in its frame for probes."""
-    (_ours_claimed, b, bcmc, be, cx, fac, fb, free, helpers, mlen, my, ok, orders, stg, t) = _take(
-        c, '_ours_claimed b bcmc be cx fac fb free helpers mlen my ok orders stg t')
+    (_ours_claimed, b, bcmc, be, cx, fac, fb, free, helpers, mlen, my, ok, orders, stg, t, void) = _take(
+        c, '_ours_claimed b bcmc be cx fac fb free helpers mlen my ok orders stg t void')
     # renew P_RALLY claims for campaign armies within staging radius (prevents lapse during supporter waits)
-    gcr = fb.reg(cx.t('f64'))
+    gcr, gcq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=gcr, src=b.const('f64', BC_MUSTER_R))
     fb.op('JNull', reg=stg, offset='gc_r')
     gce = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=gce, src=stg)
-    gcq = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=gcq, src=b.call('ent.Entity.getDistTo', gce, be))
     fb.op('Add', dst=gcq, a=gcq, b=b.const('f64', BC_STAGE_AT + 50))
     fb.op('JSLte', a=gcq, b=gcr, offset='gc_r')
@@ -107,11 +124,14 @@ def _emit_go_claim_renewal(c):
     fb.op('JTrue', cond=ok, offset='gc_ok')
     _ours_claimed(gca, 'gc_ok', 'gcl')
     fb.label('gc_ok')
-    # an army the go cannot send (`gfar`, the pmx row's test) is not re-claimed at P_RALLY (the renewed claim hid 13-18 armies from Annex launches, P_HEAL 30: 100309, 42 `nolaunch`); the muster's pack claim stays
+    # staged `gfar` army: hold at BC_STAGE_HOLD_P (blocks vanilla checkPatrols P_IDLE, stays open to Annex P_HEAL 30); muster pack claim stays
     bks.march_member(fb, b, cx, gca, 'gc_pm', 'gc_nm', be=be, fac=fac)
     fb.label('gc_nm')
-    _arrive_gate(fb, b, cx, helpers, gca, be, 'gcl', 'gc_pm', full=True, route=True, idle=True)
+    _arrive_gate(fb, b, cx, helpers, gca, be, 'gc_far', 'gc_pm', full=True, route=True, idle=True)
     _claim_member(fb, b, cx, helpers, bcmc, gca, t, 'gcl', march=(fac, be))  # a marcher renews at the assault's priority, every other at the rally's
+    fb.op('JAlways', offset='gcl')
+    fb.label('gc_far')
+    fb.op('Call4', dst=void, fun=gfar_hold, arg0=gca, arg1=t, arg2=ok, arg3=orders)
     fb.op('JAlways', offset='gcl')
     fb.label('gcd')
     return gcr, gca
@@ -124,8 +144,9 @@ def _emit_go_shuttle(cx, helpers, add, at, arg_types):
     fb = FB(cx, arg_types, cx.t('bool'))
     b = B(fb)
     fac, a, stg, be, orders, ctrl = 0, 1, 2, 3, 4, 5
-    ret = fb.reg(cx.t('bool'))
+    ret, pold = fb.reg(cx.t('bool')), fb.reg(cx.t('logic.ai.AIOrder'))
     fb.op('Bool', dst=ret, value=False)
+    fb.op('Null', dst=pold)
     fb.op('JNull', reg=stg, offset='gs_d')
     fb.op('JNull', reg=a, offset='gs_d')
     fb.op('JNull', reg=be, offset='gs_d')
@@ -150,6 +171,7 @@ def _emit_go_shuttle(cx, helpers, add, at, arg_types):
     fb.op('EnumIndex', dst=ix, value=b.field(po, 'type'))
     fb.op('JNotEq', a=ix, b=b.const('i32', PATROL), offset='gs_ol')
     fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', po), b=stg, offset='gs_ok')
+    fb.op('Mov', dst=pold, src=po)
     fb.op('JAlways', offset='gs_ol')
     fb.label('gs_np')
     et, wk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -175,6 +197,9 @@ def _emit_go_shuttle(cx, helpers, add, at, arg_types):
     _slot_test(fb, b, cx, b.field(ae, 'posx'), b.field(ae, 'posy'), stg, mns, aio)
     fb.op('JTrue', cond=mns, offset='gs_d')
     _throttle(fb, b, cx, 'bcmv', a, BC_MOVE_T, 'gs_ok')
+    fb.op('JNull', reg=pold, offset='gs_no')
+    _take_army(fb, b, cx, pold, a)
+    fb.label('gs_no')
     parr = _new_array(fb, b, cx)
     b.call('hl.types.ArrayObj.push', parr, fb.dyn(a))
     pk = fb.reg(cx.t('logic.ai.AIOrderType'))
@@ -240,16 +265,15 @@ def _emit_go(c):
      new_ids, ok, orders, pw, q, st, stg, t, void, zero,) = _take(
         c, 'add at b bcgo bcmc be ctrl cx dd dg fac fb gm helpers j ld mlen mm_ mn my n '
            'new_ids ok orders pw q st stg t void zero')
-    go_shuttle = _emit_go_shuttle(
-        cx, helpers, add, at,
+    go_shuttle = _emit_go_shuttle(cx, helpers, add, at,
         [fb.regs[fac], cx.t('ent.Army'), fb.regs[stg], fb.regs[be], fb.regs[orders], fb.regs[ctrl]])
-    go_far_shuttle = _emit_go_far_shuttle(
-        cx, helpers, go_shuttle, [fb.regs[r] for r in (fac, my, mlen, stg, be, orders, ctrl, t, bcmc)])
+    go_far_shuttle = _emit_go_far_shuttle(cx, helpers, go_shuttle,
+        [fb.regs[r] for r in (fac, my, mlen, stg, be, orders, ctrl, t, bcmc)])
+    gfar_hold = _emit_gfar_hold(cx, helpers, [cx.t('ent.Army'), fb.regs[t], fb.regs[ok], fb.regs[orders]])
     if new_ids is not None:
-        new_ids.add(go_shuttle)
-        new_ids.add(go_far_shuttle)
+        new_ids.update((go_shuttle, go_far_shuttle, gfar_hold))
     fb.label('go')
-    gcr, gca = _emit_go_claim_renewal(c)  # noqa: F841  (gca kept in _emit_go frame for campaign_probe)
+    gcr, gca = _emit_go_claim_renewal(c, gfar_hold)  # noqa: F841  (gca kept in _emit_go frame for campaign_probe)
     gv = b.call('haxe.ds.ObjectMap.get', bcgo, fb.dyn(be))
     fb.op('JNull', reg=gv, offset='end')
     gt = fb.reg(cx.t('f64'))
@@ -357,21 +381,13 @@ def _emit_go(c):
     # first walk length of the pass (`rlen` of the departure times and the supply gate) and the movers read it
     emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t)
     # vanilla siege supply check: keep out armies failing the walk-off-land supply estimate
-    nlow = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=nlow, src=b.const('i32', 0))
-    nlsp = fb.reg(cx.t('i32'))  # the part of `low` that failed the supply share (the rest is not on the ring yet: a stack waiting for its departure)
-    fb.op('Mov', dst=nlsp, src=b.const('i32', 0))
-    nbusy = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=nbusy, src=b.const('i32', 0))
-    ndd = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=ndd, src=b.const('i32', 0))
-    nrch = fb.reg(cx.t('i32'))  # campaign armies (garr) the walk to the base does not refuse even at max supply (not `gfar`)
-    fb.op('Mov', dst=nrch, src=b.const('i32', 0))
+    nlow, nlsp, nbusy, ndd, nrch = (fb.reg(cx.t('i32')) for _ in range(5))  # nlsp: supply-share fails; nrch: non-gfar
+    for r_ in (nlow, nlsp, nbusy, ndd, nrch):
+        fb.op('Mov', dst=r_, src=b.const('i32', 0))
     # ready attackers (`grdy`), nearby support (`gsup`), arriving (`gparr`), and worm-held (`ghold`)
     gsup, gparr, ghold, gwhy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('String'))
-    fb.op('Mov', dst=gsup, src=zero)
-    fb.op('Mov', dst=gparr, src=zero)
-    fb.op('Mov', dst=ghold, src=zero)
+    for r_ in (gsup, gparr, ghold):
+        fb.op('Mov', dst=r_, src=zero)
     grdy = _new_array(fb, b, cx)
     amp_kinds = sorted(struct_amp_units())
     if amp_kinds:

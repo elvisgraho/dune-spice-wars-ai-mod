@@ -365,7 +365,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     bs, bc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=bs, src=zero)
     fb.op('Mov', dst=bc, src=zero)
-    hs = fb.reg(cx.t('bool'))
+    hs, is_geo = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('an2')
     fb.op('JSGte', a=i, b=n, offset='an2d')
@@ -413,11 +413,21 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mul', dst=hcf, a=hcf, b=b.const('f64', 10))
     fb.op('Add', dst=sc, a=sc, b=hcf)
     fb.label('an_hcap')
-    # still not positive: vanilla's (unpicked) score stands, except for a village of an uncontested deep-desert ring in
-    # progress (aimod_ddclean): it starts at ANNEX_FLOOR so the ring terms below can lift it (a plain village 3+ zones
-    # out scores <= -29: Fremen's ring-closing Alifdad, neutral and unguarded, was never scored while windy specials
-    # were annexed; logs `aring` f, v, v0)
+    fb.op('Bool', dst=is_geo, value=False)
+    fb.op('JFalse', cond=geo_want, offset='an_geo_d')
+    _has_fac_trait(fb, b, cx, z, fac, 'GeothermalEnergy', 'an_geo_y')
+    fb.op('JAlways', offset='an_geo_d')
+    fb.label('an_geo_y')
+    fb.op('Bool', dst=is_geo, value=True)
+    fb.label('an_geo_d')
+    # still not positive: vanilla's (unpicked) score stands, except for a reconned GeothermalEnergy village for a
+    # fuel-unit faction or a village of an uncontested deep-desert ring in progress (aimod_ddclean): starts at
+    # ANNEX_FLOOR so ANNEX_GEOTHERMAL / ring terms lift it (2-hop Geothermal villages score +10 - 20 = -10 <= 0)
     fb.op('JSGt', a=sc, b=zero, offset='an_pos')
+    fb.op('JFalse', cond=is_geo, offset='an_geo_dd')
+    fb.op('Mov', dst=sc, src=_ratio(fb, b, ANNEX_FLOOR))
+    fb.op('JAlways', offset='an_pos')
+    fb.label('an_geo_dd')
     arc = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=arc, fun=helpers['ddclean'], arg0=fac, arg1=z)
     fb.op('JFalse', cond=arc, offset='an2')
@@ -474,10 +484,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_PRECIOUS))
     fb.label('an_pm_n')
     # Energy Sources (GeothermalEnergy reconned for `fac` -> FuelCellFactory +10 FC): flat bonus for fuel-unit factions
-    fb.op('JFalse', cond=geo_want, offset='an_ge_n')
-    _has_fac_trait(fb, b, cx, z, fac, 'GeothermalEnergy', 'an_ge_y')
-    fb.op('JAlways', offset='an_ge_n')
-    fb.label('an_ge_y')
+    fb.op('JFalse', cond=is_geo, offset='an_ge_n')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_GEOTHERMAL))
     fb.label('an_ge_n')
     # first spice village: SPICE_ANY factions lose vanilla's +100

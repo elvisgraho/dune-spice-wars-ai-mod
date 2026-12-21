@@ -1,11 +1,14 @@
 """March stack trade: the measured trade of a fight with one of our go's marchers in it (retreat.py `_rt_march`; read by bkcamp/phase.py `kfbad`)."""
 from rules.common import *  # noqa: F401,F403
-from rules.common import _take
+from rules.common import _has_trait, _take
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 
-MARCH_TRADE_STRIKE_LOSS = 0.42  # committed base-kill strike (`bks.STRIKE[be]` active): require >= 42% peak loss before `mtrd`
+MARCH_TRADE_STRIKE_LOSS = 0.68  # committed base-kill strike (`bks.STRIKE[be]` active): require >= 68% peak loss (~48-50% units under N^1.8) before `mtrd`
 MARCH_TRADE_STRIKE_E = 0.75     # committed base-kill strike: require fighting stack Sin < 0.75 * E before `mtrd`
+MARCH_TRADE_MIN_AGE = 100.0     # minimum strike age (s since `bks.STRIKE[be]`) before `mtrd` can abort (covers 90s Defense Breaches, defender clear, burn ramp)
+MARCH_TRADE_MAX_ALIVE = 8       # living-army floor: never stamp `mbbad` while >= 8 march armies are still alive
+MARCH_TRADE_BREACH_ALIVE = 4    # active Defense Breaches (`TDefenseSabotage_MainBase`): never abort mid-breach while >= 4 march armies live
 MARCH_TRADE_MIN_N = 4           # minimum peak march stack count (`mbn`) for a real engagement sample (not a 1-3 unit chip)
 MARCH_TRADE_MIN_PEAK = 120000   # minimum peak march stack power (`mbo`) before `mtrd` can abort a committed strike
 MARCH_TRADE_MIN_LOSS_PW = 60000 # minimum absolute power lost (`po - mour`) so a tiny scratch never stamps `mbbad`
@@ -23,12 +26,14 @@ def _march_trade(rc, mall, men, mnf, min_):
     # (Match #12 Bug #1: never abort an entire 14-18 unit campaign en route before `due` because 2-6 stragglers took chip damage 500u away):
     # S = the power of every march member (any distance, the stack as a whole), E = the visible at-war power within MARCH_JOIN_R of the fight,
     # B = the campaign base's life ratio; each against its value when the fight was first read (peak S / peak E / peak n; a warzone not read for
-    # MARCH_TRADE_GAP s starts anew). Bad: real engagement sample (peak n >= MARCH_TRADE_MIN_N, peak S >= MARCH_TRADE_MIN_PEAK, at least
-    # MARCH_TRADE_MIN_IN of remaining S in this warzone, absolute loss >= MARCH_TRADE_MIN_LOSS_PW) AND the stack lost MARCH_TRADE_STRIKE_LOSS
-    # of its peak, more than the enemy lost (share of its peak) and more than the base's damage earns (MARCH_TRADE_BASE armies per 1% of life,
-    # as a share of the stack's armies), and Sin < MARCH_TRADE_STRIKE_E * E. A bad trade stamps `mbbad` (faction -> time) and `rlatch`. Logs `mtrd`.
+    # MARCH_TRADE_GAP s starts anew). Bad: past the MARCH_TRADE_MIN_AGE strike grace window, under MARCH_TRADE_MAX_ALIVE living march armies,
+    # not mid-Defense Breaches (`TDefenseSabotage_MainBase` on `mbe_` with >= MARCH_TRADE_BREACH_ALIVE armies alive), real engagement sample
+    # (peak n >= MARCH_TRADE_MIN_N, peak S >= MARCH_TRADE_MIN_PEAK, at least MARCH_TRADE_MIN_IN of remaining S in this warzone, absolute loss
+    # >= MARCH_TRADE_MIN_LOSS_PW) AND the stack lost MARCH_TRADE_STRIKE_LOSS of its peak, more than the enemy lost (share of its peak) and
+    # more than the base's damage earns (MARCH_TRADE_BASE armies per 1% of life, as a share of the stack's armies), and
+    # Sin < MARCH_TRADE_STRIKE_E * E. A bad trade stamps `mbbad` (faction -> time) and `rlatch`. Logs `mtrd`.
     zero = b.const('f64', 0)
-    t, mour, po, pe, pn, h0, hnow, q = (fb.reg(cx.t('f64')) for _ in range(8))
+    t, mour, po, pe, pn, h0, hnow, q, skt = (fb.reg(cx.t('f64')) for _ in range(9))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('Mov', dst=mour, src=mall)
     fb.op('JSLte', a=mour, b=zero, offset='mt_ok')
@@ -37,12 +42,12 @@ def _march_trade(rc, mall, men, mnf, min_):
     mbe_ = bks.camp_base(fb, b, cx, 1, mld, 'mt_ok')  # the campaign base this faction is bound to
     skv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(mbe_))
     fb.op('JNull', reg=skv, offset='mt_ok')
-    fb.op('SafeCast', dst=q, src=skv)
-    fb.op('JSLte', a=q, b=zero, offset='mt_ok')
+    fb.op('SafeCast', dst=skt, src=skv)
+    fb.op('JSLte', a=skt, b=zero, offset='mt_ok')
     gov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), fb.dyn(mbe_))
     fb.op('JNull', reg=gov, offset='mt_ok')
     fb.op('SafeCast', dst=h0, src=gov)
-    fb.op('JSLt', a=q, b=h0, offset='mt_ok')
+    fb.op('JSLt', a=skt, b=h0, offset='mt_ok')
     fb.op('Mov', dst=hnow, src=b.call('ent.Entity.get_lifeRatio', mbe_))
     fb.op('Mov', dst=po, src=mour)
     fb.op('Mov', dst=pe, src=men)
@@ -73,6 +78,16 @@ def _march_trade(rc, mall, men, mnf, min_):
     b.call('haxe.ds.ObjectMap.set', me_, fb.dyn(0), fb.dyn(pe))
     b.call('haxe.ds.ObjectMap.set', mh_, fb.dyn(0), fb.dyn(h0))
     b.call('haxe.ds.ObjectMap.set', mn_, fb.dyn(0), fb.dyn(pn))
+    # Minimum strike grace window: never abort during the first MARCH_TRADE_MIN_AGE s (allows defender clear, burn ramp, and 90s Defense Breaches;
+    # peaks above still track from strike start so base-damage credit and post-grace wipe protection stay accurate).
+    fb.op('Sub', dst=q, a=t, b=skt)
+    fb.op('JSLt', a=q, b=b.const('f64', MARCH_TRADE_MIN_AGE), offset='mt_ok')
+    # Living-army floor: a wave with >= MARCH_TRADE_MAX_ALIVE march armies still alive is not wiped.
+    fb.op('JSGte', a=mnf, b=b.const('f64', MARCH_TRADE_MAX_ALIVE), offset='mt_ok')
+    # Active Defense Breaches (`MDefenseSabotage` -> `TDefenseSabotage_MainBase`): never abort mid-breach while >= MARCH_TRADE_BREACH_ALIVE armies live.
+    fb.op('JSLt', a=mnf, b=b.const('f64', MARCH_TRADE_BREACH_ALIVE), offset='mt_nb')
+    _has_trait(fb, b, cx, mbe_, 'TDefenseSabotage_MainBase', 'mt_ok')
+    fb.label('mt_nb')
     # Require a real engagement sample (not a 1-3 unit detached chip or trivial scratch):
     fb.op('JSLt', a=pn, b=b.const('f64', MARCH_TRADE_MIN_N), offset='mt_ok')
     fb.op('JSLt', a=po, b=b.const('f64', MARCH_TRADE_MIN_PEAK), offset='mt_ok')

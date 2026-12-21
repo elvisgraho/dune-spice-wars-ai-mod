@@ -800,7 +800,7 @@ ANNEX_SPECIALS = {
     'RichPit_Red': (10, {}), 'AcidLake': (10, {}), 'AcidLake_Red': (10, {}), 'AcidLake_Volcanic': (10, {}),
 }
 ANNEX_SPECIALS_EARLY = {'MountIdaho': (40, 15), 'ObservatoryM': (40, 15)}  # (early, later)
-ANNEX_GEOTHERMAL = 45  # flat Annex bonus for GeothermalEnergy zone trait (GeothermalEnergyArea -> FuelCellFactory +10 FC)
+ANNEX_GEOTHERMAL = 85  # flat Annex bonus for GeothermalEnergy zone trait (GeothermalEnergyArea -> FuelCellFactory +10 FC)
 ANNEX_GEOTHERMAL_FACS = ('Corrino', 'Vernius')  # factions that always value GeothermalEnergy (plus any doctrine `dfuel` faction)
 NEAR_W = 0.25       # Annex score x (1 + NEAR_W x (NEAR_REF - d) / NEAR_REF), clamped to 1 +- NEAR_W, d = distance to our
 NEAR_REF = 400      # nearest structure on our land: compact land, short walks to defend (factions with distance
