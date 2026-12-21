@@ -4,19 +4,22 @@ Populates the `defend` owner's two candidate slots (`0..1`) in strict threat pri
 without touching any building demolition or unit recall policy:
   1. Active own-base siege (`own_base_siege`):
      - Slot 0: `K_CP5` (fallback `K_HIGH_CMD` if `K_CP5` is already owned)
-     - Slot 1: `K_EQUIP_SLOT` (fallback `K_SPEC_IMG` if `K_EQUIP_SLOT` is already owned)
+     - Slot 1: `K_EQUIP_SLOT` (fallback `K_SPEC_IMG` only when late-game `structs >= 8`)
      - Urgent priority `RR_P_CAMPAIGN_URG` (55.0), tight deadline `now + 12 * DAY`, `val_d = 120.0`.
   2. Detected enemy assassination against `fac` (`opsbrain/slots._assassination`, null-safe):
      - Slot 0: `K_COUNTER_M` (`CounterMeasures` / Corrino `EmperorEyes` / etc.) at priority 53.0,
        deadline `now + 20 * DAY`, `val_d = 90.0` (falls through to Priority 3 if already owned).
-  3. Frontier / war threat (at war with >= 1 living rival & `structs >= 5`):
+  3. Late-game front-runner / large-target defense (`structs >= 8` AND (`V_RESP` in
+     `{'lead', 'accelerate'}` OR ((`Hegemony >= 18000` OR open-market `CHOAM >= 0.30`) AND
+     (`spost == defend` OR owned structure besieged/occupied/contested by a hostile faction
+     OR at war with >= 2 living rivals)))):
      - Slot 0: `K_SPEC_IMG` (`SpectralImaging` / `VeteranMilitia` / `AdvancedThumpers` / `PridefulCrown`)
-       at priority 43.0, `val_d = 38.0`.
-     - Slot 1: `K_BORDER_DEF` (`BorderDefense` / `AutomatedDefenses`) at priority 40.5, `val_d = 34.0`
-       when `sol_net >= 35` & `structs >= 7`.
+       at priority 42.0, `val_d = 38.0`.
+     - Slot 1: `K_BORDER_DEF` (`BorderDefense` / `AutomatedDefenses`) at priority 39.5, `val_d = 34.0`
+       when `sol_net >= 35` & `structs >= 8`.
 """
-from rules.bkstate import DAY
-from rules.common import B, FB, _state, _uid
+from rules.bkstate import DAY, V_RESP
+from rules.common import B, FB, _global_map, _state, _uid
 from rules.doctrine import _is_fac
 from rules.opsbrain.slots import _assassination
 from rules.research.catalog import (
@@ -45,14 +48,19 @@ from rules.research.state import (
 
 DEF_PRIO_SIEGE = float(RR_P_CAMPAIGN_URG)  # 55.0
 DEF_PRIO_ASSASSIN = 53.0
-DEF_PRIO_WAR_MIL = 43.0
-DEF_PRIO_WAR_BORDER = 40.5
+DEF_PRIO_WAR_MIL = 42.0
+DEF_PRIO_WAR_BORDER = 39.5
 
 DEF_SIEGE_DL_DAYS = 12.0
 DEF_ASSASSIN_DL_DAYS = 20.0
-DEF_WAR_MIN_STRUCTS = 5
-DEF_BORDER_MIN_STRUCTS = 7
+DEF_WAR_MIN_STRUCTS = 8
+DEF_BORDER_MIN_STRUCTS = 8
 DEF_BORDER_MIN_SOL_NET = 35.0
+DEF_LATE_HEG = 18000.0
+DEF_LATE_CHOAM = 0.30
+DEF_LATE_MIN_WARS = 2
+DEF_POST_DEFEND = 1  # rules/strat.py POSTURES[1] == 'defend'
+DEF_RES_HEG = 7      # resource sheet row for Hegemony (ent.Faction.getResource)
 
 DEF_SIEGE_VAL = 120.0
 DEF_ASSASSIN_VAL = 90.0
@@ -79,7 +87,7 @@ class _DefScratch:
             0.0, 1.0,
             DEF_PRIO_SIEGE, DEF_PRIO_ASSASSIN, DEF_PRIO_WAR_MIL, DEF_PRIO_WAR_BORDER,
             DEF_SIEGE_DL_DAYS * DAY, DEF_ASSASSIN_DL_DAYS * DAY,
-            DEF_BORDER_MIN_SOL_NET,
+            DEF_BORDER_MIN_SOL_NET, DEF_LATE_HEG, DEF_LATE_CHOAM,
             DEF_SIEGE_VAL, DEF_ASSASSIN_VAL, DEF_WAR_MIL_VAL, DEF_WAR_BORDER_VAL,
             EV_DEF_SIEGE, EV_DEF_ASSASSIN, EV_DEF_WAR_MILITIA, EV_DEF_WAR_BORDER,
             _BATTERY_DAYS,
@@ -88,6 +96,8 @@ class _DefScratch:
         self.fc = {v: b.const('f64', v) for v in sorted(floats)}
         self.f0 = self.fc[0.0]
         self.i0 = b.const('i32', 0)
+        self.i_min_st = b.const('i32', DEF_WAR_MIN_STRUCTS)
+        self.i_border_st = b.const('i32', DEF_BORDER_MIN_STRUCTS)
         self.s0 = (fb.reg(bl),) + tuple(fb.reg(f64) for _ in range(6))
         self.s1 = (fb.reg(bl),) + tuple(fb.reg(f64) for _ in range(6))
         for sl in (self.s0, self.s1):
@@ -142,22 +152,89 @@ def _avail_key(fb, b, res, s, fac_name, ki, miss_lbl):
     fb.label(hit)
 
 
-def _emit_has_war(fb, b, cx, st, fac, s, at_war_lbl, no_war_lbl):
-    """Jump to `at_war_lbl` when `fac` is publicly at war with >= 1 living rival faction; else `no_war_lbl`."""
+def _emit_late_target(fb, b, cx, st, fac, s, target_lbl, safe_lbl):
+    """Jump to `target_lbl` when `fac` is a late-game front-runner / large target; else `safe_lbl`.
+
+    Qualifies when EITHER:
+      A. `V_RESP[fac]` is `'lead'` or `'accelerate'` (closing out a victory route; dogpile target), OR
+      B. (`Hegemony >= DEF_LATE_HEG` OR (open CHOAM market & `CHOAM ratio >= DEF_LATE_CHOAM`))
+         AND (`spost[fac] == DEF_POST_DEFEND`
+              OR an owned structure is actively besieged/occupied/contested by a hostile faction
+              OR publicly at war with >= `DEF_LATE_MIN_WARS` living rival factions).
+    """
+    no_vr, big_ok, no_sp, st_lp, no_st, war_lp = (
+        _uid(p) for p in ('dvr', 'dbig', 'dsp', 'dstl', 'dnst', 'dwl')
+    )
+    # ---- A: direct front-runner (`V_RESP` == 'lead' | 'accelerate')
+    rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_RESP), fb.dyn(fac))
+    fb.op('JNull', reg=rv, offset=no_vr)
+    resp = b.cast(rv, 'String')
+    fb.op('JEq', a=b.call('String.__compare', resp, fb.dyn(fb.string('lead'))), b=s.i0, offset=target_lbl)
+    fb.op('JEq', a=b.call('String.__compare', resp, fb.dyn(fb.string('accelerate'))), b=s.i0, offset=target_lbl)
+    fb.label(no_vr)
+
+    # ---- B1: late-game wincon size (`Hegemony >= 18000` OR open-market `CHOAM >= 0.30`)
+    heg = b.call('ent.Faction.getResource', fac, b.const('i32', DEF_RES_HEG))
+    fb.op('JSGte', a=heg, b=s.f(DEF_LATE_HEG), offset=big_ok)
+    mkt = b.field(st, 'choamMarket')
+    fb.op('JNull', reg=mkt, offset=safe_lbl)
+    fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', mkt), offset=safe_lbl)
+    shr = b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, fac)
+    fb.op('JSLt', a=shr, b=s.f(DEF_LATE_CHOAM), offset=safe_lbl)
+    fb.label(big_ok)
+
+    # ---- B2a: strategy posture `spost[fac]` == defend (index 1)
+    sp = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spost'), fb.dyn(fac))
+    fb.op('JNull', reg=sp, offset=no_sp)
+    spi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=spi, src=sp)
+    fb.op('JEq', a=spi, b=b.const('i32', DEF_POST_DEFEND), offset=target_lbl)
+    fb.label(no_sp)
+
+    # ---- B2b: at least one owned structure actively besieged, occupied, or contested by a hostile faction
+    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset=no_st)
+    sln = b.field(sts, 'length')
+    si = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=si, src=s.i0)
+    b.loop_head(st_lp)
+    fb.op('JSGte', a=si, b=sln, offset=no_st)
+    st_e = b.cast(b.call('hl.types.ArrayObj.getDyn', sts, si), 'ent.Structure')
+    fb.op('Incr', dst=si)
+    fb.op('JNull', reg=st_e, offset=st_lp)
+    sg = b.field(st_e, 'siege')
+    fb.op('JNull', reg=sg, offset=st_lp)
+    fb.op('JTrue', cond=b.field(sg, 'contested'), offset=target_lbl)
+    bf = b.field(sg, 'besiegingFaction')
+    st_occ = _uid('dsoc')
+    fb.op('JNull', reg=bf, offset=st_occ)
+    fb.op('JNotEq', a=bf, b=fac, offset=target_lbl)
+    fb.label(st_occ)
+    occ = b.call('ent.comp.SiegeComponent.getOccupierFaction', sg)
+    fb.op('JNull', reg=occ, offset=st_lp)
+    fb.op('JNotEq', a=occ, b=fac, offset=target_lbl)
+    fb.op('JAlways', offset=st_lp)
+    fb.label(no_st)
+
+    # ---- B2c: publicly at war with >= 2 living rival factions
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=facs, offset=no_war_lbl)
-    fi = fb.reg(cx.t('i32'))
+    fb.op('JNull', reg=facs, offset=safe_lbl)
+    fln = b.field(facs, 'length')
+    fi, wc = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=fi, src=s.i0)
-    lp = _uid('dwl')
-    b.loop_head(lp)
-    fb.op('JSGte', a=fi, b=b.field(facs, 'length'), offset=no_war_lbl)
+    fb.op('Mov', dst=wc, src=s.i0)
+    min_w = b.const('i32', DEF_LATE_MIN_WARS)
+    b.loop_head(war_lp)
+    fb.op('JSGte', a=fi, b=fln, offset=safe_lbl)
     other = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, fi), 'ent.Faction')
     fb.op('Incr', dst=fi)
-    fb.op('JNull', reg=other, offset=lp)
-    fb.op('JEq', a=other, b=fac, offset=lp)
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', other), offset=lp)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, other), offset=lp)
-    fb.op('JAlways', offset=at_war_lbl)
+    fb.op('JNull', reg=other, offset=war_lp)
+    fb.op('JEq', a=other, b=fac, offset=war_lp)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', other), offset=war_lp)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, other), offset=war_lp)
+    fb.op('Incr', dst=wc)
+    fb.op('JSGte', a=wc, b=min_w, offset=target_lbl)
+    fb.op('JAlways', offset=war_lp)
 
 
 def build_research_defend(cx, helpers, new_ids):
@@ -203,6 +280,7 @@ def build_research_defend(cx, helpers, new_ids):
         _set_slot(fb, cx, s.s1, s, lit(K_EQUIP_SLOT), lit(DEF_PRIO_SIEGE), dl_r, lit(1.0), lit(DEF_SIEGE_VAL), lit(EV_DEF_SIEGE))
         fb.op('JAlways', offset='commit_def')
         fb.label(s1_fb)
+        fb.op('JSLt', a=snap.structs, b=s.i_min_st, offset='commit_def')
         _avail_key(fb, b, 1, s, name, K_SPEC_IMG, 'commit_def')
         _set_slot(fb, cx, s.s1, s, lit(K_SPEC_IMG), lit(DEF_PRIO_SIEGE), dl_r, lit(1.0), lit(DEF_SIEGE_VAL), lit(EV_DEF_SIEGE))
         fb.op('JAlways', offset='commit_def')
@@ -221,12 +299,11 @@ def build_research_defend(cx, helpers, new_ids):
         fb.op('JAlways', offset='commit_def')
         fb.label(nf)
 
-    # ---- Priority 3: Frontier / war threat (`structs >= 5` & at war with >= 1 living rival)
+    # ---- Priority 3: Late-game front-runner / large-target defense (`structs >= 8`)
     fb.label('p3_war')
-    fb.op('JSLt', a=snap.structs, b=b.const('i32', DEF_WAR_MIN_STRUCTS), offset='end')
-    _emit_has_war(fb, b, cx, st, 0, s, 'at_war', 'end')
+    fb.op('JSLt', a=snap.structs, b=s.i_min_st, offset='end')
+    _emit_late_target(fb, b, cx, st, 0, s, 'at_war', 'end')
     fb.label('at_war')
-    i7 = b.const('i32', DEF_BORDER_MIN_STRUCTS)
     for name in factions():
         nf = _uid('dwf')
         _is_fac(fb, b, cx, 0, name, nf)
@@ -234,7 +311,7 @@ def build_research_defend(cx, helpers, new_ids):
         _avail_key(fb, b, 1, s, name, K_SPEC_IMG, w1)
         _set_slot(fb, cx, s.s0, s, lit(K_SPEC_IMG), lit(DEF_PRIO_WAR_MIL), lit(0.0), lit(1.0), lit(DEF_WAR_MIL_VAL), lit(EV_DEF_WAR_MILITIA))
         fb.label(w1)
-        fb.op('JSLt', a=snap.structs, b=i7, offset='commit_def')
+        fb.op('JSLt', a=snap.structs, b=s.i_border_st, offset='commit_def')
         fb.op('JSLt', a=snap.sol_net, b=s.f(DEF_BORDER_MIN_SOL_NET), offset='commit_def')
         _avail_key(fb, b, 1, s, name, K_BORDER_DEF, 'commit_def')
         _set_slot(fb, cx, s.s1, s, lit(K_BORDER_DEF), lit(DEF_PRIO_WAR_BORDER), lit(0.0), lit(_BATTERY_DAYS), lit(DEF_WAR_BORDER_VAL), lit(EV_DEF_WAR_BORDER))
@@ -266,6 +343,7 @@ __all__ = [
     'DEF_PRIO_SIEGE', 'DEF_PRIO_ASSASSIN', 'DEF_PRIO_WAR_MIL', 'DEF_PRIO_WAR_BORDER',
     'DEF_SIEGE_DL_DAYS', 'DEF_ASSASSIN_DL_DAYS',
     'DEF_WAR_MIN_STRUCTS', 'DEF_BORDER_MIN_STRUCTS', 'DEF_BORDER_MIN_SOL_NET',
+    'DEF_LATE_HEG', 'DEF_LATE_CHOAM', 'DEF_LATE_MIN_WARS',
     'EV_DEF_SIEGE', 'EV_DEF_ASSASSIN', 'EV_DEF_WAR_MILITIA', 'EV_DEF_WAR_BORDER',
     'build_research_defend',
 ]

@@ -33,10 +33,12 @@ from rules.bkstate import DAY
 REJECT_WHY = ('none', 'tree', 'have', 'cut', 'nospeed', 'late')
 W_NONE, W_TREE, W_HAVE, W_CUT, W_NOSPEED, W_LATE = range(len(REJECT_WHY))
 
-CUT_FLOOR = -500.0      # below any vanilla HScoring score (~-60..+100), above -RR_W cuts (~-980)
+CUT_FLOOR = -500.0      # below any vanilla HScoring score (~-60..+100), above -RR_W cuts
 TIER1_PRIO = 55.0       # emergency / urgent campaign priority threshold
 TIER1_DL_D = 25.0       # tight feasible deadline threshold (days)
 HYST_BONUS = 1.5        # continuity bonus when goal matches previous RR_GOAL
+FINISH_BONUS = 4.0      # completion bonus when n_left == 1 on a multi-step (len >= 2) chain with prio >= 44.0
+FINISH_MIN_PRIO = 44.0  # minimum priority eligible for the finish-what-you-started completion bonus
 WSJF_CAP = 25.0         # cap on Tier-2 WSJF term so it never overrides Tier 1
 SWAP_BAND = 4.0         # close Tier-2 priority band for pairwise step-growth A-vs-B swap
 WINDOW_GAP = 15.0       # max priority gap for deadline-window preservation swap
@@ -169,7 +171,7 @@ def _build_node_grow(cx, new_ids):
 
 
 def _build_boost_one(cx, new_ids):
-    """`(res, cid) -> bool`: add `+RR_W` to `res[cid]` iff present, finite, and not cut (`>= CUT_FLOOR`)."""
+    """`(res, cid) -> bool`: add `+RR_W` (`+1e7`) to `res[cid]` iff present, finite, and not cut (`>= CUT_FLOOR`)."""
     bl, f64 = cx.t('bool'), cx.t('f64')
     fb = FB(cx, [cx.t('haxe.ds.StringMap'), cx.t('String')], bl)
     b = B(fb)
@@ -241,12 +243,13 @@ def _build_write_pick(cx, new_ids):
 
 
 def _build_score_cand(cx, new_ids):
-    """`(prio, val_d, next_days, use_d, dleft_d, has_dl, is_prev) -> f64`: Tier-1 / Tier-2 WSJF score."""
+    """`(prio, val_d, next_days, use_d, dleft_d, has_dl, is_prev, is_fin) -> f64`: Tier-1 / Tier-2 WSJF score."""
     f64, bl = cx.t('f64'), cx.t('bool')
-    fb = FB(cx, [f64, f64, f64, f64, f64, bl, bl], f64)
+    fb = FB(cx, [f64, f64, f64, f64, f64, bl, bl, bl], f64)
     b = B(fb)
     f0, f1 = b.const('f64', 0), b.const('f64', 1)
     c_t1p, c_t1d, c_hyst = b.const('f64', TIER1_PRIO), b.const('f64', TIER1_DL_D), b.const('f64', HYST_BONUS)
+    c_fbon, c_fmin = b.const('f64', FINISH_BONUS), b.const('f64', FINISH_MIN_PRIO)
     out = fb.reg(f64)
     fb.op('Mov', dst=out, src=f0)
     # Tier 1: emergency / urgent priority >= 55 or tight feasible deadline <= 25d.
@@ -279,8 +282,12 @@ def _build_score_cand(cx, new_ids):
     _clamp_hi(fb, wsjf, b.const('f64', WSJF_CAP))
     fb.op('Add', dst=out, a=0, b=wsjf)
     fb.label('hyst')
-    fb.op('JFalse', cond=6, offset='ret')
+    fb.op('JFalse', cond=6, offset='fin')
     fb.op('Add', dst=out, a=out, b=c_hyst)
+    fb.label('fin')
+    fb.op('JFalse', cond=7, offset='ret')
+    fb.op('JSLt', a=0, b=c_fmin, offset='ret')
+    fb.op('Add', dst=out, a=out, b=c_fbon)
     fb.label('ret')
     return _finish(fb, out, new_ids)
 
@@ -288,11 +295,12 @@ def _build_score_cand(cx, new_ids):
 def _build_swap_ab(cx, new_ids):
     """Pairwise A-then-B vs B-then-A check on top two distinct candidates; returns true iff B should go first.
 
-    Args: 0..8 = (pA, vA, ndA, etaA, useA, dlA, hdlA, gA, prevA); 9..17 = B equivalents.
+    Args: 0..8 = (pA, vA, ndA, etaA, useA, dlA, hdlA, gA, prevA);
+          9..17 = B equivalents; 18..19 = (finA, finB).
     """
     f64, bl = cx.t('f64'), cx.t('bool')
     fb = FB(cx, [f64, f64, f64, f64, f64, f64, bl, f64, bl,
-                 f64, f64, f64, f64, f64, f64, bl, f64, bl], bl)
+                 f64, f64, f64, f64, f64, f64, bl, f64, bl, bl, bl], bl)
     b = B(fb)
     f0, f1 = b.const('f64', 0), b.const('f64', 1)
     c_t1p, c_t1d = b.const('f64', TIER1_PRIO), b.const('f64', TIER1_DL_D)
@@ -328,6 +336,10 @@ def _build_swap_ab(cx, new_ids):
     fb.label('wsjf_cmp')
     fb.op('JTrue', cond=t1a, offset='ret')
     fb.op('JTrue', cond=t1b, offset='ret')
+    # Never let a non-finishing candidate displace a 1-step-left finishing candidate in Tier 2.
+    fb.op('JFalse', cond=18, offset='no_fin_block')
+    fb.op('JFalse', cond=19, offset='ret')
+    fb.label('no_fin_block')
     c_band = b.const('f64', SWAP_BAND)
     fb.op('Sub', dst=tmp, a=0, b=9)
     fb.op('JSGt', a=tmp, b=c_band, offset='ret')
@@ -395,7 +407,7 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
     # ---- Phase 0: shared constants & string pool
     f0, f1, fday = b.const('f64', 0), b.const('f64', 1), b.const('f64', DAY)
     f20, fhalf, fneg_inf = b.const('f64', 20), b.const('f64', 0.5), b.const('f64', -1e9)
-    furg = b.const('f64', RR_P_CAMPAIGN_URG)
+    furg, f_finmin = b.const('f64', RR_P_CAMPAIGN_URG), b.const('f64', FINISH_MIN_PRIO)
     i0, i1, ineg1 = b.const('i32', 0), b.const('i32', 1), b.const('i32', -1)
     s_dash, s_race = fb.string('-'), fb.string('race')
     u_consts = [b.const('i32', idx) for idx in range(num_u)]
@@ -478,6 +490,7 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
     s_ok = [fb.reg(bl) for _ in range(num_s)]
     s_hasdl = [fb.reg(bl) for _ in range(num_s)]
     s_prev = [fb.reg(bl) for _ in range(num_s)]
+    s_fin = [fb.reg(bl) for _ in range(num_s)]
     s_next = [fb.reg(i32) for _ in range(num_s)]
     s_goal = [fb.reg(i32) for _ in range(num_s)]
     s_own = [fb.reg(i32) for _ in range(num_s)]
@@ -494,18 +507,18 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
     s_sc = [fb.reg(f64) for _ in range(num_s)]
 
     r_ki, r_tu, r_rst, r_nx = (fb.reg(i32) for _ in range(4))
-    r_have, r_bad, r_prox = (fb.reg(bl) for _ in range(3))
+    r_have, r_bad, r_prox, r_multi = (fb.reg(bl) for _ in range(4))
     r_tot, r_nd, r_ng, r_nl, r_dlsec, r_need, r_use, r_val = (fb.reg(f64) for _ in range(8))
     for r_i in (r_ki, r_tu, r_rst, r_nx):
         fb.op('Mov', dst=r_i, src=ineg1)
-    for r_b in (r_have, r_bad, r_prox):
+    for r_b in (r_have, r_bad, r_prox, r_multi):
         fb.op('Bool', dst=r_b, value=False)
     for r_f in (r_tot, r_nd, r_ng, r_nl, r_dlsec, r_need, r_use, r_val):
         fb.op('Mov', dst=r_f, src=f0)
 
     for s_idx, (o_idx, sl_idx) in enumerate(_SLOTS):
         owner_name = OWNERS[o_idx]
-        for r_b in (s_ok[s_idx], s_hasdl[s_idx], s_prev[s_idx]):
+        for r_b in (s_ok[s_idx], s_hasdl[s_idx], s_prev[s_idx], s_fin[s_idx]):
             fb.op('Bool', dst=r_b, value=False)
         _movs(fb, (
             (s_next[s_idx], ineg1), (s_goal[s_idx], ineg1), (s_own[s_idx], o_consts[o_idx]),
@@ -535,6 +548,7 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
                 (r_prox, n_prox[tgt_u]), (r_bad, c_bad[c_idx]), (r_nx, c_next[c_idx]),
                 (r_tot, c_tot[c_idx]), (r_nd, c_nday[c_idx]), (r_ng, c_ngrow[c_idx]), (r_nl, c_nleft[c_idx]),
             ))
+            fb.op('Bool', dst=r_multi, value=(len(cands[c_idx][2]) >= 2))
             fb.op('JAlways', offset=sl_found)
             fb.label(nx_k)
         _note_why(fb, why_reg, why_consts[W_TREE])
@@ -583,6 +597,12 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
         fb.label(l_npx)
 
         fb.op('Bool', dst=s_ok[s_idx], value=True)
+        l_nofin = _uid('nfn')
+        fb.op('JFalse', cond=r_multi, offset=l_nofin)
+        fb.op('JSGt', a=r_nl, b=f1, offset=l_nofin)
+        fb.op('JSLt', a=t_p, b=f_finmin, offset=l_nofin)
+        fb.op('Bool', dst=s_fin[s_idx], value=True)
+        fb.label(l_nofin)
         _movs(fb, (
             (s_next[s_idx], r_nx), (s_goal[s_idx], r_tu), (s_prio[s_idx], t_p), (s_val[s_idx], r_val),
             (s_eta[s_idx], r_tot), (s_nday[s_idx], r_nd), (s_ngrow[s_idx], r_ng),
@@ -654,6 +674,10 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
             fb.op('JFalse', cond=s_prev[j_idx], offset=l_pv)
             fb.op('Bool', dst=s_prev[i_idx], value=True)
             fb.label(l_pv)
+            l_fn = _uid('mfn')
+            fb.op('JFalse', cond=s_fin[j_idx], offset=l_fn)
+            fb.op('Bool', dst=s_fin[i_idx], value=True)
+            fb.label(l_fn)
             fb.op('Bool', dst=s_ok[j_idx], value=False)
             fb.label(sk_j)
         fb.label(sk_i)
@@ -668,7 +692,7 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
         fb.op('JFalse', cond=s_ok[s_idx], offset=sk_s)
         fb.op('CallN', dst=s_sc[s_idx], fun=sh['score_cand'], args=[
             s_prio[s_idx], s_val[s_idx], s_nday[s_idx], s_use[s_idx],
-            s_dleft[s_idx], s_hasdl[s_idx], s_prev[s_idx],
+            s_dleft[s_idx], s_hasdl[s_idx], s_prev[s_idx], s_fin[s_idx],
         ])
         fb.op('JSLte', a=s_sc[s_idx], b=best_sc, offset=l_alt)
         _movs(fb, ((alt_i, best_i), (alt_sc, best_sc), (best_i, s_consts[s_idx]), (best_sc, s_sc[s_idx])))
@@ -694,12 +718,13 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
             fb.reg(i32), fb.reg(i32), fb.reg(i32), fb.reg(i32),    # 0..3: next, goal, own, mask
             fb.reg(f64), fb.reg(f64), fb.reg(f64), fb.reg(f64),    # 4..7: prio, val, eta, nday
             fb.reg(f64), fb.reg(f64), fb.reg(f64), fb.reg(f64),    # 8..11: ngrow, nleft, use, dleft
-            fb.reg(bl), fb.reg(f64), fb.reg(bl),                   # 12..14: hasdl, ev, prev
+            fb.reg(bl), fb.reg(f64), fb.reg(bl), fb.reg(bl),       # 12..15: hasdl, ev, prev, fin
         )
         _movs(fb, [(tup[idx_r], ineg1) for idx_r in (0, 1, 2, 3)]
               + [(tup[idx_r], f0) for idx_r in (4, 5, 6, 7, 9, 10, 11, 13)] + [(tup[8], f1)])
         fb.op('Bool', dst=tup[12], value=False)
         fb.op('Bool', dst=tup[14], value=False)
+        fb.op('Bool', dst=tup[15], value=False)
         return tup
 
     w_cand, b_cand, t_cand = _alloc_cand(), _alloc_cand(), _alloc_cand()
@@ -709,7 +734,7 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
             s_next[s_idx], s_goal[s_idx], s_own[s_idx], s_mask[s_idx],
             s_prio[s_idx], s_val[s_idx], s_eta[s_idx], s_nday[s_idx],
             s_ngrow[s_idx], s_nleft[s_idx], s_use[s_idx], s_dleft[s_idx],
-            s_hasdl[s_idx], s_ev[s_idx], s_prev[s_idx],
+            s_hasdl[s_idx], s_ev[s_idx], s_prev[s_idx], s_fin[s_idx],
         )
 
     for idx_r, dst_c, tag in ((best_i, w_cand, 'w'), (alt_i, b_cand, 'b')):
@@ -729,6 +754,7 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
     fb.op('CallN', dst=do_swap, fun=sh['swap_ab'], args=[
         w_cand[4], w_cand[5], w_cand[7], w_cand[6], w_cand[10], w_cand[11], w_cand[12], w_cand[8], w_cand[14],
         b_cand[4], b_cand[5], b_cand[7], b_cand[6], b_cand[10], b_cand[11], b_cand[12], b_cand[8], b_cand[14],
+        w_cand[15], b_cand[15],
     ])
     fb.op('JFalse', cond=do_swap, offset=l_no_alt)
     _movs(fb, zip(t_cand, w_cand))

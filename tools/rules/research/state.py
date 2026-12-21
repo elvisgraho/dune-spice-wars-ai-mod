@@ -41,15 +41,18 @@ from rules.thresholds import (
     RR_P_PASSIVE,
     RR_PASSIVE_SOON,
     RR_TTL,
-    RR_W,
 )
 
 # ---- slots and priorities
 
 MAX_CANDS_PER_OWNER = 2  # 2 distinct candidates per owner without widening the 6-bit OWNERS mask
 
+# Boost added to the picked development in `res` (overrides `rules.thresholds.RR_W` = 1000):
+# 1e7 cuts vanilla `pickWeight(pickMapBest(..., BestCount))` hijack chance to < 1e-5.
+RR_W = 10000000.0
+
 # Local priority refinements kept alongside `rules.thresholds.RR_P_*`
-RR_P_CORRINO_CORE = 47
+RR_P_CORRINO_CORE = 48.5
 RR_P_CORRINO_LATE = 41.5
 RR_P_FUEL_EARLY = 51
 RR_P_CAP_CAPPED = 52

@@ -6,9 +6,9 @@ in a single pass (caching `RR_CUTP` / `RR_CUTC` and removing cut developments fr
   - `passive`: Crafts Workshop unlock while a special-region village is held or imminent.
   - `choam`:   CHOAM Support / Manipulation while a live stake plan, shares, and Solari hold.
   - `cap`:     CP expansion (`K_CP5` / `K_HIGH_CMD`), separate Command Post unlock (`K_CMD_POST`
-               for Ecaz `LogisticalFlourish` & army upkeep relief), early `dfuel` Fusion Plant
-               (`K_FUSION` at `RR_P_FUEL_EARLY` when `fc_cap < 10`), and `K_AUTH_PROP`
-               (`TMilitaryPropaganda`, slot 1 ONLY for Atreides / Ecaz / Fremen).
+               for Ecaz `LogisticalFlourish` & army upkeep relief), gated early `dfuel` Fusion Plant
+               (`K_FUSION` at `RR_P_FUEL_EARLY` once buildable, else `CAP_FUEL_PRE_PRIO`), and
+               `K_AUTH_PROP` (`TMilitaryPropaganda`, slot 1 ONLY for Atreides / Ecaz / Fremen).
   - `campaign`: Split deadlines & slots — slot 0 `K_SIEGE` (1.5x divisor applied ONLY to future
                base-damage days, excluding assembly/travel `asm_d`), plus pre-campaign prep when
                `plan_lvl >= 1` or `structs >= 6 & cp_used >= 30`; slot 1 `K_EQUIP_SLOT` with its
@@ -50,7 +50,11 @@ CHOAM_REQ_MIN_SHARES = 0.10   # minimum CHOAM share ratio before requesting/allo
 CHOAM_REQ_MIN_SOL = 2000.0    # minimum Solari stock before requesting/allowing CHOAM Support / Manipulation
 VOL_MATURE_STRUCTS = 7        # owned structures at which voluntary Phase-0 campaign stops yielding to grow
 CAP_FUEL_MIN = 25.0           # net FuelCell production below this requests K_FUSION for dfuel factions
-CAP_FUEL_EARLY = 10.0         # FuelCell capacity below this boosts K_FUSION to RR_P_FUEL_EARLY (51.0)
+CAP_FUEL_EARLY = 10.0         # FuelCell capacity below this boosts K_FUSION once buildable
+CAP_FUEL_PRE_PRIO = 45.5      # K_FUSION priority when fc_cap < 10 before Main_FusionPlant is realistically buildable
+CAP_FUEL_EARLY_STRUCTS = 5    # minimum owned structures to boost K_FUSION to RR_P_FUEL_EARLY (51.0)
+CAP_FUEL_EARLY_SOL_NET = 40.0 # minimum Solari net/day (or stock >= CAP_FUEL_EARLY_SOL) to boost K_FUSION early
+CAP_FUEL_EARLY_SOL = 600.0    # minimum Solari stock (alternative to sol_net) to boost K_FUSION early
 PREP_MIN_STRUCTS = 6          # pre-campaign prep structure threshold (generalizes pending Corrino prep)
 PREP_MIN_CP_USED = 30.0       # pre-campaign prep fielded CP threshold
 
@@ -89,10 +93,10 @@ _GROW_FOUNDATIONS = {
         (K_ATR_CULT, float(RR_P_GROW), 3.0, 44.0, EV_GROW_OPP),
     ),
     'Corrino': (
-        (K_CORR_TAX, float(RR_P_CORRINO_CORE), 0.0, 60.0, EV_GROW_CORR_CORE),
-        (K_CORR_RES, float(RR_P_CORRINO_CORE), 0.0, 56.0, EV_GROW_CORR_CORE),
-        (K_CORR_ADMIN, float(RR_P_CORRINO_CORE), 0.0, 50.0, EV_GROW_CORR_CORE),
+        (K_CORR_ADMIN, float(RR_P_CORRINO_CORE), 0.0, 60.0, EV_GROW_CORR_CORE),
+        (K_CORR_TAX, float(RR_P_CORRINO_CORE), 0.0, 58.0, EV_GROW_CORR_CORE),
         (K_MONUMENT, 45.5, _MONUMENT_DAYS, 46.0, EV_GROW_MONUMENT),
+        (K_CORR_RES, float(RR_P_CORRINO_CORE), 0.0, 52.0, EV_GROW_CORR_CORE),
         (K_ANNEX_COST, float(RR_P_CORRINO_LATE), 2.0, 34.0, EV_GROW_CORR_LATE),
     ),
     'Ecaz': (
@@ -123,6 +127,10 @@ _GROW_FOUNDATIONS = {
     ),
 }
 
+_GROW_MIN_STRUCTS = {
+    ('Corrino', K_MONUMENT): 5,
+}
+
 _VOL_LO_PRIO = float(max(1, RR_P_CHOAM - 1))
 _VOL_MAT_SIEGE_PRIO = float(RR_P_GROW + 5)
 _VOL_MAT_GEAR_PRIO = float(RR_P_GROW + 3)
@@ -137,7 +145,8 @@ _BASE_FLOATS = (
     float(RR_P_AUTH), float(RR_P_CAMPAIGN), float(RR_P_CAMPAIGN_URG),
     float(RR_P_GROW), float(RR_P_CORRINO_CORE), float(RR_P_CORRINO_LATE),
     _VOL_LO_PRIO, _VOL_MAT_SIEGE_PRIO, _VOL_MAT_GEAR_PRIO, _AUTH_CAP_PRIO,
-    float(CAP_FUEL_MIN), float(CAP_FUEL_EARLY), float(PREP_MIN_CP_USED),
+    float(CAP_FUEL_MIN), float(CAP_FUEL_EARLY), float(CAP_FUEL_PRE_PRIO),
+    float(CAP_FUEL_EARLY_SOL_NET), float(CAP_FUEL_EARLY_SOL), float(PREP_MIN_CP_USED),
     float(CHOAM_REQ_MIN_SOL), float(VP_ASM_D), float(VP_ASM_MIN_D),
     _WORKSHOP_DAYS, _CMD_POST_DAYS, _FUSION_DAYS, _MONUMENT_DAYS,
     EV_NONE, EV_PASSIVE_SPEC, EV_CHOAM_PLAN, EV_CAP_CP, EV_CAP_FUEL,
@@ -349,32 +358,49 @@ def _emit_choam_pass(fb, b, cx, helpers, fac, res, st, snap, now, s):
 
 def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
     """CAP owner (slots 0 & 1): fixes Bug 1 (Authority trait) & Bug 2 (Ecaz CP vs Command Post),
-    preserves dfuel early Fusion Plant boost (`RR_P_FUEL_EARLY` when `fc_cap < 10`) and capped CP."""
+    gates dfuel early Fusion Plant boost (`RR_P_FUEL_EARLY` once buildable, else `CAP_FUEL_PRE_PRIO`),
+    and handles capped CP."""
     from rules.army import CP_SHORT
 
     _reset_slots(fb, s)
     bl, i32 = cx.t('bool'), cx.t('i32')
     capped = fb.reg(bl)
     dfuel_need = fb.reg(bl)
+    dfuel_low = fb.reg(bl)
     dfuel_early = fb.reg(bl)
     auth_b = fb.reg(bl)
     s0_kind = fb.reg(i32)  # 0 none / 1 cp5 / 2 fusion / 3 cmd_post / 4 high_cmd
     fb.op('Bool', dst=capped, value=False)
     fb.op('Bool', dst=dfuel_need, value=False)
+    fb.op('Bool', dst=dfuel_low, value=False)
     fb.op('Bool', dst=dfuel_early, value=False)
     fb.op('Bool', dst=auth_b, value=False)
     fb.op('Mov', dst=s0_kind, src=s.i0)
+
+    k1 = s.i1
+    k2 = b.const('i32', 2)
+    k3 = b.const('i32', 3)
+    k4 = b.const('i32', 4)
+    i_fe_st = b.const('i32', CAP_FUEL_EARLY_STRUCTS)
 
     ncp = _uid('rcp')
     fb.op('JSGte', a=snap.cp_free, b=b.const('f64', CP_SHORT), offset=ncp)
     fb.op('Bool', dst=capped, value=True)
     fb.label(ncp)
 
-    nfu, nfe = _uid('rfu'), _uid('rfe')
+    nfu, nfe, fe_yes = _uid('rfu'), _uid('rfe'), _uid('rfey')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=nfu)
     fb.op('JSGte', a=snap.fc_net, b=s.f(CAP_FUEL_MIN), offset=nfu)
     fb.op('Bool', dst=dfuel_need, value=True)
     fb.op('JSGte', a=snap.fc_cap, b=s.f(CAP_FUEL_EARLY), offset=nfe)
+    fb.op('Bool', dst=dfuel_low, value=True)
+    # Gate RR_P_FUEL_EARLY (51.0) until Main_FusionPlant (1000 Sol + 500 PC) is realistically buildable:
+    # plan_lvl >= 2 OR (structs >= 5 AND (sol_net >= 40.0 OR sol >= 600.0))
+    fb.op('JSGte', a=snap.plan_lvl, b=k2, offset=fe_yes)
+    fb.op('JSLt', a=snap.structs, b=i_fe_st, offset=nfe)
+    fb.op('JSGte', a=snap.sol_net, b=s.f(CAP_FUEL_EARLY_SOL_NET), offset=fe_yes)
+    fb.op('JSLt', a=snap.sol, b=s.f(CAP_FUEL_EARLY_SOL), offset=nfe)
+    fb.label(fe_yes)
     fb.op('Bool', dst=dfuel_early, value=True)
     fb.label(nfe)
     fb.label(nfu)
@@ -389,11 +415,15 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
     fb.op('Mov', dst=f_pri, src=s.f(RR_P_CAP))
     fb.op('Mov', dst=f_val, src=s.f(38.0))
     fb.op('Mov', dst=f_ev, src=s.f(EV_CAP_FUEL))
-    nfe2 = _uid('rfe2')
-    fb.op('JFalse', cond=dfuel_early, offset=nfe2)
+    nfe1, nfe2 = _uid('rfe1'), _uid('rfe2')
+    fb.op('JFalse', cond=dfuel_low, offset=nfe2)
+    fb.op('Mov', dst=f_pri, src=s.f(CAP_FUEL_PRE_PRIO))
+    fb.op('Mov', dst=f_val, src=s.f(44.0))
+    fb.op('JFalse', cond=dfuel_early, offset=nfe1)
     fb.op('Mov', dst=f_pri, src=s.f(RR_P_FUEL_EARLY))
     fb.op('Mov', dst=f_val, src=s.f(58.0))
     fb.op('Mov', dst=f_ev, src=s.f(EV_CAP_FUEL_EARLY))
+    fb.label(nfe1)
     fb.label(nfe2)
 
     # HighCommand priority when CP-capped: RR_P_CAP_CAPPED (52.0) once sustained (>= 45 CP used & solvent)
@@ -406,11 +436,6 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
     fb.op('Mov', dst=hc_pri, src=s.f(RR_P_CAP_CAPPED))
     fb.op('Mov', dst=hc_val, src=s.f(48.0))
     fb.label(nhc)
-
-    k1 = s.i1
-    k2 = b.const('i32', 2)
-    k3 = b.const('i32', 3)
-    k4 = b.const('i32', 4)
 
     cap_done = _uid('rcdn')
     for name in factions():
@@ -528,6 +553,8 @@ def _emit_campaign_owner(fb, b, cx, fac, res, st, snap, now, gain, s):
 
     _reset_slots(fb, s)
     f64 = cx.t('f64')
+    want_siege = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=want_siege, value=True)
     pri_s, pri_g = fb.reg(f64), fb.reg(f64)
     dl_s, dl_g = fb.reg(f64), fb.reg(f64)
     use_s, val_s, val_g, ev_c = (fb.reg(f64) for _ in range(4))
@@ -640,6 +667,18 @@ def _emit_campaign_owner(fb, b, cx, fac, res, st, snap, now, gain, s):
     fb.op('Mov', dst=val_g, src=s.f(54.0))
     fb.op('Mov', dst=ev_c, src=s.f(EV_CAMP_PREP))
     fb.label(prep_ok)
+    # Never speculatively prep K_SIEGE while winning peacefully (V_RESP is 'lead' or 'accelerate')
+    # without an active level-2 base-kill commitment.
+    vr_ok, vr_no = _uid('cmvo'), _uid('cmvx')
+    rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_RESP), fb.dyn(fac))
+    fb.op('JNull', reg=rv, offset=vr_ok)
+    resp_s = b.cast(rv, 'String')
+    for lit_s in ('lead', 'accelerate'):
+        fb.op('JEq', a=b.call('String.__compare', resp_s, fb.dyn(fb.string(lit_s))), b=s.i0, offset=vr_no)
+    fb.op('JAlways', offset=vr_ok)
+    fb.label(vr_no)
+    fb.op('Bool', dst=want_siege, value=False)
+    fb.label(vr_ok)
 
     # Shared voluntary / prep race-horizon deadline from SOON_D
     fb.label(vdl_lbl)
@@ -661,6 +700,7 @@ def _emit_campaign_owner(fb, b, cx, fac, res, st, snap, now, gain, s):
         _is_fac(fb, b, cx, fac, name, nf)
         s1_c = _uid('cms1')
         if FACTION_CATALOG[name]['has_siege']:
+            fb.op('JFalse', cond=want_siege, offset=s1_c)
             _avail_key(fb, b, res, s, name, K_SIEGE, s1_c)
             _set_slot(fb, cx, s.s0, s, lit(K_SIEGE), pri_s, dl_s, use_s, val_s, ev_c)
         fb.label(s1_c)
@@ -676,10 +716,13 @@ def _emit_campaign_owner(fb, b, cx, fac, res, st, snap, now, gain, s):
 
 # ---- 4. grow owner (slots 0 & 1 — economic foundations + faction opportunities)
 
-def _emit_foundation_ladder(fb, b, cx, res, s, name, done_lbl):
+def _emit_foundation_ladder(fb, b, cx, res, snap, s, name, min_st_regs, done_lbl):
     """Emit Slot 0 economic foundation ladder for faction `name`."""
     for ki, prio, use_d, val_d, ev_code in _GROW_FOUNDATIONS[name]:
         nxt = _uid('rgn')
+        min_st = _GROW_MIN_STRUCTS.get((name, ki))
+        if min_st is not None:
+            fb.op('JSLt', a=snap.structs, b=min_st_regs[min_st], offset=nxt)
         _avail_key(fb, b, res, s, name, ki, nxt)
         _set_slot(fb, cx, s.s0, s, lit(ki), lit(prio), lit(0.0), lit(use_d), lit(val_d), lit(ev_code))
         fb.op('JAlways', offset=done_lbl)
@@ -714,13 +757,17 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, now, s):
     fb.label(ndb)
 
     i4, i5, i6 = b.const('i32', 4), b.const('i32', 5), b.const('i32', 6)
+    min_st_regs = {4: i4, 5: i5, 6: i6}
+    for ms in sorted(set(_GROW_MIN_STRUCTS.values())):
+        if ms not in min_st_regs:
+            min_st_regs[ms] = b.const('i32', ms)
     grow_done = _uid('rgdn')
 
     for name in factions():
         nf = _uid('rgf')
         _is_fac(fb, b, cx, fac, name, nf)
         opp_lbl = _uid('rgop')
-        _emit_foundation_ladder(fb, b, cx, res, s, name, opp_lbl)
+        _emit_foundation_ladder(fb, b, cx, res, snap, s, name, min_st_regs, opp_lbl)
         fb.label(opp_lbl)
 
         if name == 'Corrino':
@@ -742,6 +789,7 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, now, s):
             fb.label(n_spy)
             fb.label(n_mon)
             n_gnd2 = _uid('rcg2')
+            fb.op('JSLt', a=snap.structs, b=i5, offset=n_gnd2)
             _try_opp_slot1(fb, b, cx, res, s, name, K_MONUMENT, lit(42.5), lit(_MONUMENT_DAYS), lit(44.0), lit(EV_GROW_MONUMENT), n_gnd2, grow_done)
             fb.label(n_gnd2)
             _try_opp_slot1(fb, b, cx, res, s, name, K_CORR_GND, lit(RR_P_CORRINO_LATE), lit(2.0), lit(36.0), lit(EV_GROW_OPP), grow_done, grow_done)
