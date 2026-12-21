@@ -206,9 +206,11 @@ DROP_PREP = 'sdpr'     # faction -> last sdrop pass that found a Supply Drop sta
 CAMP_BASE = 'bcb'      # faction -> the exact base entity its campaign is bound to (bound by bkcamp each pass; a reader without a
                        # bound base, or one whose base left the leader's active main bases, falls to the leader's main base)
 CAMP_GEN = 'bcgn'      # faction -> campaign generation: +1 each time the faction binds to a different base (logged `cg`)
-REBIND_RESET = ('bcdep', 'bcdepw', 'bcpw', 'bcl', 'bcdr', 'bcgt', 'bcsw', 'bcswt', 'bcrch')  # WAVE_GONE WAVE_PW WORM_WAIT LAUNCH RAZE_ACT
-                       # GO_TIME KS_WAVE KS_WAVE_T FOOT_REACH: the faction's own wave state of the base it left, dropped at a rebind (nobody
-                       # else's: the shared per-base maps are keyed by the base and stay)
+REBIND_RESET = ('bcdep', 'bcdepw', 'bcpw', 'bcl', 'bcdr', 'bcgt', 'bcsw', 'bcswt', 'bcrch',
+                'bcrr', 'bcrrt', 'bcrrs', 'bcrrb', 'bcrrg')  # WAVE_GONE WAVE_PW WORM_WAIT LAUNCH RAZE_ACT
+                       # GO_TIME KS_WAVE KS_WAVE_T FOOT_REACH REACH REACH_T REACH_S REACH_BASE REACH_GEN:
+                       # the faction's own wave and reach state of the base it left, dropped at a rebind
+                       # (nobody else's: the shared per-base maps are keyed by the base and stay)
 
 # ---- per order
 FIGHT_ORDER = 'bcfo'   # order -> B: never written since the order-Raze path was removed (hunt/running.py and tasks.py still read it)
@@ -864,8 +866,16 @@ def camp_base(fb, b, cx, fac, ld, no, bind=False):
         fb.label(u + 'g')
         fb.op('Add', dst=g, a=g, b=b.const('f64', 1))
         b.call('haxe.ds.ObjectMap.set', gm, fb.dyn(fac), fb.dyn(g))
+        fac_d = fb.dyn(fac)
+        rm_mp = fb.reg(cx.t('haxe.ds.ObjectMap'))
+        rm_ok = fb.reg(cx.t('bool'))
+        rm_fn = cx.fn('haxe.ds.ObjectMap.remove').findex.value
         for name in REBIND_RESET:
-            b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fb.dyn(fac))
+            sk = _uid('rbr')
+            fb.op('GetGlobal', dst=rm_mp, **{'global': _gmap_id(cx, name)})
+            fb.op('JNull', reg=rm_mp, offset=sk)
+            fb.op('Call2', dst=rm_ok, fun=rm_fn, arg0=rm_mp, arg1=fac_d)
+            fb.label(sk)
     fb.label(u + 'd')
     return be
 
@@ -909,12 +919,112 @@ def same_base(fb, b, cx, key, be, no):
 
 
 # ---- the campaign's reach map and the anvil (docs/AI-POLICY.md "Campaign reach", "Anvil"). Posted by bkcamp/phase.py every pass of a
-# member at level 2; read by victory.py (reach) and phase.py (anvil). Per faction, so a member reads only its own post.
+# member at level 2 (via `write_reach`); read by victory.py / vstrike.py (via `read_reach`) and phase.py (anvil). Per faction, stamped
+# with exact bound base (`REACH_BASE`) and generation (`REACH_GEN`), cleared on rebind (`REBIND_RESET`), and validated on every read.
 REACH = 'bcrr'         # faction -> Pm / (entry bar x Da): the share of the muster's entry bar the reachable power meets (>= 1: met)
 REACH_T = 'bcrrt'      # faction -> when REACH was posted (a post older than REACH_FRESH s is no reading)
 REACH_S = 'bcrrs'      # faction -> since when REACH has read under 1 with the campaign in attrition (removed when met or past phase 0)
+REACH_BASE = 'bcrrb'   # faction -> exact bound base entity REACH / REACH_T / REACH_S were posted for
+REACH_GEN = 'bcrrg'    # faction -> CAMP_GEN at the time REACH / REACH_T / REACH_S were posted
 REACH_FRESH = 60       # s: a reach post counts this long (the campaign pass runs every BC_T)
 WIN_NL = 'bcwnl'       # faction -> the leader's armies within its home radius at the last pass (bkcamp/member.py posts it with the window)
+
+
+def reach_valid(fb, b, cx, fac, be, t, unknown, max_age=REACH_FRESH):
+    """Fall through when faction `fac` has a fresh campaign reach post (`REACH_T` within `max_age` s) matching both
+    exact bound base `be` (`CAMP_BASE == be` and `REACH_BASE == be`, non-null) and current campaign generation
+    (`REACH_GEN == CAMP_GEN`, both present); jump to `unknown` otherwise (missing, stale, unbound, or different
+    base/generation — no post means unknown)."""
+    fb.op('JNull', reg=be, offset=unknown)
+    fac_d, be_d = fb.dyn(fac), fb.dyn(be)
+    get_fn = cx.fn('haxe.ds.ObjectMap.get').findex.value
+    mp = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    dv = fb.reg(cx.t('dyn'))
+    q1, q2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, REACH_T)})
+    fb.op('JNull', reg=mp, offset=unknown)
+    fb.op('Call2', dst=dv, fun=get_fn, arg0=mp, arg1=fac_d)
+    fb.op('JNull', reg=dv, offset=unknown)
+    fb.op('SafeCast', dst=q1, src=dv)
+    fb.op('Sub', dst=q1, a=t, b=q1)
+    fb.op('JSLt', a=q1, b=b.const('f64', 0), offset=unknown)
+    fb.op('JSGt', a=q1, b=b.const('f64', max_age), offset=unknown)
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, CAMP_BASE)})
+    fb.op('JNull', reg=mp, offset=unknown)
+    fb.op('Call2', dst=dv, fun=get_fn, arg0=mp, arg1=fac_d)
+    fb.op('JNull', reg=dv, offset=unknown)
+    fb.op('JNotEq', a=dv, b=be_d, offset=unknown)
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, REACH_BASE)})
+    fb.op('JNull', reg=mp, offset=unknown)
+    fb.op('Call2', dst=dv, fun=get_fn, arg0=mp, arg1=fac_d)
+    fb.op('JNull', reg=dv, offset=unknown)
+    fb.op('JNotEq', a=dv, b=be_d, offset=unknown)
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, CAMP_GEN)})
+    fb.op('JNull', reg=mp, offset=unknown)
+    fb.op('Call2', dst=dv, fun=get_fn, arg0=mp, arg1=fac_d)
+    fb.op('JNull', reg=dv, offset=unknown)
+    fb.op('SafeCast', dst=q1, src=dv)
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, REACH_GEN)})
+    fb.op('JNull', reg=mp, offset=unknown)
+    fb.op('Call2', dst=dv, fun=get_fn, arg0=mp, arg1=fac_d)
+    fb.op('JNull', reg=dv, offset=unknown)
+    fb.op('SafeCast', dst=q2, src=dv)
+    fb.op('JNotEq', a=q2, b=q1, offset=unknown)
+
+
+def read_reach(fb, b, cx, fac, be, t, unknown, dst=None, max_age=REACH_FRESH):
+    """Read faction `fac`'s validated campaign reach (`REACH`, f64) for exact base `be` at time `t` into `dst`
+    (or a new f64 register). Validates freshness (`REACH_T` within `max_age` s), exact bound/posted base
+    (`CAMP_BASE == be` and `REACH_BASE == be`), and current generation (`REACH_GEN == CAMP_GEN`); jumps to `unknown`
+    without modifying `dst` when absent, stale, unbound, or mismatched (no post means unknown)."""
+    reach_valid(fb, b, cx, fac, be, t, unknown, max_age=max_age)
+    r = dst if dst is not None else fb.reg(cx.t('f64'))
+    mp = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    dv = fb.reg(cx.t('dyn'))
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, REACH)})
+    fb.op('JNull', reg=mp, offset=unknown)
+    fb.op('Call2', dst=dv, fun=cx.fn('haxe.ds.ObjectMap.get').findex.value, arg0=mp, arg1=fb.dyn(fac))
+    fb.op('JNull', reg=dv, offset=unknown)
+    fb.op('SafeCast', dst=r, src=dv)
+    return r
+
+
+def write_reach(fb, b, cx, fac, be, t, ph, reach_val):
+    """Post faction `fac`'s campaign reach `reach_val` (f64) for bound base `be` at time `t` and phase `ph` (i32),
+    stamping `REACH`, `REACH_T`, `REACH_BASE = be`, and `REACH_GEN = CAMP_GEN[fac]`. Maintains `REACH_S` (start of
+    continuous attrition shortfall under 1 for the same bound base and generation; cleared on any gap, base/gen change,
+    phase != 0, or reach >= 1). Skips posting when `be` is null or `CAMP_GEN[fac]` is absent (unbound)."""
+    u = _uid('wrc')
+    fb.op('JNull', reg=be, offset=u + 'd')
+    fac_d, be_d, t_d = fb.dyn(fac), fb.dyn(be), fb.dyn(t)
+    get_fn = cx.fn('haxe.ds.ObjectMap.get').findex.value
+    rm_fn = cx.fn('haxe.ds.ObjectMap.remove').findex.value
+    mp = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    fb.op('GetGlobal', dst=mp, **{'global': _gmap_id(cx, CAMP_GEN)})
+    fb.op('JNull', reg=mp, offset=u + 'd')
+    gen_d = fb.reg(cx.t('dyn'))
+    fb.op('Call2', dst=gen_d, fun=get_fn, arg0=mp, arg1=fac_d)
+    fb.op('JNull', reg=gen_d, offset=u + 'd')
+    rrs = _global_map(fb, b, cx, REACH_S)
+    rm_ok = fb.reg(cx.t('bool'))
+    # Keep REACH_S only when the previous post is fresh and for this exact bound (be, gen)
+    reach_valid(fb, b, cx, fac_d, be_d, t, u + 'gp')
+    fb.op('JAlways', offset=u + 'gk')
+    fb.label(u + 'gp')
+    fb.op('Call2', dst=rm_ok, fun=rm_fn, arg0=rrs, arg1=fac_d)
+    fb.label(u + 'gk')
+    for name, val_d in ((REACH, fb.dyn(reach_val)), (REACH_T, t_d), (REACH_BASE, be_d), (REACH_GEN, gen_d)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fac_d, val_d)
+    fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset=u + 'clr')
+    fb.op('JSGte', a=reach_val, b=b.const('f64', 1), offset=u + 'clr')
+    sv = fb.reg(cx.t('dyn'))
+    fb.op('Call2', dst=sv, fun=get_fn, arg0=rrs, arg1=fac_d)
+    fb.op('JNotNull', reg=sv, offset=u + 'd')
+    b.call('haxe.ds.ObjectMap.set', rrs, fac_d, t_d)
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'clr')
+    fb.op('Call2', dst=rm_ok, fun=rm_fn, arg0=rrs, arg1=fac_d)
+    fb.label(u + 'd')
 
 
 # ---- trade state (rules/trade.py): every map is faction -> value unless noted

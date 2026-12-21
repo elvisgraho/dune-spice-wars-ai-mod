@@ -61,11 +61,11 @@ real finish or of the base's life relaunches it, over the VP_SAFE margin).
 It compares against `elr`, the real days (the +1 day of `bke` is for ratios only). `raw` is stored per faction (`VK_RAW`) for
 rules/research.py's deadline.
 
-Persistence (rules/bkstate.py V_*): per faction the incumbent response (`vobj`) with its target (`vtgt`), the fallback it
-would take when this one lapses (`vfb`), the next review time (`vrev`) and what it still needs (`vneed`). A response
-change, a new target or a due review re-arms the review (VR_REVIEW s, VR_REVIEW_NEAR s while the leader's finish is
-imminent); the accelerate hysteresis holds until it. A different leader starts a fresh decision. No base identity is
-stored: the campaign target is the leader's main base through `bkl`.
+Persistence (rules/bkstate.py V_*): per faction the incumbent response (`vobj`), military target (`vtgt`), second target
+(`vtg2`), and next review time (`vrev`); `need`/`fb` stay logged for compatibility without redundant `ObjectMap` stores.
+External threat attribution (`thr`, `trl`, `tdl`) is captured before held-target substitution and tracked per faction for
+sparse `vtrn` transition rows under a preserved `did`. A response change, a new target or a due review re-arms the review
+(VR_REVIEW s, VR_REVIEW_NEAR s while the threat finish is imminent); the accelerate hysteresis holds until it.
 
 Rows: `bkill` act level (f, lvl, tgt, why = the response, eta_l, eta_s, need, fb) when the response changes, and `vplan`
 (f, lead, plan, rl, rs, el, es, kd, hp%, mode, rej, why, lvl; elr real finish, en route mask, need, gap, fb, imm 1 when
@@ -78,7 +78,12 @@ from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
 from rules.cfire import CF_TRAIT
-from rules.thresholds import CONTEST_SPD, KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MIN
+from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MIN
+from rules.vplan_eval import (  # noqa: F401  re-exported for callers & unit tests
+    NH_INTERVENE_ENTER, NH_INTERVENE_HOLD, VK_EH, VK_EJ, VK_EJ_MAPS, VK_EO, VK_ER, VK_ET, VK_GOV_JUMP_D,
+    VT_PRO, VT_RT, VT_THR, _emit_travel_d, _map_str, _ne, _when, clear_ej, emit_ej_bound, emit_ej_record,
+    emit_nh_intervene_ok, emit_obs_deadline, emit_tgt2_and_trn,
+)
 from rules.vproact import (  # noqa: F401  re-exported for callers & unit tests
     PROACTIVE_DMG_HOLD_HP, PROACTIVE_KEEP, PROACTIVE_KEEP_DMG, PROACTIVE_MIN_STRUCTS, PROACTIVE_STALL_HP,
     PROACTIVE_STALL_T, PROACTIVE_START, _emit_vdec_diag, _own_combat_count, _proactive_target,
@@ -132,11 +137,7 @@ VK_FLOOR = 'vkfl'    # faction -> the kill days (`raw`) its running intervene wa
 #                      10 s (g3250-3360: fresh kd 3 fits, the go on its walk reads kd 10 against elr 6, reject, disrupt, fresh kd 3 again), the campaign
 #                      paused and fell back to phase 1 each time. Cleared when the response is intervene again or the incumbent is none (another leader)
 VK_FLOORL = 'vkfll'  # faction -> the days to the next strike (`lnd`) its running intervene was REJECTED on (the pressure test's floor, as VK_FLOOR is the kill's)
-VK_EJ = 'vkej'       # faction -> the leader's real finish (days) its last rejected kill read; with VK_ET (the time) and VK_EH (the leader's hegemony then) it bounds
-#                      the next fresh reading: the finish only comes nearer unless the leader lost hegemony (the block before "intervene"). Kept while the kill stays
-#                      rejected, cleared with VK_FLOOR
-VK_ET = 'vket'
-VK_EH = 'vkeh'
+# VK_EJ / VK_ET / VK_EH / VK_EO / VK_ER are defined in rules/vplan_eval.py (keyed by opponent + route)
 VK_SC = 'vksc'       # faction -> commit time of the latest strike on the campaign base it saw (map `bcsk`)
 VK_SH = 'vksh'       # faction -> the base's life ratio at that commit
 VK_SL = 'vksl'       # faction -> the lowest life ratio seen since it (SH - SL: what that strike took)
@@ -150,56 +151,6 @@ VR_REVIEW = 120   # s: the next review of a response
 VR_REVIEW_NEAR = 30  # s: ... while the leader's finish is imminent
 RESPONSES = ('none', 'lead', 'accelerate', 'intervene', 'disrupt', 'deny')
 LEVEL = {'intervene': 2, 'disrupt': 1}  # the one projection to the military level; every other response is 0
-
-
-def _ne(fb, b, s, lit, skip):
-    """Jump to `skip` unless String register `s` equals the literal `lit`."""
-    fb.op('JNotEq', a=b.call('String.__compare', s, fb.dyn(fb.string(lit))), b=b.const('i32', 0), offset=skip)
-
-
-def _when(fb, b, s, lit, sets):
-    """If String register `s` equals `lit`: set each (String register, literal) of `sets`."""
-    skip = _uid('vwh')
-    _ne(fb, b, s, lit, skip)
-    for r_, text in sets:
-        fb.op('Mov', dst=r_, src=fb.string(text))
-    fb.label(skip)
-
-
-def _map_str(fb, b, m, key, dst, missing):
-    """dst (String register) = map `m`[key]; jump to `missing` when absent."""
-    v = b.call('haxe.ds.ObjectMap.get', m, fb.dyn(key))
-    fb.op('JNull', reg=v, offset=missing)
-    fb.op('Mov', dst=dst, src=b.cast(v, 'String'))
-
-
-def _emit_travel_d(fb, b, cx, fac, cbe, dst):
-    """dst (f64) = remaining walk days from staging (or own main base) to `cbe`, clamped to [VP_ASM_MIN_D, VP_ASM_D]."""
-    u = _uid('vtr')
-    fb.op('Mov', dst=dst, src=_ratio(fb, b, VP_ASM_MIN_D))
-    fb.op('JNull', reg=cbe, offset=u + 'd')
-    fb.op('JNull', reg=fac, offset=u + 'd')
-    se = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=se)
-    stv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STAGING), fb.dyn(fac))
-    fb.op('JNull', reg=stv, offset=u + 'mb')
-    fb.op('Mov', dst=se, src=b.cast(stv, 'ent.Entity'))
-    fb.op('JAlways', offset=u + 'go')
-    fb.label(u + 'mb')
-    mb = b.call('ent.Faction.get_mainBase', fac)
-    fb.op('JNull', reg=mb, offset=u + 'd')
-    fb.op('Mov', dst=se, src=mb)
-    fb.label(u + 'go')
-    fb.op('JNull', reg=se, offset=u + 'd')
-    dd_ = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=dd_, src=b.call('ent.Entity.getDistTo', se, cbe))
-    fb.op('JSLte', a=dd_, b=b.const('f64', 0), offset=u + 'd')
-    fb.op('SDiv', dst=dd_, a=dd_, b=b.const('f64', float(CONTEST_SPD * DAY * KILL_DAYS_DIV)))
-    fb.op('JSLt', a=dd_, b=_ratio(fb, b, VP_ASM_MIN_D), offset=u + 'd')
-    fb.op('Mov', dst=dst, src=dd_)
-    fb.op('JSLte', a=dst, b=_ratio(fb, b, VP_ASM_D), offset=u + 'd')
-    fb.op('Mov', dst=dst, src=_ratio(fb, b, VP_ASM_D))
-    fb.label(u + 'd')
 
 
 def build_victory_tick(cx, helpers):
@@ -216,8 +167,7 @@ def build_victory_tick(cx, helpers):
     sk = fb.dyn(st)
     bke, bkd, bkrt, bkl, bkv = (_global_map(fb, b, cx, n) for n in (bks.PLAN_ETA, bks.REAL_ETA, bks.ROUTE_NAME, 'bkl',
                                                                      bks.PLAN_LEVEL))
-    vobj, vtgt, vfb, vrev, vneed = (_global_map(fb, b, cx, n) for n in (bks.V_RESP, bks.V_TGT, bks.V_FALL, bks.V_REV,
-                                                                         bks.V_NEED))
+    vobj, vtgt, vrev = (_global_map(fb, b, cx, n) for n in (bks.V_RESP, bks.V_TGT, bks.V_REV))
     vdid = _global_map(fb, b, cx, bks.V_DID)
     t1m, lsm, tpm = (_global_map(fb, b, cx, n) for n in (VK_T1, VK_LS, VK_TP))
     # the observed-pace clock (VK_T1) stands still while this faction is not on `intervene`: the stored response of the previous pass
@@ -280,6 +230,15 @@ def build_victory_tick(cx, helpers):
     for r_, s_ in ((resp, 'none'), (rl, 'none'), (rs, 'none'), (rj, '-'), (mode, '-'), (nd, '-'), (fbk, '-'), (gap, '-'),
                    (cl, '-')):
         fb.op('Mov', dst=r_, src=fb.string(s_))
+    # External threat attribution (captured after leader/rival selection and before held-target substitution;
+    # cleared for self-only, voluntary, and domination-only plans) + next-result kind at the choosing branch.
+    thr = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=thr)
+    trl, nrk = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
+    fb.op('Mov', dst=trl, src=fb.string('none'))
+    fb.op('Mov', dst=nrk, src=fb.string('-'))
+    tdl = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tdl, src=b.const('f64', ETA_MAX))
     imm = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=imm, src=b.const('i32', 0))
     rcr = fb.reg(cx.t('f64'))  # logged `rch`: the campaign's posted reach (-1: not read)
@@ -311,6 +270,7 @@ def build_victory_tick(cx, helpers):
     fb.label('v_rd')
     _map_str(fb, b, bkrt, cur, rl, 'v_rl')
     fb.label('v_rl')
+    emit_obs_deadline(fb, b, cx, st, rl, t, elr)
     _map_str(fb, b, bkrt, fac, rs, 'v_rs')
     fb.label('v_rs')
     fb.op('JSGt', a=elr, b=b.const('f64', IMMINENT_D), offset='v_nim')
@@ -337,6 +297,9 @@ def build_victory_tick(cx, helpers):
     fb.label('v_lead')
     fb.op('Mov', dst=resp, src=fb.string('lead'))
     fb.op('JEq', a=cur, b=fac, offset='v_pro_try')
+    fb.op('Mov', dst=thr, src=cur)
+    fb.op('Mov', dst=trl, src=rl)
+    fb.op('Mov', dst=tdl, src=elr)
     fb.op('Mov', dst=br, src=fb.string('urg'))
     fb.label('v_inc')
     # ---- the incumbent: its response, held until its review, only against the same leader
@@ -350,8 +313,9 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=inc, src=b.cast(ivv, 'String'))
     fb.label('v_ind')
     _ne(fb, b, inc, 'none', 'v_nfl')  # no incumbent on this leader: a rejection of another leader's plan is not this one's
-    for m_ in (VK_FLOOR, VK_FLOORL, VK_EJ, VK_ET, VK_EH):
+    for m_ in (VK_FLOOR, VK_FLOORL):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
+    clear_ej(fb, b, cx, fac)
     fb.label('v_nfl')
     held = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=held, value=False)
@@ -444,33 +408,14 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=br, src=fb.string('race'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_nrace')
-    # ---- a rejected kill's finish bounds a later reading (VK_EJ): between two passes the leader's real finish only comes nearer unless it
-    # LOST hegemony (a village taken, its capture undone), so a reading above the aged rejected one is the forecast's slot churn, not news
-    # (killplan 100309 g2670-2830: `elr` 12 rejected a kill of 13 days, the next pass read 32 and relaunched an assembly that the next read, 16,
-    # dropped again; the leader's real finish was 12 days at g2710, 8.6 at g2830, `fin` 13 -> 31 -> 16 with no capture between). A running
-    # intervene reads the raw finish (its own VP_KEEP edge is the hysteresis); only a fresh start is held to the bound
+    # ---- a rejected kill's finish bounds a later reading (VK_EJ), keyed by `(ldr, rl)` (rules/vplan_eval.py):
+    # same-route Hegemony churn stays bounded until the leader loses Hegemony, while any opponent or route change
+    # (e.g. heg -> choam / gov) clears the stale rejection immediately so it never blocks an urgent CHOAM/Political response.
     fb.op('JTrue', cond=proact, offset='v_efn')
     _ne(fb, b, inc, 'intervene', 'v_ef')
     fb.op('JAlways', offset='v_efn')
     fb.label('v_ef')
-    efj, eft, efh = (fb.reg(cx.t('f64')) for _ in range(3))
-    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_EJ), fac, 'v_efn', dst=efj)
-    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_ET), fac, 'v_efn', dst=eft)
-    _map_val(fb, b, cx, _global_map(fb, b, cx, VK_EH), fac, 'v_efn', dst=efh)
-    fb.op('Mov', dst=q, src=b.call('ent.Faction.getResource', ldr, b.const('i32', 7)))
-    fb.op('JSLt', a=q, b=efh, offset='v_efn')  # the leader lost hegemony since: a fresh reading
-    fb.op('Sub', dst=eft, a=t, b=eft)
-    fb.op('SDiv', dst=eft, a=eft, b=b.const('f64', DAY))
-    fb.op('Sub', dst=efj, a=efj, b=eft)  # the rejected finish, aged by the days since
-    # If the old rejected deadline already passed (`efj <= 0`) and the leader STILL has not won, clear VK_EJ
-    # instead of poisoning `elr` negative and permanently locking out `intervene`.
-    fb.op('JSGt', a=efj, b=b.const('f64', 0), offset='v_efok')
-    for m_ in (VK_EJ, VK_ET, VK_EH):
-        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
-    fb.op('JAlways', offset='v_efn')
-    fb.label('v_efok')
-    fb.op('JSGte', a=efj, b=elr, offset='v_efn')
-    fb.op('Mov', dst=elr, src=efj)
+    emit_ej_bound(fb, b, cx, st, fac, ldr, rl, t, elr, 'v_efn')
     fb.label('v_efn')
     # ---- intervene: the kill days still needed against the leader's real finish
     be = bks.camp_base(fb, b, cx, fac, cur, 'v_lr')  # the base our campaign is bound to (a Corrino base that is not its first)
@@ -692,7 +637,7 @@ def build_victory_tick(cx, helpers):
     fb.op('JEq', a=cpi, b=b.const('i32', 1), offset='v_p12')
     fb.op('JNotEq', a=cpi, b=b.const('i32', 2), offset='v_att')  # Phase 3 regroup with no due: restarts as full assembly
     fb.label('v_p12')
-    _emit_travel_d(fb, b, cx, fac, cbe, trv)
+    _emit_travel_d(fb, b, cx, fac, cbe, trv, VP_ASM_MIN_D, VP_ASM_D)
     fb.op('JNotEq', a=cpi, b=b.const('i32', 2), offset='v_p1')
     # Phase 2 with no/stale GO_DUE: remaining walk from staging (or own main base) to target base
     fb.op('Mov', dst=pdu, src=trv)
@@ -769,20 +714,12 @@ def build_victory_tick(cx, helpers):
     fb.op('JFalse', cond=liv, offset='v_nlm')
     fb.op('Mov', dst=mode, src=fb.string('strike'))  # priced from the strike's own pace
     fb.label('v_nlm')
-    # ---- the campaign's reach (map `bcrr`, posted by rules/bkcamp/phase.py), information only: a fresh post under 1 (the entry bar is not
-    # met by the reachable power) marks the kill forecast unreliable (`ru` 1 on `vplan`; `rch` is the read, -1 none). It never changes
-    # the response or the level: the attrition campaign at level 2 is what takes the leader's villages while its base is out of reach
-    rtv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REACH_T), fb.dyn(fac))
-    fb.op('JNull', reg=rtv2, offset='v_rcd')
-    fb.op('SafeCast', dst=xs, src=rtv2)
-    fb.op('Sub', dst=xs, a=t, b=xs)
-    fb.op('JSGt', a=xs, b=b.const('f64', bks.REACH_FRESH), offset='v_rcd')
-    rrv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REACH), fb.dyn(fac))
-    fb.op('JNull', reg=rrv, offset='v_rcd')
-    fb.op('SafeCast', dst=rcr, src=rrv)
+    # ---- validated campaign reach (bks.read_reach: freshness + exact bound base + CAMP_GEN; no post / stale / rebound = unknown -1)
+    bks.read_reach(fb, b, cx, fac, be, t, 'v_rcd', dst=rcr)
     fb.label('v_rcd')
     fb.op('JFalse', cond=proact, offset='v_nfpro')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac))
+    fb.op('Mov', dst=nrk, src=fb.string('vol'))
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_nfpro')
@@ -803,6 +740,10 @@ def build_victory_tick(cx, helpers):
     fb.op('Mul', dst=xs, a=xs, b=b.const('f64', DAY))
     fb.op('Add', dst=xs, a=xs, b=t)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(xs))
+    fb.op('Mov', dst=nrk, src=fb.string('kill'))
+    fb.op('JFalse', cond=clo, offset='v_fkd')
+    fb.op('Mov', dst=nrk, src=fb.string('hold'))
+    fb.label('v_fkd')
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_prs')
@@ -845,24 +786,21 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=mode, src=fb.string('1v1'))
     fb.label('v_1vm')
     fb.op('Mov', dst=br, src=fb.string('1v1'))
+    fb.op('Mov', dst=nrk, src=fb.string('sole'))
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_prs_m')
-    # ---- the whole kill does not fit a hegemony leader's finish: the campaign still stands while its NEXT strike can land before that
-    # finish (the same factor on the days: need / raw x lnd). A strike is not the kill: the damage stays (no regen outside the Landsraad
-    # window, REVERSING "Base death"), strikes add up (a campaign takes a base in ~96 days, four of twenty did it in 26-52; `VP_PACE`), and the
-    # leader must answer the base. Without it the price of a whole base (never under 100 days in a normal match) forbade every base attack
-    # (normal 20261218-112940: Atreides named leader at g5270, elr 54 -> 0, `kd` 672, `rej kill`, no campaign in 1600 s). The leader's
-    # villages are still taken: the level-2 campaign in attrition is what denies them (rules/bkcamp, annex/scoring.py). A finish nearer than the
-    # next strike lands is what `disrupt` is for: all armies on the villages
+    # ---- the whole kill does not fit: check next-strike `press` (hegemony always; CHOAM/Governor via single `nh_ok`
+    # readiness + incumbent continuity check in rules/vplan_eval.py, avoiding 4/5/4/5 -> lvl 1/2/1/2 churn).
     pcnt = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=pcnt, src=b.const('i32', 0))
+    nh_ok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=nh_ok, value=False)
     _ne(fb, b, rl, 'heg', 'v_prs_nh')
     fb.op('JAlways', offset='v_prs_go')
     fb.label('v_prs_nh')
-    # Non-hegemony leader (CHOAM / Governor): launch/keep base-kill `press` while we field a combat army (`PROACTIVE_KEEP`).
-    fb.op('Mov', dst=pcnt, src=_own_combat_count(fb, b, cx, fac))
-    fb.op('JSLt', a=pcnt, b=b.const('i32', PROACTIVE_KEEP), offset='v_rjt')
+    emit_nh_intervene_ok(fb, b, cx, fac, cur, rl, inc, lr, vtgt, pcnt, nh_ok)
+    fb.op('JFalse', cond=nh_ok, offset='v_rjt')
     fb.label('v_prs_go')
     fb.op('JSLte', a=raw, b=b.const('f64', 0), offset='v_rjt')
     fb.op('SDiv', dst=xs, a=need, b=raw)
@@ -872,9 +810,11 @@ def build_victory_tick(cx, helpers):
     fb.op('Mul', dst=xs, a=xs, b=b.const('f64', DAY))
     fb.op('Add', dst=xs, a=xs, b=t)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(xs))  # the kit wait ends when the next strike would not land
+    fb.op('Mov', dst=nrk, src=fb.string('hold'))
     fb.op('JTrue', cond=clo, offset='v_prm')
     fb.op('JTrue', cond=liv, offset='v_prm')
     fb.op('Mov', dst=mode, src=fb.string('press'))
+    fb.op('Mov', dst=nrk, src=fb.string('press'))
     fb.label('v_prm')
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
@@ -882,17 +822,19 @@ def build_victory_tick(cx, helpers):
     # a strike on the base (or its Cease Fire, or one that has taken nothing yet) is not rejected by a cadence: the incumbent holds until
     # the strike's own end (spent / abort / bad trade: a regroup), then the plan is priced again, from the last cycle's pace
     fb.op('JTrue', cond=ph2h, offset='v_rjh')
-    fb.op('JFalse', cond=nrj, offset='v_rej')
+    fb.op('JFalse', cond=nrj, offset='v_rjl')
     fb.label('v_rjh')
-    _ne(fb, b, inc, 'intervene', 'v_rej')
+    _ne(fb, b, inc, 'intervene', 'v_rjl')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(t))  # no idle slack to give the kit wait
+    fb.op('Mov', dst=nrk, src=fb.string('hold'))
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
+    fb.label('v_rjl')
+    # Preserved 96729d5 last-chance CHOAM/Governor action when already targeting the deadline rival (`not clo`) and `nh_ok`.
+    fb.op('JTrue', cond=clo, offset='v_rej')
+    fb.op('JTrue', cond=nh_ok, offset='v_nhg_iv')
     fb.label('v_rej')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_EJ), fb.dyn(fac), fb.dyn(elr))  # the finish this rejection read (VK_EJ above)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_ET), fb.dyn(fac), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_EH), fb.dyn(fac),
-           fb.dyn(b.call('ent.Faction.getResource', ldr, b.const('i32', 7))))
+    emit_ej_record(fb, b, cx, st, fac, ldr, rl, t, elr)
     _ne(fb, b, inc, 'intervene', 'v_rjf')  # the running plan is dropped on these days: the fresh estimate keeps them
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac), fb.dyn(raw))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VK_FLOORL), fb.dyn(fac), fb.dyn(lnd))
@@ -903,22 +845,20 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=cur, src=ldr)
     fb.op('Bool', dst=clo, value=False)
     fb.op('Mov', dst=br, src=fb.string('urg'))
+    fb.op('Mov', dst=rcr, src=b.const('f64', -1))
+    fb.op('JSGte', a=pcnt, b=b.const('i32', NH_INTERVENE_ENTER), offset='v_nrs')
+    fb.op('Bool', dst=nh_ok, value=False)
     fb.label('v_nrs')
     _ne(fb, b, rl, 'heg', 'v_nhg')
     fb.op('Mov', dst=resp, src=fb.string('disrupt'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_nhg')
-    # Non-hegemony real threat (`choam` / `gov`): when we field a combat army (`pcnt >= PROACTIVE_KEEP`), killing its
-    # Main Base (`intervene`, lvl=2) is the ONLY hard counter — never disarm into `deny (lvl=0)`!
-    fb.op('JSLt', a=pcnt, b=b.const('i32', PROACTIVE_KEEP), offset='v_nhg_lo')
-    _ne(fb, b, rl, 'choam', 'v_nhg_gv')
-    fb.op('JAlways', offset='v_nhg_iv')
-    fb.label('v_nhg_gv')
-    _ne(fb, b, rl, 'gov', 'v_nhg_lo')
+    fb.op('JFalse', cond=nh_ok, offset='v_nhg_lo')
     fb.label('v_nhg_iv')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac), fb.dyn(t))
     fb.op('Mov', dst=mode, src=fb.string('press'))
     fb.op('Mov', dst=rj, src=fb.string('-'))
+    fb.op('Mov', dst=nrk, src=fb.string('late'))
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_nhg_lo')
@@ -964,8 +904,7 @@ def build_victory_tick(cx, helpers):
     _ne(fb, b, resp, 'intervene', 'v_kfx')  # the idle slack belongs to a kill that fits: any other response drops it
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac))  # the plan runs again: no floor
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOORL), fb.dyn(fac))
-    for m_ in (VK_EJ, VK_ET, VK_EH):
-        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
+    clear_ej(fb, b, cx, fac)
     fb.op('JAlways', offset='v_kfk')
     fb.label('v_kfx')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.KILL_FIT), fb.dyn(fac))
@@ -974,8 +913,7 @@ def build_victory_tick(cx, helpers):
     fb.label('v_kfr')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOOR), fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_FLOORL), fb.dyn(fac))
-    for m_ in (VK_EJ, VK_ET, VK_EH):
-        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
+    clear_ej(fb, b, cx, fac)
     fb.label('v_kfs')
     fb.label('v_kfk')
     lvl = fb.reg(cx.t('i32'))
@@ -1131,8 +1069,6 @@ def build_victory_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', vdid, fb.dyn(fac), fb.dyn(did))
     fb.label('v_dn')
     b.call('haxe.ds.ObjectMap.set', vobj, fb.dyn(fac), fb.dyn(resp))
-    b.call('haxe.ds.ObjectMap.set', vneed, fb.dyn(fac), fb.dyn(nd))
-    b.call('haxe.ds.ObjectMap.set', vfb, fb.dyn(fac), fb.dyn(fbk))
     b.call('haxe.ds.ObjectMap.set', bkv, fb.dyn(fac), fb.dyn(lvl))
     fb.op('JNull', reg=tg, offset='v_tgx')
     b.call('haxe.ds.ObjectMap.set', vtgt, fb.dyn(fac), fb.dyn(tg))
@@ -1140,59 +1076,14 @@ def build_victory_tick(cx, helpers):
     fb.label('v_tgx')
     b.call('haxe.ds.ObjectMap.remove', vtgt, fb.dyn(fac))
     fb.label('v_tgd')
-    # the SECOND racer (map `vtg2`, docs/AI-POLICY.md "Two racers"): a faction at level >= 1 whose target is one of the two racers (the
-    # consensus leader `bkl`, its rival `bkrv`) also fights the other one: war, no truce, its villages denied (rules/bkill.py propose,
-    # pairs.py stance, raidlaunch.py). Never the base campaign: that stays on `vtgt` (a base falls to nobody on one try, and a campaign
-    # split over two bases takes neither). State, not a faction list: the racer that is not us and not our target.
-    # Coalition-partner guard (refining 3f037f0 on matches 20261219-125941 g5340 and 20261219-120413 g7300): when `c2` is the rival
-    # (`bkrv`) AND is publicly at war with our primary target `tg` (actively fighting #1 alongside us), do not backstab it while it
-    # still strictly trails `tg` in Hegemony AND finishes strictly slower than `tg` (or has no finite finish) AND is not urgently
-    # finishing (<= BK_URG_ETA). Still activates `vtg2` immediately when `c2` is at peace with `tg` (free-riding), catches/overtakes
-    # `tg` in Hegemony (e.g. killplan 20261218-153731 g4730-6200), finishes at least as fast as `tg`, or enters <= BK_URG_ETA
-    vt2 = _global_map(fb, b, cx, bks.V_TGT2)
-    b.call('haxe.ds.ObjectMap.remove', vt2, fb.dyn(fac))
-    v2r = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), sk)
-    fb.op('JNull', reg=v2r, offset='v_t2r')
-    v2i = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=v2i, src=v2r)
-    fb.op('JEq', a=v2i, b=b.const('i32', 0), offset='v_t2d')
-    fb.label('v_t2r')
-    fb.op('JNull', reg=tg, offset='v_t2d')
-    fb.op('JSLt', a=lvl, b=b.const('i32', 1), offset='v_t2d')
-    c2 = fb.reg(cx.t('ent.Faction'))
-    h2a, h2b = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    for mp_ in ('bkl', bks.RIVAL):
-        nx_ = _uid('vt2n')
-        fb.op('Mov', dst=c2, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mp_), sk), 'ent.Faction'))
-        fb.op('JNull', reg=c2, offset=nx_)
-        fb.op('JEq', a=c2, b=fac, offset=nx_)
-        fb.op('JEq', a=c2, b=tg, offset=nx_)
-        if mp_ == bks.RIVAL:
-            ok_ = _uid('vt2k')
-            fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, c2, tg), offset=ok_)
-            fb.op('Mov', dst=h2a, src=b.call('ent.Faction.getResource', c2, b.const('i32', 7)))
-            fb.op('Mov', dst=h2b, src=b.call('ent.Faction.getResource', tg, b.const('i32', 7)))
-            fb.op('JSGte', a=h2a, b=h2b, offset=ok_)
-            dv2 = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(c2))
-            fb.op('JNull', reg=dv2, offset=nx_)
-            fb.op('SafeCast', dst=h2a, src=dv2)
-            fb.op('JSGte', a=h2a, b=b.const('f64', ETA_MAX), offset=nx_)
-            fb.op('JSLte', a=h2a, b=b.const('f64', BK_URG_ETA), offset=ok_)
-            dv1 = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(tg))
-            fb.op('JNull', reg=dv1, offset=ok_)
-            fb.op('SafeCast', dst=h2b, src=dv1)
-            fb.op('JSLte', a=h2a, b=h2b, offset=ok_)
-            fb.op('JAlways', offset=nx_)
-            fb.label(ok_)
-        b.call('haxe.ds.ObjectMap.set', vt2, fb.dyn(fac), fb.dyn(c2))
-        fb.op('JAlways', offset='v_t2d')
-        fb.label(nx_)
-    fb.label('v_t2d')
+    # Second target `V_TGT2` (with explicit add/clear reason `t2r`) + sparse `vtrn` transition under preserved `did`.
+    nt2, t2r = emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, resp, lvl, pro_i, ndc, did,
+                                 nrk, bkd)
     rev = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rev, src=q)  # the stored review time when nothing changed (q read it above)
     fb.op('JFalse', cond=chg, offset='v_rv')
     fb.op('Add', dst=rev, a=t, b=b.const('f64', VR_REVIEW))
-    fb.op('JSGt', a=elr, b=b.const('f64', IMMINENT_D), offset='v_rs2')
+    fb.op('JSGt', a=tdl, b=b.const('f64', IMMINENT_D), offset='v_rs2')
     fb.op('Add', dst=rev, a=t, b=b.const('f64', VR_REVIEW_NEAR))
     fb.label('v_rs2')
     b.call('haxe.ds.ObjectMap.set', vrev, fb.dyn(fac), fb.dyn(rev))
@@ -1220,6 +1111,8 @@ def build_victory_tick(cx, helpers):
     _log_ev(fb, b, cx, helpers, 'vdec', [('f', fb.get(fac, 'kind')), ('did', did), ('trg', fb.dyn(trg)),
                                          ('prev', fb.dyn(pv)), ('why', fb.dyn(resp)), ('lvl', fb.dyn(lvl)),
                                          ('tgt', fb.get(cur, 'kind')), ('otgt', fb.get(otg, 'kind')),
+                                         ('thr', fb.get(thr, 'kind')), ('trl', fb.dyn(trl)), ('tdl', tdl),
+                                         ('t2', fb.get(nt2, 'kind')), ('t2r', fb.dyn(t2r)), ('res', fb.dyn(nrk)),
                                          ('ob', ob_e), ('tb', tb_e), ('br', br), ('cnt', lcnt),
                                          ('ad', cad), ('bd', cbd), ('pa', pa_age), ('pf', fb.get(pf_e, 'kind')),
                                          ('rl', fb.dyn(rl)), ('rs', fb.dyn(rs)),
@@ -1268,7 +1161,9 @@ def build_victory_tick(cx, helpers):
            ('es', es), ('kd', need), ('hp%', lr), ('mode', fb.dyn(mode)), ('rej', fb.dyn(rj)),
            ('why', fb.dyn(resp)), ('lvl', fb.dyn(lvl)), ('elr', elr), ('en', fb.dyn(en)), ('need', fb.dyn(nd)),
            ('gap', fb.dyn(gap)), ('fb', fb.dyn(fbk)), ('imm', fb.dyn(imm)), ('rev', rev), ('soon', fb.get(soon, 'kind')),
-           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw), ('kl', lnd), ('rch', rcr), ('ru', fb.dyn(rue)), ('did', did), ('pro', fb.dyn(pro_i))]
+           ('sd', sd), ('sr', fb.dyn(sr)), ('lim', fb.dyn(lim)), ('kr', raw), ('kl', lnd), ('rch', rcr), ('ru', fb.dyn(rue)),
+           ('did', did), ('pro', fb.dyn(pro_i)), ('thr', fb.get(thr, 'kind')), ('trl', fb.dyn(trl)), ('tdl', tdl),
+           ('t2', fb.get(nt2, 'kind')), ('t2r', fb.dyn(t2r)), ('res', fb.dyn(nrk))]
     fb.op('JNull', reg=cur, offset='v_nolead')
     _log_ev(fb, b, cx, helpers, 'vplan', row[:1] + [('lead', fb.get(cur, 'kind'))] + row[1:])
     fb.op('JAlways', offset='v_end')
