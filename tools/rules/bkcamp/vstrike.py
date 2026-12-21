@@ -79,8 +79,10 @@ BC_BAIT_NL = 4          # ... or nlead >= 4 leader armies within home radius)
 VS_NEUT_SPICE1 = 2.0    # neutral fallback weight bonus in `vs_rank`: Spice #1 (`nsp == 0`, non-SPICE_ANY)
 VS_NEUT_SPICE2 = 1.5    # ... Spice #2 (`nsp == 1`, non-SPICE_ANY)
 VS_NEUT_SPICE3 = 0.5    # ... Spice #3 (`nsp == 2`, non-SPICE_ANY)
-VS_NEUT_COR1 = 0.75     # ... Corrino 1-hop Main Base ring (`Zone.getDistanceToPlayerBase == 1`, covers Base #1 & #2)
+VS_NEUT_COR1 = 1.5      # ... Corrino 1-hop Main Base ring (`Zone.getDistanceToPlayerBase == 1`, covers Base #1 & #2)
 VS_NEUT_ACBS = 0.4      # ... matches `annex/valuation.py`'s cached best Annex candidate (`acbs[fac] == s`)
+VS_NEUT_COST_FLOOR = 40.0  # Authority floor for neutral fallback cost scaling in `vs_rank` (avoids 0-cost blowup)
+VS_NEUT_COST_REF = 100.0   # Authority reference cost (100 Au -> neutral scale 1.0)
 
 
 def _clear_maps(fb, cx, df, names):
@@ -513,18 +515,20 @@ def vs_open(fb, b, vsm, ffc, ld, ocap, oce, yes):
 
 
 def _build_vs_neut_w(cx):
-    """aimod_vs_neut_w(fac, s) -> f64: strategic weight for a neutral fallback village in `vs_rank`
-    (added to `HEG_PREF * aimod_vheg(s)` before `1 / (1 + w)`):
+    """aimod_vs_neut_w(fac, s, base) -> f64: Authority-scaled desirability for a neutral fallback village in `vs_rank`
+    (`base` = `1 + HEG_PREF * aimod_vheg(s)` before `1 / res`):
     - Discovered Spice field (non-SPICE_ANY factions): +VS_NEUT_SPICE1 (`nsp == 0`), +VS_NEUT_SPICE2 (`nsp == 1`),
       +VS_NEUT_SPICE3 (`nsp == 2`);
     - Corrino 1-hop Main Base ring (`Zone.getDistanceToPlayerBase(z, fac, null) == 1`, covers Base #1 and #2):
       +VS_NEUT_COR1;
-    - Matches `annex/valuation.py`'s cached best Annex candidate (`acbs[fac] == s`): +VS_NEUT_ACBS.
-    Fails safe to 0.0 inside a trap."""
-    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure')], cx.t('f64'))
+    - Matches `annex/valuation.py`'s cached best Annex candidate (`acbs[fac] == s`): +VS_NEUT_ACBS;
+    - Authority efficiency scaling: divide total desirability by `max(annex_cost, VS_NEUT_COST_FLOOR) / VS_NEUT_COST_REF`
+      (skipped when `annex_cost <= 0`).
+    Fails safe to `base` inside a trap."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure'), cx.t('f64')], cx.t('f64'))
     b = B(fb)
     res = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=res, src=b.const('f64', 0))
+    fb.op('Mov', dst=res, src=2)
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
@@ -571,9 +575,19 @@ def _build_vs_neut_w(cx):
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=se, src=1)
     bsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acbs'), fb.dyn(0))
-    fb.op('JNull', reg=bsv, offset='end')
-    fb.op('JNotEq', a=b.cast(bsv, 'ent.Entity'), b=se, offset='end')
+    fb.op('JNull', reg=bsv, offset='ac_d')
+    fb.op('JNotEq', a=b.cast(bsv, 'ent.Entity'), b=se, offset='ac_d')
     fb.op('Add', dst=res, a=res, b=b.const('f64', float(VS_NEUT_ACBS)))
+    fb.label('ac_d')
+    # 4. Authority efficiency: scale desirability by VS_NEUT_COST_REF / max(annex_cost, VS_NEUT_COST_FLOOR)
+    cst = _annex_cost(fb, b, cx, 1, 0)
+    fb.op('JSLte', a=cst, b=b.const('f64', 0), offset='end')
+    cfl = b.const('f64', float(VS_NEUT_COST_FLOOR))
+    fb.op('JSGte', a=cst, b=cfl, offset='ac_sc')
+    fb.op('Mov', dst=cst, src=cfl)
+    fb.label('ac_sc')
+    fb.op('Mul', dst=res, a=res, b=b.const('f64', float(VS_NEUT_COST_REF)))
+    fb.op('SDiv', dst=res, a=res, b=cst)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
@@ -583,8 +597,10 @@ def _build_vs_neut_w(cx):
 def vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq, *, fac=None, new_ids=None):
     """Muster candidate loop, strike pass: a neutral village or a village of the leader other than V ranks by its
     Hegemony weight (and, for neutral fallbacks when `fac` is passed, Spice / Corrino 1-hop / Annex-best strategic
-    weight: 1 / (1 + HEG_PREF x `aimod_vheg` + neutral_w), with distance to V as the tie), after V (-1) and before
-    every step / foothold of the plain ranking (`vs_open`). Enemy leader village ranking stays untouched."""
+    weight divided by Authority cost scale `max(cost, VS_NEUT_COST_FLOOR) / VS_NEUT_COST_REF`:
+    `1 / ((1 + HEG_PREF * aimod_vheg + neutral_w) * VS_NEUT_COST_REF / max(cost, VS_NEUT_COST_FLOOR))`,
+    with distance to V as the tie), after V (-1) and before every step / foothold of the plain ranking (`vs_open`).
+    Enemy leader village ranking stays untouched."""
     skip = _uid('vsk')
     fb.op('JFalse', cond=vsm, offset=skip)
     fb.op('JEq', a=ffc, b=be, offset=skip)
@@ -596,6 +612,7 @@ def vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq, *, fac=None, n
     tie = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=ffq, fun=helpers['vheg'], arg0=ffs)
     fb.op('Mul', dst=ffq, a=ffq, b=b.const('f64', float(HEG_PREF)))
+    fb.op('Add', dst=ffq, a=ffq, b=f1)
     if fac is not None:
         fb.op('JNotNull', reg=o, offset=skip + 'nw')
         key = '_vs_neut_w'
@@ -603,10 +620,9 @@ def vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq, *, fac=None, n
             helpers[key] = _build_vs_neut_w(cx)
         if new_ids is not None:
             new_ids.add(helpers[key])
-        fb.op('Call2', dst=tie, fun=helpers[key], arg0=fac, arg1=ffs)
-        fb.op('Add', dst=ffq, a=ffq, b=tie)
+        fb.op('Call3', dst=tie, fun=helpers[key], arg0=fac, arg1=ffs, arg2=ffq)
+        fb.op('Mov', dst=ffq, src=tie)
         fb.label(skip + 'nw')
-    fb.op('Add', dst=ffq, a=ffq, b=f1)
     fb.op('SDiv', dst=ffq, a=f1, b=ffq)
     fb.op('SDiv', dst=tie, a=ffdb, b=b.const('f64', 1000000))
     fb.op('Add', dst=ffq, a=ffq, b=tie)

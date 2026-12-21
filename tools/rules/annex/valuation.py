@@ -9,14 +9,11 @@ from rules.annex.hold import denial_hold, focus_yields, ring_yields
 from rules.annex.rivalpa import rival_race
 from rules.annex.swapgate import swap_waits
 from rules.annex.pick import drop_unaffordable, wake_gauge
+from rules.annex.corrino import (build_quirk_map, emit_corrino_cost_roi,
+                                 emit_corrino_post_cost, emit_corrino_pre_cost)
 from rules.annexstamp import stamp_best, stamp_candidate, stamp_count, stamp_reserve
 
-CORRINO_ADJ_W = 1.65  # Corrino Annex factor for getDistanceToPlayerBase == 1 (ImperialTaxes + Megalopolis + ImperialAdministration)
-CORRINO_ADJ2_W = 2.2  # Corrino dual-base overlap: bordering >= 2 active Main Bases (buffs + quirks stack 2x natively)
 ANNEX_PRECIOUS = 60   # flat Annex bonus for PreciousMetals (survives Corrino 3x 2-hop distance penalty)
-ANNEX_QUIRK_COR1, ANNEX_QUIRK_BASE = 22, 12  # per Solari/Econ quirk: Corrino 1-hop (2-3x stacks; 2x on dual-base) vs other
-SOL_QUIRK_IDS = ('Merchants', 'DataBrokers', 'SupplyChains', 'WaterTraders', 'GlassSculptors',
-                 'IngeniousMind', 'HardWorkers', 'Versatile', 'DesertMiners', 'WellDiggers')
 
 
 def _has_fac_trait(fb, b, cx, obj, fac, tid, yes):
@@ -368,12 +365,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     bs, bc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     for r_ in (bs, bc):
         fb.op('Mov', dst=r_, src=zero)
-    qmap, qmv = fb.reg(cx.t('haxe.ds.StringMap')), fb.reg(cx.t('void'))
-    fb.op('New', dst=qmap)
-    fb.op('Call1', dst=qmv, fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=qmap)
-    qset, qone = cx.fn('haxe.ds.StringMap.set').findex.value, fb.dyn(one_f)
-    for _qid in SOL_QUIRK_IDS:
-        fb.op('Call3', dst=qmv, fun=qset, arg0=qmap, arg1=fb.string(_qid), arg2=qone)
+    qmap = build_quirk_map(fb, b, cx, one_f)
     hs, is_geo = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('an2')
@@ -389,11 +381,13 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     z = b.call('ent.Entity.get_zone', se)
     fb.op('JNull', reg=z, offset='an2')
     fb.op('Mov', dst=vo, src=sc)
-    # cap vanilla's -10/zone distance penalty to territory hops <= VAN_HOPS_CAP (factions with distance cost, hz2 < 99)
+    # cap vanilla's -10/zone distance penalty to territory hops <= VAN_HOPS_CAP (factions with distance cost, hz2 < 99);
+    # never refund distance penalty for Corrino (3x distance Authority surcharge makes far villages genuinely costly)
     fb.op('Mov', dst=hz2, src=zi)
     fb.op('JSLte', a=dcr, b=zero, offset='an_hcap')
     fb.op('Call3', dst=hz2, fun=gdb.findex.value, arg0=z, arg1=fac, arg2=gnull)
     fb.op('JSGte', a=hz2, b=b.const('i32', 99), offset='an_hcap')
+    fb.op('JTrue', cond=is_cor, offset='an_hcap')
     gtd = cx.fn('ent.Zone.getDistanceToPlayerTerritory')
     gtt = [x.value for x in cx.code.types[gtd.type.value].definition.args]
     tpf, ttr = fb.reg(gtt[1]), fb.reg(gtt[2])
@@ -487,51 +481,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_pm_y')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_PRECIOUS))
     fb.label('an_pm_n')
-    # Corrino dual-base overlap: >= 2 active Main Bases bordering z (buffs + quirks stack 2x natively)
-    fb.op('Bool', dst=cor_dual, value=False)
-    fb.op('JFalse', cond=is_cor, offset='an_cd_d')
-    fb.op('JNotEq', a=hz2, b=b.const('i32', 1), offset='an_cd_d')
-    mbs_c, nb_c = b.field(fac, 'mainBases'), b.field(z, 'neighbors')
-    for r_ in (mbs_c, nb_c):
-        fb.op('JNull', reg=r_, offset='an_cd_d')
-    fb.op('JSLt', a=b.field(mbs_c, 'length'), b=b.const('i32', 2), offset='an_cd_d')
-    for r_ in (k1, j):
-        fb.op('Mov', dst=r_, src=zi)
-    b.loop_head('an_cd_l')
-    fb.op('JSGte', a=j, b=b.field(mbs_c, 'length'), offset='an_cd_d')
-    mbc = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs_c, j), 'ent.Structure')
-    fb.op('Incr', dst=j)
-    fb.op('JNull', reg=mbc, offset='an_cd_l')
-    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mbc), offset='an_cd_l')
-    fb.op('Mov', dst=te, src=mbc)
-    mbz = b.call('ent.Entity.get_zone', te)
-    fb.op('JNull', reg=mbz, offset='an_cd_l')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', nb_c, fb.dyn(mbz)), offset='an_cd_l')
-    fb.op('Incr', dst=k1)
-    fb.op('JSLt', a=k1, b=b.const('i32', 2), offset='an_cd_l')
-    fb.op('Bool', dst=cor_dual, value=True)
-    fb.label('an_cd_d')
-    # Solari/Econ quirks (villageTraits): +44 dual-base Corrino, +22 1-hop Corrino, +12 otherwise (pre-cmin/c)
-    fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', s2, fac), offset='an_qk_d')
-    vta = b.cast(fb.get(s2, 'villageTraits', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=vta, offset='an_qk_d')
-    fb.op('Mov', dst=qadd, src=b.const('f64', ANNEX_QUIRK_BASE))
-    fb.op('JFalse', cond=is_cor, offset='an_qk_r')
-    fb.op('JNotEq', a=hz2, b=b.const('i32', 1), offset='an_qk_r')
-    fb.op('Mov', dst=qadd, src=b.const('f64', ANNEX_QUIRK_COR1))
-    fb.op('JFalse', cond=cor_dual, offset='an_qk_r')
-    fb.op('Mov', dst=qadd, src=b.const('f64', 2 * ANNEX_QUIRK_COR1))
-    fb.label('an_qk_r')
-    fb.op('Mov', dst=j, src=zi)
-    b.loop_head('an_qk_l')
-    fb.op('JSGte', a=j, b=b.field(vta, 'length'), offset='an_qk_d')
-    qel = b.call('hl.types.ArrayObj.getDyn', vta, j)
-    fb.op('Incr', dst=j)
-    fb.op('JNull', reg=qel, offset='an_qk_l')
-    fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', qmap, b.cast(qel, 'String')), offset='an_qk_l')
-    fb.op('Add', dst=sc, a=sc, b=qadd)
-    fb.op('JAlways', offset='an_qk_l')
-    fb.label('an_qk_d')
+    # Corrino 1-hop/dual-base flat ring buff + FoW-safe villageTraits quirks (rules/annex/corrino.py)
+    emit_corrino_pre_cost(fb, b, cx, fac, z, s2, is_cor, cor_dual, hz2, sc, qmap, qadd, k1, j, te, zi)
     # Energy Sources (GeothermalEnergy reconned for `fac` -> FuelCellFactory +10 FC): flat bonus for fuel-unit factions
     fb.op('JFalse', cond=is_geo, offset='an_ge_n')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_GEOTHERMAL))
@@ -651,6 +602,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JSGte', a=cmin, b=big, offset='an_nc')
     fb.op('Mul', dst=sc, a=sc, b=cmin)
     fb.op('SDiv', dst=sc, a=sc, b=c)
+    emit_corrino_cost_roi(fb, is_cor, sc, c, cmin)
     fb.label('an_nc')
     # neutral village under our main base's guns (BUNKER_R): x BUNKER_MB (no longer a hard redirect)
     mbs0 = b.field(fac, 'mainBases')
@@ -667,14 +619,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, BUNKER_MB))
     fb.label('an_mb')
     # Corrino adjacent-village ring (getDistanceToPlayerBase == 1): 1.65x (1 base) or 2.2x (dual-base overlap)
-    fb.op('JFalse', cond=is_cor, offset='an_cor')
-    fb.op('JNotEq', a=hz2, b=b.const('i32', 1), offset='an_cor')
-    fb.op('JTrue', cond=cor_dual, offset='an_cor2')
-    fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, CORRINO_ADJ_W))
-    fb.op('JAlways', offset='an_cor')
-    fb.label('an_cor2')
-    fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, CORRINO_ADJ2_W))
-    fb.label('an_cor')
+    emit_corrino_post_cost(fb, b, is_cor, cor_dual, hz2, sc)
     # another faction's village within ANNEX_EBASE_R of its owner's active main base: x ANNEX_EBASE_W
     eo = b.call('ent.Entity.get_owner', se)
     fb.op('JNull', reg=eo, offset='an_eb')

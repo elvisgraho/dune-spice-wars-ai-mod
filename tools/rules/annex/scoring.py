@@ -7,6 +7,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_partner, _bk_target
 from rules import bkstate as bks
 from rules.annex.valuation import _annex_value
+from rules.annex.corrino import emit_bkden_exempt, emit_is_corrino
 from rules.annex.pannexreach import emit_pannex_reach
 from rules.annex.dropwant import emit_drop_want
 from rules.annex.pannexsweep import emit_pannex_sweep
@@ -510,14 +511,16 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JSLte', a=dnth, b=b.const('f64', RACE_REF * DEN_CHEAP), offset='dnv_tc')
     fb.op('Mov', dst=dnth, src=b.const('f64', RACE_REF * DEN_CHEAP))
     fb.label('dnv_tc')
+    dnmbs = b.field(1, 'mainBases')
     dnmb = b.call('ent.Faction.get_mainBase', 1)
-    fb.op('JNull', reg=dnmb, offset='dnv_d')
-    dnme = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=dnme, src=dnmb)
-    dnk = fb.reg(cx.t('i32'))
+    dncor = emit_is_corrino(fb, b, cx, 1)
+    dngdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
+    dngn = fb.reg(cx.code.types[dngdb.type.value].definition.args[2].value)
+    fb.op('Null', dst=dngn)
+    dnme, dne = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    dnk, dnbi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=dnk, src=b.const('i32', 0))
     fb.op('Mov', dst=dnc, src=b.const('i32', 0))
-    dne = fb.reg(cx.t('ent.Entity'))
     b.loop_head('dnv')
     fb.op('JSGte', a=dnk, b=n, offset='dnv_l')
     dns = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, dnk), 'ent.Structure')
@@ -525,7 +528,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNull', reg=dns, offset='dnv')
     fb.op('Mov', dst=dne, src=dns)
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', dne), offset='dnv')   # the leader's / another's: stays
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset='dnv')
+    emit_bkden_exempt(fb, b, cx, 1, dne, dnmbs, dnmb, dnme, dnbi, dncor, dngdb, dngn, 'dnv')
     dnco = _annex_cost(fb, b, cx, dns, 1)
     fb.op('JSLte', a=dnco, b=dnth, offset='dnv')
     # an Annex we can pay while still holding the need (the reading's cost or the race reference) delays nothing. Killplan

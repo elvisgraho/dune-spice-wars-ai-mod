@@ -41,6 +41,8 @@ ANNEX_DAYS = 1.5   # GENERAL "Siege actions": a neutral village's Annex siege (u
 OCCUPY_DAYS = 6    # ... an enemy village's (GENERAL "Siege actions" table: Annex 1.5 days neutral / 6 days enemy)
 VH_SPECIAL = 1000  # hegemony of a special region on top of the village's own (GENERAL "Hegemony sources"); a village
 #                    counts as special like rules/annex/valuation.py does: its region's props.aiWeight >= 20
+VH_COR1_MULT = 1.5  # Corrino 1-hop Main Base ring ROI tie-break boost in `_scan_captures` (Heg/Au * 1.5 beats 2-hop SpecialRegion)
+VH_COR2_DAYS = 3.0  # Corrino 2+-hop ranking-day penalty in `_scan_captures` (candidate order only; forecast `days` untouched)
 VH_ITER = 18       # bisection steps over [0, ETA_MAX] days: 999 / 2^18 days
 VH_BIG = 1000000  # days: no such tax / capture
 VH_LOG = 60        # s between `vheg` rows per faction
@@ -549,7 +551,19 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=r_, src=b.const('i32', 0))
     for r_ in q_c + q_v + q_w + q_s:
         fb.op('Mov', dst=r_, src=b.const('f64', 0))
-    bv = fb.reg(cx.t('f64'))  # Hegemony of the slot's current best candidate (a tie on the day goes to the dearer village)
+    bv = fb.reg(cx.t('f64'))  # Hegemony-per-Authority ROI of the slot's current best candidate (with Corrino 1-hop boost)
+    acost = fb.reg(cx.t('f64'))  # candidate's raw Annex Authority cost (saved before cumulative wait overwrites `cost`)
+    is_cor = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=is_cor, value=False)
+    fkd_, cor_d = b.field(x, 'kind'), _uid('vhcr')
+    fb.op('JNull', reg=fkd_, offset=cor_d)
+    fb.op('JNotEq', a=b.call('String.__compare', fkd_, fb.dyn(fb.string('Corrino'))), b=b.const('i32', 0), offset=cor_d)
+    fb.op('Bool', dst=is_cor, value=True)
+    fb.label(cor_d)
+    gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
+    gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
+    fb.op('Null', dst=gnull)
+    hops = fb.reg(cx.t('i32'))
     pw_bar, pw_r, pw_o, pw_h, pw_t, pw_c, pw_neg = (fb.reg(cx.t('f64')) for _ in range(7))  # the power test of a candidate (below)
     pwf = _fac_map(fb, b, cx, VH_WEAK, x) if not pub else None  # own view only: +t weak, -(t+1) strong for this scan
     fb.op('Mov', dst=pw_t, src=b.const('f64', siege_window('Annex')))
@@ -587,8 +601,8 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         vnoa, vh2, nm_, ok2, occ2 = (_uid(p_) for p_ in ('vhna', 'vhn2', 'vhnm', 'vhok', 'vhoc'))
         fb.op('Mov', dst=d, src=b.const('f64', 10 ** 9))
         if not pub:
-            fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, w, x))
-            fb.op('Add', dst=cost, a=cost, b=cum)
+            fb.op('Mov', dst=acost, src=_annex_cost(fb, b, cx, w, x))
+            fb.op('Add', dst=cost, a=acost, b=cum)
             emit_auth_wait(fb, b, cx, cost, stock, aprod, cost, VH_BIG)
         fb.op('JFalse', cond=mil_ok, offset=vmp)
         if not pub:
@@ -628,12 +642,31 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('JSGte', a=days, b=d, offset=pn_)
         fb.op('Mov', dst=d, src=days)
         fb.label(pn_)
-        # the soonest landing; a tie on the day (every Peaceful candidate lands PA_DAYS out in the public picture) goes to the village
-        # worth more Hegemony, so a special region's village is in the slots, not whichever village comes first in the array
-        # (killplan 100309 g2640-2830: Marnit's slot moved 1 -> 3 as the armies moved, `fin` 13 -> 31)
-        tk_ = _uid('vhtk')
+        # Corrino 1-hop ring preference: penalize 2+-hop candidates in ranking `d` (forecast `days` is recomputed cleanly below)
+        fb.op('Mov', dst=hops, src=b.const('i32', 0))
+        ch_ = _uid('vhch')
+        fb.op('JFalse', cond=is_cor, offset=ch_)
+        zc_ = b.call('ent.Entity.get_zone', we)
+        fb.op('JNull', reg=zc_, offset=ch_)
+        fb.op('Call3', dst=hops, fun=gdb.findex.value, arg0=zc_, arg1=x, arg2=gnull)
+        fb.op('JSLt', a=hops, b=b.const('i32', 2), offset=ch_)
+        fb.op('Add', dst=d, a=d, b=b.const('f64', float(VH_COR2_DAYS)))
+        fb.label(ch_)
+        # the soonest landing; a tie on the day (every zero-wait Peaceful candidate, or equal-wait candidates) goes to the
+        # highest Hegemony per Authority (`w / max(acost, 1.0)`), with a 1-hop boost for Corrino so expensive 2-hop Special
+        # Regions do not steal `why: heg` focus from cheaper high-ROI 1-hop villages
+        tk_, ca_, cm_ = _uid('vhtk'), _uid('vhca'), _uid('vhcm')
         fb.op('JSGt', a=d, b=bd, offset=lp)
         cv_ = _village_value(fb, b, cx, we, vv)
+        if pub:
+            fb.op('Mov', dst=acost, src=_annex_cost(fb, b, cx, w, x))
+        fb.op('JSLte', a=acost, b=b.const('f64', 1), offset=ca_)
+        fb.op('SDiv', dst=cv_, a=cv_, b=acost)
+        fb.label(ca_)
+        fb.op('JFalse', cond=is_cor, offset=cm_)
+        fb.op('JNotEq', a=hops, b=b.const('i32', 1), offset=cm_)
+        fb.op('Mul', dst=cv_, a=cv_, b=b.const('f64', float(VH_COR1_MULT)))
+        fb.label(cm_)
         fb.op('JSLt', a=d, b=bd, offset=tk_)
         fb.op('JSLte', a=cv_, b=bv, offset=lp)
         fb.label(tk_)
