@@ -151,12 +151,6 @@ def _pick_iz_village(fb, b, cx, o_, fac, target_fac, ref_ent, max_d, opblock, no
     fb.op('Null', dst=iv)
     bd, vk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=bd, src=b.const('f64', 1 << 20))
-    gk = cx.fn('logic.Upgrades.getKind')
-    gkn = [fb.reg(a_.value) for a_ in cx.code.types[gk.type.value].definition.args[2:]]
-    for r_ in gkn:
-        fb.op('Null', dst=r_)
-    ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
-    afs = fb.string('Airfield')
     ii = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ii, src=b.const('i32', 0))
     b.loop_head(u + 'l')
@@ -170,15 +164,15 @@ def _pick_iz_village(fb, b, cx, o_, fac, target_fac, ref_ent, max_d, opblock, no
     vz = b.call('ent.Entity.get_zone', vve)
     fb.op('JNull', reg=vz, offset=u + 'l')
     fb.op('JNotEq', a=b.field(vz, 'owner'), b=target_fac, offset=u + 'l')
+    # HAbility.noUseReasonOn checks the zone's main structure. A named Airfield
+    # upgrade alone does not establish that the building provides airfield range.
+    fb.op('JNotEq', a=b.call('ent.Zone.getMainStructure', vz), b=vv, offset=u + 'l')
     o_.attr(vz, opblock, u + 'l')
     o_.ztrait(vz, 'TInterdictionZone', u + 'l')
     fb.op('Mov', dst=vk, src=b.call('ent.Entity.getDistTo', vve, ref_ent))
     if max_d > 0:
         fb.op('JSGt', a=vk, b=b.const('f64', max_d), offset=u + 'l')
-    up = b.field(vv, 'upgrades')
-    fb.op('JNull', reg=up, offset=u + 'rf')
-    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, afs] + gkn)
-    fb.op('JNull', reg=ku, offset=u + 'rf')
+    fb.op('JFalse', cond=b.call('ent.Structure.hasAirfield', vv), offset=u + 'rf')
     fb.op('Sub', dst=vk, a=vk, b=b.const('f64', 10000))  # Airfield strongly preferred over Refinery
     fb.op('JAlways', offset=u + 'ok')
     fb.label(u + 'rf')
