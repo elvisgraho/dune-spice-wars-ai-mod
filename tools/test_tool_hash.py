@@ -244,6 +244,8 @@ class ToolHashInvalidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, _Sandbox(tmp) as sb:
             state, ids = {}, list(mod.TESTBED_BOOT_PATCHES)
             mod.patch_boots(state, ids)
+            boots = {n: state['boot'][n]['patched'] for n in mod.BOOTS}
+            state['launch'] = {'scenario': {'speed': 8}, 'boot_sha256': boots, 'at_ns': 1}
             mod.save_state(state)
 
             def run_log(tag):
@@ -259,6 +261,25 @@ class ToolHashInvalidationTests(unittest.TestCase):
             report, meta = run_log('matching')
             self.assertTrue(report['source_map_available'])
             self.assertTrue(meta['source_map_matches_build'])
+            self.assertEqual(meta['launch']['status'], 'bound_launch_only')
+
+            # A stale launch shouldn't inherit a newer build's valid source map as proof of the run.
+            state['launch']['boot_sha256'] = {**boots, mod.BOOTS[0]: 'earlier-boot'}
+            mod.save_state(state)
+            report, meta = run_log('different-launch')
+            self.assertTrue(report['source_map_available'])
+            self.assertEqual(meta['launch']['status'], 'unknown')
+            state['launch']['boot_sha256'] = boots
+            mod.save_state(state)
+
+            # A half-written rule or interrupted memory sample mustn't lose the only copy of a match.
+            with patch.object(mod, 'tool_hash', side_effect=SyntaxError('mid-edit')), contextlib.redirect_stderr(io.StringIO()):
+                memory = _write(sb.game / 'game.memory.json', '[[0,')
+                report, meta = run_log('mid-edit')
+                self.assertFalse(report['source_map_available'])
+                self.assertIsNone(meta['memory'])
+                self.assertEqual(meta['launch']['status'], 'bound_launch_only')
+                memory.unlink()
 
             # Unrelated prose edit: still trusted.
             _write(sb.unrelated_strategy, 'More unrelated prose.\n')
@@ -280,6 +301,7 @@ class ToolHashInvalidationTests(unittest.TestCase):
                     report, meta = run_log(tag)
                     self.assertFalse(report['source_map_available'])
                     self.assertFalse(meta['source_map_matches_build'])
+                    self.assertEqual(meta['launch']['status'], 'bound_launch_only')
                     # Rebuilding restores trust.
                     mod.patch_boots(state, ids)
                     mod.save_state(state)

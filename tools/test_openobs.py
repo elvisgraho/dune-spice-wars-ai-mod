@@ -219,7 +219,7 @@ class OpenObsBytecodeTests(unittest.TestCase):
         row1 = self._parse_open(self.p.logs[-1])
         self.assertEqual((row1['f'], row1['seq'], row1['trg'], row1['n'], row1['nr'], row1['au']),
                          ('Atreides', 1, 'init', 2, 2, 100))
-        self.assertEqual(cr._parse_int_list(row1['a']), [101, 102])
+        self.assertEqual(logdata.id_list(row1['a']), [101, 102])
         by_id = {t['id']: t for t in row1['tgts']}
         self.assertEqual(by_id[201]['war'], True)
         self.assertEqual(by_id[201]['tru'], False)
@@ -376,7 +376,7 @@ class OpenObsBytecodeTests(unittest.TestCase):
         line = 'AIMOD ' + _hx_str(sample)
         parsed = logdata.prepare(aireport.parse_lines([line]), schema)[0]
         self.assertEqual((parsed['_parse'], parsed['_validation_errors']), ('full', []))
-        self.assertEqual(cr._parse_int_list(parsed['a']), [101, 102, 103, 104])
+        self.assertEqual(logdata.id_list(parsed['a']), [101, 102, 103, 104])
         self.assertEqual(parsed['tgts'][0]['id'], 201)
 
 
@@ -480,7 +480,7 @@ class OpenObsClassificationTests(unittest.TestCase):
         parsed = logdata.prepare(aireport.parse_lines([line]), schema)[0]
         self.assertEqual((parsed['_parse'], parsed['_validation_errors']), ('full', []))
         self.assertEqual(parsed['au'], 120)
-        self.assertEqual(cr._parse_int_list(parsed['a']), [101, 102, 103, 104])
+        self.assertEqual(logdata.id_list(parsed['a']), [101, 102, 103, 104])
         self.assertEqual([t['id'] for t in parsed['tgts']], [201, 202])
         self.assertEqual(parsed['tgts'][1]['p'], 'Tabr-Out')
         self.assertIsNone(parsed['tgts'][1]['o'])

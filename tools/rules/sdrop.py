@@ -44,7 +44,6 @@ from rules import bkstate as bks
 from rules.opsbrain.asnrace import mission_present
 from rules.opsbrain.loadouts import ops_scores
 from rules.bkcamp.vleg import BC_VIL_ARR
-from rules.bkcamp.muster import FF_CLAIM_T
 from rules.vgate import vanilla_gate
 
 ENGAGE = 4  # AIOrder.phase Engage (common: REGROUP 3, ACTION 5)
@@ -115,24 +114,6 @@ def _started_drop(fb, b, cx, fac, yes):
     fb.op('JEq', a=b.call('String.__compare', mid, sdop), b=zi, offset=yes)
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'd')
-
-
-def _foot_active(fb, b, cx, fac, t, no):
-    """Return `ent.Entity` register holding `fac`'s active foothold / step capture (`FOOT_ANNEX`, not owned by `fac` yet,
-    fresh `FOOT_CLAIM` by `fac` within `FF_CLAIM_T`), else jump to `no`."""
-    fv = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=fv)
-    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
-    fb.op('JNull', reg=v, offset=no)
-    fb.op('SafeCast', dst=fv, src=v)
-    fb.op('JNull', reg=fv, offset=no)
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', fv), b=fac, offset=no)
-    cl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_CLAIM), fb.dyn(fv))
-    fb.op('JNull', reg=cl, offset=no)
-    fb.op('JNotEq', a=b.cast(cl, 'ent.Faction'), b=fac, offset=no)
-    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_CLAIM_T), fv, t, no)
-    fb.op('JSGte', a=age, b=b.const('f64', FF_CLAIM_T), offset=no)
-    return fv
 
 
 def build_sdrop(cx, helpers, pw, land, supok, threat):
@@ -393,7 +374,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.label('lo_dn')
     # active foothold / step capture (`FOOT_ANNEX` claimed fresh by us): keep our free drop for it (or a leader village)
     # so an unrelated neutral vanilla trip does not steal the drop while `_village_leg` counts on it
-    fafv = _foot_active(fb, b, cx, fac, t, 'lo_fa')
+    fafv = bks.active_foothold(fb, b, cx, fac, t, 'lo_fa')
     fb.op('JEq', a=ve, b=fafv, offset='lo_fa')
     fal = _bk_target(fb, b, cx, fac, 'lo_fa2')
     fb.op('JEq', a=b.field(z, 'owner'), b=fal, offset='lo_fa')
@@ -688,7 +669,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     # foothold / step capture drop: `_village_leg` lowers the arrival floor from BC_VIL_ARR to SUP_RESERVE when a free
     # drop is held, so cast on our active FOOT_ANNEX zone once BC_SD_N+ non-mech armies are within BC_SD_R of it and
     # at least one is losing supply below BC_VIL_ARR (or <= SD_LOW of max supply)
-    ftv = _foot_active(fb, b, cx, fac, t, 'ft_end')
+    ftv = bks.active_foothold(fb, b, cx, fac, t, 'ft_end')
     ftz = b.call('ent.Entity.get_zone', ftv)
     fb.op('JNull', reg=ftz, offset='ft_end')
     fb.op('JEq', a=b.field(ftz, 'owner'), b=fac, offset='ft_end')
@@ -932,7 +913,7 @@ def build_sdrop_trip(cx, helpers, new_ids):
     # active foothold / step capture: same filter as step 2 so unrelated neutral trips don't steal the free drop
     tft = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=tft, src=b.field(_state(fb, b, cx), 'time'))
-    tfv = _foot_active(fb, b, cx, own, tft, 'tr_fa')
+    tfv = bks.active_foothold(fb, b, cx, own, tft, 'tr_fa')
     fb.op('JEq', a=fb.dyn(b.call('logic.ai.AIOrder.getTarget', ordr)), b=fb.dyn(tfv), offset='tr_fa')
     tfl = _bk_target(fb, b, cx, own, 'tr_fa2')
     fb.op('JEq', a=b.field(tz, 'owner'), b=tfl, offset='tr_fa')

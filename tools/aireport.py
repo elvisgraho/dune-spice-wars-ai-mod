@@ -121,6 +121,8 @@ import math
 import re
 from collections import Counter, defaultdict
 
+import logdata
+
 PH = ['Pa', 'W', 'P', 'Rg', 'E', 'A', 'R']
 LEGEND = ('phases Pa=Paused W=Waiting P=Preparation Rg=Regroup E=Engage A=Action R=Retreat | dist = attacking army '
           'to target at order start | est = planned my/enemy power (req = required ratio) | fight = live power '
@@ -379,7 +381,7 @@ def around(events, center, window=60, faction=None, include_noisy=False):
            + (f', faction {faction}' if faction else '')]
     for e in events:
         t = when(e, t0)
-        if faction and e.get('f') != faction:
+        if faction and not logdata.matches_faction(e, faction):
             continue
         if abs(t - center) <= window and e.get('e') not in noisy:
             out.append(f'{clock(t)} {short(e)}')

@@ -529,6 +529,24 @@ def _throttle(fb, b, cx, name, key, period, skip):
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(key), fb.dyn(t))
 
 
+def _annex_authority(fb, b, ctrl):
+    """Spendable Authority at Annex aiPrio 3, matching SiegeComponent.implInlineStartOccupationAction.
+    AIController deducts higher-priority reservations, including Corrino's deployment fund."""
+    return b.call('logic.ai.AIController.getResource', ctrl, fb.string('Authority'), fb.dyn(b.const('i32', 3)))
+
+
+def _occupation_matches(fb, b, fac, siege, action, no):
+    """Return the running occupation only when both the payer and the action match, else jump to `no`."""
+    fb.op('JNull', reg=siege, offset=no)
+    oa = b.field(siege, 'occupationAction')
+    fb.op('JNull', reg=oa, offset=no)
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', siege), b=fac, offset=no)
+    kind = b.call('ent.comp.SiegeComponent.getOccupationActionKind', siege)
+    fb.op('JNull', reg=kind, offset=no)
+    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(action)), b=b.const('i32', 0), offset=no)
+    return oa
+
+
 def _annex_cost(fb, b, cx, st, fac, action='Annex'):
     """f64 register: structure `st`'s `action` (Annex, Liberate) cost for faction `fac` (sum of the cost entries' qty, as
     rules/annex.py reads it; 0 when it has no siege component or no cost)."""

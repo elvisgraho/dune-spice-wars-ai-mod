@@ -156,26 +156,93 @@ def load_events(path, kinds=None):
     return [e for e in prepared if usable(e)], dict(dropped)
 
 
+_OBSERVER_ACTORS = {
+    'edmg': ('v', 'src'), 'edead': ('v', 'kl', 'lasts'), 'bdead': ('b', 'kl'),
+    'rsfull': ('a',), 'rsnoslot': ('s',),
+}
+
+
+def matches_faction(event, faction):
+    """Keep the reporting faction authoritative. Observer rows without f can involve both sides."""
+    if 'f' in event:
+        return event['f'] == faction
+    kind = event.get('e')
+    if kind == 'sown':
+        return faction in (event.get('o0'), event.get('o1'))
+    if kind in ('weaten', 'bdead') and event.get('o') == faction:
+        return True
+    for key in _OBSERVER_ACTORS.get(kind, ()):
+        actor = event.get(key)
+        if isinstance(actor, dict) and actor.get('o') == faction:
+            return True
+    return False
+
+
+def _positive_ids(parts):
+    """Keep positive decimal IDs. Game IDs are i32, so skip oversized tokens from damaged rows."""
+    numbers = (int(s) for s in parts if len(s) <= 10 and s.isdecimal())
+    return [n for n in numbers if n > 0]
+
+
+def arm_ids(text):
+    """Order membership is logged as id/distance/besieger entries separated by pipes."""
+    if not isinstance(text, str):
+        return []
+    return _positive_ids(part.partition('/')[0].strip() for part in text.split('|'))
+
+
+def id_list(value):
+    """Numeric arrays arrive as bracketed text from the game or lists from normalized readers."""
+    if isinstance(value, str):
+        value = value.strip()
+        if value.startswith('[') and value.endswith(']'):
+            value = value[1:-1]
+        return _positive_ids(s.strip() for s in value.split(','))
+    if isinstance(value, (list, tuple)):
+        return [int(x) for x in value if identity(x)]
+    return []
+
+
+_ID_LISTS = {'open': ('a',), 'occ': ('occ', 'con'), 'mflux': ('a',), 'sact': ('sel', 'miss')}
+_TARGET_IDS = {'afocus': 'tgt', 'gfx': 'tgt', 'gack': 'tgt', 'bdead': 'psid'}
+
+
+def _references_entity(event, entity):
+    # Match only known UID fields. nlarm.id counts idle units, bdead.uid is a building slot,
+    # and other numeric targets and arrays include budgets, distances and status codes.
+    kind = event.get('e')
+    if kind in _TARGET_IDS:
+        target = event.get(_TARGET_IDS[kind])
+        if target == entity and identity(target):
+            return True
+    if kind in ('order', 'phase', 'stop', 'end', 'uleave') and entity in arm_ids(event.get('arm')):
+        return True
+    for key in _ID_LISTS.get(kind, ()):
+        if entity in id_list(event.get(key)):
+            return True
+    if kind == 'open' and isinstance(event.get('tgts'), list):
+        if any(isinstance(t, dict) and t.get('ps') == entity for t in event['tgts']):
+            return True
+    pending = [event]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            if value.get('id') == entity and not (value is event and kind == 'nlarm'):
+                return True
+            pending.extend(v for k, v in value.items() if not k.startswith('_'))
+        elif isinstance(value, list):
+            pending.extend(value)
+    return False
+
+
 def matches(event, faction=None, kinds=None, entity=None, order=None, session=None):
-    if faction and event.get('f') != faction or kinds and event.get('e') not in kinds:
+    if faction and not matches_faction(event, faction) or kinds and event.get('e') not in kinds:
         return False
     if session is not None and event['_session'] != session:
         return False
     if order is not None and event.get('oid') != order:
         return False
-    if entity is not None:
-        pending = [event]
-        while pending:
-            value = pending.pop()
-            if isinstance(value, dict):
-                if value.get('id') == entity:
-                    break
-                pending.extend(v for k, v in value.items() if not k.startswith('_'))
-            elif isinstance(value, list):
-                pending.extend(value)
-        else:
-            return False
-    return True
+    return entity is None or (identity(entity) and _references_entity(event, entity))
 
 
 def audit(events):

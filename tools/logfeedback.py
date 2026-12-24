@@ -330,7 +330,7 @@ def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, or
         prepared = logdata.prepare(events, schema)
     available = logdata.sessions(prepared)
     all_sessions = len(available)
-    all_sessions_ids = available
+    last_session = max(available, default=1)
     if session is not None:
         if session not in available:
             raise ValueError(f'session {session} is not present; available sessions: {available}')
@@ -341,7 +341,7 @@ def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, or
         report = _single_report(rows, faction, event_kinds, crumbs if all_sessions <= 1 else None,
                                 entity=entity, order=order)
         report['session'] = sid
-        report['strategy'] = strategy_section(rows, sid, source_sha256, None, schema, launch, sid == max(all_sessions_ids))
+        report['strategy'] = strategy_section(rows, sid, source_sha256, None, schema, launch, sid == last_session)
         reports.append(report)
     if len(reports) == 1:
         return reports[0]
@@ -351,9 +351,7 @@ def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, or
 
 
 def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None):
-    selected = [e for e in events if (not faction or e.get('f') == faction)
-                and (not event_kinds or e.get('e') in event_kinds)
-                and logdata.matches(e, entity=entity, order=order)]
+    selected = [e for e in events if logdata.matches(e, faction, event_kinds, entity, order)]
     valid_selected = [e for e in selected if not e['_validation_errors'] and e.get('_parse', 'full') == 'full']
     timed = [e for e in valid_selected if time_of(e) is not None]
     timed.sort(key=time_of)

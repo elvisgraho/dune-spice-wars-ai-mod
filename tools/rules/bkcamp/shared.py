@@ -649,20 +649,19 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     r = fb.reg(cx.t('bool'))
     fb.op('Call1', dst=r, fun=helpers['striking'], arg0=e)
     fb.op('JTrue', cond=r, offset=u + 'ho')
-    if worm is not None and not refill:
-        # Starving marcher must release to Resupply instead of renewing P_RAZE in `gz_wm` / `dr_wm`
-        _worm_starving(fb, b, cx, army, u + 'st')
+    # Apply the same withdrawal floor on re-entry. The higher worm threshold alone dropped six Corrino marchers
+    # at Carthag (20261221-212410 g3020-3060, supply 31-34%) before their faction's first worm flee.
+    _worm_starving(fb, b, cx, army, u + 'st', campaign_time=t)
     fb.op('Call1', dst=r, fun=helpers['wormonly'], arg0=e)
     fb.op('JTrue', cond=r, offset=u + 'wm')
-    if worm is not None:
-        # Keep non-fighting, non-starving on-rock wave teammates cohesive on rock while a worm is near a worm-fled teammate
-        _worm_cohort_rock(fb, b, cx, e, u + 'wm')
+    # The optional worm label controls claim renewal, never eligibility. New recruits must wait on rock too.
+    _worm_cohort_rock(fb, b, cx, e, u + 'wm', u + 'st')
     # Active non-main-base village occupation (e.g. muster footalt Pillage / footann Annex with no vanilla AIOrder): let it finish
     fb.op('Call1', dst=r, fun=helpers['occhold'], arg0=army)
     fb.op('JTrue', cond=r, offset=u + 'ho')
     _claimed(fb, b, cx, army, _ratio(fb, b, P_RAZE), t, u + 'cl', u + 'ok')
     for lab, name in ((u + 'dy', 'dying'), (u + 'rf', 'refill'), (u + 'st', 'starved'), (u + 'ho', 'hold'), (u + 'wm', 'worm'), (u + 'cl', 'claim')):
-        if (lab == u + 'rf' and not refill) or (lab == u + 'st' and not (worm is not None and not refill)):
+        if lab == u + 'rf' and not refill:
             continue
         fb.label(lab)
         fb.op('Mov', dst=why, src=fb.string(name))
@@ -975,6 +974,27 @@ def _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, ctrl, muv, muhq, mu
     fb.label(route)
 
 
+def _foothold_wait_left(fb, b, cx, fac, village, t, gt, no):
+    """Remaining phase-2 wait for this member's live Annex siege, shared by departure and coalition scheduling.
+    Jump to `no` if the siege cannot hold departure. The limit runs from the base go, not the village launch."""
+    u = _uid('fhwait')
+    left = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=left, a=t, b=gt)
+    fb.op('Sub', dst=left, a=b.const('f64', BC_FH_MAX_T), b=left)
+    fb.op('JSLte', a=left, b=b.const('f64', 0), offset=no)
+    siege = b.field(village, 'siege')
+    fb.op('JNull', reg=siege, offset=no)
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', siege), b=fac, offset=u + 'occ')
+    fb.op('JNotEq', a=b.field(siege, 'besiegingFaction'), b=fac, offset=no)
+    fb.label(u + 'occ')
+    fb.op('JNull', reg=b.field(siege, 'occupationAction'), offset=u + 'ok')
+    kind = b.call('ent.comp.SiegeComponent.getOccupationActionKind', siege)
+    fb.op('JNull', reg=kind, offset=no)
+    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=no)
+    fb.label(u + 'ok')
+    return left
+
+
 def _emit_fh_check(cx, helpers, arg_types, *, da_floor, da_k, solo_floor, go_pw_b):
     """Phase-2 foothold hold + deep-sand logistics gate (own HL fn, 0 regs in build_bk_campaign).
     `(fac, st, be, stg, t, gt, gprs, dd, dg, bcet) -> i32`: 0=proceed, 1=foothold won, 2=hold -> mu_start."""
@@ -996,21 +1016,8 @@ def _emit_fh_check(cx, helpers, arg_types, *, da_floor, da_k, solo_floor, go_pw_
     fhe_d = fb.dyn(fhe)
     fb.op('JEq', a=b.call('ent.Entity.get_owner', fhe), b=fac, offset='fh_won')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', fhe), offset='fh_rm')
-    fhg = b.field(fhs, 'siege')
-    fb.op('JNull', reg=fhg, offset='fh_rm')
-    # (d) Must be occupied or actively besieged by us (and if an action started, it must be Annex, never Liberate/Pillage).
-    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', fhg), b=fac, offset='fh_occ')
-    fb.op('JNotEq', a=b.field(fhg, 'besiegingFaction'), b=fac, offset='fh_rm')
-    fb.label('fh_occ')
-    fb.op('JNull', reg=b.field(fhg, 'occupationAction'), offset='fh_cap')
-    fhk = b.call('ent.comp.SiegeComponent.getOccupationActionKind', fhg)
-    fb.op('JNull', reg=fhk, offset='fh_rm')
-    fb.op('JNotEq', a=b.call('String.__compare', fhk, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='fh_rm')
-    fb.label('fh_cap')
-    # (a) Hard cap: never stall Phase 2 past BC_FH_MAX_T s after go time `gt`.
+    _foothold_wait_left(fb, b, cx, fac, fhs, t, gt, 'fh_rm')
     el = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=el, a=t, b=gt)
-    fb.op('JSGt', a=el, b=b.const('f64', BC_FH_MAX_T), offset='fh_rm')
     # (b) Already have a forward staging structure within BC_FH_STG_D of `be`.
     fb.op('JNull', reg=stg, offset='fh_ns')
     sge = fb.reg(cx.t('ent.Entity'))
@@ -1180,19 +1187,21 @@ def _emit_fh_check(cx, helpers, arg_types, *, da_floor, da_k, solo_floor, go_pw_
     return fb.build()
 
 
-def _emit_orphan_occ(cx, helpers, arg_types):
+def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
     """Orphaned village occupation sweeper emitted as its own HashLink function (called from `muster.py` inside
     `build_bk_campaign`'s trap, adding 0 registers to `build_bk_campaign`). Keep this name non-`build_*` so
     `inject._trap_src()` stays attributed to `bkcamp.build_bk_campaign`.
-    Args: `(fac, st, be, ld, vsm, ffv)` -> void.
+    Args: `(fac, st, be, ld, vsm, ffv, orders)` -> void.
     When direct `ArmySiege` (`sa=null`, e.g. `footgo`) wins militia on a village after `footcap` already switched `ffv`
     elsewhere (Had-Al'po bug: militia died with `occupationAction == null` and nothing ever started Annex / Liberate /
     Pillage), scan `st.villages` for any living non-`ffv` village not owned by `fac` with `siege.getOccupierFaction()
-    == fac` and `siege.occupationAction == null`, and immediately start Annex -> Liberate (if enemy-owned) -> Pillage
+    == fac`, an occupier in range, no live siege order and no occupation action. Start Annex -> Liberate (if enemy-owned) -> Pillage
     (skipping Pillage on a leader village during a village strike `vsm`), logging `footann` / `footalt`."""
+    from rules.bkcamp.capkeep import siege_order_on
+
     fb = FB(cx, arg_types, cx.t('void'))
     b = B(fb)
-    fac, st, be, ld, vsm, ffv = 0, 1, 2, 3, 4, 5
+    fac, st, be, ld, vsm, ffv, orders = range(7)
     void = fb.reg(cx.t('void'))
     fb.op('JNull', reg=fac, offset='oo_d')
     fb.op('JNull', reg=st, offset='oo_d')
@@ -1226,6 +1235,10 @@ def _emit_orphan_occ(cx, helpers, arg_types):
     fb.op('JNull', reg=sg, offset='oo_l')
     fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset='oo_l')
     fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_l')
+    # A live order can be between conquest and payment. Its next action belongs to that order
+    # (20261221-122017, Had-Al'po: the sweep started Pillage under Annex order 66895).
+    siege_order_on(fb, b, cx, orders, ovs, 'oo_l', helpers=helpers, new_ids=new_ids)
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.hasOccupierInRange', sg), offset='oo_l')
     fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=sg, arg1=fb.string('Annex'), arg2=fac, arg3=fffr)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footann'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ove), ('r', ffer)])
     fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_l')
@@ -1258,17 +1271,18 @@ def _emit_orphan_occ(cx, helpers, arg_types):
     return fb.build()
 
 
-def _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, new_ids=None, *, void=None):
+def _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, orders, new_ids=None, *, void=None):
     """Emit `_emit_orphan_occ` (cached in `helpers`), register it in `new_ids`, and call it (`ffv=None` sweeps all villages)."""
     if ffv is None:
         ffv = fb.reg(cx.t('ent.Entity'))
         fb.op('Null', dst=ffv)
+    args = [fac, st, be, ld, vsm, ffv, orders]
     fid = helpers.get('_orphan_occ')
     if fid is None:
-        fid = _emit_orphan_occ(cx, helpers, [fb.regs[r] for r in (fac, st, be, ld, vsm, ffv)])
+        fid = _emit_orphan_occ(cx, helpers, [fb.regs[r] for r in args], new_ids)
         helpers['_orphan_occ'] = fid
     if new_ids is not None:
         new_ids.add(fid)
     dst = fb.reg(cx.t('void')) if void is None else void
-    fb.op('CallN', dst=dst, fun=fid, args=[fac, st, be, ld, vsm, ffv])
+    fb.op('CallN', dst=dst, fun=fid, args=args)
     return fid

@@ -584,6 +584,23 @@ class ModPostMatchReviewTests(unittest.TestCase):
 
 
 class PreselectorOpeningsTests(unittest.TestCase):
+    def test_skip_evidence_links_the_actual_army_on_another_order(self):
+        opening = {'e': 'open', 'f': 'Smugglers', 'seq': 1, 'trg': 'init', 'n': 2, 'nr': 2, 'nc': 0,
+                   'pw': 240000, 'hp': 95, 'sup': 95, 'ms': 90, 'a': '[11,12]', 'g': 100,
+                   'tgts': [{'id': 911, 'cls': 'vil', 'o': 'Harkonnen', 'd': 130, 'war': True,
+                             'cba': True, 'wrk': True, 'en': 0, 'mil': 40000, 'tur': 0}]}
+        order = {'e': 'order', 'f': 'Smugglers', 'type': 'Military', 'sa': 'Pillage', 'g': 104,
+                 'oid': 45, 'arm': '99/11/-|12/34/-', 'tgt': vil(999, 'N1', None)}
+        def episode_for(row, nc=0):
+            res = cr.analyze(prep(dict(opening, nc=nc), row, win(400)))
+            return res['observed_openings'][0]
+
+        episode = episode_for(order)
+        self.assertEqual(episode['reason'], 'force_committed_elsewhere:order:Pillage')
+        self.assertIn(2, episode['source_lines'])
+        for other in (dict(order, arm='99/11/-'), dict(order, oid=None)):
+            self.assertNotIn('force_committed_elsewhere', episode_for(other, nc=2)['reason'])
+
     def test_pre_cf4_log_marks_open_absent_without_false_misses(self):
         v = vil(1100, 'Plain', 'Harkonnen')
         rows = prep(
@@ -758,8 +775,8 @@ class FreshVsCachedParityTests(unittest.TestCase):
         return donor_rows, target_rows
 
     def test_fresh_and_cached_combat_results_match_and_cache_omits_cross_match(self):
-        self.assertEqual(cr.VERSION, 5)
-        self.assertIn('.c5', sr.ANALYZER_VERSION)
+        self.assertGreaterEqual(cr.VERSION, 6)
+        self.assertIn(f'.c{cr.VERSION}', sr.ANALYZER_VERSION)
 
         donor_rows, target_rows = self._two_match_rows()
         sha_donor = 'a1' * 32
@@ -767,8 +784,8 @@ class FreshVsCachedParityTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             cache_dir = Path(tmp)
-            # Older .c4 cache entry must be excluded by ANALYZER_VERSION
-            old_ver = sr.ANALYZER_VERSION.replace(f'.c{cr.VERSION}', '.c4')
+            # The previous combat reader's cached conclusions must be excluded.
+            old_ver = sr.ANALYZER_VERSION.replace(f'.c{cr.VERSION}', f'.c{cr.VERSION - 1}')
             old_path = cache_dir / f'{sha_target[:16]}-s1-v{old_ver}.json'
             old_path.write_text(json.dumps({
                 'analyzer_version': old_ver,

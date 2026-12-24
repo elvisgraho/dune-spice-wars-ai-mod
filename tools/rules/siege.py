@@ -2,7 +2,7 @@
 (defend / bunker / annex-spacing), discovery gate, busy-siege null fix."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_split, _bk_target
-from rules.capcontest import _forecast_capture, _forecast_lands_soon, _annex_soon, annex_now
+from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_budgets, annex_now
 from rules.vgate import gate_site
 from rules.forecast import FC_MAX_R, FC_STAGE_GATE, emit_fc_clear_pending, emit_fc_next_id, emit_fc_set_pending
 from rules.pannex_fallback import emit_pannex_fallback
@@ -628,7 +628,8 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     _forecast_lands_soon(fb, b, cx, pnl, s_e, 'pn_nfc')  # a capture landing later than our Annex could: Annex it (the test below)
     fb.op('JAlways', offset='pn_ok')
     fb.label('pn_nfc')
-    annex_now(fb, b, cx, helpers, fac, 2, s_e, _annex_soon(fb, b, cx, fac), 'pn_dear')
+    soon, neutral_limit = annex_budgets(fb, b, cx, fac)
+    annex_now(fb, b, cx, helpers, fac, 2, s_e, soon, 'pn_dear', neutral_limit=neutral_limit)
     fb.op('JAlways', offset='pn_blk')
     fb.label('pn_dear')  # an Annex payable later is weighed against the loot (rules/pillagecost.py)
     pillage_dear(fb, b, cx, helpers, fac, 2, s_e, 'pn_ok')
@@ -769,19 +770,15 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('Mov', dst=near, src=rt)
     fb.op('Incr', dst=rn)
     fb.op('Add', dst=rneed, a=rneed, b=b.const('f64', ANNEX_RISE))
-    rsg = b.field(rs, 'siege')
-    fb.op('JNull', reg=rsg, offset='rowe')
-    fb.op('JNotEq', a=b.field(rsg, 'besiegingFaction'), b=fac, offset='rowe')
-    fb.op('JSGt', a=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', rsg), b=b.const('f64', 0),
-          offset='ro')  # capturing: paid
+    _occupation_matches(fb, b, fac, b.field(rs, 'siege'), rsa, 'rowe')
+    fb.op('JAlways', offset='ro')  # paid even before the first progress tick
     fb.label('rowe')
     fb.op('Incr', dst=rown)
     annex_cost(rs, rneed)
     fb.op('JAlways', offset='ro')
     fb.label('rjudge')
     fb.op('JSLte', a=rn, b=zi, offset='ares_ok')
-    fb.op('Call2', dst=rau, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac,
-          arg1=b.const('i32', RES_AUTHORITY))
+    fb.op('Mov', dst=rau, src=_annex_authority(fb, b, b.field(0, 'controller')))
     # never more than the stock can hold (Faction.getMaxResStock): Fremen sat at the 500 cap vs need 522 for 6 min
     # (68:03-73:32) and no Annex could ever launch
     # ... but only while no other Annex of ours still owes its price (rown 0): with one pending the cap let Fremen

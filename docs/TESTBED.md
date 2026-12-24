@@ -16,8 +16,16 @@ ai-mod\mod.cmd launch          # or start normally
 
 ### Unattended match (agents)
 
-`ai-mod\mod.cmd match [minutes]` (default 17; `tools/match.ps1`): launches through Steam (or uses the running game), waits 30 s for the menu, then O → 45 s load → P → Tab → F10 (x4), runs the given real minutes, closes the game normally (`CloseMainWindow`, killed after 30 s; prefs.sav is rewritten on exit). At x4, 17 min real ≈ 60-70 min game time. Exit 2 = the game vanished mid-run (crash). Run it in the background and read `mod log` afterwards.
-- Keys (default since 2026-12-16): `WM_KEYDOWN`/`WM_KEYUP` posted to the game window's own handle (`PostMessage`, F10 as the SYS pair), no foreground change, no `keybd_event`, no mouse. `mod match N --fg` (`match.ps1 -InputMode fg`) is the old path below. If `game.log` is not being written 40 s after P/Tab/F10, the script says so and presses P/Tab/F10 again the old way. `-ProcId`/`-GameDir` pick an instance and its folder.
+`ai-mod\mod.cmd match [minutes]` runs for up to 17 real minutes by default. It uses the speed and late macro schedule
+saved by `testbed on`. Reinstall to apply edits to the scenario. The driver uses an existing game window in the selected
+game directory or requests a Steam launch, waits up to 180 seconds for that window and gives a new launch 14 seconds
+to reach the menu. It keeps the same process ID for input, sampling and shutdown. An explicit `-ProcId` must match a
+window in `-GameDir`. At the end it requests a normal close and allows 30 seconds before forcing the process to exit.
+
+- The driver posts O to the game window and waits up to 120 seconds for positive game time in new log rows.
+  A timeout in posted mode triggers one retry with foreground input. `mod match N --fg` starts in foreground mode.
+  If focus cannot be confirmed the driver exits before sending the key. After startup it confirms P before Tab and F10.
+  The Python helpers use the mod's virtual environment when present.
 - Driver checks: `match.ps1` waits for game time `g > 0` in `game.log` before P, then confirms it: every seat of the `Player.__constructor__` rows needs a `Faction.set_isAI ... a1 : true` row with another src (`<none>`); up to 3 presses, then `FAIL` and exit 3. The late boost is judged by the delta of the maximum `bthreat` hegemony over the maximum before the L press (>= 90% of the scenario's `resAll Hegemony` sum, read from the installed `prefs.sav` L macro through `hxser`; `mod.py` runs the driver with Windows PowerShell 5.1, whose `ConvertFrom-Json` cannot read `scenario.json`, keys `M`/`m` collide). Game time `g` not advancing for 75 s ends the match (exit 4) with the last council `placeVotes` rows saying which seat did not vote. Exit 3 = never started / P never took, 4 = frozen, 2 = crash. An elimination (`elim` row below) does not end or stop the match: the driver logs `ELIMINATED: <faction> (<reason> g<g>); still standing: ...` once per faction and goes on; a frozen game time after one still exits 4, and its message lists the eliminations seen (an elimination is no pause by itself).
 - Match end: the runner polls `game.log` every 5 s (`tools/winrow.py`) and ends the match, the same clean close as at the time cap, at the first `win` row (below): the first victory the game would have given, though the testbed blocks Hegemony / Political / Economy, or one that really fired (`allowVictories`, last-standing Supremacy). It prints `end: win <victory> <faction> g<g> blk<0|1>` (blk 1 = blocked, a milestone; tools/matchoutcome.py classifies); with no row `end: time` (`mod match N`: N is only the upper bound). Test: `tools/test_winrow.py`.
 - Old path: `keybd_event` with scan codes after an Alt tap + `SetForegroundWindow` on the game window, per key. Computer-use tools don't work for this: each screenshot / key call left the desktop in front and minimized the fullscreen game, so keys landed nowhere. No screen capture is needed; `mod log` (HEALTH, game time, AI OFF windows) is the check.
@@ -295,8 +303,9 @@ Filtering `log --raw` rows by game time: match the field as `, g : ` (hunt start
 
 ### Data contracts and exports
 
-`--entity ID` finds references to that entity, including targets and awareness arrays; `--order ID` matches `oid`
-only. Clock resets greater than one second split concatenated logs into sessions, so reused match-local IDs do not
+`--entity ID` includes nested entities, numeric village targets, parent structures in `open` and `bdead`, order
+rosters and army ID lists in `open`, `occ`, `mflux` and `sact`. Only IDs recorded in the log can match.
+`--order ID` matches only `oid`. Clock resets greater than one second split concatenated logs into sessions, so reused match-local IDs do not
 merge. Default feedback and JSON analyze each session separately; detailed views require `--session N` when several
 sessions exist. Logs without a detectable reset cannot establish a match boundary. App seconds are never used as
 game seconds in feedback timing metrics. Missing game clocks are reported; unfamiliar or null order-end reasons
@@ -339,9 +348,16 @@ Ownership counts per
 faction and minute: `.venv\Scripts\python.exe tools\ownership_report.py LOG [--by-minute] [--json]`
 (`tools/ownership_report.py`).
 
+For `--faction`, a row's explicit `f` takes precedence. Without `f`, the filter includes damage and kill
+participants, the previous and new owners for `sown`, the victim's owner for `weaten` and the army or structure
+owner for `rsfull` and `rsnoslot`. A death can also match the last damage source (`lasts`). Only `kl` identifies
+the recorded killer. The same incident can appear in several factions' reports. Use the unfiltered log for match totals.
+
 Format-3 archives preserve original bytes, including line endings. The `.meta.json` sidecar binds the full content,
 source map and metadata by SHA-256. Writes use atomic replacement; an orphan or damaged archive is never reused as
 verified. These checks detect accidental corruption, not deliberate modification of both data and digests.
+Launch metadata is checked separately against the recorded pack, installed boot hashes and log time. Editing a
+rule during a match can invalidate its source locations while the archive retains the installed scenario and outcome.
 Step-probe source locations require verified content binding and a matching installed build. Legacy format-1/2
 sidecars remain readable but their maps are withheld as `legacy_unbound`; unknown provenance is reported and alone
 does not fail strict mode. Concatenated sessions never share one sidecar's source map.

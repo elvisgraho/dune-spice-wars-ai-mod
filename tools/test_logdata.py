@@ -19,6 +19,30 @@ from test_logfeedback import event, folder
 
 
 class ValidationTests(unittest.TestCase):
+    def test_worm_deaths_follow_owner_in_filtered_exports_feedback_and_timeline(self):
+        events = aireport.parse_lines([
+            f'AIMOD {{e : weaten, o : {owner}, a : {{id : {i}}}, fled : -1, moves : -1, g : 40, t : 5}}'
+            for i, owner in enumerate(('Corrino', 'Fremen', 'null'), 1)])
+        rows = logdata.prepare(events)
+        self.assertEqual([e for e in rows if logdata.matches(e, 'Corrino')], rows[:1])
+        self.assertNotIn('f', rows[0])
+        self.assertFalse(logdata.matches({'e': 'other', 'o': 'Corrino'}, 'Corrino'))
+        report = logfeedback.analyze(events, 'Corrino', ['weaten'])
+        self.assertEqual(report['event_counts'], {'weaten': 1})
+        self.assertEqual(aireport.around(rows, 40, 1, 'Corrino').count('weaten'), 1)
+
+    def test_observer_rows_include_both_sides_without_attributing_unrelated_targets(self):
+        ours, theirs = {'o': 'Corrino'}, {'o': 'Fremen'}
+        for row in ({'e': 'edmg', 'v': ours, 'src': theirs},
+                    {'e': 'edead', 'v': theirs, 'kl': ours},
+                    {'e': 'bdead', 'o': 'Corrino', 'kl': theirs},
+                    {'e': 'sown', 'o0': 'Corrino', 'o1': 'Fremen'}):
+            self.assertTrue(logdata.matches(row, 'Corrino'))
+            self.assertTrue(logdata.matches(row, 'Fremen'))
+            self.assertFalse(logdata.matches(row, 'Atreides'))
+        self.assertFalse(logdata.matches({'e': 'order', 'f': 'Fremen', 'tgt': ours}, 'Corrino'))
+        self.assertFalse(logdata.matches({'e': 'edead', 'kl': None, 'v': 17}, 'Corrino'))
+
     def test_an_incomplete_command_row_parses_but_fails_validation(self):
         rows = aireport.parse_lines(['AIMOD {e : dact, f : Fremen, k : Move, g : 1}'])
         self.assertEqual(rows[0]['_parse'], 'full')
@@ -65,6 +89,41 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(logdata.matches(e, entity=77))
         self.assertFalse(logdata.matches(e, entity=88))
         self.assertTrue(logdata.matches(e, order=88))
+
+    def test_entity_filter_keeps_numeric_village_references_in_focus_and_goal_history(self):
+        events = aireport.parse_lines([
+            'AIMOD {e : afocus, f : Corrino, st : set, why : score, tgt : 857, sc : 91, g : 1}',
+            'AIMOD {e : gfx, f : Corrino, st : nocand, rev : 0, tgt : 857, n : 27, g : 2}',
+            'AIMOD {e : gack, f : Corrino, op : set, kind : capture, tgt : 857, rev : 2, g : 3}',
+            'AIMOD {e : afocus, f : Corrino, st : set, tgt : 935, sc : 857, g : 4}',
+            'AIMOD {e : chbuy, f : Corrino, tgt : 857, g : 5}',
+        ])
+        rows = logdata.prepare(events)
+        self.assertEqual([e for e in rows if logdata.matches(e, entity=857)], rows[:3])
+        report = logfeedback.analyze(events, faction='Corrino', entity=857)
+        self.assertEqual(report['event_counts'], {'afocus': 1, 'gfx': 1, 'gack': 1})
+
+    def test_entity_filter_follows_armies_without_matching_distances_counts_or_status_codes(self):
+        events = aireport.parse_lines([
+            'AIMOD {e : phase, oid : 111, arm : 3416/77/-|77/88/-, g : 4}',
+            'AIMOD {e : occ, occ : [3416,77], con : [88], g : 5}',
+            'AIMOD {e : open, a : [77,3416], tgts : [{id : 53, ps : 88}], g : 6}',
+            'AIMOD {e : mflux, a : [77], from : [4], to : [10], g : 7}',
+            'AIMOD {e : nlarm, id : 4, g : 8}',
+            'AIMOD {e : bdead, uid : 4, psid : 88, b : {id : 53}, g : 9}',
+        ])
+        for uid, lines in [(77, [1, 2, 3, 4]), (88, [2, 3, 6]), (53, [3, 6]), (4, []), (341, [])]:
+            self.assertEqual([e['_line'] for e in events if logdata.matches(e, entity=uid)], lines)
+        self.assertTrue(logdata.matches({'e': 'sact', 'sel': [77, 88]}, entity=77))
+        self.assertFalse(logdata.matches(events[0], entity=77, order=999))
+
+    def test_faction_filter_keeps_observer_evidence_without_changing_the_killer(self):
+        death = {'e': 'edead', 'lasts': {'o': 'Corrino'}, 'kl': {'o': 'Fremen'}}
+        for row in ({'e': 'rsfull', 'a': {'o': 'Corrino'}},
+                    {'e': 'rsnoslot', 's': {'o': 'Corrino'}}, death):
+            self.assertTrue(logdata.matches(row, faction='Corrino'))
+            self.assertFalse(logdata.matches(row, faction='Atreides'))
+        self.assertEqual(death['kl']['o'], 'Fremen')
 
 
 class IntegrityTests(unittest.TestCase):
@@ -153,6 +212,14 @@ class ExportCliTests(unittest.TestCase):
             selected = self.run_cli(log, '--events-jsonl', '--order', '1', '--session', '2')
             self.assertEqual(len(selected.stdout.splitlines()), 1)
             self.assertNotEqual(self.run_cli(log, '--around', '00:01').returncode, 0)
+
+    def test_strict_log_without_telemetry_still_emits_json(self):
+        with folder() as path:
+            log = path / 'no_events.log'
+            log.write_text('loading game\n')
+            result = self.run_cli(log, '--json', '--strict')
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(json.loads(result.stdout)['coverage']['input_events'], 0)
 
     def test_strict_exits_nonzero_on_incomplete_data_after_valid_json(self):
         with folder() as path:

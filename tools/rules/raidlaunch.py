@@ -9,7 +9,7 @@ from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
 from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
 from rules.bkcamp.vstrike import vs_released, vs_yield
 from rules.hegsrc import HS_RAID_W, leader_near
-from rules.capcontest import _annex_soon, _forecast_capture, _forecast_lands_soon, annex_afford, annex_now, pa_near
+from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_budgets, annex_afford, annex_now, pa_near
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
 from rules.pillagecost import pillage_dear
@@ -310,7 +310,8 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fcsoon = fb.reg(cx.t('bool'))  # ... and its capture lands within CAP_ANNEX_RACE_D days: we cannot Annex it first, a Pillage is the denial
     aaff, fcap = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))  # an Annex choice is paid for; this candidate is a leader forecast capture
     okc = _new_array(fb, b, cx)  # neutral villages we can annex now: affordable and an army reaches them (stuck-blocked ones too)
-    annex_afford(fb, b, cx, helpers, fac, ann, sc, aaff, okc)  # aaff: one of them is scored (not stuck)
+    soon, neutral_limit = annex_budgets(fb, b, cx, fac)
+    annex_afford(fb, b, cx, helpers, fac, ann, sc, aaff, okc, soon, neutral_limit)
     aald = fb.reg(cx.t('ent.Faction'))  # the faction our victory response is about (the leader), Null when none
     fb.op('Mov', dst=aald, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac)), 'ent.Faction'))
 
@@ -555,7 +556,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     # dearer by more Hegemony than it loots (pillage_dear: Authority stock + production inside the window reaches its cost; Illicit
     # Methods / Instill Fear pay no penalty). Smugglers' enemy Hay-ur, top pick at 373 with Authority 66-77, was held all match
     fb.op('JNull', reg=vo, offset='chn')
-    annex_now(fb, b, cx, helpers, fac, v, ve, _annex_soon(fb, b, cx, fac), 'nochoice')
+    annex_now(fb, b, cx, helpers, fac, v, ve, soon, 'nochoice')
     fb.op('JAlways', offset='v')
     fb.label('chn')
     pillage_dear(fb, b, cx, helpers, fac, v, ve, 'nochoice')
@@ -1000,10 +1001,10 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JTrue', cond=fcap, offset='dn_ok')  # a leader capture that is not our next pick (the choices skip above ran): denial, no Annex to protect
     fb.op('JEq', a=ve, b=fzt, offset='dn_ok')
     fb.op('JNull', reg=vo, offset='dn_nn')
-    annex_now(fb, b, cx, helpers, fac, v, ve, _annex_soon(fb, b, cx, fac), 'dn_ok')
+    annex_now(fb, b, cx, helpers, fac, v, ve, soon, 'dn_ok')
     fb.op('JAlways', offset='dn_lg')
     fb.label('dn_nn')
-    annex_now(fb, b, cx, helpers, fac, v, ve, _annex_soon(fb, b, cx, fac), 'dn_dear')
+    annex_now(fb, b, cx, helpers, fac, v, ve, soon, 'dn_dear', neutral_limit=neutral_limit)
     fb.label('dn_lg')
     _throttle(fb, b, cx, 'raann', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),

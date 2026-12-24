@@ -169,7 +169,7 @@ def _siege_memory(fb, b, cx, helpers, fac, o, t, units):
 
 
 def _pay_row(fb, b, cx, helpers, o, why, once=False):
-    """Log `apay` for Military order o (a register of type AIOrder) when its target structure's siege component runs an
+    """Log `apay` for Military order o (a register of type AIOrder) when its faction is running the order's own
     occupation action, i.e. the capture's cost is already paid (engine: `implStartOccupationAction` -> `useResources` at
     the occupation's start; no row marked that second before). Fields: f, s the target, sa the siege action, why (`paid`
     the first pass that sees it, once per order via map `apd`; `retreat` the fight retreat's stop of the order; `drain`
@@ -187,9 +187,9 @@ def _pay_row(fb, b, cx, helpers, o, why, once=False):
     st = b.as_a(tg, 'ent.Structure', u + 'e')
     fb.op('JNull', reg=st, offset=u + 'e')
     sg = b.field(st, 'siege')
-    fb.op('JNull', reg=sg, offset=u + 'e')
-    oa = b.field(sg, 'occupationAction')
-    fb.op('JNull', reg=oa, offset=u + 'e')
+    action = b.cast(fb.get(o, 'siegeAction'), 'String')
+    fb.op('JNull', reg=action, offset=u + 'e')
+    oa = _occupation_matches(fb, b, fac, sg, action, u + 'e')
     if once:
         _throttle(fb, b, cx, 'apd', o, 100000, u + 'e')
     ref, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -214,7 +214,7 @@ def _pay_row(fb, b, cx, helpers, o, why, once=False):
     fb.op('JAlways', offset=u + 'sl')
     fb.label(u + 'sd')
     _log_ev(fb, b, cx, helpers, 'apay', [
-        ('f', fb.get(fac, 'kind')), ('s', st), ('sa', fb.get(o, 'siegeAction')), ('why', why),
+        ('f', fb.get(fac, 'kind')), ('oid', fb.get(o, '__uid')), ('s', st), ('sa', fb.get(o, 'siegeAction')), ('why', why),
         ('pr%', b.call('ent.comp.SiegeComponent.getOccupationActionProgress', sg)), ('ref', ref),
         ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
         ('n', fb.dyn(b.field(b.field(o, 'units'), 'length')))])

@@ -38,8 +38,13 @@ public class K {
   }
 }
 '@
-function Log($m) { Write-Output ("[{0}] {1}" -f (Get-Date -Format HH:mm:ss), $m) }
-function Game { Get-Process D4X -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and ($ProcId -eq 0 -or $_.Id -eq $ProcId) } | Select-Object -First 1 }
+# Keep diagnostics visible to the driver without adding strings to WaitStart / LateGrant results.
+function Log($m) { Write-Host ("[{0}] {1}" -f (Get-Date -Format HH:mm:ss), $m) }
+function Game {
+  Get-Process D4X -ErrorAction SilentlyContinue | Where-Object {
+    $_.MainWindowHandle -ne 0 -and ($ProcId -eq 0 -or $_.Id -eq $ProcId) -and $_.Path -eq $gameExe
+  } | Select-Object -First 1
+}
 function Focus {
   $p = Game
   if (-not $p) { Log 'D4X not running'; exit 1 }
@@ -47,7 +52,7 @@ function Focus {
   [K]::keybd_event(0x12, 0x38, 0, [UIntPtr]::Zero); [K]::keybd_event(0x12, 0x38, 2, [UIntPtr]::Zero)  # Alt tap lifts the foreground lock
   [K]::ShowWindow($h, 9) | Out-Null; [K]::SetForegroundWindow($h) | Out-Null
   Start-Sleep -Milliseconds 400
-  if ([K]::GetForegroundWindow() -ne $h) { Log 'WARN: game window not in front' }
+  if ([K]::GetForegroundWindow() -ne $h) { Log 'game window not in front, skipping foreground input'; exit 3 }
 }
 function Press($name, $vk, $scan) {
   if ($InputMode -eq 'fg') { Focus; [K]::Tap($vk, $scan) }
@@ -61,11 +66,13 @@ function Press($name, $vk, $scan) {
   Log "pressed $name ($InputMode)"
 }
 if (-not $GameDir) { $GameDir = Split-Path (Split-Path $PSScriptRoot) }
+$gameExe = (Resolve-Path -LiteralPath (Join-Path $GameDir 'D4X.exe') -ErrorAction Stop).ProviderPath
+$python = Join-Path (Split-Path $PSScriptRoot) '.venv\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $python)) { $python = (Get-Command python.exe -ErrorAction Stop).Source }
 $gameLog = Join-Path $GameDir 'game.log'
 # D4X.exe memory about once a real minute -> game.memory.json: [real_min, game_s or null, working set MB, private MB]
 # (`mod log` copies it into the archive's meta.json; rewritten after every sample so a crashed match keeps its samples)
 $memFile = Join-Path $GameDir 'game.memory.json'; $memRows = New-Object System.Collections.Generic.List[string]
-Remove-Item $memFile -ErrorAction SilentlyContinue
 function MemSample($realMin, $g) {
   $p = Game
   if (-not $p) { return }
@@ -102,19 +109,29 @@ function Fail($msg, $code) {
   exit $code
 }
 
-if (-not (Game)) {
-  Start-Process 'steam://rungameid/1605220'; Log 'launched through Steam'
-  $t = 0; while (-not (Game) -and $t -lt 180) { Start-Sleep 2; $t += 2 }
-  if (-not (Game)) { Log 'game window never appeared'; exit 1 }
+$instance = Game
+if (-not $instance) {
+  if ($ProcId -ne 0) { Log "D4X process $ProcId has no window for $gameExe"; exit 1 }
+  try { Start-Process 'steam://rungameid/1605220' -ErrorAction Stop }
+  catch { Log "Steam launch failed: $_"; exit 1 }
+  Log 'requested launch through Steam'
+  $t = 0; while (-not $instance -and $t -lt 180) { Start-Sleep 2; $t += 2; $instance = Game }
+  if (-not $instance) { Log 'game window never appeared'; exit 1 }
   Log "window up after $t s, waiting $MenuSec s for the main menu"; Start-Sleep $MenuSec
 }
+$ProcId = $instance.Id
+Remove-Item -LiteralPath $memFile -ErrorAction SilentlyContinue
 $offO = LogLen   # a new match's rows all come after this offset (a fresh launch recreates game.log: LogText then reads from 0)
 Press 'O' 0x4F 0x18
 # O is confirmed by the match running: game time g > 0 in the live log. P pressed while the match was still loading
 # was lost (2026-12-16 19:50: P at real t 45, game time 0 until t 54, Harkonnen stayed human).
 function WaitStart {
   Log "waiting up to $LoadSec s for the match to start (game time > 0 in game.log)"
-  for ($w = 0; $w -lt $LoadSec; $w += 2) { if ((LastG $offO) -gt 0) { Log ("match running after {0} s (g {1})" -f $w, (LastG $offO)); return $true }; Start-Sleep 2 }
+  for ($w = 0; $w -lt $LoadSec; $w += 2) {
+    $g = LastG $offO
+    if ($g -gt 0) { Log ("match running after {0} s (g {1})" -f $w, $g); return $true }
+    Start-Sleep 2
+  }
   return $false
 }
 if (-not (WaitStart)) {
@@ -165,7 +182,7 @@ for c in p['shortcutCommands'][3]:
 '@
   # line 1 = the Hegemony grant sum, then the L macro's lines (one per output line) in $script:lateLines
   try {
-    $out = @($py | & python -I - $PSScriptRoot (Join-Path $GameDir 'prefs.sav') 2>&1 | ForEach-Object { "$_" })
+    $out = @($py | & $python -I - $PSScriptRoot (Join-Path $GameDir 'prefs.sav') 2>&1 | ForEach-Object { "$_" })
     if ($LASTEXITCODE -ne 0) { throw "python exit ${LASTEXITCODE}: $($out -join ' ')" }
     $script:lateLines = @($out | Select-Object -Skip 1 | Where-Object { $_ -ne '' -and $_ -notmatch '^speed\s' })
     return [double]($out[0].Trim())
@@ -227,7 +244,8 @@ $winPy = Join-Path $PSScriptRoot 'winrow.py'; $endLine = 'end: time'
 $deadline = $start.AddMinutes($Minutes)
 while ((Get-Date) -lt $deadline) {
   Start-Sleep 5
-  $w = & python -I $winPy $gameLog $offO 2>$null
+  $w = & $python -I $winPy $gameLog $offO 2>$null
+  if ($LASTEXITCODE -ne 0) { Fail "winrow.py failed (exit $LASTEXITCODE)" 1 }
   if ($w) { $endLine = "$w".Trim(); break }
   NewElims
   if (((Get-Date) - $memAt).TotalSeconds -ge 60) { MemSample (((Get-Date) - $start).TotalMinutes) (LastG $offO); $memAt = Get-Date }

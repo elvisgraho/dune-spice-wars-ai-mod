@@ -24,7 +24,6 @@ BC_THIRD_KEY = 16000  # (pick order: a third party's village (at war with us, no
 FF_AUTH = 150        # ... with this much Authority (an Annex costs it) ...
 BC_STEP_ADD = 60     # next-step Annex cost reserve above current step's cost (village-count + hop rise)
 BC_STEP_MIN = 230    # floor for the next foothold step's Annex cost (Match #22: Mimbat 98 -> Ey-Al'mah 213)
-FF_CLAIM_T = 60      # ... not claimed by another member within this many s ...
 BC_ATT_R = 900       # attrition: our capture takes free armies within this of the village ...
 BC_ATT_K = 2.0       # ... until their power reaches this x the capture's H (threat + militia)
 BC_FF_R = 250        # ... our free muster power >= BC_FF_K x (at-war armies within BC_FF_R of it + BC_FF_MIL)
@@ -122,18 +121,7 @@ def _emit_muster(c):
     # our own capture runs (map `bcfan` village, our claim on it fresh within FF_CLAIM_T, not ours yet): no switch to
     # a partner's foothold (match 65: Fremen walked to Grimwan for its capture, to Smugglers' Annagah, back to Grimwan:
     # user "walking, then dragged back")
-    oce = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=oce)
-    ocv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
-    fb.op('JNull', reg=ocv, offset='fs_srch')
-    fb.op('SafeCast', dst=oce, src=ocv)
-    fb.op('JNull', reg=oce, offset='fs_srch')
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', oce), b=fac, offset='fs_srch')  # taken: done
-    occ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_CLAIM), fb.dyn(oce))
-    fb.op('JNull', reg=occ, offset='fs_srch')
-    fb.op('JNotEq', a=b.cast(occ, 'ent.Faction'), b=fac, offset='fs_srch')
-    ocq2 = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_CLAIM_T), oce, t, 'fs_srch')
-    fb.op('JSGte', a=ocq2, b=b.const('f64', FF_CLAIM_T), offset='fs_srch')
+    oce = bks.active_foothold(fb, b, cx, fac, t, 'fs_srch')
     fb.op('Bool', dst=ocap, value=True)
     fb.op('JAlways', offset='fs_d')
     fb.label('fs_srch')
@@ -200,6 +188,8 @@ def _emit_muster(c):
     for r_ in (ffnc, ffnk, ffnl):
         fb.op('Mov', dst=r_, src=zero)
     ffcc, ffcm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # a candidate's Annex cost / the cheapest one refused on it (denial reading)
+    # Sandgah (20261221-212410): stock 189 covered the 178 quote, but the priority-4 base reserve blocked payment.
+    ffau = _annex_authority(fb, b, ctrl)
     fb.op('Mov', dst=ffcc, src=zero)
     fb.op('Mov', dst=ffcm, src=b.const('f64', 1 << 20))
     # candidates the power test refused one by one (`np`), the largest free power (`pb`) and the lowest bar (`pn`) among them: `pb` under
@@ -276,7 +266,7 @@ def _emit_muster(c):
     fb.label('ff_srch')
     fb.op('JTrue', cond=ocap, offset='ff_au')  # a capture under way isn't dropped when the Annex cost dips Authority
     if pinned:
-        fb.op('Mov', dst=pxa, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+        fb.op('Mov', dst=pxa, src=ffau)
         fb.op('JSGte', a=pxa, b=b.const('f64', FF_AUTH), offset='ff_au')
         fb.op('Mov', dst=pxb, src=b.const('f64', FF_AUTH))
         fb.op('Mov', dst=ffpw, src=b.const('i32', 1))
@@ -464,6 +454,8 @@ def _emit_muster(c):
     _pillaging(fb, b, cx, ffs, 'ffl')
     occ_uncontested_mine(fb, b, cx, helpers, fac, ffs, 'ffl', new_ids=c.new_ids, tmp=ok)
     skip_own_siege_order(fb, b, cx, orders, ffs, ffc, be, 'ffl', helpers=helpers, new_ids=c.new_ids, tmp=ok)
+    # Keep a siege already underway, but never carry the previous candidate's price into the chain reading.
+    fb.op('Mov', dst=ffcc, src=_annex_cost(fb, b, cx, ffs, fac))
     fb.op('JAlways', offset='ffl_pay')
     fb.label('ffl_nbs')
     _has_trait(fb, b, cx, ffs, 'Devastated', 'ffl')
@@ -495,13 +487,11 @@ def _emit_muster(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_CAND), fb.dyn(ffc), fb.dyn(t))
     fb.label('ffl_nc')
     if pinned:
-        ffcs, ffau = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-        fb.op('Mov', dst=ffcs, src=_annex_cost(fb, b, cx, ffs, fac))
-        fb.op('Mov', dst=ffau, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
-        fb.op('JSLte', a=ffcs, b=ffau, offset='ffl_pay')
+        fb.op('Mov', dst=ffcc, src=_annex_cost(fb, b, cx, ffs, fac))
+        fb.op('JSLte', a=ffcc, b=ffau, offset='ffl_pay')
         fb.op('JFalse', cond=ffpin, offset='ffl')
         fb.op('Mov', dst=pxa, src=ffau)
-        fb.op('Mov', dst=pxb, src=ffcs)
+        fb.op('Mov', dst=pxb, src=ffcc)
         fb.op('Mov', dst=ffpw, src=b.const('i32', 2))
         fb.op('JAlways', offset='ffl')
     else:
@@ -509,7 +499,7 @@ def _emit_muster(c):
         fb.op('Mov', dst=ffcc, src=_annex_cost(fb, b, cx, ffs, fac))
         vs_leader_vil(fb, vsm, ffc, be, ffo, ld, 'ffl_pay')  # strike pass: any leader village needs no Annex cost (0-Authority Liberate fallback)
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac)), offset='ffl_pay')
-        fb.op('JSLte', a=ffcc, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), offset='ffl_pay')
+        fb.op('JSLte', a=ffcc, b=ffau, offset='ffl_pay')
         fb.op('Add', dst=ffnk, a=ffnk, b=b.const('f64', 1))
         fb.op('JSGte', a=ffcc, b=ffcm, offset='ffl')
         fb.op('Mov', dst=ffcm, src=ffcc)
@@ -521,12 +511,12 @@ def _emit_muster(c):
     fb.op('JEq', a=b.cast(ffcv, 'ent.Faction'), b=fac, offset='ffl_cl')
     ffcq = _age(fb, b, cx, ffbt, ffc, t, 'ffl_cl')
     if pinned:
-        fb.op('JSGte', a=ffcq, b=b.const('f64', FF_CLAIM_T), offset='ffl_cl')
+        fb.op('JSGte', a=ffcq, b=b.const('f64', bks.FF_CLAIM_T), offset='ffl_cl')
         fb.op('JFalse', cond=ffpin, offset='ffl')
         fb.op('Mov', dst=ffpw, src=b.const('i32', 3))
         fb.op('JAlways', offset='ffl')
     else:
-        fb.op('JSGte', a=ffcq, b=b.const('f64', FF_CLAIM_T), offset='ffl_cl')
+        fb.op('JSGte', a=ffcq, b=b.const('f64', bks.FF_CLAIM_T), offset='ffl_cl')
         fb.op('Add', dst=ffnl, a=ffnl, b=b.const('f64', 1))
         fb.op('JAlways', offset='ffl')
     fb.label('ffl_cl')
@@ -649,6 +639,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=ffsg2, offset='ff_log')
     fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', ffsg2), b=fac, offset='ff_log')
     fb.op('JNotNull', reg=b.field(ffsg2, 'occupationAction'), offset='ff_log')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.hasOccupierInRange', ffsg2), offset='ff_log')
     ffsoa = cx.fn('ent.comp.SiegeComponent.startOccupationAction')
     ffsat = [a_.value for a_ in cx.code.types[ffsoa.type.value].definition.args]
     fffr = fb.reg(ffsat[3])
@@ -703,7 +694,9 @@ def _emit_muster(c):
                                           ('H', ffh), ('step', ffbs), ('rch', ffrc), ('tp', fftp), ('tu', fftu), ('jc', ffjc)])
     emit_footsg(fb, b, cx, helpers, fac, ffv, be, my, mlen, BC_VIL_ARR)  # `footsg` (footdiag.py): the capture's siege as the engine holds it, and what our armies near it do
     fb.label('ff_d')
-    _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, c.new_ids, void=c.void)
+    _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, orders, c.new_ids, void=c.void)
+    # An occupation above may have spent Authority since candidate selection.
+    remaining_au = _annex_authority(fb, b, ctrl)
     # denial reading (`bcden` / `bcdnk`, read by annex/scoring + valuation, strat, sdrop): holds Authority for a running or
     # Authority/power-bound foothold capture (and both steps when the active pick is a stepping stone / leaves `be` out of reach).
     ffdn, ffdn0, ffnx = (fb.reg(cx.t('f64')) for _ in range(3))
@@ -751,15 +744,15 @@ def _emit_muster(c):
     dnst = b.cast(fb.dyn(ffv), 'ent.Structure')
     fb.op('Mov', dst=ffdn, src=_annex_cost(fb, b, cx, dnst, fac))
     fb.op('Mov', dst=ffdn0, src=ffdn)
-    # stepping stone (`ffbs`) or base still out of reach (`!ffrc`): reserve step 2 immediately too (Match #22: Mimbat 98 -> Ey-Al'mah 213)
-    fb.op('JTrue', cond=ffbs, offset='dn_rs')
-    fb.op('JTrue', cond=ffrc, offset='dn_chk')
-    fb.label('dn_rs')
-    dnsg = b.field(dnst, 'siege')
-    fb.op('JNull', reg=dnsg, offset='dn_2s')
-    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', dnsg), b=fac, offset='dn_2s')
-    fb.op('JNull', reg=b.field(dnsg, 'occupationAction'), offset='dn_2s')
-    fb.op('Mov', dst=ffdn0, src=zero)  # step 1 Annex already paid: hold only step 2 without any gap while occupation finishes
+    # Payment happens at the start of Annex, even at progress zero. Keep the quote in ffdn only
+    # to estimate a second step (Match #22: Mimbat 98 -> Ey-Al'mah 213).
+    _occupation_matches(fb, b, fac, b.field(dnst, 'siege'), fb.string('Annex'), 'dn_unpaid')
+    fb.op('Mov', dst=ffdn0, src=zero)
+    fb.label('dn_unpaid')
+    fb.op('JTrue', cond=ffbs, offset='dn_2s')
+    fb.op('JFalse', cond=ffrc, offset='dn_2s')
+    fb.op('Mov', dst=ffdn, src=ffdn0)
+    fb.op('JAlways', offset='dn_chk')
     fb.label('dn_2s')
     fb.op('Add', dst=ffnx, a=ffdn, b=b.const('f64', BC_STEP_ADD))
     fb.op('JSGte', a=ffnx, b=b.const('f64', BC_STEP_MIN), offset='dn_2m')
@@ -771,6 +764,9 @@ def _emit_muster(c):
     fb.label('dn_chk')
     # persistent foothold cost (`bks.FOOT_COST`); cap / save-time test uses immediate step cost `ffdn0` so a 2-step reserve never drops `DENY`
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_COST), fb.dyn(fac), fb.dyn(ffdn))
+    # Some consumers (e.g. trade agreements) check only the presence of DENY. A zero-cost
+    # reading must release the hold, not renew it for another DEN_FRESH.
+    fb.op('JSLte', a=ffdn, b=zero, offset='dn_no')
     fb.op('JSGt', a=ffdn0, b=b.const('f64', DEN_AUTH_CAP), offset='dn_no')
     dnd = fb.reg(cx.t('f64'))  # the leader's days to its finish (absent: none known)
     fb.op('Mov', dst=dnd, src=b.const('f64', bks.ETA_MAX))
@@ -786,7 +782,9 @@ def _emit_muster(c):
     fb.label('dn_pw')
     # missing Authority of immediate step (`ffdn0`) must be savable within DEN_SAVE_FRAC of days to leader finish
     dng, dnp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=dng, a=ffdn0, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('Mov', dst=dng, src=zero)
+    fb.op('JSLte', a=ffdn0, b=zero, offset='dn_set')
+    fb.op('Sub', dst=dng, a=ffdn0, b=remaining_au)
     fb.op('JSLte', a=dng, b=zero, offset='dn_set')   # affordable now: kept for the capture
     fb.op('Mov', dst=dnp, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
     fb.op('JSLte', a=dnp, b=zero, offset='dn_no')
@@ -813,6 +811,7 @@ def _emit_muster(c):
     # `footsg` n 0 with `mskip` n 11-13, 870 g with no Annex scoring row): it waits on armies, so the stamp starts or stays. The chain
     # reading is left as it was. Refines e800bce, which stamped on a scan only
     fb.op('JNull', reg=ffv, offset='cr_sc')
+    fb.op('JSLte', a=ffdn, b=zero, offset='cr_no')  # no unpaid step left to protect from HQ spending
     fb.op('JSLte', a=ffsn, b=b.const('i32', 0), offset='cr_id')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac))
     fb.op('JAlways', offset='cr_d')
@@ -864,7 +863,9 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffxs, src=b.const('f64', -1))
     fb.op('Mov', dst=ffxp, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
     fb.op('JSLte', a=ffxp, b=zero, offset='ffx_s')
-    fb.op('Sub', dst=ffxs, a=ffxc, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('Mov', dst=ffxs, src=zero)
+    fb.op('JSLte', a=ffxc, b=zero, offset='ffx_s')
+    fb.op('Sub', dst=ffxs, a=ffxc, b=remaining_au)
     fb.op('SDiv', dst=ffxs, a=ffxs, b=ffxp)
     fb.op('JSGte', a=ffxs, b=zero, offset='ffx_s')
     fb.op('Mov', dst=ffxs, src=zero)

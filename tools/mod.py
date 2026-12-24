@@ -72,8 +72,18 @@ def save_state(state):
 
 
 def require_game_closed():
-    out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq D4X.exe'], capture_output=True, text=True).stdout
-    if 'D4X.exe' in out:
+    # tasklist can fail with "Access denied" and empty stdout even when process enumeration works.
+    # Require a positive answer before touching the installed boots, pack or preferences.
+    try:
+        check = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command',
+                                "$ErrorActionPreference = 'Stop'; [System.Diagnostics.Process]::GetProcessesByName('D4X').Length"],
+                               capture_output=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SystemExit(f'ERROR: cannot check whether D4X is running: {exc}') from exc
+    count = check.stdout.strip()
+    if check.returncode or not count.isdigit():
+        raise SystemExit('ERROR: cannot verify whether D4X is running. Check Windows PowerShell process access.')
+    if int(count):
         raise SystemExit('ERROR: close the game first (it rewrites prefs.sav and locks boot files)')
 
 
@@ -967,18 +977,33 @@ def cmd_log(args):
     crumbs = logarchive.source_map(src, provenance) if args.file else None
     archived = None
     if not args.file and 'AIMOD {' in text:
-        installed = load_state().get('boot', {})
-        tools_match = (set(installed) == set(BOOTS)
-                       and all(isinstance(installed[name], dict) for name in BOOTS)
-                       and {record.get('tool') for record in installed.values()} == {tool_hash()})
-        boots_match = tools_match and all(sha256(GAME / name) == installed[name].get('patched') for name in BOOTS)
-        log_is_newer = boots_match and src.stat().st_mtime_ns >= max((GAME / name).stat().st_mtime_ns for name in BOOTS)
-        tools_match = bool(tools_match and boots_match and log_is_newer)
+        state = load_state()
+        installed = state.get('boot', {})
+        log_time = src.stat().st_mtime_ns
+        # A source edit during a match invalidates current line numbers. The launch still
+        # describes that match if the recorded boot hashes agree with the files on disk.
+        boots_match = (set(installed) == set(BOOTS)
+                       and all(isinstance(installed[name], dict) and (GAME / name).is_file()
+                               and (GAME / name).stat().st_mtime_ns <= log_time
+                               and sha256(GAME / name) == installed[name].get('patched') for name in BOOTS))
+        try:
+            tools_match = boots_match and {record.get('tool') for record in installed.values()} == {tool_hash()}
+        except (OSError, SyntaxError) as exc:
+            print(f'WARNING: cannot check current sources, archiving without line numbers ({exc})', file=sys.stderr)
+            tools_match = False
         crumbs = _installed_crumbs(installed) if tools_match else None
         memory = GAME / 'game.memory.json'  # match.ps1's D4X.exe memory samples; only the match that wrote this log counts
-        samples = (json.loads(memory.read_text(encoding='utf-8-sig'))  # PowerShell 5.1 writes a BOM
-                   if memory.exists() and memory.stat().st_mtime >= src.stat().st_mtime - 120 else None)
-        launch = logarchive.bind_launch(load_state().get('launch'), src.stat().st_mtime_ns, tools_match)
+        samples = None
+        try:
+            if memory.exists() and memory.stat().st_mtime_ns >= log_time - 120 * 10**9:
+                samples = json.loads(memory.read_text(encoding='utf-8-sig'))  # PowerShell 5.1 writes a BOM
+        except (OSError, ValueError) as exc:
+            print(f'WARNING: skipping unreadable memory samples ({exc})', file=sys.stderr)
+        recorded = state.get('launch')
+        same_launch = (boots_match and isinstance(recorded, dict)
+                       and recorded.get('boot_sha256') == {name: installed[name]['patched'] for name in BOOTS}
+                       and recorded.get('pack') == state.get('pack'))
+        launch = logarchive.bind_launch(recorded, log_time, same_launch)
         archived = logarchive.archive(raw, WORK / 'logs', {'installed_boots': installed, 'crumbs': crumbs,
                                       'source_map_matches_build': tools_match, 'launch': launch,
                                       'health': health(src, text) if '[Game]' in text else None,
@@ -1110,10 +1135,22 @@ def match_args(sc, minutes, fg=False):
     return args + (['-InputMode', 'fg'] if fg else [])
 
 
+def match_scenario(state):
+    """Use the installed macro schedule, even if a generated scenario was edited or removed since installation."""
+    if not state.get('prefs'):
+        return {}
+    launch = state.get('launch')
+    if isinstance(launch, dict) and isinstance(launch.get('scenario'), dict):
+        if launch.get('scenario_name') != state.get('scenario'):
+            raise SystemExit('Inconsistent testbed scenario. Run testbed on again before starting a match.')
+        return launch['scenario']
+    return load_scenario(state['scenario']) if state.get('scenario') else {}  # pre-launch-record installations
+
+
 def run_match(minutes, fg=False):
     launch_check()
     state = load_state()
-    sc = load_scenario(state['scenario']) if state.get('prefs') and state.get('scenario') else {}
+    sc = match_scenario(state)
     if scenario_speed(sc) != FAST_SPEED:
         print(f'speed x{scenario_speed(sc)}: {minutes} real min = about {minutes * scenario_speed(sc) * 60 * EARLY_RATE / FAST_SPEED / 60:.0f} game min '
               'if the rate keeps up (measure it)')

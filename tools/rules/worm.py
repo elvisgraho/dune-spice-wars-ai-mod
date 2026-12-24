@@ -8,7 +8,8 @@ deployed F_Harvester near Haththah (zone worm activity 3) vanished together. `Sa
 
 Every WORM_T s per faction: each of our armies with `isWormTarget()` and `isOnSand()`, outside a protected zone (at most every WFLEE_T s per
 army), unless it makes it on its own (moving, not fighting, and its path ends >= WORM_ESC_D farther from the worm
-than it is now while the worm is >= WORM_LET_D away, or off the sand within WORM_SAFE_REACH: the worm aggroes within 30-60, strikes <= 40 away after a
+than it is now while the worm is >= WORM_LET_D away, or off the sand within WORM_SAFE_REACH unless a close worm
+and nearer rock warrant a shorter escape before the first flee Move: the worm aggroes within 30-60, strikes <= 40 away after a
 5-10 s wind-up; logged `wlet` a, d worm distance, pe path left, once per army per 10 s): the AI order holding it is stopped (Cancel: a hunt / raid / siege would walk it back onto the sand), and it and
 the order's other armies on sand within WORM_NEAR of the worm each get `doAction("Move", {actionTarget:
 EWorldPosition})` to the nearest safe point: rock (`World.isSandAt`) or sand in a zone the worm can't strike (_no_worm_zone: worm activity
@@ -50,9 +51,10 @@ WORM_NEUT_CUT_B = 0.20  # lower `_remnant_cut` balance floor for healthy neutral
 WORM_NEUT_HP = 0.65  # minimum mean lifeRatio of remaining units on a neutral village siege to skip `wcut`
 
 
-def _worm_starving(fb, b, cx, a_ent, yes):
+def _worm_starving(fb, b, cx, a_ent, yes, *, campaign_time=None):
     """Jump to `yes` when `a_ent` (ent.Army or ent.Entity) is a non-mech army losing supply below WORM_SUP_CRIT with no
-    active friendly Supply Drop on its zone; falls through otherwise."""
+    active friendly Supply Drop on its zone. For campaign eligibility outside a confirmed worm hold, use the normal
+    Resupply floor unless this army recently fled a worm."""
     u = _uid('wst')
     no = u + 'n'
     if fb.regs[a_ent] == cx.t('ent.Army'):
@@ -64,6 +66,15 @@ def _worm_starving(fb, b, cx, a_ent, yes):
     fb.op('JTrue', cond=b.call('ent.Army.isGainingSupply', sa), offset=no)
     sq = _supply_share(fb, b, cx, sa, no)
     fb.op('JSGte', a=sq, b=_ratio(fb, b, WORM_SUP_CRIT), offset=no)
+    if campaign_time is not None:
+        fb.op('JSLt', a=sq, b=_ratio(fb, b, DR_HOLD_SUP), offset=u + 'drop')
+        fled = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfled'), fb.dyn(sa))
+        fb.op('JNull', reg=fled, offset=no)
+        age = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=age, src=fled)
+        fb.op('Sub', dst=age, a=campaign_time, b=age)
+        fb.op('JSGt', a=age, b=b.const('f64', WORM_HOLD), offset=no)
+        fb.label(u + 'drop')
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=se, src=sa)
     sz = b.call('ent.Entity.get_zone', se)
@@ -79,8 +90,8 @@ def _worm_starving(fb, b, cx, a_ent, yes):
     fb.label(no)
 
 
-def _worm_cohort_rock(fb, b, cx, a_ent, held):
-    """Jump to `held` when a non-fighting, non-starving marcher already safely on rock (`!isOnSand`) stands within
+def _worm_cohort_rock(fb, b, cx, a_ent, held, starved):
+    """Jump to `held` (or `starved` for Resupply) when a non-fighting army already safely on rock (`!isOnSand`) stands within
     WORM_NEAR of a live sandworm while a teammate of its faction recently worm-fled (`wfledf` within WORM_HOLD): keeps
     the wave cohesive on rock instead of fracturing one by one onto deep sand."""
     u = _uid('wcr')
@@ -92,7 +103,6 @@ def _worm_cohort_rock(fb, b, cx, a_ent, held):
     fb.op('JTrue', cond=b.call('ent.Entity.isOnSand', ae), offset=no)
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset=no)
     _no_worm_zone(fb, b, cx, b.call('ent.Entity.get_zone', ae), no)
-    _worm_starving(fb, b, cx, a_ent, no)
     fac = b.call('ent.Entity.get_owner', ae)
     fb.op('JNull', reg=fac, offset=no)
     st = _state(fb, b, cx)
@@ -113,6 +123,7 @@ def _worm_cohort_rock(fb, b, cx, a_ent, held):
     fb.op('Incr', dst=k)
     fb.op('JNull', reg=we, offset=u + 'w')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, we), b=b.const('f64', WORM_NEAR), offset=u + 'w')
+    _worm_starving(fb, b, cx, a_ent, starved)
     fb.op('JAlways', offset=held)
     fb.label(no)
 
@@ -162,7 +173,7 @@ def _edge_margin(fb, b, world, rock, deep, home, point):
     fb.label(done)
 
 
-def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur, rock, dest, ring, chosen, move):
+def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur, rock, dest, ring, chosen, move, urgent):
     """Escape evaluator: for army mv fleeing from home = (x, y) to cur = (x, y)
     (requested, before the path-grid snap), score the points it could have chosen and log the best beside cur.
 
@@ -288,6 +299,10 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     fb.op('Sub', dst=er, a=r0, b=rlim)
     fb.label('wesc_r1')
     fb.op('Add', dst=elast, a=er, b=step)
+    # A shorter escape was the reason to interrupt a moving army. Keep it on that first ring.
+    fb.op('JFalse', cond=urgent, offset='wesc_scan')
+    fb.op('Mov', dst=elast, src=er)
+    fb.label('wesc_scan')
     b.loop_head('wesc_ring')
     fb.op('JSGt', a=er, b=elast, offset='wesc_pick')
     fb.op('JSGt', a=er, b=rmax, offset='wesc_pick')
@@ -540,6 +555,8 @@ def build_worm_flee(cx, helpers):
     fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', a), offset='army')
     _no_worm_zone(fb, b, cx, b.call('ent.Entity.get_zone', a), 'army')  # protected: vanilla drops the target
     moved_now(a, 'army')
+    urgent = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=urgent, value=False)
     # let it run: a moving army not stuck in a fight that walks away from the worm, or reaches safe ground within
     # WORM_SAFE_REACH, makes it on its own (re-judged every WORM_T: once it stops or turns back, it flees)
     wv = b.field(a, 'targettedByWorm')
@@ -571,6 +588,24 @@ def build_worm_flee(cx, helpers):
     fb.label('reach')
     fb.op('JSGt', a=dpa, b=b.const('f64', WORM_SAFE_REACH), offset='flee')
     fb.op('JTrue', cond=b.call('world.WorldBase.isSandAt', world, pex, pey), offset='flee')
+    # Corrino g3758: two regular marches with 38/46 left to rock were let through with a worm
+    # 15/22 away. Check for an on-time alternative BEFORE detaching or cancelling an order.
+    # Keep an accepted escape in progress, and keep the original path if no closer rock exists.
+    fb.op('JSGte', a=daw, b=b.const('f64', WORM_LET_D), offset='letrun')
+    fb.op('JSLte', a=dpa, b=b.const('f64', WESC_LATE_D), offset='letrun')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', wepi, fb.dyn(a)), offset='letrun')
+    fb.op('Mov', dst=ax, src=b.field(a, 'posx'))
+    fb.op('Mov', dst=ay, src=b.field(a, 'posy'))
+    for c, s in dirs:
+        fb.op('Mul', dst=q, a=step, b=c)
+        fb.op('Add', dst=px, a=ax, b=q)
+        fb.op('Mul', dst=q, a=step, b=s)
+        fb.op('Add', dst=py, a=ay, b=q)
+        fb.op('JFalse', cond=b.call('world.WorldBase.isSandAt', world, px, py), offset='short_escape')
+    fb.op('JAlways', offset='letrun')
+    fb.label('short_escape')
+    fb.op('Bool', dst=urgent, value=True)
+    fb.op('JAlways', offset='flee')
     fb.label('letrun')
     _throttle(fb, b, cx, 'wlet', a, 10, 'army')
     _log_ev(fb, b, cx, helpers, 'wlet', [('f', fb.get(fac, 'kind')), ('a', a), ('d', daw), ('pe', dpa)])
@@ -763,7 +798,7 @@ def build_worm_flee(cx, helpers):
     fb.op('Add', dst=py, a=ay, b=py)
     fb.label('go')
     esc = dict(fac=fac, mv=mv, o=o, worm=worm, world=world, dirs=dirs, home=(ax, ay), cur=(curx, cury), rock=rock,
-               dest=(hasd, tx, ty), ring=(r, r0, rlim), chosen=chosen, move=(px, py))
+               dest=(hasd, tx, ty), ring=(r, r0, rlim), chosen=chosen, move=(px, py), urgent=urgent)
     fb.op('Mov', dst=curx, src=px)
     fb.op('Mov', dst=cury, src=py)
     _esc_shadow(fb, b, cx, helpers, **esc)  # decides the point: before the Move
@@ -809,6 +844,7 @@ def build_worm_flee(cx, helpers):
                                           ('d', d), ('pl', pl), ('still', still), ('w', wd), ('ok', res)])
     # next army of the stopped order still on sand (not a itself)
     fb.label('next')
+    fb.op('Bool', dst=urgent, value=False)
     fb.op('JNull', reg=grp, offset='army')
     b.loop_head('gn')
     fb.op('JSGte', a=k, b=b.field(grp, 'length'), offset='army')

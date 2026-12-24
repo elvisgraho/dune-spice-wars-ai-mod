@@ -36,7 +36,6 @@ Log `bcamp` act `cmode` (f, vd, tf, tgt V, n free armies, run 1 = a capture of o
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
-from rules.bkcamp.muster import FF_CLAIM_T
 from rules.siegeforecast import emit_fc_bar, emit_fc_ratio, siege_window
 
 CAP_ARMIES = 4       # free armies that make a stack (the CP cap is 12-19 armies; one big stack, not a pair)
@@ -78,17 +77,7 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     # `ocap`): capture mode holds, whatever the free count (its armies are in the pack / on the siege, not free)
     run = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=run, value=False)
-    oce = fb.reg(cx.t('ent.Entity'))
-    ocv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
-    fb.op('JNull', reg=ocv, offset=u + 'ni')
-    fb.op('SafeCast', dst=oce, src=ocv)
-    fb.op('JNull', reg=oce, offset=u + 'ni')
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', oce), b=fac, offset=u + 'ni')
-    occ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_CLAIM), fb.dyn(oce))
-    fb.op('JNull', reg=occ, offset=u + 'ni')
-    fb.op('JNotEq', a=b.cast(occ, 'ent.Faction'), b=fac, offset=u + 'ni')
-    ocq = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_CLAIM_T), oce, t, u + 'ni')
-    fb.op('JSGte', a=ocq, b=b.const('f64', FF_CLAIM_T), offset=u + 'ni')
+    bks.active_foothold(fb, b, cx, fac, t, u + 'ni')
     fb.op('Bool', dst=run, value=True)
     fb.label(u + 'ni')
     # 4. the free stack has stood idle CAP_IDLE_T s (the clock restarts whenever fewer than CAP_ARMIES armies are free)

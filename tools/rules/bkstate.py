@@ -58,6 +58,7 @@ WORM_WAIT = 'bcpw'     # faction -> since when a worm-held walker holds the wave
 # ---- per member faction / village: captures
 FOOT_ANNEX = 'bcfan'   # faction -> its own foothold / step village (held through a go)
 FOOT_CLAIM = 'bcffv'   # village -> the member faction that claimed it for a capture
+FF_CLAIM_T = 60          # s before another member can take the village claim
 FOOT_CLAIM_T = 'bcffvt'  # village -> when that claim was made / refreshed
 FOOT_GO = 'bcffgo'     # village -> time the capture pack launched (BC_FF_GO_T)
 FOOT_SEEN = 'bcffsn'   # village -> last time our capture's siege of it was seen live (go.py's hold: a seen siege that is gone is lost)
@@ -401,6 +402,25 @@ def revalidate_prev_front(fb, b, cx, st, fac, t, ttl=PREV_FRONT_TTL):
     dh = fb.reg(cx.t('f64'))
     valid_prev_front(fb, b, cx, st, fac, t, df, db, dh, u, ttl=ttl)
     fb.label(u)
+
+
+def active_foothold(fb, b, cx, fac, t, no):
+    """Return `ent.Entity` register holding `fac`'s active foothold / step capture (`FOOT_ANNEX`, not owned by `fac` yet,
+    fresh `FOOT_CLAIM` by `fac` within `FF_CLAIM_T`), else jump to `no`."""
+    fv = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=fv)
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, FOOT_ANNEX), fb.dyn(fac))
+    fb.op('JNull', reg=v, offset=no)
+    fb.op('SafeCast', dst=fv, src=v)
+    fb.op('JNull', reg=fv, offset=no)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', fv), offset=no)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', fv), b=fac, offset=no)
+    cl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, FOOT_CLAIM), fb.dyn(fv))
+    fb.op('JNull', reg=cl, offset=no)
+    fb.op('JNotEq', a=b.cast(cl, 'ent.Faction'), b=fac, offset=no)
+    age = _age(fb, b, cx, _global_map(fb, b, cx, FOOT_CLAIM_T), fv, t, no)
+    fb.op('JSGte', a=age, b=b.const('f64', FF_CLAIM_T), offset=no)
+    return fv
 
 
 def wave_left(fb, b, cx, army, missing, dst=None):

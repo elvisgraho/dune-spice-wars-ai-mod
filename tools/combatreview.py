@@ -20,7 +20,7 @@ import matchoutcome
 import scorecard
 import strategypush
 
-VERSION = 5
+VERSION = 6
 
 SIEGE_ACTIONS = frozenset({'Annex', 'Liberate', 'Pillage', 'Raze', 'PillageSietch', 'Dismantle'})
 MAIN_BASE_KINDS = frozenset({
@@ -94,17 +94,6 @@ def _lines(*items):
                 seen.add(iv)
                 out.append(iv)
     out.sort()
-    return out
-
-
-def _arm_ids(text):
-    if not isinstance(text, str) or not text:
-        return []
-    out = []
-    for part in text.split('|'):
-        head = part.split('/', 1)[0].strip()
-        if head.isdigit():
-            out.append(int(head))
     return out
 
 
@@ -757,7 +746,7 @@ def _reconstruct_order_attempts(rows, session, attr_by_oid, eidx):
         force_ids = set()
         for sr in [o, e, st] + rec['phase_rows']:
             if sr:
-                force_ids.update(_arm_ids(sr.get('arm')))
+                force_ids.update(logdata.arm_ids(sr.get('arm')))
         for dr in rec['dstop_rel_rows']:
             aid_u = _ent_id(dr.get('a'))
             if aid_u is not None:
@@ -2832,24 +2821,6 @@ def _pick_comparable_success(inc, openings):
     return _build_comparable_success(inc, best, inc_opening=inc_op, cross_match=False)
 
 
-def _parse_int_list(val):
-    if isinstance(val, (list, tuple)):
-        return [int(x) for x in val if _num(x)]
-    if isinstance(val, str):
-        s = val.strip()
-        if s.startswith('[') and s.endswith(']'):
-            s = s[1:-1].strip()
-        if not s:
-            return []
-        out = []
-        for part in s.split(','):
-            part = part.strip()
-            if part.lstrip('-').isdigit():
-                out.append(int(part))
-        return out
-    return []
-
-
 def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut_g):
     """Ingest CF-4 `open` rows, join against subsequent selector/dispatch rows, compute conservative vs optimistic
     latest useful departure offline, and classify into acted / rejected_by_selector / justified_skip / coverage_gap /
@@ -2975,10 +2946,12 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
             if otype in ('Military', 'Defense') or act in ('ArmySiege', 'ArmyFight'):
                 tid = _ent_id(r.get('tgt'))
                 tag = f"order:{r.get('sa') or act or otype}"
-                aids = _arm_ids(r.get('armies'))
+                aids = logdata.arm_ids(r.get('arm'))
                 if tid is not None:
                     actions_by_ft[(f, tid)].append((g, ln, tag, aids))
-                other_actions_by_f[f].append((g, ln, tid, tag, aids))
+                # addOrder logs the proposed units even if it did not return an order.
+                if logdata.identity(r.get('oid')):
+                    other_actions_by_f[f].append((g, ln, tid, tag, aids))
             continue
 
         if k == 'raid':
@@ -3262,7 +3235,7 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
     raw_records = []
     for r, g0, ln, seq, has_seq_gap in open_rows:
         f = r['f']
-        actors = _parse_int_list(r.get('a'))
+        actors = logdata.id_list(r.get('a'))
         actor_set = set(actors)
         tgts = r.get('tgts') if isinstance(r.get('tgts'), list) else []
         # Map village militia/turret in the same `open` row so legacy building rows (mil=0) inherit parent village defense
@@ -3394,16 +3367,14 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
             neutral_skip_reason, neutral_skip_sels = (None, [])
             if cls == 'vil' and tgt_owner is None:
                 neutral_skip_reason, neutral_skip_sels = _neutral_annex_skip(f, tid, r, g0, g_win)
-            committed_elsewhere = False
             other_sel = []
             for ag, aln, otid, tag, oaids in other_actions_by_f.get(f, ()):
                 if g0 <= ag <= g_win and otid not in match_ids:
-                    if actor_set and oaids and (actor_set & set(oaids)):
-                        committed_elsewhere = True
-                        other_sel.append(tag)
+                    if actor_set and oaids:
+                        if not actor_set.isdisjoint(oaids):
+                            other_sel.append((tag, aln))
                     elif nc >= n_grp > 0 and tag.startswith(('order:', 'raid:', 'hunt:', 'bcamp:')):
-                        committed_elsewhere = True
-                        other_sel.append(tag)
+                        other_sel.append((tag, aln))
 
             adv_ok = bool(
                 n_grp >= 1 and nr >= 1 and hp >= OPEN_MIN_HP and sup >= OPEN_MIN_SUP
@@ -3452,10 +3423,11 @@ def _analyze_preselector_openings(rows, eidx, session, archive_hash, ai_off, cut
                 reason = f'home_defense:{home_hits[0][2]}'
                 selectors = [home_hits[0][2]]
                 response_dt = None
-            elif committed_elsewhere:
+            elif other_sel:
                 classification = 'justified_skip'
-                reason = f'force_committed_elsewhere:{other_sel[0]}'
-                selectors = sorted(set(other_sel))
+                reason = f'force_committed_elsewhere:{other_sel[0][0]}'
+                selectors = sorted({tag for tag, _ in other_sel})
+                src_lines = _lines(src_lines, [line for _, line in other_sel])
                 response_dt = None
             elif not adv_ok:
                 classification = 'justified_skip'

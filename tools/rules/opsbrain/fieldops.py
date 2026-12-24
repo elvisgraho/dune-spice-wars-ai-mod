@@ -59,7 +59,7 @@ def _bk_cd(fb, b, mp, kbe, t, ct, miss, go_lbl):
 def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end, *,
                      march_ok=False, rad=BREACH_R, require_strike=True, require_base_hit=False):
     """Locked-in base-kill gate: require committed strike (`STRIKE[blbe]`) when `require_strike`, then scan live
-    non-harvester at-war wave armies (`bcdpa` >= `bcgt`; plus `march_member` when `march_ok`) and fall through with
+    non-harvester at-war wave armies of this exact base and go (plus `march_member` when `march_ok`) and fall through with
     closest `(best_a, best_d)` only when the force is genuinely locked in on `blbe`:
       - n_in >= BK_OP_MIN_ARMIES (4) within `rad`
       - n_hit >= BK_OP_MIN_HIT (3) within BASE_HIT_R (75u) OR directly targeting `blbe`
@@ -81,6 +81,7 @@ def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end, *,
     best_d, bdd, bgq = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=best_d, src=b.const('f64', 1e9))
     m_gt = _global_map(fb, b, cx, bks.GO_TIME)
+    go = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.GO), blbe, miss)
     bax = _army_loop(fb, b, bsa, b.field(bsa, 'length'), bak, loop, u + 'd')
     fb.op('JNotNull', reg=b.field(bax, 'harvestComponent'), offset=loop)
     bao = b.call('ent.Entity.get_owner', bax)
@@ -94,7 +95,15 @@ def _bk_wave_arrival(fb, b, cx, state, bkl, blbe, loop, miss, end, *,
     bgt = b.call('haxe.ds.ObjectMap.get', m_gt, fb.dyn(bao))
     fb.op('JNull', reg=bgt, offset=loop)
     fb.op('SafeCast', dst=bgq, src=bgt)
+    # GO_TIME belongs to the owner, WAVE_LEFT to the army. Neither identifies the base.
+    # A previous go or a nearby strike on another base must not unlock this wave's kit.
+    fb.op('JNotEq', a=bgq, b=go, offset=loop)
     fb.op('JSLt', a=bwl, b=bgq, offset=loop)
+    bks.same_base(fb, b, cx, fb.dyn(bao), blbe, loop)
+    level = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PLAN_LEVEL), bao, loop, typ='i32')
+    fb.op('JSLt', a=level, b=b.const('i32', 2), offset=loop)
+    target = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(bao))
+    fb.op('JNotEq', a=target, b=fb.dyn(bkl), offset=loop)
     if march_ok:
         fb.label(u + 'y')
     fb.op('Mov', dst=baxe, src=bax)
@@ -274,22 +283,13 @@ def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, cover, bk_live, fno
     """Border-siege / direct-commanded foothold (`FOOT_ANNEX`) op pass: outside live Phase-2 base go, when `fac` has
     >= 3 non-harvester armies within SAB_R (130u) of its active at-war foothold village (at least 1 actively fighting)
     under enemy turret cover (`cover > 0`), cast MGearSabotage or MEMPBomb on the foothold's zone."""
-    from rules.bkcamp.muster import FF_CLAIM_T  # local: avoids bkcamp -> phase -> opsbrain -> fieldops cycle
     g = fb.try_()
     fb.op('JTrue', cond=casted, offset='fs_end')
     fb.op('JTrue', cond=bk_live, offset='fs_end')
-    fv = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=fv)
-    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
-    fb.op('JNull', reg=v, offset='fs_end')
-    fb.op('SafeCast', dst=fv, src=v)
-    fb.op('JNull', reg=fv, offset='fs_end')
+    fv = bks.active_foothold(fb, b, cx, fac, t, 'fs_end')
     fvo = b.call('ent.Entity.get_owner', fv)
     fb.op('JNull', reg=fvo, offset='fs_end')
-    fb.op('JEq', a=fvo, b=fac, offset='fs_end')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, fvo), offset='fs_end')
-    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_CLAIM_T), fv, t, 'fs_end')
-    fb.op('JSGte', a=age, b=b.const('f64', FF_CLAIM_T), offset='fs_end')
     fz = b.call('ent.Entity.get_zone', fv)
     fb.op('JNull', reg=fz, offset='fs_end')
     o_.attr(fz, opblock, 'fs_end')

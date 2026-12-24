@@ -18,7 +18,7 @@ Two engine bugs kept Corrino at 1 ImpBase while starving gear & elite/drone recr
    `sol >= cost + 250`; both also preserve an active `bckrs` `MDefenseSabotage` Solari reserve + 20 pad and pending
    Action-phase Annex Authority), scan reconned neutral or own non-special, non-spice villages at least
    `DEPLOY_PEACE_MIN_D (180u)` from every existing own Main Base (never razing our home ring) and not actively
-   besieged or overrun by visible hostile combat armies (`>= 2` within `120u`). Pick a forward staging village near
+   fighting, occupied or overrun by visible hostile combat armies (`>= 2` within `120u`). Pick a forward staging village near
    `vtgt`'s main base when `bkv >= 2` (preferred pass `<= 400u` so `gfar` accepts assault armies, preferring `180..350u`
    with clamped near-side bias `-0.20 * max(0, own_d - 220)`), or score connected 1-hop ring hubs (`180..600u` from
    existing `ImpBase`s, peaking near `350u`, `>= 260u` from every enemy active Main Base, plus 1-hop neighbor ring
@@ -77,6 +77,7 @@ DEPLOY_RING_SPICE = 180.0       # 1-hop neighbor Spice bonus (3x Harvester quirk
 DEPLOY_RING_SPEC = 140.0        # 1-hop neighbor Special Region bonus (protects & doubles adjacent special region)
 DEPLOY_RING_ECON = 100.0        # 1-hop neighbor PreciousMetals or Solari/Econ quirk bonus
 DEPLOY_TRIES = 8                # max candidate villages tried per tick if placement returns null
+DEPLOY_SITE_RETRY = 30.0        # give lower-ranked sites a turn after placement or site-specific ability failures
 SOL_QUIRK_IDS = (
     'Merchants', 'DataBrokers', 'SupplyChains', 'WaterTraders', 'GlassSculptors',
     'IngeniousMind', 'HardWorkers', 'Versatile', 'DesertMiners', 'WellDiggers',
@@ -260,16 +261,18 @@ def _pick_threat_mb(fb, b, cx, fac, st_g, facs, tgt_mb):
 
 
 def _reject_hot_tile(fb, b, cx, fac, st_g, st, st_e, own, armies, ai, en_cnt, hot):
-    """Jump to `hot` when candidate village `st` is actively besieged by a non-own force (visible or own)
+    """Jump to `hot` when candidate village `st` is known to be fighting (including sieges and occupations)
     or has `>= DEPLOY_OVERRUN_MIN` visible at-war hostile combat armies within `DEPLOY_OVERRUN_R` (FoW-safe)."""
     u = _uid('rht')
     sg_ok, ov_lp, ov_ok = u + 'so', u + 'ol', u + 'oo'
+    # Structure.isFighting includes our own siege, occupation and ordinary combat. Only query known sites.
+    fb.op('JEq', a=own, b=fac, offset=u + 'known')
+    fb.op('JTrue', cond=b.call('ent.Entity.isVisibleForFaction', st_e, fac), offset=u + 'known')
     sg = b.field(st, 'siege')
     fb.op('JNull', reg=sg, offset=sg_ok)
-    fb.op('JFalse', cond=b.field(sg, 'isUnderSiege'), offset=sg_ok)
-    fb.op('JEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset=sg_ok)
-    fb.op('JEq', a=own, b=fac, offset=hot)
-    fb.op('JTrue', cond=b.call('ent.Entity.isVisibleForFaction', st_e, fac), offset=hot)
+    fb.op('JNotEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset=sg_ok)
+    fb.label(u + 'known')
+    fb.op('JTrue', cond=b.call('ent.Structure.isFighting', st), offset=hot)
     fb.label(sg_ok)
     fb.op('JNull', reg=armies, offset=ov_ok)
     fb.op('Mov', dst=en_cnt, src=b.const('i32', 0))
@@ -287,15 +290,38 @@ def _reject_hot_tile(fb, b, cx, fac, st_g, st, st_e, own, armies, ai, en_cnt, ho
     fb.label(ov_ok)
 
 
-def _clear_au_follow(fb, b, cx, ctrl, err_t, err_man_idx):
+def _clear_au_follow(fb, b, cx, ctrl, err_t, err_man_idx, removed=None):
     """Remove our `ERRManual(DEPLOY_AU_FOLLOW_ID)` Base #2 follow-up Authority reserve from `ctrl.resourceManager`."""
     u = _uid('caf')
     rm = b.field(ctrl, 'resourceManager')
     fb.op('JNull', reg=rm, offset=u)
     ms = fb.reg(err_t)
     fb.op('MakeEnum', dst=ms, construct=err_man_idx, args=[b.const('i32', DEPLOY_AU_FOLLOW_ID)])
-    b.call('logic.ai.ResourceManager.removeReservedResources', rm, ms)
+    found = b.call('logic.ai.ResourceManager.removeReservedResources', rm, ms)
+    if removed is not None:
+        fb.op('Mov', dst=removed, src=found)
     fb.label(u)
+
+
+def _reserve_au_follow(fb, b, cx, ctrl, err_man_idx):
+    """Install the same non-stacking hold on daily refresh and after a refused deployment."""
+    rr = cx.fn('logic.ai.AIController.reserveResources')
+    ft = cx.code.types[rr.type.value].definition
+    args = [a.value for a in ft.args]
+    guard = fb.try_()
+    src = fb.reg(args[1])
+    fb.op('MakeEnum', dst=src, construct=err_man_idx, args=[b.const('i32', DEPLOY_AU_FOLLOW_ID)])
+    qty, prio, timer, stack, conds = (fb.reg(t) for t in args[3:])
+    fb.op('ToDyn', dst=qty, src=b.const('f64', DEPLOY_AU_FOLLOW))
+    fb.op('ToDyn', dst=prio, src=b.const('i32', DEPLOY_AU_FOLLOW_PRIO))
+    fb.op('Null', dst=timer)
+    allow = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=allow, value=False)
+    fb.op('ToDyn', dst=stack, src=allow)
+    fb.op('Null', dst=conds)
+    fb.op('CallN', dst=fb.reg(ft.ret.value), fun=rr.findex.value,
+          args=[ctrl, src, fb.string('Authority'), qty, prio, timer, stack, conds])
+    fb.end_try(guard)
 
 
 def build_deploybase_res(cx, helpers, new_ids):
@@ -400,24 +426,7 @@ def build_deploybase_res(cx, helpers, new_ids):
     fb.op('JTrue', cond=skip, offset='ret')
     fb.op('CallN', dst=res, fun=rr.findex.value, args=[0, 1, 2, 3, 4, t_arg, 6, 7])
     fb.op('JFalse', cond=add_au_f, offset='ret')
-    g_af = fb.try_()
-    ms_a = fb.reg(err_t)
-    fb.op('MakeEnum', dst=ms_a, construct=err_man_idx, args=[b.const('i32', DEPLOY_AU_FOLLOW_ID)])
-    af_q = fb.reg(args[3])
-    fb.op('ToDyn', dst=af_q, src=b.const('f64', DEPLOY_AU_FOLLOW))
-    af_p = fb.reg(args[4])
-    fb.op('ToDyn', dst=af_p, src=b.const('i32', DEPLOY_AU_FOLLOW_PRIO))
-    af_t = fb.reg(args[5])
-    fb.op('Null', dst=af_t)
-    af_b = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=af_b, value=False)
-    af_s = fb.reg(args[6])
-    fb.op('ToDyn', dst=af_s, src=af_b)
-    af_a = fb.reg(args[7])
-    fb.op('Null', dst=af_a)
-    af_r = fb.reg(ft.ret.value)
-    fb.op('CallN', dst=af_r, fun=rr.findex.value, args=[0, ms_a, fb.string('Authority'), af_q, af_p, af_t, af_s, af_a])
-    fb.end_try(g_af)
+    _reserve_au_follow(fb, b, cx, 0, err_man_idx)
     fb.label('ret')
     fb.op('Ret', ret=res)
     wf = fb.build()
@@ -447,6 +456,8 @@ def build_deploybase_exec(cx, helpers, new_ids):
     void = fb.reg(ft.ret.value)
     done_dep = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=done_dep, value=False)
+    restore_au = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=restore_au, value=False)
 
     # Resolve enum indices and virtual types at build time
     et = cx.code.types[cx.fn('ent.Entity.hasUnlocked').type.value].definition.args[1].value
@@ -460,7 +471,8 @@ def build_deploybase_exec(cx, helpers, new_ids):
     uao_ft = cx.code.types[uao.type.value].definition
     args_vt = uao_ft.args[2].value
     pt_vt = next(f.type.value for f in cx.code.types[args_vt].definition.fields if f.name.resolve(cx.code) == 'point')
-    succ_idx = [c.name.resolve(cx.code) for c in cx.code.types[cx.t('EReason')].definition.constructs].index('Success')
+    reasons = [c.name.resolve(cx.code) for c in cx.code.types[cx.t('EReason')].definition.constructs]
+    succ_idx = reasons.index('Success')
     rmr = cx.fn('logic.ai.ResourceManager.removeReservedResources')
     err_t = cx.code.types[rmr.type.value].definition.args[1].value
     err_man_idx = [c.name.resolve(cx.code) for c in cx.code.types[err_t].definition.constructs].index('ERRManual')
@@ -560,10 +572,8 @@ def build_deploybase_exec(cx, helpers, new_ids):
     ao_s = b.as_a(ao_t, 'ent.Structure', 'ao_lp')
     ao_sg = b.field(ao_s, 'siege')
     fb.op('JNull', reg=ao_sg, offset='ao_lp')
-    fb.op('JNotNull', reg=b.field(ao_sg, 'occupationAction'), offset='ao_lp')
-    fb.op('JNotEq', a=b.field(ao_sg, 'besiegingFaction'), b=fac, offset='ao_owe')
-    fb.op('JSGt', a=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', ao_sg),
-          b=zero, offset='ao_lp')
+    _occupation_matches(fb, b, fac, ao_sg, ao_sa, 'ao_owe')
+    fb.op('JAlways', offset='ao_lp')
     fb.label('ao_owe')
     fb.op('Add', dst=pend_au, a=pend_au, b=_annex_cost(fb, b, cx, ao_s, fac))
     fb.op('JAlways', offset='ao_lp')
@@ -589,6 +599,8 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.label('threat_ok')
 
     tried = _new_array(fb, b, cx)
+    rejected = _fac_map(fb, b, cx, 'dbreject', fac)
+    now = b.field(st_g, 'time')
     tries = fb.reg(i32)
     fb.op('Mov', dst=tries, src=b.const('i32', 0))
     big_d = b.const('f64', 1 << 30)
@@ -635,6 +647,9 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('JNotEq', a=own, b=fac, offset='vil_lp')
     fb.label('own_ok')
     fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', st, fac), offset='vil_lp')
+    age = _age(fb, b, cx, rejected, st, now, 'site_ready')
+    fb.op('JSLt', a=age, b=b.const('f64', DEPLOY_SITE_RETRY), offset='vil_lp')
+    fb.label('site_ready')
     z = b.call('ent.Entity.get_zone', st_e)
     fb.op('JNull', reg=z, offset='vil_lp')
     fb.op('JTrue', cond=b.call('ent.Zone.isInteresting', z), offset='vil_lp')
@@ -768,7 +783,10 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.label('has_best')
     b.call('hl.types.ArrayObj.push', tried, fb.dyn(best))
     pt = b.call('logic.ai.AIController.getMainBaseDeployPlacement', 0, best)
-    fb.op('JNull', reg=pt, offset='try_lp')
+    fb.op('JNotNull', reg=pt, offset='placed')
+    b.call('haxe.ds.ObjectMap.set', rejected, fb.dyn(best), fb.dyn(now))
+    fb.op('JAlways', offset='try_lp')
+    fb.label('placed')
 
     abm = b.call('ent.Faction.get_abilities', fac)
     fb.op('JNull', reg=abm, offset='end')
@@ -787,10 +805,24 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('Null', dst=n3)
     fb.op('Null', dst=n4)
     er = fb.reg(uao_ft.ret.value)
-    _clear_au_follow(fb, b, cx, 0, err_t, err_man_idx)  # free prio-4 follow-up reserve before DeployMainBase (prio 3) check
+    # Release the priority-4 hold once for this synchronous batch of priority-3 attempts.
+    fb.op('JTrue', cond=restore_au, offset='use_deploy')
+    _clear_au_follow(fb, b, cx, 0, err_t, err_man_idx, removed=restore_au)
+    fb.label('use_deploy')
     fb.op('CallN', dst=er, fun=uao.findex.value, args=[abm, fb.string(DEPLOY_ABILITY), pva, n3, n4])
     fb.op('EnumIndex', dst=eri, value=er)
-    fb.op('JEq', a=eri, b=b.const('i32', succ_idx), offset='dep_log')
+    fb.op('JNotEq', a=eri, b=b.const('i32', succ_idx), offset='dep_failed')
+    fb.op('Bool', dst=restore_au, value=False)
+    fb.op('Bool', dst=done_dep, value=True)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac))
+    fb.op('JAlways', offset='dep_log')
+    fb.label('dep_failed')
+    # Remember only site failures, never penalize a village for faction-wide resource shortages.
+    fb.op('JEq', a=eri, b=b.const('i32', reasons.index('IsInCombat')), offset='site_failed')
+    fb.op('JNotEq', a=eri, b=b.const('i32', reasons.index('RenegadeBaseInZone')), offset='dep_throttle')
+    fb.label('site_failed')
+    b.call('haxe.ds.ObjectMap.set', rejected, fb.dyn(best), fb.dyn(now))
+    fb.label('dep_throttle')
     _throttle(fb, b, cx, 'depbase_f', fac, 60, 'try_lp')
     fb.op('JAlways', offset='dep_log')
     fb.label('no_cand')
@@ -803,12 +835,16 @@ def build_deploybase_exec(cx, helpers, new_ids):
     ])
     fb.op('JSLt', a=eri, b=b.const('i32', 0), offset='defer_dep')
     fb.op('JNotEq', a=eri, b=b.const('i32', succ_idx), offset='try_lp')
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac))
     fb.label('defer_dep')
     fb.op('Bool', dst=done_dep, value=True)
 
     fb.label('end')
     fb.end_try(guard)
+    # Also restore on a trapped attempt. Never create a hold if this batch didn't remove one.
+    fb.op('JFalse', cond=restore_au, offset='fallback')
+    _reserve_au_follow(fb, b, cx, 0, err_man_idx)
+    fb.op('JAlways', offset='ret')
+    fb.label('fallback')
     fb.op('JTrue', cond=done_dep, offset='ret')
     fb.op('Call1', dst=void, fun=orig.findex.value, arg0=0)
     fb.label('ret')

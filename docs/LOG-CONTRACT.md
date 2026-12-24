@@ -139,15 +139,26 @@ when the expiry changes. A replacement's new `rpon` follows at the same game tim
 
 Share-change attribution (rules/choam.py; read-only, no market call, no decision re-run, no random draw). `choam` rows gain `can5` (the refusal reason of the lot WE buy; `can` stays the 20-lot vanilla tries), `dk` (`buy` / `sale` / `dil` = CHOAMDilution: shares and total both fell / `tot` = only the total moved / `none`) and the deltas against the faction's previous pass `dsh` shares, `dtot` total, `dopn` pool, `dsol` Solari (all 0 at the first sight). A `can` / `can5` of 8 is `BlockedBy` (Portfolio Scrutiny: `Res_EconomicInvestigation` blocks buying; a sale then pays Hegemony instead of Solari, `qs` 0, `dsol` 0); the row is also written when `can` or `can5` changes. `chtx`, all fields present, one row per settled transaction of the engine's own record (`transactionHistories`, written when `buyShares` / `sellShares` succeeds, whoever calls it): `f` faction kind, `src` (`mod` a buy at the game time of our own purchase, `ai` any other routine of an AI faction such as vanilla's checkCHOAMShares, `human`), `q` signed lot, `px` settled price per share x100, `cost` q x price, `tt` the record's game time. Join a `choam` row's `dsh` to the `chtx` rows between the two passes; a change with no `chtx` row (`dil`, a defeat, a generation) has no buyer.
 
-## Paid capture row (rules/tasks.py `_pay_row`; read-only, nothing reads it)
+## Paid capture row (rules/tasks.py `_pay_row`)
 
-`apay`, all fields present: `f` faction kind, `s` the target structure, `sa` the order's siege action, `why` (`paid` the first refresher pass
+`apay` records a Military order only when the faction occupying its target is the order's faction and
+the running action matches the order. The order pays when the action starts, even at zero progress.
+`oid` identifies the order, `f` the faction, `s` the structure and `sa` the action.
+Older archives lack `oid` and may report a different occupation on the same target as paid.
+
+`why=paid` marks the first refresher pass that sees the payment (once per order).
+`why=retreat` and `why=drain` mark the fight retreat's stop and drain cancellation respectively.
+`pr` is progress x100, `ref` the refundable Authority in `sunkCost`, `au` current Authority stock and `n` the order's armies.
+Check for a refund in `snap` or `econ` within about 60 s of a stop. A completed capture keeps the cost.
+
+## Annex budgets
+
+`ares.au` reports spendable Authority at Annex priority 3 after higher-priority reservations.
+`bcamp act=footx` retains gross `au`. Its `sv` estimates saving time from spendable Authority.
+
+## Worm escape and siege losses
+
 `wcut` (rules/worm.py `_remnant_cut`, one row when it fires): `f` faction kind, `oid` the order, `n` armies still in it, `b` its live balance (`AIUnits.getOrderPowerBalance`, 0 = vanilla's "none" answer never fires) below `WORM_CUT_B` (= `RETREAT`). It follows the `dstop` `removeUnit` rows of the worm-threatened armies and precedes a `dstop` `stop` `src worm.build_worm_flee` (`end` why Cancel): a siege in Action that lost armies to a worm flee and cannot hold the target any more. Never fired for a main base or a siege whose occupation progress is above 0 (no row then; read the target's `sfire` `pr`). Check: after a `wesc` burst on an Action siege, `wcut` then `end` Cancel within the same second, the remnant's armies `odead`-free, no `fightb` n 2-3 at b < 0.1 for minutes.
-(TASK_T 2 s) that sees an occupation action running on the target of a Military order in Action, once per order; `retreat` the fight
-retreat (`unitMicroManagement`'s `AIOrder.stop`) stopping such an order; `drain` drain.py's cancel of one), `pr` the occupation's progress x100,
-`ref` the Authority its `sunkCost` would refund (a stop that leaves no army of ours in range ends the occupation within about a day (30 s) and
-refunds it whole), `au` the faction's Authority stock at the row, `n` the order's armies. No row for an order whose target runs no occupation
-(unpaid). Read the refund as the `snap` / `econ` `au` rising by `ref` within ~60 s after a stop; a capture that finishes keeps the cost.
 
 ## Peaceful annex start row (rules/pannex.py `_build_start_row`; read-only, nothing reads it)
 
