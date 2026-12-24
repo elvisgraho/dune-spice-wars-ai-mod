@@ -632,13 +632,7 @@ def build_spice_first(cx, helpers, new_ids, inner):
     fb.op('JTrue', cond=is_rem, offset='afwant')
     fb.op('JFalse', cond=cs, offset='afno')
     fb.label('afwant')
-    fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, airfield, dref] + cnul)
-    fb.op('EnumIndex', dst=ri, value=rr)
-    for nm in ('Success', 'MissingResources') + TRANSIENT:
-        fb.op('Int', dst=rc, ptr=cx.code.add_i32(rnames.index(nm)).value)
-        fb.op('JEq', a=ri, b=rc, offset='afyes')
-    fb.op('JAlways', offset='afno')
-    fb.label('afyes')
+    fb.op('JFalse', cond=_af_can(fb, b, cx, up, airfield), offset='afno')
     _throttle(fb, b, cx, 'rfaf', sfe, 60, 'end')
     _log_ev(fb, b, cx, helpers, 'rfaf', [('f', fb.get(1, 'kind')), ('s', sfe)])
     fb.op('JAlways', offset='end')
@@ -883,6 +877,10 @@ def build_wonder(cx, helpers, new_ids, inner):
     return w
 
 
+_AF_READY = ('Success', 'MissingResources') + TRANSIENT
+_AF_BUSY = ('ConstructionInProgress', 'UpgradeInProgress')
+
+
 def _af_can(fb, b, cx, up, airfield, district=0, only=None):
     """Bool register: Upgrades.checkAddUpgrade(up, Airfield) is Success, MissingResources or TRANSIENT (can go up now,
     once paid, or once the village is out of combat / occupation: its pick then is vanilla's reserved request; not full). `district`: the
@@ -907,7 +905,7 @@ def _af_can(fb, b, cx, up, airfield, district=0, only=None):
     ok = fb.reg(cx.t('bool'))
     u = _uid('afc')
     fb.op('Bool', dst=ok, value=True)
-    for tn in (only or ('Success', 'MissingResources') + tuple(TRANSIENT)):
+    for tn in (only or _AF_READY):
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset=u)
     fb.op('Bool', dst=ok, value=False)
     fb.label(u)
@@ -963,7 +961,7 @@ def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, d
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'v')
     sup = b.field(st, 'upgrades')
-    fb.op('JNull', reg=sup, offset=u + 'cl')
+    fb.op('JNull', reg=sup, offset=u + 'l')
     fb.op('CallN', dst=ku, fun=gk.findex.value, args=[sup, airfield] + gkn)
     fb.op('JNull', reg=ku, offset=u + 'cl')
     # existing Airfield at `st`: still blocks `s` if it sits at least as close to `be` or already covers `s`
@@ -971,16 +969,16 @@ def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, d
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', se, me), b=c_drop, offset=u + 'd')
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'cl')
-    # closer owned village (>= AF_CAMP_STAGE_MIN) without an Airfield: blocks `s` only if it still has a free slot
-    # (a full village with no Airfield cannot stage an Airfield and must not block the next foothold behind it)
+    # A closer empty site must qualify for the same staging exception as s. Otherwise a near-base
+    # village can veto s and then get vetoed itself. Keep sites where airfield-steer holds a busy slot.
     sz = b.call('ent.Entity.get_zone', me)
     fb.op('JNull', reg=sz, offset=u + 'l')
     fb.op('JNotEq', a=b.field(sz, 'owner'), b=fac, offset=u + 'l')
     fb.op('JSLt', a=dst_, b=c_smin, offset=u + 'l')
     fb.op('JSGte', a=dst_, b=dse, offset=u + 'l')
-    fb.op('JNull', reg=sup, offset=u + 'd')
-    fb.op('JTrue', cond=_af_can(fb, b, cx, sup, airfield, only=('VillageUpgradesLimitReached',)), offset=u + 'l')
-    fb.op('JAlways', offset=u + 'd')
+    fb.op('JSLte', a=_base_dist(fb, b, st, fac), b=b.const('f64', AF_CAMP_BASE_MIN), offset=u + 'l')
+    fb.op('JTrue', cond=_af_can(fb, b, cx, sup, airfield, only=_AF_READY + _AF_BUSY), offset=u + 'd')
+    fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'ok')
     fb.op('Bool', dst=spaced, value=False)
     fb.op('Bool', dst=camp, value=True)
@@ -1110,7 +1108,7 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     fb.op('JTrue', cond=_af_can(fb, b, cx, up, airfield), offset='af_go')
     # busy (ConstructionInProgress / UpgradeInProgress): don't boost while busy, but hold `afw` so vanilla doesn't
     # queue a competing building that steals the slot once construction ends (M30 Sablulah g=3330..3795)
-    fb.op('JFalse', cond=_af_can(fb, b, cx, up, airfield, only=('ConstructionInProgress', 'UpgradeInProgress')), offset='end')
+    fb.op('JFalse', cond=_af_can(fb, b, cx, up, airfield, only=_AF_BUSY), offset='end')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'afw'), fb.dyn(se), fb.dyn(b.field(_state(fb, b, cx), 'time')))
     fb.op('JAlways', offset='end')
     fb.label('af_go')
