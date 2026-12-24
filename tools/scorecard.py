@@ -425,7 +425,7 @@ def _live_basekill(ev):
                        + (f' need {_rng(_vals(rows, "need"))}' if a == 'gather' else '') + f' ring {_rng(_vals(rows, "ring"))}')
     if by['wave']:
         w = by['wave']
-        out.append(f'  wave (arrivals {len(w)}): target hp% {_rng(_vals(w, "hp"))} since {_rng(_vals(w, "since"))} '
+        out.append(f'  wave (departures {len(w)}): target hp% {_rng(_vals(w, "hp"))} since {_rng(_vals(w, "since"))} '
                    f'nw {_rng(_vals(w, "nw"))} K {_rng(_vals(w, "K"))} A {_rng(_vals(w, "A"))}')
     if by['direct']:
         d = by['direct']

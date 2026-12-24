@@ -20,12 +20,16 @@ import matchoutcome
 import scorecard
 import strategypush
 
-VERSION = 6
+VERSION = 7
 
 SIEGE_ACTIONS = frozenset({'Annex', 'Liberate', 'Pillage', 'Raze', 'PillageSietch', 'Dismantle'})
 MAIN_BASE_KINDS = frozenset({
-    'Arrakeen', 'Carthag', 'Tabr', 'Tuek', 'Sietch', 'MainBase',
-    'VerniusBase', 'EcazBase', 'CorrinoBase', 'SietchTabr',
+    # structure IDs with Main_BaseTrait in the pinned data.cdb. Offline readers need no game files.
+    'Arrakeen', 'Carthag', 'Tabr', 'Tuek', 'ImpBase', 'Foliage', 'IxianCore', 'TESTBase',
+    'ConquestBase', 'ConquestBase_Atreides', 'ConquestBase_Harkonnen', 'ConquestBase_Smugglers',
+    'ConquestBase_Ecaz', 'ConquestBase_Vernius', 'ConquestBase_Fremen',
+    # Keep historical aliases readable.
+    'Sietch', 'MainBase', 'VerniusBase', 'EcazBase', 'CorrinoBase', 'SietchTabr',
 })
 BUILDING_TOKENS = (
     'Battery', 'Airfield', 'Turret', 'Factory', 'Workshop', 'Building', 'Outpost',
@@ -1086,7 +1090,7 @@ def _reconstruct_other_paths(rows, session, eidx):
             gen = _int(r.get('cid')) if _int(r.get('cid')) is not None else _int(r.get('vd'))
             is_mb = tgt.get('k') in MAIN_BASE_KINDS
 
-            if is_mb and act in ('state', 'phase', 'bcp', 'muster', 'press'):
+            if is_mb and act in ('state', 'phase', 'bcp', 'muster', 'press', 'wave'):
                 bw = base_waves.get((f, tid))
                 if bw is None:
                     bw = {
@@ -1095,15 +1099,17 @@ def _reconstruct_other_paths(rows, session, eidx):
                         'is_main_base': True, 'objective': 'EliminateBase',
                         'starting_owner': tgt.get('o') or r.get('tf'), 'ending_owner': tgt.get('o') or r.get('tf'),
                         'g_start': g, 'g_end': g, 'cid': gen, 'max_phase': _int(r.get('ph')),
-                        'wave_go_count': 0, 'force_ids': set(), 'lines': [],
+                        'wave_lines': [], 'direct': False, 'force_ids': set(), 'lines': [],
                     }
                     base_waves[(f, tid)] = bw
                 bw['g_end'] = max(bw['g_end'], g)
                 ph = _int(r.get('to')) if act == 'phase' else _int(r.get('ph'))
                 if ph is not None:
                     bw['max_phase'] = ph if bw['max_phase'] is None else max(bw['max_phase'], ph)
-                if act == 'bcp' or (act == 'phase' and _int(r.get('to')) == 2):
-                    bw['wave_go_count'] += 1
+                # raze.py emits one wave row per departure. Phase 2 includes gathering and
+                # bcp samples the base repeatedly, even before anyone has left the ring.
+                if act == 'wave':
+                    bw['wave_lines'].append(ln)
                 bw['lines'].append(ln)
                 continue
 
@@ -1375,10 +1381,12 @@ def _reconstruct_other_paths(rows, session, eidx):
                         'is_main_base': True, 'objective': 'EliminateBase',
                         'starting_owner': t_owner, 'ending_owner': t_owner,
                         'g_start': g, 'g_end': g, 'cid': None, 'max_phase': None,
-                        'wave_go_count': 1, 'force_ids': set(), 'lines': [],
+                        'wave_lines': [], 'direct': False, 'force_ids': set(), 'lines': [],
                     }
                     base_waves[(f, tid)] = bw
                 bw['g_end'] = max(bw['g_end'], g)
+                if res_val == 'Success':
+                    bw['direct'] = True
                 if aid_u is not None:
                     bw['force_ids'].add(aid_u)
                 bw['lines'].append(ln)
@@ -1421,8 +1429,9 @@ def _reconstruct_other_paths(rows, session, eidx):
             'starting_owner': bw['starting_owner'], 'ending_owner': bw['ending_owner'],
             'g_start': bw['g_start'], 'g_end': bw['g_end'],
             'elapsed_s': round(bw['g_end'] - bw['g_start'], 1),
-            'cid': bw['cid'], 'max_phase': bw['max_phase'], 'wave_go_count': bw['wave_go_count'],
-            'outcome': 'active', 'reached_action': bw['wave_go_count'] > 0 or (bw['max_phase'] is not None and bw['max_phase'] >= 2),
+            'cid': bw['cid'], 'max_phase': bw['max_phase'], 'wave_go_count': len(bw['wave_lines']),
+            'wave_lines': _lines(bw['wave_lines']),
+            'outcome': 'active', 'reached_action': bool(bw['wave_lines']) or bw['direct'],
             'force_ids': sorted(bw['force_ids']), 'source_lines': _lines(bw['lines']),
         })
     for pa in peaceful_by_ft.values():
@@ -2279,7 +2288,8 @@ def _measure_base_elim(op, eidx, register_outcome):
 
     return {
         'attempts_total': len(atts),
-        'waves': sum(a.get('wave_go_count', 1) for a in atts),
+        'waves': sum(a.get('wave_go_count', 0) for a in atts),
+        'wave_lines': _lines(*(a.get('wave_lines', ()) for a in atts)),
         'first_hp': first_hp,
         'min_hp': min_hp,
         'last_hp': last_hp,

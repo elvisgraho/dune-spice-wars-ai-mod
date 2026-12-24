@@ -328,6 +328,42 @@ class CanonicalArchivePatternsTests(unittest.TestCase):
         self.assertEqual(g_op['measures']['confirmed_removal'], 'unknown')
         self.assertEqual(g_op['measures']['disappearance_kind'], 'fgrp_gone')
 
+    def test_base_waves_count_departures_only(self):
+        base = {'id': 1948, 'k': 'Carthag', 'o': 'Harkonnen'}
+        def campaign(g, act, **fields):
+            return dict(e='bcamp', f='Corrino', tgt=base, g=g, act=act, **fields)
+
+        direct = dict(e='dact', f='Corrino', a=army(12, 'C_Elite', 'Corrino'),
+                      k='ArmyFight', tgt=base, result='Success', g=50)
+        staging = [campaign(10, 'state', ph=1, hp=100), campaign(20, 'phase', to=2),
+                   campaign(21, 'bcp', life=39000, lifemax=40000)]
+        for rows in (staging, [direct], [direct, dict(direct, g=51)]):
+            op = cr.analyze(prep(*rows))['openings'][0]
+            self.assertEqual(op['measures']['waves'], 0)
+        rows = prep(*staging, campaign(40, 'wave'), direct, campaign(60, 'bcp', life=36000, lifemax=40000),
+                    campaign(80, 'wave'))
+        op = cr.analyze(rows)['openings'][0]
+        self.assertEqual(op['measures']['waves'], 2)
+        self.assertEqual(op['measures']['min_hp'], 90)
+        self.assertEqual(op['measures']['wave_lines'], [4, 7])
+
+    def test_base_kinds_preserve_campaign_health_and_direct_attacks(self):
+        for faction, kind in [('Corrino', 'ImpBase'), ('Ecaz', 'Foliage'), ('Vernius', 'IxianCore'),
+                              ('Fremen', 'ConquestBase_Fremen')]:
+            with self.subTest(kind=kind):
+                base = {'id': 1874, 'k': kind, 'o': faction}
+                rows = prep(
+                    {'e': 'bcamp', 'f': 'Harkonnen', 'act': 'bcp', 'tgt': base, 'life': 30000,
+                     'lifemax': 40000, 'g': 100},
+                    {'e': 'dact', 'f': 'Harkonnen', 'a': army(400, 'H_Elite', 'Harkonnen'),
+                     'k': 'ArmyFight', 'tgt': base, 'result': 'Success', 'g': 110},
+                )
+                op, = cr.analyze(rows)['openings']
+                self.assertEqual(op['target_type'], 'MainBase')
+                self.assertEqual(op['outcome_class'], 'base_elim')
+                self.assertEqual(op['measures']['min_hp'], 75)
+                self.assertEqual(op['force_ids'], [400])
+
     def test_base_elimination_multi_contributor_dedup_and_ignore_kitend_hp(self):
         base = {'id': 1889, 'k': 'Arrakeen', 'o': 'Atreides', 'p': None, 'x': 520.0, 'y': 886.0}
         rows = prep(
