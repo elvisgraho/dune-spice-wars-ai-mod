@@ -649,11 +649,14 @@ JOIN_TO = KILL    # ... nearest first, until we have this x their power there (K
 NEUTRAL_JOIN_TO = 1.8  # neutral village top-up multiple (down from 3.0 -> 3-5 units instead of 7-11; keeps SQ_MIN 1.5)
 SIETCH_ARMIES = 8  # sietch / renegade-base strike: at least as many armies as the garrison it always spawns ...
 RENEGADE_ARMIES = 10  # ... (8 sietch defenders, 10 renegade-base defenders)
-SITE_REQ = HUNT_TO  # sietch / renegade-base strike: our armies vs its garrison at launch, after joining and to engage
-                   # (2.5). The garrison (< 8 sietch / < 10 renegade units) doesn't respawn, but the sietch's random harass
-                   # tick (3 units, unrelated to the fight) can fire during a strike, on top of what the estimate counts (Harkonnen Ey-Al'wan
-                   # 31:28: order balance 2.6 -> 0.52 in one tick, no army near, 9 armies at 1.53x, cancelled -4;
-                   # Smugglers there 9:06, 11 at 1.58x, 3.05 -> 0.14, cancelled -4); ENTER 1.5 lost every logged strike
+SITE_REQ = HUNT_TO  # sietch strike (quadratic pickUnits ratio, 2.5). The garrison (< 8 sietch / < 10 renegade units)
+                   # doesn't respawn, but the sietch's random harass tick (3 units, unrelated to the fight) can fire during a
+                   # strike, on top of what the estimate counts (Harkonnen Ey-Al'wan 31:28: order balance 2.6 -> 0.52 in one
+                   # tick, no army near, 9 armies at 1.53x, cancelled -4; Smugglers there 9:06, 11 at 1.58x, 3.05 -> 0.14,
+                   # cancelled -4); ENTER 1.5 lost every logged strike
+RENEG_PICK_REQ = 2.0  # renegade-base strike (quadratic pickUnits ratio; vanilla b=1.14 wiped, 2.5..3.5 wins)
+RENEG_LIN_REQ = 1.5  # renegade-base linear aimod_pw / H ratio in sweak & siege-engage (1.5^2 = 2.25 quadratic)
+SIETCH_LIN_REQ = 1.8  # sietch linear aimod_pw / H ratio in sweak & siege-engage (1.8^2 = 3.24 quadratic vs missiles + harass)
 RETRY = 30         # s: a vanilla siege target launched again this soon after its last launch ended at once
                    # (e.g. InsufficientSupply at +0 s) is dropped from the target scores until then
 RETRY_MAX = 240    # s: ... doubled per relaunch that came right after the block ran out (failing at once again), up

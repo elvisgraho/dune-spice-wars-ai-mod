@@ -954,12 +954,17 @@ def build_scoring(cx, new_ids, helpers):
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(ase))
     fb.op('JAlways', offset='akl')
     fb.label('akdone')
-    # renegade base next to our home (user): one within RENEG_HOPS zones of our active main base (one village between)
-    # is a standing raid source (its raids spawn at the base nearest the faction): Dismantle score max(vanilla, 0) +
+    # renegade base next to our home (user): within RENEG_HOPS zones of our active main base OR <= 1 hop from any owned
+    # territory (including Base #2 and frontier villages) is a standing raid source: Dismantle score max(vanilla, 0) +
     # RENEG_ADD, the first strike target whenever the Dismantle gauge fires
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Dismantle'))), b=b.const('i32', 0),
           offset='rgdone')
-    ri_, rh = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    rggtd = cx.fn('ent.Zone.getDistanceToPlayerTerritory')
+    rggtt = [x.value for x in cx.code.types[rggtd.type.value].definition.args]
+    rgpf, rgaf = fb.reg(rggtt[1]), fb.reg(rggtt[2])
+    fb.op('Mov', dst=rgpf, src=1)
+    fb.op('Null', dst=rgaf)  # considerAirfields = false (territory hops only)
+    ri_, rh, rth = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     rq, rse = fb.reg(cx.t('f64')), fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ri_, src=b.const('i32', 0))
     b.loop_head('rgl')
@@ -971,7 +976,13 @@ def build_scoring(cx, new_ids, helpers):
     rz = b.call('ent.Entity.get_zone', rse)
     fb.op('JNull', reg=rz, offset='rgl')
     fb.op('Call3', dst=rh, fun=h1gdb.findex.value, arg0=rz, arg1=1, arg2=h1gn)
-    fb.op('JSGt', a=rh, b=b.const('i32', RENEG_HOPS), offset='rgl')
+    fb.op('JSLt', a=rh, b=b.const('i32', 0), offset='rg_th')
+    fb.op('JSLte', a=rh, b=b.const('i32', RENEG_HOPS), offset='rg_ok')
+    fb.label('rg_th')
+    fb.op('Call3', dst=rth, fun=rggtd.findex.value, arg0=rz, arg1=rgpf, arg2=rgaf)
+    fb.op('JSLt', a=rth, b=b.const('i32', 0), offset='rgl')
+    fb.op('JSGt', a=rth, b=b.const('i32', 1), offset='rgl')
+    fb.label('rg_ok')
     rv0 = b.call('haxe.ds.ObjectMap.get', res, fb.dyn(rse))
     fb.op('JNull', reg=rv0, offset='rgl')
     fb.op('SafeCast', dst=rq, src=rv0)

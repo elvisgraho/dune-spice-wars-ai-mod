@@ -20,6 +20,9 @@ BC_VIL_ARR = 30 * SUP_DRAIN_S + SUP_RESERVE  # supply an army must still hold on
                                              # + the reserve (50 + 17 = 67). Not BC_DEP_SUP x max: that share is for the base fight, with no drain stop
 FF_SHUTTLE_GAIN = 120.0  # forward airfield/Main Base hub must save at least this much distance to target over walking
 FF_GO_SUP_MIN = 0.55     # minimum supply ratio to dispatch a unit into a hostile-zone `footgo` attack
+P0_STAGE_MAP = 'p0stg'   # army -> State.time when Phase-0 forward shuttle staged/kept it at hub (blocks checkPatrols only)
+P0_STAGE_TTL = 45.0      # s: fresh window during which checkPatrols leaves Phase-0 forward-staged armies at hub
+P0_STAGE_NEAR = 180.0    # u: armies already within this of forward hub during Phase-0 staging refresh p0stg
 
 
 def _emit_ff_hub(cx, helpers):
@@ -253,7 +256,8 @@ def _ff_shuttle_dispatch(fb, b, cx, helpers, add, at, fac, x, tgt, mufly, orders
 
 def _emit_p0_shuttle(cx, helpers, add, at, free, arg_types, new_ids=None):
     """Phase-0 (att, ffv==null, fsv==null) idle Base #1 -> forward airfield/Base #2 shuttle regrouping (0 regs in
-    build_bk_campaign). Leaves expansion/defense/resupply/occupied armies untouched (`free`, `_refill_gate`, no P_RALLY)."""
+    build_bk_campaign). Leaves expansion/defense/resupply/occupied armies untouched (`free`, `_refill_gate`, no P_RALLY),
+    and stamps `P0_STAGE_MAP` (`p0stg`) so vanilla `checkPatrols` never pulls staged armies back East."""
     fb = FB(cx, arg_types, cx.t('void'))
     b = B(fb)
     fac, stg, be, my, mlen, orders, ctrl, lo, cpm, vs2 = range(10)
@@ -267,8 +271,8 @@ def _emit_p0_shuttle(cx, helpers, add, at, free, arg_types, new_ids=None):
     fb.op('JNull', reg=my, offset='p0s_d')
     fb.op('JNull', reg=orders, offset='p0s_d')
     fb.op('JNull', reg=ctrl, offset='p0s_d')
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', SHUTTLE_SOLARI), offset='p0s_d')
+    t = fb.reg(cx.t('f64'))
+    _safe_time(fb, b, cx, t, 'p0s_d')
     ga_ = cx.fn('ent.Faction.getAirfields')
     gnul = fb.reg(cx.code.types[ga_.type.value].definition.args[1].value)
     fb.op('Null', dst=gnul)
@@ -277,6 +281,46 @@ def _emit_p0_shuttle(cx, helpers, add, at, free, arg_types, new_ids=None):
     fb.op('JNull', reg=afs0, offset='p0s_d')
     afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
     fb.op('JSLt', a=b.field(afs, 'length'), b=b.const('i32', 2), offset='p0s_d')
+    # Identify our forward-most living owned airfield (`fhub`) toward `be` and verify it genuinely leads another
+    # owned airfield by > FF_SHUTTLE_GAIN (prevents suppressing checkPatrols when no forward hub exists).
+    ai, live = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    ad, min_d, max_d = (fb.reg(cx.t('f64')) for _ in range(3))
+    fhub = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ai, src=b.const('i32', 0))
+    fb.op('Mov', dst=live, src=b.const('i32', 0))
+    fb.op('Mov', dst=min_d, src=b.const('f64', 1 << 30))
+    fb.op('Mov', dst=max_d, src=b.const('f64', 0))
+    fb.op('Null', dst=fhub)
+    b.loop_head('p0s_al')
+    fb.op('JSGte', a=ai, b=b.field(afs, 'length'), offset='p0s_ad')
+    afraw = b.call('hl.types.ArrayObj.getDyn', afs, ai)
+    fb.op('Incr', dst=ai)
+    afe = b.as_a(afraw, 'ent.Entity', 'p0s_al')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='p0s_al')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', afe), b=fac, offset='p0s_al')
+    afs_ = b.as_a(afe, 'ent.Structure', 'p0s_al')
+    fb.op('JSLte', a=b.call('ent.Structure.getAirfieldRange', afs_), b=b.const('f64', 0), offset='p0s_al')
+    fb.op('Incr', dst=live)
+    fb.op('Mov', dst=ad, src=b.call('ent.Entity.getDistTo', afe, be))
+    fb.op('JSLte', a=ad, b=max_d, offset='p0s_amx')
+    fb.op('Mov', dst=max_d, src=ad)
+    fb.label('p0s_amx')
+    fb.op('JSGte', a=ad, b=min_d, offset='p0s_al')
+    fb.op('Mov', dst=min_d, src=ad)
+    fb.op('Mov', dst=fhub, src=afe)
+    fb.op('JAlways', offset='p0s_al')
+    fb.label('p0s_ad')
+    fb.op('JSLt', a=live, b=b.const('i32', 2), offset='p0s_d')
+    fb.op('JNull', reg=fhub, offset='p0s_d')
+    fb.op('Sub', dst=ad, a=max_d, b=min_d)
+    fb.op('JSLte', a=ad, b=b.const('f64', FF_SHUTTLE_GAIN), offset='p0s_d')
+    can_sh = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=can_sh, value=False)
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', SHUTTLE_SOLARI), offset='p0s_cs')
+    fb.op('Bool', dst=can_sh, value=True)
+    fb.label('p0s_cs')
+    p0m = _global_map(fb, b, cx, P0_STAGE_MAP)
     hub_fn = _get_ff_hub(cx, helpers, new_ids)
     af_fn = _get_af_step(cx, helpers, [arg_types[0], cx.t('ent.Army'), cx.t('ent.Entity'), arg_types[5], arg_types[6]], new_ids)
     k = fb.reg(cx.t('i32'))
@@ -287,16 +331,25 @@ def _emit_p0_shuttle(cx, helpers, add, at, free, arg_types, new_ids=None):
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', x), offset='p0s_l')
     fb.op('JFalse', cond=b.call('ent.Unit.hasControl', x), offset='p0s_l')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', x), offset='p0s_l')
+    fb.op('Mov', dst=xe, src=x)
+    # Already stationed near forward hub: keep `p0stg` fresh (even during brief Solari dips or heal) so vanilla
+    # `checkPatrols` never shuttles forward-staged armies back East to Base #1.
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', xe, fhub), b=b.const('f64', P0_STAGE_NEAR), offset='p0s_sh')
+    b.call('haxe.ds.ObjectMap.set', p0m, fb.dyn(x), fb.dyn(t))
+    fb.op('JAlways', offset='p0s_l')
+    fb.label('p0s_sh')
+    fb.op('JFalse', cond=can_sh, offset='p0s_l')
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JFalse', cond=ok, offset='p0s_l')
     _refill_gate(fb, b, cx, x, 'p0s_l', 'p0s_rg')
     _skip_striking(fb, b, cx, helpers, x, 'p0s_l')
     fb.op('Call1', dst=ok, fun=helpers['occhold'], arg0=x)
     fb.op('JTrue', cond=ok, offset='p0s_l')
-    fb.op('Mov', dst=xe, src=x)
     fb.op('CallN', dst=hub, fun=hub_fn, args=[fac, xe, be, b.const('f64', FF_SHUTTLE_GAIN)])
     fb.op('JNull', reg=hub, offset='p0s_l')
     fb.op('CallN', dst=st_r, fun=af_fn, args=[fac, x, hub, orders, ctrl])
+    fb.op('JSLte', a=st_r, b=b.const('i32', 0), offset='p0s_l')
+    b.call('haxe.ds.ObjectMap.set', p0m, fb.dyn(x), fb.dyn(t))
     fb.op('JNotEq', a=st_r, b=b.const('i32', 2), offset='p0s_l')
     _emit_issue_patrol(fb, b, cx, helpers, add, at, x, hub, orders, ctrl, 'p0s_l')
     fb.op('JAlways', offset='p0s_l')

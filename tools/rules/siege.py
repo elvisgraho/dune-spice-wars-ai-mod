@@ -428,6 +428,22 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fdis, fq, fh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=s_e, src=2)
     fb.op('Call2', dst=fdis, fun=land, arg0=fac, arg1=s_e)
+    # A Dismantle on our doorstep (<= LOCAL or <= 1 hop from own territory) is home security, not a distant expedition:
+    # skip `annex` and `exposed` refusal (still respects `defend` and `rally` above).
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Dismantle'))), b=zi, offset='fann_chk')
+    fb.op('JSLte', a=fdis, b=b.const('f64', LOCAL), offset='bunker2')
+    fdz = b.call('ent.Entity.get_zone', s_e)
+    fb.op('JNull', reg=fdz, offset='fann_chk')
+    fgtd = cx.fn('ent.Zone.getDistanceToPlayerTerritory')
+    fgtt = [x.value for x in cx.code.types[fgtd.type.value].definition.args]
+    fgpf, fgaf = fb.reg(fgtt[1]), fb.reg(fgtt[2])
+    fb.op('Mov', dst=fgpf, src=fac)
+    fb.op('Null', dst=fgaf)
+    fdh = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=fdh, fun=fgtd.findex.value, arg0=fdz, arg1=fgpf, arg2=fgaf)
+    fb.op('JSLt', a=fdh, b=zi, offset='fann_chk')
+    fb.op('JSLte', a=fdh, b=b.const('i32', 1), offset='bunker2')
+    fb.label('fann_chk')
     # (a) our Annex is pending: work at home first
     fb.op('JSLte', a=fdis, b=b.const('f64', LOCAL), offset='fexp')
     gauges = b.cast(fb.get(0, 'gauges'), 'hl.types.ArrayObj')

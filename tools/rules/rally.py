@@ -57,6 +57,7 @@ RP_FC_T = LOCAL // CONTEST_SPD  # s: the recruit point's forecast window (the fi
 RALLY_RACE_EARLY_REM = 60.0  # s: substantial occupation time left -> lower race concede bar to pause/reset capture on home terrain
 RALLY_RACE_EARLY_K = 0.78    # scale on hin while rrem > RALLY_RACE_EARLY_REM (1.0 -> 0.78 on plain villages)
 RALLY_RACE_FLOOR = 0.55      # hard concede floor for the early-race discount (keep hopeless concedes intact)
+RALLY_KEEP_HOLD_T = 40.0     # s: hold a still-owned, still-safe rlyp through shuttle transit (skip _crosses eviction)
 
 
 def _own_mission(fb, b, cx, a, ok, tag):
@@ -124,7 +125,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     sn = b.field(structs, 'length')
     my_armies, mlen = _my_armies(fb, b, fac, 'end')
     rly, rlyt = (_global_map(fb, b, cx, n) for n in ('rly', 'rlyt'))
-    rly0, rlyp, rlygu, rlyg, rlyc = (_global_map(fb, b, cx, n) for n in ('rly0', 'rlyp', 'rlygu', 'rlyg', 'rlyc'))
+    rly0, rlyp, rlypt, rlygu, rlyg, rlyc = (_global_map(fb, b, cx, n) for n in ('rly0', 'rlyp', 'rlypt', 'rlygu', 'rlyg', 'rlyc'))
     gq = fb.reg(cx.t('f64'))
     # the last conceded D (map `rlyg` faction -> D) while within RALLY_COOL: its neighbours within LOCAL face the
     # same stack, no new rally for them either
@@ -444,7 +445,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JSLt', a=hfc, b=hin, offset='nothere')
     b.call('haxe.ds.ObjectMap.set', rlyc, fb.dyn(dz), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rlyk'), fb.dyn(fac), fb.dyn(dz))
-    for mp in (rly, rly0, rlyp):
+    for mp in (rly, rly0, rlyp, rlypt):
         b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
     _log_ev(fb, b, cx, helpers, 'rally', [('f', fb.get(fac, 'kind')), ('act', 'here'), ('s', dz), ('H', bh),
                                           ('M', m), ('Mall', bm)])
@@ -521,7 +522,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Call3', dst=ghc, fun=threat, arg0=fac, arg1=dz, arg2=b.const('f64', FLEE_R))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rlyguh'), fb.dyn(dz), fb.dyn(ghc))
     b.call('haxe.ds.ObjectMap.set', rlyg, fb.dyn(fac), fb.dyn(dz))
-    for mp in (rly, rly0, rlyp):
+    for mp in (rly, rly0, rlyp, rlypt):
         b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
     _log_ev(fb, b, cx, helpers, 'rally', [('f', fb.get(fac, 'kind')), ('act', 'giveup'), ('s', dz), ('H', bh),
                                           ('M', bm)])
@@ -530,7 +531,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     b.call('haxe.ds.ObjectMap.set', rlyc, fb.dyn(dz), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rlyk'), fb.dyn(fac), fb.dyn(dz))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'dhl'), fb.dyn(dz))
-    for mp in (rly, rly0, rlyp):
+    for mp in (rly, rly0, rlyp, rlypt):
         b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
     _log_ev(fb, b, cx, helpers, 'rally', [('f', fb.get(fac, 'kind')), ('act', 'commit'), ('s', dz), ('H', bh),
                                           ('M', bm), ('why', cwhy)])
@@ -579,6 +580,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     pv = b.call('haxe.ds.ObjectMap.get', rlyp, fb.dyn(fac))
     fb.op('JNull', reg=pv, offset='rnew')
     fb.op('SafeCast', dst=se, src=pv)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset='rnew')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', se), b=fac, offset='rnew')
     zp = b.call('ent.Entity.get_zone', se)
     fb.op('JNull', reg=zp, offset='rnew')
@@ -588,19 +590,41 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=se, arg2=b.const('f64', RALLY_SAFE))
     fb.op('JSGt', a=h, b=zero, offset='rnew')
     fb.op('JSLte', a=gc, b=zero, offset='rkeep')
+    # Hold a still-owned, still-safe `rlyp` across shuttle transit (within RALLY_KEEP_HOLD_T of `rlypt`, or while
+    # any army still has an active `Patrol(se)`): airborne armies are excluded from centroid `(gx, gy)`, which
+    # otherwise caused `_crosses` to flip `rlyp` mid-flight. Never run `_slot_test` in `rkeep`: once our own armies
+    # gather on `se`, full move slots mean they are already there (per-army Step 3 falls back to direct Move).
+    ptv_ = b.call('haxe.ds.ObjectMap.get', rlypt, fb.dyn(fac))
+    fb.op('JNull', reg=ptv_, offset='rk_tr')
+    fb.op('SafeCast', dst=gq, src=ptv_)
+    fb.op('Sub', dst=gq, a=t, b=gq)
+    fb.op('JSLt', a=gq, b=zero, offset='rk_tr')
+    fb.op('JSLte', a=gq, b=b.const('f64', RALLY_KEEP_HOLD_T), offset='rkeep')
+    fb.label('rk_tr')
+    fb.op('JNull', reg=dords, offset='rk_cr')
+    fb.op('Mov', dst=dk, src=b.field(dords, 'length'))
+    b.loop_head('rk_ol')
+    fb.op('JSLte', a=dk, b=zi, offset='rk_cr')
+    fb.op('Sub', dst=dk, a=dk, b=b.const('i32', 1))
+    rko = b.as_a(b.call('hl.types.ArrayObj.getDyn', dords, dk), 'logic.ai.AIOrder', 'rk_ol')
+    rkot = b.field(rko, 'type')
+    fb.op('JNull', reg=rkot, offset='rk_ol')
+    fb.op('EnumIndex', dst=dix, value=rkot)
+    fb.op('JNotEq', a=dix, b=b.const('i32', PATROL), offset='rk_ol')
+    fb.op('JNotEq', a=b.call('logic.ai.AIOrder.getTarget', rko), b=se, offset='rk_ol')
+    rkou = b.field(rko, 'units')
+    fb.op('JNull', reg=rkou, offset='rk_ol')
+    fb.op('JSGt', a=b.field(rkou, 'length'), b=zi, offset='rkeep')
+    fb.op('JAlways', offset='rk_ol')
+    fb.label('rk_cr')
     fb.op('Mov', dst=rpx, src=b.field(se, 'posx'))
     fb.op('Mov', dst=rpy, src=b.field(se, 'posy'))
     _crosses(fb, b, cx, gx, gy, rpx, rpy, dpx, dpy, CROSS_R, 'rnew')
-    # no Patrol slot beside it from where the defenders stand (vanilla's fillMoveSteps cancels such a Move in Waiting with
-    # InvalidMoveSlots): the point moves on
-    rns = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=rns, value=False)
-    _slot_test(fb, b, cx, gx, gy, se, rns, b.field(ctrl, 'aiOrders'))
-    fb.op('JTrue', cond=rns, offset='rnew')
     fb.label('rkeep')
     fb.op('Mov', dst=rp, src=se)
-    fb.op('JAlways', offset='rdone')
+    fb.op('JAlways', offset='rp_ok')
     fb.label('rnew')
+    rns = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=bd, src=b.const('f64', 1 << 30))
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('r')
@@ -640,16 +664,18 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Mov', dst=rp, src=se)
     fb.op('JAlways', offset='r')
     fb.label('rdone')
-    fb.op('JNotNull', reg=rp, offset='rp_ok')
+    fb.op('JNotNull', reg=rp, offset='rp_set')
     # no rally point within reach: no rally at all (review: the state written above kept the faction 'rallying' with
     # nobody moving, sieges blocked, and conceded D after RALLY_GIVEUP); vanilla's Defense / the contest hunt decide
-    for mp in (rly, rly0, rlyp, rlyt):
+    for mp in (rly, rly0, rlyp, rlypt, rlyt):
         b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
     _throttle(fb, b, cx, 'rnopt', dz, 30, 'end')
     _log_ev(fb, b, cx, helpers, 'rally', [('f', fb.get(fac, 'kind')), ('act', 'nopoint'), ('s', dz)])
     fb.op('JAlways', offset='end')
-    fb.label('rp_ok')
+    fb.label('rp_set')
     b.call('haxe.ds.ObjectMap.set', rlyp, fb.dyn(fac), fb.dyn(rp))
+    b.call('haxe.ds.ObjectMap.set', rlypt, fb.dyn(fac), fb.dyn(t))
+    fb.label('rp_ok')
     # the gather point: just outside R's footprint on D's side (radius + RALLY_OFF), not its centre: armies can't
     # stand in a main base, never came within RALLY_AT of the centre and were re-sent every RALLY_MOVE_T s (user:
     # "spams base center"); arrived = within R's radius + RALLY_AT of R
@@ -832,7 +858,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JSLt', a=ofc, b=need, offset='end')  # still short at D: the rally holds through the gap
     fb.label('offgo')
     # rly0 (the rally clock) stays: a rally on again within RALLY_RESUME of its last qualifying pass resumes it
-    for mp in (rly, rlyp):
+    for mp in (rly, rlyp, rlypt):
         b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
     _log_ev(fb, b, cx, helpers, 'rally', [('f', fb.get(fac, 'kind')), ('act', 'off')])
     fb.label('end')

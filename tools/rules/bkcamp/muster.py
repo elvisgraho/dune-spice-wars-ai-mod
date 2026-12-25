@@ -382,6 +382,17 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffc, src=ffs)
     fb.op('Mov', dst=ffdb, src=b.call('ent.Entity.getDistTo', ffc, be))
     fb.op('Bool', dst=ffth, value=False)
+    # Check siege/occupation ownership before `_village_leg` so expiring Supply Drop never drops an active siege/Annex.
+    ffsg = b.field(ffs, 'siege')
+    fb.op('JNull', reg=ffsg, offset='ffl')
+    ffbf = b.field(ffsg, 'besiegingFaction')
+    fb.op('JNull', reg=ffbf, offset='ffl_bs')
+    fb.op('JNotEq', a=ffbf, b=fac, offset='ffl')  # someone else besieges it
+    fb.label('ffl_bs')
+    ffof = b.call('ent.comp.SiegeComponent.getOccupierFaction', ffsg)
+    fb.op('JNull', reg=ffof, offset='ffl_oc')
+    fb.op('JNotEq', a=ffof, b=fac, offset='ffl')
+    fb.label('ffl_oc')
     if pinned:
         fb.label('ffl_pin')
         fb.op('Bool', dst=ffpin, value=False)
@@ -404,29 +415,29 @@ def _emit_muster(c):
     fb.op('Add', dst=ffq, a=ffdb, b=b.const('f64', BC_STEP_MIN_GAIN))
     fb.op('JSGt', a=ffq, b=ffsd, offset='ffl_ng')  # gain < BC_STEP_MIN_GAIN toward base: no sideways step
     fb.label('ffl_sgk')
-    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True, new_ids=c.new_ids, tmp=ok)  # out of the stack's supply reach
     fb.op('Bool', dst=ffst, value=True)
+    fb.op('JEq', a=ffbf, b=fac, offset='ffl_k')
+    fb.op('JEq', a=ffof, b=fac, offset='ffl_k')
+    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True, new_ids=c.new_ids, tmp=ok)
     fb.op('JAlways', offset='ffl_k')
-    # a step must gain >= BC_STEP_MIN_GAIN toward the base (Match #27: 0.62u/2.03u sideways hops burned 655 Authority)
-    # and stay within the stack's supply reach (BC_STEP_GAIN 150 had blocked short-reach hops in killplan 20261218-091121)
+    # step: gain >= BC_STEP_MIN_GAIN toward base and within stack supply reach (Match #27 / 20261218-091121)
     fb.label('ffl_ng')
     fb.op('Add', dst=ffng, a=ffng, b=b.const('f64', 1))
     fb.op('JAlways', offset='ffl')
     fb.label('ffl_nl')
     fb.op('Add', dst=ffnl2, a=ffnl2, b=b.const('f64', 1))
     fb.op('JAlways', offset='ffl')
-    # a foothold within reach too (`_village_leg` from our staging; user 2026-10-25, match 67: Harkonnen walked from Hayras
-    # 850 through enemy land toward Lamtah next to Arrakeen and turned back starving): else a step gets us closer
+    # foothold within reach from staging (match 67); active own siege/occupation bypasses `_village_leg`
     fb.label('ffl_ft')
+    fb.op('JEq', a=ffbf, b=fac, offset='ffl_k')
+    fb.op('JEq', a=ffof, b=fac, offset='ffl_k')
     fb.op('JNull', reg=stg, offset='ffl_k')
     _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True, new_ids=c.new_ids, tmp=ok)
     fb.label('ffl_k')
     ffo = b.call('ent.Entity.get_owner', ffc)
     fb.op('JNull', reg=ffo, offset='ffl_own')
     fb.op('JEq', a=ffo, b=ld, offset='ffl_own')
-    # a third party's village: ground between our land and the base that only members / bystanders hold (killplan 20261217-221611: Harkonnen,
-    # staging Hal-Al'fir 628 out, `footx` why 4 `nc` 0 for ~2500 s at Authority up to the 500 cap: every village within the supply reach of it
-    # belonged to Fremen / Smugglers, none neutral or the leader's), so only a faction at war with us qualifies, ranked last
+    # third-party village: only if at war with us, ranked last (killplan 20261217-221611)
     fb.op('JEq', a=ffo, b=fac, offset='ffl')  # ours already
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, ffo), offset='ffl')
     fb.op('Bool', dst=ffth, value=True)
@@ -434,19 +445,7 @@ def _emit_muster(c):
     ffz = b.call('ent.Entity.get_zone', ffc)
     fb.op('JNull', reg=ffz, offset='ffl')
     fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', ffz), offset='ffl')
-    ffsg = b.field(ffs, 'siege')
-    fb.op('JNull', reg=ffsg, offset='ffl')
-    ffbf = b.field(ffsg, 'besiegingFaction')
-    fb.op('JNull', reg=ffbf, offset='ffl_bs')
-    fb.op('JNotEq', a=ffbf, b=fac, offset='ffl')  # someone else besieges it
-    fb.label('ffl_bs')
-    ffof = b.call('ent.comp.SiegeComponent.getOccupierFaction', ffsg)
-    fb.op('JNull', reg=ffof, offset='ffl_oc')
-    fb.op('JNotEq', a=ffof, b=fac, offset='ffl')
-    fb.label('ffl_oc')
-    # not started by us yet: a pillaged village (trait Devastated: untargetable) or one whose Annex we can't pay now
-    # isn't taken (user 2026-10-25, match 73: Fremen occupied Sadnih with no Authority and its armies froze there).
-    # Never adopt our own Pillage occupation or Pillage raid order as a campaign capture (111248 Smugglers `Yein`).
+    # not started by us yet: skip Devastated/unaffordable; never adopt our own Pillage or vanilla siege order
     fb.op('JEq', a=ffbf, b=fac, offset='ffl_us')
     fb.op('JEq', a=ffof, b=fac, offset='ffl_us')
     fb.op('JAlways', offset='ffl_nbs')

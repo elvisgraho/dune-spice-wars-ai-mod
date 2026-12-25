@@ -1,7 +1,10 @@
 """Vanilla siege supply check split out of rules/world.py (size limit): `aimod_vsupc` (the shared check, pricing the
 engine's own path, `_vsup_walk`) and `aimod_vsup` (an army's walk to a target through it). Code moved verbatim."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.travel import SHUTTLE_COST_F, SHUTTLE_MAXD, SHUTTLE_MIN
 from rules.world import _vreach
+
+SHUTTLE_SOLARI = 20  # ability.Shuttle Solari cost (same as fieldable.AIRLIFT_SOLARI)
 
 
 def _nul_args(fb, cx, name, first):
@@ -308,6 +311,94 @@ def build_vsup_core(cx, land):
     return fb.build()
 
 
+def _shuttle_leg(fb, b, cx, fac, ae, s, dd, leg, sh):
+    """Credit an own Airfield/MainBase-to-Airfield/MainBase Shuttle (`sh = True`, `leg = min(leg, gap_from + gap_to)`)
+    when vanilla `AIOrders.findPathSteps` will fly the army instead of walking the straight line across deep desert:
+    `dd >= SHUTTLE_MIN`, Solari >= SHUTTLE_SOLARI, >= 2 live owned airfields (`Faction.getAirfields`, Main Bases
+    included), distinct nearest takeoff/landing airfields (`af_from != af_to`) each within `SHUTTLE_MAXD`, and
+    `dd > SHUTTLE_COST_F * (gap_from + gap_to)`. Fails safe: leaves `leg` untouched and `sh = False`."""
+    u = _uid('shl')
+    f64 = cx.t('f64')
+    fb.op('Bool', dst=sh, value=False)
+    g = fb.try_()
+    fb.op('JSLt', a=dd, b=b.const('f64', SHUTTLE_MIN), offset=u + 'e')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', SHUTTLE_SOLARI), offset=u + 'e')
+    ga_ = cx.fn('ent.Faction.getAirfields')
+    gat = [a_.value for a_ in cx.code.types[ga_.type.value].definition.args]
+    gnul = fb.reg(gat[1])
+    fb.op('Null', dst=gnul)
+    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
+    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=fac, arg1=gnul)
+    fb.op('JNull', reg=afs0, offset=u + 'e')
+    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
+    fb.op('JSLt', a=b.field(afs, 'length'), b=b.const('i32', 2), offset=u + 'e')
+    big, zero = b.const('f64', SHUTTLE_MAXD), b.const('f64', 0)
+    ga, gt, q, rng = (fb.reg(f64) for _ in range(4))
+    fb.op('Mov', dst=ga, src=big)
+    fb.op('Mov', dst=gt, src=big)
+    af_from, af_to = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=af_from)
+    fb.op('Null', dst=af_to)
+    i, afn = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    fb.op('Mov', dst=afn, src=b.const('i32', 0))
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=i, b=b.field(afs, 'length'), offset=u + 'd')
+    e = b.cast(b.call('hl.types.ArrayObj.getDyn', afs, i), 'ent.Entity')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=u + 'l')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', e), offset=u + 'l')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', e), b=fac, offset=u + 'l')
+    fb.op('Mov', dst=rng, src=zero)
+    es = b.as_a(e, 'ent.Structure', u + 'ns')
+    fb.op('Mov', dst=rng, src=b.call('ent.Structure.getAirfieldRange', es))
+    fb.op('JAlways', offset=u + 'r')
+    fb.label(u + 'ns')
+    eb = b.as_a(e, 'ent.BaseBuilding', u + 'nb')
+    fb.op('Mov', dst=rng, src=b.call('ent.BaseBuilding.getAirfieldRange', eb))
+    fb.op('JAlways', offset=u + 'r')
+    fb.label(u + 'nb')
+    ea = b.as_a(e, 'ent.Army', u + 'r')
+    fb.op('Mov', dst=rng, src=b.call('ent.Army.getAirfieldRange', ea))
+    fb.label(u + 'r')
+    fb.op('JSLte', a=rng, b=zero, offset=u + 'l')
+    fb.op('Incr', dst=afn)
+    fb.op('Mov', dst=q, src=b.call('ent.Entity.getDistTo', ae, e))
+    fb.op('Sub', dst=q, a=q, b=rng)
+    fb.op('JSGte', a=q, b=zero, offset=u + 'pa')
+    fb.op('Mov', dst=q, src=zero)
+    fb.label(u + 'pa')
+    fb.op('JSGte', a=q, b=ga, offset=u + 'ct')
+    fb.op('Mov', dst=ga, src=q)
+    fb.op('Mov', dst=af_from, src=e)
+    fb.label(u + 'ct')
+    fb.op('Mov', dst=q, src=b.call('ent.Entity.getDistTo', s, e))
+    fb.op('Sub', dst=q, a=q, b=rng)
+    fb.op('JSGte', a=q, b=zero, offset=u + 'pt')
+    fb.op('Mov', dst=q, src=zero)
+    fb.label(u + 'pt')
+    fb.op('JSGte', a=q, b=gt, offset=u + 'l')
+    fb.op('Mov', dst=gt, src=q)
+    fb.op('Mov', dst=af_to, src=e)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
+    fb.op('JSLt', a=afn, b=b.const('i32', 2), offset=u + 'e')
+    fb.op('JNull', reg=af_from, offset=u + 'e')
+    fb.op('JNull', reg=af_to, offset=u + 'e')
+    fb.op('JEq', a=af_from, b=af_to, offset=u + 'e')
+    fb.op('JSGte', a=ga, b=big, offset=u + 'e')
+    fb.op('JSGte', a=gt, b=big, offset=u + 'e')
+    fb.op('Add', dst=q, a=ga, b=gt)
+    fb.op('Mul', dst=rng, a=q, b=b.const('f64', SHUTTLE_COST_F))
+    fb.op('JSLte', a=dd, b=rng, offset=u + 'e')
+    fb.op('Bool', dst=sh, value=True)
+    fb.op('JSGte', a=q, b=leg, offset=u + 'e')
+    fb.op('Mov', dst=leg, src=q)
+    fb.label(u + 'e')
+    fb.end_try(g)
+
+
 def build_vsup(cx, land, trip, vcore, lifted=False):
     """aimod_vsup(fac, a, s) -> army a's walk to the entity s passes vanilla's siege supply check (aimod_vsupc): the leg
     is the straight distance, at most the army's distance to our land + the target's (only the leg off our land
@@ -342,6 +433,10 @@ def build_vsup(cx, land, trip, vcore, lifted=False):
     fb.op('JSGte', a=leg, b=lg0, offset='vrd')
     fb.op('Bool', dst=rid, value=True)  # a ride credited: the walk plan is only its fallback
     fb.label('vrd')
+    if lifted:
+        sh = fb.reg(cx.t('bool'))
+        _shuttle_leg(fb, b, cx, 0, ae, 2, dd, leg, sh)
+        fb.op('JTrue', cond=sh, offset='vrl')  # Shuttle flies over deep desert: price the post-landing leg directly
     fb.op('JSLte', a=dd, b=b.const('f64', 1), offset='vk')
     fb.op('Call2', dst=k, fun=trip, arg0=1, arg1=2)
     fb.op('SDiv', dst=k, a=k, b=dd)

@@ -23,10 +23,22 @@ it: map `astall0` order -> first stalled time) cancels the order (`AIOrder.stop`
 back to the planner, which prices Annex, Liberate, Pillage and the raid choices by what the village is now (vanilla refuses an
 Annex again until the stock covers the cost). No lost-siege memory is set: nothing was lost there but time. A siege that
 progresses (an action running) is never touched, so a siege on the leader's village stays; a stall on it is the only case.
-Row `astall`: f, oid, tgt, why (price / idle), au, cost, age (s stalled). Fails safe: in a trap.
+
+Regroup-stall rescue (Match #45 Dal-wahad 478.5 s Shuttle deadlock): for a Military Annex order in phase Regroup (3), track
+the farthest live non-militia army's distance to the target (`max_d`, map `astrd`) and last progress timestamp (map `astrg`).
+Any live order army currently in transit (`isTransported`: Shuttle/Worm) or fighting (`isFighting`) clears `astrd` and refreshes
+`astrg` so active flights, worm rides, and en-route fights never trip the clock. Whenever `max_d` drops by at least
+ASTALL_REGROUP_PROG (25 u), both `astrd` and `astrg` reset so normal long marches across the map are never cancelled; if `max_d`
+fails to decrease by 25 u for ASTALL_REGROUP_T (90 s) while stuck in Regroup, the order is cancelled cleanly (`why=regroup`) so
+it cannot lock Authority (`annex-spacing` `owe=1`) for minutes.
+
+Row `astall`: f, oid, tgt, why (price / idle / regroup), au, cost, age (s stalled). Fails safe: in a trap.
 UNVERIFIED live: that the refusal is MissingResources (the rows fit it: `ares` need - ANNEX_RISE - own price = 295 > stock)."""
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+
+ASTALL_REGROUP_T = 90.0     # s: Annex stuck in Regroup with no progress toward target -> cancel
+ASTALL_REGROUP_PROG = 25.0  # u: farthest-army distance reduction that counts as progress and resets the Regroup clock
 
 
 def build_astall(cx, helpers):
@@ -44,15 +56,17 @@ def build_astall(cx, helpers):
     _tick(fb, b, cx, t, ASTALL_CHECK, 'end')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset='end')
-    k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    k, ix, ph, ui, ucnt = (fb.reg(cx.t('i32')) for _ in range(5))
     zi = b.const('i32', 0)
-    au, age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    au, age, cost, maxd, curd, prevd = (fb.reg(cx.t('f64')) for _ in range(6))
     zero = b.const('f64', 0)
     o = fb.reg(cx.t('logic.ai.AIOrder'))
-    tgt = fb.reg(cx.t('ent.Entity'))
+    tgt, ae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     owner = fb.reg(cx.t('ent.Faction'))
     why = fb.reg(cx.t('String'))
     m0 = _global_map(fb, b, cx, 'astall0')
+    mrg = _global_map(fb, b, cx, 'astrg')
+    mrd = _global_map(fb, b, cx, 'astrd')
     fb.op('Mov', dst=k, src=b.field(orders, 'length'))
     b.loop_head('o')
     fb.op('JSLte', a=k, b=zi, offset='end')
@@ -61,18 +75,24 @@ def build_astall(cx, helpers):
     fb.op('JNull', reg=o, offset='o')
     fb.op('EnumIndex', dst=ix, value=b.field(o, 'type'))
     fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='o')
-    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='o')
+    fb.op('Mov', dst=ph, src=b.field(o, 'phase'))
+    fb.op('JEq', a=ph, b=b.const('i32', ACTION), offset='ph_ok')
+    fb.op('JNotEq', a=ph, b=b.const('i32', REGROUP), offset='o')
+    fb.label('ph_ok')
     sa = b.cast(fb.get(o, 'siegeAction'), 'String')
     fb.op('JNull', reg=sa, offset='o')
     fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Annex'))), b=zi, offset='o')
     fb.op('Mov', dst=tgt, src=b.call('logic.ai.AIOrder.getTarget', o))
     fb.op('JNull', reg=tgt, offset='o')
     s = b.as_a(tgt, 'ent.Structure', 'o')
+    fb.op('JEq', a=ph, b=b.const('i32', REGROUP), offset='ast_rg')
+    b.call('haxe.ds.ObjectMap.remove', mrg, fb.dyn(o))
+    b.call('haxe.ds.ObjectMap.remove', mrd, fb.dyn(o))
     sg = b.field(s, 'siege')
     fb.op('JNull', reg=sg, offset='o')
     fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='clr')  # the capture runs: paid, never stalled
     fb.op('Mov', dst=owner, src=b.call('ent.Entity.get_owner', s))
-    cost = _annex_cost(fb, b, cx, s, fac)  # f64 register: the Annex price for us now
+    fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, s, fac))  # f64 register: the Annex price for us now
     fb.op('Call2', dst=au, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac,
           arg1=b.const('i32', RES_AUTHORITY))
     fb.op('Mov', dst=why, src=fb.string('price'))
@@ -86,9 +106,12 @@ def build_astall(cx, helpers):
     fb.label('ast_st')
     _age(fb, b, cx, m0, o, t, 'ast_new', dst=age)
     fb.op('JSLt', a=age, b=b.const('f64', ASTALL_T), offset='o')
+    fb.label('ast_do')
     _log_ev(fb, b, cx, helpers, 'astall', [('f', fb.get(fac, 'kind')), ('oid', fb.get(o, '__uid')), ('tgt', tgt),
                                            ('why', why), ('au', au), ('cost', cost), ('age', age)])
     b.call('haxe.ds.ObjectMap.remove', m0, fb.dyn(o))
+    b.call('haxe.ds.ObjectMap.remove', mrg, fb.dyn(o))
+    b.call('haxe.ds.ObjectMap.remove', mrd, fb.dyn(o))
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
@@ -99,6 +122,52 @@ def build_astall(cx, helpers):
     fb.op('JAlways', offset='o')
     fb.label('clr')
     b.call('haxe.ds.ObjectMap.remove', m0, fb.dyn(o))
+    fb.op('JAlways', offset='o')
+    fb.label('ast_rg')
+    units = b.field(o, 'units')
+    fb.op('JNull', reg=units, offset='o')
+    ulen = b.field(units, 'length')
+    fb.op('JSLte', a=ulen, b=zi, offset='o')
+    fb.op('Mov', dst=ucnt, src=zi)
+    fb.op('Mov', dst=maxd, src=zero)
+    fb.op('Mov', dst=ui, src=zi)
+    b.loop_head('rg_u')
+    fb.op('JSGte', a=ui, b=ulen, offset='rg_ud')
+    ud = b.call('hl.types.ArrayObj.getDyn', units, ui)
+    fb.op('Incr', dst=ui)
+    fb.op('JNull', reg=ud, offset='rg_u')
+    ua = b.as_a(ud, 'ent.Army', 'rg_u')
+    fb.op('JTrue', cond=b.field(ua, 'isMilitia'), offset='rg_u')
+    fb.op('Mov', dst=ae, src=ua)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ae), offset='rg_u')
+    fb.op('JTrue', cond=b.call('ent.Entity.isTransported', ae), offset='rg_act')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='rg_act')
+    fb.op('Incr', dst=ucnt)
+    fb.op('Mov', dst=curd, src=b.call('ent.Entity.getDistTo', ae, tgt))
+    fb.op('JSLte', a=curd, b=maxd, offset='rg_u')
+    fb.op('Mov', dst=maxd, src=curd)
+    fb.op('JAlways', offset='rg_u')
+    fb.label('rg_act')
+    b.call('haxe.ds.ObjectMap.remove', mrd, fb.dyn(o))
+    b.call('haxe.ds.ObjectMap.set', mrg, fb.dyn(o), fb.dyn(t))
+    fb.op('JAlways', offset='o')
+    fb.label('rg_ud')
+    fb.op('JSLte', a=ucnt, b=zi, offset='o')
+    dv = b.call('haxe.ds.ObjectMap.get', mrd, fb.dyn(o))
+    fb.op('JNull', reg=dv, offset='rg_rst')
+    fb.op('SafeCast', dst=prevd, src=dv)
+    fb.op('Sub', dst=curd, a=prevd, b=b.const('f64', ASTALL_REGROUP_PROG))
+    fb.op('JSLte', a=maxd, b=curd, offset='rg_rst')
+    _age(fb, b, cx, mrg, o, t, 'rg_rst', dst=age)
+    fb.op('JSLt', a=age, b=b.const('f64', ASTALL_REGROUP_T), offset='o')
+    fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, s, fac))
+    fb.op('Call2', dst=au, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac,
+          arg1=b.const('i32', RES_AUTHORITY))
+    fb.op('Mov', dst=why, src=fb.string('regroup'))
+    fb.op('JAlways', offset='ast_do')
+    fb.label('rg_rst')
+    b.call('haxe.ds.ObjectMap.set', mrd, fb.dyn(o), fb.dyn(maxd))
+    b.call('haxe.ds.ObjectMap.set', mrg, fb.dyn(o), fb.dyn(t))
     fb.op('JAlways', offset='o')
     fb.label('end')
     fb.end_try(guard)

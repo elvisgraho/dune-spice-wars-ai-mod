@@ -161,13 +161,8 @@ def _wave_near(fb, b, cx, wx, wy, wave, dist):
 
 
 def _wave_hold(fb, b, cx, helpers, bal, zforce):
-    """Wave hold, after the balance is final (terrain, supply, bkbal, bkdr): a fight with a wave army of
-    the current go within BC_DR_AT of B (`_wave_near`), while our direct raze runs (RAZE_ACT within BK_DR_LIVE s), whose
-    balance is at or under RETREAT is held: balance RETREAT + 0.01, so neither vanilla nor our latch retreats it. While
-    the go runs the campaign owns the wave: it ends on the trade (`kitend`, phase.py) or its time caps, one army leaves
-    on its life bar (rotate.py), a starving or dying one goes through the Resupply rules; the balance is no judge of
-    the go (the M / D keep bar was deleted for the same reason). Not over a deliberate 0 (`zforce`). Logs `stay`
-    (f, why wraze, adj%, dB) once per warzone per 5 s."""
+    """Wave hold after final balance: hold a fight with a current-go wave army within BC_DR_AT of B while RAZE_ACT is
+    live (balance RETREAT + 0.01), unless `zforce` is set. Logs `stay` (why wraze) once per warzone per 5 s."""
     g = fb.try_()
     end = _uid('whe')
     fb.op('JTrue', cond=zforce, offset=end)
@@ -192,13 +187,9 @@ def _wave_hold(fb, b, cx, helpers, bal, zforce):
 
 
 def build_mission(cx):
-    """aimod_mission(fac, a) -> a is a unit of one of fac's Military orders (siege, hunt, raid: AIOrderType Military only, a Defense is no
-    mission here), or an army
-    the base-kill campaign owns (armyclaims._campaign_owned, CLAIM_TTL: marching to the strike point has no
-    order; the low-supply recall pulled such armies home, `recall` x 11 next to Arrakeen) while its supply share is
-    at least DR_HOLD_SUP (the short loop's floor): a starving owned army is judged by its orders like any other, so it no longer
-    blocks the "all short and none on a mission" recall. Army.aiOrder is unreliable
-    (null on many AI besiegers and on our hunts), so the order list is scanned."""
+    """aimod_mission(fac, a) -> True when `a` is on a Military order, campaign-owned with supply >= DR_HOLD_SUP (or active
+    Supply Drop), actively occupying a structure for `fac`, holding a `CAPTURE_TARGET` besieged/occupied by `fac`, or inside
+    a zone whose village is besieged/occupied by `fac` (while life >= LIFE_CRIT)."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army')], cx.t('bool'))
     b = B(fb)
     res = fb.reg(cx.t('bool'))
@@ -226,6 +217,25 @@ def build_mission(cx):
     fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, 1), offset='noocc')
     fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', 1), b=_ratio(fb, b, LIFE_CRIT), offset='bcyes')
     fb.label('noocc')
+    # Live CAPTURE_TARGET or current-zone village besieged/occupied by `fac`: on-mission even if CLAIMED transiently lapsed.
+    ctv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(1))
+    fb.op('JNull', reg=ctv, offset='noct')
+    csg = b.field(b.as_a(ctv, 'ent.Structure', 'noct'), 'siege')
+    fb.op('JNull', reg=csg, offset='noct')
+    fb.op('JEq', a=b.field(csg, 'besiegingFaction'), b=0, offset='ms_hp')
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', csg), b=0, offset='ms_hp')
+    fb.label('noct')
+    az = b.call('ent.Entity.get_zone', 1)
+    fb.op('JNull', reg=az, offset='nozv')
+    zv = b.call('ent.Zone.getVillage', az)
+    fb.op('JNull', reg=zv, offset='nozv')
+    zsg = b.field(zv, 'siege')
+    fb.op('JNull', reg=zsg, offset='nozv')
+    fb.op('JEq', a=b.field(zsg, 'besiegingFaction'), b=0, offset='ms_hp')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', zsg), b=0, offset='nozv')
+    fb.label('ms_hp')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', 1), b=_ratio(fb, b, LIFE_CRIT), offset='bcyes')
+    fb.label('nozv')
     ctrl = b.field(0, 'aiController')
     fb.op('JNull', reg=ctrl, offset='end')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
@@ -572,10 +582,7 @@ def _rt_pursuit(rc):
 def _rt_trivial(rc):
     """Judge: off our zone, the enemy worth < TRIVIAL of our power and none of ours on a mission: balance 0."""
     (fb, cx, en, zero, bal, r, t, b, q2, tot, dx, cxp, dy, cyp, r2, ok, mission,) = _take(rc, 'fb cx en zero bal r t b q2 tot dx cxp dy cyp r2 ok mission')
-    # trivial: off our zone, the enemy within CONTACT is worth < TRIVIAL of our power here and none of ours is on a
-    # mission: nothing to win, balance 0 (stranded included). Atreides' 8 stranded armies (296k) followed a dying
-    # F_Demo (en 2.6-4.5k: its power bounced, the pursuit clock kept resetting) into Fremen turret cover after the
-    # hunt ended and were wiped out in 60 s
+    # trivial: off our zone, enemy < TRIVIAL of our power and none on a mission -> balance 0 (prevents chasing stragglers)
     triv = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=triv, value=False)
     fb.op('JSLte', a=en, b=zero, offset='tdone')
@@ -599,12 +606,9 @@ def _rt_trivial(rc):
 
 def _rt_capside(rc):
     """Pick a refuge: a skirmish beside one of our captures is no retreat (balance RETREAT + 0.01)."""
-    (fb, cx, bal, r, b, cxp, cyp, zero, p, pw, tot, en, helpers, new_ids, ok, purs, zforce,) = _take(
-        rc, 'fb cx bal r b cxp cyp zero p pw tot en helpers new_ids ok purs zforce')
-    # capture side fight: a fight CAPS_MIN..LOCAL from the target of one of our Military orders in Action whose
-    # armies at the target (within CAPL_R) outweigh ours in this fight is a skirmish beside the capture: no retreat
-    # (vanilla's retreat cancels every related order: Fremen's 11-army Annex of Had-fir, winning 12:1, was cancelled
-    # by a 0.34 fight 134 out where its chasers had been, after the capture leash pulled them back in)
+    (fb, cx, bal, r, b, cxp, cyp, zero, p, pw, tot, en, helpers, new_ids, ok, zforce,) = _take(
+        rc, 'fb cx bal r b cxp cyp zero p pw tot en helpers new_ids ok zforce')
+    # capture side fight: CAPS_MIN..LOCAL from an active Military capture whose holders at target outweigh this skirmish.
     csd = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=csd, value=False)
     fb.op('JSGt', a=bal, b=r, offset='csdone')
@@ -649,13 +653,12 @@ def _rt_capside(rc):
     fb.op('Bool', dst=csd, value=True)
     fb.op('Add', dst=bal, a=r, b=_ratio(fb, b, 0.01))
     fb.label('csdone')
-    # Active village occupation (campaign footann or vanilla order) with healthy occupiers and friendly army support within LOCAL:
-    # don't let a small split warzone panic stamp Flee on capping units (Match #33 Har-Al'bu g=3669).
+    # Active village occupation with healthy occupiers and friendly support within LOCAL (including nearby pursuit warzones):
+    # don't let a split warzone panic stamp Flee on capping units (Match #33 Har-Al'bu / Match #45 Almon).
     if 'threat' in helpers:
         fb.op('JTrue', cond=csd, offset='cso_d')
         fb.op('JSGt', a=bal, b=r, offset='cso_d')
         fb.op('JTrue', cond=zforce, offset='cso_d')
-        fb.op('JTrue', cond=purs, offset='cso_d')
         oh_fn = helpers.get('_occ_hold')
         if oh_fn is None:
             oh_fn = _build_occ_hold(cx, helpers, pw)

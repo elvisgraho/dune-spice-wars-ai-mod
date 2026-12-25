@@ -40,7 +40,7 @@ def _build_vsup_1hop(cx, land):
     that global map `vsq[army]` holds the fresh priced supply cost for this `(fac, army, tgt)` pair (read by Path 1).
     Fallback when `vsupd` rejects `army` -> `tgt`, always requiring healthy supply (`sup >= 0.70 * ms`):
     1. Opening expansion (`structures.length <= 2`) or neutral village 1-hop from an own zone: pass if `vsq[army] <= 0.85 * sup`.
-    2. 1-hop non-deep-desert village march (`!Zone.isDeepDesert(tz)`, `tgt.isVillage()`, and either neutral bordering an
+    2. 1-hop non-deep-desert village / renegade-base march (`!Zone.isDeepDesert(tz)`, `tgt.isVillage() || tgt.isRenegadeBase()`, and either neutral bordering an
        own zone OR 1-hop Main Base ring `hp == 1` via `getDistanceToPlayerBase` + `_emit_mb_adj_hops` for Base #1 & #2):
        when `army` stands inside `tz`, OR in OWN territory directly bordering `tz`, OR in an owned <=1-hop village on the
        same Main Base ring (`az.owner == fac`, `hp == 1`, `0 <= ahp <= 1`, sharing an active MB neighbor when multi-base),
@@ -83,6 +83,8 @@ def _build_vsup_1hop(cx, land):
     fb.label('not_neut')
     tst = b.as_a(2, 'ent.Structure', 'not_vil')
     fb.op('Mov', dst=is_vil, src=b.call('ent.Structure.isVillage', tst))
+    fb.op('JTrue', cond=is_vil, offset='not_vil')
+    fb.op('Mov', dst=is_vil, src=b.call('ent.Structure.isRenegadeBase', tst))
     fb.label('not_vil')
     ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae, src=1)

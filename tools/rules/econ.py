@@ -15,7 +15,7 @@ from rules.build import _nan_f, _write_names, redirect_all
 from rules.authbuild import auth_kinds
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
-from rules.quirks import (clamp_res_need, emit_fcf_bonus, emit_full_village_skip, emit_mp_emerg,
+from rules.quirks import (WATER_EMERG_HI, clamp_res_need, emit_fcf_bonus, emit_full_village_skip, emit_mp_emerg,
                           emit_pc_early_ramp, emit_pc_excess_pen, emit_quirk_building_bonus, emit_rdem_protect,
                           emit_village_quirk_flags, emit_water_emerg, get_mb_adj_hops)
 from rules.solcarry import emit_upkeep_pick
@@ -542,16 +542,22 @@ def build_econ_score(cx, helpers, new_ids, inner):
             fb.label(u + 'nz')
             best, nmb = _wcache(fb, b, cx, 1, t, ks, wn, mb_adj_fn)
             wmb, wopen = _wvillage(fb, b, cx, 1, s, wz, ks, nmb, mb_adj_fn)
+            min_w = 2 if bid == 'WindTrap' else 3
             if sol > 0:
-                # Weak water: output/Solari < WATER_EFF above soft floor -> dropped (kept on WaterTraders or near main base while < WATER_NEED).
+                # Weak water: output/Solari < WATER_EFF -> dropped unless WaterTraders, crisis (< WATER_EMERG_HI),
+                # near main base (< WATER_NEED), or decent wind (wfr >= 3; WindTrap >= 2) below soft floor (18).
                 ww = fb.reg(cx.t('f64'))
                 fb.op('JTrue', cond=qf['has_wtrad'], offset=u + 'ok')
-                fb.op('JSLt', a=wn, b=b.const('f64', RES_SOFT['Water'][0]), offset=u + 'ok')
                 fb.op('Mul', dst=ww, a=wfr, b=b.const('f64', int(wa)) if wa == int(wa) else _ratio(fb, b, wa))
                 fb.op('Mul', dst=ww, a=ww, b=fct)
                 fb.op('JSGte', a=ww, b=_ratio(fb, b, WATER_EFF * sol), offset=u + 'ok')
-                fb.op('JFalse', cond=wmb, offset=u + 'weak')
+                fb.op('JSLt', a=wn, b=b.const('f64', WATER_EMERG_HI), offset=u + 'ok')
+                fb.op('JFalse', cond=wmb, offset=u + 'wfar')
                 fb.op('JSLt', a=wn, b=b.const('f64', WATER_NEED), offset=u + 'ok')
+                fb.op('JAlways', offset=u + 'weak')
+                fb.label(u + 'wfar')
+                fb.op('JSLt', a=wfr, b=b.const('f64', min_w), offset=u + 'weak')
+                fb.op('JSLt', a=wn, b=b.const('f64', RES_SOFT['Water'][0]), offset=u + 'ok')
                 fb.label(u + 'weak')
                 fb.op('Mov', dst=why, src=fb.string('weakwater'))
                 fb.op('JAlways', offset='nan')
@@ -568,13 +574,17 @@ def build_econ_score(cx, helpers, new_ids, inner):
             fb.op('Mov', dst=q, src=b.const('f64', 1))
             fb.label(u + 'q1')
             fb.op('JSLt', a=wfr, b=best, offset=u + 'mb')
+            fb.op('JTrue', cond=wmb, offset=u + 'wf')
+            fb.op('JSLt', a=wn, b=b.const('f64', WATER_EMERG_HI), offset=u + 'wf')
+            fb.op('JSLt', a=wfr, b=b.const('f64', min_w), offset=u + 'rd')
+            fb.label(u + 'wf')
             fb.op('Mul', dst=wb, a=q, b=b.const('f64', WFIRST_W))
             fb.op('JAlways', offset=u + 'rd')
             fb.label(u + 'mb')
             fb.op('JFalse', cond=wmb, offset=u + 'rd')
             fb.op('Mul', dst=wb, a=q, b=b.const('f64', WMB_W))
             fb.label(u + 'rd')
-            emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb)
+            emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb, min_alt1=min_w)
         fb.op('Mul', dst=acc, a=acc, b=_ratio(fb, b, ECON_K))
         fb.op('Add', dst=res, a=res, b=acc)
         if bid == 'WaterExtractor':  # user: always, after the turret / airfield

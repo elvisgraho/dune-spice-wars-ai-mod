@@ -16,6 +16,7 @@ for hunts, raids and sieges; once home the army is off hostile land, so it is ne
 Logs `strand` (a army, s target, d distance). Fails safe: in a trap, nothing issued on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _campaign_owned, _pick_filter
+from rules.bkcamp.vleg import P0_STAGE_MAP, P0_STAGE_TTL
 from rules.vgate import gate_site
 from rules.commands import _move_to
 
@@ -276,6 +277,38 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='end')
     fb.label('pg_some')
+    # Phase-0 forward-staged armies (bkcamp/vleg.py `p0stg`, P0_STAGE_TTL): exclude from vanilla checkPatrols so
+    # forward-staged armies stay parked at Base #2 / forward hub instead of being shuttled back East to Base #1
+    # (bkcamp, hunt, Defense, Annex, Resupply are unaffected because no P_RALLY claim is held)
+    p0gw = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=p0gw, **{'global': cx.global_of('$Game')})
+    fb.op('JNull', reg=p0gw, offset='p0s_d')
+    p0gi = b.field(p0gw, 'inst')
+    fb.op('JNull', reg=p0gi, offset='p0s_d')
+    p0gs = b.field(p0gi, 'state')
+    fb.op('JNull', reg=p0gs, offset='p0s_d')
+    p0t = b.field(p0gs, 'time')
+    p0m = _global_map(fb, b, cx, P0_STAGE_MAP)
+    p0k = fb.reg(cx.t('i32'))
+    p0q = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=p0k, src=b.field(3, 'length'))
+    b.loop_head('p0s')
+    fb.op('JSLte', a=p0k, b=b.const('i32', 0), offset='p0s_d')
+    fb.op('Sub', dst=p0k, a=p0k, b=b.const('i32', 1))
+    p0a = b.as_a(b.call('hl.types.ArrayObj.getDyn', 3, p0k), 'ent.Army', 'p0s')
+    p0v = b.call('haxe.ds.ObjectMap.get', p0m, fb.dyn(p0a))
+    fb.op('JNull', reg=p0v, offset='p0s')
+    fb.op('SafeCast', dst=p0q, src=p0v)
+    fb.op('Sub', dst=p0q, a=p0t, b=p0q)
+    fb.op('JSLt', a=p0q, b=b.const('f64', 0), offset='p0s')
+    fb.op('JSGt', a=p0q, b=b.const('f64', P0_STAGE_TTL), offset='p0s')
+    b.call('hl.types.ArrayObj.splice', 3, p0k, b.const('i32', 1))
+    fb.op('JAlways', offset='p0s')
+    fb.label('p0s_d')
+    fb.op('JSGt', a=b.field(3, 'length'), b=b.const('i32', 0), offset='p0s_go')
+    fb.op('Bool', dst=skip, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('p0s_go')
     # already there: an army within PATROL_AT of the village is patrolling it; it leaves the group (user: Aeg-Al'nin
     # sits in a crater, its centre unreachable; one Atreides army on the rim 56 away got a Patrol there every 8-10 s
     # all match, each a fresh move into the crater). A group left empty isn't sent (log `patrol` why there)

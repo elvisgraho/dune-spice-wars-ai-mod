@@ -666,6 +666,16 @@
       "expected": 4,
       "value": 2,
       "why": "Medium parity with Insane (2 instead of 4) so the human-slot AI picks from the top 2 world events like Insane rivals."
+    },
+    {
+      "sheet": "constant",
+      "id": "AI_ArmyPathSteps_Shuttle_DistanceTolerance",
+      "path": [
+        "value"
+      ],
+      "expected": 4,
+      "value": 22,
+      "why": "Vanilla AIOrders.checkRegroupOrder requires dist <= AI_ArmyPathSteps_Shuttle_DistanceTolerance (4) to board a Shuttle while its 5 s stuck-cancel only fires when remaining distance > AI_Army_StuckCancelDistance (20), creating a 4 < dist <= 20 deadlock zone when 2+ armies crowd one pickup point (Match #45 Dal-wahad 478.5 s Regroup deadlock with an army stuck 5.10 u away). Raising tolerance to 22 (>= 20, still well inside the 80-92 u airfield ring) eliminates the deadlock gap."
     }
   ]
 }

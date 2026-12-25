@@ -57,11 +57,11 @@ WATER_EMERG_HI = 10       # net Water/day below which DewCollector gets tier-1 e
 WATER_EMERG_LO = 6        # net Water/day below which DewCollector gets tier-2 critical boost (+70 best / +35 fallback)
 WATER_EMERG_BEST1 = 40    # added atop WFIRST_W (20) -> +60 on best open wind when 6 <= wat < 10
 WATER_EMERG_BEST2 = 70    # added atop WFIRST_W (20) -> +90 on best open wind when wat < 6 (still < first-Spice Refinery)
-WATER_EMERG_ALT1 = 20     # added atop WMB_W (10) -> +30 on 1-hop MB village when 6 <= wat < 10
+WATER_EMERG_ALT1 = 20     # added atop WMB_W (10) -> +30 on 1-hop MB (or +20 on wind >= 3 / WindTrap >= 2) when 6 <= wat < 10
 WATER_EMERG_ALT2 = 35     # added atop WMB_W (10) -> +45 on 1-hop MB (or +35 on any open wind >= 2) when wat < 6
 WAT_MARG_MIN_STRUCTS = 4  # min owned structures before proactive midgame Water-margin boost activates
-WAT_MARG_HI = 14          # net Water/day below which DewCollector/WindTrap on wind >= 3 gets +WAT_MARG_BONUS_LO (+30)
-WAT_MARG_MID = 12         # net Water/day below which DewCollector/WindTrap on wind >= 2 gets +WAT_MARG_BONUS_LO (+30)
+WAT_MARG_HI = 14          # net Water/day below which DewCollector (wind >= 3) / WindTrap (wind >= 2) gets +WAT_MARG_BONUS_LO (+30)
+WAT_MARG_MID = 12         # net Water/day below which 1-hop MB DewCollector on wind >= 2 gets +WAT_MARG_BONUS_LO (+30)
 WAT_MARG_LO = 8           # net Water/day below which DewCollector/WindTrap gets +WAT_MARG_BONUS_HI (+55)
 WAT_MARG_BONUS_LO = 30    # proactive midgame Water-margin boost when 8 <= wat_net < 14 (keeps maxSupply >= 170-200)
 WAT_MARG_BONUS_HI = 55    # critical midgame Water-margin boost when wat_net < 8 (before < 5 crashes maxSupply to 70)
@@ -527,10 +527,11 @@ def clamp_res_need(fb, b, cx, need, bank):
     fb.label(u + 'ok')
 
 
-def emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb):
+def emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb, min_alt1=3):
     """Escalate per-wind Water (`DewCollector`) bonus `wb` when net Water/day < `WATER_EMERG_HI` (10), ramping harder
     below `WATER_EMERG_LO` (6) so Water outscores ResearchHub / SpiceSilos / InvestmentOffice / Marketplace before Water
-    ever drops to 0, while staying below first-Spice `Refinery` (`SPICE_FIRST_W` + Spice income)."""
+    ever drops to 0, while staying below first-Spice `Refinery` (`SPICE_FIRST_W` + Spice income). In tier-1
+    (`6 <= wn < 10`, `wfr < best`), non-MB villages require `wfr >= min_alt1` (3 for `DewCollector`, 2 for `WindTrap`)."""
     u = _uid('wem')
     done = u + 'd'
     fb.op('JFalse', cond=wopen, offset=done)
@@ -541,7 +542,7 @@ def emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb):
     fb.op('JAlways', offset=done)
     fb.label(u + 'm1')
     fb.op('JTrue', cond=wmb, offset=u + 'a1')
-    fb.op('JSLt', a=wfr, b=b.const('f64', 2), offset=done)
+    fb.op('JSLt', a=wfr, b=b.const('f64', min_alt1), offset=done)
     fb.label(u + 'a1')
     fb.op('Add', dst=wb, a=wb, b=b.const('f64', WATER_EMERG_ALT1))
     fb.op('JAlways', offset=done)
@@ -772,16 +773,19 @@ def _emit_cor_double_stack(fb, b, cx, fac, s, up, k, res, is_cor, hops, gkc, nre
     fb.label(done)
 
 
-def _emit_water_margin_boost(fb, b, cx, s, fac, k, z, res):
+def _emit_water_margin_boost(fb, b, cx, s, fac, k, z, res, hops):
     """Proactive midgame Water-margin boost for `DewCollector` / `WindTrap` once `structs >= WAT_MARG_MIN_STRUCTS` (4):
-    `+WAT_MARG_BONUS_HI` (+55) when net Water < `WAT_MARG_LO` (8, wind >= 1), `+WAT_MARG_BONUS_LO` (+30) when
-    `< WAT_MARG_MID` (12, wind >= 2) or `< WAT_MARG_HI` (14, wind >= 3), keeping Water >= 12-15."""
-    zi = b.const('i32', 0)
+    `+WAT_MARG_BONUS_HI` (+55) when net Water < `WAT_MARG_LO` (8, wind >= 2; or wind >= 1 when < `WATER_EMERG_LO` 6),
+    `+WAT_MARG_BONUS_LO` (+30) when `< WAT_MARG_HI` (14, wind >= 3 or `WindTrap` wind >= 2) or
+    `< WAT_MARG_MID` (12, 1-hop MB wind >= 2). Far non-MB 2-wind `DewCollector`s never get `+30` at wat >= 8."""
+    zi, i1 = b.const('i32', 0), b.const('i32', 1)
     u = _uid('qwm')
     hit, lo, hi, done = u + 'h', u + 'l', u + 'i', u + 'd'
-    for wk in ('DewCollector', 'WindTrap'):
-        fb.op('JEq', a=b.call('String.__compare', k, fb.dyn(fb.string(wk))), b=zi, offset=hit)
-    fb.op('JAlways', offset=done)
+    is_wt = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=is_wt, value=False)
+    fb.op('JEq', a=b.call('String.__compare', k, fb.dyn(fb.string('DewCollector'))), b=zi, offset=hit)
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('WindTrap'))), b=zi, offset=done)
+    fb.op('Bool', dst=is_wt, value=True)
     fb.label(hit)
     sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset=done)
@@ -796,12 +800,18 @@ def _emit_water_margin_boost(fb, b, cx, s, fac, k, z, res):
     fb.op('JSGte', a=wat, b=b.const('f64', WAT_MARG_HI), offset=done)
     fb.op('JSLt', a=wat, b=b.const('f64', WAT_MARG_LO), offset=hi)
     fb.op('JSLt', a=wff, b=b.const('f64', 2), offset=done)
+    fb.op('JSGte', a=wff, b=b.const('f64', 3), offset=lo)
+    fb.op('JTrue', cond=is_wt, offset=lo)
+    fb.op('JNotEq', a=hops, b=i1, offset=done)
     fb.op('JSLt', a=wat, b=b.const('f64', WAT_MARG_MID), offset=lo)
-    fb.op('JSLt', a=wff, b=b.const('f64', 3), offset=done)
+    fb.op('JAlways', offset=done)
     fb.label(lo)
     fb.op('Add', dst=res, a=res, b=b.const('f64', WAT_MARG_BONUS_LO))
     fb.op('JAlways', offset=done)
     fb.label(hi)
+    fb.op('JSGte', a=wff, b=b.const('f64', 2), offset=u + 'hb')
+    fb.op('JSGte', a=wat, b=b.const('f64', WATER_EMERG_LO), offset=done)
+    fb.label(u + 'hb')
     fb.op('Add', dst=res, a=res, b=b.const('f64', WAT_MARG_BONUS_HI))
     fb.label(done)
 
@@ -912,7 +922,7 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
     _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, gkc, nref, done, dom_chk, nan_lbl=nan_lbl)
 
     # Proactive midgame Water-margin boost on DewCollector / WindTrap (structs >= 4, wat_net < 14)
-    _emit_water_margin_boost(fb, b, cx, s, fac, k, z, res)
+    _emit_water_margin_boost(fb, b, cx, s, fac, k, z, res, hops)
 
     # WaterTraders -> +1.0 * stacks * wind * rv_sol on DewCollector
     fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('DewCollector'))), b=zi, offset=u + 'ng')
