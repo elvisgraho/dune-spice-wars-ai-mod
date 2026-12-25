@@ -5,7 +5,7 @@ Runs 100% of offline checks and unit tests in two stages:
   Stage 2 (parallel subprocesses):
     - 4 mutually exclusive, exhaustive unittest buckets (at most 1 boot parse/build each):
         tests-shared   : Probe.shared() tests (including test_bcheck.py on default/hlboot.dat)
-        tests-worm     : Probe.worm() tests (track_src=False)
+        tests-worm     : Probe.worm() tests (skipped when empty)
         tests-pristine : boot.pristine() / pristine() tests + fast pure-Python tests
         tests-subproc  : subprocess-heavy pure-Python tests
     - Parallel bcheck.py workers for every (scenario, boot) not already linted by test_bcheck.py.
@@ -137,10 +137,10 @@ def _bucket_for_modes(modes, uses_subproc):
 def classify_tests(tools_dir=TOOLS):
     """Dynamically classify every `tools/test_*.py` into mutually exclusive, exhaustive buckets.
 
-    Files whose TestCase classes mix two distinct boot modes (e.g. `test_emitted_sections_run.py`
-    mixing Probe.worm() and Probe.shared(), or `test_order_trace.py` mixing pristine() and
-    Probe.shared()) are split by TestCase class so each bucket builds/parses at most one boot.
-    Raises RuntimeError if union != discovered or any target/file is duplicated.
+    Files whose TestCase classes mix two distinct boot modes (e.g. `test_order_trace.py` mixing
+    pristine() and Probe.shared()) are split by TestCase class so each bucket builds/parses at
+    most one boot. Empty buckets (such as `tests-worm` when no Probe.worm() tests exist) are
+    skipped cleanly. Raises RuntimeError if union != discovered or any target/file is duplicated.
     """
     discovered = sorted(Path(tools_dir).glob('test_*.py'))
     buckets = {name: [] for name in BUCKET_ORDER}

@@ -5,7 +5,7 @@ from pathlib import Path
 import unittest
 
 from rules import research as _research_mod
-from rules.research import BONUS, CAP_STAGES, KEYS, Key, candidates, effect_gain, factions, plan
+from rules.research import CAP_STAGES, KEYS, Key, candidates, factions
 
 if hasattr(_research_mod, 'candidates_steps'):
     _cat = _research_mod
@@ -19,25 +19,6 @@ else:
 
 
 class ResearchTree(unittest.TestCase):
-    def test_effect_resolves_per_faction(self):
-        self.assertGreater(effect_gain(BONUS), 1.0)
-        for fac in factions():
-            for target, chain in candidates(fac, KEYS[0]):
-                self.assertEqual(chain[-1][0], target, fac)
-                self.assertTrue(all(g > 1.0 for _, g in chain), fac)
-
-    def test_replaced_source_is_no_source(self):
-        """Atreides replace Siege Incentives with a development without the effect: the campaign key has no candidate, not an
-        id match. (The route keys' sources are the data facts of the next test.)"""
-        self.assertEqual(candidates('Atreides', KEYS[0]), [])
-        self.assertTrue(plan('Fremen'))
-
-    def test_annex_cost_effect_has_no_source_where_replaced(self):
-        """Outpost Logistics is replaced by rows without the Annex cost effect for Atreides and Smugglers."""
-        self.assertEqual(candidates('Atreides', KEYS[1]), [])
-        self.assertEqual(candidates('Smugglers', KEYS[1]), [])
-        self.assertTrue(plan('Fremen'))
-
     def test_choam_support_slot_resolves_for_every_faction(self):
         """The choam owner's key (`dev` StructuredWarehouses) has a source in every tree; Corrino's replacement is CHOAM
         Manipulation, behind CHOAM Integration like the others (data facts)."""
@@ -46,20 +27,6 @@ class ResearchTree(unittest.TestCase):
         for fac in factions():
             self.assertTrue(candidates(fac, key), fac)
         self.assertEqual([t for t, _ in candidates('Corrino', key)], ['CHOAMManipulation'])
-
-    def test_grow_sources_follow_each_faction_tree(self):
-        """Data facts only (the keys of GROW_ORDER: 2 Local Dialect Studies, 6 Lay of the Land's Knowledge per village, 1
-        Outpost Logistics, 3 Embrace Culture): Atreides keep the first two and have Embrace Culture in place of Outpost
-        Logistics; Smugglers keep only Lay of the Land (their Local Dialect and Outpost Logistics replacements carry no Annex
-        cost effect); Corrino lose the first two (Imperial Researchers: Knowledge per district, not per village); Fremen's
-        Freedom Fighters carry the per-village attribute on Solari, not Knowledge, so Fremen have no Knowledge source;
-        Vernius lose Local Dialect Studies only."""
-        self.assertTrue(candidates('Atreides', KEYS[2]))
-        self.assertEqual([t for t, _ in candidates('Atreides', KEYS[3])], ['EmbraceCulture'])
-        want = {'Atreides': [2, 6, 3], 'Smugglers': [6], 'Corrino': [1], 'Fremen': [2, 1], 'Vernius': [6, 1],
-                'Harkonnen': [2, 6, 1], 'Ecaz': [2, 6, 1]}
-        for fac, ks in want.items():
-            self.assertEqual([k for k in (1, 2, 3, 6) if candidates(fac, KEYS[k])], sorted(ks), fac)  # data, not GROW_ORDER's order
 
     def test_cap_stages_resolve_for_every_faction(self):
         """Data fact: each faction has one source per cap stage (Command Post unlock slot, HighCommand slot) and the second

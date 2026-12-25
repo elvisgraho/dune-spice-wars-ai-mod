@@ -21,56 +21,29 @@ TOOLS = Path(__file__).resolve().parent
 # Do NOT add new files here; remove entries when legacy tests are retired.
 ALLOWED_PROBE_TESTS = frozenset({
     'test_bcheck.py',
-    'test_combatobs.py',
-    'test_cost.py',
     'test_downcast.py',
-    'test_early_pressure.py',
     'test_emitted_sections_run.py',
-    'test_forecast_link.py',
     'test_goals.py',
-    'test_llm_p2_voting.py',
-    'test_llm_p3_trade.py',
-    'test_llm_p4_peace.py',
     'test_log_schema.py',
     'test_microtrace.py',
     'test_offer_cap.py',
-    'test_openobs.py',
-    'test_optest.py',
     'test_order_trace.py',
-    'test_scenario_config.py',
-    'test_scope_diagnostics.py',
-    'test_steer.py',
-    'test_trade.py',
-    'test_visibility_separation.py',
-    'test_wormtest.py',
 })
 
 # Frozen allowlist of existing kept contract tests that import from `rules` / `tools.rules`.
 # Do NOT add new files here; `bcheck.py` + `namecheck.py` + live matches verify rules.
 ALLOWED_RULE_CONTRACT_TESTS = frozenset({
     'test_capture_eligibility.py',
-    'test_combatobs.py',
-    'test_early_pressure.py',
-    'test_forecast_link.py',
     'test_goals.py',
-    'test_llm_p2_voting.py',
-    'test_llm_p3_trade.py',
-    'test_llm_p4_peace.py',
     'test_offer_cap.py',
-    'test_openobs.py',
-    'test_optest.py',
     'test_research_steer.py',
     'test_scenario_config.py',
     'test_scope_diagnostics.py',
-    'test_visibility_separation.py',
-    'test_wormtest.py',
 })
 
 # Frozen allowlist of existing files that legitimately scan or read `tools/rules/*.py` source text.
 # Do NOT add new files here; never regex/substring-assert rule source or tuning constants in tests.
 ALLOWED_RULE_SOURCE_READERS = frozenset({
-    'test_early_pressure.py',
-    'test_forecast_link.py',
     'test_names.py',
     'test_scope_diagnostics.py',
 })

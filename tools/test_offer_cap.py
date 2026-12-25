@@ -2,9 +2,11 @@
 (a pure one-register op rewrite, no new section) plus the site finder on small fake functions."""
 import types
 import unittest
+from unittest import mock
 
 import boot
 from campaign_probe import Probe
+from rules import offercap
 from rules.offercap import cap_site, DO_TRADE, ADD, GET
 
 I32, F64, ADDF, GETF = 3, 6, 2453, 3375
@@ -68,6 +70,14 @@ class OfferCapTests(unittest.TestCase):
         self.assertEqual(f.ops[j + 1].df['b'].value, offered)
         self.assertNotIn(get, [o.df['fun'].value for o in f.ops[j:sites[1]] if o.op == 'Call2'])
         self.assertNotEqual(ask.df['arg2'].value, offered)
+
+    def test_offercap_returns_zero_when_vanilla_factions_non_empty(self):
+        def _forbid(*_a, **_kw):
+            raise AssertionError('build_offer_cap must not inspect or mutate doTrade when VANILLA_FACTIONS is set')
+
+        cx = types.SimpleNamespace(fn=_forbid)
+        with mock.patch.object(offercap, 'VANILLA_FACTIONS', ('Atreides',)):
+            self.assertEqual(offercap.build_offer_cap(cx), {'offer-cap': 0})
 
 
 if __name__ == '__main__':

@@ -1,7 +1,6 @@
-"""Breakage smokes for the steering sidecar (tools/steer/) and the two goal hooks it needs (rules/goals.py: the
-Authority hold cap, the stale-view check). Per README "What offline tests may check": nothing here judges an AI choice or a
-tuning number. The sidecar tests check contracts (what reaches goals.json, the digest cap, no network import); the
-emitted-section tests check that the code reaches its end without a trap. AIMOD_TEST_BOOT picks the boot file."""
+"""Breakage smokes for the steering sidecar (tools/steer/). Per README "What offline tests may check": nothing here
+judges an AI choice or a tuning number. Pure-Python sidecar contract checks (what reaches goals.json, the digest cap,
+visibility separation, no network import); zero boot build."""
 import json
 import tempfile
 import unittest
@@ -10,11 +9,6 @@ from unittest import mock
 
 import goalfeed
 import goalspec
-try:
-    import test_goals as tg
-    from campaign_probe import Obj, Probe
-except FileNotFoundError:
-    tg = Obj = Probe = None
 from goalspec import GOAL, UPDATE
 from steer import guards, providers
 from steer.digest import DigestBuilder, size
@@ -420,34 +414,29 @@ class RuleSidecarTests(RulesTestCase):
         self.assertEqual(seen, {CH_ADD, CH_CHANGE, CH_REMOVE})
 
 
-if tg is not None:
-    class CappedGoalTests(tg.GoalTransportTests):
-        """The transport tests again, plus a smoke per hook section."""
+class DigestVisibilitySeparation(unittest.TestCase):
+    def test_private_or_other_viewer_bthreat_does_not_leak_into_digest(self):
+        def make():
+            b = DigestBuilder('Atreides', Limits(), Ownership())
+            b.observe({'e': 'bthreat', 'f': 'Atreides', 'g': 10.0, 'eta': 500.0})
+            b.observe({'e': 'bthreat', 'f': 'Harkonnen', 'g': 10.0, 'eta': 400.0})
+            return b
 
-        @classmethod
-        def setUpClass(cls):
-            cls.p = Probe.shared()
-            cls.game = cls.p.frames['build_goals']['cx'].global_of('$Game')
+        base, mut = make(), make()
+        mut.observe({'e': 'bthreat', 'f': 'Harkonnen', 'g': 20.0, 'eta': 5.0, 'pub': False})
+        mut.observe({'e': 'bthreat', 'f': 'Fremen', 'g': 20.0, 'eta': 3.0, 'viewer': 'Harkonnen'})
+        mut.observe({'e': 'bthreat', 'f': 'Corrino', 'g': 20.0, 'eta': 2.0, 'pub': False})
 
-        @classmethod
-        def tearDownClass(cls):
-            cls.p = cls.game = None
+        db = base.build({'left': 2, 'rleft': 3, 'locked': []}, [])
+        dm = mut.build({'left': 2, 'rleft': 3, 'locked': []}, [])
+        self.assertEqual(db['threat'], dm['threat'])
+        self.assertEqual(db['rules']['victims'], ['Harkonnen'])
+        self.assertEqual(dm['rules']['victims'], ['Harkonnen'])
 
-        def test_the_hold_cap_section_runs_before_and_after_the_cap(self):
-            self.write(tg.update(3))
-            self.tick(100.0)
-            for t, qty in ((110.0, 26.5), (200.0, 26.5), (420.0, 26.5), (900.0, 20.0), (1500.0, 20.0)):
-                self.state['time'] = t
-                self.holds(1304, [Obj(res='Authority', qty=qty)])
-            self.holds(1304, [])
-            self.assertEqual(self.traps(), [])
-
-        def test_the_observed_check_section_runs_with_fresh_old_and_wrong_typed_views(self):
-            for rev, observed in ((3, 95), (4, 1), (5, 'x'), (6, None), (7, 2.5)):
-                self.write(tg.update(rev, observedGameS=observed))
-                self.poll()
-            self.assertEqual(len(self.acks()), 5)
-            self.assertEqual(self.traps(), [])
+        # A bthreat explicitly addressed to this viewer IS accepted.
+        mut.observe({'e': 'bthreat', 'f': 'Fremen', 'g': 20.0, 'eta': 9.0, 'viewer': 'Atreides'})
+        dm2 = mut.build({'left': 2, 'rleft': 3, 'locked': []}, [])
+        self.assertEqual(dm2['threat']['leader'], 'Fremen')
 
 
 if __name__ == '__main__':

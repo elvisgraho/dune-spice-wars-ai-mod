@@ -76,7 +76,7 @@ def _capture(wanted, frames):
         mon.free_tool_id(tool)
 
 
-_SHARED = {}  # (AIMOD_TEST_BOOT, 'default' | 'worm') -> the build (or the exception it failed with)
+_SHARED = {}  # (AIMOD_TEST_BOOT, 'default') -> the build (or the exception it failed with)
 
 
 def _boot_path():
@@ -88,13 +88,6 @@ def pristine():
     order_trace, mod_callers): a parse is ~10 s and ~1.1 GB, and these only read or add isolated functions to it.
     The Probe builds never use it (inject.apply edits a parse in place)."""
     return boot.pristine(_boot_path())
-
-WORMTEST_CONFIG = {'every': 40, 'max': 3, 'orders': ['Regroup', 'Engage', 'Resupply']}
-OPTEST_CONFIG = {'every': 30, 'max': 2, 'op': 'TToxicVapors'}  # the worm build also emits rules/optest.py
-
-
-ROLEPLAY_CONFIG = {'Ecaz': [{'kind': 'forbidDeclaration', 'faction': 'Vernius', 'untilGameS': 2400},
-                            {'kind': 'forbidDeclaration', 'faction': 'Corrino'}]}  # the worm build also emits rules/roleplay.py
 
 
 class Probe:
@@ -166,13 +159,6 @@ class Probe:
         """The one default build (no wormtest), made once per process and boot file: a build is ~25 s
         and ~1.1 GB, and most test modules run on this same one. Each caller gets its own fixture state."""
         return cls._cached('default')
-
-    @classmethod
-    def worm(cls):
-        """The default build with the worm test lever (a scenario `wormTest` config, rules/wormtest.py) configured: the
-        only other build. Once per process and boot file."""
-        return cls._cached('worm', wormtest=WORMTEST_CONFIG, optest=OPTEST_CONFIG, roleplay=ROLEPLAY_CONFIG,
-                           track_src=False)
 
     def setup(self, section, **values):
         self.frame = self.frames[section]

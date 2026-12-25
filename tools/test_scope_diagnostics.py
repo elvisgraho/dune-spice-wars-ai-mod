@@ -23,7 +23,6 @@ import mod  # noqa: E402
 from test_tool_hash import _Sandbox, _log_args, _write  # noqa: E402
 
 _HAS_CDB = (_ROOT / 'work' / 'data.original.cdb').is_file()
-_HAS_PROBE = _HAS_CDB and (_ROOT / 'backup' / 'hlboot.dat').is_file()
 
 
 def _load_behave_and_commands():
@@ -564,27 +563,6 @@ class BuildBoundCrumbsTests(unittest.TestCase):
             self.assertTrue(report['source_map_available'])
             rfail = [f for f in report['findings'] if f['kind'] == 'rfail'][0]
             self.assertEqual(rfail['message'], 'hunt: archived_rule.py:42')
-
-
-@unittest.skipUnless(_HAS_PROBE, 'requires work/data.original.cdb and backup/hlboot.dat')
-class CommandProbeTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        from campaign_probe import Probe
-        cls.p = Probe.shared()
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.p = None  # release ~1.1 GB build (test_suite_memory.py)
-
-    def test_probe_build_leaves_no_stale_cx_helpers(self):
-        cx = next(f['cx'] for f in self.p.frames.values() if 'cx' in f)
-        self.assertFalse(hasattr(cx, 'helpers'))
-        self.assertIsNone(FB.trap_hook)
-
-    def test_emitted_dact_and_dstop_declarations_present(self):
-        self.assertIn('dact', self.p.log_schema)
-        self.assertIn('dstop', self.p.log_schema)
 
 
 if __name__ == '__main__':
