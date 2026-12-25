@@ -7,7 +7,7 @@ from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
 from rules.bkcamp.capkeep import (_untarget_left, ff_gather_point, ff_militia_add, ff_send_cap, occ_uncontested_mine,
-                                    owned_member, siege_ours, skip_own_siege_order)
+                                    occhold_recenter, owned_member, siege_ours, skip_own_siege_order)
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.gohelper import emit_pri_foot_guard
@@ -34,7 +34,7 @@ BC_FF_MIL = 150000
 BC_PINX_T = 30       # the pinx row (why the pin lost) at most this often per faction
 BC_ANN_YIELD_S = 7   # Phase-0 idle muster yields P_RALLY claims when owned structures < this ...
 BC_ANN_YIELD_AU = 150  # ... and Authority >= this (vanilla Annex can grab armies to expand)
-BC_OCC_RING = 20     # occupation ring radius: recenter drifted `occhold` keeper on `ffv` via `ArmySiege` when > this
+BC_OCC_RING = 20     # occupation ring radius: recenter drifted `occhold` guard onto `occupiedStructure` via `ArmySiege` when > this
 
 
 def parse_campaign_target(raw):
@@ -1165,19 +1165,11 @@ def _emit_muster(c):
     fb.op('JTrue', cond=fighting, offset='mu')
     _skip_striking(fb, b, cx, helpers, x, 'mu')  # in an en-route strike (rules/strike.py) or waiting out a worm
     fb.op('JFalse', cond=ok, offset='mu_nok')
-    # active village occupation: stay put on another village, or on `ffv` inside `BC_OCC_RING`; recenter drifted keeper on `ffv`
-    fb.op('JNull', reg=ffv, offset='mu')
-    oc_s = b.field(x, 'occupiedStructure')
-    fb.op('JNull', reg=oc_s, offset='mu')
-    oc_e = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=oc_e, src=oc_s)
-    fb.op('JNotEq', a=oc_e, b=ffv, offset='mu')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_OCC_RING), offset='mu')
-    fb.op('JAlways', offset='mu_ocf')
+    # active village occupation: stay put inside `BC_OCC_RING`, else recenter drifted guard onto `occupiedStructure` (even if `ffv` moved on)
+    occhold_recenter(fb, cx, helpers, fac, x, n, BC_OCC_RING, 'mu', new_ids=c.new_ids, tmp=ok)
     fb.label('mu_nok')
     fb.op('JTrue', cond=cfm, offset='mu_st')  # cfhold pullback marcher returns to staging, never diverted to ffv/fsv
     fb.op('JNull', reg=ffv, offset='mu_nff')
-    fb.label('mu_ocf')
     ffxd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffxd, src=b.call('ent.Entity.getDistTo', x, ffv))
     # not launched yet (above): to the gathering point; there, or already at the village, it waits

@@ -47,12 +47,16 @@ from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.armyclaims import _campaign_owned
+from rules.defend import _core_stake
 from rules.vgate import gate_site
 
 INVESTIGATE_T = 7  # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
 
 RALLY_FC_T = RALLY_R // CONTEST_SPD  # s: the rally's pick, off and commit tests read the battle forecast at D over this window
 RP_FC_T = LOCAL // CONTEST_SPD  # s: the recruit point's forecast window (the fight there is now)
+RALLY_RACE_EARLY_REM = 60.0  # s: substantial occupation time left -> lower race concede bar to pause/reset capture on home terrain
+RALLY_RACE_EARLY_K = 0.78    # scale on hin while rrem > RALLY_RACE_EARLY_REM (1.0 -> 0.78 on plain villages)
+RALLY_RACE_FLOOR = 0.55      # hard concede floor for the early-race discount (keep hopeless concedes intact)
 
 
 def _own_mission(fb, b, cx, a, ok, tag):
@@ -345,7 +349,9 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Mov', dst=hin, src=_ratio(fb, b, DEF_HOPE_IN))
     hsk = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=hsk, src=b.const('f64', 1))
-    fb.op('Call1', dst=hsk, fun=helpers['stake'], arg0=b.as_a(dz, 'ent.Structure', 'nostake'))
+    dzst = b.as_a(dz, 'ent.Structure', 'nostake')
+    fb.op('Call1', dst=hsk, fun=helpers['stake'], arg0=dzst)
+    _core_stake(fb, b, cx, fac, dzst, hsk)
     fb.op('Mul', dst=hin, a=hin, b=hsk)
     fb.label('nostake')
     # task board (rules/board.py): the danger structure, posted (a rally launches nothing itself)
@@ -385,6 +391,15 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     rwhy = fb.reg(cx.t('String'))
     fb.op('Mov', dst=rwhy, src=fb.string('late'))
     fb.op('Mov', dst=p, src=hin)
+    # While substantial liberation time remains (> RALLY_RACE_EARLY_REM), engaging pauses/resets enemy capture and
+    # bleeds the attacker on our home terrain (1.3x + militia/battery): lower the concede bar down to RALLY_RACE_FLOOR
+    # (never raising above hin, and keeping late/hopeless concedes intact).
+    fb.op('JSLte', a=rrem, b=b.const('f64', RALLY_RACE_EARLY_REM), offset='rbar_done')
+    fb.op('JSLte', a=p, b=_ratio(fb, b, RALLY_RACE_FLOOR), offset='rbar_done')
+    fb.op('Mul', dst=p, a=p, b=_ratio(fb, b, RALLY_RACE_EARLY_K))
+    fb.op('JSGte', a=p, b=_ratio(fb, b, RALLY_RACE_FLOOR), offset='rbar_done')
+    fb.op('Mov', dst=p, src=_ratio(fb, b, RALLY_RACE_FLOOR))
+    fb.label('rbar_done')
     fb.op('JSLt', a=fc, b=p, offset='rlog')
     fb.op('Mov', dst=rwhy, src=fb.string('race'))
     fb.label('rlog')
@@ -514,6 +529,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.label('gcommit')
     b.call('haxe.ds.ObjectMap.set', rlyc, fb.dyn(dz), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rlyk'), fb.dyn(fac), fb.dyn(dz))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'dhl'), fb.dyn(dz))
     for mp in (rly, rly0, rlyp):
         b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
     _log_ev(fb, b, cx, helpers, 'rally', [('f', fb.get(fac, 'kind')), ('act', 'commit'), ('s', dz), ('H', bh),

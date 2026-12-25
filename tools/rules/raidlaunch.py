@@ -13,8 +13,9 @@ from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_budg
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
 from rules.pillagecost import (
-    RAID_RACE_URG_D, build_raid_camp_p2, build_raid_econ_w, build_raid_enemy_sup,
-    build_raid_muster_free, build_raid_release, emit_raid_reach, emit_raid_ready, pillage_dear,
+    RAID_RACE_URG_D, build_raid_camp_p2, build_raid_econ_w, build_raid_enemy_sup, build_raid_home_sieged,
+    build_raid_muster_free, build_raid_release, emit_raid_home_siege_skip, emit_raid_neut_cap_m,
+    emit_raid_neut_cap_sel, emit_raid_reach, emit_raid_ready, pillage_dear,
 )
 
 RAID_FC_T = 75       # s: a raid's forecast window (the walk in and the 2-day pillage)
@@ -376,6 +377,9 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     raid_mfree = build_raid_muster_free(cx, pw)
     raid_esup = build_raid_enemy_sup(cx, helpers)
     raid_rel = build_raid_release(cx)
+    hsieg_fn = build_raid_home_sieged(cx)
+    hsieg = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=hsieg, src=b.const('i32', -1))
     jqc, jt_true = fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))  # joint press credit (rules/joint.py)
     fb.op('Mov', dst=jqc, src=zero)
     fb.op('Bool', dst=jt_true, value=True)
@@ -422,6 +426,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JEq', a=vo, b=fac, offset='v')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, vo), offset='v')
     fb.label('owner_ok')
+    emit_raid_home_siege_skip(fb, b, cx, helpers, fac, vo, ve, hsieg, hsieg_fn, 'v')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', v), offset='v')
     # a member of the coalition village strike (its own fresh `bcvsf` post names V) leaves the leader's other villages to the strike, as the
     # strat press does (bkcamp/vstrike.py `vs_yield`): a new occupation there would take the armies the strike needs at V; a village with an
@@ -895,6 +900,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Bool', dst=vlib, value=False)
     fb.op('JAlways', offset='yretry')
     fb.label('yhave')
+    emit_raid_neut_cap_m(fb, b, cx, vo, nready, m)
     # their side: the forecast's (common._fc_theirs: who can come within REACT_R's walk, the owner's known armies,
     # turrets covering it, its militia; hq logs it whole) + other raiders at it; cq / mq (cover, militia + raiders)
     # also size the local gate below
@@ -1141,6 +1147,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     b.call('hl.types.ArrayObj.push', arr, fb.dyn(ny))
     fb.op('Call1', dst=p, fun=pw, arg0=ny)
     fb.op('Add', dst=m, a=m, b=p)
+    emit_raid_neut_cap_sel(fb, b, cx, best, arr, 'seldone')
     fb.op('JSLt', a=m, b=need, offset='sel')
     # square law vs its militia (rules/sqlaw.py): keep picking until SQ_MIN
     bst = fb.reg(cx.t('ent.Structure'))

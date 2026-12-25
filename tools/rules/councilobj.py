@@ -6,11 +6,33 @@ from rules import bkstate as bks
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress  # noqa: F401
 from rules.wrappers import _nul
 from rules.councilsteer import emit_watch, emit_outbid, CN_TIE_VOTES
-from rules.councilinv import emit_surplus_invest, emit_skip_own_charter, emit_choam_neg_contest  # noqa: F401
+from rules.councilinv import CN_DIL_RIVAL, emit_surplus_invest, emit_skip_own_charter, emit_choam_neg_contest  # noqa: F401
 from rules.vgate import vanilla_gate
 
 LM = 'logic.state.LandsraadManager.'
-CN_DIL_RIVAL = 0.18  # rival CHOAM share ratio (>= 18%) that triggers proactive `dilute` when we are not leading CHOAM
+
+
+def _has_agenda_res(fb, b, cx, lm, kind_lit, no_lbl):
+    """Fall through only when a council is currently open (`isInCouncil`) and `kind_lit` is on its agenda
+    (`resolutionProposals`); otherwise jump to `no_lbl`. Keeps `dilute` from freezing non-dilution councils."""
+    u = _uid('cnag')
+    fb.op('JFalse', cond=b.call(LM + 'isInCouncil', lm), offset=no_lbl)
+    arr = b.cast(fb.get(lm, 'data', 'resolutionProposals', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=no_lbl)
+    n = b.field(arr, 'length')
+    ai = fb.reg(cx.t('i32'))
+    zi = b.const('i32', 0)
+    fb.op('Mov', dst=ai, src=zi)
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=ai, b=n, offset=no_lbl)
+    ar = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, ai), 'logic.state.CouncilResolution')
+    fb.op('Incr', dst=ai)
+    fb.op('JNull', reg=ar, offset=u + 'l')
+    ak = fb.get(ar, 'kind')
+    fb.op('JNull', reg=ak, offset=u + 'l')
+    fb.op('JEq', a=b.call('String.__compare', b.cast(ak, 'String'), fb.dyn(fb.string(kind_lit))), b=zi, offset=u + 'y')
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'y')
 
 
 def _clamp_sub(fb, b, dst, a, sub_b):
@@ -227,9 +249,11 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('Mov', dst=tgf, src=tg2)
     _mstr(fb, b, bkrt, tg2, lrt, chk_dil)
     # a CHOAM leader: the CHOAMDilution resolution takes 20% of every player's own shares (REVERSING "CHOAM market"), so
-    # only a faction with a small stake that is not on the CHOAM route itself votes it (objective `dilute`)
+    # only a faction with a small stake that is not on the CHOAM route itself votes it (objective `dilute`), and ONLY
+    # when CHOAMDilution is actually on the current council agenda (never reserve Influence across non-dilution councils)
     fb.label('cnodc')
     _ne(fb, b, lrt, 'choam', chk_dil)
+    _has_agenda_res(fb, b, cx, lm, 'CHOAMDilution', clear)
     _ne(fb, b, xr, 'choam', 'cnodk')
     fb.op('JAlways', offset=clear)
     fb.label('cnodk')
@@ -254,10 +278,13 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('JSLt', a=el, b=one, offset=chk_dil)
     fb.op('Mov', dst=obj, src=fb.string('pursue'))
     fb.op('JAlways', offset=setd)
-    # proactive CHOAM dilution: when no Governor/leader-CHOAM objective fired, any living rival holding >= CN_DIL_RIVAL
-    # (18%) CHOAM shares and strictly more than ours triggers `dilute` (unless we are on CHOAM route or >= CN_DIL_OWN)
+    # proactive CHOAM dilution: when no Governor/leader-CHOAM objective fired and CHOAMDilution IS on the active council
+    # agenda, any living rival holding >= CN_DIL_RIVAL (18%) CHOAM shares and strictly more than ours triggers `dilute`
+    # (unless we are on CHOAM route or >= CN_DIL_OWN). When CHOAMDilution is absent, fall through to `clear` so normal
+    # ballots, leader ballots, and surplus investing stay active (councilinv.py also handles CHOAMDilution live at cv_cap).
     fb.label(chk_dil)
     fb.op('Null', dst=tgf)
+    _has_agenda_res(fb, b, cx, lm, 'CHOAMDilution', clear)
     _ne(fb, b, xr, 'choam', 'cnodx')
     fb.op('JAlways', offset=clear)
     fb.label('cnodx')

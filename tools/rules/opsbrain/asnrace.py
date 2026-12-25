@@ -62,6 +62,43 @@ def _run_days(thr):
 ASN_RUN_D = _run_days(_THRS[0])   # the slowest case, used only when the live difficulty cannot be read
 ASN_RATE_K = ASN_FAC_AGENTS * _const('Assassination_Progress_Per_Agent') / _const('Assassination_Score_Required')   # share of the cap per day at factor 1, 3 agents
 ASN_LEAD_D = 10    # days: immediate reroll on pick + cells placed + agent-kick into newly opened IFaction slots + assassin walk
+ASN_MIN_AGENTS = 5          # entry agent floor to set ASN_TARGET and start InfiltrationCells while agents 6-7 recruit
+ASN_CHOAM_SHARE_MIN = 0.45  # CHOAM share ratio at which CHOAM ETA is treated as a hard deadline alongside Hegemony/Gov
+ASN_CHOAM_NEAR_SH = 0.40    # ... or >= 40% shares when CHOAM ETA is truly imminent (<= ASN_CHOAM_NEAR_D days)
+ASN_CHOAM_NEAR_D = 15.0     # days: imminent CHOAM finish window paired with ASN_CHOAM_NEAR_SH
+
+
+def _emit_asn_eta(fb, b, cx, st, fac_r, dst):
+    """f64 register `dst` = credible days to finish for target `fac_r` (ETA_MAX when none). Uses ROUTE_HEG and
+    ROUTE_GOV directly; ignores volatile sub-40% (or non-imminent 40-44%) CHOAM projections unless no Hegemony/Governor
+    finish exists, so a 20-44% CHOAM ETA cannot falsely veto a 55-day assassination for thousands of seconds."""
+    f64 = cx.t('f64')
+    u = _uid('aeta')
+    fb.op('Mov', dst=dst, src=b.const('f64', bks.ETA_MAX))
+    val = fb.reg(f64)
+    for mp in (bks.ROUTE_HEG, bks.ROUTE_GOV):
+        sk = _uid('aetm')
+        ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mp), fb.dyn(fac_r))
+        fb.op('JNull', reg=ev, offset=sk)
+        fb.op('SafeCast', dst=val, src=ev)
+        fb.op('JSGte', a=val, b=dst, offset=sk)
+        fb.op('Mov', dst=dst, src=val)
+        fb.label(sk)
+    cv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_CHOAM), fb.dyn(fac_r))
+    fb.op('JNull', reg=cv, offset=u + 'd')
+    fb.op('SafeCast', dst=val, src=cv)
+    fb.op('JSGte', a=val, b=dst, offset=u + 'd')
+    fb.op('JSGte', a=dst, b=b.const('f64', bks.ETA_MAX), offset=u + 'set')  # CHOAM-only / no other finish route
+    fb.op('JNull', reg=st, offset=u + 'd')
+    mkt = b.field(st, 'choamMarket')
+    fb.op('JNull', reg=mkt, offset=u + 'd')
+    sh = b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, fac_r)
+    fb.op('JSGte', a=sh, b=_ratio(fb, b, ASN_CHOAM_SHARE_MIN), offset=u + 'set')
+    fb.op('JSLt', a=sh, b=_ratio(fb, b, ASN_CHOAM_NEAR_SH), offset=u + 'd')
+    fb.op('JSGt', a=val, b=b.const('f64', ASN_CHOAM_NEAR_D), offset=u + 'd')
+    fb.label(u + 'set')
+    fb.op('Mov', dst=dst, src=val)
+    fb.label(u + 'd')
 
 
 def mission_present(fb, b, cx, mm, mid, yes):
@@ -205,16 +242,14 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     blk = _global_map(fb, b, cx, bks.ASN_BLOCK)
     own = b.cast(b.call('haxe.ds.ObjectMap.get', asn, fb.dyn(f)), 'ent.Faction')
     cur = b.field(sp, 'assassinationTarget')
-    reta = _global_map(fb, b, cx, bks.REAL_ETA)
+    st = _state(fb, b, cx)
     idle = _uid('aridle')
     fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', spm), offset=idle)
-    # a running one is never retargeted. Ours stops only when a finite earliest enabled finish threatens it and it cannot
+    # a running one is never retargeted. Ours stops only when a finite credible finish threatens it and it cannot
     # finish before the racer does even at its best rate (`ASN_RATE_K` of the cap per day at factor 1, 3 agents)
     fb.op('JNull', reg=own, offset=done)
     fb.op('JNotEq', a=cur, b=own, offset=done)
-    sev = b.call('haxe.ds.ObjectMap.get', reta, fb.dyn(own))
-    fb.op('JNull', reg=sev, offset=done)
-    fb.op('SafeCast', dst=eta, src=sev)
+    _emit_asn_eta(fb, b, cx, st, own, eta)
     fb.op('JSGte', a=eta, b=b.const('f64', bks.ETA_MAX), offset=done)
     fac_ = b.call('logic.faction.SpyManager.getAssassinationFactor', spm)
     left = fb.reg(cx.t('f64'))
@@ -240,7 +275,6 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('Mov', dst=race, src=b.const('i32', 0))
     nag = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=nag, src=b.const('i32', 0))
-    st = _state(fb, b, cx)
     no_want = _uid('arnw')
     # domination-only mode (`ROUTES_RAW == 0`) has no race deadline: never pick a racer target
     rrawv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), fb.dyn(st))
@@ -261,10 +295,9 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     t3 = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SOON), fb.dyn(st)), 'ent.Faction')
     sd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=sd, src=b.const('f64', bks.ETA_MAX))
-    sdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SOON_D), fb.dyn(st))
     sd_ok = _uid('arsd')
-    fb.op('JNull', reg=sdv, offset=sd_ok)
-    fb.op('SafeCast', dst=sd, src=sdv)
+    fb.op('JNull', reg=t3, offset=sd_ok)
+    _emit_asn_eta(fb, b, cx, st, t3, sd)
     fb.label(sd_ok)
     # a stopped racer stays blocked while any of the three still names it
     bv = b.cast(b.call('haxe.ds.ObjectMap.get', blk, fb.dyn(f)), 'ent.Faction')
@@ -288,18 +321,16 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('Bool', dst=has_asn, value=True)
     fb.label(ha_d)
     # our own pick stays while the table still names it (hysteresis: a changing ETA leader must not move the agents),
-    # its REAL_ETA covers need, another rival isn't finishing sooner, and full agents are staffed (or Assassination is held)
+    # its credible finish ETA covers need, another rival isn't finishing sooner, and >= ASN_MIN_AGENTS are staffed (or Assassination is held)
     keep = _uid('arkeep')
     fb.op('JNull', reg=own, offset=keep)
     fb.op('JNotEq', a=cur, b=own, offset=keep)
-    kev = b.call('haxe.ds.ObjectMap.get', reta, fb.dyn(own))
-    fb.op('JNull', reg=kev, offset=keep)
-    fb.op('SafeCast', dst=eta, src=kev)
+    _emit_asn_eta(fb, b, cx, st, own, eta)
     fb.op('JSGte', a=eta, b=b.const('f64', bks.ETA_MAX), offset=keep)
     fb.op('JSLt', a=eta, b=need, offset=keep)
     kh_ag = _uid('arkha')
     fb.op('JTrue', cond=has_asn, offset=kh_ag)
-    fb.op('JSLt', a=nag, b=b.const('i32', ASN_AGENTS), offset=keep)
+    fb.op('JSLt', a=nag, b=b.const('i32', ASN_MIN_AGENTS), offset=keep)
     fb.label(kh_ag)
     kh_sf = _uid('arksf')
     fb.op('JNull', reg=t3, offset=kh_sf)
@@ -367,10 +398,8 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         fb.op('Mov', dst=cand, src=t)
         fb.op('Mov', dst=why, src=b.const('i32', 4))  # blocked: its assassination was stopped on our own rate
         fb.op('JEq', a=t, b=bv, offset=nx)
-        ev = b.call('haxe.ds.ObjectMap.get', reta, fb.dyn(t))
+        _emit_asn_eta(fb, b, cx, st, t, eta)
         fb.op('Mov', dst=why, src=b.const('i32', 1))  # no finite enabled finish route
-        fb.op('JNull', reg=ev, offset=nx)
-        fb.op('SafeCast', dst=eta, src=ev)
         fb.op('JSGte', a=eta, b=b.const('f64', bks.ETA_MAX), offset=nx)
         fb.op('Mov', dst=why, src=b.const('i32', 2))  # it finishes before an assassination can
         fb.op('JSLt', a=eta, b=need, offset=nx)
@@ -383,8 +412,8 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         fb.label(sf_ok)
         ag_ok = _uid('arag')
         fb.op('JTrue', cond=has_asn, offset=ag_ok)
-        fb.op('Mov', dst=why, src=b.const('i32', 3))  # too few agents to staff all Assassination requirements
-        fb.op('JSLt', a=nag, b=b.const('i32', ASN_AGENTS), offset=nx)
+        fb.op('Mov', dst=why, src=b.const('i32', 3))  # too few agents to start infiltration/assassination setup
+        fb.op('JSLt', a=nag, b=b.const('i32', ASN_MIN_AGENTS), offset=nx)
         fb.label(ag_ok)
         fb.op('Mov', dst=why, src=b.const('i32', 5))  # too few infiltration slots to start the Assassination chain (IFaction starts with 1 slot; InfiltrationCells unlocks slots 2-3)
         fb.op('JFalse', cond=other_ok, offset=nx)

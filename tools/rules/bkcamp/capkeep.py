@@ -151,7 +151,9 @@ def skip_own_siege_order(fb, b, cx, orders, target, ent, be, yes, *, helpers=Non
 
 def _build_occ_uncontested(cx, helpers):
     """aimod_occ_uncontested(fac, s) -> bool: true when `s` (`ent.Structure`) is already occupied by `fac` with a live
-    `occupationAction`, not `contested`, no `hasActiveMilitia()`, and zero local hostile threat (`threat(fac, s, LOCAL) <= 0`)."""
+    `occupationAction`, not `contested`, no `hasActiveMilitia()`, and uncontested by hostile threat:
+    - neutral (`owner == null`) or non-Annex (Liberate/Pillage): `threat(fac, s, LOCAL) <= 0`
+    - enemy-owned `Annex`: `threat(fac, s, 2 * LOCAL) <= 0` AND `owner_pw(fac, s) <= 0`."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure')], cx.t('bool'))
     b = B(fb)
     fac, s = 0, 1
@@ -167,9 +169,28 @@ def _build_occ_uncontested(cx, helpers):
     fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='end')
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=se, src=s)
+    zero = b.const('f64', 0)
+    eann = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=eann, value=False)
+    rad = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rad, src=b.const('f64', LOCAL))
+    vo = b.call('ent.Entity.get_owner', se)
+    fb.op('JNull', reg=vo, offset='chk_th')
+    fb.op('JEq', a=vo, b=fac, offset='chk_th')
+    kind = b.call('ent.comp.SiegeComponent.getOccupationActionKind', sg)
+    fb.op('JNull', reg=kind, offset='chk_th')
+    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='chk_th')
+    fb.op('Bool', dst=eann, value=True)
+    fb.op('Mov', dst=rad, src=b.const('f64', 2 * LOCAL))
+    fb.label('chk_th')
     th = fb.reg(cx.t('f64'))
-    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=se, arg2=b.const('f64', LOCAL))
-    fb.op('JSGt', a=th, b=b.const('f64', 0), offset='end')
+    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=se, arg2=rad)
+    fb.op('JSGt', a=th, b=zero, offset='end')
+    fb.op('JFalse', cond=eann, offset='ok')
+    if 'owner_pw' in helpers:
+        fb.op('Call2', dst=th, fun=helpers['owner_pw'], arg0=fac, arg1=s)
+        fb.op('JSGt', a=th, b=zero, offset='end')
+    fb.label('ok')
     fb.op('Bool', dst=res, value=True)
     fb.label('end')
     fb.op('Ret', ret=res)
@@ -178,8 +199,8 @@ def _build_occ_uncontested(cx, helpers):
 
 def occ_uncontested_mine(fb, b, cx, helpers, fac, s, yes, *, new_ids=None, tmp=None):
     """Jump to `yes` when structure `s` (`ent.Structure`) is occupied by `fac` with a running `occupationAction`,
-    uncontested, no active militia, and zero local hostile threat: the single `occhold` keeper finishes it while
-    the rest of the stack moves on (Match #24 Corrino `Had-Al'po` Liberate freeze)."""
+    uncontested, no active militia, and safe to leave to `occhold` (neutral or Liberate/Pillage: zero LOCAL threat,
+    preserving Match #24 `Had-Al'po` Liberate release; enemy-owned Annex: zero 2*LOCAL threat and zero `owner_pw`)."""
     key = '_occ_unc'
     if key not in helpers:
         helpers[key] = _build_occ_uncontested(cx, helpers)
@@ -188,6 +209,50 @@ def occ_uncontested_mine(fb, b, cx, helpers, fac, s, yes, *, new_ids=None, tmp=N
     r = fb.reg(cx.t('bool')) if tmp is None else tmp
     fb.op('Call2', dst=r, fun=helpers[key], arg0=fac, arg1=s)
     fb.op('JTrue', cond=r, offset=yes)
+
+
+def _emit_occ_recenter(cx, ring):
+    """Recenter a drifted `occhold` occupier (`dist > ring` from its `occupiedStructure`) onto `occupiedStructure` via
+    `ArmySiege`, even when `ffv` is null or moved on. Emitted as its own HL function (non-`build_*` so `inject._trap_src()`
+    stays on `bkcamp.build_bk_campaign`, adding 0 registers to `build_bk_campaign`). Returns True when `ArmySiege` was sent."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army')], cx.t('bool'))
+    b = B(fb)
+    fac, x = 0, 1
+    sent = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=sent, value=False)
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=x, offset='end')
+    oc_s = b.field(x, 'occupiedStructure')
+    fb.op('JNull', reg=oc_s, offset='end')
+    oc_e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=oc_e, src=oc_s)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, oc_e), b=b.const('f64', ring), offset='end')
+    fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', x), offset='idle')
+    _throttle(fb, b, cx, 'bcffb', x, BC_DR_BUSY_T, 'end')
+    fb.label('idle')
+    _throttle(fb, b, cx, 'bcffs', x, BC_DR_T, 'end')
+    xe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=xe, src=x)
+    _do_on(fb, b, cx, xe, 'ArmySiege', oc_e, fac)
+    fb.op('Bool', dst=sent, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=sent)
+    return fb.build()
+
+
+def occhold_recenter(fb, cx, helpers, fac, x, n, ring, done, *, new_ids=None, tmp=None):
+    """If `occhold` army `x` drifted `> ring` from its `occupiedStructure`, recenter it onto `occupiedStructure` via
+    `ArmySiege` (independent of `ffv`) and increment `n`; always jumps to `done`."""
+    key = '_occ_rec'
+    if key not in helpers:
+        helpers[key] = _emit_occ_recenter(cx, ring)
+    if new_ids is not None:
+        new_ids.add(helpers[key])
+    r = fb.reg(cx.t('bool')) if tmp is None else tmp
+    fb.op('Call2', dst=r, fun=helpers[key], arg0=fac, arg1=x)
+    fb.op('JFalse', cond=r, offset=done)
+    fb.op('Incr', dst=n)
+    fb.op('JAlways', offset=done)
 
 
 def _build_ff_militia(cx, neutral_floor, enemy_mil):

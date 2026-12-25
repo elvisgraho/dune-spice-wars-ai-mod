@@ -20,6 +20,7 @@ from pathlib import Path
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.army import _one_site
+from rules.doctrine_util import emit_frig_fc_gate, emit_frig_lock, emit_mur_classify, tune_siege_weights
 from rules.need import NEED_DAYS
 from rules.solcarry import solari_carry
 from rules.vgate import gate_site, vanilla_gate
@@ -47,10 +48,10 @@ MOD_K = 0.2        # a kind outside the faction's table keeps this share of vani
 GEAR_W = 100       # gear set bonus (vanilla gear scores: data aiWeights, mostly 0, + combo bonuses)
 GEAR_FIRST = 10    # ... + this for the set's first-listed gear (the only slot early)
 FRIGATE_PRIO_BONUS = 250.0 # score / aff_def bonus for affordable table flagships (0 CP, 0 MP, 0 Solari)
-DRONE_TARGET = 3.0        # target C_Drone (+ C_Drone_Deployed + queued) count when dfuel & fc >= DRONE_FUEL_MIN
+DRONE_TARGET = 4.0        # target C_Drone (+ C_Drone_Deployed + queued) count when dfuel & fc >= DRONE_FUEL_MIN
 DRONE_FUEL_MIN = 5.0      # free FuelCell required to prioritize C_Drone over generic filler
 DRONE_PRIO_BONUS = 200.0  # score / wait-deficit bonus for C_Drone below DRONE_TARGET when fc >= DRONE_FUEL_MIN
-FLAMER_TARGET = 4.0       # target Corrino C_Special (+ queued) count during Siege or PLAN_LEVEL >= 2
+FLAMER_TARGET = 2.0       # target Corrino C_Special (+ queued) count during Siege or PLAN_LEVEL >= 2 (burn/debuff only)
 FLAMER_PRIO_BONUS = 150.0 # score / wait-deficit bonus for C_Special below FLAMER_TARGET (below DRONE_PRIO_BONUS)
 GEAR_PEACE_SOL = 800.0    # free Solari buffer kept after paid armory swaps outside PLAN_LEVEL >= 2 campaigns
 GEAR_KEEP_SOL = 300.0     # free Solari buffer kept after paid armory swaps during PLAN_LEVEL >= 2 campaigns
@@ -139,6 +140,7 @@ def parse_doctrine(path=DOCS / 'DOCTRINE.md'):
                 _skip(f'{fac} {st} column {COLS[bad]} sums to 0: style dropped')
                 styles.remove(style)
                 continue
+            tune_siege_weights(fac, tab)
             for c in range(4):
                 tot = sum(v[c] for v in tab.values())
                 for v in tab.values():
@@ -388,9 +390,10 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     res = fb.reg(ft.ret.value)
     drop, i, ri, mi, mlen = (fb.reg(cx.t('i32')) for _ in range(5))
     fb.op('Mov', dst=drop, src=b.const('i32', 0))
-    has_wait, cp_wait, has_mp_miss = (fb.reg(cx.t('bool')) for _ in range(3))
-    for r_ in (has_wait, cp_wait):
+    has_wait, cp_wait, has_mp_miss, frig_fc_need, hold_fc = (fb.reg(cx.t('bool')) for _ in range(5))
+    for r_ in (has_wait, cp_wait, frig_fc_need, hold_fc):
         fb.op('Bool', dst=r_, value=False)
+    frig_ids = sorted({u['id'] for u in game_rows('unit', False) if u.get('faction') and u.get('inherits') == 'Frigate'})
     wait_arr, cp_arr = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('hl.types.ArrayObj'))
     wmp = fb.reg(cx.t('haxe.ds.StringMap'))
     for r_ in (wait_arr, cp_arr, wmp):
@@ -455,23 +458,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     b.call('haxe.ds.StringMap.set', wmp, k, fb.dyn(b.const('i32', 1)))
     fb.op('JAlways', offset='a_drop')
     fb.label('a_mur')
-    fb.op('EnumField', dst=marr, value=rr, construct=mur_idx, field=0)
-    fb.op('JNull', reg=marr, offset='a_drop')
-    fb.op('Mov', dst=mlen, src=b.field(marr, 'length'))
-    fb.op('JSLte', a=mlen, b=b.const('i32', 0), offset='a_drop')
-    fb.op('Mov', dst=mi, src=b.const('i32', 0))
-    b.loop_head('mur')
-    fb.op('JSGte', a=mi, b=mlen, offset='mr_cp_push')
-    item2 = b.call('hl.types.ArrayObj.getDyn', marr, mi)
-    fb.op('Incr', dst=mi)
-    fb.op('JNull', reg=item2, offset='a_drop')
-    fb.op('DynGet', dst=rnm, obj=item2, field=cx.s('res'))
-    fb.op('JNull', reg=rnm, offset='a_drop')
-    fb.op('JNotEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('CommandPoint'))), b=b.const('i32', 0),
-          offset='a_drop')
-    fb.op('JAlways', offset='mur')
-    fb.label('mr_cp_push')
-    b.call('hl.types.ArrayObj.push', cp_arr, fb.dyn(k))
+    emit_mur_classify(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, k, cp_arr, frig_ids, frig_fc_need, 'a_drop')
     fb.label('a_drop')
     b.call('hl.types.ArrayObj.splice', 0, i, b.const('i32', 1))
     fb.op('Incr', dst=drop)
@@ -526,6 +513,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
                 b.call('haxe.ds.ObjectMap.set', dfuel, fb.dyn(1), fb.dyn(b.const('i32', 1)))
             else:
                 b.call('haxe.ds.ObjectMap.remove', dfuel, fb.dyn(1))
+            tune_siege_weights(fac, tab)
             for c in range(4):
                 nc = _uid('dcol')
                 fb.op('JNotEq', a=col, b=b.const('i32', c), offset=nc)
@@ -551,9 +539,11 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
         fb.op('Bool', dst=dst, value=True)
         fb.label(tag + 'd')
 
-    # C_Drone priority: dfuel faction with >= DRONE_FUEL_MIN free FC and < DRONE_TARGET C_Drone (+ deployed/queued)
+    # C_Drone priority: dfuel faction with >= DRONE_FUEL_MIN free FC and < DRONE_TARGET (unless holding FC for Siege flagship)
+    emit_frig_fc_gate(fb, b, cx, col, frig_fc_need, hold_fc)
     drone_prio, flamer_prio = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=drone_prio, value=False)
+    fb.op('JTrue', cond=hold_fc, offset='dp_d')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', dfuel, fb.dyn(1)), offset='dp_d')
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)),
           b=b.const('f64', DRONE_FUEL_MIN), offset='dp_d')
@@ -571,7 +561,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     for r_ in (wait_def, aff_def, wait_mp_def, aff_sc):
         fb.op('Mov', dst=r_, src=b.const('f64', -1000))
     frig_m = _new_smap(fb, b, cx)
-    for fid in sorted({u['id'] for u in game_rows('unit', False) if u.get('faction') and u.get('inherits') == 'Frigate'}):
+    for fid in frig_ids:
         b.call('haxe.ds.StringMap.set', frig_m, fb.string(fid), fb.dyn(b.const('i32', 1)))
     # CP-hole hold gate: mature cap (>= CP_HOLD_CAP), < CP_HOLD_FREE free, near cap, and >= 1 CP-blocked kind
     cp_hold = fb.reg(cx.t('bool'))
@@ -699,6 +689,8 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Null', dst=bk)
     fb_k = fb.reg(cx.t('String'))
     fb.op('Null', dst=fb_k)
+    frig_pick = fb.reg(cx.t('String'))
+    fb.op('Null', dst=frig_pick)
     fb.op('Mov', dst=fb_sc, src=b.const('f64', 0))
     n_left = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n_left, src=b.const('i32', 0))
@@ -715,6 +707,9 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     b.call('haxe.ds.StringMap.remove', res, k2)  # weight 0: never recruited in this mode
     fb.op('JAlways', offset='s')
     fb.label('want')
+    fb.op('JFalse', cond=hold_fc, offset='w_nfc')
+    fb.op('JEq', a=b.call('String.__compare', k2, fb.dyn(fb.string('C_Drone'))), b=b.const('i32', 0), offset='over')
+    fb.label('w_nfc')
     fb.op('Mov', dst=w_raw, src=w)
     fb.op('JSLte', a=wsum, b=b.const('f64', 0), offset='w_ok')
     fb.op('Mul', dst=w, a=w, b=b.const('f64', 100))
@@ -755,6 +750,9 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', 1))
     fb.op('Add', dst=sc, a=sc, b=prio_b)
     b.call('haxe.ds.StringMap.set', res, k2, fb.dyn(sc))
+    fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', frig_m, k2), offset='nf_pk')
+    fb.op('Mov', dst=frig_pick, src=k2)
+    fb.label('nf_pk')
     fb.op('Incr', dst=n_left)
     fb.op('JSLte', a=sc, b=best, offset='s')
     fb.op('Mov', dst=best, src=sc)
@@ -766,9 +764,13 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('SafeCast', dst=sc, src=vv)
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, MOD_K))
     b.call('haxe.ds.StringMap.set', res, k2, fb.dyn(sc))
+    fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', frig_m, k2), offset='nf_pkm')
+    fb.op('Mov', dst=frig_pick, src=k2)
+    fb.label('nf_pkm')
     fb.op('Incr', dst=n_left)
     fb.op('JAlways', offset='s')
     fb.label('s_done')
+    emit_frig_lock(fb, b, cx, frig_pick, res, n_left, best, bk, 'log')
     # Near-cap CP gate (<= WAIT_CP_FREE & >= WAIT_CP_UTIL) + mid-army screen gate (>= WAIT_MIN_UNITS, not siege < 6)
     near_cap, screen_ok = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=near_cap, value=False)

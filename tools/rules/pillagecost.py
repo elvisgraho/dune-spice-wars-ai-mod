@@ -11,7 +11,9 @@ Cached HL helper builders (compiled once per image on `cx.__dict__` to keep `aim
 - `build_raid_muster_free(cx, pw)`: true when an army held only by a plain `P_RALLY` muster claim can join an at-war enemy raid
   while no home-defense rally (`rly`) and no live Phase-2 Go assault are active.
 - `build_raid_enemy_sup(cx, helpers)`: distance-scaled `_owned_raidsup` wrapper for enemy targets.
-- `build_raid_release(cx)`: clears `bks.CLAIMED` and lowers plain `P_RALLY` claims to `P_SIEGE` on launched raid units."""
+- `build_raid_release(cx)`: clears `bks.CLAIMED` and lowers plain `P_RALLY` claims to `P_SIEGE` on launched raid units.
+- `build_raid_home_sieged(cx)`: true when ANY owned village of `fac` is occupied/under siege by an enemy (independent of `rlygu`).
+- `emit_raid_home_siege_skip` / `emit_raid_neut_cap_m` / `emit_raid_neut_cap_sel`: forbid neutral raids while home burns and cap neutral raids to `<= RAID_NEUT_MAX_N` units."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bkstate import plan_did
@@ -32,6 +34,7 @@ RAID_SPICE_W = 0.40      # ... for an enemy discovered Spice field
 RAID_ENEMY_R = 550       # reach for plain at-war enemy villages (still bounded by _owned_raidsup)
 RAID_ENEMY_ECON_R = 650  # reach for enemy Spice / high-value economy / leader villages
 RAID_RACE_URG_D = 20     # days: only enforce neutral `race` stepping-stone veto when leader ETA <= this
+RAID_NEUT_MAX_N = 4      # max units committed to a neutral village raid (never pull the frontline army onto neutrals)
 
 
 def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
@@ -423,3 +426,94 @@ def emit_raid_reach(fb, b, cx, vo, ve, aald, rlead, ew, rr):
     fb.op('JSGte', a=rr, b=b.const('f64', RAID_ENEMY_ECON_R), offset=u + 'd')
     fb.op('Mov', dst=rr, src=b.const('f64', RAID_ENEMY_ECON_R))
     fb.label(u + 'd')
+
+
+def build_raid_home_sieged(cx):
+    """aimod_raid_hsieg(fac) -> bool: true when ANY owned village of `fac` is currently occupied or under siege by an
+    enemy (`besiegingFaction != null && != fac`, `getOccupierFaction != null && != fac`, or `occupationAction != null`
+    with non-self occupier), independent of `rlygu` / `dhope` concession cooldowns."""
+    fid = cx.__dict__.get('_raid_hsieg_fid')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    st = b.cast(fb.get(0, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=st, offset='end')
+    n = b.field(st, 'length')
+    i = fb.reg(cx.t('i32'))
+    se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('lp')
+    fb.op('JSGte', a=i, b=n, offset='end')
+    s = b.cast(b.call('hl.types.ArrayObj.getDyn', st, i), 'ent.Structure')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=s, offset='lp')
+    fb.op('JFalse', cond=b.call('ent.Structure.isVillage', s), offset='lp')
+    fb.op('Mov', dst=se, src=s)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', se), b=0, offset='lp')
+    sg = b.field(s, 'siege')
+    fb.op('JNull', reg=sg, offset='lp')
+    bf = b.field(sg, 'besiegingFaction')
+    fb.op('JNull', reg=bf, offset='chk_occ')
+    fb.op('JNotEq', a=bf, b=0, offset='yes')
+    fb.label('chk_occ')
+    occ = b.call('ent.comp.SiegeComponent.getOccupierFaction', sg)
+    fb.op('JNull', reg=occ, offset='chk_oa')
+    fb.op('JNotEq', a=occ, b=0, offset='yes')
+    fb.op('JAlways', offset='lp')
+    fb.label('chk_oa')
+    fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='yes')
+    fb.op('JAlways', offset='lp')
+    fb.label('yes')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_raid_hsieg_fid'] = fid
+    return fid
+
+
+def emit_raid_home_siege_skip(fb, b, cx, helpers, fac, vo, ve, hsieg, hsieg_fn, skip_lbl):
+    """Forbid neutral raids while ANY owned village of `fac` is occupied/under siege (independent of `rlygu`).
+    Lazily evaluates `hsieg_fn(fac)` on the first neutral candidate (tri-state i32: -1 unset, 0 clear, 1 sieged)."""
+    u = _uid('rhs')
+    fb.op('JNotNull', reg=vo, offset=u)
+    fb.op('JSGte', a=hsieg, b=b.const('i32', 0), offset=u + 'c')
+    hb = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=hb, fun=hsieg_fn, arg0=fac)
+    fb.op('Mov', dst=hsieg, src=b.const('i32', 0))
+    fb.op('JFalse', cond=hb, offset=u)
+    fb.op('Mov', dst=hsieg, src=b.const('i32', 1))
+    fb.label(u + 'c')
+    fb.op('JEq', a=hsieg, b=b.const('i32', 0), offset=u)
+    _throttle(fb, b, cx, 'rhsieg', ve, 60, skip_lbl)
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)),
+                                         ('act', fb.string('skip')), ('why', fb.string('hsiege')), ('tgt', ve)])
+    fb.op('JAlways', offset=skip_lbl)
+    fb.label(u)
+
+
+def emit_raid_neut_cap_m(fb, b, cx, vo, nready, m):
+    """Scale candidate-scan power `m` for neutral targets to a RAID_NEUT_MAX_N-unit force when nready > RAID_NEUT_MAX_N,
+    so a neutral village shadowed by a nearby enemy stack fails the scan instead of blocking valid targets."""
+    u = _uid('rncm')
+    fb.op('JNotNull', reg=vo, offset=u)
+    fb.op('JSLte', a=nready, b=b.const('i32', RAID_NEUT_MAX_N), offset=u)
+    nf = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=nf, src=nready)
+    fb.op('Mul', dst=m, a=m, b=b.const('f64', RAID_NEUT_MAX_N))
+    fb.op('SDiv', dst=m, a=m, b=nf)
+    fb.label(u)
+
+
+def emit_raid_neut_cap_sel(fb, b, cx, best, arr, done_lbl):
+    """Stop selecting additional armies for a neutral raid once `arr.length >= RAID_NEUT_MAX_N`."""
+    u = _uid('rncs')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', best), offset=u)
+    fb.op('JSGte', a=b.field(arr, 'length'), b=b.const('i32', RAID_NEUT_MAX_N), offset=done_lbl)
+    fb.label(u)

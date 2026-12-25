@@ -914,24 +914,29 @@ def _af_can(fb, b, cx, up, airfield, district=0, only=None):
     return ok
 
 
-AF_CAMP_BASE_MIN = 250  # min distance from our nearest active main base (has built-in Airfield) for any Airfield
-AF_CAMP_STAGE_MIN = 90  # matches bkcamp BC_STAGE_MIN: staging structures stand outside the target base's guns (range 80)
+AF_CAMP_BASE_MIN = 250    # min distance from our nearest active main base (has built-in Airfield) for any Airfield
+AF_CAMP_FWD_MIN = 150     # ... lowered for forward camp-stage hub when target base is > AF_CAMP_TARGET_FAR from our nearest active base
+AF_CAMP_TARGET_FAR = 350  # target enemy main base distance from our nearest active main base to allow AF_CAMP_FWD_MIN
+AF_CAMP_FWD_GAIN = 50     # min straight-line reduction (bd_be - dse) to qualify under AF_CAMP_FWD_MIN
+AF_CAMP_STAGE_MIN = 90    # matches bkcamp BC_STAGE_MIN: staging structures stand outside the target base's guns (range 80)
 
 
 def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, db):
     """Check whether `s` (`se`, our village on our land, `db` from our nearest active main base) is `fac`'s
     forwardmost eligible staging foothold for an active level-2 base-kill campaign against its bound target base `be`,
-    farther than AF_CAMP_BASE_MIN from our active main bases, not already covered within AF_SPACING by an existing
-    Airfield (`spaced`), and no existing Airfield or active main base of `fac` already sits at least as close to `be`.
-    Never clears `spaced` (M33: Burnih at 442u + adjacent Qad-Al'anim 136u away). Competing closer empty villages must
-    also pass AF_CAMP_BASE_MIN, AF_SPACING, and buildability so covered/ineligible sites do not starve distant airfields."""
+    farther than AF_CAMP_BASE_MIN from our active main bases (or AF_CAMP_FWD_MIN when `be` is > AF_CAMP_TARGET_FAR
+    from our nearest active main base and `s` shortens the crossing by >= AF_CAMP_FWD_GAIN), not already covered
+    within AF_SPACING by an existing Airfield (`spaced`), and no existing Airfield or active main base of `fac`
+    already sits at least as close to `be`. Never clears `spaced` (M33: Burnih + adjacent Qad-Al'anim). Competing
+    closer empty villages must pass the same base-min gate, AF_SPACING, and buildability so ineligible sites do not
+    starve distant airfields."""
     from rules import bkstate as bks
     from rules.armyclaims import _bk_target
     u = _uid('afcs')
     camp = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=camp, value=False)
     fb.op('JTrue', cond=spaced, offset=u + 'd')
-    fb.op('JSLte', a=db, b=b.const('f64', AF_CAMP_BASE_MIN), offset=u + 'd')
+    fb.op('JSLte', a=db, b=b.const('f64', AF_CAMP_FWD_MIN), offset=u + 'd')
     bks.plan_level_below(fb, b, cx, fac, 2, u + 'd')
     ld = _bk_target(fb, b, cx, fac, u + 'd')
     be = bks.camp_base(fb, b, cx, fac, ld, u + 'd')
@@ -939,6 +944,17 @@ def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, d
     dse = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=dse, src=b.call('ent.Entity.getDistTo', se, be))
     fb.op('JSLt', a=dse, b=c_smin, offset=u + 'd')
+    bd_be = _base_dist(fb, b, be, fac)
+    fwd_cut = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=fwd_cut, src=b.const('f64', -1))
+    fb.op('JSLte', a=bd_be, b=b.const('f64', AF_CAMP_TARGET_FAR), offset=u + 'fc')
+    fb.op('JSGte', a=bd_be, b=b.const('f64', 1 << 29), offset=u + 'fc')
+    fb.op('Sub', dst=fwd_cut, a=bd_be, b=b.const('f64', AF_CAMP_FWD_GAIN))
+    fb.label(u + 'fc')
+    c_bmin = b.const('f64', AF_CAMP_BASE_MIN)
+    fb.op('JSGt', a=db, b=c_bmin, offset=u + 'bm')
+    fb.op('JSGt', a=dse, b=fwd_cut, offset=u + 'd')
+    fb.label(u + 'bm')
     mine = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=mine, offset=u + 'd')
     i = fb.reg(cx.t('i32'))
@@ -968,14 +984,18 @@ def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, d
     fb.op('JSLte', a=dst_, b=dse, offset=u + 'd')
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'cl')
-    # A closer empty site must qualify for the same staging exception as s (beyond AF_CAMP_BASE_MIN, not spaced by
+    # A closer empty site must qualify for the same staging exception as s (same base-min gate, not spaced by
     # an existing Airfield, and able to build or holding a busy slot) so ineligible sites never starve distant airfields.
     sz = b.call('ent.Entity.get_zone', me)
     fb.op('JNull', reg=sz, offset=u + 'l')
     fb.op('JNotEq', a=b.field(sz, 'owner'), b=fac, offset=u + 'l')
     fb.op('JSLt', a=dst_, b=c_smin, offset=u + 'l')
     fb.op('JSGte', a=dst_, b=dse, offset=u + 'l')
-    fb.op('JSLte', a=_base_dist(fb, b, st, fac), b=b.const('f64', AF_CAMP_BASE_MIN), offset=u + 'l')
+    cbd = _base_dist(fb, b, st, fac)
+    fb.op('JSGt', a=cbd, b=c_bmin, offset=u + 'cbm')
+    fb.op('JSLte', a=cbd, b=b.const('f64', AF_CAMP_FWD_MIN), offset=u + 'l')
+    fb.op('JSGt', a=dst_, b=fwd_cut, offset=u + 'l')
+    fb.label(u + 'cbm')
     fb.op('JTrue', cond=_af_spaced(fb, b, cx, st, me, fac, airfield, gk, gkn, ku), offset=u + 'l')
     fb.op('JTrue', cond=_af_can(fb, b, cx, sup, airfield, only=_AF_READY + _AF_BUSY), offset=u + 'd')
     fb.op('JAlways', offset=u + 'l')
@@ -1148,9 +1168,11 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, airfield] + gkn)
     fb.op('JNotNull', reg=ku, offset='end')  # has its Airfield (built or going up): the battery's turn
     fb.op('JFalse', cond=_af_can(fb, b, cx, up, airfield), offset='end')  # no Airfield possible: battery
+    fb.op('JTrue', cond=camp_stage, offset='bat_nan')  # forward camp-stage foothold: Airfield always beats MissileBattery
     h = fb.reg(cx.t('f64'))
     fb.op('Call3', dst=h, fun=threat, arg0=1, arg1=se, arg2=b.const('f64', STAND_R))
     fb.op('JSGte', a=h, b=b.const('f64', STAND_MIN_H), offset='end')  # a standoff: the battery goes first
+    fb.label('bat_nan')
     fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
     fb.label('end')
     fb.end_try(guard)

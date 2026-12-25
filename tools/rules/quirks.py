@@ -28,10 +28,10 @@ DBROK_SOL_PER_BLD = 3     # DataBrokers: +3 Solari/day per Statecraft building p
 DMIN_PC_PER_BLD = 1       # DesertMiners: +1 Plascrete/day per Economy building per quirk stack
 GLASS_SOL_PER_FAC = 5     # GlassSculptors: 0.5 x 10 Plascrete = +5 Solari/day per PlascreteFactory per quirk stack
 COR_DUP_BONUS = (         # Corrino 1-hop 2x stacking bonuses on high-ROI buildings (when count == 1 & empty slot > 0)
-    ('SpiceSilos', 24),
-    ('InvestmentOffice', 26),
+    ('SpiceSilos', 30),
+    ('InvestmentOffice', 32),
     ('ResearchHub', 22),
-    ('Marketplace', 18),
+    ('Marketplace', 28),
     ('CraftsWorkshop', 25),
 )
 RH_KN_LOW = 10            # net Knowledge/day below which ResearchHub gets RH_LOW_BONUS
@@ -51,6 +51,13 @@ WATER_EMERG_BEST1 = 40    # added atop WFIRST_W (20) -> +60 on best open wind wh
 WATER_EMERG_BEST2 = 70    # added atop WFIRST_W (20) -> +90 on best open wind when wat < 6 (still < first-Spice Refinery)
 WATER_EMERG_ALT1 = 20     # added atop WMB_W (10) -> +30 on 1-hop MB village when 6 <= wat < 10
 WATER_EMERG_ALT2 = 35     # added atop WMB_W (10) -> +45 on 1-hop MB (or +35 on any open wind >= 2) when wat < 6
+MP_EMERG_WATER_MIN = 10   # min net Water/day before RecruitmentOffice gets Manpower-starvation boost
+MP_EMERG_STOCK = 45       # Manpower stock below which Manpower-starvation boost can fire
+MP_EMERG_NET = 2          # net Manpower/day at or below which tier-2 critical boost fires (+MP_EMERG_BONUS_HI)
+MP_EMERG_NET_LO = 6       # net Manpower/day below which tier-1 boost fires when free CP >= MP_EMERG_CPF
+MP_EMERG_CPF = 8          # min free CP for tier-1 Manpower-starvation boost (unfilled army stuck on Manpower)
+MP_EMERG_BONUS_HI = 55    # critical RecruitmentOffice boost when mp < 45 & mpn <= 2 (below first-Spice Refinery / crit Water)
+MP_EMERG_BONUS_LO = 40    # tier-1 RecruitmentOffice boost when mp < 45 & mpn < 6 & cpf >= 8 (bridges +4/-3 mpn oscillation)
 PC_NET_BASE = 45          # base Plascrete/day excess-penalty cap (plus PC_NET_PER_VIL x owned villages)
 PC_NET_PER_VIL = 10       # additional Plascrete/day headroom per owned village before excess penalty fires
 PC_STOCK_NET_MIN = 65     # min net Plascrete/day before stock >= PC_STOCK_CAP triggers excess penalty
@@ -363,6 +370,29 @@ def emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb):
     fb.op('JSLt', a=wfr, b=b.const('f64', 2), offset=done)
     fb.label(u + 'a2')
     fb.op('Add', dst=wb, a=wb, b=b.const('f64', WATER_EMERG_ALT2))
+    fb.label(done)
+
+
+def emit_mp_emerg(fb, b, cx, fac, s, res):
+    """Boost `RecruitmentOffice` when Manpower is starving (`mp < MP_EMERG_STOCK` and Water >= `MP_EMERG_WATER_MIN`
+    and village `s` has an empty slot): `+MP_EMERG_BONUS_HI` if `mpn <= MP_EMERG_NET`, else `+MP_EMERG_BONUS_LO` if
+    `mpn < MP_EMERG_NET_LO` and free CP >= `MP_EMERG_CPF` (bridges early +4/-3 mpn recruitment oscillations)."""
+    u = _uid('mpe')
+    done, lo = u + 'd', u + 'l'
+    fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 0), offset=done)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
+          b=b.const('f64', MP_EMERG_WATER_MIN), offset=done)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', DEN_RES_MP)),
+          b=b.const('f64', MP_EMERG_STOCK), offset=done)
+    mpn = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', DEN_RES_MP))
+    fb.op('JSGt', a=mpn, b=b.const('f64', MP_EMERG_NET), offset=lo)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MP_EMERG_BONUS_HI))
+    fb.op('JAlways', offset=done)
+    fb.label(lo)
+    fb.op('JSGte', a=mpn, b=b.const('f64', MP_EMERG_NET_LO), offset=done)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP)),
+          b=b.const('f64', MP_EMERG_CPF), offset=done)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MP_EMERG_BONUS_LO))
     fb.label(done)
 
 

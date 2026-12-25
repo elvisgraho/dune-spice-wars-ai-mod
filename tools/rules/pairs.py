@@ -70,6 +70,9 @@ PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coaliti
 SP_FLOOR = 'spfl'  # faction -> the Influence its Standing pact proposal keeps (rules/standpact.py writes it, the dispatcher reads it)
 PD_EVICT_T = 20    # s: evict a blocking army from a peace partner's zone at most this often per army
 PD_WAR_RETRY = PD_OTHER  # s: bounded retry for a WAR MissingResources refusal with an unreadable quote or apparent funds
+PK_BK2_ETA = 45.0        # days: max finish ETA for a secondary target (`V_TGT2`) war during an all-in PLAN_LEVEL >= 2 campaign
+PK_BK2_MIN_ARMIES = 10   # min living combat armies to open a secondary-target (`V_TGT2`) war during PLAN_LEVEL >= 2
+PK_BK2_SPARE = 3         # min living combat armies with fresh SPARE_ARMY stamp to open a 2nd-front war during PLAN_LEVEL >= 2
 WAR, TRUCE, FORCE = 0, 1, 2      # action classes: one wake record per pair and class
 ST_NONE, ST_LEADER, ST_PARTNER = 0, 1, 2
 ENGAGE = REGROUP + 1  # AIOrder.phase Engage; Action = ACTION
@@ -800,6 +803,40 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.label(free)
         if k == PK_BKWAR:
             fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # only the leader the plan names
+            # Secondary target (`V_TGT2`, x != primary `V_TGT`) during an all-in `PLAN_LEVEL >= 2` campaign: keep the
+            # rear peaceful unless x has an urgent finish ETA (<= PK_BK2_ETA) AND fac has genuine spare army capacity.
+            b2ok, b2wt, b2lg, b2lp, b2dn = (_uid(p_) for p_ in ('b2k', 'b2w', 'b2l', 'b2s', 'b2d'))
+            b2t1 = _bk_target(fb, b, cx, fac, b2ok)
+            fb.op('JEq', a=x, b=b2t1, offset=b2ok)
+            bks.plan_level_below(fb, b, cx, fac, 2, b2ok)
+            fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(fac)), offset=b2wt)
+            b2dv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkd'), fb.dyn(x))
+            fb.op('JNull', reg=b2dv, offset=b2wt)
+            fb.op('SafeCast', dst=q, src=b2dv)
+            fb.op('JSGt', a=q, b=b.const('f64', PK_BK2_ETA), offset=b2wt)
+            b2arr, b2len = _my_armies(fb, b, fac, b2wt)
+            b2i, b2tot, b2sp = (fb.reg(cx.t('i32')) for _ in range(3))
+            fb.op('Mov', dst=b2tot, src=zero)
+            fb.op('Mov', dst=b2sp, src=zero)
+            b2spm = _global_map(fb, b, cx, bks.SPARE_ARMY)
+            b2a = _army_loop(fb, b, b2arr, b2len, b2i, b2lp, b2dn, transported=True)
+            fb.op('JNotNull', reg=b.field(b2a, 'harvestComponent'), offset=b2lp)
+            fb.op('Incr', dst=b2tot)
+            _age(fb, b, cx, b2spm, b2a, t, b2lp, dst=q)
+            fb.op('JSGt', a=q, b=b.const('f64', SPARE_FRESH), offset=b2lp)
+            fb.op('Incr', dst=b2sp)
+            fb.op('JAlways', offset=b2lp)
+            fb.label(b2dn)
+            fb.op('JSLt', a=b2tot, b=b.const('i32', PK_BK2_MIN_ARMIES), offset=b2wt)
+            fb.op('JSGte', a=b2sp, b=b.const('i32', PK_BK2_SPARE), offset=b2ok)
+            fb.label(b2wt)
+            _age(fb, b, cx, lgm, x, t, b2lg, dst=q)
+            fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
+            fb.label(b2lg)
+            b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
+            row('wait', 'plan')
+            fb.op('JAlways', offset=nxt)
+            fb.label(b2ok)
         else:
             plan_wait(nxt)
             bought_wait(nxt)

@@ -15,7 +15,7 @@ Pure bytecode-emission helpers shared by `rules/victory.py`:
 from rules.common import *  # noqa: F401,F403  bytecode & map helpers
 from rules import bkstate as bks
 from rules.bkstate import DAY, ETA_MAX
-from rules.thresholds import BK_URG_ETA, CH_NONE, CONTEST_SPD, KILL_DAYS_DIV, RES_SOLARI
+from rules.thresholds import BK_URG_ETA, CH_NONE, CONTEST_SPD, KILL_DAYS_DIV, RES_SOLARI, SPARE_FRESH
 from rules.vproact import PROACTIVE_DMG_HOLD_HP, PROACTIVE_KEEP, PROACTIVE_KEEP_DMG, _own_combat_count
 
 VK_EJ = 'vkej'       # faction -> leader's real finish (days) its last rejected kill read
@@ -32,6 +32,35 @@ VT_PRO = 'vtpr'      # faction -> last pass voluntary status (`pro_i`)
 
 NH_INTERVENE_ENTER = PROACTIVE_KEEP  # 5 living combat armies to launch a fresh CHOAM/Governor base-kill intervention
 NH_INTERVENE_HOLD = 3                # living combat armies to hold an active CHOAM/Governor intervention (prevents 4/5 flip-flop)
+VT2_FREERIDE_ETA = 45.0              # days: max finish ETA for a freeriding rival to open a 2nd front during PLAN_LEVEL >= 2
+VT2_MIN_ARMIES = 10                  # min living combat armies to open a 2nd-front freeride war during PLAN_LEVEL >= 2
+VT2_SPARE_MIN = 3                    # min living combat armies with fresh SPARE_ARMY stamp to open a 2nd front during lvl >= 2
+
+
+def _emit_spare_ok(fb, b, cx, st, fac, ok_lbl, no_lbl):
+    """Jump to `ok_lbl` when `fac` has genuine spare army capacity beyond its primary base-kill campaign (no active
+    home-defense rally, >= VT2_MIN_ARMIES total living combat armies, and >= VT2_SPARE_MIN with fresh `SPARE_ARMY`
+    stamps <= SPARE_FRESH); otherwise jump to `no_lbl`."""
+    u = _uid('vsp')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(fac)), offset=no_lbl)
+    arr, alen = _my_armies(fb, b, fac, no_lbl)
+    tnow = b.field(st, 'time')
+    spm = _global_map(fb, b, cx, bks.SPARE_ARMY)
+    i, tot, sp = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Mov', dst=tot, src=b.const('i32', 0))
+    fb.op('Mov', dst=sp, src=b.const('i32', 0))
+    aq = fb.reg(cx.t('f64'))
+    a = _army_loop(fb, b, arr, alen, i, u + 'lp', u + 'dn', transported=True)
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'lp')
+    fb.op('Incr', dst=tot)
+    _age(fb, b, cx, spm, a, tnow, u + 'lp', dst=aq)
+    fb.op('JSGt', a=aq, b=b.const('f64', SPARE_FRESH), offset=u + 'lp')
+    fb.op('Incr', dst=sp)
+    fb.op('JAlways', offset=u + 'lp')
+    fb.label(u + 'dn')
+    fb.op('JSLt', a=tot, b=b.const('i32', VT2_MIN_ARMIES), offset=no_lbl)
+    fb.op('JSLt', a=sp, b=b.const('i32', VT2_SPARE_MIN), offset=no_lbl)
+    fb.op('JAlways', offset=ok_lbl)
 
 
 def _ne(fb, b, s, lit, skip):
@@ -290,8 +319,9 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
         if mp_ == bks.RIVAL:
             ok_ = _uid('vt2k')
             al_ = _uid('vt2a')
-            fb.op('Mov', dst=t2r, src=fb.string('freeride'))
-            fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, c2, tg), offset=ok_)
+            fr_ = _uid('vt2f')
+            fr_no = _uid('vt2x')
+            fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, c2, tg), offset=fr_)
             fb.op('Mov', dst=h2a, src=b.call('ent.Faction.getResource', c2, b.const('i32', 7)))
             fb.op('Mov', dst=h2b, src=b.call('ent.Faction.getResource', tg, b.const('i32', 7)))
             fb.op('Mov', dst=t2r, src=fb.string('heg'))
@@ -309,6 +339,21 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
             fb.op('JSLte', a=h2a, b=h2b, offset=ok_)
             fb.label(al_)
             fb.op('Mov', dst=t2r, src=fb.string('ally'))
+            fb.op('JAlways', offset=nx_)
+            fb.label(fr_)
+            # Freeriding rival (c2 not at war with tg): at lvl >= 2 (all-in base kill on tg), do not open a new
+            # 2nd-front rear war unless c2 has an urgent finish ETA (<= VT2_FREERIDE_ETA) AND fac has genuine spare
+            # army capacity; keep tracking if already at war with c2 or below lvl 2.
+            fb.op('Mov', dst=t2r, src=fb.string('freeride'))
+            fb.op('JSLt', a=lvl, b=b.const('i32', 2), offset=ok_)
+            fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, c2), offset=ok_)
+            dvf = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(c2))
+            fb.op('JNull', reg=dvf, offset=fr_no)
+            fb.op('SafeCast', dst=h2a, src=dvf)
+            fb.op('JSGt', a=h2a, b=b.const('f64', VT2_FREERIDE_ETA), offset=fr_no)
+            _emit_spare_ok(fb, b, cx, st, fac, ok_, fr_no)
+            fb.label(fr_no)
+            fb.op('Mov', dst=t2r, src=fb.string('defer'))
             fb.op('JAlways', offset=nx_)
             fb.label(ok_)
         else:

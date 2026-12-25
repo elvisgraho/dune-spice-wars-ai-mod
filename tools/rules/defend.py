@@ -1,8 +1,87 @@
 """Defend target (AI-POLICY §3): aimod_defend, the one village of ours (or home-ring neutral) a besieging faction or
 renegade takeover makes us group up for, and the renegade check it reads. Split out of world.py (rule size limit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _bk_split, _claimed, _bk_target
-from rules.intel import _ghost, _seen_map, _known_rec, _rec_get
+
+
+DEF_REFINERY_W = 0.35   # core village stake weight: working Spice Refinery (or spice field for SPICE_ANY factions)
+DEF_DEV_MIN = 4         # core village stake: >= this many working buildings counts as heavily developed
+DEF_DEV_W = 0.25        # core village stake weight: heavily developed village (>= DEF_DEV_MIN working buildings)
+DEF_HOME_HOP_W = 0.25   # core village stake weight: 1-hop Main-Base-adjacent village
+DEF_CORE_FLOOR = 0.65   # floor for the core/economic stake factor (Hegemony aimod_stake can still reach DEF_STAKE_FLOOR)
+
+
+def _core_stake(fb, b, cx, fac, s, hsk):
+    """Lower `hsk` (f64 stake factor from aimod_stake) for core owned villages: working Spice Refinery (or spice zone
+    for SPICE_ANY factions), heavy development (>= DEF_DEV_MIN working buildings), or 1-hop Main-Base-adjacent villages.
+    Uses `min(hsk, max(DEF_CORE_FLOOR, 1 / (1 + ew)))` so plain undeveloped frontier villages stay at 1.0 and Special
+    Region villages keep their lower Hegemony stake. Must run inside a `try_()` guard."""
+    u = _uid('cst')
+    fb.op('JNull', reg=s, offset=u + 'end')
+    fb.op('JNull', reg=fac, offset=u + 'end')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=u + 'end')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', s), b=fac, offset=u + 'end')
+    ew = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ew, src=b.const('f64', 0))
+    has_ref = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=has_ref, value=False)
+    z = b.call('ent.Entity.get_zone', s)
+    fb.op('JNull', reg=z, offset=u + 'bld')
+    gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
+    gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
+    fb.op('Null', dst=gnull)
+    hops = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=hops, fun=gdb.findex.value, arg0=z, arg1=fac, arg2=gnull)
+    fb.op('JNotEq', a=hops, b=b.const('i32', 1), offset=u + 'sp')
+    fb.op('Add', dst=ew, a=ew, b=_ratio(fb, b, DEF_HOME_HOP_W))
+    fb.label(u + 'sp')
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', z), offset=u + 'bld')
+    fkd = b.field(fac, 'kind')
+    fb.op('JNull', reg=fkd, offset=u + 'bld')
+    for sp_nm in SPICE_ANY:
+        fb.op('JEq', a=b.call('String.__compare', fkd, fb.dyn(fb.string(sp_nm))), b=b.const('i32', 0), offset=u + 'spy')
+    fb.op('JAlways', offset=u + 'bld')
+    fb.label(u + 'spy')
+    fb.op('Bool', dst=has_ref, value=True)
+    fb.label(u + 'bld')
+    nb = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=nb, src=b.const('i32', 0))
+    bp = b.field(s, 'buildings')
+    fb.op('JNull', reg=bp, offset=u + 'bchk')
+    arr = b.cast(b.field(bp, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=u + 'bchk')
+    an = b.field(arr, 'length')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    ref_s = fb.string('Refinery')
+    b.loop_head(u + 'lp')
+    fb.op('JSGte', a=k, b=an, offset=u + 'bchk')
+    bd = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, k), 'ent.BaseBuilding')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=bd, offset=u + 'lp')
+    fb.op('JFalse', cond=b.call('ent.BaseBuilding.get_isWorking', bd), offset=u + 'lp')
+    fb.op('Incr', dst=nb)
+    fb.op('JTrue', cond=has_ref, offset=u + 'lp')
+    bk = b.field(bd, 'kind')
+    fb.op('JNull', reg=bk, offset=u + 'lp')
+    fb.op('JNotEq', a=b.call('String.__compare', bk, fb.dyn(ref_s)), b=b.const('i32', 0), offset=u + 'lp')
+    fb.op('Bool', dst=has_ref, value=True)
+    fb.op('JAlways', offset=u + 'lp')
+    fb.label(u + 'bchk')
+    fb.op('JFalse', cond=has_ref, offset=u + 'dev')
+    fb.op('Add', dst=ew, a=ew, b=_ratio(fb, b, DEF_REFINERY_W))
+    fb.label(u + 'dev')
+    fb.op('JSLt', a=nb, b=b.const('i32', DEF_DEV_MIN), offset=u + 'apply')
+    fb.op('Add', dst=ew, a=ew, b=_ratio(fb, b, DEF_DEV_W))
+    fb.label(u + 'apply')
+    fb.op('JSLte', a=ew, b=b.const('f64', 0), offset=u + 'end')
+    fb.op('Add', dst=ew, a=ew, b=b.const('f64', 1))
+    fb.op('SDiv', dst=ew, a=b.const('f64', 1), b=ew)
+    fb.op('JSGte', a=ew, b=_ratio(fb, b, DEF_CORE_FLOOR), offset=u + 'min')
+    fb.op('Mov', dst=ew, src=_ratio(fb, b, DEF_CORE_FLOOR))
+    fb.label(u + 'min')
+    fb.op('JSGte', a=ew, b=hsk, offset=u + 'end')
+    fb.op('Mov', dst=hsk, src=ew)
+    fb.label(u + 'end')
 
 
 def _renegades_at(fb, b, cx, s, yes):
@@ -78,7 +157,9 @@ def build_defend(cx, sieged, helpers, threat, neutral, own, cover, terrain):
         fb.op('Bool', dst=hop, value=False)
         g = fb.try_()
         fb.op('Mov', dst=hsk, src=b.const('f64', 1))
-        fb.op('Call1', dst=hsk, fun=helpers['stake'], arg0=b.cast(fb.dyn(he), 'ent.Structure'))
+        hs = b.cast(fb.dyn(he), 'ent.Structure')
+        fb.op('Call1', dst=hsk, fun=helpers['stake'], arg0=hs)
+        _core_stake(fb, b, cx, 0, hs, hsk)
         # reinforcements in transit (worm ride, shuttle: _army_loop skips them, they read 0 power): an order of ours
         # defending s, or aimed within GATHER_R of it, with an army in transit -> not hopeless while they ride (Fremen
         # at Sandmur: 4 armies on a worm to its Defense, judged hopeless at 107k vs 277k, the Defense stopped mid-ride
