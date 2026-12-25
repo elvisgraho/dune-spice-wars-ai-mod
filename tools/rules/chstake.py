@@ -38,6 +38,9 @@ CH_CORRINO_CHEAP_PX = 120.0    # max share quote `qb` for Corrino's early cheap-
 CH_CORRINO_CHEAP_NET = 30.0    # min Solari net/day floor for cheap-CHOAM exemption (CH_STAKE_FLOOR / reserve.held / sres guard Solari)
 CH_CORRINO_CHEAP_K = 0.5       # Solari/day per share quote (0.5 * qb => 5-share lot <= 10 days of net income)
 CH_CORRINO_CAMP_SURPLUS = 3500.0  # min (free - wr) Solari to exempt Corrino unconditionally (ignores 1-day sol_net dips and campaigns)
+CH_CORRINO_WAR_CAP_SH = 0.10    # share ratio (10% = 1000 bp) capping Corrino's war-time (PLAN_LEVEL >= 1) stake buying
+CH_CORRINO_WAR_OVF_SOL = 5000.0 # Solari stock override allowing Corrino above 10% during PLAN_LEVEL >= 1 (with full army)
+CH_CORRINO_WAR_OVF_CPF = 2.0    # max free CP required alongside CH_CORRINO_WAR_OVF_SOL to buy > 10% during war
 
 
 def pinned_frac(v):
@@ -199,8 +202,26 @@ def active_l2_camp(fb, b, cx, st, x):
     return out
 
 
+def _corrino_war_capped(fb, b, cx, x, capped):
+    """Jump to `capped` when Corrino (verified by caller) is in war/disrupt (`PLAN_LEVEL >= 1`), already holds
+    `>= CH_CORRINO_WAR_CAP_SH` (10% / 1000 bp) CHOAM shares, and does NOT have both `Solari >= 5000` and
+    `cp_free <= 2` (keeps cheap early <=10% buff accumulation; stops pouring 35k Solari into 10%->30% during war)."""
+    ok = _uid('chcw')
+    bks.plan_level_below(fb, b, cx, x, 1, ok)
+    mkt = b.field(_state(fb, b, cx), 'choamMarket')
+    fb.op('JNull', reg=mkt, offset=ok)
+    shr = b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, x)
+    fb.op('JSLt', a=shr, b=_ratio(fb, b, CH_CORRINO_WAR_CAP_SH), offset=ok)
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', x, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', CH_CORRINO_WAR_OVF_SOL), offset=capped)
+    fb.op('JSGt', a=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_CP)),
+          b=b.const('f64', CH_CORRINO_WAR_OVF_CPF), offset=capped)
+    fb.label(ok)
+
+
 def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt, free=None, wr=None, qb=None, active_l2=None):
-    """Jump to `exempt` when `x` is Corrino and EITHER:
+    """Jump to `exempt` when `x` is Corrino, NOT war-capped above 10% (`PLAN_LEVEL >= 1` & shares >= 10% unless
+    `Solari >= 5000` and `cp_free <= 2`), and EITHER:
     (1) holding genuine idle cash surplus (`free - wr >= CH_CORRINO_CAMP_SURPLUS`, ignoring 1-day `sol_net` dips and campaigns), OR
     (2) NOT in an active level-2 base-kill campaign (`active_l2` false: `PLAN_LEVEL < 2`, `nowar`, or `PHASE == 0`) AND EITHER:
         (a) earning strong Solari net (`sol_net >= CH_CORRINO_STAKE_NET`), OR
@@ -210,6 +231,7 @@ def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt, free=None, wr=None
     Solari into 5-share drips while broke or actively campaigning."""
     no = _uid('chce')
     fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Corrino'))), b=b.const('i32', 0), offset=no)
+    _corrino_war_capped(fb, b, cx, x, no)
     if free is not None:
         sur = fb.reg(cx.t('f64'))
         if wr is not None:
@@ -243,11 +265,18 @@ def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt, free=None, wr=None
 def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note, sol_net=None, active_l2=None):
     """Emitted inside `_stake_buy` before the lot is priced. Falls through when the faction buys on (not in plain stake mode,
     an exempt Corrino, strictly past the first line, or the whole path to the line is paid).
-    Else sets `why` (`path`) and jumps to `note`: nothing is bought, nothing is sold."""
+    Else sets `why` (`war` for war-capped Corrino >10%, or `path`) and jumps to `note`: nothing is bought, nothing is sold."""
     f64 = cx.t('f64')
-    skip, lf = _uid('chps'), _uid('chpf')
+    skip, lf, cwc, cwh = _uid('chps'), _uid('chpf'), _uid('chwc'), _uid('chwh')
     zero, zi = b.const('f64', 0), b.const('i32', 0)
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=skip)
+    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Corrino'))), b=zi, offset=cwc)
+    _corrino_war_capped(fb, b, cx, x, cwh)
+    fb.op('JAlways', offset=cwc)
+    fb.label(cwh)
+    fb.op('Mov', dst=why, src=fb.string('war'))
+    fb.op('JAlways', offset=note)
+    fb.label(cwc)
     corrino_stake_exempt(fb, b, cx, x, kind, sol_net, skip, free=free, wr=wr, qb=qb, active_l2=active_l2)
     fb.op('JSLte', a=tgt, b=zero, offset=skip)
     f, inc = fb.reg(f64), fb.reg(f64)

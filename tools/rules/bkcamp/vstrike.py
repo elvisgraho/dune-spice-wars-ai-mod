@@ -56,7 +56,7 @@ from rules.armyclaims import _bk_target, build_siege_rally_exempt
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
-from rules.bkcamp.capkeep import vs_bar_k
+from rules.bkcamp.capkeep import occ_uncontested_mine, vs_bar_k, vs_emerg_neut_block
 from rules.vheg import emit_heg_emerg, heg_emerg_tier
 
 VS_STALE_T = 240        # s the strike village holds with no pack launched on it before rotating (was 600 guess in cc8f8b5; 20261219-125941 locked guarded Lardah 600+600 s with 0 launches)
@@ -292,6 +292,7 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     fb.op('JNull', reg=cur, offset=u + 'pk')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', cur), b=ldn, offset=u + 'pk')  # lost (or Liberated): the next one
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', cur, fac), offset=u + 'pk')
+    occ_uncontested_mine(fb, b, cx, helpers, fac, b.cast(cur, 'ent.Structure'), u + 'sk')  # >=3 healthy guards + low threat: roll onto next village
     # a live siege of V by us or by a living partner (at war with the leader, not with us) keeps V and restarts its clock: a structure has one
     # besieging faction (REVERSING "Siege of a main base"), so the strike's siege is somebody's, whoever's order or pack it is, and the others back
     # it (muster fs loop, `vs_back`); a stale clock must not swap V under the one siege that runs
@@ -383,6 +384,7 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     fb.op('JNull', reg=vz, offset=u + 'vl')
     fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', vz), offset=u + 'vl')
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', ce, fac), offset=u + 'vl')
+    occ_uncontested_mine(fb, b, cx, helpers, fac, s, u + 'vl')  # already securely guarded by >=3 units: roll surplus onto next village
     fb.op('Call2', dst=dmin, fun=helpers['ndland'], arg0=fac, arg1=ce)
     fb.op('Mov', dst=dmax, src=dmin)
     # compare feasible arrival windows across active offering partners (`VS_OFFER` + public `aimod_ndland` only; never private orders)
@@ -507,15 +509,22 @@ def vs_skip_check(fb, b, cx, fac, t, vsm, ffc, skip_lbl):
     fb.label(u + 'd')
 
 
-def vs_open(fb, b, vsm, ffc, ld, ocap, oce, yes, *, vs2=None, fac=None, cx=None, t=None):
+def vs_open(fb, b, vsm, ffc, ld, ocap, oce, yes, *, vs2=None, fac=None, cx=None, t=None,
+            st=None, helpers=None, new_ids=None, reject=None, tmp=None):
     """Muster candidate loop (direction gate): in a village strike (`vsm`), bypass the direction gate for leader villages
-    (0-Authority Liberate), the running capture, and — only outside a Level-2 base campaign (`not vs2`) and without an
-    active campaign Authority hold (`DENY`) — neutral villages. Prevents off-axis neutral Authority sinks (Sandgah)."""
+    (0-Authority Liberate), the running capture, and — only outside a Level-2 base campaign (`not vs2`), without an
+    active campaign Authority hold (`DENY`), and (during Hegemony Emergency `tier >= 1`) strictly closer to the leader's
+    Main Base than `ndland` (`dist(v, lbase) + 120 < ndland`) — neutral villages. Prevents off-axis neutral Authority sinks."""
     skip = _uid('vso')
     fb.op('JFalse', cond=vsm, offset=skip)
     o = b.call('ent.Entity.get_owner', ffc)
     fb.op('JEq', a=o, b=ld, offset=yes)
     fb.op('JNotNull', reg=o, offset=skip + 'c')
+    if st is not None and helpers is not None and fac is not None and cx is not None:
+        fb.op('JFalse', cond=ocap, offset=skip + 'em')
+        fb.op('JEq', a=ffc, b=oce, offset=yes)
+        fb.label(skip + 'em')
+        vs_emerg_neut_block(fb, b, cx, helpers, st, fac, ld, ffc, reject or (skip + 'c'), new_ids=new_ids, tmp=tmp)
     if vs2 is not None:
         fb.op('JTrue', cond=vs2, offset=skip + 'c')
     if fac is not None and cx is not None and t is not None:

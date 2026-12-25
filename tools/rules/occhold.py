@@ -10,16 +10,32 @@ Rule: `aimod_occhold(army) -> bool`, read by heal/picks.py `no_regen_heal` (the 
 - Uncontested active occupation:
   - Neutral village (`oc.get_owner() == null`): preserve single weakest permanent ground keeper (`lth <= 0`, LOCAL 250u:
     `nvil_threat` / `threat` + `neutral` + `cover`) and deterministic lowest-`__uid` defenders until `ENTER * lth`.
-  - Enemy-owned village (`oc.get_owner() != null`): compute wider threat (`2 * LOCAL` = 500u + `neutral(LOCAL)` + `cover`)
-    floored by `OCC_OWN_GUARD_W * owner_pw(own, oc)` (FoW-safe known reachable owner army power; 0 when owner has no army).
-    Prefer the strongest healthy (`>= OCC_HEALTHY_LIFE` = 0.50) permanent ground combat occupier as keeper (never leaving a
-    high-risk enemy cap to a crippled/weakest unit when healthy combat units are present) and hold healthy defenders until
-    cumulative power covers `ENTER * risk_th`. False on any error."""
+  - Enemy-owned village (`oc.get_owner() != null`):
+    - Active `Liberate` or `Annex`: pin up to `OCCHOLD_LIB_GUARD = 3` healthiest/strongest occupiers (ranked by
+      `(tier, pw, -__uid)` where `tier` = healthy + permanent) so neither `bkcamp` nor vanilla strips the liberation
+      guard. Once all 3 guards are pinned and local threat within `LOCAL` (250u) is low (`<= OCCHOLD_LOCAL_TH_K * pinned_pw`),
+      release surplus occupiers (#4..#18) so `vstrike`/`muster` can immediately roll them onto the next enemy village in
+      parallel; when local threat exceeds `0.5 * pinned_pw`, hold additional healthy lowest-`__uid` defenders until
+      `ENTER * loc_th`.
+    - Other enemy-owned occupation (e.g. `Pillage`): preserve strongest healthy permanent ground keeper and cover wider
+      threat (`OCC_WIDE_R` = 500u, floored by `OCC_OWN_GUARD_W * owner_pw`). False on any error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 
-OCC_OWN_GUARD_W = 0.40       # enemy-owned village: floor risk threat with this share of owner_pw (cf. BC_FF_OWN_W = 0.45)
-OCC_WIDE_R = 2 * LOCAL       # enemy-owned village: wider visible-threat radius (500u)
+OCC_OWN_GUARD_W = 0.40       # enemy-owned Pillage: floor risk threat with this share of owner_pw (cf. BC_FF_OWN_W = 0.45)
+OCC_WIDE_R = 2 * LOCAL       # enemy-owned Pillage: wider visible-threat radius (500u)
 OCC_HEALTHY_LIFE = PICK_LIFE  # enemy-owned village: healthy combatant life threshold (0.50)
+OCCHOLD_LIB_GUARD = 3        # enemy-owned Liberate/Annex: pin up to 3 healthiest/strongest occupiers in the ring
+OCCHOLD_LOCAL_TH_K = 0.50    # release surplus beyond 3 guards when local threat (LOCAL) <= 0.50 * pinned_pw
+
+
+def _emit_slot_cmp(fb, tier, p, u, ts, ps, us, lose, win):
+    """Jump to `win` if `(tier, p, -u) > (ts, ps, -us)`, else to `lose`."""
+    fb.op('JSLt', a=tier, b=ts, offset=lose)
+    fb.op('JSGt', a=tier, b=ts, offset=win)
+    fb.op('JSLt', a=p, b=ps, offset=lose)
+    fb.op('JSGt', a=p, b=ps, offset=win)
+    fb.op('JSGte', a=u, b=us, offset=lose)
+    fb.op('JAlways', offset=win)
 
 
 def build_occhold(cx, helpers):
@@ -47,7 +63,7 @@ def build_occhold(cx, helpers):
     # Active combat: keep holding every in-range occupier
     fb.op('JTrue', cond=b.field(sg, 'contested'), offset='hold')
     fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='hold')
-    # Uncontested active occupation: scan sg.occupyingArmies for the single designated keeper
+    # Uncontested active occupation: scan sg.occupyingArmies
     occ_apd = b.field(sg, 'occupyingArmies')
     fb.op('JNull', reg=occ_apd, offset='hold')
     occ_raw = b.field(occ_apd, 'array')
@@ -60,10 +76,18 @@ def build_occhold(cx, helpers):
     fb.op('Mov', dst=oce, src=oc)
     vo = b.call('ent.Entity.get_owner', oce)
     enemy_own = fb.reg(cx.t('bool'))
+    is_lib_ann = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=enemy_own, value=False)
+    fb.op('Bool', dst=is_lib_ann, value=False)
     fb.op('JNull', reg=vo, offset='eo_d')
     fb.op('JEq', a=vo, b=own, offset='eo_d')
     fb.op('Bool', dst=enemy_own, value=True)
+    kind = b.call('ent.comp.SiegeComponent.getOccupationActionKind', sg)
+    fb.op('JNull', reg=kind, offset='eo_d')
+    fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Liberate'))), b=b.const('i32', 0), offset='eo_la')
+    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='eo_d')
+    fb.label('eo_la')
+    fb.op('Bool', dst=is_lib_ann, value=True)
     fb.label('eo_d')
     no_ent = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=no_ent)
@@ -72,32 +96,36 @@ def build_occhold(cx, helpers):
     no_arr = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=no_arr)
     zero, local = b.const('f64', 0), b.const('f64', LOCAL)
-    th_r = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=th_r, src=local)
-    fb.op('JFalse', cond=enemy_own, offset='th_rad')
-    fb.op('Mov', dst=th_r, src=b.const('f64', OCC_WIDE_R))
-    fb.label('th_rad')
-    lth = fb.reg(cx.t('f64'))
+    loc_th, lth = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     th_fn = helpers.get('nvil_threat') or helpers['threat']
-    fb.op('Call3', dst=lth, fun=th_fn, arg0=own, arg1=oce, arg2=th_r)
+    fb.op('Call3', dst=loc_th, fun=th_fn, arg0=own, arg1=oce, arg2=local)
+    if 'neutral' in helpers:
+        fb.op('Call3', dst=q, fun=helpers['neutral'], arg0=own, arg1=oce, arg2=local)
+        fb.op('Add', dst=loc_th, a=loc_th, b=q)
+    fb.op('CallN', dst=q, fun=helpers['cover'], args=[own, oce, no_ent, t_false, no_arr])
+    fb.op('Add', dst=loc_th, a=loc_th, b=q)
+    fb.op('Mov', dst=lth, src=loc_th)
+    fb.op('JFalse', cond=enemy_own, offset='th_done')
+    fb.op('JTrue', cond=is_lib_ann, offset='th_done')
+    # Non-Liberate/Annex enemy occupation (e.g. Pillage): keep wider 500u + owner_pw floor
+    fb.op('Call3', dst=lth, fun=th_fn, arg0=own, arg1=oce, arg2=b.const('f64', OCC_WIDE_R))
     if 'neutral' in helpers:
         fb.op('Call3', dst=q, fun=helpers['neutral'], arg0=own, arg1=oce, arg2=local)
         fb.op('Add', dst=lth, a=lth, b=q)
     fb.op('CallN', dst=q, fun=helpers['cover'], args=[own, oce, no_ent, t_false, no_arr])
     fb.op('Add', dst=lth, a=lth, b=q)
     if 'owner_pw' in helpers:
-        fb.op('JFalse', cond=enemy_own, offset='th_done')
         fb.op('Call2', dst=q, fun=helpers['owner_pw'], arg0=own, arg1=oc)
         fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, OCC_OWN_GUARD_W))
         fb.op('JSLte', a=q, b=lth, offset='th_done')
         fb.op('Mov', dst=lth, src=q)
-        fb.label('th_done')
+    fb.label('th_done')
     pw = helpers['pw']
     healthy_min = _ratio(fb, b, OCC_HEALTHY_LIFE)
     i = fb.reg(cx.t('i32'))
     p, sq, lr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    u, tier, best_t = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    one_i, two_i = b.const('i32', 1), b.const('i32', 2)
+    u, tier = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    i0, one_i, two_i = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
     big, big_i = b.const('f64', 1 << 30), b.const('i32', 0x7fffffff)
     weak, weakr = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('ent.Army'))
     fb.op('Null', dst=weak)
@@ -108,8 +136,17 @@ def build_occhold(cx, helpers):
     best_u, bestr_u = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=best_u, src=big_i)
     fb.op('Mov', dst=bestr_u, src=big_i)
-    fb.op('Mov', dst=best_t, src=b.const('i32', 0))
-    # Pass 1: keeper selection — neutral: weakest permanent ground occupier; enemy-owned: strongest healthy permanent ground occupier
+    # Top-3 slots for enemy-owned village (ranked by tier 1..4, power p, lowest __uid)
+    a1, a2, a3 = (fb.reg(cx.t('ent.Army')) for _ in range(3))
+    t1, t2, t3 = (fb.reg(cx.t('i32')) for _ in range(3))
+    p1, p2, p3 = (fb.reg(cx.t('f64')) for _ in range(3))
+    u1, u2, u3 = (fb.reg(cx.t('i32')) for _ in range(3))
+    for ar, tr, pr, ur in ((a1, t1, p1, u1), (a2, t2, p2, u2), (a3, t3, p3, u3)):
+        fb.op('Null', dst=ar)
+        fb.op('Mov', dst=tr, src=i0)
+        fb.op('Mov', dst=pr, src=zero)
+        fb.op('Mov', dst=ur, src=big_i)
+    # Pass 1: neutral -> weakest permanent ground keeper; enemy-owned -> top-3 healthiest/strongest ground occupiers
     a = _army_loop(fb, b, occ_arr, olen, i, 'p1', 'p1d')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', a), b=own, offset='p1')
     fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, a), offset='p1')
@@ -139,8 +176,6 @@ def build_occhold(cx, helpers):
     fb.op('Mov', dst=weakr, src=a)
     fb.op('JAlways', offset='p1')
     fb.label('p1_en')
-    # Enemy-owned keeper tier (1..4): +2 if healthy (>= OCC_HEALTHY_LIFE), +1 if permanent (hasSafeRegen).
-    # Higher tier wins, then stronger power `p`, then lowest `__uid`.
     fb.op('Mov', dst=tier, src=one_i)
     fb.op('JSLt', a=lr, b=healthy_min, offset='p1e_h')
     fb.op('Add', dst=tier, a=tier, b=two_i)
@@ -148,36 +183,67 @@ def build_occhold(cx, helpers):
     fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', a), offset='p1e_r')
     fb.op('Add', dst=tier, a=tier, b=one_i)
     fb.label('p1e_r')
-    fb.op('JSLt', a=tier, b=best_t, offset='p1')
-    fb.op('JSGt', a=tier, b=best_t, offset='p1e_set')
-    fb.op('JSLt', a=p, b=best, offset='p1')
-    fb.op('JSGt', a=p, b=best, offset='p1e_set')
-    fb.op('JSGte', a=u, b=best_u, offset='p1')
-    fb.label('p1e_set')
-    fb.op('Mov', dst=best_t, src=tier)
-    fb.op('Mov', dst=best, src=p)
-    fb.op('Mov', dst=best_u, src=u)
-    fb.op('Mov', dst=weak, src=a)
+    _emit_slot_cmp(fb, tier, p, u, t1, p1, u1, 'p1e_2', 'p1e_s1')
+    fb.label('p1e_s1')
+    for dst_, src_ in ((a3, a2), (t3, t2), (p3, p2), (u3, u2), (a2, a1), (t2, t1), (p2, p1), (u2, u1)):
+        fb.op('Mov', dst=dst_, src=src_)
+    fb.op('Mov', dst=a1, src=a)
+    fb.op('Mov', dst=t1, src=tier)
+    fb.op('Mov', dst=p1, src=p)
+    fb.op('Mov', dst=u1, src=u)
+    fb.op('JAlways', offset='p1')
+    fb.label('p1e_2')
+    _emit_slot_cmp(fb, tier, p, u, t2, p2, u2, 'p1e_3', 'p1e_s2')
+    fb.label('p1e_s2')
+    for dst_, src_ in ((a3, a2), (t3, t2), (p3, p2), (u3, u2)):
+        fb.op('Mov', dst=dst_, src=src_)
+    fb.op('Mov', dst=a2, src=a)
+    fb.op('Mov', dst=t2, src=tier)
+    fb.op('Mov', dst=p2, src=p)
+    fb.op('Mov', dst=u2, src=u)
+    fb.op('JAlways', offset='p1')
+    fb.label('p1e_3')
+    _emit_slot_cmp(fb, tier, p, u, t3, p3, u3, 'p1', 'p1e_s3')
+    fb.label('p1e_s3')
+    fb.op('Mov', dst=a3, src=a)
+    fb.op('Mov', dst=t3, src=tier)
+    fb.op('Mov', dst=p3, src=p)
+    fb.op('Mov', dst=u3, src=u)
     fb.op('JAlways', offset='p1')
     fb.label('p1d')
+    acc = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=acc, src=zero)
+    fb.op('JTrue', cond=enemy_own, offset='p1_ed')
     fb.op('JNull', reg=weakr, offset='p1k')
     fb.op('Mov', dst=weak, src=weakr)
     fb.op('Mov', dst=best, src=bestr)
     fb.label('p1k')
-    fb.op('JNotNull', reg=weak, offset='has_kp')
-    fb.op('JAlways', offset='hold')
-    fb.label('has_kp')
+    fb.op('JNull', reg=weak, offset='hold')
     fb.op('JEq', a=0, b=weak, offset='hold')
     fb.op('JSLte', a=lth, b=zero, offset='end')
-    # Enemy-owned village: crippled (< OCC_HEALTHY_LIFE) non-keepers are released to heal and excluded from acc
-    fb.op('JFalse', cond=enemy_own, offset='p2_go')
+    fb.op('Mov', dst=acc, src=best)
+    fb.op('JAlways', offset='p2_go')
+    fb.label('p1_ed')
+    fb.op('JNull', reg=a1, offset='hold')
+    fb.op('JEq', a=0, b=a1, offset='hold')
+    fb.op('JFalse', cond=is_lib_ann, offset='p1_pil')
+    # Enemy Liberate/Annex: pin top-3 healthiest/strongest guards; release surplus when local threat <= 0.50 * pinned_pw
+    fb.op('JEq', a=0, b=a2, offset='hold')
+    fb.op('JEq', a=0, b=a3, offset='hold')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=healthy_min, offset='end')
+    fb.op('Add', dst=acc, a=p1, b=p2)
+    fb.op('Add', dst=acc, a=acc, b=p3)
+    fb.op('Mul', dst=q, a=acc, b=_ratio(fb, b, OCCHOLD_LOCAL_TH_K))
+    fb.op('JSLte', a=loc_th, b=q, offset='end')
+    fb.op('JAlways', offset='p2_go')
+    fb.label('p1_pil')
+    fb.op('JSLte', a=lth, b=zero, offset='end')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=healthy_min, offset='end')
+    fb.op('Mov', dst=acc, src=p1)
     fb.label('p2_go')
-    # Threat > 0: hold keeper + lowest-__uid defenders until cumulative power reaches ENTER * lth (risk_th on enemy-owned)
+    # Threat exceeds guard coverage: hold additional lowest-__uid defenders until cumulative power reaches ENTER * lth
     req_pw = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=req_pw, a=lth, b=_ratio(fb, b, ENTER))
-    acc = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=acc, src=best)
     fb.op('JSGte', a=acc, b=req_pw, offset='end')
     my_u = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=my_u, src=b.field(0, '__uid'))
@@ -188,6 +254,11 @@ def build_occhold(cx, helpers):
     fb.label('p2_lr')
     x = _army_loop(fb, b, occ_arr, olen, i, 'p2', 'hold')
     fb.op('JEq', a=x, b=weak, offset='p2')
+    fb.op('JEq', a=x, b=a1, offset='p2')
+    fb.op('JFalse', cond=is_lib_ann, offset='p2_sk')
+    fb.op('JEq', a=x, b=a2, offset='p2')
+    fb.op('JEq', a=x, b=a3, offset='p2')
+    fb.label('p2_sk')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', x), b=own, offset='p2')
     fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, x), offset='p2')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', x), offset='p2')

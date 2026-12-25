@@ -13,6 +13,7 @@ from rules.annex.corrino import (_has_fac_trait, build_quirk_map, emit_corrino_c
                                  emit_corrino_post_cost, emit_corrino_pre_cost,
                                  emit_count_active_bases, emit_need_geo, emit_priority_holds)
 from rules.annexstamp import stamp_best, stamp_candidate, stamp_count, stamp_reserve
+from rules.siegeforecast import emit_near_main_base
 
 ANNEX_PRECIOUS = 60          # flat Annex bonus for PreciousMetals (survives Corrino 3x 2-hop distance penalty)
 ANNEX_SPICE2_MIN_STRUCTS = 3 # structs >= 3 (Main Base + Spice #1 + 1 village) triggers urgent 2nd Spice priority
@@ -593,15 +594,18 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     # value per cost
     cost_of(s2, c)
     fb.op('JSGt', a=c, b=zero, offset='an_pc')
-    # free (cost 0: Water Subsidies on Polar Sink): only an AI that can hold it, each for itself (rules/claim.py); only while
-    # another candidate has a cost (everything free, or no cost known: nothing lures more than the rest)
+    # free (cost 0: Water Subsidies on Polar Sink): always keep 1-hop / <=230u home-ring villages around an active
+    # own Main Base; elsewhere only an AI that can hold it (rules/claim.py), while another candidate has a cost
     fb.op('JSGte', a=cmin, b=big, offset='an_nc')
+    fb.op('JEq', a=hz2, b=b.const('i32', 1), offset='an_fkeep')
+    emit_near_main_base(fb, b, cx, fac, se, 'an_fkeep')
     fcl = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=fcl, fun=helpers['fclaim'], arg0=fac, arg1=s2)
     fb.op('JFalse', cond=logc, offset='an_fcl')
     _log_ev(fb, b, cx, helpers, 'fclaim', [('f', fb.get(fac, 'kind')), ('tgt', se), ('ok', fcl), ('s', sc)])
     fb.label('an_fcl')
     fb.op('JFalse', cond=fcl, offset='an_fdrop')
+    fb.label('an_fkeep')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', CLAIM_ADD))
     fb.op('JAlways', offset='an_nc')
     fb.label('an_fdrop')

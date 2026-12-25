@@ -8,13 +8,15 @@ AI in reach would always pick it.
 
 Query aimod_fclaim(fac, s) -> true when fac may annex the free neutral village s: not under another faction's
 siege (it can't be annexed then), at most CLAIM_HOPS zones from fac's territory (Zone.getDistanceToPlayerTerritory:
-1 = bordering), the battle forecast at s (aimod_forecast, attack, all our armies, over CLAIM_FC_T = the walk of
-CLAIM_R: a rival stack standing there or heading there counts, with its militia) >= ENTER. Other factions' positions are not consulted.
+1 = bordering), the battle forecast at s (aimod_forecast, attack, all our armies, over CLAIM_FC_T = 60 s, ~350u radius:
+a rival stack standing there or heading there counts, with its militia) >= CLAIM_FC_BAR (1.00). Other factions'
+positions are not consulted.
 True when s has an owner (taking it is a normal war decision) or no siege object (cost unknown). The caller gates
 only while some other candidate has a cost (everything free: no lure). In a trap (true on error)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 
-CLAIM_FC_T = CLAIM_R // CONTEST_SPD  # s: the forecast window (the walk of CLAIM_R)
+CLAIM_FC_T = 60     # s: forecast window (~350-360u at CONTEST_SPD = 6; down from 100s / 600u)
+CLAIM_FC_BAR = 1.0  # forecast ratio bar for free Annex (down from ENTER = 1.50: free cost is an opportunity, never a penalty)
 
 
 def build_fclaim(cx, forecast):
@@ -44,8 +46,7 @@ def build_fclaim(cx, forecast):
     h0 = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=h0, fun=gdt.findex.value, arg0=z, arg1=0, arg2=anull)
     fb.op('JSGt', a=h0, b=b.const('i32', CLAIM_HOPS), offset='no')
-    # able: the battle forecast there (the shared measure, rules/forecast.py; was aimod_own within CLAIM_R vs
-    # aimod_react within LOCAL) clears ENTER
+    # able: the battle forecast there (the shared measure, rules/forecast.py) clears CLAIM_FC_BAR (1.00) over CLAIM_FC_T (60s)
     fc = fb.reg(cx.t('f64'))
     t_true = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=t_true, value=True)
@@ -56,7 +57,7 @@ def build_fclaim(cx, forecast):
     mo, mt = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _fc_sides(fb, b, cx, 0, mo, mt, 'no')
     fb.op('JSLte', a=mo, b=b.const('f64', 0), offset='no')
-    fb.op('JSGte', a=fc, b=_ratio(fb, b, ENTER), offset='end')
+    fb.op('JSGte', a=fc, b=_ratio(fb, b, CLAIM_FC_BAR), offset='end')
     fb.label('no')
     fb.op('Bool', dst=ok, value=False)
     fb.label('end')

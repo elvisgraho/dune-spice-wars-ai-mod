@@ -54,6 +54,14 @@ VS_DESP_K = 0.65              # Hegemony Emergency Tier 2 vstrike power multipli
 VS_EMERG_OWN_W = 0.30         # Hegemony Emergency Tier 1 global owner_pw floor weight (down from 0.45)
 VS_DESP_OWN_W = 0.15          # Hegemony Emergency Tier 2 global owner_pw floor weight (down from 0.45)
 UNTARGET_IDS = ('FreedforAll', 'Freed', 'Taxed', 'NukeDevastated')  # village traits with attribute Untargetable
+OCCHOLD_LIB_GUARD = 3         # enemy-owned Liberate/Annex: required healthy pinned guard count before rolling surplus on
+OCCHOLD_LOCAL_TH_K = 0.50     # release surplus when LOCAL (250u) threat <= 0.50 * pinned_pw
+RESCUE_OCC_MAX = 3            # decaying-occupation rescue: dispatch up to 3 nearest healthy armies
+RESCUE_OCC_R = 280.0          # decaying-occupation rescue: max search radius (map units)
+RESCUE_OCC_LIFE = 0.45        # decaying-occupation rescue: min army life ratio
+RESCUE_OCC_SUP = 0.35         # decaying-occupation rescue: min army supply ratio
+RESCUE_OCC_T = 8.0            # decaying-occupation rescue: per-army dispatch throttle (s)
+VS_EMERG_NEUT_GAIN = 120.0    # Hegemony Emergency: neutral village must be > 120u closer to leader Main Base than ndland
 
 
 def _order_on_actions(fb, b, cx, orders, target, actions, yes):
@@ -156,9 +164,10 @@ def skip_own_siege_order(fb, b, cx, orders, target, ent, be, yes, *, helpers=Non
 
 def _build_occ_uncontested(cx, helpers):
     """aimod_occ_uncontested(fac, s) -> bool: true when `s` (`ent.Structure`) is already occupied by `fac` with a live
-    `occupationAction`, not `contested`, no `hasActiveMilitia()`, and uncontested by hostile threat:
-    - neutral (`owner == null`) or non-Annex (Liberate/Pillage): `threat(fac, s, LOCAL) <= 0`
-    - enemy-owned `Annex`: `threat(fac, s, 2 * LOCAL) <= 0` AND `owner_pw(fac, s) <= 0`."""
+    `occupationAction`, not `contested`, no `hasActiveMilitia()`, and safe to leave to `occhold`:
+    - neutral (`owner == null`) or enemy `Pillage`: `threat(fac, s, LOCAL) <= 0`
+    - enemy-owned `Liberate` or `Annex`: `>= OCCHOLD_LIB_GUARD` (3) healthy in-range occupiers AND local threat
+      (`LOCAL` = 250u) `<= OCCHOLD_LOCAL_TH_K * pinned_pw` (top-3 healthy occupiers' power), matching `occhold.py`."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure')], cx.t('bool'))
     b = B(fb)
     fac, s = 0, 1
@@ -174,27 +183,88 @@ def _build_occ_uncontested(cx, helpers):
     fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='end')
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=se, src=s)
-    zero = b.const('f64', 0)
-    eann = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=eann, value=False)
-    rad = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rad, src=b.const('f64', LOCAL))
+    zero, local = b.const('f64', 0), b.const('f64', LOCAL)
+    is_la = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=is_la, value=False)
     vo = b.call('ent.Entity.get_owner', se)
-    fb.op('JNull', reg=vo, offset='chk_th')
-    fb.op('JEq', a=vo, b=fac, offset='chk_th')
+    fb.op('JNull', reg=vo, offset='chk_neut')
+    fb.op('JEq', a=vo, b=fac, offset='chk_neut')
     kind = b.call('ent.comp.SiegeComponent.getOccupationActionKind', sg)
-    fb.op('JNull', reg=kind, offset='chk_th')
-    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='chk_th')
-    fb.op('Bool', dst=eann, value=True)
-    fb.op('Mov', dst=rad, src=b.const('f64', 2 * LOCAL))
-    fb.label('chk_th')
+    fb.op('JNull', reg=kind, offset='chk_neut')
+    fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Liberate'))), b=b.const('i32', 0), offset='set_la')
+    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='chk_neut')
+    fb.label('set_la')
+    fb.op('Bool', dst=is_la, value=True)
+    fb.label('chk_neut')
+    fb.op('JTrue', cond=is_la, offset='chk_la')
     th = fb.reg(cx.t('f64'))
-    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=se, arg2=rad)
+    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=se, arg2=local)
     fb.op('JSGt', a=th, b=zero, offset='end')
-    fb.op('JFalse', cond=eann, offset='ok')
-    if 'owner_pw' in helpers:
-        fb.op('Call2', dst=th, fun=helpers['owner_pw'], arg0=fac, arg1=s)
-        fb.op('JSGt', a=th, b=zero, offset='end')
+    fb.op('JAlways', offset='ok')
+    fb.label('chk_la')
+    # Enemy-owned Liberate/Annex: require >= OCCHOLD_LIB_GUARD (3) healthy in-range occupiers and low local threat
+    occ_apd = b.field(sg, 'occupyingArmies')
+    fb.op('JNull', reg=occ_apd, offset='end')
+    occ_raw = b.field(occ_apd, 'array')
+    fb.op('JNull', reg=occ_raw, offset='end')
+    occ_arr = b.cast(occ_raw, 'hl.types.ArrayObj')
+    fb.op('JNull', reg=occ_arr, offset='end')
+    olen = b.field(occ_arr, 'length')
+    fb.op('JSLt', a=olen, b=b.const('i32', OCCHOLD_LIB_GUARD), offset='end')
+    life_min, sup_min = _ratio(fb, b, PICK_LIFE), _ratio(fb, b, DR_HOLD_SUP)
+    i, hcnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=hcnt, src=b.const('i32', 0))
+    p, sq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    p1, p2, p3 = (fb.reg(cx.t('f64')) for _ in range(3))
+    for pr in (p1, p2, p3):
+        fb.op('Mov', dst=pr, src=zero)
+    a = _army_loop(fb, b, occ_arr, olen, i, 'ol', 'od')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', a), b=fac, offset='ol')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, a), offset='ol')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='ol')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=life_min, offset='ol')
+    _supply_share(fb, b, cx, a, 'ol', q=sq)
+    fb.op('JSLt', a=sq, b=sup_min, offset='ol')
+    fb.op('Incr', dst=hcnt)
+    if 'pw' in helpers:
+        fb.op('Call1', dst=p, fun=helpers['pw'], arg0=a)
+    else:
+        fb.op('Mov', dst=p, src=zero)
+    fb.op('JSLte', a=p, b=p1, offset='o2')
+    fb.op('Mov', dst=p3, src=p2)
+    fb.op('Mov', dst=p2, src=p1)
+    fb.op('Mov', dst=p1, src=p)
+    fb.op('JAlways', offset='ol')
+    fb.label('o2')
+    fb.op('JSLte', a=p, b=p2, offset='o3')
+    fb.op('Mov', dst=p3, src=p2)
+    fb.op('Mov', dst=p2, src=p)
+    fb.op('JAlways', offset='ol')
+    fb.label('o3')
+    fb.op('JSLte', a=p, b=p3, offset='ol')
+    fb.op('Mov', dst=p3, src=p)
+    fb.op('JAlways', offset='ol')
+    fb.label('od')
+    fb.op('JSLt', a=hcnt, b=b.const('i32', OCCHOLD_LIB_GUARD), offset='end')
+    th_fn = helpers.get('nvil_threat') or helpers['threat']
+    fb.op('Call3', dst=th, fun=th_fn, arg0=fac, arg1=se, arg2=local)
+    if 'neutral' in helpers:
+        fb.op('Call3', dst=sq, fun=helpers['neutral'], arg0=fac, arg1=se, arg2=local)
+        fb.op('Add', dst=th, a=th, b=sq)
+    if 'cover' in helpers:
+        no_ent = fb.reg(cx.t('ent.Entity'))
+        fb.op('Null', dst=no_ent)
+        t_false = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=t_false, value=False)
+        no_arr = fb.reg(cx.t('hl.types.ArrayObj'))
+        fb.op('Null', dst=no_arr)
+        fb.op('CallN', dst=sq, fun=helpers['cover'], args=[fac, se, no_ent, t_false, no_arr])
+        fb.op('Add', dst=th, a=th, b=sq)
+    pin_pw = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=pin_pw, a=p1, b=p2)
+    fb.op('Add', dst=pin_pw, a=pin_pw, b=p3)
+    fb.op('Mul', dst=pin_pw, a=pin_pw, b=_ratio(fb, b, OCCHOLD_LOCAL_TH_K))
+    fb.op('JSGt', a=th, b=pin_pw, offset='end')
     fb.label('ok')
     fb.op('Bool', dst=res, value=True)
     fb.label('end')
@@ -545,3 +615,280 @@ def ff_gather_point(fb, b, cx, fac, ffv, stg, gather_d, gpx, gpy, gpq, gpd, done
     fb.label(u + 'h')
     fb.op('Mov', dst=gpx, src=b.field(ffgs, 'posx'))
     fb.op('Mov', dst=gpy, src=b.field(ffgs, 'posy'))
+
+
+def _emit_fh_occ_hold(cx):
+    """Standalone HL helper (non-`build_*`, 0 extra regs in `build_bk_campaign`): `(fac, siege) -> bool`.
+    Returns True to keep holding Phase 2, False to release:
+    - No `occupationAction` yet or `Annex`: True.
+    - `Liberate`: True while contested, militia active, or fewer than `OCCHOLD_LIB_GUARD` (3) healthy in-range
+      occupiers; False once >= 3 healthy occupiers are pinned inside the ring (kept by `occhold`).
+    - Anything else (e.g. `Pillage`): False."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.comp.SiegeComponent')], cx.t('bool'))
+    b = B(fb)
+    fac, siege = 0, 1
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=siege, offset='end')
+    fb.op('JNull', reg=b.field(siege, 'occupationAction'), offset='hold')
+    kind = b.call('ent.comp.SiegeComponent.getOccupationActionKind', siege)
+    fb.op('JNull', reg=kind, offset='end')
+    fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='hold')
+    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Liberate'))), b=b.const('i32', 0), offset='end')
+    fb.op('JTrue', cond=b.field(siege, 'contested'), offset='hold')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', siege), offset='hold')
+    occ_apd = b.field(siege, 'occupyingArmies')
+    fb.op('JNull', reg=occ_apd, offset='hold')
+    occ_raw = b.field(occ_apd, 'array')
+    fb.op('JNull', reg=occ_raw, offset='hold')
+    occ_arr = b.cast(occ_raw, 'hl.types.ArrayObj')
+    fb.op('JNull', reg=occ_arr, offset='hold')
+    olen = b.field(occ_arr, 'length')
+    fb.op('JSLt', a=olen, b=b.const('i32', OCCHOLD_LIB_GUARD), offset='hold')
+    life_min, sup_min = _ratio(fb, b, PICK_LIFE), _ratio(fb, b, DR_HOLD_SUP)
+    i, hcnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    sq = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=hcnt, src=b.const('i32', 0))
+    a = _army_loop(fb, b, occ_arr, olen, i, 'fhl', 'hold')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', a), b=fac, offset='fhl')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', siege, a), offset='fhl')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='fhl')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=life_min, offset='fhl')
+    _supply_share(fb, b, cx, a, 'fhl', q=sq)
+    fb.op('JSLt', a=sq, b=sup_min, offset='fhl')
+    fb.op('Incr', dst=hcnt)
+    fb.op('JSGte', a=hcnt, b=b.const('i32', OCCHOLD_LIB_GUARD), offset='end')
+    fb.op('JAlways', offset='fhl')
+    fb.label('hold')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def fh_occ_hold(fb, b, cx, fac, siege, ok, no):
+    """Phase-2 foothold hold check for `_foothold_wait_left`: delegates to cached `_emit_fh_occ_hold`."""
+    fid = cx.__dict__.get('_fh_occ_hold_fid')
+    if fid is None:
+        fid = _emit_fh_occ_hold(cx)
+        cx.__dict__['_fh_occ_hold_fid'] = fid
+    r = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=r, fun=fid, arg0=fac, arg1=siege)
+    fb.op('JTrue', cond=r, offset=ok)
+    fb.op('JAlways', offset=no)
+
+
+def _emit_skip_other_occhold(cx, helpers):
+    """Standalone HL helper: `(army, tgt) -> bool`, True when `army` is pinned by `occhold` on a DIFFERENT village."""
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
+    b = B(fb)
+    army, tgt = 0, 1
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=army, offset='end')
+    ocs = b.field(army, 'occupiedStructure')
+    fb.op('JNull', reg=ocs, offset='end')
+    oce = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=oce, src=ocs)
+    fb.op('JEq', a=oce, b=tgt, offset='end')
+    fb.op('Call1', dst=res, fun=helpers['occhold'], arg0=army)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def skip_other_occhold(fb, b, cx, helpers, army, tgt, skip, *, new_ids=None, tmp=None):
+    """Skip `army` in power/pack counts for `tgt` when `army` is pinned by `occhold` on a DIFFERENT village (0 regs with `tmp`)."""
+    if 'occhold' not in helpers:
+        return
+    key = '_sk_oocc'
+    if key not in helpers:
+        helpers[key] = _emit_skip_other_occhold(cx, helpers)
+    if new_ids is not None:
+        new_ids.add(helpers[key])
+    r = fb.reg(cx.t('bool')) if tmp is None else tmp
+    fb.op('Call2', dst=r, fun=helpers[key], arg0=army, arg1=tgt)
+    fb.op('JTrue', cond=r, offset=skip)
+
+
+def _emit_rescue_decay_occ(cx, helpers):
+    """Decaying-occupation rescue sweeper emitted as its own HL function (non-`build_*` so `inject._trap_src()` stays
+    on `bkcamp.build_bk_campaign`, adding 0 registers to `build_bk_campaign`). Args: `(fac, st)` -> void.
+    Scans `st.villages` for any living village with `getOccupierFaction(sg) == fac`, `occupationAction != null`, and
+    no occupier in range (`!hasOccupierInRange(sg)` -> decaying!), and dispatches up to `RESCUE_OCC_MAX` (3) nearest
+    healthy (`life >= 0.45`, `sup >= 0.35`, `!isFighting`, `!isFlying`, not occupying another village, not in Phase-2
+    `MARCH_GO`) own armies within `RESCUE_OCC_R` (280u) via `ArmySiege` (`<= BC_DR_AT`) or `Move` to `(v.posx, v.posy)`."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('logic.state.State')], cx.t('void'))
+    b = B(fb)
+    fac, st = 0, 1
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    fb.op('JNull', reg=fac, offset='ro_d')
+    fb.op('JNull', reg=st, offset='ro_d')
+    vils = b.field(st, 'villages')
+    fb.op('JNull', reg=vils, offset='ro_d')
+    my, mlen = _my_armies(fb, b, fac, 'ro_d')
+    t = b.field(st, 'time')
+    t_d = fb.dyn(t)
+    m_mg = _global_map(fb, b, cx, bks.MARCH_GO)
+    m_mv = _global_map(fb, b, cx, 'bcmv')
+    m_fb = _global_map(fb, b, cx, 'bcffb')
+    m_fs = _global_map(fb, b, cx, 'bcffs')
+    m_af = _global_map(fb, b, cx, 'bcaf')
+    m_rt = _global_map(fb, b, cx, 'bcresc')
+    life_min, sup_min = _ratio(fb, b, RESCUE_OCC_LIFE), _ratio(fb, b, RESCUE_OCC_SUP)
+    max_r, big_d = b.const('f64', RESCUE_OCC_R), b.const('f64', RESCUE_OCC_R + 1.0)
+    dr_at, rt_t, f0 = b.const('f64', BC_DR_AT), b.const('f64', RESCUE_OCC_T), b.const('f64', 0)
+    k, j = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    ve, ae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    d, sq, age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    a1, a2, a3 = (fb.reg(cx.t('ent.Army')) for _ in range(3))
+    d1, d2, d3 = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head('ro_vl')
+    fb.op('JSGte', a=k, b=b.field(vils, 'length'), offset='ro_d')
+    vs = b.cast(b.call('hl.types.ArrayObj.getDyn', vils, k), 'ent.Structure')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=vs, offset='ro_vl')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', vs), offset='ro_vl')
+    fb.op('Mov', dst=ve, src=vs)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ve), offset='ro_vl')
+    sg = b.field(vs, 'siege')
+    fb.op('JNull', reg=sg, offset='ro_vl')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset='ro_vl')
+    fb.op('JNull', reg=b.field(sg, 'occupationAction'), offset='ro_vl')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasOccupierInRange', sg), offset='ro_vl')
+    vo = b.call('ent.Entity.get_owner', ve)
+    fb.op('JNull', reg=vo, offset='ro_sc')
+    fb.op('JEq', a=vo, b=fac, offset='ro_sc')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, vo), offset='ro_vl')
+    fb.label('ro_sc')
+    for ar, dr in ((a1, d1), (a2, d2), (a3, d3)):
+        fb.op('Null', dst=ar)
+        fb.op('Mov', dst=dr, src=big_d)
+    a = _army_loop(fb, b, my, mlen, j, 'ro_al', 'ro_ad')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='ro_al')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='ro_al')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset='ro_al')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='ro_al')
+    fb.op('JNotNull', reg=b.field(a, 'occupiedStructure'), offset='ro_al')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', m_mg, fb.dyn(a)), offset='ro_al')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=life_min, offset='ro_al')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=f0, offset='ro_sp')
+    fb.op('SDiv', dst=sq, a=b.call('ent.Army.get_supply', a), b=b.call('ent.Army.get_maxSupply', a))
+    fb.op('JSLt', a=sq, b=sup_min, offset='ro_al')
+    fb.label('ro_sp')
+    # Skip armies already dispatched to rescue another decaying village on this exact tick
+    rtv0 = b.call('haxe.ds.ObjectMap.get', m_rt, fb.dyn(a))
+    fb.op('JNull', reg=rtv0, offset='ro_di')
+    fb.op('SafeCast', dst=age, src=rtv0)
+    fb.op('JEq', a=age, b=t, offset='ro_al')
+    fb.label('ro_di')
+    fb.op('Mov', dst=ae, src=a)
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', ae, ve))
+    fb.op('JSGt', a=d, b=max_r, offset='ro_al')
+    fb.op('JSGte', a=d, b=d1, offset='ro_s2')
+    fb.op('Mov', dst=a3, src=a2)
+    fb.op('Mov', dst=d3, src=d2)
+    fb.op('Mov', dst=a2, src=a1)
+    fb.op('Mov', dst=d2, src=d1)
+    fb.op('Mov', dst=a1, src=a)
+    fb.op('Mov', dst=d1, src=d)
+    fb.op('JAlways', offset='ro_al')
+    fb.label('ro_s2')
+    fb.op('JSGte', a=d, b=d2, offset='ro_s3')
+    fb.op('Mov', dst=a3, src=a2)
+    fb.op('Mov', dst=d3, src=d2)
+    fb.op('Mov', dst=a2, src=a)
+    fb.op('Mov', dst=d2, src=d)
+    fb.op('JAlways', offset='ro_al')
+    fb.label('ro_s3')
+    fb.op('JSGte', a=d, b=d3, offset='ro_al')
+    fb.op('Mov', dst=a3, src=a)
+    fb.op('Mov', dst=d3, src=d)
+    fb.op('JAlways', offset='ro_al')
+    fb.label('ro_ad')
+    for idx, (rx, rd) in enumerate(((a1, d1), (a2, d2), (a3, d3))):
+        nxt = f'ro_x{idx}'
+        go_lbl = f'ro_g{idx}'
+        mv_lbl = f'ro_m{idx}'
+        fb.op('JNull', reg=rx, offset=nxt)
+        rxd = fb.dyn(rx)
+        rtv = b.call('haxe.ds.ObjectMap.get', m_rt, rxd)
+        fb.op('JNull', reg=rtv, offset=go_lbl)
+        fb.op('SafeCast', dst=age, src=rtv)
+        fb.op('Sub', dst=age, a=t, b=age)
+        fb.op('JSGte', a=age, b=rt_t, offset=go_lbl)
+        fb.op('JNotNull', reg=b.call('ent.Entity.getActionDesc', rx), offset=nxt)
+        fb.label(go_lbl)
+        for mp_ in (m_rt, m_mv, m_fb, m_fs, m_af):
+            b.call('haxe.ds.ObjectMap.set', mp_, rxd, t_d)
+        fb.op('JSGt', a=rd, b=dr_at, offset=mv_lbl)
+        fb.op('Mov', dst=ae, src=rx)
+        _do_on(fb, b, cx, ae, 'ArmySiege', ve, fac)
+        fb.op('JAlways', offset=nxt)
+        fb.label(mv_lbl)
+        _move_to(fb, b, cx, rx, b.field(ve, 'posx'), b.field(ve, 'posy'), fac)
+        fb.label(nxt)
+    fb.op('JAlways', offset='ro_vl')
+    fb.label('ro_d')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    return fb.build()
+
+
+def emit_rescue_decay_occ(fb, cx, helpers, fac, st, *, new_ids=None, void=None):
+    """Call `_emit_rescue_decay_occ` (cached in `helpers`, registered in `new_ids`), adding 0 regs to caller."""
+    key = '_rescue_occ'
+    if key not in helpers:
+        helpers[key] = _emit_rescue_decay_occ(cx, helpers)
+    if new_ids is not None:
+        new_ids.add(helpers[key])
+    dst = fb.reg(cx.t('void')) if void is None else void
+    fb.op('Call2', dst=dst, fun=helpers[key], arg0=fac, arg1=st)
+
+
+def _build_vs_emerg_neut_block(cx, helpers):
+    """aimod_vs_enb(st, fac, ld, ffc) -> bool: True during Hegemony Emergency (`tier >= 1`) when neutral village `ffc`
+    is NOT strictly closer to `ld`'s Main Base than our nearest owned no-drain structure (`dist(v, lbase) + 120 >= ndland`)."""
+    fb = FB(cx, [cx.t('logic.state.State'), cx.t('ent.Faction'), cx.t('ent.Faction'), cx.t('ent.Entity')], cx.t('bool'))
+    b = B(fb)
+    st, fac, ld, ffc = 0, 1, 2, 3
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=st, offset='end')
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=ld, offset='end')
+    fb.op('JNull', reg=ffc, offset='end')
+    tier = fb.reg(cx.t('i32'))
+    emit_heg_emerg(fb, b, cx, st, fac, ld, tier)
+    fb.op('JSLte', a=tier, b=b.const('i32', 0), offset='end')
+    lbase = b.call('ent.Faction.get_mainBase', ld)
+    fb.op('JNull', reg=lbase, offset='blk')
+    lbe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=lbe, src=lbase)
+    ndl, dv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=ndl, fun=helpers['ndland'], arg0=fac, arg1=lbe)
+    fb.op('Mov', dst=dv, src=b.call('ent.Entity.getDistTo', ffc, lbe))
+    fb.op('Add', dst=dv, a=dv, b=b.const('f64', VS_EMERG_NEUT_GAIN))
+    fb.op('JSLt', a=dv, b=ndl, offset='end')
+    fb.label('blk')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def vs_emerg_neut_block(fb, b, cx, helpers, st, fac, ld, ffc, block_lbl, *, new_ids=None, tmp=None):
+    """During Hegemony Emergency (`tier >= 1`), jump to `block_lbl` when neutral village `ffc` fails `dist(v, lbase) + 120 < ndland`."""
+    if 'ndland' not in helpers:
+        return
+    key = '_vs_enb'
+    if key not in helpers:
+        helpers[key] = _build_vs_emerg_neut_block(cx, helpers)
+    if new_ids is not None:
+        new_ids.add(helpers[key])
+    r = fb.reg(cx.t('bool')) if tmp is None else tmp
+    fb.op('Call4', dst=r, fun=helpers[key], arg0=st, arg1=fac, arg2=ld, arg3=ffc)
+    fb.op('JTrue', cond=r, offset=block_lbl)

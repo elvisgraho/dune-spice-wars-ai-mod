@@ -46,15 +46,14 @@ UPG_T = 75           # s: roster-upgrade disband cooldown per faction (1 unit pe
 UPG_CP_FREE = 5.0    # free CP below this cannot fit a 5-CP Elite / Artillery Drone (matches doctrine CP_HOLD_FREE;
                      # must be > 3 so a 3-CP Conscript disband from 0 -> 3 CP can take a second step 3 -> 6 CP)
 UPG_MIN_CAP = 45.0   # minimum CP cap before upgrading T1 roster (matches doctrine CP_HOLD_CAP)
-UPG_MIN_SOL = 600.0  # minimum Solari stock before disbanding a T1 unit to upgrade
-UPG_MIN_MP = 120.0   # minimum Manpower stock before disbanding a T1 unit to upgrade
+UPG_MIN_SOL = 500.0  # minimum Solari stock before disbanding a T1 unit to upgrade
+UPG_MIN_MP = 80.0    # minimum Manpower stock before disbanding a T1 unit to upgrade
 UPG_MIN_T = 2200.0   # s: midgame time gate (or UPG_MIN_HEG Hegemony)
 UPG_MIN_HEG = 5000.0 # Hegemony alternative to UPG_MIN_T for early-booming factions
 UPG_MIN_UNITS = 10   # minimum live CP-bearing armies before any upgrade disband
 UPG_T1_HIGH = 6      # T1 count that allows upgrading even with >= UPG_HI_CAP elites
 UPG_T1_LOW = 5       # T1 count that allows upgrading while elite/heavy count < UPG_HI_CAP
 UPG_HI_CAP = 4       # elite/heavy count threshold paired with UPG_T1_LOW
-UPG_HOME_R = 450.0   # max distance from active main base for a safe home disband candidate
 UPG_PROTECT = 3      # AIOrderType.Protect (MILITARY=1, DEFENSE=2, PROTECT=3)
 UPG_RES_HEG = 7      # resource sheet index of Hegemony (ent.Faction.getResource)
 
@@ -96,11 +95,11 @@ def _roster_upgrade_tables():
 
 
 def _roster_upgrade_step(fb, b, cx, helpers, up_t):
-    """T1 -> T2/T3 roster upgrade when CP-capped (reg 0 = ResourceManager): at most 1 idle home T1 basic infantry
+    """T1 -> T2/T3 roster upgrade when CP-capped (reg 0 = ResourceManager): at most 1 idle safe-regen T1 basic infantry
     disbanded per UPG_T s when 0 <= cp_free < UPG_CP_FREE, cap >= UPG_MIN_CAP, Solari >= UPG_MIN_SOL, Manpower >=
     UPG_MIN_MP, midgame (t >= UPG_MIN_T or Hegemony >= UPG_MIN_HEG), main base queue is empty, at least one higher-tier
     unit of the faction is unlocked and blocked solely by CommandPoint (`checkRecruit == MissingUpkeepResources([CP])`),
-    no owned structure is fighting/under siege/occupied, total CP armies >= UPG_MIN_UNITS, and T1 count >= UPG_T1_HIGH
+    no owned Main Base is fighting/under siege/occupied, total CP armies >= UPG_MIN_UNITS, and T1 count >= UPG_T1_HIGH
     (or >= UPG_T1_LOW with elite/heavy count < UPG_HI_CAP). Logs `cpupg`."""
     t1_ids, hi_ids, hi_by_fac = _roster_upgrade_tables()
     if not t1_ids or not hi_by_fac:
@@ -188,7 +187,7 @@ def _roster_upgrade_step(fb, b, cx, helpers, up_t):
         fb.label(nf)
     fb.op('JAlways', offset='u_end')
     fb.label('u_hi_ok')
-    # Never upgrade-disband while any own main base or village is fighting, under siege, or occupied
+    # Never upgrade-disband while any own Main Base is fighting, under siege, or occupied (ignore distant village skirmishes)
     sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset='u_st_ok')
     vi = fb.reg(cx.t('i32'))
@@ -199,6 +198,7 @@ def _roster_upgrade_step(fb, b, cx, helpers, up_t):
     vd = b.call('hl.types.ArrayObj.getDyn', sts, vi)
     fb.op('Incr', dst=vi)
     vs = b.as_a(vd, 'ent.Structure', 'u_stl')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', vs), offset='u_stl')
     fb.op('Mov', dst=ve, src=vs)
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ve), offset='u_end')
     vsg = b.field(vs, 'siege')
@@ -255,7 +255,6 @@ def _roster_upgrade_step(fb, b, cx, helpers, up_t):
     fb.op('JNull', reg=az, offset='u_zok')
     fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', az), offset='u_al')
     fb.label('u_zok')
-    fb.op('JSGt', a=_base_dist(fb, b, ae, fac), b=b.const('f64', UPG_HOME_R), offset='u_al')
     fb.op('JNull', reg=ords, offset='u_ook')
     fb.op('Mov', dst=oi, src=b.const('i32', 0))
     b.loop_head('u_ol')

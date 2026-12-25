@@ -75,14 +75,15 @@ MILB_MIN_STRUCTS = 6            # min owned structures for MilitaryBase CP-cap b
 MILB_SOL_NET_MIN = 30           # min net Solari/day for MilitaryBase (-12 Sol/d upkeep)
 MILB_WATER_MIN = 8              # min net Water/day for MilitaryBase (-2 Water/d upkeep)
 MILB_TARGET_HI = 2              # empire-wide MilitaryBase count below which full MILB_BONUS_HI applies
-MILB_TARGET_MAX = 3             # max empire-wide MilitaryBase count receiving CP-cap boost (2-3 by midgame)
+MILB_TARGET_MAX = 4             # standard max empire-wide MilitaryBase count receiving CP-cap boost (scales to 70 CP)
+MILB_TARGET_BOOM = 5            # booming-economy max MilitaryBase count when sol_net >= MILB_BOOM_SOL_NET (scales to 75 CP)
+MILB_BOOM_SOL_NET = 250         # net Solari/day threshold unlocking 5th MilitaryBase CP-cap boost
 MILB_BONUS_HI = 48              # MilitaryBase boost when cp_free < 5, structs >= 6, count < 2
-MILB_BONUS_LO = 32              # MilitaryBase boost when cp_free < 5, structs >= 6, count == 2
+MILB_BONUS_LO = 32              # MilitaryBase boost when cp_free < 5, structs >= 6, count in [2, max)
 FC_GROSS_TARGET = 20            # target gross FuelCell production for dfuel factions (Cronos + drones + airfields)
-FC_CRIT_FREE = 10               # free FuelCell below which dfuel FuelCellFactory gets critical early/midgame boost
-FC_EARLY_T = 2800               # game time cutoff for early FuelCellFactory critical boost
-FC_MIN_STRUCTS = 6              # min owned structures keeping FuelCellFactory critical boost active
+FC_CRIT_FREE = 10               # free FuelCell below which dfuel FuelCellFactory / Main_FusionPlant gets critical boost
 FC_CRIT_BONUS = 145             # critical FuelCellFactory boost (beats Main_* reservations so 150-PC factory builds immediately)
+FC_FUSION_CRIT_BONUS = 45       # extra Main_FusionPlant boost when dfuel & (fc_cap < 20 or fc_free < 10)
 MAINT_SOL_LOW = 80              # net Solari/day below which MaintenanceCenter gets extra upkeep-hygiene boost
 MAINT_SOL_CRIT = 30             # net Solari/day below which MaintenanceCenter gets critical upkeep-hygiene boost
 MAINT_WAT_MIN = 6               # min net Water/day for extra MaintenanceCenter boost (-2 Water/d upkeep)
@@ -434,20 +435,16 @@ def emit_mp_emerg(fb, b, cx, fac, s, res):
 
 
 def emit_fcf_bonus(fb, b, cx, fac, res, t, fc_low, fc_low_bonus, fc_need, fc_bonus):
-    """Boost `FuelCellFactory` for `dfuel` factions (verified by caller): strong early/midgame push (`FC_CRIT_BONUS`)
-    while gross FuelCell < `FC_GROSS_TARGET` (20) or free FuelCell < `FC_CRIT_FREE` (10) (when `t <= FC_EARLY_T` or
-    `structs >= FC_MIN_STRUCTS`), else `fc_low_bonus` below `fc_low` and `fc_bonus` below `fc_need`."""
+    """Boost `FuelCellFactory` on eligible `GeothermalEnergy`/`R_Volcano` villages for `dfuel` factions (verified by
+    caller): unconditional critical push (`FC_CRIT_BONUS`) whenever gross FuelCell < `FC_GROSS_TARGET` (20) or free
+    FuelCell < `FC_CRIT_FREE` (10), else `fc_low_bonus` below `fc_low` and `fc_bonus` below `fc_need`."""
+    del t
     u = _uid('fcf')
     c_fc = b.const('i32', RES_FUEL)
     fcn = b.call('ent.Faction.getCachedResNetProd', fac, c_fc)
     fcc = b.call('ent.Faction.getCachedResProd', fac, c_fc)
-    fb.op('JSLt', a=fcc, b=b.const('f64', FC_GROSS_TARGET), offset=u + 'c')
+    fb.op('JSLt', a=fcc, b=b.const('f64', FC_GROSS_TARGET), offset=u + 'cb')
     fb.op('JSGte', a=fcn, b=b.const('f64', FC_CRIT_FREE), offset=u + 'n')
-    fb.label(u + 'c')
-    fb.op('JSLte', a=t, b=b.const('f64', FC_EARLY_T), offset=u + 'cb')
-    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=sts, offset=u + 'n')
-    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', FC_MIN_STRUCTS), offset=u + 'n')
     fb.label(u + 'cb')
     fb.op('Add', dst=res, a=res, b=b.const('f64', FC_CRIT_BONUS))
     fb.op('JAlways', offset=u + 'd')
@@ -461,21 +458,40 @@ def emit_fcf_bonus(fb, b, cx, fac, res, t, fc_low, fc_low_bonus, fc_need, fc_bon
     fb.label(u + 'd')
 
 
+def _emit_fusion_plant_bonus(fb, b, cx, fac, k, res):
+    """Extra boost for Main Base `Main_FusionPlant` (+10 FC, the only faction-wide FC producer when no
+    `GeothermalEnergy`/`R_Volcano` tile is owned) while `dfuel` and `fc_cap < 20` or `fc_free < 10`."""
+    u = _uid('fcp')
+    done, hit = u + 'd', u + 'h'
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('Main_FusionPlant'))),
+          b=b.const('i32', 0), offset=done)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=done)
+    c_fc = b.const('i32', RES_FUEL)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResProd', fac, c_fc),
+          b=b.const('f64', FC_GROSS_TARGET), offset=hit)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, c_fc),
+          b=b.const('f64', FC_CRIT_FREE), offset=done)
+    fb.label(hit)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', FC_FUSION_CRIT_BONUS))
+    fb.label(done)
+
+
 def _emit_mil_base_bonus(fb, b, cx, s, fac, up, k, res, gkc, nref):
-    """CP-cap infrastructure boost for village `MilitaryBase` (target 2-3 by midgame when `cp_free < 5` and
-    `structs >= 6`, provided Solari net >= 30, Water net >= 8, empty slot > 0, and none here yet)."""
+    """CP-cap infrastructure boost for village `MilitaryBase` (target up to 4 standard / 5 when booming with
+    `sol_net >= 250` while `cp_free < 5` and `structs >= 6`, provided Solari net >= 30, Water net >= 8, empty
+    slot > 0, and none here yet)."""
     i32 = cx.t('i32')
     zi = b.const('i32', 0)
     u = _uid('qmb')
-    done, lp, ldone, lo = u + 'd', u + 'l', u + 'e', u + 'o'
+    done, lp, ldone, lo, mx = u + 'd', u + 'l', u + 'e', u + 'o', u + 'm'
     fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('MilitaryBase'))), b=zi, offset=done)
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP)),
           b=b.const('f64', MILB_CP_FREE), offset=done)
     sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset=done)
     fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', MILB_MIN_STRUCTS), offset=done)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', MILB_SOL_NET_MIN), offset=done)
+    soln = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSLt', a=soln, b=b.const('f64', MILB_SOL_NET_MIN), offset=done)
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
           b=b.const('f64', MILB_WATER_MIN), offset=done)
     fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset=done)
@@ -499,7 +515,12 @@ def _emit_mil_base_bonus(fb, b, cx, s, fac, up, k, res, gkc, nref):
     fb.op('Add', dst=mcnt, a=mcnt, b=mcur)
     fb.op('JAlways', offset=lp)
     fb.label(ldone)
-    fb.op('JSGte', a=mcnt, b=b.const('i32', MILB_TARGET_MAX), offset=done)
+    max_c = fb.reg(i32)
+    fb.op('Mov', dst=max_c, src=b.const('i32', MILB_TARGET_MAX))
+    fb.op('JSLt', a=soln, b=b.const('f64', MILB_BOOM_SOL_NET), offset=mx)
+    fb.op('Mov', dst=max_c, src=b.const('i32', MILB_TARGET_BOOM))
+    fb.label(mx)
+    fb.op('JSGte', a=mcnt, b=max_c, offset=done)
     fb.op('JSGte', a=mcnt, b=b.const('i32', MILB_TARGET_HI), offset=lo)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MILB_BONUS_HI))
     fb.op('JAlways', offset=done)
@@ -589,6 +610,7 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
     u = _uid('qbb')
     done, dom_chk = u + 'd', u + 'dc'
     fb.op('JNull', reg=up, offset=done)
+    _emit_fusion_plant_bonus(fb, b, cx, fac, k, res)
     sk = b.field(s, 'kind')
     fb.op('JNull', reg=sk, offset=done)
     for vk in ('Village', 'VillageFortified'):

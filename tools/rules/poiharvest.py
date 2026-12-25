@@ -52,11 +52,21 @@ def build_poi_harvest(cx, helpers, new_ids=None):
     st = _state(fb, b, cx)
     t = b.field(st, 'time')
     _tick(fb, b, cx, t, POI_T, 'end')
-    arr = b.cast(fb.get(b.field(st, 'worldEventManager'), 'worldEvents', 'array'), 'hl.types.ArrayObj')
+    wem = b.field(st, 'worldEventManager')
+    fb.op('JNull', reg=wem, offset='end')
+    arr = b.cast(fb.get(wem, 'worldEvents', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=arr, offset='end')
     alen = b.field(arr, 'length')
     zi = b.const('i32', 0)
     fb.op('JSLte', a=alen, b=zi, offset='end')
+    # Skip FieldAgents (type 4) when an agent investigation is already active (`canStartOrContinueAction` returns True
+    # during an active 60 s harvest, which spammed ~6 identical `poih m=agent` rows per real harvest in Match #41)
+    can_agent = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=can_agent, value=False)
+    fb.op('JSGt', a=b.call('logic.state.WorldEventManager.getNbAgentInvestigations', wem, fac), b=zi,
+          offset='ag_chk_done')
+    fb.op('Bool', dst=can_agent, value=True)
+    fb.label('ag_chk_done')
     # Pre-check PayResources affordability once per pass
     can_ruins = fb.reg(cx.t('bool'))
     can_caravan = fb.reg(cx.t('bool'))
@@ -105,7 +115,8 @@ def build_poi_harvest(cx, helpers, new_ids=None):
     fb.op('JNull', reg=comp, offset=head)
     sk = b.field(s, 'kind')
     fb.op('JNull', reg=sk, offset=head)
-    # A) FieldAgents (type 4) candidate check and strategic scoring
+    # A) FieldAgents (type 4) candidate check and strategic scoring (only when no agent investigation is already running)
+    fb.op('JFalse', cond=can_agent, offset='try_pay')
     fb.op('JFalse', cond=b.call('ent.comp.WorldEventComponent.canStartOrContinueAction', comp, fac, act_agent, inv),
           offset='try_pay')
     fb.op('Mov', dst=sc, src=b.const('i32', FA_DEFAULT_SCORE))

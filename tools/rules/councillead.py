@@ -75,12 +75,13 @@ LEAD_MALUS = ('ArchitecturalSurveys', 'VehicleRegulation')
 # ballot has had the Influence above the idle line, and only against a target that holds CHOAM shares (164535 c9: SaleIncentive,
 # -200 Solari of ~12k idle, took 60 Influence from the Smugglers)
 LEAD_MALUS_CHOAM = ('SaleIncentive', 'ControlledMarkets')
-# a charter the public leader is the sole candidate of while it is not yet Governor-eligible (not in `cnfin`): the first one is its
-# prerequisite (`Me_HasCharterCount` 1), each first election gives +20 Standing and 2000 Solari toward the 450 (data `firstElectionEffects`).
-# The ineligible factions' No is the only alternative the engine offers (REVERSING "No bloc"); the first pass of the ballot
-LEAD_DENY = ('CouncilJudge', 'CouncilEye', 'WaterSellerUnion')
+# a charter the public leader is a candidate for: deny it via No (when sole candidate), our own candidacy (when eligible),
+# or the leading non-racer candidate (when >= 2 candidates exist and we are ineligible); the first pass of the ballot
+LEAD_DENY = ('CouncilSpeaker', 'CouncilJudge', 'CouncilEye', 'WaterSellerUnion')
 LEAD_BONUS = ('ImperialPropaganda', 'InfrastructureValidations', 'TaxNegociations', 'CHOAMNegotiations', 'TroopInventories',
               'MilitaryService', 'SpacingGuildRessources')
+LEAD_IDLE_INF = 200.0      # idle Influence stock threshold to unlock surplus spending on LEAD_DENY / LEAD_BONUS
+LEAD_SURPLUS_FLOOR = 100.0 # Influence floor kept when WAR_RESERVE == 0 and stock >= LEAD_IDLE_INF (for LEAD_DENY / LEAD_BONUS)
 
 
 def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
@@ -171,19 +172,48 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('JNull', reg=mkt, offset=nxt)
     fb.op('JSLte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, xf), b=b.const('f64', 0), offset=nxt)
     fb.label(okc)
+    mb = cx.code.types[cx.t('EResolutionChoice')].definition
+    fi = [k.name.resolve(cx.code) for k in mb.constructs].index('RCFaction')
     ch = _nul(fb, cx.t('EResolutionChoice'))
     dnn, picked = _uid('cld'), _uid('clu')
     fb.op('JEq', a=isd, b=zi, offset=dnn)
-    # the charter denial: the leader is the sole candidate (so the engine offers the No), it is not Governor-eligible yet (no entry in
-    # `cnfin`: an eligible one is the `deny` objective's), and our ballot there is none (a ballot `lost` kept is winning or leading:
-    # it stands as it is)
+    # the charter denial: the leader is a candidate, and we have no paid winning ballot kept there (`lost` keeps winning
+    # paid ballots; free-only votes `<= fl` or 0 may still be topped up). Choice priority: No (sole candidate), ourselves
+    # (when we are eligible), or the leading non-racer candidate (when >= 2 candidates exist and we are ineligible).
     chl = _nul(fb, cx.t('EResolutionChoice'))
     _pick_choice(fb, b, cx, tr, 'self', fb.dyn(b.cast(fb.get(lead, 'kind'), 'String')), chl)
     fb.op('JNull', reg=chl, offset=nxt)
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CN_FINISH), fb.dyn(lead)), offset=nxt)
-    fb.op('JSGt', a=b.call(CR + 'getPlayerVotes', tr, fac), b=zi, offset=nxt)
+    fb.op('JSGt', a=b.call(CR + 'getPlayerVotes', tr, fac), b=b.call(CR + 'getFreeVotes', tr, fac), offset=nxt)
     _pick_choice(fb, b, cx, tr, 'no', fb.dyn(b.cast(fb.get(fac, 'kind'), 'String')), ch)
-    fb.op('JAlways', offset=picked)
+    fb.op('JNotNull', reg=ch, offset=picked)
+    _pick_choice(fb, b, cx, tr, 'self', fb.dyn(b.cast(fb.get(fac, 'kind'), 'String')), ch)
+    fb.op('JNotNull', reg=ch, offset=picked)
+    ca0 = b.cast(fb.get(tr, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ca0, offset=picked)
+    n0 = b.field(ca0, 'length')
+    e0 = fb.reg(cx.t('EResolutionChoice'))
+    te0 = fb.reg(mb.constructs[fi].params[0].value)
+    ix0, i0, bv0, av0 = (fb.reg(i32) for _ in range(4))
+    fb.op('Mov', dst=i0, src=zi)
+    fb.op('Mov', dst=bv0, src=b.const('i32', -1))
+    dlq = _uid('cldl')
+    b.loop_head(dlq)
+    fb.op('JSGte', a=i0, b=n0, offset=picked)
+    fb.op('Mov', dst=e0, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca0, i0), 'EResolutionChoice'))
+    fb.op('Incr', dst=i0)
+    fb.op('JNull', reg=e0, offset=dlq)
+    fb.op('EnumIndex', dst=ix0, value=e0)
+    fb.op('JNotEq', a=ix0, b=b.const('i32', fi), offset=dlq)
+    fb.op('EnumField', dst=te0, value=e0, construct=fi, field=0)
+    fb.op('JNull', reg=te0, offset=dlq)
+    fb.op('JEq', a=te0, b=lead, offset=dlq)
+    fb.op('JEq', a=te0, b=rival, offset=dlq)
+    _open_votes(fb, b, cx, tr, facs, nf, e0, av0)
+    fb.op('JSLte', a=av0, b=bv0, offset=dlq)
+    fb.op('Mov', dst=bv0, src=av0)
+    fb.op('Mov', dst=ch, src=e0)
+    fb.op('Mov', dst=xf, src=te0)
+    fb.op('JAlways', offset=dlq)
     fb.label(dnn)
     _pick_choice(fb, b, cx, tr, 'self', fb.dyn(b.cast(fb.get(xf, 'kind'), 'String')), ch)
     fb.label(picked)
@@ -202,8 +232,6 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     _tally(fb, b, cx, pdet, ch, nul_c, own_v, sink)
     fb.op('Sub', dst=mine, a=mine, b=own_v)
     # the opposition: the best other candidate's open votes (Bonus: the leader's alone)
-    mb = cx.code.types[cx.t('EResolutionChoice')].definition
-    fi = [k.name.resolve(cx.code) for k in mb.constructs].index('RCFaction')
     ca = b.cast(fb.get(tr, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
     fb.op('Mov', dst=theirs, src=zi)
     fb.op('JNull', reg=ca, offset=nxt)
@@ -287,7 +315,25 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('JSGte', a=line, b=rvq, offset=ln)
     fb.op('Mov', dst=line, src=rvq)
     fb.label(ln)
-    fb.op('Sub', dst=av, a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)), b=line)
+    inf_s, wchk = fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=inf_s, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
+    # Unblock idle Influence (Match #41 Corrino: inf=283..400, WAR_RESERVE==0, nosurp why=expo): when contesting/denying
+    # LEAD_DENY or LEAD_BONUS (`isb != 0`) with WAR_RESERVE == 0 and stock >= LEAD_IDLE_INF (200), lower the idle line to
+    # max(rvq, LEAD_SURPLUS_FLOOR (100)) so surplus above 100 contests charters instead of sitting capped at 400.
+    wsk, sfl_d, sfl_r = _uid('clwr'), _uid('clsf'), _uid('clsr')
+    fb.op('JEq', a=isb, b=zi, offset=sfl_d)
+    fb.op('JSLt', a=inf_s, b=b.const('f64', LEAD_IDLE_INF), offset=sfl_d)
+    fb.op('Mov', dst=wchk, src=b.const('f64', 0))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, WAR_RESERVE), fac, wsk, dst=wchk)
+    fb.label(wsk)
+    fb.op('JSGt', a=wchk, b=b.const('f64', 0), offset=sfl_d)
+    fb.op('JSLte', a=line, b=b.const('f64', LEAD_SURPLUS_FLOOR), offset=sfl_d)
+    fb.op('Mov', dst=line, src=b.const('f64', LEAD_SURPLUS_FLOOR))
+    fb.op('JSGte', a=line, b=rvq, offset=sfl_r)
+    fb.op('Mov', dst=line, src=rvq)
+    fb.label(sfl_r)
+    fb.label(sfl_d)
+    fb.op('Sub', dst=av, a=inf_s, b=line)
     # what our other ballots already pay is not above the line any more (exclude the Influence `prev` on `tr` itself
     # pays, and credit any pooled free standing CouncilVotes already on `tr` that replacing `tr` reuses)
     fb.op('Mov', dst=plc, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)))

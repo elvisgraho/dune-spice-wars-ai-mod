@@ -5,6 +5,8 @@ FRIGATE_FUEL_MIN = 10.0  # gross FuelCell production required before holding C_D
 FRIGATE_FC_CLEAR = 15.0  # free FuelCell at/above which a 5-FC C_Drone still leaves >= 10 FC for a flagship (no over-lock)
 SHIP_FC_CLEAR = 9.0      # free FuelCell below which a 5-FC C_Drone would drop free FC < 4 and lock out C_Ship (Cronos)
 SHIP_GF_MIN = 12.0       # GuildFavor floor before holding C_Drone for a 4-FC Ship (C_Ship costs 12 GuildFavor)
+DRONE_MIN_FLOOR = 2      # min live C_Drone (+ C_Drone_Deployed) before holding FC for C_Ship / flagship
+DRONE_FC_COST = 5.0      # C_Drone FuelCell upkeep (below this C_Drone cannot recruit anyway)
 RES_GUILD_FAVOR = 17     # resource sheet index of GuildFavor
 
 
@@ -74,11 +76,14 @@ def emit_mur_classify(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, k, cp_arr, fr
 
 
 def emit_frig_fc_gate(fb, b, cx, col, frig_fc_need, hold_fc):
-    """Set `hold_fc = True` during Late/Siege (`col >= 1`) when `fc_cap >= FRIGATE_FUEL_MIN` (10) and either:
+    """Set `hold_fc = True` during Late/Siege (`col >= 1`) when `fc_cap >= FRIGATE_FUEL_MIN` (10), and we EITHER
+    already field `>= DRONE_MIN_FLOOR` (2) live `C_Drone`/`C_Drone_Deployed` artillery drones OR `fc_free < DRONE_FC_COST`
+    (5, where `C_Drone` cannot recruit anyway), AND either:
     (1) a flagship is blocked ONLY by FuelCell upkeep (`frig_fc_need`) and `fc_free < FRIGATE_FC_CLEAR` (15, so once
         gross/free FC scales cleanly a 5-FC `C_Drone` is never over-locked), or
     (2) `SpacingGuildBranch` is built, `GuildFavor >= SHIP_GF_MIN` (12), and `fc_free < SHIP_FC_CLEAR` (9, so `C_Drone`
-        does not burn the last 5 FC and lock out 4-FC `C_Ship` Cronos)."""
+        does not burn the last 5 FC and lock out 4-FC `C_Ship` Cronos).
+    Never locks out the first 2 `C_Drone` artillery units when `fc_free >= 5`."""
     u = _uid('dffg')
     c_fc = b.const('i32', RES_FUEL)
     fb.op('Bool', dst=hold_fc, value=False)
@@ -86,6 +91,27 @@ def emit_frig_fc_gate(fb, b, cx, col, frig_fc_need, hold_fc):
     fc_cap = b.call('ent.Faction.getCachedResProd', 1, c_fc)
     fb.op('JSLt', a=fc_cap, b=b.const('f64', FRIGATE_FUEL_MIN), offset=u + 'd')
     fc_free = b.call('ent.Faction.getCachedResNetProd', 1, c_fc)
+    # When fc_free >= 5, never lock out C_Drone until >= DRONE_MIN_FLOOR (2) live drones exist
+    fb.op('JSLt', a=fc_free, b=b.const('f64', DRONE_FC_COST), offset=u + 'ok')
+    nd = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=nd, src=b.const('i32', 0))
+    darr = b.cast(fb.get(1, 'armies', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=darr, offset=u + 'cd')
+    dlen = b.field(darr, 'length')
+    di = fb.reg(cx.t('i32'))
+    da = _army_loop(fb, b, darr, dlen, di, u + 'al', u + 'cd', transported=True)
+    dk = b.cast(fb.get(da, 'kind'), 'String')
+    fb.op('JNull', reg=dk, offset=u + 'al')
+    for dkind in ('C_Drone', 'C_Drone_Deployed'):
+        fb.op('JEq', a=b.call('String.__compare', dk, fb.dyn(fb.string(dkind))),
+              b=b.const('i32', 0), offset=u + 'dh')
+    fb.op('JAlways', offset=u + 'al')
+    fb.label(u + 'dh')
+    fb.op('Incr', dst=nd)
+    fb.op('JAlways', offset=u + 'al')
+    fb.label(u + 'cd')
+    fb.op('JSLt', a=nd, b=b.const('i32', DRONE_MIN_FLOOR), offset=u + 'd')
+    fb.label(u + 'ok')
     fb.op('JFalse', cond=frig_fc_need, offset=u + 'sh')
     fb.op('JSGte', a=fc_free, b=b.const('f64', FRIGATE_FC_CLEAR), offset=u + 'sh')
     fb.op('Bool', dst=hold_fc, value=True)

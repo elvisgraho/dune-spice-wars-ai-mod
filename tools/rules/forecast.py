@@ -20,6 +20,8 @@ Fails safe: ratio FC_NONE (no decision changes on an error); the maps are cleare
 failed call's sides (_fc_sides / _fc_theirs) sees 0, never the previous call's place (review 2026-10-24)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_split
+from rules.intel import _ghost, _seen_map
+from rules.world import _approaching, _raider_vs
 
 FC_MAX_R = 900     # their armies counted within at most this (a long T must not pull in the whole map)
 FC_NONE = 1 << 20  # ratio when their side is 0
@@ -136,6 +138,107 @@ def emit_fc_order_aid(fb, b, cx, order, dst_dyn):
     fb.label(sk)
 
 
+def _emit_neutral_threat(fb, b, cx, pw, fac, place, r, dst):
+    """Neutral village (owner null) threat: max single at-war rival faction's threat within `r` (fog-aware, same
+    approaching / OCC_W discounts as aimod_threat) + local raiders targeting `fac` within LOCAL (250u). Two rival
+    factions are NOT a single combined defending army at a neutral village."""
+    u = _uid('nt_')
+    loop, done, owned, rlive, olive, ocnt, addf, full = (
+        u + s for s in ('l', 'd', 'o', 'rl', 'ol', 'oc', 'af', 'fl')
+    )
+    zero = b.const('f64', 0)
+    r_loc = b.const('f64', LOCAL)
+    horizon = b.const('f64', HORIZON)
+    occ_w = _ratio(fb, b, OCC_W)
+    busy_r = b.const('f64', BUSY_R)
+    rmax, rdr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rmax, src=zero)
+    fb.op('Mov', dst=rdr, src=zero)
+    fb.op('Mov', dst=dst, src=zero)
+    st = _state(fb, b, cx)
+    armies = b.field(st, 'armies')
+    fb.op('JNull', reg=armies, offset=done)
+    alen = b.field(armies, 'length')
+    rfm = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    fb.op('New', dst=rfm)
+    v_om = fb.reg(cx.t('void'))
+    fb.op('Call1', dst=v_om, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=rfm)
+    mp = _seen_map(fb, b, cx, fac)
+    now = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.field(st, 'time'))
+    qx, qy = b.field(place, 'posx'), b.field(place, 'posy')
+    ref_t = cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value
+    noref = fb.reg(ref_t)
+    fb.op('Null', dst=noref)
+    lxo = fb.reg(cx.t('ent.Faction'))
+    lwar = fb.reg(cx.t('bool'))
+    fb.op('Null', dst=lxo)
+    fb.op('Bool', dst=lwar, value=False)
+    i = fb.reg(cx.t('i32'))
+    d, eta, p, cur = (fb.reg(cx.t('f64')) for _ in range(4))
+    oe = fb.reg(cx.t('ent.Entity'))
+    x = _army_loop(fb, b, armies, alen, i, loop, done, transported=True)
+    xo = b.call('ent.Entity.get_owner', x)
+    fb.op('JNotNull', reg=xo, offset=owned)
+    _raider_vs(fb, b, x, fac, u + 'rv', loop)
+    fb.label(u + 'rv')
+    gp_r = _ghost(fb, b, cx, fac, mp, now, x, rlive, loop, qx, qy, r_loc, busy=True)
+    fb.op('Add', dst=rdr, a=rdr, b=gp_r)
+    fb.op('JAlways', offset=loop)
+    fb.label(rlive)
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', x, place))
+    fb.op('JSGt', a=d, b=r_loc, offset=loop)
+    fb.op('Call1', dst=p, fun=pw, arg0=x)
+    fb.op('Add', dst=rdr, a=rdr, b=p)
+    fb.op('JAlways', offset=loop)
+    fb.label(owned)
+    fb.op('JEq', a=xo, b=fac, offset=loop)
+    wc, wo = u + 'wc', u + 'wo'
+    fb.op('JNotEq', a=xo, b=lxo, offset=wc)
+    fb.op('JTrue', cond=lwar, offset=wo)
+    fb.op('JAlways', offset=loop)
+    fb.label(wc)
+    fb.op('Mov', dst=lxo, src=xo)
+    fb.op('Mov', dst=lwar, src=b.call('logic.state.State.areAtWar', st, fac, xo))
+    fb.op('JFalse', cond=lwar, offset=loop)
+    fb.label(wo)
+    gp_o = _ghost(fb, b, cx, fac, mp, now, x, olive, loop, qx, qy, r, busy=True)
+    fb.op('Mov', dst=p, src=gp_o)
+    fb.op('JAlways', offset=addf)
+    fb.label(olive)
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', x, place))
+    fb.op('JSLte', a=d, b=r, offset=ocnt)
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', x), offset=loop)
+    spd = b.call('ent.Unit.getSpeed', x, noref)
+    fb.op('JSLte', a=spd, b=zero, offset=loop)
+    fb.op('Sub', dst=eta, a=d, b=r)
+    fb.op('SDiv', dst=eta, a=eta, b=spd)
+    fb.op('JSGt', a=eta, b=horizon, offset=loop)
+    _approaching(fb, b, cx, x, place, d, loop)
+    fb.label(ocnt)
+    fb.op('Call1', dst=p, fun=pw, arg0=x)
+    occ = b.field(x, 'occupiedStructure')
+    fb.op('JNull', reg=occ, offset=full)
+    fb.op('Mov', dst=oe, src=occ)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', oe), b=xo, offset=full)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', oe, place), b=busy_r, offset=full)
+    fb.op('Mul', dst=p, a=p, b=occ_w)
+    fb.label(full)
+    fb.label(addf)
+    prev = b.call('haxe.ds.ObjectMap.get', rfm, fb.dyn(xo))
+    fb.op('Mov', dst=cur, src=zero)
+    fb.op('JNull', reg=prev, offset=u + 'np')
+    fb.op('SafeCast', dst=cur, src=prev)
+    fb.label(u + 'np')
+    fb.op('Add', dst=cur, a=cur, b=p)
+    b.call('haxe.ds.ObjectMap.set', rfm, fb.dyn(xo), fb.dyn(cur))
+    fb.op('JSLte', a=cur, b=rmax, offset=loop)
+    fb.op('Mov', dst=rmax, src=cur)
+    fb.op('JAlways', offset=loop)
+    fb.label(done)
+    fb.op('Add', dst=dst, a=rmax, b=rdr)
+
+
 def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, mission, owner_pw, dthreat, contest=False):
     """contest=True (aimod_forecast_c, the hunt's contest sizing): a place we contest against its besieger: its own
     militia and its owner's armies are not on their side (they fight the besieger too)."""
@@ -197,6 +300,12 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('CallN', dst=theirs, fun=dthreat, args=[0, 1, r, pown, zero])
     fb.op('JAlways', offset='thrd')
     fb.label('thrp')
+    # neutral village (st != null, po == null): max single at-war rival within r + local raiders within LOCAL
+    fb.op('JNull', reg=st, offset='thrp_pl')
+    fb.op('JNotNull', reg=po, offset='thrp_pl')
+    _emit_neutral_threat(fb, b, cx, pw, 0, 1, r, theirs)
+    fb.op('JAlways', offset='thrd')
+    fb.label('thrp_pl')
     fb.op('Call3', dst=theirs, fun=threat, arg0=0, arg1=1, arg2=r)
     fb.label('thrd')
     # Both coalition adjustments require a fight against the structure's owner. A contest is against

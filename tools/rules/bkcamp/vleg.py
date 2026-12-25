@@ -19,6 +19,7 @@ BC_VIL_ARR = 30 * SUP_DRAIN_S + SUP_RESERVE  # supply an army must still hold on
                                              # militia fight until the occupation range is entered, where the drain stops: `isInHostileZone` false in `isInOccupationRange`)
                                              # + the reserve (50 + 17 = 67). Not BC_DEP_SUP x max: that share is for the base fight, with no drain stop
 FF_SHUTTLE_GAIN = 120.0  # forward airfield/Main Base hub must save at least this much distance to target over walking
+FF_GO_SUP_MIN = 0.55     # minimum supply ratio to dispatch a unit into a hostile-zone `footgo` attack
 
 
 def _emit_ff_hub(cx, helpers):
@@ -343,19 +344,24 @@ def _foot_drop_credit(fb, b, cx, fac, tgt, yes, army=None):
     fb.label(u + 'n')
 
 
-def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, *, from_land=False, army=None, new_ids=None, tmp=None):
-    """Jump to `short` when the walk of `x` (an Entity register: an army, or our staging structure for the pick) to the village `tgt`
-    leaves it under its arrival floor (`BC_VIL_ARR`, or `SUP_RESERVE` with `_foot_drop_credit`) of supply `sup` (an f64 register);
-    falls through otherwise. The one test of "this army can walk to that village", read by the claim loop's gate, the capture's power
-    test (`_ff_power`), the pack's count and the pick's reach: they cannot disagree. Off our land the leg is the whole route to the
-    village, from our land the village's own distance to our no-drain ground ONLY when `src` is on that same connected land
-    (`dist(src, tgt) <= ndland(fac, tgt) + BC_STAGE_AT`, preventing a distant Base #1 army from borrowing Base #2's short `ndland`),
-    scaled by the route's detour (`_detour`). When `from_land=False` and foot-walking fails, a shuttle-eligible army (`_emit_vleg_shuttle`)
-    passes if it can airlift to an owned forward Airfield/Main Base and walk the remaining leg from there.
-    `from_land`: candidate pick scan starting from `nearest_nodrain_struct(fac, tgt, x)` (where `ff_gather_point` gathers the pack).
-    `walker` (bool register, claim loop only): the go is out and `x` is already off our land (more than BC_STAGE_AT from it) on the way to
-    the village: it is not refused while the route on is no longer than the way back to our land."""
-    u = _uid('vleg')
+def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None):
+    """Standalone HL helper for `_village_leg` (non-`build_*`, saves ~6 inline copies / ~3.5 KB of stack frame in
+    `build_bk_campaign`). Args: `(fac, x, tgt, sup[, army][, walker]) -> bool` (True = pass, False = short)."""
+    arg_t = [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('f64')]
+    if has_army:
+        arg_t.append(cx.t('ent.Army'))
+    if has_walker:
+        arg_t.append(cx.t('bool'))
+    fb = FB(cx, arg_t, cx.t('bool'))
+    b = B(fb)
+    fac, x, tgt, sup = 0, 1, 2, 3
+    idx = 4
+    army = idx if has_army else None
+    if has_army:
+        idx += 1
+    walker = idx if has_walker else None
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
     leg, lnd, flr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     if from_land:
         stx = fb.reg(cx.t('ent.Entity'))
@@ -365,28 +371,26 @@ def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, *, fr
         src = x
     fb.op('Call3', dst=leg, fun=helpers['rlen'], arg0=src, arg1=tgt, arg2=b.const('f64', 0))
     fb.op('Call2', dst=lnd, fun=helpers['ndland'], arg0=fac, arg1=src)
-    fw, bk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # the route on / the way back to our land (read by `walker` below)
+    fw, bk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=fw, src=leg)
     fb.op('Mov', dst=bk, src=lnd)
-    fb.op('JSGt', a=lnd, b=b.const('f64', BC_STAGE_AT), offset=u + 'l')  # already off our land: the whole route is walked off it
+    fb.op('JSGt', a=lnd, b=b.const('f64', BC_STAGE_AT), offset='vl_l')
     fb.op('Call2', dst=lnd, fun=helpers['ndland'], arg0=fac, arg1=tgt)
-    # Only cap `leg` by `ndland(fac, tgt)` when `src` is on the same connected land near `tgt` (Match #36 ping-pong fix).
     fb.op('Add', dst=flr, a=lnd, b=b.const('f64', BC_STAGE_AT))
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', src, tgt), b=flr, offset=u + 'l')
-    # the village's distance to our land is a straight line; the army walks the route over it too (`_detour`, as `_arrive_gate`)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', src, tgt), b=flr, offset='vl_l')
     fb.op('Mul', dst=lnd, a=lnd, b=_detour(fb, b, cx, src, tgt, leg))
-    fb.op('JSLte', a=leg, b=lnd, offset=u + 'l')
+    fb.op('JSLte', a=leg, b=lnd, offset='vl_l')
     fb.op('Mov', dst=leg, src=lnd)
-    fb.label(u + 'l')
+    fb.label('vl_l')
     fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, SUP_U))
     fb.op('Sub', dst=leg, a=sup, b=leg)
     fb.op('Mov', dst=flr, src=_ratio(fb, b, BC_VIL_ARR))
-    _foot_drop_credit(fb, b, cx, fac, tgt, u + 'dc', army=army)
-    fb.op('JAlways', offset=u + 'nd')
-    fb.label(u + 'dc')
+    _foot_drop_credit(fb, b, cx, fac, tgt, 'vl_dc', army=army)
+    fb.op('JAlways', offset='vl_nd')
+    fb.label('vl_dc')
     fb.op('Mov', dst=flr, src=_ratio(fb, b, SUP_RESERVE))
-    fb.label(u + 'nd')
-    fb.op('JSGte', a=leg, b=flr, offset=u + 'k')
+    fb.label('vl_nd')
+    fb.op('JSGte', a=leg, b=flr, offset='vl_ok')
     if not from_land and 'eta' in helpers:
         vs_fid = helpers.get('_vleg_sh')
         if vs_fid is None:
@@ -394,13 +398,96 @@ def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, *, fr
             helpers['_vleg_sh'] = vs_fid
         if new_ids is not None:
             new_ids.add(vs_fid)
-        vs_ok = fb.reg(cx.t('bool')) if tmp is None else tmp
+        vs_ok = fb.reg(cx.t('bool'))
         fb.op('CallN', dst=vs_ok, fun=vs_fid, args=[fac, src, tgt, sup, flr])
-        fb.op('JTrue', cond=vs_ok, offset=u + 'k')
+        fb.op('JTrue', cond=vs_ok, offset='vl_ok')
     if walker is None:
-        fb.op('JAlways', offset=short)
+        fb.op('JAlways', offset='vl_end')
     else:
-        fb.op('JFalse', cond=walker, offset=short)
-        fb.op('JSLte', a=bk, b=b.const('f64', BC_STAGE_AT), offset=short)  # on our land: no walk off it to keep
-        fb.op('JSGt', a=fw, b=bk, offset=short)  # the way back is shorter: refused
-    fb.label(u + 'k')
+        fb.op('JFalse', cond=walker, offset='vl_end')
+        fb.op('JSLte', a=bk, b=b.const('f64', BC_STAGE_AT), offset='vl_end')
+        fb.op('JSGt', a=fw, b=bk, offset='vl_end')
+    fb.label('vl_ok')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('vl_end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, *, from_land=False, army=None, new_ids=None, tmp=None):
+    """Jump to `short` when the walk of `x` (Entity: army, or staging structure for the pick) to village `tgt` leaves it
+    under its arrival floor (`BC_VIL_ARR`, or `SUP_RESERVE` with `_foot_drop_credit`) of supply `sup` (f64); falls through
+    otherwise. Emitted via cached standalone HL helper `_emit_village_leg` (0 extra regs in caller when `tmp` is passed)."""
+    key = ('_vleg_fn', bool(from_land), army is not None, walker is not None)
+    fid = helpers.get(key)
+    if fid is None:
+        fid = _emit_village_leg(cx, helpers, bool(from_land), army is not None, walker is not None, new_ids=new_ids)
+        helpers[key] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    args = [fac, x, tgt, sup]
+    if army is not None:
+        args.append(army)
+    if walker is not None:
+        args.append(walker)
+    r = fb.reg(cx.t('bool')) if tmp is None else tmp
+    if len(args) == 4:
+        fb.op('Call4', dst=r, fun=fid, arg0=args[0], arg1=args[1], arg2=args[2], arg3=args[3])
+    else:
+        fb.op('CallN', dst=r, fun=fid, args=args)
+    fb.op('JFalse', cond=r, offset=short)
+
+
+def _emit_footgo_sup_guard(cx):
+    """Standalone HL helper: `(fac, x, ffv) -> bool`, True when `x` should be skipped from hostile-zone `footgo` on
+    `ffv` due to `supplyRatio < FF_GO_SUP_MIN` (0.55)."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
+    b = B(fb)
+    fac, x, ffv = 0, 1, 2
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=x, offset='end')
+    fb.op('JNull', reg=ffv, offset='end')
+    ocs = b.field(x, 'occupiedStructure')
+    fb.op('JNull', reg=ocs, offset='chk_z')
+    oce = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=oce, src=ocs)
+    fb.op('JEq', a=oce, b=ffv, offset='end')
+    fb.label('chk_z')
+    vz = b.call('ent.Entity.get_zone', ffv)
+    fb.op('JNull', reg=vz, offset='chk_s')
+    _nodrain_zone(fb, b, cx, fac, vz, 'chk_s')
+    fb.op('JAlways', offset='end')
+    fb.label('chk_s')
+    q = _supply_share(fb, b, cx, x, 'end')
+    fb.op('JSGte', a=q, b=_ratio(fb, b, FF_GO_SUP_MIN), offset='end')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def footgo_sup_guard(fb, b, cx, fac, x, ffv, ffgo, skip, *, helpers=None, new_ids=None, tmp=None):
+    """Jump to `skip` when dispatching `x` into a hostile-zone `footgo` attack on `ffv` with `supplyRatio < FF_GO_SUP_MIN`
+    (0.55). Delegates to cached standalone HL helper `_emit_footgo_sup_guard` (0 regs in caller when `tmp` is passed)."""
+    u = _uid('fgs')
+    fb.op('JNull', reg=ffv, offset=u + 'ok')
+    if ffgo is not None:
+        fb.op('JFalse', cond=ffgo, offset=u + 'ok')
+    if helpers is not None:
+        fid = helpers.get('_fg_sup')
+        if fid is None:
+            fid = _emit_footgo_sup_guard(cx)
+            helpers['_fg_sup'] = fid
+    else:
+        fid = cx.__dict__.get('_fg_sup_fid')
+        if fid is None:
+            fid = _emit_footgo_sup_guard(cx)
+            cx.__dict__['_fg_sup_fid'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    r = fb.reg(cx.t('bool')) if tmp is None else tmp
+    fb.op('Call3', dst=r, fun=fid, arg0=fac, arg1=x, arg2=ffv)
+    fb.op('JTrue', cond=r, offset=skip)
+    fb.label(u + 'ok')

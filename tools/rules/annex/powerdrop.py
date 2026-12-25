@@ -28,9 +28,11 @@ Map `apw` (village -> the pass time it was weak): written in the first loop, rea
 the pass time. Log `apower` (f, n dropped, ok = candidates that stay, tgt / fc% / bar of the last one dropped, kfc% = the best ratio among the judged ones that stay) per 30 s per
 faction."""
 from rules.common import *  # noqa: F401,F403
-from rules.common import _global_map, _log_ev, _state, _throttle, _uid
+from rules.common import _annex_cost, _global_map, _log_ev, _state, _throttle, _uid
 from rules.goals import _capture_focus
-from rules.siegeforecast import emit_besieged, emit_fc_bar, emit_fc_ratio, siege_window, NEUTRAL_FC_T
+from rules.siegeforecast import (
+    NEUTRAL_FC_T, emit_besieged, emit_fc_bar, emit_fc_ratio, emit_near_main_base, siege_window,
+)
 
 
 def build_power_drop(cx, helpers, new_ids):
@@ -104,6 +106,13 @@ def build_power_drop(cx, helpers, new_ids):
     emit_fc_bar(fb, b, cx, fac, None, fcbar)
     fb.op('JAlways', offset='pw_fc')
     fb.label('pw_neu')
+    # Never drop a 0-Authority neutral village within 1-hop / SIEGE_BORDER_R (230u) of an active own Main Base
+    pw_nf = _uid('pwnf')
+    fb.op('JNull', reg=b.field(s, 'siege'), offset=pw_nf)
+    pw_ac = _annex_cost(fb, b, cx, s, fac)
+    fb.op('JSGt', a=pw_ac, b=b.const('f64', 0), offset=pw_nf)
+    emit_near_main_base(fb, b, cx, fac, se, st_)
+    fb.label(pw_nf)
     emit_fc_bar(fb, b, cx, fac, None, fcbar)
     fb.op('Mov', dst=fct, src=b.const('f64', NEUTRAL_FC_T))  # the launch's window (siege-join JOIN_FC_T), not the enemy Annex's 180 s
     # our side: every army the launch can field, at any distance (siege-join step 2a tops up from the supply-checked idle list with no radius;

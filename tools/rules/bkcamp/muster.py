@@ -7,11 +7,12 @@ from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
 from rules.bkcamp.capkeep import (_untarget_left, ff_gather_point, ff_militia_add, ff_owner_pw_floor, ff_send_cap,
-                                    occ_uncontested_mine, occhold_recenter, owned_member, siege_ours, skip_own_siege_order)
+                                    occ_uncontested_mine, occhold_recenter, owned_member, siege_ours,
+                                    skip_other_occhold, skip_own_siege_order)
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.gohelper import emit_pri_foot_guard
-from rules.bkcamp.vleg import BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg
+from rules.bkcamp.vleg import BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, footgo_sup_guard
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
                                     vs_open, vs_p0_yield, vs_power, vs_rank, vs_shift, vs_skip_check, vs_solo_bait_cand,
                                     vs_solo_bait_init, vs_turret, vs_wait_check, vs_walk, vs_xthrottle)
@@ -303,6 +304,7 @@ def _emit_muster(c):
         fb.op('JTrue', cond=ok, offset=lp + '_ok')
         _ours_claimed(ffa, lp + '_ok', lp + '_nf')
         fb.label(lp + '_ok')
+        skip_other_occhold(fb, b, cx, helpers, ffa, tgt, lp, new_ids=c.new_ids, tmp=ok)
         fb.op('JFalse', cond=att, offset=lp + '_c')  # attrition: only the armies it would take (within BC_ATT_R)
         fb.op('JTrue', cond=vsm, offset=lp + '_c')  # a village strike (vstrike.py) takes the whole stack
         fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffa, tgt), b=b.const('f64', BC_ATT_R), offset=lp)
@@ -394,13 +396,13 @@ def _emit_muster(c):
     fb.label('ffl_fm')
     fb.op('Bool', dst=ffst, value=False)
     vs_solo_bait_cand(fb, b, sbait, ffc, ld, ffdb, 'ffl', 'ffl_ft')
+    vs_open(fb, b, vsm, ffc, ld, ocap, oce, 'ffl_ft', vs2=vs2, fac=fac, cx=cx, t=t, st=st, helpers=helpers, new_ids=c.new_ids, reject='ffl', tmp=ok)
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
-    vs_open(fb, b, vsm, ffc, ld, ocap, oce, 'ffl_ft', vs2=vs2, fac=fac, cx=cx, t=t)  # strike pass: open leader villages (neutral off-axis blocked in vs2/DENY)
     fb.op('JNull', reg=stg, offset='ffl')
     fb.op('Add', dst=ffq, a=ffdb, b=b.const('f64', BC_STEP_MIN_GAIN))
     fb.op('JSGt', a=ffq, b=ffsd, offset='ffl_ng')  # gain < BC_STEP_MIN_GAIN toward base: no sideways step
     fb.label('ffl_sgk')
-    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True)  # out of the stack's supply reach
+    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True, new_ids=c.new_ids, tmp=ok)  # out of the stack's supply reach
     fb.op('Bool', dst=ffst, value=True)
     fb.op('JAlways', offset='ffl_k')
     # a step must gain >= BC_STEP_MIN_GAIN toward the base (Match #27: 0.62u/2.03u sideways hops burned 655 Authority)
@@ -415,7 +417,7 @@ def _emit_muster(c):
     # 850 through enemy land toward Lamtah next to Arrakeen and turned back starving): else a step gets us closer
     fb.label('ffl_ft')
     fb.op('JNull', reg=stg, offset='ffl_k')
-    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True)
+    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True, new_ids=c.new_ids, tmp=ok)
     fb.label('ffl_k')
     ffo = b.call('ent.Entity.get_owner', ffc)
     fb.op('JNull', reg=ffo, offset='ffl_own')
@@ -668,6 +670,7 @@ def _emit_muster(c):
     fb.op('JAlways', offset='ff_log')
     fb.label('ff_alt')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footalt'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('sa', ffsa), ('ok', ffok), ('r', ffer)])
+    fb.op('JEq', a=b.call('String.__compare', ffsa, fb.dyn(fb.string('Liberate'))), b=b.const('i32', 0), offset='ff_ann')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', ffbv, fb.dyn(ffv))
     fb.op('JAlways', offset='ff_log')
@@ -940,6 +943,8 @@ def _emit_muster(c):
     fb.op('JTrue', cond=ok, offset='ffgl_free')
     _ours_claimed(ffga, 'ffgl_free', 'ffgl')
     fb.label('ffgl_free')
+    skip_other_occhold(fb, b, cx, helpers, ffga, ffv, 'ffgl', new_ids=c.new_ids, tmp=ok)
+    footgo_sup_guard(fb, b, cx, fac, ffga, ffv, None, 'ffgl', helpers=helpers, new_ids=c.new_ids, tmp=ok)
     # ... and only one that can walk to the village with BC_VIL_ARR left (the claim loop's gate: an army it refuses never goes, so its power
     # must not open the launch; killplan 20261218-043714 `footgo` x3, no army walked)
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffga, ffv), b=b.const('f64', BC_DR_AT), offset='ffgl_c')
@@ -1099,6 +1104,7 @@ def _emit_muster(c):
     fb.op('JTrue', cond=cfm, offset='mu_att')
     fb.op('Call1', dst=ok, fun=helpers['occhold'], arg0=x)
     fb.op('JTrue', cond=ok, offset='mu_nsp')  # active village occupier stays claimed even when ffv's ffcap is full
+    footgo_sup_guard(fb, b, cx, fac, x, ffv, ffgo, 'mu_gs', helpers=helpers, new_ids=c.new_ids, tmp=ok)
     ff_send_cap(fb, b, att, vsm, x, ffv, be, ffsp, ffcap, BC_ATT_R, 'mu', 'mu_fok')
     fb.label('mu_fok')
     fb.op('JAlways', offset='mu_ac')

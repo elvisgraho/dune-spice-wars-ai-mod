@@ -1046,8 +1046,9 @@ def _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, ctrl, muv, muhq, mu
 
 
 def _foothold_wait_left(fb, b, cx, fac, village, t, gt, no):
-    """Remaining phase-2 wait for this member's live Annex siege, shared by departure and coalition scheduling.
+    """Remaining phase-2 wait for this member's live Annex/Liberate siege, shared by departure and coalition scheduling.
     Jump to `no` if the siege cannot hold departure. The limit runs from the base go, not the village launch."""
+    from rules.bkcamp.capkeep import fh_occ_hold
     u = _uid('fhwait')
     left = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=left, a=t, b=gt)
@@ -1058,10 +1059,7 @@ def _foothold_wait_left(fb, b, cx, fac, village, t, gt, no):
     fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', siege), b=fac, offset=u + 'occ')
     fb.op('JNotEq', a=b.field(siege, 'besiegingFaction'), b=fac, offset=no)
     fb.label(u + 'occ')
-    fb.op('JNull', reg=b.field(siege, 'occupationAction'), offset=u + 'ok')
-    kind = b.call('ent.comp.SiegeComponent.getOccupationActionKind', siege)
-    fb.op('JNull', reg=kind, offset=no)
-    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=no)
+    fh_occ_hold(fb, b, cx, fac, siege, u + 'ok', no)
     fb.label(u + 'ok')
     return left
 
@@ -1291,4 +1289,6 @@ def _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, orders, new_id
         new_ids.add(fid)
     dst = fb.reg(cx.t('void')) if void is None else void
     fb.op('CallN', dst=dst, fun=fid, args=args)
+    from rules.bkcamp.capkeep import emit_rescue_decay_occ
+    emit_rescue_decay_occ(fb, cx, helpers, fac, st, new_ids=new_ids, void=dst)
     return fid

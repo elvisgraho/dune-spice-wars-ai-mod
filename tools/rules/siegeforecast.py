@@ -2,7 +2,7 @@
 import weakref
 
 from rules.bkstate import H_WIN
-from rules.common import _fc_sides, _ratio, _state, _uid
+from rules.common import _annex_cost, _fc_sides, _ratio, _state, _uid
 from rules.hegvalue import RES_HEGEMONY, VH_VILLAGE, _heg_val
 from rules.vheg import emit_heg_emerg
 
@@ -16,8 +16,9 @@ SIEGE_WALK_S = 100        # s: the walk to the village: match 152618's enemy Ann
                           # over the 180 s action (aimod_forecast's armies arrive within the window, so the window is walk + action)
 SIEGE_WINDOW_CAP = 90     # s: cap threat-aggregation window (~540u realistic response radius; 280 s = 1,680u summed the whole map and vetoed border attacks)
 SIEGE_FC_ENTER = 1.2      # launch bar on the forecast ratio (RAID_FC_ENTER: bolder than ENTER; ours is every army that can be there)
-SIEGE_FC_BORDER = 0.85    # ... for Annex / Liberate on an enemy village touching any active own Main Base (Base #1 or Base #2):
-                          # clears 1-hop enemy villages next to our Main Base instead of stalling at fc 82-84% (Match #36 Burnih / Almon)
+SIEGE_FC_BORDER = 0.85    # ... for Annex / Liberate on an enemy or neutral village touching any active own Main Base (Base #1 or Base #2):
+                          # clears 1-hop villages next to our Main Base instead of stalling at fc 82-84% (Match #36 Burnih / Almon, Match #41 Polar Sink)
+SIEGE_FC_BORDER_FREE = 0.65  # ... for a 0-Authority (free) neutral village touching any active own Main Base (e.g. WaterSubsidies Polar Sink)
 SIEGE_FC_HEG1 = 0.80      # ... for Annex / Liberate on a Hegemony Emergency Tier 1 leader's non-main-base village
 SIEGE_FC_HEG2 = 0.65      # ... for Hegemony Emergency Tier 2 (Desperate)
 SIEGE_BORDER_R = 230      # straight-line distance to any active own Main Base (paired with 1-hop zone adjacency in fac.mainBases)
@@ -62,36 +63,13 @@ def emit_besieged(fb, b, cx, fac, st, free):
     fb.op('JEq', a=bf, b=fac, offset=free)
 
 
-def _emit_border_relax(fb, b, cx, fac, tgt, kind, fcbar):
-    """Lower `fcbar` to `SIEGE_FC_BORDER` (never raising a lower bar such as `SIEGE_FC_FINISH`) when `tgt` is an enemy
-    non-main-base village touching any active own Main Base in `fac.mainBases` (1-hop zone adjacency OR straight distance
-    <= `SIEGE_BORDER_R`) and `kind` is Annex / Liberate (or None = Annex)."""
-    u = _uid('fcb_')
-    done, hit, ml, nl = u + 'd', u + 'h', u + 'ml', u + 'nl'
+def emit_near_main_base(fb, b, cx, fac, tgt, hit):
+    """Jump to `hit` when `tgt` (ent.Entity) is within `SIEGE_BORDER_R` (230u) OR 1-hop zone-adjacent to any active
+    own Main Base in `fac.mainBases`; falls through otherwise."""
+    u = _uid('nmb_')
+    done, ml, nl = u + 'd', u + 'ml', u + 'nl'
     zi = b.const('i32', 0)
     fb.op('JNull', reg=tgt, offset=done)
-    if kind is not None:
-        ok_k = u + 'k'
-        fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=zi, offset=ok_k)
-        fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Liberate'))), b=zi, offset=done)
-        fb.label(ok_k)
-    ow = b.call('ent.Entity.get_owner', tgt)
-    fb.op('JNull', reg=ow, offset=done)
-    fb.op('JEq', a=ow, b=fac, offset=done)
-    ts = b.as_a(tgt, 'ent.Structure', done)
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', ts), offset=done)
-    # Hegemony Emergency denial blitz: lower fcbar to 0.80 (Tier 1) / 0.65 (Tier 2) on an emergency enemy's village
-    ht = fb.reg(cx.t('i32'))
-    emit_heg_emerg(fb, b, cx, _state(fb, b, cx), fac, ow, ht)
-    fb.op('JSLte', a=ht, b=zi, offset=u + 'nh')
-    hb = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=hb, src=_ratio(fb, b, SIEGE_FC_HEG1))
-    fb.op('JSLt', a=ht, b=b.const('i32', 2), offset=u + 'hc')
-    fb.op('Mov', dst=hb, src=_ratio(fb, b, SIEGE_FC_HEG2))
-    fb.label(u + 'hc')
-    fb.op('JSLte', a=fcbar, b=hb, offset=u + 'nh')
-    fb.op('Mov', dst=fcbar, src=hb)
-    fb.label(u + 'nh')
     mbs = b.field(fac, 'mainBases')
     fb.op('JNull', reg=mbs, offset=done)
     tz = b.call('ent.Entity.get_zone', tgt)
@@ -125,8 +103,51 @@ def _emit_border_relax(fb, b, cx, fac, tgt, kind, fcbar):
     fb.op('JNull', reg=nz, offset=nl)
     fb.op('JEq', a=nz, b=mz, offset=hit)
     fb.op('JAlways', offset=nl)
+    fb.label(done)
+
+
+def _emit_border_relax(fb, b, cx, fac, tgt, kind, fcbar):
+    """Lower `fcbar` to `SIEGE_FC_BORDER` (0.85, or `SIEGE_FC_BORDER_FREE` = 0.65 for a 0-Authority neutral village,
+    never raising a lower bar such as `SIEGE_FC_FINISH`) when `tgt` is an enemy or neutral non-main-base village
+    touching any active own Main Base in `fac.mainBases` (1-hop zone adjacency OR straight distance <= `SIEGE_BORDER_R`)
+    and `kind` is Annex / Liberate (or None = Annex)."""
+    u = _uid('fcb_')
+    done, hit = u + 'd', u + 'h'
+    zi = b.const('i32', 0)
+    fb.op('JNull', reg=tgt, offset=done)
+    if kind is not None:
+        ok_k = u + 'k'
+        fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=zi, offset=ok_k)
+        fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Liberate'))), b=zi, offset=done)
+        fb.label(ok_k)
+    ow = b.call('ent.Entity.get_owner', tgt)
+    fb.op('JEq', a=ow, b=fac, offset=done)
+    ts = b.as_a(tgt, 'ent.Structure', done)
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', ts), offset=done)
+    # Hegemony Emergency denial blitz: lower fcbar to 0.80 (Tier 1) / 0.65 (Tier 2) on an emergency enemy's village
+    fb.op('JNull', reg=ow, offset=u + 'nh')
+    ht = fb.reg(cx.t('i32'))
+    emit_heg_emerg(fb, b, cx, _state(fb, b, cx), fac, ow, ht)
+    fb.op('JSLte', a=ht, b=zi, offset=u + 'nh')
+    hb = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=hb, src=_ratio(fb, b, SIEGE_FC_HEG1))
+    fb.op('JSLt', a=ht, b=b.const('i32', 2), offset=u + 'hc')
+    fb.op('Mov', dst=hb, src=_ratio(fb, b, SIEGE_FC_HEG2))
+    fb.label(u + 'hc')
+    fb.op('JSLte', a=fcbar, b=hb, offset=u + 'nh')
+    fb.op('Mov', dst=fcbar, src=hb)
+    fb.label(u + 'nh')
+    emit_near_main_base(fb, b, cx, fac, tgt, hit)
+    fb.op('JAlways', offset=done)
     fb.label(hit)
-    b_bor = _ratio(fb, b, SIEGE_FC_BORDER)
+    b_bor = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=b_bor, src=_ratio(fb, b, SIEGE_FC_BORDER))
+    fb.op('JNotNull', reg=ow, offset=u + 'ba')
+    fb.op('JNull', reg=b.field(ts, 'siege'), offset=u + 'ba')
+    ac = _annex_cost(fb, b, cx, ts, fac)
+    fb.op('JSGt', a=ac, b=b.const('f64', 0), offset=u + 'ba')
+    fb.op('Mov', dst=b_bor, src=_ratio(fb, b, SIEGE_FC_BORDER_FREE))
+    fb.label(u + 'ba')
     fb.op('JSLte', a=fcbar, b=b_bor, offset=done)
     fb.op('Mov', dst=fcbar, src=b_bor)
     fb.label(done)
