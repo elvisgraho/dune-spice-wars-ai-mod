@@ -106,6 +106,7 @@ _GROW_FOUNDATIONS = {
         (K_MOD_PARTS, float(RR_P_CORRINO_CORE), _SILOS_DAYS, 58.0, EV_GROW_ECON),
         (K_CORR_TAX, float(RR_P_CORRINO_CORE), 0.0, 56.0, EV_GROW_CORR_CORE),
         (K_CORR_RES, float(RR_P_CORRINO_CORE), 0.0, 52.0, EV_GROW_CORR_CORE),
+        (K_CORR_SPY, float(RR_P_CORRINO_CORE), 0.0, 51.0, EV_GROW_CORR_CORE),
         (K_GRIDEX, float(RR_P_CORRINO_CORE), _CHOAM_BRANCH_DAYS, 50.0, EV_GROW_ECON),
         (K_MONUMENT, 45.5, _MONUMENT_DAYS, 46.0, EV_GROW_MONUMENT),
         (K_ANNEX_COST, float(RR_P_CORRINO_LATE), 2.0, 34.0, EV_GROW_CORR_LATE),
@@ -802,7 +803,7 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, now, s):
         if name == 'Corrino':
             # GroundCommand (Parallel Training) beats statecraft while capped/maturing;
             # statecraft respects deploybase.py solvency (`sol_net >= 50` and not saving for Base #2).
-            n_gnd, n_dip, n_spy, n_mon = _uid('rcg'), _uid('rcd'), _uid('rcs'), _uid('rcm')
+            n_gnd, n_dip, n_mon = _uid('rcg'), _uid('rcd'), _uid('rcm')
             ok_gnd = _uid('rcgo')
             fb.op('JTrue', cond=capped, offset=ok_gnd)
             fb.op('JSLt', a=snap.cp_used, b=s.f(35.0), offset=n_gnd)
@@ -814,8 +815,6 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, now, s):
             fb.op('JSLt', a=snap.sol_net, b=s.f(50.0), offset=n_mon)
             _try_opp_slot1(fb, b, cx, res, s, name, K_CORR_DIP, lit(RR_P_CORRINO_LATE), lit(3.0), lit(30.0), lit(EV_GROW_CORR_LATE), n_dip, grow_done)
             fb.label(n_dip)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_CORR_SPY, lit(RR_P_CORRINO_LATE), lit(3.0), lit(28.0), lit(EV_GROW_CORR_LATE), n_spy, grow_done)
-            fb.label(n_spy)
             fb.label(n_mon)
             n_gnd2 = _uid('rcg2')
             fb.op('JSLt', a=snap.structs, b=i5, offset=n_gnd2)

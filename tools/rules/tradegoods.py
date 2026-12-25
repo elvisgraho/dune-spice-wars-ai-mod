@@ -53,11 +53,16 @@ from rules.trade import (war_trade_skip, C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODR
 from rules.tradepledge import emit_trade_resv_res
 
 AUTH_ROW = 6   # resource sheet row Authority (a treaty's proposal cost: 10)
+RES_HEGEMONY = 7  # resource sheet row Hegemony (public scoreboard)
 TREATY_FOR = (('Influence', 'PoliticalAgreement'), ('Solari', 'TradeAgreement'))  # treaty `linkedResource`
 NEED_RES = ('Influence', 'Solari', 'Plascrete', 'Intel')
 PC_SELL_MIN = 600.0   # Plascrete stock above which surplus may be sold to non-war partners
 PC_SELL_KEEP = 450.0  # Plascrete stock retained when liquidating surplus (pc - 450)
 PC_SELL_PROD = 35.0   # minimum net Plascrete production/day required to liquidate surplus
+SELL_MIN_W = 300.0    # minimum deal receive-weight for non-Influence/non-kit goods deals (= 150 Solari-eq)
+SELL_INF_HEAD = 70.0  # Influence headroom above inf_reserve required to liquidate surplus resources
+LEAD_HEG_BAN = 10000.0  # #1 Hegemony rival threshold (>= 10k & ahead of us) blocked in goods pass
+LEAD_CHOAM_BAN = 0.20   # #1 CHOAM rival share threshold (>= 20% & ahead of us) blocked in goods pass
 
 
 def _goal(fb, b, cx, rm, cg, cgt, name, which):
@@ -239,6 +244,13 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
         fb.op('JAlways', offset='nfound')
         fb.label(nx)
     fb.label('nfound')
+    # ---- surplus sale Influence headroom: keep inf_reserve + SELL_INF_HEAD unless buying Influence
+    fb.op('JNull', reg=nres, offset='shead_chk')
+    fb.op('JEq', a=b.call('String.__compare', nres, fb.string('Influence')), b=b.const('i32', 0), offset='shead_ok')
+    fb.label('shead_chk')
+    fb.op('Sub', dst=q, a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)), b=rsv)
+    fb.op('JSLt', a=q, b=b.const('f64', SELL_INF_HEAD), offset='nopcsell')
+    fb.label('shead_ok')
     # ---- the sale: Spice above the store's cap fraction is wasted by the cap, and beyond the next tax it buys the need
     sp, sprsv = _f(fb, cx), _f(fb, cx)
     fb.op('Mov', dst=sp, src=b.call('ent.Faction.getResource', fac, b.const('i32', 0)))
@@ -435,6 +447,50 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     x = fb.reg(cx.t('ent.Faction'))
     xo = fb.reg(cx.t('ent.Object'))
     i, ri, stc = _i(fb, cx), _i(fb, cx), _i(fb, cx)
+    # ---- public scoreboard leader ban: skip #1 Hegemony (>= 10k & ahead of us) and #1 CHOAM (>= 20% & ahead of us)
+    heg_ban, choam_ban = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=heg_ban)
+    fb.op('Null', dst=choam_ban)
+    max_heg, max_ch = _f(fb, cx), _f(fb, cx)
+    fb.op('Mov', dst=max_heg, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_HEGEMONY)))
+    fb.op('Mov', dst=max_ch, src=zero)
+    mkt = b.field(st, 'choamMarket')
+    fb.op('JNull', reg=mkt, offset='lb_nm')
+    fb.op('Mov', dst=max_ch, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, fac))
+    fb.label('lb_nm')
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('lbl')
+    fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset='lbe')
+    fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=x, offset='lbl')
+    fb.op('JEq', a=x, b=fac, offset='lbl')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='lbl')
+    fb.op('Mov', dst=q, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_HEGEMONY)))
+    fb.op('JSLte', a=q, b=max_heg, offset='lb_ch')
+    fb.op('Mov', dst=max_heg, src=q)
+    fb.op('Mov', dst=heg_ban, src=x)
+    fb.label('lb_ch')
+    fb.op('JNull', reg=mkt, offset='lbl')
+    fb.op('Mov', dst=q, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, x))
+    fb.op('JSLte', a=q, b=max_ch, offset='lbl')
+    fb.op('Mov', dst=max_ch, src=q)
+    fb.op('Mov', dst=choam_ban, src=x)
+    fb.op('JAlways', offset='lbl')
+    fb.label('lbe')
+    fb.op('JSGte', a=max_heg, b=b.const('f64', LEAD_HEG_BAN), offset='lb_h1')
+    fb.op('Null', dst=heg_ban)
+    fb.label('lb_h1')
+    fb.op('JSGte', a=max_ch, b=_ratio(fb, b, LEAD_CHOAM_BAN), offset='lb_c1')
+    fb.op('Null', dst=choam_ban)
+    fb.label('lb_c1')
+    chk_min = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=chk_min, value=False)
+    fb.op('JNotNull', reg=tname, offset='cm_done')
+    fb.op('JEq', a=b.call('String.__compare', nres, fb.string('Influence')), b=b.const('i32', 0), offset='cm_done')
+    fb.op('JEq', a=b.call('String.__compare', nown, fb.string('kit')), b=b.const('i32', 0), offset='cm_done')
+    fb.op('Bool', dst=chk_min, value=True)
+    fb.label('cm_done')
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     gpsh, gpbs = _pair_map(fb, b, cx, 'psh', fac), _pair_map(fb, b, cx, 'pbs', fac)
     wskip = fb.reg(cx.t('bool'))
@@ -448,6 +504,8 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='gpl')
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)  # also rewrites the siege record `psh`
     fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset='gpl')
+    fb.op('JEq', a=x, b=heg_ban, offset='gpl')
+    fb.op('JEq', a=x, b=choam_ban, offset='gpl')
     war_trade_skip(fb, b, cx, st, fac, x, gpsh, gpbs, t, 'gpl')  # at war is no skip (REVERSING "Trade at war"); a siege or a war decision is
     # surplus Plascrete liquidation: non-war partners only
     fb.op('JSLte', a=sellq, b=zero, offset='gp_nw')
@@ -467,6 +525,10 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JNotNull', reg=tname, offset='gptr')
     fb.op('Sub', dst=cap, a=b.call('ent.Faction.getResource', x, askrow), b=keepr)  # the partner's stock above our guess of its floor
     fb.op('JSLte', a=cap, b=zero, offset='gpl')
+    fb.op('JFalse', cond=chk_min, offset='gpsc')
+    fb.op('Mul', dst=q, a=cap, b=b.const('f64', TR_SHARE))
+    fb.op('Mul', dst=q, a=q, b=nw)
+    fb.op('JSLt', a=q, b=b.const('f64', SELL_MIN_W), offset='gpl')
     fb.op('JAlways', offset='gpsc')
     fb.label('gptr')
     fb.op('JTrue', cond=b.call('logic.state.DiplomacyManager.hasTreatyWith', dm, tname, fac, x), offset='gpl')
@@ -526,7 +588,11 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('ToSFloat', dst=askq, src=b.to_int(askq))
     fb.op('Mul', dst=askq, a=askq, b=b.const('f64', TR_UNIT))
     fb.label('askok')
-    fb.op('JSGte', a=askq, b=b.const('f64', TR_UNIT), offset='askok2')
+    fb.op('JSLt', a=askq, b=b.const('f64', TR_UNIT), offset='ask_small')
+    fb.op('JFalse', cond=chk_min, offset='askok2')
+    fb.op('Mul', dst=q, a=askq, b=nw)
+    fb.op('JSGte', a=q, b=b.const('f64', SELL_MIN_W), offset='askok2')
+    fb.label('ask_small')
     decide(2, 'none', 'nopartner', bx, askq)
     fb.op('JAlways', offset='end')
     fb.label('askok2')

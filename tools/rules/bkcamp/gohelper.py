@@ -250,3 +250,46 @@ def emit_pri_foot_guard(fb, b, cx, fac, vsm, ocap, oce, ffv, ffbs, ffau, ffpm, f
     fb.op('JSGte', a=ffpm, b=ffcm, offset=u + 'd')
     fb.op('Mov', dst=ffcm, src=ffpm)
     fb.label(u + 'd')
+
+
+def _emit_solo_kfl(cx, arg_types, *, gun_floor, urg_floor, da_k, low_hp):
+    """Compute solo ring floor `kfl` (own HL fn, 0 regs in build_bk_campaign).
+    `(fac, be, kda, bsc, kfl) -> f64`:
+    - Urgent solo (`bcurg[fac]` True or `bcsfl[fac]` False): `max(kfl, urg_floor * bsc)`.
+    - Non-urgent solo: `max(kfl, gun_floor * bsc)` plus `max(..., da_k * kda * bsc)` while `be.lifeRatio > low_hp`."""
+    fb = FB(cx, arg_types, cx.t('f64'))
+    b = B(fb)
+    fac, be, kda, bsc, kfl = 0, 1, 2, 3, 4
+    ret, req = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    flag = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=ret, src=kfl)
+    fb.op('JNull', reg=fac, offset='sk_ret')
+    fb.op('JNull', reg=be, offset='sk_ret')
+    fac_d = fb.dyn(fac)
+    uv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcurg'), fac_d)
+    fb.op('JNull', reg=uv, offset='sk_nu')
+    fb.op('SafeCast', dst=flag, src=uv)
+    fb.op('JTrue', cond=flag, offset='sk_urg')
+    fb.label('sk_nu')
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsfl'), fac_d)
+    fb.op('JNull', reg=sv, offset='sk_non')
+    fb.op('SafeCast', dst=flag, src=sv)
+    fb.op('JFalse', cond=flag, offset='sk_urg')
+    fb.label('sk_non')
+    fb.op('Mul', dst=req, a=bsc, b=b.const('f64', float(gun_floor)))
+    fb.op('JSGte', a=ret, b=req, offset='sk_da')
+    fb.op('Mov', dst=ret, src=req)
+    fb.label('sk_da')
+    fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(low_hp)), offset='sk_ret')
+    fb.op('Mul', dst=req, a=kda, b=b.const('f64', float(da_k)))
+    fb.op('Mul', dst=req, a=req, b=bsc)
+    fb.op('JSGte', a=ret, b=req, offset='sk_ret')
+    fb.op('Mov', dst=ret, src=req)
+    fb.op('JAlways', offset='sk_ret')
+    fb.label('sk_urg')
+    fb.op('Mul', dst=req, a=bsc, b=b.const('f64', float(urg_floor)))
+    fb.op('JSGte', a=ret, b=req, offset='sk_ret')
+    fb.op('Mov', dst=ret, src=req)
+    fb.label('sk_ret')
+    fb.op('Ret', ret=ret)
+    return fb.build()

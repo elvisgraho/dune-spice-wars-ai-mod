@@ -23,6 +23,9 @@ from rules import bkstate as bks
 from rules.pairs import _reasons
 
 PROACTIVE_START = 10      # living combat armies (non-militia, non-harvester) to launch a proactive 1-by-1 base kill
+PROACTIVE_MIN_CP = 55.0   # minimum CP cap (`getCachedResProd(fac, RES_CP)`) to launch a fresh proactive base kill
+PROACTIVE_MIN_PW = 600000.0  # minimum living combat power to launch a fresh proactive base kill
+PROACTIVE_MAX_ENEMY_K = 0.85  # skip fresh undamaged candidate whose fog-visible `fpow` > this x own combat power
 PROACTIVE_KEEP = 5        # ... to keep an already-active proactive base kill on an undamaged target across battle losses
 PROACTIVE_KEEP_DMG = 1    # ... lowered floor when the incumbent target base is visibly damaged (<= PROACTIVE_DMG_HOLD_HP)
 PROACTIVE_DMG_HOLD_HP = 0.85  # incumbent base life ratio at or below which post-wave casualties regroup instead of dropping lvl=2
@@ -58,6 +61,23 @@ def _own_combat_count(fb, b, cx, fac):
     fb.op('JAlways', offset=lp)
     fb.label(done)
     return cnt
+
+
+def _own_combat_pw(fb, b, cx, helpers, fac):
+    """f64 register: total living combat power of `fac`'s non-militia, non-harvester armies (transported included so
+    worm/shuttle transit does not flicker readiness; null/missing `armies` returns 0.0 cleanly)."""
+    tot = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tot, src=b.const('f64', 0))
+    done, lp = _uid('ocp'), _uid('ocpl')
+    arr, alen = _my_armies(fb, b, fac, done)
+    i, ap = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
+    a = _army_loop(fb, b, arr, alen, i, lp, done, transported=True)
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=lp)
+    fb.op('Call1', dst=ap, fun=helpers['pw'], arg0=a)
+    fb.op('Add', dst=tot, a=tot, b=ap)
+    fb.op('JAlways', offset=lp)
+    fb.label(done)
+    return tot
 
 
 def _army_mean_dist(fb, b, cx, fac, target_e, fallback_d, dst):
@@ -149,10 +169,13 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
        active village siege against `ot` is underway (`spv[fac]`), and a fresh (`<= BC_D_FRESH`) base-bound
        (`P_POST_B == ot_be`) reading reports `P_POST > 0` and `PM_POST <= 0`. On stall, stamp `V_STALL_SKIP[fac][ot] = t`,
        clear remembered front, and search legal alternatives, releasing cleanly (`no`) if none exist.
-    5. Otherwise require `PROACTIVE_START` combat armies and `fac.structures.array.length >= PROACTIVE_MIN_STRUCTS`
-       (null-safe if `structures` absent), revalidate any remembered front (`bks.valid_prev_front`), and pick the best
-       legal, non-stall-skipped living enemy ranked by `(act_ok DESC, eff_d ASC, fpow ASC)` where `eff_d` blends
-       actual combat army proximity (75%) + base distance (25%), adjusted for War/Peace, base damage, and remembered front."""
+    5. Otherwise require `PROACTIVE_START` combat armies, `getCachedResProd(fac, RES_CP) >= PROACTIVE_MIN_CP`,
+       `fac.structures.array.length >= PROACTIVE_MIN_STRUCTS` (null-safe if `structures` absent), and living combat
+       power `_own_combat_pw >= PROACTIVE_MIN_PW`, revalidate any remembered front (`bks.valid_prev_front`), skip
+       undamaged candidates (`lifeRatio > PROACTIVE_DMG_HOLD_HP`) whose fog-visible `fpow > PROACTIVE_MAX_ENEMY_K * own_pw`,
+       and pick the best legal, non-stall-skipped living enemy ranked by `(act_ok DESC, eff_d ASC, fpow ASC)` where
+       `eff_d` blends actual combat army proximity (75%) + base distance (25%), adjusted for War/Peace, base damage,
+       and remembered front."""
     u = _uid('pro')
 
     def _br(text):
@@ -321,6 +344,8 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JAlways', offset=u + 'ok')
     fb.label(u + 'new')
     fb.op('JSLt', a=cnt, b=b.const('i32', PROACTIVE_START), offset=u + 'lo2')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', RES_CP)),
+          b=b.const('f64', PROACTIVE_MIN_CP), offset=u + 'lo2')
     sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset=u + 'pick')
     fb.op('JSGte', a=b.field(sts, 'length'), b=b.const('i32', PROACTIVE_MIN_STRUCTS), offset=u + 'pick')
@@ -328,6 +353,12 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     _br('low')
     fb.op('JAlways', offset=no)
     fb.label(u + 'pick')
+    own_pw = _own_combat_pw(fb, b, cx, helpers, fac)
+    fb.op('JNotNull', reg=ot, offset=u + 'opok')
+    fb.op('JSGte', a=own_pw, b=b.const('f64', PROACTIVE_MIN_PW), offset=u + 'opok')
+    _br('low')
+    fb.op('JAlways', offset=no)
+    fb.label(u + 'opok')
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=facs, offset=u + 'non')
     pf_f = fb.reg(cx.t('ent.Faction'))
@@ -505,6 +536,13 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JAlways', offset=u + 'lp')
     fb.label(u + 'notc')
     fb.op('Call2', dst=pw, fun=helpers['fpow'], arg0=xf, arg1=fac)
+    # Enemy-army comprehension: skip an undamaged candidate whose fog-visible field army alone exceeds
+    # PROACTIVE_MAX_ENEMY_K * own_pw (we still face a 600k Main Base gun on top of their field army).
+    fb.op('JSLte', a=xlr, b=_ratio(fb, b, PROACTIVE_DMG_HOLD_HP), offset=u + 'epok')
+    fb.op('JSLte', a=own_pw, b=b.const('f64', 0), offset=u + 'epok')
+    fb.op('Mul', dst=tmp_d, a=own_pw, b=_ratio(fb, b, PROACTIVE_MAX_ENEMY_K))
+    fb.op('JSGt', a=pw, b=tmp_d, offset=u + 'lp')
+    fb.label(u + 'epok')
     fb.op('JNull', reg=best, offset=u + 'take')
     fb.op('JSLt', a=act_ok, b=bact, offset=u + 'lp')
     fb.op('JSGt', a=act_ok, b=bact, offset=u + 'take')

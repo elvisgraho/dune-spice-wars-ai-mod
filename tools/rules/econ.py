@@ -16,7 +16,7 @@ from rules.authbuild import auth_kinds
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
 from rules.quirks import (clamp_res_need, emit_mp_emerg, emit_pc_excess_pen, emit_quirk_building_bonus,
-                          emit_village_quirk_flags, emit_water_emerg)
+                          emit_rdem_protect, emit_village_quirk_flags, emit_water_emerg)
 from rules.solcarry import emit_upkeep_pick
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
@@ -987,6 +987,7 @@ def build_rdem_min(cx, new_ids):
     k = fb.get(0, 'k')
     fb.op('JNull', reg=k, offset='end')
     ks = b.cast(k, 'String')
+    emit_rdem_protect(fb, b, cx, se, 1, ks, res)
     msc = _global_map(fb, b, cx, 'bdsc')
     cur = b.call('haxe.ds.ObjectMap.get', msc, fb.dyn(se))
     fb.op('JNull', reg=cur, offset='keep')

@@ -260,10 +260,13 @@ def build_defend(cx, sieged, helpers, threat, neutral, own, cover, terrain):
         fb.op('Call2', dst=ok, fun=sieged, arg0=0, arg1=s)
         fb.op('JFalse', cond=ok, offset=name)
         # a raider-only siege (no faction) is the contest hunt's, not a reason for a defensive posture, unless
-        # renegades are taking the village over (a permanent loss, like a capture)
+        # renegades are taking the village over or a neutral raider is executing a non-Pillage occupation
+        # (e.g. FremenRaids Liberate / Renegade_Drop InstallHub: permanent village loss, like a faction capture;
+        # neutral Pillage is still filtered out by _pillaging immediately below)
         sgd = b.field(s, 'siege')
         fb.op('JNotNull', reg=b.field(sgd, 'besiegingFaction'), offset=f'{name}f')
         fb.op('JNotNull', reg=b.call('ent.comp.SiegeComponent.getOccupierFaction', sgd), offset=f'{name}f')
+        fb.op('JNotNull', reg=b.field(sgd, 'occupationAction'), offset=f'{name}f')
         _renegades_at(fb, b, cx, s, f'{name}f')
         fb.op('JAlways', offset=name)
         fb.label(f'{name}f')
@@ -319,7 +322,8 @@ def build_defend(cx, sieged, helpers, threat, neutral, own, cover, terrain):
     fb.op('JNotNull', reg=b.field(sgd, 'besiegingFaction'), offset='hf')
     fb.op('JNotNull', reg=b.call('ent.comp.SiegeComponent.getOccupierFaction', sgd), offset='hf')
     _renegades_at(fb, b, cx, s, 'hf')  # renegade Takeover: ours to stop (Haykus 244 from Tabr)
-    fb.op('JAlways', offset='h')  # other raiders: hunt's
+    fb.op('JNull', reg=b.field(sgd, 'occupationAction'), offset='h')  # other raiders without non-pillage occupation: hunt's
+    _pillaging(fb, b, cx, s, 'h')
     fb.label('hf')
     fb.op('Mov', dst=se, src=s)
     fb.op('Mov', dst=j, src=b.const('i32', 0))

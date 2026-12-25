@@ -60,8 +60,11 @@ CH_STAKE_FLOOR = 1000  # min (sol - sres - lot_cost) kept after voluntary `stake
 CH_ARMY_SURPLUS = 2000  # extra Solari cushion above full CP refill + wr + CH_STAKE_FLOOR + lot to bypass Manpower-stalled `why=army`
 CH_ARMY_CHEAP_PX = 100  # max share price `px` exempt from `why=army` (don't skip cheap early shares; CH_STAKE_FLOOR still guards Solari)
 CH_ARMY_MP_LOW = 40     # Manpower stock below which infantry recruitment is MP-bottlenecked
-CH_ARMY_MP_FREE = 1500  # min (free - wr) Solari to bypass `why=army` while MP-bottlenecked (mp < CH_ARMY_MP_LOW)
-CH_STAKE_RAMP = 0.16         # Solari/share added to CH_STAKE_PX per Solari of idle surplus above CH_STAKE_FLOOR
+CH_ARMY_MP_FREE = 900   # min (free - wr) Solari (when net > 0) to bypass `why=army` while MP-bottlenecked (mp < CH_ARMY_MP_LOW)
+CH_STAKE_RAMP_SOL = 400      # min (free - wr) Solari where voluntary `stake` price ceiling begins ramping above CH_STAKE_PX
+CH_STAKE_FREE_SOL = 1500     # min `free` Solari (when `net > 0`) that also ramps `ceil` in mid-late markets even while `wr > 0`
+CH_STAKE_FREE_BASE = 700     # baseline subtracted from `free` for the free-Solari ramp (`free=1500 -> ceil=400`, `free=2300 -> 600`)
+CH_STAKE_RAMP = 0.25         # Solari/share added to CH_STAKE_PX per Solari above ramp threshold (`sur=1200 -> 400`, `sur=1600 -> 500`)
 CH_STAKE_CLEAR_SOL = 4000    # min (free - wr) Solari at which voluntary `stake` price ceiling clears to CH_STAKE_MAX_PX
 CH_STAKE_MAX_PX = 1000       # upper clamp of continuous voluntary `stake` price ceiling
 CH_STAKE_SURPLUS_SOL = 3500  # min (free - wr) Solari for late-game cash-flooded line-2 (30%) stepping
@@ -373,13 +376,14 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(wmm_n)
     fb.op('Add', dst=wr, a=wr, b=b.const('f64', ASN_START_SOLARI))
     fb.label(nwr)
-    # Continuous voluntary `stake` price ceiling from idle cash surplus (`sur = free - wr`): when `net > 0` and
-    # `sur >= CH_STAKE_CLEAR_SOL` (4000), lift `ceil` to `CH_STAKE_MAX_PX` (1000); otherwise for `sur > CH_STAKE_FLOOR` (1000),
-    # `ceil = clamp(CH_STAKE_PX + (sur - CH_STAKE_FLOOR) * CH_STAKE_RAMP, CH_STAKE_PX, CH_STAKE_MAX_PX)`.
+    # Continuous voluntary `stake` price ceiling from idle cash (`sur = free - wr`, plus `free` floor when `free >= CH_STAKE_FREE_SOL`):
+    # when `net > 0` and `sur >= CH_STAKE_CLEAR_SOL` (4000), lift `ceil` to `CH_STAKE_MAX_PX` (1000); otherwise ramp smoothly
+    # above `CH_STAKE_PX` (200) once `sur > CH_STAKE_RAMP_SOL` (400) or `free >= CH_STAKE_FREE_SOL` (1500) so mid-late markets
+    # (px 300-450) never freeze `ceil` at 200 while `cost <= free` and `CH_STAKE_FLOOR` still guard `wr` / `CH_KEEP_SOL`.
     # Both the CH_LINE_2 block check (`kp > ceil`) and the buy-time gate (`px <= ceil`) read `ceil`.
     sur = fb.reg(f64)
     fb.op('Sub', dst=sur, a=free, b=wr)
-    sc_ok, sc_cap, sc_ramp = _uid('chsc'), _uid('chscc'), _uid('chscr')
+    sc_ok, sc_cap, sc_ramp, sc_fr = _uid('chsc'), _uid('chscc'), _uid('chscr'), _uid('chscf')
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=sc_ok)
     fb.op('JSLte', a=net, b=zero, offset=sc_ok)
     c_smax = b.const('f64', CH_STAKE_MAX_PX)
@@ -388,7 +392,13 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JAlways', offset=sc_ok)
     fb.label(sc_ramp)
     sp = fb.reg(f64)
-    fb.op('Sub', dst=sp, a=sur, b=b.const('f64', CH_STAKE_FLOOR))
+    fb.op('Sub', dst=sp, a=sur, b=b.const('f64', CH_STAKE_RAMP_SOL))
+    fb.op('JSLt', a=free, b=b.const('f64', CH_STAKE_FREE_SOL), offset=sc_fr)
+    sf = fb.reg(f64)
+    fb.op('Sub', dst=sf, a=free, b=b.const('f64', CH_STAKE_FREE_BASE))
+    fb.op('JSLte', a=sf, b=sp, offset=sc_fr)
+    fb.op('Mov', dst=sp, src=sf)
+    fb.label(sc_fr)
     fb.op('JSLte', a=sp, b=zero, offset=sc_ok)
     fb.op('Mul', dst=sp, a=sp, b=_ratio(fb, b, CH_STAKE_RAMP))
     fb.op('Add', dst=ceil, a=c_spx, b=sp)
@@ -552,8 +562,8 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JAlways', offset=note)
     fb.label(sg)
     # voluntary `stake` only: fill the army first (pause when free CP > CH_STAKE_CPF), except for cheap early shares
-    # (`px <= CH_ARMY_CHEAP_PX`), MP-bottlenecked Solari hoards (`mp < CH_ARMY_MP_LOW` & `sur >= CH_ARMY_MP_FREE`), or when
-    # free Solari already covers full missing-CP refill + war reserve + kept floor + lot + CH_ARMY_SURPLUS;
+    # (`px <= CH_ARMY_CHEAP_PX`), MP-bottlenecked Solari hoards (`mp < CH_ARMY_MP_LOW`, `net > 0`, `sur >= CH_ARMY_MP_FREE`),
+    # or when free Solari already covers full missing-CP refill + war reserve + kept floor + lot + CH_ARMY_SURPLUS;
     # never blocks block / route / bid
     cp_ok = _uid('chcp')
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=cp_ok)
@@ -562,6 +572,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JSLte', a=cpf, b=b.const('f64', CH_STAKE_CPF), offset=cp_ok)
     fb.op('JSLte', a=px, b=b.const('f64', CH_ARMY_CHEAP_PX), offset=cp_ok)
     cp_mp = _uid('chcm')
+    fb.op('JSLte', a=net, b=zero, offset=cp_mp)
     fb.op('JSGte', a=b.call('ent.Faction.getResource', x, b.const('i32', DEN_RES_MP)),
           b=b.const('f64', CH_ARMY_MP_LOW), offset=cp_mp)
     fb.op('JSGte', a=sur, b=b.const('f64', CH_ARMY_MP_FREE), offset=cp_ok)

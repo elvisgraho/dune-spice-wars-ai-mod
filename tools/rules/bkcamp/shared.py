@@ -9,6 +9,7 @@ from rules.tasks import _release_owner
 from rules.micro import flee_owned
 from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN
 from rules.worm import _worm_cohort_rock, _worm_starving
+from rules.bkcamp.logcheck import emit_fh_log
 
 
 def __getattr__(name):
@@ -53,9 +54,9 @@ SHUTTLE_SOLARI = 20  # ability.Shuttle Solari cost (skip below 20 to avoid vanil
 BC_FH_MAX_T = 45.0   # hard cap (s after go time `gt`) on Phase-2 foothold hold
 BC_FH_STG_D = 250.0  # skip Phase-2 foothold hold when staging is already within safe walk dist of `be`
 BC_DEEP_LOG_D = 250.0  # Phase-2 deep-sand march beyond this off-land dist requires foothold, Airfield shuttle, or held MSupplyDrop
-BC_DEEP_AF_D = 450.0   # max dist from `be` for a forward own Airfield (with >= 2 live airfields) to satisfy Phase-2 logistics
-BC_LOG_WAIT_T = 45.0   # s after go time `gt` to hold in `mu_start` waiting for logistics (75 s while DROP_PREP is cooking)
-BC_LOG_PREP_T = 75.0
+BC_DEEP_AF_D = 270.0   # max dist from `be` for a forward own Airfield (with >= 2 live airfields) to satisfy Phase-2 logistics
+BC_LOG_WAIT_T = 45.0   # s after go time `gt` to hold in `mu_start` waiting for logistics (BC_LOG_PREP_T while DROP_PREP is cooking)
+BC_LOG_PREP_T = 95.0
 BC_FH_RING_PW = 250000.0  # skip Phase-2 foothold hold when ready ring power >= this ...
 BC_FH_FLOOR_K = 0.75  # ... or >= this share of ring floor `kfl`
 
@@ -279,9 +280,9 @@ def _nodrain_zone(fb, b, cx, fac, z, no):
 
 
 def build_ndland(cx):
-    """aimod_ndland(fac, e) -> distance from e to fac's nearest structure standing on a no-drain zone of fac
+    """aimod_ndland(fac, e) -> distance from e to fac's nearest living non-covert structure standing on a no-drain zone of fac
     (`_nodrain_zone`; 2^30 if none): `aimod_land` (rules/world.py build_land: zones fac owns) widened to the engine's
-    allied zones (a team ally's). The arrival projection's `land`."""
+    allied zones (a team ally's), excluding InfiltrationCell / UWHeadquarters (matching bkcamp staging). The arrival projection's `land`."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity')], cx.t('f64'))
     b = B(fb)
     best = b.const('f64', 1 << 30)
@@ -290,12 +291,21 @@ def build_ndland(cx):
     structs = b.cast(fb.get(0, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=structs, offset='end')
     n = b.field(structs, 'length')
-    i = b.const('i32', 0)
+    i, i0 = b.const('i32', 0), b.const('i32', 0)
+    ick, uwk = fb.dyn(fb.string('InfiltrationCell')), fb.dyn(fb.string('UWHeadquarters'))
+    s = fb.reg(cx.t('ent.Entity'))
     b.loop_head('loop')
     fb.op('JSGte', a=i, b=n, offset='end')
-    s = b.cast(b.call('hl.types.ArrayObj.getDyn', structs, i), 'ent.Entity')
+    st_s = b.cast(b.call('hl.types.ArrayObj.getDyn', structs, i), 'ent.Structure')
     fb.op('Incr', dst=i)
-    fb.op('JNull', reg=s, offset='loop')
+    fb.op('JNull', reg=st_s, offset='loop')
+    sk = b.field(st_s, 'kind')
+    fb.op('JNull', reg=sk, offset='nk')
+    fb.op('JEq', a=b.call('String.__compare', sk, ick), b=i0, offset='loop')
+    fb.op('JEq', a=b.call('String.__compare', sk, uwk), b=i0, offset='loop')
+    fb.label('nk')
+    fb.op('Mov', dst=s, src=st_s)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', s), offset='loop')
     z = b.call('ent.Entity.get_zone', s)
     fb.op('JNull', reg=z, offset='loop')
     _nodrain_zone(fb, b, cx, 0, z, 'loop')
@@ -1113,75 +1123,10 @@ def _emit_fh_check(cx, helpers, arg_types, *, da_floor, da_k, solo_floor, go_pw_
     fb.op('JNotEq', a=b.cast(fcv, 'ent.Faction'), b=fac, offset='fh_d')
     b.call('haxe.ds.ObjectMap.remove', m_fcl, fhe_rm)
     fb.label('fh_d')
-    fb.op('JNotEq', a=ret, b=b.const('i32', 0), offset='fh_ret')
-    fb.label('fh_log')
-    # Deep-sand Phase-2 logistics gate: marches > BC_DEEP_LOG_D off no-drain land require foothold (<= 250u),
-    # forward Airfield shuttle (>= 2 airfields, one <= BC_DEEP_AF_D), held MSupplyDrop, or Fremen worm ride.
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d), offset='fh_ret')
-    fb.op('JSGt', a=gprs, b=b.const('f64', 0), offset='fh_ret')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', be), b=_ratio(fb, b, BC_DMG_LIFE), offset='fh_ret')
-    dl_u = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcurg'), fac_d)
-    fb.op('JNull', reg=dl_u, offset='dl_nu')
-    dl_ub = fb.reg(cx.t('bool'))
-    fb.op('SafeCast', dst=dl_ub, src=dl_u)
-    fb.op('JTrue', cond=dl_ub, offset='fh_ret')
-    fb.label('dl_nu')
-    dl_nd = fb.reg(cx.t('f64'))
-    fb.op('Call2', dst=dl_nd, fun=helpers['ndland'], arg0=fac, arg1=be)
-    fb.op('JSLte', a=dl_nd, b=b.const('f64', BC_DEEP_LOG_D), offset='fh_ret')
-    dl_se = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=dl_se)
-    fb.op('JNull', reg=stg, offset='dl_ns')
-    fb.op('Mov', dst=dl_se, src=stg)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dl_se, be), b=b.const('f64', BC_DEEP_LOG_D), offset='fh_ret')
-    fb.label('dl_ns')
-    _drop_credit(fb, b, cx, fac, be, 'fh_ret', prep=False)
-    _ride_free(fb, b, cx, fac, t, 'dl_nr')
-    fb.op('JAlways', offset='fh_ret')
-    fb.label('dl_nr')
-    ga_ = cx.fn('ent.Faction.getAirfields')
-    gnul = fb.reg(cx.code.types[ga_.type.value].definition.args[1].value)
-    fb.op('Null', dst=gnul)
-    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
-    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=fac, arg1=gnul)
-    fb.op('JNull', reg=afs0, offset='dl_wait')
-    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
-    fb.op('JSLt', a=b.field(afs, 'length'), b=b.const('i32', 2), offset='dl_wait')
-    afi = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=afi, src=b.const('i32', 0))
-    b.loop_head('dl_al')
-    fb.op('JSGte', a=afi, b=b.field(afs, 'length'), offset='dl_wait')
-    afe = b.as_a(b.call('hl.types.ArrayObj.getDyn', afs, afi), 'ent.Entity', 'dl_ai')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='dl_ai')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', afe, be), b=b.const('f64', BC_DEEP_AF_D), offset='fh_ret')
-    fb.label('dl_ai')
-    fb.op('Incr', dst=afi)
-    fb.op('JAlways', offset='dl_al')
-    fb.label('dl_wait')
-    dl_lim, dl_el = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=dl_lim, src=b.const('f64', BC_LOG_WAIT_T))
-    dl_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_PREP), fac_d)
-    fb.op('JNull', reg=dl_pv, offset='dl_np')
-    fb.op('SafeCast', dst=dl_el, src=dl_pv)
-    fb.op('Sub', dst=dl_el, a=t, b=dl_el)
-    fb.op('JSGt', a=dl_el, b=b.const('f64', SD_FRESH), offset='dl_np')
-    fb.op('Mov', dst=dl_lim, src=b.const('f64', BC_LOG_PREP_T))
-    fb.label('dl_np')
-    fb.op('Sub', dst=dl_el, a=t, b=gt)
-    fb.op('JSLt', a=dl_el, b=dl_lim, offset='dl_hold')
-    fb.op('JSGt', a=dl_nd, b=b.const('f64', BC_FOOT_NEAR), offset='dl_give')
-    if 'ddline' in helpers:
-        fb.op('JNull', reg=dl_se, offset='fh_ret')
-        dl_dd = fb.reg(cx.t('bool'))
-        fb.op('Call2', dst=dl_dd, fun=helpers['ddline'], arg0=dl_se, arg1=be)
-        fb.op('JTrue', cond=dl_dd, offset='dl_give')
-    fb.op('JAlways', offset='fh_ret')
-    fb.label('dl_give')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KS_GIVEUP), be_d, fb.dyn(t))
-    fb.label('dl_hold')
-    fb.op('Mov', dst=ret, src=b.const('i32', 2))
-    _throttle(fb, b, cx, 'bcgfl', fac, 30, 'fh_ret')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'gofoot'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('n', b.const('i32', 0))])
+    fb.op('JEq', a=ret, b=b.const('i32', 2), offset='fh_ret')
+    emit_fh_log(fb, b, cx, helpers, fac, st, be, stg, t, gt, gprs, ret, drop_credit=_drop_credit, go_pw_b=go_pw_b,
+                deep_log_d=BC_DEEP_LOG_D, deep_af_d=BC_DEEP_AF_D, wait_t=BC_LOG_WAIT_T, prep_t=BC_LOG_PREP_T,
+                dmg_life=BC_DMG_LIFE, bc_t=BC_T)
     fb.label('fh_ret')
     fb.op('Ret', ret=ret)
     return fb.build()

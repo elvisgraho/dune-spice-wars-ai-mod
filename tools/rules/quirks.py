@@ -8,6 +8,7 @@ quirk-matched domain outputs, 3-domain completion, Corrino 4-same-domain upkeep 
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.vgate import vanilla_gate
 
 INV_SOL_NET_MIN = -10     # min net Solari/day for InvestmentOffice unless Solari stock >= INV_SOL_STOCK_MIN
 INV_SOL_STOCK_MIN = 200   # fallback Solari stock floor for InvestmentOffice when net Solari < INV_SOL_NET_MIN
@@ -61,6 +62,14 @@ MP_EMERG_BONUS_LO = 40    # tier-1 RecruitmentOffice boost when mp < 45 & mpn < 
 PC_NET_BASE = 45          # base Plascrete/day excess-penalty cap (plus PC_NET_PER_VIL x owned villages)
 PC_NET_PER_VIL = 10       # additional Plascrete/day headroom per owned village before excess penalty fires
 PC_STOCK_NET_MIN = 65     # min net Plascrete/day before stock >= PC_STOCK_CAP triggers excess penalty
+PC_HARD_STOCK = 1500      # Plascrete stock at which even GlassSculptors gets excess penalty (with net >= PC_HARD_NET)
+PC_HARD_NET = 80          # net Plascrete/day threshold for hard Plascrete saturation (all exemptions disabled)
+PC_HARD_SOLN = 40         # net Solari/day below which GlassSculptors exemption is disabled once stock >= pc_stock_cap
+PC_HARD_SOLN_PCN = 30     # min net Plascrete/day for Solari-crunch hard excess penalty
+PC_CONS_STOCK_CAP = 900   # Plascrete stock at or above which Corrino consolidation bonuses skip PlascreteFactory
+PC_CONS_NET_CAP = 75      # net Plascrete/day at or above which Corrino consolidation bonuses skip PlascreteFactory
+RDEM_AF_REDUNDANT_DIST = 150.0  # Airfield within this of an active Main Base is redundant (matches AF_CAMP_FWD_MIN)
+RDEM_PROTECT_SCORE = 1e6        # replace-demolition sentinel score protecting forward Airfields & active SpiceSilos
 
 ECO_DOM_QUIRKS = frozenset({'Merchants', 'DesertMiners'})
 STATE_DOM_QUIRKS = frozenset({'DataBrokers', 'StrongNetwork'})
@@ -268,28 +277,38 @@ def _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, gkc, nref, do
 
 
 def emit_pc_excess_pen(fb, b, cx, fac, fct, qf, res, pc_stock_cap, pc_excess_pen, pc_net_floor):
-    """Apply `-pc_excess_pen` to non-quirk `PlascreteFactory` once net Plascrete/day reaches the village-scaled cap
-    `max(pc_net_floor, PC_NET_BASE + PC_NET_PER_VIL * villages)` or stock >= `pc_stock_cap` with net >= `PC_STOCK_NET_MIN`."""
+    """Apply `-pc_excess_pen` to `PlascreteFactory` once net Plascrete/day reaches the village-scaled cap
+    `max(pc_net_floor, PC_NET_BASE + PC_NET_PER_VIL * villages)` or stock >= `pc_stock_cap` with net >= `PC_STOCK_NET_MIN`.
+    Exempts only actual `GlassSculptors` quirk villages (never raw `fct > 1`, which Corrino 1-hop / `Industrious` /
+    `IngeniousMind` all trigger), and disables even that exemption under hard saturation (`pc >= PC_HARD_STOCK` &
+    `pcn >= PC_HARD_NET`) or Solari crunch (`pc >= pc_stock_cap` & `pcn >= PC_HARD_SOLN_PCN` & `soln < PC_HARD_SOLN`)."""
     f64 = cx.t('f64')
     u = _uid('pcx')
-    done, pen = u + 'x', u + 'p'
-    fb.op('JSGt', a=fct, b=b.const('f64', 1), offset=done)
-    fb.op('JTrue', cond=qf['has_glass'], offset=done)
+    done, pen, chk_q, nc = u + 'x', u + 'p', u + 'q', u + 'nc'
     pcn = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_PLASCRETE))
+    pc = b.call('ent.Faction.getResource', fac, b.const('i32', RES_PLASCRETE))
+    fb.op('JSLt', a=pc, b=b.const('f64', PC_HARD_STOCK), offset=u + 'hs')
+    fb.op('JSGte', a=pcn, b=b.const('f64', PC_HARD_NET), offset=pen)
+    fb.label(u + 'hs')
+    fb.op('JSLt', a=pc, b=b.const('f64', pc_stock_cap), offset=chk_q)
+    fb.op('JSLt', a=pcn, b=b.const('f64', PC_HARD_SOLN_PCN), offset=chk_q)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', PC_HARD_SOLN), offset=pen)
+    fb.label(chk_q)
+    fb.op('JTrue', cond=qf['has_glass'], offset=done)
     cap, nv = fb.reg(f64), fb.reg(f64)
     fb.op('Mov', dst=cap, src=b.const('f64', pc_net_floor))
     vs = b.call('ent.Faction.getVillages', fac)
-    fb.op('JNull', reg=vs, offset=u + 'nc')
+    fb.op('JNull', reg=vs, offset=nc)
     fb.op('ToSFloat', dst=nv, src=b.field(vs, 'length'))
     fb.op('Mul', dst=nv, a=nv, b=b.const('f64', PC_NET_PER_VIL))
     fb.op('Add', dst=nv, a=nv, b=b.const('f64', PC_NET_BASE))
-    fb.op('JSLte', a=nv, b=cap, offset=u + 'nc')
+    fb.op('JSLte', a=nv, b=cap, offset=nc)
     fb.op('Mov', dst=cap, src=nv)
-    fb.label(u + 'nc')
+    fb.label(nc)
     fb.op('JSGte', a=pcn, b=cap, offset=pen)
     fb.op('JSLt', a=pcn, b=b.const('f64', PC_STOCK_NET_MIN), offset=done)
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_PLASCRETE)),
-          b=b.const('f64', pc_stock_cap), offset=done)
+    fb.op('JSLt', a=pc, b=b.const('f64', pc_stock_cap), offset=done)
     fb.label(pen)
     fb.op('Sub', dst=res, a=res, b=b.const('f64', pc_excess_pen))
     fb.label(done)
@@ -597,9 +616,18 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
     fb.op('Add', dst=res, a=res, b=b.const('f64', THREE_DOM_BONUS))
 
     # Corrino 4-same-domain AdministrativeConsolidation synergy (Economy / Statecraft): +14 at 2, +24 at 3
+    # Skip PlascreteFactory when Plascrete is already capped (stock >= 900 or net >= 75) or already present here.
     fb.label(u + 'cor')
     fb.op('JFalse', cond=is_cor, offset=u + 'dup')
     fb.op('JEq', a=dom_c, b=i3, offset=u + 'dup')
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('PlascreteFactory'))), b=zi, offset=u + 'cok')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_PLASCRETE)),
+          b=b.const('f64', PC_CONS_STOCK_CAP), offset=done)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_PLASCRETE)),
+          b=b.const('f64', PC_CONS_NET_CAP), offset=done)
+    fb.op('Call3', dst=icnt, fun=gkc.findex.value, arg0=up, arg1=k, arg2=nref)
+    fb.op('JSGte', a=icnt, b=i1, offset=done)
+    fb.label(u + 'cok')
     fb.op('JEq', a=cnt, b=i2, offset=u + 'c2')
     fb.op('JEq', a=cnt, b=i3, offset=u + 'c3')
     fb.op('JAlways', offset=u + 'dup')
@@ -612,4 +640,40 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
     # Corrino 1-hop 2x stacking of high-ROI buildings (SpiceSilos, InvestmentOffice, ResearchHub, Marketplace, CraftsWorkshop)
     fb.label(u + 'dup')
     _emit_cor_double_stack(fb, b, cx, s, up, k, res, is_cor, hops, gkc, nref)
+    fb.label(done)
+
+
+def emit_rdem_protect(fb, b, cx, se, fac, ks, res):
+    """In `checkBuildings`'s replace-demolition minimum loop (`econ.build_rdem_min`): protect our AI's non-redundant
+    `Airfield`s (`_base_dist >= RDEM_AF_REDUNDANT_DIST`) and active `SpiceSilos` (own or adjacent owned Spice zone)
+    from being demolished for scoring <= 0 in vanilla `getBuildingStructureScore`."""
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    u = _uid('rdp')
+    silo, slp, prot, done = u + 's', u + 'l', u + 'p', u + 'd'
+    fb.op('JNull', reg=fac, offset=done)
+    vanilla_gate(fb, b, fac, done)
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Airfield'))), b=zi, offset=silo)
+    db = _base_dist(fb, b, se, fac)
+    fb.op('JSLt', a=db, b=b.const('f64', RDEM_AF_REDUNDANT_DIST), offset=done)
+    fb.op('JAlways', offset=prot)
+    fb.label(silo)
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpiceSilos'))), b=zi, offset=done)
+    wz = b.call('ent.Entity.get_zone', se)
+    fb.op('JNull', reg=wz, offset=done)
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', wz), offset=prot)
+    snb = b.field(wz, 'neighbors')
+    fb.op('JNull', reg=snb, offset=done)
+    sni = fb.reg(i32)
+    fb.op('Mov', dst=sni, src=zi)
+    b.loop_head(slp)
+    fb.op('JSGte', a=sni, b=b.field(snb, 'length'), offset=done)
+    snz = b.cast(b.call('hl.types.ArrayObj.getDyn', snb, sni), 'ent.Zone')
+    fb.op('Incr', dst=sni)
+    fb.op('JNull', reg=snz, offset=slp)
+    fb.op('JNotEq', a=b.field(snz, 'owner'), b=fac, offset=slp)
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', snz), offset=prot)
+    fb.op('JAlways', offset=slp)
+    fb.label(prot)
+    fb.op('Mov', dst=res, src=b.const('f64', RDEM_PROTECT_SCORE))
     fb.label(done)

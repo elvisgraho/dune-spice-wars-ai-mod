@@ -63,6 +63,7 @@ ASN_RUN_D = _run_days(_THRS[0])   # the slowest case, used only when the live di
 ASN_RATE_K = ASN_FAC_AGENTS * _const('Assassination_Progress_Per_Agent') / _const('Assassination_Score_Required')   # share of the cap per day at factor 1, 3 agents
 ASN_LEAD_D = 10    # days: immediate reroll on pick + cells placed + agent-kick into newly opened IFaction slots + assassin walk
 ASN_MIN_AGENTS = 5          # entry agent floor to set ASN_TARGET and start InfiltrationCells while agents 6-7 recruit
+ASN_SOL_RATE_MIN = 25.0     # Solari/day floor in emit_need so temporary worm/spice-tax dips (snet <= 0) don't yield ETA_MAX
 ASN_CHOAM_SHARE_MIN = 0.45  # CHOAM share ratio at which CHOAM ETA is treated as a hard deadline alongside Hegemony/Gov
 ASN_CHOAM_NEAR_SH = 0.40    # ... or >= 40% shares when CHOAM ETA is truly imminent (<= ASN_CHOAM_NEAR_D days)
 ASN_CHOAM_NEAR_D = 15.0     # days: imminent CHOAM finish window paired with ASN_CHOAM_NEAR_SH
@@ -168,8 +169,8 @@ def paid_intel(fb, b, cx, f):
 def emit_need(fb, b, cx, f, intel_extra, need):
     """need (f64 days) = the days an assassination still takes for faction register `f` if `intel_extra` more Intel is spent
     elsewhere first: ASN_LEAD_D + the run at the LIVE difficulty's resend threshold (`Const.fValuesCache`) + max of the Intel
-    still missing (at 3 agents on `IFaction`) and the Solari still missing (at `getCachedResNetProd` Solari/day; `ETA_MAX`
-    when Solari is short with non-positive net production). Intel and Solari already paid are sunk (`_paid_costs`)."""
+    still missing (at max(ASN_INTEL_DAY, net Intel/day)) and the Solari still missing (at max(ASN_SOL_RATE_MIN, net Solari/day)
+    so brief harvester-recall / spice-tax dips don't return ETA_MAX). Intel and Solari already paid are sunk (`_paid_costs`)."""
     run = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=run, src=b.const('f64', ASN_RUN_D))
     d = _uid('anr')
@@ -214,20 +215,20 @@ def emit_need(fb, b, cx, f, intel_extra, need):
     sgap = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=sgap, a=b.const('f64', ASN_START_SOLARI), b=ps)
     fb.op('Sub', dst=sgap, a=sgap, b=b.call('ent.Faction.getResource', f, b.const('i32', RES_SOLARI)))
-    s_ok, s_pos, s_end = _uid('anso'), _uid('ansp'), _uid('anse')
+    s_ok, sr_ok = _uid('anso'), _uid('ansr')
     fb.op('JSLte', a=sgap, b=b.const('f64', 0), offset=s_ok)
+    srate = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=srate, src=b.const('f64', ASN_SOL_RATE_MIN))
     snet = b.call('ent.Faction.getCachedResNetProd', f, b.const('i32', RES_SOLARI))
-    fb.op('JSGt', a=snet, b=b.const('f64', 0), offset=s_pos)
-    fb.op('Mov', dst=need, src=b.const('f64', bks.ETA_MAX))
-    fb.op('JAlways', offset=s_end)
-    fb.label(s_pos)
-    fb.op('SDiv', dst=sgap, a=sgap, b=snet)
+    fb.op('JSLte', a=snet, b=srate, offset=sr_ok)
+    fb.op('Mov', dst=srate, src=snet)
+    fb.label(sr_ok)
+    fb.op('SDiv', dst=sgap, a=sgap, b=srate)
     fb.op('JSLte', a=sgap, b=need, offset=s_ok)
     fb.op('Mov', dst=need, src=sgap)
     fb.label(s_ok)
     fb.op('Add', dst=need, a=need, b=run)
     fb.op('Add', dst=need, a=need, b=b.const('f64', ASN_LEAD_D))
-    fb.label(s_end)
 
 
 def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):

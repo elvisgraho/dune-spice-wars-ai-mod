@@ -10,7 +10,8 @@ from rules.bkcamp.screen import emit_kroute, emit_screen
 from rules.bkcamp.ring import BC_KS_RING, _emit_ring
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B
 from rules.bkcamp.gohelper import (BC_DEPLOY_LEAD, BC_KS_DA_FLOOR, BC_KS_SPD_MAX, BC_KS_SPD_MIN, BC_STAGE_HOLD_P,  # noqa: F401
-                                     _emit_da, _emit_gfar_hold, _emit_go_far_shuttle, _emit_go_shuttle, _emit_walk_time)
+                                     _emit_da, _emit_gfar_hold, _emit_go_far_shuttle, _emit_go_shuttle,
+                                     _emit_solo_kfl, _emit_walk_time)
 
 BC_AP_STEP = 25      # strike point: staging -> base line sampled this often (our land's edge, deep desert)
 BC_APPROACH = 250    # go: strike point this far from B (outside range-80 guns), on our staging side
@@ -35,8 +36,11 @@ BC_DEP_TOL = BC_T * 0.5  # s: departure tolerance (half pass cadence; avoids IEE
 BC_KS_DECIDE_T = 60  # s after `kdue`: ring + arriving under floor ends the go at once (`kabort`)
 BC_UNDEPLOY_PAD = 15.0  # pre-undeploy idle campaign deployables when dist(z, be) > attackRange + this
 BC_UNDEPLOY_T = 10     # s: per-army throttle on muster/pre-departure tryUndeploy
-BC_SOLO_HARD_MIN = 320000.0  # solo minimum floor clamp (x sqrt(hp)); shared with phase.py
-BC_KS_SOLO_FLOOR_K = 0.85    # solo ring floor share of BC_SOLO_HARD_MIN (x sqrt(hp); >= 272k at 100% HP)
+BC_SOLO_HARD_MIN = 520000.0  # solo minimum floor clamp (x sqrt(hp)); shared with phase.py
+BC_SOLO_URG_MIN_K = 0.40     # urgent solo share of BC_SOLO_HARD_MIN (x sqrt(hp); ~208k in phase.py, ~187k ring floor)
+BC_KS_SOLO_FLOOR_K = 0.90    # non-urgent solo ring gun floor share of BC_SOLO_HARD_MIN (x sqrt(hp); 468k at 100% HP)
+BC_KS_SOLO_DA_K = 1.05       # non-urgent solo ring live-Da floor multiplier (x Da x sqrt(hp) while hp > BC_KS_SOLO_LOW_HP)
+BC_KS_SOLO_LOW_HP = 0.35     # base lifeRatio at or below which non-urgent solo skips the live-Da parity ring floor
 BC_KS_SOLO_PM_K = 0.55       # solo ring bar share of own Pm_post (blocks splinter commit while rest is at home)
 
 
@@ -87,8 +91,13 @@ def _emit_go(c):
     go_far_shuttle = _emit_go_far_shuttle(cx, helpers, go_shuttle,
         [fb.regs[r] for r in (fac, my, mlen, stg, be, orders, ctrl, t, bcmc)])
     gfar_hold = _emit_gfar_hold(cx, helpers, [cx.t('ent.Army'), fb.regs[t], fb.regs[ok], fb.regs[orders]])
+    solo_kfl = _emit_solo_kfl(
+        cx, [fb.regs[fac], fb.regs[be], cx.t('f64'), cx.t('f64'), cx.t('f64')],
+        gun_floor=BC_SOLO_HARD_MIN * BC_KS_SOLO_FLOOR_K,
+        urg_floor=BC_SOLO_HARD_MIN * BC_SOLO_URG_MIN_K * BC_KS_SOLO_FLOOR_K,
+        da_k=BC_KS_SOLO_DA_K, low_hp=BC_KS_SOLO_LOW_HP)
     if new_ids is not None:
-        new_ids.update((go_shuttle, go_far_shuttle, gfar_hold))
+        new_ids.update((go_shuttle, go_far_shuttle, gfar_hold, solo_kfl))
     fb.label('go')
     _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, None, orders, new_ids, void=void)
     gcr, gca = _emit_go_claim_renewal(c, gfar_hold)  # noqa: F841  (gca kept in _emit_go frame for campaign_probe)
@@ -907,15 +916,13 @@ def _emit_go(c):
     kfl, kmk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mul', dst=kmk, a=q, b=b.const('f64', float(BC_KS_RING_M)))
     fb.op('Mov', dst=kfl, src=kneed)
-    # solo ring floor (`glead` holds solo flag through `ks_rm`): blocks small splinters from committing into 600k base guns
+    # solo ring floor (`glead` holds solo flag through `ks_rm`): enforces gun floor + live-Da parity on non-urgent solo
     fb.op('Bool', dst=glead, value=False)
     ks_sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fac_ds)
     fb.op('JNull', reg=ks_sv, offset='ks_fl')
     fb.op('SafeCast', dst=glead, src=ks_sv)
     fb.op('JFalse', cond=glead, offset='ks_fl')
-    fb.op('Mul', dst=rq2, a=q, b=b.const('f64', float(BC_SOLO_HARD_MIN * BC_KS_SOLO_FLOOR_K)))
-    fb.op('JSGte', a=kfl, b=rq2, offset='ks_fl')
-    fb.op('Mov', dst=kfl, src=rq2)
+    fb.op('CallN', dst=kfl, fun=solo_kfl, args=[fac, be, kda, q, kfl])
     fb.label('ks_fl')
     # Peak ring/near-base power (`bcsrp`): if ring holds floor and shrinks by BC_KS_MELT, `ks_mt` commits now.
     rpk, rnr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))

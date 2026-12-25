@@ -3,7 +3,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.opsbrain.designate import post_land
-from rules.bkcamp.go import BC_KS_DA_FLOOR, BC_KS_DA_K, BC_SOLO_HARD_MIN, _emit_da
+from rules.bkcamp.go import BC_KS_DA_FLOOR, BC_KS_DA_K, BC_SOLO_HARD_MIN, BC_SOLO_URG_MIN_K, _emit_da
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B, _emit_gobasis, _emit_gomc_row
 from rules.bkill import LATE_HEG, LATE_KEEP
 from rules.focus import struct_amp_units
@@ -13,26 +13,25 @@ BC_KILL = 1.5       # muster -> go: the mustered power >= this x the defense
 BC_POT = BC_KILL * 1.1  # attrition -> muster: coalition army >= this x Da (so it can reach go; exit bar = min(kpot, kkill))
 BC_MUSTER_MAX = 300  # s: a muster still short of go after this: go at M >= BC_EVEN x D (solo: BC_EVEN_SOLO x Da), else exit test
 BC_EVEN = 1.0
-BC_EVEN_SOLO = 1.05  # solo BC_MUSTER_MAX fallback bar on Da (keeps timeout solo stronger than Da without 600k guns)
+BC_EVEN_SOLO = 1.20  # solo BC_MUSTER_MAX fallback bar on Da (respects defender army + 600k base gun)
 BC_SOLO_RATIO = 1.05 # pp <= po x this: no meaningful coalition partner force posted (solo campaign)
-BC_POT_SOLO = 1.25   # solo attrition -> muster bar on Da (coalition keeps BC_POT = 1.65)
-BC_KILL_SOLO = 1.15  # solo muster -> go bar on Da (coalition keeps BC_KILL = 1.5)
-BC_POT_SOLO_MAT = 1.05   # CP-mature solo attrition -> muster base bar on Da (scaled by 1/siege_k)
-BC_KILL_SOLO_MAT = 1.00  # CP-mature solo muster -> go base bar on Da (scaled by 1/siege_k)
-BC_POT_SOLO_MAT_MIN, BC_KILL_SOLO_MAT_MIN = 0.72, 0.68  # CP-mature solo 1/siege_k floor on Da
+BC_POT_SOLO = 1.40   # solo attrition -> muster bar on Da (coalition keeps BC_POT = 1.65)
+BC_KILL_SOLO = 1.30  # solo muster -> go bar on Da (coalition keeps BC_KILL = 1.5)
+BC_POT_SOLO_MAT = 1.25   # CP-mature solo attrition -> muster base bar on Da (scaled by 1/siege_k)
+BC_KILL_SOLO_MAT = 1.15  # CP-mature solo muster -> go base bar on Da (scaled by 1/siege_k)
+BC_POT_SOLO_MAT_MIN, BC_KILL_SOLO_MAT_MIN = 1.10, 1.05  # CP-mature solo 1/siege_k floor on Da (never below defender Da)
 BC_POT_SOLO_URG = 0.85  # solo urgent / late attrition -> muster bar on Da
 BC_KILL_SOLO_URG = 0.8  # solo urgent / late muster -> go bar on Da
 BC_POT_SOLO_UMAT, BC_KILL_SOLO_UMAT = 0.70, 0.65  # urgent + CP-maxed solo kpot/kkill caps on Da
-BC_SOLO_GUN_BASE = 480000.0  # solo base gun floor before siege_k scaling (at 100% HP, x sqrt(hp))
+BC_SOLO_GUN_BASE = 650000.0  # solo base gun floor before siege_k scaling (at 100% HP, x sqrt(hp))
 BC_SOLO_MIN_P = BC_SOLO_GUN_BASE  # exported alias for solo 0->1 base gun floor
-BC_SOLO_MIN_KILL = 440000.0  # solo 1->2 base gun floor before siege_k scaling (at 100% HP, x sqrt(hp))
-BC_SOLO_URG_MIN_K = 0.65     # urgent solo keeps this share of BC_SOLO_HARD_MIN (x sqrt(hp)) as gun floor (~208k at 100% HP, ~157k at 57% HP)
+BC_SOLO_MIN_KILL = 600000.0  # solo 1->2 base gun floor before siege_k scaling (at 100% HP, x sqrt(hp))
 BC_SOLO_NEAR_KILL_K = 0.5    # solo 1->2 near-base floor: at least min(0.5 * kill_bar, 0.45 * pmo) mustered near target
 BC_SOLO_NEAR_PMO_K = 0.45
 BC_SOLO_CP_MIN = 55.0        # CP cap required for solo CP-maturity floor override
 BC_SOLO_CP_UTIL, BC_SOLO_CP_HOLD = 0.85, 0.72  # CP utilization ratio for solo CP-maturity (0.72 hysteresis once in Phase 1)
 BC_SOLO_REACH_K = 0.75       # reachable army share (pmo >= 0.75 * po) and staging share (0.75 * pmo) for CP-maturity
-BC_SOLO_STAGE_K = 0.80       # solo p1b timeout: M >= 0.80 * Pm relaxes floor clamp to min(flr_k, BC_SOLO_HARD_MIN / siege_k)
+BC_SOLO_STAGE_K = 0.80       # solo p1b timeout: M >= 0.80 * Pm relaxes floor clamp to min(flr_k, BC_SOLO_HARD_MIN * bsc)
 BC_SOLO_AMP_MIN = 2          # ready struct_amp_units() count for x1.20 siege_k bonus
 BC_SOLO_AMP_K = 1.20
 BC_SOLO_DEMO_STEP = 0.06     # +0.06 siege_k per ready HeavyDemo_Trait unit ...
@@ -560,7 +559,7 @@ def _emit_phase(c):
     fb.op('JSLte', a=thr, b=b.const('f64', BC_SOLO_URG_ETA), offset='sf_urg')
     fb.op('JAlways', offset='sf_on')
     fb.label('sf_urg')
-    # urgent solo keeps solo_flr=False (kit-gate bypass unless kit_st==2) and hard min gun floor (BC_SOLO_HARD_MIN * 0.65 * bsc);
+    # urgent solo keeps solo_flr=False (kit-gate bypass unless kit_st==2) and hard min gun floor (BC_SOLO_HARD_MIN * BC_SOLO_URG_MIN_K * bsc);
     # when urg and CP-maxed (cp_cap >= 55 && util >= 0.85), cap kpot/kkill at 0.70 / 0.65 (x sqrt(hp))
     fb.op('Mul', dst=flr_p, a=b.const('f64', float(BC_SOLO_HARD_MIN * BC_SOLO_URG_MIN_K)), b=bsc)
     fb.op('Mov', dst=flr_k, src=flr_p)
@@ -633,7 +632,7 @@ def _emit_phase(c):
     fb.label('sf_cm0')
     fb.op('Bool', dst=cp_mat, value=False)
     fb.label('sf_cm')
-    # CP-mature solo: hard min + 0.75*pmo staging floor and kpot/kkill caps scaled by 1/siege_k (>= 0.72/0.68, x sqrt(hp));
+    # CP-mature solo: hard min + 0.75*pmo staging floor and kpot/kkill caps scaled by 1/siege_k (>= 1.10/1.05, x sqrt(hp));
     # immature solo (!cp_mat): siege_k-scaled floor (>= hard min), kpot/kkill untouched
     fb.op('Mul', dst=q, a=b.const('f64', BC_SOLO_HARD_MIN), b=bsc)
     fb.op('JFalse', cond=cp_mat, offset='sf_sk')
@@ -683,6 +682,7 @@ def _emit_phase(c):
     fb.op('JSLte', a=kill_bar, b=pot_bar, offset='sf_d')
     fb.op('Mov', dst=out_bar, src=pot_bar)
     fb.label('sf_d')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcsfl'), fac_db, fb.dyn(solo_flr))
     # spare armies (spo / spq for muster.py & go.py): in phase 1/3 claim only member's share of BC_SPARE_K * go bar, leaving excess for leader villages
     spo, spq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     fb.op('Bool', dst=spo, value=False)
@@ -896,14 +896,13 @@ def _emit_phase(c):
     fb.op('JSLte', a=mcl2, b=zero, offset='p1c')
     fb.op('Mul', dst=thr, a=dd, b=b.const('f64', float(BC_EVEN)))  # coalition: D with the guns (parity with army alone loses to them)
     fb.op('JFalse', cond=solo, offset='p1b_t')
-    fb.op('Mul', dst=thr, a=dda, b=b.const('f64', float(BC_EVEN_SOLO)))  # solo: 1.05 * Da (never times out against 600k guns)
+    fb.op('Mul', dst=thr, a=dda, b=b.const('f64', float(BC_EVEN_SOLO)))  # solo: 1.20 * Da (never times out against 600k guns)
     fb.op('Mul', dst=thr, a=thr, b=bsc)
-    fb.op('Mov', dst=flr_p, src=flr_k)  # solo p1b floor: relax to min(flr_k, BC_SOLO_HARD_MIN / siege_k * bsc) when >= 80% of Pm is staged
+    fb.op('Mov', dst=flr_p, src=flr_k)  # solo p1b floor: relax to min(flr_k, BC_SOLO_HARD_MIN * bsc) when >= 80% of Pm is staged
     fb.op('JSLte', a=pm, b=zero, offset='p1b_f')
     fb.op('Mul', dst=q, a=pm, b=b.const('f64', float(BC_SOLO_STAGE_K)))
     fb.op('JSLt', a=mcl2, b=q, offset='p1b_f')
-    fb.op('SDiv', dst=q, a=b.const('f64', BC_SOLO_HARD_MIN), b=siege_k)
-    fb.op('Mul', dst=q, a=q, b=bsc)
+    fb.op('Mul', dst=q, a=b.const('f64', BC_SOLO_HARD_MIN), b=bsc)
     fb.op('JSGte', a=q, b=flr_p, offset='p1b_f')
     fb.op('Mov', dst=flr_p, src=q)
     fb.label('p1b_f')
