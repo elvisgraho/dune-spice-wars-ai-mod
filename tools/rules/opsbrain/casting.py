@@ -813,6 +813,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     for r in (fq1, fq2, eq1, eq2):
         fb.op('Null', dst=r)
     bal, tot = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    bal_hi = fb.reg(cx.t('bool'))
     nours, nlose, n_en, n_emech = (fb.reg(cx.t('i32')) for _ in range(4))
     wz = fb.reg(cx.t('logic.state.Warzone'))
     pv = fb.reg(cx.t('f64'))
@@ -989,8 +990,13 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JSLt', a=hpow, b=b.const('f64', OPS_FIGHT_H), offset='f_w')
     fb.op('SDiv', dst=bal, a=mpow, b=hpow)
     fb.op('JSLt', a=bal, b=_ratio(fb, b, OPS_B_LO), offset='f_w')
-    fb.op('JSGt', a=bal, b=_ratio(fb, b, OPS_B_HI), offset='f_sm')  # lopsided: no combat op, Scavenger may pay
     ext = [('B%', bal), ('M', mpow), ('H', hpow)]
+    fb.op('Bool', dst=bal_hi, value=False)
+    fb.op('JSLte', a=bal, b=_ratio(fb, b, OPS_B_HI), offset='f_cb')
+    fb.op('JSLte', a=rv, b=_ratio(fb, b, RETREAT), offset='f_sm')
+    fb.op('Bool', dst=bal_hi, value=True)
+    fb.op('JAlways', offset='f_fld')  # lopsided: skip faction swing ops; abundant major field ops or Scavenger may pay
+    fb.label('f_cb')
     # Harkonnen: Sleeper + Drugs (>= 2 armies of ours), Drugs alone in a close fight
     is_kind('Harkonnen', 'f_hk')
     fb.op('JSLt', a=nours, b=b.const('i32', 2), offset='f_hk')
@@ -1046,7 +1052,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.label('f_fld')
     # Real multi-unit field-battle combat ops (MEMPBomb / MGearSabotage / Corrino MInterdictionZone): fieldops.py
     _field_fight_ops(fb, b, cx, o_, lst, fac, cover, opp, z, x0e, nours, n_en, n_emech, ext, bk_live,
-                     fno, nul_e, nul_arr, ATTR_OPBLOCK, 'f_sm', 'f_cast')
+                     bal_hi, fno, nul_e, nul_arr, ATTR_OPBLOCK, 'f_sm', 'f_cast')
     fb.label('f_sm')
     # anyone: Scavenger Team on a won-ish big fight
     msc = o_.held(lst, 'MScavengerTeam', 'f_w')
@@ -1174,8 +1180,9 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.end_try(g)
     fb.op('JTrue', cond=casted, offset='end')
 
-    # ---- 5b border-siege / foothold ops (direct-commanded FOOT_ANNEX on turreted enemy villages): fieldops.py
-    _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, cover, bk_live, fno, nul_e, nul_arr, ATTR_OPBLOCK, casted)
+    # ---- 5b border-siege / foothold & abundant enemy-village siege ops: fieldops.py
+    _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, cover, bk_live, fno, nul_e, nul_arr,
+                          ATTR_OPBLOCK, casted)
     fb.op('JTrue', cond=casted, offset='end')
 
     # ---- 6 Toxic Vapors (Harkonnen): enemy armies pinned in a zone for its 90 s (rules/opsbrain/vapors.py)

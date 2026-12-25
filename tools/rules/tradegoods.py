@@ -47,7 +47,9 @@ from rules.pairs import _pair_map, _reasons, ST_LEADER
 from rules.councilobj import inf_reserve
 from rules import reserve
 from rules.pactkeep import war_intent
-from rules.bkstate import (KIT_NEED, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT, denial_need, plan_did)
+from rules.bkstate import (KIT_NEED, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT,
+                           V_RESP, V_TGT, SOON, SOON_D, LATE_HEG, LATE_KEEP, denial_need, plan_did)
+from rules.dipobs import LEAD_RESP, SOON_FEED_D
 from rules.trade import (war_trade_skip, C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
                          _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, upkeep_free, atb_zero)
 from rules.tradepledge import emit_trade_resv_res
@@ -451,8 +453,9 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     heg_ban, choam_ban = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=heg_ban)
     fb.op('Null', dst=choam_ban)
-    max_heg, max_ch = _f(fb, cx), _f(fb, cx)
+    max_heg, max_ch, own_heg = _f(fb, cx), _f(fb, cx), _f(fb, cx)
     fb.op('Mov', dst=max_heg, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_HEGEMONY)))
+    fb.op('Mov', dst=own_heg, src=max_heg)
     fb.op('Mov', dst=max_ch, src=zero)
     mkt = b.field(st, 'choamMarket')
     fb.op('JNull', reg=mkt, offset='lb_nm')
@@ -484,6 +487,29 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JSGte', a=max_ch, b=_ratio(fb, b, LEAD_CHOAM_BAN), offset='lb_c1')
     fb.op('Null', dst=choam_ban)
     fb.label('lb_c1')
+    # ---- mirror dipobs.py `_leader_gate` (`dlead`): pre-exclude V_TGT and SOON (<= SOON_FEED_D) when V_RESP is in LEAD_RESP
+    dlead_tgt, dlead_soon = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=dlead_tgt)
+    fb.op('Null', dst=dlead_soon)
+    ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_RESP), fb.dyn(fac))
+    fb.op('JNull', reg=ov, offset='dl_done')
+    resp = b.cast(ov, 'String')
+    for nm in LEAD_RESP:
+        fb.op('JEq', a=b.call('String.__compare', resp, fb.string(nm)), b=b.const('i32', 0), offset='dl_hit')
+    fb.op('JAlways', offset='dl_done')
+    fb.label('dl_hit')
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=tv, offset='dl_sn')
+    fb.op('Mov', dst=dlead_tgt, src=b.cast(tv, 'ent.Faction'))
+    fb.label('dl_sn')
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, SOON), fb.dyn(st))
+    fb.op('JNull', reg=sv, offset='dl_done')
+    dv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, SOON_D), fb.dyn(st))
+    fb.op('JNull', reg=dv, offset='dl_done')
+    fb.op('SafeCast', dst=q, src=dv)
+    fb.op('JSGt', a=q, b=b.const('f64', SOON_FEED_D), offset='dl_done')
+    fb.op('Mov', dst=dlead_soon, src=b.cast(sv, 'ent.Faction'))
+    fb.label('dl_done')
     chk_min = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=chk_min, value=False)
     fb.op('JNotNull', reg=tname, offset='cm_done')
@@ -506,6 +532,14 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset='gpl')
     fb.op('JEq', a=x, b=heg_ban, offset='gpl')
     fb.op('JEq', a=x, b=choam_ban, offset='gpl')
+    fb.op('JEq', a=x, b=dlead_tgt, offset='gpl')
+    fb.op('JEq', a=x, b=dlead_soon, offset='gpl')
+    # mirror dipobs.py `_leader_gate` late-racer exclusion: skip any rival >= LATE_HEG * LATE_KEEP ahead of us
+    fb.op('Mov', dst=q, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_HEGEMONY)))
+    dl_ok = _uid('gdl')
+    fb.op('JSLt', a=q, b=b.const('f64', LATE_HEG * LATE_KEEP), offset=dl_ok)
+    fb.op('JSGt', a=q, b=own_heg, offset='gpl')
+    fb.label(dl_ok)
     war_trade_skip(fb, b, cx, st, fac, x, gpsh, gpbs, t, 'gpl')  # at war is no skip (REVERSING "Trade at war"); a siege or a war decision is
     # surplus Plascrete liquidation: non-war partners only
     fb.op('JSLte', a=sellq, b=zero, offset='gp_nw')

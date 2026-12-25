@@ -11,11 +11,13 @@ Extracted from opsbrain/casting.py to keep casting.py well within the 1,300-line
     villages that actually hold an Airfield or Refinery (eliminates EReason 285 `NeedAirfieldOrRefinery` opfails).
   - `_bk_emp_op`: MEMPBomb (-50% Main Base / MissileBattery / mechanical attack speed) on the base zone during a
     locked-in Phase-2 assault.
-  - `_field_fight_ops`: Warzone field-battle triggers (`>= 3v3` normal, or `>= 2` own armies with `H >= 160k` / `>= 2`
-    enemies when Intel is abundant `>= 300` or holding `>= 3` ready ops outside `MDefenseSabotage` reserve) for
-    MEMPBomb, MGearSabotage, MScavengerTeam, and Corrino MInterdictionZone (within FIELD_IZ_R).
-  - `_field_foot_siege_ops`: border-siege / direct-commanded foothold (`FOOT_ANNEX`) triggers for MGearSabotage,
-    MEMPBomb, and (when abundant) MScavengerTeam when fighting at an at-war foothold outside a live Phase-2 base go.
+  - `_field_fight_ops`: Warzone field-battle triggers (`>= 3v3` normal, or `>= 2` own armies with `H >= 100k` / `>= 2`
+    enemies when Intel is abundant `>= 300` or holding `>= 3` ready ops outside `MDefenseSabotage` reserve — including
+    favorable `bal > OPS_B_HI` major fights) for MEMPBomb, MGearSabotage, MScavengerTeam, and Corrino
+    MInterdictionZone (within FIELD_IZ_R).
+  - `_field_foot_siege_ops`: border-siege / direct-commanded foothold (`FOOT_ANNEX`) and abundant-ops enemy-village
+    `Annex`/`Liberate` siege triggers for MGearSabotage, MEMPBomb, MScavengerTeam, and Corrino MInterdictionZone
+    outside a live Phase-2 base go (keeps MDefenseSabotage 100% locked to committed Main Base breaches).
 """
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
@@ -30,7 +32,7 @@ BK_OP_MIN_BASE = 2     # minimum wave armies directly attacking the Main Base (`
 FIELD_OP_MIN_N = 3      # field-battle / border-siege ops: >= 3 own combat armies (and >= 3 visible enemies in normal mode)
 FIELD_ABUND_INTEL = 300.0  # Intel floor for abundant-ops major field-battle casting (outside MDefenseSabotage reserve)
 FIELD_ABUND_OPS = 3     # unused complete ops floor for abundant-ops major field-battle casting
-FIELD_MAJOR_H = 160000.0  # visible enemy power H threshold for abundant-ops major field battle
+FIELD_MAJOR_H = 100000.0  # visible enemy power H threshold for abundant-ops major field battle
 FIELD_ABUND_MIN_N = 2   # min own combat armies for abundant-ops major field battle / foothold siege
 FIELD_IZ_R = 500.0      # MInterdictionZone field-battle search radius for enemy Airfield / Refinery around the fight
 OPS_DUR_F = 90         # s: operation duration (matches casting.OPS_DUR)
@@ -263,11 +265,12 @@ def _abundant_ops(fb, b, cx, lst, fac):
 
 
 def _field_fight_ops(fb, b, cx, o_, lst, fac, cover, opp, z, ref_e, nours, n_en, n_emech, ext, bk_live,
-                     fno, nul_e, nul_arr, opblock, skip_lbl, cast_lbl):
+                     bal_hi, fno, nul_e, nul_arr, opblock, skip_lbl, cast_lbl):
     """Field-battle combat ops inside casting.py's Warzone fight loop (outside live Phase-2 base go):
-      Normal mode requires >= 3 own combat armies AND >= 3 visible enemy combat armies.
+      Normal mode requires >= 3 own combat armies AND >= 3 visible enemy combat armies (and bal <= OPS_B_HI).
       Abundant-Intel/ops mode (`_abundant_ops`: Intel >= 300 or >= 3 ready ops, not under MDefenseSabotage reserve)
-      unlocks major field battles (`nours >= 2` AND (`n_en >= 2` OR `H >= 160k`)) without requiring village turrets:
+      unlocks major field battles (`nours >= 2` AND (`n_en >= 2` OR `H >= 100k`)), including favorable `bal > OPS_B_HI`
+      fights, without requiring village turrets:
       1) MEMPBomb on `z` when `n_emech >= 1`, `cover > 0`, OR (`major` AND `z.owner == opp`).
       2) MGearSabotage on `z` when `cover > 0` OR (`major` AND `z.owner == opp`).
       3) MScavengerTeam on `z` when `major` (any zone; turns major-fight casualties into Solari even below OPS_SCAV_B).
@@ -287,6 +290,7 @@ def _field_fight_ops(fb, b, cx, o_, lst, fac, cover, opp, z, ref_e, nours, n_en,
     fb.op('Bool', dst=major, value=True)
     fb.label('fo_mjd')
     fb.op('JTrue', cond=major, offset='fo_go')
+    fb.op('JTrue', cond=bal_hi, offset=skip_lbl)
     fb.op('JSLt', a=nours, b=b.const('i32', FIELD_OP_MIN_N), offset=skip_lbl)
     fb.op('JSLt', a=n_en, b=b.const('i32', FIELD_OP_MIN_N), offset=skip_lbl)
     fb.label('fo_go')
@@ -337,34 +341,54 @@ def _field_fight_ops(fb, b, cx, o_, lst, fac, cover, opp, z, ref_e, nours, n_en,
     fb.op('JAlways', offset=cast_lbl)
 
 
-def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, cover, bk_live, fno, nul_e, nul_arr, opblock, casted):
-    """Border-siege / direct-commanded foothold (`FOOT_ANNEX`) op pass: outside live Phase-2 base go, when `fac` has
-    >= 3 non-harvester armies (or >= 2 under abundant Intel/ops) within SAB_R (130u) of its active at-war foothold
-    village (at least 1 actively fighting), cast MGearSabotage, MEMPBomb (turreted or abundant), or MScavengerTeam
-    (abundant) on the foothold's zone."""
+def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, cover, bk_live, fno, nul_e, nul_arr,
+                          opblock, casted):
+    """Border-siege / foothold (`FOOT_ANNEX`) and abundant-ops enemy-village `Annex`/`Liberate` siege op pass:
+    outside live Phase-2 base go (and never touching MDefenseSabotage), casts MGearSabotage, MEMPBomb, MScavengerTeam
+    (when abundant), or MInterdictionZone (Corrino, enemy Airfield/Refinery within FIELD_IZ_R):
+      A) Active at-war foothold (`FOOT_ANNEX`) with >= 3 own non-harvester armies (or >= 2 when abundant) within 130u
+         and >= 1 actively fighting (turreted or abundant).
+      B) When `_abundant_ops` is True: active at-war enemy-village `Military` `Annex`/`Liberate` order (ENGAGE/ACTION,
+         non-MainBase) with >= 3 own non-harvester armies within 130u that are actively fighting or besieging."""
     g = fb.try_()
     fb.op('JTrue', cond=casted, offset='fs_end')
     fb.op('JTrue', cond=bk_live, offset='fs_end')
-    fv = bks.active_foothold(fb, b, cx, fac, t, 'fs_end')
-    fvo = b.call('ent.Entity.get_owner', fv)
-    fb.op('JNull', reg=fvo, offset='fs_end')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, fvo), offset='fs_end')
-    fz = b.call('ent.Entity.get_zone', fv)
-    fb.op('JNull', reg=fz, offset='fs_end')
-    fb.op('JNotEq', a=b.field(fz, 'owner'), b=fvo, offset='fs_end')
-    o_.attr(fz, opblock, 'fs_end')
     fab = _abundant_ops(fb, b, cx, lst, fac)
+    fv = fb.reg(cx.t('ent.Entity'))
+    fvo = fb.reg(cx.t('ent.Faction'))
+    fz = fb.reg(cx.t('ent.Zone'))
     fcv = fb.reg(cx.t('f64'))
+    fn, ffg, fk = (fb.reg(cx.t('i32')) for _ in range(3))
+    oi, oix, oph = (fb.reg(cx.t('i32')) for _ in range(3))
+    fae = fb.reg(cx.t('ent.Entity'))
+    fwhy = fb.reg(cx.t('String'))
+    did_foot = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=did_foot, value=False)
+    fb.op('Mov', dst=oi, src=b.const('i32', 0))
+    fb.op('JFalse', cond=fab, offset='fs_step')
+    fb.op('JNull', reg=orders, offset='fs_step')
+    fb.op('Mov', dst=oi, src=b.field(orders, 'length'))
+    # Single reducible loop over: (A) active foothold once, then (B) abundant-ops enemy-village Annex/Liberate orders
+    b.loop_head('fs_step')
+    fb.op('JTrue', cond=did_foot, offset='fs_ol')
+    fb.op('Bool', dst=did_foot, value=True)
+    # A) Active direct-commanded foothold (`FOOT_ANNEX`)
+    fv0 = bks.active_foothold(fb, b, cx, fac, t, 'fs_ol')
+    fb.op('Mov', dst=fv, src=fv0)
+    fb.op('Mov', dst=fvo, src=b.call('ent.Entity.get_owner', fv))
+    fb.op('JNull', reg=fvo, offset='fs_ol')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, fvo), offset='fs_ol')
+    fb.op('Mov', dst=fz, src=b.call('ent.Entity.get_zone', fv))
+    fb.op('JNull', reg=fz, offset='fs_ol')
+    fb.op('JNotEq', a=b.field(fz, 'owner'), b=fvo, offset='fs_ol')
+    o_.attr(fz, opblock, 'fs_ol')
     fb.op('CallN', dst=fcv, fun=cover, args=[fac, fv, nul_e, fno, nul_arr])
     fb.op('JSGt', a=fcv, b=b.const('f64', 0), offset='fs_cnt')
-    fb.op('JFalse', cond=fab, offset='fs_end')
+    fb.op('JFalse', cond=fab, offset='fs_ol')
     fb.label('fs_cnt')
-    # Count our non-harvester armies within 130u of fv and require >= 3 (or >= 2 when abundant) with >= 1 fighting
-    fmy, fml = _my_armies(fb, b, fac, 'fs_end')
-    fn, ffg, fk = (fb.reg(cx.t('i32')) for _ in range(3))
+    fmy, fml = _my_armies(fb, b, fac, 'fs_ol')
     fb.op('Mov', dst=fn, src=b.const('i32', 0))
     fb.op('Mov', dst=ffg, src=b.const('i32', 0))
-    fae = fb.reg(cx.t('ent.Entity'))
     fa = _army_loop(fb, b, fmy, fml, fk, 'fs_a', 'fs_ad')
     fb.op('JNotNull', reg=b.field(fa, 'harvestComponent'), offset='fs_a')
     fb.op('Mov', dst=fae, src=fa)
@@ -374,30 +398,90 @@ def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, cover, bk_live, fno
     fb.op('Incr', dst=ffg)
     fb.op('JAlways', offset='fs_a')
     fb.label('fs_ad')
-    fb.op('JSLt', a=ffg, b=b.const('i32', 1), offset='fs_end')
-    fb.op('JSGte', a=fn, b=b.const('i32', FIELD_OP_MIN_N), offset='fs_go')
-    fb.op('JFalse', cond=fab, offset='fs_end')
-    fb.op('JSLt', a=fn, b=b.const('i32', FIELD_ABUND_MIN_N), offset='fs_end')
+    fb.op('JSLt', a=ffg, b=b.const('i32', 1), offset='fs_ol')
+    fb.op('JSGte', a=fn, b=b.const('i32', FIELD_OP_MIN_N), offset='fs_fok')
+    fb.op('JFalse', cond=fab, offset='fs_ol')
+    fb.op('JSLt', a=fn, b=b.const('i32', FIELD_ABUND_MIN_N), offset='fs_ol')
+    fb.label('fs_fok')
+    fb.op('Mov', dst=fwhy, src=fb.string('border'))
+    fb.op('JAlways', offset='fs_go')
+    # B) Abundant-ops active enemy-owned village Annex / Liberate Military order (including cover == 0)
+    fb.label('fs_ol')
+    fb.op('JSLte', a=oi, b=b.const('i32', 0), offset='fs_end')
+    fb.op('Sub', dst=oi, a=oi, b=b.const('i32', 1))
+    oo = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, oi), 'logic.ai.AIOrder', 'fs_step')
+    fb.op('EnumIndex', dst=oix, value=b.field(oo, 'type'))
+    fb.op('JNotEq', a=oix, b=b.const('i32', MILITARY), offset='fs_step')
+    fb.op('Mov', dst=oph, src=b.field(oo, 'phase'))
+    fb.op('JSLt', a=oph, b=b.const('i32', REGROUP + 1), offset='fs_step')
+    fb.op('JSGt', a=oph, b=b.const('i32', ACTION), offset='fs_step')
+    osa = b.cast(fb.get(oo, 'siegeAction'), 'String')
+    fb.op('JNull', reg=osa, offset='fs_step')
+    fb.op('JEq', a=b.call('String.__compare', osa, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='fs_saok')
+    fb.op('JNotEq', a=b.call('String.__compare', osa, fb.dyn(fb.string('Liberate'))), b=b.const('i32', 0),
+          offset='fs_step')
+    fb.label('fs_saok')
+    os_ = b.as_a(b.call('logic.ai.AIOrder.getTarget', oo), 'ent.Structure', 'fs_step')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', os_), offset='fs_step')
+    fb.op('Mov', dst=fv, src=os_)
+    fb.op('Mov', dst=fvo, src=b.call('ent.Entity.get_owner', fv))
+    fb.op('JNull', reg=fvo, offset='fs_step')
+    fb.op('JEq', a=fvo, b=fac, offset='fs_step')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, fvo), offset='fs_step')
+    fb.op('Mov', dst=fz, src=b.call('ent.Entity.get_zone', fv))
+    fb.op('JNull', reg=fz, offset='fs_step')
+    fb.op('JNotEq', a=b.field(fz, 'owner'), b=fvo, offset='fs_step')
+    o_.attr(fz, opblock, 'fs_step')
+    oun = b.field(oo, 'units')
+    fb.op('JNull', reg=oun, offset='fs_step')
+    fb.op('JSLt', a=b.field(oun, 'length'), b=b.const('i32', FIELD_OP_MIN_N), offset='fs_step')
+    fb.op('Mov', dst=fn, src=b.const('i32', 0))
+    fb.op('Mov', dst=ffg, src=b.const('i32', 0))
+    oa = _army_loop(fb, b, oun, b.field(oun, 'length'), fk, 'fs_oa', 'fs_oad')
+    fb.op('JNotNull', reg=b.field(oa, 'harvestComponent'), offset='fs_oa')
+    fb.op('Mov', dst=fae, src=oa)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fae, fv), b=b.const('f64', 130), offset='fs_oa')
+    fb.op('Incr', dst=fn)
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', fae), offset='fs_oa')
+    fb.op('Incr', dst=ffg)
+    fb.op('JAlways', offset='fs_oa')
+    fb.label('fs_oad')
+    fb.op('JSLt', a=fn, b=b.const('i32', FIELD_OP_MIN_N), offset='fs_step')
+    fb.op('JSGte', a=ffg, b=b.const('i32', 1), offset='fs_ook')
+    osg = b.field(os_, 'siege')
+    fb.op('JNull', reg=osg, offset='fs_step')
+    fb.op('JNotEq', a=b.field(osg, 'besiegingFaction'), b=fac, offset='fs_step')
+    fb.label('fs_ook')
+    fb.op('Mov', dst=fwhy, src=fb.string('siege'))
+    fb.op('Mov', dst=fcv, src=b.const('f64', 0))
+    # Shared siege-op cast cascade (1 cast per tick; never MDefenseSabotage)
     fb.label('fs_go')
-    # 1) MGearSabotage on foothold's zone
+    # 1) MGearSabotage on target village's zone
     mgs = o_.held(lst, 'MGearSabotage', 'fs_emp')
     o_.ztrait(fz, 'TGearSabotage', 'fs_emp')
-    o_.cast('MGearSabotage', mgs, 'border', 'fs_emp', zone=fz, extra=[('s', fv), ('T', fcv), ('n', fb.dyn(fn))])
+    o_.cast('MGearSabotage', mgs, fwhy, 'fs_emp', zone=fz, extra=[('s', fv), ('T', fcv), ('n', fb.dyn(fn))])
     fb.op('Bool', dst=casted, value=True)
     fb.op('JAlways', offset='fs_end')
-    # 2) MEMPBomb on foothold's zone
+    # 2) MEMPBomb on target village's zone
     fb.label('fs_emp')
     memp = o_.held(lst, 'MEMPBomb', 'fs_sc')
     o_.ztrait(fz, 'TEMPBomb', 'fs_sc')
-    o_.cast('MEMPBomb', memp, 'border', 'fs_sc', zone=fz, extra=[('s', fv), ('T', fcv), ('n', fb.dyn(fn))])
+    o_.cast('MEMPBomb', memp, fwhy, 'fs_sc', zone=fz, extra=[('s', fv), ('T', fcv), ('n', fb.dyn(fn))])
     fb.op('Bool', dst=casted, value=True)
     fb.op('JAlways', offset='fs_end')
-    # 3) MScavengerTeam on foothold's zone when abundant (converts garrison + defender deaths into Solari)
+    # 3) MScavengerTeam when abundant (converts garrison + defender deaths into Solari)
     fb.label('fs_sc')
-    fb.op('JFalse', cond=fab, offset='fs_end')
-    msc = o_.held(lst, 'MScavengerTeam', 'fs_end')
-    o_.ztrait(fz, 'TScavengerTeam_Fake', 'fs_end')
-    o_.cast('MScavengerTeam', msc, 'border', 'fs_end', zone=fz, extra=[('s', fv), ('n', fb.dyn(fn))])
+    fb.op('JFalse', cond=fab, offset='fs_iz')
+    msc = o_.held(lst, 'MScavengerTeam', 'fs_iz')
+    o_.ztrait(fz, 'TScavengerTeam_Fake', 'fs_iz')
+    o_.cast('MScavengerTeam', msc, fwhy, 'fs_iz', zone=fz, extra=[('s', fv), ('n', fb.dyn(fn))])
+    fb.op('Bool', dst=casted, value=True)
+    fb.op('JAlways', offset='fs_end')
+    # 4) MInterdictionZone (Corrino): deny enemy Airfield Shuttle / Carryall near this siege
+    fb.label('fs_iz')
+    fiz = o_.held(lst, 'MInterdictionZone', 'fs_step')
+    fiv = _pick_iz_village(fb, b, cx, o_, fac, fvo, fv, FIELD_IZ_R, opblock, 'fs_step')
+    o_.cast('MInterdictionZone', fiz, fwhy, 'fs_step', struct=fiv, extra=[('n', fb.dyn(fn))])
     fb.op('Bool', dst=casted, value=True)
     fb.label('fs_end')
     fb.end_try(g)

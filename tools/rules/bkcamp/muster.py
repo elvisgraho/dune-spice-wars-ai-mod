@@ -11,7 +11,7 @@ from rules.bkcamp.capkeep import (_untarget_left, ff_gather_point, ff_militia_ad
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.gohelper import emit_pri_foot_guard
-from rules.bkcamp.vleg import BC_VIL_ARR, _village_leg
+from rules.bkcamp.vleg import BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
                                     vs_open, vs_p0_yield, vs_power, vs_rank, vs_shift, vs_skip_check, vs_solo_bait_cand,
                                     vs_solo_bait_init, vs_turret, vs_wait_check, vs_walk, vs_xthrottle)
@@ -316,7 +316,7 @@ def _emit_muster(c):
         ffae, ffte = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=ffae, src=ffa)
         fb.op('Mov', dst=ffte, src=tgt)
-        _village_leg(fb, b, cx, helpers, fac, ffae, ffte, b.call('ent.Army.get_supply', ffa), lp + '_rf', army=ffa)
+        _village_leg(fb, b, cx, helpers, fac, ffae, ffte, b.call('ent.Army.get_supply', ffa), lp + '_rf', army=ffa, new_ids=c.new_ids, tmp=ok)
         fb.label(lp + '_w2')
         fb.op('Call1', dst=ffq, fun=pw, arg0=ffa)
         fb.op('Add', dst=ffp, a=ffp, b=ffq)
@@ -910,7 +910,10 @@ def _emit_muster(c):
     # why 1 once Harkonnen's siege began (g5635); the exit below ended the pass with nobody claimed, the claims lapsed after CLAIM_TTL, a Patrol
     # took the armies (`ownrel` why order prio 10, g5670) and `jc` fell to 0
     fb.op('JNotNull', reg=fsv, offset='fs_go')
-    fb.op('JTrue', cond=att, offset='end')  # attrition without a capture: nothing of ours to do
+    fb.op('JFalse', cond=att, offset='fs_na')  # Phase-0 attrition without a capture: shuttle idle Base #1 armies to forward airfield/Base #2
+    _p0_shuttle_sweep(fb, cx, helpers, add, at, free, fac, stg, be, my, mlen, orders, ctrl, lo, cpm, vs2, new_ids=c.new_ids, void=c.void)
+    fb.op('JAlways', offset='end')
+    fb.label('fs_na')
     fb.op('JNull', reg=stg, offset='end')  # nowhere to stage: attrition tools only
     fb.label('fs_go')
     # our capture as one pack (match 68: Fremen's armies reached Eyno one or two at a time, fought its militia and
@@ -950,7 +953,7 @@ def _emit_muster(c):
     ffge, fftg = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ffge, src=ffga)
     fb.op('Mov', dst=fftg, src=ffv)
-    _village_leg(fb, b, cx, helpers, fac, ffge, fftg, b.call('ent.Army.get_supply', ffga), 'ffgl', army=ffga)
+    _village_leg(fb, b, cx, helpers, fac, ffge, fftg, b.call('ent.Army.get_supply', ffga), 'ffgl', army=ffga, new_ids=c.new_ids, tmp=ok)
     fb.label('ffgl_c')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffga, ffv), b=b.const('f64', BC_AT_RING), offset='ffgl_y')
     _dist2(fb, b, ffga, gpx, gpy, gpq, gpd)
@@ -1052,7 +1055,7 @@ def _emit_muster(c):
     fb.op('Mov', dst=muv, src=x)
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', x), b=_ratio(fb, b, BC_DEP_LIFE), offset='mu_gl')
     fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', x), b=b.const('f64', 0), offset='muw_ok')
-    _village_leg(fb, b, cx, helpers, fac, muv, mgt, b.call('ent.Army.get_supply', x), 'mu_gs', walker=muwk, army=x)
+    _village_leg(fb, b, cx, helpers, fac, muv, mgt, b.call('ent.Army.get_supply', x), 'mu_gs', walker=muwk, army=x, new_ids=c.new_ids, tmp=ok)
     fb.op('JAlways', offset='muw_ok')
     fb.label('mu_gl')  # refused on life (counted for the `mskip` row)
     fb.op('Incr', dst=ngl)
@@ -1170,6 +1173,7 @@ def _emit_muster(c):
     fb.label('mu_nok')
     fb.op('JTrue', cond=cfm, offset='mu_st')  # cfhold pullback marcher returns to staging, never diverted to ffv/fsv
     fb.op('JNull', reg=ffv, offset='mu_nff')
+    _ff_shuttle_dispatch(fb, b, cx, helpers, add, at, fac, x, ffv, mufly, orders, ctrl, 'mu', new_ids=c.new_ids, tmp=ok)
     ffxd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffxd, src=b.call('ent.Entity.getDistTo', x, ffv))
     # not launched yet (above): to the gathering point; there, or already at the village, it waits
@@ -1210,6 +1214,7 @@ def _emit_muster(c):
     fb.label('mu_nff')
     fb.op('JNull', reg=fsv, offset='mu_st')
     vs_back(fb, b, cx, fac, vsm, x, fsv, n, 'mu')  # a village strike: within BC_DR_AT of the partner's besieged village the army fights its defenders (vstrike.py)
+    _ff_shuttle_dispatch(fb, b, cx, helpers, add, at, fac, x, fsv, mufly, orders, ctrl, 'mu', new_ids=c.new_ids, tmp=ok)
     # backing a partner's foothold siege: walk (around the deep desert) to it
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, fsv), b=b.const('f64', BC_AT_RING), offset='mu')
     _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu')

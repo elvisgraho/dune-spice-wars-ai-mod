@@ -448,14 +448,15 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     facs, nf = _faction_list(fb, b, st, end)
     crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
     r, mine_c, c = fb.reg(crt), fb.reg(ect), fb.reg(ect)
-    j, k, ours, best, cv, pot, mine, pi0, pnd = (fb.reg(i32) for _ in range(9))
+    j, k, ours, best, cv, pot, mine, pi0, pnd, free, keep = (fb.reg(i32) for _ in range(11))
     stock = fb.reg(f64)
     ans, room, start, fd = (fb.reg(i32) for _ in range(4))
     _turn_of(fb, b, cx, lm, facs, nf, fac, start, fd)
     nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
     nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
     nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
-    lp, ck, cd, diff, dr, rk, rk2, rk3 = (_uid(p) for p in ('cldr', 'cldk', 'cldd', 'cldf', 'cldx', 'cldy', 'cldz', 'cldw'))
+    lp, ck, cd, diff, dr, rk, rk2, rk3, rk4 = (
+        _uid(p) for p in ('cldr', 'cldk', 'cldd', 'cldf', 'cldx', 'cldy', 'cldz', 'cldw', 'cldv'))
     fb.op('Mov', dst=j, src=zi)
     b.loop_head(lp)
     fb.op('JSGte', a=j, b=np_, offset=end)
@@ -466,9 +467,11 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
     fb.op('JSLte', a=mine, b=zi, offset=lp)
     _first_choice(fb, b, r, fac, zi, mine_c, lp)  # our ballot: its choice is the first (only) entry
-    # free votes cost no Influence: dropping them saves nothing (govlead 050737: Smugglers 50 / Atreides 100 free votes
-    # zeroed at C2-C5), so only a ballot that pays is judged
-    fb.op('JSLte', a=mine, b=b.call(CR + 'getFreeVotes', r, fac), offset=lp)
+    # free votes (per-resolution AND pooled standing CouncilVotes) cost no Influence: dropping them saves 0 Influence
+    fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, fac))
+    fb.op('JSLte', a=mine, b=free, offset=lp)
+    fb.op('Mov', dst=pi0, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    fb.op('JSLte', a=pi0, b=zi, offset=lp)
     _open_votes(fb, b, cx, r, facs, nf, mine_c, ours)
     # the best other choice on the open ballot
     ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
@@ -521,8 +524,16 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     fb.op('JSGte', a=room, b=ans, offset=lp)  # still winnable
     fb.label(dr)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
-    fb.op('Mov', dst=pi0, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
-    b.call('logic.ai.Politics.setVotes', 0, r, mine_c, zi)
+    # trim only the Influence-paid portion of this ballot, keeping free standing CouncilVotes intact
+    fb.op('Add', dst=cv, a=pi0, b=b.const('i32', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Mul', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Sub', dst=keep, a=mine, b=cv)
+    fb.op('JSGte', a=keep, b=free, offset=rk4)
+    fb.op('Mov', dst=keep, src=free)
+    fb.label(rk4)
+    fb.op('JSGte', a=keep, b=mine, offset=lp)
+    b.call('logic.ai.Politics.setVotes', 0, r, mine_c, keep)
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'lost'), ('r', b.cast(fb.get(r, 'kind'), 'String')), ('n', mine),
              ('want', best), ('inf', stock), ('inf2', pi0), ('obj', obj), ('res', one), ('ld', pot), ('sd', ours), ('pnd', pnd)])
@@ -553,6 +564,7 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal, lea
     crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
     r, mine_c, c = fb.reg(crt), fb.reg(ect), fb.reg(ect)
     j, k, ours, best, cv, mine = (fb.reg(i32) for _ in range(6))
+    fr = fb.reg(i32) if fit else None
     pif = fb.reg(f64)
     nulv = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
     nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
@@ -581,7 +593,11 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal, lea
             fb.op('JFalse', cond=b.call('$HResolutions.isCharter', tkd), offset=lp)
             fb.label(shok)
         fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
-        fb.op('JSLte', a=mine, b=b.call(CR + 'getFreeVotes', r, fac), offset=lp)  # nothing paid there
+        if fit:
+            fb.op('Mov', dst=fr, src=b.call(CR + 'getFreeVotes', r, fac))
+            fb.op('JSLte', a=mine, b=fr, offset=lp)  # nothing paid there
+        else:
+            fb.op('JSLte', a=mine, b=b.call(CR + 'getFreeVotes', r, fac), offset=lp)  # nothing paid there
         _first_choice(fb, b, r, fac, zi, mine_c, lp)
         if p == 0:  # the first pass leaves a ballot that leads the open ballot
             _open_votes(fb, b, cx, r, facs, nf, mine_c, ours)
@@ -603,7 +619,21 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal, lea
             fb.op('JAlways', offset=ck)
             fb.label(cd)
             fb.op('JSGt', a=ours, b=best, offset=lp)
-        b.call('logic.ai.Politics.setVotes', 0, r, mine_c, zi)
+        if fit:
+            # trim only the excess above `goal`, keeping free standing CouncilVotes intact
+            fb.op('Sub', dst=pif, a=pif, b=goal)
+            fb.op('Add', dst=pif, a=pif, b=b.const('f64', CN_VOTE_STEP - 0.0001))
+            fb.op('SDiv', dst=pif, a=pif, b=b.const('f64', CN_VOTE_STEP))
+            fb.op('Mul', dst=cv, a=b.to_int(pif), b=b.const('i32', CN_VOTE_STEP))
+            fb.op('Sub', dst=cv, a=mine, b=cv)
+            shfr = _uid('shfr')
+            fb.op('JSGte', a=cv, b=fr, offset=shfr)
+            fb.op('Mov', dst=cv, src=fr)
+            fb.label(shfr)
+            fb.op('JSGte', a=cv, b=mine, offset=lp)
+            b.call('logic.ai.Politics.setVotes', 0, r, mine_c, cv)
+        else:
+            b.call('logic.ai.Politics.setVotes', 0, r, mine_c, zi)
         _log_ev(fb, b, cx, helpers, 'cnact',
                 [('f', fb.get(fac, 'kind')), ('act', 'zero'), ('r', b.cast(fb.get(r, 'kind'), 'String')), ('n', mine),
                  ('inf', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))), ('obj', obj),
@@ -636,7 +666,8 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     q, q2, stock = fb.reg(f64), fb.reg(f64), fb.reg(f64)
     nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
     nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
-    lp, ck, cd, diff, pos, kp, up, tk = (_uid(p) for p in ('scur', 'scuk', 'scud', 'scuf', 'scup', 'scux', 'scut', 'scuo'))
+    lp, ck, cd, diff, pos, kp, kf, up, tk = (
+        _uid(p) for p in ('scur', 'scuk', 'scud', 'scuf', 'scup', 'scux', 'scuv', 'scut', 'scuo'))
     fb.op('Mov', dst=j, src=zi)
     b.loop_head(lp)
     fb.op('JSGte', a=j, b=np_, offset=end)
@@ -689,6 +720,17 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     fb.label(kp)
     fb.op('JSGt', a=keep, b=mine, offset=up)  # short of the reach: the top-up below
     fb.op('JSGte', a=keep, b=mine, offset=lp)  # nothing to cut
+    # free standing CouncilVotes cost 0 Influence: never cut when placed Influence <= 0, and clamp cut to paid votes
+    fb.op('Mov', dst=dl, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    fb.op('JSLte', a=dl, b=zi, offset=lp)
+    fb.op('Add', dst=dl, a=dl, b=b.const('i32', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=dl, a=dl, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Mul', dst=dl, a=dl, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Sub', dst=dl, a=mine, b=dl)
+    fb.op('JSLte', a=dl, b=keep, offset=kf)
+    fb.op('Mov', dst=keep, src=dl)
+    fb.label(kf)
+    fb.op('JSGte', a=keep, b=mine, offset=lp)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     b.call('logic.ai.Politics.setVotes', 0, r, mine_c, keep)
     _log_ev(fb, b, cx, helpers, 'cnact',

@@ -1,4 +1,6 @@
 """Shared siege windows, forecast bars, and forecast-ratio emitters (launch gate, Hegemony finish, power drop, capture mode)."""
+import weakref
+
 from rules.bkstate import H_WIN
 from rules.common import _fc_sides, _ratio, _uid
 from rules.hegvalue import RES_HEGEMONY, VH_VILLAGE, _heg_val
@@ -13,11 +15,16 @@ SIEGE_WALK_S = 100        # s: the walk to the village: match 152618's enemy Ann
                           # over the 180 s action (aimod_forecast's armies arrive within the window, so the window is walk + action)
 SIEGE_WINDOW_CAP = 90     # s: cap threat-aggregation window (~540u realistic response radius; 280 s = 1,680u summed the whole map and vetoed border attacks)
 SIEGE_FC_ENTER = 1.2      # launch bar on the forecast ratio (RAID_FC_ENTER: bolder than ENTER; ours is every army that can be there)
+SIEGE_FC_BORDER = 0.85    # ... for Annex / Liberate on an enemy village touching any active own Main Base (Base #1 or Base #2):
+                          # clears 1-hop enemy villages next to our Main Base instead of stalling at fc 82-84% (Match #36 Burnih / Almon)
+SIEGE_BORDER_R = 230      # straight-line distance to any active own Main Base (paired with 1-hop zone adjacency in fac.mainBases)
 SIEGE_FC_FINISH = 0.75    # ... for the FINISHING Annex: our Hegemony + this village's reaches H_WIN, so a capture ends the game and the
                           # stack is spent on it (the fight is lost at worst: armies are re-recruited, the win is not); killplan 052625:
                           # Atreides at 29.3k refused Tab-lab 60 times at 0.5-0.88 and won only at the tax, ~1000 g later
 NEUTRAL_FC_T = 90         # s: the window a NEUTRAL village's launch is judged over (walk, militia fight, the 45 s Annex): siege-join's JOIN_FC_T and the
                           # Annex pick's power drop read it, so a neutral candidate the pick keeps is one the launch takes (an enemy village: siege_window)
+
+_PENDING_BAR = weakref.WeakKeyDictionary()  # fb -> (fac, fcbar, kind) when emit_fc_bar precedes emit_fc_ratio without explicit `tgt`
 
 
 def siege_window(kind, atreides=False):
@@ -52,11 +59,71 @@ def emit_besieged(fb, b, cx, fac, st, free):
     fb.op('JEq', a=bf, b=fac, offset=free)
 
 
-def emit_fc_bar(fb, b, cx, fac, kind, fcbar):
+def _emit_border_relax(fb, b, cx, fac, tgt, kind, fcbar):
+    """Lower `fcbar` to `SIEGE_FC_BORDER` (never raising a lower bar such as `SIEGE_FC_FINISH`) when `tgt` is an enemy
+    non-main-base village touching any active own Main Base in `fac.mainBases` (1-hop zone adjacency OR straight distance
+    <= `SIEGE_BORDER_R`) and `kind` is Annex / Liberate (or None = Annex)."""
+    u = _uid('fcb_')
+    done, hit, ml, nl = u + 'd', u + 'h', u + 'ml', u + 'nl'
+    zi = b.const('i32', 0)
+    fb.op('JNull', reg=tgt, offset=done)
+    if kind is not None:
+        ok_k = u + 'k'
+        fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=zi, offset=ok_k)
+        fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Liberate'))), b=zi, offset=done)
+        fb.label(ok_k)
+    ow = b.call('ent.Entity.get_owner', tgt)
+    fb.op('JNull', reg=ow, offset=done)
+    fb.op('JEq', a=ow, b=fac, offset=done)
+    ts = b.as_a(tgt, 'ent.Structure', done)
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', ts), offset=done)
+    mbs = b.field(fac, 'mainBases')
+    fb.op('JNull', reg=mbs, offset=done)
+    tz = b.call('ent.Entity.get_zone', tgt)
+    znb = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Null', dst=znb)
+    fb.op('JNull', reg=tz, offset=u + 'nz')
+    fb.op('Mov', dst=znb, src=b.field(tz, 'neighbors'))
+    fb.label(u + 'nz')
+    mi, ni = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    me = fb.reg(cx.t('ent.Entity'))
+    r_bor = b.const('f64', SIEGE_BORDER_R)
+    fb.op('Mov', dst=mi, src=zi)
+    b.loop_head(ml)
+    fb.op('JSGte', a=mi, b=b.field(mbs, 'length'), offset=done)
+    ms = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, mi), 'ent.Structure')
+    fb.op('Incr', dst=mi)
+    fb.op('JNull', reg=ms, offset=ml)
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', ms), offset=ml)
+    fb.op('Mov', dst=me, src=ms)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', me, tgt), b=r_bor, offset=hit)
+    fb.op('JNull', reg=tz, offset=ml)
+    mz = b.call('ent.Entity.get_zone', me)
+    fb.op('JNull', reg=mz, offset=ml)
+    fb.op('JEq', a=tz, b=mz, offset=hit)
+    fb.op('JNull', reg=znb, offset=ml)
+    fb.op('Mov', dst=ni, src=zi)
+    b.loop_head(nl)
+    fb.op('JSGte', a=ni, b=b.field(znb, 'length'), offset=ml)
+    nz = b.cast(b.call('hl.types.ArrayObj.getDyn', znb, ni), 'ent.Zone')
+    fb.op('Incr', dst=ni)
+    fb.op('JNull', reg=nz, offset=nl)
+    fb.op('JEq', a=nz, b=mz, offset=hit)
+    fb.op('JAlways', offset=nl)
+    fb.label(hit)
+    b_bor = _ratio(fb, b, SIEGE_FC_BORDER)
+    fb.op('JSLte', a=fcbar, b=b_bor, offset=done)
+    fb.op('Mov', dst=fcbar, src=b_bor)
+    fb.label(done)
+
+
+def emit_fc_bar(fb, b, cx, fac, kind, fcbar, tgt=None):
     """`fcbar` = the launch bar on the forecast ratio of an Annex / Liberate / Pillage of an enemy village (the launch gate 1d, and
-    the Annex pick's power drop, rules/annex/powerdrop.py: one bar for both): SIEGE_FC_ENTER, SIEGE_FC_FINISH for an Annex whose
+    the Annex pick's power drop, rules/annex/powerdrop.py: one bar for both): SIEGE_FC_ENTER, SIEGE_FC_BORDER (0.85) for Annex /
+    Liberate on an enemy village touching any active own Main Base (Base #1 or Base #2), or SIEGE_FC_FINISH for an Annex whose
     village takes our Hegemony to the win (one capture left: the leader's own push, AI-POLICY "Victory plan"; the village's
-    special-region bonus is not counted, so it is a floor). `kind` = the siege kind String register, or None for an Annex."""
+    special-region bonus is not counted, so it is a floor). `kind` = the siege kind String register, or None for an Annex.
+    When `tgt` is omitted, the subsequent `emit_fc_ratio(..., s_e, ...)` on the same `fb` applies the Main-Base border relaxation."""
     zi = b.const('i32', 0)
     fch, fcv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     done = _uid('fcb')
@@ -69,6 +136,11 @@ def emit_fc_bar(fb, b, cx, fac, kind, fcbar):
     fb.op('JSLt', a=fch, b=b.const('f64', H_WIN), offset=done)
     fb.op('Mov', dst=fcbar, src=_ratio(fb, b, SIEGE_FC_FINISH))
     fb.label(done)
+    if tgt is not None:
+        _PENDING_BAR.pop(fb, None)
+        _emit_border_relax(fb, b, cx, fac, tgt, kind, fcbar)
+    else:
+        _PENDING_BAR[fb] = (fac, fcbar, kind)
 
 
 def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing, pool=None, kind=None, pool_t=None, pub=False):
@@ -85,6 +157,9 @@ def emit_fc_ratio(fb, b, cx, helpers, fac, s_e, fct, fcr, fco, fcth, missing, po
         fb.op('Mov', dst=fcth, src=zero)
         fb.op('JAlways', offset=missing)
         return
+    pend = _PENDING_BAR.pop(fb, None)
+    if pend is not None and pend[0] == fac:
+        _emit_border_relax(fb, b, cx, fac, s_e, pend[2], pend[1])
     fcn = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=fcn)
     fct_true = fb.reg(cx.t('bool'))

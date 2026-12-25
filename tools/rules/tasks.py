@@ -222,13 +222,18 @@ def _pay_row(fb, b, cx, helpers, o, why, once=False):
     fb.end_try(g)
 
 
+SHUTTLE_ARR_R = 150  # matches bkcamp BC_STAGE_AT: active forward Patrol shuttles are protected until within this of hub
+
+
 def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielded, def_tgt=None):
     """Compare the campaign's accepted objective to every live order holding its member (`kind` = the order type).
     Only a Military Annex of the same village executes the capture. Never change a claim here. A member in a Patrol /
-    Discovery order (the order predates the claim: the muster claims every free army, a Patrol one too) or a distant
-    non-main-base Defense order (not P_MAINBASE, farther than LOCAL from the defended village and closer to the capture
-    target than to that village) is taken out of it so only the campaign commands it; yielding jumps to `cap_done` so a
-    resolved conflict logs `capyield` without also logging `capconflict`."""
+    Discovery order (the order predates the claim: the muster claims every free army, a Patrol one too) — EXCEPT an
+    active forward Patrol shuttle targeting `bks.STAGING[fac]` or an owned living Airfield/Main Base while the army is
+    still > SHUTTLE_ARR_R away and the hub is strictly closer to `target` — or a distant non-main-base Defense order
+    (not P_MAINBASE, farther than LOCAL from the defended village and closer to the capture target than to that village)
+    is taken out of it so only the campaign commands it; yielding jumps to `cap_done` so a resolved conflict logs
+    `capyield` without also logging `capconflict`."""
     guard = fb.try_()
     fb.label('cap_check')
     target = _map_val(fb, b, cx, targets, a, 'cap_done', typ='ent.Entity')
@@ -253,7 +258,21 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielde
     fb.label('cap_other')
     yu = _uid('cy')
     fb.op('JEq', a=kind, b=b.const('i32', DISCOVERY), offset=yu + 'y')
-    fb.op('JEq', a=kind, b=b.const('i32', PATROL), offset=yu + 'y')
+    fb.op('JNotEq', a=kind, b=b.const('i32', PATROL), offset=yu + 'np')
+    ptgt = b.call('logic.ai.AIOrder.getTarget', o)
+    fb.op('JNull', reg=ptgt, offset=yu + 'y')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ptgt), offset=yu + 'y')
+    pae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=pae, src=a)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', pae, ptgt), b=b.const('f64', SHUTTLE_ARR_R), offset=yu + 'y')
+    fb.op('JSGte', a=b.call('ent.Entity.getDistTo', ptgt, target), b=b.call('ent.Entity.getDistTo', pae, target), offset=yu + 'y')
+    stgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STAGING), fb.dyn(fac))
+    fb.op('JEq', a=fb.dyn(ptgt), b=stgv, offset='cap_done')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ptgt), b=fac, offset=yu + 'y')
+    pts = b.as_a(ptgt, 'ent.Structure', yu + 'y')
+    fb.op('JSGt', a=b.call('ent.Structure.getAirfieldRange', pts), b=b.const('f64', 0), offset='cap_done')
+    fb.op('JAlways', offset=yu + 'y')
+    fb.label(yu + 'np')
     # Designated occupation keeper must not be yanked off an active occupation by a Military ArmyFight (T_GROUP) order
     fb.op('JNotEq', a=kind, b=b.const('i32', MILITARY), offset=yu + 'nm')
     mtt = b.field(o, 'targetType')

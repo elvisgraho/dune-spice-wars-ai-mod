@@ -333,7 +333,8 @@ def build_ops_buy(cx, helpers, new_ids):
     # 100 Intel operations (Gear Sabotage, Supply Drop, Sand Cloak ...) were bought as fast as it earned.
     # Kept whatever the Intel: the kit itself (Administrative Burden, the other 500 Intel base-kill op, is held back like the
     # rest), Supply Drop (the campaign's, slots.py rule 3 cancels a held op to buy it), Cell Search (the answer to a detected
-    # assassination: Solari only), Assassination (a valid use of Intel, never blocked), and Cease Fire while `due` is false.
+    # assassination: Solari only), Assassination (and InfiltrationCells while ASN_TARGET is active, matching cr_d / or_d),
+    # and Cease Fire while `due` is false.
     kri = fb.reg(cx.t('f64'))  # the reserve: the quote's Intel (0: no reserve this pass)
     krs = fb.reg(cx.t('f64'))  # the quote's Solari (0: no Solari reserve this pass)
     fb.op('Mov', dst=kri, src=b.const('f64', 0))
@@ -568,6 +569,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('kr_sr_w')
     b.call('haxe.ds.ObjectMap.set', krwm, fb.dyn(fac), ks_t)
     fb.label('kr_sr_d')
+    kas = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac))
     kn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=kn, src=b.field(res, 'length'))
     b.loop_head('kr_d')  # backwards: removal shifts the tail
@@ -579,6 +581,10 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=idd, offset='kr_d')
     for keepid in ('MDefenseSabotage', 'Assassination', 'CellSearch'):
         fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='kr_d')
+    # keep InfiltrationCells while actively racing an assassination target (`ASN_TARGET`, matching cr_d / or_d)
+    fb.op('JNull', reg=kas, offset='kr_nas')
+    fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('InfiltrationCells'))), b=b.const('i32', 0), offset='kr_d')
+    fb.label('kr_nas')
     fb.op('JTrue', cond=k_dsbuy, offset='kr_drp')  # MDefenseSabotage is affordable right now: buy it before any other op
     fb.op('JFalse', cond=k_sdok, offset='kr_nsd')
     fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0), offset='kr_d')

@@ -74,6 +74,8 @@ CH_BLOCK_D = 55.0      # days: max chfin of any living CHOAM rival to enter incr
 CH_BLOCK_FEAS = 0.35   # min fraction of full CH_BLOCK_COST (`chblc`) that free + max(0, net) * dl must fund to enter `block`
 CH_BLOCK_WARCHEST = 4000  # Solari: free warchest bypassing CH_BLOCK_FEAS against an active CHOAM leader (also needs >= CH_BLOCK_MIN_LOTS)
 CH_BLOCK_IMMINENT_D = 25  # days: leader finish horizon below which bcap >= leader's actual shares-to-50% cost also enters `block`
+CH_BLOCK_EMERG_SH = 0.38  # rival CHOAM share ratio triggering emergency `block` without warchest/full-block gate
+CH_BLOCK_EMERG_D = 15.0   # days: rival finish horizon triggering emergency `block` whenever `open > 0` and 1+ share fits above CH_KEEP_SOL
 CH_BLOCK_MIN_LOTS = 2     # min full CH_BUY_LOT lots affordable immediately in `free` for warchest / imminent `block` bypasses
 CH_BLOCK_WAR_BP = 2000  # basis points (20%): own CHOAM share below which level-2 base-kill skips `block` when cash is tight
 CH_BLOCK_WAR_SOL = 1600  # Solari: min cash for incremental `block` during level-2 base-kill when own share < CH_BLOCK_WAR_BP
@@ -215,13 +217,15 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mul', dst=bpx, a=bpx, b=qb)  # one lot's average price per share (per-lot gate, not full-block lump sum)
     fb.op('JSGt', a=bpx, b=b.const('f64', CH_BLOCK_PX), offset=nbk)
     bi = fb.reg(i32)
+    lsh, csh = fb.reg(f64), fb.reg(f64)
     fb.op('Null', dst=ldr)
     fb.op('Mov', dst=dl, src=b.const('f64', CH_NONE))
     fb.op('Mov', dst=bkn, src=zero)
+    fb.op('Mov', dst=lsh, src=zero)
     bkdc = _global_map(fb, b, cx, bks.ROUTE_CHOAM)
     finm = _global_map(fb, b, cx, CH_FINISH)
     blkm = _global_map(fb, b, cx, CH_BLOCK)
-    c_bkd = b.const('f64', CH_BLOCK_D)
+    c_bkd, c_emsh = b.const('f64', CH_BLOCK_D), _ratio(fb, b, CH_BLOCK_EMERG_SH)
     bkl_h, bkl_d = _uid('chblh'), _uid('chbld')
     fb.op('Mov', dst=bi, src=zi)
     b.loop_head(bkl_h)
@@ -233,10 +237,18 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', cand), offset=bkl_h)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', bkdc, fb.dyn(cand)), offset=bkl_h)
     _map_val(fb, b, cx, finm, cand, bkl_h, dst=cdl)
-    fb.op('JSGt', a=cdl, b=c_bkd, offset=bkl_h)
-    fb.op('JSGte', a=cdl, b=dl, offset=bkl_h)
+    fb.op('Mov', dst=csh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', market, cand))
+    bkl_ok = _uid('chbko')
+    fb.op('JSLte', a=cdl, b=c_bkd, offset=bkl_ok)
+    fb.op('JSLt', a=csh, b=c_emsh, offset=bkl_h)
+    fb.label(bkl_ok)
     _map_val(fb, b, cx, blkm, cand, bkl_h, dst=cbkn)
     fb.op('JSLte', a=cbkn, b=zero, offset=bkl_h)
+    bkl_sh = _uid('chbks')
+    fb.op('JSLte', a=csh, b=lsh, offset=bkl_sh)
+    fb.op('Mov', dst=lsh, src=csh)
+    fb.label(bkl_sh)
+    fb.op('JSGte', a=cdl, b=dl, offset=bkl_h)
     fb.op('Mov', dst=ldr, src=cand)
     fb.op('Mov', dst=dl, src=cdl)
     fb.op('Mov', dst=bkn, src=cbkn)
@@ -244,9 +256,10 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(bkl_d)
     fb.op('JNull', reg=ldr, offset=nbk)
     # Feasibility gate: skip `block` mode unless (1) free cash + positive net income over `dl` days funds >= CH_BLOCK_FEAS
-    # (35%) of 99-day CH_BLOCK_COST (`chblc`), OR (2) warchest immediate denial (`free >= CH_BLOCK_WARCHEST` and >= CH_BLOCK_MIN_LOTS full lots),
-    # OR (3) imminent leader (`dl < CH_BLOCK_IMMINENT_D`), >= CH_BLOCK_MIN_LOTS full lots in `free`, and `bcap` covers the leader's actual
-    # remaining shares-to-50% cost (prevents 99-day dilution from locking out rich defenders as `dl -> 0`).
+    # (35%) of 99-day CH_BLOCK_COST (`chblc`), OR (2) emergency denial (rival >= CH_BLOCK_EMERG_SH 38% OR dl <= CH_BLOCK_EMERG_D 15d,
+    # `openShares > 0`, and `free` affords >= 1 share above CH_KEEP_SOL + deficit days), OR (3) warchest immediate denial
+    # (`free >= CH_BLOCK_WARCHEST` and >= CH_BLOCK_MIN_LOTS full lots), OR (4) imminent leader (`dl < CH_BLOCK_IMMINENT_D`),
+    # >= CH_BLOCK_MIN_LOTS full lots in `free`, and `bcap` covers the leader's actual remaining shares-to-50% cost.
     blc, bcap, binc, bml, ldc = (fb.reg(f64) for _ in range(5))
     bf_ok, bf_nn = _uid('chbf'), _uid('chbn')
     _map_val(fb, b, cx, _global_map(fb, b, cx, CH_BLOCK_COST), ldr, bf_ok, dst=blc)
@@ -259,6 +272,20 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(bf_nn)
     fb.op('Mul', dst=blc, a=blc, b=_ratio(fb, b, CH_BLOCK_FEAS))
     fb.op('JSGte', a=bcap, b=blc, offset=bf_ok)
+    bf_em, bf_em_chk, bf_em_no = _uid('chbe'), _uid('chbec'), _uid('chben')
+    fb.op('JSGte', a=lsh, b=c_emsh, offset=bf_em)
+    fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_EMERG_D), offset=bf_em_no)
+    fb.label(bf_em)
+    fb.op('ToSFloat', dst=bml, src=b.field(market, 'openShares'))
+    fb.op('JSLt', a=bml, b=one, offset=bf_em_no)
+    fb.op('Add', dst=bml, a=bpx, b=c_ksol)
+    fb.op('JSGte', a=net, b=zero, offset=bf_em_chk)
+    fb.op('Sub', dst=ldc, a=zero, b=net)
+    fb.op('Mul', dst=ldc, a=ldc, b=c_kd)
+    fb.op('Add', dst=bml, a=bml, b=ldc)
+    fb.label(bf_em_chk)
+    fb.op('JSGte', a=free, b=bml, offset=bf_ok)
+    fb.label(bf_em_no)
     fb.op('Mul', dst=bml, a=bpx, b=b.const('f64', CH_BLOCK_MIN_LOTS * CH_BUY_LOT))
     fb.op('JSLt', a=free, b=bml, offset=nbk)
     fb.op('JSGte', a=free, b=b.const('f64', CH_BLOCK_WARCHEST), offset=bf_ok)
@@ -547,6 +574,25 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Add', dst=keep, a=keep, b=c_ksol)
     fb.op('Add', dst=keep, a=keep, b=wr)  # the war's Solari (`wr`, read before the stake line)
     fb.op('Add', dst=cost, a=cost, b=keep)
+    # In `block` mode, if a full lot exceeds `free - keep`, downsize to the largest integer lot (1..lv-1) that fits above `keep`
+    # so non-mega-cash defenders still starve the open pool share-by-share instead of sitting idle at `why=budget`.
+    bds = _uid('chbds')
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('block'))), b=zi, offset=bds)
+    fb.op('JSLte', a=cost, b=free, offset=bds)
+    fb.op('JSLte', a=lv, b=one, offset=bds)
+    fb.op('JSLte', a=px, b=zero, offset=bds)
+    fb.op('Sub', dst=q, a=free, b=keep)
+    fb.op('JSLt', a=q, b=px, offset=bds)
+    fb.op('SDiv', dst=q, a=q, b=px)
+    fb.op('ToInt', dst=li, src=q)
+    fb.op('ToSFloat', dst=lv, src=li)
+    fb.op('SDiv', dst=q, a=lv, b=tot)
+    fb.op('Mul', dst=q, a=q, b=c_imp)
+    fb.op('Add', dst=q, a=q, b=one)
+    fb.op('Mul', dst=px, a=qb, b=q)
+    fb.op('Mul', dst=lcost, a=lv, b=px)
+    fb.op('Add', dst=cost, a=lcost, b=keep)
+    fb.label(bds)
     ri, nlog = fb.reg(i32), fb.reg(f64)
     note, buy, ok, lg = _uid('chn'), _uid('chy'), _uid('chok'), _uid('chlg')
     fb.op('Mov', dst=ri, src=zi)

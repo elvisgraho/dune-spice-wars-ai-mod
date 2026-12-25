@@ -794,7 +794,7 @@ def _rt_neutral(rc):
     fb.label('nold')
     fb.op('JSLte', a=nmy, b=b.const('f64', 0), offset='nwin')  # none of ours there
     fb.op('Mul', dst=np_, a=nen, b=_ratio(fb, b, RETREAT))
-    fb.op('JSGt', a=nmy, b=np_, offset='nwin')
+    fb.op('JSGte', a=nmy, b=np_, offset='nwin')
     fb.op('Mov', dst=dact, src=fb.string('neutral'))
     fb.op('JNull', reg=nbe, offset='dgo')
     fb.op('Mov', dst=nid, src=b.cast(fb.get(nbe, '__uid'), 'i32'))
@@ -819,7 +819,7 @@ def _rt_neutral(rc):
           nsy=nsy, nsd=nsd, nfo=nfo, nid=nid)
 
 def _rt_orders(rc):
-    """Gather: our armies there by order (`rsp` Resupply, `oth` another order, `dfn` Defense); a mission there ends it."""
+    """Gather: our armies there by order (`rsp` strict-majority Resupply, `oth` another order, `dfn` Defense); a mission there ends it."""
     (fb, cx, b, ex, ncx, ey, ncy, ok, mission,) = _take(rc, 'fb cx b ex ncx ey ncy ok mission')
     fb.label('nwin')
     rsp = fb.reg(cx.t('bool'))
@@ -828,14 +828,18 @@ def _rt_orders(rc):
     fb.op('Bool', dst=oth, value=False)
     dfn = fb.reg(cx.t('bool'))  # one of ours there on a Defense order
     fb.op('Bool', dst=dfn, value=False)
-    oix = fb.reg(cx.t('i32'))
+    oix, nours, nrsp = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=nours, src=b.const('i32', 0))
+    fb.op('Mov', dst=nrsp, src=b.const('i32', 0))
     arr5, alen5 = _my_armies(fb, b, 1, 'end')
     i5 = fb.reg(cx.t('i32'))
     a5 = _army_loop(fb, b, arr5, alen5, i5, 'npl', 'npdone')
     _dist2(fb, b, a5, ncx, ncy, ex, ey)
     fb.op('JSGt', a=ex, b=b.const('f64', FLEE_R * FLEE_R), offset='npl')
+    fb.op('JNotNull', reg=b.field(a5, 'harvestComponent'), offset='npl')
     fb.op('Call2', dst=ok, fun=mission, arg0=1, arg1=a5)
     fb.op('JTrue', cond=ok, offset='end')  # a hunt / siege / raid there: its own rules decide
+    fb.op('Incr', dst=nours)
     o5 = fb.reg(cx.t('logic.ai.AIOrder'))
     _order_of(fb, b, cx, 1, a5, o5, 'npl')  # the live order holding it (Unit.aiOrder is never maintained)
     u5 = b.field(o5, 'units')
@@ -848,9 +852,13 @@ def _rt_orders(rc):
     fb.op('Bool', dst=dfn, value=True)
     fb.op('JAlways', offset='npl')
     fb.label('nprs')
-    fb.op('Bool', dst=rsp, value=True)
+    fb.op('Incr', dst=nrsp)
     fb.op('JAlways', offset='npl')
     fb.label('npdone')
+    fb.op('Add', dst=nrsp, a=nrsp, b=nrsp)
+    fb.op('JSLte', a=nrsp, b=nours, offset='npnr')  # only strict majority (> 50%) on Resupply forces disengage
+    fb.op('Bool', dst=rsp, value=True)
+    fb.label('npnr')
     _give(rc, dfn=dfn, oth=oth, rsp=rsp)
 
 def _rt_defense(rc):
