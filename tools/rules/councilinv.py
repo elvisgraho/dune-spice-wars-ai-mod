@@ -694,38 +694,86 @@ def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None)
     fb.label(lpb)
     emit_pledge_cap_clamp(fb, b, cx, fac, lm, lim_inf)
     fb.op('Add', dst=avail, a=prev_mine, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3))
-    # Shed non-charter, non-critical ballots if needed for CHOAMDilution room
-    pick_w = _uid('cdpw')
+    # Shed non-charter, non-critical ballots only when needed for CHOAMDilution room AND affordable within lim_inf
+    pick_w, sh_go, no_fb = _uid('cdpw'), _uid('cdsg'), _uid('cdfb')
     fb.op('JSLte', a=want_s, b=avail, offset=pick_w)
     r2 = fb.reg(crt)
     c2 = _nul(fb, ect)
-    m2, sj = fb.reg(i32), fb.reg(i32)
-    slp2, sdn2 = _uid('cds2'), _uid('cdd2')
-    fb.op('Mov', dst=sj, src=zi)
-    b.loop_head(slp2)
-    fb.op('Add', dst=avail, a=prev_mine, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3))
-    fb.op('JSGte', a=avail, b=want_s, offset=sdn2)
-    fb.op('JSGte', a=sj, b=np_, offset=sdn2)
-    fb.op('Mov', dst=r2, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, sj), 'logic.state.CouncilResolution'))
-    fb.op('Incr', dst=sj)
-    fb.op('JNull', reg=r2, offset=slp2)
-    fb.op('JEq', a=r2, b=r, offset=slp2)
-    if tr is not None:
-        fb.op('JEq', a=r2, b=tr, offset=slp2)
-    emit_pledge_skip(fb, b, cx, fac, lm, r2, slp2)
-    kd2 = b.cast(fb.get(r2, 'kind'), 'String')
-    fb.op('JTrue', cond=b.call('$HResolutions.isCharter', kd2), offset=slp2)
-    for keep_k in ('SaleIncentive', 'LossOfRights', 'WaterRegulation', 'SpacingGuildRessources'):
-        fb.op('JEq', a=b.call('String.__compare', kd2, fb.dyn(fb.string(keep_k))), b=zi, offset=slp2)
-    fb.op('Mov', dst=m2, src=b.call(CR + 'getPlayerVotes', r2, fac))
-    fb.op('JSLte', a=m2, b=b.call(CR + 'getFreeVotes', r2, fac), offset=slp2)
-    _first_choice(fb, b, r2, fac, zi, c2, slp2)
-    b.call('logic.ai.Politics.setVotes', 0, r2, c2, zi)
-    _log_ev(fb, b, cx, helpers, 'cnact',
-            [('f', fb.get(fac, 'kind')), ('act', 'zero'), ('r', kd2), ('n', m2), ('inf', stock), ('obj', 'dilute'),
-             ('fl', 'dilute'), ('res', one)])
-    fb.op('JAlways', offset=slp2)
-    fb.label(sdn2)
+    m2, sj, oth, avail_inf, sh_goal, fr2 = (fb.reg(i32) for _ in range(6))
+    fb.op('Mov', dst=avail_inf, src=avail)
+    fb.op('Sub', dst=q, a=stock, b=lim_inf)
+    fb.op('JSLte', a=q, b=zf, offset=no_fb)
+    fb.op('Sub', dst=avail_inf, a=avail_inf, b=b.to_int(q))
+    fb.label(no_fb)
+
+    def _dscan(do_shed):
+        slp2, sdn2 = _uid('cds2'), _uid('cdd2')
+        if not do_shed:
+            fb.op('Mov', dst=oth, src=zi)
+        fb.op('Mov', dst=sj, src=zi)
+        b.loop_head(slp2)
+        if do_shed:
+            fb.op('Add', dst=avail, a=prev_mine, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3))
+            fb.op('JSGte', a=avail, b=sh_goal, offset=sdn2)
+        fb.op('JSGte', a=sj, b=np_, offset=sdn2)
+        fb.op('Mov', dst=r2, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, sj), 'logic.state.CouncilResolution'))
+        fb.op('Incr', dst=sj)
+        fb.op('JNull', reg=r2, offset=slp2)
+        fb.op('JEq', a=r2, b=r, offset=slp2)
+        if tr is not None:
+            fb.op('JEq', a=r2, b=tr, offset=slp2)
+        emit_pledge_skip(fb, b, cx, fac, lm, r2, slp2)
+        kd2 = b.cast(fb.get(r2, 'kind'), 'String')
+        fb.op('JTrue', cond=b.call('$HResolutions.isCharter', kd2), offset=slp2)
+        for keep_k in ('SaleIncentive', 'LossOfRights', 'WaterRegulation', 'SpacingGuildRessources'):
+            fb.op('JEq', a=b.call('String.__compare', kd2, fb.dyn(fb.string(keep_k))), b=zi, offset=slp2)
+        fb.op('Mov', dst=m2, src=b.call(CR + 'getPlayerVotes', r2, fac))
+        fb.op('Mov', dst=fr2, src=b.call(CR + 'getFreeVotes', r2, fac))
+        fb.op('JSLte', a=m2, b=fr2, offset=slp2)
+        if do_shed:
+            _first_choice(fb, b, r2, fac, zi, c2, slp2)
+            fb.op('Sub', dst=cv, a=sh_goal, b=avail)
+            fb.op('Add', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP - 1))
+            fb.op('SDiv', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
+            fb.op('Mul', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
+            fb.op('Sub', dst=cv, a=m2, b=cv)
+            dfr = _uid('cdfr')
+            fb.op('JSGte', a=cv, b=fr2, offset=dfr)
+            fb.op('Mov', dst=cv, src=fr2)
+            fb.label(dfr)
+            fb.op('JSGte', a=cv, b=m2, offset=slp2)
+            b.call('logic.ai.Politics.setVotes', 0, r2, c2, cv)
+            _log_ev(fb, b, cx, helpers, 'cnact',
+                    [('f', fb.get(fac, 'kind')), ('act', 'zero'), ('r', kd2), ('n', m2), ('inf', stock),
+                     ('obj', 'dilute'), ('fl', 'dilute'), ('res', one)])
+        else:
+            fb.op('Sub', dst=cv, a=m2, b=fr2)
+            fb.op('Add', dst=oth, a=oth, b=cv)
+        fb.op('JAlways', offset=slp2)
+        fb.label(sdn2)
+
+    _dscan(False)
+    fb.op('JSLte', a=oth, b=zi, offset=pick_w)
+    fb.op('Add', dst=cv, a=avail, b=oth)
+    fb.op('Add', dst=m2, a=avail_inf, b=oth)
+    chk_m, chk_o = _uid('cdcm'), _uid('cdco')
+    fb.op('Mov', dst=sh_goal, src=want_s)
+    fb.op('JSLt', a=cv, b=want_s, offset=chk_m)
+    fb.op('JSGte', a=m2, b=want_s, offset=sh_go)
+    fb.label(chk_m)
+    fb.op('JSGte', a=avail, b=want_m, offset=pick_w)
+    fb.op('JSLte', a=want_m, b=mine_yes, offset=pick_w)
+    fb.op('Mov', dst=sh_goal, src=want_m)
+    fb.op('JSLt', a=cv, b=want_m, offset=chk_o)
+    fb.op('JSGte', a=m2, b=want_m, offset=sh_go)
+    fb.label(chk_o)
+    fb.op('JSGte', a=avail, b=want_o, offset=pick_w)
+    fb.op('JSLte', a=want_o, b=mine_yes, offset=pick_w)
+    fb.op('JSLt', a=cv, b=want_o, offset=pick_w)
+    fb.op('JSLt', a=m2, b=want_o, offset=pick_w)
+    fb.op('Mov', dst=sh_goal, src=want_o)
+    fb.label(sh_go)
+    _dscan(True)
     fb.label(pick_w)
     # Try want_s -> want_m -> want_o (at least beat open No votes so coalition voters can combine); else rollback
     st_i = fb.reg(i32)
@@ -790,7 +838,7 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     ours, best_v, cv, prev_mine, mine_self, k = (fb.reg(i32) for _ in range(6))
     ans, start, fd, opp_min, opp_safe, base = (fb.reg(i32) for _ in range(6))
     want_s, want_m, want, free, avail = (fb.reg(i32) for _ in range(5))
-    m2, o2, b2, sk, has_wr, oth = (fb.reg(i32) for _ in range(6))
+    m2, o2, b2, sk, has_wr, oth, avail_inf, sh_goal, fr2 = (fb.reg(i32) for _ in range(9))
     q, stock, rsv, pb, lim_inf, max_add, bsh, over = (fb.reg(f64) for _ in range(8))
     best_f = _nul(fb, cx.t('ent.Faction'))
     r2 = fb.reg(crt)
@@ -976,15 +1024,21 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     emit_pledge_cap_clamp(fb, b, cx, fac, lm, lim_inf)
     fb.op('Add', dst=avail, a=prev_mine, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3))
     # Shed non-charter, non-critical ballots that are non-leading OR pure surplus (o2 - m2 > b2 + CN_TIE_VOTES)
-    # when needed for vote room (`want_s > avail`) or Influence cap (`q > lim_inf`), only if shedding can make the bid fit
-    def _scan_shed(do_shed, stop_check=None):
+    # when needed for vote room (`want_s > avail`) or Influence cap (`q > lim_inf`), trimming only the needed excess
+    # and never pre-shedding for room when the target cannot fit within `lim_inf` even after shedding
+    def _scan_shed(do_shed, mode=None):
         slp, sdn = _uid('cnsl'), _uid('cnsd')
         if not do_shed:
             fb.op('Mov', dst=oth, src=zi)
         fb.op('Mov', dst=sj, src=zi)
         b.loop_head(slp)
-        if stop_check is not None:
-            stop_check(sdn)
+        if mode == 'room':
+            fb.op('Add', dst=avail, a=prev_mine, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3))
+            fb.op('JSGte', a=avail, b=sh_goal, offset=sdn)
+        elif mode == 'inf':
+            fb.op('ToSFloat', dst=q, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+            fb.op('JSLte', a=q, b=lim_inf, offset=sdn)
+            fb.op('JSLte', a=q, b=zf, offset=sdn)
         fb.op('JSGte', a=sj, b=np_, offset=sdn)
         fb.op('Mov', dst=r2, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, sj), 'logic.state.CouncilResolution'))
         fb.op('Incr', dst=sj)
@@ -998,8 +1052,8 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
         for keep_k in ('SaleIncentive', 'CHOAMDilution', 'LossOfRights', 'WaterRegulation', 'SpacingGuildRessources'):
             fb.op('JEq', a=b.call('String.__compare', kd2, fb.dyn(fb.string(keep_k))), b=zi, offset=slp)
         fb.op('Mov', dst=m2, src=b.call(CR + 'getPlayerVotes', r2, fac))
-        fb.op('Mov', dst=cv, src=b.call(CR + 'getFreeVotes', r2, fac))
-        fb.op('JSLte', a=m2, b=cv, offset=slp)
+        fb.op('Mov', dst=fr2, src=b.call(CR + 'getFreeVotes', r2, fac))
+        fb.op('JSLte', a=m2, b=fr2, offset=slp)
         _first_choice(fb, b, r2, fac, zi, c2, slp)
         _open_votes(fb, b, cx, r2, facs, nf, c2, o2)
         ca2 = b.cast(fb.get(r2, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
@@ -1025,36 +1079,55 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
         fb.op('Add', dst=b2, a=b2, b=b.const('i32', CN_TIE_VOTES))
         fb.op('JSLte', a=cv, b=b2, offset=slp)    # leading and needs our votes: spare
         fb.label(sh_do)
-        fb.op('Mov', dst=cv, src=b.call(CR + 'getFreeVotes', r2, fac))
         if do_shed:
+            if mode == 'room':
+                fb.op('Sub', dst=cv, a=sh_goal, b=avail)
+                fb.op('Add', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP - 1))
+                fb.op('SDiv', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
+                fb.op('Mul', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
+            else:
+                fb.op('Sub', dst=over, a=q, b=lim_inf)
+                fb.op('Add', dst=over, a=over, b=b.const('f64', CN_VOTE_STEP - 0.0001))
+                fb.op('SDiv', dst=over, a=over, b=b.const('f64', CN_VOTE_STEP))
+                fb.op('Mul', dst=cv, a=b.to_int(over), b=b.const('i32', CN_VOTE_STEP))
+            fb.op('Sub', dst=cv, a=m2, b=cv)
+            sh_fr = _uid('cnfr')
+            fb.op('JSGte', a=cv, b=fr2, offset=sh_fr)
+            fb.op('Mov', dst=cv, src=fr2)
+            fb.label(sh_fr)
+            fb.op('JSGte', a=cv, b=m2, offset=slp)
             b.call('logic.ai.Politics.setVotes', 0, r2, c2, cv)
             _log_ev(fb, b, cx, helpers, 'cnact',
                     [('f', fb.get(fac, 'kind')), ('act', 'zero'), ('r', kd2), ('n', m2), ('inf', stock), ('obj', obj),
                      ('fl', act_s), ('res', one)])
         else:
-            fb.op('Sub', dst=cv, a=m2, b=cv)
+            fb.op('Sub', dst=cv, a=m2, b=fr2)
             fb.op('Add', dst=oth, a=oth, b=cv)
         fb.op('JAlways', offset=slp)
         fb.label(sdn)
 
-    def _stop_room(stop_lbl):
-        fb.op('Add', dst=avail, a=prev_mine, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3))
-        fb.op('JSGte', a=avail, b=want_s, offset=stop_lbl)
-
-    def _stop_inf(stop_lbl):
-        fb.op('ToSFloat', dst=q, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
-        fb.op('JSLte', a=q, b=lim_inf, offset=stop_lbl)
-
-    pick_w, sh_rm = _uid('cnpw'), _uid('cnrm')
+    pick_w, sh_rm, no_fb, chk_m = _uid('cnpw'), _uid('cnrm'), _uid('cnfb0'), _uid('cncm')
     fb.op('JSLte', a=want_s, b=avail, offset=pick_w)
+    fb.op('Mov', dst=avail_inf, src=avail)
+    fb.op('Sub', dst=q, a=stock, b=lim_inf)
+    fb.op('JSLte', a=q, b=zf, offset=no_fb)
+    fb.op('Sub', dst=avail_inf, a=avail_inf, b=b.to_int(q))
+    fb.label(no_fb)
     _scan_shed(False)
     fb.op('JSLte', a=oth, b=zi, offset=pick_w)
     fb.op('Add', dst=cv, a=avail, b=oth)
-    fb.op('JSGte', a=cv, b=want_s, offset=sh_rm)
+    fb.op('Add', dst=m2, a=avail_inf, b=oth)
+    fb.op('Mov', dst=sh_goal, src=want_s)
+    fb.op('JSLt', a=cv, b=want_s, offset=chk_m)
+    fb.op('JSGte', a=m2, b=want_s, offset=sh_rm)
+    fb.label(chk_m)
     fb.op('JSGte', a=avail, b=want_m, offset=pick_w)  # already cover want_m and shedding cannot reach want_s
+    fb.op('JSLte', a=want_m, b=mine_self, offset=pick_w)
     fb.op('JSLt', a=cv, b=want_m, offset=pick_w)      # unaffordable even after shedding: spare other ballots
+    fb.op('JSLt', a=m2, b=want_m, offset=pick_w)      # over lim_inf even after shedding: spare other ballots
+    fb.op('Mov', dst=sh_goal, src=want_m)
     fb.label(sh_rm)
-    _scan_shed(True, _stop_room)
+    _scan_shed(True, 'room')
     fb.label(pick_w)
     try_s, ok_s, rb_s = _uid('cnts'), _uid('cnok'), _uid('cnrb')
     fb.op('Mov', dst=want, src=want_s)
@@ -1077,7 +1150,7 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     fb.op('Sub', dst=over, a=q, b=lim_inf)
     fb.op('ToSFloat', dst=bsh, src=oth)
     fb.op('JSGt', a=over, b=bsh, offset=fallback)
-    _scan_shed(True, _stop_inf)
+    _scan_shed(True, 'inf')
     fb.op('JSLte', a=q, b=lim_inf, offset=ok_s)
     fb.label(fallback)
     fb.op('JSLte', a=want, b=want_m, offset=rb_s)
