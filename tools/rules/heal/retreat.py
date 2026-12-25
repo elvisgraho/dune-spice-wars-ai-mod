@@ -15,6 +15,87 @@ from rules.heal.rcause import rc_note
 from rules.heal.marchhold import _rt_march
 from rules.worm import _worm_starving
 
+CAP_SUP_K = 0.85  # friendly healthy combat power / hostile threat within LOCAL to hold an active village capture against local warzone panic
+
+
+def _build_occ_hold(cx, helpers, pw):
+    """aimod_occ_hold(fac, cxp, cyp, en) -> bool: True when a local warzone near an active non-main-base village
+    occupation by `fac` has a healthy occupier at the village, non-dying local units, and friendly combat power within
+    LOCAL >= CAP_SUP_K * max(en, threat(fac, village, LOCAL)) (Match #33 Har-Al'bu g=3669)."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('f64'), cx.t('f64'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='oh_d')
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset='oh_d')
+    vl = b.field(st, 'villages')
+    fb.op('JNull', reg=vl, offset='oh_d')
+    zero, hp_min = b.const('f64', 0), _ratio(fb, b, LIFE_CRIT)
+    loc2, fl2 = b.const('f64', LOCAL * LOCAL), b.const('f64', FLEE_R * FLEE_R)
+    dx, dy, ap, wz_tot, wz_ok, sup_my, th = (fb.reg(cx.t('f64')) for _ in range(7))
+    ve, cap_ok = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('bool'))
+    k, j = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.field(vl, 'length'))
+    b.loop_head('oh_vl')
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='oh_d')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    vs = b.as_a(b.call('hl.types.ArrayObj.getDyn', vl, k), 'ent.Structure', 'oh_vl')
+    fb.op('Mov', dst=ve, src=vs)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ve), offset='oh_vl')
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=0, offset='oh_vl')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', vs), offset='oh_vl')
+    sg = b.field(vs, 'siege')
+    fb.op('JNull', reg=sg, offset='oh_vl')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=0, offset='oh_vl')
+    fb.op('JNull', reg=b.field(sg, 'occupationAction'), offset='oh_vl')
+    _dist2(fb, b, ve, 1, 2, dx, dy)
+    fb.op('JSGt', a=dx, b=loc2, offset='oh_vl')
+    arr, alen = _my_armies(fb, b, 0, 'oh_vl')
+    fb.op('Bool', dst=cap_ok, value=False)
+    for r_ in (wz_tot, wz_ok, sup_my):
+        fb.op('Mov', dst=r_, src=zero)
+    a = _army_loop(fb, b, arr, alen, j, 'oh_al', 'oh_ald')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='oh_al')
+    lr = b.call('ent.Entity.get_lifeRatio', a)
+    fb.op('Call1', dst=ap, fun=pw, arg0=a)
+    fb.op('JNotEq', a=b.field(a, 'occupiedStructure'), b=vs, offset='oh_nc')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, a), offset='oh_nc')
+    fb.op('JSLt', a=lr, b=hp_min, offset='oh_nc')
+    fb.op('Bool', dst=cap_ok, value=True)
+    fb.label('oh_nc')
+    _dist2(fb, b, a, 1, 2, dx, dy)
+    fb.op('JSGt', a=dx, b=fl2, offset='oh_nwz')
+    fb.op('Add', dst=wz_tot, a=wz_tot, b=ap)
+    fb.op('JSLt', a=lr, b=hp_min, offset='oh_nwz')
+    fb.op('Add', dst=wz_ok, a=wz_ok, b=ap)
+    fb.label('oh_nwz')
+    fb.op('JSLt', a=lr, b=hp_min, offset='oh_al')
+    fb.op('JSLte', a=dx, b=loc2, offset='oh_add')
+    _dist2(fb, b, a, b.field(ve, 'posx'), b.field(ve, 'posy'), dx, dy)
+    fb.op('JSGt', a=dx, b=loc2, offset='oh_al')
+    fb.label('oh_add')
+    fb.op('Add', dst=sup_my, a=sup_my, b=ap)
+    fb.op('JAlways', offset='oh_al')
+    fb.label('oh_ald')
+    fb.op('JFalse', cond=cap_ok, offset='oh_vl')
+    fb.op('JSLte', a=wz_tot, b=zero, offset='oh_wzk')
+    fb.op('Mul', dst=dx, a=wz_tot, b=b.const('f64', 0.5))
+    fb.op('JSLt', a=wz_ok, b=dx, offset='oh_vl')
+    fb.label('oh_wzk')
+    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=0, arg1=ve, arg2=b.const('f64', LOCAL))
+    fb.op('JSGte', a=th, b=3, offset='oh_en')
+    fb.op('Mov', dst=th, src=3)
+    fb.label('oh_en')
+    fb.op('Mul', dst=th, a=th, b=_ratio(fb, b, CAP_SUP_K))
+    fb.op('JSLt', a=sup_my, b=th, offset='oh_vl')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('oh_d')
+    fb.end_try(g)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
 
 
 def _sdrop_active(fb, b, cx, fac, a, yes, no):
@@ -309,11 +390,7 @@ def _rt_supply(rc):
     i, ok = fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
     arr, alen = _my_armies(fb, b, 1, 'sfdone')
     a = _army_loop(fb, b, arr, alen, i, 'sfl', 'sfdone')
-    fb.op('Sub', dst=dx, a=b.field(a, 'posx'), b=cxp)
-    fb.op('Sub', dst=dy, a=b.field(a, 'posy'), b=cyp)
-    fb.op('Mul', dst=dx, a=dx, b=dx)
-    fb.op('Mul', dst=dy, a=dy, b=dy)
-    fb.op('Add', dst=dx, a=dx, b=dy)
+    _dist2(fb, b, a, cxp, cyp, dx, dy)
     fb.op('JSGt', a=dx, b=r2, offset='sfl')
     fb.op('Call1', dst=p, fun=pw, arg0=a)
     fb.op('Add', dst=tot, a=tot, b=p)
@@ -333,6 +410,16 @@ def _rt_supply(rc):
     fb.op('JSGte', a=sfq, b=_ratio(fb, b, DR_HOLD_SUP), offset='sfl')
     _sdrop_active(fb, b, cx, 1, a, 'sfl', 'sfco')
     fb.label('sfco')
+    # Units do NOT lose supply while capturing a village: exempt healthy in-range occupiers from `short` / `SUP_PEN`.
+    sfo = b.field(a, 'occupiedStructure')
+    fb.op('JNull', reg=sfo, offset='sf_no')
+    sfg = b.field(sfo, 'siege')
+    fb.op('JNull', reg=sfg, offset='sf_no')
+    fb.op('JNull', reg=b.field(sfg, 'occupationAction'), offset='sf_no')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sfg), b=1, offset='sf_no')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sfg, a), offset='sf_no')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='sfl')
+    fb.label('sf_no')
     fb.op('Call2', dst=ok, fun=short, arg0=1, arg1=a)
     fb.op('JFalse', cond=ok, offset='sfl')
     # stranded: can't pay the walk home anyway -> not counted as short
@@ -367,11 +454,7 @@ def _rt_supply(rc):
     arr2, alen2 = _my_armies(fb, b, 1, 'share')
     i2 = fb.reg(cx.t('i32'))
     a2 = _army_loop(fb, b, arr2, alen2, i2, 'rcl', 'recall')
-    fb.op('Sub', dst=dx, a=b.field(a2, 'posx'), b=cxp)
-    fb.op('Sub', dst=dy, a=b.field(a2, 'posy'), b=cyp)
-    fb.op('Mul', dst=dx, a=dx, b=dx)
-    fb.op('Mul', dst=dy, a=dy, b=dy)
-    fb.op('Add', dst=dx, a=dx, b=dy)
+    _dist2(fb, b, a2, cxp, cyp, dx, dy)
     fb.op('JSGt', a=dx, b=r2, offset='rcl')
     fb.op('Call2', dst=ok, fun=mission, arg0=1, arg1=a2)
     fb.op('JTrue', cond=ok, offset='share')
@@ -430,11 +513,7 @@ def _rt_pursuit(rc):
     fb.op('JEq', a=xo, b=1, offset='pen')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, 1, xo), offset='pen')
     fb.label('phost')
-    fb.op('Sub', dst=dx, a=b.field(x4, 'posx'), b=cxp)
-    fb.op('Sub', dst=dy, a=b.field(x4, 'posy'), b=cyp)
-    fb.op('Mul', dst=dx, a=dx, b=dx)
-    fb.op('Mul', dst=dy, a=dy, b=dy)
-    fb.op('Add', dst=dx, a=dx, b=dy)
+    _dist2(fb, b, x4, cxp, cyp, dx, dy)
     fb.op('JSGt', a=dx, b=c2, offset='pen')
     fb.op('Call1', dst=p, fun=pw, arg0=x4)
     fb.op('Add', dst=en, a=en, b=p)
@@ -465,11 +544,7 @@ def _rt_pursuit(rc):
     arr3, alen3 = _my_armies(fb, b, 1, 'pdone')
     i3 = fb.reg(cx.t('i32'))
     a3 = _army_loop(fb, b, arr3, alen3, i3, 'pms', 'pmsdone')
-    fb.op('Sub', dst=dx, a=b.field(a3, 'posx'), b=cxp)
-    fb.op('Sub', dst=dy, a=b.field(a3, 'posy'), b=cyp)
-    fb.op('Mul', dst=dx, a=dx, b=dx)
-    fb.op('Mul', dst=dy, a=dy, b=dy)
-    fb.op('Add', dst=dx, a=dx, b=dy)
+    _dist2(fb, b, a3, cxp, cyp, dx, dy)
     fb.op('JSGt', a=dx, b=r2, offset='pms')
     fb.op('Call2', dst=ok, fun=mission, arg0=1, arg1=a3)
     fb.op('JTrue', cond=ok, offset='pdone')
@@ -501,11 +576,7 @@ def _rt_trivial(rc):
     arr5, alen5 = _my_armies(fb, b, 1, 'tdone')
     i5 = fb.reg(cx.t('i32'))
     a5 = _army_loop(fb, b, arr5, alen5, i5, 'tms', 'tmsdone')
-    fb.op('Sub', dst=dx, a=b.field(a5, 'posx'), b=cxp)
-    fb.op('Sub', dst=dy, a=b.field(a5, 'posy'), b=cyp)
-    fb.op('Mul', dst=dx, a=dx, b=dx)
-    fb.op('Mul', dst=dy, a=dy, b=dy)
-    fb.op('Add', dst=dx, a=dx, b=dy)
+    _dist2(fb, b, a5, cxp, cyp, dx, dy)
     fb.op('JSGt', a=dx, b=r2, offset='tms')
     fb.op('Call2', dst=ok, fun=mission, arg0=1, arg1=a5)
     fb.op('JTrue', cond=ok, offset='tdone')
@@ -518,7 +589,8 @@ def _rt_trivial(rc):
 
 def _rt_capside(rc):
     """Pick a refuge: a skirmish beside one of our captures is no retreat (balance RETREAT + 0.01)."""
-    (fb, cx, bal, r, b, cxp, cyp, zero, p, pw, tot, en,) = _take(rc, 'fb cx bal r b cxp cyp zero p pw tot en')
+    (fb, cx, bal, r, b, cxp, cyp, zero, p, pw, tot, en, helpers, new_ids, ok, purs, triv, zforce,) = _take(
+        rc, 'fb cx bal r b cxp cyp zero p pw tot en helpers new_ids ok purs triv zforce')
     # capture side fight: a fight CAPS_MIN..LOCAL from the target of one of our Military orders in Action whose
     # armies at the target (within CAPL_R) outweigh ours in this fight is a skirmish beside the capture: no retreat
     # (vanilla's retreat cancels every related order: Fremen's 11-army Annex of Had-fir, winning 12:1, was cancelled
@@ -547,11 +619,7 @@ def _rt_capside(rc):
     fb.op('JNotEq', a=cix, b=b.const('i32', T_STRUCT), offset='csl')
     fb.op('Mov', dst=cte, src=b.cast(b.call('logic.ai.AIOrder.getTarget', co), 'ent.Entity'))
     fb.op('JNull', reg=cte, offset='csl')
-    fb.op('Sub', dst=cdx, a=b.field(cte, 'posx'), b=cxp)
-    fb.op('Sub', dst=cdy, a=b.field(cte, 'posy'), b=cyp)
-    fb.op('Mul', dst=cdx, a=cdx, b=cdx)
-    fb.op('Mul', dst=cdy, a=cdy, b=cdy)
-    fb.op('Add', dst=cdx, a=cdx, b=cdy)
+    _dist2(fb, b, cte, cxp, cyp, cdx, cdy)
     fb.op('JSLte', a=cdx, b=b.const('f64', CAPS_MIN * CAPS_MIN), offset='csl')  # the capture's own fight
     fb.op('JSGt', a=cdx, b=b.const('f64', LOCAL * LOCAL), offset='csl')
     cu = b.field(co, 'units')
@@ -571,6 +639,24 @@ def _rt_capside(rc):
     fb.op('Bool', dst=csd, value=True)
     fb.op('Add', dst=bal, a=r, b=_ratio(fb, b, 0.01))
     fb.label('csdone')
+    # Active village occupation (campaign footann or vanilla order) with healthy occupiers and friendly army support within LOCAL:
+    # don't let a small split warzone panic stamp Flee on capping units (Match #33 Har-Al'bu g=3669).
+    if 'threat' in helpers:
+        fb.op('JTrue', cond=csd, offset='cso_d')
+        fb.op('JSGt', a=bal, b=r, offset='cso_d')
+        fb.op('JTrue', cond=zforce, offset='cso_d')
+        fb.op('JTrue', cond=purs, offset='cso_d')
+        fb.op('JTrue', cond=triv, offset='cso_d')
+        oh_fn = helpers.get('_occ_hold')
+        if oh_fn is None:
+            oh_fn = _build_occ_hold(cx, helpers, pw)
+            helpers['_occ_hold'] = oh_fn
+            new_ids.add(oh_fn)
+        fb.op('Call4', dst=ok, fun=oh_fn, arg0=1, arg1=cxp, arg2=cyp, arg3=en)
+        fb.op('JFalse', cond=ok, offset='cso_d')
+        fb.op('Bool', dst=csd, value=True)
+        fb.op('Add', dst=bal, a=r, b=_ratio(fb, b, 0.01))
+        fb.label('cso_d')
     _give(rc, csd=csd)
 
 def _rt_approach(rc):
@@ -586,11 +672,7 @@ def _rt_approach(rc):
     arr6, alen6 = _my_armies(fb, b, 1, 'apdone')
     i6 = fb.reg(cx.t('i32'))
     a6 = _army_loop(fb, b, arr6, alen6, i6, 'apl', 'aphold')
-    fb.op('Sub', dst=dx, a=b.field(a6, 'posx'), b=cxp)
-    fb.op('Sub', dst=dy, a=b.field(a6, 'posy'), b=cyp)
-    fb.op('Mul', dst=dx, a=dx, b=dx)
-    fb.op('Mul', dst=dy, a=dy, b=dy)
-    fb.op('Add', dst=dx, a=dx, b=dy)
+    _dist2(fb, b, a6, cxp, cyp, dx, dy)
     fb.op('JSGt', a=dx, b=r2, offset='apl')
     fb.op('Call2', dst=ok, fun=mission, arg0=1, arg1=a6)
     fb.op('JFalse', cond=ok, offset='apdone')  # one of ours there is on no mission: vanilla's call
@@ -750,11 +832,7 @@ def _rt_orders(rc):
     arr5, alen5 = _my_armies(fb, b, 1, 'end')
     i5 = fb.reg(cx.t('i32'))
     a5 = _army_loop(fb, b, arr5, alen5, i5, 'npl', 'npdone')
-    fb.op('Sub', dst=ex, a=b.field(a5, 'posx'), b=ncx)
-    fb.op('Sub', dst=ey, a=b.field(a5, 'posy'), b=ncy)
-    fb.op('Mul', dst=ex, a=ex, b=ex)
-    fb.op('Mul', dst=ey, a=ey, b=ey)
-    fb.op('Add', dst=ex, a=ex, b=ey)
+    _dist2(fb, b, a5, ncx, ncy, ex, ey)
     fb.op('JSGt', a=ex, b=b.const('f64', FLEE_R * FLEE_R), offset='npl')
     fb.op('Call2', dst=ok, fun=mission, arg0=1, arg1=a5)
     fb.op('JTrue', cond=ok, offset='end')  # a hunt / siege / raid there: its own rules decide
@@ -810,11 +888,7 @@ def _rt_defense(rc):
     fb.label('dfo_t')
     fb.op('JNull', reg=b.field(dor, 'units'), offset='dfo')
     fb.op('JSLte', a=b.field(b.field(dor, 'units'), 'length'), b=b.const('i32', 0), offset='dfo')
-    fb.op('Sub', dst=ex, a=b.field(dmt, 'posx'), b=ncx)
-    fb.op('Sub', dst=ey, a=b.field(dmt, 'posy'), b=ncy)
-    fb.op('Mul', dst=ex, a=ex, b=ex)
-    fb.op('Mul', dst=ey, a=ey, b=ey)
-    fb.op('Add', dst=ex, a=ex, b=ey)
+    _dist2(fb, b, dmt, ncx, ncy, ex, ey)
     fb.op('JSLte', a=ex, b=b.const('f64', LOCAL * LOCAL), offset='end')  # our mission there: its own rules decide
     fb.op('JAlways', offset='dfo')
     fb.label('dfo_df')
@@ -825,11 +899,7 @@ def _rt_defense(rc):
     dst_ = fb.reg(cx.t('ent.Entity'))
     fb.op('EnumField', dst=dst_, value=dot, construct=DEFENSE, field=0)
     fb.op('JNull', reg=dst_, offset='dfo')
-    fb.op('Sub', dst=ex, a=b.field(dst_, 'posx'), b=ncx)
-    fb.op('Sub', dst=ey, a=b.field(dst_, 'posy'), b=ncy)
-    fb.op('Mul', dst=ex, a=ex, b=ex)
-    fb.op('Mul', dst=ey, a=ey, b=ey)
-    fb.op('Add', dst=ex, a=ex, b=ey)
+    _dist2(fb, b, dst_, ncx, ncy, ex, ey)
     fb.op('JSGt', a=ex, b=b.const('f64', FLEE_R * FLEE_R), offset='dfo')
     fb.op('Bool', dst=dfn, value=True)
     fb.label('dfo_end')
@@ -850,6 +920,12 @@ def _rt_campaign(rc):
     fb.op('JNull', reg=cge, offset='cg_rz')
     _dist2(fb, b, cge, ncx, ncy, ex, ey)
     fb.op('JSGt', a=ex, b=b.const('f64', LOCAL * LOCAL), offset='cg_rz')
+    cgs = b.as_a(cge, 'ent.Structure', 'cg_gt')
+    cgsg = b.field(cgs, 'siege')
+    fb.op('JNull', reg=cgsg, offset='cg_gt')
+    fb.op('JNull', reg=b.field(cgsg, 'occupationAction'), offset='cg_gt')
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', cgsg), b=1, offset='end')
+    fb.label('cg_gt')
     cgq = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), cge, cgt, 'cg_rz')
     fb.op('JSLte', a=cgq, b=b.const('f64', BC_FF_GO_T), offset='end')
     fb.label('cg_rz')
@@ -941,22 +1017,14 @@ def _rt_strike(rc):
     fb.op('JAlways', offset='sbl')
     fb.label('sb_site')
     fb.op('Mov', dst=sse, src=sst)
-    fb.op('Sub', dst=sdx, a=b.field(sse, 'posx'), b=scx)
-    fb.op('Sub', dst=sdy, a=b.field(sse, 'posy'), b=scy)
-    fb.op('Mul', dst=sdx, a=sdx, b=sdx)
-    fb.op('Mul', dst=sdy, a=sdy, b=sdy)
-    fb.op('Add', dst=sdx, a=sdx, b=sdy)
+    _dist2(fb, b, sse, scx, scy, sdx, sdy)
     fb.op('JSGt', a=sdx, b=b.const('f64', SITE_WZ_R * SITE_WZ_R), offset='sbl')
     # ... and this fight is the strike's: one of its armies within FLEE_R of the centroid (a defense fight at our
     # village next to the sietch, Ashrekh 50 from Tabmah, isn't judged by the strike)
     sun = b.field(so, 'units')
     fb.op('JNull', reg=sun, offset='sbl')
     su = _army_loop(fb, b, sun, b.field(sun, 'length'), sx, 'sbu', 'sbl')
-    fb.op('Sub', dst=sdx, a=b.field(su, 'posx'), b=scx)
-    fb.op('Sub', dst=sdy, a=b.field(su, 'posy'), b=scy)
-    fb.op('Mul', dst=sdx, a=sdx, b=sdx)
-    fb.op('Mul', dst=sdy, a=sdy, b=sdy)
-    fb.op('Add', dst=sdx, a=sdx, b=sdy)
+    _dist2(fb, b, su, scx, scy, sdx, sdy)
     fb.op('JSGt', a=sdx, b=b.const('f64', FLEE_R * FLEE_R), offset='sbu')
     fb.op('Mov', dst=ob, src=b.call('logic.ai.AIUnits.getOrderPowerBalance', aiu, so))
     # 0 = vanilla's "no units / no zone" answer, not a lost fight
@@ -1031,20 +1099,12 @@ def _rt_bkbal(rc):
     _strong_site(fb, b, kst, 'kbl')
     fb.op('JSLte', a=bal, b=b.const('f64', 0), offset='kb_end')
     fb.label('kb_r')
-    fb.op('Sub', dst=kdx, a=b.field(kse, 'posx'), b=kcx)
-    fb.op('Sub', dst=kdy, a=b.field(kse, 'posy'), b=kcy)
-    fb.op('Mul', dst=kdx, a=kdx, b=kdx)
-    fb.op('Mul', dst=kdy, a=kdy, b=kdy)
-    fb.op('Add', dst=kdx, a=kdx, b=kdy)
+    _dist2(fb, b, kse, kcx, kcy, kdx, kdy)
     fb.op('JSGt', a=kdx, b=krr, offset='kbl')
     kun = b.field(ko, 'units')
     fb.op('JNull', reg=kun, offset='kbl')
     ku = _army_loop(fb, b, kun, b.field(kun, 'length'), kx, 'kbu', 'kbl')
-    fb.op('Sub', dst=kdx, a=b.field(ku, 'posx'), b=kcx)
-    fb.op('Sub', dst=kdy, a=b.field(ku, 'posy'), b=kcy)
-    fb.op('Mul', dst=kdx, a=kdx, b=kdx)
-    fb.op('Mul', dst=kdy, a=kdy, b=kdy)
-    fb.op('Add', dst=kdx, a=kdx, b=kdy)
+    _dist2(fb, b, ku, kcx, kcy, kdx, kdy)
     fb.op('JSGt', a=kdx, b=b.const('f64', BK_BAL_NEAR * BK_BAL_NEAR), offset='kbu')
     fb.op('Mov', dst=kob, src=b.call('logic.ai.AIUnits.getOrderPowerBalance', kaiu, ko))
     # two-sided (match 40: Fremen's Razes fought on at local raw 2-7 while the base's own guns, which the warzone
@@ -1081,11 +1141,7 @@ def _rt_directraze(rc):
     dzc = b.call('logic.state.Warzone.get_centroid', 0)
     fb.op('JNull', reg=dzc, offset='dz_end')
     dzx, dzy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=dzx, a=b.field(dzbe, 'posx'), b=b.field(dzc, 'x'))
-    fb.op('Mul', dst=dzx, a=dzx, b=dzx)
-    fb.op('Sub', dst=dzy, a=b.field(dzbe, 'posy'), b=b.field(dzc, 'y'))
-    fb.op('Mul', dst=dzy, a=dzy, b=dzy)
-    fb.op('Add', dst=dzx, a=dzx, b=dzy)
+    _dist2(fb, b, dzbe, b.field(dzc, 'x'), b.field(dzc, 'y'), dzx, dzy)
     fb.op('JSGt', a=dzx, b=b.const('f64', BK_BAL_R * BK_BAL_R), offset='dz_end')
     dzd = bks.shared_defense(fb, b, cx, 1, 'dz_end')  # the shared (trimmed) D
     fb.op('JSLte', a=dzd, b=b.const('f64', 0), offset='dz_end')
@@ -1159,45 +1215,10 @@ def _rt_install(rc):
 
 
 def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
-    """Fight retreat (unitMicroManagement: retreat when HAI.getWarzonePowerBalance <= RetreatRatio): both calls go
-    through a wrapper returning balance * aimod_terrain(faction, zone at the warzone centroid) * supply factor.
-    Own land: hold to ~0.5 (we heal there); enemy land: leave below ~0.8; open field: RETREAT. Supply factor =
-    1 - SUP_PEN * (power of our armies within FLEE_R of the centroid that are `short`) / (all of ours there): a
-    starving army leaves a fight it isn't clearly winning, and vanilla's retreat then cancels its orders, sends
-    Resupply and force-flees it (the only vanilla path that pulls armies out of a fight; a plain Resupply order
-    stalls in Regroup while micro keeps attacking). Original value on any error.
-    Vanilla returns exactly 1.0 when the warzone holds no enemy power (HPowerScore.compute), e.g. only a neutral
-    unit or a structure left: that value passes unchanged (x terrain x supply made it 0.64 and a winning stack left
-    an enemy village it could pillage), except disengage: one of our armies there has a Resupply order and none a
-    Military one -> 0 (log act `disengage`); not while one of ours there is on a Defense order.
-    Neutral fight: the neutral armies (owner null: Militia, Rebels, Renegades, raiders) fighting within FLEE_R of the
-    centroid are the enemy vanilla doesn't count. Our power there <= RETREAT x theirs -> balance 0 whatever order the
-    armies are on (mission, Defense, campaign: log act `neutral`, with `en` / `my`); a stronger side keeps the rules above.
-    Life sample: every call records the life ratio of our armies near the centroid (map `alr`) for `odead`'s `lr`.
-    Recall: when every one of our armies in the warzone is `short` and none is in a Military order (its hunt / siege
-    ended, e.g. hunt abort `supply` -> Resupply), the balance is 0: vanilla force-flees them home. Otherwise micro keeps
-    attacking whatever is in reach, and a winning stack pursues a fleeing enemy deep into its land (Atreides chased
-    fleeing Smugglers ~170 past Huldad to Sin-Al'no for 40 s after the supply abort, all 5 armies starved to 0). A
-    starving army that isn't on a mission has nothing to win.
-    Stranded: a short army whose supply can't pay the walk to our land (< SUP_WALK x aimod_land) counts as not short
-    (no supply penalty, no recall): fleeing would starve it on the way and get it shot in the back, so the plain
-    terrain-adjusted balance decides and a fight it is winning is finished (log act `stranded` when that held it).
-    Doomed: a stranded army whose dry stretch home (aimod_land - supply / SUP_WALK) >= DRY_DEATH_D x its health ratio
-    would die walking (0 supply costs up to its whole health per day); when doomed armies hold DOOM_SHARE of our power
-    in the fight, the balance is at least DOOM_HOLD: they fight it out (log act `doomed`; user: a far task whose drop
-    ran out must not turn back into death). Trivial / pursuit still end a fight with nothing to win.
-    Pursuit: the at-war power within CONTACT of the centroid lost less than PROGRESS in PURSUIT_T s (per warzone,
-    measured all the time), none of our armies there is on a Military order and the fight is off our zone: balance
-    0. Micro follows a fleeing army at our own speed forever.
-    March stack: a fight with one of our go's marchers in it also counts our marchers and the plan partners' within
-    MARCH_JOIN_R of the centroid (balance x (tot + they) / tot, raise only: log `mbal`); a stack that holds is announced to
-    the go (maps `mfx` / `mfy` / `mft`, go.py).
-    Trivial: off our zone, the at-war power within CONTACT < TRIVIAL x ours within FLEE_R, none of ours there on a
-    Military order: balance 0 (log act `trivial`; overrides stranded: a stack held in enemy land for a dying army
-    starves under their turrets, which the balance doesn't count).
-    Emitted as one function by the stage emitters `_rt_*` above, in order (life, latch, zone, supply, pursuit, trivial,
-    capside, approach, log; neutral, orders, defense, campaign, disengage; strike, bkbal, sinc, march, directraze, vlatch (heal/vlatch.py), homehold (heal/homehold.py), wave, wzb,
-    install), which share the prologue's registers through `rc` (`_take` / `_give`, as rules/bkcamp)."""
+    """Fight retreat wrapper on both `$HAI.getWarzonePowerBalance` sites in `AIUnits.unitMicroManagement`.
+    Adjusts vanilla warzone balance for terrain, supply/stranded/doomed state, pursuit/trivial filters, active capture
+    holds (`_rt_capside` + `_build_occ_hold`), neutral fights, disengage/trespass, siege/base/march/home/wave holds,
+    and retreat latches; fails safe to vanilla's original balance on any error. Emitted by stage helpers `_rt_*`."""
     orig = cx.fn('$HAI.getWarzonePowerBalance')
     args = [a.value for a in cx.code.types[orig.type.value].definition.args]
     fb = FB(cx, args, cx.t('f64'), fun_type=orig.type.value)

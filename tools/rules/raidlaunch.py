@@ -6,13 +6,16 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _bk_target2, _claimed
 from rules.strat import _has_action, _press_why
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
-from rules.pressready import _launch_ready, _press_reach, _camp_live, _np_released
+from rules.pressready import _press_reach, _np_released
 from rules.bkcamp.vstrike import vs_released, vs_yield
 from rules.hegsrc import HS_RAID_W, leader_near
 from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_budgets, annex_afford, annex_now, pa_near
 from rules.joint import joint_launch
 from rules.raidfear import fear_note, fear_pick
-from rules.pillagecost import pillage_dear
+from rules.pillagecost import (
+    RAID_RACE_URG_D, build_raid_camp_p2, build_raid_econ_w, build_raid_enemy_sup,
+    build_raid_muster_free, build_raid_release, emit_raid_reach, emit_raid_ready, pillage_dear,
+)
 
 RAID_FC_T = 75       # s: a raid's forecast window (the walk in and the 2-day pillage)
 RAID_FC_T_OWN = 150  # s: ... against an owned village: the owner's whole stack comes to defend it (Liberate of Zay-dak, killplan
@@ -366,8 +369,13 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     _press_why(fb, b, cx, fac, 'pre')
     fb.label('prwd')
     # a pressed village counts and takes armies within the press reach (strat `_press_reach`), not RAID_R
-    rr, best_rr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    rr, best_rr, ew = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=best_rr, src=raid_r)
+    raid_econ_w = build_raid_econ_w(cx)
+    raid_camp_p2 = build_raid_camp_p2(cx)
+    raid_mfree = build_raid_muster_free(cx, pw)
+    raid_esup = build_raid_enemy_sup(cx, helpers)
+    raid_rel = build_raid_release(cx)
     jqc, jt_true = fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))  # joint press credit (rules/joint.py)
     fb.op('Mov', dst=jqc, src=zero)
     fb.op('Bool', dst=jt_true, value=True)
@@ -487,13 +495,19 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     pa_near(fb, b, cx, rcld, ve, v, fcap)
     _np_released(fb, b, cx, fac, rcld, 'race_ok')  # shared war-readiness release (long wait / indefinite block): no race to run, neutrals are free
     fb.label('rc_nfc')
-    rcb = fb.reg(cx.t('ent.Entity'))
-    _camp_live(fb, b, cx, fac, rcld, 'rc_nl', rcb, check_np=False)
+    # Only block neutral raids during a live Phase-2 Go base assault (`ph == 2`), not Phase 1 muster or Phase 3 regroup
+    fb.op('Call2', dst=ok, fun=raid_camp_p2, arg0=fac, arg1=rcld)
+    fb.op('JFalse', cond=ok, offset='rc_nl')
     _throttle(fb, b, cx, 'rrcamp', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
                                          ('why', fb.string('rcamp')), ('tgt', ve)])
     fb.op('JAlways', offset='v')
     fb.label('rc_nl')
+    # Only enforce the neutral stepping-stone `race` veto when the leader's win ETA is actually urgent (<= RAID_RACE_URG_D days)
+    rce = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bke'), fb.dyn(rcld))
+    fb.op('JNull', reg=rce, offset='race_ok')
+    fb.op('SafeCast', dst=q, src=rce)
+    fb.op('JSGt', a=q, b=b.const('f64', RAID_RACE_URG_D), offset='race_ok')
     rcvs = b.call('ent.Faction.getVillages', rcld)
     fb.op('JNull', reg=rcvs, offset='race_ok')
     rck = fb.reg(cx.t('i32'))
@@ -548,27 +562,24 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     # Authority (it loots Solari: pillagecost.py) and the armies of a launching Annex are kept by the gauge hold, `annexwait` and the abort
     # why annex above; what a Pillage takes from an Annex is that village's own (Devastated 20 d, the Pillaged +100%): `ao` above and `dn`
     # below keep a village we can pay now, the `choices` hold below the ones we will pay for inside the loot's worth (pillage_dear)
-    # not what we annex next
-    fb.op('JNull', reg=choices, offset='nochoice')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', choices, fb.dyn(ve)), offset='nochoice')
-    fb.op('JEq', a=ve, b=fzt, offset='nochoice')  # the fear target is fair game (raidfear.py)
-    # ... held only while the Annex is real: an enemy village we can pay for now (annex_now), a neutral one the Pillage would make
-    # dearer by more Hegemony than it loots (pillage_dear: Authority stock + production inside the window reaches its cost; Illicit
-    # Methods / Instill Fear pay no penalty). Smugglers' enemy Hay-ur, top pick at 373 with Authority 66-77, was held all match
-    fb.op('JNull', reg=vo, offset='chn')
-    annex_now(fb, b, cx, helpers, fac, v, ve, soon, 'nochoice')
-    fb.op('JAlways', offset='v')
-    fb.label('chn')
-    pillage_dear(fb, b, cx, helpers, fac, v, ve, 'nochoice')
-    fb.op('JAlways', offset='v')
-    fb.label('nochoice')
-    fb.op('JEq', a=ve, b=fzt, offset='akok')
-    # ... nor what annex-keep listed as one of our Annex choices within AKEEP_T (a village sliding out of the top 3)
+    # not what we annex next (top RAID_KEEP choices or fresh `akeep` within AKEEP_T): held only while the Annex is real
+    # (enemy: affordable now via `annex_now`; neutral: dear via `pillage_dear`; fixes `akeep` silently vetoing unaffordable enemy picks)
+    fb.op('JEq', a=ve, b=fzt, offset='akok')  # the fear target is fair game (raidfear.py)
+    fb.op('JNull', reg=choices, offset='chk_ak')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', choices, fb.dyn(ve)), offset='ch_hold')
+    fb.label('chk_ak')
     akt = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'akeep', fac), fb.dyn(ve))
     fb.op('JNull', reg=akt, offset='akok')
     fb.op('SafeCast', dst=q, src=akt)
     fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSLt', a=q, b=b.const('f64', AKEEP_T), offset='v')
+    fb.op('JSGte', a=q, b=b.const('f64', AKEEP_T), offset='akok')
+    fb.label('ch_hold')
+    fb.op('JNull', reg=vo, offset='chn')
+    annex_now(fb, b, cx, helpers, fac, v, ve, soon, 'akok')
+    fb.op('JAlways', offset='v')
+    fb.label('chn')
+    pillage_dear(fb, b, cx, helpers, fac, v, ve, 'akok')
+    fb.op('JAlways', offset='v')
     fb.label('akok')
     # not a village the Annex value just dropped as a plain lone candidate (map `alonev`): we still annex it once
     # the supply range grows; a pillage would devastate it and double our cost there
@@ -687,11 +698,13 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Add', dst=gmx, a=gmx, b=b.const('i32', ANNEX_ZONES + RAID_GROW_ZONES))
     fb.op('JSLte', a=gzd, b=gmx, offset='v')
     fb.label('grow_ok')
-    # protect unowned Spice villages while non-SPICE_ANY faction owns < 2 Spice villages (annex Spice #2, don't Pillage it)
+    # protect reachable, discovered unowned Spice villages while non-SPICE_ANY faction owns < 2 Spice villages (annex Spice #2, don't Pillage it)
     fb.op('JFalse', cond=need_sp2, offset='sp2_ok')
     fb.op('JNotNull', reg=vo, offset='sp2_ok')
     fb.op('JNull', reg=vz, offset='sp2_ok')
+    fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', vz, fb.dyn(fac)), offset='sp2_ok')
     fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', vz), offset='sp2_ok')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ann, fb.dyn(ve)), offset='sp2_ok')
     _throttle(fb, b, cx, 'rsp2', ve, 60, 'v')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
                                          ('why', fb.string('spice2')), ('tgt', ve)])
@@ -761,13 +774,14 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     lhn = fb.reg(cx.code.types[lhf.type.value].definition.args[2].value)
     fb.op('Null', dst=lhn)
     fb.op('Call3', dst=ok, fun=lhf.findex.value, arg0=b.field(0, 'controller'), arg1=lcost, arg2=lhn)
-    fb.op('JFalse', cond=ok, offset='v')  # can liberate, can't pay yet: wait (never pillage it meanwhile)
+    fb.op('JFalse', cond=ok, offset='dmz_no')  # Liberate unaffordable: fall back to Pillage unless explicitly pressed for Liberate
     fb.op('Bool', dst=vlib, value=True)
     fb.op('JAlways', offset='dmz_ok')
     fb.label('dmz_no')
-    fb.op('JTrue', cond=rlead, offset='v')
-    fb.op('JFalse', cond=pref, offset='v')
+    fb.op('JFalse', cond=pref, offset='dmz_pil')
     fb.op('JEq', a=pm_act, b=b.const('i32', PM_LIBERATE), offset='v')
+    fb.label('dmz_pil')
+    _has_action(fb, b, cx, v, fac, 'Pillage', 'dmz_ok', 'v')
     fb.label('dmz_ok')
     fb.op('JFalse', cond=pref, offset='pmp_ok')
     fb.op('JTrue', cond=vlib, offset='pmp_ok')
@@ -775,8 +789,22 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     _has_action(fb, b, cx, v, fac, 'Pillage', 'pmp_ok', 'v')
     fb.label('pmp_ok')
     # our raid force there (+ our turret cover), with the supply for the raid and the way home; our armies at home
+    fb.op('Call3', dst=ew, fun=raid_econ_w, arg0=fac, arg1=v, arg2=ve)
     fb.op('Call2', dst=sd, fun=land, arg0=fac, arg1=ve)
     fb.op('Add', dst=lim, a=sd, b=home_m)
+    fb.op('Mov', dst=rr, src=raid_r)
+    emit_raid_reach(fb, b, cx, vo, ve, aald, rlead, ew, rr)
+    fb.op('JFalse', cond=pref, offset='rrd')
+    _press_reach(fb, b, cx, fac, ve, rr)
+    fb.label('rrd')
+    # a leader forecast capture is reached like the leader's own village (BK_PRESS_R, BK_ATT_PRESS_R in attrition), not RAID_R: only spare
+    # armies count (`_launch_ready` keeps the live campaign's), so the base push loses none (user: the denial must never stop the base
+    # attack). killplan 20261218-071904: Yanit g2340-2770 (counted in `vheg` u1-u3 from g2340, 21 days ahead of its Peaceful Annex) had no
+    # army within 400 of it: Smugglers 511, Fremen 690, Harkonnen 830 at best, so no raid row ever named it
+    fb.op('JFalse', cond=fcap, offset='rrf')
+    _press_reach(fb, b, cx, fac, ve, rr, fc=True)
+    fb.label('rrf')
+    b.loop_head('yretry')
     cover_at(m, ve, True, atk=True)
     fb.op('Mov', dst=ms, src=zero)
     fb.op('Mov', dst=dmin, src=big)
@@ -789,17 +817,6 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
         fb.op('Mov', dst=r_, src=zi)
     fb.op('Mov', dst=arw, src=dash_s)
     fb.op('Mov', dst=mh, src=zero)
-    fb.op('Mov', dst=rr, src=raid_r)
-    fb.op('JFalse', cond=pref, offset='rrd')
-    _press_reach(fb, b, cx, fac, ve, rr)
-    fb.label('rrd')
-    # a leader forecast capture is reached like the leader's own village (BK_PRESS_R, BK_ATT_PRESS_R in attrition), not RAID_R: only spare
-    # armies count (`_launch_ready` keeps the live campaign's), so the base push loses none (user: the denial must never stop the base
-    # attack). killplan 20261218-071904: Yanit g2340-2770 (counted in `vheg` u1-u3 from g2340, 21 days ahead of its Peaceful Annex) had no
-    # army within 400 of it: Smugglers 511, Fremen 690, Harkonnen 830 at best, so no raid row ever named it
-    fb.op('JFalse', cond=fcap, offset='rrf')
-    _press_reach(fb, b, cx, fac, ve, rr, fc=True)
-    fb.label('rrf')
     y = _army_loop(fb, b, my_armies, mlen, k, 'y', 'ydone')
     fb.op('Mov', dst=ye, src=y)
     fb.op('Mov', dst=ly, src=big)
@@ -826,7 +843,8 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Mov', dst=dall, src=dy)
     fb.label('yall')
     # in a fight: micro holds it (a new order stalls in Regroup and, being a mission, keeps it chasing)
-    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, 'yfail', 'ysup', 'yhold', long_occ=vlib)  # short raid vs 6-day Liberate supply
+    emit_raid_ready(fb, b, cx, helpers, vo, y, fac, ve, sd, orders, raidable, vlib, ok,
+                    raid_mfree, raid_esup, 'yfail', 'ysup', 'yhold')  # short raid vs 6-day Liberate supply
     fb.op('JFalse', cond=rec, offset='yrecok')
     fb.op('JSGt', a=dy, b=ly, offset='yfail')  # recovering: the village must be nearer than our land
     fb.label('yrecok')
@@ -865,7 +883,18 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Mov', dst=hh, src=zero)
     fb.op('Mov', dst=tf, src=b.const('f64', 1))
     fb.op('Mov', dst=rej_why_c, src=why_ready)
-    fb.op('JSGte', a=dmin, b=big, offset='refuse')  # armies near it, none raid-ready (life / supply budget)
+    fb.op('JSLt', a=dmin, b=big, offset='yhave')
+    # If 6-day Liberate failed supply (e.g. sd >= 170 exceeds unit maxSupply at 0.70/u), retry once as 2-day Pillage
+    fb.op('JFalse', cond=vlib, offset='refuse')
+    fb.op('JSLte', a=nsup, b=zi, offset='refuse')
+    fb.op('JFalse', cond=pref, offset='ylfb')
+    fb.op('JEq', a=pm_act, b=b.const('i32', PM_LIBERATE), offset='refuse')
+    fb.label('ylfb')
+    _has_action(fb, b, cx, v, fac, 'Pillage', 'ylgo', 'refuse')
+    fb.label('ylgo')
+    fb.op('Bool', dst=vlib, value=False)
+    fb.op('JAlways', offset='yretry')
+    fb.label('yhave')
     # their side: the forecast's (common._fc_theirs: who can come within REACT_R's walk, the owner's known armies,
     # turrets covering it, its militia; hq logs it whole) + other raiders at it; cq / mq (cover, militia + raiders)
     # also size the local gate below
@@ -933,7 +962,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Mov', dst=rej_why_c, src=why_home)
     fb.op('JSLt', a=q, b=r, offset='refuse')
     fb.label('pass')
-    fb.op('Mov', dst=eff, src=dmin)  # the pressed village wins over any other candidate
+    fb.op('Mul', dst=eff, a=dmin, b=ew)  # enemy Spice (0.40) > enemy econ/special (0.55) > enemy (0.70) > neutral (1.0)
     # urgent base-kill plan (we are a member, level >= 1, the leader's ETA <= BK_URG_ETA): the leader's villages
     # count BK_RAID_LEADER x nearer, neutral ones BK_RAID_NEUTRAL x farther (user 2026-10-24: in attrition Smugglers
     # pillaged neutral Ash-Al'dak / Ayn-wahad while Atreides stood 1 day from winning; bleed the leader instead)
@@ -1096,7 +1125,9 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JSGt', a=b.field(arr, 'length'), b=zi, offset='gfly')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', y), offset='g')
     fb.label('gfly')
-    _launch_ready(fb, b, cx, helpers, y, best, best_sd, orders, raidable, 'g', long_occ=best_lib)
+    bvo = b.call('ent.Entity.get_owner', best)
+    emit_raid_ready(fb, b, cx, helpers, bvo, y, fac, best, best_sd, orders, raidable, best_lib, ok,
+                    raid_mfree, raid_esup, 'g', 'g', 'g')
     fb.op('JFalse', cond=rec, offset='grecok')
     fb.op('Mov', dst=ye, src=y)
     fb.op('Call2', dst=q, fun=land, arg0=fac, arg1=ye)
@@ -1237,6 +1268,8 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Bool', dst=ok, value=False)
     fb.op('JNull', reg=res, offset='fail')
     fb.op('Bool', dst=ok, value=True)
+    rrel_v = fb.reg(cx.t('void'))
+    fb.op('Call2', dst=rrel_v, fun=raid_rel, arg0=arr, arg1=t)
     fear_note(fb, b, cx, fac, best, fzt, fzk, fzo)
     b.call('haxe.ds.ObjectMap.set', lastmap, fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', retrymap, fb.dyn(best), fb.dyn(t))

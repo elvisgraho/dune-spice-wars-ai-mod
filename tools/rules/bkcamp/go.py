@@ -9,14 +9,14 @@ from rules.focus import _siege_artillery_units, struct_amp_units
 from rules.bkcamp.screen import emit_kroute, emit_screen
 from rules.bkcamp.ring import BC_KS_RING, _emit_ring
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B
-from rules.travel import SHUTTLE_MAXD
+from rules.bkcamp.gohelper import (BC_DEPLOY_LEAD, BC_KS_DA_FLOOR, BC_KS_SPD_MAX, BC_KS_SPD_MIN, BC_STAGE_HOLD_P,  # noqa: F401
+                                     _emit_da, _emit_gfar_hold, _emit_go_far_shuttle, _emit_go_shuttle, _emit_walk_time)
 
 BC_AP_STEP = 25      # strike point: staging -> base line sampled this often (our land's edge, deep desert)
 BC_APPROACH = 250    # go: strike point this far from B (outside range-80 guns), on our staging side
 BC_RING_K = 1.0      # strike once members' ready power >= this x D ...
 BC_RING_M = 0.7      # ... or >= this x strongest member's M ...
 BC_KS_DA_K = 0.6     # ... or ring power >= this x Da = D - Dg (defender's armies; guns only reach inside 80)
-BC_KS_DA_FLOOR = 150000  # Da floor (replaces 0.4 * D gun-cover inflation)
 BC_HELD_FREE_T = 30  # s before stack departure an army stays free of the campaign
 BC_KS_GATHER_MAX = 120  # s after planned arrival (`kdue`, map `bcgdu`) wave enters whatever ring holds (below floor -> kabort)
 BC_KS_SLIP_MAX = BC_FF_GO_T  # max departure slip that shifts `kdue` to landing time
@@ -29,73 +29,15 @@ BC_KS_TO_K = 0.5     # floor share of Da bar (BC_KS_DA_K x Da) required for time
 BC_KS_MELT = 0.1     # ring shrunk by this share below peak while holding floor -> commit now (`melt`)
 BC_KS_MELT_SHARE = 0.70  # min share of ring + arriving power (`rtot`) on ring for `melt` commit
 BC_KS_BAR_SHARE, BC_KS_BAR_NEAR, BC_KS_BAR_WAIT = 0.70, 220.0, 25.0  # bar sync: min on-ring share, approaching dist from ring, max hold (s)
-BC_KS_SPD_MIN, BC_KS_SPD_MAX = 0.5, 2.0  # speed clamp shares of CONTEST_SPD for walk time
+BC_KS_SYNC_PAD = 10.0  # s: cohesive arrival cushion above power-weighted mean walk (prevents 1 slow straggler/frigate freezing stack)
+BC_KS_ARR_WAIT = 0.20  # arriving power share of present ring required to hold `ks_bw` bar-commit
 BC_DEP_TOL = BC_T * 0.5  # s: departure tolerance (half pass cadence; avoids IEEE-754 ULP stalls)
 BC_KS_DECIDE_T = 60  # s after `kdue`: ring + arriving under floor ends the go at once (`kabort`)
-BC_DEPLOY_LEAD = 10.0  # s: departure lead for deployed / speed<1 deployables (C_Drone)
 BC_UNDEPLOY_PAD = 15.0  # pre-undeploy idle campaign deployables when dist(z, be) > attackRange + this
 BC_UNDEPLOY_T = 10     # s: per-army throttle on muster/pre-departure tryUndeploy
 BC_SOLO_HARD_MIN = 320000.0  # solo minimum floor clamp (x sqrt(hp)); shared with phase.py
 BC_KS_SOLO_FLOOR_K = 0.85    # solo ring floor share of BC_SOLO_HARD_MIN (x sqrt(hp); >= 272k at 100% HP)
 BC_KS_SOLO_PM_K = 0.55       # solo ring bar share of own Pm_post (blocks splinter commit while rest is at home)
-BC_STAGE_HOLD_P = 20  # staged gfar hold: above P_IDLE (10, blocks checkPatrols) and below P_HEAL (30, keeps Annex/Resupply open)
-
-
-def _emit_walk_time(fb, b, cx, helpers, unit, be, spd_ref, gmq, gst, glead, zero, tag, f_ring_at=None):
-    """Compute `gmq` = walk s for `unit` to ring around `be` (+ BC_DEPLOY_LEAD if deployed or speed < 1.0)."""
-    f_smax = b.const('f64', CONTEST_SPD * BC_KS_SPD_MAX)
-    fb.op('Mov', dst=glead, src=b.call('ent.Unit.canUndeploy', unit))
-    fb.op('Call3', dst=gmq, fun=helpers['rlenm'], arg0=unit, arg1=be,
-          arg2=f_ring_at if f_ring_at is not None else b.const('f64', BC_KS_RING + BC_KS_AT))
-    fb.op('Mov', dst=gst, src=b.call('ent.Unit.getSpeed', unit, spd_ref))
-    fb.op('JSGte', a=gst, b=b.const('f64', 1.0), offset=tag + '0')
-    fb.op('Bool', dst=glead, value=True)
-    fb.label(tag + '0')
-    fb.op('JSGte', a=gst, b=b.const('f64', CONTEST_SPD * BC_KS_SPD_MIN), offset=tag + '1')
-    fb.op('Mov', dst=gst, src=b.const('f64', CONTEST_SPD))  # no reading (a stuck army): the plan's speed
-    fb.label(tag + '1')
-    fb.op('JSLte', a=gst, b=f_smax, offset=tag + '2')
-    fb.op('Mov', dst=gst, src=f_smax)
-    fb.label(tag + '2')
-    fb.op('Sub', dst=gmq, a=gmq, b=b.const('f64', BC_KS_RING))
-    fb.op('JSGte', a=gmq, b=zero, offset=tag + '3')
-    fb.op('Mov', dst=gmq, src=zero)
-    fb.label(tag + '3')
-    fb.op('SDiv', dst=gmq, a=gmq, b=gst)
-    fb.op('JFalse', cond=glead, offset=tag + 'l')
-    fb.op('Add', dst=gmq, a=gmq, b=b.const('f64', BC_DEPLOY_LEAD))
-    fb.label(tag + 'l')
-
-
-def _emit_da(fb, b, cx, dd, dg, label):
-    """Kit-strike defender power Da = max(D - Dg, BC_KS_DA_FLOOR); shared by go.py and phase.py."""
-    kda = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=kda, a=dd, b=dg)
-    kdf = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=kdf, src=b.const('f64', BC_KS_DA_FLOOR))
-    fb.op('JSGte', a=kda, b=kdf, offset=label)
-    fb.op('Mov', dst=kda, src=kdf)
-    fb.label(label)
-    return kda
-
-
-def _emit_gfar_hold(cx, helpers, arg_types):
-    """Hold staged `gfar` army at BC_STAGE_HOLD_P (above P_IDLE checkPatrols, below P_HEAL Annex/Resupply). Own HL fn."""
-    fb = FB(cx, arg_types, cx.t('void'))
-    b, void = B(fb), fb.reg(cx.t('void'))
-    fb.op('JNull', reg=0, offset='gfh_d')
-    fb.op('JTrue', cond=2, offset='gfh_c')
-    _foreign_order(fb, b, cx, 3, 0, 'gfh_d')
-    ad = fb.dyn(0)
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), ad), offset='gfh_d')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkp'), ad, fb.dyn(b.const('f64', BC_STAGE_HOLD_P)))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkt'), ad, fb.dyn(1))
-    fb.op('JAlways', offset='gfh_d')
-    fb.label('gfh_c')
-    fb.op('Call2', dst=fb.reg(cx.t('bool')), fun=helpers['claim'], arg0=0, arg1=b.const('f64', BC_STAGE_HOLD_P))
-    fb.label('gfh_d')
-    fb.op('Ret', ret=void)
-    return fb.build()
 
 
 def _emit_go_claim_renewal(c, gfar_hold):
@@ -134,164 +76,6 @@ def _emit_go_claim_renewal(c, gfar_hold):
     return gcr, gca
 
 
-def _emit_go_shuttle(cx, helpers, add, at, arg_types):
-    """Phase-2 cross-map shuttle helper (own HL fn, 0 regs in build_bk_campaign).
-    (fac, a, stg, be, orders, ctrl) -> bool: True = in Patrol(stg), undeploying, stepping into airfield, throttled, or dispatched."""
-    fb = FB(cx, arg_types, cx.t('bool'))
-    b = B(fb)
-    fac, a, stg, be, orders, ctrl = 0, 1, 2, 3, 4, 5
-    ret, pold = fb.reg(cx.t('bool')), fb.reg(cx.t('logic.ai.AIOrder'))
-    fb.op('Bool', dst=ret, value=False)
-    fb.op('Null', dst=pold)
-    fb.op('JNull', reg=stg, offset='gs_d')
-    fb.op('JNull', reg=a, offset='gs_d')
-    fb.op('JNull', reg=be, offset='gs_d')
-    ae = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=ae, src=a)
-    ds = b.call('ent.Entity.getDistTo', ae, stg)
-    fb.op('JSLt', a=ds, b=b.const('f64', SHUTTLE_MIN), offset='gs_d')
-    dmb = fb.reg(cx.t('f64'))
-    fb.op('Add', dst=dmb, a=b.call('ent.Entity.getDistTo', stg, be), b=b.const('f64', 150))
-    fb.op('JSGte', a=dmb, b=b.call('ent.Entity.getDistTo', ae, be), offset='gs_d')
-    fb.op('JNull', reg=orders, offset='gs_np')
-    k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    ad = fb.dyn(a)
-    fb.op('Mov', dst=k, src=b.field(orders, 'length'))
-    b.loop_head('gs_ol')
-    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='gs_np')
-    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
-    po = b.as_a(b.call('hl.types.ArrayObj.getDyn', orders, k), 'logic.ai.AIOrder', 'gs_ol')
-    pou = b.field(po, 'units')
-    fb.op('JNull', reg=pou, offset='gs_ol')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', pou, ad), offset='gs_ol')
-    fb.op('EnumIndex', dst=ix, value=b.field(po, 'type'))
-    fb.op('JNotEq', a=ix, b=b.const('i32', PATROL), offset='gs_ol')
-    fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', po), b=stg, offset='gs_ok')
-    fb.op('Mov', dst=pold, src=po)
-    fb.op('JAlways', offset='gs_ol')
-    fb.label('gs_np')
-    fb.op('JNull', reg=fac, offset='gs_d')
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)), b=b.const('f64', SHUTTLE_SOLARI), offset='gs_d')
-    et, wk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Call3', dst=et, fun=helpers['eta'], arg0=fac, arg1=ae, arg2=stg)
-    fb.op('SDiv', dst=wk, a=ds, b=b.const('f64', CONTEST_SPD))
-    fb.op('Sub', dst=wk, a=wk, b=b.const('f64', 1))
-    fb.op('JSGte', a=et, b=wk, offset='gs_d')
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='gs_d')
-    fb.op('JFalse', cond=b.call('ent.Unit.canUndeploy', a), offset='gs_ud')
-    tu_fn = cx.fn('ent.Unit.tryUndeploy')
-    ua, uo = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    ur = fb.reg(cx.code.types[tu_fn.type.value].definition.args[1].value)
-    fb.op('Bool', dst=ua, value=False)
-    fb.op('Ref', dst=ur, src=ua)
-    fb.op('Call2', dst=uo, fun=tu_fn.findex.value, arg0=a, arg1=ur)
-    fb.op('JAlways', offset='gs_ok')
-    fb.label('gs_ud')
-    fb.op('JNull', reg=ctrl, offset='gs_d')
-    aio = b.field(ctrl, 'aiOrders')
-    fb.op('JNull', reg=aio, offset='gs_d')
-    mns = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=mns, value=False)
-    _slot_test(fb, b, cx, b.field(ae, 'posx'), b.field(ae, 'posy'), stg, mns, aio)
-    fb.op('JTrue', cond=mns, offset='gs_d')
-    # Step inside nearest own airfield circle before Patrol(stg): avoids vanilla's 4u boundary AirfieldRange downgrade.
-    fb.op('JTrue', cond=b.call('ent.Entity.isInAirfieldRange', ae), offset='gs_air')
-    ga_ = cx.fn('ent.Faction.getAirfields')
-    gnul = fb.reg(cx.code.types[ga_.type.value].definition.args[1].value)
-    fb.op('Null', dst=gnul)
-    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
-    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=fac, arg1=gnul)
-    fb.op('JNull', reg=afs0, offset='gs_d')
-    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
-    naf, bsd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
-    fb.op('Null', dst=naf)
-    fb.op('Mov', dst=bsd, src=ds)
-    fb.op('JSLt', a=bsd, b=b.const('f64', SHUTTLE_MAXD), offset='gs_ab')
-    fb.op('Mov', dst=bsd, src=b.const('f64', SHUTTLE_MAXD))
-    fb.label('gs_ab')
-    afi = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=afi, src=b.const('i32', 0))
-    b.loop_head('gs_al')
-    fb.op('JSGte', a=afi, b=b.field(afs, 'length'), offset='gs_ad')
-    afraw = b.call('hl.types.ArrayObj.getDyn', afs, afi)
-    fb.op('Incr', dst=afi)
-    afe = b.as_a(afraw, 'ent.Entity', 'gs_al')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='gs_al')
-    afd = b.call('ent.Entity.getDistTo', ae, afe)
-    fb.op('JSGte', a=afd, b=bsd, offset='gs_al')
-    fb.op('Mov', dst=bsd, src=afd)
-    fb.op('Mov', dst=naf, src=afe)
-    fb.op('JAlways', offset='gs_al')
-    fb.label('gs_ad')
-    fb.op('JNull', reg=naf, offset='gs_d')
-    _throttle(fb, b, cx, 'bcaf', a, BC_MOVE_T, 'gs_ok')
-    fb.op('JNull', reg=pold, offset='gs_ao')
-    _take_army(fb, b, cx, pold, a)
-    fb.label('gs_ao')
-    _move_to(fb, b, cx, a, b.field(naf, 'posx'), b.field(naf, 'posy'), fac, rejected='gs_d')
-    fb.op('JAlways', offset='gs_ok')
-    fb.label('gs_air')
-    _throttle(fb, b, cx, 'bcmv', a, BC_MOVE_T, 'gs_ok')
-    fb.op('JNull', reg=pold, offset='gs_no')
-    _take_army(fb, b, cx, pold, a)
-    fb.label('gs_no')
-    parr = _new_array(fb, b, cx)
-    b.call('hl.types.ArrayObj.push', parr, fb.dyn(a))
-    pk = fb.reg(cx.t('logic.ai.AIOrderType'))
-    fb.op('MakeEnum', dst=pk, construct=PATROL, args=[stg])
-    pnul = []
-    for n_ in (6, 7, 8, 9, 10):
-        r_ = fb.reg(at[n_])
-        fb.op('Null', dst=r_)
-        pnul.append(r_)
-    pres = fb.reg(cx.t('logic.ai.AIOrder'))
-    fb.op('CallN', dst=pres, fun=helpers.get('addOrder', add.findex.value), args=[aio, pk, b.const('i32', 0), parr, stg, fb.string('Move')] + pnul)
-    fb.op('JNull', reg=pres, offset='gs_d')
-    fb.label('gs_ok')
-    fb.op('Bool', dst=ret, value=True)
-    fb.label('gs_d')
-    fb.op('Ret', ret=ret)
-    return fb.build()
-
-
-def _emit_go_far_shuttle(cx, helpers, shuttle_fn, arg_types):
-    """Phase-2 far-army shuttle sweep (own HL fn, 0 regs in build_bk_campaign): airlift free/claimed armies via Patrol(stg)."""
-    fb = FB(cx, arg_types, cx.t('void'))
-    b = B(fb)
-    fac, my, mlen, stg, be, orders, ctrl, t, bcmc = 0, 1, 2, 3, 4, 5, 6, 7, 8
-    void = fb.reg(cx.t('void'))
-    fb.op('JNull', reg=stg, offset='gfs_d')
-    fb.op('JNull', reg=be, offset='gfs_d')
-    fb.op('JNull', reg=my, offset='gfs_d')
-    k, r = fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
-    ae, dmb = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
-    fb.op('Add', dst=dmb, a=b.call('ent.Entity.getDistTo', stg, be), b=b.const('f64', 150))
-    a = _army_loop(fb, b, my, mlen, k, 'gfs_l', 'gfs_d')
-    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='gfs_l')
-    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset='gfs_l')
-    fb.op('Mov', dst=ae, src=a)
-    fb.op('JSLt', a=b.call('ent.Entity.getDistTo', ae, stg), b=b.const('f64', SHUTTLE_MIN), offset='gfs_l')
-    fb.op('JSGte', a=dmb, b=b.call('ent.Entity.getDistTo', ae, be), offset='gfs_l')
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='gfs_l')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, PICK_LIFE), offset='gfs_l')
-    flee_owned(fb, b, cx, a, t, 'gfs_nf')
-    fb.op('JAlways', offset='gfs_l')
-    fb.label('gfs_nf')
-    for hk_, arg_ in (('striking', ae), ('wormonly', ae), ('occhold', a)):
-        fb.op('Call1', dst=r, fun=helpers[hk_], arg0=arg_)
-        fb.op('JTrue', cond=r, offset='gfs_l')
-    _foreign_order(fb, b, cx, orders, a, 'gfs_l')
-    _claimed(fb, b, cx, a, _ratio(fb, b, P_RALLY), t, 'gfs_l', 'gfs_ok')
-    fb.label('gfs_ok')
-    fb.op('CallN', dst=r, fun=shuttle_fn, args=[fac, a, stg, be, orders, ctrl])
-    fb.op('JFalse', cond=r, offset='gfs_l')
-    _claim_member(fb, b, cx, helpers, bcmc, a, t, 'gfs_l')
-    fb.op('JAlways', offset='gfs_l')
-    fb.label('gfs_d')
-    fb.op('Ret', ret=void)
-    return fb.build()
-
-
 def _emit_go(c):
     """The go: re-claims, the strike point, gather / approach, the foothold hold, the strike commit."""
     (add, at, b, bcgo, bcmc, be, ctrl, cx, dd, dg, fac, fb, gm, helpers, j, ld, mlen, mm_, mn, my, n,
@@ -316,7 +100,7 @@ def _emit_go(c):
     bcl = _global_map(fb, b, cx, bks.LAUNCH)
     fb.label('go_new')
     garr = _new_array(fb, b, cx)
-    gprs, gpw, gmq, gmt, gst, gmtr, gmyw = (fb.reg(cx.t('f64')) for _ in range(7))
+    gprs, gpw, gmq, gmt, gst, gmtr, gmyw, gws = (fb.reg(cx.t('f64')) for _ in range(8))
     gpn, gp80, gtn, gr_on = (fb.reg(cx.t('i32')) for _ in range(4))
     for r_ in (gpn, gp80, gtn, gr_on):
         fb.op('Mov', dst=r_, src=b.const('i32', 0))
@@ -330,7 +114,7 @@ def _emit_go(c):
     und_ref = fb.reg(cx.code.types[tu_fn.type.value].definition.args[1].value)
     ye_u, gu_r, hfq = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     kdue, gdep, gwk, zdp = (fb.reg(cx.t('f64')) for _ in range(4))
-    for r_ in (gprs, gpw, gmt, gmtr, gmyw, kdue, gdep, gwk, zdp):
+    for r_ in (gprs, gpw, gmt, gmtr, gmyw, gws, kdue, gdep, gwk, zdp):
         fb.op('Mov', dst=r_, src=zero)
     # strike point (apx, apy): edge of our land on staging -> base line (step BC_AP_STEP, >= BC_APPROACH from B)
     apok = fb.reg(cx.t('bool'))
@@ -507,12 +291,16 @@ def _emit_go(c):
     _ready_gate(fb, b, cx, helpers, orders, y, t, gwhy, 'gr_sk', refill=True, worm='gr_wm', be=be)
     fb.label('gr_rg')
     fb.op('Incr', dst=gtn)
-    fb.op('JSLte', a=gmyw, b=gmtr, offset='gr_mw')
-    fb.op('Mov', dst=gmtr, src=gmyw)  # slowest walk among ready armies (an unready refilling army must not inflate `bcet` and freeze ready armies behind `dp_n`; 120413 Fremen g5635)
-    fb.label('gr_mw')
     gqx = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=gqx, fun=pw, arg0=y)
     fb.op('Add', dst=gpw, a=gpw, b=gqx)  # member's dispatch-ready go power (`bcgp`): every ready campaign army, at staging or marching
+    # Exclude zero-power support units (e.g. C_Frigate, Match #33 g=6625) from inflating `gmtr` / `gws` and freezing the forward stack.
+    fb.op('JSLte', a=gqx, b=zero, offset='gr_mw')
+    fb.op('Mul', dst=gsq2, a=gmyw, b=gqx)
+    fb.op('Add', dst=gws, a=gws, b=gsq2)
+    fb.op('JSLte', a=gmyw, b=gmtr, offset='gr_mw')
+    fb.op('Mov', dst=gmtr, src=gmyw)  # slowest walk among ready combat armies
+    fb.label('gr_mw')
     fb.op('Bool', dst=is_art, value=False)
     if amp_kinds:
         fb.op('Bool', dst=is_amp, value=False)
@@ -645,9 +433,16 @@ def _emit_go(c):
     fb.op('Incr', dst=nlow)
     fb.op('JAlways', offset='ga')
     fb.label('gad')
-    # prefer the slowest walk among ready armies (`gmtr`), falling back to `gmt` only when none are ready yet
+    # Use power-weighted main-body walk + BC_KS_SYNC_PAD (capped at slowest combat walk `gmtr`) so 1-2 distant stragglers
+    # never freeze 80-95% of the forward stack for 60s+ (Match #33 g=4230 / g=6625); fall back to `gmt` if none ready.
     fb.op('JSLte', a=gmtr, b=zero, offset='et_rg')
     fb.op('Mov', dst=gmt, src=gmtr)
+    fb.op('JSLte', a=gpw, b=zero, offset='et_rg')
+    fb.op('JSLte', a=gws, b=zero, offset='et_rg')
+    fb.op('SDiv', dst=gmq, a=gws, b=gpw)
+    fb.op('Add', dst=gmq, a=gmq, b=b.const('f64', BC_KS_SYNC_PAD))
+    fb.op('JSGte', a=gmq, b=gmt, offset='et_rg')
+    fb.op('Mov', dst=gmt, src=gmq)
     fb.label('et_rg')
     # BC_AMP_K parity with numbers.py on gpw and gprs (>= BC_AMP_MIN ready controllable)
     if amp_kinds:
@@ -714,10 +509,15 @@ def _emit_go(c):
     fb.op('Mov', dst=gev, src=gmt)  # the slowest army's walk at its own speed (a far army that cannot walk to the base posts none)
     b.call('haxe.ds.ObjectMap.set', bcet, dfac_, fb.dyn(gev))
     fb.label('et_d')
-    # every member posts before anyone acts (the first pass after the go time would crown itself)
+    # every member posts before anyone acts (coalition sync); a solo member already posted above and dispatches at once
     gw = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=gw, a=t, b=gt)
-    fb.op('JSLt', a=gw, b=b.const('f64', 2 * BC_T + 1), offset='end')
+    fb.op('JSGte', a=gw, b=b.const('f64', 2 * BC_T + 1), offset='gb_sol')
+    gsol = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), dfac_)
+    fb.op('JNull', reg=gsol, offset='end')
+    fb.op('SafeCast', dst=ok, src=gsol)
+    fb.op('JFalse', cond=ok, offset='end')
+    fb.label('gb_sol')
     # members with bad trade (`mbbad` >= gt) or no campaign armies run muster (`mu_start`) instead
     gbd = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'mbbad'), dfac_)
     fb.op('JNull', reg=gbd, offset='gb_ok')
@@ -1238,8 +1038,10 @@ def _emit_go(c):
                                           ('arr', rsarr), ('need', kfl), ('D', dd), ('Da', kda), ('M', gm), ('Msum', rms), ('nm', ksnm), ('sup', gsup),
                                           ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('JAlways', offset='gap')
-    # arrival sync: wait for arriving armies (`rsarr > BC_KS_GROW * kneed`) before bar-commit
+    # arrival sync: hold bar-commit only for substantial arriving power (> BC_KS_ARR_WAIT x ring AND > BC_KS_GROW x floor)
     fb.label('ks_bw')
+    fb.op('Mul', dst=rq2, a=rsum, b=b.const('f64', float(BC_KS_ARR_WAIT)))
+    fb.op('JSLte', a=rsarr, b=rq2, offset='ks_bar')
     fb.op('Mul', dst=rq2, a=kneed, b=f_grow)
     fb.op('JSLte', a=rsarr, b=rq2, offset='ks_bar')
     fb.op('JAlways', offset='ks_rs')

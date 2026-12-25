@@ -611,7 +611,7 @@ def build_spice_first(cx, helpers, new_ids, inner):
     fb.op('JAlways', offset='end')
     fb.label('can')
     # a remote (or forward level-2 camp-stage) village that wants an Airfield (airfield-steer's measure: remote or
-    # camp-stage beyond AF_CAMP_BASE_MIN, not behind our base, none of ours within AF_SPACING unless camp-stage,
+    # camp-stage beyond AF_CAMP_BASE_MIN from active main bases, not behind, none of ours within AF_SPACING,
     # one can go up): the Airfield first, then the Refinery (user: Atreides' Marmah, 594 from
     # Arrakeen, saved for its Refinery while armies walked the whole way)
     sfe = fb.reg(cx.t('ent.Entity'))
@@ -620,9 +620,11 @@ def build_spice_first(cx, helpers, new_ids, inner):
     is_rem = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=is_rem, value=True)
     db, _ = _af_remote(fb, b, cx, s, z, 1, 'afrem', 'afnear', 'afno')
+    fb.label('afrem')
+    fb.op('JSGt', a=db, b=b.const('f64', AF_CAMP_BASE_MIN), offset='afrem_ok')
     fb.label('afnear')
     fb.op('Bool', dst=is_rem, value=False)
-    fb.label('afrem')
+    fb.label('afrem_ok')
     fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, airfield] + gkn)
     fb.op('JNotNull', reg=ku, offset='afno')  # its Airfield stands or goes up: the Refinery's turn
     fb.op('JTrue', cond=_af_behind(fb, b, cx, sfe, 1, 'afno'), offset='afno')
@@ -912,30 +914,28 @@ def _af_can(fb, b, cx, up, airfield, district=0, only=None):
     return ok
 
 
-AF_CAMP_DROP_R = 80     # data building.Airfield props.airfieldRange: an existing Airfield this close already covers `s`
-AF_CAMP_BASE_MIN = 120  # min distance from our nearest active main base (base airfield range 80-92u) for a camp-stage Airfield
+AF_CAMP_BASE_MIN = 250  # min distance from our nearest active main base (has built-in Airfield) for any Airfield
 AF_CAMP_STAGE_MIN = 90  # matches bkcamp BC_STAGE_MIN: staging structures stand outside the target base's guns (range 80)
 
 
 def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, db):
     """Check whether `s` (`se`, our village on our land, `db` from our nearest active main base) is `fac`'s
-    forwardmost owned staging foothold for an active level-2 base-kill campaign against its bound target base `be`,
-    farther than AF_CAMP_BASE_MIN from our own main base, and no existing Airfield of `fac` (built or going up)
-    already sits at least as close to `be` or within AF_CAMP_DROP_R of `s`.
-    When true: clears `spaced` (bool reg) in place and returns a bool register set to True; otherwise leaves `spaced`
-    unchanged and returns False (killplan 20261219-171421: Harkonnen's `Eshsud` Airfield vetoed `Tuoin` `spaced`;
-    match 22: Corrino's `Ey-Al'mah` at d=285.3, hops=2 had 0 Airfields (`spaced=False`) and still needed `AF_BONUS`)."""
+    forwardmost eligible staging foothold for an active level-2 base-kill campaign against its bound target base `be`,
+    farther than AF_CAMP_BASE_MIN from our active main bases, not already covered within AF_SPACING by an existing
+    Airfield (`spaced`), and no existing Airfield or active main base of `fac` already sits at least as close to `be`.
+    Never clears `spaced` (M33: Burnih at 442u + adjacent Qad-Al'anim 136u away). Competing closer empty villages must
+    also pass AF_CAMP_BASE_MIN, AF_SPACING, and buildability so covered/ineligible sites do not starve distant airfields."""
     from rules import bkstate as bks
     from rules.armyclaims import _bk_target
     u = _uid('afcs')
     camp = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=camp, value=False)
+    fb.op('JTrue', cond=spaced, offset=u + 'd')
     fb.op('JSLte', a=db, b=b.const('f64', AF_CAMP_BASE_MIN), offset=u + 'd')
     bks.plan_level_below(fb, b, cx, fac, 2, u + 'd')
     ld = _bk_target(fb, b, cx, fac, u + 'd')
     be = bks.camp_base(fb, b, cx, fac, ld, u + 'd')
     c_smin = b.const('f64', AF_CAMP_STAGE_MIN)
-    c_drop = b.const('f64', AF_CAMP_DROP_R)
     dse = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=dse, src=b.call('ent.Entity.getDistTo', se, be))
     fb.op('JSLt', a=dse, b=c_smin, offset=u + 'd')
@@ -964,23 +964,22 @@ def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, d
     fb.op('JNull', reg=sup, offset=u + 'l')
     fb.op('CallN', dst=ku, fun=gk.findex.value, args=[sup, airfield] + gkn)
     fb.op('JNull', reg=ku, offset=u + 'cl')
-    # existing Airfield at `st`: still blocks `s` if it sits at least as close to `be` or already covers `s`
+    # existing Airfield at `st`: still blocks `s` if it sits at least as close to `be` (spacing already enforced above)
     fb.op('JSLte', a=dst_, b=dse, offset=u + 'd')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', se, me), b=c_drop, offset=u + 'd')
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'cl')
-    # A closer empty site must qualify for the same staging exception as s. Otherwise a near-base
-    # village can veto s and then get vetoed itself. Keep sites where airfield-steer holds a busy slot.
+    # A closer empty site must qualify for the same staging exception as s (beyond AF_CAMP_BASE_MIN, not spaced by
+    # an existing Airfield, and able to build or holding a busy slot) so ineligible sites never starve distant airfields.
     sz = b.call('ent.Entity.get_zone', me)
     fb.op('JNull', reg=sz, offset=u + 'l')
     fb.op('JNotEq', a=b.field(sz, 'owner'), b=fac, offset=u + 'l')
     fb.op('JSLt', a=dst_, b=c_smin, offset=u + 'l')
     fb.op('JSGte', a=dst_, b=dse, offset=u + 'l')
     fb.op('JSLte', a=_base_dist(fb, b, st, fac), b=b.const('f64', AF_CAMP_BASE_MIN), offset=u + 'l')
+    fb.op('JTrue', cond=_af_spaced(fb, b, cx, st, me, fac, airfield, gk, gkn, ku), offset=u + 'l')
     fb.op('JTrue', cond=_af_can(fb, b, cx, sup, airfield, only=_AF_READY + _AF_BUSY), offset=u + 'd')
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'ok')
-    fb.op('Bool', dst=spaced, value=False)
     fb.op('Bool', dst=camp, value=True)
     fb.label(u + 'd')
     return camp
@@ -994,9 +993,8 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
       line from our nearest active main base B;
     - behind: for every other faction's active main base M, d(s, M) >= d(B, M) (s lies between us and the map border:
       Harkonnen's Harur, 309 west of Carthag at the map's edge, got a vanilla Airfield no army ever used);
-    - spaced: another Airfield of ours (Upgrades.getKind: built or going up) within AF_SPACING of s, except when s is
-      our forwardmost owned staging foothold for an active level-2 base-kill campaign against bound base be and no
-      existing Airfield of ours sits at least as close to be or within AF_CAMP_DROP_R of s (`_af_camp_stage_clear`).
+    - spaced: another Airfield of ours (Upgrades.getKind: built or going up) within AF_SPACING of s (enforced for
+      camp_stage too; `_af_camp_stage_clear` only grants position eligibility beyond AF_CAMP_BASE_MIN when not spaced).
     - want = (remote or camp_stage beyond AF_CAMP_BASE_MIN), not behind, not spaced, no Airfield at s, and an Airfield
       can go up there now or once paid (checkAddUpgrade Success / MissingResources; Fremen: notForFactions, never).
     k = Airfield: want -> max(score, 0) + AF_BONUS (log `afield` s, sc, d, hops once per village per 60 s); behind,
@@ -1069,9 +1067,11 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     is_rem = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=is_rem, value=True)
     db, hops = _af_remote(fb, b, cx, s, z, 1, 'remote', 'near', 'end')
+    fb.label('remote')
+    fb.op('JSGt', a=db, b=b.const('f64', AF_CAMP_BASE_MIN), offset='rem_ok')
     fb.label('near')
     fb.op('Bool', dst=is_rem, value=False)
-    fb.label('remote')
+    fb.label('rem_ok')
     behind = _af_behind(fb, b, cx, se, 1, 'end')
     spaced = _af_spaced(fb, b, cx, s, se, 1, airfield, gk, gkn, ku)
     camp_stage = _af_camp_stage_clear(fb, b, cx, s, se, 1, airfield, gk, gkn, ku, spaced, db)

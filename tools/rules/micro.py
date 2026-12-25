@@ -11,7 +11,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _emerg_held, _campaign_owned
 from rules.commands import _if_rejected, _action_entity, _treason_target, _treason_log
 from rules.vgate import gate_site
-from rules.worm import worm_dest_open, worm_free_log
+from rules.worm import worm_dest_open, worm_free_log, _no_worm_zone
 from rules.leave import divert_log, LV_CHASE, can_hit_target, _live_capture_target
 from rules.focus import focus_assigned, focus_held, focus_sent
 
@@ -42,7 +42,8 @@ def fix_micro_inputs(cx, helpers, new_ids):
         raise ValueError(f'micro inputs: expected 3 doAction calls in unitMicroManagement, found {len(sites)}')
     for site, name in zip(sites, ('attack', 'reposition', 'flee')):  # AIUnits.hx:1081 / :1100 / :1114
         _micro_site(cx, helpers, new_ids, site, name)
-    return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3}
+    n_rg = _repos_micro_guard(cx, helpers, new_ids, um)
+    return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3, 'repos-guard': n_rg}
 
 
 def _micro_site(cx, helpers, new_ids, site, name):
@@ -764,3 +765,127 @@ def _hold_post(fb, b, cx, res, name):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rpt'), fb.dyn(0), fb.dyn(b.field(_state(fb, b, cx), 'time')))
         fb.label('rp_d')
         fb.end_try(g2)
+
+
+def _repos_micro_guard(cx, helpers, new_ids, um):
+    """Prevent Idle <-> Reposition 0.5 s ping-pong when our holds or cross-fight ownership would skip Reposition's Move.
+    In unitMicroManagement, skipping doAction(Move) after vanilla already flipped Idle -> Reposition leaves
+    lastSufficientPathMovementTime stale, so the next tick resets Reposition -> Idle and immediately picks Reposition
+    again (727/745 Corrino Idle->Reposition transitions in M33). Wrapping unitMicroManagement's changeArmyMicro calls:
+    when the requested behavior is Reposition and the army is held (same predicates as _hold_pre(..., 'reposition')
+    plus cross-fight rpt ownership), keep cf.micro[army] at Idle (skip the call if already Idle, else set Idle)."""
+    cam = cx.fn('logic.ai.AIUnits.changeArmyMicro')
+    tid = helpers.get('changeArmyMicro', cam.findex.value)
+    sites = [op for op in um.ops if op.op == 'Call4' and op.df.get('fun') is not None and op.df['fun'].value == tid]
+    if not sites:
+        raise ValueError('repos-guard: no changeArmyMicro call in unitMicroManagement')
+    ft = cx.code.types[cam.type.value].definition
+    args = [a.value for a in ft.args]  # AIUnits, cf, army, behavior
+    mb = cx.code.types[args[3]].definition
+    names = [c.name.resolve(cx.code) for c in mb.constructs]
+    idle_i, repos_i = names.index('Idle'), names.index('Reposition')
+    pt_t = mb.constructs[repos_i].params[0].value
+    fb = FB(cx, args, ft.ret.value, fun_type=cam.type.value)
+    b = B(fb)
+    res = fb.reg(ft.ret.value)
+    act = fb.reg(cx.t('i32'))  # 0: pass through, 1: skip (already Idle), 2: transition to Idle
+    fb.op('Mov', dst=act, src=b.const('i32', 0))
+    g = fb.try_()
+    fb.op('JNull', reg=2, offset='rg_d')
+    fb.op('JNull', reg=3, offset='rg_d')
+    ix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ix, value=3)
+    fb.op('JNotEq', a=ix, b=b.const('i32', repos_i), offset='rg_d')
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=2)
+    pt = fb.reg(pt_t)
+    fb.op('EnumField', dst=pt, value=3, construct=repos_i, field=0)
+    wh = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=wh, fun=helpers['wormonly'], arg0=ae)
+    fb.op('JTrue', cond=wh, offset='rg_held')
+    fb.op('Call1', dst=wh, fun=helpers['wormnear'], arg0=ae)
+    fb.op('JFalse', cond=wh, offset='rg_wnd')
+    fb.op('JNull', reg=pt, offset='rg_wnd')
+    gs = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gs, **{'global': cx.global_of('$Game')})
+    inst = b.field(gs, 'inst')
+    fb.op('JNull', reg=inst, offset='rg_wnd')
+    world = b.field(inst, 'world')
+    fb.op('JNull', reg=world, offset='rg_wnd')
+    wz = b.call('world.World.getZoneAt', world, b.field(pt, 'x'), b.field(pt, 'y'))
+    fb.op('JNull', reg=wz, offset='rg_wnd')
+    _no_worm_zone(fb, b, cx, wz, 'rg_wnd')
+    fb.op('JAlways', offset='rg_held')
+    fb.label('rg_wnd')
+    ro = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ro, value=False)
+    _emerg_held(fb, b, cx, ae, ro, 'rg_ro_no')
+    _throttle(fb, b, cx, 'rothold', ae, 10, 'rg_held')
+    _log_ev(fb, b, cx, helpers, 'rot', [('f', fb.get(b.call('ent.Entity.get_owner', ae), 'kind')), ('act', 'hold'),
+                                        ('a', ae), ('k', 'reposition')])
+    fb.op('JAlways', offset='rg_held')
+    fb.label('rg_ro_no')
+    now = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    q = fb.reg(cx.t('f64'))
+    sk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(ae))
+    fb.op('JNull', reg=sk, offset='rg_sh_no')
+    fb.op('SafeCast', dst=q, src=sk)
+    fb.op('Sub', dst=q, a=now, b=q)
+    fb.op('JSGt', a=q, b=b.const('f64', 2 * STRIKE_T), offset='rg_sh_no')
+    fb.op('JAlways', offset='rg_held')
+    fb.label('rg_sh_no')
+    _campaign_owned(fb, b, cx, ae, now, 'rg_held', 'rg_co_no')
+    fb.label('rg_co_no')
+    spos_owned(fb, b, cx, ae, now, 'rg_so_no')
+    fb.op('JAlways', offset='rg_held')
+    fb.label('rg_so_no')
+    mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(ae))
+    fb.op('JNull', reg=mv, offset='rg_rp_chk')
+    fb.op('SafeCast', dst=q, src=mv)
+    fb.op('Sub', dst=q, a=now, b=q)
+    fb.op('JSLt', a=q, b=b.const('f64', OUR_HOLD_T), offset='rg_held')
+    fb.label('rg_rp_chk')
+    fb.op('JNull', reg=pt, offset='rg_d')
+    lt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpt'), fb.dyn(ae))
+    fb.op('JNull', reg=lt, offset='rg_d')
+    fb.op('SafeCast', dst=q, src=lt)
+    fb.op('Sub', dst=q, a=now, b=q)
+    fb.op('JSGte', a=q, b=b.const('f64', REPOS_OWN_T), offset='rg_d')
+    lx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpx'), fb.dyn(ae))
+    ly = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpy'), fb.dyn(ae))
+    fb.op('JNull', reg=lx, offset='rg_d')
+    fb.op('JNull', reg=ly, offset='rg_d')
+    fb.op('SafeCast', dst=q, src=lx)
+    fb.op('JNotEq', a=q, b=b.field(pt, 'x'), offset='rg_held')
+    fb.op('SafeCast', dst=q, src=ly)
+    fb.op('JEq', a=q, b=b.field(pt, 'y'), offset='rg_d')
+    fb.label('rg_held')
+    fb.op('Mov', dst=act, src=b.const('i32', 2))
+    fb.op('JNull', reg=1, offset='rg_d')
+    mm = b.cast(fb.get(1, 'micro'), 'haxe.ds.ObjectMap')
+    fb.op('JNull', reg=mm, offset='rg_d')
+    old = b.call('haxe.ds.ObjectMap.get', mm, fb.dyn(2))
+    fb.op('JNull', reg=old, offset='rg_d')
+    ob = fb.reg(args[3])
+    fb.op('SafeCast', dst=ob, src=old)
+    oix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=oix, value=ob)
+    fb.op('JNotEq', a=oix, b=b.const('i32', idle_i), offset='rg_d')
+    fb.op('Mov', dst=act, src=b.const('i32', 1))
+    fb.label('rg_d')
+    fb.end_try(g)
+    fb.op('JEq', a=act, b=b.const('i32', 1), offset='rg_ret')
+    beh = fb.reg(args[3])
+    fb.op('Mov', dst=beh, src=3)
+    fb.op('JNotEq', a=act, b=b.const('i32', 2), offset='rg_call')
+    fb.op('MakeEnum', dst=beh, construct=idle_i, args=[])
+    fb.label('rg_call')
+    fb.op('Call4', dst=res, fun=tid, arg0=0, arg1=1, arg2=2, arg3=beh)
+    fb.label('rg_ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    for site in sites:
+        gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
+    return len(sites)

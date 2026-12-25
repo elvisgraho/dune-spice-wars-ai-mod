@@ -499,16 +499,24 @@ def vs_skip_check(fb, b, cx, fac, t, vsm, ffc, skip_lbl):
     fb.label(u + 'd')
 
 
-def vs_open(fb, b, vsm, ffc, ld, ocap, oce, yes):
-    """Muster candidate loop (the direction gate: a village beyond BC_FOOT_NEAR of `be` must be nearer `be` than our staging): in a village strike
-    (`vsm`) jump to `yes` (the foothold's reach test) for a neutral village, a village of the leader `ld` and the running capture (`ocap`, `oce`),
-    whatever their direction from V. V is only the coalition's first target: a village the stack beats now is Hegemony taken from the race and
-    stays a candidate when V is refused on power or skipped (`VS_SKIP`)."""
+def vs_open(fb, b, vsm, ffc, ld, ocap, oce, yes, *, vs2=None, fac=None, cx=None, t=None):
+    """Muster candidate loop (direction gate): in a village strike (`vsm`), bypass the direction gate for leader villages
+    (0-Authority Liberate), the running capture, and — only outside a Level-2 base campaign (`not vs2`) and without an
+    active campaign Authority hold (`DENY`) — neutral villages. Prevents off-axis neutral Authority sinks (Sandgah)."""
     skip = _uid('vso')
     fb.op('JFalse', cond=vsm, offset=skip)
     o = b.call('ent.Entity.get_owner', ffc)
-    fb.op('JNull', reg=o, offset=yes)
     fb.op('JEq', a=o, b=ld, offset=yes)
+    fb.op('JNotNull', reg=o, offset=skip + 'c')
+    if vs2 is not None:
+        fb.op('JTrue', cond=vs2, offset=skip + 'c')
+    if fac is not None and cx is not None and t is not None:
+        dn = _age(fb, b, cx, _global_map(fb, b, cx, bks.DENY), fac, t, yes)
+        fb.op('JSGte', a=dn, b=b.const('f64', DEN_FRESH), offset=yes)
+        fb.op('JAlways', offset=skip + 'c')
+    else:
+        fb.op('JAlways', offset=yes)
+    fb.label(skip + 'c')
     fb.op('JFalse', cond=ocap, offset=skip)
     fb.op('JEq', a=ffc, b=oce, offset=yes)
     fb.label(skip)

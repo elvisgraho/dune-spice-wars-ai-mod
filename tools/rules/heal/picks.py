@@ -558,6 +558,27 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
                                           ('src', tag)])
     fb.op('JAlways', offset='l')
     fb.label('nwh')
+    if tag == 'discovery':
+        # World Discovery safety guards (complements `_pick_filter` discovery exemption & `wormheld` above):
+        # never pull an army out of live combat, off a designated occupation (`occ_keeper`), or below supply
+        # safety (`short` losing-supply budget or vanilla's `DISC_SUPPLY_FLOOR` cancel share).
+        fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='disc_rm')
+        occ_keeper(fb, b, cx, a, 'disc_nokp')
+        fb.op('JAlways', offset='disc_rm')
+        fb.label('disc_nokp')
+        dfac = b.field(b.field(0, 'controller'), 'owner')
+        fb.op('JNull', reg=dfac, offset='disc_ns')
+        dsh = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=dsh, fun=helpers['short'], arg0=dfac, arg1=a)
+        fb.op('JTrue', cond=dsh, offset='disc_rm')
+        fb.label('disc_ns')
+        fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='disc_ok')
+        dsq = _supply_share(fb, b, cx, a, 'disc_ok')
+        fb.op('JSGte', a=dsq, b=_ratio(fb, b, DISC_SUPPLY_FLOOR), offset='disc_ok')
+        fb.label('disc_rm')
+        b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+        fb.op('JAlways', offset='l')
+        fb.label('disc_ok')
     if tag == 'defense':
         shf = b.field(b.field(0, 'controller'), 'owner')
         fb.op('JNull', reg=shf, offset='nshort')

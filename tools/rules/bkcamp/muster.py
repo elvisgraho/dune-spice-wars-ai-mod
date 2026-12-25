@@ -10,6 +10,7 @@ from rules.bkcamp.capkeep import (_untarget_left, ff_gather_point, ff_militia_ad
                                     owned_member, siege_ours, skip_own_siege_order)
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
+from rules.bkcamp.gohelper import emit_pri_foot_guard
 from rules.bkcamp.vleg import BC_VIL_ARR, _village_leg
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
                                     vs_open, vs_p0_yield, vs_power, vs_rank, vs_shift, vs_skip_check, vs_solo_bait_cand,
@@ -187,11 +188,12 @@ def _emit_muster(c):
     ffnc, ffnk, ffnl = (fb.reg(cx.t('f64')) for _ in range(3))
     for r_ in (ffnc, ffnk, ffnl):
         fb.op('Mov', dst=r_, src=zero)
-    ffcc, ffcm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # a candidate's Annex cost / the cheapest one refused on it (denial reading)
+    ffcc, ffcm, ffpm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # cost / cheapest refused / cheapest direct foothold refused
     # Sandgah (20261221-212410): stock 189 covered the 178 quote, but the priority-4 base reserve blocked payment.
     ffau = _annex_authority(fb, b, ctrl)
     fb.op('Mov', dst=ffcc, src=zero)
     fb.op('Mov', dst=ffcm, src=b.const('f64', 1 << 20))
+    fb.op('Mov', dst=ffpm, src=b.const('f64', 1 << 20))
     # candidates the power test refused one by one (`np`), the largest free power (`pb`) and the lowest bar (`pn`) among them: `pb` under
     # `pn` = too few free armies for any candidate, `pb` over it = the strong ones were refused on the at-war armies near them
     ffnp, ffpb, ffpn = (fb.reg(cx.t('f64')) for _ in range(3))
@@ -399,7 +401,7 @@ def _emit_muster(c):
     fb.op('Bool', dst=ffst, value=False)
     vs_solo_bait_cand(fb, b, sbait, ffc, ld, ffdb, 'ffl', 'ffl_ft')
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
-    vs_open(fb, b, vsm, ffc, ld, ocap, oce, 'ffl_ft')  # a strike pass: a neutral / leader village or the running capture needs no direction toward V
+    vs_open(fb, b, vsm, ffc, ld, ocap, oce, 'ffl_ft', vs2=vs2, fac=fac, cx=cx, t=t)  # strike pass: open leader villages (neutral off-axis blocked in vs2/DENY)
     fb.op('JNull', reg=stg, offset='ffl')
     fb.op('Add', dst=ffq, a=ffdb, b=b.const('f64', BC_STEP_MIN_GAIN))
     fb.op('JSGt', a=ffq, b=ffsd, offset='ffl_ng')  # gain < BC_STEP_MIN_GAIN toward base: no sideways step
@@ -501,6 +503,11 @@ def _emit_muster(c):
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac)), offset='ffl_pay')
         fb.op('JSLte', a=ffcc, b=ffau, offset='ffl_pay')
         fb.op('Add', dst=ffnk, a=ffnk, b=b.const('f64', 1))
+        fb.op('JTrue', cond=ffst, offset='ffl_pmin')
+        fb.op('JTrue', cond=ffth, offset='ffl_pmin')
+        fb.op('JSGte', a=ffcc, b=ffpm, offset='ffl_pmin')
+        fb.op('Mov', dst=ffpm, src=ffcc)
+        fb.label('ffl_pmin')
         fb.op('JSGte', a=ffcc, b=ffcm, offset='ffl')
         fb.op('Mov', dst=ffcm, src=ffcc)
         fb.op('JAlways', offset='ffl')
@@ -593,6 +600,8 @@ def _emit_muster(c):
     fb.op('JEq', a=ffc, b=oce, offset='ffl_d')
     fb.op('JAlways', offset='ffl')
     fb.label('ffl_d')
+    if not pinned:
+        emit_pri_foot_guard(fb, b, cx, fac, vsm, ocap, oce, ffv, ffbs, ffau, ffpm, ffcm, ffnk, ffnc, ffq, zero)
     # include unaffordable candidates (`ffcm`) in `ffca` so `why=4` posts `bks.CHAIN`/`CHAIN_NEED` instead of leaving `1<<20`
     fb.op('JSGte', a=ffcm, b=ffca, offset='ffl_cmca')
     fb.op('Mov', dst=ffca, src=ffcm)

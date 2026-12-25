@@ -61,7 +61,7 @@ def _run_days(thr):
 
 ASN_RUN_D = _run_days(_THRS[0])   # the slowest case, used only when the live difficulty cannot be read
 ASN_RATE_K = ASN_FAC_AGENTS * _const('Assassination_Progress_Per_Agent') / _const('Assassination_Score_Required')   # share of the cap per day at factor 1, 3 agents
-ASN_LEAD_D = 15    # days: the agent reroll (AI_Spying_RerollAgents_Cooldown_Days, 10 on Hard), cells placed, the assassin's walk
+ASN_LEAD_D = 10    # days: immediate reroll on pick + cells placed + agent-kick into newly opened IFaction slots + assassin walk
 
 
 def mission_present(fb, b, cx, mm, mid, yes):
@@ -166,7 +166,14 @@ def emit_need(fb, b, cx, f, intel_extra, need):
     fb.op('JSGte', a=gap, b=b.const('f64', 0), offset=g_)
     fb.op('Mov', dst=gap, src=b.const('f64', 0))
     fb.label(g_)
-    fb.op('SDiv', dst=need, a=gap, b=b.const('f64', ASN_INTEL_DAY))
+    irate = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=irate, src=b.const('f64', ASN_INTEL_DAY))
+    inet = b.call('ent.Faction.getCachedResNetProd', f, b.const('i32', RES_INTEL))
+    ir_ok = _uid('anir')
+    fb.op('JSLte', a=inet, b=irate, offset=ir_ok)
+    fb.op('Mov', dst=irate, src=inet)
+    fb.label(ir_ok)
+    fb.op('SDiv', dst=need, a=gap, b=irate)
     sgap = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=sgap, a=b.const('f64', ASN_START_SOLARI), b=ps)
     fb.op('Sub', dst=sgap, a=sgap, b=b.call('ent.Faction.getResource', f, b.const('i32', RES_SOLARI)))
@@ -379,11 +386,11 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         fb.op('Mov', dst=why, src=b.const('i32', 3))  # too few agents to staff all Assassination requirements
         fb.op('JSLt', a=nag, b=b.const('i32', ASN_AGENTS), offset=nx)
         fb.label(ag_ok)
-        fb.op('Mov', dst=why, src=b.const('i32', 5))  # too few infiltration slots for Assassination requirements
+        fb.op('Mov', dst=why, src=b.const('i32', 5))  # too few infiltration slots to start the Assassination chain (IFaction starts with 1 slot; InfiltrationCells unlocks slots 2-3)
         fb.op('JFalse', cond=other_ok, offset=nx)
         fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('IFaction'), arg1=t)
         fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbSlots', spm, asg),
-              b=b.const('i32', ASN_FAC_AGENTS), offset=nx)
+              b=b.const('i32', 1), offset=nx)
         fb.op('Mov', dst=why, src=b.const('i32', 7))  # live assault Supply Drop / kit conflict
         fb.op('JTrue', cond=conflict, offset=nx)
         fb.op('Mov', dst=why, src=b.const('i32', 0))

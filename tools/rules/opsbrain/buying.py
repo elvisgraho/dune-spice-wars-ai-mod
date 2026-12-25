@@ -33,7 +33,26 @@ DS_SD_INT_MAX = 250.0   # Intel cap for unconditional Phase-2 MSupplyDrop exempt
 DS_SD_P2_INT_MAX = 420.0  # Hard Intel cap in Phase 2: once >= 420 Intel, hold for MDefenseSabotage (Match #22)
 DS_SD_P2_ETA_S = 90.0   # s (3 days): allow Phase-2 MSupplyDrop under DS_SD_P2_INT_MAX when MDefenseSabotage takes > 90 s at net Intel prod
 DS_KEEP_INT_MIN = 250.0  # Intel floor to keep MDefenseSabotage reserve across brief lvl 2->0 blinks while at war with live leader `bkl` (Match #20 Bug #1a)
+DS_BLIP_GRACE_S = 30.0   # s: preserve MDefenseSabotage Intel reserve across transient 1-tick lock/level blips (Match #33 g=6631)
 OPS_SURPLUS_INT = 300.0  # Abundant-Intel floor: when not saving for MDefenseSabotage, also offer MEMPBomb & MScavengerTeam so Intel doesn't hoard at 400+
+
+
+def _land_agents(fb, b, cx, fac):
+    """i32 register: number of agents assigned to ILandsraad for `fac` (0 when it has no spy manager)."""
+    gaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
+    gaf_a = [a_.value for a_ in cx.code.types[gaf.type.value].definition.args]
+    tn = fb.reg(gaf_a[1])
+    fb.op('Null', dst=tn)
+    cnt = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cnt, src=b.const('i32', 0))
+    done = _uid('la')
+    spm = b.call('ent.Faction.get_spyManager', fac)
+    fb.op('JNull', reg=spm, offset=done)
+    asg = fb.reg(cx.code.types[gaf.type.value].definition.ret.value)
+    fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tn)
+    fb.op('Mov', dst=cnt, src=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg))
+    fb.label(done)
+    return cnt
 
 
 def _cf_present(fb, b, cx, mm, yes):
@@ -167,9 +186,13 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JAlways', offset='bko_end')
     fb.label('bko_nprep')
     # At war with bkl_r (PLAN_LEVEL >= 2 or fallback) but another partner currently holds kit_preparer: still bank 500 Intel while
-    # Landsraad 2 is unlocked and NO war partner already holds MDefenseSabotage (fresh KIT_BREACH), so we never drain
-    # Intel to 0 and get locked out of kit_preparer permanently.
-    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='bko_end')
+    # Landsraad 2 is unlocked (or Landsraad 1 with >= 2 agents staffed, climbing/recovering to 2) and NO war partner already holds
+    # MDefenseSabotage (fresh KIT_BREACH), so we never drain Intel to 0 and get locked out of kit_preparer permanently.
+    np_ll = land_level(fb, b, cx, fac)
+    fb.op('JSGte', a=np_ll, b=b.const('i32', 2), offset='bko_np_ok')
+    fb.op('JSLt', a=np_ll, b=b.const('i32', 1), offset='bko_end')
+    fb.op('JSLt', a=_land_agents(fb, b, cx, fac), b=b.const('i32', 2), offset='bko_end')
+    fb.label('bko_np_ok')
     kb_fs = b.cast(fb.get(state, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=kb_fs, offset='bko_setr')
     kb_mp = _global_map(fb, b, cx, bks.KIT_BREACH)
@@ -194,11 +217,14 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Bool', dst=kres, value=True)
     fb.label('bko_end')
     # Abundant-Intel spending expansion (>= OPS_SURPLUS_INT): when Intel is abundant and NOT actively saving for
-    # MDefenseSabotage (either kres is False, or MDefenseSabotage is already started/held), also offer MEMPBomb and
-    # MScavengerTeam so Intel converts into field/siege combat ops instead of hoarding at 400+.
+    # MDefenseSabotage (nor in an active level-2 campaign with Landsraad >= 2 unlocked and !has_def_sab), also offer
+    # MEMPBomb and MScavengerTeam so Intel converts into field/siege combat ops instead of hoarding at 400+.
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
           b=b.const('f64', OPS_SURPLUS_INT), offset='sur_end')
-    fb.op('JFalse', cond=kres, offset='sur_ok')
+    fb.op('JTrue', cond=kres, offset='sur_chk')
+    fb.op('JFalse', cond=lvl2, offset='sur_ok')
+    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='sur_ok')
+    fb.label('sur_chk')
     smm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=smm, offset='sur_end')
     mission_present(fb, b, cx, smm, 'MDefenseSabotage', 'sur_ok')
@@ -342,10 +368,11 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Mov', dst=prev_krf, src=b.as_a(pk_fv, 'ent.Faction', 'kr_pkd'))
     fb.label('kr_pkd')
     clear_kit_reserve(fb, b, cx, fac)
-    fb.op('JFalse', cond=kres, offset='kr_end')
+    krim = _global_map(fb, b, cx, 'bckrit')  # timestamp when unlocked MDefenseSabotage quote was last confirmed (grace for 1-tick blips)
+    fb.op('JFalse', cond=kres, offset='kr_clr')
     kmm = b.call('ent.Faction.get_missionManager', fac)
-    fb.op('JNull', reg=kmm, offset='kr_end')
-    mission_present(fb, b, cx, kmm, 'MDefenseSabotage', 'kr_end')
+    fb.op('JNull', reg=kmm, offset='kr_clr')
+    mission_present(fb, b, cx, kmm, 'MDefenseSabotage', 'kr_clr')
     # Scan getAvailableMissions (not `res`): when `due` is false, MDefenseSabotage was intentionally omitted from `keep` / `res`,
     # so scanning `res` always saw kri=0 and made KIT_KEEP / KIT_NEED and the `due == False` MCeaseFire branch dead code.
     ds_locked = fb.reg(cx.t('bool'))
@@ -378,17 +405,40 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Mov', dst=kri, src=b.call('$HTools.getResAmount', fb.string('Intel'), ckq))
     fb.op('Mov', dst=krs, src=b.call('$HTools.getResAmount', fb.string('Solari'), ckq))
     fb.label('kr_qd')
-    fb.op('JSGt', a=kri, b=b.const('f64', 0), offset='kr_ok')
+    fb.op('JSLte', a=kri, b=b.const('f64', 0), offset='kr_nf')
+    b.call('haxe.ds.ObjectMap.set', krim, fb.dyn(fac), fb.dyn(now_t))
+    fb.op('JAlways', offset='kr_ok')
+    fb.label('kr_nf')
     k_ll = land_level(fb, b, cx, fac)
     fb.op('JSLt', a=k_ll, b=b.const('i32', 2), offset='kr_l1')
-    fb.op('JTrue', cond=ds_locked, offset='kr_end')  # lost access to MDefenseSabotage
-    fb.op('Mov', dst=kri, src=b.const('f64', DS_INTEL))
-    fb.op('Mov', dst=krs, src=b.const('f64', DS_SOLARI))
-    fb.op('JAlways', offset='kr_ok')
+    fb.op('JFalse', cond=ds_locked, offset='kr_fb_ok')
+    # Transient lock blip at ILandsraad >= 2: hold DS_INTEL reserve for <= DS_BLIP_GRACE_S without renewing timestamp;
+    # sustained lost access (> 30 s) cleanly releases the reserve (Plan-Consistency 3B).
+    kr_tv = b.call('haxe.ds.ObjectMap.get', krim, fb.dyn(fac))
+    fb.op('JNull', reg=kr_tv, offset='kr_clr')
+    kr_t = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=kr_t, src=kr_tv)
+    fb.op('Sub', dst=kr_t, a=now_t, b=kr_t)
+    fb.op('JSLt', a=kr_t, b=b.const('f64', 0), offset='kr_clr')
+    fb.op('JSGt', a=kr_t, b=b.const('f64', DS_BLIP_GRACE_S), offset='kr_clr')
+    fb.op('JAlways', offset='kr_fb_ok')
     fb.label('kr_l1')
-    # At PLAN_LEVEL >= 2 and ILandsraad == 1 (1 level from unlocking MDefenseSabotage), still post the Solari
-    # reserve once Intel >= DS_SOL_INT_MIN (200) so buildings don't drain the treasury to 0 before unlock (Match #21).
-    fb.op('JSLt', a=k_ll, b=b.const('i32', 1), offset='kr_end')
+    # Match #33 g=6631: when ILandsraad == 1 with >= 2 agents actively assigned (climbing 1->2 or recovering from a
+    # 1-tick 2->1 dip) OR within DS_BLIP_GRACE_S of a live quote, preserve the full DS_INTEL/DS_SOLARI reserve via
+    # `kr_ok` so surplus/loadout ops (MScavengerTeam, MEMPBomb) never drain 477->198 Intel on a single-tick dip.
+    fb.op('JSLt', a=k_ll, b=b.const('i32', 1), offset='kr_clr')
+    fb.op('JSGte', a=_land_agents(fb, b, cx, fac), b=b.const('i32', 2), offset='kr_fb_ok')
+    kr_tv2 = b.call('haxe.ds.ObjectMap.get', krim, fb.dyn(fac))
+    fb.op('JNull', reg=kr_tv2, offset='kr_l1_sol')
+    kr_t2 = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=kr_t2, src=kr_tv2)
+    fb.op('Sub', dst=kr_t2, a=now_t, b=kr_t2)
+    fb.op('JSLt', a=kr_t2, b=b.const('f64', 0), offset='kr_l1_sol')
+    fb.op('JSLte', a=kr_t2, b=b.const('f64', DS_BLIP_GRACE_S), offset='kr_fb_ok')
+    fb.label('kr_l1_sol')
+    b.call('haxe.ds.ObjectMap.remove', krim, fb.dyn(fac))
+    # At PLAN_LEVEL >= 2 and ILandsraad == 1 (< 2 agents assigned), still post the Solari reserve once
+    # Intel >= DS_SOL_INT_MIN (200) so buildings don't drain the treasury to 0 before unlock (Match #21).
     fb.op('JFalse', cond=lvl2, offset='kr_end')
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
           b=b.const('f64', DS_SOL_INT_MIN), offset='kr_end')
@@ -397,6 +447,12 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=bkl_r, offset='kr_end')
     b.call('haxe.ds.ObjectMap.set', krfm, fb.dyn(fac), fb.dyn(bkl_r))
     fb.op('JAlways', offset='kr_end')
+    fb.label('kr_clr')
+    b.call('haxe.ds.ObjectMap.remove', krim, fb.dyn(fac))
+    fb.op('JAlways', offset='kr_end')
+    fb.label('kr_fb_ok')
+    fb.op('Mov', dst=kri, src=b.const('f64', DS_INTEL))
+    fb.op('Mov', dst=krs, src=b.const('f64', DS_SOLARI))
     fb.label('kr_ok')
     b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(kri))
     kgap = fb.reg(cx.t('f64'))

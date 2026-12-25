@@ -1,39 +1,37 @@
-"""Pillage x Annex (AI-POLICY §5a "Pillage cost"): a neutral village we would still annex is not pillaged when the Annex it makes
-dearer costs more Hegemony than the loot is worth.
+"""Pillage x Annex (AI-POLICY §5a "Pillage cost") and economic-raid helper builders shared with `rules/raidlaunch.py`.
 
-Data (work/data.original.cdb): siege action `Pillage` rewards `hegemony: VillagePillaged`, whose amount is 0, so the Pillage's own
-reward is Solari (the village's production, ~1000: PILL_LOOT) and the Devastated trait; its results put the trait `Pillaged` on the
-pillager (+100% Annex Authority there for 2700 s = 90 days: the base cost again) and `Devastated` 20 days on the village (no siege action
-at all, no Peaceful Annex). `capcontest.annex_now` only guards an Annex payable within RAID_ANNEX_SOON s (1.5 days); a village payable in
-5 days was pillaged, and its cost doubled for the 90 days that outlast the match (killplan 20261218-100309: Smugglers at Authority 113,
-Annex of Ara-Al'sud 149, Pillage g730, cost 298 until the end and never annexed; Authority 81-245 went to 19 Underworld HQs).
+`pillage_dear`: a neutral village we would still annex is not pillaged when the Annex it makes dearer costs more Hegemony
+than the loot is worth. Refined from Match #33: the full horizon (`PILL_PICK_D` = 45 d) applies only to our next Annex pick
+(`acbs`); other neutral candidates use a practical near-term window (`PILL_OTHER_D` = 20 d, matching the 20-day Devastated
+lock) so far, unaffordable neutrals (e.g. Larnih at 212-228 Au while holding 39-74 Au) are not vetoed for 90 days.
 
-The weighing is Built (94)'s (rules/uhq.py), Hegemony per Authority. The Pillage costs the Authority the Annex gets dearer by (the
-village's current Annex cost c: the +100% is its base again) and an Authority buys Hegemony at the cheapest neutral Annex's rate, a
-village (`ControlledRegions`, 600..800) / `acmin`: lost = village Hegemony x c / acmin. The loot is worth PILL_LOOT / HEG_PRICE
-Hegemony (econ.py prices a Hegemony point at HEG_PRICE Solari, a guess; a Pillage gives no Hegemony itself). Nothing is lost when:
-the faction pays no Pillaged penalty (Instill Fear: FEAR_ATB, `raidfear.py` governs its pillages; Illicit Methods: PILL_ATB), the
-village carries the trait already (the doubled cost stands, a refresh adds none inside the match), or the Authority stock plus its
-net production over the days to the earliest forecast finish (`uhq._days_left`) never reaches c: that Annex is never made.
-
-Refined (killplan 20261218-112940, Smugglers: 90 refusals, 0 pillages, `lost` 800 against `gain` 166 on every row since `lost` = village
-Hegemony x c / cref is never below 800 once the Annex is payable by the finish): the loss is only the Annex we would actually make.
-(1) Horizon: the Pillaged +100% lasts PILL_DAYS (90, data 2700 s), so the Authority reached is stock + production x min(days to the
-finish, PILL_DAYS); the forecast alone read 319 days at g3500, the match ended at g6881. (2) A village the faction's last Annex scoring
-pass did not list (map `acsc`, rules/annexstamp.py) is no Annex: free (Sablat / Sadram / Haddad: 27 refusals, never in any `acand` row).
-(3) The pass's own pick (`acbs`) is weighed in full (the first design's case, Ara-Al'sud). (4) Any other candidate is free while the
-other candidates (`acnn` - 1) are at least as many as the Annexes the reachable Authority buys at the cheapest cost (reach / cref): the
-Annex pipeline takes another village at its price, which is the only thing the pillage changes.
-`pillage_dear` falls through when the Pillage costs more than it loots (the caller skips it), else jumps to `no`. Logs `raid`
-act=skip why=pillcost (au, c = the Annex cost, lost / gain in Hegemony, d days to the finish), once per 60 s per village."""
+Cached HL helper builders (compiled once per image on `cx.__dict__` to keep `aimod_raid` register/frame pressure flat):
+- `build_raid_econ_w(cx)`: FoW-safe economic priority weight (enemy Spice > Special / Rare Elements / Geothermal > enemy > neutral).
+- `build_raid_camp_p2(cx)`: true only during a live Phase-2 Go base assault (`ph == 2`), never Phase 1 muster or Phase 3 regroup.
+- `build_raid_muster_free(cx, pw)`: true when an army held only by a plain `P_RALLY` muster claim can join an at-war enemy raid
+  while no home-defense rally (`rly`) and no live Phase-2 Go assault are active.
+- `build_raid_enemy_sup(cx, helpers)`: distance-scaled `_owned_raidsup` wrapper for enemy targets.
+- `build_raid_release(cx)`: clears `bks.CLAIMED` and lowers plain `P_RALLY` claims to `P_SIEGE` on launched raid units."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules import bkstate as bks
 from rules.bkstate import plan_did
+from rules.armyclaims import _bk_target, EMERG_UNTIL
 from rules.hegvalue import _heg_val, VH_VILLAGE
+from rules.pressready import _camp_live, _launch_ready, _owned_raidsup
 from rules.uhq import _days_left
 
 PILL_CASH_SOL = 500  # skip Authority protection veto when Solari stock < this (cash crunch)
 PILL_CASH_NET = 10   # ... or Solari net production < this
 PILL_IDLE_AU = 150   # ... or Authority stock >= this (already sitting on idle Authority)
+PILL_PICK_D = 45     # days: horizon for protecting our actual next Annex pick (`acbs`)
+PILL_OTHER_D = 20    # days: horizon for non-pick neutral candidates (matches 20-day Devastated lock)
+
+RAID_ENEMY_W = 0.70      # effective-distance multiplier for an at-war enemy village (vs 1.0 neutral)
+RAID_ECON_W = 0.55       # ... for an enemy Special / PreciousMetals / GeothermalEnergy village
+RAID_SPICE_W = 0.40      # ... for an enemy discovered Spice field
+RAID_ENEMY_R = 550       # reach for plain at-war enemy villages (still bounded by _owned_raidsup)
+RAID_ENEMY_ECON_R = 650  # reach for enemy Spice / high-value economy / leader villages
+RAID_RACE_URG_D = 20     # days: only enforce neutral `race` stepping-stone veto when leader ETA <= this
 
 
 def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
@@ -66,14 +64,27 @@ def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
     fb.op('JSGte', a=prod, b=zero, offset=u + 'p')
     fb.op('Mov', dst=prod, src=zero)
     fb.label(u + 'p')
+    # Is this our actual next Annex pick (`acbs`)? Non-pick candidates use a shorter 20-day practical horizon.
+    ispk = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ispk, value=True)
+    bsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acbs'), fb.dyn(fac))
+    fb.op('JNull', reg=bsv, offset=u + 'pk')
+    fb.op('JEq', a=bsv, b=fb.dyn(ve), offset=u + 'pk')
+    fb.op('Bool', dst=ispk, value=False)
+    fb.label(u + 'pk')
     _days_left(fb, b, cx, days)
-    fb.op('Mov', dst=hz, src=days)  # the Pillaged +100% lasts PILL_DAYS: only the Authority reached inside that window is taxed
-    fb.op('JSLte', a=hz, b=b.const('f64', PILL_DAYS), offset=u + 'h')
-    fb.op('Mov', dst=hz, src=b.const('f64', PILL_DAYS))
+    hcap = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=hcap, src=b.const('f64', PILL_PICK_D))
+    fb.op('JTrue', cond=ispk, offset=u + 'hc')
+    fb.op('Mov', dst=hcap, src=b.const('f64', PILL_OTHER_D))
+    fb.label(u + 'hc')
+    fb.op('Mov', dst=hz, src=days)
+    fb.op('JSLte', a=hz, b=hcap, offset=u + 'h')
+    fb.op('Mov', dst=hz, src=hcap)
     fb.label(u + 'h')
     fb.op('Mul', dst=reach, a=prod, b=hz)
     fb.op('Add', dst=reach, a=reach, b=au)
-    fb.op('JSLt', a=reach, b=cost, offset=no)  # that Annex is never paid inside the window
+    fb.op('JSLt', a=reach, b=cost, offset=no)  # that Annex is never paid inside the practical window
     # an Annex candidate? (rules/annexstamp.py: the faction's last scoring pass listed it, a village the scan never lists is no Annex)
     now, st = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
@@ -92,12 +103,8 @@ def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
     fb.op('JSGte', a=q, b=cost, offset=u + 'c')
     fb.op('Mov', dst=cref, src=q)  # the cheapest neutral Annex sets what an Authority buys
     fb.label(u + 'c')
-    # the pass's own pick is the Annex we make next: weighed in full (killplan 100309: Ara-Al'sud, the cheapest, pillaged at Authority 113
-    # of 149). Any other candidate costs nothing while the Authority reached in the window buys fewer Annexes than the OTHER candidates
-    # offer: we take another one at its price (killplan 112940: Mar-dad, Eygah, Nunin of 8-17 candidates, 4 Annexes in reach, 90 refusals)
-    bsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acbs'), fb.dyn(fac))
-    fb.op('JNull', reg=bsv, offset=u + 'f')
-    fb.op('JEq', a=bsv, b=fb.dyn(ve), offset=u + 'f')
+    # Non-pick candidates are free when the other candidates cover what our practical window's Authority buys
+    fb.op('JTrue', cond=ispk, offset=u + 'f')
     ncv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acnn'), fb.dyn(fac))
     fb.op('JNull', reg=ncv, offset=u + 'f')
     others, need = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -117,3 +124,302 @@ def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
                                          ('why', fb.string('pillcost')), ('tgt', ve), ('au', au), ('c', cost),
                                          ('lost', lost), ('gain', gain), ('d', days)])
     fb.label(u + 'q')
+
+
+def build_raid_econ_w(cx):
+    """aimod_raid_econ_w(fac, v, ve) -> f64: FoW-safe effective-distance multiplier for raid ranking.
+    Neutral: 1.0; enemy: RAID_ENEMY_W (0.70); enemy Special/PreciousMetals/GeothermalEnergy: RAID_ECON_W (0.55);
+    enemy discovered Spice field: RAID_SPICE_W (0.40)."""
+    fid = cx.__dict__.get('_raid_econ_w_fid')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure'), cx.t('ent.Entity')], cx.t('f64'))
+    b = B(fb)
+    res = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=res, src=b.const('f64', 1))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=2, offset='end')
+    vo = b.call('ent.Entity.get_owner', 2)
+    fb.op('JNull', reg=vo, offset='end')
+    fb.op('JEq', a=vo, b=0, offset='end')
+    fb.op('Mov', dst=res, src=_ratio(fb, b, RAID_ENEMY_W))
+    z = b.call('ent.Entity.get_zone', 2)
+    fb.op('JNull', reg=z, offset='end')
+    fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', z, fb.dyn(0)), offset='end')
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', z), offset='nosp')
+    fb.op('Mov', dst=res, src=_ratio(fb, b, RAID_SPICE_W))
+    fb.op('JAlways', offset='end')
+    fb.label('nosp')
+    awd = fb.get(z, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=awd, offset='chkt')
+    awf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=awf, src=awd)
+    fb.op('JSGte', a=awf, b=b.const('f64', 20), offset='econ')
+    fb.label('chkt')
+    tm = b.call('ent.Object.get_traits', z)
+    fb.op('JNull', reg=tm, offset='end')
+    hf = cx.fn('logic.TraitsManager.has')
+    ha = [a.value for a in cx.code.types[hf.type.value].definition.args]
+    assert ha[4] == cx.t('ent.Faction'), f'TraitsManager.has arg4 mismatch: {ha[4]}'
+    hr = fb.reg(cx.t('bool'))
+    for tid in ('PreciousMetals', 'GeothermalEnergy'):
+        regs = [tm, fb.string(tid)] + [0 if idx == 4 else fb.reg(ha[idx]) for idx in range(2, len(ha))]
+        for idx in range(2, len(ha)):
+            if idx != 4:
+                fb.op('Null', dst=regs[idx])
+        fb.op('CallN', dst=hr, fun=hf.findex.value, args=regs)
+        fb.op('JTrue', cond=hr, offset='econ')
+    fb.op('JAlways', offset='end')
+    fb.label('econ')
+    fb.op('Mov', dst=res, src=_ratio(fb, b, RAID_ECON_W))
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_raid_econ_w_fid'] = fid
+    return fid
+
+
+def build_raid_camp_p2(cx):
+    """aimod_raid_camp_p2(fac, bkt) -> bool: true only when fac's base-kill campaign against bkt is in live Phase-2 Go."""
+    fid = cx.__dict__.get('_raid_camp_p2_fid')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Faction')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    cb = fb.reg(cx.t('ent.Entity'))
+    _camp_live(fb, b, cx, 0, 1, 'end', cb, check_np=True)
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
+    fb.op('JNull', reg=pv, offset='end')
+    ph = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=ph, src=pv)
+    fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset='end')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_raid_camp_p2_fid'] = fid
+    return fid
+
+
+def build_raid_muster_free(cx, pw):
+    """aimod_raid_mfree(y, fac, orders, ve) -> bool: true when army `y` held only by a plain `P_RALLY` muster claim
+    may join an at-war enemy raid (never when a home-defense rally `rly` or a live Phase-2 Go assault is active, never
+    for marchers / capture packs / emergency / defense / siege / contest claims)."""
+    fid = cx.__dict__.get('_raid_mfree_fid')
+    if fid is not None:
+        return fid
+    camp_p2 = build_raid_camp_p2(cx)
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('ent.Faction'), cx.t('hl.types.ArrayObj'), cx.t('ent.Entity')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNull', reg=3, offset='end')
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset='end')
+    # Strictly at-war enemy villages (neutrals stay on normal unclaimed/spare armies)
+    vo = b.call('ent.Entity.get_owner', 3)
+    fb.op('JNull', reg=vo, offset='end')
+    fb.op('JEq', a=vo, b=1, offset='end')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 1, vo), offset='end')
+    # Never pull armies from an active home-defense rally (`rly`) or live Phase-2 Go assault (`ph == 2`)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(1)), offset='end')
+    bkt = _bk_target(fb, b, cx, 1, 'np2')
+    p2 = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=p2, fun=camp_p2, arg0=1, arg1=bkt)
+    fb.op('JTrue', cond=p2, offset='end')
+    fb.label('np2')
+    # Standard army physical readiness (identical to raidable / build_free with RAID_LIFE)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', 0), offset='end')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', 0), offset='end')
+    fb.op('JTrue', cond=b.field(0, 'isMilitia'), offset='end')
+    fb.op('JTrue', cond=b.call('ent.Entity.isTransported', 0), offset='end')
+    fb.op('JNotNull', reg=b.field(0, 'harvestComponent'), offset='end')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', 0), offset='end')
+    tnow = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tnow, src=b.field(st, 'time'))
+    wf = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfled'), fb.dyn(0))
+    fb.op('JNull', reg=wf, offset='wfok')
+    wft = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=wft, src=wf)
+    fb.op('Sub', dst=wft, a=tnow, b=wft)
+    fb.op('JSLt', a=wft, b=b.const('f64', WORM_HOLD), offset='end')
+    fb.label('wfok')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=_ratio(fb, b, RAID_LIFE), offset='end')
+    apw = fb.reg(cx.t('f64'))
+    fb.op('Call1', dst=apw, fun=pw, arg0=0)
+    fb.op('JSLte', a=apw, b=b.const('f64', 0), offset='end')
+    # Never pull marchers, capture packs, or emergency-held units
+    bks.march_member(fb, b, cx, 0, 'end', 'mmok')
+    fb.label('mmok')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(0)), offset='end')
+    emv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, EMERG_UNTIL), fb.dyn(0))
+    fb.op('JNull', reg=emv, offset='emok')
+    emt = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=emt, src=emv)
+    fb.op('JSGt', a=emt, b=tnow, offset='end')
+    fb.label('emok')
+    # Claim gate: allow lapsed, <= FREE_P, or exact plain P_RALLY (rejects P_SIEGE/P_DEFENSE/P_CAPTURE/P_CONTEST/P_RAZE/P_MAINBASE)
+    ctv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkt'), fb.dyn(0))
+    fb.op('JNull', reg=ctv, offset='clok')
+    ct = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=ct, src=ctv)
+    fb.op('Sub', dst=ct, a=tnow, b=ct)
+    fb.op('JSGte', a=ct, b=b.const('f64', CLAIM_TTL), offset='clok')
+    cpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(0))
+    fb.op('JNull', reg=cpv, offset='clok')
+    cp = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=cp, src=cpv)
+    fb.op('JSLte', a=cp, b=b.const('f64', FREE_P), offset='clok')
+    fb.op('JNotEq', a=cp, b=b.const('f64', P_RALLY), offset='end')
+    fb.label('clok')
+    # Order scan: only Patrol and Resupply orders may be taken (same as raidable)
+    fb.op('JNull', reg=2, offset='yes')
+    n = b.field(2, 'length')
+    oi = fb.reg(cx.t('i32'))
+    oix = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=oi, src=b.const('i32', 0))
+    patrol, resupply = b.const('i32', PATROL), b.const('i32', RESUPPLY)
+    me = fb.dyn(0)
+    b.loop_head('ord')
+    fb.op('JSGte', a=oi, b=n, offset='yes')
+    oo = b.cast(b.call('hl.types.ArrayObj.getDyn', 2, oi), 'logic.ai.AIOrder')
+    fb.op('Incr', dst=oi)
+    fb.op('JNull', reg=oo, offset='ord')
+    fb.op('EnumIndex', dst=oix, value=b.field(oo, 'type'))
+    fb.op('JEq', a=oix, b=patrol, offset='ord')
+    fb.op('JEq', a=oix, b=resupply, offset='ord')
+    units = b.field(oo, 'units')
+    fb.op('JNull', reg=units, offset='ord')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', units, me), offset='end')
+    fb.op('JAlways', offset='ord')
+    fb.label('yes')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_raid_mfree_fid'] = fid
+    return fid
+
+
+def build_raid_enemy_sup(cx, helpers):
+    """aimod_raid_esup(y, fac, ve, sd, long_occ) -> bool: distance-scaled `_owned_raidsup` for enemy targets."""
+    fid = cx.__dict__.get('_raid_esup_fid')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('bool')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNull', reg=2, offset='end')
+    tdy, stt, lgl = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Call2', dst=tdy, fun=helpers['trip'], arg0=0, arg1=2)
+    ye = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ye, src=0)
+    fb.op('Mov', dst=stt, src=b.call('ent.Entity.getDistTo', ye, 2))
+    fb.op('JSLte', a=stt, b=b.const('f64', 1), offset='nl')
+    fb.op('Call2', dst=lgl, fun=helpers['land'], arg0=1, arg1=ye)
+    fb.op('Add', dst=lgl, a=lgl, b=3)
+    fb.op('JSGte', a=lgl, b=stt, offset='nl')
+    fb.op('Mul', dst=tdy, a=tdy, b=lgl)
+    fb.op('SDiv', dst=tdy, a=tdy, b=stt)
+    fb.label('nl')
+    _owned_raidsup(fb, b, cx, helpers, 0, 1, tdy, 3, 2, res, long_occ=4)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_raid_esup_fid'] = fid
+    return fid
+
+
+def build_raid_release(cx):
+    """aimod_raid_rel(arr, t) -> void: hand launched raid units off from plain `P_RALLY` muster staging to `P_SIEGE`
+    and clear `bks.CLAIMED` so `bkcamp/muster.py` does not recall the walking raid on the next tick."""
+    fid = cx.__dict__.get('_raid_rel_fid')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('hl.types.ArrayObj'), cx.t('f64')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    bcmc = _global_map(fb, b, cx, bks.CLAIMED)
+    tkp = _global_map(fb, b, cx, 'tkp')
+    tkt = _global_map(fb, b, cx, 'tkt')
+    i = fb.reg(cx.t('i32'))
+    n = b.field(0, 'length')
+    cp = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head('lp')
+    fb.op('JSGte', a=i, b=n, offset='end')
+    a = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, i), 'ent.Army')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=a, offset='lp')
+    b.call('haxe.ds.ObjectMap.remove', bcmc, fb.dyn(a))
+    cpv = b.call('haxe.ds.ObjectMap.get', tkp, fb.dyn(a))
+    fb.op('JNull', reg=cpv, offset='lp')
+    fb.op('SafeCast', dst=cp, src=cpv)
+    fb.op('JNotEq', a=cp, b=b.const('f64', P_RALLY), offset='lp')
+    b.call('haxe.ds.ObjectMap.set', tkp, fb.dyn(a), fb.dyn(b.const('f64', P_SIEGE)))
+    b.call('haxe.ds.ObjectMap.set', tkt, fb.dyn(a), fb.dyn(1))
+    fb.op('JAlways', offset='lp')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    fid = fb.build()
+    cx.__dict__['_raid_rel_fid'] = fid
+    return fid
+
+
+def emit_raid_ready(fb, b, cx, helpers, vo, y, fac, ve, sd, orders, raidable, vlib, ok, mfree, esup,
+                    fail_lbl, sup_lbl, hold_lbl):
+    """Run `_launch_ready`, falling back to `mfree` + `esup` for at-war enemy raids held only by plain `P_RALLY`."""
+    u = _uid('rmr')
+    _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, u + 'f', sup_lbl, u + 'h', long_occ=vlib)
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'f')
+    fb.op('JNull', reg=vo, offset=fail_lbl)
+    fb.op('Call4', dst=ok, fun=mfree, arg0=y, arg1=fac, arg2=orders, arg3=ve)
+    fb.op('JFalse', cond=ok, offset=fail_lbl)
+    fb.op('CallN', dst=ok, fun=esup, args=[y, fac, ve, sd, vlib])
+    fb.op('JFalse', cond=ok, offset=sup_lbl)
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'h')
+    fb.op('JNull', reg=vo, offset=hold_lbl)
+    fb.op('Call4', dst=ok, fun=mfree, arg0=y, arg1=fac, arg2=orders, arg3=ve)
+    fb.op('JFalse', cond=ok, offset=hold_lbl)
+    fb.op('CallN', dst=ok, fun=esup, args=[y, fac, ve, sd, vlib])
+    fb.op('JFalse', cond=ok, offset=sup_lbl)
+    fb.label(u + 'ok')
+
+
+def emit_raid_reach(fb, b, cx, vo, ve, aald, rlead, ew, rr):
+    """Raise non-pressed reach `rr` for at-war enemy targets (and higher for enemy Spice / econ / leader targets)."""
+    u = _uid('rer')
+    fb.op('JNull', reg=vo, offset=u + 'd')
+    fb.op('JSGte', a=rr, b=b.const('f64', RAID_ENEMY_R), offset=u + 'e')
+    fb.op('Mov', dst=rr, src=b.const('f64', RAID_ENEMY_R))
+    fb.label(u + 'e')
+    fb.op('JSLt', a=ew, b=_ratio(fb, b, 0.65), offset=u + 'hi')
+    fb.op('JTrue', cond=rlead, offset=u + 'hi')
+    fb.op('JNull', reg=aald, offset=u + 'd')
+    fb.op('JNotEq', a=vo, b=aald, offset=u + 'd')
+    fb.label(u + 'hi')
+    fb.op('JSGte', a=rr, b=b.const('f64', RAID_ENEMY_ECON_R), offset=u + 'd')
+    fb.op('Mov', dst=rr, src=b.const('f64', RAID_ENEMY_ECON_R))
+    fb.label(u + 'd')
