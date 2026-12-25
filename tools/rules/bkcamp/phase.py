@@ -1267,7 +1267,8 @@ def _emit_phase(c):
     fb.op('JAlways', offset='p_log')
     fb.label('p_n2')
     fb.op('JNotEq', a=nph, b=i1_1, offset='p_n1')
-    _clear_maps(fb, cx, be_d0, (bks.KIT_TO, 'bckws', BAIT_HOLD_T, BAIT_HOLD_DA), cm_regs)  # fresh muster: clear prior wave's kitwait & bait-hold clocks
+    _clear_maps(fb, cx, be_d0, (bks.KIT_TO, 'bckws'), cm_regs)  # fresh muster: clear prior wave's kitwait clocks
+    _clear_maps(fb, cx, fac_db, (BAIT_HOLD_T, BAIT_HOLD_DA), cm_regs)  # clear this faction's bait-hold clock
     fb.label('p_n1')
     fb.op('JNotEq', a=ph, b=i2_r, offset='p_log')
     _clear_maps(fb, cx, be_d0, (bks.STRIKE,), cm_regs)  # clear old strike flag on leaving phase 2

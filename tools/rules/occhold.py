@@ -1,11 +1,13 @@
-"""Occupiers stay (`aimod_occhold`): keeper-only hold out of vanilla's Resupply during active occupation.
+"""Occupiers stay (`aimod_occhold`): multi-guard hold out of vanilla's Resupply/Patrol/Discovery during active occupation.
 
 Engine (`SiegeComponent.updateOccupation`): occupation speed does NOT scale with army count — 1 permanent ground keeper
-occupies at the exact same speed as 19 units. Holding every occupying army froze entire stacks for 165+ s.
+occupies at the exact same speed as 19 units. Holding every occupying army froze entire stacks for 165+ s. Units do NOT
+lose Supply while occupying a village inside `isInOccupationRange`.
 
-Rule: `aimod_occhold(army) -> bool`, read by heal/picks.py `no_regen_heal` (the Resupply pull):
-- Fast-reject (`False`): null/no `occupiedStructure`, no `occupationAction`, not our occupation, main base, flying, out of
-  occupation range, life < LIFE_CRIT, or supply share < DR_HOLD_SUP.
+Rule: `aimod_occhold(army) -> bool`, read by heal/picks.py (`no_regen_heal`, `checkPatrols`, `checkWorldEvents`),
+tasks.py (`build_tasks_tick` order stripping + 2 s recenter sweep), and bkcamp:
+- Fast-reject (`False`, clearing `ocpin` stamp): null/no `occupiedStructure`, no `occupationAction`, not our occupation,
+  main base, flying, out of occupation range, `life < LIFE_CRIT` (survival escape valve), or `hasSupply` with `supply <= 0`.
 - Active combat (`sg.contested` or `sg.hasActiveMilitia()`): hold all in-range armies (`True`).
 - Uncontested active occupation:
   - Neutral village (`oc.get_owner() == null`): preserve single weakest permanent ground keeper (`lth <= 0`, LOCAL 250u:
@@ -18,14 +20,24 @@ Rule: `aimod_occhold(army) -> bool`, read by heal/picks.py `no_regen_heal` (the 
       parallel; when local threat exceeds `0.5 * pinned_pw`, hold additional healthy lowest-`__uid` defenders until
       `ENTER * loc_th`.
     - Other enemy-owned occupation (e.g. `Pillage`): preserve strongest healthy permanent ground keeper and cover wider
-      threat (`OCC_WIDE_R` = 500u, floored by `OCC_OWN_GUARD_W * owner_pw`). False on any error."""
+      threat (`OCC_WIDE_R` = 500u, floored by `OCC_OWN_GUARD_W * owner_pw`).
+- Stamps `OCCHOLD_PIN_MAP` (`ocpin`: army -> state.time) on `True` (removed on `False`) so early-built rules (`leave.py`,
+  `tasks.py:build_held`) share the exact pinned guard set. False on any error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.commands import _move_to
 
 OCC_OWN_GUARD_W = 0.40       # enemy-owned Pillage: floor risk threat with this share of owner_pw (cf. BC_FF_OWN_W = 0.45)
 OCC_WIDE_R = 2 * LOCAL       # enemy-owned Pillage: wider visible-threat radius (500u)
 OCC_HEALTHY_LIFE = PICK_LIFE  # enemy-owned village: healthy combatant life threshold (0.50)
 OCCHOLD_LIB_GUARD = 3        # enemy-owned Liberate/Annex: pin up to 3 healthiest/strongest occupiers in the ring
 OCCHOLD_LOCAL_TH_K = 0.50    # release surplus beyond 3 guards when local threat (LOCAL) <= 0.50 * pinned_pw
+OCCHOLD_PIN_MAP = 'ocpin'    # army -> state.time when aimod_occhold returned True (read by leave.py / tasks.py)
+OCCHOLD_PIN_TTL = 6.0        # s: pin stamp freshness (> BC_T 5 s and TASK_T 2 s)
+OCC_RECENTER_D = 22.0        # recenter drifted occhold guard toward village center when dist > this
+OCC_RECENTER_EDGE_D = 23.0   # rim-drift guard when chasing an enemy beyond 24u / outside ring
+OCC_RECENTER_HARD_D = 24.0   # never let the last in-range keeper chase a rim enemy past this
+OCC_RECENTER_T = 5.0         # s: throttle for normal recenter Move (> OUR_HOLD_T = 4s so micro is not locked out)
+OCC_RECENTER_URG_T = 2.5     # s: throttle for urgent rim/last-keeper recenter Move
 
 
 def _emit_slot_cmp(fb, tier, p, u, ts, ps, us, lose, win):
@@ -46,20 +58,30 @@ def build_occhold(cx, helpers):
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     oc = b.field(0, 'occupiedStructure')
-    fb.op('JNull', reg=oc, offset='end')
+    fb.op('JNull', reg=oc, offset='unhold')
     sg = b.field(oc, 'siege')
-    fb.op('JNull', reg=sg, offset='end')
-    fb.op('JNull', reg=b.field(sg, 'occupationAction'), offset='end')  # no action running: nothing to hold the gauge for
+    fb.op('JNull', reg=sg, offset='unhold')
+    fb.op('JNull', reg=b.field(sg, 'occupationAction'), offset='unhold')  # no action running: nothing to hold the gauge for
     own = b.call('ent.Entity.get_owner', 0)
-    fb.op('JNull', reg=own, offset='end')
-    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=own, offset='end')  # not our occupation
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', oc), offset='end')  # the base-kill campaign's own
-    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', 0), offset='end')  # flyers cannot occupy
-    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, 0), offset='end')  # out of range
-    life_min, sup_min = _ratio(fb, b, LIFE_CRIT), _ratio(fb, b, DR_HOLD_SUP)
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=life_min, offset='end')
-    q = _supply_share(fb, b, cx, 0, 'end')
-    fb.op('JSLt', a=q, b=sup_min, offset='end')
+    fb.op('JNull', reg=own, offset='unhold')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=own, offset='unhold')  # not our occupation
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', oc), offset='unhold')  # the base-kill campaign's own
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', 0), offset='unhold')  # flyers cannot occupy
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, 0), offset='unhold')  # out of range
+    life_min, zero = _ratio(fb, b, LIFE_CRIT), b.const('f64', 0)
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=life_min, offset='unhold')
+    # Units do NOT lose supply while occupying inside `isInOccupationRange`; only release if literally 0 supply (attrition).
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', 0), b=zero, offset='sup0_ok')
+    fb.op('JSLte', a=b.call('ent.Army.get_supply', 0), b=zero, offset='unhold')
+    fb.label('sup0_ok')
+    oce = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=oce, src=oc)
+    vo = b.call('ent.Entity.get_owner', oce)
+    fb.op('JNull', reg=vo, offset='war_ok')
+    fb.op('JEq', a=vo, b=own, offset='war_ok')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), own, vo), offset='unhold')
+    fb.label('war_ok')
+    q = fb.reg(cx.t('f64'))
     # Active combat: keep holding every in-range occupier
     fb.op('JTrue', cond=b.field(sg, 'contested'), offset='hold')
     fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='hold')
@@ -72,9 +94,6 @@ def build_occhold(cx, helpers):
     fb.op('JNull', reg=occ_arr, offset='hold')
     olen = b.field(occ_arr, 'length')
     fb.op('JSLte', a=olen, b=b.const('i32', 0), offset='hold')
-    oce = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=oce, src=oc)
-    vo = b.call('ent.Entity.get_owner', oce)
     enemy_own = fb.reg(cx.t('bool'))
     is_lib_ann = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=enemy_own, value=False)
@@ -95,7 +114,7 @@ def build_occhold(cx, helpers):
     fb.op('Bool', dst=t_false, value=False)
     no_arr = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=no_arr)
-    zero, local = b.const('f64', 0), b.const('f64', LOCAL)
+    local = b.const('f64', LOCAL)
     loc_th, lth = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     th_fn = helpers.get('nvil_threat') or helpers['threat']
     fb.op('Call3', dst=loc_th, fun=th_fn, arg0=own, arg1=oce, arg2=local)
@@ -123,7 +142,7 @@ def build_occhold(cx, helpers):
     pw = helpers['pw']
     healthy_min = _ratio(fb, b, OCC_HEALTHY_LIFE)
     i = fb.reg(cx.t('i32'))
-    p, sq, lr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    p, lr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     u, tier = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     i0, one_i, two_i = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
     big, big_i = b.const('f64', 1 << 30), b.const('i32', 0x7fffffff)
@@ -153,8 +172,9 @@ def build_occhold(cx, helpers):
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='p1')
     fb.op('Mov', dst=lr, src=b.call('ent.Entity.get_lifeRatio', a))
     fb.op('JSLt', a=lr, b=life_min, offset='p1')
-    _supply_share(fb, b, cx, a, 'p1', q=sq)
-    fb.op('JSLt', a=sq, b=sup_min, offset='p1')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=zero, offset='p1_sok')
+    fb.op('JSLte', a=b.call('ent.Army.get_supply', a), b=zero, offset='p1')
+    fb.label('p1_sok')
     fb.op('Call1', dst=p, fun=pw, arg0=a)
     fb.op('Mov', dst=u, src=b.field(a, '__uid'))
     fb.op('JTrue', cond=enemy_own, offset='p1_en')
@@ -220,7 +240,7 @@ def build_occhold(cx, helpers):
     fb.label('p1k')
     fb.op('JNull', reg=weak, offset='hold')
     fb.op('JEq', a=0, b=weak, offset='hold')
-    fb.op('JSLte', a=lth, b=zero, offset='end')
+    fb.op('JSLte', a=lth, b=zero, offset='unhold')
     fb.op('Mov', dst=acc, src=best)
     fb.op('JAlways', offset='p2_go')
     fb.label('p1_ed')
@@ -230,21 +250,21 @@ def build_occhold(cx, helpers):
     # Enemy Liberate/Annex: pin top-3 healthiest/strongest guards; release surplus when local threat <= 0.50 * pinned_pw
     fb.op('JEq', a=0, b=a2, offset='hold')
     fb.op('JEq', a=0, b=a3, offset='hold')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=healthy_min, offset='end')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=healthy_min, offset='unhold')
     fb.op('Add', dst=acc, a=p1, b=p2)
     fb.op('Add', dst=acc, a=acc, b=p3)
     fb.op('Mul', dst=q, a=acc, b=_ratio(fb, b, OCCHOLD_LOCAL_TH_K))
-    fb.op('JSLte', a=loc_th, b=q, offset='end')
+    fb.op('JSLte', a=loc_th, b=q, offset='unhold')
     fb.op('JAlways', offset='p2_go')
     fb.label('p1_pil')
-    fb.op('JSLte', a=lth, b=zero, offset='end')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=healthy_min, offset='end')
+    fb.op('JSLte', a=lth, b=zero, offset='unhold')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=healthy_min, offset='unhold')
     fb.op('Mov', dst=acc, src=p1)
     fb.label('p2_go')
     # Threat exceeds guard coverage: hold additional lowest-__uid defenders until cumulative power reaches ENTER * lth
     req_pw = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=req_pw, a=lth, b=_ratio(fb, b, ENTER))
-    fb.op('JSGte', a=acc, b=req_pw, offset='end')
+    fb.op('JSGte', a=acc, b=req_pw, offset='unhold')
     my_u = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=my_u, src=b.field(0, '__uid'))
     p2_life = fb.reg(cx.t('f64'))
@@ -263,17 +283,152 @@ def build_occhold(cx, helpers):
     fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, x), offset='p2')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', x), offset='p2')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', x), b=p2_life, offset='p2')
-    _supply_share(fb, b, cx, x, 'p2', q=sq)
-    fb.op('JSLt', a=sq, b=sup_min, offset='p2')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', x), b=zero, offset='p2_sok')
+    fb.op('JSLte', a=b.call('ent.Army.get_supply', x), b=zero, offset='p2')
+    fb.label('p2_sok')
     fb.op('Mov', dst=u, src=b.field(x, '__uid'))
     fb.op('JSGte', a=u, b=my_u, offset='p2')
     fb.op('Call1', dst=p, fun=pw, arg0=x)
     fb.op('Add', dst=acc, a=acc, b=p)
-    fb.op('JSGte', a=acc, b=req_pw, offset='end')
+    fb.op('JSGte', a=acc, b=req_pw, offset='unhold')
     fb.op('JAlways', offset='p2')
     fb.label('hold')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, OCCHOLD_PIN_MAP), fb.dyn(0),
+           fb.dyn(b.field(_state(fb, b, cx), 'time')))
     fb.op('Bool', dst=res, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('unhold')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, OCCHOLD_PIN_MAP), fb.dyn(0))
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     return fb.build()
+
+
+def _emit_occ_recenter_sweep(cx, helpers):
+    """Standalone HL helper `(fac, st) -> void` called every `TASK_T` (2 s) from `tasks.py`:
+    1. Refreshes `aimod_occhold` (and `ocpin` stamp) for every living ground occupier of `fac` (including orderless ones).
+    2. Recenters any `occhold`-pinned guard that drifted `> OCC_RECENTER_D` (22u) from its `occupiedStructure` back toward
+       the village center via `Move` — skipping `spos_owned`, immobile (`getSpeed <= 0`), `!hasControl`, worm-held, or
+       already-moving (`getActionDesc != null` on normal recenter) units; when fighting, allows ranged fire within weapon
+       range (`daft <= attackRange`) and enemies contesting inside `<= 24u`, while recentering guards chasing rim
+       (`> 24u`) or out-of-ring enemies beyond weapon range."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('logic.state.State')], cx.t('void'))
+    b = B(fb)
+    fac, st = 0, 1
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=st, offset='end')
+    my, mlen = _my_armies(fb, b, fac, 'end')
+    t = b.field(st, 'time')
+    t_d = fb.dyn(t)
+    rec_map = _global_map(fb, b, cx, 'ocrec')
+    d_soft = b.const('f64', OCC_RECENTER_D)
+    d_edge = b.const('f64', OCC_RECENTER_EDGE_D)
+    d_hard = b.const('f64', OCC_RECENTER_HARD_D)
+    rec_t, urg_t = b.const('f64', OCC_RECENTER_T), b.const('f64', OCC_RECENTER_URG_T)
+    f0 = b.const('f64', 0)
+    spd_ref_t = cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value
+    spd_noref = fb.reg(spd_ref_t)
+    fb.op('Null', dst=spd_noref)
+    i, k, kcnt = (fb.reg(cx.t('i32')) for _ in range(3))
+    ae, oce = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    d, dft, daft, age = (fb.reg(cx.t('f64')) for _ in range(4))
+    ocq = fb.reg(cx.t('bool'))
+    oc_fn = helpers.get('occhold')
+    wh_fn = helpers.get('wormonly')
+    if oc_fn is None:
+        fb.op('JAlways', offset='end')
+    else:
+        from rules.micro import spos_owned
+        a = _army_loop(fb, b, my, mlen, i, 'lp', 'end')
+        fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='lp')
+        fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='lp')
+        oc = b.field(a, 'occupiedStructure')
+        fb.op('JNull', reg=oc, offset='lp')
+        sg = b.field(oc, 'siege')
+        fb.op('JNull', reg=sg, offset='lp')
+        fb.op('JNull', reg=b.field(sg, 'occupationAction'), offset='lp')
+        fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset='lp')
+        fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', oc), offset='lp')
+        fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, a), offset='lp')
+        fb.op('Call1', dst=ocq, fun=oc_fn, arg0=a)
+        fb.op('JFalse', cond=ocq, offset='lp')
+        # Gate recenter Moves on control, mobility, worm safety, and spos ownership (pin refresh above still ran)
+        fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset='lp')
+        fb.op('JSLte', a=b.call('ent.Unit.getSpeed', a, spd_noref), b=f0, offset='lp')
+        fb.op('Mov', dst=ae, src=a)
+        if wh_fn is not None:
+            fb.op('Call1', dst=ocq, fun=wh_fn, arg0=ae)
+            fb.op('JTrue', cond=ocq, offset='lp')
+        spos_owned(fb, b, cx, a, t, 'rec_nsp')
+        fb.op('JAlways', offset='lp')
+        fb.label('rec_nsp')
+        fb.op('Mov', dst=oce, src=oc)
+        fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', ae, oce))
+        fb.op('JSLte', a=d, b=d_soft, offset='lp')
+        ft = b.call('ent.Entity.getFightingTarget', ae)
+        fb.op('JNull', reg=ft, offset='rec_norm')
+        fb.op('JTrue', cond=b.call('ent.Entity.isDead', ft), offset='rec_norm')
+        fb.op('JEq', a=ft, b=oce, offset='lp')
+        fta = b.as_a(ft, 'ent.Army', 'lp')
+        # Allow ranged guards inside the ring to keep firing in weapon range (never pull into melee)
+        fb.op('Mov', dst=daft, src=b.call('ent.Entity.getDistTo', ae, ft))
+        fb.op('JSLte', a=daft, b=b.call('ent.Entity.get_attackRange', ae), offset='lp')
+        # Target already outside occupation range and beyond weapon range: recenter immediately
+        fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, fta), offset='rec_urg')
+        # Target contesting inside <= 24u of village center: allow fighting it (matching leave.py, even for last keeper)
+        fb.op('Mov', dst=dft, src=b.call('ent.Entity.getDistTo', ft, oce))
+        fb.op('JSLte', a=dft, b=d_hard, offset='lp')
+        # Rim target (> 24u, inside ring) beyond weapon range: recenter if drifted > d_edge (23u) or last in-range keeper
+        fb.op('JSGt', a=d, b=d_edge, offset='rec_urg')
+        fb.op('Mov', dst=kcnt, src=b.const('i32', 0))
+        occ_apd = b.field(sg, 'occupyingArmies')
+        fb.op('JNull', reg=occ_apd, offset='rec_urg')
+        occ_raw = b.field(occ_apd, 'array')
+        fb.op('JNull', reg=occ_raw, offset='rec_urg')
+        occ_arr = b.cast(occ_raw, 'hl.types.ArrayObj')
+        fb.op('JNull', reg=occ_arr, offset='rec_urg')
+        x = _army_loop(fb, b, occ_arr, b.field(occ_arr, 'length'), k, 'kl', 'kd')
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', x), b=fac, offset='kl')
+        fb.op('JTrue', cond=b.call('ent.Unit.isFlying', x), offset='kl')
+        fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, x), offset='kl')
+        fb.op('Incr', dst=kcnt)
+        fb.op('JAlways', offset='kl')
+        fb.label('kd')
+        fb.op('JSLte', a=kcnt, b=b.const('i32', 1), offset='rec_urg')
+        fb.op('JAlways', offset='lp')
+        fb.label('rec_urg')
+        rv1 = b.call('haxe.ds.ObjectMap.get', rec_map, fb.dyn(a))
+        fb.op('JNull', reg=rv1, offset='rec_go')
+        fb.op('SafeCast', dst=age, src=rv1)
+        fb.op('Sub', dst=age, a=t, b=age)
+        fb.op('JSLt', a=age, b=urg_t, offset='lp')
+        fb.op('JAlways', offset='rec_go')
+        fb.label('rec_norm')
+        fb.op('JNotNull', reg=b.call('ent.Entity.getActionDesc', ae), offset='lp')
+        rv0 = b.call('haxe.ds.ObjectMap.get', rec_map, fb.dyn(a))
+        fb.op('JNull', reg=rv0, offset='rec_go')
+        fb.op('SafeCast', dst=age, src=rv0)
+        fb.op('Sub', dst=age, a=t, b=age)
+        fb.op('JSLt', a=age, b=rec_t, offset='lp')
+        fb.label('rec_go')
+        b.call('haxe.ds.ObjectMap.set', rec_map, fb.dyn(a), t_d)
+        _move_to(fb, b, cx, a, b.field(oce, 'posx'), b.field(oce, 'posy'), fac)
+        fb.op('JAlways', offset='lp')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    return fb.build()
+
+
+def emit_occ_recenter_sweep(fb, cx, helpers, fac, st, *, new_ids=None, void=None):
+    """Call cached `_emit_occ_recenter_sweep` (0 extra regs in caller when `void` is provided)."""
+    key = '_occ_rec_sw'
+    if key not in helpers:
+        helpers[key] = _emit_occ_recenter_sweep(cx, helpers)
+    if new_ids is not None:
+        new_ids.add(helpers[key])
+    dst = fb.reg(cx.t('void')) if void is None else void
+    fb.op('Call2', dst=dst, fun=helpers[key], arg0=fac, arg1=st)

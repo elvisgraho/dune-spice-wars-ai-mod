@@ -20,8 +20,10 @@ Replaced: `keepord`, `rallied` (armyclaims._rallying). Kept by design: `rlock` (
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _claimed
 from rules import bkstate as bks
-from rules.commands import _take_army
+from rules.commands import _move_to, _take_army
 from rules.leave import occ_keeper
+from rules.micro import flee_owned, spos_owned
+from rules.occhold import OCC_RECENTER_D, emit_occ_recenter_sweep
 from rules.value import _task_record
 
 def build_held(cx):
@@ -36,7 +38,7 @@ def build_held(cx):
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     _claimed(fb, b, cx, 0, 1, t, 'held', 'chk_occ')
     fb.label('chk_occ')
-    # Single designated keeper on an active non-main-base occupation is held against any ask below P_MAINBASE
+    # occhold-pinned guard(s) on an active non-main-base occupation are held against any ask below P_MAINBASE
     fb.op('JSGte', a=1, b=b.const('f64', P_MAINBASE), offset='end')
     occ_keeper(fb, b, cx, 0, 'end')
     fb.label('held')
@@ -273,7 +275,7 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielde
     fb.op('JSGt', a=b.call('ent.Structure.getAirfieldRange', pts), b=b.const('f64', 0), offset='cap_done')
     fb.op('JAlways', offset=yu + 'y')
     fb.label(yu + 'np')
-    # Designated occupation keeper must not be yanked off an active occupation by a Military ArmyFight (T_GROUP) order
+    # occhold-pinned occupation guard must not be yanked off an active occupation by a Military ArmyFight (T_GROUP) order
     fb.op('JNotEq', a=kind, b=b.const('i32', MILITARY), offset=yu + 'nm')
     mtt = b.field(o, 'targetType')
     fb.op('JNull', reg=mtt, offset=yu + 'nm')
@@ -286,8 +288,8 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielde
     # Distant non-main-base village Defense must not hijack an army committed to an active campaign capture
     # (match 194701: Za-Al'esek capture armies 7-25 from target pulled by Defense prio=10 655 away; 190130:
     # Hal-Al'fir armies pulled 530 away). Main-base Defense (P_MAINBASE) and close-by village Defense
-    # (within LOCAL, or closer to the defended village than to the capture target) keep the army, EXCEPT that the
-    # single designated occupation keeper yields when the defended target is healthy (lifeRatio >= 0.85) and other
+    # (within LOCAL, or closer to the defended village than to the capture target) keep the army, EXCEPT that an
+    # occhold-pinned occupation guard yields when the defended target is healthy (lifeRatio >= 0.85) and other
     # armies are already handling the defense (o.units.length > 1), so ownrel does not strip CAPTURE_TARGET.
     if def_tgt is not None:
         fb.op('JNotEq', a=kind, b=b.const('i32', DEFENSE), offset=yu + 'n')
@@ -328,7 +330,7 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielde
     fb.end_try(guard)
 
 
-def build_tasks_tick(cx, helpers):
+def build_tasks_tick(cx, helpers, new_ids=None):
     """aimod_tasks(mil, dt): the refresher (see module doc)."""
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
@@ -337,21 +339,26 @@ def build_tasks_tick(cx, helpers):
     ctrl = b.field(0, 'controller')
     fac = b.field(ctrl, 'owner')
     fb.op('JNull', reg=fac, offset='end')
+    st = _state(fb, b, cx)
     t = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    fb.op('Mov', dst=t, src=b.field(st, 'time'))
     _tick(fb, b, cx, t, TASK_T, 'end')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
-    fb.op('JNull', reg=orders, offset='end')
+    fb.op('JNull', reg=orders, offset='occ_post')
     tkp, tkt = _global_map(fb, b, cx, 'tkp'), _global_map(fb, b, cx, 'tkt')
     conmap = _global_map(fb, b, cx, 'hcon')
     targets = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
+    rec_map = _global_map(fb, b, cx, 'ocrec')
+    spd_ref_t = cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value
+    spd_noref = fb.reg(spd_ref_t)
+    fb.op('Null', dst=spd_noref)
     k, ix, j = (fb.reg(cx.t('i32')) for _ in range(3))
     pr = fb.reg(cx.t('f64'))
     de = fb.reg(cx.t('ent.Entity'))
     cyd = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     b.loop_head('o')
-    fb.op('JSGte', a=k, b=b.field(orders, 'length'), offset='end')
+    fb.op('JSGte', a=k, b=b.field(orders, 'length'), offset='occ_post')
     o = b.cast(b.call('hl.types.ArrayObj.getDyn', orders, k), 'logic.ai.AIOrder')
     fb.op('Incr', dst=k)
     fb.op('JNull', reg=o, offset='o')
@@ -415,9 +422,12 @@ def build_tasks_tick(cx, helpers):
     fb.op('Bool', dst=cyd, value=False)
     _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, ix, cyd, def_tgt=de)
     fb.op('JTrue', cond=cyd, offset='u')  # removed from `units` (or order stopped on last unit): continue backwards over remaining members
-    # Fallback keeper guard outside active FOOT_ANNEX (e.g., vanilla paid Annex or lapsed CLAIMED): never let a
-    # Military ArmyFight (T_GROUP) order or a healthy-target Defense (lifeRatio >= 0.85, units.length > 1) keep
-    # the single designated occupation keeper or strip its CAPTURE_TARGET via ownrel.
+    # Multi-guard occupation protection outside active FOOT_ANNEX (e.g., vanilla paid Annex or lapsed CLAIMED): never let
+    # Patrol (prio=0), Discovery, non-emergency Resupply, Military ArmyFight (T_GROUP), or a healthy-target Defense
+    # (lifeRatio >= 0.85, units.length > 1) keep ANY `occhold`-pinned guard or strip its CAPTURE_TARGET via ownrel.
+    fb.op('JEq', a=ix, b=b.const('i32', PATROL), offset='ok_chk')
+    fb.op('JEq', a=ix, b=b.const('i32', DISCOVERY), offset='ok_chk')
+    fb.op('JEq', a=ix, b=b.const('i32', RESUPPLY), offset='ok_rs')
     fb.op('JEq', a=ix, b=b.const('i32', DEFENSE), offset='ok_df')
     fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='ok_no')
     ott = b.field(o, 'targetType')
@@ -425,15 +435,52 @@ def build_tasks_tick(cx, helpers):
     oti = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=oti, value=ott)
     fb.op('JNotEq', a=oti, b=b.const('i32', T_GROUP), offset='ok_no')
-    occ_keeper(fb, b, cx, a, 'ok_no')
-    fb.op('JAlways', offset='ok_yd')
+    fb.op('JAlways', offset='ok_chk')
+    fb.label('ok_rs')
+    # Never strip a fight-retreat Resupply while `fled` / `dwf` / `fmt` is fresh
+    rs_age = fb.reg(cx.t('f64'))
+    for mname, lim, nxt_lbl in (('fled', RLOCK_FLEE_T, 'ok_rs1'), ('dwf', DWF_T, 'ok_rs2')):
+        rsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(a))
+        fb.op('JNull', reg=rsv, offset=nxt_lbl)
+        fb.op('SafeCast', dst=rs_age, src=rsv)
+        fb.op('Sub', dst=rs_age, a=t, b=rs_age)
+        fb.op('JSLt', a=rs_age, b=b.const('f64', lim), offset='ok_no')
+        fb.label(nxt_lbl)
+    flee_owned(fb, b, cx, a, t, 'ok_chk')
+    fb.op('JAlways', offset='ok_no')
     fb.label('ok_df')
     fb.op('JNull', reg=de, offset='ok_no')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', de), b=_ratio(fb, b, 0.85), offset='ok_no')
     fb.op('JSLte', a=b.field(units, 'length'), b=b.const('i32', 1), offset='ok_no')
-    occ_keeper(fb, b, cx, a, 'ok_no')
+    fb.label('ok_chk')
+    if 'occhold' in helpers:
+        ocq = fb.reg(cx.t('bool'))
+        fb.op('Call1', dst=ocq, fun=helpers['occhold'], arg0=a)
+        fb.op('JFalse', cond=ocq, offset='ok_no')
+    else:
+        occ_keeper(fb, b, cx, a, 'ok_no')
     fb.label('ok_yd')
     _take_army(fb, b, cx, o, a)
+    # Cancel any in-flight Patrol/Discovery/Resupply Move off the ring when drifted > OCC_RECENTER_D
+    ok_ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ok_ae, src=a)
+    if 'wormonly' in helpers:
+        whq = fb.reg(cx.t('bool'))
+        fb.op('Call1', dst=whq, fun=helpers['wormonly'], arg0=ok_ae)
+        fb.op('JTrue', cond=whq, offset='u')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='u')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset='u')
+    fb.op('JSLte', a=b.call('ent.Unit.getSpeed', a, spd_noref), b=b.const('f64', 0), offset='u')
+    spos_owned(fb, b, cx, a, t, 'ok_nsp')
+    fb.op('JAlways', offset='u')
+    fb.label('ok_nsp')
+    ok_oc = b.field(a, 'occupiedStructure')
+    fb.op('JNull', reg=ok_oc, offset='u')
+    ok_oce = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ok_oce, src=ok_oc)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ok_ae, ok_oce), b=b.const('f64', OCC_RECENTER_D), offset='u')
+    b.call('haxe.ds.ObjectMap.set', rec_map, fb.dyn(a), fb.dyn(t))
+    _move_to(fb, b, cx, a, b.field(ok_oce, 'posx'), b.field(ok_oce, 'posy'), fac)
     fb.op('JAlways', offset='u')
     fb.label('ok_no')
     # a live higher claim stays (its owner refreshes it, else it lapses): the rally's gather walk rides a Patrol order
@@ -443,6 +490,10 @@ def build_tasks_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', tkt, fb.dyn(a), fb.dyn(t))
     _release_owner(fb, b, cx, helpers, a, 'order', pr)  # an order above the owner's claim (or after its lapse) took it
     fb.op('JAlways', offset='u')
+    fb.label('occ_post')
+    emit_occ_recenter_sweep(fb, cx, helpers, fac, st, new_ids=new_ids, void=void)
+    from rules.bkcamp.capkeep import emit_rescue_decay_occ
+    emit_rescue_decay_occ(fb, cx, helpers, fac, st, new_ids=new_ids, void=void)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

@@ -1,6 +1,7 @@
 """Vanilla siege and order inputs: turret/third-party-aware power reports, bunker target score, siege launch gate
 (defend / bunker / annex-spacing), discovery gate, busy-siege null fix."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.annex.supplyblock import get_vsup_1hop
 from rules.armyclaims import _bk_split, _bk_target
 from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_budgets, annex_now
 from rules.vgate import gate_site
@@ -356,6 +357,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     once per faction per 10 s (the gauge retries often). Otherwise (or on any error) the original with s (or the
     bunker village); when that call created an order on the target (not NoAvailableArmy / NotEnoughArmies) its time is
     recorded (map 'alaunch'; the bunker skips a village launched less than RETRY s ago, the scoring wrapper drops it)."""
+    v1hop = get_vsup_1hop(cx, helpers, land, new_ids)
     orig = cx.fn('logic.ai.AIMilitary.tryArmyAction')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
@@ -629,7 +631,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('JAlways', offset='pn_ok')
     fb.label('pn_nfc')
     soon, neutral_limit = annex_budgets(fb, b, cx, fac)
-    annex_now(fb, b, cx, helpers, fac, 2, s_e, soon, 'pn_dear', neutral_limit=neutral_limit)
+    annex_now(fb, b, cx, helpers, fac, 2, s_e, soon, 'pn_dear', neutral_limit=neutral_limit, new_ids=new_ids)
     fb.op('JAlways', offset='pn_blk')
     fb.label('pn_dear')  # an Annex payable later is weighed against the loot (rules/pillagecost.py)
     pillage_dear(fb, b, cx, helpers, fac, 2, s_e, 'pn_ok')
@@ -1001,7 +1003,10 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     # reached them at Authority 350-445; govlead 065454)
     fvk = fb.reg(cx.t('bool'))
     fb.op('Call3', dst=fvk, fun=helpers['vsupd'], arg0=ffac, arg1=fa, arg2=s_e3)
+    fb.op('JTrue', cond=fvk, offset='fvk_ok')
+    fb.op('Call3', dst=fvk, fun=v1hop, arg0=ffac, arg1=fa, arg2=s_e3)
     fb.op('JFalse', cond=fvk, offset='fav')
+    fb.label('fvk_ok')
     fb.op('Mov', dst=fk, src=b.field(ords, 'length'))
     b.loop_head('fao')
     fb.op('JSLte', a=fk, b=b.const('i32', 0), offset='fhave_one')  # free: count it

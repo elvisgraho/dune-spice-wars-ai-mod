@@ -3,9 +3,18 @@
 Moved out of scoring.py (rule size limit); scoring.py re-exports `build_supply_block`.
 """
 from rules.common import *  # noqa: F401,F403
+from rules.annex.dropwant import emit_drop_want
+from rules.annex.pannexreach import emit_pannex_reach
+from rules.goals import _capture_focus
+from rules.pannexpolicy import _pannex_holder
+from rules.quirks import _emit_mb_adj_hops
 from rules.vgate import gate_site
 
 AREACH_TTL = 60.0  # s: expire sticky NotEnoughArmies / ArmyNotStrongEnough `aend` lockout in `areach`
+OPEN_VSUP_K = 0.85        # supply cap factor for Path 1 (opening expansion / neutral 1-hop `vsq` check)
+ADJ_VSUP_K = 0.80         # supply cap factor for Path 2 (1-hop non-deep-desert village raw `SUP_WALK` check)
+ADJ_OWN_ZONE_R = 85.0     # u: own-territory interior radius (units do not drain Supply while crossing own zone)
+ADJ_MIN_SUP_RATIO = 0.70  # min sup/maxSupply for 1-hop/opening supply pass (rejects low-supply <50-70% units)
 
 
 def emit_aend_fresh(fb, b, cx, fac, reasons, yes, no):
@@ -24,17 +33,242 @@ def emit_aend_fresh(fb, b, cx, fac, reasons, yes, no):
         fb.op('JEq', a=b.call('String.__compare', rks, fb.dyn(fb.string(nm_))), b=b.const('i32', 0), offset=yes)
 
 
-def emit_base1_reach(fb, b, cx, fac, ent, has_army, gdb, gnull, yes):
-    """Jump to `yes` (keep candidate reachable) when `fac` has >= 1 combat army (`has_army`) and `ent`'s zone
-    borders ANY active player Main Base (`getDistanceToPlayerBase(fac) == 1`, including ImpBase #2)."""
-    sk = _uid('rkb1')
-    fb.op('JFalse', cond=has_army, offset=sk)
-    z = b.call('ent.Entity.get_zone', ent)
-    fb.op('JNull', reg=z, offset=sk)
+def _build_vsup_1hop(cx, land):
+    """Standalone HL helper: `(fac, army, tgt) -> bool` shared by `join.py`, `annex/supplyblock.py` (`emit_areach`),
+    `fieldable.py`, `capcontest.py`, and `siege.py`.
+    PRECONDITION: callers MUST invoke `helpers['vsupd'](fac, army, tgt)` immediately before calling this helper so
+    that global map `vsq[army]` holds the fresh priced supply cost for this `(fac, army, tgt)` pair (read by Path 1).
+    Fallback when `vsupd` rejects `army` -> `tgt`, always requiring healthy supply (`sup >= 0.70 * ms`):
+    1. Opening expansion (`structures.length <= 2`) or neutral village 1-hop from an own zone: pass if `vsq[army] <= 0.85 * sup`.
+    2. 1-hop non-deep-desert village march (`!Zone.isDeepDesert(tz)`, `tgt.isVillage()`, and either neutral bordering an
+       own zone OR 1-hop Main Base ring `hp == 1` via `getDistanceToPlayerBase` + `_emit_mb_adj_hops` for Base #1 & #2):
+       when `army` stands inside `tz`, OR in OWN territory directly bordering `tz`, OR in an owned <=1-hop village on the
+       same Main Base ring (`az.owner == fac`, `hp == 1`, `0 <= ahp <= 1`, sharing an active MB neighbor when multi-base),
+       discount own-territory interior distance (`d_out = min(d, max(0, land(fac, tgt) - 85))`) — or use `d` if already
+       inside `tz` — and pass if raw non-owned walk drain `d_out * SUP_WALK <= 0.80 * sup`."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNull', reg=2, offset='end')
+    zero = b.const('f64', 0)
+    ms, sup = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ms, src=b.call('ent.Army.get_maxSupply', 1))
+    fb.op('JSGt', a=ms, b=zero, offset='has_ms')
+    fb.op('Bool', dst=res, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('has_ms')
+    fb.op('Mov', dst=sup, src=b.call('ent.Army.get_supply', 1))
+    fb.op('JSLte', a=sup, b=zero, offset='end')
+    smin = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=smin, a=ms, b=_ratio(fb, b, ADJ_MIN_SUP_RATIO))
+    fb.op('JSLt', a=sup, b=smin, offset='end')
+    is_open = fb.reg(cx.t('bool'))
+    is_neut = fb.reg(cx.t('bool'))
+    is_vil = fb.reg(cx.t('bool'))
+    own_nbr = fb.reg(cx.t('bool'))
+    az_nbr = fb.reg(cx.t('bool'))
+    for _br in (is_open, is_neut, is_vil, own_nbr, az_nbr):
+        fb.op('Bool', dst=_br, value=False)
+    sa = b.cast(fb.get(0, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sa, offset='no_open')
+    fb.op('JSGt', a=b.field(sa, 'length'), b=b.const('i32', 2), offset='no_open')
+    fb.op('Bool', dst=is_open, value=True)
+    fb.label('no_open')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', 2), offset='not_neut')
+    fb.op('Bool', dst=is_neut, value=True)
+    fb.label('not_neut')
+    tst = b.as_a(2, 'ent.Structure', 'not_vil')
+    fb.op('Mov', dst=is_vil, src=b.call('ent.Structure.isVillage', tst))
+    fb.label('not_vil')
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=1)
+    az = b.call('ent.Entity.get_zone', ae)
+    tz = b.call('ent.Entity.get_zone', 2)
+    fb.op('JNull', reg=tz, offset='chk_p1')
+    nbrs = b.field(tz, 'neighbors')
+    fb.op('JNull', reg=nbrs, offset='chk_p1')
+    ni = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ni, src=b.const('i32', 0))
+    b.loop_head('nbl')
+    fb.op('JSGte', a=ni, b=b.field(nbrs, 'length'), offset='nbd')
+    nzd = b.call('hl.types.ArrayObj.getDyn', nbrs, ni)
+    fb.op('Incr', dst=ni)
+    fb.op('JNull', reg=nzd, offset='nbl')
+    nz = b.as_a(nzd, 'ent.Zone', 'nbl')
+    fb.op('JNotEq', a=b.field(nz, 'owner'), b=0, offset='nb_az')
+    fb.op('Bool', dst=own_nbr, value=True)
+    fb.label('nb_az')
+    fb.op('JNull', reg=az, offset='nbl')
+    fb.op('JNotEq', a=nz, b=az, offset='nbl')
+    fb.op('Bool', dst=az_nbr, value=True)
+    fb.op('JAlways', offset='nbl')
+    fb.label('nbd')
+    fb.op('JFalse', cond=is_neut, offset='chk_p1')
+    fb.op('JFalse', cond=is_vil, offset='chk_p1')
+    fb.op('JFalse', cond=own_nbr, offset='chk_p1')
+    fb.op('Bool', dst=is_open, value=True)
+    fb.label('chk_p1')
+    cap = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=cap, a=sup, b=_ratio(fb, b, OPEN_VSUP_K))
+    fb.op('JFalse', cond=is_open, offset='chk_p2')
+    ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'vsq'), fb.dyn(ae))
+    fb.op('JNull', reg=ov, offset='chk_p2')
+    oc = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=oc, src=ov)
+    fb.op('JSGt', a=oc, b=cap, offset='chk_p2')
+    fb.op('Bool', dst=res, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('chk_p2')
+    fb.op('JNull', reg=tz, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', tz), offset='end')
+    fb.op('JFalse', cond=is_vil, offset='end')
+    fb.op('JNull', reg=az, offset='end')
+    gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
+    gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
+    fb.op('Null', dst=gnull)
     hp = fb.reg(cx.t('i32'))
-    fb.op('Call3', dst=hp, fun=gdb.findex.value, arg0=z, arg1=fac, arg2=gnull)
-    fb.op('JEq', a=hp, b=b.const('i32', 1), offset=yes)
-    fb.label(sk)
+    fb.op('Call3', dst=hp, fun=gdb.findex.value, arg0=tz, arg1=0, arg2=gnull)
+    _emit_mb_adj_hops(fb, b, cx, 0, tz, hp)
+    fb.op('JEq', a=hp, b=b.const('i32', 1), offset='tgt_ok')
+    fb.op('JFalse', cond=is_neut, offset='end')
+    fb.op('JFalse', cond=own_nbr, offset='end')
+    fb.label('tgt_ok')
+    d_out = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=d_out, src=b.call('ent.Entity.getDistTo', ae, 2))
+    fb.op('JEq', a=az, b=tz, offset='chk_cost')
+    fb.op('JNotEq', a=b.field(az, 'owner'), b=0, offset='end')
+    fb.op('JTrue', cond=az_nbr, offset='az_ok')
+    # Also allow armies in an owned <=1-hop zone on the same Main Base ring (e.g. opposite side of Base #2).
+    fb.op('JNotEq', a=hp, b=b.const('i32', 1), offset='end')
+    ahp = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=ahp, fun=gdb.findex.value, arg0=az, arg1=0, arg2=gnull)
+    _emit_mb_adj_hops(fb, b, cx, 0, az, ahp)
+    fb.op('JSLt', a=ahp, b=b.const('i32', 0), offset='end')
+    fb.op('JSGt', a=ahp, b=b.const('i32', 1), offset='end')
+    mbs2 = b.field(0, 'mainBases')
+    fb.op('JNull', reg=mbs2, offset='az_ok')
+    fb.op('JSLte', a=b.field(mbs2, 'length'), b=b.const('i32', 1), offset='az_ok')
+    aznb = b.field(az, 'neighbors')
+    fb.op('JNull', reg=aznb, offset='end')
+    tznb = b.field(tz, 'neighbors')
+    fb.op('JNull', reg=tznb, offset='end')
+    smi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=smi, src=b.const('i32', 0))
+    sm_e = fb.reg(cx.t('ent.Entity'))
+    b.loop_head('sm_l')
+    fb.op('JSGte', a=smi, b=b.field(mbs2, 'length'), offset='end')
+    sms = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs2, smi), 'ent.Structure')
+    fb.op('Incr', dst=smi)
+    fb.op('JNull', reg=sms, offset='sm_l')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', sms), offset='sm_l')
+    fb.op('Mov', dst=sm_e, src=sms)
+    smz = b.call('ent.Entity.get_zone', sm_e)
+    fb.op('JNull', reg=smz, offset='sm_l')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', tznb, fb.dyn(smz)), offset='sm_l')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', aznb, fb.dyn(smz)), offset='sm_l')
+    fb.label('az_ok')
+    l2 = fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=l2, fun=land, arg0=0, arg1=2)
+    fb.op('Sub', dst=l2, a=l2, b=b.const('f64', ADJ_OWN_ZONE_R))
+    fb.op('JSGte', a=l2, b=zero, offset='l2_pos')
+    fb.op('Mov', dst=l2, src=zero)
+    fb.label('l2_pos')
+    fb.op('JSGte', a=l2, b=d_out, offset='chk_cost')
+    fb.op('Mov', dst=d_out, src=l2)
+    fb.label('chk_cost')
+    fb.op('Mul', dst=cap, a=sup, b=_ratio(fb, b, ADJ_VSUP_K))
+    cst = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=cst, a=d_out, b=_ratio(fb, b, SUP_WALK))
+    fb.op('JSGt', a=cst, b=cap, offset='end')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def get_vsup_1hop(cx, helpers, land, new_ids=None):
+    """Return cached HL function id for `_build_vsup_1hop(cx, land)`.
+    PRECONDITION: callers MUST invoke `helpers['vsupd'](fac, army, tgt)` immediately prior so `vsq[army]` is fresh."""
+    fid = helpers.get('_vsup_1hop')
+    if fid is None:
+        fid = _build_vsup_1hop(cx, land)
+        helpers['_vsup_1hop'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def emit_areach(fb, b, cx, helpers, n, res, new_ids):
+    """Supply reach drop & Peaceful Annexation reach check for `build_scoring` (extracted from `annex/scoring.py`).
+    Runs on Annex / Pillage scoring passes: after a fresh NotEnoughArmies / ArmyNotStrongEnough launch end, drops
+    candidates that no army can reach (`vsupd` or `get_vsup_1hop`); otherwise checks Peaceful Annexation for the
+    capture focus on Annex passes. Logs `areach` (f, n dropped, pa) per faction per 60 s."""
+    rk_go, rk_no = _uid('rkg'), _uid('rkn')
+    fb.op('JEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=rk_go)
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Pillage'))), b=b.const('i32', 0), offset=rk_no)
+    fb.label(rk_go)
+    rkg = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=rkg, value=False)
+    rkt = fb.reg(cx.t('i32'))  # focus village `__uid` (read only when rkg is false; 0 on the drop path)
+    fb.op('Mov', dst=rkt, src=b.const('i32', 0))
+    rk_yes, rk_pa, rk_body = _uid('rky'), _uid('rkq'), _uid('rkb')
+    emit_aend_fresh(fb, b, cx, 1, ('NotEnoughArmies', 'ArmyNotStrongEnough'), rk_yes, rk_pa)
+    fb.label(rk_pa)
+    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=rk_no)
+    _pannex_holder(fb, b, cx, 1, rk_no)
+    _fx, rktg, _rev = _capture_focus(fb, b, cx, 1, rk_no)
+    fb.op('Mov', dst=rkt, src=rktg)
+    fb.op('JAlways', offset=rk_body)
+    fb.label(rk_yes)
+    fb.op('Bool', dst=rkg, value=True)
+    fb.label(rk_body)
+    rkd = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=rkd, src=b.const('i32', 0))
+    rkused = fb.reg(cx.t('bool'))  # a Peaceful Annexation was started this pass (one at a time)
+    fb.op('Bool', dst=rkused, value=False)
+    rkpw = fb.reg(cx.t('String'))  # why the ability was not used on the last neutral village dropped (row `areach`)
+    fb.op('Null', dst=rkpw)
+    rki, rkj = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=rki, src=b.const('i32', 0))
+    rke = fb.reg(cx.t('ent.Entity'))
+    rkok = fb.reg(cx.t('bool'))
+    rkv1 = get_vsup_1hop(cx, helpers, helpers['land'], new_ids)
+    b.loop_head('rkc')
+    fb.op('JSGte', a=rki, b=n, offset='rkdone')
+    fb.op('Mov', dst=rke, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, rki), 'ent.Entity'))
+    fb.op('Incr', dst=rki)
+    fb.op('JNull', reg=rke, offset='rkc')
+    rkuo = _uid('rku')
+    fb.op('JTrue', cond=rkg, offset=rkuo)
+    fb.op('JNotEq', a=b.cast(fb.get(rke, '__uid'), 'i32'), b=rkt, offset='rkc')  # no drop: only the focus is judged
+    fb.label(rkuo)
+    rka, rkl = _my_armies(fb, b, 1, 'rkc')
+    rky = _army_loop(fb, b, rka, rkl, rkj, 'rka', 'rkrm')
+    fb.op('JNotNull', reg=b.field(rky, 'harvestComponent'), offset='rka')
+    fb.op('Call3', dst=rkok, fun=helpers['vsupd'], arg0=1, arg1=rky, arg2=rke)
+    fb.op('JTrue', cond=rkok, offset='rkc')
+    fb.op('Call3', dst=rkok, fun=rkv1, arg0=1, arg1=rky, arg2=rke)  # same 1-hop/own-zone check as join.py trippick
+    fb.op('JTrue', cond=rkok, offset='rkc')
+    fb.op('JAlways', offset='rka')
+    fb.label('rkrm')
+    emit_drop_want(fb, b, cx, helpers, rke)  # a faction without the ability: a payable village behind supply wants a Supply Drop (annex/dropwant.py)
+    emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw)  # neutral: the Peaceful Annexation first (annex/pannexreach.py)
+    fb.op('JFalse', cond=rkg, offset='rkc')  # the focus stays a candidate: an army that comes within reach still annexes it
+    b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(rke))
+    fb.op('Incr', dst=rkd)
+    fb.op('JAlways', offset='rkc')
+    fb.label('rkdone')
+    fb.op('JSLte', a=rkd, b=b.const('i32', 0), offset=rk_no)
+    _throttle(fb, b, cx, 'areach', 1, 60, rk_no)
+    rkf = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=rkf, src=rkd)
+    _log_ev(fb, b, cx, helpers, 'areach', [('f', fb.get(1, 'kind')), ('n', rkf), ('pa', rkpw)])
+    fb.label(rk_no)
 
 
 def _army_state_row(fb, b, cx, helpers, names, ix, fac, rsn):

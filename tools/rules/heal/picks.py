@@ -617,9 +617,9 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.op('JAlways', offset='l')
         fb.label('nmbl')
     if tag in ('siege', 'defense'):
-        # Single designated occupation keeper (`occ_keeper`, rules/leave.py): protect the 1 keeper holding an active
+        # occhold-pinned occupation guard(s) (`occ_keeper`, rules/leave.py): protect pinned guards holding an active
         # non-main-base occupation (`occupationAction != null`) from `siege` / `defense` / `ArmyFight` picks, while
-        # leaving extra escort armies free to respond. Exempt ONLY a truly desperate own-base emergency: main-base
+        # leaving surplus escort armies free to respond. Exempt ONLY a truly desperate own-base emergency: main-base
         # Defense (`prio >= 10`) with no other defenders available (`res.length <= 1`), an active main base below
         # 0.85 HP, and active `own_base_siege`.
         occ_keeper(fb, b, cx, a, 'nokp')
@@ -1042,4 +1042,76 @@ def no_regen_heal(cx, helpers, new_ids):
     w = fb.build()
     gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
-    return {'no-regen-heal': 1}
+    n_po = _wrap_patrol_disc_occhold(cx, helpers, gu, ftypes, ft, new_ids)
+    return {'no-regen-heal': 1, 'patrol-occhold': n_po}
+
+
+def _patrol_disc_occhold_wrapper(cx, helpers, ft, fun_type, inner, tag):
+    """Wrap `AIUnits.getUnits` in `AIMilitary.checkPatrols` and `AIController.checkWorldEvents` (after `occhold` is
+    built, stacking cleanly under `_build_inv_protect`): exclude ANY `occhold`-pinned guard (all <= 3 guards +
+    threat-pinned defenders) from `Patrol` (prio=0) and `Discovery` picks, and for `Patrol` also exclude armies held
+    above `P_IDLE` (`tkp > P_IDLE` with live `tkt`, e.g. decaying-occupation rescuers) or with a live `CAPTURE_TARGET`."""
+    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=fun_type)
+    b = B(fb)
+    res = fb.reg(ft.ret.value)
+    fb.op('Call2', dst=res, fun=inner, arg0=0, arg1=1)
+    guard = fb.try_()
+    fb.op('JNull', reg=res, offset='end')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.field(res, 'length'))
+    ocq = fb.reg(cx.t('bool'))
+    if tag == 'patrol':
+        t = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+        p_idle = b.const('f64', P_IDLE)
+        cap_map = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
+    b.loop_head('l')
+    fb.op('JSLte', a=i, b=zi, offset='end')
+    fb.op('Sub', dst=i, a=i, b=one)
+    a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', 'l')
+    fb.op('Call1', dst=ocq, fun=helpers['occhold'], arg0=a)
+    fb.op('JTrue', cond=ocq, offset='rm_occ')
+    if tag == 'patrol':
+        _claimed(fb, b, cx, a, p_idle, t, 'rm_cl', 'chk_cap')
+        fb.label('chk_cap')
+        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', cap_map, fb.dyn(a)), offset='l')
+        _campaign_owned(fb, b, cx, a, t, 'rm_cl', 'l')
+        fb.label('rm_cl')
+        b.call('hl.types.ArrayObj.splice', res, i, one)
+        fb.op('JAlways', offset='l')
+    else:
+        fb.op('JAlways', offset='l')
+    fb.label('rm_occ')
+    b.call('hl.types.ArrayObj.splice', res, i, one)
+    _throttle(fb, b, cx, 'stay', a, 30, 'l')
+    _log_ev(fb, b, cx, helpers, 'stay', [('f', fb.get(b.call('ent.Entity.get_owner', a), 'kind')), ('a', a),
+                                         ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', 'occupy')])
+    fb.op('JAlways', offset='l')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def _wrap_patrol_disc_occhold(cx, helpers, gu, ftypes, ft, new_ids):
+    """Gate `AIMilitary.checkPatrols` (1 site) and `AIController.checkWorldEvents` (2 sites) with `occhold` exclusion."""
+    n = 0
+    wrappers = {}
+    for caller, want, tag in (('logic.ai.AIMilitary.checkPatrols', 1, 'patrol'),
+                              ('logic.ai.AIController.checkWorldEvents', 2, 'discovery')):
+        sites = [op for op in cx.fn(caller).ops if op.op.startswith('Call') and op.df.get('fun') is not None
+                 and ftypes.get(op.df['fun'].value) == gu.type.value]
+        if len(sites) != want:
+            raise ValueError(f'patrol-occhold: expected {want} getUnits calls in {caller}, found {len(sites)}')
+        for op in sites:
+            key = (op.df['fun'].value, tag)
+            if key not in wrappers:
+                w = _patrol_disc_occhold_wrapper(cx, helpers, ft, gu.type.value, op.df['fun'].value, tag)
+                wrappers[key] = w
+                new_ids.add(w)
+                ftypes[w] = gu.type.value
+            gate_site(cx, op, wrappers[key], new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
+            ftypes[op.df['fun'].value] = gu.type.value
+            n += 1
+    return n

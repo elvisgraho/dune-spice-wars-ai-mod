@@ -26,13 +26,16 @@ with no destination is no marcher and nothing is refused). A negative verdict re
                one marcher (killplan 043714: Smugglers' 2435 and Fremen's marchers 250-290 out were sent by focus at a hero
                standing at the base, a Marauder 100 past the ring and A_Soldiers 100 west of the route: "no farther from the
                base than a" held for every defender; the stack moved 150 units in 60 g and was strung out into the fight)
-  LV_OCCLEASH -5 the designated keeper of an active non-main-base occupation (`occ_keeper`) refuses to chase an enemy
-               outside occupation range (`!isInOccupationRange`) and beyond its own weapon range (`dist > attackRange`),
-               preventing melee keepers from being kited off the occupation circle while letting ranged keepers shoot in range
+  LV_OCCLEASH -5 an `occhold`-pinned occupation guard (`occ_keeper` / `_build_occ_guard`: up to 3 guards on enemy
+               `Liberate`/`Annex` + threat-pinned extras) refuses to walk outside occupation range (`!isInOccupationRange`),
+               or (when already drifted > 18u or as the last in-range keeper) chase a rim enemy > 20u from village center,
+               beyond its weapon range — preventing melee guards from being kited off the occupation circle while letting
+               ranged guards shoot in range and melee guards fight enemies contesting inside 20u
 A fresh `flee` or emergency Move is never judged here: the callers leave an owned army alone before they ask."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.armyclaims import _campaign_owned, _bk_target
+from rules.occhold import OCCHOLD_PIN_MAP, OCCHOLD_PIN_TTL
 
 LV_OK, LV_FIRE, LV_BLOCK, LV_ENGAGE = 0, 1, 2, 3
 LV_CHASE, LV_BEHIND, LV_LATE, LV_OFFROUTE, LV_OCCLEASH = -1, -2, -3, -4, -5
@@ -40,6 +43,8 @@ LV_BLOCK_X = 35  # extra walk (there and back, beyond the leg) at which an enemy
 LV_FIRE_R = 35  # an army this close to an enemy shoots it where it stands (a Hawk's range 35, the BK_ENGAGE_R note; a guess)
 LV_APPROACH_PAD = 25  # enemy within dist(a, be) + this or a.attackRange + this is blocking/contesting approach, not kiting
 LV_ALLY_FIGHT_R = 180  # enemy fighting a friendly army within this of `a` is contesting our battle, not kiting away
+OCC_CHASE_MAX_D = 20.0  # never let last keeper or drifted guard walk to chase an enemy past 20u from village center
+OCC_DRIFT_D = 18.0      # guard already drifted past 18u refuses chasing any rim enemy > 20u from village center
 DIVERT_T = 10   # s: a refusal row per army and source at most this often
 
 
@@ -69,70 +74,271 @@ def can_hit_target(fb, b, cx, attacker, target, no, ref=None):
     fb.label(ok)
 
 
-def occ_keeper(fb, b, cx, army, no, *, occ_out=None, sg_out=None):
-    """Fall through ONLY when `army` (ent.Army register) is the single designated keeper of an active, non-main-base
-    occupation owned by `army`'s faction (`occupationAction != null`, `getOccupierFaction == owner`, `!isMainBase`,
-    `!isFlying`, `isInOccupationRange`). Among eligible ground occupiers in `sg.occupyingArmies` (lifeRatio >= LIFE_CRIT),
-    deterministically selects one keeper (preferring `hasSafeRegen` permanent over temporary, lowest `__uid` tie-break)
-    so extra escorts stay free while the single keeper holds the occupation gauge. Jumps to `no` otherwise."""
-    u = _uid('okp')
-    oc = b.field(army, 'occupiedStructure')
-    fb.op('JNull', reg=oc, offset=no)
+def _emit_guard_cmp(fb, tier, u, ts, us, lose, win):
+    """Jump to `win` if `(tier, -u) > (ts, -us)`, else to `lose`."""
+    fb.op('JSLt', a=tier, b=ts, offset=lose)
+    fb.op('JSGt', a=tier, b=ts, offset=win)
+    fb.op('JSGte', a=u, b=us, offset=lose)
+    fb.op('JAlways', offset=win)
+
+
+def _build_occ_guard(cx, new_ids=None):
+    """aimod_occ_guard(army: ent.Army) -> bool: True when `army` is an `occhold`-pinned guard of an active non-main-base
+    occupation (`occupationAction != null`, `getOccupierFaction == owner`, `!isMainBase`, `!isFlying`,
+    `isInOccupationRange`, `lifeRatio >= LIFE_CRIT`, `maxSupply <= 0 || supply > 0`, at war if enemy-owned).
+    1. Fast-accept when `OCCHOLD_PIN_MAP` (`ocpin`) holds a fresh stamp (`0 <= age <= OCCHOLD_PIN_TTL`), sharing the exact
+       pinned set from `occhold.py` (including threat-pinned defenders).
+    2. Stateless fallback (before first `occhold` pass):
+       - Contested or active militia: all eligible in-range ground occupiers.
+       - Enemy-owned `Liberate`/`Annex`: top 3 eligible ground occupiers by `(tier, -__uid)`.
+       - Neutral / `Pillage`: single weakest/lowest-`__uid` permanent ground keeper.
+    Cached once per image (`cx.__dict__['_occ_guard_fid']`) so call sites add only 1 bool register."""
+    fid = cx.__dict__.get('_occ_guard_fid')
+    if fid is not None:
+        if new_ids is not None:
+            new_ids.add(fid)
+        return fid
+    fb = FB(cx, [cx.t('ent.Army')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    oc = b.field(0, 'occupiedStructure')
+    fb.op('JNull', reg=oc, offset='end')
     sg = b.field(oc, 'siege')
-    fb.op('JNull', reg=sg, offset=no)
-    fb.op('JNull', reg=b.field(sg, 'occupationAction'), offset=no)
-    own = b.call('ent.Entity.get_owner', army)
-    fb.op('JNull', reg=own, offset=no)
-    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=own, offset=no)
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', oc), offset=no)
-    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', army), offset=no)
-    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, army), offset=no)
+    fb.op('JNull', reg=sg, offset='end')
+    fb.op('JNull', reg=b.field(sg, 'occupationAction'), offset='end')
+    own = b.call('ent.Entity.get_owner', 0)
+    fb.op('JNull', reg=own, offset='end')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=own, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', oc), offset='end')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', 0), offset='end')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, 0), offset='end')
+    life_min, zero = _ratio(fb, b, LIFE_CRIT), b.const('f64', 0)
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=life_min, offset='end')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', 0), b=zero, offset='sup0_ok')
+    fb.op('JSLte', a=b.call('ent.Army.get_supply', 0), b=zero, offset='end')
+    fb.label('sup0_ok')
+    st = _state(fb, b, cx)
+    oce = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=oce, src=oc)
+    vo = b.call('ent.Entity.get_owner', oce)
+    fb.op('JNull', reg=vo, offset='war_ok')
+    fb.op('JEq', a=vo, b=own, offset='war_ok')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, own, vo), offset='end')
+    fb.label('war_ok')
+    # Fresh `ocpin` stamp from `aimod_occhold`: exact multi-guard + threat-pinned match
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, OCCHOLD_PIN_MAP), fb.dyn(0))
+    fb.op('JNull', reg=pv, offset='no_pin')
+    age = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=age, src=pv)
+    fb.op('Sub', dst=age, a=b.field(st, 'time'), b=age)
+    fb.op('JSLt', a=age, b=zero, offset='no_pin')
+    fb.op('JSLte', a=age, b=b.const('f64', OCCHOLD_PIN_TTL), offset='yes')
+    fb.label('no_pin')
+    # Active combat on ring: protect all in-range occupiers
+    fb.op('JTrue', cond=b.field(sg, 'contested'), offset='yes')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='yes')
     occ_apd = b.field(sg, 'occupyingArmies')
-    fb.op('JNull', reg=occ_apd, offset=u + 'ok')
+    fb.op('JNull', reg=occ_apd, offset='yes')
     occ_raw = b.field(occ_apd, 'array')
-    fb.op('JNull', reg=occ_raw, offset=u + 'ok')
+    fb.op('JNull', reg=occ_raw, offset='yes')
     occ_arr = b.cast(occ_raw, 'hl.types.ArrayObj')
-    fb.op('JNull', reg=occ_arr, offset=u + 'ok')
+    fb.op('JNull', reg=occ_arr, offset='yes')
     olen = b.field(occ_arr, 'length')
-    fb.op('JSLte', a=olen, b=b.const('i32', 0), offset=u + 'ok')
-    life_min = _ratio(fb, b, LIFE_CRIT)
-    big_i = b.const('i32', 0x7fffffff)
-    ki, ku = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('JSLte', a=olen, b=b.const('i32', 0), offset='yes')
+    is_la = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=is_la, value=False)
+    fb.op('JNull', reg=vo, offset='la_d')
+    fb.op('JEq', a=vo, b=own, offset='la_d')
+    kind = b.call('ent.comp.SiegeComponent.getOccupationActionKind', sg)
+    fb.op('JNull', reg=kind, offset='la_d')
+    fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Liberate'))), b=b.const('i32', 0), offset='la_y')
+    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='la_d')
+    fb.label('la_y')
+    fb.op('Bool', dst=is_la, value=True)
+    fb.label('la_d')
+    i0, one_i, two_i, big_i = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2), b.const('i32', 0x7fffffff)
+    healthy_min = _ratio(fb, b, PICK_LIFE)
+    ki, ku, kt = (fb.reg(cx.t('i32')) for _ in range(3))
+    lr = fb.reg(cx.t('f64'))
     best, bestr = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('ent.Army'))
     fb.op('Null', dst=best)
     fb.op('Null', dst=bestr)
     best_u, bestr_u = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=best_u, src=big_i)
     fb.op('Mov', dst=bestr_u, src=big_i)
-    x = _army_loop(fb, b, occ_arr, olen, ki, u + 'lp', u + 'dn')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', x), b=own, offset=u + 'lp')
-    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', x), offset=u + 'lp')
-    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, x), offset=u + 'lp')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', x), b=life_min, offset=u + 'lp')
+    a1, a2, a3 = (fb.reg(cx.t('ent.Army')) for _ in range(3))
+    t1, t2, t3 = (fb.reg(cx.t('i32')) for _ in range(3))
+    u1, u2, u3 = (fb.reg(cx.t('i32')) for _ in range(3))
+    for ar, tr, ur in ((a1, t1, u1), (a2, t2, u2), (a3, t3, u3)):
+        fb.op('Null', dst=ar)
+        fb.op('Mov', dst=tr, src=i0)
+        fb.op('Mov', dst=ur, src=big_i)
+    x = _army_loop(fb, b, occ_arr, olen, ki, 'lp', 'dn')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', x), b=own, offset='lp')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', x), offset='lp')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, x), offset='lp')
+    fb.op('Mov', dst=lr, src=b.call('ent.Entity.get_lifeRatio', x))
+    fb.op('JSLt', a=lr, b=life_min, offset='lp')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', x), b=zero, offset='lp_sok')
+    fb.op('JSLte', a=b.call('ent.Army.get_supply', x), b=zero, offset='lp')
+    fb.label('lp_sok')
     fb.op('Mov', dst=ku, src=b.field(x, '__uid'))
-    fb.op('JSGte', a=ku, b=best_u, offset=u + 'pr')
+    fb.op('JTrue', cond=is_la, offset='lp_la')
+    fb.op('JSGte', a=ku, b=best_u, offset='pr')
     fb.op('Mov', dst=best_u, src=ku)
     fb.op('Mov', dst=best, src=x)
-    fb.label(u + 'pr')
-    fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', x), offset=u + 'lp')
-    fb.op('JSGte', a=ku, b=bestr_u, offset=u + 'lp')
+    fb.label('pr')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', x), offset='lp')
+    fb.op('JSGte', a=ku, b=bestr_u, offset='lp')
     fb.op('Mov', dst=bestr_u, src=ku)
     fb.op('Mov', dst=bestr, src=x)
-    fb.op('JAlways', offset=u + 'lp')
-    fb.label(u + 'dn')
-    fb.op('JNull', reg=bestr, offset=u + 'ck')
+    fb.op('JAlways', offset='lp')
+    fb.label('lp_la')
+    fb.op('Mov', dst=kt, src=one_i)
+    fb.op('JSLt', a=lr, b=healthy_min, offset='la_h')
+    fb.op('Add', dst=kt, a=kt, b=two_i)
+    fb.label('la_h')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', x), offset='la_r')
+    fb.op('Add', dst=kt, a=kt, b=one_i)
+    fb.label('la_r')
+    _emit_guard_cmp(fb, kt, ku, t1, u1, 'la_2', 'la_s1')
+    fb.label('la_s1')
+    for dst_, src_ in ((a3, a2), (t3, t2), (u3, u2), (a2, a1), (t2, t1), (u2, u1)):
+        fb.op('Mov', dst=dst_, src=src_)
+    fb.op('Mov', dst=a1, src=x)
+    fb.op('Mov', dst=t1, src=kt)
+    fb.op('Mov', dst=u1, src=ku)
+    fb.op('JAlways', offset='lp')
+    fb.label('la_2')
+    _emit_guard_cmp(fb, kt, ku, t2, u2, 'la_3', 'la_s2')
+    fb.label('la_s2')
+    for dst_, src_ in ((a3, a2), (t3, t2), (u3, u2)):
+        fb.op('Mov', dst=dst_, src=src_)
+    fb.op('Mov', dst=a2, src=x)
+    fb.op('Mov', dst=t2, src=kt)
+    fb.op('Mov', dst=u2, src=ku)
+    fb.op('JAlways', offset='lp')
+    fb.label('la_3')
+    _emit_guard_cmp(fb, kt, ku, t3, u3, 'lp', 'la_s3')
+    fb.label('la_s3')
+    fb.op('Mov', dst=a3, src=x)
+    fb.op('Mov', dst=t3, src=kt)
+    fb.op('Mov', dst=u3, src=ku)
+    fb.op('JAlways', offset='lp')
+    fb.label('dn')
+    fb.op('JTrue', cond=is_la, offset='dn_la')
+    fb.op('JNull', reg=bestr, offset='ck')
     fb.op('Mov', dst=best, src=bestr)
-    fb.label(u + 'ck')
-    fb.op('JNull', reg=best, offset=u + 'fb')
-    fb.op('JNotEq', a=army, b=best, offset=no)
-    fb.op('JAlways', offset=u + 'ok')
-    fb.label(u + 'fb')
-    fb.op('JSGt', a=olen, b=b.const('i32', 1), offset=no)
-    fb.label(u + 'ok')
-    if occ_out is not None:
-        fb.op('Mov', dst=occ_out, src=oc)
-    if sg_out is not None:
-        fb.op('Mov', dst=sg_out, src=sg)
+    fb.label('ck')
+    fb.op('JNull', reg=best, offset='fb')
+    fb.op('JEq', a=0, b=best, offset='yes')
+    fb.op('JAlways', offset='end')
+    fb.label('dn_la')
+    fb.op('JNull', reg=a1, offset='fb')
+    fb.op('JEq', a=0, b=a1, offset='yes')
+    fb.op('JEq', a=0, b=a2, offset='yes')
+    fb.op('JEq', a=0, b=a3, offset='yes')
+    fb.op('JAlways', offset='end')
+    fb.label('fb')
+    fb.op('JSGt', a=olen, b=one_i, offset='end')
+    fb.label('yes')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_occ_guard_fid'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def _build_occ_leash_refuse(cx, new_ids=None):
+    """aimod_occ_leash(army: ent.Army, enemy: ent.Army, dae: f64) -> bool: True to refuse (`LV_OCCLEASH`) when an
+    `occhold`-pinned guard would have to walk beyond its weapon range (`dae > attackRange`) to chase an enemy outside
+    `isInOccupationRange`, OR chase a rim enemy (`dist(enemy, oc) > 20u`) when the guard already drifted `> 18u` or is
+    the last friendly in-range ground keeper on the village."""
+    fid = cx.__dict__.get('_occ_leash_fid')
+    if fid is not None:
+        if new_ids is not None:
+            new_ids.add(fid)
+            _build_occ_guard(cx, new_ids=new_ids)
+        return fid
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('ent.Army'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    ok = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=ok, fun=_build_occ_guard(cx, new_ids=new_ids), arg0=0)
+    fb.op('JFalse', cond=ok, offset='end')
+    ae, ee, oce = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=0)
+    fb.op('JSLte', a=2, b=b.call('ent.Entity.get_attackRange', ae), offset='end')
+    oc = b.field(0, 'occupiedStructure')
+    fb.op('JNull', reg=oc, offset='end')
+    sg = b.field(oc, 'siege')
+    fb.op('JNull', reg=sg, offset='end')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, 1), offset='refuse')
+    fb.op('Mov', dst=ee, src=1)
+    fb.op('Mov', dst=oce, src=oc)
+    den = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=den, src=b.call('ent.Entity.getDistTo', ee, oce))
+    fb.op('JSLte', a=den, b=b.const('f64', OCC_CHASE_MAX_D), offset='end')
+    dme = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dme, src=b.call('ent.Entity.getDistTo', ae, oce))
+    fb.op('JSGt', a=dme, b=b.const('f64', OCC_DRIFT_D), offset='refuse')
+    # Never let the last in-range friendly ground keeper walk past 20u toward the occupation rim
+    own = b.call('ent.Entity.get_owner', ae)
+    fb.op('JNull', reg=own, offset='refuse')
+    occ_apd = b.field(sg, 'occupyingArmies')
+    fb.op('JNull', reg=occ_apd, offset='refuse')
+    occ_raw = b.field(occ_apd, 'array')
+    fb.op('JNull', reg=occ_raw, offset='refuse')
+    occ_arr = b.cast(occ_raw, 'hl.types.ArrayObj')
+    fb.op('JNull', reg=occ_arr, offset='refuse')
+    ki, kcnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=kcnt, src=b.const('i32', 0))
+    x = _army_loop(fb, b, occ_arr, b.field(occ_arr, 'length'), ki, 'kl', 'kd')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', x), b=own, offset='kl')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', x), offset='kl')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, x), offset='kl')
+    fb.op('Incr', dst=kcnt)
+    fb.op('JAlways', offset='kl')
+    fb.label('kd')
+    fb.op('JSGt', a=kcnt, b=b.const('i32', 1), offset='end')
+    fb.label('refuse')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_occ_leash_fid'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def occ_keeper(fb, b, cx, army, no, *, occ_out=None, sg_out=None):
+    """Fall through ONLY when `army` (ent.Army register) is an `occhold`-pinned occupation guard (delegates to cached
+    `_build_occ_guard(cx)`, adding only 1 bool register at each call site). Jumps to `no` otherwise."""
+    ok = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=ok, fun=_build_occ_guard(cx), arg0=army)
+    fb.op('JFalse', cond=ok, offset=no)
+    if occ_out is not None or sg_out is not None:
+        oc = b.field(army, 'occupiedStructure')
+        fb.op('JNull', reg=oc, offset=no)
+        if occ_out is not None:
+            fb.op('Mov', dst=occ_out, src=oc)
+        if sg_out is not None:
+            sg = b.field(oc, 'siege')
+            fb.op('JNull', reg=sg, offset=no)
+            fb.op('Mov', dst=sg_out, src=sg)
 
 
 def _live_capture_target(fb, b, cx, army, fac, t, no):
@@ -202,7 +408,7 @@ def wave_chase(fb, b, cx, army, fac, te, t, no, member=None):
     fb.label(u + 'nf')
 
 
-def build_leave(cx):
+def build_leave(cx, new_ids=None):
     """aimod_leave(a, e, d) -> i32 (see the module doc). Traps its own errors: LV_OK."""
     from rules.bkcamp.go import BC_KS_GATHER_MAX  # go.py imports micro, which reads this module's helper by name only
     from rules.bkcamp.shared import BC_ARR_RING, BC_KS_AT
@@ -230,13 +436,12 @@ def build_leave(cx):
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     dae, ded, dad, dq = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=dae, src=b.call('ent.Entity.getDistTo', 0, 1))
-    # Designated occupation keeper leash BEFORE LV_FIRE: refuse chasing an enemy outside the occupation circle
-    # and beyond this army's own weapon range so melee keepers cannot be kited off an active occupation ring
-    # while ranged keepers can still shoot back in range and melee keepers can fight enemies inside the ring.
-    ksg = fb.reg(cx.t('ent.comp.SiegeComponent'))
-    occ_keeper(fb, b, cx, army, 'lv_nkp', sg_out=ksg)
-    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', ksg, enemy), offset='lv_nkp')
-    fb.op('JSLte', a=dae, b=b.call('ent.Entity.get_attackRange', 0), offset='lv_nkp')
+    # Multi-guard occupation leash BEFORE LV_FIRE: refuse chasing an enemy outside the occupation circle (or a rim
+    # enemy > 20u when already drifted > 18u or as the last in-range keeper) beyond weapon range, preventing melee
+    # guards from being kited past `isInOccupationRange` while letting ranged guards shoot in range.
+    olk = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=olk, fun=_build_occ_leash_refuse(cx, new_ids=new_ids), arg0=army, arg1=enemy, arg2=dae)
+    fb.op('JFalse', cond=olk, offset='lv_nkp')
     fb.op('Mov', dst=res, src=b.const('i32', LV_OCCLEASH))
     fb.op('JAlways', offset='end')
     fb.label('lv_nkp')

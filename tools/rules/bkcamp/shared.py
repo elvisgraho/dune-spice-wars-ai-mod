@@ -1289,6 +1289,4 @@ def _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, orders, new_id
         new_ids.add(fid)
     dst = fb.reg(cx.t('void')) if void is None else void
     fb.op('CallN', dst=dst, fun=fid, args=args)
-    from rules.bkcamp.capkeep import emit_rescue_decay_occ
-    emit_rescue_decay_occ(fb, cx, helpers, fac, st, new_ids=new_ids, void=dst)
     return fid

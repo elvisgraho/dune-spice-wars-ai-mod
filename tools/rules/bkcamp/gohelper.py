@@ -15,17 +15,17 @@ BC_GO_MIN_D = 0.70       # hard minimum total combat viability floor on D_eff = 
 BC_KITFIT_MIN_D = 0.85   # hard minimum total combat viability floor on D_eff for kitfit bypass without MDefenseSabotage
 BC_KIT_DG_K = 0.70       # MDefenseSabotage effective base-gun discount factor
 BC_BAIT_HP_MIN = 0.35    # min base lifeRatio for Army-First field-army baiting (finish nearly dead bases directly)
-BC_BAIT_DA_ABS = 250000.0  # min living enemy army Da for Army-First baiting
-BC_BAIT_DA_SHARE = 0.35  # min Da share of M_eff for Army-First baiting
+BC_BAIT_DA_ABS = 220000.0  # min living enemy army Da for Army-First baiting
+BC_BAIT_DA_SHARE = 0.30  # min Da share of M_eff for Army-First baiting
 BC_BAIT_PARITY = 1.15    # phase p1->p2 bait threshold: M_eff < 1.15 * (Da + Dg_eff)
 BC_BAIT_GO_PARITY = 1.10 # go.py kstrike bait threshold: rsum < 1.10 * (Da + Dg_eff)
-BC_BAIT_HOLD_MAX = 240.0 # s: max Phase-1 bait hold without >= 20% Da drop (no-deadlock safety valve)
-BC_BAIT_DROP_K = 0.80    # reset bait-hold clock whenever Da drops by >= 20% (da <= 0.80 * peak)
+BC_BAIT_HOLD_MAX = 240.0 # s: hard cap on Phase-1 bait hold (no-deadlock safety valve)
+BC_BAIT_DROP_K = 0.80    # legacy constant (kept exported; bait hold clock no longer resets on patrol dips)
 BC_BAIT_FRESH = 4 * BC_T # s: freshness window for BAIT_TGT posted by muster.py
 BAIT_TGT = 'bcbtt'       # faction -> reachable bait village Entity (posted by muster.py when sbait picks a leader border village)
 BAIT_TGT_T = 'bcbttt'    # faction -> timestamp of BAIT_TGT
-BAIT_HOLD_T = 'bcbht'    # base -> start time of current Phase-1 bait hold (reset on >= 20% Da drop or fresh muster)
-BAIT_HOLD_DA = 'bcbhd'   # base -> peak Da baseline for >= 20% drop reset during Phase-1 bait hold
+BAIT_HOLD_T = 'bcbht'    # faction -> start time of current Phase-1 bait hold (hard-capped at BC_BAIT_HOLD_MAX, cleared on nb=False or fresh muster)
+BAIT_HOLD_DA = 'bcbhd'   # faction -> initial Da snapshot when Phase-1 bait hold started
 
 
 def _emit_walk_time(fb, b, cx, helpers, unit, be, spd_ref, gmq, gst, glead, zero, tag, f_ring_at=None):
@@ -396,7 +396,7 @@ def emit_kitfit_viab(fb, b, cx, solo, kit, mc, mm_, deff, fail_lbl, m_reg, thr):
 
 def _emit_need_bait(cx, parity_k=BC_BAIT_PARITY):
     """Standalone HL helper: `need_bait(M_eff, Da, Dg, hp, kit, urg, late, anv) -> bool`.
-    True iff `!urg && !late && !anv && hp > 0.35`, AND `Da >= max(250_000, 0.35 * M_eff)`,
+    True iff `!urg && !late && !anv && hp > 0.35`, AND `Da >= max(220_000, 0.30 * M_eff)`,
     AND `M_eff < parity_k * (Da + Dg_eff)` where `Dg_eff = max(0, Dg) * (0.70 if kit else 1.0) * sqrt(hp)`."""
     fb = FB(cx, [cx.t('f64'), cx.t('f64'), cx.t('f64'), cx.t('f64'),
                  cx.t('bool'), cx.t('bool'), cx.t('bool'), cx.t('bool')], cx.t('bool'))
@@ -470,12 +470,12 @@ def _emit_bait_hold(cx, helpers, new_ids=None):
     hp = b.call('ent.Entity.get_lifeRatio', be)
     nb_fn = get_need_bait(cx, helpers, BC_BAIT_PARITY, new_ids=new_ids)
     fb.op('CallN', dst=nb, fun=nb_fn, args=[m_eff, da, dg, hp, kit, urg, late, anv])
-    be_d, fac_d = fb.dyn(be), fb.dyn(fac)
+    fac_d = fb.dyn(fac)
     ht_m = _global_map(fb, b, cx, BAIT_HOLD_T)
     hd_m = _global_map(fb, b, cx, BAIT_HOLD_DA)
     fb.op('JTrue', cond=nb, offset='chk_t')
-    b.call('haxe.ds.ObjectMap.remove', ht_m, be_d)
-    b.call('haxe.ds.ObjectMap.remove', hd_m, be_d)
+    b.call('haxe.ds.ObjectMap.remove', ht_m, fac_d)
+    b.call('haxe.ds.ObjectMap.remove', hd_m, fac_d)
     fb.op('JAlways', offset='end')
     fb.label('chk_t')
     btv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, BAIT_TGT), fac_d)
@@ -499,24 +499,21 @@ def _emit_bait_hold(cx, helpers, new_ids=None):
     fb.op('JEq', a=b.field(bsg, 'besiegingFaction'), b=fac, offset='bt_ok')
     fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', bsg), b=fac, offset='end')
     fb.label('bt_ok')
-    ht, hd, drop, el = (fb.reg(cx.t('f64')) for _ in range(4))
-    htv = b.call('haxe.ds.ObjectMap.get', ht_m, be_d)
+    ht, el, pht = (fb.reg(cx.t('f64')) for _ in range(3))
+    htv = b.call('haxe.ds.ObjectMap.get', ht_m, fac_d)
     fb.op('JNull', reg=htv, offset='bh_init')
-    hdv = b.call('haxe.ds.ObjectMap.get', hd_m, be_d)
-    fb.op('JNull', reg=hdv, offset='bh_init')
     fb.op('SafeCast', dst=ht, src=htv)
-    fb.op('SafeCast', dst=hd, src=hdv)
-    fb.op('Mul', dst=drop, a=hd, b=b.const('f64', float(BC_BAIT_DROP_K)))
-    fb.op('JSLte', a=da, b=drop, offset='bh_init')
-    fb.op('JSLte', a=da, b=hd, offset='bh_el')
-    b.call('haxe.ds.ObjectMap.set', hd_m, be_d, fb.dyn(da))
+    ptv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE_T), fb.dyn(be))
+    fb.op('JNull', reg=ptv, offset='bh_el')
+    fb.op('SafeCast', dst=pht, src=ptv)
+    fb.op('JSLt', a=ht, b=pht, offset='bh_init')
     fb.label('bh_el')
     fb.op('Sub', dst=el, a=t, b=ht)
     fb.op('JSGte', a=el, b=b.const('f64', float(BC_BAIT_HOLD_MAX)), offset='end')
     fb.op('JAlways', offset='bh_yes')
     fb.label('bh_init')
-    b.call('haxe.ds.ObjectMap.set', ht_m, be_d, fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.set', hd_m, be_d, fb.dyn(da))
+    b.call('haxe.ds.ObjectMap.set', ht_m, fac_d, fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', hd_m, fac_d, fb.dyn(da))
     fb.op('Mov', dst=el, src=zero)
     fb.label('bh_yes')
     fb.op('Bool', dst=res, value=True)
@@ -552,8 +549,18 @@ def _emit_go_bait_kfl(cx, helpers, arg_types, new_ids=None):
     fb.op('Mov', dst=ret, src=kfl)
     fb.op('JNull', reg=fac, offset='end')
     fb.op('JNull', reg=be, offset='end')
-    kit, urg, late, anv, nb = (fb.reg(cx.t('bool')) for _ in range(5))
     fac_d = fb.dyn(fac)
+    # If no bait village is posted OR the Phase-1 bait-hold cap already elapsed, let the Phase-2 wave commit.
+    btv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, BAIT_TGT), fac_d)
+    fb.op('JNull', reg=btv, offset='end')
+    htv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, BAIT_HOLD_T), fac_d)
+    fb.op('JNull', reg=htv, offset='gk_go')
+    ht, el = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=ht, src=htv)
+    fb.op('Sub', dst=el, a=b.field(_state(fb, b, cx), 'time'), b=ht)
+    fb.op('JSGte', a=el, b=b.const('f64', float(BC_BAIT_HOLD_MAX)), offset='end')
+    fb.label('gk_go')
+    kit, urg, late, anv, nb = (fb.reg(cx.t('bool')) for _ in range(5))
     for dst_r, mname, lbl in ((kit, 'bckit', 'gk_k'), (urg, 'bcurg', 'gk_u'),
                               (late, 'bclate', 'gk_l'), (anv, 'bcanv', 'gk_a')):
         fb.op('Bool', dst=dst_r, value=False)

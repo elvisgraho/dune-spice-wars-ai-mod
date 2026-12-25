@@ -58,7 +58,7 @@ RSV_C = 'rvc'   # map: faction -> StringMap resource id -> the units of it the h
 RSV_Q = 'rvq'   # map: faction -> StringMap resource id -> what the held pick is still short of (units; rules/need.py reads it as demand)
 RSV_H = 'rvh'   # map: faction -> StringMap resource id -> game time the current continuous hold began (caps rhold stalls)
 RSV_CD = 'rvcd' # map: faction -> StringMap resource id -> game time until which rhold is paused after a hold timeout
-WATER_HOLD_EXEMPT = 10  # net Water/day below which DewCollector / WindTrap bypass Plascrete reserve-hold
+WATER_HOLD_EXEMPT = 14  # net Water/day below which DewCollector / WindTrap bypass Plascrete reserve-hold (matches WDEM_WATER_CLEAR)
 RHOLD_MAX_T = 180      # s (6 game days): max continuous hold before releasing so village economy never freezes indefinitely
 RHOLD_MAIN_MAX_T = 420 # s (14 game days): max continuous hold for Main_* / SpacingGuildBranch (eliminates premature rrel)
 RHOLD_COOL_T = 90      # s (3 game days): breathing window after a hold timeout before the same resource may re-hold
@@ -557,7 +557,7 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
         fb.op('SafeCast', dst=hs, src=hv)
         fb.op('JSGte', a=cmp_, b=hs, offset=nxt)    # worth at least the waiting pick: not held
         if rid == 'Plascrete':
-            # Exempt DewCollector / WindTrap from Plascrete holds during Water emergencies (net Water < 10.0)
+            # Exempt DewCollector / WindTrap from Plascrete holds during Water emergencies (net Water < WATER_HOLD_EXEMPT)
             w_ok = _uid('rhw')
             fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_WATER)),
                   b=b.const('f64', WATER_HOLD_EXEMPT), offset=w_ok)

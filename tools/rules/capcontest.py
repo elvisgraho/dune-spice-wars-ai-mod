@@ -3,8 +3,10 @@ Pillage of a neutral village may skip the race rule. Split out of raid.py (rule 
 read one test."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.annex.supplyblock import get_vsup_1hop
 from rules.deploybase import DEPLOY_AU, DEPLOY_AU_FOLLOW, DEPLOY_RES_MAP
 from rules.hegfinish import VH_CAPS, VH_LIVE, VH_UIDS, _peace_ok
+from rules.quirks import _emit_mb_adj_hops
 
 
 def public_slot_uid(fb, b, cx, ld, ck, dst, gated=True):
@@ -178,15 +180,16 @@ def annex_budgets(fb, b, cx, fac):
     return soon, soon2
 
 
-def annex_now(fb, b, cx, helpers, fac, c, ce, soon, no, *, neutral_limit=None):
+def annex_now(fb, b, cx, helpers, fac, c, ce, soon, no, *, neutral_limit=None, new_ids=None):
     """Falls through when fac can annex village c (Structure register; ce = the same as Entity) now: its cost is above 0 and no more
-    than `soon` (_annex_soon), and an army of ours reaches it (aimod_vsupd, the supply check `areach` uses, a Supply Drop credited);
+    than `soon` (_annex_soon), and an army of ours reaches it (aimod_vsupd or get_vsup_1hop, the supply check `areach` uses, a Supply Drop credited);
     else jumps to `no`. Neutral Pillage checks also protect reachable 1-hop and discovered Spice villages up to
     `neutral_limit`. Return the cost register so only an affordable Annex can set the global raid skip."""
     u = _uid('anw')
     zero = b.const('f64', 0)
     j = fb.reg(cx.t('i32'))
     rok = fb.reg(cx.t('bool'))
+    v1hop = get_vsup_1hop(cx, helpers, helpers['land'], new_ids) if 'land' in helpers else helpers.get('_vsup_1hop')
     cost = _annex_cost(fb, b, cx, c, fac)
     fb.op('JSLte', a=cost, b=zero, offset=no)
     if neutral_limit is None:
@@ -201,6 +204,7 @@ def annex_now(fb, b, cx, helpers, fac, c, ce, soon, no, *, neutral_limit=None):
         cz = b.call('ent.Entity.get_zone', ce)
         fb.op('JNull', reg=cz, offset=no)
         fb.op('Call3', dst=hops, fun=gdb.findex.value, arg0=cz, arg1=fac, arg2=gnull)
+        _emit_mb_adj_hops(fb, b, cx, fac, cz, hops)
         fb.op('JEq', a=hops, b=b.const('i32', 1), offset=u + 'reach')
         fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', cz, fb.dyn(fac)), offset=no)
         fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', cz), offset=no)
@@ -212,13 +216,16 @@ def annex_now(fb, b, cx, helpers, fac, c, ce, soon, no, *, neutral_limit=None):
     ay = _army_loop(fb, b, arr, alen, j, u + 'a', u + 'd')
     fb.op('JNotNull', reg=b.field(ay, 'harvestComponent'), offset=u + 'a')
     fb.op('Call3', dst=rok, fun=helpers['vsupd'], arg0=fac, arg1=ay, arg2=ce)
+    if v1hop is not None:
+        fb.op('JTrue', cond=rok, offset=u + 'd')
+        fb.op('Call3', dst=rok, fun=v1hop, arg0=fac, arg1=ay, arg2=ce)
     fb.op('JFalse', cond=rok, offset=u + 'a')
     fb.label(u + 'd')
     fb.op('JFalse', cond=rok, offset=no)
     return cost
 
 
-def annex_afford(fb, b, cx, helpers, fac, ranked, sc, aff, okc, soon, limit):
+def annex_afford(fb, b, cx, helpers, fac, ranked, sc, aff, okc, soon, limit, *, new_ids=None):
     """Fills okc (ArrayObj of Structure, new and empty from the caller) with the neutral villages of `ranked` (raid.py: every
     candidate of vanilla's Annex scan) protected from Pillage: payable now or inside the neutral expansion limit, with projected
     production, and an army of ours reaches it (aimod_vsupd, the supply check `areach` uses, a Supply Drop credited). A candidate
@@ -258,7 +265,7 @@ def annex_afford(fb, b, cx, helpers, fac, ranked, sc, aff, okc, soon, limit):
     fb.op('JSLte', a=sf, b=zero, offset=u + 'l')
     fb.op('Bool', dst=scored, value=True)
     fb.label(u + 'k')
-    cost = annex_now(fb, b, cx, helpers, fac, c, ce, soon, u + 'l', neutral_limit=limit)
+    cost = annex_now(fb, b, cx, helpers, fac, c, ce, soon, u + 'l', neutral_limit=limit, new_ids=new_ids)
     b.call('hl.types.ArrayObj.push', okc, fb.dyn(c))
     # A protected future Annex blocks only this target. It cannot switch off raids elsewhere.
     fb.op('JSGt', a=cost, b=soon, offset=u + 'l')

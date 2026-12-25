@@ -8,6 +8,7 @@ quirk-matched domain outputs, 3-domain completion, Corrino 4-same-domain upkeep 
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.deploybase import DEPLOY_RES_MAP
 from rules.vgate import vanilla_gate
 
 INV_SOL_NET_MIN = -10     # min net Solari/day for InvestmentOffice unless Solari stock >= INV_SOL_STOCK_MIN
@@ -42,8 +43,14 @@ RH_MID_BONUS = 12         # mid Knowledge ramp bonus for ResearchHub when RH_KN_
 RH_WATER_MIN = 8          # min net Water/day for ResearchHub ramp bonus (preserves Water headroom before deficit)
 RH_MAX_COR_1HOP = 2       # max ResearchHubs per village (matches Corrino 1-hop 2x passive; stops 3x/4x slot spam)
 RH_MAX_OTHER = 1          # max ResearchHubs getting ramp bonus on non-Corrino / non-1-hop villages
-RH_SOL_NET_MIN = 20       # min net Solari/day for ResearchHub ramp bonus (unless Solari stock >= RH_SOL_STOCK_MIN)
-RH_SOL_STOCK_MIN = 400    # fallback Solari stock floor for ResearchHub ramp bonus
+RH_SOL_NET_MIN = 20       # min net Solari/day for first 2 ResearchHubs ramp bonus (unless stock >= RH_SOL_STOCK_MIN)
+RH_SOL_STOCK_MIN = 400    # fallback Solari stock floor for first 2 ResearchHubs ramp bonus
+RH_THIRD_CNT = 2          # empire-wide ResearchHub count at/above which Solari gating tightens (3rd+ ResearchHub)
+RH_THIRD_SOL_MIN = 35.0   # min net Solari/day for 3rd+ ResearchHub ramp & Corrino dup bonus (spicearb-safe)
+RH_CRUNCH_SOL_MIN = 25.0  # net Solari/day below which 3rd+ ResearchHub gets -RH_CRUNCH_PEN (unless stock bypass holds)
+RH_CRUNCH_PEN = 25        # score penalty on 3rd+ ResearchHub when sol_net < RH_CRUNCH_SOL_MIN
+SOL_STOCK_BYPASS = 950.0        # Solari stock bypassing 3rd+ PlascreteFactory/ResearchHub sol_net gates (when no dbres)
+SOL_STOCK_DBRES_BYPASS = 2500.0 # Solari stock bypassing those gates even while Corrino dbres Base #2 hold is active
 RES_NEED_CAP_NOBANK = 2   # max need for bank==0 resources (Water/Knowledge/FuelCell/CP); guards emit_need div-by-0 at stock < 0
 RES_NEED_CAP_BANK = 3     # max need for banked resources; guards Inf/NaN under extreme debt (int consts reuse B.const)
 WATER_EMERG_HI = 10       # net Water/day below which DewCollector gets tier-1 emergency boost (+40 best / +20 MB)
@@ -52,7 +59,7 @@ WATER_EMERG_BEST1 = 40    # added atop WFIRST_W (20) -> +60 on best open wind wh
 WATER_EMERG_BEST2 = 70    # added atop WFIRST_W (20) -> +90 on best open wind when wat < 6 (still < first-Spice Refinery)
 WATER_EMERG_ALT1 = 20     # added atop WMB_W (10) -> +30 on 1-hop MB village when 6 <= wat < 10
 WATER_EMERG_ALT2 = 35     # added atop WMB_W (10) -> +45 on 1-hop MB (or +35 on any open wind >= 2) when wat < 6
-WAT_MARG_MIN_STRUCTS = 5  # min owned structures before proactive midgame Water-margin boost activates
+WAT_MARG_MIN_STRUCTS = 4  # min owned structures before proactive midgame Water-margin boost activates
 WAT_MARG_HI = 14          # net Water/day below which DewCollector/WindTrap on wind >= 3 gets +WAT_MARG_BONUS_LO (+30)
 WAT_MARG_MID = 12         # net Water/day below which DewCollector/WindTrap on wind >= 2 gets +WAT_MARG_BONUS_LO (+30)
 WAT_MARG_LO = 8           # net Water/day below which DewCollector/WindTrap gets +WAT_MARG_BONUS_HI (+55)
@@ -68,8 +75,11 @@ MP_EMERG_BONUS_LO = 40    # tier-1 RecruitmentOffice boost when mp < 45 & mpn < 
 PC_NET_BASE = 45          # base Plascrete/day excess-penalty cap (plus PC_NET_PER_VIL x owned villages)
 PC_NET_PER_VIL = 6        # additional Plascrete/day headroom per owned village before excess penalty fires
 PC_EARLY_NET_MAX = 60     # net Plascrete/day below which first PlascreteFactory on an open village gets PC_EARLY_BONUS
-PC_EARLY_SOL_MIN = 40     # min net Solari/day for early PlascreteFactory ramp bonus
+PC_EARLY_SOL_MIN = 40     # min net Solari/day for early PlascreteFactory ramp bonus (first 2 factories)
 PC_EARLY_WAT_MIN = 12     # min net Water/day for early PlascreteFactory ramp bonus
+PC_EARLY_MAX = 2          # empire-wide PlascreteFactory count at/above which 3rd+ factory requires PC_THIRD_SOL_MIN
+PC_THIRD_SOL_MIN = 35.0   # min net Solari/day for 3rd+ PlascreteFactory (spicearb-safe; bypassed on high stock)
+PC_THIRD_GLASS_SOL_MIN = 30  # lower Solari net floor for 3rd+ PlascreteFactory on GlassSculptors villages
 PC_EARLY_BONUS = 28       # early PlascreteFactory ramp bonus (gets 2 early factories online by g=650)
 PC_DUP_NET_MIN = 75       # net Plascrete/day at/above which a 2nd+ non-GlassSculptors PlascreteFactory gets penalized
 PC_STOCK_NET_MIN = 65     # min net Plascrete/day before stock >= PC_STOCK_CAP triggers excess penalty
@@ -103,7 +113,7 @@ MAINT_LOW_BONUS_HI = 42         # added atop MAINT_W (28 -> +70) when sol_net < 
 SILO_EARLY_WAT_MIN = 10         # min net Water/day for early SpiceSilos bonus (-2 Water/d upkeep)
 SILO_EARLY_MAX = 2              # empire-wide SpiceSilos cap for early SpiceSilos timing bonus
 SILO_EARLY_BONUS = 25           # extra SpiceSilos boost (+50 total atop SILO_W) on/adj to owned Spice with Refinery
-FULL_VILLAGE_KEEP = ('Refinery', 'MissileBattery', 'CraftsWorkshop', 'SpacingGuildBranch', 'Airfield')
+FULL_VILLAGE_KEEP = ('Refinery', 'MissileBattery', 'CraftsWorkshop', 'SpacingGuildBranch', 'Airfield', 'WaterExtractor')
 
 ECO_DOM_QUIRKS = frozenset({'Merchants', 'DesertMiners'})
 STATE_DOM_QUIRKS = frozenset({'DataBrokers', 'StrongNetwork'})
@@ -310,9 +320,32 @@ def _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, gkc, nref, do
     fb.label(u + 'nx')
 
 
-def emit_full_village_skip(fb, b, cx, s, ks, why, nan_lbl):
+def _emit_fac_upg_cnt(fb, cx, fac, kind_reg):
+    """i32 reg: `fac.getUpgradeFactionCount(kind_reg, null)`."""
+    gufc = cx.fn('ent.Faction.getUpgradeFactionCount')
+    fnul = fb.reg(cx.code.types[gufc.type.value].definition.args[2].value)
+    fb.op('Null', dst=fnul)
+    cnt = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=cnt, fun=gufc.findex.value, arg0=fac, arg1=kind_reg, arg2=fnul)
+    return cnt
+
+
+def _emit_sol_stock_bypass(fb, b, cx, fac, ok_lbl):
+    """Jump to `ok_lbl` when `sol_stock >= SOL_STOCK_BYPASS` (950) and either `dbres[fac]` is inactive or
+    `sol_stock >= SOL_STOCK_DBRES_BYPASS` (2500), so `spicearb`-suppressed `sol_net` never stalls 3rd+ buildings."""
+    u = _uid('ssb')
+    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSLt', a=sol, b=b.const('f64', SOL_STOCK_BYPASS), offset=u + 'n')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac)),
+          offset=ok_lbl)
+    fb.op('JSGte', a=sol, b=b.const('f64', SOL_STOCK_DBRES_BYPASS), offset=ok_lbl)
+    fb.label(u + 'n')
+
+
+def emit_full_village_skip(fb, b, cx, fac, s, ks, why, nan_lbl):
     """Immediately drop (`NaN`, why=`full`) ordinary village building pairs on full villages (`getEmptyOutpostSlots <= 0`),
-    exempting only the 5 kinds with intentional full-village demolition/swap handlers (`FULL_VILLAGE_KEEP`)."""
+    exempting `FULL_VILLAGE_KEEP` unconditionally (`rules/wdem.py` already runs upstream for water crises)."""
+    del fac
     zi = b.const('i32', 0)
     u = _uid('fvs')
     done, vil = u + 'd', u + 'v'
@@ -333,18 +366,28 @@ def emit_full_village_skip(fb, b, cx, s, ks, why, nan_lbl):
 
 def emit_pc_early_ramp(fb, b, cx, fac, s, up, res):
     """Boost the first `PlascreteFactory` on an open village by `+PC_EARLY_BONUS` (+28) while net Plascrete < 60/d,
-    Solari net >= 40/d, and Water net >= 12/d (gets 2 early factories online by g=650)."""
+    Water net >= 12/d, and Solari net >= `PC_EARLY_SOL_MIN` (40, first 2) / `PC_THIRD_SOL_MIN` (35, 3rd+) or
+    `_emit_sol_stock_bypass` holds."""
     zi = b.const('i32', 0)
     u = _uid('pcr')
-    done = u + 'd'
+    done, s_ok, c3 = u + 'd', u + 's', u + 'c3'
     fb.op('JNull', reg=up, offset=done)
     fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset=done)
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_PLASCRETE)),
           b=b.const('f64', PC_EARLY_NET_MAX), offset=done)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', PC_EARLY_SOL_MIN), offset=done)
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
           b=b.const('f64', PC_EARLY_WAT_MIN), offset=done)
+    soln = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
+    fcnt = _emit_fac_upg_cnt(fb, cx, fac, fb.string('PlascreteFactory'))
+    fb.op('JSGte', a=fcnt, b=b.const('i32', PC_EARLY_MAX), offset=c3)
+    fb.op('JSGte', a=soln, b=b.const('f64', PC_EARLY_SOL_MIN), offset=s_ok)
+    _emit_sol_stock_bypass(fb, b, cx, fac, s_ok)
+    fb.op('JAlways', offset=done)
+    fb.label(c3)
+    fb.op('JSGte', a=soln, b=b.const('f64', PC_THIRD_SOL_MIN), offset=s_ok)
+    _emit_sol_stock_bypass(fb, b, cx, fac, s_ok)
+    fb.op('JAlways', offset=done)
+    fb.label(s_ok)
     gkc = cx.fn('logic.Upgrades.getKindCount')
     nref = fb.reg(cx.code.types[gkc.type.value].definition.args[2].value)
     fb.op('Null', dst=nref)
@@ -358,21 +401,30 @@ def emit_pc_early_ramp(fb, b, cx, fac, s, up, res):
 def emit_pc_excess_pen(fb, b, cx, fac, up, qf, res, pc_stock_cap, pc_excess_pen, pc_net_floor):
     """Apply `-pc_excess_pen` to `PlascreteFactory` once net Plascrete/day reaches the village-scaled cap
     `max(pc_net_floor, PC_NET_BASE + PC_NET_PER_VIL * villages)`, or on a 2nd+ non-`GlassSculptors` factory when
-    net >= `PC_DUP_NET_MIN` (75), or when stock >= `pc_stock_cap` with net >= `PC_STOCK_NET_MIN`. Exempts only actual
-    `GlassSculptors` quirk villages, and disables even that exemption under hard saturation (`pc >= PC_HARD_STOCK` &
-    `pcn >= PC_HARD_NET`) or Solari crunch (`pc >= pc_stock_cap` & `pcn >= PC_HARD_SOLN_PCN` & `soln < PC_HARD_SOLN`)."""
+    net >= `PC_DUP_NET_MIN` (75), or on a 3rd+ empire-wide factory while `soln < PC_THIRD_SOL_MIN` (35; 30 on
+    `GlassSculptors`, bypassed by `_emit_sol_stock_bypass`), or when stock >= `pc_stock_cap` with net >=
+    `PC_STOCK_NET_MIN`. Exempts only actual `GlassSculptors` quirk villages, and disables even that exemption under
+    hard saturation (`pc >= PC_HARD_STOCK` & `pcn >= PC_HARD_NET`) or Solari crunch (`pc >= pc_stock_cap` &
+    `pcn >= PC_HARD_SOLN_PCN` & `soln < PC_HARD_SOLN`)."""
     f64 = cx.t('f64')
     u = _uid('pcx')
-    done, pen, chk_q, nc = u + 'x', u + 'p', u + 'q', u + 'nc'
+    done, pen, chk_q, nc, chk3 = u + 'x', u + 'p', u + 'q', u + 'nc', u + 'c3'
     pcn = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_PLASCRETE))
     pc = b.call('ent.Faction.getResource', fac, b.const('i32', RES_PLASCRETE))
+    soln = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
     fb.op('JSLt', a=pc, b=b.const('f64', PC_HARD_STOCK), offset=u + 'hs')
     fb.op('JSGte', a=pcn, b=b.const('f64', PC_HARD_NET), offset=pen)
     fb.label(u + 'hs')
-    fb.op('JSLt', a=pc, b=b.const('f64', pc_stock_cap), offset=chk_q)
-    fb.op('JSLt', a=pcn, b=b.const('f64', PC_HARD_SOLN_PCN), offset=chk_q)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', PC_HARD_SOLN), offset=pen)
+    fb.op('JSLt', a=pc, b=b.const('f64', pc_stock_cap), offset=chk3)
+    fb.op('JSLt', a=pcn, b=b.const('f64', PC_HARD_SOLN_PCN), offset=chk3)
+    fb.op('JSLt', a=soln, b=b.const('f64', PC_HARD_SOLN), offset=pen)
+    fb.label(chk3)
+    fcnt = _emit_fac_upg_cnt(fb, cx, fac, fb.string('PlascreteFactory'))
+    fb.op('JSLt', a=fcnt, b=b.const('i32', PC_EARLY_MAX), offset=chk_q)
+    fb.op('JSGte', a=soln, b=b.const('f64', PC_THIRD_SOL_MIN), offset=chk_q)
+    _emit_sol_stock_bypass(fb, b, cx, fac, chk_q)
+    fb.op('JFalse', cond=qf['has_glass'], offset=pen)
+    fb.op('JSLt', a=soln, b=b.const('f64', PC_THIRD_GLASS_SOL_MIN), offset=pen)
     fb.label(chk_q)
     fb.op('JTrue', cond=qf['has_glass'], offset=done)
     fb.op('JNull', reg=up, offset=u + 'nd')
@@ -437,6 +489,29 @@ def _emit_mb_adj_hops(fb, b, cx, fac, z, hops):
     fb.label(done)
 
 
+def get_mb_adj_hops(cx, helpers, new_ids):
+    """Return cached HL helper `(ent.Faction, ent.Zone, i32) -> i32` setting `hops = 1` if `z` borders any owned
+    active Main Base in `fac.mainBases` (shared by `econ.py`, `wdem.py`, and `emit_quirk_building_bonus`)."""
+    fid = helpers.get('_mb_adj_hops')
+    if fid is not None:
+        return fid
+    i32 = cx.t('i32')
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Zone'), i32], i32)
+    b = B(fb)
+    res = fb.reg(i32)
+    fb.op('Mov', dst=res, src=2)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    _emit_mb_adj_hops(fb, b, cx, 0, 1, res)
+    fb.label('done')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    new_ids.add(fid)
+    helpers['_mb_adj_hops'] = fid
+    return fid
+
+
 def clamp_res_need(fb, b, cx, need, bank):
     """Clamp `need` (f64 reg from `need.emit_need`) to `[-1, cap]` so `bank == 0` resources in deficit (`stock < 0`,
     where `emit_need` divides `0 - stock` by `b2 == 0.0` -> `+Inf`) and `NaN` never corrupt `econ.py` scores to
@@ -465,7 +540,9 @@ def emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb):
     fb.op('Add', dst=wb, a=wb, b=b.const('f64', WATER_EMERG_BEST1))
     fb.op('JAlways', offset=done)
     fb.label(u + 'm1')
-    fb.op('JFalse', cond=wmb, offset=done)
+    fb.op('JTrue', cond=wmb, offset=u + 'a1')
+    fb.op('JSLt', a=wfr, b=b.const('f64', 2), offset=done)
+    fb.label(u + 'a1')
     fb.op('Add', dst=wb, a=wb, b=b.const('f64', WATER_EMERG_ALT1))
     fb.op('JAlways', offset=done)
     fb.label(u + 'lo')
@@ -620,22 +697,36 @@ def _emit_rh_ramp(fb, b, cx, fac, up, k, res, is_cor, hops, gkc, nref, nan_lbl=N
     """Cap per-village `ResearchHub` stacking (`>= RH_MAX_COR_1HOP` (2) -> hard NaN veto via `nan_lbl` so no village
     ever builds 3-4 ResearchHubs; `>= RH_MAX_OTHER` (1) on non-Corrino / non-1-hop skips ramp) and boost `ResearchHub`
     while Knowledge lags (`< RH_KN_LOW` -> `+RH_LOW_BONUS`, `< RH_KN_MID` -> `+RH_MID_BONUS`), gated on Water >=
-    `RH_WATER_MIN` (10) and Solari net >= `RH_SOL_NET_MIN` or stock >= `RH_SOL_STOCK_MIN`."""
+    `RH_WATER_MIN` (8). First 2 empire-wide hubs require Solari net >= `RH_SOL_NET_MIN` or stock >= `RH_SOL_STOCK_MIN`;
+    3rd+ require Solari net >= `RH_THIRD_SOL_MIN` (35) and take `-RH_CRUNCH_PEN` when Solari net < `RH_CRUNCH_SOL_MIN`
+    (25), both bypassed when `_emit_sol_stock_bypass` holds."""
     u = _uid('rhr')
-    done, sok, mid = u + 'd', u + 's', u + 'm'
+    done, sok, mid, s2 = u + 'd', u + 's', u + 'm', u + 's2'
     zi, i1 = b.const('i32', 0), b.const('i32', 1)
     fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('ResearchHub'))), b=zi, offset=done)
     rcnt = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=rcnt, fun=gkc.findex.value, arg0=up, arg1=k, arg2=nref)
     fb.op('JSGte', a=rcnt, b=b.const('i32', RH_MAX_COR_1HOP), offset=nan_lbl if nan_lbl is not None else done)
+    fcnt = _emit_fac_upg_cnt(fb, cx, fac, k)
+    soln = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSLt', a=fcnt, b=b.const('i32', RH_THIRD_CNT), offset=u + 'r1')
+    fb.op('JSGte', a=soln, b=b.const('f64', RH_CRUNCH_SOL_MIN), offset=u + 'r1')
+    _emit_sol_stock_bypass(fb, b, cx, fac, u + 'r1')
+    fb.op('Sub', dst=res, a=res, b=b.const('f64', RH_CRUNCH_PEN))
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'r1')
     fb.op('JSLt', a=rcnt, b=b.const('i32', RH_MAX_OTHER), offset=u + 'rok')
     fb.op('JFalse', cond=is_cor, offset=done)
     fb.op('JNotEq', a=hops, b=i1, offset=done)
     fb.label(u + 'rok')
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
           b=b.const('f64', RH_WATER_MIN), offset=done)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', RH_SOL_NET_MIN), offset=sok)
+    fb.op('JSLt', a=fcnt, b=b.const('i32', RH_THIRD_CNT), offset=s2)
+    fb.op('JSGte', a=soln, b=b.const('f64', RH_THIRD_SOL_MIN), offset=sok)
+    _emit_sol_stock_bypass(fb, b, cx, fac, sok)
+    fb.op('JAlways', offset=done)
+    fb.label(s2)
+    fb.op('JSGte', a=soln, b=b.const('f64', RH_SOL_NET_MIN), offset=sok)
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
           b=b.const('f64', RH_SOL_STOCK_MIN), offset=done)
     fb.label(sok)
@@ -649,9 +740,10 @@ def _emit_rh_ramp(fb, b, cx, fac, up, k, res, is_cor, hops, gkc, nref, nan_lbl=N
     fb.label(done)
 
 
-def _emit_cor_double_stack(fb, b, cx, s, up, k, res, is_cor, hops, gkc, nref):
+def _emit_cor_double_stack(fb, b, cx, fac, s, up, k, res, is_cor, hops, gkc, nref):
     """Reward Corrino 2x stacking of high-ROI buildings (`COR_DUP_BONUS`) on 1-hop Main-Base-adjacent villages
-    when an empty slot exists and the village already holds exactly 1 copy of `k`."""
+    when an empty slot exists and the village already holds exactly 1 copy of `k` (gating `ResearchHub` dupes on
+    `sol_net >= RH_THIRD_SOL_MIN` or `_emit_sol_stock_bypass` once >= 2 `ResearchHub`s exist empire-wide)."""
     i32 = cx.t('i32')
     zi, i1 = b.const('i32', 0), b.const('i32', 1)
     u = _uid('cds')
@@ -665,6 +757,15 @@ def _emit_cor_double_stack(fb, b, cx, s, up, k, res, is_cor, hops, gkc, nref):
     for bid, bonus in COR_DUP_BONUS:
         nx = _uid('cdx')
         fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string(bid))), b=zi, offset=nx)
+        if bid == 'ResearchHub':
+            fcnt = _emit_fac_upg_cnt(fb, cx, fac, k)
+            r_ok = _uid('cdr')
+            fb.op('JSLt', a=fcnt, b=b.const('i32', RH_THIRD_CNT), offset=r_ok)
+            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
+                  b=b.const('f64', RH_THIRD_SOL_MIN), offset=r_ok)
+            _emit_sol_stock_bypass(fb, b, cx, fac, r_ok)
+            fb.op('JAlways', offset=done)
+            fb.label(r_ok)
         fb.op('Add', dst=res, a=res, b=b.const('f64', bonus))
         fb.op('JAlways', offset=done)
         fb.label(nx)
@@ -672,7 +773,7 @@ def _emit_cor_double_stack(fb, b, cx, s, up, k, res, is_cor, hops, gkc, nref):
 
 
 def _emit_water_margin_boost(fb, b, cx, s, fac, k, z, res):
-    """Proactive midgame Water-margin boost for `DewCollector` / `WindTrap` once `structs >= WAT_MARG_MIN_STRUCTS` (5):
+    """Proactive midgame Water-margin boost for `DewCollector` / `WindTrap` once `structs >= WAT_MARG_MIN_STRUCTS` (4):
     `+WAT_MARG_BONUS_HI` (+55) when net Water < `WAT_MARG_LO` (8, wind >= 1), `+WAT_MARG_BONUS_LO` (+30) when
     `< WAT_MARG_MID` (12, wind >= 2) or `< WAT_MARG_HI` (14, wind >= 3), keeping Water >= 12-15."""
     zi = b.const('i32', 0)
@@ -721,11 +822,7 @@ def _emit_early_silo_bonus(fb, b, cx, s, fac, up, k, z, res, gkc, nref):
     kcnt = fb.reg(i32)
     fb.op('Call3', dst=kcnt, fun=gkc.findex.value, arg0=up, arg1=k, arg2=nref)
     fb.op('JNotEq', a=kcnt, b=zi, offset=done)
-    gufc = cx.fn('ent.Faction.getUpgradeFactionCount')
-    fnul = fb.reg(cx.code.types[gufc.type.value].definition.args[2].value)
-    fb.op('Null', dst=fnul)
-    fcnt = fb.reg(i32)
-    fb.op('Call3', dst=fcnt, fun=gufc.findex.value, arg0=fac, arg1=k, arg2=fnul)
+    fcnt = _emit_fac_upg_cnt(fb, cx, fac, k)
     fb.op('JSGte', a=fcnt, b=b.const('i32', SILO_EARLY_MAX), offset=done)
     ref_k = fb.string('Refinery')
     rcnt = fb.reg(i32)
@@ -756,7 +853,7 @@ def _emit_early_silo_bonus(fb, b, cx, s, fac, up, k, z, res, gkc, nref):
     fb.label(done)
 
 
-def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_pc, nan_lbl=None):
+def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_pc, nan_lbl=None, mb_adj_fn=None):
     """Add village quirk-stacking, InvestmentOffice, PropagandaOffice, ProcessingPlant, 3-domain completion,
     and Corrino 4-same-domain AdministrativeConsolidation bonuses to `res` (village structures only)."""
     i32, f64 = cx.t('i32'), cx.t('f64')
@@ -789,7 +886,10 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
     fb.op('Null', dst=gnull)
     fb.op('Call3', dst=hops, fun=gdb.findex.value, arg0=z, arg1=fac, arg2=gnull)
     fb.label(u + 'nh')
-    _emit_mb_adj_hops(fb, b, cx, fac, z, hops)
+    if mb_adj_fn is not None:
+        fb.op('Call3', dst=hops, fun=mb_adj_fn, arg0=fac, arg1=z, arg2=hops)
+    else:
+        _emit_mb_adj_hops(fb, b, cx, fac, z, hops)
 
     stacks, tmp = fb.reg(f64), fb.reg(f64)
     fb.op('Mov', dst=stacks, src=b.const('f64', 1))
@@ -811,7 +911,7 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
     # InvestmentOffice & PropagandaOffice
     _emit_inv_prop(fb, b, cx, s, fac, k, z, qf, res, is_cor, hops, gkc, nref, done, dom_chk, nan_lbl=nan_lbl)
 
-    # Proactive midgame Water-margin boost on DewCollector / WindTrap (structs >= 5, wat_net < 12)
+    # Proactive midgame Water-margin boost on DewCollector / WindTrap (structs >= 4, wat_net < 14)
     _emit_water_margin_boost(fb, b, cx, s, fac, k, z, res)
 
     # WaterTraders -> +1.0 * stacks * wind * rv_sol on DewCollector
@@ -932,7 +1032,7 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
 
     # Corrino 1-hop 2x stacking of high-ROI buildings (SpiceSilos, InvestmentOffice, ResearchHub, Marketplace, CraftsWorkshop)
     fb.label(u + 'dup')
-    _emit_cor_double_stack(fb, b, cx, s, up, k, res, is_cor, hops, gkc, nref)
+    _emit_cor_double_stack(fb, b, cx, fac, s, up, k, res, is_cor, hops, gkc, nref)
     fb.label(done)
 
 

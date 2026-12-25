@@ -8,12 +8,8 @@ from rules.armyclaims import _bk_partner, _bk_target
 from rules import bkstate as bks
 from rules.annex.valuation import _annex_value
 from rules.annex.corrino import emit_bkden_exempt, emit_is_corrino
-from rules.annex.pannexreach import emit_pannex_reach
-from rules.annex.dropwant import emit_drop_want
 from rules.annex.pannexsweep import emit_pannex_sweep
-from rules.pannexpolicy import _pannex_holder
-from rules.annex.supplyblock import build_supply_block, emit_aend_fresh, emit_base1_reach  # noqa: F401  re-exported (rules/annex/__init__.py)
-from rules.goals import _capture_focus
+from rules.annex.supplyblock import build_supply_block, emit_areach  # noqa: F401  build_supply_block re-exported (rules/annex/__init__.py)
 from rules.capcontest import public_slot_uid
 from rules.pressmode import PM_ANNEX, PM_LIBERATE
 
@@ -882,78 +878,8 @@ def build_scoring(cx, new_ids, helpers):
     # (the supply reach drop below runs AFTER the focus: it fires only on a pass after a launch that ended NotEnoughArmies /
     # ArmyNotStrongEnough, so an unreachable village was in the list one pass and out the next and the focus dropped it `gone`
     # and swapped back: killplan 071904, 18 of 29 `afocus` sets within 40 g, every `gone` on an `areach` row's game time)
-    # supply reach (choamcouncil 011037: Harkonnen's 12 healthy armies, `au` 262-312, sat g1391-1589 while the picks went to
-    # Qadram / Hal-Al'fir / Alifiel / Ashesek 264-670 away: rules/join.py `trippick` dropped every army (no walk passes
-    # vanilla's siege supply check), cand 0, NotEnoughArmies; the `pick` simulation takes every army unfiltered, so it
-    # said sel 3-6). After a launch that ended NotEnoughArmies / ArmyNotStrongEnough, an Annex / Pillage candidate that
-    # no army of ours reaches (aimod_vsup, the same check) is dropped, so the gauge goes on to one an army can walk to.
-    # The faction's capture focus (own `afocus` or external goal) that no army reaches gets its Peaceful Annexation on any
-    # pass, launch or not (killplan 20261218-071904: Yanit g2330-2490, no launch was ever made, so the drop never ran).
-    # Logs `areach` (f, n dropped) per faction per 60 s
-    rk_go, rk_no = _uid('rkg'), _uid('rkn')
-    fb.op('JEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=rk_go)
-    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Pillage'))), b=b.const('i32', 0), offset=rk_no)
-    fb.label(rk_go)
-    # rkg = the DROP runs (a launch of this faction ended NotEnoughArmies / ArmyNotStrongEnough). Without it only the
-    # Peaceful Annexation of the faction's capture focus runs (holder faction, Annex scan): the reach test below is read once
-    # per candidate and both outcomes (drop, Peaceful Annexation) follow from it (annex/pannexreach.py)
-    rkg = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=rkg, value=False)
-    rkt = fb.reg(cx.t('i32'))  # the focus village's `__uid` (read only when rkg is false; 0 on the drop path)
-    fb.op('Mov', dst=rkt, src=b.const('i32', 0))
-    rk_yes, rk_pa, rk_body = _uid('rky'), _uid('rkq'), _uid('rkb')
-    emit_aend_fresh(fb, b, cx, 1, ('NotEnoughArmies', 'ArmyNotStrongEnough'), rk_yes, rk_pa)
-    fb.label(rk_pa)
-    fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=rk_no)
-    _pannex_holder(fb, b, cx, 1, rk_no)
-    _fx, rktg, _rev = _capture_focus(fb, b, cx, 1, rk_no)
-    fb.op('Mov', dst=rkt, src=rktg)
-    fb.op('JAlways', offset=rk_body)
-    fb.label(rk_yes)
-    fb.op('Bool', dst=rkg, value=True)
-    fb.label(rk_body)
-    rkd = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=rkd, src=b.const('i32', 0))
-    rkused = fb.reg(cx.t('bool'))  # a Peaceful Annexation was started this pass (one at a time)
-    fb.op('Bool', dst=rkused, value=False)
-    rkpw = fb.reg(cx.t('String'))  # why the ability was not used on the last neutral village dropped (row `areach`)
-    fb.op('Null', dst=rkpw)
-    rki, rkj = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=rki, src=b.const('i32', 0))
-    rke = fb.reg(cx.t('ent.Entity'))
-    rkok, rkha = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    b.loop_head('rkc')
-    fb.op('JSGte', a=rki, b=n, offset='rkdone')
-    fb.op('Mov', dst=rke, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, rki), 'ent.Entity'))
-    fb.op('Incr', dst=rki)
-    fb.op('JNull', reg=rke, offset='rkc')
-    rkuo = _uid('rku')
-    fb.op('JTrue', cond=rkg, offset=rkuo)
-    fb.op('JNotEq', a=b.cast(fb.get(rke, '__uid'), 'i32'), b=rkt, offset='rkc')  # no drop: only the focus is judged
-    fb.label(rkuo)
-    rka, rkl = _my_armies(fb, b, 1, 'rkc')
-    fb.op('Bool', dst=rkha, value=False)
-    rky = _army_loop(fb, b, rka, rkl, rkj, 'rka', 'rkrm')
-    fb.op('JNotNull', reg=b.field(rky, 'harvestComponent'), offset='rka')
-    fb.op('Bool', dst=rkha, value=True)
-    fb.op('Call3', dst=rkok, fun=helpers['vsupd'], arg0=1, arg1=rky, arg2=rke)
-    fb.op('JTrue', cond=rkok, offset='rkc')
-    fb.op('JAlways', offset='rka')
-    fb.label('rkrm')
-    emit_base1_reach(fb, b, cx, 1, rke, rkha, h1gdb, h1gn, 'rkc')  # 1-hop Main Base ring (incl. ImpBase #2) is reachable
-    emit_drop_want(fb, b, cx, helpers, rke)  # a faction without the ability: a payable village behind supply wants a Supply Drop (annex/dropwant.py)
-    emit_pannex_reach(fb, b, cx, helpers, rke, rkused, rkpw)  # neutral: the Peaceful Annexation first (annex/pannexreach.py)
-    fb.op('JFalse', cond=rkg, offset='rkc')  # the focus stays a candidate: an army that comes within reach still annexes it
-    b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(rke))
-    fb.op('Incr', dst=rkd)
-    fb.op('JAlways', offset='rkc')
-    fb.label('rkdone')
-    fb.op('JSLte', a=rkd, b=b.const('i32', 0), offset=rk_no)
-    _throttle(fb, b, cx, 'areach', 1, 60, rk_no)
-    rkf = fb.reg(cx.t('f64'))
-    fb.op('ToSFloat', dst=rkf, src=rkd)
-    _log_ev(fb, b, cx, helpers, 'areach', [('f', fb.get(1, 'kind')), ('n', rkf), ('pa', rkpw)])
-    fb.label(rk_no)
+    # supply reach drop + Peaceful Annexation focus check (extracted to annex/supplyblock.py `emit_areach` for rule-size headroom)
+    emit_areach(fb, b, cx, helpers, n, res, new_ids)
     emit_pannex_sweep(fb, b, cx, helpers)  # neutral villages outside vanilla's list: the ability is asked on every Annex pass (annex/pannexsweep.py)
     if helpers.get('goalw') is not None:  # an accepted capture goal (rules/goals.py build_goal_weight)
         fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['goalw'], arg0=0, arg1=1, arg2=2, arg3=res)

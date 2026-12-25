@@ -194,7 +194,7 @@ def _install(cx, helpers, new_ids):
     helpers['wormonly'] = build_wormheld(cx, rally=False)  # aimod_wormonly before the micro fixes: our-hold asks it (rules/micro.py)
     helpers['wormnear'] = build_wormheld(cx, rally=False, zone=False)
     new_ids.add(helpers['wormnear'])
-    helpers['leave'] = build_leave(cx)  # rules/leave.py: whether contact warrants leaving the route (micro, strike, raze read it)
+    helpers['leave'] = build_leave(cx, new_ids)  # rules/leave.py: whether contact warrants leaving the route (micro, strike, raze read it)
     new_ids.add(helpers['leave'])
     busy.update(fix_micro_inputs(cx, helpers, new_ids))  # rules/micro.py: vanilla micro re-sends every tick
     pw = build_pw(cx)
@@ -211,6 +211,7 @@ def _install(cx, helpers, new_ids):
     unsafe = build_unsafe(cx, hsafe, own, pw, terrain)
     helpers['unsafe'] = unsafe  # _nearest_home (rotation, built in build_retreat; rsguard, leash) rates structures with it
     land = build_land(cx)
+    helpers['land'] = land  # shared by fieldable / capcontest / siege / join / annex scoring (get_vsup_1hop + Liberate reach)
     supok = build_supok(cx)
     short = build_short(cx, land, supok)
     helpers['short'] = short  # vanilla Defense picks: absolute supply test (rules/heal.py pick-life)
@@ -275,7 +276,7 @@ def _install(cx, helpers, new_ids):
     helpers['vsupd'] = build_vsup(cx, land, helpers['trip'], vcore, lifted=True)  # first: campaign_probe keeps the LAST build's frame (the plain one)
     helpers['vsup'] = build_vsup(cx, land, helpers['trip'], vcore)
     new_ids.update({vcore, helpers['vsup'], helpers['vsupd']})
-    helpers['field'] = build_field(cx, helpers)  # rules/fieldable.py: the pool of a siege order (the launch gate's forecast `units`)
+    helpers['field'] = build_field(cx, helpers, new_ids)  # rules/fieldable.py: the pool of a siege order (the launch gate's forecast `units`)
     new_ids.add(helpers['field'])
     # after vsupd: the launch gate refuses a neutral Pillage of a village we can annex now (capcontest.annex_now)
     spacing = build_spacing(cx, helpers, defend, land, home, homeown, new_ids)
@@ -309,7 +310,6 @@ def _install(cx, helpers, new_ids):
     new_ids.add(helpers['dmzv'])
     helpers['fclaim'] = build_fclaim(cx, forecast)  # free Annex gate (rules/claim.py): scoring
     new_ids.add(helpers['fclaim'])
-    helpers['land'] = land  # Liberate reach in the target scores (rules/annex/scoring.py)
     goalw = build_goal_weight(cx, helpers, new_ids)  # capture goal weight in the target scores (rules/goals.py)
     if goalw is not None:
         helpers['goalw'] = goalw
@@ -508,7 +508,7 @@ def _install(cx, helpers, new_ids):
     leash = build_leash(cx, helpers, cover, pw)  # rules/leash.py: worn chase armies out of enemy land / guns
     opzone = build_opzone(cx, helpers)  # rules/opzone.py: armies out of Toxic Vapors / Orbital Strike zones
     intel = build_intel(cx, helpers, pw, land)  # rules/intel.py: fog of war, sightings first
-    tasks = build_tasks_tick(cx, helpers)  # rules/tasks.py: claims refreshed from our orders
+    tasks = build_tasks_tick(cx, helpers, new_ids)  # rules/tasks.py: claims refreshed from our orders
     new_ids.add(tasks)
     choam = build_choam_tick(cx, helpers)  # rules/choam.py: CHOAM market row + per-faction finish estimate (maps chfin / chlim)
     new_ids.add(choam)

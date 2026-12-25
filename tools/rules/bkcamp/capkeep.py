@@ -60,7 +60,8 @@ OCCHOLD_LOCAL_TH_K = 0.50     # release surplus when LOCAL (250u) threat <= 0.50
 RESCUE_OCC_MAX = 3            # decaying-occupation rescue: dispatch up to 3 nearest healthy armies
 RESCUE_OCC_R = 280.0          # decaying-occupation rescue: max search radius (map units)
 RESCUE_OCC_LIFE = 0.45        # decaying-occupation rescue: min army life ratio
-RESCUE_OCC_SUP = 0.35         # decaying-occupation rescue: min army supply ratio
+RESCUE_OCC_SUP = 0.25         # decaying-occupation rescue: min army supply ratio beyond RESCUE_NEAR_SUP_D (<= 60u: any > 0)
+RESCUE_NEAR_SUP_D = 60.0      # decaying-occupation rescue: only armies <= 60u bypass RESCUE_OCC_SUP
 RESCUE_OCC_T = 8.0            # decaying-occupation rescue: per-army dispatch throttle (s)
 VS_EMERG_NEUT_GAIN = 120.0    # Hegemony Emergency: neutral village must be > 120u closer to leader Main Base than ndland
 BC_BAIT_MIN_D = 100.0         # Army-First baiting: leader border village min distance from base (outside 80u base guns)
@@ -219,7 +220,7 @@ def _build_occ_uncontested(cx, helpers):
     fb.op('JNull', reg=occ_arr, offset='end')
     olen = b.field(occ_arr, 'length')
     fb.op('JSLt', a=olen, b=b.const('i32', OCCHOLD_LIB_GUARD), offset='end')
-    life_min, sup_min = _ratio(fb, b, PICK_LIFE), _ratio(fb, b, DR_HOLD_SUP)
+    life_min = _ratio(fb, b, PICK_LIFE)
     i, hcnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=hcnt, src=b.const('i32', 0))
     p, sq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -231,8 +232,9 @@ def _build_occ_uncontested(cx, helpers):
     fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, a), offset='ol')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='ol')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=life_min, offset='ol')
-    _supply_share(fb, b, cx, a, 'ol', q=sq)
-    fb.op('JSLt', a=sq, b=sup_min, offset='ol')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=zero, offset='ol_sok')
+    fb.op('JSLte', a=b.call('ent.Army.get_supply', a), b=zero, offset='ol')
+    fb.label('ol_sok')
     fb.op('Incr', dst=hcnt)
     if 'pw' in helpers:
         fb.op('Call1', dst=p, fun=helpers['pw'], arg0=a)
@@ -294,41 +296,54 @@ def occ_uncontested_mine(fb, b, cx, helpers, fac, s, yes, *, new_ids=None, tmp=N
     fb.op('JTrue', cond=r, offset=yes)
 
 
-def _emit_occ_recenter(cx, ring):
-    """Recenter a drifted `occhold` occupier (`dist > ring` from its `occupiedStructure`) onto `occupiedStructure` via
-    `ArmySiege`, even when `ffv` is null or moved on. Emitted as its own HL function (non-`build_*` so `inject._trap_src()`
-    stays on `bkcamp.build_bk_campaign`, adding 0 registers to `build_bk_campaign`). Returns True when `ArmySiege` was sent."""
+def _emit_occ_recenter(cx, ring, helpers=None):
+    """Send out-of-range `occhold` occupier (`!isInOccupationRange` and `dist > ring` from its `occupiedStructure`) back
+    via `ArmySiege`, guarded by `!isFighting` and `!wormonly` inside a try/catch trap. In-ring recentering is owned solely
+    by `occhold._emit_occ_recenter_sweep` (combat-aware). Emitted as its own HL function (adding 0 regs to
+    `build_bk_campaign`). Returns True when a command was sent."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army')], cx.t('bool'))
     b = B(fb)
     fac, x = 0, 1
     sent = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=sent, value=False)
+    guard = fb.try_()
     fb.op('JNull', reg=fac, offset='end')
     fb.op('JNull', reg=x, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', x), offset='end')
+    xe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=xe, src=x)
+    wh_fn = helpers.get('wormonly') if helpers else None
+    if wh_fn is not None:
+        whq = fb.reg(cx.t('bool'))
+        fb.op('Call1', dst=whq, fun=wh_fn, arg0=xe)
+        fb.op('JTrue', cond=whq, offset='end')
     oc_s = b.field(x, 'occupiedStructure')
     fb.op('JNull', reg=oc_s, offset='end')
+    sg = b.field(oc_s, 'siege')
+    fb.op('JNull', reg=sg, offset='asg_chk')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, x), offset='end')
+    fb.label('asg_chk')
     oc_e = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=oc_e, src=oc_s)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, oc_e), b=b.const('f64', ring), offset='end')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, oc_e), b=b.const('f64', float(ring)), offset='end')
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', x), offset='idle')
     _throttle(fb, b, cx, 'bcffb', x, BC_DR_BUSY_T, 'end')
     fb.label('idle')
     _throttle(fb, b, cx, 'bcffs', x, BC_DR_T, 'end')
-    xe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=xe, src=x)
     _do_on(fb, b, cx, xe, 'ArmySiege', oc_e, fac)
     fb.op('Bool', dst=sent, value=True)
     fb.label('end')
+    fb.end_try(guard)
     fb.op('Ret', ret=sent)
     return fb.build()
 
 
 def occhold_recenter(fb, cx, helpers, fac, x, n, ring, done, *, new_ids=None, tmp=None):
-    """If `occhold` army `x` drifted `> ring` from its `occupiedStructure`, recenter it onto `occupiedStructure` via
+    """If `occhold` army `x` drifted outside occupation range (`> ring`) from its `occupiedStructure`, send it back via
     `ArmySiege` (independent of `ffv`) and increment `n`; always jumps to `done`."""
     key = '_occ_rec'
     if key not in helpers:
-        helpers[key] = _emit_occ_recenter(cx, ring)
+        helpers[key] = _emit_occ_recenter(cx, ring, helpers)
     if new_ids is not None:
         new_ids.add(helpers[key])
     r = fb.reg(cx.t('bool')) if tmp is None else tmp
@@ -741,13 +756,80 @@ def skip_other_occhold(fb, b, cx, helpers, army, tgt, skip, *, new_ids=None, tmp
     fb.op('JTrue', cond=r, offset=skip)
 
 
+def _emit_rescue_prep(cx):
+    """Standalone HL helper `(fac, rx, ve, t) -> bool` for `_emit_rescue_decay_occ` (0 extra regs in caller):
+    1. Strips `rx` from any live vanilla `PATROL` / `RESUPPLY` / `DISCOVERY` order via `_take_army` (returns True if any
+       order was stripped so the rescue ArmySiege fires immediately instead of waiting on throttle).
+    2. Clears stale Flee / retreat-lock maps (`fmt`, `fmx`, `fmy`, `fmsent`, `fled`) after caller verified not fleeing.
+    3. Stamps expiring rescue claims (`bcresv = ve`, `CLAIMED = t`, `tkp = P_CAPTURE`, `tkt = t`) so `Patrol` /
+       `Discovery` / `Defense` / `Siege` respect the rescuer cleanly for `CLAIM_TTL` (8 s) with zero permanent
+       `CAPTURE_TARGET` leak and no `ourmv` micro-lock."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    fac, rx, ve, t = 0, 1, 2, 3
+    stripped = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=stripped, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=rx, offset='end')
+    rxd, td = fb.dyn(rx), fb.dyn(t)
+    # 1. Strip any Patrol / Resupply / Discovery order holding `rx`
+    ctl = b.field(fac, 'aiController')
+    fb.op('JNull', reg=ctl, offset='ord_d')
+    aio = b.field(ctl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset='ord_d')
+    ords = b.field(aio, 'orders')
+    fb.op('JNull', reg=ords, offset='ord_d')
+    k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    fb.op('Mov', dst=k, src=b.field(ords, 'length'))
+    b.loop_head('ol')
+    fb.op('JSLte', a=k, b=zi, offset='ord_d')
+    fb.op('Sub', dst=k, a=k, b=one)
+    fb.op('JSGte', a=k, b=b.field(ords, 'length'), offset='ol')
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', 'ol')
+    ou = b.field(o, 'units')
+    fb.op('JNull', reg=ou, offset='ol')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, rxd), offset='ol')
+    ot = b.field(o, 'type')
+    fb.op('JNull', reg=ot, offset='ol')
+    fb.op('EnumIndex', dst=ix, value=ot)
+    fb.op('JEq', a=ix, b=b.const('i32', PATROL), offset='do_st')
+    fb.op('JEq', a=ix, b=b.const('i32', RESUPPLY), offset='do_st')
+    fb.op('JNotEq', a=ix, b=b.const('i32', DISCOVERY), offset='ol')
+    fb.label('do_st')
+    _take_army(fb, b, cx, o, rx)
+    fb.op('Bool', dst=stripped, value=True)
+    fb.op('JAlways', offset='ol')
+    fb.label('ord_d')
+    # 2. Clear stale Flee / retreat-lock state (caller verified healthy HP, adequate supply, and not actively fleeing)
+    for mname in ('fmt', 'fmx', 'fmy', 'fmsent', 'fled'):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, mname), rxd)
+    # 3. Stamp expiring rescue ownership & P_CAPTURE task claim (no permanent CAPTURE_TARGET leak, no ourmv micro-lock)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcresv'), rxd, fb.dyn(ve))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.CLAIMED), rxd, td)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkp'), rxd, fb.dyn(b.const('f64', P_CAPTURE)))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkt'), rxd, td)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=stripped)
+    return fb.build()
+
+
 def _emit_rescue_decay_occ(cx, helpers):
     """Decaying-occupation rescue sweeper emitted as its own HL function (non-`build_*` so `inject._trap_src()` stays
     on `bkcamp.build_bk_campaign`, adding 0 registers to `build_bk_campaign`). Args: `(fac, st)` -> void.
     Scans `st.villages` for any living village with `getOccupierFaction(sg) == fac`, `occupationAction != null`, and
     no occupier in range (`!hasOccupierInRange(sg)` -> decaying!), and dispatches up to `RESCUE_OCC_MAX` (3) nearest
-    healthy (`life >= 0.45`, `sup >= 0.35`, `!isFighting`, `!isFlying`, not occupying another village, not in Phase-2
-    `MARCH_GO`) own armies within `RESCUE_OCC_R` (280u) via `ArmySiege` (`<= BC_DR_AT`) or `Move` to `(v.posx, v.posy)`."""
+    healthy (`life >= 0.45`, `sup > 0` within `RESCUE_NEAR_SUP_D = 60u` else `>= 0.25`, `getSpeed > 0`, `hasControl`,
+    `!isFighting`, `!isFlying`, `!wormonly`/`wormheld`, `!_emerg_held`, not fresh `fled`/`flee_owned`, not occupying
+    another village, not in Phase-2 `MARCH_GO`, not in a `MILITARY`/`DEFENSE`/`Investigate` order, not live `_claimed`
+    above `P_DEFENSE` unless already rescuing this village) own armies within `RESCUE_OCC_R` (280u), stripping any
+    `Patrol`/`Resupply`/`Discovery` order, stamping `CLAIMED`/`P_CAPTURE`, and sending `ArmySiege`."""
+    prep_fn = helpers.get('_rescue_prep')
+    if prep_fn is None:
+        prep_fn = _emit_rescue_prep(cx)
+        helpers['_rescue_prep'] = prep_fn
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('logic.state.State')], cx.t('void'))
     b = B(fb)
     fac, st = 0, 1
@@ -766,12 +848,24 @@ def _emit_rescue_decay_occ(cx, helpers):
     m_fs = _global_map(fb, b, cx, 'bcffs')
     m_af = _global_map(fb, b, cx, 'bcaf')
     m_rt = _global_map(fb, b, cx, 'bcresc')
+    m_rv = _global_map(fb, b, cx, 'bcresv')
+    m_tkt = _global_map(fb, b, cx, 'tkt')
+    m_fled = _global_map(fb, b, cx, 'fled')
     life_min, sup_min = _ratio(fb, b, RESCUE_OCC_LIFE), _ratio(fb, b, RESCUE_OCC_SUP)
     max_r, big_d = b.const('f64', RESCUE_OCC_R), b.const('f64', RESCUE_OCC_R + 1.0)
-    dr_at, rt_t, f0 = b.const('f64', BC_DR_AT), b.const('f64', RESCUE_OCC_T), b.const('f64', 0)
-    k, j = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    ve, ae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    near_sup, rt_t, f0 = b.const('f64', RESCUE_NEAR_SUP_D), b.const('f64', RESCUE_OCC_T), b.const('f64', 0)
+    fled_t, cl_ttl, p_def = b.const('f64', RLOCK_FLEE_T), b.const('f64', CLAIM_TTL), b.const('f64', P_DEFENSE)
+    spd_ref_t = cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value
+    spd_noref = fb.reg(spd_ref_t)
+    fb.op('Null', dst=spd_noref)
+    from rules.orders import _inv_enum
+    inv_idx = _inv_enum(cx)
+    wh_fn = helpers.get('wormonly') or helpers.get('wormheld')
+    k, j, oix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    ve, ae, rve = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     d, sq, age = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    ro_ord = fb.reg(cx.t('logic.ai.AIOrder'))
+    st_b = fb.reg(cx.t('bool'))
     a1, a2, a3 = (fb.reg(cx.t('ent.Army')) for _ in range(3))
     d1, d2, d3 = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
@@ -800,23 +894,67 @@ def _emit_rescue_decay_occ(cx, helpers):
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='ro_al')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='ro_al')
     fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset='ro_al')
+    fb.op('JSLte', a=b.call('ent.Unit.getSpeed', a, spd_noref), b=f0, offset='ro_al')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='ro_al')
     fb.op('JNotNull', reg=b.field(a, 'occupiedStructure'), offset='ro_al')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', m_mg, fb.dyn(a)), offset='ro_al')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=life_min, offset='ro_al')
-    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=f0, offset='ro_sp')
-    fb.op('SDiv', dst=sq, a=b.call('ent.Army.get_supply', a), b=b.call('ent.Army.get_maxSupply', a))
-    fb.op('JSLt', a=sq, b=sup_min, offset='ro_al')
-    fb.label('ro_sp')
+    fb.op('Mov', dst=ae, src=a)
+    # Never pull worm-fleeing units into sandworms or interrupt Toxic Vapors / Orbital Strike evacuation
+    if wh_fn is not None:
+        fb.op('Call1', dst=st_b, fun=wh_fn, arg0=ae)
+        fb.op('JTrue', cond=st_b, offset='ro_al')
+    fb.op('Bool', dst=st_b, value=False)
+    _emerg_held(fb, b, cx, a, st_b, 'ro_ne')
+    fb.op('JAlways', offset='ro_al')
+    fb.label('ro_ne')
+    # Never march an army fleeing a lost fight straight back to die
+    fv = b.call('haxe.ds.ObjectMap.get', m_fled, fb.dyn(a))
+    fb.op('JNull', reg=fv, offset='ro_nf')
+    fb.op('SafeCast', dst=age, src=fv)
+    fb.op('Sub', dst=age, a=t, b=age)
+    fb.op('JSLt', a=age, b=fled_t, offset='ro_al')
+    fb.label('ro_nf')
+    flee_owned(fb, b, cx, a, t, 'ro_nfm')
+    fb.op('JAlways', offset='ro_al')
+    fb.label('ro_nfm')
+    # Never cannibalize a live MILITARY, DEFENSE, or Investigate order (Patrol / Resupply / Discovery / idle are eligible)
+    _order_of(fb, b, cx, fac, a, ro_ord, 'ro_oord')
+    ro_ot = b.field(ro_ord, 'type')
+    fb.op('JNull', reg=ro_ot, offset='ro_oord')
+    fb.op('EnumIndex', dst=oix, value=ro_ot)
+    fb.op('JEq', a=oix, b=b.const('i32', MILITARY), offset='ro_al')
+    fb.op('JEq', a=oix, b=b.const('i32', DEFENSE), offset='ro_al')
+    fb.op('JEq', a=oix, b=b.const('i32', inv_idx), offset='ro_al')
+    fb.label('ro_oord')
     # Skip armies already dispatched to rescue another decaying village on this exact tick
     rtv0 = b.call('haxe.ds.ObjectMap.get', m_rt, fb.dyn(a))
     fb.op('JNull', reg=rtv0, offset='ro_di')
     fb.op('SafeCast', dst=age, src=rtv0)
     fb.op('JEq', a=age, b=t, offset='ro_al')
     fb.label('ro_di')
-    fb.op('Mov', dst=ae, src=a)
+    # Protect live >= P_RALLY claims (hunt P_CONTEST, bkcamp forward shuttles/staging P_RALLY, other rescues P_CAPTURE),
+    # while letting armies already rescuing THIS village (`bcresv[a] == ve` with live `tkt`) retain their slot
+    rv_v = b.call('haxe.ds.ObjectMap.get', m_rv, fb.dyn(a))
+    fb.op('JNull', reg=rv_v, offset='ro_cl')
+    fb.op('SafeCast', dst=rve, src=rv_v)
+    fb.op('JNotEq', a=rve, b=ve, offset='ro_cl')
+    tv_v = b.call('haxe.ds.ObjectMap.get', m_tkt, fb.dyn(a))
+    fb.op('JNull', reg=tv_v, offset='ro_cl')
+    fb.op('SafeCast', dst=age, src=tv_v)
+    fb.op('Sub', dst=age, a=t, b=age)
+    fb.op('JSLte', a=age, b=cl_ttl, offset='ro_clok')
+    fb.label('ro_cl')
+    _claimed(fb, b, cx, a, p_def, t, 'ro_al', 'ro_clok')
+    fb.label('ro_clok')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', ae, ve))
     fb.op('JSGt', a=d, b=max_r, offset='ro_al')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=f0, offset='ro_sp')
+    fb.op('JSLte', a=b.call('ent.Army.get_supply', a), b=f0, offset='ro_al')
+    fb.op('JSLte', a=d, b=near_sup, offset='ro_sp')
+    fb.op('SDiv', dst=sq, a=b.call('ent.Army.get_supply', a), b=b.call('ent.Army.get_maxSupply', a))
+    fb.op('JSLt', a=sq, b=sup_min, offset='ro_al')
+    fb.label('ro_sp')
     fb.op('JSGte', a=d, b=d1, offset='ro_s2')
     fb.op('Mov', dst=a3, src=a2)
     fb.op('Mov', dst=d3, src=d2)
@@ -838,11 +976,13 @@ def _emit_rescue_decay_occ(cx, helpers):
     fb.op('Mov', dst=d3, src=d)
     fb.op('JAlways', offset='ro_al')
     fb.label('ro_ad')
-    for idx, (rx, rd) in enumerate(((a1, d1), (a2, d2), (a3, d3))):
+    for idx, rx in enumerate((a1, a2, a3)):
         nxt = f'ro_x{idx}'
         go_lbl = f'ro_g{idx}'
-        mv_lbl = f'ro_m{idx}'
         fb.op('JNull', reg=rx, offset=nxt)
+        # Always refresh expiring rescue claims, clear stale Flee, and strip Patrol/Resupply/Discovery BEFORE throttle
+        fb.op('Call4', dst=st_b, fun=prep_fn, arg0=fac, arg1=rx, arg2=ve, arg3=t)
+        fb.op('JTrue', cond=st_b, offset=go_lbl)
         rxd = fb.dyn(rx)
         rtv = b.call('haxe.ds.ObjectMap.get', m_rt, rxd)
         fb.op('JNull', reg=rtv, offset=go_lbl)
@@ -851,14 +991,11 @@ def _emit_rescue_decay_occ(cx, helpers):
         fb.op('JSGte', a=age, b=rt_t, offset=go_lbl)
         fb.op('JNotNull', reg=b.call('ent.Entity.getActionDesc', rx), offset=nxt)
         fb.label(go_lbl)
+        rxd2 = fb.dyn(rx)
         for mp_ in (m_rt, m_mv, m_fb, m_fs, m_af):
-            b.call('haxe.ds.ObjectMap.set', mp_, rxd, t_d)
-        fb.op('JSGt', a=rd, b=dr_at, offset=mv_lbl)
+            b.call('haxe.ds.ObjectMap.set', mp_, rxd2, t_d)
         fb.op('Mov', dst=ae, src=rx)
         _do_on(fb, b, cx, ae, 'ArmySiege', ve, fac)
-        fb.op('JAlways', offset=nxt)
-        fb.label(mv_lbl)
-        _move_to(fb, b, cx, rx, b.field(ve, 'posx'), b.field(ve, 'posy'), fac)
         fb.label(nxt)
     fb.op('JAlways', offset='ro_vl')
     fb.label('ro_d')
@@ -874,6 +1011,8 @@ def emit_rescue_decay_occ(fb, cx, helpers, fac, st, *, new_ids=None, void=None):
         helpers[key] = _emit_rescue_decay_occ(cx, helpers)
     if new_ids is not None:
         new_ids.add(helpers[key])
+        if '_rescue_prep' in helpers:
+            new_ids.add(helpers['_rescue_prep'])
     dst = fb.reg(cx.t('void')) if void is None else void
     fb.op('Call2', dst=dst, fun=helpers[key], arg0=fac, arg1=st)
 

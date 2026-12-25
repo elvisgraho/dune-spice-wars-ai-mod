@@ -580,7 +580,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
         elif k in ('wplan', 'wreq', 'wride', 'wstall', 'tstk'):
             rides.append(e)
         elif k in ('treaty', 'patrol', 'turret', 'tveto', 'aring', 'pkeep', 'odead', 'okeep', 'fpeace', 'pannex', 'pagate', 'pstart', 'sdrop', 'airpick', 'rejoin', 'dall', 'uhqcap',
-                   'uhqres', 'uhqhold', 'uhqp', 'uhqx', 'dmz', 'wsteer', 'wveto', 'afield', 'afveto', 'aagate', 'undeploy', 'bkeep', 'tkeep', 'tdem',
+                   'uhqres', 'uhqhold', 'uhqp', 'uhqx', 'dmz', 'wsteer', 'wveto', 'afield', 'afveto', 'aagate', 'undeploy', 'bkeep', 'tkeep', 'tdem', 'wdem',
                    'rpoint', 'rfaf', 'bpick', 'trippick', 'wrank', 'jwait'):
             standoff.append(e)
         elif k in ('wflee', 'weaten', 'dstep', 'whold', 'hrun', 'hpick', 'spos', 'unstick', 'keepcap', 'tension', 'hride', 'rride'):
@@ -860,7 +860,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                    '(behind our base / spaced: another of ours within AF_SPACING); aagate = Fremen AA turret install refused '
                    '(nothing flying in reach); undeploy = installed AA turret uninstalled (air = flyers in reach); '
                    'bkeep = siege kept after its lone besieger died; tkeep = Military order kept when another order took '
-                   'one army before Action; tdem = building demolished for a front battery')
+                   'one army before Action; tdem = building demolished for a front battery; wdem = filler demolished for water crisis')
         c = Counter((e.get('f'), e['e'], e.get('act') or '') for e in standoff)
         out.append('  ' + ', '.join(f'{f}:{k}{":" + a if a else ""} x{n}' for (f, k, a), n in sorted(c.items(), key=str)))
         for e in standoff[-16:]:
@@ -930,6 +930,8 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                 out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} {e['e']} {ent(e.get('tgt') or e.get('a'))[:22]:<22} n{e.get('n')} ph{e.get('ph')}")
             elif e['e'] == 'tdem':
                 out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} tdem   {ent(e.get('s'))[:22]:<22} {e.get('k')} n{e.get('n')} hops{e.get('hops')}")
+            elif e['e'] == 'wdem':
+                out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} wdem   {ent(e.get('s'))[:22]:<22} {e.get('k')} w{num(e.get('w'), 0)} wat{num(e.get('wat'), 1)}")
             elif e['e'] == 'tveto':
                 out.append(f"  {clock(e['_t'])} {str(e.get('f')):<10} tveto  {ent(e.get('s'))[:22]:<22} "
                            f"sc{e.get('sc')} n{e.get('n')} hops{e.get('hops')}")

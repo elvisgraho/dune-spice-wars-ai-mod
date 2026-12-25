@@ -16,6 +16,7 @@ from it, nearest first, until the order's side reaches the bar: the order fields
 gate read ours 765k (every army that could walk there in the window, fc 186) and the order took 11 armies worth 353k vs 411k.
 Null on any error (the forecast then counts every army in time, as before)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.annex.supplyblock import get_vsup_1hop
 from rules.armyclaims import _claimed
 from rules.travel import SHUTTLE_MIN
 
@@ -41,8 +42,9 @@ def _sub_map(fb, b, cx, parent, key):
     return r
 
 
-def build_field(cx, helpers):
-    """aimod_field(fac, s, T, kind) -> ArrayObj of fac's siege-pool armies able to reach s within T and pass `vsupd`.
+def build_field(cx, helpers, new_ids=None):
+    """aimod_field(fac, s, T, kind) -> ArrayObj of fac's siege-pool armies able to reach s within T and pass `vsupd`
+    (with `get_vsup_1hop` 1-hop/own-zone fallback and airlift fallback).
     Zero-cache fast paths:
     - straight walk <= T skips `helpers['eta']` (since `eta = min(walk, shuttle) <= walk`); walk > T and dist < SHUTTLE_MIN skips army;
     - `maxSupply <= 0` skips `helpers['vsupd']` (since `vcore` returns true immediately for supply-less armies).
@@ -57,6 +59,7 @@ def build_field(cx, helpers):
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('String')], cx.t('hl.types.ArrayObj'))
     b = B(fb)
     from rules import cost  # lazy: rules.cost imports the log helpers of rules.common
+    v1hop = get_vsup_1hop(cx, helpers, helpers['land'], new_ids) if 'land' in helpers else helpers.get('_vsup_1hop')
     t0 = cost.start(fb, cx)
     res = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=res)
@@ -197,6 +200,9 @@ def build_field(cx, helpers):
     fb.op('JAlways', offset='sup_ok')
     fb.label('vmiss')
     fb.op('Call3', dst=ok, fun=helpers['vsupd'], arg0=0, arg1=a, arg2=1)
+    if v1hop is not None:
+        fb.op('JTrue', cond=ok, offset='vdone')
+        fb.op('Call3', dst=ok, fun=v1hop, arg0=0, arg1=a, arg2=1)
     # Airlift fallback: when straight foot-walk vsupd fails, allow armies that can reach another live owned airfield
     # `af_src != af_dst` within vsupd and airlift into `af_dst` (within AIRLIFT_WALK_MAX of `s` and strictly closer)
     fb.op('JTrue', cond=ok, offset='vdone')
