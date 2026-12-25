@@ -3,20 +3,25 @@ Split out of common.py (rule size limit)."""
 from inject import FB  # noqa: F401
 from aware import B  # noqa: F401
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+import sys
+from pathlib import Path
 
 
 CRUMBS = []        # step id -> 'module.py:line' (_crumb_begin), reset per build, returned in the build report
 CRUMB_LOG_T = 30   # s: `rfail` at most this often per rule and faction
 
+_CRUMB_MOD_CACHE = {}
+
 
 def _crumb_src():
-    import sys
-    from pathlib import Path
     f = sys._getframe(2)
     while f is not None:
-        stem = Path(f.f_code.co_filename).stem
-        if stem == '__init__':  # a package (rules/bkcamp/): its name
-            stem = Path(f.f_code.co_filename).parent.name
+        fn = f.f_code.co_filename
+        stem = _CRUMB_MOD_CACHE.get(fn)
+        if stem is None:
+            p = Path(fn)
+            stem = p.parent.name if p.stem == '__init__' else p.stem
+            _CRUMB_MOD_CACHE[fn] = stem
         if stem not in ('inject', 'aware', 'common'):
             return f'{stem}.py:{f.f_lineno}'
         f = f.f_back

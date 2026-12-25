@@ -76,7 +76,7 @@ def _capture(wanted, frames):
         mon.free_tool_id(tool)
 
 
-_SHARED = {}  # (AIMOD_TEST_BOOT, 'default' | 'worm' | 'pristine') -> the build (or the exception it failed with)
+_SHARED = {}  # (AIMOD_TEST_BOOT, 'default' | 'worm') -> the build (or the exception it failed with)
 
 
 def _boot_path():
@@ -85,17 +85,9 @@ def _boot_path():
 
 def pristine():
     """The one unbuilt parse of the boot, for the tests that build their own helpers on a vanilla image (microtrace,
-    order_trace, fast_testing): a parse is ~10 s and ~1.1 GB, and these only add functions to it or restore what they
-    change. The Probe builds never use it (inject.apply edits a parse in place)."""
-    key = (os.environ.get('AIMOD_TEST_BOOT', 'hlboot.dat'), 'pristine')
-    if key not in _SHARED:
-        try:
-            _SHARED[key] = boot.load(_boot_path())
-        except Exception as e:
-            _SHARED[key] = e
-    if isinstance(_SHARED[key], Exception):
-        raise _SHARED[key]
-    return _SHARED[key]
+    order_trace, mod_callers): a parse is ~10 s and ~1.1 GB, and these only read or add isolated functions to it.
+    The Probe builds never use it (inject.apply edits a parse in place)."""
+    return boot.pristine(_boot_path())
 
 WORMTEST_CONFIG = {'every': 40, 'max': 3, 'orders': ['Regroup', 'Engage', 'Resupply']}
 OPTEST_CONFIG = {'every': 30, 'max': 2, 'op': 'TToxicVapors'}  # the worm build also emits rules/optest.py
@@ -124,20 +116,25 @@ class Probe:
                         'build_win_avail', 'build_win_gated', 'build_win_plain', 'build_lose_row', 'build_outro_skip', 'build_assassin_rows', 'build_agent_steer', 'build_agent_kick', 'build_asn_update', 'build_asn_start', 'build_asn_end', 'build_asn_target', 'build_asn_investigate', 'build_cell_filter', 'build_trade_gap', 'build_trade_give', 'build_trade_exec', 'build_trade_incoming', 'build_trade_tick', 'build_trade_goods', 'build_trade_request', 'build_quote_trade_cmd', 'build_commit_trade_cmd', 'build_trade_cmd_tick', 'build_airfield',
                         '_redirect', 'strat_levers', 'build_raid_why', 'build_press_mode', 'build_lib_listed', 'build_oppcost', 'build_asnrace', 'build_strat', 'build_raid', 'raid_launch'})
 
-    def __init__(self, wormtest=None, wanted=WANTED, optest=None, roleplay=None):
+    def __init__(self, wormtest=None, wanted=WANTED, optest=None, roleplay=None, track_src=True):
         """wormtest / optest: scenario `wormTest` / `opTest` configs, so the build also emits rules/wormtest.py /
-        rules/optest.py. wanted: the builders
-        whose locals `frames` keeps."""
+        rules/optest.py. wanted: the builders whose locals `frames` keeps. track_src: record each op's rule source line
+        and wrapped-original metadata (only `Probe.shared()` is linted by `test_bcheck.py`)."""
         self.frames = {}
-        FB.TRACK_SRC = True  # the baseline of tools/bcheck.py keys on each op's rule source line
-        self.code = boot.load(_boot_path())
-        self.n0 = len(self.code.functions)  # the appended functions are code.functions[n0:n1]
-        before = bcheck.call_targets(self.code)
-        with _capture(wanted, self.frames):
-            boot._ai_log(self.code, wormtest, None, optest, roleplay)
-        bcheck.mark_wrapped(self.code, before, self.n0)  # tools/bcheck.py untrapped: calls of wrapped originals
-        self.n1 = len(self.code.functions)
-        self.built = dict(FB.BUILT)  # findex -> emitter source and labels as of this build (a later build rewrites it)
+        prev_track = FB.TRACK_SRC
+        FB.TRACK_SRC = track_src  # the baseline of tools/bcheck.py keys on each op's rule source line
+        try:
+            self.code = boot.load(_boot_path())
+            self.n0 = len(self.code.functions)  # the appended functions are code.functions[n0:n1]
+            before = bcheck.call_targets(self.code) if track_src else None
+            with _capture(wanted, self.frames):
+                boot._ai_log(self.code, wormtest, None, optest, roleplay)
+            if track_src:
+                bcheck.mark_wrapped(self.code, before, self.n0)  # tools/bcheck.py untrapped: calls of wrapped originals
+            self.n1 = len(self.code.functions)
+            self.built = dict(FB.BUILT)  # findex -> emitter source and labels as of this build (a later build rewrites it)
+        finally:
+            FB.TRACK_SRC = prev_track
         self.log_schema, self.log_declared = logschema.snapshot(), list(logschema.DECLARED)  # this build's log contract
         self.names = {f.findex.value: boot._name(self.code, f) for f in self.code.functions}
         self.map_ids = common.globals_of(self.code)
@@ -147,6 +144,7 @@ class Probe:
         self.calls = []
         self.handlers = {}
         self.logs = []  # AIMOD events the emitted code logged (helpers['log']), shared with `claim`'s child
+        self._field_names = {}  # (type_idx, field_idx) -> field name, shared across shallow copies of this Probe
 
     @classmethod
     def _cached(cls, variant, **build):
@@ -173,7 +171,8 @@ class Probe:
     def worm(cls):
         """The default build with the worm test lever (a scenario `wormTest` config, rules/wormtest.py) configured: the
         only other build. Once per process and boot file."""
-        return cls._cached('worm', wormtest=WORMTEST_CONFIG, optest=OPTEST_CONFIG, roleplay=ROLEPLAY_CONFIG)
+        return cls._cached('worm', wormtest=WORMTEST_CONFIG, optest=OPTEST_CONFIG, roleplay=ROLEPLAY_CONFIG,
+                           track_src=False)
 
     def setup(self, section, **values):
         self.frame = self.frames[section]
@@ -195,9 +194,15 @@ class Probe:
         return cache[etype][glob]
 
     def field_name(self, reg, index):
-        t = self.code.types[self.fb.regs[reg]]
-        fields = t.definition.fields if t.kind.value == 15 else t.definition.resolve_fields(self.code)
-        return fields[index].name.resolve(self.code)
+        cache = self.__dict__.setdefault('_field_names', {})
+        key = (self.fb.regs[reg], index)
+        name = cache.get(key)
+        if name is None:
+            t = self.code.types[key[0]]
+            fields = t.definition.fields if t.kind.value == 15 else t.definition.resolve_fields(self.code)
+            name = fields[index].name.resolve(self.code)
+            cache[key] = name
+        return name
 
     def claim(self, army, priority, now):
         """Run the actual claim emitter against the caller's maps, with a fixture game clock."""

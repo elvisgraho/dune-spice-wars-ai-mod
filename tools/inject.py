@@ -7,25 +7,33 @@ Output: one line per event appended to game.log via lib.Log.fileLog:
     AIMOD {e : pick, f : Smugglers, t : 812.3, ...}
 Parse with `mod log`. All ids are resolved by name, so this works on both boot files.
 """
-from crashlink.core import (DebugInfo, Enum, Function, Obj, Opcode, Reg, VarInt, fileRef, fIndex, tIndex)
+import sys
+from pathlib import Path
+
+from crashlink.core import (DebugInfo, Enum, Fun, Function, Obj, Opcode, Reg, Type, VarInt, fileRef, fIndex, tIndex)
 from crashlink.opcodes import opcodes
 
 import logschema
 
 KIND = {'void': 0, 'i32': 3, 'f64': 6, 'bool': 7, 'bytes': 8, 'dyn': 9, 'dynobj': 16}
 
+_SRC_MOD_CACHE = {}
+
 
 def _src_mod(f):
     """The rule module name of frame f: its file stem, the package name for a package's __init__ (rules/bkcamp/)."""
-    from pathlib import Path
-    p = Path(f.f_code.co_filename)
-    return p.parent.name if p.stem == '__init__' else p.stem
+    fn = f.f_code.co_filename
+    mod = _SRC_MOD_CACHE.get(fn)
+    if mod is None:
+        p = Path(fn)
+        mod = p.parent.name if p.stem == '__init__' else p.stem
+        _SRC_MOD_CACHE[fn] = mod
+    return mod
 
 
 def _op_src():
     """'rule.py:line' of the rule code emitting an op (helpers in inject / common are skipped: 'common.py:L <- rule.py:L'
     when the op comes from a common helper)."""
-    import sys
     f = sys._getframe(2)
     parts = []
     while f is not None:
@@ -42,7 +50,6 @@ def _trap_src():
     """Name of the rule building this trap: the nearest `build_*` (else module.function) on the Python stack.
     A module's RULE_LOG_GROUP preserves emitted log identities across file moves; source locations still use
     _src_mod's physical filename."""
-    import sys
     f = sys._getframe(2)
     first = None
     while f is not None:
@@ -75,18 +82,69 @@ class Ctx:
         self.kinds = {}
         for i, t in enumerate(code.types):
             self.kinds.setdefault(t.kind.value, i)
+        self._strings = {}
+        self._strings_len = 0
+        self._globals = None
+        self._globals_scanned = 0
+        self._fields = {}
+        self._floats = None
+        self._floats_len = 0
+
+    def _scan_globals(self):
+        funcs = self.code.functions
+        if self._globals is None or len(funcs) < self._globals_scanned:
+            self._globals = {}
+            self._globals_scanned = 0
+        sd = self._globals.setdefault
+        for f in funcs[self._globals_scanned:]:
+            regs = f.regs
+            for op in f.ops:
+                if op.op == 'GetGlobal':
+                    df = op.df
+                    sd(regs[df['dst'].value].value, df['global'].value)
+        self._globals_scanned = len(funcs)
 
     def global_of(self, type_name):
         """Global index holding the static object of a class (found from existing GetGlobal ops)."""
         t = self.t(type_name)
-        for f in self.code.functions:
-            for op in f.ops:
-                if op.op == 'GetGlobal' and f.regs[op.df['dst'].value].value == t:
-                    return op.df['global'].value
-        raise ValueError(f'no global of type {type_name}')
+        funcs = self.code.functions
+        if self._globals is None or len(funcs) < self._globals_scanned:
+            self._scan_globals()
+        g = self._globals.get(t)
+        if g is None and len(funcs) > self._globals_scanned:
+            self._scan_globals()
+            g = self._globals.get(t)
+        if g is None:
+            raise ValueError(f'no global of type {type_name}')
+        return g
+
+    def _obj_fields(self, obj_type):
+        entry = self._fields.get(obj_type)
+        if entry is None:
+            code = self.code
+            fields = code.types[obj_type].definition.resolve_fields(code)
+            by_name = {}
+            first_type = {}
+            for i, f in enumerate(fields):
+                fn = f.name.resolve(code)
+                if fn in by_name:
+                    by_name[fn] = -1
+                else:
+                    by_name[fn] = i
+                    first_type[fn] = f.type.value
+            entry = (fields, by_name, first_type)
+            self._fields[obj_type] = entry
+        return entry
+
+    def field_info(self, obj_type, name):
+        fields, by_name, _ = self._obj_fields(obj_type)
+        idx = by_name.get(name, -1)
+        if idx < 0:
+            raise ValueError(f'field {name} not found on t@{obj_type}')
+        return idx, fields[idx].type.value
 
     def field_type(self, obj_type, name):
-        return self.code.types[obj_type].definition.resolve_fields(self.code)[self.field(obj_type, name)].type.value
+        return self.field_info(obj_type, name)[1]
 
     def fn(self, name):
         if name not in self.funcs:
@@ -97,18 +155,31 @@ class Ctx:
         return self.kinds[KIND[name]] if name in KIND else self.objs[name]
 
     def field(self, obj_type, name):
-        fields = self.code.types[obj_type].definition.resolve_fields(self.code)
-        hits = [i for i, f in enumerate(fields) if f.name.resolve(self.code) == name]
-        if len(hits) != 1:
-            raise ValueError(f'field {name} not found on t@{obj_type}')
-        return hits[0]
+        return self.field_info(obj_type, name)[0]
 
     def s(self, text):
         """String-table index (for DynGet/DynSet field names and String ops)."""
         vals = self.code.strings.value
-        if text in vals:
-            return vals.index(text)
-        return self.code.add_string(text).value
+        idx = self._strings.get(text)
+        if idx is not None and idx < len(vals) and vals[idx] == text:
+            return idx
+        n = len(vals)
+        if n < self._strings_len:
+            self._strings.clear()
+            self._strings_len = 0
+        if n > self._strings_len:
+            sd = self._strings.setdefault
+            for i in range(self._strings_len, n):
+                sd(vals[i], i)
+            self._strings_len = n
+            idx = self._strings.get(text)
+            if idx is not None:
+                return idx
+        idx = len(vals)
+        vals.append(text)
+        self._strings[text] = idx
+        self._strings_len = idx + 1
+        return idx
 
 
 class FB:
@@ -202,14 +273,9 @@ class FB:
         """Static type of field `name` of class or virtual type t (inherited fields included), else None."""
         if t is None:
             return None
-        ty = self.code.types[t]
-        if ty.kind.value == 11:
-            fields = ty.definition.resolve_fields(self.code)
-        elif ty.kind.value == 15:
-            fields = ty.definition.fields
-        else:
+        if self.code.types[t].kind.value not in (11, 15):
             return None
-        return next((f.type.value for f in fields if f.name.resolve(self.code) == name), None)
+        return self.cx._obj_fields(t)[2].get(name)
 
     # set by behave.install for the rule builds only (cleared after: the next boot file has other function ids):
     # hook(fb, exc, src) emits the handler's log; None = silent handler
@@ -252,14 +318,44 @@ class FB:
             f.debuginfo.value = [fileRef(0, 0) for _ in f.ops]
             f.nassigns, f.assigns = VarInt(0), []
         self.code.functions.append(f)
-        self.code.invalidate_findex_cache()
+        fmap = self.code._findex_map
+        if fmap is not None:
+            fmap[f.findex.value] = f
+        self.code._enum_global_map = None
         FB.BUILT[f.findex.value] = (_trap_src(), dict(self.labels), list(self.srcs))  # bcheck: findings -> source
         return f.findex.value
 
 
 def _fun_type(code, args, ret):
-    from crashlink.asm import AsmFile
-    return AsmFile._intern_fun_type(None, code, [tIndex(a) for a in args], tIndex(ret)).value
+    st = getattr(code, '_aimod_fun_types', None)  # [n types seen, {(arg_types, ret): type_idx}]
+    types = code.types
+    if st is None or st[0] > len(types):
+        st = code._aimod_fun_types = [0, {}]
+    n_seen, cache = st
+    if n_seen < len(types):
+        sd = cache.setdefault
+        for i in range(n_seen, len(types)):
+            existing = types[i]
+            if existing.kind.value == 10:
+                defn = existing.definition
+                if isinstance(defn, Fun):
+                    sd((tuple(a.value for a in defn.args), defn.ret.value), i)
+        st[0] = len(types)
+    key = (tuple(args), ret)
+    idx = cache.get(key)
+    if idx is not None:
+        return idx
+    fun = Fun()
+    fun.args = [tIndex(a) for a in args]
+    fun.ret = tIndex(ret)
+    typ = Type()
+    typ.kind.value = 10  # Fun
+    typ.definition = fun
+    types.append(typ)
+    idx = len(types) - 1
+    cache[key] = idx
+    st[0] = len(types)
+    return idx
 
 
 # ------------------------------------------------------------------ helpers

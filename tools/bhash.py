@@ -20,6 +20,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import boot  # noqa: E402
 
 BOOT_NAMES = ('hlboot.dat', 'hlbootdx.dat')
+_DEFAULT_APPLY = boot.apply
+
+
+def _hash_boot(name):
+    out, _ = boot.apply(Path(__file__).resolve().parents[1] / 'backup' / name, ['admin-always-on', 'ai-log'])
+    return {'sha256': hashlib.sha256(out).hexdigest(), 'size': len(out)}
+
+
+def _build_all(names):
+    if len(names) > 1 and boot.apply is _DEFAULT_APPLY:
+        from concurrent.futures import ProcessPoolExecutor
+        try:
+            pool = ProcessPoolExecutor(max_workers=len(names))
+        except (PermissionError, OSError):
+            # Restricted Windows tokens may deny creation of the worker pipes.
+            print('Worker pool unavailable (access denied). Building boots sequentially.', flush=True)
+        else:
+            with pool:
+                try:
+                    futs = {name: pool.submit(_hash_boot, name) for name in names}
+                except (PermissionError, OSError):
+                    print('Worker pool unavailable (access denied). Building boots sequentially.', flush=True)
+                else:
+                    return {name: futs[name].result() for name in names}
+    return {name: _hash_boot(name) for name in names}
 
 
 def main():
@@ -36,11 +61,9 @@ def main():
     if args.save and args.save.exists():
         parser.error(f'baseline already exists: {args.save}; choose a new path')
 
-    actual = {}
+    actual = _build_all(BOOT_NAMES)
     for name in BOOT_NAMES:
-        out, _ = boot.apply(Path(__file__).resolve().parents[1] / 'backup' / name, ['admin-always-on', 'ai-log'])
-        actual[name] = {'sha256': hashlib.sha256(out).hexdigest(), 'size': len(out)}
-        print(name, actual[name]['sha256'], len(out), flush=True)
+        print(name, actual[name]['sha256'], actual[name]['size'], flush=True)
     if args.save:
         args.save.write_text(json.dumps(actual, indent=2) + '\n', encoding='utf-8')
         print(f'Baseline saved: {args.save}')

@@ -1,13 +1,15 @@
 """Offline lint of the appended (testbed) functions: register-kind mismatches and trap leaks.
 
-Usage: .venv\\Scripts\\python.exe tools\\bcheck.py  (from ai-mod). Exits 1 on any issue. Builds both boots in
-memory from backup/, one after the other (one parse per build because inject.apply edits the parsed code in place).
+Usage: .venv\\Scripts\\python.exe tools\\bcheck.py  (from ai-mod). Exits 1 on any issue. Builds boots in memory from
+backup/ in parallel worker processes when checking multiple (scenario, boot) pairs (pass --serial for sequential).
 The default build of hlboot.dat is also linted by tools/test_bcheck.py on the build the unit tests share
 (campaign_probe.Probe.shared), so that build is made once per check; run this CLI for the other boot
 (`--boot hlbootdx.dat`) and for builds with other AIMOD_SWITCHES.
-Add --boot hlboot.dat (or hlbootdx.dat) to lint one boot only.
+Add --boot hlboot.dat (or hlbootdx.dat; repeatable) to pick boots (default: both).
 Add --commands to list direct engine command sites in emitted functions, including diagnostic wrappers.
-Add --scenario NAME to lint the scenario's AI build (switches, roleplay, wormTest, opTest and campaignTarget).
+Add --scenario NAME (repeatable; "default" or "" means default build) to lint scenario AI builds (switches, roleplay,
+wormTest, opTest and campaignTarget).
+Add --serial to force sequential execution instead of parallel worker processes.
 
 - kinds: Mov / arithmetic / compares / call args and results / Ret / Field / SetField / constants with registers of
   different kinds (int, float, bool, pointer). A float result stored in a pointer register (a Python variable reused
@@ -46,6 +48,9 @@ Add --scenario NAME to lint the scenario's AI build (switches, roleplay, wormTes
   is not judged).
 - dead trap: a try_() whose body holds only ops that cannot throw. Not baselinable: drop the try_().
 Not a load test: the JIT can still reject what this passes; only a Steam launch proves a build loads."""
+import argparse
+import json
+import os
 import re
 import sys
 import time
@@ -64,6 +69,40 @@ CHAIN_BUDGET = 160 * 1024  # bytes: the longest chain of nested appended frames.
 #                            196.6 KB quit at the first building pass (4d5733f: main-rank's unrolled kinds 78 -> 115 KB); the limit lies between
 JUMPS = {'JTrue', 'JFalse', 'JNull', 'JNotNull', 'JSLt', 'JSGte', 'JSGt', 'JSLte', 'JULt', 'JUGte', 'JNotLt',
          'JNotGte', 'JEq', 'JNotEq', 'JAlways'}
+_TERM_OPS = frozenset(('Ret', 'Throw', 'Rethrow'))
+_ARITH = frozenset(('Add', 'Sub', 'Mul', 'SDiv', 'UDiv', 'SMod'))
+_NULL_JUMPS = frozenset(('JNull', 'JNotNull'))
+_BOOL_JUMPS = frozenset(('JTrue', 'JFalse'))
+_INT_DST_OPS = frozenset(('Incr', 'Int', 'EnumIndex'))
+_FIELD_OPS = frozenset(('Field', 'SetField'))
+_ENUM_OPS = frozenset(('MakeEnum', 'EnumAlloc', 'EnumField'))
+_KIND_CLS = {0: 'void', 1: 'i1', 2: 'i2', 3: 'i3', 4: 'i4', 5: 'f5', 6: 'f6', 7: 'bool'}
+_DIRECT_ARG_KEYS = {
+    'Call0': (),
+    'Call1': ('arg0',),
+    'Call2': ('arg0', 'arg1'),
+    'Call3': ('arg0', 'arg1', 'arg2'),
+    'Call4': ('arg0', 'arg1', 'arg2', 'arg3'),
+}
+_MISSING = object()
+
+# Precomputed per-opcode register roles for _flow(): (write_key_or_None, read_reg_keys, read_regs_keys).
+_OP_REG_SPEC = {}
+for _op_name, _op_spec in opcodes.items():
+    _wk = None
+    _rkeys = []
+    _rskeys = []
+    for _k, _kind in _op_spec.items():
+        if _kind == 'Reg':
+            if _k == 'dst' or (_op_name == 'Trap' and _k == 'exc'):
+                _wk = _k
+            else:
+                _rkeys.append(_k)
+            if _op_name == 'Incr' and _k == 'dst':
+                _rkeys.append(_k)
+        elif _kind == 'Regs':
+            _rskeys.append(_k)
+    _OP_REG_SPEC[_op_name] = (_wk, tuple(_rkeys), tuple(_rskeys))
 
 
 def backward_non_label(f):
@@ -89,80 +128,107 @@ def _flow(f, nargs, T, cls):
     some path reaches unwritten."""
     ops = f.ops
     n = len(ops)
+    if not n:
+        return []
     R = [r.value for r in f.regs]
-
-    def succ(i):
-        op = ops[i]
+    write_masks = [0] * n
+    read_masks = [0] * n
+    succs = [()] * n
+    op_spec_get = _OP_REG_SPEC.get
+    jumps = JUMPS
+    term_ops = _TERM_OPS
+    for i, op in enumerate(ops):
         o = op.op
-        d = op.df
-        out = []
-        if o in ('Ret', 'Throw', 'Rethrow'):
-            return out
-        if o in JUMPS:
-            out.append(i + 1 + d['offset'].value)
-            if o != 'JAlways':
-                out.append(i + 1)
-            return out
-        if o == 'Switch':
-            out.extend(i + 1 + x for x in [v.value for v in d['offsets'].value])
-            out.append(i + 1)
-            return out
-        out.append(i + 1)
-        return out
-
-    def regs_of(op):
-        spec = opcodes.get(op.op, {})
-        reads, writes = [], []
-        for k, kind in spec.items():
-            if k not in op.df:
-                continue
-            v = op.df[k]
-            if kind == 'Reg':
-                (writes if k == 'dst' or (op.op == 'Trap' and k == 'exc') else reads).append(v.value)
-                if op.op == 'Incr' and k == 'dst':
-                    reads.append(v.value)
-            elif kind == 'Regs':
-                reads.extend(x.value for x in v.value)
-        return reads, writes
+        df = op.df
+        wk, rkeys, rskeys = op_spec_get(o, (None, (), ()))
+        if wk is not None and wk in df:
+            write_masks[i] = 1 << df[wk].value
+        if rkeys or rskeys:
+            rm = 0
+            for k in rkeys:
+                if k in df:
+                    rm |= 1 << df[k].value
+            for k in rskeys:
+                if k in df:
+                    for x in df[k].value:
+                        rm |= 1 << x.value
+            read_masks[i] = rm
+        if o in term_ops:
+            continue
+        if o in jumps:
+            t = i + 1 + df['offset'].value
+            if o == 'JAlways':
+                if t < n:
+                    succs[i] = (t,)
+            else:
+                nxt = i + 1
+                if t < n:
+                    succs[i] = (t, nxt) if nxt < n else (t,)
+                elif nxt < n:
+                    succs[i] = (nxt,)
+        elif o == 'Switch':
+            s = [i + 1 + v.value for v in df['offsets'].value if i + 1 + v.value < n]
+            if i + 1 < n:
+                s.append(i + 1)
+            succs[i] = tuple(s)
+        elif o == 'Trap':  # the handler: what was assigned at the Trap, plus the exception (already in write_masks[i])
+            h = i + 1 + df['offset'].value
+            nxt = i + 1
+            if h < n:
+                succs[i] = (h, nxt) if nxt < n else (h,)
+            elif nxt < n:
+                succs[i] = (nxt,)
+        elif i + 1 < n:
+            succs[i] = (i + 1,)
 
     entry = (1 << nargs) - 1
     state = [None] * n
     state[0] = entry
+    in_work = bytearray(n)
+    in_work[0] = 1
     work = [0]
     while work:
         i = work.pop()
-        if i >= n:
-            continue
-        cur = state[i]
-        reads, writes = regs_of(ops[i])
-        out = cur
-        for w in writes:
-            out |= 1 << w
-        targets = succ(i)
-        if ops[i].op == 'Trap':  # the handler: what was assigned at the Trap, plus the exception
-            h = i + 1 + ops[i].df['offset'].value
-            hs = cur | (1 << ops[i].df['exc'].value)
-            targets = [i + 1]
-            if h < n and (state[h] is None or state[h] & hs != state[h]):
-                state[h] = hs if state[h] is None else state[h] & hs
-                work.append(h)
-        for t in targets:
-            if t >= n:
-                continue
-            if state[t] is None:
+        in_work[i] = 0
+        out = state[i] | write_masks[i]
+        for t in succs[i]:
+            st = state[t]
+            if st is None:
                 state[t] = out
-                work.append(t)
-            elif state[t] & out != state[t]:
-                state[t] &= out
-                work.append(t)
+                if not in_work[t]:
+                    in_work[t] = 1
+                    work.append(t)
+            else:
+                ns = st & out
+                if ns != st:
+                    state[t] = ns
+                    if not in_work[t]:
+                        in_work[t] = 1
+                        work.append(t)
+
     bad = []
-    for i, op in enumerate(ops):
-        if state[i] is None:
+    for i, st in enumerate(state):
+        if st is None or not (read_masks[i] & ~st):
             continue
-        reads, _ = regs_of(op)
-        for r in reads:
-            if not state[i] >> r & 1 and cls(R[r]) != 'void':
-                bad.append((i, op.op, r, cls(R[r])))
+        op = ops[i]
+        o = op.op
+        df = op.df
+        _, rkeys, rskeys = op_spec_get(o, (None, (), ()))
+        for k in rkeys:
+            if k in df:
+                r = df[k].value
+                if not (st >> r & 1):
+                    c = cls(R[r])
+                    if c != 'void':
+                        bad.append((i, o, r, c))
+        for k in rskeys:
+            if k in df:
+                for x in df[k].value:
+                    r = x.value
+                    if not (st >> r & 1):
+                        c = cls(R[r])
+                        if c != 'void':
+                            bad.append((i, o, r, c))
     return bad
 
 
@@ -334,31 +400,54 @@ def _callee_params(code, T, f, op, R, funs):
     return None
 
 
-def call_arg_issues(code, T, f, funs, cls, srcs=()):
+def call_arg_issues(code, T, f, funs, cls, srcs=(), *, callee_cache=None, arg_memo=None):
     """[(op index, message)] for each call argument of f whose pointer type the callee's parameter does not accept
     (arg_type_issue). Message: `argtype <op> arg <j> <have> -> parameter <want> of <callee>: <why>`. Arguments of CallMethod
     /CallThis are numbered as the callee's parameters (this = 0)."""
     R = [r.value for r in f.regs]
-    out, memo = [], {}
+    out = []
+    memo = {} if arg_memo is None else arg_memo
+    ccache = {} if callee_cache is None else callee_cache
     for i, op in enumerate(f.ops):
-        if not op.op.startswith('Call'):
+        o = op.op
+        if not o.startswith('Call'):
             continue
-        got = _callee_params(code, T, f, op, R, funs)
+        df = op.df
+        if o == 'CallClosure':
+            reg = df['fun'].value
+            ckey = (o, R[reg], reg)
+        elif o == 'CallThis':
+            ckey = (o, R[0], df['field'].value)
+        elif o == 'CallMethod':
+            a0 = df['args'].value
+            ckey = (o, R[a0[0].value] if a0 else None, df['field'].value)
+        elif 'fun' in df:
+            ckey = (o, df['fun'].value, None)
+        else:
+            continue
+        got = ccache.get(ckey, _MISSING)
+        if got is _MISSING:
+            res = _callee_params(code, T, f, op, R, funs)
+            got = (tuple(a.value for a in res[0].args), res[1], res[2]) if res is not None else None
+            ccache[ckey] = got
         if got is None:
             continue
-        ft, first, name = got
-        d = {k: v.value for k, v in op.df.items()}
-        args = [x.value for x in d['args']] if 'args' in d else [d[f'arg{j}'] for j in range(int(op.op[4:]))]
-        want = [a.value for a in ft.args]
-        if op.op == 'CallThis':
+        want, first, name = got
+        if 'args' in df:
+            args = [x.value for x in df['args'].value]
+        else:
+            args = [df[k].value for k in _DIRECT_ARG_KEYS[o]]
+        if o == 'CallThis':
             args = [0] + args
         for j in range(first, min(len(args), len(want))):
             key = (R[args[j]], want[j])
-            if key not in memo:
-                memo[key] = arg_type_issue(code, T, key[0], key[1], cls)
-            if memo[key]:
-                out.append((i, f'argtype {op.op} arg {j} {_tname(code, T, key[0])} -> parameter {_tname(code, T, key[1])} '
-                               f'of {name}: {memo[key]}'))
+            issue = memo.get(key, _MISSING)
+            if issue is _MISSING:
+                issue = arg_type_issue(code, T, key[0], key[1], cls)
+                memo[key] = issue
+            if issue:
+                out.append((i, f'argtype {o} arg {j} {_tname(code, T, key[0])} -> parameter {_tname(code, T, key[1])} '
+                               f'of {name}: {issue}'))
     return out
 
 
@@ -467,19 +556,117 @@ _NO_THROW = frozenset(('Bool', 'Int', 'Float', 'Null', 'Mov', 'Ret', 'Label', 'N
 _ALLOC = '$String.__alloc__'
 
 
+def _find_alloc_in_types(code, valid_ids=None):
+    """Find _ALLOC ('$String.__alloc__') via code.types (O(types)); returns findex int or None if not uniquely found."""
+    cls_name, _, method_name = _ALLOC.rpartition('.')
+    hits = []
+    for t in getattr(code, 'types', ()):
+        d = getattr(t, 'definition', None)
+        if d is None or not hasattr(d, 'name') or not hasattr(d, 'protos'):
+            continue
+        try:
+            if d.name.resolve(code) != cls_name:
+                continue
+        except Exception:
+            continue
+        for pr in d.protos:
+            if pr.name.resolve(code) == method_name:
+                hits.append(pr.findex.value)
+        if getattr(d, 'bindings', None):
+            fields = d.resolve_fields(code)
+            for b in d.bindings:
+                if fields[b.field.value].name.resolve(code) == method_name:
+                    hits.append(b.findex.value)
+    if hits:
+        if valid_ids is None:
+            valid_ids = {f.findex.value for f in code.functions}
+        hits = [h for h in hits if h in valid_ids]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _alloc_findex(code, valid_ids=None):
+    """Resolve _ALLOC ('$String.__alloc__') via code.types (O(types)), caching on `code`, with boot.func_by_name fallback."""
+    cached = getattr(code, '_bcheck_alloc_findex', None)
+    if cached is not None:
+        return cached
+    fid = _find_alloc_in_types(code, valid_ids)
+    if fid is None:
+        fid = boot.func_by_name(code, _ALLOC).findex.value
+    try:
+        code._bcheck_alloc_findex = fid
+    except AttributeError:
+        pass
+    return fid
+
+
 def call_targets(code, n=None):
     """Multiset of direct calls and closure bindings. Several vanilla predicates are wrapped at binding time."""
     from collections import Counter
-    return Counter(op.df['fun'].value for f in code.functions[:n] for op in f.ops
-                   if op.op in REFERENCES)
+    refs = REFERENCES
+    counts = {}
+    get = counts.get
+    funcs = code.functions if n is None else code.functions[:n]
+    for f in funcs:
+        for op in f.ops:
+            if op.op in refs:
+                fid = op.df['fun'].value
+                counts[fid] = get(fid, 0) + 1
+    return Counter(counts)
 
 
 def mark_wrapped(code, before, n0):
     """Set code.wrapped_originals: the vanilla functions whose calls or bindings the build redirected (the multiset
     `call_targets(code)` taken before the build lost them, counted over the vanilla functions only). A wrapper's call of one is its pass-through of the original.
-    Every build that is linted calls this: bcheck.build and campaign_probe.Probe."""
-    originals = {f.findex.value for f in code.functions[:n0]}
-    code.wrapped_originals = originals.intersection(before - call_targets(code, n0))
+    Also caches the vanilla-to-appended static call roots and _ALLOC findex on `code` in the same pass so `untrapped()`
+    does not rescan `code.functions[:n0]`. Every build that is linted calls this: bcheck.build and campaign_probe.Probe."""
+    from collections import Counter
+    refs = REFERENCES
+    direct = DIRECT
+    n1 = len(code.functions)
+    appended_ids = {f.findex.value for f in code.functions[n0:n1]}
+    originals = set()
+    after = {}
+    after_get = after.get
+    parent = {}
+    for f in code.functions[:n0]:
+        originals.add(f.findex.value)
+        ops = f.ops
+        calls = None
+        for j, op in enumerate(ops):
+            o = op.op
+            if o in refs:
+                fid = op.df['fun'].value
+                after[fid] = after_get(fid, 0) + 1
+                if fid in appended_ids and o in direct:
+                    if calls is None:
+                        calls = [(j, fid)]
+                    else:
+                        calls.append((j, fid))
+            elif o == 'CallClosure' and j:
+                prev = ops[j - 1]
+                if prev.op == 'StaticClosure' and prev.df['dst'].value == op.df['fun'].value:
+                    fid = prev.df['fun'].value
+                    if fid in appended_ids:
+                        if calls is None:
+                            calls = [(j, fid)]
+                        else:
+                            calls.append((j, fid))
+        if calls:
+            ranges = _trap_ranges(f)
+            fname = None
+            for j, t in calls:
+                if t not in parent and not any(a <= j <= b for a, b in ranges):
+                    if fname is None:
+                        fname = boot._name(code, f)
+                    parent[t] = (None, fname)
+    code.wrapped_originals = originals.intersection(before - Counter(after))
+    try:
+        code._bcheck_vanilla_scan = (n0, n1, parent)
+        alloc_fid = _find_alloc_in_types(code, originals)
+        if alloc_fid is not None:
+            code._bcheck_alloc_findex = alloc_fid
+    except AttributeError:
+        pass
 
 
 def _guarded(f):
@@ -523,16 +710,20 @@ def untrapped(code, n0, n1, built):
     sit inside a try_() (body or handler), or call a wrapped original or an appended function.
     Dynamic closures and method calls are not followed. Accept a reviewed one with `--update-baseline --reason`."""
     appended = {f.findex.value: f for f in code.functions[n0:n1]}
-    alloc = boot.func_by_name(code, _ALLOC).findex.value
+    alloc = _alloc_findex(code)
     wrapped = getattr(code, 'wrapped_originals', frozenset())
-    parent = {}
-    for f in code.functions[:n0]:
-        calls = [(j, t) for j, t in _static_calls(f) if t in appended]
-        if calls:
-            ranges = _trap_ranges(f)
-            for j, t in calls:
-                if t not in parent and not any(a <= j <= b for a, b in ranges):
-                    parent[t] = (None, boot._name(code, f))
+    scan = getattr(code, '_bcheck_vanilla_scan', None)
+    if scan is not None and scan[0] == n0 and scan[1] == n1:
+        parent = dict(scan[2])
+    else:
+        parent = {}
+        for f in code.functions[:n0]:
+            calls = [(j, t) for j, t in _static_calls(f) if t in appended]
+            if calls:
+                ranges = _trap_ranges(f)
+                for j, t in calls:
+                    if t not in parent and not any(a <= j <= b for a, b in ranges):
+                        parent[t] = (None, boot._name(code, f))
     queue = list(parent)
     while queue:
         t = queue.pop()
@@ -593,96 +784,134 @@ def lint(code, n0, n1, built):
     """Lint the appended functions of a built code. Returns (non-flow issues, unassigned-read issues, key function
     for baseline entries, appended function count, op count)."""
     T = code.types
-
-    def cls(t):
-        k = T[t].kind.value
-        if k in (1, 2, 3, 4):
-            return f'i{k}'
-        if k in (5, 6):
-            return f'f{k}'
-        return {7: 'bool', 0: 'void'}.get(k, 'ptr')
+    kind_cls_get = _KIND_CLS.get
+    cls_by_type = [kind_cls_get(t.kind.value, 'ptr') for t in T]
+    cls = cls_by_type.__getitem__
 
     funs = {f.findex.value: f for f in code.functions}
     funs.update({n.findex.value: n for n in code.natives})
+    field_cls_cache = {}
+    direct_sig = {}
+    callee_cache = {}
+    arg_memo = {}
     issues = []
     for f in code.functions[n0:n1]:
+        fidx = f.findex.value
+        src, labels, srcs = built.get(fidx, ('?', {}, []))
         R = [r.value for r in f.regs]
-        rc = lambda r: cls(R[r])  # noqa: E731
-        fret = cls(T[f.type.value].definition.ret.value)
-        for i, op in enumerate(f.ops):
-            d = {k: v.value for k, v in op.df.items()}
-            o, msg = op.op, None
-            if o == 'Mov' and rc(d['dst']) != rc(d['src']):
-                msg = (rc(d['dst']), rc(d['src']))
-            elif o in ('Add', 'Sub', 'Mul', 'SDiv', 'UDiv', 'SMod') and len({rc(d['dst']), rc(d['a']), rc(d['b'])}) > 1:
-                msg = (rc(d['dst']), rc(d['a']), rc(d['b']))
-            elif o in JUMPS and 'a' in d and rc(d['a']) != rc(d['b']):
-                msg = (rc(d['a']), rc(d['b']))
-            elif o in ('JNull', 'JNotNull') and rc(d['reg']) != 'ptr':
-                msg = rc(d['reg'])
-            elif o in ('JTrue', 'JFalse') and rc(d['cond']) != 'bool':
-                msg = rc(d['cond'])
-            elif o == 'ToSFloat' and not (rc(d['src'])[0] == 'i' and rc(d['dst'])[0] == 'f'):
-                msg = (rc(d['dst']), rc(d['src']))
-            elif o == 'ToInt' and not (rc(d['src'])[0] == 'f' and rc(d['dst'])[0] == 'i'):
-                msg = (rc(d['dst']), rc(d['src']))
-            elif o in ('Incr', 'Int', 'EnumIndex') and rc(d['dst'])[0] != 'i':
-                msg = rc(d['dst'])
-            elif o == 'Bool' and rc(d['dst']) != 'bool':
-                msg = rc(d['dst'])
-            elif o == 'Null' and rc(d['dst']) != 'ptr':
-                msg = rc(d['dst'])
-            elif o in ('Field', 'SetField'):
-                fs = T[R[d['obj']]].definition.resolve_fields(code)
-                want, have = cls(fs[d['field']].type.value), rc(d['dst'] if o == 'Field' else d['src'])
+        r_cls = [cls_by_type[r] for r in R]
+        fret = cls_by_type[T[f.type.value].definition.ret.value]
+        ops = f.ops
+        for i, op in enumerate(ops):
+            o = op.op
+            df = op.df
+            msg = None
+            if o == 'Mov':
+                dc, sc = r_cls[df['dst'].value], r_cls[df['src'].value]
+                if dc != sc:
+                    msg = (dc, sc)
+            elif o in _ARITH:
+                dc, ac, bc = r_cls[df['dst'].value], r_cls[df['a'].value], r_cls[df['b'].value]
+                if not (dc == ac == bc):
+                    msg = (dc, ac, bc)
+            elif o in JUMPS:
+                if 'a' in df:
+                    ac, bc = r_cls[df['a'].value], r_cls[df['b'].value]
+                    if ac != bc:
+                        msg = (ac, bc)
+                elif o in _NULL_JUMPS:
+                    rc_v = r_cls[df['reg'].value]
+                    if rc_v != 'ptr':
+                        msg = rc_v
+                elif o in _BOOL_JUMPS:
+                    cc = r_cls[df['cond'].value]
+                    if cc != 'bool':
+                        msg = cc
+            elif o in _FIELD_OPS:
+                ot = R[df['obj'].value]
+                fcls = field_cls_cache.get(ot)
+                if fcls is None:
+                    fcls = tuple(cls_by_type[fld.type.value] for fld in T[ot].definition.resolve_fields(code))
+                    field_cls_cache[ot] = fcls
+                want = fcls[df['field'].value]
+                have = r_cls[df['dst'].value if o == 'Field' else df['src'].value]
                 if want != have:
                     msg = (have, want)
-            elif o.startswith('Call') and o not in ('CallMethod', 'CallThis', 'CallClosure') and 'fun' in d:
-                ft = T[funs[d['fun']].type.value].definition
-                args = [x.value for x in d['args']] if 'args' in d else [d[f'arg{j}'] for j in range(int(o[4:]))]
-                want = [a.value for a in ft.args]
-                if len(args) != len(want):
-                    msg = ('argc', len(args), len(want))
-                elif any(rc(a) != cls(w) for a, w in zip(args, want)):
-                    msg = ('args', [(j, rc(a), cls(w)) for j, (a, w) in enumerate(zip(args, want)) if rc(a) != cls(w)])
-                elif rc(d['dst']) not in ('void', cls(ft.ret.value)):
-                    msg = ('ret', rc(d['dst']), cls(ft.ret.value))
-            elif o == 'SafeCast' and (dc := _unguarded_downcast(code, f, i, R, T)):
-                srcs = built.get(f.findex.value, ('?', {}, []))[2]
-                msg = ('downcast without is_a: use B.as_a', *dc, srcs[i] if i < len(srcs) else '?')
-            elif o in ('MakeEnum', 'EnumAlloc', 'EnumField') and (em := _enum_issue(code, f, i, R, T, cls)):
-                msg = em
-            elif o == 'Ret' and fret != 'void' and rc(d['ret']) != fret:
-                msg = (rc(d['ret']), fret)
+            elif o in DIRECT:
+                fun_id = df['fun'].value
+                sig = direct_sig.get(fun_id)
+                if sig is None:
+                    ft = T[funs[fun_id].type.value].definition
+                    sig = (tuple(cls_by_type[a.value] for a in ft.args), cls_by_type[ft.ret.value])
+                    direct_sig[fun_id] = sig
+                want_cls, ret_cls = sig
+                args = [x.value for x in df['args'].value] if o == 'CallN' else [df[k].value for k in _DIRECT_ARG_KEYS[o]]
+                if len(args) != len(want_cls):
+                    msg = ('argc', len(args), len(want_cls))
+                elif any(r_cls[a] != w for a, w in zip(args, want_cls)):
+                    msg = ('args', [(j, r_cls[a], w) for j, (a, w) in enumerate(zip(args, want_cls)) if r_cls[a] != w])
+                else:
+                    dst_c = r_cls[df['dst'].value]
+                    if dst_c != 'void' and dst_c != ret_cls:
+                        msg = ('ret', dst_c, ret_cls)
+            elif o == 'ToSFloat':
+                dc, sc = r_cls[df['dst'].value], r_cls[df['src'].value]
+                if not (sc[0] == 'i' and dc[0] == 'f'):
+                    msg = (dc, sc)
+            elif o == 'ToInt':
+                dc, sc = r_cls[df['dst'].value], r_cls[df['src'].value]
+                if not (sc[0] == 'f' and dc[0] == 'i'):
+                    msg = (dc, sc)
+            elif o in _INT_DST_OPS:
+                dc = r_cls[df['dst'].value]
+                if dc[0] != 'i':
+                    msg = dc
+            elif o == 'Bool':
+                dc = r_cls[df['dst'].value]
+                if dc != 'bool':
+                    msg = dc
+            elif o == 'Null':
+                dc = r_cls[df['dst'].value]
+                if dc != 'ptr':
+                    msg = dc
+            elif o == 'SafeCast':
+                dc = _unguarded_downcast(code, f, i, R, T)
+                if dc:
+                    msg = ('downcast without is_a: use B.as_a', *dc, srcs[i] if i < len(srcs) else '?')
+            elif o in _ENUM_OPS:
+                em = _enum_issue(code, f, i, R, T, cls)
+                if em:
+                    msg = em
+            elif o == 'Ret':
+                if fret != 'void':
+                    rc_v = r_cls[df['ret'].value]
+                    if rc_v != fret:
+                        msg = (rc_v, fret)
             elif o == 'Trap':
-                h = i + 1 + d['offset']
+                h = i + 1 + df['offset'].value
                 e = h - 1  # EndTrap, or EndTrap + JAlways over a logging handler (inject.FB.trap_hook)
-                if f.ops[e].op == 'JAlways' and f.ops[e - 1].op == 'EndTrap':
+                if ops[e].op == 'JAlways' and ops[e - 1].op == 'EndTrap':
                     e -= 1
-                if f.ops[e].op != 'EndTrap':
+                if ops[e].op != 'EndTrap':
                     msg = 'no EndTrap before handler'
                 else:
                     for j in range(i + 1, e):
-                        q = f.ops[j]
+                        q = ops[j]
                         t = j + 1 + q.df['offset'].value if q.op in JUMPS else None
                         if q.op == 'Ret' or (t is not None and not i + 1 <= t <= e):
-                            issues.append(f'f@{f.findex.value} op{j} {q.op} leaves trap@{i}')
+                            issues.append(f'f@{fidx} op{j} {q.op} leaves trap@{i}')
             if msg:
-                b_ = built.get(f.findex.value, ('?', {}, []))  # rule name + source line, like the unassigned-read line
-                issues.append(f'f@{f.findex.value} {b_[0]} op{i} [{b_[2][i] if i < len(b_[2]) else "?"}] {o} {msg}')
-        srcs_ = built.get(f.findex.value, ('?', {}, []))[2]
-        for i, why in call_arg_issues(code, T, f, funs, cls):
-            issues.append(f'f@{f.findex.value} {built.get(f.findex.value, ("?",))[0]} op{i} '
-                          f'[{srcs_[i] if i < len(srcs_) else "?"}] {why}')
+                issues.append(f'f@{fidx} {src} op{i} [{srcs[i] if i < len(srcs) else "?"}] {o} {msg}')
+        for i, why in call_arg_issues(code, T, f, funs, cls, callee_cache=callee_cache, arg_memo=arg_memo):
+            issues.append(f'f@{fidx} {src} op{i} [{srcs[i] if i < len(srcs) else "?"}] {why}')
         for i, t, name in backward_non_label(f):
-            issues.append(f'f@{f.findex.value} op{i} backward jump lands on {name} at op{t}, not a Label')
+            issues.append(f'f@{fidx} op{i} backward jump lands on {name} at op{t}, not a Label')
         nargs = len(T[f.type.value].definition.args)
-        src, labels, srcs = built.get(f.findex.value, ('?', {}, []))
         if frame_bytes(f) > FRAME_BUDGET:
-            issues.append(f'f@{f.findex.value} {src} frame {frame_bytes(f)} bytes over FRAME_BUDGET {FRAME_BUDGET}')
+            issues.append(f'f@{fidx} {src} frame {frame_bytes(f)} bytes over FRAME_BUDGET {FRAME_BUDGET}')
         for i, o, r, k in _flow(f, nargs, T, cls):
             at = srcs[i] if i < len(srcs) else '?'
-            issues.append(f'f@{f.findex.value} {src} op{i} [{at}] {o} reads r{r} ({k}) unassigned on some path')
+            issues.append(f'f@{fidx} {src} op{i} [{at}] {o} reads r{r} ({k}) unassigned on some path')
     issues += chain_issues(code, n0, n1, built)
     issues += untrapped(code, n0, n1, built)
     issues += dead_traps(code, n0, n1, built)
@@ -716,14 +945,15 @@ def lint(code, n0, n1, built):
     return other, flow, key, n1 - n0, n_ops
 
 
-def _boots():
+def _boots(names=None):
     """--boot NAME (repeatable) picks boots; the default is both. Function ids differ between hlboot.dat and
     hlbootdx.dat, so an id-keyed lint of one says nothing certain about the other."""
-    names = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == '--boot' and i + 1 < len(sys.argv)]
+    if names is None:
+        names = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == '--boot' and i + 1 < len(sys.argv)]
     bad = [n for n in names if n not in BOOTS]
     if bad:
         sys.exit(f'bcheck: unknown boot {bad}; choose from {BOOTS}')
-    return names or list(BOOTS)
+    return list(dict.fromkeys(names)) if names else list(BOOTS)
 
 
 def _reason():
@@ -731,10 +961,10 @@ def _reason():
     return sys.argv[i + 1].strip() if 0 <= i < len(sys.argv) - 1 else ''
 
 
-def _update_baseline(keys, known):
+def _update_baseline(keys, known, reason=None):
     """Rewrite the baseline to exactly `keys`, but only with `--reason "why"`: print every entry added or dropped
     and keep a `# date reason` trail line in the file so a review of the file shows who accepted what and why."""
-    reason = _reason()
+    reason = _reason() if reason is None else reason
     added, dropped = sorted(keys - known), sorted(known - keys)
     print(f'baseline: accepting {len(added)} new, dropping {len(dropped)} gone ({reason})')
     for x in added:
@@ -761,34 +991,134 @@ def new_issues(code, n0, n1, built):
     return other + [x for x in flow if key(x) not in known]
 
 
-def main():
-    if '--update-baseline' in sys.argv and not _reason():
+def _env_switches():
+    raw = os.environ.get('AIMOD_SWITCHES')
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except ValueError:
+        return raw
+
+
+_INITIAL_SWITCHES = _env_switches()
+
+
+def _apply_scenario(scenario_name):
+    if scenario_name is None:
+        if 'rules.thresholds' in sys.modules and _env_switches() != _INITIAL_SWITCHES:
+            raise SystemExit(
+                'bcheck: cannot mix default build with scenario switches in one process; omit --serial'
+            )
+        return {}
+    import mod
+    sc = mod.load_scenario(scenario_name)
+    switches = sc.get('switches') or {}
+    if 'rules.thresholds' in sys.modules:
+        if _env_switches() != switches:
+            raise SystemExit(
+                f'bcheck: scenario {scenario_name!r} has different switches than an earlier scenario in this '
+                'process; omit --serial'
+            )
+    else:
+        mod.set_switches(switches)
+    mod.check_roleplay(sc)
+    return sc
+
+
+def _check_one(scenario_name, boot_name, want_commands, known):
+    """Build and lint one (scenario, boot) pair; top-level so ProcessPoolExecutor workers can pickle it."""
+    keys = _apply_scenario(scenario_name)
+    code, n0, n1, built = build(boot_name, keys.get('wormTest'), keys.get('campaignTarget'), keys.get('opTest'),
+                                keys.get('roleplay'))
+    commands = list(command_sites(code, code.functions[n0:n1], built)) if want_commands else []
+    other, flow, key, n_funcs, n_ops = lint(code, n0, n1, built)
+    seen = {key(x) for x in flow}
+    new = [x for x in flow if key(x) not in known]
+    issues = other + new
+    accepted_count = len(flow) - len(new)
+    del code, built
+    return {
+        'scenario': scenario_name,
+        'boot': boot_name,
+        'commands': commands,
+        'issues': issues,
+        'seen': seen,
+        'n_funcs': n_funcs,
+        'n_ops': n_ops,
+        'accepted': accepted_count,
+    }
+
+
+def _parse_args(argv=None):
+    parser = argparse.ArgumentParser(description='Offline lint of appended testbed functions.')
+    parser.add_argument('--boot', action='append', dest='boots', metavar='NAME',
+                        help=f'boot file to lint (repeatable; default: {", ".join(BOOTS)})')
+    parser.add_argument('--scenario', action='append', dest='scenarios', metavar='NAME',
+                        help='scenario name to lint (repeatable; "default" or "" means default build)')
+    parser.add_argument('--commands', action='store_true',
+                        help='list direct engine command sites in emitted functions')
+    parser.add_argument('--update-baseline', action='store_true',
+                        help='rewrite bcheck_baseline.txt to the reviewed findings (requires --reason)')
+    parser.add_argument('--reason', default='', help='reason recorded when using --update-baseline')
+    parser.add_argument('--serial', action='store_true',
+                        help='run checks sequentially instead of in parallel workers')
+    args = parser.parse_args(argv)
+    boots = _boots(args.boots or [])
+    if args.scenarios:
+        scenarios = list(dict.fromkeys(None if s in ('', 'default') else s for s in args.scenarios))
+    else:
+        scenarios = [None]
+    return args, boots, scenarios
+
+
+def _run_jobs(jobs, want_commands, known, serial=False):
+    if not serial and len(jobs) > 1:
+        from concurrent.futures import ProcessPoolExecutor
+        workers = min(len(jobs), max(1, (os.cpu_count() or 2) // 2))
+        try:
+            pool = ProcessPoolExecutor(max_workers=workers, max_tasks_per_child=1)
+        except (PermissionError, OSError):
+            # Restricted Windows tokens may deny creation of the worker pipes.
+            print('Worker pool unavailable (access denied). Running checks sequentially.', flush=True)
+        else:
+            with pool:
+                try:
+                    futs = [pool.submit(_check_one, sc, bname, want_commands, known) for sc, bname in jobs]
+                except (PermissionError, OSError):
+                    print('Worker pool unavailable (access denied). Running checks sequentially.', flush=True)
+                else:
+                    return [f.result() for f in futs]
+    return [_check_one(sc, bname, want_commands, known) for sc, bname in jobs]
+
+
+def main(argv=None):
+    args, boots, scenarios = _parse_args(argv)
+    reason = args.reason.strip()
+    if args.update_baseline and not reason:
         sys.exit('bcheck: --update-baseline needs --reason "why these unassigned reads are fine" (nothing built)')
-    keys = {}
-    if '--scenario' in sys.argv:
+    if any(sc is not None for sc in scenarios):
         import mod
-        keys = mod.load_scenario(sys.argv[sys.argv.index('--scenario') + 1])
-        mod.set_switches(keys.get('switches'))
-        mod.check_roleplay(keys)
+        for sc in scenarios:
+            if sc is not None:
+                mod.load_scenario(sc)  # fail fast on unknown scenario names before spawning workers
     known = accepted()
+    jobs = [(sc, bname) for sc in scenarios for bname in boots]
+    results = _run_jobs(jobs, args.commands, known, serial=args.serial)
     total, seen = 0, set()
-    for name in _boots():
-        code, n0, n1, built = build(name, keys.get('wormTest'), keys.get('campaignTarget'), keys.get('opTest'),
-                                    keys.get('roleplay'))
-        if '--commands' in sys.argv:
-            for site in command_sites(code, code.functions[n0:n1], built):
-                print('command', *site, sep=chr(9))
-        other, flow, key, n_funcs, n_ops = lint(code, n0, n1, built)
-        seen |= {key(x) for x in flow}
-        new = [x for x in flow if key(x) not in known]
-        issues = other + new
+    multi_scenario = len(scenarios) > 1
+    for res in results:
+        for site in res['commands']:
+            print('command', *site, sep=chr(9))
+        seen |= res['seen']
+        issues = res['issues']
         print(NL.join(issues))
-        print(f'{name}: {n_funcs} appended functions ({n_ops} ops), {len(issues)} issues ({len(flow) - len(new)} accepted '
-              f'unassigned / untrapped in {BASELINE.name})', flush=True)
+        label = f"{res['scenario'] or 'default'}/{res['boot']}" if multi_scenario else res['boot']
+        print(f"{label}: {res['n_funcs']} appended functions ({res['n_ops']} ops), {len(issues)} issues "
+              f"({res['accepted']} accepted unassigned / untrapped in {BASELINE.name})", flush=True)
         total += len(issues)
-        del code, built
-    if '--update-baseline' in sys.argv:
-        _update_baseline(seen, known)
+    if args.update_baseline:
+        _update_baseline(seen, known, reason)
     print(f'{total} issues')
     return 1 if total else 0
 

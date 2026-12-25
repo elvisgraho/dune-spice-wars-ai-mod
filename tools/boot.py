@@ -4,6 +4,7 @@ Patches locate code by function name + expected instruction pattern (never raw o
 then re-serialize, re-parse and confirm only the intended bytes changed.
 """
 import gc
+from pathlib import Path
 
 from crashlink import Bytecode
 
@@ -13,6 +14,27 @@ def load(path):
     # own: free it before parsing another (tests build up to 2 at once; without this one test module held 3)
     gc.collect()
     return Bytecode.from_path(str(path))
+
+
+_PRISTINE = {}
+
+
+def pristine(path):
+    """Process-local cache of an unbuilt boot parse, keyed by resolved path string.
+
+    Read-only callers (e.g. `test_mod_callers`) and isolated helper tests (`campaign_probe.pristine`) share one
+    ~10 s / ~1.1 GB parse per process. Full in-place builds (`apply`, `Probe.__init__`) must still call `load(path)`.
+    """
+    key = str(Path(path).resolve())
+    if key not in _PRISTINE:
+        try:
+            _PRISTINE[key] = load(path)
+        except Exception as e:
+            _PRISTINE[key] = e
+    val = _PRISTINE[key]
+    if isinstance(val, Exception):
+        raise val
+    return val
 
 
 def func_by_name(code, name):
@@ -64,7 +86,6 @@ def _ai_log(code, wormtest=None, campaign_target=None, optest=None, roleplay=Non
     campaign_target: its `campaignTarget` (rules/bkcamp/muster.py); None leaves the campaign's village choice as is.
     roleplay: its `roleplay` (rules/roleplay.py); None / empty emits a ban table that is always false."""
     import json
-    from pathlib import Path
     import inject
     cfg = json.loads((Path(__file__).resolve().parents[1] / 'testbed' / 'ailog.json').read_text())
     micro_repeats = cfg.get('micro_repeats', False)

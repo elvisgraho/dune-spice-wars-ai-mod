@@ -30,12 +30,24 @@ class B:
     def const(self, t, v):
         if t == 'f64' and isinstance(v, float) and v != int(v):  # a fraction: the f64 constant pool + Float op (an integral value keeps the Int + ToSFloat ops, so hashes stay equal)
             fl = self.code.floats
-            i = next((k for k, s in enumerate(fl) if s.value == v), None)
+            fcache = self.cx._floats
+            n = len(fl)
+            if fcache is None or n < self.cx._floats_len:
+                fcache = self.cx._floats = {}
+                self.cx._floats_len = 0
+            if n > self.cx._floats_len:
+                sd = fcache.setdefault
+                for k in range(self.cx._floats_len, n):
+                    sd(fl[k].value, k)
+                self.cx._floats_len = n
+            i = fcache.get(v)
             if i is None:
                 s = SerialisableF64()
                 s.value = v
                 fl.append(s)
                 i = len(fl) - 1
+                fcache[v] = i
+                self.cx._floats_len = len(fl)
             f = self.fb.reg(self.cx.t('f64'))
             self.fb.op('Float', dst=f, ptr=floatRef(i).value)
             return f
