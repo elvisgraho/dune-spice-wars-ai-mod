@@ -5,18 +5,21 @@ from rules.econ import PC_BUILD, PC_DUMP, PC_DUMP_T
 PC_DUMP_FULL = 2500     # late-game full-village dump without net-rate requirement
 PC_DUMP_NET = 45        # net Plascrete/day at or above which PC_DUMP triggers
 PC_DUMP_SOLN = 40       # net Solari/day below which PlascreteFactory is demolished even on open-slot villages
-PC_DUMP_HARD = 1500     # Plascrete stock at which quirk-protected PlascreteFactory can also be dumped (with net >= 80 or soln < 40)
+PC_DUMP_HARD = 1500     # Plascrete stock at which non-quirk open-slot dump fires (with net >= 80 or soln < 40)
+PC_DUMP_QUIRK_HARD = 2000  # Plascrete stock (with net >= 80) at which GlassSculptors/Industrious/Minerals can fallback-dump
 PC_DUMP_HARD_NET = 80   # net Plascrete/day threshold for hard Plascrete dump (allows open-slot & fallback quirk dump)
 PC_DUMP_QUIRK_FCT = 2.0 # min getUpgradeFactor for true Plascrete resource/region quirk (Minerals=2.0, R_MountIdaho=3.0)
 
 
-def _emit_has_glass(fb, b, cx, st, out_b):
-    """Set bool reg `out_b` to True iff `st.villageTraits.array` contains `'GlassSculptors'`."""
+def _emit_has_pc_quirk(fb, b, cx, st, has_q, has_ind):
+    """Set `has_q = True` if `st.villageTraits.array` contains `'GlassSculptors'` or `'Industrious'`,
+    and `has_ind = True` if it contains `'Industrious'`."""
     i32 = cx.t('i32')
     zi = b.const('i32', 0)
     u = _uid('pcg')
-    done, lp = u + 'd', u + 'l'
-    fb.op('Bool', dst=out_b, value=False)
+    done, lp, chk_i = u + 'd', u + 'l', u + 'i'
+    fb.op('Bool', dst=has_q, value=False)
+    fb.op('Bool', dst=has_ind, value=False)
     vt = b.field(st, 'villageTraits')
     fb.op('JNull', reg=vt, offset=done)
     arr = b.cast(b.field(vt, 'array'), 'hl.types.ArrayObj')
@@ -29,8 +32,14 @@ def _emit_has_glass(fb, b, cx, st, out_b):
     tid = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, idx), 'String')
     fb.op('Incr', dst=idx)
     fb.op('JNull', reg=tid, offset=lp)
-    fb.op('JNotEq', a=b.call('String.__compare', tid, fb.dyn(fb.string('GlassSculptors'))), b=zi, offset=lp)
-    fb.op('Bool', dst=out_b, value=True)
+    fb.op('JNotEq', a=b.call('String.__compare', tid, fb.dyn(fb.string('GlassSculptors'))), b=zi, offset=chk_i)
+    fb.op('Bool', dst=has_q, value=True)
+    fb.op('JAlways', offset=lp)
+    fb.label(chk_i)
+    fb.op('JNotEq', a=b.call('String.__compare', tid, fb.dyn(fb.string('Industrious'))), b=zi, offset=lp)
+    fb.op('Bool', dst=has_q, value=True)
+    fb.op('Bool', dst=has_ind, value=True)
+    fb.op('JAlways', offset=lp)
     fb.label(done)
 
 
@@ -57,9 +66,10 @@ def build_pcdump(cx, helpers):
     pcn, soln = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pcn, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_PLASCRETE)))
     fb.op('Mov', dst=soln, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)))
-    bleed, hard = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    bleed, hard, qhard = fb.reg(cx.t('bool')), fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=bleed, value=False)
     fb.op('Bool', dst=hard, value=False)
+    fb.op('Bool', dst=qhard, value=False)
     fb.op('JSLt', a=pcn, b=b.const('f64', PC_DUMP_NET), offset='chk_hard')
     fb.op('JSGte', a=soln, b=b.const('f64', PC_DUMP_SOLN), offset='chk_hard')
     fb.op('Bool', dst=bleed, value=True)
@@ -69,6 +79,9 @@ def build_pcdump(cx, helpers):
     fb.op('JSGte', a=soln, b=b.const('f64', PC_DUMP_SOLN), offset='chk_gate')
     fb.label('set_hard')
     fb.op('Bool', dst=hard, value=True)
+    fb.op('JSLt', a=pc, b=b.const('f64', PC_DUMP_QUIRK_HARD), offset='chk_gate')
+    fb.op('JSLt', a=pcn, b=b.const('f64', PC_DUMP_HARD_NET), offset='chk_gate')
+    fb.op('Bool', dst=qhard, value=True)
     fb.label('chk_gate')
     fb.op('JTrue', cond=bleed, offset='chk_go')
     fb.op('JTrue', cond=hard, offset='chk_go')
@@ -89,7 +102,7 @@ def build_pcdump(cx, helpers):
     gkc_nref = fb.reg(cx.code.types[gkc.type.value].definition.args[2].value)
     fb.op('Null', dst=gkc_nref)
     kcnt = fb.reg(cx.t('i32'))
-    has_g = fb.reg(cx.t('bool'))
+    has_g, has_ind = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     rm = cx.fn('logic.Upgrades.removeUpgrade')
     rmt = [a.value for a in cx.code.types[rm.type.value].definition.args]
     rmret = cx.code.types[rm.type.value].definition.ret.value
@@ -129,13 +142,17 @@ def build_pcdump(cx, helpers):
         fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, ks] + gkn)
         fb.op('JNull', reg=ku, offset=nxt)
         fb.op('Call3', dst=kcnt, fun=gkc.findex.value, arg0=up, arg1=ks, arg2=gkc_nref)
-        fb.op('JSGte', a=kcnt, b=b.const('i32', 2), offset=demo)  # duplicate factory: always demolish first
+        _emit_has_pc_quirk(fb, b, cx, st, has_g, has_ind)
+        fb.op('JSGte', a=kcnt, b=b.const('i32', 3), offset=demo)  # 3+ factories: always demolish first
+        fb.op('JSLt', a=kcnt, b=b.const('i32', 2), offset=nxt + 'q')
+        fb.op('JTrue', cond=has_ind, offset=prot)  # Industrious grants +1 limit: protect 2nd factory until qhard
+        fb.op('JAlways', offset=demo)
+        fb.label(nxt + 'q')
         fb.op('JSGte', a=b.call('logic.Upgrades.getUpgradeFactor', up, ks), b=b.const('f64', PC_DUMP_QUIRK_FCT), offset=prot)
-        _emit_has_glass(fb, b, cx, st, has_g)
         fb.op('JTrue', cond=has_g, offset=prot)
         fb.op('JAlways', offset=demo)
         fb.label(prot)
-        fb.op('JFalse', cond=hard, offset=nxt)
+        fb.op('JFalse', cond=qhard, offset=nxt)
         fb.op('JNotNull', reg=fb_up, offset=nxt)
         fb.op('Mov', dst=fb_up, src=up)
         fb.op('Mov', dst=fb_st, src=st)

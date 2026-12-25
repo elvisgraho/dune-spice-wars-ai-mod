@@ -22,8 +22,8 @@ from rules.armyclaims import _claimed
 from rules import bkstate as bks
 from rules.commands import _move_to, _take_army
 from rules.leave import occ_keeper
-from rules.micro import flee_owned, spos_owned
-from rules.occhold import OCC_RECENTER_D, emit_occ_recenter_sweep
+from rules.micro import flee_owned
+from rules.occhold import emit_occ_recenter_sweep, emit_safe_pos
 from rules.value import _task_record
 
 def build_held(cx):
@@ -474,7 +474,7 @@ def build_tasks_tick(cx, helpers, new_ids=None):
         occ_keeper(fb, b, cx, a, 'ok_no')
     fb.label('ok_yd')
     _take_army(fb, b, cx, o, a)
-    # Cancel any in-flight Patrol/Discovery/Resupply Move off the ring when drifted > OCC_RECENTER_D
+    # Unconditionally cancel any in-flight Patrol/Discovery/Resupply walk-away onto getSafePosition(ok_oce, a)
     ok_ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ok_ae, src=a)
     if 'wormonly' in helpers:
@@ -484,16 +484,13 @@ def build_tasks_tick(cx, helpers, new_ids=None):
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='u')
     fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset='u')
     fb.op('JSLte', a=b.call('ent.Unit.getSpeed', a, spd_noref), b=b.const('f64', 0), offset='u')
-    spos_owned(fb, b, cx, a, t, 'ok_nsp')
-    fb.op('JAlways', offset='u')
-    fb.label('ok_nsp')
     ok_oc = b.field(a, 'occupiedStructure')
     fb.op('JNull', reg=ok_oc, offset='u')
     ok_oce = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ok_oce, src=ok_oc)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ok_ae, ok_oce), b=b.const('f64', OCC_RECENTER_D), offset='u')
+    ok_sx, ok_sy = emit_safe_pos(fb, b, cx, ok_oce, ok_ae)
     b.call('haxe.ds.ObjectMap.set', rec_map, fb.dyn(a), fb.dyn(t))
-    _move_to(fb, b, cx, a, b.field(ok_oce, 'posx'), b.field(ok_oce, 'posy'), fac)
+    _move_to(fb, b, cx, a, ok_sx, ok_sy, fac)
     fb.op('JAlways', offset='u')
     fb.label('ok_no')
     # a live higher claim stays (its owner refreshes it, else it lapses): the rally's gather walk rides a Patrol order

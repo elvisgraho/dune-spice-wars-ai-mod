@@ -656,8 +656,8 @@ def build_inv_recover(cx, helpers, new_ids, pretrain_fid=None):
     fb.label('end')
     fb.end_try(guard)
     if pretrain_fid is not None:
-        # Pre-train 1 Assassin once ASN_TARGET is set, SpyingLogistic is unlocked, and >= 1 cell is placed
-        # (regularUpdate only calls checkAssassins after isAssassinating() becomes True).
+        # Pre-train 1 Assassin once ASN_TARGET is set, Assassin auth (SpyingLogistic / Vernius PhysicalWiring)
+        # is unlocked, and >= 1 cell is placed (regularUpdate only calls checkAssassins after isAssassinating()).
         g_pt = fb.try_()
         fb.op('JNull', reg=0, offset='pt_end')
         pt_f = b.field(0, 'f')
@@ -670,8 +670,11 @@ def build_inv_recover(cx, helpers, new_ids, pretrain_fid=None):
         fb.op('JNull', reg=pt_at, offset='pt_end')
         pt_dv = b.call('ent.Faction.get_developments', pt_f)
         fb.op('JNull', reg=pt_dv, offset='pt_end')
-        fb.op('JFalse', cond=b.call('logic.faction.Developments.has', pt_dv, fb.string('SpyingLogistic')),
+        fb.op('JTrue', cond=b.call('logic.faction.Developments.has', pt_dv, fb.string('SpyingLogistic')),
+              offset='pt_dvok')
+        fb.op('JFalse', cond=b.call('logic.faction.Developments.has', pt_dv, fb.string('PhysicalWiring')),
               offset='pt_end')
+        fb.label('pt_dvok')
         pt_za = b.cast(fb.get(pt_at, 'zones', 'array'), 'hl.types.ArrayObj')
         fb.op('JNull', reg=pt_za, offset='pt_end')
         pt_i = fb.reg(cx.t('i32'))
@@ -727,10 +730,15 @@ def _build_asn_pretrain(cx, new_ids):
     fb.op('JNull', reg=rec, offset='cost')
     fb.op('JSGt', a=b.field(rec, 'length'), b=b.const('i32', 0), offset='end')
     fb.label('cost')
+    dvl = b.call('ent.Faction.get_developments', fac)
+    fb.op('JNull', reg=dvl, offset='end')
+    fb.op('JTrue', cond=b.call('logic.faction.Developments.has', dvl, fb.string('SpyingLogistic')),
+          offset='dv_ok')
+    fb.op('JFalse', cond=b.call('logic.faction.Developments.has', dvl, fb.string('PhysicalWiring')),
+          offset='end')
+    fb.label('dv_ok')
     need_i = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=need_i, src=b.const('f64', ASN_BUY_INTEL))
-    dvl = b.call('ent.Faction.get_developments', fac)
-    fb.op('JNull', reg=dvl, offset='chk_i')
     fb.op('JFalse', cond=b.call('logic.faction.Developments.has', dvl, fb.string('NegotiationTactics')),
           offset='chk_i')
     fb.op('Mov', dst=need_i, src=b.const('f64', ASN_BUY_INTEL_DISC))
@@ -799,11 +807,11 @@ def build_asn_boost(cx, helpers, new_ids, pretrain_fid):
     vz = b.call('ent.Entity.get_zone', vs)
     fb.op('JNull', reg=vz, offset='ab_stop')
     fb.op('JFalse', cond=b.call('ent.Zone.hasInfiltrationCell', vz, fac), offset='ab_stop')
-    fb.op('Mov', dst=ve, src=vs)
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ve), offset='ab_stop')
-    # Healthy SendAssassin order: mark active if it still has a living unit
+    fb.op('JTrue', cond=b.call('ent.Structure.isFighting', vs), offset='ab_stop')
+    # Healthy SendAssassin order: stop empty orders (0 units); mark active if it still has a living unit
     ou = b.field(o, 'units')
-    fb.op('JNull', reg=ou, offset='ab_o')
+    fb.op('JNull', reg=ou, offset='ab_stop')
+    fb.op('JSLte', a=b.field(ou, 'length'), b=b.const('i32', 0), offset='ab_stop')
     fb.op('Mov', dst=j, src=b.const('i32', 0))
     b.loop_head('ab_ou')
     fb.op('JSGte', a=j, b=b.field(ou, 'length'), offset='ab_o')
@@ -872,8 +880,8 @@ def build_asn_boost(cx, helpers, new_ids, pretrain_fid):
     fb.op('JFalse', cond=b.call('ent.Zone.hasInfiltrationCell', z, fac), offset='ab_zn')
     v = b.call('ent.Zone.getVillage', z)
     fb.op('JNull', reg=v, offset='ab_zn')
+    fb.op('JTrue', cond=b.call('ent.Structure.isFighting', v), offset='ab_zn')
     fb.op('Mov', dst=ve, src=v)
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ve), offset='ab_zn')
     fb.op('Mov', dst=vd, src=b.call('ent.Entity.getDistTo', asne, ve))
     fb.op('JSGte', a=vd, b=best_ad, offset='ab_zinv')
     fb.op('Mov', dst=best_ad, src=vd)

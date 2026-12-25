@@ -25,8 +25,9 @@ WDEM_RES_T = 180          # s: slot reservation window after wdem so fillers can
 WDEM_COOLDOWN = 150       # s: faction-wide cooldown between water-crisis demolitions (prevents cascading demos)
 WATER_PRIO = 4            # aiPrio for DewCollector/WindTrap affordability check (matches Spice Refinery prio 4)
 WDEM_PHASE1_EXEMPT = ('Refinery', 'MissileBattery', 'WaterExtractor', 'Airfield')  # urgent kinds never blocked by wdemr
-WDEM_FILLERS = ('MonitoringStation', 'Marketplace', 'InvestmentOffice', 'DataCenter', 'RecruitmentOffice',
-                'CraftsWorkshop')  # lowest-priority victims for wdem (never Refinery/SpiceSilos/Airfield/MissileBattery/DewCollector/SpacingGuildBranch/ResearchHub)
+WDEM_FILLERS = ('MonitoringStation', 'Marketplace', 'PlascreteFactory', 'DataCenter', 'RecruitmentOffice',
+                'CraftsWorkshop')  # lowest-priority victims for wdem (never InvestmentOffice/Refinery/SpiceSilos/Airfield/MissileBattery/DewCollector/SpacingGuildBranch/ResearchHub; protects Special CraftsWorkshop & quirk PlascreteFactory)
+WDEM_PC_QUIRK_FCT = 2.0   # min getUpgradeFactor protecting Minerals/R_MountIdaho PlascreteFactory from wdem
 
 
 def _skip_fresh_res(fb, b, cx, ent_reg, t, skip_lbl):
@@ -58,6 +59,38 @@ def _is_special_zone(fb, b, cx, z):
     fb.op('Bool', dst=sp, value=True)
     fb.label(u)
     return sp
+
+
+def _is_pc_protected(fb, b, cx, st, up):
+    """Bool reg: `True` when `st`'s `PlascreteFactory` is quirk-protected (`GlassSculptors`, `Industrious`,
+    or `getUpgradeFactor(up, 'PlascreteFactory') >= WDEM_PC_QUIRK_FCT` for Minerals / R_MountIdaho)."""
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    prot = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=prot, value=False)
+    u = _uid('wpp')
+    done, lp, hit = u + 'd', u + 'l', u + 'h'
+    fb.op('JSGte', a=b.call('logic.Upgrades.getUpgradeFactor', up, fb.string('PlascreteFactory')),
+          b=b.const('f64', WDEM_PC_QUIRK_FCT), offset=hit)
+    vt = b.field(st, 'villageTraits')
+    fb.op('JNull', reg=vt, offset=done)
+    arr = b.cast(b.field(vt, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=done)
+    idx = fb.reg(i32)
+    fb.op('Mov', dst=idx, src=zi)
+    vlen = b.field(arr, 'length')
+    b.loop_head(lp)
+    fb.op('JSGte', a=idx, b=vlen, offset=done)
+    tid = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, idx), 'String')
+    fb.op('Incr', dst=idx)
+    fb.op('JNull', reg=tid, offset=lp)
+    for t_nm in ('GlassSculptors', 'Industrious'):
+        fb.op('JEq', a=b.call('String.__compare', tid, fb.dyn(fb.string(t_nm))), b=zi, offset=hit)
+    fb.op('JAlways', offset=lp)
+    fb.label(hit)
+    fb.op('Bool', dst=prot, value=True)
+    fb.label(done)
+    return prot
 
 
 def _skip_unref_spice(fb, b, cx, is_spice_any, z, up, gkc, nref, ref_k, skip_lbl):
@@ -397,8 +430,9 @@ def get_wdem_helper(cx, helpers, new_ids):
     fb.op('JSGt', a=b.field(miss, 'length'), b=zi, offset='done')
     fb.label('afok')
 
-    # Find lowest-priority WDEM_FILLERS victim on `s` (skip CraftsWorkshop on Special Regions aiWeight >= 20)
+    # Find lowest-priority WDEM_FILLERS victim on `s` (skip Special CraftsWorkshop & quirk PlascreteFactory)
     s_spec = _is_special_zone(fb, b, cx, sz)
+    s_pcp = _is_pc_protected(fb, b, cx, s, up)
     gk = cx.fn('logic.Upgrades.getKind')
     gkn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gk.type.value].definition.args][2:]]
     for r_ in gkn:
@@ -413,6 +447,8 @@ def get_wdem_helper(cx, helpers, new_ids):
         nx_f = _uid('wdf')
         if fk_nm == 'CraftsWorkshop':
             fb.op('JTrue', cond=s_spec, offset=nx_f)
+        elif fk_nm == 'PlascreteFactory':
+            fb.op('JTrue', cond=s_pcp, offset=nx_f)
         fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, fb.string(fk_nm)] + gkn)
         fb.op('JNull', reg=ku, offset=nx_f)
         fb.op('SafeCast', dst=vuid, src=fb.get(ku, 'uid'))
@@ -509,11 +545,14 @@ def get_wdem_helper(cx, helpers, new_ids):
     fb.label('cf')
     fb.op('JSLte', a=max_vi, b=zi, offset='lp')
     st_spec = _is_special_zone(fb, b, cx, stz)
+    st_pcp = _is_pc_protected(fb, b, cx, st, stup)
     for fidx2, fk_nm2 in enumerate(WDEM_FILLERS):
         fb.op('JSGte', a=b.const('i32', fidx2), b=max_vi, offset='lp')
         nx_f2 = _uid('wdf2')
         if fk_nm2 == 'CraftsWorkshop':
             fb.op('JTrue', cond=st_spec, offset=nx_f2)
+        elif fk_nm2 == 'PlascreteFactory':
+            fb.op('JTrue', cond=st_pcp, offset=nx_f2)
         fb.op('CallN', dst=ku, fun=gk.findex.value, args=[stup, fb.string(fk_nm2)] + gkn)
         fb.op('JNotNull', reg=ku, offset='done')
         fb.label(nx_f2)

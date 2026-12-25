@@ -892,13 +892,21 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(abi))
     fb.op('JAlways', offset='ab_d')
     fb.label('ab_end')
-    # Assassin unit Intel reserve: while actively assassinating (`spm.isAssassinating()`) and owning 0 living
-    # (or main-base queued) Assassin / Assassin_Resolution units, hold back non-critical Intel ops that would leave
-    # Intel below the Assassin's recruit price (200 Intel, or 100 Intel with NegotiationTactics). CellSearch,
-    # MSupplyDrop, and MDefenseSabotage stay exempt.
+    # Assassin unit Intel reserve: while actively assassinating (`spm.isAssassinating()`), Assassin training is
+    # unlocked (`SpyingLogistic` or Vernius `PhysicalWiring`), and owning 0 living (or main-base queued) Assassin /
+    # Assassin_Resolution units, hold back non-critical Intel ops that would leave Intel below the Assassin's recruit
+    # price (200 Intel, or 100 Intel with NegotiationTactics). CellSearch, InfiltrationCells, MSupplyDrop, and
+    # MDefenseSabotage stay exempt.
     aur_spm = b.call('ent.Faction.get_spyManager', fac)
     fb.op('JNull', reg=aur_spm, offset='aur_end')
     fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', aur_spm), offset='aur_end')
+    aur_dvl = b.call('ent.Faction.get_developments', fac)
+    fb.op('JNull', reg=aur_dvl, offset='aur_end')
+    fb.op('JTrue', cond=b.call('logic.faction.Developments.has', aur_dvl, fb.string('SpyingLogistic')),
+          offset='aur_dvok')
+    fb.op('JFalse', cond=b.call('logic.faction.Developments.has', aur_dvl, fb.string('PhysicalWiring')),
+          offset='aur_end')
+    fb.label('aur_dvok')
     aur_arr, aur_len = _my_armies(fb, b, fac, 'aur_qchk')
     aur_ai = fb.reg(cx.t('i32'))
     aur_a = _army_loop(fb, b, aur_arr, aur_len, aur_ai, 'aur_al', 'aur_qchk', transported=True)
@@ -913,8 +921,6 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('aur_cost')
     aur_keep = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=aur_keep, src=b.const('f64', ASN_UNIT_INTEL))
-    aur_dvl = b.call('ent.Faction.get_developments', fac)
-    fb.op('JNull', reg=aur_dvl, offset='aur_filt')
     fb.op('JFalse', cond=b.call('logic.faction.Developments.has', aur_dvl, fb.string('NegotiationTactics')),
           offset='aur_filt')
     fb.op('Mov', dst=aur_keep, src=b.const('f64', ASN_UNIT_INTEL_DISC))
@@ -931,7 +937,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=aur_el, offset='aur_d')
     aur_id = b.cast(fb.get(aur_el, 'inf', 'id'), 'String')
     fb.op('JNull', reg=aur_id, offset='aur_d')
-    for keepid in ('CellSearch', 'MSupplyDrop', 'MDefenseSabotage'):
+    for keepid in ('CellSearch', 'InfiltrationCells', 'MSupplyDrop', 'MDefenseSabotage'):
         fb.op('JEq', a=b.call('String.__compare', aur_id, fb.dyn(fb.string(keepid))), b=b.const('i32', 0),
               offset='aur_d')
     aur_c = b.call('logic.faction.MissionManager.getMissionCost', aur_mm, fb.get(aur_el, 'inf'),

@@ -3,6 +3,7 @@ import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.commands import _world_collide
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.worm import _no_worm_zone
 
@@ -18,7 +19,35 @@ KS_COS, KS_SIN = math.cos(2 * math.pi / KS_BEARINGS), math.sin(2 * math.pi / KS_
 KS_SCALE = 1000000  # the bearing step's cos / sin enter as int / KS_SCALE (constants are i32)
 
 
-def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st):
+def _get_ring_bad_pen_fn(cx):
+    """Cached standalone HL fn: `(world: World, px: f64, py: f64) -> f64`.
+    Returns 100.0 when `(px, py)` is off-map (`getZoneAt == null`), deep desert, or blocked (`WorldBase.getCollide`),
+    else 0.0. Outlined so `_emit_ring` adds 0 net registers to `build_bk_campaign`."""
+    fid = cx.__dict__.get('_aimod_ring_bad_pen')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('world.World'), cx.t('f64'), cx.t('f64')], cx.t('f64'))
+    b = B(fb)
+    ret = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ret, src=b.const('f64', 0))
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    z = b.call('world.World.getZoneAt', 0, 1, 2)
+    fb.op('JNull', reg=z, offset='bad')
+    fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', z), offset='bad')
+    fb.op('JTrue', cond=_world_collide(fb, b, cx, 0, 1, 2), offset='bad')
+    fb.op('JAlways', offset='done')
+    fb.label('bad')
+    fb.op('Mov', dst=ret, src=b.const('f64', 100))
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=ret)
+    fid = fb.build()
+    cx.__dict__['_aimod_ring_bad_pen'] = fid
+    return fid
+
+
+def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st, new_ids=None):
     """Kit strike: the assembly ring point (apx, apy), shared by every member of the go (maps `bcsrx` / `bcsry` / `bcsrt`
     base -> x / y / the go time it was picked for). Candidates: BC_KS_RING from B on 16 bearings. Safe = no turret
     village of the leader (within BC_KS_TUR_R of B, turret cover > 0) nearer than BC_KS_SAFE (battery range 80 + pad).
@@ -147,6 +176,11 @@ def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st):
     fb.op('Mov', dst=key, src=b.call('hxd.$Math.sqrt', m2))
     fb.op('SDiv', dst=key, a=key, b=b.const('f64', BC_KS_SAFE))
     fb.label('ks_ck')
+    ring_pen_fn = _get_ring_bad_pen_fn(cx)
+    if new_ids is not None:
+        new_ids.add(ring_pen_fn)
+    fb.op('Call3', dst=q, fun=ring_pen_fn, arg0=rwd, arg1=px, arg2=py)
+    fb.op('Sub', dst=key, a=key, b=q)
     # the march must not cross the guns: a bearing more than 90 degrees off a member's staging direction puts the
     # staging -> ring line through B's gun radius (match 141526: ring 180 degrees from Fremen's staging, its armies
     # walked past B at 39-60 and died one by one). Each such member costs the bearing 10 (below any clear one)

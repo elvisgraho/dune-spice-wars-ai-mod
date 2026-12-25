@@ -25,6 +25,7 @@ HARVESTER_WORKS = 'Main_HarvesterWorks'   # Main Base Harvester Works (+1 Harves
 CHOAM_BRANCH = 'Main_ChoamBranch'   # Main Base CHOAM Branch (+30% Spice-to-Solari exchange; GridexPlane)
 INTEL_AGENCY = 'Main_IntelAgency'   # Main Base Intelligence Agency (+Intel & agent recruitment; SpyingLogistic / HereticalComputing)
 EXTRA_CELL = 'Faction_ExtraInfiltrationCell_Flat'  # +1 max InfiltrationCell (NegotiationTactics / Ecaz InfluentialPlots)
+ASN_UNIT = 'Assassin'  # Assassin training authorization (Unlock_TUnit_Authorize: SpyingLogistic / Vernius PhysicalWiring)
 KNOW = 'TRes_ProdPerVillageOwned_Flat'   # Lay of the Land: +0.5 Knowledge per owned village
 AUTH_PROP_TRAIT = 'TMilitaryPropaganda'   # HighCommand conditional Authority trait (Atreides / Ecaz / Fremen only)
 
@@ -78,6 +79,7 @@ KEYS = (
     Key('dev', 'GridexPlane'),                              # 38 K_GRIDEX (Main_ChoamBranch / CHOAM agent slot)
     Key('unlock', INTEL_AGENCY),                            # 39 K_INTEL_AGENCY (Main_IntelAgency: SpyingLogistic / HereticalComputing)
     Key('effect', EXTRA_CELL),                              # 40 K_ASN_CELL (+1 max InfiltrationCell: NegotiationTactics / Ecaz InfluentialPlots)
+    Key('unit_auth', ASN_UNIT),                             # 41 K_ASN_UNIT (Assassin auth: SpyingLogistic / Vernius PhysicalWiring)
 )
 
 # ---- named key index constants
@@ -123,6 +125,7 @@ K_MOD_PARTS = 37
 K_GRIDEX = 38
 K_INTEL_AGENCY = 39
 K_ASN_CELL = 40
+K_ASN_UNIT = 41
 
 # ---- owners & shared compatibility tables
 
@@ -205,6 +208,13 @@ def _unlocks(row, building):
     )
 
 
+def _unlocks_unit(row, unit):
+    return any(
+        a.get('ref') == 'Unlock_TUnit_Authorize' and (a.get('target') or {}).get('unit') == unit
+        for a in row.get('attributes', [])
+    )
+
+
 def _has_trait(row, trait, res=None):
     props = row.get('props') or {}
     entries = (
@@ -241,6 +251,8 @@ def _resolve_chains(fac, key):
         slots = [s for s, r in rows.items() if not r.get('faction') and _grants(rows[rp.get(s, s)], key.ref, key.res)]
     elif key.kind == 'unlock':
         slots = [s for s, r in rows.items() if not r.get('faction') and _unlocks(rows[rp.get(s, s)], key.ref)]
+    elif key.kind == 'unit_auth':
+        slots = [s for s, r in rows.items() if not r.get('faction') and _unlocks_unit(rows[rp.get(s, s)], key.ref)]
     elif key.kind == 'trait':
         slots = [s for s, r in rows.items() if not r.get('faction') and _has_trait(rows[rp.get(s, s)], key.ref, key.res)]
     elif key.kind == 'dev':

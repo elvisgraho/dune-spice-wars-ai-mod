@@ -485,6 +485,19 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
     fb.op('JSLte', a=i, b=b.const('i32', 0), offset=keep_lbl)
     fb.op('Sub', dst=i, a=i, b=b.const('i32', 1))
     a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', u)
+    if tag not in ('SendAssassin', 'assassin'):
+        # Never draft pre-trained / idle Assassins into combat, discovery, or patrol orders.
+        _has_trait(fb, b, cx, a, 'Assassin_Trait', u + 'as')
+        akd = b.field(a, 'kind')
+        fb.op('JNull', reg=akd, offset=u + 'na')
+        azi = b.const('i32', 0)
+        for nm in ('Assassin', 'Assassin_Resolution', 'Assassin_Conquest'):
+            fb.op('JEq', a=b.call('String.__compare', akd, fb.dyn(fb.string(nm))), b=azi, offset=u + 'as')
+        fb.op('JAlways', offset=u + 'na')
+        fb.label(u + 'as')
+        b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+        fb.op('JAlways', offset=u)
+        fb.label(u + 'na')
     cp = _claimed(fb, b, cx, a, ask, t, u + 'h', u, siege_exempt=sex, disc_exempt=dex)
     fb.label(u + 'h')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))

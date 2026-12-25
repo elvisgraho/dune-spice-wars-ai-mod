@@ -3,7 +3,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.commands import _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
-from rules.bkcamp.member import BC_GUN_R
+from rules.bkcamp.member import BC_GUN_R, _get_hop_point_fn
 from rules.bkcamp.numbers import BC_AMP_K, BC_AMP_MIN, BC_D_FRESH
 from rules.focus import _siege_artillery_units, struct_amp_units
 from rules.bkcamp.screen import emit_kroute, emit_screen
@@ -182,7 +182,7 @@ def _emit_go(c):
     fb.op('Mov', dst=apy, src=b.field(sge, 'posy'))
     fb.op('Bool', dst=apok, value=True)
     fb.label('ap_ft')
-    _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st)
+    _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st, new_ids=new_ids)
     # strike point's zone (routes go there, not staging's zone)
     apz = fb.reg(cx.t('ent.Zone'))
     fb.op('Null', dst=apz)
@@ -652,9 +652,10 @@ def _emit_go(c):
     fb.op('JNull', reg=gaz, offset='gz_rf')
     ghop = fb.reg(cx.t('ent.Zone'))
     # screened route (`bcsrk` -> `route_scr`), else plain `route`
+    gsf = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=gsf, src=zero)
     gsk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrk'), fb.dyn(z))
     fb.op('JNull', reg=gsk, offset='gz_plr')
-    gsf = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=gsf, src=gsk)
     fb.op('JSLte', a=gsf, b=zero, offset='gz_plr')
     fb.op('Call3', dst=ghop, fun=helpers['route_scr'], arg0=fac, arg1=gaz, arg2=gtz)
@@ -664,8 +665,24 @@ def _emit_go(c):
     fb.label('gz_rd')
     fb.op('JNull', reg=ghop, offset='gz_rf')
     fb.op('JEq', a=ghop, b=gtz, offset='gz_dir')
-    ghc = b.call('ent.Zone.getCenter', ghop)
-    fb.op('JNull', reg=ghc, offset='gz_rf')
+    hop_pt_fn = _get_hop_point_fn(cx)
+    if new_ids is not None:
+        new_ids.add(hop_pt_fn)
+    ghc = fb.reg(cx.t('h2d.col.PointImpl'))
+    fb.op('Call2', dst=ghc, fun=hop_pt_fn, arg0=z, arg1=ghop)
+    fb.op('JNotNull', reg=ghc, offset='gz_hok')
+    # within BC_HOP_AT of snapped center or snapped out of ghop: advance one hop along same route
+    fb.op('JSLte', a=gsf, b=zero, offset='gz_plr2')
+    fb.op('Call3', dst=ghop, fun=helpers['route_scr'], arg0=fac, arg1=ghop, arg2=gtz)
+    fb.op('JAlways', offset='gz_rd2')
+    fb.label('gz_plr2')
+    fb.op('Call2', dst=ghop, fun=helpers['route'], arg0=ghop, arg1=gtz)
+    fb.label('gz_rd2')
+    fb.op('JNull', reg=ghop, offset='gz_rf')
+    fb.op('JEq', a=ghop, b=gtz, offset='gz_dir')
+    fb.op('Call2', dst=ghc, fun=hop_pt_fn, arg0=z, arg1=ghop)
+    fb.op('JNull', reg=ghc, offset='gz_dir')
+    fb.label('gz_hok')
     # a hop whose centre lies near B (B's own zone: 27 from it in match 141526) is no waypoint, it is the guns: straight to the ring
     ghx, ghy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Sub', dst=ghx, a=b.field(ghc, 'x'), b=b.field(be, 'posx'))

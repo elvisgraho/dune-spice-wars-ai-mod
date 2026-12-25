@@ -5,7 +5,7 @@ build_hunt. Only the shared bytecode builder is changed; no Python values are
 returned to the new-hunt pass. Runtime labels may jump to that later pass.
 """
 from rules import bkstate as bks
-from rules.commands import _move_to, _order_change, _take_army
+from rules.commands import _move_to, _order_change, _safe_pos, _take_army
 from rules.common import *  # noqa: F401,F403
 from rules.hunt.support import HUNT_FC_T, _late, _log_hunt, _near_base
 
@@ -514,7 +514,11 @@ def _emit_running(
     fb.op('JSLte', a=rpx, b=rpy, offset='ring')
     fb.label('rgthr')
     _throttle(fb, b, cx, 'ringmv', ur, RING_MOVE_T, 'ring')
-    # the point rr x RING_K from the village centre towards the army
+    # collision-free point outside the village footprint on the army's side (inside occupation range);
+    # fallback to rr x RING_K only if getSafePosition returns null
+    _safe_pos(fb, b, cx, rvs, b.field(ur, 'posx'), b.field(ur, 'posy'), rx, ry, fallback='rg_fb')
+    fb.op('JAlways', offset='rg_mv')
+    fb.label('rg_fb')
     fb.op('Mul', dst=q, a=rr, b=_ratio(fb, b, RING_K))
     fb.op('SDiv', dst=q, a=q, b=rd)
     fb.op('Sub', dst=rx, a=b.field(ur, 'posx'), b=b.field(rvs, 'posx'))
@@ -523,6 +527,7 @@ def _emit_running(
     fb.op('Sub', dst=ry, a=b.field(ur, 'posy'), b=b.field(rvs, 'posy'))
     fb.op('Mul', dst=ry, a=ry, b=q)
     fb.op('Add', dst=ry, a=ry, b=b.field(rvs, 'posy'))
+    fb.label('rg_mv')
     _move_to(fb, b, cx, ur, rx, ry, fac)
     _log_hunt(fb, b, cx, helpers, fac, 'ring', None, ur, h, m, {'d': rd, 'r': rr})
     fb.op('JAlways', offset='ring')

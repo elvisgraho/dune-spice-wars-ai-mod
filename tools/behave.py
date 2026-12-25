@@ -393,11 +393,11 @@ def _install(cx, helpers, new_ids):
     report['econ-score'] = 1
     aub = build_auth_build(cx, helpers, new_ids, eco)  # Authority buildings by the Authority they add, noted into the reservation (rules/authbuild.py)
     report['auth-build'] = 1
-    mrk = build_main_rank(cx, helpers, new_ids, aub)  # main-base buildings above village buildings once the income supports them, noted into the reservation (rules/mainrank.py)
-    report['main-rank'] = 1
-    wnd = build_wonder(cx, helpers, new_ids, mrk)  # wonders: near our base, away from the middle, on discounts (rules/build.py)
+    wnd = build_wonder(cx, helpers, new_ids, aub)  # wonders: near our base, away from the middle, on discounts (rules/build.py; inside main-rank so vetoed sites stay NaN before SGB put_cost)
     report['wonder-steer'] = 1
-    afw = build_airfield(cx, helpers, threat, new_ids, wnd)  # remote villages: Airfield first, spaced (rules/build.py)
+    mrk = build_main_rank(cx, helpers, new_ids, wnd)  # main-base buildings above village buildings once the income supports them, noted into the reservation (rules/mainrank.py)
+    report['main-rank'] = 1
+    afw = build_airfield(cx, helpers, threat, new_ids, mrk)  # remote villages: Airfield first, spaced (rules/build.py)
     report.update(build_turret_steer(cx, helpers, threat, cover, new_ids, inner=afw,
                                      outer=lambda w: build_reserve_hold(cx, helpers, new_ids, w)))  # the reservation's hold is the outermost score (rules/reserve.py)
     report['reserve-hold'] = 1

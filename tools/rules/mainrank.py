@@ -60,7 +60,9 @@ MAINB_SGB_FC_MIN = 10         # min gross FuelCell production before SpacingGuil
 MAINB_SGB_BONUS = 50          # SpacingGuildBranch score bonus (+45 MAINB_RANK + 50 + wonder-steer ~15 = ~110)
 MAINB_SGB_SOL_NET = 25        # min net Solari/day for SpacingGuildBranch (-20 Sol/d upkeep)
 MAINB_SGB_WAT_NET = 6         # min net Water/day for SpacingGuildBranch (-3 Water/d upkeep)
-SGB_DEMOLISH = ('Marketplace', 'MonitoringStation', 'ResearchHub')
+SGB_DEMOLISH = ('Marketplace', 'MonitoringStation', 'ResearchHub', 'DataCenter', 'PlascreteFactory',
+                'RecruitmentOffice')
+SGB_DEMOLISH_LAST = ('InvestmentOffice',)  # last-resort SGB victim only when no SGB_DEMOLISH filler stands
 MAINB_DIST_BONUS = 25         # universal pure-district progression score bonus (partial L3 district)
 MAINB_DIST_FINISH_BONUS = 35  # universal pure-district completion score bonus (final slot of L2 or L3 district)
 MAINB_MONUMENT_BONUS = 40     # ImpBase Main_Monument score bonus once >= 1 Statecraft L2/L3 district is active
@@ -782,7 +784,8 @@ def _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, 
     for tn in _AF_READY:
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset=u + 'can')
     fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset=end_lbl)
-    # Full safe near-base village: verify reachable wait & presence of a low-value filler before reserving/demolishing
+    # Full safe near-base village: cannot build this pass (return NaN to prevent bstall r=157); reserve or demolish 1 filler
+    fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
     w_full = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=w_full, src=b.const('f64', 0))
     _wait_days(fb, b, cx, 1, sgb_cost, w_full, end_lbl)
@@ -795,7 +798,7 @@ def _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, 
     fb.op('Null', dst=ku)
     k_dem = fb.reg(cx.t('String'))
     fb.op('Mov', dst=k_dem, src=fb.string(''))
-    for fkind in SGB_DEMOLISH:
+    for fkind in SGB_DEMOLISH + SGB_DEMOLISH_LAST:
         fnx = _uid('sgf')
         fks = fb.string(fkind)
         fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, fks] + gkn)
@@ -869,7 +872,7 @@ def _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, 
     fb.op('JAlways', offset=end_lbl)
     fb.label(u + 'rsvf')
     sc_r = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=sc_r, src=res)
+    fb.op('Mov', dst=sc_r, src=v0)
     fb.op('JSGte', a=sc_r, b=b.const('f64', 0), offset=u + 'rp')
     fb.op('Mov', dst=sc_r, src=b.const('f64', 0))
     fb.label(u + 'rp')
@@ -913,7 +916,27 @@ def build_main_rank(cx, helpers, new_ids, inner):
     v0 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=v0, src=res)
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')  # NaN = not buildable: kept
-    fb.op('JAlways', offset='end')
+    # Safe full SpacingGuildBranch village stamped by inner build_wonder: run _emit_sgb_rank (reserve/sgdem) keeping res=NaN
+    fb.op('JNull', reg=1, offset='end')
+    so_f = fb.get(0, 's')
+    fb.op('JNull', reg=so_f, offset='end')
+    s_f = b.cast(so_f, 'ent.Structure')
+    fb.op('JNull', reg=s_f, offset='end')
+    k_f = fb.get(0, 'k')
+    fb.op('JNull', reg=k_f, offset='end')
+    ks_f = b.cast(k_f, 'String')
+    fb.op('JNotEq', a=b.call('String.__compare', ks_f, fb.dyn(fb.string('SpacingGuildBranch'))),
+          b=b.const('i32', 0), offset='end')
+    sgfm = _global_map(fb, b, cx, 'sgfull')
+    sgfv = b.call('haxe.ds.ObjectMap.get', sgfm, fb.dyn(s_f))
+    fb.op('JNull', reg=sgfv, offset='end')
+    b.call('haxe.ds.ObjectMap.remove', sgfm, fb.dyn(s_f))
+    sgdt_f = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sgdt_f, src=sgfv)
+    fb.op('Sub', dst=sgdt_f, a=b.field(_state(fb, b, cx), 'time'), b=sgdt_f)
+    fb.op('JSLt', a=sgdt_f, b=b.const('f64', 0), offset='end')
+    fb.op('JSGt', a=sgdt_f, b=b.const('f64', 1), offset='end')
+    fb.op('JAlways', offset='real')
     fb.label('real')
     fb.op('JNull', reg=1, offset='end')
     so = fb.get(0, 's')

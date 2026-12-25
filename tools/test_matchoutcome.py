@@ -93,7 +93,8 @@ class Classify(unittest.TestCase):
 class Damage(unittest.TestCase):
     def test_flags_and_clean(self):
         gap = [snap('Atreides', 2000.0, 80)]
-        trap = {'e': 'trap', 'src': 'a.b', 'g': 31.0, 't': 6.2, '_line': 20, '_parse': 'full'}
+        g_trap = 10.0 * len(mo.FACTIONS) + 1.0
+        trap = {'e': 'trap', 'src': 'a.b', 'g': g_trap, 't': g_trap / 5, '_line': 20, '_parse': 'full'}
         record = mo.session_record(rows(*base([trap]), *gap))
         self.assertIn('trap', record['flags'])
         self.assertIn('gap', record['flags'])

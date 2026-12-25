@@ -22,6 +22,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.gohelper import BAIT_TGT, BAIT_TGT_T, BC_BAIT_PARITY, get_need_bait
+from rules.occhold import emit_safe_pos, strip_noncombat_orders
 from rules.vheg import emit_heg_emerg
 
 
@@ -627,10 +628,43 @@ def nearest_nodrain_struct(fb, b, cx, fac, target, fallback, dst):
     fb.label(u + 'd')
 
 
-def ff_gather_point(fb, b, cx, fac, ffv, stg, gather_d, gpx, gpy, gpq, gpd, done):
-    """Set `(gpx, gpy)` to the no-drain gathering point for capture village `ffv`: `gather_d` from `ffv` toward our own
-    no-drain structure nearest `ffv` (`ffgs`, fallback `stg`) when that point is on no-drain ground and `dist >= gather_d + 20`,
-    else at `ffgs`. Jumps to `done` (or falls through when `done` is placed right after)."""
+def _emit_ff_gp_ok(cx):
+    """Standalone HL helper `(fac, x, y) -> bool`: True when `(x, y)` is on a no-drain zone and walkable
+    (`!world.WorldBase.getCollide(world, pt, null)`). Keeps `build_bk_campaign` reg count down."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('f64'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    fac, gx, gy = 0, 1, 2
+    ok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ok, value=False)
+    g0 = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=g0, **{'global': cx.global_of('$Game')})
+    w0 = b.field(b.field(g0, 'inst'), 'world')
+    fb.op('JNull', reg=w0, offset='end')
+    z0 = b.call('world.World.getZoneAt', w0, gx, gy)
+    fb.op('JNull', reg=z0, offset='end')
+    _nodrain_zone(fb, b, cx, fac, z0, 'end')
+    gc = cx.fn('world.WorldBase.getCollide')
+    gca = [a.value for a in cx.code.types[gc.type.value].definition.args]
+    wb, pt, nr = fb.reg(gca[0]), fb.reg(gca[1]), fb.reg(gca[2])
+    fb.op('Mov', dst=wb, src=w0)
+    fb.op('New', dst=pt)
+    pf = [f.name.resolve(cx.code) for f in cx.code.types[gca[1]].definition.fields]
+    fb.op('SetField', obj=pt, field=pf.index('x'), src=gx)
+    fb.op('SetField', obj=pt, field=pf.index('y'), src=gy)
+    fb.op('Null', dst=nr)
+    blk = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
+    fb.op('Call3', dst=blk, fun=gc.findex.value, arg0=wb, arg1=pt, arg2=nr)
+    fb.op('JTrue', cond=blk, offset='end')
+    fb.op('Bool', dst=ok, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=ok)
+    return fb.build()
+
+
+def ff_gather_point(fb, b, cx, fac, ffv, stg, gather_d, gpx, gpy, gpq, gpd, done, *, helpers=None, new_ids=None):
+    """Set `(gpx, gpy)` to the no-drain walkable gathering point for capture village `ffv`: `gather_d` from `ffv`
+    toward our own no-drain structure nearest `ffv` (`ffgs`, fallback `stg`) when on no-drain walkable ground and
+    `dist >= gather_d + 20`, else at `ffgs`. Jumps to `done` (or falls through when `done` is placed right after)."""
     u = _uid('ffgp')
     fb.op('Mov', dst=gpx, src=b.field(ffv, 'posx'))
     fb.op('Mov', dst=gpy, src=b.field(ffv, 'posy'))
@@ -648,14 +682,14 @@ def ff_gather_point(fb, b, cx, fac, ffv, stg, gather_d, gpx, gpy, gpq, gpd, done
     fb.op('Mul', dst=gpd, a=gpd, b=b.const('f64', gather_d))
     fb.op('Add', dst=gpx, a=gpx, b=gpq)
     fb.op('Add', dst=gpy, a=gpy, b=gpd)
-    # the pack waits only where its armies don't drain (`_nodrain_zone`): a point on neutral or enemy ground falls back to `ffgs`
-    fgg0 = fb.reg(cx.t('$Game'))
-    fb.op('GetGlobal', dst=fgg0, **{'global': cx.global_of('$Game')})
-    fgw0 = b.field(b.field(fgg0, 'inst'), 'world')
-    fb.op('JNull', reg=fgw0, offset=u + 'h')
-    fgz0 = b.call('world.World.getZoneAt', fgw0, gpx, gpy)
-    fb.op('JNull', reg=fgz0, offset=u + 'h')
-    _nodrain_zone(fb, b, cx, fac, fgz0, u + 'h')
+    store = helpers if helpers is not None else cx.__dict__
+    if '_ff_gp_ok' not in store:
+        store['_ff_gp_ok'] = _emit_ff_gp_ok(cx)
+    if new_ids is not None:
+        new_ids.add(store['_ff_gp_ok'])
+    gok = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=gok, fun=store['_ff_gp_ok'], arg0=fac, arg1=gpx, arg2=gpy)
+    fb.op('JFalse', cond=gok, offset=u + 'h')
     fb.op('JAlways', offset=done)
     fb.label(u + 'h')
     fb.op('Mov', dst=gpx, src=b.field(ffgs, 'posx'))
@@ -757,6 +791,50 @@ def skip_other_occhold(fb, b, cx, helpers, army, tgt, skip, *, new_ids=None, tmp
     fb.op('JTrue', cond=r, offset=skip)
 
 
+def _emit_footann_anchor(cx, helpers):
+    """Standalone HL helper `(fac, ffv) -> void` (own try/catch, 0 extra regs in `build_bk_campaign`): scans
+    `ffv.siege.occupyingArmies` right after `footann`, strips `RESUPPLY`/`PATROL`/`DISCOVERY`, and moves to `getSafePosition`."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity')], cx.t('void'))
+    b, fac, ffv, void = B(fb), 0, 1, fb.reg(cx.t('void'))
+    guard = fb.try_()
+    fb.op('JNull', reg=fac, offset='end')
+    sg = b.field(b.as_a(ffv, 'ent.Structure', 'end'), 'siege')
+    fb.op('JNull', reg=sg, offset='end')
+    occ_arr = b.cast(fb.get(sg, 'occupyingArmies', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=occ_arr, offset='end')
+    ords = b.cast(fb.get(fac, 'aiController', 'aiOrders', 'orders'), 'hl.types.ArrayObj')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    i, k, ix = (fb.reg(cx.t('i32')) for _ in range(3))
+    ae, wh, wh_fn = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('bool')), helpers.get('wormonly')
+    a = _army_loop(fb, b, occ_arr, b.field(occ_arr, 'length'), i, 'al', 'end')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', a), b=fac, offset='al')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='al')
+    strip_noncombat_orders(fb, b, cx, ords, a, fb.dyn(a), k, ix, zi, one, 'mv')
+    fb.label('mv')
+    fb.op('Mov', dst=ae, src=a)
+    if wh_fn is not None:
+        fb.op('Call1', dst=wh, fun=wh_fn, arg0=ae)
+        fb.op('JTrue', cond=wh, offset='al')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='al')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset='al')
+    sx, sy = emit_safe_pos(fb, b, cx, ffv, ae)
+    _move_to(fb, b, cx, a, sx, sy, fac)
+    fb.op('JAlways', offset='al')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    return fb.build()
+
+
+def emit_footann_anchor(fb, cx, helpers, fac, ffv, *, new_ids=None, void=None):
+    """Anchor occupiers of `ffv` right after `footann` succeeds (0 extra regs in `build_bk_campaign` with `void`)."""
+    if '_footann_anc' not in helpers:
+        helpers['_footann_anc'] = _emit_footann_anchor(cx, helpers)
+    if new_ids is not None:
+        new_ids.add(helpers['_footann_anc'])
+    fb.op('Call2', dst=fb.reg(cx.t('void')) if void is None else void, fun=helpers['_footann_anc'], arg0=fac, arg1=ffv)
+
+
 def _emit_rescue_prep(cx):
     """Standalone HL helper `(fac, rx, ve, t) -> bool` for `_emit_rescue_decay_occ` (0 extra regs in caller):
     1. Strips `rx` from any live vanilla `PATROL` / `RESUPPLY` / `DISCOVERY` order via `_take_army` (returns True if any
@@ -766,42 +844,17 @@ def _emit_rescue_prep(cx):
        `Discovery` / `Defense` / `Siege` respect the rescuer cleanly for `CLAIM_TTL` (8 s) with zero permanent
        `CAPTURE_TARGET` leak and no `ourmv` micro-lock."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity'), cx.t('f64')], cx.t('bool'))
-    b = B(fb)
-    fac, rx, ve, t = 0, 1, 2, 3
+    b, fac, rx, ve, t = B(fb), 0, 1, 2, 3
     stripped = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=stripped, value=False)
     guard = fb.try_()
     fb.op('JNull', reg=fac, offset='end')
     fb.op('JNull', reg=rx, offset='end')
     rxd, td = fb.dyn(rx), fb.dyn(t)
-    # 1. Strip any Patrol / Resupply / Discovery order holding `rx`
-    ctl = b.field(fac, 'aiController')
-    fb.op('JNull', reg=ctl, offset='ord_d')
-    aio = b.field(ctl, 'aiOrders')
-    fb.op('JNull', reg=aio, offset='ord_d')
-    ords = b.field(aio, 'orders')
-    fb.op('JNull', reg=ords, offset='ord_d')
+    ords = b.cast(fb.get(fac, 'aiController', 'aiOrders', 'orders'), 'hl.types.ArrayObj')
     k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    zi, one = b.const('i32', 0), b.const('i32', 1)
-    fb.op('Mov', dst=k, src=b.field(ords, 'length'))
-    b.loop_head('ol')
-    fb.op('JSLte', a=k, b=zi, offset='ord_d')
-    fb.op('Sub', dst=k, a=k, b=one)
-    fb.op('JSGte', a=k, b=b.field(ords, 'length'), offset='ol')
-    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', 'ol')
-    ou = b.field(o, 'units')
-    fb.op('JNull', reg=ou, offset='ol')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, rxd), offset='ol')
-    ot = b.field(o, 'type')
-    fb.op('JNull', reg=ot, offset='ol')
-    fb.op('EnumIndex', dst=ix, value=ot)
-    fb.op('JEq', a=ix, b=b.const('i32', PATROL), offset='do_st')
-    fb.op('JEq', a=ix, b=b.const('i32', RESUPPLY), offset='do_st')
-    fb.op('JNotEq', a=ix, b=b.const('i32', DISCOVERY), offset='ol')
-    fb.label('do_st')
-    _take_army(fb, b, cx, o, rx)
-    fb.op('Bool', dst=stripped, value=True)
-    fb.op('JAlways', offset='ol')
+    strip_noncombat_orders(fb, b, cx, ords, rx, rxd, k, ix, b.const('i32', 0), b.const('i32', 1), 'ord_d',
+                           stripped=stripped)
     fb.label('ord_d')
     # 2. Clear stale Flee / retreat-lock state (caller verified healthy HP, adequate supply, and not actively fleeing)
     for mname in ('fmt', 'fmx', 'fmy', 'fmsent', 'fled'):

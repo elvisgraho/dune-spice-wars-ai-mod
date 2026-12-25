@@ -39,7 +39,7 @@ sys.path.insert(0, str(TOOLS))
 import logdata  # noqa: E402
 
 VERSION = 1          # bump when a category, cut row or flag changes: cached reviews that embed them are keyed by it
-FACTIONS = ('Atreides', 'Harkonnen', 'Smugglers', 'Fremen')
+FACTIONS = ('Atreides', 'Harkonnen', 'Smugglers', 'Fremen', 'Corrino', 'Ecaz', 'Vernius')
 BLOCKABLE = ('Hegemony', 'Political', 'Economy')
 ROUTE_BITS = (('Hegemony', 1), ('Economy', 2), ('Political', 4))  # rules/bkill.py `_routes_enabled`: heg, choam, gov
 LOAD_KINDS = ('win', 'trap', 'rfail', 'snap', 'vplan')  # rows read per archive; plus the set_isAI call rows

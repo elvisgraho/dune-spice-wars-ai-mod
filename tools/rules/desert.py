@@ -14,7 +14,7 @@ deep desert zone, with the target in a zone that isn't deep desert, more than DS
 army (in the village's zone, still in the fight), at most every DSTEP_T s per army. Micro re-engages from there.
 Logs `dstep` (a, tgt, d). In a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.commands import _move_to
+from rules.commands import _move_to, _safe_pos, _world_collide
 
 
 def build_desert_step(cx, helpers):
@@ -30,6 +30,9 @@ def build_desert_step(cx, helpers):
     _tick(fb, b, cx, t, CHECK, 'end')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset='end')
+    gs = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gs, **{'global': cx.global_of('$Game')})
+    world = b.field(b.field(gs, 'inst'), 'world')
     zi = b.const('i32', 0)
     i, j, idx = (fb.reg(cx.t('i32')) for _ in range(3))
     d, px, py, q = (fb.reg(cx.t('f64')) for _ in range(4))
@@ -83,6 +86,15 @@ def build_desert_step(cx, helpers):
     fb.op('Mul', dst=py, a=py, b=q)
     fb.op('Add', dst=px, a=px, b=tx)
     fb.op('Add', dst=py, a=py, b=ty)
+    # ensure target point is non-deep-desert and walkable; else fall back to tgt.getSafePosition(armyPt)
+    fb.op('JNull', reg=world, offset='ds_ok')
+    pz = b.call('world.World.getZoneAt', world, px, py)
+    fb.op('JNull', reg=pz, offset='ds_fb')
+    fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', pz), offset='ds_fb')
+    fb.op('JFalse', cond=_world_collide(fb, b, cx, world, px, py), offset='ds_ok')
+    fb.label('ds_fb')
+    _safe_pos(fb, b, cx, tgt, b.field(a, 'posx'), b.field(a, 'posy'), px, py, fallback='u')
+    fb.label('ds_ok')
     ok = _move_to(fb, b, cx, a, px, py, fac)
     _log_ev(fb, b, cx, helpers, 'dstep', [('f', fb.get(fac, 'kind')), ('a', a), ('tgt', tgt), ('d', d),
                                           ('ok', ok)])

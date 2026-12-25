@@ -5,7 +5,7 @@ Scoring owns the candidate list, registers and enclosing trap.
 """
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
-from rules.annex.hold import denial_hold, focus_yields, ring_yields
+from rules.annex.hold import denial_hold, focus_yields, foothold_swap_hold, ring_yields
 from rules.annex.rivalpa import rival_race
 from rules.annex.swapgate import swap_waits
 from rules.annex.pick import drop_unaffordable, wake_gauge
@@ -680,21 +680,28 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Bool', dst=obrk, value=True)
     fb.op('JAlways', offset='an_onl')
     fb.label('an_oiso')
-    # isolated: no neighbour of ours seen? (obrk tracks a broken bonus; a neighbour of ours at all is checked below)
+    # isolated or main-base-adjacent: scan all neighbours so array order cannot matter
     fb.op('JTrue', cond=obrk, offset='an_obk')
+    saw_mb, saw_own_vil, omb = fb.reg(cx.t('bool')), fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=saw_mb, value=False)
+    fb.op('Bool', dst=saw_own_vil, value=False)
     fb.op('Mov', dst=ok1, src=zi)
     b.loop_head('an_oc')
-    fb.op('JSGte', a=ok1, b=b.field(onb, 'length'), offset='an_oyes')
+    fb.op('JSGte', a=ok1, b=b.field(onb, 'length'), offset='an_ocd')
     oz3 = b.cast(b.call('hl.types.ArrayObj.getDyn', onb, ok1), 'ent.Zone')
     fb.op('Incr', dst=ok1)
     fb.op('JNull', reg=oz3, offset='an_oc')
     fb.op('JNotEq', a=b.field(oz3, 'owner'), b=fac, offset='an_oc')
-    # touches our main base's region: still worth taking (user: main base adjacency is good practice), as isolated
-    omb = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=omb, fun=hmb.findex.value, arg0=oz3, arg1=hnull)
-    fb.op('JTrue', cond=omb, offset='an_oyes')
-    fb.op('JAlways', offset='an_op')  # touches our village land: no bonus, nothing broken
+    fb.op('JTrue', cond=omb, offset='an_omb')
+    fb.op('Bool', dst=saw_own_vil, value=True)
     fb.op('JAlways', offset='an_oc')
+    fb.label('an_omb')
+    fb.op('Bool', dst=saw_mb, value=True)
+    fb.op('JAlways', offset='an_oc')
+    fb.label('an_ocd')
+    fb.op('JTrue', cond=saw_mb, offset='an_oyes')
+    fb.op('JTrue', cond=saw_own_vil, offset='an_op')
     fb.label('an_oyes')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', OPER_ADD))
     fb.op('JAlways', offset='an_op')
@@ -1185,6 +1192,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mul', dst=q, a=ps_, b=_ratio(fb, b, 0.98))
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(t2), fb.dyn(q))
     fb.label('afswap')
+    foothold_swap_hold(fb, b, cx, fac, exempt, nsp, pick, cost_of, zero, sc2c, 'an_lgb0')
     _spice_holds(fb, b, cx, fac, exempt, nsp, mn, t1, pick, cost_of, zero, sc2c, 'an_lgb0')
     emit_priority_holds(fb, b, cx, fac, is_cor, exempt, nsp, need_geo, t1, pick, gdb, gnull, cost_of, zero, sc2c, 'an_lgb0')
     swap_waits(fb, b, cx, fac, t1, pick, miss1, 'an_lgb0')  # the swap's worth test (annex/swapgate.py)
@@ -1221,6 +1229,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JAlways', offset='aw4')
     fb.label('aw4d')
     fb.op('JNull', reg=pick, offset='an_lgb0')
+    foothold_swap_hold(fb, b, cx, fac, exempt, nsp, pick, cost_of, zero, sc2c, 'an_lgb0')
     _spice_holds(fb, b, cx, fac, exempt, nsp, mn, t1, pick, cost_of, zero, sc2c, 'an_lgb0')
     emit_priority_holds(fb, b, cx, fac, is_cor, exempt, nsp, need_geo, t1, pick, gdb, gnull, cost_of, zero, sc2c, 'an_lgb0')
     fb.op('Mov', dst=i, src=zi)

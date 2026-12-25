@@ -15,7 +15,6 @@ within AT_HOME_R of it (the Patrol would end at once: re-issue loop); there, an 
 for hunts, raids and sieges; once home the army is off hostile land, so it is never re-issued (no loop).
 Logs `strand` (a army, s target, d distance). Fails safe: in a trap, nothing issued on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules import bkstate as bks
 from rules.armyclaims import _campaign_owned, _pick_filter
 from rules.bkcamp.vleg import P0_STAGE_MAP, P0_STAGE_TTL
 from rules.vgate import gate_site
@@ -54,6 +53,9 @@ def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False)
     else:
         fb.op('JNull', reg=st, offset=u + 's')
         fb.op('Mov', dst=se, src=st)
+    z = b.call('ent.Entity.get_zone', se)
+    fb.op('JNull', reg=z, offset=u + 's')
+    fb.op('JNotEq', a=b.field(z, 'owner'), b=fac, offset=u + 's')
     fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', ae, se))
     if unsafe is None:
         fb.op('JSGte', a=sd, b=nd, offset=u + 's')
@@ -310,14 +312,8 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='end')
     fb.label('p0s_go')
-    # Active assassination (`ASN_TARGET[fac]` set or `SpyManager.isAssassinating()`): exclude Assassin units
-    # (`Assassin_Trait` or kind Assassin / Assassin_Resolution / Assassin_Conquest) from `checkPatrols` so idle
-    # pre-trained Assassins stay ready instead of being dragged into patrols.
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac)), offset='asn_chk')
-    aspm = b.call('ent.Faction.get_spyManager', fac)
-    fb.op('JNull', reg=aspm, offset='asn_go')
-    fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', aspm), offset='asn_go')
-    fb.label('asn_chk')
+    # Always exclude Assassin units (`Assassin_Trait` or kind Assassin / Assassin_Resolution / Assassin_Conquest)
+    # from `checkPatrols` so owned/pre-trained Assassins are never dragged into Patrol orders.
     ak = fb.reg(cx.t('i32'))
     azi = b.const('i32', 0)
     fb.op('Mov', dst=ak, src=b.field(3, 'length'))

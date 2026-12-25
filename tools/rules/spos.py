@@ -30,7 +30,7 @@ Unstick (same pass, Action): an army stuck in the village footprint (see `_unsti
 safe position; vanilla only re-sends ArmySiege to it, which never takes hold (Fremen F_Sneak at Tabwan, 2.5 min)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
-from rules.commands import _move_to
+from rules.commands import _move_to, _snap_for_army
 
 
 def _unstick(fb, b, cx, helpers, fac, t, ph, a, ae, tgt, maps, sp_args, go, nxt):
@@ -182,6 +182,7 @@ def build_spos(cx, helpers, cover):
     fb.op('Mul', dst=py, a=dy, b=off_l)
     fb.op('SDiv', dst=py, a=py, b=d)
     fb.op('Add', dst=py, a=py, b=b.field(tgt, 'posy'))
+    _snap_for_army(fb, b, cx, a, px, py, px, py)
     b.call('haxe.ds.ObjectMap.set', sposm, fb.dyn(a), fb.dyn(t))
     okl = _move_to(fb, b, cx, a, px, py, fac, rejected='clrej')
     # an accepted leash Move owns the army until it reaches P (micro.flee_owned with `clt` / `clx` / `cly`): micro's
@@ -295,6 +296,7 @@ def build_spos(cx, helpers, cover):
     fb.op('Mul', dst=py, a=dy, b=off)
     fb.op('SDiv', dst=py, a=py, b=q)
     fb.op('Add', dst=py, a=py, b=b.field(tgt, 'posy'))
+    _snap_for_army(fb, b, cx, a, px, py, px, py)
     # only if P is farther from E than the army is now (else nothing to gain)
     fb.op('Sub', dst=dx, a=px, b=b.field(ee, 'posx'))
     fb.op('Sub', dst=dy, a=py, b=b.field(ee, 'posy'))

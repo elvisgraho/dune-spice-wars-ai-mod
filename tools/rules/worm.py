@@ -42,7 +42,39 @@ longer a target; `weaten` carries moves (-1: no episode)."""
 import math
 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.commands import _move_to, _order_change, _take_army
+from rules.commands import _move_to, _order_change, _take_army, _world_collide
+
+
+def _get_nearest_rock_fn(cx):
+    """Cached standalone HL fn: `(army: MobileEntity) -> PointImpl | null` via `PathGrid.findNearestSafeRocks`."""
+    fid = cx.__dict__.get('_aimod_nearest_rock')
+    if fid is not None:
+        return fid
+    fsr = cx.fn('world.PathGrid.findNearestSafeRocks')
+    fsra = [a.value for a in cx.code.types[fsr.type.value].definition.args]
+    t_pt = fsra[1]
+    x_i, y_i = cx.field(t_pt, 'x'), cx.field(t_pt, 'y')
+    fb = FB(cx, [cx.t('ent.MobileEntity')], t_pt)
+    b = B(fb)
+    out = fb.reg(t_pt)
+    fb.op('Null', dst=out)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    pg = b.call('ent.MobileEntity.get_pathGrid', 0)
+    fb.op('JNull', reg=pg, offset='done')
+    q = fb.reg(t_pt)
+    fb.op('New', dst=q)
+    fb.op('SetField', obj=q, field=x_i, src=b.field(0, 'posx'))
+    fb.op('SetField', obj=q, field=y_i, src=b.field(0, 'posy'))
+    nmax = fb.reg(fsra[2])
+    fb.op('Null', dst=nmax)
+    fb.op('Call3', dst=out, fun=fsr.findex.value, arg0=pg, arg1=q, arg2=nmax)
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=out)
+    fid = fb.build()
+    cx.__dict__['_aimod_nearest_rock'] = fid
+    return fid
 from rules import bkstate as bks
 
 WFREE_T = 5  # game s: one `wfree` row per army this often
@@ -167,6 +199,7 @@ def _edge_margin(fb, b, world, rock, deep, home, point):
         fb.op('SDiv', dst=e, a=e, b=el)
         fb.op('Add', dst=e, a=p0, b=e)
     fb.op('JTrue', cond=b.call('world.WorldBase.isSandAt', world, ex, ey), offset=done)
+    fb.op('JTrue', cond=_world_collide(fb, b, fb.cx, world, ex, ey), offset=done)
     fb.op('Mov', dst=px, src=ex)
     fb.op('Mov', dst=py, src=ey)
     fb.op('Bool', dst=deep, value=True)
@@ -324,6 +357,7 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
     fb.op('Mul', dst=qy, a=er, b=es)
     fb.op('Add', dst=qy, a=ay, b=qy)
     fb.op('JTrue', cond=b.call('world.WorldBase.isSandAt', world, qx, qy), offset='wesc_dn')
+    fb.op('JTrue', cond=_world_collide(fb, b, cx, world, qx, qy), offset='wesc_dn')
     fb.op('Incr', dst=n)
     score(sc, qx, qy)
     fb.op('JSLte', a=sc, b=bs, offset='wesc_dn')
@@ -740,6 +774,7 @@ def build_worm_flee(cx, helpers):
     fb.op('Bool', dst=fnd, value=False)
     fb.op('Mov', dst=bd, src=big)
     fb.op('Mov', dst=r0, src=big)
+    wblk = fb.reg(cx.t('bool'))
     b.loop_head('ring')
     fb.op('JSGt', a=r, b=rmax, offset='rend')
     fb.op('JSGt', a=r, b=r0, offset='rend')  # past the nearest land ring + the detour allowance
@@ -753,6 +788,7 @@ def build_worm_flee(cx, helpers):
         _no_worm_zone(fb, b, cx, b.call('world.World.getZoneAt', world, px, py), cand)  # thumper-protected sand
         fb.op('JAlways', offset=nxt)
         fb.label(cand)
+        fb.op('JTrue', cond=_world_collide(fb, b, cx, world, px, py, dst=wblk), offset=nxt)
         fb.op('JFalse', cond=hasd, offset='go')  # nowhere to go: the first land point
         # the first land ring found sets how far we look (r0 = it + the allowance)
         fb.op('JTrue', cond=fnd, offset=cand + 'f')
@@ -775,9 +811,17 @@ def build_worm_flee(cx, helpers):
     fb.op('Add', dst=r, a=r, b=step)
     fb.op('JAlways', offset='ring')
     fb.label('rend')
-    fb.op('JFalse', cond=fnd, offset='away')
+    fb.op('JFalse', cond=fnd, offset='sr_fb')
     fb.op('Mov', dst=px, src=bx)
     fb.op('Mov', dst=py, src=by)
+    fb.op('JAlways', offset='go')
+    # ring scan found no walkable rock: try PathGrid.findNearestSafeRocks(pg, armyPt, null) before fleeing on sand
+    fb.label('sr_fb')
+    srp = fb.reg(cx.t('h2d.col.PointImpl'))
+    fb.op('Call1', dst=srp, fun=_get_nearest_rock_fn(cx), arg0=mv)
+    fb.op('JNull', reg=srp, offset='away')
+    fb.op('Field', dst=px, obj=srp, field=cx.field(cx.t('h2d.col.PointImpl'), 'x'))
+    fb.op('Field', dst=py, obj=srp, field=cx.field(cx.t('h2d.col.PointImpl'), 'y'))
     fb.op('JAlways', offset='go')
     # no rock in reach: straight away from the worm (or stay if it is unknown)
     fb.label('away')

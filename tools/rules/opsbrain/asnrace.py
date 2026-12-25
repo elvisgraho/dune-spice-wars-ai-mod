@@ -22,6 +22,7 @@ import math
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.game_data import const_index
+from rules.opsbrain.designate import KIT_DUE_T
 from rules.vgate import vanilla_gate_path
 
 
@@ -66,6 +67,7 @@ ASN_SOL_RATE_MIN = 25.0     # Solari/day floor in emit_need so temporary worm/sp
 ASN_CHOAM_SHARE_MIN = 0.45  # CHOAM share ratio at which CHOAM ETA is treated as a hard deadline alongside Hegemony/Gov
 ASN_CHOAM_NEAR_SH = 0.40    # ... or >= 40% shares when CHOAM ETA is truly imminent (<= ASN_CHOAM_NEAR_D days)
 ASN_CHOAM_NEAR_D = 15.0     # days: imminent CHOAM finish window paired with ASN_CHOAM_NEAR_SH
+ASN_KIT_CONFLICT_INTEL = 650.0  # Intel ceiling below which an actively demanded MDefenseSabotage suppresses fresh ASN_TARGET
 
 
 def _emit_asn_eta(fb, b, cx, st, fac_r, dst):
@@ -375,14 +377,32 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     mission_present(fb, b, cx, mm, 'MSupplyDrop', cf_kw)
     fb.op('JAlways', offset=cf_hit)
     fb.label(cf_kw)
-    # live base-kill conflict: suppress initiating a brand-new ASN_TARGET while PLAN_LEVEL >= 2 and
-    # MDefenseSabotage is not ready (neither held/started by us nor fresh KIT_BREACH on a war partner;
-    # covers kp == 0 / ILandsraad < 2 / pre-kitwait Intel saving so we never burn Intel mid-base-kill).
+    # live base-kill conflict: suppress initiating a brand-new ASN_TARGET while PLAN_LEVEL >= 2, we are
+    # at war with `raw_t1`, Intel < ASN_KIT_CONFLICT_INTEL, the campaign on `camp_base` actively demands
+    # MDefenseSabotage (PHASE >= 1 or fresh KIT_WANT within KIT_DUE_T), and neither we nor a war partner
+    # already hold MDefenseSabotage (KIT_BREACH). Idle Phase-0 campaigns never deadlock assassinations.
     bks.plan_level_below(fb, b, cx, f, 2, cf_d)
+    fb.op('JNull', reg=raw_t1, offset=cf_d)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, f, raw_t1), offset=cf_d)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', f, b.const('i32', RES_INTEL)),
+          b=b.const('f64', ASN_KIT_CONFLICT_INTEL), offset=cf_d)
+    be = bks.camp_base(fb, b, cx, f, raw_t1, cf_d)
+    cf_dem, cf_kwc = _uid('arcd'), _uid('arckw')
+    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(be))
+    fb.op('JNull', reg=phv, offset=cf_kwc)
+    phi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=phi, src=phv)
+    fb.op('JSGte', a=phi, b=b.const('i32', 1), offset=cf_dem)
+    fb.label(cf_kwc)
+    kwv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_WANT), fb.dyn(be))
+    fb.op('JNull', reg=kwv, offset=cf_d)
+    kwq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=kwq, src=kwv)
+    fb.op('Sub', dst=kwq, a=now, b=kwq)
+    fb.op('JSGt', a=kwq, b=b.const('f64', KIT_DUE_T), offset=cf_d)
+    fb.label(cf_dem)
     fb.op('JNull', reg=mm, offset=cf_hit)
     mission_present(fb, b, cx, mm, 'MDefenseSabotage', cf_d)
-    fb.op('JNull', reg=raw_t1, offset=cf_hit)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, f, raw_t1), offset=cf_hit)
     kb_fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=kb_fs, offset=cf_hit)
     kb_mp = _global_map(fb, b, cx, bks.KIT_BREACH)
@@ -461,8 +481,11 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('SetField', obj=sp, field=cx.field(fb.regs[sp], 'assassinationTarget'), src=nul)
     fb.op('JAlways', offset=done)
     fb.label(sk)
-    fb.op('JEq', a=cur, b=want, offset=done)
+    sk_ad = _uid('arskad')
+    fb.op('JEq', a=own, b=want, offset=sk_ad)
     b.call('haxe.ds.ObjectMap.set', asn, fb.dyn(f), fb.dyn(want))
+    fb.label(sk_ad)
+    fb.op('JEq', a=cur, b=want, offset=done)
     fb.op('SetField', obj=sp, field=cx.field(fb.regs[sp], 'assassinationTarget'), src=want)
     fb.op('Mov', dst=race, src=b.const('i32', 1))
     v = fb.reg(cx.t('void'))

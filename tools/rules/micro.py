@@ -27,6 +27,7 @@ ATK_RESEND_T = 6  # s: the same Attack target / kind is re-sent this often at mo
 FOCUS_R = 100     # focus fire: the faction's focus in the zone is an attacking army's target while this close to it
 STICK_R = 120     # attack-resend: keep the last target while it's this close ...
 STICK_MAX = 20    # ... and was first sent less than this many s ago
+WORM_MOVE_LIFE = 0.60  # lifeRatio below which an off-worm unit (wormonly false) isn't blocked from Move by wormnear + worm_dest_open
 
 
 def fix_micro_inputs(cx, helpers, new_ids):
@@ -82,25 +83,15 @@ def _micro_site(cx, helpers, new_ids, site, name):
     gate_site(cx, site, w, new_ids, 0, ('@owner',))  # rules/vgate.py
 
 
-def _order_type_index(cx, name):
-    """Constructor index of `logic.ai.AIOrderType.<name>` (resolved from HL bytecode)."""
-    names = [c.name.resolve(cx.code) for c in cx.code.types[cx.t('logic.ai.AIOrderType')].definition.constructs]
-    if name not in names:
-        raise ValueError(f'micro: logic.ai.AIOrderType.{name} not found')
-    return names.index(name)
-
-
 def _assassin_attack_pre(cx, fb, b, skip):
-    """The Attack site's Assassin protection (traps its own errors; sets `skip`): an Assassin (`Assassin_Trait` or
-    kind Assassin / Assassin_Resolution / Assassin_Conquest) currently in a live `SendAssassin` order skips
-    `unitMicroManagement` `ArmyFight` diversion so it never wastes itself on a stray neutral
-    (`Disband_AfterArmyAttacks_Flat = 1`)."""
-    send_assassin = _order_type_index(cx, 'SendAssassin')
+    """The Attack site's Assassin protection (traps its own errors; sets `skip`): ALL Assassins (`Assassin_Trait` or
+    kind Assassin / Assassin_Resolution / Assassin_Conquest) unconditionally skip `unitMicroManagement` `ArmyFight`
+    diversion so neither active nor idle/pre-trained Assassins waste themselves on stray enemies/militia
+    (`Disband_AfterArmyAttacks_Flat = 1`; `celldef` calls `_do_on` directly and never uses `unitMicroManagement`)."""
     g = fb.try_()
-    done, is_asn, lp = _uid('asnp_d'), _uid('asnp_y'), _uid('asnp_l')
+    done, is_asn = _uid('asnp_d'), _uid('asnp_y')
     fb.op('JNull', reg=0, offset=done)
     fb.op('JNull', reg=1, offset=done)
-    fb.op('JNull', reg=3, offset=done)
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset=done)
     army = b.as_a(0, 'ent.Army', done)
     _has_trait(fb, b, cx, army, 'Assassin_Trait', is_asn)
@@ -111,25 +102,6 @@ def _assassin_attack_pre(cx, fb, b, skip):
         fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(nm))), b=zi, offset=is_asn)
     fb.op('JAlways', offset=done)
     fb.label(is_asn)
-    ctl = b.field(3, 'aiController')
-    fb.op('JNull', reg=ctl, offset=done)
-    aio = b.field(ctl, 'aiOrders')
-    fb.op('JNull', reg=aio, offset=done)
-    ords = b.field(aio, 'orders')
-    fb.op('JNull', reg=ords, offset=done)
-    k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=k, src=b.field(ords, 'length'))
-    b.loop_head(lp)
-    fb.op('JSLte', a=k, b=b.const('i32', 0), offset=done)
-    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
-    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', lp)
-    ou = b.field(o, 'units')
-    fb.op('JNull', reg=ou, offset=lp)
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(army)), offset=lp)
-    ot = b.field(o, 'type')
-    fb.op('JNull', reg=ot, offset=lp)
-    fb.op('EnumIndex', dst=ix, value=ot)
-    fb.op('JNotEq', a=ix, b=b.const('i32', send_assassin), offset=lp)
     fb.op('Bool', dst=skip, value=True)
     fb.label(done)
     fb.end_try(g)
@@ -697,6 +669,13 @@ def _hold_pre(fb, b, cx, helpers, skip, name):
     fb.op('JTrue', cond=wh, offset='h_held')
     fb.op('Call1', dst=wh, fun=helpers['wormnear'], arg0=0)  # waiting in a protected zone: no walk back out
     fb.op('JFalse', cond=wh, offset='h_wnd')
+    if name != 'attack':
+        # Already off-worm (wormonly false): allow Move when taking heavy damage (< 60% HP) so units safe on rock
+        # aren't paralyzed while beaten by raiders (Match #47: ohold n=51 on C_Elite #76671, 522 -> 114 HP).
+        fb.op('JNull', reg=1, offset='h_wdo')
+        fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Move'))), b=b.const('i32', 0), offset='h_wdo')
+        fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=_ratio(fb, b, WORM_MOVE_LIFE), offset='h_wnd')
+        fb.label('h_wdo')
     worm_dest_open(fb, b, cx, 2, 'h_held')
     fb.label('h_wnd')
     ro = fb.reg(cx.t('bool'))
@@ -883,6 +862,7 @@ def _repos_micro_guard(cx, helpers, new_ids, um):
     fb.op('JTrue', cond=wh, offset='rg_held')
     fb.op('Call1', dst=wh, fun=helpers['wormnear'], arg0=ae)
     fb.op('JFalse', cond=wh, offset='rg_wnd')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ae), b=_ratio(fb, b, WORM_MOVE_LIFE), offset='rg_wnd')
     fb.op('JNull', reg=pt, offset='rg_wnd')
     gs = fb.reg(cx.t('$Game'))
     fb.op('GetGlobal', dst=gs, **{'global': cx.global_of('$Game')})

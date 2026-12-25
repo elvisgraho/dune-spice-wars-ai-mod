@@ -18,6 +18,19 @@ JOIN_FC_T = NEUTRAL_FC_T  # s: a siege's forecast window (the walk in, the milit
                 # launch gate 1d doesn't judge (neutral village, sietch, renegade base, main base) and the task board's
                 # forecast; an owned village is sized over the gate's own window (rules/siege.py siege_window, map `sfw`)
 NEUTRAL_THREAT_R = 220  # u: enemy-army threat radius on a neutral village (within 220u, inside its zone, or moving with path end <= 220u within HORIZON)
+ASSASSIN_KINDS = ('Assassin', 'Assassin_Resolution', 'Assassin_Conquest')
+
+
+def _is_assassin(fb, b, cx, army, yes):
+    """Jump to `yes` when `army` carries `Assassin_Trait` or has an Assassin unit kind."""
+    no = _uid('nasn')
+    _has_trait(fb, b, cx, army, 'Assassin_Trait', yes)
+    kd = b.field(army, 'kind')
+    fb.op('JNull', reg=kd, offset=no)
+    zi = b.const('i32', 0)
+    for nm in ASSASSIN_KINDS:
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(nm))), b=zi, offset=yes)
+    fb.label(no)
 
 
 def _build_neutral_vil_threat(cx, pw):
@@ -263,21 +276,32 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.op('SetField', obj=1, field=ri, src=nr)
     fb.label('req_done')
     fb.end_try(guard)
-    # 0. armies on a Discovery trip farther than JOIN_R from the target leave the candidates (vanilla pulled one ~370
-    # away into Fremen's Annex of Haykus: the stack arrived strung out)
+    # 0. strip Assassins from consideredUnits (never draft pre-trained Assassins into Military sieges) and drop
+    # armies on a Discovery trip farther than JOIN_R or failing vanilla's siege supply check
     guard0 = fb.try_()
     fb.op('JTrue', cond=sim, offset='fd_done')
-    es0, _ = _vfield(fb, b, 1, 'enemyStructure')
-    fb.op('JNull', reg=es0, offset='fd_done')
-    s0 = fb.reg(cx.t('ent.Entity'))
-    fb.op('SafeCast', dst=s0, src=fb.dyn(es0))
     cu0, _ = _vfield(fb, b, 1, 'consideredUnits')
     fb.op('JNull', reg=cu0, offset='fd_done')
     cand0 = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('SafeCast', dst=cand0, src=fb.dyn(cu0))
+    fi0, fk0, fx0 = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Mov', dst=fi0, src=b.field(cand0, 'length'))
+    b.loop_head('fd_al')
+    fb.op('JSLte', a=fi0, b=b.const('i32', 0), offset='fd_ad')
+    fb.op('Sub', dst=fi0, a=fi0, b=b.const('i32', 1))
+    faa = b.as_a(b.call('hl.types.ArrayObj.getDyn', cand0, fi0), 'ent.Army', 'fd_al')
+    _is_assassin(fb, b, cx, faa, 'fd_ar')
+    fb.op('JAlways', offset='fd_al')
+    fb.label('fd_ar')
+    b.call('hl.types.ArrayObj.remove', cand0, fb.dyn(faa))
+    fb.op('JAlways', offset='fd_al')
+    fb.label('fd_ad')
+    es0, _ = _vfield(fb, b, 1, 'enemyStructure')
+    fb.op('JNull', reg=es0, offset='fd_done')
+    s0 = fb.reg(cx.t('ent.Entity'))
+    fb.op('SafeCast', dst=s0, src=fb.dyn(es0))
     ords0 = b.field(b.field(b.field(0, 'controller'), 'aiOrders'), 'orders')
     fb.op('JNull', reg=ords0, offset='fd_done')
-    fi0, fk0, fx0 = (fb.reg(cx.t('i32')) for _ in range(3))
     fd0 = fb.reg(cx.t('f64'))
     fe0 = fb.reg(cx.t('ent.Entity'))
     tfac0 = b.field(b.field(0, 'controller'), 'owner')
@@ -602,6 +626,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.op('Mov', dst=bd, src=big)
     ta_ = _army_loop(fb, b, tu_arr, b.field(tu_arr, 'length'), i, 'tl', 'tpick')
     fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', res, fb.dyn(ta_)), offset='tl')
+    _is_assassin(fb, b, cx, ta_, 'tl')
     fb.op('Mov', dst=dd, src=b.call('ent.Entity.getDistTo', ta_, s))
     fb.op('JSGte', a=dd, b=bd, offset='tl')
     fb.op('Mov', dst=best, src=ta_)
@@ -891,6 +916,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
 
 SREF_T = 15  # s: siege-engage's refusal row (`sengref`) per order
 SENGAGE_FC_T = 30  # s: siege-engage's forecast window (what can join the militia fight)
+SENG_STRAG_T = 50.0  # s: expire PART_X straggler penalty after 50s with near >= 1 & far >= 1 and no near increase
 
 
 def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral):
@@ -924,8 +950,11 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('Bool', dst=t_true, value=True)
     no_arr = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=no_arr)
-    i, j, idx, near, nfar, nsoon, nground = (fb.reg(cx.t('i32')) for _ in range(7))
+    i, j, idx, near, nfar, nsoon, nground, prevn = (fb.reg(cx.t('i32')) for _ in range(8))
     h, m, p, q, tf, req, du, keepb = (fb.reg(cx.t('f64')) for _ in range(8))
+    strag_exp = fb.reg(cx.t('bool'))
+    msengt = _global_map(fb, b, cx, 'sengt')
+    msengn = _global_map(fb, b, cx, 'sengn')
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
@@ -990,10 +1019,12 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('Mov', dst=req, src=nreq)
     fb.op('JFalse', cond=b.call('ent.Structure.isSietch', s), offset='chk_rb')
     fb.op('Mov', dst=req, src=_ratio(fb, b, SIETCH_LIN_REQ))  # sietch linear bar (as in sweak)
+    fb.op('Mov', dst=keepb, src=_ratio(fb, b, SIETCH_LIN_REQ * 0.85))
     fb.op('JAlways', offset='owned')
     fb.label('chk_rb')
     fb.op('JFalse', cond=b.call('ent.Structure.isRenegadeBase', s), offset='nrb')
     fb.op('Mov', dst=req, src=_ratio(fb, b, RENEG_LIN_REQ))  # renegade-base linear bar (as in sweak)
+    fb.op('Mov', dst=keepb, src=_ratio(fb, b, RENEG_LIN_REQ * 0.85))
     fb.op('JAlways', offset='owned')
     fb.label('nrb')
     fb.op('Mov', dst=keepb, src=_ratio(fb, b, SIEGE_KEEP_BAR))  # neutral villages are judged by `sinc` too (heal/siegekeep.py): cut below the keep bar instead of walking in to cancel
@@ -1012,8 +1043,30 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.label('owned')
     _nbump(fb, b, cx, fac, se, req)  # a neutral village whose militia beat us lately (as at launch)
     fb.op('Mul', dst=q, a=h, b=req)
+    # Track per-order Regroup arrival progress (`sengt` / `sengn`) when `near >= 1 && nfar >= 1`: after SENG_STRAG_T
+    # (50 s) with no `near` increase, expire the PART_X straggler penalty so one wedged straggler cannot freeze arrived armies
+    fb.op('Bool', dst=strag_exp, value=False)
+    fb.op('JSGte', a=near, b=un, offset='seng_clr')
+    fb.op('JSLte', a=nfar, b=zi, offset='seng_clr')
+    snv = b.call('haxe.ds.ObjectMap.get', msengn, fb.dyn(o))
+    fb.op('JNull', reg=snv, offset='seng_rst')
+    fb.op('SafeCast', dst=prevn, src=snv)
+    fb.op('JSGt', a=near, b=prevn, offset='seng_rst')
+    _age(fb, b, cx, msengt, o, t, 'seng_rst', dst=p)
+    fb.op('JSLt', a=p, b=b.const('f64', SENG_STRAG_T), offset='seng_td')
+    fb.op('Bool', dst=strag_exp, value=True)
+    fb.op('JAlways', offset='seng_td')
+    fb.label('seng_rst')
+    b.call('haxe.ds.ObjectMap.set', msengn, fb.dyn(o), fb.dyn(near))
+    b.call('haxe.ds.ObjectMap.set', msengt, fb.dyn(o), fb.dyn(t))
+    fb.op('JAlways', offset='seng_td')
+    fb.label('seng_clr')
+    b.call('haxe.ds.ObjectMap.remove', msengn, fb.dyn(o))
+    b.call('haxe.ds.ObjectMap.remove', msengt, fb.dyn(o))
+    fb.label('seng_td')
     # part of the order still on the way: PART_X x that, else wait (re-judged every CHECK s as they arrive)
     fb.op('JSGte', a=near, b=un, offset='all')
+    fb.op('JTrue', cond=strag_exp, offset='all')
     # ... unless every missing member is a straggler: all counted (none transported / unknown) and none within STRAG_R,
     # so none reaches the fight inside the forecast window and the near stack's forecast is the whole fight
     # (killplan 061533: Fremen's 3 of 4 elites waited 200 s at the ring for a Sneak 200-435 away)
@@ -1024,12 +1077,11 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, PART_X))
     fb.label('all')
     fb.op('JSGte', a=m, b=q, offset='sgo')
-    # a village (owned or neutral; not a main base, sietch, or renegade base) whose force is all there (no member on the way
-    # that reaches the fight: the near stack is the whole force, as above) and below the keep's bar of their side: waiting
-    # changes nothing, `sinc` cancels it on arrival (match 153731: Gur-nun's 14 armies at M / H 0.54 walked in 44 s to be
-    # cancelled at fc 46). Leave now, by the same forecast: the armies are free again
+    # a structure (village, sietch, or renegade base; not a main base) whose force is all there (or straggler timer expired)
+    # and below the keep's bar of their side: waiting changes nothing, cancel now so armies are free again
     fb.op('JSLte', a=keepb, b=zero, offset='nocut')
     fb.op('JSGte', a=near, b=un, offset='cutj')
+    fb.op('JTrue', cond=strag_exp, offset='cutj')
     fb.op('JSGt', a=nsoon, b=zi, offset='nocut')
     fb.op('Add', dst=idx, a=near, b=nfar)
     fb.op('JSLt', a=idx, b=un, offset='nocut')
@@ -1038,6 +1090,8 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('JSGte', a=m, b=p, offset='nocut')
     _log_ev(fb, b, cx, helpers, 'sengcut', [('f', fb.get(fac, 'kind')), ('tgt', se), ('M', m), ('H', h), ('bar', keepb),
                                             ('near', near), ('n', un)])
+    b.call('haxe.ds.ObjectMap.remove', msengn, fb.dyn(o))
+    b.call('haxe.ds.ObjectMap.remove', msengt, fb.dyn(o))
     _order_change(fb, b, cx, o, 'stop', cancel)
     fb.op('JAlways', offset='o')
     fb.label('nocut')
@@ -1049,6 +1103,8 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
                                             ('near', near), ('far', nfar), ('n', un), ('part', idx), ('soon', nsoon)])
     fb.op('JAlways', offset='o')
     fb.label('sgo')
+    b.call('haxe.ds.ObjectMap.remove', msengn, fb.dyn(o))
+    b.call('haxe.ds.ObjectMap.remove', msengt, fb.dyn(o))
     fb.op('Call1', dst=void, fun=helpers.get('nextPhase', cx.fn('logic.ai.AIOrder.nextPhase').findex.value), arg0=o)
     _log_ev(fb, b, cx, helpers, 'sengage', [('f', fb.get(fac, 'kind')), ('tgt', se), ('H', h), ('M', m),
                                             ('near', near), ('n', un), ('tf%', tf)])  # near < n: partial

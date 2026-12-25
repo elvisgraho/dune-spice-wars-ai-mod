@@ -6,9 +6,10 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
-from rules.bkcamp.capkeep import (_untarget_left, bait_free_pay, bait_rank, bait_sync, ff_att_r_gate, ff_gather_point,
-                                    ff_militia_add, ff_owner_pw_floor, ff_send_cap, occ_uncontested_mine,
-                                    occhold_recenter, owned_member, siege_ours, skip_other_occhold, skip_own_siege_order)
+from rules.bkcamp.capkeep import (_untarget_left, bait_free_pay, bait_rank, bait_sync, emit_footann_anchor,
+                                    ff_att_r_gate, ff_gather_point, ff_militia_add, ff_owner_pw_floor, ff_send_cap,
+                                    occ_uncontested_mine, occhold_recenter, owned_member, siege_ours,
+                                    skip_other_occhold, skip_own_siege_order)
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.gohelper import emit_pri_foot_guard
@@ -678,6 +679,7 @@ def _emit_muster(c):
     fb.op('JAlways', offset='ff_log')
     fb.label('ff_ann')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac), fb.dyn(ffv))  # held through a go
+    emit_footann_anchor(fb, cx, helpers, fac, ffv, new_ids=c.new_ids, void=c.void)
     fb.label('ff_log')
     if pinned:
         fb.op('JFalse', cond=ffpk, offset='ff_pl')
@@ -729,14 +731,13 @@ def _emit_muster(c):
     fb.label('rc_d')
     fb.op('JNotNull', reg=ffv, offset='dn_run')
     fb.op('JEq', a=ffwy, b=b.const('i32', 0), offset='dn_d')   # no scan this pass: the last reading stands until it lapses
-    # why 5 (waiting on armies): hold `ffca` (+ next step if only stepping stones exist so Authority isn't burned before launch)
+    # why 5 (waiting on armies / power-bound FOOT_IDLE): cap at single-step `ffca` (do not double via `dn_2s`)
     fb.op('JEq', a=ffwy, b=b.const('i32', 4), offset='dn_w4')
     fb.op('JNotEq', a=ffwy, b=b.const('i32', 5), offset='dn_no')
     fb.op('JSLte', a=ffnc, b=zero, offset='dn_no')
     fb.op('Mov', dst=ffdn, src=ffca)
     fb.op('Mov', dst=ffdn0, src=ffca)
-    fb.op('JTrue', cond=ffhf, offset='dn_chk')
-    fb.op('JAlways', offset='dn_2s')
+    fb.op('JAlways', offset='dn_chk')
     fb.label('dn_w4')
     fb.op('JSGt', a=ffnc, b=zero, offset='dn_w4c')
     fb.op('JSLte', a=ffup, b=zero, offset='dn_no')
@@ -927,7 +928,7 @@ def _emit_muster(c):
     for r_ in (gpx, gpy, gpq, gpd, ffgk, ffgt):
         fb.op('Mov', dst=r_, src=zero)
     fb.op('JNull', reg=ffv, offset='ffg_d')
-    ff_gather_point(fb, b, cx, fac, ffv, stg, BC_FF_GATHER_D, gpx, gpy, gpq, gpd, 'ffg_p')
+    ff_gather_point(fb, b, cx, fac, ffv, stg, BC_FF_GATHER_D, gpx, gpy, gpq, gpd, 'ffg_p', helpers=helpers, new_ids=c.new_ids)
     fb.label('ffg_p')
     siege_ours(fb, b, cx, fac, ffv, 'ffg_d')  # already besieging / occupying `ffv`: keep `ffgo` True so reinforcements walk in directly (111248 Arkanim)
     ffgm = _global_map(fb, b, cx, bks.FOOT_GO)

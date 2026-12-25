@@ -25,24 +25,47 @@ DEN_NONFOOT_MAX_D = 5.0     # days (150 s): max save wait for a non-foothold lea
 
 
 def _foothold_auth_need(fb, b, cx, fac, none):
-    """f64 register: active base-kill (`PLAN_LEVEL >= 2`, base not in `FOOT_REACH`) campaign foothold Authority need
-    from fresh `DENY_NEED` (fallback `CHAIN_NEED`); jumps to `none` when no campaign foothold Authority hold applies."""
+    """f64 register: active base-kill (`PLAN_LEVEL >= 2`, not power-stalled in `FOOT_IDLE`, base not in `FOOT_REACH`)
+    campaign foothold Authority need from fresh `DENY_NEED` only; jumps to `none` when no campaign foothold Authority
+    hold applies."""
     u = _uid('fhn')
     need = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=need, src=b.const('f64', 0))
     bks.plan_level_below(fb, b, cx, fac, 2, none)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac)), offset=none)
     bks.foot_reach(fb, b, cx, fac, u + 'nr')
     fb.op('JAlways', offset=none)
     fb.label(u + 'nr')
-    dn = bks.denial_need(fb, b, cx, fac, u + 'ch')
+    dn = bks.denial_need(fb, b, cx, fac, none)
     fb.op('Mov', dst=need, src=dn)
-    fb.op('JAlways', offset=u + 'ok')
-    fb.label(u + 'ch')
-    cn = bks.chain_need(fb, b, cx, fac, none)
-    fb.op('Mov', dst=need, src=cn)
-    fb.label(u + 'ok')
     fb.op('JSLte', a=need, b=b.const('f64', 0), offset=none)
     return need
+
+
+def foothold_swap_hold(fb, b, cx, fac, exempt, nsp, pick, cost_of, zero, c2, stand):
+    """Hold `t1` (jump to `stand`) instead of swapping to `pick` when `_foothold_auth_need` is active (`DENY_NEED`
+    fresh, `FOOT_IDLE == null`), `pick` is not `FOOT_ANNEX`, and `cost(pick) > au - fneed` (still allows an affordable
+    neutral Spice village while a non-SPICE_ANY faction owns `< 2` Spice)."""
+    u = _uid('fsh')
+    ok = u + 'ok'
+    fneed = _foothold_auth_need(fb, b, cx, fac, ok)
+    fan = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
+    fb.op('JNull', reg=fan, offset=u + 'sp')
+    fb.op('JEq', a=fb.dyn(pick), b=fan, offset=ok)
+    fb.label(u + 'sp')
+    fb.op('JTrue', cond=exempt, offset=u + 'ck')
+    fb.op('JSGte', a=nsp, b=b.const('i32', 2), offset=u + 'ck')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', pick), offset=u + 'ck')
+    zpk = b.call('ent.Entity.get_zone', pick)
+    fb.op('JNull', reg=zpk, offset=u + 'ck')
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', zpk), offset=ok)
+    fb.label(u + 'ck')
+    cost_of(b.cast(fb.dyn(pick), 'ent.Structure'), c2)
+    fb.op('JSLte', a=c2, b=zero, offset=ok)
+    rem = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=rem, a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), b=fneed)
+    fb.op('JSGt', a=c2, b=rem, offset=stand)
+    fb.label(ok)
 
 
 def authority_eta(fb, b, cx, fac, cost):
@@ -196,15 +219,15 @@ def denial_hold(fb, b, cx, fac, best, miss, zi, zero, stand):
     dnl = _uid('dnh')
     fb.op('JNull', reg=miss, offset=dnl)
     fb.op('JSLte', a=b.field(miss, 'length'), b=zi, offset=dnl)
-    # Campaign foothold Authority guard (Match #46 #3): during an active base-kill (`PLAN_LEVEL >= 2`) with a
-    # campaign foothold waiting on Authority (`DENY_NEED` / `CHAIN_NEED`), strictly block non-foothold rear Annexes
-    # unless the foothold itself is affordable or `au - annex_cost >= foothold_need`.
-    fh_old = dnl + 'fh'
-    fneed = _foothold_auth_need(fb, b, cx, fac, fh_old)
     fau = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=fau, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    _has_affordable_neutral_spice(fb, b, cx, fac, fau, zi, zero, dnl)
+    # Campaign foothold Authority guard (Match #46 #3): during an active base-kill (`PLAN_LEVEL >= 2`) with a
+    # campaign foothold waiting on Authority (`DENY_NEED`, not power-stalled in `FOOT_IDLE`), strictly block
+    # non-foothold rear Annexes unless the foothold itself is affordable or `au - annex_cost >= foothold_need`.
+    fh_old = dnl + 'fh'
+    fneed = _foothold_auth_need(fb, b, cx, fac, fh_old)
     fb.op('JSLt', a=fau, b=fneed, offset=stand)
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac)), offset=fh_old)
     fb.op('JNull', reg=0, offset=stand)
     fsur = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=fsur, a=fau, b=fneed)
@@ -232,9 +255,6 @@ def denial_hold(fb, b, cx, fac, best, miss, zi, zero, stand):
     bks.denial_need(fb, b, cx, fac, dnl)
     dnb = _bk_target(fb, b, cx, fac, dnl)
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', best), b=dnb, offset=dnl)
-    dnau = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=dnau, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
-    _has_affordable_neutral_spice(fb, b, cx, fac, dnau, zi, zero, dnl)
     dnfoot = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=dnfoot, value=False)
     dnfan = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
@@ -243,7 +263,7 @@ def denial_hold(fb, b, cx, fac, best, miss, zi, zero, stand):
     fb.op('Bool', dst=dnfoot, value=True)
     fb.label(dnl + 'nf')
     fb.op('JTrue', cond=dnfoot, offset=dnl + 'ac')
-    fb.op('JSGte', a=dnau, b=b.const('f64', DEN_NONFOOT_AU_CAP), offset=dnl)
+    fb.op('JSGte', a=fau, b=b.const('f64', DEN_NONFOOT_AU_CAP), offset=dnl)
     fb.label(dnl + 'ac')
     dnq, dnc, dnp, dnd = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('DynGet', dst=dnq, obj=b.call('hl.types.ArrayObj.getDyn', miss, zi), field=cx.s('qty'))

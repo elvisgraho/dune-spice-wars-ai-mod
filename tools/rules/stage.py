@@ -18,7 +18,7 @@ the staged point as usual; siege-engage counts armies within ENGAGE_R (> STAGE_R
 Engage still fires when the staged part is strong enough, and Engage sends them in together. Each order army is stamped as owned by its ring (maps `spt` / `spg`, micro.spos_owned: no micro attack on a turret while it waits). Logs `stage` (a, tgt,
 d = old point's distance, arr = had arrived). In a trap: vanilla's point on any error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.commands import _move_to
+from rules.commands import _move_to, _snap_for_army
 
 
 def _virtual(cx, fn_name, fields):
@@ -193,10 +193,18 @@ def build_stage(cx, helpers):
     fb.op('Mul', dst=py, a=py, b=q)
     fb.op('Add', dst=px, a=px, b=tx)
     fb.op('Add', dst=py, a=py, b=ty)
-    # never wait in the deep desert (policy §4 Gathering): keep vanilla's point there
+    # snap blocked ground points back toward the army before writing step.to so step.to and _move_to match 100%
+    _snap_for_army(fb, b, cx, a, px, py, px, py)
+    # never wait off-map, in the deep desert, or snapped inside turret reach (< STAGE_R - 15): keep vanilla's point
     z = b.call('world.World.getZoneAt', world, px, py)
     fb.op('JNull', reg=z, offset='u')
     fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', z), offset='u')
+    fb.op('Sub', dst=rx, a=px, b=tx)
+    fb.op('Sub', dst=ry, a=py, b=ty)
+    fb.op('Mul', dst=rq, a=rx, b=rx)
+    fb.op('Mul', dst=sq, a=ry, b=ry)
+    fb.op('Add', dst=rq, a=rq, b=sq)
+    fb.op('JSLt', a=rq, b=b.const('f64', (STAGE_R - 15.0) ** 2), offset='u')
     fb.op('New', dst=pt)
     fb.op('Mov', dst=fx, src=px)
     fb.op('Mov', dst=fy, src=py)

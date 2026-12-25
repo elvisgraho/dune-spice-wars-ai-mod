@@ -803,6 +803,14 @@ def build_wonder(cx, helpers, new_ids, inner):
     # often as next to it: match 2026-10-23 18:17); a strong vanilla dislike (Nuclear Silo -200) stays out
     fb.op('Mov', dst=why, src=fb.string('far'))
     fb.op('JSLt', a=m, b=_ratio(fb, b, WONDER_MIN_M), offset='veto')
+    # Full safe village: veto with NaN (kills SpacingGuildBranch bstall r=157 900s bans); stamp sgfull for SGB sgdem
+    fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset='wslot')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpacingGuildBranch'))), b=zi, offset='wfull')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sgfull'), fb.dyn(s), fb.dyn(b.field(st, 'time')))
+    fb.label('wfull')
+    fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
+    fb.op('JAlways', offset='end')
+    fb.label('wslot')
     fb.op('Mul', dst=t2, a=m, b=b.const('f64', WONDER_ADD))
     fb.op('Add', dst=res, a=res, b=t2)
     _throttle(fb, b, cx, 'wsteer', se, 60, 'end')

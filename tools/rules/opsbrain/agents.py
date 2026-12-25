@@ -646,9 +646,10 @@ def build_agent_kick(cx, helpers, new_ids):
         if cat == 'ICounterIntel':
             _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, land, have, flags, is_asn)
     # Last-resort base-kill ILandsraad L2 pull (breaks Match #46 4/5-agent `noslot` lockout when all gentle donors
-    # sit at floor 1): pull from IChoam (1->0), speculative IFaction(ASN_TARGET), or IField (1->0) while !is_asn,
-    # keeping ISpaceGuild >= 1 intact for MSupplyDrop so MDefenseSabotage never sits offline for thousands of seconds.
+    # sit at floor 1): gated on PLAN_LEVEL >= 2 so Atreides at PLAN_LEVEL < 2 never drains IChoam/IField for Cease Fire;
+    # pulls from IChoam (1->0), speculative IFaction(ASN_TARGET), or IField (1->0) while !is_asn, keeping ISpaceGuild >= 1.
     fb.op('JTrue', cond=is_asn, offset='gchk')
+    bks.plan_level_below(fb, b, cx, fac, 2, 'gchk')
     fb.op('JSLt', a=b.call('logic.faction.SpyManager.getCurrentAgentsNb', spm), b=b.const('i32', 2), offset='gchk')
     for cat, floor in AG_LAND_HARD_DONORS:
         nx = _uid('kdh')

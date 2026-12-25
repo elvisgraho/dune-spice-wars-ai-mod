@@ -39,12 +39,218 @@ def _if_rejected(fb, b, cx, res, done):
     fb.op('JNotEq', a=idx, b=b.const('i32', names.index('Success')), offset=done)
 
 
+def _get_snap_pt_fn(cx):
+    """Cached standalone HL fn: `(pg: PathGrid, px: f64, py: f64, fx: f64, fy: f64) -> PointImpl | null`.
+    Returns null when already walkable, within 1.0u of `(fx, fy)` (halt-jitter guard), or snap fails; else a walkable
+    PointImpl pulled back from `(px, py)` toward `(fx, fy)` via `firstValidFromDirection`, falling back to
+    `firstValidPathPoint` only when the ray returns null."""
+    fid = cx.__dict__.get('_aimod_snap_pt')
+    if fid is not None:
+        return fid
+    gc = cx.fn('world.PathGrid.getCollide')
+    gca = [a.value for a in cx.code.types[gc.type.value].definition.args]
+    fvd = cx.fn('world.PathGrid.firstValidFromDirection')
+    fvda = [a.value for a in cx.code.types[fvd.type.value].definition.args]
+    fv = cx.fn('world.PathGrid.firstValidPathPoint')
+    fva = [a.value for a in cx.code.types[fv.type.value].definition.args]
+    t_pt = gca[1]
+    x_i = cx.field(t_pt, 'x')
+    y_i = cx.field(t_pt, 'y')
+    fb = FB(cx, [gca[0], cx.t('f64'), cx.t('f64'), cx.t('f64'), cx.t('f64')], t_pt)
+    b = B(fb)
+    out = fb.reg(t_pt)
+    fb.op('Null', dst=out)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    dx, dy, d2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=dx, a=1, b=3)
+    fb.op('Sub', dst=dy, a=2, b=4)
+    fb.op('Mul', dst=d2, a=dx, b=dx)
+    fb.op('Mul', dst=dy, a=dy, b=dy)
+    fb.op('Add', dst=d2, a=d2, b=dy)
+    fb.op('JSLt', a=d2, b=b.const('f64', 1), offset='done')
+    q = fb.reg(t_pt)
+    fb.op('New', dst=q)
+    fb.op('SetField', obj=q, field=x_i, src=1)
+    fb.op('SetField', obj=q, field=y_i, src=2)
+    nref = fb.reg(gca[2])
+    fb.op('Null', dst=nref)
+    blk = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
+    fb.op('Call3', dst=blk, fun=gc.findex.value, arg0=0, arg1=q, arg2=nref)
+    fb.op('JFalse', cond=blk, offset='done')
+    frm = fb.reg(t_pt)
+    fb.op('New', dst=frm)
+    fb.op('SetField', obj=frm, field=x_i, src=3)
+    fb.op('SetField', obj=frm, field=y_i, src=4)
+    out_null = fb.reg(fvda[3])
+    fb.op('Null', dst=out_null)
+    # firstValidFromDirection(pg, dirToPt=frm, fromPt=q, out=null) walks Bresenham from blocked q toward walkable frm
+    np_ = fb.reg(t_pt)
+    fb.op('Call4', dst=np_, fun=fvd.findex.value, arg0=0, arg1=frm, arg2=q, arg3=out_null)
+    fb.op('JNull', reg=np_, offset='fb_fv')
+    fb.op('Mov', dst=out, src=np_)
+    fb.op('JAlways', offset='done')
+    fb.label('fb_fv')
+    nref2 = fb.reg(fva[2])
+    fb.op('Null', dst=nref2)
+    fb.op('Call3', dst=np_, fun=fv.findex.value, arg0=0, arg1=q, arg2=nref2)
+    fb.op('JNull', reg=np_, offset='done')
+    fb.op('Mov', dst=out, src=np_)
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=out)
+    fid = fb.build()
+    cx.__dict__['_aimod_snap_pt'] = fid
+    return fid
+
+
+def _get_snap_army_fn(cx):
+    """Cached standalone HL fn: `(army: MobileEntity, px: f64, py: f64) -> PointImpl | null`.
+    Skips flyers (`collisionMask != 158`, e.g. 128) and halt moves (`dist < 1.0`), snapping blocked ground points back
+    toward the army's own position."""
+    fid = cx.__dict__.get('_aimod_snap_army')
+    if fid is not None:
+        return fid
+    snap_pt = _get_snap_pt_fn(cx)
+    t_pt = cx.t('h2d.col.PointImpl')
+    fb = FB(cx, [cx.t('ent.MobileEntity'), cx.t('f64'), cx.t('f64')], t_pt)
+    b = B(fb)
+    out = fb.reg(t_pt)
+    fb.op('Null', dst=out)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    mask = b.call('ent.MobileEntity.get_collisionMask', 0)
+    fb.op('JNotEq', a=mask, b=b.const('i32', 158), offset='done')  # flyers (128): never snap off ground obstacles
+    pg = b.call('ent.MobileEntity.get_pathGrid', 0)
+    fb.op('JNull', reg=pg, offset='done')
+    fb.op('CallN', dst=out, fun=snap_pt, args=[pg, 1, 2, b.field(0, 'posx'), b.field(0, 'posy')])
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=out)
+    fid = fb.build()
+    cx.__dict__['_aimod_snap_army'] = fid
+    return fid
+
+
+def _get_world_collide_fn(cx):
+    """Cached standalone HL fn: `(world: WorldBase, px: f64, py: f64) -> bool` (ground mask 158, default radius 0)."""
+    fid = cx.__dict__.get('_aimod_wcollide')
+    if fid is not None:
+        return fid
+    gc = cx.fn('world.WorldBase.getCollide')
+    gca = [a.value for a in cx.code.types[gc.type.value].definition.args]
+    t_pt = gca[1]
+    x_i = cx.field(t_pt, 'x')
+    y_i = cx.field(t_pt, 'y')
+    fb = FB(cx, [gca[0], cx.t('f64'), cx.t('f64')], cx.t('bool'))
+    out = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=out, value=False)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    q = fb.reg(t_pt)
+    fb.op('New', dst=q)
+    fb.op('SetField', obj=q, field=x_i, src=1)
+    fb.op('SetField', obj=q, field=y_i, src=2)
+    nref = fb.reg(gca[2])
+    fb.op('Null', dst=nref)
+    fb.op('Call3', dst=out, fun=gc.findex.value, arg0=0, arg1=q, arg2=nref)
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=out)
+    fid = fb.build()
+    cx.__dict__['_aimod_wcollide'] = fid
+    return fid
+
+
+def _get_safe_pos_fn(cx):
+    """Cached standalone HL fn: `(ent: Entity, fx: f64, fy: f64) -> PointImpl | null` via `Entity.getSafePosition`."""
+    fid = cx.__dict__.get('_aimod_safepos')
+    if fid is not None:
+        return fid
+    sp = cx.fn('ent.Entity.getSafePosition')
+    spa = [a.value for a in cx.code.types[sp.type.value].definition.args]
+    t_pt = spa[1]
+    x_i = cx.field(t_pt, 'x')
+    y_i = cx.field(t_pt, 'y')
+    fb = FB(cx, [spa[0], cx.t('f64'), cx.t('f64')], t_pt)
+    out = fb.reg(t_pt)
+    fb.op('Null', dst=out)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    q = fb.reg(t_pt)
+    fb.op('New', dst=q)
+    fb.op('SetField', obj=q, field=x_i, src=1)
+    fb.op('SetField', obj=q, field=y_i, src=2)
+    n2, n3 = fb.reg(spa[2]), fb.reg(spa[3])
+    fb.op('Null', dst=n2)
+    fb.op('Null', dst=n3)
+    fb.op('Call4', dst=out, fun=sp.findex.value, arg0=0, arg1=q, arg2=n2, arg3=n3)
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=out)
+    fid = fb.build()
+    cx.__dict__['_aimod_safepos'] = fid
+    return fid
+
+
+def _snap_point(fb, b, cx, pg, px, py, from_x, from_y, sx, sy):
+    """Snap `(px, py)` onto a walkable cell along the ray toward `(from_x, from_y)` into `(sx, sy)` (may alias `px, py`)."""
+    t_pt = cx.t('h2d.col.PointImpl')
+    if sx != px:
+        fb.op('Mov', dst=sx, src=px)
+    if sy != py:
+        fb.op('Mov', dst=sy, src=py)
+    np_ = fb.reg(t_pt)
+    fb.op('CallN', dst=np_, fun=_get_snap_pt_fn(cx), args=[pg, px, py, from_x, from_y])
+    done = _uid('snp')
+    fb.op('JNull', reg=np_, offset=done)
+    fb.op('Field', dst=sx, obj=np_, field=cx.field(t_pt, 'x'))
+    fb.op('Field', dst=sy, obj=np_, field=cx.field(t_pt, 'y'))
+    fb.label(done)
+
+
+def _snap_for_army(fb, b, cx, army, px, py, sx, sy):
+    """Snap `(px, py)` for `army` into `(sx, sy)` (skips flyers and halt moves < 1.0u; may alias `px, py`)."""
+    t_pt = cx.t('h2d.col.PointImpl')
+    if sx != px:
+        fb.op('Mov', dst=sx, src=px)
+    if sy != py:
+        fb.op('Mov', dst=sy, src=py)
+    np_ = fb.reg(t_pt)
+    fb.op('Call3', dst=np_, fun=_get_snap_army_fn(cx), arg0=army, arg1=px, arg2=py)
+    done = _uid('sna')
+    fb.op('JNull', reg=np_, offset=done)
+    fb.op('Field', dst=sx, obj=np_, field=cx.field(t_pt, 'x'))
+    fb.op('Field', dst=sy, obj=np_, field=cx.field(t_pt, 'y'))
+    fb.label(done)
+
+
+def _world_collide(fb, b, cx, world, px, py, dst=None):
+    """Bool register: `WorldBase.getCollide(world, (px, py), null)` (true = blocked for ground mask 158)."""
+    out = fb.reg(cx.t('bool')) if dst is None else dst
+    fb.op('Call3', dst=out, fun=_get_world_collide_fn(cx), arg0=world, arg1=px, arg2=py)
+    return out
+
+
+def _safe_pos(fb, b, cx, ent, fx, fy, sx, sy, fallback=None):
+    """Write `Entity.getSafePosition(ent, (fx, fy), null, null)` into `(sx, sy)`; jump to `fallback` (or keep) if null."""
+    t_pt = cx.t('h2d.col.PointImpl')
+    sp = fb.reg(t_pt)
+    fb.op('Call3', dst=sp, fun=_get_safe_pos_fn(cx), arg0=ent, arg1=fx, arg2=fy)
+    skip = fallback or _uid('spf')
+    fb.op('JNull', reg=sp, offset=skip)
+    fb.op('Field', dst=sx, obj=sp, field=cx.field(t_pt, 'x'))
+    fb.op('Field', dst=sy, obj=sp, field=cx.field(t_pt, 'y'))
+    if fallback is None:
+        fb.label(skip)
+
+
 def _move_to(fb, b, cx, army, px, py, fac, *, order=None, rejected=None):
     """army.doAction("Move", {actionTarget: EWorldPosition({x: px, y: py})}, fac) (vanilla checkHarvestingTeams'
     call shape, with a point). Returns the result enum. Only successful moves hold micro.
-    A point the army's path grid blocks (a cliff, a
-    crater, a rock: PathGrid.getCollide) is moved to the nearest walkable one (PathGrid.firstValidPathPoint; user:
-    Atreides clicked the side of a hill all match); on any error the point as given."""
+    For ground units (`collisionMask == 158`) with target >= 1.0u away, a blocked cell (`PathGrid.getCollide`) is
+    pulled back toward the army (`firstValidFromDirection`, fallback `firstValidPathPoint`); flyers and halt moves
+    keep the point as given."""
     da = cx.fn('ent.Entity.doAction')
     da_args = [a.value for a in cx.code.types[da.type.value].definition.args]
     t_arg = da_args[2]
@@ -54,35 +260,11 @@ def _move_to(fb, b, cx, army, px, py, fac, *, order=None, rejected=None):
     t_pt = cons[wp].params[0].value
     pt_fields = [f.name.resolve(cx.code) for f in cx.code.types[t_pt].definition.fields]
     sx, sy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=sx, src=px)
-    fb.op('Mov', dst=sy, src=py)
-    snap = _uid('snap')
-    g = fb.try_()
-    pg = b.call('ent.MobileEntity.get_pathGrid', army)
-    fb.op('JNull', reg=pg, offset=snap)
-    gc = cx.fn('world.PathGrid.getCollide')
-    gca = [a.value for a in cx.code.types[gc.type.value].definition.args]
-    q = fb.reg(gca[1])
-    fb.op('New', dst=q)
-    q_fields = [f.name.resolve(cx.code) for f in cx.code.types[gca[1]].definition.fields]
-    fb.op('SetField', obj=q, field=q_fields.index('x'), src=px)
-    fb.op('SetField', obj=q, field=q_fields.index('y'), src=py)
-    nref = fb.reg(gca[2])
-    fb.op('Null', dst=nref)
-    blk = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
-    fb.op('Call3', dst=blk, fun=gc.findex.value, arg0=pg, arg1=q, arg2=nref)
-    fb.op('JFalse', cond=blk, offset=snap)
-    fv = cx.fn('world.PathGrid.firstValidPathPoint')
-    fva = [a.value for a in cx.code.types[fv.type.value].definition.args]
-    nref2 = fb.reg(fva[2])
-    fb.op('Null', dst=nref2)
-    np_ = fb.reg(cx.code.types[fv.type.value].definition.ret.value)
-    fb.op('Call3', dst=np_, fun=fv.findex.value, arg0=pg, arg1=q, arg2=nref2)
-    fb.op('JNull', reg=np_, offset=snap)
-    fb.op('Mov', dst=sx, src=b.field(np_, 'x'))
-    fb.op('Mov', dst=sy, src=b.field(np_, 'y'))
-    fb.label(snap)
-    fb.end_try(g)
+    if hasattr(cx, 'add_fn'):
+        _snap_for_army(fb, b, cx, army, px, py, sx, sy)
+    else:
+        fb.op('Mov', dst=sx, src=px)
+        fb.op('Mov', dst=sy, src=py)
     pt = fb.reg(t_pt)
     fb.op('New', dst=pt)
     fb.op('SetField', obj=pt, field=pt_fields.index('x'), src=sx)

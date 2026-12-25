@@ -24,7 +24,7 @@ tasks.py (`build_tasks_tick` order stripping + 2 s recenter sweep), and bkcamp:
 - Stamps `OCCHOLD_PIN_MAP` (`ocpin`: army -> state.time) on `True` (removed on `False`) so early-built rules (`leave.py`,
   `tasks.py:build_held`) share the exact pinned guard set. False on any error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.commands import _move_to
+from rules.commands import _move_to, _take_army
 
 OCC_OWN_GUARD_W = 0.40       # enemy-owned Pillage: floor risk threat with this share of owner_pw (cf. BC_FF_OWN_W = 0.45)
 OCC_WIDE_R = 2 * LOCAL       # enemy-owned Pillage: wider visible-threat radius (500u)
@@ -38,6 +38,59 @@ OCC_RECENTER_EDGE_D = 23.0   # rim-drift guard when chasing an enemy beyond 24u 
 OCC_RECENTER_HARD_D = 24.0   # never let the last in-range keeper chase a rim enemy past this
 OCC_RECENTER_T = 5.0         # s: throttle for normal recenter Move (> OUR_HOLD_T = 4s so micro is not locked out)
 OCC_RECENTER_URG_T = 2.5     # s: throttle for urgent rim/last-keeper recenter Move
+OCC_SAFE_SKIP_D = 6.0        # u: skip recenter when already within this distance of getSafePosition(oce, armyPt)
+
+
+def emit_safe_pos(fb, b, cx, tgt_e, from_e):
+    """`(sx, sy)` f64 regs = `ent.Entity.getSafePosition(tgt_e, Point(from_e.posx, from_e.posy), null, null)`,
+    falling back to `(tgt_e.posx, tgt_e.posy)` when null."""
+    u = _uid('gsp')
+    sx, sy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=sx, src=b.field(tgt_e, 'posx'))
+    fb.op('Mov', dst=sy, src=b.field(tgt_e, 'posy'))
+    gsp = cx.fn('ent.Entity.getSafePosition')
+    ga = [a.value for a in cx.code.types[gsp.type.value].definition.args]
+    pt = fb.reg(ga[1])
+    fb.op('New', dst=pt)
+    pfields = [f.name.resolve(cx.code) for f in cx.code.types[ga[1]].definition.fields]
+    fb.op('SetField', obj=pt, field=pfields.index('x'), src=b.field(from_e, 'posx'))
+    fb.op('SetField', obj=pt, field=pfields.index('y'), src=b.field(from_e, 'posy'))
+    nd, ni = fb.reg(ga[2]), fb.reg(ga[3])
+    fb.op('Null', dst=nd)
+    fb.op('Null', dst=ni)
+    sp = fb.reg(cx.code.types[gsp.type.value].definition.ret.value)
+    fb.op('Call4', dst=sp, fun=gsp.findex.value, arg0=tgt_e, arg1=pt, arg2=nd, arg3=ni)
+    fb.op('JNull', reg=sp, offset=u)
+    fb.op('Mov', dst=sx, src=b.field(sp, 'x'))
+    fb.op('Mov', dst=sy, src=b.field(sp, 'y'))
+    fb.label(u)
+    return sx, sy
+
+
+def strip_noncombat_orders(fb, b, cx, ords, a, adyn, k, ix, zi, one, done, *, stripped=None):
+    """Remove `a` from any live `PATROL` / `RESUPPLY` / `DISCOVERY` order in `ords` via `_take_army`."""
+    u = _uid('snc')
+    fb.op('JNull', reg=ords, offset=done)
+    fb.op('Mov', dst=k, src=b.field(ords, 'length'))
+    b.loop_head(u + 'l')
+    fb.op('JSLte', a=k, b=zi, offset=done)
+    fb.op('Sub', dst=k, a=k, b=one)
+    fb.op('JSGte', a=k, b=b.field(ords, 'length'), offset=u + 'l')
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', u + 'l')
+    ou = b.field(o, 'units')
+    fb.op('JNull', reg=ou, offset=u + 'l')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, adyn), offset=u + 'l')
+    ot = b.field(o, 'type')
+    fb.op('JNull', reg=ot, offset=u + 'l')
+    fb.op('EnumIndex', dst=ix, value=ot)
+    for ot_c in (PATROL, RESUPPLY):
+        fb.op('JEq', a=ix, b=b.const('i32', ot_c), offset=u + 's')
+    fb.op('JNotEq', a=ix, b=b.const('i32', DISCOVERY), offset=u + 'l')
+    fb.label(u + 's')
+    _take_army(fb, b, cx, o, a)
+    if stripped is not None:
+        fb.op('Bool', dst=stripped, value=True)
+    fb.op('JAlways', offset=u + 'l')
 
 
 def _emit_slot_cmp(fb, tier, p, u, ts, ps, us, lose, win):
@@ -353,7 +406,8 @@ def _emit_occ_recenter_sweep(cx, helpers):
     fb.op('Null', dst=spd_noref)
     i, k, kcnt = (fb.reg(cx.t('i32')) for _ in range(3))
     ae, oce = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
-    d, dft, daft, age = (fb.reg(cx.t('f64')) for _ in range(4))
+    d, dft, daft, age, sd2, sdt = (fb.reg(cx.t('f64')) for _ in range(6))
+    safe_skip2 = b.const('f64', OCC_SAFE_SKIP_D * OCC_SAFE_SKIP_D)
     ocq = fb.reg(cx.t('bool'))
     oc_fn = helpers.get('occhold')
     wh_fn = helpers.get('wormonly')
@@ -433,8 +487,11 @@ def _emit_occ_recenter_sweep(cx, helpers):
         fb.op('Sub', dst=age, a=t, b=age)
         fb.op('JSLt', a=age, b=rec_t, offset='lp')
         fb.label('rec_go')
+        sx, sy = emit_safe_pos(fb, b, cx, oce, ae)
+        _dist2(fb, b, ae, sx, sy, sd2, sdt)
+        fb.op('JSLte', a=sd2, b=safe_skip2, offset='lp')
         b.call('haxe.ds.ObjectMap.set', rec_map, fb.dyn(a), t_d)
-        _move_to(fb, b, cx, a, b.field(oce, 'posx'), b.field(oce, 'posy'), fac)
+        _move_to(fb, b, cx, a, sx, sy, fac)
         fb.op('JAlways', offset='lp')
     fb.label('end')
     fb.end_try(guard)

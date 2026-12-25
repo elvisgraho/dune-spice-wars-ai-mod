@@ -43,7 +43,7 @@ Before any of this: when the defenders already within RALLY_HERE of D (+ turrets
 DEF_HOPE_IN x H, the rally commits at once (log act here, M = that force, Mall = all within RALLY_R): gathering
 elsewhere would walk an army that stands together at D away and back (Harkonnen at Qafiel).
 Logs `rally` (D, R, H, M, n moved) once per faction per 10 s. In a trap."""
-from rules.commands import _move_to, _order_change, _take_army
+from rules.commands import _move_to, _order_change, _safe_pos, _take_army, _world_collide
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.armyclaims import _campaign_owned
@@ -693,6 +693,17 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Mul', dst=rgl, a=rgl, b=rgo)
     fb.op('Add', dst=rgy, a=rgy, b=rgl)
     fb.label('rg_c')
+    rgs = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=rgs, **{'global': cx.global_of('$Game')})
+    rwd = b.field(b.field(rgs, 'inst'), 'world')
+    fb.op('JNull', reg=rwd, offset='rg_ok')
+    rgz = b.call('world.World.getZoneAt', rwd, rgx, rgy)
+    fb.op('JNull', reg=rgz, offset='rg_fb')
+    fb.op('JNotEq', a=b.field(rgz, 'owner'), b=fac, offset='rg_fb')
+    fb.op('JFalse', cond=_world_collide(fb, b, cx, rwd, rgx, rgy), offset='rg_ok')
+    fb.label('rg_fb')
+    _safe_pos(fb, b, cx, rp, b.field(dz, 'posx'), b.field(dz, 'posy'), rgx, rgy)
+    fb.label('rg_ok')
     rat = fb.reg(cx.t('f64'))
     fb.op('Add', dst=rat, a=b.call('ent.Entity.get_radius', rp), b=b.const('f64', RALLY_AT))
     # 3. bring the defenders to it

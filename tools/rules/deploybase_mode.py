@@ -26,10 +26,12 @@ DEPLOY_OWN_MAX_BLD = 2            # hard-skip razing an owned village with >= 2 
 DEPLOY_OWN_KEEP_BLDS = ('Refinery', 'MilitaryBase', 'Airfield', 'SpacingGuildBranch')
 DEPLOY_CLUSTER_MAX_D = 420.0      # dist(MB1, MB2) <= 420u -> Base #2 was clustered (Double-Base)
 DEPLOY_FWD_COVER_D = 480.0        # Base #3 spread: skip Mode B if tgt_mb is already <= 480u from an existing own MB
-DEPLOY_CHOAM_PEACE_SH = 0.15      # CHOAM share ratio qualifying as active peaceful Economy route when bkv == 0
+DEPLOY_CHOAM_PEACE_SH = 0.30      # CHOAM share ratio qualifying as active peaceful Economy route when bkv == 0 and not at war
 DEPLOY_ELIM_HOLD_S = 60.0         # post-elimination Base #3 Mode A hold (s) so bkill/victory can lock the next rival
 DEPLOY_ELIM_LATE_T = 3000.0       # late-game timestamp floor for fallback post-elimination bkv == 0 hold
 DEPLOY_ALIVE_MAP = 'dbalvn'       # global ObjectMap: state -> last observed count of living non-self factions
+DEPLOY_ALIVE_T_MAP = 'dbalvt'     # global ObjectMap: state -> game time when dbalvn was last refreshed
+DEPLOY_ALIVE_FRESH_S = 15.0       # only stamp dbelmt on an alive-count drop if dbalvn was refreshed within 15s
 DEPLOY_ELIM_T_MAP = 'dbelmt'      # global ObjectMap: state -> game time when living enemy count last dropped
 DEPLOY_B3_HOLD_MAP = 'dbb3w'      # global ObjectMap: faction -> start time of post-elim bkv == 0 Base #3 hold window
 
@@ -158,8 +160,8 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     v_resp, rt_nm, cn_obj, ai_tp = (fb.reg(cx.t('String')) for _ in range(4))
     for _r in (v_resp, rt_nm, cn_obj, ai_tp):
         fb.op('Null', dst=_r)
-    now, pf_hp, war_d, cur_d, mb_sep, t_own_d, ch_age, h_age = (fb.reg(f64) for _ in range(8))
-    for _r in (now, pf_hp, cur_d, mb_sep, t_own_d, ch_age, h_age):
+    now, pf_hp, war_d, cur_d, mb_sep, t_own_d, al_age, h_age = (fb.reg(f64) for _ in range(8))
+    for _r in (now, pf_hp, cur_d, mb_sep, t_own_d, al_age, h_age):
         fb.op('Mov', dst=_r, src=zero)
     fb.op('Mov', dst=war_d, src=big_d)
     has_prev, is_gov, is_choam, is_mil, is_stc, clustered, want_b3_fwd = (fb.reg(bty) for _ in range(7))
@@ -241,17 +243,25 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     fb.op('JAlways', offset=u + 'f_lp')
     fb.label(u + 'f_end')
     # Track living-faction drops -> stamp elimination time per State for the Base #3 60s hold
+    # Store refresh timestamp in dbalvt so stale dbalvn readings (> 15s old) never trigger a spurious 60s hold.
     al_m = _global_map(fb, b, cx, DEPLOY_ALIVE_MAP)
+    alt_m = _global_map(fb, b, cx, DEPLOY_ALIVE_T_MAP)
     el_m = _global_map(fb, b, cx, DEPLOY_ELIM_T_MAP)
     al_v = b.call('haxe.ds.ObjectMap.get', al_m, sk)
     fb.op('JNull', reg=al_v, offset=u + 'al_set')
     fb.op('SafeCast', dst=prev_al, src=al_v)
     fb.op('JSGte', a=alive_all, b=prev_al, offset=u + 'al_chk')
+    _age(fb, b, cx, alt_m, st_g, now, u + 'al_set', dst=al_age)
+    fb.op('JSLt', a=al_age, b=zero, offset=u + 'al_set')
+    fb.op('JSGt', a=al_age, b=b.const('f64', DEPLOY_ALIVE_FRESH_S), offset=u + 'al_set')
     b.call('haxe.ds.ObjectMap.set', el_m, sk, fb.dyn(now))
+    fb.op('JAlways', offset=u + 'al_set')
     fb.label(u + 'al_chk')
-    fb.op('JEq', a=alive_all, b=prev_al, offset=u + 'f_dn')
+    fb.op('JEq', a=alive_all, b=prev_al, offset=u + 'al_ts')
     fb.label(u + 'al_set')
     b.call('haxe.ds.ObjectMap.set', al_m, sk, fb.dyn(alive_all))
+    fb.label(u + 'al_ts')
+    b.call('haxe.ds.ObjectMap.set', alt_m, sk, fb.dyn(now))
     fb.label(u + 'f_dn')
     # Valid remembered damaged front (PREV_TGT + living active PREV_BASE, not at Peace)
     bks.valid_prev_front(fb, b, cx, st_g, fac, now, pf_fac, pf_mb, pf_hp, u + 'st_dn')
@@ -270,10 +280,8 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     fb.label(u + 'gov_n')
     _str_eq(fb, b, rt_nm, 'choam', u + 'ch_y')
     fb.op('JNull', reg=st_g, offset=u + 'ch_n')
-    _age(fb, b, cx, _global_map(fb, b, cx, CH_PLAN), fac, now, u + 'ch_sh', dst=ch_age)
-    fb.op('JSLte', a=ch_age, b=b.const('f64', CH_PLAN_TTL), offset=u + 'ch_y')
-    fb.label(u + 'ch_sh')
     fb.op('JNotEq', a=bkv, b=zi, offset=u + 'ch_n')
+    fb.op('JNotNull', reg=war_fac, offset=u + 'ch_n')
     fb.op('And', dst=rbit, a=routes_on, b=b.const('i32', 2))
     fb.op('JEq', a=rbit, b=zi, offset=u + 'ch_n')
     mkt = b.field(st_g, 'choamMarket')
@@ -408,10 +416,13 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     fb.op('Mov', dst=mode, src=b.const('i32', 1))
     fb.op('Mov', dst=mode_why, src=b.const('i32', 21))
     fb.op('JAlways', offset=u + 'pick_fwd')
-    # Spread (Base #2 was Forward Siege) -> Mode B if active kill/war/Dom-only & tgt_mb > 480u from own MBs; else Mode A
+    # Spread (Base #2 was Forward Siege) -> Mode B if active kill/war/intervene/disrupt/Dom-only & tgt_mb > 480u from own MBs; else Mode A
     fb.label(u + 'b3_spr')
     fb.op('JSGte', a=bkv, b=b.const('i32', 1), offset=u + 'b3_sy')
     fb.op('JEq', a=routes_raw, b=zi, offset=u + 'b3_sy')
+    fb.op('JNotNull', reg=war_mb, offset=u + 'b3_sy')
+    _str_eq(fb, b, v_resp, 'intervene', u + 'b3_sy')
+    _str_eq(fb, b, v_resp, 'disrupt', u + 'b3_sy')
     fb.op('JFalse', cond=has_prev, offset=u + 'b3_sa')
     fb.label(u + 'b3_sy')
     fb.op('Bool', dst=want_b3_fwd, value=True)
@@ -462,6 +473,7 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     if defer_b3_lbl is not None:
         fb.op('JSLt', a=mb_cnt, b=b.const('i32', 2), offset=u + 'end')
         fb.op('JNotEq', a=mode, b=zi, offset=u + 'end')
+        fb.op('JEq', a=mode_why, b=b.const('i32', 20), offset=u + 'end')
         fb.op('JNull', reg=st_g, offset=u + 'end')
         _age(fb, b, cx, _global_map(fb, b, cx, DEPLOY_ELIM_T_MAP), st_g, now, u + 'h_fb', dst=h_age)
         fb.op('JSLt', a=h_age, b=b.const('f64', DEPLOY_ELIM_HOLD_S), offset=defer_b3_lbl)
@@ -577,5 +589,6 @@ def _reject_dev_own(fb, b, cx, st, own, fac, own_d, mode, cand_h, gk, gkn, ku, d
     for dname in ('Economy', 'Statecraft', 'Military'):
         fb.op('Call4', dst=ud, fun=dc.findex.value, arg0=up, arg1=fb.string(dname), arg2=dc_nstr, arg3=dc_ndist)
         fb.op('Add', dst=ucnt, a=ucnt, b=ud)
+    fb.op('Add', dst=ucnt, a=ucnt, b=bcnt)
     fb.op('JSGte', a=ucnt, b=max_bld, offset=skip)
     fb.label(u + 'ok')

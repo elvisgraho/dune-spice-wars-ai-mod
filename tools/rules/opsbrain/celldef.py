@@ -18,7 +18,6 @@ factions never reach here), throttled every `CELL_DEF_T` (4 s) per faction:
 - Emits sparse `celldef` row `(f, v, tier, n)` on commit (`tier`: 1 Assassin, 2 Military, 3 Last-cell tag).
 """
 from rules.common import *  # noqa: F401,F403
-from rules import bkstate as bks
 from rules.armyclaims import _claimed
 from rules.commands import _do_on, _take_army
 from rules.occhold import OCCHOLD_PIN_MAP, OCCHOLD_PIN_TTL
@@ -48,17 +47,19 @@ def _enum_index(cx, enum, ctor):
 
 
 def _claim_contest(fb, b, cx, army, now_r):
-    """Stamp `tkp = P_CONTEST`, `tkt = now`, `CLAIMED = now` on committed cell-defense army."""
+    """Stamp `tkp = P_CONTEST`, `tkt = now`, and `ourmv = now` on committed cell-defense army."""
     ad = fb.dyn(army)
     td = fb.dyn(now_r)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkp'), ad, fb.dyn(b.const('f64', P_CONTEST)))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkt'), ad, td)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.CLAIMED), ad, td)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'ourmv'), ad, td)
 
 
 def build_celldef(cx, helpers, new_ids):
     """Helper `(logic.ai.Spying) -> void`: active FoW-legal defense of Infiltration Cells under enemy investigation."""
     send_asn_i = _enum_index(cx, 'logic.ai.AIOrderType', 'SendAssassin')
+    patrol_i = _enum_index(cx, 'logic.ai.AIOrderType', 'Patrol')
+    resupply_i = _enum_index(cx, 'logic.ai.AIOrderType', 'Resupply')
     fb = FB(cx, [cx.t('logic.ai.Spying')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
@@ -107,6 +108,7 @@ def build_celldef(cx, helpers, new_ids):
     euu = fb.reg(cx.t('ent.Unit'))
     ao, cand_ao, best_ao = (fb.reg(cx.t('logic.ai.AIOrder')) for _ in range(3))
     u0, u1, u2 = (fb.reg(cx.t('ent.Army')) for _ in range(3))
+    o0, o1, o2 = (fb.reg(cx.t('logic.ai.AIOrder')) for _ in range(3))
     d0, d1, d2, p0, p1, p2 = (fb.reg(cx.t('f64')) for _ in range(6))
     edist, best_ed, epw, adist, best_ad, fpw, need_pw, ms, ss, age, prog = (fb.reg(cx.t('f64')) for _ in range(11))
 
@@ -135,7 +137,7 @@ def build_celldef(cx, helpers, new_ids):
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', eae, fac), offset='cd_en')
     fb.op('Mov', dst=edist, src=b.call('ent.Entity.getDistTo', eae, ve))
     fb.op('JSGt', a=edist, b=thr_r, offset='cd_en')
-    fb.op('Add', dst=epw, a=epw, b=b.call('ent.Entity.get_power', eae))
+    fb.op('Add', dst=epw, a=epw, b=b.call('ent.Army.get_power', ea))
     fb.op('JSGt', a=edist, b=inv_r, offset='cd_en')
     fb.op('JSGte', a=edist, b=best_ed, offset='cd_en')
     fb.op('Mov', dst=best_ed, src=edist)
@@ -167,6 +169,7 @@ def build_celldef(cx, helpers, new_ids):
     fb.label('cd_a1c')
     fb.op('Null', dst=cand_ao)
     _order_of(fb, b, cx, fac, ae, ao, 'cd_a1ok')
+    fb.op('Mov', dst=cand_ao, src=ao)
     aot = b.field(ao, 'type')
     fb.op('JNull', reg=aot, offset='cd_a1ok')
     fb.op('EnumIndex', dst=oix, value=aot)
@@ -174,7 +177,6 @@ def build_celldef(cx, helpers, new_ids):
     # Divert a SendAssassin Assassin only if last cell (ic <= 1) and factor >= CELL_ASN_DIV_FAC
     fb.op('JSGt', a=ic, b=one_i, offset='cd_a1')
     fb.op('JSLt', a=afac, b=div_fac, offset='cd_a1')
-    fb.op('Mov', dst=cand_ao, src=ao)
     fb.label('cd_a1ok')
     fb.op('Mov', dst=best_ad, src=adist)
     fb.op('Mov', dst=best_a, src=a1)
@@ -195,8 +197,9 @@ def build_celldef(cx, helpers, new_ids):
     fb.op('JAlways', offset='cd_zn')
     # ---- Tier 2: Counter with 1-3 closest healthy nearby military units ----
     fb.label('cd_t2')
-    for ur, dr, pr in ((u0, d0, p0), (u1, d1, p1), (u2, d2, p2)):
+    for ur, or_, dr, pr in ((u0, o0, d0, p0), (u1, o1, d1, p1), (u2, o2, d2, p2)):
         fb.op('Null', dst=ur)
+        fb.op('Null', dst=or_)
         fb.op('Mov', dst=dr, src=inf_f)
         fb.op('Mov', dst=pr, src=zero_f)
     a2 = _army_loop(fb, b, mya, myl, ai, 'cd_a2', 'cd_a2d')
@@ -223,32 +226,49 @@ def build_celldef(cx, helpers, new_ids):
     fb.op('JSLte', a=age, b=b.const('f64', OCCHOLD_PIN_TTL), offset='cd_a2')
     fb.label('cd_a2c')
     # Skip armies claimed above P_CONTEST (P_RAZE, P_MAINBASE, march_member, EMERG_P, or tied mission owner)
-    _claimed(fb, b, cx, a2, p_contest, now, 'cd_a2', 'cd_a2ins')
+    _claimed(fb, b, cx, a2, p_contest, now, 'cd_a2', 'cd_a2o')
+    fb.label('cd_a2o')
+    # Only pull idle, Patrol, or Resupply armies (never steal from active Military / Defense / Investigate orders)
+    fb.op('Null', dst=cand_ao)
+    _order_of(fb, b, cx, fac, ae, ao, 'cd_a2ins')
+    aot2 = b.field(ao, 'type')
+    fb.op('JNull', reg=aot2, offset='cd_a2')
+    fb.op('EnumIndex', dst=oix, value=aot2)
+    fb.op('JEq', a=oix, b=b.const('i32', patrol_i), offset='cd_a2ok')
+    fb.op('JNotEq', a=oix, b=b.const('i32', resupply_i), offset='cd_a2')
+    fb.label('cd_a2ok')
+    fb.op('Mov', dst=cand_ao, src=ao)
     fb.label('cd_a2ins')
-    pw2 = b.call('ent.Entity.get_power', ae)
+    pw2 = b.call('ent.Army.get_power', a2)
     fb.op('JSGte', a=adist, b=d0, offset='cd_i1')
     fb.op('Mov', dst=u2, src=u1)
+    fb.op('Mov', dst=o2, src=o1)
     fb.op('Mov', dst=d2, src=d1)
     fb.op('Mov', dst=p2, src=p1)
     fb.op('Mov', dst=u1, src=u0)
+    fb.op('Mov', dst=o1, src=o0)
     fb.op('Mov', dst=d1, src=d0)
     fb.op('Mov', dst=p1, src=p0)
     fb.op('Mov', dst=u0, src=a2)
+    fb.op('Mov', dst=o0, src=cand_ao)
     fb.op('Mov', dst=d0, src=adist)
     fb.op('Mov', dst=p0, src=pw2)
     fb.op('JAlways', offset='cd_a2')
     fb.label('cd_i1')
     fb.op('JSGte', a=adist, b=d1, offset='cd_i2')
     fb.op('Mov', dst=u2, src=u1)
+    fb.op('Mov', dst=o2, src=o1)
     fb.op('Mov', dst=d2, src=d1)
     fb.op('Mov', dst=p2, src=p1)
     fb.op('Mov', dst=u1, src=a2)
+    fb.op('Mov', dst=o1, src=cand_ao)
     fb.op('Mov', dst=d1, src=adist)
     fb.op('Mov', dst=p1, src=pw2)
     fb.op('JAlways', offset='cd_a2')
     fb.label('cd_i2')
     fb.op('JSGte', a=adist, b=d2, offset='cd_a2')
     fb.op('Mov', dst=u2, src=a2)
+    fb.op('Mov', dst=o2, src=cand_ao)
     fb.op('Mov', dst=d2, src=adist)
     fb.op('Mov', dst=p2, src=pw2)
     fb.op('JAlways', offset='cd_a2')
@@ -260,9 +280,12 @@ def build_celldef(cx, helpers, new_ids):
     fb.op('JSLt', a=fpw, b=need_pw, offset='cd_emg')
     # Commit all 1-3 gathered units
     fb.op('Mov', dst=ncom, src=zero_i)
-    for ur in (u0, u1, u2):
-        sk = _uid('cdu')
+    for ur, or_ in ((u0, o0), (u1, o1), (u2, o2)):
+        sk, go = _uid('cdu'), _uid('cdg')
         fb.op('JNull', reg=ur, offset=sk)
+        fb.op('JNull', reg=or_, offset=go)
+        _take_army(fb, b, cx, or_, ur)
+        fb.label(go)
         _do_on(fb, b, cx, ur, 'ArmyFight', eu, fac)
         _claim_contest(fb, b, cx, ur, now)
         b.call('hl.types.ArrayObj.push', used, fb.dyn(ur))
@@ -283,6 +306,10 @@ def build_celldef(cx, helpers, new_ids):
     fb.op('JNull', reg=rec, offset='cd_zn')
     fb.op('Mov', dst=prog, src=b.field(rec, 'investigateProgress'))
     fb.op('JSLt', a=prog, b=emerg_p, offset='cd_zn')
+    emg_go = _uid('cdemg')
+    fb.op('JNull', reg=o0, offset=emg_go)
+    _take_army(fb, b, cx, o0, u0)
+    fb.label(emg_go)
     _do_on(fb, b, cx, u0, 'ArmyFight', eu, fac)
     _claim_contest(fb, b, cx, u0, now)
     b.call('hl.types.ArrayObj.push', used, fb.dyn(u0))

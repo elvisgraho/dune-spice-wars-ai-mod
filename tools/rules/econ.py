@@ -15,9 +15,10 @@ from rules.build import _nan_f, _write_names, redirect_all
 from rules.authbuild import auth_kinds
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
-from rules.quirks import (WATER_EMERG_HI, clamp_res_need, emit_fcf_bonus, emit_full_village_skip, emit_mp_emerg,
-                          emit_pc_early_ramp, emit_pc_excess_pen, emit_quirk_building_bonus, emit_rdem_protect,
-                          emit_village_quirk_flags, emit_water_emerg, get_mb_adj_hops)
+from rules.quirks import (WATER_EMERG_HI, Q_WTRAD, clamp_res_need, emit_fcf_bonus, emit_full_village_skip,
+                          emit_mp_emerg, emit_pc_early_ramp, emit_pc_excess_pen, emit_rdem_protect,
+                          emit_water_emerg, get_mb_adj_hops)
+from rules.quirkscore import get_quirk_score_helper, get_village_qmask_helper
 from rules.solcarry import emit_upkeep_pick
 from rules.wdem import WBUSY, _can_add, _wcache, _wind, _wvillage, get_wdem_helper
 
@@ -262,6 +263,7 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
         _res_value(fb, b, cx, 1, ri, rv[ri], CF_INTEL if ids_[ri] == 'Intel' else None)
     wv = fb.reg(cx.t('f64'))
     _passive_worth(fb, b, cx, wv)
+    fb.op('Mul', dst=wv, a=wv, b=b.call('logic.Upgrades.getUpgradeFactor', up, craft))
     q = fb.reg(cx.t('f64'))
     for ri, qty in wupk:
         fb.op('Mul', dst=q, a=rv[ri], b=b.const('f64', qty))
@@ -312,6 +314,8 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
 def build_econ_score(cx, helpers, new_ids, inner):
     mb_adj_fn = get_mb_adj_hops(cx, helpers, new_ids)
     wdem_fn = get_wdem_helper(cx, helpers, new_ids)
+    qmask_fn = get_village_qmask_helper(cx, helpers, new_ids)
+    qscore_fn = get_quirk_score_helper(cx, helpers, new_ids)
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
     ft = cx.code.types[orig.type.value].definition
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
@@ -348,6 +352,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('nowdem')
     # Solari carry (rules/solcarry.py): upkeep a pick adds beyond what the persistent net carries (net of its own Spice income) scores NaN (why carry); non-producers pay it
     emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, _res_value, set(value_table()))
+    fb.op('Mov', dst=v0, src=res)
     _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why)
     fb.op('JNull', reg=up, offset='noban')
     bu = b.call('haxe.ds.StringMap.get', _sub_map(fb, b, cx, 'bstb', up), ks)
@@ -415,7 +420,8 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JAlways', offset='nan')
     fb.label('sgn')
     wz = b.call('ent.Entity.get_zone', se)
-    qf = emit_village_quirk_flags(fb, b, cx, s)
+    qmask = fb.reg(cx.t('i32'))
+    fb.op('Call1', dst=qmask, fun=qmask_fn, arg0=s)
     _is(fb, b, ks, FACTION_BUILD, 'fac')
     _is(fb, b, ks, NUKE, 'nuke')
     # Protect FuelCell budget for dfuel factions: block 10-FC-upkeep village buildings until fc_free >= FC_UPK_MIN
@@ -453,21 +459,24 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('moncap'))
     fb.op('JAlways', offset='nan')
     fb.label('monok')
-    fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 1), offset='end')
+    fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 1), offset='fqrk')
     fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_INTEL)), b=b.const('f64', 400), offset='monpen')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset='end')
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)), b=b.const('f64', 15), offset='end')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset='fqrk')
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)), b=b.const('f64', 15), offset='fqrk')
     fb.label('monpen')
     fb.op('Sub', dst=res, a=res, b=b.const('f64', MON_SLOT_PEN))
     fb.op('Mov', dst=why, src=fb.string('moncap'))
-    fb.op('JAlways', offset='log')
+    fb.op('JAlways', offset='qbonus')
     fb.label('nmon')
-    # Passive Hegemony: +`_passive_worth` for every faction (`_passive_swap` above frees full special villages).
+    # Passive Hegemony: +`_passive_worth` x `getUpgradeFactor` (captures Scholarly +20-60% & R_WhiteRift +100%).
     from rules.research import PASSIVE_BUILDING   # local: research imports the build rules
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(PASSIVE_BUILDING))), b=b.const('i32', 0),
           offset='ncraft')
     pw = fb.reg(cx.t('f64'))
     _passive_worth(fb, b, cx, pw)
+    fb.op('JNull', reg=up, offset='cwnf')
+    fb.op('Mul', dst=pw, a=pw, b=b.call('logic.Upgrades.getUpgradeFactor', up, ks))
+    fb.label('cwnf')
     fb.op('Add', dst=res, a=res, b=pw)
     fb.op('Mov', dst=why, src=fb.string('passive'))
     _throttle(fb, b, cx, 'pasv', se, 60, 'qbonus')   # its own throttle: `esteer`'s per village is spent by the other pairs
@@ -547,7 +556,9 @@ def build_econ_score(cx, helpers, new_ids, inner):
                 # Weak water: output/Solari < WATER_EFF -> dropped unless WaterTraders, crisis (< WATER_EMERG_HI),
                 # near main base (< WATER_NEED), or decent wind (wfr >= 3; WindTrap >= 2) below soft floor (18).
                 ww = fb.reg(cx.t('f64'))
-                fb.op('JTrue', cond=qf['has_wtrad'], offset=u + 'ok')
+                wt_m = fb.reg(cx.t('i32'))
+                fb.op('And', dst=wt_m, a=qmask, b=b.const('i32', Q_WTRAD))
+                fb.op('JNotEq', a=wt_m, b=b.const('i32', 0), offset=u + 'ok')
                 fb.op('Mul', dst=ww, a=wfr, b=b.const('f64', int(wa)) if wa == int(wa) else _ratio(fb, b, wa))
                 fb.op('Mul', dst=ww, a=ww, b=fct)
                 fb.op('JSGte', a=ww, b=_ratio(fb, b, WATER_EFF * sol), offset=u + 'ok')
@@ -600,9 +611,10 @@ def build_econ_score(cx, helpers, new_ids, inner):
                   b=b.const('f64', FC_LOW_SOL), offset=du_)
             fb.op('Add', dst=res, a=res, b=b.const('f64', DC_BONUS))
             fb.label(du_)
-        if bid == 'PlascreteFactory':  # early ramp & village-scaled excess penalty on non-quirk factories (rules/quirks.py)
+        if bid == 'PlascreteFactory':  # early ramp & saturation veto / excess penalty (rules/quirks.py)
             emit_pc_early_ramp(fb, b, cx, 1, s, up, res)
-            emit_pc_excess_pen(fb, b, cx, 1, up, qf, res, PC_STOCK_CAP, PC_EXCESS_PEN, PC_NET_CAP)
+            emit_pc_excess_pen(fb, b, cx, 1, up, qmask, res, PC_STOCK_CAP, PC_EXCESS_PEN, PC_NET_CAP,
+                               nan_lbl='nan', why=why)
         if bid == 'RecruitmentOffice':  # early Manpower-starvation boost (rules/quirks.py)
             emit_mp_emerg(fb, b, cx, 1, s, res)
         fb.op('Mov', dst=why, src=fb.string('value'))
@@ -664,17 +676,17 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('hqd')
     fb.op('JSLt', a=hn, b=b.const('i32', BMB_HQS), offset='end')
     fb.op('JAlways', offset='fadd')
-    # SpiceSilos (+SILO_W on/adjacent to owned Spice), MaintenanceCenter (+MAINT_W on >=2-bld cluster); Inv/Prop -> quirks.py
+    # SpiceSilos (+SILO_W on/adjacent to owned Spice), MaintenanceCenter (+MAINT_W on >=2-bld cluster); route to qbonus
     fb.label('fsp')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpiceSilos'))), b=b.const('i32', 0), offset='fmnt')
-    fb.op('JNull', reg=wz, offset='end')
+    fb.op('JNull', reg=wz, offset='fqrk')
     fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', wz), offset='fsadd')
     snb = b.field(wz, 'neighbors')
-    fb.op('JNull', reg=snb, offset='end')
+    fb.op('JNull', reg=snb, offset='fqrk')
     sni = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=sni, src=b.const('i32', 0))
     b.loop_head('spl')
-    fb.op('JSGte', a=sni, b=b.field(snb, 'length'), offset='end')
+    fb.op('JSGte', a=sni, b=b.field(snb, 'length'), offset='fqrk')
     snz = b.cast(b.call('hl.types.ArrayObj.getDyn', snb, sni), 'ent.Zone')
     fb.op('Incr', dst=sni)
     fb.op('JNull', reg=snz, offset='spl')
@@ -687,7 +699,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     # MaintenanceCenter & SpiceSilos & InvestmentOffice: compact cluster/adj/quirk checks
     fb.label('fmnt')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('MaintenanceCenter'))), b=b.const('i32', 0), offset='finv')
-    fb.op('JNull', reg=wz, offset='end')
+    fb.op('JNull', reg=wz, offset='fqrk')
     gos = cx.fn('ent.Structure.getOccupiedOutpostSlots')
     gnul = fb.reg(cx.code.types[gos.type.value].definition.args[1].value)
     fb.op('Null', dst=gnul)
@@ -695,10 +707,10 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Call2', dst=mtot, fun=gos.findex.value, arg0=s, arg1=gnul)
     fb.op('JSGte', a=mtot, b=b.const('i32', MAINT_MIN_BLD), offset='fmadd')
     mnb = b.field(wz, 'neighbors')
-    fb.op('JNull', reg=mnb, offset='end')
+    fb.op('JNull', reg=mnb, offset='fqrk')
     fb.op('Mov', dst=mni, src=b.const('i32', 0))
     b.loop_head('mntl')
-    fb.op('JSGte', a=mni, b=b.field(mnb, 'length'), offset='end')
+    fb.op('JSGte', a=mni, b=b.field(mnb, 'length'), offset='fqrk')
     mnz = b.cast(b.call('hl.types.ArrayObj.getDyn', mnb, mni), 'ent.Zone')
     fb.op('Incr', dst=mni)
     fb.op('JNull', reg=mnz, offset='mntl')
@@ -725,7 +737,10 @@ def build_econ_score(cx, helpers, new_ids, inner):
     rv_sol, rv_pc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _res_value(fb, b, cx, 1, RES_SOLARI, rv_sol)
     _res_value(fb, b, cx, 1, RES_PLASCRETE, rv_pc)
-    emit_quirk_building_bonus(fb, b, cx, s, 1, up, ks, wz, qf, res, rv_sol, rv_pc, nan_lbl='nan', mb_adj_fn=mb_adj_fn)
+    fb.op('CallN', dst=res, fun=qscore_fn, args=[s, 1, up, ks, wz, qmask, res, rv_sol, rv_pc])
+    fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='qok')
+    fb.op('JAlways', offset='nan')
+    fb.label('qok')
     fb.op('JSLt', a=res, b=v0, offset='log')
     fb.op('JSGt', a=res, b=v0, offset='log')
     fb.op('JAlways', offset='end')

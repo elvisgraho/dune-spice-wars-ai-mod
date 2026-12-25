@@ -24,13 +24,14 @@ back to the planner, which prices Annex, Liberate, Pillage and the raid choices 
 Annex again until the stock covers the cost). No lost-siege memory is set: nothing was lost there but time. A siege that
 progresses (an action running) is never touched, so a siege on the leader's village stays; a stall on it is the only case.
 
-Regroup-stall rescue (Match #45 Dal-wahad 478.5 s Shuttle deadlock): for a Military Annex order in phase Regroup (3), track
+Regroup-stall rescue (Match #45 Dal-wahad 478.5 s Shuttle deadlock; PillageSietch 1,562 s deadlock): for ANY Military order
+on a Structure in phase Regroup (3) (`Annex`, `PillageSietch`, `Dismantle`, `Liberate`, `Pillage`, `Raze`, etc.), track
 the farthest live non-militia army's distance to the target (`max_d`, map `astrd`) and last progress timestamp (map `astrg`).
 Any live order army currently in transit (`isTransported`: Shuttle/Worm) or fighting (`isFighting`) clears `astrd` and refreshes
 `astrg` so active flights, worm rides, and en-route fights never trip the clock. Whenever `max_d` drops by at least
 ASTALL_REGROUP_PROG (25 u), both `astrd` and `astrg` reset so normal long marches across the map are never cancelled; if `max_d`
 fails to decrease by 25 u for ASTALL_REGROUP_T (90 s) while stuck in Regroup, the order is cancelled cleanly (`why=regroup`) so
-it cannot lock Authority (`annex-spacing` `owe=1`) for minutes.
+it cannot lock armies or Authority (`annex-spacing` `owe=1`) for minutes.
 
 Row `astall`: f, oid, tgt, why (price / idle / regroup), au, cost, age (s stalled). Fails safe: in a trap.
 UNVERIFIED live: that the refusal is MissingResources (the rows fit it: `ares` need - ANNEX_RISE - own price = 295 > stock)."""
@@ -79,15 +80,15 @@ def build_astall(cx, helpers):
     fb.op('JEq', a=ph, b=b.const('i32', ACTION), offset='ph_ok')
     fb.op('JNotEq', a=ph, b=b.const('i32', REGROUP), offset='o')
     fb.label('ph_ok')
-    sa = b.cast(fb.get(o, 'siegeAction'), 'String')
-    fb.op('JNull', reg=sa, offset='o')
-    fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Annex'))), b=zi, offset='o')
     fb.op('Mov', dst=tgt, src=b.call('logic.ai.AIOrder.getTarget', o))
     fb.op('JNull', reg=tgt, offset='o')
     s = b.as_a(tgt, 'ent.Structure', 'o')
+    sa = b.cast(fb.get(o, 'siegeAction'), 'String')
     fb.op('JEq', a=ph, b=b.const('i32', REGROUP), offset='ast_rg')
     b.call('haxe.ds.ObjectMap.remove', mrg, fb.dyn(o))
     b.call('haxe.ds.ObjectMap.remove', mrd, fb.dyn(o))
+    fb.op('JNull', reg=sa, offset='o')
+    fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Annex'))), b=zi, offset='o')
     sg = b.field(s, 'siege')
     fb.op('JNull', reg=sg, offset='o')
     fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='clr')  # the capture runs: paid, never stalled
@@ -160,7 +161,11 @@ def build_astall(cx, helpers):
     fb.op('JSLte', a=maxd, b=curd, offset='rg_rst')
     _age(fb, b, cx, mrg, o, t, 'rg_rst', dst=age)
     fb.op('JSLt', a=age, b=b.const('f64', ASTALL_REGROUP_T), offset='o')
+    fb.op('Mov', dst=cost, src=zero)
+    fb.op('JNull', reg=sa, offset='rg_au')
+    fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Annex'))), b=zi, offset='rg_au')
     fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, s, fac))
+    fb.label('rg_au')
     fb.op('Call2', dst=au, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac,
           arg1=b.const('i32', RES_AUTHORITY))
     fb.op('Mov', dst=why, src=fb.string('regroup'))

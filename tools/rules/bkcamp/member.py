@@ -3,11 +3,63 @@
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _rallying
 from rules import bkstate as bks
-from rules.commands import _do_on, _move_to
+from rules.commands import _get_snap_army_fn, _move_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 
 BC_BACK_D = 100      # a route hop this much farther from the target than the army: the plain (no worm pass) path
 BC_HOP_AT = 25       # a route hop whose zone centre is this close to the army: walk straight on
+
+
+def _get_hop_point_fn(cx):
+    """Cached standalone HL fn: `(army: MobileEntity, hop: Zone) -> PointImpl | null`.
+    Snaps `Zone.getCenter(hop)` toward `army` (skipping flyers) BEFORE checking `BC_HOP_AT` and verifies the snapped
+    point still lies in `hop`. Returns null when `hop` should be advanced (null center, snapped out of `hop`, or army
+    already within `BC_HOP_AT` of the snapped center). Outlined to save registers in `build_bk_campaign`."""
+    fid = cx.__dict__.get('_aimod_hop_pt')
+    if fid is not None:
+        return fid
+    t_pt = cx.t('h2d.col.PointImpl')
+    x_i, y_i = cx.field(t_pt, 'x'), cx.field(t_pt, 'y')
+    snap_army = _get_snap_army_fn(cx)
+    fb = FB(cx, [cx.t('ent.MobileEntity'), cx.t('ent.Zone')], t_pt)
+    b = B(fb)
+    out = fb.reg(t_pt)
+    fb.op('Null', dst=out)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    fb.op('JNull', reg=1, offset='done')
+    hc = b.call('ent.Zone.getCenter', 1)
+    fb.op('JNull', reg=hc, offset='done')
+    sx, sy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Field', dst=sx, obj=hc, field=x_i)
+    fb.op('Field', dst=sy, obj=hc, field=y_i)
+    sp = fb.reg(t_pt)
+    fb.op('Call3', dst=sp, fun=snap_army, arg0=0, arg1=sx, arg2=sy)
+    fb.op('JNull', reg=sp, offset='nosnap')
+    fb.op('Field', dst=sx, obj=sp, field=x_i)
+    fb.op('Field', dst=sy, obj=sp, field=y_i)
+    fb.op('Mov', dst=hc, src=sp)
+    gs = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gs, **{'global': cx.global_of('$Game')})
+    wd = b.field(b.field(gs, 'inst'), 'world')
+    fb.op('JNull', reg=wd, offset='nosnap')
+    sz = b.call('world.World.getZoneAt', wd, sx, sy)
+    fb.op('JNotEq', a=sz, b=1, offset='done')  # snapped out of hop: advance to next hop
+    fb.label('nosnap')
+    dx, dy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=dx, a=b.field(0, 'posx'), b=sx)
+    fb.op('Mul', dst=dx, a=dx, b=dx)
+    fb.op('Sub', dst=dy, a=b.field(0, 'posy'), b=sy)
+    fb.op('Mul', dst=dy, a=dy, b=dy)
+    fb.op('Add', dst=dx, a=dx, b=dy)
+    fb.op('JSLt', a=dx, b=b.const('f64', BC_HOP_AT * BC_HOP_AT), offset='done')
+    fb.op('Mov', dst=out, src=hc)
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=out)
+    fid = fb.build()
+    cx.__dict__['_aimod_hop_pt'] = fid
+    return fid
 
 
 BC_WIN_T = 60        # s: Da under half its running median this long = a strike window (Plan B shadow log, logging only)
@@ -134,7 +186,7 @@ def _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, n300, hpv, 
 def _emit_member(c):
     """This member's pass setup: the state log, the Siege-doctrine mark, our orders / armies, the shared move / claim
     helpers, and the dispatch to the go or the muster."""
-    (b, be, cfh, ctrl, cx, dd, dg, fac, fb, helpers, kkill, kpot, ld, mm_, mn, ph, pm, pp, st, t, zero,) = _take(c, 'b be cfh ctrl cx dd dg fac fb helpers kkill kpot ld mm_ mn ph pm pp st t zero')
+    (b, be, cfh, ctrl, cx, dd, dg, fac, fb, helpers, kkill, kpot, ld, mm_, mn, new_ids, ph, pm, pp, st, t, zero,) = _take(c, 'b be cfh ctrl cx dd dg fac fb helpers kkill kpot ld mm_ mn new_ids ph pm pp st t zero')
     fb.label('act')
     fb.op('JTrue', cond=c.lo, offset='bki_end')  # a level-1 member: no numbers, no state / pass rows
     da, nlead, n80, n300, hpv, hpm = _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero)
@@ -217,19 +269,16 @@ def _emit_member(c):
         fb.op('Mov', dst=hc, src=b.call('ent.Zone.getCenter', hop))
         fb.op('JNull', reg=hc, offset=direct)
         fb.label(u + 'f')
-        # standing at the hop's centre already (its zone still reads the old one): straight on (match 66: two Fremen
-        # Discovery troopers were sent to their own spot every pass and, as the column's rear, held it 2 min)
-        hdx, hdy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-        fb.op('Sub', dst=hdx, a=b.field(ae_, 'posx'), b=b.field(hc, 'x'))
-        fb.op('Mul', dst=hdx, a=hdx, b=hdx)
-        fb.op('Sub', dst=hdy, a=b.field(ae_, 'posy'), b=b.field(hc, 'y'))
-        fb.op('Mul', dst=hdy, a=hdy, b=hdy)
-        fb.op('Add', dst=hdx, a=hdx, b=hdy)
-        fb.op('JSGte', a=hdx, b=b.const('f64', BC_HOP_AT * BC_HOP_AT), offset=u + 'm')
+        # snap hop center BEFORE BC_HOP_AT (eliminates 32.6u hill-snap loop) and advance if snapped out of hop
+        hop_pt_fn = _get_hop_point_fn(cx)
+        if new_ids is not None:
+            new_ids.add(hop_pt_fn)
+        fb.op('Call2', dst=hc, fun=hop_pt_fn, arg0=a_, arg1=hop)
+        fb.op('JNotNull', reg=hc, offset=u + 'm')
         fb.op('Call2', dst=hop, fun=helpers['route'], arg0=hop, arg1=tz_)  # the hop after it (review: no straight
         fb.op('JNull', reg=hop, offset=direct)  # walk over the desert from here)
         fb.op('JEq', a=hop, b=tz_, offset=direct)
-        fb.op('Mov', dst=hc, src=b.call('ent.Zone.getCenter', hop))
+        fb.op('Call2', dst=hc, fun=hop_pt_fn, arg0=a_, arg1=hop)
         fb.op('JNull', reg=hc, offset=direct)
         fb.label(u + 'm')
         fb.op('Call3', dst=fb.reg(cx.t('void')), fun=helpers['rhop'], arg0=ae_, arg1=az_, arg2=hop)  # the `rhop` row
