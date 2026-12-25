@@ -6,9 +6,9 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
-from rules.bkcamp.capkeep import (_untarget_left, ff_gather_point, ff_militia_add, ff_owner_pw_floor, ff_send_cap,
-                                    occ_uncontested_mine, occhold_recenter, owned_member, siege_ours,
-                                    skip_other_occhold, skip_own_siege_order)
+from rules.bkcamp.capkeep import (_untarget_left, bait_free_pay, bait_rank, bait_sync, ff_att_r_gate, ff_gather_point,
+                                    ff_militia_add, ff_owner_pw_floor, ff_send_cap, occ_uncontested_mine,
+                                    occhold_recenter, owned_member, siege_ours, skip_other_occhold, skip_own_siege_order)
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.gohelper import emit_pri_foot_guard
@@ -109,8 +109,8 @@ def _emit_muster(c):
     pack), the staging walk. A scenario `campaignTarget` {faction: village} pins that faction's capture to the village
     (see the foothold capture below); without it nothing here is emitted."""
     (_ours_claimed, _route_move, add, at, att, b, bcmc, be, cfh, cpm, ctrl, cx, dd, dg, fac, fb, ffcap, ffneed, ffsp, free, helpers,
-     j, ld, lo, mc, mlen, my, n, ok, orders, ph, pw, relo, relq, spo, spq, st, stg, t, vs2, vsm, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be cfh cpm ctrl cx dd dg fac fb ffcap ffneed ffsp free helpers j ld lo mc '
-        'mlen my n ok orders ph pw relo relq spo spq st stg t vs2 vsm zero')
+     j, ld, lo, mlen, mm_, my, n, ok, orders, ph, pm, pmo, pw, relo, relq, spo, spq, st, stg, t, vs2, vsm, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be cfh cpm ctrl cx dd dg fac fb ffcap ffneed ffsp free helpers j ld lo '
+        'mlen mm_ my n ok orders ph pm pmo pw relo relq spo spq st stg t vs2 vsm zero')
     fb.label('mu_start')  # (also a go member with no campaign armies: it musters / takes its foothold or step)
     # muster / regroup: free armies to our staging structure (found above)
     # a foothold siege (user 2026-10-24: try to take a foothold near the base): a leader village within BC_FOOT_NEAR of
@@ -249,8 +249,9 @@ def _emit_muster(c):
     ffbs, ffrc, ffhf = (fb.reg(cx.t('bool')) for _ in range(3))  # pick is a step / puts base in reach / any non-step cand reached ffl_cl
     for r_ in (ffbs, ffrc, ffhf):
         fb.op('Bool', dst=r_, value=False)
-    sbait = fb.reg(cx.t('bool'))
+    sbait, has_ft = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=sbait, value=False)
+    fb.op('Bool', dst=has_ft, value=False)
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac))
     # Never pick/launch a brand-new foothold capture during Phase 2 (_sweep_orphan_occ + occhold finish running occupations)
     fb.op('JEq', a=ph, b=b.const('i32', 2), offset='ff_d')
@@ -260,10 +261,13 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffwy, src=b.const('i32', 1))
     fb.op('JAlways', offset='ff_d')
     fb.label('ff_nf')
-    fb.op('JNull', reg=stg, offset='ff_srch')
-    fb.op('JTrue', cond=cpm, offset='ff_srch')  # capture mode (capmode.py): `be` is a village, our staging near it is no base reach: the scan runs
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffse, be), b=b.const('f64', BC_FOOT_NEAR), offset='ff_srch')
-    vs_solo_bait_init(fb, b, cx, fac, lo, cpm, ph, dd, dg, mc, sbait, 'ff_srch')
+    fb.op('JNull', reg=stg, offset='ff_bi')
+    fb.op('JTrue', cond=cpm, offset='ff_bi')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffse, be), b=b.const('f64', BC_FOOT_NEAR), offset='ff_bi')
+    fb.op('Bool', dst=has_ft, value=True)
+    fb.label('ff_bi')
+    vs_solo_bait_init(fb, b, cx, fac, be, lo, cpm, ph, dd, dg, mm_, pm, pmo, sbait, 'ff_srch', helpers=helpers, new_ids=c.new_ids)
+    fb.op('JFalse', cond=has_ft, offset='ff_srch')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 3))
     fb.op('JAlways', offset='ff_d')
     fb.label('ff_srch')
@@ -305,9 +309,7 @@ def _emit_muster(c):
         _ours_claimed(ffa, lp + '_ok', lp + '_nf')
         fb.label(lp + '_ok')
         skip_other_occhold(fb, b, cx, helpers, ffa, tgt, lp, new_ids=c.new_ids, tmp=ok)
-        fb.op('JFalse', cond=att, offset=lp + '_c')  # attrition: only the armies it would take (within BC_ATT_R)
-        fb.op('JTrue', cond=vsm, offset=lp + '_c')  # a village strike (vstrike.py) takes the whole stack
-        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffa, tgt), b=b.const('f64', BC_ATT_R), offset=lp)
+        ff_att_r_gate(fb, b, att, vsm, sbait, ffa, tgt, ld, BC_ATT_R, lp, lp + '_c')
         fb.label(lp + '_c')
         # one the muster would refill first (BC_DEP_LIFE / BC_DEP_SUP, away from the village) isn't counted
         fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffa, tgt), b=b.const('f64', BC_DR_AT), offset=lp + '_w2')
@@ -395,7 +397,7 @@ def _emit_muster(c):
     fb.op('JSLt', a=ffdb, b=b.const('f64', FF_MIN), offset='ffl')
     fb.label('ffl_fm')
     fb.op('Bool', dst=ffst, value=False)
-    vs_solo_bait_cand(fb, b, sbait, ffc, ld, ffdb, 'ffl', 'ffl_ft')
+    vs_solo_bait_cand(fb, b, sbait, has_ft, ffc, ld, ffdb, 'ffl', 'ffl_ft')
     vs_open(fb, b, vsm, ffc, ld, ocap, oce, 'ffl_ft', vs2=vs2, fac=fac, cx=cx, t=t, st=st, helpers=helpers, new_ids=c.new_ids, reject='ffl', tmp=ok)
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
     fb.op('JNull', reg=stg, offset='ffl')
@@ -495,7 +497,7 @@ def _emit_muster(c):
         fb.op('Add', dst=ffnc, a=ffnc, b=b.const('f64', 1))
         fb.op('Mov', dst=ffcc, src=_annex_cost(fb, b, cx, ffs, fac))
         vs_leader_vil(fb, vsm, ffc, be, ffo, ld, 'ffl_pay')  # strike pass: any leader village needs no Annex cost (0-Authority Liberate fallback)
-        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac)), offset='ffl_pay')
+        bait_free_pay(fb, sbait, ffo, ld, 'ffl_pay')
         fb.op('JSLte', a=ffcc, b=ffau, offset='ffl_pay')
         fb.op('Add', dst=ffnk, a=ffnk, b=b.const('f64', 1))
         fb.op('JTrue', cond=ffst, offset='ffl_pmin')
@@ -573,6 +575,7 @@ def _emit_muster(c):
     fb.label('ffl_rk')
     vs_if(fb, vsm, ffc, be, mov=(ffq, b.const('f64', -1)))  # the strike village ranks before every step / foothold (its power test passed above)
     vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq, fac=fac, new_ids=c.new_ids)  # neutral (strategic) / leader village ranking
+    bait_rank(fb, cx, helpers, sbait, fac, ffc, ld, ffse, ffdb, ffq, new_ids=c.new_ids)
     if pinned:
         fb.op('JFalse', cond=ffpin, offset='ffl_npk')
         fb.op('Mov', dst=ffv, src=ffc)
@@ -606,7 +609,7 @@ def _emit_muster(c):
     fb.op('JSLte', a=ffnp, b=zero, offset='ffl_xb')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 5))  # a candidate the power test refused: the pick ended on power
     fb.label('ffl_xb')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac)), offset='ff_d')
+    fb.op('JFalse', cond=has_ft, offset='ff_d')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 3))
     fb.op('JAlways', offset='ff_d')
     fb.label('ffl_h')
@@ -700,6 +703,7 @@ def _emit_muster(c):
                                           ('H', ffh), ('step', ffbs), ('rch', ffrc), ('tp', fftp), ('tu', fftu), ('jc', ffjc)])
     emit_footsg(fb, b, cx, helpers, fac, ffv, be, my, mlen, BC_VIL_ARR)  # `footsg` (footdiag.py): the capture's siege as the engine holds it, and what our armies near it do
     fb.label('ff_d')
+    bait_sync(fb, b, cx, helpers, fac, ld, ffv, t, sbait, ffcap, new_ids=c.new_ids)
     _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, orders, c.new_ids, void=c.void)
     # An occupation above may have spent Authority since candidate selection.
     remaining_au = _annex_authority(fb, b, ctrl)
@@ -1105,7 +1109,7 @@ def _emit_muster(c):
     fb.op('Call1', dst=ok, fun=helpers['occhold'], arg0=x)
     fb.op('JTrue', cond=ok, offset='mu_nsp')  # active village occupier stays claimed even when ffv's ffcap is full
     footgo_sup_guard(fb, b, cx, fac, x, ffv, ffgo, 'mu_gs', helpers=helpers, new_ids=c.new_ids, tmp=ok)
-    ff_send_cap(fb, b, att, vsm, x, ffv, be, ffsp, ffcap, BC_ATT_R, 'mu', 'mu_fok')
+    ff_send_cap(fb, b, att, vsm, x, ffv, be, ffsp, ffcap, BC_ATT_R, 'mu', 'mu_fok', sbait=sbait)
     fb.label('mu_fok')
     fb.op('JAlways', offset='mu_ac')
     fb.label('mu_att')

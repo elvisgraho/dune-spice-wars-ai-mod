@@ -38,6 +38,23 @@ def emit_lost_then_lead(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip)
 
 
+def emit_trim_smart(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1, skip2, tr, end):
+    """Reclaim paid Influence on Tier-0 / low-ROI ballots before `emit_surplus_cut` (`cv_trim`)."""
+    from rules.councilsmart import emit_tier0_reclaim
+    from rules.councilsteer import emit_surplus_cut
+    emit_tier0_reclaim(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
+    emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1, skip2, end)
+
+
+def emit_cap_smart(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr):
+    """Post-guard `cv_cap` pass: deflect self-targeted faction maluses, reclaim remaining Tier-0 paid votes, then
+    reallocate unused standing `CouncilVote`s at guaranteed 0 extra Influence."""
+    from rules.councilsmart import emit_faction_malus_defense, emit_free_vote_reallocate, emit_tier0_reclaim
+    emit_faction_malus_defense(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
+    emit_tier0_reclaim(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
+    emit_free_vote_reallocate(fb, b, cx, helpers, fac, st, lm, arr, np_, obj)
+
+
 def emit_prop_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, ch, rvf, rvc, cng, shr, obj):
     """Emitted where `build_council_vote` lands when no Diplomatic Congresses vote is on the agenda (label `cv_pp`): jumps to `cv_trim`
     (vanilla's ballot stands) unless it fills resolution register `tr`, choice `ch`, the rival `rvf` / `rvc` and sets `cng` 1, `shr` 1,

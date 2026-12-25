@@ -15,8 +15,9 @@ from rules.build import _nan_f, _write_names, redirect_all
 from rules.authbuild import auth_kinds
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
-from rules.quirks import (clamp_res_need, emit_fcf_bonus, emit_mp_emerg, emit_pc_excess_pen,
-                          emit_quirk_building_bonus, emit_rdem_protect, emit_village_quirk_flags, emit_water_emerg)
+from rules.quirks import (clamp_res_need, emit_fcf_bonus, emit_full_village_skip, emit_mp_emerg, emit_pc_early_ramp,
+                          emit_pc_excess_pen, emit_quirk_building_bonus, emit_rdem_protect, emit_village_quirk_flags,
+                          emit_water_emerg)
 from rules.solcarry import emit_upkeep_pick
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
@@ -496,6 +497,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('full'))
     fb.op('JAlways', offset='nan')
     fb.label('nocap')
+    emit_full_village_skip(fb, b, cx, s, ks, why, 'nan')
     # Drop other kinds on a village with a pending BuildingManager request (`req`) so the freed slot isn't stolen.
     ctl = b.field(1, 'aiController')
     fb.op('JNull', reg=ctl, offset='noreq')
@@ -708,8 +710,9 @@ def build_econ_score(cx, helpers, new_ids, inner):
                   b=b.const('f64', FC_LOW_SOL), offset=du_)
             fb.op('Add', dst=res, a=res, b=b.const('f64', DC_BONUS))
             fb.label(du_)
-        if bid == 'PlascreteFactory':  # village-scaled excess penalty on non-quirk factories (rules/quirks.py)
-            emit_pc_excess_pen(fb, b, cx, 1, fct, qf, res, PC_STOCK_CAP, PC_EXCESS_PEN, PC_NET_CAP)
+        if bid == 'PlascreteFactory':  # early ramp & village-scaled excess penalty on non-quirk factories (rules/quirks.py)
+            emit_pc_early_ramp(fb, b, cx, 1, s, up, res)
+            emit_pc_excess_pen(fb, b, cx, 1, up, qf, res, PC_STOCK_CAP, PC_EXCESS_PEN, PC_NET_CAP)
         if bid == 'RecruitmentOffice':  # early Manpower-starvation boost (rules/quirks.py)
             emit_mp_emerg(fb, b, cx, 1, s, res)
         fb.op('Mov', dst=why, src=fb.string('value'))

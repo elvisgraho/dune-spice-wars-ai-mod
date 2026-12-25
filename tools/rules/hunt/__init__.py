@@ -4,6 +4,7 @@ build_hunt owns register allocation, shared callbacks and the new-hunt pass.
 running emits checks for existing hunts into the same builder using explicit
 keyword inputs. support owns shared logging, base proximity and arrival checks.
 """
+from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_partner, _bk_target, _capture_record, _claimed, _rallying
 from rules.crumbs import _crumb_begin, _crumb_end
@@ -15,6 +16,15 @@ from rules.hunt.running import _emit_running
 CONTEST_OWN_W = 0.12
 CONTEST_BORDER_W = 0.05
 CONTEST_SPICE_W = 0.05
+
+# Home-ring contest supply adjustments (Match #43 Almon: 19/19 full units in Base #2 rejected at sd=165, maxSupply=70):
+HUNT_OWN_ZONE_R = 75       # non-draining own-territory radius subtracted per leg for 1-hop home-ring contests
+HUNT_HOME_RING_SD = 220    # max anchor-to-land distance for 1-hop home-ring own-zone non-draining discount
+HUNT_OWN_LAND_MAX = 80     # army land(y) threshold: standing inside our own non-draining territory
+HUNT_NEAR_PASS_SD = 190    # max 1-hop contest sd for direct own-land full-supply pass (even under low-water maxSupply)
+HUNT_NEAR_SUP_RATIO = 0.85  # min supply/maxSupply ratio for 1-hop own-land contest direct pass
+HUNT_DROP_MAX_SD = 250     # max contest sd where an unlocked MSupplyDrop (`sdfree`) credits HUNT_DROP_BONUS
+HUNT_DROP_BONUS = 60       # supply credited from a ready unlocked MSupplyDrop (matches bkcamp SD_DROP_BONUS)
 
 
 def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieged, cover, defend, neutral,
@@ -52,6 +62,8 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     contact, drift_r = b.const('f64', CONTACT), b.const('f64', DRIFT_R)
     enter, abort = _ratio(fb, b, ENTER), _ratio(fb, b, ABORT)
     sup_enter = _ratio(fb, b, SUP_ENTER)
+    near_sup_r = _ratio(fb, b, HUNT_NEAR_SUP_RATIO)
+    drop_dist_r = _ratio(fb, b, HUNT_DROP_BONUS / SUP_U)
     gather_r = b.const('f64', GATHER_R)
     kill = _ratio(fb, b, KILL)
     kill_x = _ratio(fb, b, KILL / ENTER)  # need (= ENTER x threat / terrain) x this = KILL x threat / terrain
@@ -105,19 +117,69 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     gvf = fb.reg(cx.t('f64'))
 
     tripd, tripl = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    c_land, c_dr_sd, c_ms, c_sr, c_sdf = (fb.reg(cx.t('f64')) for _ in range(5))
     trip_e = fb.reg(cx.t('ent.Entity'))
+    sdf_map = _global_map(fb, b, cx, bks.DROP_FREE)
 
     def _trip(a, da, back, dst):
-        """dst = back + min(da, back + land(a)): the off-land walk to the anchor (da from army a) + the way back."""
+        """dst = back + min(da, back + land(a)): the off-land walk to the anchor (da from army a) + the way back.
+        Also stores land(a) in `c_land` for contest own-territory discount checks."""
         fb.op('Mov', dst=trip_e, src=a)
-        fb.op('Call2', dst=tripl, fun=land, arg0=fac, arg1=trip_e)
-        fb.op('Add', dst=tripl, a=tripl, b=back)
+        fb.op('Call2', dst=c_land, fun=land, arg0=fac, arg1=trip_e)
+        fb.op('Add', dst=tripl, a=c_land, b=back)
         lbl = _uid('trip')
         fb.op('Mov', dst=dst, src=da)
         fb.op('JSLte', a=dst, b=tripl, offset=lbl)
         fb.op('Mov', dst=dst, src=tripl)
         fb.label(lbl)
         fb.op('Add', dst=dst, a=dst, b=back)
+
+    def _trip_supok(a, da, back, m_reg, dst_ok):
+        """Supply check for hunt/contest army `a` (distance `da` to anchor, anchor `back` from our land) -> `dst_ok`.
+        For contests (`m_reg == 1`): (1) 1-hop own-land direct pass (`back <= 190`, `land(a) <= 80`, ratio >= 0.85),
+        (2) own-zone non-draining discount (`HUNT_OWN_ZONE_R` per leg on `back <= 220`) before worm-ride reduction,
+        (3) held unlocked `MSupplyDrop` (`bks.DROP_FREE`) credit (`HUNT_DROP_BONUS`) on `back <= 250`."""
+        u = _uid('csup')
+        skip_near, do_ride, call_sup, pass_dir, done = (u + s for s in ('sn', 'rd', 'cs', 'ok', 'dn'))
+        _trip(a, da, back, tripd)
+        fb.op('JNotEq', a=m_reg, b=one, offset=call_sup)
+        fb.op('JSGt', a=back, b=b.const('f64', HUNT_NEAR_PASS_SD), offset=skip_near)
+        fb.op('JSGt', a=c_land, b=b.const('f64', HUNT_OWN_LAND_MAX), offset=skip_near)
+        fb.op('Mov', dst=c_ms, src=b.call('ent.Army.get_maxSupply', a))
+        fb.op('JSLte', a=c_ms, b=zero, offset=pass_dir)
+        fb.op('SDiv', dst=c_sr, a=b.call('ent.Army.get_supply', a), b=c_ms)
+        fb.op('JSGte', a=c_sr, b=near_sup_r, offset=pass_dir)
+        fb.label(skip_near)
+        fb.op('Sub', dst=tripl, a=tripd, b=back)
+        fb.op('Mov', dst=c_dr_sd, src=back)
+        fb.op('JSGt', a=back, b=b.const('f64', HUNT_HOME_RING_SD), offset=do_ride)
+        fb.op('Sub', dst=c_dr_sd, a=c_dr_sd, b=b.const('f64', HUNT_OWN_ZONE_R))
+        fb.op('JSGte', a=c_dr_sd, b=zero, offset=u + 'rs')
+        fb.op('Mov', dst=c_dr_sd, src=zero)
+        fb.label(u + 'rs')
+        fb.op('JSGt', a=c_land, b=b.const('f64', HUNT_OWN_LAND_MAX), offset=do_ride)
+        fb.op('Sub', dst=tripl, a=tripl, b=b.const('f64', HUNT_OWN_ZONE_R))
+        fb.op('JSGte', a=tripl, b=zero, offset=do_ride)
+        fb.op('Mov', dst=tripl, src=zero)
+        fb.label(do_ride)
+        _ride_leg(fb, b, cx, fac, t, tripl, critical=True)
+        fb.op('Add', dst=tripd, a=tripl, b=c_dr_sd)
+        fb.op('JSGt', a=back, b=b.const('f64', HUNT_DROP_MAX_SD), offset=call_sup)
+        fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', a), offset=call_sup)
+        sdf_v = b.call('haxe.ds.ObjectMap.get', sdf_map, fb.dyn(fac))
+        fb.op('JNull', reg=sdf_v, offset=call_sup)
+        fb.op('SafeCast', dst=c_sdf, src=sdf_v)
+        fb.op('Sub', dst=c_sdf, a=t, b=c_sdf)
+        fb.op('JSGt', a=c_sdf, b=b.const('f64', SD_FRESH), offset=call_sup)
+        fb.op('Sub', dst=tripd, a=tripd, b=drop_dist_r)
+        fb.op('JSGte', a=tripd, b=zero, offset=call_sup)
+        fb.op('Mov', dst=tripd, src=zero)
+        fb.label(call_sup)
+        fb.op('Call3', dst=dst_ok, fun=supok, arg0=a, arg1=tripd, arg2=sup_k)
+        fb.op('JAlways', offset=done)
+        fb.label(pass_dir)
+        fb.op('Bool', dst=dst_ok, value=True)
+        fb.label(done)
 
     hax, hay, hat = (_global_map(fb, b, cx, n) for n in ('hax', 'hay', 'hat'))
     ax_, ay_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -474,19 +536,9 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Add', dst=c_clm, a=c_clm, b=one)
     fb.op('JAlways', offset='mloop')
     fb.label('mfree')
-    # supply for the trip: the walk there off our land (an army at home: ~sd; one already out: ~dy) + the way back
-    # (the way back alone passed Smugglers' stack 313 from a Fremen harvester 282 off their land: `supply` abort
-    # on arrival, three hunts into the same spot in 90 s)
-    _trip(y, dy, sd, tripd)
-    # a contest may ride (rules/ride.py): the ride carries up to RIDE_LEG of the way there at no supply (same as
-    # trippick / the raid budget); the way back is walked
-    rsk = _uid('rsk')
-    fb.op('JNotEq', a=mode, b=one, offset=rsk)
-    fb.op('Sub', dst=tripl, a=tripd, b=sd)
-    _ride_leg(fb, b, cx, fac, t, tripl, critical=True)
-    fb.op('Add', dst=tripd, a=tripl, b=sd)
-    fb.label(rsk)
-    fb.op('Call3', dst=ok, fun=supok, arg0=y, arg1=tripd, arg2=sup_k)
+    # supply for the trip: off-land walk there + way back (contests discount own-zone non-draining radius, allow
+    # near-full 1-hop own-land units, reduce outbound via worm ride, and credit held unlocked MSupplyDrop)
+    _trip_supok(y, dy, sd, mode, ok)
     fb.op('JTrue', cond=ok, offset='msup_ok')
     fb.op('Add', dst=c_sup, a=c_sup, b=one)
     fb.op('JAlways', offset='mloop')
@@ -977,14 +1029,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     _capture_record(fb, b, cx, y, 'gloop')
     _rallying(fb, b, cx, y, t, 'gfree', 'gloop')
     fb.label('gfree')
-    _trip(y, dg, sd, tripd)
-    grsk = _uid('grsk')
-    fb.op('JNotEq', a=best_mode, b=one, offset=grsk)
-    fb.op('Sub', dst=tripl, a=tripd, b=sd)
-    _ride_leg(fb, b, cx, fac, t, tripl, critical=True)
-    fb.op('Add', dst=tripd, a=tripl, b=sd)
-    fb.label(grsk)
-    fb.op('Call3', dst=ok, fun=supok, arg0=y, arg1=tripd, arg2=sup_k)
+    _trip_supok(y, dg, sd, best_mode, ok)
     fb.op('JFalse', cond=ok, offset='gloop')
     fb.op('Mov', dst=ny, src=y)
     fb.op('Mov', dst=nd2, src=dg)

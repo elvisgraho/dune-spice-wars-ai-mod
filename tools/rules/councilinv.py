@@ -90,8 +90,8 @@ CN_CHARTER_MIN_KEEP = 25.0   # relaxed tactical floor for high-ROI charters when
 CN_CHARTER_STOCK_KEEP = 0.20 # relaxed stock keep share for high-ROI charters when WAR_RESERVE == 0 and obj == 'none'
 CN_CHARTER_ADD_MAX = 160.0 # max extra Influence to win a high-ROI charter (CouncilSpeaker / CouncilEye / WaterSellerUnion)
 CN_ROI_ADD_MAX = 90.0     # max extra Influence to win a high-ROI bonus resolution
-CN_ROI_CHARTERS = ('CouncilSpeaker', 'CouncilEye', 'WaterSellerUnion')
-CN_ROI_BONUSES = ('TaxNegociations', 'ImperialIntelligence', 'ImperialPropaganda', 'InfrastructureValidations')
+CN_ROI_CHARTERS = ('CouncilSpeaker', 'CouncilEye', 'WaterSellerUnion', 'CouncilJudge')
+CN_ROI_BONUSES = ('TaxNegociations', 'ImperialIntelligence', 'ImperialPropaganda', 'InfrastructureValidations', 'MilitaryService')
 CN_NEG_RAMP_SH = 0.08     # leading rival's CHOAM share ratio (>= 8%) that triggers elevated CHOAMNegotiations contest
 CN_NEG_THREAT_SH = 0.18   # leading rival's CHOAM share ratio (>= 18%) that triggers high-budget CHOAMNegotiations contest
 CN_NEG_ADD_BASE = 50.0    # max extra Influence to win CHOAMNegotiations (+300 Solari/village) when no rival ramps CHOAM
@@ -1055,12 +1055,15 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
         fb.op('Mov', dst=fr2, src=b.call(CR + 'getFreeVotes', r2, fac))
         fb.op('JSLte', a=m2, b=fr2, offset=slp)
         _first_choice(fb, b, r2, fac, zi, c2, slp)
+        kl2, kd2l, df2, sh_do, t0_chk = _uid('cnk2'), _uid('cnd2'), _uid('cnf2'), _uid('cnsh'), _uid('cnt0')
+        from rules.councilsmart import emit_is_tier0
+        emit_is_tier0(fb, b, cx, r2, tr, fac, sh_do, t0_chk)
+        fb.label(t0_chk)
         _open_votes(fb, b, cx, r2, facs, nf, c2, o2)
         ca2 = b.cast(fb.get(r2, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
         fb.op('JNull', reg=ca2, offset=slp)
         fb.op('Mov', dst=b2, src=zi)
         fb.op('Mov', dst=sk, src=zi)
-        kl2, kd2l, df2, sh_do = _uid('cnk2'), _uid('cnd2'), _uid('cnf2'), _uid('cnsh')
         b.loop_head(kl2)
         fb.op('JSGte', a=sk, b=b.field(ca2, 'length'), offset=kd2l)
         fb.op('Mov', dst=c, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca2, sk), 'EResolutionChoice'))

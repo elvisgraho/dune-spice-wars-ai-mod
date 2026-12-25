@@ -44,9 +44,9 @@ from rules import bkstate as bks
 from rules.ballotreq import emit_allocate_ballot
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _pick_choice, _same_choice, _tally, _judge_congress, _later_free  # noqa: F401
 from rules.wrappers import _shell, _call_orig, _nul
-from rules.councilsteer import emit_base_regen_guard, emit_lost_drop, emit_sale_incentive_guard, emit_shed, emit_surplus_cut
+from rules.councilsteer import emit_base_regen_guard, emit_lost_drop, emit_sale_incentive_guard, emit_shed
 from rules.councilpool import emit_pursue_ask, emit_cg_share
-from rules.councilprop import emit_prop_ballot, emit_terr_ballot, emit_lost_then_lead
+from rules.councilprop import emit_prop_ballot, emit_terr_ballot, emit_lost_then_lead, emit_trim_smart, emit_cap_smart
 from rules.councilpay import emit_pay_before, emit_pay_after, emit_inf_cap
 from rules.councilpledge import emit_pledge_apply, emit_pledge_filter, emit_pledge_cap_enforce, emit_pledge_commit, emit_pledge_close
 from rules.vgate import vanilla_gate
@@ -1066,7 +1066,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JSLte', a=wcost, b=rv, offset='cv_rv')
     fb.op('Mov', dst=rv, src=wcost)
     fb.label('cv_rv')
-    emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rv, gv, cg, 'cv_ts')
+    emit_trim_smart(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rv, gv, cg, tr, 'cv_ts')
     fb.label('cv_ts')
     emit_lost_then_lead(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_tl')   # `lost`, then the leader ballot (rules/councillead.py)
     fb.label('cv_tl')
@@ -1160,6 +1160,7 @@ def build_council_vote(cx, helpers, new_ids):
     emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
     emit_sale_incentive_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
     emit_base_regen_guard(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
+    emit_cap_smart(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
     emit_pledge_cap_enforce(fb, b, cx, helpers, fac, lm, arr, np_)
     fb.label('cv_end')
     fb.end_try(g)

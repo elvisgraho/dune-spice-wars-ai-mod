@@ -61,8 +61,6 @@ NONE = -1000000000  # tgap's answer when there is no tax to project
 C_BAD, C_BUSY, C_DRAFT, C_NODRAFT, C_ITEMS, C_WEIGHT, C_TRADABLE, C_UNLOCK = -1, -2, -3, -4, -5, -6, -7, -8
 GIVES = ('Solari', 'Plascrete', 'Intel', 'Influence')
 KEEPS = {'Solari': TR_KEEP_SOLARI, 'Plascrete': TR_KEEP_PLASCRETE, 'Intel': TR_KEEP_INTEL, 'Influence': TR_KEEP_INFLUENCE}
-SPX_DUMP_MULT = 1.35   # stock / nextContractCost above which build_spice_hold lowers stuck tradeRatio to 0
-SPX_DUMP_FLOOR = 500   # fallback Spice stock floor when nextContractCost <= 0 (e.g. Fremen / pre-tax)
 
 
 def _max_items():
@@ -1152,15 +1150,16 @@ def build_spice_hold(cx, helpers, new_ids):
     of the flow for 750 s, the black market then saw a gap of 653 it could not close and bought nothing; the gap was 12) covers the
     tax gap, else vanilla's ratio stands (a tax nothing can reach is no reason to keep Spice the engine then takes whole). The tax itself is fixed for the period (`Contract.nextContract` sets `currentProdTax` from
     the harvest of the period just ended, so the cost read now is the cost at the due time; it grows from tax to tax, not
-    inside one: killplan 20261218-082449 `taxpre` w 0 / w 1 / `taxat` read the same cost). When stock already covers the tax
-    (`stock >= cost`), lowers a stuck `tradeRatio > 0` back to `0` once `stock >= SPX_DUMP_MULT x cost` (or `SPX_DUMP_FLOOR`
-    if `cost <= 0`) so late Spice surplus sells for Solari instead of hoarding. Row `spxhold` (f, tr%, want%, need, buf, rem, pd, pool)
+    inside one: killplan 20261218-082449 `taxpre` w 0 / w 1 / `taxat` read the same cost). After enforcing the Guild Tax
+    floor `tax_min` (`0` when `stock >= cost`, else `want` clamped to `[0, 1]`), delegates surplus ratio steering to
+    `rules/spicearb.py` `emit_spice_arb` (rate-aware cashout vs stockpiling, never below `tax_min`). Row `spxhold` (f, tr%, want%, need, buf, rem, pd, pool)
     when it raises, once per
     SPX_LOG_T s. When production plus the pool cannot reach the tax (vanilla's ratio stands: the miss takes the whole stock, so
     keeping part of it buys nothing and its sale is worth Solari) and the tax is inside TR_WINDOW, row `spxout` (f, need, cov
     = production to the tax plus the pool, pool, rem, pd, stk, cost) says so."""
     from rules.blackmarket import _offer  # here: the black market module is a sibling rule, not an import of this one
     from rules.opsbrain.slots import _assassination
+    from rules.spicearb import emit_spice_arb
     spice_q, sol_q = _offer()
     site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkSpiceExchange')
     fb = FB(cx, [cx.t('logic.ai.ResourceManager')], cx.t('void'))
@@ -1184,18 +1183,19 @@ def build_spice_hold(cx, helpers, new_ids):
     need, rem, pd, want, tr, cov, pool, buf = (_f(fb, cx) for _ in range(8))
     cost = b.call('ent.Faction.getCurrentContractCost', fac)
     stock = b.call('ent.Faction.getResource', fac, b.const('i32', 0))
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset='end')
+    fb.op('SDiv', dst=pd, a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', 0)), b=b.const('f64', DAY))
+    fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))
     fb.op('Sub', dst=need, a=cost, b=stock)
-    fb.op('JSLte', a=need, b=zero, offset='surplus')  # stock covers tax: lower stuck high tradeRatio if heavily banked
+    fb.op('JSLte', a=need, b=zero, offset='surplus')  # stock covers tax: tax_min = 0 -> smart Spice arbitrage
     fb.op('Mul', dst=buf, a=cost, b=b.field(0, 'storedSpiceMultiplier'))  # vanilla's own target: the tax x its stored-Spice buffer
     fb.op('Sub', dst=buf, a=buf, b=stock)
     fb.op('JSGte', a=buf, b=need, offset='bufok')
     fb.op('Mov', dst=buf, src=need)
     fb.label('bufok')
-    st = _state(fb, b, cx)
     fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(st, 'time'))
     fb.op('JSLte', a=rem, b=zero, offset='end')
-    fb.op('SDiv', dst=pd, a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', 0)), b=b.const('f64', DAY))
-    fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))
     fb.op('Mul', dst=cov, a=pd, b=rem)  # what production brings before the tax
     # ---- what the partners can spare: their Spice above their own tax, TR_SHARE of it, rivals not at war with us
     fb.op('Mov', dst=pool, src=zero)
@@ -1241,31 +1241,24 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('Mov', dst=want, src=buf)
     fb.op('SDiv', dst=want, a=want, b=pd)
     fb.op('SDiv', dst=want, a=want, b=rem)
+    fb.op('JSGte', a=want, b=zero, offset='wlo')
+    fb.op('Mov', dst=want, src=zero)
+    fb.label('wlo')
     fb.op('JSLte', a=want, b=one, offset='wset')
     fb.op('Mov', dst=want, src=one)
     fb.label('wset')
-    fb.op('JSGte', a=tr, b=want, offset='end')
+    fb.op('JSGte', a=tr, b=want, offset='arb')
     b.call('logic.faction.Contracts.setTradeRatio', cm, want)
-    fb.op('JAlways', offset='slog')
-    fb.label('surplus')  # stock >= cost: lower stuck tradeRatio to 0 once stock >= 1.35 * cost (or >= 500 if cost <= 0)
-    fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))
-    fb.op('JSLte', a=tr, b=zero, offset='end')
-    fb.op('Mul', dst=buf, a=cost, b=_ratio(fb, b, SPX_DUMP_MULT))
-    fb.op('JSGt', a=cost, b=zero, offset='spchk')
-    fb.op('Mov', dst=buf, src=b.const('f64', SPX_DUMP_FLOOR))
-    fb.label('spchk')
-    fb.op('JSLt', a=stock, b=buf, offset='end')
-    fb.op('Mov', dst=want, src=zero)
-    fb.op('Mov', dst=rem, src=zero)
-    fb.op('Mov', dst=pd, src=zero)
-    fb.op('Mov', dst=pool, src=zero)
-    fb.op('Mov', dst=bm, src=zero)
-    b.call('logic.faction.Contracts.setTradeRatio', cm, zero)
-    fb.label('slog')
-    _throttle(fb, b, cx, 'spxhold', fac, SPX_LOG_T, 'end')
+    _throttle(fb, b, cx, 'spxhold', fac, SPX_LOG_T, 'slogd')
     _log_ev(fb, b, cx, helpers, 'spxhold', [('f', fb.get(fac, 'kind')), ('tr%', tr), ('want%', want), ('need', need), ('buf', buf),
                                             ('rem', rem), ('pd', pd), ('pool', pool), ('bm', bm)])
-    fb.op('JAlways', offset='end')
+    fb.label('slogd')
+    fb.op('Mov', dst=tr, src=want)
+    fb.op('JAlways', offset='arb')
+    fb.label('surplus')
+    fb.op('Mov', dst=want, src=zero)
+    fb.label('arb')
+    emit_spice_arb(fb, b, cx, helpers, fac, cm, st, cost, stock, pd, want, tr, 'end', new_ids=new_ids)
     fb.label('out')  # killplan 20261218-112940 Smugglers g4240-4500: need 197, production 0, pool 0 -> no row said why vanilla's ratio stood
     fb.op('JSGte', a=rem, b=b.const('f64', TR_WINDOW), offset='end')  # only inside the trade window: the tax is near and still short
     _throttle(fb, b, cx, 'spxout', fac, SPX_LOG_T, 'end')

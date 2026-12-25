@@ -83,7 +83,7 @@ MAINB_CHOAM_REFS = 2          # min owned Spice Refineries for Main_ChoamBranch 
 MAINB_CHOAM_SPP = 35          # min gross Spice/day for Main_ChoamBranch bonus (also covers Fremen/Vernius)
 MAINB_CMD_UPK_BONUS = 35      # Main_Command bonus once cp_used >= MAINB_CMD_CP_USED (-30% army Solari upkeep ROI)
 MAINB_CMD_CP_USED = 25        # army CP used at or above which Main_Command gets upkeep-ROI priority
-MAINB_RESEARCH_BONUS = 50     # Main_ResearchCenter priority boost while net Knowledge/day < MAINB_RESEARCH_KN_MAX
+MAINB_RESEARCH_BONUS = 75     # Main_ResearchCenter priority boost while net Knowledge/day < MAINB_RESEARCH_KN_MAX
 MAINB_RESEARCH_BASE = 30      # Main_ResearchCenter baseline boost once net Knowledge/day >= MAINB_RESEARCH_KN_MAX
 MAINB_RESEARCH_KN_MAX = 20    # net Knowledge/day below which Main_ResearchCenter gets full MAINB_RESEARCH_BONUS
 MAINB_VATS_WAT_LO = 15        # net Water/day below which Main_RecyclingVats* gets +MAINB_VATS_BONUS
@@ -161,6 +161,18 @@ def main_domains():
         if str(r['id']).startswith('Main_') and r.get('domain') in out:
             out[r['domain']].append(r['id'])
     return {d: tuple(sorted(v)) for d, v in out.items()}
+
+
+def main_faction_limits():
+    """{building id: int factionLimit} for `Main_*` buildings with `props.factionLimit >= 1` in CDB."""
+    out = {}
+    for r in game_rows('building', False):
+        if not str(r['id']).startswith('Main_'):
+            continue
+        fl = (r.get('props') or {}).get('factionLimit')
+        if fl is not None and int(fl) >= 1:
+            out[r['id']] = int(fl)
+    return out
 
 
 def _cp_thr(fb, b, cx, need, need_d, fac=1):
@@ -889,6 +901,7 @@ def build_main_rank(cx, helpers, new_ids, inner):
     kinds = main_kinds()
     use = main_use()
     domains = main_domains()
+    flims = main_faction_limits()
     auth_set = set(auth_kinds())
     sgb_cost = _sgb_cost()
     need = cp_need()
@@ -941,6 +954,8 @@ def build_main_rank(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=dom_reg, src=b.const('i32', 0))
     d_reg = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=d_reg, src=b.const('i32', -1))
+    fl_reg = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=fl_reg, src=b.const('i32', 0))
     u_code = {None: 0, 'recruit': 1, 'bank': 2}
     for kid in sorted(kinds):
         nx = _uid('mkn')
@@ -948,6 +963,7 @@ def build_main_rank(cx, helpers, new_ids, inner):
         fb.op('Mov', dst=c_reg, src=b.const('i32', cost_idx[kinds[kid]]))
         fb.op('Mov', dst=u_reg, src=b.const('i32', u_code[use.get(kid)]))
         fb.op('Mov', dst=dom_reg, src=b.const('i32', dom_code.get(kid, 0)))
+        fb.op('Mov', dst=fl_reg, src=b.const('i32', flims.get(kid, 0)))
         fb.op('JAlways', offset='m_chk')
         fb.label(nx)
     fb.op('JAlways', offset='end')
@@ -957,6 +973,17 @@ def build_main_rank(cx, helpers, new_ids, inner):
     fb.op('JNull', reg=s, offset='end')
     up = b.field(s, 'upgrades')
     fb.op('JNull', reg=up, offset='end')
+    # Already at CDB factionLimit (e.g. factionLimit == 1 Main_* already built): return NaN before mdead/rhold.
+    fb.op('JSLte', a=fl_reg, b=b.const('i32', 0), offset='m_flok')
+    gufc = cx.fn('ent.Faction.getUpgradeFactionCount')
+    fnul = fb.reg(cx.code.types[gufc.type.value].definition.args[2].value)
+    fb.op('Null', dst=fnul)
+    fcnt = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=fcnt, fun=gufc.findex.value, arg0=1, arg1=ks, arg2=fnul)
+    fb.op('JSLt', a=fcnt, b=fl_reg, offset='m_flok')
+    fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
+    fb.op('JAlways', offset='end')
+    fb.label('m_flok')
     _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_reg, 'm_okd', 'dsp', 'dmix', 'end')
     fb.label('m_okd')
 

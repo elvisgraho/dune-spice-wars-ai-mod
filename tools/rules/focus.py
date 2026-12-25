@@ -722,13 +722,13 @@ def build_focus(cx, helpers):
         xcont = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=xcont, value=False)
         if order is not None:
-            fb.op('JFalse', cond=our_occ, offset=E('xnc'))
+            fb.op('JNull', reg=oms, offset=E('xnc'))
             fb.op('JFalse', cond=occ_cont, offset=E('xrun'))
             fb.op('JNotEq', a=b.field(x, 'contestingStructure'), b=oms, offset=E('xrun'))
             fb.op('Bool', dst=xcont, value=True)
             fb.op('JAlways', offset=E('xnc'))
-            fb.label(E('xrun'))
-            # Let non-contesting fleeing runners go once outside CAPL_R so pursuit does not fight spos.py's capture leash
+            fb.label(E('xrun'))  # drop runners past CAPL_R on non-main-base sieges (pre-occ & occ)
+            fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', oms), offset=E('xnc'))
             fb.op('JFalse', cond=b.call('ent.Unit.isMoving', x), offset=E('xnc'))
             fb.op('JSGt', a=dxM, b=b.const('f64', CAPL_R), offset=E('x'))
             fb.label(E('xnc'))

@@ -448,15 +448,15 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     facs, nf = _faction_list(fb, b, st, end)
     crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
     r, mine_c, c = fb.reg(crt), fb.reg(ect), fb.reg(ect)
-    j, k, ours, best, cv, pot, mine, pi0, pnd, free, keep = (fb.reg(i32) for _ in range(11))
+    j, k, ours, best, cv, pot, mine, pi0, pnd, free = (fb.reg(i32) for _ in range(10))
     stock = fb.reg(f64)
     ans, room, start, fd = (fb.reg(i32) for _ in range(4))
     _turn_of(fb, b, cx, lm, facs, nf, fac, start, fd)
     nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
     nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
     nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
-    lp, ck, cd, diff, dr, rk, rk2, rk3, rk4 = (
-        _uid(p) for p in ('cldr', 'cldk', 'cldd', 'cldf', 'cldx', 'cldy', 'cldz', 'cldw', 'cldv'))
+    lp, ck, cd, diff, dr, rk, rk2, rk3 = (
+        _uid(p) for p in ('cldr', 'cldk', 'cldd', 'cldf', 'cldx', 'cldy', 'cldz', 'cldw'))
     fb.op('Mov', dst=j, src=zi)
     b.loop_head(lp)
     fb.op('JSGte', a=j, b=np_, offset=end)
@@ -467,11 +467,9 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
     fb.op('JSLte', a=mine, b=zi, offset=lp)
     _first_choice(fb, b, r, fac, zi, mine_c, lp)  # our ballot: its choice is the first (only) entry
-    # free votes (per-resolution AND pooled standing CouncilVotes) cost no Influence: dropping them saves 0 Influence
+    # drop losing ballots cleanly to per-resolution free votes, freeing pooled standing CouncilVotes too
     fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, fac))
     fb.op('JSLte', a=mine, b=free, offset=lp)
-    fb.op('Mov', dst=pi0, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
-    fb.op('JSLte', a=pi0, b=zi, offset=lp)
     _open_votes(fb, b, cx, r, facs, nf, mine_c, ours)
     # the best other choice on the open ballot
     ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
@@ -524,16 +522,8 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     fb.op('JSGte', a=room, b=ans, offset=lp)  # still winnable
     fb.label(dr)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
-    # trim only the Influence-paid portion of this ballot, keeping free standing CouncilVotes intact
-    fb.op('Add', dst=cv, a=pi0, b=b.const('i32', CN_VOTE_STEP - 1))
-    fb.op('SDiv', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
-    fb.op('Mul', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
-    fb.op('Sub', dst=keep, a=mine, b=cv)
-    fb.op('JSGte', a=keep, b=free, offset=rk4)
-    fb.op('Mov', dst=keep, src=free)
-    fb.label(rk4)
-    fb.op('JSGte', a=keep, b=mine, offset=lp)
-    b.call('logic.ai.Politics.setVotes', 0, r, mine_c, keep)
+    fb.op('Mov', dst=pi0, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    b.call('logic.ai.Politics.setVotes', 0, r, mine_c, free)
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', 'lost'), ('r', b.cast(fb.get(r, 'kind'), 'String')), ('n', mine),
              ('want', best), ('inf', stock), ('inf2', pi0), ('obj', obj), ('res', one), ('ld', pot), ('sd', ours), ('pnd', pnd)])
@@ -748,6 +738,10 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     # reads a final field). Raised to the step that beats the reach when that costs at most CN_TOPUP_MAX votes, fits the
     # votes the engine still takes and the Influence above the reserve; else left as it is (`lost` drops it when it cannot win)
     fb.label(up)
+    from rules.councilsmart import emit_is_tier0
+    topup_ok = _uid('scu0')
+    emit_is_tier0(fb, b, cx, r, None, fac, lp, topup_ok)
+    fb.label(topup_ok)
     fb.op('JSGt', a=pnd, b=zi, offset=lp)
     fb.op('Sub', dst=dl, a=keep, b=mine)
     fb.op('JSGt', a=dl, b=b.const('i32', CN_TOPUP_MAX), offset=lp)

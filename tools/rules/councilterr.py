@@ -88,7 +88,9 @@ def emit_terr_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     """Emitted in `build_council_vote` where an objective-less faction's ballots begin: jumps to `skip` unless `obj` is `none`, else
     sets or clears our ballot on `TerritoryContest` (module doc) and falls through; every failure or nothing at stake falls
     through too, with vanilla's ballot untouched."""
-    from rules.councilobj import inf_reserve, _ne   # council imports this module: late
+    from rules.councilobj import _ne, inf_reserve   # council imports this module: late
+    from rules.councilpledge import emit_pledge_skip
+    from rules.councilsteer import _first_choice
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     step = b.const('f64', CN_VOTE_STEP)
@@ -114,7 +116,35 @@ def emit_terr_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('Mov', dst=lead, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction'))
     myc, refc, diff = (fb.reg(i32) for _ in range(3))
     _score(fb, b, cx, fac, lead, facs, nf, myc, refc, diff)
-    fb.op('JEq', a=diff, b=zi, offset=done)   # the same gain as the reference: nothing to gain on it, vanilla's ballot stands
+    nz_diff = _uid('tcd0')
+    fb.op('JNotEq', a=diff, b=zi, offset=nz_diff)
+    # diff == 0: nothing to gain vs reference; reclaim any paid votes (pi -> 0) instead of leaving vanilla's paid ballot
+    emit_pledge_skip(fb, b, cx, fac, lm, tr, done)
+    nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
+    pi0, mn0, fr0, cv0, kp0 = (fb.reg(i32) for _ in range(5))
+    fb.op('Mov', dst=pi0, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    fb.op('JSLte', a=pi0, b=zi, offset=done)
+    fb.op('Mov', dst=mn0, src=b.call(CR + 'getPlayerVotes', tr, fac))
+    fb.op('Mov', dst=fr0, src=b.call(CR + 'getFreeVotes', tr, fac))
+    fb.op('JSLte', a=mn0, b=fr0, offset=done)
+    mc0 = fb.reg(cx.t('EResolutionChoice'))
+    _first_choice(fb, b, tr, fac, zi, mc0, done)
+    fb.op('Add', dst=cv0, a=pi0, b=b.const('i32', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=cv0, a=cv0, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Mul', dst=cv0, a=cv0, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Sub', dst=kp0, a=mn0, b=cv0)
+    k0f = _uid('tcf0')
+    fb.op('JSGte', a=kp0, b=fr0, offset=k0f)
+    fb.op('Mov', dst=kp0, src=fr0)
+    fb.label(k0f)
+    fb.op('JSGte', a=kp0, b=mn0, offset=done)
+    stk0 = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))
+    b.call('logic.ai.Politics.setVotes', 0, tr, mc0, kp0)
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(fac, 'kind')), ('act', 't0cut'), ('r', 'TerritoryContest'), ('n', mn0), ('want', kp0),
+             ('inf', stk0), ('inf2', b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp)), ('obj', obj), ('res', one)])
+    fb.op('JAlways', offset=done)
+    fb.label(nz_diff)
     ch, opp = _nul(fb, cx.t('EResolutionChoice')), _nul(fb, cx.t('EResolutionChoice'))
     fkd = fb.dyn(fb.string(''))   # unused by the yes / no picks
     sd = fb.reg(cx.t('String'))

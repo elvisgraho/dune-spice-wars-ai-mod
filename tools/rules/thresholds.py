@@ -315,8 +315,8 @@ WONDER_ADD = 10     # ... score = vanilla + this x m (additive: vanilla wonder s
 WONDER_MIN_M = 0.75  # ... m below this (far from our base and towards the middle): not there (veto `far`)
 TURRET_BASE_GATE = 1  # ... also a village bordering our main base's zone with this many zones of any other faction
                       # next to it (at war or not: treaties end): the way into our base (user)
-TURRET_DEMOLISH = ('Marketplace', 'ResearchHub')  # ... a full front village frees a slot (keep MaintenanceCenter:
-                    # -20% building upkeep at 0 upkeep); only when the battery is affordable now; none present: stays as is
+TURRET_DEMOLISH = ('MonitoringStation', 'Marketplace', 'DataCenter', 'PlascreteFactory', 'ResearchHub')  # ... a full front village frees a slot (keep MaintenanceCenter:
+                    # -20% building upkeep at 0 upkeep; ResearchHub last so turrets stop gutting midgame Knowledge); only when affordable now; none present: stays as is
 TRES_T = 300        # s: after such a demolition, other buildings on that village are dropped from the scoring
                     # until its battery stands (vanilla would refill the slot and the next scoring demolish again)
 ATTR_PEACE_FORCE = 30  # attribute row Allow_PeaceForce (Atreides): may impose ImproveRelations for Influence

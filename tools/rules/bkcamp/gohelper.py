@@ -11,8 +11,21 @@ BC_KS_SPD_MIN, BC_KS_SPD_MAX = 0.5, 2.0  # speed clamp shares of CONTEST_SPD for
 BC_DEPLOY_LEAD = 10.0  # s: departure lead for deployed / speed<1 deployables (C_Drone)
 BC_STAGE_HOLD_P = 20  # staged gfar hold: above P_IDLE (10, blocks checkPatrols) and below P_HEAL (30, keeps Annex/Resupply open)
 BC_PRI_AUTH_GAP = 100.0  # max Authority gap to hold off a neutral stepping stone while saving for a direct foothold
-BC_GO_MIN_D = 0.70       # hard minimum total combat viability floor on D * sqrt(hp) for Phase-2 entry (incl. late+solo)
-BC_KITFIT_MIN_D = 0.85   # hard minimum total combat viability floor on D * sqrt(hp) for kitfit bypass without MDefenseSabotage
+BC_GO_MIN_D = 0.70       # hard minimum total combat viability floor on D_eff = Da + Dg_eff for Phase-2 entry (incl. late+solo)
+BC_KITFIT_MIN_D = 0.85   # hard minimum total combat viability floor on D_eff for kitfit bypass without MDefenseSabotage
+BC_KIT_DG_K = 0.70       # MDefenseSabotage effective base-gun discount factor
+BC_BAIT_HP_MIN = 0.35    # min base lifeRatio for Army-First field-army baiting (finish nearly dead bases directly)
+BC_BAIT_DA_ABS = 250000.0  # min living enemy army Da for Army-First baiting
+BC_BAIT_DA_SHARE = 0.35  # min Da share of M_eff for Army-First baiting
+BC_BAIT_PARITY = 1.15    # phase p1->p2 bait threshold: M_eff < 1.15 * (Da + Dg_eff)
+BC_BAIT_GO_PARITY = 1.10 # go.py kstrike bait threshold: rsum < 1.10 * (Da + Dg_eff)
+BC_BAIT_HOLD_MAX = 240.0 # s: max Phase-1 bait hold without >= 20% Da drop (no-deadlock safety valve)
+BC_BAIT_DROP_K = 0.80    # reset bait-hold clock whenever Da drops by >= 20% (da <= 0.80 * peak)
+BC_BAIT_FRESH = 4 * BC_T # s: freshness window for BAIT_TGT posted by muster.py
+BAIT_TGT = 'bcbtt'       # faction -> reachable bait village Entity (posted by muster.py when sbait picks a leader border village)
+BAIT_TGT_T = 'bcbttt'    # faction -> timestamp of BAIT_TGT
+BAIT_HOLD_T = 'bcbht'    # base -> start time of current Phase-1 bait hold (reset on >= 20% Da drop or fresh muster)
+BAIT_HOLD_DA = 'bcbhd'   # base -> peak Da baseline for >= 20% drop reset during Phase-1 bait hold
 
 
 def _emit_walk_time(fb, b, cx, helpers, unit, be, spd_ref, gmq, gst, glead, zero, tag, f_ring_at=None):
@@ -258,7 +271,8 @@ def _emit_solo_kfl(cx, arg_types, *, gun_floor, urg_floor, da_k, low_hp):
     """Compute solo ring floor `kfl` (own HL fn, 0 regs in build_bk_campaign).
     `(fac, be, kda, bsc, kfl) -> f64`:
     - Urgent solo (`bcurg[fac]` True or `bcsfl[fac]` False): `max(kfl, urg_floor * bsc)`.
-    - Non-urgent solo: `max(kfl, gun_floor * bsc)` plus `max(..., da_k * kda * bsc)` while `be.lifeRatio > low_hp`."""
+    - Non-urgent solo: `max(kfl, gun_floor * bsc)` plus `max(..., da_k * kda)` while `be.lifeRatio > low_hp`
+      (living enemy army `kda` is NEVER discounted by `bsc = sqrt(hp)`)."""
     fb = FB(cx, arg_types, cx.t('f64'))
     b = B(fb)
     fac, be, kda, bsc, kfl = 0, 1, 2, 3, 4
@@ -284,7 +298,6 @@ def _emit_solo_kfl(cx, arg_types, *, gun_floor, urg_floor, da_k, low_hp):
     fb.label('sk_da')
     fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(low_hp)), offset='sk_ret')
     fb.op('Mul', dst=req, a=kda, b=b.const('f64', float(da_k)))
-    fb.op('Mul', dst=req, a=req, b=bsc)
     fb.op('JSGte', a=ret, b=req, offset='sk_ret')
     fb.op('Mov', dst=ret, src=req)
     fb.op('JAlways', offset='sk_ret')
@@ -297,12 +310,51 @@ def _emit_solo_kfl(cx, arg_types, *, gun_floor, urg_floor, da_k, low_hp):
     return fb.build()
 
 
-def emit_phase_viab_bars(fb, b, cx, dd, bsc, pot_bar, kill_bar, out_bar, thr):
-    """Enforce hard minimum total combat viability floor `BC_GO_MIN_D * D * sqrt(hp)` on phase bars (incl. late+solo)."""
+def _emit_d_eff(cx):
+    """Standalone HL helper: `(dd, dg, bsc, kit) -> f64`.
+    Returns `D_eff = max(0, dd - dg) + max(0, dg) * (0.70 if kit else 1.0) * bsc` (0 when `dd <= 0`).
+    Damaged base HP (`bsc = sqrt(hp)`) shrinks ONLY base guns `Dg`, NEVER living enemy army `Da`."""
+    fb = FB(cx, [cx.t('f64'), cx.t('f64'), cx.t('f64'), cx.t('bool')], cx.t('f64'))
+    b = B(fb)
+    dd, dg, bsc, kit = 0, 1, 2, 3
+    zero = b.const('f64', 0)
+    res, da, dge = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=res, src=zero)
+    fb.op('JSLte', a=dd, b=zero, offset='end')
+    fb.op('Sub', dst=da, a=dd, b=dg)
+    fb.op('JSGte', a=da, b=zero, offset='da_ok')
+    fb.op('Mov', dst=da, src=zero)
+    fb.label('da_ok')
+    fb.op('Mov', dst=dge, src=dg)
+    fb.op('JSGte', a=dge, b=zero, offset='dg_ok')
+    fb.op('Mov', dst=dge, src=zero)
+    fb.label('dg_ok')
+    fb.op('Mul', dst=dge, a=dge, b=bsc)
+    fb.op('JFalse', cond=kit, offset='nk')
+    fb.op('Mul', dst=dge, a=dge, b=b.const('f64', float(BC_KIT_DG_K)))
+    fb.label('nk')
+    fb.op('Add', dst=res, a=da, b=dge)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def emit_d_eff(fb, cx, helpers, dd, dg, bsc, kit, dst, *, new_ids=None):
+    """Call cached `_emit_d_eff` into `dst` (f64 reg), adding 0 extra regs to caller."""
+    fid = helpers.get('_d_eff')
+    if fid is None:
+        fid = _emit_d_eff(cx)
+        helpers['_d_eff'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    fb.op('Call4', dst=dst, fun=fid, arg0=dd, arg1=dg, arg2=bsc, arg3=kit)
+
+
+def emit_phase_viab_bars(fb, b, cx, deff, pot_bar, kill_bar, out_bar, thr):
+    """Enforce hard minimum total combat viability floor `BC_GO_MIN_D * D_eff` on phase bars (incl. late+solo)."""
     u = _uid('pvb')
-    fb.op('JSLte', a=dd, b=b.const('f64', 0), offset=u + 'd')
-    fb.op('Mul', dst=thr, a=dd, b=bsc)
-    fb.op('Mul', dst=thr, a=thr, b=b.const('f64', float(BC_GO_MIN_D)))
+    fb.op('JSLte', a=deff, b=b.const('f64', 0), offset=u + 'd')
+    fb.op('Mul', dst=thr, a=deff, b=b.const('f64', float(BC_GO_MIN_D)))
     fb.op('JSGte', a=pot_bar, b=thr, offset=u + 'k')
     fb.op('Mov', dst=pot_bar, src=thr)
     fb.label(u + 'k')
@@ -315,20 +367,19 @@ def emit_phase_viab_bars(fb, b, cx, dd, bsc, pot_bar, kill_bar, out_bar, thr):
     fb.label(u + 'd')
 
 
-def emit_viab_floor(fb, b, cx, m_val, dd, bsc, min_k, fail_lbl, thr):
-    """Jump to `fail_lbl` when `dd > 0` and mustered power `m_val < min_k * dd * bsc`."""
+def emit_viab_floor(fb, b, cx, m_val, deff, min_k, fail_lbl, thr):
+    """Jump to `fail_lbl` when `deff > 0` and mustered power `m_val < min_k * D_eff`."""
     u = _uid('vbf')
-    fb.op('JSLte', a=dd, b=b.const('f64', 0), offset=u + 'ok')
-    fb.op('Mul', dst=thr, a=dd, b=bsc)
-    fb.op('Mul', dst=thr, a=thr, b=b.const('f64', float(min_k)))
+    fb.op('JSLte', a=deff, b=b.const('f64', 0), offset=u + 'ok')
+    fb.op('Mul', dst=thr, a=deff, b=b.const('f64', float(min_k)))
     fb.op('JSLt', a=m_val, b=thr, offset=fail_lbl)
     fb.label(u + 'ok')
 
 
-def emit_kitfit_viab(fb, b, cx, solo, kit, mc, mm_, dd, bsc, fail_lbl, m_reg, thr):
-    """Block `kitfit` bypass (`fail_lbl`) unless mustered power meets `0.85 * D * sqrt(hp)` without `MDefenseSabotage` (`0.70` with it)."""
+def emit_kitfit_viab(fb, b, cx, solo, kit, mc, mm_, deff, fail_lbl, m_reg, thr):
+    """Block `kitfit` bypass (`fail_lbl`) unless mustered power meets `0.85 * D_eff` without `MDefenseSabotage` (`0.70` with it)."""
     u = _uid('kfv')
-    fb.op('JSLte', a=dd, b=b.const('f64', 0), offset=u + 'ok')
+    fb.op('JSLte', a=deff, b=b.const('f64', 0), offset=u + 'ok')
     fb.op('Mov', dst=m_reg, src=mc)
     fb.op('JTrue', cond=solo, offset=u + 'm')
     fb.op('JSGte', a=m_reg, b=mm_, offset=u + 'm')
@@ -338,7 +389,196 @@ def emit_kitfit_viab(fb, b, cx, solo, kit, mc, mm_, dd, bsc, fail_lbl, m_reg, th
     fb.op('JFalse', cond=kit, offset=u + 'k')
     fb.op('Mov', dst=thr, src=b.const('f64', float(BC_GO_MIN_D)))
     fb.label(u + 'k')
-    fb.op('Mul', dst=thr, a=thr, b=dd)
-    fb.op('Mul', dst=thr, a=thr, b=bsc)
+    fb.op('Mul', dst=thr, a=thr, b=deff)
     fb.op('JSLt', a=m_reg, b=thr, offset=fail_lbl)
     fb.label(u + 'ok')
+
+
+def _emit_need_bait(cx, parity_k=BC_BAIT_PARITY):
+    """Standalone HL helper: `need_bait(M_eff, Da, Dg, hp, kit, urg, late, anv) -> bool`.
+    True iff `!urg && !late && !anv && hp > 0.35`, AND `Da >= max(250_000, 0.35 * M_eff)`,
+    AND `M_eff < parity_k * (Da + Dg_eff)` where `Dg_eff = max(0, Dg) * (0.70 if kit else 1.0) * sqrt(hp)`."""
+    fb = FB(cx, [cx.t('f64'), cx.t('f64'), cx.t('f64'), cx.t('f64'),
+                 cx.t('bool'), cx.t('bool'), cx.t('bool'), cx.t('bool')], cx.t('bool'))
+    b = B(fb)
+    m_eff, da, dg, hp, kit, urg, late, anv = range(8)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JTrue', cond=urg, offset='end')
+    fb.op('JTrue', cond=late, offset='end')
+    fb.op('JTrue', cond=anv, offset='end')
+    fb.op('JSLte', a=hp, b=b.const('f64', float(BC_BAIT_HP_MIN)), offset='end')
+    da_min = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=da_min, a=m_eff, b=b.const('f64', float(BC_BAIT_DA_SHARE)))
+    f_abs = b.const('f64', float(BC_BAIT_DA_ABS))
+    fb.op('JSGte', a=da_min, b=f_abs, offset='dm_ok')
+    fb.op('Mov', dst=da_min, src=f_abs)
+    fb.label('dm_ok')
+    fb.op('JSLt', a=da, b=da_min, offset='end')
+    dge = fb.reg(cx.t('f64'))
+    zero = b.const('f64', 0)
+    fb.op('Mov', dst=dge, src=dg)
+    fb.op('JSGte', a=dge, b=zero, offset='dg_ok')
+    fb.op('Mov', dst=dge, src=zero)
+    fb.label('dg_ok')
+    fb.op('Mul', dst=dge, a=dge, b=b.call('hxd.$Math.sqrt', hp))
+    fb.op('JFalse', cond=kit, offset='nk')
+    fb.op('Mul', dst=dge, a=dge, b=b.const('f64', float(BC_KIT_DG_K)))
+    fb.label('nk')
+    bar = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=bar, a=da, b=dge)
+    fb.op('Mul', dst=bar, a=bar, b=b.const('f64', float(parity_k)))
+    fb.op('JSGte', a=m_eff, b=bar, offset='end')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def get_need_bait(cx, helpers, parity_k=BC_BAIT_PARITY, *, new_ids=None):
+    """Return cached HL function id for `_emit_need_bait(cx, parity_k)`."""
+    key = ('_need_bait', float(parity_k))
+    fid = helpers.get(key)
+    if fid is None:
+        fid = _emit_need_bait(cx, parity_k=float(parity_k))
+        helpers[key] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def _emit_bait_hold(cx, helpers, new_ids=None):
+    """Standalone HL helper (0 regs in build_bk_campaign): `(fac, ld, be, t, m_eff, dd, dg, kit, urg, late, anv) -> bool`.
+    Returns True to hold Phase 1 instead of committing `p1 -> p2` when `need_bait` holds AND a live reachable bait target
+    is posted in `BAIT_TGT[fac]` AND elapsed hold `< 240s` (resetting whenever `Da` drops by `>= 20%`)."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Faction'), cx.t('ent.Entity'),
+                 cx.t('f64'), cx.t('f64'), cx.t('f64'), cx.t('f64'),
+                 cx.t('bool'), cx.t('bool'), cx.t('bool'), cx.t('bool')], cx.t('bool'))
+    b = B(fb)
+    fac, ld, be, t, m_eff, dd, dg, kit, urg, late, anv = range(11)
+    res, nb = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=ld, offset='end')
+    fb.op('JNull', reg=be, offset='end')
+    zero = b.const('f64', 0)
+    da = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=da, a=dd, b=dg)
+    fb.op('JSGte', a=da, b=zero, offset='da_ok')
+    fb.op('Mov', dst=da, src=zero)
+    fb.label('da_ok')
+    hp = b.call('ent.Entity.get_lifeRatio', be)
+    nb_fn = get_need_bait(cx, helpers, BC_BAIT_PARITY, new_ids=new_ids)
+    fb.op('CallN', dst=nb, fun=nb_fn, args=[m_eff, da, dg, hp, kit, urg, late, anv])
+    be_d, fac_d = fb.dyn(be), fb.dyn(fac)
+    ht_m = _global_map(fb, b, cx, BAIT_HOLD_T)
+    hd_m = _global_map(fb, b, cx, BAIT_HOLD_DA)
+    fb.op('JTrue', cond=nb, offset='chk_t')
+    b.call('haxe.ds.ObjectMap.remove', ht_m, be_d)
+    b.call('haxe.ds.ObjectMap.remove', hd_m, be_d)
+    fb.op('JAlways', offset='end')
+    fb.label('chk_t')
+    btv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, BAIT_TGT), fac_d)
+    fb.op('JNull', reg=btv, offset='end')
+    bttv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, BAIT_TGT_T), fac_d)
+    fb.op('JNull', reg=bttv, offset='end')
+    age = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=age, src=bttv)
+    fb.op('Sub', dst=age, a=t, b=age)
+    fb.op('JSLt', a=age, b=zero, offset='end')
+    fb.op('JSGt', a=age, b=b.const('f64', BC_BAIT_FRESH), offset='end')
+    bte = fb.reg(cx.t('ent.Entity'))
+    fb.op('SafeCast', dst=bte, src=btv)
+    fb.op('JNull', reg=bte, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', bte), offset='end')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', bte), b=ld, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Entity.canBeAttacked', bte, fac), offset='bt_ok')
+    bts = b.as_a(bte, 'ent.Structure', 'end')
+    bsg = b.field(bts, 'siege')
+    fb.op('JNull', reg=bsg, offset='end')
+    fb.op('JEq', a=b.field(bsg, 'besiegingFaction'), b=fac, offset='bt_ok')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', bsg), b=fac, offset='end')
+    fb.label('bt_ok')
+    ht, hd, drop, el = (fb.reg(cx.t('f64')) for _ in range(4))
+    htv = b.call('haxe.ds.ObjectMap.get', ht_m, be_d)
+    fb.op('JNull', reg=htv, offset='bh_init')
+    hdv = b.call('haxe.ds.ObjectMap.get', hd_m, be_d)
+    fb.op('JNull', reg=hdv, offset='bh_init')
+    fb.op('SafeCast', dst=ht, src=htv)
+    fb.op('SafeCast', dst=hd, src=hdv)
+    fb.op('Mul', dst=drop, a=hd, b=b.const('f64', float(BC_BAIT_DROP_K)))
+    fb.op('JSLte', a=da, b=drop, offset='bh_init')
+    fb.op('JSLte', a=da, b=hd, offset='bh_el')
+    b.call('haxe.ds.ObjectMap.set', hd_m, be_d, fb.dyn(da))
+    fb.label('bh_el')
+    fb.op('Sub', dst=el, a=t, b=ht)
+    fb.op('JSGte', a=el, b=b.const('f64', float(BC_BAIT_HOLD_MAX)), offset='end')
+    fb.op('JAlways', offset='bh_yes')
+    fb.label('bh_init')
+    b.call('haxe.ds.ObjectMap.set', ht_m, be_d, fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', hd_m, be_d, fb.dyn(da))
+    fb.op('Mov', dst=el, src=zero)
+    fb.label('bh_yes')
+    fb.op('Bool', dst=res, value=True)
+    if helpers and 'log' in helpers:
+        _throttle(fb, b, cx, 'bcbhl', fac_d, 30, 'end')
+        _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)),
+                                              ('act', 'baithold'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', bte),
+                                              ('Da', da), ('Dg', dg), ('M', m_eff), ('el', el)])
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def emit_bait_hold(fb, cx, helpers, fac, ld, be, t, m_eff, dd, dg, kit, urg, late, anv, dst, *, new_ids=None):
+    """Call cached `_emit_bait_hold` into `dst` (bool reg), adding 0 extra regs to caller."""
+    fid = helpers.get('_bait_hold')
+    if fid is None:
+        fid = _emit_bait_hold(cx, helpers, new_ids=new_ids)
+        helpers['_bait_hold'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    fb.op('CallN', dst=dst, fun=fid, args=[fac, ld, be, t, m_eff, dd, dg, kit, urg, late, anv])
+
+
+def _emit_go_bait_kfl(cx, helpers, arg_types, new_ids=None):
+    """Standalone HL helper for `go.py` ring commit (0 regs in build_bk_campaign):
+    `(fac, be, rsum, kda, dg, kfl) -> f64`. When `need_bait` (at `BC_BAIT_GO_PARITY = 1.10`) holds on the ring,
+    raises `kfl` to `max(kfl, 1.10 * (kda + dg_eff))` (> `rsum`) so `kfl` is unmet instead of suicide-committing."""
+    fb = FB(cx, arg_types, cx.t('f64'))
+    b = B(fb)
+    fac, be, rsum, kda, dg, kfl = range(6)
+    ret = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ret, src=kfl)
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=be, offset='end')
+    kit, urg, late, anv, nb = (fb.reg(cx.t('bool')) for _ in range(5))
+    fac_d = fb.dyn(fac)
+    for dst_r, mname, lbl in ((kit, 'bckit', 'gk_k'), (urg, 'bcurg', 'gk_u'),
+                              (late, 'bclate', 'gk_l'), (anv, 'bcanv', 'gk_a')):
+        fb.op('Bool', dst=dst_r, value=False)
+        mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fac_d)
+        fb.op('JNull', reg=mv, offset=lbl)
+        fb.op('SafeCast', dst=dst_r, src=mv)
+        fb.label(lbl)
+    hp = b.call('ent.Entity.get_lifeRatio', be)
+    nb_fn = get_need_bait(cx, helpers, BC_BAIT_GO_PARITY, new_ids=new_ids)
+    fb.op('CallN', dst=nb, fun=nb_fn, args=[rsum, kda, dg, hp, kit, urg, late, anv])
+    fb.op('JFalse', cond=nb, offset='end')
+    dge, req = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    zero = b.const('f64', 0)
+    fb.op('Mov', dst=dge, src=dg)
+    fb.op('JSGte', a=dge, b=zero, offset='dg_ok')
+    fb.op('Mov', dst=dge, src=zero)
+    fb.label('dg_ok')
+    fb.op('Mul', dst=dge, a=dge, b=b.call('hxd.$Math.sqrt', hp))
+    fb.op('JFalse', cond=kit, offset='nk')
+    fb.op('Mul', dst=dge, a=dge, b=b.const('f64', float(BC_KIT_DG_K)))
+    fb.label('nk')
+    fb.op('Add', dst=req, a=kda, b=dge)
+    fb.op('Mul', dst=req, a=req, b=b.const('f64', float(BC_BAIT_GO_PARITY)))
+    fb.op('JSGte', a=ret, b=req, offset='end')
+    fb.op('Mov', dst=ret, src=req)
+    fb.label('end')
+    fb.op('Ret', ret=ret)
+    return fb.build()

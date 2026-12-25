@@ -64,6 +64,8 @@ CORR_MON_B2_PRIO = 47.5       # Corrino K_MONUMENT priority once structs >= 7 or
 ECON_MULT_PRIO = 47.0         # early-midgame economy multiplier unlock priority (ModularParts / GridexPlane)
 PREP_MIN_STRUCTS = 6          # pre-campaign prep structure threshold (generalizes pending Corrino prep)
 PREP_MIN_CP_USED = 30.0       # pre-campaign prep fielded CP threshold
+PASSIVE_OWNED_STRUCTS = 5     # min owned structures to lift K_WORKSHOP when a Special Region is already owned
+PASSIVE_OWNED_PRIO = 49.0     # K_WORKSHOP priority when Special Region is owned & structs >= 5 (above Corrino core 48.5)
 
 # ---- evidence codes (`ev_code` written to `rre_*` and surfaced in `rdec.ev`)
 
@@ -181,7 +183,7 @@ _BASE_FLOATS = (
     float(CAP_FUEL_MIN), float(CAP_FUEL_EARLY), float(CAP_FUEL_PRE_PRIO),
     float(CAP_FUEL_EARLY_SOL_NET), float(CAP_FUEL_EARLY_SOL), float(CAP_HC_PEACE_PRIO),
     float(CAP_CP5_EARLY_PRIO), float(CORR_GND_EARLY_PRIO), float(CORR_MON_B2_PRIO),
-    float(ECON_MULT_PRIO), float(PREP_MIN_CP_USED),
+    float(ECON_MULT_PRIO), float(PREP_MIN_CP_USED), float(PASSIVE_OWNED_PRIO),
     float(CHOAM_REQ_MIN_SOL), float(VP_ASM_D), float(VP_ASM_MIN_D),
     _WORKSHOP_DAYS, _CMD_POST_DAYS, _FUSION_DAYS, _MONUMENT_DAYS,
     _SILOS_DAYS, _HARV_WORKS_DAYS, _CHOAM_BRANCH_DAYS, _INTEL_AGENCY_DAYS,
@@ -285,11 +287,13 @@ def _avail_key(fb, b, res, s, fac_name, ki, miss_lbl):
 
 # ---- 1. single-pass passive & CHOAM live / cut / request
 
-def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, now, s):
+def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, snap, now, s):
     """Evaluate `passive_live` ONCE, cache `RR_CUTP`, apply cut to `res`, log `rpass`, post/clear PASSIVE."""
     pass_live = fb.reg(cx.t('bool'))
+    owned_spec = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=pass_live, value=False)
-    yes, nx, eval_done = _uid('rpp'), _uid('rpn'), _uid('rpd')
+    fb.op('Bool', dst=owned_spec, value=False)
+    yes_own, yes, nx, eval_done = _uid('rpo'), _uid('rpp'), _uid('rpn'), _uid('rpd')
     vl = b.field(st, 'villages')
     fb.op('JNull', reg=vl, offset=nx)
     vi = fb.reg(cx.t('i32'))
@@ -308,7 +312,7 @@ def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, now, s):
     awf = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=awf, src=awd)
     fb.op('JSLt', a=awf, b=s.f(20.0), offset=lp)
-    fb.op('JAlways', offset=yes)
+    fb.op('JAlways', offset=yes_own)
     fb.label(nx)
     soon_neg = b.const('f64', -RR_PASSIVE_SOON * DAY)
     vh_spec = b.const('f64', VH_SPECIAL)
@@ -321,20 +325,27 @@ def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, now, s):
         fb.op('JAlways', offset=yes)
         fb.label(skip)
     fb.op('JAlways', offset=eval_done)
+    fb.label(yes_own)
+    fb.op('Bool', dst=owned_spec, value=True)
     fb.label(yes)
     fb.op('Bool', dst=pass_live, value=True)
     fb.label(eval_done)
 
-    live_f, cut_f = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    live_f, cut_f, prio_r = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=live_f, src=s.f0)
     fb.op('Mov', dst=cut_f, src=s.f1)
-    cut_lbl, done_lbl = _uid('rpc'), _uid('rpe')
+    fb.op('Mov', dst=prio_r, src=s.f(RR_P_PASSIVE))
+    cut_lbl, p_ok, done_lbl = _uid('rpc'), _uid('rpw'), _uid('rpe')
     fb.op('JFalse', cond=pass_live, offset=cut_lbl)
     fb.op('Mov', dst=live_f, src=s.f1)
     fb.op('Mov', dst=cut_f, src=s.f0)
+    fb.op('JFalse', cond=owned_spec, offset=p_ok)
+    fb.op('JSLt', a=snap.structs, b=b.const('i32', PASSIVE_OWNED_STRUCTS), offset=p_ok)
+    fb.op('Mov', dst=prio_r, src=s.f(PASSIVE_OWNED_PRIO))
+    fb.label(p_ok)
     post_candidate(
         fb, b, cx, fac, PASSIVE, 0,
-        lit(K_WORKSHOP), lit(RR_P_PASSIVE), lit(0.0),
+        lit(K_WORKSHOP), prio_r, lit(0.0),
         lit(_WORKSHOP_DAYS), lit(32.0), lit(EV_PASSIVE_SPEC), now,
     )
     clear_slot(fb, b, cx, fac, PASSIVE, 1)
@@ -964,7 +975,7 @@ def build_research_producers(cx, helpers, new_ids):
     snap = emit_snap(fb, b, cx, 0, st, 3)
     s = _Scratch(fb, b, cx)
 
-    pass_live = _emit_passive_pass(fb, b, cx, helpers, 0, 1, st, 3, s)
+    pass_live = _emit_passive_pass(fb, b, cx, helpers, 0, 1, st, snap, 3, s)
     _emit_choam_pass(fb, b, cx, helpers, 0, 1, st, snap, 3, s)
     _emit_cap_owner(fb, b, cx, 0, 1, snap, 3, s)
     _emit_campaign_owner(fb, b, cx, 0, 1, st, snap, 3, gain, s)

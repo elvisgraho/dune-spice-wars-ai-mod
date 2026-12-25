@@ -19,7 +19,7 @@ FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
 OUR_HOLD_T = 4  # s: after one of our Moves on an army, micro's commands to it wait this long
 FLEE_OWN_MAX = 30  # s: an army on an accepted Flee Move gets no Attack from another fight until it reaches the point
-FLEE_ARRIVE_R = 20  # ... within this of it (stale-state bound: the Move's age)
+FLEE_ARRIVE_R = 8.0  # ... within this of it (was 20; 21-57u kite Flee & capl steps expired mid-walk)
 REPOS_OWN_T = 2  # s: ... same for a Reposition Move (vanilla re-sends it every 0.5 s tick while the fight wants it moved)
 SPOS_OWN_T = 20   # s: the siege position (spos.py) owns an army this long after the last pass that saw it in range of its target
 ATK_RESEND_T = 6  # s: the same Attack target / kind is re-sent this often at most (vanilla: every tick while walking;
@@ -768,12 +768,14 @@ def _hold_post(fb, b, cx, res, name):
 
 
 def _repos_micro_guard(cx, helpers, new_ids, um):
-    """Prevent Idle <-> Reposition 0.5 s ping-pong when our holds or cross-fight ownership would skip Reposition's Move.
-    In unitMicroManagement, skipping doAction(Move) after vanilla already flipped Idle -> Reposition leaves
-    lastSufficientPathMovementTime stale, so the next tick resets Reposition -> Idle and immediately picks Reposition
-    again (727/745 Corrino Idle->Reposition transitions in M33). Wrapping unitMicroManagement's changeArmyMicro calls:
-    when the requested behavior is Reposition and the army is held (same predicates as _hold_pre(..., 'reposition')
-    plus cross-fight rpt ownership), keep cf.micro[army] at Idle (skip the call if already Idle, else set Idle)."""
+    """Prevent Idle <-> Reposition and Idle <-> Attack 0.5 s ping-pong when our holds/ownership or aimod_leave would
+    skip the subsequent doAction. In unitMicroManagement, skipping doAction(Move) or doAction(ArmyFight) after vanilla
+    already flipped Idle -> Reposition/Attack leaves path/fight state stale, so the next tick resets to Idle and
+    immediately picks the same behavior again (727/745 Corrino Idle->Reposition in M33; 800+ Idle<->Attack on LV_BEHIND
+    in M43 Ye-Al'ras). Wrapping unitMicroManagement's changeArmyMicro calls: when Reposition is held (same predicates
+    as _hold_pre(..., 'reposition') plus cross-fight rpt ownership) or Attack(ent.Army) is refused by aimod_leave
+    (< 0, e.g. LV_BEHIND/LV_CHASE/LV_LATE/LV_OFFROUTE/LV_OCCLEASH), keep cf.micro[army] at Idle (skip if already Idle,
+    else set Idle)."""
     cam = cx.fn('logic.ai.AIUnits.changeArmyMicro')
     tid = helpers.get('changeArmyMicro', cam.findex.value)
     sites = [op for op in um.ops if op.op == 'Call4' and op.df.get('fun') is not None and op.df['fun'].value == tid]
@@ -783,8 +785,9 @@ def _repos_micro_guard(cx, helpers, new_ids, um):
     args = [a.value for a in ft.args]  # AIUnits, cf, army, behavior
     mb = cx.code.types[args[3]].definition
     names = [c.name.resolve(cx.code) for c in mb.constructs]
-    idle_i, repos_i = names.index('Idle'), names.index('Reposition')
+    idle_i, repos_i, atk_i = names.index('Idle'), names.index('Reposition'), names.index('Attack')
     pt_t = mb.constructs[repos_i].params[0].value
+    atk_t = mb.constructs[atk_i].params[0].value
     fb = FB(cx, args, ft.ret.value, fun_type=cam.type.value)
     b = B(fb)
     res = fb.reg(ft.ret.value)
@@ -793,11 +796,31 @@ def _repos_micro_guard(cx, helpers, new_ids, um):
     g = fb.try_()
     fb.op('JNull', reg=2, offset='rg_d')
     fb.op('JNull', reg=3, offset='rg_d')
-    ix = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=ix, value=3)
-    fb.op('JNotEq', a=ix, b=b.const('i32', repos_i), offset='rg_d')
     ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae, src=2)
+    ix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ix, value=3)
+    fb.op('JEq', a=ix, b=b.const('i32', repos_i), offset='rg_rep')
+    fb.op('JNotEq', a=ix, b=b.const('i32', atk_i), offset='rg_d')
+    atg = fb.reg(atk_t)
+    fb.op('EnumField', dst=atg, value=3, construct=atk_i, field=0)
+    ata = b.as_a(atg, 'ent.Army', 'rg_d')
+    ate = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ate, src=ata)
+    anul = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=anul)
+    alv = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=alv, fun=helpers['leave'], arg0=ae, arg1=ate, arg2=anul)
+    fb.op('JSGte', a=alv, b=b.const('i32', 0), offset='rg_d')
+    afac = b.call('ent.Entity.get_owner', ae)
+    fb.op('JNull', reg=afac, offset='rg_held')
+    fb.op('JNotEq', a=alv, b=b.const('i32', LV_CHASE), offset='rg_adv')
+    _throttle(fb, b, cx, 'wchase', ae, FSKIP_T, 'rg_held')
+    _log_ev(fb, b, cx, helpers, 'wchase', [('f', fb.get(afac, 'kind')), ('a', ae), ('tgt', ate)])
+    fb.label('rg_adv')
+    divert_log(fb, b, cx, helpers, afac, ae, 'refuse', 'micro', ate, code=alv, throttle=True, skip='rg_held')
+    fb.op('JAlways', offset='rg_held')
+    fb.label('rg_rep')
     pt = fb.reg(pt_t)
     fb.op('EnumField', dst=pt, value=3, construct=repos_i, field=0)
     wh = fb.reg(cx.t('bool'))

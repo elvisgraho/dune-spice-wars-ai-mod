@@ -56,7 +56,7 @@ from rules.armyclaims import _bk_target, build_siege_rally_exempt
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
-from rules.bkcamp.capkeep import occ_uncontested_mine, vs_bar_k, vs_emerg_neut_block
+from rules.bkcamp.capkeep import bait_init, occ_uncontested_mine, vs_bar_k, vs_emerg_neut_block
 from rules.vheg import emit_heg_emerg, heg_emerg_tier
 
 VS_STALE_T = 240        # s the strike village holds with no pack launched on it before rotating (was 600 guess in cc8f8b5; 20261219-125941 locked guarded Lardah 600+600 s with 0 launches)
@@ -1185,58 +1185,26 @@ def vs_yield(fb, b, cx, fac, t, vo, ve, skip, hold=None, why=None, own=None, the
     fb.label(ok)
 
 
-def vs_solo_bait_init(fb, b, cx, fac, lo, cpm, ph, dd, dg, mc, sbait, yes):
-    """Solo defender-baiting (muster.py `ff_nf`): when solo (`bcsol[fac]` True), level 2 (`not lo`), `not cpm`,
-    `ph in (0, 1)`, and defenders are camped at home (`WIN_NL >= BC_BAIT_NL` or `mc > 0 and dd - dg >= 0.45 * mc`),
-    set `sbait = True` + map `bcsbt[fac]` and jump to `yes` (`ff_srch`) to bypass the `dist(stg, be) <= BC_FOOT_NEAR` skip.
-    Reads `mc` via map `bcsmc` (posted in phase.py beside `bcsol` on every `not lo` pass) so the `lo_in` CFG path never
-    triggers an unassigned-register read on `mc`."""
-    no = _uid('sbi')
-    fac_d = fb.dyn(fac)
-    fb.op('Bool', dst=sbait, value=False)
-    bm = _global_map(fb, b, cx, 'bcsbt')
-    b.call('haxe.ds.ObjectMap.remove', bm, fac_d)
-    fb.op('JTrue', cond=lo, offset=no)
-    fb.op('JTrue', cond=cpm, offset=no)
-    fb.op('JSLt', a=ph, b=b.const('i32', 0), offset=no)
-    fb.op('JSGt', a=ph, b=b.const('i32', 1), offset=no)
-    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fac_d)
-    fb.op('JNull', reg=sv, offset=no)
-    sb = fb.reg(cx.t('bool'))
-    fb.op('SafeCast', dst=sb, src=sv)
-    fb.op('JFalse', cond=sb, offset=no)
-    nlv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.WIN_NL), fac_d)
-    fb.op('JNull', reg=nlv, offset=no + 'd')
-    nli = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=nli, src=nlv)
-    fb.op('JSGte', a=nli, b=b.const('i32', BC_BAIT_NL), offset=no + 'y')
-    fb.label(no + 'd')
-    mcv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsmc'), fac_d)
-    fb.op('JNull', reg=mcv, offset=no)
-    da, thr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=thr, src=mcv)
-    fb.op('JSLte', a=thr, b=b.const('f64', 0), offset=no)
-    fb.op('Sub', dst=da, a=dd, b=dg)
-    fb.op('Mul', dst=thr, a=thr, b=b.const('f64', float(BC_BAIT_DA_K)))
-    fb.op('JSLt', a=da, b=thr, offset=no)
-    fb.label(no + 'y')
-    fb.op('Bool', dst=sbait, value=True)
-    b.call('haxe.ds.ObjectMap.set', bm, fac_d, fac_d)
-    fb.op('JAlways', offset=yes)
-    fb.label(no)
+def vs_solo_bait_init(fb, b, cx, fac, be, lo, cpm, ph, dd, dg, mm_, pm, pmo, sbait, yes, *, helpers=None, new_ids=None):
+    """Army-First defender-baiting (muster.py `ff_nf`): activates `sbait` + `bcsbt[fac]` whenever `need_bait` holds in
+    a level-2 campaign (`not lo`, `not cpm`, `ph in (0, 1)`), both with and without a foothold. Outlined into cached HL
+    helper `capkeep._emit_bait_init` (0 extra regs in `build_bk_campaign`; reads `bcsmc` via map for `lo_in` safety)."""
+    bait_init(fb, cx, helpers, fac, be, lo, cpm, ph, dd, dg, mm_, pm, pmo, sbait, yes, new_ids=new_ids)
 
 
-def vs_solo_bait_cand(fb, b, sbait, ffc, ld, ffdb, skip, yes):
-    """Muster candidate filter when `sbait` is True: accept only border leader villages (`BC_BAIT_MIN..BC_BAIT_MAX` from
-    `be`, owned by `ld`) and jump to `yes` (`ffl_ft` supply-reach gate); reject all other candidates to `skip` (`ffl`)."""
+def vs_solo_bait_cand(fb, b, sbait, has_ft, ffc, ld, ffdb, skip, yes):
+    """Muster candidate filter when `sbait` is True: accept border leader villages (`BC_BAIT_MIN..BC_BAIT_MAX` from
+    `be`, owned by `ld`) directly to `yes` (`ffl_ft`); when `has_ft` is True reject all other candidates to `skip` (`ffl`),
+    else fall through so neutral stepping stones remain available if no bait village is within supply reach."""
     no = _uid('sbc')
     fb.op('JFalse', cond=sbait, offset=no)
-    fb.op('JSLt', a=ffdb, b=b.const('f64', BC_BAIT_MIN), offset=skip)
-    fb.op('JSGt', a=ffdb, b=b.const('f64', BC_BAIT_MAX), offset=skip)
+    fb.op('JSLt', a=ffdb, b=b.const('f64', BC_BAIT_MIN), offset=no + 'o')
+    fb.op('JSGt', a=ffdb, b=b.const('f64', BC_BAIT_MAX), offset=no + 'o')
     vo = b.call('ent.Entity.get_owner', ffc)
-    fb.op('JNull', reg=vo, offset=skip)
-    fb.op('JNotEq', a=vo, b=ld, offset=skip)
-    fb.op('JAlways', offset=yes)
+    fb.op('JNull', reg=vo, offset=no + 'o')
+    fb.op('JEq', a=vo, b=ld, offset=yes)
+    fb.label(no + 'o')
+    fb.op('JTrue', cond=has_ft, offset=skip)
     fb.label(no)
 
 

@@ -21,6 +21,7 @@ Two readings, both the engine's own state:
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.bkcamp.gohelper import BAIT_TGT, BAIT_TGT_T, BC_BAIT_PARITY, get_need_bait
 from rules.vheg import emit_heg_emerg
 
 
@@ -62,6 +63,13 @@ RESCUE_OCC_LIFE = 0.45        # decaying-occupation rescue: min army life ratio
 RESCUE_OCC_SUP = 0.35         # decaying-occupation rescue: min army supply ratio
 RESCUE_OCC_T = 8.0            # decaying-occupation rescue: per-army dispatch throttle (s)
 VS_EMERG_NEUT_GAIN = 120.0    # Hegemony Emergency: neutral village must be > 120u closer to leader Main Base than ndland
+BC_BAIT_MIN_D = 100.0         # Army-First baiting: leader border village min distance from base (outside 80u base guns)
+BC_BAIT_MAX_D = 450.0         # Army-First baiting: leader border village max distance from base
+BC_BAIT_TH_R = 250.0          # Army-First baiting: radius to detect parked enemy field armies near candidate village
+BC_BAIT_KEY_BASE = -10000.0   # Army-First baiting: negative key base so leader bait villages outrank neutral fallbacks
+BC_BAIT_TH_BASE = 2000.0      # Army-First baiting: preference bonus when enemy field units are parked near village
+BC_BAIT_TH_CAP = 2000.0       # Army-First baiting: max extra preference bonus scaled by parked enemy power
+BC_BAIT_TH_SCALE = 0.002      # Army-First baiting: parked enemy power -> key bonus (1 / 500)
 
 
 def _order_on_actions(fb, b, cx, orders, target, actions, yes):
@@ -492,15 +500,17 @@ def vs_bar_k(fb, b, cx, helpers, st, fac, tgt, dst, *, bk_press=BK_PRESS, solo_k
     fb.label(u + 'd')
 
 
-def ff_send_cap(fb, b, att, vsm, x, ffv, be, ffsp, ffcap, att_r, skip, ok_lbl):
+def ff_send_cap(fb, b, att, vsm, x, ffv, be, ffsp, ffcap, att_r, skip, ok_lbl, *, sbait=None):
     """Muster claim-loop send cap (`muster.py` `mu_ok`):
-    - No capture (`ffv == null`): bypass (`ok_lbl`).
+    - No capture (`ffv == null`) or active Army-First bait (`sbait` True): bypass (`ok_lbl`, commit full stack).
     - Distance cap (`att_r` = BC_ATT_R): applies only in non-strike attrition (`att && !vsm`), matching `_ff_power`.
     - Power cap (`ffsp >= ffcap`): applies whenever `ffv` is neutral (`owner == null`) OR (`att && !(vsm && ffv == be)`).
       Bypassed only on the contested enemy strike village (`vsm && ffv == be && owner != null`) or an enemy-owned
       Phase-0/1 foothold (`!att && owner != null`)."""
     u = _uid('ffsc')
     fb.op('JNull', reg=ffv, offset=ok_lbl)
+    if sbait is not None:
+        fb.op('JTrue', cond=sbait, offset=ok_lbl)
     fb.op('JFalse', cond=att, offset=u + 'cap')
     fb.op('JTrue', cond=vsm, offset=u + 'cap')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', att_r), offset=skip)
@@ -511,6 +521,25 @@ def ff_send_cap(fb, b, att, vsm, x, ffv, be, ffsp, ffcap, att_r, skip, ok_lbl):
     fb.op('JEq', a=ffv, b=be, offset=ok_lbl)
     fb.label(u + 'chk')
     fb.op('JSGte', a=ffsp, b=ffcap, offset=skip)
+
+
+def ff_att_r_gate(fb, b, att, vsm, sbait, ffa, tgt, ld, att_r, skip, ok_lbl):
+    """`_ff_power` distance gate: bypass `BC_ATT_R` outside attrition, in `vsm`, or for leader villages under `sbait`."""
+    u = _uid('far')
+    fb.op('JFalse', cond=att, offset=ok_lbl)
+    fb.op('JTrue', cond=vsm, offset=ok_lbl)
+    fb.op('JFalse', cond=sbait, offset=u)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', tgt), b=ld, offset=ok_lbl)
+    fb.label(u)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ffa, tgt), b=b.const('f64', att_r), offset=skip)
+
+
+def bait_free_pay(fb, sbait, ffo, ld, pay_lbl):
+    """Allow 0-Authority Liberate fallback for leader villages when `sbait` is active (never for neutral stepping stones)."""
+    u = _uid('bfp')
+    fb.op('JFalse', cond=sbait, offset=u)
+    fb.op('JEq', a=ffo, b=ld, offset=pay_lbl)
+    fb.label(u)
 
 
 def _untarget_left(fb, b, cx, obj, now, left):
@@ -892,3 +921,176 @@ def vs_emerg_neut_block(fb, b, cx, helpers, st, fac, ld, ffc, block_lbl, *, new_
     r = fb.reg(cx.t('bool')) if tmp is None else tmp
     fb.op('Call4', dst=r, fun=helpers[key], arg0=st, arg1=fac, arg2=ld, arg3=ffc)
     fb.op('JTrue', cond=r, offset=block_lbl)
+
+
+def _emit_bait_init(cx, helpers, new_ids=None):
+    """Standalone HL helper (0 regs in build_bk_campaign): `(fac, be, lo, cpm, ph, dd, dg, mm_, pm, pmo) -> bool`.
+    Activates Army-First baiting (`bcsbt[fac]`) whenever `need_bait` holds in a level-2 campaign (`not lo`, `not cpm`,
+    `ph in (0, 1)`), both with and without a foothold. Reads `bcsmc` via map so `lo_in` never reads unassigned `mc`."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('bool'), cx.t('bool'), cx.t('i32'),
+                 cx.t('f64'), cx.t('f64'), cx.t('f64'), cx.t('f64'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    fac, be, lo, cpm, ph, dd, dg, mm_, pm, pmo = range(10)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=fac, offset='end')
+    fac_d = fb.dyn(fac)
+    bm = _global_map(fb, b, cx, 'bcsbt')
+    b.call('haxe.ds.ObjectMap.remove', bm, fac_d)
+    fb.op('JNull', reg=be, offset='end')
+    fb.op('JTrue', cond=lo, offset='end')
+    fb.op('JTrue', cond=cpm, offset='end')
+    fb.op('JSLt', a=ph, b=b.const('i32', 0), offset='end')
+    fb.op('JSGt', a=ph, b=b.const('i32', 1), offset='end')
+    solo, urg, late, kit, anv = (fb.reg(cx.t('bool')) for _ in range(5))
+    for dst_r, mname, lbl in ((solo, 'bcsol', 'bi_s'), (urg, 'bcurg', 'bi_u'),
+                              (late, 'bclate', 'bi_l'), (kit, 'bckit', 'bi_k'), (anv, 'bcanv', 'bi_a')):
+        fb.op('Bool', dst=dst_r, value=False)
+        mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fac_d)
+        fb.op('JNull', reg=mv, offset=lbl)
+        fb.op('SafeCast', dst=dst_r, src=mv)
+        fb.label(lbl)
+    zero = b.const('f64', 0)
+    mc, m_p, m_eff, da = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('Mov', dst=mc, src=zero)
+    mcv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsmc'), fac_d)
+    fb.op('JNull', reg=mcv, offset='bi_mc')
+    fb.op('SafeCast', dst=mc, src=mcv)
+    fb.label('bi_mc')
+    fb.op('Mov', dst=m_p, src=pmo)
+    fb.op('JTrue', cond=solo, offset='bi_mp')
+    fb.op('Mov', dst=m_p, src=pm)
+    fb.op('JSGte', a=m_p, b=mm_, offset='bi_mp')
+    fb.op('Mov', dst=m_p, src=mm_)
+    fb.label('bi_mp')
+    fb.op('Mov', dst=m_eff, src=m_p)
+    fb.op('JNotEq', a=ph, b=b.const('i32', 1), offset='bi_me')
+    fb.op('Mov', dst=m_eff, src=mc)
+    fb.op('JTrue', cond=solo, offset='bi_m1')
+    fb.op('JSGte', a=m_eff, b=mm_, offset='bi_m1')
+    fb.op('Mov', dst=m_eff, src=mm_)
+    fb.label('bi_m1')
+    fb.op('JSGt', a=m_eff, b=zero, offset='bi_me')
+    fb.op('Mov', dst=m_eff, src=m_p)
+    fb.label('bi_me')
+    fb.op('Sub', dst=da, a=dd, b=dg)
+    fb.op('JSGte', a=da, b=zero, offset='bi_da')
+    fb.op('Mov', dst=da, src=zero)
+    fb.label('bi_da')
+    hp = b.call('ent.Entity.get_lifeRatio', be)
+    nb_fn = get_need_bait(cx, helpers, BC_BAIT_PARITY, new_ids=new_ids)
+    fb.op('CallN', dst=res, fun=nb_fn, args=[m_eff, da, dg, hp, kit, urg, late, anv])
+    fb.op('JFalse', cond=res, offset='end')
+    b.call('haxe.ds.ObjectMap.set', bm, fac_d, fac_d)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def bait_init(fb, cx, helpers, fac, be, lo, cpm, ph, dd, dg, mm_, pm, pmo, sbait, yes, *, new_ids=None):
+    """Call cached `_emit_bait_init` into `sbait`; jump to `yes` when active (0 extra regs in caller)."""
+    fid = helpers.get('_bait_init')
+    if fid is None:
+        fid = _emit_bait_init(cx, helpers, new_ids=new_ids)
+        helpers['_bait_init'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    fb.op('CallN', dst=sbait, fun=fid, args=[fac, be, lo, cpm, ph, dd, dg, mm_, pm, pmo])
+    fb.op('JTrue', cond=sbait, offset=yes)
+
+
+def _emit_bait_rank(cx, helpers):
+    """Standalone HL helper (0 regs in build_bk_campaign): `(fac, ffc, ld, stg, ffdb, ffq) -> f64`.
+    Ranks leader border villages (`100..450u` from `be`) ahead of neutral fallbacks (`< 0`), strongly preferring
+    villages with enemy field armies parked within `BC_BAIT_TH_R` (250u)."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('ent.Faction'),
+                 cx.t('ent.Entity'), cx.t('f64'), cx.t('f64')], cx.t('f64'))
+    b = B(fb)
+    fac, ffc, ld, stg, ffdb, ffq = range(6)
+    res = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=res, src=ffq)
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=ffc, offset='end')
+    fb.op('JNull', reg=ld, offset='end')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ffc), b=ld, offset='end')
+    fb.op('JSLt', a=ffdb, b=b.const('f64', float(BC_BAIT_MIN_D)), offset='end')
+    fb.op('JSGt', a=ffdb, b=b.const('f64', float(BC_BAIT_MAX_D)), offset='end')
+    d, th, bon = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=d, src=ffdb)
+    fb.op('JNull', reg=stg, offset='br_d')
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', ffc, stg))
+    fb.label('br_d')
+    fb.op('Add', dst=res, a=b.const('f64', float(BC_BAIT_KEY_BASE)), b=d)
+    if 'threat' in helpers:
+        fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=ffc, arg2=b.const('f64', float(BC_BAIT_TH_R)))
+        fb.op('JSLte', a=th, b=b.const('f64', 0), offset='end')
+        fb.op('Mul', dst=bon, a=th, b=b.const('f64', float(BC_BAIT_TH_SCALE)))
+        f_cap = b.const('f64', float(BC_BAIT_TH_CAP))
+        fb.op('JSLte', a=bon, b=f_cap, offset='br_c')
+        fb.op('Mov', dst=bon, src=f_cap)
+        fb.label('br_c')
+        fb.op('Sub', dst=res, a=res, b=b.const('f64', float(BC_BAIT_TH_BASE)))
+        fb.op('Sub', dst=res, a=res, b=bon)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def bait_rank(fb, cx, helpers, sbait, fac, ffc, ld, stg, ffdb, ffq, *, new_ids=None):
+    """Rank leader border bait villages ahead of neutral fallbacks, preferring parked enemy field armies (0 extra regs)."""
+    u = _uid('brk')
+    fb.op('JFalse', cond=sbait, offset=u)
+    fid = helpers.get('_bait_rank')
+    if fid is None:
+        fid = _emit_bait_rank(cx, helpers)
+        helpers['_bait_rank'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    fb.op('CallN', dst=ffq, fun=fid, args=[fac, ffc, ld, stg, ffdb, ffq])
+    fb.label(u)
+
+
+def _emit_bait_sync(cx):
+    """Standalone HL helper (0 regs in build_bk_campaign): `(fac, ld, ffv, t, sbait) -> bool`.
+    Syncs `bcsbt`, `BAIT_TGT`, and `BAIT_TGT_T` after foothold/bait selection at `ff_d`."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('bool')], cx.t('bool'))
+    b = B(fb)
+    fac, ld, ffv, t, sbait = range(5)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=fac, offset='end')
+    fac_d = fb.dyn(fac)
+    bm = _global_map(fb, b, cx, 'bcsbt')
+    tm = _global_map(fb, b, cx, BAIT_TGT)
+    ttm = _global_map(fb, b, cx, BAIT_TGT_T)
+    fb.op('JFalse', cond=sbait, offset='clr')
+    fb.op('JNull', reg=ffv, offset='clr')
+    fb.op('JNull', reg=ld, offset='clr')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ffv), b=ld, offset='clr')
+    b.call('haxe.ds.ObjectMap.set', bm, fac_d, fac_d)
+    b.call('haxe.ds.ObjectMap.set', tm, fac_d, fb.dyn(ffv))
+    b.call('haxe.ds.ObjectMap.set', ttm, fac_d, fb.dyn(t))
+    fb.op('Bool', dst=res, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('clr')
+    b.call('haxe.ds.ObjectMap.remove', bm, fac_d)
+    b.call('haxe.ds.ObjectMap.remove', tm, fac_d)
+    b.call('haxe.ds.ObjectMap.remove', ttm, fac_d)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def bait_sync(fb, b, cx, helpers, fac, ld, ffv, t, sbait, ffcap, *, new_ids=None):
+    """Sync `sbait` / `bcsbt` / `BAIT_TGT` after selection at `ff_d` and uncap `ffcap` for full-stack bait commits."""
+    u = _uid('bsy')
+    fid = helpers.get('_bait_sync')
+    if fid is None:
+        fid = _emit_bait_sync(cx)
+        helpers['_bait_sync'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    fb.op('CallN', dst=sbait, fun=fid, args=[fac, ld, ffv, t, sbait])
+    fb.op('JFalse', cond=sbait, offset=u)
+    fb.op('Mov', dst=ffcap, src=b.const('f64', 1 << 30))
+    fb.label(u)

@@ -10,7 +10,7 @@ from rules.bkcamp.screen import emit_kroute, emit_screen
 from rules.bkcamp.ring import BC_KS_RING, _emit_ring
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B
 from rules.bkcamp.gohelper import (BC_DEPLOY_LEAD, BC_KS_DA_FLOOR, BC_KS_SPD_MAX, BC_KS_SPD_MIN, BC_STAGE_HOLD_P,  # noqa: F401
-                                     _emit_da, _emit_gfar_hold, _emit_go_far_shuttle, _emit_go_shuttle,
+                                     _emit_da, _emit_gfar_hold, _emit_go_bait_kfl, _emit_go_far_shuttle, _emit_go_shuttle,
                                      _emit_solo_kfl, _emit_walk_time)
 
 BC_AP_STEP = 25      # strike point: staging -> base line sampled this often (our land's edge, deep desert)
@@ -39,7 +39,7 @@ BC_UNDEPLOY_T = 10     # s: per-army throttle on muster/pre-departure tryUndeplo
 BC_SOLO_HARD_MIN = 520000.0  # solo minimum floor clamp (x sqrt(hp)); shared with phase.py
 BC_SOLO_URG_MIN_K = 0.40     # urgent solo share of BC_SOLO_HARD_MIN (x sqrt(hp); ~208k in phase.py, ~187k ring floor)
 BC_KS_SOLO_FLOOR_K = 0.90    # non-urgent solo ring gun floor share of BC_SOLO_HARD_MIN (x sqrt(hp); 468k at 100% HP)
-BC_KS_SOLO_DA_K = 1.05       # non-urgent solo ring live-Da floor multiplier (x Da x sqrt(hp) while hp > BC_KS_SOLO_LOW_HP)
+BC_KS_SOLO_DA_K = 1.05       # non-urgent solo ring live-Da floor multiplier (x Da while hp > BC_KS_SOLO_LOW_HP; never discounted by sqrt(hp))
 BC_KS_SOLO_LOW_HP = 0.35     # base lifeRatio at or below which non-urgent solo skips the live-Da parity ring floor
 BC_KS_SOLO_PM_K = 0.55       # solo ring bar share of own Pm_post (blocks splinter commit while rest is at home)
 
@@ -96,8 +96,10 @@ def _emit_go(c):
         gun_floor=BC_SOLO_HARD_MIN * BC_KS_SOLO_FLOOR_K,
         urg_floor=BC_SOLO_HARD_MIN * BC_SOLO_URG_MIN_K * BC_KS_SOLO_FLOOR_K,
         da_k=BC_KS_SOLO_DA_K, low_hp=BC_KS_SOLO_LOW_HP)
+    go_bait_kfl = _emit_go_bait_kfl(
+        cx, helpers, [fb.regs[fac], fb.regs[be], cx.t('f64'), cx.t('f64'), fb.regs[dg], cx.t('f64')], new_ids=new_ids)
     if new_ids is not None:
-        new_ids.update((go_shuttle, go_far_shuttle, gfar_hold, solo_kfl))
+        new_ids.update((go_shuttle, go_far_shuttle, gfar_hold, solo_kfl, go_bait_kfl))
     fb.label('go')
     _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, None, orders, new_ids, void=void)
     gcr, gca = _emit_go_claim_renewal(c, gfar_hold)  # noqa: F841  (gca kept in _emit_go frame for campaign_probe)
@@ -924,6 +926,7 @@ def _emit_go(c):
     fb.op('JFalse', cond=glead, offset='ks_fl')
     fb.op('CallN', dst=kfl, fun=solo_kfl, args=[fac, be, kda, q, kfl])
     fb.label('ks_fl')
+    fb.op('CallN', dst=kfl, fun=go_bait_kfl, args=[fac, be, rsum, kda, dg, kfl])
     # Peak ring/near-base power (`bcsrp`): if ring holds floor and shrinks by BC_KS_MELT, `ks_mt` commits now.
     rpk, rnr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rnr, src=rsum)
@@ -973,6 +976,7 @@ def _emit_go(c):
     # gate on present power (`gprs`: on ring or within BC_APPROACH + 60 of B)
     fb.op('JSLte', a=gprs, b=zero, offset='go_nr')
     # gathered: ring >= BC_RING_K x D, BC_RING_M x M, or Da bar + kmk x M (solo also requires >= BC_KS_SOLO_PM_K x Pm_post)
+    fb.op('JSLt', a=rsum, b=kfl, offset='ks_rm')
     fb.op('Mul', dst=rq2, a=dd, b=b.const('f64', float(BC_RING_K)))
     fb.op('JSGte', a=rsum, b=rq2, offset='ks_bar')
     fb.op('JSLte', a=gm, b=zero, offset='ks_rm')

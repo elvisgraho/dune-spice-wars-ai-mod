@@ -152,7 +152,7 @@ def build_spos(cx, helpers, cover):
     # 75-150 from the village, the capture fell from 24% to 0 and their own fight retreat pulled them home (user)
     fb.op('JNotEq', a=ph, b=b.const('i32', ACTION), offset='nol')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', ae, tgt))
-    fb.op('JSLte', a=d, b=b.const('f64', CAPL_R), offset='nol')
+    fb.op('JSLte', a=d, b=b.const('f64', CAPL_R), offset='nolk')
     larm = b.field(state, 'armies')
     fb.op('JNull', reg=larm, offset='nol')
     jl = fb.reg(cx.t('i32'))
@@ -170,7 +170,7 @@ def build_spos(cx, helpers, cover):
     fb.op('Bool', dst=runr, value=True)
     fb.op('JAlways', offset='lf')
     fb.label('lfd')
-    fb.op('JFalse', cond=runr, offset='nol')
+    fb.op('JFalse', cond=runr, offset='nolk')
     _throttle(fb, b, cx, 'capl', a, SPOS_T, 'a')
     # P = target + SPOS_OFF towards the army (its own side of the village)
     fb.op('Sub', dst=dx, a=b.field(ae, 'posx'), b=b.field(tgt, 'posx'))
@@ -193,8 +193,13 @@ def build_spos(cx, helpers, cover):
     _log_ev(fb, b, cx, helpers, 'capl', [('f', fb.get(fac, 'kind')), ('a', a), ('tgt', tgt), ('d', d),
                                          ('ok', okl)])
     fb.op('JAlways', offset='a')
+    fb.label('nolk')
+    # Keep an in-flight capl return alive until arrival (FLEE_ARRIVE_R in micro.flee_owned) or stop;
+    # only order end or a real fight (`nol`) aborts it mid-walk.
+    fb.op('JTrue', cond=b.call('ent.Unit.isMoving', a), offset='clok')
     fb.label('nol')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'clt'), fb.dyn(a))  # no runner to chase any more: leash released
+    fb.label('clok')
     # siege-position ownership (micro.spos_owned): an army we stepped out of a gun's reach stays ours while this pass sees it
     # in range of its target: refreshed here, so micro's Reposition / attack on a covering structure don't walk it back
     sov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spt'), fb.dyn(a))
