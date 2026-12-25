@@ -21,6 +21,7 @@ Two readings, both the engine's own state:
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.vheg import emit_heg_emerg
 
 
 def siege_ours(fb, b, cx, fac, village, yes):
@@ -47,7 +48,11 @@ def owned_member(fb, b, cx, army, village, yes):
     fb.label(u + 'n')
 
 
-BC_FF_NEUT_MIL_MIN = 45000  # neutral village militia floor (~1.5 units)
+BC_FF_NEUT_MIL_MIN = 45000.0  # village militia floor (~1.5 units)
+VS_EMERG_K = 0.85             # Hegemony Emergency Tier 1 vstrike power multiplier
+VS_DESP_K = 0.65              # Hegemony Emergency Tier 2 vstrike power multiplier
+VS_EMERG_OWN_W = 0.30         # Hegemony Emergency Tier 1 global owner_pw floor weight (down from 0.45)
+VS_DESP_OWN_W = 0.15          # Hegemony Emergency Tier 2 global owner_pw floor weight (down from 0.45)
 UNTARGET_IDS = ('FreedforAll', 'Freed', 'Taxed', 'NukeDevastated')  # village traits with attribute Untargetable
 
 
@@ -255,33 +260,35 @@ def occhold_recenter(fb, cx, helpers, fac, x, n, ring, done, *, new_ids=None, tm
     fb.op('JAlways', offset=done)
 
 
-def _build_ff_militia(cx, neutral_floor, enemy_mil):
-    """aimod_ff_militia(tgt) -> f64: militia term for `_ff_power` on entity `tgt`. Enemy-owned villages keep flat
-    `enemy_mil` (`BC_FF_MIL`), while neutral villages (`owner == null`) use real militia power floored at `neutral_floor`."""
+def _build_ff_militia(cx, neutral_floor, militia_fn=None):
+    """aimod_ff_militia(tgt) -> f64: real village militia power (both neutral and enemy-owned) floored at
+    `neutral_floor` (`BC_FF_NEUT_MIL_MIN = 45000.0`), removing flat 150k phantom militia inflation."""
     fb = FB(cx, [cx.t('ent.Entity')], cx.t('f64'))
     b = B(fb)
     tot = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=tot, src=b.const('f64', enemy_mil))
-    fb.op('JNull', reg=0, offset='end')
-    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', 0), offset='end')
     zero = b.const('f64', 0)
-    floor = b.const('f64', neutral_floor)
+    floor = b.const('f64', float(neutral_floor))
+    fb.op('Mov', dst=tot, src=floor)
+    fb.op('JNull', reg=0, offset='end')
     fb.op('Mov', dst=tot, src=zero)
     s = b.as_a(0, 'ent.Structure', 'fl')
-    arr = b.call('$HCombatStats.structureCombatStats', s)
-    fb.op('JNull', reg=arr, offset='fl')
-    n = b.field(arr, 'length')
-    i = b.const('i32', 0)
-    p = fb.reg(cx.t('f64'))
-    b.loop_head('l')
-    fb.op('JSGte', a=i, b=n, offset='fl')
-    st = b.call('hl.types.ArrayObj.getDyn', arr, i)
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=st, offset='l')
-    fb.op('Mov', dst=p, src=b.call('$HPowerScore.singlePowerScore', st))
-    fb.op('JSLte', a=p, b=zero, offset='l')
-    fb.op('Add', dst=tot, a=tot, b=p)
-    fb.op('JAlways', offset='l')
+    if militia_fn is not None:
+        fb.op('Call1', dst=tot, fun=militia_fn, arg0=s)
+    else:
+        arr = b.call('$HCombatStats.structureCombatStats', s)
+        fb.op('JNull', reg=arr, offset='fl')
+        n = b.field(arr, 'length')
+        i = b.const('i32', 0)
+        p = fb.reg(cx.t('f64'))
+        b.loop_head('l')
+        fb.op('JSGte', a=i, b=n, offset='fl')
+        st = b.call('hl.types.ArrayObj.getDyn', arr, i)
+        fb.op('Incr', dst=i)
+        fb.op('JNull', reg=st, offset='l')
+        fb.op('Mov', dst=p, src=b.call('$HPowerScore.singlePowerScore', st))
+        fb.op('JSLte', a=p, b=zero, offset='l')
+        fb.op('Add', dst=tot, a=tot, b=p)
+        fb.op('JAlways', offset='l')
     fb.label('fl')
     fb.op('JSGte', a=tot, b=floor, offset='end')
     fb.op('Mov', dst=tot, src=floor)
@@ -290,16 +297,129 @@ def _build_ff_militia(cx, neutral_floor, enemy_mil):
     return fb.build()
 
 
-def ff_militia_add(fb, cx, helpers, tgt, ffh, tmp, enemy_mil, *, neutral_floor=BC_FF_NEUT_MIL_MIN, new_ids=None):
-    """Add militia power of `tgt` (`ent.Entity`) to `ffh` (`f64` reg) using scratch `f64` reg `tmp`:
-    neutral villages use `max(real_militia, neutral_floor)`, enemy-owned villages keep `enemy_mil`."""
+def ff_militia_add(fb, cx, helpers, tgt, ffh, tmp, enemy_mil=None, *, neutral_floor=BC_FF_NEUT_MIL_MIN, new_ids=None):
+    """Add real militia power of `tgt` (`ent.Entity`), floored at `neutral_floor`, to `ffh` (`f64` reg)."""
     key = '_ff_mil'
     if key not in helpers:
-        helpers[key] = _build_ff_militia(cx, neutral_floor, enemy_mil)
+        helpers[key] = _build_ff_militia(cx, neutral_floor, helpers.get('militia'))
     if new_ids is not None:
         new_ids.add(helpers[key])
     fb.op('Call1', dst=tmp, fun=helpers[key], arg0=tgt)
     fb.op('Add', dst=ffh, a=ffh, b=tmp)
+
+
+def _build_ff_owner_pw_floor(cx, helpers, own_w):
+    """aimod_ff_ownpw(st, fac, tgt, ffh) -> f64: max(ffh, owner_pw(fac, tgt) * w), where w is `own_w` (0.45) normally,
+    `VS_EMERG_OWN_W` (0.30) in Hegemony Emergency Tier 1, and `VS_DESP_OWN_W` (0.15) in Tier 2."""
+    fb = FB(cx, [cx.t('logic.state.State'), cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64')], cx.t('f64'))
+    b = B(fb)
+    st, fac, tgt, ffh = 0, 1, 2, 3
+    res = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=res, src=ffh)
+    fb.op('JNull', reg=tgt, offset='end')
+    s = b.as_a(tgt, 'ent.Structure', 'end')
+    opw = fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=opw, fun=helpers['owner_pw'], arg0=fac, arg1=s)
+    w = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=w, src=_ratio(fb, b, own_w))
+    ow = b.call('ent.Entity.get_owner', tgt)
+    fb.op('JNull', reg=ow, offset='mul')
+    tier = fb.reg(cx.t('i32'))
+    emit_heg_emerg(fb, b, cx, st, fac, ow, tier)
+    fb.op('JSLte', a=tier, b=b.const('i32', 0), offset='mul')
+    fb.op('Mov', dst=w, src=_ratio(fb, b, VS_EMERG_OWN_W))
+    fb.op('JSLt', a=tier, b=b.const('i32', 2), offset='mul')
+    fb.op('Mov', dst=w, src=_ratio(fb, b, VS_DESP_OWN_W))
+    fb.label('mul')
+    fb.op('Mul', dst=opw, a=opw, b=w)
+    fb.op('JSLte', a=opw, b=res, offset='end')
+    fb.op('Mov', dst=res, src=opw)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def ff_owner_pw_floor(fb, b, cx, helpers, st, fac, tgt, ffh, own_w, *, new_ids=None):
+    """Apply `owner_pw * w` floor onto `ffh`, scaling `w` down in Hegemony Emergency (0.45 -> 0.30 / 0.15)."""
+    key = '_ff_ownpw'
+    if key not in helpers:
+        helpers[key] = _build_ff_owner_pw_floor(cx, helpers, own_w)
+    if new_ids is not None:
+        new_ids.add(helpers[key])
+    fb.op('Call4', dst=ffh, fun=helpers[key], arg0=st, arg1=fac, arg2=tgt, arg3=ffh)
+
+
+def _build_vs_bar_k(cx, bk_press, solo_k):
+    """aimod_vs_bark(st, fac, tgt) -> f64: village-strike power multiplier for a leader village `tgt`:
+    `solo_k` (1.15) when solo (`VS_VIL_N <= 1` or absent), `bk_press` (1.20) in coalition,
+    lowered to `VS_EMERG_K` (0.85) in Hegemony Emergency Tier 1 and `VS_DESP_K` (0.65) in Tier 2."""
+    fb = FB(cx, [cx.t('logic.state.State'), cx.t('ent.Faction'), cx.t('ent.Entity')], cx.t('f64'))
+    b = B(fb)
+    st, fac, tgt = 0, 1, 2
+    k = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=k, src=b.const('f64', float(solo_k)))
+    fb.op('JNull', reg=tgt, offset='end')
+    vno = b.call('ent.Entity.get_owner', tgt)
+    fb.op('JNull', reg=vno, offset='end')
+    vnv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.VS_VIL_N), fb.dyn(vno))
+    fb.op('JNull', reg=vnv, offset='em')
+    vnq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=vnq, src=vnv)
+    fb.op('JSLte', a=vnq, b=b.const('f64', 1), offset='em')
+    fb.op('Mov', dst=k, src=b.const('f64', float(bk_press)))
+    fb.label('em')
+    tier = fb.reg(cx.t('i32'))
+    emit_heg_emerg(fb, b, cx, st, fac, vno, tier)
+    fb.op('JSLte', a=tier, b=b.const('i32', 0), offset='end')
+    ek = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ek, src=_ratio(fb, b, VS_EMERG_K))
+    fb.op('JSLt', a=tier, b=b.const('i32', 2), offset='cl')
+    fb.op('Mov', dst=ek, src=_ratio(fb, b, VS_DESP_K))
+    fb.label('cl')
+    fb.op('JSLte', a=k, b=ek, offset='end')
+    fb.op('Mov', dst=k, src=ek)
+    fb.label('end')
+    fb.op('Ret', ret=k)
+    return fb.build()
+
+
+def vs_bar_k(fb, b, cx, helpers, st, fac, tgt, dst, *, bk_press=BK_PRESS, solo_k=1.15, new_ids=None):
+    """`dst` (f64 reg) = village-strike power multiplier for leader village `tgt` (solo / coalition / Hegemony Emergency)."""
+    if st is None:
+        st = _state(fb, b, cx)
+    if fac is None:
+        fac = fb.reg(cx.t('ent.Faction'))
+        fb.op('Null', dst=fac)
+    if helpers is not None:
+        key = '_vs_bark'
+        if key not in helpers:
+            helpers[key] = _build_vs_bar_k(cx, bk_press, solo_k)
+        if new_ids is not None:
+            new_ids.add(helpers[key])
+        fb.op('Call3', dst=dst, fun=helpers[key], arg0=st, arg1=fac, arg2=tgt)
+        return
+    u = _uid('vbk')
+    fb.op('Mov', dst=dst, src=b.const('f64', float(solo_k)))
+    vno = b.call('ent.Entity.get_owner', tgt)
+    fb.op('JNull', reg=vno, offset=u + 'd')
+    vnv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.VS_VIL_N), fb.dyn(vno))
+    fb.op('JNull', reg=vnv, offset=u + 'e')
+    vnq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=vnq, src=vnv)
+    fb.op('JSLte', a=vnq, b=b.const('f64', 1), offset=u + 'e')
+    fb.op('Mov', dst=dst, src=b.const('f64', float(bk_press)))
+    fb.label(u + 'e')
+    tier = fb.reg(cx.t('i32'))
+    emit_heg_emerg(fb, b, cx, st, fac, vno, tier)
+    fb.op('JSLte', a=tier, b=b.const('i32', 0), offset=u + 'd')
+    ek = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ek, src=_ratio(fb, b, VS_EMERG_K))
+    fb.op('JSLt', a=tier, b=b.const('i32', 2), offset=u + 'c')
+    fb.op('Mov', dst=ek, src=_ratio(fb, b, VS_DESP_K))
+    fb.label(u + 'c')
+    fb.op('JSLte', a=dst, b=ek, offset=u + 'd')
+    fb.op('Mov', dst=dst, src=ek)
+    fb.label(u + 'd')
 
 
 def ff_send_cap(fb, b, att, vsm, x, ffv, be, ffsp, ffcap, att_r, skip, ok_lbl):

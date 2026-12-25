@@ -9,34 +9,24 @@ from rules.annex.hold import denial_hold, focus_yields, ring_yields
 from rules.annex.rivalpa import rival_race
 from rules.annex.swapgate import swap_waits
 from rules.annex.pick import drop_unaffordable, wake_gauge
-from rules.annex.corrino import (build_quirk_map, emit_corrino_cost_roi,
-                                 emit_corrino_post_cost, emit_corrino_pre_cost)
+from rules.annex.corrino import (_has_fac_trait, build_quirk_map, emit_corrino_cost_roi,
+                                 emit_corrino_post_cost, emit_corrino_pre_cost,
+                                 emit_count_active_bases, emit_need_geo, emit_priority_holds)
 from rules.annexstamp import stamp_best, stamp_candidate, stamp_count, stamp_reserve
 
-ANNEX_PRECIOUS = 60   # flat Annex bonus for PreciousMetals (survives Corrino 3x 2-hop distance penalty)
+ANNEX_PRECIOUS = 60          # flat Annex bonus for PreciousMetals (survives Corrino 3x 2-hop distance penalty)
+ANNEX_SPICE2_MIN_STRUCTS = 3 # structs >= 3 (Main Base + Spice #1 + 1 village) triggers urgent 2nd Spice priority
+ANNEX_SPICE2_URG_ADD = 160   # pre-cost flat bonus for 2nd Spice village when nsp == 1 & structs >= 3
+ANNEX_SPICE2_URG_M = 7.5     # post-cost multiplier for 2nd Spice village when nsp == 1 & structs >= 3
+ANNEX_SPICE2_WAIT_K = 3.2    # afswap / ASWAP_WAIT hold ratio for Spice #1/#2 once structs >= 3 (covers Corrino 3x 2-hop)
+ANNEX_GEO_MIN_STRUCTS = 4    # structs >= 4 triggers urgent 1st Fuel Cell / Geothermal village priority (0 owned)
+ANNEX_GEO_URG_ADD = 150      # pre-cost flat bonus for 1st GeothermalEnergy village when geo_want & 0 owned & structs >= 4
+ANNEX_GEO_URG_M = 4.5        # post-cost multiplier for 1st GeothermalEnergy village when geo_want & 0 owned & structs >= 4
 
 
-def _has_fac_trait(fb, b, cx, obj, fac, tid, yes):
-    """Jump to `yes` when `obj` has trait `tid` for `fac` (TraitsManager.has arg4=forFaction, FoW-safe)."""
-    tm = b.call('ent.Object.get_traits', obj)
-    no = _uid('hfn')
-    fb.op('JNull', reg=tm, offset=no)
-    hf = cx.fn('logic.TraitsManager.has')
-    ha = [a.value for a in cx.code.types[hf.type.value].definition.args]
-    assert ha[4] == cx.t('ent.Faction'), f'TraitsManager.has arg4 mismatch: {ha[4]}'
-    regs = [tm, fb.string(tid)] + [fac if k == 4 else fb.reg(ha[k]) for k in range(2, len(ha))]
-    for k in range(2, len(ha)):
-        if k != 4:
-            fb.op('Null', dst=regs[k])
-    hr = fb.reg(cx.t('bool'))
-    fb.op('CallN', dst=hr, fun=hf.findex.value, args=regs)
-    fb.op('JTrue', cond=hr, offset=yes)
-    fb.label(no)
-
-
-def _spice_holds(fb, b, cx, fac, exempt, nsp, t1, pick, cost_of, zero, c2, stand):
-    """Hold a Spice #1/#2 best over a non-spice pick while earning Authority and c(t1) <= ANNEX_SPICE_WAIT_K * c(pick)."""
-    sk = _uid('sph')
+def _spice_holds(fb, b, cx, fac, exempt, nsp, mn, t1, pick, cost_of, zero, c2, stand):
+    """Hold a Spice #1/#2 best over a non-spice pick while earning Authority and c(t1) <= wait_k * c(pick)."""
+    sk, wk_lo, wk_go = _uid('sph'), _uid('swl'), _uid('swg')
     fb.op('JTrue', cond=exempt, offset=sk)
     fb.op('JSGte', a=nsp, b=b.const('i32', 2), offset=sk)
     fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)), b=zero, offset=sk)
@@ -51,7 +41,12 @@ def _spice_holds(fb, b, cx, fac, exempt, nsp, t1, pick, cost_of, zero, c2, stand
     fb.op('JSLte', a=c1, b=zero, offset=sk)
     cost_of(b.cast(fb.dyn(pick), 'ent.Structure'), c2)
     fb.op('JSLte', a=c2, b=zero, offset=sk)
+    fb.op('JSLt', a=mn, b=b.const('i32', ANNEX_SPICE2_MIN_STRUCTS), offset=wk_lo)
+    fb.op('Mul', dst=c2, a=c2, b=_ratio(fb, b, ANNEX_SPICE2_WAIT_K))
+    fb.op('JAlways', offset=wk_go)
+    fb.label(wk_lo)
     fb.op('Mul', dst=c2, a=c2, b=_ratio(fb, b, ANNEX_SPICE_WAIT_K))
+    fb.label(wk_go)
     fb.op('JSLte', a=c1, b=c2, offset=stand)
     fb.label(sk)
 
@@ -366,6 +361,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     for r_ in (bs, bc):
         fb.op('Mov', dst=r_, src=zero)
     qmap = build_quirk_map(fb, b, cx, one_f)
+    nb_bases = emit_count_active_bases(fb, b, cx, fac, is_cor)
+    need_geo = emit_need_geo(fb, b, cx, fac, geo_want, mine, mn, j, te, zi, ANNEX_GEO_MIN_STRUCTS)
     hs, is_geo = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('an2')
@@ -415,10 +412,13 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_geo_y')
     fb.op('Bool', dst=is_geo, value=True)
     fb.label('an_geo_d')
-    # still not positive: rescue GeothermalEnergy (fuel-unit facs), 2nd Spice (non-SPICE_ANY), or uncontested ring
-    flpos = _uid('flp')
+    # still not positive: rescue GeothermalEnergy (fuel-unit facs), Corrino 1-hop ring, 2nd Spice (non-SPICE_ANY), or uncontested ring
+    flpos, cfl = _uid('flp'), _uid('cfl')
     fb.op('JSGt', a=sc, b=zero, offset='an_pos')
     fb.op('JTrue', cond=is_geo, offset=flpos)
+    fb.op('JFalse', cond=is_cor, offset=cfl)
+    fb.op('JEq', a=hz2, b=b.const('i32', 1), offset=flpos)
+    fb.label(cfl)
     fb.op('JFalse', cond=hs, offset='an_geo_dd')
     fb.op('JTrue', cond=exempt, offset='an_geo_dd')
     fb.op('JNotEq', a=nsp, b=b.const('i32', 1), offset='an_geo_dd')
@@ -481,17 +481,26 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_pm_y')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_PRECIOUS))
     fb.label('an_pm_n')
-    # Corrino 1-hop/dual-base flat ring buff + FoW-safe villageTraits quirks (rules/annex/corrino.py)
-    emit_corrino_pre_cost(fb, b, cx, fac, z, s2, is_cor, cor_dual, hz2, sc, qmap, qadd, k1, j, te, zi)
-    # Energy Sources (GeothermalEnergy reconned for `fac` -> FuelCellFactory +10 FC): flat bonus for fuel-unit factions
+    # Corrino 1-hop/dual-base flat ring buff + Base #2 sweep + FoW-safe villageTraits quirks (rules/annex/corrino.py)
+    emit_corrino_pre_cost(fb, b, cx, fac, z, s2, se, is_cor, cor_dual, nb_bases, hz2, sc, qmap, qadd, k1, j, te, zi)
+    # Energy Sources (GeothermalEnergy reconned for `fac` -> FuelCellFactory +10 FC): urgent flat bonus when 0 owned & structs >= 4
+    geb = _uid('geb')
     fb.op('JFalse', cond=is_geo, offset='an_ge_n')
+    fb.op('JFalse', cond=need_geo, offset=geb)
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_GEO_URG_ADD))
+    fb.op('JAlways', offset='an_ge_n')
+    fb.label(geb)
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_GEOTHERMAL))
     fb.label('an_ge_n')
-    # 2nd spice village (nsp == 1, non-SPICE_ANY): flat pre-cmin/c bonus (vanilla only adds +100 for Spice #1)
-    sp2a = _uid('sp2a')
+    # 2nd spice village (nsp == 1, non-SPICE_ANY): urgent pre-cmin/c bonus once structs >= ANNEX_SPICE2_MIN_STRUCTS
+    sp2a, sp2b = _uid('sp2a'), _uid('sp2b')
     fb.op('JFalse', cond=hs, offset=sp2a)
     fb.op('JTrue', cond=exempt, offset=sp2a)
     fb.op('JNotEq', a=nsp, b=b.const('i32', 1), offset=sp2a)
+    fb.op('JSLt', a=mn, b=b.const('i32', ANNEX_SPICE2_MIN_STRUCTS), offset=sp2b)
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_SPICE2_URG_ADD))
+    fb.op('JAlways', offset=sp2a)
+    fb.label(sp2b)
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_SPICE2_ADD))
     fb.label(sp2a)
     # first spice village: SPICE_ANY factions lose vanilla's +100 (except on a base-kill leader village: Hegemony cut)
@@ -602,7 +611,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JSGte', a=cmin, b=big, offset='an_nc')
     fb.op('Mul', dst=sc, a=sc, b=cmin)
     fb.op('SDiv', dst=sc, a=sc, b=c)
-    emit_corrino_cost_roi(fb, is_cor, sc, c, cmin)
+    emit_corrino_cost_roi(fb, b, is_cor, hz2, hs, exempt, nsp, is_geo, need_geo, sc, c, cmin)
     fb.label('an_nc')
     # neutral village under our main base's guns (BUNKER_R): x BUNKER_MB (no longer a hard redirect)
     mbs0 = b.field(fac, 'mainBases')
@@ -618,8 +627,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', se, te), b=b.const('f64', BUNKER_R), offset='an_mbl')
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, BUNKER_MB))
     fb.label('an_mb')
-    # Corrino adjacent-village ring (getDistanceToPlayerBase == 1): 1.65x (1 base) or 2.2x (dual-base overlap)
-    emit_corrino_post_cost(fb, b, is_cor, cor_dual, hz2, sc)
+    # Corrino adjacent-village ring (getDistanceToPlayerBase == 1): 1.65x/2.2x before B2, 2.6x/3.2x once nb_bases >= 2
+    emit_corrino_post_cost(fb, b, is_cor, cor_dual, nb_bases, hz2, sc)
     # another faction's village within ANNEX_EBASE_R of its owner's active main base: x ANNEX_EBASE_W
     eo = b.call('ent.Entity.get_owner', se)
     fb.op('JNull', reg=eo, offset='an_eb')
@@ -688,16 +697,28 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_obk')
     fb.op('Sub', dst=sc, a=sc, b=b.const('f64', OPER_LOSS))
     fb.label('an_op')
-    # spice priority (non-SPICE_ANY, post-cmin/c): #1 x ANNEX_SPICE1, #2 x ANNEX_SPICE2, #3 x ANNEX_SPICE3
+    # spice priority (non-SPICE_ANY, post-cmin/c): #1 x ANNEX_SPICE1, #2 x ANNEX_SPICE2 (or URG when structs >= 3), #3 x ANNEX_SPICE3
     fb.op('JFalse', cond=hs, offset='an_s1')
     fb.op('JTrue', cond=exempt, offset='an_s1')
     for _sn, _sm in ((0, ANNEX_SPICE1), (1, ANNEX_SPICE2), (2, ANNEX_SPICE3)):
         _snx = _uid('spm')
         fb.op('JSGte' if _sn == 0 else 'JNotEq', a=nsp, b=b.const('i32', 1 if _sn == 0 else _sn), offset=_snx)
+        if _sn == 1:
+            _s2u = _uid('sp2u')
+            fb.op('JSLt', a=mn, b=b.const('i32', ANNEX_SPICE2_MIN_STRUCTS), offset=_s2u)
+            fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, ANNEX_SPICE2_URG_M))
+            fb.op('JAlways', offset='an_s1')
+            fb.label(_s2u)
         fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, _sm))
         fb.op('JAlways', offset='an_s1')
         fb.label(_snx)
     fb.label('an_s1')
+    # 1st Fuel Cell / Geothermal village urgency (geo_want & 0 owned & structs >= 4): post-cost multiplier
+    gem = _uid('gem')
+    fb.op('JFalse', cond=is_geo, offset=gem)
+    fb.op('JFalse', cond=need_geo, offset=gem)
+    fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, ANNEX_GEO_URG_M))
+    fb.label(gem)
     # Fremen deep desert: surround it (all neighbours with a village / main base ours -> Zone.updateOwner gives it)
     fb.op('Bool', dst=isr, value=False)
     fb.op('JSLte', a=ddw, b=zero, offset='an_dd')
@@ -1160,7 +1181,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mul', dst=q, a=ps_, b=_ratio(fb, b, 0.98))
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(t2), fb.dyn(q))
     fb.label('afswap')
-    _spice_holds(fb, b, cx, fac, exempt, nsp, t1, pick, cost_of, zero, sc2c, 'an_lgb0')
+    _spice_holds(fb, b, cx, fac, exempt, nsp, mn, t1, pick, cost_of, zero, sc2c, 'an_lgb0')
+    emit_priority_holds(fb, b, cx, fac, is_cor, exempt, nsp, need_geo, t1, pick, gdb, gnull, cost_of, zero, sc2c, 'an_lgb0')
     swap_waits(fb, b, cx, fac, t1, pick, miss1, 'an_lgb0')  # the swap's worth test (annex/swapgate.py)
     fb.op('Mul', dst=q, a=ps_, b=_ratio(fb, b, 0.99))
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(t1), fb.dyn(q))
@@ -1195,7 +1217,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JAlways', offset='aw4')
     fb.label('aw4d')
     fb.op('JNull', reg=pick, offset='an_lgb0')
-    _spice_holds(fb, b, cx, fac, exempt, nsp, t1, pick, cost_of, zero, sc2c, 'an_lgb0')
+    _spice_holds(fb, b, cx, fac, exempt, nsp, mn, t1, pick, cost_of, zero, sc2c, 'an_lgb0')
+    emit_priority_holds(fb, b, cx, fac, is_cor, exempt, nsp, need_geo, t1, pick, gdb, gnull, cost_of, zero, sc2c, 'an_lgb0')
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('aw5')
     fb.op('JSGte', a=i, b=n, offset='aw5d')

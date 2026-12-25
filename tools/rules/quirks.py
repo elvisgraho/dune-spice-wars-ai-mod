@@ -70,6 +70,24 @@ PC_CONS_STOCK_CAP = 900   # Plascrete stock at or above which Corrino consolidat
 PC_CONS_NET_CAP = 75      # net Plascrete/day at or above which Corrino consolidation bonuses skip PlascreteFactory
 RDEM_AF_REDUNDANT_DIST = 150.0  # Airfield within this of an active Main Base is redundant (matches AF_CAMP_FWD_MIN)
 RDEM_PROTECT_SCORE = 1e6        # replace-demolition sentinel score protecting forward Airfields & active SpiceSilos
+MILB_CP_FREE = 5                # free CP below which village MilitaryBase gets CP-cap infrastructure boost
+MILB_MIN_STRUCTS = 6            # min owned structures for MilitaryBase CP-cap boost
+MILB_SOL_NET_MIN = 30           # min net Solari/day for MilitaryBase (-12 Sol/d upkeep)
+MILB_WATER_MIN = 8              # min net Water/day for MilitaryBase (-2 Water/d upkeep)
+MILB_TARGET_HI = 2              # empire-wide MilitaryBase count below which full MILB_BONUS_HI applies
+MILB_TARGET_MAX = 3             # max empire-wide MilitaryBase count receiving CP-cap boost (2-3 by midgame)
+MILB_BONUS_HI = 48              # MilitaryBase boost when cp_free < 5, structs >= 6, count < 2
+MILB_BONUS_LO = 32              # MilitaryBase boost when cp_free < 5, structs >= 6, count == 2
+FC_GROSS_TARGET = 20            # target gross FuelCell production for dfuel factions (Cronos + drones + airfields)
+FC_CRIT_FREE = 10               # free FuelCell below which dfuel FuelCellFactory gets critical early/midgame boost
+FC_EARLY_T = 2800               # game time cutoff for early FuelCellFactory critical boost
+FC_MIN_STRUCTS = 6              # min owned structures keeping FuelCellFactory critical boost active
+FC_CRIT_BONUS = 145             # critical FuelCellFactory boost (beats Main_* reservations so 150-PC factory builds immediately)
+MAINT_SOL_LOW = 80              # net Solari/day below which MaintenanceCenter gets extra upkeep-hygiene boost
+MAINT_SOL_CRIT = 30             # net Solari/day below which MaintenanceCenter gets critical upkeep-hygiene boost
+MAINT_WAT_MIN = 6               # min net Water/day for extra MaintenanceCenter boost (-2 Water/d upkeep)
+MAINT_LOW_BONUS_LO = 24         # added atop MAINT_W (28 -> +52) when 30 <= sol_net < 80
+MAINT_LOW_BONUS_HI = 42         # added atop MAINT_W (28 -> +70) when sol_net < 30
 
 ECO_DOM_QUIRKS = frozenset({'Merchants', 'DesertMiners'})
 STATE_DOM_QUIRKS = frozenset({'DataBrokers', 'StrongNetwork'})
@@ -415,6 +433,99 @@ def emit_mp_emerg(fb, b, cx, fac, s, res):
     fb.label(done)
 
 
+def emit_fcf_bonus(fb, b, cx, fac, res, t, fc_low, fc_low_bonus, fc_need, fc_bonus):
+    """Boost `FuelCellFactory` for `dfuel` factions (verified by caller): strong early/midgame push (`FC_CRIT_BONUS`)
+    while gross FuelCell < `FC_GROSS_TARGET` (20) or free FuelCell < `FC_CRIT_FREE` (10) (when `t <= FC_EARLY_T` or
+    `structs >= FC_MIN_STRUCTS`), else `fc_low_bonus` below `fc_low` and `fc_bonus` below `fc_need`."""
+    u = _uid('fcf')
+    c_fc = b.const('i32', RES_FUEL)
+    fcn = b.call('ent.Faction.getCachedResNetProd', fac, c_fc)
+    fcc = b.call('ent.Faction.getCachedResProd', fac, c_fc)
+    fb.op('JSLt', a=fcc, b=b.const('f64', FC_GROSS_TARGET), offset=u + 'c')
+    fb.op('JSGte', a=fcn, b=b.const('f64', FC_CRIT_FREE), offset=u + 'n')
+    fb.label(u + 'c')
+    fb.op('JSLte', a=t, b=b.const('f64', FC_EARLY_T), offset=u + 'cb')
+    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset=u + 'n')
+    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', FC_MIN_STRUCTS), offset=u + 'n')
+    fb.label(u + 'cb')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', FC_CRIT_BONUS))
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'n')
+    fb.op('JSGte', a=fcn, b=b.const('f64', fc_need), offset=u + 'd')
+    fb.op('JSGte', a=fcn, b=b.const('f64', fc_low), offset=u + 'm')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', fc_low_bonus))
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'm')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', fc_bonus))
+    fb.label(u + 'd')
+
+
+def _emit_mil_base_bonus(fb, b, cx, s, fac, up, k, res, gkc, nref):
+    """CP-cap infrastructure boost for village `MilitaryBase` (target 2-3 by midgame when `cp_free < 5` and
+    `structs >= 6`, provided Solari net >= 30, Water net >= 8, empty slot > 0, and none here yet)."""
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    u = _uid('qmb')
+    done, lp, ldone, lo = u + 'd', u + 'l', u + 'e', u + 'o'
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('MilitaryBase'))), b=zi, offset=done)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP)),
+          b=b.const('f64', MILB_CP_FREE), offset=done)
+    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset=done)
+    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', MILB_MIN_STRUCTS), offset=done)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', MILB_SOL_NET_MIN), offset=done)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
+          b=b.const('f64', MILB_WATER_MIN), offset=done)
+    fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset=done)
+    here = fb.reg(i32)
+    fb.op('Call3', dst=here, fun=gkc.findex.value, arg0=up, arg1=k, arg2=nref)
+    fb.op('JSGt', a=here, b=zi, offset=done)
+    vs = b.call('ent.Faction.getVillages', fac)
+    fb.op('JNull', reg=vs, offset=done)
+    vlen = b.field(vs, 'length')
+    mcnt, mcur, mi = (fb.reg(i32) for _ in range(3))
+    fb.op('Mov', dst=mcnt, src=zi)
+    fb.op('Mov', dst=mi, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=mi, b=vlen, offset=ldone)
+    vs_ = b.cast(b.call('hl.types.ArrayObj.getDyn', vs, mi), 'ent.Structure')
+    fb.op('Incr', dst=mi)
+    fb.op('JNull', reg=vs_, offset=lp)
+    vup = b.field(vs_, 'upgrades')
+    fb.op('JNull', reg=vup, offset=lp)
+    fb.op('Call3', dst=mcur, fun=gkc.findex.value, arg0=vup, arg1=k, arg2=nref)
+    fb.op('Add', dst=mcnt, a=mcnt, b=mcur)
+    fb.op('JAlways', offset=lp)
+    fb.label(ldone)
+    fb.op('JSGte', a=mcnt, b=b.const('i32', MILB_TARGET_MAX), offset=done)
+    fb.op('JSGte', a=mcnt, b=b.const('i32', MILB_TARGET_HI), offset=lo)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MILB_BONUS_HI))
+    fb.op('JAlways', offset=done)
+    fb.label(lo)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MILB_BONUS_LO))
+    fb.label(done)
+
+
+def _emit_maint_sol_boost(fb, b, cx, fac, k, res):
+    """Raise `MaintenanceCenter` score (atop `MAINT_W`) when Solari net drops below `MAINT_SOL_LOW` (+80/d),
+    with a stronger tier below `MAINT_SOL_CRIT` (+30/d), gated on Water >= `MAINT_WAT_MIN`."""
+    u = _uid('qms')
+    done, lo = u + 'd', u + 'l'
+    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('MaintenanceCenter'))), b=b.const('i32', 0), offset=done)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
+          b=b.const('f64', MAINT_WAT_MIN), offset=done)
+    soln = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSGte', a=soln, b=b.const('f64', MAINT_SOL_LOW), offset=done)
+    fb.op('JSGte', a=soln, b=b.const('f64', MAINT_SOL_CRIT), offset=lo)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINT_LOW_BONUS_HI))
+    fb.op('JAlways', offset=done)
+    fb.label(lo)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINT_LOW_BONUS_LO))
+    fb.label(done)
+
+
 def _emit_rh_ramp(fb, b, cx, fac, up, k, res, is_cor, hops, gkc, nref, nan_lbl=None):
     """Cap per-village `ResearchHub` stacking (`>= RH_MAX_COR_1HOP` (2) -> hard NaN veto via `nan_lbl` so no village
     ever builds 3-4 ResearchHubs; `>= RH_MAX_OTHER` (1) on non-Corrino / non-1-hop skips ramp) and boost `ResearchHub`
@@ -550,9 +661,11 @@ def emit_quirk_building_bonus(fb, b, cx, s, fac, up, k, z, qf, res, rv_sol, rv_p
     fb.op('Add', dst=res, a=res, b=b.const('f64', PROC_PLANT_BONUS))
     fb.op('JAlways', offset=dom_chk)
 
-    # ResearchHub per-village cap & early/mid Knowledge ramp
+    # ResearchHub per-village cap & early/mid Knowledge ramp; MilitaryBase CP-cap & MaintenanceCenter upkeep boosts
     fb.label(u + 'rh')
     _emit_rh_ramp(fb, b, cx, fac, up, k, res, is_cor, hops, gkc, nref, nan_lbl=nan_lbl)
+    _emit_mil_base_bonus(fb, b, cx, s, fac, up, k, res, gkc, nref)
+    _emit_maint_sol_boost(fb, b, cx, fac, k, res)
 
     # Classify village building into Economy (1), Statecraft (2), or Military (3)
     fb.label(dom_chk)

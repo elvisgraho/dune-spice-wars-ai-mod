@@ -6,7 +6,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _bk_target2, _claimed
 from rules.strat import _has_action, _press_why
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
-from rules.pressready import _press_reach, _np_released
+from rules.pressready import _press_reach, _np_released, emit_raid_fc_gate, emit_raid_heg_gates, emit_raid_heg_rank
 from rules.bkcamp.vstrike import vs_released, vs_yield
 from rules.hegsrc import HS_RAID_W, leader_near
 from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_budgets, annex_afford, annex_now, pa_near
@@ -919,7 +919,9 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Call3', dst=hloc, fun=threat, arg0=fac, arg1=ve, arg2=local)
     fb.op('Add', dst=hloc, a=hloc, b=cq)
     fb.op('Add', dst=hloc, a=hloc, b=mq)
-    fb.op('Mul', dst=q, a=hloc, b=gate)
+    lgate, fq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    emit_raid_heg_gates(fb, b, cx, state, fac, vo, rlead, vlib, rec, gate, lgate, fq)
+    fb.op('Mul', dst=q, a=hloc, b=lgate)
     fb.op('SDiv', dst=q, a=q, b=tf)
     fb.op('Mov', dst=rej_why_c, src=why_weak)
     # joint press (rules/joint.py): the pressed village counts the power of the other plan members pressing it too
@@ -935,16 +937,6 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Bool', dst=jpr, value=True)
     fb.label('rj_n')
     fb.op('JSLt', a=m, b=q, offset='refuse')
-    # an at-war village: its owner defends it (not "may come"): the whole side at RAID_OWNED_FAR (was ENTER), not RAID_FAR
-    # (Smugglers' Liberate of Fremen's Nunesek 46:40 started at 408k vs 355k, lost 3 armies in 15 s when they came)
-    fq = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=fq, src=_ratio(fb, b, RAID_FAR))
-    fb.op('JNull', reg=b.call('ent.Entity.get_owner', ve), offset='rf_n')
-    # ... at RAID_OWNED_FAR (user: too safe harassing enemies; Fremen skipped Smugglers' Ad-Al'lab at 390k vs
-    # 267k armies within REACT_R + 100k turrets + 41k militia, x 1.5 / 0.8 terrain = 765k, and pillaged neutral
-    # Sin-Al'in instead, match 2026-10-04 21:1x); what stands at the village still needs ENTER (above)
-    fb.op('Mov', dst=fq, src=_ratio(fb, b, RAID_OWNED_FAR))
-    fb.label('rf_n')
     fb.op('Mul', dst=q, a=h, b=fq)
     fb.op('SDiv', dst=q, a=q, b=tf)
     fb.op('JSLt', a=m, b=q, offset='refuse')
@@ -1016,6 +1008,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JFalse', cond=jpr, offset='jp_d')
     fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, JOINT_PREF))
     fb.label('jp_d')
+    emit_raid_heg_rank(fb, b, cx, helpers, state, fac, vo, v, rlead, vlib, eff)
     fb.op('JFalse', cond=pref, offset='noeff')
     fb.op('Mov', dst=eff, src=zero)
     fb.label('noeff')
@@ -1228,7 +1221,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Add', dst=jfo, a=jfo, b=jqc)
     fb.op('SDiv', dst=rfc, a=jfo, b=jft)
     fb.label('rjf_n')
-    fb.op('JSGte', a=rfc, b=_ratio(fb, b, RAID_FC_ENTER), offset='fcok')
+    emit_raid_fc_gate(fb, b, cx, state, fac, best, best_lib, rfc, RAID_FC_ENTER, 'fcok')
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', 'fc'), ('tgt', best),
                                          ('fc%', rfc), ('M', m), ('n', b.field(arr, 'length'))])

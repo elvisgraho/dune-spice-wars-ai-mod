@@ -15,8 +15,8 @@ from rules.build import _nan_f, _write_names, redirect_all
 from rules.authbuild import auth_kinds
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
-from rules.quirks import (clamp_res_need, emit_mp_emerg, emit_pc_excess_pen, emit_quirk_building_bonus,
-                          emit_rdem_protect, emit_village_quirk_flags, emit_water_emerg)
+from rules.quirks import (clamp_res_need, emit_fcf_bonus, emit_mp_emerg, emit_pc_excess_pen,
+                          emit_quirk_building_bonus, emit_rdem_protect, emit_village_quirk_flags, emit_water_emerg)
 from rules.solcarry import emit_upkeep_pick
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
@@ -697,16 +697,8 @@ def build_econ_score(cx, helpers, new_ids, inner):
         fb.op('Add', dst=res, a=res, b=acc)
         if bid == 'WaterExtractor':  # user: always, after the turret / airfield
             fb.op('Add', dst=res, a=res, b=b.const('f64', WX_BONUS))
-        if bid == 'FuelCellFactory':  # dfuel verified above: +90 if fc < FC_LOW (20), else +25 if fc < FC_NEED (30)
-            fu_ = _uid('fcf')
-            fcn = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL))
-            fb.op('JSGte', a=fcn, b=b.const('f64', FC_NEED), offset=fu_ + 'd')
-            fb.op('JSGte', a=fcn, b=b.const('f64', FC_LOW), offset=fu_ + 'm')
-            fb.op('Add', dst=res, a=res, b=b.const('f64', FC_LOW_BONUS))
-            fb.op('JAlways', offset=fu_ + 'd')
-            fb.label(fu_ + 'm')
-            fb.op('Add', dst=res, a=res, b=b.const('f64', FC_BONUS))
-            fb.label(fu_ + 'd')
+        if bid == 'FuelCellFactory':  # dfuel verified above: early/gross FC & free FC boost (rules/quirks.py)
+            emit_fcf_bonus(fb, b, cx, 1, res, t, FC_LOW, FC_LOW_BONUS, FC_NEED, FC_BONUS)
         if bid == 'DataCenter':  # boost after early game when Intel prod < 12/d & Solari healthy
             du_ = _uid('dcf')
             fb.op('JSLt', a=t, b=b.const('f64', DC_MIN_T), offset=du_)

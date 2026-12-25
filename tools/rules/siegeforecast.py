@@ -2,8 +2,9 @@
 import weakref
 
 from rules.bkstate import H_WIN
-from rules.common import _fc_sides, _ratio, _uid
+from rules.common import _fc_sides, _ratio, _state, _uid
 from rules.hegvalue import RES_HEGEMONY, VH_VILLAGE, _heg_val
+from rules.vheg import emit_heg_emerg
 
 SIEGE_ANNEX_S = 180       # s: an enemy Annex / Liberate / Raze takes 6 days (GENERAL.md siege table); the owner's armies come and its
                           # units in the circle pause progress. A Liberate of an Atreides village takes SIEGE_ATR_LIB x longer
@@ -17,6 +18,8 @@ SIEGE_WINDOW_CAP = 90     # s: cap threat-aggregation window (~540u realistic re
 SIEGE_FC_ENTER = 1.2      # launch bar on the forecast ratio (RAID_FC_ENTER: bolder than ENTER; ours is every army that can be there)
 SIEGE_FC_BORDER = 0.85    # ... for Annex / Liberate on an enemy village touching any active own Main Base (Base #1 or Base #2):
                           # clears 1-hop enemy villages next to our Main Base instead of stalling at fc 82-84% (Match #36 Burnih / Almon)
+SIEGE_FC_HEG1 = 0.80      # ... for Annex / Liberate on a Hegemony Emergency Tier 1 leader's non-main-base village
+SIEGE_FC_HEG2 = 0.65      # ... for Hegemony Emergency Tier 2 (Desperate)
 SIEGE_BORDER_R = 230      # straight-line distance to any active own Main Base (paired with 1-hop zone adjacency in fac.mainBases)
 SIEGE_FC_FINISH = 0.75    # ... for the FINISHING Annex: our Hegemony + this village's reaches H_WIN, so a capture ends the game and the
                           # stack is spent on it (the fight is lost at worst: armies are re-recruited, the win is not); killplan 052625:
@@ -77,6 +80,18 @@ def _emit_border_relax(fb, b, cx, fac, tgt, kind, fcbar):
     fb.op('JEq', a=ow, b=fac, offset=done)
     ts = b.as_a(tgt, 'ent.Structure', done)
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', ts), offset=done)
+    # Hegemony Emergency denial blitz: lower fcbar to 0.80 (Tier 1) / 0.65 (Tier 2) on an emergency enemy's village
+    ht = fb.reg(cx.t('i32'))
+    emit_heg_emerg(fb, b, cx, _state(fb, b, cx), fac, ow, ht)
+    fb.op('JSLte', a=ht, b=zi, offset=u + 'nh')
+    hb = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=hb, src=_ratio(fb, b, SIEGE_FC_HEG1))
+    fb.op('JSLt', a=ht, b=b.const('i32', 2), offset=u + 'hc')
+    fb.op('Mov', dst=hb, src=_ratio(fb, b, SIEGE_FC_HEG2))
+    fb.label(u + 'hc')
+    fb.op('JSLte', a=fcbar, b=hb, offset=u + 'nh')
+    fb.op('Mov', dst=fcbar, src=hb)
+    fb.label(u + 'nh')
     mbs = b.field(fac, 'mainBases')
     fb.op('JNull', reg=mbs, offset=done)
     tz = b.call('ent.Entity.get_zone', tgt)

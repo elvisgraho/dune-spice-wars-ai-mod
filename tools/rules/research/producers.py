@@ -57,6 +57,9 @@ CAP_FUEL_EARLY_STRUCTS = 5    # minimum owned structures to boost K_FUSION to RR
 CAP_FUEL_EARLY_SOL_NET = 40.0 # minimum Solari net/day (or stock >= CAP_FUEL_EARLY_SOL) to boost K_FUSION early
 CAP_FUEL_EARLY_SOL = 600.0    # minimum Solari stock (alternative to sol_net) to boost K_FUSION early
 CAP_HC_PEACE_PRIO = 46.0      # sustained CP-capped K_HIGH_CMD priority outside active level-2 campaigns (yields to econ multipliers)
+CAP_CP5_EARLY_STRUCTS = 5     # owned structures at/above which K_CP5 (CalltoArms) is pulled proactively ahead of late core fillers
+CAP_CP5_EARLY_PRIO = 49.5     # proactive K_CP5 priority once structs >= 5 (beats RR_P_CORRINO_CORE 48.5, yields to capped 52.0 / fuel 51.0)
+CORR_GND_EARLY_PRIO = 49.0    # Corrino GroundCommand priority once structs >= 5 or cp_free < 5 (beats late core fillers & Monument)
 ECON_MULT_PRIO = 47.0         # early-midgame economy multiplier unlock priority (ModularParts / GridexPlane)
 PREP_MIN_STRUCTS = 6          # pre-campaign prep structure threshold (generalizes pending Corrino prep)
 PREP_MIN_CP_USED = 30.0       # pre-campaign prep fielded CP threshold
@@ -169,6 +172,7 @@ _BASE_FLOATS = (
     _VOL_LO_PRIO, _VOL_MAT_SIEGE_PRIO, _VOL_MAT_GEAR_PRIO, _AUTH_CAP_PRIO,
     float(CAP_FUEL_MIN), float(CAP_FUEL_EARLY), float(CAP_FUEL_PRE_PRIO),
     float(CAP_FUEL_EARLY_SOL_NET), float(CAP_FUEL_EARLY_SOL), float(CAP_HC_PEACE_PRIO),
+    float(CAP_CP5_EARLY_PRIO), float(CORR_GND_EARLY_PRIO),
     float(ECON_MULT_PRIO), float(PREP_MIN_CP_USED),
     float(CHOAM_REQ_MIN_SOL), float(VP_ASM_D), float(VP_ASM_MIN_D),
     _WORKSHOP_DAYS, _CMD_POST_DAYS, _FUSION_DAYS, _MONUMENT_DAYS,
@@ -389,12 +393,14 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
     _reset_slots(fb, s)
     bl, i32 = cx.t('bool'), cx.t('i32')
     capped = fb.reg(bl)
+    cp5_early = fb.reg(bl)
     dfuel_need = fb.reg(bl)
     dfuel_low = fb.reg(bl)
     dfuel_early = fb.reg(bl)
     auth_b = fb.reg(bl)
     s0_kind = fb.reg(i32)  # 0 none / 1 cp5 / 2 fusion / 3 cmd_post / 4 high_cmd
     fb.op('Bool', dst=capped, value=False)
+    fb.op('Bool', dst=cp5_early, value=False)
     fb.op('Bool', dst=dfuel_need, value=False)
     fb.op('Bool', dst=dfuel_low, value=False)
     fb.op('Bool', dst=dfuel_early, value=False)
@@ -411,6 +417,10 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
     fb.op('JSGte', a=snap.cp_free, b=b.const('f64', CP_SHORT), offset=ncp)
     fb.op('Bool', dst=capped, value=True)
     fb.label(ncp)
+    nc5e = _uid('rc5e')
+    fb.op('JSLt', a=snap.structs, b=b.const('i32', CAP_CP5_EARLY_STRUCTS), offset=nc5e)
+    fb.op('Bool', dst=cp5_early, value=True)
+    fb.label(nc5e)
 
     nfu, nfe, fe_yes = _uid('rfu'), _uid('rfe'), _uid('rfey')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=nfu)
@@ -486,13 +496,21 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
         fb.op('JAlways', offset=s1_lbl)
 
         fb.label(c_fuel)
-        c_cmd = _uid('rccm')
+        c_cp5e = _uid('rcc5')
         if has_fuel:
-            fb.op('JFalse', cond=dfuel_need, offset=c_cmd)
-            _avail_key(fb, b, res, s, name, K_FUSION, c_cmd)
+            fb.op('JFalse', cond=dfuel_need, offset=c_cp5e)
+            _avail_key(fb, b, res, s, name, K_FUSION, c_cp5e)
             _set_slot(fb, cx, s.s0, s, lit(K_FUSION), f_pri, lit(0.0), lit(_FUSION_DAYS), f_val, f_ev)
             fb.op('Mov', dst=s0_kind, src=k2)
             fb.op('JAlways', offset=s1_lbl)
+
+        fb.label(c_cp5e)
+        c_cmd = _uid('rccm')
+        fb.op('JFalse', cond=cp5_early, offset=c_cmd)
+        _avail_key(fb, b, res, s, name, K_CP5, c_cmd)
+        _set_slot(fb, cx, s.s0, s, lit(K_CP5), lit(CAP_CP5_EARLY_PRIO), lit(0.0), lit(0.0), lit(58.0), lit(EV_CAP_CP))
+        fb.op('Mov', dst=s0_kind, src=k1)
+        fb.op('JAlways', offset=s1_lbl)
 
         fb.label(c_cmd)
         c_hc = _uid('rchc')
@@ -525,15 +543,23 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
         _set_slot(fb, cx, s.s0, s, lit(K_CMD_POST), lit(RR_P_CAP), lit(0.0), lit(_CMD_POST_DAYS), lit(40.0), lit(EV_CAP_CMD))
         fb.op('Mov', dst=s0_kind, src=k3)
 
-        # --- Slot 1: secondary distinct cap candidate (early fuel, Ecaz Command Post, Auth trait, HighCommand)
+        # --- Slot 1: secondary distinct cap candidate (early fuel, proactive CP5, Ecaz Command Post, Auth trait, HighCommand)
         fb.label(s1_lbl)
-        s1_cmd = _uid('rs1c')
+        s1_cp5 = _uid('rs1p')
         if has_fuel:
-            fb.op('JEq', a=s0_kind, b=k2, offset=s1_cmd)
-            fb.op('JFalse', cond=dfuel_need, offset=s1_cmd)
-            _avail_key(fb, b, res, s, name, K_FUSION, s1_cmd)
+            fb.op('JEq', a=s0_kind, b=k2, offset=s1_cp5)
+            fb.op('JFalse', cond=dfuel_need, offset=s1_cp5)
+            _avail_key(fb, b, res, s, name, K_FUSION, s1_cp5)
             _set_slot(fb, cx, s.s1, s, lit(K_FUSION), f_pri, lit(0.0), lit(_FUSION_DAYS), f_val, f_ev)
             fb.op('JAlways', offset=cap_done)
+
+        fb.label(s1_cp5)
+        s1_cmd = _uid('rs1c')
+        fb.op('JEq', a=s0_kind, b=k1, offset=s1_cmd)
+        fb.op('JFalse', cond=cp5_early, offset=s1_cmd)
+        _avail_key(fb, b, res, s, name, K_CP5, s1_cmd)
+        _set_slot(fb, cx, s.s1, s, lit(K_CP5), lit(CAP_CP5_EARLY_PRIO), lit(0.0), lit(0.0), lit(58.0), lit(EV_CAP_CP))
+        fb.op('JAlways', offset=cap_done)
 
         fb.label(s1_cmd)
         s1_au = _uid('rs1a')
@@ -801,15 +827,14 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, now, s):
         fb.label(opp_lbl)
 
         if name == 'Corrino':
-            # GroundCommand (Parallel Training) beats statecraft while capped/maturing;
-            # statecraft respects deploybase.py solvency (`sol_net >= 50` and not saving for Base #2).
+            # GroundCommand (Parallel Training: +2 TrainingSlot, Main_MilitaryAcademy, +1 Guild agent slot)
+            # pulled earlier once structs >= 5 or CP-capped (beats late core fillers & Monument).
             n_gnd, n_dip, n_mon = _uid('rcg'), _uid('rcd'), _uid('rcm')
             ok_gnd = _uid('rcgo')
             fb.op('JTrue', cond=capped, offset=ok_gnd)
-            fb.op('JSLt', a=snap.cp_used, b=s.f(35.0), offset=n_gnd)
-            fb.op('JSLt', a=snap.structs, b=i6, offset=n_gnd)
+            fb.op('JSLt', a=snap.structs, b=i5, offset=n_gnd)
             fb.label(ok_gnd)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_CORR_GND, lit(44.5), lit(1.0), lit(44.0), lit(EV_GROW_OPP), n_gnd, grow_done)
+            _try_opp_slot1(fb, b, cx, res, s, name, K_CORR_GND, lit(CORR_GND_EARLY_PRIO), lit(1.0), lit(54.0), lit(EV_GROW_OPP), n_gnd, grow_done)
             fb.label(n_gnd)
             fb.op('JTrue', cond=db_saving, offset=n_mon)
             fb.op('JSLt', a=snap.sol_net, b=s.f(50.0), offset=n_mon)

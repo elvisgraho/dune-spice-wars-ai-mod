@@ -84,11 +84,11 @@ def _small_neutral_pillage(fb, b, cx, ordr, zreg, skip):
 
 def _find_starve_zone(fb, b, cx, fac, arr, arr_len, sdz, t, pw, land, supok, can_cast_zone,
                       low_share, crit_share, min_n, best_z, best_n, best_l, best_pw, none_lbl,
-                      allow_two_low=False, require_short=False):
+                      allow_two_low=False, require_short=False, short_k=1.0, min_low=2, allow_hero=False):
     """Scan `arr` (length `arr_len`) for the best off-own-land zone with a starving non-mech cluster (no active drop
     in `sdz`, passing `can_cast_zone`). Writes `(best_z, best_n, best_l, best_pw)`; jumps to `none_lbl` if none."""
     u = _uid('stz')
-    zi, zero, one_f = b.const('i32', 0), b.const('f64', 0), b.const('f64', 1)
+    zi, zero, sk_f = b.const('i32', 0), b.const('f64', 0), b.const('f64', short_k)
     lo_r = _ratio(fb, b, low_share)
     cr_r = _ratio(fb, b, crit_share) if crit_share is not None else None
     fb.op('Null', dst=best_z)
@@ -99,6 +99,9 @@ def _find_starve_zone(fb, b, cx, fac, arr, arr_len, sdz, t, pw, land, supok, can
     oae, iae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     zpw, ir, ipw, sq = (fb.reg(cx.t('f64')) for _ in range(4))
     sok = fb.reg(cx.t('bool')) if require_short else None
+    zhero = fb.reg(cx.t('bool')) if allow_hero else None
+    if allow_hero:
+        fb.op('Bool', dst=zhero, value=False)
     oa = _army_loop(fb, b, arr, arr_len, ok_i, u + 'o', u + 'd')
     fb.op('JNotNull', reg=b.field(oa, 'harvestComponent'), offset=u + 'o')
     fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', oa), offset=u + 'o')
@@ -116,6 +119,8 @@ def _find_starve_zone(fb, b, cx, fac, arr, arr_len, sdz, t, pw, land, supok, can
     fb.op('Mov', dst=zl, src=zi)
     fb.op('Mov', dst=zc, src=zi)
     fb.op('Mov', dst=zpw, src=zero)
+    if allow_hero:
+        fb.op('Bool', dst=zhero, value=False)
     ia = _army_loop(fb, b, arr, arr_len, ik_i, u + 'i', u + 'id')
     fb.op('JNotNull', reg=b.field(ia, 'harvestComponent'), offset=u + 'i')
     fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', ia), offset=u + 'i')
@@ -131,9 +136,16 @@ def _find_starve_zone(fb, b, cx, fac, arr, arr_len, sdz, t, pw, land, supok, can
     fb.op('JSGt', a=ir, b=lo_r, offset=u + 'i')
     if require_short:
         fb.op('Call2', dst=sq, fun=land, arg0=fac, arg1=iae)
-        fb.op('Call3', dst=sok, fun=supok, arg0=ia, arg1=sq, arg2=one_f)
+        fb.op('Call3', dst=sok, fun=supok, arg0=ia, arg1=sq, arg2=sk_f)
         fb.op('JTrue', cond=sok, offset=u + 'i')  # can still walk home
     fb.op('Incr', dst=zl)
+    if allow_hero:
+        fb.op('JFalse', cond=b.call('ent.Unit.isHero', ia), offset=u + 'nh')
+        fb.op('JTrue', cond=b.call('ent.Entity.isOnSand', iae), offset=u + 'hy')
+        fb.op('JNull', reg=b.field(oz, 'owner'), offset=u + 'nh')
+        fb.label(u + 'hy')
+        fb.op('Bool', dst=zhero, value=True)
+        fb.label(u + 'nh')
     if cr_r is not None:
         fb.op('JSGt', a=ir, b=cr_r, offset=u + 'i')
         fb.op('Incr', dst=zc)
@@ -145,7 +157,11 @@ def _find_starve_zone(fb, b, cx, fac, arr, arr_len, sdz, t, pw, land, supok, can
         fb.op('JSLt', a=zc, b=b.const('i32', 1), offset=u + 'o')
     else:
         fb.op('JSLt', a=zn, b=b.const('i32', min_n), offset=u + 'o')
-        fb.op('JSLt', a=zl, b=b.const('i32', 2), offset=u + 'o')
+        if allow_hero:
+            fb.op('JTrue', cond=zhero, offset=u + 'q')
+        if cr_r is not None:
+            fb.op('JSGte', a=zc, b=b.const('i32', 2), offset=u + 'q')
+        fb.op('JSLt', a=zl, b=b.const('i32', min_low), offset=u + 'o')
     fb.label(u + 'q')
     fb.op('JSLt', a=zl, b=best_l, offset=u + 'o')
     fb.op('JSGt', a=zl, b=best_l, offset=u + 'ck')
@@ -722,14 +738,16 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('Mov', dst=fb_bpw, src=zero)
     co_k, ci_k, zn = (fb.reg(cx.t('i32')) for _ in range(3))
     oae, iae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
-    zsum, zpw, znf, ir, ipw = (fb.reg(cx.t('f64')) for _ in range(5))
-    zlow, zdeep, zcrit = (fb.reg(cx.t('bool')) for _ in range(3))
-    zcrit_n = fb.reg(cx.t('i32'))
+    zsum, zpw, znf, ir, ipw, zld = (fb.reg(cx.t('f64')) for _ in range(6))
+    zlow, zdeep, zcrit, zhero, zsok = (fb.reg(cx.t('bool')) for _ in range(5))
+    zcrit_n, zdeep_n = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    vsup_k = b.const('f64', VSUP_PATH)
     fb.op('Mov', dst=zn, src=zi)
     fb.op('Mov', dst=zcrit_n, src=zi)
+    fb.op('Mov', dst=zdeep_n, src=zi)
     fb.op('Mov', dst=zsum, src=zero)
     fb.op('Mov', dst=zpw, src=zero)
-    for r_ in (zlow, zdeep, zcrit):
+    for r_ in (zlow, zdeep, zcrit, zhero):
         fb.op('Bool', dst=r_, value=False)
     oa = _army_loop(fb, b, cmy, cmlen, co_k, 'cbf_o', 'cbf_d')
     fb.op('JNotNull', reg=b.field(oa, 'harvestComponent'), offset='cbf_o')
@@ -748,9 +766,10 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.label('cbf_on')
     fb.op('Mov', dst=zn, src=zi)
     fb.op('Mov', dst=zcrit_n, src=zi)
+    fb.op('Mov', dst=zdeep_n, src=zi)
     fb.op('Mov', dst=zsum, src=zero)
     fb.op('Mov', dst=zpw, src=zero)
-    for r_ in (zlow, zdeep, zcrit):
+    for r_ in (zlow, zdeep, zcrit, zhero):
         fb.op('Bool', dst=r_, value=False)
     ia = _army_loop(fb, b, cmy, cmlen, ci_k, 'cbf_i', 'cbf_id')
     fb.op('JNotNull', reg=b.field(ia, 'harvestComponent'), offset='cbf_i')
@@ -769,6 +788,16 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('Incr', dst=zn)
     fb.op('JSGt', a=ir, b=cdeep_lo, offset='cbf_inl')
     fb.op('Bool', dst=zdeep, value=True)
+    fb.op('Call2', dst=zld, fun=land, arg0=fac, arg1=iae)
+    fb.op('Call3', dst=zsok, fun=supok, arg0=ia, arg1=zld, arg2=vsup_k)
+    fb.op('JTrue', cond=zsok, offset='cbf_ind')
+    fb.op('Incr', dst=zdeep_n)
+    fb.op('JFalse', cond=b.call('ent.Unit.isHero', ia), offset='cbf_ind')
+    fb.op('JTrue', cond=b.call('ent.Entity.isOnSand', iae), offset='cbf_ihy')
+    fb.op('JNull', reg=b.field(oz, 'owner'), offset='cbf_ind')
+    fb.label('cbf_ihy')
+    fb.op('Bool', dst=zhero, value=True)
+    fb.label('cbf_ind')
     fb.op('JSGt', a=ir, b=csk_lo, offset='cbf_inl')
     fb.op('Bool', dst=zlow, value=True)
     fb.op('JSGt', a=ir, b=ccrit_lo, offset='cbf_inl')
@@ -786,6 +815,8 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JFalse', cond=zdeep, offset='cbf_o')  # Phase 1 / 3: require genuine deep-sand starvation (<= 35%)
     fb.op('JAlways', offset='cbf_lo')
     fb.label('cbf_p2')
+    fb.op('JSGte', a=zdeep_n, b=b.const('i32', BC_SD_N), offset='cbf_lo')  # >= 3 units <= 35% & short for walk home
+    fb.op('JTrue', cond=zhero, offset='cbf_lo')  # Hero <= 35% & short on sand/hostile zone in >= 3-unit cluster
     fb.op('JTrue', cond=csk, offset='cbf_p2s')
     fb.op('JFalse', cond=zcrit, offset='cbf_o')  # pre-STRIKE: rescue only critical starvation (<= 20%)
     _share_ok(zn, zpw, 'cbf_lo', 'cbf_o')
@@ -845,15 +876,24 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     _throttle(fb, b, cx, 'sdbkf', fac, 30, 'emerg2')
     _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'fail'), ('why', 'basekill'), ('z', cbz)])
     fb.label('emerg2')
-    # Critical multi-unit cluster starvation rescue (outside an active Phase-2 base strike): if >= BC_SD_N non-mech
-    # armies off our land share a zone and >= 2 of them are <= SD_CLUST_CRIT (20%) and unable to walk home, rescue
-    # them even during Phase-1 muster (`rsv=True`) or when moving/near-land (Match #35 Qad-Al'anim: 6 units starved
-    # while Phase-1 Tuek muster reserved the drop and wiped the Qad-Al'anim lock).
-    fb.op('JTrue', cond=in_p2, offset='end')
+    # Multi-unit cluster starvation rescue:
+    # - Outside Phase 2 (`in_p2 == False`): >= BC_SD_N non-mech armies off our land in one zone with >= 2 at <= 20%
+    #   and unable to walk home (Match #35 Qad-Al'anim).
+    # - In Phase 2 (`in_p2 == True`, after base-zone scan & cb_fb did not cast): deep-sand / hostile-zone rescue across
+    #   ALL armies when >= BC_SD_N share an off-land zone with >= BC_SD_N at <= 35% (unable to walk home on real path),
+    #   >= 2 critically starving (<= 20%), or a Hero starving (<= 35%) on sand/hostile zone (Match #39 Arrakeen: 6
+    #   Corrino units incl. Hero Wensicia starved on deep sand while base-zone scan saw n=0).
     smy, smlen = _my_armies(fb, b, fac, 'sr_done')
+    fb.op('JTrue', cond=in_p2, offset='sr_p2')
     _find_starve_zone(fb, b, cx, fac, smy, smlen, sdz, t, pw, land, supok, can_cast_zone,
                       SD_CLUST_CRIT, None, BC_SD_N, sr_z, sr_n, sr_l, sr_pw, 'sr_done',
                       allow_two_low=False, require_short=True)
+    fb.op('JAlways', offset='sr_cast')
+    fb.label('sr_p2')
+    _find_starve_zone(fb, b, cx, fac, smy, smlen, sdz, t, pw, land, supok, can_cast_zone,
+                      BC_SD_DEEP_LOW, BC_SD_CRIT_LOW, BC_SD_N, sr_z, sr_n, sr_l, sr_pw, 'sr_done',
+                      allow_two_low=False, require_short=True, short_k=VSUP_PATH, min_low=BC_SD_N, allow_hero=True)
+    fb.label('sr_cast')
     fb.op('Mov', dst=z, src=sr_z)
     cast_drop('sr_fail')
     b.call('haxe.ds.ObjectMap.remove', lk, fb.dyn(fac))

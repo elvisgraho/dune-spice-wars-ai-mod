@@ -1,62 +1,18 @@
 """Pair decisions (docs/AI-POLICY.md): producers propose, one local dispatcher decides per directed pair.
 
-The diplomatic producers no longer call the engine themselves. Each only reads its own facts and writes a proposal
-(`propose`, pair map `pp<kind>`: other faction -> game time of the proposal):
+Producers write proposals (`propose`, pair map `pp<kind>`: other faction -> time): PK_DMZ (rules/dmz.py `aimod_dmz`),
+PK_GUARD (rules/dmz.py `aimod_pguard`, `pps`: village), PK_BKWAR / PK_TRUCE (rules/bkill.py `aimod_bkprop`),
+PK_FORCE / PK_BREAK (rules/peace.py `aimod_fpeace`), PK_STAND (rules/standpact.py `aimod_spact`).
 
-- PK_DMZ    rules/dmz.py `aimod_dmz`: a truce partner holds the border villages that break the truce (observation maps
-            `dmzn` / `dmzc` / `dmze` / `dmzo` keep the counts and when they were read);
-- PK_GUARD  rules/dmz.py `aimod_pguard`: a truce partner sieges or occupies our next Annex and we are stronger there
-            (`pps`: the village);
-- PK_BKWAR  rules/bkill.py `aimod_bkprop`: war on the leader our victory response names;
-- PK_TRUCE  rules/bkill.py `aimod_bkprop`: a Non-aggression Pact offer to a coalition member at war with us;
-- PK_FORCE  rules/peace.py `aimod_fpeace`: ForcePeace over a structure we gave up (`pps`: the structure), or over the
-            attacker of our besieged main base once a Normal offer to it went unanswered (a force-capable faction);
-- PK_STAND  rules/standpact.py `aimod_spact`: a Normal Non-aggression Pact offer to the cheapest at-war faction that is no target and no
-            fight of ours, bought with Influence above the surplus floor by a faction whose Standing no charter admits (+4 per council);
-- PK_BREAK  rules/peace.py `aimod_fpeace`: a Normal Non-aggression Pact offer to the cheapest, least threatening faction
-            besieging our main base (the coalition break, AI-POLICY "Own base under a coalition"); no stance condition
-            but the leader we target (we are the besieged one, usually the leader itself).
+`aimod_pdec` (build_pair_decide, every PD_T s per faction) reads proposals within PD_TTL, stance (`aimod_pstance`:
+0 none, 1 target leader, 2 coalition partner; side records `psh` held siege and `pbs` besieged own structure), and runs
+ONE legal action in priority BKWAR > TRUCE > BREAK > FORCE > GUARD > DMZ > STAND (consuming all proposals). Vanilla's
+order war (`build_order_war`) uses the same gates. All reads are public state or our own maps.
 
-`aimod_pdec` (build_pair_decide, last in the chain after every producer, every PD_T s per faction) takes every other
-living faction in turn: our facts (at war, outstanding offer of ours, the pair's wake records), the proposals no older
-than PD_TTL (a dead one is simply not read), the stance (`aimod_pstance`), then ONE action: the first proposal in
-priority BKWAR > TRUCE > BREAK > FORCE > GUARD > DMZ > STAND that is legal now. A proposal is consumed whatever happens; a producer
-that still holds writes it again. Only one engine mutation per pair per pass: declareWar, or one sendTrade. The other
-live proposals are the forgone ones (`lost`). Vanilla's own war on a new order's peace target (`build_order_war`) is decided the same way. Every decision reads only public state and our own maps: another
-faction's proposals, plans and wake records are never read (every map is `faction -> pair map`).
-
-Stance (`aimod_pstance(fac, e)`, the one directed reading, shared with the peace gate in rules/peace.py): 0 none, 1
-`e` is the leader our own victory response targets (level >= 1), 2 `e` is a coalition member (publicly at war with the
-leader ours names; its own plan level is its private decision and is never read), and, as a side record `psh` (e -> structure), the siege we hold on `e` (one of our Military
-orders on a structure of `e` in Engage / Action, not while one of our structures is besieged: peace may save it) and `pbs`
-(e -> the structure of ours that is besieged now; the peace gate's defensive exception, which outranks its refusal of the leader).
-Contradictions are removed here, not by ordering: a partner is never a war target, the leader never gets a truce or
-a ForcePeace offer, a war is not declared within PD_HOLD s of our own offer to the pair. A coalition pact is not
-offered while their equivalent offer waits in our requests (the peace gate answers it). A war on a faction other than the leader our response targets (intervene / disrupt / deny, `_bk_target`) waits, `pdec` act wait
-why `plan` (dmz, pguard and the order war; the plan's own war does not ask). A kept peace keeps its purpose:
-the force act records `pbk` (e -> the structure it saved) and a dmz / guard / order war on `e` waits (`pdec` act wait why
-`bought`) while that structure is ours and we are at peace; the base-kill war on the leader does not wait. A guard / DMZ war waits (`pdec` act wait why `afford`) while the Annex of the village it is about (Liberate of E's) costs more Authority than we hold. The pact act
-records `ppt` (e -> the leader our plan targeted); the stance stays 2 for `e` while our `vtgt` is still that leader, until
-war or an unanswered offer older than PD_HOLD s.
-
-Wake conditions instead of retries (`aimod_pwake`, per pair and action class WAR / TRUCE / FORCE, maps `pw<c>` wake
-time and `pf<c>` Influence needed): a refusal is recorded with its EReason and the pair waits for what the reason
-needs: PeaceGracePeriod / WarGracePeriod the remaining legal window (`HDiplomacy.getRemaining*GracePeriod`, days,
-read rounded down: the wait is the read plus one day from 2 days up, plus a tenth below, so it never ends early),
-MissingResources: for WAR, the pair's live `_war_quote` against current Influence (waking as soon as payable, even on
-a truce-count price drop or < PD_FUNDS stock gain; unreadable quote or refusal despite apparent funds uses a bounded
-`PD_WAR_RETRY` retry); for TRUCE / FORCE, Influence grown by PD_FUNDS (a fallback only: a pact / ForcePeace offer is
-never sent below the engine's whole price, `_pact_quote`: treaty cost + the force cost, read afresh each pass, `pdec`
-act wait why `quote`), UnitsInEnemyTerritory (war only) no time
-but the engine's own test, read each pass (map `pa0`, `_armies_hold`: any army of ours in a zone the victim owns; `pdec`
-act wait why `armies`, PD_LOG throttle), IsAlly / tribute PD_STATUS s, any other PD_OTHER s. A sent offer waits PD_HOLD s for its answer (a refusal or expiry both end by then). A success clears the
-records. Rows: the executed action keeps its producer's old row (`dmz` / `pguard` / `bkill` act war, `bkill` act truce,
-`fpeace`: r = the engine result), and `pdec` carries the pair decision itself, one per executed action or engine-predicate
-refusal (act blocked, r = the reason) and `act` wait (throttled PD_LOG) when proposals were live and none could run:
-why = the winning proposal, st the stance, live / lost the bit masks of the live and the forgone proposals (bit k-1 of
-kind k), n / cap / oa the dmz observation and its age, s the proposal's village, hold the structure we hold a siege on
-(the occupation a truce or war would have cost), M / E the army powers, inf our Influence, res the council reserve (rules/council.py `inf_reserve`: a war other than
-the base-kill war waits, act wait why `reserve`, while inf - the engine's own quote (`_war_cost`) < res; vanilla's order war is refused the same way)."""
+Wake records (`aimod_pwake`, per pair & class WAR/TRUCE/FORCE, maps `pw<c>` / `pf<c>`): PeaceGracePeriod/WarGracePeriod
+wait the rounded-up legal window; WAR MissingResources requotes `_war_quote` live (bounded `PD_WAR_RETRY` on invalid);
+TRUCE/FORCE wait `_pact_quote` / +PD_FUNDS; UnitsInEnemyTerritory checks `_armies_hold` (`pa0`) each pass. Rows:
+producer action rows plus `pdec` (act executed / blocked / wait, why, stance, live/lost masks, power, inf, reserve)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target, _bk_target2
 from rules import bkstate as bks
@@ -73,6 +29,8 @@ PD_WAR_RETRY = PD_OTHER  # s: bounded retry for a WAR MissingResources refusal w
 PK_BK2_ETA = 45.0        # days: max finish ETA for a secondary target (`V_TGT2`) war during an all-in PLAN_LEVEL >= 2 campaign
 PK_BK2_MIN_ARMIES = 10   # min living combat armies to open a secondary-target (`V_TGT2`) war during PLAN_LEVEL >= 2
 PK_BK2_SPARE = 3         # min living combat armies with fresh SPARE_ARMY stamp to open a 2nd-front war during PLAN_LEVEL >= 2
+PW_STALL_S = 300.0       # s: primary campaign stall age (PHASE != 2) allowing war on a Hegemony-leading rival despite plan_wait
+PW_OVERMATCH = 1.8       # combat power ratio (mp >= ep * PW_OVERMATCH) bypassing stalled plan_wait on a Hegemony-leading rival
 WAR, TRUCE, FORCE = 0, 1, 2      # action classes: one wake record per pair and class
 ST_NONE, ST_LEADER, ST_PARTNER = 0, 1, 2
 ENGAGE = REGROUP + 1  # AIOrder.phase Engage; Action = ACTION
@@ -281,16 +239,48 @@ def _armies_hold(fb, b, cx, kept, fac, e, hold):
     fb.label(free)
 
 
-def _plan_hold(fb, b, cx, fac, e, hold):
-    """Jump to `hold` when our victory response targets a real threat leader (`_bk_target`: level >= 1, not voluntary)
-    and `e` is not that leader: a war on another faction splits the strength the plan needs (the one reading for dmz,
-    pguard and the order war; the base-kill war on the leader is the plan itself and never asks)."""
+def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow):
+    """Jump to `allow` when primary campaign on `ld` has not reached Phase 2 for >= PW_STALL_S, `mp >= ep * PW_OVERMATCH`, and `e` leads `fac` in Hegemony."""
+    no, pt_fb = _uid('psn'), _uid('psf')
+    fb.op('JSLte', a=mp, b=b.const('f64', 0), offset=no)
+    pw = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=pw, a=ep, b=b.const('f64', PW_OVERMATCH))
+    fb.op('JSLt', a=mp, b=pw, offset=no)
+    fb.op('JSLte', a=b.call('ent.Faction.getResource', e, b.const('i32', 7)), b=b.call('ent.Faction.getResource', fac, b.const('i32', 7)), offset=no)
+    be = bks.camp_base(fb, b, cx, fac, ld, pt_fb)
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(be))
+    fb.op('JNull', reg=pv, offset=pt_fb)
+    pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=pi, src=pv)
+    fb.op('JEq', a=pi, b=b.const('i32', 2), offset=no)
+    pt = fb.reg(cx.t('f64'))
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.PHASE_T), be, t, pt_fb, dst=pt)
+    fb.op('JSGte', a=pt, b=b.const('f64', PW_STALL_S), offset=allow)
+    fb.op('JAlways', offset=no)
+    fb.label(pt_fb)
+    vd_ = plan_did(fb, b, cx, fac)
+    fb.op('JSLte', a=vd_, b=b.const('i32', 0), offset=no)
+    vdf = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=vdf, src=vd_)
+    fb.op('Sub', dst=vdf, a=t, b=vdf)
+    fb.op('JSGte', a=vdf, b=b.const('f64', PW_STALL_S), offset=allow)
+    fb.label(no)
+
+
+def _plan_hold(fb, b, cx, fac, e, hold, t=None, mp=None, ep=None):
+    """Jump to `hold` when our victory response targets a real threat leader (`_bk_target`, not voluntary) and `e` != it,
+    unless primary campaign is stalled without Phase 2 and we overmatch a Hegemony-leading `e`."""
     free, real = _uid('phf'), _uid('phr')
     ld = _bk_target(fb, b, cx, fac, free)
     bks.plan_voluntary(fb, b, cx, fac, real)
     fb.op('JAlways', offset=free)
     fb.label(real)
-    fb.op('JNotEq', a=ld, b=e, offset=hold)
+    if t is not None and mp is not None and ep is not None:
+        fb.op('JEq', a=ld, b=e, offset=free)
+        _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, free)
+        fb.op('JAlways', offset=hold)
+    else:
+        fb.op('JNotEq', a=ld, b=e, offset=hold)
     fb.label(free)
 
 
@@ -729,10 +719,9 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.label(ok)
 
     def plan_wait(nxt):
-        """Our response is intervene / disrupt / deny on a leader: a war on any other faction waits (`pdec` act wait why
-        `plan`, throttled PD_LOG s per pair); the proposal is written again while its producer holds."""
+        """Hold wars on non-target factions while our victory response targets a leader (`pdec` act wait why `plan`)."""
         free, go = _uid('pwf'), _uid('pwg')
-        _plan_hold(fb, b, cx, fac, x, go)
+        _plan_hold(fb, b, cx, fac, x, go, t=t, mp=mp, ep=ep)
         fb.op('JAlways', offset=free)
         fb.label(go)
         _age(fb, b, cx, lgm, x, t, go + 'l', dst=q)
@@ -808,6 +797,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             b2ok, b2wt, b2lg, b2lp, b2dn = (_uid(p_) for p_ in ('b2k', 'b2w', 'b2l', 'b2s', 'b2d'))
             b2t1 = _bk_target(fb, b, cx, fac, b2ok)
             fb.op('JEq', a=x, b=b2t1, offset=b2ok)
+            _phase0_stall_bypass(fb, b, cx, fac, b2t1, x, t, mp, ep, b2ok)
             bks.plan_level_below(fb, b, cx, fac, 2, b2ok)
             fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(fac)), offset=b2wt)
             b2dv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkd'), fb.dyn(x))

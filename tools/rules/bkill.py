@@ -50,7 +50,7 @@ from rules import bkstate as bks
 from rules.bkstate import (BK_T, DAY, ETA_MAX, IMMINENT_D, H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K,  # noqa: F401
                            RACE_LEAD, RIVAL, RIVAL_KEEP, heg_contender)
 from rules.armyclaims import _bk_target2
-from rules.pairs import propose, _war_cost, _pact_quote, _reasons, PK_BKWAR, PK_TRUCE
+from rules.pairs import propose, _war_cost, _pact_quote, _reasons, _pair_map, PK_BKWAR, PK_TRUCE
 from rules.choam import choam_finish
 from rules.councilobj import gov_finish
 from rules.hegfinish import emit_heg_finish
@@ -78,6 +78,10 @@ TRUCE_SIEGE_R = 150.0  # units: proximity to x's Main Base counting as an active
 TRUCE_SIEGE_N = 3      # living combat armies of ours within TRUCE_SIEGE_R of x's Main Base -> skip PK_TRUCE
 TRUCE_CLOSE_D = 20.0      # days: skip PK_TRUCE when rival's finish is within this of leader's (PLAN-CONSISTENCY §2A)
 TRUCE_CONTENDER_D = 75.0  # days: skip PK_TRUCE when rival's earliest enabled finish is <= this (credible win contender)
+TRUCE_HEG_T = 3000.0      # s: past this game time, never offer voluntary PK_TRUCE to Hegemony leader leading us by >= TRUCE_HEG_LEAD
+TRUCE_HEG_LEAD = 1000.0   # Hegemony lead over us (combined with top rival Hegemony) blocking voluntary PK_TRUCE
+TRUCE_VILL_R = 250.0      # units: own army fighting/occupying within this distance of x's village -> skip voluntary PK_TRUCE
+TRUCE_PREV_TGT_T = 600.0  # s: skip voluntary PK_TRUCE to a faction that was recently our bkill / stall-skipped target
 
 
 def _routes_enabled(fb, b, cx):
@@ -773,6 +777,8 @@ def build_bkill_propose(cx, helpers):
     fb.op('JSLt', a=lvl, b=b.const('i32', 1), offset='end')
     fb.op('JNull', reg=cur, offset='end')
     fb.op('JEq', a=cur, b=fac, offset='end')
+    bktgm = _pair_map(fb, b, cx, 'bktg', fac)
+    b.call('haxe.ds.ObjectMap.set', bktgm, fb.dyn(cur), fb.dyn(t))
     atw = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=atw, src=b.call('logic.state.State.areAtWar', st, fac, cur))
     # Leader war (`PK_BKWAR` on `cur` and second racer `vtg2`) takes strict priority over third-party coalition truces:
@@ -833,6 +839,32 @@ def build_bkill_propose(cx, helpers):
     fb.op('SafeCast', dst=cd_, src=cdv)
     fb.label('tr_l')
     fb.op('Add', dst=cclose, a=cd_, b=b.const('f64', TRUCE_CLOSE_D))
+    # Track our Hegemony + TRUCE_HEG_LEAD and the top alive rival's Hegemony (public scoreboard, FoW-safe) so we never
+    # gift voluntary PK_TRUCE to the Hegemony leader leading us by >= 1,000 past g=3,000 regardless of TRUCE_CONTENDER_D.
+    my_heg_lim, top_heg, xh, tr_q = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('Add', dst=my_heg_lim, a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
+          b=b.const('f64', TRUCE_HEG_LEAD))
+    fb.op('Mov', dst=top_heg, src=b.const('f64', -1))
+    hi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=hi, src=b.const('i32', 0))
+    b.loop_head('tr_hl')
+    fb.op('JSGte', a=hi, b=b.field(facs, 'length'), offset='tr_hd')
+    hy = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, hi), 'ent.Faction')
+    fb.op('Incr', dst=hi)
+    fb.op('JNull', reg=hy, offset='tr_hl')
+    fb.op('JEq', a=hy, b=fac, offset='tr_hl')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', hy), offset='tr_hl')
+    fb.op('Mov', dst=xh, src=b.call('ent.Faction.getResource', hy, b.const('i32', 7)))
+    fb.op('JSLte', a=xh, b=top_heg, offset='tr_hl')
+    fb.op('Mov', dst=top_heg, src=xh)
+    fb.op('JAlways', offset='tr_hl')
+    fb.label('tr_hd')
+    prev_f = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PREV_TGT), fb.dyn(fac)), 'ent.Faction')
+    vstm = _fac_map(fb, b, cx, bks.V_STALL_SKIP, fac)
+    pshm = _pair_map(fb, b, cx, 'psh', fac)
+    xst = fb.reg(cx.t('hl.types.ArrayObj'))
+    vi = fb.reg(cx.t('i32'))
+    xse = fb.reg(cx.t('ent.Entity'))
     ti = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ti, src=b.const('i32', 0))
     b.loop_head('tr')
@@ -851,6 +883,23 @@ def build_bkill_propose(cx, helpers):
     # half of the race gets no free time from our denial (killplan 20261217-231522 g3070: Smugglers and Harkonnen truced Atreides,
     # 23.4k against the new leader's 23.7k, the faction their siege was holding back)
     heg_contender(fb, b, cx, x, cur, 'tr')
+    # Never offer voluntary PK_TRUCE past g=3,000 to the Hegemony leader leading us by >= 1,000 (Match #39 g=5,100).
+    fb.op('JSLt', a=t, b=b.const('f64', TRUCE_HEG_T), offset='tr_hgo')
+    fb.op('Mov', dst=xh, src=b.call('ent.Faction.getResource', x, b.const('i32', 7)))
+    fb.op('JSLt', a=xh, b=my_heg_lim, offset='tr_hgo')
+    fb.op('JSGte', a=xh, b=top_heg, offset='tr')
+    fb.label('tr_hgo')
+    # Never offer voluntary PK_TRUCE to a faction we recently targeted (`bktg`, `PREV_TGT`, `V_STALL_SKIP`) or hold a siege on (`psh`).
+    fb.op('JNull', reg=prev_f, offset='tr_npf')
+    fb.op('JEq', a=x, b=prev_f, offset='tr')
+    fb.label('tr_npf')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', pshm, fb.dyn(x)), offset='tr')
+    _age(fb, b, cx, bktgm, x, t, 'tr_nbt', dst=tr_q)
+    fb.op('JSLte', a=tr_q, b=b.const('f64', TRUCE_PREV_TGT_T), offset='tr')
+    fb.label('tr_nbt')
+    _age(fb, b, cx, vstm, x, t, 'tr_nvs', dst=tr_q)
+    fb.op('JSLte', a=tr_q, b=b.const('f64', TRUCE_PREV_TGT_T), offset='tr')
+    fb.label('tr_nvs')
     # Never sign a premature truce with a close runner-up or credible late-game win contender (PLAN-CONSISTENCY §2A):
     # `REAL_ETA` (`bkd`) is the minimum enabled route finish (Hegemony / CHOAM / Governor). Skip PK_TRUCE when `x`'s
     # earliest enabled finish is <= TRUCE_CONTENDER_D (75d) or within TRUCE_CLOSE_D (20d) of the leader's finish (`cd_`),
@@ -891,6 +940,7 @@ def build_bkill_propose(cx, helpers):
     fb.op('SafeCast', dst=xpi, src=xph)
     fb.op('JEq', a=xpi, b=b.const('i32', 2), offset='tr')
     fb.label('tr_nr')
+    fb.op('Mov', dst=xst, src=b.cast(fb.get(x, 'structures', 'array'), 'hl.types.ArrayObj'))
     narr, nlen = _my_armies(fb, b, fac, 'tr_pr')
     ni = fb.reg(cx.t('i32'))
     ncnt = fb.reg(cx.t('i32'))
@@ -898,12 +948,33 @@ def build_bkill_propose(cx, helpers):
     nae = fb.reg(cx.t('ent.Entity'))
     na = _army_loop(fb, b, narr, nlen, ni, 'tr_al', 'tr_pr', transported=False)
     fb.op('JNotNull', reg=b.field(na, 'harvestComponent'), offset='tr_al')
+    fb.op('Mov', dst=nae, src=na)
     nz = b.call('ent.Entity.get_zone', na)
     fb.op('JNull', reg=nz, offset='tr_nd')
     fb.op('JEq', a=b.field(nz, 'owner'), b=x, offset='tr')
     fb.label('tr_nd')
+    # Skip voluntary PK_TRUCE while any own army is occupying a village of `x` or fighting/occupying within TRUCE_VILL_R of `x`'s structures.
+    nocc = b.field(na, 'occupiedStructure')
+    fb.op('JNull', reg=nocc, offset='tr_fck')
+    fb.op('Mov', dst=xse, src=nocc)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', xse), b=x, offset='tr')
+    fb.op('JAlways', offset='tr_vchk')
+    fb.label('tr_fck')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', nae), offset='tr_nb')
+    fb.label('tr_vchk')
+    fb.op('JNull', reg=xst, offset='tr_nb')
+    fb.op('Mov', dst=vi, src=b.const('i32', 0))
+    b.loop_head('tr_vl')
+    fb.op('JSGte', a=vi, b=b.field(xst, 'length'), offset='tr_nb')
+    xs = b.cast(b.call('hl.types.ArrayObj.getDyn', xst, vi), 'ent.Structure')
+    fb.op('Incr', dst=vi)
+    fb.op('JNull', reg=xs, offset='tr_vl')
+    fb.op('Mov', dst=xse, src=xs)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', xse), offset='tr_vl')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', nae, xse), b=b.const('f64', TRUCE_VILL_R), offset='tr')
+    fb.op('JAlways', offset='tr_vl')
+    fb.label('tr_nb')
     fb.op('JNull', reg=xbe, offset='tr_al')
-    fb.op('Mov', dst=nae, src=na)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', nae, xbe), b=b.const('f64', TRUCE_SIEGE_R), offset='tr_al')
     fb.op('Incr', dst=ncnt)
     fb.op('JSGte', a=ncnt, b=b.const('i32', TRUCE_SIEGE_N), offset='tr')

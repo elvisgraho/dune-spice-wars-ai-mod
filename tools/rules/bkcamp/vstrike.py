@@ -56,6 +56,8 @@ from rules.armyclaims import _bk_target, build_siege_rally_exempt
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
+from rules.bkcamp.capkeep import vs_bar_k
+from rules.vheg import emit_heg_emerg, heg_emerg_tier
 
 VS_STALE_T = 240        # s the strike village holds with no pack launched on it before rotating (was 600 guess in cc8f8b5; 20261219-125941 locked guarded Lardah 600+600 s with 0 launches)
 VS_FRESH = 4 * BC_T     # s a member's post / offer / commitment counts (the muster posts every pass, BC_T)
@@ -362,7 +364,13 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     fb.op('Mov', dst=bkey, src=b.const('f64', 1 << 20))
     best = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=best)
-    f_hp = b.const('f64', float(HEG_PREF))
+    f_hp = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=f_hp, src=b.const('f64', float(HEG_PREF)))
+    em_t = fb.reg(cx.t('i32'))
+    emit_heg_emerg(fb, b, cx, st, fac, ldn, em_t)
+    fb.op('JSLte', a=em_t, b=i0, offset=u + 'nhp')
+    fb.op('Mul', dst=f_hp, a=f_hp, b=b.const('f64', 2.0))
+    fb.label(u + 'nhp')
     b.loop_head(u + 'vl')
     fb.op('JSGte', a=k, b=b.field(vl, 'length'), offset=u + 'vd')
     s = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, k), 'ent.Structure')
@@ -618,8 +626,16 @@ def vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq, *, fac=None, n
     fb.label(skip + 'o')
     f1 = b.const('f64', 1)
     tie = fb.reg(cx.t('f64'))
+    hp = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=hp, src=b.const('f64', float(HEG_PREF)))
+    if fac is not None:
+        emt = fb.reg(cx.t('i32'))
+        heg_emerg_tier(fb, cx, helpers, _state(fb, b, cx), fac, ld, emt, new_ids=new_ids)
+        fb.op('JSLte', a=emt, b=b.const('i32', 0), offset=skip + 'he')
+        fb.op('Mul', dst=hp, a=hp, b=b.const('f64', 2.0))
+        fb.label(skip + 'he')
     fb.op('Call1', dst=ffq, fun=helpers['vheg'], arg0=ffs)
-    fb.op('Mul', dst=ffq, a=ffq, b=b.const('f64', float(HEG_PREF)))
+    fb.op('Mul', dst=ffq, a=ffq, b=hp)
     fb.op('Add', dst=ffq, a=ffq, b=f1)
     if fac is not None:
         fb.op('JNotNull', reg=o, offset=skip + 'nw')
@@ -667,25 +683,25 @@ def vs_turret(fb, b, cx, helpers, fac, tgt, ffh, fftu):
     fb.op('Add', dst=ffh, a=ffh, b=fftu)
 
 
-def vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc):
-    """The power test of the strike village (`tgt` = `be`): the bar is BK_PRESS x ffh (or BC_FF_K_SOLO x ffh when solo
-    `VS_VIL_N <= 1`), ours is posted as `VS_FREE`, and partners' revalidated credit joins ffp (ffjc = their sum). Before
-    the coalition's launch (`bcffgo` for V, BC_FF_GO_T) a partner's credit is ONLY its free power (`VS_FREE`: formation);
-    once the launch is out it is ONLY `VS_ARR` + `VS_SENT` (arrived at V + dispatched and arriving within `VS_ARR_T`),
-    never `VS_FREE` and never unlaunched `VS_GATH`."""
+def vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc, *, ld=None, helpers=None, new_ids=None):
+    """The power test of a leader village in a village strike (`vsm && (tgt == be || owner == ld)`): the bar is
+    `vs_bar_k` x `ffh` (1.15 solo, 1.20 coalition, 0.85 Tier 1 / 0.65 Tier 2 Hegemony Emergency — never 1.50).
+    For the shared strike village `tgt == be`, ours is posted as `VS_FREE`, live launch caps the bar at `VS_KEEP_K`
+    without raising a lower emergency bar, and partners' revalidated credit joins `ffp` (`ffjc` = their sum)."""
     skip = _uid('vsp')
     fb.op('JFalse', cond=vsm, offset=skip)
+    fb.op('JEq', a=tgt, b=be, offset=skip + 'm')
+    if ld is None:
+        fb.op('JAlways', offset=skip)
+    else:
+        vno = b.call('ent.Entity.get_owner', tgt)
+        fb.op('JNull', reg=vno, offset=skip)
+        fb.op('JNotEq', a=vno, b=ld, offset=skip)
+    fb.label(skip + 'm')
+    vsk = fb.reg(cx.t('f64'))
+    vs_bar_k(fb, b, cx, helpers, st, fac, tgt, vsk, bk_press=BK_PRESS, solo_k=BC_FF_K_SOLO, new_ids=new_ids)
+    fb.op('Mul', dst=ffq, a=ffh, b=vsk)
     fb.op('JNotEq', a=tgt, b=be, offset=skip)
-    fb.op('Mul', dst=ffq, a=ffh, b=b.const('f64', float(BK_PRESS)))
-    vno = b.call('ent.Entity.get_owner', tgt)
-    fb.op('JNull', reg=vno, offset=skip + 's')
-    vnv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.VS_VIL_N), fb.dyn(vno))
-    fb.op('JNull', reg=vnv, offset=skip + 's')
-    vnq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=vnq, src=vnv)
-    fb.op('JSGt', a=vnq, b=b.const('f64', 1), offset=skip + 's')
-    fb.op('Mul', dst=ffq, a=ffh, b=b.const('f64', float(BC_FF_K_SOLO)))
-    fb.label(skip + 's')
     vs_post(fb, b, cx, fac, tgt, t, bks.VS_FREE, ffp)
     lau = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=lau, value=False)
@@ -693,7 +709,9 @@ def vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc):
     fb.op('JSLt', a=ga, b=b.const('f64', 0), offset=skip + 'l')
     fb.op('JSGt', a=ga, b=b.const('f64', BC_FF_GO_T), offset=skip + 'l')
     fb.op('Bool', dst=lau, value=True)
-    fb.op('Mul', dst=ffq, a=ffh, b=b.const('f64', float(VS_KEEP_K)))
+    fb.op('Mul', dst=vsk, a=ffh, b=b.const('f64', float(VS_KEEP_K)))
+    fb.op('JSLte', a=ffq, b=vsk, offset=skip + 'l')
+    fb.op('Mov', dst=ffq, src=vsk)
     fb.label(skip + 'l')
     vs_credit(fb, b, cx, st, t, fac, tgt, bks.VS_FREE, ffjc, late=(lau, bks.VS_ARR, bks.VS_SENT))
     fb.op('Add', dst=ffp, a=ffp, b=ffjc)
@@ -755,24 +773,27 @@ def vs_held(fb, b, cx, fac, vsm, ffv, fsv, be, ffgo, t, my, mlen, pw):
     fb.label(skip)
 
 
-def vs_need(fb, b, vsm, ffv, be, ffh, ffcap, ffneed):
+def vs_need(fb, b, vsm, ffv, be, ffh, ffcap, ffneed, *, st=None, fac=None, ld=None, helpers=None, new_ids=None):
     """The pick's send cap and launch need in a strike: no cap on the contested enemy strike village V itself
-    (`vsm && ffv == be && owner != null`; neutral / fallback villages keep `ffcap = BC_ATT_K * ffh`),
-    and BK_PRESS x ffh for V (or BC_FF_K_SOLO x ffh when solo `VS_VIL_N <= 1`)."""
+    (`vsm && ffv == be && owner != null`), and `vs_bar_k` x `ffh` launch need for ALL leader villages
+    (`vsm && owner == ld`: 1.15 solo, 1.20 coalition, 0.85 Tier 1 / 0.65 Tier 2 Hegemony Emergency — never 1.50)."""
     skip = _uid('vsn')
     cx = fb.cx
     fb.op('JFalse', cond=vsm, offset=skip)
-    fb.op('JNotEq', a=ffv, b=be, offset=skip)
     vno = b.call('ent.Entity.get_owner', ffv)
     fb.op('JNull', reg=vno, offset=skip)
+    fb.op('JEq', a=ffv, b=be, offset=skip + 'be')
+    if ld is None:
+        fb.op('JAlways', offset=skip)
+    else:
+        fb.op('JNotEq', a=vno, b=ld, offset=skip)
+        fb.op('JAlways', offset=skip + 'k')
+    fb.label(skip + 'be')
     fb.op('Mov', dst=ffcap, src=b.const('f64', 1 << 30))
-    fb.op('Mul', dst=ffneed, a=ffh, b=b.const('f64', float(BK_PRESS)))
-    vnv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.VS_VIL_N), fb.dyn(vno))
-    fb.op('JNull', reg=vnv, offset=skip)
-    vnq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=vnq, src=vnv)
-    fb.op('JSGt', a=vnq, b=b.const('f64', 1), offset=skip)
-    fb.op('Mul', dst=ffneed, a=ffh, b=b.const('f64', float(BC_FF_K_SOLO)))
+    fb.label(skip + 'k')
+    vsk = fb.reg(cx.t('f64'))
+    vs_bar_k(fb, b, cx, helpers, st, fac, ffv, vsk, bk_press=BK_PRESS, solo_k=BC_FF_K_SOLO, new_ids=new_ids)
+    fb.op('Mul', dst=ffneed, a=ffh, b=vsk)
     fb.label(skip)
 
 

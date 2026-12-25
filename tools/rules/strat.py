@@ -36,7 +36,7 @@ from rules.intel import _rec_get, _rec_of, _seen_map
 from rules.bkcamp.shared import _arrive_gate
 from rules.bkcamp.vstrike import vs_yield
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE, _can_pay
-from rules.pressready import _camp_holds, _press_reach, _launch_ready, _army_ready  # noqa: F401  raid.py imports some via strat
+from rules.pressready import _camp_holds, _press_reach, _launch_ready, _army_ready, emit_strat_emerg_caps  # noqa: F401  raid.py imports some via strat
 from rules.siegeforecast import SIEGE_WINDOW_CAP
 
 POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # index RECOVER_POST = recover
@@ -896,9 +896,13 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Call2', dst=tq, fun=helpers['tension'], arg0=fac, arg1=ve)
     fb.op('Mul', dst=tq, a=tq, b=_ratio(fb, b, PRESS - ENTER))
     fb.op('Sub', dst=prx, a=press, b=tq)
-    fb.op('JFalse', cond=bkp, offset='bkp_x')  # the leader's village: soft at BK_PRESS at most
-    fb.op('JSLte', a=prx, b=_ratio(fb, b, BK_PRESS), offset='bkp_x')
-    fb.op('Mov', dst=prx, src=_ratio(fb, b, BK_PRESS))
+    rfar = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rfar, src=_ratio(fb, b, RAID_OWNED_FAR))
+    fb.op('JFalse', cond=bkp, offset='bkp_x')  # the leader's village: soft at BK_PRESS (or Hegemony Emergency cap) at most
+    fb.op('Mov', dst=tq, src=_ratio(fb, b, BK_PRESS))
+    emit_strat_emerg_caps(fb, b, cx, _state(fb, b, cx), fac, vo, tq, rfar)
+    fb.op('JSLte', a=prx, b=tq, offset='bkp_x')
+    fb.op('Mov', dst=prx, src=tq)
     fb.label('bkp_x')
     fb.op('Mul', dst=r, a=h, b=prx)
     fb.op('JFalse', cond=bkp, offset='kb_n')
@@ -941,7 +945,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     rdq, rdn = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Call3', dst=rdq, fun=helpers['joint'], arg0=fac, arg1=ve, arg2=t_true)
     fb.op('Add', dst=rdq, a=rdq, b=m)
-    fb.op('Mul', dst=rdn, a=h, b=_ratio(fb, b, RAID_OWNED_FAR))
+    fb.op('Mul', dst=rdn, a=h, b=rfar)
     fb.op('SDiv', dst=rdn, a=rdn, b=tf)
     fb.op('JSGte', a=rdq, b=rdn, offset='rdy_ok')
     fb.op('Incr', dst=kwr)

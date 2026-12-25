@@ -37,7 +37,7 @@ new villages"; experts build one as soon as 1000 Solari + 500 Plascrete exist (C
 Log `mrank`: f, k, sc (vanilla), w (days to pay), new. Log `mdead`: f, k, sc (vanilla), why (`space` | `use`).
 Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.build import _af_can, _nan_f
+from rules.build import _AF_READY, _af_can, _nan_f
 from rules.reserve import put_cost
 
 CP_RES = 13   # resource sheet index of CommandPoint (net a day = free Command Points)
@@ -47,6 +47,18 @@ ECON_MAIN_KINDS = (
     'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks',
     'Main_ChoamBranch', 'Main_IntelAgency', 'Main_Monument', 'Main_ResearchCenter',
 )
+MIL_CP_KINDS = ('Main_Barracks', 'Main_MilitaryAcademy')
+MAINB_MIL_CP_FREE = 5         # free CP below which Main_Command / Main_Barracks / Main_MilitaryAcademy get CP-cap priority
+MAINB_MIL_MIN_STRUCTS = 6     # min owned structures for Main_Barracks / Main_MilitaryAcademy CP-cap priority
+MAINB_MIL_CP_BONUS = 60       # strong CP-cap boost for Main_Barracks / Main_MilitaryAcademy (behind Main_Command)
+MAINB_SGB_MIN_STRUCTS = 6     # min owned structures for early dfuel SpacingGuildBranch ranking & reservation
+MAINB_SGB_EARLY_T = 2800      # game time cutoff for early dfuel SpacingGuildBranch priority once FC >= 10
+MAINB_SGB_FC_GROSS = 20       # target gross FuelCell production for SpacingGuildBranch priority
+MAINB_SGB_FC_FREE = 10        # target free FuelCell threshold for SpacingGuildBranch priority
+MAINB_SGB_FC_MIN = 10         # minimum gross FuelCell production before early SpacingGuildBranch boost fires
+MAINB_SGB_BONUS = 50          # SpacingGuildBranch score bonus (+45 MAINB_RANK + 50 + wonder-steer ~15 = ~110)
+MAINB_SGB_SOL_NET = 25        # min net Solari/day for SpacingGuildBranch (-20 Sol/d upkeep)
+MAINB_SGB_WAT_NET = 6         # min net Water/day for SpacingGuildBranch (-3 Water/d upkeep)
 MAINB_DIST_BONUS = 25         # ImpBase district progression / completion score bonus
 MAINB_MONUMENT_BONUS = 40     # ImpBase Main_Monument score bonus once >= 1 non-Econ L2/L3 district is completed
 MAINB_MONUMENT_EC_BONUS = 95  # ImpBase Main_Monument bonus when Economy L2/L3 (n_ec >= 2) is active (beats IntelAgency +85)
@@ -85,19 +97,17 @@ _BANK_REFS = ('Landsraad_CharterInvestmentCost_MRatio', 'Votes_Loss_VoteRatioToT
 
 
 def main_use():
-    """{building id: 'recruit' | 'bank'} for the `Main_*` kinds whose benefit has a usable-now test (data `building` first state
-    attributes): 'recruit' = it gives a resource of _RECRUIT_RES (units to field: needs free Command Points), 'bank' = it gives
-    Influence capacity (`TRes_Max_Flat` on Influence) or a charter-cost / vote-refund attribute (needs an Influence bank). A kind with
-    anything else (Barracks, Command Post, Embassy, ...) has no test and is never dropped for use."""
+    """{building id: 'bank'} for the `Main_*` kinds whose benefit has a usable-now test (data `building` first state
+    attributes): 'bank' = it gives Influence capacity (`TRes_Max_Flat` on Influence) or a charter-cost / vote-refund
+    attribute (needs an Influence bank). `Main_RecruitCenter` and `Main_MilitaryAcademy` are never killed when CP-capped
+    so military districts, training slots, and Manpower recovery keep building under CP pressure."""
     out = {}
     for r in game_rows('building', False):
         if not str(r['id']).startswith('Main_'):
             continue
         for a in ((r.get('states') or [{}])[0].get('attributes') or []):
             res = (a.get('target') or {}).get('resource')
-            if res in _RECRUIT_RES and a.get('ref') in ('TRes_Prod_Flat', 'TRes_Prod_ARatio', 'TRes_Max_Flat'):
-                out[r['id']] = 'recruit'
-            elif a.get('ref') in _BANK_REFS or (a.get('ref') == 'TRes_Max_Flat' and res == 'Influence'):
+            if a.get('ref') in _BANK_REFS or (a.get('ref') == 'TRes_Max_Flat' and res == 'Influence'):
                 out.setdefault(r['id'], 'bank')
     return out
 
@@ -154,11 +164,29 @@ def _cp_thr(fb, b, cx, need, need_d, fac=1):
     return thr
 
 
+def _sgb_cost():
+    """((resource index, cost qty), ...) for SpacingGuildBranch from CDB."""
+    ridx = {r['id']: i for i, r in enumerate(game_rows('resource', False))}
+    for r in game_rows('building', False):
+        if r.get('id') == 'SpacingGuildBranch':
+            return tuple((ridx[c['res']], float(c.get('qty') or 0))
+                         for c in ((r.get('states') or [{}])[0].get('cost') or [])
+                         if c.get('res') in ridx and float(c.get('qty') or 0) > 0)
+    return ()
+
+
+def _emit_struct_gate(fb, b, cx, fac, min_structs, fail_lbl):
+    """Jump to `fail_lbl` unless `fac` owns >= `min_structs` structures."""
+    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset=fail_lbl)
+    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', min_structs), offset=fail_lbl)
+
+
 def reach_days(fb, b, cx, fac, ks, dst):
     """dst (f64 reg) = the days a pick's shortfall may take to pay for the reservation to hold it (`ks`: the kind, a String reg, or None
     when the caller knows it is the Command Post; `fac`: the faction): RESERVE_DAYS (20), ECON_MAIN_RESERVE_DAYS (45) for
-    Solari/Intel-generating Main Base buildings (`ECON_MAIN_KINDS`), and for the Command Post of a faction at its CP cap (net
-    CommandPoint below the cheapest army unit's upkeep) the days left."""
+    Solari/Intel-generating Main Base buildings (`ECON_MAIN_KINDS`), CP-capped `Main_Barracks`/`Main_MilitaryAcademy`,
+    early `dfuel` `SpacingGuildBranch` / `Main_FusionPlant`, and for the Command Post of a faction at its CP cap the days left."""
     need = cp_need()
     need_d = min(need.values()) if need else 3.0
     done = _uid('mrh')
@@ -170,6 +198,22 @@ def reach_days(fb, b, cx, fac, ks, dst):
             fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
             fb.op('JAlways', offset=done)
             fb.label(nx)
+        for mk_ in MIL_CP_KINDS:
+            nm = _uid('mrm')
+            fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(mk_))), b=b.const('i32', 0), offset=nm)
+            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)),
+                  b=b.const('f64', MAINB_MIL_CP_FREE), offset=done)
+            _emit_struct_gate(fb, b, cx, fac, MAINB_MIL_MIN_STRUCTS, done)
+            fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
+            fb.op('JAlways', offset=done)
+            fb.label(nm)
+        nsg = _uid('mrs')
+        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpacingGuildBranch'))), b=b.const('i32', 0), offset=nsg)
+        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=done)
+        _emit_struct_gate(fb, b, cx, fac, MAINB_SGB_MIN_STRUCTS, done)
+        fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
+        fb.op('JAlways', offset=done)
+        fb.label(nsg)
         nfp = _uid('mrf')
         fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_FusionPlant'))), b=b.const('i32', 0), offset=nfp)
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=done)
@@ -181,7 +225,9 @@ def reach_days(fb, b, cx, fac, ks, dst):
         fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset=done)
     thr = _cp_thr(fb, b, cx, need, need_d, fac)
     cp_free = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES))
-    fb.op('JSGte', a=cp_free, b=thr, offset=done + 'u')
+    fb.op('JSLt', a=cp_free, b=thr, offset=done + 'c')
+    fb.op('JSGte', a=cp_free, b=b.const('f64', MAINB_MIL_CP_FREE), offset=done + 'u')
+    fb.label(done + 'c')
     _days_left(fb, b, cx, dst)
     fb.op('JAlways', offset=done)
     fb.label(done + 'u')
@@ -398,6 +444,99 @@ def _emit_research_center_bonus(fb, b, cx, ks, res):
     fb.label(done)
 
 
+def _emit_mil_cp_bonus(fb, b, cx, ks, res):
+    """Add +MAINB_MIL_CP_BONUS to `Main_Barracks` and `Main_MilitaryAcademy` when CP-capped (`cp_free < 5`)
+    and `structs >= 6`, so military main-base infrastructure builds alongside `Main_Command`."""
+    u = _uid('mmcp')
+    done, hit = u + 'd', u + 'h'
+    for mk_ in MIL_CP_KINDS:
+        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(mk_))), b=b.const('i32', 0), offset=hit)
+    fb.op('JAlways', offset=done)
+    fb.label(hit)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)),
+          b=b.const('f64', MAINB_MIL_CP_FREE), offset=done)
+    _emit_struct_gate(fb, b, cx, 1, MAINB_MIL_MIN_STRUCTS, done)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_MIL_CP_BONUS))
+    fb.label(done)
+
+
+def _emit_can_district(fb, b, cx, s, up, ks, ok_lbl, space_lbl, end_lbl):
+    """Verify `ks` has a valid open district on active main base `s` using vanilla's `findBestDistrict(s, ks)`
+    followed by a single `checkAddUpgrade(up, ks, &d)` call. If `findBestDistrict` returns `-1` (domain district
+    full and no open compatible/empty district) or `checkAddUpgrade` returns `NotEnoughSpace`, jumps to `space_lbl`
+    (`mdead why=space`, `NaN`) so full districts never stall `checkBuildings` with repeated `r=77`."""
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', s), offset=end_lbl)
+    d_reg = b.call('logic.ai.$BuildingManager.findBestDistrict', s, ks)
+    fb.op('JSLt', a=d_reg, b=b.const('i32', 0), offset=space_lbl)
+    ca = cx.fn('logic.Upgrades.checkAddUpgrade')
+    cat = [a.value for a in cx.code.types[ca.type.value].definition.args]
+    cret = cx.code.types[ca.type.value].definition.ret.value
+    rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[cret].definition.constructs]
+    dref = fb.reg(cat[2])
+    fb.op('Ref', dst=dref, src=d_reg)
+    cnul = []
+    for t_ in cat[3:]:
+        r_ = fb.reg(t_)
+        fb.op('Null', dst=r_)
+        cnul.append(r_)
+    rr = fb.reg(cret)
+    fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, ks, dref] + cnul)
+    ri = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ri, value=rr)
+    for tn in _AF_READY:
+        fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset=ok_lbl)
+    fb.op('JEq', a=ri, b=b.const('i32', rnames.index('NotEnoughSpace')), offset=space_lbl)
+    fb.op('JAlways', offset=end_lbl)
+
+
+def _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, not_sgb_lbl, end_lbl):
+    """Rank and reserve `SpacingGuildBranch` earlier for `dfuel` factions (`structs >= 6`, safe near-base village,
+    `fc_cap >= 20` or `fc_free >= 10` or early `t <= 2800 & fc_cap >= 10`) so Cronos/Ship & Flagship unlock before
+    late game (`wonder-steer` outer to `mainrank` still vetoes front/centre/far villages and picks the best site)."""
+    u = _uid('msgb')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpacingGuildBranch'))),
+          b=b.const('i32', 0), offset=not_sgb_lbl)
+    if not sgb_cost:
+        fb.op('JAlways', offset=end_lbl)
+        return
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset=end_lbl)
+    s = b.cast(so, 'ent.Structure')
+    fb.op('JNull', reg=s, offset=end_lbl)
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=end_lbl)
+    z = b.call('ent.Entity.get_zone', s)
+    fb.op('JNull', reg=z, offset=end_lbl)
+    fb.op('JNotEq', a=b.field(z, 'owner'), b=1, offset=end_lbl)
+    fb.op('JSGt', a=_base_dist(fb, b, s, 1), b=b.const('f64', WONDER_BASE_R), offset=end_lbl)
+    up = b.field(s, 'upgrades')
+    fb.op('JNull', reg=up, offset=end_lbl)
+    fb.op('JFalse', cond=_af_can(fb, b, cx, up, ks, 0), offset=end_lbl)
+    _emit_struct_gate(fb, b, cx, 1, MAINB_SGB_MIN_STRUCTS, end_lbl)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', MAINB_SGB_SOL_NET), offset=end_lbl)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_WATER)),
+          b=b.const('f64', MAINB_SGB_WAT_NET), offset=end_lbl)
+    c_fc = b.const('i32', RES_FUEL)
+    fcc = b.call('ent.Faction.getCachedResProd', 1, c_fc)
+    fcn = b.call('ent.Faction.getCachedResNetProd', 1, c_fc)
+    fb.op('JSGte', a=fcc, b=b.const('f64', MAINB_SGB_FC_GROSS), offset=u + 'fc')
+    fb.op('JSGte', a=fcn, b=b.const('f64', MAINB_SGB_FC_FREE), offset=u + 'fc')
+    fb.op('JSGt', a=now, b=b.const('f64', MAINB_SGB_EARLY_T), offset=end_lbl)
+    fb.op('JSLt', a=fcc, b=b.const('f64', MAINB_SGB_FC_MIN), offset=end_lbl)
+    fb.label(u + 'fc')
+    w_sg = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=w_sg, src=b.const('f64', 0))
+    _wait_days(fb, b, cx, 1, sgb_cost, w_sg, end_lbl)
+    fb.op('JSGt', a=w_sg, b=b.const('f64', ECON_MAIN_RESERVE_DAYS), offset=end_lbl)
+    fb.op('JSGte', a=res, b=b.const('f64', 0), offset=u + 'p')
+    fb.op('Mov', dst=res, src=b.const('f64', 0))
+    fb.label(u + 'p')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK + MAINB_SGB_BONUS))
+    put_cost(fb, b, cx, 1, sgb_cost, rids, ks, res, now)
+    _throttle(fb, b, cx, 'mrank', 1, 60, end_lbl)
+    _log_ev(fb, b, cx, helpers, 'mrank', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('w', w_sg), ('new', res)])
+    fb.op('JAlways', offset=end_lbl)
+
+
 def build_main_rank(cx, helpers, new_ids, inner):
     """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by wonder-steer instead of `inner`
     (auth-build under it); see the module doc. NaN is kept. Fails safe: inner's score on error."""
@@ -409,7 +548,7 @@ def build_main_rank(cx, helpers, new_ids, inner):
     use = main_use()
     domains = main_domains()
     auth_set = set(auth_kinds())
-    nd = district_count()
+    sgb_cost = _sgb_cost()
     need = cp_need()
     need_d = min(need.values()) if need else 3.0
     rids = [x['id'] for x in game_rows('resource', False)]
@@ -429,6 +568,9 @@ def build_main_rank(cx, helpers, new_ids, inner):
     ks = b.cast(k, 'String')
     now = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    # Early dfuel SpacingGuildBranch ranking & reservation (village wonder; wonder-steer still vetoes unsafe sites)
+    _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, 'm_nsgb', 'end')
+    fb.label('m_nsgb')
     # Match ks against main_kinds() and dispatch by (cost_idx, kuse) into one shared ranking tail per distinct cost
     # (only 2 distinct costs across all Main_* kinds, keeping the frame tiny inside the nested score chain).
     cost_list = sorted(set(kinds.values()))
@@ -452,11 +594,7 @@ def build_main_rank(cx, helpers, new_ids, inner):
     fb.op('JNull', reg=s, offset='end')
     up = b.field(s, 'upgrades')
     fb.op('JNull', reg=up, offset='end')
-    for d_ in range(nd):   # a main base has several districts: the kind goes up if any of them takes it
-        fb.op('JTrue', cond=_af_can(fb, b, cx, up, ks, d_), offset='m_okd')
-    for d_ in range(nd):   # none takes it: full district -> NotEnoughSpace; any other refusal keeps vanilla's score
-        fb.op('JFalse', cond=_af_can(fb, b, cx, up, ks, d_, ('NotEnoughSpace',)), offset='end')
-    fb.op('JAlways', offset='dsp')
+    _emit_can_district(fb, b, cx, s, up, ks, 'm_okd', 'dsp', 'end')
     fb.label('m_okd')
 
     # Usable-now tests (emitted once)
@@ -522,12 +660,17 @@ def build_main_rank(cx, helpers, new_ids, inner):
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_CMD_UPK_BONUS))
     fb.label('m_cmdcp')
     thr_c = _cp_thr(fb, b, cx, need, need_d)
-    fb.op('JSGte', a=cmd_free, b=thr_c, offset='m_ncmd')
+    fb.op('JSLt', a=cmd_free, b=thr_c, offset='m_cmdgo')
+    fb.op('JSGte', a=cmd_free, b=b.const('f64', MAINB_MIL_CP_FREE), offset='m_ncmd')
+    fb.label('m_cmdgo')
     for ri_, qty_ in kinds.get('Main_Command', ()):
         if rids[ri_] == 'Solari':
             fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri_)), b=b.const('f64', qty_), offset='m_ncmd')
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RANK))
     fb.label('m_ncmd')
+
+    # Main_Barracks / Main_MilitaryAcademy CP-cap priority when cp_free < 5 & structs >= 6
+    _emit_mil_cp_bonus(fb, b, cx, ks, res)
 
     # Fusion Plant priority when dfuel & free FuelCell < MAINB_FUSION_FC (applies on any active Main Base)
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_FusionPlant'))), b=b.const('i32', 0), offset='m_nfp')

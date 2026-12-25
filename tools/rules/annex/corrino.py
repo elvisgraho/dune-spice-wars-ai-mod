@@ -9,13 +9,84 @@ from rules.common import _ratio, _uid
 
 CORRINO_ADJ_W = 1.65        # post-cost factor for getDistanceToPlayerBase == 1 (1 active Main Base)
 CORRINO_ADJ2_W = 2.2        # post-cost factor for dual-base overlap (>= 2 active Main Bases bordering z)
+CORRINO_B2_ADJ_W = 2.6      # post-cost factor for 1-hop Main Base ring once nb_bases >= 2 (sweep Base #2 ring)
+CORRINO_B2_ADJ2_W = 3.2     # post-cost factor for dual-base overlap once nb_bases >= 2
 CORRINO_ADJ1_FLAT = 50.0    # pre-cost flat bonus for 1 adjacent active Main Base (Solari/Water/cost/upkeep/+1 slot)
 CORRINO_ADJ2_FLAT = 100.0   # pre-cost flat bonus for dual-base overlap (buffs stack 2x natively)
+CORRINO_B2_RING_FLAT = 120.0  # extra pre-cost flat bonus on 1-hop ring once Base #2 lands (nb_bases >= 2)
+CORRINO_B2_NEU_FLAT = 80.0  # extra pre-cost flat bonus for neutral / freshly-liberated 1-hop Base #2 ring villages
+CORRINO_RING_WAIT_K = 2.0   # aswap hold: wait for a Corrino 1-hop ring t1 over a non-1-hop pick while c1 <= this * c2
+ANNEX_GEO_WAIT_K = 2.5      # aswap hold: wait for a needed 1st GeothermalEnergy t1 over a plain pick while c1 <= this * c2
 CORRINO_QUIRK_ANY = 20.0    # per reconned villageTrait on Corrino 1-hop (ImperialAdministration 2x ALL quirks; 2x dual)
 CORRINO_QUIRK_SOL_ADD = 10.0  # extra kicker per Solari/Econ quirk on Corrino 1-hop (2x dual)
 ANNEX_QUIRK_BASE = 12       # per Solari/Econ quirk for non-Corrino or non-1-hop villages
 SOL_QUIRK_IDS = ('Merchants', 'DataBrokers', 'SupplyChains', 'WaterTraders', 'GlassSculptors',
                  'IngeniousMind', 'HardWorkers', 'Versatile', 'DesertMiners', 'WellDiggers')
+
+
+def _has_fac_trait(fb, b, cx, obj, fac, tid, yes):
+    """Jump to `yes` when `obj` has trait `tid` for `fac` (TraitsManager.has arg4=forFaction, FoW-safe)."""
+    tm = b.call('ent.Object.get_traits', obj)
+    no = _uid('hfn')
+    fb.op('JNull', reg=tm, offset=no)
+    hf = cx.fn('logic.TraitsManager.has')
+    ha = [a.value for a in cx.code.types[hf.type.value].definition.args]
+    assert ha[4] == cx.t('ent.Faction'), f'TraitsManager.has arg4 mismatch: {ha[4]}'
+    regs = [tm, fb.string(tid)] + [fac if k == 4 else fb.reg(ha[k]) for k in range(2, len(ha))]
+    for k in range(2, len(ha)):
+        if k != 4:
+            fb.op('Null', dst=regs[k])
+    hr = fb.reg(cx.t('bool'))
+    fb.op('CallN', dst=hr, fun=hf.findex.value, args=regs)
+    fb.op('JTrue', cond=hr, offset=yes)
+    fb.label(no)
+
+
+def emit_count_active_bases(fb, b, cx, fac, is_cor):
+    """i32 register: count of active Main Bases in `fac.mainBases` when `is_cor` is True (else 0)."""
+    cnt = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cnt, src=b.const('i32', 0))
+    done, lp = _uid('nbd'), _uid('nbl')
+    fb.op('JFalse', cond=is_cor, offset=done)
+    mbs = b.field(fac, 'mainBases')
+    fb.op('JNull', reg=mbs, offset=done)
+    idx = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=idx, src=b.const('i32', 0))
+    b.loop_head(lp)
+    fb.op('JSGte', a=idx, b=b.field(mbs, 'length'), offset=done)
+    mb = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, idx), 'ent.Structure')
+    fb.op('Incr', dst=idx)
+    fb.op('JNull', reg=mb, offset=lp)
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mb), offset=lp)
+    fb.op('Incr', dst=cnt)
+    fb.op('JAlways', offset=lp)
+    fb.label(done)
+    return cnt
+
+
+def emit_need_geo(fb, b, cx, fac, geo_want, mine, mn, j, te, zi, min_structs):
+    """bool register: True when `geo_want`, `mn >= min_structs`, and `fac` owns 0 GeothermalEnergy villages."""
+    out = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=out, value=False)
+    done, lp, found = _uid('ngd'), _uid('ngl'), _uid('ngf')
+    fb.op('JFalse', cond=geo_want, offset=done)
+    fb.op('JSLt', a=mn, b=b.const('i32', min_structs), offset=done)
+    fb.op('Mov', dst=j, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=j, b=mn, offset=found)
+    t = b.cast(b.call('hl.types.ArrayObj.getDyn', mine, j), 'ent.Structure')
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=t, offset=lp)
+    fb.op('Mov', dst=te, src=t)
+    tz = b.call('ent.Entity.get_zone', te)
+    fb.op('JNull', reg=tz, offset=lp)
+    fb.op('JNotEq', a=b.field(tz, 'owner'), b=fac, offset=lp)
+    _has_fac_trait(fb, b, cx, tz, fac, 'GeothermalEnergy', done)
+    fb.op('JAlways', offset=lp)
+    fb.label(found)
+    fb.op('Bool', dst=out, value=True)
+    fb.label(done)
+    return out
 
 
 def emit_is_corrino(fb, b, cx, fac):
@@ -42,14 +113,16 @@ def build_quirk_map(fb, b, cx, one_f):
     return qmap
 
 
-def emit_corrino_pre_cost(fb, b, cx, fac, z, s2, is_cor, cor_dual, hz2, sc, qmap, qadd, k1, j, te, zi):
-    """Pre-cost Corrino 1-hop / dual-base detection, unconditional flat ring buff, and FoW-safe villageTraits quirks.
+def emit_corrino_pre_cost(fb, b, cx, fac, z, s2, se, is_cor, cor_dual, nb_bases, hz2, sc, qmap, qadd, k1, j, te, zi):
+    """Pre-cost Corrino 1-hop / dual-base detection, unconditional flat ring buff, Base #2 1-hop ring sweep,
+    and FoW-safe villageTraits quirks.
 
-    Sets `cor_dual` (bool). When `is_cor` and `hz2 == 1`, adds `CORRINO_ADJ1_FLAT` (+50) or `CORRINO_ADJ2_FLAT` (+100)
-    and credits EVERY reconned `villageTrait` (+20/+40) plus an extra Solari/Econ kicker (+10/+20). Other candidates
-    keep the base `+ANNEX_QUIRK_BASE` (+12) per reconned Solari/Econ quirk.
+    Sets `cor_dual` (bool). When `is_cor` and `hz2 == 1`, adds `CORRINO_ADJ1_FLAT` (+50) or `CORRINO_ADJ2_FLAT` (+100),
+    plus once Base #2 lands (`nb_bases >= 2`) adds `CORRINO_B2_RING_FLAT` (+120) and `CORRINO_B2_NEU_FLAT` (+80) for
+    neutral / freshly-liberated 1-hop ring villages; credits EVERY reconned `villageTrait` (+20/+40) plus an extra
+    Solari/Econ kicker (+10/+20). Other candidates keep `+ANNEX_QUIRK_BASE` (+12) per reconned Solari/Econ quirk.
     """
-    cd_l, cd_flat, cd_f2, cd_d = _uid('cdl'), _uid('cdf'), _uid('cd2'), _uid('cdd')
+    cd_l, cd_flat, cd_f2, cd_b2, cd_d = _uid('cdl'), _uid('cdf'), _uid('cd2'), _uid('cdb'), _uid('cdd')
     fb.op('Bool', dst=cor_dual, value=False)
     fb.op('JFalse', cond=is_cor, offset=cd_d)
     fb.op('JNotEq', a=hz2, b=b.const('i32', 1), offset=cd_d)
@@ -75,9 +148,14 @@ def emit_corrino_pre_cost(fb, b, cx, fac, z, s2, is_cor, cor_dual, hz2, sc, qmap
     fb.label(cd_flat)
     fb.op('JTrue', cond=cor_dual, offset=cd_f2)
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', CORRINO_ADJ1_FLAT))
-    fb.op('JAlways', offset=cd_d)
+    fb.op('JAlways', offset=cd_b2)
     fb.label(cd_f2)
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', CORRINO_ADJ2_FLAT))
+    fb.label(cd_b2)
+    fb.op('JSLt', a=nb_bases, b=b.const('i32', 2), offset=cd_d)
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', CORRINO_B2_RING_FLAT))
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', se), offset=cd_d)
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', CORRINO_B2_NEU_FLAT))
     fb.label(cd_d)
     # Reconned village quirks (FoW-safe via isReconnedFaction): Corrino 1-hop doubles ALL quirks + Solari kicker
     qk_r, qk_l, qk_d = _uid('qkr'), _uid('qkl'), _uid('qkd')
@@ -108,32 +186,105 @@ def emit_corrino_pre_cost(fb, b, cx, fac, z, s2, is_cor, cor_dual, hz2, sc, qmap
     fb.label(qk_d)
 
 
-def emit_corrino_cost_roi(fb, is_cor, sc, c, cmin):
-    """Apply an extra * cmin / c for Corrino (total cost factor (cmin / c)^2) to suppress far 2-hop pickWeight leaks."""
-    sk = _uid('croi')
+def emit_corrino_cost_roi(fb, b, is_cor, hz2, hs, exempt, nsp, is_geo, need_geo, sc, c, cmin):
+    """Apply an extra * cmin / c for Corrino (total cost factor (cmin / c)^2) to suppress far 2-hop
+    pickWeight leaks, EXCEPT on 1-hop Main Base ring villages (hz2 == 1), Spice #1/#2 (non-SPICE_ANY
+    with nsp < 2), or a needed 1st GeothermalEnergy village (need_geo)."""
+    sk, sp_chk, g_chk = _uid('croi'), _uid('crsp'), _uid('crge')
     fb.op('JFalse', cond=is_cor, offset=sk)
+    fb.op('JEq', a=hz2, b=b.const('i32', 1), offset=sk)
+    fb.op('JFalse', cond=hs, offset=sp_chk)
+    fb.op('JTrue', cond=exempt, offset=sp_chk)
+    fb.op('JSLt', a=nsp, b=b.const('i32', 2), offset=sk)
+    fb.label(sp_chk)
+    fb.op('JFalse', cond=is_geo, offset=g_chk)
+    fb.op('JTrue', cond=need_geo, offset=sk)
+    fb.label(g_chk)
     fb.op('Mul', dst=sc, a=sc, b=cmin)
     fb.op('SDiv', dst=sc, a=sc, b=c)
     fb.label(sk)
 
 
-def emit_corrino_post_cost(fb, b, is_cor, cor_dual, hz2, sc):
-    """Post-cost Corrino 1-hop Main Base ring multiplier: 1.65x (1 base) or 2.2x (dual-base overlap)."""
-    c2, cd = _uid('cor2'), _uid('cord')
+def emit_corrino_post_cost(fb, b, is_cor, cor_dual, nb_bases, hz2, sc):
+    """Post-cost Corrino 1-hop Main Base ring multiplier: 1.65x / 2.2x before Base #2,
+    raised to 2.6x / 3.2x once nb_bases >= 2 to sweep every unowned 1-hop Base #2 ring village."""
+    c2, b2, b2d, cd = _uid('cor2'), _uid('cob2'), _uid('cobd'), _uid('cord')
     fb.op('JFalse', cond=is_cor, offset=cd)
     fb.op('JNotEq', a=hz2, b=b.const('i32', 1), offset=cd)
+    fb.op('JSGte', a=nb_bases, b=b.const('i32', 2), offset=b2)
     fb.op('JTrue', cond=cor_dual, offset=c2)
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, CORRINO_ADJ_W))
     fb.op('JAlways', offset=cd)
     fb.label(c2)
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, CORRINO_ADJ2_W))
+    fb.op('JAlways', offset=cd)
+    fb.label(b2)
+    fb.op('JTrue', cond=cor_dual, offset=b2d)
+    fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, CORRINO_B2_ADJ_W))
+    fb.op('JAlways', offset=cd)
+    fb.label(b2d)
+    fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, CORRINO_B2_ADJ2_W))
     fb.label(cd)
+
+
+def emit_priority_holds(fb, b, cx, fac, is_cor, exempt, nsp, need_geo, t1, pick, gdb, gnull, cost_of, zero, c2, stand):
+    """Hold a Corrino 1-hop Main Base ring `t1` over a non-1-hop `pick` (c1 <= CORRINO_RING_WAIT_K * c2),
+    or a needed 1st GeothermalEnergy `t1` over a non-Geothermal `pick` (c1 <= ANNEX_GEO_WAIT_K * c2),
+    while earning Authority. Never blocks an affordable Spice #1/#2 `pick` (non-SPICE_ANY & nsp < 2)."""
+    sk, p_ok, chk_geo, do_cmp = _uid('phk'), _uid('php'), _uid('phg'), _uid('phc')
+    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)), b=zero, offset=sk)
+    zt1 = b.call('ent.Entity.get_zone', t1)
+    fb.op('JNull', reg=zt1, offset=sk)
+    zpk = b.call('ent.Entity.get_zone', pick)
+    fb.op('JNull', reg=zpk, offset=sk)
+    fb.op('JTrue', cond=exempt, offset=p_ok)
+    fb.op('JSGte', a=nsp, b=b.const('i32', 2), offset=p_ok)
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', zpk), offset=sk)
+    fb.label(p_ok)
+    k_mul = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=k_mul, src=zero)
+    h1, h2 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=h1, src=b.const('i32', 99))
+    fb.op('Mov', dst=h2, src=b.const('i32', 99))
+    # Rule 1: Corrino 1-hop Main Base ring t1 over non-1-hop pick (never blocks another 1-hop or needed 1st Geothermal)
+    fb.op('JFalse', cond=is_cor, offset=chk_geo)
+    fb.op('Call3', dst=h1, fun=gdb.findex.value, arg0=zt1, arg1=fac, arg2=gnull)
+    fb.op('JNotEq', a=h1, b=b.const('i32', 1), offset=chk_geo)
+    fb.op('Call3', dst=h2, fun=gdb.findex.value, arg0=zpk, arg1=fac, arg2=gnull)
+    fb.op('JEq', a=h2, b=b.const('i32', 1), offset=sk)
+    fb.op('JFalse', cond=need_geo, offset=chk_geo + 'r')
+    _has_fac_trait(fb, b, cx, zpk, fac, 'GeothermalEnergy', sk)
+    fb.label(chk_geo + 'r')
+    fb.op('Mov', dst=k_mul, src=_ratio(fb, b, CORRINO_RING_WAIT_K))
+    fb.op('JAlways', offset=do_cmp)
+    # Rule 2: Needed 1st GeothermalEnergy t1 over non-Geothermal pick (never blocks a Corrino 1-hop ring pick)
+    fb.label(chk_geo)
+    fb.op('JFalse', cond=need_geo, offset=sk)
+    _has_fac_trait(fb, b, cx, zt1, fac, 'GeothermalEnergy', chk_geo + 'y')
+    fb.op('JAlways', offset=sk)
+    fb.label(chk_geo + 'y')
+    _has_fac_trait(fb, b, cx, zpk, fac, 'GeothermalEnergy', sk)
+    fb.op('JFalse', cond=is_cor, offset=chk_geo + 'c')
+    fb.op('Call3', dst=h2, fun=gdb.findex.value, arg0=zpk, arg1=fac, arg2=gnull)
+    fb.op('JEq', a=h2, b=b.const('i32', 1), offset=sk)
+    fb.label(chk_geo + 'c')
+    fb.op('Mov', dst=k_mul, src=_ratio(fb, b, ANNEX_GEO_WAIT_K))
+    fb.label(do_cmp)
+    c1 = fb.reg(cx.t('f64'))
+    cost_of(b.cast(fb.dyn(t1), 'ent.Structure'), c1)
+    fb.op('JSLte', a=c1, b=zero, offset=sk)
+    cost_of(b.cast(fb.dyn(pick), 'ent.Structure'), c2)
+    fb.op('JSLte', a=c2, b=zero, offset=sk)
+    fb.op('Mul', dst=c2, a=c2, b=k_mul)
+    fb.op('JSLte', a=c1, b=c2, offset=stand)
+    fb.label(sk)
 
 
 def emit_bkden_exempt(fb, b, cx, fac, dne, dnmbs, dnmb, dnme, dnbi, dncor, gdb, gnull, keep_lbl):
     """Jump to `keep_lbl` when `dne` is within BUNKER_R of any active Main Base in `dnmbs` (fallback `dnmb`),
-    or is a Corrino 1-hop Main Base ring village (getDistanceToPlayerBase == 1)."""
-    fb_mb, mbl, chk_c1, done = _uid('dnfb'), _uid('dnml'), _uid('dnc1'), _uid('dned')
+    is a Corrino 1-hop Main Base ring village (getDistanceToPlayerBase == 1), or is a neutral Spice village
+    while a non-SPICE_ANY faction owns < 2 Spice villages."""
+    fb_mb, mbl, chk_c1, chk_sp, done = _uid('dnfb'), _uid('dnml'), _uid('dnc1'), _uid('dnsp'), _uid('dned')
     fb.op('JNull', reg=dnmbs, offset=fb_mb)
     fb.op('JSLte', a=b.field(dnmbs, 'length'), b=b.const('i32', 0), offset=fb_mb)
     fb.op('Mov', dst=dnbi, src=b.const('i32', 0))
@@ -151,10 +302,22 @@ def emit_bkden_exempt(fb, b, cx, fac, dne, dnmbs, dnmb, dnme, dnbi, dncor, gdb, 
     fb.op('Mov', dst=dnme, src=dnmb)
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset=keep_lbl)
     fb.label(chk_c1)
-    fb.op('JFalse', cond=dncor, offset=done)
     dnz = b.call('ent.Entity.get_zone', dne)
     fb.op('JNull', reg=dnz, offset=done)
+    fb.op('JFalse', cond=dncor, offset=chk_sp)
     dnhp = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=dnhp, fun=gdb.findex.value, arg0=dnz, arg1=fac, arg2=gnull)
     fb.op('JEq', a=dnhp, b=b.const('i32', 1), offset=keep_lbl)
+    fb.label(chk_sp)
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', dnz), offset=done)
+    dnk = b.field(fac, 'kind')
+    fb.op('JNull', reg=dnk, offset=chk_sp + 'k')
+    for nm in SPICE_ANY:
+        fb.op('JEq', a=b.call('String.__compare', dnk, fb.dyn(fb.string(nm))), b=b.const('i32', 0), offset=done)
+    fb.label(chk_sp + 'k')
+    nsd = fb.get(fac, 'cacheData', 'numSpiceVillages')
+    fb.op('JNull', reg=nsd, offset=done)
+    dnsp = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=dnsp, src=nsd)
+    fb.op('JSLt', a=dnsp, b=b.const('i32', 2), offset=keep_lbl)
     fb.label(done)

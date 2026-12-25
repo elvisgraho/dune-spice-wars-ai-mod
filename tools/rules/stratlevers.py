@@ -5,6 +5,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 from rules.vgate import gate_site
+from rules.vheg import emit_heg_emerg
 
 
 def strat_levers(cx, new_ids):
@@ -319,10 +320,24 @@ def strat_levers(cx, new_ids):
     fac = b.field(b.field(0, 'controller'), 'owner')
     fb.op('JNull', reg=fac, offset='end')
     pa = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spa'), fb.dyn(fac))
-    fb.op('JNull', reg=pa, offset='end')
+    fb.op('JNull', reg=pa, offset='emg')
     ab = fb.reg(cx.t('bool'))
     fb.op('SafeCast', dst=ab, src=pa)
-    fb.op('JFalse', cond=ab, offset='end')
+    fb.op('JTrue', cond=ab, offset='lift')
+    fb.label('emg')
+    plv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=plv, offset='end')
+    pli = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=pli, src=plv)
+    fb.op('JSLt', a=pli, b=b.const('i32', 1), offset='end')
+    vtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=vtv, offset='end')
+    vt = b.cast(vtv, 'ent.Faction')
+    fb.op('JNull', reg=vt, offset='end')
+    tier = fb.reg(cx.t('i32'))
+    emit_heg_emerg(fb, b, cx, _state(fb, b, cx), fac, vt, tier)
+    fb.op('JSLte', a=tier, b=b.const('i32', 0), offset='end')
+    fb.label('lift')
     fb.op('Mov', dst=res, src=b.const('f64', 100))
     fb.label('end')
     fb.end_try(guard)

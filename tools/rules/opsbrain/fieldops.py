@@ -30,7 +30,8 @@ BK_OP_MIN_HIT = 3      # minimum wave armies inside BASE_HIT_R or directly targe
 BK_OP_MIN_LOCK = 2     # minimum wave armies actively fighting on the base ring
 BK_OP_MIN_BASE = 2     # minimum wave armies directly attacking the Main Base (`getFightingTarget == blbe`) for MDefenseSabotage
 FIELD_OP_MIN_N = 3      # field-battle / border-siege ops: >= 3 own combat armies (and >= 3 visible enemies in normal mode)
-FIELD_ABUND_INTEL = 300.0  # Intel floor for abundant-ops major field-battle casting (outside MDefenseSabotage reserve)
+FIELD_ABUND_INTEL = 300.0  # Intel floor for abundant-ops major field-battle casting (outside Phase >= 1 kit reserve)
+FIELD_P0_INTEL = 150.0     # Intel floor for Phase-0 field-battle / siege casting of held tactical ops (outside Phase >= 1 kit reserve)
 FIELD_ABUND_OPS = 3     # unused complete ops floor for abundant-ops major field-battle casting
 FIELD_MAJOR_H = 100000.0  # visible enemy power H threshold for abundant-ops major field battle
 FIELD_ABUND_MIN_N = 2   # min own combat armies for abundant-ops major field battle / foothold siege
@@ -235,15 +236,38 @@ def _bk_emp_op(fb, b, cx, o_, lst, fac, t, state, opblock):
 
 
 def _abundant_ops(fb, b, cx, lst, fac):
-    """bool register: True when `fac` has abundant Intel (>= FIELD_ABUND_INTEL) OR holds >= FIELD_ABUND_OPS unused
-    complete ops, AND is NOT actively reserving Intel for MDefenseSabotage (`KIT_KEEP[fac]` is null)."""
+    """bool register: True when `fac` has abundant Intel (>= FIELD_ABUND_INTEL), holds >= FIELD_ABUND_OPS unused
+    complete ops, OR is in Phase 0 of a campaign with Intel >= FIELD_P0_INTEL (150), AND is NOT actively reserving
+    Intel for a Phase >= 1 MDefenseSabotage strike (`KIT_KEEP[fac]` non-null while campaign `PHASE >= 1`)."""
     u = _uid('fab')
     ab = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ab, value=False)
+    in_p0 = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=in_p0, value=False)
+    in_p1 = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=in_p1, value=False)
+    bkt = _bk_target(fb, b, cx, fac, u + 'nbk')
+    kbe = bks.camp_base(fb, b, cx, fac, bkt, u + 'p0')
+    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(kbe))
+    fb.op('JNull', reg=phv, offset=u + 'p0')
+    phi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=phi, src=phv)
+    fb.op('JSGte', a=phi, b=b.const('i32', 1), offset=u + 'p1')
+    fb.label(u + 'p0')
+    fb.op('Bool', dst=in_p0, value=True)
+    fb.op('JAlways', offset=u + 'nbk')
+    fb.label(u + 'p1')
+    fb.op('Bool', dst=in_p1, value=True)
+    fb.label(u + 'nbk')
+    fb.op('JFalse', cond=in_p1, offset=u + 'k_ok')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_KEEP), fb.dyn(fac)),
           offset=u + 'd')
-    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
-          b=b.const('f64', FIELD_ABUND_INTEL), offset=u + 'y')
+    fb.label(u + 'k_ok')
+    fi = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
+    fb.op('JSGte', a=fi, b=b.const('f64', FIELD_ABUND_INTEL), offset=u + 'y')
+    fb.op('JFalse', cond=in_p0, offset=u + 'ops')
+    fb.op('JSGte', a=fi, b=b.const('f64', FIELD_P0_INTEL), offset=u + 'y')
+    fb.label(u + 'ops')
     fb.op('JNull', reg=lst, offset=u + 'd')
     nh, hi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=nh, src=b.const('i32', 0))

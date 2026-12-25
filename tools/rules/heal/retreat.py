@@ -216,6 +216,16 @@ def build_mission(cx):
     fb.op('Bool', dst=res, value=True)
     fb.op('JAlways', offset='end')
     fb.label('nobc')
+    # Active structure/village occupation by `fac` (including campaign footann / orderless keepers): on a mission.
+    oc = b.field(1, 'occupiedStructure')
+    fb.op('JNull', reg=oc, offset='noocc')
+    sg = b.field(oc, 'siege')
+    fb.op('JNull', reg=sg, offset='noocc')
+    fb.op('JNull', reg=b.field(sg, 'occupationAction'), offset='noocc')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=0, offset='noocc')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, 1), offset='noocc')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', 1), b=_ratio(fb, b, LIFE_CRIT), offset='bcyes')
+    fb.label('noocc')
     ctrl = b.field(0, 'aiController')
     fb.op('JNull', reg=ctrl, offset='end')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
@@ -589,8 +599,8 @@ def _rt_trivial(rc):
 
 def _rt_capside(rc):
     """Pick a refuge: a skirmish beside one of our captures is no retreat (balance RETREAT + 0.01)."""
-    (fb, cx, bal, r, b, cxp, cyp, zero, p, pw, tot, en, helpers, new_ids, ok, purs, triv, zforce,) = _take(
-        rc, 'fb cx bal r b cxp cyp zero p pw tot en helpers new_ids ok purs triv zforce')
+    (fb, cx, bal, r, b, cxp, cyp, zero, p, pw, tot, en, helpers, new_ids, ok, purs, zforce,) = _take(
+        rc, 'fb cx bal r b cxp cyp zero p pw tot en helpers new_ids ok purs zforce')
     # capture side fight: a fight CAPS_MIN..LOCAL from the target of one of our Military orders in Action whose
     # armies at the target (within CAPL_R) outweigh ours in this fight is a skirmish beside the capture: no retreat
     # (vanilla's retreat cancels every related order: Fremen's 11-army Annex of Had-fir, winning 12:1, was cancelled
@@ -646,7 +656,6 @@ def _rt_capside(rc):
         fb.op('JSGt', a=bal, b=r, offset='cso_d')
         fb.op('JTrue', cond=zforce, offset='cso_d')
         fb.op('JTrue', cond=purs, offset='cso_d')
-        fb.op('JTrue', cond=triv, offset='cso_d')
         oh_fn = helpers.get('_occ_hold')
         if oh_fn is None:
             oh_fn = _build_occ_hold(cx, helpers, pw)

@@ -43,7 +43,7 @@ trap, the vanilla score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 
-TURRET_EXPOSED_SOL = 40  # min net Solari/day for static map-exposure MissileBattery (standing threat stnd stays unconditional)
+TURRET_EXPOSED_SOL = 100  # min net Solari/day for static map-exposure MissileBattery (standing threat stnd stays unconditional)
 
 
 def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=None):
@@ -627,12 +627,12 @@ def build_spice_first(cx, helpers, new_ids, inner):
     fb.label('afrem_ok')
     fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, airfield] + gkn)
     fb.op('JNotNull', reg=ku, offset='afno')  # its Airfield stands or goes up: the Refinery's turn
-    fb.op('JTrue', cond=_af_behind(fb, b, cx, sfe, 1, 'afno'), offset='afno')
     sp = _af_spaced(fb, b, cx, s, sfe, 1, airfield, gk, gkn, ku)
     cs = _af_camp_stage_clear(fb, b, cx, s, sfe, 1, airfield, gk, gkn, ku, sp, db)
+    fb.op('JTrue', cond=cs, offset='afwant')
+    fb.op('JTrue', cond=_af_behind(fb, b, cx, sfe, 1, 'afno'), offset='afno')
     fb.op('JTrue', cond=sp, offset='afno')
-    fb.op('JTrue', cond=is_rem, offset='afwant')
-    fb.op('JFalse', cond=cs, offset='afno')
+    fb.op('JFalse', cond=is_rem, offset='afno')
     fb.label('afwant')
     fb.op('JFalse', cond=_af_can(fb, b, cx, up, airfield), offset='afno')
     _throttle(fb, b, cx, 'rfaf', sfe, 60, 'end')
@@ -694,7 +694,7 @@ def build_wonder(cx, helpers, new_ids, inner):
     fb.op('JNull', reg=k, offset='end')
     ks = b.cast(k, 'String')
     zi = b.const('i32', 0)
-    base, boost = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    base = fb.reg(cx.t('f64'))
     bpre = fb.reg(cx.t('String'))
     names = sorted(WONDER_COST)
     for n_, wid in enumerate(names):
@@ -916,9 +916,11 @@ def _af_can(fb, b, cx, up, airfield, district=0, only=None):
 
 AF_CAMP_BASE_MIN = 250    # min distance from our nearest active main base (has built-in Airfield) for any Airfield
 AF_CAMP_FWD_MIN = 150     # ... lowered for forward camp-stage hub when target base is > AF_CAMP_TARGET_FAR from our nearest active base
-AF_CAMP_TARGET_FAR = 350  # target enemy main base distance from our nearest active main base to allow AF_CAMP_FWD_MIN
+AF_CAMP_TARGET_FAR = 300  # target enemy main base distance from our nearest active main base to allow AF_CAMP_FWD_MIN
 AF_CAMP_FWD_GAIN = 50     # min straight-line reduction (bd_be - dse) to qualify under AF_CAMP_FWD_MIN
 AF_CAMP_STAGE_MIN = 90    # matches bkcamp BC_STAGE_MIN: staging structures stand outside the target base's guns (range 80)
+AF_CAMP_SPACING = 150     # relaxed Airfield spacing for level-2 theater shifts (blocks adjacent dupes, allows new-theater hub)
+AF_CAMP_EXTRA = 70        # extra score atop AF_BONUS (100 -> 170) for camp_stage Airfield to beat Main_* reservations
 
 
 def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, db):
@@ -935,7 +937,6 @@ def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, d
     u = _uid('afcs')
     camp = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=camp, value=False)
-    fb.op('JTrue', cond=spaced, offset=u + 'd')
     fb.op('JSLte', a=db, b=b.const('f64', AF_CAMP_FWD_MIN), offset=u + 'd')
     bks.plan_level_below(fb, b, cx, fac, 2, u + 'd')
     ld = _bk_target(fb, b, cx, fac, u + 'd')
@@ -980,8 +981,9 @@ def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, d
     fb.op('JNull', reg=sup, offset=u + 'l')
     fb.op('CallN', dst=ku, fun=gk.findex.value, args=[sup, airfield] + gkn)
     fb.op('JNull', reg=ku, offset=u + 'cl')
-    # existing Airfield at `st`: still blocks `s` if it sits at least as close to `be` (spacing already enforced above)
+    # existing Airfield at `st`: blocks `s` if closer/equal to `be` or within AF_CAMP_SPACING (relaxed from AF_SPACING for theater shifts)
     fb.op('JSLte', a=dst_, b=dse, offset=u + 'd')
+    fb.op('JSLt', a=b.call('ent.Entity.getDistTo', se, me), b=b.const('f64', AF_CAMP_SPACING), offset=u + 'd')
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'cl')
     # A closer empty site must qualify for the same staging exception as s (same base-min gate, not spaced by
@@ -1095,16 +1097,12 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     behind = _af_behind(fb, b, cx, se, 1, 'end')
     spaced = _af_spaced(fb, b, cx, s, se, 1, airfield, gk, gkn, ku)
     camp_stage = _af_camp_stage_clear(fb, b, cx, s, se, 1, airfield, gk, gkn, ku, spaced, db)
-    want_pos = fb.reg(cx.t('bool'))
-    fb.op('Mov', dst=want_pos, src=is_rem)
-    fb.op('JTrue', cond=want_pos, offset='wpos')
-    fb.op('Mov', dst=want_pos, src=camp_stage)
-    fb.label('wpos')
     fb.op('JFalse', cond=isaf, offset='bat')
     # --- Airfield pair
+    fb.op('JTrue', cond=camp_stage, offset='boost')
     fb.op('JTrue', cond=behind, offset='veto_b')
     fb.op('JTrue', cond=spaced, offset='veto_s')
-    fb.op('JTrue', cond=want_pos, offset='boost')
+    fb.op('JTrue', cond=is_rem, offset='boost')
     fb.op('Mov', dst=why, src=fb.string('near'))
     fb.op('JAlways', offset='veto')  # neither remote nor camp_stage: near-base territories don't need Airfields
     fb.label('veto_b')
@@ -1140,9 +1138,12 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     # its worth against a waiting reservation (rules/reserve.py hold, map `tdv`): the vanilla score for normal remote
     # airfields (logistics, not a defence that outbids a main-base building); a camp-stage Airfield keeps its boosted
     # worth so an active level-2 base-kill campaign is not held back by a waiting main-base building
-    fb.op('JTrue', cond=camp_stage, offset='tdv_skip')
+    fb.op('JTrue', cond=camp_stage, offset='tdv_camp')
     from rules.econ import _sub_map   # local: econ imports this module
     b.call('haxe.ds.StringMap.set', _sub_map(fb, b, cx, 'tdv', up), airfield, fb.dyn(res))
+    fb.op('JAlways', offset='tdv_skip')
+    fb.label('tdv_camp')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', AF_CAMP_EXTRA))
     fb.label('tdv_skip')
     fb.op('Add', dst=res, a=res, b=b.const('f64', AF_BONUS))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'afw'), fb.dyn(se), fb.dyn(b.field(_state(fb, b, cx), 'time')))
@@ -1153,9 +1154,11 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     fb.op('JAlways', offset='end')
     # --- MissileBattery pair on a remote / camp-stage village: the Airfield first while one is wanted and can go up
     fb.label('bat')
-    fb.op('JFalse', cond=want_pos, offset='end')
+    fb.op('JTrue', cond=camp_stage, offset='bat_c')
+    fb.op('JFalse', cond=is_rem, offset='end')
     fb.op('JTrue', cond=behind, offset='end')
     fb.op('JTrue', cond=spaced, offset='end')
+    fb.label('bat_c')
     # a slot turret-steer freed for the battery (map `tres`, within TRES_T) is the battery's: deferring it would leave
     # the slot empty (turret-steer drops every other pair there meanwhile) and then hand it to the Airfield
     trv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tres'), fb.dyn(s))

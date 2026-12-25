@@ -61,7 +61,7 @@ left there (`lost` dropped it behind the leader's tentative 583 that it cut to 9
 each charter's first election is +20 Standing and 2000 Solari toward the Governor's 450, and the first one is the prerequisite.
 Row `ch` `deny`."""
 from rules.common import *  # noqa: F401,F403
-from rules.ballotviews import _faction_list, _open_votes, _null_arg, _pick_choice
+from rules.ballotviews import _faction_list, _open_votes, _null_arg, _pick_choice, _tally
 from rules.wrappers import _nul
 from rules.councilden import emit_defence, emit_pool_room
 from rules.hegvalue import RES_HEGEMONY
@@ -188,13 +188,19 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     _pick_choice(fb, b, cx, tr, 'self', fb.dyn(b.cast(fb.get(xf, 'kind'), 'String')), ch)
     fb.label(picked)
     fb.op('JNull', reg=ch, offset=nxt)   # not a candidate (immune, or the faction is not in the vote), or no No offered
-    # our vanilla ballot is replaced by ours (setVotes replaces the whole ballot of the resolution): the tally below is the others'
-    nz = _uid('clq')
-    fb.op('JSLte', a=b.call(CR + 'getPlayerVotes', tr, fac), b=zi, offset=nz)
-    b.call('logic.ai.Politics.setVotes', 0, tr, ch, zi)
-    fb.label(nz)
+    # do NOT zero our existing ballot before knowing whether we will place want > 0 or reclaim paid Influence:
+    # exclude our own current ballot on `tr` from `mine` / `theirs` via `_tally` so pooled free standing CouncilVotes
+    # preserved by `councilsteer` stay intact whenever `want == 0` and placed Influence is 0
+    prev, own_v, sink = (fb.reg(i32) for _ in range(3))
+    fb.op('Mov', dst=prev, src=b.call(CR + 'getPlayerVotes', tr, fac))
+    pdet = b.call(CR + 'getPlayerVoteDetails', tr, fac)
+    nul_c = _nul(fb, cx.t('EResolutionChoice'))
     mine, theirs, reach, acc = (fb.reg(i32) for _ in range(4))
     _open_votes(fb, b, cx, tr, facs, nf, ch, mine)
+    fb.op('Mov', dst=own_v, src=zi)
+    fb.op('Mov', dst=sink, src=zi)
+    _tally(fb, b, cx, pdet, ch, nul_c, own_v, sink)
+    fb.op('Sub', dst=mine, a=mine, b=own_v)
     # the opposition: the best other candidate's open votes (Bonus: the leader's alone)
     mb = cx.code.types[cx.t('EResolutionChoice')].definition
     fi = [k.name.resolve(cx.code) for k in mb.constructs].index('RCFaction')
@@ -225,6 +231,10 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.label(anyb)
     fb.label(anyc)
     _open_votes(fb, b, cx, tr, facs, nf, e, acc)
+    fb.op('Mov', dst=own_v, src=zi)
+    fb.op('Mov', dst=sink, src=zi)
+    _tally(fb, b, cx, pdet, e, nul_c, own_v, sink)
+    fb.op('Sub', dst=acc, a=acc, b=own_v)
     fb.op('JSLte', a=acc, b=theirs, offset=lq)
     fb.op('Mov', dst=theirs, src=acc)
     fb.op('JAlways', offset=lq)
@@ -258,9 +268,11 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     # less a whole cycle's income)
     lv, fl, lim, want = (fb.reg(i32) for _ in range(4))
     fb.op('Mov', dst=lv, src=b.call(LM + 'getFactionVotesLeft', lm, tr, fac, _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)))
+    fb.op('Add', dst=lv, a=lv, b=prev)
     fb.op('Mov', dst=fl, src=b.call(CR + 'getFreeVotes', tr, fac))
     rvq, av, line, net, plf = (fb.reg(f64) for _ in range(5))
     plc, pool, tot, w2 = (fb.reg(i32) for _ in range(4))
+    nonf, paid_tr, pi_oth, pool_tr, cut, kv, won = (fb.reg(i32) for _ in range(7))
     inf_reserve(fb, b, cx, fac, rvq)
     cap = emit_inf_cap(fb, b, cx, fac)
     fb.op('Mov', dst=net, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_INFLUENCE)))   # per game day
@@ -276,15 +288,28 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('Mov', dst=line, src=rvq)
     fb.label(ln)
     fb.op('Sub', dst=av, a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)), b=line)
-    # what our other ballots already pay is not above the line any more (a ballot of this pass counts for the next one)
+    # what our other ballots already pay is not above the line any more (exclude the Influence `prev` on `tr` itself
+    # pays, and credit any pooled free standing CouncilVotes already on `tr` that replacing `tr` reuses)
     fb.op('Mov', dst=plc, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)))
-    fb.op('ToSFloat', dst=plf, src=plc)
+    nf_z, pt_z = _uid('clnf'), _uid('clpt')
+    fb.op('Sub', dst=nonf, a=prev, b=fl)
+    fb.op('JSGte', a=nonf, b=zi, offset=nf_z)
+    fb.op('Mov', dst=nonf, src=zi)
+    fb.label(nf_z)
+    fb.op('Mov', dst=paid_tr, src=nonf)
+    fb.op('JSLte', a=paid_tr, b=plc, offset=pt_z)
+    fb.op('Mov', dst=paid_tr, src=plc)
+    fb.label(pt_z)
+    fb.op('Sub', dst=pi_oth, a=plc, b=paid_tr)
+    fb.op('Sub', dst=pool_tr, a=nonf, b=paid_tr)
+    fb.op('ToSFloat', dst=plf, src=pi_oth)
     fb.op('Sub', dst=av, a=av, b=plf)
     az = _uid('cla')
     fb.op('JSGte', a=av, b=b.const('f64', 0), offset=az)
     fb.op('Mov', dst=av, src=b.const('f64', 0))
     fb.label(az)
     fb.op('Add', dst=lim, a=b.to_int(av), b=fl)
+    fb.op('Add', dst=lim, a=lim, b=pool_tr)
     # the factions on our side that have not committed finish what one ballot cannot cover (module doc of rules/councilden.py): the
     # target and, on a Bonus vote or a denial, the racers are not on it
     e1, e2 = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
@@ -305,10 +330,12 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('JSLte', a=want, b=lv, offset=wz)
     fb.op('Mov', dst=want, src=zi)
     fb.label(wz)
+    fb.op('Mov', dst=won, src=zi)
     keep, wk = _uid('clp'), _uid('clk')
     fb.op('JSLte', a=gapr, b=zi, offset=keep)
     fb.op('Add', dst=tot, a=lim, b=pool)
     fb.op('JSGt', a=gapr, b=tot, offset=keep)   # not covered even with what the others can still add: nothing is spent
+    fb.op('Mov', dst=won, src=one)
     fb.op('Mov', dst=w2, src=lim)   # our share: what we may pay, within what we may still place, never above the margin
     fb.op('JSLte', a=w2, b=lv, offset=wk)
     fb.op('Mov', dst=w2, src=lv)
@@ -323,9 +350,37 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('JSLte', a=w2, b=want, offset=keep)
     fb.op('Mov', dst=want, src=w2)
     fb.label(keep)
-    sk = _uid('cls')
-    fb.op('JSLte', a=want, b=zi, offset=sk)
+    sk, do_set, trim_p, kv_fl, kv_z = (_uid(p) for p in ('cls', 'clset', 'cltr', 'clkvf', 'clkvz'))
+    fb.op('JSLte', a=want, b=zi, offset=trim_p)
+    # when not beating `gapr` (want came only from per-res free votes `fl`), never shrink `prev` below its free votes
+    fb.op('JNotEq', a=won, b=zi, offset=do_set)
+    fb.op('JSLte', a=prev, b=want, offset=do_set)
+    fb.op('JSLte', a=plc, b=zi, offset=sk)
+    fb.op('Add', dst=cut, a=plc, b=b.const('i32', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=cut, a=cut, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Mul', dst=cut, a=cut, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Sub', dst=kv, a=prev, b=cut)
+    fb.op('JSLte', a=kv, b=want, offset=do_set)
+    fb.op('Mov', dst=want, src=kv)
+    fb.label(do_set)
     b.call('logic.ai.Politics.setVotes', 0, tr, ch, want)
+    fb.op('JAlways', offset=sk)
+    fb.label(trim_p)
+    # want == 0: preserve pooled free standing CouncilVotes; only trim if prev > 0 and placed Influence > 0
+    fb.op('JSLte', a=prev, b=zi, offset=sk)
+    fb.op('JSLte', a=plc, b=zi, offset=sk)
+    fb.op('Add', dst=cut, a=plc, b=b.const('i32', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=cut, a=cut, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Mul', dst=cut, a=cut, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Sub', dst=kv, a=prev, b=cut)
+    fb.op('JSGte', a=kv, b=fl, offset=kv_fl)
+    fb.op('Mov', dst=kv, src=fl)
+    fb.label(kv_fl)
+    fb.op('JSGte', a=kv, b=zi, offset=kv_z)
+    fb.op('Mov', dst=kv, src=zi)
+    fb.label(kv_z)
+    fb.op('JSGte', a=kv, b=prev, offset=sk)
+    b.call('logic.ai.Politics.setVotes', 0, tr, ch, kv)
     fb.label(sk)
     now, ok = fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=now, src=b.call(CR + 'getPlayerVotes', tr, fac))

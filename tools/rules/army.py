@@ -11,6 +11,9 @@ which can be a permanent unit, or nothing at all when only unbuyable kinds carry
   refunds no permanent unit in the same pass. No temporary army: vanilla's refund runs unchanged. Logs `cpdis`
   (f, a, cp = its CP upkeep, free = net CP before).
 - hero: before vanilla's checkCommandPoint, the hero is chosen / rebuilt whenever its recruit check passes (_hero_step).
+- roster-upgrade: before vanilla's checkCommandPoint, when CP-capped with an unlocked higher-tier unit blocked solely
+  by CommandPoint (`checkRecruit == MissingUpkeepResources([CommandPoint])`), disbands at most 1 idle home T1 basic
+  infantry unit per UPG_T s so `doctrine.py` replaces early conscripts/fodder with Elites / Artillery Drones.
 - mp-gate: the Manpower goal tests in $AIUnits.pickBuyableUnit (compareGoals < -1 -> no unit; belowGoal per unit,
   the same test since units have no Manpower upkeep) are lifted: a unit is picked whenever it is affordable
   (canRecruit / the recruit cost check still apply). Logs `mpgate` (f, mp = Manpower stock) once per faction per
@@ -38,6 +41,264 @@ def _one_site(cx, caller, target):
 
 HERO_T = 10          # s: hero step pace per faction
 HERO_LOG_T = 60      # s: `hero` refusal log throttle per faction
+
+UPG_T = 75           # s: roster-upgrade disband cooldown per faction (1 unit per window)
+UPG_CP_FREE = 5.0    # free CP below this cannot fit a 5-CP Elite / Artillery Drone (matches doctrine CP_HOLD_FREE;
+                     # must be > 3 so a 3-CP Conscript disband from 0 -> 3 CP can take a second step 3 -> 6 CP)
+UPG_MIN_CAP = 45.0   # minimum CP cap before upgrading T1 roster (matches doctrine CP_HOLD_CAP)
+UPG_MIN_SOL = 600.0  # minimum Solari stock before disbanding a T1 unit to upgrade
+UPG_MIN_MP = 120.0   # minimum Manpower stock before disbanding a T1 unit to upgrade
+UPG_MIN_T = 2200.0   # s: midgame time gate (or UPG_MIN_HEG Hegemony)
+UPG_MIN_HEG = 5000.0 # Hegemony alternative to UPG_MIN_T for early-booming factions
+UPG_MIN_UNITS = 10   # minimum live CP-bearing armies before any upgrade disband
+UPG_T1_HIGH = 6      # T1 count that allows upgrading even with >= UPG_HI_CAP elites
+UPG_T1_LOW = 5       # T1 count that allows upgrading while elite/heavy count < UPG_HI_CAP
+UPG_HI_CAP = 4       # elite/heavy count threshold paired with UPG_T1_LOW
+UPG_HOME_R = 450.0   # max distance from active main base for a safe home disband candidate
+UPG_PROTECT = 3      # AIOrderType.Protect (MILITARY=1, DEFENSE=2, PROTECT=3)
+UPG_RES_HEG = 7      # resource sheet index of Hegemony (ent.Faction.getResource)
+
+
+def _new_smap(fb, b, cx):
+    r = fb.reg(cx.t('haxe.ds.StringMap'))
+    fb.op('New', dst=r)
+    v = fb.reg(cx.t('void'))
+    fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=r)
+    return r
+
+
+def _roster_upgrade_tables():
+    """Build-time (t1_ids, hi_ids, hi_by_fac) from data.cdb `unit`:
+    - t1_ids: basic early infantry (inherits Trooper / Ranged / Flanker, CP > 0, no Solari recruit cost, no FuelCell upkeep)
+    - hi_ids: higher-tier combat units counted toward elite/heavy roster (inherits Elite / Sardaukar / Ship, or CP >= 4 Drone)
+    - hi_by_fac: {faction: [recruitable base higher-tier unit ids]} tested via Structure.checkRecruit for pure CP-block."""
+    t1_ids, hi_ids, hi_by_fac = set(), set(), {}
+    for u in game_rows('unit', False):
+        fac = u.get('faction')
+        if not fac or fac in ('Landsraad', 'Locals', 'SpacingGuild'):
+            continue
+        costs = u.get('costs') or {}
+        up = {c.get('res'): float(c.get('qty') or 0) for c in (costs.get('upkeep') or [])}
+        rec = {c.get('res'): float(c.get('qty') or 0) for c in (costs.get('recruit') or [])}
+        cp = up.get('CommandPoint', 0.0)
+        if cp <= 0:
+            continue
+        uid = u['id']
+        inh = u.get('inherits')
+        base = (u.get('props') or {}).get('baseUnit')
+        if inh in ('Trooper', 'Ranged', 'Flanker') and up.get('FuelCell', 0.0) <= 0 and rec.get('Solari', 0.0) <= 0:
+            t1_ids.add(uid)
+        if inh in ('Elite', 'Sardaukar', 'Ship') or (inh == 'Drone' and cp >= 4):
+            hi_ids.add(uid)
+        if base is None and (inh in ('Elite', 'Sardaukar') or uid in ('C_Drone', 'V_Special', 'V_Drone')):
+            hi_by_fac.setdefault(fac, []).append(uid)
+    return sorted(t1_ids), sorted(hi_ids), {f: sorted(v) for f, v in sorted(hi_by_fac.items())}
+
+
+def _roster_upgrade_step(fb, b, cx, helpers, up_t):
+    """T1 -> T2/T3 roster upgrade when CP-capped (reg 0 = ResourceManager): at most 1 idle home T1 basic infantry
+    disbanded per UPG_T s when 0 <= cp_free < UPG_CP_FREE, cap >= UPG_MIN_CAP, Solari >= UPG_MIN_SOL, Manpower >=
+    UPG_MIN_MP, midgame (t >= UPG_MIN_T or Hegemony >= UPG_MIN_HEG), main base queue is empty, at least one higher-tier
+    unit of the faction is unlocked and blocked solely by CommandPoint (`checkRecruit == MissingUpkeepResources([CP])`),
+    no owned structure is fighting/under siege/occupied, total CP armies >= UPG_MIN_UNITS, and T1 count >= UPG_T1_HIGH
+    (or >= UPG_T1_LOW with elite/heavy count < UPG_HI_CAP). Logs `cpupg`."""
+    t1_ids, hi_ids, hi_by_fac = _roster_upgrade_tables()
+    if not t1_ids or not hi_by_fac:
+        return
+    cr = cx.fn('ent.Structure.checkRecruit')
+    crt = cx.code.types[cr.type.value].definition
+    er_def = cx.code.types[crt.ret.value].definition
+    er_names = [c.name.resolve(cx.code) for c in er_def.constructs]
+    mur_idx = er_names.index('MissingUpkeepResources')
+    marr_t = er_def.constructs[mur_idx].params[0].value
+    ug = fb.try_()
+    ctrl = b.field(0, 'controller')
+    fac = b.cast(b.field(ctrl, 'owner'), 'ent.Faction')
+    fb.op('JNull', reg=fac, offset='u_end')
+    ki = b.const('i32', CP_RES)
+    zero = b.const('f64', 0)
+    free = b.call('ent.Faction.getCachedResNetProd', fac, ki)
+    fb.op('JSLt', a=free, b=zero, offset='u_end')
+    fb.op('JSGte', a=free, b=b.const('f64', UPG_CP_FREE), offset='u_end')
+    cap = b.call('ent.Faction.getCachedResProd', fac, ki)
+    fb.op('JSLt', a=cap, b=b.const('f64', UPG_MIN_CAP), offset='u_end')
+    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSLt', a=sol, b=b.const('f64', UPG_MIN_SOL), offset='u_end')
+    mp = b.call('ent.Faction.getResource', fac, b.const('i32', MP_RES))
+    fb.op('JSLt', a=mp, b=b.const('f64', UPG_MIN_MP), offset='u_end')
+    t = b.field(_state(fb, b, cx), 'time')
+    fb.op('JSGte', a=t, b=b.const('f64', UPG_MIN_T), offset='u_mid')
+    heg = b.call('ent.Faction.getResource', fac, b.const('i32', UPG_RES_HEG))
+    fb.op('JSLt', a=heg, b=b.const('f64', UPG_MIN_HEG), offset='u_end')
+    fb.label('u_mid')
+    # Read-only cooldown gate (timestamp is stamped only when a disband is actually executed)
+    ump = _global_map(fb, b, cx, 'cpupg')
+    ulast = b.call('haxe.ds.ObjectMap.get', ump, fb.dyn(fac))
+    fb.op('JNull', reg=ulast, offset='u_cdok')
+    ulf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=ulf, src=ulast)
+    fb.op('Sub', dst=ulf, a=t, b=ulf)
+    fb.op('JSLt', a=ulf, b=b.const('f64', UPG_T), offset='u_end')
+    fb.label('u_cdok')
+    mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb, offset='u_end')
+    rq = b.cast(fb.get(mb, 'recruitments', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=rq, offset='u_rqok')
+    fb.op('JSGt', a=b.field(rq, 'length'), b=b.const('i32', 0), offset='u_end')
+    fb.label('u_rqok')
+    fk = b.cast(fb.get(fac, 'kind'), 'String')
+    fb.op('JNull', reg=fk, offset='u_end')
+    nulls = []
+    for arg_t in crt.args[2:]:
+        nr = fb.reg(arg_t.value)
+        fb.op('Null', dst=nr)
+        nulls.append(nr)
+    rr, marr, rnm = fb.reg(crt.ret.value), fb.reg(marr_t), fb.reg(cx.t('String'))
+    ri, mlen, mi = (fb.reg(cx.t('i32')) for _ in range(3))
+    is_cp = fb.reg(cx.t('bool'))
+    for fac_name, targets in hi_by_fac.items():
+        nf = _uid('uf')
+        fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string(fac_name))), b=b.const('i32', 0), offset=nf)
+        for hi_k in targets:
+            nk = _uid('uh')
+            fb.op('CallN', dst=rr, fun=cr.findex.value, args=[mb, fb.string(hi_k)] + nulls)
+            fb.op('EnumIndex', dst=ri, value=rr)
+            fb.op('JNotEq', a=ri, b=b.const('i32', mur_idx), offset=nk)
+            fb.op('EnumField', dst=marr, value=rr, construct=mur_idx, field=0)
+            fb.op('JNull', reg=marr, offset=nk)
+            fb.op('Mov', dst=mlen, src=b.field(marr, 'length'))
+            fb.op('JSLte', a=mlen, b=b.const('i32', 0), offset=nk)
+            fb.op('Bool', dst=is_cp, value=True)
+            fb.op('Mov', dst=mi, src=b.const('i32', 0))
+            ml, md = _uid('uml'), _uid('umd')
+            b.loop_head(ml)
+            fb.op('JSGte', a=mi, b=mlen, offset=md)
+            item = b.call('hl.types.ArrayObj.getDyn', marr, mi)
+            fb.op('Incr', dst=mi)
+            fb.op('JNull', reg=item, offset=nk)
+            fb.op('DynGet', dst=rnm, obj=item, field=cx.s('res'))
+            fb.op('JNull', reg=rnm, offset=nk)
+            fb.op('JEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('CommandPoint'))), b=b.const('i32', 0), offset=ml)
+            fb.op('Bool', dst=is_cp, value=False)
+            fb.op('JAlways', offset=md)
+            fb.label(md)
+            fb.op('JTrue', cond=is_cp, offset='u_hi_ok')
+            fb.label(nk)
+        fb.op('JAlways', offset='u_end')
+        fb.label(nf)
+    fb.op('JAlways', offset='u_end')
+    fb.label('u_hi_ok')
+    # Never upgrade-disband while any own main base or village is fighting, under siege, or occupied
+    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset='u_st_ok')
+    vi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=vi, src=b.const('i32', 0))
+    ve = fb.reg(cx.t('ent.Entity'))
+    b.loop_head('u_stl')
+    fb.op('JSGte', a=vi, b=b.field(sts, 'length'), offset='u_st_ok')
+    vd = b.call('hl.types.ArrayObj.getDyn', sts, vi)
+    fb.op('Incr', dst=vi)
+    vs = b.as_a(vd, 'ent.Structure', 'u_stl')
+    fb.op('Mov', dst=ve, src=vs)
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ve), offset='u_end')
+    vsg = b.field(vs, 'siege')
+    fb.op('JNull', reg=vsg, offset='u_stl')
+    fb.op('JTrue', cond=b.field(vsg, 'isUnderSiege'), offset='u_end')
+    fb.op('JNotNull', reg=b.field(vsg, 'besiegingFaction'), offset='u_end')
+    fb.op('JNotNull', reg=b.call('ent.comp.SiegeComponent.getOccupierFaction', vsg), offset='u_end')
+    fb.op('JAlways', offset='u_stl')
+    fb.label('u_st_ok')
+    t1_m, hi_m = _new_smap(fb, b, cx), _new_smap(fb, b, cx)
+    one_d = fb.dyn(b.const('i32', 1))
+    for t1_k in t1_ids:
+        b.call('haxe.ds.StringMap.set', t1_m, fb.string(t1_k), one_d)
+    for hi_u in hi_ids:
+        b.call('haxe.ds.StringMap.set', hi_m, fb.string(hi_u), one_d)
+    arr, alen = _my_armies(fb, b, fac, 'u_end')
+    ords = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Null', dst=ords)
+    aio = b.field(ctrl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset='u_ao')
+    fb.op('Mov', dst=ords, src=b.field(aio, 'orders'))
+    fb.label('u_ao')
+    nul = fb.reg(up_t)
+    fb.op('Null', dst=nul)
+    tot, t1c, hic, ai, oi, oix = (fb.reg(cx.t('i32')) for _ in range(6))
+    fb.op('Mov', dst=tot, src=b.const('i32', 0))
+    fb.op('Mov', dst=t1c, src=b.const('i32', 0))
+    fb.op('Mov', dst=hic, src=b.const('i32', 0))
+    best = fb.reg(cx.t('ent.Army'))
+    fb.op('Null', dst=best)
+    bkey, bup, upv, key = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('Mov', dst=bkey, src=b.const('f64', 1000000))
+    fb.op('Mov', dst=bup, src=zero)
+    ae = fb.reg(cx.t('ent.Entity'))
+    uk = fb.reg(cx.t('String'))
+    a = _army_loop(fb, b, arr, alen, ai, 'u_al', 'u_ad')
+    fb.op('Mov', dst=upv, src=b.call('ent.Entity.getUpkeep', a, ki, nul))
+    fb.op('JSLte', a=upv, b=zero, offset='u_al')
+    fb.op('Incr', dst=tot)
+    fb.op('Mov', dst=uk, src=b.cast(fb.get(a, 'kind'), 'String'))
+    fb.op('JNull', reg=uk, offset='u_al')
+    fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', hi_m, uk), offset='u_nhi')
+    fb.op('Incr', dst=hic)
+    fb.op('JAlways', offset='u_al')
+    fb.label('u_nhi')
+    fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', t1_m, uk), offset='u_al')
+    fb.op('Incr', dst=t1c)
+    fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', a), offset='u_al')
+    fb.op('Mov', dst=ae, src=a)
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='u_al')
+    fb.op('JNotNull', reg=b.field(a, 'occupiedStructure'), offset='u_al')
+    fb.op('JTrue', cond=b.call('ent.Army.isInHostileZone', a), offset='u_al')
+    az = b.call('ent.Entity.get_zone', ae)
+    fb.op('JNull', reg=az, offset='u_zok')
+    fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', az), offset='u_al')
+    fb.label('u_zok')
+    fb.op('JSGt', a=_base_dist(fb, b, ae, fac), b=b.const('f64', UPG_HOME_R), offset='u_al')
+    fb.op('JNull', reg=ords, offset='u_ook')
+    fb.op('Mov', dst=oi, src=b.const('i32', 0))
+    b.loop_head('u_ol')
+    fb.op('JSGte', a=oi, b=b.field(ords, 'length'), offset='u_ook')
+    oo = b.cast(b.call('hl.types.ArrayObj.getDyn', ords, oi), 'logic.ai.AIOrder')
+    fb.op('Incr', dst=oi)
+    fb.op('JNull', reg=oo, offset='u_ol')
+    ou = b.field(oo, 'units')
+    fb.op('JNull', reg=ou, offset='u_ol')
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(a)), offset='u_ol')
+    fb.op('JSGte', a=b.field(oo, 'phase'), b=b.const('i32', REGROUP), offset='u_al')
+    oot = b.field(oo, 'type')
+    fb.op('JNull', reg=oot, offset='u_ol')
+    fb.op('EnumIndex', dst=oix, value=oot)
+    fb.op('JEq', a=oix, b=b.const('i32', MILITARY), offset='u_al')
+    fb.op('JEq', a=oix, b=b.const('i32', DEFENSE), offset='u_al')
+    fb.op('JEq', a=oix, b=b.const('i32', UPG_PROTECT), offset='u_al')
+    fb.op('JAlways', offset='u_ol')
+    fb.label('u_ook')
+    fb.op('Mul', dst=key, a=upv, b=b.const('f64', 10))
+    fb.op('Add', dst=key, a=key, b=b.call('ent.Entity.get_lifeRatio', a))
+    fb.op('JSGte', a=key, b=bkey, offset='u_al')
+    fb.op('Mov', dst=bkey, src=key)
+    fb.op('Mov', dst=best, src=a)
+    fb.op('Mov', dst=bup, src=upv)
+    fb.op('JAlways', offset='u_al')
+    fb.label('u_ad')
+    fb.op('JSLt', a=tot, b=b.const('i32', UPG_MIN_UNITS), offset='u_end')
+    fb.op('JSGte', a=t1c, b=b.const('i32', UPG_T1_HIGH), offset='u_cok')
+    fb.op('JSLt', a=t1c, b=b.const('i32', UPG_T1_LOW), offset='u_end')
+    fb.op('JSGte', a=hic, b=b.const('i32', UPG_HI_CAP), offset='u_end')
+    fb.label('u_cok')
+    fb.op('JNull', reg=best, offset='u_end')
+    b.call('haxe.ds.ObjectMap.set', ump, fb.dyn(fac), fb.dyn(t))
+    dr = b.call('ent.Unit.disband', best)
+    dri = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=dri, value=dr)
+    drf = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=drf, src=dri)
+    _log_ev(fb, b, cx, helpers, 'cpupg', [('f', fb.get(fac, 'kind')), ('a', best), ('cp', bup), ('free', free),
+                                          ('t1', t1c), ('hi', hic), ('tot', tot), ('r', drf)])
+    fb.label('u_end')
+    fb.end_try(ug)
 
 
 def _hero_step(fb, b, cx, helpers):
@@ -170,6 +431,7 @@ def build_cp_overflow(cx, helpers, new_ids):
     fb.op('SetField', obj=0, field=cx.field(fb.regs[0], 'nextDisbandTime'), src=nt)
     fb.label('orig')
     fb.end_try(guard)
+    _roster_upgrade_step(fb, b, cx, helpers, up_t)
     fb.op('Call1', dst=void, fun=ccp.findex.value, arg0=0)
     fb.op('Ret', ret=void)
     w = fb.build()

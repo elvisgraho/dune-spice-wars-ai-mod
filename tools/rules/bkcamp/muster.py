@@ -6,8 +6,8 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
-from rules.bkcamp.capkeep import (_untarget_left, ff_gather_point, ff_militia_add, ff_send_cap, occ_uncontested_mine,
-                                    occhold_recenter, owned_member, siege_ours, skip_own_siege_order)
+from rules.bkcamp.capkeep import (_untarget_left, ff_gather_point, ff_militia_add, ff_owner_pw_floor, ff_send_cap,
+                                    occ_uncontested_mine, occhold_recenter, owned_member, siege_ours, skip_own_siege_order)
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.gohelper import emit_pri_foot_guard
@@ -333,15 +333,9 @@ def _emit_muster(c):
         # Atreides' at g1125, read H 388k = the armies standing within BC_FF_R; Atreides' unseen home stack (`rally` M 750k,
         # Mall 995k) came: `sfc` read theirs 526-666k for the same village. The launch gate's floor, `aimod_owner_pw`; 0 for a
         # neutral village)
-        ffoe = b.as_a(tgt, 'ent.Structure', lp + '_ow')
-        ffoq = fb.reg(cx.t('f64'))
-        fb.op('Call2', dst=ffoq, fun=helpers['owner_pw'], arg0=fac, arg1=ffoe)
-        fb.op('Mul', dst=ffoq, a=ffoq, b=_ratio(fb, b, BC_FF_OWN_W))
-        fb.op('JSLte', a=ffoq, b=ffh, offset=lp + '_ow')
-        fb.op('Mov', dst=ffh, src=ffoq)
-        fb.label(lp + '_ow')
+        ff_owner_pw_floor(fb, b, cx, helpers, st, fac, tgt, ffh, BC_FF_OWN_W, new_ids=c.new_ids)
         vs_turret(fb, b, cx, helpers, fac, tgt, ffh, fftu)  # the defender's turrets count
-        ff_militia_add(fb, cx, helpers, tgt, ffh, ffq, BC_FF_MIL, new_ids=c.new_ids)  # neutral: max(real militia, 45k); owned: BC_FF_MIL
+        ff_militia_add(fb, cx, helpers, tgt, ffh, ffq, BC_FF_MIL, new_ids=c.new_ids)  # real militia floored at 45k
         fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K))
         ffsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
         fb.op('JNull', reg=ffsv, offset=lp + '_ks')
@@ -349,7 +343,7 @@ def _emit_muster(c):
         fb.op('JFalse', cond=ffsb, offset=lp + '_ks')
         fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K_SOLO))
         fb.label(lp + '_ks')
-        vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc)  # a village strike's V: BK_PRESS bar, the partners' power joins ffp
+        vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc, ld=ld, helpers=helpers, new_ids=c.new_ids)
 
     # stepping stones (user 2026-10-25, match 61: Fremen, far from Arrakeen, did nothing for 17 min; it could have
     # taken villages to extend its reach): with no foothold candidate, a village nearer B than our
@@ -483,8 +477,7 @@ def _emit_muster(c):
     # (a third party's village too: our own raid would Pillage it and Devastate it under the pack; the leader's stays raidable)
     fb.op('JNull', reg=ffo, offset='ffl_hd')
     fb.op('JNotEq', a=ffo, b=ld, offset='ffl_hd')
-    vs_if(fb, vsm, ffc, be, 'ffl_hd')  # the leader's village stays raidable, but not the strike village while a pack can launch on it (`vs_released`: raid's foot hold)
-    fb.op('JAlways', offset='ffl_nc')
+    fb.op('JAlways', offset='ffl_nc')  # leader strike villages stamp FOOT_CAND only at ff_ok once _ff_power passes
     fb.label('ffl_hd')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_CAND), fb.dyn(ffc), fb.dyn(t))
     fb.label('ffl_nc')
@@ -639,7 +632,8 @@ def _emit_muster(c):
     fb.op('JFalse', cond=ffsb, offset='ff_nks')
     fb.op('Mul', dst=ffneed, a=ffh, b=_ratio(fb, b, BC_FF_K_SOLO))
     fb.label('ff_nks')
-    vs_need(fb, b, vsm, ffv, be, ffh, ffcap, ffneed)  # a village strike: no send cap, the BK_PRESS / BC_FF_K_SOLO need for V
+    vs_need(fb, b, vsm, ffv, be, ffh, ffcap, ffneed, st=st, fac=fac, ld=ld, helpers=helpers, new_ids=c.new_ids)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_CAND), fb.dyn(ffv), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', ffbv, fb.dyn(ffv), fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.set', ffbt, fb.dyn(ffv), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac), fb.dyn(ffv))  # held through a go

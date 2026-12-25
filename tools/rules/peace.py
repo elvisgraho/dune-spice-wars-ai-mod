@@ -38,6 +38,8 @@ from rules.peacepledge import emit_peace_preapproved
 PEACE_CHOAM_MIN = 0.20  # sender CHOAM share ratio (>= 20%) triggering CHOAM-racer peace refusal (Economy enabled)
 PEACE_CHOAM_D = 80.0    # days: sender CHOAM finish ETA <= this triggers CHOAM-racer peace refusal (= ETA_Q / PEEL_ETA)
 PEACE_GOV_D = 80.0      # days: sender Governor finish ETA <= this triggers Political-racer peace refusal (= ETA_Q)
+PEACE_HEG_T = 3000.0    # s: past this game time, refuse voluntary truce from Hegemony leader leading us by >= PEACE_HEG_LEAD
+PEACE_HEG_LEAD = 1000.0 # Hegemony lead over us (combined with top rival Hegemony) refusing voluntary truce
 
 
 def _active_bk_campaign(fb, b, cx, fac, sender, yes):
@@ -281,7 +283,47 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     _map_val(fb, b, cx, _global_map(fb, b, cx, CH_FINISH), sender, 'rc_chf_d', dst=rf)
     fb.op('JSLte', a=rf, b=b.const('f64', PEACE_CHOAM_D), offset='racer_hit')
     fb.label('rc_chf_d')
+    # Never accept voluntary truce past g=3,000 from the Hegemony leader leading us by >= 1,000 (even as ST_PARTNER).
+    fb.op('JSLt', a=b.field(state, 'time'), b=b.const('f64', PEACE_HEG_T), offset='rc_hl_d')
+    sh_r, fh_r, th_r = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=sh_r, src=b.call('ent.Faction.getResource', sender, b.const('i32', 7)))
+    fb.op('Add', dst=fh_r, a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
+          b=b.const('f64', PEACE_HEG_LEAD))
+    fb.op('JSLt', a=sh_r, b=fh_r, offset='rc_hl_d')
+    hfs = b.cast(fb.get(state, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=hfs, offset='rc_hl_d')
+    fb.op('Mov', dst=th_r, src=b.const('f64', -1))
+    hfi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=hfi, src=b.const('i32', 0))
+    b.loop_head('rc_hl_l')
+    fb.op('JSGte', a=hfi, b=b.field(hfs, 'length'), offset='rc_hl_c')
+    hfy = b.cast(b.call('hl.types.ArrayObj.getDyn', hfs, hfi), 'ent.Faction')
+    fb.op('Incr', dst=hfi)
+    fb.op('JNull', reg=hfy, offset='rc_hl_l')
+    fb.op('JEq', a=hfy, b=fac, offset='rc_hl_l')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', hfy), offset='rc_hl_l')
+    fb.op('Mov', dst=rf, src=b.call('ent.Faction.getResource', hfy, b.const('i32', 7)))
+    fb.op('JSLte', a=rf, b=th_r, offset='rc_hl_l')
+    fb.op('Mov', dst=th_r, src=rf)
+    fb.op('JAlways', offset='rc_hl_l')
+    fb.label('rc_hl_c')
+    fb.op('JSGte', a=sh_r, b=th_r, offset='racer_hit')
+    fb.label('rc_hl_d')
+    # Never sell an active direct-commanded occupation of sender's structure (even for ST_PARTNER; emergency pbs overrides in racer_hit).
+    oarr, olen = _my_armies(fb, b, fac, 'rc_occ_d')
+    oai = fb.reg(cx.t('i32'))
+    oce = fb.reg(cx.t('ent.Entity'))
+    oa = _army_loop(fb, b, oarr, olen, oai, 'rc_occ_l', 'rc_occ_d', transported=False)
+    fb.op('JNotNull', reg=b.field(oa, 'harvestComponent'), offset='rc_occ_l')
+    oc_s = b.field(oa, 'occupiedStructure')
+    fb.op('JNull', reg=oc_s, offset='rc_occ_l')
+    fb.op('Mov', dst=oce, src=oc_s)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', oce), b=sender, offset='racer_hit')
+    fb.op('JAlways', offset='rc_occ_l')
+    fb.label('rc_occ_d')
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_PARTNER), offset='siege')
+    # Never auto-confirm a coalition truce while holding an active Military siege order (`psh`) on sender.
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), offset='siege')
     # exactly the intended pact on both sides, nothing else; a bundle, a third treaty or another kind gets the general
     # evaluation: vanilla's value judgement and its upkeep-trait refusal (review: confirmTrade paid any demand bundled
     # with the truce, and the shortcut skipped the upkeep refusal)

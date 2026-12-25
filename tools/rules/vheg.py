@@ -9,8 +9,93 @@ Readers (the existing rankings, no picker of its own): strat's leader-village pr
 the village-reach steer's stepping stones (annex/scoring.py), and the `bkpress` / `strat` / `raid` rows' `hw`.
 Fails safe: 0 in a trap (a village nothing is known of is a plain village)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules import bkstate as bks
 
 CRAFTS = 'CraftsWorkshop'   # the passive-Hegemony building (rules/research.py PASSIVE_BUILDING)
+HEG_EMERG_H = 26000.0       # public Hegemony floor for Tier 1 (Urgent) Hegemony Emergency
+HEG_EMERG_ETA = 18.0        # real Hegemony finish ETA (days) for Tier 1 (Urgent)
+HEG_DESP_H = 28000.0        # public Hegemony floor for Tier 2 (Desperate) Hegemony Emergency
+HEG_DESP_ETA = 10.0         # real Hegemony finish ETA (days) for Tier 2 (Desperate)
+
+
+def emit_heg_emerg(fb, b, cx, st, fac, tgt, out_tier):
+    """Set `out_tier` (`i32` reg) to the public-state Hegemony Emergency tier of enemy `tgt` relative to `fac`:
+    0 = none, 1 = urgent (Hegemony >= 26,000 or Hegemony REAL_ETA <= 18.0d), 2 = desperate (>= 28,000 or <= 10.0d).
+    Requires `tgt` live (`get_mainBase` non-null), at war with `fac`, and Hegemony victory enabled (`ROUTES_RAW`/`ROUTES_ON` bit 1)."""
+    u = _uid('he_')
+    done, chk_h, chk_eta, t1, t2 = u + 'd', u + 'h', u + 'e', u + '1', u + '2'
+    i0, i1, i2 = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
+    fb.op('Mov', dst=out_tier, src=i0)
+    if st is None:
+        st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset=done)
+    fb.op('JNull', reg=fac, offset=done)
+    fb.op('JNull', reg=tgt, offset=done)
+    fb.op('JEq', a=fac, b=tgt, offset=done)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', tgt), offset=done)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, tgt), offset=done)
+    rm = fb.reg(cx.t('i32'))
+    rrv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), fb.dyn(st))
+    fb.op('JNull', reg=rrv, offset=u + 'ron')
+    fb.op('SafeCast', dst=rm, src=rrv)
+    fb.op('And', dst=rm, a=rm, b=i1)
+    fb.op('JEq', a=rm, b=i0, offset=done)
+    fb.op('JAlways', offset=chk_h)
+    fb.label(u + 'ron')
+    rov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_ON), fb.dyn(st))
+    fb.op('JNull', reg=rov, offset=chk_h)
+    fb.op('SafeCast', dst=rm, src=rov)
+    fb.op('And', dst=rm, a=rm, b=i1)
+    fb.op('JEq', a=rm, b=i0, offset=done)
+    fb.label(chk_h)
+    val = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=val, src=b.call('ent.Faction.getResource', tgt, b.const('i32', 7)))
+    fb.op('JSGte', a=val, b=b.const('f64', HEG_DESP_H), offset=t2)
+    fb.op('JSLt', a=val, b=b.const('f64', HEG_EMERG_H), offset=chk_eta)
+    fb.op('Mov', dst=out_tier, src=i1)
+    fb.label(chk_eta)
+    rtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_NAME), fb.dyn(tgt))
+    fb.op('JNull', reg=rtv, offset=u + 'et')
+    rts = b.cast(rtv, 'String')
+    fb.op('JNull', reg=rts, offset=u + 'et')
+    fb.op('JNotEq', a=b.call('String.__compare', rts, fb.dyn(fb.string('heg'))), b=i0, offset=done)
+    fb.label(u + 'et')
+    etv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(tgt))
+    fb.op('JNull', reg=etv, offset=done)
+    fb.op('SafeCast', dst=val, src=etv)
+    fb.op('JSLt', a=val, b=b.const('f64', 0), offset=done)
+    fb.op('JSLte', a=val, b=b.const('f64', HEG_DESP_ETA), offset=t2)
+    fb.op('JSLte', a=val, b=b.const('f64', HEG_EMERG_ETA), offset=t1)
+    fb.op('JAlways', offset=done)
+    fb.label(t1)
+    fb.op('Mov', dst=out_tier, src=i1)
+    fb.op('JAlways', offset=done)
+    fb.label(t2)
+    fb.op('Mov', dst=out_tier, src=i2)
+    fb.label(done)
+
+
+def _build_heg_emerg(cx):
+    """aimod_heg_emerg(st, fac, tgt) -> i32: cached HL wrapper around `emit_heg_emerg`."""
+    fb = FB(cx, [cx.t('logic.state.State'), cx.t('ent.Faction'), cx.t('ent.Faction')], cx.t('i32'))
+    b = B(fb)
+    res = fb.reg(cx.t('i32'))
+    emit_heg_emerg(fb, b, cx, 0, 1, 2, res)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def heg_emerg_tier(fb, cx, helpers, st, fac, tgt, out_tier, *, new_ids=None):
+    """Call cached `_build_heg_emerg` when `helpers` is available, else inline `emit_heg_emerg`."""
+    if helpers is not None:
+        key = '_heg_emerg'
+        if key not in helpers:
+            helpers[key] = _build_heg_emerg(cx)
+        if new_ids is not None:
+            new_ids.add(helpers[key])
+        fb.op('Call3', dst=out_tier, fun=helpers[key], arg0=st, arg1=fac, arg2=tgt)
+        return
+    emit_heg_emerg(fb, B(fb), cx, st, fac, tgt, out_tier)
 
 
 def build_vheg(cx):
