@@ -50,6 +50,8 @@ DEPLOY_AU = 100                 # deploy once Authority >= 100
 DEPLOY_AU_FOLLOW = 230          # Base #2 drop (100) + immediate 1-hop neighbor annexation cushion (130)
 DEPLOY_AU_FOLLOW_PRIO = 4       # > Annex aiPrio (3) so Annex preserves Base #2 + 1-hop Authority while dbres is active
 DEPLOY_AU_FOLLOW_ID = 94202     # unique ERRManual key for the Base #2 follow-up Authority reserve
+DEPLOY_AU_FOLLOW_MIN_SPICE = 2  # non-SPICE_ANY factions must own >= 2 Spice villages before locking DEPLOY_AU_FOLLOW
+DEPLOY_AU_FOLLOW_SOL_LEAD = 600.0  # only lock DEPLOY_AU_FOLLOW once Solari >= deploy_sol_cost - 600 (~100-200s away)
 DEPLOY_PEACE_MIN_NET = 25.0     # peacetime (fwd == 0) minimum net Solari/day to avoid post-deploy bankruptcy
 DEPLOY_PEACE_STRONG_NET = 55.0  # peacetime net Solari/day qualifying for the lighter post-deploy Solari cushion
 DEPLOY_PEACE_BUF_HI = 400.0     # peacetime post-deploy Solari cushion when sol_net is in [25, 55)
@@ -71,8 +73,15 @@ DEPLOY_PEACE_IDEAL_D = 350.0    # peacetime ideal 2-3 hop expansion staging dist
 DEPLOY_PEACE_MAX_D = 600.0      # peacetime hard max distance from existing ImpBase(s) (never split empire across map)
 DEPLOY_PEACE_ENEMY_MIN = 260.0  # peacetime hard min distance from any enemy active Main Base (avoid vproact bait)
 DEPLOY_OWN_PEN = 2500.0         # score penalty in BOTH modes for razing an own village (neutral always beats own; safe own still beats <180u enemy-gun zone)
+DEPLOY_OWN_MIN_D = 260.0        # hard min distance from any existing own Main Base to raze an owned village
+DEPLOY_OWN_MAX_BLD = 2          # hard-skip razing an owned village that already has >= 2 buildings
+DEPLOY_OWN_KEEP_BLDS = ('Refinery', 'MilitaryBase', 'Airfield', 'SpacingGuildBranch')
 DEPLOY_RING_VIL = 120.0         # 1-hop neutral/owned neighbor village bonus (+3W, -10% cost, +1 quirk stack, +10 Sol/d)
 DEPLOY_RING_OWN_BONUS = 60.0    # extra 1-hop bonus when neighbor village is already owned by Corrino (immediate passive payoff)
+DEPLOY_RING_NEU_BONUS = 150.0   # extra 1-hop bonus per non-overlapping neutral neighbor village (fresh Corrino ring)
+DEPLOY_RING_HUB_MIN = 2         # >= 2 non-overlapping neutral 1-hop neighbors qualifies for fresh mid-map hub bonus
+DEPLOY_RING_HUB_BONUS = 400.0   # hub bonus for sites opening >= DEPLOY_RING_HUB_MIN fresh neutral 1-hop neighbors
+DEPLOY_ZERO_NEU_PEN = 500.0     # econ_sc penalty when a candidate yields 0 non-overlapping neutral 1-hop neighbors
 DEPLOY_RING_SPICE = 180.0       # 1-hop neighbor Spice bonus (3x Harvester quirk stacking)
 DEPLOY_RING_SPEC = 140.0        # 1-hop neighbor Special Region bonus (protects & doubles adjacent special region)
 DEPLOY_RING_ECON = 100.0        # 1-hop neighbor PreciousMetals or Solari/Econ quirk bonus
@@ -324,6 +333,93 @@ def _reserve_au_follow(fb, b, cx, ctrl, err_man_idx):
     fb.end_try(guard)
 
 
+def _can_lock_au_follow(fb, b, cx, fac, sol, dt_t, dt_struct_idx, no_lbl):
+    """Jump to `no_lbl` unless `fac` may lock `DEPLOY_AU_FOLLOW` (230 Au at prio 4):
+    1. Non-`SPICE_ANY` factions must already own `>= DEPLOY_AU_FOLLOW_MIN_SPICE` (2) Spice villages (never starve Spice #2).
+    2. `sol >= deploy_sol_cost - DEPLOY_AU_FOLLOW_SOL_LEAD` (Base #2 is ~100-200s away, not 2,000s away at sol=1200)."""
+    u = _uid('claf')
+    i32 = cx.t('i32')
+    fkd = b.field(fac, 'kind')
+    fb.op('JNull', reg=fkd, offset=u + 'sp_cnt')
+    for sp_nm in SPICE_ANY:
+        fb.op('JEq', a=b.call('String.__compare', fkd, fb.dyn(fb.string(sp_nm))), b=b.const('i32', 0), offset=u + 'sp_ok')
+    fb.label(u + 'sp_cnt')
+    mine = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=mine, offset=no_lbl)
+    sp_cnt, si = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=sp_cnt, src=b.const('i32', 0))
+    fb.op('Mov', dst=si, src=b.const('i32', 0))
+    se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=se)
+    b.loop_head(u + 'sl')
+    fb.op('JSGte', a=si, b=b.field(mine, 'length'), offset=u + 'sd')
+    st = b.cast(b.call('hl.types.ArrayObj.getDyn', mine, si), 'ent.Structure')
+    fb.op('Incr', dst=si)
+    fb.op('JNull', reg=st, offset=u + 'sl')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset=u + 'sl')
+    fb.op('Mov', dst=se, src=st)
+    sz = b.call('ent.Entity.get_zone', se)
+    fb.op('JNull', reg=sz, offset=u + 'sl')
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', sz), offset=u + 'sl')
+    fb.op('Incr', dst=sp_cnt)
+    fb.op('JAlways', offset=u + 'sl')
+    fb.label(u + 'sd')
+    fb.op('JSLt', a=sp_cnt, b=b.const('i32', DEPLOY_AU_FOLLOW_MIN_SPICE), offset=no_lbl)
+    fb.label(u + 'sp_ok')
+    cost = _deploy_sol_cost(fb, b, cx, fac, dt_t, dt_struct_idx)
+    gate = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=gate, a=cost, b=b.const('f64', DEPLOY_AU_FOLLOW_SOL_LEAD))
+    fb.op('JSLt', a=sol, b=gate, offset=no_lbl)
+
+
+def _reject_dev_own(fb, b, cx, st, own, fac, own_d, gk, gkn, ku, dc, dc_nstr, dc_ndist, skip):
+    """Jump to `skip` when `st` is owned by `fac` (`own == fac`) and is too close to an existing own Main Base
+    (`< DEPLOY_OWN_MIN_D` 260u), has `>= DEPLOY_OWN_MAX_BLD` (2) buildings, or holds any key building in
+    `DEPLOY_OWN_KEEP_BLDS` (`Refinery`, `MilitaryBase`, `Airfield`, `SpacingGuildBranch`)."""
+    u = _uid('rdo')
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    fb.op('JNotEq', a=own, b=fac, offset=u + 'ok')
+    fb.op('JSLt', a=own_d, b=b.const('f64', DEPLOY_OWN_MIN_D), offset=skip)
+    bcnt, bi = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=bcnt, src=zi)
+    fb.op('Mov', dst=bi, src=zi)
+    bde = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=bde)
+    bp = b.field(st, 'buildings')
+    fb.op('JNull', reg=bp, offset=u + 'up')
+    barr = b.cast(b.field(bp, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=barr, offset=u + 'up')
+    b.loop_head(u + 'bl')
+    fb.op('JSGte', a=bi, b=b.field(barr, 'length'), offset=u + 'up')
+    bd = b.cast(b.call('hl.types.ArrayObj.getDyn', barr, bi), 'ent.BaseBuilding')
+    fb.op('Incr', dst=bi)
+    fb.op('JNull', reg=bd, offset=u + 'bl')
+    fb.op('Mov', dst=bde, src=bd)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', bde), offset=u + 'bl')
+    fb.op('Incr', dst=bcnt)
+    fb.op('JSGte', a=bcnt, b=b.const('i32', DEPLOY_OWN_MAX_BLD), offset=skip)
+    bk = b.field(bd, 'kind')
+    fb.op('JNull', reg=bk, offset=u + 'bl')
+    for kname in DEPLOY_OWN_KEEP_BLDS:
+        fb.op('JEq', a=b.call('String.__compare', bk, fb.dyn(fb.string(kname))), b=zi, offset=skip)
+    fb.op('JAlways', offset=u + 'bl')
+    fb.label(u + 'up')
+    up = b.field(st, 'upgrades')
+    fb.op('JNull', reg=up, offset=u + 'ok')
+    for kname in DEPLOY_OWN_KEEP_BLDS:
+        fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, fb.string(kname)] + gkn)
+        fb.op('JNotNull', reg=ku, offset=skip)
+    ucnt, ud = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=ucnt, src=zi)
+    fb.op('Mov', dst=ud, src=zi)
+    for dname in ('Economy', 'Statecraft', 'Military'):
+        fb.op('Call4', dst=ud, fun=dc.findex.value, arg0=up, arg1=fb.string(dname), arg2=dc_nstr, arg3=dc_ndist)
+        fb.op('Add', dst=ucnt, a=ucnt, b=ud)
+    fb.op('JSGte', a=ucnt, b=b.const('i32', DEPLOY_OWN_MAX_BLD), offset=skip)
+    fb.label(u + 'ok')
+
+
 def build_deploybase_res(cx, helpers, new_ids):
     """Wrap `AIController.reserveResources` calls inside `ResourceManager.dailyUpdate` with hysteresis (`dbres`):
     start reserving once `sol >= DEPLOY_RES_SOL (1200)`, living combat armies `>= DEPLOY_RES_MIN_ARMIES (6)`, and
@@ -346,6 +442,8 @@ def build_deploybase_res(cx, helpers, new_ids):
     err_man_idx = [c.name.resolve(cx.code) for c in err_cons].index('ERRManual')
     if [p.value for p in err_cons[err_man_idx].params] != [cx.t('i32')]:
         raise ValueError('deploybase-res: ERRManual must take one i32')
+    dt_t = cx.t('DisplayTarget')
+    dt_struct_idx = [c.name.resolve(cx.code) for c in cx.code.types[dt_t].definition.constructs].index('Structure')
     fb = FB(cx, args, ft.ret.value, fun_type=rr.type.value)
     b = B(fb)
     res = fb.reg(ft.ret.value)
@@ -409,7 +507,11 @@ def build_deploybase_res(cx, helpers, new_ids):
     fb.op('Null', dst=t_arg)
     fb.op('JNull', reg=2, offset='end')
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Authority'))), b=b.const('i32', 0), offset='end')
+    _can_lock_au_follow(fb, b, cx, fac, sol, dt_t, dt_struct_idx, 'clr_au_f')
     fb.op('Bool', dst=add_au_f, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('clr_au_f')
+    _clear_au_follow(fb, b, cx, 0, err_t, err_man_idx)
     fb.op('JAlways', offset='end')
     fb.label('suppress')
     b.call('haxe.ds.ObjectMap.remove', dbm, fb.dyn(fac))
@@ -476,6 +578,23 @@ def build_deploybase_exec(cx, helpers, new_ids):
     rmr = cx.fn('logic.ai.ResourceManager.removeReservedResources')
     err_t = cx.code.types[rmr.type.value].definition.args[1].value
     err_man_idx = [c.name.resolve(cx.code) for c in cx.code.types[err_t].definition.constructs].index('ERRManual')
+    gk = cx.fn('logic.Upgrades.getKind')
+    gkt = [a.value for a in cx.code.types[gk.type.value].definition.args]
+    gkn = []
+    for t_ in gkt[2:]:
+        r_ = fb.reg(t_)
+        fb.op('Null', dst=r_)
+        gkn.append(r_)
+    ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
+    fb.op('Null', dst=ku)
+    dc = cx.fn('logic.Upgrades.domainCount')
+    dc_nstr = fb.reg(cx.t('String'))
+    dc_ndist = fb.reg(cx.code.types[dc.type.value].definition.args[3].value)
+    fb.op('Null', dst=dc_nstr)
+    fb.op('Null', dst=dc_ndist)
+    gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
+    gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
+    fb.op('Null', dst=gnull)
 
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
@@ -611,8 +730,8 @@ def build_deploybase_exec(cx, helpers, new_ids):
     best_sc, best_d, sc, dd, md, ed, own_d = (fb.reg(f64) for _ in range(7))
     for _r in (best_sc, best_d, sc, dd, md, ed, own_d):
         fb.op('Mov', dst=_r, src=zero)
-    vi, mi, fi, fmi, ni, qi, eri = (fb.reg(i32) for _ in range(7))
-    for _r in (vi, mi, fi, fmi, ni, qi):
+    vi, mi, fi, fmi, ni, qi, eri, neu_nb, nb_h = (fb.reg(i32) for _ in range(9))
+    for _r in (vi, mi, fi, fmi, ni, qi, neu_nb, nb_h):
         fb.op('Mov', dst=_r, src=b.const('i32', 0))
     fb.op('Mov', dst=eri, src=b.const('i32', -1))
     st_e, mb_e, nv_e = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
@@ -658,6 +777,8 @@ def build_deploybase_exec(cx, helpers, new_ids):
     # Hard spacing floor in BOTH modes: never drop Base #2/#3 < DEPLOY_PEACE_MIN_D (180u) from an own ImpBase
     _min_mb_dist(fb, b, fac, my_mbs, st_e, mb_e, mi, md, own_d, big_d, zero)
     fb.op('JSLt', a=own_d, b=b.const('f64', DEPLOY_PEACE_MIN_D), offset='vil_lp')
+    # Hard-skip razing developed own villages (>= 2 buildings, key military/econ/wonder) or own villages < 260u from Base #1
+    _reject_dev_own(fb, b, cx, st, own, fac, own_d, gk, gkn, ku, dc, dc_nstr, dc_ndist, 'vil_lp')
     # Hard safety filter in BOTH modes: never drop into an active enemy siege or hostile-overrun tile (FoW-safe)
     _reject_hot_tile(fb, b, cx, fac, st_g, st, st_e, own, armies, fmi, fi, 'vil_lp')
 
@@ -722,23 +843,31 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('Mul', dst=md, a=md, b=fb_bias)
     fb.op('Sub', dst=sc, a=sc, b=md)
     fb.label('ring_sc')
-    # 1-hop neighbor ring economic scoring: adjacent villages gain +3W, -10% cost, +1 quirk stack, +10 Sol/d
+    # 1-hop neighbor ring economic scoring: skip zones already 1-hop from an existing own Main Base (no overlap),
+    # and strongly reward fresh neutral 1-hop neighbors / >= 2-neutral mid-map hubs over 0-neutral dead ends.
+    fb.op('Mov', dst=neu_nb, src=b.const('i32', 0))
     nb = b.field(z, 'neighbors')
-    fb.op('JNull', reg=nb, offset='own_pen')
+    fb.op('JNull', reg=nb, offset='nb_done')
     fb.op('Mov', dst=ni, src=b.const('i32', 0))
     b.loop_head('nb_lp')
-    fb.op('JSGte', a=ni, b=b.field(nb, 'length'), offset='own_pen')
+    fb.op('JSGte', a=ni, b=b.field(nb, 'length'), offset='nb_done')
     nzd = b.call('hl.types.ArrayObj.getDyn', nb, ni)
     fb.op('Incr', dst=ni)
     nz = b.as_a(nzd, 'ent.Zone', 'nb_lp')
     nv = b.call('ent.Zone.getVillage', nz)
     fb.op('JNull', reg=nv, offset='nb_lp')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', nv), offset='nb_lp')
+    fb.op('Call3', dst=nb_h, fun=gdb.findex.value, arg0=nz, arg1=fac, arg2=gnull)
+    fb.op('JEq', a=nb_h, b=b.const('i32', 1), offset='nb_lp')
     fb.op('Mov', dst=nv_e, src=nv)
     nvo = b.call('ent.Entity.get_owner', nv_e)
-    fb.op('JNull', reg=nvo, offset='nb_own_ok')
+    fb.op('JNull', reg=nvo, offset='nb_neu')
     fb.op('JNotEq', a=nvo, b=fac, offset='nb_lp')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_OWN_BONUS))
+    fb.op('JAlways', offset='nb_own_ok')
+    fb.label('nb_neu')
+    fb.op('Incr', dst=neu_nb)
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_NEU_BONUS))
     fb.label('nb_own_ok')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_VIL))
     fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', nz), offset='nb_nsp')
@@ -762,6 +891,14 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.label('nb_ec_y')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_ECON))
     fb.op('JAlways', offset='nb_lp')
+
+    fb.label('nb_done')
+    fb.op('JSLt', a=neu_nb, b=b.const('i32', DEPLOY_RING_HUB_MIN), offset='nb_no_hub')
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', DEPLOY_RING_HUB_BONUS))
+    fb.op('JAlways', offset='own_pen')
+    fb.label('nb_no_hub')
+    fb.op('JNotEq', a=neu_nb, b=b.const('i32', 0), offset='own_pen')
+    fb.op('Sub', dst=sc, a=sc, b=b.const('f64', DEPLOY_ZERO_NEU_PEN))
 
     fb.label('own_pen')
     # Shared own-village penalty in BOTH modes: neutral villages always beat razing a developed Corrino village

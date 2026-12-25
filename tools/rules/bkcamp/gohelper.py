@@ -11,6 +11,8 @@ BC_KS_SPD_MIN, BC_KS_SPD_MAX = 0.5, 2.0  # speed clamp shares of CONTEST_SPD for
 BC_DEPLOY_LEAD = 10.0  # s: departure lead for deployed / speed<1 deployables (C_Drone)
 BC_STAGE_HOLD_P = 20  # staged gfar hold: above P_IDLE (10, blocks checkPatrols) and below P_HEAL (30, keeps Annex/Resupply open)
 BC_PRI_AUTH_GAP = 100.0  # max Authority gap to hold off a neutral stepping stone while saving for a direct foothold
+BC_GO_MIN_D = 0.70       # hard minimum total combat viability floor on D * sqrt(hp) for Phase-2 entry (incl. late+solo)
+BC_KITFIT_MIN_D = 0.85   # hard minimum total combat viability floor on D * sqrt(hp) for kitfit bypass without MDefenseSabotage
 
 
 def _emit_walk_time(fb, b, cx, helpers, unit, be, spd_ref, gmq, gst, glead, zero, tag, f_ring_at=None):
@@ -293,3 +295,50 @@ def _emit_solo_kfl(cx, arg_types, *, gun_floor, urg_floor, da_k, low_hp):
     fb.label('sk_ret')
     fb.op('Ret', ret=ret)
     return fb.build()
+
+
+def emit_phase_viab_bars(fb, b, cx, dd, bsc, pot_bar, kill_bar, out_bar, thr):
+    """Enforce hard minimum total combat viability floor `BC_GO_MIN_D * D * sqrt(hp)` on phase bars (incl. late+solo)."""
+    u = _uid('pvb')
+    fb.op('JSLte', a=dd, b=b.const('f64', 0), offset=u + 'd')
+    fb.op('Mul', dst=thr, a=dd, b=bsc)
+    fb.op('Mul', dst=thr, a=thr, b=b.const('f64', float(BC_GO_MIN_D)))
+    fb.op('JSGte', a=pot_bar, b=thr, offset=u + 'k')
+    fb.op('Mov', dst=pot_bar, src=thr)
+    fb.label(u + 'k')
+    fb.op('JSGte', a=kill_bar, b=thr, offset=u + 'o')
+    fb.op('Mov', dst=kill_bar, src=thr)
+    fb.label(u + 'o')
+    fb.op('Mov', dst=out_bar, src=kill_bar)
+    fb.op('JSLte', a=kill_bar, b=pot_bar, offset=u + 'd')
+    fb.op('Mov', dst=out_bar, src=pot_bar)
+    fb.label(u + 'd')
+
+
+def emit_viab_floor(fb, b, cx, m_val, dd, bsc, min_k, fail_lbl, thr):
+    """Jump to `fail_lbl` when `dd > 0` and mustered power `m_val < min_k * dd * bsc`."""
+    u = _uid('vbf')
+    fb.op('JSLte', a=dd, b=b.const('f64', 0), offset=u + 'ok')
+    fb.op('Mul', dst=thr, a=dd, b=bsc)
+    fb.op('Mul', dst=thr, a=thr, b=b.const('f64', float(min_k)))
+    fb.op('JSLt', a=m_val, b=thr, offset=fail_lbl)
+    fb.label(u + 'ok')
+
+
+def emit_kitfit_viab(fb, b, cx, solo, kit, mc, mm_, dd, bsc, fail_lbl, m_reg, thr):
+    """Block `kitfit` bypass (`fail_lbl`) unless mustered power meets `0.85 * D * sqrt(hp)` without `MDefenseSabotage` (`0.70` with it)."""
+    u = _uid('kfv')
+    fb.op('JSLte', a=dd, b=b.const('f64', 0), offset=u + 'ok')
+    fb.op('Mov', dst=m_reg, src=mc)
+    fb.op('JTrue', cond=solo, offset=u + 'm')
+    fb.op('JSGte', a=m_reg, b=mm_, offset=u + 'm')
+    fb.op('Mov', dst=m_reg, src=mm_)
+    fb.label(u + 'm')
+    fb.op('Mov', dst=thr, src=b.const('f64', float(BC_KITFIT_MIN_D)))
+    fb.op('JFalse', cond=kit, offset=u + 'k')
+    fb.op('Mov', dst=thr, src=b.const('f64', float(BC_GO_MIN_D)))
+    fb.label(u + 'k')
+    fb.op('Mul', dst=thr, a=thr, b=dd)
+    fb.op('Mul', dst=thr, a=thr, b=bsc)
+    fb.op('JSLt', a=m_reg, b=thr, offset=fail_lbl)
+    fb.label(u + 'ok')

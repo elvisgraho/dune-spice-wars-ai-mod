@@ -195,10 +195,12 @@ def build_disc_rally_exempt(cx):
     on non-hostile ground (never `EMERG_P`, `march_member` / `P_RAZE`, `CAPTURE_TARGET`, `P_MAINBASE`, `P_CONTEST`,
     `P_CAPTURE`, `P_DEFENSE`, `P_SIEGE`, `P_CHASE`, or `P_HEAL`):
     - `0`: active home defense rally (`rly`) or active own-base siege (`own_base_siege`) -> no exemption;
-    - `1`: active Phase-2 base assault (`ph == 2`) -> only `STAGE_HOLD_P` (20, `gfar` excluded armies) may grab a
-           Discovery; all `P_RALLY` / `P_RAZE` campaign armies stay untouched;
-    - `2`: outside Phase-2 Go (peace / no campaign / Phase 0 / 1 / 3) -> both plain `P_RALLY` (without
-           `CAPTURE_TARGET`) and `STAGE_HOLD_P` on non-hostile ground may grab a nearby Discovery."""
+    - `1`: active Phase-2 base assault (`ph == 2`), OR the faction already has an active `DISCOVERY` order -> only
+           `STAGE_HOLD_P` (20, `gfar` excluded armies) may grab a Discovery; all `P_RALLY` / `P_RAZE` campaign armies
+           stay untouched (caps `P_RALLY` borrowing to at most 1 idle non-hostile unit at a time);
+    - `2`: outside Phase-2 Go (peace / no campaign / Phase 0 / 1 / 3) with no active `DISCOVERY` order -> allow
+           borrowing 1 idle non-hostile `P_RALLY` (without `CAPTURE_TARGET`) or `STAGE_HOLD_P` unit for a safe nearby
+           Discovery."""
     fid = cx.__dict__.get('_disc_exempt_fid')
     if fid is not None:
         return fid
@@ -225,6 +227,24 @@ def build_disc_rally_exempt(cx):
     fb.op('Mov', dst=res, src=b.const('i32', 1))  # Phase 2 Go: STAGE_HOLD_P (gfar) only
     fb.op('JAlways', offset='end')
     fb.label('ret2')
+    # Allow borrowing at most 1 idle non-hostile P_RALLY unit at a time (0-day cooldown must not scatter staging)
+    ctl = b.field(0, 'aiController')
+    fb.op('JNull', reg=ctl, offset='ret2_ok')
+    aio = b.field(ctl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset='ret2_ok')
+    ords = b.field(aio, 'orders')
+    fb.op('JNull', reg=ords, offset='ret2_ok')
+    oi, oix = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=oi, src=b.field(ords, 'length'))
+    b.loop_head('dord')
+    fb.op('JSLte', a=oi, b=b.const('i32', 0), offset='ret2_ok')
+    fb.op('Sub', dst=oi, a=oi, b=b.const('i32', 1))
+    oo = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, oi), 'logic.ai.AIOrder', 'dord')
+    fb.op('EnumIndex', dst=oix, value=b.field(oo, 'type'))
+    fb.op('JNotEq', a=oix, b=b.const('i32', DISCOVERY), offset='dord')
+    fb.op('Mov', dst=res, src=b.const('i32', 1))  # already running a Discovery: STAGE_HOLD_P only
+    fb.op('JAlways', offset='end')
+    fb.label('ret2_ok')
     fb.op('Mov', dst=res, src=b.const('i32', 2))
     fb.label('end')
     fb.end_try(guard)

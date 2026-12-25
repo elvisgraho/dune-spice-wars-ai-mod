@@ -4,6 +4,7 @@ from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.opsbrain.designate import post_land
 from rules.bkcamp.go import BC_KS_DA_FLOOR, BC_KS_DA_K, BC_SOLO_HARD_MIN, BC_SOLO_URG_MIN_K, _emit_da
+from rules.bkcamp.gohelper import BC_GO_MIN_D, emit_kitfit_viab, emit_phase_viab_bars, emit_viab_floor
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B, _emit_gobasis, _emit_gomc_row
 from rules.bkill import LATE_HEG, LATE_KEEP
 from rules.focus import struct_amp_units
@@ -682,6 +683,7 @@ def _emit_phase(c):
     fb.op('JSLte', a=kill_bar, b=pot_bar, offset='sf_d')
     fb.op('Mov', dst=out_bar, src=pot_bar)
     fb.label('sf_d')
+    emit_phase_viab_bars(fb, b, cx, dd, bsc, pot_bar, kill_bar, out_bar, thr)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcsfl'), fac_db, fb.dyn(solo_flr))
     # spare armies (spo / spq for muster.py & go.py): in phase 1/3 claim only member's share of BC_SPARE_K * go bar, leaving excess for leader villages
     spo, spq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
@@ -867,6 +869,7 @@ def _emit_phase(c):
     fb.op('Mov', dst=thr, src=q)
     fb.label('p1n1_t')
     fb.op('JSLt', a=mcl1, b=thr, offset='p1b')
+    emit_viab_floor(fb, b, cx, mcl1, dd, bsc, BC_GO_MIN_D, 'p1b', thr)
     # Wait for `mc >= kill_bar` (staged stack) until BC_MUSTER_MAX unless anvil window is open.
     fb.op('JTrue', cond=anv, offset='p1g')
     fb.op('JSGte', a=mc, b=kill_bar, offset='p1m')
@@ -910,6 +913,7 @@ def _emit_phase(c):
     fb.op('Mov', dst=thr, src=flr_p)
     fb.label('p1b_t')
     fb.op('JSLt', a=mcl2, b=thr, offset='p1c')
+    emit_viab_floor(fb, b, cx, mcl2, dd, bsc, BC_GO_MIN_D, 'p1c', thr)
     fb.op('Bool', dst=kg_b, value=True)
     fb.op('JAlways', offset='kg_in')
     fb.label('p1b_ok')
@@ -1051,6 +1055,7 @@ def _emit_phase(c):
     fb.label('kg_kr')
     fb.op('Add', dst=krm, a=krm, b=b.const('f64', BC_KS_LEAD))
     fb.op('JSGte', a=kfq, b=krm, offset='kg_nf')
+    emit_kitfit_viab(fb, b, cx, solo, kit, mc, mm_, dd, bsc, 'kg_nf', q, thr)
     b.call('haxe.ds.ObjectMap.set', m_kto, be_d0, t_dk)
     _throttle(fb, b, cx, 'bckwf', fac_db, 30, 'kg_ok')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kitfit'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('el', el),
@@ -1178,6 +1183,7 @@ def _emit_phase(c):
     fb.op('Mul', dst=rgt, a=dda, b=b.const('f64', float(BC_GO_NEAR)))
     fb.op('Mul', dst=rgt, a=rgt, b=bsc)
     fb.op('JSLt', a=mcl3, b=rgt, offset='rg_m')
+    emit_viab_floor(fb, b, cx, mcl3, dd, bsc, BC_GO_MIN_D, 'rg_m', thr)
     rdy, rq3 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rdy, src=mm_)
     rfs3 = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')

@@ -1,45 +1,10 @@
-"""Turret steering (AI-POLICY §5a goal 2, standoff): a village that at-war armies keep standing next to, or a front
-village, gets a MissileBattery first.
+"""Turret, spice-first, wonder, and airfield building-score wrappers (AI-POLICY §5a).
 
-Front village: our village (on our land, not a main base) whose zone borders >= TURRET_EXPOSED zones held by
-factions at war with us, or that lies >= TURRET_REMOTE zones from our main base (Zone.getDistanceToPlayerBase: too
-far for a relief to come in time), or that borders our main base's zone and >= TURRET_BASE_GATE zones of any other faction
-(at war or not: the way into our base), or that lies >= REMOTE_D from our nearest active main base in a straight line (big zones: Harkonnen's Odlab, 386
-from Carthag, 2 hops), or that has another village of ours within COVER_R (a bunker pair: each gets a battery, user) while either of them is within TEN_R of another faction's village (a contact point), or that is the map's centre zone or borders it (zone at the mean village
-position, World.getZoneAt: every way across the map passes there), without a battery: MissileBattery scores max(vanilla, 0) + STAND_BONUS when it can be built
-now or once paid. Full (VillageUpgradesLimitReached) and the battery affordable now (AIController.getMissingResources
-at priority 3 empty): the first of TURRET_DEMOLISH present (Marketplace, MaintenanceCenter, ResearchHub) is removed
-(upgrades.removeUpgrade(getKind(k).uid, null), vanilla's own replace call; log `tdem` f, s, k, n = front zones,
-hops) and
-the battery is boosted once the slot is free (removeUpgrade(uid, null) only starts demolishUpgrade: the slot stays
-taken meanwhile; no second demolition and no boost on that village within TRES_T, else the next building would go
-too, or a battery picked while full would let checkBuildings' replace path remove the lowest-scored building); for
-TRES_T s (map `tres` village -> when) every other building on that village scores NaN (dropped) while it is still a
-front village without a battery, so vanilla can't refill the slot. None present:
-nothing is demolished. (User: Atreides, weakest, was overrun by Fremen through such villages.)
-
-The failure: vanilla scores MissileBattery on static map exposure only (`structureDefenses`: enemy-owned neighbour
-zones), never on armies. Smugglers' Annarekh and Atreides' Gun-dah (115 apart) faced each other's whole army for
-most of the match: both directors sat in `hold`, every rally / raid judgment read the other stack, Smugglers' armies
-were pulled home from hunts (Walanim 22:28) and their villages were harassed; no turret was ever built there. A
-battery covers COVER_R: one at either village of a bunker pair (Annarekh / Tsimrekh 75 apart) covers both.
-
-Wrapper around the scoring closure's call of $HScoring.getBuildingStructureScore (pair {s, k}, f, context,
-considerNoStocks; not checkBuildings' re-scorings, whose replace logic demolishes lower-scored buildings): for
-k = MissileBattery on a village s of ours on our land (not a main base) where at-war power aimod_threat(f, s,
-STAND_R) >= STAND_MIN_H has stood for STAND_T s (map `stnd` village -> first seen, cleared when it drops) and our
-turret cover at s (aimod_cover own; a battery of the pair partner counts) is below ENTER x that power, the score becomes
-max(vanilla, 0) + STAND_BONUS (vanilla scores are ~10-40 and Insane picks among the best 2 pairs on different
-villages). Each battery adds to the cover `strat` subtracts from the home need, so built turrets free armies.
-Only when Upgrades.checkAddUpgrade says Success or MissingResources (not full, in combat, occupied). Vanilla's 0
-(below its defense minimum) is lifted; NaN (invalid pair) is kept. Every other MissileBattery pair scores NaN (dropped):
-a battery only where a rule above calls for one (user: vanilla's map-exposure score put one on Harkonnen's Yedah, a
-Manpower village no rule saw as a front); logs `tveto` (s, sc vanilla score > 0, n, hops) once per village per 60 s. A standing record not refreshed for 2 x STAND_T
-restarts (map `stnl` last seen). Unaffordable: vanilla's
-reserve logic saves for it. The +STAND_BONUS orders the pick only: against a waiting reservation (rules/reserve.py hold) the battery
-is worth its vanilla score + STAND_BONUS x min(1, power / STAND_MIN_H) x the share of ENTER x power our cover does not hold (map
-`tdv`, log `turret` `dv`; no army near: its vanilla score), so a waiting main-base building is not outbid by a map-position battery. Logs `turret` (s, h, sc vanilla score) once per village per 30 s. Fails safe: in a
-trap, the vanilla score on error."""
+`build_turret_steer`: boosts MissileBattery (+STAND_BONUS) on standing-threat (`stnd`) or front villages (>=
+TURRET_EXPOSED at-war neighbors, >= TURRET_REMOTE hops, >= REMOTE_D from base, base-gate, bunker pair at contact, or
+map centre); demolishes TURRET_DEMOLISH (`tdem`, `tres`) when full & affordable; drops other MissileBattery pairs (`tveto`).
+`build_spice_first`: prioritizes Refinery (+SPICE_FIRST_W) on spice villages; `build_wonder`: places wonders near home
+edges away from centre/fronts; `build_airfield`: boosts remote/camp-stage/front Airfields and drops near/behind/spaced."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 
@@ -456,20 +421,9 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
 
 
 def build_spice_first(cx, helpers, new_ids, inner):
-    """Spice first (user: the first building on a spice village is its harvester): score wrapper for
-    getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by turret-steer instead of `inner`. For a
-    village s of ours on our land whose zone has spice (Zone.hasSpice) and holds no Refinery yet (Upgrades.getKind),
-    while a Refinery can go up there now, once paid, or once transient combat/occupation clears (checkAddUpgrade
-    Success / MissingResources / TRANSIENT): the Refinery pair scores max(score, 0) + SPICE_FIRST_W, every other pair
-    on that village NaN (dropped), so vanilla's weighted pick (Insane: best 2) can't put a Marketplace, DewCollector,
-    or battery first (including via addBuildRequest across a transient IsInCombat tick right after annexation) and the
-    village saves for its harvester. Vanilla gave the Refinery base + aiWeight 10, below village-bonus buildings
-    (upgrade factor x 10) and under-produced resources. Refinery not buildable (notForFactions Fremen / Vernius,
-    locked): untouched. Full village without one (VillageUpgradesLimitReached): when the Refinery is affordable now
-    the first of TURRET_DEMOLISH present is demolished (log `sdem` f, s, k; map `sres` village -> when; affordable at
-    the Refinery's own aiPrio REFINERY_PRIO), and for TRES_T s every other pair there is NaN. A remote village that
-    wants an Airfield (airfield-steer's test) builds that first: untouched until its Airfield stands or goes up (log
-    `rfaf` s). Log `rfirst` (s, sc vanilla) once per village per 60 s. Fails safe: inner's score on error."""
+    """Spice-first score wrapper for getBuildingStructureScore: on our spice villages lacking a Refinery (non-SPICE_ANY),
+    boosts Refinery (+SPICE_FIRST_W, `rfirst`) and drops other pairs while buildable/transient (demolishing TURRET_DEMOLISH
+    via `sdem`/`sres` when full & affordable), unless a remote/camp-stage village still needs an Airfield first (`rfaf`)."""
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
     ft = cx.code.types[orig.type.value].definition
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
@@ -665,20 +619,9 @@ def build_spice_first(cx, helpers, new_ids, inner):
 
 
 def build_wonder(cx, helpers, new_ids, inner):
-    """Wonder steering (user: the Spacing Guild Branch went up in easily contested villages near the map's middle).
-    Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks), called by the next wrapper up
-    instead of `inner`. For k a wonder (WONDER_COST: cdb props.isWonder, one per faction) on a village s of ours on our
-    land (not a main base):
-    - never in the map's centre zone (zone at the mean village position) or a zone bordering it, nor in a front village
-      (zone bordering >= TURRET_EXPOSED zones of at-war factions): NaN (dropped; log `wveto` why centre / front);
-    - else m = (0.5 + near) x (0.5 + edge) x (1 + WONDER_DISC_W x disc) x boost; m < WONDER_MIN_M (far from our base
-      and towards the middle): NaN (`wveto` why far: user, a full good village sent the wonder towards the centre;
-      vanilla's full-village path replaces a lower-scored building there instead); else score + WONDER_ADD x m, near = 1 - d(our
-      nearest active main base) / WONDER_BASE_R (>= 0), edge = d(map centre) / farthest village's d(centre), disc = 1 -
-      real cost at s (Upgrades.getCost: village traits Handymen -40% / Megalopolis -10%) / WONDER_COST (>= 0), boost =
-      WONDER_BOOST_W where s's zone kind starts with WONDER_BOOST[k] (Space Wreck), else 1. Logs `wsteer` (s, k, sc
-      vanilla, m multiplier x100, disc x100) once per village per 60 s.
-    Every other pair: unchanged. Fails safe: inner's score on error."""
+    """Wonder placement wrapper for getBuildingStructureScore: vetoes wonders (`wveto`: centre/front/far) in the map's
+    centre ring, on exposed fronts (`>= TURRET_EXPOSED`), or when `m < WONDER_MIN_M`; otherwise adds `WONDER_ADD * m`
+    (`wsteer`) favoring home-edge, discounted, and `WONDER_BOOST` (Space Wreck) villages."""
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
     ft = cx.code.types[orig.type.value].definition
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
@@ -921,6 +864,7 @@ AF_CAMP_FWD_GAIN = 50     # min straight-line reduction (bd_be - dse) to qualify
 AF_CAMP_STAGE_MIN = 90    # matches bkcamp BC_STAGE_MIN: staging structures stand outside the target base's guns (range 80)
 AF_CAMP_SPACING = 150     # relaxed Airfield spacing for level-2 theater shifts (blocks adjacent dupes, allows new-theater hub)
 AF_CAMP_EXTRA = 70        # extra score atop AF_BONUS (100 -> 170) for camp_stage Airfield to beat Main_* reservations
+AF_FRONT_COVER = 350      # max distance to an existing own Airfield that blocks front-village behind exemption
 
 
 def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, db):
@@ -1007,28 +951,83 @@ def _af_camp_stage_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, spaced, d
     return camp
 
 
+def _af_front_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, behind, is_rem, db):
+    """Exempt the closest owned village to active V_TGT / at-war front from `behind` (and promote `is_rem` beyond
+    AF_CAMP_BASE_MIN) whenever no existing own Airfield sits within AF_FRONT_COVER (350u)."""
+    from rules import bkstate as bks
+    u = _uid('affc')
+    fb.op('JFalse', cond=behind, offset=u + 'd')
+    st_g = _state(fb, b, cx)
+    facs = b.cast(fb.get(st_g, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset=u + 'd')
+    zi, big = b.const('i32', 0), b.const('f64', 1 << 30)
+    ftgt, me = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    vtgt_f = fb.reg(cx.t('ent.Faction'))
+    for _r in (ftgt, me, vtgt_f):
+        fb.op('Null', dst=_r)
+    vt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=vt, offset=u + 'nv')
+    fb.op('Mov', dst=vtgt_f, src=b.as_a(vt, 'ent.Faction', u + 'nv'))
+    fb.label(u + 'nv')
+    best_w, dw = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=best_w, src=big)
+    fb.op('Mov', dst=dw, src=big)
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=zi)
+    b.loop_head(u + 'fl')
+    fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset=u + 'fd')
+    of = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=of, offset=u + 'fl')
+    fb.op('JEq', a=of, b=fac, offset=u + 'fl')
+    fb.op('JEq', a=of, b=vtgt_f, offset=u + 'fy')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st_g, fac, of), offset=u + 'fl')
+    fb.label(u + 'fy')
+    omb = b.call('ent.Faction.get_mainBase', of)
+    fb.op('JNull', reg=omb, offset=u + 'fl')
+    fb.op('Mov', dst=me, src=omb)
+    fb.op('Mov', dst=dw, src=b.call('ent.Entity.getDistTo', se, me))
+    fb.op('JSGte', a=dw, b=best_w, offset=u + 'fl')
+    fb.op('Mov', dst=best_w, src=dw)
+    fb.op('Mov', dst=ftgt, src=me)
+    fb.op('JAlways', offset=u + 'fl')
+    fb.label(u + 'fd')
+    fb.op('JNull', reg=ftgt, offset=u + 'd')
+    mine = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=mine, offset=u + 'd')
+    fb.op('Mov', dst=i, src=zi)
+    b.loop_head(u + 'ml')
+    fb.op('JSGte', a=i, b=b.field(mine, 'length'), offset=u + 'ok')
+    st = b.cast(b.call('hl.types.ArrayObj.getDyn', mine, i), 'ent.Structure')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=st, offset=u + 'ml')
+    fb.op('JEq', a=st, b=s, offset=u + 'ml')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset=u + 'ml')
+    fb.op('Mov', dst=me, src=st)
+    sup = b.field(st, 'upgrades')
+    fb.op('JNull', reg=sup, offset=u + 'cl')
+    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[sup, airfield] + gkn)
+    fb.op('JNull', reg=ku, offset=u + 'cl')
+    fb.op('JSLt', a=b.call('ent.Entity.getDistTo', se, me), b=b.const('f64', AF_FRONT_COVER), offset=u + 'd')
+    fb.label(u + 'cl')
+    sz = b.call('ent.Entity.get_zone', me)
+    fb.op('JNull', reg=sz, offset=u + 'ml')
+    fb.op('JNotEq', a=b.field(sz, 'owner'), b=fac, offset=u + 'ml')
+    fb.op('JSLt', a=b.call('ent.Entity.getDistTo', me, ftgt), b=best_w, offset=u + 'd')
+    fb.op('JAlways', offset=u + 'ml')
+    fb.label(u + 'ok')
+    fb.op('Bool', dst=behind, value=False)
+    fb.op('JSLte', a=db, b=b.const('f64', AF_CAMP_BASE_MIN), offset=u + 'd')
+    fb.op('Bool', dst=is_rem, value=True)
+    fb.label(u + 'd')
+
+
 def build_airfield(cx, helpers, threat, new_ids, inner):
-    """Airfield steering (user: remote villages get an Airfield to aid travel, then their battery; airfields spaced;
-    none in a corner behind our base). Score wrapper for getBuildingStructureScore (pair {s, k}, f, context,
-    noStocks), called by turret-steer instead of `inner`. For a village s of ours on our land (not a main base):
-    - remote: >= TURRET_REMOTE zones from our main base (Zone.getDistanceToPlayerBase) or >= REMOTE_D in a straight
-      line from our nearest active main base B;
-    - behind: for every other faction's active main base M, d(s, M) >= d(B, M) (s lies between us and the map border:
-      Harkonnen's Harur, 309 west of Carthag at the map's edge, got a vanilla Airfield no army ever used);
-    - spaced: another Airfield of ours (Upgrades.getKind: built or going up) within AF_SPACING of s (enforced for
-      camp_stage too; `_af_camp_stage_clear` only grants position eligibility beyond AF_CAMP_BASE_MIN when not spaced).
-    - want = (remote or camp_stage beyond AF_CAMP_BASE_MIN), not behind, not spaced, no Airfield at s, and an Airfield
-      can go up there now or once paid (checkAddUpgrade Success / MissingResources; Fremen: notForFactions, never).
-    k = Airfield: want -> max(score, 0) + AF_BONUS (log `afield` s, sc, d, hops once per village per 60 s); behind,
-    spaced, or near (neither remote nor camp_stage: near-base territories don't need Airfields) -> NaN, vanilla's own
-    airfield pick dropped (log `afveto` s, why, d once per village per 60 s when vanilla sc > 0).
-    k = MissileBattery while want: NaN (the Airfield first; turret-steer's boost / demolition wait for the next
-    scoring), unless at-war power >= STAND_MIN_H stands within STAND_R (a standoff: the battery goes first) or
-    turret-steer freed a slot there for the battery within TRES_T (map `tres`: that slot is the battery's). A full
-    village (no Airfield possible) builds its battery first.
-    Any other k on a village whose Airfield pair got the boost within AFW_T (map `afw` village -> when): NaN (the
-    Airfield first; an earlier pick there becomes a reserved request that holds the village).
-    Every other pair: unchanged. Fails safe: inner's score on error."""
+    """Airfield steering wrapper for getBuildingStructureScore: boosts Airfield (+AF_BONUS; +AF_CAMP_EXTRA on
+    level-2 `camp_stage`) on remote (`>= TURRET_REMOTE` hops or `>= REMOTE_D`, `> AF_CAMP_BASE_MIN`) or camp-stage
+    villages that are neither `behind` (exempt for the closest owned village to active `V_TGT` / at-war front with no
+    own Airfield within `AF_FRONT_COVER`) nor `spaced` (within `AF_SPACING`), dropping other Airfields (`afveto`),
+    deferring `MissileBattery` while wanted (unless standoff `>= STAND_MIN_H` or `tres`), and holding `afw`."""
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
     ft = cx.code.types[orig.type.value].definition
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
@@ -1095,6 +1094,7 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     fb.op('Bool', dst=is_rem, value=False)
     fb.label('rem_ok')
     behind = _af_behind(fb, b, cx, se, 1, 'end')
+    _af_front_clear(fb, b, cx, s, se, 1, airfield, gk, gkn, ku, behind, is_rem, db)
     spaced = _af_spaced(fb, b, cx, s, se, 1, airfield, gk, gkn, ku)
     camp_stage = _af_camp_stage_clear(fb, b, cx, s, se, 1, airfield, gk, gkn, ku, spaced, db)
     fb.op('JFalse', cond=isaf, offset='bat')

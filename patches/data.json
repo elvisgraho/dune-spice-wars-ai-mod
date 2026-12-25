@@ -642,6 +642,30 @@
       "expected": 90,
       "value": 50,
       "why": "Corrino unlocks DeployMainBase at 5k Hegemony (~day 50, g=1500); vanilla's 90-day wait (g=2700) delayed Base #2 Solari saving by 40 days."
+    },
+    {
+      "sheet": "constant",
+      "id": "AI_WorldEvents_Cooldown_Days",
+      "path": [
+        "values",
+        1,
+        "val"
+      ],
+      "expected": 10,
+      "value": 0,
+      "why": "Medium too: the testbed's human-slot faction (AI after P) reads the Medium values; Insane uses 0 days while Medium's 10-day (300 s) cooldown starved world-event harvesting."
+    },
+    {
+      "sheet": "constant",
+      "id": "AI_WorldEventScore_BestCount",
+      "path": [
+        "values",
+        1,
+        "val"
+      ],
+      "expected": 4,
+      "value": 2,
+      "why": "Medium parity with Insane (2 instead of 4) so the human-slot AI picks from the top 2 world events like Insane rivals."
     }
   ]
 }

@@ -23,6 +23,7 @@ MONUMENT = 'Main_Monument'   # Corrino Monument (+10 Hegemony/day, extra distric
 SPICE_SILOS = 'SpiceSilos'   # +20% Spice prod in region & adjacent (ModularParts / faction repl)
 HARVESTER_WORKS = 'Main_HarvesterWorks'   # Main Base Harvester Works (+1 Harvester slot & crew)
 CHOAM_BRANCH = 'Main_ChoamBranch'   # Main Base CHOAM Branch (+30% Spice-to-Solari exchange; GridexPlane)
+INTEL_AGENCY = 'Main_IntelAgency'   # Main Base Intelligence Agency (+Intel & agent recruitment; SpyingLogistic / HereticalComputing)
 KNOW = 'TRes_ProdPerVillageOwned_Flat'   # Lay of the Land: +0.5 Knowledge per owned village
 AUTH_PROP_TRAIT = 'TMilitaryPropaganda'   # HighCommand conditional Authority trait (Atreides / Ecaz / Fremen only)
 
@@ -74,6 +75,7 @@ KEYS = (
     # ---- economy multiplier keys (resolve faction replacements automatically across all 7 factions)
     Key('dev', 'ModularParts'),                             # 37 K_MOD_PARTS (SpiceSilos / Main_HarvesterWorks / crew)
     Key('dev', 'GridexPlane'),                              # 38 K_GRIDEX (Main_ChoamBranch / CHOAM agent slot)
+    Key('unlock', INTEL_AGENCY),                            # 39 K_INTEL_AGENCY (Main_IntelAgency: SpyingLogistic / HereticalComputing)
 )
 
 # ---- named key index constants
@@ -117,6 +119,7 @@ K_VERN_EXCH = 35
 K_VERN_WBAT = 36
 K_MOD_PARTS = 37
 K_GRIDEX = 38
+K_INTEL_AGENCY = 39
 
 # ---- owners & shared compatibility tables
 
@@ -154,6 +157,7 @@ TRACKED_BUILDINGS = (
     'ResearchHub',
     'Airfield',
     CHOAM_BRANCH,
+    INTEL_AGENCY,
     'Main_MilitaryAcademy',
 )
 

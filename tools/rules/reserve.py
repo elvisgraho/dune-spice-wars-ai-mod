@@ -59,6 +59,7 @@ RSV_Q = 'rvq'   # map: faction -> StringMap resource id -> what the held pick is
 RSV_H = 'rvh'   # map: faction -> StringMap resource id -> game time the current continuous hold began (caps rhold stalls)
 RSV_CD = 'rvcd' # map: faction -> StringMap resource id -> game time until which rhold is paused after a hold timeout
 RHOLD_MAX_T = 180      # s (6 game days): max continuous hold before releasing so village economy never freezes indefinitely
+RHOLD_MAIN_MAX_T = 420 # s (14 game days): max continuous hold for Main_* / SpacingGuildBranch (eliminates premature rrel)
 RHOLD_COOL_T = 90      # s (3 game days): breathing window after a hold timeout before the same resource may re-hold
 PC_FACT_YIELD_Q = 180  # Plascrete shortfall at or below which PlascreteFactory yields so an almost-funded Main_* lands cleanly
 
@@ -505,8 +506,9 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
     hcm = cost_map(fb, b, cx, 1)
     hhm = start_map(fb, b, cx, 1)
     hcdm = cool_map(fb, b, cx, 1)
-    hq, hst, cd_end = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    hq, hst, cd_end, hmax = (fb.reg(cx.t('f64')) for _ in range(4))
     hrs, hk = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
+    main_pre, sgb_k = fb.string('Main_'), fb.string('SpacingGuildBranch')
     for rid, users in spend:
         nxt = _uid('rhn')
         rkey = fb.string(rid)
@@ -521,13 +523,23 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
         fb.op('JNull', reg=hqd, offset=nxt)
         fb.op('SafeCast', dst=hq, src=hqd)
         fb.op('JSLte', a=hq, b=b.const('f64', 0), offset=nxt)   # the stock covers it for the pick: only a shortfall holds a pair off (the ledger's `held` keeps the rest back from the other spenders)
-        # Release a stalled hold after RHOLD_MAX_T s and pause re-locking for RHOLD_COOL_T s so village economy never freezes
+        hkd = b.call('haxe.ds.StringMap.get', hkm, rkey)
+        # Release a stalled hold after RHOLD_MAIN_MAX_T (Main_* / SpacingGuildBranch) or RHOLD_MAX_T (village buildings)
         hhv = b.call('haxe.ds.StringMap.get', hhm, rkey)
         hok = _uid('rht')
         fb.op('JNull', reg=hhv, offset=hok)
         fb.op('SafeCast', dst=hst, src=hhv)
         fb.op('Sub', dst=hst, a=now, b=hst)
-        fb.op('JSLte', a=hst, b=b.const('f64', RHOLD_MAX_T), offset=hok)
+        fb.op('Mov', dst=hmax, src=b.const('f64', RHOLD_MAX_T))
+        hmx = _uid('rhm')
+        fb.op('JNull', reg=hkd, offset=hmx)
+        fb.op('SafeCast', dst=hk, src=hkd)
+        fb.op('JTrue', cond=b.call('$StringTools.startsWith', hk, main_pre), offset=hmx + 'l')
+        fb.op('JNotEq', a=b.call('String.__compare', hk, fb.dyn(sgb_k)), b=b.const('i32', 0), offset=hmx)
+        fb.label(hmx + 'l')
+        fb.op('Mov', dst=hmax, src=b.const('f64', RHOLD_MAIN_MAX_T))
+        fb.label(hmx)
+        fb.op('JSLte', a=hst, b=hmax, offset=hok)
         for dm_ in (hsm, htm, hqm, hkm, hcm, hhm):
             b.call('haxe.ds.StringMap.remove', dm_, rkey)
         fb.op('Add', dst=cd_end, a=now, b=b.const('f64', RHOLD_COOL_T))
@@ -536,7 +548,6 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
         _log_ev(fb, b, cx, helpers, 'rrel', [('f', fb.get(1, 'kind')), ('res', rkey), ('for', hst)])
         fb.op('JAlways', offset=nxt)
         fb.label(hok)
-        hkd = b.call('haxe.ds.StringMap.get', hkm, rkey)
         nok = _uid('rhk')
         fb.op('JNull', reg=hkd, offset=nok)
         fb.op('SafeCast', dst=hk, src=hkd)

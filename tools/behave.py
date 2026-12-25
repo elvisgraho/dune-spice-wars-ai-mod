@@ -145,7 +145,8 @@ from rules.doctrine import build_doctrine, build_gear_gate
 from rules.research import build_research_steer
 from rules.deploybase import build_deploybase
 from rules.siegespend import build_siege_choam
-from rules.questhold import build_quest_hold
+from rules.questhold import build_quest_hold, install_quest_claim
+from rules.poiharvest import build_poi_harvest
 from rules.taxprobe import build_tax_settle
 from rules.oppress import build_oppress
 from rules.orders import (
@@ -420,6 +421,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_sol_buy(cx, helpers, new_ids))  # ... a recruit's upkeep is debited from the net's means at once
     report.update(build_sol_balance(cx, helpers, new_ids, pw))  # ... in debt the armies with least power per upkeep are disbanded
     report.update(build_quest_hold(cx, helpers, new_ids))  # rules/questhold.py: a Spice-costing quest waits while the tax would go uncovered
+    report.update(install_quest_claim(cx, helpers, new_ids))  # rules/questhold.py: legitimate smart quest claiming & reward selection
     report.update(build_spice_hold(cx, helpers, new_ids))  # rules/trade.py: vanilla's Spice exchange keeps the share the tax needs
     report.update(build_tax_settle(cx, helpers, new_ids))  # rules/taxprobe.py: log the contract's numbers at the settle (`taxat`)
     report.update(build_siege_choam(cx, helpers, new_ids))  # rules/siegespend.py: vanilla's CHOAM share buy waits while our base is besieged
@@ -522,6 +524,7 @@ def _install(cx, helpers, new_ids):
     tcmd = build_trade_cmd(cx, helpers, stance, new_ids)  # rules/tradepledge.py: v4 quoteTrade/commitTrade + directed-pair reconciliation ahead of autonomous initiation
     trtick = [tcmd, *trtick]
     bmarket = build_black_market(cx, helpers, new_ids)  # rules/blackmarket.py: a Spice tax gap the markets cannot close is bought from a black market
+    poih = build_poi_harvest(cx, helpers, new_ids)  # rules/poiharvest.py: background FieldAgents & PayResources POI harvester
     pdec = build_pair_decide(cx, helpers, fpow, stance, pwake)  # rules/pairs.py: the one decision per pair (after every producer)
     # the campaign's own entry test: life / supply at its refill floor (BC_DEP_*), not vanilla's 0.9 (an army between the floors
     # fell to vanilla's Resupply trip, 400-900 away, while M counted it); below the floor vanilla heals it
@@ -542,7 +545,7 @@ def _install(cx, helpers, new_ids):
         *build_goals(cx, helpers, new_ids),
         # 3. Diplomacy, economy, victory, and pair-decision producers (trtick reconciles commands ahead of autonomous trading)
         ptick, ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact,
-        *trtick, bmarket,
+        *trtick, bmarket, poih,
         # 4. Pair decisions (one diplomatic decision per pair, after every producer above)
         pdec,
         # 5. Strategic posture, campaigns, combat picks, and economy cleanup (akeep before raid; hunt/raid claim armies)

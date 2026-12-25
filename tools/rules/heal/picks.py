@@ -509,6 +509,9 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.op('Mov', dst=ask, src=b.const('f64', SIEGE_P if tag == 'siege' else DISC_P))
     _pick_filter(fb, b, cx, helpers, res, ask, tag, 'pfdone')
     fb.label('pfdone')
+    if tag == 'discovery':
+        dspd_ref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
+        fb.op('Null', dst=dspd_ref)
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.field(res, 'length'))
     b.loop_head('l')  # backwards: removal shifts the tail
@@ -560,8 +563,10 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
     fb.label('nwh')
     if tag == 'discovery':
         # World Discovery safety guards (complements `_pick_filter` discovery exemption & `wormheld` above):
+        # exclude immobile/deployed units (`getSpeed <= 0`, e.g. C_Drone_Deployed / C_Frigate_Deployed), and
         # never pull an army out of live combat, off a designated occupation (`occ_keeper`), or below supply
         # safety (`short` losing-supply budget or vanilla's `DISC_SUPPLY_FLOOR` cancel share).
+        fb.op('JSLte', a=b.call('ent.Unit.getSpeed', a, dspd_ref), b=b.const('f64', 0), offset='disc_rm')
         fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='disc_rm')
         occ_keeper(fb, b, cx, a, 'disc_nokp')
         fb.op('JAlways', offset='disc_rm')
@@ -659,7 +664,9 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.op('JAlways', offset='l')
         fb.label('nokp')
         # the last army of one of our Military orders in Action finishes an occupation alone (rules/release.py split
-        # the rest off): taking it empties the order (removeUnit cancels it). A main-base defense still may
+        # the rest off): taking it empties the order (removeUnit cancels it). Also protect any army already in Phase 5
+        # (Action) of an active Discovery order so it finishes its 1.5-day investigation instead of being yanked at
+        # ~80% by non-emergency picks (Annex/Pillage/Raid/ordinary Defense). A main-base defense still may.
         kords = b.field(b.field(b.field(0, 'controller'), 'aiOrders'), 'orders')
         fb.op('JNull', reg=kords, offset='nkeep')
         if tag == 'defense':
@@ -674,9 +681,14 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.op('JNull', reg=kou, offset='kp')
         fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', kou, fb.dyn(a)), offset='kp')
         fb.op('EnumIndex', dst=kx, value=b.field(ko, 'type'))
-        fb.op('JNotEq', a=kx, b=b.const('i32', MILITARY), offset='nkeep')
-        fb.op('JSGt', a=b.field(kou, 'length'), b=one, offset='nkeep')
-        fb.op('JSLt', a=b.field(ko, 'phase'), b=b.const('i32', ACTION), offset='nkeep')
+        fb.op('JEq', a=kx, b=b.const('i32', DISCOVERY), offset='kp_disc')
+        fb.op('JNotEq', a=kx, b=b.const('i32', MILITARY), offset='kp')
+        fb.op('JSGt', a=b.field(kou, 'length'), b=one, offset='kp')
+        fb.op('JSLt', a=b.field(ko, 'phase'), b=b.const('i32', ACTION), offset='kp')
+        fb.op('JAlways', offset='kp_rm')
+        fb.label('kp_disc')
+        fb.op('JNotEq', a=b.field(ko, 'phase'), b=b.const('i32', ACTION), offset='kp')
+        fb.label('kp_rm')
         b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
         fb.op('JAlways', offset='l')
         fb.label('nkeep')

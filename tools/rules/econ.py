@@ -1067,6 +1067,9 @@ def build_build_start(cx, helpers, new_ids):
     fb.op('JNull', reg=st, offset='end')
     fac = b.call('logic.Upgrades.get_factionOwner', 0)
     _log_ev(fb, b, cx, helpers, 'bstart', [('f', fb.get(fac, 'kind')), ('s', st), ('k', 2), ('d', 3)])
+    from rules.mainrank import emit_record_mdom, main_domains
+    fb.op('JNull', reg=res, offset='end')
+    emit_record_mdom(fb, b, cx, st, 2, 3, main_domains())
     fb.label('end')
     fb.end_try(guard)
     fb.label('ret')

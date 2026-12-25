@@ -3,16 +3,35 @@ abort of a running trip once hostiles reaching it outmatch it."""
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
+from rules.world import build_threat
+
+DISC_THREAT_R = 160.0   # consistent threat radius for Discovery launch gate & abort (instead of LOCAL 250)
+DISC_THREAT_H = 15.0    # s: consistent arrival horizon with arrive=True (instead of DISC_HORIZON 40s / 514u)
+DISC_ACT_R = 120.0      # close threat radius for Phase 5 (Action) on own/allied territory
+DISC_ACT_H = 10.0       # s: close ETA horizon (arrive=True) for Phase 5 (Action) on own/allied territory
+
+
+def _disc_threat(cx, pw, horizon_s, new_ids=None):
+    """Build or fetch the cached arrive=True threat helper for Discovery at `horizon_s`."""
+    key = f'_disc_threat_{horizon_s}'
+    fid = cx.__dict__.get(key)
+    if fid is None:
+        fid = build_threat(cx, pw, horizon_s, arrive=True)
+        cx.__dict__[key] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
 
 
 def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     """Discovery gate on the single addOrder call in AIController.checkWorldEvents. Vanilla sends its nearest idle
     army, alone, to a world event (ruins, black market, ...) up to one zone into anyone's land, with no threat check:
     lone armies wandered next to a rival's army blob and got picked off or dragged into sieges from there. Refused
-    when the army has less than ENTER x the at-war threat at the event (aimod_threat within LOCAL, / terrain there),
-    and for DISC_RETRY s after build_disc_abort gave the event up (map `dfail`), and for DISC_RELAUNCH s after a
-    launch on the same event (map `dlaunch`: a re-pick means the trip ended at once; Fremen re-launched one on
-    AbandonnedFremenCamp every 1.5-7 s for a minute, cancelled in Waiting each time).
+    when the army has less than ENTER x the at-war threat at the event (aimod_threat within DISC_THREAT_R /
+    DISC_THREAT_H with arrive=True, / terrain there), and for DISC_RETRY s after build_disc_abort gave the event up
+    (map `dfail`), and for DISC_RELAUNCH s after a launch on the same event (map `dlaunch`: a re-pick means the trip
+    ended at once; Fremen re-launched one on AbandonnedFremenCamp every 1.5-7 s for a minute, cancelled in Waiting each
+    time).
     Also refused when the round trip doesn't fit the army's supply budget (aimod_supok(army, 2 x aimod_land(event))):
     vanilla picks events anywhere; Smugglers sent lone armies 1000-1160 from their land (CrashedShuttle, Hiereg,
     CrashedShip) every 1-2 min, each turned back by supply in Fremen land (log `dl` = the event's distance to our land).
@@ -25,7 +44,9 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     logs `disc` act=noslot (tgt, army; once per 30 s per event), no dlaunch stamp. DISC_RELAUNCH stays for the trips
     that end at once for other reasons (vanilla's Discovery termination cancels at supply < 50% of max).
     Logs `disc` (refusals only). Original call otherwise or on any error."""
-    add =cx.fn('logic.ai.AIOrders.addOrder')
+    dthreat = _disc_threat(cx, pw, DISC_THREAT_H, new_ids)
+    _disc_threat(cx, pw, DISC_ACT_H, new_ids)  # pre-build and register for build_disc_abort
+    add = cx.fn('logic.ai.AIOrders.addOrder')
     orig = helpers.get('addOrder', add.findex.value)  # the logging wrapper when installed (same signature)
     ft = cx.code.types[add.type.value].definition
     args = [a.value for a in ft.args]
@@ -56,7 +77,7 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     fb.op('JSLte', a=b.field(3, 'length'), b=b.const('i32', 0), offset='done')
     u = b.as_a(b.call('hl.types.ArrayObj.getDyn', 3, b.const('i32', 0)), 'ent.Unit', 'done')
     fb.op('Mov', dst=uu, src=u)
-    fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=tgt, arg2=b.const('f64', LOCAL))
+    fb.op('Call3', dst=h, fun=dthreat, arg0=fac, arg1=tgt, arg2=b.const('f64', DISC_THREAT_R))
     fb.op('Mov', dst=m, src=b.const('f64', 0))
     # given up recently (hostiles came): refused, logged with M 0
     m0 = fb.reg(cx.t('f64'))
@@ -160,12 +181,14 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
 def build_disc_abort(cx, helpers, pw, threat_far, terrain):
     """aimod_discabort(mil, dt), every CHECK s: retreat from a world event. A running Discovery order of ours (a lone
     army walking to or investigating an event) is cancelled when its armies have less than ENTER x the hostile power
-    at the event / terrain there, counting movers that can arrive within DISC_HORIZON (aimod_threat with that
-    horizon; the launch gate looks HORIZON ahead). Vanilla never re-checks: a Harkonnen H_Soldier kept investigating a
-    relic while 8 Smugglers armies walked 290 units straight at it and only left in contact (1v8, dead). The event
-    goes into `dfail` (the gate refuses it for DISC_RETRY s: no launch / abort loop). The army is then in no order:
-    `strand` patrols it home on its next pass (an idle army on hostile / neutral land), the fight retreat handles a
-    contact. Logs `disc` act=abort. In a trap: nothing on error."""
+    at the event / terrain there, using the same consistent threat measure as the launch gate (DISC_THREAT_R 160u,
+    DISC_THREAT_H 15s, arrive=True). A Phase 5 (Action) investigation on own or allied territory is NEVER aborted
+    unless an enemy army is actually closing within DISC_ACT_R (120u, eta <= DISC_ACT_H 10s, arrive=True) and H > M.
+    The event goes into `dfail` (the gate refuses it for DISC_RETRY s: no launch / abort loop). The army is then in no
+    order: `strand` patrols it home on its next pass, the fight retreat handles a contact. Logs `disc` act=abort. In a
+    trap: nothing on error."""
+    dthreat = _disc_threat(cx, pw, DISC_THREAT_H)
+    dthreat_act = _disc_threat(cx, pw, DISC_ACT_H)
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
@@ -173,7 +196,8 @@ def build_disc_abort(cx, helpers, pw, threat_far, terrain):
     ctrl = b.field(0, 'controller')
     fac = b.field(ctrl, 'owner')
     fb.op('JNull', reg=fac, offset='end')
-    t = b.field(_state(fb, b, cx), 'time')
+    st = _state(fb, b, cx)
+    t = b.field(st, 'time')
     _tick(fb, b, cx, t, CHECK, 'end')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset='end')
@@ -204,12 +228,27 @@ def build_disc_abort(cx, helpers, pw, threat_far, terrain):
     fb.op('JAlways', offset='u')
     fb.label('udone')
     fb.op('JSLte', a=m, b=zero, offset='ord')
-    fb.op('Call3', dst=h, fun=threat_far, arg0=fac, arg1=ve, arg2=b.const('f64', LOCAL))
+    z = b.call('ent.Entity.get_zone', ve)
+    # Phase 5 (Action) on own/allied territory: only abort if an enemy army closes within 120u (eta <= 10s) and H > M
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset='norm_chk')
+    fb.op('JNull', reg=z, offset='norm_chk')
+    zown = b.field(z, 'owner')
+    fb.op('JNull', reg=zown, offset='norm_chk')
+    fb.op('JEq', a=zown, b=fac, offset='act_safe')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', st, fac, zown), offset='norm_chk')
+    fb.label('act_safe')
+    fb.op('Call3', dst=h, fun=dthreat_act, arg0=fac, arg1=ve, arg2=b.const('f64', DISC_ACT_R))
+    fb.op('JSLte', a=h, b=m, offset='ord')
+    fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=z)
+    fb.op('JAlways', offset='do_abort')
+    fb.label('norm_chk')
+    fb.op('Call3', dst=h, fun=dthreat, arg0=fac, arg1=ve, arg2=b.const('f64', DISC_THREAT_R))
     fb.op('JSLte', a=h, b=zero, offset='ord')
-    fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', ve))
+    fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=z)
     fb.op('Mul', dst=q, a=h, b=enter)
     fb.op('SDiv', dst=q, a=q, b=tf)
     fb.op('JSGte', a=m, b=q, offset='ord')
+    fb.label('do_abort')
     _order_change(fb, b, cx, o, 'stop', cancel)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'dfail'), fb.dyn(ve), fb.dyn(t))
     _log_ev(fb, b, cx, helpers, 'disc', [('f', fb.get(fac, 'kind')), ('act', 'abort'), ('tgt', ve), ('H', h),

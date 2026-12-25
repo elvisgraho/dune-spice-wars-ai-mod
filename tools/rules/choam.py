@@ -77,8 +77,10 @@ CH_BLOCK_IMMINENT_D = 25  # days: leader finish horizon below which bcap >= lead
 CH_BLOCK_EMERG_SH = 0.38  # rival CHOAM share ratio triggering emergency `block` without warchest/full-block gate
 CH_BLOCK_EMERG_D = 15.0   # days: rival finish horizon triggering emergency `block` whenever `open > 0` and 1+ share fits above CH_KEEP_SOL
 CH_BLOCK_MIN_LOTS = 2     # min full CH_BUY_LOT lots affordable immediately in `free` for warchest / imminent `block` bypasses
-CH_BLOCK_WAR_BP = 2000  # basis points (20%): own CHOAM share below which level-2 base-kill skips `block` when cash is tight
-CH_BLOCK_WAR_SOL = 1600  # Solari: min cash for incremental `block` during level-2 base-kill when own share < CH_BLOCK_WAR_BP
+CH_BLOCK_WAR_BP = 2000  # basis points (20%): own CHOAM share below which low-net emergency `block` requires war Solari & CP floors
+CH_BLOCK_WAR_SOL = 2500  # Solari: min cash for incremental `block` during PLAN_LEVEL >= 1 war/rebuild or low-net emergency block
+CH_BLOCK_CP_UTIL = 0.85  # min CP utilization (cp_used / cp_cap) before war/rebuild or low-net emergency `block` buys shares
+CH_BLOCK_EMERG_NET = 400.0  # Solari/day: below this net (with bp < CH_BLOCK_WAR_BP), emergency `block` requires Solari & CP floors
 CH_GROW_BP = 2500      # basis points (25%): share threshold above which money-limited dm accounts for Solari economy growth
 CH_GROW_HALF = 0.009   # per day (0.5 x 1.8%/day): average-rate slope over multi-decade buy horizons (counters EMA lag + scaling)
 CH_GROW_CAP = 1.50     # max effective-rate multiplier on money-limited dm (bounded so stalled/poor holders still hit CH_NONE)
@@ -255,9 +257,16 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JAlways', offset=bkl_h)
     fb.label(bkl_d)
     fb.op('JNull', reg=ldr, offset=nbk)
+    # Army CP utilization for war/rebuild and low-net emergency `block` guards (cp_used = cp_cap - cp_free vs 0.85 * cp_cap).
+    b_cp_cap, b_cp_free, b_cp_used, b_cp_bar = (fb.reg(f64) for _ in range(4))
+    fb.op('Mov', dst=b_cp_cap, src=b.call('ent.Faction.getCachedResProd', x, b.const('i32', RES_CP)))
+    fb.op('Mov', dst=b_cp_free, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_CP)))
+    fb.op('Sub', dst=b_cp_used, a=b_cp_cap, b=b_cp_free)
+    fb.op('Mul', dst=b_cp_bar, a=b_cp_cap, b=_ratio(fb, b, CH_BLOCK_CP_UTIL))
     # Feasibility gate: skip `block` mode unless (1) free cash + positive net income over `dl` days funds >= CH_BLOCK_FEAS
     # (35%) of 99-day CH_BLOCK_COST (`chblc`), OR (2) emergency denial (rival >= CH_BLOCK_EMERG_SH 38% OR dl <= CH_BLOCK_EMERG_D 15d,
-    # `openShares > 0`, and `free` affords >= 1 share above CH_KEEP_SOL + deficit days), OR (3) warchest immediate denial
+    # `openShares > 0`, and `free` affords >= 1 share above CH_KEEP_SOL + deficit days; gated by Solari >= 2500 and CP >= 85%
+    # when own share < 20% and sol_net < 400), OR (3) warchest immediate denial
     # (`free >= CH_BLOCK_WARCHEST` and >= CH_BLOCK_MIN_LOTS full lots), OR (4) imminent leader (`dl < CH_BLOCK_IMMINENT_D`),
     # >= CH_BLOCK_MIN_LOTS full lots in `free`, and `bcap` covers the leader's actual remaining shares-to-50% cost.
     blc, bcap, binc, bml, ldc = (fb.reg(f64) for _ in range(5))
@@ -272,10 +281,17 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(bf_nn)
     fb.op('Mul', dst=blc, a=blc, b=_ratio(fb, b, CH_BLOCK_FEAS))
     fb.op('JSGte', a=bcap, b=blc, offset=bf_ok)
-    bf_em, bf_em_chk, bf_em_no = _uid('chbe'), _uid('chbec'), _uid('chben')
+    bf_em, bf_em_ec, bf_em_chk, bf_em_no = _uid('chbe'), _uid('chbee'), _uid('chbec'), _uid('chben')
     fb.op('JSGte', a=lsh, b=c_emsh, offset=bf_em)
     fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_EMERG_D), offset=bf_em_no)
     fb.label(bf_em)
+    # Cap emergency 1-share dribbles when far behind (< 20% shares) and modest income (< 400/d):
+    # only spend if Solari >= 2,500 AND army is filled (>= 85% CP cap).
+    fb.op('JSGte', a=bp, b=b.const('f64', CH_BLOCK_WAR_BP), offset=bf_em_ec)
+    fb.op('JSGte', a=net, b=b.const('f64', CH_BLOCK_EMERG_NET), offset=bf_em_ec)
+    fb.op('JSLt', a=sol, b=b.const('f64', CH_BLOCK_WAR_SOL), offset=bf_em_no)
+    fb.op('JSLt', a=b_cp_used, b=b_cp_bar, offset=bf_em_no)
+    fb.label(bf_em_ec)
     fb.op('ToSFloat', dst=bml, src=b.field(market, 'openShares'))
     fb.op('JSLt', a=bml, b=one, offset=bf_em_no)
     fb.op('Add', dst=bml, a=bpx, b=c_ksol)
@@ -299,14 +315,12 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mul', dst=ldc, a=ldc, b=ldn)
     fb.op('JSLt', a=bcap, b=ldc, offset=nbk)
     fb.label(bf_ok)
-    # Active level-2 base-kill (`act_l2`: PLAN_LEVEL >= 2, at war with V_TGT, and PHASE >= 1 — never stalled in `nowar` / Phase 0)
-    # while far behind in shares (`bp < CH_BLOCK_WAR_BP`) and below `CH_BLOCK_WAR_SOL`: skip futile incremental `block` buys
-    # so Solari funds `MDefenseSabotage` and army rebuilds.
+    # Any active military plan (`PLAN_LEVEL >= 1`: disrupt / intervene, including Phase 0 rebuilds): never starve army
+    # recruitment, Base #2, or ops for incremental `block` shares while Solari < 2,500 or CP utilization < 85%.
     bkw_ok = _uid('chbkw')
-    fb.op('JSGte', a=bp, b=b.const('f64', CH_BLOCK_WAR_BP), offset=bkw_ok)
-    fb.op('JSGte', a=sol, b=b.const('f64', CH_BLOCK_WAR_SOL), offset=bkw_ok)
-    fb.op('JFalse', cond=act_l2, offset=bkw_ok)
-    fb.op('JAlways', offset=nbk)
+    bks.plan_level_below(fb, b, cx, x, 1, bkw_ok)
+    fb.op('JSLt', a=sol, b=b.const('f64', CH_BLOCK_WAR_SOL), offset=nbk)
+    fb.op('JSLt', a=b_cp_used, b=b_cp_bar, offset=nbk)
     fb.label(bkw_ok)
     fb.op('JSGte', a=bkn, b=lot_f, offset='chbkl')
     fb.op('Mov', dst=bkn, src=lot_f)  # less than a lot short: one lot is the least a purchase can be
