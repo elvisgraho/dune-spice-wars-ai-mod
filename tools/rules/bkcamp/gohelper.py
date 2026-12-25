@@ -19,6 +19,11 @@ BC_BAIT_DA_ABS = 220000.0  # min living enemy army Da for Army-First baiting
 BC_BAIT_DA_SHARE = 0.30  # min Da share of M_eff for Army-First baiting
 BC_BAIT_PARITY = 1.15    # phase p1->p2 bait threshold: M_eff < 1.15 * (Da + Dg_eff)
 BC_BAIT_GO_PARITY = 1.10 # go.py kstrike bait threshold: rsum < 1.10 * (Da + Dg_eff)
+BC_BAIT_CRUSH_DA_MAX = 450000.0  # max Da for sabotaged/reduced-gun clean-crush bypass of baithold
+BC_BAIT_CRUSH_K = 1.50           # min M_eff / Da ratio for sabotaged/reduced-gun clean-crush bypass
+BC_BAIT_CRUSH_DG_MAX = 350000.0  # reduced base-gun Dg threshold for clean-crush bypass
+BC_LATE_WIPE_DA = 500000.0       # Da floor where un-breached (!kit) late=True Phase 1->2 strikes are guarded
+BC_LATE_WIPE_K = 0.75            # min M / D ratio required for un-breached (!kit) late=True strike into Da >= 500k
 BC_BAIT_HOLD_MAX = 240.0 # s: hard cap on Phase-1 bait hold (no-deadlock safety valve)
 BC_BAIT_DROP_K = 0.80    # legacy constant (kept exported; bait hold clock no longer resets on patrol dips)
 BC_BAIT_FRESH = 4 * BC_T # s: freshness window for BAIT_TGT posted by muster.py
@@ -415,6 +420,15 @@ def _emit_need_bait(cx, parity_k=BC_BAIT_PARITY):
     fb.op('Mov', dst=da_min, src=f_abs)
     fb.label('dm_ok')
     fb.op('JSLt', a=da, b=da_min, offset='end')
+    # Clean crush window: when MDefenseSabotage is active (`kit`) or base guns are already reduced (`dg <= 350k`),
+    # and we crush living defenders (`M_eff >= 1.5 * Da` with `Da <= 450k`), strike immediately instead of stalling in baithold.
+    fb.op('JTrue', cond=kit, offset='cr_chk')
+    fb.op('JSGt', a=dg, b=b.const('f64', float(BC_BAIT_CRUSH_DG_MAX)), offset='cr_no')
+    fb.label('cr_chk')
+    fb.op('JSGt', a=da, b=b.const('f64', float(BC_BAIT_CRUSH_DA_MAX)), offset='cr_no')
+    fb.op('Mul', dst=da_min, a=da, b=b.const('f64', float(BC_BAIT_CRUSH_K)))
+    fb.op('JSGte', a=m_eff, b=da_min, offset='end')
+    fb.label('cr_no')
     dge = fb.reg(cx.t('f64'))
     zero = b.const('f64', 0)
     fb.op('Mov', dst=dge, src=dg)
@@ -536,6 +550,43 @@ def emit_bait_hold(fb, cx, helpers, fac, ld, be, t, m_eff, dd, dg, kit, urg, lat
     if new_ids is not None:
         new_ids.add(fid)
     fb.op('CallN', dst=dst, fun=fid, args=[fac, ld, be, t, m_eff, dd, dg, kit, urg, late, anv])
+
+
+def _emit_late_wipe_guard(cx):
+    """Standalone HL helper (0 extra regs in build_bk_campaign): `(late, kit, dda, m_val, dd, be, t) -> bool`.
+    Returns True to block suicidal un-breached (`!kit`) `late=True` Phase 1->2 escalation when `Da >= 500,000`
+    and `M < 0.75 * D`; stamps `KIT_WANT[be] = t` so `buying.py` prepares `MDefenseSabotage` while holding."""
+    fb = FB(cx, [cx.t('bool'), cx.t('bool'), cx.t('f64'), cx.t('f64'),
+                 cx.t('f64'), cx.t('ent.Entity'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    late, kit, dda, m_val, dd, be, t = range(7)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JFalse', cond=late, offset='end')
+    fb.op('JTrue', cond=kit, offset='end')
+    fb.op('JSLte', a=dd, b=b.const('f64', 0), offset='end')
+    fb.op('JSLt', a=dda, b=b.const('f64', float(BC_LATE_WIPE_DA)), offset='end')
+    req = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=req, a=dd, b=b.const('f64', float(BC_LATE_WIPE_K)))
+    fb.op('JSGte', a=m_val, b=req, offset='end')
+    fb.op('JNull', reg=be, offset='lw_ok')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_WANT), fb.dyn(be), fb.dyn(t))
+    fb.label('lw_ok')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def emit_late_wipe_guard(fb, cx, helpers, late, kit, dda, m_val, dd, be, t, dst, *, new_ids=None):
+    """Call cached `_emit_late_wipe_guard` into `dst` (bool reg), adding 0 extra regs to caller."""
+    fid = helpers.get('_late_wipe_g')
+    if fid is None:
+        fid = _emit_late_wipe_guard(cx)
+        helpers['_late_wipe_g'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    fb.op('CallN', dst=dst, fun=fid, args=[late, kit, dda, m_val, dd, be, t])
 
 
 def _emit_go_bait_kfl(cx, helpers, arg_types, new_ids=None):

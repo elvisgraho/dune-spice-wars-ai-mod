@@ -22,6 +22,54 @@ BC_STANDOFF_MIN = 82.0  # stand-off siege band floor (outside 80u gun circle)
 BC_RANGE_MARGIN = 2.0   # effective firing range margin (attackRange - this)
 BC_IMMOBILE_SPD = 0.1   # deployed zero-speed unit threshold for out-of-range unfreeze
 BC_UNFREEZE_T = 6       # s: throttle on unfreeze Move (> 4 s undeploy so an active undeploy completes)
+BC_LIVE_JOIN_NF = 2     # min active base-engaging friendlies in garr to let healthy late reinforcements join live siege
+BC_LIVE_JOIN_LIFE = 0.70  # min lifeRatio for a late reinforcement to join an active live siege
+BC_LIVE_JOIN_SUP = 0.50   # min supply share (when maxSupply > 0) for a late reinforcement to join an active live siege
+
+
+def _emit_raze_live_join(cx):
+    """Standalone HL helper (0 extra regs in build_bk_campaign): `(garr, be, dx) -> bool`.
+    True when `dx` is healthy (`lifeRatio >= BC_LIVE_JOIN_LIFE`, `maxSupply <= 0 || supply >= BC_LIVE_JOIN_SUP * maxSupply`)
+    AND at least `BC_LIVE_JOIN_NF` (2) other living non-harvester friendlies in `garr` are actively fighting `be`
+    (`getFightingTarget == be`) or fighting within `BC_LONGRANGE_R` (80u) of `be`."""
+    fb = FB(cx, [cx.t('hl.types.ArrayObj'), cx.t('ent.Entity'), cx.t('ent.Army')], cx.t('bool'))
+    b = B(fb)
+    garr, be, dx = 0, 1, 2
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=garr, offset='end')
+    fb.op('JNull', reg=be, offset='end')
+    fb.op('JNull', reg=dx, offset='end')
+    zero = b.const('f64', 0)
+    dxe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=dxe, src=dx)
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', dxe), b=b.const('f64', float(BC_LIVE_JOIN_LIFE)), offset='end')
+    ms = b.call('ent.Army.get_maxSupply', dx)
+    fb.op('JSLte', a=ms, b=zero, offset='sup_ok')
+    req_s = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=req_s, a=ms, b=b.const('f64', float(BC_LIVE_JOIN_SUP)))
+    fb.op('JSLt', a=b.call('ent.Army.get_supply', dx), b=req_s, offset='end')
+    fb.label('sup_ok')
+    i, cnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cnt, src=b.const('i32', 0))
+    need = b.const('i32', BC_LIVE_JOIN_NF)
+    r_near = b.const('f64', float(BC_LONGRANGE_R))
+    ae = fb.reg(cx.t('ent.Entity'))
+    a = _army_loop(fb, b, garr, b.field(garr, 'length'), i, 'lj', 'end')
+    fb.op('JEq', a=a, b=dx, offset='lj')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='lj')
+    fb.op('Mov', dst=ae, src=a)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ae), offset='lj')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', ae), offset='lj')
+    fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', ae), b=be, offset='lj_hit')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, be), b=r_near, offset='lj')
+    fb.label('lj_hit')
+    fb.op('Incr', dst=cnt)
+    fb.op('JSLt', a=cnt, b=need, offset='lj')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
 
 
 def _heavy_demo_units():
@@ -301,6 +349,14 @@ def _emit_raze(c):
             fb.op('Call2', dst=ssc, fun=s_cmp, arg0=dspk, arg1=ssd)
             fb.op('JEq', a=ssc, b=i0_s, offset='dr_spec_go')
         fb.label('dr_spec_no')
+    # Live-assault join: when >= 2 friendlies in garr are already actively hitting/fighting at the base, let healthy
+    # late reinforcements join dr_go immediately instead of parking idle at dr_late.
+    if '_raze_lj' not in helpers:
+        helpers['_raze_lj'] = _emit_raze_live_join(cx)
+    if c.new_ids is not None:
+        c.new_ids.add(helpers['_raze_lj'])
+    fb.op('Call3', dst=ddep, fun=helpers['_raze_lj'], arg0=garr, arg1=be, arg2=dx_)
+    fb.op('JTrue', cond=ddep, offset='dr_spec_go')
     w1v = b.call('haxe.ds.ObjectMap.get', m_wpw2, fac_d2)
     fb.op('JNull', reg=w1v, offset='dr_late')
     fb.op('SafeCast', dst=dpq, src=w1v)

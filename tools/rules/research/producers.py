@@ -27,7 +27,7 @@ from rules.research.catalog import (
     BONUS, BUILDINGS, CAMPAIGN, CAP, CHOAM, CHOAM_BRANCH, CHOAM_TECHS, COMMAND_POST,
     FACTION_CATALOG, FUSION_PLANT, GROW, HARVESTER_WORKS, INTEL_AGENCY, KEYS, MONUMENT, PASSIVE,
     PASSIVE_BUILDING, SPICE_SILOS,
-    K_ANNEX_ALL, K_ANNEX_COST, K_ATR_BEAUTY, K_ATR_CULT, K_ATR_MERC,
+    K_ANNEX_ALL, K_ANNEX_COST, K_ASN_CELL, K_ATR_BEAUTY, K_ATR_CULT, K_ATR_MERC,
     K_AUTH_PROP, K_CHOAM_SUP, K_CMD_POST, K_CP5, K_ECAZ_ART, K_EQUIP_SLOT,
     K_CORR_ADMIN, K_CORR_DIP, K_CORR_GND, K_CORR_RES, K_CORR_SPY, K_CORR_TAX,
     K_FREM_FAITH, K_FREM_HEG, K_FUSION, K_GRIDEX, K_HARK_BUTCH, K_HARK_FEAR, K_HARK_SYM,
@@ -66,6 +66,10 @@ PREP_MIN_STRUCTS = 6          # pre-campaign prep structure threshold (generaliz
 PREP_MIN_CP_USED = 30.0       # pre-campaign prep fielded CP threshold
 PASSIVE_OWNED_STRUCTS = 5     # min owned structures to lift K_WORKSHOP when a Special Region is already owned
 PASSIVE_OWNED_PRIO = 49.0     # K_WORKSHOP priority when Special Region is owned & structs >= 5 (above Corrino core 48.5)
+ASN_SPY_PRIO = 49.5           # SpyingLogistic (K_INTEL_AGENCY) priority during active assassination (below defend 53/55 & base siege 50/55, above grow 45..48.5)
+ASN_CELL_PRIO = 49.0          # NegotiationTactics (K_ASN_CELL: +1 max cell & -50% Assassin cost) priority during active assassination
+ASN_SPY_VAL = 64.0            # value/day weight for SpyingLogistic during active assassination
+ASN_CELL_VAL = 62.0           # value/day weight for NegotiationTactics during active assassination
 
 # ---- evidence codes (`ev_code` written to `rre_*` and surfaced in `rdec.ev`)
 
@@ -86,6 +90,7 @@ EV_GROW_CORR_CORE = 32.0      # Corrino core economy snowball
 EV_GROW_CORR_LATE = 33.0      # Corrino follow-up statecraft / expansion
 EV_GROW_MONUMENT = 34.0       # Corrino AdministrativeConsolidation -> Main_Monument unlock
 EV_GROW_ECON = 35.0           # high-ROI economy multiplier unlock (ModularParts / GridexPlane)
+EV_GROW_ASN = 36.0            # active assassination push (ASN_TARGET set or SpyManager.isAssassinating)
 
 # ---- CDB-derived build durations (days to first use after unlock)
 
@@ -184,13 +189,14 @@ _BASE_FLOATS = (
     float(CAP_FUEL_EARLY_SOL_NET), float(CAP_FUEL_EARLY_SOL), float(CAP_HC_PEACE_PRIO),
     float(CAP_CP5_EARLY_PRIO), float(CORR_GND_EARLY_PRIO), float(CORR_MON_B2_PRIO),
     float(ECON_MULT_PRIO), float(PREP_MIN_CP_USED), float(PASSIVE_OWNED_PRIO),
+    float(ASN_SPY_PRIO), float(ASN_CELL_PRIO), float(ASN_SPY_VAL), float(ASN_CELL_VAL),
     float(CHOAM_REQ_MIN_SOL), float(VP_ASM_D), float(VP_ASM_MIN_D),
     _WORKSHOP_DAYS, _CMD_POST_DAYS, _FUSION_DAYS, _MONUMENT_DAYS,
     _SILOS_DAYS, _HARV_WORKS_DAYS, _CHOAM_BRANCH_DAYS, _INTEL_AGENCY_DAYS,
     EV_NONE, EV_PASSIVE_SPEC, EV_CHOAM_PLAN, EV_CAP_CP, EV_CAP_FUEL,
     EV_CAP_FUEL_EARLY, EV_CAP_CMD, EV_CAP_AUTH, EV_CAMP_URG, EV_CAMP_ACTIVE,
     EV_CAMP_PREP, EV_GROW_CORE, EV_GROW_OPP, EV_GROW_CORR_CORE,
-    EV_GROW_CORR_LATE, EV_GROW_MONUMENT, EV_GROW_ECON,
+    EV_GROW_CORR_LATE, EV_GROW_MONUMENT, EV_GROW_ECON, EV_GROW_ASN,
 )
 
 
@@ -821,8 +827,10 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, now, s):
     bl = cx.t('bool')
     capped = fb.reg(bl)
     db_saving = fb.reg(bl)
+    asn_act = fb.reg(bl)
     fb.op('Bool', dst=capped, value=False)
     fb.op('Bool', dst=db_saving, value=False)
+    fb.op('Bool', dst=asn_act, value=False)
     ncp, ndb = _uid('rgcp'), _uid('rgdb')
     fb.op('JSGte', a=snap.cp_free, b=b.const('f64', CP_SHORT), offset=ncp)
     fb.op('Bool', dst=capped, value=True)
@@ -830,6 +838,14 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, now, s):
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac)), offset=ndb)
     fb.op('Bool', dst=db_saving, value=True)
     fb.label(ndb)
+    asn_y, asn_d = _uid('rgay'), _uid('rgad')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac)), offset=asn_y)
+    aspm = b.call('ent.Faction.get_spyManager', fac)
+    fb.op('JNull', reg=aspm, offset=asn_d)
+    fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', aspm), offset=asn_d)
+    fb.label(asn_y)
+    fb.op('Bool', dst=asn_act, value=True)
+    fb.label(asn_d)
 
     i2, i4, i5, i6, i7 = (b.const('i32', v) for v in (2, 4, 5, 6, 7))
     min_st_regs = {4: i4, 5: i5, 6: i6}
@@ -842,8 +858,21 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, now, s):
         nf = _uid('rgf')
         _is_fac(fb, b, cx, fac, name, nf)
         opp_lbl = _uid('rgop')
+        # Active assassination push: Slot 0 boosts SpyingLogistic (K_INTEL_AGENCY) if unresearched, else falls
+        # through to the faction's foundation ladder; Slot 1 boosts NegotiationTactics (K_ASN_CELL) ahead of generic opps.
+        asn_s0_no = _uid('rgas0')
+        fb.op('JFalse', cond=asn_act, offset=asn_s0_no)
+        _avail_key(fb, b, res, s, name, K_INTEL_AGENCY, asn_s0_no)
+        _set_slot(fb, cx, s.s0, s, lit(K_INTEL_AGENCY), lit(ASN_SPY_PRIO), lit(0.0), lit(0.0), lit(ASN_SPY_VAL), lit(EV_GROW_ASN))
+        fb.op('JAlways', offset=opp_lbl)
+        fb.label(asn_s0_no)
         _emit_foundation_ladder(fb, b, cx, res, snap, s, name, min_st_regs, opp_lbl)
         fb.label(opp_lbl)
+        if candidates(name, KEYS[K_ASN_CELL]):
+            asn_s1_no = _uid('rgas1')
+            fb.op('JFalse', cond=asn_act, offset=asn_s1_no)
+            _try_opp_slot1(fb, b, cx, res, s, name, K_ASN_CELL, lit(ASN_CELL_PRIO), lit(0.0), lit(ASN_CELL_VAL), lit(EV_GROW_ASN), asn_s1_no, grow_done)
+            fb.label(asn_s1_no)
 
         if name == 'Corrino':
             # GroundCommand (Parallel Training: +2 TrainingSlot, Main_MilitaryAcademy, +1 Guild agent slot)
@@ -998,6 +1027,7 @@ __all__ = [
     'EV_CAP_CP', 'EV_CAP_FUEL', 'EV_CAP_FUEL_EARLY', 'EV_CAP_CMD', 'EV_CAP_AUTH',
     'EV_CAMP_URG', 'EV_CAMP_ACTIVE', 'EV_CAMP_PREP',
     'EV_GROW_CORE', 'EV_GROW_OPP', 'EV_GROW_CORR_CORE', 'EV_GROW_CORR_LATE',
-    'EV_GROW_MONUMENT', 'EV_GROW_ECON',
+    'EV_GROW_MONUMENT', 'EV_GROW_ECON', 'EV_GROW_ASN',
+    'ASN_SPY_PRIO', 'ASN_CELL_PRIO',
     'build_research_producers',
 ]

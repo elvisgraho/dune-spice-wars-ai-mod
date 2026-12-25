@@ -9,7 +9,7 @@ contest's or a capture's army, a rally walk pulled into a Defense). Claims are o
 - `aimod_held(a, prio)`: a live claim above prio holds the army: pickers skip it;
 - the refresher (`aimod_tasks`, tick chain, every TASK_T s per faction) re-claims every army of our orders by what
   the order is (never lowering a live higher claim): main-base Defense 100, (the base-kill direct raze 90, claimed by
-  rules/bkill.py), contest hunt 80 (map `hcon`), a capture in Action 70,
+  rules/bkill.py), contest hunt 80 (map `hcon`), a capture in Action / SendAssassin 70,
   (rally gather 65, claimed by rally.py), Defense 60, a siege / raid walking 50, chase hunt 40, Resupply 30, Patrol / Discovery 10. Orders keep their armies claimed
   while they run; an army whose order ended keeps the claim at most CLAIM_TTL. The first sight of each Military /
   Defense order also writes its decision record (rules/value.py `tval`: value at stake, armies' value, forecast).
@@ -330,8 +330,17 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielde
     fb.end_try(guard)
 
 
+def _order_type_index(cx, name):
+    """Constructor index of `logic.ai.AIOrderType.<name>` (resolved from HL bytecode)."""
+    names = [c.name.resolve(cx.code) for c in cx.code.types[cx.t('logic.ai.AIOrderType')].definition.constructs]
+    if name not in names:
+        raise ValueError(f'tasks: logic.ai.AIOrderType.{name} not found')
+    return names.index(name)
+
+
 def build_tasks_tick(cx, helpers, new_ids=None):
     """aimod_tasks(mil, dt): the refresher (see module doc)."""
+    send_assassin = _order_type_index(cx, 'SendAssassin')
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
@@ -370,8 +379,12 @@ def build_tasks_tick(cx, helpers, new_ids=None):
     fb.op('Null', dst=de)
     fb.op('JEq', a=ix, b=b.const('i32', MILITARY), offset='mil')
     fb.op('JEq', a=ix, b=b.const('i32', DEFENSE), offset='dfn')
+    fb.op('JEq', a=ix, b=b.const('i32', send_assassin), offset='asn')
     fb.op('JNotEq', a=ix, b=b.const('i32', RESUPPLY), offset='set')
     fb.op('Mov', dst=pr, src=b.const('f64', P_HEAL))
+    fb.op('JAlways', offset='set')
+    fb.label('asn')
+    fb.op('Mov', dst=pr, src=b.const('f64', P_CAPTURE))
     fb.op('JAlways', offset='set')
     fb.label('dfn')
     fb.op('Mov', dst=pr, src=b.const('f64', P_DEFENSE))

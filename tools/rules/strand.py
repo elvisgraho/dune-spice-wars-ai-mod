@@ -15,6 +15,7 @@ within AT_HOME_R of it (the Patrol would end at once: re-issue loop); there, an 
 for hunts, raids and sieges; once home the army is off hostile land, so it is never re-issued (no loop).
 Logs `strand` (a army, s target, d distance). Fails safe: in a trap, nothing issued on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules import bkstate as bks
 from rules.armyclaims import _campaign_owned, _pick_filter
 from rules.bkcamp.vleg import P0_STAGE_MAP, P0_STAGE_TTL
 from rules.vgate import gate_site
@@ -309,6 +310,35 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='end')
     fb.label('p0s_go')
+    # Active assassination (`ASN_TARGET[fac]` set or `SpyManager.isAssassinating()`): exclude Assassin units
+    # (`Assassin_Trait` or kind Assassin / Assassin_Resolution / Assassin_Conquest) from `checkPatrols` so idle
+    # pre-trained Assassins stay ready instead of being dragged into patrols.
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac)), offset='asn_chk')
+    aspm = b.call('ent.Faction.get_spyManager', fac)
+    fb.op('JNull', reg=aspm, offset='asn_go')
+    fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', aspm), offset='asn_go')
+    fb.label('asn_chk')
+    ak = fb.reg(cx.t('i32'))
+    azi = b.const('i32', 0)
+    fb.op('Mov', dst=ak, src=b.field(3, 'length'))
+    b.loop_head('asn_l')
+    fb.op('JSLte', a=ak, b=azi, offset='asn_d')
+    fb.op('Sub', dst=ak, a=ak, b=b.const('i32', 1))
+    aa = b.as_a(b.call('hl.types.ArrayObj.getDyn', 3, ak), 'ent.Army', 'asn_l')
+    _has_trait(fb, b, cx, aa, 'Assassin_Trait', 'asn_rm')
+    akd = b.field(aa, 'kind')
+    fb.op('JNull', reg=akd, offset='asn_l')
+    for nm in ('Assassin', 'Assassin_Resolution', 'Assassin_Conquest'):
+        fb.op('JEq', a=b.call('String.__compare', akd, fb.dyn(fb.string(nm))), b=azi, offset='asn_rm')
+    fb.op('JAlways', offset='asn_l')
+    fb.label('asn_rm')
+    b.call('hl.types.ArrayObj.splice', 3, ak, b.const('i32', 1))
+    fb.op('JAlways', offset='asn_l')
+    fb.label('asn_d')
+    fb.op('JSGt', a=b.field(3, 'length'), b=azi, offset='asn_go')
+    fb.op('Bool', dst=skip, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('asn_go')
     # already there: an army within PATROL_AT of the village is patrolling it; it leaves the group (user: Aeg-Al'nin
     # sits in a crater, its centre unreachable; one Atreides army on the rim 56 away got a Patrol there every 8-10 s
     # all match, each a fresh move into the crater). A group left empty isn't sent (log `patrol` why there)

@@ -1165,13 +1165,12 @@ def build_spice_hold(cx, helpers, new_ids):
     fb = FB(cx, [cx.t('logic.ai.ResourceManager')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
-    fb.op('Call1', dst=void, fun=site.df['fun'].value, arg0=0)
     guard = fb.try_()
     zero, one = b.const('f64', 0), b.const('f64', 1)
     fac = b.cast(b.field(b.field(0, 'controller'), 'owner'), 'ent.Faction')
-    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=fac, offset='van_raw')
     cm = b.call('ent.Faction.get_contractManager', fac)
-    fb.op('JNull', reg=cm, offset='end')
+    fb.op('JNull', reg=cm, offset='van_raw')
     # Assassination survival: when an assassination against us is detected and Solari < 250 (cannot cover CellSearch 200
     # + investigator), force tradeRatio = 0 (sell 100% of Spice for Solari) and skip Spice-tax hold so debt cannot freeze us.
     _assassination(fb, b, fac, 'no_asn')
@@ -1184,7 +1183,7 @@ def build_spice_hold(cx, helpers, new_ids):
     cost = b.call('ent.Faction.getCurrentContractCost', fac)
     stock = b.call('ent.Faction.getResource', fac, b.const('i32', 0))
     st = _state(fb, b, cx)
-    fb.op('JNull', reg=st, offset='end')
+    fb.op('JNull', reg=st, offset='van_raw')
     fb.op('SDiv', dst=pd, a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', 0)), b=b.const('f64', DAY))
     fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))
     fb.op('Sub', dst=need, a=cost, b=stock)
@@ -1195,7 +1194,7 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('Mov', dst=buf, src=need)
     fb.label('bufok')
     fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(st, 'time'))
-    fb.op('JSLte', a=rem, b=zero, offset='end')
+    fb.op('JSLte', a=rem, b=zero, offset='van_raw')
     fb.op('Mul', dst=cov, a=pd, b=rem)  # what production brings before the tax
     # ---- what the partners can spare: their Spice above their own tax, TR_SHARE of it, rivals not at war with us
     fb.op('Mov', dst=pool, src=zero)
@@ -1203,7 +1202,7 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('Mov', dst=ht, src=b.field(st, 'time'))
     hpsh, hpbs = _pair_map(fb, b, cx, 'psh', fac), _pair_map(fb, b, cx, 'pbs', fac)
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=facs, offset='end')
+    fb.op('JNull', reg=facs, offset='van_raw')
     x = fb.reg(cx.t('ent.Faction'))
     i, sur = _i(fb, cx), _f(fb, cx)
     fb.op('Mov', dst=i, src=b.const('i32', 0))
@@ -1259,7 +1258,18 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('Mov', dst=want, src=zero)
     fb.label('arb')
     emit_spice_arb(fb, b, cx, helpers, fac, cm, st, cost, stock, pd, want, tr, 'end', new_ids=new_ids)
+    # `aimod_sparb` abstained (raw_spd <= ARB_MIN_SPD or missing spiceReport): run vanilla and preserve `want` floor.
+    fb.op('Call1', dst=void, fun=site.df['fun'].value, arg0=0)
+    fb.op('JSLte', a=want, b=zero, offset='end')
+    fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))
+    fb.op('JSGte', a=tr, b=want, offset='end')
+    b.call('logic.faction.Contracts.setTradeRatio', cm, want)
+    fb.op('JAlways', offset='end')
+    fb.label('van_raw')
+    fb.op('Call1', dst=void, fun=site.df['fun'].value, arg0=0)
+    fb.op('JAlways', offset='end')
     fb.label('out')  # killplan 20261218-112940 Smugglers g4240-4500: need 197, production 0, pool 0 -> no row said why vanilla's ratio stood
+    fb.op('Call1', dst=void, fun=site.df['fun'].value, arg0=0)
     fb.op('JSGte', a=rem, b=b.const('f64', TR_WINDOW), offset='end')  # only inside the trade window: the tax is near and still short
     _throttle(fb, b, cx, 'spxout', fac, SPX_LOG_T, 'end')
     _log_ev(fb, b, cx, helpers, 'spxout', [('f', fb.get(fac, 'kind')), ('need', need), ('cov', cov), ('pool', pool), ('bm', bm), ('rem', rem),

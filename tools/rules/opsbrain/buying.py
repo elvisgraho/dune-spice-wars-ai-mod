@@ -37,6 +37,8 @@ DS_BLIP_GRACE_S = 30.0   # s: preserve MDefenseSabotage Intel reserve across tra
 DS_P0_KEEP = 150.0       # Phase-0 capped Intel reserve when MDefenseSabotage is not immediately affordable (keeps tactical ops flowing)
 DS_P0_BUY_MIN = 200.0    # Phase-0 Intel floor unlocking tactical ops (MGearSabotage, MInterdictionZone, MEMPBomb, MScavengerTeam, MSupplyDrop)
 OPS_SURPLUS_INT = 300.0  # Abundant-Intel floor: when not saving for MDefenseSabotage, also offer MEMPBomb & MScavengerTeam so Intel doesn't hoard at 400+
+ASN_UNIT_INTEL = 200.0       # Intel reserve for recruiting an Assassin while actively assassinating with 0 living/queued
+ASN_UNIT_INTEL_DISC = 100.0  # ... halved when NegotiationTactics (Nefarious Contacts) is researched
 
 
 def _land_agents(fb, b, cx, fac):
@@ -890,6 +892,60 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(abi))
     fb.op('JAlways', offset='ab_d')
     fb.label('ab_end')
+    # Assassin unit Intel reserve: while actively assassinating (`spm.isAssassinating()`) and owning 0 living
+    # (or main-base queued) Assassin / Assassin_Resolution units, hold back non-critical Intel ops that would leave
+    # Intel below the Assassin's recruit price (200 Intel, or 100 Intel with NegotiationTactics). CellSearch,
+    # MSupplyDrop, and MDefenseSabotage stay exempt.
+    aur_spm = b.call('ent.Faction.get_spyManager', fac)
+    fb.op('JNull', reg=aur_spm, offset='aur_end')
+    fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', aur_spm), offset='aur_end')
+    aur_arr, aur_len = _my_armies(fb, b, fac, 'aur_qchk')
+    aur_ai = fb.reg(cx.t('i32'))
+    aur_a = _army_loop(fb, b, aur_arr, aur_len, aur_ai, 'aur_al', 'aur_qchk', transported=True)
+    _has_trait(fb, b, cx, aur_a, 'Assassin_Trait', 'aur_end')
+    fb.op('JAlways', offset='aur_al')
+    fb.label('aur_qchk')
+    aur_mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=aur_mb, offset='aur_cost')
+    aur_q = b.call('ent.Structure.getRecruiting', aur_mb, fb.string('Assassin'))
+    fb.op('JNull', reg=aur_q, offset='aur_cost')
+    fb.op('JSGt', a=b.field(aur_q, 'length'), b=b.const('i32', 0), offset='aur_end')
+    fb.label('aur_cost')
+    aur_keep = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=aur_keep, src=b.const('f64', ASN_UNIT_INTEL))
+    aur_dvl = b.call('ent.Faction.get_developments', fac)
+    fb.op('JNull', reg=aur_dvl, offset='aur_filt')
+    fb.op('JFalse', cond=b.call('logic.faction.Developments.has', aur_dvl, fb.string('NegotiationTactics')),
+          offset='aur_filt')
+    fb.op('Mov', dst=aur_keep, src=b.const('f64', ASN_UNIT_INTEL_DISC))
+    fb.label('aur_filt')
+    aur_mm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=aur_mm, offset='aur_end')
+    aur_int = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
+    aur_n = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=aur_n, src=b.field(res, 'length'))
+    b.loop_head('aur_d')
+    fb.op('JSLte', a=aur_n, b=b.const('i32', 0), offset='aur_end')
+    fb.op('Sub', dst=aur_n, a=aur_n, b=b.const('i32', 1))
+    aur_el = b.call('hl.types.ArrayObj.getDyn', res, aur_n)
+    fb.op('JNull', reg=aur_el, offset='aur_d')
+    aur_id = b.cast(fb.get(aur_el, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=aur_id, offset='aur_d')
+    for keepid in ('CellSearch', 'MSupplyDrop', 'MDefenseSabotage'):
+        fb.op('JEq', a=b.call('String.__compare', aur_id, fb.dyn(fb.string(keepid))), b=b.const('i32', 0),
+              offset='aur_d')
+    aur_c = b.call('logic.faction.MissionManager.getMissionCost', aur_mm, fb.get(aur_el, 'inf'),
+                   b.cast(fb.get(aur_el, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=aur_c, offset='aur_d')
+    aur_ci = b.call('$HTools.getResAmount', fb.string('Intel'), aur_c)
+    fb.op('JSLte', a=aur_ci, b=b.const('f64', 0), offset='aur_d')
+    aur_left = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=aur_left, a=aur_int, b=aur_ci)
+    fb.op('JSGte', a=aur_left, b=aur_keep, offset='aur_d')
+    b.call('hl.types.ArrayObj.splice', res, aur_n, b.const('i32', 1))
+    b.call('hl.types.ArrayObj.push', dids, fb.dyn(aur_id))
+    fb.op('JAlways', offset='aur_d')
+    fb.label('aur_end')
     # `opbuy` (OPB_LOG per faction): the candidates vanilla may buy from now
     # The row is read at the first call after its timer, where vanilla has bought what was affordable one call earlier, so a
     # periodic row alone showed `cand` [] all match (20261218-164535, 236 rows). It is also written when the offer changed (the

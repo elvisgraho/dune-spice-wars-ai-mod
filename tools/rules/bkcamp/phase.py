@@ -5,7 +5,7 @@ from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.opsbrain.designate import post_land
 from rules.bkcamp.go import BC_KS_DA_FLOOR, BC_KS_DA_K, BC_SOLO_HARD_MIN, BC_SOLO_URG_MIN_K, _emit_da
 from rules.bkcamp.gohelper import (BAIT_HOLD_DA, BAIT_HOLD_T, BC_GO_MIN_D, emit_bait_hold, emit_d_eff,
-                                     emit_kitfit_viab, emit_phase_viab_bars, emit_viab_floor)
+                                     emit_kitfit_viab, emit_late_wipe_guard, emit_phase_viab_bars, emit_viab_floor)
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B, _emit_gobasis, _emit_gomc_row
 from rules.bkill import LATE_HEG, LATE_KEEP
 from rules.focus import struct_amp_units
@@ -933,6 +933,8 @@ def _emit_phase(c):
                                           ('resregen', kwr), ('M', mm_), ('D', dd)])
     fb.op('JAlways', offset='p_none')
     fb.label('kg_nw')
+    emit_late_wipe_guard(fb, cx, helpers, late, kit, dda, q, dd, be, t, sol_b, new_ids=c.new_ids)
+    fb.op('JTrue', cond=sol_b, offset='p_none')
     emit_bait_hold(fb, cx, helpers, fac, ld, be, t, q, dd, dg, kit, urg, late, anv, sol_b, new_ids=c.new_ids)
     fb.op('JTrue', cond=sol_b, offset='p_none')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_DMG_LIFE)), offset='kg_ok')
@@ -1186,6 +1188,8 @@ def _emit_phase(c):
     fb.op('Mul', dst=rgt, a=dda, b=b.const('f64', float(BC_GO_NEAR)))
     fb.op('JSLt', a=mcl3, b=rgt, offset='rg_m')
     emit_viab_floor(fb, b, cx, mcl3, deff, BC_GO_MIN_D, 'rg_m', thr)
+    emit_late_wipe_guard(fb, cx, helpers, late, kit, dda, mcl3, dd, be, t, sol_b, new_ids=c.new_ids)
+    fb.op('JTrue', cond=sol_b, offset='rg_m')
     rdy, rq3 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rdy, src=mm_)
     rfs3 = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')

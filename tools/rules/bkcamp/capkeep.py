@@ -56,7 +56,8 @@ VS_EMERG_OWN_W = 0.30         # Hegemony Emergency Tier 1 global owner_pw floor 
 VS_DESP_OWN_W = 0.15          # Hegemony Emergency Tier 2 global owner_pw floor weight (down from 0.45)
 UNTARGET_IDS = ('FreedforAll', 'Freed', 'Taxed', 'NukeDevastated')  # village traits with attribute Untargetable
 OCCHOLD_LIB_GUARD = 3         # enemy-owned Liberate/Annex: required healthy pinned guard count before rolling surplus on
-OCCHOLD_LOCAL_TH_K = 0.50     # release surplus when LOCAL (250u) threat <= 0.50 * pinned_pw
+OCCHOLD_LOCAL_TH_K = 0.50     # release surplus when threat <= 0.50 * pinned_pw
+OCC_UNCONTESTED_R = 360.0     # threat scan radius for _build_occ_uncontested (catches adjacent-zone stacks at 252-360u)
 RESCUE_OCC_MAX = 3            # decaying-occupation rescue: dispatch up to 3 nearest healthy armies
 RESCUE_OCC_R = 280.0          # decaying-occupation rescue: max search radius (map units)
 RESCUE_OCC_LIFE = 0.45        # decaying-occupation rescue: min army life ratio
@@ -174,9 +175,9 @@ def skip_own_siege_order(fb, b, cx, orders, target, ent, be, yes, *, helpers=Non
 def _build_occ_uncontested(cx, helpers):
     """aimod_occ_uncontested(fac, s) -> bool: true when `s` (`ent.Structure`) is already occupied by `fac` with a live
     `occupationAction`, not `contested`, no `hasActiveMilitia()`, and safe to leave to `occhold`:
-    - neutral (`owner == null`) or enemy `Pillage`: `threat(fac, s, LOCAL) <= 0`
-    - enemy-owned `Liberate` or `Annex`: `>= OCCHOLD_LIB_GUARD` (3) healthy in-range occupiers AND local threat
-      (`LOCAL` = 250u) `<= OCCHOLD_LOCAL_TH_K * pinned_pw` (top-3 healthy occupiers' power), matching `occhold.py`."""
+    - neutral (`owner == null`) or enemy `Pillage`: `threat(fac, s, OCC_UNCONTESTED_R) <= 0`
+    - enemy-owned `Liberate` or `Annex`: `>= OCCHOLD_LIB_GUARD` (3) healthy in-range occupiers AND hostile threat
+      within `OCC_UNCONTESTED_R` (360u) `<= OCCHOLD_LOCAL_TH_K * pinned_pw` (top-3 healthy occupiers' power)."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure')], cx.t('bool'))
     b = B(fb)
     fac, s = 0, 1
@@ -192,7 +193,7 @@ def _build_occ_uncontested(cx, helpers):
     fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='end')
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=se, src=s)
-    zero, local = b.const('f64', 0), b.const('f64', LOCAL)
+    zero, local, scan_r = b.const('f64', 0), b.const('f64', LOCAL), b.const('f64', OCC_UNCONTESTED_R)
     is_la = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=is_la, value=False)
     vo = b.call('ent.Entity.get_owner', se)
@@ -207,7 +208,7 @@ def _build_occ_uncontested(cx, helpers):
     fb.label('chk_neut')
     fb.op('JTrue', cond=is_la, offset='chk_la')
     th = fb.reg(cx.t('f64'))
-    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=se, arg2=local)
+    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=se, arg2=scan_r)
     fb.op('JSGt', a=th, b=zero, offset='end')
     fb.op('JAlways', offset='ok')
     fb.label('chk_la')
@@ -257,7 +258,7 @@ def _build_occ_uncontested(cx, helpers):
     fb.label('od')
     fb.op('JSLt', a=hcnt, b=b.const('i32', OCCHOLD_LIB_GUARD), offset='end')
     th_fn = helpers.get('nvil_threat') or helpers['threat']
-    fb.op('Call3', dst=th, fun=th_fn, arg0=fac, arg1=se, arg2=local)
+    fb.op('Call3', dst=th, fun=th_fn, arg0=fac, arg1=se, arg2=scan_r)
     if 'neutral' in helpers:
         fb.op('Call3', dst=sq, fun=helpers['neutral'], arg0=fac, arg1=se, arg2=local)
         fb.op('Add', dst=th, a=th, b=sq)

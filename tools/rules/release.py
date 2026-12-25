@@ -37,6 +37,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 RELEASE_CHECK = 5   # s: scan period
 REJOIN_T = 10       # s: at most one rejoin per order this often (the walk in takes a few seconds)
 MCLR_T = 8          # s: militia clear: an army gets ArmyFight on another faction's militia at most this often
+LIB_GUARD_MIN = 3   # enemy-owned Liberate/Annex: keep at least 3 healthy ground occupiers (matches OCCHOLD_LIB_GUARD)
 RELEASE_KINDS = ('Annex', 'Pillage', 'Liberate')  # not sietch / renegade-base strikes: the sietch deploys its
 # harass units mid-strike (SITE_REQ), a thinned force loses to them
 
@@ -47,6 +48,8 @@ def build_relunits(cx, pw):
     n = b.const('i32', 0)
     tp = fb.reg(cx.t('f64'))  # power of the armies still in the order
     zero, one = b.const('f64', 0), b.const('i32', 1)
+    i0, two_i, four_i = b.const('i32', 0), b.const('i32', 2), b.const('i32', 4)
+    big_i = b.const('i32', 0x7fffffff)
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     units = b.field(0, 'units')
@@ -54,6 +57,20 @@ def build_relunits(cx, pw):
     un = b.field(units, 'length')
     fb.op('JSLte', a=un, b=one, offset='end')
     occ_s = b.as_a(b.call('logic.ai.AIOrder.getTarget', 0), 'ent.Structure', 'end')
+    occ_e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=occ_e, src=occ_s)
+    tgt_own = b.call('ent.Entity.get_owner', occ_e)
+    sa_la, en_la = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=sa_la, value=False)
+    fb.op('Bool', dst=en_la, value=False)
+    fb.op('JNull', reg=tgt_own, offset='sla_d')
+    osa = b.cast(fb.get(0, 'siegeAction'), 'String')
+    fb.op('JNull', reg=osa, offset='sla_d')
+    fb.op('JEq', a=b.call('String.__compare', osa, fb.dyn(fb.string('Liberate'))), b=i0, offset='sla_y')
+    fb.op('JNotEq', a=b.call('String.__compare', osa, fb.dyn(fb.string('Annex'))), b=i0, offset='sla_d')
+    fb.label('sla_y')
+    fb.op('Bool', dst=sa_la, value=True)
+    fb.label('sla_d')
     j = fb.reg(cx.t('i32'))
     p, best, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     needy = fb.reg(cx.t('bool'))
@@ -65,7 +82,27 @@ def build_relunits(cx, pw):
     fb.op('Bool', dst=needy, value=False)
     fb.op('Mov', dst=best, src=b.const('f64', 1 << 30))
     rsup, rlife = _ratio(fb, b, RELEASE_SUP), _ratio(fb, b, RELEASE_LIFE)
+    hlife = _ratio(fb, b, PICK_LIFE)
     fb.op('Mov', dst=tp, src=zero)
+    # Top-3 ground guard slots for enemy-owned Liberate/Annex (ranked by occupying + healthy + permanent, power, lowest __uid)
+    g1, g2, g3 = (fb.reg(cx.t('ent.Army')) for _ in range(3))
+    t1, t2, t3 = (fb.reg(cx.t('i32')) for _ in range(3))
+    p1, p2, p3 = (fb.reg(cx.t('f64')) for _ in range(3))
+    u1, u2, u3 = (fb.reg(cx.t('i32')) for _ in range(3))
+    for gr, tr, pr_, ur in ((g1, t1, p1, u1), (g2, t2, p2, u2), (g3, t3, p3, u3)):
+        fb.op('Null', dst=gr)
+        fb.op('Mov', dst=tr, src=i0)
+        fb.op('Mov', dst=pr_, src=zero)
+        fb.op('Mov', dst=ur, src=big_i)
+    gtier, gu = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+
+    def slot_cmp(tier_, p_, u_, ts_, ps_, us_, lose, win):
+        fb.op('JSLt', a=tier_, b=ts_, offset=lose)
+        fb.op('JSGt', a=tier_, b=ts_, offset=win)
+        fb.op('JSLt', a=p_, b=ps_, offset=lose)
+        fb.op('JSGt', a=p_, b=ps_, offset=win)
+        fb.op('JSGte', a=u_, b=us_, offset=lose)
+        fb.op('JAlways', offset=win)
 
     def needs(a, yes, no):
         """jump to `yes` when army a needs the occupation's refill, else to `no`."""
@@ -79,7 +116,7 @@ def build_relunits(cx, pw):
         fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=rlife, offset=yes)
         fb.op('JAlways', offset=no)
 
-    # pass 1: does any army need the refill; the weakest one (fallback keeper)
+    # pass 1: does any army need the refill; weakest occupying ground keeper (+ top-3 healthy ground guards for enemy Liberate/Annex)
     a = _army_loop(fb, b, units, un, j, 'p1', 'p1d')
     needs(a, 'p1n', 'p1w')
     fb.label('p1n')
@@ -90,6 +127,48 @@ def build_relunits(cx, pw):
     # the keeper must walk: flying armies (ships) can't occupy, a ship left alone stalls the occupation (Harkonnen's
     # Pillage of Tab-Al'lon kept its H_Ship, released the H_Elite at 23%: stuck 8+ min)
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='p1')
+    # Enemy-owned Liberate/Annex: rank top-3 ground occupiers (matching occhold.py OCCHOLD_LIB_GUARD = 3)
+    fb.op('JFalse', cond=sa_la, offset='p1_occ')
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', a), b=tgt_own, offset='p1_occ')
+    fb.op('Bool', dst=en_la, value=True)
+    fb.op('Mov', dst=gtier, src=one)
+    fb.op('JNotEq', a=b.field(a, 'occupiedStructure'), b=occ_s, offset='p1g_o')
+    fb.op('Add', dst=gtier, a=gtier, b=four_i)
+    fb.label('p1g_o')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=hlife, offset='p1g_h')
+    fb.op('Add', dst=gtier, a=gtier, b=two_i)
+    fb.label('p1g_h')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', a), offset='p1g_r')
+    fb.op('Add', dst=gtier, a=gtier, b=one)
+    fb.label('p1g_r')
+    fb.op('Mov', dst=gu, src=b.field(a, '__uid'))
+    slot_cmp(gtier, p, gu, t1, p1, u1, 'p1g_2', 'p1g_s1')
+    fb.label('p1g_s1')
+    for dst_, src_ in ((g3, g2), (t3, t2), (p3, p2), (u3, u2), (g2, g1), (t2, t1), (p2, p1), (u2, u1)):
+        fb.op('Mov', dst=dst_, src=src_)
+    fb.op('Mov', dst=g1, src=a)
+    fb.op('Mov', dst=t1, src=gtier)
+    fb.op('Mov', dst=p1, src=p)
+    fb.op('Mov', dst=u1, src=gu)
+    fb.op('JAlways', offset='p1_occ')
+    fb.label('p1g_2')
+    slot_cmp(gtier, p, gu, t2, p2, u2, 'p1g_3', 'p1g_s2')
+    fb.label('p1g_s2')
+    for dst_, src_ in ((g3, g2), (t3, t2), (p3, p2), (u3, u2)):
+        fb.op('Mov', dst=dst_, src=src_)
+    fb.op('Mov', dst=g2, src=a)
+    fb.op('Mov', dst=t2, src=gtier)
+    fb.op('Mov', dst=p2, src=p)
+    fb.op('Mov', dst=u2, src=gu)
+    fb.op('JAlways', offset='p1_occ')
+    fb.label('p1g_3')
+    slot_cmp(gtier, p, gu, t3, p3, u3, 'p1_occ', 'p1g_s3')
+    fb.label('p1g_s3')
+    fb.op('Mov', dst=g3, src=a)
+    fb.op('Mov', dst=t3, src=gtier)
+    fb.op('Mov', dst=p3, src=p)
+    fb.op('Mov', dst=u3, src=gu)
+    fb.label('p1_occ')
     # ... and it must be the one occupying: only an army in occupation range holds the capture, vanilla re-sends
     # ArmySiege to idle order armies only while the village isn't under our siege (Smugglers' Annex of Aynno kept an
     # S_Sneak standing 53 out and released the occupying S_Trooper at 1%: nobody occupied, the capture froze)
@@ -110,17 +189,30 @@ def build_relunits(cx, pw):
     fb.op('Mov', dst=weak, src=weakr)
     fb.label('p1k')
     fb.op('JNull', reg=weak, offset='end')  # no ground army occupying it: nobody could finish it alone, release none
-    # pass 2, backwards (removeUnit shrinks the list): the keeper and the needy stay, the others go
+    min_keep = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=min_keep, src=one)
+    fb.op('JFalse', cond=en_la, offset='mk_ok')
+    fb.op('Mov', dst=min_keep, src=b.const('i32', LIB_GUARD_MIN))
+    fb.label('mk_ok')
+    fb.op('JSLte', a=un, b=min_keep, offset='end')
+    # pass 2, backwards (removeUnit shrinks the list): keepers (1 neutral/Pillage, 3 enemy Liberate/Annex) and needy stay
     fb.op('Mov', dst=j, src=b.field(units, 'length'))
     b.loop_head('p2')
-    fb.op('JSLte', a=j, b=b.const('i32', 0), offset='end')
+    fb.op('JSLte', a=j, b=i0, offset='end')
     fb.op('Sub', dst=j, a=j, b=one)
     x = b.as_a(b.call('hl.types.ArrayObj.getDyn', units, j), 'ent.Army', 'p2')
-    fb.op('JEq', a=x, b=weak, offset='p2')  # the keeper always stays (permanent if any)
+    fb.op('JTrue', cond=en_la, offset='p2_en')
+    fb.op('JEq', a=x, b=weak, offset='p2')  # neutral/Pillage: the keeper always stays (permanent if any)
+    fb.op('JAlways', offset='p2_k')
+    fb.label('p2_en')
+    fb.op('JEq', a=x, b=g1, offset='p2')    # enemy-owned Liberate/Annex: top-3 healthy ground occupiers stay
+    fb.op('JEq', a=x, b=g2, offset='p2')
+    fb.op('JEq', a=x, b=g3, offset='p2')
+    fb.label('p2_k')
     fb.op('JFalse', cond=needy, offset='p2go')
     needs(x, 'p2', 'p2go')
     fb.label('p2go')
-    fb.op('JSLte', a=b.field(units, 'length'), b=one, offset='end')  # never the last one
+    fb.op('JSLte', a=b.field(units, 'length'), b=min_keep, offset='end')  # never below min_keep
     px = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=px, fun=pw, arg0=x)
     fb.op('Sub', dst=q, a=tp, b=px)

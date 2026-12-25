@@ -125,13 +125,15 @@ def _emit_stock_ceil(fb, b, cx, fac, cost, has_brn, zero, zi):
 
 
 def build_spice_arb(cx, helpers):
-    """Standalone HL helper `aimod_sparb(fac, cm, st, cost, stock, pd, tax_min, tr) -> void`.
-    Kept as a separate HL function so `build_spice_hold` stays small on registers and stack frame budget."""
+    """Standalone HL helper `aimod_sparb(fac, cm, st, cost, stock, pd, tax_min, tr) -> bool`.
+    Returns True when it owns/handled the Spice ratio (including deadband no-op), False when abstaining (caller falls
+    back to vanilla `checkSpiceExchange`). Kept separate so `build_spice_hold` stays small on registers/stack budget."""
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     args = [cx.t('ent.Faction'), cx.t('logic.faction.Contracts'), cx.t('logic.state.State'), f64, f64, f64, f64, f64]
-    fb = FB(cx, args, cx.t('void'))
+    fb = FB(cx, args, cx.t('bool'))
     b = B(fb)
-    void = fb.reg(cx.t('void'))
+    handled = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=handled, value=False)
     zero, one = b.const('f64', 0), b.const('f64', 1)
     zi, one_i = b.const('i32', 0), b.const('i32', 1)
     guard = fb.try_()
@@ -169,11 +171,14 @@ def build_spice_arb(cx, helpers):
     has_brn = _emit_has_branch(fb, b, cx, 0, zi, one_i)
     ceil = _emit_stock_ceil(fb, b, cx, 0, 3, has_brn, zero, zi)
     # ---- Solari cash, reserves, free Solari, and fixed-point ex-Spice Solari net
+    # `getCachedResNetProd(Solari)` reads `Contracts.effectiveTradeRatio` (not `tradeRatio`), so always subtract
+    # `(1 - effectiveTradeRatio) * raw_spd * eff_rate` to avoid stale-cache period-2 oscillation after a ratio change.
     sol = b.call('ent.Faction.getResource', 0, b.const('i32', RES_SOLARI))
     sol_net = b.call('ent.Faction.getCachedResNetProd', 0, b.const('i32', RES_SOLARI))
-    spi_sol_max, sell_sh, sol_net_ex = (fb.reg(f64) for _ in range(3))
+    eff_tr, spi_sol_max, sell_sh, sol_net_ex = (fb.reg(f64) for _ in range(4))
+    fb.op('Mov', dst=eff_tr, src=b.field(1, 'effectiveTradeRatio'))
     fb.op('Mul', dst=spi_sol_max, a=raw_spd, b=eff_rate)
-    fb.op('Sub', dst=sell_sh, a=one, b=7)
+    fb.op('Sub', dst=sell_sh, a=one, b=eff_tr)
     fb.op('Mul', dst=sol_net_ex, a=sell_sh, b=spi_sol_max)
     fb.op('Sub', dst=sol_net_ex, a=sol_net, b=sol_net_ex)
     sres, hsol, kit_rsv, free_sol = (fb.reg(f64) for _ in range(4))
@@ -278,6 +283,7 @@ def build_spice_arb(cx, helpers):
     fb.op('Mov', dst=target_tr, src=arb_tr)
     # ---- final Hard Invariant #1 clamp, deadband check, apply & throttled `sparb` log
     fb.label('apply')
+    fb.op('Bool', dst=handled, value=True)
     fb.op('JSGte', a=target_tr, b=tfloor, offset='ap_lo')
     fb.op('Mov', dst=target_tr, src=tfloor)
     fb.label('ap_lo')
@@ -299,19 +305,19 @@ def build_spice_arb(cx, helpers):
     ])
     fb.label('end')
     fb.end_try(guard)
-    fb.op('Ret', ret=void)
+    fb.op('Ret', ret=handled)
     return fb.build()
 
 
 def emit_spice_arb(fb, b, cx, helpers, fac, cm, st, cost, stock, pd, tax_min, tr, done_lbl, new_ids=None):
-    """Call cached `aimod_sparb` for `fac` and jump to `done_lbl` (when provided)."""
+    """Call cached `aimod_sparb` for `fac`; jump to `done_lbl` when it handled the ratio (else fall through)."""
     fid = helpers.get('sparb')
     if fid is None:
         fid = build_spice_arb(cx, helpers)
         helpers['sparb'] = fid
         if new_ids is not None:
             new_ids.add(fid)
-    v = fb.reg(cx.t('void'))
-    fb.op('CallN', dst=v, fun=fid, args=[fac, cm, st, cost, stock, pd, tax_min, tr])
+    ok = fb.reg(cx.t('bool'))
+    fb.op('CallN', dst=ok, fun=fid, args=[fac, cm, st, cost, stock, pd, tax_min, tr])
     if done_lbl is not None:
-        fb.op('JAlways', offset=done_lbl)
+        fb.op('JTrue', cond=ok, offset=done_lbl)

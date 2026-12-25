@@ -24,6 +24,7 @@ SPICE_SILOS = 'SpiceSilos'   # +20% Spice prod in region & adjacent (ModularPart
 HARVESTER_WORKS = 'Main_HarvesterWorks'   # Main Base Harvester Works (+1 Harvester slot & crew)
 CHOAM_BRANCH = 'Main_ChoamBranch'   # Main Base CHOAM Branch (+30% Spice-to-Solari exchange; GridexPlane)
 INTEL_AGENCY = 'Main_IntelAgency'   # Main Base Intelligence Agency (+Intel & agent recruitment; SpyingLogistic / HereticalComputing)
+EXTRA_CELL = 'Faction_ExtraInfiltrationCell_Flat'  # +1 max InfiltrationCell (NegotiationTactics / Ecaz InfluentialPlots)
 KNOW = 'TRes_ProdPerVillageOwned_Flat'   # Lay of the Land: +0.5 Knowledge per owned village
 AUTH_PROP_TRAIT = 'TMilitaryPropaganda'   # HighCommand conditional Authority trait (Atreides / Ecaz / Fremen only)
 
@@ -76,6 +77,7 @@ KEYS = (
     Key('dev', 'ModularParts'),                             # 37 K_MOD_PARTS (SpiceSilos / Main_HarvesterWorks / crew)
     Key('dev', 'GridexPlane'),                              # 38 K_GRIDEX (Main_ChoamBranch / CHOAM agent slot)
     Key('unlock', INTEL_AGENCY),                            # 39 K_INTEL_AGENCY (Main_IntelAgency: SpyingLogistic / HereticalComputing)
+    Key('effect', EXTRA_CELL),                              # 40 K_ASN_CELL (+1 max InfiltrationCell: NegotiationTactics / Ecaz InfluentialPlots)
 )
 
 # ---- named key index constants
@@ -120,6 +122,7 @@ K_VERN_WBAT = 36
 K_MOD_PARTS = 37
 K_GRIDEX = 38
 K_INTEL_AGENCY = 39
+K_ASN_CELL = 40
 
 # ---- owners & shared compatibility tables
 

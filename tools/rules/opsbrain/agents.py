@@ -83,6 +83,39 @@ def _need_field_auth(fb, b, fac, no):
     fb.label(yes)
 
 
+def _partner_has_land_or_kit(fb, b, cx, st, fac, bkl, yes):
+    """Jump to `yes` when `fac` is at war with `bkl` AND another war partner against `bkl` already holds a fresh
+    `LAND_L2` or `KIT_BREACH` post (so `fac` does not need to force `ILandsraad` L2 itself). Falls through when
+    pre-war (`!areAtWar`) or when no other war partner has `ILandsraad` L2 / `MDefenseSabotage` ready (`kp == 0`)."""
+    u = _uid('plk')
+    done = u + 'd'
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, bkl), offset=done)
+    fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=fs, offset=done)
+    t = b.field(st, 'time')
+    q = fb.reg(cx.t('f64'))
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(u)
+    fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset=done)
+    pf = b.cast(b.call('hl.types.ArrayObj.getDyn', fs, k), 'ent.Faction')
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=pf, offset=u)
+    fb.op('JEq', a=pf, b=fac, offset=u)
+    fb.op('JEq', a=pf, b=bkl, offset=u)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, pf, bkl), offset=u)
+    for mp_name in (bks.LAND_L2, bks.KIT_BREACH):
+        nx = _uid('plm')
+        pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mp_name), fb.dyn(pf))
+        fb.op('JNull', reg=pv, offset=nx)
+        fb.op('SafeCast', dst=q, src=pv)
+        fb.op('Sub', dst=q, a=t, b=q)
+        fb.op('JSLte', a=q, b=b.const('f64', bks.PREP_FRESH), offset=yes)
+        fb.label(nx)
+    fb.op('JAlways', offset=u)
+    fb.label(done)
+
+
 def _land_target(fb, b, cx, st, fac, no):
     """ent.Faction reg: active level >= 2 base-kill target, else valid remembered front (`bks.PREV_TGT`) during wave
     recovery; jumps to `no` when neither holds."""
@@ -360,18 +393,22 @@ def build_agent_steer(cx, helpers, new_ids):
     # 4. base-kill Landsraad kit preparer (highest priority below Counter-Intel survival;
     # stays active across wave-recovery dips while a valid remembered front bks.PREV_TGT stands so 600-tick rerolls never wipe ILandsraad)
     bkwhy = fb.reg(cx.t('String'))
-    fb.op('Mov', dst=bkwhy, src=fb.string('noslot'))
+    fb.op('Mov', dst=bkwhy, src=fb.string('have'))
     bkl = _land_target(fb, b, cx, st, 1, 'agl')
-    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('ILandsraad')), offset='bkl_x')
     basg = fb.reg(gaf_r)
     fb.op('Call2', dst=basg, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tnul)
     bspm = b.call('ent.Faction.get_spyManager', 1)
     fb.op('JNull', reg=bspm, offset='agl')
     bmy = b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', bspm, basg)
-    fb.op('Mov', dst=bkwhy, src=fb.string('have'))
-    fb.op('JSGte', a=bmy, b=b.const('i32', AG_LAND_N), offset='bkl_x')  # ours already
+    fb.op('JSGte', a=bmy, b=b.const('i32', AG_LAND_N), offset='bkl_x')  # ours already (check before `noslot`!)
+    fb.op('Mov', dst=bkwhy, src=fb.string('noslot'))
+    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('ILandsraad')), offset='bkl_x')
     fb.op('Mov', dst=bkwhy, src=fb.string('notme'))
-    kit_preparer(fb, b, cx, st, 1, bkl, 'bkl_x')
+    kit_preparer(fb, b, cx, st, 1, bkl, 'bkl_fb')
+    fb.op('JAlways', offset='bkl_go')
+    fb.label('bkl_fb')
+    _partner_has_land_or_kit(fb, b, cx, st, 1, bkl, 'bkl_x')
+    fb.label('bkl_go')
     b.call('haxe.ds.StringMap.set', res, fb.string('ILandsraad'), fb.dyn(b.const('f64', AG_W * AG_BK)))
     fb.op('Mov', dst=top, src=fb.string('ILandsraad+bk'))
     _throttle(fb, b, cx, 'bkland', 1, 60, 'agl')
@@ -469,8 +506,12 @@ AG_ASN_DONORS = [('ICounterIntel', 0), ('IField', AG_AUTH_N), ('IChoam', 1), ('I
 AG_FIELD_DONORS = [('ICounterIntel', 0), ('IChoam', 1), ('ISpaceGuild', 2)]   # donors when Authority prod is low (au < AG_AUTH_AU_CAP) and IField < 2: never touches ILandsraad, IFaction, ISpaceGuild <= 2, or IChoam <= 1
 
 
-def _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, target, have, flags, is_asn):
-    """Pull one agent from any non-ASN_TARGET (and non-running assassinationTarget) IFaction slot onto `target`, logging `agmove`."""
+AG_LAND_HARD_DONORS = [('IChoam', 0), ('IField', 0)]  # last-resort donors for base-kill ILandsraad L2 when all gentle donors sit at floor 1 and !is_asn (never touches ISpaceGuild <= 1 so MSupplyDrop stays online)
+
+
+def _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, target, have, flags, is_asn, allow_asn=False):
+    """Pull one agent from an IFaction slot onto `target`, logging `agmove`. Skips `ASN_TARGET` unless `allow_asn`
+    is True (and always skips the active `assassinationTarget` while `is_asn` is True)."""
     u = _uid('kfd')
     done = u + 'd'
     fs = b.cast(fb.get(_state(fb, b, cx), 'factions', 'array'), 'hl.types.ArrayObj')
@@ -485,10 +526,11 @@ def _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, target,
     fb.op('Incr', dst=k)
     fb.op('JNull', reg=f, offset=u)
     fb.op('JEq', a=f, b=fac, offset=u)
-    na = u + 'a'
-    fb.op('JNull', reg=asn_t, offset=na)
-    fb.op('JEq', a=f, b=asn_t, offset=u)
-    fb.label(na)
+    if not allow_asn:
+        na = u + 'a'
+        fb.op('JNull', reg=asn_t, offset=na)
+        fb.op('JEq', a=f, b=asn_t, offset=u)
+        fb.label(na)
     nb = u + 'b'
     fb.op('JFalse', cond=is_asn, offset=nb)
     fb.op('JNull', reg=cur_t, offset=nb)
@@ -561,7 +603,10 @@ def build_agent_kick(cx, helpers, new_ids):
     fb.label(nat)
     kst = _state(fb, b, cx)
     bkl = _land_target(fb, b, cx, kst, fac, 'achk')
-    kit_preparer(fb, b, cx, kst, fac, bkl, 'gchk')
+    kit_preparer(fb, b, cx, kst, fac, bkl, 'lk_fb')
+    fb.op('JAlways', offset='lchk')
+    fb.label('lk_fb')
+    _partner_has_land_or_kit(fb, b, cx, kst, fac, bkl, 'gchk')
     fb.label('lchk')
     land = fb.reg(gaf_r)
     fb.op('Call2', dst=land, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tn)
@@ -600,6 +645,27 @@ def build_agent_kick(cx, helpers, new_ids):
         fb.label(nx)
         if cat == 'ICounterIntel':
             _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, land, have, flags, is_asn)
+    # Last-resort base-kill ILandsraad L2 pull (breaks Match #46 4/5-agent `noslot` lockout when all gentle donors
+    # sit at floor 1): pull from IChoam (1->0), speculative IFaction(ASN_TARGET), or IField (1->0) while !is_asn,
+    # keeping ISpaceGuild >= 1 intact for MSupplyDrop so MDefenseSabotage never sits offline for thousands of seconds.
+    fb.op('JTrue', cond=is_asn, offset='gchk')
+    fb.op('JSLt', a=b.call('logic.faction.SpyManager.getCurrentAgentsNb', spm), b=b.const('i32', 2), offset='gchk')
+    for cat, floor in AG_LAND_HARD_DONORS:
+        nx = _uid('kdh')
+        dn = fb.reg(gaf_r)
+        fb.op('Call2', dst=dn, fun=gaf.findex.value, arg0=fb.string(cat), arg1=tn)
+        cur_n = b.call(nb_on, spm, dn)
+        fb.op('JSLte', a=cur_n, b=b.const('i32', floor), offset=nx)
+        ag = b.call('logic.ai.Spying.getRandomAgentInAssignment', 0, fb.string(cat), nofac)
+        fb.op('JNull', reg=ag, offset=nx)
+        b.call('logic.faction.Agent.assign', ag, land, *flags)
+        now = b.call(nb_on, spm, land)
+        fb.op('JSLte', a=now, b=have, offset=nx)
+        _log_ev(fb, b, cx, helpers, 'agmove', [('f', fb.get(fac, 'kind')), ('src', cat), ('n', fb.dyn(now))])
+        fb.op('JAlways', offset='end')
+        fb.label(nx)
+        if cat == 'IChoam':
+            _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, land, have, flags, is_asn, allow_asn=True)
     # Spacing Guild for any level >= 2 base-kill campaign member (1 for MSupplyDrop; 2 for AG_GUILD2_FACS Guild-2 ops):
     # once Landsraad is satisfied (or not wanted), move one excess agent onto ISpaceGuild until it holds min(slots, target)
     fb.label('gchk')

@@ -63,6 +63,8 @@ def _micro_site(cx, helpers, new_ids, site, name):
     fb.op('JTrue', cond=skip, offset='ret')
     opt2 = 2
     if name == 'attack':
+        _assassin_attack_pre(cx, fb, b, skip)
+        fb.op('JTrue', cond=skip, offset='ret')
         _treason_pre(helpers, fb, b, cx, args, skip)
         fb.op('JTrue', cond=skip, offset='ret')
         opt2, post = _resend_pre(cx, helpers, fb, b, args, skip)
@@ -78,6 +80,59 @@ def _micro_site(cx, helpers, new_ids, site, name):
     w = fb.build()
     new_ids.add(w)
     gate_site(cx, site, w, new_ids, 0, ('@owner',))  # rules/vgate.py
+
+
+def _order_type_index(cx, name):
+    """Constructor index of `logic.ai.AIOrderType.<name>` (resolved from HL bytecode)."""
+    names = [c.name.resolve(cx.code) for c in cx.code.types[cx.t('logic.ai.AIOrderType')].definition.constructs]
+    if name not in names:
+        raise ValueError(f'micro: logic.ai.AIOrderType.{name} not found')
+    return names.index(name)
+
+
+def _assassin_attack_pre(cx, fb, b, skip):
+    """The Attack site's Assassin protection (traps its own errors; sets `skip`): an Assassin (`Assassin_Trait` or
+    kind Assassin / Assassin_Resolution / Assassin_Conquest) currently in a live `SendAssassin` order skips
+    `unitMicroManagement` `ArmyFight` diversion so it never wastes itself on a stray neutral
+    (`Disband_AfterArmyAttacks_Flat = 1`)."""
+    send_assassin = _order_type_index(cx, 'SendAssassin')
+    g = fb.try_()
+    done, is_asn, lp = _uid('asnp_d'), _uid('asnp_y'), _uid('asnp_l')
+    fb.op('JNull', reg=0, offset=done)
+    fb.op('JNull', reg=1, offset=done)
+    fb.op('JNull', reg=3, offset=done)
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset=done)
+    army = b.as_a(0, 'ent.Army', done)
+    _has_trait(fb, b, cx, army, 'Assassin_Trait', is_asn)
+    kd = b.field(army, 'kind')
+    fb.op('JNull', reg=kd, offset=done)
+    zi = b.const('i32', 0)
+    for nm in ('Assassin', 'Assassin_Resolution', 'Assassin_Conquest'):
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(nm))), b=zi, offset=is_asn)
+    fb.op('JAlways', offset=done)
+    fb.label(is_asn)
+    ctl = b.field(3, 'aiController')
+    fb.op('JNull', reg=ctl, offset=done)
+    aio = b.field(ctl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset=done)
+    ords = b.field(aio, 'orders')
+    fb.op('JNull', reg=ords, offset=done)
+    k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.field(ords, 'length'))
+    b.loop_head(lp)
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset=done)
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', lp)
+    ou = b.field(o, 'units')
+    fb.op('JNull', reg=ou, offset=lp)
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(army)), offset=lp)
+    ot = b.field(o, 'type')
+    fb.op('JNull', reg=ot, offset=lp)
+    fb.op('EnumIndex', dst=ix, value=ot)
+    fb.op('JNotEq', a=ix, b=b.const('i32', send_assassin), offset=lp)
+    fb.op('Bool', dst=skip, value=True)
+    fb.label(done)
+    fb.end_try(g)
 
 
 def _treason_pre(helpers, fb, b, cx, args, skip):

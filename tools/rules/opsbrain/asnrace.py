@@ -22,7 +22,6 @@ import math
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.game_data import const_index
-from rules.opsbrain.designate import KIT_DUE_T, kit_preparer
 from rules.vgate import vanilla_gate_path
 
 
@@ -376,18 +375,34 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     mission_present(fb, b, cx, mm, 'MSupplyDrop', cf_kw)
     fb.op('JAlways', offset=cf_hit)
     fb.label(cf_kw)
-    fb.op('JNull', reg=raw_t1, offset=cf_d)
+    # live base-kill conflict: suppress initiating a brand-new ASN_TARGET while PLAN_LEVEL >= 2 and
+    # MDefenseSabotage is not ready (neither held/started by us nor fresh KIT_BREACH on a war partner;
+    # covers kp == 0 / ILandsraad < 2 / pre-kitwait Intel saving so we never burn Intel mid-base-kill).
     bks.plan_level_below(fb, b, cx, f, 2, cf_d)
-    kit_preparer(fb, b, cx, st, f, raw_t1, cf_d)
-    cbe = bks.camp_base(fb, b, cx, f, raw_t1, cf_d)
-    kwv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_WANT), fb.dyn(cbe))
-    fb.op('JNull', reg=kwv, offset=cf_d)
-    kwq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=kwq, src=kwv)
-    fb.op('Sub', dst=kwq, a=now, b=kwq)
-    fb.op('JSGt', a=kwq, b=b.const('f64', KIT_DUE_T), offset=cf_d)
     fb.op('JNull', reg=mm, offset=cf_hit)
     mission_present(fb, b, cx, mm, 'MDefenseSabotage', cf_d)
+    fb.op('JNull', reg=raw_t1, offset=cf_hit)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, f, raw_t1), offset=cf_hit)
+    kb_fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=kb_fs, offset=cf_hit)
+    kb_mp = _global_map(fb, b, cx, bks.KIT_BREACH)
+    kb_q = fb.reg(cx.t('f64'))
+    kb_i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=kb_i, src=b.const('i32', 0))
+    kb_l = _uid('arkl')
+    b.loop_head(kb_l)
+    fb.op('JSGte', a=kb_i, b=b.field(kb_fs, 'length'), offset=cf_hit)
+    kb_f = b.cast(b.call('hl.types.ArrayObj.getDyn', kb_fs, kb_i), 'ent.Faction')
+    fb.op('Incr', dst=kb_i)
+    fb.op('JNull', reg=kb_f, offset=kb_l)
+    fb.op('JEq', a=kb_f, b=raw_t1, offset=kb_l)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, kb_f, raw_t1), offset=kb_l)
+    kb_v = b.call('haxe.ds.ObjectMap.get', kb_mp, fb.dyn(kb_f))
+    fb.op('JNull', reg=kb_v, offset=kb_l)
+    fb.op('SafeCast', dst=kb_q, src=kb_v)
+    fb.op('Sub', dst=kb_q, a=now, b=kb_q)
+    fb.op('JSLte', a=kb_q, b=b.const('f64', bks.PREP_FRESH), offset=cf_d)
+    fb.op('JAlways', offset=kb_l)
     fb.label(cf_hit)
     fb.op('Bool', dst=conflict, value=True)
     fb.label(cf_d)
