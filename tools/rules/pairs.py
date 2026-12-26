@@ -10,13 +10,13 @@ ONE legal action in priority BKWAR > TRUCE > BREAK > FORCE > GUARD > DMZ > STAND
 order war (`build_order_war`) uses the same gates. All reads are public state or our own maps.
 
 Wake records (`aimod_pwake`, per pair & class WAR/TRUCE/FORCE, maps `pw<c>` / `pf<c>`): PeaceGracePeriod/WarGracePeriod
-wait the rounded-up legal window; WAR MissingResources requotes `_war_quote` live (bounded `PD_WAR_RETRY` on invalid);
+wait until the pair's exact grace deadline; WAR MissingResources requotes `_war_quote` live (bounded `PD_WAR_RETRY` on invalid);
 TRUCE/FORCE wait `_pact_quote` / +PD_FUNDS; UnitsInEnemyTerritory checks `_armies_hold` (`pa0`) each pass. Rows:
 producer action rows plus `pdec` (act executed / blocked / wait, why, stance, live/lost masks, power, inf, reserve)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target, _bk_target2
 from rules import bkstate as bks
-from rules.bkstate import DAY, T_BUSY, V_TGT, heg_contender, plan_did
+from rules.bkstate import T_BUSY, V_TGT, heg_contender, plan_did
 from rules.councilobj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 from rules.commands import HOSTILE_ACTIONS, _move_to, _treason_target, _treason_log
 
@@ -423,6 +423,18 @@ def build_pair_stance(cx, defend):
     return fb.build()
 
 
+def _grace_deadline(fb, b, cx, st, fac, victim, stamp, missing):
+    """Absolute game seconds, before the UI's convertToDays rounding. Call only on a live grace refusal."""
+    data = b.call('logic.state.State.getRelationshipData', st, fac, victim)
+    fb.op('JNull', reg=data, offset=missing)
+    start = b.field(data, stamp)
+    fb.op('JNull', reg=start, offset=missing)
+    end = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=end, src=b.call('$HDiplomacy.getGracingPeriodTime'))
+    fb.op('Add', dst=end, a=end, b=b.cast(start, 'f64'))
+    return end
+
+
 def build_pair_wake(cx):
     """aimod_pwake(fac, e, cls, r): record the wake condition of a refused (or sent) action of class cls against e
     (see the module doc): maps `pw<cls>` (wake time) and `pf<cls>` (Influence needed, removed when not a funds wait)."""
@@ -434,8 +446,9 @@ def build_pair_wake(cx):
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
     t = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
-    wt, need, gq = (fb.reg(cx.t('f64')) for _ in range(3))
+    st = _state(fb, b, cx)
+    fb.op('Mov', dst=t, src=b.field(st, 'time'))
+    wt, need = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Add', dst=wt, a=t, b=b.const('f64', PD_OTHER))
     fb.op('Mov', dst=need, src=b.const('f64', -1))
     ua = fb.reg(cx.t('bool'))  # an army wait (UnitsInEnemyTerritory): the condition is read at the retry, no time wait
@@ -447,26 +460,12 @@ def build_pair_wake(cx):
     fb.op('JEq', a=3, b=b.const('i32', names.index('IsAlly')), offset='status')
     fb.op('JEq', a=3, b=b.const('i32', names.index('NoDeclareWarAsTributeLiege')), offset='status')
     fb.op('JAlways', offset='save')
-    fb.label('pg')
-    fb.op('Mov', dst=gq, src=b.call('$HDiplomacy.getRemainingPeaceOfferingGracePeriod', 0, 1))
-    fb.op('JAlways', offset='window')
-    fb.label('wg')
-    fb.op('Mov', dst=gq, src=b.call('$HDiplomacy.getRemainingWarGracePeriod', 0, 1))
-    fb.label('window')  # the legal window in game days; a window already over leaves the delay of an unread reason
-    # the engine reads the window ROUNDED DOWN (HTools.convertToDays: whole days from 2 days up, tenths of a day below):
-    # the true remainder is in [gq, gq + step), so wait the upper bound and the retry never lands inside the window
-    # (waiting gq itself cost 2-3 refusals per window: 9.7 days -> 9, then 0.4 -> 0.3, then 0.0 -> the unread delay)
-    fb.op('JSLt', a=gq, b=b.const('f64', 0), offset='save')
-    step = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=step, src=b.const('f64', 1))
-    fb.op('JSGte', a=gq, b=b.const('f64', 2), offset='whole')
-    fb.op('SDiv', dst=step, a=step, b=b.const('f64', 10))
-    fb.label('whole')
-    fb.op('Add', dst=gq, a=gq, b=step)
-    fb.op('Mul', dst=gq, a=gq, b=b.const('f64', DAY))
-    fb.op('Add', dst=wt, a=t, b=gq)
-    fb.op('Add', dst=wt, a=wt, b=b.const('f64', PD_SLACK))
-    fb.op('JAlways', offset='save')
+    for label, stamp in (('pg', 'lastPeaceOfferingTime'), ('wg', 'lastDeclareWarTime')):
+        fb.label(label)
+        deadline = _grace_deadline(fb, b, cx, st, 0, 1, stamp, 'save')
+        fb.op('JSLte', a=deadline, b=t, offset='save')  # inconsistent stamp: keep the bounded retry
+        fb.op('Mov', dst=wt, src=deadline)
+        fb.op('JAlways', offset='save')
     fb.label('status')
     fb.op('Add', dst=wt, a=t, b=b.const('f64', PD_STATUS))
     fb.op('JAlways', offset='save')

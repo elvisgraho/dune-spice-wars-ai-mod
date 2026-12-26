@@ -5,7 +5,7 @@ war declaration for directed pair `(fac, victim)`, reused by `bkcamp._emit_npsta
 Combines:
 - live war status (`State.areAtWar`) and engine legality (`DiplomacyManager.checkDeclareWar`),
 - pair-owner bans / commitments / offer window (`rptab`, `pcplgl`, `pto`) and wake deadline (`pw0`),
-- live grace remaining (`$HDiplomacy.getRemainingPeaceOfferingGracePeriod` / `getRemainingWarGracePeriod`),
+- exact remaining grace when the engine reports a grace refusal,
 - live Influence quote (`pairs._war_quote`, carrying validity separately) plus obligations due strictly before
   declaration (currently placed open-council ballot Influence, or `CN_RESERVE` when the next council falls before
   the time blocker — never adding `WAR_RESERVE` so the same war is never reserved twice),
@@ -18,7 +18,7 @@ nonpositive-income deficits, and units that must leave enemy territory."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.ballotviews import _null_arg
-from rules.pairs import _reasons, _war_quote
+from rules.pairs import _grace_deadline, _reasons, _war_quote
 from rules.peacepledge import _list_arr as _pp_arr
 from rules.roleplay import _arr as _rp_arr
 
@@ -166,27 +166,15 @@ def build_war_ready(cx):
     fb.label('ck_ok')
     # ---- 3. Live grace remaining + pair owner wake time (`pw0`)
     day = b.const('f64', bks.DAY)
-    gq = b.call('$HDiplomacy.getRemainingPeaceOfferingGracePeriod', 0, 1)
-    fb.op('JSLte', a=gq, b=zero, offset='pg_zero')
-    fb.op('Mul', dst=tmp, a=gq, b=day)
-    bump_tw(tmp)
-    fb.op('JAlways', offset='pg_done')
-    fb.label('pg_zero')
-    fb.op('JNotEq', a=ri, b=b.const('i32', names.index('PeaceGracePeriod')), offset='pg_done')
-    fb.op('Mov', dst=tmp, src=b.const('f64', 0.1 * bks.DAY))  # rounded down to 0 (< 0.1 d left)
-    bump_tw(tmp)
-    fb.label('pg_done')
-
-    fb.op('JNotEq', a=ri, b=b.const('i32', names.index('WarGracePeriod')), offset='wg_done')
-    wg = b.call('$HDiplomacy.getRemainingWarGracePeriod', 0, 1)
-    fb.op('JSLte', a=wg, b=zero, offset='wg_zero')
-    fb.op('Mul', dst=tmp, a=wg, b=day)
-    bump_tw(tmp)
-    fb.op('JAlways', offset='wg_done')
-    fb.label('wg_zero')
-    fb.op('Mov', dst=tmp, src=b.const('f64', 0.1 * bks.DAY))
-    bump_tw(tmp)
-    fb.label('wg_done')
+    # A tribute subject can declare even while the pair's peace clock is running.
+    for reason, stamp in (('PeaceGracePeriod', 'lastPeaceOfferingTime'), ('WarGracePeriod', 'lastDeclareWarTime')):
+        skip = _uid('nograce')
+        fb.op('JNotEq', a=ri, b=b.const('i32', names.index(reason)), offset=skip)
+        deadline = _grace_deadline(fb, b, cx, st, 0, 1, stamp, 'end')
+        fb.op('Sub', dst=tmp, a=deadline, b=t)
+        fb.op('JSLte', a=tmp, b=zero, offset='end')
+        bump_tw(tmp)
+        fb.label(skip)
 
     _pair_get_f64(fb, b, cx, 'pw0', 0, 1, 'no_pw0', dst=tmp)
     fb.op('Sub', dst=tmp, a=tmp, b=t)

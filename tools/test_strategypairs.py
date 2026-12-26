@@ -43,6 +43,35 @@ def truce(g=850.5, sender=S, to=H, accept_row=True):
 
 
 class Attribution(unittest.TestCase):
+    def test_attempts_belong_only_to_their_own_interval_including_the_closing_tick(self):
+        rows = truce(100, A, H) + [
+            row('dwar', 410, 10, f=H, to=A, r=1),
+            row('dstat', 410, 11, f=H, to=A, st0='Peace', st1='War'),
+            row('dstat', 750, 12, f=A, to=H, st0='War', st1='Peace'),
+            row('dwar', 1100, 13, f=A, to=H, r=1),
+            row('pdec', 1100, 14, f=A, to=H, act='force', why='force', r=29)]
+        peace, war, later, last = sp.pair_histories(rows)['changes']
+
+        def attempts(change):
+            return {k['faction']: k['first_attempt_after'] for k in change['constrained']}
+
+        self.assertIsNone(attempts(peace)[A])
+        self.assertEqual(attempts(peace)[H]['g'], 410)
+        self.assertIsNone(attempts(war)[A])
+        self.assertEqual(attempts(later)[A]['g'], 1100)
+        self.assertEqual(attempts(last)[A]['reason'], 'WarGracePeriod')
+
+    def test_first_war_attempt_includes_engine_refusal_but_skips_unrelated_or_gated_rows(self):
+        rows = truce(100, A, H) + [
+            row('pdec', 200, 6, f=A, to=H, act='blocked', why='order', r=-1),
+            row('pdec', 205, 7, f=A, to=H, act='blocked', why='coalition', r=16),
+            row('pdec', 415, 8, f=A, to=H, act='blocked', why='bk', r=16, vd=401),
+            row('dwar', 450, 9, f=A, to=H, r=1)]
+        first = next(k['first_attempt_after'] for k in sp.pair_histories(rows)['changes'][0]['constrained']
+                     if k['faction'] == A)
+        self.assertEqual((first['g'], first['reason'], first['did']), (415, 'MissingResources', 401))
+        self.assertFalse(first['inside_window'])
+
     def test_partial_log_keeps_all_seats_and_decodes_mixed_proposals(self):
         rows = [row('dwar', 50, 1, f='Ecaz', to='Vernius', r=1),
                 row('dtrt', 80, 2, f='Vernius', to='Corrino', k='TradeAgreement')]

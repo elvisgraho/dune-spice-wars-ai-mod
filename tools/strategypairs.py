@@ -36,7 +36,7 @@ from collections import Counter, defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import matchoutcome  # noqa: E402
 
-VERSION = 4
+VERSION = 5
 FACTIONS = matchoutcome.FACTIONS  # also used by tradeledger's snapshot index
 TOL = 0.01                    # game seconds: rows of one tick carry the same g (ticks are >= 0.04 s apart)
 GRACE_DAYS = 10.0             # Diplomacy_DiplomaticStatusChange_GracePeriod_Days
@@ -507,6 +507,18 @@ def _coalesce_blockers(events):
     return out
 
 
+def _attempted(row, war_side):
+    """A dispatched action or an engine refusal, excluding policy waits and unrelated proposals."""
+    if row.get('act') == ('war' if war_side else 'force'):
+        return True
+    code = _int(row.get('r'))
+    if row.get('act') != 'blocked' or code is None or code < 0:
+        return False
+    if war_side:
+        return code == R_PEACE_GRACE or row.get('why') in ('dmz', 'pguard', 'bk', 'order')
+    return code == R_WAR_GRACE or row.get('why') == 'force'
+
+
 def _followups(ix, rec, changes, last_g):
     """For each barred side: the first later attempt (preserved) AND the full interval timeline through blocker changes
     to actual dwar/dstat, retarget, expiry, or match end."""
@@ -515,25 +527,7 @@ def _followups(ix, rec, changes, last_g):
     for c in rec['constrained']:
         x, y, g0, until_g = c['faction'], c['against'], rec['g'], c['until_g']
         war_side = c['barred'] == 'declare_war'
-        first = None
-        for kind in ('pdec', 'dwar'):
-            for r in ix.after(kind, g0):
-                if r.get('f') != x or r.get('to') != y:
-                    continue
-                refused = _int(r.get('r'))
-                if kind == 'pdec':
-                    isw = r.get('act') == 'war' or (r.get('act') == 'blocked' and refused == R_PEACE_GRACE)
-                    isf = r.get('act') == 'force' or (r.get('act') == 'blocked' and refused == R_WAR_GRACE)
-                    if not (isw if war_side else isf):
-                        continue
-                elif not war_side:
-                    continue
-                if first is None or (r['g'], r['_ord']) < (first['g'], first['_ord']):
-                    first = r
-                break
-        c['first_attempt_after'] = (dict(_ev(first), kind=first['e'], r=_int(first.get('r')), reason=reason_name(first.get('r')),
-                                         why=first.get('why'), did=_did(first.get('vd')),
-                                         inside_window=first['g'] < until_g) if first else None)
+        first = None  # Use only rows from this interval, including the action that closes it.
         hi = (end_g + TOL) if end_g is not None else float('inf')
         events = []
         want_acts = ('blocked', 'wait', 'war') if war_side else ('blocked', 'wait', 'force')
@@ -542,8 +536,12 @@ def _followups(ix, rec, changes, last_g):
                 break
             if r.get('f') != x or r.get('to') != y or r.get('act') not in want_acts:
                 continue
-            if r['g'] < g0 + TOL and r.get('act') == 'force' and not war_side:
+            # A successful ForcePeace on the opening tick can belong to the preceding interval.
+            # A WarGracePeriod refusal on that tick is already evidence for this one.
+            if r['g'] < g0 + TOL and r.get('act') == 'force' and _int(r.get('r')) == R_SUCCESS:
                 continue
+            if first is None and _attempted(r, war_side):
+                first = r
             act = r.get('act')
             live = _proposal_kinds(r.get('live'))
             lost = _proposal_kinds(r.get('lost'))
@@ -568,6 +566,8 @@ def _followups(ix, rec, changes, last_g):
                     break
                 if r.get('f') != x or r.get('to') != y:
                     continue
+                if first is None or r['g'] < first['g']:  # prefer pdec metadata on the same tick
+                    first = r
                 code = _int(r.get('r'))
                 pd = [p for p in ix.near('pdec', r['g']) if p.get('f') == x and p.get('to') == y and p.get('act') in ('war', 'blocked')]
                 events.append({'kind': 'dwar', 'g': r['g'], 'line': r.get('_line'), '_ord': r['_ord'],
@@ -588,6 +588,9 @@ def _followups(ix, rec, changes, last_g):
                                'blocker': 'rpblk:' + str(r.get('by') or 'unknown'), 'rule': r.get('rule'),
                                'until': _num(r.get('until')), 'inf': _num(r.get('inf')), 'quote': 'unknown',
                                'inside_grace': r['g'] < until_g})
+        c['first_attempt_after'] = (dict(_ev(first), kind=first['e'], r=_int(first.get('r')), reason=reason_name(first.get('r')),
+                                         why=first.get('why'), did=_did(first.get('vd')),
+                                         inside_window=first['g'] < until_g) if first else None)
         # Campaign plan starts and retargets for x targeting y during this peace interval
         camp_active_at_start, camp_start_ev, retarget_ev = False, None, None
         if war_side:
