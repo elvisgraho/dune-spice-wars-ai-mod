@@ -271,7 +271,7 @@ STRIKE_RATIO = 1.0  # ... and fight it when the order's armies within LOCAL are 
                     # even or better starts the fight (user), the vanilla fight retreat still judges it after 5 s
 STRIKE_END_K = 0.75  # ... a running strike ends `weak` only below this x the start test (hysteresis)
 STRIKE_MAX = 30     # s: ... a strike ends after this, then the march goes on
-STRIKE_LEASH = 120  # ... or once the army is this far from where it started (a running enemy isn't chased; user)
+STRIKE_LEASH = 120  # displacement limit, extended only to a farther joiner's initial gap (no extra chase)
 STRIKE_TO = 1.5     # ... joined nearest first until this x the target's side (not every order army in reach: the rest marches on)
 AA_R = 120          # Fremen F_Special_2 is an anti-air turret (trait: can only attack flying units, attack plane 2,
                     # range 80): installed only with an at-war flying army within this (80 + 40), and undeployed

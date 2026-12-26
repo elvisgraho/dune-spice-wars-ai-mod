@@ -9,7 +9,7 @@ to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not eve
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _emerg_held, _campaign_owned
-from rules.commands import (_if_rejected, _action_entity, _treason_target, _treason_log, _move_replaced_attack,
+from rules.commands import (_if_rejected, _action_entity, _treason_target, _treason_log, _clear_attack_cache,
                             _approaching_attack)
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log, _no_worm_zone
@@ -298,7 +298,7 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
         _if_rejected(fb, b, cx, res, 'fm_d')
         for key, value in (('fmx', px), ('fmy', py), ('fmsent', t), ('fmt', t)):
             b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(0), fb.dyn(value))
-        _move_replaced_attack(fb, b, cx, 0)
+        _clear_attack_cache(fb, b, cx, 0)
         fb.label('fm_d')
         fb.end_try(g2)
     return post
@@ -387,6 +387,25 @@ def flee_owned(fb, b, cx, army, t, no, keys=('fmt', 'fmx', 'fmy')):
     b.call('haxe.ds.ObjectMap.remove', active, fb.dyn(army))
     fb.op('JAlways', offset=no)
     fb.label(walking)
+
+
+def skip_withdrawing(fb, b, cx, army, t, skip):
+    """A fight retreat or an occupier returning to its village owns the walk until arrival."""
+    for keys in (('fmt', 'fmx', 'fmy'), ('clt', 'clx', 'cly')):
+        free = _uid('walk_free')
+        flee_owned(fb, b, cx, army, t, free, keys)
+        fb.op('JAlways', offset=skip)
+        fb.label(free)
+
+
+def skip_focus(fb, b, cx, army, t, skip):
+    """Routine movement yields to a valid group assignment even before first contact."""
+    free = _uid('focus_free')
+    fac = b.call('ent.Entity.get_owner', army)
+    fb.op('JNull', reg=fac, offset=free)
+    focus_assigned(fb, b, cx, fac, army, t, fb.reg(cx.t('ent.Entity')), free)
+    fb.op('JAlways', offset=skip)
+    fb.label(free)
 
 
 def spos_owned(fb, b, cx, army, t, no, te=None):
@@ -620,15 +639,7 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.label('af_ok')
     # One owner across fights: while an accepted Flee Move (`fmt`/`fmx`/`fmy`, <= FLEE_OWN_MAX s) is unreached
     # (> FLEE_ARRIVE_R), refuse Attack from another fight so movement mode is not reset (Fremen 7702/23823).
-    flee_owned(fb, b, cx, army, t, 'nfl')
-    fb.op('Bool', dst=skip, value=True)
-    fb.op('JAlways', offset='chk_d')
-    fb.label('nfl')
-    # Capture leash (spos.py) owns an occupier walking back to its village until arrival.
-    flee_owned(fb, b, cx, army, t, 'ncl', ('clt', 'clx', 'cly'))
-    fb.op('Bool', dst=skip, value=True)
-    fb.op('JAlways', offset='chk_d')
-    fb.label('ncl')
+    skip_withdrawing(fb, b, cx, army, t, 'atk_du_sk')
     # same for a Reposition Move sent by another fight's micro (map `rpt`, stamped by _hold_post at the Reposition site):
     # 18 Move / ArmyFight pairs on one Harkonnen army in 60 min, every one micro's own (no src)
     rpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpt'), fb.dyn(army))
@@ -780,7 +791,10 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
         b.call('haxe.ds.ObjectMap.set', targets, fb.dyn(0), fb.dyn(pending))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'amk'), fb.dyn(0), fb.dyn(1))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'amt'), fb.dyn(0), fb.dyn(t))
-        fb.op('JFalse', cond=fgok, offset='am_nf')
+        fb.op('JTrue', cond=fgok, offset='am_focus')
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'fgsn'), fb.dyn(0))
+        fb.op('JAlways', offset='am_nf')
+        fb.label('am_focus')
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fgsent'), fb.dyn(0), fb.dyn(pending))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'fgsn'), fb.dyn(0), fb.dyn(t))
         fb.label('am_nf')
@@ -882,10 +896,8 @@ def _repos_pre(cx, helpers, fb, b, args, skip):
     g = fb.try_()
     army = b.as_a(0, 'ent.Army', 'chk_d')
     now = b.field(_state(fb, b, cx), 'time')
-    flee_owned(fb, b, cx, army, now, 'rp_nfl')
-    fb.op('Bool', dst=skip, value=True)
-    fb.op('JAlways', offset='chk_d')
-    fb.label('rp_nfl')
+    skip_withdrawing(fb, b, cx, army, now, 'rp_skip')
+    skip_focus(fb, b, cx, army, now, 'rp_skip')
     deploy_micro_block(fb, b, cx, army, now, 'reposition', None, 'rp_skip')
     et_t = cx.code.types[args[2]].definition.fields[0].type.value
     tg = fb.reg(et_t)
@@ -945,7 +957,7 @@ def _hold_post(fb, b, cx, res, name):
         _if_rejected(fb, b, cx, res, 'rp_d')
         fb.op('JNull', reg=0, offset='rp_d')
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rpt'), fb.dyn(0), fb.dyn(b.field(_state(fb, b, cx), 'time')))
-        _move_replaced_attack(fb, b, cx, 0)
+        _clear_attack_cache(fb, b, cx, 0)
         fb.label('rp_d')
         fb.end_try(g2)
 
@@ -1060,9 +1072,8 @@ def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
     spos_owned(fb, b, cx, ae, now, 'rg_so_no')
     fb.op('JAlways', offset='rg_held')
     fb.label('rg_so_no')
-    flee_owned(fb, b, cx, 2, now, 'rg_fo_no')
-    fb.op('JAlways', offset='rg_held')
-    fb.label('rg_fo_no')
+    skip_withdrawing(fb, b, cx, 2, now, 'rg_held')
+    skip_focus(fb, b, cx, 2, now, 'rg_held')
     mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(ae))
     fb.op('JNull', reg=mv, offset='rg_rp_chk')
     fb.op('SafeCast', dst=q, src=mv)

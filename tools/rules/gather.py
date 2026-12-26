@@ -18,6 +18,7 @@ once released vanilla re-issues the order's action at once. An order holds for a
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.commands import _move_to
+from rules.micro import skip_focus, skip_withdrawing
 from rules.world import _approaching
 
 
@@ -82,6 +83,7 @@ def build_gather(cx, helpers):
     a = _army_loop(fb, b, units, un, j, 'm', 'mdone')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, tgt))
     fb.op('JSGt', a=d, b=gr, offset='m')
+    skip_withdrawing(fb, b, cx, a, t, 'm')  # the column cannot catch up with an army walking away
     fb.op('Incr', dst=cnt)
     fb.op('JSLte', a=d, b=dmax, offset='m')
     fb.op('Mov', dst=dmax, src=d)
@@ -117,20 +119,22 @@ def build_gather(cx, helpers):
     _approaching(fb, b, cx, prey, a2, pd, 'h')  # the prey moves away from this leader: no wait
     fb.label('pok')
     _skip_striking(fb, b, cx, helpers, a2, 'h')  # en-route strike: it fights, not waits
-    # first hold of this order starts its budget
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', gstart, fb.dyn(o)), offset='budget')
-    b.call('haxe.ds.ObjectMap.set', gstart, fb.dyn(o), fb.dyn(t))
-    fb.label('budget')
+    skip_withdrawing(fb, b, cx, a2, t, 'h')
+    skip_focus(fb, b, cx, a2, t, 'h')
     was = b.call('haxe.ds.ObjectMap.get', hold, fb.dyn(a2))
-    b.call('haxe.ds.ObjectMap.set', hold, fb.dyn(a2), fb.dyn(t))
     fb.op('JNull', reg=was, offset='stop')
     fb.op('SafeCast', dst=q, src=was)
     fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSLte', a=q, b=b.const('f64', 2 * GATHER_T), offset='h')  # still held: nothing to re-issue
+    fb.op('JSLte', a=q, b=b.const('f64', 2 * GATHER_T), offset='refresh')
     fb.label('stop')
-    _move_to(fb, b, cx, a2, b.field(a2, 'posx'), b.field(a2, 'posy'), fac)
+    _move_to(fb, b, cx, a2, b.field(a2, 'posx'), b.field(a2, 'posy'), fac, rejected='h')
     _log_ev(fb, b, cx, helpers, 'gather', [('f', fb.get(fac, 'kind')), ('a', a2), ('tgt', tgt), ('d', d),
                                            ('dmax', dmax), ('n', cnt)])
+    fb.label('refresh')
+    b.call('haxe.ds.ObjectMap.set', hold, fb.dyn(a2), fb.dyn(t))
+    # Only an accepted hold can suppress Engage and start the order's wait budget.
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', gstart, fb.dyn(o)), offset='h')
+    b.call('haxe.ds.ObjectMap.set', gstart, fb.dyn(o), fb.dyn(t))
     fb.op('JAlways', offset='h')
     fb.label('end')
     fb.end_try(guard)

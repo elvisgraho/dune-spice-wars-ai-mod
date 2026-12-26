@@ -177,7 +177,7 @@ def build_focus(cx, helpers):
     """aimod_focus(mil, dt) (see the module doc)."""
     from rules.bkcamp.shared import BC_ARR_RING, BC_KS_AT  # lazy: shared.py imports micro, which imports this module
     from rules.join import _is_assassin
-    from rules.micro import flee_owned  # lazy: micro.py reads this module's helpers
+    from rules.micro import skip_withdrawing  # lazy: micro.py reads this module's helpers
     from rules.shipbrain import ship_micro_block
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
@@ -320,12 +320,7 @@ def build_focus(cx, helpers):
         _emerg_held(fb, b, cx, a, held, E('ne1'))
         fb.op('JAlways', offset=E('m'))
         fb.label(E('ne1'))
-        flee_owned(fb, b, cx, a, t, E('ne2'))
-        fb.op('JAlways', offset=E('m'))
-        fb.label(E('ne2'))
-        flee_owned(fb, b, cx, a, t, E('ne3'), ('clt', 'clx', 'cly'))  # the capture leash's walk-back
-        fb.op('JAlways', offset=E('m'))
-        fb.label(E('ne3'))
+        skip_withdrawing(fb, b, cx, a, t, E('m'))
         dmM = b.call('ent.Entity.getDistTo', ae, M)
         fb.op('JSGt', a=dmM, b=b.const('f64', FGRP_MEM_R), offset=E('m'))
         stt = b.call('$HCombatStats.unitCombatStats', a)
@@ -1076,6 +1071,8 @@ def build_focus(cx, helpers):
         b.call('haxe.ds.ObjectMap.set', fgsent, fb.dyn(we), fb.dyn(bxe))
         b.call('haxe.ds.ObjectMap.set', fgsn, fb.dyn(we), fb.dyn(t))
         fb.label(E('assigned'))
+        # A previous gather stop no longer owns this army. It may need a new stop after the fight.
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'ghold'), fb.dyn(w))
         b.call('haxe.ds.ObjectMap.set', fgt, fb.dyn(w), fb.dyn(bxe))
         b.call('haxe.ds.ObjectMap.set', fgs, fb.dyn(w), fb.dyn(t))
         b.call('haxe.ds.ObjectMap.remove', fgr, fb.dyn(w))
@@ -1266,9 +1263,7 @@ def build_focus(cx, helpers):
     _emerg_held(fb, b, cx, ra, rheld, 'rl1')
     fb.op('JAlways', offset='rl')
     fb.label('rl1')
-    flee_owned(fb, b, cx, ra, t, 'rl2')
-    fb.op('JAlways', offset='rl')
-    fb.label('rl2')
+    skip_withdrawing(fb, b, cx, ra, t, 'rl')
     # Avoid treason on structures of factions we are not at war with (e.g. ForcePeace/truce ended the group).
     rto = b.call('ent.Entity.get_owner', rtge)
     fb.op('JNull', reg=rto, offset='rl3')  # neutral: no status

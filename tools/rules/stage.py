@@ -19,6 +19,7 @@ Engage still fires when the staged part is strong enough, and Engage sends them 
 d = old point's distance, arr = had arrived). In a trap: vanilla's point on any error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.commands import _move_to, _snap_for_army
+from rules.micro import skip_focus, skip_withdrawing
 
 
 def _virtual(cx, fn_name, fields):
@@ -205,15 +206,17 @@ def build_stage(cx, helpers):
     fb.op('Mul', dst=sq, a=ry, b=ry)
     fb.op('Add', dst=rq, a=rq, b=sq)
     fb.op('JSLt', a=rq, b=b.const('f64', (STAGE_R - 15.0) ** 2), offset='u')
+    # Leave the old step eligible for staging next pass if another order owns the army or the Move fails.
+    _skip_striking(fb, b, cx, helpers, a, 'u')
+    skip_withdrawing(fb, b, cx, a, t, 'u')
+    skip_focus(fb, b, cx, a, t, 'u')
+    _move_to(fb, b, cx, a, px, py, fac, rejected='u', sent_point=(px, py))
     fb.op('New', dst=pt)
     fb.op('Mov', dst=fx, src=px)
     fb.op('Mov', dst=fy, src=py)
     fb.op('SetField', obj=pt, field=x_i, src=fx)
     fb.op('SetField', obj=pt, field=y_i, src=fy)
     fb.op('SetField', obj=step, field=to_i, src=pt)
-    _skip_striking(fb, b, cx, helpers, a, 'u')  # en-route strike: it fights first, staged afterwards
-    # moved now (else it finishes the walk to vanilla's point first; an arrived one stands there)
-    _move_to(fb, b, cx, a, px, py, fac)
     _log_ev(fb, b, cx, helpers, 'stage', [('f', fb.get(fac, 'kind')), ('a', a), ('tgt', tgt), ('d', d),
                                           ('arr', arr)])
     fb.op('JAlways', offset='u')

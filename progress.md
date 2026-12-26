@@ -6,6 +6,13 @@ Last checked against archives: `20261219-194701` (`normal`, `4b07312`), `2026121
 
 ## Status
 
+- **26 Dec, interrupted focus attacks and reinforcements, pending live check.** In `20261226-184623`,
+  gather stopped Corrino 6694 at g2901 between focus attacks on 13751 at g2898 and g2902. At g3691.5
+  Reposition interrupted 15175's attack on 48592, reissued at g3692. Check `fgrp`, `micro` and `dact`
+  for repeat attacks after routine moves, and confirm real retreats still finish. Check `strike` ends
+  for `ran` while closing from the rear and stops after another target took over. Verify staging retries
+  after a fight and normal regrouping outside contact.
+
 - **26 Dec, campaign and withdrawal commands, pending live check.** In `20261226-184623` Corrino had 14
   deployment Moves followed by campaign ArmySiege within 0.5 s. In `194202` army 14151 lost its backstep to
   ArmySiege on Carthag at g4240. Compare `command_conflicts` and `approach_repeats` on a fresh match.

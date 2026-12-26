@@ -350,6 +350,16 @@ the intended target. Muster keeps a fighter's claim while it closes on a group t
 intended village in range needs no new siege click. Militia clearance checks each attacker's eligibility before
 choosing the nearest target. Clearance and rejoin both leave busy fighters and withdrawals alone.
 
+Regroup, Engage, gather, staging and both Reposition checks yield to a fresh, attackable group target, even
+before the first shot. They also leave fight retreats and capture walk-backs alone. Gather excludes those
+withdrawals when measuring the column. Only accepted moves start a gather hold, replace a staging waypoint
+or restart the Regroup stall clock. A successful replacement clears the old attack's resend and target locks.
+
+Strike counts only nearby support with an eligible weapon against the target, excluding withdrawals.
+A reinforcement can cover its initial gap even when that exceeds the normal 120 displacement or 180 separation
+limit. Retries never extend those limits. Time, route and strength checks still apply. A strike can halt an
+army on release only if its current ArmyFight still targets that strike's enemy.
+
 Campaign dispatch, focus, strikes and micro respect a deployable's tactical move until arrival or `DEP_OWN_TTL`.
 Rotation rechecks the nearest safe structure before retrying. It preserves a moving path ending within `ROT_HOME_R`
 of that structure and retries a stopped or redirected walk. Ending rotation tracking only clears its own emergency hold.

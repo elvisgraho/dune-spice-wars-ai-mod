@@ -261,8 +261,8 @@ def _approaching_attack(fb, b, cx, army, kind, target, keep):
     fb.label(send)
 
 
-def _move_replaced_attack(fb, b, cx, army):
-    """An accepted Move supersedes the attack, even if its target is still alive after the walk."""
+def _clear_attack_cache(fb, b, cx, army):
+    """A successful replacement invalidates the previous micro lock and focus resend window."""
     for key in ('amt', 'amg', 'fgsn'):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, key), fb.dyn(army))
 
@@ -308,7 +308,7 @@ def _move_to(fb, b, cx, army, px, py, fac, *, order=None, rejected=None, sent_po
         fb.op('Mov', dst=sent_point[1], src=sy)
     # our Move owns the army for a moment: vanilla's fight micro waits rules.micro.OUR_HOLD_T s (map `ourmv`)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'ourmv'), fb.dyn(who), fb.dyn(b.field(_state(fb, b, cx), 'time')))
-    _move_replaced_attack(fb, b, cx, who)
+    _clear_attack_cache(fb, b, cx, who)
     if rejected is None:
         fb.label(failed)
     return res
@@ -413,6 +413,10 @@ def _do_on(fb, b, cx, unit, action, target, fac):
     if bad is not None:
         from rules.pairs import invalid_reason
         done, nolog = _uid('tzdone'), _uid('tznolog')
+        # A direct attack can supersede micro's last pick without an intervening Move.
+        # Focus records its own new target after this returns.
+        _if_rejected(fb, b, cx, res, done)
+        _clear_attack_cache(fb, b, cx, who)
         fb.op('JAlways', offset=done)
         fb.label(bad)
         invalid_reason(fb, cx, res)
