@@ -1179,12 +1179,16 @@ def build_spice_hold(cx, helpers, new_ids):
     b.call('logic.faction.Contracts.setTradeRatio', cm, zero)
     fb.op('JAlways', offset='end')
     fb.label('no_asn')
-    need, rem, pd, want, tr, cov, pool, buf = (_f(fb, cx) for _ in range(8))
+    need, rem, pd, want, tr, cov, pool, buf, bm = (_f(fb, cx) for _ in range(9))
     cost = b.call('ent.Faction.getCurrentContractCost', fac)
     stock = b.call('ent.Faction.getResource', fac, b.const('i32', 0))
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset='van_raw')
     fb.op('SDiv', dst=pd, a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', 0)), b=b.const('f64', DAY))
+    fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(st, 'time'))
+    fb.op('JSGt', a=pd, b=zero, offset='pd_ok')
+    fb.op('JSGt', a=rem, b=b.const('f64', TR_WINDOW), offset='end')  # sandworm recall outside tax window: preserve tradeRatio
+    fb.label('pd_ok')
     fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))
     fb.op('Sub', dst=need, a=cost, b=stock)
     fb.op('JSLte', a=need, b=zero, offset='surplus')  # stock covers tax: tax_min = 0 -> smart Spice arbitrage
@@ -1193,7 +1197,6 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('JSGte', a=buf, b=need, offset='bufok')
     fb.op('Mov', dst=buf, src=need)
     fb.label('bufok')
-    fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(st, 'time'))
     fb.op('JSLte', a=rem, b=zero, offset='van_raw')
     fb.op('Mul', dst=cov, a=pd, b=rem)  # what production brings before the tax
     # ---- what the partners can spare: their Spice above their own tax, TR_SHARE of it, rivals not at war with us
@@ -1225,7 +1228,6 @@ def build_spice_hold(cx, helpers, new_ids):
     # ---- Spice the black market sells for Solari (rules/blackmarket.py, one purchase = spice_q for sol_q): up to SPX_BUYS purchases the
     # Solari stock pays now count as reach, so a tax production + pool miss by a few purchases keeps the whole flow (140258 Fremen g6002:
     # stock 2, cost 656, production to the tax 594, vanilla sold all of it, 3.7k Solari idle)
-    bm = _f(fb, cx)
     fb.op('Mov', dst=bm, src=zero)
     sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
     fb.op('JSLt', a=sol, b=b.const('f64', sol_q), offset='bmd')
@@ -1246,16 +1248,10 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('JSLte', a=want, b=one, offset='wset')
     fb.op('Mov', dst=want, src=one)
     fb.label('wset')
-    fb.op('JSGte', a=tr, b=want, offset='arb')
-    b.call('logic.faction.Contracts.setTradeRatio', cm, want)
-    _throttle(fb, b, cx, 'spxhold', fac, SPX_LOG_T, 'slogd')
-    _log_ev(fb, b, cx, helpers, 'spxhold', [('f', fb.get(fac, 'kind')), ('tr%', tr), ('want%', want), ('need', need), ('buf', buf),
-                                            ('rem', rem), ('pd', pd), ('pool', pool), ('bm', bm)])
-    fb.label('slogd')
-    fb.op('Mov', dst=tr, src=want)
     fb.op('JAlways', offset='arb')
     fb.label('surplus')
-    fb.op('Mov', dst=want, src=zero)
+    for zr in (want, buf, pool, bm):
+        fb.op('Mov', dst=zr, src=zero)
     fb.label('arb')
     emit_spice_arb(fb, b, cx, helpers, fac, cm, st, cost, stock, pd, want, tr, 'end', new_ids=new_ids)
     # `aimod_sparb` abstained (raw_spd <= ARB_MIN_SPD or missing spiceReport): run vanilla and preserve `want` floor.
@@ -1264,6 +1260,9 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))
     fb.op('JSGte', a=tr, b=want, offset='end')
     b.call('logic.faction.Contracts.setTradeRatio', cm, want)
+    _throttle(fb, b, cx, 'spxhold', fac, SPX_LOG_T, 'end')
+    _log_ev(fb, b, cx, helpers, 'spxhold', [('f', fb.get(fac, 'kind')), ('tr%', tr), ('want%', want), ('need', need), ('buf', buf),
+                                            ('rem', rem), ('pd', pd), ('pool', pool), ('bm', bm)])
     fb.op('JAlways', offset='end')
     fb.label('van_raw')
     fb.op('Call1', dst=void, fun=site.df['fun'].value, arg0=0)

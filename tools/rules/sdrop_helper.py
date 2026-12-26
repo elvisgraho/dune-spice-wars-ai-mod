@@ -61,8 +61,11 @@ def _find_starve_zone(fb, b, cx, fac, arr, arr_len, sdz, t, pw, land, supok, can
     zpw, ir, ipw, sq = (fb.reg(cx.t('f64')) for _ in range(4))
     sok = fb.reg(cx.t('bool')) if (require_short or draining_cluster) else None
     zhero = fb.reg(cx.t('bool')) if (allow_hero or draining_cluster) else None
+    zsand = fb.reg(cx.t('bool')) if (allow_two_low and not draining_cluster) else None
     if allow_hero or draining_cluster:
         fb.op('Bool', dst=zhero, value=False)
+    if allow_two_low and not draining_cluster:
+        fb.op('Bool', dst=zsand, value=False)
     oa = _army_loop(fb, b, arr, arr_len, ok_i, u + 'o', u + 'd')
     fb.op('JNotNull', reg=b.field(oa, 'harvestComponent'), offset=u + 'o')
     fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', oa), offset=u + 'o')
@@ -82,6 +85,8 @@ def _find_starve_zone(fb, b, cx, fac, arr, arr_len, sdz, t, pw, land, supok, can
     fb.op('Mov', dst=zpw, src=zero)
     if allow_hero or draining_cluster:
         fb.op('Bool', dst=zhero, value=False)
+    if allow_two_low and not draining_cluster:
+        fb.op('Bool', dst=zsand, value=False)
     ia = _army_loop(fb, b, arr, arr_len, ik_i, u + 'i', u + 'id')
     fb.op('JNotNull', reg=b.field(ia, 'harvestComponent'), offset=u + 'i')
     fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', ia), offset=u + 'i')
@@ -120,6 +125,10 @@ def _find_starve_zone(fb, b, cx, fac, arr, arr_len, sdz, t, pw, land, supok, can
             fb.op('Call3', dst=sok, fun=supok, arg0=ia, arg1=sq, arg2=sk_f)
             fb.op('JTrue', cond=sok, offset=u + 'i')  # can still walk home
         fb.op('Incr', dst=zl)
+        if allow_two_low:
+            fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', iae), offset=u + 'ns')
+            fb.op('Bool', dst=zsand, value=True)
+            fb.label(u + 'ns')
         if allow_hero:
             fb.op('JFalse', cond=b.call('ent.Unit.isHero', ia), offset=u + 'nh')
             fb.op('JTrue', cond=b.call('ent.Entity.isOnSand', iae), offset=u + 'hy')
@@ -142,7 +151,15 @@ def _find_starve_zone(fb, b, cx, fac, arr, arr_len, sdz, t, pw, land, supok, can
         fb.op('JSGte', a=zl, b=zc, offset=u + 'q')
         fb.op('Mov', dst=zl, src=zc)
     elif allow_two_low:
-        fb.op('JSGte', a=zl, b=b.const('i32', 2), offset=u + 'q')
+        fb.op('JSLt', a=zl, b=b.const('i32', 2), offset=u + 'tl')
+        # zl >= 2 shortcut: hostile/sand zone (oz.owner != fac already enforced), OR >= min_n on neutral rock, OR >= 2 at crit
+        fb.op('JNotNull', reg=b.field(oz, 'owner'), offset=u + 'q')
+        fb.op('JTrue', cond=zsand, offset=u + 'q')
+        fb.op('JSGte', a=zn, b=b.const('i32', min_n), offset=u + 'q')
+        if cr_r is not None:
+            fb.op('JSGte', a=zc, b=b.const('i32', 2), offset=u + 'q')
+        fb.op('JAlways', offset=u + 'o')
+        fb.label(u + 'tl')
         fb.op('JSLt', a=zn, b=b.const('i32', min_n), offset=u + 'o')
         fb.op('JSLt', a=zc, b=b.const('i32', 1), offset=u + 'o')
     else:

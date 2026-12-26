@@ -64,8 +64,8 @@ BC_SD_OFFBASE_MEAN = 0.30  # post-STRIKE off-base zone fallback (oz != cbbz): re
 BC_SD_DEEP_LOW = 0.35    # ... deep-sand / Phase 1-3 retreating campaign wave cluster rescue: cast on the cluster's zone when >= BC_SD_N armies have at least one <= 35% supply
 BC_SD_FOOT_RESCUE = 0.25 # pre-strike level-2 neutral foothold without MDefenseSabotage: cast only on urgent supply rescue (<= 25% share) instead of casual BC_VIL_ARR (~40-45%)
 SD_LOCK_PIL_MIN = 3      # neutral Pillage orders with fewer than this many units (or < 2 hops from own territory) never lock MSupplyDrop
-SD_LOCK_STARVE = 0.15    # locked-order starvation override: cast on off-land cluster when >= 2 draining short order units <= 15%
-SD_LOCK_CRIT = 0.10      # ... or >= BC_SD_N order units in same off-land zone with at least one draining short unit <= 10%
+SD_LOCK_STARVE = 0.08    # locked-order starvation override: strictly <= SD_LOW (0.10); hostile/sand >= 2 or neutral rock >= BC_SD_N draining short order units <= 8%
+SD_LOCK_CRIT = 0.06      # ... or >= BC_SD_N order units with >= 1 draining short <= 6% (or 2 neutral-rock draining short both <= 6%)
 SD_CLUST_CRIT = 0.20     # critical neutral-rock multi-unit starvation fallback: >= BC_SD_N off-land armies with >= 2 draining & unable to walk home <= 20%
 SD_HERO_MIN_N = 2        # emergency cluster drop when Hero itself is draining & short at <= 35% in a >= 2-unit hostile/sand cluster
 
