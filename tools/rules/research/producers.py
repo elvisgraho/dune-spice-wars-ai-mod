@@ -4,7 +4,8 @@ Evaluates the shared runtime snapshot once (`emit_snap`), resolves `passive_live
 in a single pass (caching `RR_CUTP` / `RR_CUTC` and removing cut developments from `res` so
 `select.py` can never boost a cut node), and populates multi-slot (`0..1`) candidate requests for:
   - `passive`: Crafts Workshop unlock while a special-region village is held or imminent.
-  - `choam`:   CHOAM Support / Manipulation while a live stake plan, shares, and Solari hold.
+  - `choam`:   CHOAM Support / Manipulation while a live stake plan, Solari floor, and viable
+               CHOAM route (`CH_FINISH < 90d` or deep stake `>= 25%`) hold outside base siege.
   - `cap`:     CP expansion (`K_CP5` / `K_HIGH_CMD`), separate Command Post unlock (`K_CMD_POST`
                for Ecaz `LogisticalFlourish` & army upkeep relief), gated early `dfuel` Fusion Plant
                (`K_FUSION` at `RR_P_FUEL_EARLY` once buildable, else `CAP_FUEL_PRE_PRIO`), and
@@ -42,12 +43,14 @@ from rules.research.state import (
     RR_P_FUEL_EARLY, RR_P_GROW, RR_P_PASSIVE, RR_PASSIVE_SOON,
     _live_row, clear_owner_slots, clear_slot, emit_snap, lit, post_candidate,
 )
-from rules.thresholds import CH_PLAN, CH_PLAN_TTL
+from rules.thresholds import CH_FINISH, CH_PLAN, CH_PLAN_TTL
 from rules.victory import VK_RAW, VP_ASM_D, VP_ASM_MIN_D
 
 # ---- producer thresholds
 
-CHOAM_REQ_MIN_SHARES = 0.10   # minimum CHOAM share ratio before requesting/allowing CHOAM Support / Manipulation
+CHOAM_REQ_MIN_SHARES = 0.10   # minimum CHOAM share ratio (with viable ETA < CHOAM_REQ_MAX_ETA) for CHOAM Support / Manipulation
+CHOAM_REQ_DEEP_SHARES = 0.25  # minimum CHOAM share ratio to allow CHOAM tech when CHOAM victory ETA is unviable (>= 90d)
+CHOAM_REQ_MAX_ETA = 90.0      # days: max CH_FINISH ETA counting as a viable CHOAM victory route (below CH_NONE = 99d)
 CHOAM_REQ_MIN_SOL = 2000.0    # minimum Solari stock before requesting/allowing CHOAM Support / Manipulation
 VOL_MATURE_STRUCTS = 7        # owned structures at which voluntary Phase-0 campaign stops yielding to grow
 CAP_FUEL_MIN = 25.0           # net FuelCell production below this requests K_FUSION for dfuel factions
@@ -75,7 +78,7 @@ ASN_CELL_VAL = 62.0           # value/day weight for NegotiationTactics during a
 
 EV_NONE = 0.0
 EV_PASSIVE_SPEC = 1.0         # special-region village owned or landing within RR_PASSIVE_SOON days
-EV_CHOAM_PLAN = 2.0           # live CHOAM stake plan + share & Solari floor
+EV_CHOAM_PLAN = 2.0           # live CHOAM stake plan + viable ETA (<90d) or deep stake (>=25%) & Solari floor
 EV_CAP_CP = 10.0              # CP-capped (cp_free < CP_SHORT)
 EV_CAP_FUEL = 11.0            # dfuel faction net FuelCell below CAP_FUEL_MIN
 EV_CAP_FUEL_EARLY = 12.0      # dfuel faction FuelCell capacity below CAP_FUEL_EARLY
@@ -190,6 +193,7 @@ _BASE_FLOATS = (
     float(CAP_CP5_EARLY_PRIO), float(CORR_GND_EARLY_PRIO), float(CORR_MON_B2_PRIO),
     float(ECON_MULT_PRIO), float(PREP_MIN_CP_USED), float(PASSIVE_OWNED_PRIO),
     float(ASN_SPY_PRIO), float(ASN_CELL_PRIO), float(ASN_SPY_VAL), float(ASN_CELL_VAL),
+    float(CHOAM_REQ_MIN_SHARES), float(CHOAM_REQ_DEEP_SHARES), float(CHOAM_REQ_MAX_ETA),
     float(CHOAM_REQ_MIN_SOL), float(VP_ASM_D), float(VP_ASM_MIN_D),
     _WORKSHOP_DAYS, _CMD_POST_DAYS, _FUSION_DAYS, _MONUMENT_DAYS,
     _SILOS_DAYS, _HARV_WORKS_DAYS, _CHOAM_BRANCH_DAYS, _INTEL_AGENCY_DAYS,
@@ -371,15 +375,23 @@ def _emit_choam_pass(fb, b, cx, helpers, fac, res, st, snap, now, s):
     """Evaluate `choam_live` ONCE, cache `RR_CUTC`, apply cut to `res`, log `rchoam`, post/clear CHOAM."""
     choam_live = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=choam_live, value=False)
-    no_ch, mkt_ok = _uid('rcn'), _uid('rcm')
+    no_ch, viable_ok, eta_miss = _uid('rcn'), _uid('rcv'), _uid('rcx')
+    fb.op('JTrue', cond=snap.base_siege, offset=no_ch)
     age = _age(fb, b, cx, _global_map(fb, b, cx, CH_PLAN), fac, now, no_ch)
     fb.op('JSGt', a=age, b=b.const('f64', CH_PLAN_TTL), offset=no_ch)
     mkt = b.field(st, 'choamMarket')
-    fb.op('JNull', reg=mkt, offset=mkt_ok)
+    fb.op('JNull', reg=mkt, offset=no_ch)
+    fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', mkt), offset=no_ch)
     shr = b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, fac)
-    fb.op('JSLt', a=shr, b=_ratio(fb, b, CHOAM_REQ_MIN_SHARES), offset=no_ch)
+    fb.op('JSLt', a=shr, b=s.f(CHOAM_REQ_MIN_SHARES), offset=no_ch)
     fb.op('JSLt', a=snap.sol, b=s.f(CHOAM_REQ_MIN_SOL), offset=no_ch)
-    fb.label(mkt_ok)
+    ch_eta = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ch_eta, src=s.f(ETA_MAX))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, CH_FINISH), fac, eta_miss, dst=ch_eta)
+    fb.op('JSLt', a=ch_eta, b=s.f(CHOAM_REQ_MAX_ETA), offset=viable_ok)
+    fb.label(eta_miss)
+    fb.op('JSLt', a=shr, b=s.f(CHOAM_REQ_DEEP_SHARES), offset=no_ch)
+    fb.label(viable_ok)
     fb.op('Bool', dst=choam_live, value=True)
     fb.label(no_ch)
 
@@ -1020,7 +1032,8 @@ def build_research_producers(cx, helpers, new_ids):
 
 
 __all__ = [
-    'CHOAM_REQ_MIN_SHARES', 'CHOAM_REQ_MIN_SOL', 'VOL_MATURE_STRUCTS',
+    'CHOAM_REQ_MIN_SHARES', 'CHOAM_REQ_DEEP_SHARES', 'CHOAM_REQ_MAX_ETA', 'CHOAM_REQ_MIN_SOL',
+    'VOL_MATURE_STRUCTS',
     'CAP_FUEL_MIN', 'CAP_FUEL_EARLY', 'CAP_HC_PEACE_PRIO', 'ECON_MULT_PRIO',
     'PREP_MIN_STRUCTS', 'PREP_MIN_CP_USED',
     'EV_NONE', 'EV_PASSIVE_SPEC', 'EV_CHOAM_PLAN',

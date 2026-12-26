@@ -7,7 +7,7 @@ strike tick (2 s) are too slow. `rotate_block` runs after the balance is final (
 hold) and never starts a rotation while the balance is at or under RETREAT: the fight retreat (ours, vanilla's, the
 wave hold) keeps its fight and the rotation does not touch its armies.
 
-Start: a wave army of this faction's current go (`bcdpa` >= `bcgt`, left within DR_WAVE_T s) in this fight (within FLEE_R
+Start: an active-siege army of this faction's current go (`bcdpa` >= `bcgt`, or Phase 2 active with `bcdr` live) in this fight (within FLEE_R
 of the warzone centroid), within ROT_R of the campaign base B, with life under ROT_LIFE, while our direct raze runs
 (`bcdr` within BK_DR_LIVE s), gets a Move to our nearest SAFE structure (strand._nearest_home strict: aimod_unsafe level 1 (contested) and 2 skipped;
 none, or already within ROT_HOME_R of it: no rotation). Killplan 203635: the walk went to the Arslulah sietch (contested,
@@ -58,7 +58,8 @@ ROT_PHASE = 'rotp'  # army -> 0 walking out, 1 seen alive beyond ROT_SAFE_D, 2 r
 ROT_LIST = 'rotl'   # faction -> ArrayObj of the armies it tracks
 ROT_LIFE0 = 'rotv'  # army -> its life when it left (rows `hp0`: health regained = hp - hp0)
 ROT_LONGRANGE_R = 80.0   # main-base gun range: units outranging > 80 take 0 base damage and never rotate
-ROT_FINISH_LIFE = 0.40   # base lifeRatio at or below which we fight to finish the base instead of rotating
+ROT_FINISH_LIFE = 0.12   # base lifeRatio at or below which we fight to finish the base instead of rotating
+ROT_OUT_HP = 0.25        # critical unit lifeRatio: still rotate during Defense Breaches or nearby defender pursuit
 ROT_BREACH_DUR = 90.0    # s: Defense Breaches (MDefenseSabotage) duration (OPS_DUR)
 ROT_HOME_MAX = 350.0     # max distance to nearest safe structure for starting a rotation
 
@@ -200,15 +201,18 @@ def _scan(fb, b, cx, helpers, arr, be, now, nxt):
 
 
 def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
-    """Start a rotation for each wave army of this fight (warzone reg 0) that qualifies (module doc)."""
+    """Start a rotation for each active-siege army of this fight (warzone reg 0) that qualifies (module doc)."""
     fb.op('JSLte', a=bal, b=_ratio(fb, b, RETREAT), offset=end)
     t = _age(fb, b, cx, _global_map(fb, b, cx, bks.RAZE_ACT), 1, now, end)
     fb.op('JSGt', a=t, b=b.const('f64', BK_DR_LIVE), offset=end)
-    # Never rotate during a finishing push (be <= 40% HP) or an active Defense Breaches window on be.
+    # Never rotate during the genuine final finishing burst (be <= ROT_FINISH_LIFE = 12% HP).
     fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', be), b=_ratio(fb, b, ROT_FINISH_LIFE), offset=end)
-    no_br, no_tr = _uid('rtbr'), _uid('rttr')
+    # Active Defense Breaches (MDefenseSabotage) on be: keep pressing above ROT_OUT_HP, still rotate <= ROT_OUT_HP.
+    breach = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=breach, value=False)
+    no_br, br_on, no_tr, no_ph2 = _uid('rtbr'), _uid('rtbo'), _uid('rttr'), _uid('rtp2')
     bra = _age(fb, b, cx, _global_map(fb, b, cx, bks.BREACH_CAST), be, now, no_br)
-    fb.op('JSLt', a=bra, b=b.const('f64', ROT_BREACH_DUR), offset=end)
+    fb.op('JSLt', a=bra, b=b.const('f64', ROT_BREACH_DUR), offset=br_on)
     fb.label(no_br)
     btm = b.call('ent.Object.get_traits', be)
     fb.op('JNull', reg=btm, offset=no_tr)
@@ -221,8 +225,19 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
         hregs.append(r_)
     hres = fb.reg(cx.t('bool'))
     fb.op('CallN', dst=hres, fun=hf.findex.value, args=hregs)
-    fb.op('JTrue', cond=hres, offset=end)
+    fb.op('JFalse', cond=hres, offset=no_tr)
+    fb.label(br_on)
+    fb.op('Bool', dst=breach, value=True)
     fb.label(no_tr)
+    in_ph2 = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=in_ph2, value=False)
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(be))
+    fb.op('JNull', reg=pv, offset=no_ph2)
+    phi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=phi, src=pv)
+    fb.op('JNotEq', a=phi, b=b.const('i32', 2), offset=no_ph2)
+    fb.op('Bool', dst=in_ph2, value=True)
+    fb.label(no_ph2)
     c = b.call('logic.state.Warzone.get_centroid', 0)
     fb.op('JNull', reg=c, offset=end)
     wx, wy = b.field(c, 'x'), b.field(c, 'y')
@@ -231,20 +246,28 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     marr, mlen = _my_armies(fb, b, 1, end)
     mt, mp = _global_map(fb, b, cx, ROT_MOVED), _global_map(fb, b, cx, ROT_PHASE)
     r_life = _ratio(fb, b, ROT_LIFE)
+    r_crit = _ratio(fb, b, ROT_OUT_HP)
     zero = b.const('f64', 0)
     i, ej = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    dx, dy, wl, d = (fb.reg(cx.t('f64')) for _ in range(4))
+    dx, dy, wl, d, life = (fb.reg(cx.t('f64')) for _ in range(5))
     ae = fb.reg(cx.t('ent.Entity'))
     head, done, pur_h, no_pur = _uid('rtsh'), _uid('rtsd'), _uid('rtph'), _uid('rtpn')
+    elig_ok, br_ok = _uid('rtel'), _uid('rtbk')
     a = _army_loop(fb, b, marr, mlen, i, head, done)
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=head)
     _dist2(fb, b, a, wx, wy, dx, dy)
     fb.op('JSGt', a=dx, b=b.const('f64', FLEE_R * FLEE_R), offset=head)
+    # Active siege eligibility: Phase 2 + live RAZE_ACT (covers >600s wave veterans and late reinforcements within
+    # ROT_R <= BC_DR_AT of be) OR current-go wave member (WAVE_LEFT >= gt, with no 600s DR_WAVE_T expiry).
+    fb.op('JTrue', cond=in_ph2, offset=elig_ok)
     bks.wave_left(fb, b, cx, a, head, dst=wl)
     fb.op('JSLt', a=wl, b=gt, offset=head)
-    fb.op('Sub', dst=wl, a=now, b=wl)
-    fb.op('JSGt', a=wl, b=b.const('f64', DR_WAVE_T), offset=head)
-    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=r_life, offset=head)
+    fb.label(elig_ok)
+    fb.op('Mov', dst=life, src=b.call('ent.Entity.get_lifeRatio', a))
+    fb.op('JSGte', a=life, b=r_life, offset=head)
+    fb.op('JFalse', cond=breach, offset=br_ok)
+    fb.op('JSGt', a=life, b=r_crit, offset=head)
+    fb.label(br_ok)
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, be))
     fb.op('JSGt', a=d, b=b.const('f64', ROT_R), offset=head)
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', mt, fb.dyn(a)), offset=head)
@@ -252,7 +275,9 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     fb.op('JTrue', cond=b.call('ent.Unit.canUndeploy', a), offset=head)
     fb.op('Mov', dst=ae, src=a)
     fb.op('JSGt', a=b.call('ent.Entity.get_attackRange', ae), b=b.const('f64', ROT_LONGRANGE_R), offset=head)
-    # Never rotate under active defender pursuit: any visible at-war enemy army within FLEE_R (80) of `a`.
+    # Never rotate under active defender pursuit (visible at-war enemy army within FLEE_R = 80), unless critically
+    # wounded (<= ROT_OUT_HP) where the base gun is about to kill the unit.
+    fb.op('JSLte', a=life, b=r_crit, offset=no_pur)
     fb.op('JNull', reg=all_armies, offset=no_pur)
     ex = _army_loop(fb, b, all_armies, b.field(all_armies, 'length'), ej, pur_h, no_pur)
     fb.op('JNotNull', reg=b.field(ex, 'harvestComponent'), offset=pur_h)
@@ -265,7 +290,6 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     fb.op('JAlways', offset=head)
     fb.label(no_pur)
     _home_move(fb, b, cx, helpers, a, ae, head, max_d=ROT_HOME_MAX)
-    life = b.call('ent.Entity.get_lifeRatio', a)
     b.call('haxe.ds.ObjectMap.set', mt, fb.dyn(a), fb.dyn(now))
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(a), fb.dyn(zero))
     _emerg_set(fb, b, cx, a, EMERG_ROT, b.const('f64', ROT_CAP))  # the rotation is its only commander until released / capped

@@ -51,7 +51,7 @@ BC_COMMIT, BC_BANKRUPT_T = 600, 240  # s: attrition-return commit window; solo b
 BC_REGROUP = 120     # s of regroup before mustering again
 BC_GO_MAX = 300      # s: a try lasts at most this, then regroup (300: a Raze dead in Waiting gets its drop and a retry)
 BC_GO_CAP = 600      # s: a go held by its live Raze ends after this anyway ...
-BC_GO_CAP_DMG = 1200 # ... this long once the base is below BC_DMG_HP of its life (keep pressing)
+BC_GO_CAP_DMG = 1200 # ... this long once the base is below BC_DMG_HP (suppressed <= BC_FINISH_HP or while KS_DMG_T is fresh)
 BC_DMG_HP = 0.97
 BC_STALE = 30        # s: paused campaign gap; clocks stand still, a go re-arms at its force test
 BC_KS_KIT_WAIT = 600 # kit strike: max muster wait for Defense Breaches
@@ -1136,11 +1136,16 @@ def _emit_phase(c):
     fb.label('p2_er')
     fb.op('JSLt', a=elc, b=b.const('f64', BC_GO_MAX), offset='p2k')
     gcap = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP))
-    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_DMG_HP)), offset='gcap_d')
-    fb.op('Mov', dst=gcap, src=b.const('f64', BC_GO_CAP_DMG))
+    fb.op('Mov', dst=gcap, src=b.call('ent.Entity.get_lifeRatio', be))
+    fb.op('JSLt', a=gcap, b=b.const('f64', float(BC_DMG_HP)), offset='gcap_d')
+    fb.op('JSGte', a=elc, b=b.const('f64', BC_GO_CAP), offset='p_set')
+    fb.op('JAlways', offset='gcap_k')
     fb.label('gcap_d')
-    fb.op('JSGte', a=elc, b=gcap, offset='p_set')
+    fb.op('JSLt', a=elc, b=b.const('f64', BC_GO_CAP_DMG), offset='gcap_k')
+    fb.op('JSLte', a=gcap, b=b.const('f64', float(BC_FINISH_HP)), offset='gcap_k')
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.KS_DMG_T), be, t, 'p_set', dst=elq)
+    fb.op('JSGt', a=elq, b=b.const('f64', BC_KS_STALL), offset='p_set')
+    fb.label('gcap_k')
     # Hold past BC_GO_MAX while a member's direct raze from this go (`bcdr` / `bcl`) ran within BK_DR_LIVE s.
     rgv = b.call('haxe.ds.ObjectMap.get', bcgo, be_d0)
     fb.op('JNull', reg=rgv, offset='p_set')

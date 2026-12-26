@@ -17,8 +17,8 @@ from rules.doctrine_util import get_frig_fc_reserve_helper
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
 from rules.quirks import (WATER_EMERG_HI, WAT_CAMP_MIN_STRUCTS, WAT_CAMP_TARGET, Q_WTRAD, clamp_res_need,
-                          emit_fcf_bonus, emit_full_village_skip, emit_mp_emerg, emit_pc_early_ramp,
-                          emit_pc_excess_pen, emit_rdem_protect, emit_water_emerg, get_mb_adj_hops)
+                          emit_fc_needed, emit_fcf_bonus, emit_full_village_skip, emit_mp_emerg,
+                          emit_pc_early_ramp, emit_pc_excess_pen, emit_rdem_protect, emit_water_emerg, get_mb_adj_hops)
 from rules.quirkscore import get_quirk_score_helper, get_village_qmask_helper
 from rules.solcarry import emit_upkeep_pick
 from rules.wdem import WBUSY, _can_add, _wcache, _wind, _wvillage, get_wdem_helper
@@ -115,6 +115,26 @@ def value_table():
     return out
 
 
+def ratio_value_table():
+    """{building id: ([(res index, ratio, 'ratio')], [(res index, qty)])} for unconditional `TRes_Prod_ARatio`
+    buildings targeting a valued resource (`Main_RecruitCenter`, `Main_Embassy_Fremen`) not priced elsewhere."""
+    ridx = {r['id']: i for i, r in enumerate(game_rows('resource', False))}
+    skip = set(value_table()) | set(FACTION_BUILD) | {'Main_ResearchCenter'}
+    out = {}
+    for r in game_rows('building', False):
+        if r['id'] in skip:
+            continue
+        st = (r.get('states') or [{}])[0]
+        prod = [(ridx[a['target']['resource']], float(a.get('val') or 0), 'ratio')
+                for a in st.get('attributes') or []
+                if a.get('ref') == 'TRes_Prod_ARatio' and not a.get('faction')
+                and (a.get('target') or {}).get('resource') in RES_VALUE and float(a.get('val') or 0) > 0]
+        if prod:
+            out[r['id']] = (prod, [(ridx[u['res']], float(u.get('qty') or 0))
+                                   for u in st.get('upkeep') or [] if u.get('res') in RES_VALUE])
+    return out
+
+
 def _res_value(fb, b, cx, fac, ri, dst, bank=None):
     """dst = the current value of resource index ri for faction fac (RES_VALUE); bank: a stock to save up to instead of
     RES_VALUE's own (a reserve the caller knows of)."""
@@ -131,8 +151,11 @@ def _res_value(fb, b, cx, fac, ri, dst, bank=None):
     fb.label(u + 'z')
     fb.op('Mul', dst=dst, a=dst, b=b.const('f64', base))
     if rid in RES_GATE:
-        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, RES_GATE[rid]), fb.dyn(fac)),
-              offset=u + 'g')
+        if rid == 'FuelCell':
+            emit_fc_needed(fb, b, cx, fac, u + 'g')
+        else:
+            fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, RES_GATE[rid]), fb.dyn(fac)),
+                  offset=u + 'g')
         fb.op('Mov', dst=dst, src=b.const('f64', 0))
         fb.label(u + 'g')
 
@@ -354,7 +377,8 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JAlways', offset='nan')
     fb.label('nowdem')
     # Solari carry (rules/solcarry.py): upkeep a pick adds beyond what the persistent net carries (net of its own Spice income) scores NaN (why carry); non-producers pay it
-    emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, _res_value, set(value_table()))
+    vt, rvt = value_table(), ratio_value_table()
+    emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, _res_value, set(vt) | set(rvt))
     fb.op('Mov', dst=v0, src=res)
     _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why)
     fb.op('JNull', reg=up, offset='noban')
@@ -509,8 +533,8 @@ def build_econ_score(cx, helpers, new_ids, inner):
                                            ('new', res)])
     fb.op('JAlways', offset='qbonus')
     fb.label('ncraft')
-    vt = value_table()
-    vids = sorted(vt)
+    all_vt = {**vt, **rvt}
+    vids = sorted(all_vt)
     for n_, bid in enumerate(vids):
         fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(bid))), b=b.const('i32', 0), offset=f'vb{n_}')
     fb.op('Mov', dst=why, src=fb.string('quirk'))
@@ -518,44 +542,54 @@ def build_econ_score(cx, helpers, new_ids, inner):
     # the value model: + ECON_K x (output x quirk factor x value - upkeep x value)
     acc, rv, amt, fct = (fb.reg(cx.t('f64')) for _ in range(4))
     for n_, bid in enumerate(vids):
-        prod, upk = vt[bid]
+        prod, upk = all_vt[bid]
         fb.label(f'vb{n_}')
         rids = {game_rows('resource', False)[ri]['id'] for ri, _, _ in prod}
         if rids and rids <= set(RES_GATE):  # only gated outputs, gate closed: vanilla's score unchanged
-            for gm in {RES_GATE[r] for r in rids}:
-                fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, gm), fb.dyn(1)),
-                      offset='end')
+            if rids == {'FuelCell'}:
+                gu = _uid('rg')
+                emit_fc_needed(fb, b, cx, 1, gu)
+                fb.op('JAlways', offset='end')
+                fb.label(gu)
+            else:
+                for gm in {RES_GATE[r] for r in rids}:
+                    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, gm), fb.dyn(1)),
+                          offset='end')
         fb.op('Mov', dst=acc, src=b.const('f64', 0))
         fb.op('Mov', dst=fct, src=b.const('f64', 1))
         fb.op('JNull', reg=up, offset=f'vf{n_}')
         fb.op('Mov', dst=fct, src=b.call('logic.Upgrades.getUpgradeFactor', up, ks))
         fb.label(f'vf{n_}')
         for ri, a_, wind in prod:
-            fb.op('Mov', dst=amt, src=b.const('f64', int(a_)) if a_ == int(a_) else _ratio(fb, b, a_))
-            if wind:  # per wind level of the region
-                wk = _uid('wk')
-                fb.op('JNull', reg=wz, offset=wk)
-                wf = b.field(wz, 'windForce')
-                if fb.regs[wf] != cx.t('f64'):
-                    wff = fb.reg(cx.t('f64'))
-                    fb.op('ToSFloat', dst=wff, src=wf)
-                    wf = wff
-                fb.op('Mul', dst=amt, a=amt, b=wf)
-                fb.label(wk)
-            fb.op('Mul', dst=amt, a=amt, b=fct)
-            if game_rows('resource', False)[ri]['id'] in RES_CAPPED:
-                # Capped resource stock: day's output counts only up to remaining headroom below max stock.
-                cu, croom = _uid('cp'), fb.reg(cx.t('f64'))
-                cxm = b.call('ent.Faction.getMaxResStock', 1, fb.string(game_rows('resource', False)[ri]['id']))
-                fb.op('JNull', reg=cxm, offset=cu)
-                fb.op('SafeCast', dst=croom, src=cxm)
-                fb.op('JSLte', a=croom, b=b.const('f64', 0), offset=cu)   # no cap known
-                fb.op('Sub', dst=croom, a=croom, b=b.call('ent.Faction.getResource', 1, b.const('i32', ri)))
-                fb.op('JSGte', a=croom, b=amt, offset=cu)
-                fb.op('Mov', dst=amt, src=croom)
-                fb.op('JSGte', a=amt, b=b.const('f64', 0), offset=cu)
-                fb.op('Mov', dst=amt, src=b.const('f64', 0))
-                fb.label(cu)
+            if wind == 'ratio':
+                fb.op('Mov', dst=amt, src=b.call('ent.Faction.getCachedResProd', 1, b.const('i32', ri)))
+                fb.op('Mul', dst=amt, a=amt, b=_ratio(fb, b, a_))
+            else:
+                fb.op('Mov', dst=amt, src=b.const('f64', int(a_)) if a_ == int(a_) else _ratio(fb, b, a_))
+                if wind:  # per wind level of the region
+                    wk = _uid('wk')
+                    fb.op('JNull', reg=wz, offset=wk)
+                    wf = b.field(wz, 'windForce')
+                    if fb.regs[wf] != cx.t('f64'):
+                        wff = fb.reg(cx.t('f64'))
+                        fb.op('ToSFloat', dst=wff, src=wf)
+                        wf = wff
+                    fb.op('Mul', dst=amt, a=amt, b=wf)
+                    fb.label(wk)
+                fb.op('Mul', dst=amt, a=amt, b=fct)
+                if game_rows('resource', False)[ri]['id'] in RES_CAPPED:
+                    # Capped resource stock: day's output counts only up to remaining headroom below max stock.
+                    cu, croom = _uid('cp'), fb.reg(cx.t('f64'))
+                    cxm = b.call('ent.Faction.getMaxResStock', 1, fb.string(game_rows('resource', False)[ri]['id']))
+                    fb.op('JNull', reg=cxm, offset=cu)
+                    fb.op('SafeCast', dst=croom, src=cxm)
+                    fb.op('JSLte', a=croom, b=b.const('f64', 0), offset=cu)   # no cap known
+                    fb.op('Sub', dst=croom, a=croom, b=b.call('ent.Faction.getResource', 1, b.const('i32', ri)))
+                    fb.op('JSGte', a=croom, b=amt, offset=cu)
+                    fb.op('Mov', dst=amt, src=croom)
+                    fb.op('JSGte', a=amt, b=b.const('f64', 0), offset=cu)
+                    fb.op('Mov', dst=amt, src=b.const('f64', 0))
+                    fb.label(cu)
             _res_value(fb, b, cx, 1, ri, rv)
             fb.op('Mul', dst=amt, a=amt, b=rv)
             fb.op('Add', dst=acc, a=acc, b=amt)
@@ -563,7 +597,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
             _res_value(fb, b, cx, 1, ri, rv)
             fb.op('Mul', dst=amt, a=rv, b=b.const('f64', int(qty)) if qty == int(qty) else _ratio(fb, b, qty))
             fb.op('Sub', dst=acc, a=acc, b=amt)
-        wprod = [(ri, a_) for ri, a_, wind in prod if wind and game_rows('resource', False)[ri]['id'] == 'Water']
+        wprod = [(ri, a_) for ri, a_, wind in prod if wind is True and game_rows('resource', False)[ri]['id'] == 'Water']
         sol = sum(q_ for ri, q_ in upk if game_rows('resource', False)[ri]['id'] == 'Solari')
         if wprod:
             wri, wa = wprod[0]
@@ -651,7 +685,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
         fb.op('Add', dst=res, a=res, b=acc)
         if bid == 'WaterExtractor':  # user: always, after the turret / airfield
             fb.op('Add', dst=res, a=res, b=b.const('f64', WX_BONUS))
-        if bid == 'FuelCellFactory':  # dfuel verified above: early/gross FC & free FC boost (rules/quirks.py)
+        if bid == 'FuelCellFactory':  # dfuel or SGB verified above: early/gross FC & free FC boost (rules/quirks.py)
             emit_fcf_bonus(fb, b, cx, 1, res, t, FC_LOW, FC_LOW_BONUS, FC_NEED, FC_BONUS)
         if bid == 'DataCenter':  # boost after early game when Intel prod < 12/d & Solari healthy
             du_ = _uid('dcf')

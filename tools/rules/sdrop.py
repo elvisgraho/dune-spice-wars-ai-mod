@@ -59,6 +59,7 @@ BC_SD_STRIKE_SHARE = 0.45  # ... >= 45% of committed Phase-2 non-mech strike pow
 BC_SD_PRE_LOW = 0.4      # ... before STRIKE commits, only cast on the base's zone if BC_SD_N+ non-mech armies are already INSIDE it and at least one is <= this supply share
 BC_SD_STRIKE_LOW = 0.35  # ... once STRIKE commits and main force is engaged at base, cast proactively when lowest combat unit hits <= 35% ...
 BC_SD_STRIKE_MEAN = 0.45 # ... OR mean supply share across the engaged assault cluster hits <= 45%
+BC_SD_BASE_PREF = 0.50   # Phase-2 Main Base zone priority: prefer `cbbz` over adjacent skirmish zones when >= 2 draining armies in `cbbz` need supply (<= 50%)
 BC_SD_CRIT_LOW = 0.20    # critical starvation floor (<= 20%): bypasses vanguard share gate when already in base zone (or >= 2 critically starving off-base), and gates pre-strike off-base rescue
 BC_SD_OFFBASE_MEAN = 0.30  # post-STRIKE off-base zone fallback (oz != cbbz): require deeper starvation so marching waves save the drop for the base zone
 BC_SD_DEEP_LOW = 0.35    # ... deep-sand / Phase 1-3 retreating campaign wave cluster rescue: cast on the cluster's zone when >= BC_SD_N armies have at least one <= 35% supply
@@ -259,6 +260,8 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('Bool', dst=rsv, value=False)
     fb.op('Bool', dst=lk_only, value=False)
     sr_z = fb.reg(cx.t('ent.Zone'))
+    cb_pref_z = fb.reg(cx.t('ent.Zone'))
+    fb.op('Null', dst=cb_pref_z)
     sr_n, sr_l = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     sr_pw = fb.reg(cx.t('f64'))
     rbl = _bk_target(fb, b, cx, fac, 'rsv_d')
@@ -491,8 +494,8 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('Sub', dst=cq, a=t, b=cq)
     fb.op('JSGt', a=cq, b=b.const('f64', BK_LIVE_T), offset='emerg2')
     cmy, cmlen = _my_armies(fb, b, fac, 'emerg2')
-    cn, cinz, ctot_n = (fb.reg(cx.t('i32')) for _ in range(3))
-    for r_ in (cn, cinz, ctot_n):
+    cn, cinz, ctot_n, cb_dr_n = (fb.reg(cx.t('i32')) for _ in range(4))
+    for r_ in (cn, cinz, ctot_n, cb_dr_n):
         fb.op('Mov', dst=r_, src=zi)
     csum, cbest, cp_, cr, cpw, ctot_pw, cgo = (fb.reg(cx.t('f64')) for _ in range(7))
     for r_ in (csum, cbest, cpw, ctot_pw, cgo):
@@ -502,8 +505,8 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     cbbz = b.call('ent.Entity.get_zone', cbe)
     m_sent = _global_map(fb, b, cx, bks.SENT)
     cgov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), fb.dyn(cbe))
-    chas_go, csk, clow, csklow, ccrit = (fb.reg(cx.t('bool')) for _ in range(5))
-    for r_ in (chas_go, csk, clow, csklow, ccrit):
+    chas_go, csk, clow, csklow, ccrit, cb_dr_low = (fb.reg(cx.t('bool')) for _ in range(6))
+    for r_ in (chas_go, csk, clow, csklow, ccrit, cb_dr_low):
         fb.op('Bool', dst=r_, value=False)
     fb.op('JNull', reg=cgov, offset='cb_ngo')
     fb.op('SafeCast', dst=cgo, src=cgov)
@@ -539,6 +542,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     cpre_lo = _ratio(fb, b, BC_SD_PRE_LOW)
     csk_lo = _ratio(fb, b, BC_SD_STRIKE_LOW)
     csk_mean = _ratio(fb, b, BC_SD_STRIKE_MEAN)
+    cbase_pref = _ratio(fb, b, BC_SD_BASE_PREF)
     ccrit_lo = _ratio(fb, b, BC_SD_CRIT_LOW)
     coff_mean = _ratio(fb, b, BC_SD_OFFBASE_MEAN)
     cdeep_lo = _ratio(fb, b, BC_SD_DEEP_LOW)
@@ -579,6 +583,14 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('Incr', dst=ctot_n)
     fb.op('Add', dst=ctot_pw, a=ctot_pw, b=cp_)
     fb.label('cbk_nc')
+    fb.op('JNull', reg=cbbz, offset='cb_dr_d')
+    fb.op('JNotEq', a=cza, b=cbbz, offset='cb_dr_d')
+    fb.op('JFalse', cond=b.call('ent.Army.isLosingSupply', ca), offset='cb_dr_d')
+    fb.op('Incr', dst=cb_dr_n)
+    fb.op('SDiv', dst=cr, a=b.call('ent.Army.get_supply', ca), b=cms)
+    fb.op('JSGt', a=cr, b=cbase_pref, offset='cb_dr_d')
+    fb.op('Bool', dst=cb_dr_low, value=True)
+    fb.label('cb_dr_d')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', cae, cbe), b=b.const('f64', BC_SD_BASE_R), offset='cbk')
     fb.op('SDiv', dst=cr, a=b.call('ent.Army.get_supply', ca), b=cms)
     fb.op('Add', dst=csum, a=csum, b=cr)
@@ -605,6 +617,19 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JSLte', a=cn, b=zi, offset='cb_mean')
     fb.op('SDiv', dst=csum, a=csum, b=cnf)
     fb.label('cb_mean')
+    # Record `cb_pref_z = cbbz` when >= 2 draining non-mech armies inside the Main Base's zone need supply (<= 50%)
+    # and `cbbz` has no active drop & can be cast on: prevents adjacent non-base skirmishes from stealing the drop.
+    fb.op('JNull', reg=cbbz, offset='cb_pref_d')
+    fb.op('JSLt', a=cb_dr_n, b=b.const('i32', 2), offset='cb_pref_d')
+    fb.op('JFalse', cond=cb_dr_low, offset='cb_pref_d')
+    pxp = b.call('haxe.ds.ObjectMap.get', sdz, fb.dyn(cbbz))
+    fb.op('JNull', reg=pxp, offset='cb_pref_c')
+    fb.op('SafeCast', dst=cq, src=pxp)
+    fb.op('JSGt', a=cq, b=t, offset='cb_pref_d')
+    fb.label('cb_pref_c')
+    can_cast_zone(cbbz, 'cb_pref_d')
+    fb.op('Mov', dst=cb_pref_z, src=cbbz)
+    fb.label('cb_pref_d')
     # before bks.STRIKE commits, hold the 90 s base-zone drop unless BC_SD_N+ non-mech armies are already inside the
     # base's own zone (`cbbz`) and at least one is down to <= BC_SD_PRE_LOW supply share.
     # Once bks.STRIKE commits, require a meaningful share of the committed strike force (>= 5 units or >= 45% power/
@@ -758,6 +783,15 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JTrue', cond=zcrit, offset='cbf_lo')
     fb.op('JSGt', a=zsum, b=coff_mean, offset='cbf_o')
     fb.label('cbf_lo')
+    # During active Phase-2 base siege, never let an adjacent non-base zone beat `cbbz`, and always prefer `cbbz`.
+    fb.op('JNotEq', a=cpi, b=b.const('i32', 2), offset='cbf_cmp')
+    fb.op('JNull', reg=cbbz, offset='cbf_cmp')
+    fb.op('JEq', a=oz, b=cbbz, offset='cbf_bz')
+    fb.op('JEq', a=fb_bz, b=cbbz, offset='cbf_o')
+    fb.op('JAlways', offset='cbf_cmp')
+    fb.label('cbf_bz')
+    fb.op('JNotEq', a=fb_bz, b=cbbz, offset='cbf_ck')
+    fb.label('cbf_cmp')
     fb.op('JSLt', a=zn, b=fb_bn, offset='cbf_o')
     fb.op('JSGt', a=zn, b=fb_bn, offset='cbf_ck')
     fb.op('JSLte', a=zpw, b=fb_bpw, offset='cbf_o')
@@ -770,6 +804,9 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JAlways', offset='cbf_o')
     fb.label('cbf_d')
     fb.op('JNull', reg=fb_bz, offset='cb_ok')
+    fb.op('JNull', reg=cb_pref_z, offset='cbf_use')
+    fb.op('Mov', dst=fb_bz, src=cb_pref_z)
+    fb.label('cbf_use')
     fb.op('Mov', dst=cbz, src=fb_bz)
     fb.op('Mov', dst=cn, src=fb_bn)
     fb.op('Mov', dst=csum, src=fb_bsum)
@@ -809,6 +846,9 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     _find_starve_zone(fb, b, cx, fac, smy, smlen, sdz, t, pw, land, supok, can_cast_zone,
                       BC_SD_DEEP_LOW, SD_CLUST_CRIT, BC_SD_N, sr_z, sr_n, sr_l, sr_pw, 'sr_done',
                       draining_cluster=True, hero_min_n=SD_HERO_MIN_N)
+    fb.op('JNull', reg=cb_pref_z, offset='sr_z_ok')
+    fb.op('Mov', dst=sr_z, src=cb_pref_z)
+    fb.label('sr_z_ok')
     fb.op('Mov', dst=z, src=sr_z)
     cast_drop('sr_fail')
     b.call('haxe.ds.ObjectMap.remove', lk, fb.dyn(fac))

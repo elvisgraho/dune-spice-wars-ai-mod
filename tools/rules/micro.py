@@ -36,6 +36,59 @@ STICK_MAX = 20    # ... and was first sent less than this many s ago
 WORM_MOVE_LIFE = 0.60  # lifeRatio below which an off-worm unit (wormonly false) isn't blocked from Move by wormnear + worm_dest_open
 
 
+def _get_resupply_block_fn(cx, new_ids):
+    """Cached HL fn: `(e: Entity, now: f64) -> bool`. Blocks `Attack`/`Reposition` on an army in `Resupply` (`bo == 4`)
+    or critically starving (`<= 5%` / `<= 0` while draining/hostile) with a retreat move, non-combat move, or HP < 20%."""
+    fid = cx.__dict__.get('_aimod_rs_blk')
+    if fid is not None:
+        new_ids.add(fid)
+        return fid
+    fb = FB(cx, [cx.t('ent.Entity'), cx.t('f64')], cx.t('bool'))
+    b, out = B(fb), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=out, value=False)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    a = b.as_a(0, 'ent.Army', 'end')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', 0), offset='end')
+    fac = b.call('ent.Entity.get_owner', 0)
+    fb.op('JNull', reg=fac, offset='end')
+    ord_r, oix = fb.reg(cx.t('logic.ai.AIOrder')), fb.reg(cx.t('i32'))
+    _order_of(fb, b, cx, fac, a, ord_r, 'chk_st')
+    ot = b.field(ord_r, 'type')
+    fb.op('JNull', reg=ot, offset='chk_st')
+    fb.op('EnumIndex', dst=oix, value=ot)
+    fb.op('JEq', a=oix, b=b.const('i32', RESUPPLY), offset='yes')
+    fb.label('chk_st')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='end')
+    q = fb.reg(cx.t('f64'))
+    _supply_share(fb, b, cx, a, 'end', q=q)
+    fb.op('JSGt', a=q, b=_ratio(fb, b, 0.05), offset='end')
+    fb.op('JTrue', cond=b.call('ent.Army.isLosingSupply', a), offset='st_mv')
+    fb.op('JFalse', cond=b.call('ent.Army.isInHostileZone', a), offset='end')
+    fb.label('st_mv')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=_ratio(fb, b, 0.20), offset='yes')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', 0), offset='st_fl')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMoving', a), offset='yes')
+    fb.label('st_fl')
+    flee_owned(fb, b, cx, a, 1, 'st_om')
+    fb.op('JAlways', offset='yes')
+    fb.label('st_om')
+    mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(0))
+    fb.op('JNull', reg=mv, offset='end')
+    fb.op('SafeCast', dst=q, src=mv)
+    fb.op('Sub', dst=q, a=1, b=q)
+    fb.op('JSGte', a=q, b=b.const('f64', OUR_HOLD_T), offset='end')
+    fb.label('yes')
+    fb.op('Bool', dst=out, value=True)
+    fb.label('end')
+    fb.end_try(g)
+    fb.op('Ret', ret=out)
+    fid = fb.build()
+    cx.__dict__['_aimod_rs_blk'] = fid
+    new_ids.add(fid)
+    return fid
+
+
 def fix_micro_inputs(cx, helpers, new_ids):
     """The 3 doAction sites of unitMicroManagement (Attack, Reposition, Flee; the ai-log `dact` tracer's when
     installed): one wrapper per site (_micro_site): our-hold at all three, attack-resend on the first, flee-move on the third."""
@@ -47,15 +100,16 @@ def fix_micro_inputs(cx, helpers, new_ids):
     sites = [op for op in um.ops if op.op == 'Call4' and op.df.get('fun') is not None and op.df['fun'].value in tids]
     if len(sites) != 3:
         raise ValueError(f'micro inputs: expected 3 doAction calls in unitMicroManagement, found {len(sites)}')
+    rs_blk = _get_resupply_block_fn(cx, new_ids)
     for site, name in zip(sites, ('attack', 'reposition', 'flee')):  # AIUnits.hx:1081 / :1100 / :1114
-        _micro_site(cx, helpers, new_ids, site, name)
-    n_rg = _repos_micro_guard(cx, helpers, new_ids, um)
+        _micro_site(cx, helpers, new_ids, site, name, rs_blk)
+    n_rg = _repos_micro_guard(cx, helpers, new_ids, um, rs_blk)
     n_fc = _flee_cleanup_guard(cx, helpers, new_ids, um)
     new_ids.update(cx.__dict__.get('_aimod_du_fids', ()))
     return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3, 'repos-guard': n_rg, 'flee-cleanup': n_fc}
 
 
-def _micro_site(cx, helpers, new_ids, site, name):
+def _micro_site(cx, helpers, new_ids, site, name, rs_blk=None):
     """The one wrapper of a doAction site of unitMicroManagement (name: attack / reposition / flee): our-hold's checks, then
     the site's own (attack-resend, flee-move), then vanilla's call once, then the site's stamps."""
     da = cx.fn('ent.Entity.doAction')
@@ -68,7 +122,7 @@ def _micro_site(cx, helpers, new_ids, site, name):
     fb.op('Null', dst=res)
     skip = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=skip, value=False)
-    _hold_pre(fb, b, cx, helpers, skip, name)
+    _hold_pre(fb, b, cx, helpers, skip, name, rs_blk)
     fb.op('JTrue', cond=skip, offset='ret')
     opt2 = 2
     if name == 'attack':
@@ -739,21 +793,10 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     return opt2, post
 
 
-def _hold_pre(fb, b, cx, helpers, skip, name):
-    """our-hold: one of our rules moved this army (commands._move_to stamps map `ourmv` army -> time) within OUR_HOLD_T s:
-    the micro command at this site is skipped (worm flee, spos, dstep, leash, rsguard and
-    the strike stop moved armies in a fight, and micro sent ArmyFight / Reposition again on the next tick). With
-    Also while a worm flee holds it (aimod_wormonly: WORM_HOLD s at most, a worm within WORM_NEAR).
-    In a zone the worm can't strike, only a command whose target lies in one it can (aimod_wormnear, worm_dest_open).
-    The first check of every site's wrapper (_micro_site), before flee-move / attack-resend. Logs `ohold` (f, a, n: both holds)
-    per army per FSKIP_T s; a command let through within WORM_HOLD s of a worm flee logs `wfree` (rules/worm.py).
-    The Reposition site: also while the army's strike is fresh (map `strk` refreshed within
-    2 x STRIKE_T, as aimod_striking; rules/strike.py): strike's ArmyFight and this Move alternated every ~0.5 s; and
-    while the base-kill campaign owns the army (armyclaims._campaign_owned: a ring / raze army is not repositioned by
-    vanilla micro until its go ends).
-    Every site: also while an emergency owner holds the army (common `_emerg_held`: the base-kill rotation, the operation-zone exit): no
-    ArmyFight / ArmySiege / Move from micro until the rotation releases it. Logs `rot` act `hold` (k = the site) per
-    army per 10 s. A worm flee is not a micro command (worm.py sends its own Move) and is not held by this."""
+def _hold_pre(fb, b, cx, helpers, skip, name, rs_blk=None):
+    """our-hold: skip micro commands while worm-held (`wormonly`/`wormnear`), emergency-held (`_emerg_held`), ship-held,
+    resupply/starve-held (`rs_blk` on attack/reposition), strike/campaign/spos-held (reposition), or moved by our rules
+    (`ourmv` within OUR_HOLD_T s). Logs `ohold` / `rot` / `wfree`."""
     strike_hold = name == 'reposition'
     g = fb.try_()
     fb.op('JNull', reg=0, offset='h_chk_d')
@@ -782,6 +825,10 @@ def _hold_pre(fb, b, cx, helpers, skip, name):
     fb.label('h_ro_no')
     hnow = b.field(_state(fb, b, cx), 'time')
     ship_micro_block(fb, b, cx, 0, hnow, 'h_held')
+    if name != 'flee' and rs_blk is not None:
+        rsb = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=rsb, fun=rs_blk, arg0=0, arg1=hnow)
+        fb.op('JTrue', cond=rsb, offset='h_held')
     if strike_hold:
         sk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(0))
         fb.op('JNull', reg=sk, offset='h_sh_no')
@@ -793,7 +840,6 @@ def _hold_pre(fb, b, cx, helpers, skip, name):
         fb.label('h_sh_no')
         _campaign_owned(fb, b, cx, 0, hnow, 'h_held', 'h_co_no')
         fb.label('h_co_no')
-    if name == 'reposition':  # the siege position (spos.py) holds the army: micro's walk back to the village waits
         spos_owned(fb, b, cx, 0, hnow, 'h_so_no')
         fb.op('JAlways', offset='h_held')
         fb.label('h_so_no')
@@ -906,7 +952,7 @@ def _hold_post(fb, b, cx, res, name):
         fb.end_try(g2)
 
 
-def _repos_micro_guard(cx, helpers, new_ids, um):
+def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
     """Prevent Idle <-> Reposition and Idle <-> Attack 0.5 s ping-pong when our holds/ownership or aimod_leave would
     skip the subsequent doAction. In unitMicroManagement, skipping doAction(Move) or doAction(ArmyFight) after vanilla
     already flipped Idle -> Reposition/Attack leaves path/fight state stale, so the next tick resets to Idle and
@@ -948,8 +994,12 @@ def _repos_micro_guard(cx, helpers, new_ids, um):
     now = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     ship_micro_block(fb, b, cx, 2, now, 'rg_held')
-    fb.op('JEq', a=ix, b=b.const('i32', repos_i), offset='rg_rep')
     fb.op('JEq', a=ix, b=b.const('i32', flee_i), offset='rg_flee')
+    if rs_blk is not None:
+        rsb = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=rsb, fun=rs_blk, arg0=ae, arg1=now)
+        fb.op('JTrue', cond=rsb, offset='rg_held')
+    fb.op('JEq', a=ix, b=b.const('i32', repos_i), offset='rg_rep')
     atg = fb.reg(atk_t)
     fb.op('EnumField', dst=atg, value=3, construct=atk_i, field=0)
     deploy_micro_block(fb, b, cx, 2, now, 'attack', atg, 'rg_held')

@@ -43,9 +43,106 @@ AA_DEPLOY_R = 95.0   # Fremen F_Special_2 install radius (hysteresis vs AA_UNDEP
 AA_UNDEPLOY_R = 135.0  # Fremen F_Special_2 undeploy radius (40u hysteresis deadband)
 REP_ELITE_R = 35.0   # V_Elite repair station aura radius (Medium_Range)
 REP_NUWA_R = 50.0    # V_Hero_1 Nuwa repair station aura radius (Long_Range)
-REP_GATE_HP = 0.45   # min lifeRatio to allow vanilla repair-station activation
+REP_GATE_HP = 0.45   # min lifeRatio to allow vanilla repair-station / AA-turret activation
 REP_NEED_HP = 0.95   # friendly Drone lifeRatio below which repair station is needed
 DRONE_FLAG = 23      # ent.Unit.hasFlag(u, 23): Drone unit bit
+DEP_REDEP_CD = 8.0   # s: matches deployunits.DEP_REDEP_CD cooldown after undeploy
+DEP_OWN_TTL = 15.0   # s: matches deployunits.DEP_OWN_TTL tactical escape / retreat TTL
+DEP_ART_HP = 0.55    # min lifeRatio to allow vanilla C_Drone auto-deploy (matches DEP_ART_DEP_HP)
+DEP_ARRIVE_R2 = 20.25  # 4.5^2: matches deployunits._DRT_ARRIVE_R^2
+
+
+def _deploy_hold_jump(fb, b, cx, u, ue, fac, now, hp_min, deny_lbl):
+    """Jump to `deny_lbl` when `deployunits` cooldown (`dut`), active escape (`drt`/`drp`), recent Flee (`fmsent`),
+    worm flee (`wfled`/`wepi`), `RESUPPLY` order, or low HP (`hp_min`) forbids vanilla from re-deploying unit `u`."""
+    uid = _uid('dph')
+    if hp_min is not None:
+        fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ue), b=_ratio(fb, b, hp_min), offset=deny_lbl)
+    q, q2, rx, ry = (fb.reg(cx.t('f64')) for _ in range(4))
+    for mkey, ttl in (('dut', DEP_REDEP_CD), ('drp', DEP_OWN_TTL), ('fmsent', DEP_REDEP_CD), ('wfled', WORM_HOLD)):
+        mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mkey), fb.dyn(u))
+        nxt = f'{uid}_{mkey}'
+        fb.op('JNull', reg=mv, offset=nxt)
+        fb.op('SafeCast', dst=q, src=mv)
+        fb.op('Sub', dst=q, a=now, b=q)
+        fb.op('JSLt', a=q, b=b.const('f64', ttl), offset=deny_lbl)
+        fb.label(nxt)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wepi'), fb.dyn(u)), offset=deny_lbl)
+    drv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'drt'), fb.dyn(u))
+    fb.op('JNull', reg=drv, offset=uid + 'rs')
+    fb.op('SafeCast', dst=q, src=drv)
+    fb.op('Sub', dst=q, a=now, b=q)
+    fb.op('JSGte', a=q, b=b.const('f64', DEP_OWN_TTL), offset=uid + 'rs')
+    vx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'drx'), fb.dyn(u))
+    vy = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dry'), fb.dyn(u))
+    fb.op('JNull', reg=vx, offset=uid + 'rs')
+    fb.op('JNull', reg=vy, offset=uid + 'rs')
+    fb.op('SafeCast', dst=rx, src=vx)
+    fb.op('SafeCast', dst=ry, src=vy)
+    _dist2(fb, b, ue, rx, ry, q, q2)
+    fb.op('JSGt', a=q, b=b.const('f64', DEP_ARRIVE_R2), offset=deny_lbl)
+    fb.label(uid + 'rs')
+    ua = b.as_a(u, 'ent.Army', uid + 'd')
+    ord_r = fb.reg(cx.t('logic.ai.AIOrder'))
+    _order_of(fb, b, cx, fac, ua, ord_r, uid + 'd')
+    ot = b.field(ord_r, 'type')
+    fb.op('JNull', reg=ot, offset=uid + 'd')
+    oix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=oix, value=ot)
+    fb.op('JEq', a=oix, b=b.const('i32', RESUPPLY), offset=deny_lbl)
+    fb.label(uid + 'd')
+
+
+def _build_trydeploy_gate(cx, new_ids):
+    """Wrap `ent.Army.regularUpdateState`'s `ent.Unit.tryDeploy` call: stops vanilla engine auto-redeploy of
+    `C_Drone` (`requiresDeployToAttack`) 2.5 s after `deployunits` undeploys it (`dut`/`drt`/`drp`/`fmsent`/`hp`)."""
+    orig = cx.fn('ent.Unit.tryDeploy')
+    ft = cx.code.types[orig.type.value].definition
+    args = [a.value for a in ft.args]
+    if len(args) != 1 or ft.ret.value != cx.t('bool'):
+        raise ValueError('deploy-gate: ent.Unit.tryDeploy(Unit) -> Bool expected')
+    caller = cx.fn('ent.Army.regularUpdateState')
+    sites = [op for op in caller.ops if op.op == 'Call1' and op.df.get('fun') is not None
+             and op.df['fun'].value == orig.findex.value]
+    if len(sites) != 1:
+        raise ValueError(f'deploy-gate: expected 1 tryDeploy call in regularUpdateState, found {len(sites)}')
+    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    deny = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=deny, value=False)
+    now = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.const('f64', 0))
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='g_end')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', 0), offset='g_end')
+    ue = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ue, src=0)
+    fac = b.call('ent.Entity.get_owner', ue)
+    fb.op('JNull', reg=fac, offset='g_end')
+    fb.op('JFalse', cond=b.field(fac, 'isAI'), offset='g_end')  # never interfere with human players
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    _deploy_hold_jump(fb, b, cx, 0, ue, fac, now, DEP_ART_HP, 'g_deny')
+    fb.op('JAlways', offset='g_end')
+    fb.label('g_deny')
+    fb.op('Bool', dst=deny, value=True)
+    fb.label('g_end')
+    fb.end_try(g)
+    fb.op('JTrue', cond=deny, offset='ret')
+    fb.op('Call1', dst=res, fun=orig.findex.value, arg0=0)
+    fb.op('JFalse', cond=res, offset='ret')
+    g2 = fb.try_()
+    fb.op('JSLte', a=now, b=b.const('f64', 0), offset='g2_end')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'dpt'), fb.dyn(0), fb.dyn(now))
+    fb.label('g2_end')
+    fb.end_try(g2)
+    fb.label('ret')
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    gate_site(cx, sites[0], w, new_ids, 0, ('@owner',))  # rules/vgate.py
+    return len(sites)
 
 
 def _get_drone_need_fn(cx, new_ids):
@@ -159,7 +256,7 @@ def build_aa_gate(cx, helpers, air, new_ids):
     fb.op('JFalse', cond=res, offset='end')
     fb.op('JNull', reg=1, offset='end')
     zi = b.const('i32', 0)
-    kind_i = fb.reg(cx.t('i32'))  # 1 = FSpecialInstall, 2 = VEliteInstall, 3 = V_Hero_1_Skill
+    kind_i = fb.reg(cx.t('i32'))  # 1=FSpecialInstall, 2=VEliteInstall, 3=V_Hero_1_Skill, 4=CDroneInstall
     fb.op('Mov', dst=kind_i, src=zi)
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('FSpecialInstall'))), b=zi, offset='chk_ve')
     fb.op('Mov', dst=kind_i, src=b.const('i32', 1))
@@ -169,8 +266,12 @@ def build_aa_gate(cx, helpers, air, new_ids):
     fb.op('Mov', dst=kind_i, src=b.const('i32', 2))
     fb.op('JAlways', offset='src_ok')
     fb.label('chk_vh')
-    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('V_Hero_1_Skill'))), b=zi, offset='end')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('V_Hero_1_Skill'))), b=zi, offset='chk_cd')
     fb.op('Mov', dst=kind_i, src=b.const('i32', 3))
+    fb.op('JAlways', offset='src_ok')
+    fb.label('chk_cd')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('CDroneInstall'))), b=zi, offset='end')
+    fb.op('Mov', dst=kind_i, src=b.const('i32', 4))
     fb.label('src_ok')
     srcd = fb.get(2, 'src')
     fb.op('JNull', reg=srcd, offset='end')
@@ -186,7 +287,14 @@ def build_aa_gate(cx, helpers, air, new_ids):
     fb.op('Mov', dst=ue, src=u)
     fac = b.call('ent.Entity.get_owner', ue)
     fb.op('JNull', reg=fac, offset='end')
+    now = b.field(_state(fb, b, cx), 'time')
+    _deploy_hold_jump(fb, b, cx, u, ue, fac, now, None, 'rep_deny')
+    fb.op('JNotEq', a=kind_i, b=b.const('i32', 4), offset='chk_aa')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ue), b=_ratio(fb, b, DEP_ART_HP), offset='rep_deny')
+    fb.op('JAlways', offset='end')
+    fb.label('chk_aa')
     fb.op('JNotEq', a=kind_i, b=b.const('i32', 1), offset='rep_chk')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ue), b=_ratio(fb, b, REP_GATE_HP), offset='rep_deny')
     na = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=na, fun=air, arg0=fac, arg1=ue, arg2=b.const('f64', AA_DEPLOY_R))
     fb.op('JSGt', a=na, b=zi, offset='end')
@@ -219,7 +327,8 @@ def build_aa_gate(cx, helpers, air, new_ids):
         raise ValueError(f'aa-gate: expected 1 canUseAbilityOn call in useAbilities, found {len(sites)}')
     for op in sites:
         gate_site(cx, op, w, new_ids, 0, ('owner',))  # rules/vgate.py
-    return {'aa-gate': len(sites)}
+    n_td = _build_trydeploy_gate(cx, new_ids)
+    return {'aa-gate': len(sites), 'deploy-gate': n_td}
 
 
 def build_undeploy(cx, helpers, air):

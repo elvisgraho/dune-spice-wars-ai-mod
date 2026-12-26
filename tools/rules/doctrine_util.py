@@ -56,9 +56,10 @@ def _cr_info(cx):
 def emit_frig_fc_reserve(fb, b, cx, fac, mb, frig_id_out, reserve_fc_out, cr_ctx=None):
     """Faction-universal flagship detection & FuelCell reservation.
     Sets `frig_id_out` to the faction's `*_Frigate` id (via `$HUnit.getFactionUnitById("Frigate", fac.inf)`, else null),
-    and sets `reserve_fc_out` to its FuelCell upkeep when `frig_fc > 0`, `fc_cap >= frig_fc`, and
-    `checkRecruit(mb, frig_id)` returns `Success`, `MissingResources`, or `MissingUpkeepResources` (i.e. unlocked and
-    below max cap; auto-releases on `RequireUnlock`, `BlockedBy`, `MaxLimitReached`, etc.)."""
+    and sets `reserve_fc_out` to its FuelCell upkeep when `frig_fc > 0`, `fc_cap >= frig_fc`, and either
+    `checkRecruit(mb, frig_id)` returns `Success`, `MissingResources`, or `MissingUpkeepResources` (unlocked and
+    below max cap) OR returns `RequireUnlock` while `SpacingGuildBranch` is already owned or under construction
+    (`fac.getUpgradeFactionCount('SpacingGuildBranch', null) > 0`). Auto-releases on `MaxLimitReached`, `BlockedBy`, etc."""
     u = _uid('dffr')
     fb.op('Null', dst=frig_id_out)
     fb.op('Mov', dst=reserve_fc_out, src=b.const('f64', 0))
@@ -90,7 +91,15 @@ def emit_frig_fc_reserve(fb, b, cx, fac, mb, frig_id_out, reserve_fc_out, cr_ctx
     fb.op('EnumIndex', dst=ri, value=rr)
     for idx in (ok_idx, mr_idx, mur_idx):
         fb.op('JEq', a=ri, b=b.const('i32', idx), offset=u + 'ok')
-    fb.op('JAlways', offset=u + 'd')
+    req_idx = [c.name.resolve(cx.code)
+               for c in cx.code.types[crt.ret.value].definition.constructs].index('RequireUnlock')
+    fb.op('JNotEq', a=ri, b=b.const('i32', req_idx), offset=u + 'd')
+    gufc = cx.fn('ent.Faction.getUpgradeFactionCount')
+    fnul = fb.reg(cx.code.types[gufc.type.value].definition.args[2].value)
+    fb.op('Null', dst=fnul)
+    sgb_cnt = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=sgb_cnt, fun=gufc.findex.value, arg0=fac, arg1=fb.string('SpacingGuildBranch'), arg2=fnul)
+    fb.op('JSLte', a=sgb_cnt, b=b.const('i32', 0), offset=u + 'd')
     fb.label(u + 'ok')
     fb.op('Mov', dst=reserve_fc_out, src=frig_fc)
     fb.label(u + 'd')

@@ -35,7 +35,9 @@ FIRST_S = 30.0   # a snap row this early is the start stock
 
 # Rows emitted ONLY inside vgate-protected decision paths (tools/rules/vgate.py `gate_tick` chain in behave.py, or `gate_site`):
 # a faction listed in VANILLA_FACTIONS must never emit these. Verified against behave.py:491-492, econ.py:930, research.py:742.
-MOD_ONLY_EVENTS = frozenset({'vplan', 'bkill', 'cnest', 'raid', 'afocus', 'bres', 'rsteer', 'bcamp'})
+# `cnest` is excluded: council.py intentionally logs public Governor-forecast rows for all living factions while its decision
+# path (`councilobj._objective`) is vanilla_gate-guarded.
+MOD_ONLY_EVENTS = frozenset({'vplan', 'bkill', 'raid', 'afocus', 'bres', 'rsteer', 'bcamp'})
 
 
 def _c(name, status, detail):

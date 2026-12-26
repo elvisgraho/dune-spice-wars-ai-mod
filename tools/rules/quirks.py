@@ -500,10 +500,28 @@ def emit_mp_emerg(fb, b, cx, fac, s, res):
     fb.label(done)
 
 
+def emit_fc_needed(fb, b, cx, fac, yes_lbl):
+    """Jump to `yes_lbl` when `fac` needs FuelCell infrastructure: `dfuel[fac]` is set, OR `fac` owns or is
+    constructing `SpacingGuildBranch` (`getUpgradeFactionCount > 0`) AND (`fc_cap < FC_GROSS_TARGET` (20) or
+    `fc_free < FC_CRIT_FREE` (10))."""
+    u = _uid('fcn')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)),
+          offset=yes_lbl)
+    fb.op('JSLte', a=_emit_fac_upg_cnt(fb, cx, fac, fb.string('SpacingGuildBranch')),
+          b=b.const('i32', 0), offset=u + 'n')
+    c_fc = b.const('i32', RES_FUEL)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResProd', fac, c_fc),
+          b=b.const('f64', FC_GROSS_TARGET), offset=yes_lbl)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, c_fc),
+          b=b.const('f64', FC_CRIT_FREE), offset=yes_lbl)
+    fb.label(u + 'n')
+
+
 def emit_fcf_bonus(fb, b, cx, fac, res, t, fc_low, fc_low_bonus, fc_need, fc_bonus):
-    """Boost `FuelCellFactory` on eligible `GeothermalEnergy`/`R_Volcano` villages for `dfuel` factions (verified by
-    caller): unconditional critical push (`FC_CRIT_BONUS`) whenever gross FuelCell < `FC_GROSS_TARGET` (20) or free
-    FuelCell < `FC_CRIT_FREE` (10), else `fc_low_bonus` below `fc_low` and `fc_bonus` below `fc_need`."""
+    """Boost `FuelCellFactory` on eligible `GeothermalEnergy`/`R_Volcano` villages when `dfuel` or
+    `SpacingGuildBranch` owned/constructing (verified by caller via `emit_fc_needed`): unconditional critical push
+    (`FC_CRIT_BONUS`) whenever gross FuelCell < `FC_GROSS_TARGET` (20) or free FuelCell < `FC_CRIT_FREE` (10),
+    else (for `dfuel` only) `fc_low_bonus` below `fc_low` and `fc_bonus` below `fc_need`."""
     del t
     u = _uid('fcf')
     c_fc = b.const('i32', RES_FUEL)
@@ -515,6 +533,7 @@ def emit_fcf_bonus(fb, b, cx, fac, res, t, fc_low, fc_low_bonus, fc_need, fc_bon
     fb.op('Add', dst=res, a=res, b=b.const('f64', FC_CRIT_BONUS))
     fb.op('JAlways', offset=u + 'd')
     fb.label(u + 'n')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=u + 'd')
     fb.op('JSGte', a=fcn, b=b.const('f64', fc_need), offset=u + 'd')
     fb.op('JSGte', a=fcn, b=b.const('f64', fc_low), offset=u + 'm')
     fb.op('Add', dst=res, a=res, b=b.const('f64', fc_low_bonus))
@@ -526,17 +545,25 @@ def emit_fcf_bonus(fb, b, cx, fac, res, t, fc_low, fc_low_bonus, fc_need, fc_bon
 
 def _emit_fusion_plant_bonus(fb, b, cx, fac, k, res):
     """Extra boost for Main Base `Main_FusionPlant` (+10 FC, the only faction-wide FC producer when no
-    `GeothermalEnergy`/`R_Volcano` tile is owned) while `dfuel` and `fc_cap < 20` or `fc_free < 10`."""
+    `GeothermalEnergy`/`R_Volcano` tile is owned) when `dfuel` (`fc_cap < 20` or `fc_free < 10`) OR
+    `SpacingGuildBranch` is owned/constructing (`fc_cap < 10`, or `fc_cap < 20` and `fc_free < 10`)."""
     u = _uid('fcp')
-    done, hit = u + 'd', u + 'h'
+    done, hit, sgb = u + 'd', u + 'h', u + 's'
     fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('Main_FusionPlant'))),
           b=b.const('i32', 0), offset=done)
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=done)
     c_fc = b.const('i32', RES_FUEL)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResProd', fac, c_fc),
-          b=b.const('f64', FC_GROSS_TARGET), offset=hit)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, c_fc),
-          b=b.const('f64', FC_CRIT_FREE), offset=done)
+    fcc = b.call('ent.Faction.getCachedResProd', fac, c_fc)
+    fcn = b.call('ent.Faction.getCachedResNetProd', fac, c_fc)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=sgb)
+    fb.op('JSLt', a=fcc, b=b.const('f64', FC_GROSS_TARGET), offset=hit)
+    fb.op('JSGte', a=fcn, b=b.const('f64', FC_CRIT_FREE), offset=done)
+    fb.op('JAlways', offset=hit)
+    fb.label(sgb)
+    fb.op('JSLte', a=_emit_fac_upg_cnt(fb, cx, fac, fb.string('SpacingGuildBranch')),
+          b=b.const('i32', 0), offset=done)
+    fb.op('JSLt', a=fcc, b=b.const('f64', FC_CRIT_FREE), offset=hit)
+    fb.op('JSGte', a=fcc, b=b.const('f64', FC_GROSS_TARGET), offset=done)
+    fb.op('JSGte', a=fcn, b=b.const('f64', FC_CRIT_FREE), offset=done)
     fb.label(hit)
     fb.op('Add', dst=res, a=res, b=b.const('f64', FC_FUSION_CRIT_BONUS))
     fb.label(done)

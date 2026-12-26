@@ -6,7 +6,7 @@ from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_APPROACH, BC_KS_AT, BC_KS_RING
 from rules.bkcamp.gohelper import emit_coup_ready, emit_coup_refill
-from rules.leave import divert_log
+from rules.leave import can_hit_target, divert_log
 from rules.focus import focus_assigned, struct_amp_units
 
 BC_COH_FAR = 1450    # one column: a walker farther than this from the base is no anchor (a straggler far behind)
@@ -478,10 +478,7 @@ def _emit_raze(c):
     fb.op('JAlways', offset='dr')
     fb.label('dr_in_ok')
     # Skip drop-zone Move(be) / ArmySiege(be) for units whose attacks cannot hit the Main Base (e.g. AA-only C_Frigate).
-    dr_atk = b.field(dx_, 'attacks')
-    fb.op('JNull', reg=dr_atk, offset='dr_ca_ok')
-    fb.op('JFalse', cond=b.call('ent.comp.AttackComponent.canAttack', dr_atk, be), offset='dr')
-    fb.label('dr_ca_ok')
+    can_hit_target(fb, b, cx, dx_, be, 'dr')
     # Enter the base's drop zone (the wave's objective is the base); skip for long-range artillery (> 80) or deployed
     # units so C_Drone never marches from safe d=88 into point-blank gun fire.
     f_lr = b.const('f64', BC_LONGRANGE_R)
