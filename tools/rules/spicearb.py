@@ -15,8 +15,10 @@ Regime classification:
 - HIGH (`!debuffed` and `base_rate >= 2.2`): urgent cashout at peak rate / Branch jackpot (`target_tr = tax_min`).
 - LOW (`debuffed` or (`has_branch` and `base_rate < 2.2`) or (`!has_branch` and `base_rate < 2.0`)): stockpile using the
   EMA-smoothed `sol_net_ex` balance with continuous `min_net` ramp (`+40 -> 0` over `free_sol` `800..1800`), cap-approach
-  taper, and continuous `m='liq'` release across `stock` and `eff_sol = min(sol, free_sol + 400)`; when `has_branch` and
-  `!debuffed` and `2.0 <= base_rate < 2.2` and `stock >= max(1.5 * cost, 1400)` or `stock >= 0.75 * ceil`, cap
+  taper, continuous weak-Solari bleed cap (`sol` `900..1700` x `snx` `0..-15`), continuous `m='liq'` release across
+  `stock` and `eff_sol = min(sol, free_sol + 400)`, and continuous excess-hoard cap (`stock` `max(1.35*cost, 1800)` ->
+  `min(max(1.75*cost, 2700), ceil)`, `sol` `2000..3000`, down to `0.25` regardless of `br < 1.80`); when `has_branch`
+  and `!debuffed` and `2.0 <= base_rate < 2.2` and `stock >= max(1.5 * cost, 1400)` or `stock >= 0.75 * ceil`, cap
   `target_tr <= max(tax_min, 0.25)` (`m='mid'`).
 - NEUTRAL (`!has_branch`, `2.0 <= base_rate < 2.2`, `!debuffed`): cash out (`tax_min`) once `stock >= max(cost * 1.15, 300)`,
   else hold `max(tr, tax_min)`.
@@ -24,7 +26,7 @@ Regime classification:
 Solari emergency & cap-overflow overrides force cashout (`target_tr = tax_min`) in LOW/NEUTRAL:
 - `stock >= stock_ceil` (urgent `cap`), OR latched Schmitt-trigger `emg` (`sparb_emg`: enter on `sol < 600` or
   `free_sol < 1000` with `dbres`/`kit_rsv`/`own_base_siege`/`cp_free >= 12 && sol < 1200`; stay latched until
-  `sol >= 1000` AND (`free_sol >= 1400` or no reserve/siege/CP trigger)).
+  `sol >= 1350` AND (`free_sol >= 1400` or no reserve/siege/CP trigger)).
 - Non-floor `target_tr` is quantized to 5% (`0.05`) increments; non-urgent moves require `|diff| >= 0.08` and
   `ARB_MOVE_CD = 15.0` s (`sparb_ts`). Urgent bypass (`0.02` eps, no cooldown): `hi`, `emg` entry, `cap`, and
   Hard Invariant #1 (`tr < tfloor - 0.01`).
@@ -44,7 +46,7 @@ ARB_DEBUFF_GAP = 0.4      # eff_rate < base_rate - this marks a rate debuff (Con
 ARB_NEUTRAL_MULT = 1.15   # NEUTRAL cashout threshold multiplier on next tax cost
 ARB_NEUTRAL_FLOOR = 300.0 # NEUTRAL cashout minimum stock floor
 ARB_SOL_HARD = 600.0      # hard Solari emergency entry floor -> force cashout to tax_min
-ARB_SOL_EMG_EXIT = 1000.0 # Solari floor required to exit latched emergency (400-Solari hysteresis)
+ARB_SOL_EMG_EXIT = 1350.0 # Solari floor required to exit latched emergency (750-Solari hysteresis)
 ARB_FREE_SOL_EMG = 1000.0 # free Solari emergency entry floor when saving/fighting/rebuilding
 ARB_FREE_SOL_EMG_EXIT = 1400.0  # free Solari floor to exit latched emergency when reserve/siege active
 ARB_CP_FREE_EMG = 12.0    # free CP threshold for army-rebuild cashout (paired with ARB_CP_SOL_EMG)
@@ -75,6 +77,17 @@ ARB_LIQ_BAD_RATE = 1.80   # base_rate below which bad-rate floor applies
 ARB_LIQ_BAD_SOL_LO = 1000.0   # sol where bad-rate floor starts ramping from ARB_LIQ_TR_LO
 ARB_LIQ_BAD_SOL = 1200.0  # sol at/above which bad-rate sol_cap floor reaches ARB_LIQ_BAD_TR
 ARB_LIQ_BAD_TR = 0.45     # minimum sol_cap at br < 1.80 and sol >= 1200
+ARB_WEAK_SOL_LO = 900.0   # sol <= this -> full weak-Solari bleeding cap (ARB_WEAK_TR_MIN)
+ARB_WEAK_SOL_HI = 1700.0  # sol >= this -> no weak-Solari bleeding cap (continuous ramp LO..HI)
+ARB_WEAK_SNX_FULL = 15.0  # ex-Spice Solari bleed (-snx >= this) -> full weight on weak-Solari cap (0 at snx >= 0)
+ARB_WEAK_TR_MIN = 0.30    # minimum keep cap when sol <= 900 and snx <= -15 (prevents emg <-> lo bounce)
+ARB_HOARD_LO_MULT = 1.35  # excess-hoard ramp start multiplier on tax cost (w_h = 0)
+ARB_HOARD_LO_FLOOR = 1800.0   # minimum Spice stock floor for excess-hoard ramp start
+ARB_HOARD_HI_MULT = 1.75  # excess-hoard ramp full multiplier on tax cost (w_h = 1, clamped <= ceil)
+ARB_HOARD_HI_FLOOR = 2700.0   # minimum Spice stock floor for full excess-hoard cap
+ARB_HOARD_SOL_LO = 2000.0 # sol <= this -> full excess-hoard cap weight (w_hsol = 1)
+ARB_HOARD_SOL_HI = 3000.0 # sol >= this -> no excess-hoard cap (w_hsol = 0, continuous ramp LO..HI)
+ARB_HOARD_TR_MIN = 0.25   # max keep ratio at full excess hoard & sol <= 2000 (regardless of br < 1.80)
 ARB_TAPER_DAYS = 2.0      # days of raw Spice production over which stockpiling tapers into stock_ceil
 ARB_QUANT_STEPS = 20.0    # 5% quantization grid (1/20) for non-floor target_tr
 ARB_EPS = 0.08            # minimum |target_tr - tr| change for non-urgent modes (lo/liq/mid/nu/deb)
@@ -208,7 +221,7 @@ def _emit_snx_ema(fb, b, cx, fac, cm, now, raw_spd, eff_rate, zero, one):
 
 def _emit_emg_check(fb, b, cx, fac, sol, free_sol, kit_rsv, mode, urgent, zero, one, zi, one_i, apply_lbl):
     """Latched Schmitt-trigger Solari emergency (`sparb_emg`): enter on `sol < 600` or (`free_sol < 1000` with
-    reserve/siege/CP trigger); stay latched until `sol >= 1000` AND (`free_sol >= 1400` or no reserve/siege trigger).
+    reserve/siege/CP trigger); stay latched until `sol >= 1350` AND (`free_sol >= 1400` or no reserve/siege trigger).
     Sets `mode = 'emg'`, marks `urgent = 1` on fresh entry only, and jumps to `apply_lbl` when active."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     emg_map = _global_map(fb, b, cx, ARB_EMG_MAP)
@@ -311,6 +324,80 @@ def _emit_liq_cap(fb, b, cx, cost, stock, base_rate, sol, free_sol, debuffed, tf
     fb.op('Mov', dst=arb_tr, src=lq_cap)
     fb.op('Mov', dst=mode, src=fb.string('liq'))
     fb.label('liq_ok')
+
+
+def _emit_weak_sol_cap(fb, b, cx, sol, sol_net_ex, debuffed, tfloor, arb_tr, zero, one, zi):
+    """Continuous weak-Solari bleeding cap: when `!debuffed`, `sol < 1700`, and EMA `sol_net_ex < 0`, smoothly ramps
+    max keep ratio from `1.0` down to `0.30` (at `sol <= 900` & `snx <= -15`), strictly `>= tfloor`. Stops `m='lo'`
+    from snapping to 80–90% right after exiting `emg` when high late-game Spice output makes `+40`/d `min_net` tiny."""
+    f64 = cx.t('f64')
+    fb.op('JNotEq', a=debuffed, b=zi, offset='ws_ok')
+    fb.op('JSGte', a=sol, b=b.const('f64', ARB_WEAK_SOL_HI), offset='ws_ok')
+    fb.op('JSGte', a=sol_net_ex, b=zero, offset='ws_ok')
+    w_sol, w_neg, weak_cap = (fb.reg(f64) for _ in range(3))
+    fb.op('Sub', dst=w_sol, a=b.const('f64', ARB_WEAK_SOL_HI), b=sol)
+    fb.op('SDiv', dst=w_sol, a=w_sol, b=b.const('f64', ARB_WEAK_SOL_HI - ARB_WEAK_SOL_LO))
+    fb.op('JSLte', a=w_sol, b=one, offset='ws_s1')
+    fb.op('Mov', dst=w_sol, src=one)
+    fb.label('ws_s1')
+    fb.op('Sub', dst=w_neg, a=zero, b=sol_net_ex)
+    fb.op('SDiv', dst=w_neg, a=w_neg, b=b.const('f64', ARB_WEAK_SNX_FULL))
+    fb.op('JSLte', a=w_neg, b=one, offset='ws_n1')
+    fb.op('Mov', dst=w_neg, src=one)
+    fb.label('ws_n1')
+    fb.op('Mul', dst=weak_cap, a=w_sol, b=w_neg)
+    fb.op('Mul', dst=weak_cap, a=weak_cap, b=b.const('f64', 1.0 - ARB_WEAK_TR_MIN))
+    fb.op('Sub', dst=weak_cap, a=one, b=weak_cap)
+    fb.op('JSGte', a=weak_cap, b=tfloor, offset='ws_fl')
+    fb.op('Mov', dst=weak_cap, src=tfloor)
+    fb.label('ws_fl')
+    fb.op('JSLte', a=arb_tr, b=weak_cap, offset='ws_ok')
+    fb.op('Mov', dst=arb_tr, src=weak_cap)
+    fb.label('ws_ok')
+
+
+def _emit_hoard_cap(fb, b, cx, cost, stock, ceil, sol, debuffed, tfloor, arb_tr, mode, zero, one, zi):
+    """Continuous excess-hoard cap (overrides `br < 1.80` floor): when `!debuffed`, `sol < 3000`, and `stock` exceeds
+    `max(1.35 * cost, 1800)`, smoothly ramps max keep ratio from `1.0` down to `0.25` by `min(max(1.75 * cost, 2700),
+    ceil)` (weighted `1 -> 0` over `sol` `2000..3000`), strictly `>= tfloor`, preventing multi-tax unmonetized hoarding."""
+    f64 = cx.t('f64')
+    fb.op('JNotEq', a=debuffed, b=zi, offset='hd_ok')
+    fb.op('JSGte', a=sol, b=b.const('f64', ARB_HOARD_SOL_HI), offset='hd_ok')
+    h_lo, h_hi, h_span, w_h, w_hsol, h_cap = (fb.reg(f64) for _ in range(6))
+    fb.op('Mul', dst=h_lo, a=cost, b=b.const('f64', ARB_HOARD_LO_MULT))
+    fb.op('JSGte', a=h_lo, b=b.const('f64', ARB_HOARD_LO_FLOOR), offset='hd_lo')
+    fb.op('Mov', dst=h_lo, src=b.const('f64', ARB_HOARD_LO_FLOOR))
+    fb.label('hd_lo')
+    fb.op('JSLte', a=stock, b=h_lo, offset='hd_ok')
+    fb.op('Mul', dst=h_hi, a=cost, b=b.const('f64', ARB_HOARD_HI_MULT))
+    fb.op('JSGte', a=h_hi, b=b.const('f64', ARB_HOARD_HI_FLOOR), offset='hd_hi')
+    fb.op('Mov', dst=h_hi, src=b.const('f64', ARB_HOARD_HI_FLOOR))
+    fb.label('hd_hi')
+    fb.op('JSLte', a=h_hi, b=ceil, offset='hd_cl')
+    fb.op('Mov', dst=h_hi, src=ceil)
+    fb.label('hd_cl')
+    fb.op('Sub', dst=h_span, a=h_hi, b=h_lo)
+    fb.op('JSLte', a=h_span, b=zero, offset='hd_ok')
+    fb.op('Sub', dst=w_h, a=stock, b=h_lo)
+    fb.op('SDiv', dst=w_h, a=w_h, b=h_span)
+    fb.op('JSLte', a=w_h, b=one, offset='hd_w1')
+    fb.op('Mov', dst=w_h, src=one)
+    fb.label('hd_w1')
+    fb.op('Sub', dst=w_hsol, a=b.const('f64', ARB_HOARD_SOL_HI), b=sol)
+    fb.op('SDiv', dst=w_hsol, a=w_hsol, b=b.const('f64', ARB_HOARD_SOL_HI - ARB_HOARD_SOL_LO))
+    fb.op('JSLte', a=w_hsol, b=one, offset='hd_s1')
+    fb.op('Mov', dst=w_hsol, src=one)
+    fb.label('hd_s1')
+    fb.op('Mul', dst=h_cap, a=w_h, b=w_hsol)
+    fb.op('Mul', dst=h_cap, a=h_cap, b=b.const('f64', 1.0 - ARB_HOARD_TR_MIN))
+    fb.op('Sub', dst=h_cap, a=one, b=h_cap)
+    fb.op('JSGte', a=h_cap, b=tfloor, offset='hd_fl')
+    fb.op('Mov', dst=h_cap, src=tfloor)
+    fb.label('hd_fl')
+    fb.op('JSLte', a=arb_tr, b=h_cap, offset='hd_ok')
+    fb.op('Mov', dst=arb_tr, src=h_cap)
+    fb.op('Mov', dst=mode, src=fb.string('liq'))
+    fb.label('hd_ok')
 
 
 def build_spice_arb(cx, helpers):
@@ -487,7 +574,9 @@ def build_spice_arb(cx, helpers):
     fb.op('JSLte', a=arb_tr, b=mid_cap, offset='bm_ok')
     fb.op('Mov', dst=arb_tr, src=mid_cap)
     fb.label('bm_ok')
+    _emit_weak_sol_cap(fb, b, cx, sol, sol_net_ex, debuffed, tfloor, arb_tr, zero, one, zi)
     _emit_liq_cap(fb, b, cx, 3, 4, base_rate, sol, free_sol, debuffed, tfloor, arb_tr, mode, zero, one, zi)
+    _emit_hoard_cap(fb, b, cx, 3, 4, ceil, sol, debuffed, tfloor, arb_tr, mode, zero, one, zi)
     fb.op('Mov', dst=target_tr, src=arb_tr)
     # ---- final Hard Invariant #1 clamp, 5% quantization (non-floor), deadband/cooldown & throttled `sparb` log
     fb.label('apply')

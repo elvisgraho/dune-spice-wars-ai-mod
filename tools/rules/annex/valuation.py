@@ -13,6 +13,7 @@ from rules.annex.corrino import (_has_fac_trait, build_quirk_map, emit_corrino_c
                                  emit_corrino_post_cost, emit_corrino_pre_cost,
                                  emit_count_active_bases, emit_need_geo, emit_priority_holds)
 from rules.annexstamp import stamp_best, stamp_candidate, stamp_count, stamp_reserve
+from rules.pillagecost import emit_special_heg_boost
 from rules.siegeforecast import emit_near_main_base
 
 ANNEX_PRECIOUS = 60          # flat Annex bonus for PreciousMetals (survives Corrino 3x 2-hop distance penalty)
@@ -749,6 +750,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('JFalse', cond=need_geo, offset=gem)
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, ANNEX_GEO_URG_M))
     fb.label(gem)
+    emit_special_heg_boost(fb, b, cx, fac, z, se, sc, c, cmin, big)
     # Fremen deep desert: surround it (all neighbours with a village / main base ours -> Zone.updateOwner gives it)
     fb.op('Bool', dst=isr, value=False)
     fb.op('JSLte', a=ddw, b=zero, offset='an_dd')

@@ -1124,15 +1124,59 @@ def vs_xthrottle(fb, b, cx, fac, vs2, period, skip):
     fb.label(u + 'd')
 
 
-def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk):
-    """Muster, phase 0 (attrition: `att` true) of a level-2 member whose foothold pick ended with no village: it takes the leader's strike village V
-    rather than idle. Base outranks the village, so: never outside phase 0 (`att` false), never when the bound base has an active campaign phase >= 1,
-    never when the entry bar is met or unread (`bcrr` fresh and under 1: the muster can start), never while the chain waits on Authority (`ffnk` > 0),
-    never from level 1 (`lo`) or in the strike pass itself (`vsm`)."""
+def _emit_vs_l2_spare(cx):
+    """Standalone HL helper `(my, mlen, t) -> void`: refreshes `SPARE_ARMY` before a Phase-1 `press` `spq==0` `vs_l2`
+    handoff so armies stay usable by `strat`/`raid` if the village strike pass ends without claiming them."""
+    fb = FB(cx, [cx.t('hl.types.ArrayObj'), cx.t('i32'), cx.t('f64')], cx.t('void'))
+    b = B(fb)
+    my, mlen, t = 0, 1, 2
+    void = fb.reg(cx.t('void'))
+    fb.op('JNull', reg=my, offset='end')
+    spm, td, k = _global_map(fb, b, cx, bks.SPARE_ARMY), fb.dyn(t), fb.reg(cx.t('i32'))
+    a = _army_loop(fb, b, my, mlen, k, 'l', 'end')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='l')
+    b.call('haxe.ds.ObjectMap.set', spm, fb.dyn(a), td)
+    fb.op('JAlways', offset='l')
+    fb.label('end')
+    fb.op('Ret', ret=void)
+    return fb.build()
+
+
+def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, *, ph=None, spo=None, spq=None, pm=None, dd=None, kkill=None, fsv=None, my=None, mlen=None, helpers=None, new_ids=None, void=None):
+    """Muster, phase 0 (attrition: `att` true) of a level-2 member whose foothold pick ended with no village — or
+    phase 1 under `mode: press` (`PRESS_CUT`) when slow-muster release has set `spq <= 0` with `Pm < dd * kkill` and
+    no viable foothold save (`ffnk <= 0` or `DENY` absent): take the leader's strike village V rather than idle."""
     skip = _uid('vsq')
-    fb.op('JFalse', cond=att, offset=skip)  # phase 0 only: never hijack a muster/go/regroup base attack
     fb.op('JTrue', cond=lo, offset=skip)
     fb.op('JTrue', cond=vsm, offset=skip)
+    fb.op('JTrue', cond=vs2, offset=skip)
+    if fsv is not None:
+        fb.op('JNotNull', reg=fsv, offset=skip)
+    if all(r is not None for r in (ph, spo, spq, pm, dd, kkill)):
+        fb.op('JTrue', cond=att, offset=skip + 'p0')
+        fb.op('JNotEq', a=ph, b=b.const('i32', 1), offset=skip)
+        fb.op('JFalse', cond=spo, offset=skip)
+        fb.op('JSGt', a=spq, b=b.const('f64', 0), offset=skip)
+        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(fac)), offset=skip)
+        kb = fb.reg(cx.t('f64'))
+        fb.op('Mul', dst=kb, a=dd, b=kkill)
+        fb.op('JSLte', a=kb, b=b.const('f64', 0), offset=skip)
+        fb.op('JSGte', a=pm, b=kb, offset=skip)
+        fb.op('JSLte', a=ffnk, b=b.const('f64', 0), offset=skip + 'p1k')
+        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DENY), fb.dyn(fac)), offset=skip)
+        fb.label(skip + 'p1k')
+        if my is not None and mlen is not None:
+            fid = helpers.get('_vsl2_sp') if helpers is not None else cx.__dict__.get('_vsl2_sp')
+            if fid is None:
+                fid = _emit_vs_l2_spare(cx)
+                (helpers if helpers is not None else cx.__dict__)['_vsl2_sp'] = fid
+            if new_ids is not None:
+                new_ids.add(fid)
+            fb.op('Call3', dst=fb.reg(cx.t('void')) if void is None else void, fun=fid, arg0=my, arg1=mlen, arg2=t)
+        fb.op('JAlways', offset=skip + 'hr')
+        fb.label(skip + 'p0')
+    else:
+        fb.op('JFalse', cond=att, offset=skip)  # phase 0 only: never hijack a muster/go/regroup base attack
     fb.op('JSGt', a=ffnk, b=b.const('f64', 0), offset=skip)
     cbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAMP_BASE), fb.dyn(fac))
     fb.op('JNull', reg=cbv, offset=skip + 'cb')
@@ -1143,6 +1187,7 @@ def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk):
     ra = _age(fb, b, cx, _global_map(fb, b, cx, bks.REACH_T), fac, t, skip)
     fb.op('JSGt', a=ra, b=b.const('f64', bks.REACH_FRESH), offset=skip)
     fb.op('JSGte', a=rq, b=b.const('f64', 1), offset=skip)
+    fb.label(skip + 'hr')
     # Home-ring reclaim outranks a level-2 village strike: don't divert Phase-0 armies cross-map when an enemy holds a 1-hop ring village
     hre, hrk = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('String'))
     fb.op('Null', dst=hre)

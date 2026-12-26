@@ -44,6 +44,7 @@ def _unstick(fb, b, cx, helpers, fac, t, ph, a, ae, tgt, maps, sp_args, go, nxt)
     fb.op('JNotEq', a=ph, b=b.const('i32', ACTION), offset=go)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, tgt), b=b.const('f64', STUCK_R), offset=go)
     fb.op('JFalse', cond=b.call('ent.Unit.canAutoUndeploy', a), offset=go)  # installed turret: can't walk anyway
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset=go)  # flyers cannot occupy: never unstick-click ships
     st = b.as_a(tgt, 'ent.Structure', go)
     sg = b.field(st, 'siege')
     fb.op('JNull', reg=sg, offset=go)

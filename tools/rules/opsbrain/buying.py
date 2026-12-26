@@ -544,35 +544,28 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLte', a=kgap, b=b.const('f64', 0), offset='kr_ng')
     b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(kgap))
     fb.label('kr_ng')
-    # Urgent MSupplyDrop & fallback MGearSabotage exemptions (Match #17 Bug #3A, Match #22, Match #27, Match #30):
-    # Under kres (!has_ds), when k_int < kri and active campaign PHASE >= 1 (1 muster, 2 go, 3 regroup):
-    #  1) k_sdok (Priority 1, MSupplyDrop): PHASE >= 1 (pre-buy during Phase-1 muster / Phase-3 regroup BEFORE a deep-sand
-    #     Phase-2 march commits, as well as during Phase-2 go!), no MSupplyDrop started/held, and EITHER
-    #     k_int < DS_SD_INT_MAX (250) OR MDefenseSabotage takes > DS_SD_P2_ETA_S (90 s) at net Intel prod (with
-    #     k_int < DS_SD_P2_INT_MAX (420)).
-    #  2) k_gsok (Priority 2, MGearSabotage — breaks Match #27 1,156 s MSupplyDrop vs 500-Intel deadlock): MSupplyDrop is
-    #     already started/held, no MGearSabotage is started/held, fac is at war with bkl_r, k_int < DS_SD_INT_MAX (250),
-    #     and MDefenseSabotage cannot be reached within DS_SD_P2_ETA_S (90 s) at net Intel prod. Once k_int >= 250 or
-    #     90 s projection reaches kri, both hold cleanly for MDefenseSabotage.
+    # Urgent MSupplyDrop & fallback MGearSabotage exemptions (Match #17 Bug #3A, Match #22, Match #27, Match #30, Match #53):
+    #  1) k_sdok (Priority 1, MSupplyDrop): whenever `fac` has a live base-kill campaign (`lvl2` / PLAN_LEVEL >= 2 OR
+    #     `k_ph1` / PHASE >= 1) AND currently holds 0 started/complete MSupplyDrop ops, ALWAYS exempt MSupplyDrop from
+    #     the kit Intel/Solari hold (only `k_dsbuy` when MDefenseSabotage is literally affordable right now takes
+    #     priority on that single tick) so an active campaign is NEVER starved of its Supply Drop.
+    #  2) k_gsok (Priority 2, MGearSabotage — breaks Match #27 1,156 s MSupplyDrop vs 500-Intel deadlock): PHASE >= 1,
+    #     MSupplyDrop is already started/held, no MGearSabotage is started/held, fac is at war with bkl_r,
+    #     k_int < kri and k_int < DS_SD_INT_MAX (250), and MDefenseSabotage cannot be reached within DS_SD_P2_ETA_S
+    #     (90 s) at net Intel prod.
     k_sdok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=k_sdok, value=False)
     k_gsok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=k_gsok, value=False)
+    fb.op('JTrue', cond=lvl2, offset='kr_sd_ck')
     fb.op('JFalse', cond=k_ph1, offset='kr_sdd')
-    fb.op('JSGte', a=k_int, b=kri, offset='kr_sdd')
-    fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_P2_INT_MAX), offset='kr_sdd')
+    fb.label('kr_sd_ck')
     mission_present(fb, b, cx, kmm, 'MSupplyDrop', 'kr_gs_chk')
-    fb.op('JSLt', a=k_int, b=b.const('f64', DS_SD_INT_MAX), offset='kr_sd_y')
-    k_ip = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_INTEL))
-    fb.op('JSLte', a=k_ip, b=b.const('f64', 0), offset='kr_sd_y')
-    k_proj = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=k_proj, a=k_ip, b=b.const('f64', DS_SD_P2_ETA_S / bks.KIT_DAY_S))
-    fb.op('Add', dst=k_proj, a=k_int, b=k_proj)
-    fb.op('JSGte', a=k_proj, b=kri, offset='kr_sdd')
-    fb.label('kr_sd_y')
     fb.op('Bool', dst=k_sdok, value=True)
     fb.op('JAlways', offset='kr_sdd')
     fb.label('kr_gs_chk')
+    fb.op('JFalse', cond=k_ph1, offset='kr_sdd')
+    fb.op('JSGte', a=k_int, b=kri, offset='kr_sdd')
     fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_INT_MAX), offset='kr_sdd')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, bkl_r), offset='kr_sdd')
     mission_present(fb, b, cx, kmm, 'MGearSabotage', 'kr_sdd')
@@ -721,6 +714,7 @@ def build_ops_buy(cx, helpers, new_ids):
         fb.label(nk)
     fb.op('JNotEq', a=b.call('String.__compare', idc, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0),
           offset='cr_x')
+    fb.op('JTrue', cond=k_ph1, offset='cr_d')  # active campaign PHASE >= 1 keeps its Supply Drop
     bks.plan_level_below(fb, b, cx, fac, 2, 'cr_x')  # a plan member keeps its Supply Drop (the campaign's)
     fb.op('JAlways', offset='cr_d')
     fb.label('cr_x')
@@ -880,7 +874,9 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSGte', a=abd, b=b.const('f64', bks.ETA_MAX), offset='ab_end')
     abm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=abm, offset='ab_end')
-    # exempt MSupplyDrop when sdwant or DROP_CAMP is fresh so assassination reserve doesn't starve an active supply drop
+    # exempt MSupplyDrop when sdwant / DROP_CAMP is fresh OR when fac has a live base-kill campaign
+    # (`lvl2` / PLAN_LEVEL >= 2 or `k_ph1` / PHASE >= 1) and holds 0 started/complete MSupplyDrop ops
+    # so assassination / InfiltrationCells Intel holds never starve an active campaign (Match #53 g=6790..7195)
     absd = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=absd, value=False)
     ab_t = b.field(state, 'time')
@@ -894,6 +890,14 @@ def build_ops_buy(cx, helpers, new_ids):
         fb.op('JSGt', a=ab_q, b=b.const('f64', ttl), offset=sk_sd)
         fb.op('Bool', dst=absd, value=True)
         fb.label(sk_sd)
+    ab_co, ab_cd = _uid('abco'), _uid('abcd')
+    fb.op('JTrue', cond=absd, offset=ab_cd)
+    fb.op('JTrue', cond=lvl2, offset=ab_co)
+    fb.op('JFalse', cond=k_ph1, offset=ab_cd)
+    fb.label(ab_co)
+    mission_present(fb, b, cx, abm, 'MSupplyDrop', ab_cd)
+    fb.op('Bool', dst=absd, value=True)
+    fb.label(ab_cd)
     abn = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=abn, src=b.field(res, 'length'))
     b.loop_head('ab_d')

@@ -86,6 +86,10 @@ RIVAL_ETA_D = 45.0        # days: live non-leader contender (REAL_ETA or CH_FINI
 RIVAL_ETA_KEEP = 55.0     # days: hysteresis keep horizon for an incumbent non-Hegemony RIVAL
 RIVAL_CHOAM_SH = 0.25     # CHOAM share ratio: live CHOAM contender recognized as RIVAL when Economy victory is enabled
 RIVAL_CHOAM_KEEP = 0.22   # CHOAM share ratio: hysteresis keep floor for an incumbent CHOAM RIVAL
+R2_WAR_REACH_R = 500.0    # units: max nearest-structure distance to open a 3rd-front / treaty-breaking PK_BKWAR on V_TGT2
+R2_WAR_CLOSE_R = 350.0    # units: bordering distance allowing a 3rd-front PK_BKWAR on V_TGT2 outside imminent crisis
+R2_WAR_CRISIS_D = 8.0     # days: imminent V_TGT2 finish ETA allowing a 3rd-front war when reachable (<= R2_WAR_REACH_R)
+R2_WAR_OWN_HEG = 27500.0  # own Hegemony sprint floor: when already at war (>= 1), don't break peace on distant V_TGT2
 
 
 def _routes_enabled(fb, b, cx):
@@ -857,7 +861,73 @@ def build_bkill_propose(cx, helpers):
     # `WAR_RESERVE` holds ONLY the live `_war_cost(fac, cur)` when not yet at war with `cur` and `checkDeclareWar`
     # returns Success or MissingResources.
     r2 = _bk_target2(fb, b, cx, fac, 'warb')
+    fb.op('JEq', a=r2, b=cur, offset='warb')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, r2), offset='warb')
+    # Gate 3-front unreachable / own-Hegemony-sprint treaty-breaking PK_BKWAR on second racer `r2` (Match #53 g=9500, 10520):
+    # Count living enemies already at war (`r2_wc`). If `r2_wc >= 2`, never open a 3rd front unless `r2` is actually
+    # reachable (`<= R2_WAR_REACH_R`, and beyond `R2_WAR_CLOSE_R` only on an imminent `<= R2_WAR_CRISIS_D` crisis).
+    # Also when we are within ~1-2 captures of Hegemony win (`heg >= R2_WAR_OWN_HEG`) and already at war (`r2_wc >= 1`),
+    # do not break active peace/treaties (`areAtPeace`) on a distant `r2` (`> R2_WAR_REACH_R`).
+    r2_wc = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=r2_wc, src=b.const('i32', 0))
+    r2_i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=r2_i, src=b.const('i32', 0))
+    b.loop_head('r2_wl')
+    fb.op('JSGte', a=r2_i, b=b.field(facs, 'length'), offset='r2_wd')
+    r2_f = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, r2_i), 'ent.Faction')
+    fb.op('Incr', dst=r2_i)
+    fb.op('JNull', reg=r2_f, offset='r2_wl')
+    fb.op('JEq', a=r2_f, b=fac, offset='r2_wl')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', r2_f), offset='r2_wl')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, r2_f), offset='r2_wl')
+    fb.op('Incr', dst=r2_wc)
+    fb.op('JAlways', offset='r2_wl')
+    fb.label('r2_wd')
+    fb.op('JSGte', a=r2_wc, b=b.const('i32', 2), offset='r2_chk')
+    fb.op('JSLt', a=r2_wc, b=b.const('i32', 1), offset='r2_go')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
+          b=b.const('f64', R2_WAR_OWN_HEG), offset='r2_go')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', st, fac, r2), offset='r2_go')
+    fb.label('r2_chk')
+    r2_md = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=r2_md, src=b.const('f64', 1 << 30))
+    r2_ms = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    r2_ts = b.cast(fb.get(r2, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=r2_ms, offset='r2_dd')
+    fb.op('JNull', reg=r2_ts, offset='r2_dd')
+    r2_e1, r2_e2 = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    r2_j, r2_k = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    r2_d = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=r2_j, src=b.const('i32', 0))
+    b.loop_head('r2_dl1')
+    fb.op('JSGte', a=r2_j, b=b.field(r2_ms, 'length'), offset='r2_dd')
+    r2_s1 = b.cast(b.call('hl.types.ArrayObj.getDyn', r2_ms, r2_j), 'ent.Structure')
+    fb.op('Incr', dst=r2_j)
+    fb.op('JNull', reg=r2_s1, offset='r2_dl1')
+    fb.op('Mov', dst=r2_e1, src=r2_s1)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', r2_e1), offset='r2_dl1')
+    fb.op('Mov', dst=r2_k, src=b.const('i32', 0))
+    b.loop_head('r2_dl2')
+    fb.op('JSGte', a=r2_k, b=b.field(r2_ts, 'length'), offset='r2_dl1')
+    r2_s2 = b.cast(b.call('hl.types.ArrayObj.getDyn', r2_ts, r2_k), 'ent.Structure')
+    fb.op('Incr', dst=r2_k)
+    fb.op('JNull', reg=r2_s2, offset='r2_dl2')
+    fb.op('Mov', dst=r2_e2, src=r2_s2)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', r2_e2), offset='r2_dl2')
+    fb.op('Mov', dst=r2_d, src=b.call('ent.Entity.getDistTo', r2_e1, r2_e2))
+    fb.op('JSGte', a=r2_d, b=r2_md, offset='r2_dl2')
+    fb.op('Mov', dst=r2_md, src=r2_d)
+    fb.op('JAlways', offset='r2_dl2')
+    fb.label('r2_dd')
+    fb.op('JSGt', a=r2_md, b=b.const('f64', R2_WAR_REACH_R), offset='warb')
+    fb.op('JSLt', a=r2_wc, b=b.const('i32', 2), offset='r2_go')
+    fb.op('JSLte', a=r2_md, b=b.const('f64', R2_WAR_CLOSE_R), offset='r2_go')
+    r2_ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(r2))
+    fb.op('JNull', reg=r2_ev, offset='warb')
+    r2_eta = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=r2_eta, src=r2_ev)
+    fb.op('JSGt', a=r2_eta, b=b.const('f64', R2_WAR_CRISIS_D), offset='warb')
+    fb.label('r2_go')
     propose(fb, b, cx, fac, r2, PK_BKWAR, t)
     fb.label('warb')
     wq = fb.reg(cx.t('f64'))

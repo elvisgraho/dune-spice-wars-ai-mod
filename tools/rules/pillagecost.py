@@ -18,15 +18,27 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.bkstate import plan_did
 from rules.armyclaims import _bk_target, EMERG_UNTIL
-from rules.hegvalue import _heg_val, VH_VILLAGE
+from rules.hegfinish import VH_SPECIAL
+from rules.hegvalue import RES_HEGEMONY, VH_VILLAGE, _heg_val
 from rules.pressready import _camp_live, _launch_ready, _owned_raidsup
 from rules.uhq import _days_left
 
-PILL_CASH_SOL = 500  # skip Authority protection veto when Solari stock < this (cash crunch)
-PILL_CASH_NET = 10   # ... or Solari net production < this
-PILL_IDLE_AU = 150   # ... or Authority stock >= this (already sitting on idle Authority)
-PILL_PICK_D = 45     # days: horizon for protecting our actual next Annex pick (`acbs`)
-PILL_OTHER_D = 20    # days: horizon for non-pick neutral candidates (matches 20-day Devastated lock)
+PILL_SPEC_HOPS = 2       # territory hops: neutral Special Regions within this reach are unconditionally protected from pillage
+PILL_CASH_SOL = 500      # skip Authority protection veto when Solari stock < this (cash crunch)
+PILL_CASH_NET = 10       # ... or Solari net production < this
+PILL_IDLE_AU = 150       # ... or Authority stock >= this (already sitting on idle Authority)
+PILL_PICK_D = 45         # days: horizon for protecting our actual next Annex pick (`acbs`)
+PILL_OTHER_D = 20        # days: horizon for non-pick neutral candidates (matches 20-day Devastated lock)
+
+SPEC_FIRST_NEU_M = 2.2   # post-cost multiplier for neutral Special Regions when fac owns 0 Special Regions (CraftsWorkshop unlock)
+SPEC_FIRST_EN_M = 1.5    # ... for enemy Special Regions when fac owns 0 Special Regions
+SPEC_FIRST_ADD = 60.0    # cost-scaled flat bonus (+60 * cmin/c) on neutral Special Regions when fac owns 0 Special Regions
+SPEC_HEG_MID = 18000.0   # Hegemony threshold for mid-game Special Region Hegemony-efficiency boost (1,800 vs 800 = 2.25x)
+SPEC_HEG_LATE = 24000.0  # Hegemony threshold for late-game Special Region Hegemony-efficiency boost (winning race)
+SPEC_HEG_MID_NEU_M = 2.5   # post-cost multiplier for neutral Special Regions at heg >= 18,000
+SPEC_HEG_MID_EN_M = 1.75   # ... for enemy Special Regions at heg >= 18,000
+SPEC_HEG_LATE_NEU_M = 3.5  # post-cost multiplier for neutral Special Regions at heg >= 24,000
+SPEC_HEG_LATE_EN_M = 2.25  # ... for enemy Special Regions at heg >= 24,000
 
 RAID_ENEMY_W = 0.70      # effective-distance multiplier for an at-war enemy village (vs 1.0 neutral)
 RAID_ECON_W = 0.55       # ... for an enemy Special / PreciousMetals / GeothermalEnergy village
@@ -37,12 +49,53 @@ RAID_RACE_URG_D = 20     # days: only enforce neutral `race` stepping-stone veto
 RAID_NEUT_MAX_N = 4      # max units committed to a neutral village raid (never pull the frontline army onto neutrals)
 
 
+def _emit_is_special_zone(fb, b, cx, z, fac=None):
+    """bool reg: True when zone `z` is a Special Region (`z.inf.props.aiWeight >= 20`).
+    When `fac` is passed, also requires `Zone.isDiscovered(z, fac)` for FoW safety."""
+    sp = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=sp, value=False)
+    u = _uid('isp')
+    fb.op('JNull', reg=z, offset=u)
+    if fac is not None:
+        fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', z, fb.dyn(fac)), offset=u)
+    awd = fb.get(z, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=awd, offset=u)
+    awf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=awf, src=awd)
+    fb.op('JSLt', a=awf, b=b.const('f64', 20), offset=u)
+    fb.op('Bool', dst=sp, value=True)
+    fb.label(u)
+    return sp
+
+
 def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
     """Neutral village v (Structure register; ve the same as Entity) for faction fac: fall through when pillaging it costs more
-    Hegemony than it loots, else jump to `no` (see module doc)."""
+    Hegemony than it loots (or when v is a near-border Special Region within PILL_SPEC_HOPS), else jump to `no`."""
     u = _uid('pdr')
     zero = b.const('f64', 0)
-    # Cash crunch or idle Authority: never over-veto fast ~1,000-Solari neutral pillages
+    z = b.call('ent.Entity.get_zone', ve)
+    is_spec = _emit_is_special_zone(fb, b, cx, z, fac=fac)
+    # Unconditional Special-Region protection within annex reach (<= PILL_SPEC_HOPS territory hops): runs BEFORE
+    # cash-crunch / idle-Authority / Pillaged / non-pick / others early-exits so a near-border Special Region is never
+    # pillaged (nor re-pillaged to c=500 while Pillaged expires), preserving +1,800 Hegemony & CraftsWorkshop.
+    fb.op('JFalse', cond=is_spec, offset=u + 'sp0')
+    gd = cx.fn('ent.Zone.getDistanceToPlayerTerritory')
+    gdt = [x.value for x in cx.code.types[gd.type.value].definition.args]
+    gpf, gtr = fb.reg(gdt[1]), fb.reg(gdt[2])
+    fb.op('Mov', dst=gpf, src=fac)
+    _box_true(fb, cx, gtr)
+    sh = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=sh, fun=gd.findex.value, arg0=z, arg1=gpf, arg2=gtr)
+    fb.op('JSLt', a=sh, b=b.const('i32', 0), offset=u + 'sp0')
+    fb.op('JSGt', a=sh, b=b.const('i32', PILL_SPEC_HOPS), offset=u + 'sp0')
+    _throttle(fb, b, cx, 'rpspec', ve, 60, u + 'q')
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', fb.string('skip')),
+                                         ('why', fb.string('pillspec')), ('tgt', ve), ('hops', sh),
+                                         ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
+                                         ('c', _annex_cost(fb, b, cx, v, fac))])
+    fb.op('JAlways', offset=u + 'q')
+    fb.label(u + 'sp0')
+    # Cash crunch or idle Authority: never over-veto fast ~1,000-Solari neutral pillages on regular / far villages
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
           b=b.const('f64', PILL_CASH_SOL), offset=no)
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
@@ -59,22 +112,33 @@ def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
         fb.op('JTrue', cond=hres, offset=no)
     cost = _annex_cost(fb, b, cx, v, fac)
     fb.op('JSLte', a=cost, b=zero, offset=no)
-    _has_trait(fb, b, cx, v, 'Pillaged', no)  # already taxed
+    # Is this our actual next Annex pick (`acbs`)? Non-pick candidates use a shorter 20-day practical horizon.
+    # Never bypass already-Pillaged Special Regions or our stamped `acbs` pick: re-pillaging resets the 90d timer and pins c=500.
+    ispk = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ispk, value=True)
+    is_acbs = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=is_acbs, value=False)
+    bsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acbs'), fb.dyn(fac))
+    fb.op('JNull', reg=bsv, offset=u + 'pk')
+    fb.op('JNotEq', a=bsv, b=fb.dyn(ve), offset=u + 'pkn')
+    fb.op('Bool', dst=is_acbs, value=True)
+    fb.op('JAlways', offset=u + 'pk')
+    fb.label(u + 'pkn')
+    fb.op('Bool', dst=ispk, value=False)
+    fb.label(u + 'pk')
+    fb.op('JTrue', cond=is_spec, offset=u + 'np')
+    fb.op('JTrue', cond=is_acbs, offset=u + 'np')
+    _has_trait(fb, b, cx, v, 'Pillaged', no)  # already taxed (non-Special, non-pick only)
+    fb.label(u + 'np')
     au, prod, days, hz, reach = (fb.reg(cx.t('f64')) for _ in range(5))
     fb.op('Mov', dst=au, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    fb.op('JTrue', cond=is_acbs, offset=u + 'au')
     fb.op('JSGte', a=au, b=b.const('f64', PILL_IDLE_AU), offset=no)
+    fb.label(u + 'au')
     fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
     fb.op('JSGte', a=prod, b=zero, offset=u + 'p')
     fb.op('Mov', dst=prod, src=zero)
     fb.label(u + 'p')
-    # Is this our actual next Annex pick (`acbs`)? Non-pick candidates use a shorter 20-day practical horizon.
-    ispk = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=ispk, value=True)
-    bsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acbs'), fb.dyn(fac))
-    fb.op('JNull', reg=bsv, offset=u + 'pk')
-    fb.op('JEq', a=bsv, b=fb.dyn(ve), offset=u + 'pk')
-    fb.op('Bool', dst=ispk, value=False)
-    fb.label(u + 'pk')
     _days_left(fb, b, cx, days)
     hcap = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=hcap, src=b.const('f64', PILL_PICK_D))
@@ -118,6 +182,9 @@ def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
     fb.label(u + 'f')
     lost, gain = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=lost, src=_heg_val(fb, b, cx, fac, 'ControlledRegions', VH_VILLAGE))
+    fb.op('JFalse', cond=is_spec, offset=u + 'spv')
+    fb.op('Add', dst=lost, a=lost, b=b.const('f64', VH_SPECIAL))
+    fb.label(u + 'spv')
     fb.op('Mul', dst=lost, a=lost, b=cost)
     fb.op('SDiv', dst=lost, a=lost, b=cref)
     fb.op('Mov', dst=gain, src=b.const('f64', PILL_LOOT / HEG_PRICE))
@@ -517,3 +584,97 @@ def emit_raid_neut_cap_sel(fb, b, cx, best, arr, done_lbl):
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', best), offset=u)
     fb.op('JSGte', a=b.field(arr, 'length'), b=b.const('i32', RAID_NEUT_MAX_N), offset=done_lbl)
     fb.label(u)
+
+
+def build_special_heg_boost(cx):
+    """aimod_spec_heg_boost(fac, z, se, sc, c, cmin, big) -> f64: post-cost Special Region Annex boost.
+    - When `fac` owns 0 Special Regions: boosts Special Regions (`SPEC_FIRST_NEU_M` + cost-scaled `SPEC_FIRST_ADD`
+      on neutral; `SPEC_FIRST_EN_M` on enemy) to unlock `CraftsWorkshop` (+8 passive Heg/day) early.
+    - In mid/late Hegemony race (`heg >= SPEC_HEG_MID` / `SPEC_HEG_LATE`): applies Hegemony-efficiency multiplier
+      reflecting 1,800 vs 800 Heg (2.5x / 3.5x on neutral; 1.75x / 2.25x on enemy)."""
+    fid = cx.__dict__.get('_spec_heg_boost_fid')
+    if fid is not None:
+        return fid
+    f64 = cx.t('f64')
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Zone'), cx.t('ent.Entity'), f64, f64, f64, f64], f64)
+    b = B(fb)
+    res = fb.reg(f64)
+    fb.op('Mov', dst=res, src=3)
+    guard = fb.try_()
+    zero = b.const('f64', 0)
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNull', reg=2, offset='end')
+    fb.op('JSLte', a=3, b=zero, offset='end')
+    is_spec = _emit_is_special_zone(fb, b, cx, 1)
+    fb.op('JFalse', cond=is_spec, offset='end')
+    has_spec = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=has_spec, value=False)
+    zs = b.cast(fb.get(0, 'zones', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=zs, offset='hs_done')
+    zn = b.field(zs, 'length')
+    zi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=zi, src=b.const('i32', 0))
+    b.loop_head('hs_lp')
+    fb.op('JSGte', a=zi, b=zn, offset='hs_done')
+    oz = b.cast(b.call('hl.types.ArrayObj.getDyn', zs, zi), 'ent.Zone')
+    fb.op('Incr', dst=zi)
+    fb.op('JNull', reg=oz, offset='hs_lp')
+    oaw = fb.get(oz, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=oaw, offset='hs_lp')
+    oawf = fb.reg(f64)
+    fb.op('SafeCast', dst=oawf, src=oaw)
+    fb.op('JSLt', a=oawf, b=b.const('f64', 20), offset='hs_lp')
+    fb.op('Bool', dst=has_spec, value=True)
+    fb.label('hs_done')
+    is_neut = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=is_neut, value=False)
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', 2), offset='in_done')
+    fb.op('Bool', dst=is_neut, value=True)
+    fb.label('in_done')
+    heg = fb.reg(f64)
+    fb.op('Mov', dst=heg, src=b.call('ent.Faction.getResource', 0, b.const('i32', RES_HEGEMONY)))
+    mult = fb.reg(f64)
+    fb.op('Mov', dst=mult, src=b.const('f64', 1))
+    fb.op('JSLt', a=heg, b=b.const('f64', SPEC_HEG_LATE), offset='chk_mid')
+    fb.op('Mov', dst=mult, src=_ratio(fb, b, SPEC_HEG_LATE_EN_M))
+    fb.op('JFalse', cond=is_neut, offset='apply')
+    fb.op('Mov', dst=mult, src=_ratio(fb, b, SPEC_HEG_LATE_NEU_M))
+    fb.op('JAlways', offset='apply')
+    fb.label('chk_mid')
+    fb.op('JSLt', a=heg, b=b.const('f64', SPEC_HEG_MID), offset='chk_first')
+    fb.op('Mov', dst=mult, src=_ratio(fb, b, SPEC_HEG_MID_EN_M))
+    fb.op('JFalse', cond=is_neut, offset='apply')
+    fb.op('Mov', dst=mult, src=_ratio(fb, b, SPEC_HEG_MID_NEU_M))
+    fb.op('JAlways', offset='apply')
+    fb.label('chk_first')
+    fb.op('JTrue', cond=has_spec, offset='end')
+    fb.op('Mov', dst=mult, src=_ratio(fb, b, SPEC_FIRST_EN_M))
+    fb.op('JFalse', cond=is_neut, offset='apply')
+    fb.op('Mov', dst=mult, src=_ratio(fb, b, SPEC_FIRST_NEU_M))
+    fb.label('apply')
+    fb.op('Mul', dst=res, a=3, b=mult)
+    fb.op('JTrue', cond=has_spec, offset='end')
+    fb.op('JFalse', cond=is_neut, offset='end')
+    add = fb.reg(f64)
+    fb.op('Mov', dst=add, src=b.const('f64', SPEC_FIRST_ADD))
+    fb.op('JSLte', a=4, b=zero, offset='add_ok')
+    fb.op('JSGte', a=5, b=6, offset='add_ok')
+    fb.op('JSGte', a=5, b=4, offset='add_ok')
+    fb.op('Mul', dst=add, a=add, b=5)
+    fb.op('SDiv', dst=add, a=add, b=4)
+    fb.label('add_ok')
+    fb.op('Add', dst=res, a=res, b=add)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_spec_heg_boost_fid'] = fid
+    return fid
+
+
+def emit_special_heg_boost(fb, b, cx, fac, z, se, score_reg, c, cmin, big):
+    """Apply Special Region Hegemony-value & 0-Special unlock boost to `score_reg` in `annex/valuation.py`."""
+    out = fb.reg(cx.t('f64'))
+    fb.op('CallN', dst=out, fun=build_special_heg_boost(cx), args=[fac, z, se, score_reg, c, cmin, big])
+    fb.op('Mov', dst=score_reg, src=out)

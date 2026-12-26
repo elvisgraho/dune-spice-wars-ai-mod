@@ -172,7 +172,8 @@ def _owned_raidsup(fb, b, cx, helpers, y, cho, tdy, sd, ve, ok, long_occ=None):
     fb.op('Mov', dst=arrive, src=ms)
     fb.label(u + 'sdnr')
 
-    # Level-1 disrupt strike on the leader's own village keeps its one-way waiver (world.py:785-803)
+    # Level-1 disrupt strike on the leader's own village keeps its one-way waiver (world.py:785-803); extend to
+    # level-2 `mode: press` (`PRESS_CUT`) armies carrying a fresh `SPARE_ARMY` stamp so released spares don't fail `sup_full`.
     sdo = b.call('ent.Entity.get_owner', ve)
     fb.op('JNull', reg=sdo, offset=u + 'owno')
     fb.op('JNull', reg=cho, offset=u + 'owno')
@@ -182,7 +183,11 @@ def _owned_raidsup(fb, b, cx, helpers, y, cho, tdy, sd, ve, ok, long_occ=None):
     fb.op('JNull', reg=owv, offset=u + 'owno')
     owi = fb.reg(i32)
     fb.op('SafeCast', dst=owi, src=owv)
-    fb.op('JSGt', a=owi, b=b.const('i32', 1), offset=u + 'owno')
+    fb.op('JSLte', a=owi, b=b.const('i32', 1), offset=u + 'owok')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(cho)), offset=u + 'owno')
+    ow_sp = _age(fb, b, cx, _global_map(fb, b, cx, bks.SPARE_ARMY), y, tnow, u + 'owno')
+    fb.op('JSGt', a=ow_sp, b=b.const('f64', SPARE_FRESH), offset=u + 'owno')
+    fb.label(u + 'owok')
     fb.op('Mov', dst=rsw, src=b.const('i32', 0))
     fb.op('Bool', dst=ok, value=True)
     fb.op('JAlways', offset=u + 'end')

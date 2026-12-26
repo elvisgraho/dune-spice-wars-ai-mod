@@ -33,11 +33,12 @@ ASTALL_REGROUP_PROG (25 u), both `astrd` and `astrg` reset so normal long marche
 fails to decrease by 25 u for ASTALL_REGROUP_T (90 s) while stuck in Regroup, the order is cancelled cleanly (`why=regroup`) so
 it cannot lock armies or Authority (`annex-spacing` `owe=1`) for minutes.
 
-Row `astall`: f, oid, tgt, why (price / idle / regroup), au, cost, age (s stalled). Fails safe: in a trap.
+Row `astall`: f, oid, tgt, why (price / idle / regroup / air_only), au, cost, age (s stalled). Fails safe: in a trap.
 UNVERIFIED live: that the refusal is MissingResources (the rows fit it: `ares` need - ANNEX_RISE - own price = 295 > stock)."""
 from rules.commands import _order_change
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 
+ENGAGE = 4
 ASTALL_REGROUP_T = 90.0     # s: Annex stuck in Regroup with no progress toward target -> cancel
 ASTALL_REGROUP_PROG = 25.0  # u: farthest-army distance reduction that counts as progress and resets the Regroup clock
 
@@ -78,15 +79,50 @@ def build_astall(cx, helpers):
     fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='o')
     fb.op('Mov', dst=ph, src=b.field(o, 'phase'))
     fb.op('JEq', a=ph, b=b.const('i32', ACTION), offset='ph_ok')
+    fb.op('JEq', a=ph, b=b.const('i32', ENGAGE), offset='ph_ok')
     fb.op('JNotEq', a=ph, b=b.const('i32', REGROUP), offset='o')
     fb.label('ph_ok')
     fb.op('Mov', dst=tgt, src=b.call('logic.ai.AIOrder.getTarget', o))
     fb.op('JNull', reg=tgt, offset='o')
     s = b.as_a(tgt, 'ent.Structure', 'o')
     sa = b.cast(fb.get(o, 'siegeAction'), 'String')
+    # Air-only occupation siege (Mimkhelon C_Frigate 1,271s deadlock): flyers cannot occupy non-main-base structures.
+    # Cancel when 0 live ground (!isFlying) units remain in o.units (and >=1 live flyer) and our faction does not
+    # already occupy s; Main Base HP attacks (get_isMainBase or sa == null) are left untouched.
+    fb.op('JNull', reg=sa, offset='air_ok')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='air_ok')
+    sg_a = b.field(s, 'siege')
+    fb.op('JNull', reg=sg_a, offset='air_ok')
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg_a), b=fac, offset='air_ok')
+    au_u = b.field(o, 'units')
+    fb.op('JNull', reg=au_u, offset='air_ok')
+    au_len = b.field(au_u, 'length')
+    fb.op('JSLte', a=au_len, b=zi, offset='air_ok')
+    fb.op('Mov', dst=ucnt, src=zi)
+    fb.op('Mov', dst=ui, src=zi)
+    b.loop_head('air_u')
+    fb.op('JSGte', a=ui, b=au_len, offset='air_ud')
+    aud = b.call('hl.types.ArrayObj.getDyn', au_u, ui)
+    fb.op('Incr', dst=ui)
+    fb.op('JNull', reg=aud, offset='air_u')
+    aua = b.as_a(aud, 'ent.Unit', 'air_u')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', aua), offset='air_u')
+    fb.op('JFalse', cond=b.call('ent.Unit.isFlying', aua), offset='air_ok')
+    fb.op('Incr', dst=ucnt)
+    fb.op('JAlways', offset='air_u')
+    fb.label('air_ud')
+    fb.op('JSLte', a=ucnt, b=zi, offset='air_ok')
+    fb.op('Mov', dst=age, src=zero)
+    fb.op('Mov', dst=cost, src=zero)
+    fb.op('Call2', dst=au, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac,
+          arg1=b.const('i32', RES_AUTHORITY))
+    fb.op('Mov', dst=why, src=fb.string('air_only'))
+    fb.op('JAlways', offset='ast_do')
+    fb.label('air_ok')
     fb.op('JEq', a=ph, b=b.const('i32', REGROUP), offset='ast_rg')
     b.call('haxe.ds.ObjectMap.remove', mrg, fb.dyn(o))
     b.call('haxe.ds.ObjectMap.remove', mrd, fb.dyn(o))
+    fb.op('JNotEq', a=ph, b=b.const('i32', ACTION), offset='o')
     fb.op('JNull', reg=sa, offset='o')
     fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Annex'))), b=zi, offset='o')
     sg = b.field(s, 'siege')

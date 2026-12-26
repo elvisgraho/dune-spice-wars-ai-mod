@@ -14,7 +14,7 @@ from rules.bkcamp.capkeep import (_untarget_left, bait_free_pay, bait_rank, bait
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.gohelper import emit_pri_foot_guard
-from rules.bkcamp.vleg import BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, footgo_sup_guard
+from rules.bkcamp.vleg import BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, ff_trickle_hold, footgo_sup_guard
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
                                     vs_open, vs_p0_yield, vs_power, vs_rank, vs_shift, vs_skip_check, vs_solo_bait_cand,
                                     vs_solo_bait_init, vs_turret, vs_wait_check, vs_walk, vs_xthrottle)
@@ -905,7 +905,7 @@ def _emit_muster(c):
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, be, ffv, ffpa, ffpk, ffpw, pxa, pxb)
     fb.op('JNotNull', reg=ffv, offset='fs_go')
-    vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk)  # level 2, phase 0, no chain village and the entry bar unmet: the leader's strike village instead of idling
+    vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, ph=ph, spo=spo, spq=spq, pm=pm, dd=dd, kkill=c.kkill, fsv=fsv, my=my, mlen=mlen, helpers=helpers, new_ids=c.new_ids, void=c.void)
     # a partner's siege to back (`fsv`, set only outside attrition or in a village strike) keeps the muster: the pick yielded to it (`footx` why 1)
     # and the armies standing at the village stay claimed, one owner across the switch from our own capture of it to backing it. Tested before
     # the attrition exit: 153731 Atreides' Eyno capture (`footcap` jc 357k, 12 of 15 armies in the ring, claim won over a Patrol) ended `footx`
@@ -1181,9 +1181,9 @@ def _emit_muster(c):
     _ff_shuttle_dispatch(fb, b, cx, helpers, add, at, fac, x, ffv, mufly, orders, ctrl, 'mu', new_ids=c.new_ids, tmp=ok)
     ffxd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffxd, src=b.call('ent.Entity.getDistTo', x, ffv))
-    # not launched yet (above): to the gathering point; there, or already at the village, it waits
-    fb.op('JTrue', cond=ffgo, offset='mu_ffl')
+    ff_trickle_hold(fb, b, cx, helpers, fac, x, ffv, ffgo, ffxd, gpx, gpy, mufly, 'mu_ffl', 'mu_ffp', new_ids=c.new_ids, tmp=ok)
     fb.op('JSLte', a=ffxd, b=b.const('f64', BC_AT_RING), offset='mu_ffh')
+    fb.label('mu_ffp')
     _dist2(fb, b, x, gpx, gpy, gpq, gpd)
     fb.op('JSLte', a=gpq, b=b.const('f64', BC_AT_RING * BC_AT_RING), offset='mu_ffh')
     _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu_ffh')

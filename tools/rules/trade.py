@@ -1159,7 +1159,7 @@ def build_spice_hold(cx, helpers, new_ids):
     = production to the tax plus the pool, pool, rem, pd, stk, cost) says so."""
     from rules.blackmarket import _offer  # here: the black market module is a sibling rule, not an import of this one
     from rules.opsbrain.slots import _assassination
-    from rules.spicearb import emit_spice_arb
+    from rules.spicearb import ARB_MIN_SPD, emit_spice_arb
     spice_q, sol_q = _offer()
     site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkSpiceExchange')
     fb = FB(cx, [cx.t('logic.ai.ResourceManager')], cx.t('void'))
@@ -1186,8 +1186,8 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('JNull', reg=st, offset='van_raw')
     fb.op('SDiv', dst=pd, a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', 0)), b=b.const('f64', DAY))
     fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=b.field(st, 'time'))
-    fb.op('JSGt', a=pd, b=zero, offset='pd_ok')
-    fb.op('JSGt', a=rem, b=b.const('f64', TR_WINDOW), offset='end')  # sandworm recall outside tax window: preserve tradeRatio
+    fb.op('JSGt', a=pd, b=b.const('f64', ARB_MIN_SPD / DAY), offset='pd_ok')
+    fb.op('JSGt', a=rem, b=b.const('f64', TR_WINDOW), offset='end')  # recall/zero prod outside tax window: preserve tradeRatio
     fb.label('pd_ok')
     fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))
     fb.op('Sub', dst=need, a=cost, b=stock)
@@ -1197,7 +1197,7 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('JSGte', a=buf, b=need, offset='bufok')
     fb.op('Mov', dst=buf, src=need)
     fb.label('bufok')
-    fb.op('JSLte', a=rem, b=zero, offset='van_raw')
+    fb.op('JSLte', a=rem, b=zero, offset='end')  # tax settling this frame: preserve tradeRatio across reset
     fb.op('Mul', dst=cov, a=pd, b=rem)  # what production brings before the tax
     # ---- what the partners can spare: their Spice above their own tax, TR_SHARE of it, rivals not at war with us
     fb.op('Mov', dst=pool, src=zero)
@@ -1254,7 +1254,8 @@ def build_spice_hold(cx, helpers, new_ids):
         fb.op('Mov', dst=zr, src=zero)
     fb.label('arb')
     emit_spice_arb(fb, b, cx, helpers, fac, cm, st, cost, stock, pd, want, tr, 'end', new_ids=new_ids)
-    # `aimod_sparb` abstained (raw_spd <= ARB_MIN_SPD or missing spiceReport): run vanilla and preserve `want` floor.
+    # `aimod_sparb` abstained: preserve tradeRatio on idle/recalled harvesters (no vanilla 0%/100% snap); else run vanilla + `want` floor.
+    fb.op('JSLte', a=pd, b=b.const('f64', ARB_MIN_SPD / DAY), offset='end')
     fb.op('Call1', dst=void, fun=site.df['fun'].value, arg0=0)
     fb.op('JSLte', a=want, b=zero, offset='end')
     fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))

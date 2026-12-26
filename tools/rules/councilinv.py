@@ -90,8 +90,14 @@ CN_SURP_MIN_KEEP = 65.0      # minimum tactical Influence floor kept when invest
 CN_SURP_STOCK_KEEP = 0.40    # share of current Influence stock kept as tactical reserve (instead of 0.75 * max_cap)
 CN_CHARTER_MIN_KEEP = 25.0   # relaxed tactical floor for high-ROI charters when WAR_RESERVE == 0 and obj == 'none'
 CN_CHARTER_STOCK_KEEP = 0.20 # relaxed stock keep share for high-ROI charters when WAR_RESERVE == 0 and obj == 'none'
-CN_CHARTER_ADD_MAX = 160.0 # max extra Influence to win a high-ROI charter (CouncilSpeaker / CouncilEye / WaterSellerUnion)
-CN_ROI_ADD_MAX = 90.0     # max extra Influence to win a high-ROI bonus resolution
+CN_CHARTER_ADD_MAX = 160.0   # base max extra Influence to win a high-ROI charter (scaled up dynamically near cap)
+CN_CHARTER_CAP_KEEP = 80.0   # Influence reserve kept by dynamic charter cap when stock < CN_CHARTER_HI_INF
+CN_CHARTER_HI_INF = 220.0    # Influence stock threshold using tighter CN_CHARTER_HI_KEEP for high-ROI charters
+CN_CHARTER_HI_KEEP = 60.0    # ... keep buffer when stock >= CN_CHARTER_HI_INF (e.g. 285 -> up to 225 Inf)
+CN_SURP_OVF_INF = 260.0      # high surplus Influence floor: bypass conservative rival ceiling & relax charter keep
+CN_SURP_OVF_SHARE = 0.65     # competitive ballot share against rival's 100%-of-cap ceiling when stock >= CN_SURP_OVF_INF
+CN_ROI_ADD_MAX = 90.0        # base max extra Influence to win a high-ROI bonus resolution
+CN_ROI_OVF_KEEP = 180.0      # Influence reserve kept when scaling ROI bonus budget at stock >= CN_SURP_OVF_INF
 CN_ROI_CHARTERS = ('CouncilSpeaker', 'CouncilEye', 'WaterSellerUnion', 'CouncilJudge')
 CN_ROI_BONUSES = ('TaxNegociations', 'ImperialIntelligence', 'ImperialPropaganda', 'InfrastructureValidations', 'MilitaryService')
 CN_NEG_RAMP_SH = 0.08     # leading rival's CHOAM share ratio (>= 8%) that triggers elevated CHOAMNegotiations contest
@@ -245,6 +251,11 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     emit_ballot_votes(fb, b, cx, lm, x, pus)
     fb.op('Add', dst=pco, a=pco, b=b.const('f64', CN_TIE_VOTES + 1))
     fb.op('JSGte', a=pus, b=pco, offset=pred)
+    ch_lset = _uid('cvcl')
+    fb.op('JSLt', a=stock, b=b.const('f64', CN_SURP_OVF_INF), offset=ch_lset)
+    fb.op('Mul', dst=cv, a=pco, b=b.const('f64', CN_SURP_OVF_SHARE))
+    fb.op('JSGte', a=pus, b=cv, offset=pred)
+    fb.label(ch_lset)
     fb.op('Mov', dst=chlose, src=one)
     fb.label(pred)
     b.loop_head(loop)
@@ -401,7 +412,16 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     emit_ballot_votes(fb, b, cx, lm, x, us)
     fb.op('Sub', dst=us, a=us, b=cost)
     fb.op('Add', dst=orv, a=orv, b=b.const('f64', CN_TIE_VOTES + 1))
-    fb.op('JSLt', a=us, b=orv, offset=done)
+    # When sitting on high surplus Influence (`stock >= CN_SURP_OVF_INF`, 260+) on a non-Governor charter (`kid != gk`),
+    # `orv` is the rival's theoretical 100%-of-cap ceiling (rarely spent on one non-Gov charter); allow spending surplus
+    # above `fl` whenever our post-click ballot votes remain competitive (`us >= orv * CN_SURP_OVF_SHARE`, Match #53).
+    rv_ok = _uid('cvro')
+    fb.op('JSGte', a=us, b=orv, offset=rv_ok)
+    fb.op('JSLt', a=stock, b=b.const('f64', CN_SURP_OVF_INF), offset=done)
+    fb.op('JEq', a=b.call('String.__compare', gk, kid), b=zi, offset=done)
+    fb.op('Mul', dst=cv, a=orv, b=b.const('f64', CN_SURP_OVF_SHARE))
+    fb.op('JSLt', a=us, b=cv, offset=done)
+    fb.label(rv_ok)
     # ---- the plan is live (the target is set, the surplus pays its clicks and the contest is not lost): posted for rules/mainrank.py
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, CN_PLAN), fb.dyn(x), fb.dyn(b.field(st, 'time')))
     # ---- the clicks, in one pass (the yield falls a day's worth with every pass): stop at the target and its lead, when the
@@ -940,7 +960,9 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     _step_up(opp_safe, want_s)
     fb.op('JSLte', a=want_s, b=mine_self, offset=lp)
     _step_up(opp_min, want_m)
-    # Influence budget by tier: CHOAMNegotiations scaled by rival CHOAM share; charters 160; ROI bonuses 90
+    # Influence budget by tier: CHOAMNegotiations scaled by rival CHOAM share; charters dynamically scaled with stock
+    # (`max(160, stock - 80)` or `stock - 60` at `stock >= 220`); ROI bonuses 90 (or `stock - 180` at `stock >= 260`).
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     bdone, t1b, t2b = _uid('cnbd'), _uid('cnt1'), _uid('cnt2')
     fb.op('JEq', a=tier, b=one, offset=t1b)
     fb.op('JEq', a=tier, b=two, offset=t2b)
@@ -964,12 +986,27 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     fb.op('JAlways', offset=bdone)
     fb.label(t1b)
     fb.op('Mov', dst=max_add, src=b.const('f64', CN_CHARTER_ADD_MAX))
+    t1_hi, t1_sub, t1_ok = _uid('cnt1h'), _uid('cnt1s'), _uid('cnt1o')
+    fb.op('JSGte', a=stock, b=b.const('f64', CN_CHARTER_HI_INF), offset=t1_hi)
+    fb.op('Sub', dst=q, a=stock, b=b.const('f64', CN_CHARTER_CAP_KEEP))
+    fb.op('JAlways', offset=t1_sub)
+    fb.label(t1_hi)
+    fb.op('Sub', dst=q, a=stock, b=b.const('f64', CN_CHARTER_HI_KEEP))
+    fb.label(t1_sub)
+    fb.op('JSLte', a=q, b=max_add, offset=t1_ok)
+    fb.op('Mov', dst=max_add, src=q)
+    fb.label(t1_ok)
     fb.op('JAlways', offset=bdone)
     fb.label(t2b)
     fb.op('Mov', dst=max_add, src=b.const('f64', CN_ROI_ADD_MAX))
+    t2_ok = _uid('cnt2o')
+    fb.op('JSLt', a=stock, b=b.const('f64', CN_SURP_OVF_INF), offset=t2_ok)
+    fb.op('Sub', dst=q, a=stock, b=b.const('f64', CN_ROI_OVF_KEEP))
+    fb.op('JSLte', a=q, b=max_add, offset=t2_ok)
+    fb.op('Mov', dst=max_add, src=q)
+    fb.label(t2_ok)
     fb.label(bdone)
     # Reserve floor: always honor BREAK_RESERVE, active WAR_RESERVE, and CN_RESERVE; for ROI tiers also keep tactical floor
-    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     fb.op('Mov', dst=rsv, src=zf)
     nbk, nwr, cwr, ncn, nrfl = (_uid(p) for p in ('cnbk', 'cnwr', 'cncw', 'cncn', 'cnrf'))
     _map_val(fb, b, cx, _global_map(fb, b, cx, BREAK_RESERVE), fac, nbk, dst=q)
@@ -1004,10 +1041,12 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     fb.op('Mov', dst=rsv, src=q)
     fb.label(ncn)
     fb.op('JEq', a=tier, b=zi, offset=nrfl)
-    nrf_std, nrf_chk = _uid('cnrs'), _uid('cnrc')
+    nrf_std, nrf_rel, nrf_chk = _uid('cnrs'), _uid('cnrr'), _uid('cnrc')
     fb.op('JNotEq', a=tier, b=one, offset=nrf_std)
     fb.op('JNotEq', a=has_wr, b=zi, offset=nrf_std)
-    fb.op('JNotEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('none'))), b=zi, offset=nrf_std)
+    fb.op('JEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('none'))), b=zi, offset=nrf_rel)
+    fb.op('JSLt', a=stock, b=b.const('f64', CN_SURP_OVF_INF), offset=nrf_std)
+    fb.label(nrf_rel)
     fb.op('Mul', dst=q, a=stock, b=b.const('f64', CN_CHARTER_STOCK_KEEP))
     fb.op('JSGte', a=q, b=b.const('f64', CN_CHARTER_MIN_KEEP), offset=nrf_chk)
     fb.op('Mov', dst=q, src=b.const('f64', CN_CHARTER_MIN_KEEP))
