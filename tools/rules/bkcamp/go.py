@@ -12,6 +12,9 @@ from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B
 from rules.bkcamp.gohelper import (BC_DEPLOY_LEAD, BC_KS_DA_FLOOR, BC_KS_SPD_MAX, BC_KS_SPD_MIN, BC_STAGE_HOLD_P,  # noqa: F401
                                      _emit_da, _emit_gfar_hold, _emit_go_bait_kfl, _emit_go_far_shuttle, _emit_go_shuttle,
                                      _emit_solo_kfl, _emit_walk_time, emit_last_gasp, emit_last_gasp_why)
+from rules.join import _is_assassin
+from rules.leave import can_hit_target
+from rules.shipbrain import ship_micro_block
 
 BC_AP_STEP = 25      # strike point: staging -> base line sampled this often (our land's edge, deep desert)
 BC_APPROACH = 250    # go: strike point this far from B (outside range-80 guns), on our staging side
@@ -46,6 +49,19 @@ BC_KS_SOLO_LOW_HP = 0.35     # base lifeRatio at or below which non-urgent solo 
 BC_KS_SOLO_PM_K = 0.55       # solo ring bar share of own Pm_post (blocks splinter commit while rest is at home)
 
 
+def _skip_bk_excluded(fb, b, cx, army, be, now, skip_lbl):
+    """Skip Assassins, `shpaf`/`shpret`-locked ships, deployed flyers (`C_Frigate_Deployed`), and AA-only frigates."""
+    _is_assassin(fb, b, cx, army, skip_lbl)
+    ship_micro_block(fb, b, cx, army, now, skip_lbl)
+    u = _uid('bkx')
+    fb.op('JFalse', cond=b.call('ent.Unit.isFlying', army), offset=u + 'nf')
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', army), offset=skip_lbl)
+    fb.label(u + 'nf')
+    fb.op('JFalse', cond=b.call('ent.Unit.isFrigate', army), offset=u + 'ok')
+    can_hit_target(fb, b, cx, army, be, skip_lbl)
+    fb.label(u + 'ok')
+
+
 def _emit_go_claim_renewal(c, gfar_hold):
     """Keep campaign armies within staging radius claimed; returns `(gcr, gca)` (`gca` kept for campaign_probe)."""
     (_ours_claimed, b, bcmc, be, cx, fac, fb, free, helpers, mlen, my, ok, orders, stg, t, void) = _take(
@@ -64,6 +80,7 @@ def _emit_go_claim_renewal(c, gfar_hold):
     gck = fb.reg(cx.t('i32'))
     gca = _army_loop(fb, b, my, mlen, gck, 'gcl', 'gcd')
     fb.op('JNotNull', reg=b.field(gca, 'harvestComponent'), offset='gcl')
+    _skip_bk_excluded(fb, b, cx, gca, be, t, 'gcl')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', gca, be), b=gcr, offset='gcl')
     fb.op('Call2', dst=ok, fun=free, arg0=gca, arg1=orders)
     fb.op('JTrue', cond=ok, offset='gc_ok')
@@ -215,6 +232,7 @@ def _emit_go(c):
     y = _army_loop(fb, b, my, mlen, j, 'ga', 'gad')
     fb.op('Mov', dst=gmyw, src=zero)
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='ga')
+    _skip_bk_excluded(fb, b, cx, y, be, t, 'ga')
     y_d, t_dg = fb.dyn(y), fb.dyn(t)
     f_at2, f_app60, f_ra = (b.const('f64', BC_KS_AT * BC_KS_AT), b.const('f64', BC_APPROACH + 60),
                             b.const('f64', BC_KS_RING + BC_KS_AT))
@@ -263,6 +281,9 @@ def _emit_go(c):
     # Pre-undeploy idle/non-fighting campaign deployables far from B during muster/pre-departure so they march on time.
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset='ga_undd')
     fb.op('JFalse', cond=b.call('ent.Unit.canUndeploy', y), offset='ga_undd')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', y), offset='ga_undd')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFrigate', y), offset='ga_undd')
+    ship_micro_block(fb, b, cx, y, t, 'ga_undd')
     fb.op('Mov', dst=ye_u, src=y)
     fb.op('Add', dst=gu_r, a=b.call('ent.Entity.get_attackRange', ye_u), b=b.const('f64', BC_UNDEPLOY_PAD))
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ye_u, be), b=gu_r, offset='ga_undd')

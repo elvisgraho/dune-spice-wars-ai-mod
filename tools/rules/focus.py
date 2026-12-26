@@ -174,8 +174,10 @@ def focus_pref(fb, b, cx, fac, m):
 
 def build_focus(cx, helpers):
     """aimod_focus(mil, dt) (see the module doc)."""
-    from rules.micro import flee_owned  # lazy: micro.py reads this module's helpers
     from rules.bkcamp.shared import BC_ARR_RING, BC_KS_AT  # lazy: shared.py imports micro, which imports this module
+    from rules.join import _is_assassin
+    from rules.micro import flee_owned  # lazy: micro.py reads this module's helpers
+    from rules.shipbrain import ship_micro_block
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
@@ -207,6 +209,14 @@ def build_focus(cx, helpers):
 
     def fmap_get(name, key, dst=None, missing='end'):
         return _map_val(fb, b, cx, fk[name], key, missing, dst)
+
+    def skip_owned(army, skip):
+        _is_assassin(fb, b, cx, army, skip)
+        ship_micro_block(fb, b, cx, army, t, skip)
+        ok_df = _uid('fndf')
+        fb.op('JFalse', cond=b.call('ent.Unit.isFlying', army), offset=ok_df)
+        fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', army), offset=skip)
+        fb.label(ok_df)
 
     # ---- pass 0: last pass's assignments are remembered (`fgr` army -> its structure: released below unless assigned again), then all stamps cleared
     k0 = fb.reg(cx.t('i32'))
@@ -253,8 +263,7 @@ def build_focus(cx, helpers):
             b.call('haxe.ds.ObjectMap.set', fk[name], fb.dyn(M), fb.dyn(val))
         fb.label(E('rh'))
         if order is not None:
-            # Engine occupation state (SiegeComponent.updateOccupyingArmies / updateOccupationContenders):
-            # occupation range is post-radius 20 (`occupiedStructure == M` / `contestingStructure == M`), not CAPL_R=60.
+            # Engine occupation state (post-radius 20: occupiedStructure/contestingStructure == M, not CAPL_R=60).
             our_occ, occ_cont = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
             fb.op('Bool', dst=our_occ, value=False)
             fb.op('Bool', dst=occ_cont, value=False)
@@ -299,6 +308,7 @@ def build_focus(cx, helpers):
         fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=E('m'))
         # Campaign first, then newest order. A stale second membership cannot overwrite its commands.
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', fgg, fb.dyn(a)), offset=E('m'))
+        skip_owned(a, E('m'))
         ae = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=ae, src=a)
         held = fb.reg(cx.t('bool'))
@@ -336,8 +346,7 @@ def build_focus(cx, helpers):
             fb.op('Incr', dst=n_in75)
             fb.label(E('nb95'))
         if order is not None:
-            # Retain one eligible occupier (occupiedStructure == M, non-flying, preferring hasSafeRegen + max life;
-            # fallback nearest non-flying within CAPL_R) so surplus occupiers remain free to clear contest blockers.
+            # Retain one non-flying occupier on M (prefer hasSafeRegen + max life; fallback nearest <= CAPL_R).
             fb.op('JFalse', cond=our_occ, offset=E('nocc'))
             fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset=E('nocc'))
             fb.op('JNotEq', a=b.field(a, 'occupiedStructure'), b=oms, offset=E('kfb'))
@@ -359,7 +368,9 @@ def build_focus(cx, helpers):
         else:
             # Pin siege specialists: mart (artillery: range > 80, canUndeploy, HeavyDemo) and mamp (flamers within amp_pin_r).
             fb.op('JSGt', a=b.call('ent.Entity.get_attackRange', ae), b=b.const('f64', FGRP_LONGRANGE_R), offset=E('part'))
+            fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset=E('pcu_d'))
             fb.op('JTrue', cond=b.call('ent.Unit.canUndeploy', a), offset=E('part'))
+            fb.label(E('pcu_d'))
             if art_kinds or amp_kinds:
                 ak = b.cast(fb.get(a, 'kind'), 'String')
                 fb.op('JNull', reg=ak, offset=E('pfront'))
@@ -1085,6 +1096,7 @@ def build_focus(cx, helpers):
             fb.op('JTrue', cond=at_base, offset=E('wh_s'))
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mocc, fb.dyn(w)), offset=E('w'))
         fb.label(E('wh_s'))
+        can_hit_target(fb, b, cx, w, M, E('w'))
         b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(w), fb.dyn(t))
         fb.op('JAlways', offset=E('w'))
         fb.label(E('wd'))
@@ -1146,6 +1158,7 @@ def build_focus(cx, helpers):
         fb.label(E('v_mo'))
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mocc, fb.dyn(w2_)), offset=E('v'))
         fb.label(E('v_st'))
+        can_hit_target(fb, b, cx, w2_, M, E('v'))
         b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(w2_), fb.dyn(t))
         fb.op('JTrue', cond=coup_mb, offset=E('v_rd'))
         if order is None:
@@ -1181,13 +1194,13 @@ def build_focus(cx, helpers):
     cbl = _bk_target(fb, b, cx, fac, 'camp_d')
     cbb = bks.camp_base(fb, b, cx, fac, cbl, 'camp_d')
     fb.op('Mov', dst=cbase, src=cbb)
-    # Pre-commit marchers on the ring or en route must not be pulled into the base's guns or ordered to ArmySiege(cbase)
-    # before the go commits its strike (`bks.STRIKE` active); camp stays empty so group('c', ...) clears any stale focus.
+    # Pre-commit marchers stay out of camp until strike commits (`bks.STRIKE` active); empty camp clears stale focus.
     _strike_active(fb, b, cx, cbase, 'camp_d')
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     ck, cq = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
     ca = _army_loop(fb, b, my_armies, mlen, ck, 'cg', 'cgd')
     fb.op('JNotNull', reg=b.field(ca, 'harvestComponent'), offset='cg')
+    skip_owned(ca, 'cg')
     cmv = b.call('haxe.ds.ObjectMap.get', bcmc, fb.dyn(ca))
     fb.op('JNull', reg=cmv, offset='cg')
     fb.op('SafeCast', dst=cq, src=cmv)
@@ -1254,15 +1267,13 @@ def build_focus(cx, helpers):
     flee_owned(fb, b, cx, ra, t, 'rl2')
     fb.op('JAlways', offset='rl')
     fb.label('rl2')
-    # a siege on a structure of a faction we are not at war with is treason (Faction.onHostileAction): the peace that ended
-    # the group (ForcePeace, truce) must not be followed by the released army's siege (killplan 221611, g3210 -> war g3214)
+    # Avoid treason on structures of factions we are not at war with (e.g. ForcePeace/truce ended the group).
     rto = b.call('ent.Entity.get_owner', rtge)
     fb.op('JNull', reg=rto, offset='rl3')  # neutral: no status
     fb.op('JEq', a=rto, b=fac, offset='rl3')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, rto), offset='rl')
     fb.label('rl3')
-    # Never issue ArmySiege on a campaign base before the go's strike is committed (`bks.STRIKE` active), nor for a
-    # protected marcher still walking to the ring (> BC_ARR_RING + BC_KS_AT from the base: go.py owns its Move).
+    # Never issue ArmySiege on campaign base pre-strike or for marchers walking to the ring (go.py owns Move).
     fb.op('JNotEq', a=rtge, b=cbase, offset='rl_ncb')
     _strike_active(fb, b, cx, rtge, 'rl')
     fb.label('rl_ncb')
@@ -1271,6 +1282,7 @@ def build_focus(cx, helpers):
     _strike_active(fb, b, cx, rtge, 'rl')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', rae, rtge), b=b.const('f64', BC_ARR_RING + BC_KS_AT), offset='rl')
     fb.label('rl_ok')
+    can_hit_target(fb, b, cx, ra, rtge, 'rl')
     fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', rae), b=rtge, offset='rl_hold')
     _approaching_attack(fb, b, cx, ra, fb.string('ArmySiege'), rtge, 'rl_hold')
     resumed = _do_on(fb, b, cx, rae, 'ArmySiege', rtge, fac)

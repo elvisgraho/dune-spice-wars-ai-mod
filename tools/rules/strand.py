@@ -19,6 +19,7 @@ from rules.armyclaims import _campaign_owned, _pick_filter
 from rules.bkcamp.vleg import P0_STAGE_MAP, P0_STAGE_TTL
 from rules.vgate import gate_site
 from rules.commands import _move_to, _take_army
+from rules.shipbrain import ship_micro_block
 
 PATROL_MAX_D = 450    # checkPatrols: drop units farther than this from the patrol target
 SH_WALK_MAX_D = 450   # Shuttle hard refusal: max safe foot-fallback distance
@@ -131,6 +132,13 @@ def build_strand(cx, helpers, idle, unsafe):
     a = _army_loop(fb, b, my_armies, mlen, i, 'army', 'end')
     fb.op('Call2', dst=ok, fun=idle, arg0=a, arg1=orders)
     fb.op('JFalse', cond=ok, offset='army')
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', a), offset='army')
+    ship_micro_block(fb, b, cx, a, t, 'army')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFrigate', a), offset='army')
+    fb.op('JTrue', cond=b.call('ent.Unit.isShip', a), offset='army')
+    fb.op('JFalse', cond=b.call('ent.Unit.isFlying', a), offset='st_sup')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='army')
+    fb.label('st_sup')
     # a base-kill campaign army (armyclaims._campaign_owned, CLAIM_TTL) stays: a Raze cancelled in Waiting left Smugglers'
     # 15 armies orderless next to Arrakeen and this walked them home over the sand (user 2026-10-24: they stepped into
     # the deep desert, froze and retreated)

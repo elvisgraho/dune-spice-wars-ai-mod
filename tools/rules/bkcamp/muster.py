@@ -13,7 +13,9 @@ from rules.bkcamp.capkeep import (_untarget_left, bait_free_pay, bait_rank, bait
                                     skip_other_occhold, skip_own_siege_order)
 from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
+from rules.bkcamp.go import _skip_bk_excluded
 from rules.bkcamp.gohelper import emit_pri_foot_guard
+from rules.join import _is_assassin
 from rules.bkcamp.vleg import BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, ff_trickle_hold, footgo_sup_guard
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
                                     vs_open, vs_p0_yield, vs_power, vs_rank, vs_shift, vs_skip_check, vs_solo_bait_cand,
@@ -168,20 +170,11 @@ def _emit_muster(c):
     fb.label('fs_y')
     fb.op('Mov', dst=fsv, src=fse_)
     fb.label('fs_d')
-    # our own foothold capture (user 2026-10-25: Fremen could have taken Dal-nit, 102 from Smugglers' Tuek, neutral
-    # most of the match; vanilla never offers such a village: its Annex candidates lie within a few zone hops of our
-    # land): no structure of ours within BC_FOOT_NEAR of B, no partner foothold to back, Authority >= FOOT_AUTH: the
-    # nearest village (to our staging) FOOT_MIN..BC_FOOT_NEAR from B, neutral or the leader's, not deep desert, not
-    # besieged / occupied by anyone else, not claimed by another member (maps `bcffv` / `bcffvt` village -> faction /
-    # time), and our free muster power >= BC_FF_K x (the at-war armies within BC_FF_R of it + BC_FF_MIL militia): the
-    # muster armies walk to it and get doAction(ArmySiege) within BC_DR_AT; once we occupy it,
-    # startOccupationAction(Annex). Then it is our structure near B: the staging point and strike point (own land:
-    # vanilla rallies there). Log `bcamp` act footcap (tgt, P, H) / footann (r)
+    # Own foothold capture: nearest unclaimed neutral/leader village (FOOT_MIN..BC_FOOT_NEAR from B) passing
+    # Authority cost and BC_FF_K x (threat + militia) power test; armies ArmySiege -> Annex to create own staging.
     ffv = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=ffv)
-    # why the pick ended without a village (row `footx`): 0 none of the below (our own capture runs / attrition without a
-    # candidate scan), 1 a partner's foothold is backed, 3 our staging is already within BC_FOOT_NEAR, 4 no candidate passed,
-    # 5 the power test dropped it; nc candidates that reached the Annex cost test, ncost / nclaim those it (the claim) refused
+    # footx reason: 0 none/running, 1 backing partner, 3 staging <= BC_FOOT_NEAR, 4 no candidate, 5 power refused.
     ffwy = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ffwy, src=b.const('i32', 0))
     ffsn = fb.reg(cx.t('i32'))  # our armies within BC_DR_AT of the running capture's village (`footsg` n; 0: none there yet, or no capture)
@@ -306,6 +299,7 @@ def _emit_muster(c):
         ffa = _army_loop(fb, b, my, mlen, ffj, lp, lpd)
         fb.op('JNotNull', reg=b.field(ffa, 'harvestComponent'), offset=lp)
         fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ffa), offset=lp)
+        _is_assassin(fb, b, cx, ffa, lp)
         fb.op('Call2', dst=ok, fun=free, arg0=ffa, arg1=orders)
         fb.op('JTrue', cond=ok, offset=lp + '_ok')
         _ours_claimed(ffa, lp + '_ok', lp + '_nf')
@@ -944,6 +938,7 @@ def _emit_muster(c):
     ffga = _army_loop(fb, b, my, mlen, ffgj, 'ffgl', 'ffgld')
     fb.op('JNotNull', reg=b.field(ffga, 'harvestComponent'), offset='ffgl')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ffga), offset='ffgl')
+    _is_assassin(fb, b, cx, ffga, 'ffgl')
     # The pack may count only armies that its executor can actually send.
     fb.op('Call2', dst=ok, fun=free, arg0=ffga, arg1=orders)
     fb.op('JTrue', cond=ok, offset='ffgl_free')
@@ -988,10 +983,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=fgw, offset='ffgz_d')
     fb.op('Mov', dst=fgz, src=b.call('world.World.getZoneAt', fgw, gpx, gpy))
     fb.label('ffgz_d')
-    # the refill gate projects the walk to where the muster sends the army: our capture village (or the partner's foothold we
-    # back), else the base. Projected to the base, Harkonnen / Smugglers (a base 700-800 off their land) were refused every pass
-    # (`skip refill` 308 / 216, killplan 20261217-151125), so no army was claimed, the pack K never formed and `footcap` on
-    # Zay-dak (10 rows, g850-1140) never reached `footgo`: the capture is a short walk off our land, the base is not
+    # Project refill walk to capture/partner target when active, else base `be`.
     mgt = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=mgt, src=be)
     fb.op('JNotNull', reg=ffv, offset='mgt_f')
@@ -1001,10 +993,7 @@ def _emit_muster(c):
     fb.label('mgt_f')
     fb.op('Mov', dst=mgt, src=ffv)
     fb.label('mgt_d')
-    # kit wait release (phase.py `kit_gate`, relo / relq): the staging muster holds armies up to this member's share of the go bar
-    # (relq, power; the member's array order, stable pass to pass); the rest are not claimed, so vanilla's Annex / raid / discovery /
-    # defense picks take them. They are claimed again once the release ends (the next pass without relo), and a free one near the
-    # base still counts in M. A capture / foothold-backing muster keeps all its armies. `rhd` = power held, `nrl` = armies freed
+    # Kit-wait release (phase.py relo/relq): hold up to member's share of go bar; leave rest unclaimed.
     rhd, nrl = fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=rhd, src=zero)
     fb.op('Mov', dst=nrl, src=b.const('i32', 0))
@@ -1024,10 +1013,9 @@ def _emit_muster(c):
     fb.op('Mov', dst=ngm, src=b.const('f64', 1 << 30))
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
+    _skip_bk_excluded(fb, b, cx, x, be, t, 'mu')
     mufly = b.call('ent.Unit.isFlying', x)
-    # a Cease Fire on the base's zone holds the go (cfhold.py): a protected marcher of this go (`cfm`) is pulled off enemy ground by
-    # this pass. Its record is the go's, so its claim renews at the assault's priority (below) and the gates that would leave it
-    # standing there (refill, kit release, spare, a stale stamp) do not apply: the walk to staging is the refill
+    # Cease Fire hold (cfhold.py): pull protected marchers (`cfm`) off enemy ground at P_RAZE, bypassing gates.
     cfm = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=cfm, value=False)
     fb.op('JFalse', cond=cfh, offset='mcf_d')

@@ -146,20 +146,20 @@ def _micro_site(cx, helpers, new_ids, site, name, rs_blk=None):
 
 
 def _assassin_attack_pre(cx, fb, b, skip):
-    """The Attack site's Assassin protection (traps its own errors; sets `skip`): ALL Assassins (`Assassin_Trait` or
-    kind Assassin / Assassin_Resolution / Assassin_Conquest) unconditionally skip `unitMicroManagement` `ArmyFight`
-    diversion so neither active nor idle/pre-trained Assassins waste themselves on stray enemies/militia
-    (`Disband_AfterArmyAttacks_Flat = 1`; `celldef` calls `_do_on` directly and never uses `unitMicroManagement`)."""
+    """Block `unitMicroManagement` `ArmyFight`/`ArmySiege` for all Assassins (`Assassin_Trait` or Assassin* kinds)
+    so they never suicide on enemies or Main Bases (`celldef` calls `_do_on` directly)."""
     g = fb.try_()
-    done, is_asn = _uid('asnp_d'), _uid('asnp_y')
+    done, chk, is_asn = _uid('asnp_d'), _uid('asnp_c'), _uid('asnp_y')
     fb.op('JNull', reg=0, offset=done)
     fb.op('JNull', reg=1, offset=done)
-    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset=done)
+    zi = b.const('i32', 0)
+    fb.op('JEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=zi, offset=chk)
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmySiege'))), b=zi, offset=done)
+    fb.label(chk)
     army = b.as_a(0, 'ent.Army', done)
     _has_trait(fb, b, cx, army, 'Assassin_Trait', is_asn)
     kd = b.field(army, 'kind')
     fb.op('JNull', reg=kd, offset=done)
-    zi = b.const('i32', 0)
     for nm in ('Assassin', 'Assassin_Resolution', 'Assassin_Conquest'):
         fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(nm))), b=zi, offset=is_asn)
     fb.op('JAlways', offset=done)
@@ -608,25 +608,23 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.label('fc_set')
     fb.op('Mov', dst=focus_zone, src=fcz)  # publish only if this army actually gets the order
     fb.label('fc_d')
-    # Hard plane/combo guard on every ArmyFight (covers vanilla picks, structure targets, and any path bypassing aimod_leave)
-    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset='af_ok')
+    # Hard plane/combo guard on ArmyFight & ArmySiege (blocks AA-only C_Frigate from ArmySiege on ground structures)
+    fb.op('JEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmyFight'))), b=b.const('i32', 0), offset='af_chk')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('ArmySiege'))), b=b.const('i32', 0), offset='af_ok')
+    fb.label('af_chk')
     can_hit_target(fb, b, cx, army, te, 'af_no')
     fb.op('JAlways', offset='af_ok')
     fb.label('af_no')
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='chk_d')
     fb.label('af_ok')
-    # one owner across fights (an army in two fights got a Flee Move from one and an
-    # ArmyFight from the other every tick): fleeing = an accepted Flee Move (maps `fmt` / `fmx` / `fmy`, at most FLEE_OWN_MAX s
-    # old) to a point the army hasn't reached (FLEE_ARRIVE_R) -> no attack. The Flee site is not called while the army
-    # already walks there, so a send-time window (4 s) let one ArmyFight through every ATK_RESEND_T: it reset the
-    # movement mode and the Flee Move went out again in the same tick (Fremen 7702, 23823: x24 in match 2026-12-17 00:41)
+    # One owner across fights: while an accepted Flee Move (`fmt`/`fmx`/`fmy`, <= FLEE_OWN_MAX s) is unreached
+    # (> FLEE_ARRIVE_R), refuse Attack from another fight so movement mode is not reset (Fremen 7702/23823).
     flee_owned(fb, b, cx, army, t, 'nfl')
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='chk_d')
     fb.label('nfl')
-    # the capture leash (spos.py) owns an occupier it walks back to the village until it gets there: it won every race
-    # against micro's ArmyFight only by luck of the clock (both waited 4 s); chasing a runner out of the range is what it exists to stop
+    # Capture leash (spos.py) owns an occupier walking back to its village until arrival.
     flee_owned(fb, b, cx, army, t, 'ncl', ('clt', 'clx', 'cly'))
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='chk_d')

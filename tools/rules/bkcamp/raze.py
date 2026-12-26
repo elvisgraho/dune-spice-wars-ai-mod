@@ -4,7 +4,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
-from rules.bkcamp.go import BC_APPROACH, BC_KS_AT, BC_KS_RING
+from rules.bkcamp.go import BC_APPROACH, BC_KS_AT, BC_KS_RING, _skip_bk_excluded
 from rules.bkcamp.gohelper import emit_coup_ready, emit_coup_refill
 from rules.leave import can_hit_target, divert_log
 from rules.focus import focus_assigned, struct_amp_units
@@ -188,6 +188,7 @@ def _emit_raze(c):
     ddep = fb.reg(cx.t('bool'))
     dx_ = _army_loop(fb, b, garr, b.field(garr, 'length'), dk, 'dr', 'drd')
     fb.op('JNotNull', reg=b.field(dx_, 'harvestComponent'), offset='dr')
+    _skip_bk_excluded(fb, b, cx, dx_, be, t, 'dr')
     # a wave member in the campaign's own en-route strike (strike.py pass 3, map `strc`) is neither sent nor released: `_ready_gate` reads its
     # strike as `hold` and the release below (`bcmem loss hold`) ended the strike `owner` a second later (go.py's march loop, killplan
     # 20261218-005819). It keeps its membership; the strike hands the army back when it ends

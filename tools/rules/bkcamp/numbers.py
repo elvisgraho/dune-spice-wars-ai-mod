@@ -5,6 +5,8 @@ from rules import bkstate as bks
 from rules.micro import flee_owned
 from rules.focus import struct_amp_units
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.join import _is_assassin
+from rules.leave import can_hit_target
 
 BC_FC_T = 120        # s: the base's defense = the battle forecast's their side at it over this window
 BC_D_FRESH = 30      # s: a member's posted defense reading counts this long
@@ -189,6 +191,11 @@ def _emit_numbers(c):
     fb.op('JNull', reg=ao, offset='ma')
     fb.op('JEq', a=ao, b=ld, offset='ma')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='ma')
+    _is_assassin(fb, b, cx, a, 'ma')
+    u_fg = _uid('mafg')
+    fb.op('JFalse', cond=b.call('ent.Unit.isFrigate', a), offset=u_fg)
+    can_hit_target(fb, b, cx, a, be, 'ma')
+    fb.label(u_fg)
     fb.op('JEq', a=ao, b=fac, offset='mcount')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ao), offset='ma')  # not a partner of ours
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, ao, ld), offset='ma')

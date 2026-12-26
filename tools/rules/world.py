@@ -5,6 +5,20 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_split, _claimed, _bk_target
 from rules.intel import _ghost, _seen_map
 
+ASSASSIN_KINDS = ('Assassin', 'Assassin_Resolution', 'Assassin_Conquest')
+
+
+def _is_assassin(fb, b, cx, army, yes):
+    """Jump to `yes` when `army` carries `Assassin_Trait` or has an Assassin unit kind."""
+    no = _uid('nasn')
+    _has_trait(fb, b, cx, army, 'Assassin_Trait', yes)
+    kd = b.field(army, 'kind')
+    fb.op('JNull', reg=kd, offset=no)
+    zi = b.const('i32', 0)
+    for nm in ASSASSIN_KINDS:
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(nm))), b=zi, offset=yes)
+    fb.label(no)
+
 
 def build_pw(cx):
     """aimod_pw(army) -> its power (HPowerScore.singlePowerScore of its unitCombatStats), the same value for every caller
@@ -403,6 +417,7 @@ def build_free(cx, pw, min_life=MIN_LIFE, min_supply=MIN_SUPPLY, resupply_ok=Fal
     fb.op('JTrue', cond=b.field(0, 'isMilitia'), offset='no')
     fb.op('JTrue', cond=b.call('ent.Entity.isTransported', 0), offset='no')
     fb.op('JNotNull', reg=b.field(0, 'harvestComponent'), offset='no')  # harvesters (Fremen: armies, pw > 0)
+    _is_assassin(fb, b, cx, 0, 'no')
     # sent off the sand by worm-flee within WORM_HOLD s, or fight-retreated (fled) within RLOCK_FLEE_T s
     wf = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfled'), fb.dyn(0))
     fb.op('JNull', reg=wf, offset='wf_ok')

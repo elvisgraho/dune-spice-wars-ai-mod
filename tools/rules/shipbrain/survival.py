@@ -1,11 +1,21 @@
 """Per-ship & per-frigate survival, early disengage, hysteresis healing, and MainBase standoff logic."""
-from rules.common import *  # noqa: F401,F403
 from rules.commands import _move_to
+from rules.common import *
 from rules.shipbrain import (
-    SHIP_AF_DEPLOY_HP, SHIP_AF_LOCK_MAP, SHIP_AF_THREAT_R,
-    SHIP_FRIG_FLEE, SHIP_FRIG_FLEE_HOT, SHIP_LIGHT_FLEE, SHIP_LIGHT_FLEE_HOT,
-    SHIP_MB_STANDOFF, SHIP_REJOIN, SHIP_RET_LOCK_MAP,
-    _get_strip_orders_fn, _kind_eq, _skip_non_ship, _try_undeploy_ship,
+    SHIP_AF_DEPLOY_HP,
+    SHIP_AF_LOCK_MAP,
+    SHIP_AF_THREAT_R,
+    SHIP_FRIG_FLEE,
+    SHIP_FRIG_FLEE_HOT,
+    SHIP_LIGHT_FLEE,
+    SHIP_LIGHT_FLEE_HOT,
+    SHIP_MB_STANDOFF,
+    SHIP_REJOIN,
+    SHIP_RET_LOCK_MAP,
+    _get_strip_orders_fn,
+    _kind_eq,
+    _skip_non_ship,
+    _try_undeploy_ship,
 )
 
 SHIP_HOT_MB_R = 85.0        # Enemy MainBase danger radius raising disengage HP threshold
@@ -15,6 +25,9 @@ SHIP_HOT_TURRET_R = 85.0    # Enemy F_Special_2 anti-air turret danger radius fo
 SHIP_SAFE_THREAT_R = 110.0  # Clear-threat distance around retreat destination (triggers free self-regen)
 SHIP_BACKOFF_D = 112.0      # Target standoff distance from enemy MainBase when stepping back (> 105u)
 SHIP_GROUND_SCREEN_R = 85.0  # Friendly ground-screen check radius around enemy MainBase
+SHP_RDST_MAP = 'shprdst'    # army -> cached safe retreat ent.Structure while disengaging
+SHP_AFCD_MAP = 'shpafcd'    # army -> game time C_Frigate_Deployed was last undeployed (25s redeploy cooldown)
+SHIP_AF_UNDEP_CD = 25.0     # s: minimum cooldown before re-deploying / marching to deploy C_Frigate
 
 
 def _build_enemy_mb_near(cx, new_ids):
@@ -199,6 +212,7 @@ def _build_safe_retreat_pt(cx, helpers, new_ids):
     """Cached standalone HL helper: `(fac: ent.Faction, u: ent.Army, out_pt: PointImpl) -> bool`.
     Finds nearest safe own structure (`threat(110u) <= 0`) so ships/frigates pull out to safe own ground
     (>= 110u from enemies, triggering free self-regen on C_Frigate / HeavyArmor_Altar F_Frigate and repair at bases).
+    Reuses cached `shprdst[ae]` while alive, owned by `fac`, and still safe (`threat <= 0`), preventing oscillation.
     Falls back to nearest active MainBase if every structure currently has nearby enemies."""
     fid = cx.__dict__.get('_ship_safe_retreat_pt')
     if fid is not None:
@@ -216,19 +230,36 @@ def _build_safe_retreat_pt(cx, helpers, new_ids):
     fb.op('JNull', reg=2, offset='end')
     ue = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ue, src=1)
+    rdst_map = _global_map(fb, b, cx, SHP_RDST_MAP)
+    best = fb.reg(cx.t('ent.Structure'))
+    fb.op('Null', dst=best)
+    d, th = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    r_safe = b.const('f64', SHIP_SAFE_THREAT_R)
+    zero = b.const('f64', 0)
+    se = fb.reg(cx.t('ent.Entity'))
+
+    # Sticky retreat destination: reuse cached safe own structure while alive, owned, and clear of threat
+    cv = b.call('haxe.ds.ObjectMap.get', rdst_map, fb.dyn(ue))
+    fb.op('JNull', reg=cv, offset='scan')
+    cs = b.as_a(cv, 'ent.Structure', 'scan')
+    fb.op('Mov', dst=se, src=cs)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset='scan')
+    co = b.call('ent.Entity.get_owner', se)
+    fb.op('JNull', reg=co, offset='scan')
+    fb.op('JNotEq', a=co, b=0, offset='scan')
+    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=0, arg1=se, arg2=r_safe)
+    fb.op('JSGt', a=th, b=zero, offset='scan')
+    fb.op('Mov', dst=best, src=cs)
+    fb.op('JAlways', offset='write_pt')
+
+    fb.label('scan')
     structs = b.cast(fb.get(0, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=structs, offset='fb_mb')
     slen = b.field(structs, 'length')
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
-    best = fb.reg(cx.t('ent.Structure'))
-    fb.op('Null', dst=best)
     best_d = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=best_d, src=b.const('f64', 1 << 30))
-    d, th = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    r_safe = b.const('f64', SHIP_SAFE_THREAT_R)
-    zero = b.const('f64', 0)
-    se = fb.reg(cx.t('ent.Entity'))
     b.loop_head('sloop')
     fb.op('JSGte', a=i, b=slen, offset='sfin')
     s = b.as_a(b.call('hl.types.ArrayObj.getDyn', structs, i), 'ent.Structure', 'snext')
@@ -249,6 +280,8 @@ def _build_safe_retreat_pt(cx, helpers, new_ids):
     fb.op('Mov', dst=best, src=b.call('ent.Faction.get_mainBase', 0))
     fb.op('JNull', reg=best, offset='end')
     fb.label('write')
+    b.call('haxe.ds.ObjectMap.set', rdst_map, fb.dyn(ue), fb.dyn(best))
+    fb.label('write_pt')
     fb.op('SetField', obj=2, field=cx.field(pt_t, 'x'), src=b.field(best, 'posx'))
     fb.op('SetField', obj=2, field=cx.field(pt_t, 'y'), src=b.field(best, 'posy'))
     fb.op('Bool', dst=ok, value=True)
@@ -342,6 +375,8 @@ def build_ship_survival(cx, helpers, new_ids):
     arr, alen = _my_armies(fb, b, 0, 'end')
     ret_map = _global_map(fb, b, cx, SHIP_RET_LOCK_MAP)
     af_map = _global_map(fb, b, cx, SHIP_AF_LOCK_MAP)
+    rdst_map = _global_map(fb, b, cx, SHP_RDST_MAP)
+    afcd_map = _global_map(fb, b, cx, SHP_AFCD_MAP)
     pt_t = cx.t('h2d.col.PointImpl')
     pt = fb.reg(pt_t)
     fb.op('New', dst=pt)
@@ -379,6 +414,7 @@ def build_ship_survival(cx, helpers, new_ids):
     fb.op('JNull', reg=rv, offset='chk_dep')
     fb.op('JSLt', a=hp, b=r_rejoin, offset='ret_hold')
     b.call('haxe.ds.ObjectMap.remove', ret_map, fb.dyn(a))
+    b.call('haxe.ds.ObjectMap.remove', rdst_map, fb.dyn(ae))
     fb.op('JAlways', offset='chk_dep')
     fb.label('ret_hold')
     b.call('haxe.ds.ObjectMap.set', ret_map, fb.dyn(a), fb.dyn(1))
@@ -403,6 +439,7 @@ def build_ship_survival(cx, helpers, new_ids):
     fb.op('Mov', dst=ok, src=_try_undeploy_ship(fb, b, cx, a))
     fb.op('JFalse', cond=ok, offset='loop')
     b.call('haxe.ds.ObjectMap.remove', af_map, fb.dyn(a))
+    b.call('haxe.ds.ObjectMap.set', afcd_map, fb.dyn(ae), fb.dyn(1))
     _throttle(fb, b, cx, 'shpaflog', a, 6, 'dep_chkf')
     _log_ev(fb, b, cx, helpers, 'shipaf', [('f', fb.get(0, 'kind')), ('u', ae), ('act', 'undeploy'), ('why', 'danger')])
     fb.label('dep_chkf')
@@ -424,6 +461,7 @@ def build_ship_survival(cx, helpers, new_ids):
     fb.label('flee_cmp')
     fb.op('JSGte', a=hp, b=thr, offset='chk_mb')
     b.call('haxe.ds.ObjectMap.set', ret_map, fb.dyn(a), fb.dyn(1))
+    b.call('haxe.ds.ObjectMap.remove', rdst_map, fb.dyn(ae))
     fb.op('Call2', dst=void, fun=strip_fn, arg0=0, arg1=a)
     fb.op('Call3', dst=ok, fun=safe_fn, arg0=0, arg1=a, arg2=pt)
     fb.op('JFalse', cond=ok, offset='flee_log')
