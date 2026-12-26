@@ -6,6 +6,12 @@ Last checked against archives: `20261219-194701` (`normal`, `4b07312`), `2026121
 
 ## Status
 
+- **26 Dec, worm avoidance, pending live check.** Ten Corrino logs on 26 Dec had 833 accepted
+  `wflee` moves. Within open episodes 49 repeats arrived about one or two game seconds later,
+  all while moving. Check direct and `peer` moves together against the three-second cooldown.
+  Compare `weaten`, `wsafe` duration and order retention. Watch for `wrel` after protected-zone
+  entry and confirm no recovery walk overwrites Engage or Action.
+
 - **26 Dec, Landsraad votes, pending live check.** In 26 Dec logs Corrino added 100 standing votes
   apiece to 11 rival bonuses (`cnact realloc p3p`). Four leaders had fewer than 100 open votes.
   Check for self-bids on affordable bonuses, no spare votes for rival bonuses or self-penalties

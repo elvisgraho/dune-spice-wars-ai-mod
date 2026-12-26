@@ -7,11 +7,11 @@ deployed F_Harvester near Haththah (zone worm activity 3) vanished together. `Sa
 `canBeWormTarget` (off sand, near a sietch), so reaching rock is the escape.
 
 Every WORM_T s per faction: each of our armies with `isWormTarget()` and `isOnSand()`, outside a protected zone (at most every WFLEE_T s per
-army), unless it makes it on its own (moving, not fighting, and its path ends >= WORM_ESC_D farther from the worm
+army), unless it makes it on its own (moving, out of combat unless within WESC_LATE_D of safety, and its path ends >= WORM_ESC_D farther from the worm
 than it is now while the worm is >= WORM_LET_D away, or off the sand within WORM_SAFE_REACH unless a close worm
 and nearer rock warrant a shorter escape before the first flee Move: the worm aggroes within 30-60, strikes <= 40 away after a
 5-10 s wind-up; logged `wlet` a, d worm distance, pe path left, once per army per 10 s): the AI order holding it is stopped (Cancel: a hunt / raid / siege would walk it back onto the sand), and it and
-the order's other armies on sand within WORM_NEAR of the worm each get `doAction("Move", {actionTarget:
+the order's exposed companions within WORM_NEAR without a short safe walk each get `doAction("Move", {actionTarget:
 EWorldPosition})` to the nearest safe point: rock (`World.isSandAt`) or sand in a zone the worm can't strike (_no_worm_zone: worm activity
 0 or Zone_NoSandworm, e.g. next to a Decoy Thumper) (rings of WORM_STEP up to WORM_R, WORM_DIRS directions: the nearest ring with land; an army with a destination (siege target, else its path end, kept per army WORM_DEST_T in
 map `wdest`) while the worm is >= WORM_LET_D away looks WORM_DETOUR further and takes the land point with the least
@@ -212,7 +212,7 @@ def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur,
 
     It runs before the Move, with move = (px, py) the registers the Move reads, and when the best
     scores at least WESC_GAIN above cur it writes the best into them (use = 1 in `wesc`): the Move (and its `dact`) and
-    `wflee` d then use the point it actually goes to; `wfled` (army -> time), `wresume` (army -> order) and the zone
+    `wflee` d then use the point it actually goes to; `wfled` (army -> time), `wresume` (army -> order and escape point) and the zone
     mark (the army's own zone) hold no point. Candidates exist only when `rock`, so a taken point is always land and the
     flee's rock flag stays true. `chosen` then holds the point sent (cur when the gain was short); a Move that then fails still leaves its point there for this pass. The decision precedes the throttle: a
     quiet log never changes a Move. A failure before it leaves move untouched: the flee's own point goes out. A failure
@@ -577,13 +577,14 @@ def build_worm_flee(cx, helpers):
     tx, ty, bx, by, bd = (fb.reg(cx.t('f64')) for _ in range(5))
     big = b.const('f64', 1 << 30)
     grp = fb.reg(cx.t('hl.types.ArrayObj'))  # the stopped order's armies (null: none)
-    def moved_now(x, skip):
-        """Jump to skip if x was already moved in this pass (as another army's order member, or itself)."""
+    def recently_moved(x, skip):
+        """Share the last accepted escape across direct and companion dispatches."""
         mn = b.call('haxe.ds.ObjectMap.get', wfled, fb.dyn(x))
         lbl = _uid('mn')
         fb.op('JNull', reg=mn, offset=lbl)
         fb.op('SafeCast', dst=q, src=mn)
-        fb.op('JEq', a=q, b=t, offset=skip)
+        fb.op('Sub', dst=q, a=t, b=q)
+        fb.op('JSLt', a=q, b=b.const('f64', WFLEE_T), offset=skip)
         fb.label(lbl)
 
     # _esc_shadow: this pass's choices, the flee's own choice; tx / ty read only with a destination
@@ -597,17 +598,32 @@ def build_worm_flee(cx, helpers):
     fb.op('JFalse', cond=b.call('ent.Unit.isWormTarget', a), offset='army')
     fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', a), offset='army')
     _no_worm_zone(fb, b, cx, b.call('ent.Entity.get_zone', a), 'army')  # protected: vanilla drops the target
-    moved_now(a, 'army')
+    recently_moved(a, 'army')
     urgent = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=urgent, value=False)
     # let it run: a moving army not stuck in a fight that walks away from the worm, or reaches safe ground within
     # WORM_SAFE_REACH, makes it on its own (re-judged every WORM_T: once it stops or turns back, it flees)
     wv = b.field(a, 'targettedByWorm')
     fb.op('JNull', reg=wv, offset='flee')
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='flee')
     # a standing army keeps its path end: three of the 13 eaten after a flee (match 2026-12-16) stood on their spot for
     # 10-14 s while `wlet` read the path end and let them "run"
     fb.op('JFalse', cond=b.call('ent.Unit.isMoving', a), offset='flee')
+    def remaining_walk(unit, fail):
+        # getCurrentPathLength sums the current position through every remaining waypoint.
+        raw = b.call('ent.MobileEntity.getCurrentPathLength', unit)
+        fb.op('JNull', reg=raw, offset=fail)
+        length = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=length, src=raw)
+        fb.op('JSLte', a=length, b=b.const('f64', 0), offset=fail)
+        return length
+
+    def safe_end(x, y, fail):
+        safe = _uid('wsend')
+        fb.op('JFalse', cond=b.call('world.WorldBase.isSandAt', world, x, y), offset=safe)
+        _no_worm_zone(fb, b, cx, b.call('world.World.getZoneAt', world, x, y), safe)
+        fb.op('JAlways', offset=fail)
+        fb.label(safe)
+
     pe = b.call('ent.MobileEntity.getCurrentPathEnd', a)
     fb.op('JNull', reg=pe, offset='flee')
     pex, pey, lq, lr = (fb.reg(cx.t('f64')) for _ in range(4))
@@ -622,29 +638,39 @@ def build_worm_flee(cx, helpers):
         fb.op('Mov', dst=dst, src=b.call('hxd.$Math.sqrt', dst))
     dpa, dpw, daw = (fb.reg(cx.t('f64')) for _ in range(3))
     dist2(dpa, pex, pey, b.field(a, 'posx'), b.field(a, 'posy'))
-    fb.op('JSLte', a=dpa, b=b.const('f64', 2), offset='flee')  # standing (path done)
     dist2(dpw, pex, pey, b.field(wv, 'posx'), b.field(wv, 'posy'))
     dist2(daw, b.field(a, 'posx'), b.field(a, 'posy'), b.field(wv, 'posx'), b.field(wv, 'posy'))
+    # A moving combatant can finish a short walk to safety, but cannot rely on outrunning a worm.
+    fighting = b.call('ent.Entity.isFighting', a)
+    fb.op('JTrue', cond=fighting, offset='reach')
     fb.op('JSLt', a=daw, b=b.const('f64', WORM_LET_D), offset='reach')  # already on it: no outrunning it
     fb.op('Sub', dst=lq, a=dpw, b=daw)
     fb.op('JSGte', a=lq, b=b.const('f64', WORM_ESC_D), offset='letrun')
     fb.label('reach')
     fb.op('JSGt', a=dpa, b=b.const('f64', WORM_SAFE_REACH), offset='flee')
-    fb.op('JTrue', cond=b.call('world.WorldBase.isSandAt', world, pex, pey), offset='flee')
+    safe_end(pex, pey, 'flee')
+    walk = remaining_walk(a, 'flee')
+    fb.op('JSGt', a=walk, b=b.const('f64', WORM_SAFE_REACH), offset='flee')
+    # Even the last two units count while actually moving. A stopped walker fails isMoving above.
+    fb.op('JSLte', a=walk, b=b.const('f64', WESC_LATE_D), offset='letrun')
+    fb.op('JTrue', cond=fighting, offset='flee')
     # Corrino g3758: two regular marches with 38/46 left to rock were let through with a worm
     # 15/22 away. Check for an on-time alternative BEFORE detaching or cancelling an order.
     # Keep an accepted escape in progress, and keep the original path if no closer rock exists.
     fb.op('JSGte', a=daw, b=b.const('f64', WORM_LET_D), offset='letrun')
-    fb.op('JSLte', a=dpa, b=b.const('f64', WESC_LATE_D), offset='letrun')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', wepi, fb.dyn(a)), offset='letrun')
     fb.op('Mov', dst=ax, src=b.field(a, 'posx'))
     fb.op('Mov', dst=ay, src=b.field(a, 'posy'))
+    wblk = fb.reg(cx.t('bool'))
     for c, s in dirs:
         fb.op('Mul', dst=q, a=step, b=c)
         fb.op('Add', dst=px, a=ax, b=q)
         fb.op('Mul', dst=q, a=step, b=s)
         fb.op('Add', dst=py, a=ay, b=q)
-        fb.op('JFalse', cond=b.call('world.WorldBase.isSandAt', world, px, py), offset='short_escape')
+        nxt = _uid('wshort')
+        fb.op('JTrue', cond=b.call('world.WorldBase.isSandAt', world, px, py), offset=nxt)
+        fb.op('JFalse', cond=_world_collide(fb, b, cx, world, px, py, dst=wblk), offset='short_escape')
+        fb.label(nxt)
     fb.op('JAlways', offset='letrun')
     fb.label('short_escape')
     fb.op('Bool', dst=urgent, value=True)
@@ -783,7 +809,6 @@ def build_worm_flee(cx, helpers):
     fb.op('Bool', dst=fnd, value=False)
     fb.op('Mov', dst=bd, src=big)
     fb.op('Mov', dst=r0, src=big)
-    wblk = fb.reg(cx.t('bool'))
     b.loop_head('ring')
     fb.op('JSGt', a=r, b=rmax, offset='rend')
     fb.op('JSGt', a=r, b=r0, offset='rend')  # past the nearest land ring + the detour allowance
@@ -864,7 +889,7 @@ def build_worm_flee(cx, helpers):
     fb.op('Bool', dst=still, value=True)
     fb.label('mvg')
     fb.op('Mov', dst=pl, src=b.const('f64', 0))  # a rejected Move jumps to the log with no path
-    res = _move_to(fb, b, cx, mv, px, py, fac, order=o, rejected='nohv')
+    res = _move_to(fb, b, cx, mv, px, py, fac, order=o, rejected='nohv', sent_point=(px, py))
     # the path the Move got (0: not computed yet) beside the straight walk `d`; the episode record (`wsafe`)
     plr = b.call('ent.MobileEntity.getCurrentPathLength', mv)
     fb.op('JNull', reg=plr, offset='nopl')
@@ -880,7 +905,11 @@ def build_worm_flee(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'wfledf'), fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(mv))
     fb.op('JNull', reg=resume, offset='harvest')
-    b.call('haxe.ds.ObjectMap.set', pending, fb.dyn(mv), fb.dyn(resume))
+    ticket = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=ticket)
+    for key, reg in (('o', resume), ('x', px), ('y', py), ('t', t)):
+        b.put(ticket, key, reg)
+    b.call('haxe.ds.ObjectMap.set', pending, fb.dyn(mv), fb.dyn(ticket))
     fb.label('harvest')
     fb.op('JNull', reg=b.field(mv, 'harvestComponent'), offset='nohv')
     hz = b.call('ent.Entity.get_zone', mv)
@@ -893,7 +922,12 @@ def build_worm_flee(cx, helpers):
     fb.op('Mul', dst=py, a=py, b=py)
     fb.op('Add', dst=d, a=px, b=py)
     fb.op('Mov', dst=d, src=b.call('hxd.$Math.sqrt', d))
-    _log_ev(fb, b, cx, helpers, 'wflee', [('f', fb.get(fac, 'kind')), ('a', mv), ('rock', rock), ('deep', deep),
+    peer = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=peer, value=False)
+    fb.op('JEq', a=mv, b=a, offset='wf_log')
+    fb.op('Bool', dst=peer, value=True)
+    fb.label('wf_log')
+    _log_ev(fb, b, cx, helpers, 'wflee', [('f', fb.get(fac, 'kind')), ('a', mv), ('peer', peer), ('rock', rock), ('deep', deep),
                                           ('d', d), ('pl', pl), ('still', still), ('w', wd), ('ok', res)])
     # next army of the stopped order still on sand (not a itself)
     fb.label('next')
@@ -907,9 +941,23 @@ def build_worm_flee(cx, helpers):
     fb.op('JEq', a=mv, b=a, offset='gn')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', mv), offset='gn')
     fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', mv), offset='gn')
-    moved_now(mv, 'gn')
-    fb.op('JNull', reg=worm, offset='mv')  # worm unknown: every army on sand
+    # A second target owns its own threat, destination and order. Never detach it here.
+    fb.op('JTrue', cond=b.call('ent.Unit.isWormTarget', mv), offset='gn')
+    fb.op('JNull', reg=worm, offset='gn')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', mv, worm), b=b.const('f64', WORM_NEAR), offset='gn')
+    recently_moved(mv, 'gn')
+    _no_worm_zone(fb, b, cx, b.call('ent.Entity.get_zone', mv), 'gn')
+    # Don't replace a teammate's final approach with a sideways escape or remove it from its order.
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', mv), offset='companion')
+    end = b.call('ent.MobileEntity.getCurrentPathEnd', mv)
+    fb.op('JNull', reg=end, offset='companion')
+    left = remaining_walk(mv, 'companion')
+    fb.op('JSGt', a=left, b=b.const('f64', WESC_LATE_D), offset='companion')
+    safe_end(b.field(end, 'x'), b.field(end, 'y'), 'companion')
+    fb.op('JAlways', offset='gn')
+    fb.label('companion')
+    fb.op('Mov', dst=wd, src=b.call('ent.Entity.getDistTo', mv, worm))
+    fb.op('Mov', dst=rlim, src=b.const('f64', 0))  # never inherit a distant teammate's detour allowance
     fb.op('JAlways', offset='mv')
     fb.label('end')
     fb.end_try(guard)
@@ -957,7 +1005,9 @@ def build_worm_release(cx, helpers):
     fb.op('JTrue', cond=held, offset='a')
     b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(a))
     _order_of(fb, b, cx, fac, a, o, 'a')
-    fb.op('JNotEq', a=o, b=b.cast(saved, 'logic.ai.AIOrder'), offset='a')
+    original = fb.reg(cx.t('logic.ai.AIOrder'))
+    fb.op('DynGet', dst=original, obj=saved, field=cx.s('o'))
+    fb.op('JNotEq', a=o, b=original, offset='a')
     fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='a')
     tge = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=tge)
@@ -968,7 +1018,24 @@ def build_worm_release(cx, helpers):
     fb.op('Mov', dst=tge, src=tg)
     fb.label('rs_ok')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='a')
-    fb.op('JTrue', cond=b.call('ent.Unit.isMoving', a), offset='a')
+    # The hold can end at a protected zone boundary while the escape is still walking.
+    # Retry only during that same escape. A different destination consumes the ticket.
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', a), offset='stationary')
+    stamp, dx, dy = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('DynGet', dst=stamp, obj=saved, field=cx.s('t'))
+    fb.op('Sub', dst=stamp, a=t, b=stamp)
+    fb.op('JSGte', a=stamp, b=b.const('f64', WORM_HOLD), offset='a')
+    pe = b.call('ent.MobileEntity.getCurrentPathEnd', a)
+    fb.op('JNull', reg=pe, offset='a')
+    for axis, delta in (('x', dx), ('y', dy)):
+        fb.op('DynGet', dst=delta, obj=saved, field=cx.s(axis))
+        fb.op('Sub', dst=delta, a=delta, b=b.field(pe, axis))
+        fb.op('Mul', dst=delta, a=delta, b=delta)
+    fb.op('Add', dst=dx, a=dx, b=dy)
+    fb.op('JSGt', a=dx, b=b.const('f64', 4), offset='a')
+    b.call('haxe.ds.ObjectMap.set', pending, fb.dyn(a), saved)
+    fb.op('JAlways', offset='a')
+    fb.label('stationary')
     ups = b.field(o, 'unitPaths')
     fb.op('JNull', reg=ups, offset='a')
     pv = b.call('haxe.ds.ObjectMap.get', ups, fb.dyn(a))

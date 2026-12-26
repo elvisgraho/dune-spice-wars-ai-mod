@@ -199,6 +199,10 @@ the phases of `worm.build_worm_release` moves, `wrel`, and how many orders linke
 orders are the spawn's order plus the orders on the army's worm moves. Exit 0 needs 3 warned episodes for each kind;
 otherwise the exit code is 3.
 
+On `wflee`, `peer=true` identifies an escape triggered by a nearby order member. Older logs
+omit this field. `w` measures the moving army's own distance to the worm. For accepted moves
+`d` measures the straight distance to the destination sent after collision adjustment.
+
 It proves the flee and release logic on demand for each order kind. The scorecard `worm:` line counts `weaten` rows of faction armies only (`o` set); bites on neutral camp units (Renegades, `o` null) are logged and shown as `neutral N`, never as "never fled".
 
 `wfree` (f, a, q s since its flee, nz, wd nearest worm, wn, src) = a command reached an army that worm-flee moved less than WORM_HOLD s ago although `aimod_wormonly` let it through; src names the writer (micro, or the regroup / engage march of AIOrders). A fled army walking back onto sand with no `wfree` and no `dact` row was moved by a writer neither hook sees (engine auto-attack chase, order change).

@@ -358,8 +358,14 @@ within the same order and destination. Check the danger of the replacement route
 sending the army straight back. See `heal/`, `rsguard.py`, `strand.py` and `rotate.py`.
 
 **Worms.** `worm.py` handles exposed members, scores escape points and protects
-accepted escapes. Preserve Resupply and the unaffected mission where possible. After release,
-a recovery walk requires the original eligible order in Regroup. Do not replay an old attack
+accepted escapes. Direct and companion escapes share a three-second cooldown per army. A moving
+army with up to 30 units of actual path left to rock or a protected zone can finish that walk
+even during combat. Recheck each second. Standing armies cannot rely on stale path endpoints.
+Only walkable rock justifies interrupting an approach for a shorter escape. A companion targeted
+separately gets its own assessment. Preserve Resupply and the unaffected mission where possible.
+After release, a recovery walk requires the original eligible order in Regroup. If the army is
+still finishing the same escape, retain that opportunity within the original hold window.
+Do not replay an old attack
 or overwrite Engage or Action. Evaluate simultaneous losses per warning, time away from the
 objective, repeated escapes and completion. A single loss can cost less than abandoning a
 capture. A siege in Action keeps its place while armies leave it one by one, but a remnant the worm flee leaves with a live order balance under the retreat ratio (`WORM_CUT_B`) is cancelled with the order (`wcut`): the fled armies and the remnant are free together and the next launch sizes the capture again (choamcouncil 011037: 9 of 12 Annex armies left in one pass at g1733, the 3 that had arrived died or fled worn 110 s later). The retreat judge cannot do it (its village balance only raises, `bkbal`, and the warzone counts no militia). The cut is only for a siege whose capture has not started (progress 0) and never for a main base (a base strike wears the base down at progress 0 on purpose; `bkbal` judges it two-sided).

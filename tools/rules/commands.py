@@ -267,12 +267,12 @@ def _move_replaced_attack(fb, b, cx, army):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, key), fb.dyn(army))
 
 
-def _move_to(fb, b, cx, army, px, py, fac, *, order=None, rejected=None):
+def _move_to(fb, b, cx, army, px, py, fac, *, order=None, rejected=None, sent_point=None):
     """army.doAction("Move", {actionTarget: EWorldPosition({x: px, y: py})}, fac) (vanilla checkHarvestingTeams'
     call shape, with a point). Returns the result enum. Only successful moves hold micro.
     For ground units (`collisionMask == 158`) with target >= 1.0u away, a blocked cell (`PathGrid.getCollide`) is
     pulled back toward the army (`firstValidFromDirection`, fallback `firstValidPathPoint`); flyers and halt moves
-    keep the point as given."""
+    keep the point as given. On success, optional output registers sent_point receive the snapped destination."""
     da = cx.fn('ent.Entity.doAction')
     da_args = [a.value for a in cx.code.types[da.type.value].definition.args]
     t_arg = da_args[2]
@@ -303,6 +303,9 @@ def _move_to(fb, b, cx, army, px, py, fac, *, order=None, rejected=None):
     _dact_log(fb, b, cx, who, 'Move', fac, res, point=(px, py, sx, sy), order=order)
     failed = rejected or _uid('move_failed')
     _if_rejected(fb, b, cx, res, failed)
+    if sent_point is not None:
+        fb.op('Mov', dst=sent_point[0], src=sx)
+        fb.op('Mov', dst=sent_point[1], src=sy)
     # our Move owns the army for a moment: vanilla's fight micro waits rules.micro.OUR_HOLD_T s (map `ourmv`)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'ourmv'), fb.dyn(who), fb.dyn(b.field(_state(fb, b, cx), 'time')))
     _move_replaced_attack(fb, b, cx, who)
