@@ -15,8 +15,9 @@ ones hold the target alone (battle forecast over DRAIN_FC_T with them >= DRAIN_K
 the worn ones stay). Every army left worn: the order
 is cancelled and the target goes into lost-siege memory (`slost`, no second assault the same way for LOST_T; a neutral
 village gets `nbump` instead). Logs `drain` act cancel (f, s, hp% mean now, hp0% mean start, pr% progress, n armies)."""
-from rules.commands import _order_change, _take_army
+from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.strand import _nearest_home
 from rules.tasks import _pay_row
 
 DRAIN_CHECK = 2
@@ -27,6 +28,25 @@ DRAIN_SMALL_AVG = 0.45  # ... while order mean HP >= this ...
 DRAIN_SMALL_HP = 0.30   # ... and the worn unit's own HP >= this (not about to die)
 DRAIN_CRUSH = 3.0   # overwhelmingly won siege (order power >= 3x remaining enemy/militia): finish instead of peeling
 DRAIN_CRUSH_HP = 0.35   # ... while the worn unit's HP >= this (still peel below this to prevent deaths)
+DRAIN_PULL_HP = 0.60    # cancel disengage: actively pull surviving units below this HP ratio out of melee
+
+
+def _disengage_home(fb, b, cx, helpers, fac, army, u):
+    """Move surviving `army` to nearest safe own structure (fallback: main base) via `_move_to` to leave melee."""
+    done, fb_mb, go = u + 'd', u + 'm', u + 'g'
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', army), offset=done)
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=army)
+    near, nd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
+    _nearest_home(fb, b, cx, helpers, fac, army, ae, near, nd, fb_mb, u)
+    fb.op('JAlways', offset=go)
+    fb.label(fb_mb)
+    mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb, offset=done)
+    fb.op('Mov', dst=near, src=mb)
+    fb.label(go)
+    _move_to(fb, b, cx, army, b.field(near, 'posx'), b.field(near, 'posy'), fac)
+    fb.label(done)
 
 
 def build_drain(cx, helpers, militia, cover):
@@ -207,6 +227,7 @@ def build_drain(cx, helpers, militia, cover):
     _take_army(fb, b, cx, o, x)
     b.call('haxe.ds.ObjectMap.remove', m0o, fb.dyn(x))
     b.call('haxe.ds.ObjectMap.remove', m0a, fb.dyn(x))
+    _disengage_home(fb, b, cx, helpers, fac, x, 'dsp')
     fb.op('Incr', dst=ns)
     fb.op('JAlways', offset='sp')
     fb.label('spd')
@@ -236,11 +257,21 @@ def build_drain(cx, helpers, militia, cover):
     _log_ev(fb, b, cx, helpers, 'drain', [('f', fb.get(fac, 'kind')), ('s', tgt), ('hp%', avg), ('hp0%', h0),
                                           ('pr%', pr), ('n', fb.dyn(n)), ('bump', nb), ('act', 'cancel')])
     _pay_row(fb, b, cx, helpers, o, 'drain')  # a paid capture's cancel: what it would refund (docs/LOG-CONTRACT.md `apay`)
+    # Snapshot surviving low-HP units before stop (stop empties o.units) so we can pull them out of melee right after.
+    pull_u = _new_array(fb, b, cx)
+    pj = fb.reg(cx.t('i32'))
+    pu = _army_loop(fb, b, units, b.field(units, 'length'), pj, 'dcp_c', 'dcp_cd')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', pu), b=_ratio(fb, b, DRAIN_PULL_HP), offset='dcp_c')
+    b.call('hl.types.ArrayObj.push', pull_u, fb.dyn(pu))
+    fb.op('JAlways', offset='dcp_c')
+    fb.label('dcp_cd')
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
     _order_change(fb, b, cx, o, 'stop', cancel)
-    fb.op('JAlways', offset='end')  # one per tick: the order list changed
+    pu2 = _army_loop(fb, b, pull_u, b.field(pull_u, 'length'), pj, 'dcp_m', 'end')
+    _disengage_home(fb, b, cx, helpers, fac, pu2, 'dcp')
+    fb.op('JAlways', offset='dcp_m')  # one per tick: the order list changed
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

@@ -138,16 +138,25 @@ def emit_fc_order_aid(fb, b, cx, order, dst_dyn):
     fb.label(sk)
 
 
-def _emit_neutral_threat(fb, b, cx, pw, fac, place, r, dst):
+def _emit_neutral_threat(fb, b, cx, pw, fac, place, r, t_reg, dst):
     """Neutral village (owner null) threat: max single at-war rival faction's threat within `r` (fog-aware, same
-    approaching / OCC_W discounts as aimod_threat) + local raiders targeting `fac` within LOCAL (250u). Two rival
-    factions are NOT a single combined defending army at a neutral village."""
+    approaching / OCC_W discounts as aimod_threat) + local raiders targeting `fac` within
+    min(LOCAL, max(90.0, T * 4.0)) (speed ~4 raiders). Two rival factions are NOT a single combined defending army
+    at a neutral village."""
     u = _uid('nt_')
     loop, done, owned, rlive, olive, ocnt, addf, full = (
         u + s for s in ('l', 'd', 'o', 'rl', 'ol', 'oc', 'af', 'fl')
     )
     zero = b.const('f64', 0)
     r_loc = b.const('f64', LOCAL)
+    r_rdr = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=r_rdr, a=t_reg, b=b.const('f64', 4.0))
+    fb.op('JSGte', a=r_rdr, b=b.const('f64', 90.0), offset=u + 'rlo')
+    fb.op('Mov', dst=r_rdr, src=b.const('f64', 90.0))
+    fb.label(u + 'rlo')
+    fb.op('JSLte', a=r_rdr, b=r_loc, offset=u + 'rhi')
+    fb.op('Mov', dst=r_rdr, src=r_loc)
+    fb.label(u + 'rhi')
     horizon = b.const('f64', HORIZON)
     occ_w = _ratio(fb, b, OCC_W)
     busy_r = b.const('f64', BUSY_R)
@@ -182,12 +191,12 @@ def _emit_neutral_threat(fb, b, cx, pw, fac, place, r, dst):
     fb.op('JNotNull', reg=xo, offset=owned)
     _raider_vs(fb, b, x, fac, u + 'rv', loop)
     fb.label(u + 'rv')
-    gp_r = _ghost(fb, b, cx, fac, mp, now, x, rlive, loop, qx, qy, r_loc, busy=True)
+    gp_r = _ghost(fb, b, cx, fac, mp, now, x, rlive, loop, qx, qy, r_rdr, busy=True)
     fb.op('Add', dst=rdr, a=rdr, b=gp_r)
     fb.op('JAlways', offset=loop)
     fb.label(rlive)
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', x, place))
-    fb.op('JSGt', a=d, b=r_loc, offset=loop)
+    fb.op('JSGt', a=d, b=r_rdr, offset=loop)
     fb.op('Call1', dst=p, fun=pw, arg0=x)
     fb.op('Add', dst=rdr, a=rdr, b=p)
     fb.op('JAlways', offset=loop)
@@ -300,10 +309,10 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('CallN', dst=theirs, fun=dthreat, args=[0, 1, r, pown, zero])
     fb.op('JAlways', offset='thrd')
     fb.label('thrp')
-    # neutral village (st != null, po == null): max single at-war rival within r + local raiders within LOCAL
+    # neutral village (st != null, po == null): max single at-war rival within r + raiders within min(LOCAL, max(90, T * 4))
     fb.op('JNull', reg=st, offset='thrp_pl')
     fb.op('JNotNull', reg=po, offset='thrp_pl')
-    _emit_neutral_threat(fb, b, cx, pw, 0, 1, r, theirs)
+    _emit_neutral_threat(fb, b, cx, pw, 0, 1, r, 2, theirs)
     fb.op('JAlways', offset='thrd')
     fb.label('thrp_pl')
     fb.op('Call3', dst=theirs, fun=threat, arg0=0, arg1=1, arg2=r)
