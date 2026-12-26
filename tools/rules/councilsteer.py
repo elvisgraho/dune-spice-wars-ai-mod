@@ -598,10 +598,15 @@ def emit_shed(fb, b, cx, helpers, fac, st, lm, arr, np_, tr, obj, fit, goal, lea
         fb.op('JNull', reg=r, offset=lp)
         fb.op('JEq', a=r, b=tr, offset=lp)
         emit_pledge_skip(fb, b, cx, fac, lm, r, lp)
-        if p == 1:  # what each ballot wins: a charter outranks a resolution that is none, so a leading charter ballot never funds one
+        if p == 0:  # pass 1 spares every charter ballot (leading or not) so non-charters shed first
+            fb.op('JTrue', cond=b.call('$HResolutions.isCharter', b.cast(fb.get(r, 'kind'), 'String')), offset=lp)
+        else:  # pass 2: charters outrank non-charters; only a charter or victory-stop (LossOfRights / CHOAMDilution) may shed one
             shok = _uid('shok')
             fb.op('JFalse', cond=b.call('$HResolutions.isCharter', b.cast(fb.get(r, 'kind'), 'String')), offset=shok)
-            fb.op('JFalse', cond=b.call('$HResolutions.isCharter', tkd), offset=lp)
+            fb.op('JNull', reg=tkd, offset=lp)
+            fb.op('JTrue', cond=b.call('$HResolutions.isCharter', tkd), offset=shok)
+            fb.op('JEq', a=b.call('String.__compare', tkd, fb.dyn(fb.string('LossOfRights'))), b=zi, offset=shok)
+            fb.op('JNotEq', a=b.call('String.__compare', tkd, fb.dyn(fb.string('CHOAMDilution'))), b=zi, offset=lp)
             fb.label(shok)
         fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, fac))
         fb.op('Mov', dst=fr, src=b.call(CR + 'getFreeVotes', r, fac))

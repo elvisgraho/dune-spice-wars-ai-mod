@@ -1,82 +1,30 @@
 """Surplus Influence into a charter the faction can win and use (split from rules/councilobj.py; docs/AI-POLICY.md "Charter
-slot for the surplus"; REVERSING "Which charter is chosen"; govlead 065454: all four factions sat at their Influence cap nearly
-all game, `cnact` held no invest click).
+slot for the surplus"; REVERSING "Which charter is chosen").
 
-A charter reaches a council only through Influence invested on it in the Landsraad before the council (user rule): the slot
-goes to the eligible charter with the highest invested score (at least CN_CHARTER_MIN), and without a click only the random
-per-council scores raise a charter (~6 councils with no click at all). What a charter is worth, by data (resolution /
-trait rows): CouncilSpeaker one resolution reroll per council, CouncilEye 2 council agents, WaterSellerUnion 2 Solari per
-positive Water, (LandsraadRepresentative +100 Influence cap and no treaty cost: never available while the Political victory is on, `ResolutionManager.isCharterAvailable`, so never a candidate), every one the first election's 2000 Solari +
-20 Standing and the Governor's prerequisite (`Me_HasCharterCount` >= 1); CouncilJudge only trains Landsraad soldiers, which
-no rule of ours uses, so it is not bought.
+A charter reaches a council only via Landsraad Influence investment before the council (highest score >= CN_CHARTER_MIN).
+Charter values: CouncilSpeaker (1 reroll/council vs LossOfRights), CouncilEye (2 council agents), WaterSellerUnion (2 Solari/
+net Water), each also granting 2000 Solari + 20 Standing on first election and the Governor prerequisite (`Me_HasCharterCount`
+>= 1); CouncilJudge only trains Landsraad soldiers so it is not bought proactively.
 
-`emit_surplus_invest` (estimate pass, `_objective`, every pass): a faction of ours with no council objective of its own (obj
-`none` / `watch`: `pursue`, `hold`, `deny`, `dilute` have their own Influence plan) invests the Influence ABOVE the plan's
-floor (rules/infplan.py: max(`inf_reserve` + PANNEX_INF, CN_SURPLUS_KEEP x the Influence cap less the income to the next
-council)) in the best charter it is eligible for (`ResolutionManager.isEligible`, the engine's own test: Standing, XP, water,
-agents, and the Atreides 10k rule). The floor reads the income against the cap (the bank it means to bring to the council is
-CN_SURPLUS_KEEP x cap; the income refills part of it), so a faction at its cap always has its income to spend; it was a flat
-0.75 x cap (9220c71), which left Atreides 163 spendable at a 650 cap for five councils of c563968 (ballots trimmed to the
-margin, nothing else to buy). Target, in this order:
-1. The GOVERNOR's charter when the faction is eligible for it (Standing 450 and a charter held, data `eligibilityConds`) and
-   does not hold it: the user's rule, "if you want gov or some charter role, you need to spend influence voting on it in the
-   landsraat before the council starts so it gets picked". The score to reach is the best other charter's + 1 (at least
-   CN_CHARTER_MIN). The surplus path used to leave the Governor to `pursue` / `deny` (route `gov` only), so a faction that
-   was eligible for it with 650 Influence on a `hold`-less route (c563968 Atreides from g6013) never clicked it. The ballot is
-   then vanilla's (own candidacy, interest 4) and a win makes it the sitting governor, `hold`.
-2. Otherwise one other charter it is eligible for (CouncilSpeaker, CouncilEye, WaterSellerUnion; CouncilJudge only trains
-   Landsraad soldiers, not bought), in this ORDER: the Speaker first, whatever the scores (its one reroll per council,
-   `rules/councilspk.py`, is the only defence of a charter holder against `LossOfRights`, which revokes every active charter
-   and passed in 16 of 18 appearances, REVERSING "LossOfRights interest"); then, with a charter already held, an EXTRA charter
-   (Eye, WaterSellerUnion) only when the Speaker is held. The extra one is worth 2000 Solari + 20 Standing once (the kind's
-   first election, `isFirstElectionAvailable`) and its effect (Eye 2 agents, WaterSellerUnion 2 Solari per net Water), about
-   200 Influence of clicks and the ballot; without the Speaker it opens `LossOfRights` (it needs `Game_ActiveCharters` >= 2:
-   one held charter alone cannot list it, two of ours can) and a 3-AI No of 1000+ against our 500-750 revokes the first
-   charter too, the prerequisite of the Governor. The first charter has no such exposure and is any (the best score). Row
-   `nosurp` why `expo` when only extras were left.
-The target carries a lead: the best other score + 1 + the score the other seats can still add before the lock
-(`infplan.emit_charter_reach`, the sum of one click a pass per faction at the falling yield). 125938: Atreides' Governor
-(61) and CouncilJudge (51) ran a duel g7215-g7486, the rival's score +17 a pass (30 -> 196), ours bought back to +1 once a pass
-(15 `surp` rows of 10, 640 Influence idle at the cap), and the lock goes to the last click; the lead ends it at the first
-purchase and only the stock above the floor pays it.
-Not bought when: the Governor charter is eligible for another faction with a banked score of CN_CHARTER_MIN or more and not
-for us (that race belongs to `deny`, rules/councilobj.py, rules/councilsteer.py); the target is already the next council's
-(for a non-Governor charter only when we are eligible for it and out-voted by no rival); a rival eligible for the charter has
-usable votes that our usable votes after the clicks do not beat by the tie-breaker + 1 (the charter would go to the rival, the
-leader included: never feed it); the clicks to the target cost more than the surplus. Row `cnact` act `surp`.
+`emit_surplus_invest`: objective-less AI factions (`obj` in `none`/`watch`/`dilute`) invest surplus Influence above the
+plan's floor into the best eligible charter in priority order: (1) DuneGovernor if eligible and not held; (2) CouncilSpeaker
+first (guards `LossOfRights`), then an extra charter (Eye/WaterSellerUnion) only when Speaker is held (`nosurp` why `expo`
+otherwise). Target includes rival click lead (`emit_charter_reach`). Skips when Governor race belongs to `deny`, slot is
+already ours to win, or opposition beats our ballot votes (`emit_charter_opposition`). Row `cnact` act `surp` / `nosurp`
+(`obj`/`keep`/`elig`/`gov`/`chosen`/`top`/`inc`/`cost`/`expo`/`rival`/`refused`).
 
-When nothing is bought, `emit_surplus_invest` logs why (`cnact` act `nosurp`, once per faction, council and reason; `ic` the
-income to the council, `flr` the floor): `why` obj (a plan of its own holds the Influence: `obj`), keep (the stock does not
-clear the floor `flr`), elig (no charter it passes `isEligible` for: `sd` its Standing, `ne` how many it is eligible for), gov
-(the Governor race is `deny`'s), chosen (the chosen charter is ours to win), top / inc / cost (the target is met, no
-increment, the clicks cost more than `sp`), expo (only an extra charter, with no Speaker held, was left), rival (the opposition `orv` beats our votes `us` after the clicks), refused (the
-engine took no click).
-
-Opposition (`emit_charter_opposition`): the best usable votes AT THE BALLOT (`emit_ballot_votes`: today's plus the income to
-the council, at the cap; ours the same) among the other factions eligible for the charter; with none (a sole candidate, the
-engine offers a No) CN_NO_SHARE (0.78) of the ineligible AIs' ballot votes, the share `placeVotes` puts on the No against the
-agenda's other two resolutions (see the function: bb600b8 counted the field's whole votes, 26502f2 none, de8827a a third;
-140258 c11 placed 720 against our 691). The price the
-rival test charges is the clicks to the target AND its lead (22 clicks, 210 Influence at 140258 c11, not the base 10). A
-chosen CouncilJudge is no use, so it does not make the slot "useful as it is" (140258 c10: 420 s idle at the cap). Outbid a rival's slot: the chosen charter is also not "useful as
-it is" when we are eligible for it and a richer rival is eligible too (`chlose`): the clicks then go onto
-another charter we can win, never onto the chosen one. Our candidacy on a bought charter is kept out of the war-chest trim of
-`build_council_vote` (`emit_skip_own_charter`): `cut` / `topup` / `lost` judge it.
-
-Who cannot buy (engine, data): Fremen has `neverAccessToRes` Standing and CouncilVote (no Standing, no vote income, no
-Landsraad seat), so its only charter is the Governor's (Fremen-only conditions: 20% of the regions, every active sietch allied,
-76% of the sietches not Devastated, no prerequisite charter); its Influence bank (cap 1200 + 50 per allied sietch) is the vote
-of that route and its No votes against sole candidates, and its overflow has no charter sink. Standing for the others comes from
-the Embassy (+10 / council), Propaganda Cell (+1), Intelligence Network (+10 on a won resolution), a Non-aggression Pact (+4 per
-council each), ImperialAudit (+30, a Landsraad seat is needed) and CrashedShip rewards, none bought with Influence directly; a Non-aggression Pact's price is Influence, so the spare Influence of a faction under the Standing its next charter asks buys one (rules/standpact.py: 250 for CouncilSpeaker / Judge / Eye /
-WaterSellerUnion, 350 LandsraadRepresentative, 450 the Governor; the Standing cap is 500). Standing grew +8 to +26 a council in c563968 (Harkonnen 212 -> 294, Smugglers 200 -> 298 over ten
-councils, Atreides 210 -> 469 with its Embassy), so the Governor's 450 is a late-game door for the others and the pact's +4 a council each is a small part of it"""
+`emit_choam_neg_contest` (at `cv_cap`): (1) live `CHOAMDilution` Yes (`_emit_dilute_ballot`), (2) active self-contesting of
+`CHOAMNegotiations`, high-ROI charters (`CN_ROI_CHARTERS`), and ROI bonuses (`CN_ROI_BONUSES`), and (3) charter spoiler-voting
+(`_emit_charter_spoiler_pick`, `act='spoil'`): when we cannot win a `CN_ROI_CHARTERS` charter ourselves (`my_ch == null` or
+`us <= lv`/over budget) and a dangerous leader (`bkl`/`bkrv`/`V_TGT`, charter monopolist, or top Hegemony/CHOAM rival) leads
+by a narrow margin (`<= CN_SPOILER_ADD_MAX`), back the safe non-leader runner-up (or `No`) to deny the leader cheaply."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
-from rules.ballotviews import _null_arg, _choice_faction, _faction_list, _open_votes, _pick_choice, _same_choice
+from rules.ballotviews import _choice_text, _null_arg, _choice_faction, _faction_list, _open_votes, _pick_choice, _same_choice
 from rules.wrappers import _nul
-from rules.councilsteer import CN_TIE_VOTES, _turn_of, _answer, _first_choice
+from rules.councilsteer import CN_TIE_VOTES, _trim_step, _turn_of, _answer, _first_choice
 from rules.councilpledge import emit_pledge_skip, emit_pledge_cap_clamp
+from rules.hegvalue import RES_HEGEMONY
 from rules.infplan import emit_charter_reach, emit_council_income
 from rules.vgate import vanilla_gate
 
@@ -94,6 +42,7 @@ CN_CHARTER_ADD_MAX = 160.0   # base max extra Influence to win a high-ROI charte
 CN_CHARTER_CAP_KEEP = 80.0   # Influence reserve kept by dynamic charter cap when stock < CN_CHARTER_HI_INF
 CN_CHARTER_HI_INF = 220.0    # Influence stock threshold using tighter CN_CHARTER_HI_KEEP for high-ROI charters
 CN_CHARTER_HI_KEEP = 60.0    # ... keep buffer when stock >= CN_CHARTER_HI_INF (e.g. 285 -> up to 225 Inf)
+CN_SPOILER_ADD_MAX = 120.0   # max gap & extra Influence to spoiler-vote a non-leader runner-up against a charter leader
 CN_SURP_OVF_INF = 260.0      # high surplus Influence floor: bypass conservative rival ceiling & relax charter keep
 CN_SURP_OVF_SHARE = 0.65     # competitive ballot share against rival's 100%-of-cap ceiling when stock >= CN_SURP_OVF_INF
 CN_ROI_ADD_MAX = 90.0        # base max extra Influence to win a high-ROI bonus resolution
@@ -497,22 +446,10 @@ def emit_ballot_votes(fb, b, cx, lm, y, dst):
 
 
 def emit_charter_opposition(fb, b, cx, lm, res, x, facs, nf, krow, dst):
-    """f64 register `dst` = the usable votes at the ballot (`emit_ballot_votes`) a ballot of faction `x` on the charter row
-    `krow` must beat. With a rival eligible for the charter: the best of them (the leader included), and no No (two candidates
-    offer none). With NO rival eligible, `x` is the sole candidate and the engine offers `RCSupport(false)`: every ineligible
-    AI backs it at interest 3 (`Politics.getInterestLevel`, REVERSING "No bloc on a sole candidate"), so `dst` = the No bloc
-    estimate: the sum of the ineligible factions' ballot votes x CN_NO_SHARE, the engine's own placement
-    (`Politics.checkVotingResolutions` keeps only the highest interest tier of the agenda, one choice per resolution, and
-    `placeVotes` spreads the WHOLE spendable bank over the kept choices by coefficient: base[interest] + random; the AI
-    vote rate is not read there). With the No the only interest-3 choice and the council's other two resolutions at the
-    default interest 1 it takes 3.5 / 4.5 of the bank; a LossOfRights Yes (interest 3 or 4) takes half or all of it, an
-    interest-2 pick a little. The agenda is not built when we buy (`CouncilOpening`), so the price is the no-LossOfRights
-    read. Refines de8827a (Built (152): a third, CN_AGENDA_SLOTS, fitted FINAL No tallies, which our own `lost` drop and a
-    LossOfRights on the agenda had already cut: 140258 c11 placed 250 + 220 + 250 = 720 against our 691 and fell to 166 only
-    when we dropped; c563968 42 / 103 / 6 against 289 / 326 / 315). Counting the whole ceiling (bb600b8, undone by
-    26502f2) blocked every purchase, not counting it at all (26502f2, 479224c) bought a Speaker slot that the ballot then
-    lost. Not counted: a rival's allies, a human's choices, the minor houses'
-    votes (up to the tie-breaker margin the caller adds)."""
+    """f64 register `dst` = usable votes at the ballot (`emit_ballot_votes`) faction `x` must beat on charter row `krow`:
+    max ballot votes among eligible rivals, or (when `x` is sole candidate and the engine offers `RCSupport(false)`) the sum
+    of ineligible factions' ballot votes x CN_NO_SHARE (0.78, `Politics.placeVotes` share for interest-3 No vs two filler
+    resolutions)."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, zero = b.const('i32', 0), b.const('f64', 0)
     ut, bank = fb.reg(f64), fb.reg(f64)
@@ -566,6 +503,22 @@ def emit_skip_own_charter(fb, b, cx, r, fac, gk, skip):
     _choice_faction(fb, b, cx, b.cast(o0, 'EResolutionChoice'), cf)
     fb.op('JEq', a=cf, b=fac, offset=skip)
     fb.label(no)
+
+
+def _step_up(fb, b, opp_r, base, free, dst_r, cv, q, zi):
+    """Set `dst_r = max(free, ceil10(opp_r - base + 1))` (or `free` when `opp_r < base`)."""
+    fb.op('Sub', dst=cv, a=opp_r, b=base)
+    fb.op('Incr', dst=cv)
+    fb.op('Mov', dst=dst_r, src=free)
+    nz = _uid('cnsz')
+    fb.op('JSLte', a=cv, b=zi, offset=nz)
+    fb.op('ToSFloat', dst=q, src=cv)
+    fb.op('Add', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP))
+    fb.op('Mul', dst=cv, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))
+    fb.op('JSLte', a=cv, b=free, offset=nz)
+    fb.op('Mov', dst=dst_r, src=cv)
+    fb.label(nz)
 
 
 def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None):
@@ -681,24 +634,10 @@ def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None)
     fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, fac))
     q, stock, rsv, pb, lim_inf = (fb.reg(f64) for _ in range(5))
 
-    def _dstep(opp_r, dst_r):
-        fb.op('Sub', dst=cv, a=opp_r, b=base)
-        fb.op('Incr', dst=cv)
-        fb.op('Mov', dst=dst_r, src=free)
-        nz = _uid('cdsz')
-        fb.op('JSLte', a=cv, b=zi, offset=nz)
-        fb.op('ToSFloat', dst=q, src=cv)
-        fb.op('Add', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP - 1))
-        fb.op('SDiv', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP))
-        fb.op('Mul', dst=cv, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))
-        fb.op('JSLte', a=cv, b=free, offset=nz)
-        fb.op('Mov', dst=dst_r, src=cv)
-        fb.label(nz)
-
-    _dstep(opp_safe, want_s)
+    _step_up(fb, b, opp_safe, base, free, want_s, cv, q, zi)
     fb.op('JSLte', a=want_s, b=mine_yes, offset=end)
-    _dstep(opp_min, want_m)
-    _dstep(opp, want_o)
+    _step_up(fb, b, opp_min, base, free, want_m, cv, q, zi)
+    _step_up(fb, b, opp, base, free, want_o, cv, q, zi)
     fb.op('Mov', dst=rsv, src=zf)
     nbk, nwr, cwr = _uid('cdbk'), _uid('cdwr'), _uid('cdcw')
     _map_val(fb, b, cx, _global_map(fb, b, cx, BREAK_RESERVE), fac, nbk, dst=q)
@@ -761,16 +700,7 @@ def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None)
         fb.op('JSLte', a=m2, b=fr2, offset=slp2)
         if do_shed:
             _first_choice(fb, b, r2, fac, zi, c2, slp2)
-            fb.op('Sub', dst=cv, a=sh_goal, b=avail)
-            fb.op('Add', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP - 1))
-            fb.op('SDiv', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
-            fb.op('Mul', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
-            fb.op('Sub', dst=cv, a=m2, b=cv)
-            dfr = _uid('cdfr')
-            fb.op('JSGte', a=cv, b=fr2, offset=dfr)
-            fb.op('Mov', dst=cv, src=fr2)
-            fb.label(dfr)
-            fb.op('JSGte', a=cv, b=m2, offset=slp2)
+            _trim_step(fb, b, cv, m2, fr2, slp2, False, sh_goal, avail)
             b.call('logic.ai.Politics.setVotes', 0, r2, c2, cv)
             _log_ev(fb, b, cx, helpers, 'cnact',
                     [('f', fb.get(fac, 'kind')), ('act', 'zero'), ('r', kd2), ('n', m2), ('inf', stock),
@@ -839,6 +769,117 @@ def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None)
     fb.end_try(g)
 
 
+def _emit_charter_spoiler_pick(fb, b, cx, st, fac, r, facs, nf, fi, te, zi, one, zf, my_ch, prev_ch, lp, eval_ch):
+    """When we cannot win a high-value charter ourselves, pick the non-leader runner-up choice (`run_ch`) to spoiler-vote
+    against a dangerous leader (`bkl`/`bkrv`/`V_TGT`, charter monopolist, or top Hegemony/CHOAM rival); else jump to `lp`."""
+    f64, i32, ect = cx.t('f64'), cx.t('i32'), cx.t('EResolutionChoice')
+    lead_ch, run_ch, c = (_nul(fb, ect) for _ in range(3))
+    lead_f, run_f, cf, yf = (_nul(fb, cx.t('ent.Faction')) for _ in range(4))
+    lead_v, run_v, lcc, rcc, k, cv = (fb.reg(i32) for _ in range(6))
+    lh, lc = fb.reg(f64), fb.reg(f64)
+    ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ca, offset=lp)
+    fb.op('Mov', dst=lead_v, src=zi)
+    fb.op('Mov', dst=run_v, src=b.const('i32', -1))
+    fb.op('Mov', dst=k, src=zi)
+    spl, spd, sp_nf, sp_el, sp_dm, sp_go = (_uid(p) for p in ('cnspl', 'cnspd', 'cnspn', 'cnspe', 'cnspm', 'cnspg'))
+    b.loop_head(spl)
+    fb.op('JSGte', a=k, b=b.field(ca, 'length'), offset=spd)
+    fb.op('Mov', dst=c, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca, k), 'EResolutionChoice'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=c, offset=spl)
+    fb.op('Null', dst=cf)
+    fb.op('EnumIndex', dst=cv, value=c)
+    fb.op('JNotEq', a=cv, b=b.const('i32', fi), offset=sp_nf)
+    fb.op('EnumField', dst=te, value=c, construct=fi, field=0)
+    fb.op('Mov', dst=cf, src=te)
+    fb.label(sp_nf)
+    _open_votes(fb, b, cx, r, facs, nf, c, cv)
+    fb.op('JSLte', a=cv, b=lead_v, offset=sp_el)
+    fb.op('JNull', reg=lead_ch, offset=sp_dm)
+    fb.op('JEq', a=lead_f, b=fac, offset=sp_dm)
+    fb.op('JSLte', a=lead_v, b=run_v, offset=sp_dm)
+    for d_, s_ in ((run_v, lead_v), (run_ch, lead_ch), (run_f, lead_f)):
+        fb.op('Mov', dst=d_, src=s_)
+    fb.label(sp_dm)
+    for d_, s_ in ((lead_v, cv), (lead_ch, c), (lead_f, cf)):
+        fb.op('Mov', dst=d_, src=s_)
+    fb.op('JAlways', offset=spl)
+    fb.label(sp_el)
+    fb.op('JEq', a=cf, b=fac, offset=spl)
+    fb.op('JSLte', a=cv, b=run_v, offset=spl)
+    for d_, s_ in ((run_v, cv), (run_ch, c), (run_f, cf)):
+        fb.op('Mov', dst=d_, src=s_)
+    fb.op('JAlways', offset=spl)
+    fb.label(spd)
+    for reg_ in (lead_ch, lead_f, run_ch):
+        fb.op('JNull', reg=reg_, offset=lp)
+    fb.op('JEq', a=lead_f, b=fac, offset=lp)
+    sp_pm = _uid('cnspm2')
+    fb.op('JSLte', a=b.call(CR + 'getPlayerVotes', r, fac), b=zi, offset=sp_pm)
+    _first_choice(fb, b, r, fac, zi, prev_ch, sp_pm)
+    _same_choice(fb, b, cx, prev_ch, lead_ch, sp_pm)
+    fb.op('JAlways', offset=lp)  # already backing the leading choice: never flip-flop against it
+    fb.label(sp_pm)
+    ldrs = tuple(b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, m), fb.dyn(k_)), 'ent.Faction')
+                 for m, k_ in (('bkl', st), ('bkrv', st), (bks.V_TGT, fac)))
+    rn_ok = _uid('cnrk')
+    fb.op('JNull', reg=run_f, offset=rn_ok)
+    for f_ in ldrs:
+        fb.op('JEq', a=run_f, b=f_, offset=lp)
+    fb.label(rn_ok)
+    for f_ in ldrs:
+        fb.op('JEq', a=lead_f, b=f_, offset=sp_go)
+    resm, no_rm = b.field(st, 'resolutions'), _uid('cnrm0')
+    fb.op('Mov', dst=lcc, src=zi)
+    fb.op('Mov', dst=rcc, src=zi)
+    fb.op('JNull', reg=resm, offset=no_rm)
+    for ck in CN_ROI_CHARTERS:
+        ow, n1, n2 = b.call(RM + 'getCharterOwner', resm, fb.string(ck)), _uid('cnl1'), _uid('cnl2')
+        fb.op('JNotEq', a=ow, b=lead_f, offset=n1)
+        fb.op('Incr', dst=lcc)
+        fb.label(n1)
+        fb.op('JNull', reg=run_f, offset=n2)
+        fb.op('JNotEq', a=ow, b=run_f, offset=n2)
+        fb.op('Incr', dst=rcc)
+        fb.label(n2)
+    fb.label(no_rm)
+    fb.op('JSGt', a=lcc, b=rcc, offset=sp_go)  # deny charter monopolist (holds strictly more charters than runner-up)
+    mkt, nm2 = b.field(st, 'choamMarket'), _uid('cnm2')
+    fb.op('Mov', dst=lh, src=b.call('ent.Faction.getResource', lead_f, b.const('i32', RES_HEGEMONY)))
+    fb.op('Mov', dst=lc, src=zf)
+    fb.op('Mov', dst=lcc, src=one)  # lcc = is top living Hegemony rival, rcc = is top living CHOAM rival
+    fb.op('Mov', dst=rcc, src=zi)
+    fb.op('JNull', reg=mkt, offset=nm2)
+    fb.op('Mov', dst=lc, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, lead_f))
+    fb.op('JSLte', a=lc, b=zf, offset=nm2)
+    fb.op('Mov', dst=rcc, src=one)
+    fb.label(nm2)
+    fb.op('Mov', dst=k, src=zi)
+    yl, yd, yh = _uid('cnyl'), _uid('cnyd'), _uid('cnyh')
+    b.loop_head(yl)
+    fb.op('JSGte', a=k, b=nf, offset=yd)
+    fb.op('Mov', dst=yf, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, k), 'ent.Faction'))
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=yf, offset=yl)
+    fb.op('JEq', a=yf, b=fac, offset=yl)
+    fb.op('JEq', a=yf, b=lead_f, offset=yl)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', yf), offset=yl)
+    fb.op('JSLte', a=b.call('ent.Faction.getResource', yf, b.const('i32', RES_HEGEMONY)), b=lh, offset=yh)
+    fb.op('Mov', dst=lcc, src=zi)
+    fb.label(yh)
+    fb.op('JNull', reg=mkt, offset=yl)
+    fb.op('JSLte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, yf), b=lc, offset=yl)
+    fb.op('Mov', dst=rcc, src=zi)
+    fb.op('JAlways', offset=yl)
+    fb.label(yd)
+    fb.op('JNotEq', a=lcc, b=zi, offset=sp_go)
+    fb.op('JEq', a=rcc, b=zi, offset=lp)
+    fb.label(sp_go)
+    fb.op('Mov', dst=my_ch, src=run_ch)
+    fb.op('JAlways', offset=eval_ch)
+
+
 def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None):
     """At `cv_cap`: (1) vote `CHOAMDilution` Yes live when on the agenda and dilution applies (`_emit_dilute_ballot`),
     and (2) actively contest `CHOAMNegotiations` and high-ROI charters/resolutions (`CouncilSpeaker`, `CouncilEye`,
@@ -861,8 +902,8 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
     r = fb.reg(crt)
     kd = fb.reg(cx.t('String'))
-    act_s = fb.reg(cx.t('String'))
-    j, tier, sj = (fb.reg(i32) for _ in range(3))
+    act_s, ch_s = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
+    j, tier, sj, sp_mode = (fb.reg(i32) for _ in range(4))
     my_ch, prev_ch, c, c2 = (_nul(fb, ect) for _ in range(4))
     ours, best_v, cv, prev_mine, mine_self, k = (fb.reg(i32) for _ in range(6))
     ans, start, fd, opp_min, opp_safe, base = (fb.reg(i32) for _ in range(6))
@@ -896,9 +937,14 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     fb.op('JAlways', offset=lp)
     fb.label(hit_k)
     emit_pledge_skip(fb, b, cx, fac, lm, r, lp)
+    eval_ch, try_sp, sp_fail = _uid('cnev'), _uid('cnsp'), _uid('cnsf')
+    fb.op('Mov', dst=sp_mode, src=zi)
     fb.op('Null', dst=my_ch)
     _pick_choice(fb, b, cx, r, 'self', fb.dyn(b.cast(fb.get(fac, 'kind'), 'String')), my_ch)
-    fb.op('JNull', reg=my_ch, offset=lp)
+    fb.op('JNotNull', reg=my_ch, offset=eval_ch)
+    fb.op('JNotEq', a=tier, b=one, offset=lp)
+    fb.op('JAlways', offset=try_sp)
+    b.loop_head(eval_ch)
     _open_votes(fb, b, cx, r, facs, nf, my_ch, ours)
     fb.op('Mov', dst=prev_mine, src=b.call(CR + 'getPlayerVotes', r, fac))
     fb.op('Mov', dst=mine_self, src=zi)
@@ -943,23 +989,14 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     fb.op('Sub', dst=base, a=ours, b=mine_self)
     fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, fac))
 
-    def _step_up(opp_r, dst_r):
-        fb.op('Sub', dst=cv, a=opp_r, b=base)
-        fb.op('Incr', dst=cv)
-        fb.op('Mov', dst=dst_r, src=free)
-        nz = _uid('cnsz')
-        fb.op('JSLte', a=cv, b=zi, offset=nz)
-        fb.op('ToSFloat', dst=q, src=cv)
-        fb.op('Add', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP - 1))
-        fb.op('SDiv', dst=q, a=q, b=b.const('f64', CN_VOTE_STEP))
-        fb.op('Mul', dst=cv, a=b.to_int(q), b=b.const('i32', CN_VOTE_STEP))
-        fb.op('JSLte', a=cv, b=free, offset=nz)
-        fb.op('Mov', dst=dst_r, src=cv)
-        fb.label(nz)
-
-    _step_up(opp_safe, want_s)
+    _step_up(fb, b, opp_safe, base, free, want_s, cv, q, zi)
     fb.op('JSLte', a=want_s, b=mine_self, offset=lp)
-    _step_up(opp_min, want_m)
+    _step_up(fb, b, opp_min, base, free, want_m, cv, q, zi)
+    sp_mg = _uid('cnmg')
+    fb.op('JEq', a=sp_mode, b=zi, offset=sp_mg)
+    fb.op('Sub', dst=cv, a=opp_min, b=base)
+    fb.op('JSGt', a=cv, b=b.const('i32', int(CN_SPOILER_ADD_MAX)), offset=lp)
+    fb.label(sp_mg)
     # Influence budget by tier: CHOAMNegotiations scaled by rival CHOAM share; charters dynamically scaled with stock
     # (`max(160, stock - 80)` or `stock - 60` at `stock >= 220`); ROI bonuses 90 (or `stock - 180` at `stock >= 260`).
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
@@ -985,6 +1022,11 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     fb.op('Mov', dst=max_add, src=b.const('f64', CN_NEG_ADD_THREAT))
     fb.op('JAlways', offset=bdone)
     fb.label(t1b)
+    t1_sp = _uid('cnt1p')
+    fb.op('JEq', a=sp_mode, b=zi, offset=t1_sp)
+    fb.op('Mov', dst=max_add, src=b.const('f64', CN_SPOILER_ADD_MAX))
+    fb.op('JAlways', offset=bdone)
+    fb.label(t1_sp)
     fb.op('Mov', dst=max_add, src=b.const('f64', CN_CHARTER_ADD_MAX))
     t1_hi, t1_sub, t1_ok = _uid('cnt1h'), _uid('cnt1s'), _uid('cnt1o')
     fb.op('JSGte', a=stock, b=b.const('f64', CN_CHARTER_HI_INF), offset=t1_hi)
@@ -1131,22 +1173,8 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
         fb.op('JSLte', a=cv, b=b2, offset=slp)    # leading and needs our votes: spare
         fb.label(sh_do)
         if do_shed:
-            if mode == 'room':
-                fb.op('Sub', dst=cv, a=sh_goal, b=avail)
-                fb.op('Add', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP - 1))
-                fb.op('SDiv', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
-                fb.op('Mul', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
-            else:
-                fb.op('Sub', dst=over, a=q, b=lim_inf)
-                fb.op('Add', dst=over, a=over, b=b.const('f64', CN_VOTE_STEP - 0.0001))
-                fb.op('SDiv', dst=over, a=over, b=b.const('f64', CN_VOTE_STEP))
-                fb.op('Mul', dst=cv, a=b.to_int(over), b=b.const('i32', CN_VOTE_STEP))
-            fb.op('Sub', dst=cv, a=m2, b=cv)
-            sh_fr = _uid('cnfr')
-            fb.op('JSGte', a=cv, b=fr2, offset=sh_fr)
-            fb.op('Mov', dst=cv, src=fr2)
-            fb.label(sh_fr)
-            fb.op('JSGte', a=cv, b=m2, offset=slp)
+            _trim_step(fb, b, cv, m2, fr2, slp, mode != 'room', sh_goal if mode == 'room' else q,
+                       avail if mode == 'room' else lim_inf, over)
             b.call('logic.ai.Politics.setVotes', 0, r2, c2, cv)
             _log_ev(fb, b, cx, helpers, 'cnact',
                     [('f', fb.get(fac, 'kind')), ('act', 'zero'), ('r', kd2), ('n', m2), ('inf', stock), ('obj', obj),
@@ -1183,8 +1211,8 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     try_s, ok_s, rb_s = _uid('cnts'), _uid('cnok'), _uid('cnrb')
     fb.op('Mov', dst=want, src=want_s)
     fb.op('JSLte', a=want_s, b=avail, offset=try_s)
-    fb.op('JSLte', a=want_m, b=mine_self, offset=lp)
-    fb.op('JSGt', a=want_m, b=avail, offset=lp)
+    fb.op('JSLte', a=want_m, b=mine_self, offset=sp_fail)
+    fb.op('JSGt', a=want_m, b=avail, offset=sp_fail)
     fb.op('Mov', dst=want, src=want_m)
     b.loop_head(try_s)
     b.call('logic.ai.Politics.setVotes', 0, r, my_ch, want)
@@ -1211,13 +1239,21 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     fb.op('JAlways', offset=try_s)
     fb.label(rb_s)
     b.call('logic.ai.Politics.setVotes', 0, r, prev_ch, prev_mine)
-    fb.op('JAlways', offset=lp)
+    fb.label(sp_fail)
+    fb.op('JNotEq', a=tier, b=one, offset=lp)
+    fb.op('JNotEq', a=sp_mode, b=zi, offset=lp)
+    fb.op('JAlways', offset=try_sp)
     fb.label(ok_s)
+    _choice_text(fb, b, cx, my_ch, ch_s)
     _log_ev(fb, b, cx, helpers, 'cnact',
             [('f', fb.get(fac, 'kind')), ('act', act_s), ('r', kd), ('n', mine_self), ('want', want),
              ('cap', best_v), ('ld', opp_safe), ('sd', base), ('lv', avail), ('inf', stock),
              ('inf2', b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp)), ('obj', obj),
-             ('ch', fb.get(fac, 'kind')), ('res', one)])
+             ('ch', ch_s), ('res', one)])
     fb.op('JAlways', offset=lp)
+    fb.label(try_sp)
+    fb.op('Mov', dst=sp_mode, src=one)
+    fb.op('Mov', dst=act_s, src=fb.string('spoil'))
+    _emit_charter_spoiler_pick(fb, b, cx, st, fac, r, facs, nf, fi, te, zi, one, zf, my_ch, prev_ch, lp, eval_ch)
     fb.label(end)
     fb.end_try(g)
