@@ -69,6 +69,9 @@ CH_STAKE_FREE_BASE = 700     # baseline subtracted from `free` for the free-Sola
 CH_STAKE_RAMP = 0.25         # Solari/share added to CH_STAKE_PX per Solari above ramp threshold (`sur=1200 -> 400`, `sur=1600 -> 500`)
 CH_STAKE_CLEAR_SOL = 4000    # min (free - wr) Solari at which voluntary `stake` price ceiling clears to CH_STAKE_MAX_PX
 CH_STAKE_MAX_PX = 1000       # upper clamp of continuous voluntary `stake` price ceiling
+CH_STAKE_PREKILL_CEIL = 350.0  # voluntary `stake` ceiling cap when L2 base-kill target is wounded & holds >= 15% CHOAM
+CH_STAKE_PREKILL_HP = 0.65   # L2 base-kill target mainBase lifeRatio below which pre-kill share-flood hold engages
+CH_STAKE_PREKILL_SH = 0.15   # L2 base-kill target CHOAM share ratio (>= 15%) for pre-kill share-flood hold
 CH_STAKE_SURPLUS_SOL = 3500  # min (free - wr) Solari for late-game cash-flooded line-2 (30%) stepping
 CH_STAKE_MEGA_SOL = 12000    # min (free - wr) Solari for Corrino mega-hoard (> 30% -> 50% step)
 CH_LINE_2 = 0.30       # second CHOAM bonus threshold (CMarket_Bonus_2: +15% army power, +200 max Influence)
@@ -80,7 +83,16 @@ CH_BLOCK_EMERG_SH = 0.38  # rival CHOAM share ratio triggering emergency `block`
 CH_BLOCK_EMERG_D = 15.0   # days: rival finish horizon triggering emergency `block` whenever `open > 0` and 1+ share fits above CH_KEEP_SOL
 CH_BLOCK_MIN_LOTS = 2     # min full CH_BUY_LOT lots affordable immediately in `free` for warchest / imminent `block` bypasses
 CH_BLOCK_WAR_BP = 2000  # basis points (20%): own CHOAM share below which low-net emergency `block` requires war Solari & CP floors
-CH_BLOCK_WAR_SOL = 2500  # Solari: min cash for incremental `block` during PLAN_LEVEL >= 1 war/rebuild or low-net emergency block
+CH_BLOCK_WAR_SOL = 2500  # Solari: min cash for incremental `block` during PLAN_LEVEL >= 1 war/rebuild when CP is empty and no CHOAM emergency
+CH_BLOCK_EMERG_SOL = 900.0     # Solari: lowered war `block` floor when any rival is in CHOAM emergency (>= 35% shares or ETA <= 25d)
+CH_BLOCK_FULLCP_SOL = 1100.0   # Solari: lowered war `block` floor when army CP is already nearly full (cp_free <= 6)
+CH_BLOCK_FULLCP_FREE = 6.0     # max free CP to treat army as nearly full for CH_BLOCK_FULLCP_SOL
+CH_BLOCK_EMERG_WAR_SH = 0.35   # max rival CHOAM share ratio triggering CH_BLOCK_EMERG_SOL
+CH_BLOCK_EMERG_WAR_D = 25.0    # days: rival CH_FINISH or REAL_ETA <= 25d triggering CH_BLOCK_EMERG_SOL
+CH_BLOCK_BIG_LOT = 10          # larger `block` lot cap against a CHOAM sprint (>= 32% rival) or crash trough (px <= 200, open >= 20)
+CH_BLOCK_BIG_SH = 0.32         # max rival CHOAM share ratio allowing CH_BLOCK_BIG_LOT in `block` mode
+CH_BLOCK_BIG_PX = 200.0        # max share quote `px` for crash-trough CH_BLOCK_BIG_LOT in `block` mode
+CH_BLOCK_BIG_OPEN = 20.0       # min openShares for crash-trough CH_BLOCK_BIG_LOT in `block` mode
 CH_BLOCK_CP_UTIL = 0.85  # min CP utilization (cp_used / cp_cap) before war/rebuild or low-net emergency `block` buys shares
 CH_BLOCK_EMERG_NET = 400.0  # Solari/day: below this net (with bp < CH_BLOCK_WAR_BP), emergency `block` requires Solari & CP floors
 CH_GROW_BP = 2500      # basis points (25%): share threshold above which money-limited dm accounts for Solari economy growth
@@ -220,6 +232,8 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     # bkrt[rival]. Buying incrementally removes shares from the pool the leader can only draw from, gated per lot by
     # CH_BLOCK_PX and the normal lot budget. Victory compares the full block instead.
     nbk = _uid('chnbk')
+    max_rsh = fb.reg(f64)
+    fb.op('Mov', dst=max_rsh, src=zero)
     fb.op('JNotEq', a=bid, b=zi, offset=nbk)
     require_economy(fb, b, cx, st, nbk)
     ldr, cand = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
@@ -245,9 +259,14 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JNull', reg=cand, offset=bkl_h)
     fb.op('JEq', a=cand, b=x, offset=bkl_h)
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', cand), offset=bkl_h)
+    fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', market, cand), offset=bkl_h)
+    fb.op('Mov', dst=csh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', market, cand))
+    bkl_mx = _uid('chbmx')
+    fb.op('JSLte', a=csh, b=max_rsh, offset=bkl_mx)
+    fb.op('Mov', dst=max_rsh, src=csh)
+    fb.label(bkl_mx)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', bkdc, fb.dyn(cand)), offset=bkl_h)
     _map_val(fb, b, cx, finm, cand, bkl_h, dst=cdl)
-    fb.op('Mov', dst=csh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', market, cand))
     bkl_ok = _uid('chbko')
     fb.op('JSLte', a=cdl, b=c_bkd, offset=bkl_ok)
     fb.op('JSLt', a=csh, b=c_emsh, offset=bkl_h)
@@ -268,9 +287,27 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=b_cp_free, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_CP)))
     fb.op('Sub', dst=b_cp_used, a=b_cp_cap, b=b_cp_free)
     fb.op('Mul', dst=b_cp_bar, a=b_cp_cap, b=_ratio(fb, b, CH_BLOCK_CP_UTIL))
+    # Dynamic war Solari floor `b_war_sol` for PLAN_LEVEL >= 1 and low-net emergency `block`:
+    # - Rival CHOAM emergency (`max_rsh >= 0.35`, or `dl` / `REAL_ETA[ldr] <= 25d`): CH_BLOCK_EMERG_SOL (900)
+    # - Else army CP nearly full (`b_cp_free <= 6`): CH_BLOCK_FULLCP_SOL (1100)
+    # - Else (empty CP > 6 and no CHOAM emergency): CH_BLOCK_WAR_SOL (2500)
+    b_war_sol, b_reta = fb.reg(f64), fb.reg(f64)
+    bws_em, bws_cp, bws_d = _uid('chbwse'), _uid('chbwsc'), _uid('chbwsd')
+    fb.op('Mov', dst=b_war_sol, src=b.const('f64', CH_BLOCK_WAR_SOL))
+    fb.op('JSGte', a=max_rsh, b=_ratio(fb, b, CH_BLOCK_EMERG_WAR_SH), offset=bws_em)
+    fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_EMERG_WAR_D), offset=bws_em)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), ldr, bws_cp, dst=b_reta)
+    fb.op('JSGt', a=b_reta, b=b.const('f64', CH_BLOCK_EMERG_WAR_D), offset=bws_cp)
+    fb.label(bws_em)
+    fb.op('Mov', dst=b_war_sol, src=b.const('f64', CH_BLOCK_EMERG_SOL))
+    fb.op('JAlways', offset=bws_d)
+    fb.label(bws_cp)
+    fb.op('JSGt', a=b_cp_free, b=b.const('f64', CH_BLOCK_FULLCP_FREE), offset=bws_d)
+    fb.op('Mov', dst=b_war_sol, src=b.const('f64', CH_BLOCK_FULLCP_SOL))
+    fb.label(bws_d)
     # Feasibility gate: skip `block` mode unless (1) free cash + positive net income over `dl` days funds >= CH_BLOCK_FEAS
     # (35%) of 99-day block cost, OR (2) emergency denial (rival >= CH_BLOCK_EMERG_SH 38% OR dl <= CH_BLOCK_EMERG_D 15d,
-    # `openShares > 0`, and `free` affords >= 1 share above CH_KEEP_SOL + deficit days; gated by Solari >= 2500 and CP >= 85%
+    # `openShares > 0`, and `free` affords >= 1 share above CH_KEEP_SOL + deficit days; gated by Solari >= b_war_sol and CP >= 85%
     # when own share < 20% and sol_net < 400), OR (3) warchest immediate denial
     # (`free >= CH_BLOCK_WARCHEST` and >= CH_BLOCK_MIN_LOTS full lots), OR (4) imminent leader (`dl < CH_BLOCK_IMMINENT_D`),
     # >= CH_BLOCK_MIN_LOTS full lots in `free`, and `bcap` covers the leader's actual remaining shares-to-50% cost.
@@ -291,10 +328,10 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_EMERG_D), offset=bf_em_no)
     fb.label(bf_em)
     # Cap emergency 1-share dribbles when far behind (< 20% shares) and modest income (< 400/d):
-    # only spend if Solari >= 2,500 AND army is filled (>= 85% CP cap).
+    # only spend if Solari >= b_war_sol AND army is filled (>= 85% CP cap).
     fb.op('JSGte', a=bp, b=b.const('f64', CH_BLOCK_WAR_BP), offset=bf_em_ec)
     fb.op('JSGte', a=net, b=b.const('f64', CH_BLOCK_EMERG_NET), offset=bf_em_ec)
-    fb.op('JSLt', a=sol, b=b.const('f64', CH_BLOCK_WAR_SOL), offset=bf_em_no)
+    fb.op('JSLt', a=sol, b=b_war_sol, offset=bf_em_no)
     fb.op('JSLt', a=b_cp_used, b=b_cp_bar, offset=bf_em_no)
     fb.label(bf_em_ec)
     fb.op('ToSFloat', dst=bml, src=b.field(market, 'openShares'))
@@ -317,10 +354,10 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JSLt', a=bcap, b=ldc, offset=nbk)
     fb.label(bf_ok)
     # Any active military plan (`PLAN_LEVEL >= 1`: disrupt / intervene, including Phase 0 rebuilds): never starve army
-    # recruitment, Base #2, or ops for incremental `block` shares while Solari < 2,500 or CP utilization < 85%.
+    # recruitment, Base #2, or ops for incremental `block` shares while Solari < b_war_sol or CP utilization < 85%.
     bkw_ok = _uid('chbkw')
     bks.plan_level_below(fb, b, cx, x, 1, bkw_ok)
-    fb.op('JSLt', a=sol, b=b.const('f64', CH_BLOCK_WAR_SOL), offset=nbk)
+    fb.op('JSLt', a=sol, b=b_war_sol, offset=nbk)
     fb.op('JSLt', a=b_cp_used, b=b_cp_bar, offset=nbk)
     fb.label(bkw_ok)
     fb.op('JSGte', a=bkn, b=lot_f, offset='chbkl')
@@ -418,19 +455,47 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(wmm_n)
     fb.op('Add', dst=wr, a=wr, b=b.const('f64', ASN_START_SOLARI))
     fb.label(nwr)
+    # Pre-kill share-flood hold (voluntary `stake` only, never `block`/`route`/`bid`/`win`):
+    # if our active PLAN_LEVEL >= 2 base-kill target `V_TGT` has a wounded living mainBase (`lifeRatio < 0.65`) and
+    # holds >= 15% CHOAM shares, cap `ceil` at CH_STAKE_PREKILL_CEIL (350) and skip the `sur >= 5 * px` price-gate
+    # bypass so we hold Solari for the imminent post-kill share-price crash instead of buying at peak prices.
+    prekill = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=prekill, value=False)
+    pk_d = _uid('chpkd')
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=pk_d)
+    bks.plan_level_below(fb, b, cx, x, 2, pk_d)
+    pk_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(x))
+    fb.op('JNull', reg=pk_v, offset=pk_d)
+    pk_t = b.cast(pk_v, 'ent.Faction')
+    fb.op('JEq', a=pk_t, b=x, offset=pk_d)
+    pk_mb = b.call('ent.Faction.get_mainBase', pk_t)
+    fb.op('JNull', reg=pk_mb, offset=pk_d)
+    pk_me = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=pk_me, src=pk_mb)
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', pk_me), b=_ratio(fb, b, CH_STAKE_PREKILL_HP), offset=pk_d)
+    fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', market, pk_t), offset=pk_d)
+    fb.op('JSLt', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', market, pk_t),
+          b=_ratio(fb, b, CH_STAKE_PREKILL_SH), offset=pk_d)
+    fb.op('Bool', dst=prekill, value=True)
+    fb.label(pk_d)
     # Continuous voluntary `stake` price ceiling from idle cash (`sur = free - wr`, plus `free` floor when `free >= CH_STAKE_FREE_SOL`):
-    # when `net > 0` and `sur >= CH_STAKE_CLEAR_SOL` (4000), lift `ceil` to `CH_STAKE_MAX_PX` (1000); otherwise ramp smoothly
-    # above `CH_STAKE_PX` (200) once `sur > CH_STAKE_RAMP_SOL` (400) or `free >= CH_STAKE_FREE_SOL` (1500) so mid-late markets
-    # (px 300-450) never freeze `ceil` at 200 while `cost <= free` and `CH_STAKE_FLOOR` still guard `wr` / `CH_KEEP_SOL`.
+    # when `net > 0` and `sur >= CH_STAKE_CLEAR_SOL` (4000), lift `ceil` to `smax` (`CH_STAKE_MAX_PX` 1000, or
+    # `CH_STAKE_PREKILL_CEIL` 350 when `prekill`); otherwise ramp smoothly above `CH_STAKE_PX` (200) once
+    # `sur > CH_STAKE_RAMP_SOL` (400) or `free >= CH_STAKE_FREE_SOL` (1500) so mid-late markets (px 300-450) never
+    # freeze `ceil` at 200 while `cost <= free` and `CH_STAKE_FLOOR` still guard `wr` / `CH_KEEP_SOL`.
     # Both the CH_LINE_2 block check (`kp > ceil`) and the buy-time gate (`px <= ceil`) read `ceil`.
     sur = fb.reg(f64)
     fb.op('Sub', dst=sur, a=free, b=wr)
-    sc_ok, sc_cap, sc_ramp, sc_fr = _uid('chsc'), _uid('chscc'), _uid('chscr'), _uid('chscf')
+    sc_ok, sc_cap, sc_ramp, sc_fr, sc_pk = _uid('chsc'), _uid('chscc'), _uid('chscr'), _uid('chscf'), _uid('chscp')
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=sc_ok)
     fb.op('JSLte', a=net, b=zero, offset=sc_ok)
-    c_smax = b.const('f64', CH_STAKE_MAX_PX)
+    smax = fb.reg(f64)
+    fb.op('Mov', dst=smax, src=b.const('f64', CH_STAKE_MAX_PX))
+    fb.op('JFalse', cond=prekill, offset=sc_pk)
+    fb.op('Mov', dst=smax, src=b.const('f64', CH_STAKE_PREKILL_CEIL))
+    fb.label(sc_pk)
     fb.op('JSLt', a=sur, b=b.const('f64', CH_STAKE_CLEAR_SOL), offset=sc_ramp)
-    fb.op('Mov', dst=ceil, src=c_smax)
+    fb.op('Mov', dst=ceil, src=smax)
     fb.op('JAlways', offset=sc_ok)
     fb.label(sc_ramp)
     sp = fb.reg(f64)
@@ -444,8 +509,8 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JSLte', a=sp, b=zero, offset=sc_ok)
     fb.op('Mul', dst=sp, a=sp, b=_ratio(fb, b, CH_STAKE_RAMP))
     fb.op('Add', dst=ceil, a=c_spx, b=sp)
-    fb.op('JSLte', a=ceil, b=c_smax, offset=sc_cap)
-    fb.op('Mov', dst=ceil, src=c_smax)
+    fb.op('JSLte', a=ceil, b=smax, offset=sc_cap)
+    fb.op('Mov', dst=ceil, src=smax)
     fb.label(sc_cap)
     fb.label(sc_ok)
     # ---- the stake line (mode stake, not Corrino): shares between the level lines return nothing (CMarket_Bonus_1 at 10%: Mercenaries,
@@ -556,12 +621,23 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     # ---- the lot: CH_BUY_LOT, or the whole pool when it holds fewer (`implInlineBuyShares` takes any amount; a fixed 5-lot was
     # refused NotEnoughSharesToBuy while 1-4 shares were open, so a bid could never take the last ones). Read now: an earlier
     # faction of this pass may have bought
-    po, lv, li = fb.reg(f64), fb.reg(f64), fb.reg(i32)
+    po, lv, lot_cap, li = fb.reg(f64), fb.reg(f64), fb.reg(f64), fb.reg(i32)
     fb.op('ToSFloat', dst=po, src=b.field(market, 'openShares'))
+    fb.op('Mov', dst=lot_cap, src=lot_f)
+    # In `block` mode against a CHOAM sprint (`max_rsh >= 32%`) or post-kill crash trough (`qb <= 200` and `open >= 20`),
+    # allow up to 10-share lots (`implInlineBuyShares` accepts any integer amount; `bds` below downsizes to `min(10, affordable)`).
+    bg_set, bg_d = _uid('chbgs'), _uid('chbgd')
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('block'))), b=zi, offset=bg_d)
+    fb.op('JSGte', a=max_rsh, b=_ratio(fb, b, CH_BLOCK_BIG_SH), offset=bg_set)
+    fb.op('JSGt', a=qb, b=b.const('f64', CH_BLOCK_BIG_PX), offset=bg_d)
+    fb.op('JSLt', a=po, b=b.const('f64', CH_BLOCK_BIG_OPEN), offset=bg_d)
+    fb.label(bg_set)
+    fb.op('Mov', dst=lot_cap, src=b.const('f64', CH_BLOCK_BIG_LOT))
+    fb.label(bg_d)
     fb.op('Mov', dst=lv, src=po)
     lk = _uid('chlk')
-    fb.op('JSLte', a=po, b=lot_f, offset=lk)
-    fb.op('Mov', dst=lv, src=lot_f)
+    fb.op('JSLte', a=po, b=lot_cap, offset=lk)
+    fb.op('Mov', dst=lv, src=lot_cap)
     fb.label(lk)
     # strict-threshold modes (bonus and bid): cap the lot to the exact shortfall so we price and buy only what crosses the line
     lmw = _uid('chlmw')
@@ -654,6 +730,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(pool_ok)
     fb.op('JSLte', a=px, b=ceil, offset=px_ok)  # value: a lot dearer than the objective's ceiling is not bought, nothing spent
     px_no = _uid('chpxn')
+    fb.op('JTrue', cond=prekill, offset=px_no)
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=px_no)
     fb.op('JSLte', a=net, b=zero, offset=px_no)
     fb.op('JSGt', a=px, b=b.const('f64', CH_STAKE_MAX_PX), offset=px_no)

@@ -20,6 +20,9 @@ BC_FINISH_STALL_HP = 0.06  # base lifeRatio <= 6%: double kspent stall tolerance
 BC_COUP_DIST = 160.0     # max dist from low-HP base for close-reinforcement coup-de-grace bypass
 BC_COUP_LIFE = 0.35      # min lifeRatio for close-reinforcement coup-de-grace admission
 BC_COUP_SUP = 0.15       # min supply share (when maxSupply > 0) for coup-de-grace admission
+BC_LAST_GASP_HP = 0.025  # base lifeRatio <= 2.5% (~1,000 HP, 1-3 volleys): bypass starved/hold & relax coup supply to 0.0
+BC_LAST_GASP_R = 150.0   # max dist from <= BC_LAST_GASP_HP base for last-gasp finish-off bypass
+BC_LAST_GASP_LIFE = 0.15 # min unit lifeRatio to survive ~2s and land a killing volley on a <= BC_LAST_GASP_HP base
 BC_BAIT_HP_MIN = 0.35    # min base lifeRatio for Army-First field-army baiting (finish nearly dead bases directly)
 BC_BAIT_DA_ABS = 220000.0  # min living enemy army Da for Army-First baiting
 BC_BAIT_DA_SHARE = 0.30  # min Da share of M_eff for Army-First baiting
@@ -707,10 +710,10 @@ def _emit_go_bait_kfl(cx, helpers, arg_types, new_ids=None):
     return fb.build()
 
 
-def _emit_coup_ready(cx, helpers):
+def _emit_last_gasp(cx, helpers):
     """Standalone HL helper (0 extra regs in build_bk_campaign): `(be, dx) -> bool`.
-    True when `be` is alive with `lifeRatio <= BC_FINISH_HP` (0.08), `dx` is alive within `BC_COUP_DIST` (160u) of `be`,
-    `dx.lifeRatio >= BC_COUP_LIFE` (0.35), `maxSupply <= 0 || supply >= BC_COUP_SUP * maxSupply` (0.15), and `!wormonly`."""
+    True when `be` is alive with `lifeRatio <= BC_LAST_GASP_HP` (0.025), `dx` is alive within `BC_LAST_GASP_R` (150u)
+    of `be`, `dx.lifeRatio >= BC_LAST_GASP_LIFE` (0.15), and `!wormonly`."""
     fb = FB(cx, [cx.t('ent.Entity'), cx.t('ent.Army')], cx.t('bool'))
     b = B(fb)
     be, dx = 0, 1
@@ -719,12 +722,127 @@ def _emit_coup_ready(cx, helpers):
     fb.op('JNull', reg=be, offset='end')
     fb.op('JNull', reg=dx, offset='end')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', be), offset='end')
-    fb.op('JSGt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_FINISH_HP)), offset='end')
+    fb.op('JSGt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_LAST_GASP_HP)), offset='end')
     dxe = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=dxe, src=dx)
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', dxe), offset='end')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', dxe, be), b=b.const('f64', float(BC_COUP_DIST)), offset='end')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', dxe), b=b.const('f64', float(BC_COUP_LIFE)), offset='end')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', dxe, be), b=b.const('f64', float(BC_LAST_GASP_R)), offset='end')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', dxe), b=b.const('f64', float(BC_LAST_GASP_LIFE)), offset='end')
+    r = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=r, fun=helpers['wormonly'], arg0=dxe)
+    fb.op('JTrue', cond=r, offset='end')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def get_last_gasp(cx, helpers, *, new_ids=None):
+    """Return cached HL function id for `_emit_last_gasp(cx, helpers)`."""
+    fid = helpers.get('_last_gasp')
+    if fid is None:
+        fid = _emit_last_gasp(cx, helpers)
+        helpers['_last_gasp'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def emit_last_gasp(fb, cx, helpers, be, dx, dst, *, new_ids=None):
+    """Call cached `_emit_last_gasp` into `dst` (bool reg), adding 0 extra regs to caller."""
+    fid = get_last_gasp(cx, helpers, new_ids=new_ids)
+    fb.op('Call2', dst=dst, fun=fid, arg0=be, arg1=dx)
+
+
+def _emit_last_gasp_why(cx, helpers, *, take=False, new_ids=None):
+    """Standalone HL helper (0 extra regs in build_bk_campaign): `(orders, be, dx, why) -> bool`.
+    True when `_emit_last_gasp(be, dx)` holds, `why` is `'starved'`, `'hold'`, `'refill'`, `'dying'`, or `'busy'`
+    on a vanilla `RESUPPLY` order, and `!striking && !occhold`. When `take=True`, also strips any foreign order
+    (`_take_army`) off `dx`."""
+    fb = FB(cx, [cx.t('hl.types.ArrayObj'), cx.t('ent.Entity'), cx.t('ent.Army'), cx.t('String')], cx.t('bool'))
+    b = B(fb)
+    orders, be, dx, why = 0, 1, 2, 3
+    res, r = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=why, offset='end')
+    lg_fn = get_last_gasp(cx, helpers, new_ids=new_ids)
+    fb.op('Call2', dst=r, fun=lg_fn, arg0=be, arg1=dx)
+    fb.op('JFalse', cond=r, offset='end')
+    i0 = b.const('i32', 0)
+    ot = fb.reg(cx.t('i32'))
+    oo = fb.reg(cx.t('logic.ai.AIOrder'))
+    fb.op('Mov', dst=ot, src=b.const('i32', -1))
+    fb.op('Null', dst=oo)
+    for w_ in ('starved', 'hold', 'refill', 'dying'):
+        fb.op('JEq', a=b.call('String.__compare', why, fb.dyn(fb.string(w_))), b=i0, offset='lg_ref')
+    fb.op('JNotEq', a=b.call('String.__compare', why, fb.dyn(fb.string('busy'))), b=i0, offset='end')
+    _foreign_order(fb, b, cx, orders, dx, 'lg_bz', ot, oo)
+    fb.op('JAlways', offset='end')
+    fb.label('lg_bz')
+    fb.op('JNotEq', a=ot, b=b.const('i32', RESUPPLY), offset='end')
+    fb.op('JAlways', offset='lg_chk')
+    fb.label('lg_ref')
+    if take:
+        _foreign_order(fb, b, cx, orders, dx, 'lg_chk', ot, oo)
+    fb.label('lg_chk')
+    dxe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=dxe, src=dx)
+    fb.op('Call1', dst=r, fun=helpers['striking'], arg0=dxe)
+    fb.op('JTrue', cond=r, offset='end')
+    fb.op('Call1', dst=r, fun=helpers['occhold'], arg0=dx)
+    fb.op('JTrue', cond=r, offset='end')
+    if take:
+        fb.op('JNull', reg=oo, offset='lg_ok')
+        _take_army(fb, b, cx, oo, dx)
+        fb.label('lg_ok')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def emit_last_gasp_why(fb, cx, helpers, orders, be, dx, why, dst, *, take=False, new_ids=None):
+    """Call cached `_emit_last_gasp_why` into `dst` (bool reg), adding 0 extra regs to caller."""
+    key = '_last_gasp_why_t' if take else '_last_gasp_why'
+    fid = helpers.get(key)
+    if fid is None:
+        fid = _emit_last_gasp_why(cx, helpers, take=take, new_ids=new_ids)
+        helpers[key] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+        if '_last_gasp' in helpers:
+            new_ids.add(helpers['_last_gasp'])
+    fb.op('Call4', dst=dst, fun=fid, arg0=orders, arg1=be, arg2=dx, arg3=why)
+
+
+def _emit_coup_ready(cx, helpers):
+    """Standalone HL helper (0 extra regs in build_bk_campaign): `(be, dx) -> bool`.
+    True when `be` is alive with `lifeRatio <= BC_FINISH_HP` (0.08), `dx` is alive within `BC_COUP_DIST` (160u) of `be`,
+    `!wormonly`, and either last-gasp (`be.lifeRatio <= BC_LAST_GASP_HP` 0.025 and `dist <= BC_LAST_GASP_R` 150u:
+    `dx.lifeRatio >= BC_LAST_GASP_LIFE` 0.15 with supply floor relaxed to 0.0) or standard coup (`dx.lifeRatio >=
+    BC_COUP_LIFE` 0.35 and `maxSupply <= 0 || supply >= BC_COUP_SUP * maxSupply` 0.15)."""
+    fb = FB(cx, [cx.t('ent.Entity'), cx.t('ent.Army')], cx.t('bool'))
+    b = B(fb)
+    be, dx = 0, 1
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=be, offset='end')
+    fb.op('JNull', reg=dx, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', be), offset='end')
+    bhp = b.call('ent.Entity.get_lifeRatio', be)
+    fb.op('JSGt', a=bhp, b=b.const('f64', float(BC_FINISH_HP)), offset='end')
+    dxe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=dxe, src=dx)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', dxe), offset='end')
+    dist = b.call('ent.Entity.getDistTo', dxe, be)
+    fb.op('JSGt', a=dist, b=b.const('f64', float(BC_COUP_DIST)), offset='end')
+    uhp = b.call('ent.Entity.get_lifeRatio', dxe)
+    fb.op('JSGt', a=bhp, b=b.const('f64', float(BC_LAST_GASP_HP)), offset='std')
+    fb.op('JSGt', a=dist, b=b.const('f64', float(BC_LAST_GASP_R)), offset='std')
+    fb.op('JSLt', a=uhp, b=b.const('f64', float(BC_LAST_GASP_LIFE)), offset='end')
+    fb.op('JAlways', offset='sup_ok')
+    fb.label('std')
+    fb.op('JSLt', a=uhp, b=b.const('f64', float(BC_COUP_LIFE)), offset='end')
     ms = b.call('ent.Army.get_maxSupply', dx)
     fb.op('JSLte', a=ms, b=b.const('f64', 0), offset='sup_ok')
     req_s = fb.reg(cx.t('f64'))
@@ -759,37 +877,50 @@ def emit_coup_ready(fb, cx, helpers, be, dx, dst, *, new_ids=None):
 
 def _emit_coup_refill(cx, helpers, *, new_ids=None):
     """Standalone HL helper (0 extra regs in build_bk_campaign): `(orders, be, dx, t, why) -> bool`.
-    When `_ready_gate` rejects `dx` with `why == 'refill'` (or `why == 'busy'` on a vanilla `RESUPPLY` order)
-    and `_emit_coup_ready(be, dx)` holds, verifies `!striking`, `!occhold`, `!flee_owned`, takes any foreign order
-    off `dx`, and returns True to admit `dx` straight into the live strike on `be`."""
+    When `_ready_gate` rejects `dx` with `why == 'refill'` (or `why == 'busy'` on a vanilla `RESUPPLY` order), or
+    under last-gasp (`be.lifeRatio <= BC_LAST_GASP_HP` and `dist(dx, be) <= BC_LAST_GASP_R`) also with `why` in
+    `('starved', 'hold', 'dying')`, and `_emit_coup_ready(be, dx)` holds, verifies `!striking`, `!occhold` (plus
+    `!flee_owned` for non-last-gasp `RESUPPLY`), takes any foreign order off `dx`, and returns True to admit `dx`
+    straight into the live strike on `be`."""
     fb = FB(cx, [cx.t('hl.types.ArrayObj'), cx.t('ent.Entity'), cx.t('ent.Army'),
                  cx.t('f64'), cx.t('String')], cx.t('bool'))
     b = B(fb)
     orders, be, dx, t, why = range(5)
-    res, r = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    res, r, lg = fb.reg(cx.t('bool')), fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=res, value=False)
     fb.op('JNull', reg=why, offset='end')
     cr_fn = get_coup_ready(cx, helpers, new_ids=new_ids)
     fb.op('Call2', dst=r, fun=cr_fn, arg0=be, arg1=dx)
     fb.op('JFalse', cond=r, offset='end')
+    dxe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=dxe, src=dx)
+    fb.op('Bool', dst=lg, value=False)
+    fb.op('JSGt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_LAST_GASP_HP)), offset='cr_nlg')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', dxe, be), b=b.const('f64', float(BC_LAST_GASP_R)), offset='cr_nlg')
+    fb.op('Bool', dst=lg, value=True)
+    fb.label('cr_nlg')
     i0 = b.const('i32', 0)
     ot = fb.reg(cx.t('i32'))
     oo = fb.reg(cx.t('logic.ai.AIOrder'))
     fb.op('Mov', dst=ot, src=b.const('i32', -1))
     fb.op('Null', dst=oo)
     fb.op('JEq', a=b.call('String.__compare', why, fb.dyn(fb.string('refill'))), b=i0, offset='cr_ref')
-    fb.op('JNotEq', a=b.call('String.__compare', why, fb.dyn(fb.string('busy'))), b=i0, offset='end')
+    fb.op('JEq', a=b.call('String.__compare', why, fb.dyn(fb.string('busy'))), b=i0, offset='cr_b')
+    fb.op('JFalse', cond=lg, offset='end')
+    for w_ in ('starved', 'hold', 'dying'):
+        fb.op('JEq', a=b.call('String.__compare', why, fb.dyn(fb.string(w_))), b=i0, offset='cr_ref')
+    fb.op('JAlways', offset='end')
+    fb.label('cr_b')
     _foreign_order(fb, b, cx, orders, dx, 'cr_bz', ot, oo)
     fb.op('JAlways', offset='end')
     fb.label('cr_bz')
     fb.op('JNotEq', a=ot, b=b.const('i32', RESUPPLY), offset='end')
+    fb.op('JTrue', cond=lg, offset='cr_chk')
     flee_owned(fb, b, cx, dx, t, 'cr_chk')
     fb.op('JAlways', offset='end')
     fb.label('cr_ref')
     _foreign_order(fb, b, cx, orders, dx, 'cr_chk', ot, oo)
     fb.label('cr_chk')
-    dxe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=dxe, src=dx)
     fb.op('Call1', dst=r, fun=helpers['striking'], arg0=dxe)
     fb.op('JTrue', cond=r, offset='end')
     fb.op('Call1', dst=r, fun=helpers['occhold'], arg0=dx)

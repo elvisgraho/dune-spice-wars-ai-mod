@@ -36,11 +36,12 @@ SMART_SI_MIN_SHARES = 30.0
 SMART_DIL_MIN_SH = 0.12     # CHOAM share ratio sparing CHOAMDilution NO from t0cut & qualifying leader defense
 SMART_DIL_SELF_SH = 0.15    # CHOAM share ratio opposing CHOAMDilution YES when no rival >= SMART_DIL_RIVAL_SH
 SMART_DIL_RIVAL_SH = 0.18   # rival CHOAM share ratio (matches councilinv.CN_DIL_RIVAL) allowing offensive dilution
-SMART_DIL_HIGH_SH = 0.20    # CHOAM share ratio unconditionally defending CHOAMDilution NO (matches councilinv)
+SMART_DIL_HIGH_SH = 0.20    # CHOAM share ratio unconditionally defending CHOAMDilution/PortfolioScrutiny NO (matches councilinv)
+ANTI_CHOAM_RES = ('CHOAMDilution', 'PortfolioScrutiny')
 REALLOC_MAX_PASSES = 3
 GLOBAL_MALUSES = (
-    'EconomicInvestigation', 'WaterRegulation', 'LandSales', 'LaborRights', 'MilitaryInvestigations',
-    'Deescalation', 'StatecraftInvestigations', 'TrialoftheGreatHouses',
+    'EconomicInvestigation', 'PortfolioScrutiny', 'WaterRegulation', 'LandSales', 'LaborRights',
+    'MilitaryInvestigations', 'Deescalation', 'StatecraftInvestigations', 'TrialoftheGreatHouses',
     'SaleIncentive', 'ControlledMarkets', 'ArchitecturalSurveys', 'VehicleRegulation',
 )
 GLOBAL_BONUSES = (
@@ -139,6 +140,66 @@ def _emit_choam_dil_def_gate(fb, b, cx, fac, st, no_lbl, strong_reg=None, spare_
     fb.label(u + 'yes')
 
 
+def _emit_choam_anti_gate(fb, b, cx, fac, st, no_lbl):
+    """Fall through when a non-self rival threatens CHOAM victory (`max_rsh >= SMART_DIL_RIVAL_SH` or CHOAM-route
+    `V_TGT` while `osh < SMART_DIL_SELF_SH`) and `fac` is neither on the CHOAM route, `>= SMART_DIL_HIGH_SH`, nor
+    the CHOAM leader (`max_rsh > osh`); else jump to `no_lbl`. Mirrors `councilinv._emit_dilute_ballot` and is
+    strictly mutually exclusive with `_emit_choam_dil_def_gate(..., spare_only=False)`."""
+    u = _uid('cag')
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zi = b.const('i32', 0)
+    fb.op('JNull', reg=fac, offset=no_lbl)
+    fb.op('JNull', reg=st, offset=no_lbl)
+    bkrt = _global_map(fb, b, cx, bks.ROUTE_NAME)
+    rv = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(fac))
+    fb.op('JNull', reg=rv, offset=u + 'cm')
+    fb.op('JEq', a=b.call('String.__compare', b.cast(rv, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=no_lbl)
+    fb.label(u + 'cm')
+    mkt = b.field(st, 'choamMarket')
+    fb.op('JNull', reg=mkt, offset=no_lbl)
+    fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', mkt), offset=no_lbl)
+    osh = fb.reg(f64)
+    fb.op('Mov', dst=osh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, fac))
+    fb.op('JSGte', a=osh, b=_ratio(fb, b, SMART_DIL_HIGH_SH), offset=no_lbl)
+    facs, nf = _faction_list(fb, b, st, no_lbl)
+    max_rsh, rsh = fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=max_rsh, src=b.const('f64', 0))
+    di = fb.reg(i32)
+    dy = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=di, src=zi)
+    b.loop_head(u + 'lp')
+    fb.op('JSGte', a=di, b=nf, offset=u + 'dn')
+    fb.op('Mov', dst=dy, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, di), 'ent.Faction'))
+    fb.op('Incr', dst=di)
+    fb.op('JNull', reg=dy, offset=u + 'lp')
+    fb.op('JEq', a=dy, b=fac, offset=u + 'lp')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', dy), offset=u + 'lp')
+    fb.op('Mov', dst=rsh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, dy))
+    fb.op('JSLte', a=rsh, b=max_rsh, offset=u + 'lp')
+    fb.op('Mov', dst=max_rsh, src=rsh)
+    fb.op('JAlways', offset=u + 'lp')
+    fb.label(u + 'dn')
+    fb.op('JSLte', a=max_rsh, b=osh, offset=no_lbl)
+    fb.op('JSGte', a=max_rsh, b=_ratio(fb, b, SMART_DIL_RIVAL_SH), offset=u + 'yes')
+    fb.op('JSGte', a=osh, b=_ratio(fb, b, SMART_DIL_SELF_SH), offset=no_lbl)
+    rsv_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_RESP), fb.dyn(fac))
+    tv_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=rsv_v, offset=no_lbl)
+    fb.op('JNull', reg=tv_v, offset=no_lbl)
+    rs_s = b.cast(rsv_v, 'String')
+    for lit in ('deny', 'intervene', 'disrupt'):
+        fb.op('JEq', a=b.call('String.__compare', rs_s, fb.dyn(fb.string(lit))), b=zi, offset=u + 'rh')
+    fb.op('JAlways', offset=no_lbl)
+    fb.label(u + 'rh')
+    tg_f = b.cast(tv_v, 'ent.Faction')
+    fb.op('JEq', a=tg_f, b=fac, offset=no_lbl)
+    tgr = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(tg_f))
+    fb.op('JNull', reg=tgr, offset=no_lbl)
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(tgr, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=no_lbl)
+    fb.op('JSLte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, tg_f), b=osh, offset=no_lbl)
+    fb.label(u + 'yes')
+
+
 def _get_is_tier0_fn(cx):
     """Cached standalone HL helper `(r, tr, fac) -> i32` (1 = Tier 0, 0 = keep)."""
     key = id(cx.code)
@@ -175,18 +236,27 @@ def _get_is_tier0_fn(cx):
     fb.op('EnumField', dst=dtb, value=dmc, construct=si, field=0)
     fb.op('JTrue', cond=dtb, offset='t0')
     fb.op('JAlways', offset='end')
-    # Meaningful CHOAM stake (>= 12% or CHOAM route): CHOAMDilution NO is high-priority (spared from t0cut/shedding);
-    # CHOAMDilution YES stays Tier 0 so t0cut strips self-harming YES votes while sparing valid offensive dilution.
+    # Anti-CHOAM resolutions (`CHOAMDilution`, `PortfolioScrutiny`):
+    # - Rival CHOAM threat (`_emit_choam_anti_gate`): YES is high-priority (keep), NO is Tier 0 (so t0cut zeroes NO).
+    # - Own CHOAM stake (`_emit_choam_dil_def_gate`, spare_only): NO is high-priority (keep), YES is Tier 0 (so t0cut zeroes YES).
     fb.label('chk_dil')
-    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('CHOAMDilution'))), b=zi, offset='chk_low')
-    _emit_choam_dil_def_gate(fb, b, cx, 2, _state(fb, b, cx), 'chk_low', spare_only=True)
+    for k_nm in ANTI_CHOAM_RES:
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='ac_hit')
+    fb.op('JAlways', offset='chk_low')
+    fb.label('ac_hit')
     dmc2 = fb.reg(cx.t('EResolutionChoice'))
-    _first_choice(fb, b, 0, 2, zi, dmc2, 'end')
+    _first_choice(fb, b, 0, 2, zi, dmc2, 'chk_low')
     dix2 = fb.reg(i32)
     fb.op('EnumIndex', dst=dix2, value=dmc2)
     fb.op('JNotEq', a=dix2, b=b.const('i32', si), offset='end')
     dtb2 = fb.reg(mb.constructs[si].params[0].value)
     fb.op('EnumField', dst=dtb2, value=dmc2, construct=si, field=0)
+    st_ac = _state(fb, b, cx)
+    _emit_choam_anti_gate(fb, b, cx, 2, st_ac, 'ac_def')
+    fb.op('JTrue', cond=dtb2, offset='end')
+    fb.op('JAlways', offset='t0')
+    fb.label('ac_def')
+    _emit_choam_dil_def_gate(fb, b, cx, 2, st_ac, 'chk_low', spare_only=True)
     fb.op('JTrue', cond=dtb2, offset='t0')
     fb.op('JAlways', offset='end')
     fb.label('chk_low')
@@ -276,11 +346,9 @@ def _get_t0_reclaim_fn(cx, helpers):
     fb.op('EnumIndex', dst=ix, value=mine_c)
     fb.op('JNotEq', a=ix, b=b.const('i32', si), offset='chk_paid')
     fb.op('EnumField', dst=tb, value=mine_c, construct=si, field=0)
+    for k_nm in ANTI_CHOAM_RES:
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='chk_ac')
     fb.op('JFalse', cond=tb, offset='chk_no')
-    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('CHOAMDilution'))), b=zi, offset='chk_gmal')
-    _emit_choam_dil_def_gate(fb, b, cx, 1, _state(fb, b, cx), 'lp')
-    fb.op('JAlways', offset='zero_mal')
-    fb.label('chk_gmal')
     # Global malus YES (`RCSupport(true)`): actively harmful — zero ALL votes (including free votes!)
     # so we never pass a global malus against ourselves and `emit_free_vote_reallocate` moves them elsewhere.
     for k_nm in GLOBAL_MALUSES:
@@ -289,8 +357,25 @@ def _get_t0_reclaim_fn(cx, helpers):
     fb.label('chk_no')
     for k_nm in ('SaleIncentive', 'WaterRegulation'):
         fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='lp')
-    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('CHOAMDilution'))), b=zi, offset='chk_paid')
-    _emit_choam_dil_def_gate(fb, b, cx, 1, _state(fb, b, cx), 'chk_paid', spare_only=True)
+    fb.op('JAlways', offset='chk_paid')
+    fb.label('chk_ac')
+    # Anti-CHOAM (`CHOAMDilution`, `PortfolioScrutiny`):
+    # 1. Rival CHOAM threat: spare YES (`lp`), ZERO self-harming NO (`zero_mal`, even when pi == 0).
+    # 2. Own CHOAM stake: spare NO (`lp`, spare_only), ZERO self-harming YES (`zero_mal`, strict).
+    # 3. Neutral market: zero idle `PortfolioScrutiny` YES; spare `CHOAMDilution` YES; trim paid NO.
+    st_ac = _state(fb, b, cx)
+    _emit_choam_anti_gate(fb, b, cx, 1, st_ac, 'ac_def')
+    fb.op('JTrue', cond=tb, offset='lp')
+    fb.op('JAlways', offset='zero_mal')
+    fb.label('ac_def')
+    fb.op('JFalse', cond=tb, offset='ac_dno')
+    _emit_choam_dil_def_gate(fb, b, cx, 1, st_ac, 'ac_yneu')
+    fb.op('JAlways', offset='zero_mal')
+    fb.label('ac_yneu')
+    fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('PortfolioScrutiny'))), b=zi, offset='zero_mal')
+    fb.op('JAlways', offset='lp')
+    fb.label('ac_dno')
+    _emit_choam_dil_def_gate(fb, b, cx, 1, st_ac, 'chk_paid', spare_only=True)
     fb.op('JAlways', offset='lp')
     fb.label('chk_paid')
     fb.op('Mov', dst=pi, src=b.call(LM + 'getFactionPlacedInfluence', 2, 1, nulp))
@@ -552,7 +637,15 @@ def _get_no_def_fn(cx, helpers, cache_key, res_kind, act_name, fl_name, emit_gat
     fb.op('JEq', a=r, b=7, offset='lp')
     fb.op('Mov', dst=kd, src=b.cast(fb.get(r, 'kind'), 'String'))
     fb.op('JNull', reg=kd, offset='lp')
-    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(res_kind))), b=zi, offset='lp')
+    res_kinds = (res_kind,) if isinstance(res_kind, str) else res_kind
+    if len(res_kinds) == 1:
+        fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(res_kinds[0]))), b=zi, offset='lp')
+    else:
+        rk_hit = _uid('nrh')
+        for k_nm in res_kinds:
+            fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset=rk_hit)
+        fb.op('JAlways', offset='lp')
+        fb.label(rk_hit)
     emit_pledge_skip(fb, b, cx, 1, 3, r, 'lp')
     fb.op('Null', dst=ych)
     fb.op('Null', dst=nch)
@@ -642,7 +735,7 @@ def _get_no_def_fn(cx, helpers, cache_key, res_kind, act_name, fl_name, emit_gat
     fb.label('d_lpb')
     emit_pledge_cap_clamp(fb, b, cx, 1, 3, lim_inf)
     fb.op('Add', dst=avail, a=prev_mine, b=b.call(LM + 'getFactionVotesLeft', 3, r, 1, nl3))
-    keep_crit = ('LossOfRights', 'SaleIncentive', 'WaterRegulation', 'Deescalation', 'CHOAMDilution')
+    keep_crit = ('LossOfRights', 'SaleIncentive', 'WaterRegulation', 'Deescalation') + ANTI_CHOAM_RES
 
     def _def_scan(do_shed, mode=None):
         """Scan or shed other non-pledged ballots (`r2 != r`, `r2 != tr`).
@@ -859,10 +952,10 @@ def _get_deesc_def_fn(cx, helpers):
 
 
 def _get_dilute_def_fn(cx, helpers):
-    """Defend `CHOAMDilution` NO whenever `fac` holds meaningful CHOAM shares or is on the CHOAM route."""
+    """Defend `CHOAMDilution` / `PortfolioScrutiny` NO whenever `fac` holds meaningful CHOAM shares or is on the CHOAM route."""
     def _gate(fb, b, cx, fac, st, is_strong, end):
         _emit_choam_dil_def_gate(fb, b, cx, fac, st, end, strong_reg=is_strong)
-    return _get_no_def_fn(cx, helpers, 'cnsm_dildef', 'CHOAMDilution', 'dildef', 'dildef', _gate, try_open_fb=True)
+    return _get_no_def_fn(cx, helpers, 'cnsm_dildef', ANTI_CHOAM_RES, 'dildef', 'dildef', _gate, try_open_fb=True)
 
 
 def emit_faction_malus_defense(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr):
@@ -1037,14 +1130,22 @@ def _get_realloc_fn(cx, helpers):
     _eval_flip(1, 'p1', 'try_p3')
     fb.op('JAlways', offset='try_p3')
     # P2: Flip Tier 0 / Global Resolution (beneficial side: no on maluses, yes on bonuses);
-    # elevate CHOAMDilution NO (when holding meaningful CHOAM shares / on CHOAM route) and Deescalation NO
-    # (while actively assassinating) to P0 so spare standing votes always defend them first.
+    # elevate anti-CHOAM (`CHOAMDilution`/`PortfolioScrutiny` YES vs rival CHOAM threat, NO when defending own CHOAM)
+    # and `Deescalation` NO (while actively assassinating) to P0 so spare standing votes always prioritize them first.
     fb.label('try_p2')
     for k_nm in ('LossOfRights', 'TerritoryContest'):
         fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='try_p3')
     fb.op('Null', dst=cand_ch)
-    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('CHOAMDilution'))), b=zi, offset='p2_deesc')
-    _emit_choam_dil_def_gate(fb, b, cx, 1, 2, 'try_p3')
+    for k_nm in ANTI_CHOAM_RES:
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='p2_ac')
+    fb.op('JAlways', offset='p2_deesc')
+    fb.label('p2_ac')
+    _emit_choam_anti_gate(fb, b, cx, 1, 2, 'p2_ac_def')
+    _pick_choice(fb, b, cx, r, 'yes', fkd, cand_ch)
+    _eval_flip(0, 'p0', 'try_p3')
+    fb.op('JAlways', offset='try_p3')
+    fb.label('p2_ac_def')
+    _emit_choam_dil_def_gate(fb, b, cx, 1, 2, 'p2_std')
     _pick_choice(fb, b, cx, r, 'no', fkd, cand_ch)
     _eval_flip(0, 'p0', 'try_p3')
     fb.op('JAlways', offset='try_p3')
@@ -1104,9 +1205,19 @@ def _get_realloc_fn(cx, helpers):
     fb.label('p3b_s')
     fb.op('JNotEq', a=ix, b=b.const('i32', si), offset='rlp')
     fb.op('EnumField', dst=tb, value=top1_c, construct=si, field=0)
+    for k_nm in ANTI_CHOAM_RES:
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='p3b_ac')
     fb.op('JFalse', cond=tb, offset='p3b_ok')
-    for k_nm in ('LossOfRights', 'CHOAMDilution') + GLOBAL_MALUSES:
+    for k_nm in ('LossOfRights',) + GLOBAL_MALUSES:
         fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='rlp')
+    fb.op('JAlways', offset='p3b_ok')
+    fb.label('p3b_ac')
+    _emit_choam_anti_gate(fb, b, cx, 1, 2, 'p3b_ac_off')
+    fb.op('JTrue', cond=tb, offset='p3b_ok')
+    fb.op('JAlways', offset='rlp')
+    fb.label('p3b_ac_off')
+    fb.op('JFalse', cond=tb, offset='p3b_ok')
+    fb.op('JAlways', offset='rlp')
     fb.label('p3b_ok')
     fb.op('Sub', dst=gap, a=top1_v, b=top2_v)
     _consider(4, gap, top1_c, cap_add, top2_v, top1_v, 'p3p', 'rlp')

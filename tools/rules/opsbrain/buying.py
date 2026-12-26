@@ -40,6 +40,7 @@ DS_KEEP_INT_MIN = 250.0  # Intel floor to keep MDefenseSabotage reserve across b
 DS_BLIP_GRACE_S = 30.0   # s: preserve MDefenseSabotage Intel reserve across transient 1-tick lock/level blips (Match #33 g=6631)
 DS_P0_KEEP = 150.0       # Phase-0 capped Intel reserve when MDefenseSabotage is not immediately affordable (keeps tactical ops flowing)
 DS_P0_BUY_MIN = 200.0    # Phase-0 Intel floor unlocking tactical ops (MGearSabotage, MInterdictionZone, MEMPBomb, MScavengerTeam, MSupplyDrop)
+DS_FINISH_HP = 0.08      # target mainBase lifeRatio <= 8% (matches bkcamp/gohelper.py BC_FINISH_HP): never buy/reserve MDefenseSabotage for a dying base
 OPS_SURPLUS_INT = 300.0  # Abundant-Intel floor: when not saving for MDefenseSabotage, also offer MEMPBomb & MScavengerTeam so Intel doesn't hoard at 400+
 ASN_UNIT_INTEL = 200.0       # Intel reserve for recruiting an Assassin while actively assassinating with 0 living/queued
 ASN_UNIT_INTEL_DISC = 100.0  # ... halved when NegotiationTactics (Nefarious Contacts) is researched
@@ -254,6 +255,14 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('bko_fb_ok')
     fb.op('Mov', dst=bkl_r, src=ld_c)
     fb.label('bko_chk')
+    # P0-3 (Match #59): never offer, keep, or reserve 400-Intel MDefenseSabotage when target mainBase is dying
+    # (alive & lifeRatio <= DS_FINISH_HP = 0.08); let MSupplyDrop buy immediately and finish the base.
+    bk_be = bks.camp_base(fb, b, cx, fac, bkl_r, 'bko_ndy')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', bk_be), offset='bko_ndy')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.as_a(bk_be, 'ent.Structure', 'bko_ndy')),
+          offset='bko_ndy')
+    fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', bk_be), b=b.const('f64', DS_FINISH_HP), offset='bko_end')
+    fb.label('bko_ndy')
     # at war with the leader (both ops need War / Hostility: a member whose declaration was refused would hold one
     # it can't cast); before war is declared, still bank 500 Intel once Landsraad 2 is unlocked (and Solari once
     # Landsraad 1 + Intel >= DS_SOL_INT_MIN at PLAN_LEVEL >= 2) so Strike 1 has the kit — live level-2 only.

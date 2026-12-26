@@ -31,9 +31,10 @@ from rules.vgate import vanilla_gate
 LM = 'logic.state.LandsraadManager.'
 RM = 'logic.state.ResolutionManager.'
 CR = 'logic.state.CouncilResolution.'
-CN_DIL_RIVAL = 0.18       # rival CHOAM share ratio (>= 18%) that triggers live CHOAMDilution Yes voting
-CN_DIL_MAX_OWN = 0.20     # never push CHOAMDilution Yes when we hold >= 20% CHOAM shares (win sprint)
+CN_DIL_RIVAL = 0.18       # rival CHOAM share ratio (>= 18%) that triggers live anti-CHOAM Yes voting
+CN_DIL_MAX_OWN = 0.20     # never push anti-CHOAM Yes when we hold >= 20% CHOAM shares (win sprint)
 CN_DIL_TGT_OWN = 0.15     # max own share ratio to dilute a V_TGT CHOAM-route leader still below CN_DIL_RIVAL
+CN_ANTI_CHOAM = ('CHOAMDilution', 'PortfolioScrutiny')
 CN_SURP_MIN_KEEP = 65.0      # minimum tactical Influence floor kept when investing/contesting non-objective ballots
 CN_SURP_STOCK_KEEP = 0.40    # share of current Influence stock kept as tactical reserve (instead of 0.75 * max_cap)
 CN_CHARTER_MIN_KEEP = 25.0   # relaxed tactical floor for high-ROI charters when WAR_RESERVE == 0 and obj == 'none'
@@ -522,8 +523,8 @@ def _step_up(fb, b, opp_r, base, free, dst_r, cv, q, zi):
 
 
 def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None):
-    """Vote `CHOAMDilution` Yes live at `cv_cap` whenever `CHOAMDilution` is actually on the current council agenda,
-    `tr != r` (not already voted via `obj == 'dilute'`), our route is not CHOAM, our share < CN_DIL_OWN, and either a
+    """Vote `CHOAMDilution` / `PortfolioScrutiny` Yes live at `cv_cap` whenever on the current council agenda,
+    `tr != r` (not already voted via `obj == 'dilute'`), our route is not CHOAM, our share < CN_DIL_MAX_OWN, and either a
     CHOAM-route target in `V_TGT` (`deny`/`intervene`/`disrupt`) or a living rival holds >= CN_DIL_RIVAL shares > ours.
     Respects pledges, `BREAK_RESERVE`, and active `WAR_RESERVE`. Row `cnact` act `dilute`."""
     f64, i32 = cx.t('f64'), cx.t('i32')
@@ -533,6 +534,7 @@ def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None)
     g = fb.try_()
     vanilla_gate(fb, b, fac, end)
     r = fb.reg(crt)
+    kd = fb.reg(cx.t('String'))
     j = fb.reg(i32)
     lp, fnd = _uid('cdl'), _uid('cdf')
     fb.op('Mov', dst=j, src=zi)
@@ -541,13 +543,15 @@ def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None)
     fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', arr, j), 'logic.state.CouncilResolution'))
     fb.op('Incr', dst=j)
     fb.op('JNull', reg=r, offset=lp)
-    fb.op('JEq', a=b.call('String.__compare', b.cast(fb.get(r, 'kind'), 'String'),
-                          fb.dyn(fb.string('CHOAMDilution'))), b=zi, offset=fnd)
+    fb.op('Mov', dst=kd, src=b.cast(fb.get(r, 'kind'), 'String'))
+    fb.op('JNull', reg=kd, offset=lp)
+    for k_nm in CN_ANTI_CHOAM:
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset=fnd)
     fb.op('JAlways', offset=lp)
     fb.label(fnd)
     if tr is not None:
-        fb.op('JEq', a=r, b=tr, offset=end)
-    emit_pledge_skip(fb, b, cx, fac, lm, r, end)
+        fb.op('JEq', a=r, b=tr, offset=lp)
+    emit_pledge_skip(fb, b, cx, fac, lm, r, lp)
     # Eligibility: own route != 'choam', own share < CN_DIL_MAX_OWN (20%), not CHOAM leader (a living rival
     # holds strictly more shares than us), and either a living rival >= CN_DIL_RIVAL (18%) > ours OR (own < 15%
     # and a CHOAM-route target in `V_TGT` (`deny`/`intervene`/`disrupt`) holds > ours).
@@ -605,7 +609,7 @@ def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None)
     yes_ch, no_ch, prev_ch = _nul(fb, ect), _nul(fb, ect), _nul(fb, ect)
     fkd = fb.dyn(b.cast(fb.get(fac, 'kind'), 'String'))
     _pick_choice(fb, b, cx, r, 'yes', fkd, yes_ch)
-    fb.op('JNull', reg=yes_ch, offset=end)
+    fb.op('JNull', reg=yes_ch, offset=lp)
     _pick_choice(fb, b, cx, r, 'no', fkd, no_ch)
     ours, opp, prev_mine, mine_yes, cv = (fb.reg(i32) for _ in range(5))
     _open_votes(fb, b, cx, r, facs, nf, yes_ch, ours)
@@ -617,25 +621,30 @@ def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None)
     fb.op('Mov', dst=prev_mine, src=b.call(CR + 'getPlayerVotes', r, fac))
     fb.op('Mov', dst=mine_yes, src=zi)
     fb.op('Mov', dst=prev_ch, src=yes_ch)
-    ckp = _uid('cdcp')
+    ckp, ckn = _uid('cdcp'), _uid('cdcn')
     fb.op('JSLte', a=prev_mine, b=zi, offset=ckp)
     _first_choice(fb, b, r, fac, zi, prev_ch, ckp)
-    _same_choice(fb, b, cx, prev_ch, yes_ch, ckp)
+    _same_choice(fb, b, cx, prev_ch, yes_ch, ckn)
     fb.op('Mov', dst=mine_yes, src=prev_mine)
+    fb.op('JAlways', offset=ckp)
+    fb.label(ckn)
+    fb.op('JNull', reg=no_ch, offset=ckp)
+    _same_choice(fb, b, cx, prev_ch, no_ch, ckp)
+    fb.op('Sub', dst=opp, a=opp, b=prev_mine)
     fb.label(ckp)
     ans, start, fd, opp_min, opp_safe, base = (fb.reg(i32) for _ in range(6))
     _turn_of(fb, b, cx, lm, facs, nf, fac, start, fd)
     _answer(fb, b, cx, lm, facs, nf, fac, r, yes_ch, ans, start, fd)
     fb.op('Add', dst=opp_min, a=opp, b=ans)
     fb.op('Add', dst=opp_safe, a=opp_min, b=b.const('i32', CN_TIE_VOTES))
-    fb.op('JSGt', a=ours, b=opp_safe, offset=end)
+    fb.op('JSGt', a=ours, b=opp_safe, offset=lp)
     fb.op('Sub', dst=base, a=ours, b=mine_yes)
     want_s, want_m, want_o, want, free, avail = (fb.reg(i32) for _ in range(6))
     fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, fac))
     q, stock, rsv, pb, lim_inf = (fb.reg(f64) for _ in range(5))
 
     _step_up(fb, b, opp_safe, base, free, want_s, cv, q, zi)
-    fb.op('JSLte', a=want_s, b=mine_yes, offset=end)
+    fb.op('JSLte', a=want_s, b=mine_yes, offset=lp)
     _step_up(fb, b, opp_min, base, free, want_m, cv, q, zi)
     _step_up(fb, b, opp, base, free, want_o, cv, q, zi)
     fb.op('Mov', dst=rsv, src=zf)
@@ -693,7 +702,7 @@ def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None)
         emit_pledge_skip(fb, b, cx, fac, lm, r2, slp2)
         kd2 = b.cast(fb.get(r2, 'kind'), 'String')
         fb.op('JTrue', cond=b.call('$HResolutions.isCharter', kd2), offset=slp2)
-        for keep_k in ('SaleIncentive', 'LossOfRights', 'WaterRegulation', 'SpacingGuildRessources'):
+        for keep_k in ('SaleIncentive', 'LossOfRights', 'WaterRegulation', 'SpacingGuildRessources') + CN_ANTI_CHOAM:
             fb.op('JEq', a=b.call('String.__compare', kd2, fb.dyn(fb.string(keep_k))), b=zi, offset=slp2)
         fb.op('Mov', dst=m2, src=b.call(CR + 'getPlayerVotes', r2, fac))
         fb.op('Mov', dst=fr2, src=b.call(CR + 'getFreeVotes', r2, fac))
@@ -758,13 +767,14 @@ def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None)
     fb.op('JAlways', offset=try_l)
     fb.label(rb_l)
     b.call('logic.ai.Politics.setVotes', 0, r, prev_ch, prev_mine)
-    fb.op('JAlways', offset=end)
+    fb.op('JAlways', offset=lp)
     fb.label(ok_l)
     _log_ev(fb, b, cx, helpers, 'cnact',
-            [('f', fb.get(fac, 'kind')), ('act', 'dilute'), ('r', 'CHOAMDilution'), ('n', mine_yes), ('want', want),
+            [('f', fb.get(fac, 'kind')), ('act', 'dilute'), ('r', kd), ('n', mine_yes), ('want', want),
              ('cap', opp), ('ld', opp_safe), ('sd', base), ('lv', avail), ('inf', stock),
              ('inf2', b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp)), ('obj', 'dilute'),
              ('ch', 'yes'), ('res', one)])
+    fb.op('JAlways', offset=lp)
     fb.label(end)
     fb.end_try(g)
 
@@ -1139,7 +1149,7 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
         emit_pledge_skip(fb, b, cx, fac, lm, r2, slp)
         kd2 = b.cast(fb.get(r2, 'kind'), 'String')
         fb.op('JTrue', cond=b.call('$HResolutions.isCharter', kd2), offset=slp)
-        for keep_k in ('SaleIncentive', 'CHOAMDilution', 'LossOfRights', 'WaterRegulation', 'SpacingGuildRessources'):
+        for keep_k in ('SaleIncentive', 'LossOfRights', 'WaterRegulation', 'SpacingGuildRessources') + CN_ANTI_CHOAM:
             fb.op('JEq', a=b.call('String.__compare', kd2, fb.dyn(fb.string(keep_k))), b=zi, offset=slp)
         fb.op('Mov', dst=m2, src=b.call(CR + 'getPlayerVotes', r2, fac))
         fb.op('Mov', dst=fr2, src=b.call(CR + 'getFreeVotes', r2, fac))
