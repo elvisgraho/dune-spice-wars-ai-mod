@@ -6,6 +6,12 @@ Last checked against archives: `20261219-194701` (`normal`, `4b07312`), `2026121
 
 ## Status
 
+- **26 Dec, Landsraad votes, pending live check.** In 26 Dec logs Corrino added 100 standing votes
+  apiece to 11 rival bonuses (`cnact realloc p3p`). Four leaders had fewer than 100 open votes.
+  Check for self-bids on affordable bonuses, no spare votes for rival bonuses or self-penalties
+  after Imperial Edict, and no extra Influence on reallocations. For Imperium Summit verify positive
+  `deesc` bids support YES under detected attack and NO with only an outgoing assassination.
+
 - **26 Dec, attack approaches and repositioning, pending live check.** Across six archives from `20261226-124213`
   through `20261226-153927`, Corrino repeated 252 strike attacks within 2.1 s on the same enemy. In 227 pairs the
   attacker moved and the gap shrank by over one unit. In `153927`, army 4129 repeated a Reposition 139 times
