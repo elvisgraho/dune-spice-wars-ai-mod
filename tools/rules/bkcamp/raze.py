@@ -5,6 +5,7 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_APPROACH, BC_KS_AT, BC_KS_RING
+from rules.bkcamp.gohelper import emit_coup_ready, emit_coup_refill
 from rules.leave import divert_log
 from rules.focus import focus_assigned, struct_amp_units
 
@@ -184,6 +185,7 @@ def _emit_raze(c):
     dr_sref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
     fb.op('Null', dst=dr_sref)
     dwhy = fb.reg(cx.t('String'))
+    ddep = fb.reg(cx.t('bool'))
     dx_ = _army_loop(fb, b, garr, b.field(garr, 'length'), dk, 'dr', 'drd')
     fb.op('JNotNull', reg=b.field(dx_, 'harvestComponent'), offset='dr')
     # a wave member in the campaign's own en-route strike (strike.py pass 3, map `strc`) is neither sent nor released: `_ready_gate` reads its
@@ -203,13 +205,19 @@ def _emit_raze(c):
     # it the fight; only an army that never marched (or lost its membership) takes the entry's
     bks.march_member(fb, b, cx, dx_, 'dr_wd', 'dr_ent', be=be, fac=fac)
     fb.label('dr_ent')
-    _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=True, be=be)
+    _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_ent_sk', refill=True, be=be)
     fb.op('JAlways', offset='dr_g2')
+    fb.label('dr_ent_sk')
+    emit_coup_refill(fb, cx, helpers, orders, be, dx_, t, dwhy, ddep, new_ids=c.new_ids)
+    fb.op('JTrue', cond=ddep, offset='dr_g2')
+    fb.op('JAlways', offset='dr_sk')
     fb.label('dr_wd')
     _ready_gate(fb, b, cx, helpers, orders, dx_, t, dwhy, 'dr_sk', refill=False, worm='dr_wm')
     _arrive_gate(fb, b, cx, helpers, dx_, be, 'dr_st', 'dr_g2x', route=True, march=True)  # starving = cannot arrive with the life: the drop / home first
     fb.op('JAlways', offset='dr_g2')
     fb.label('dr_st')
+    emit_coup_ready(fb, cx, helpers, be, dx_, ddep, new_ids=c.new_ids)
+    fb.op('JTrue', cond=ddep, offset='dr_g2')
     fb.op('Mov', dst=dwhy, src=fb.string('starved'))
     fb.op('JAlways', offset='dr_sk')
     fb.label('dr_g2')
@@ -263,7 +271,6 @@ def _emit_raze(c):
     #   not yet: to the strike point; at it (BC_AT_RING) the pack decides: leave (a wave), follow the wave that just
     #   left (BC_WAVE_JOIN), or wait.
     # Every branch that acts or is only throttled counts (`dr_actn` / `dr_acts`): the go holds while armies walk in.
-    ddep = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ddep, value=False)
     bks.wave_left(fb, b, cx, dx_, 'dr_dpn', dst=dpq)
     fb.op('JSLt', a=dpq, b=gt, offset='dr_dpn')
@@ -357,13 +364,19 @@ def _emit_raze(c):
         c.new_ids.add(helpers['_raze_lj'])
     fb.op('Call3', dst=ddep, fun=helpers['_raze_lj'], arg0=garr, arg1=be, arg2=dx_)
     fb.op('JTrue', cond=ddep, offset='dr_spec_go')
+    emit_coup_ready(fb, cx, helpers, be, dx_, ddep, new_ids=c.new_ids)
+    fb.op('JTrue', cond=ddep, offset='dr_spec_go')
     w1v = b.call('haxe.ds.ObjectMap.get', m_wpw2, fac_d2)
     fb.op('JNull', reg=w1v, offset='dr_late')
     fb.op('SafeCast', dst=dpq, src=w1v)
     fb.op('Mul', dst=dpq, a=dpq, b=b.const('f64', float(BC_WAVE2_K)))
     fb.op('JSLt', a=dpk, b=dpq, offset='dr_late')
     fb.label('dr_w1')
-    fb.op('JSLte', a=dpk, b=zero, offset='dr_late')  # nobody counted at the ring yet (a newly claimed army)
+    fb.op('JSGt', a=dpk, b=zero, offset='dr_w1_ok')
+    emit_coup_ready(fb, cx, helpers, be, dx_, ddep, new_ids=c.new_ids)
+    fb.op('JTrue', cond=ddep, offset='dr_spec_go')
+    fb.op('JAlways', offset='dr_late')
+    fb.label('dr_w1_ok')
     # (the strike commit is the ring's bar: the armies on the ring all leave, no pack bar)
     # a walker of ours waiting out a worm (on rock, WORM_HOLD s at most per flee) holds the wave up to BC_PACK_WORM_T s
     # (map `bcpw` faction -> since, older than this go: a new wait; user 2026-10-25, match 65: a worm split

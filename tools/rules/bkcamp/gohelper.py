@@ -14,6 +14,12 @@ BC_PRI_AUTH_GAP = 100.0  # max Authority gap to hold off a neutral stepping ston
 BC_GO_MIN_D = 0.70       # hard minimum total combat viability floor on D_eff = Da + Dg_eff for Phase-2 entry (incl. late+solo)
 BC_KITFIT_MIN_D = 0.85   # hard minimum total combat viability floor on D_eff for kitfit bypass without MDefenseSabotage
 BC_KIT_DG_K = 0.70       # MDefenseSabotage effective base-gun discount factor
+BC_FINISH_HP = 0.08      # base lifeRatio <= 8% (~3,200 HP): finish-off Da scaling & coup-de-grace bypasses
+BC_FINISH_DA_K = 0.45    # effective Da multiplier at <= BC_FINISH_HP (pot/kill/out/D_eff drop to ~45%)
+BC_FINISH_STALL_HP = 0.06  # base lifeRatio <= 6%: double kspent stall tolerance (2 * BC_KS_STALL = 120s)
+BC_COUP_DIST = 160.0     # max dist from low-HP base for close-reinforcement coup-de-grace bypass
+BC_COUP_LIFE = 0.35      # min lifeRatio for close-reinforcement coup-de-grace admission
+BC_COUP_SUP = 0.15       # min supply share (when maxSupply > 0) for coup-de-grace admission
 BC_BAIT_HP_MIN = 0.35    # min base lifeRatio for Army-First field-army baiting (finish nearly dead bases directly)
 BC_BAIT_DA_ABS = 220000.0  # min living enemy army Da for Army-First baiting
 BC_BAIT_DA_SHARE = 0.30  # min Da share of M_eff for Army-First baiting
@@ -317,8 +323,9 @@ def _emit_solo_kfl(cx, arg_types, *, gun_floor, urg_floor, da_k, low_hp):
 
 def _emit_d_eff(cx):
     """Standalone HL helper: `(dd, dg, bsc, kit) -> f64`.
-    Returns `D_eff = max(0, dd - dg) + max(0, dg) * (0.70 if kit else 1.0) * bsc` (0 when `dd <= 0`).
-    Damaged base HP (`bsc = sqrt(hp)`) shrinks ONLY base guns `Dg`, NEVER living enemy army `Da`."""
+    Returns `D_eff = max(0, dd - dg) * finish_k + max(0, dg) * (0.70 if kit else 1.0) * bsc` (0 when `dd <= 0`).
+    Damaged base HP (`bsc = sqrt(hp)`) shrinks base guns `Dg`, and when `hp <= BC_FINISH_HP` (`bsc <= sqrt(0.08)`),
+    scales effective `Da` by `BC_FINISH_DA_K` (0.45)."""
     fb = FB(cx, [cx.t('f64'), cx.t('f64'), cx.t('f64'), cx.t('bool')], cx.t('f64'))
     b = B(fb)
     dd, dg, bsc, kit = 0, 1, 2, 3
@@ -330,6 +337,9 @@ def _emit_d_eff(cx):
     fb.op('JSGte', a=da, b=zero, offset='da_ok')
     fb.op('Mov', dst=da, src=zero)
     fb.label('da_ok')
+    fb.op('JSGt', a=bsc, b=b.const('f64', float(BC_FINISH_HP ** 0.5)), offset='da_fin')
+    fb.op('Mul', dst=da, a=da, b=b.const('f64', float(BC_FINISH_DA_K)))
+    fb.label('da_fin')
     fb.op('Mov', dst=dge, src=dg)
     fb.op('JSGte', a=dge, b=zero, offset='dg_ok')
     fb.op('Mov', dst=dge, src=zero)
@@ -342,6 +352,57 @@ def _emit_d_eff(cx):
     fb.label('end')
     fb.op('Ret', ret=res)
     return fb.build()
+
+
+def _emit_phase_da(cx):
+    """Standalone HL helper (0 extra regs in build_bk_campaign): `(dd, dg, bsc) -> f64`.
+    Returns `max(dd - dg, BC_KS_DA_FLOOR)`, scaled by `BC_FINISH_DA_K` (0.45) when `bsc <= sqrt(BC_FINISH_HP)`."""
+    fb = FB(cx, [cx.t('f64'), cx.t('f64'), cx.t('f64')], cx.t('f64'))
+    b = B(fb)
+    dd, dg, bsc = 0, 1, 2
+    da = _emit_da(fb, b, cx, dd, dg, 'da_ok')
+    fb.op('JSGt', a=bsc, b=b.const('f64', float(BC_FINISH_HP ** 0.5)), offset='end')
+    fb.op('Mul', dst=da, a=da, b=b.const('f64', float(BC_FINISH_DA_K)))
+    fb.label('end')
+    fb.op('Ret', ret=da)
+    return fb.build()
+
+
+def emit_phase_da(fb, cx, helpers, dd, dg, bsc, dst, *, new_ids=None):
+    """Call cached `_emit_phase_da` into `dst` (f64 reg), saving 3 regs vs inline `_emit_da`."""
+    fid = helpers.get('_phase_da')
+    if fid is None:
+        fid = _emit_phase_da(cx)
+        helpers['_phase_da'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    fb.op('Call3', dst=dst, fun=fid, arg0=dd, arg1=dg, arg2=bsc)
+
+
+def _emit_spent_stall(cx, stall):
+    """Standalone HL helper (0 extra regs in build_bk_campaign): `(hnow) -> f64`.
+    Returns `2 * stall` when `hnow <= BC_FINISH_STALL_HP` (0.06), else `stall`."""
+    fb = FB(cx, [cx.t('f64')], cx.t('f64'))
+    b = B(fb)
+    res = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=res, src=b.const('f64', stall))
+    fb.op('JSGt', a=0, b=b.const('f64', float(BC_FINISH_STALL_HP)), offset='end')
+    fb.op('Add', dst=res, a=res, b=res)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def emit_spent_stall(fb, cx, helpers, hnow, dst, stall, *, new_ids=None):
+    """Call cached `_emit_spent_stall` into `dst` (f64 reg), adding 0 extra regs to caller."""
+    key = ('_spent_stall', float(stall))
+    fid = helpers.get(key)
+    if fid is None:
+        fid = _emit_spent_stall(cx, stall)
+        helpers[key] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    fb.op('Call1', dst=dst, fun=fid, arg0=hnow)
 
 
 def emit_d_eff(fb, cx, helpers, dd, dg, bsc, kit, dst, *, new_ids=None):
@@ -409,6 +470,7 @@ def _emit_need_bait(cx, parity_k=BC_BAIT_PARITY):
     m_eff, da, dg, hp, kit, urg, late, anv = range(8)
     res = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=res, value=False)
+    fb.op('JSLte', a=hp, b=b.const('f64', float(BC_FINISH_HP)), offset='end')
     fb.op('JTrue', cond=urg, offset='end')
     fb.op('JTrue', cond=late, offset='end')
     fb.op('JTrue', cond=anv, offset='end')
@@ -564,6 +626,9 @@ def _emit_late_wipe_guard(cx):
     fb.op('Bool', dst=res, value=False)
     fb.op('JFalse', cond=late, offset='end')
     fb.op('JTrue', cond=kit, offset='end')
+    fb.op('JNull', reg=be, offset='lw_hp')
+    fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_FINISH_HP)), offset='end')
+    fb.label('lw_hp')
     fb.op('JSLte', a=dd, b=b.const('f64', 0), offset='end')
     fb.op('JSLt', a=dda, b=b.const('f64', float(BC_LATE_WIPE_DA)), offset='end')
     req = fb.reg(cx.t('f64'))
@@ -640,3 +705,112 @@ def _emit_go_bait_kfl(cx, helpers, arg_types, new_ids=None):
     fb.label('end')
     fb.op('Ret', ret=ret)
     return fb.build()
+
+
+def _emit_coup_ready(cx, helpers):
+    """Standalone HL helper (0 extra regs in build_bk_campaign): `(be, dx) -> bool`.
+    True when `be` is alive with `lifeRatio <= BC_FINISH_HP` (0.08), `dx` is alive within `BC_COUP_DIST` (160u) of `be`,
+    `dx.lifeRatio >= BC_COUP_LIFE` (0.35), `maxSupply <= 0 || supply >= BC_COUP_SUP * maxSupply` (0.15), and `!wormonly`."""
+    fb = FB(cx, [cx.t('ent.Entity'), cx.t('ent.Army')], cx.t('bool'))
+    b = B(fb)
+    be, dx = 0, 1
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=be, offset='end')
+    fb.op('JNull', reg=dx, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', be), offset='end')
+    fb.op('JSGt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_FINISH_HP)), offset='end')
+    dxe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=dxe, src=dx)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', dxe), offset='end')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', dxe, be), b=b.const('f64', float(BC_COUP_DIST)), offset='end')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', dxe), b=b.const('f64', float(BC_COUP_LIFE)), offset='end')
+    ms = b.call('ent.Army.get_maxSupply', dx)
+    fb.op('JSLte', a=ms, b=b.const('f64', 0), offset='sup_ok')
+    req_s = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=req_s, a=ms, b=b.const('f64', float(BC_COUP_SUP)))
+    fb.op('JSLt', a=b.call('ent.Army.get_supply', dx), b=req_s, offset='end')
+    fb.label('sup_ok')
+    r = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=r, fun=helpers['wormonly'], arg0=dxe)
+    fb.op('JTrue', cond=r, offset='end')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def get_coup_ready(cx, helpers, *, new_ids=None):
+    """Return cached HL function id for `_emit_coup_ready(cx, helpers)`."""
+    fid = helpers.get('_coup_ready')
+    if fid is None:
+        fid = _emit_coup_ready(cx, helpers)
+        helpers['_coup_ready'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def emit_coup_ready(fb, cx, helpers, be, dx, dst, *, new_ids=None):
+    """Call cached `_emit_coup_ready` into `dst` (bool reg), adding 0 extra regs to caller."""
+    fid = get_coup_ready(cx, helpers, new_ids=new_ids)
+    fb.op('Call2', dst=dst, fun=fid, arg0=be, arg1=dx)
+
+
+def _emit_coup_refill(cx, helpers, *, new_ids=None):
+    """Standalone HL helper (0 extra regs in build_bk_campaign): `(orders, be, dx, t, why) -> bool`.
+    When `_ready_gate` rejects `dx` with `why == 'refill'` (or `why == 'busy'` on a vanilla `RESUPPLY` order)
+    and `_emit_coup_ready(be, dx)` holds, verifies `!striking`, `!occhold`, `!flee_owned`, takes any foreign order
+    off `dx`, and returns True to admit `dx` straight into the live strike on `be`."""
+    fb = FB(cx, [cx.t('hl.types.ArrayObj'), cx.t('ent.Entity'), cx.t('ent.Army'),
+                 cx.t('f64'), cx.t('String')], cx.t('bool'))
+    b = B(fb)
+    orders, be, dx, t, why = range(5)
+    res, r = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=why, offset='end')
+    cr_fn = get_coup_ready(cx, helpers, new_ids=new_ids)
+    fb.op('Call2', dst=r, fun=cr_fn, arg0=be, arg1=dx)
+    fb.op('JFalse', cond=r, offset='end')
+    i0 = b.const('i32', 0)
+    ot = fb.reg(cx.t('i32'))
+    oo = fb.reg(cx.t('logic.ai.AIOrder'))
+    fb.op('Mov', dst=ot, src=b.const('i32', -1))
+    fb.op('Null', dst=oo)
+    fb.op('JEq', a=b.call('String.__compare', why, fb.dyn(fb.string('refill'))), b=i0, offset='cr_ref')
+    fb.op('JNotEq', a=b.call('String.__compare', why, fb.dyn(fb.string('busy'))), b=i0, offset='end')
+    _foreign_order(fb, b, cx, orders, dx, 'cr_bz', ot, oo)
+    fb.op('JAlways', offset='end')
+    fb.label('cr_bz')
+    fb.op('JNotEq', a=ot, b=b.const('i32', RESUPPLY), offset='end')
+    flee_owned(fb, b, cx, dx, t, 'cr_chk')
+    fb.op('JAlways', offset='end')
+    fb.label('cr_ref')
+    _foreign_order(fb, b, cx, orders, dx, 'cr_chk', ot, oo)
+    fb.label('cr_chk')
+    dxe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=dxe, src=dx)
+    fb.op('Call1', dst=r, fun=helpers['striking'], arg0=dxe)
+    fb.op('JTrue', cond=r, offset='end')
+    fb.op('Call1', dst=r, fun=helpers['occhold'], arg0=dx)
+    fb.op('JTrue', cond=r, offset='end')
+    fb.op('JNull', reg=oo, offset='cr_ok')
+    _take_army(fb, b, cx, oo, dx)
+    fb.label('cr_ok')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def emit_coup_refill(fb, cx, helpers, orders, be, dx, t, why, dst, *, new_ids=None):
+    """Call cached `_emit_coup_refill` into `dst` (bool reg), adding 0 extra regs to caller."""
+    fid = helpers.get('_coup_refill')
+    if fid is None:
+        fid = _emit_coup_refill(cx, helpers, new_ids=new_ids)
+        helpers['_coup_refill'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+        if '_coup_ready' in helpers:
+            new_ids.add(helpers['_coup_ready'])
+    fb.op('CallN', dst=dst, fun=fid, args=[orders, be, dx, t, why])

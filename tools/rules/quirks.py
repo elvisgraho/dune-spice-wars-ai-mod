@@ -6,6 +6,7 @@ Reads `ent.Structure.villageTraits` (`hxbit.ArrayProxyData.array` of trait ID st
 `HardWorkers`, `WellDiggers`, `StrongNetwork`, `Plunderers`). Scores `InvestmentOffice`, Corrino `PropagandaOffice`,
 quirk-matched domain outputs, 3-domain completion, Corrino 4-same-domain upkeep consolidation, and `ProcessingPlant`.
 """
+from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.deploybase import DEPLOY_RES_MAP
 from rules.vgate import vanilla_gate
@@ -64,6 +65,9 @@ WAT_MARG_MID = 12         # net Water/day below which 1-hop MB DewCollector on w
 WAT_MARG_LO = 8           # net Water/day below which DewCollector/WindTrap gets +WAT_MARG_BONUS_HI (+55)
 WAT_MARG_BONUS_LO = 30    # proactive midgame Water-margin boost when 8 <= wat_net < 14 (keeps maxSupply >= 170-200)
 WAT_MARG_BONUS_HI = 55    # critical midgame Water-margin boost when wat_net < 8 (before < 5 crashes maxSupply to 70)
+WAT_CAMP_TARGET = 30.0    # net Water/day target during active PLAN_LEVEL >= 2 campaigns (unlocks maxSupply ~195 reach)
+WAT_CAMP_MIN_STRUCTS = 6  # min owned structures before late-game campaign Water-for-supply target activates
+WAT_CAMP_SUP_BONUS = 25.0 # campaign Water-for-supply bonus when PLAN_LEVEL >= 2, 12 <= wat < 30, structs >= 6, high-wind/MB/WT
 MP_EMERG_WATER_MIN = 10   # min net Water/day before RecruitmentOffice gets Manpower-starvation boost
 MP_EMERG_STOCK = 45       # Manpower stock below which Manpower-starvation boost can fire
 MP_EMERG_NET = 2          # net Manpower/day at or below which tier-2 critical boost fires (+MP_EMERG_BONUS_HI)
@@ -697,10 +701,12 @@ def _emit_water_margin_boost(fb, b, cx, s, fac, k, z, res, hops):
     """Proactive midgame Water-margin boost for `DewCollector` / `WindTrap` once `structs >= WAT_MARG_MIN_STRUCTS` (4):
     `+WAT_MARG_BONUS_HI` (+55) when net Water < `WAT_MARG_LO` (8, wind >= 2; or wind >= 1 when < `WATER_EMERG_LO` 6),
     `+WAT_MARG_BONUS_LO` (+30) when `< WAT_MARG_HI` (14, wind >= 3 or `WindTrap` wind >= 2) or
-    `< WAT_MARG_MID` (12, 1-hop MB wind >= 2). Far non-MB 2-wind `DewCollector`s never get `+30` at wat >= 8."""
+    `< WAT_MARG_MID` (12, 1-hop MB wind >= 2), and `+WAT_CAMP_SUP_BONUS` (+25) during active `PLAN_LEVEL >= 2`
+    campaigns (`structs >= 6`, `12 <= wat < 30`, `wff >= 3` / `WindTrap wff >= 2` / 1-hop MB `wff >= 2`).
+    Far non-MB 2-wind `DewCollector`s never get `+30` or `+25` at wat >= 8."""
     zi, i1 = b.const('i32', 0), b.const('i32', 1)
     u = _uid('qwm')
-    hit, lo, hi, done = u + 'h', u + 'l', u + 'i', u + 'd'
+    hit, lo, hi, camp, done = u + 'h', u + 'l', u + 'i', u + 'c', u + 'd'
     is_wt = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=is_wt, value=False)
     fb.op('JEq', a=b.call('String.__compare', k, fb.dyn(fb.string('DewCollector'))), b=zi, offset=hit)
@@ -709,7 +715,8 @@ def _emit_water_margin_boost(fb, b, cx, s, fac, k, z, res, hops):
     fb.label(hit)
     sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset=done)
-    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', WAT_MARG_MIN_STRUCTS), offset=done)
+    slen = b.field(sts, 'length')
+    fb.op('JSLt', a=slen, b=b.const('i32', WAT_MARG_MIN_STRUCTS), offset=done)
     fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset=done)
     fb.op('JNull', reg=z, offset=done)
     wf = b.field(z, 'windForce')
@@ -717,14 +724,14 @@ def _emit_water_margin_boost(fb, b, cx, s, fac, k, z, res, hops):
     fb.op('ToSFloat' if fb.regs[wf] != cx.t('f64') else 'Mov', dst=wff, src=wf)
     fb.op('JSLt', a=wff, b=b.const('f64', 1), offset=done)
     wat = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER))
-    fb.op('JSGte', a=wat, b=b.const('f64', WAT_MARG_HI), offset=done)
+    fb.op('JSGte', a=wat, b=b.const('f64', WAT_MARG_HI), offset=camp)
     fb.op('JSLt', a=wat, b=b.const('f64', WAT_MARG_LO), offset=hi)
     fb.op('JSLt', a=wff, b=b.const('f64', 2), offset=done)
     fb.op('JSGte', a=wff, b=b.const('f64', 3), offset=lo)
     fb.op('JTrue', cond=is_wt, offset=lo)
     fb.op('JNotEq', a=hops, b=i1, offset=done)
     fb.op('JSLt', a=wat, b=b.const('f64', WAT_MARG_MID), offset=lo)
-    fb.op('JAlways', offset=done)
+    fb.op('JAlways', offset=camp)
     fb.label(lo)
     fb.op('Add', dst=res, a=res, b=b.const('f64', WAT_MARG_BONUS_LO))
     fb.op('JAlways', offset=done)
@@ -733,6 +740,18 @@ def _emit_water_margin_boost(fb, b, cx, s, fac, k, z, res, hops):
     fb.op('JSGte', a=wat, b=b.const('f64', WATER_EMERG_LO), offset=done)
     fb.label(u + 'hb')
     fb.op('Add', dst=res, a=res, b=b.const('f64', WAT_MARG_BONUS_HI))
+    fb.op('JAlways', offset=done)
+    fb.label(camp)
+    fb.op('JSGte', a=wat, b=b.const('f64', WAT_CAMP_TARGET), offset=done)
+    fb.op('JSLt', a=wat, b=b.const('f64', WAT_MARG_MID), offset=done)
+    fb.op('JSLt', a=slen, b=b.const('i32', WAT_CAMP_MIN_STRUCTS), offset=done)
+    fb.op('JSLt', a=wff, b=b.const('f64', 2), offset=done)
+    fb.op('JSGte', a=wff, b=b.const('f64', 3), offset=u + 'ck')
+    fb.op('JTrue', cond=is_wt, offset=u + 'ck')
+    fb.op('JNotEq', a=hops, b=i1, offset=done)
+    fb.label(u + 'ck')
+    bks.plan_level_below(fb, b, cx, fac, 2, done)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', WAT_CAMP_SUP_BONUS))
     fb.label(done)
 
 

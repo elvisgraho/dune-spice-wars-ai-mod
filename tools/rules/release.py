@@ -37,7 +37,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 RELEASE_CHECK = 5   # s: scan period
 REJOIN_T = 10       # s: at most one rejoin per order this often (the walk in takes a few seconds)
 MCLR_T = 8          # s: militia clear: an army gets ArmyFight on another faction's militia at most this often
-LIB_GUARD_MIN = 3   # enemy-owned Liberate/Annex: keep at least 3 healthy ground occupiers (matches OCCHOLD_LIB_GUARD)
+LIB_GUARD_MIN = 3   # enemy-owned Liberate/Annex (and Pillage with keep > 0): keep >= 3 healthy ground occupiers (matches OCCHOLD_LIB_GUARD)
 RELEASE_KINDS = ('Annex', 'Pillage', 'Liberate')  # not sietch / renegade-base strikes: the sietch deploys its
 # harass units mid-strike (SITE_REQ), a thinned force loses to them
 
@@ -67,7 +67,9 @@ def build_relunits(cx, pw):
     osa = b.cast(fb.get(0, 'siegeAction'), 'String')
     fb.op('JNull', reg=osa, offset='sla_d')
     fb.op('JEq', a=b.call('String.__compare', osa, fb.dyn(fb.string('Liberate'))), b=i0, offset='sla_y')
-    fb.op('JNotEq', a=b.call('String.__compare', osa, fb.dyn(fb.string('Annex'))), b=i0, offset='sla_d')
+    fb.op('JEq', a=b.call('String.__compare', osa, fb.dyn(fb.string('Annex'))), b=i0, offset='sla_y')
+    fb.op('JNotEq', a=b.call('String.__compare', osa, fb.dyn(fb.string('Pillage'))), b=i0, offset='sla_d')
+    fb.op('JSLte', a=2, b=zero, offset='sla_d')  # enemy Pillage with local danger (keep > 0): protect top-3 ground occupiers
     fb.label('sla_y')
     fb.op('Bool', dst=sa_la, value=True)
     fb.label('sla_d')
@@ -84,7 +86,7 @@ def build_relunits(cx, pw):
     rsup, rlife = _ratio(fb, b, RELEASE_SUP), _ratio(fb, b, RELEASE_LIFE)
     hlife = _ratio(fb, b, PICK_LIFE)
     fb.op('Mov', dst=tp, src=zero)
-    # Top-3 ground guard slots for enemy-owned Liberate/Annex (ranked by occupying + healthy + permanent, power, lowest __uid)
+    # Top-3 ground guard slots for enemy-owned Liberate/Annex or contested-neighborhood Pillage (keep > 0)
     g1, g2, g3 = (fb.reg(cx.t('ent.Army')) for _ in range(3))
     t1, t2, t3 = (fb.reg(cx.t('i32')) for _ in range(3))
     p1, p2, p3 = (fb.reg(cx.t('f64')) for _ in range(3))
@@ -195,17 +197,17 @@ def build_relunits(cx, pw):
     fb.op('Mov', dst=min_keep, src=b.const('i32', LIB_GUARD_MIN))
     fb.label('mk_ok')
     fb.op('JSLte', a=un, b=min_keep, offset='end')
-    # pass 2, backwards (removeUnit shrinks the list): keepers (1 neutral/Pillage, 3 enemy Liberate/Annex) and needy stay
+    # pass 2, backwards (removeUnit shrinks the list): keepers (1 neutral/safe Pillage, 3 guarded enemy) and needy stay
     fb.op('Mov', dst=j, src=b.field(units, 'length'))
     b.loop_head('p2')
     fb.op('JSLte', a=j, b=i0, offset='end')
     fb.op('Sub', dst=j, a=j, b=one)
     x = b.as_a(b.call('hl.types.ArrayObj.getDyn', units, j), 'ent.Army', 'p2')
     fb.op('JTrue', cond=en_la, offset='p2_en')
-    fb.op('JEq', a=x, b=weak, offset='p2')  # neutral/Pillage: the keeper always stays (permanent if any)
+    fb.op('JEq', a=x, b=weak, offset='p2')  # neutral/safe Pillage: the keeper always stays (permanent if any)
     fb.op('JAlways', offset='p2_k')
     fb.label('p2_en')
-    fb.op('JEq', a=x, b=g1, offset='p2')    # enemy-owned Liberate/Annex: top-3 healthy ground occupiers stay
+    fb.op('JEq', a=x, b=g1, offset='p2')    # enemy-owned Liberate/Annex or guarded Pillage: top-3 healthy ground occupiers stay
     fb.op('JEq', a=x, b=g2, offset='p2')
     fb.op('JEq', a=x, b=g3, offset='p2')
     fb.label('p2_k')

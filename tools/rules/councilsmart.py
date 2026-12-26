@@ -6,7 +6,9 @@ well below FRAME_BUDGET (128 KB):
   `ImperialEdict` flipping target kinds). Keeps active objective `tr`, charters, `DiplomaticCongresses`, `TerritoryContest`,
   and faction-targeted non-low-ROI resolutions (except self-targeted `FACTION_MALUSES`); everything else is Tier 0.
 - `emit_tier0_reclaim`: reclaims paid Influence on Tier-0 ballots (`keep = max(free, mine - ceil10(pi))`, row `cnact` act
-  `t0cut`) while sparing pledged resolutions and active `cv_cap` guard stances (`LossOfRights`, `CHOAMDilution` yes,
+  `t0cut`) and zeroes ALL votes (including free standing votes, even when `pi == 0`) on `GLOBAL_MALUSES` `RCSupport(true)`
+  (`yes`) ballots so we never pass a global malus against ourselves and freed votes flow to `emit_free_vote_reallocate`,
+  while sparing pledged resolutions and active `cv_cap` guard stances (`LossOfRights`, `CHOAMDilution` yes,
   `SaleIncentive` no, `WaterRegulation` no).
 - `emit_faction_malus_defense`: defends against faction-targeted `ArchitecturalSurveys`, `VehicleRegulation`, and
   (`shares >= 30`) `SaleIncentive` when `RCFaction(fac)` leads the open ballot: zeroes any self-votes and deflects onto the
@@ -153,25 +155,30 @@ def _get_t0_reclaim_fn(cx, helpers):
     emit_pledge_skip(fb, b, cx, 1, 2, r, 'lp')
     emit_is_tier0(fb, b, cx, r, 6, 1, 'is_t0', 'lp')
     fb.label('is_t0')
-    fb.op('Mov', dst=pi, src=b.call(LM + 'getFactionPlacedInfluence', 2, 1, nulp))
-    fb.op('JSLte', a=pi, b=zi, offset='end')
     fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', r, 1))
-    fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, 1))
-    fb.op('JSLte', a=mine, b=free, offset='lp')
+    fb.op('JSLte', a=mine, b=zi, offset='lp')
     _first_choice(fb, b, r, 1, zi, mine_c, 'lp')
     kd = b.cast(fb.get(r, 'kind'), 'String')
     fb.op('JNull', reg=kd, offset='lp')
     fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('LossOfRights'))), b=zi, offset='lp')
     fb.op('EnumIndex', dst=ix, value=mine_c)
-    fb.op('JNotEq', a=ix, b=b.const('i32', si), offset='do_cut')
+    fb.op('JNotEq', a=ix, b=b.const('i32', si), offset='chk_paid')
     fb.op('EnumField', dst=tb, value=mine_c, construct=si, field=0)
     fb.op('JFalse', cond=tb, offset='chk_no')
     fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('CHOAMDilution'))), b=zi, offset='lp')
-    fb.op('JAlways', offset='do_cut')
+    # Global malus YES (`RCSupport(true)`): actively harmful — zero ALL votes (including free votes!)
+    # so we never pass a global malus against ourselves and `emit_free_vote_reallocate` moves them elsewhere.
+    for k_nm in GLOBAL_MALUSES:
+        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='zero_mal')
+    fb.op('JAlways', offset='chk_paid')
     fb.label('chk_no')
     for k_nm in ('SaleIncentive', 'WaterRegulation'):
         fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='lp')
-    fb.label('do_cut')
+    fb.label('chk_paid')
+    fb.op('Mov', dst=pi, src=b.call(LM + 'getFactionPlacedInfluence', 2, 1, nulp))
+    fb.op('JSLte', a=pi, b=zi, offset='lp')
+    fb.op('Mov', dst=free, src=b.call(CR + 'getFreeVotes', r, 1))
+    fb.op('JSLte', a=mine, b=free, offset='lp')
     fb.op('Add', dst=cv, a=pi, b=b.const('i32', CN_VOTE_STEP - 1))
     fb.op('SDiv', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
     fb.op('Mul', dst=cv, a=cv, b=b.const('i32', CN_VOTE_STEP))
@@ -180,6 +187,10 @@ def _get_t0_reclaim_fn(cx, helpers):
     fb.op('Mov', dst=keep, src=free)
     fb.label('kf')
     fb.op('JSGte', a=keep, b=mine, offset='lp')
+    fb.op('JAlways', offset='do_set')
+    fb.label('zero_mal')
+    fb.op('Mov', dst=keep, src=zi)
+    fb.label('do_set')
     stock = b.call('ent.Faction.getResource', 1, b.const('i32', RES_INFLUENCE))
     b.call('logic.ai.Politics.setVotes', 0, r, mine_c, keep)
     _log_ev(fb, b, cx, helpers, 'cnact',

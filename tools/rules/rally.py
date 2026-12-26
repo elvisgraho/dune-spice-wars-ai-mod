@@ -48,6 +48,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.armyclaims import _campaign_owned
 from rules.defend import _core_stake
+from rules.defaf import _struct_has_working_af
 from rules.vgate import gate_site
 
 INVESTIGATE_T = 7  # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
@@ -58,6 +59,8 @@ RALLY_RACE_EARLY_REM = 60.0  # s: substantial occupation time left -> lower race
 RALLY_RACE_EARLY_K = 0.78    # scale on hin while rrem > RALLY_RACE_EARLY_REM (1.0 -> 0.78 on plain villages)
 RALLY_RACE_FLOOR = 0.55      # hard concede floor for the early-race discount (keep hopeless concedes intact)
 RALLY_KEEP_HOLD_T = 40.0     # s: hold a still-owned, still-safe rlyp through shuttle transit (skip _crosses eviction)
+RALLY_AF_MIN = 80.0          # min distance from D for a non-MainBase village with a standing usable Airfield
+RALLY_AF_SAFE = 90.0         # safety radius (threat <= 0) for that Airfield village rally point
 
 
 def _own_mission(fb, b, cx, a, ok, tag):
@@ -585,9 +588,20 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     zp = b.call('ent.Entity.get_zone', se)
     fb.op('JNull', reg=zp, offset='rnew')
     fb.op('JNotEq', a=b.field(zp, 'owner'), b=fac, offset='rnew')
-    fb.op('JSLt', a=b.call('ent.Entity.getDistTo', se, dz), b=b.const('f64', RALLY_MIN), offset='rnew')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', se, dz), b=b.const('f64', RALLY_PT_MAX), offset='rnew')
-    fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=se, arg2=b.const('f64', RALLY_SAFE))
+    rmin, rsafe = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rmin, src=b.const('f64', RALLY_MIN))
+    fb.op('Mov', dst=rsafe, src=b.const('f64', RALLY_SAFE))
+    rks = b.as_a(se, 'ent.Structure', 'rk_chk')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isActiveMainBase', rks), offset='rk_chk')
+    _struct_has_working_af(fb, b, cx, rks, fac, 'rk_af', 'rk_chk')
+    fb.label('rk_af')
+    fb.op('Mov', dst=rmin, src=b.const('f64', RALLY_AF_MIN))
+    fb.op('Mov', dst=rsafe, src=b.const('f64', RALLY_AF_SAFE))
+    fb.label('rk_chk')
+    rkd = b.call('ent.Entity.getDistTo', se, dz)
+    fb.op('JSLt', a=rkd, b=rmin, offset='rnew')
+    fb.op('JSGt', a=rkd, b=b.const('f64', RALLY_PT_MAX), offset='rnew')
+    fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=se, arg2=rsafe)
     fb.op('JSGt', a=h, b=zero, offset='rnew')
     fb.op('JSLte', a=gc, b=zero, offset='rkeep')
     # Hold a still-owned, still-safe `rlyp` across shuttle transit (within RALLY_KEEP_HOLD_T of `rlypt`, or while
@@ -625,6 +639,8 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JAlways', offset='rp_ok')
     fb.label('rnew')
     rns = fb.reg(cx.t('bool'))
+    raf = fb.reg(cx.t('bool'))
+    rmb_ = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=bd, src=b.const('f64', 1 << 30))
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('r')
@@ -637,14 +653,27 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JNull', reg=z2, offset='r')
     fb.op('JNotEq', a=b.field(z2, 'owner'), b=fac, offset='r')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', se, dz))
-    fb.op('JSLt', a=d, b=b.const('f64', RALLY_MIN), offset='r')
+    fb.op('Mov', dst=rmb_, src=b.call('ent.Structure.get_isActiveMainBase', s2))
+    fb.op('Bool', dst=raf, value=False)
+    fb.op('Mov', dst=rmin, src=b.const('f64', RALLY_MIN))
+    fb.op('Mov', dst=rsafe, src=b.const('f64', RALLY_SAFE))
+    fb.op('JTrue', cond=rmb_, offset='rchk')
+    _struct_has_working_af(fb, b, cx, s2, fac, 'raf_y', 'rchk')
+    fb.label('raf_y')
+    fb.op('Bool', dst=raf, value=True)
+    fb.op('Mov', dst=rmin, src=b.const('f64', RALLY_AF_MIN))
+    fb.op('Mov', dst=rsafe, src=b.const('f64', RALLY_AF_SAFE))
+    fb.label('rchk')
+    fb.op('JSLt', a=d, b=rmin, offset='r')
     # within reach of D (user: Smugglers' rally for Larbu, every nearer structure under at-war power, took Nun-Al'khelon
     # 860 away at the map's other end; 2 worn armies walked there across Atreides' land and starved): no point within
     # RALLY_PT_MAX = no rally (vanilla's Defense / the contest hunt decide)
     fb.op('JSGt', a=d, b=b.const('f64', RALLY_PT_MAX), offset='r')
-    fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=se, arg2=b.const('f64', RALLY_SAFE))
+    fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=se, arg2=rsafe)
     fb.op('JSGt', a=h, b=zero, offset='r')
-    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', s2), offset='rmb')
+    fb.op('JTrue', cond=rmb_, offset='rmb_sub')
+    fb.op('JFalse', cond=raf, offset='rmb')
+    fb.label('rmb_sub')
     fb.op('Sub', dst=d, a=d, b=b.const('f64', RALLY_MB))
     fb.label('rmb')
     # on the enemy's side of D for the defenders: any point on their side wins

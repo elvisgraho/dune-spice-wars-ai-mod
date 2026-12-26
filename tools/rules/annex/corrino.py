@@ -4,6 +4,7 @@ Corrino pays Outpost_DistanceCost_MRatio = 3 (+200% Authority distance surcharge
 Main Base #1 or #2 receives +10 Solari/d, +3 Water, -10% build cost, -30% wonder upkeep, +1 building slot, and +100%
 (2x) ALL village quirk effects (ImperialTaxes + Megalopolis + ImperialAdministration; stacking 2x on dual-base overlap).
 """
+from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.common import _ratio, _uid
 
@@ -280,11 +281,18 @@ def emit_priority_holds(fb, b, cx, fac, is_cor, exempt, nsp, need_geo, t1, pick,
     fb.label(sk)
 
 
-def emit_bkden_exempt(fb, b, cx, fac, dne, dnmbs, dnmb, dnme, dnbi, dncor, gdb, gnull, keep_lbl):
+def emit_bkden_exempt(fb, b, cx, fac, dne, dnmbs, dnmb, dnme, dnbi, dncor, gdb, gnull, keep_lbl, dnco=None):
     """Jump to `keep_lbl` when `dne` is within BUNKER_R of any active Main Base in `dnmbs` (fallback `dnmb`),
     is a Corrino 1-hop Main Base ring village (getDistanceToPlayerBase == 1), or is a neutral Spice village
-    while a non-SPICE_ANY faction owns < 2 Spice villages."""
-    fb_mb, mbl, chk_c1, chk_sp, done = _uid('dnfb'), _uid('dnml'), _uid('dnc1'), _uid('dnsp'), _uid('dned')
+    while a non-SPICE_ANY faction owns < 2 Spice villages.
+
+    During an active denial save (`bks.denial_need > 0`, `au < need`, `FOOT_IDLE[fac] == null`), bunker and
+    Corrino 1-hop exemptions only hold when either `au - cost >= need` or `dne` is strictly closer to `V_TGT`'s
+    campaign base than our closest active Main Base (preventing dead-backline 1-hop villages from cannibalizing
+    foothold Authority). Spice < 2 remains exempt."""
+    fb_mb, mbl, chk_c1 = _uid('dnfb'), _uid('dnml'), _uid('dnc1')
+    ring_hit, rm_fb, rm_lp, rm_cmp = _uid('dnrh'), _uid('dnrf'), _uid('dnrl'), _uid('dnrc')
+    chk_sp, done = _uid('dnsp'), _uid('dned')
     fb.op('JNull', reg=dnmbs, offset=fb_mb)
     fb.op('JSLte', a=b.field(dnmbs, 'length'), b=b.const('i32', 0), offset=fb_mb)
     fb.op('Mov', dst=dnbi, src=b.const('i32', 0))
@@ -295,20 +303,60 @@ def emit_bkden_exempt(fb, b, cx, fac, dne, dnmbs, dnmb, dnme, dnbi, dncor, gdb, 
     fb.op('JNull', reg=mb, offset=mbl)
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mb), offset=mbl)
     fb.op('Mov', dst=dnme, src=mb)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset=keep_lbl)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset=ring_hit)
     fb.op('JAlways', offset=mbl)
     fb.label(fb_mb)
     fb.op('JNull', reg=dnmb, offset=chk_c1)
     fb.op('Mov', dst=dnme, src=dnmb)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset=keep_lbl)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dnme), b=b.const('f64', BUNKER_R), offset=ring_hit)
     fb.label(chk_c1)
+    fb.op('JFalse', cond=dncor, offset=chk_sp)
+    dnz1 = b.call('ent.Entity.get_zone', dne)
+    fb.op('JNull', reg=dnz1, offset=chk_sp)
+    dnhp = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=dnhp, fun=gdb.findex.value, arg0=dnz1, arg1=fac, arg2=gnull)
+    fb.op('JNotEq', a=dnhp, b=b.const('i32', 1), offset=chk_sp)
+    fb.label(ring_hit)
+    dn_need = bks.denial_need(fb, b, cx, fac, keep_lbl)
+    fb.op('JSLte', a=dn_need, b=b.const('f64', 0), offset=keep_lbl)
+    dn_au = b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))
+    fb.op('JSGte', a=dn_au, b=dn_need, offset=keep_lbl)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac)),
+          offset=keep_lbl)
+    cost_r = dnco if dnco is not None else _annex_cost(fb, b, cx, b.cast(dne, 'ent.Structure'), fac)
+    dn_rem = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=dn_rem, a=dn_au, b=cost_r)
+    fb.op('JSGte', a=dn_rem, b=dn_need, offset=keep_lbl)
+    vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=vt_v, offset=keep_lbl)
+    vt_f = b.as_a(vt_v, 'ent.Faction', keep_lbl)
+    tgt_mb = bks.camp_base(fb, b, cx, fac, vt_f, keep_lbl)
+    min_md = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=min_md, src=b.const('f64', 1 << 30))
+    fb.op('JNull', reg=dnmbs, offset=rm_fb)
+    fb.op('JSLte', a=b.field(dnmbs, 'length'), b=b.const('i32', 0), offset=rm_fb)
+    fb.op('Mov', dst=dnbi, src=b.const('i32', 0))
+    b.loop_head(rm_lp)
+    fb.op('JSGte', a=dnbi, b=b.field(dnmbs, 'length'), offset=rm_fb)
+    rmb = b.cast(b.call('hl.types.ArrayObj.getDyn', dnmbs, dnbi), 'ent.Structure')
+    fb.op('Incr', dst=dnbi)
+    fb.op('JNull', reg=rmb, offset=rm_lp)
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', rmb), offset=rm_lp)
+    fb.op('Mov', dst=dnme, src=rmb)
+    rmd = b.call('ent.Entity.getDistTo', dnme, tgt_mb)
+    fb.op('JSGte', a=rmd, b=min_md, offset=rm_lp)
+    fb.op('Mov', dst=min_md, src=rmd)
+    fb.op('JAlways', offset=rm_lp)
+    fb.label(rm_fb)
+    fb.op('JSLt', a=min_md, b=b.const('f64', 1 << 29), offset=rm_cmp)
+    fb.op('JNull', reg=dnmb, offset=chk_sp)
+    fb.op('Mov', dst=dnme, src=dnmb)
+    fb.op('Mov', dst=min_md, src=b.call('ent.Entity.getDistTo', dnme, tgt_mb))
+    fb.label(rm_cmp)
+    fb.op('JSLt', a=b.call('ent.Entity.getDistTo', dne, tgt_mb), b=min_md, offset=keep_lbl)
+    fb.label(chk_sp)
     dnz = b.call('ent.Entity.get_zone', dne)
     fb.op('JNull', reg=dnz, offset=done)
-    fb.op('JFalse', cond=dncor, offset=chk_sp)
-    dnhp = fb.reg(cx.t('i32'))
-    fb.op('Call3', dst=dnhp, fun=gdb.findex.value, arg0=dnz, arg1=fac, arg2=gnull)
-    fb.op('JEq', a=dnhp, b=b.const('i32', 1), offset=keep_lbl)
-    fb.label(chk_sp)
     fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', dnz), offset=done)
     dnk = b.field(fac, 'kind')
     fb.op('JNull', reg=dnk, offset=chk_sp + 'k')

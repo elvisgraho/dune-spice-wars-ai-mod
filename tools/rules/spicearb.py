@@ -11,7 +11,9 @@ Regime classification:
 - `debuffed = (eff_rate < base_rate - 0.4)` (catches `Res_ControlledMarkets` -1.0 and `Traitor` x0.5).
 - HIGH (`!debuffed` and `base_rate >= 2.2`): cash out at peak rate / Branch jackpot (`target_tr = tax_min`).
 - LOW (`debuffed` or (`has_branch` and `base_rate < 2.2`) or (`!has_branch` and `base_rate < 2.0`)): stockpile using the
-  fixed-point `sol_net_ex` balance with cap-approach taper.
+  fixed-point `sol_net_ex` balance with cap-approach taper; when `has_branch` and `!debuffed` and `2.0 <= base_rate < 2.2`
+  and `stock >= max(1.5 * cost, 1400)` or `stock >= 0.75 * ceil`, cap `target_tr <= max(tax_min, 0.25)` (`m='mid'`) so
+  excess daily Spice sells at 2.0-2.1 instead of hoarding indefinitely.
 - NEUTRAL (`!has_branch`, `2.0 <= base_rate < 2.2`, `!debuffed`): cash out (`tax_min`) once `stock >= max(cost * 1.15, 300)`,
   else hold `max(tr, tax_min)`.
 
@@ -37,9 +39,14 @@ ARB_SOL_HARD = 600.0      # hard Solari emergency floor -> force cashout to tax_
 ARB_FREE_SOL_EMG = 1000.0 # free Solari emergency floor when saving/fighting/rebuilding
 ARB_CP_FREE_EMG = 12.0    # free CP threshold for army-rebuild cashout (paired with ARB_CP_SOL_EMG)
 ARB_CP_SOL_EMG = 1200.0   # Solari cap below which free CP >= ARB_CP_FREE_EMG forces cashout
-ARB_CEIL_CAP_RATIO = 0.85 # fraction of max_spice used as stockpile ceiling
-ARB_CEIL_BRN_MULT = 2.8   # tax-cost multiplier for stockpile ceiling with Main_ChoamBranch
-ARB_CEIL_BASE_MULT = 2.5  # tax-cost multiplier for stockpile ceiling without Main_ChoamBranch
+ARB_CEIL_CAP_RATIO = 0.85   # fraction of max_spice used as stockpile ceiling
+ARB_CEIL_BRN_MULT = 1.9     # tax-cost multiplier for stockpile ceiling with Main_ChoamBranch (~2x tax buffer)
+ARB_CEIL_BASE_MULT = 2.5    # tax-cost multiplier for stockpile ceiling without Main_ChoamBranch
+ARB_BRN_MID_RATE = 2.0      # rate floor for Main_ChoamBranch mid-band excess cashout (2.0 <= base_rate < 2.2)
+ARB_BRN_MID_TAX_MULT = 1.5  # tax-cost multiplier for Branch mid-band excess cashout threshold
+ARB_BRN_MID_FLOOR = 1400.0  # minimum Spice stock floor for Branch mid-band excess cashout
+ARB_BRN_MID_CEIL_FRAC = 0.75  # fraction of stock_ceil triggering Branch mid-band excess cashout
+ARB_BRN_MID_TR = 0.25       # max keep ratio during Branch mid-band excess cashout (sell >=75% of daily Spice)
 ARB_CEIL_FLOOR = 1200.0   # minimum tax-based stockpile ceiling when cost > 0
 ARB_CEIL_NOTAX_RATIO = 0.5   # fraction of max_spice ceiling when cost <= 0
 ARB_CEIL_NOTAX_FLOOR = 1000.0  # absolute ceiling cap when cost <= 0
@@ -226,12 +233,14 @@ def build_spice_arb(cx, helpers):
     fb.op('Mov', dst=mode, src=fb.string('emg'))
     fb.op('JAlways', offset='apply')
     fb.label('not_emg')
-    # Classify LOW vs NEUTRAL (`debuffed == 1` or `base_rate < 2.2` holds here)
+    # Classify LOW vs NEUTRAL vs Branch mid-band (`debuffed == 1` or `base_rate < 2.2` holds here)
+    brn_mid_f = fb.reg(i32)
+    fb.op('Mov', dst=brn_mid_f, src=zi)
     fb.op('JEq', a=debuffed, b=zi, offset='chk_brn_lo')
     fb.op('Mov', dst=mode, src=fb.string('deb'))
     fb.op('JAlways', offset='do_low')
     fb.label('chk_brn_lo')
-    fb.op('JNotEq', a=has_brn, b=zi, offset='set_lo')
+    fb.op('JNotEq', a=has_brn, b=zi, offset='chk_brn_mid')
     fb.op('JSLt', a=base_rate, b=b.const('f64', ARB_LOW_RATE_NOBRN), offset='set_lo')
     # NEUTRAL (!has_branch, 2.0 <= base_rate < 2.2, !debuffed)
     fb.op('Mov', dst=mode, src=fb.string('nu'))
@@ -245,6 +254,21 @@ def build_spice_arb(cx, helpers):
     fb.op('JSGte', a=target_tr, b=tfloor, offset='apply')
     fb.op('Mov', dst=target_tr, src=tfloor)
     fb.op('JAlways', offset='apply')
+    # Branch mid-band excess cashout (has_branch, 2.0 <= base_rate < 2.2, !debuffed, stock >= mid threshold)
+    fb.label('chk_brn_mid')
+    fb.op('JSLt', a=base_rate, b=b.const('f64', ARB_BRN_MID_RATE), offset='set_lo')
+    mthr, cthr = fb.reg(f64), fb.reg(f64)
+    fb.op('Mul', dst=mthr, a=3, b=b.const('f64', ARB_BRN_MID_TAX_MULT))
+    fb.op('JSGte', a=mthr, b=b.const('f64', ARB_BRN_MID_FLOOR), offset='bm_f')
+    fb.op('Mov', dst=mthr, src=b.const('f64', ARB_BRN_MID_FLOOR))
+    fb.label('bm_f')
+    fb.op('JSGte', a=4, b=mthr, offset='set_mid')
+    fb.op('Mul', dst=cthr, a=ceil, b=b.const('f64', ARB_BRN_MID_CEIL_FRAC))
+    fb.op('JSLt', a=4, b=cthr, offset='set_lo')
+    fb.label('set_mid')
+    fb.op('Mov', dst=brn_mid_f, src=one_i)
+    fb.op('Mov', dst=mode, src=fb.string('mid'))
+    fb.op('JAlways', offset='do_low')
     # LOW-rate fixed-point sol_net_ex stockpiler + cap-approach taper
     fb.label('set_lo')
     fb.op('Mov', dst=mode, src=fb.string('lo'))
@@ -271,6 +295,10 @@ def build_spice_arb(cx, helpers):
     fb.op('Mov', dst=arb_tr, src=tfloor)
     fb.label('at_lo')
     fb.op('Sub', dst=room, a=ceil, b=4)
+    fb.op('JSGt', a=room, b=zero, offset='tp_pos')
+    fb.op('Mov', dst=arb_tr, src=tfloor)
+    fb.op('JAlways', offset='tp_ok')
+    fb.label('tp_pos')
     fb.op('Mul', dst=win, a=b.const('f64', ARB_TAPER_DAYS), b=raw_spd)
     fb.op('JSGte', a=room, b=win, offset='tp_ok')
     fb.op('SDiv', dst=taper, a=room, b=win)
@@ -280,6 +308,15 @@ def build_spice_arb(cx, helpers):
     fb.op('JSLte', a=arb_tr, b=taper, offset='tp_ok')
     fb.op('Mov', dst=arb_tr, src=taper)
     fb.label('tp_ok')
+    fb.op('JEq', a=brn_mid_f, b=zi, offset='bm_ok')
+    mid_cap = fb.reg(f64)
+    fb.op('Mov', dst=mid_cap, src=b.const('f64', ARB_BRN_MID_TR))
+    fb.op('JSGte', a=mid_cap, b=tfloor, offset='bm_fl')
+    fb.op('Mov', dst=mid_cap, src=tfloor)
+    fb.label('bm_fl')
+    fb.op('JSLte', a=arb_tr, b=mid_cap, offset='bm_ok')
+    fb.op('Mov', dst=arb_tr, src=mid_cap)
+    fb.label('bm_ok')
     fb.op('Mov', dst=target_tr, src=arb_tr)
     # ---- final Hard Invariant #1 clamp, deadband check, apply & throttled `sparb` log
     fb.label('apply')

@@ -1,6 +1,6 @@
 """Army selection: protect healing and retreating armies, and reinforce local defenses."""
 from rules.common import *  # noqa: F401,F403
-from rules.armyclaims import _claimed, _rallying, _campaign_owned, _pick_filter
+from rules.armyclaims import _claimed, _rallying, _campaign_owned, _pick_filter, _bk_target
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.tasks import _release_owner
@@ -8,6 +8,9 @@ from rules.leave import occ_keeper
 from rules.heal.homespare import home_spare, clear_idle_alarm
 from rules.heal.defdiv import build_defdiv
 from rules.worm import _worm_starving
+
+COUP_BASE_HP = 0.06  # 6% (~2,400 HP): dying enemy Main Base — hold campaign/raze unit in combat to finish faction
+COUP_BASE_R = 135.0  # max distance from dying enemy Main Base for coup-de-grâce Resupply hold
 
 
 def build_flee_stamp(cx, helpers, new_ids):
@@ -756,6 +759,31 @@ def _sdrop_active(fb, b, cx, a, yes, no):
     fb.op('JAlways', offset=no)
 
 
+def _coup_base_hold(fb, b, cx, a, yes, no):
+    """Jump to `yes` when `a` is within COUP_BASE_R of its faction's live, attackable, strike-active campaign
+    Main Base with lifeRatio <= COUP_BASE_HP (coup de grâce: keep firing to finish the faction); else `no`."""
+    fac = b.call('ent.Entity.get_owner', a)
+    fb.op('JNull', reg=fac, offset=no)
+    ld = _bk_target(fb, b, cx, fac, no)
+    be = bks.camp_base(fb, b, cx, fac, ld, no)
+    fb.op('JNull', reg=be, offset=no)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', be), offset=no)
+    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', be, fac), offset=no)
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))
+    fb.op('JNull', reg=sv, offset=no)
+    gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), fb.dyn(be))
+    fb.op('JNull', reg=gv, offset=no)
+    sq, gq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sq, src=sv)
+    fb.op('SafeCast', dst=gq, src=gv)
+    fb.op('JSLt', a=sq, b=gq, offset=no)
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=a)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, be), b=b.const('f64', COUP_BASE_R), offset=no)
+    fb.op('JSGt', a=b.call('ent.Entity.get_lifeRatio', be), b=_ratio(fb, b, COUP_BASE_HP), offset=no)
+    fb.op('JAlways', offset=yes)
+
+
 def no_regen_heal(cx, helpers, new_ids):
     """no-regen-heal: vanilla checkUnits orders Resupply(1,1) for any army with life < AI_UnitLife_LowValue (0.9), but
     the order's termination test (closure f40841) checks life only when `hasSafeRegen()` (attribute
@@ -834,7 +862,9 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.label('bc_co')
     _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'bc_own', 'bc_go')
     fb.label('bc_own')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='bc_go')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='bc_sup')
+    _coup_base_hold(fb, b, cx, a, 'bc_ok', 'bc_go')
+    fb.label('bc_sup')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='bc_ok')
     bcq = _supply_share(fb, b, cx, a, 'bc_ok')
     fb.op('JSGte', a=bcq, b=_ratio(fb, b, DR_HOLD_SUP), offset='bc_ok')
@@ -912,7 +942,9 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.op('SafeCast', dst=dkq, src=dkv)
     fb.op('Sub', dst=dkq, a=b.field(_state(fb, b, cx), 'time'), b=dkq)
     fb.op('JSGt', a=dkq, b=b.const('f64', DR_HOLD_T), offset='dk_go')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='dk_go')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='dk_sup')
+    _coup_base_hold(fb, b, cx, a, 'dk_hold', 'dk_go')
+    fb.label('dk_sup')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='dk_hold')
     _supply_share(fb, b, cx, a, 'dk_hold', q=dkq)
     fb.op('JSGte', a=dkq, b=_ratio(fb, b, DR_HOLD_SUP), offset='dk_hold')

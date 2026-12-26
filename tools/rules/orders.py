@@ -33,6 +33,7 @@ from rules.commands import _unlink_army
 from rules.vgate import gate_site, vanilla_gate
 from rules.tasks import _pay_row, _release_owner
 from rules.opsbrain.slots import _assassination
+from rules.defaf import build_defaf_fix
 
 MILITARY_T = 1     # AIOrderType Military
 PREPARATION = 2    # AIOrder.phase: 0 Paused, 1 Waiting/Planning (async pathfinders in flight -> never unlink), 2 Preparation, 3 Regroup, 4 Engage, 5 Action
@@ -609,7 +610,7 @@ def build_take_keep(cx, helpers, new_ids):
     for op in sites:
         gate_site(cx, op, w, new_ids, 0, ('orders', 'controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
-    return {'take-keep': len(sites), **_build_inv_protect(cx, helpers, new_ids)}
+    return {'take-keep': len(sites), **_build_inv_protect(cx, helpers, new_ids), **build_defaf_fix(cx, helpers, new_ids)}
 
 
 def _inv_enum(cx):

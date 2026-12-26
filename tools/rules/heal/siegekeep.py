@@ -171,6 +171,7 @@ def _rt_sinc(rc):
     fb.op('JSLte', a=srad, b=b.const('f64', FLEE_R), offset='sir_hi')
     fb.op('Mov', dst=srad, src=b.const('f64', FLEE_R))
     fb.label('sir_hi')
+    sz = b.call('ent.Entity.get_zone', sse)
     sa2 = _army_loop(fb, b, smy, smlen, si3, 'sif', 'sifd')
     fb.op('JNotNull', reg=b.field(sa2, 'harvestComponent'), offset='sif')
     fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', sall, fb.dyn(sa2)), offset='sif')
@@ -192,8 +193,15 @@ def _rt_sinc(rc):
     _emerg_held(fb, b, cx, sa2, sok, 'sif_ne')
     fb.op('JAlways', offset='sif')
     fb.label('sif_ne')
+    # Already occupying this siege or standing inside its zone: bypass `mission` (build_mission returns True for units
+    # at an active siege/zone, which otherwise rejects just-released friendly units standing right on `sst`).
+    fb.op('JEq', a=b.field(sa2, 'occupiedStructure'), b=sst, offset='sif_ord')
+    fb.op('JNull', reg=sz, offset='sif_ms')
+    fb.op('JEq', a=b.call('ent.Entity.get_zone', sae), b=sz, offset='sif_ord')
+    fb.label('sif_ms')
     fb.op('Call2', dst=sok, fun=mission, arg0=1, arg1=sa2)
     fb.op('JTrue', cond=sok, offset='sif')
+    fb.label('sif_ord')
     _order_of(fb, b, cx, 1, sa2, sfo, 'sif_add')
     fb.op('EnumIndex', dst=sx, value=b.field(sfo, 'type'))
     fb.op('JNotEq', a=sx, b=b.const('i32', PATROL), offset='sif')

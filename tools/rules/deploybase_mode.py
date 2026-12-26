@@ -28,6 +28,7 @@ DEPLOY_CLUSTER_MAX_D = 420.0      # dist(MB1, MB2) <= 420u -> Base #2 was cluste
 DEPLOY_FWD_COVER_D = 480.0        # Base #3 spread: skip Mode B if tgt_mb is already <= 480u from an existing own MB
 DEPLOY_CHOAM_PEACE_SH = 0.30      # CHOAM share ratio qualifying as active peaceful Economy route when bkv == 0 and not at war
 DEPLOY_ELIM_HOLD_S = 60.0         # post-elimination Base #3 Mode A hold (s) so bkill/victory can lock the next rival
+DEPLOY_ELIM_MODEB_S = 30.0        # post-elimination Base #3 hold (s) even on Mode B while V_TGT is null/dead
 DEPLOY_ELIM_LATE_T = 3000.0       # late-game timestamp floor for fallback post-elimination bkv == 0 hold
 DEPLOY_ALIVE_MAP = 'dbalvn'       # global ObjectMap: state -> last observed count of living non-self factions
 DEPLOY_ALIVE_T_MAP = 'dbalvt'     # global ObjectMap: state -> game time when dbalvn was last refreshed
@@ -472,9 +473,34 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     fb.label(u + 'h_chk')
     if defer_b3_lbl is not None:
         fb.op('JSLt', a=mb_cnt, b=b.const('i32', 2), offset=u + 'end')
-        fb.op('JNotEq', a=mode, b=zi, offset=u + 'end')
         fb.op('JEq', a=mode_why, b=b.const('i32', 20), offset=u + 'end')
         fb.op('JNull', reg=st_g, offset=u + 'end')
+        # Post-elimination Mode B (and Mode A) hold: within 30s of an enemy elimination, defer Base #3 whenever
+        # V_TGT is null or dead / has 0 active Main Bases so bkill/victory can lock the next leader first.
+        _age(fb, b, cx, _global_map(fb, b, cx, DEPLOY_ELIM_T_MAP), st_g, now, u + 'h_ma', dst=h_age)
+        fb.op('JSLt', a=h_age, b=zero, offset=u + 'h_ma')
+        fb.op('JSGte', a=h_age, b=b.const('f64', DEPLOY_ELIM_MODEB_S), offset=u + 'h_ma')
+        fb.op('JNull', reg=v_tgt, offset=defer_b3_lbl)
+        vmbs = b.field(v_tgt, 'mainBases')
+        fb.op('JNull', reg=vmbs, offset=u + 'h_vfb')
+        fb.op('JSLte', a=b.field(vmbs, 'length'), b=zi, offset=u + 'h_vfb')
+        fb.op('Mov', dst=mi, src=zi)
+        b.loop_head(u + 'h_vlp')
+        fb.op('JSGte', a=mi, b=b.field(vmbs, 'length'), offset=defer_b3_lbl)
+        v_ms = b.cast(b.call('hl.types.ArrayObj.getDyn', vmbs, mi), 'ent.Structure')
+        fb.op('Incr', dst=mi)
+        fb.op('JNull', reg=v_ms, offset=u + 'h_vlp')
+        fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', v_ms), offset=u + 'h_vlp')
+        fb.op('Mov', dst=tmp_e, src=v_ms)
+        fb.op('JTrue', cond=b.call('ent.Entity.isDead', tmp_e), offset=u + 'h_vlp')
+        fb.op('JAlways', offset=u + 'h_ma')
+        fb.label(u + 'h_vfb')
+        fb.op('JNull', reg=v_mb, offset=defer_b3_lbl)
+        fb.op('JTrue', cond=b.call('ent.Entity.isDead', v_mb), offset=defer_b3_lbl)
+        v_mbs = b.as_a(v_mb, 'ent.Structure', defer_b3_lbl)
+        fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', v_mbs), offset=defer_b3_lbl)
+        fb.label(u + 'h_ma')
+        fb.op('JNotEq', a=mode, b=zi, offset=u + 'end')
         _age(fb, b, cx, _global_map(fb, b, cx, DEPLOY_ELIM_T_MAP), st_g, now, u + 'h_fb', dst=h_age)
         fb.op('JSLt', a=h_age, b=b.const('f64', DEPLOY_ELIM_HOLD_S), offset=defer_b3_lbl)
         fb.label(u + 'h_fb')

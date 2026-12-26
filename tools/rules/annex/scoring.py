@@ -475,8 +475,9 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, bkt), offset='dnv_d')
     fb.label('dnv_go')
     dnth = fb.reg(cx.t('f64'))
+    dnau = b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY))
     dnaf = fb.reg(cx.t('f64'))  # Authority we hold above the capture's need: what a stepping stone may cost
-    fb.op('Sub', dst=dnaf, a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)), b=dnn)
+    fb.op('Sub', dst=dnaf, a=dnau, b=dnn)
     # an idle foothold (armies / power short, no army at its village yet, bks.FOOT_IDLE): the Authority produced while it waited. The capture
     # needs its cost only when the armies come, and the wait so far is the estimate of the wait left (a guess): an Annex costing no more than
     # the stock above the need plus that production leaves the need back by then, so the foothold is not delayed by it and the Annex stays
@@ -515,6 +516,27 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Null', dst=dngn)
     dnme, dne = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     dnk, dnbi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    # Stepping-stone bridge release: when need > au, FOOT_REACH is false, and FOOT_ANNEX[fac] == null, exempt affordable
+    # neutral villages that advance >= 100u closer to tgt_mb than our nearest owned structure and cost < need - 80.0.
+    dn_br = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=dn_br, value=False)
+    dn_br_mb = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=dn_br_mb)
+    dn_br_md, dn_br_mc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=dn_br_md, src=b.const('f64', 0))
+    fb.op('Mov', dst=dn_br_mc, src=b.const('f64', 0))
+    fb.op('JSGte', a=dnau, b=dnn, offset='dnv_br_no')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_REACH), fb.dyn(1)), offset='dnv_br_no')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(1)), offset='dnv_br_no')
+    br_mb = bks.camp_base(fb, b, cx, 1, bkt, 'dnv_br_no')
+    br_own = fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=br_own, fun=helpers['land'], arg0=1, arg1=br_mb)
+    fb.op('JSGte', a=br_own, b=b.const('f64', 1 << 29), offset='dnv_br_no')
+    fb.op('Mov', dst=dn_br_mb, src=br_mb)
+    fb.op('Sub', dst=dn_br_md, a=br_own, b=b.const('f64', 100.0))
+    fb.op('Sub', dst=dn_br_mc, a=dnn, b=b.const('f64', 80.0))
+    fb.op('Bool', dst=dn_br, value=True)
+    fb.label('dnv_br_no')
     fb.op('Mov', dst=dnk, src=b.const('i32', 0))
     fb.op('Mov', dst=dnc, src=b.const('i32', 0))
     b.loop_head('dnv')
@@ -524,14 +546,19 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNull', reg=dns, offset='dnv')
     fb.op('Mov', dst=dne, src=dns)
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', dne), offset='dnv')   # the leader's / another's: stays
-    emit_bkden_exempt(fb, b, cx, 1, dne, dnmbs, dnmb, dnme, dnbi, dncor, dngdb, dngn, 'dnv')
     dnco = _annex_cost(fb, b, cx, dns, 1)
+    emit_bkden_exempt(fb, b, cx, 1, dne, dnmbs, dnmb, dnme, dnbi, dncor, dngdb, dngn, 'dnv', dnco=dnco)
     fb.op('JSLte', a=dnco, b=dnth, offset='dnv')
     # an Annex we can pay while still holding the need (the reading's cost or the race reference) delays nothing. Killplan
     # 20261218-000633 Harkonnen sat at the 500 Authority cap g2520-2760 (reading need 215, `footx` why 5, armies short) and every
     # pass dropped 6-8 Annexes that left 285+ above the need: the income past the cap was lost. Extends 2d945da's exception from
     # the race reference (rd 0) to the reading (rd 1); a cost-bound capture (why 4, au under the need) never passes it
     fb.op('JSLte', a=dnco, b=dnip, offset='dnv')   # the stock above the need plus what the idle wait produced: stays
+    fb.op('JFalse', cond=dn_br, offset='dnv_br_sk')
+    fb.op('JSGt', a=dnco, b=dnau, offset='dnv_br_sk')
+    fb.op('JSGte', a=dnco, b=dn_br_mc, offset='dnv_br_sk')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', dne, dn_br_mb), b=dn_br_md, offset='dnv')
+    fb.label('dnv_br_sk')
     # a stepping stone of the village reach steer (LV_MIN..w from a leader village) stays only when it does not delay the
     # foothold capture the reading keeps Authority for (muster.py: the foothold near the leader's base, bound by Authority):
     # our Authority after paying it still covers the capture's `need`. Smugglers' foothold came at g3140 with the reading

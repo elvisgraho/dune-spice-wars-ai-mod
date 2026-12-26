@@ -62,6 +62,7 @@ def _run_days(thr):
 ASN_RUN_D = _run_days(_THRS[0])   # the slowest case, used only when the live difficulty cannot be read
 ASN_RATE_K = ASN_FAC_AGENTS * _const('Assassination_Progress_Per_Agent') / _const('Assassination_Score_Required')   # share of the cap per day at factor 1, 3 agents
 ASN_LEAD_D = 10    # days: immediate reroll on pick + cells placed + agent-kick into newly opened IFaction slots + assassin walk
+ASN_KEEP_HYST = 8.0         # days: retention hysteresis for an existing ASN_TARGET that already has >= 1 InfiltrationCell
 ASN_MIN_AGENTS = 5          # entry agent floor to set ASN_TARGET and start InfiltrationCells while agents 6-7 recruit
 ASN_SOL_RATE_MIN = 25.0     # Solari/day floor in emit_need so temporary worm/spice-tax dips (snet <= 0) don't yield ETA_MAX
 ASN_CHOAM_SHARE_MIN = 0.45  # CHOAM share ratio at which CHOAM ETA is treated as a hard deadline alongside Hegemony/Gov
@@ -426,6 +427,56 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.label(cf_hit)
     fb.op('Bool', dst=conflict, value=True)
     fb.label(cf_d)
+    sk = _uid('ars')
+    # Cell-backed retention hysteresis: when `own = ASN_TARGET[f]` is already set, alive, eligible, without
+    # conflict, and we already have >= 1 InfiltrationCell on `own`'s zones, keep `own` whenever
+    # `need <= eta + ASN_KEEP_HYST` (8.0 days) even if `eta < need` slightly or `vtgt` blipped transiently.
+    kh_end, kh_ag2, kh_sf2, kh_zl, kh_zn, kh_ok = (
+        _uid('arkhe'), _uid('arkha2'), _uid('arksf2'), _uid('arkzl'), _uid('arkzn'), _uid('arkok')
+    )
+    fb.op('JNull', reg=own, offset=kh_end)
+    fb.op('JEq', a=own, b=f, offset=kh_end)
+    fb.op('JEq', a=own, b=bv, offset=kh_end)
+    fb.op('JTrue', cond=conflict, offset=kh_end)
+    fb.op('JFalse', cond=other_ok, offset=kh_end)
+    own_mb = b.call('ent.Faction.get_mainBase', own)
+    fb.op('JNull', reg=own_mb, offset=kh_end)
+    own_mbe = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=own_mbe, src=own_mb)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', own_mbe), offset=kh_end)
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', own_mb), offset=kh_end)
+    fb.op('JTrue', cond=has_asn, offset=kh_ag2)
+    fb.op('JSLt', a=nag, b=b.const('i32', ASN_MIN_AGENTS), offset=kh_end)
+    fb.label(kh_ag2)
+    fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('IFaction'), arg1=own)
+    fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbSlots', spm, asg), b=b.const('i32', 1), offset=kh_end)
+    _emit_asn_eta(fb, b, cx, st, own, eta)
+    fb.op('JSGte', a=eta, b=b.const('f64', bks.ETA_MAX), offset=kh_end)
+    eta_h = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=eta_h, a=eta, b=b.const('f64', ASN_KEEP_HYST))
+    fb.op('JSGt', a=need, b=eta_h, offset=kh_end)
+    fb.op('JNull', reg=t3, offset=kh_sf2)
+    fb.op('JEq', a=t3, b=f, offset=kh_sf2)
+    fb.op('JEq', a=t3, b=own, offset=kh_sf2)
+    sd_h = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=sd_h, a=sd, b=b.const('f64', ASN_KEEP_HYST))
+    fb.op('JSGt', a=need, b=sd_h, offset=kh_end)
+    fb.label(kh_sf2)
+    own_za = b.cast(fb.get(own, 'zones', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=own_za, offset=kh_end)
+    own_zi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=own_zi, src=b.const('i32', 0))
+    b.loop_head(kh_zl)
+    fb.op('JSGte', a=own_zi, b=b.field(own_za, 'length'), offset=kh_end)
+    own_z = b.as_a(b.call('hl.types.ArrayObj.getDyn', own_za, own_zi), 'ent.Zone', kh_zn)
+    fb.op('JTrue', cond=b.call('ent.Zone.hasInfiltrationCell', own_z, f), offset=kh_ok)
+    fb.label(kh_zn)
+    fb.op('Incr', dst=own_zi)
+    fb.op('JAlways', offset=kh_zl)
+    fb.label(kh_ok)
+    fb.op('Mov', dst=want, src=own)
+    fb.op('JAlways', offset=sk)
+    fb.label(kh_end)
     for t in (t1, t2, t3):
         nx = _uid('arn')
         fb.op('JNotNull', reg=want, offset=nx)
@@ -461,7 +512,6 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         fb.op('Mov', dst=why, src=b.const('i32', 0))
         fb.op('Mov', dst=want, src=t)
         fb.label(nx)
-    sk = _uid('ars')
     fb.op('JNotNull', reg=want, offset=sk)
     fb.label(no_want)
     # the refusal, once per 60 s per faction (why 1 no finish, 2 eta < need, 3 agents < ASN_AGENTS, 4 blocked, 5 slots, 6 rival SOON_D < need, 7 drop/kit conflict)

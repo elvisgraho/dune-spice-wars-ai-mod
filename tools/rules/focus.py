@@ -1,40 +1,13 @@
-"""Group focus: which enemy a local group on one mission fights (docs/COMBAT-PUSH.md item 3). Whether contact warrants leaving
-the route or the siege at all is aimod_leave's (rules/leave.py); this pass only chooses among the enemies that verdict lets
-through, and who of the group goes.
-
-aimod_focus(mil, dt), every FGRP_T s per faction. A group = the armies of one mission, across zone boundaries: the base-kill
-campaign's armies (claimed within FGRP_CAMP_T s, around the faction's campaign base) and the armies of each Military order on a
-structure in Engage / Action (around its target), all within FGRP_MEM_R of that structure M. Another fight of ours stays
-independent (an army in no group keeps micro's per-zone focus). An army a flee, an emergency owner, a worm flee or the capture
-leash holds is no member. Per group:
-  - the enemies considered: visible, attackable (`canBeAttacked`), at war (or a neutral raider aimed at us), armed, within BK_ENGAGE_R of
-    M, and hit-able by a member: the member's `aimod_leave` verdict is not a refusal, the engine's `Entity.canFightWith`
-    and `AttackComponent.hasAnyEligibleAttackCombo` (plane Ground/Air/All, ignoring maxRange) hold, and its power against
-    the enemy's armor is above zero. When
-    we are occupying M (`SiegeComponent.getOccupierFaction == fac`), one eligible occupier (`occupiedStructure == M`, non-flying,
-    preferring permanent `hasSafeRegen` with highest life; fallback nearest non-flying member within `CAPL_R` if none is in
-    occupation range) is kept in `mocc` to hold the gauge while surplus occupiers remain in the attack pool; an active contest
-    blocker (`contestingStructure == M`) gets positive unblock benefit even with low DPS, and non-contesting moving runners past
-    `CAPL_R` are let go so pursuit does not conflict with `spos.py`'s capture leash or break occupation;
-  - during a base assault, clear defenders in arrival order. Everyone who can land damage before the predicted kill joins.
-    In a finish race, take the best army-killers relative to their siege power until the kill is quick or the gain too small.
-    Kill time = the damage-weighted arrival of the detachment + the enemy's remaining
-    health / its offensive potential (the engine's own `HPowerScore.offensivePotential` against the enemy's armor; armor is
-    inside it). The observed health loss of the standing focus replaces the estimate when they differ by FGRP_OBS_K;
-  - the benefit of killing it first = the damage it deals the group before M falls if we keep sieging, less the damage it
-    deals while it is killed and M's own guns deal during the siege delay of the detachment. M's fall time is its health /
-    the group's offensive potential against M (observed when the group sieged alone for FGRP_OBS_T s and the estimate is off).
-    Rank by benefit per kill second in a finish race and by threat per kill second otherwise. The standing focus keeps its place unless a
-    challenger is FGRP_STICK_K x better, it is invalid (gone from the list: dead, hidden, unattackable, out of reach, refused
-    by aimod_leave: a retreat past the wave guard ends the chase) or unproductive (no health loss for FGRP_STALL_T s);
-  - the winner's detachment gets the target (maps `fgt` army -> enemy, `fgs` -> pass time, `fgg` -> M) and an ArmyFight from
-    this pass. Its accepted target and time suppress duplicate orders from micro. The `fgm` stamp protects siege specialists,
-    occupiers and unassigned attackers in base range. A finish race can hold the entire group on M.
-    An army that was assigned last pass and is not now gets ArmySiege on M at once (only while M's owner is neutral, ours or at war with us: a peace is not broken by it), except a protected marcher of the campaign still beyond BC_ARR_RING + BC_KS_AT of M: it goes on with the go's march to the ring.
-Readers: micro.py (`focus_assigned` / `focus_held`: the assigned army's ArmyFight goes to the focus, a holder's is refused),
-raze.py (an assigned army is fighting, never re-sent ArmySiege), strike.py (`focus_pref`: the group's focus is the strike's
-target). Rows: `fgrp` (f, act set / keep / end, why, tgt, M, n members, na assigned, ttk, dc, dk, T = M's fall time) and
-`fhit` (f, tgt, M, tf = s from the assignment to the first observed health loss, dl). Fails safe: in a trap."""
+"""Group focus: which enemy a local mission group fights (docs/COMBAT-PUSH.md item 3); aimod_leave decides whether contact
+warrants leaving the route/siege at all. aimod_focus(mil, dt) runs every FGRP_T s per faction across the base-kill campaign
+group and each Military structure order in Engage/Action (within FGRP_MEM_R of M). Per group:
+  - considers visible, attackable, at-war (or targeting raider), armed enemies hit-able by a member (not refused by aimod_leave);
+    retains one eligible occupier in `mocc` during our village occupation, unblocks contest blockers, and drops distant runners;
+  - clears defenders in arrival order during base assaults (or best army-killers in finish-race), ranked by benefit/ttk with
+    standing-focus stickiness and stall bans; holds nearby units on a dying enemy Main Base (<= FGRP_COUP_HP within FGRP_COUP_R);
+  - assigns winners (`fgt`/`fgs`/`fgg`) via ArmyFight, stamps `fgm` on held units, and returns unassigned prior assignees to
+    ArmySiege(M) (respecting war status, active strike, and march rings).
+Readers: micro.py (`focus_assigned`/`focus_held`), raze.py, strike.py (`focus_pref`). Logs `fgrp` and `fhit`. Fails safe."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.armyclaims import _emerg_held, _bk_target
@@ -56,6 +29,8 @@ FGRP_RACE_SCAN_R = 150.0 # enemy distance from M counted in finish-race survival
 FGRP_RACE_SURV = 0.45    # abort finish-race if ignoring defenders + M's guns deals >= this share of group life GL
 FGRP_INSTANT_HP = 0.06   # Main Base lifeRatio at or below which (with Tb <= FGRP_INSTANT_T) instant faction-kill overrides survival
 FGRP_INSTANT_T = 6.0     # s: Main Base fall time for instant faction-kill override
+FGRP_COUP_HP = 0.08      # enemy Main Base lifeRatio <= 8% (~3,200 HP): nearby units never divert onto defenders
+FGRP_COUP_R = 110.0      # max distance from dying enemy Main Base to lock unit onto base (coup de grâce)
 FGRP_CONTEST_R = 90.0    # enemy within this distance of ANY group member is actively contesting our army (non-base orders)
 FGRP_INCOMING_R = 115.0  # moving incoming enemy or standing focus rtg hysteresis reach from ANY group member
 FGRP_JOIN_MAX_T = 6.0    # s: in !finish_race non-at_base defender crush, frontline fighters within this walk time join
@@ -269,6 +244,17 @@ def build_focus(cx, helpers):
         ML, GL, GAw, SD, BG, Tb, GA = (fb.reg(cx.t('f64')) for _ in range(7))
         fb.op('Mov', dst=ML, src=b.field(M, 'life'))
         barm = b.call('ent.Entity.get_armor', M)
+        coup_mb = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=coup_mb, value=False)
+        fb.op('JSLte', a=ML, b=zero, offset=E('cmb_d'))
+        cm_s = b.as_a(M, 'ent.Structure', E('cmb_d'))
+        fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', cm_s), offset=E('cmb_d'))
+        cm_o = b.call('ent.Entity.get_owner', M)
+        fb.op('JNull', reg=cm_o, offset=E('cmb_d'))
+        fb.op('JEq', a=cm_o, b=fac, offset=E('cmb_d'))
+        fb.op('JSGt', a=b.call('ent.Entity.get_lifeRatio', M), b=b.const('f64', FGRP_COUP_HP), offset=E('cmb_d'))
+        fb.op('Bool', dst=coup_mb, value=True)
+        fb.label(E('cmb_d'))
         for r_ in (GL, GAw, SD, BG):
             fb.op('Mov', dst=r_, src=zero)
         # the structure's standing record (state per faction and structure)
@@ -358,11 +344,8 @@ def build_focus(cx, helpers):
             fb.op('Incr', dst=n_in75)
             fb.label(E('nb95'))
         if order is not None:
-            # When we are occupying M, retain one eligible occupier (`occupiedStructure == M`, non-flying; preferring
-            # permanent `hasSafeRegen` and highest life so the keeper survives) instead of blanketing every army within
-            # CAPL_R. Surplus eligible occupiers stay in the attack pool so the smallest effective detachment can clear a
-            # contest blocker. Fallback when no member is currently in occupation range: keep the nearest non-flying
-            # member within CAPL_R so `release.py` rejoin can restore occupation without focus pulling it away.
+            # Retain one eligible occupier (occupiedStructure == M, non-flying, preferring hasSafeRegen + max life;
+            # fallback nearest non-flying within CAPL_R) so surplus occupiers remain free to clear contest blockers.
             fb.op('JFalse', cond=our_occ, offset=E('nocc'))
             fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset=E('nocc'))
             fb.op('JNotEq', a=b.field(a, 'occupiedStructure'), b=oms, offset=E('kfb'))
@@ -382,11 +365,7 @@ def build_focus(cx, helpers):
             fb.op('Mov', dst=keep_f, src=a)
             fb.label(E('nocc'))
         else:
-            # Classify siege specialists for base-kill attacks:
-            # - mart: long-range artillery (attackRange > 80, deployed canUndeploy, or ground HeavyDemo_Trait C_Drone*)
-            # - mamp: structure damage amplifiers (e.g. Corrino C_Special Incinerators)
-            # Artillery starts pinned in mocc; flamers pin to M within amp_pin_r (145u on enemy Main Base so 1-armor
-            # flamers rush into ~50u burn range instead of brawling under missiles; 75u otherwise). fgm is stamped at verdict.
+            # Pin siege specialists: mart (artillery: range > 80, canUndeploy, HeavyDemo) and mamp (flamers within amp_pin_r).
             fb.op('JSGt', a=b.call('ent.Entity.get_attackRange', ae), b=b.const('f64', FGRP_LONGRANGE_R), offset=E('part'))
             fb.op('JTrue', cond=b.call('ent.Unit.canUndeploy', a), offset=E('part'))
             if art_kinds or amp_kinds:
@@ -496,10 +475,7 @@ def build_focus(cx, helpers):
         fb.op('Add', dst=BG, a=BG, b=ops(sst, GA))
         fb.op('JAlways', offset=E('bgl'))
         fb.label(E('bg'))
-        # ---- finish-race assessment (ALL structures: Main Bases and Villages, with hysteresis + survival check):
-        # Stay locked on M and ignore defenders ONLY when M still has life (ML > 0), is genuinely about to fall
-        # (tighter bar when already fighting a standing focus rtg -> anti-flip-flop), AND our group survives
-        # contesting/incoming enemies + M's guns long enough to finish M: (edps + BG) * Tb < GL * FGRP_RACE_SURV.
+        # Finish-race: lock on M only when M is alive, about to fall (hysteresis on rtg), and (edps + BG)*Tb < GL*FGRP_RACE_SURV.
         finish_race = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=finish_race, value=False)
         fb.op('JSLte', a=ML, b=zero, offset=E('fr_d'))
@@ -579,9 +555,7 @@ def build_focus(cx, helpers):
             b.call('haxe.ds.ObjectMap.remove', mocc, fb.dyn(upa))
             fb.op('JAlways', offset=E('unp'))
             fb.label(E('unp_d'))
-            # Main-base siege state: track at_base (dmemM <= 95), active MDefenseSabotage (barm < 0 or BREACH_CAST
-            # within 90s), established breach (n_in95 >= 4 & n_in75 >= 3, matching _bk_wave_arrival), and burn_base
-            # (hold the entire assault pack on M during an advantageous/survivable sabotage or high-advantage breach).
+            # Main-base siege state: at_base (dmemM <= 95), sab_active, breached, and burn_base.
             at_base, has_drop, sab_active, breached, burn_base = (fb.reg(cx.t('bool')) for _ in range(5))
             for r_ in (at_base, has_drop, sab_active, breached, burn_base):
                 fb.op('Bool', dst=r_, value=False)
@@ -769,6 +743,10 @@ def build_focus(cx, helpers):
         fb.op('JSGte', a=dm, b=dmin, offset=E('ymin'))
         fb.op('Mov', dst=dmin, src=dm)
         fb.label(E('ymin'))
+        # Dying enemy Main Base coup de grâce: never divert units within FGRP_COUP_R onto defenders.
+        fb.op('JFalse', cond=coup_mb, offset=E('yc_ok'))
+        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ye, M), b=b.const('f64', FGRP_COUP_R), offset=E('y'))
+        fb.label(E('yc_ok'))
         if order is None:
             # VIP proximity: enemy within FGRP_VIP_NEAR_R of a flamer (mamp) gets 3x priority
             fb.op('JTrue', cond=xvip, offset=E('yv_d'))
@@ -1097,6 +1075,16 @@ def build_focus(cx, helpers):
         b.call('haxe.ds.ObjectMap.set', fgsn, fb.dyn(we), fb.dyn(t))
         fb.op('JAlways', offset=E('w'))
         fb.label(E('wh'))
+        fb.op('JFalse', cond=coup_mb, offset=E('wh_nc'))
+        wce = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=wce, src=w)
+        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', wce, M), b=b.const('f64', FGRP_COUP_R), offset=E('wh_nc'))
+        wcf = b.call('ent.Entity.getFightingTarget', wce)
+        fb.op('JNull', reg=wcf, offset=E('wh_s'))
+        fb.op('JEq', a=wcf, b=M, offset=E('wh_s'))
+        b.call('haxe.ds.ObjectMap.set', fgr, fb.dyn(w), fb.dyn(M))
+        fb.op('JAlways', offset=E('wh_s'))
+        fb.label(E('wh_nc'))
         fb.op('JTrue', cond=finish_race, offset=E('wh_s'))
         if order is None:
             fb.op('JFalse', cond=breached, offset=E('wh_s'))
@@ -1154,23 +1142,29 @@ def build_focus(cx, helpers):
         if order is None:
             fb.op('JTrue', cond=burn_base, offset=E('v_st'))
             fb.op('JFalse', cond=breached, offset=E('v_st'))
+        fb.op('JFalse', cond=coup_mb, offset=E('v_nc'))
+        w2c = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=w2c, src=w2_)
+        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', w2c, M), b=b.const('f64', FGRP_COUP_R), offset=E('v_st'))
+        fb.label(E('v_nc'))
         fb.op('JFalse', cond=finish_race, offset=E('v_mo'))
         fb.op('JSGt', a=ncand, b=b.const('i32', 0), offset=E('v_st'))
         fb.label(E('v_mo'))
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', mocc, fb.dyn(w2_)), offset=E('v'))
         fb.label(E('v_st'))
         b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(w2_), fb.dyn(t))
+        fb.op('JTrue', cond=coup_mb, offset=E('v_rd'))
         if order is None:
-            # During burn_base or pre-breach convergence, redirect units auto-pulled onto an enemy army back to M via rl.
             fb.op('JTrue', cond=burn_base, offset=E('v_rd'))
-            fb.op('JTrue', cond=breached, offset=E('v'))
-            fb.label(E('v_rd'))
-            w2e = fb.reg(cx.t('ent.Entity'))
-            fb.op('Mov', dst=w2e, src=w2_)
-            wft = b.call('ent.Entity.getFightingTarget', w2e)
-            fb.op('JNull', reg=wft, offset=E('v'))
-            fb.op('JEq', a=wft, b=M, offset=E('v'))
-            b.call('haxe.ds.ObjectMap.set', fgr, fb.dyn(w2_), fb.dyn(M))
+            fb.op('JFalse', cond=breached, offset=E('v_rd'))
+        fb.op('JAlways', offset=E('v'))
+        fb.label(E('v_rd'))
+        w2e = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=w2e, src=w2_)
+        wft = b.call('ent.Entity.getFightingTarget', w2e)
+        fb.op('JNull', reg=wft, offset=E('v'))
+        fb.op('JEq', a=wft, b=M, offset=E('v'))
+        b.call('haxe.ds.ObjectMap.set', fgr, fb.dyn(w2_), fb.dyn(M))
         fb.op('JAlways', offset=E('v'))
         fb.label(E('vd'))
         fb.label(E('nh2'))
