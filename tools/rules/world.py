@@ -403,7 +403,7 @@ def build_free(cx, pw, min_life=MIN_LIFE, min_supply=MIN_SUPPLY, resupply_ok=Fal
     fb.op('JTrue', cond=b.field(0, 'isMilitia'), offset='no')
     fb.op('JTrue', cond=b.call('ent.Entity.isTransported', 0), offset='no')
     fb.op('JNotNull', reg=b.field(0, 'harvestComponent'), offset='no')  # harvesters (Fremen: armies, pw > 0)
-    # sent off the sand by worm-flee within WORM_HOLD s
+    # sent off the sand by worm-flee within WORM_HOLD s, or fight-retreated (fled) within RLOCK_FLEE_T s
     wf = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfled'), fb.dyn(0))
     fb.op('JNull', reg=wf, offset='wf_ok')
     wft = fb.reg(cx.t('f64'))
@@ -411,6 +411,13 @@ def build_free(cx, pw, min_life=MIN_LIFE, min_supply=MIN_SUPPLY, resupply_ok=Fal
     fb.op('Sub', dst=wft, a=b.field(_state(fb, b, cx), 'time'), b=wft)
     fb.op('JSLt', a=wft, b=b.const('f64', WORM_HOLD), offset='no')
     fb.label('wf_ok')
+    fl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fled'), fb.dyn(0))
+    fb.op('JNull', reg=fl, offset='fl_ok')
+    flt = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=flt, src=fl)
+    fb.op('Sub', dst=flt, a=b.field(_state(fb, b, cx), 'time'), b=flt)
+    fb.op('JSLt', a=flt, b=b.const('f64', RLOCK_FLEE_T), offset='no')
+    fb.label('fl_ok')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=_ratio(fb, b, min_life), offset='no')
     ms = b.call('ent.Army.get_maxSupply', 0)
     zero = b.const('f64', 0)

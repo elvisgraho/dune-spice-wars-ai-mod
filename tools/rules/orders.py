@@ -29,11 +29,12 @@ another faction, and the order still has a live unit -> no cancel (vanilla's Act
 its idle armies and a new besieger starts), for at most BKEEP_T s per episode (map `bkeep`: first skip; `bkeepz`: last skip, a gap > BKEEP_GAP starts a new
 episode), then vanilla's cancel. Logs `bkeep` (f, tgt, n units, ph) once per order per 10 s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.commands import _unlink_army
+from rules.commands import _take_army, _unlink_army
 from rules.vgate import gate_site, vanilla_gate
 from rules.tasks import _pay_row, _release_owner
 from rules.opsbrain.slots import _assassination
 from rules.defaf import build_defaf_fix
+from rules.strand import _shuttle_unsafe_fn, build_shuttle_hold
 
 MILITARY_T = 1     # AIOrderType Military
 PREPARATION = 2    # AIOrder.phase: 0 Paused, 1 Waiting/Planning (async pathfinders in flight -> never unlink), 2 Preparation, 3 Regroup, 4 Engage, 5 Action
@@ -610,7 +611,8 @@ def build_take_keep(cx, helpers, new_ids):
     for op in sites:
         gate_site(cx, op, w, new_ids, 0, ('orders', 'controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
-    return {'take-keep': len(sites), **_build_inv_protect(cx, helpers, new_ids), **build_defaf_fix(cx, helpers, new_ids)}
+    return {'take-keep': len(sites), **_build_inv_protect(cx, helpers, new_ids),
+            **build_defaf_fix(cx, helpers, new_ids), **build_shuttle_hold(cx, helpers, new_ids)}
 
 
 def _inv_enum(cx):
@@ -818,6 +820,10 @@ def build_term_probe(cx, helpers, new_ids):
     cur_i, cur_t = _vidx(cx, path_t, 'current')
     steps_i, steps_t = _vidx(cx, path_t, 'steps')
     mode_i, mode_t = _vidx(cx, step_t, 'mode')
+    to_i, pt_t = _vidx(cx, step_t, 'to')
+    x_i, _ = _vidx(cx, pt_t, 'x')
+    y_i, _ = _vidx(cx, pt_t, 'y')
+    sh_unsafe = _shuttle_unsafe_fn(cx, helpers, new_ids)
     ups = b.field(so, 'unitPaths')
     fb.op('JNull', reg=ups, offset='done')
     pv = b.call('haxe.ds.ObjectMap.get', ups, fb.dyn(su))
@@ -833,6 +839,24 @@ def build_term_probe(cx, helpers, new_ids):
     sv = b.call('hl.types.ArrayObj.getDyn', steps, cur)
     fb.op('JNull', reg=sv, offset='done')
     fb.op('ToVirtual', dst=step, src=sv)
+    # Non-shuttleable units (e.g. C_LazaTiger, C_Frigate): never downgrade to a hostile/long-distance (>450u) or
+    # Patrol/Discovery foot walk; remove the unit from the order instead so remaining shuttleable armies proceed.
+    sto = fb.reg(pt_t)
+    fb.op('Field', dst=sto, obj=step, field=to_i)
+    fb.op('JNull', reg=sto, offset='sk_w')
+    sa = b.as_a(su, 'ent.Army', 'sk_w')
+    stx, sty = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Field', dst=stx, obj=sto, field=x_i)
+    fb.op('Field', dst=sty, obj=sto, field=y_i)
+    sbad = fb.reg(cx.t('bool'))
+    fb.op('CallN', dst=sbad, fun=sh_unsafe, args=[sfac, sa, so, stx, sty])
+    fb.op('JFalse', cond=sbad, offset='sk_w')
+    fb.op('JSLt', a=b.field(so, 'phase'), b=b.const('i32', PREPARATION), offset='done')
+    _take_army(fb, b, cx, so, sa)
+    _throttle(fb, b, cx, 'shdropl', sa, 10, 'skok')
+    _log_ev(fb, b, cx, helpers, 'shdrop', [('f', fb.get(sfac, 'kind')), ('a', sue), ('r', fb.dyn(res))])
+    fb.op('JAlways', offset='skok')
+    fb.label('sk_w')
     walk = fb.reg(mode_t)
     fb.op('MakeEnum', dst=walk, construct=0, args=[])
     fb.op('SetField', obj=step, field=mode_i, src=walk)

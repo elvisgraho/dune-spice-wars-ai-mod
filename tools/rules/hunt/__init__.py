@@ -1145,6 +1145,21 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Bool', dst=ok, value=False)
     fb.op('JNull', reg=res, offset='fail')
     fb.op('Bool', dst=ok, value=True)
+    # Clear stale warzone Flee state on newly recruited combat units (rules/micro.py `_flee_cleanup_guard`).
+    flclr = _global_map(fb, b, cx, 'flclr')
+    fl_m = [_global_map(fb, b, cx, k_) for k_ in ('fmt', 'fmx', 'fmy', 'fmsent')]
+    fk = b.const('i32', 0)
+    fln = b.field(arr, 'length')
+    b.loop_head('flc_l')
+    fb.op('JSGte', a=fk, b=fln, offset='flc_d')
+    fu = b.call('hl.types.ArrayObj.getDyn', arr, fk)
+    fb.op('Incr', dst=fk)
+    fb.op('JNull', reg=fu, offset='flc_l')
+    b.call('haxe.ds.ObjectMap.set', flclr, fu, fb.dyn(t))
+    for fm_ in fl_m:
+        b.call('haxe.ds.ObjectMap.remove', fm_, fu)
+    fb.op('JAlways', offset='flc_l')
+    fb.label('flc_d')
     b.call('haxe.ds.ObjectMap.set', lastmap, fb.dyn(fac), fb.dyn(t))
     fb.op('JNull', reg=best_g, offset='gnorec')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'hgrd'), fb.dyn(res), fb.dyn(best_g))

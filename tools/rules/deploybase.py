@@ -29,7 +29,7 @@ from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.deploybase_mode import (
     DEF_QUIRK_IDS, DEPLOY_WIDE_PEN, DEPLOY_WIDE_PEN_N,
-    _min_mb_dist, _pick_deploy_mode, _reject_dev_own, _reject_hot_tile,
+    _emit_choam_accel_b3_skip, _min_mb_dist, _pick_deploy_mode, _reject_dev_own, _reject_hot_tile,
 )
 from rules.solcarry import KIT_SOL_PAD, emit_kit_reserve
 from rules.vgate import gate_site, vanilla_gate
@@ -339,9 +339,10 @@ def build_deploybase_res(cx, helpers, new_ids):
     sol_net = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
     st_g = _safe_state(fb, b, cx)
     mb_cnt = b.call('ent.Faction.countAllMainBases', fac)
+    dbm = _global_map(fb, b, cx, DEPLOY_RES_MAP)
+    _emit_choam_accel_b3_skip(fb, b, cx, fac, st_g, mb_cnt, 'suppress')
     mode, _mwhy, _tf, _tmb = _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt)
     cnt = _count_combat_armies(fb, b, cx, fac)
-    dbm = _global_map(fb, b, cx, DEPLOY_RES_MAP)
     act = b.call('haxe.ds.ObjectMap.get', dbm, fb.dyn(fac))
     fb.op('JNull', reg=st_g, offset='siege_ok')
     bks.own_base_siege(fb, b, cx, fac, 'suppress')
@@ -704,6 +705,13 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fb.op('JNull', reg=st_g, offset='st_ok')
     bks.own_base_siege(fb, b, cx, fac, 'defer_dep')
     fb.label('st_ok')
+    _emit_choam_accel_b3_skip(fb, b, cx, fac, st_g, mb_cnt, 'b3_ch_skip')
+    fb.op('JAlways', offset='b3_ch_ok')
+    fb.label('b3_ch_skip')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac))
+    _clear_au_follow(fb, b, cx, 0, err_t, err_man_idx)
+    fb.op('JAlways', offset='defer_dep')
+    fb.label('b3_ch_ok')
 
     my_mbs = b.call('ent.Faction.getAllMainBases', fac)
     mode, mode_why, tgt_fac, tgt_mb = _pick_deploy_mode(

@@ -18,7 +18,16 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _campaign_owned, _pick_filter
 from rules.bkcamp.vleg import P0_STAGE_MAP, P0_STAGE_TTL
 from rules.vgate import gate_site
-from rules.commands import _move_to
+from rules.commands import _move_to, _take_army
+
+PATROL_MAX_D = 450    # checkPatrols: drop units farther than this from the patrol target
+SH_WALK_MAX_D = 450   # Shuttle hard refusal: max safe foot-fallback distance
+SH_STEP_MAX_D = 350   # AirfieldRange hold: max distance to step into a live owned airfield
+SH_STEP_T = 2         # s: throttle for AirfieldRange step-in Move
+SH_AF_RETRY_T = 28    # s: bounded retry window for AirfieldRange hold
+SH_CD_RETRY_T = 20    # s: bounded retry window for AbilityOnCooldown / IsInCombat hold
+SH_RETRY_GAP = 5      # s: gap after which a fresh retry episode starts
+SH_PREPARATION = 2    # AIOrder.phase: never unlink below Preparation (Waiting/Planning)
 
 
 def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False):
@@ -354,27 +363,58 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     _log_ev(fb, b, cx, helpers, 'patrol', [('f', fb.get(fac, 'kind')), ('s', 4), ('why', 'there')])
     fb.op('JAlways', offset='end')
     fb.label('pat_go')
+    s = b.cast(4, 'ent.Structure')
+    # Filter out units farther than PATROL_MAX_D from tgt or whose path crosses hostile territory (aimod_unsafe >= 2):
+    # prevents cross-base Patrols through enemy capitals (e.g. Base 1 <-> Base 2 through Carthag) and whole-map foot runs
+    # to isolated forward bases (e.g. Base 1 -> Base 3 at 900-1360u). If 0 units remain, skip addOrder and return null.
+    pwhy = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=pwhy, src=fb.string('far'))
+    punsafe = helpers.get('unsafe')
+    pf_false = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=pf_false, value=False)
+    pfk, pflvl = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pfk, src=b.field(3, 'length'))
+    b.loop_head('pf_l')
+    fb.op('JSLte', a=pfk, b=b.const('i32', 0), offset='pf_d')
+    fb.op('Sub', dst=pfk, a=pfk, b=b.const('i32', 1))
+    pfa = b.as_a(b.call('hl.types.ArrayObj.getDyn', 3, pfk), 'ent.Army', 'pf_l')
+    pfae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=pfae, src=pfa)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', pfae, 4), b=b.const('f64', PATROL_MAX_D), offset='pf_u')
+    fb.op('Mov', dst=pwhy, src=fb.string('far'))
+    fb.op('JAlways', offset='pf_rm')
+    fb.label('pf_u')
+    if punsafe is not None:
+        fb.op('JNull', reg=s, offset='pf_l')
+        fb.op('Call4', dst=pflvl, fun=punsafe, arg0=s, arg1=pfa, arg2=pf_false, arg3=fac)
+        fb.op('JSLt', a=pflvl, b=b.const('i32', 2), offset='pf_l')
+        fb.op('Mov', dst=pwhy, src=fb.string('unsafe'))
+    else:
+        fb.op('JAlways', offset='pf_l')
+    fb.label('pf_rm')
+    b.call('hl.types.ArrayObj.splice', 3, pfk, b.const('i32', 1))
+    fb.op('JAlways', offset='pf_l')
+    fb.label('pf_d')
+    fb.op('JSGt', a=b.field(3, 'length'), b=b.const('i32', 0), offset='pf_go')
+    fb.op('Bool', dst=skip, value=True)
+    _throttle(fb, b, cx, 'patrol', 4, 30, 'end')
+    _log_ev(fb, b, cx, helpers, 'patrol', [('f', fb.get(fac, 'kind')), ('s', 4), ('why', pwhy)])
+    fb.op('JAlways', offset='end')
+    fb.label('pf_go')
     n = b.field(3, 'length')
     fb.op('JSLte', a=n, b=b.const('i32', 0), offset='end')
     h, m, p = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     a0 = fb.reg(cx.t('ent.Army'))
     fb.op('Null', dst=a0)
-    s = b.cast(4, 'ent.Structure')
     why = fb.reg(cx.t('String'))
     fb.op('Mov', dst=why, src=fb.string('threat'))
-    # a remote village (airfield-steer's measure) with no Airfield of ours at or near it, the group still REMOTE_D
-    # away: no walk across the map (Atreides sent 5 armies from Grim-in to Marmah, 525 over sand, right after its
-    # peaceful annex: taken by an Annex on the way, worm-eaten); airfield-steer builds its Airfield first, then the
-    # patrol shuttles. Not for factions without Airfields (AF_NONE)
+    # When every remaining unit in the group is >= REMOTE_D away from target s, require a usable airfield at or near s
+    # (never trust _base_dist(s) == 0 on isolated forward Imperial Bases). Not for factions without Airfields (AF_NONE).
     fkd = b.field(fac, 'kind')
     fb.op('JNull', reg=fkd, offset='pthr')
     for nm in AF_NONE:
         fb.op('JEq', a=b.call('String.__compare', fkd, fb.dyn(fb.string(nm))), b=b.const('i32', 0), offset='pthr')
     fb.op('JNull', reg=s, offset='pthr')
-    sz = b.call('ent.Entity.get_zone', s)
-    fb.op('JNull', reg=sz, offset='pthr')
-    _af_remote(fb, b, cx, s, sz, fac, 'prem', 'pthr', 'pthr')
-    fb.label('prem')
     ka = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ka, src=b.const('i32', 0))
     b.loop_head('pnr')
@@ -385,6 +425,10 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     fb.op('JSLt', a=b.call('ent.Entity.getDistTo', pa, 4), b=b.const('f64', REMOTE_D), offset='pthr')  # near already
     fb.op('JAlways', offset='pnr')
     fb.label('pfar')
+    # Built-in usable airfield on s itself (e.g. working Main Base)
+    fb.op('JSLte', a=b.call('ent.Structure.getAirfieldRange', s), b=b.const('f64', 0), offset='paf_u')
+    fb.op('JTrue', cond=b.call('ent.Entity.canUseAirfield', 4, fac), offset='pthr')
+    fb.label('paf_u')
     gk = cx.fn('logic.Upgrades.getKind')
     gkn = []
     for t_ in [a.value for a in cx.code.types[gk.type.value].definition.args][2:]:
@@ -394,9 +438,10 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
     airfield = fb.string('Airfield')
     sup = b.field(s, 'upgrades')
-    fb.op('JNull', reg=sup, offset='pthr')
+    fb.op('JNull', reg=sup, offset='paf_sp')
     fb.op('CallN', dst=ku, fun=gk.findex.value, args=[sup, airfield] + gkn)
     fb.op('JNotNull', reg=ku, offset='pthr')  # its own Airfield (built or going up)
+    fb.label('paf_sp')
     fb.op('JTrue', cond=_af_spaced(fb, b, cx, s, 4, fac, airfield, gk, gkn, ku), offset='pthr')  # one nearby
     fb.op('Mov', dst=why, src=fb.string('noaf'))
     fb.op('Mov', dst=h, src=b.const('f64', 0))
@@ -467,3 +512,431 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     new_ids.add(w0)
     gate_site(cx, site0, w0, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     return {'patrol-gate': 1, 'patrol-home': 1}
+
+
+def _shuttle_unsafe_fn(cx, helpers, new_ids):
+    """Cached standalone HL helper: `(fac: ent.Faction, u: ent.Army, o: logic.ai.AIOrder, tx: f64, ty: f64) -> bool`.
+    True when downgrading `u`'s refused Shuttle step to Walk toward `(tx, ty)` is unsafe:
+    1) order `o` is `Patrol` or `Discovery`;
+    2) straight distance `u -> (tx, ty)` exceeds `SH_WALK_MAX_D` (450u);
+    3) `o.getTarget()` is an own/neutral structure with `aimod_unsafe(tgt, u, false, fac) >= 2`;
+    4) segment `u -> (tx, ty)` crosses an at-war enemy Main Base (unconditionally, including inside `CROSS_R` when
+       moving toward/past it) or a threatened at-war enemy structure (`threat >= RALLY_MIN_H`, excluding `o.getTarget()`).
+    Shared by `build_shuttle_hold` (checkRegroupOrder) and `orders.build_term_probe` (`skeep`)."""
+    fid = helpers.get('shuttle_unsafe')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('logic.ai.AIOrder'), cx.t('f64'), cx.t('f64')],
+            cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNull', reg=2, offset='end')
+    # 1. Patrol / Discovery orders never downgrade a refused Shuttle to a foot walk
+    ot = b.field(2, 'type')
+    fb.op('JNull', reg=ot, offset='chk_d')
+    oix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=oix, value=ot)
+    fb.op('JEq', a=oix, b=b.const('i32', PATROL), offset='bad')
+    fb.op('JEq', a=oix, b=b.const('i32', DISCOVERY), offset='bad')
+    # 2. Distance u -> (tx, ty) > SH_WALK_MAX_D
+    fb.label('chk_d')
+    ux, uy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    dx, dy, d2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ux, src=b.field(1, 'posx'))
+    fb.op('Mov', dst=uy, src=b.field(1, 'posy'))
+    fb.op('Sub', dst=dx, a=3, b=ux)
+    fb.op('Sub', dst=dy, a=4, b=uy)
+    fb.op('Mul', dst=d2, a=dx, b=dx)
+    fb.op('Mul', dst=dy, a=dy, b=dy)
+    fb.op('Add', dst=d2, a=d2, b=dy)
+    fb.op('JSGt', a=d2, b=b.const('f64', SH_WALK_MAX_D * SH_WALK_MAX_D), offset='bad')
+    # 3. Own/neutral target structure rated aimod_unsafe >= 2
+    tgt_e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=tgt_e, src=b.call('logic.ai.AIOrder.getTarget', 2))
+    fb.op('JNull', reg=tgt_e, offset='chk_cr')
+    unsafe = helpers.get('unsafe')
+    if unsafe is not None:
+        tgt_s = b.as_a(tgt_e, 'ent.Structure', 'chk_cr')
+        tow = b.call('ent.Entity.get_owner', tgt_e)
+        fb.op('JNull', reg=tow, offset='su_un')
+        fb.op('JNotEq', a=tow, b=0, offset='chk_cr')
+        fb.label('su_un')
+        t_false = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=t_false, value=False)
+        ulvl = fb.reg(cx.t('i32'))
+        fb.op('Call4', dst=ulvl, fun=unsafe, arg0=tgt_s, arg1=1, arg2=t_false, arg3=0)
+        fb.op('JSGte', a=ulvl, b=b.const('i32', 2), offset='bad')
+    # 4. Direct segment u -> (tx, ty) crosses an at-war enemy Main Base or threatened at-war structure
+    fb.label('chk_cr')
+    st = _state(fb, b, cx)
+    xfs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=xfs, offset='end')
+    xfi, xfn, xsi, xsn = (fb.reg(cx.t('i32')) for _ in range(4))
+    xf = fb.reg(cx.t('ent.Faction'))
+    ce = fb.reg(cx.t('ent.Entity'))
+    is_mb = fb.reg(cx.t('bool'))
+    px, py, cq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    dvx, dvy, dwx, dwy, ddt = (fb.reg(cx.t('f64')) for _ in range(5))
+    cr, ch, loc_r = b.const('f64', CROSS_R), b.const('f64', RALLY_MIN_H), b.const('f64', LOCAL)
+    threat = helpers.get('threat')
+    fb.op('Mov', dst=xfn, src=b.field(xfs, 'length'))
+    fb.op('Mov', dst=xfi, src=b.const('i32', 0))
+    b.loop_head('su_f')
+    fb.op('JSGte', a=xfi, b=xfn, offset='end')
+    fb.op('Mov', dst=xf, src=b.cast(b.call('hl.types.ArrayObj.getDyn', xfs, xfi), 'ent.Faction'))
+    fb.op('Incr', dst=xfi)
+    fb.op('JNull', reg=xf, offset='su_f')
+    fb.op('JEq', a=xf, b=0, offset='su_f')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, xf), offset='su_f')
+    xss = b.cast(fb.get(xf, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=xss, offset='su_f')
+    fb.op('Mov', dst=xsn, src=b.field(xss, 'length'))
+    fb.op('Mov', dst=xsi, src=b.const('i32', 0))
+    b.loop_head('su_s')
+    fb.op('JSGte', a=xsi, b=xsn, offset='su_f')
+    c = b.cast(b.call('hl.types.ArrayObj.getDyn', xss, xsi), 'ent.Structure')
+    fb.op('Incr', dst=xsi)
+    fb.op('JNull', reg=c, offset='su_s')
+    fb.op('Mov', dst=is_mb, src=b.call('ent.Structure.get_isMainBase', c))
+    fb.op('JTrue', cond=is_mb, offset='su_m')
+    fb.op('JNull', reg=b.field(c, 'siege'), offset='su_s')
+    fb.label('su_m')
+    fb.op('Mov', dst=ce, src=c)
+    fb.op('JEq', a=ce, b=tgt_e, offset='su_s')
+    fb.op('Mov', dst=px, src=b.field(ce, 'posx'))
+    fb.op('Mov', dst=py, src=b.field(ce, 'posy'))
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', 1, ce), b=cr, offset='su_cr')
+    fb.op('JFalse', cond=is_mb, offset='su_s')
+    fb.op('Sub', dst=dvx, a=3, b=ux)
+    fb.op('Sub', dst=dvy, a=4, b=uy)
+    fb.op('Sub', dst=dwx, a=px, b=ux)
+    fb.op('Sub', dst=dwy, a=py, b=uy)
+    fb.op('Mul', dst=ddt, a=dvx, b=dwx)
+    fb.op('Mul', dst=dwy, a=dvy, b=dwy)
+    fb.op('Add', dst=ddt, a=ddt, b=dwy)
+    fb.op('JSLte', a=ddt, b=b.const('f64', 0), offset='su_s')
+    fb.op('JAlways', offset='bad')
+    fb.label('su_cr')
+    _crosses(fb, b, cx, ux, uy, 3, 4, px, py, CROSS_R, 'su_h')
+    fb.op('JAlways', offset='su_s')
+    fb.label('su_h')
+    fb.op('JTrue', cond=is_mb, offset='bad')
+    if threat is not None:
+        fb.op('Call3', dst=cq, fun=threat, arg0=0, arg1=ce, arg2=loc_r)
+        fb.op('JSGte', a=cq, b=ch, offset='bad')
+    fb.op('JAlways', offset='su_s')
+    fb.label('bad')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    helpers['shuttle_unsafe'] = fid
+    new_ids.add(fid)
+    return fid
+
+
+def build_shuttle_hold(cx, helpers, new_ids):
+    """Prevent `AIOrders.checkRegroupOrder` from permanently downgrading a refused `Shuttle` step to `Walk`:
+    - `Success`: clear retry timestamps, proceed to vanilla `useAbilityOn`.
+    - `AirfieldRange` (unit outside airfield circle): if a live owned airfield exists within `SH_STEP_MAX_D` (350u) and
+      within `SH_AF_RETRY_T` (28s), keep `step.mode = Shuttle` and step toward that airfield (`_move_to`, throttled).
+    - `AbilityOnCooldown` / `IsInCombat`: keep `step.mode = Shuttle` and wait up to `SH_CD_RETRY_T` (20s).
+    - Hard refusal / timeout / no nearby airfield: if `_shuttle_unsafe_fn` is true (Patrol/Discovery, >450u, or crosses
+      hostile territory), remove unit from order (`_take_army`) and skip both `useAbilityOn` and `unitPaths.set`; else
+      allow vanilla `Walk` fallback.
+    Wraps `canUseAbilityOn`, `useAbilityOn` (both gated via `vgate.gate_site` on `owner`), and the post-loop
+    `ObjectMap.set` (`order.unitPaths.set`) in `checkRegroupOrder`."""
+    cro = cx.fn('logic.ai.AIOrders.checkRegroupOrder')
+    can_fn = cx.fn('logic.faction.AbilityManager.canUseAbilityOn')
+    use_fn = cx.fn('logic.faction.AbilityManager.useAbilityOn')
+    chk_fn = cx.fn('logic.faction.AbilityManager.checkUseAbilityOn')
+    om_set = cx.fn('haxe.ds.ObjectMap.set')
+    can_ft = cx.code.types[can_fn.type.value].definition
+    use_ft = cx.code.types[use_fn.type.value].definition
+    chk_ft = cx.code.types[chk_fn.type.value].definition
+    set_ft = cx.code.types[om_set.type.value].definition
+    can_args = [a.value for a in can_ft.args]
+    chk_args = [a.value for a in chk_ft.args]
+    if can_args != chk_args:
+        raise ValueError(f'shuttle-hold: canUseAbilityOn args {can_args} != checkUseAbilityOn args {chk_args}')
+    can_sites = [(i, op) for i, op in enumerate(cro.ops)
+                 if op.op.startswith('Call') and op.df.get('fun') is not None
+                 and op.df['fun'].value == can_fn.findex.value]
+    use_sites = [(i, op) for i, op in enumerate(cro.ops)
+                 if op.op.startswith('Call') and op.df.get('fun') is not None
+                 and op.df['fun'].value == use_fn.findex.value]
+    if len(can_sites) != 1 or len(use_sites) != 1:
+        raise ValueError(f'shuttle-hold: expected 1 canUseAbilityOn & 1 useAbilityOn in checkRegroupOrder, '
+                         f'found {len(can_sites)} & {len(use_sites)}')
+    _, can_op = can_sites[0]
+    use_i, use_op = use_sites[0]
+    upset_sites = [op for i, op in enumerate(cro.ops) if i > use_i and op.op == 'Call3'
+                   and op.df['fun'].value == om_set.findex.value]
+    if len(upset_sites) != 1:
+        raise ValueError(f'shuttle-hold: expected 1 post-use ObjectMap.set in checkRegroupOrder, '
+                         f'found {len(upset_sites)}')
+    upset_op = upset_sites[0]
+    np_fn = cx.fn('logic.ai.AIOrder.nextPhase')
+    ftypes = {f.findex.value: f.type.value for f in cx.code.functions}
+    np_sites = [op for i, op in enumerate(cro.ops) if i > use_i and op.op == 'Call1'
+                and ftypes.get(op.df['fun'].value) == np_fn.type.value]
+    if len(np_sites) != 1:
+        raise ValueError(f'shuttle-hold: expected 1 post-use nextPhase in checkRegroupOrder, found {len(np_sites)}')
+    np_op = np_sites[0]
+    sh_unsafe = _shuttle_unsafe_fn(cx, helpers, new_ids)
+    names = [c.name.resolve(cx.code) for c in cx.code.types[chk_ft.ret.value].definition.constructs]
+    r_ok = names.index('Success')
+    r_af = names.index('AirfieldRange')
+    r_cd = names.index('AbilityOnCooldown')
+    r_cb = names.index('IsInCombat')
+
+    # 1. Wrapper for canUseAbilityOn
+    fb = FB(cx, can_args, can_ft.ret.value, fun_type=can_fn.type.value)
+    b = B(fb)
+    ret = fb.reg(can_ft.ret.value)
+    fb.op('Bool', dst=ret, value=False)
+    run_van = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=run_van, value=True)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Shuttle'))), b=b.const('i32', 0), offset='end')
+    fac = b.field(0, 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    srcd = fb.get(2, 'src')
+    fb.op('JNull', reg=srcd, offset='end')
+    dt = b.cast(srcd, 'DisplayTarget')
+    fb.op('JNull', reg=dt, offset='end')
+    dix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=dix, value=dt)
+    fb.op('JNotEq', a=dix, b=b.const('i32', 3), offset='end')  # DisplayTarget.Unit(u)
+    su = fb.reg(cx.t('ent.Unit'))
+    fb.op('EnumField', dst=su, value=dt, construct=3, field=0)
+    fb.op('JNull', reg=su, offset='end')
+    sa = b.as_a(su, 'ent.Army', 'end')
+    ue = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ue, src=sa)
+    pxd, pyd = fb.get(2, 'point', 'x'), fb.get(2, 'point', 'y')
+    fb.op('JNull', reg=pxd, offset='end')
+    fb.op('JNull', reg=pyd, offset='end')
+    tx, ty = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=tx, src=pxd)
+    fb.op('SafeCast', dst=ty, src=pyd)
+    res = fb.reg(chk_ft.ret.value)
+    fb.op('CallN', dst=res, fun=chk_fn.findex.value, args=[0, 1, 2, 3, 4])
+    rix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=rix, value=res)
+    sad = fb.dyn(sa)
+    m_ret = _global_map(fb, b, cx, 'shret')
+    m_retz = _global_map(fb, b, cx, 'shretz')
+    m_skip = _global_map(fb, b, cx, 'shskip')
+    m_drop = _global_map(fb, b, cx, 'shdrop')
+    fb.op('JNotEq', a=rix, b=b.const('i32', r_ok), offset='not_ok')
+    b.call('haxe.ds.ObjectMap.remove', m_ret, sad)
+    b.call('haxe.ds.ObjectMap.remove', m_retz, sad)
+    b.call('haxe.ds.ObjectMap.remove', m_skip, sad)
+    b.call('haxe.ds.ObjectMap.remove', m_drop, sad)
+    fb.op('Bool', dst=ret, value=True)
+    fb.op('Bool', dst=run_van, value=False)
+    fb.op('JAlways', offset='end')
+    fb.label('not_ok')
+    now, q, lim = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    fb.op('JEq', a=rix, b=b.const('i32', r_af), offset='af_try')
+    fb.op('JEq', a=rix, b=b.const('i32', r_cd), offset='cd_try')
+    fb.op('JEq', a=rix, b=b.const('i32', r_cb), offset='cd_try')
+    fb.op('JAlways', offset='hard')
+    # AirfieldRange: step toward nearest live owned airfield within SH_STEP_MAX_D (if unit is outside airfield range)
+    fb.label('af_try')
+    fb.op('JTrue', cond=b.call('ent.Entity.isInAirfieldRange', ue), offset='hard')
+    fb.op('Mov', dst=lim, src=b.const('f64', SH_AF_RETRY_T))
+    # Track bounded retry episode
+    lv = b.call('haxe.ds.ObjectMap.get', m_retz, sad)
+    b.call('haxe.ds.ObjectMap.set', m_retz, sad, fb.dyn(now))
+    fb.op('JNull', reg=lv, offset='af_fr')
+    fb.op('SafeCast', dst=q, src=lv)
+    fb.op('Sub', dst=q, a=now, b=q)
+    fb.op('JSGt', a=q, b=b.const('f64', SH_RETRY_GAP), offset='af_fr')
+    fv = b.call('haxe.ds.ObjectMap.get', m_ret, sad)
+    fb.op('JNotNull', reg=fv, offset='af_old')
+    fb.label('af_fr')
+    b.call('haxe.ds.ObjectMap.set', m_ret, sad, fb.dyn(now))
+    fb.op('JAlways', offset='af_find')
+    fb.label('af_old')
+    fb.op('SafeCast', dst=q, src=fv)
+    fb.op('Sub', dst=q, a=now, b=q)
+    fb.op('JSGt', a=q, b=lim, offset='hard')
+    fb.label('af_find')
+    ga_ = cx.fn('ent.Faction.getAirfields')
+    gnul = fb.reg(cx.code.types[ga_.type.value].definition.args[1].value)
+    fb.op('Null', dst=gnul)
+    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
+    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=fac, arg1=gnul)
+    fb.op('JNull', reg=afs0, offset='hard')
+    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
+    naf, bsd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
+    fb.op('Null', dst=naf)
+    fb.op('Mov', dst=bsd, src=b.const('f64', SH_STEP_MAX_D + 0.001))
+    afi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=afi, src=b.const('i32', 0))
+    b.loop_head('af_l')
+    fb.op('JSGte', a=afi, b=b.field(afs, 'length'), offset='af_d')
+    afraw = b.call('hl.types.ArrayObj.getDyn', afs, afi)
+    fb.op('Incr', dst=afi)
+    afe = b.as_a(afraw, 'ent.Entity', 'af_l')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='af_l')
+    afd = b.call('ent.Entity.getDistTo', ue, afe)
+    fb.op('JSGte', a=afd, b=bsd, offset='af_l')
+    fb.op('Mov', dst=bsd, src=afd)
+    fb.op('Mov', dst=naf, src=afe)
+    fb.op('JAlways', offset='af_l')
+    fb.label('af_d')
+    fb.op('JNull', reg=naf, offset='hard')
+    _throttle(fb, b, cx, 'shstep', sa, SH_STEP_T, 'hold')
+    _move_to(fb, b, cx, sa, b.field(naf, 'posx'), b.field(naf, 'posy'), fac, rejected='hold')
+    fb.op('JAlways', offset='hold')
+    # AbilityOnCooldown / IsInCombat: hold Shuttle up to SH_CD_RETRY_T
+    fb.label('cd_try')
+    fb.op('Mov', dst=lim, src=b.const('f64', SH_CD_RETRY_T))
+    lv2 = b.call('haxe.ds.ObjectMap.get', m_retz, sad)
+    b.call('haxe.ds.ObjectMap.set', m_retz, sad, fb.dyn(now))
+    fb.op('JNull', reg=lv2, offset='cd_fr')
+    fb.op('SafeCast', dst=q, src=lv2)
+    fb.op('Sub', dst=q, a=now, b=q)
+    fb.op('JSGt', a=q, b=b.const('f64', SH_RETRY_GAP), offset='cd_fr')
+    fv2 = b.call('haxe.ds.ObjectMap.get', m_ret, sad)
+    fb.op('JNotNull', reg=fv2, offset='cd_old')
+    fb.label('cd_fr')
+    b.call('haxe.ds.ObjectMap.set', m_ret, sad, fb.dyn(now))
+    fb.op('JAlways', offset='hold')
+    fb.label('cd_old')
+    fb.op('SafeCast', dst=q, src=fv2)
+    fb.op('Sub', dst=q, a=now, b=q)
+    fb.op('JSGt', a=q, b=lim, offset='hard')
+    fb.label('hold')
+    b.call('haxe.ds.ObjectMap.set', m_skip, sad, fb.dyn(now))
+    fb.op('Bool', dst=ret, value=True)
+    fb.op('Bool', dst=run_van, value=False)
+    _throttle(fb, b, cx, 'shholdl', sa, 10, 'end')
+    _log_ev(fb, b, cx, helpers, 'shhold', [('f', fb.get(fac, 'kind')), ('a', ue), ('r', fb.dyn(res))])
+    fb.op('JAlways', offset='end')
+    # Hard refusal / timeout / no nearby airfield: drop unsafe/long walks, else allow vanilla Walk fallback
+    fb.label('hard')
+    b.call('haxe.ds.ObjectMap.remove', m_ret, sad)
+    b.call('haxe.ds.ObjectMap.remove', m_retz, sad)
+    so = fb.reg(cx.t('logic.ai.AIOrder'))
+    _order_of(fb, b, cx, fac, ue, so, 'allow_w')
+    fb.op('JSLt', a=b.field(so, 'phase'), b=b.const('i32', SH_PREPARATION), offset='allow_w')
+    bad = fb.reg(cx.t('bool'))
+    fb.op('CallN', dst=bad, fun=sh_unsafe, args=[fac, sa, so, tx, ty])
+    fb.op('JFalse', cond=bad, offset='allow_w')
+    _take_army(fb, b, cx, so, sa)
+    b.call('haxe.ds.ObjectMap.set', m_drop, sad, fb.dyn(now))
+    b.call('haxe.ds.ObjectMap.set', m_skip, sad, fb.dyn(now))
+    fb.op('Bool', dst=ret, value=True)
+    fb.op('Bool', dst=run_van, value=False)
+    _throttle(fb, b, cx, 'shdropl', sa, 10, 'end')
+    _log_ev(fb, b, cx, helpers, 'shdrop', [('f', fb.get(fac, 'kind')), ('a', ue), ('r', fb.dyn(res))])
+    fb.op('JAlways', offset='end')
+    fb.label('allow_w')
+    b.call('haxe.ds.ObjectMap.remove', m_skip, sad)
+    b.call('haxe.ds.ObjectMap.remove', m_drop, sad)
+    fb.op('Bool', dst=ret, value=False)
+    fb.op('Bool', dst=run_van, value=False)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('JFalse', cond=run_van, offset='ret')
+    fb.op('CallN', dst=ret, fun=can_fn.findex.value, args=[0, 1, 2, 3, 4])
+    fb.label('ret')
+    fb.op('Ret', ret=ret)
+    w_can = fb.build()
+    gate_site(cx, can_op, w_can, new_ids, 0, ('owner',))
+    new_ids.add(w_can)
+
+    # 2. Wrapper for useAbilityOn: skip vanilla useAbilityOn when w_can held or dropped the unit
+    fb2 = FB(cx, [a.value for a in use_ft.args], use_ft.ret.value, fun_type=use_fn.type.value)
+    b2 = B(fb2)
+    ures = fb2.reg(use_ft.ret.value)
+    uskip = fb2.reg(cx.t('bool'))
+    fb2.op('Bool', dst=uskip, value=False)
+    g2 = fb2.try_()
+    usrcd = fb2.get(2, 'src')
+    fb2.op('JNull', reg=usrcd, offset='u_end')
+    udt = b2.cast(usrcd, 'DisplayTarget')
+    fb2.op('JNull', reg=udt, offset='u_end')
+    udix = fb2.reg(cx.t('i32'))
+    fb2.op('EnumIndex', dst=udix, value=udt)
+    fb2.op('JNotEq', a=udix, b=b2.const('i32', 3), offset='u_end')
+    usu = fb2.reg(cx.t('ent.Unit'))
+    fb2.op('EnumField', dst=usu, value=udt, construct=3, field=0)
+    fb2.op('JNull', reg=usu, offset='u_end')
+    usa = b2.as_a(usu, 'ent.Army', 'u_end')
+    um_skip = _global_map(fb2, b2, cx, 'shskip')
+    usad = fb2.dyn(usa)
+    fb2.op('JNull', reg=b2.call('haxe.ds.ObjectMap.get', um_skip, usad), offset='u_end')
+    b2.call('haxe.ds.ObjectMap.remove', um_skip, usad)
+    fb2.op('Bool', dst=uskip, value=True)
+    fb2.label('u_end')
+    fb2.end_try(g2)
+    fb2.op('JFalse', cond=uskip, offset='u_van')
+    fb2.op('MakeEnum', dst=ures, construct=r_ok, args=[])
+    fb2.op('Ret', ret=ures)
+    fb2.label('u_van')
+    fb2.op('CallN', dst=ures, fun=use_fn.findex.value, args=[0, 1, 2, 3, 4])
+    fb2.op('Ret', ret=ures)
+    w_use = fb2.build()
+    gate_site(cx, use_op, w_use, new_ids, 0, ('owner',))
+    new_ids.add(w_use)
+
+    # 3. Wrapper for post-loop ObjectMap.set(order.unitPaths, u, path): skip re-inserting a unit we just removed
+    fb3 = FB(cx, [a.value for a in set_ft.args], set_ft.ret.value, fun_type=om_set.type.value)
+    b3 = B(fb3)
+    v3 = fb3.reg(set_ft.ret.value)
+    sskip = fb3.reg(cx.t('bool'))
+    fb3.op('Bool', dst=sskip, value=False)
+    g3 = fb3.try_()
+    fb3.op('JNull', reg=1, offset='s_end')
+    sm_drop = _global_map(fb3, b3, cx, 'shdrop')
+    fb3.op('JNull', reg=b3.call('haxe.ds.ObjectMap.get', sm_drop, 1), offset='s_end')
+    b3.call('haxe.ds.ObjectMap.remove', sm_drop, 1)
+    fb3.op('Bool', dst=sskip, value=True)
+    fb3.label('s_end')
+    fb3.end_try(g3)
+    fb3.op('JTrue', cond=sskip, offset='s_ret')
+    fb3.op('Call3', dst=v3, fun=om_set.findex.value, arg0=0, arg1=1, arg2=2)
+    fb3.label('s_ret')
+    fb3.op('Ret', ret=v3)
+    w_upset = fb3.build()
+    upset_op.df['fun'].value = w_upset
+    new_ids.add(w_upset)
+
+    # 4. Guard post-loop nextPhase(order): if _take_army stopped a 1-unit order (units.length == 0), skip nextPhase
+    np_callee = np_op.df['fun'].value
+    np_ft = cx.code.types[np_fn.type.value].definition
+    fb4 = FB(cx, [a.value for a in np_ft.args], np_ft.ret.value, fun_type=np_fn.type.value)
+    b4 = B(fb4)
+    v4 = fb4.reg(np_ft.ret.value)
+    np_go = fb4.reg(cx.t('bool'))
+    fb4.op('Bool', dst=np_go, value=True)
+    g4 = fb4.try_()
+    fb4.op('JNull', reg=0, offset='np_skip')
+    npu = b4.field(0, 'units')
+    fb4.op('JNull', reg=npu, offset='np_skip')
+    fb4.op('JSGt', a=b4.field(npu, 'length'), b=b4.const('i32', 0), offset='np_end')
+    fb4.label('np_skip')
+    fb4.op('Bool', dst=np_go, value=False)
+    fb4.label('np_end')
+    fb4.end_try(g4)
+    fb4.op('JFalse', cond=np_go, offset='np_ret')
+    fb4.op('Call1', dst=v4, fun=np_callee, arg0=0)
+    fb4.label('np_ret')
+    fb4.op('Ret', ret=v4)
+    w_np = fb4.build()
+    gate_site(cx, np_op, w_np, new_ids, 0, ('orders', 'controller', 'owner'))
+    new_ids.add(w_np)
+    return {'shuttle-hold': 1}

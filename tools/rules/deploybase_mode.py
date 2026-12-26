@@ -128,6 +128,32 @@ def _str_eq(fb, b, sreg, lit, yes):
     fb.label(no)
 
 
+def _emit_choam_accel_b3_skip(fb, b, cx, fac, st_g, mb_cnt, skip_lbl):
+    """Jump to `skip_lbl` to suppress Base #3+ (`mb_cnt >= 2`) Solari reservation and deployment when `fac` is
+    accelerating (`V_RESP == 'accelerate'`) on a CHOAM win sprint (`ROUTE_NAME == 'choam'` or `shareRatio >= 0.30`).
+    Base #2 (`mb_cnt < 2`) is always unaffected."""
+    u = _uid('cab3')
+    zi = b.const('i32', 0)
+    fb.op('JSLt', a=mb_cnt, b=b.const('i32', 2), offset=u + 'ok')
+    fd = fb.dyn(fac)
+    vr_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_RESP), fd)
+    fb.op('JNull', reg=vr_v, offset=u + 'ok')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(vr_v, 'String'), fb.dyn(fb.string('accelerate'))),
+          b=zi, offset=u + 'ok')
+    rt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_NAME), fd)
+    fb.op('JNull', reg=rt_v, offset=u + 'sh')
+    fb.op('JEq', a=b.call('String.__compare', b.cast(rt_v, 'String'), fb.dyn(fb.string('choam'))),
+          b=zi, offset=skip_lbl)
+    fb.label(u + 'sh')
+    fb.op('JNull', reg=st_g, offset=u + 'ok')
+    mkt = b.field(st_g, 'choamMarket')
+    fb.op('JNull', reg=mkt, offset=u + 'ok')
+    fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', mkt), offset=u + 'ok')
+    fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, fac),
+          b=_ratio(fb, b, DEPLOY_CHOAM_PEACE_SH), offset=skip_lbl)
+    fb.label(u + 'ok')
+
+
 def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=None):
     """Choose Imperial Base Drop mode and target for `fac`. Returns `(mode, mode_why, tgt_fac, tgt_mb)`:
     - `mode` (i32): `0 = Mode A (Defensive Double-Base)`, `1 = Mode B (Aggressive Forward Siege)`.
@@ -404,9 +430,10 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     fb.op('Bool', dst=clustered, value=True)
     fb.label(u + 'cl_dn')
     fb.op('JFalse', cond=clustered, offset=u + 'b3_spr')
-    # Clustered (Base #2 was Double-Base) -> Mode B unless closing out a peaceful Gov/CHOAM win
+    # Clustered (Base #2 was Double-Base) -> Mode B unless closing out a peaceful Gov/CHOAM/accelerate win
     fb.op('JNotEq', a=bkv, b=zi, offset=u + 'b3_cfwd')
     fb.op('JEq', a=routes_raw, b=zi, offset=u + 'b3_cfwd')
+    _str_eq(fb, b, v_resp, 'accelerate', u + 'b3_cp')
     fb.op('JTrue', cond=is_gov, offset=u + 'b3_cp')
     fb.op('JFalse', cond=is_choam, offset=u + 'b3_cfwd')
     fb.label(u + 'b3_cp')
@@ -417,10 +444,14 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     fb.op('Mov', dst=mode, src=b.const('i32', 1))
     fb.op('Mov', dst=mode_why, src=b.const('i32', 21))
     fb.op('JAlways', offset=u + 'pick_fwd')
-    # Spread (Base #2 was Forward Siege) -> Mode B if active kill/war/intervene/disrupt/Dom-only & tgt_mb > 480u from own MBs; else Mode A
+    # Spread (Base #2 was Forward Siege) -> Mode B if active kill/war/intervene/disrupt/Dom-only & tgt_mb > 480u from own MBs;
+    # never Mode B when bkv == 0 on a non-Dom-only accelerate / Gov / CHOAM closeout (even with a leftover war).
     fb.label(u + 'b3_spr')
     fb.op('JSGte', a=bkv, b=b.const('i32', 1), offset=u + 'b3_sy')
     fb.op('JEq', a=routes_raw, b=zi, offset=u + 'b3_sy')
+    _str_eq(fb, b, v_resp, 'accelerate', u + 'b3_sa')
+    fb.op('JTrue', cond=is_gov, offset=u + 'b3_sa')
+    fb.op('JTrue', cond=is_choam, offset=u + 'b3_sa')
     fb.op('JNotNull', reg=war_mb, offset=u + 'b3_sy')
     _str_eq(fb, b, v_resp, 'intervene', u + 'b3_sy')
     _str_eq(fb, b, v_resp, 'disrupt', u + 'b3_sy')

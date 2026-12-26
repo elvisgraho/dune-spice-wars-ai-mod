@@ -44,6 +44,7 @@ from rules import bkstate as bks
 from rules.opsbrain.asnrace import mission_present
 from rules.opsbrain.loadouts import ops_scores
 from rules.bkcamp.vleg import BC_VIL_ARR
+from rules.sdrop_helper import _find_starve_zone, _small_neutral_pillage, _zone_log
 from rules.vgate import vanilla_gate
 
 ENGAGE = 4  # AIOrder.phase Engage (common: REGROUP 3, ACTION 5)
@@ -62,160 +63,11 @@ BC_SD_CRIT_LOW = 0.20    # critical starvation floor (<= 20%): bypasses vanguard
 BC_SD_OFFBASE_MEAN = 0.30  # post-STRIKE off-base zone fallback (oz != cbbz): require deeper starvation so marching waves save the drop for the base zone
 BC_SD_DEEP_LOW = 0.35    # ... deep-sand / Phase 1-3 retreating campaign wave cluster rescue: cast on the cluster's zone when >= BC_SD_N armies have at least one <= 35% supply
 BC_SD_FOOT_RESCUE = 0.25 # pre-strike level-2 neutral foothold without MDefenseSabotage: cast only on urgent supply rescue (<= 25% share) instead of casual BC_VIL_ARR (~40-45%)
-SD_LOCK_PIL_MIN = 3      # neutral Pillage orders with fewer than this many units never lock MSupplyDrop (Match #35 Larnih: 435 s lock on n=2)
-SD_LOCK_STARVE = 0.25    # locked-order starvation override: cast on off-land cluster when >= 2 order units <= 25% (even if not losing supply / outside SD_CAST_R)
-SD_LOCK_CRIT = 0.15      # ... or >= BC_SD_N order units in same off-land zone with at least one <= 15%
-SD_CLUST_CRIT = 0.20     # critical neutral-rock multi-unit starvation fallback: >= BC_SD_N off-land armies with >= 2 unable to walk home & <= 20%
-SD_HERO_MIN_N = 2        # emergency cluster drop with a Hero: >= 2 own units in hostile/sand zone (isLosingSupply) at <= 35% supply
-
-
-def _small_neutral_pillage(fb, b, cx, ordr, zreg, skip):
-    """Jump to `skip` when `ordr` is a small neutral Pillage (target zone owner null, siegeAction == 'Pillage',
-    and fewer than SD_LOCK_PIL_MIN units): never tie up the faction's only Supply Drop for 2 pillagers."""
-    u = _uid('snp')
-    fb.op('JNotNull', reg=b.field(zreg, 'owner'), offset=u + 'ok')
-    un = b.field(ordr, 'units')
-    fb.op('JNull', reg=un, offset=u + 'ok')
-    fb.op('JSGte', a=b.field(un, 'length'), b=b.const('i32', SD_LOCK_PIL_MIN), offset=u + 'ok')
-    sa = b.cast(fb.get(ordr, 'siegeAction'), 'String')
-    fb.op('JNull', reg=sa, offset=u + 'ok')
-    fb.op('JEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Pillage'))), b=b.const('i32', 0), offset=skip)
-    fb.label(u + 'ok')
-
-
-def _find_starve_zone(fb, b, cx, fac, arr, arr_len, sdz, t, pw, land, supok, can_cast_zone,
-                      low_share, crit_share, min_n, best_z, best_n, best_l, best_pw, none_lbl,
-                      allow_two_low=False, require_short=False, short_k=1.0, min_low=2, allow_hero=False,
-                      draining_cluster=False):
-    """Scan `arr` (length `arr_len`) for the best off-own-land zone with a starving non-mech cluster (no active drop
-    in `sdz`, passing `can_cast_zone`). Writes `(best_z, best_n, best_l, best_pw)`; jumps to `none_lbl` if none."""
-    u = _uid('stz')
-    zi, zero, sk_f = b.const('i32', 0), b.const('f64', 0), b.const('f64', short_k)
-    lo_r = _ratio(fb, b, low_share)
-    cr_r = _ratio(fb, b, crit_share) if crit_share is not None else None
-    fb.op('Null', dst=best_z)
-    fb.op('Mov', dst=best_n, src=zi)
-    fb.op('Mov', dst=best_l, src=zi)
-    fb.op('Mov', dst=best_pw, src=zero)
-    ok_i, ik_i, zn, zl, zc = (fb.reg(cx.t('i32')) for _ in range(5))
-    oae, iae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
-    zpw, ir, ipw, sq = (fb.reg(cx.t('f64')) for _ in range(4))
-    sok = fb.reg(cx.t('bool')) if (require_short or draining_cluster) else None
-    zhero = fb.reg(cx.t('bool')) if (allow_hero or draining_cluster) else None
-    zhas_hero = fb.reg(cx.t('bool')) if draining_cluster else None
-    if allow_hero or draining_cluster:
-        fb.op('Bool', dst=zhero, value=False)
-    if draining_cluster:
-        fb.op('Bool', dst=zhas_hero, value=False)
-    oa = _army_loop(fb, b, arr, arr_len, ok_i, u + 'o', u + 'd')
-    fb.op('JNotNull', reg=b.field(oa, 'harvestComponent'), offset=u + 'o')
-    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', oa), offset=u + 'o')
-    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', oa), b=zero, offset=u + 'o')
-    fb.op('Mov', dst=oae, src=oa)
-    oz = b.call('ent.Entity.get_zone', oae)
-    fb.op('JNull', reg=oz, offset=u + 'o')
-    fb.op('JEq', a=b.field(oz, 'owner'), b=fac, offset=u + 'o')
-    oxp = b.call('haxe.ds.ObjectMap.get', sdz, fb.dyn(oz))
-    fb.op('JNull', reg=oxp, offset=u + 'on')
-    fb.op('SafeCast', dst=sq, src=oxp)
-    fb.op('JSGt', a=sq, b=t, offset=u + 'o')
-    fb.label(u + 'on')
-    fb.op('Mov', dst=zn, src=zi)
-    fb.op('Mov', dst=zl, src=zi)
-    fb.op('Mov', dst=zc, src=zi)
-    fb.op('Mov', dst=zpw, src=zero)
-    if allow_hero or draining_cluster:
-        fb.op('Bool', dst=zhero, value=False)
-    if draining_cluster:
-        fb.op('Bool', dst=zhas_hero, value=False)
-    ia = _army_loop(fb, b, arr, arr_len, ik_i, u + 'i', u + 'id')
-    fb.op('JNotNull', reg=b.field(ia, 'harvestComponent'), offset=u + 'i')
-    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', ia), offset=u + 'i')
-    ims = b.call('ent.Army.get_maxSupply', ia)
-    fb.op('JSLte', a=ims, b=zero, offset=u + 'i')
-    fb.op('Mov', dst=iae, src=ia)
-    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', iae), b=oz, offset=u + 'i')
-    fb.op('JSLt', a=ik_i, b=ok_i, offset=u + 'o')  # dedup: oz already evaluated on earlier army
-    fb.op('Incr', dst=zn)
-    fb.op('Call1', dst=ipw, fun=pw, arg0=ia)
-    fb.op('Add', dst=zpw, a=zpw, b=ipw)
-    if draining_cluster:
-        fb.op('JFalse', cond=b.call('ent.Unit.isHero', ia), offset=u + 'h0')
-        fb.op('Bool', dst=zhas_hero, value=True)
-        fb.label(u + 'h0')
-    fb.op('SDiv', dst=ir, a=b.call('ent.Army.get_supply', ia), b=ims)
-    fb.op('JSGt', a=ir, b=lo_r, offset=u + 'i')
-    if draining_cluster:
-        # Hostile (enemy-owned) or sand zone while actively losing supply (`isLosingSupply`): count unconditionally
-        fb.op('JFalse', cond=b.call('ent.Army.isLosingSupply', ia), offset=u + 'dc')
-        fb.op('JNotNull', reg=b.field(oz, 'owner'), offset=u + 'dy')
-        fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', iae), offset=u + 'dc')
-        fb.label(u + 'dy')
-        fb.op('Incr', dst=zl)
-        fb.op('JFalse', cond=b.call('ent.Unit.isHero', ia), offset=u + 'i')
-        fb.op('Bool', dst=zhero, value=True)
-        fb.op('JAlways', offset=u + 'i')
-        fb.label(u + 'dc')
-        if cr_r is not None:
-            fb.op('JSGt', a=ir, b=cr_r, offset=u + 'i')
-            fb.op('Call2', dst=sq, fun=land, arg0=fac, arg1=iae)
-            fb.op('Call3', dst=sok, fun=supok, arg0=ia, arg1=sq, arg2=sk_f)
-            fb.op('JTrue', cond=sok, offset=u + 'i')
-            fb.op('Incr', dst=zc)
-        fb.op('JAlways', offset=u + 'i')
-    else:
-        if require_short:
-            fb.op('Call2', dst=sq, fun=land, arg0=fac, arg1=iae)
-            fb.op('Call3', dst=sok, fun=supok, arg0=ia, arg1=sq, arg2=sk_f)
-            fb.op('JTrue', cond=sok, offset=u + 'i')  # can still walk home
-        fb.op('Incr', dst=zl)
-        if allow_hero:
-            fb.op('JFalse', cond=b.call('ent.Unit.isHero', ia), offset=u + 'nh')
-            fb.op('JTrue', cond=b.call('ent.Entity.isOnSand', iae), offset=u + 'hy')
-            fb.op('JNull', reg=b.field(oz, 'owner'), offset=u + 'nh')
-            fb.label(u + 'hy')
-            fb.op('Bool', dst=zhero, value=True)
-            fb.label(u + 'nh')
-        if cr_r is not None:
-            fb.op('JSGt', a=ir, b=cr_r, offset=u + 'i')
-            fb.op('Incr', dst=zc)
-        fb.op('JAlways', offset=u + 'i')
-    fb.label(u + 'id')
-    if draining_cluster:
-        fb.op('JSGte', a=zl, b=b.const('i32', min_n), offset=u + 'q')
-        fb.op('JFalse', cond=zhas_hero, offset=u + 'dh')
-        fb.op('JSLt', a=zn, b=b.const('i32', SD_HERO_MIN_N), offset=u + 'dh')
-        fb.op('JSGte', a=zl, b=b.const('i32', SD_HERO_MIN_N), offset=u + 'q')
-        fb.op('JTrue', cond=zhero, offset=u + 'q')
-        fb.label(u + 'dh')
-        fb.op('JSLt', a=zn, b=b.const('i32', min_n), offset=u + 'o')
-        fb.op('JSLt', a=zc, b=b.const('i32', 2), offset=u + 'o')
-        fb.op('JSGte', a=zl, b=zc, offset=u + 'q')
-        fb.op('Mov', dst=zl, src=zc)
-    elif allow_two_low:
-        fb.op('JSGte', a=zl, b=b.const('i32', 2), offset=u + 'q')
-        fb.op('JSLt', a=zn, b=b.const('i32', min_n), offset=u + 'o')
-        fb.op('JSLt', a=zc, b=b.const('i32', 1), offset=u + 'o')
-    else:
-        fb.op('JSLt', a=zn, b=b.const('i32', min_n), offset=u + 'o')
-        if allow_hero:
-            fb.op('JTrue', cond=zhero, offset=u + 'q')
-        if cr_r is not None:
-            fb.op('JSGte', a=zc, b=b.const('i32', 2), offset=u + 'q')
-        fb.op('JSLt', a=zl, b=b.const('i32', min_low), offset=u + 'o')
-    fb.label(u + 'q')
-    fb.op('JSLt', a=zl, b=best_l, offset=u + 'o')
-    fb.op('JSGt', a=zl, b=best_l, offset=u + 'ck')
-    fb.op('JSLte', a=zpw, b=best_pw, offset=u + 'o')
-    fb.label(u + 'ck')
-    can_cast_zone(oz, u + 'o')
-    fb.op('Mov', dst=best_z, src=oz)
-    fb.op('Mov', dst=best_n, src=zn)
-    fb.op('Mov', dst=best_l, src=zl)
-    fb.op('Mov', dst=best_pw, src=zpw)
-    fb.op('JAlways', offset=u + 'o')
-    fb.label(u + 'd')
-    fb.op('JNull', reg=best_z, offset=none_lbl)
+SD_LOCK_PIL_MIN = 3      # neutral Pillage orders with fewer than this many units (or < 2 hops from own territory) never lock MSupplyDrop
+SD_LOCK_STARVE = 0.15    # locked-order starvation override: cast on off-land cluster when >= 2 draining short order units <= 15%
+SD_LOCK_CRIT = 0.10      # ... or >= BC_SD_N order units in same off-land zone with at least one draining short unit <= 10%
+SD_CLUST_CRIT = 0.20     # critical neutral-rock multi-unit starvation fallback: >= BC_SD_N off-land armies with >= 2 draining & unable to walk home <= 20%
+SD_HERO_MIN_N = 2        # emergency cluster drop when Hero itself is draining & short at <= 35% in a >= 2-unit hostile/sand cluster
 
 
 def _ready_drops(fb, b, cx, fac, none):
@@ -444,7 +296,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     # losing supply now (a fight; a plain occupation doesn't drain) with no more than the walk home from the target
     # (SUP_WALK x aimod_land + SUP_RESERVE) + SD_CAST_FIGHT left. Harkonnen cast at Harnun at 125-135 of 225 with
     # ~100 needed for the way home (lock 3 s after Action, order cancelled 43 s later).
-    fb.op('JSLt', a=ph, b=b.const('i32', ENGAGE), offset='lk_hold')  # still gathering / walking: hold it
+    fb.op('JSLt', a=ph, b=b.const('i32', ENGAGE), offset='lk_hold_d')  # still gathering / walking: hold lock (no lock_starve)
     cneed = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=cneed, fun=land, arg0=fac, arg1=ve)
     fb.op('Mul', dst=cneed, a=cneed, b=_ratio(fb, b, SUP_WALK))
@@ -492,21 +344,40 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     _throttle(fb, b, cx, 'sdfail', fac, 30, 'lk_hold_d')
     _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'fail'), ('why', 'lock'), ('tgt', ve)])
     fb.op('JAlways', offset='lk_hold_d')
-    # locked-order starvation override: if the locked order's own non-mech armies off our land have a starving cluster
-    # (<= SD_LOCK_STARVE, even when not losing supply / occupying / retreating / drifted beyond SD_CAST_R), cast on
-    # their zone immediately instead of deadlocking until they starve (Match #35 Qad-Al'anim).
+    # locked-order starvation override: only in Engage/Action once >= SD_NEED_SHARE of non-mech order units are in
+    # the target zone `z`, and a starving cluster is actively losing supply & unable to walk home (`require_short`).
     fb.label('lk_hold')
     lku = b.field(o, 'units')
     fb.op('JNull', reg=lku, offset='lk_hold_d')
+    lk_i, lkt, lkin = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Mov', dst=lkt, src=zi)
+    fb.op('Mov', dst=lkin, src=zi)
+    lka_ = _army_loop(fb, b, lku, b.field(lku, 'length'), lk_i, 'lkh', 'lkhd')
+    fb.op('JNotNull', reg=b.field(lka_, 'harvestComponent'), offset='lkh')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', lka_), offset='lkh')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', lka_), b=zero, offset='lkh')
+    fb.op('Incr', dst=lkt)
+    fb.op('Mov', dst=ae, src=lka_)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', ae), b=z, offset='lkh')
+    fb.op('Incr', dst=lkin)
+    fb.op('JAlways', offset='lkh')
+    fb.label('lkhd')
+    fb.op('JSLte', a=lkt, b=zi, offset='lk_hold_d')
+    lkin_f, lkt_f = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=lkin_f, src=lkin)
+    fb.op('ToSFloat', dst=lkt_f, src=lkt)
+    fb.op('Mul', dst=lkt_f, a=lkt_f, b=_ratio(fb, b, SD_NEED_SHARE))
+    fb.op('JSLt', a=lkin_f, b=lkt_f, offset='lk_hold_d')
     _find_starve_zone(fb, b, cx, fac, lku, b.field(lku, 'length'), sdz, t, pw, land, supok, can_cast_zone,
                       SD_LOCK_STARVE, SD_LOCK_CRIT, BC_SD_N, sr_z, sr_n, sr_l, sr_pw, 'lk_hold_d',
-                      allow_two_low=True, require_short=False)
+                      allow_two_low=True, require_short=True)
     fb.op('Mov', dst=z, src=sr_z)
     cast_drop('lk_fail')
     b.call('haxe.ds.ObjectMap.remove', lk, fb.dyn(fac))
+    lzs, lzid = _zone_log(fb, b, cx, sr_z)
     _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'cast'), ('why', 'lock_starve'),
                                           ('tgt', ve), ('sa', fb.get(o, 'siegeAction')),
-                                          ('n', fb.dyn(sr_n)), ('low', fb.dyn(sr_l)), ('z', sr_z)])
+                                          ('n', fb.dyn(sr_n)), ('low', fb.dyn(sr_l)), ('z', lzid), ('zs', lzs)])
     fb.op('JAlways', offset='end')
     # the lock waits: a second drop held serves full emergencies; even with nd == 1, never hold a drop idle while a
     # cluster starves in a hostile or sand zone (Match #41 Talno / Arrakeen) — run `emerg2` before preserving the lock
@@ -543,7 +414,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JSGt', a=ph, b=b.const('i32', ACTION), offset='lo')
     struct_target(o, 'lo')
     fb.op('JEq', a=b.field(z, 'owner'), b=fac, offset='lo')
-    _small_neutral_pillage(fb, b, cx, o, z, 'lo')
+    _small_neutral_pillage(fb, b, cx, fac, o, z, 'lo', SD_LOCK_PIL_MIN)
     # denial reading (bkstate `denial_need`: our foothold capture is bound by Authority, the base is out of our reach): the
     # drop is for the leader's village or our foothold capture, not for a neutral trip; the order stays unlocked and the
     # drop stays free (`sdfree`) for the raid / the campaign
@@ -564,9 +435,9 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JAlways', offset='lo')
     fb.label('lo_fa')
     # need = what an army must still hold at the target: the militia fight (RAID_ARRIVE) and the walk home from it
-    tneed = fb.reg(cx.t('f64'))
-    fb.op('Call2', dst=tneed, fun=land, arg0=fac, arg1=ve)
-    fb.op('Mul', dst=tneed, a=tneed, b=su)
+    tland, tneed = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=tland, fun=land, arg0=fac, arg1=ve)
+    fb.op('Mul', dst=tneed, a=tland, b=su)
     fb.op('Add', dst=tneed, a=tneed, b=_ratio(fb, b, SUP_RESERVE))
     fb.op('JSGte', a=tneed, b=ra, offset='tneed_ok')
     fb.op('Mov', dst=tneed, src=ra)
@@ -576,7 +447,16 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     a = _army_loop(fb, b, lu, b.field(lu, 'length'), j, 'lu', 'lo')
     fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', a), offset='lu')
     fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=zero, offset='lu')
-    fb.op('Mul', dst=d, a=b.call('ent.Entity.getDistTo', a, ve), b=su)
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, ve))
+    # Inside own territory there is zero supply drain: cap charged walk distance at `land(fac, ve)`
+    fb.op('Mov', dst=ae, src=a)
+    azo = b.call('ent.Entity.get_zone', ae)
+    fb.op('JNull', reg=azo, offset='lu_d')
+    fb.op('JNotEq', a=b.field(azo, 'owner'), b=fac, offset='lu_d')
+    fb.op('JSLte', a=d, b=tland, offset='lu_d')
+    fb.op('Mov', dst=d, src=tland)
+    fb.label('lu_d')
+    fb.op('Mul', dst=d, a=d, b=su)
     fb.op('Sub', dst=arrive, a=b.call('ent.Army.get_supply', a), b=d)
     fb.op('JSGte', a=arrive, b=tneed, offset='lu')
     b.call('haxe.ds.ObjectMap.set', lk, fb.dyn(fac), fb.dyn(o))
@@ -898,8 +778,9 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     # what the trigger saw, every 30 s in a live go (skip `see` spam during healthy Phase 1 / 3 unless casting)
     fb.op('JNotEq', a=cpi, b=b.const('i32', 2), offset='cb_lg')
     _throttle(fb, b, cx, 'sdbkl', fac, 30, 'cb_lg')
+    bzs, bzid = _zone_log(fb, b, cx, cbz)
     _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'see'), ('why', 'basekill'),
-                                          ('n', fb.dyn(cn)), ('sup%', csum), ('z', cbz)])
+                                          ('n', fb.dyn(cn)), ('sup%', csum), ('z', bzid), ('zs', bzs)])
     fb.label('cb_lg')
     fb.op('JNull', reg=cbz, offset='emerg2')
     fb.op('JSLt', a=cn, b=b.const('i32', BC_SD_N), offset='emerg2')
@@ -910,30 +791,37 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.label('cb_new')
     fb.op('Mov', dst=z, src=cbz)
     cast_drop('cb_fail')
+    czs, czid = _zone_log(fb, b, cx, cbz)
     _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'cast'), ('why', 'basekill'),
-                                          ('n', fb.dyn(cn)), ('sup%', csum), ('pw', cbest), ('z', cbz)])
+                                          ('n', fb.dyn(cn)), ('sup%', csum), ('pw', cbest), ('z', czid), ('zs', czs)])
     fb.op('JAlways', offset='end')
     fb.label('cb_fail')
     _throttle(fb, b, cx, 'sdbkf', fac, 30, 'emerg2')
-    _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'fail'), ('why', 'basekill'), ('z', cbz)])
+    czs2, czid2 = _zone_log(fb, b, cx, cbz)
+    _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'fail'), ('why', 'basekill'),
+                                          ('z', czid2), ('zs', czs2)])
     fb.label('emerg2')
     # Universal multi-unit cluster starvation rescue (all phases, lvl=1 disrupt / vstrike / footholds / locked orders):
-    # ALWAYS trigger on any off-land cluster with >= BC_SD_N (3) own units (or >= SD_HERO_MIN_N (2) units including a
-    # Hero) actively losing supply (`isLosingSupply`) in a hostile or sand zone at <= BC_SD_DEEP_LOW (35%) supply
-    # (Match #41 Talno 8 deaths & Arrakeen march 4 deaths incl. C_Hero_1), plus critical neutral-rock fallback (<= 20%).
+    # trigger on any off-land cluster with >= BC_SD_N (3) own units (or >= SD_HERO_MIN_N (2) units with the Hero itself
+    # low) actively losing supply (`isLosingSupply`) & short for walk home (`not supok`) in a hostile or sand zone at
+    # <= BC_SD_DEEP_LOW (35%) supply, plus critical neutral-rock fallback (<= 20% while draining & short).
     smy, smlen = _my_armies(fb, b, fac, 'sr_done')
     _find_starve_zone(fb, b, cx, fac, smy, smlen, sdz, t, pw, land, supok, can_cast_zone,
                       BC_SD_DEEP_LOW, SD_CLUST_CRIT, BC_SD_N, sr_z, sr_n, sr_l, sr_pw, 'sr_done',
-                      draining_cluster=True)
+                      draining_cluster=True, hero_min_n=SD_HERO_MIN_N)
     fb.op('Mov', dst=z, src=sr_z)
     cast_drop('sr_fail')
     b.call('haxe.ds.ObjectMap.remove', lk, fb.dyn(fac))
+    szs, szid = _zone_log(fb, b, cx, sr_z)
     _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'cast'), ('why', 'starve'),
-                                          ('n', fb.dyn(sr_n)), ('low', fb.dyn(sr_l)), ('pw', sr_pw), ('z', sr_z)])
+                                          ('n', fb.dyn(sr_n)), ('low', fb.dyn(sr_l)), ('pw', sr_pw),
+                                          ('z', szid), ('zs', szs)])
     fb.op('JAlways', offset='end')
     fb.label('sr_fail')
     _throttle(fb, b, cx, 'sdfail', fac, 30, 'sr_done')
-    _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'fail'), ('why', 'starve'), ('z', sr_z)])
+    fzs, fzid = _zone_log(fb, b, cx, sr_z)
+    _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'fail'), ('why', 'starve'),
+                                          ('z', fzid), ('zs', fzs)])
     fb.label('sr_done')
     fb.op('JTrue', cond=rsv, offset='end')  # reserved for the campaign
     fb.op('JTrue', cond=lk_only, offset='end')  # locked to an order (nd == 1); preserve lock when no cluster starves
@@ -1152,7 +1040,7 @@ def build_sdrop_trip(cx, helpers, new_ids):
     fb.op('JNull', reg=ordr, offset='end')
     tz = b.call('ent.Entity.get_zone', b.call('logic.ai.AIOrder.getTarget', ordr))
     fb.op('JNull', reg=tz, offset='end')
-    _small_neutral_pillage(fb, b, cx, ordr, tz, 'end')
+    _small_neutral_pillage(fb, b, cx, own, ordr, tz, 'end', SD_LOCK_PIL_MIN)
     mil = b.field(b.field(own, 'aiController'), 'aiMilitary')
     fb.op('JNull', reg=mil, offset='end')
     gd = cx.fn('ent.Zone.getDistanceToPlayerTerritory')

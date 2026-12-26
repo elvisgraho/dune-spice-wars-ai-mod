@@ -427,18 +427,27 @@ def _episode_note(fb, b, cx, wepi, mv, o, t, home, pl):
 
 
 def _episode_close(fb, b, cx, helpers, fac, a, wepi, t):
-    """An army with an open episode that is no longer a worm target on sand has made it: log `wsafe` (f, a, dt game s
-    since the first Move, n Moves, pl the first path length, sd the straight distance from its start, ord0 the order
-    when the episode began, ord1 the order now (0: none; equal: the mission continued)) and drop the record. An army
-    eaten mid-episode never closes it: `weaten` carries that loss."""
+    """An army with an open episode that has reached safe ground (off sand or a no-worm zone), or has stayed untargeted
+    past WORM_HOLD s since both episode start and its latest flee Move, has made it: log `wsafe` (f, a, dt game s since
+    the first Move, n Moves, pl the first path length, sd the straight distance from its start, ord0 the order when the
+    episode began, ord1 the order now (0: none; equal: the mission continued)) and drop the record. An army eaten
+    mid-episode never closes it: `weaten` carries that loss."""
     rec = fb.reg(cx.t('dyn'))
     none, close = _uid('epn'), _uid('epc')
     fb.op('Mov', dst=rec, src=b.call('haxe.ds.ObjectMap.get', wepi, fb.dyn(a)))
     fb.op('JNull', reg=rec, offset=none)
-    fb.op('JFalse', cond=b.call('ent.Unit.isWormTarget', a), offset=close)
-    fb.op('JTrue', cond=b.call('ent.Entity.isOnSand', a), offset=none)
-    fb.label(close)
     t0, x0, y0, pl0, n, oid, oid2, dt, sd, q = (fb.reg(cx.t('f64')) for _ in range(10))
+    fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', a), offset=close)
+    _no_worm_zone(fb, b, cx, b.call('ent.Entity.get_zone', a), close)
+    # Still on worm-reachable sand: never close while targeted, and ignore transient 1-tick isWormTarget flickers
+    # until WORM_HOLD s have elapsed since both episode start and the latest flee Move (Match #51 C_Soldier#54513).
+    fb.op('JTrue', cond=b.call('ent.Unit.isWormTarget', a), offset=none)
+    fb.op('DynGet', dst=t0, obj=rec, field=cx.s('t'))
+    fb.op('Sub', dst=dt, a=t, b=t0)
+    fb.op('JSLt', a=dt, b=b.const('f64', WORM_HOLD), offset=none)
+    _age(fb, b, cx, _global_map(fb, b, cx, 'wfled'), a, t, close, dst=q)
+    fb.op('JSLt', a=q, b=b.const('f64', WORM_HOLD), offset=none)
+    fb.label(close)
     for r, key in ((t0, 't'), (x0, 'x'), (y0, 'y'), (pl0, 'pl'), (n, 'n'), (oid, 'oid')):
         fb.op('DynGet', dst=r, obj=rec, field=cx.s(key))
     fb.op('Sub', dst=dt, a=t, b=t0)
@@ -1129,6 +1138,13 @@ def build_wormheld(cx, rally=True, zone=True):
     fb.op('JFalse', cond=b.call('ent.Unit.isWormTarget', wsa), offset='end')
     fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', 0), offset='end')
     fb.label('w_chk')
+    # Active worm-escape episode still on sand: keep held even if isWormTarget flickers or worm briefly submerges
+    # (bounded by WORM_HOLD, no-worm zone, and _worm_starving checks above).
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wepi'), fb.dyn(0)), offset='w_chk2')
+    fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', 0), offset='w_chk2')
+    fb.op('Bool', dst=ok, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('w_chk2')
     worms = b.field(st, 'worms')
     fb.op('JNull', reg=worms, offset='end')
     k = fb.reg(cx.t('i32'))

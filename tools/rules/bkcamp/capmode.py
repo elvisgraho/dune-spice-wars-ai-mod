@@ -46,6 +46,7 @@ CAP_LOG_T = 30       # s between `cmode` rows per faction
 CAP_RUN_ABORT = 0.60   # abort an active capture when forecast ratio (committed + local + nearby free vs enemy) falls below this
 CAP_KEEP_MIN_K = 0.65  # muster `siege_ours` abort floor: raw max(ffp, own_local) / live_threat below this drops the doomed foothold
 CAP_REINF_R = 450      # radius of nearby free reinforcements counted when evaluating whether a running capture is viable
+CAP_WIN_ETA = 35.0     # days: suppress level-0 `lead` cmode when our own non-military finish ETA is already this near
 
 
 def _clear_foothold(fb, b, cx, fac, tgt, ffbv=None, ffbt=None):
@@ -165,10 +166,27 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     the smoke test starts at `cmd_s`)."""
     u = 'cmd_'
     fb.label(u + 's')
-    # 1. a deny response (governor / CHOAM leader: the counter is the council) makes no war
+    # 1. Level-0 responses that avoid offensive village-hopping: `deny` (council/market counter), `accelerate` (racing
+    #    our own victory route after dropping PLAN_LEVEL to 0, Match #51 Hul-riyah), and `lead` when winning on a
+    #    non-Hegemony route (CHOAM/Governor) or within CAP_WIN_ETA days. Clear stale CAP_* state on exit.
     ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_RESP), fb.dyn(fac))
     fb.op('JNull', reg=ov, offset=u + 'r')
-    fb.op('JNotEq', a=b.call('String.__compare', b.cast(ov, 'String'), fb.dyn(fb.string('deny'))), b=b.const('i32', 0), offset=u + 'r')
+    vr = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=vr, src=b.cast(ov, 'String'))
+    fb.op('JEq', a=b.call('String.__compare', vr, fb.dyn(fb.string('deny'))), b=b.const('i32', 0), offset=u + 'off')
+    fb.op('JEq', a=b.call('String.__compare', vr, fb.dyn(fb.string('accelerate'))), b=b.const('i32', 0), offset=u + 'off')
+    fb.op('JNotEq', a=b.call('String.__compare', vr, fb.dyn(fb.string('lead'))), b=b.const('i32', 0), offset=u + 'r')
+    rtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_NAME), fb.dyn(fac))
+    fb.op('JNull', reg=rtv, offset=u + 'le')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(rtv, 'String'), fb.dyn(fb.string('heg'))), b=b.const('i32', 0), offset=u + 'off')
+    fb.label(u + 'le')
+    ceta = fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), fac, u + 'r', dst=ceta)
+    fb.op('JSGt', a=ceta, b=b.const('f64', CAP_WIN_ETA), offset=u + 'r')
+    fb.label(u + 'off')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_VIL), fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_VIL_T), fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_IDLE), fb.dyn(fac))
     fb.op('JAlways', offset=no)
     fb.label(u + 'r')
     # 2. the opening keeps vanilla's first captures

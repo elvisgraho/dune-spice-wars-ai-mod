@@ -56,7 +56,9 @@ from rules.chstake import (
 )
 
 CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
-CH_STAKE_FLOOR = 1000  # min (sol - sres - lot_cost) kept after voluntary `stake` buy (prevents draining into solgate)
+CH_STAKE_FLOOR = 1000  # base min (sol - sres - lot_cost) kept after voluntary `stake` buy at soln <= 0 (prevents draining into solgate)
+CH_STAKE_FLOOR_MIN = 400.0   # lower clamp of income-scaled voluntary `stake` Solari floor (reached at soln >= +300/d)
+CH_STAKE_FLOOR_SLOPE = 2.0   # Solari floor reduction per +1/d positive net Solari income (`soln`)
 CH_ARMY_SURPLUS = 2000  # extra Solari cushion above full CP refill + wr + CH_STAKE_FLOOR + lot to bypass Manpower-stalled `why=army`
 CH_ARMY_CHEAP_PX = 100  # max share price `px` exempt from `why=army` (don't skip cheap early shares; CH_STAKE_FLOOR still guards Solari)
 CH_ARMY_MP_LOW = 40     # Manpower stock below which infantry recruitment is MP-bottlenecked
@@ -671,12 +673,21 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=why, src=fb.string('war'))  # affordable but for the war's Solari
     fb.op('JAlways', offset=note)
     fb.label(stk_ok)
-    # voluntary `stake` only: keep sol - sres - lot_cost >= CH_STAKE_FLOOR so buying shares never drains straight into solgate
+    # voluntary `stake` only: keep sol - sres - lot_cost >= max(400, CH_STAKE_FLOOR - 2 * max(0, net))
+    # so low/negative-income economies keep 1000 Solari buffer while strong net income (+300/d -> 400) buys smoothly
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=buy)
-    srem = fb.reg(f64)
+    srem, sflr, sdec = (fb.reg(f64) for _ in range(3))
+    fb.op('Mov', dst=sflr, src=b.const('f64', CH_STAKE_FLOOR))
+    sfl_ok = _uid('chsf')
+    fb.op('JSLte', a=net, b=zero, offset=sfl_ok)
+    fb.op('Mul', dst=sdec, a=net, b=b.const('f64', CH_STAKE_FLOOR_SLOPE))
+    fb.op('Sub', dst=sflr, a=sflr, b=sdec)
+    fb.op('JSGte', a=sflr, b=b.const('f64', CH_STAKE_FLOOR_MIN), offset=sfl_ok)
+    fb.op('Mov', dst=sflr, src=b.const('f64', CH_STAKE_FLOOR_MIN))
+    fb.label(sfl_ok)
     fb.op('Sub', dst=srem, a=sol, b=sres)
     fb.op('Sub', dst=srem, a=srem, b=lcost)
-    fb.op('JSGte', a=srem, b=b.const('f64', CH_STAKE_FLOOR), offset=buy)
+    fb.op('JSGte', a=srem, b=sflr, offset=buy)
     fb.op('Mov', dst=why, src=fb.string('budget'))
     fb.op('JAlways', offset=note)
     fb.label(buy)

@@ -20,6 +20,9 @@ FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanil
 OUR_HOLD_T = 4  # s: after one of our Moves on an army, micro's commands to it wait this long
 FLEE_OWN_MAX = 30  # s: an army on an accepted Flee Move gets no Attack from another fight until it reaches the point
 FLEE_ARRIVE_R = 8.0  # ... within this of it (was 20; 21-57u kite Flee & capl steps expired mid-walk)
+FLEE_STRUCT_MATCH_R = 6.0  # u: flee target within this of a friendly structure center = retreating to that structure
+FLEE_MAIN_ARRIVE_R = 30.0  # u: arrival radius floor around a friendly main base (unwalkable ~20u footprint)
+FLEE_VILL_ARRIVE_R = 18.0  # u: arrival radius floor around a friendly village / other structure
 REPOS_OWN_T = 2  # s: ... same for a Reposition Move (vanilla re-sends it every 0.5 s tick while the fight wants it moved)
 SPOS_OWN_T = 20   # s: the siege position (spos.py) owns an army this long after the last pass that saw it in range of its target
 ATK_RESEND_T = 6  # s: the same Attack target / kind is re-sent this often at most (vanilla: every tick while walking;
@@ -44,7 +47,8 @@ def fix_micro_inputs(cx, helpers, new_ids):
     for site, name in zip(sites, ('attack', 'reposition', 'flee')):  # AIUnits.hx:1081 / :1100 / :1114
         _micro_site(cx, helpers, new_ids, site, name)
     n_rg = _repos_micro_guard(cx, helpers, new_ids, um)
-    return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3, 'repos-guard': n_rg}
+    n_fc = _flee_cleanup_guard(cx, helpers, new_ids, um)
+    return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3, 'repos-guard': n_rg, 'flee-cleanup': n_fc}
 
 
 def _micro_site(cx, helpers, new_ids, site, name):
@@ -163,6 +167,14 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
     fb.op('Mul', dst=ry, a=ry, b=ry)
     fb.op('Add', dst=rx, a=rx, b=ry)
     fb.op('JSLt', a=rx, b=b.const('f64', FLEE_ARRIVE_R * FLEE_ARRIVE_R), offset='fo_skip')
+    # Structure-footprint arrival: vanilla warzone Flee targets the center of a friendly main base / village
+    # (unwalkable ~20u collision radius), so dist(army, pt) can never reach FLEE_ARRIVE_R (8u).
+    _flee_struct_arrived(fb, b, cx, 3, army, px, py, 'fs_arr')
+    fb.op('JAlways', offset='fs_no')
+    fb.label('fs_arr')
+    _clear_flee_maps(fb, b, cx, army)
+    fb.op('JAlways', offset='fo_skip')
+    fb.label('fs_no')
     sent, fmx, fmy = (_global_map(fb, b, cx, key) for key in ('fmsent', 'fmx', 'fmy'))
     # One owner across fights: an army in two fights is dispatched a Flee per fight each tick, each to its own point
     # (Atreides 32054, match 105315 g6401: two Moves per tick alternating 357,704 / 833,877, 23 reversals). While the
@@ -225,6 +237,57 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
         fb.label('fm_d')
         fb.end_try(g2)
     return post
+
+
+def _clear_flee_maps(fb, b, cx, army):
+    """Clear our flee-move ownership/throttle maps for `army`."""
+    ad = fb.dyn(army)
+    for key in ('fmt', 'fmx', 'fmy', 'fmsent'):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, key), ad)
+
+
+def _flee_struct_arrived(fb, b, cx, fac, army, px, py, arrived):
+    """Jump to `arrived` when `(px, py)` matches a friendly structure of `fac` (within FLEE_STRUCT_MATCH_R of its
+    center) and `army` stands within `max(get_radius(st) + FLEE_ARRIVE_R, FLEE_MAIN_ARRIVE_R / FLEE_VILL_ARRIVE_R)`."""
+    u = _uid('fsa')
+    fb.op('JNull', reg=fac, offset=u + 'd')
+    structs = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=structs, offset=u + 'd')
+    slen = b.field(structs, 'length')
+    si = b.const('i32', 0)
+    dx, dy, d2, rad, floor_r = (fb.reg(cx.t('f64')) for _ in range(5))
+    ste = fb.reg(cx.t('ent.Entity'))
+    match2 = b.const('f64', FLEE_STRUCT_MATCH_R * FLEE_STRUCT_MATCH_R)
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=si, b=slen, offset=u + 'd')
+    sv = b.call('hl.types.ArrayObj.getDyn', structs, si)
+    fb.op('Incr', dst=si)
+    st = b.as_a(sv, 'ent.Structure', u + 'l')
+    fb.op('Mov', dst=ste, src=st)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ste), offset=u + 'l')
+    fb.op('Sub', dst=dx, a=px, b=b.field(st, 'posx'))
+    fb.op('Sub', dst=dy, a=py, b=b.field(st, 'posy'))
+    fb.op('Mul', dst=dx, a=dx, b=dx)
+    fb.op('Mul', dst=dy, a=dy, b=dy)
+    fb.op('Add', dst=d2, a=dx, b=dy)
+    fb.op('JSGt', a=d2, b=match2, offset=u + 'l')
+    fb.op('Add', dst=rad, a=b.call('ent.Entity.get_radius', ste), b=b.const('f64', FLEE_ARRIVE_R))
+    fb.op('Mov', dst=floor_r, src=b.const('f64', FLEE_VILL_ARRIVE_R))
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', st), offset=u + 'f')
+    fb.op('Mov', dst=floor_r, src=b.const('f64', FLEE_MAIN_ARRIVE_R))
+    fb.label(u + 'f')
+    fb.op('JSGte', a=rad, b=floor_r, offset=u + 'c')
+    fb.op('Mov', dst=rad, src=floor_r)
+    fb.label(u + 'c')
+    fb.op('Sub', dst=dx, a=b.field(army, 'posx'), b=b.field(st, 'posx'))
+    fb.op('Sub', dst=dy, a=b.field(army, 'posy'), b=b.field(st, 'posy'))
+    fb.op('Mul', dst=dx, a=dx, b=dx)
+    fb.op('Mul', dst=dy, a=dy, b=dy)
+    fb.op('Add', dst=d2, a=dx, b=dy)
+    fb.op('Mul', dst=rad, a=rad, b=rad)
+    fb.op('JSLte', a=d2, b=rad, offset=arrived)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
 
 
 def flee_owned(fb, b, cx, army, t, no, keys=('fmt', 'fmx', 'fmy')):
@@ -819,9 +882,11 @@ def _repos_micro_guard(cx, helpers, new_ids, um):
     args = [a.value for a in ft.args]  # AIUnits, cf, army, behavior
     mb = cx.code.types[args[3]].definition
     names = [c.name.resolve(cx.code) for c in mb.constructs]
-    idle_i, repos_i, atk_i = names.index('Idle'), names.index('Reposition'), names.index('Attack')
+    idle_i, repos_i, atk_i, flee_i = (names.index(n) for n in ('Idle', 'Reposition', 'Attack', 'Flee'))
     pt_t = mb.constructs[repos_i].params[0].value
     atk_t = mb.constructs[atk_i].params[0].value
+    fpt_t = mb.constructs[flee_i].params[0].value
+    fopp_t = mb.constructs[flee_i].params[1].value
     fb = FB(cx, args, ft.ret.value, fun_type=cam.type.value)
     b = B(fb)
     res = fb.reg(ft.ret.value)
@@ -835,6 +900,7 @@ def _repos_micro_guard(cx, helpers, new_ids, um):
     ix = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ix, value=3)
     fb.op('JEq', a=ix, b=b.const('i32', repos_i), offset='rg_rep')
+    fb.op('JEq', a=ix, b=b.const('i32', flee_i), offset='rg_flee')
     fb.op('JNotEq', a=ix, b=b.const('i32', atk_i), offset='rg_d')
     atg = fb.reg(atk_t)
     fb.op('EnumField', dst=atg, value=3, construct=atk_i, field=0)
@@ -918,6 +984,37 @@ def _repos_micro_guard(cx, helpers, new_ids, um):
     fb.op('JNotEq', a=q, b=b.field(pt, 'x'), offset='rg_held')
     fb.op('SafeCast', dst=q, src=ly)
     fb.op('JEq', a=q, b=b.field(pt, 'y'), offset='rg_d')
+    fb.op('JAlways', offset='rg_held')
+    fb.label('rg_flee')
+    # Warzone Flee (opponents empty; preserve ranged kiting where opponents.length > 0):
+    # if already arrived at the friendly structure's edge, transition to Idle; otherwise clear stale `flclr`
+    # and stamp `floid[army]` with the army's current order (or faction sentinel) so fresh retreats stay protected.
+    fopp = fb.reg(fopp_t)
+    fb.op('EnumField', dst=fopp, value=3, construct=flee_i, field=1)
+    fb.op('JNull', reg=fopp, offset='rg_fl0')
+    fb.op('JSGt', a=b.field(fopp, 'length'), b=b.const('i32', 0), offset='rg_d')
+    fb.label('rg_fl0')
+    ffac = b.call('ent.Entity.get_owner', ae)
+    fb.op('JNull', reg=ffac, offset='rg_d')
+    fpt = fb.reg(fpt_t)
+    fb.op('EnumField', dst=fpt, value=3, construct=flee_i, field=0)
+    fb.op('JNull', reg=fpt, offset='rg_flok')
+    _flee_struct_arrived(fb, b, cx, ffac, 2, b.field(fpt, 'x'), b.field(fpt, 'y'), 'rg_flarr')
+    fb.op('JAlways', offset='rg_flok')
+    fb.label('rg_flarr')
+    _clear_flee_maps(fb, b, cx, 2)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'flclr'), fb.dyn(2))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'floid'), fb.dyn(2))
+    fb.op('JAlways', offset='rg_held')
+    fb.label('rg_flok')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'flclr'), fb.dyn(2))
+    fl_ord = fb.reg(cx.t('logic.ai.AIOrder'))
+    _order_of(fb, b, cx, ffac, 2, fl_ord, 'rg_flno')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'floid'), fb.dyn(2), fb.dyn(fl_ord))
+    fb.op('JAlways', offset='rg_d')
+    fb.label('rg_flno')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'floid'), fb.dyn(2), fb.dyn(ffac))
+    fb.op('JAlways', offset='rg_d')
     fb.label('rg_held')
     fb.op('Mov', dst=act, src=b.const('i32', 2))
     fb.op('JNull', reg=1, offset='rg_d')
@@ -947,3 +1044,118 @@ def _repos_micro_guard(cx, helpers, new_ids, um):
     for site in sites:
         gate_site(cx, site, w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     return len(sites)
+
+
+def _flee_cleanup_guard(cx, helpers, new_ids, um):
+    """Wrap unitMicroManagement's `AIUnits.refreshEntities(this, cf)` call to break vanilla's warzone Flee arrival
+    deadlock and stale-Flee combat oscillation (Match #51 Had-Al'po):
+    1. Structure-footprint arrival: vanilla only clears `Flee(pt, [])` when `dist²(army, pt) <= 9.0` (impossible on
+       a Main Base / Village center) or stationary for > 5s. When an army in warzone `Flee(pt, [])` (`opponents` empty;
+       ranged kiting with `opponents.length > 0` preserved) stands within `max(get_radius(st) + FLEE_ARRIVE_R, floor)`
+       of the friendly structure at `pt`, clear `fmt/fmx/fmy/fmsent` and transition `cf.micro[army]` to `Idle`.
+    2. Stale Flee on new combat order: when an army in warzone `Flee(pt, [])` was stamped by `hunt` (`flclr >= lmc`)
+       or now belongs to a `MILITARY`/`DEFENSE` order different from `floid[army]`, clear `fmt/fmx/fmy/fmsent` and
+       transition `cf.micro[army]` to `Idle` via `AIUnits.changeArmyMicro`."""
+    re = cx.fn('logic.ai.AIUnits.refreshEntities')
+    re_id = re.findex.value
+    sites = [op for op in um.ops if op.op == 'Call2' and op.df.get('fun') is not None and op.df['fun'].value == re_id]
+    if len(sites) != 1:
+        raise ValueError(f'flee-cleanup: expected 1 refreshEntities call in unitMicroManagement, found {len(sites)}')
+    cam = cx.fn('logic.ai.AIUnits.changeArmyMicro')
+    tid = helpers.get('changeArmyMicro', cam.findex.value)
+    cam_ft = cx.code.types[cam.type.value].definition
+    beh_t = cam_ft.args[3].value
+    mb = cx.code.types[beh_t].definition
+    names = [c.name.resolve(cx.code) for c in mb.constructs]
+    idle_i, flee_i = names.index('Idle'), names.index('Flee')
+    fpt_t = mb.constructs[flee_i].params[0].value
+    fopp_t = mb.constructs[flee_i].params[1].value
+    re_ft = cx.code.types[re.type.value].definition
+    args = [a.value for a in re_ft.args]  # AIUnits, cf
+    fb = FB(cx, args, re_ft.ret.value, fun_type=re.type.value)
+    b = B(fb)
+    res = fb.reg(re_ft.ret.value)
+    fb.op('Call2', dst=res, fun=re_id, arg0=0, arg1=1)  # vanilla refreshEntities first
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='fc_end')
+    fb.op('JNull', reg=1, offset='fc_end')
+    ctrl = b.field(0, 'controller')
+    fb.op('JNull', reg=ctrl, offset='fc_end')
+    fac = b.field(ctrl, 'owner')
+    fb.op('JNull', reg=fac, offset='fc_end')
+    armies = b.cast(fb.get(1, 'armies'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=armies, offset='fc_end')
+    mm = b.cast(fb.get(1, 'micro'), 'haxe.ds.ObjectMap')
+    fb.op('JNull', reg=mm, offset='fc_end')
+    lmcm = b.cast(fb.get(1, 'lastMicroChangeTime'), 'haxe.ds.ObjectMap')
+    flclr = _global_map(fb, b, cx, 'flclr')
+    floid = _global_map(fb, b, cx, 'floid')
+    idle_beh = fb.reg(beh_t)
+    fb.op('MakeEnum', dst=idle_beh, construct=idle_i, args=[])
+    cam_r = fb.reg(cam_ft.ret.value)
+    alen = b.field(armies, 'length')
+    fi = b.const('i32', 0)
+    ae = fb.reg(cx.t('ent.Entity'))
+    beh = fb.reg(beh_t)
+    bix, oix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fpt = fb.reg(fpt_t)
+    fopp = fb.reg(fopp_t)
+    clt, lmc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    cur_ord = fb.reg(cx.t('logic.ai.AIOrder'))
+    b.loop_head('fc_l')
+    fb.op('JSGte', a=fi, b=alen, offset='fc_end')
+    av = b.call('hl.types.ArrayObj.getDyn', armies, fi)
+    fb.op('Incr', dst=fi)
+    army = b.as_a(av, 'ent.Army', 'fc_l')
+    fb.op('Mov', dst=ae, src=army)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ae), offset='fc_l')
+    mv = b.call('haxe.ds.ObjectMap.get', mm, fb.dyn(army))
+    fb.op('JNull', reg=mv, offset='fc_l')
+    fb.op('SafeCast', dst=beh, src=mv)
+    fb.op('EnumIndex', dst=bix, value=beh)
+    fb.op('JNotEq', a=bix, b=b.const('i32', flee_i), offset='fc_l')
+    # Preserve ranged kiting (opponents.length > 0); only clean warzone Flee (opponents empty)
+    fb.op('EnumField', dst=fopp, value=beh, construct=flee_i, field=1)
+    fb.op('JNull', reg=fopp, offset='fc_f0')
+    fb.op('JSGt', a=b.field(fopp, 'length'), b=b.const('i32', 0), offset='fc_l')
+    fb.label('fc_f0')
+    # 1. Structure-footprint Flee arrival
+    fb.op('EnumField', dst=fpt, value=beh, construct=flee_i, field=0)
+    fb.op('JNull', reg=fpt, offset='fc_c2')
+    _flee_struct_arrived(fb, b, cx, fac, army, b.field(fpt, 'x'), b.field(fpt, 'y'), 'fc_clr')
+    # 2a. Explicit clear stamp (`flclr`) from new hunt contest/chase creation
+    fb.label('fc_c2')
+    clv = b.call('haxe.ds.ObjectMap.get', flclr, fb.dyn(army))
+    fb.op('JNull', reg=clv, offset='fc_ord')
+    fb.op('SafeCast', dst=clt, src=clv)
+    fb.op('Mov', dst=lmc, src=b.const('f64', 0))
+    fb.op('JNull', reg=lmcm, offset='fc_lmc')
+    lmv = b.call('haxe.ds.ObjectMap.get', lmcm, fb.dyn(army))
+    fb.op('JNull', reg=lmv, offset='fc_lmc')
+    fb.op('SafeCast', dst=lmc, src=lmv)
+    fb.label('fc_lmc')
+    fb.op('JSGte', a=clt, b=lmc, offset='fc_clr')
+    # 2b. New MILITARY / DEFENSE combat order differing from the order active when Flee started (`floid`)
+    fb.label('fc_ord')
+    _order_of(fb, b, cx, fac, army, cur_ord, 'fc_l')
+    ot = b.field(cur_ord, 'type')
+    fb.op('JNull', reg=ot, offset='fc_l')
+    fb.op('EnumIndex', dst=oix, value=ot)
+    fb.op('JEq', a=oix, b=b.const('i32', MILITARY), offset='fc_oc')
+    fb.op('JNotEq', a=oix, b=b.const('i32', DEFENSE), offset='fc_l')
+    fb.label('fc_oc')
+    prev_ord = b.call('haxe.ds.ObjectMap.get', floid, fb.dyn(army))
+    fb.op('JNull', reg=prev_ord, offset='fc_clr')
+    fb.op('JEq', a=prev_ord, b=fb.dyn(cur_ord), offset='fc_l')
+    fb.label('fc_clr')
+    _clear_flee_maps(fb, b, cx, army)
+    b.call('haxe.ds.ObjectMap.remove', floid, fb.dyn(army))
+    fb.op('Call4', dst=cam_r, fun=tid, arg0=0, arg1=1, arg2=army, arg3=idle_beh)
+    fb.op('JAlways', offset='fc_l')
+    fb.label('fc_end')
+    fb.end_try(g)
+    fb.op('Ret', ret=res)
+    w = fb.build()
+    new_ids.add(w)
+    gate_site(cx, sites[0], w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
+    return 1

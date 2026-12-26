@@ -45,6 +45,9 @@ PROACT_HEG_BASE = 10000.0 # baseline subtracted before scaling Hegemony threat c
 PROACT_HEG_K = 0.08       # effective distance credit (u) per point of (heg - PROACT_HEG_BASE)
 PROACT_NODMG_T = 750      # s on an undamaged (>= PROACTIVE_STALL_HP) proactive target before threat-switch check
 PROACT_SWITCH_MARGIN = 250.0  # min eff_d advantage (u) another legal rival needs to preempt a stalled undamaged target
+PROACT_WIN_ETA = 35.0     # days: skip fresh proactive war if our own real non-military finish ETA <= this and fastest
+PROACT_WIN_FAR_ETA = 60.0 # days: skip fresh unreachable-gfar (> PROACT_GFAR_D, act_ok == 0) war if own win ETA <= this and fastest
+PROACT_GFAR_D = 900.0     # units: mean combat army distance above which a non-actionable fresh target is guaranteed gfar
 
 
 def _own_combat_count(fb, b, cx, fac):
@@ -275,9 +278,26 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('Mov', dst=dst, src=att)
     fb.op('JAlways', offset=u + 'ok')
     fb.label(u + 'stk')
-    # Count living non-self rival factions (`alive_en`); in a 1v1 (`alive_en <= 1`), never stall-skip the sole rival.
+    # Count living non-self rival factions (`alive_en`) and read own vs fastest rival real non-military finish ETA
+    # (`REAL_ETA`, skipped in Domination-only mode where `ROUTES_RAW == 0`).
     alive_en = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=alive_en, src=b.const('i32', 0))
+    own_eta = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=own_eta, src=b.const('f64', bks.ETA_MAX))
+    best_en_eta = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=best_en_eta, src=b.const('f64', bks.ETA_MAX))
+    bkd = _global_map(fb, b, cx, bks.REAL_ETA)
+    rrawv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), fb.dyn(st))
+    fb.op('JNull', reg=rrawv, offset=u + 'eo')
+    rrawi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=rrawi, src=rrawv)
+    fb.op('JEq', a=rrawi, b=b.const('i32', 0), offset=u + 'eod')
+    fb.label(u + 'eo')
+    _map_val(fb, b, cx, bkd, fac, u + 'eod', dst=own_eta)
+    fb.op('JSGte', a=own_eta, b=b.const('f64', 0), offset=u + 'eod')
+    fb.op('Mov', dst=own_eta, src=b.const('f64', bks.ETA_MAX))
+    fb.label(u + 'eod')
+    en_eta = fb.reg(cx.t('f64'))
     al_facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=al_facs, offset=u + 'ald')
     al_i = fb.reg(cx.t('i32'))
@@ -296,6 +316,10 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', al_e), offset=u + 'all')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', al_mb), offset=u + 'all')
     fb.op('Incr', dst=alive_en)
+    _map_val(fb, b, cx, bkd, al_f, u + 'all', dst=en_eta)
+    fb.op('JSLt', a=en_eta, b=b.const('f64', 0), offset=u + 'all')
+    fb.op('JSGte', a=en_eta, b=best_en_eta, offset=u + 'all')
+    fb.op('Mov', dst=best_en_eta, src=en_eta)
     fb.op('JAlways', offset=u + 'all')
     fb.label(u + 'ald')
     fb.op('JNull', reg=ot, offset=u + 'new')
@@ -350,7 +374,24 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.GF_POST), fac, u + 'ngf', dst=gfv)
     fb.op('JSLte', a=gfv, b=b.const('f64', 0), offset=u + 'ndmg')
     fb.label(u + 'ngf')
-    fb.op('JSLte', a=alive_en, b=b.const('i32', 1), offset=u + 'keep')
+    fb.op('JSGt', a=alive_en, b=b.const('i32', 1), offset=u + 'stgo')
+    # 1v1 retention guard: keep fighting the sole rival when no non-military win is viable (e.g. Domination-only)
+    # or the campaign isn't voluntary; if a 1v1 voluntary campaign is gfar-deadlocked at phase 0 (Pm <= 0, M == 0,
+    # GF > 0) for >= PROACTIVE_STALL_T while our own non-military win is viable (`own_eta < ETA_MAX`), drop cleanly
+    # and stamp V_STALL_SKIP so `vplan` can accelerate instead of locking forever (Match #51 107:10-116:40).
+    bks.plan_voluntary(fb, b, cx, fac, u + 'keep')
+    fb.op('JSGte', a=own_eta, b=b.const('f64', bks.ETA_MAX), offset=u + 'keep')
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.M_POST_B), fb.dyn(fac)),
+          b=fb.dyn(ot_be), offset=u + '1vd')
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.M_POST_T), fac, t, u + '1vd', dst=ppt)
+    fb.op('JSGt', a=ppt, b=b.const('f64', bks.BC_D_FRESH), offset=u + '1vd')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.M_POST), fac, u + '1vd', dst=pmv)
+    fb.op('JSGt', a=pmv, b=b.const('f64', 0), offset=u + 'keep')
+    fb.label(u + '1vd')
+    b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, bks.V_STALL_SKIP, fac), fb.dyn(ot), fb.dyn(t))
+    bks.clear_prev_front(fb, b, cx, fac)
+    fb.op('JAlways', offset=u + 'non')
+    fb.label(u + 'stgo')
     fb.op('Bool', dst=stall, value=True)
     b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, bks.V_STALL_SKIP, fac), fb.dyn(ot), fb.dyn(t))
     bks.clear_prev_front(fb, b, cx, fac)
@@ -367,6 +408,11 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('Mov', dst=dst, src=ot)
     fb.op('JAlways', offset=u + 'ok')
     fb.label(u + 'new')
+    # Imminent-win guard: do not launch a fresh voluntary war when our own non-military win ETA is already short
+    # (<= PROACT_WIN_ETA) and faster than every living rival (Match #51 Corrino CHOAM 39.5%, es=27d).
+    fb.op('JSGt', a=own_eta, b=b.const('f64', PROACT_WIN_ETA), offset=u + 'nwok')
+    fb.op('JSLt', a=own_eta, b=best_en_eta, offset=u + 'non')
+    fb.label(u + 'nwok')
     fb.op('JSLt', a=cnt, b=b.const('i32', PROACTIVE_START), offset=u + 'lo2')
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', RES_CP)),
           b=b.const('f64', PROACTIVE_MIN_CP), offset=u + 'lo2')
@@ -435,9 +481,12 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JEq', a=xf, b=ot, offset=u + 'lp')
     fb.label(u + 'not')
     # Stall-skip cooldown (`V_STALL_SKIP[fac][xf]`, PROACTIVE_STALL_T - 5 s to absorb tick jitter).
-    # In a 1v1 (`alive_en <= 1`), never skip the only living rival.
+    # In a 1v1 (`alive_en <= 1`), honor the cooldown when our own non-military win is viable (`own_eta < ETA_MAX`),
+    # and only bypass it when no non-military win is viable (e.g. Domination-only).
     # During `ndmg_chk`, always score incumbent `ot` fairly so its score can be compared against rivals.
-    fb.op('JSLte', a=alive_en, b=b.const('i32', 1), offset=u + 'nsk')
+    fb.op('JSGt', a=alive_en, b=b.const('i32', 1), offset=u + 'sk1')
+    fb.op('JSGte', a=own_eta, b=b.const('f64', bks.ETA_MAX), offset=u + 'nsk')
+    fb.label(u + 'sk1')
     fb.op('JFalse', cond=ndmg_chk, offset=u + 'skc')
     fb.op('JEq', a=xf, b=ot, offset=u + 'nsk')
     fb.label(u + 'skc')
@@ -598,11 +647,15 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.label(u + 'ndd')
     fb.op('JNull', reg=best, offset=u + 'non')
     # Fresh pick: don't lock onto a guaranteed-gfar far target (`bact == 0`, `bdist > FRONT_R`) when a closer living
-    # enemy exists (e.g. on a short Peace grace period).
+    # enemy exists (e.g. on a short Peace grace period), OR when our armies are > PROACT_GFAR_D away with no reachable
+    # assault path while our own non-military win is close (<= PROACT_WIN_FAR_ETA and fastest).
     fb.op('JTrue', cond=stall, offset=u + 'use')
     fb.op('JNotEq', a=bact, b=b.const('i32', 0), offset=u + 'use')
     fb.op('JSLte', a=bdist, b=front_r, offset=u + 'use')
     fb.op('JSLt', a=min_dist, b=bdist, offset=u + 'non')
+    fb.op('JSLte', a=badist, b=b.const('f64', PROACT_GFAR_D), offset=u + 'use')
+    fb.op('JSGt', a=own_eta, b=b.const('f64', PROACT_WIN_FAR_ETA), offset=u + 'use')
+    fb.op('JSLt', a=own_eta, b=best_en_eta, offset=u + 'non')
     fb.label(u + 'use')
     bks.clear_prev_front(fb, b, cx, fac)
     if out_ad is not None:
