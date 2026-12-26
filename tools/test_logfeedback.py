@@ -122,6 +122,16 @@ class LogReadingTests(unittest.TestCase):
         self.assertEqual([f['count'] for f in report['findings'] if f['kind'] == 'command_conflict'], [3])
         self.assertIn('strike ArmyFight -> focus ArmyFight', logfeedback.format_feedback(report))
 
+    def test_repeat_counts_use_actual_move_points_and_only_same_source_successes(self):
+        def move(t, **fields):
+            return event('dact', t, a={'id': 42}, k='Move', result='Success', **fields)
+
+        rows = [move(0), move(.1), move(1, tx=5, ty=2), move(1.5, tx=5, ty=3),
+                move(2, tx=5, ty=3, src='stage'), move(4.05, tx=5, ty=3, src='stage'),
+                move(7, tx=5, ty=3, src='stage')]
+        self.assertEqual(logfeedback.analyze(rows)['command_repeats'], [
+            {'faction': 'Fremen', 'army': 42, 'source': 'stage', 'action': 'Move', 'count': 1}])
+
     def test_a_duplicate_end_callback_is_counted_once_but_distinct_orders_are_not(self):
         events = [event('end', 10, oid=1, type='Military', why='Success'),
                   event('end', 11, oid=1, type='Military', why='Success'),

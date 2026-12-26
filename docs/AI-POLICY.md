@@ -327,10 +327,11 @@ and losses, especially when strike and micro disagree.
 enemy across zone boundaries: the base-kill campaign's armies (claimed within `FGRP_CAMP_T`) around its base, and each Military
 order on a structure in Engage / Action around its target (armies within `FGRP_MEM_R`). Another fight stays independent: an army in
 no group keeps micro's per-zone focus (`ffoc`). Candidates: visible, attackable, at war (or a raider aimed at us), armed, within
-LOCAL of the structure, passed by `aimod_leave` for the member and by the engine's `Entity.canFightWith` (reach, visibility,
-attackable). The estimate is the engine's own `HPowerScore.offensivePotential` against the enemy's health-weighted armor
+LOCAL of the structure, passed by `aimod_leave` for the member, including the engine's `Army.canFightWith` and attack combo checks.
+The estimate is the engine's own `HPowerScore.offensivePotential` against the enemy's health-weighted armor
 (`$HCombatStats.unitCombatStats`: health, armor, power, attack speed, damage modifier) plus each member's walk to its range
-(`get_attackRange`, `getSpeed`). The detachment takes the best army-killers first (damage against the enemy over damage against the
+(`getAttackDist` for that enemy, both radii where applicable, `getSpeed`). Immobile units contribute only in range.
+The detachment takes the best army-killers first (damage against the enemy over damage against the
 structure's armor: siege specialists last), a member only if it shortens the kill by `FGRP_GAIN`, until the kill takes
 `FGRP_QUICK_T`: units that cannot connect in time and excess damage stay on the structure. The enemy is killed first only if the
 damage it deals before the structure falls (siege goes on) exceeds the damage it deals during its kill plus the structure's guns for
@@ -344,7 +345,9 @@ The detachment counts armies already on target or with an accepted attack. A rej
 On the same tick, strike yields assigned fighters and siege holds without a stop or retry. Other marchers prefer an eligible
 group target inside `STRIKE_R` even if they saw a closer enemy first. A released fighter resumes a siege only if its group
 still targets that structure. Micro respects siege holds and raze respects assigned fighters.
-Accepted moves clear stale attack retry records. Outside the group, two distant army targets share one approach for
+Strike, focus and micro preserve a moving attack when both its action and its Follow destination match the intended target.
+Reposition waits out the accepted move's `REPOS_OWN_T` before retrying. It skips an identical destination inside the
+army's footprint without renewing the attack hold. Accepted moves clear stale attack retry records. Outside the group, two distant army targets share one approach for
 `ATK_RESEND_T` while the first remains valid. A nearby threat can still interrupt. Occupiers of a neutralised village
 (within `CAPL_R`) and armies held by a flee, an
 emergency owner, a worm flee or the capture leash are never taken. Rows `fgrp` (f, act set / keep / end, why, tgt, M, n, na, ttk,
@@ -627,7 +630,8 @@ The campaign uses direct commands and a shared strike against the main base.
   or emergency Move holds it, the siege's `bcds` / `bcdsb` and the move throttles cleared so the next pass resends), micro's final
   ArmyFight target (after the focus substitution, and the old-target stickiness), and the raze's return to the siege (a wave
   member's fight target is judged by the same call; a structure target keeps the attacker's distance test). Verdicts: fire from
-  where it stands (within `LV_FIRE_R` or shooting that army), block (the enemy is no farther from the destination than the army
+  where it stands (`Army.isInAttackRange`) or respond to a direct attacker if the occupation guard permits the walk,
+  block (the enemy is no farther from the destination than the army
   and the detour still reaches the go's strike window, due + `BC_KS_GATHER_MAX`), wave engage / chase (`BK_ENGAGE_R`, unchanged),
   behind (refused: a scout at the tail does not pull the front back), late, off route (refused: a marcher still beyond `BC_ARR_RING` + `BC_KS_AT` of the base judges the enemy on the leg it walks, to the go's ring point, not on the line to the base; `e` blocks the leg only when the walk there and back costs at most `LV_BLOCK_X` 35, a guess, over the leg, so a defender beside the route or standing at the base is the ring's and the wave's fight, not a detour; killplan 043714: focus sent Smugglers' and Fremen's marchers 250-290 out at a hero at the base, a Marauder 100 past the ring and A_Soldiers 100 off the route, ~150 units in 60 g and strung-out lone fights; an army within the ring tolerance, a wave member and a call with another destination keep the old reading). Focus's release `ArmySiege` on the base is skipped for such a marcher: the go's `Move` resumes the march. The siege owns a wave member within `BC_DR_AT` of the
   base: the strike never recruits it. Tightens the old `STRIKE_R / 2` slack of the strike's "on the way" test (Harrekh, 12 armies

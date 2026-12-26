@@ -42,6 +42,18 @@ def target_key(entity):
     return (entity.get('o'), entity.get('k'), entity.get('p'), entity.get('x'), entity.get('y'))
 
 
+def _click_target(row):
+    """Only compare recorded destinations. A unit's own position is never its move destination."""
+    if row['k'] == 'Move':
+        if number(row.get('tx')) and number(row.get('ty')):
+            return row['tx'], row['ty']
+    elif row['k'] in ('ArmyFight', 'ArmySiege'):
+        target = row.get('tgt')
+        if isinstance(target, dict) and logdata.identity(target.get('id')):
+            return target['id']
+    return None
+
+
 def _command_changed(old, new):
     """Compare successive accepted clicks. A moving target's position is not its identity."""
     attacks = ('ArmyFight', 'ArmySiege')
@@ -49,9 +61,8 @@ def _command_changed(old, new):
         return old['k'] in attacks or new['k'] in attacks
     if old['k'] not in attacks or new['k'] not in attacks:
         return False
-    a, b = old.get('tgt'), new.get('tgt')
-    return (isinstance(a, dict) and isinstance(b, dict) and logdata.identity(a.get('id'))
-            and logdata.identity(b.get('id')) and a['id'] != b['id'])
+    a, b = _click_target(old), _click_target(new)
+    return a is not None and b is not None and a != b
 
 
 def movement_samples(commands):
@@ -486,6 +497,7 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
     # position snapshots are deliberately not merged into guessed army tracks.
     last_command = {}
     conflict_pairs = Counter()
+    repeats = Counter()
     conflicts = defaultdict(list)
     capture_conflicts = defaultdict(list)
     invalid_resumes = []
@@ -508,6 +520,11 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
         key, at = (e.get('f'), actor['id']), time_of(e)
         old = last_command.get(key)
         last_command[key] = e
+        # A two-second strike tick can land a frame late. Count retries separately from reversals.
+        if old and at - time_of(old) <= 2.1 and old['k'] == e['k'] and old.get('src') == e.get('src'):
+            destination = _click_target(e)
+            if destination is not None and destination == _click_target(old):
+                repeats[key[0], key[1], e.get('src') or 'micro', e['k']] += 1
         if old and at - time_of(old) <= 0.5 and _command_changed(old, e):
             conflicts[key].append(e)
             before, after = (f"{row.get('src') or 'micro'} {row['k']}" for row in (old, e))
@@ -595,6 +612,8 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
             'ai_control_observed': bool(controls), 'ai_off_windows': control_windows,
             'command_conflicts': [{'faction': f, 'before': a, 'after': b, 'count': n}
                                   for (f, a, b), n in conflict_pairs.most_common()],
+            'command_repeats': [{'faction': f, 'army': uid, 'source': src, 'action': action, 'count': n}
+                                for (f, uid, src, action), n in repeats.most_common()],
             'command_sources': [{'faction': f, 'source': s, 'attempts': n} for (f, s), n in command_sources.most_common()]}
 
 

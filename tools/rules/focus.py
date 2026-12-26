@@ -11,8 +11,8 @@ Readers: micro.py (`focus_assigned`/`focus_held`), raze.py, strike.py (`focus_pr
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.armyclaims import _emerg_held, _bk_target
-from rules.commands import _do_on, _if_rejected
-from rules.leave import can_hit_target, _atk_ignore_range_ref
+from rules.commands import _do_on, _if_rejected, _approaching_attack
+from rules.leave import can_hit_target
 from rules.world import _raider_vs
 
 BIG = 1000000000  # "never": a time no estimate reaches
@@ -199,10 +199,6 @@ def build_focus(cx, helpers):
     ref_t = cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value
     noref = fb.reg(ref_t)
     fb.op('Null', dst=noref)
-    cfw_t = cx.code.types[cx.fn('ent.Entity.canFightWith').type.value].definition.args[2].value
-    cfref = fb.reg(cfw_t)
-    fb.op('Null', dst=cfref)
-    atkref = _atk_ignore_range_ref(fb, cx)
     nul_e = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=nul_e)
 
@@ -757,34 +753,35 @@ def build_focus(cx, helpers):
             fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', mamp, fb.dyn(y)), offset=E('y'))
             fb.op('JNull', reg=xft, offset=E('y'))
             fb.op('JNotEq', a=xft, b=ye, offset=E('y'))
-            can_hit_target(fb, b, cx, ye, xe, E('y'), atkref)
             fb.op('JSGt', a=rngc, b=b.const('f64', FGRP_MELEE_R), offset=E('y'))
             fb.label(E('ym_ok'))
         else:
             fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', mocc, fb.dyn(y)), offset=E('y'))
         lvq = fb.reg(cx.t('i32'))
         fb.op('Call3', dst=lvq, fun=helpers['leave'], arg0=ye, arg1=xe, arg2=nul_e)
-        fb.op('JSLt', a=lvq, b=b.const('i32', 0), offset=E('y'))  # aimod_leave refuses this fight for this army
-        fb.op('JFalse', cond=b.call('ent.Entity.canFightWith', ye, xe, cfref), offset=E('y'))
-        can_hit_target(fb, b, cx, ye, xe, E('y'), atkref)
+        fb.op('JSLt', a=lvq, b=b.const('i32', 0), offset=E('y'))  # includes combo and Army.canFightWith checks
         stm = b.call('haxe.ds.ObjectMap.get', ms, fb.dyn(y))
         fb.op('JNull', reg=stm, offset=E('y'))
         fb.op('Mov', dst=oc, src=ops(stm, armc))
         fb.op('JSLte', a=oc, b=zero, offset=E('y'))
-        fb.op('Mov', dst=rm, src=b.call('ent.Entity.get_attackRange', ye))
+        fb.op('Mov', dst=rm, src=b.call('ent.Entity.getAttackDist', ye, xe))
+        # getDistTo measures center distance. Army.isInAttackRange counts both radii except for flag 18.
+        fb.op('JTrue', cond=b.call('ent.Unit.hasFlag', y, b.const('i32', 18)), offset=E('reach'))
+        fb.op('Add', dst=rm, a=rm, b=b.call('ent.Army.get_radius', y))
+        fb.op('Add', dst=rm, a=rm, b=b.call('ent.Army.get_radius', x))
+        fb.label(E('reach'))
         if order is None:
             # When at_base, never pull far-side siege units (> FGRP_BASE_UNIT_R away and out of weapon range) off M.
             fb.op('JFalse', cond=at_base, offset=E('ybr_ok'))
             fb.op('JTrue', cond=finish_race, offset=E('ybr_ok'))
-            fb.op('JSLte', a=dm, b=rm, offset=E('ybr_ok'))
+            fb.op('JSLt', a=dm, b=rm, offset=E('ybr_ok'))
             fb.op('JSGt', a=dm, b=b.const('f64', FGRP_BASE_UNIT_R), offset=E('y'))
             fb.label(E('ybr_ok'))
         fb.op('Mov', dst=sm, src=b.call('ent.Unit.getSpeed', y, noref))
         fb.op('Mov', dst=th, src=zero)
-        fb.op('JSLte', a=dm, b=rm, offset=E('th'))
-        if order is None:
-            # Deployed artillery cannot walk into range to chase a diver.
-            fb.op('JSLte', a=sm, b=zero, offset=E('y'))
+        fb.op('JSLt', a=dm, b=rm, offset=E('th'))
+        # A stationary battery outside its range cannot contribute to a village fight either.
+        fb.op('JSLte', a=sm, b=zero, offset=E('y'))
         fb.op('JSLte', a=sm, b=one, offset=E('thf'))
         fb.op('Sub', dst=th, a=dm, b=rm)
         fb.op('SDiv', dst=th, a=th, b=sm)
@@ -1060,6 +1057,7 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=we, src=w)
         fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', we), b=bxe, offset=E('assigned'))
         focus_sent(fb, b, cx, we, bxe, t, E('assigned'))
+        _approaching_attack(fb, b, cx, w, fb.string('ArmyFight'), bxe, E('assigned'))
         res = _do_on(fb, b, cx, we, 'ArmyFight', bxe, fac)
         _if_rejected(fb, b, cx, res, E('w'))
         b.call('haxe.ds.ObjectMap.set', fgsent, fb.dyn(we), fb.dyn(bxe))
@@ -1273,8 +1271,11 @@ def build_focus(cx, helpers):
     _strike_active(fb, b, cx, rtge, 'rl')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', rae, rtge), b=b.const('f64', BC_ARR_RING + BC_KS_AT), offset='rl')
     fb.label('rl_ok')
+    fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', rae), b=rtge, offset='rl_hold')
+    _approaching_attack(fb, b, cx, ra, fb.string('ArmySiege'), rtge, 'rl_hold')
     resumed = _do_on(fb, b, cx, rae, 'ArmySiege', rtge, fac)
     _if_rejected(fb, b, cx, resumed, 'rl')
+    fb.label('rl_hold')
     b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(ra), fb.dyn(t))
     fb.op('JAlways', offset='rl')
     fb.label('rld')

@@ -6,6 +6,12 @@ Last checked against archives: `20261219-194701` (`normal`, `4b07312`), `2026121
 
 ## Status
 
+- **26 Dec, attack approaches and repositioning, pending live check.** Across six archives from `20261226-124213`
+  through `20261226-153927`, Corrino repeated 252 strike attacks within 2.1 s on the same enemy. In 227 pairs the
+  attacker moved and the gap shrank by over one unit. In `153927`, army 4129 repeated a Reposition 139 times
+  at g4153–4223. Compare `command_repeats` with arrivals, first hits and attack recovery after stalled walks.
+  Check ranged guards firing from capture range and melee holding the route against runners.
+
 - **26 Dec, combat commands, pending live check.** Across six archives from `20261226-113505` through `20261226-152002`,
   Corrino had 91 same-tick strike → focus ArmyFight target changes and 46 strike stops followed by focus attacks.
   At g3346 in `152002`, army 42766 switched from 3132 to 43647. Group focus now goes first. Check

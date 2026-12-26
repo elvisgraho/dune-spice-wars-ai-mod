@@ -8,13 +8,13 @@ destination; this only says whether a fight with `e` is worth leaving it for. WH
 aimod_leave(a, e, d) -> i32, `d` the destination (null: the campaign's base for an army the campaign owns; any other army
 with no destination is no marcher and nothing is refused). A negative verdict refuses; the callers log it (`divert`).
   LV_OK     0  nothing refused: not an army target, not a campaign marcher, or an error (the vanilla behavior stands)
-  LV_FIRE   1  fights from where it stands: `e` is within LV_FIRE_R of `a`, or is shooting `a` itself: no walk, no route left
+  LV_FIRE   1  `a` is in attack range for this target, or `e` is directly engaging `a` (self-defense)
   LV_BLOCK  2  `e` is no farther from the destination than `a` (it stands on the next leg) and the walk to it and back on the
                route (dist(a, e) + dist(e, d) - dist(a, d)) still reaches the go's strike window in time
   LV_ENGAGE 3  a wave member (left with this go's wave) and `e` is contesting the siege or our approach (within BK_ENGAGE_R of
                the base, blocking ahead within dist(a, be) + 25, within a.attackRange + 25, or fighting a friendly army nearby)
   LV_CHASE -1  a wave member and `e` is genuinely pulling/kiting our army AWAY from the base (farther than BK_ENGAGE_R and
-               farther than dist(a, be) + 25, outside LV_FIRE_R and attackRange + 25, and not fighting our army)
+               farther than dist(a, be) + 25, outside weapon range and attackRange + 25, and not fighting our army)
   LV_BEHIND -2 `e` is farther from the destination than `a`: behind or beside the column (a scout at the tail must not pull
                the front back; a runner falling back to its base draws the stack off its target: Fremen's Annex of
                Harrekh, 12 armies died under Carthag)
@@ -31,6 +31,7 @@ with no destination is no marcher and nothing is refused). A negative verdict re
                or (when already drifted > 18u or as the last in-range keeper) chase a rim enemy > 20u from village center,
                beyond its weapon range — preventing melee guards from being kited off the occupation circle while letting
                ranged guards shoot in range and melee guards fight enemies contesting inside 20u
+  LV_INELIGIBLE -6 the army has no eligible attack combo or the engine disallows this fight
 A fresh `flee` or emergency Move is never judged here: the callers leave an owned army alone before they ask."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
@@ -38,9 +39,8 @@ from rules.armyclaims import _campaign_owned, _bk_target
 from rules.occhold import OCCHOLD_PIN_MAP, OCCHOLD_PIN_TTL
 
 LV_OK, LV_FIRE, LV_BLOCK, LV_ENGAGE = 0, 1, 2, 3
-LV_CHASE, LV_BEHIND, LV_LATE, LV_OFFROUTE, LV_OCCLEASH = -1, -2, -3, -4, -5
-LV_BLOCK_X = 35  # extra walk (there and back, beyond the leg) at which an enemy still stands on the marcher's route (a guess: one LV_FIRE_R)
-LV_FIRE_R = 35  # an army this close to an enemy shoots it where it stands (a Hawk's range 35, the BK_ENGAGE_R note; a guess)
+LV_CHASE, LV_BEHIND, LV_LATE, LV_OFFROUTE, LV_OCCLEASH, LV_INELIGIBLE = -1, -2, -3, -4, -5, -6
+LV_BLOCK_X = 35  # extra walk (there and back, beyond the leg) at which an enemy still stands on the marcher's route
 LV_APPROACH_PAD = 25  # enemy within dist(a, be) + this or a.attackRange + this is blocking/contesting approach, not kiting
 LV_ALLY_FIGHT_R = 180  # enemy fighting a friendly army within this of `a` is contesting our battle, not kiting away
 OCC_CHASE_MAX_D = 20.0  # never let last keeper or drifted guard walk to chase an enemy past 20u from village center
@@ -257,8 +257,8 @@ def _build_occ_guard(cx, new_ids=None):
 
 
 def _build_occ_leash_refuse(cx, new_ids=None):
-    """aimod_occ_leash(army: ent.Army, enemy: ent.Army, dae: f64) -> bool: True to refuse (`LV_OCCLEASH`) when an
-    `occhold`-pinned guard would have to walk beyond its weapon range (`dae > attackRange`) to chase an enemy outside
+    """Called only outside attack range. Refuse (`LV_OCCLEASH`) when an
+    `occhold`-pinned guard would have to chase an enemy outside
     `isInOccupationRange`, OR chase a rim enemy (`dist(enemy, oc) > 20u`) when the guard already drifted `> 18u` or is
     the last friendly in-range ground keeper on the village."""
     fid = cx.__dict__.get('_occ_leash_fid')
@@ -267,7 +267,7 @@ def _build_occ_leash_refuse(cx, new_ids=None):
             new_ids.add(fid)
             _build_occ_guard(cx, new_ids=new_ids)
         return fid
-    fb = FB(cx, [cx.t('ent.Army'), cx.t('ent.Army'), cx.t('f64')], cx.t('bool'))
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('ent.Army')], cx.t('bool'))
     b = B(fb)
     res = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=res, value=False)
@@ -279,7 +279,6 @@ def _build_occ_leash_refuse(cx, new_ids=None):
     fb.op('JFalse', cond=ok, offset='end')
     ae, ee, oce = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae, src=0)
-    fb.op('JSLte', a=2, b=b.call('ent.Entity.get_attackRange', ae), offset='end')
     oc = b.field(0, 'occupiedStructure')
     fb.op('JNull', reg=oc, offset='end')
     sg = b.field(oc, 'siege')
@@ -396,7 +395,7 @@ def wave_chase(fb, b, cx, army, fac, te, t, no, member=None):
     ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae, src=army)
     rng = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rng, src=b.call('ent.Entity.get_attackRange', ae))
+    fb.op('Mov', dst=rng, src=b.call('ent.Entity.getAttackDist', ae, te))
     fb.op('Add', dst=rng, a=rng, b=b.const('f64', LV_APPROACH_PAD))
     fb.op('JSLte', a=dat, b=rng, offset=eng)
     # Do not refuse an enemy actively fighting a friendly army within our local battle
@@ -425,9 +424,13 @@ def build_leave(cx, new_ids=None):
     # Never divert or leave siege for an enemy this army's attack combos cannot hit (e.g. ground melee/flamer vs flying A_Ship):
     # checked BEFORE LV_FIRE so standing under an untargetable ship never triggers self-defense refusal of ArmySiege.
     can_hit_target(fb, b, cx, army, 1, 'lv_cant')
+    # A usable weapon alone does not establish visibility, reach or permission to fight (e.g. Cease Fire).
+    ignore_stealth = fb.reg(cx.code.types[cx.fn('ent.Army.canFightWith').type.value].definition.args[2].value)
+    fb.op('Null', dst=ignore_stealth)
+    fb.op('JFalse', cond=b.call('ent.Army.canFightWith', army, 1, ignore_stealth), offset='lv_cant')
     fb.op('JAlways', offset='lv_can')
     fb.label('lv_cant')
-    fb.op('Mov', dst=res, src=b.const('i32', LV_CHASE))
+    fb.op('Mov', dst=res, src=b.const('i32', LV_INELIGIBLE))
     fb.op('JAlways', offset='end')
     fb.label('lv_can')
     fac = b.call('ent.Entity.get_owner', army)
@@ -436,20 +439,21 @@ def build_leave(cx, new_ids=None):
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     dae, ded, dad, dq = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=dae, src=b.call('ent.Entity.getDistTo', 0, 1))
-    # Multi-guard occupation leash BEFORE LV_FIRE: refuse chasing an enemy outside the occupation circle (or a rim
-    # enemy > 20u when already drifted > 18u or as the last in-range keeper) beyond weapon range, preventing melee
-    # guards from being kited past `isInOccupationRange` while letting ranged guards shoot in range.
+    # Army.updateCurrentAction uses the eligible combos against this target. A fixed radius pulled
+    # melee off the route and denied longer-range units a shot they could take without moving.
+    delta = fb.reg(cx.code.types[cx.fn('ent.Army.isInAttackRange').type.value].definition.args[2].value)
+    fb.op('Null', dst=delta)
+    fb.op('JFalse', cond=b.call('ent.Army.isInAttackRange', army, 1, delta), offset='lv_nf')
+    fb.op('Mov', dst=res, src=b.const('i32', LV_FIRE))
+    fb.op('JAlways', offset='end')
+    fb.label('lv_nf')
+    # An out-of-range guard still needs permission to walk, even in self-defense.
     olk = fb.reg(cx.t('bool'))
-    fb.op('Call3', dst=olk, fun=_build_occ_leash_refuse(cx, new_ids=new_ids), arg0=army, arg1=enemy, arg2=dae)
+    fb.op('Call2', dst=olk, fun=_build_occ_leash_refuse(cx, new_ids=new_ids), arg0=army, arg1=enemy)
     fb.op('JFalse', cond=olk, offset='lv_nkp')
     fb.op('Mov', dst=res, src=b.const('i32', LV_OCCLEASH))
     fb.op('JAlways', offset='end')
     fb.label('lv_nkp')
-    # fire from where it stands (self-defense): ALWAYS above wave_chase so kiting guard never blocks fighting back
-    fb.op('JSGt', a=dae, b=b.const('f64', LV_FIRE_R), offset='lv_nf')
-    fb.op('Mov', dst=res, src=b.const('i32', LV_FIRE))
-    fb.op('JAlways', offset='end')
-    fb.label('lv_nf')
     ft = b.call('ent.Entity.getFightingTarget', 1)
     fb.op('JNull', reg=ft, offset='lv_wc')
     fb.op('JNotEq', a=ft, b=0, offset='lv_wc')  # it is shooting this very army

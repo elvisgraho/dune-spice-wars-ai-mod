@@ -9,7 +9,8 @@ to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not eve
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _emerg_held, _campaign_owned
-from rules.commands import _if_rejected, _action_entity, _treason_target, _treason_log, _move_replaced_attack
+from rules.commands import (_if_rejected, _action_entity, _treason_target, _treason_log, _move_replaced_attack,
+                            _approaching_attack)
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log, _no_worm_zone
 from rules.leave import divert_log, LV_CHASE, can_hit_target, _live_capture_target
@@ -582,6 +583,7 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='chk_d')
     fb.label('nsp')
+    _approaching_attack(fb, b, cx, army, 1, te, 'askip_active')
     amt, amg, amk = _global_map(fb, b, cx, 'amt'), _global_map(fb, b, cx, 'amg'), _global_map(fb, b, cx, 'amk')
     lt = b.call('haxe.ds.ObjectMap.get', amt, fb.dyn(army))
     fb.op('JNull', reg=lt, offset='send')
@@ -596,6 +598,7 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.op('SafeCast', dst=q, src=lt)
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSGte', a=q, b=b.const('f64', ATK_RESEND_T), offset='send')
+    fb.label('askip_active')
     fb.op('Bool', dst=skip, value=True)
     ask = _global_map(fb, b, cx, 'askn')
     cnv = b.call('haxe.ds.ObjectMap.get', ask, fb.dyn(army))
@@ -812,8 +815,8 @@ def _repos_pre(cx, helpers, fb, b, args, skip):
     """One owner of a Reposition Move across fights (traps its own errors; sets `skip`). unitMicroManagement runs once per
     warzone the army is in (`cf.armies` = `warzone.getEntities`), each fight with its own Reposition point: an army in two
     fights got two Moves a tick to alternating points (12 army-ticks, 9039 in 20261218-020953). While an accepted Reposition
-    Move (`rpt`, REPOS_OWN_T s) is fresh, a Reposition to another point than the one accepted (`rpx` / `rpy`) is skipped;
-    the same point goes through as before. Returns the post-call stamp emitter (`rpt` and the point)."""
+    Move is fresh, skip both competing points and duplicates. After that, retry the same point only outside the army's
+    footprint. Skipped calls never renew the attack hold. Returns the post-call stamp emitter (`rpt` and the point)."""
     px, py = b.const('f64', 0), b.const('f64', 0)
     track = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=track, value=False)
@@ -844,17 +847,21 @@ def _repos_pre(cx, helpers, fb, b, args, skip):
     fb.op('JNull', reg=lt, offset='chk_d')
     fb.op('SafeCast', dst=q, src=lt)
     fb.op('Sub', dst=q, a=now, b=q)
-    fb.op('JSGte', a=q, b=b.const('f64', REPOS_OWN_T), offset='chk_d')
+    fb.op('JSLt', a=q, b=b.const('f64', REPOS_OWN_T), offset='rp_skip')
     lx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpx'), fb.dyn(0))
     ly = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpy'), fb.dyn(0))
     fb.op('JNull', reg=lx, offset='chk_d')
     fb.op('JNull', reg=ly, offset='chk_d')
     fb.op('SafeCast', dst=q, src=lx)
-    fb.op('JNotEq', a=q, b=px, offset='rp_other')
+    fb.op('JNotEq', a=q, b=px, offset='chk_d')
     fb.op('SafeCast', dst=q, src=ly)
-    fb.op('JNotEq', a=q, b=py, offset='rp_other')
-    fb.op('JAlways', offset='chk_d')
-    fb.label('rp_other')
+    fb.op('JNotEq', a=q, b=py, offset='chk_d')
+    # 153927: 4129 continually renewed its attack hold while hovering around one Reposition point.
+    radius = b.call('ent.Army.get_radius', army)
+    _dist2(fb, b, army, px, py, q, fb.reg(cx.t('f64')))
+    fb.op('Mul', dst=radius, a=radius, b=radius)
+    fb.op('JSGt', a=q, b=radius, offset='chk_d')
+    fb.label('rp_skip')
     fb.op('Bool', dst=skip, value=True)
     fb.label('chk_d')
     fb.end_try(g)

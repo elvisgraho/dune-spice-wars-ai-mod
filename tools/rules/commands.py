@@ -245,6 +245,22 @@ def _safe_pos(fb, b, cx, ent, fx, fy, sx, sy, fallback=None):
         fb.label(skip)
 
 
+def _approaching_attack(fb, b, cx, army, kind, target, keep):
+    """Jump to keep only while the matching attack is actively following its own target.
+
+    getFightingTarget is null during EGoingToTarget. Follow alone can also be a Move,
+    and an interrupted attack can still have an action record while the army is stopped.
+    """
+    send = _uid('attack_send')
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', army), offset=send)
+    fb.op('JFalse', cond=b.call('ent.MobileEntity.isFollowing', army, target), offset=send)
+    fb.op('JFalse', cond=b.call('ent.Entity.isInAction', army, kind), offset=send)
+    cls = fb.reg(cx.t('ent.$Entity'))
+    fb.op('GetGlobal', dst=cls, **{'global': cx.global_of('ent.$Entity')})
+    fb.op('JEq', a=b.call('ent.Entity.getActionTarget', army, cls), b=target, offset=keep)
+    fb.label(send)
+
+
 def _move_replaced_attack(fb, b, cx, army):
     """An accepted Move supersedes the attack, even if its target is still alive after the walk."""
     for key in ('amt', 'amg', 'fgsn'):

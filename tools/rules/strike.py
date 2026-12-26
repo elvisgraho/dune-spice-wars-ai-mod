@@ -35,7 +35,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _emerg_held, _bk_target
 from rules.vgate import gate_site
 from rules import bkstate as bks
-from rules.commands import _move_to, _do_on, _if_rejected
+from rules.commands import _move_to, _do_on, _if_rejected, _approaching_attack
 from rules.micro import flee_owned
 from rules.worm import worm_free_log
 from rules.leave import divert_log
@@ -416,6 +416,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JTrue', cond=leave_move, offset='refresh')
     fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', ae), b=ee, offset='refresh')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='refresh')
+    _approaching_attack(fb, b, cx, a, fb.string('ArmyFight'), ee, 'refresh')
     result = _do_on(fb, b, cx, ae, 'ArmyFight', ee, fac)
     _if_rejected(fb, b, cx, result, 'refused')
     fb.label('refresh')
@@ -460,9 +461,12 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     def send(army, entity, owner_map, owner, total, count, retry):
         """Only an accepted attack takes the army off its march and contributes to the strike."""
         refused = _uid('strike_refused')
+        accepted = _uid('strike_accepted')
         fb.op('Mov', dst=entity, src=army)
+        _approaching_attack(fb, b, cx, army, fb.string('ArmyFight'), ee, accepted)
         result = _do_on(fb, b, cx, entity, 'ArmyFight', ee, fac)
         _if_rejected(fb, b, cx, result, refused)
+        fb.label(accepted)
         for mp, value in ((strt, e), (strs, t), (owner_map, owner), (strx, b.field(army, 'posx')),
                           (stry, b.field(army, 'posy')), (strk, t)):
             b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(army), fb.dyn(value))

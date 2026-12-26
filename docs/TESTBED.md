@@ -222,6 +222,11 @@ successful `dact` rows for the same faction and army ID within 0.5 game seconds.
 and attacks on different known target IDs. The text summary shows the most frequent pair per faction. Three switches
 on one army trigger a warning. Check the surrounding rows for emergency retreats or a target dying before judging a switch.
 
+`command_repeats` counts successive accepted commands from the same source to the same army within 2.1 game seconds
+(one strike interval plus frame timing). It requires the same action and target ID or the exact same Move coordinates.
+Review repeated clicks against distance closed and subsequent hits. A retry can recover a stalled army.
+In `divert` rows, `k=-6` means the army cannot fight that target. Only `k=-1` identifies a wave chase.
+
 **Order trace (Military sieges: `sa` set, i.e. Annex, Liberate, Pillage, PillageSietch, Raze, Dismantle).** Rows of other orders are unchanged.
 `arm` (str) lists the order's armies as `id/dist/b` joined by `|` (at most 24): `id` = the army's entity id (the `a`/`ent` id of `micro`
 and `dact`), `dist` = integer `Entity.getDistTo` to the order's target (`-1` without a target entity), `b` = `b` when the army is in the
