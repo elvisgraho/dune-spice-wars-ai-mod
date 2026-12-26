@@ -15,6 +15,7 @@ from rules.denwait import post_ready_set, post_ready_no
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.go import _skip_bk_excluded
 from rules.bkcamp.gohelper import emit_pri_foot_guard
+from rules.focus import focus_assigned
 from rules.join import _is_assassin
 from rules.bkcamp.vleg import BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, ff_trickle_hold, footgo_sup_guard
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
@@ -1013,7 +1014,7 @@ def _emit_muster(c):
     fb.op('Mov', dst=ngm, src=b.const('f64', 1 << 30))
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
-    _skip_bk_excluded(fb, b, cx, x, be, t, 'mu')
+    _skip_bk_excluded(c, x, 'mu')
     mufly = b.call('ent.Unit.isFlying', x)
     # Cease Fire hold (cfhold.py): pull protected marchers (`cfm`) off enemy ground at P_RAZE, bypassing gates.
     cfm = fb.reg(cx.t('bool'))
@@ -1161,6 +1162,10 @@ def _emit_muster(c):
     fb.label('mu_owned')
     fb.op('JTrue', cond=fighting, offset='mu')
     _skip_striking(fb, b, cx, helpers, x, 'mu')  # in an en-route strike (rules/strike.py) or waiting out a worm
+    # A fighter closing on the group's defender has no fighting target yet. Keep its claim and approach.
+    focus_assigned(fb, b, cx, fac, x, t, fb.reg(cx.t('ent.Entity')), 'mu_free')
+    fb.op('JAlways', offset='mu')
+    fb.label('mu_free')
     fb.op('JFalse', cond=ok, offset='mu_nok')
     # active village occupation: stay put inside `BC_OCC_RING`, else recenter drifted guard onto `occupiedStructure` (even if `ffv` moved on)
     occhold_recenter(fb, cx, helpers, fac, x, n, BC_OCC_RING, 'mu', new_ids=c.new_ids, tmp=ok)
@@ -1189,6 +1194,7 @@ def _emit_muster(c):
     fb.op('JAlways', offset='mu_ffw')
     fb.label('mu_ffg')
     fb.op('JSGt', a=ffxd, b=b.const('f64', BC_DR_AT), offset='mu_ffw')
+    _keep_village_siege(fb, b, cx, fac, x, ffv, 'mu')
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', x), offset='mu_ffi')  # idle: now; busy: every BC_DR_BUSY_T
     _throttle(fb, b, cx, 'bcffb', x, BC_DR_BUSY_T, 'mu')
     fb.label('mu_ffi')

@@ -36,6 +36,7 @@ from rules.armyclaims import _emerg_held, _bk_target
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.commands import _move_to, _do_on, _if_rejected, _approaching_attack
+from rules.deployunits import deploy_move_owned
 from rules.micro import flee_owned
 from rules.worm import worm_free_log
 from rules.leave import divert_log
@@ -80,15 +81,19 @@ def strike_fresh(fb, b, cx, army, ok, end):
 
 
 def build_striking(cx):
-    """aimod_striking(a) -> bool: army a's strike was refreshed within 2 x STRIKE_T (map `strk`); also an army held by an
-    emergency owner (common `_emerg_held`: base-kill rotation, operation-zone exit)."""
+    """aimod_striking(a) -> bool: army a's strike was refreshed within 2 x STRIKE_T (map `strk`); also an army held by a
+    deployment move or emergency owner (base-kill rotation, operation-zone exit)."""
     fb = FB(cx, [cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     ok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ok, value=False)
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
+    deploy_move_owned(fb, b, cx, 0, b.field(_state(fb, b, cx), 'time'), 'deploy')
     strike_fresh(fb, b, cx, 0, ok, 'rot')
+    fb.op('JAlways', offset='end')
+    fb.label('deploy')
+    fb.op('Bool', dst=ok, value=True)
     fb.op('JAlways', offset='end')
     fb.label('rot')
     _emerg_held(fb, b, cx, 0, ok, 'end')
@@ -322,7 +327,9 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     _emerg_held(fb, b, cx, a, leave_move, 'r_flee')
     fb.op('JAlways', offset='r_check')
     fb.label('r_flee')
+    deploy_move_owned(fb, b, cx, a, t, 'r_keep')
     flee_owned(fb, b, cx, a, t, 'r_check')
+    fb.label('r_keep')
     fb.op('Bool', dst=leave_move, value=True)
     fb.label('r_check')
     fb.op('Bool', dst=mv, value=False)

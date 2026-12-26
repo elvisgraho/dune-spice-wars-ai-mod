@@ -31,8 +31,10 @@ and none fights: the nearest ground order army gets doAction("ArmySiege", EEntit
 call; vanilla re-sends it only while the village isn't under our siege, so a capture whose occupier walked off
 froze), at most once per order per REJOIN_T s; logs `rejoin` (tgt, a, d, pr, n). The keeper is protected from
 vanilla picks (heal.py pick-life: the last army of an order in Action). Fails safe: in a trap."""
-from rules.commands import _do_on, _take_army
+from rules.commands import _approaching_attack, _do_on, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.focus import focus_assigned
+from rules.micro import flee_owned
 
 RELEASE_CHECK = 5   # s: scan period
 REJOIN_T = 10       # s: at most one rejoin per order this often (the walk in takes a few seconds)
@@ -294,6 +296,16 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     # Smugglers' Annex, match 2026-10-04 18:5x: progress 0 for 3 min, armies clicking the village). Our idle order
     # armies attack the nearest militia army (user: the neutrals-fighting-our-enemy exemption doesn't hold once we
     # want the village ourselves)
+    def skip_busy(army, skip):
+        _skip_striking(fb, b, cx, helpers, army, skip)
+        free, no_flee = _uid('rel_free'), _uid('rel_no_flee')
+        flee_owned(fb, b, cx, army, t, no_flee)
+        fb.op('JAlways', offset=skip)
+        fb.label(no_flee)
+        focus_assigned(fb, b, cx, fac, army, t, fb.reg(cx.t('ent.Entity')), free)
+        fb.op('JAlways', offset=skip)
+        fb.label(free)
+
     fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='mc_no')
     fb.op('JEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset='mc_no')
     mil = b.cast(fb.get(sg, 'activeMilitia', 'array'), 'hl.types.ArrayObj')
@@ -306,6 +318,7 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     ma = _army_loop(fb, b, units, un, mci, 'mcl', 'o')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ma), offset='mcl')
     fb.op('JNotNull', reg=b.field(ma, 'harvestComponent'), offset='mcl')
+    skip_busy(ma, 'mcl')
     fb.op('Null', dst=mbest)
     fb.op('Mov', dst=mbd, src=b.const('f64', 1 << 30))
     fb.op('Int', dst=mcj, ptr=cx.code.add_i32(0).value)
@@ -317,11 +330,16 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', mm), offset='mcm')
     fb.op('Mov', dst=mq, src=b.call('ent.Entity.getDistTo', ma, mm))
     fb.op('JSGte', a=mq, b=mbd, offset='mcm')
+    # Rank reachable enemies for this attacker. A nearer ineligible target must not mask a valid one.
+    verdict = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=verdict, fun=helpers['leave'], arg0=ma, arg1=mm, arg2=no_ent)
+    fb.op('JSLt', a=verdict, b=b.const('i32', 0), offset='mcm')
     fb.op('Mov', dst=mbd, src=mq)
     fb.op('Mov', dst=mbest, src=mm)
     fb.op('JAlways', offset='mcm')
     fb.label('mcmd')
     fb.op('JNull', reg=mbest, offset='mcl')
+    _approaching_attack(fb, b, cx, ma, fb.string('ArmyFight'), mbest, 'mcl')
     _throttle(fb, b, cx, 'mclr', ma, MCLR_T, 'mcl')
     mae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=mae, src=ma)
@@ -350,6 +368,7 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.op('JEq', a=b.field(ra, 'occupiedStructure'), b=s, offset='rj_ok')  # held: carry on with release
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ra), offset='rj_ok')  # a fight there: micro decides
     fb.op('JNotNull', reg=b.field(ra, 'harvestComponent'), offset='rjl')
+    skip_busy(ra, 'rjl')
     fb.op('Mov', dst=rjq, src=b.call('ent.Entity.getDistTo', ra, ve))
     fb.op('JSGte', a=rjq, b=rjd, offset='rjl')
     fb.op('Mov', dst=rjd, src=rjq)
@@ -357,6 +376,7 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.op('JAlways', offset='rjl')
     fb.label('rjd')
     fb.op('JNull', reg=rj, offset='o')  # nobody can occupy (flyers only): leave it to vanilla
+    _approaching_attack(fb, b, cx, rj, fb.string('ArmySiege'), ve, 'o')
     _throttle(fb, b, cx, 'rejoin', o, REJOIN_T, 'o')
     rje = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=rje, src=rj)

@@ -63,8 +63,8 @@ def _stamp_drt(fb, b, cx, a, sx, sy, now):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, k_), fb.dyn(a), fb.dyn(v_))
 
 
-def _drt_active_jump(fb, b, cx, a, ae, now, active_lbl, arrive_r=_DRT_ARRIVE_R):
-    """Jump to `active_lbl` while `drt[a]` is fresh (< DEP_OWN_TTL) and `a` is > `arrive_r` from `(drx, dry)`."""
+def deploy_move_owned(fb, b, cx, a, now, active_lbl):
+    """Keep the tactical step or withdrawal until arrival at the snapped point or DEP_OWN_TTL."""
     u = _uid('drta')
     drt = _global_map(fb, b, cx, 'drt')
     drv = b.call('haxe.ds.ObjectMap.get', drt, fb.dyn(a))
@@ -79,8 +79,8 @@ def _drt_active_jump(fb, b, cx, a, ae, now, active_lbl, arrive_r=_DRT_ARRIVE_R):
     fb.op('JNull', reg=vy, offset=u + 'c')
     fb.op('SafeCast', dst=rx, src=vx)
     fb.op('SafeCast', dst=ry, src=vy)
-    _dist2(fb, b, ae, rx, ry, q, q2)
-    fb.op('JSGt', a=q, b=b.const('f64', arrive_r * arrive_r), offset=active_lbl)
+    _dist2(fb, b, a, rx, ry, q, q2)
+    fb.op('JSGt', a=q, b=b.const('f64', _DRT_ARRIVE_R ** 2), offset=active_lbl)
     fb.label(u + 'c')
     b.call('haxe.ds.ObjectMap.remove', drt, fb.dyn(a))
     fb.label(u + 'd')
@@ -289,7 +289,7 @@ def _get_micro_block_fn(cx, new_ids=None):
     fb.op('JSGte', a=dq, b=b.const('f64', DEP_OWN_TTL), offset='block')
 
     fb.label('chk_drt')
-    _drt_active_jump(fb, b, cx, 0, ae, 1, 'block')
+    deploy_move_owned(fb, b, cx, 0, 1, 'block')
     fb.op('JAlways', offset='end')
     fb.label('block')
     fb.op('Bool', dst=out, value=True)
@@ -926,7 +926,7 @@ def _get_artillery_tick_fn(cx, helpers, new_ids):
     fb.op('JSGte', a=safe_r, b=b.const('f64', 44), offset='sr_ok')
     fb.op('Mov', dst=safe_r, src=b.const('f64', 44))
     fb.label('sr_ok')
-    _drt_active_jump(fb, b, cx, 2, ae, 3, 'end', arrive_r=4.5)
+    deploy_move_owned(fb, b, cx, 2, 3, 'end')
     fb.op('JSLt', a=undep_age, b=b.const('f64', DEP_REDEP_CD), offset='chk_cd_e')
     fb.op('JAlways', offset='chk_tgt')
     fb.label('chk_cd_e')
@@ -1105,7 +1105,7 @@ def _get_repair_tick_fn(cx, helpers, new_ids):
     fb.label('mobile')
     fb.op('JSLt', a=hp, b=_ratio(fb, b, 0.50), offset='end')
     _dut_cooldown_jump(fb, b, cx, 2, 3, DEP_REDEP_CD, 'end')
-    _drt_active_jump(fb, b, cx, 2, ae, 3, 'end')
+    deploy_move_owned(fb, b, cx, 2, 3, 'end')
     fb.op('Sub', dst=q, a=rep_r, b=b.const('f64', 5))
     fb.op('Call4', dst=nd, fun=drone_need, arg0=0, arg1=ae, arg2=q, arg3=_ratio(fb, b, 0.90))
     fb.op('JSLte', a=nd, b=zi, offset='end')
@@ -1197,7 +1197,7 @@ def _get_fremen_aa_tick_fn(cx, helpers, air_fid, new_ids):
     fb.label('mobile')
     fb.op('JSLt', a=hp, b=_ratio(fb, b, DEP_FREM_FLEE_HP), offset='end')
     _dut_cooldown_jump(fb, b, cx, 2, 3, DEP_REDEP_CD, 'end')
-    _drt_active_jump(fb, b, cx, 2, ae, 3, 'end')
+    deploy_move_owned(fb, b, cx, 2, 3, 'end')
     eg2 = fb.reg(cx.t('ent.Army'))
     fb.op('Call4', dst=eg2, fun=nhost, arg0=0, arg1=ae, arg2=b.const('f64', 22), arg3=f_true)
     fb.op('JNotNull', reg=eg2, offset='end')

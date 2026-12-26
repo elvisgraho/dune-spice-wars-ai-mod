@@ -345,7 +345,15 @@ The detachment counts armies already on target or with an accepted attack. A rej
 On the same tick, strike yields assigned fighters and siege holds without a stop or retry. Other marchers prefer an eligible
 group target inside `STRIKE_R` even if they saw a closer enemy first. A released fighter resumes a siege only if its group
 still targets that structure. Micro respects siege holds and raze respects assigned fighters.
-Strike, focus and micro preserve a moving attack when both its action and its Follow destination match the intended target.
+Strike, focus, micro and campaign sieges preserve a moving attack when both its action and its Follow destination match
+the intended target. Muster keeps a fighter's claim while it closes on a group target. A unit already occupying the
+intended village in range needs no new siege click. Militia clearance checks each attacker's eligibility before
+choosing the nearest target. Clearance and rejoin both leave busy fighters and withdrawals alone.
+
+Campaign dispatch, focus, strikes and micro respect a deployable's tactical move until arrival or `DEP_OWN_TTL`.
+Rotation rechecks the nearest safe structure before retrying. It preserves a moving path ending within `ROT_HOME_R`
+of that structure and retries a stopped or redirected walk. Ending rotation tracking only clears its own emergency hold.
+
 Reposition waits out the accepted move's `REPOS_OWN_T` before retrying. It skips an identical destination inside the
 army's footprint without renewing the attack hold. Accepted moves clear stale attack retry records. Outside the group, two distant army targets share one approach for
 `ATK_RESEND_T` while the first remains valid. A nearby threat can still interrupt. Occupiers of a neutralised village

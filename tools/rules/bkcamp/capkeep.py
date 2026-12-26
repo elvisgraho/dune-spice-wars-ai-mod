@@ -22,6 +22,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.gohelper import BAIT_TGT, BAIT_TGT_T, BC_BAIT_PARITY, get_need_bait
+from rules.deployunits import deploy_move_owned
 from rules.occhold import emit_safe_pos, strip_noncombat_orders
 from rules.vheg import emit_heg_emerg
 
@@ -328,6 +329,7 @@ def _emit_occ_recenter(cx, ring, helpers=None):
     oc_e = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=oc_e, src=oc_s)
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, oc_e), b=b.const('f64', float(ring)), offset='end')
+    _approaching_attack(fb, b, cx, x, fb.string('ArmySiege'), oc_e, 'end')
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', x), offset='idle')
     _throttle(fb, b, cx, 'bcffb', x, BC_DR_BUSY_T, 'end')
     fb.label('idle')
@@ -962,6 +964,7 @@ def _emit_rescue_decay_occ(cx, helpers):
     _emerg_held(fb, b, cx, a, st_b, 'ro_ne')
     fb.op('JAlways', offset='ro_al')
     fb.label('ro_ne')
+    deploy_move_owned(fb, b, cx, a, t, 'ro_al')
     # Never march an army fleeing a lost fight straight back to die
     fv = b.call('haxe.ds.ObjectMap.get', m_fled, fb.dyn(a))
     fb.op('JNull', reg=fv, offset='ro_nf')
@@ -1037,6 +1040,7 @@ def _emit_rescue_decay_occ(cx, helpers):
         # Always refresh expiring rescue claims, clear stale Flee, and strip Patrol/Resupply/Discovery BEFORE throttle
         fb.op('Call4', dst=st_b, fun=prep_fn, arg0=fac, arg1=rx, arg2=ve, arg3=t)
         fb.op('JTrue', cond=st_b, offset=go_lbl)
+        _approaching_attack(fb, b, cx, rx, fb.string('ArmySiege'), ve, nxt)
         rxd = fb.dyn(rx)
         rtv = b.call('haxe.ds.ObjectMap.get', m_rt, rxd)
         fb.op('JNull', reg=rtv, offset=go_lbl)

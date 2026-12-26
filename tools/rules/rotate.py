@@ -28,7 +28,7 @@ OUR_HOLD_T s after a Move and the rotation stopped sending Moves at a radius: va
 back at the gun (Smuggler 2493: 4 ArmyFight and 5 ArmySiege after crossing 100, dead 1.5 s after its release timer).
 The emergency escape stays: a worm flee (worm.py) sends its Move from its own rule, not through the micro sites, and
 the scan sends no Move while the army waits out a worm flee (aimod_wormonly). The scan (every ROT_T s per faction, while
-any fight of the faction runs) re-sends the Move every ROT_RESEND_T s until the army is within ROT_HOME_R of the
+any fight of the faction runs) retries a stopped or redirected Move after ROT_RESEND_T s until the army is within ROT_HOME_R of the
 structure, releases the army at ROT_BACK life or ROT_CAP s (phase 2), and follows it ROT_TRACK_T s. The release clears the army's
 wave stamp (map `bcdpa`), so it is no wave member of this go any more: before, the raze sent it straight at the base on its
 next pass, alone and (released at ROT_CAP with little life) above LIFE_CRIT only (killplan 134810: `in` 80-150 s after `back`,
@@ -48,7 +48,8 @@ skipped for a rotating army: n per army per 10 s) names the owner of the command
 Survival, health regained and a useful return (`in` / `end` hp at or above ROT_BACK) read from these rows whatever
 radius the army crossed. Proven if the armies seen alive at `end` or `in` with hp above ROT_BACK are most of the exits."""
 from rules.common import *  # noqa: F401,F403
-from rules.armyclaims import EMERG_ROT, _emerg_set, _emerg_clear, _bk_target
+from rules.armyclaims import EMERG_ROT, _emerg_set, _emerg_clear, _emerg_held, _bk_target
+from rules.deployunits import deploy_move_owned
 from rules import bkstate as bks
 from rules.commands import _move_to
 from rules.strand import _nearest_home
@@ -88,12 +89,22 @@ def _home_move(fb, b, cx, helpers, a, ae, rejected, gone=None, max_d=None):
     """Move army `a` (register; ae = the same army as an ent.Entity) to our nearest SAFE structure (strand._nearest_home
     strict: aimod_unsafe level 1 and 2 skipped, a dead heal target skipped); jump to `gone` (default `rejected`) when no
     structure of ours is safe for it, to `rejected` when the army is within ROT_HOME_R of it (nothing to send), farther
-    than `max_d` (when given), or the Move fails."""
+    than `max_d` (when given), already walking to safety on a retry, or the Move fails."""
     near, nd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
     _nearest_home(fb, b, cx, helpers, 1, a, ae, near, nd, gone or rejected, _uid('rth'), strict=True)
     fb.op('JSLte', a=nd, b=b.const('f64', ROT_HOME_R), offset=rejected)
     if max_d is not None:
         fb.op('JSGt', a=nd, b=b.const('f64', max_d), offset=rejected)
+    if gone is not None:
+        # Re-evaluate safety first. A stopped walker can retain its old endpoint.
+        retry = _uid('rot_retry')
+        fb.op('JFalse', cond=b.call('ent.Unit.isMoving', a), offset=retry)
+        end = b.call('ent.MobileEntity.getCurrentPathEnd', a)
+        fb.op('JNull', reg=end, offset=retry)
+        d2 = fb.reg(cx.t('f64'))
+        _dist2(fb, b, near, b.field(end, 'x'), b.field(end, 'y'), d2, fb.reg(cx.t('f64')))
+        fb.op('JSLte', a=d2, b=b.const('f64', ROT_HOME_R ** 2), offset=rejected)
+        fb.label(retry)
     _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), 1, rejected=rejected)
 
 
@@ -157,21 +168,21 @@ def _scan(fb, b, cx, helpers, arr, be, now, nxt):
     fb.op('Mov', dst=ph, src=two_f)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(e), fb.dyn(ph))
     b.call('haxe.ds.ObjectMap.remove', mw, fb.dyn(e))
-    _emerg_clear(fb, b, cx, e)
+    _emerg_clear(fb, b, cx, e, EMERG_ROT)
     _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, h0, 'nohome')
     fb.op('JAlways', offset=head)
     fb.label(rl)
     fb.op('Mov', dst=ph, src=two_f)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(e), fb.dyn(ph))
     b.call('haxe.ds.ObjectMap.remove', mw, fb.dyn(e))
-    _emerg_clear(fb, b, cx, e)
+    _emerg_clear(fb, b, cx, e, EMERG_ROT)
     _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, h0, 'life')
     fb.op('JAlways', offset=head)
     fb.label(rc)
     fb.op('Mov', dst=ph, src=two_f)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(e), fb.dyn(ph))
     b.call('haxe.ds.ObjectMap.remove', mw, fb.dyn(e))
-    _emerg_clear(fb, b, cx, e)
+    _emerg_clear(fb, b, cx, e, EMERG_ROT)
     _row(fb, b, cx, helpers, 'back', ae, life, d, age, ph, h0, 'cap')
     fb.op('JAlways', offset=head)
     fb.label(rel)  # released: followed until it is inside ROT_R again, or ROT_TRACK_T s
@@ -186,7 +197,7 @@ def _scan(fb, b, cx, helpers, arr, be, now, nxt):
     b.call('haxe.ds.ObjectMap.remove', mv, fb.dyn(e))
     b.call('haxe.ds.ObjectMap.remove', mt, fb.dyn(e))
     b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(e))
-    _emerg_clear(fb, b, cx, e)
+    _emerg_clear(fb, b, cx, e, EMERG_ROT)
     fb.op('JAlways', offset=head)
     fb.label(dead)
     fb.op('Mov', dst=ph, src=neg)
@@ -289,6 +300,15 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 1, exo), offset=pur_h)
     fb.op('JAlways', offset=head)
     fb.label(no_pur)
+    # Rotation starts in the retreat hook, outside the ordinary march and micro guards.
+    held = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=held, fun=helpers['wormonly'], arg0=ae)
+    fb.op('JTrue', cond=held, offset=head)
+    deploy_move_owned(fb, b, cx, a, now, head)
+    free = _uid('rt_free')
+    _emerg_held(fb, b, cx, a, held, free)
+    fb.op('JAlways', offset=head)
+    fb.label(free)
     _home_move(fb, b, cx, helpers, a, ae, head, max_d=ROT_HOME_MAX)
     b.call('haxe.ds.ObjectMap.set', mt, fb.dyn(a), fb.dyn(now))
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(a), fb.dyn(zero))

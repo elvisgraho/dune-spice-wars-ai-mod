@@ -8,8 +8,6 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
-import tempfile
 import time
 import unittest
 from unittest.mock import MagicMock, patch
@@ -17,6 +15,7 @@ from unittest.mock import MagicMock, patch
 import combatreview as cr
 import logdata
 import logfeedback
+from logtest_support import folder
 import mod
 import strategyagg
 import strategyreview as sr
@@ -563,8 +562,7 @@ class WiringAndAggregationTests(unittest.TestCase):
 
 class ModPostMatchReviewTests(unittest.TestCase):
     def test_review_fresh_match_rejects_stale_and_reviews_once_per_archive(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with folder() as root:
             log_path = root / 'game.log'
             seen = set()
             now_ns = time.time_ns()
@@ -601,8 +599,7 @@ class ModPostMatchReviewTests(unittest.TestCase):
             cl.assert_called_once()
 
     def test_run_match_preserves_exit_status_when_review_runs_or_fails(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+        with folder() as root:
             proc = MagicMock()
             proc.stdout = ['end: timeout\n']
             proc.wait.return_value = 4
@@ -818,8 +815,7 @@ class FreshVsCachedParityTests(unittest.TestCase):
         sha_donor = 'a1' * 32
         sha_target = 'b2' * 32
 
-        with tempfile.TemporaryDirectory() as tmp:
-            cache_dir = Path(tmp)
+        with folder() as cache_dir:
             # The previous combat reader's cached conclusions must be excluded.
             old_ver = sr.ANALYZER_VERSION.replace(f'.c{cr.VERSION}', f'.c{cr.VERSION - 1}')
             old_path = cache_dir / f'{sha_target[:16]}-s1-v{old_ver}.json'
@@ -979,8 +975,7 @@ class CrossMatchDiffEvidenceTests(unittest.TestCase):
         sha_donor = 'c3' * 32
         sha_target = 'd4' * 32
 
-        with tempfile.TemporaryDirectory() as tmp:
-            cache_dir = Path(tmp)
+        with folder() as cache_dir:
             sr.cached_review(donor_rows, sha_donor, 1, cache_dir)
             fresh = sr.cached_review(target_rows, sha_target, 1, cache_dir)
             stored = json.loads(sr.cache_file(cache_dir, sha_target, 1).read_text(encoding='utf-8'))

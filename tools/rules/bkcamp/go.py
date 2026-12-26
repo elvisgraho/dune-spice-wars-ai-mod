@@ -12,6 +12,7 @@ from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B
 from rules.bkcamp.gohelper import (BC_DEPLOY_LEAD, BC_KS_DA_FLOOR, BC_KS_SPD_MAX, BC_KS_SPD_MIN, BC_STAGE_HOLD_P,  # noqa: F401
                                      _emit_da, _emit_gfar_hold, _emit_go_bait_kfl, _emit_go_far_shuttle, _emit_go_shuttle,
                                      _emit_solo_kfl, _emit_walk_time, emit_last_gasp, emit_last_gasp_why)
+from rules.deployunits import deploy_move_owned
 from rules.join import _is_assassin
 from rules.leave import can_hit_target
 from rules.shipbrain import ship_micro_block
@@ -49,17 +50,37 @@ BC_KS_SOLO_LOW_HP = 0.35     # base lifeRatio at or below which non-urgent solo 
 BC_KS_SOLO_PM_K = 0.55       # solo ring bar share of own Pm_post (blocks splinter commit while rest is at home)
 
 
-def _skip_bk_excluded(fb, b, cx, army, be, now, skip_lbl):
-    """Skip Assassins, `shpaf`/`shpret`-locked ships, deployed flyers (`C_Frigate_Deployed`), and AA-only frigates."""
-    _is_assassin(fb, b, cx, army, skip_lbl)
-    ship_micro_block(fb, b, cx, army, now, skip_lbl)
-    u = _uid('bkx')
-    fb.op('JFalse', cond=b.call('ent.Unit.isFlying', army), offset=u + 'nf')
-    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', army), offset=skip_lbl)
-    fb.label(u + 'nf')
-    fb.op('JFalse', cond=b.call('ent.Unit.isFrigate', army), offset=u + 'ok')
-    can_hit_target(fb, b, cx, army, be, skip_lbl)
-    fb.label(u + 'ok')
+def _emit_bk_excluded(cx):
+    """Share one eligibility check across claim renewal, muster, approach and siege."""
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('ent.Entity'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    army, be, now = 0, 1, 2
+    excluded = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=excluded, value=True)
+    _is_assassin(fb, b, cx, army, 'end')
+    deploy_move_owned(fb, b, cx, army, now, 'end')
+    ship_micro_block(fb, b, cx, army, now, 'end')
+    fb.op('JFalse', cond=b.call('ent.Unit.isFlying', army), offset='frigate')
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', army), offset='end')
+    fb.label('frigate')
+    fb.op('JFalse', cond=b.call('ent.Unit.isFrigate', army), offset='eligible')
+    can_hit_target(fb, b, cx, army, be, 'end')
+    fb.label('eligible')
+    fb.op('Bool', dst=excluded, value=False)
+    fb.label('end')
+    fb.op('Ret', ret=excluded)
+    return fb.build()
+
+
+def _skip_bk_excluded(c, army, skip_lbl):
+    if '_bk_excluded' not in c.helpers:
+        c.helpers['_bk_excluded'] = _emit_bk_excluded(c.cx)
+    fid = c.helpers['_bk_excluded']
+    if c.new_ids is not None:
+        c.new_ids.add(fid)
+    excluded = c.fb.reg(c.cx.t('bool'))
+    c.fb.op('Call3', dst=excluded, fun=fid, arg0=army, arg1=c.be, arg2=c.t)
+    c.fb.op('JTrue', cond=excluded, offset=skip_lbl)
 
 
 def _emit_go_claim_renewal(c, gfar_hold):
@@ -80,7 +101,7 @@ def _emit_go_claim_renewal(c, gfar_hold):
     gck = fb.reg(cx.t('i32'))
     gca = _army_loop(fb, b, my, mlen, gck, 'gcl', 'gcd')
     fb.op('JNotNull', reg=b.field(gca, 'harvestComponent'), offset='gcl')
-    _skip_bk_excluded(fb, b, cx, gca, be, t, 'gcl')
+    _skip_bk_excluded(c, gca, 'gcl')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', gca, be), b=gcr, offset='gcl')
     fb.op('Call2', dst=ok, fun=free, arg0=gca, arg1=orders)
     fb.op('JTrue', cond=ok, offset='gc_ok')
@@ -232,7 +253,7 @@ def _emit_go(c):
     y = _army_loop(fb, b, my, mlen, j, 'ga', 'gad')
     fb.op('Mov', dst=gmyw, src=zero)
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='ga')
-    _skip_bk_excluded(fb, b, cx, y, be, t, 'ga')
+    _skip_bk_excluded(c, y, 'ga')
     y_d, t_dg = fb.dyn(y), fb.dyn(t)
     f_at2, f_app60, f_ra = (b.const('f64', BC_KS_AT * BC_KS_AT), b.const('f64', BC_APPROACH + 60),
                             b.const('f64', BC_KS_RING + BC_KS_AT))

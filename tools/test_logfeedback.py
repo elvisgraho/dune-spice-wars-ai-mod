@@ -5,27 +5,14 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tempfile
 import unittest
-import uuid
 from unittest.mock import patch
 
 import aireport
 import logarchive
 import logfeedback
+from logtest_support import folder
 import mod
-
-
-@contextlib.contextmanager
-def folder():
-    path = Path(tempfile.gettempdir()) / f'aimod-log-test-{uuid.uuid4().hex}'
-    path.mkdir()
-    try:
-        yield path
-    finally:
-        for child in path.iterdir():
-            child.unlink()
-        path.rmdir()
 
 
 def event(kind, time=0, **fields):
@@ -131,6 +118,25 @@ class LogReadingTests(unittest.TestCase):
                 move(7, tx=5, ty=3, src='stage')]
         self.assertEqual(logfeedback.analyze(rows)['command_repeats'], [
             {'faction': 'Fremen', 'army': 42, 'source': 'stage', 'action': 'Move', 'count': 1}])
+
+    def test_move_reversals_exclude_arrivals_stops_and_unknown_points(self):
+        def move(t, x, tx):
+            return event('dact', t, a={'id': 42, 'x': x, 'y': 0}, k='Move', result='Success', tx=tx, ty=0)
+
+        rows = [move(1, 0, 40), move(1.2, 1, -30), move(1.3, 0, -50), move(1.4, 0, 0),
+                move(2, 0, 4), move(2.4, 3, -15), move(2.5, 3, None)]
+        self.assertEqual(logfeedback.analyze(rows)['command_conflicts'], [
+            {'faction': 'Fremen', 'before': 'micro Move', 'after': 'micro Move', 'count': 1}])
+
+    def test_approach_repeats_measure_actor_progress_across_writers(self):
+        def siege(t, x, tx, src=None):
+            return event('dact', t, a={'id': 42, 'x': x, 'y': 0}, k='ArmySiege', result='Success',
+                         src=src, tgt={'id': 7, 'x': tx, 'y': 0})
+
+        rows = [siege(1, 0, 50), siege(6.05, 10, 50, 'campaign'), siege(7, 10, 30),
+                siege(8, None, 30), siege(9, 15, 30), siege(15, 20, 30)]
+        self.assertEqual(logfeedback.analyze(rows)['approach_repeats'], [
+            {'faction': 'Fremen', 'before': 'micro', 'after': 'campaign', 'action': 'ArmySiege', 'count': 1}])
 
     def test_a_duplicate_end_callback_is_counted_once_but_distinct_orders_are_not(self):
         events = [event('end', 10, oid=1, type='Military', why='Success'),

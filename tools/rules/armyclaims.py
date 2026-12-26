@@ -266,10 +266,14 @@ def _emerg_set(fb, b, cx, army, owner, span):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, EMERG_BY), fb.dyn(army), fb.dyn(ov))
 
 
-def _emerg_clear(fb, b, cx, army):
-    """The emergency owner lets `army` go."""
+def _emerg_clear(fb, b, cx, army, owner):
+    """Release only this owner's hold. Tracking may outlive it and overlap a new evacuation."""
+    done = _uid('emclear')
+    current = _map_val(fb, b, cx, _global_map(fb, b, cx, EMERG_BY), army, done)
+    fb.op('JNotEq', a=current, b=b.const('f64', owner), offset=done)
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, EMERG_UNTIL), fb.dyn(army))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, EMERG_BY), fb.dyn(army))
+    fb.label(done)
 
 
 def _emerg_held(fb, b, cx, army, ok, end, not_owner=None):

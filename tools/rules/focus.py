@@ -12,6 +12,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.armyclaims import _emerg_held, _bk_target
 from rules.commands import _do_on, _if_rejected, _approaching_attack
+from rules.deployunits import deploy_move_owned
 from rules.leave import can_hit_target
 from rules.world import _raider_vs
 
@@ -212,6 +213,7 @@ def build_focus(cx, helpers):
 
     def skip_owned(army, skip):
         _is_assassin(fb, b, cx, army, skip)
+        deploy_move_owned(fb, b, cx, army, t, skip)
         ship_micro_block(fb, b, cx, army, t, skip)
         ok_df = _uid('fndf')
         fb.op('JFalse', cond=b.call('ent.Unit.isFlying', army), offset=ok_df)

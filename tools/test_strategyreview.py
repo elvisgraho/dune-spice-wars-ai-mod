@@ -2,13 +2,12 @@
 missing data, attribution and the health / strategy split. No assertion on a chosen partner, attack, route, timing,
 win rate or scoring: the fixtures supply the inputs and the checks read what the reader reports about them."""
 import json
-import tempfile
 import unittest
 from unittest.mock import patch
-from pathlib import Path
 
 import logdata
 import logfeedback
+from logtest_support import folder
 import strategyreview as sr
 
 FACS = ('Atreides', 'Harkonnen', 'Fremen', 'Smugglers')
@@ -152,25 +151,25 @@ class Cache(unittest.TestCase):
     def test_cache_by_hash_and_session_never_double_counts(self):
         rows = prep(*race_rows(10.0), win(11.0))
         sha = 'ab' * 32
-        with tempfile.TemporaryDirectory() as d:
+        with folder() as d:
             one = sr.cached_review(rows, sha, 1, d)
             two = sr.cached_review(rows, sha, 1, d)
             self.assertEqual(one['result'], two['result'])
             sr.cached_review(rows, sha, 2, d)
             sr.cached_review(rows, 'cd' * 32, 1, d)
-            self.assertEqual(len(list(Path(d).glob('*.json'))), 3)
+            self.assertEqual(len(list(d.glob('*.json'))), 3)
             self.assertEqual(sr.summarize_cache(d)['sessions'], 3)
 
     def test_cache_ignores_other_analyzer_versions_and_damaged_files(self):
-        with tempfile.TemporaryDirectory() as d:
-            (Path(d) / 'x-s1-v1.json').write_text('{', encoding='utf-8')
-            (Path(d) / 'y-s1-v1.json').write_text(json.dumps({'analyzer_version': 0, 'source_sha256': 'y' * 64}), encoding='utf-8')
+        with folder() as d:
+            (d / 'x-s1-v1.json').write_text('{', encoding='utf-8')
+            (d / 'y-s1-v1.json').write_text(json.dumps({'analyzer_version': 0, 'source_sha256': 'y' * 64}), encoding='utf-8')
             self.assertEqual(sr.load_cached(d), {})
 
     def test_unwritable_cache_does_not_fail_the_review(self):
         rows = prep(*race_rows(10.0), win(11.0))
-        with tempfile.TemporaryDirectory() as d:
-            blocker = Path(d) / 'file'
+        with folder() as d:
+            blocker = d / 'file'
             blocker.write_text('x', encoding='utf-8')
             self.assertTrue(sr.cached_review(rows, 'ef' * 32, 1, blocker / 'sub')['available'])
 

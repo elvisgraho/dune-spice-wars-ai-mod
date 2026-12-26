@@ -57,12 +57,28 @@ def _click_target(row):
 def _command_changed(old, new):
     """Compare successive accepted clicks. A moving target's position is not its identity."""
     attacks = ('ArmyFight', 'ArmySiege')
+    if old['k'] == new['k'] == 'Move':
+        # Compare from the second click's position. Ignore stops and small arrival corrections.
+        a, b = _click_target(old), _click_target(new)
+        p = new['a'].get('x'), new['a'].get('y')
+        if a is None or b is None or not all(map(number, p)) or min(math.dist(a, p), math.dist(b, p)) <= 2:
+            return False
+        return (a[0] - p[0]) * (b[0] - p[0]) + (a[1] - p[1]) * (b[1] - p[1]) < 0
     if old['k'] == 'Move' or new['k'] == 'Move':
         return old['k'] in attacks or new['k'] in attacks
     if old['k'] not in attacks or new['k'] not in attacks:
         return False
     a, b = _click_target(old), _click_target(new)
     return a is not None and b is not None and a != b
+
+
+def _closed_distance(old, new, destination):
+    """Measure the actor's progress toward the original point, independent of target motion."""
+    if old['k'] != 'Move':
+        destination = old['tgt'].get('x'), old['tgt'].get('y')
+    start, end = ((row['a'].get('x'), row['a'].get('y')) for row in (old, new))
+    return (all(map(number, (*start, *end, *destination))) and
+            math.dist(start, destination) - math.dist(end, destination) > 1)
 
 
 def movement_samples(commands):
@@ -498,6 +514,7 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
     last_command = {}
     conflict_pairs = Counter()
     repeats = Counter()
+    approach_repeats = Counter()
     conflicts = defaultdict(list)
     capture_conflicts = defaultdict(list)
     invalid_resumes = []
@@ -520,11 +537,14 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
         key, at = (e.get('f'), actor['id']), time_of(e)
         old = last_command.get(key)
         last_command[key] = e
-        # A two-second strike tick can land a frame late. Count retries separately from reversals.
-        if old and at - time_of(old) <= 2.1 and old['k'] == e['k'] and old.get('src') == e.get('src'):
+        # Include the five-second campaign pass and handoffs between command writers.
+        if old and at - time_of(old) <= 5.1 and old['k'] == e['k']:
             destination = _click_target(e)
             if destination is not None and destination == _click_target(old):
-                repeats[key[0], key[1], e.get('src') or 'micro', e['k']] += 1
+                if at - time_of(old) <= 2.1 and old.get('src') == e.get('src'):
+                    repeats[key[0], key[1], e.get('src') or 'micro', e['k']] += 1
+                if at > time_of(old) and _closed_distance(old, e, destination):
+                    approach_repeats[key[0], old.get('src') or 'micro', e.get('src') or 'micro', e['k']] += 1
         if old and at - time_of(old) <= 0.5 and _command_changed(old, e):
             conflicts[key].append(e)
             before, after = (f"{row.get('src') or 'micro'} {row['k']}" for row in (old, e))
@@ -614,6 +634,8 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
                                   for (f, a, b), n in conflict_pairs.most_common()],
             'command_repeats': [{'faction': f, 'army': uid, 'source': src, 'action': action, 'count': n}
                                 for (f, uid, src, action), n in repeats.most_common()],
+            'approach_repeats': [{'faction': f, 'before': a, 'after': b, 'action': action, 'count': n}
+                                 for (f, a, b, action), n in approach_repeats.most_common()],
             'command_sources': [{'faction': f, 'source': s, 'attempts': n} for (f, s), n in command_sources.most_common()]}
 
 
@@ -729,6 +751,9 @@ def format_feedback(report, limit=8):
             if row['faction'] not in shown_factions:
                 out.append(f'    {row["faction"]}: {row["before"]} -> {row["after"]} x{row["count"]}')
                 shown_factions.add(row['faction'])
+    for row in report.get('approach_repeats', [])[:3]:
+        out.append(f'  Repeated while closing within 5.1 s ({row["faction"]}) {row["action"]} '
+                   f'{row["before"]} -> {row["after"]} x{row["count"]}')
     if not c['stable_actor_ids']:
         out.append(f'  Actor IDs {c["actor_ids"]["available"]}/{c["actor_ids"]["total"]}: '
                    'per-army command conflicts cannot be established for unidentified records.')

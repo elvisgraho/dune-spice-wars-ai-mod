@@ -670,6 +670,7 @@ def vs_back(fb, b, cx, fac, vsm, x, fsv, n, nxt):
     skip = _uid('vsb')
     fb.op('JFalse', cond=vsm, offset=skip)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, fsv), b=b.const('f64', BC_DR_AT), offset=skip)
+    _keep_village_siege(fb, b, cx, fac, x, fsv, nxt)
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', x), offset=skip + 'i')  # idle: now; busy: every BC_DR_BUSY_T
     _throttle(fb, b, cx, 'bcffb', x, BC_DR_BUSY_T, nxt)
     fb.label(skip + 'i')

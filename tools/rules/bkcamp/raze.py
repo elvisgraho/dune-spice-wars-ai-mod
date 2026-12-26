@@ -188,7 +188,7 @@ def _emit_raze(c):
     ddep = fb.reg(cx.t('bool'))
     dx_ = _army_loop(fb, b, garr, b.field(garr, 'length'), dk, 'dr', 'drd')
     fb.op('JNotNull', reg=b.field(dx_, 'harvestComponent'), offset='dr')
-    _skip_bk_excluded(fb, b, cx, dx_, be, t, 'dr')
+    _skip_bk_excluded(c, dx_, 'dr')
     # a wave member in the campaign's own en-route strike (strike.py pass 3, map `strc`) is neither sent nor released: `_ready_gate` reads its
     # strike as `hold` and the release below (`bcmem loss hold`) ended the strike `owner` a second later (go.py's march loop, killplan
     # 20261218-005819). It keeps its membership; the strike hands the army back when it ends
@@ -515,6 +515,7 @@ def _emit_raze(c):
     divert_log(fb, b, cx, helpers, fac, dx_, 'back', 'raze', dstg, throttle=True, skip='dr_idle')
     fb.op('JAlways', offset='dr_idle')
     fb.label('dr_nch')
+    _approaching_attack(fb, b, cx, dx_, fb.string('ArmySiege'), dstg, 'dr_acts')
     # Stand-off siege positioning: a long-range unit (> 80) already in [82, attackRange - 2] replaces any inward Move
     # with ArmySiege(be) directly and never walks into the 80u gun circle.
     fb.op('JSLte', a=dr_rng, b=f_lr, offset='dr_ns')

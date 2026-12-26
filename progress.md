@@ -6,6 +6,13 @@ Last checked against archives: `20261219-194701` (`normal`, `4b07312`), `2026121
 
 ## Status
 
+- **26 Dec, campaign and withdrawal commands, pending live check.** In `20261226-184623` Corrino had 14
+  deployment Moves followed by campaign ArmySiege within 0.5 s. In `194202` army 14151 lost its backstep to
+  ArmySiege on Carthag at g4240. Compare `command_conflicts` and `approach_repeats` on a fresh match.
+  The latter counted 316 repeated rotation Moves and 86 campaign siege retries while closing in `194202`.
+  Check `rot` survival and healing, artillery firing positions, `fhit`, occupation progress and base damage.
+  Verify that stalled walks recover and that `mclr` and `rejoin` still recover abandoned villages.
+
 - **26 Dec, worm avoidance, pending live check.** Ten Corrino logs on 26 Dec had 833 accepted
   `wflee` moves. Within open episodes 49 repeats arrived about one or two game seconds later,
   all while moving. Check direct and `peer` moves together against the three-second cooldown.

@@ -4,12 +4,27 @@ shared campaign thresholds (`BC_DR_AT`, `BC_FF_GO_T`, ...) live in `rules.thresh
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _claimed, _emerg_held
 from rules import bkstate as bks
-from rules.commands import _do_on, _move_to, _take_army  # noqa: F401  re-exported via star import (vstrike.py)
+from rules.commands import _approaching_attack, _do_on, _move_to, _take_army  # noqa: F401  re-exported via star import (vstrike.py)
 from rules.tasks import _release_owner
 from rules.micro import flee_owned
 from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN
 from rules.worm import _worm_cohort_rock, _worm_starving
 from rules.bkcamp.logcheck import emit_fh_log
+
+
+def _keep_village_siege(fb, b, cx, fac, army, village, keep):
+    """Preserve a matching approach or actual occupation, including guards outside the pinned subset."""
+    _approaching_attack(fb, b, cx, army, fb.string('ArmySiege'), village, keep)
+    send = _uid('vs_send')
+    occupied = b.field(army, 'occupiedStructure')
+    fb.op('JNull', reg=occupied, offset=send)
+    fb.op('JNotEq', a=occupied, b=village, offset=send)
+    sg = b.field(occupied, 'siege')
+    fb.op('JNull', reg=sg, offset=send)
+    fb.op('JNull', reg=b.field(sg, 'occupationAction'), offset=send)
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset=send)
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, army), offset=keep)
+    fb.label(send)
 
 
 def __getattr__(name):

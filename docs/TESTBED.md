@@ -222,13 +222,16 @@ Health includes uncaught game exceptions and caught rule failures. Historical AI
 `micro` uses `mode=changes` by default: previous state is read for that army, identical states/targets/points are omitted, and the original game call always runs. `testbed/ailog.json` `micro_repeats=true` restores all observations after `testbed on`. Real command attempts (`dact`) remain complete. Entity `id` and order `oid` are match-local identities. Economy snapshots omit the truncated gauge-map text; gauge attempt/outcome traces remain.
 
 `mod.cmd log --json --faction Corrino` lists `command_conflicts` by source and action pair. It compares successive
-successful `dact` rows for the same faction and army ID within 0.5 game seconds. It counts Move ↔ ArmyFight/ArmySiege
-and attacks on different known target IDs. The text summary shows the most frequent pair per faction. Three switches
+successful `dact` rows for the same faction and army ID within 0.5 game seconds. It counts Move ↔ ArmyFight/ArmySiege,
+attacks on different known target IDs and Move reversals. A reversal means the destinations are over 90 degrees apart
+from the second position, both more than two units away. The text summary shows the most frequent pair per faction. Three switches
 on one army trigger a warning. Check the surrounding rows for emergency retreats or a target dying before judging a switch.
 
 `command_repeats` counts successive accepted commands from the same source to the same army within 2.1 game seconds
 (one strike interval plus frame timing). It requires the same action and target ID or the exact same Move coordinates.
-Review repeated clicks against distance closed and subsequent hits. A retry can recover a stalled army.
+`approach_repeats` includes handoffs between sources and covers a campaign tick (up to 5.1 game seconds). It counts
+the same action and destination only when the army closed more than one map unit toward the original point.
+Target motion alone cannot count. Check subsequent hits and arrivals before judging a retry.
 In `divert` rows, `k=-6` means the army cannot fight that target. Only `k=-1` identifies a wave chase.
 
 **Order trace (Military sieges: `sa` set, i.e. Annex, Liberate, Pillage, PillageSietch, Raze, Dismantle).** Rows of other orders are unchanged.
