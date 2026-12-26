@@ -255,7 +255,7 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     fb.op('JEq', a=ri, b=b.const('i32', rnames.index('MissingResources')), offset='boost')
     for tn in TRANSIENT:  # blocked for now: its pick becomes vanilla's reserved request (else another building's)
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset='boost')
-    fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='end')
+    fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='batnan')
     # a demolition here within TRES_T: removeUpgrade(uid, null) only starts demolishUpgrade, the slot stays taken
     # until it ends; neither demolish the next building nor boost (picked while full, checkBuildings' replace path
     # would remove whatever scores lowest on vanilla's own score)
@@ -264,10 +264,10 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     tq2 = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=tq2, src=tr2)
     fb.op('Sub', dst=tq2, a=now, b=tq2)
-    fb.op('JSLte', a=tq2, b=b.const('f64', TRES_T), offset='end')
+    fb.op('JSLte', a=tq2, b=b.const('f64', TRES_T), offset='batnan')
     fb.label('dmok')
     ctl = b.field(1, 'aiController')
-    fb.op('JNull', reg=ctl, offset='end')
+    fb.op('JNull', reg=ctl, offset='batnan')
     gc = cx.fn('logic.Upgrades.getCost')
     gct = [a.value for a in cx.code.types[gc.type.value].definition.args]
     gcn = []
@@ -277,10 +277,10 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
         gcn.append(r_)
     cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
     fb.op('CallN', dst=cost, fun=gc.findex.value, args=[up, battery] + gcn)
-    fb.op('JNull', reg=cost, offset='end')
+    fb.op('JNull', reg=cost, offset='batnan')
     miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', 3)))
     fb.op('JNull', reg=miss, offset='afford')
-    fb.op('JSGt', a=b.field(miss, 'length'), b=zi, offset='end')  # not affordable now: keep the building, no gap
+    fb.op('JSGt', a=b.field(miss, 'length'), b=zi, offset='batnan')  # not affordable now: keep the building, no gap
     fb.label('afford')
     rm = cx.fn('logic.Upgrades.removeUpgrade')
     rmt = [a.value for a in cx.code.types[rm.type.value].definition.args]
@@ -297,14 +297,14 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
         fb.op('SafeCast', dst=uid, src=fb.get(u, 'uid'))
         fb.op('CallN', dst=rr2, fun=rm.findex.value, args=[up, uid, inst])
         fb.op('EnumIndex', dst=ri2, value=rr2)
-        fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset='end')
+        fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset='batnan')
         b.call('haxe.ds.ObjectMap.set', tres, fb.dyn(s), fb.dyn(now))
         _log_ev(fb, b, cx, helpers, 'tdem', [('f', fb.get(1, 'kind')), ('s', s), ('k', fb.string(kind)),
                                              ('n', fb.dyn(ne_n)), ('hops', fb.dyn(hops)),
                                              ('cen', cen)])
-        fb.op('JAlways', offset='end')  # boosted once the demolition has freed the slot (Success / MissingResources)
+        fb.op('JAlways', offset='batnan')  # slot stays full until demolition ends; drop so vanilla doesn't hit r=157
         fb.label(nxt)
-    fb.op('JAlways', offset='end')  # full, none of them there: keep the village as it is
+    fb.op('JAlways', offset='batnan')  # full, none of them there: drop so vanilla doesn't pick and hit r=157
     fb.label('stand')
     fb.op('Call3', dst=h, fun=threat, arg0=1, arg1=se, arg2=b.const('f64', STAND_R))
     stnd = _global_map(fb, b, cx, 'stnd')
@@ -403,6 +403,9 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     _throttle(fb, b, cx, 'tveto', s, 60, 'end')
     _log_ev(fb, b, cx, helpers, 'tveto', [('f', fb.get(1, 'kind')), ('s', s), ('sc', vs), ('n', fb.dyn(ne_n)),
                                           ('hops', fb.dyn(hops))])
+    fb.op('JAlways', offset='end')
+    fb.label('batnan')
+    fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
@@ -1091,6 +1094,10 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
         fb.op('Null', dst=r_)
         gkn.append(r_)
     ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
+    fb.op('JFalse', cond=isaf, offset='af_nd')
+    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, airfield] + gkn)
+    fb.op('JNotNull', reg=ku, offset='bat_nan')  # never build a 2nd Airfield in the same village (e.g. Corrino 2x tech)
+    fb.label('af_nd')
     why = fb.reg(cx.t('String'))
     # remote?
     is_rem = fb.reg(cx.t('bool'))
@@ -1127,14 +1134,10 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     _log_ev(fb, b, cx, helpers, 'afveto', [('f', fb.get(1, 'kind')), ('s', se), ('why', why), ('sc', vs), ('d', db)])
     fb.op('JAlways', offset='end')
     fb.label('boost')
-    # only while s has no Airfield (built or going up) and one can go up now or once paid: the boost ran on with the
-    # Airfield standing (Atreides' Zadak: `afield` rows 17:00-66:00, Airfield picked at 17:00)
-    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, airfield] + gkn)
-    fb.op('JNotNull', reg=ku, offset='end')
     fb.op('JTrue', cond=_af_can(fb, b, cx, up, airfield), offset='af_go')
     # busy (ConstructionInProgress / UpgradeInProgress): don't boost while busy, but hold `afw` so vanilla doesn't
     # queue a competing building that steals the slot once construction ends (M30 Sablulah g=3330..3795)
-    fb.op('JFalse', cond=_af_can(fb, b, cx, up, airfield, only=_AF_BUSY), offset='end')
+    fb.op('JFalse', cond=_af_can(fb, b, cx, up, airfield, only=_AF_BUSY), offset='bat_nan')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'afw'), fb.dyn(se), fb.dyn(b.field(_state(fb, b, cx), 'time')))
     fb.op('JAlways', offset='end')
     fb.label('af_go')

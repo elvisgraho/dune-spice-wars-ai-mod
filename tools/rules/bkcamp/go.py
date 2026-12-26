@@ -34,6 +34,8 @@ BC_KS_SYNC_PAD = 10.0  # s: cohesive arrival cushion above power-weighted mean w
 BC_KS_ARR_WAIT = 0.20  # arriving power share of present ring required to hold `ks_bw` bar-commit
 BC_DEP_TOL = BC_T * 0.5  # s: departure tolerance (half pass cadence; avoids IEEE-754 ULP stalls)
 BC_KS_DECIDE_T = 60  # s after `kdue`: ring + arriving under floor ends the go at once (`kabort`)
+BC_KS_DUE_EXT = 60.0  # max s `kdue` can shift while ring < floor to admit newly-freed nearby units (Arrakeen busy->late)
+GO_DUE0 = 'bcgdu0'    # B -> un-extended base `kdue` for this go (bounds `BC_KS_DUE_EXT`)
 BC_UNDEPLOY_PAD = 15.0  # pre-undeploy idle campaign deployables when dist(z, be) > attackRange + this
 BC_UNDEPLOY_T = 10     # s: per-army throttle on muster/pre-departure tryUndeploy
 BC_SOLO_HARD_MIN = 520000.0  # solo minimum floor clamp (x sqrt(hp)); shared with phase.py
@@ -124,8 +126,8 @@ def _emit_go(c):
     tu_fn = cx.fn('ent.Unit.tryUndeploy')
     und_ref = fb.reg(cx.code.types[tu_fn.type.value].definition.args[1].value)
     ye_u, gu_r, hfq = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    kdue, gdep, gwk, zdp = (fb.reg(cx.t('f64')) for _ in range(4))
-    for r_ in (gprs, gpw, gmt, gmtr, gmyw, gws, kdue, gdep, gwk, zdp):
+    kdue, gdep, gwk, zdp, rsum, kfl = (fb.reg(cx.t('f64')) for _ in range(6))
+    for r_ in (gprs, gpw, gmt, gmtr, gmyw, gws, kdue, gdep, gwk, zdp, rsum, kfl):
         fb.op('Mov', dst=r_, src=zero)
     # strike point (apx, apy): edge of our land on staging -> base line (step BC_AP_STEP, >= BC_APPROACH from B)
     apok = fb.reg(cx.t('bool'))
@@ -547,8 +549,11 @@ def _emit_go(c):
     fb.label('gap')
     gsm = fb.reg(cx.t('f64'))  # the lowest supply share among the armies this pass sent (`approach` row `su`)
     fb.op('Mov', dst=gsm, src=b.const('f64', 1))
+    zlate = fb.reg(cx.t('bool'))
     zk = fb.reg(cx.t('i32'))
     z = _army_loop(fb, b, garr, b.field(garr, 'length'), zk, 'gz', 'gzd')
+    fb.op('Bool', dst=zlate, value=False)
+    fb.op('Mov', dst=gmq, src=zero)
     # dispatch eligibility matches commit (`_ready_gate`); marchers keep going down to withdrawal floor only
     fb.op('Mov', dst=zdp, src=gdep)  # a marcher has left already; an army that has not is timed by its own walk below (`gz_nm`)
     bks.march_member(fb, b, cx, z, 'gz_mk', 'gz_nm', be=be, fac=fac)
@@ -585,9 +590,19 @@ def _emit_go(c):
     fb.op('Sub', dst=hfq, a=hfq, b=kdue)
     fb.op('JSLte', a=hfq, b=b.const('f64', BC_KS_DECIDE_T), offset='gz_lt')
     lsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(be))
-    fb.op('JNull', reg=lsv, offset='gz_lw')
+    fb.op('JNull', reg=lsv, offset='gz_la')
     fb.op('SafeCast', dst=hfq, src=lsv)
     fb.op('JSGte', a=hfq, b=gt, offset='gz_lt')
+    fb.label('gz_la')
+    # While ring is still assembling under floor (`rsum < kfl`), admit newly-freed nearby units
+    # whose walk fits within BC_KS_GATHER_MAX and lands before `kdue + BC_KS_GATHER_MAX` (Match #50 Arrakeen busy->late).
+    fb.op('JSGte', a=rsum, b=kfl, offset='gz_lw')
+    fb.op('JSGt', a=gmq, b=b.const('f64', BC_KS_GATHER_MAX), offset='gz_lw')
+    fb.op('Add', dst=hfq, a=t, b=gmq)
+    fb.op('Sub', dst=hfq, a=hfq, b=kdue)
+    fb.op('JSGt', a=hfq, b=b.const('f64', BC_KS_GATHER_MAX), offset='gz_lw')
+    fb.op('Bool', dst=zlate, value=True)
+    fb.op('JAlways', offset='gz_lt')
     fb.label('gz_lw')
     fb.op('Mov', dst=gwhy, src=fb.string('late'))
     fb.op('JAlways', offset='gz_sk')
@@ -602,6 +617,28 @@ def _emit_go(c):
     fb.label('gz_el')
     fb.op('Add', dst=hfq, a=t, b=b.const('f64', float(BC_DEP_TOL)))
     fb.op('JSLt', a=hfq, b=zdp, offset='gz')  # claimed and held on its own ground until its own departure (`zdp`, within BC_DEP_TOL: rounds to nearest pass and prevents IEEE-754 ULP stalls)
+    # Bounded `kdue` extension (<= BC_KS_DUE_EXT above GO_DUE0) when admitting late reinforcements while ring < floor
+    fb.op('JFalse', cond=zlate, offset='gz_out')
+    fb.op('Add', dst=hfq, a=t, b=gmq)
+    fb.op('JSLte', a=hfq, b=kdue, offset='gz_out')
+    m_gdu0 = _global_map(fb, b, cx, GO_DUE0)
+    d0v = b.call('haxe.ds.ObjectMap.get', m_gdu0, fb.dyn(be))
+    d0q = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=d0q, src=kdue)
+    fb.op('JNull', reg=d0v, offset='gz_d0s')
+    fb.op('SafeCast', dst=d0q, src=d0v)
+    fb.op('JSGt', a=d0q, b=gt, offset='gz_d0k')
+    fb.op('Mov', dst=d0q, src=kdue)
+    fb.label('gz_d0s')
+    b.call('haxe.ds.ObjectMap.set', m_gdu0, fb.dyn(be), fb.dyn(d0q))
+    fb.label('gz_d0k')
+    fb.op('Add', dst=d0q, a=d0q, b=b.const('f64', BC_KS_DUE_EXT))
+    fb.op('JSLte', a=hfq, b=d0q, offset='gz_d0c')
+    fb.op('Mov', dst=hfq, src=d0q)
+    fb.label('gz_d0c')
+    fb.op('JSLte', a=hfq, b=kdue, offset='gz_out')
+    fb.op('Mov', dst=kdue, src=hfq)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(be), fb.dyn(kdue))
     zx, zy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     # the kit strike's ring lies inside B's zone and nearer than BC_RZ_MIN: an army is never backed out of it
     fb.label('gz_out')
@@ -745,6 +782,7 @@ def _emit_go(c):
     fb.op('JSGt', a=ads, b=b.const('f64', BC_KS_SLIP_MAX), offset='ad_done')  # a straggler (the late rules below)
     fb.op('Mov', dst=kdue, src=adl)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GO_DUE), be_dz, fb.dyn(kdue))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, GO_DUE0), be_dz, fb.dyn(kdue))
     fb.label('ad_done')
     _throttle(fb, b, cx, 'bcapl', fac_dz, 30, 'end')
     emit_kroute(fb, b, cx, helpers, fac, be, stg, apz)  # the route's hops and the standing power on them (`kroute`)
@@ -776,7 +814,7 @@ def _emit_go(c):
     # strike already committed (`bcsk`) -> direct raze
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_dr), offset='go_dr')
     # sum members' fresh ring / support / arriving power (`bcgpr` / `bcgps` / `bcgpa`) and `Msum` (`bcmm`)
-    rsum, rq2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    rq2 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rsum, src=zero)
     rsup = fb.reg(cx.t('f64'))  # the members' near-base power (`gsup`, posted by each pass), summed beside the ring's
     fb.op('Mov', dst=rsup, src=zero)
@@ -868,6 +906,7 @@ def _emit_go(c):
     fb.label('dv_n')
     fb.op('Add', dst=kdue, a=t, b=kdm)  # anchor initial `kdue` at `t` (not `gt`) so foothold/gofoot holds don't burn BC_KS_GATHER_MAX
     b.call('haxe.ds.ObjectMap.set', m_gdue, be_ds, fb.dyn(kdue))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, GO_DUE0), be_ds, fb.dyn(kdue))
     fb.label('dv_d')
     fb.op('Mov', dst=gdep, src=gt)
     fb.op('Mov', dst=gwk, src=zero)
@@ -920,6 +959,7 @@ def _emit_go(c):
     fb.op('Add', dst=kdue, a=t, b=gwk)
     fb.op('Mov', dst=gdep, src=t)
     b.call('haxe.ds.ObjectMap.set', m_gdue, be_ds, fb.dyn(kdue))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, GO_DUE0), be_ds, fb.dyn(kdue))
     fb.label('dp_e')
     # strike clocks from `kdue`: BC_KS_GATHER_MAX timeout (`ks_to`), BC_KS_DECIDE_T early abort (`ks_ab`) if under floor
     kda = _emit_da(fb, b, cx, dd, dg, 'ks_da')  # Da = D - Dg, floored at BC_KS_DA_FLOOR
@@ -932,7 +972,7 @@ def _emit_go(c):
     fb.op('Mov', dst=q, src=b.call('hxd.$Math.sqrt', b.call('ent.Entity.get_lifeRatio', be)))
     fb.op('Mul', dst=kneed, a=kneed, b=q)
     # Floor `kfl` = `kneed` (BC_KS_TO_K x Da bar x sqrt(hp)); mass bar `kmk` = BC_KS_RING_M x sqrt(hp) (damage ~ N^2).
-    kfl, kmk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    kmk = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=kmk, a=q, b=b.const('f64', float(BC_KS_RING_M)))
     fb.op('Mov', dst=kfl, src=kneed)
     # solo ring floor (`glead` holds solo flag through `ks_rm`): enforces gun floor + live-Da parity on non-urgent solo

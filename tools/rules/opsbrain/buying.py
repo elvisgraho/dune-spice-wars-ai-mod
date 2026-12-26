@@ -7,7 +7,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules.vgate import gate_site
 from rules.opsbrain.designate import kit_due, kit_preparer, land_level
-from rules.opsbrain.asnrace import emit_need, mission_present
+from rules.opsbrain.asnrace import ASN_VAL_T, ASN_VAL_TGT, emit_asn_buy_ok, emit_need, mission_present
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
 from rules.solcarry import (
@@ -320,6 +320,35 @@ def build_ops_buy(cx, helpers, new_ids):
             restore(mid, 0)
             fb.label(u)
     fb.label('rs_end')
+    # Assassination purchase gate (before `as_f` so a blocked / stale Assassination neither buys nor wipes out
+    # legitimate ops): invalidate `ASN_VAL_T` while `isAssassinating()`, and drop any `Assassination` candidate when
+    # `Deescalation` is active, when `checkAssassinationTarget` / `asnrace` has not freshly re-validated the target
+    # after an assassination ended, or when live `need > eta (+ ASN_KEEP_HYST)`.
+    asg_sp = b.call('ent.Faction.get_spyManager', fac)
+    fb.op('JNull', reg=asg_sp, offset='asg_chk')
+    fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', asg_sp), offset='asg_chk')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, ASN_VAL_T), fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, ASN_VAL_TGT), fb.dyn(fac))
+    fb.label('asg_chk')
+    asg_n = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=asg_n, src=b.field(res, 'length'))
+    b.loop_head('asg_l')
+    fb.op('JSLte', a=asg_n, b=b.const('i32', 0), offset='asg_end')
+    fb.op('Sub', dst=asg_n, a=asg_n, b=b.const('i32', 1))
+    asg_el = b.call('hl.types.ArrayObj.getDyn', res, asg_n)
+    fb.op('JNull', reg=asg_el, offset='asg_l')
+    asg_id = b.cast(fb.get(asg_el, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=asg_id, offset='asg_l')
+    fb.op('JNotEq', a=b.call('String.__compare', asg_id, fb.dyn(fb.string('Assassination'))), b=b.const('i32', 0),
+          offset='asg_l')
+    asg_tf = b.cast(fb.get(asg_el, 'targetFaction'), 'ent.Faction')
+    emit_asn_buy_ok(fb, b, cx, new_ids, fac, state, asg_tf, 'asg_drop')
+    fb.op('JAlways', offset='asg_l')
+    fb.label('asg_drop')
+    b.call('hl.types.ArrayObj.splice', res, asg_n, b.const('i32', 1))
+    b.call('hl.types.ArrayObj.push', dids, fb.dyn(asg_id))
+    fb.op('JAlways', offset='asg_l')
+    fb.label('asg_end')
     # save for Assassination (user): while it is buyable (500 Intel + 1000 Solari), nothing else is bought except a
     # Supply Drop (and Cell Search: Solari only, vanilla's answer to an assassination against us)
     k2 = fb.reg(cx.t('i32'))

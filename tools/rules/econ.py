@@ -383,6 +383,21 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JAlways', offset='nan')
     fb.label('nocap')
     emit_full_village_skip(fb, b, cx, 1, s, ks, why, 'nan')
+    # FULL_VILLAGE_KEEP kinds whose demolition/swap already ran upstream (Refinery sdem, CraftsWorkshop cdem) or
+    # that never demolish (Airfield, WaterExtractor): drop on full villages so they cannot trigger r=157 stalls.
+    _is(fb, b, ks, ('Refinery', 'CraftsWorkshop', 'Airfield', 'WaterExtractor'), 'fvk_c')
+    fb.op('JAlways', offset='fvk_d')
+    fb.label('fvk_c')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='fvk_d')
+    fsk = b.field(s, 'kind')
+    fb.op('JNull', reg=fsk, offset='fvk_d')
+    _is(fb, b, fsk, ('Village', 'VillageFortified'), 'fvk_v')
+    fb.op('JAlways', offset='fvk_d')
+    fb.label('fvk_v')
+    fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 0), offset='fvk_d')
+    fb.op('Mov', dst=why, src=fb.string('full'))
+    fb.op('JAlways', offset='nan')
+    fb.label('fvk_d')
     # Drop other kinds on a village with a pending BuildingManager request (`req`) so the freed slot isn't stolen.
     ctl = b.field(1, 'aiController')
     fb.op('JNull', reg=ctl, offset='noreq')

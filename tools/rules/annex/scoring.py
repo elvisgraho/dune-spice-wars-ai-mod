@@ -12,6 +12,7 @@ from rules.annex.pannexsweep import emit_pannex_sweep
 from rules.annex.supplyblock import build_supply_block, emit_areach  # noqa: F401  build_supply_block re-exported (rules/annex/__init__.py)
 from rules.capcontest import public_slot_uid
 from rules.pressmode import PM_ANNEX, PM_LIBERATE
+from rules.siegeforecast import NEUTRAL_FC_T
 
 
 BK_LIB, BK_ANX, BK_PIL = 1.5, 1.3, 0.4  # base-kill plan: the leader's villages by siege kind (liberate > annex > pillage)
@@ -981,9 +982,8 @@ def build_scoring(cx, new_ids, helpers):
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(ase))
     fb.op('JAlways', offset='akl')
     fb.label('akdone')
-    # renegade base next to our home (user): within RENEG_HOPS zones of our active main base OR <= 1 hop from any owned
-    # territory (including Base #2 and frontier villages) is a standing raid source: Dismantle score max(vanilla, 0) +
-    # RENEG_ADD, the first strike target whenever the Dismantle gauge fires
+    # renegade base next to our home (user): pre-filter Dismantle candidates we cannot field/beat (pool < RENEGADE_ARMIES - 2
+    # or pool power < 0.85 * RENEG_LIN_REQ * H) so Dismantle never loops `nolaunch` -> `afu` stuck for 2000s; skip rghome while stuck.
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Dismantle'))), b=b.const('i32', 0),
           offset='rgdone')
     rggtd = cx.fn('ent.Zone.getDistanceToPlayerTerritory')
@@ -993,6 +993,11 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Null', dst=rgaf)  # considerAirfields = false (territory hops only)
     ri_, rh, rth = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     rq, rse = fb.reg(cx.t('f64')), fb.reg(cx.t('ent.Entity'))
+    rg_now, rg_o, rg_h, rg_q = (fb.reg(cx.t('f64')) for _ in range(4))
+    rg_afu = _global_map(fb, b, cx, 'afu')
+    rg_big, rg_dsm, rg_tr = b.const('f64', 1 << 30), fb.string('Dismantle'), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=rg_tr, value=True)
+    fb.op('Mov', dst=rg_now, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('Mov', dst=ri_, src=b.const('i32', 0))
     b.loop_head('rgl')
     fb.op('JSGte', a=ri_, b=n, offset='rgdone')
@@ -1000,6 +1005,23 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Incr', dst=ri_)
     fb.op('JNull', reg=rst, offset='rgl')
     fb.op('Mov', dst=rse, src=rst)
+    rg_av = b.call('haxe.ds.ObjectMap.get', rg_afu, fb.dyn(rse))
+    fb.op('JNull', reg=rg_av, offset='rg_chk')
+    fb.op('SafeCast', dst=rg_q, src=rg_av)
+    fb.op('JSLt', a=rg_now, b=rg_q, offset='rgl')  # already stuck-blocked: skip rghome boost/log; 's' loop removes it
+    fb.label('rg_chk')
+    rg_pl = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Call4', dst=rg_pl, fun=helpers['field'], arg0=1, arg1=rse, arg2=rg_big, arg3=rg_dsm)
+    fb.op('JNull', reg=rg_pl, offset='rg_fok')
+    fb.op('JSLt', a=b.field(rg_pl, 'length'), b=b.const('i32', max(1, RENEGADE_ARMIES - 2)), offset='rg_rm')
+    fb.op('CallN', dst=rg_q, fun=helpers['forecast'], args=[1, rse, b.const('f64', NEUTRAL_FC_T), rg_tr, rg_pl])
+    _fc_sides(fb, b, cx, 1, rg_o, rg_h, 'rg_fok')
+    fb.op('Call3', dst=rg_q, fun=helpers['neutral'], arg0=1, arg1=rse, arg2=b.const('f64', LOCAL))
+    fb.op('Add', dst=rg_h, a=rg_h, b=rg_q)
+    fb.op('JSLte', a=rg_h, b=b.const('f64', 0), offset='rg_fok')
+    fb.op('Mul', dst=rg_q, a=rg_h, b=_ratio(fb, b, RENEG_LIN_REQ * 0.85))
+    fb.op('JSLt', a=rg_o, b=rg_q, offset='rg_rm')
+    fb.label('rg_fok')
     rz = b.call('ent.Entity.get_zone', rse)
     fb.op('JNull', reg=rz, offset='rgl')
     fb.op('Call3', dst=rh, fun=h1gdb.findex.value, arg0=rz, arg1=1, arg2=h1gn)
@@ -1020,6 +1042,9 @@ def build_scoring(cx, new_ids, helpers):
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(rse), fb.dyn(rq))
     _throttle(fb, b, cx, 'rghome', rse, 60, 'rgl')
     _log_ev(fb, b, cx, helpers, 'rghome', [('f', fb.get(1, 'kind')), ('s', rse), ('hops', fb.dyn(rh)), ('sc', rq)])
+    fb.op('JAlways', offset='rgl')
+    fb.label('rg_rm')
+    b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(rse))
     fb.op('JAlways', offset='rgl')
     fb.label('rgdone')
     # DMZ (rules/dmz.py): a border village of an at-war neighbour holding >= DMZ_WAR of them is taken, not burnt:
@@ -1213,7 +1238,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.label('stuck')
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(se))
     fb.op('Incr', dst=cst)
-    _throttle(fb, b, cx, 'space', 1, 10, 's')
+    _throttle(fb, b, cx, 'spstk', se, 60, 's')
     near2 = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=near2)
     _log_ev(fb, b, cx, helpers, 'space', [('f', fb.get(1, 'kind')), ('k', 2), ('why', 'stuck'), ('tgt', se),

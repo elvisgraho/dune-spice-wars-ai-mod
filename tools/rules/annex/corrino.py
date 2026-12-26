@@ -154,9 +154,8 @@ def emit_corrino_pre_cost(fb, b, cx, fac, z, s2, se, is_cor, cor_dual, nb_bases,
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', CORRINO_ADJ2_FLAT))
     fb.label(cd_b2)
     fb.op('JSLt', a=nb_bases, b=b.const('i32', 2), offset=cd_d)
-    fb.op('Add', dst=sc, a=sc, b=b.const('f64', CORRINO_B2_RING_FLAT))
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', se), offset=cd_d)
-    fb.op('Add', dst=sc, a=sc, b=b.const('f64', CORRINO_B2_NEU_FLAT))
+    fb.op('Add', dst=sc, a=sc, b=b.const('f64', CORRINO_B2_RING_FLAT + CORRINO_B2_NEU_FLAT))
     fb.label(cd_d)
     # Reconned village quirks (FoW-safe via isReconnedFaction): Corrino 1-hop doubles ALL quirks + Solari kicker
     qk_r, qk_l, qk_d = _uid('qkr'), _uid('qkl'), _uid('qkd')
@@ -206,13 +205,15 @@ def emit_corrino_cost_roi(fb, b, is_cor, hz2, hs, exempt, nsp, is_geo, need_geo,
     fb.label(sk)
 
 
-def emit_corrino_post_cost(fb, b, is_cor, cor_dual, nb_bases, hz2, sc):
-    """Post-cost Corrino 1-hop Main Base ring multiplier: 1.65x / 2.2x before Base #2,
-    raised to 2.6x / 3.2x once nb_bases >= 2 to sweep every unowned 1-hop Base #2 ring village."""
-    c2, b2, b2d, cd = _uid('cor2'), _uid('cob2'), _uid('cobd'), _uid('cord')
+def emit_corrino_post_cost(fb, b, is_cor, cor_dual, nb_bases, hz2, se, sc):
+    """Post-cost Corrino 1-hop Main Base ring multiplier: 1.65x / 2.2x before Base #2 (and for enemy-owned 1-hop
+    villages, which already get HOME_RECLAIM_W), raised to 2.6x / 3.2x once nb_bases >= 2 for neutral 1-hop villages."""
+    c2, b2, b2d, cd, std = _uid('cor2'), _uid('cob2'), _uid('cobd'), _uid('cord'), _uid('cost')
     fb.op('JFalse', cond=is_cor, offset=cd)
     fb.op('JNotEq', a=hz2, b=b.const('i32', 1), offset=cd)
-    fb.op('JSGte', a=nb_bases, b=b.const('i32', 2), offset=b2)
+    fb.op('JSLt', a=nb_bases, b=b.const('i32', 2), offset=std)
+    fb.op('JNull', reg=b.call('ent.Entity.get_owner', se), offset=b2)
+    fb.label(std)
     fb.op('JTrue', cond=cor_dual, offset=c2)
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, CORRINO_ADJ_W))
     fb.op('JAlways', offset=cd)

@@ -26,6 +26,7 @@ DRAIN_KEEP = 1.0    # ... they must hold at least an even fight, else the worn a
 DRAIN_SMALL_N = 2   # orders with <= this many armies never peel a non-critical unit (leaving 1 triggers vanilla retreat)
 DRAIN_SMALL_AVG = 0.45  # ... while order mean HP >= this ...
 DRAIN_SMALL_HP = 0.30   # ... and the worn unit's own HP >= this (not about to die)
+DRAIN_EARLY_HP = 0.15   # ... lowered to this on uncontested neutral 2-unit captures (1st-2nd village or 3x crush)
 DRAIN_CRUSH = 3.0   # overwhelmingly won siege (order power >= 3x remaining enemy/militia): finish instead of peeling
 DRAIN_CRUSH_HP = 0.35   # ... while the worn unit's HP >= this (still peel below this to prevent deaths)
 DRAIN_PULL_HP = 0.60    # cancel disengage: actively pull surviving units below this HP ratio out of melee
@@ -64,8 +65,11 @@ def build_drain(cx, helpers, militia, cover):
     fb.op('JNull', reg=orders, offset='end')
     k, ix, j, n = (fb.reg(cx.t('i32')) for _ in range(4))
     avg, h0, pr, q, nf, hfc, afc = (fb.reg(cx.t('f64')) for _ in range(7))
-    t_true, crush, small_ok = (fb.reg(cx.t('bool')) for _ in range(3))
+    t_true, crush, small_ok, neut_hold = (fb.reg(cx.t('bool')) for _ in range(4))
     fb.op('Bool', dst=t_true, value=True)
+    cvn, cvf = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('bool'))
+    fb.op('Null', dst=cvn)
+    fb.op('Bool', dst=cvf, value=False)
     zero = b.const('f64', 0)
     fb.op('Mov', dst=hfc, src=zero)
     o = fb.reg(cx.t('logic.ai.AIOrder'))
@@ -101,9 +105,6 @@ def build_drain(cx, helpers, militia, cover):
     fb.op('JSGt', a=q, b=zero, offset='dr_go')
     # ... unless enemy guns cover the target (not its own turrets): the wear is the guns, the militia is long dead
     # (Fremen's Annex of Arkkhelon under Arrakeen's guns: vanilla's balance read 4-23 while 15 armies lost 86%, 5 dead)
-    cvn, cvf = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('bool'))
-    fb.op('Null', dst=cvn)
-    fb.op('Bool', dst=cvf, value=False)
     fb.op('CallN', dst=q, fun=cover, args=[fac, tgt, tgt, cvf, cvn])
     fb.op('JSLte', a=q, b=zero, offset='o')
     fb.label('dr_go')
@@ -202,6 +203,22 @@ def build_drain(cx, helpers, militia, cover):
     fb.op('JSGte', a=afc, b=_ratio(fb, b, DRAIN_CRUSH), offset='cr_d')
     fb.op('Bool', dst=crush, value=False)
     fb.label('cr_d')
+    # Uncontested neutral 2-unit capture guard: do not peel down to 1 unit on an uncontested neutral village
+    # during the 1st-2nd village opening or a 3x-crushed finish unless the unit is about to die (< DRAIN_EARLY_HP).
+    fb.op('Bool', dst=neut_hold, value=False)
+    fb.op('JFalse', cond=small_ok, offset='nh_d')
+    _neutral_village(fb, b, cx, tgt, 'nh_d')
+    fb.op('CallN', dst=q, fun=cover, args=[fac, tgt, tgt, cvf, cvn])
+    fb.op('JSGt', a=q, b=zero, offset='nh_d')
+    fb.op('Call3', dst=q, fun=helpers['threat'], arg0=fac, arg1=tgt, arg2=b.const('f64', LOCAL))
+    fb.op('JSGt', a=q, b=zero, offset='nh_d')
+    fb.op('JTrue', cond=crush, offset='nh_y')
+    nvs = b.call('ent.Faction.getVillages', fac)
+    fb.op('JNull', reg=nvs, offset='nh_d')
+    fb.op('JSGte', a=b.field(nvs, 'length'), b=b.const('i32', EARLY_VILLAGES), offset='nh_d')
+    fb.label('nh_y')
+    fb.op('Bool', dst=neut_hold, value=True)
+    fb.label('nh_d')
     # split: the worn ones leave, backwards (removeUnit shrinks the list), never the last army
     ns = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ns, src=b.const('i32', 0))
@@ -218,6 +235,9 @@ def build_drain(cx, helpers, militia, cover):
     fb.op('SafeCast', dst=st, src=sv2)
     fb.op('Sub', dst=q, a=st, b=lr)
     fb.op('JSLt', a=q, b=_ratio(fb, b, DRAIN_DROP), offset='sp')
+    fb.op('JFalse', cond=neut_hold, offset='sp_sm')
+    fb.op('JSGte', a=lr, b=_ratio(fb, b, DRAIN_EARLY_HP), offset='sp')
+    fb.label('sp_sm')
     fb.op('JFalse', cond=small_ok, offset='sp_cr')
     fb.op('JSGte', a=lr, b=_ratio(fb, b, DRAIN_SMALL_HP), offset='sp')
     fb.label('sp_cr')

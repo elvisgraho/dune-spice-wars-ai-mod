@@ -18,12 +18,18 @@ target's Faction category produce (`IFaction` productionPerAgent, per day). Take
 finish (map ROUTE_HEG) cover it, with at least ASN_AGENTS agents (the required levels' sum). A running assassination is never
 retargeted; a target that stops being a racer is dropped before the start."""
 import math
+import weakref
 
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.game_data import const_index
 from rules.opsbrain.designate import KIT_DUE_T
 from rules.vgate import vanilla_gate_path
+
+ASN_VAL_T = 'asnvt'    # faction -> f64 game time when checkAssassinationTarget / asnrace last validated an idle target
+ASN_VAL_TGT = 'asnvf'  # faction -> ent.Faction target validated at ASN_VAL_T (cleared while isAssassinating)
+ASN_VAL_TTL = 20.0     # s: max age of ASN_VAL_T before buying.py waits for a fresh validation pass
+_ASN_BUY_CACHE = {}
 
 
 def _const(cid):
@@ -134,6 +140,133 @@ def mission_present(fb, b, cx, mm, mid, yes):
         fb.label(w + 'd')
 
 
+def emit_deescalation_active(fb, b, cx, st, active_lbl):
+    """Jump to `active_lbl` when Landsraad resolution `Deescalation` passed `yes` in the last closed council
+    (`LandsraadManager.getLastCouncilResolutions`, which cancels active assassinations and blocks launching new
+    `Assassination` ops for the 20-day / 600 s cycle); else fall through."""
+    u = _uid('deac')
+    done = u + 'd'
+    fb.op('JNull', reg=st, offset=done)
+    lm = b.field(st, 'landsraad')
+    fb.op('JNull', reg=lm, offset=done)
+    lr = b.call('logic.state.LandsraadManager.getLastCouncilResolutions', lm)
+    fb.op('JNull', reg=lr, offset=done)
+    nr = b.field(lr, 'length')
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    mb = cx.code.types[cx.t('EResolutionChoice')].definition
+    si = [k.name.resolve(cx.code) for k in mb.constructs].index('RCSupport')
+    j, wi = fb.reg(i32), fb.reg(i32)
+    tb = fb.reg(mb.constructs[si].params[0].value)
+    r = fb.reg(cx.t('logic.state.CouncilResolution'))
+    fb.op('Mov', dst=j, src=zi)
+    b.loop_head(u)
+    fb.op('JSGte', a=j, b=nr, offset=done)
+    fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', lr, j), 'logic.state.CouncilResolution'))
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=r, offset=u)
+    kd = fb.get(r, 'kind')
+    fb.op('JNull', reg=kd, offset=u)
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(kd, 'String'), fb.dyn(fb.string('Deescalation'))),
+          b=zi, offset=u)
+    cva = b.cast(fb.get(r, 'compiledVotes', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=cva, offset=u)
+    fb.op('JSLte', a=b.field(cva, 'length'), b=zi, offset=u)
+    e0 = b.call('hl.types.ArrayObj.getDyn', cva, zi)
+    fb.op('JNull', reg=e0, offset=u)
+    fb.op('JSLte', a=b.call('$HResolutions.getVoteTotal', e0), b=zi, offset=u)
+    ch = fb.get(e0, 'choice')
+    fb.op('JNull', reg=ch, offset=u)
+    ec = b.cast(ch, 'EResolutionChoice')
+    fb.op('EnumIndex', dst=wi, value=ec)
+    fb.op('JNotEq', a=wi, b=b.const('i32', si), offset=u)
+    fb.op('EnumField', dst=tb, value=ec, construct=si, field=0)
+    fb.op('JTrue', cond=tb, offset=active_lbl)
+    fb.op('JAlways', offset=u)
+    fb.label(done)
+
+
+def _get_asn_buy_ok_fn(cx, new_ids=None):
+    """Cached standalone HL helper `(fac, st, tf) -> i32` (1 = OK to offer `Assassination`, 0 = drop).
+    Rejects `Assassination` purchase when:
+    1. `Deescalation` is active (launching `Assassination` returns `Invalid` for the full 600 s cycle).
+    2. `ASN_VAL_T[fac]` is missing/stale (> `ASN_VAL_TTL`) or `ASN_VAL_TGT[fac] != tf` (prevents the post-cancel
+       re-buy race before `checkAssassinationTarget` / `asnrace` re-validates after an assassination ends).
+    3. `ASN_TARGET[fac]` is set (racer rule owns the target) and either `ASN_TARGET[fac] != tf` or live
+       `need > eta (+ ASN_KEEP_HYST when >= 1 InfiltrationCell placed on tf)`."""
+    key = id(cx.code)
+    entry = _ASN_BUY_CACHE.get(key)
+    if entry is not None and entry[0]() is cx.code:
+        return entry[1]
+    i32, f64 = cx.t('i32'), cx.t('f64')
+    ft_f = cx.t('ent.Faction')
+    fb = FB(cx, [ft_f, cx.t('logic.state.State'), ft_f], i32)
+    b = B(fb)
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    res = fb.reg(i32)
+    fb.op('Mov', dst=res, src=zi)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNull', reg=2, offset='end')
+    emit_deescalation_active(fb, b, cx, 1, 'end')
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ASN_VAL_T), fb.dyn(0))
+    fb.op('JNull', reg=tv, offset='end')
+    fv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ASN_VAL_TGT), fb.dyn(0))
+    fb.op('JNull', reg=fv, offset='end')
+    fb.op('JNotEq', a=b.cast(fv, 'ent.Faction'), b=2, offset='end')
+    age = fb.reg(f64)
+    fb.op('SafeCast', dst=age, src=tv)
+    fb.op('Sub', dst=age, a=b.field(1, 'time'), b=age)
+    fb.op('JSLt', a=age, b=b.const('f64', 0), offset='end')
+    fb.op('JSGt', a=age, b=b.const('f64', ASN_VAL_TTL), offset='end')
+    own = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(0))
+    fb.op('JNull', reg=own, offset='chk_live')
+    fb.op('JNotEq', a=b.cast(own, 'ent.Faction'), b=2, offset='end')
+    fb.label('chk_live')
+    eta, need = fb.reg(f64), fb.reg(f64)
+    _emit_asn_eta(fb, b, cx, 1, 2, eta)
+    fb.op('JSLt', a=eta, b=b.const('f64', bks.ETA_MAX), offset='has_eta')
+    fb.op('JNull', reg=own, offset='ok')  # vanilla Statecraft AI target with no finite finish deadline
+    fb.op('JAlways', offset='end')
+    fb.label('has_eta')
+    emit_need(fb, b, cx, 0, b.const('f64', 0), need)
+    za = b.cast(fb.get(2, 'zones', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=za, offset='chk_eta')
+    z_i = fb.reg(i32)
+    fb.op('Mov', dst=z_i, src=zi)
+    b.loop_head('zl')
+    fb.op('JSGte', a=z_i, b=b.field(za, 'length'), offset='chk_eta')
+    z = b.as_a(b.call('hl.types.ArrayObj.getDyn', za, z_i), 'ent.Zone', 'zn')
+    fb.op('JTrue', cond=b.call('ent.Zone.hasInfiltrationCell', z, 0), offset='has_c')
+    fb.label('zn')
+    fb.op('Incr', dst=z_i)
+    fb.op('JAlways', offset='zl')
+    fb.label('has_c')
+    fb.op('Add', dst=eta, a=eta, b=b.const('f64', ASN_KEEP_HYST))
+    fb.label('chk_eta')
+    fb.op('JSGt', a=need, b=eta, offset='end')
+    fb.label('ok')
+    fb.op('Mov', dst=res, src=one)
+    fb.label('end')
+    fb.end_try(g)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    _ASN_BUY_CACHE[key] = (weakref.ref(cx.code), fid)
+    return fid
+
+
+def emit_asn_buy_ok(fb, b, cx, new_ids, fac, st, tf, bad_lbl):
+    """Fall through when `Assassination` targeting `tf` is currently legal & freshly validated to buy; else jump to
+    `bad_lbl` (delegates to cached HL helper)."""
+    fid = _get_asn_buy_ok_fn(cx, new_ids)
+    ok = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=ok, fun=fid, arg0=fac, arg1=st, arg2=tf)
+    fb.op('JEq', a=ok, b=b.const('i32', 0), offset=bad_lbl)
+
+
 def _paid_costs(fb, b, cx, f):
     """(paid_intel, paid_solari) f64 registers: Intel and Solari of the assassination chain faction `f` has already paid
     (sunk). The start's Intel & Solari when the Assassination mission is held or running (`SpyManager.isAssassinating`);
@@ -229,6 +362,22 @@ def emit_need(fb, b, cx, f, intel_extra, need):
     fb.op('JSLte', a=sgap, b=need, offset=s_ok)
     fb.op('Mov', dst=need, src=sgap)
     fb.label(s_ok)
+    # Active `Deescalation` blocks launching `Assassination` until the next council (`getRemainingStateTime / DAY`):
+    # effective pre-launch wait is max(resource_wait, remaining Deescalation days).
+    de_act, de_dn = _uid('andec'), _uid('anded')
+    de_st = _state(fb, b, cx)
+    emit_deescalation_active(fb, b, cx, de_st, de_act)
+    fb.op('JAlways', offset=de_dn)
+    fb.label(de_act)
+    de_lm = b.field(de_st, 'landsraad')
+    fb.op('JNull', reg=de_lm, offset=de_dn)
+    fb.op('JTrue', cond=b.call('logic.state.LandsraadManager.isInCouncil', de_lm), offset=de_dn)
+    de_rem = fb.reg(cx.t('f64'))
+    fb.op('SDiv', dst=de_rem, a=b.call('logic.state.LandsraadManager.getRemainingStateTime', de_lm),
+          b=b.const('f64', bks.DAY))
+    fb.op('JSLte', a=de_rem, b=need, offset=de_dn)
+    fb.op('Mov', dst=need, src=de_rem)
+    fb.label(de_dn)
     fb.op('Add', dst=need, a=need, b=run)
     fb.op('Add', dst=need, a=need, b=b.const('f64', ASN_LEAD_D))
 
@@ -243,11 +392,32 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('JNull', reg=spm, offset=done)
     asn = _global_map(fb, b, cx, bks.ASN_TARGET)
     blk = _global_map(fb, b, cx, bks.ASN_BLOCK)
+    vt_mp = _global_map(fb, b, cx, ASN_VAL_T)
+    vf_mp = _global_map(fb, b, cx, ASN_VAL_TGT)
     own = b.cast(b.call('haxe.ds.ObjectMap.get', asn, fb.dyn(f)), 'ent.Faction')
     cur = b.field(sp, 'assassinationTarget')
     st = _state(fb, b, cx)
+
+    def _clear_val():
+        b.call('haxe.ds.ObjectMap.remove', vt_mp, fb.dyn(f))
+        b.call('haxe.ds.ObjectMap.remove', vf_mp, fb.dyn(f))
+
+    def _stamp_val(tgt_r):
+        u_sv = _uid('asv')
+        fb.op('JNull', reg=st, offset=u_sv + 'c')
+        fb.op('JNull', reg=tgt_r, offset=u_sv + 'c')
+        b.call('haxe.ds.ObjectMap.set', vt_mp, fb.dyn(f), fb.dyn(b.field(st, 'time')))
+        b.call('haxe.ds.ObjectMap.set', vf_mp, fb.dyn(f), fb.dyn(tgt_r))
+        fb.op('JAlways', offset=u_sv + 'd')
+        fb.label(u_sv + 'c')
+        _clear_val()
+        fb.label(u_sv + 'd')
+
     idle = _uid('aridle')
     fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', spm), offset=idle)
+    # While an assassination runs, invalidate any prior idle validation stamp so a cancel never triggers an instant
+    # stale re-buy before checkAssassinationTarget / asnrace re-validates on the next idle tick.
+    _clear_val()
     # a running one is never retargeted. Ours stops only when a finite credible finish threatens it and it cannot
     # finish before the racer does even at its best rate (`ASN_RATE_K` of the cap per day at factor 1, 3 agents)
     fb.op('JNull', reg=own, offset=done)
@@ -341,8 +511,13 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('JEq', a=t3, b=own, offset=kh_sf)
     fb.op('JSLt', a=sd, b=need, offset=keep)
     fb.label(kh_sf)
+    keep_ok = _uid('arkok')
     for t in (t1, t2, t3):
-        fb.op('JEq', a=own, b=t, offset=done)
+        fb.op('JEq', a=own, b=t, offset=keep_ok)
+    fb.op('JAlways', offset=keep)
+    fb.label(keep_ok)
+    _stamp_val(own)
+    fb.op('JAlways', offset=done)
     fb.label(keep)
     # verify all non-IFaction infiltration categories have enough slots for Assassination once before the candidate loop
     gaf = cx.fn('$HSpying.getAssignmentFromInfiltration')
@@ -523,14 +698,20 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
                                             ('intel', b.call('ent.Faction.getResource', f, b.const('i32', RES_INTEL)))])
     fb.label(nl)
     # no racer to take: drop the target this rule took (an own pick that ended up not a racer, before its start)
-    fb.op('JNull', reg=own, offset=done)
+    nw_van = _uid('arnv')
+    fb.op('JNull', reg=own, offset=nw_van)
     b.call('haxe.ds.ObjectMap.remove', asn, fb.dyn(f))
-    fb.op('JNotEq', a=cur, b=own, offset=done)
+    fb.op('JNotEq', a=cur, b=own, offset=nw_van)
     nul = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=nul)
     fb.op('SetField', obj=sp, field=cx.field(fb.regs[sp], 'assassinationTarget'), src=nul)
+    _clear_val()
+    fb.op('JAlways', offset=done)
+    fb.label(nw_van)
+    _stamp_val(cur)  # vanilla Statecraft AI's own target (if non-null) was just validated this tick; clears if null
     fb.op('JAlways', offset=done)
     fb.label(sk)
+    _stamp_val(want)
     sk_ad = _uid('arskad')
     fb.op('JEq', a=own, b=want, offset=sk_ad)
     b.call('haxe.ds.ObjectMap.set', asn, fb.dyn(f), fb.dyn(want))

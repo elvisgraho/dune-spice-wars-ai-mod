@@ -55,6 +55,16 @@ ARB_FREE_MID = 1000.0     # free_sol in [1000, 1500) -> target +20 Solari/day ne
 ARB_MIN_NET_HIGH = 0.0    # Solari/day net floor when free_sol >= ARB_FREE_HIGH
 ARB_MIN_NET_MID = 20.0    # Solari/day net floor when ARB_FREE_MID <= free_sol < ARB_FREE_HIGH
 ARB_MIN_NET_LOW = 40.0    # Solari/day net floor when free_sol < ARB_FREE_MID
+ARB_LIQ_TAX_MULT = 1.15   # safe Spice reserve multiplier on next Guild Tax before Solari-liquidity release
+ARB_LIQ_STOCK_FLOOR = 500.0  # minimum Spice stock floor before Solari-liquidity release
+ARB_LIQ_SURP_MULT = 1.5   # large-surplus Spice multiplier on tax cost (stronger cash release when Solari < MID)
+ARB_LIQ_SURP_FLOOR = 1000.0  # minimum Spice stock floor for large-surplus cash release
+ARB_LIQ_SOL_LOW = 1200.0  # Solari treasury at/below which surplus Spice sells aggressively (keep <= ARB_LIQ_TR_LOW)
+ARB_LIQ_SOL_MID = 2200.0  # Solari treasury below which surplus Spice ramps liquidity release smoothly
+ARB_LIQ_NET_WEAK = 60.0   # ex-Spice Solari net/day below which surplus Spice sells to keep economy liquid
+ARB_LIQ_TR_LOW = 0.15     # max keep ratio under strong cash pressure (sell >= 85% of daily Spice)
+ARB_LIQ_TR_WEAK = 0.35    # max keep ratio when free_sol < ARB_FREE_HIGH or sol_net_ex < ARB_LIQ_NET_WEAK
+ARB_LIQ_TR_MID = 0.50     # max keep ratio at upper edge of Solari liquidity ramp (sol -> ARB_LIQ_SOL_MID)
 ARB_TAPER_DAYS = 2.0      # days of raw Spice production over which stockpiling tapers into stock_ceil
 ARB_EPS = 0.02            # minimum |target_tr - tr| change before calling setTradeRatio
 DBRES_MAP = 'dbres'       # global ObjectMap: faction -> 1.0 while DeployMainBase reserve is active
@@ -317,6 +327,49 @@ def build_spice_arb(cx, helpers):
     fb.op('JSLte', a=arb_tr, b=mid_cap, offset='bm_ok')
     fb.op('Mov', dst=arb_tr, src=mid_cap)
     fb.label('bm_ok')
+    # Solari-liquidity / cash-pressure release (non-debuffed LOW/MID): once silos hold safe tax reserve + buffer,
+    # cap keep ratio smoothly when Solari treasury is low, free_sol < 1500, or ex-Spice net is weak (never below tfloor).
+    fb.op('JNotEq', a=debuffed, b=zi, offset='liq_ok')
+    lq_rsv, lq_sur, lq_cap, lq_t = (fb.reg(f64) for _ in range(4))
+    fb.op('Mul', dst=lq_rsv, a=3, b=b.const('f64', ARB_LIQ_TAX_MULT))
+    fb.op('JSGte', a=lq_rsv, b=b.const('f64', ARB_LIQ_STOCK_FLOOR), offset='lq_rf')
+    fb.op('Mov', dst=lq_rsv, src=b.const('f64', ARB_LIQ_STOCK_FLOOR))
+    fb.label('lq_rf')
+    fb.op('JSLt', a=4, b=lq_rsv, offset='liq_ok')
+    fb.op('Mov', dst=lq_cap, src=one)
+    fb.op('JSGte', a=sol, b=b.const('f64', ARB_LIQ_SOL_MID), offset='lq_sol_d')
+    fb.op('Sub', dst=lq_t, a=sol, b=b.const('f64', ARB_LIQ_SOL_LOW))
+    fb.op('JSGte', a=lq_t, b=zero, offset='lq_t0')
+    fb.op('Mov', dst=lq_t, src=zero)
+    fb.label('lq_t0')
+    fb.op('SDiv', dst=lq_t, a=lq_t, b=b.const('f64', ARB_LIQ_SOL_MID - ARB_LIQ_SOL_LOW))
+    fb.op('JSLte', a=lq_t, b=one, offset='lq_t1')
+    fb.op('Mov', dst=lq_t, src=one)
+    fb.label('lq_t1')
+    fb.op('Mul', dst=lq_cap, a=lq_t, b=b.const('f64', ARB_LIQ_TR_MID - ARB_LIQ_TR_LOW))
+    fb.op('Add', dst=lq_cap, a=lq_cap, b=b.const('f64', ARB_LIQ_TR_LOW))
+    fb.op('Mul', dst=lq_sur, a=3, b=b.const('f64', ARB_LIQ_SURP_MULT))
+    fb.op('JSGte', a=lq_sur, b=b.const('f64', ARB_LIQ_SURP_FLOOR), offset='lq_sf')
+    fb.op('Mov', dst=lq_sur, src=b.const('f64', ARB_LIQ_SURP_FLOOR))
+    fb.label('lq_sf')
+    fb.op('JSLt', a=4, b=lq_sur, offset='lq_sol_d')
+    fb.op('JSLte', a=lq_cap, b=b.const('f64', ARB_LIQ_TR_LOW), offset='lq_sol_d')
+    fb.op('Mov', dst=lq_cap, src=b.const('f64', ARB_LIQ_TR_LOW))
+    fb.label('lq_sol_d')
+    fb.op('JSLt', a=free_sol, b=b.const('f64', ARB_FREE_HIGH), offset='lq_wk')
+    fb.op('JSGte', a=sol_net_ex, b=b.const('f64', ARB_LIQ_NET_WEAK), offset='lq_app')
+    fb.label('lq_wk')
+    fb.op('JSLte', a=lq_cap, b=b.const('f64', ARB_LIQ_TR_WEAK), offset='lq_app')
+    fb.op('Mov', dst=lq_cap, src=b.const('f64', ARB_LIQ_TR_WEAK))
+    fb.label('lq_app')
+    fb.op('JSGte', a=lq_cap, b=one, offset='liq_ok')
+    fb.op('JSGte', a=lq_cap, b=tfloor, offset='lq_fl')
+    fb.op('Mov', dst=lq_cap, src=tfloor)
+    fb.label('lq_fl')
+    fb.op('JSLte', a=arb_tr, b=lq_cap, offset='liq_ok')
+    fb.op('Mov', dst=arb_tr, src=lq_cap)
+    fb.op('Mov', dst=mode, src=fb.string('liq'))
+    fb.label('liq_ok')
     fb.op('Mov', dst=target_tr, src=arb_tr)
     # ---- final Hard Invariant #1 clamp, deadband check, apply & throttled `sparb` log
     fb.label('apply')

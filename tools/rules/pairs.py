@@ -107,14 +107,17 @@ def _war_wake_ok(fb, b, cx, fac, victim, t, inf, pw0, pf0, skip, q=None):
     if q is None:
         q = fb.reg(cx.t('f64'))
     wt = fb.reg(cx.t('f64'))
-    no_wt, no_fn, bad_q = _uid('wwn'), _uid('wwf'), _uid('wwb')
+    no_wt, no_fn, bad_q, short = _uid('wwn'), _uid('wwf'), _uid('wwb'), _uid('wws')
     fb.op('Mov', dst=wt, src=b.const('f64', -1))
     _map_val(fb, b, cx, pw0, victim, no_wt, dst=wt)
     fb.op('JSLt', a=t, b=wt, offset=skip)
     fb.label(no_wt)
     _map_val(fb, b, cx, pf0, victim, no_fn, dst=q)
-    _war_funds_payable(fb, b, cx, fac, victim, inf, unpayable=skip, invalid=bad_q)
+    _war_funds_payable(fb, b, cx, fac, victim, inf, unpayable=short, invalid=bad_q)
     fb.op('JAlways', offset=no_fn)
+    fb.label(short)
+    b.call('haxe.ds.ObjectMap.set', pw0, fb.dyn(victim), fb.dyn(t))
+    fb.op('JAlways', offset=skip)
     fb.label(bad_q)
     fb.op('JSLt', a=wt, b=b.const('f64', 0), offset=no_fn)
     fb.op('Add', dst=q, a=wt, b=b.const('f64', PD_WAR_RETRY))
@@ -240,7 +243,7 @@ def _armies_hold(fb, b, cx, kept, fac, e, hold):
 
 
 def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow):
-    """Jump to `allow` when primary campaign on `ld` has not reached Phase 2 for >= PW_STALL_S, `mp >= ep * PW_OVERMATCH`, and `e` leads `fac` in Hegemony."""
+    """Jump to `allow` when primary campaign on `ld` is stalled in Phase 0 for >= PW_STALL_S, `mp >= ep * PW_OVERMATCH`, and `e` leads `fac` in Hegemony."""
     no, pt_fb = _uid('psn'), _uid('psf')
     fb.op('JSLte', a=mp, b=b.const('f64', 0), offset=no)
     pw = fb.reg(cx.t('f64'))
@@ -252,7 +255,7 @@ def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow):
     fb.op('JNull', reg=pv, offset=pt_fb)
     pi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=pi, src=pv)
-    fb.op('JEq', a=pi, b=b.const('i32', 2), offset=no)
+    fb.op('JNotEq', a=pi, b=b.const('i32', 0), offset=no)
     pt = fb.reg(cx.t('f64'))
     _age(fb, b, cx, _global_map(fb, b, cx, bks.PHASE_T), be, t, pt_fb, dst=pt)
     fb.op('JSGte', a=pt, b=b.const('f64', PW_STALL_S), offset=allow)
@@ -268,19 +271,19 @@ def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow):
 
 
 def _plan_hold(fb, b, cx, fac, e, hold, t=None, mp=None, ep=None):
-    """Jump to `hold` when our victory response targets a real threat leader (`_bk_target`, not voluntary) and `e` != it,
-    unless primary campaign is stalled without Phase 2 and we overmatch a Hegemony-leading `e`."""
-    free, real = _uid('phf'), _uid('phr')
+    """Jump to `hold` when our victory response targets another faction (`_bk_target`, real or voluntary) and `e` != it.
+    At `PLAN_LEVEL >= 2` (all-in base-kill), non-target wars are always held (agreeing with `PK_TRUCE` and keeping
+    voluntary campaigns 1-front); at `PLAN_LEVEL == 1`, `_phase0_stall_bypass` may release stalled Phase-0 holds."""
+    free = _uid('phf')
     ld = _bk_target(fb, b, cx, fac, free)
-    bks.plan_voluntary(fb, b, cx, fac, real)
-    fb.op('JAlways', offset=free)
-    fb.label(real)
+    fb.op('JEq', a=ld, b=e, offset=free)
     if t is not None and mp is not None and ep is not None:
-        fb.op('JEq', a=ld, b=e, offset=free)
-        _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, free)
+        byp = _uid('phb')
+        bks.plan_level_below(fb, b, cx, fac, 2, byp)
         fb.op('JAlways', offset=hold)
-    else:
-        fb.op('JNotEq', a=ld, b=e, offset=hold)
+        fb.label(byp)
+        _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, free)
+    fb.op('JAlways', offset=hold)
     fb.label(free)
 
 
@@ -589,8 +592,9 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     # the pair assessment: engine facts, our evidence (provenance: the dmz observation, its age), our stance
     fb.op('Mov', dst=aw, src=b.call('logic.state.State.areAtWar', st, fac, x))
     skip_b = _uid('nbk')
-    fb.op('JFalse', cond=aw, offset=skip_b)  # war ended both records: the bought peace and the pact (rules/pairs.py doc)
-    b.call('haxe.ds.ObjectMap.remove', pbk, fb.dyn(x))
+    fb.op('JFalse', cond=aw, offset=skip_b)  # war ended bought peace and pending WAR wake holds
+    for wm_ in (pbk, pwk[WAR], pfn[WAR], pa0):
+        b.call('haxe.ds.ObjectMap.remove', wm_, fb.dyn(x))
     fb.label(skip_b)
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)
     fb.op('Bool', dst=offer, value=False)
@@ -676,6 +680,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         _armies_hold(fb, b, cx, pa0, fac, x, go)
         fb.op('JAlways', offset=free)
         fb.label(go)
+        b.call('haxe.ds.ObjectMap.set', pwk[WAR], fb.dyn(x), fb.dyn(t))
+        b.call('haxe.ds.ObjectMap.set', pa0, fb.dyn(x), fb.dyn(t))
         mb = b.call('ent.Faction.get_mainBase', fac)
         fb.op('JNull', reg=mb, offset=ev_done)
         mbz = b.call('ent.Entity.get_zone', mb)
@@ -866,8 +872,11 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.op('JNull', reg=tm, offset=nxt)
         if k == PK_TRUCE:
             # Coalition members (`ST_PARTNER`) at any plan level, or any non-leader side-war enemy during an active
-            # base-kill campaign (`PLAN_LEVEL >= 2`; `bkill.py` already filtered threats and active sieges).
-            tr_ok = _uid('tro')
+            # real base-kill campaign (`PLAN_LEVEL >= 2`, non-voluntary; `bkill.py` already filtered threats/sieges).
+            tr_nv, tr_ok = _uid('trv'), _uid('tro')
+            bks.plan_voluntary(fb, b, cx, fac, tr_nv)
+            fb.op('JAlways', offset=nxt)
+            fb.label(tr_nv)
             fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset=tr_ok)
             fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)
             bks.plan_level_below(fb, b, cx, fac, 2, nxt)

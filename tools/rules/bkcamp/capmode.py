@@ -43,6 +43,106 @@ CAP_IDLE_T = 120     # s the free stack stood idle before capture mode starts (v
 CAP_STALE_T = 600    # s a target village holds with no capture of ours running before the next best replaces it
 CAP_LEAD_K = 0.6     # the consensus leader's village counts this x its distance (denial; a guess)
 CAP_LOG_T = 30       # s between `cmode` rows per faction
+CAP_RUN_ABORT = 0.60   # abort an active capture when forecast ratio (committed + local + nearby free vs enemy) falls below this
+CAP_KEEP_MIN_K = 0.65  # muster `siege_ours` abort floor: raw max(ffp, own_local) / live_threat below this drops the doomed foothold
+CAP_REINF_R = 450      # radius of nearby free reinforcements counted when evaluating whether a running capture is viable
+
+
+def _clear_foothold(fb, b, cx, fac, tgt, ffbv=None, ffbt=None):
+    """Drop `fac`'s active foothold claim and capmode village lock on `tgt` so surviving units retreat instead of feeding."""
+    u = _uid('cfh')
+    dfac = fb.dyn(fac)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_ANNEX), dfac)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_VIL), dfac)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_VIL_T), dfac)
+    fb.op('JNull', reg=tgt, offset=u + 'd')
+    dtgt = fb.dyn(tgt)
+    b.call('haxe.ds.ObjectMap.remove', ffbv if ffbv is not None else _global_map(fb, b, cx, bks.FOOT_CLAIM), dtgt)
+    b.call('haxe.ds.ObjectMap.remove', ffbt if ffbt is not None else _global_map(fb, b, cx, bks.FOOT_CLAIM_T), dtgt)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_GO), dtgt)
+    fb.label(u + 'd')
+
+
+def _cap_run_abort(fb, b, cx, helpers, fac, fae, ctrl, free, fcr_out, th_out, abort_lbl):
+    """Jump to `abort_lbl` when an active `bcfan` foothold `fae` faces live local enemy threat and our committed + local +
+    nearby-free force falls below `CAP_RUN_ABORT` in battle forecast (Match #50 Annadak meatgrinder); falls through otherwise."""
+    if 'threat' not in helpers or 'forecast' not in helpers:
+        return
+    u = _uid('cra')
+    zero = b.const('f64', 0)
+    fb.op('JNull', reg=fae, offset=u + 'ok')
+    fb.op('Call3', dst=th_out, fun=helpers['threat'], arg0=fac, arg1=fae, arg2=b.const('f64', LOCAL))
+    fb.op('JSLte', a=th_out, b=zero, offset=u + 'ok')  # uncontested capture never aborts
+    cpa = _new_array(fb, b, cx)
+    ords = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Null', dst=ords)
+    aio = b.field(ctrl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset=u + 'no')
+    fb.op('Mov', dst=ords, src=b.field(aio, 'orders'))
+    fb.label(u + 'no')
+    my, mlen = _my_armies(fb, b, fac, u + 'ad')
+    ctm = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
+    j, ok = fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
+    d, lr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    ae = fb.reg(cx.t('ent.Entity'))
+    f_crit, f_dep = _ratio(fb, b, LIFE_CRIT), _ratio(fb, b, BC_DEP_LIFE)
+    f_at, f_reinf = b.const('f64', BC_DR_AT), b.const('f64', CAP_REINF_R)
+    a = _army_loop(fb, b, my, mlen, j, u + 'al', u + 'ad')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'al')
+    fb.op('Mov', dst=lr, src=b.call('ent.Entity.get_lifeRatio', a))
+    fb.op('JSLt', a=lr, b=f_crit, offset=u + 'al')
+    ctv = b.call('haxe.ds.ObjectMap.get', ctm, fb.dyn(a))
+    fb.op('JNull', reg=ctv, offset=u + 'nc')
+    fb.op('SafeCast', dst=ae, src=ctv)
+    fb.op('JEq', a=ae, b=fae, offset=u + 'add')
+    fb.label(u + 'nc')
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, fae))
+    fb.op('JSLte', a=d, b=f_at, offset=u + 'add')
+    fb.op('JSGt', a=d, b=f_reinf, offset=u + 'al')
+    fb.op('JSLt', a=lr, b=f_dep, offset=u + 'al')
+    fb.op('JNull', reg=ords, offset=u + 'al')
+    fb.op('Call2', dst=ok, fun=free, arg0=a, arg1=ords)
+    fb.op('JFalse', cond=ok, offset=u + 'al')
+    fb.label(u + 'add')
+    b.call('hl.types.ArrayObj.push', cpa, fb.dyn(a))
+    fb.op('JAlways', offset=u + 'al')
+    fb.label(u + 'ad')
+    t_true = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=t_true, value=True)
+    fb.op('CallN', dst=fcr_out, fun=helpers['forecast'],
+          args=[fac, fae, b.const('f64', siege_window('Annex')), t_true, cpa])
+    fb.op('JSLt', a=fcr_out, b=_ratio(fb, b, CAP_RUN_ABORT), offset=abort_lbl)
+    fb.label(u + 'ok')
+
+
+def emit_foothold_keep(fb, b, cx, helpers, fac, ffv, ffp, ffh, ffbv, ffbt, keep):
+    """Muster foothold `siege_ours` hold with meatgrinder circuit-breaker: keeps an active own siege/occupation through minor
+    power dips below `BC_FF_K`, but clears `FOOT_ANNEX`/`FOOT_CLAIM` and falls through (dropping `ffv`) when live local
+    hostile threat overwhelms both `ffp` and our total local power (`max(ffp, own_local) < CAP_KEEP_MIN_K * live_threat`)."""
+    u = _uid('fhk')
+    sg = b.field(b.cast(fb.dyn(ffv), 'ent.Structure'), 'siege')
+    fb.op('JNull', reg=sg, offset=u + 'd')
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset=u + 'us')
+    fb.op('JNotEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset=u + 'd')
+    fb.label(u + 'us')
+    if 'threat' not in helpers or 'own' not in helpers:
+        fb.op('JAlways', offset=keep)
+        fb.label(u + 'd')
+        return
+    lt, owp, bp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=lt, fun=helpers['threat'], arg0=fac, arg1=ffv, arg2=b.const('f64', LOCAL))
+    fb.op('JSLte', a=lt, b=b.const('f64', 0), offset=keep)  # uncontested siege always stays
+    no_a = fb.reg(cx.t('ent.Army'))
+    fb.op('Null', dst=no_a)
+    fb.op('Call4', dst=owp, fun=helpers['own'], arg0=fac, arg1=ffv, arg2=b.const('f64', LOCAL), arg3=no_a)
+    fb.op('Mov', dst=bp, src=ffp)
+    fb.op('JSGte', a=bp, b=owp, offset=u + 'mx')
+    fb.op('Mov', dst=bp, src=owp)
+    fb.label(u + 'mx')
+    fb.op('Mul', dst=lt, a=lt, b=_ratio(fb, b, CAP_KEEP_MIN_K))
+    fb.op('JSGte', a=bp, b=lt, offset=keep)
+    _clear_foothold(fb, b, cx, fac, ffv, ffbv=ffbv, ffbt=ffbt)
+    fb.label(u + 'd')
 
 
 def _cap_power(fb, b, cx, helpers, fac, s, se, weak):
@@ -74,11 +174,22 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     # 2. the opening keeps vanilla's first captures
     fb.op('JSLt', a=b.field(b.call('ent.Faction.getVillages', fac), 'length'), b=b.const('i32', EARLY_VILLAGES), offset=no)
     # 3. a capture of ours runs (map `bcfan` village, not ours yet, our claim on it fresh within FF_CLAIM_T: the muster's own test
-    # `ocap`): capture mode holds, whatever the free count (its armies are in the pack / on the siege, not free)
+    # `ocap`): capture mode holds, whatever the free count — unless live local enemy threat overwhelms our committed + nearby force
     run = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=run, value=False)
-    bks.active_foothold(fb, b, cx, fac, t, u + 'ni')
+    afcr, ath = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=afcr, src=b.const('f64', 0))
+    fb.op('Mov', dst=ath, src=b.const('f64', 0))
+    fae = bks.active_foothold(fb, b, cx, fac, t, u + 'ni')
+    _cap_run_abort(fb, b, cx, helpers, fac, fae, ctrl, free, afcr, ath, u + 'ab')
     fb.op('Bool', dst=run, value=True)
+    fb.op('JAlways', offset=u + 'ni')
+    fb.label(u + 'ab')
+    _clear_foothold(fb, b, cx, fac, fae)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_IDLE), fb.dyn(fac))
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'cmabort'),
+                                          ('tf', bks.tgt_kind(fb, b, cx, fae)), ('tgt', fae), ('fc%', afcr), ('th', ath)])
+    fb.op('JAlways', offset=no)
     fb.label(u + 'ni')
     # 4. the free stack has stood idle CAP_IDLE_T s (the clock restarts whenever fewer than CAP_ARMIES armies are free)
     nf = fb.reg(cx.t('i32'))

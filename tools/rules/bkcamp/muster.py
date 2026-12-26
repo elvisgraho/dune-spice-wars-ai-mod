@@ -6,6 +6,7 @@ from rules import bkstate as bks
 from rules.commands import _do_on, _move_to, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
+from rules.bkcamp.capmode import emit_foothold_keep
 from rules.bkcamp.capkeep import (_untarget_left, bait_free_pay, bait_rank, bait_sync, emit_footann_anchor,
                                     ff_att_r_gate, ff_gather_point, ff_militia_add, ff_owner_pw_floor, ff_send_cap,
                                     occ_uncontested_mine, occhold_recenter, owned_member, siege_ours,
@@ -616,7 +617,7 @@ def _emit_muster(c):
     # strong enough: our free muster power vs the at-war armies near it + a militia (the candidate loop's test, for the pick:
     # `ffh` feeds the attrition send cap and the pack's bar below)
     _ff_power(ffv, '')
-    siege_ours(fb, b, cx, fac, ffv, 'ff_ok')  # we hold its siege (occupier or besieging faction): kept whatever the power reads (see the loop)
+    emit_foothold_keep(fb, b, cx, helpers, fac, ffv, ffp, ffh, ffbv, ffbt, 'ff_ok')
     fb.op('JSGte', a=ffp, b=ffq, offset='ff_ok')
     if pinned:
         fb.op('JFalse', cond=ffpk, offset='ff_pwn')  # the pin was the pick: the power test drops it

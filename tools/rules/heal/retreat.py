@@ -16,6 +16,8 @@ from rules.heal.marchhold import _rt_march
 from rules.worm import _worm_starving
 
 CAP_SUP_K = 0.85  # friendly healthy combat power / hostile threat within LOCAL to hold an active village capture against local warzone panic
+CAPSIDE_MIN_RAW = 0.45  # never hold a catastrophically lost fight (raw < 0.45, >2.2:1 outmatched) via capside/occ_hold
+CAPSIDE_MIN_BAL = 0.35  # ... or when terrain/supply-adjusted balance collapsed below 0.35
 
 
 def _build_occ_hold(cx, helpers, pw):
@@ -33,7 +35,7 @@ def _build_occ_hold(cx, helpers, pw):
     vl = b.field(st, 'villages')
     fb.op('JNull', reg=vl, offset='oh_d')
     zero, hp_min = b.const('f64', 0), _ratio(fb, b, LIFE_CRIT)
-    loc2, fl2 = b.const('f64', LOCAL * LOCAL), b.const('f64', FLEE_R * FLEE_R)
+    loc2, cnt2, fl2 = b.const('f64', LOCAL * LOCAL), b.const('f64', CONTACT * CONTACT), b.const('f64', FLEE_R * FLEE_R)
     dx, dy, ap, wz_tot, wz_ok, sup_my, th = (fb.reg(cx.t('f64')) for _ in range(7))
     ve, cap_ok = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('bool'))
     k, j = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
@@ -72,9 +74,9 @@ def _build_occ_hold(cx, helpers, pw):
     fb.op('Add', dst=wz_ok, a=wz_ok, b=ap)
     fb.label('oh_nwz')
     fb.op('JSLt', a=lr, b=hp_min, offset='oh_al')
-    fb.op('JSLte', a=dx, b=loc2, offset='oh_add')
+    fb.op('JSLte', a=dx, b=cnt2, offset='oh_add')
     _dist2(fb, b, a, b.field(ve, 'posx'), b.field(ve, 'posy'), dx, dy)
-    fb.op('JSGt', a=dx, b=loc2, offset='oh_al')
+    fb.op('JSGt', a=dx, b=fl2, offset='oh_al')
     fb.label('oh_add')
     fb.op('Add', dst=sup_my, a=sup_my, b=ap)
     fb.op('JAlways', offset='oh_al')
@@ -648,12 +650,15 @@ def _rt_trivial(rc):
 
 def _rt_capside(rc):
     """Pick a refuge: a skirmish beside one of our captures is no retreat (balance RETREAT + 0.01)."""
-    (fb, cx, bal, r, b, cxp, cyp, zero, p, pw, tot, en, helpers, new_ids, ok, zforce,) = _take(
-        rc, 'fb cx bal r b cxp cyp zero p pw tot en helpers new_ids ok zforce')
+    (fb, cx, bal, raw, r, b, cxp, cyp, zero, p, pw, tot, en, helpers, new_ids, ok, zforce,) = _take(
+        rc, 'fb cx bal raw r b cxp cyp zero p pw tot en helpers new_ids ok zforce')
     # capture side fight: CAPS_MIN..LOCAL from an active Military capture whose holders at target outweigh this skirmish.
     csd = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=csd, value=False)
-    fb.op('JSGt', a=bal, b=r, offset='csdone')
+    fb.op('JSGt', a=bal, b=r, offset='cs_end')
+    # Never override a catastrophically lost fight (Match #50 Annadak raw=21 / g=4317 raw=0 forced adj=66).
+    fb.op('JSLt', a=raw, b=_ratio(fb, b, CAPSIDE_MIN_RAW), offset='cs_end')
+    fb.op('JSLt', a=bal, b=_ratio(fb, b, CAPSIDE_MIN_BAL), offset='cs_end')
     cctl = b.field(1, 'aiController')
     fb.op('JNull', reg=cctl, offset='csdone')
     cords = b.field(b.field(cctl, 'aiOrders'), 'orders')
@@ -709,6 +714,7 @@ def _rt_capside(rc):
         fb.op('Bool', dst=csd, value=True)
         fb.op('Add', dst=bal, a=r, b=_ratio(fb, b, 0.01))
         fb.label('cso_d')
+    fb.label('cs_end')
     _give(rc, csd=csd)
 
 def _rt_approach(rc):
