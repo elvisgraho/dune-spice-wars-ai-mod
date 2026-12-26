@@ -217,6 +217,11 @@ Health includes uncaught game exceptions and caught rule failures. Historical AI
 
 `micro` uses `mode=changes` by default: previous state is read for that army, identical states/targets/points are omitted, and the original game call always runs. `testbed/ailog.json` `micro_repeats=true` restores all observations after `testbed on`. Real command attempts (`dact`) remain complete. Entity `id` and order `oid` are match-local identities. Economy snapshots omit the truncated gauge-map text; gauge attempt/outcome traces remain.
 
+`mod.cmd log --json --faction Corrino` lists `command_conflicts` by source and action pair. It compares successive
+successful `dact` rows for the same faction and army ID within 0.5 game seconds. It counts Move ↔ ArmyFight/ArmySiege
+and attacks on different known target IDs. The text summary shows the most frequent pair per faction. Three switches
+on one army trigger a warning. Check the surrounding rows for emergency retreats or a target dying before judging a switch.
+
 **Order trace (Military sieges: `sa` set, i.e. Annex, Liberate, Pillage, PillageSietch, Raze, Dismantle).** Rows of other orders are unchanged.
 `arm` (str) lists the order's armies as `id/dist/b` joined by `|` (at most 24): `id` = the army's entity id (the `a`/`ent` id of `micro`
 and `dact`), `dist` = integer `Entity.getDistTo` to the order's target (`-1` without a target entity), `b` = `b` when the army is in the

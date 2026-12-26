@@ -338,10 +338,15 @@ the siege delay: a nearly dead base is finished, a blocker that would hurt the g
 second; the standing focus is kept unless a challenger is `FGRP_STICK_K` x better, it left the list (dead, hidden, unattackable, out
 of reach, or refused by `aimod_leave`: a retreat past the wave guard ends the chase) or lost no health for `FGRP_STALL_T` s (observed
 loss replaces the estimate when they differ by `FGRP_OBS_K`; the structure's fall time likewise, from a window the group sieged
-alone). An enemy that comes back and hurts again is simply a candidate again. The pass sends the detachment ArmyFight itself; the rest
-of the group is stamped to hold its siege (micro refuses its ArmyFight at an army), raze.py counts an assigned army as fighting
-(never ArmySiege over it: killplan g1580) and strike.py prefers the group's focus as its target. An army released from an assignment
-is sent ArmySiege on its structure at once. Occupiers of a neutralised village (within `CAPL_R`) and armies held by a flee, an
+alone). An enemy that comes back and hurts again is simply a candidate again. Group focus runs before en-route strikes.
+An army belongs to one local group per pass, first the committed campaign, then the newest eligible order.
+The detachment counts armies already on target or with an accepted attack. A rejected attack leaves the army available.
+On the same tick, strike yields assigned fighters and siege holds without a stop or retry. Other marchers prefer an eligible
+group target inside `STRIKE_R` even if they saw a closer enemy first. A released fighter resumes a siege only if its group
+still targets that structure. Micro respects siege holds and raze respects assigned fighters.
+Accepted moves clear stale attack retry records. Outside the group, two distant army targets share one approach for
+`ATK_RESEND_T` while the first remains valid. A nearby threat can still interrupt. Occupiers of a neutralised village
+(within `CAPL_R`) and armies held by a flee, an
 emergency owner, a worm flee or the capture leash are never taken. Rows `fgrp` (f, act set / keep / end, why, tgt, M, n, na, ttk,
 dc, dk, T), `fhit` (the first observed health loss of the focus: tf, dl) and `fhold` (micro refused a held army's fight). Numbers
 are provisional; judge by the rows. Preserve the

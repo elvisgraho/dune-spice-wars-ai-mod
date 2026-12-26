@@ -550,8 +550,8 @@ def _install(cx, helpers, new_ids):
         pdec,
         # 5. Strategic posture, campaigns, combat picks, and economy cleanup (akeep before raid; hunt/raid claim armies)
         bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops,
-        # 6. Order maintenance, engagement, and movement (strike before focus; strand after hunt/raid)
-        drain, astall, rsguard, sengage, strike, focus, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker,
+        # 6. Group focus owns its detachment before strike recruits the remaining marchers.
+        drain, astall, rsguard, sengage, focus, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker,
         # 7. Diagnostics, combat observer flush, and map sweep at the end (stub here; install_sweep swaps in the real sweep last)
         sact, sfire, cobs_flush, sweep,
     ])

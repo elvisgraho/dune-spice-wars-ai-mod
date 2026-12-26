@@ -245,6 +245,12 @@ def _safe_pos(fb, b, cx, ent, fx, fy, sx, sy, fallback=None):
         fb.label(skip)
 
 
+def _move_replaced_attack(fb, b, cx, army):
+    """An accepted Move supersedes the attack, even if its target is still alive after the walk."""
+    for key in ('amt', 'amg', 'fgsn'):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, key), fb.dyn(army))
+
+
 def _move_to(fb, b, cx, army, px, py, fac, *, order=None, rejected=None):
     """army.doAction("Move", {actionTarget: EWorldPosition({x: px, y: py})}, fac) (vanilla checkHarvestingTeams'
     call shape, with a point). Returns the result enum. Only successful moves hold micro.
@@ -283,6 +289,7 @@ def _move_to(fb, b, cx, army, px, py, fac, *, order=None, rejected=None):
     _if_rejected(fb, b, cx, res, failed)
     # our Move owns the army for a moment: vanilla's fight micro waits rules.micro.OUR_HOLD_T s (map `ourmv`)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'ourmv'), fb.dyn(who), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+    _move_replaced_attack(fb, b, cx, who)
     if rejected is None:
         fb.label(failed)
     return res

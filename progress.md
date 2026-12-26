@@ -6,6 +6,13 @@ Last checked against archives: `20261219-194701` (`normal`, `4b07312`), `2026121
 
 ## Status
 
+- **26 Dec, combat commands, pending live check.** Across six archives from `20261226-113505` through `20261226-152002`,
+  Corrino had 91 same-tick strike → focus ArmyFight target changes and 46 strike stops followed by focus attacks.
+  At g3346 in `152002`, army 42766 switched from 3132 to 43647. Group focus now goes first. Check
+  `command_conflicts` in `mod.cmd log --json --faction Corrino` alongside `strike end why=focus`, `fhit`, formation
+  arrivals and base damage. In 90 of 102 same-tick micro ArmyFight target changes both targets were over 120 map
+  units away by center distance. Check for fewer reversals while retaining responses to close threats and retreats.
+
 - **26 Dec, diplomatic grace, pending live check.** In `20261225-115046`, Corrino's g2410.016 refusal set the old retry to g2711.016 even though the truce at g2382.019 allowed a declaration from g2682.019. Check the first eligible `pdec` / `dwar` or `dsend` pass against the pair timestamp plus the engine grace duration. Watch for early repeats and distinguish other holds from grace. The pair review now bounds first attempts to the current interval. In 19 archives from `20261225-092330` through `20261226-113505`, 17 of 486 directed intervals previously borrowed later attempts.
 
 - **26 Dec, CHOAM finish and defense, pending live check.** In `20261226-094520` Corrino had 701/1411, 72 open, 736 Solari and `can5=1` at g7854.530, then bought the winning five at g7886.044. Archive replay now reports 706/1411 (50.03%). In the next Economy game check for `chbuy m=bid why=win` on the first affordable, legal majority, `win blk=0` and same-pass `chtx src=mod`. Check unequal faction quotes and reservations against the defender's block budget. In domination-only games check that neither the win override nor `block` fires.

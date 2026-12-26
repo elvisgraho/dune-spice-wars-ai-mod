@@ -25,7 +25,8 @@ STRIKE_LEASH from where it started or the target 2 x STRIKE_R from it (`ran`: no
 balance there fell below STRIKE_END_K x STRIKE_RATIO (`weak`; start at STRIKE_RATIO: hysteresis). Ending stops the army (Move to its own position: idle, so vanilla
 re-sends the march at once), except a `done` / `time` / `weak` end of an army still fighting: that fight stays
 vanilla micro's (its fight retreat judges it) and the march resumes after it. A refused retry releases the strike
-without a stop. A fight retreat, emergency move or worm flee blocks both retries and stops, even on `ran`. The
+without a stop. Group focus runs first and takes over an assigned fighter or siege hold without a stop or retry.
+A fight retreat, emergency move or worm flee blocks both retries and stops, even on `ran`. The
 flee's Move to rock stands (Fremen 2677 was sent back onto the sand after 4 flees in 13 s and eaten). While a strike is fresh (aimod_striking: refreshed within 2 x STRIKE_T) vanilla's march calls
 (the doAction of checkRegroupOrder / checkEngageOrder) and our gather / stage / desert-step / spos moves skip the
 army; an
@@ -260,6 +261,23 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JAlways', offset='cg')
     fb.label('camp_d')
     strc = _global_map(fb, b, cx, 'strc')
+    assigned = _global_map(fb, b, cx, 'fgs')
+    siege_hold = _global_map(fb, b, cx, 'fgm')
+
+    def focus_owns(army, skip):
+        """Only this pass's decisions win. Unassigned marchers can still intercept a blocker."""
+        for stamps in (assigned, siege_hold):
+            missing = _uid('strike_free')
+            age = _age(fb, b, cx, stamps, army, t, missing)
+            fb.op('JEq', a=age, b=zero, offset=skip)
+            fb.label(missing)
+
+    def in_reach(candidate, preferred, loop):
+        # A nearer eligible enemy seen first must not hide an in-range group target.
+        fb.op('JSGt', a=d, b=b.const('f64', STRIKE_R), offset=loop)
+        fb.op('JEq', a=fb.dyn(candidate), b=preferred, offset=loop + '_check')
+        fb.op('JSGt', a=d, b=dn, offset=loop)
+        fb.label(loop + '_check')
 
     def balance(tgt, lbl):
         """m = power of the order's armies (units / un) within STRIKE_JOIN_R of tgt (the ones a strike may send: user,
@@ -268,6 +286,9 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
         fb.op('Mov', dst=m, src=zero)
         y = _army_loop(fb, b, units, un, k, lbl, lbl + 'd')
         fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, tgt), b=jr, offset=lbl)
+        held_age = _age(fb, b, cx, siege_hold, y, t, lbl + '_power')
+        fb.op('JEq', a=held_age, b=zero, offset=lbl)  # pinned to the structure, unavailable to fight
+        fb.label(lbl + '_power')
         fb.op('Call1', dst=q, fun=pw, arg0=y)
         fb.op('Add', dst=m, a=m, b=q)
         fb.op('JAlways', offset=lbl)
@@ -307,6 +328,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Bool', dst=mv, value=False)
     fb.op('Mov', dst=why, src=fb.string('order'))
     bound = b.call('haxe.ds.ObjectMap.get', strc, fb.dyn(a))
+    focus_owns(a, 'handoff')
     fb.op('JNull', reg=bound, offset='r_ord')
     # A recent claim can outlive a campaign change. The strike belongs to the original base.
     fb.op('JNotEq', a=b.cast(bound, 'ent.Entity'), b=cbase, offset='stop')
@@ -401,6 +423,10 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JAlways', offset='r')
     fb.label('refused')
     fb.op('Mov', dst=why, src=fb.string('refused'))
+    fb.op('JAlways', offset='keep_move')
+    fb.label('handoff')
+    fb.op('Mov', dst=why, src=fb.string('focus'))
+    fb.label('keep_move')
     fb.op('Bool', dst=leave_move, value=True)
     fb.label('stop')
     # a campaign strike (pass 3: `strc` army -> the campaign base): no order re-sends its march, so the campaign's
@@ -508,6 +534,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JNotNull', reg=b.field(a2, 'harvestComponent'), offset='u')
     bks.march_member(fb, b, cx, a2, 'u', 'u_nm')  # never hijack active Phase-2 marchers onto en-route enemies
     fb.label('u_nm')
+    focus_owns(a2, 'u')
     fb.op('Mov', dst=ae, src=a2)
     fb.op('Call1', dst=st, fun=striking, arg0=ae)
     fb.op('JTrue', cond=st, offset='u')
@@ -520,12 +547,13 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     otg = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=otg, src=b.call('logic.ai.AIOrder.getTarget', o))
     fb.op('JNull', reg=otg, offset='u')
+    preferred = focus_pref(fb, b, cx, fac, otg)
     x = _army_loop(fb, b, armies, b.field(armies, 'length'), n, 'x', 'xd')
     xo = b.call('ent.Entity.get_owner', x)
     fb.op('JNull', reg=xo, offset='x')  # neutral raiders: maybe on their way to someone else
     fb.op('JEq', a=xo, b=fac, offset='x')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', x, ae))
-    fb.op('JSGt', a=d, b=dn, offset='x')
+    in_reach(x, preferred, 'x')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, xo), offset='x')
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', x, fac), offset='x')
     fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=ae, arg1=x, arg2=otg)
@@ -536,8 +564,8 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Call1', dst=q, fun=pw, arg0=x)
     fb.op('JSLte', a=q, b=zero, offset='x')
     fb.op('Mov', dst=dn, src=d)
-    focus_pref(fb, b, cx, fac, otg, x, dn, zero)  # the group's focus wins (rules/focus.py)
     fb.op('Mov', dst=e, src=x)
+    fb.op('JEq', a=fb.dyn(x), b=preferred, offset='xd')
     fb.op('JAlways', offset='x')
     fb.label('xd')
     fb.op('JNull', reg=e, offset='u')
@@ -564,6 +592,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.label('g_nm')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', y, ee))
     fb.op('JSGt', a=d, b=bd, offset='g')
+    focus_owns(y, 'g')
     fb.op('Mov', dst=ye, src=y)
     fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=ye, arg1=ee, arg2=otg)  # each joiner is judged on its own route
     fb.op('JSLt', a=lv, b=zi, offset='g')
@@ -596,8 +625,10 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JSLte', a=cun, b=zi, offset='end')
     fb.op('Mov', dst=units, src=camp)
     fb.op('Mov', dst=un, src=cun)
+    camp_preferred = focus_pref(fb, b, cx, fac, cbase)
     cj = fb.reg(cx.t('i32'))
     a3 = _army_loop(fb, b, camp, cun, cj, 'cu', 'end')
+    focus_owns(a3, 'cu')
     fb.op('Mov', dst=ae, src=a3)
     fb.op('Call1', dst=st, fun=striking, arg0=ae)
     fb.op('JTrue', cond=st, offset='cu')
@@ -610,7 +641,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JNull', reg=cxo, offset='cx')
     fb.op('JEq', a=cxo, b=fac, offset='cx')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', cx_, ae))
-    fb.op('JSGt', a=d, b=dn, offset='cx')
+    in_reach(cx_, camp_preferred, 'cx')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, cxo), offset='cx')
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', cx_, fac), offset='cx')
     # Pre-commit: never divert en-route marchers into defenders inside the base's ring / gun approach zone.
@@ -623,8 +654,8 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Call1', dst=q, fun=pw, arg0=cx_)
     fb.op('JSLte', a=q, b=zero, offset='cx')
     fb.op('Mov', dst=dn, src=d)
-    focus_pref(fb, b, cx, fac, cbase, cx_, dn, zero)  # the group's focus wins (rules/focus.py)
     fb.op('Mov', dst=e, src=cx_)
+    fb.op('JEq', a=fb.dyn(cx_), b=camp_preferred, offset='cxd')
     fb.op('JAlways', offset='cx')
     fb.label('cxd')
     fb.op('JNull', reg=e, offset='cu')
@@ -651,6 +682,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     cy = _army_loop(fb, b, camp, cun, ck2, 'cgl', 'cgsel')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', cy, ee))
     fb.op('JSGt', a=d, b=cbd, offset='cgl')
+    focus_owns(cy, 'cgl')
     fb.op('Mov', dst=cye, src=cy)
     fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=cye, arg1=ee, arg2=cbase)  # each recruit on its own route
     fb.op('JSLt', a=lv, b=zi, offset='cgl')

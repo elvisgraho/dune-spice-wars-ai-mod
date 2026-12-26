@@ -4,7 +4,7 @@ Default output is bounded; detailed reports and raw events remain in aireport.
 JSON uses the same analysis as text. Historical logs without IDs are explicitly
 identified, and moving armies are never correlated by their coordinates.
 """
-from collections import Counter, defaultdict, deque
+from collections import Counter, defaultdict
 import math
 import logdata
 import scorecard
@@ -40,6 +40,18 @@ def target_key(entity):
     if number(entity.get('id')):
         return ('id', entity['id'])
     return (entity.get('o'), entity.get('k'), entity.get('p'), entity.get('x'), entity.get('y'))
+
+
+def _command_changed(old, new):
+    """Compare successive accepted clicks. A moving target's position is not its identity."""
+    attacks = ('ArmyFight', 'ArmySiege')
+    if old['k'] == 'Move' or new['k'] == 'Move':
+        return old['k'] in attacks or new['k'] in attacks
+    if old['k'] not in attacks or new['k'] not in attacks:
+        return False
+    a, b = old.get('tgt'), new.get('tgt')
+    return (isinstance(a, dict) and isinstance(b, dict) and logdata.identity(a.get('id'))
+            and logdata.identity(b.get('id')) and a['id'] != b['id'])
 
 
 def movement_samples(commands):
@@ -472,7 +484,8 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
 
     # Command conflict detection is exact only with stable actor IDs. Legacy
     # position snapshots are deliberately not merged into guessed army tracks.
-    actors = defaultdict(deque)
+    last_command = {}
+    conflict_pairs = Counter()
     conflicts = defaultdict(list)
     capture_conflicts = defaultdict(list)
     invalid_resumes = []
@@ -490,15 +503,15 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
             invalid_resumes.append(e)
         command_sources[(e.get('f'), e.get('src') or 'vanilla micro')] += 1
         actor = e.get('a')
-        if not isinstance(actor, dict) or not number(actor.get('id')):
+        if e.get('result') != 'Success' or not isinstance(actor, dict) or not logdata.identity(actor.get('id')):
             continue
         key, at = (e.get('f'), actor['id']), time_of(e)
-        recent = actors[key]
-        while recent and at - time_of(recent[0]) > 0.5:
-            recent.popleft()
-        if any({old.get('k'), e.get('k')} == {'Move', 'ArmyFight'} for old in recent):
+        old = last_command.get(key)
+        last_command[key] = e
+        if old and at - time_of(old) <= 0.5 and _command_changed(old, e):
             conflicts[key].append(e)
-        recent.append(e)
+            before, after = (f"{row.get('src') or 'micro'} {row['k']}" for row in (old, e))
+            conflict_pairs[key[0], before, after] += 1
     if invalid_resumes:
         finding('worm_resume_phase', 'error', invalid_resumes, 'Worm recovery attempted outside Regroup')
     for fac, rows in capture_conflicts.items():
@@ -506,7 +519,8 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
                 'Military order overlaps a recent campaign capture assignment. Check priority and objective.', fac)
     for (fac, uid), rows in conflicts.items():
         if len(rows) >= 3:
-            finding('command_conflict', 'warning', rows, f'army #{int(uid)} receives Move and ArmyFight within 0.5 seconds', fac)
+            finding('command_conflict', 'warning', rows,
+                    f'army #{int(uid)} switches target or alternates movement and attack within 0.5 seconds', fac)
 
     campaigns = {}
     for e in timed:
@@ -579,6 +593,8 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
             'movement_samples': movement_samples(e for e in timed if e.get('e') == 'dact')
                                 if not (event_kinds or order) else {},
             'ai_control_observed': bool(controls), 'ai_off_windows': control_windows,
+            'command_conflicts': [{'faction': f, 'before': a, 'after': b, 'count': n}
+                                  for (f, a, b), n in conflict_pairs.most_common()],
             'command_sources': [{'faction': f, 'source': s, 'attempts': n} for (f, s), n in command_sources.most_common()]}
 
 
@@ -687,6 +703,13 @@ def format_feedback(report, limit=8):
     out.append('\nCommand attempts by source:')
     for row in report['command_sources'][:6]:
         out.append(f'  {row["faction"]}: {row["source"]} {row["attempts"]}')
+    if report.get('command_conflicts'):
+        out.append('  Most frequent accepted command switch within 0.5 s per faction:')
+        shown_factions = set()
+        for row in report['command_conflicts']:
+            if row['faction'] not in shown_factions:
+                out.append(f'    {row["faction"]}: {row["before"]} -> {row["after"]} x{row["count"]}')
+                shown_factions.add(row['faction'])
     if not c['stable_actor_ids']:
         out.append(f'  Actor IDs {c["actor_ids"]["available"]}/{c["actor_ids"]["total"]}: '
                    'per-army command conflicts cannot be established for unidentified records.')

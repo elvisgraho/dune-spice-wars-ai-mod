@@ -167,15 +167,9 @@ def focus_held(fb, b, cx, army, t, no):
     fb.op('JSGt', a=q, b=b.const('f64', FGRP_FRESH_T), offset=no)
 
 
-def focus_pref(fb, b, cx, fac, m, x, dn, zero):
-    """Strike: when enemy `x` is the standing focus of the group on structure `m` (map `fktg` of the faction), `dn` (the nearest
-    distance so far) becomes zero so no other enemy replaces it."""
-    no = _uid('fpf')
-    v = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'fktg', fac), fb.dyn(m))
-    fb.op('JNull', reg=v, offset=no)
-    fb.op('JNotEq', a=v, b=fb.dyn(x), offset=no)
-    fb.op('Mov', dst=dn, src=zero)
-    fb.label(no)
+def focus_pref(fb, b, cx, fac, m):
+    """Standing target for this structure. Strike still checks reach, route and enemy eligibility."""
+    return b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'fktg', fac), fb.dyn(m))
 
 
 def build_focus(cx, helpers):
@@ -197,7 +191,7 @@ def build_focus(cx, helpers):
     armies = b.field(state, 'armies')
     fb.op('JNull', reg=armies, offset='end')
     my_armies, mlen = _my_armies(fb, b, fac, 'end')
-    fgt, fgs, fgm, fgg, fgr, fgsn, fgp = (_global_map(fb, b, cx, n) for n in ('fgt', 'fgs', 'fgm', 'fgg', 'fgr', 'fgsn', 'fgp'))
+    fgt, fgs, fgm, fgg, fgr, fgsn = (_global_map(fb, b, cx, n) for n in ('fgt', 'fgs', 'fgm', 'fgg', 'fgr', 'fgsn'))
     fgsent = _global_map(fb, b, cx, 'fgsent')
     fk = {n: _fac_map(fb, b, cx, 'fk' + n, fac) for n in FK + ('tg', 'bn')}
     zero, one = b.const('f64', 0), b.const('f64', 1)
@@ -226,7 +220,7 @@ def build_focus(cx, helpers):
     fb.op('JNull', reg=gv0, offset='p0n')
     b.call('haxe.ds.ObjectMap.set', fgr, fb.dyn(a0), gv0)
     fb.label('p0n')
-    for mp in (fgt, fgs, fgm):
+    for mp in (fgt, fgs, fgm, fgg):
         b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(a0))
     fb.op('JAlways', offset='p0')
     fb.label('p0d')
@@ -307,6 +301,8 @@ def build_focus(cx, helpers):
         ki = fb.reg(cx.t('i32'))
         a = _army_loop(fb, b, units, ulen, ki, E('m'), E('md'))
         fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=E('m'))
+        # Campaign first, then newest order. A stale second membership cannot overwrite its commands.
+        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', fgg, fb.dyn(a)), offset=E('m'))
         ae = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=ae, src=a)
         held = fb.reg(cx.t('bool'))
@@ -395,7 +391,7 @@ def build_focus(cx, helpers):
         b.call('haxe.ds.ObjectMap.set', ms, fb.dyn(a), fb.dyn(stt))
         b.call('haxe.ds.ObjectMap.set', mob, fb.dyn(a), fb.dyn(ob))
         b.call('hl.types.ArrayObj.push', mem, fb.dyn(a))
-        b.call('haxe.ds.ObjectMap.set', fgp, fb.dyn(a), fb.dyn(t))  # a member of a group this pass (released below if not assigned)
+        b.call('haxe.ds.ObjectMap.set', fgg, fb.dyn(a), fb.dyn(M))
         fb.op('JAlways', offset=E('m'))
         fb.label(E('md'))
         if order is not None:
@@ -1060,19 +1056,19 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=bl_, src=b.field(bxe, 'life'))
         w = _army_loop(fb, b, mem, b.field(mem, 'length'), mi, E('w'), E('wd'))
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', bacc, fb.dyn(w)), offset=E('wh'))
-        b.call('haxe.ds.ObjectMap.set', fgt, fb.dyn(w), fb.dyn(bxe))
-        b.call('haxe.ds.ObjectMap.set', fgs, fb.dyn(w), fb.dyn(t))
-        b.call('haxe.ds.ObjectMap.set', fgg, fb.dyn(w), fb.dyn(M))
-        b.call('haxe.ds.ObjectMap.remove', fgr, fb.dyn(w))
-        fb.op('Incr', dst=na)
         we = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=we, src=w)
-        fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', we), b=bxe, offset=E('w'))
-        focus_sent(fb, b, cx, we, bxe, t, E('w'))
+        fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', we), b=bxe, offset=E('assigned'))
+        focus_sent(fb, b, cx, we, bxe, t, E('assigned'))
         res = _do_on(fb, b, cx, we, 'ArmyFight', bxe, fac)
         _if_rejected(fb, b, cx, res, E('w'))
         b.call('haxe.ds.ObjectMap.set', fgsent, fb.dyn(we), fb.dyn(bxe))
         b.call('haxe.ds.ObjectMap.set', fgsn, fb.dyn(we), fb.dyn(t))
+        fb.label(E('assigned'))
+        b.call('haxe.ds.ObjectMap.set', fgt, fb.dyn(w), fb.dyn(bxe))
+        b.call('haxe.ds.ObjectMap.set', fgs, fb.dyn(w), fb.dyn(t))
+        b.call('haxe.ds.ObjectMap.remove', fgr, fb.dyn(w))
+        fb.op('Incr', dst=na)
         fb.op('JAlways', offset=E('w'))
         fb.label(E('wh'))
         fb.op('JFalse', cond=coup_mb, offset=E('wh_nc'))
@@ -1241,8 +1237,8 @@ def build_focus(cx, helpers):
     b.call('haxe.ds.ObjectMap.remove', fgr, fb.dyn(ra))
     b.call('haxe.ds.ObjectMap.remove', fgsn, fb.dyn(ra))
     b.call('haxe.ds.ObjectMap.remove', fgsent, fb.dyn(ra))
-    rpq = _age(fb, b, cx, fgp, ra, t, 'rl')  # still a member of a group this pass (the order or the campaign went on)
-    fb.op('JSGt', a=rpq, b=one, offset='rl')
+    # Membership of a different group this pass cannot authorize a return to the old siege.
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', fgg, fb.dyn(ra)), b=rmv, offset='rl')
     rtge = fb.reg(cx.t('ent.Entity'))
     fb.op('SafeCast', dst=rtge, src=rmv)
     fb.op('JNull', reg=rtge, offset='rl')
@@ -1277,7 +1273,9 @@ def build_focus(cx, helpers):
     _strike_active(fb, b, cx, rtge, 'rl')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', rae, rtge), b=b.const('f64', BC_ARR_RING + BC_KS_AT), offset='rl')
     fb.label('rl_ok')
-    _do_on(fb, b, cx, rae, 'ArmySiege', rtge, fac)
+    resumed = _do_on(fb, b, cx, rae, 'ArmySiege', rtge, fac)
+    _if_rejected(fb, b, cx, resumed, 'rl')
+    b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(ra), fb.dyn(t))
     fb.op('JAlways', offset='rl')
     fb.label('rld')
     fb.label('end')

@@ -105,6 +105,23 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(aireport.when({'g': 0, 't': 100}, 10), 0)
 
 class LogReadingTests(unittest.TestCase):
+    def test_conflicts_track_successive_accepted_commands_by_actor_and_target_id(self):
+        def click(t, kind, target=None, source=None, result='Success', actor=8):
+            return event('dact', t, a={'id': actor}, k=kind, src=source, result=result,
+                         tgt={'id': target, 'x': t} if target else None)
+
+        rows = [click(1, 'ArmyFight', 10, 'strike'), click(1, 'Move', result='Invalid'),
+                click(1, 'ArmyFight', 20, 'focus'), click(1.1, 'ArmyFight', 20, 'focus'),
+                click(1.2, 'Move', actor=9), click(1.6, 'ArmySiege', 30), click(1.7, 'Move'),
+                click(2.3, 'ArmyFight', 20), click(2.4, 'ArmyFight'), click(2.5, 'ArmyFight', 30)]
+        report = logfeedback.analyze(rows)
+        pairs = report['command_conflicts']
+        self.assertEqual([(p['before'], p['after'], p['count']) for p in pairs], [
+            ('strike ArmyFight', 'focus ArmyFight', 1), ('focus ArmyFight', 'micro ArmySiege', 1),
+            ('micro ArmySiege', 'micro Move', 1)])
+        self.assertEqual([f['count'] for f in report['findings'] if f['kind'] == 'command_conflict'], [3])
+        self.assertIn('strike ArmyFight -> focus ArmyFight', logfeedback.format_feedback(report))
+
     def test_a_duplicate_end_callback_is_counted_once_but_distinct_orders_are_not(self):
         events = [event('end', 10, oid=1, type='Military', why='Success'),
                   event('end', 11, oid=1, type='Military', why='Success'),

@@ -9,7 +9,7 @@ to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not eve
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _emerg_held, _campaign_owned
-from rules.commands import _if_rejected, _action_entity, _treason_target, _treason_log
+from rules.commands import _if_rejected, _action_entity, _treason_target, _treason_log, _move_replaced_attack
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log, _no_worm_zone
 from rules.leave import divert_log, LV_CHASE, can_hit_target, _live_capture_target
@@ -234,6 +234,7 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
         _if_rejected(fb, b, cx, res, 'fm_d')
         for key, value in (('fmx', px), ('fmy', py), ('fmsent', t), ('fmt', t)):
             b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(0), fb.dyn(value))
+        _move_replaced_attack(fb, b, cx, 0)
         fb.label('fm_d')
         fb.end_try(g2)
     return post
@@ -362,6 +363,7 @@ def _check_cached_target(fb, b, cx, fac, target, invalid):
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', target), offset=invalid)
     fb.op('JTrue', cond=b.call('ent.Entity.isTransported', target), offset=invalid)
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', target, fac), offset=invalid)
+    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', target, fac), offset=invalid)
     owner = b.call('ent.Entity.get_owner', target)
     fb.op('JNull', reg=owner, offset=valid)
     fb.op('JEq', a=owner, b=fac, offset=invalid)
@@ -643,12 +645,23 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.label('st_hit')
     ae2 = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae2, src=army)
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae2, lge), b=b.const('f64', STICK_R), offset='send')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ae2, lge), b=b.const('f64', STICK_R), offset='st_near')
+    # Two fights can click different distant armies every half-second, even within one tick.
+    # Keep the accepted approach for its resend window. A close enemy or group assignment still wins.
+    b.as_a(lge, 'ent.Army', 'send')
+    b.as_a(te, 'ent.Army', 'send')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ae2, te), b=b.const('f64', STICK_R), offset='send')
+    fb.op('SafeCast', dst=q, src=lt)
+    fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSGte', a=q, b=b.const('f64', ATK_RESEND_T), offset='send')
+    fb.op('JAlways', offset='st_keep')
+    fb.label('st_near')
     sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ams'), fb.dyn(army))
     fb.op('JNull', reg=sv, offset='send')
     fb.op('SafeCast', dst=q, src=sv)
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSGt', a=q, b=b.const('f64', STICK_MAX), offset='send')
+    fb.label('st_keep')
     fb.op('Bool', dst=skip, value=True)
     asn = _global_map(fb, b, cx, 'astn')
     snv = b.call('haxe.ds.ObjectMap.get', asn, fb.dyn(army))
@@ -865,6 +878,7 @@ def _hold_post(fb, b, cx, res, name):
         _if_rejected(fb, b, cx, res, 'rp_d')
         fb.op('JNull', reg=0, offset='rp_d')
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rpt'), fb.dyn(0), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+        _move_replaced_attack(fb, b, cx, 0)
         fb.label('rp_d')
         fb.end_try(g2)
 
