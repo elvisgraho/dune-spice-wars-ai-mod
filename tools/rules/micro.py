@@ -15,6 +15,8 @@ from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log, _no_worm_zone
 from rules.leave import divert_log, LV_CHASE, can_hit_target, _live_capture_target
 from rules.focus import focus_assigned, focus_held, focus_sent
+from rules.shipbrain import ship_micro_block
+from rules.deployunits import deploy_micro_block
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
@@ -49,6 +51,7 @@ def fix_micro_inputs(cx, helpers, new_ids):
         _micro_site(cx, helpers, new_ids, site, name)
     n_rg = _repos_micro_guard(cx, helpers, new_ids, um)
     n_fc = _flee_cleanup_guard(cx, helpers, new_ids, um)
+    new_ids.update(cx.__dict__.get('_aimod_du_fids', ()))
     return {'attack-resend': 1, 'flee-move': 1, 'our-hold': 3, 'repos-guard': n_rg, 'flee-cleanup': n_fc}
 
 
@@ -154,6 +157,12 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
     fb.op('Mov', dst=px, src=b.field(pt, 'x'))
     fb.op('Mov', dst=py, src=b.field(pt, 'y'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    deploy_micro_block(fb, b, cx, army, t, 'flee', pt, 'fl_du_sk')
+    fb.op('JAlways', offset='fl_du_ok')
+    fb.label('fl_du_sk')
+    fb.op('Bool', dst=skip, value=True)
+    fb.op('JAlways', offset='chk_d')
+    fb.label('fl_du_ok')
     # the same point sent within FLEE_RESEND_T s: skip (the movementMode test vanilla's Reposition uses never
     # matched here: the Move's stored Target isn't the point as given, match 2026-10-25 1028)
     # Arrival ends ownership (fmt), but the last accepted destination still throttles duplicate Moves.
@@ -583,6 +592,12 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='chk_d')
     fb.label('nsp')
+    deploy_micro_block(fb, b, cx, army, t, 'attack', te, 'atk_du_sk')
+    fb.op('JAlways', offset='atk_du_ok')
+    fb.label('atk_du_sk')
+    fb.op('Bool', dst=skip, value=True)
+    fb.op('JAlways', offset='chk_d')
+    fb.label('atk_du_ok')
     _approaching_attack(fb, b, cx, army, 1, te, 'askip_active')
     amt, amg, amk = _global_map(fb, b, cx, 'amt'), _global_map(fb, b, cx, 'amg'), _global_map(fb, b, cx, 'amk')
     lt = b.call('haxe.ds.ObjectMap.get', amt, fb.dyn(army))
@@ -765,28 +780,28 @@ def _hold_pre(fb, b, cx, helpers, skip, name):
                                         ('a', 0), ('k', name)])
     fb.op('JAlways', offset='h_held')
     fb.label('h_ro_no')
+    hnow = b.field(_state(fb, b, cx), 'time')
+    ship_micro_block(fb, b, cx, 0, hnow, 'h_held')
     if strike_hold:
         sk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(0))
         fb.op('JNull', reg=sk, offset='h_sh_no')
         sq = fb.reg(cx.t('f64'))
         fb.op('SafeCast', dst=sq, src=sk)
-        fb.op('Sub', dst=sq, a=b.field(_state(fb, b, cx), 'time'), b=sq)
+        fb.op('Sub', dst=sq, a=hnow, b=sq)
         fb.op('JSGt', a=sq, b=b.const('f64', 2 * STRIKE_T), offset='h_sh_no')
         fb.op('JAlways', offset='h_held')
         fb.label('h_sh_no')
-        _campaign_owned(fb, b, cx, 0, b.field(_state(fb, b, cx), 'time'), 'h_held', 'h_co_no')
+        _campaign_owned(fb, b, cx, 0, hnow, 'h_held', 'h_co_no')
         fb.label('h_co_no')
     if name == 'reposition':  # the siege position (spos.py) holds the army: micro's walk back to the village waits
-        stt = fb.reg(cx.t('f64'))
-        fb.op('Mov', dst=stt, src=b.field(_state(fb, b, cx), 'time'))
-        spos_owned(fb, b, cx, 0, stt, 'h_so_no')
+        spos_owned(fb, b, cx, 0, hnow, 'h_so_no')
         fb.op('JAlways', offset='h_held')
         fb.label('h_so_no')
     mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(0))
     fb.op('JNull', reg=mv, offset='h_chk_d')
     q = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=q, src=mv)
-    fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
+    fb.op('Sub', dst=q, a=hnow, b=q)
     fb.op('JSGte', a=q, b=b.const('f64', OUR_HOLD_T), offset='h_chk_d')
     fb.label('h_held')
     fb.op('Bool', dst=skip, value=True)
@@ -827,6 +842,7 @@ def _repos_pre(cx, helpers, fb, b, args, skip):
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='chk_d')
     fb.label('rp_nfl')
+    deploy_micro_block(fb, b, cx, army, now, 'reposition', None, 'rp_skip')
     et_t = cx.code.types[args[2]].definition.fields[0].type.value
     tg = fb.reg(et_t)
     fb.op('JNull', reg=2, offset='chk_d')
@@ -925,11 +941,18 @@ def _repos_micro_guard(cx, helpers, new_ids, um):
     fb.op('Mov', dst=ae, src=2)
     ix = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ix, value=3)
+    fb.op('JEq', a=ix, b=b.const('i32', repos_i), offset='rg_ni')
+    fb.op('JEq', a=ix, b=b.const('i32', flee_i), offset='rg_ni')
+    fb.op('JNotEq', a=ix, b=b.const('i32', atk_i), offset='rg_d')
+    fb.label('rg_ni')
+    now = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    ship_micro_block(fb, b, cx, 2, now, 'rg_held')
     fb.op('JEq', a=ix, b=b.const('i32', repos_i), offset='rg_rep')
     fb.op('JEq', a=ix, b=b.const('i32', flee_i), offset='rg_flee')
-    fb.op('JNotEq', a=ix, b=b.const('i32', atk_i), offset='rg_d')
     atg = fb.reg(atk_t)
     fb.op('EnumField', dst=atg, value=3, construct=atk_i, field=0)
+    deploy_micro_block(fb, b, cx, 2, now, 'attack', atg, 'rg_held')
     ata = b.as_a(atg, 'ent.Army', 'rg_d')
     ate = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ate, src=ata)
@@ -975,8 +998,7 @@ def _repos_micro_guard(cx, helpers, new_ids, um):
                                         ('a', ae), ('k', 'reposition')])
     fb.op('JAlways', offset='rg_held')
     fb.label('rg_ro_no')
-    now = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    deploy_micro_block(fb, b, cx, 2, now, 'reposition', None, 'rg_held')
     q = fb.reg(cx.t('f64'))
     sk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strk'), fb.dyn(ae))
     fb.op('JNull', reg=sk, offset='rg_sh_no')
@@ -1020,6 +1042,7 @@ def _repos_micro_guard(cx, helpers, new_ids, um):
     # and stamp `floid[army]` with the army's current order (or faction sentinel) so fresh retreats stay protected.
     fopp = fb.reg(fopp_t)
     fb.op('EnumField', dst=fopp, value=3, construct=flee_i, field=1)
+    deploy_micro_block(fb, b, cx, 2, now, 'flee', fopp, 'rg_held')
     fb.op('JNull', reg=fopp, offset='rg_fl0')
     fb.op('JSGt', a=b.field(fopp, 'length'), b=b.const('i32', 0), offset='rg_d')
     fb.label('rg_fl0')

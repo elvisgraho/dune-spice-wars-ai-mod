@@ -477,6 +477,11 @@ def _emit_raze(c):
     fb.op('Incr', dst=dfg)
     fb.op('JAlways', offset='dr')
     fb.label('dr_in_ok')
+    # Skip drop-zone Move(be) / ArmySiege(be) for units whose attacks cannot hit the Main Base (e.g. AA-only C_Frigate).
+    dr_atk = b.field(dx_, 'attacks')
+    fb.op('JNull', reg=dr_atk, offset='dr_ca_ok')
+    fb.op('JFalse', cond=b.call('ent.comp.AttackComponent.canAttack', dr_atk, be), offset='dr')
+    fb.label('dr_ca_ok')
     # Enter the base's drop zone (the wave's objective is the base); skip for long-range artillery (> 80) or deployed
     # units so C_Drone never marches from safe d=88 into point-blank gun fire.
     f_lr = b.const('f64', BC_LONGRANGE_R)

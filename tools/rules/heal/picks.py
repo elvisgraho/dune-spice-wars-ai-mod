@@ -8,6 +8,7 @@ from rules.leave import occ_keeper
 from rules.heal.homespare import home_spare, clear_idle_alarm
 from rules.heal.defdiv import build_defdiv
 from rules.worm import _worm_starving
+from rules.shipbrain import SHIP_AF_LOCK_MAP, SHIP_FRIG_FLEE, SHIP_LIGHT_FLEE, SHIP_RET_TTL
 
 COUP_BASE_HP = 0.06  # 6% (~2,400 HP): dying enemy Main Base — hold campaign/raze unit in combat to finish faction
 COUP_BASE_R = 135.0  # max distance from dying enemy Main Base for coup-de-grâce Resupply hold
@@ -833,6 +834,13 @@ def no_regen_heal(cx, helpers, new_ids):
     zi, one = b.const('i32', 0), b.const('i32', 1)
     full = _ratio(fb, b, 1)
     sr = fb.reg(cx.t('f64'))
+    stay_hp = fb.reg(cx.t('f64'))
+    stay_g = _ratio(fb, b, LIFE_CRIT)
+    stay_f = _ratio(fb, b, SHIP_FRIG_FLEE)
+    stay_s = _ratio(fb, b, SHIP_LIGHT_FLEE)
+    shpaf_m = _global_map(fb, b, cx, SHIP_AF_LOCK_MAP)
+    shpaf_ttl = b.const('f64', SHIP_RET_TTL)
+    shpaf_q = fb.reg(cx.t('f64'))
     b.loop_head('l')
     fb.op('JSLte', a=i, b=zi, offset='end')
     fb.op('Sub', dst=i, a=i, b=one)
@@ -849,6 +857,22 @@ def no_regen_heal(cx, helpers, new_ids):
                                           ('src', 'resupply')])
     fb.op('JAlways', offset='l')
     fb.label('nwh')
+    # Exempt shpaf-locked deployed C_Frigate_Deployed from Resupply (Resupply would auto-undeploy it).
+    fb.op('JFalse', cond=b.call('ent.Unit.isDeployed', a), offset='nsaf')
+    _age(fb, b, cx, shpaf_m, a, b.field(_state(fb, b, cx), 'time'), 'nsaf', dst=shpaf_q)
+    fb.op('JSGte', a=shpaf_q, b=shpaf_ttl, offset='nsaf')
+    b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+    fb.op('JAlways', offset='l')
+    fb.label('nsaf')
+    # Ship/frigate stay HP floor: frigates disengage at SHIP_FRIG_FLEE (0.50), light ships at SHIP_LIGHT_FLEE (0.42).
+    fb.op('Mov', dst=stay_hp, src=stay_g)
+    fb.op('JFalse', cond=b.call('ent.Unit.isFrigate', a), offset='st_ns_f')
+    fb.op('Mov', dst=stay_hp, src=stay_f)
+    fb.op('JAlways', offset='st_ns_d')
+    fb.label('st_ns_f')
+    fb.op('JFalse', cond=b.call('ent.Unit.isShip', a), offset='st_ns_d')
+    fb.op('Mov', dst=stay_hp, src=stay_s)
+    fb.label('st_ns_d')
     # a base-campaign army (armyclaims._campaign_owned: ring / raze / strike claim) stays out of this Resupply / pick: its heal
     # target, the worm flee and this pick each re-Moved Harkonnen's 22908 at full supply (heal at dead Village 1167, g2010-2220,
     # match 152618), undoing the campaign's Moves. It goes only when dying (< LIFE_CRIT) or starving (supply share <
@@ -862,7 +886,7 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.label('bc_co')
     _campaign_owned(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'bc_own', 'bc_go')
     fb.label('bc_own')
-    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='bc_sup')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=stay_hp, offset='bc_sup')
     _coup_base_hold(fb, b, cx, a, 'bc_ok', 'bc_go')
     fb.label('bc_sup')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='bc_ok')
@@ -898,7 +922,7 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.label('cp_own')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a)),
           offset='cp_go')
-    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='cp_stay')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=stay_hp, offset='cp_stay')
     _release_owner(fb, b, cx, helpers, a, 'heal', b.const('f64', P_HEAL))
     fb.op('JAlways', offset='cp_go')
     fb.label('cp_stay')
@@ -942,7 +966,7 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.op('SafeCast', dst=dkq, src=dkv)
     fb.op('Sub', dst=dkq, a=b.field(_state(fb, b, cx), 'time'), b=dkq)
     fb.op('JSGt', a=dkq, b=b.const('f64', DR_HOLD_T), offset='dk_go')
-    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='dk_sup')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=stay_hp, offset='dk_sup')
     _coup_base_hold(fb, b, cx, a, 'dk_hold', 'dk_go')
     fb.label('dk_sup')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='dk_hold')
@@ -994,7 +1018,7 @@ def no_regen_heal(cx, helpers, new_ids):
     # sent off alone to heal (user: armies running away lose more than fighting; match 2026-10-24 late: 47 armies
     # died on their way to heal vs 41 on missions; Fremen's landed Annex of Tab-anim bled away one by one). A real
     # retreat is the fight retreat's, for the whole stack. Logs `stay` (a, hp%) per army per 30 s
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='st_go')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=stay_hp, offset='st_go')
     sto = b.call('ent.Entity.get_owner', a)
     fb.op('JNull', reg=sto, offset='st_go')
     # ... and only while at-war armies are within LOCAL: a fight with structures only (a village's turrets / guns)

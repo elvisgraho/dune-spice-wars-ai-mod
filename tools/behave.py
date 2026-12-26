@@ -56,6 +56,8 @@ from rules.stratlevers import strat_levers
 from rules.strand import build_patrol_gate, build_strand
 from rules.memory import build_danger, build_memory, harvest_fields, harvest_flee
 from rules.deploy import build_aa_gate, build_ability_gate, build_air, build_undeploy
+from rules.deployunits import build_deployunits
+from rules.shipbrain import build_ship_ability_gate, build_ship_tick
 from rules.peace import build_force_peace, build_peace_gate, build_treaty_scope
 from rules.standpact import build_stand_pact
 from rules.dipobs import build_dip_observer
@@ -448,10 +450,12 @@ def _install(cx, helpers, new_ids):
     report.update(build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids))
     report.update(build_rpoint(cx, helpers, threat, new_ids))  # rules/rally.py: recruits not delivered into a lost fight
     air = build_air(cx)  # rules/deploy.py: at-war flying armies near a unit (what an installed F_Special_2 can hit)
+    helpers['air'] = air  # rules/deployunits.py: Fremen F_Special AA deploy / undeploy
     new_ids.add(air)
     undeploy = build_undeploy(cx, helpers, air)
     report.update(build_ability_gate(cx, new_ids))
     report.update(build_aa_gate(cx, helpers, air, new_ids))
+    report.update(build_ship_ability_gate(cx, helpers, new_ids))  # rules/shipbrain/: composes on top of aa-gate
     report.update(build_pannex_gate(cx, helpers, new_ids))  # rules/pannex.py: vanilla's PeacefullyAnnex gated
     report.update(build_ops_block(cx, helpers, new_ids))  # rules/ops.py: vanilla launches no military op
     report.update(build_ops_gate(cx, helpers, new_ids))  # rules/ops.py: siege orders carry no op lists
@@ -530,7 +534,9 @@ def _install(cx, helpers, new_ids):
     # fell to vanilla's Resupply trip, 400-900 away, while M counted it); below the floor vanilla heals it
     bkfree = build_free(cx, pw, BC_DEP_LIFE, BC_DEP_SUP)
     bkcamp = build_bk_campaign(cx, helpers, pw, bkfree, new_ids)  # rules/bkcamp/: stage 3 campaign (muster / go / regroup)
-    new_ids.add(bkcamp)
+    shipbrain = build_ship_tick(cx, helpers, new_ids)  # rules/shipbrain/: ship & frigate survival, abilities, Altar gear
+    depunits = build_deployunits(cx, helpers, new_ids)  # rules/deployunits.py: ground deployables (Artillery, Repair, AA)
+    new_ids.update({bkcamp, shipbrain, depunits})
     new_ids.update({bkill, victory, bkprop, pdec})
     # Play order per faction tick (wrapped by gate_tick below so VANILLA_FACTIONS skip the whole chain).
     # Build order matters too: register executors above before build_goals reads them inline here;
@@ -549,7 +555,7 @@ def _install(cx, helpers, new_ids):
         # 4. Pair decisions (one diplomatic decision per pair, after every producer above)
         pdec,
         # 5. Strategic posture, campaigns, combat picks, and economy cleanup (akeep before raid; hunt/raid claim armies)
-        bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops,
+        shipbrain, depunits, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops,
         # 6. Group focus owns its detachment before strike recruits the remaining marchers.
         drain, astall, rsguard, sengage, focus, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker,
         # 7. Diagnostics, combat observer flush, and map sweep at the end (stub here; install_sweep swaps in the real sweep last)
@@ -570,6 +576,8 @@ def _install(cx, helpers, new_ids):
     report.update(build_council_observer(cx, helpers, new_ids))  # rules/council.py: `cnf` `cnr` `cnv` rows at each council's close (observer only)
     report.update(build_council_speaker_observer(cx, helpers, new_ids))  # rules/councilspk.py: the Speaker rerolls LossOfRights while it holds a charter
     report['undeploy'] = 1
+    report['shipbrain'] = 1
+    report['deployunits'] = 1
     report['raid'] = 1
     report['bunker-split'] = 1
     report['annex-wait'] = build_annex_wait(cx, helpers, new_ids)

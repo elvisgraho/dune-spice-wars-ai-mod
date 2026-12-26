@@ -142,6 +142,8 @@ def build_spos(cx, helpers, cover):
     fb.op('JNull', reg=units, offset='o')
     un = b.field(units, 'length')
     a = _army_loop(fb, b, units, un, j, 'a', 'o')
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', a), offset='a')
+    fb.op('JTrue', cond=b.call('ent.Unit.isInDeployLock', a), offset='a')
     fb.op('Mov', dst=ae, src=a)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, tgt), b=lim, offset='a')
     _unstick(fb, b, cx, helpers, fac, t, ph, a, ae, tgt, maps, sp_args, 'cov', 'a')

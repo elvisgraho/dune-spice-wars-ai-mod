@@ -36,9 +36,54 @@ Logs `undeploy` (a army, ok, nm = blocks removed, sup, air = flying hostiles in 
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 
-NO_ENEMY = 1 << 20  # order balance returned instead of vanilla's 1.0 "no enemy power": above every ability threshold
-UNDEPLOY_GAP = 20   # s between two undeploy attempts on one army (bounds an install / undeploy loop)
-UNIT_TGT = 3        # DisplayTarget construct Unit(u) (moveBlockedByAbility / tryUseOrderAbilities)
+NO_ENEMY = 1 << 20   # order balance returned instead of vanilla's 1.0 "no enemy power": above every ability threshold
+UNDEPLOY_GAP = 20    # s between two undeploy attempts on one army (bounds an install / undeploy loop)
+UNIT_TGT = 3         # DisplayTarget construct Unit(u) (moveBlockedByAbility / tryUseOrderAbilities)
+AA_DEPLOY_R = 95.0   # Fremen F_Special_2 install radius (hysteresis vs AA_UNDEPLOY_R)
+AA_UNDEPLOY_R = 135.0  # Fremen F_Special_2 undeploy radius (40u hysteresis deadband)
+REP_ELITE_R = 35.0   # V_Elite repair station aura radius (Medium_Range)
+REP_NUWA_R = 50.0    # V_Hero_1 Nuwa repair station aura radius (Long_Range)
+REP_GATE_HP = 0.45   # min lifeRatio to allow vanilla repair-station activation
+REP_NEED_HP = 0.95   # friendly Drone lifeRatio below which repair station is needed
+DRONE_FLAG = 23      # ent.Unit.hasFlag(u, 23): Drone unit bit
+
+
+def _get_drone_need_fn(cx, new_ids):
+    """Cached standalone HL fn: `(fac: Faction, center: Entity, r: f64, hp_thr: f64) -> i32`.
+    Counts live friendly non-harvester Drones (`hasFlag(23)`) within `r` of `center` that are damaged
+    (`< hp_thr`) or actively fighting (`isFighting`)."""
+    fid = cx.__dict__.get('_aimod_drone_need')
+    if fid is not None:
+        new_ids.add(fid)
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('f64')], cx.t('i32'))
+    b = B(fb)
+    cnt = b.const('i32', 0)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    arr, alen = _my_armies(fb, b, 0, 'end')
+    i = fb.reg(cx.t('i32'))
+    xe = fb.reg(cx.t('ent.Entity'))
+    flag = b.const('i32', DRONE_FLAG)
+    x = _army_loop(fb, b, arr, alen, i, 'loop', 'end')
+    fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='loop')
+    fb.op('Mov', dst=xe, src=x)
+    fb.op('JEq', a=xe, b=1, offset='loop')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasFlag', x, flag), offset='loop')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', xe, 1), b=2, offset='loop')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', xe), offset='hit')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', xe), b=3, offset='loop')
+    fb.label('hit')
+    fb.op('Incr', dst=cnt)
+    fb.op('JAlways', offset='loop')
+    fb.label('end')
+    fb.end_try(g)
+    fb.op('Ret', ret=cnt)
+    fid = fb.build()
+    cx.__dict__['_aimod_drone_need'] = fid
+    new_ids.add(fid)
+    return fid
 
 
 def build_ability_gate(cx, new_ids):
@@ -96,13 +141,16 @@ def build_air(cx):
 
 
 def build_aa_gate(cx, helpers, air, new_ids):
-    """Wrap AIOrder.useAbilities' canUseAbilityOn call: FSpecialInstall needs an at-war flying army within AA_R of
-    the unit (see module doc)."""
+    """Wrap AIOrder.useAbilities' canUseAbilityOn call:
+    - FSpecialInstall needs an at-war flying army within AA_DEPLOY_R (95u) of the unit (logs `aagate` per 30 s).
+    - VEliteInstall / V_Hero_1_Skill: refuse if unit is already deployed (kills vanilla's 10 s toggle-OFF bug),
+      has lifeRatio < REP_GATE_HP (0.45), or has 0 friendly damaged/fighting Drones within 35u / 50u."""
     orig = cx.fn('logic.faction.AbilityManager.canUseAbilityOn')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
     if len(args) != 5 or ft.ret.value != cx.t('bool') or args[1] != cx.t('String'):
         raise ValueError('aa-gate: canUseAbilityOn(mgr, id, args, ?, ?) -> Bool expected')
+    drone_need = _get_drone_need_fn(cx, new_ids)
     fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
     b = B(fb)
     res = fb.reg(cx.t('bool'))
@@ -110,8 +158,20 @@ def build_aa_gate(cx, helpers, air, new_ids):
     guard = fb.try_()
     fb.op('JFalse', cond=res, offset='end')
     fb.op('JNull', reg=1, offset='end')
-    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('FSpecialInstall'))), b=b.const('i32', 0),
-          offset='end')
+    zi = b.const('i32', 0)
+    kind_i = fb.reg(cx.t('i32'))  # 1 = FSpecialInstall, 2 = VEliteInstall, 3 = V_Hero_1_Skill
+    fb.op('Mov', dst=kind_i, src=zi)
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('FSpecialInstall'))), b=zi, offset='chk_ve')
+    fb.op('Mov', dst=kind_i, src=b.const('i32', 1))
+    fb.op('JAlways', offset='src_ok')
+    fb.label('chk_ve')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('VEliteInstall'))), b=zi, offset='chk_vh')
+    fb.op('Mov', dst=kind_i, src=b.const('i32', 2))
+    fb.op('JAlways', offset='src_ok')
+    fb.label('chk_vh')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('V_Hero_1_Skill'))), b=zi, offset='end')
+    fb.op('Mov', dst=kind_i, src=b.const('i32', 3))
+    fb.label('src_ok')
     srcd = fb.get(2, 'src')
     fb.op('JNull', reg=srcd, offset='end')
     dt = b.cast(srcd, 'DisplayTarget')
@@ -126,12 +186,27 @@ def build_aa_gate(cx, helpers, air, new_ids):
     fb.op('Mov', dst=ue, src=u)
     fac = b.call('ent.Entity.get_owner', ue)
     fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNotEq', a=kind_i, b=b.const('i32', 1), offset='rep_chk')
     na = fb.reg(cx.t('i32'))
-    fb.op('Call3', dst=na, fun=air, arg0=fac, arg1=ue, arg2=b.const('f64', AA_R))
-    fb.op('JSGt', a=na, b=b.const('i32', 0), offset='end')
+    fb.op('Call3', dst=na, fun=air, arg0=fac, arg1=ue, arg2=b.const('f64', AA_DEPLOY_R))
+    fb.op('JSGt', a=na, b=zi, offset='end')
     fb.op('Bool', dst=res, value=False)  # nothing it could shoot: no install
     _throttle(fb, b, cx, 'aagate', ue, 30, 'end')
     _log_ev(fb, b, cx, helpers, 'aagate', [('f', fb.get(fac, 'kind')), ('a', ue)])
+    fb.op('JAlways', offset='end')
+    fb.label('rep_chk')
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', u), offset='rep_deny')  # kills 10s toggle-OFF bug
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ue), b=_ratio(fb, b, REP_GATE_HP), offset='rep_deny')
+    rep_r = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rep_r, src=b.const('f64', REP_ELITE_R))
+    fb.op('JNotEq', a=kind_i, b=b.const('i32', 3), offset='rep_cnt')
+    fb.op('Mov', dst=rep_r, src=b.const('f64', REP_NUWA_R))
+    fb.label('rep_cnt')
+    nd = fb.reg(cx.t('i32'))
+    fb.op('Call4', dst=nd, fun=drone_need, arg0=fac, arg1=ue, arg2=rep_r, arg3=_ratio(fb, b, REP_NEED_HP))
+    fb.op('JSGt', a=nd, b=zi, offset='end')
+    fb.label('rep_deny')
+    fb.op('Bool', dst=res, value=False)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
@@ -180,7 +255,7 @@ def build_undeploy(cx, helpers, air):
     ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae, src=a)
     na = fb.reg(cx.t('i32'))
-    fb.op('Call3', dst=na, fun=air, arg0=fac, arg1=ae, arg2=b.const('f64', AA_R))
+    fb.op('Call3', dst=na, fun=air, arg0=fac, arg1=ae, arg2=b.const('f64', AA_UNDEPLOY_R))
     fb.op('JSLte', a=na, b=zi, offset='go')  # an anti-air turret with nothing flying in reach: useless installed
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='army')
     fb.op('JFalse', cond=b.call('ent.Army.isInHostileZone', a), offset='army')
