@@ -14,6 +14,9 @@ import json
 import math
 from pathlib import Path
 
+import matchoutcome
+import strategypairs
+
 CENSUS_S = 240  # s: the army census reads the last this many seconds of `aw` scans
 FAST_S = 5  # s: a siege cancelled this soon after its order died at launch
 
@@ -118,7 +121,7 @@ def siege_fire(events):
     return out
 
 
-def scorecard(events):
+def scorecard(events, launch=None, session_rows=None):
     out = []
     facs = sorted({_f(e) for e in events if e.get('e') == 'snap'})
     sieges, dead = siege_outcomes(events)
@@ -295,7 +298,7 @@ def scorecard(events):
         out.append('== siege fire (`sfire` rows, rules/sdiag.py): per target, our life lost per second against the forecast cover, '
                    'target life lost per army-second')
         out.extend(fire)
-    live = livecheck(events)
+    live = livecheck(events, launch, session_rows)
     if live:
         out.append('== live checks (progress.md; descriptive counts, no thresholds)')
         out.extend('  ' + x for x in live)
@@ -887,8 +890,8 @@ def _live_consistency(ev):
     """Step 3 exit check, judged from the logged rows only (no plan row exists yet, so the chosen action and the
     forgone gain are not read here). Double response: one offer (receiver, sender, `ot`) answered by two different acts
     (accept, refuse, cancel; a failed confirm and its retry refusal are not answers), or two acting `pdec` rows (war / truce /
-    force) on one pair at one game second. Contradictory declaration: a declared `dwar` that sent / accepted a treaty offer
-    within 120 s before, that has no `pdec` act war of the same pair at the same game second (a path that skips the pair
+    force) on one directed pair at one game second. Contradictory declaration: a declared `dwar` that sent / accepted a treaty offer
+    within 120 s before, that lacks a matching `pdec` act war while under verified mod control (a path that skips the pair
     decision), or whose `pdec` stance `st` is 2 (a partner). Breaking an open treaty for a war is not one (every declared
     war ends the pair's treaties and has `st0` Peace): it is listed as info, per war the `pdec` why, the treaty's age
     and whether we bought that treaty (a `pdec` act force on the pair since it started). `unrouted
@@ -928,12 +931,12 @@ def _live_consistency(ev):
     acts = collections.defaultdict(list)
     for e in ev['pdec']:
         if e.get('act') in ('war', 'truce', 'force'):
-            acts[(pair(e.get('f'), e.get('to')), _g(e))].append(e)
+            acts[(e.get('f'), e.get('to'), _g(e))].append(e)
     pass2 = [v for v in acts.values() if len(v) > 1]
 
     # contradictory declaration
     offer, partner, bad, broke = [], [], [], []
-    decs = [d for d in ev['pdec'] if d.get('act') == 'war']
+    missing, unassigned = 0, collections.Counter()
     for e in ev['dwar']:
         if _n(e.get('r')) != 1:
             continue
@@ -942,13 +945,19 @@ def _live_consistency(ev):
                    for d in ev['dsend'])
         got = any(treaty(d) and d.get('act') == 'confirm' and _n(d.get('r')) == 1 and pair(d.get('f'), d.get('from')) == p
                   and 0 <= g - _g(d) <= 120 for d in ev['dans'])
-        dec = [d for d in decs if d.get('f') == e.get('f') and d.get('to') == e.get('to') and abs(_g(d) - g) < 1]
+        dec, ctrl, off, attributable = strategypairs.declaration_context(e, ev['decisions'], ev['launch'], ev['ai_off'])
         span = next((a for a, b in spans.get(p, ()) if a <= g <= b), None)
+        missing_decision = not dec and attributable is True
+        if missing_decision:
+            missing += 1
+        elif not dec:
+            unassigned['AI off' if off else ctrl] += 1
         if sent or got:
             offer.append(e)
-        if dec and any(_n(d.get('st')) == 2 for d in dec):
+        on_partner = any(_n(d.get('st')) == 2 for d in dec)
+        if on_partner:
             partner.append(e)
-        if not dec or sent or got or any(_n(d.get('st')) == 2 for d in dec):
+        if missing_decision or sent or got or on_partner:
             bad.append(e)
         if span is not None:
             age = next(((_n(d.get('age')) or 0) / 100 for d in ev['dtend'] if pair(d.get('f'), d.get('to')) == p and abs(_g(d) - g) < 1), None)
@@ -956,7 +965,7 @@ def _live_consistency(ev):
                          for d in ev['pdec'])
             broke.append(f"{e.get('f')}->{e.get('to')} g{int(g)} {dec[0].get('why') if dec else 'no pdec'} age {int(age) if age is not None else '?'}s "
                          f"bought {'y' if bought else 'n'}")
-    declared = {(pair(e.get('f'), e.get('to')), int(_g(e))) for e in ev['dwar']}
+    declared = {(pair(e.get('f'), e.get('to')), _g(e)) for e in ev['declarations']}
     unrouted = {}
     if ev['dstat']:  # every status change: a war (st1 War) with no `dwar` of the pair within a second took another path
         wars = [(d, 'st1') for d in ev['dstat']]
@@ -1014,9 +1023,11 @@ def _live_consistency(ev):
         return f' [{label} {items[0]}]' if items else ''
     first = lambda xs: [eg(e) for e in xs[:1]]
     stale = len(kept) + len(issued) + len(strikes)
+    other = ', '.join(f'{k} {v}' for k, v in sorted(unassigned.items()))
+    scope = f'| missing decision outside verified mod control {other} ' if other else ''
     return [f'plan consistency: double response {len(twice) + len(pass2)} (offer answered twice {len(twice)}, pair acted twice in a pass {len(pass2)}) '
-            f'| contradictory declaration {len(bad)} (after an offer sent/accepted {len(offer)}, on a partner {len(partner)}, no pair decision {len([e for e in bad if e not in offer and e not in partner])}) '
-            f'| unrouted war {len(unrouted)} '
+            f'| contradictory declaration {len(bad)} (after an offer sent/accepted {len(offer)}, on a partner {len(partner)}, no pair decision {missing}) '
+            f'{scope}| unrouted war {len(unrouted)} '
             f'| stale offensive command {stale} (order kept after peace {len(kept)}, issued under peace {len(issued)}, strike under peace {len(strikes)}); '
             f'bcamp (tf) not judged, forgone gain only as pdec lost / hold'
             + ex('offer', [f'{k[1]}->{k[0]} ot{int(_n(k[2]) or 0)} {"/".join(a for _, a in v)}' for k, v in twice[:1]])
@@ -1188,13 +1199,30 @@ LIVE_KINDS = ('wflee', 'wsafe', 'weaten', 'rot', 'bcamp', 'bkill', 'vplan', 'opi
               'opvan', 'dlead', 'order', 'stop', 'strike', 'dbrk', 'dstat', 'rpon', 'rpoff', 'rpblk', 'dtru', 'hadd', 'tpay')
 
 
-def livecheck(events):
+def livecheck(events, launch=None, session_rows=None):
     """Compact per-area summaries of the rows the live checks of progress.md ask for (`mod log`, `mod log --score`)."""
     ev = {k: [] for k in LIVE_KINDS}
     for e in events:
         if e.get('e') in ev:
             ev[e['e']].append(e)
     ev['gmax'] = [max((_g(e) for e in events), default=0)]
+    # A filtered status change still needs its declaration. A filtered declaration
+    # still needs its decision and the actor's control history from this session.
+    ev.update(launch=launch, decisions=[], declarations=[], ai_off=[])
+    if ev['dwar'] or ev['dstat'] or ev['dbrk']:
+        toggles = []
+        for r in events if session_rows is None else session_rows:
+            if r.get('e') not in ('pdec', 'dwar', 'call'):
+                continue
+            if r.get('_validation_errors') or r.get('_parse', 'full') != 'full':
+                continue
+            if r.get('e') == 'pdec' and r.get('act') == 'war':
+                ev['decisions'].append(r)
+            elif r.get('e') == 'dwar' and _n(r.get('r')) == 1:
+                ev['declarations'].append(r)
+            elif r.get('e') == 'call' and str(r.get('fn')).endswith('set_isAI'):
+                toggles.append(dict(r, _validation_errors=[]))
+        ev['ai_off'] = matchoutcome.ai_off_periods(toggles)
     out = []
     for fn in (_live_worm, _live_rot, _live_basekill, _live_victory, _live_oppress, _live_construction, _live_liberate,
                _live_war, _live_diplomacy, _live_choam, _live_council, _live_survival, _live_misc_rows,

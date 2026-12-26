@@ -1064,7 +1064,8 @@ def cmd_log(args):
         print('DATA WARNING: ' + '; '.join(provenance['issues'] + (['invalid UTF-8; original bytes preserved'] if decode_errors else [])))
     if args.score:
         import scorecard
-        print(scorecard.scorecard([e for e in selected if not e['_validation_errors'] and e.get('_parse', 'full') == 'full']))
+        session_rows = prepared if args.session is None else [e for e in prepared if e['_session'] == args.session]
+        print(scorecard.scorecard([e for e in selected if logdata.usable(e)], logarchive.launch_facts(provenance), session_rows))
     elif args.around:
         print(aireport.around(selected, aireport.parse_clock(args.around), args.window, args.faction,
                               include_noisy=bool(args.event)))

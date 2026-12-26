@@ -43,6 +43,14 @@ def truce(g=850.5, sender=S, to=H, accept_row=True):
 
 
 class Attribution(unittest.TestCase):
+    def test_partial_log_keeps_all_seats_and_decodes_mixed_proposals(self):
+        rows = [row('dwar', 50, 1, f='Ecaz', to='Vernius', r=1),
+                row('dtrt', 80, 2, f='Vernius', to='Corrino', k='TradeAgreement')]
+        pairs = sp.pair_histories(rows)['pairs']
+        self.assertEqual(pairs['Ecaz|Vernius']['attempts'][0]['f'], 'Ecaz')
+        self.assertEqual(pairs['Corrino|Vernius']['treaties'][0]['k'], 'TradeAgreement')
+        self.assertEqual(sp._proposal_kinds(4 | 32 | 64 | 128), ['bk', 'break', 'stand', 'pledge'])
+
     def test_a_forced_peace_is_attributed_to_the_sender_whatever_the_row_order(self):
         rows = forced()
         for seed in range(6):

@@ -580,7 +580,7 @@ def build_force_peace(cx, helpers):
     break treaties at no Landsraad cost, the Influence is wasted):
     - a village we gave up (map `dhl`: aimod_defend judged it hopeless < 30 s ago, or `rlygu`: the rally conceded it <
       RALLY_COOL ago): PK_FORCE, only for a faction that can impose a Non-aggression Pact (attribute Allow_PeaceForce:
-      Atreides, Lady Jessica), with the structure (`pps`). A main base is never hopeless there (`aimod_defend`), so this
+      Atreides, Lady Jessica), with the structure (`pps5`). A main base is never hopeless there (`aimod_defend`), so this
       alone never helped a besieged base: killplan 211827, Atreides' Arrakeen razed g1530-2316 with no offer sent;
     - our MAIN BASE (the coalition break, AI-POLICY "Own base under a coalition"): of the factions besieging it, the one
       with the cheapest pact quote (`pairs._pact_quote`, a gap under 1 Influence is a tie) and, on a tie, the farthest

@@ -36,16 +36,34 @@ from collections import Counter, defaultdict
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import matchoutcome  # noqa: E402
 
-VERSION = 3
+VERSION = 4
+FACTIONS = matchoutcome.FACTIONS  # also used by tradeledger's snapshot index
 TOL = 0.01                    # game seconds: rows of one tick carry the same g (ticks are >= 0.04 s apart)
 GRACE_DAYS = 10.0             # Diplomacy_DiplomaticStatusChange_GracePeriod_Days
 DAY_S = 30.0                  # game seconds per game day (tools/rules/bkstate.py DAY)
 R_SUCCESS, R_PEACE_GRACE, R_WAR_GRACE = 1, 28, 29
-PROPOSAL_BITS = ((1, 'dmz'), (2, 'pguard'), (4, 'bk'), (8, 'coalition'), (16, 'force'))
+PROPOSAL_BITS = ((1, 'dmz'), (2, 'pguard'), (4, 'bk'), (8, 'coalition'), (16, 'force'),
+                 (32, 'break'), (64, 'stand'), (128, 'pledge'))
 ACTIVE_PLANS = ('intervene', 'disrupt')
 DIPLO_KINDS = ('dsend', 'dans', 'dstat', 'dtrt', 'dtend', 'dbrk', 'dwar', 'peace', 'pdec', 'fpeace', 'dlead', 'cnr', 'cnv',
                'cnf', 'stop', 'vheg', 'bthreat', 'rpblk', 'vdec', 'vplan', 'win')
-FACTIONS = ('Atreides', 'Harkonnen', 'Fremen', 'Smugglers', 'Corrino')
+
+
+def control_of(launch, faction):
+    """Only the recorded launch identifies which seats used the mod."""
+    ctrl = (((launch or {}).get('setup') or {}).get('controls') or {}).get(faction)
+    return ctrl if isinstance(ctrl, str) and ctrl else 'unknown'
+
+
+def declaration_context(war, decisions, launch, ai_off):
+    """Join a successful declaration to the acting seat and its own war decisions within one game second."""
+    f, to, g = war.get('f'), war.get('to'), _num(war.get('g'))
+    matches = [p for p in decisions if p.get('f') == f and p.get('to') == to and g is not None
+               and _num(p.get('g')) is not None and abs(p['g'] - g) <= 1.0]
+    ctrl = control_of(launch, f)
+    off = g is not None and any(af == f and a <= g and (b is None or g < b) for af, a, b in ai_off)
+    attr = 'unknown' if ctrl == 'unknown' or g is None else (ctrl == 'mod' and not off)
+    return matches, ctrl, off, attr
 
 
 def _load_reasons():
@@ -82,7 +100,7 @@ def _did(v):
 
 
 def _proposal_kinds(mask):
-    """Decode pdec `live` / `lost` bitmask (LOG-CONTRACT.md: 1 dmz, 2 pguard, 4 bk, 8 coalition, 16 force)."""
+    """Decode the pdec `live` / `lost` bitmask, including simultaneous pact and war proposals."""
     m = _int(mask)
     return [name for bit, name in PROPOSAL_BITS if m & bit] if m and m > 0 else []
 
@@ -776,8 +794,9 @@ def pair_histories(rows, day_s=DAY_S, grace_days=GRACE_DAYS, trade_days=None, re
             for k in c['constrained']:
                 if k.get('interval'):
                     peace_intervals.append(k['interval'])
-    facs = sorted({x for r in ix.by.get('dstat', []) + ix.by.get('dsend', []) + ix.by.get('dans', []) + ix.by.get('pdec', [])
-                   for x in (r.get('f'), r.get('to'), r.get('from')) if x in FACTIONS})
+    facs = sorted({x for kind in ('dstat', 'dsend', 'dans', 'pdec', 'dwar', 'dtrt', 'dtend', 'dbrk')
+                   for r in ix.by.get(kind, ()) for x in (r.get('f'), r.get('to'), r.get('from'))
+                   if x in FACTIONS})
     pairs = {_pair(a, b): {'a': a, 'b': b, 'offers': [], 'draft_refusals': [], 'changes': [], 'attempts': [], 'waits': 0,
                            'treaties': [], 'views': {a: [], b: []}} for i, a in enumerate(facs) for b in facs[i + 1:]}
     for o in offers:

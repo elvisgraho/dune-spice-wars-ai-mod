@@ -850,12 +850,6 @@ def _all_ai_off_periods(rows):
     return sorted(out, key=lambda p: (p[1], p[0]))
 
 
-def _control_of(launch, faction):
-    """Control mode of `faction` from launch `setup.controls`; explicit `'unknown'` when absent."""
-    ctrl = (((launch or {}).get('setup') or {}).get('controls') or {}).get(faction)
-    return str(ctrl) if isinstance(ctrl, str) and ctrl else 'unknown'
-
-
 def _ai_off_overlap(ai_off, faction, g0, g1):
     """Total seconds of AI-off intervals for `faction` overlapping `[g0, g1]`."""
     if not _num(g0) or not _num(g1) or g1 <= g0:
@@ -871,7 +865,7 @@ def _ai_off_overlap(ai_off, faction, g0, g1):
 
 
 def _attribution_scope(launch, ai_off, faction, g0, g1):
-    ctrl = _control_of(launch, faction)
+    ctrl = strategypairs.control_of(launch, faction)
     off_s = round(_ai_off_overlap(ai_off, faction, g0, g1), 2)
     attr = 'unknown' if ctrl == 'unknown' else (ctrl == 'mod' and off_s == 0.0)
     return {'control': ctrl, 'ai_off_s': off_s, 'fault_attributable': attr}
@@ -885,10 +879,8 @@ def _declaration_checks(cut_rows, launch, ai_off):
         if r.get('e') != 'dwar' or r.get('r') != 1:
             continue
         f, to, g = r.get('f'), r.get('to'), r['g']
-        hit = next((p for p in pdecs if p.get('f') == f and p.get('to') == to and abs(p['g'] - g) <= 1.0), None)
-        ctrl = _control_of(launch, f)
-        off = any(af == f and a <= g and (b is None or g < b) for af, a, b in ai_off)
-        attr = 'unknown' if ctrl == 'unknown' else (ctrl == 'mod' and not off)
+        matches, ctrl, off, attr = strategypairs.declaration_context(r, pdecs, launch, ai_off)
+        hit = matches[0] if matches else None
         fault = False if hit else (True if attr is True else ('unknown' if attr == 'unknown' else False))
         out.append({'g': g, 'line': r['_line'], 'actor': f, 'target': to, 'has_pdec': bool(hit),
                     'pdec_line': hit['_line'] if hit else None, 'pdec_why': hit.get('why') if hit else None,
@@ -931,7 +923,7 @@ def _wait_traces(pairs, cut_rows, order_attr, launch, ai_off, final_g):
             'key': iv['key'], 'directed_pair': iv['directed_pair'], 'pair': iv['pair'],
             'actor': actor, 'target': target, 'change_id': iv['change_id'],
             'control': _attribution_scope(launch, ai_off, actor, g0, hi),
-            'target_control': _control_of(launch, target),
+            'target_control': strategypairs.control_of(launch, target),
             'peace': {'g': g0, 'line': iv['start_line'], 'category': iv['category'], 'truce_kind': iv['truce_kind'],
                       'truce_why': iv['truce_why'], 'truce_decision_line': iv['truce_decision_line'],
                       'initiated_by_actor': iv['initiated_by_actor'], 'grace_until_g': iv['grace_until_g'],

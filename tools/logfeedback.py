@@ -339,7 +339,7 @@ def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, or
     for sid in available or [1]:
         rows = [e for e in prepared if e['_session'] == sid]
         report = _single_report(rows, faction, event_kinds, crumbs if all_sessions <= 1 else None,
-                                entity=entity, order=order)
+                                entity=entity, order=order, launch=launch)
         report['session'] = sid
         report['strategy'] = strategy_section(rows, sid, source_sha256, None, schema, launch, sid == last_session)
         reports.append(report)
@@ -350,7 +350,7 @@ def analyze(events, faction=None, event_kinds=None, crumbs=None, entity=None, or
             'scope': {'faction': faction, 'events': event_kinds, 'entity': entity, 'order': order}}
 
 
-def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None):
+def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=None, order=None, launch=None):
     selected = [e for e in events if logdata.matches(e, faction, event_kinds, entity, order)]
     valid_selected = [e for e in selected if not e['_validation_errors'] and e.get('_parse', 'full') == 'full']
     timed = [e for e in valid_selected if time_of(e) is not None]
@@ -571,7 +571,7 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
                          'order_correlation': correlation, 'order_ids': {'available': order_ids, 'total': len(order_rows)},
                          'validation': logdata.audit(events), 'missing_game_clocks': len(missing_game_clock)},
             'cost': cost_summary(events),
-            'goals': goal_outcomes(valid_selected), 'livecheck': scorecard.livecheck(valid_selected),
+            'goals': goal_outcomes(valid_selected), 'livecheck': scorecard.livecheck(valid_selected, launch, events),
             'event_counts': dict(counts), 'event_bytes': dict(byte_counts),
             'factions': [{'name': f, **dict(c), 'end_reasons': {k[4:]: n for k, n in c.items() if k.startswith('end_')}}
                          for f, c in sorted(per_faction.items(), key=lambda pair: str(pair[0]))],

@@ -1,7 +1,7 @@
 """Pair decisions (docs/AI-POLICY.md): producers propose, one local dispatcher decides per directed pair.
 
 Producers write proposals (`propose`, pair map `pp<kind>`: other faction -> time): PK_DMZ (rules/dmz.py `aimod_dmz`),
-PK_GUARD (rules/dmz.py `aimod_pguard`, `pps`: village), PK_BKWAR / PK_TRUCE (rules/bkill.py `aimod_bkprop`),
+PK_GUARD (rules/dmz.py `aimod_pguard`), PK_BKWAR / PK_TRUCE (rules/bkill.py `aimod_bkprop`),
 PK_FORCE / PK_BREAK (rules/peace.py `aimod_fpeace`), PK_STAND (rules/standpact.py `aimod_spact`).
 
 `aimod_pdec` (build_pair_decide, every PD_T s per faction) reads proposals within PD_TTL, stance (`aimod_pstance`:
@@ -21,6 +21,7 @@ from rules.councilobj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: d
 from rules.commands import HOSTILE_ACTIONS, _move_to, _treason_target, _treason_log
 
 PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND, PK_PLEDGE = 1, 2, 3, 4, 5, 6, 7, 8
+SITE_KINDS = (PK_DMZ, PK_GUARD, PK_FORCE)
 PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coalition', PK_FORCE: 'force', PK_BREAK: 'break',
            PK_STAND: 'stand', PK_PLEDGE: 'pledge'}
 SP_FLOOR = 'spfl'  # faction -> the Influence its Standing pact proposal keeps (rules/standpact.py writes it, the dispatcher reads it)
@@ -291,8 +292,14 @@ def propose(fb, b, cx, fac, e, kind, t, village=None):
     """The producers' one write: faction `fac` proposes action `kind` against / to faction `e` at game time `t`
     (`village`: the structure the proposal is about, read back by the dispatcher's row)."""
     b.call('haxe.ds.ObjectMap.set', _pair_map(fb, b, cx, f'pp{kind}', fac), fb.dyn(e), fb.dyn(t))
-    if village is not None:
-        b.call('haxe.ds.ObjectMap.set', _pair_map(fb, b, cx, 'pps', fac), fb.dyn(e), fb.dyn(village))
+    if kind in SITE_KINDS:
+        sites = _pair_map(fb, b, cx, f'pps{kind}', fac)
+        if village is None:  # a coalition break can replace a village rescue on the same pair
+            b.call('haxe.ds.ObjectMap.remove', sites, fb.dyn(e))
+        else:
+            b.call('haxe.ds.ObjectMap.set', sites, fb.dyn(e), fb.dyn(village))
+    elif village is not None:
+        raise ValueError(f'No site map for proposal {kind}')
 
 
 def invalid_reason(fb, cx, dst):
@@ -535,7 +542,6 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     fb.op('JNull', reg=dm, offset='end')
     tm = b.field(fac, 'tradeManager')  # null: no offer can be made, wars can
     inf = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=inf, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     mp = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=mp, fun=fpow, arg0=fac, arg1=fac)
     rsv = inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64')))  # the council reserve (0: none), read once per pass
@@ -544,7 +550,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     pwk = {c: _pair_map(fb, b, cx, f'pw{c}', fac) for c in (WAR, TRUCE, FORCE)}
     pfn = {c: _pair_map(fb, b, cx, f'pf{c}', fac) for c in (WAR, TRUCE, FORCE)}
     pa0 = _pair_map(fb, b, cx, 'pa0', fac)  # the war wait on our armies in the victim's land (_armies_hold)
-    pto, pps, psh, lgm, pbk, ppt = (_pair_map(fb, b, cx, n, fac) for n in ('pto', 'pps', 'psh', 'pdl', 'pbk', 'ppt'))
+    sites = {k: _pair_map(fb, b, cx, f'pps{k}', fac) for k in SITE_KINDS}
+    pto, psh, lgm, pbk, ppt = (_pair_map(fb, b, cx, n, fac) for n in ('pto', 'psh', 'pdl', 'pbk', 'ppt'))
     dmn, dmc, dmo = (_pair_map(fb, b, cx, n, fac) for n in ('dmzn', 'dmzc', 'dmzo'))
     rpl = {k: _pair_map(fb, b, cx, f'rpl{k}', fac) for k in (PK_DMZ, PK_GUARD, PK_BKWAR)}  # the `rpblk` throttle per pair and src
     ban = fb.reg(cx.t('bool'))
@@ -589,6 +596,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     fb.op('Add', dst=live, a=live, b=b.const('i32', 1 << (PK_PLEDGE - 1)))
     fb.label(no_pcmd)
     fb.op('JEq', a=live, b=zero, offset='pf')
+    # A previous pair in this pass may already have spent Influence.
+    fb.op('Mov', dst=inf, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     # the pair assessment: engine facts, our evidence (provenance: the dmz observation, its age), our stance
     fb.op('Mov', dst=aw, src=b.call('logic.state.State.areAtWar', st, fac, x))
     skip_b = _uid('nbk')
@@ -614,7 +623,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     _age(fb, b, cx, dmo, x, t, no, dst=oa)
     fb.label(no)
     fb.op('Call2', dst=ep, fun=fpow, arg0=x, arg1=fac)
-    sv = b.cast(b.call('haxe.ds.ObjectMap.get', pps, fb.dyn(x)), 'ent.Structure')
+    sv = fb.reg(cx.t('ent.Structure'))
+    fb.op('Null', dst=sv)
     hv = b.cast(b.call('haxe.ds.ObjectMap.get', psh, fb.dyn(x)), 'ent.Structure')
     fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
     fb.op('Bool', dst=rowed, value=False)
@@ -760,16 +770,23 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         (throttled PD_LOG s per pair; the proposal is written again while its producer holds). Atreides' g3405 pguard on Lardah
         broke a pact with 20-36 Authority, bought nothing in 600 s and Harkonnen took the village. No village: no gate."""
         ok, go = _uid('afk'), _uid('afg')
-        need = fb.reg(cx.t('f64'))
         fb.op('JNull', reg=sv, offset=ok)
-        act_l, act_d = _uid('afl'), _uid('afd')
-        fb.op('JNull', reg=b.call('ent.Entity.get_owner', sv), offset=act_l)
-        fb.op('Mov', dst=need, src=_annex_cost(fb, b, cx, sv, fac, 'Liberate'))
-        fb.op('JAlways', offset=act_d)
-        fb.label(act_l)
-        fb.op('Mov', dst=need, src=_annex_cost(fb, b, cx, sv, fac, 'Annex'))
-        fb.label(act_d)
-        fb.op('JSLte', a=need, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), offset=ok)
+        neutral, wait = _uid('afn'), _uid('afw')
+        ctrl = b.field(0, 'controller')
+        owner = b.call('ent.Entity.get_owner', sv)
+        fb.op('JNull', reg=owner, offset=neutral)
+        fb.op('JNotEq', a=owner, b=x, offset=nxt)  # ownership changed since the proposal
+        need = _annex_cost(fb, b, cx, sv, fac, 'Liberate')
+        fb.op('JSLte', a=need, b=b.const('f64', 0), offset=ok)
+        # Liberate has siegeAction.aiPrio 1, Annex has 3. Match the occupation payment check.
+        available = b.call('logic.ai.AIController.getResource', ctrl, fb.string('Authority'), fb.dyn(b.const('i32', 1)))
+        fb.op('JSLte', a=need, b=available, offset=ok)
+        fb.op('JAlways', offset=wait)
+        fb.label(neutral)
+        need = _annex_cost(fb, b, cx, sv, fac, 'Annex')
+        fb.op('JSLte', a=need, b=b.const('f64', 0), offset=ok)
+        fb.op('JSLte', a=need, b=_annex_authority(fb, b, ctrl), offset=ok)
+        fb.label(wait)
         _age(fb, b, cx, lgm, x, t, go, dst=q)
         fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
         fb.label(go)
@@ -779,7 +796,6 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.label(ok)
 
     def war(k, nxt):
-        fb.op('JFalse', cond=has[k], offset=nxt)
         fb.op('JTrue', cond=aw, offset=nxt)  # already at war: the proposal is obsolete
         fb.op('JTrue', cond=offer, offset=nxt)  # our own offer to the pair is waiting for its answer
         fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset=nxt)  # a partner is never a war target
@@ -867,7 +883,6 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.op('JAlways', offset='pdone')
 
     def offer_pact(k, cls, style, nxt):
-        fb.op('JFalse', cond=has[k], offset=nxt)
         fb.op('JFalse', cond=aw, offset=nxt)  # at peace already: nothing to offer
         fb.op('JNull', reg=tm, offset=nxt)
         if k == PK_TRUCE:
@@ -1003,6 +1018,12 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     fb.op('Mov', dst=acted, src=zero)
     for k, emit in plan:
         nx = _uid('nx')
+        fb.op('JFalse', cond=has[k], offset=nx)
+        if k in sites:
+            site = b.call('haxe.ds.ObjectMap.get', sites[k], fb.dyn(x))
+            fb.op('SafeCast', dst=sv, src=site)
+        else:
+            fb.op('Null', dst=sv)
         emit(nx)
         fb.label(nx)
     # nothing could run: wait (logged once per PD_LOG s per pair, and not after a row of this pass)

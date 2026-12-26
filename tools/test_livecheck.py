@@ -142,12 +142,24 @@ class LiveCheck(unittest.TestCase):
               {'e': 'order', 'oid': 2, 'f': 'Atreides', 'tgt': tgt('Fremen'), 'act': 'ArmySiege', 'g': 120.0},
               {'e': 'stop', 'oid': 1, 'g': 400.0},
               {'e': 'strike', 'act': 'start', 'a': {'o': 'Atreides'}, 'en': {'o': 'Fremen'}, 'g': 130.0}]
-        out = '\n'.join(scorecard.livecheck(ev))
-        for word in ('double response 2 (offer answered twice 1, pair acted twice in a pass 1)', 'contradictory declaration 2 (after an offer sent/accepted 1, on a partner 0, no pair decision 1)', 'unrouted war 1',
+        out = '\n'.join(scorecard.livecheck(ev, {'setup': {'controls': {'Fremen': 'mod', 'Atreides': 'mod'}}}))
+        for word in ('double response 1 (offer answered twice 1, pair acted twice in a pass 0)', 'contradictory declaration 2 (after an offer sent/accepted 1, on a partner 0, no pair decision 1)', 'unrouted war 1',
                      'treaty broken for war 1 (info) [Atreides->Fremen g150 dmz age 50s bought n]',
                      'stale offensive command 3 (order kept after peace 1, issued under peace 1, strike under peace 1)'):
             self.assertIn(word, out)
         self.assertNotIn('plan consistency', '\n'.join(scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1.0}])))
+        self.assertIn('pair acted twice in a pass 1', '\n'.join(scorecard.livecheck(ev + [ev[3]])))
+
+    def test_declaration_context_survives_filters_and_respects_control(self):
+        launch = {'setup': {'controls': {'Corrino': 'mod', 'Fremen': 'vanilla'}}}
+        war = dict(e='dwar', f='Corrino', to='Ecaz', r=1, g=99.)
+        wars = [war, dict(war, f='Fremen'), dict(war, f='Vernius'), dict(war, g=110.), dict(war, g=120.)]
+        toggle = dict(e='call', f='Corrino', fn='Faction.set_isAI', a1=False, g=100.)
+        context = wars + [dict(war, e='pdec', act='war'), toggle, dict(toggle, a1=True, g=120.)]
+        out = scorecard.scorecard(wars, launch, context)
+        self.assertIn('contradictory declaration 1', out)
+        self.assertIn('AI off 1, unknown 1, vanilla 1', out)
+        self.assertIn('[war Corrino->Ecaz g120]', out)
 
     def test_order_of_the_war_that_ended_the_treaty_is_not_issued_under_peace(self):
         # the war ends the treaty inside its own call (dtend first), and the same pass issues the siege: an order row after the dtend
@@ -223,6 +235,8 @@ class LiveCheck(unittest.TestCase):
               stat('Fremen', 'Smugglers', 'War', 'Peace', 180.0),  # a truce is not a war
               {'e': 'econ', 'f': 'Atreides', 'g': 1.0}]
         self.assertIn('unrouted war 1', '\n'.join(scorecard.livecheck(ev)))
+        self.assertIn('unrouted war 1', '\n'.join(scorecard.livecheck([dict(ev[0], r=16), ev[1]])))
+        self.assertIn('unrouted war 0', '\n'.join(scorecard.livecheck([ev[1]], session_rows=ev)))
         self.assertIn('unrouted war 1', '\n'.join(scorecard.livecheck([war('Atreides', 'Fremen', 150.0), brk])))
         self.assertIn('unrouted war 0', '\n'.join(scorecard.livecheck(
             [war('Atreides', 'Fremen', 150.0), stat('Fremen', 'Atreides', 'Peace', 'War', 150.0)])))
