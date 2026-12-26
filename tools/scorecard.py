@@ -596,20 +596,41 @@ def _live_diplomacy(ev):
             f'ended {len(de)} (age x100 {_rng(_vals(de, "age"))})']
 
 
+def _share_text(bp):
+    if bp is None:
+        return '-'
+    # Whole basis points distinguish a narrow majority from exactly half.
+    return f'{bp / 100:.2f}%' if 0 < abs(bp - 5000) <= 5 else f'{bp / 100:.1f}%'
+
+
 def _live_choam(ev):
     ch = ev['choam']
     late = max(ev.get('gmax') or [0]) > 31 * 30  # market opens at game day 30 (CH_DAY_S 30 s)
     if not ch:
+        if ev['chbuy']:
+            return _live_chbuy(ev)
+        if ev.get('market_filtered'):
+            return []
         return ['choam: NO row although the match passed game day 30'] if late else []
     last, econ = {}, {}
     for e in sorted(ch, key=_g):
         last[e.get('f')] = e
+    # choam precedes the purchase. A winning transaction has no later market snapshot.
+    for e in ev['chbuy']:
+        if (_n(e.get('n')) or 0) <= 0 or any(_n(e.get(k)) is None for k in ('bp1', 'sh1', 'tot')):
+            continue
+        f = e.get('f')
+        if f not in last or (_g(e), e.get('_line') or 0) >= (_g(last[f]), last[f].get('_line') or 0):
+            last[f] = e
     for e in sorted(ev['econ'], key=_g):
         econ[e.get('f')] = e
     parts = []
     for f, e in sorted(last.items(), key=lambda kv: str(kv[0])):
-        bp = _n(e.get('bp'))
-        s = f"{f} share {'-' if bp is None else f'{bp / 100:.1f}%'} sh {e.get('sh')}/{e.get('tot')} eta {e.get('eta')} d lim {e.get('lim')}"
+        settled = e.get('e') == 'chbuy'
+        bp = _n(e.get('bp1' if settled else 'bp'))
+        sh = e.get('sh1' if settled else 'sh')
+        s = f"{f} share {_share_text(bp)} sh {_r0(sh)}/{_r0(e.get('tot'))}"
+        s += ' after buy' if settled else f" eta {e.get('eta')} d lim {e.get('lim')}"
         x = econ.get(f)
         if x and (x.get('sfr') is not None or x.get('dsolf') is not None):
             s += f" (sfr {_r0(x.get('sfr'))} dsolf {_r0(x.get('dsolf'))})"
@@ -631,7 +652,7 @@ def _live_chbuy(ev):
         if bp is not None and bp > top.get(e.get('f'), -1):
             top[e.get('f')] = bp
     return [f'chbuy: rows {len(cb)} (why {_cnt(e.get("why") for e in cb)}, mode {_cnt(e.get("m") for e in bought)}) bought {len(bought)} lots '
-            f'| top share after a buy: ' + ', '.join(f'{f} {bp / 100:.1f}%' for f, bp in sorted(top.items(), key=lambda kv: str(kv[0])))
+            f'| top share after a buy: ' + ', '.join(f'{f} {_share_text(bp)}' for f, bp in sorted(top.items(), key=lambda kv: str(kv[0])))
             + f' | LOTS ABOVE CEILING {len(over)}' * bool(over)]
 
 
@@ -1206,6 +1227,8 @@ def livecheck(events, launch=None, session_rows=None):
         if e.get('e') in ev:
             ev[e['e']].append(e)
     ev['gmax'] = [max((_g(e) for e in events), default=0)]
+    ev['market_filtered'] = not ev['choam'] and session_rows is not None and any(
+        r.get('e') == 'choam' and not r.get('_validation_errors') and r.get('_parse', 'full') == 'full' for r in session_rows)
     # A filtered status change still needs its declaration. A filtered declaration
     # still needs its decision and the actor's control history from this session.
     ev.update(launch=launch, decisions=[], declarations=[], ai_off=[])

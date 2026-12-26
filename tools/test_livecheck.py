@@ -82,6 +82,16 @@ class LiveCheck(unittest.TestCase):
         out = scorecard.livecheck([{'e': 'econ', 'f': 'Atreides', 'g': 1200.0}])
         self.assertTrue(any('choam: NO row' in x for x in out))
 
+    def test_market_uses_final_settlement_and_survives_event_filters(self):
+        pre = dict(e='choam', f='Corrino', g=1200., sh=701, tot=1411, bp=4968, eta=1)
+        buy = dict(e='chbuy', f='Corrino', g=1200., sh1=706, tot=1411, bp1=5003, n=5)
+        rows = [pre, buy, dict(buy, n=0, g=1201., sh1=0)]
+        self.assertIn('share 50.03% sh 706/1411 after buy', '\n'.join(scorecard.livecheck(rows)))
+        self.assertIn('sh 701/1411 eta', '\n'.join(scorecard.livecheck(rows + [dict(pre, g=1202.)])))
+        self.assertIn('bought 1 lots', '\n'.join(scorecard.livecheck([buy], session_rows=rows)))
+        filtered = scorecard.livecheck([dict(e='econ', g=1202.)], session_rows=rows)
+        self.assertNotIn('choam: NO row', '\n'.join(filtered))
+
     def test_old_or_junk_rows_do_not_crash(self):
         self.assertNotIn('summary failed', '\n'.join(scorecard.livecheck([])))
         junk = [{'e': k, 'act': x, 'f': None, 'r': 'x', 'ph': {}, 'pl': 'nan', 'hp': None, 'why': None}

@@ -1027,7 +1027,7 @@ AHOLD_SCORE = 0.5   # the affordable candidate must score at least this share of
 RES_SHARE = 46        # resource sheet row CHOAMShare: a faction's shares are `getResource(46)`; ratio = that / market.totalShares
 CH_T = 5              # s: market pass pace (one pass for all factions, whichever controller ticks)
 CH_BEAT = 90          # s: a faction's `choam` row at least this often while nothing changed (3 game days)
-CH_LOT = 20           # shares: the lot of the `can` refusal check = vanilla's own lot (its checkCHOAMShares tries only the 20-lot); the lot WE buy is CH_BUY_LOT (row field `can5` checks that one)
+CH_LOT = 20           # shares: the lot of the `can` refusal check = vanilla's own lot (its checkCHOAMShares tries only the 20-lot); `can5` checks the standard small lot
 CH_SAME_CD_D = 25     # days: CMarket_Transaction_Same_Cooldown, a same-direction cooldown is this x qty / totalShares days
 CH_GEN_D = 0.002      # share of totalShares added per day on average (generateShares: 0.2 x days since last, in %, +-3 %)
 CH_MH_RELEASE_D = 0.015  # share of totalShares per day the Minor Houses release into openShares under buying pressure (half of
@@ -1067,7 +1067,6 @@ CH_BID = 'chbid'       # map: faction -> 1 while its bid is on (hysteresis latch
 # the block purchase (rules/choam.py; AI-POLICY "CHOAM block"): the shares the OTHER holders together still need so that faction X cannot
 # pass half of the total within CH_NONE days (its shares only come from the pool; REVERSING "CHOAM market"), and what that costs
 CH_BLOCK = 'chblk'     # map: faction -> shares the others must still add (absent: nothing to add = already held, or no estimate)
-CH_BLOCK_COST = 'chblc'  # map: faction -> Solari those shares cost at the quote with the price impact
 CH_RIVAL_MIN = 0.10    # share of the total at which a holder counts as an active CHOAM buyer (the 0.1 level of CMarket_Bonus_Thresholds:
                        # it has visibly entered the market; uniform for AIs and humans — overturns 9b5e284's unconditional CH_STAKE inclusion,
                        # which falsely marked lim=held in 20261219-102441 when 0 shares had been bought)
@@ -1076,8 +1075,8 @@ CH_CAP_CASH = 'chcc'   # map: faction -> active buyer's cash-in-shares (Solari /
 CH_CAP_RATE = 'chcr'   # map: faction -> active buyer's daily smoothed Solari income in shares (max(0, net_ema) / quote; 0: not a buyer)
 CH_TAKE = 'chtake'     # map: faction -> shares the OTHER active buyers can take within this faction's own finish horizon (money, cooldown & supply)
 CH_BLOCK_PX = 600      # most a share may cost on average for a block (first value: between the route ceiling and the bid's)
-CH_BUY_LOT = 5         # shares per purchase at most (CMarket_Transaction_Options 5, the engine's small option); a pool under it is bought whole (`implInlineBuyShares` takes any amount)
-CH_KEEP_SOL = 400      # Solari a purchase never takes below, on top of vanilla's reserve (sres)
+CH_BUY_LOT = 5         # ordinary lot cap, except for an immediate win (CMarket_Transaction_Options 5, the engine's small option); a pool under it is bought whole (`implInlineBuyShares` takes any amount)
+CH_KEEP_SOL = 400      # Solari kept above reserves except for an immediate win
 CH_KEEP_D = 3          # days of a Solari deficit (negative net rate) kept in stock as well
 RES_CP = 13            # resource sheet row of CommandPoint (the cap is `getCachedResProd`, as army.py CP_RES)
 # The war's own Solari comes before a plain stake (rules/choam.py `_stake_buy`, why `war`): while the faction's plan is a war on a leader

@@ -78,6 +78,7 @@ from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
 from rules.cfire import CF_TRAIT
+from rules.chbudget import require_funded_block
 from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MIN
 from rules.vplan_eval import (  # noqa: F401  re-exported for callers & unit tests
     NH_INTERVENE_ENTER, NH_INTERVENE_HOLD, VK_EH, VK_EJ, VK_EJ_MAPS, VK_EO, VK_ER, VK_ET, VK_GOV_JUMP_D,
@@ -882,12 +883,8 @@ def build_victory_tick(cx, helpers):
     _map_str(fb, b, _global_map(fb, b, cx, CH_LIMIT), cur, cl, 'v_cl')
     fb.label('v_cl')
     _ne(fb, b, cl, 'money', 'v_deny')
-    # the block by buying (rules/choam.py chblc: what the shares the other holders still need cost) stops the win without a war when
-    # our own Solari pays all of it; a war is for a leader we cannot out-buy
-    cbk, sbk = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    _map_val(fb, b, cx, _global_map(fb, b, cx, CH_BLOCK_COST), cur, 'v_war', dst=cbk)
-    fb.op('Mov', dst=sbk, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
-    fb.op('JSGt', a=cbk, b=sbk, offset='v_war')
+    # A full block must fit our own quote and uncommitted cash.
+    require_funded_block(fb, b, cx, st, fac, cur, t, 'v_war')
     fb.op('JAlways', offset='v_deny')
     fb.label('v_war')
     fb.op('Mov', dst=resp, src=fb.string('disrupt'))
@@ -973,10 +970,8 @@ def build_victory_tick(cx, helpers):
     _ne(fb, b, rl, 'choam', 'v_gv')
     fb.op('Mov', dst=nd, src=fb.string('market'))
     fb.op('Mov', dst=gap, src=fb.string('market'))
-    cbg = fb.reg(cx.t('f64'))
-    _map_val(fb, b, cx, _global_map(fb, b, cx, CH_BLOCK_COST), cur, 'v_gb', dst=cbg)
-    fb.op('JSGt', a=cbg, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)), offset='v_gb')
-    fb.op('Mov', dst=gap, src=fb.string('-'))  # a block we can pay (chblc within our Solari) acts on it
+    require_funded_block(fb, b, cx, st, fac, cur, t, 'v_gb')
+    fb.op('Mov', dst=gap, src=fb.string('-'))
     fb.op('JAlways', offset=skip)
     fb.label('v_gb')
     _map_str(fb, b, _global_map(fb, b, cx, CH_LIMIT), cur, gap, skip)

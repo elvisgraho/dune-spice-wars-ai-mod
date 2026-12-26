@@ -6,6 +6,8 @@ Last checked against archives: `20261219-194701` (`normal`, `4b07312`), `2026121
 
 ## Status
 
+- **26 Dec, CHOAM finish and defense, pending live check.** In `20261226-094520` Corrino had 701/1411, 72 open, 736 Solari and `can5=1` at g7854.530, then bought the winning five at g7886.044. Archive replay now reports 706/1411 (50.03%). In the next Economy game check for `chbuy m=bid why=win` on the first affordable, legal majority, `win blk=0` and same-pass `chtx src=mod`. Check unequal faction quotes and reservations against the defender's block budget. In domination-only games check that neither the win override nor `block` fires.
+
 - **26 Dec, diplomatic decisions, pending live verification.** Across 16 archives from `20261225-102526` through `20261226-094520`, 37 `pdec` rows named a site with no site-bearing proposal active, and five had DMZ and guard proposals together. The old shared field cannot identify which village each producer intended. Check `pdec.s` against `pguard` and `fpeace`, `wait afford` against spendable Authority during deployment, and `inf` after another pair spends in the same pass. Watch for missed affordable contests.
 - **26 Dec, mixed-seat review.** Replaying `20261221-090834`, `20261226-083127` and `20261226-094520` moved seven missing decisions to vanilla control. Compare `--event dwar --score` with the unfiltered report. Pair histories now include Ecaz, Vernius and the break, stand and pledge proposal bits.
 
