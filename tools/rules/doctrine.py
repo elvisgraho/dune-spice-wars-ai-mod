@@ -20,7 +20,8 @@ from pathlib import Path
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.army import _one_site
-from rules.doctrine_util import emit_frig_fc_gate, emit_frig_lock, emit_mur_classify, tune_siege_weights
+from rules.doctrine_util import (emit_fc_unit_blocked, emit_frig_fc_reserve, emit_frig_lock, emit_mur_classify,
+                                 tune_siege_weights)
 from rules.need import NEED_DAYS
 from rules.solcarry import solari_carry
 from rules.vgate import gate_site, vanilla_gate
@@ -47,7 +48,6 @@ RECRUIT_SAVE_SOL = 2200.0  # peacetime Solari threshold below which recruit-prio
 MOD_K = 0.2        # a kind outside the faction's table keeps this share of vanilla's score
 GEAR_W = 100       # gear set bonus (vanilla gear scores: data aiWeights, mostly 0, + combo bonuses)
 GEAR_FIRST = 10    # ... + this for the set's first-listed gear (the only slot early)
-FRIGATE_PRIO_BONUS = 250.0 # score / aff_def bonus for affordable table flagships (0 CP, 0 MP, 0 Solari)
 DRONE_TARGET = 4.0        # target C_Drone (+ C_Drone_Deployed + queued) count when dfuel & fc >= DRONE_FUEL_MIN
 DRONE_FUEL_MIN = 5.0      # free FuelCell required to prioritize C_Drone over generic filler
 DRONE_PRIO_BONUS = 200.0  # score / wait-deficit bonus for C_Drone below DRONE_TARGET when fc >= DRONE_FUEL_MIN
@@ -390,10 +390,14 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     res = fb.reg(ft.ret.value)
     drop, i, ri, mi, mlen = (fb.reg(cx.t('i32')) for _ in range(5))
     fb.op('Mov', dst=drop, src=b.const('i32', 0))
-    has_wait, cp_wait, has_mp_miss, frig_fc_need, hold_fc = (fb.reg(cx.t('bool')) for _ in range(5))
-    for r_ in (has_wait, cp_wait, frig_fc_need, hold_fc):
+    has_wait, cp_wait, has_mp_miss = (fb.reg(cx.t('bool')) for _ in range(3))
+    for r_ in (has_wait, cp_wait):
         fb.op('Bool', dst=r_, value=False)
-    frig_ids = sorted({u['id'] for u in game_rows('unit', False) if u.get('faction') and u.get('inherits') == 'Frigate'})
+    frig_id = fb.reg(cx.t('String'))
+    fb.op('Null', dst=frig_id)
+    reserve_fc, fc_free = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=reserve_fc, src=b.const('f64', 0))
+    fb.op('Mov', dst=fc_free, src=b.const('f64', 0))
     wait_arr, cp_arr = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('hl.types.ArrayObj'))
     wmp = fb.reg(cx.t('haxe.ds.StringMap'))
     for r_ in (wait_arr, cp_arr, wmp):
@@ -414,12 +418,18 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
         nulls.append(r)
     rr, marr, rnm = fb.reg(crt.ret.value), fb.reg(marr_t), fb.reg(cx.t('String'))
     mq, mnet, mlim = (fb.reg(cx.t('f64')) for _ in range(3))
+    emit_frig_fc_reserve(fb, b, cx, 1, mb, frig_id, reserve_fc, (cr, crt, nulls, ok_idx, mr_idx, mur_idx))
+    fb.op('Mov', dst=fc_free, src=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)))
+    data = fb.reg(cx.t('$Data'))
+    fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
+    u_byid = b.field(b.field(data, 'unit'), 'byId')
     fb.op('Mov', dst=i, src=b.field(0, 'length'))
     b.loop_head('a')
     fb.op('JSLte', a=i, b=b.const('i32', 0), offset='a_end')
     fb.op('Sub', dst=i, a=i, b=b.const('i32', 1))
     k = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, i), 'String')
     fb.op('JNull', reg=k, offset='a')
+    emit_fc_unit_blocked(fb, b, cx, 1, k, fc_free, reserve_fc, frig_id, 'a_drop', u_byid)
     fb.op('CallN', dst=rr, fun=cr.findex.value, args=[mb, k] + nulls)
     fb.op('EnumIndex', dst=ri, value=rr)
     fb.op('JEq', a=ri, b=b.const('i32', ok_idx), offset='a')  # Success
@@ -458,7 +468,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     b.call('haxe.ds.StringMap.set', wmp, k, fb.dyn(b.const('i32', 1)))
     fb.op('JAlways', offset='a_drop')
     fb.label('a_mur')
-    emit_mur_classify(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, k, cp_arr, frig_ids, frig_fc_need, 'a_drop')
+    emit_mur_classify(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, k, cp_arr, 'a_drop')
     fb.label('a_drop')
     b.call('hl.types.ArrayObj.splice', 0, i, b.const('i32', 1))
     fb.op('Incr', dst=drop)
@@ -539,14 +549,14 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
         fb.op('Bool', dst=dst, value=True)
         fb.label(tag + 'd')
 
-    # C_Drone priority: dfuel faction with >= DRONE_FUEL_MIN free FC and < DRONE_TARGET (unless holding FC for Siege flagship)
-    emit_frig_fc_gate(fb, b, cx, col, frig_fc_need, hold_fc)
+    # C_Drone priority: dfuel faction with >= DRONE_FUEL_MIN free FC (above flagship reserve) and < DRONE_TARGET
     drone_prio, flamer_prio = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=drone_prio, value=False)
-    fb.op('JTrue', cond=hold_fc, offset='dp_d')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', dfuel, fb.dyn(1)), offset='dp_d')
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)),
-          b=b.const('f64', DRONE_FUEL_MIN), offset='dp_d')
+    fb.op('JSLt', a=fc_free, b=b.const('f64', DRONE_FUEL_MIN), offset='dp_d')
+    dp_rem = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=dp_rem, a=fc_free, b=b.const('f64', DRONE_FUEL_MIN))
+    fb.op('JSLt', a=dp_rem, b=reserve_fc, offset='dp_d')
     _under_target('C_Drone', DRONE_TARGET, drone_prio, 'dp_')
     # Corrino C_Special floor: prioritize flamers up to FLAMER_TARGET during Siege (col == 2) or PLAN_LEVEL >= 2
     fb.op('Bool', dst=flamer_prio, value=False)
@@ -560,9 +570,6 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Mov', dst=w_raw, src=b.const('f64', 0))
     for r_ in (wait_def, aff_def, wait_mp_def, aff_sc):
         fb.op('Mov', dst=r_, src=b.const('f64', -1000))
-    frig_m = _new_smap(fb, b, cx)
-    for fid in frig_ids:
-        b.call('haxe.ds.StringMap.set', frig_m, fb.string(fid), fb.dyn(b.const('i32', 1)))
     # CP-hole hold gate: mature cap (>= CP_HOLD_CAP), < CP_HOLD_FREE free, near cap, and >= 1 CP-blocked kind
     cp_hold = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=cp_hold, value=False)
@@ -610,13 +617,8 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
         fb.op('SDiv', dst=sh, a=sh, b=total)
         fb.label(lbl)
 
-    def _prio_bonus(k_reg, tag, hit_lbl, miss_lbl, check_frig=False):
+    def _prio_bonus(k_reg, tag, hit_lbl, miss_lbl):
         fb.op('Mov', dst=prio_b, src=b.const('f64', 0))
-        if check_frig:
-            fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', frig_m, k_reg), offset=tag + 'f')
-            fb.op('Mov', dst=prio_b, src=b.const('f64', FRIGATE_PRIO_BONUS))
-            fb.op('JAlways', offset=hit_lbl)
-            fb.label(tag + 'f')
         for cond_r, kname, bonus, nxt in ((drone_prio, 'C_Drone', DRONE_PRIO_BONUS, tag + 's'),
                                           (flamer_prio, 'C_Special', FLAMER_PRIO_BONUS, miss_lbl)):
             fb.op('JFalse', cond=cond_r, offset=nxt)
@@ -700,6 +702,12 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     k2 = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, i), 'String')
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=k2, offset='s')
+    # Unlocked, affordable faction flagship (survived checkRecruit == Success): lock immediately even if table weight == 0
+    fb.op('JNull', reg=frig_id, offset='s_nf')
+    fb.op('JNotEq', a=b.call('String.__compare', k2, fb.dyn(frig_id)), b=b.const('i32', 0), offset='s_nf')
+    fb.op('Mov', dst=frig_pick, src=k2)
+    fb.op('JAlways', offset='s_done')
+    fb.label('s_nf')
     wv = b.call('haxe.ds.StringMap.get', tm, k2)
     fb.op('JNull', reg=wv, offset='mod')
     fb.op('SafeCast', dst=w, src=wv)
@@ -707,9 +715,6 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     b.call('haxe.ds.StringMap.remove', res, k2)  # weight 0: never recruited in this mode
     fb.op('JAlways', offset='s')
     fb.label('want')
-    fb.op('JFalse', cond=hold_fc, offset='w_nfc')
-    fb.op('JEq', a=b.call('String.__compare', k2, fb.dyn(fb.string('C_Drone'))), b=b.const('i32', 0), offset='over')
-    fb.label('w_nfc')
     fb.op('Mov', dst=w_raw, src=w)
     fb.op('JSLte', a=wsum, b=b.const('f64', 0), offset='w_ok')
     fb.op('Mul', dst=w, a=w, b=b.const('f64', 100))
@@ -718,7 +723,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     _share(k2, 'nsh')
     fb.op('Sub', dst=sc, a=w, b=sh)
     fb.op('Sub', dst=w_raw, a=w_raw, b=sh)
-    _prio_bonus(k2, 'dp_', 'pb_a', 'pb_d', check_frig=True)
+    _prio_bonus(k2, 'dp_', 'pb_a', 'pb_d')
     fb.label('pb_a')
     fb.op('Add', dst=w_raw, a=w_raw, b=prio_b)
     fb.label('pb_d')
@@ -750,9 +755,6 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', 1))
     fb.op('Add', dst=sc, a=sc, b=prio_b)
     b.call('haxe.ds.StringMap.set', res, k2, fb.dyn(sc))
-    fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', frig_m, k2), offset='nf_pk')
-    fb.op('Mov', dst=frig_pick, src=k2)
-    fb.label('nf_pk')
     fb.op('Incr', dst=n_left)
     fb.op('JSLte', a=sc, b=best, offset='s')
     fb.op('Mov', dst=best, src=sc)
@@ -764,9 +766,6 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('SafeCast', dst=sc, src=vv)
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, MOD_K))
     b.call('haxe.ds.StringMap.set', res, k2, fb.dyn(sc))
-    fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', frig_m, k2), offset='nf_pkm')
-    fb.op('Mov', dst=frig_pick, src=k2)
-    fb.label('nf_pkm')
     fb.op('Incr', dst=n_left)
     fb.op('JAlways', offset='s')
     fb.label('s_done')

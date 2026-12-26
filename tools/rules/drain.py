@@ -161,8 +161,8 @@ def build_drain(cx, helpers, militia, cover):
     # target over DRAIN_FC_T with the healthy armies only >= DRAIN_KEEP), else the worn ones stay with them (user:
     # Atreides' Liberate of Taliel, mid map, split 8 -> 6 at 23:38, trickled to 3 and finished with 1 army after a
     # 698k counter; leaving one army alone is worse than keeping a worn stack together). Log `drain` act hold
-    # Occupation sieges on non-main-base structures must keep >=1 live ground (!isFlying) unit; splitting off the
-    # last ground unit would leave flyers alone unable to occupy.
+    # Occupation sieges on non-main-base structures must keep >=1 live mobile ground (!isFlying && !isDeployed) unit;
+    # splitting off the last mobile ground unit would leave flyers or immobile deployed drones alone unable to occupy.
     fb.op('Bool', dst=occ_req, value=False)
     fb.op('JNull', reg=fb.get(o, 'siegeAction'), offset='occ_d')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='occ_d')
@@ -180,6 +180,7 @@ def build_drain(cx, helpers, militia, cover):
     fb.op('Bool', dst=hx_gnd, value=False)
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', hx), offset='hk_g0')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', hx), offset='hk_g0')
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', hx), offset='hk_g0')
     fb.op('Bool', dst=hx_gnd, value=True)
     fb.op('Incr', dst=ng)
     fb.label('hk_g0')
@@ -267,6 +268,7 @@ def build_drain(cx, helpers, militia, cover):
     fb.op('JFalse', cond=occ_req, offset='sp_rm')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', x), offset='sp_rm')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', x), offset='sp_rm')
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', x), offset='sp_rm')
     fb.op('JSLte', a=ng, b=b.const('i32', 1), offset='sp')
     fb.op('Sub', dst=ng, a=ng, b=b.const('i32', 1))
     fb.label('sp_rm')

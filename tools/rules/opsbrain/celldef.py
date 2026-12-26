@@ -8,8 +8,11 @@ factions never reach here), throttled every `CELL_DEF_T` (4 s) per faction:
   FoW-legal `v.visibleInvestigatingFaction(fac) == tgt`, and locates a visible (`ent.Entity.isVisibleForFaction`)
   living non-militia non-harvester enemy army `eu` of `tgt` within `CELL_INV_R` (65 u) of `v`.
 - Tier 1 (Assassin 1-hit execution): if `!eu.isMechanical()` and `!eu.isHero()`, commits the nearest living
-  controllable `Assassin_Trait` army within `CELL_ASN_R` (400 u) (idle, or diverting a `SendAssassin` Assassin when
-  only `<= 1` cell remains and `factor >= CELL_ASN_DIV_FAC`, stripping its `SendAssassin` order first).
+  controllable `Assassin_Trait` army within `CELL_ASN_R` (400 u) that is idle, `Patrol`, `Resupply`, or diverting a
+  `SendAssassin` Assassin when only `<= 1` cell remains and `factor >= CELL_ASN_DIV_FAC` (never `Investigate`,
+  `Military`, or `Defense`).
+- Self-defense priority: skipped completely while an enemy assassination against `fac` is detected so offensive cell
+  defense never interferes with saving our own life.
 - Tier 2 (Nearby military disruption): otherwise gathers 1-3 closest healthy (`lifeRatio >= 0.50`, supply >= 35%)
   controllable non-harvester non-militia non-Assassin combat armies within `CELL_DEF_R` (300 u) of `v`, excluding
   `occhold`-pinned guards and armies claimed above `P_CONTEST`. Commits all 1-3 if friendly power >= `0.75 *
@@ -67,6 +70,15 @@ def build_celldef(cx, helpers, new_ids):
     fb.op('JNull', reg=0, offset='end')
     fac = b.field(0, 'f')
     fb.op('JNull', reg=fac, offset='end')
+    # Never interfere with counter-intel / cell hunting while an enemy assassination against `fac` is detected
+    sd_f = b.field(fac, 'stateData')
+    fb.op('JNull', reg=sd_f, offset='cd_nodet')
+    ad_f = b.field(sd_f, 'assassinationDetected')
+    fb.op('JNull', reg=ad_f, offset='cd_nodet')
+    det_arr = b.cast(b.field(ad_f, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=det_arr, offset='cd_nodet')
+    fb.op('JSGt', a=b.field(det_arr, 'length'), b=b.const('i32', 0), offset='end')
+    fb.label('cd_nodet')
     spm = b.call('ent.Faction.get_spyManager', fac)
     fb.op('JNull', reg=spm, offset='end')
     fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', spm), offset='end')
@@ -167,16 +179,20 @@ def build_celldef(cx, helpers, new_ids):
     fb.op('JSGte', a=adist, b=best_ad, offset='cd_a1')
     _claimed(fb, b, cx, a1, p_contest, now, 'cd_a1', 'cd_a1c')
     fb.label('cd_a1c')
+    # Only pull idle, Patrol, Resupply, or conditionally SendAssassin (never Investigate / Military / Defense)
     fb.op('Null', dst=cand_ao)
     _order_of(fb, b, cx, fac, ae, ao, 'cd_a1ok')
-    fb.op('Mov', dst=cand_ao, src=ao)
     aot = b.field(ao, 'type')
-    fb.op('JNull', reg=aot, offset='cd_a1ok')
+    fb.op('JNull', reg=aot, offset='cd_a1')
     fb.op('EnumIndex', dst=oix, value=aot)
-    fb.op('JNotEq', a=oix, b=b.const('i32', send_asn_i), offset='cd_a1ok')
+    fb.op('JEq', a=oix, b=b.const('i32', patrol_i), offset='cd_a1take')
+    fb.op('JEq', a=oix, b=b.const('i32', resupply_i), offset='cd_a1take')
+    fb.op('JNotEq', a=oix, b=b.const('i32', send_asn_i), offset='cd_a1')
     # Divert a SendAssassin Assassin only if last cell (ic <= 1) and factor >= CELL_ASN_DIV_FAC
     fb.op('JSGt', a=ic, b=one_i, offset='cd_a1')
     fb.op('JSLt', a=afac, b=div_fac, offset='cd_a1')
+    fb.label('cd_a1take')
+    fb.op('Mov', dst=cand_ao, src=ao)
     fb.label('cd_a1ok')
     fb.op('Mov', dst=best_ad, src=adist)
     fb.op('Mov', dst=best_a, src=a1)

@@ -790,6 +790,7 @@ def build_shuttle_hold(cx, helpers, new_ids):
     fb.op('Incr', dst=afi)
     afe = b.as_a(afraw, 'ent.Entity', 'af_l')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='af_l')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', afe), b=fac, offset='af_l')
     afd = b.call('ent.Entity.getDistTo', ue, afe)
     fb.op('JSGte', a=afd, b=bsd, offset='af_l')
     fb.op('Mov', dst=bsd, src=afd)

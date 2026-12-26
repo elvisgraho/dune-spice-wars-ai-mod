@@ -80,6 +80,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.op('JAlways', offset='end')
         fb.label('do_und')
         fb.op('Mov', dst=ok, src=_try_undeploy_ship(fb, b, cx, 1))
+        fb.op('JFalse', cond=ok, offset='end')
         b.call('haxe.ds.ObjectMap.remove', af_map, fb.dyn(1))
         _log_ev(fb, b, cx, helpers, 'shipaf', [('f', fb.get(0, 'kind')), ('u', ae), ('act', 'undeploy'), ('why', why)])
         fb.op('JAlways', offset='end')

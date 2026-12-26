@@ -10,7 +10,9 @@ MBD_PRIO = 10  # AIOrder priority of a main-base Defense (the base-kill campaign
 def _rt_mbd(rc):
     """Gather: `mbd` = a main-base Defense (priority >= MBD_PRIO) of ours defends a structure within FLEE_R of the fight (its armies
     may still be walking in, outside the warzone), or one of our armies within FLEE_R of the centroid is on such a Defense, or
-    our main base itself is within HOME_HOLD_R of the centroid (no order needed: see the last block). Runs
+    an active main base of ours is within HOME_HOLD_R (80u) of the centroid — or within live gun reach (`get_attackRange +
+    get_radius`, ~97u unupgraded) when the fight is on the base's own zone or the base is under attack (no order needed: see
+    the last block; adjacent-village fights outside gun reach like Ha-mah 116-142u are never held). Runs
     before the judge on every path: killplan 030945 read it only on the no-enemy-power path (raw 1.0), the retreat path
     ended at its log, so a base fight with raw 0 never held (`stay why home` 0, 39 of 67 Atreides Defense orders < 1 s)."""
     (fb, b, cx, mbd,) = _take(rc, 'fb b cx mbd')
@@ -63,14 +65,58 @@ def _rt_mbd(rc):
     fb.op('JAlways', offset=end)
     # ... or the fight is at any of our active main bases (1st/2nd/3rd ImpBase), order or not: vanilla makes the base's
     # Defense only once a siege has started (SiegeComponent.isUnderAttack), so the ring fight before it and every gap
-    # after a cancelled order had none and fled (killplan 040226 g2586-2610: 11-14 armies home, no Defense order, raw 0-12 vs 730-865k)
+    # after a cancelled order had none and fled (killplan 040226 g2586-2610: 60 north of Arrakeen, 11-14 armies home,
+    # no Defense order, raw 0-12 vs 730-865k). Hold unconditionally within HOME_HOLD_R (80u, matching build_base_alarm);
+    # in (HOME_HOLD_R, gun_reach] (attackRange + radius, ~97u unupgraded), hold only on the base's own zone or while the
+    # base is actively under attack — never for an adjacent-village fight outside gun reach (match #61 Ha-mah 116-142u).
     fb.label(ld)
+    wz = fb.reg(cx.t('ent.Zone'))
+    fb.op('Null', dst=wz)
+    gs = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gs, **{'global': cx.global_of('$Game')})
+    wld = b.field(b.field(gs, 'inst'), 'world')
+    wzd = _uid('mzw')
+    fb.op('JNull', reg=wld, offset=wzd)
+    fb.op('Mov', dst=wz, src=b.call('world.World.getZoneAt', wld, ccx, ccy))
+    fb.label(wzd)
+    flee2 = b.const('f64', HOME_HOLD_R * HOME_HOLD_R)
+    zero = b.const('f64', 0)
+    z0 = b.const('i32', 0)
+    mbe = fb.reg(cx.t('ent.Entity'))
+    bm_l, bm_fb, hit = _uid('mbl'), _uid('mbf'), _uid('mbh')
+
+    def _check_mb(mb_reg, miss):
+        u = _uid('mbk')
+        _dist2(fb, b, mb_reg, ccx, ccy, ex, ey)
+        fb.op('JSLte', a=ex, b=flee2, offset=hit)
+        fb.op('Mov', dst=mbe, src=mb_reg)
+        fb.op('Mov', dst=ey, src=b.call('ent.Entity.get_attackRange', mbe))
+        fb.op('JSLte', a=ey, b=zero, offset=miss)
+        fb.op('Add', dst=ey, a=ey, b=b.call('ent.Entity.get_radius', mbe))
+        fb.op('Mul', dst=ey, a=ey, b=ey)
+        fb.op('JSGt', a=ex, b=ey, offset=miss)
+        fb.op('JNull', reg=wz, offset=u + 'ua')
+        fb.op('JEq', a=wz, b=b.call('ent.Entity.get_zone', mbe), offset=hit)
+        fb.label(u + 'ua')
+        sg = b.field(mb_reg, 'siege')
+        fb.op('JNull', reg=sg, offset=u + 'fg')
+        fb.op('JTrue', cond=b.field(sg, 'isUnderSiege'), offset=hit)
+        fb.op('JNotNull', reg=b.field(sg, 'occupier'), offset=hit)
+        bsp = b.field(sg, 'besiegers')
+        fb.op('JNull', reg=bsp, offset=u + 'fg')
+        bs = b.cast(b.field(bsp, 'array'), 'hl.types.ArrayObj')
+        fb.op('JNull', reg=bs, offset=u + 'fg')
+        fb.op('JSGt', a=b.field(bs, 'length'), b=z0, offset=hit)
+        fb.label(u + 'fg')
+        fb.op('JFalse', cond=b.call('ent.Entity.isFighting', mbe), offset=miss)
+        fb.op('JSGt', a=b.field(mbe, 'lifeLostInCombat'), b=zero, offset=hit)
+        fb.op('JAlways', offset=miss)
+
     mbs = b.field(1, 'mainBases')
-    bm_l, bm_fb = _uid('mbl'), _uid('mbf')
     seen = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=seen, src=b.const('i32', 0))
+    fb.op('Mov', dst=seen, src=z0)
     fb.op('JNull', reg=mbs, offset=bm_fb)
-    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    fb.op('Mov', dst=k, src=z0)
     b.loop_head(bm_l)
     fb.op('JSGte', a=k, b=b.field(mbs, 'length'), offset=bm_fb)
     mb = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, k), 'ent.Structure')
@@ -78,24 +124,23 @@ def _rt_mbd(rc):
     fb.op('JNull', reg=mb, offset=bm_l)
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mb), offset=bm_l)
     fb.op('Incr', dst=seen)
-    _dist2(fb, b, mb, ccx, ccy, ex, ey)
-    fb.op('JSGt', a=ex, b=b.const('f64', HOME_HOLD_R * HOME_HOLD_R), offset=bm_l)
-    fb.op('Bool', dst=mbd, value=True)
-    fb.op('JAlways', offset=end)
+    _check_mb(mb, bm_l)
     fb.label(bm_fb)
-    fb.op('JSGt', a=seen, b=b.const('i32', 0), offset=end)
+    fb.op('JSGt', a=seen, b=z0, offset=end)
     mb0 = b.call('ent.Faction.get_mainBase', 1)
     fb.op('JNull', reg=mb0, offset=end)
-    _dist2(fb, b, mb0, ccx, ccy, ex, ey)
-    fb.op('JSGt', a=ex, b=b.const('f64', HOME_HOLD_R * HOME_HOLD_R), offset=end)
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mb0), offset=end)
+    _check_mb(mb0, end)
+    fb.label(hit)
     fb.op('Bool', dst=mbd, value=True)
     fb.label(end)
     fb.end_try(g)
 
 
 def _rt_homehold(rc):
-    """Judge: a fight at our own main base is not judged by the balance. A fight within HOME_HOLD_R of our main base (the
-    flag `_rt_mbd` sets), one of our armies there on a main-base Defense
+    """Judge: a fight at our own main base is not judged by the balance. A fight at our active main base (within
+    HOME_HOLD_R, or within live gun reach on the base's zone / while under attack — the flag `_rt_mbd` sets), one of our
+    armies there on a main-base Defense
     (priority >= 10), or such a Defense of ours for a structure within FLEE_R of the fight whose armies are still
     walking in, holds the fight whatever the balance: RETREAT + 0.01, so neither vanilla nor our latch retreats it and the
     retreat cannot cancel the Defense order of the armies on their way (36 of 43 Atreides Defense orders in killplan

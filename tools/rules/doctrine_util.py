@@ -1,13 +1,5 @@
-"""Helper utilities for rules/doctrine.py (keeps doctrine.py within the 1,300-line limit)."""
+"""Helper utilities for rules/doctrine.py and rules/econ.py (keeps rule modules within the 1,300-line limit)."""
 from rules.common import *  # noqa: F401,F403
-
-FRIGATE_FUEL_MIN = 10.0  # gross FuelCell production required before holding C_Drone for a 10-FC flagship
-FRIGATE_FC_CLEAR = 15.0  # free FuelCell at/above which a 5-FC C_Drone still leaves >= 10 FC for a flagship (no over-lock)
-SHIP_FC_CLEAR = 9.0      # free FuelCell below which a 5-FC C_Drone would drop free FC < 4 and lock out C_Ship (Cronos)
-SHIP_GF_MIN = 12.0       # GuildFavor floor before holding C_Drone for a 4-FC Ship (C_Ship costs 12 GuildFavor)
-DRONE_MIN_FLOOR = 2      # min live C_Drone (+ C_Drone_Deployed) before holding FC for C_Ship / flagship
-DRONE_FC_COST = 5.0      # C_Drone FuelCell upkeep (below this C_Drone cannot recruit anyway)
-RES_GUILD_FAVOR = 17     # resource sheet index of GuildFavor
 
 
 def tune_siege_weights(fac, tab):
@@ -31,15 +23,9 @@ def tune_siege_weights(fac, tab):
         el[2] += excess
 
 
-def emit_mur_classify(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, k, cp_arr, frig_ids, frig_fc_need, drop_lbl):
-    """Inside build_unit_pick's `a_mur` (MissingUpkeepResources): push pure-CommandPoint blocks to `cp_arr`,
-    and mark `frig_fc_need = True` when a flagship in `frig_ids` is blocked ONLY by FuelCell upkeep (unlocked,
-    maxCount available, and affordable on Guild Favor + Solari)."""
+def emit_mur_classify(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, k, cp_arr, drop_lbl):
+    """Inside build_unit_pick's `a_mur` (MissingUpkeepResources): push pure-CommandPoint blocks to `cp_arr`."""
     u = _uid('dmur')
-    is_cp = fb.reg(cx.t('bool'))
-    is_fc = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=is_cp, value=True)
-    fb.op('Bool', dst=is_fc, value=True)
     fb.op('EnumField', dst=marr, value=rr, construct=mur_idx, field=0)
     fb.op('JNull', reg=marr, offset=drop_lbl)
     fb.op('Mov', dst=mlen, src=b.field(marr, 'length'))
@@ -53,86 +39,113 @@ def emit_mur_classify(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, k, cp_arr, fr
     fb.op('DynGet', dst=rnm, obj=item, field=cx.s('res'))
     fb.op('JNull', reg=rnm, offset=drop_lbl)
     fb.op('JEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('CommandPoint'))), b=b.const('i32', 0),
-          offset=u + 'cp')
-    fb.op('Bool', dst=is_cp, value=False)
-    fb.op('JEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('FuelCell'))), b=b.const('i32', 0),
           offset=u + 'l')
-    fb.op('Bool', dst=is_fc, value=False)
-    fb.op('JAlways', offset=u + 'l')
-    fb.label(u + 'cp')
-    fb.op('Bool', dst=is_fc, value=False)
-    fb.op('JAlways', offset=u + 'l')
+    fb.op('JAlways', offset=drop_lbl)
     fb.label(u + 'd')
-    fb.op('JFalse', cond=is_cp, offset=u + 'fc')
     b.call('hl.types.ArrayObj.push', cp_arr, fb.dyn(k))
-    fb.op('JAlways', offset=drop_lbl)
-    fb.label(u + 'fc')
-    fb.op('JFalse', cond=is_fc, offset=drop_lbl)
-    for fid in frig_ids:
-        fb.op('JEq', a=b.call('String.__compare', k, fb.dyn(fb.string(fid))), b=b.const('i32', 0), offset=u + 'hit')
-    fb.op('JAlways', offset=drop_lbl)
-    fb.label(u + 'hit')
-    fb.op('Bool', dst=frig_fc_need, value=True)
 
 
-def emit_frig_fc_gate(fb, b, cx, col, frig_fc_need, hold_fc):
-    """Set `hold_fc = True` during Late/Siege (`col >= 1`) when `fc_cap >= FRIGATE_FUEL_MIN` (10), and we EITHER
-    already field `>= DRONE_MIN_FLOOR` (2) live `C_Drone`/`C_Drone_Deployed` artillery drones OR `fc_free < DRONE_FC_COST`
-    (5, where `C_Drone` cannot recruit anyway), AND either:
-    (1) a flagship is blocked ONLY by FuelCell upkeep (`frig_fc_need`) and `fc_free < FRIGATE_FC_CLEAR` (15, so once
-        gross/free FC scales cleanly a 5-FC `C_Drone` is never over-locked), or
-    (2) `SpacingGuildBranch` is built, `GuildFavor >= SHIP_GF_MIN` (12), and `fc_free < SHIP_FC_CLEAR` (9, so `C_Drone`
-        does not burn the last 5 FC and lock out 4-FC `C_Ship` Cronos).
-    Never locks out the first 2 `C_Drone` artillery units when `fc_free >= 5`."""
-    u = _uid('dffg')
+def _cr_info(cx):
+    cr = cx.fn('ent.Structure.checkRecruit')
+    crt = cx.code.types[cr.type.value].definition
+    er_names = [c.name.resolve(cx.code) for c in cx.code.types[crt.ret.value].definition.constructs]
+    return (cr, crt, er_names.index('Success'), er_names.index('MissingResources'),
+            er_names.index('MissingUpkeepResources'))
+
+
+def emit_frig_fc_reserve(fb, b, cx, fac, mb, frig_id_out, reserve_fc_out, cr_ctx=None):
+    """Faction-universal flagship detection & FuelCell reservation.
+    Sets `frig_id_out` to the faction's `*_Frigate` id (via `$HUnit.getFactionUnitById("Frigate", fac.inf)`, else null),
+    and sets `reserve_fc_out` to its FuelCell upkeep when `frig_fc > 0`, `fc_cap >= frig_fc`, and
+    `checkRecruit(mb, frig_id)` returns `Success`, `MissingResources`, or `MissingUpkeepResources` (i.e. unlocked and
+    below max cap; auto-releases on `RequireUnlock`, `BlockedBy`, `MaxLimitReached`, etc.)."""
+    u = _uid('dffr')
+    fb.op('Null', dst=frig_id_out)
+    fb.op('Mov', dst=reserve_fc_out, src=b.const('f64', 0))
+    fb.op('JNull', reg=mb, offset=u + 'd')
+    inf = b.call('ent.Faction.get_inf', fac)
+    fb.op('JNull', reg=inf, offset=u + 'd')
+    frig_data = b.call('$HUnit.getFactionUnitById', fb.string('Frigate'), inf)
+    fb.op('JNull', reg=frig_data, offset=u + 'd')
+    fid = b.field(frig_data, 'id')
+    fb.op('JNull', reg=fid, offset=u + 'd')
+    fb.op('Mov', dst=frig_id_out, src=fid)
     c_fc = b.const('i32', RES_FUEL)
-    fb.op('Bool', dst=hold_fc, value=False)
-    fb.op('JSLt', a=col, b=b.const('i32', 1), offset=u + 'd')
-    fc_cap = b.call('ent.Faction.getCachedResProd', 1, c_fc)
-    fb.op('JSLt', a=fc_cap, b=b.const('f64', FRIGATE_FUEL_MIN), offset=u + 'd')
-    fc_free = b.call('ent.Faction.getCachedResNetProd', 1, c_fc)
-    # When fc_free >= 5, never lock out C_Drone until >= DRONE_MIN_FLOOR (2) live drones exist
-    fb.op('JSLt', a=fc_free, b=b.const('f64', DRONE_FC_COST), offset=u + 'ok')
-    nd = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=nd, src=b.const('i32', 0))
-    darr = b.cast(fb.get(1, 'armies', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=darr, offset=u + 'cd')
-    dlen = b.field(darr, 'length')
-    di = fb.reg(cx.t('i32'))
-    da = _army_loop(fb, b, darr, dlen, di, u + 'al', u + 'cd', transported=True)
-    dk = b.cast(fb.get(da, 'kind'), 'String')
-    fb.op('JNull', reg=dk, offset=u + 'al')
-    for dkind in ('C_Drone', 'C_Drone_Deployed'):
-        fb.op('JEq', a=b.call('String.__compare', dk, fb.dyn(fb.string(dkind))),
-              b=b.const('i32', 0), offset=u + 'dh')
-    fb.op('JAlways', offset=u + 'al')
-    fb.label(u + 'dh')
-    fb.op('Incr', dst=nd)
-    fb.op('JAlways', offset=u + 'al')
-    fb.label(u + 'cd')
-    fb.op('JSLt', a=nd, b=b.const('i32', DRONE_MIN_FLOOR), offset=u + 'd')
-    fb.label(u + 'ok')
-    fb.op('JFalse', cond=frig_fc_need, offset=u + 'sh')
-    fb.op('JSGte', a=fc_free, b=b.const('f64', FRIGATE_FC_CLEAR), offset=u + 'sh')
-    fb.op('Bool', dst=hold_fc, value=True)
+    frig_fc = b.call('ent.Faction.getUnitResUpkeep', fac, frig_data, c_fc)
+    fb.op('JSLte', a=frig_fc, b=b.const('f64', 0), offset=u + 'd')
+    fc_cap = b.call('ent.Faction.getCachedResProd', fac, c_fc)
+    fb.op('JSLt', a=fc_cap, b=frig_fc, offset=u + 'd')
+    if cr_ctx is None:
+        cr, crt, ok_idx, mr_idx, mur_idx = _cr_info(cx)
+        nulls = []
+        for a in crt.args[2:]:
+            r = fb.reg(a.value)
+            fb.op('Null', dst=r)
+            nulls.append(r)
+    else:
+        cr, crt, nulls, ok_idx, mr_idx, mur_idx = cr_ctx
+    rr = fb.reg(crt.ret.value)
+    fb.op('CallN', dst=rr, fun=cr.findex.value, args=[mb, frig_id_out] + nulls)
+    ri = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ri, value=rr)
+    for idx in (ok_idx, mr_idx, mur_idx):
+        fb.op('JEq', a=ri, b=b.const('i32', idx), offset=u + 'ok')
     fb.op('JAlways', offset=u + 'd')
-    fb.label(u + 'sh')
-    fb.op('JSGte', a=fc_free, b=b.const('f64', SHIP_FC_CLEAR), offset=u + 'd')
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_GUILD_FAVOR)),
-          b=b.const('f64', SHIP_GF_MIN), offset=u + 'd')
-    gufc = cx.fn('ent.Faction.getUpgradeFactionCount')
-    nref = fb.reg(cx.code.types[gufc.type.value].definition.args[2].value)
-    fb.op('Null', dst=nref)
-    scnt = fb.reg(cx.t('i32'))
-    fb.op('Call3', dst=scnt, fun=gufc.findex.value, arg0=1, arg1=fb.string('SpacingGuildBranch'), arg2=nref)
-    fb.op('JSLte', a=scnt, b=b.const('i32', 0), offset=u + 'd')
-    fb.op('Bool', dst=hold_fc, value=True)
+    fb.label(u + 'ok')
+    fb.op('Mov', dst=reserve_fc_out, src=frig_fc)
     fb.label(u + 'd')
+
+
+def emit_fc_unit_blocked(fb, b, cx, fac, k, fc_free, reserve_fc, frig_id, blocked_lbl, u_byid=None):
+    """Jump to `blocked_lbl` when flagship FuelCell reservation (`reserve_fc > 0`) is active, `k != frig_id`,
+    and `k` has positive FuelCell upkeep (`u_fc > 0`) that would drop `fc_free - u_fc < reserve_fc`."""
+    u = _uid('dfub')
+    zero = b.const('f64', 0)
+    fb.op('JSLte', a=reserve_fc, b=zero, offset=u + 'd')
+    fb.op('JNull', reg=frig_id, offset=u + 'nf')
+    fb.op('JEq', a=b.call('String.__compare', k, fb.dyn(frig_id)), b=b.const('i32', 0), offset=u + 'd')
+    fb.label(u + 'nf')
+    if u_byid is None:
+        data = fb.reg(cx.t('$Data'))
+        fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
+        u_byid = b.field(b.field(data, 'unit'), 'byId')
+    u_data = b.call('haxe.ds.StringMap.get', u_byid, k)
+    fb.op('JNull', reg=u_data, offset=u + 'd')
+    u_fc = b.call('ent.Faction.getUnitResUpkeep', fac, u_data, b.const('i32', RES_FUEL))
+    fb.op('JSLte', a=u_fc, b=zero, offset=u + 'd')
+    rem = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=rem, a=fc_free, b=u_fc)
+    fb.op('JSLt', a=rem, b=reserve_fc, offset=blocked_lbl)
+    fb.label(u + 'd')
+
+
+def get_frig_fc_reserve_helper(cx, helpers, new_ids):
+    """Cached standalone HL helper `(ent.Faction) -> f64` returning active flagship FuelCell reservation (`0.0` if
+    none). Outlined so `econ.build_econ_score` stays well within `CHAIN_BUDGET`."""
+    if '_frig_fc_res' in helpers:
+        return helpers['_frig_fc_res']
+    fb = FB(cx, [cx.t('ent.Faction')], cx.t('f64'))
+    b = B(fb)
+    frig_id = fb.reg(cx.t('String'))
+    reserve_fc = fb.reg(cx.t('f64'))
+    fb.op('Null', dst=frig_id)
+    fb.op('Mov', dst=reserve_fc, src=b.const('f64', 0))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    mb = b.call('ent.Faction.get_mainBase', 0)
+    emit_frig_fc_reserve(fb, b, cx, 0, mb, frig_id, reserve_fc)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=reserve_fc)
+    fid = fb.build()
+    new_ids.add(fid)
+    helpers['_frig_fc_res'] = fid
+    return fid
 
 
 def emit_frig_lock(fb, b, cx, frig_pick, res, n_left, best, bk, log_lbl):
-    """When an affordable table flagship (`frig_pick`) survived scoring into `res`, isolate it as the sole pick
-    (0 CP / 0 MP / 0 Solari) so weighted random never spends its Fuel Cells on a C_Drone and mid-army wait never holds it."""
+    """When an affordable faction flagship (`frig_pick`) survived recruitment checks, isolate it as the sole pick
+    (0 CP / 0 MP / 0 Solari) so weighted random never spends its Fuel Cells on other units and mid-army wait never holds it."""
     u = _uid('dflk')
     fb.op('JNull', reg=frig_pick, offset=u + 'd')
     sm = fb.reg(cx.t('haxe.ds.StringMap'))

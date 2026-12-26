@@ -887,7 +887,6 @@ def _build_cover1(cx):
     tot = b.const('f64', 0)
     zero = b.const('f64', 0)
     th = b.const('f64', TURRET_H)
-    cover = b.const('f64', COVER_R)
     op_ = fb.reg(cx.t('f64'))
     k = fb.reg(cx.t('i32'))
     s = 1
@@ -899,8 +898,11 @@ def _build_cover1(cx):
     fb.op('JSGt', a=sd, b=b.const('f64', COVER_R + TURRET_SPREAD), offset='done')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', s), offset='village')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', s), offset='done')
-    # main base guns: from its centre, COVER_R (Sadnin, 113 from Arrakeen, lost 6 of 10 armies to them)
-    fb.op('JSGt', a=sd, b=cover, offset='stats')
+    # main base guns: live reach = attackRange + radius (~97u unupgraded; matches Structure.getMissileBatteriesRangePolys)
+    mbr = b.call('ent.Entity.get_attackRange', sde)
+    fb.op('JSLte', a=mbr, b=zero, offset='stats')
+    fb.op('Add', dst=mbr, a=mbr, b=b.call('ent.Entity.get_radius', sde))
+    fb.op('JSGt', a=sd, b=mbr, offset='stats')
     mst = b.call('$HCombatStats.mainBaseCombatStats', s)
     fb.op('JNull', reg=mst, offset='stats')
     fb.op('Mov', dst=op_, src=b.call('$HPowerScore.offensivePotential', fb.dyn(mst), zero))
@@ -976,9 +978,10 @@ def _build_cover1(cx):
 
 
 def build_cover(cx, helpers):
-    """aimod_cover(fac, e, exclude, own, res) -> turret cover at e: for every structure within COVER_R of e (not
+    """aimod_cover(fac, e, exclude, own, res) -> turret cover at e: for every structure within COVER_R + TURRET_SPREAD of e (not
     `exclude`) owned by fac (own) or by a faction at war with fac (not own), each of its combat stats without health
-    (turrets = buildings with power, main base guns; militia have health and are skipped) adds offensivePotential x
+    (turrets = buildings with power within their own attack range + TURRET_SPREAD fade; active main base guns within
+    live `get_attackRange + get_radius`; militia have health and are skipped) adds offensivePotential x
     TURRET_H to the result (an active main base's guns x MB_GUN_W), and is pushed into `res` when res is not null
     (for vanilla power reports; a main base's MB_GUN_W times). Silent: an occupied village (`SiegeComponent.occupier != null`,
     matching `AutoAttackComponent.isFightReady`; turrets still fire during the militia fight) and dead main bases. Guest structures (zone owner != their owner: Smugglers' Underworld

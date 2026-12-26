@@ -52,6 +52,8 @@ def build_eta(cx):
         e = b.cast(b.call('hl.types.ArrayObj.getDyn', afs, i), 'ent.Entity')
         fb.op('Incr', dst=i)
         fb.op('JNull', reg=e, offset=u)
+        fb.op('JTrue', cond=b.call('ent.Entity.isDead', e), offset=u)
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', e), b=0, offset=u)
         fb.op('Mov', dst=q, src=b.call('ent.Entity.getDistTo', end, e))
         # Direct Call1 to ent.Entity.getAirfieldRange returns -1.0 (not virtual); dispatch overrides by class.
         fb.op('Mov', dst=rng, src=b.const('f64', 0))

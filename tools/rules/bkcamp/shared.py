@@ -38,9 +38,8 @@ BC_ARR_LIFE_DMG = 0.4  # ... and the life an army must keep at its end when the 
 BC_DMG_LIFE = 0.6    # a base below this life share is a damaged one (no regen, REVERSING 'Main-base Raze'; a guess, killplan 590cda3d: hp 29 waited 555 s for a kit): the go waits for no kit
                      # (phase.py kit_gate) and its arrival gate asks only the starving floor of an army on our land (`_arrive_gate`): the mass a kill needs shrinks with sqrt(life)
 BC_KS_AT = 45        # go.py's ring: an army this close to the ring point is on the ring (ready, and stays); here for the route length's end
-BC_ARR_RING = 130    # the assembly ring's radius from the base (go.py BC_KS_RING): the march's supply projection ends there. Gun range 80 + the on-point
-                     # tolerance BC_KS_AT 45 + 5: an army 'on the ring' stands up to BC_KS_AT nearer the base than its point and must still be outside the guns
-                     # (was 100: killplan 20261217-221611, 26 `in80` rows before the strike, every one at 55-79 from the base, the ring point at 100)
+BC_ARR_RING = 130    # assembly ring radius from base (go.py BC_KS_RING): gun range 80 + BC_KS_AT 45 + 5 margin so
+                     # armies on the ring stay outside guns (was 100 -> 26 `in80` rows before strike)
 BC_DROP_IN = 60      # legacy constant kept for reference (drop credit now keeps rr = BC_ARR_RING and adds SD_DROP_BONUS)
 SD_DROP_BONUS = 60   # supply credited when `_drop_credit` passes and `lb <= BC_DROP_MAX_LB` (extends reach ~170u without shrinking rr)
 BC_DROP_MAX_LB = 420.0  # max off-land leg `lb` (after `- BC_ARR_RING` and `* dtr`, ~550u straight) eligible for Supply Drop credit
@@ -391,9 +390,9 @@ def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False
         fb.op('JSGte', a=si, b=b.field(afs, 'length'), offset=u + 'sd')
         afe = b.as_a(b.call('hl.types.ArrayObj.getDyn', afs, si), 'ent.Entity', u + 'si')
         fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset=u + 'si')
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', afe), b=fac, offset=u + 'si')
         fb.op('Incr', dst=slive)
         fb.op('JSLte', a=sbd, b=b.const('f64', 0), offset=u + 'si')
-        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', afe), b=fac, offset=u + 'si')
         afst = b.as_a(afe, 'ent.Structure', u + 'si')
         fb.op('JSLte', a=b.call('ent.Structure.getAirfieldRange', afst), b=b.const('f64', 0), offset=u + 'si')
         afd = b.call('ent.Entity.getDistTo', afe, bb)
@@ -965,6 +964,7 @@ def _emit_airfield_step(cx, helpers, arg_types):
     fb.op('Incr', dst=afi)
     afe = b.as_a(afraw, 'ent.Entity', 'as_al')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='as_al')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', afe), b=fac, offset='as_al')
     afd = b.call('ent.Entity.getDistTo', ae, afe)
     fb.op('JSGte', a=afd, b=bsd, offset='as_al')
     fb.op('Mov', dst=bsd, src=afd)

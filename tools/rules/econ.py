@@ -13,6 +13,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import gate_site
 from rules.build import _nan_f, _write_names, redirect_all
 from rules.authbuild import auth_kinds
+from rules.doctrine_util import get_frig_fc_reserve_helper
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
 from rules.quirks import (WATER_EMERG_HI, WAT_CAMP_MIN_STRUCTS, WAT_CAMP_TARGET, Q_WTRAD, clamp_res_need,
@@ -45,6 +46,7 @@ FC_LOW_BONUS = 90   # strong FuelCellFactory bonus when dfuel & fc_free < FC_LOW
 FC_NEED = 30        # net FuelCell below which a dfuel faction gets FC_BONUS on FuelCellFactory
 FC_BONUS = 25       # mild FuelCellFactory bonus while dfuel & FC_LOW <= net FuelCell < FC_NEED
 FC_UPK_MIN = 15     # min free FuelCell before dfuel builds 10-FC-upkeep village buildings (10 upkeep + 5 drone reserve)
+FC_BLD_UPK = 10     # FuelCell upkeep of fc_upkeep_kinds() buildings (MilitaryFactory, ExperimentalAlloyFurnace, ResearchStation)
 DC_MIN_T = 900      # s: game time after which low-Intel DataCenter bonus activates
 DC_INTEL_MIN = 12   # net Intel/day below which DataCenter gets DC_BONUS (after DC_MIN_T & Solari >= FC_LOW_SOL)
 DC_BONUS = 35       # score bonus for DataCenter while t >= DC_MIN_T & net Intel < DC_INTEL_MIN & Solari >= FC_LOW_SOL
@@ -316,6 +318,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     wdem_fn = get_wdem_helper(cx, helpers, new_ids)
     qmask_fn = get_village_qmask_helper(cx, helpers, new_ids)
     qscore_fn = get_quirk_score_helper(cx, helpers, new_ids)
+    frig_res_fn = get_frig_fc_reserve_helper(cx, helpers, new_ids)
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
     ft = cx.code.types[orig.type.value].definition
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
@@ -439,13 +442,20 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Call1', dst=qmask, fun=qmask_fn, arg0=s)
     _is(fb, b, ks, FACTION_BUILD, 'fac')
     _is(fb, b, ks, NUKE, 'nuke')
-    # Protect FuelCell budget for dfuel factions: block 10-FC-upkeep village buildings until fc_free >= FC_UPK_MIN
+    # Protect FuelCell budget: block 10-FC-upkeep village buildings for dfuel (< FC_UPK_MIN) or active flagship FC reserve
     _is(fb, b, ks, fc_upkeep_kinds(), 'fcupk')
     fb.op('JAlways', offset='nfcupk')
     fb.label('fcupk')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset='nfcupk')
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)),
-          b=b.const('f64', FC_UPK_MIN), offset='nfcupk')
+    fc_free = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL))
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset='fcupk_f')
+    fb.op('JSLt', a=fc_free, b=b.const('f64', FC_UPK_MIN), offset='fcupk_ban')
+    fb.label('fcupk_f')
+    fres = fb.reg(cx.t('f64'))
+    fb.op('Call1', dst=fres, fun=frig_res_fn, arg0=1)
+    fb.op('JSLte', a=fres, b=b.const('f64', 0), offset='nfcupk')
+    fb.op('Sub', dst=fc_free, a=fc_free, b=b.const('f64', FC_BLD_UPK))
+    fb.op('JSGte', a=fc_free, b=fres, offset='nfcupk')
+    fb.label('fcupk_ban')
     fb.op('Mov', dst=why, src=fb.string('fcupk'))
     fb.op('JAlways', offset='nan')
     fb.label('nfcupk')

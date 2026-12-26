@@ -86,6 +86,7 @@ def emit_fh_log(fb, b, cx, helpers, fac, st, be, stg, t, gt, gprs, ret, *,
     fb.op('JSGte', a=afi, b=b.field(afs, 'length'), offset='dl_ad')
     afe = b.as_a(b.call('hl.types.ArrayObj.getDyn', afs, afi), 'ent.Entity', 'dl_ai')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='dl_ai')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', afe), b=fac, offset='dl_ai')
     fb.op('Incr', dst=aflive)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', afe, be), b=b.const('f64', float(deep_af_d)), offset='dl_ai')
     fb.op('Bool', dst=afnear, value=True)

@@ -687,11 +687,18 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=ri, src=zi)
     fb.op('Mov', dst=nlog, src=zero)
     fb.op('JNotEq', a=win, b=zi, offset=buy)  # the engine approved this exact winning lot
-    # a besieged base spends on fighting power first (docs/AI-POLICY.md "Base siege spending"): the plain stake, which buys no
-    # victory, waits (why `defend`, nothing spent); the route / bid / block are the faction's way to end the match and stay
+    # a besieged base or active detected enemy assassination spends on defense / CellSearch first: plain `stake` waits
+    # (why `defend`, nothing spent); `route` / `bid` / `block` are the faction's way to end/save the match and stay
     sg = _uid('chsg')
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=sg)
     bks.own_base_siege(fb, b, cx, x, sg + 'y')
+    asd = b.field(x, 'stateData')
+    fb.op('JNull', reg=asd, offset=sg)
+    ada = b.field(asd, 'assassinationDetected')
+    fb.op('JNull', reg=ada, offset=sg)
+    ad_arr = b.cast(b.field(ada, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ad_arr, offset=sg)
+    fb.op('JSGt', a=b.field(ad_arr, 'length'), b=zi, offset=sg + 'y')
     fb.op('JAlways', offset=sg)
     fb.label(sg + 'y')
     fb.op('Mov', dst=why, src=fb.string('defend'))

@@ -401,9 +401,12 @@ def build_ship_survival(cx, helpers, new_ids):
     fb.op('JSGt', a=gs, b=zi, offset='loop')
     fb.label('dep_und')
     fb.op('Mov', dst=ok, src=_try_undeploy_ship(fb, b, cx, a))
+    fb.op('JFalse', cond=ok, offset='loop')
     b.call('haxe.ds.ObjectMap.remove', af_map, fb.dyn(a))
-    _throttle(fb, b, cx, 'shpaflog', a, 6, 'loop')
+    _throttle(fb, b, cx, 'shpaflog', a, 6, 'dep_chkf')
     _log_ev(fb, b, cx, helpers, 'shipaf', [('f', fb.get(0, 'kind')), ('u', ae), ('act', 'undeploy'), ('why', 'danger')])
+    fb.label('dep_chkf')
+    fb.op('JSLt', a=hp, b=r_ffh, offset='chk_flee')
     fb.op('JAlways', offset='loop')
 
     # ---- C. Early Disengage Trigger
@@ -448,6 +451,8 @@ def build_ship_survival(cx, helpers, new_ids):
     fb.op('JSGt', a=gs, b=zi, offset='loop')
     fb.op('Mov', dst=why, src=fb.string('mb_solo'))
     fb.label('mb_back')
+    b.call('haxe.ds.ObjectMap.set', ret_map, fb.dyn(a), fb.dyn(1))
+    fb.op('Call2', dst=void, fun=strip_fn, arg0=0, arg1=a)
     _throttle(fb, b, cx, 'shpmbmv', a, 3, 'loop')
     fb.op('Call4', dst=ok, fun=soff_fn, arg0=0, arg1=a, arg2=mb, arg3=pt)
     fb.op('JFalse', cond=ok, offset='loop')

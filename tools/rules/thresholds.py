@@ -76,7 +76,7 @@ RETREAT = 0.65     # = data AI_WarzonePowerEstimation_RetreatRatio (patches/data
 RETREAT_RELEASE = 1.0  # balance above which the latch of vanilla's own retreat ends before RETREAT_LATCH_T s (even odds: we are no longer the weaker side; heal/vlatch.py)
 FLEE_ETA = 3       # s: 'imminent' = hostiles in contact range or able to get there within this
 FLEE_R = 80        # contact range around a structure / army (warzone radius is 80)
-HOME_HOLD_R = 2 * FLEE_R  # a fight whose centroid is this close to our main base is the base's fight (its warzone and the base's contact range overlap): held, never fled (heal/homehold.py)
+HOME_HOLD_R = FLEE_R  # inner orderless main-base hold radius (= build_base_alarm's 80u); beyond this, heal/homehold.py holds only within live gun reach (attackRange + radius) when on the base's zone or under attack
 AT_HOME_R = 120    # an army this close to a healing structure is 'at home': it stays unless attack is imminent
 STRAND_NEAR_T = 15  # s: strand moves a supply-losing idle army next to our structure into it at most this often
 HUNT_GAP = 30      # s between two hunt starts of one faction (policy commit; also covers vanilla early cancels)

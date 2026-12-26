@@ -41,6 +41,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 ENGAGE = 4
 ASTALL_REGROUP_T = 90.0     # s: Annex stuck in Regroup with no progress toward target -> cancel
 ASTALL_REGROUP_PROG = 25.0  # u: farthest-army distance reduction that counts as progress and resets the Regroup clock
+ASTALL_ACTION_T = 90.0      # s: ACTION occupation siege stuck with occ==0, 0 progress, no combat -> cancel (`stale`)
 
 
 def build_astall(cx, helpers):
@@ -69,6 +70,7 @@ def build_astall(cx, helpers):
     m0 = _global_map(fb, b, cx, 'astall0')
     mrg = _global_map(fb, b, cx, 'astrg')
     mrd = _global_map(fb, b, cx, 'astrd')
+    msa = _global_map(fb, b, cx, 'astact')
     fb.op('Mov', dst=k, src=b.field(orders, 'length'))
     b.loop_head('o')
     fb.op('JSLte', a=k, b=zi, offset='end')
@@ -86,9 +88,9 @@ def build_astall(cx, helpers):
     fb.op('JNull', reg=tgt, offset='o')
     s = b.as_a(tgt, 'ent.Structure', 'o')
     sa = b.cast(fb.get(o, 'siegeAction'), 'String')
-    # Air-only occupation siege (Mimkhelon C_Frigate 1,271s deadlock): flyers cannot occupy non-main-base structures.
-    # Cancel when 0 live ground (!isFlying) units remain in o.units (and >=1 live flyer) and our faction does not
-    # already occupy s; Main Base HP attacks (get_isMainBase or sa == null) are left untouched.
+    # Air/deployed-only occupation siege (Mimkhelon C_Frigate 1,271s; Yedad C_Drone_Deployed 595s): flyers and
+    # deployed units cannot occupy non-main-base structures. Cancel when 0 live mobile ground (!isFlying && !isDeployed)
+    # units remain in o.units (and >=1 live flyer/deployed) and our faction does not already occupy s.
     fb.op('JNull', reg=sa, offset='air_ok')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='air_ok')
     sg_a = b.field(s, 'siege')
@@ -107,7 +109,9 @@ def build_astall(cx, helpers):
     fb.op('JNull', reg=aud, offset='air_u')
     aua = b.as_a(aud, 'ent.Unit', 'air_u')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', aua), offset='air_u')
-    fb.op('JFalse', cond=b.call('ent.Unit.isFlying', aua), offset='air_ok')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', aua), offset='air_ni')
+    fb.op('JFalse', cond=b.call('ent.Unit.isDeployed', aua), offset='air_ok')
+    fb.label('air_ni')
     fb.op('Incr', dst=ucnt)
     fb.op('JAlways', offset='air_u')
     fb.label('air_ud')
@@ -122,11 +126,52 @@ def build_astall(cx, helpers):
     fb.op('JEq', a=ph, b=b.const('i32', REGROUP), offset='ast_rg')
     b.call('haxe.ds.ObjectMap.remove', mrg, fb.dyn(o))
     b.call('haxe.ds.ObjectMap.remove', mrd, fb.dyn(o))
-    fb.op('JNotEq', a=ph, b=b.const('i32', ACTION), offset='o')
+    fb.op('JEq', a=ph, b=b.const('i32', ACTION), offset='ast_act')
+    b.call('haxe.ds.ObjectMap.remove', msa, fb.dyn(o))
+    fb.op('JAlways', offset='o')
+    fb.label('ast_act')
     fb.op('JNull', reg=sa, offset='o')
-    fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Annex'))), b=zi, offset='o')
     sg = b.field(s, 'siege')
     fb.op('JNull', reg=sg, offset='o')
+    # Stale ACTION timeout: non-MainBase occupation siege stuck with occ==0, 0 progress, and no combat for >= 90s
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='act_anx')
+    fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='act_clr')
+    fb.op('JSGt', a=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', sg), b=zero, offset='act_clr')
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset='act_clr')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasBesiegersInCombat', sg), offset='act_clr')
+    su_u = b.field(o, 'units')
+    fb.op('JNull', reg=su_u, offset='act_age')
+    fb.op('Mov', dst=ui, src=zi)
+    b.loop_head('act_u')
+    fb.op('JSGte', a=ui, b=b.field(su_u, 'length'), offset='act_age')
+    sud = b.call('hl.types.ArrayObj.getDyn', su_u, ui)
+    fb.op('Incr', dst=ui)
+    fb.op('JNull', reg=sud, offset='act_u')
+    sua = b.as_a(sud, 'ent.Army', 'act_u')
+    fb.op('JTrue', cond=b.field(sua, 'isMilitia'), offset='act_u')
+    fb.op('Mov', dst=ae, src=sua)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ae), offset='act_u')
+    fb.op('JTrue', cond=b.call('ent.Entity.isTransported', ae), offset='act_clr')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='act_clr')
+    fb.op('JAlways', offset='act_u')
+    fb.label('act_age')
+    _age(fb, b, cx, msa, o, t, 'act_new', dst=age)
+    fb.op('JSLt', a=age, b=b.const('f64', ASTALL_ACTION_T), offset='act_anx')
+    fb.op('Mov', dst=cost, src=zero)
+    fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Annex'))), b=zi, offset='act_au')
+    fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, s, fac))
+    fb.label('act_au')
+    fb.op('Call2', dst=au, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fac,
+          arg1=b.const('i32', RES_AUTHORITY))
+    fb.op('Mov', dst=why, src=fb.string('stale'))
+    fb.op('JAlways', offset='ast_do')
+    fb.label('act_new')
+    b.call('haxe.ds.ObjectMap.set', msa, fb.dyn(o), fb.dyn(t))
+    fb.op('JAlways', offset='act_anx')
+    fb.label('act_clr')
+    b.call('haxe.ds.ObjectMap.remove', msa, fb.dyn(o))
+    fb.label('act_anx')
+    fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Annex'))), b=zi, offset='o')
     fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='clr')  # the capture runs: paid, never stalled
     fb.op('Mov', dst=owner, src=b.call('ent.Entity.get_owner', s))
     fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, s, fac))  # f64 register: the Annex price for us now
@@ -149,6 +194,7 @@ def build_astall(cx, helpers):
     b.call('haxe.ds.ObjectMap.remove', m0, fb.dyn(o))
     b.call('haxe.ds.ObjectMap.remove', mrg, fb.dyn(o))
     b.call('haxe.ds.ObjectMap.remove', mrd, fb.dyn(o))
+    b.call('haxe.ds.ObjectMap.remove', msa, fb.dyn(o))
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
@@ -161,6 +207,7 @@ def build_astall(cx, helpers):
     b.call('haxe.ds.ObjectMap.remove', m0, fb.dyn(o))
     fb.op('JAlways', offset='o')
     fb.label('ast_rg')
+    b.call('haxe.ds.ObjectMap.remove', msa, fb.dyn(o))
     units = b.field(o, 'units')
     fb.op('JNull', reg=units, offset='o')
     ulen = b.field(units, 'length')

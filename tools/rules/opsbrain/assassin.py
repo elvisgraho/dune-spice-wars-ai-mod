@@ -58,6 +58,8 @@ INV_NEAR_R = 250     # u: closer eligible army within this of v triggers the far
 INV_NEAR_LIFE = 0.40 # minimum lifeRatio for the closer replacement army
 INV_STARVE_SUP = 0.25  # supply share below which a marcher farther than INV_STARVE_R is cancelled
 INV_STARVE_R = 150   # u: distance floor for the starving-marcher rescue
+INV_MAX_SLOTS = 3    # simultaneous Investigate orders when 1 enemy assassination is detected
+INV_MAX_SLOTS_MULTI = 4  # ... when >= 2 enemy assassinations are detected simultaneously
 
 
 def _wrap(cx, name):
@@ -449,9 +451,9 @@ def build_cell_zone_fix(cx, new_ids):
 
 
 def _build_inv_getunits(cx, new_ids):
-    """Drop starving armies (`hasSupply && supply / maxSupply < INV_STARVE_SUP`) from `Spying.checkInvestigateVillages`'s
-    `getUnits` call so a cancelled starving marcher is not re-picked on the same tick (left free to Resupply). Gated via
-    `gate_site`: vanilla factions keep vanilla's call."""
+    """Filter `Spying.checkInvestigateVillages`'s `getUnits` result: drop starving armies (`supply / maxSupply <
+    INV_STARVE_SUP`), drop armies claimed `>= P_CONTEST` (via `_claimed`), and prefer non-`Assassin_Trait` armies
+    when at least one other eligible unit exists. Gated via `gate_site`: vanilla factions keep vanilla's call."""
     gu = cx.fn('logic.ai.AIUnits.getUnits')
     ftypes = {f.findex.value: f.type.value for f in cx.code.functions}
     caller = cx.fn('logic.ai.Spying.checkInvestigateVillages')
@@ -469,25 +471,314 @@ def _build_inv_getunits(cx, new_ids):
     fb.op('JNull', reg=res, offset='end')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     zero_f, floor = b.const('f64', 0), _ratio(fb, b, INV_STARVE_SUP)
+    now = b.field(_state(fb, b, cx), 'time')
+    p_skip = b.const('f64', P_CONTEST - 1)
     i = fb.reg(cx.t('i32'))
     ms, ss = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    has_reg = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=has_reg, value=False)
     fb.op('Mov', dst=i, src=b.field(res, 'length'))
     b.loop_head('igu_l')
-    fb.op('JSLte', a=i, b=zi, offset='end')
+    fb.op('JSLte', a=i, b=zi, offset='igu_p2')
     fb.op('Sub', dst=i, a=i, b=one)
     a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', 'igu_l')
-    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='igu_l')
+    _claimed(fb, b, cx, a, p_skip, now, 'igu_rm', 'igu_sup')
+    fb.label('igu_sup')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='igu_keep')
     fb.op('Mov', dst=ms, src=b.call('ent.Army.get_maxSupply', a))
-    fb.op('JSLte', a=ms, b=zero_f, offset='igu_l')
+    fb.op('JSLte', a=ms, b=zero_f, offset='igu_keep')
     fb.op('SDiv', dst=ss, a=b.call('ent.Army.get_supply', a), b=ms)
-    fb.op('JSGte', a=ss, b=floor, offset='igu_l')
+    fb.op('JSLt', a=ss, b=floor, offset='igu_rm')
+    fb.label('igu_keep')
+    _has_trait(fb, b, cx, a, 'Assassin_Trait', 'igu_l')
+    fb.op('Bool', dst=has_reg, value=True)
+    fb.op('JAlways', offset='igu_l')
+    fb.label('igu_rm')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
     fb.op('JAlways', offset='igu_l')
+    fb.label('igu_p2')
+    fb.op('JFalse', cond=has_reg, offset='end')
+    fb.op('Mov', dst=i, src=b.field(res, 'length'))
+    b.loop_head('igu_a')
+    fb.op('JSLte', a=i, b=zi, offset='end')
+    fb.op('Sub', dst=i, a=i, b=one)
+    a2 = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', 'igu_a')
+    _has_trait(fb, b, cx, a2, 'Assassin_Trait', 'igu_arm')
+    fb.op('JAlways', offset='igu_a')
+    fb.label('igu_arm')
+    b.call('hl.types.ArrayObj.remove', res, fb.dyn(a2))
+    fb.op('JAlways', offset='igu_a')
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     w = fb.build()
     gate_site(cx, sites[0], w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py: vanilla factions keep vanilla's pick
+    new_ids.add(w)
+    return 1
+
+
+def _build_inv_dispatch(cx, helpers, new_ids):
+    """Helper `(logic.ai.Spying) -> bool`: priority-ordered, multi-slot `InvestigateVillage` dispatch.
+    Replaces vanilla's Medium 1-slot cap and raw zone-order scan with:
+    - Simultaneous cap `INV_MAX_SLOTS` (3) for 1 detected assassination, `INV_MAX_SLOTS_MULTI` (4) for >= 2.
+    - Two-pass village selection: Pass 1 dispatches `InfiltrationState.CellFound` villages first, Pass 2 fills
+      remaining slots with other `canFactionInvestigateInfiltrationCell` (`CellClose`) villages.
+    - Picks nearest eligible non-fighting, non-starving, non-`NoVillageInvestigation`, unclaimed (`< P_CONTEST`),
+      order-priority `< 3` army (preferring non-`Assassin_Trait`, falling back to Assassin if none else).
+    Returns `True` on clean completion; `False` on exception so caller falls back to vanilla."""
+    inv_i = _enum_index(cx, 'logic.ai.AIOrderType', 'Investigate')
+    cf_i = _enum_index(cx, 'ent.InfiltrationState', 'CellFound')
+    no_inv_attr = [r['id'] for r in game_rows('attribute')].index('NoVillageInvestigation')
+    ha_fn = cx.fn('ent.Object.hasAttribute')
+    ha_args = [a.value for a in cx.code.types[ha_fn.type.value].definition.args]
+    add = cx.fn('logic.ai.AIOrders.addOrder')
+    add_args = [a_.value for a_ in cx.code.types[add.type.value].definition.args]
+    fb = FB(cx, [cx.t('logic.ai.Spying')], cx.t('bool'))
+    b = B(fb)
+    ran_ok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ran_ok, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='ok')
+    fac = b.field(0, 'f')
+    fb.op('JNull', reg=fac, offset='ok')
+    sd_f = b.field(fac, 'stateData')
+    fb.op('JNull', reg=sd_f, offset='ok')
+    ad_f = b.field(sd_f, 'assassinationDetected')
+    fb.op('JNull', reg=ad_f, offset='ok')
+    det_arr = b.cast(b.field(ad_f, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=det_arr, offset='ok')
+    det = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=det, src=b.field(det_arr, 'length'))
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    fb.op('JSLte', a=det, b=zi, offset='ok')
+    ctrl = b.field(0, 'controller')
+    fb.op('JNull', reg=ctrl, offset='ok')
+    aio = b.field(ctrl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset='ok')
+    ords = b.field(aio, 'orders')
+    fb.op('JNull', reg=ords, offset='ok')
+    # 1. Collect villages already under an active Investigate(v) order
+    already = _new_array(fb, b, cx)
+    oi, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    st = fb.reg(cx.t('ent.Structure'))
+    fb.op('Null', dst=st)
+    fb.op('Mov', dst=oi, src=zi)
+    b.loop_head('id_ol')
+    fb.op('JSGte', a=oi, b=b.field(ords, 'length'), offset='id_od')
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, oi), 'logic.ai.AIOrder', 'id_on')
+    ot = b.field(o, 'type')
+    fb.op('JNull', reg=ot, offset='id_on')
+    fb.op('EnumIndex', dst=ix, value=ot)
+    fb.op('JNotEq', a=ix, b=b.const('i32', inv_i), offset='id_on')
+    fb.op('EnumField', dst=st, value=ot, construct=inv_i, field=0)
+    fb.op('JNull', reg=st, offset='id_on')
+    b.call('hl.types.ArrayObj.push', already, fb.dyn(st))
+    fb.label('id_on')
+    fb.op('Incr', dst=oi)
+    fb.op('JAlways', offset='id_ol')
+    fb.label('id_od')
+    # 2. Compute available simultaneous Investigate slots (3 for det==1, 4 for det>=2)
+    cap, slots = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cap, src=b.const('i32', INV_MAX_SLOTS))
+    fb.op('JSLt', a=det, b=b.const('i32', 2), offset='id_cap')
+    fb.op('Mov', dst=cap, src=b.const('i32', INV_MAX_SLOTS_MULTI))
+    fb.label('id_cap')
+    fb.op('Sub', dst=slots, a=cap, b=b.field(already, 'length'))
+    fb.op('JSLte', a=slots, b=zi, offset='ok')
+    # 3. Two-pass village selection: Pass 0 = CellFound only, Pass 1 = remaining canBeInvestigated (CellClose)
+    zf = b.field(fac, 'zones')
+    fb.op('JNull', reg=zf, offset='ok')
+    zarr = b.cast(b.field(zf, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=zarr, offset='ok')
+    targets = _new_array(fb, b, cx)
+    pid, zi_i, si = (fb.reg(cx.t('i32')) for _ in range(3))
+    fb.op('Mov', dst=pid, src=zi)
+    b.loop_head('id_pl')
+    fb.op('JSGte', a=pid, b=b.const('i32', 2), offset='id_pd')
+    fb.op('JSLte', a=slots, b=zi, offset='id_pd')
+    fb.op('Mov', dst=zi_i, src=zi)
+    b.loop_head('id_zl')
+    fb.op('JSGte', a=zi_i, b=b.field(zarr, 'length'), offset='id_pn')
+    fb.op('JSLte', a=slots, b=zi, offset='id_pd')
+    z = b.as_a(b.call('hl.types.ArrayObj.getDyn', zarr, zi_i), 'ent.Zone', 'id_zn')
+    sf = b.field(z, 'structures')
+    fb.op('JNull', reg=sf, offset='id_zn')
+    sarr = b.cast(b.field(sf, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sarr, offset='id_zn')
+    fb.op('Mov', dst=si, src=zi)
+    b.loop_head('id_sl')
+    fb.op('JSGte', a=si, b=b.field(sarr, 'length'), offset='id_zn')
+    fb.op('JSLte', a=slots, b=zi, offset='id_pd')
+    s = b.as_a(b.call('hl.types.ArrayObj.getDyn', sarr, si), 'ent.Structure', 'id_sn')
+    fb.op('JFalse', cond=b.call('ent.Structure.canFactionInvestigateInfiltrationCell', s, fac), offset='id_sn')
+    sg = b.field(s, 'siege')
+    fb.op('JNull', reg=sg, offset='id_nsg')
+    bs = b.field(sg, 'besiegers')
+    fb.op('JNull', reg=bs, offset='id_nsg')
+    bsa = b.cast(b.field(bs, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=bsa, offset='id_nsg')
+    fb.op('JSGt', a=b.field(bsa, 'length'), b=zi, offset='id_sn')
+    fb.label('id_nsg')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', already, fb.dyn(s)), offset='id_sn')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', targets, fb.dyn(s)), offset='id_sn')
+    fb.op('JNotEq', a=pid, b=zi, offset='id_add')
+    ist = b.call('ent.Structure.getFactionInfiltrationState', s, fac)
+    fb.op('JNull', reg=ist, offset='id_sn')
+    fb.op('EnumIndex', dst=ix, value=ist)
+    fb.op('JNotEq', a=ix, b=b.const('i32', cf_i), offset='id_sn')
+    fb.label('id_add')
+    b.call('hl.types.ArrayObj.push', targets, fb.dyn(s))
+    fb.op('Sub', dst=slots, a=slots, b=one)
+    fb.label('id_sn')
+    fb.op('Incr', dst=si)
+    fb.op('JAlways', offset='id_sl')
+    fb.label('id_zn')
+    fb.op('Incr', dst=zi_i)
+    fb.op('JAlways', offset='id_zl')
+    fb.label('id_pn')
+    fb.op('Incr', dst=pid)
+    fb.op('JAlways', offset='id_pl')
+    fb.label('id_pd')
+    fb.op('JSLte', a=b.field(targets, 'length'), b=zi, offset='ok')
+    # 4. Dispatch nearest eligible unit for each target village (non-Assassin preferred)
+    mya, myl = _my_armies(fb, b, fac, 'ok')
+    now = b.field(_state(fb, b, cx), 'time')
+    p_skip = b.const('f64', P_CONTEST - 1)
+    zero_f, inf_f = b.const('f64', 0), b.const('f64', 1e9)
+    starve_sup = _ratio(fb, b, INV_STARVE_SUP)
+    ha_n2, ha_n3 = fb.reg(ha_args[2]), fb.reg(ha_args[3])
+    fb.op('Null', dst=ha_n2)
+    fb.op('Null', dst=ha_n3)
+    used = _new_array(fb, b, cx)
+    ti, ai = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    ve, ue = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    best_r, best_a, pick = (fb.reg(cx.t('ent.Army')) for _ in range(3))
+    uo = fb.reg(cx.t('logic.ai.AIOrder'))
+    best_rd, best_ad, ud, ms, ss = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('Mov', dst=ti, src=zi)
+    b.loop_head('id_tl')
+    fb.op('JSGte', a=ti, b=b.field(targets, 'length'), offset='ok')
+    v = b.as_a(b.call('hl.types.ArrayObj.getDyn', targets, ti), 'ent.Structure', 'id_tn')
+    fb.op('Mov', dst=ve, src=v)
+    fb.op('Null', dst=best_r)
+    fb.op('Null', dst=best_a)
+    fb.op('Mov', dst=best_rd, src=inf_f)
+    fb.op('Mov', dst=best_ad, src=inf_f)
+    u = _army_loop(fb, b, mya, myl, ai, 'id_al', 'id_ad')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', used, fb.dyn(u)), offset='id_al')
+    fb.op('JNotNull', reg=b.field(u, 'harvestComponent'), offset='id_al')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', u), offset='id_al')
+    fb.op('JTrue', cond=b.call('ent.Object.hasAttribute', u, b.const('i32', no_inv_attr), ha_n2, ha_n3),
+          offset='id_al')
+    fb.op('Mov', dst=ue, src=u)
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ue), offset='id_al')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', u), offset='id_usok')
+    fb.op('Mov', dst=ms, src=b.call('ent.Army.get_maxSupply', u))
+    fb.op('JSLte', a=ms, b=zero_f, offset='id_usok')
+    fb.op('SDiv', dst=ss, a=b.call('ent.Army.get_supply', u), b=ms)
+    fb.op('JSLt', a=ss, b=starve_sup, offset='id_al')
+    fb.label('id_usok')
+    _claimed(fb, b, cx, u, p_skip, now, 'id_al', 'id_uok')
+    fb.label('id_uok')
+    _order_of(fb, b, cx, fac, ue, uo, 'id_uord')
+    fb.op('JSGte', a=b.field(uo, 'priority'), b=b.const('i32', 3), offset='id_al')
+    fb.label('id_uord')
+    fb.op('Mov', dst=ud, src=b.call('ent.Entity.getDistTo', ue, ve))
+    _has_trait(fb, b, cx, u, 'Assassin_Trait', 'id_uasn')
+    fb.op('JSGte', a=ud, b=best_rd, offset='id_al')
+    fb.op('Mov', dst=best_rd, src=ud)
+    fb.op('Mov', dst=best_r, src=u)
+    fb.op('JAlways', offset='id_al')
+    fb.label('id_uasn')
+    fb.op('JSGte', a=ud, b=best_ad, offset='id_al')
+    fb.op('Mov', dst=best_ad, src=ud)
+    fb.op('Mov', dst=best_a, src=u)
+    fb.op('JAlways', offset='id_al')
+    fb.label('id_ad')
+    fb.op('Mov', dst=pick, src=best_r)
+    fb.op('JNotNull', reg=pick, offset='id_go')
+    fb.op('Mov', dst=pick, src=best_a)
+    fb.op('JNull', reg=pick, offset='ok')  # no eligible units left at all
+    fb.label('id_go')
+    b.call('hl.types.ArrayObj.push', used, fb.dyn(pick))
+    uarr = _new_array(fb, b, cx)
+    b.call('hl.types.ArrayObj.push', uarr, fb.dyn(pick))
+    okind = fb.reg(cx.t('logic.ai.AIOrderType'))
+    fb.op('MakeEnum', dst=okind, construct=inv_i, args=[v])
+    nulls = []
+    for ai_idx in range(6, len(add_args)):
+        nr = fb.reg(add_args[ai_idx])
+        fb.op('Null', dst=nr)
+        nulls.append(nr)
+    res_o = fb.reg(cx.t('logic.ai.AIOrder'))
+    fb.op('CallN', dst=res_o, fun=helpers.get('addOrder', add.findex.value),
+          args=[aio, okind, b.const('i32', 4), uarr, ve, fb.string('InvestigateVillage')] + nulls)
+    fb.label('id_tn')
+    fb.op('Incr', dst=ti)
+    fb.op('JAlways', offset='id_tl')
+    fb.label('ok')
+    fb.op('Bool', dst=ran_ok, value=True)
+    fb.end_try(guard)
+    fb.op('Ret', ret=ran_ok)
+    fid = fb.build()
+    new_ids.add(fid)
+    return fid
+
+
+def build_cell_nodowngrade(cx, new_ids):
+    """Stop neighboring `CellSearch` from downgrading an already-located `InfiltrationState.CellFound` village back to
+    `InfiltrationState.CellClose` (still allowing `None` / `RecentPurge` resets). Wraps `AbilityManager.doUseAbility`'s
+    `(AbilityManager, Zone, InfiltrationState) -> void` closure via `gate_site` so vanilla factions stay untouched."""
+    am_t, zn_t, is_t, vd_t = (cx.t(n) for n in ('logic.faction.AbilityManager', 'ent.Zone', 'ent.InfiltrationState', 'void'))
+    sis_id = cx.fn('ent.FactionData.set_infiltrationState').findex.value
+    by_id = {f.findex.value: f for f in cx.code.functions}
+    caller = cx.fn('logic.faction.AbilityManager.doUseAbility')
+    hits = []
+    for op in caller.ops:
+        if op.op != 'InstanceClosure':
+            continue
+        fn = by_id.get(op.df['fun'].value)
+        if fn is None:
+            continue
+        d = cx.code.types[fn.type.value].definition
+        if [a.value for a in d.args] != [am_t, zn_t, is_t] or d.ret.value != vd_t:
+            continue
+        if any(o.op.startswith('Call') and o.df.get('fun') is not None and o.df['fun'].value == sis_id for o in fn.ops):
+            hits.append((op, fn))
+    if len(hits) != 1:
+        raise ValueError(f'cell-no-downgrade: expected 1 CellSearch closure in doUseAbility, found {len(hits)}')
+    site, orig = hits[0]
+    cc_i = _enum_index(cx, 'ent.InfiltrationState', 'CellClose')
+    cf_i = _enum_index(cx, 'ent.InfiltrationState', 'CellFound')
+    ft = cx.code.types[orig.type.value].definition
+    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
+    b = B(fb)
+    void = fb.reg(ft.ret.value)
+    skip = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=skip, value=False)
+    guard = fb.try_()
+    for r_ in (0, 1, 2):
+        fb.op('JNull', reg=r_, offset='end')
+    ix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ix, value=2)
+    fb.op('JNotEq', a=ix, b=b.const('i32', cc_i), offset='end')
+    own = b.field(0, 'owner')
+    fb.op('JNull', reg=own, offset='end')
+    v = b.call('ent.Zone.getVillage', 1)
+    fb.op('JNull', reg=v, offset='end')
+    cur = b.call('ent.Structure.getFactionInfiltrationState', v, own)
+    fb.op('JNull', reg=cur, offset='end')
+    fb.op('EnumIndex', dst=ix, value=cur)
+    fb.op('JNotEq', a=ix, b=b.const('i32', cf_i), offset='end')
+    fb.op('Bool', dst=skip, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('JTrue', cond=skip, offset='ret')
+    fb.op('Call3', dst=void, fun=orig.findex.value, arg0=0, arg1=1, arg2=2)
+    fb.label('ret')
+    fb.op('Ret', ret=void)
+    w = fb.build()
+    gate_site(cx, site, w, new_ids, 0, ('owner',))  # rules/vgate.py: vanilla factions keep vanilla CellSearch state write
     new_ids.add(w)
     return 1
 
@@ -503,6 +794,7 @@ def build_inv_recover(cx, helpers, new_ids, pretrain_fid=None):
        at `dist(u, v) > INV_STARVE_R`, or (`why=far`) when `dist(u, v) > INV_FAR_R` and a closer living, controllable,
        non-harvester, non-militia, non-fighting, `lifeRatio >= INV_NEAR_LIFE` eligible army stands within `INV_NEAR_R` of `v`.
     Stopping right before `checkInvestigateVillages` lets vanilla immediately re-dispatch the nearest healthy free unit."""
+    disp_fid = _build_inv_dispatch(cx, helpers, new_ids)
     orig, args, fb, b = _wrap(cx, 'logic.ai.Spying.checkInvestigateVillages')
     inv_i = _enum_index(cx, 'logic.ai.AIOrderType', 'Investigate')
     no_inv_attr = [r['id'] for r in game_rows('attribute')].index('NoVillageInvestigation')
@@ -541,6 +833,7 @@ def build_inv_recover(cx, helpers, new_ids, pretrain_fid=None):
     zero_f = b.const('f64', 0)
     near_life = _ratio(fb, b, INV_NEAR_LIFE)
     starve_sup = _ratio(fb, b, INV_STARVE_SUP)
+    p_skip = b.const('f64', P_CONTEST - 1)
     fb.op('Mov', dst=k, src=b.field(ords, 'length'))
     b.loop_head('ir_o')
     fb.op('JSLte', a=k, b=b.const('i32', 0), offset='end')
@@ -605,6 +898,8 @@ def build_inv_recover(cx, helpers, new_ids, pretrain_fid=None):
     fb.op('SDiv', dst=ss, a=b.call('ent.Army.get_supply', w), b=ms)
     fb.op('JSLt', a=ss, b=starve_sup, offset='ir_wl')
     fb.label('ir_wsok')
+    _claimed(fb, b, cx, w, p_skip, now, 'ir_wl', 'ir_wcl')
+    fb.label('ir_wcl')
     _order_of(fb, b, cx, fac, we, wo, 'ir_wok')
     fb.op('JSGte', a=b.field(wo, 'priority'), b=b.const('i32', 3), offset='ir_wl')
     fb.label('ir_wok')
@@ -690,7 +985,11 @@ def build_inv_recover(cx, helpers, new_ids, pretrain_fid=None):
         fb.op('Call1', dst=void, fun=pretrain_fid, arg0=0)
         fb.label('pt_end')
         fb.end_try(g_pt)
-    fb.op('CallN', dst=void, fun=orig.findex.value, args=list(range(len(args))))  # vanilla, outside any trap
+    disp_ok = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=disp_ok, fun=disp_fid, arg0=0)
+    fb.op('JTrue', cond=disp_ok, offset='ir_ret')
+    fb.op('CallN', dst=void, fun=orig.findex.value, args=list(range(len(args))))  # fallback only on exception
+    fb.label('ir_ret')
     fb.op('Ret', ret=void)
     w = fb.build()
     new_ids.add(w)
@@ -764,6 +1063,7 @@ def build_asn_boost(cx, helpers, new_ids, pretrain_fid):
     celldef_fid = build_celldef(cx, helpers, new_ids)
     orig, args, fb, b = _wrap(cx, 'logic.ai.Spying.checkAssassins')
     send_asn_i = _enum_index(cx, 'logic.ai.AIOrderType', 'SendAssassin')
+    inv_i = _enum_index(cx, 'logic.ai.AIOrderType', 'Investigate')
     add = cx.fn('logic.ai.AIOrders.addOrder')
     add_args = [a_.value for a_ in cx.code.types[add.type.value].definition.args]
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
@@ -859,6 +1159,7 @@ def build_asn_boost(cx, helpers, new_ids, pretrain_fid):
     fb.op('JNull', reg=aot, offset='ab_apick')
     fb.op('EnumIndex', dst=ix, value=aot)
     fb.op('JEq', a=ix, b=b.const('i32', send_asn_i), offset='ab_al')
+    fb.op('JEq', a=ix, b=b.const('i32', inv_i), offset='ab_al')
     fb.label('ab_apick')
     fb.op('Mov', dst=asn, src=ca)
     fb.label('ab_ad')
@@ -943,5 +1244,6 @@ def build_assassin_rows(cx, helpers, new_ids):
             'assassin-investigate': build_asn_investigate(cx, helpers, new_ids),
             'cell-search-zone': build_cell_zone_fix(cx, new_ids),
             'cell-search-filter': build_cell_filter(cx, helpers, new_ids),
+            'cell-no-downgrade': build_cell_nodowngrade(cx, new_ids),
             'investigate-recover': build_inv_recover(cx, helpers, new_ids, pretrain_fid),
             'assassin-boost': build_asn_boost(cx, helpers, new_ids, pretrain_fid)}

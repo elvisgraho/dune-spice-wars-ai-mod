@@ -77,6 +77,53 @@ ASN_CHOAM_NEAR_SH = 0.40    # ... or >= 40% shares when CHOAM ETA is truly immin
 ASN_CHOAM_NEAR_D = 15.0     # days: imminent CHOAM finish window paired with ASN_CHOAM_NEAR_SH
 ASN_KIT_CONFLICT_INTEL = 650.0  # Intel ceiling below which an actively demanded MDefenseSabotage suppresses fresh ASN_TARGET
 ASN_SKIP_BASE_HP = 0.50     # active PLAN_LEVEL >= 2 base-kill target lifeRatio below which fresh Assassination is skipped (Match #59 P0-3)
+ASN_LEAD_MARGIN_D = 10.0    # days: skip launching a new offensive Assassination when own REAL_ETA (`es`) beats target by > 10 d
+
+
+def _emit_under_asn(fb, b, fac, yes_lbl):
+    """Jump to `yes_lbl` when a detected enemy assassination against `fac` is active (`stateData.assassinationDetected` non-empty)."""
+    u = _uid('aua')
+    sd = b.field(fac, 'stateData')
+    fb.op('JNull', reg=sd, offset=u)
+    ad = b.field(sd, 'assassinationDetected')
+    fb.op('JNull', reg=ad, offset=u)
+    arr = b.cast(b.field(ad, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=u)
+    fb.op('JSGt', a=b.field(arr, 'length'), b=b.const('i32', 0), offset=yes_lbl)
+    fb.label(u)
+
+
+def _emit_self_ahead(fb, b, cx, es, is_accel, tgt_eta, ahead_lbl):
+    """Jump to `ahead_lbl` when our own finite finish ETA (`es`) already comfortably beats `tgt_eta`
+    (`es + ASN_LEAD_MARGIN_D < tgt_eta`, or `V_RESP == 'accelerate'` with `es < tgt_eta`)."""
+    u = _uid('asa')
+    fb.op('JSLte', a=es, b=b.const('f64', 0), offset=u)
+    fb.op('JSGte', a=es, b=b.const('f64', bks.ETA_MAX), offset=u)
+    es_m = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=es_m, a=es, b=b.const('f64', ASN_LEAD_MARGIN_D))
+    fb.op('JSLt', a=es_m, b=tgt_eta, offset=ahead_lbl)
+    fb.op('JFalse', cond=is_accel, offset=u)
+    fb.op('JSLt', a=es, b=tgt_eta, offset=ahead_lbl)
+    fb.label(u)
+
+
+def _emit_read_self_race(fb, b, cx, fac):
+    """Read `(es, is_accel)`: own `REAL_ETA` (`ETA_MAX` when absent) and whether `V_RESP == 'accelerate'`."""
+    es = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=es, src=b.const('f64', bks.ETA_MAX))
+    ne = _uid('asr_ne')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), fac, ne, dst=es)
+    fb.label(ne)
+    is_accel = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=is_accel, value=False)
+    u = _uid('asr_a')
+    rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_RESP), fb.dyn(fac))
+    fb.op('JNull', reg=rv, offset=u)
+    rs = b.as_a(rv, 'String', u)
+    fb.op('JNotEq', a=b.call('String.__compare', rs, fb.dyn(fb.string('accelerate'))), b=b.const('i32', 0), offset=u)
+    fb.op('Bool', dst=is_accel, value=True)
+    fb.label(u)
+    return es, is_accel
 
 
 def _emit_asn_eta(fb, b, cx, st, fac_r, dst):
@@ -212,6 +259,7 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.op('JNull', reg=1, offset='end')
     fb.op('JNull', reg=2, offset='end')
     emit_deescalation_active(fb, b, cx, 1, 'end')
+    _emit_under_asn(fb, b, 0, 'end')
     # P0-3 (Match #59): block buying a fresh Assassination on our active PLAN_LEVEL >= 2 base-kill target
     # once its active base is already alive below ASN_SKIP_BASE_HP (50% HP).
     bks.plan_level_below(fb, b, cx, 0, 2, 'bk_ok')
@@ -244,6 +292,8 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.op('JNull', reg=own, offset='ok')  # vanilla Statecraft AI target with no finite finish deadline
     fb.op('JAlways', offset='end')
     fb.label('has_eta')
+    es_b, acc_b = _emit_read_self_race(fb, b, cx, 0)
+    _emit_self_ahead(fb, b, cx, es_b, acc_b, eta, 'end')
     emit_need(fb, b, cx, 0, b.const('f64', 0), need)
     za = b.cast(fb.get(2, 'zones', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=za, offset='chk_eta')
@@ -473,6 +523,14 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('Mov', dst=nag, src=b.const('i32', 0))
     has_asn = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=has_asn, value=False)
+    under_asn = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=under_asn, value=False)
+    ua_hit, ua_d = _uid('arua'), _uid('aruad')
+    _emit_under_asn(fb, b, f, ua_hit)
+    fb.op('JAlways', offset=ua_d)
+    fb.label(ua_hit)
+    fb.op('Bool', dst=under_asn, value=True)
+    fb.label(ua_d)
     bk_dmg_tgt = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=bk_dmg_tgt)
     no_want = _uid('arnw')
@@ -561,6 +619,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     b.call('haxe.ds.ObjectMap.remove', blk, fb.dyn(f))
     fb.label(nb)
     fb.op('Mov', dst=nag, src=b.call('logic.faction.SpyManager.getCurrentAgentsNb', spm))
+    es, is_accel = _emit_read_self_race(fb, b, cx, f)
     zero = b.const('f64', 0)
     emit_need(fb, b, cx, f, zero, need)
     mm = b.call('ent.Faction.get_missionManager', f)
@@ -574,6 +633,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     # our own pick stays while the table still names it (hysteresis: a changing ETA leader must not move the agents),
     # its credible finish ETA covers need, another rival isn't finishing sooner, and >= ASN_MIN_AGENTS are staffed (or Assassination is held)
     keep = _uid('arkeep')
+    fb.op('JTrue', cond=under_asn, offset=keep)
     fb.op('JNull', reg=own, offset=keep)
     fb.op('JNotEq', a=cur, b=own, offset=keep)
     kh_bk = _uid('arkbk')
@@ -585,6 +645,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('JSLt', a=eta, b=need, offset=keep)
     kh_ag = _uid('arkha')
     fb.op('JTrue', cond=has_asn, offset=kh_ag)
+    _emit_self_ahead(fb, b, cx, es, is_accel, eta, keep)
     fb.op('JSLt', a=nag, b=b.const('i32', ASN_MIN_AGENTS), offset=keep)
     fb.label(kh_ag)
     for r_f, r_d in ((t3, sd), (t4, t4_d)):
@@ -694,6 +755,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     kh_end, kh_ag2, kh_zl, kh_zn, kh_zc, kh_h1 = (
         _uid('arkhe'), _uid('arkha2'), _uid('arkzl'), _uid('arkzn'), _uid('arkzc'), _uid('arkh1')
     )
+    fb.op('JTrue', cond=under_asn, offset=kh_end)
     fb.op('JNull', reg=own, offset=kh_end)
     fb.op('JEq', a=own, b=f, offset=kh_end)
     fb.op('JEq', a=own, b=bv, offset=kh_end)
@@ -733,6 +795,10 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('JSLt', a=own_cells, b=b.const('i32', 1), offset=kh_end)
     _emit_asn_eta(fb, b, cx, st, own, eta)
     fb.op('JSGte', a=eta, b=b.const('f64', bks.ETA_MAX), offset=kh_end)
+    kh_sa = _uid('arksa')
+    fb.op('JTrue', cond=has_asn, offset=kh_sa)
+    _emit_self_ahead(fb, b, cx, es, is_accel, eta, kh_end)
+    fb.label(kh_sa)
     kh_hyst = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kh_hyst, src=b.const('f64', ASN_KEEP_HYST))
     fb.op('JSLt', a=own_cells, b=b.const('i32', 2), offset=kh_h1)
@@ -789,9 +855,11 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
             fb.op('JAlways', offset=_nx)
             fb.label(sw_d)
 
+        _skip_why(9, lambda lbl: fb.op('JTrue', cond=under_asn, offset=lbl))
         _skip_why(4, lambda lbl, _t=t: fb.op('JEq', a=_t, b=bv, offset=lbl))
         _skip_why(8, lambda lbl, _t=t: fb.op('JEq', a=_t, b=bk_dmg_tgt, offset=lbl))
         _skip_why(1, lambda lbl: fb.op('JSGte', a=c_eta, b=b.const('f64', bks.ETA_MAX), offset=lbl))
+        _skip_why(10, lambda lbl: _emit_self_ahead(fb, b, cx, es, is_accel, c_eta, lbl))
         _skip_why(2, lambda lbl: fb.op('JSLt', a=c_eta, b=need, offset=lbl))
         for r_f, r_d in ((t3, sd), (t4, t4_d)):
             sf_ok = _uid('arsf')
@@ -817,7 +885,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         fb.label(nx)
     fb.op('JNotNull', reg=want, offset=sk)
     fb.label(no_want)
-    # the refusal, once per 60 s per faction (why 1 no finish, 2 eta < need, 3 agents < ASN_AGENTS, 4 blocked, 5 slots, 6 rival SOON_D < need, 7 drop/kit conflict, 8 bk base < 50% HP)
+    # the refusal, once per 60 s per faction (why 1 no finish, 2 eta < need, 3 agents < ASN_AGENTS, 4 blocked, 5 slots, 6 rival SOON_D < need, 7 drop/kit conflict, 8 bk base < 50% HP, 9 under detected assassination, 10 self ETA ahead)
     nl = _uid('arnl')
     fb.op('JNull', reg=cand, offset=nl)
     _throttle(fb, b, cx, 'asnskip', f, 60, nl)
@@ -846,6 +914,11 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     _clear_val()
     fb.op('JAlways', offset=done)
     fb.label(nw_st)
+    nw_ua = _uid('arnua')
+    fb.op('JFalse', cond=under_asn, offset=nw_ua)
+    _clear_val()
+    fb.op('JAlways', offset=done)
+    fb.label(nw_ua)
     _stamp_val(cur)  # vanilla Statecraft AI's own target (if non-null) was just validated this tick; clears if null
     fb.op('JAlways', offset=done)
     fb.label(sk)

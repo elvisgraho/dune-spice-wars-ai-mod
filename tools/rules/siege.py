@@ -797,12 +797,9 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.label('rjudge')
     fb.op('JSLte', a=rn, b=zi, offset='ares_ok')
     fb.op('Mov', dst=rau, src=_annex_authority(fb, b, b.field(0, 'controller')))
-    # never more than the stock can hold (Faction.getMaxResStock): Fremen sat at the 500 cap vs need 522 for 6 min
-    # (68:03-73:32) and no Annex could ever launch
-    # ... but only while no other Annex of ours still owes its price (rown 0): with one pending the cap let Fremen
-    # launch Yekhelon (500) on top of Adriyah (177) at 497 Authority, then Odnin; Authority fell to 1 and the captures
-    # stood waiting for it (user: only go for a capture with the Authority)
-    fb.op('JSGt', a=rown, b=zi, offset='ares_cap')
+    # Never demand more than the stock can hold (Faction.getMaxResStock): bypassing the cap when rown > 0 demanded 548
+    # Authority against a 500 hard cap (Match #61 Corrino), permanently deadlocking all Annexes even at 500/500 stock.
+    # Normal reservations when rneed <= maxStock (including pending Annex costs) remain fully enforced.
     rmx = b.call('ent.Faction.getMaxResStock', fac, fb.string('Authority'))
     fb.op('JNull', reg=rmx, offset='ares_cap')
     rmf = fb.reg(cx.t('f64'))

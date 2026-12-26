@@ -182,6 +182,7 @@ def _emit_go_shuttle(cx, helpers, add, at, arg_types):
     fb.op('Incr', dst=afi)
     afe = b.as_a(afraw, 'ent.Entity', 'gs_al')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='gs_al')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', afe), b=fac, offset='gs_al')
     afd = b.call('ent.Entity.getDistTo', ae, afe)
     fb.op('JSGte', a=afd, b=bsd, offset='gs_al')
     fb.op('Mov', dst=bsd, src=afd)

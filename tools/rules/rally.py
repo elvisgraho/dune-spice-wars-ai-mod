@@ -61,6 +61,8 @@ RALLY_RACE_FLOOR = 0.55      # hard concede floor for the early-race discount (k
 RALLY_KEEP_HOLD_T = 40.0     # s: hold a still-owned, still-safe rlyp through shuttle transit (skip _crosses eviction)
 RALLY_AF_MIN = 80.0          # min distance from D for a non-MainBase village with a standing usable Airfield
 RALLY_AF_SAFE = 90.0         # safety radius (threat <= 0) for that Airfield village rally point
+RALLY_FLIP_MAX_D = 300.0     # max distance (u) a mid-rally rlyp switch may jump while old rlyp is alive/owned & not overwhelmed
+RALLY_KEEP_SIEGE_H = RALLY_MIN_H  # threat at old rlyp below this never evicts an active rally point (minor raider/passerby)
 
 
 def _own_mission(fb, b, cx, a, ok, tag):
@@ -580,6 +582,10 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # 2. the rally point: the last one while it still qualifies (map `rlyp`: armies don't walk between points as
     # the enemy moves: Atreides' went Arrakeen -> Pelsan -> Ultah -> Fondad -> Ursan in 3 min), else the nearest
     fb.op('Null', dst=rp)
+    old_rp = fb.reg(cx.t('ent.Entity'))
+    old_ok = fb.reg(cx.t('bool'))
+    fb.op('Null', dst=old_rp)
+    fb.op('Bool', dst=old_ok, value=False)
     pv = b.call('haxe.ds.ObjectMap.get', rlyp, fb.dyn(fac))
     fb.op('JNull', reg=pv, offset='rnew')
     fb.op('SafeCast', dst=se, src=pv)
@@ -602,7 +608,16 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JSLt', a=rkd, b=rmin, offset='rnew')
     fb.op('JSGt', a=rkd, b=b.const('f64', RALLY_PT_MAX), offset='rnew')
     fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=se, arg2=rsafe)
-    fb.op('JSGt', a=h, b=zero, offset='rnew')
+    fb.op('JSLte', a=h, b=zero, offset='rk_safe')
+    # Threat near old rlyp: evict only under direct overwhelming siege (h >= RALLY_KEEP_SIEGE_H and forecast < hin);
+    # lone raiders/passersby do not flip a live rally 640u across the map mid-shuttle.
+    fb.op('JSLt', a=h, b=b.const('f64', RALLY_KEEP_SIEGE_H), offset='rk_safe')
+    rkfc = fb.reg(cx.t('f64'))
+    fb.op('CallN', dst=rkfc, fun=forecast, args=[fac, se, b.const('f64', RP_FC_T), t_false, no_arr])
+    fb.op('JSLt', a=rkfc, b=hin, offset='rnew')
+    fb.label('rk_safe')
+    fb.op('Mov', dst=old_rp, src=se)
+    fb.op('Bool', dst=old_ok, value=True)
     fb.op('JSLte', a=gc, b=zero, offset='rkeep')
     # Hold a still-owned, still-safe `rlyp` across shuttle transit (within RALLY_KEEP_HOLD_T of `rlypt`, or while
     # any army still has an active `Patrol(se)`): airborne armies are excluded from centroid `(gx, gy)`, which
@@ -652,6 +667,9 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     z2 = b.call('ent.Entity.get_zone', se)
     fb.op('JNull', reg=z2, offset='r')
     fb.op('JNotEq', a=b.field(z2, 'owner'), b=fac, offset='r')
+    fb.op('JFalse', cond=old_ok, offset='r_nd')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', se, old_rp), b=b.const('f64', RALLY_FLIP_MAX_D), offset='r')
+    fb.label('r_nd')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', se, dz))
     fb.op('Mov', dst=rmb_, src=b.call('ent.Structure.get_isActiveMainBase', s2))
     fb.op('Bool', dst=raf, value=False)
@@ -694,6 +712,10 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JAlways', offset='r')
     fb.label('rdone')
     fb.op('JNotNull', reg=rp, offset='rp_set')
+    fb.op('JFalse', cond=old_ok, offset='r_nopt')
+    fb.op('Mov', dst=rp, src=old_rp)
+    fb.op('JAlways', offset='rp_ok')
+    fb.label('r_nopt')
     # no rally point within reach: no rally at all (review: the state written above kept the faction 'rallying' with
     # nobody moving, sieges blocked, and conceded D after RALLY_GIVEUP); vanilla's Defense / the contest hunt decide
     for mp in (rly, rly0, rlyp, rlypt, rlyt):
