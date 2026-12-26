@@ -36,6 +36,7 @@ Log `bcamp` act `cmode` (f, vd, tf, tgt V, n free armies, run 1 = a capture of o
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.bkcamp.capkeep import nearest_nodrain_struct
 from rules.siegeforecast import emit_fc_bar, emit_fc_ratio, siege_window
 
 CAP_ARMIES = 4       # free armies that make a stack (the CP cap is 12-19 armies; one big stack, not a pair)
@@ -47,6 +48,8 @@ CAP_RUN_ABORT = 0.60   # abort an active capture when forecast ratio (committed 
 CAP_KEEP_MIN_K = 0.65  # muster `siege_ours` abort floor: raw max(ffp, own_local) / live_threat below this drops the doomed foothold
 CAP_REINF_R = 450      # radius of nearby free reinforcements counted when evaluating whether a running capture is viable
 CAP_WIN_ETA = 35.0     # days: suppress level-0 `lead` cmode when our own non-military finish ETA is already this near
+CAP_BEHIND_K = 1.15    # solo bait behind-base filter: reject when d(anc, be) < d(anc, ffc) and d(anc, be) + d(be, ffc) <= d(anc, ffc) * this
+CAP_BEHIND_OWN = 120000  # ... unless we already hold >= this friendly power within LOCAL of ffc
 
 
 def _clear_foothold(fb, b, cx, fac, tgt, ffbv=None, ffbt=None):
@@ -116,34 +119,145 @@ def _cap_run_abort(fb, b, cx, helpers, fac, fae, ctrl, free, fcr_out, th_out, ab
     fb.label(u + 'ok')
 
 
-def emit_foothold_keep(fb, b, cx, helpers, fac, ffv, ffp, ffh, ffbv, ffbt, keep):
-    """Muster foothold `siege_ours` hold with meatgrinder circuit-breaker: keeps an active own siege/occupation through minor
-    power dips below `BC_FF_K`, but clears `FOOT_ANNEX`/`FOOT_CLAIM` and falls through (dropping `ffv`) when live local
-    hostile threat overwhelms both `ffp` and our total local power (`max(ffp, own_local) < CAP_KEEP_MIN_K * live_threat`)."""
-    u = _uid('fhk')
-    sg = b.field(b.cast(fb.dyn(ffv), 'ent.Structure'), 'siege')
-    fb.op('JNull', reg=sg, offset=u + 'd')
-    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset=u + 'us')
-    fb.op('JNotEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset=u + 'd')
-    fb.label(u + 'us')
+def _emit_behind_base_skip(cx, helpers):
+    """Standalone HL helper `(fac, stg, be, ffc) -> bool` (own try/catch, 0 extra regs in `build_bk_campaign`):
+    returns True when candidate `ffc` lies behind enemy base `be` as seen from our nearest no-drain structure to `ffc`
+    (`nearest_nodrain_struct(fac, ffc, stg)`): `d(anc, be) < d(anc, ffc)` and `d(anc, be) + d(be, ffc) <= d(anc, ffc) *
+    CAP_BEHIND_K`, unless we already besiege/occupy `ffc` or hold `own(fac, ffc, LOCAL) >= CAP_BEHIND_OWN`."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('ent.Entity')], cx.t('bool'))
+    b = B(fb)
+    fac, stg, be, ffc = 0, 1, 2, 3
+    skip = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=skip, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=be, offset='end')
+    fb.op('JNull', reg=ffc, offset='end')
+    fs = b.as_a(ffc, 'ent.Structure', 'bbs_ns')
+    sg = b.field(fs, 'siege')
+    fb.op('JNull', reg=sg, offset='bbs_ns')
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset='end')
+    fb.op('JEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset='end')
+    fb.label('bbs_ns')
+    anc = fb.reg(cx.t('ent.Entity'))
+    nearest_nodrain_struct(fb, b, cx, fac, ffc, stg, anc)
+    fb.op('JNull', reg=anc, offset='end')
+    dsb, dsf, dbf, lim = (fb.reg(cx.t('f64')) for _ in range(4))
+    fb.op('Mov', dst=dsb, src=b.call('ent.Entity.getDistTo', anc, be))
+    fb.op('Mov', dst=dsf, src=b.call('ent.Entity.getDistTo', anc, ffc))
+    fb.op('JSGte', a=dsb, b=dsf, offset='end')
+    fb.op('Mov', dst=dbf, src=b.call('ent.Entity.getDistTo', be, ffc))
+    fb.op('Add', dst=dsb, a=dsb, b=dbf)
+    fb.op('Mul', dst=lim, a=dsf, b=_ratio(fb, b, CAP_BEHIND_K))
+    fb.op('JSGt', a=dsb, b=lim, offset='end')
+    if 'own' in helpers:
+        owp = fb.reg(cx.t('f64'))
+        no_a = fb.reg(cx.t('ent.Army'))
+        fb.op('Null', dst=no_a)
+        fb.op('Call4', dst=owp, fun=helpers['own'], arg0=fac, arg1=ffc, arg2=b.const('f64', LOCAL), arg3=no_a)
+        fb.op('JSGte', a=owp, b=b.const('f64', CAP_BEHIND_OWN), offset='end')
+    fb.op('Bool', dst=skip, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=skip)
+    return fb.build()
+
+
+def emit_behind_base_skip(fb, cx, helpers, fac, stg, be, ffc, skip_lbl, *, new_ids=None, tmp=None):
+    """Call cached `_emit_behind_base_skip` (0 extra regs in caller with `tmp`); jump to `skip_lbl` when `ffc` lies
+    behind `be` from our nearest no-drain structure without strong local friendly presence."""
+    key = '_behind_base_skip'
+    if key not in helpers:
+        helpers[key] = _emit_behind_base_skip(cx, helpers)
+    if new_ids is not None:
+        new_ids.add(helpers[key])
+    r = fb.reg(cx.t('bool')) if tmp is None else tmp
+    fb.op('Call4', dst=r, fun=helpers[key], arg0=fac, arg1=stg, arg2=be, arg3=ffc)
+    fb.op('JTrue', cond=r, offset=skip_lbl)
+
+
+def _emit_foothold_keep(cx, helpers):
+    """Standalone HL helper `(fac, ffv, ffp) -> bool` (own try/catch, 0 extra regs in `build_bk_campaign`):
+    keeps `ffv` through minor power dips below `BC_FF_K` when EITHER (a) `fac` holds the siege/occupation of `ffv`
+    (`besiegingFaction == fac` or `occupier == fac`), OR (b) `FOOT_ANNEX[fac] == ffv`, `FOOT_GO[ffv]` is fresh
+    (`0 <= age <= BC_FF_GO_T`), and `fac` has a live committed non-harvester capture unit (`CAPTURE_TARGET[a] == ffv`,
+    `lifeRatio >= LIFE_CRIT`) within `BC_DR_AT` of `ffv` (launch hysteresis before `besiegingFaction` sets).
+    Applies the meatgrinder circuit-breaker: keeps when `live_threat <= 0` or `max(ffp, own(fac, ffv, LOCAL)) >=
+    CAP_KEEP_MIN_K * live_threat`; otherwise clears foothold (`_clear_foothold`) and returns False."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    fac, ffv, ffp = 0, 1, 2
+    keep = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=keep, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=ffv, offset='end')
+    fs = b.as_a(ffv, 'ent.Structure', 'fhk_go')
+    sg = b.field(fs, 'siege')
+    fb.op('JNull', reg=sg, offset='fhk_go')
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset='fhk_us')
+    fb.op('JEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset='fhk_us')
+    fb.label('fhk_go')
+    fav = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
+    fb.op('JNull', reg=fav, offset='end')
+    fae = fb.reg(cx.t('ent.Entity'))
+    fb.op('SafeCast', dst=fae, src=fav)
+    fb.op('JNotEq', a=fae, b=ffv, offset='end')
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset='end')
+    fga = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), ffv, b.field(st, 'time'), 'end')
+    fb.op('JSLt', a=fga, b=b.const('f64', 0), offset='end')
+    fb.op('JSGt', a=fga, b=b.const('f64', BC_FF_GO_T), offset='end')
+    my, mlen = _my_armies(fb, b, fac, 'end')
+    ctm = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
+    j = fb.reg(cx.t('i32'))
+    f_crit, f_at = _ratio(fb, b, LIFE_CRIT), b.const('f64', BC_DR_AT)
+    a = _army_loop(fb, b, my, mlen, j, 'fhk_al', 'end')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='fhk_al')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=f_crit, offset='fhk_al')
+    ctv = b.call('haxe.ds.ObjectMap.get', ctm, fb.dyn(a))
+    fb.op('JNull', reg=ctv, offset='fhk_al')
+    fb.op('SafeCast', dst=fae, src=ctv)
+    fb.op('JNotEq', a=fae, b=ffv, offset='fhk_al')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, ffv), b=f_at, offset='fhk_al')
+    fb.label('fhk_us')
     if 'threat' not in helpers or 'own' not in helpers:
-        fb.op('JAlways', offset=keep)
-        fb.label(u + 'd')
-        return
-    lt, owp, bp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Call3', dst=lt, fun=helpers['threat'], arg0=fac, arg1=ffv, arg2=b.const('f64', LOCAL))
-    fb.op('JSLte', a=lt, b=b.const('f64', 0), offset=keep)  # uncontested siege always stays
-    no_a = fb.reg(cx.t('ent.Army'))
-    fb.op('Null', dst=no_a)
-    fb.op('Call4', dst=owp, fun=helpers['own'], arg0=fac, arg1=ffv, arg2=b.const('f64', LOCAL), arg3=no_a)
-    fb.op('Mov', dst=bp, src=ffp)
-    fb.op('JSGte', a=bp, b=owp, offset=u + 'mx')
-    fb.op('Mov', dst=bp, src=owp)
-    fb.label(u + 'mx')
-    fb.op('Mul', dst=lt, a=lt, b=_ratio(fb, b, CAP_KEEP_MIN_K))
-    fb.op('JSGte', a=bp, b=lt, offset=keep)
-    _clear_foothold(fb, b, cx, fac, ffv, ffbv=ffbv, ffbt=ffbt)
-    fb.label(u + 'd')
+        fb.op('Bool', dst=keep, value=True)
+        fb.op('JAlways', offset='end')
+    else:
+        lt, owp, bp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        fb.op('Call3', dst=lt, fun=helpers['threat'], arg0=fac, arg1=ffv, arg2=b.const('f64', LOCAL))
+        fb.op('JSLte', a=lt, b=b.const('f64', 0), offset='fhk_ok')  # uncontested always stays
+        no_a = fb.reg(cx.t('ent.Army'))
+        fb.op('Null', dst=no_a)
+        fb.op('Call4', dst=owp, fun=helpers['own'], arg0=fac, arg1=ffv, arg2=b.const('f64', LOCAL), arg3=no_a)
+        fb.op('Mov', dst=bp, src=ffp)
+        fb.op('JSGte', a=bp, b=owp, offset='fhk_mx')
+        fb.op('Mov', dst=bp, src=owp)
+        fb.label('fhk_mx')
+        fb.op('Mul', dst=lt, a=lt, b=_ratio(fb, b, CAP_KEEP_MIN_K))
+        fb.op('JSGte', a=bp, b=lt, offset='fhk_ok')
+        _clear_foothold(fb, b, cx, fac, ffv)
+        fb.op('JAlways', offset='end')
+        fb.label('fhk_ok')
+        fb.op('Bool', dst=keep, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=keep)
+    return fb.build()
+
+
+def emit_foothold_keep(fb, b, cx, helpers, fac, ffv, ffp, ffh, ffbv, ffbt, keep, *, new_ids=None, tmp=None):
+    """Muster foothold `siege_ours` + active `FOOT_GO` hold with meatgrinder circuit-breaker (cached standalone HL helper;
+    0 extra regs in caller with `tmp`). Jumps to `keep` to retain `ffv`, or clears foothold and falls through if overwhelmed."""
+    key = '_foothold_keep'
+    if key not in helpers:
+        helpers[key] = _emit_foothold_keep(cx, helpers)
+    if new_ids is not None:
+        new_ids.add(helpers[key])
+    r = fb.reg(cx.t('bool')) if tmp is None else tmp
+    fb.op('Call3', dst=r, fun=helpers[key], arg0=fac, arg1=ffv, arg2=ffp)
+    fb.op('JTrue', cond=r, offset=keep)
 
 
 def _cap_power(fb, b, cx, helpers, fac, s, se, weak):

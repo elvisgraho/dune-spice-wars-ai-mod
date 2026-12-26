@@ -410,7 +410,7 @@ def _emit_muster(c):
     fb.op('JSLt', a=ffdb, b=b.const('f64', FF_MIN), offset='ffl')
     fb.label('ffl_fm')
     fb.op('Bool', dst=ffst, value=False)
-    vs_solo_bait_cand(fb, b, sbait, has_ft, ffc, ld, ffdb, 'ffl', 'ffl_ft')
+    vs_solo_bait_cand(fb, b, sbait, has_ft, ffc, ld, ffdb, 'ffl', 'ffl_ft', cx=cx, helpers=helpers, fac=fac, stg=stg, be=be, new_ids=c.new_ids, tmp=ok)
     vs_open(fb, b, vsm, ffc, ld, ocap, oce, 'ffl_ft', vs2=vs2, fac=fac, cx=cx, t=t, st=st, helpers=helpers, new_ids=c.new_ids, reject='ffl', tmp=ok)
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
     fb.op('JNull', reg=stg, offset='ffl')
@@ -546,6 +546,7 @@ def _emit_muster(c):
     fb.op('JEq', a=ffbf, b=fac, offset='ffl_pw')
     _ff_power(ffc, 'c')
     fb.op('JSGte', a=ffp, b=ffq, offset='ffl_pw')
+    emit_foothold_keep(fb, b, cx, helpers, fac, ffc, ffp, ffh, ffbv, ffbt, 'ffl_pw', new_ids=c.new_ids, tmp=ok)
     fb.op('Add', dst=ffnp, a=ffnp, b=b.const('f64', 1))
     fb.op('JSLte', a=ffp, b=ffpb, offset='ffl_pb')
     fb.op('Mov', dst=ffpb, src=ffp)
@@ -617,7 +618,7 @@ def _emit_muster(c):
     # strong enough: our free muster power vs the at-war armies near it + a militia (the candidate loop's test, for the pick:
     # `ffh` feeds the attrition send cap and the pack's bar below)
     _ff_power(ffv, '')
-    emit_foothold_keep(fb, b, cx, helpers, fac, ffv, ffp, ffh, ffbv, ffbt, 'ff_ok')
+    emit_foothold_keep(fb, b, cx, helpers, fac, ffv, ffp, ffh, ffbv, ffbt, 'ff_ok', new_ids=c.new_ids, tmp=ok)
     fb.op('JSGte', a=ffp, b=ffq, offset='ff_ok')
     if pinned:
         fb.op('JFalse', cond=ffpk, offset='ff_pwn')  # the pin was the pick: the power test drops it

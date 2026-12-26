@@ -26,6 +26,8 @@ FF_SHUTTLE_GAIN = 120.0  # forward airfield/Main Base hub must save at least thi
 FF_GO_SUP_MIN = 0.55     # minimum supply ratio to dispatch a unit into a hostile-zone `footgo` attack
 FF_TRICKLE_IN = 60.0     # armies already within this of a contested foothold stay in the fight (not pulled back)
 FF_TRICKLE_RV_K = 1.2    # coherent stack multiplier over local threat required to override an active `rvlatch`
+FF_TRICKLE_GP_MAX = 240.0  # BC_FF_GATHER_D (180) + 60: beyond this, ff_gather_point fell back to a distant home village
+BC_BAIT_MAX_LB = 280.0   # max off-land leg `leg_d` eligible for Army-First `bcsbt` Supply Drop credit (blocks >280u deep marches)
 OL_BFS_MAX = 64          # safety cap on contiguous `_nodrain_zone` BFS queue pops in `_emit_offland_rlen`
 P0_STAGE_MAP = 'p0stg'   # army -> State.time when Phase-0 forward shuttle staged/kept it at hub (blocks checkPatrols only)
 P0_STAGE_TTL = 45.0      # s: fresh window during which checkPatrols leaves Phase-0 forward-staged armies at hub
@@ -692,7 +694,8 @@ def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None
     fb.label('vl_nhe')
     _foot_drop_credit(fb, b, cx, fac, tgt, 'vl_dc', army=army)
     # When Army-First baiting (`bcsbt[fac]`) is active, credit campaign Supply Drop (`_drop_credit` + `SD_DROP_BONUS`)
-    # matching `_arrive_gate` so ms=110 doesn't lock out a ~243u bait march when our faction holds a Supply Drop.
+    # up to `BC_BAIT_MAX_LB` (280u off-land) so ms=110 doesn't lock out a ~243u front/flank bait march, while blocking
+    # deep >280u bait marches (Match #60: 484u Gurkhelon->Ya-wan) that drop below 55% supply before arrival.
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac)), offset='vl_nd')
     if army is not None:
         fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', army), offset='vl_nd')
@@ -702,8 +705,8 @@ def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None
     fb.op('Mov', dst=flr, src=_ratio(fb, b, SUP_RESERVE))
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac)), offset='vl_nd')
     fb.label('vl_sb')
+    fb.op('JSGt', a=leg_d, b=b.const('f64', BC_BAIT_MAX_LB), offset='vl_nd')
     fb.op('Mov', dst=flr, src=_ratio(fb, b, SUP_RESERVE))
-    fb.op('JSGt', a=leg_d, b=b.const('f64', BC_DROP_MAX_LB), offset='vl_nd')
     fb.op('Add', dst=leg, a=leg, b=b.const('f64', SD_DROP_BONUS))
     fb.label('vl_nd')
     fb.op('JSGte', a=leg, b=flr, offset='vl_ok')
@@ -756,12 +759,15 @@ def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, *, fr
 
 def _emit_footgo_sup_guard(cx):
     """Standalone HL helper: `(fac, x, ffv) -> bool`, True when `x` should be skipped from hostile-zone `footgo` on
-    `ffv` due to `supplyRatio < FF_GO_SUP_MIN` (0.55)."""
+    `ffv`. Enforces `supplyRatio < FF_GO_SUP_MIN` (0.55) on departure (`x` on `_nodrain_zone` or `CAPTURE_TARGET[x] != ffv`);
+    once already committed (`CAPTURE_TARGET[x] == ffv`) and marching off `_nodrain_zone`, keeps `CLAIMED` renewal down to
+    `DR_HOLD_SUP` / `LIFE_CRIT` (matching `vleg.py` `walker=muwk` and `heal/picks.py`)."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     fac, x, ffv = 0, 1, 2
     res = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
     fb.op('JNull', reg=fac, offset='end')
     fb.op('JNull', reg=x, offset='end')
     fb.op('JNull', reg=ffv, offset='end')
@@ -772,14 +778,40 @@ def _emit_footgo_sup_guard(cx):
     fb.op('JEq', a=oce, b=ffv, offset='end')
     fb.label('chk_z')
     vz = b.call('ent.Entity.get_zone', ffv)
-    fb.op('JNull', reg=vz, offset='chk_s')
-    _nodrain_zone(fb, b, cx, fac, vz, 'chk_s')
+    fb.op('JNull', reg=vz, offset='chk_dep')
+    _nodrain_zone(fb, b, cx, fac, vz, 'chk_dep')
     fb.op('JAlways', offset='end')
+    fb.label('chk_dep')
+    cap = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(x))
+    fb.op('JNull', reg=cap, offset='chk_s')
+    cape = fb.reg(cx.t('ent.Entity'))
+    fb.op('SafeCast', dst=cape, src=cap)
+    fb.op('JNotEq', a=cape, b=ffv, offset='chk_s')
+    xz = b.call('ent.Entity.get_zone', x)
+    fb.op('JNull', reg=xz, offset='chk_off')
+    _nodrain_zone(fb, b, cx, fac, xz, 'chk_off')
+    fb.op('JAlways', offset='chk_s')
+    fb.label('chk_off')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', x), b=_ratio(fb, b, LIFE_CRIT), offset='skip')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', x), offset='end')
+    qc = _supply_share(fb, b, cx, x, 'end')
+    fb.op('JSGte', a=qc, b=_ratio(fb, b, DR_HOLD_SUP), offset='end')
+    fb.op('JNull', reg=xz, offset='skip')
+    zv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(xz))
+    fb.op('JNull', reg=zv, offset='skip')
+    qt, qz = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _safe_time(fb, b, cx, qt, 'skip')
+    fb.op('SafeCast', dst=qz, src=zv)
+    fb.op('JSGt', a=qz, b=qt, offset='end')
+    fb.op('JAlways', offset='skip')
     fb.label('chk_s')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', x), offset='end')
     q = _supply_share(fb, b, cx, x, 'end')
     fb.op('JSGte', a=q, b=_ratio(fb, b, FF_GO_SUP_MIN), offset='end')
+    fb.label('skip')
     fb.op('Bool', dst=res, value=True)
     fb.label('end')
+    fb.end_try(guard)
     fb.op('Ret', ret=res)
     return fb.build()
 
@@ -813,9 +845,11 @@ def _emit_ff_trickle_hold(cx, helpers):
     """Standalone HL helper: `(fac, x, ffv, ffxd, gpx, gpy, mufly) -> bool`. True when `ffgo` should hold `x` at
     `(gpx, gpy)` instead of trickling 1-by-1 into `ArmySiege` on contested enemy village `ffv` (`threat(fac, ffv, LOCAL) > 0`):
     holds during an active forced retreat latch (`rlatch`) near `ffv`, during a recent vanilla retreat latch (`rvlatch`)
-    unless gathered + local friendly power >= `1.2 * threat`, or whenever local presence is outnumbered (`pw_at < threat`)
-    and combined gathered + local force is still outnumbered (`pw_rdy < threat`). Never blocks flyers, neutral targets,
-    uncontested captures, armies already inside `FF_TRICKLE_IN` (60u) / occupying `ffv`, or coherent/winning stacks."""
+    unless gathered + advancing + local friendly power >= `1.2 * threat`, or whenever local presence is outnumbered
+    (`pw_at < threat`) and combined gathered + advancing (`CAPTURE_TARGET == ffv` within `BC_DR_AT`) + local force is
+    still outnumbered (`pw_rdy < threat`). Never blocks flyers, neutral targets, uncontested captures, armies already
+    inside `FF_TRICKLE_IN` (60u) / occupying `ffv`, coherent/winning stacks, or off-land / `<= BC_DR_AT` advancing
+    armies when `(gpx, gpy)` fell back beyond `FF_TRICKLE_GP_MAX` (`BC_FF_GATHER_D + 60`) with no forced `rlatch`."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity'), cx.t('f64'), cx.t('f64'), cx.t('f64'),
                  cx.t('bool')], cx.t('bool'))
     b = B(fb)
@@ -847,6 +881,8 @@ def _emit_ff_trickle_hold(cx, helpers):
     arm = b.field(st, 'armies')
     fb.op('JNull', reg=arm, offset='end')
     fled_m = _global_map(fb, b, cx, 'fled')
+    cap_m = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
+    ce = fb.reg(cx.t('ent.Entity'))
     pw_at, pw_rdy, ap, d2, dtmp = (fb.reg(cx.t('f64')) for _ in range(5))
     fb.op('Mov', dst=pw_at, src=b.const('f64', 0))
     fb.op('Mov', dst=pw_rdy, src=b.const('f64', 0))
@@ -872,14 +908,23 @@ def _emit_ff_trickle_hold(cx, helpers):
     fb.op('Add', dst=pw_rdy, a=pw_rdy, b=ap)
     fb.op('JAlways', offset='th_al')
     fb.label('th_mine')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, ffv), b=b.const('f64', BC_AT_RING), offset='th_gp')
+    fb.op('Mov', dst=dtmp, src=b.call('ent.Entity.getDistTo', a, ffv))
+    fb.op('JSGt', a=dtmp, b=b.const('f64', BC_AT_RING), offset='th_gp')
     fb.op('Call1', dst=ap, fun=helpers['pw'], arg0=a)
     fb.op('Add', dst=pw_at, a=pw_at, b=ap)
     fb.op('Add', dst=pw_rdy, a=pw_rdy, b=ap)
     fb.op('JAlways', offset='th_al')
     fb.label('th_gp')
+    # Active advancing capture member within BC_DR_AT of ffv counts in pw_rdy even when ff_gather_point fell back far.
+    fb.op('JSGt', a=dtmp, b=b.const('f64', BC_DR_AT), offset='th_gpd')
+    cv = b.call('haxe.ds.ObjectMap.get', cap_m, fb.dyn(a))
+    fb.op('JNull', reg=cv, offset='th_gpd')
+    fb.op('SafeCast', dst=ce, src=cv)
+    fb.op('JEq', a=ce, b=ffv, offset='th_add')
+    fb.label('th_gpd')
     _dist2(fb, b, a, gpx, gpy, d2, dtmp)
     fb.op('JSGt', a=d2, b=b.const('f64', BC_AT_RING * BC_AT_RING), offset='th_al')
+    fb.label('th_add')
     fb.op('Call1', dst=ap, fun=helpers['pw'], arg0=a)
     fb.op('Add', dst=pw_rdy, a=pw_rdy, b=ap)
     fb.op('JAlways', offset='th_al')
@@ -931,6 +976,15 @@ def _emit_ff_trickle_hold(cx, helpers):
     fb.op('Bool', dst=res, value=True)
     fb.op('JAlways', offset='end')
     fb.label('th_nrl')
+    # Never yank an off-land advancing army (or one within BC_DR_AT of ffv) back to a distant fallback gather point
+    # (dist((gpx, gpy), ffv) > BC_FF_GATHER_D + 60 = 240u) unless an active forced rlatch is live at ffv (handled above).
+    _dist2(fb, b, ffv, gpx, gpy, d2, dtmp)
+    fb.op('JSLte', a=d2, b=b.const('f64', FF_TRICKLE_GP_MAX * FF_TRICKLE_GP_MAX), offset='th_gok')
+    fb.op('JSLte', a=ffxd, b=b.const('f64', BC_DR_AT), offset='end')
+    xz = b.call('ent.Entity.get_zone', x)
+    fb.op('JNull', reg=xz, offset='end')
+    _nodrain_zone(fb, b, cx, fac, xz, 'end')
+    fb.label('th_gok')
     fb.op('JSGte', a=pw_at, b=th, offset='end')
     fb.op('JFalse', cond=has_rv, offset='th_nrv')
     fb.op('Mul', dst=dtmp, a=th, b=_ratio(fb, b, FF_TRICKLE_RV_K))

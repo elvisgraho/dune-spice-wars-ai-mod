@@ -57,6 +57,7 @@ from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
 from rules.bkcamp.capkeep import bait_init, occ_uncontested_mine, vs_bar_k, vs_emerg_neut_block
+from rules.bkcamp.capmode import emit_behind_base_skip
 from rules.vheg import emit_heg_emerg, heg_emerg_tier
 
 VS_STALE_T = 240        # s the strike village holds with no pack launched on it before rotating (was 600 guess in cc8f8b5; 20261219-125941 locked guarded Lardah 600+600 s with 0 launches)
@@ -1237,17 +1238,19 @@ def vs_solo_bait_init(fb, b, cx, fac, be, lo, cpm, ph, dd, dg, mm_, pm, pmo, sba
     bait_init(fb, cx, helpers, fac, be, lo, cpm, ph, dd, dg, mm_, pm, pmo, sbait, yes, new_ids=new_ids)
 
 
-def vs_solo_bait_cand(fb, b, sbait, has_ft, ffc, ld, ffdb, skip, yes):
-    """Muster candidate filter when `sbait` is True: accept border leader villages (`BC_BAIT_MIN..BC_BAIT_MAX` from
-    `be`, owned by `ld`) directly to `yes` (`ffl_ft`); when `has_ft` is True reject all other candidates to `skip` (`ffl`),
-    else fall through so neutral stepping stones remain available if no bait village is within supply reach."""
+def vs_solo_bait_cand(fb, b, sbait, has_ft, ffc, ld, ffdb, skip, yes, *, cx=None, helpers=None, fac=None, stg=None, be=None, new_ids=None, tmp=None):
+    """Muster candidate filter when `sbait` is True: accept front/flank border leader villages (`BC_BAIT_MIN..BC_BAIT_MAX`
+    from `be`, owned by `ld`, not behind `be`) to `yes` (`ffl_ft`); when `has_ft` is True reject others to `skip` (`ffl`)."""
     no = _uid('sbc')
     fb.op('JFalse', cond=sbait, offset=no)
     fb.op('JSLt', a=ffdb, b=b.const('f64', BC_BAIT_MIN), offset=no + 'o')
     fb.op('JSGt', a=ffdb, b=b.const('f64', BC_BAIT_MAX), offset=no + 'o')
     vo = b.call('ent.Entity.get_owner', ffc)
     fb.op('JNull', reg=vo, offset=no + 'o')
-    fb.op('JEq', a=vo, b=ld, offset=yes)
+    fb.op('JNotEq', a=vo, b=ld, offset=no + 'o')
+    if helpers is not None and cx is not None:
+        emit_behind_base_skip(fb, cx, helpers, fac, stg, be, ffc, skip, new_ids=new_ids, tmp=tmp)
+    fb.op('JAlways', offset=yes)
     fb.label(no + 'o')
     fb.op('JTrue', cond=has_ft, offset=skip)
     fb.label(no)
