@@ -78,6 +78,7 @@ ASN_CHOAM_LEAD_SH = 0.28    # lowered CHOAM-ETA admission for consensus leader (
 ASN_CHOAM_NEAR_SH = 0.40    # ... or >= 40% shares when CHOAM ETA is truly imminent (<= ASN_CHOAM_NEAR_D days)
 ASN_CHOAM_NEAR_D = 15.0     # days: imminent CHOAM finish window paired with ASN_CHOAM_NEAR_SH
 ASN_SOL_MIN = 1400.0        # min Solari stock to purchase a fresh `Assassination` (unless imminent <= ASN_SOL_DESP_D)
+ASN_SOL_FREE_MIN = 1200.0   # min unreserved Solari (`sol - sres`) to purchase a fresh `Assassination` (protects Base #2 / builds)
 ASN_SOL_NET_MIN = 15.0      # min Solari net/day to purchase a fresh `Assassination` (unless imminent <= ASN_SOL_DESP_D)
 ASN_SOL_DESP_D = 25.0       # days: imminent win threat waiving Solari sustainability guard (desperation justified)
 ASN_CHOAM_VETO_SH = 0.28    # living rival CHOAM share blocking new non-leader Assassinations (anti-self-own)
@@ -444,11 +445,22 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.label('chk_eta')
     fb.op('JSGt', a=need, b=eta, offset='end')
     # Solari sustainability guard: launching a fresh Assassination costs 1000 Solari + upkeep; require healthy Solari
-    # stock & net income unless target is an imminent <= 25d win threat (desperation justified).
+    # stock, unreserved cash (`sol - sres`), & net income unless target is an imminent <= 25d win threat (desperation).
     fb.label('chk_sol')
     fb.op('JSLte', a=eta, b=b.const('f64', ASN_SOL_DESP_D), offset='ok')
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', 0, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', ASN_SOL_MIN), offset='end')
+    sol, sres, sfree = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=sol, src=b.call('ent.Faction.getResource', 0, b.const('i32', RES_SOLARI)))
+    fb.op('JSLt', a=sol, b=b.const('f64', ASN_SOL_MIN), offset='end')
+    fb.op('Mov', dst=sres, src=b.const('f64', 0))
+    ctl = b.field(0, 'aiController')
+    fb.op('JNull', reg=ctl, offset='sres_ok')
+    rm = b.field(ctl, 'resourceManager')
+    fb.op('JNull', reg=rm, offset='sres_ok')
+    fb.op('Mov', dst=sres, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, fb.string('Solari'),
+                                     b.const('i32', -1)))
+    fb.label('sres_ok')
+    fb.op('Sub', dst=sfree, a=sol, b=sres)
+    fb.op('JSLt', a=sfree, b=b.const('f64', ASN_SOL_FREE_MIN), offset='end')
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 0, b.const('i32', RES_SOLARI)),
           b=b.const('f64', ASN_SOL_NET_MIN), offset='end')
     fb.label('ok')

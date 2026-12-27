@@ -657,10 +657,16 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JEq', a=x, b=dlead_tgt, offset='gpl')
     fb.op('JEq', a=x, b=dlead_soon, offset='gpl')
     # mirror dipobs.py `_leader_gate` late-racer exclusion: skip any rival >= LATE_HEG * LATE_KEEP ahead of us
+    # unless `x` is a non-leader coalition ally (`aimod_coop_ally` already excludes leaders & win-close rivals).
     fb.op('Mov', dst=q, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_HEGEMONY)))
     dl_ok = _uid('gdl')
     fb.op('JSLt', a=q, b=b.const('f64', LATE_HEG * LATE_KEEP), offset=dl_ok)
-    fb.op('JSGt', a=q, b=own_heg, offset='gpl')
+    fb.op('JSLte', a=q, b=own_heg, offset=dl_ok)
+    if 'coop_ally' in helpers:
+        dl_ca = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=dl_ca, fun=helpers['coop_ally'], arg0=fac, arg1=x)
+        fb.op('JTrue', cond=dl_ca, offset=dl_ok)
+    fb.op('JAlways', offset='gpl')
     fb.label(dl_ok)
     war_trade_skip(fb, b, cx, st, fac, x, gpsh, gpbs, t, 'gpl')  # at war is no skip (REVERSING "Trade at war"); a siege or a war decision is
     # surplus Plascrete liquidation: non-war partners only

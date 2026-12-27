@@ -9,8 +9,9 @@ level, `bkl` leader, `bke` / `bkc`: rules/bkill.py `build_bkill_tick`, read by c
 PLAN_ETA). The victory observation / decision maps are named below."""
 import weakref
 
-from rules.common import GLOBALS, _age, _global_map, _log_ev, _map_val, _ratio, _state, _throttle, _uid
-from rules.thresholds import BC_M_R, BC_PRESS_LATE, CLAIM_TTL, CONTEST_SPD, DEF_FC_T, DEF_GATE, DEN_FRESH, LOCAL, RES_AUTHORITY
+from rules.common import B, FB, GLOBALS, _age, _global_map, _log_ev, _map_val, _ratio, _state, _throttle, _uid
+from rules.thresholds import (BC_M_R, BC_PRESS_LATE, CLAIM_TTL, CONTEST_SPD, DEF_FC_T, DEF_GATE, DEFENSE, DEN_FRESH,
+                              LOCAL, RES_AUTHORITY)
 
 # ---- per base B: the shared phase
 PHASE = 'bcp'          # B -> phase (0 attrition, 1 muster, 2 go, 3 regroup)
@@ -208,8 +209,8 @@ CAMP_BASE = 'bcb'      # faction -> the exact base entity its campaign is bound 
                        # bound base, or one whose base left the leader's active main bases, falls to the leader's main base)
 CAMP_GEN = 'bcgn'      # faction -> campaign generation: +1 each time the faction binds to a different base (logged `cg`)
 REBIND_RESET = ('bcdep', 'bcdepw', 'bcpw', 'bcl', 'bcdr', 'bcgt', 'bcsw', 'bcswt', 'bcrch',
-                'bcrr', 'bcrrt', 'bcrrs', 'bcrrb', 'bcrrg')  # WAVE_GONE WAVE_PW WORM_WAIT LAUNCH RAZE_ACT
-                       # GO_TIME KS_WAVE KS_WAVE_T FOOT_REACH REACH REACH_T REACH_S REACH_BASE REACH_GEN:
+                'bcrr', 'bcrrt', 'bcrrs', 'bcrrz', 'bcrrb', 'bcrrg')  # WAVE_GONE WAVE_PW WORM_WAIT LAUNCH RAZE_ACT
+                       # GO_TIME KS_WAVE KS_WAVE_T FOOT_REACH REACH REACH_T REACH_S REACH_ZERO_S REACH_BASE REACH_GEN:
                        # the faction's own wave and reach state of the base it left, dropped at a rebind
                        # (nobody else's: the shared per-base maps are keyed by the base and stay)
 
@@ -944,8 +945,9 @@ def same_base(fb, b, cx, key, be, no):
 REACH = 'bcrr'         # faction -> Pm / (entry bar x Da): the share of the muster's entry bar the reachable power meets (>= 1: met)
 REACH_T = 'bcrrt'      # faction -> when REACH was posted (a post older than REACH_FRESH s is no reading)
 REACH_S = 'bcrrs'      # faction -> since when REACH has read under 1 with the campaign in attrition (removed when met or past phase 0)
-REACH_BASE = 'bcrrb'   # faction -> exact bound base entity REACH / REACH_T / REACH_S were posted for
-REACH_GEN = 'bcrrg'    # faction -> CAMP_GEN at the time REACH / REACH_T / REACH_S were posted
+REACH_ZERO_S = 'bcrrz' # faction -> since when REACH has read <= 0 continuously in attrition without active home defense
+REACH_BASE = 'bcrrb'   # faction -> exact bound base entity REACH / REACH_T / REACH_S / REACH_ZERO_S were posted for
+REACH_GEN = 'bcrrg'    # faction -> CAMP_GEN at the time REACH / REACH_T / REACH_S / REACH_ZERO_S were posted
 REACH_FRESH = 60       # s: a reach post counts this long (the campaign pass runs every BC_T)
 WIN_NL = 'bcwnl'       # faction -> the leader's armies within its home radius at the last pass (bkcamp/member.py posts it with the window)
 
@@ -1009,11 +1011,54 @@ def read_reach(fb, b, cx, fac, be, t, unknown, dst=None, max_age=REACH_FRESH):
     return r
 
 
+def build_home_defending(cx):
+    """aimod_home_defending(fac: ent.Faction) -> bool: True when `fac` has an active home-defense rally (`rly[fac]`)
+    or any live `Defense` AIOrder holding >= 1 unit (covers `FLUX_BDEF` home-defense dips). Cached per image."""
+    fid = cx.__dict__.get('_bks_hdef_fid')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(0)), offset='yes')
+    ctl = b.field(0, 'aiController')
+    fb.op('JNull', reg=ctl, offset='end')
+    aio = b.field(ctl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset='end')
+    ords = b.field(aio, 'orders')
+    fb.op('JNull', reg=ords, offset='end')
+    k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.field(ords, 'length'))
+    b.loop_head('lp')
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='end')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    o = b.as_a(b.call('hl.types.ArrayObj.getDyn', ords, k), 'logic.ai.AIOrder', 'lp')
+    ot = b.field(o, 'type')
+    fb.op('JNull', reg=ot, offset='lp')
+    fb.op('EnumIndex', dst=ix, value=ot)
+    fb.op('JNotEq', a=ix, b=b.const('i32', DEFENSE), offset='lp')
+    ou = b.field(o, 'units')
+    fb.op('JNull', reg=ou, offset='lp')
+    fb.op('JSLte', a=b.field(ou, 'length'), b=b.const('i32', 0), offset='lp')
+    fb.label('yes')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_bks_hdef_fid'] = fid
+    return fid
+
+
 def write_reach(fb, b, cx, fac, be, t, ph, reach_val):
     """Post faction `fac`'s campaign reach `reach_val` (f64) for bound base `be` at time `t` and phase `ph` (i32),
     stamping `REACH`, `REACH_T`, `REACH_BASE = be`, and `REACH_GEN = CAMP_GEN[fac]`. Maintains `REACH_S` (start of
-    continuous attrition shortfall under 1 for the same bound base and generation; cleared on any gap, base/gen change,
-    phase != 0, or reach >= 1). Skips posting when `be` is null or `CAMP_GEN[fac]` is absent (unbound)."""
+    continuous attrition shortfall under 1) and `REACH_ZERO_S` (start of continuous true zero-reach `<= 0` in phase 0
+    while not actively defending home via `rly` / live `Defense` orders); cleared on any gap, base/gen change, phase != 0,
+    or positive reach. Skips posting when `be` is null or `CAMP_GEN[fac]` is absent (unbound)."""
     u = _uid('wrc')
     fb.op('JNull', reg=be, offset=u + 'd')
     fac_d, be_d, t_d = fb.dyn(fac), fb.dyn(be), fb.dyn(t)
@@ -1026,12 +1071,14 @@ def write_reach(fb, b, cx, fac, be, t, ph, reach_val):
     fb.op('Call2', dst=gen_d, fun=get_fn, arg0=mp, arg1=fac_d)
     fb.op('JNull', reg=gen_d, offset=u + 'd')
     rrs = _global_map(fb, b, cx, REACH_S)
+    rrz = _global_map(fb, b, cx, REACH_ZERO_S)
     rm_ok = fb.reg(cx.t('bool'))
-    # Keep REACH_S only when the previous post is fresh and for this exact bound (be, gen)
+    # Keep REACH_S / REACH_ZERO_S only when the previous post is fresh and for this exact bound (be, gen)
     reach_valid(fb, b, cx, fac_d, be_d, t, u + 'gp')
     fb.op('JAlways', offset=u + 'gk')
     fb.label(u + 'gp')
     fb.op('Call2', dst=rm_ok, fun=rm_fn, arg0=rrs, arg1=fac_d)
+    fb.op('Call2', dst=rm_ok, fun=rm_fn, arg0=rrz, arg1=fac_d)
     fb.label(u + 'gk')
     for name, val_d in ((REACH, fb.dyn(reach_val)), (REACH_T, t_d), (REACH_BASE, be_d), (REACH_GEN, gen_d)):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fac_d, val_d)
@@ -1039,11 +1086,24 @@ def write_reach(fb, b, cx, fac, be, t, ph, reach_val):
     fb.op('JSGte', a=reach_val, b=b.const('f64', 1), offset=u + 'clr')
     sv = fb.reg(cx.t('dyn'))
     fb.op('Call2', dst=sv, fun=get_fn, arg0=rrs, arg1=fac_d)
-    fb.op('JNotNull', reg=sv, offset=u + 'd')
+    fb.op('JNotNull', reg=sv, offset=u + 'zchk')
     b.call('haxe.ds.ObjectMap.set', rrs, fac_d, t_d)
-    fb.op('JAlways', offset=u + 'd')
+    fb.op('JAlways', offset=u + 'zchk')
     fb.label(u + 'clr')
     fb.op('Call2', dst=rm_ok, fun=rm_fn, arg0=rrs, arg1=fac_d)
+    fb.label(u + 'zchk')
+    fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset=u + 'zclr')
+    fb.op('JSGt', a=reach_val, b=b.const('f64', 0), offset=u + 'zclr')
+    hdef = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=hdef, fun=build_home_defending(cx), arg0=b.cast(fac_d, 'ent.Faction'))
+    fb.op('JTrue', cond=hdef, offset=u + 'zclr')
+    zv = fb.reg(cx.t('dyn'))
+    fb.op('Call2', dst=zv, fun=get_fn, arg0=rrz, arg1=fac_d)
+    fb.op('JNotNull', reg=zv, offset=u + 'd')
+    b.call('haxe.ds.ObjectMap.set', rrz, fac_d, t_d)
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'zclr')
+    fb.op('Call2', dst=rm_ok, fun=rm_fn, arg0=rrz, arg1=fac_d)
     fb.label(u + 'd')
 
 

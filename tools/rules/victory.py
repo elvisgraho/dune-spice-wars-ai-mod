@@ -83,7 +83,7 @@ from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MI
 from rules.vplan_eval import (  # noqa: F401  re-exported for callers & unit tests
     NH_INTERVENE_ENTER, NH_INTERVENE_HOLD, VK_EH, VK_EJ, VK_EJ_MAPS, VK_EO, VK_ER, VK_ET, VK_GOV_JUMP_D,
     VT_PRO, VT_RT, VT_THR, _emit_travel_d, _map_str, _ne, _when, clear_ej, emit_ej_bound, emit_ej_record,
-    emit_nh_intervene_ok, emit_obs_deadline, emit_tgt2_and_trn,
+    emit_nh_intervene_ok, emit_obs_deadline, emit_press_reach_gate, emit_tgt2_and_trn,
 )
 from rules.vproact import (  # noqa: F401  re-exported for callers & unit tests
     PROACTIVE_DMG_HOLD_HP, PROACTIVE_KEEP, PROACTIVE_KEEP_DMG, PROACTIVE_MIN_STRUCTS, PROACTIVE_STALL_HP,
@@ -141,7 +141,7 @@ VK_FLOOR = 'vkfl'    # faction -> the kill days (`raw`) its running intervene wa
 VK_FLOORL = 'vkfll'  # faction -> the days to the next strike (`lnd`) its running intervene was REJECTED on (the pressure test's floor, as VK_FLOOR is the kill's)
 VK_UNR_B = 'vkub'    # faction -> base entity last rejected from `mode=press` for sustained Phase-0 zero reach (`rcr == 0`)
 VK_UNR_T = 'vkut'    # faction -> game time of that unreachable `press` rejection (cooldown `VP_PRESS_UNREACH_CD`)
-VP_PRESS_UNREACH_T = 30.0    # s: continuous Phase-0 zero-reach (`REACH_S`) before `mode=press` drops to `disrupt`
+VP_PRESS_UNREACH_T = 30.0    # s: continuous Phase-0 true zero-reach (`REACH_ZERO_S`) before `mode=press` drops to `disrupt`
 VP_PRESS_UNREACH_CD = 300.0  # s: cooldown before re-probing `mode=press` on the same undamaged unreachable base
 # VK_EJ / VK_ET / VK_EH / VK_EO / VK_ER are defined in rules/vplan_eval.py (keyed by opponent + route)
 VK_SC = 'vksc'       # faction -> commit time of the latest strike on the campaign base it saw (map `bcsk`)
@@ -901,38 +901,8 @@ def build_victory_tick(cx, helpers):
     fb.op('SDiv', dst=xs, a=need, b=raw)
     fb.op('Mul', dst=xs, a=xs, b=lnd)  # the days the next strike needs, with the plan's own factor
     fb.op('JSGt', a=xs, b=elr, offset='v_rjt')
-    # Hegemony `press` reach gate: do not lock in level-2 `intervene` with 0 reachable power (`rcr == 0`, `Pm == 0`)
-    # in Phase 0; drop to `disrupt` (lvl 1) after `VP_PRESS_UNREACH_T` with cooldown `VP_PRESS_UNREACH_CD` on the
-    # same undamaged base (breaks immediately on damage <= VP_DAMAGED, positive reach, or target/base change).
-    _ne(fb, b, rl, 'heg', 'v_prs_rok')
-    fb.op('JTrue', cond=clo, offset='v_prs_rok')
-    fb.op('JTrue', cond=liv, offset='v_prs_rok')
-    fb.op('JNull', reg=be, offset='v_prs_rok')
-    unrb, unrt = _global_map(fb, b, cx, VK_UNR_B), _global_map(fb, b, cx, VK_UNR_T)
-    fb.op('JSLt', a=rcr, b=b.const('f64', 0), offset='v_prs_unk')
-    fb.op('JSGt', a=rcr, b=b.const('f64', 0), offset='v_prs_clr')
-    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(fac)),
-          b=fb.dyn(be), offset='v_prs_rs')
-    _age(fb, b, cx, _global_map(fb, b, cx, bks.P_POST_T), fac, t, 'v_prs_rs', dst=ob)
-    fb.op('JSGt', a=ob, b=b.const('f64', bks.BC_D_FRESH), offset='v_prs_rs')
-    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), fac, 'v_prs_rs', dst=ob)
-    fb.op('JSGt', a=ob, b=b.const('f64', 0), offset='v_prs_clr')
-    fb.label('v_prs_rs')
-    _age(fb, b, cx, _global_map(fb, b, cx, bks.REACH_S), fac, t, 'v_prs_rok', dst=ob)
-    fb.op('JSLt', a=ob, b=b.const('f64', VP_PRESS_UNREACH_T), offset='v_prs_rok')
-    b.call('haxe.ds.ObjectMap.set', unrb, fb.dyn(fac), fb.dyn(be))
-    b.call('haxe.ds.ObjectMap.set', unrt, fb.dyn(fac), fb.dyn(t))
-    fb.op('JAlways', offset='v_rjt')
-    fb.label('v_prs_unk')
-    fb.op('JSLte', a=lr, b=_ratio(fb, b, VP_DAMAGED), offset='v_prs_clr')
-    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', unrb, fb.dyn(fac)), b=fb.dyn(be), offset='v_prs_clr')
-    _age(fb, b, cx, unrt, fac, t, 'v_prs_clr', dst=ob)
-    fb.op('JSLt', a=ob, b=b.const('f64', 0), offset='v_prs_clr')
-    fb.op('JSLt', a=ob, b=b.const('f64', VP_PRESS_UNREACH_CD), offset='v_rjt')
-    fb.label('v_prs_clr')
-    b.call('haxe.ds.ObjectMap.remove', unrb, fb.dyn(fac))
-    b.call('haxe.ds.ObjectMap.remove', unrt, fb.dyn(fac))
-    fb.label('v_prs_rok')
+    emit_press_reach_gate(fb, b, cx, fac, be, rl, clo, liv, rcr, lr, t, ob,
+                          VK_UNR_B, VK_UNR_T, VP_PRESS_UNREACH_T, VP_PRESS_UNREACH_CD, VP_DAMAGED, 'v_rjt')
     fb.op('Sub', dst=xs, a=elr, b=xs)
     fb.op('Mul', dst=xs, a=xs, b=b.const('f64', DAY))
     fb.op('Add', dst=xs, a=xs, b=t)

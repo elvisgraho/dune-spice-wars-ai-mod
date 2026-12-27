@@ -3,6 +3,137 @@ from rules.common import *  # noqa: F401,F403
 from rules.vgate import gate_site, vanilla_gate
 
 CROSS_PENALTY = 1 << 24  # path-crossed clean (h == 0) refuge: >> max map d^2 + DETOUR^2 (~8e6), << PENALTY (1 << 28)
+GUN_CROSS_R = 140        # static-gun retreat hazard radius (u) around enemy Main Bases & armed defensive buildings
+GUN_PREFILTER_R = 170    # village-center prefilter radius (GUN_CROSS_R + 30u max building offset)
+
+
+def _build_struct_armed_cross(cx):
+    """aimod_heal_armed_cross(owner, c, ax, ay, sx, sy) -> bool: True when the retreat segment `(ax, ay) -> (sx, sy)`
+    passes within `GUN_CROSS_R` (140u) of enemy structure `c`'s active static guns:
+    - active enemy Main Base (`get_isMainBase` and `get_isActiveMainBase`), OR
+    - reconned (`isReconnedFaction`), non-guest, unoccupied enemy structure with any working, combat-ready, powered
+      (`get_power > 0`), ranged (`get_attackRange > 0`) `BaseBuilding` (e.g. `MissileBattery`, armed `NeuralNode`).
+    Uses `_crosses` so retreating away from a gun (`dot <= 0`) never triggers. Cached per image."""
+    fid = cx.__dict__.get('_heal_struct_armed_cross')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure'), cx.t('f64'), cx.t('f64'), cx.t('f64'), cx.t('f64')],
+            cx.t('bool'))
+    b = B(fb)
+    owner, c, ax, ay, sx, sy = 0, 1, 2, 3, 4, 5
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=owner, offset='end')
+    fb.op('JNull', reg=c, offset='end')
+    ce = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ce, src=c)
+    px, py = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=px, src=b.field(ce, 'posx'))
+    fb.op('Mov', dst=py, src=b.field(ce, 'posy'))
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', c), offset='nmb')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', c), offset='end')
+    _crosses(fb, b, cx, ax, ay, sx, sy, px, py, GUN_CROSS_R, 'hit')
+    fb.op('JAlways', offset='end')
+    fb.label('nmb')
+    fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', c, owner), offset='end')
+    gz = b.call('ent.Entity.get_zone', ce)
+    fb.op('JNull', reg=gz, offset='gzok')
+    co = b.call('ent.Entity.get_owner', ce)
+    fb.op('JNull', reg=co, offset='gzok')
+    fb.op('JNotEq', a=b.field(gz, 'owner'), b=co, offset='end')
+    fb.label('gzok')
+    sg = b.field(c, 'siege')
+    fb.op('JNull', reg=sg, offset='sgok')
+    fb.op('JNotNull', reg=b.field(sg, 'occupier'), offset='end')
+    fb.label('sgok')
+    _crosses(fb, b, cx, ax, ay, sx, sy, px, py, GUN_PREFILTER_R, 'bchk')
+    fb.op('JAlways', offset='end')
+    fb.label('bchk')
+    bp = b.field(c, 'buildings')
+    fb.op('JNull', reg=bp, offset='end')
+    barr = b.cast(b.field(bp, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=barr, offset='end')
+    zero = b.const('f64', 0)
+    bi, bn = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=bn, src=b.field(barr, 'length'))
+    fb.op('Mov', dst=bi, src=b.const('i32', 0))
+    b.loop_head('bl')
+    fb.op('JSGte', a=bi, b=bn, offset='end')
+    bd = b.cast(b.call('hl.types.ArrayObj.getDyn', barr, bi), 'ent.BaseBuilding')
+    fb.op('Incr', dst=bi)
+    fb.op('JNull', reg=bd, offset='bl')
+    fb.op('JSLte', a=b.call('ent.Entity.get_power', bd), b=zero, offset='bl')
+    fb.op('JFalse', cond=b.call('ent.Entity.canFight', bd), offset='bl')
+    fb.op('JFalse', cond=b.call('ent.BaseBuilding.get_isWorking', bd), offset='bl')
+    fb.op('JSLte', a=b.call('ent.Entity.get_attackRange', bd), b=zero, offset='bl')
+    fb.op('Mov', dst=px, src=b.field(bd, 'posx'))
+    fb.op('Mov', dst=py, src=b.field(bd, 'posy'))
+    _crosses(fb, b, cx, ax, ay, sx, sy, px, py, GUN_CROSS_R, 'hit')
+    fb.op('JAlways', offset='bl')
+    fb.label('hit')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_heal_struct_armed_cross'] = fid
+    return fid
+
+
+def _build_seg_armed_cross(cx):
+    """aimod_heal_seg_armed_cross(owner, s, ax, ay, sx, sy) -> bool: True when `(ax, ay) -> (sx, sy)` crosses any
+    at-war enemy active Main Base or reconned armed structure (other than `s`) within `GUN_CROSS_R` (140u).
+    Used by fight-retreat (`Warzone`) healing closures where `build_unsafe` has `self == null`. Cached per image."""
+    fid = cx.__dict__.get('_heal_seg_armed_cross')
+    if fid is not None:
+        return fid
+    one = _build_struct_armed_cross(cx)
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('f64'), cx.t('f64'), cx.t('f64')],
+            cx.t('bool'))
+    b = B(fb)
+    owner, s, ax, ay, sx, sy = 0, 1, 2, 3, 4, 5
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=owner, offset='end')
+    st = _state(fb, b, cx)
+    xfs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=xfs, offset='end')
+    xfi, xfn, xsi, xsn = (fb.reg(cx.t('i32')) for _ in range(4))
+    xf = fb.reg(cx.t('ent.Faction'))
+    ce = fb.reg(cx.t('ent.Entity'))
+    hit = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=xfn, src=b.field(xfs, 'length'))
+    fb.op('Mov', dst=xfi, src=b.const('i32', 0))
+    b.loop_head('fl')
+    fb.op('JSGte', a=xfi, b=xfn, offset='end')
+    fb.op('Mov', dst=xf, src=b.cast(b.call('hl.types.ArrayObj.getDyn', xfs, xfi), 'ent.Faction'))
+    fb.op('Incr', dst=xfi)
+    fb.op('JNull', reg=xf, offset='fl')
+    fb.op('JEq', a=xf, b=owner, offset='fl')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, owner, xf), offset='fl')
+    xss = b.cast(fb.get(xf, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=xss, offset='fl')
+    fb.op('Mov', dst=xsn, src=b.field(xss, 'length'))
+    fb.op('Mov', dst=xsi, src=b.const('i32', 0))
+    b.loop_head('sl')
+    fb.op('JSGte', a=xsi, b=xsn, offset='fl')
+    c = b.cast(b.call('hl.types.ArrayObj.getDyn', xss, xsi), 'ent.Structure')
+    fb.op('Incr', dst=xsi)
+    fb.op('JNull', reg=c, offset='sl')
+    fb.op('Mov', dst=ce, src=c)
+    fb.op('JEq', a=ce, b=s, offset='sl')
+    fb.op('CallN', dst=hit, fun=one, args=[owner, c, ax, ay, sx, sy])
+    fb.op('JFalse', cond=hit, offset='sl')
+    fb.op('Bool', dst=res, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_heal_seg_armed_cross'] = fid
+    return fid
 
 
 def _pass_cached_f64(fb, b, cx, pass_on, map_name, owner, key_ent, dst, compute_fn):
@@ -146,7 +277,8 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.op('JNull', reg=xfs, offset='xvd')
     xfi, xfn, xsi, xsn = (fb.reg(cx.t('i32')) for _ in range(4))
     xf = fb.reg(cx.t('ent.Faction'))
-    is_mb = fb.reg(cx.t('bool'))
+    is_mb, arm_hit = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    armed_cross = _build_struct_armed_cross(cx)
     fb.op('Mov', dst=xfn, src=b.field(xfs, 'length'))
     fb.op('Mov', dst=xfi, src=b.const('i32', 0))
     b.loop_head('xvf')
@@ -165,24 +297,22 @@ def build_unsafe(cx, threat, own, pw, terrain):
     c = b.cast(b.call('hl.types.ArrayObj.getDyn', xss, xsi), 'ent.Structure')
     fb.op('Incr', dst=xsi)
     fb.op('JNull', reg=c, offset='xvs')
-    fb.op('Mov', dst=is_mb, src=b.call('ent.Structure.get_isMainBase', c))
-    fb.op('JTrue', cond=is_mb, offset='xvm')
-    fb.op('JNull', reg=b.field(c, 'siege'), offset='xvs')
-    fb.label('xvm')
     fb.op('Mov', dst=ce, src=c)
     fb.op('JEq', a=ce, b=s, offset='xvs')
+    # Static-gun corridor check (active enemy Main Base OR reconned armed defensive structure like MissileBattery /
+    # armed NeuralNode): runs at ALL distances (including dist(self, ce) <= CROSS_R) because `_crosses` only fires when
+    # the retreat path passes within GUN_CROSS_R (140u) toward/past the gun, never when retreating directly away.
+    fb.op('CallN', dst=arm_hit, fun=armed_cross, args=[owner, c, ax, ay, sx, sy])
+    fb.op('JTrue', cond=arm_hit, offset='cross')
+    fb.op('Mov', dst=is_mb, src=b.call('ent.Structure.get_isMainBase', c))
+    fb.op('JTrue', cond=is_mb, offset='xvs')
+    fb.op('JNull', reg=b.field(c, 'siege'), offset='xvs')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', 1, ce), b=cr, offset='xvs')
     fb.op('Mov', dst=px, src=b.field(ce, 'posx'))
     fb.op('Mov', dst=py, src=b.field(ce, 'posy'))
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', 1, ce), b=cr, offset='xvcr')
-    # dist(self, ce) <= CROSS_R: skip non-MainBase; for an enemy Main Base only flag if chord enters its 90u gun circle
-    fb.op('JFalse', cond=is_mb, offset='xvs')
-    _crosses(fb, b, cx, ax, ay, sx, sy, px, py, 90, 'cross')
-    fb.op('JAlways', offset='xvs')
-    fb.label('xvcr')
     _crosses(fb, b, cx, ax, ay, sx, sy, px, py, CROSS_R, 'xvh')
     fb.op('JAlways', offset='xvs')
     fb.label('xvh')
-    fb.op('JTrue', cond=is_mb, offset='cross')  # enemy Main Base guns are dangerous unconditionally
     _pass_cached_f64(fb, b, cx, pass_on, 'uhtl', owner, ce, cq,
                      lambda d: fb.op('Call3', dst=d, fun=threat, arg0=owner, arg1=ce, arg2=loc_r))
     fb.op('JSLt', a=cq, b=ch, offset='xvs')
@@ -707,6 +837,29 @@ def safe_heal(cx, unsafe, new_ids, threat_now, own, pw, threat, helpers):
                 fb.op('JAlways', offset='ok')
                 fb.label('away')
             fb.op('Call4', dst=lvl, fun=unsafe, arg0=1, arg1=me, arg2=sticky, arg3=jf)
+            if args[0] == cx.t('logic.state.Warzone'):
+                # Fight-retreat (`Warzone`) calls `unsafe` with `me == null`, so check `(centroid -> s)` against enemy
+                # Main Bases & armed defensive structures here (clean -> lvl 2 CROSS_PENALTY, contested -> lvl 3 PENALTY).
+                wzc = _uid('wzc')
+                seg_arm = _build_seg_armed_cross(cx)
+                new_ids.add(_build_struct_armed_cross(cx))
+                new_ids.add(seg_arm)
+                fb.op('JSGte', a=lvl, b=b.const('i32', 2), offset=wzc + 'd')
+                fb.op('JNull', reg=jf, offset=wzc + 'd')
+                wc = b.call('logic.state.Warzone.get_centroid', 0)
+                fb.op('JNull', reg=wc, offset=wzc + 'd')
+                wse = fb.reg(cx.t('ent.Entity'))
+                fb.op('Mov', dst=wse, src=1)
+                wzh = fb.reg(cx.t('bool'))
+                fb.op('CallN', dst=wzh, fun=seg_arm,
+                      args=[jf, wse, b.field(wc, 'x'), b.field(wc, 'y'), b.field(wse, 'posx'), b.field(wse, 'posy')])
+                fb.op('JFalse', cond=wzh, offset=wzc + 'd')
+                fb.op('JSGt', a=lvl, b=b.const('i32', 0), offset=wzc + '3')
+                fb.op('Int', dst=lvl, ptr=cx.code.add_i32(2).value)
+                fb.op('JAlways', offset=wzc + 'd')
+                fb.label(wzc + '3')
+                fb.op('Int', dst=lvl, ptr=cx.code.add_i32(3).value)
+                fb.label(wzc + 'd')
             fb.op('JSLte', a=lvl, b=b.const('i32', 0), offset='ok')
             fb.op('JSGt', a=lvl, b=b.const('i32', 1), offset='sh_hi')
             fb.op('Add', dst=d, a=d, b=b.const('f64', DETOUR * DETOUR))  # contested: worth a detour, not a trek

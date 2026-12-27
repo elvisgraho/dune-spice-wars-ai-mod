@@ -58,6 +58,8 @@ from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
 from rules.bkcamp.capkeep import bait_init, occ_uncontested_mine, vs_bar_k, vs_emerg_neut_block
 from rules.bkcamp.capmode import emit_behind_base_skip
+from rules.bkcamp.vsguard import (VS_HAZARD_PEN, VS_RANK_HAZARD_PEN, emit_corridor_hazard_pen, emit_corridor_hazard_skip,
+                                    emit_p0_stack_preserve, emit_vs_l2_spare)
 from rules.vheg import emit_heg_emerg, heg_emerg_tier
 
 VS_STALE_T = 240        # s the strike village holds with no pack launched on it before rotating (was 600 guess in cc8f8b5; 20261219-125941 locked guarded Lardah 600+600 s with 0 launches)
@@ -437,6 +439,7 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     fb.op('JSGte', a=oage, b=f_skipt, offset=u + 'sp')
     fb.op('Add', dst=key, a=key, b=b.const('f64', VS_SKIP_PEN))
     fb.label(u + 'sp')
+    emit_corridor_hazard_pen(fb, b, cx, helpers, fac, ce, key, VS_HAZARD_PEN)
     fb.op('JSGte', a=key, b=bkey, offset=u + 'vl')
     fb.op('Mov', dst=bkey, src=key)
     fb.op('Mov', dst=best, src=ce)
@@ -518,6 +521,13 @@ def vs_open(fb, b, vsm, ffc, ld, ocap, oce, yes, *, vs2=None, fac=None, cx=None,
     Main Base than `ndland` (`dist(v, lbase) + 120 < ndland`) — neutral villages. Prevents off-axis neutral Authority sinks."""
     skip = _uid('vso')
     fb.op('JFalse', cond=vsm, offset=skip)
+    if vs2 is not None and fac is not None and cx is not None:
+        fb.op('JFalse', cond=vs2, offset=skip + 'hz')
+        fb.op('JFalse', cond=ocap, offset=skip + 'hc')
+        fb.op('JEq', a=ffc, b=oce, offset=skip + 'hz')
+        fb.label(skip + 'hc')
+        emit_corridor_hazard_skip(fb, cx, helpers, fac, ffc, reject or skip, new_ids=new_ids, tmp=tmp)
+        fb.label(skip + 'hz')
     o = b.call('ent.Entity.get_owner', ffc)
     fb.op('JEq', a=o, b=ld, offset=yes)
     fb.op('JNotNull', reg=o, offset=skip + 'c')
@@ -660,6 +670,8 @@ def vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq, *, fac=None, n
     fb.op('SDiv', dst=ffq, a=f1, b=ffq)
     fb.op('SDiv', dst=tie, a=ffdb, b=b.const('f64', 1000000))
     fb.op('Add', dst=ffq, a=ffq, b=tie)
+    if fac is not None:
+        emit_corridor_hazard_pen(fb, b, cx, helpers, fac, ffc, ffq, VS_RANK_HAZARD_PEN, new_ids=new_ids)
     fb.label(skip)
 
 
@@ -1126,24 +1138,6 @@ def vs_xthrottle(fb, b, cx, fac, vs2, period, skip):
     fb.label(u + 'd')
 
 
-def _emit_vs_l2_spare(cx):
-    """Standalone HL helper `(my, mlen, t) -> void`: refreshes `SPARE_ARMY` before a Phase-1 `press` `spq==0` `vs_l2`
-    handoff so armies stay usable by `strat`/`raid` if the village strike pass ends without claiming them."""
-    fb = FB(cx, [cx.t('hl.types.ArrayObj'), cx.t('i32'), cx.t('f64')], cx.t('void'))
-    b = B(fb)
-    my, mlen, t = 0, 1, 2
-    void = fb.reg(cx.t('void'))
-    fb.op('JNull', reg=my, offset='end')
-    spm, td, k = _global_map(fb, b, cx, bks.SPARE_ARMY), fb.dyn(t), fb.reg(cx.t('i32'))
-    a = _army_loop(fb, b, my, mlen, k, 'l', 'end')
-    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='l')
-    b.call('haxe.ds.ObjectMap.set', spm, fb.dyn(a), td)
-    fb.op('JAlways', offset='l')
-    fb.label('end')
-    fb.op('Ret', ret=void)
-    return fb.build()
-
-
 def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, *, ph=None, spo=None, spq=None, pm=None, dd=None, kkill=None, fsv=None, my=None, mlen=None, helpers=None, new_ids=None, void=None):
     """Muster, phase 0 (attrition: `att` true) of a level-2 member whose foothold pick ended with no village — or
     phase 1 under `mode: press` (`PRESS_CUT`) when slow-muster release has set `spq <= 0` with `Pm < dd * kkill` and
@@ -1168,10 +1162,7 @@ def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, *, ph=None, spo=None, spq=
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DENY), fb.dyn(fac)), offset=skip)
         fb.label(skip + 'p1k')
         if my is not None and mlen is not None:
-            fid = helpers.get('_vsl2_sp') if helpers is not None else cx.__dict__.get('_vsl2_sp')
-            if fid is None:
-                fid = _emit_vs_l2_spare(cx)
-                (helpers if helpers is not None else cx.__dict__)['_vsl2_sp'] = fid
+            fid = emit_vs_l2_spare(cx)
             if new_ids is not None:
                 new_ids.add(fid)
             fb.op('Call3', dst=fb.reg(cx.t('void')) if void is None else void, fun=fid, arg0=my, arg1=mlen, arg2=t)
@@ -1189,6 +1180,8 @@ def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, *, ph=None, spo=None, spq=
     ra = _age(fb, b, cx, _global_map(fb, b, cx, bks.REACH_T), fac, t, skip)
     fb.op('JSGt', a=ra, b=b.const('f64', bks.REACH_FRESH), offset=skip)
     fb.op('JSGte', a=rq, b=b.const('f64', 1), offset=skip)
+    if pm is not None and dd is not None:
+        emit_p0_stack_preserve(fb, cx, helpers, fac, t, pm, dd, rq, skip, new_ids=new_ids)
     fb.label(skip + 'hr')
     # Home-ring reclaim outranks a level-2 village strike: don't divert Phase-0 armies cross-map when an enemy holds a 1-hop ring village
     hre, hrk = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('String'))

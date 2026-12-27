@@ -16,7 +16,7 @@ REP_T, REP_WACT_TTL, REP_DECAY, REP_PIV_TTL, REP_LOG_T, REP_VOTE_MIN = 10, 120.0
 REP_SC, REP_BRK, REP_WACT, REP_PIV, REP_VOWN, REP_VSIG = 'rep_sc', 'rep_brk', 'rep_wact', 'rep_piv', 'rep_vown', 'rep_vsig'
 PIV_NONE, PIV_CONCEAL, PIV_STRIKE = 0, 1, 2
 TRUST_TRUCE, TRUST_PACT, TRUST_CONSOL, TRUST_PARTNER = 0, 1, 2, 3
-COOP_ETA_D, COOP_HEG_MAX, COOP_CH_MAX, COOP_SC_MIN, COOP_BRK_TTL = 75.0, 18000.0, 0.25, -15.0, 300.0
+COOP_ETA_D, COOP_LEAD_ETA_D, COOP_LEAD_GAP_D, COOP_CH_MAX, COOP_SC_MIN, COOP_BRK_TTL = 75.0, 45.0, 20.0, 0.25, -15.0, 300.0
 PIV_ETA_D, PIV_MIN_ARMIES, PIV_FPOW_K, PIV_BASE_HP, PIV_STAND_MIN = 75.0, 4, 1.45, 0.35, 280.0
 CR, HRES = 'logic.state.CouncilResolution.', '$HResolutions.'
 
@@ -321,10 +321,22 @@ def build_coop_ally(cx):
             fb.op('JNull', reg=mv, offset=sk)
             fb.op('JEq', a=b.as_a(mv, 'ent.Faction', sk), b=1, offset='end')
             fb.label(sk)
-        q = fb.reg(cx.t('f64'))
-        _f64_or(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), 1, 999, q)
-        fb.op('JSLte', a=q, b=b.const('f64', COOP_ETA_D), offset='end')
-        fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', 7)), b=b.const('f64', COOP_HEG_MAX), offset='end')
+        thr, wa = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('bool'))
+        _mget_fac(fb, b, _global_map(fb, b, cx, 'bkl'), st, thr)
+        fb.op('Mov', dst=thr, src=_bk_target(fb, b, cx, 0, 'ht'))
+        fb.label('ht')
+        fb.op('JNull', reg=thr, offset='end')
+        fb.op('JEq', a=thr, b=0, offset='end')
+        fb.op('JEq', a=thr, b=1, offset='end')
+        q, lq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        etam = _global_map(fb, b, cx, bks.REAL_ETA)
+        _f64_or(fb, b, cx, etam, 1, 999, q)
+        fb.op('JSGt', a=q, b=b.const('f64', COOP_ETA_D), offset='eok')
+        _f64_or(fb, b, cx, etam, thr, 999, lq)
+        fb.op('JSGt', a=lq, b=b.const('f64', COOP_LEAD_ETA_D), offset='end')
+        fb.op('Add', dst=lq, a=lq, b=b.const('f64', COOP_LEAD_GAP_D))
+        fb.op('JSLt', a=q, b=lq, offset='end')
+        fb.label('eok')
         mkt = b.field(st, 'choamMarket')
         fb.op('JNull', reg=mkt, offset='cok')
         fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, 1), b=_ratio(fb, b, COOP_CH_MAX), offset='end')
@@ -334,19 +346,9 @@ def build_coop_ally(cx):
         _age(fb, b, cx, _pair_map(fb, b, cx, REP_BRK, 0), 1, b.field(st, 'time'), 'bok', dst=q)
         fb.op('JSLte', a=q, b=b.const('f64', COOP_BRK_TTL), offset='end')
         fb.label('bok')
-        thr, wa = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('bool'))
-        _mget_fac(fb, b, _global_map(fb, b, cx, 'bkl'), st, thr)
-        fb.op('Mov', dst=thr, src=_bk_target(fb, b, cx, 0, 'ht'))
-        fb.label('ht')
-        fb.op('JNull', reg=thr, offset='end')
-        fb.op('JEq', a=thr, b=0, offset='end')
-        fb.op('JEq', a=thr, b=1, offset='end')
         fb.op('Call2', dst=wa, fun=wact_fn, arg0=1, arg1=thr)
         fb.op('JTrue', cond=wa, offset='yes')
         fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 1, thr), offset='end')
-        _emit_dmz_pos(fb, b, cx, 1, thr, 'yes')
-        _emit_dmz_pos(fb, b, cx, thr, 1, 'yes')
-        fb.op('JAlways', offset='end')
         fb.label('yes')
         fb.op('Bool', dst=res, value=True)
     return _cached_fn(cx, '_rep_coop_ally_fid', ['ent.Faction', 'ent.Faction'], 'bool', body, init=False)
@@ -443,12 +445,27 @@ def build_pivot_update(cx, helpers):
         _emit_pivot_guards(fb, b, cx, helpers, st, 'dis')
         if 'threat' in helpers and 'forecast' in helpers:
             bks.own_base_siege(fb, b, cx, 0, 'dis')
-        urg, is_bk = fb.reg(i32), fb.reg(cx.t('bool'))
-        _emit_path_a(fb, b, cx, st, 0, 1, urg, dst_is_bk=is_bk)
-        fb.op('JSGt', a=urg, b=b.const('i32', FC_URG_VOL), offset='arm')
         ca, hot = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
         fb.op('Call2', dst=ca, fun=coop_fn, arg0=0, arg1=1)
         fb.op('JTrue', cond=ca, offset='dis')
+        urg, is_bk = fb.reg(i32), fb.reg(cx.t('bool'))
+        _emit_path_a(fb, b, cx, st, 0, 1, urg, dst_is_bk=is_bk)
+        fb.op('JSGt', a=urg, b=b.const('i32', FC_URG_VOL), offset='arm')
+        # Path B (weak-flank pivot): never arm PIV_CONCEAL against a peer actively fighting our #1 leader (`bkl` / `V_TGT`).
+        for kind_l in ('bkl', 'vtgt'):
+            sk = _uid('pbl')
+            ldr = fb.reg(cx.t('ent.Faction'))
+            if kind_l == 'bkl':
+                _mget_fac(fb, b, _global_map(fb, b, cx, 'bkl'), st, ldr)
+            else:
+                fb.op('Mov', dst=ldr, src=_bk_target(fb, b, cx, 0, sk))
+            fb.op('JNull', reg=ldr, offset=sk)
+            fb.op('JEq', a=ldr, b=0, offset=sk)
+            fb.op('JEq', a=ldr, b=1, offset=sk)
+            fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, 1, ldr), offset='dis')
+            fb.op('Call2', dst=ca, fun=wact_fn, arg0=1, arg1=ldr)
+            fb.op('JTrue', cond=ca, offset='dis')
+            fb.label(sk)
         fb.op('JFalse', cond=b.call('ent.Faction.hasAccessToLandsraad', 0), offset='sok')
         fb.op('JSLt', a=b.call('ent.Faction.getResource', 0, b.const('i32', CN_RES_STANDING)), b=b.const('f64', PIV_STAND_MIN), offset='dis')
         fb.label('sok')

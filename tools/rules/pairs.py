@@ -120,14 +120,45 @@ def _armies_hold(fb, b, cx, kept, fac, e, hold):
     fb.label(free)
 
 
-def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow):
-    """Jump to `allow` when primary campaign on `ld` is stalled in Phase 0 for >= PW_STALL_S, `mp >= ep * PW_OVERMATCH`, and `e` leads `fac` in Hegemony."""
+def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow, helpers=None, st=None):
+    """Jump to `allow` when primary campaign on `ld` is stalled in Phase 0 for >= PW_STALL_S, `mp >= ep * PW_OVERMATCH`,
+    and `e` leads `fac` in Hegemony — never bypassing when `active_wars >= 2` or `e` is fighting `ld` / a `coop_ally`."""
     no, pt_fb = _uid('psn'), _uid('psf')
     fb.op('JSLte', a=mp, b=b.const('f64', 0), offset=no)
     pw = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=pw, a=ep, b=b.const('f64', PW_OVERMATCH))
     fb.op('JSLt', a=mp, b=pw, offset=no)
     fb.op('JSLte', a=b.call('ent.Faction.getResource', e, b.const('i32', 7)), b=b.call('ent.Faction.getResource', fac, b.const('i32', 7)), offset=no)
+    st_r = st if st is not None else _state(fb, b, cx)
+    fb.op('JNull', reg=st_r, offset=no)
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st_r, e, ld), offset=no)
+    if helpers is not None and 'war_active' in helpers:
+        wa = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=wa, fun=helpers['war_active'], arg0=e, arg1=ld)
+        fb.op('JTrue', cond=wa, offset=no)
+    if helpers is not None and 'coop_ally' in helpers:
+        ca = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=ca, fun=helpers['coop_ally'], arg0=fac, arg1=e)
+        fb.op('JTrue', cond=ca, offset=no)
+    facs = b.cast(fb.get(st_r, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset=no)
+    wi, nw = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    wf = fb.reg(cx.t('ent.Faction'))
+    wlp, wnx, wdn = _uid('pswl'), _uid('pswn'), _uid('pswd')
+    fb.op('Mov', dst=wi, src=b.const('i32', 0))
+    fb.op('Mov', dst=nw, src=b.const('i32', 0))
+    b.loop_head(wlp)
+    fb.op('JSGte', a=wi, b=b.field(facs, 'length'), offset=wdn)
+    fb.op('Mov', dst=wf, src=b.as_a(b.call('hl.types.ArrayObj.getDyn', facs, wi), 'ent.Faction', wnx))
+    fb.op('JEq', a=wf, b=fac, offset=wnx)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', wf), offset=wnx)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st_r, fac, wf), offset=wnx)
+    fb.op('Incr', dst=nw)
+    fb.op('JSGte', a=nw, b=b.const('i32', 2), offset=no)
+    fb.label(wnx)
+    fb.op('Incr', dst=wi)
+    fb.op('JAlways', offset=wlp)
+    fb.label(wdn)
     be = bks.camp_base(fb, b, cx, fac, ld, pt_fb)
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(be))
     fb.op('JNull', reg=pv, offset=pt_fb)
@@ -148,7 +179,7 @@ def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow):
     fb.label(no)
 
 
-def _plan_hold(fb, b, cx, fac, e, hold, t=None, mp=None, ep=None):
+def _plan_hold(fb, b, cx, fac, e, hold, t=None, mp=None, ep=None, helpers=None, st=None):
     """Jump to `hold` when our victory response targets another faction (`_bk_target`, real or voluntary) and `e` != it.
     At `PLAN_LEVEL >= 2` (all-in base-kill), non-target wars are always held (agreeing with `PK_TRUCE` and keeping
     voluntary campaigns 1-front); at `PLAN_LEVEL == 1`, `_phase0_stall_bypass` may release stalled Phase-0 holds."""
@@ -160,7 +191,7 @@ def _plan_hold(fb, b, cx, fac, e, hold, t=None, mp=None, ep=None):
         bks.plan_level_below(fb, b, cx, fac, 2, byp)
         fb.op('JAlways', offset=hold)
         fb.label(byp)
-        _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, free)
+        _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, free, helpers=helpers, st=st)
     fb.op('JAlways', offset=hold)
     fb.label(free)
 
@@ -613,7 +644,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     def plan_wait(nxt):
         """Hold wars on non-target factions while our victory response targets a leader (`pdec` act wait why `plan`)."""
         free, go = _uid('pwf'), _uid('pwg')
-        _plan_hold(fb, b, cx, fac, x, go, t=t, mp=mp, ep=ep)
+        _plan_hold(fb, b, cx, fac, x, go, t=t, mp=mp, ep=ep, helpers=helpers, st=st)
         fb.op('JAlways', offset=free)
         fb.label(go)
         _age(fb, b, cx, lgm, x, t, go + 'l', dst=q)
@@ -709,7 +740,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             b2ok = _uid('b2k')
             b2t1 = _bk_target(fb, b, cx, fac, b2ok)
             fb.op('JEq', a=x, b=b2t1, offset=b2ok)
-            _phase0_stall_bypass(fb, b, cx, fac, b2t1, x, t, mp, ep, b2ok)
+            _phase0_stall_bypass(fb, b, cx, fac, b2t1, x, t, mp, ep, b2ok, helpers=helpers, st=st)
             front_wait(1, nxt)
             fb.label(b2ok)
         else:
