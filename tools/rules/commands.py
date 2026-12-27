@@ -245,6 +245,22 @@ def _safe_pos(fb, b, cx, ent, fx, fy, sx, sy, fallback=None):
         fb.label(skip)
 
 
+def _moving_to_point(fb, b, cx, army, px, py, tolerance, keep):
+    """Keep a live walk ending within tolerance of the requested point. Stopped units can retain a path."""
+    send = _uid('move_send')
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', army), offset=send)
+    end = b.call('ent.MobileEntity.getCurrentPathEnd', army)
+    fb.op('JNull', reg=end, offset=send)
+    dx, dy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=dx, a=b.field(end, 'x'), b=px)
+    fb.op('Sub', dst=dy, a=b.field(end, 'y'), b=py)
+    fb.op('Mul', dst=dx, a=dx, b=dx)
+    fb.op('Mul', dst=dy, a=dy, b=dy)
+    fb.op('Add', dst=dx, a=dx, b=dy)
+    fb.op('JSLte', a=dx, b=b.const('f64', tolerance ** 2), offset=keep)
+    fb.label(send)
+
+
 def _approaching_attack(fb, b, cx, army, kind, target, keep):
     """Jump to keep only while the matching attack is actively following its own target.
 

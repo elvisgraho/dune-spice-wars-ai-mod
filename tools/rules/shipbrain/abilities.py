@@ -1,7 +1,7 @@
 """Faction-specific 300IQ Frigate ability dispatch: Corrino, Harkonnen, Atreides, Smugglers, Ecaz, Vernius."""
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
-from rules.commands import _do_on, _move_to
+from rules.commands import _approaching_attack, _do_on, _if_rejected, _move_to, _moving_to_point
 from rules.common import *
 from rules.leave import can_hit_target
 from rules.shipbrain import (
@@ -33,7 +33,7 @@ from rules.shipbrain.survival import (
 
 CFRIG_AIR_UND_R = 100.0
 SHIP_AA_HUNT_R = 550.0       # Wide AA hunting scan radius (up from 220u)
-CFRIG_FLEE_TTL = 8.0         # s: yield to recent flee_owned (`fmsent` / `fmt`)
+CFRIG_FLEE_TTL = 8.0         # s: yield to a recent Flee send even after point arrival
 CFRIG_SOL_FLOOR = 40.0
 CFRIG_ANCHOR_D = 125.0
 CFRIG_ANCHOR_ARR = 25.0
@@ -405,6 +405,8 @@ def _build_ground_cluster(cx, new_ids):
 
 def _build_corrino_frigate(cx, helpers, new_ids):
     """Corrino C_Frigate (Cronos): survival/flee-respecting AA hunter, ground-army escort, and demand-gated Airfield."""
+    from rules.micro import flee_owned
+
     def _build():
         air_fn = _build_nearest_hostile_air(cx, new_ids)
         aa_tgt_fn = _build_cfrig_aa_target(cx, new_ids)
@@ -427,15 +429,15 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.op('Mov', dst=ae, src=1)
         f64 = cx.t('f64')
         age = fb.reg(f64)
-        # Respect active survival retreat (`shpret`) and recent `flee_owned` (`fmsent`/`fmt` within 8s)
+        # A long retreat can still own the ship after the last send ages out.
         _age(fb, b, cx, _global_map(fb, b, cx, SHIP_RET_LOCK_MAP), ae, 2, 'chk_fms', dst=age)
         fb.op('JSLt', a=age, b=b.const('f64', SHIP_RET_TTL), offset='end')
         fb.label('chk_fms')
         _age(fb, b, cx, _global_map(fb, b, cx, 'fmsent'), ae, 2, 'chk_fmt', dst=age)
         fb.op('JSLt', a=age, b=b.const('f64', CFRIG_FLEE_TTL), offset='end')
         fb.label('chk_fmt')
-        _age(fb, b, cx, _global_map(fb, b, cx, 'fmt'), ae, 2, 'guards_ok', dst=age)
-        fb.op('JSLt', a=age, b=b.const('f64', CFRIG_FLEE_TTL), offset='end')
+        flee_owned(fb, b, cx, 1, 2, 'guards_ok')
+        fb.op('JAlways', offset='end')
         fb.label('guards_ok')
 
         af_map = _global_map(fb, b, cx, SHIP_AF_LOCK_MAP)
@@ -500,8 +502,10 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         aire = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=aire, src=air_t)
         fb.op('JEq', a=b.call('ent.Entity.getFightingTarget', ae), b=aire, offset='end')
+        _approaching_attack(fb, b, cx, 1, fb.string('ArmyFight'), aire, 'end')
         _throttle(fb, b, cx, 'shpaa', 1, 4, 'end')
-        _do_on(fb, b, cx, ae, 'ArmyFight', aire, 0)
+        engage = _do_on(fb, b, cx, ae, 'ArmyFight', aire, 0)
+        _if_rejected(fb, b, cx, engage, 'end')
         _log_ev(fb, b, cx, helpers, 'shipab', [('f', fb.get(0, 'kind')), ('u', ae), ('ab', 'AAEscort'), ('act', 'engage')])
         fb.op('JAlways', offset='end')
 
@@ -559,6 +563,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.label('move_af')
         fb.op('Call3', dst=th, fun=helpers['threat'], arg0=0, arg1=ae, arg2=b.const('f64', SHIP_AF_THREAT_R))
         fb.op('JSGt', a=th, b=zero, offset='end')
+        _moving_to_point(fb, b, cx, 1, ax, ay, CFRIG_ANCHOR_ARR, 'end')
         _throttle(fb, b, cx, 'shpafmv', 1, 4, 'end')
         _move_to(fb, b, cx, 1, ax, ay, 0)
         fb.op('JAlways', offset='end')
@@ -576,6 +581,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.op('JSLte', a=ed2, b=b.const('f64', CFRIG_ESCORT_HOLD_R * CFRIG_ESCORT_HOLD_R), offset='end')
         fb.op('Call4', dst=ok, fun=pt_emb_fn, arg0=0, arg1=cx_r, arg2=cy_r, arg3=b.const('f64', CFRIG_ESCORT_MB_R))
         fb.op('JTrue', cond=ok, offset='end')
+        _moving_to_point(fb, b, cx, 1, cx_r, cy_r, CFRIG_ANCHOR_ARR, 'end')
         _throttle(fb, b, cx, 'shpesc', 1, CFRIG_ESCORT_CD, 'end')
         _move_to(fb, b, cx, 1, cx_r, cy_r, 0, rejected='end')
         _log_ev(fb, b, cx, helpers, 'shipab', [('f', fb.get(0, 'kind')), ('u', ae), ('ab', 'AAEscort'), ('act', 'escort')])
@@ -611,6 +617,9 @@ def _build_harkonnen_frigate(cx, helpers, new_ids):
         tot = fb.reg(cx.t('i32'))
         fb.op('Add', dst=tot, a=stocked, b=dep)
         fb.op('JSGt', a=tot, b=b.const('i32', 1), offset='chk_deci')
+        # Do not replace survival's chosen refuge or base standoff with a drone restock trip.
+        retreat = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, SHIP_RET_LOCK_MAP), fb.dyn(1))
+        fb.op('JNotNull', reg=retreat, offset='end')
         th, ow = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
         fb.op('Call3', dst=th, fun=helpers['threat'], arg0=0, arg1=ae, arg2=b.const('f64', 75.0))
         fb.op('JSLte', a=th, b=b.const('f64', 0), offset='end')
@@ -621,6 +630,7 @@ def _build_harkonnen_frigate(cx, helpers, new_ids):
         fb.op('JSGt', a=ow, b=th, offset='end')
         omb = b.call('ent.Faction.get_mainBase', 0)
         fb.op('JNull', reg=omb, offset='end')
+        _moving_to_point(fb, b, cx, 1, b.field(omb, 'posx'), b.field(omb, 'posy'), ROT_HOME_R, 'end')
         _throttle(fb, b, cx, 'shphbk', 1, 5, 'end')
         _move_to(fb, b, cx, 1, b.field(omb, 'posx'), b.field(omb, 'posy'), 0)
         fb.op('JAlways', offset='end')

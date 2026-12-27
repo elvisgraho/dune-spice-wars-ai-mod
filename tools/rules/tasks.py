@@ -20,10 +20,10 @@ Replaced: `keepord`, `rallied` (armyclaims._rallying). Kept by design: `rlock` (
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _claimed
 from rules import bkstate as bks
-from rules.commands import _move_to, _take_army
+from rules.commands import _move_to, _moving_to_point, _take_army
 from rules.leave import occ_keeper
-from rules.micro import flee_owned
-from rules.occhold import emit_occ_recenter_sweep, emit_safe_pos
+from rules.micro import flee_owned, skip_withdrawing
+from rules.occhold import OCC_SAFE_SKIP_D, emit_occ_recenter_sweep, emit_safe_pos
 from rules.value import _task_record
 
 def build_held(cx):
@@ -474,7 +474,8 @@ def build_tasks_tick(cx, helpers, new_ids=None):
         occ_keeper(fb, b, cx, a, 'ok_no')
     fb.label('ok_yd')
     _take_army(fb, b, cx, o, a)
-    # Unconditionally cancel any in-flight Patrol/Discovery/Resupply walk-away onto getSafePosition(ok_oce, a)
+    # Redirect a walk-away, preserving active retreats and a guard already returning to the village.
+    skip_withdrawing(fb, b, cx, a, t, 'u')
     ok_ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ok_ae, src=a)
     if 'wormonly' in helpers:
@@ -489,8 +490,9 @@ def build_tasks_tick(cx, helpers, new_ids=None):
     ok_oce = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ok_oce, src=ok_oc)
     ok_sx, ok_sy = emit_safe_pos(fb, b, cx, ok_oce, ok_ae)
+    _moving_to_point(fb, b, cx, a, ok_sx, ok_sy, OCC_SAFE_SKIP_D, 'u')
+    _move_to(fb, b, cx, a, ok_sx, ok_sy, fac, rejected='u')
     b.call('haxe.ds.ObjectMap.set', rec_map, fb.dyn(a), fb.dyn(t))
-    _move_to(fb, b, cx, a, ok_sx, ok_sy, fac)
     fb.op('JAlways', offset='u')
     fb.label('ok_no')
     # a live higher claim stays (its owner refreshes it, else it lapses): the rally's gather walk rides a Patrol order

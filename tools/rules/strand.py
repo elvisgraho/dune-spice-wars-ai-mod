@@ -18,7 +18,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _campaign_owned, _pick_filter
 from rules.bkcamp.vleg import P0_STAGE_MAP, P0_STAGE_TTL
 from rules.vgate import gate_site
-from rules.commands import _move_to, _take_army
+from rules.commands import _move_to, _moving_to_point, _take_army
 from rules.shipbrain import ship_micro_block
 
 PATROL_MAX_D = 450    # checkPatrols: drop units farther than this from the patrol target
@@ -213,6 +213,7 @@ def build_strand(cx, helpers, idle, unsafe):
     px, py = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=px, src=b.field(pt, 'x'))
     fb.op('Mov', dst=py, src=b.field(pt, 'y'))
+    _moving_to_point(fb, b, cx, a, px, py, 2, 'army')
     mok = _move_to(fb, b, cx, a, px, py, fac)
     _log_ev(fb, b, cx, helpers, 'strand', [('f', fb.get(fac, 'kind')), ('a', a), ('s', se), ('d', bd), ('ok', mok),
                                            ('near', 'move')])
@@ -806,6 +807,13 @@ def build_shuttle_hold(cx, helpers, new_ids):
     fb.op('JAlways', offset='af_l')
     fb.label('af_d')
     fb.op('JNull', reg=naf, offset='hard')
+    # A range retry may wait on the current walk. Keep the original timeout running either way.
+    from rules.micro import FLEE_VILL_ARRIVE_R, skip_withdrawing
+    skip_withdrawing(fb, b, cx, sa, now, 'hold')
+    worm = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=worm, fun=helpers['wormonly'], arg0=ue)
+    fb.op('JTrue', cond=worm, offset='hold')
+    _moving_to_point(fb, b, cx, sa, b.field(naf, 'posx'), b.field(naf, 'posy'), FLEE_VILL_ARRIVE_R, 'hold')
     _throttle(fb, b, cx, 'shstep', sa, SH_STEP_T, 'hold')
     _move_to(fb, b, cx, sa, b.field(naf, 'posx'), b.field(naf, 'posy'), fac, rejected='hold')
     fb.op('JAlways', offset='hold')

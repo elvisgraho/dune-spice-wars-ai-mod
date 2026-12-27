@@ -51,7 +51,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import EMERG_ROT, _emerg_set, _emerg_clear, _emerg_held, _bk_target
 from rules.deployunits import deploy_move_owned
 from rules import bkstate as bks
-from rules.commands import _move_to
+from rules.commands import _move_to, _moving_to_point
 from rules.strand import _nearest_home
 
 ROT_MOVED = 'rotm'  # army -> game time it left
@@ -96,15 +96,7 @@ def _home_move(fb, b, cx, helpers, a, ae, rejected, gone=None, max_d=None):
     if max_d is not None:
         fb.op('JSGt', a=nd, b=b.const('f64', max_d), offset=rejected)
     if gone is not None:
-        # Re-evaluate safety first. A stopped walker can retain its old endpoint.
-        retry = _uid('rot_retry')
-        fb.op('JFalse', cond=b.call('ent.Unit.isMoving', a), offset=retry)
-        end = b.call('ent.MobileEntity.getCurrentPathEnd', a)
-        fb.op('JNull', reg=end, offset=retry)
-        d2 = fb.reg(cx.t('f64'))
-        _dist2(fb, b, near, b.field(end, 'x'), b.field(end, 'y'), d2, fb.reg(cx.t('f64')))
-        fb.op('JSLte', a=d2, b=b.const('f64', ROT_HOME_R ** 2), offset=rejected)
-        fb.label(retry)
+        _moving_to_point(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), ROT_HOME_R, rejected)
     _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), 1, rejected=rejected)
 
 

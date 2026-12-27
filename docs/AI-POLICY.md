@@ -332,6 +332,13 @@ vanilla's other Flee point, farther away, is the real retreat and is sent. Sent,
 and vanilla's Attack came back 0.5 s later (Attack / Flee / Idle every ~1.5 s, Atreides #2178, 20261218-012646).
 Once arrival is observed, clear `fmt` so leaving the point cannot revive the retreat. Keep
 the last accepted send time (`fmsent`) for duplicate Move suppression.
+Only the matching destination can release a live retreat when a fight ends its local Flee.
+Balance recovery must be at least as recent as that behavior and at most five seconds old.
+Keep an accepted walk while the unit is moving and its path still ends near the requested
+point. A stopped unit or missing path can retry after the normal cooldown. Check this on
+Flee, Reposition, village returns, shuttle approaches and frigate moves. A rejected village
+return leaves the next retry available. During a ship withdrawal, recheck the refuge even
+after local threats disappear and let an interrupted flight resume. Drone restocking waits.
 Let order phases and `micro.py` handle local targeting; the group focus below chooses
 WHICH enemy a group on one mission fights, `aimod_leave` whether to leave the route or siege for it at all. Check time on target
 and losses, especially when strike and micro disagree.
@@ -386,7 +393,10 @@ dc, dk, T), `fhit` (the first observed health loss of the focus: tf, dl) and `fh
 are provisional; judge by the rows. Preserve the
 player's choice to let temporary armies leave lost fights. For a stalled heal, compare progress
 within the same order and destination. Check the danger of the replacement route and avoid
-sending the army straight back. See `heal/`, `rsguard.py`, `strand.py` and `rotate.py`.
+sending the army straight back. After `rsguard.py` replaces Resupply with a successful Move,
+Attack and Reposition wait up to 30 seconds for an unassigned or patrolling army walking
+to that friendly structure. Stop holding at `ROT_HOME_R`, on a lost route or if the structure
+dies or changes hands. See `heal/`, `strand.py` and `rotate.py`.
 
 **Worms.** `worm.py` handles exposed members, scores escape points and protects
 accepted escapes. Direct and companion escapes share a three-second cooldown per army. A moving

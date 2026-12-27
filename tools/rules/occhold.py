@@ -24,7 +24,7 @@ tasks.py (`build_tasks_tick` order stripping + 2 s recenter sweep), and bkcamp:
 - Stamps `OCCHOLD_PIN_MAP` (`ocpin`: army -> state.time) on `True` (removed on `False`) so early-built rules (`leave.py`,
   `tasks.py:build_held`) share the exact pinned guard set. False on any error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.commands import _move_to, _take_army
+from rules.commands import _move_to, _moving_to_point, _take_army
 
 OCC_OWN_GUARD_W = 0.40       # enemy-owned Pillage: floor risk threat with this share of owner_pw (cf. BC_FF_OWN_W = 0.45)
 OCC_WIDE_R = 2 * LOCAL       # enemy-owned Pillage: wider visible-threat radius (500u)
@@ -513,6 +513,7 @@ def _emit_occ_recenter_sweep(cx, helpers):
         sx, sy = emit_safe_pos(fb, b, cx, oce, ae)
         _dist2(fb, b, ae, sx, sy, sd2, sdt)
         fb.op('JSLte', a=sd2, b=safe_skip2, offset='lp')
+        _moving_to_point(fb, b, cx, a, sx, sy, OCC_SAFE_SKIP_D, 'lp')
         _move_to(fb, b, cx, a, sx, sy, fac, rejected='lp')
         b.call('haxe.ds.ObjectMap.set', rec_map, fb.dyn(a), t_d)
         fb.op('JAlways', offset='lp')

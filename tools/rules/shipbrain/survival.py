@@ -1,5 +1,5 @@
 """Per-ship & per-frigate survival, early disengage, hysteresis healing, and MainBase standoff logic."""
-from rules.commands import _move_to
+from rules.commands import _move_to, _moving_to_point
 from rules.common import *
 from rules.shipbrain import (
     SHIP_AF_DEPLOY_HP,
@@ -265,6 +265,7 @@ def _build_safe_retreat_pt(cx, helpers, new_ids):
     s = b.as_a(b.call('hl.types.ArrayObj.getDyn', structs, i), 'ent.Structure', 'snext')
     fb.op('Mov', dst=se, src=s)
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset='snext')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', se), b=0, offset='snext')
     fb.op('Call3', dst=th, fun=helpers['threat'], arg0=0, arg1=se, arg2=r_safe)
     fb.op('JSGt', a=th, b=zero, offset='snext')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', ue, se))
@@ -393,7 +394,6 @@ def build_ship_survival(cx, helpers, new_ids):
     r_ffh = _ratio(fb, b, SHIP_FRIG_FLEE_HOT)
     r_lf = _ratio(fb, b, SHIP_LIGHT_FLEE)
     r_lfh = _ratio(fb, b, SHIP_LIGHT_FLEE_HOT)
-    r_safe = b.const('f64', SHIP_SAFE_THREAT_R)
     r_af_th = b.const('f64', SHIP_AF_THREAT_R)
     r_mb = b.const('f64', SHIP_MB_STANDOFF)
     r_gscr = b.const('f64', SHIP_GROUND_SCREEN_R)
@@ -419,12 +419,16 @@ def build_ship_survival(cx, helpers, new_ids):
     fb.label('ret_hold')
     b.call('haxe.ds.ObjectMap.set', ret_map, fb.dyn(a), fb.dyn(1))
     fb.op('Call2', dst=void, fun=strip_fn, arg0=0, arg1=a)
-    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=0, arg1=ae, arg2=r_safe)
-    fb.op('JSLte', a=th, b=zero, offset='loop')
+    # Leaving weapon range doesn't mean the ship made it to repairs. Retry interrupted flights.
     _throttle(fb, b, cx, 'shpretmv', a, 4, 'loop')
     fb.op('Call3', dst=ok, fun=safe_fn, arg0=0, arg1=a, arg2=pt)
     fb.op('JFalse', cond=ok, offset='loop')
-    _move_to(fb, b, cx, a, b.field(pt, 'x'), b.field(pt, 'y'), 0)
+    home_x, home_y = b.field(pt, 'x'), b.field(pt, 'y')
+    d2 = fb.reg(f64)
+    _dist2(fb, b, a, home_x, home_y, d2, fb.reg(f64))
+    fb.op('JSLte', a=d2, b=b.const('f64', ROT_HOME_R ** 2), offset='loop')
+    _moving_to_point(fb, b, cx, a, home_x, home_y, ROT_HOME_R, 'loop')
+    _move_to(fb, b, cx, a, home_x, home_y, 0)
     fb.op('JAlways', offset='loop')
 
     # ---- B. Deployed C_Frigate_Deployed emergency undeploy
@@ -494,7 +498,8 @@ def build_ship_survival(cx, helpers, new_ids):
     _throttle(fb, b, cx, 'shpmbmv', a, 3, 'loop')
     fb.op('Call4', dst=ok, fun=soff_fn, arg0=0, arg1=a, arg2=mb, arg3=pt)
     fb.op('JFalse', cond=ok, offset='loop')
-    _move_to(fb, b, cx, a, b.field(pt, 'x'), b.field(pt, 'y'), 0)
+    _moving_to_point(fb, b, cx, a, b.field(pt, 'x'), b.field(pt, 'y'), 8, 'loop')
+    _move_to(fb, b, cx, a, b.field(pt, 'x'), b.field(pt, 'y'), 0, rejected='loop')
     _throttle(fb, b, cx, 'shpmblg', a, 15, 'loop')
     _log_ev(fb, b, cx, helpers, 'shipret', [('f', fb.get(0, 'kind')), ('u', ae), ('hp%', hp), ('why', why)])
     fb.op('JAlways', offset='loop')

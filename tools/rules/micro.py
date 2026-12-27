@@ -5,12 +5,12 @@ ArmyFight / ArmySiege, :1100 Reposition -> Move, :1114 Flee -> Move). Reposition
 `movementMode` isn't already `Target(pos)`; Flee has the same test with an empty body and sends a Move every tick
 (0.5 s) for as long as the fight retreat holds: 2400-4900 Moves per match, up to 40 / min for one faction (matches
 2026-10-25 0850 / 0936 / 0950). The third doAction site (Flee) -> wrapper: skip the Move when the army already walks
-to the same point it was sent within FLEE_RESEND_T s (re-sent every 3 s, not every 0.5 s tick); otherwise the call it had (the ai-log `dact` tracer
+to the same point or was sent there within FLEE_RESEND_T s; otherwise the call it had (the ai-log `dact` tracer
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _emerg_held, _campaign_owned
 from rules.commands import (_if_rejected, _action_entity, _treason_target, _treason_log, _clear_attack_cache,
-                            _approaching_attack)
+                            _approaching_attack, _moving_to_point)
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log, _no_worm_zone
 from rules.leave import divert_log, LV_CHASE, can_hit_target, _live_capture_target
@@ -37,7 +37,7 @@ WORM_MOVE_LIFE = 0.60  # lifeRatio below which an off-worm unit (wormonly false)
 
 
 def _get_resupply_block_fn(cx, new_ids):
-    """Cached HL fn: `(e: Entity, now: f64) -> bool`. Blocks `Attack`/`Reposition` on an army in `Resupply` (`bo == 4`)
+    """Cached HL fn: `(e: Entity, now: f64) -> bool`. Blocks `Attack`/`Reposition` during Resupply or its redirect
     or critically starving (`<= 5%` / `<= 0` while draining/hostile) with a retreat move, non-combat move, or HP < 20%."""
     fid = cx.__dict__.get('_aimod_rs_blk')
     if fid is not None:
@@ -53,11 +53,22 @@ def _get_resupply_block_fn(cx, new_ids):
     fac = b.call('ent.Entity.get_owner', 0)
     fb.op('JNull', reg=fac, offset='end')
     ord_r, oix = fb.reg(cx.t('logic.ai.AIOrder')), fb.reg(cx.t('i32'))
-    _order_of(fb, b, cx, fac, a, ord_r, 'chk_st')
+    _order_of(fb, b, cx, fac, a, ord_r, 'chk_home')
     ot = b.field(ord_r, 'type')
-    fb.op('JNull', reg=ot, offset='chk_st')
+    fb.op('JNull', reg=ot, offset='chk_home')
     fb.op('EnumIndex', dst=oix, value=ot)
     fb.op('JEq', a=oix, b=b.const('i32', RESUPPLY), offset='yes')
+    fb.op('JNotEq', a=oix, b=b.const('i32', PATROL), offset='chk_st')
+    # 194202: #65162 walked 28u home, then turned back to fight after ourmv expired at 4s.
+    fb.label('chk_home')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, 'rsgrt'), a, 1, 'chk_st')
+    fb.op('JSGte', a=age, b=b.const('f64', FLEE_OWN_MAX), offset='chk_st')
+    hv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rsghome'), fb.dyn(a))
+    home = b.as_a(hv, 'ent.Entity', 'chk_st')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', home), offset='chk_st')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', home), b=fac, offset='chk_st')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', 0, home), b=b.const('f64', ROT_HOME_R), offset='chk_st')
+    _moving_to_point(fb, b, cx, a, b.field(home, 'posx'), b.field(home, 'posy'), ROT_HOME_R, 'yes')
     fb.label('chk_st')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='end')
     q = fb.reg(cx.t('f64'))
@@ -231,6 +242,8 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
     fb.op('Mul', dst=ry, a=ry, b=ry)
     fb.op('Add', dst=rx, a=rx, b=ry)
     fb.op('JSLt', a=rx, b=b.const('f64', FLEE_ARRIVE_R * FLEE_ARRIVE_R), offset='fo_skip')
+    # Check before structure arrival: reaching a different fight's refuge cannot cancel our walk.
+    _other_flee(fb, b, cx, army, t, px, py, 'fo_skip')
     # Structure-footprint arrival: vanilla warzone Flee targets the center of a friendly main base / village
     # (unwalkable ~20u collision radius), so dist(army, pt) can never reach FLEE_ARRIVE_R (8u).
     _flee_struct_arrived(fb, b, cx, 3, army, px, py, 'fs_arr')
@@ -240,21 +253,6 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
     fb.op('JAlways', offset='fo_skip')
     fb.label('fs_no')
     sent, fmx, fmy = (_global_map(fb, b, cx, key) for key in ('fmsent', 'fmx', 'fmy'))
-    # One owner across fights: an army in two fights is dispatched a Flee per fight each tick, each to its own point
-    # (Atreides 32054, match 105315 g6401: two Moves per tick alternating 357,704 / 833,877, 23 reversals). While the
-    # first accepted Flee Move is fresh and unreached, a Flee to another point is skipped; the same point re-sends
-    # below as before.
-    flee_owned(fb, b, cx, army, t, 'fo_no')
-    ox = b.call('haxe.ds.ObjectMap.get', fmx, fb.dyn(army))
-    oy = b.call('haxe.ds.ObjectMap.get', fmy, fb.dyn(army))
-    fb.op('JNull', reg=ox, offset='fo_no')
-    fb.op('JNull', reg=oy, offset='fo_no')
-    oq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=oq, src=ox)
-    fb.op('JNotEq', a=oq, b=px, offset='fo_skip')
-    fb.op('SafeCast', dst=oq, src=oy)
-    fb.op('JNotEq', a=oq, b=py, offset='fo_skip')
-    fb.label('fo_no')
     lt = b.call('haxe.ds.ObjectMap.get', sent, fb.dyn(army))
     fb.op('JNull', reg=lt, offset='send')
     lx = b.call('haxe.ds.ObjectMap.get', fmx, fb.dyn(army))
@@ -267,7 +265,12 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
     fb.op('JNotEq', a=q, b=py, offset='send')
     fb.op('SafeCast', dst=q, src=lt)
     fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSGte', a=q, b=b.const('f64', FLEE_RESEND_T), offset='send')
+    fb.op('JSLt', a=q, b=b.const('f64', FLEE_RESEND_T), offset='fo_skip')
+    # Keep a matching live walk without refreshing its age. Allow a new command at the ownership limit.
+    fb.op('JSGte', a=q, b=b.const('f64', FLEE_OWN_MAX), offset='send')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmt'), fb.dyn(army)), offset='send')
+    _moving_to_point(fb, b, cx, army, px, py, FLEE_ARRIVE_R, 'fo_skip')
+    fb.op('JAlways', offset='send')
     fb.label('fo_skip')
     fb.op('Bool', dst=skip, value=True)
     # count it; log per army per FSKIP_T s
@@ -373,20 +376,26 @@ def flee_owned(fb, b, cx, army, t, no, keys=('fmt', 'fmx', 'fmy')):
     ffy = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, keys[2]), fb.dyn(army))
     fb.op('JNull', reg=ffx, offset=no)
     fb.op('JNull', reg=ffy, offset=no)
-    fdx, fdy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=fdx, src=ffx)
-    fb.op('SafeCast', dst=fdy, src=ffy)
-    fb.op('Sub', dst=fdx, a=b.field(army, 'posx'), b=fdx)
-    fb.op('Sub', dst=fdy, a=b.field(army, 'posy'), b=fdy)
-    fb.op('Mul', dst=fdx, a=fdx, b=fdx)
-    fb.op('Mul', dst=fdy, a=fdy, b=fdy)
-    fb.op('Add', dst=fdx, a=fdx, b=fdy)
-    fb.op('JSGte', a=fdx, b=b.const('f64', FLEE_ARRIVE_R * FLEE_ARRIVE_R), offset=walking)
+    fx, fy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=fx, src=ffx)
+    fb.op('SafeCast', dst=fy, src=ffy)
+    _dist2(fb, b, army, fx, fy, q, fb.reg(cx.t('f64')))
+    fb.op('JSGte', a=q, b=b.const('f64', FLEE_ARRIVE_R * FLEE_ARRIVE_R), offset=walking)
     # Once reached, walking away to fight must not reactivate this retreat.
     fb.label(done)
     b.call('haxe.ds.ObjectMap.remove', active, fb.dyn(army))
     fb.op('JAlways', offset=no)
     fb.label(walking)
+    return fx, fy
+
+
+def _other_flee(fb, b, cx, army, t, px, py, other):
+    """Fight-local arrivals and order changes must leave another fight's accepted retreat intact."""
+    free = _uid('flee_free')
+    fx, fy = flee_owned(fb, b, cx, army, t, free)
+    fb.op('JNotEq', a=fx, b=px, offset=other)
+    fb.op('JNotEq', a=fy, b=py, offset=other)
+    fb.label(free)
 
 
 def skip_withdrawing(fb, b, cx, army, t, skip):
@@ -928,6 +937,7 @@ def _repos_pre(cx, helpers, fb, b, args, skip):
     fb.op('JNotEq', a=q, b=px, offset='chk_d')
     fb.op('SafeCast', dst=q, src=ly)
     fb.op('JNotEq', a=q, b=py, offset='chk_d')
+    _moving_to_point(fb, b, cx, army, px, py, 2, 'rp_skip')
     # 153927: 4129 continually renewed its attack hold while hovering around one Reposition point.
     radius = b.call('ent.Army.get_radius', army)
     _dist2(fb, b, army, px, py, q, fb.reg(cx.t('f64')))
@@ -988,7 +998,7 @@ def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
     fb = FB(cx, args, ft.ret.value, fun_type=cam.type.value)
     b = B(fb)
     res = fb.reg(ft.ret.value)
-    act = fb.reg(cx.t('i32'))  # 0: pass through, 1: skip (already Idle), 2: transition to Idle
+    act = fb.reg(cx.t('i32'))  # 0: pass through, 1: keep current behavior, 2: transition to Idle
     fb.op('Mov', dst=act, src=b.const('i32', 0))
     g = fb.try_()
     fb.op('JNull', reg=2, offset='rg_d')
@@ -1005,6 +1015,8 @@ def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     ship_micro_block(fb, b, cx, 2, now, 'rg_held')
     fb.op('JEq', a=ix, b=b.const('i32', flee_i), offset='rg_flee')
+    # Attack and Reposition dispatch already yield. Preserve the Flee behavior that can retry a stopped walk.
+    skip_withdrawing(fb, b, cx, 2, now, 'rg_keep')
     if rs_blk is not None:
         rsb = fb.reg(cx.t('bool'))
         fb.op('Call2', dst=rsb, fun=rs_blk, arg0=ae, arg1=now)
@@ -1072,7 +1084,6 @@ def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
     spos_owned(fb, b, cx, ae, now, 'rg_so_no')
     fb.op('JAlways', offset='rg_held')
     fb.label('rg_so_no')
-    skip_withdrawing(fb, b, cx, 2, now, 'rg_held')
     skip_focus(fb, b, cx, 2, now, 'rg_held')
     mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(ae))
     fb.op('JNull', reg=mv, offset='rg_rp_chk')
@@ -1109,7 +1120,8 @@ def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
     fb.op('JNull', reg=ffac, offset='rg_d')
     fpt = fb.reg(fpt_t)
     fb.op('EnumField', dst=fpt, value=3, construct=flee_i, field=0)
-    fb.op('JNull', reg=fpt, offset='rg_flok')
+    fb.op('JNull', reg=fpt, offset='rg_d')
+    _other_flee(fb, b, cx, 2, now, b.field(fpt, 'x'), b.field(fpt, 'y'), 'rg_keep')
     _flee_struct_arrived(fb, b, cx, ffac, 2, b.field(fpt, 'x'), b.field(fpt, 'y'), 'rg_flarr')
     fb.op('JAlways', offset='rg_flok')
     fb.label('rg_flarr')
@@ -1138,6 +1150,7 @@ def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
     oix = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=oix, value=ob)
     fb.op('JNotEq', a=oix, b=b.const('i32', idle_i), offset='rg_d')
+    fb.label('rg_keep')
     fb.op('Mov', dst=act, src=b.const('i32', 1))
     fb.label('rg_d')
     fb.end_try(g)
@@ -1272,9 +1285,8 @@ def _flee_cleanup_guard(cx, helpers, new_ids, um):
     # 2b. Warzone balance recovered (`wzrec[wz]` fresh and neither latch active): clear healthy non-starving Flee
     fb.label('fc_wzr')
     fb.op('JFalse', cond=wz_ok, offset='fc_ord')
-    fb.op('JSGte', a=wzrt, b=lmc, offset='fc_wzh')
+    fb.op('JSLt', a=wzrt, b=lmc, offset='fc_ord')
     fb.op('JSGt', a=wzage, b=b.const('f64', 5), offset='fc_ord')
-    fb.label('fc_wzh')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ae), b=hp_min, offset='fc_ord')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', army), offset='fc_clr')
     _supply_share(fb, b, cx, army, 'fc_clr', q=sq)
@@ -1292,8 +1304,11 @@ def _flee_cleanup_guard(cx, helpers, new_ids, um):
     fb.op('JNull', reg=prev_ord, offset='fc_clr')
     fb.op('JEq', a=prev_ord, b=fb.dyn(cur_ord), offset='fc_l')
     fb.label('fc_clr')
+    fb.op('JNull', reg=fpt, offset='fc_idle')
+    _other_flee(fb, b, cx, army, now, b.field(fpt, 'x'), b.field(fpt, 'y'), 'fc_idle')
     _clear_flee_maps(fb, b, cx, army)
     b.call('haxe.ds.ObjectMap.remove', floid, fb.dyn(army))
+    fb.label('fc_idle')
     fb.op('Call4', dst=cam_r, fun=tid, arg0=0, arg1=1, arg2=army, arg3=idle_beh)
     fb.op('JAlways', offset='fc_l')
     fb.label('fc_end')

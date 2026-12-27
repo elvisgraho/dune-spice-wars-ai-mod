@@ -15,6 +15,7 @@ Resupply (commands._take_army: the other armies keep their order; the last one s
 Fails safe: in a trap."""
 from rules.commands import _move_to, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.micro import skip_withdrawing
 from rules.strand import _nearest_home
 
 RSG_CHECK = 2
@@ -85,6 +86,8 @@ def build_rsguard(cx, helpers):
     fb.op('Sub', dst=q, a=d, b=bd)
     fb.op('JSLt', a=q, b=b.const('f64', RSG_GROW), offset='u')
     # turn it around: our nearest structure
+    _skip_striking(fb, b, cx, helpers, a, 'u')
+    skip_withdrawing(fb, b, cx, a, t, 'u')
     near = fb.reg(cx.t('ent.Entity'))
     nd = fb.reg(cx.t('f64'))
     _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, 'u', 'rh')
@@ -95,7 +98,10 @@ def build_rsguard(cx, helpers):
     b.call('haxe.ds.ObjectMap.remove', mpo, fb.dyn(a))
     b.call('haxe.ds.ObjectMap.remove', mpq, fb.dyn(a))
     _take_army(fb, b, cx, o, a)
-    _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), fac)
+    _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), fac, rejected='end')
+    # The Resupply order no longer exists. Keep its replacement visible to fight micro.
+    for key, value in (('rsghome', near), ('rsgrt', t)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(a), fb.dyn(value))
     fb.op('JAlways', offset='end')  # one per tick: the order list changed
     fb.label('best')
     b.call('haxe.ds.ObjectMap.set', mpd, fb.dyn(a), fb.dyn(d))
