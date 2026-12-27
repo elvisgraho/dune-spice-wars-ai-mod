@@ -10,6 +10,7 @@ from rules.micro import flee_owned
 from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN
 from rules.worm import _worm_cohort_rock, _worm_starving
 from rules.bkcamp.logcheck import emit_fh_log
+from rules.bkcamp.orphan import _emit_orphan_occ, _sweep_orphan_occ  # noqa: F401  re-exported via star import
 
 
 def _march_move(c, army, x, y, rejected):
@@ -1233,104 +1234,3 @@ def _emit_fh_check(cx, helpers, arg_types, *, da_floor, da_k, solo_floor, go_pw_
     fb.label('fh_ret')
     fb.op('Ret', ret=ret)
     return fb.build()
-
-
-def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
-    """Orphaned village occupation sweeper emitted as its own HashLink function (called from `muster.py` inside
-    `build_bk_campaign`'s trap, adding 0 registers to `build_bk_campaign`). Keep this name non-`build_*` so
-    `inject._trap_src()` stays attributed to `bkcamp.build_bk_campaign`.
-    Args: `(fac, st, be, ld, vsm, ffv, orders)` -> void.
-    When direct `ArmySiege` (`sa=null`, e.g. `footgo`) wins militia on a village after `footcap` already switched `ffv`
-    elsewhere (Had-Al'po bug: militia died with `occupationAction == null` and nothing ever started Annex / Liberate /
-    Pillage), scan `st.villages` for any living non-`ffv` village not owned by `fac` with `siege.getOccupierFaction()
-    == fac`, an occupier in range, no live siege order and no occupation action. Start Annex -> Liberate (if enemy-owned) -> Pillage
-    (skipping Pillage on a leader village during a village strike `vsm`), logging `footann` / `footalt`."""
-    from rules.bkcamp.capkeep import siege_order_on
-
-    fb = FB(cx, arg_types, cx.t('void'))
-    b = B(fb)
-    fac, st, be, ld, vsm, ffv, orders = range(7)
-    void = fb.reg(cx.t('void'))
-    fb.op('JNull', reg=fac, offset='oo_d')
-    fb.op('JNull', reg=st, offset='oo_d')
-    vils = b.field(st, 'villages')
-    fb.op('JNull', reg=vils, offset='oo_d')
-    ffsoa = cx.fn('ent.comp.SiegeComponent.startOccupationAction')
-    ffsat = [a_.value for a_ in cx.code.types[ffsoa.type.value].definition.args]
-    fffr = fb.reg(ffsat[3])
-    fb.op('Null', dst=fffr)
-    ffer = fb.reg(cx.code.types[ffsoa.type.value].definition.ret.value)
-    sa = fb.reg(cx.t('String'))
-    fb.op('Null', dst=sa)
-    no_b, ok_b = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=no_b, value=False)
-    fb.op('Bool', dst=ok_b, value=True)
-    ove = fb.reg(cx.t('ent.Entity'))
-    fcm = _global_map(fb, b, cx, bks.FOOT_CLAIM)
-    k = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=k, src=b.const('i32', 0))
-    b.loop_head('oo_l')
-    fb.op('JSGte', a=k, b=b.field(vils, 'length'), offset='oo_d')
-    ovs = b.cast(b.call('hl.types.ArrayObj.getDyn', vils, k), 'ent.Structure')
-    fb.op('Incr', dst=k)
-    fb.op('JNull', reg=ovs, offset='oo_l')
-    fb.op('Mov', dst=ove, src=ovs)
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ove), offset='oo_l')
-    fb.op('JEq', a=ove, b=ffv, offset='oo_l')  # ffv was just handled above ff_d
-    own = b.call('ent.Entity.get_owner', ove)
-    fb.op('JEq', a=own, b=fac, offset='oo_l')
-    sg = b.field(ovs, 'siege')
-    fb.op('JNull', reg=sg, offset='oo_l')
-    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset='oo_l')
-    fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_l')
-    # A live order can be between conquest and payment. Its next action belongs to that order
-    # (20261221-122017, Had-Al'po: the sweep started Pillage under Annex order 66895).
-    siege_order_on(fb, b, cx, orders, ovs, 'oo_l', helpers=helpers, new_ids=new_ids)
-    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.hasOccupierInRange', sg), offset='oo_l')
-    fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=sg, arg1=fb.string('Annex'), arg2=fac, arg3=fffr)
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footann'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ove), ('r', ffer)])
-    fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_l')
-    fb.op('JNull', reg=own, offset='oo_pil')
-    fb.op('Mov', dst=sa, src=fb.string('Liberate'))
-    fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=sg, arg1=sa, arg2=fac, arg3=fffr)
-    fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_alt')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footalt'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ove), ('sa', sa), ('ok', no_b), ('r', ffer)])
-    fb.label('oo_pil')
-    # strike pass (`vsm`): never Pillage a leader village (keeps ownership & workshop; Liberate ran above)
-    fb.op('JFalse', cond=vsm, offset='oo_pgo')
-    fb.op('JEq', a=ove, b=be, offset='oo_l')
-    fb.op('JNull', reg=own, offset='oo_pgo')
-    fb.op('JEq', a=own, b=ld, offset='oo_l')
-    fb.label('oo_pgo')
-    fb.op('Mov', dst=sa, src=fb.string('Pillage'))
-    fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=sg, arg1=sa, arg2=fac, arg3=fffr)
-    fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_alt')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footalt'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ove), ('sa', sa), ('ok', no_b), ('r', ffer)])
-    fb.op('JAlways', offset='oo_l')
-    fb.label('oo_alt')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footalt'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ove), ('sa', sa), ('ok', ok_b), ('r', ffer)])
-    fcv = b.call('haxe.ds.ObjectMap.get', fcm, fb.dyn(ove))
-    fb.op('JNull', reg=fcv, offset='oo_l')
-    fb.op('JNotEq', a=b.cast(fcv, 'ent.Faction'), b=fac, offset='oo_l')
-    b.call('haxe.ds.ObjectMap.remove', fcm, fb.dyn(ove))
-    fb.op('JAlways', offset='oo_l')
-    fb.label('oo_d')
-    fb.op('Ret', ret=void)
-    return fb.build()
-
-
-def _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, orders, new_ids=None, *, void=None):
-    """Emit `_emit_orphan_occ` (cached in `helpers`), register it in `new_ids`, and call it (`ffv=None` sweeps all villages)."""
-    if ffv is None:
-        ffv = fb.reg(cx.t('ent.Entity'))
-        fb.op('Null', dst=ffv)
-    args = [fac, st, be, ld, vsm, ffv, orders]
-    fid = helpers.get('_orphan_occ')
-    if fid is None:
-        fid = _emit_orphan_occ(cx, helpers, [fb.regs[r] for r in args], new_ids)
-        helpers['_orphan_occ'] = fid
-    if new_ids is not None:
-        new_ids.add(fid)
-    dst = fb.reg(cx.t('void')) if void is None else void
-    fb.op('CallN', dst=dst, fun=fid, args=args)
-    return fid
