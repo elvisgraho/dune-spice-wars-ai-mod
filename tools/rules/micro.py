@@ -19,13 +19,14 @@ from rules.shipbrain import ship_micro_block
 from rules.deployunits import deploy_micro_block
 from rules.microflee import (  # noqa: F401  re-exported to callers
     FLEE_ARRIVE_R, FLEE_MAIN_ARRIVE_R, FLEE_OWN_MAX, FLEE_STRUCT_MATCH_R, FLEE_VILL_ARRIVE_R,
-    _clear_flee_maps, _flee_cleanup_guard, _flee_struct_arrived, _other_flee, flee_owned, skip_withdrawing,
+    _clear_flee_maps, _flee_cleanup_guard, _flee_struct_arrived, _other_flee, flee_owned, record_flee, skip_withdrawing,
 )
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
 OUR_HOLD_T = 4  # s: after one of our Moves on an army, micro's commands to it wait this long
 REPOS_OWN_T = 2  # s: ... same for a Reposition Move (vanilla re-sends it every 0.5 s tick while the fight wants it moved)
+REPOS_WALK_MAX = 4  # s: another fight's Attack can wait this long only while the same walk is active
 SPOS_OWN_T = 20   # s: the siege position (spos.py) owns an army this long after the last pass that saw it in range of its target
 ATK_RESEND_T = 6  # s: the same Attack target / kind is re-sent this often at most (vanilla: every tick while walking;
                   # 2 still re-sent every 2 s at Fonbat, each re-send can restart the attack)
@@ -298,8 +299,7 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
         fb.op('JFalse', cond=track, offset='ret')  # unrecognized input or a trap in the pre-check
         g2 = fb.try_()
         _if_rejected(fb, b, cx, res, 'fm_d')
-        for key, value in (('fmx', px), ('fmy', py), ('fmsent', t), ('fmt', t)):
-            b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(0), fb.dyn(value))
+        record_flee(fb, b, cx, 0, px, py, t)
         _clear_attack_cache(fb, b, cx, 0)
         fb.label('fm_d')
         fb.end_try(g2)
@@ -360,6 +360,18 @@ def _check_cached_target(fb, b, cx, fac, target, invalid):
     fb.op('JEq', a=owner, b=fac, offset=invalid)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, owner), offset=invalid)
     fb.label(valid)
+
+
+def _keep_reposition(fb, b, cx, army, now, keep):
+    """Keep another fight's attack from interrupting a short reposition mid-walk."""
+    free = _uid('repos_free')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, 'rpt'), army, now, free)
+    fb.op('JSLt', a=age, b=b.const('f64', REPOS_OWN_T), offset=keep)
+    fb.op('JSGte', a=age, b=b.const('f64', REPOS_WALK_MAX), offset=free)
+    px = _map_val(fb, b, cx, _global_map(fb, b, cx, 'rpx'), army, free)
+    py = _map_val(fb, b, cx, _global_map(fb, b, cx, 'rpy'), army, free)
+    _moving_to_point(fb, b, cx, army, px, py, 2, keep)
+    fb.label(free)
 
 
 def _resend_pre(cx, helpers, fb, b, args, skip):
@@ -548,16 +560,7 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     # One owner across fights: while an accepted Flee Move (`fmt`/`fmx`/`fmy`, <= FLEE_OWN_MAX s) is unreached
     # (> FLEE_ARRIVE_R), refuse Attack from another fight so movement mode is not reset (Fremen 7702/23823).
     skip_withdrawing(fb, b, cx, army, t, 'atk_du_sk')
-    # same for a Reposition Move sent by another fight's micro (map `rpt`, stamped by _hold_post at the Reposition site):
-    # 18 Move / ArmyFight pairs on one Harkonnen army in 60 min, every one micro's own (no src)
-    rpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rpt'), fb.dyn(army))
-    fb.op('JNull', reg=rpv, offset='nrp')
-    fb.op('SafeCast', dst=q, src=rpv)
-    fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSGte', a=q, b=b.const('f64', REPOS_OWN_T), offset='nrp')
-    fb.op('Bool', dst=skip, value=True)
-    fb.op('JAlways', offset='chk_d')
-    fb.label('nrp')
+    _keep_reposition(fb, b, cx, army, t, 'atk_du_sk')
     # the siege position (spos.py) owns an army it stepped out of a gun's reach: no attack on another structure
     spos_owned(fb, b, cx, army, t, 'nsp', te)
     fb.op('Bool', dst=skip, value=True)
@@ -921,6 +924,7 @@ def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
         fb.op('Call2', dst=rsb, fun=rs_blk, arg0=ae, arg1=now)
         fb.op('JTrue', cond=rsb, offset='rg_held')
     fb.op('JEq', a=ix, b=b.const('i32', repos_i), offset='rg_rep')
+    _keep_reposition(fb, b, cx, 2, now, 'rg_keep')
     atg = fb.reg(atk_t)
     fb.op('EnumField', dst=atg, value=3, construct=atk_i, field=0)
     deploy_micro_block(fb, b, cx, 2, now, 'attack', atg, 'rg_held')

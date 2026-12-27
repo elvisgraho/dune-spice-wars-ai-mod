@@ -579,7 +579,8 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         b.call('haxe.ds.ObjectMap.set', fcd_map, fb.dyn(ae), fb.dyn(2))
         fb.op('JAlways', offset='end')
         fb.label('chk_rs')
-        # Never pull a C_Frigate out of an active Resupply order (lets it finish healing & refilling).
+        # A mobile frigate already dispatched by an order is not free for independent
+        # AA, airfield or escort trips. Deployed ships still need the undeploy checks.
         ord_r = fb.reg(cx.t('logic.ai.AIOrder'))
         oix = fb.reg(cx.t('i32'))
         _order_of(fb, b, cx, 0, ae, ord_r, 'guards_ok')
@@ -587,6 +588,9 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.op('JNull', reg=ot, offset='guards_ok')
         fb.op('EnumIndex', dst=oix, value=ot)
         fb.op('JEq', a=oix, b=b.const('i32', RESUPPLY), offset='end')
+        fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', 1), offset='guards_ok')
+        for kind in (MILITARY, DEFENSE, DISCOVERY):
+            fb.op('JEq', a=oix, b=b.const('i32', kind), offset='end')
         fb.label('guards_ok')
 
         af_map = _global_map(fb, b, cx, SHIP_AF_LOCK_MAP)

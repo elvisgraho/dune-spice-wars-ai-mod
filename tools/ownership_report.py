@@ -8,6 +8,8 @@ Writers are the `dact` / `dstop` rows (`src` = the building rule, none = vanilla
 and phase come from the `order` / `phase` / `end` rows (arm = id/hp/x|...). Columns:
   conflict  two writes on one army within CONFLICT_S game s by different writers (adjacent pairs; ours/ours,
             ours/vanilla, vanilla/vanilla counted apart)
+  reversal  consecutive successful A-B-A commands within REVERSAL_S game s, including one writer switching
+            its own target. Overlapping triples count separately. These are review candidates, not failure verdicts.
   ignored   a write by one of our rules that asks less than the live order's claim on the army (proxy of tasks.py:
             Military on a structure 50, from phase Action 70; group 40; Defense 60; Resupply 30; Patrol / Discovery 10)
             and is not an emergency rule; rally asks P_RALLY 65, the others FREE_P 40
@@ -19,6 +21,7 @@ and phase come from the `order` / `phase` / `end` rows (arm = id/hp/x|...). Colu
 Counts are lower bounds where a row is throttled (claimx once per army per 30 s)."""
 import argparse
 import json
+import math
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -28,6 +31,7 @@ import logdata  # noqa: E402
 import strategypush  # noqa: E402
 
 CONFLICT_S, WHOLE_S, RESUME_S, PRESS_S, BLOCK_S = 1.0, 2.0, 240.0, 15.0, 60.0
+REVERSAL_S, MOVE_NEAR = 8.0, 12.0
 EMERGENCY = ('worm.build_worm_flee', 'rsguard.build_rsguard', 'leash.', 'strand.build_strand',
              'worm.build_worm_release', 'opzone.')
 OWN_ORDER = ('strike.', 'spos.', 'desert.')  # steward the order's own armies (strike, siege positioning): not a claim breach
@@ -83,6 +87,45 @@ def is_emergency(src):
     return any(src.startswith(x) for x in EMERGENCY)
 
 
+def _destination(e):
+    if e['k'] == 'Move':
+        point = e.get('tx'), e.get('ty')
+        return point if all(map(logdata.finite, point)) else None
+    target = e.get('tgt')
+    if isinstance(target, dict) and logdata.identity(target.get('id')):
+        return int(target['id'])
+
+
+def _same_command(a, b):
+    if a['k'] != b['k']:
+        return False
+    if a['k'] == 'Move':
+        return math.dist(_destination(a), _destination(b)) <= MOVE_NEAR
+    return _destination(a) == _destination(b)
+
+
+def reversals(events):
+    """Yield triples in log order. A refusal never replaced the previous command."""
+    history = {}
+    for e in events:
+        if e['e'] != 'dact' or not logdata.identity(e['a'].get('id')):
+            continue
+        key = e['_session'], e['f'], e['a']['id']
+        if not e.get('result') or not logdata.finite(e.get('g')):
+            history.pop(key, None)
+            continue
+        if e['result'] != 'Success':
+            continue
+        if _destination(e) is None:
+            history.pop(key, None)
+            continue
+        a, b = history.get(key, (None, None))
+        history[key] = b, e
+        if a and a['g'] <= b['g'] <= e['g'] <= a['g'] + REVERSAL_S:
+            if _same_command(a, e) and not _same_command(a, b) and not _same_command(b, e):
+                yield a, b, e
+
+
 def build(events):
     orders, writes = {}, []
     for e in events:
@@ -131,6 +174,14 @@ def analyse(events, lo=None, hi=None):
             cnt[(f, int(g // 60))][key] += n
             if sample is not None and len(ex[key]) < 6:
                 ex[key].append(sample)
+
+    for triple in reversals(events):
+        last = triple[-1]
+        path = ' -> '.join(f"{writer(e)}:{e['k']}" for e in triple)
+        sample = (last['_session'], last['f'], last['a']['id'], path,
+                  [(round(e['g'], 2), _destination(e)) for e in triple])
+        bump(last['f'], last['g'], 'reversal', sample=sample)
+        bump(last['f'], last['g'], 'reversal.' + path)
 
     # conflicts: adjacent writes on one army, different writers
     by_army = defaultdict(list)
@@ -228,7 +279,7 @@ def analyse(events, lo=None, hi=None):
     return cnt, pairs, ex, press
 
 
-COLS = ['conflict.ours/ours', 'conflict.ours/vanilla', 'conflict.vanilla/vanilla', 'ignored', 'whole', 'whole.armies',
+COLS = ['conflict.ours/ours', 'conflict.ours/vanilla', 'conflict.vanilla/vanilla', 'reversal', 'ignored', 'whole', 'whole.armies',
         'emerg.mission', 'lost', 'claimx', 'capconflict', 'capyield', 'press', 'press.fast', 'press.slow', 'press.none', 'press.siegeblocked']
 
 
@@ -278,7 +329,8 @@ def main():
     print('\ntop writer pairs (first writer -> second, <= %.1f s):' % CONFLICT_S)
     for k, v in pairs.most_common(14):
         print(' %5d  %s | %s -> %s' % (v, *k))
-    for key in ('ignored', 'whole', 'lost'):
+    print(f'\nReversals count overlapping successful A-B-A commands within {REVERSAL_S:g}s (Move tolerance {MOVE_NEAR:g}u).')
+    for key in ('reversal', 'ignored', 'whole', 'lost'):
         srcs = Counter()
         for c in cnt.values():
             for k2, v in c.items():

@@ -17,6 +17,7 @@ is cancelled and the target goes into lost-siege memory (`slost`, no second assa
 village gets `nbump` instead). Logs `drain` act cancel (f, s, hp% mean now, hp0% mean start, pr% progress, n armies)."""
 from rules.commands import _move_to, _order_change, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.microflee import flee_owned, record_flee
 from rules.strand import _nearest_home
 from rules.tasks import _pay_row
 
@@ -32,10 +33,13 @@ DRAIN_CRUSH_HP = 0.35   # ... while the worn unit's HP >= this (still peel below
 DRAIN_PULL_HP = 0.60    # cancel disengage: actively pull surviving units below this HP ratio out of melee
 
 
-def _disengage_home(fb, b, cx, helpers, fac, army, u):
+def _disengage_home(fb, b, cx, helpers, fac, army, t, u):
     """Move surviving `army` to nearest safe own structure (fallback: main base) via `_move_to` to leave melee."""
     done, fb_mb, go = u + 'd', u + 'm', u + 'g'
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', army), offset=done)
+    flee_owned(fb, b, cx, army, t, u + 'free')
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'free')
     ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae, src=army)
     near, nd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
@@ -46,7 +50,14 @@ def _disengage_home(fb, b, cx, helpers, fac, army, u):
     fb.op('JNull', reg=mb, offset=done)
     fb.op('Mov', dst=near, src=mb)
     fb.label(go)
-    _move_to(fb, b, cx, army, b.field(near, 'posx'), b.field(near, 'posy'), fac)
+    # The generic Move hold expires in melee. Protect the walk to the actual snapped
+    # destination so the old fight cannot immediately pull a wounded unit back.
+    sx, sy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _move_to(fb, b, cx, army, b.field(near, 'posx'), b.field(near, 'posy'), fac,
+             rejected=done, sent_point=(sx, sy))
+    record_flee(fb, b, cx, army, sx, sy, t)
+    # The army left the capture. Its previous return-to-village walk is obsolete.
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'clt'), fb.dyn(army))
     fb.label(done)
 
 
@@ -275,7 +286,7 @@ def build_drain(cx, helpers, militia, cover):
     _take_army(fb, b, cx, o, x)
     b.call('haxe.ds.ObjectMap.remove', m0o, fb.dyn(x))
     b.call('haxe.ds.ObjectMap.remove', m0a, fb.dyn(x))
-    _disengage_home(fb, b, cx, helpers, fac, x, 'dsp')
+    _disengage_home(fb, b, cx, helpers, fac, x, t, 'dsp')
     fb.op('Incr', dst=ns)
     fb.op('JAlways', offset='sp')
     fb.label('spd')
@@ -318,7 +329,7 @@ def build_drain(cx, helpers, militia, cover):
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
     _order_change(fb, b, cx, o, 'stop', cancel)
     pu2 = _army_loop(fb, b, pull_u, b.field(pull_u, 'length'), pj, 'dcp_m', 'end')
-    _disengage_home(fb, b, cx, helpers, fac, pu2, 'dcp')
+    _disengage_home(fb, b, cx, helpers, fac, pu2, t, 'dcp')
     fb.op('JAlways', offset='dcp_m')  # one per tick: the order list changed
     fb.label('end')
     fb.end_try(guard)

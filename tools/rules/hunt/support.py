@@ -4,6 +4,15 @@ from rules.common import *  # noqa: F401,F403
 HUNT_FC_T = 30  # s: a running hunt is judged on what can join its fight within this (forecast window)
 
 
+def advancing_occupation(fb, b, village, no):
+    """Fall through only when the contest needs units inside the occupation ring."""
+    siege = b.field(village, 'siege')
+    fb.op('JNull', reg=siege, offset=no)
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.isOccupationContested', siege), offset=no)
+    progress = b.call('ent.comp.SiegeComponent.getOccupationActionProgress', siege)
+    fb.op('JSLte', a=progress, b=b.const('f64', 0), offset=no)
+
+
 def _log_hunt(fb, b, cx, helpers, fac, act, why, tgt, h, m, extra):
     assert fb.regs[tgt] in (cx.t('ent.Entity'), cx.t('ent.Army'), cx.t('ent.Structure')), 'hunt tgt is an entity'
     _log_ev(fb, b, cx, helpers, 'hunt', [('f', fb.get(fac, 'kind')), ('act', act), *([('why', why)] if why else []),

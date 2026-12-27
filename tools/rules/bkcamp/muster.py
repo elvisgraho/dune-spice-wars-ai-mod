@@ -1163,6 +1163,10 @@ def _emit_muster(c):
     occhold_recenter(fb, cx, helpers, fac, x, n, BC_OCC_RING, 'mu', new_ids=c.new_ids, tmp=ok)
     fb.label('mu_nok')
     fb.op('JTrue', cond=cfm, offset='mu_st')  # cfhold pullback marcher returns to staging, never diverted to ffv/fsv
+    # Phase-zero staging can otherwise interrupt a live attack every time micro closes in.
+    fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset='mu_dispatch')
+    _keep_contact_approach(fb, b, cx, helpers, fac, x, mgt, t, 'mu')
+    fb.label('mu_dispatch')
     fb.op('JNull', reg=ffv, offset='mu_nff')
     # A new gather or shuttle decision must not undo an approach already accepted for this village.
     _keep_village_siege(fb, b, cx, fac, x, ffv, 'mu')

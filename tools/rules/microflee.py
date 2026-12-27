@@ -11,6 +11,12 @@ FLEE_MAIN_ARRIVE_R = 30.0  # u: arrival radius floor around a friendly main base
 FLEE_VILL_ARRIVE_R = 18.0  # u: arrival radius floor around a friendly village / other structure
 
 
+def record_flee(fb, b, cx, army, px, py, t):
+    """Publish a successful retreat to every combat and movement owner."""
+    for key, value in (('fmx', px), ('fmy', py), ('fmsent', t), ('fmt', t)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(army), fb.dyn(value))
+
+
 def _clear_flee_maps(fb, b, cx, army):
     """Clear our flee-move ownership/throttle maps for `army`."""
     ad = fb.dyn(army)

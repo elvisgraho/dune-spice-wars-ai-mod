@@ -13,11 +13,12 @@ from rules import bkstate as bks
 from rules.armyclaims import _emerg_held, _bk_target
 from rules.commands import _do_on, _if_rejected, _approaching_attack
 from rules.deployunits import deploy_move_owned
+from rules.focusrate import siege_work
 from rules.leave import can_hit_target
 from rules.world import _raider_vs
 
 BIG = 1000000000  # "never": a time no estimate reaches
-FK = ('t0', 'l0', 'lp', 'tp', 'hit', 'bl', 'bt', 'bq', 'bs')  # per-faction per-structure f64 state (maps `fk<name>`); `fktg` / `fkbn`: entities
+FK = ('t0', 'l0', 'lp', 'tp', 'hit', 'bl', 'bt', 'bq', 'bscale', 'bs')  # per-faction per-structure f64 state
 FGRP_QUICK_T = 5.0       # s: lowered from 8.0 so melee/Sardaukar detachments burst down berserkers (H_Demo)
 FGRP_RANK_TTK_MIN = 4.0  # s: clamp ttk denominator in benefit/ttk ranking so 1s low-HP spikes don't thrash focus
 FGRP_LONGRANGE_R = 80.0  # main-base gun range: long-range artillery (> 80) stays pinned on M in base-kill attacks
@@ -261,7 +262,7 @@ def build_focus(cx, helpers):
             fb.op('Mov', dst=r_, src=zero)
         # the structure's standing record (state per faction and structure)
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', fk['t0'], fb.dyn(M)), offset=E('rh'))
-        for name, val in (('t0', t), ('l0', zero), ('lp', zero), ('tp', t), ('hit', zero), ('bl', ML), ('bt', t), ('bq', zero), ('bs', zero)):
+        for name, val in (('t0', t), ('l0', zero), ('lp', zero), ('tp', t), ('hit', zero), ('bs', zero)):
             b.call('haxe.ds.ObjectMap.set', fk[name], fb.dyn(M), fb.dyn(val))
         fb.label(E('rh'))
         if order is not None:
@@ -421,42 +422,12 @@ def build_focus(cx, helpers):
         fb.op('JSLte', a=GL, b=zero, offset=E('nh2'))
         fb.op('SDiv', dst=GA, a=GAw, b=GL)
         # M's fall time: health / the group's damage on it; a neutralised structure has no fall: the damage horizon
-        quiet = fb.reg(cx.t('bool'))
-        fb.op('Bool', dst=quiet, value=True)
-        fb.op('JNull', reg=rtg, offset=E('q'))
-        fb.op('Bool', dst=quiet, value=False)
-        fb.label(E('q'))
+        work = siege_work(fb, b, cx, fk, M, t, ML, SD, rtg)
         fb.op('Mov', dst=Tb, src=b.const('f64', HORIZON))
         fb.op('JSLte', a=ML, b=zero, offset=E('tb'))
         fb.op('Mov', dst=Tb, src=big)
         fb.op('JSLte', a=SD, b=zero, offset=E('tb'))
-        fb.op('SDiv', dst=Tb, a=ML, b=SD)
-        # observed: the structure's health loss over a window the group sieged alone replaces the estimate when it is off
-        dtb, rate, qq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-        fmap_get('bt', M, dtb, E('tb'))
-        fb.op('Sub', dst=dtb, a=t, b=dtb)
-        fb.op('JSLt', a=dtb, b=b.const('f64', FGRP_OBS_T), offset=E('tb'))
-        fmap_get('bl', M, rate, E('tb'))
-        fb.op('Sub', dst=rate, a=rate, b=ML)
-        fb.op('SDiv', dst=rate, a=rate, b=dtb)
-        fmap_get('bq', M, qq, E('tb'))
-        fb.op('JSLte', a=rate, b=zero, offset=E('ob'))
-        fb.op('JSLte', a=qq, b=zero, offset=E('ob'))
-        fb.op('JFalse', cond=quiet, offset=E('ob'))
-        fb.op('Mul', dst=qq, a=rate, b=b.const('f64', FGRP_OBS_K))
-        fb.op('JSLt', a=qq, b=SD, offset=E('obs'))  # the group does K x less than it should
-        fb.op('Mul', dst=qq, a=SD, b=b.const('f64', FGRP_OBS_K))
-        fb.op('JSGte', a=qq, b=rate, offset=E('ob'))
-        fb.label(E('obs'))
-        fb.op('SDiv', dst=Tb, a=ML, b=rate)
-        fb.label(E('ob'))
-        b.call('haxe.ds.ObjectMap.set', fk['bl'], fb.dyn(M), fb.dyn(ML))
-        b.call('haxe.ds.ObjectMap.set', fk['bt'], fb.dyn(M), fb.dyn(t))
-        fb.op('Mov', dst=qq, src=zero)
-        fb.op('JFalse', cond=quiet, offset=E('bq'))
-        fb.op('Mov', dst=qq, src=one)
-        fb.label(E('bq'))
-        b.call('haxe.ds.ObjectMap.set', fk['bq'], fb.dyn(M), fb.dyn(qq))
+        fb.op('SDiv', dst=Tb, a=work, b=SD)
         fb.label(E('tb'))
         # M's guns (a main base's missiles, a village's batteries) against the group's weighted armor
         ms_ = b.as_a(M, 'ent.Structure', E('bg'))
@@ -657,9 +628,21 @@ def build_focus(cx, helpers):
         bcont = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=bcont, value=False)
         if order is None:
-            fb.op('JTrue', cond=burn_base, offset=E('xd'))
+            # A burn opportunity can wait for the initial defender hold, a finish race cannot.
+            # Recheck only that defender. If it is gone or no longer reachable, resume the
+            # siege immediately instead of picking another defender and restarting the hold.
+            fb.op('JFalse', cond=burn_base, offset=E('scan'))
+            fb.op('JTrue', cond=finish_race, offset=E('xd'))
+            fb.op('JNull', reg=rtg, offset=E('xd'))
+            age = _age(fb, b, cx, fk['t0'], M, t, E('xd'))
+            fb.op('JSGte', a=age, b=b.const('f64', FGRP_HOLD_T), offset=E('xd'))
+            fb.label(E('scan'))
         xi = fb.reg(cx.t('i32'))
         x = _army_loop(fb, b, armies, b.field(armies, 'length'), xi, E('x'), E('xd'))
+        if order is None:
+            fb.op('JFalse', cond=burn_base, offset=E('any'))
+            fb.op('JNotEq', a=x, b=rtg, offset=E('x'))
+            fb.label(E('any'))
         xe = fb.reg(cx.t('ent.Entity'))
         vis_enemy(x, xe, E('x'), 'x')
         dxM = fb.reg(cx.t('f64'))
@@ -935,6 +918,9 @@ def build_focus(cx, helpers):
         fmap_get('tp', M, orate, E('nobs'))
         fb.op('Sub', dst=orate, a=t, b=orate)
         fb.op('JSLt', a=orate, b=b.const('f64', FGRP_STALL_T), offset=E('nst'))
+        # The standing record is refreshed after selection. Count damage on this pass too.
+        last_life = fmap_get('lp', M, missing=E('nst'))
+        fb.op('JSLt', a=lc, b=last_life, offset=E('nst'))
         fb.op('SDiv', dst=rq, a=wsum, b=dps)  # members still walking in (a damage-weighted arrival ahead): not stalled
         fb.op('JSGte', a=rq, b=one, offset=E('nst'))
         b.call('haxe.ds.ObjectMap.set', fk['bn'], fb.dyn(M), fb.dyn(xe))  # no loss for FGRP_STALL_T s: unproductive
@@ -985,11 +971,11 @@ def build_focus(cx, helpers):
         fb.op('JSLte', a=SD, b=zero, offset=E('tb2'))  # the group cannot hurt it: nothing to delay
         fb.op('Sub', dst=srest, a=SD, b=obS)
         fb.op('Mul', dst=p_, a=srest, b=ttk)
-        fb.op('JSLt', a=p_, b=ML, offset=E('tbl'))
-        fb.op('SDiv', dst=tb2, a=ML, b=srest)  # it falls anyway during the kill (srest > 0 here: p_ >= ML > 0)
+        fb.op('JSLt', a=p_, b=work, offset=E('tbl'))
+        fb.op('SDiv', dst=tb2, a=work, b=srest)  # the remaining group finishes it during the kill
         fb.op('JAlways', offset=E('tb2'))
         fb.label(E('tbl'))
-        fb.op('Sub', dst=tb2, a=ML, b=p_)
+        fb.op('Sub', dst=tb2, a=work, b=p_)
         fb.op('SDiv', dst=tb2, a=tb2, b=SD)
         fb.op('Add', dst=tb2, a=tb2, b=ttk)
         fb.label(E('tb2'))
@@ -1173,7 +1159,10 @@ def build_focus(cx, helpers):
         b.call('haxe.ds.ObjectMap.set', fgr, fb.dyn(w2_), fb.dyn(M))
         fb.op('JAlways', offset=E('v'))
         fb.label(E('vd'))
+        fb.op('JAlways', offset=E('end_focus'))
         fb.label(E('nh2'))
+        b.call('haxe.ds.ObjectMap.remove', fk['bt'], fb.dyn(M))  # next group starts a fresh observation
+        fb.label(E('end_focus'))
         fb.op('JNull', reg=rtg, offset=E('e'))
         b.call('haxe.ds.ObjectMap.remove', fk['tg'], fb.dyn(M))
         why = fb.reg(cx.t('String'))

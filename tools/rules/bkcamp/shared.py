@@ -6,7 +6,7 @@ from rules.armyclaims import _claimed, _emerg_held
 from rules import bkstate as bks
 from rules.commands import _approaching_attack, _do_on, _move_to, _moving_to_point, _take_army  # noqa: F401  re-exported via star import (vstrike.py)
 from rules.tasks import _release_owner
-from rules.micro import flee_owned
+from rules.micro import STICK_MAX, STICK_R, _check_cached_target, flee_owned
 from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN
 from rules.worm import _worm_cohort_rock, _worm_starving
 from rules.bkcamp.logcheck import emit_fh_log
@@ -35,6 +35,22 @@ def _march_move(c, army, x, y, rejected):
     active = fb.reg(cx.t('bool'))
     fb.op('Call4', dst=active, fun=fid, arg0=army, arg1=x, arg2=y, arg3=c.fac)
     fb.op('JFalse', cond=active, offset=rejected)
+
+
+def _keep_contact_approach(fb, b, cx, helpers, fac, army, dest, now, keep):
+    """Keep a recent, live micro approach to a nearby army blocking this leg."""
+    move = _uid('muster_move')
+    cached = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'amg'), fb.dyn(army))
+    target = b.as_a(cached, 'ent.Army', move)
+    age = _age(fb, b, cx, _global_map(fb, b, cx, 'ams'), army, now, move)
+    fb.op('JSGt', a=age, b=b.const('f64', STICK_MAX), offset=move)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', army, target), b=b.const('f64', STICK_R), offset=move)
+    _check_cached_target(fb, b, cx, fac, target, move)
+    verdict = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=verdict, fun=helpers['leave'], arg0=army, arg1=target, arg2=dest)
+    fb.op('JSLt', a=verdict, b=b.const('i32', 0), offset=move)
+    _approaching_attack(fb, b, cx, army, fb.string('ArmyFight'), target, keep)
+    fb.label(move)
 
 
 def _keep_village_siege(fb, b, cx, fac, army, village, keep):

@@ -178,9 +178,15 @@ After a match (game can stay open), run `ai-mod\mod.cmd log [FILE]`. Full logs a
 | `tools/pilotcheck.py` | `python tools/pilotcheck.py work/logs/<archive>.log` — verifies launch record binding, boot hashes, `VANILLA_FACTIONS` controls, start resources, `win` vs `allowVictories`, L-macro `Console.runCommand` rows, and charter grants (`ok`/`mismatch`/`unknown`). |
 | `tools/econjoin.py` | `python tools/econjoin.py LOG... [--part research\|build\|gear\|economy\|heg] [--json]` — joins `rdec`/`rdev`/`rsteer` to first-use consumers and `bstart`/`bdone`/`rdem`/`bstall` to `snap` rates. |
 | `tools/matchoutcome.py` | `python tools/matchoutcome.py LOG... [--tally] [--json]` — classifies sessions (`win`/`milestone`/`censored`) and damage flags per revision. |
-| `tools/ownership_report.py` | `.venv\Scripts\python.exe tools\ownership_report.py LOG [--from MIN] [--to MIN] [--by-minute] [--json]` — per-faction/minute army command conflicts, claim overrides, and `strat` press outcomes. |
+| `tools/ownership_report.py` | `.venv\Scripts\python.exe tools\ownership_report.py LOG [--from MIN] [--to MIN] [--by-minute] [--json]` — per-faction/minute army command conflicts, reversals, claim overrides, and `strat` press outcomes. |
 | `tools/bench.py`, `tools/benchmetrics.py` | Benchmark matrix runner and per-archive / paired metrics (see [Benchmark](#benchmark)). |
 | `tools/revcompare.py` | `.venv\Scripts\python.exe -B tools\revcompare.py OLD.log NEW.log` — per-hour two-log revision diff (see [Revision comparison](#revision-comparison-and-autonomous-strategy-release-gate-toolsrevcomparepy)). |
+
+`reversal` counts overlapping triples of successful commands where the same army returns to
+its first action and target within eight game seconds. Moves use the sent point with a 12-unit
+tolerance. The middle command must differ from both ends. The return time determines the minute.
+Review the writer sequence and nearby events before judging a reversal. A ranged unit stepping
+back and resuming fire can be intentional.
 
 ### Data contracts and exports
 

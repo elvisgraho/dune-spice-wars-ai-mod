@@ -18,6 +18,7 @@ once released vanilla re-issues the order's action at once. An order holds for a
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.commands import _move_to
+from rules.hunt.support import advancing_occupation
 from rules.micro import skip_focus, skip_withdrawing
 from rules.world import _approaching
 
@@ -94,10 +95,17 @@ def build_gather(cx, helpers):
     # army's walk (CONTEST_SPD) + a full GATHER_MAX hold must end before the occupation does (_cap_rem, the contest
     # start's clock; a capture making no progress has none). Smugglers' 8 leaders at Tabdalus waited 17:15-17:34,
     # contact 4 s before the capture ended
+    ring = fb.reg(cx.t('ent.Structure'))
+    fb.op('Null', dst=ring)
     cvv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'hcon'), fb.dyn(o))
     fb.op('JNull', reg=cvv, offset='gclk')
     cvs = b.cast(cvv, 'ent.Structure')
     fb.op('JNull', reg=cvs, offset='gclk')
+    # Hunt sends nearby members into the village even when there is time to wait.
+    # A stop at their current position would cancel that walk on the very next pass.
+    advancing_occupation(fb, b, cvs, 'clock_only')
+    fb.op('Mov', dst=ring, src=cvs)
+    fb.label('clock_only')
     rem, _ = _cap_rem(fb, b, cx, cvs, t, 'gclk')
     fb.op('SDiv', dst=q, a=dmax, b=b.const('f64', CONTEST_SPD))
     fb.op('Add', dst=q, a=q, b=b.const('f64', GATHER_MAX))
@@ -105,6 +113,9 @@ def build_gather(cx, helpers):
     fb.label('gclk')
     # hold the leaders
     a2 = _army_loop(fb, b, units, un, j, 'h', 'o')
+    fb.op('JNull', reg=ring, offset='normal_hold')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', a2, ring), b=b.const('f64', LOCAL), offset='h')
+    fb.label('normal_hold')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a2, tgt))
     fb.op('JSGt', a=d, b=gr, offset='h')
     fb.op('JSLte', a=d, b=gmin, offset='h')

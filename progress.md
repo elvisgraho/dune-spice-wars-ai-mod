@@ -4,7 +4,36 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
-- **HEAD:** Step 34 (following `d888427`, `ab92b69`, `f53ca5c`, `a73354f`, `ed07a99`, `868f00c`) — `check_rule_size` 243/243 PASS, `bcheck` 0 issues across both boots (725 funcs, 579.1k ops), `namecheck` 0 issues, `check_test_policy` PASS, `test_log_schema`/`test_emitted_sections_run` all PASS. Pinned game build `26892463` (Steam launch only; close game before `testbed`/`install`).
+- **Command consistency (after Step 34).** Match #70 had 50 overlapping eight-second
+  `ArmyFight → ArmySiege → ArmyFight` or reverse triples from `focus.build_focus` alone.
+  At Carthag the same defender (148238) was picked at g7022, g7028 and g7034 and released
+  at g7026, g7030 and g7036. The structure damage correction only applied on sample ticks.
+  Both siege estimates now share a correction between samples, and a favorable base assault
+  rechecks the current defender during its initial hold. A finish race overrides the hold.
+  At Sablulah, hunt, gather and escort all moved Corrino frigate 65405 during one contest.
+  Local ring entry now takes precedence over waiting and the frigate respects its live order.
+  Use `tools/ownership_report.py LOG --by-minute` to review reversals by writer and army.
+- **Focused live checks.** Four minutes of `killplan` (`205ec44e2b`, before the final
+  muster and defender refinements) reached g1762 with HEALTH OK and 0 invalid rows.
+  18 accepted ring moves by 12 units had no gather move within eight seconds. The 15
+  capture overlaps at g1428 were releases to main-base Defense at priority 100.
+  Two Fremen attacks interrupted by phase-zero muster at g1190 and g1210 prompted
+  the live approach check. A second four-minute run (`e3b428eeae`) reached g1790
+  with HEALTH OK and 0 invalid rows. It had no such muster reversals. Neither run
+  exercised the original Corrino frigate or main-base defender case.
+- **Wounded units.** In each of those two runs one evacuee resumed attacking within
+  five seconds, still 179 and 199 units from home respectively. Successful `drain`
+  moves now share combat withdrawal protection until arrival or the 30-second limit.
+  In a two-minute check (`f40c43958d`, g986, HEALTH OK, 0 invalid), none of the four
+  evacuations was followed by an attack within eight seconds.
+- **Overlapping fights.** Both reversals in that check came from Atreides 2135.
+  At g66 a second fight interrupted its reposition, then the first fight sent it
+  to the identical point half a second later. The two-second hold now extends to
+  at most four seconds while the army is still walking to that point.
+- **Build checks.** Both boots passed `bcheck` with 725 functions, 579,704 ops and
+  0 issues. All 244 modules passed the size check. Name and test policy checks and all
+  17 ownership report, log schema and emitted section tests passed. Pinned game build
+  `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

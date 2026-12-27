@@ -253,7 +253,11 @@ proposing an action; it cannot grant permission to move another mission's army.
   occupations size on local threat `h`, skip rally danger, extract short-supply hunt members
   individually and spare winning local fights from Resupply pull (main-base Defense still outranks).
   Contests on our own besieged village use `DEF_HOPE_IN` and draw from `aimod_dfree` (Resupply and
-  armies down to `PICK_LIFE`).
+  armies down to `PICK_LIFE`). While an occupation has positive progress and is uncontested,
+  `gather.py` leaves contest members within `LOCAL` of the village to `hunt/running.py`.
+  An accepted ring move clears the old gather hold. Withdrawal walks keep priority.
+  Mobile Corrino frigates honor live Military, Defense, Discovery and Resupply orders before
+  independent anti-air pursuit, airfield deployment or escort. Ship survival remains independent.
 - **Operation zones (`opzone.py`).** Leave Toxic Vapors / Orbital Strike when exiting saves >=
   `OPZ_GAIN` life, unless finishing a capture above `OPZ_END_LIFE`. Yields to rotation, worm flee,
   en-route strike and base-kill campaign; shares emergency hold with rotation.
@@ -307,11 +311,23 @@ proposing an action; it cannot grant permission to move another mission's army.
   `rotate.py`, `rsguard.py`, `strike.py`).** Neutral fights judge fighting neutral armies in
   `FLEE_R` (`0` under `RETREAT`). Micro Flee owns until arrival (`FLEE_ARRIVE_R`, max
   `FLEE_OWN_MAX`), skipping points already stood on; capture leash and `spos_owned` own ahead of
-  micro. *Group focus (`focus.py`):* one cross-zone primary enemy per local group (committed
-  campaign first, then newest order), adding best army-killers (`FGRP_GAIN`, `FGRP_QUICK_T`) only
-  when killing the blocker lowers total damage before the structure falls; respects `aimod_leave`
-  and withdrawal holds; Regroup/Engage/gather/staging/Reposition yield to fresh targets. Respect
-  deployables (`DEP_OWN_TTL`), Reposition (`REPOS_OWN_T`), safe rotation (`ROT_HOME_R`), `rsguard`
+  micro. When `drain.py` successfully sends a wounded unit home, it releases the old capture
+  leash and uses the same withdrawal hold at the destination accepted by the engine.
+  *Group focus (`focus.py`):* one cross-zone primary enemy per local group (committed
+  campaign first, then newest order). Clear nearby defenders unless racing to finish, when
+  `FGRP_GAIN` and `FGRP_QUICK_T` limit the detachment. Both options use the same structure
+  damage correction until the next sample (`focusrate.py`). A diversion invalidates that
+  observation window. During the first `FGRP_HOLD_T` seconds, a favorable base assault can
+  finish fighting its current eligible defender. It immediately resumes the siege if that
+  defender becomes ineligible. A finish race bypasses this hold. Focus respects `aimod_leave`
+  and withdrawals. Regroup, Engage, gather, staging and Reposition yield to fresh targets.
+  Phase-zero muster also keeps a recent micro attack while the army is still following
+  that opponent within `STICK_R` and `aimod_leave` permits contact on the current leg.
+  The first accepted attack starts the `STICK_MAX` limit. Cease Fire pullbacks take priority.
+  An accepted Reposition blocks competing micro attacks for `REPOS_OWN_T`. After that,
+  the block lasts up to `REPOS_WALK_MAX` from dispatch only while the unit is still
+  moving to the same point. A stopped unit or changed path releases the extra hold.
+  Respect deployables (`DEP_OWN_TTL`), safe rotation (`ROT_HOME_R`), `rsguard`
   30 s walk hold, and *fighting stall clock (`strike.py` pass 1b)* refreshing
   `lastSufficientPathMovementTime` for any fighting army in Regroup.
 - **Worms and worm rides (`worm.py`, `ride.py`).** 3 s shared cooldown; moving armies <= 30 u from

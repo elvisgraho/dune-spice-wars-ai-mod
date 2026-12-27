@@ -7,7 +7,8 @@ returned to the new-hunt pass. Runtime labels may jump to that later pass.
 from rules import bkstate as bks
 from rules.commands import _move_to, _order_change, _safe_pos, _take_army
 from rules.common import *  # noqa: F401,F403
-from rules.hunt.support import HUNT_FC_T, _late, _log_hunt, _near_base
+from rules.hunt.support import HUNT_FC_T, _late, _log_hunt, _near_base, advancing_occupation
+from rules.microflee import skip_withdrawing
 
 
 def _emit_running(
@@ -485,10 +486,7 @@ def _emit_running(
     fb.op('JSLte', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='noring')
     rvs = b.cast(cv, 'ent.Structure')
     fb.op('JNull', reg=rvs, offset='noring')
-    rsg = b.field(rvs, 'siege')
-    fb.op('JNull', reg=rsg, offset='noring')
-    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.isOccupationContested', rsg), offset='noring')
-    fb.op('JSLte', a=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', rsg), b=zero, offset='noring')
+    advancing_occupation(fb, b, rvs, 'noring')
     rr, rd, rx, ry = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=rr, src=b.call('ent.Entity.get_radius', rvs))
     ur = _army_loop(fb, b, units, un, j, 'ring', 'noring')
@@ -498,6 +496,7 @@ def _emit_running(
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ur), offset='ring')
     fb.op('Mov', dst=rd, src=b.call('ent.Entity.getDistTo', ur, rvs))
     fb.op('JSGt', a=rd, b=local, offset='ring')
+    skip_withdrawing(fb, b, cx, ur, t, 'ring')
     fb.op('Add', dst=q, a=rr, b=b.const('f64', RING_IN))
     fb.op('JSLte', a=rd, b=q, offset='ring')  # already inside
     fb.op('JSLte', a=rd, b=zero, offset='ring')
@@ -531,7 +530,8 @@ def _emit_running(
     fb.op('Mul', dst=ry, a=ry, b=q)
     fb.op('Add', dst=ry, a=ry, b=b.field(rvs, 'posy'))
     fb.label('rg_mv')
-    _move_to(fb, b, cx, ur, rx, ry, fac)
+    _move_to(fb, b, cx, ur, rx, ry, fac, rejected='ring')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'ghold'), fb.dyn(ur))
     _log_hunt(fb, b, cx, helpers, fac, 'ring', None, ur, h, m, {'d': rd, 'r': rr})
     fb.op('JAlways', offset='ring')
     fb.label('noring')

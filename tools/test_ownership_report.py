@@ -13,6 +13,31 @@ def row(e, g, **kw):
 
 
 class OwnershipReportSmoke(unittest.TestCase):
+    def test_reversals_count_overlapping_accepted_commands_by_return_time(self):
+        def attack(g, kind, target, result='Success'):
+            return row('dact', g, a={'id': 7}, k=kind, tgt={'id': target}, result=result,
+                       f='Fremen', src='focus.build_focus')
+
+        ev = [attack(53, 'ArmyFight', 2), attack(56, 'ArmySiege', 3),
+              attack(59, 'ArmyFight', 4, 'Invalid'), attack(61, 'ArmyFight', 2),
+              attack(63, 'ArmySiege', 3), attack(72, 'ArmyFight', 2)]
+        counts, _, examples, _ = R.analyse(ev, lo=1, hi=2)
+        self.assertEqual(counts['Fremen', 1]['reversal'], 2)
+        self.assertEqual(examples['reversal'][0][-1], [(53, 2), (56, 3), (61, 2)])
+        self.assertFalse(R.analyse(ev, hi=1)[2]['reversal'])
+
+    def test_reversals_require_same_actor_and_distinct_destinations(self):
+        def move(g, x):
+            return row('dact', g, a={'id': 7}, k='Move', tx=x, ty=0, f='Fremen', result='Success')
+
+        a, b, c = move(5, 0), move(6, 100), move(7, 10)
+        self.assertEqual(list(R.reversals([a, b, c])), [(a, b, c)])
+        for change in ({'a': {'id': 8}}, {'f': 'Ecaz'}, {'_session': 2},
+                       {'tx': 13}, {'tx': None}, {'result': None}):
+            self.assertFalse(list(R.reversals([a, b, {**c, **change}])))
+        self.assertFalse(list(R.reversals([a, move(6, 16), c])))
+        self.assertFalse(list(R.reversals([a, b, {**b, 'tx': None}, c])))
+
     def test_reads_rows_and_counts(self):
         a = {'id': 7}
         ev = [row('order', 1.0, oid=1, f='Fremen', type='Resupply(1,1)', n=2),
