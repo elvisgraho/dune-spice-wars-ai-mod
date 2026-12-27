@@ -17,7 +17,7 @@ from rules.doctrine_util import get_frig_fc_reserve_helper
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
 from rules.quirks import (WATER_EMERG_HI, WAT_CAMP_MIN_STRUCTS, WAT_CAMP_TARGET, Q_WTRAD, clamp_res_need,
-                          emit_fc_needed, emit_fcf_bonus, emit_full_village_skip, emit_mp_emerg,
+                          emit_early_water_cap, emit_fc_needed, emit_fcf_bonus, emit_full_village_skip, emit_mp_emerg,
                           emit_pc_early_ramp, emit_pc_excess_pen, emit_rdem_protect, emit_water_emerg, get_mb_adj_hops)
 from rules.quirkscore import get_quirk_score_helper, get_village_qmask_helper
 from rules.solcarry import emit_upkeep_pick
@@ -645,20 +645,16 @@ def build_econ_score(cx, helpers, new_ids, inner):
                 fb.op('Mov', dst=why, src=fb.string('weakwater'))
                 fb.op('JAlways', offset='nan')
                 fb.label(u + 'ok')
-            # Wind rank: while net water < WATER_NEED (or < WAT_CAMP_TARGET when wcamp), +WFIRST_W*q at best open
-            # wind, else +WMB_W*q next to main base.
+            # Wind rank: while net water < wcap (EARLY_WATER_NEED 14 in opening, WATER_NEED 25 midgame,
+            # WAT_CAMP_TARGET 30 in campaigns), +WFIRST_W*q at best open wind, else +WMB_W*q next to main base.
             fb.op('Mov', dst=wb, src=b.const('f64', 0))
             fb.op('JFalse', cond=wopen, offset=u + 'rd')
-            wcap = fb.reg(cx.t('f64'))
-            fb.op('Mov', dst=wcap, src=b.const('f64', WATER_NEED))
-            fb.op('JFalse', cond=wcamp, offset=u + 'wc')
-            fb.op('Mov', dst=wcap, src=b.const('f64', WAT_CAMP_TARGET))
-            fb.label(u + 'wc')
+            wcap, wden = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+            emit_early_water_cap(fb, b, cx, 1, wcamp, wcap, wden, WATER_NEED, RES_SOFT['Water'][0])
             fb.op('JSGte', a=wn, b=wcap, offset=u + 'rd')
             q = fb.reg(cx.t('f64'))
-            flo = RES_SOFT['Water'][0]
             fb.op('Sub', dst=q, a=wcap, b=wn)
-            fb.op('SDiv', dst=q, a=q, b=b.const('f64', WATER_NEED - flo))
+            fb.op('SDiv', dst=q, a=q, b=wden)
             fb.op('JSLte', a=q, b=b.const('f64', 1), offset=u + 'q1')
             fb.op('Mov', dst=q, src=b.const('f64', 1))
             fb.label(u + 'q1')
@@ -668,14 +664,14 @@ def build_econ_score(cx, helpers, new_ids, inner):
             fb.op('JSLt', a=wfr, b=b.const('f64', min_w), offset=u + 'rd')
             fb.op('JAlways', offset=u + 'wf')
             fb.label(u + 'wfm')
-            fb.op('JSLt', a=wn, b=b.const('f64', WATER_NEED), offset=u + 'wf')
+            fb.op('JSLt', a=wn, b=wcap, offset=u + 'wf')
             fb.op('JSLt', a=wfr, b=b.const('f64', 2), offset=u + 'rd')
             fb.label(u + 'wf')
             fb.op('Mul', dst=wb, a=q, b=b.const('f64', WFIRST_W))
             fb.op('JAlways', offset=u + 'rd')
             fb.label(u + 'mb')
             fb.op('JFalse', cond=wmb, offset=u + 'rd')
-            fb.op('JSLt', a=wn, b=b.const('f64', WATER_NEED), offset=u + 'mbw')
+            fb.op('JSLt', a=wn, b=wcap, offset=u + 'mbw')
             fb.op('JSLt', a=wfr, b=b.const('f64', 2), offset=u + 'rd')
             fb.label(u + 'mbw')
             fb.op('Mul', dst=wb, a=q, b=b.const('f64', WMB_W))

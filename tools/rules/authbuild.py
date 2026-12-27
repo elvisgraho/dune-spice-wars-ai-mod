@@ -27,7 +27,6 @@ leader it did all match (a base-kill campaign live on it; Arrakeen at 39925 / 40
   again while the base is besieged and the value is nil, so a besieged faction builds the hall only for its Authority.
 Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.annexstamp import auth_bound
 from rules import bkstate as bks
 from rules.build import _af_can, _nan_f
 from rules.reserve import put_cost, reach_net
@@ -36,6 +35,30 @@ from rules.uhq import _days_left
 
 AUTH_RATIO_REF = 'TRes_Prod_ARatio'   # data attribute: x production of the target resource (data building row, scope 2)
 AUTH_FLAT_REF = 'TRes_Prod_Flat'      # data attribute: flat production a day
+AUTH_HALL_ACMIN_K = 2.5               # keep scoring/reserving Administrative Hall while au < max(2.5 * acmin, 240)
+AUTH_HALL_AU_FLOOR = 240.0            # ... so temporarily holding enough Authority for 1 village never drops its Plascrete hold
+
+
+def _auth_hall_needed(fb, b, cx, fac, free):
+    """Fall through when a fresh neutral Annex candidate exists (`acmin`/`acmt` within `TR_AB_FRESH`) and
+    `fac`'s Authority stock is below `max(AUTH_HALL_ACMIN_K * acmin, AUTH_HALL_AU_FLOOR)`. Prevents
+    `Main_AdministrativeHall` from dropping its +1100 score and Plascrete reservation every time `au` briefly
+    reaches `acmin` while an army marches to annex a village."""
+    cmv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acmin'), fb.dyn(fac))
+    fb.op('JNull', reg=cmv, offset=free)
+    cmt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acmt'), fb.dyn(fac))
+    fb.op('JNull', reg=cmt, offset=free)
+    cmf, age, thr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=age, src=cmt)
+    fb.op('Sub', dst=age, a=b.field(_state(fb, b, cx), 'time'), b=age)
+    fb.op('JSGt', a=age, b=b.const('f64', TR_AB_FRESH), offset=free)
+    fb.op('SafeCast', dst=cmf, src=cmv)
+    fb.op('Mul', dst=thr, a=cmf, b=_ratio(fb, b, AUTH_HALL_ACMIN_K))
+    u = _uid('ahn')
+    fb.op('JSGte', a=thr, b=b.const('f64', AUTH_HALL_AU_FLOOR), offset=u)
+    fb.op('Mov', dst=thr, src=b.const('f64', AUTH_HALL_AU_FLOOR))
+    fb.label(u)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)), b=thr, offset=free)
 
 
 def auth_kinds():
@@ -115,7 +138,7 @@ def build_auth_build(cx, helpers, new_ids, inner):
         fb.label(f'ak{n_}')
         s = b.cast(so, 'ent.Structure')
         fb.op('JNull', reg=s, offset='end')
-        auth_bound(fb, b, cx, 1, no)    # falls through: Authority-bound; else jump to `no`
+        _auth_hall_needed(fb, b, cx, 1, no)  # falls through while neutral expansion needs Authority; else jump to `no`
         up = b.field(s, 'upgrades')
         fb.op('JNull', reg=up, offset=no)
         fb.op('JFalse', cond=_af_can(fb, b, cx, up, ks), offset=no)

@@ -68,6 +68,9 @@ WAT_MARG_BONUS_HI = 55    # critical midgame Water-margin boost when wat_net < 8
 WAT_CAMP_TARGET = 30.0    # net Water/day target during active PLAN_LEVEL >= 2 campaigns (unlocks maxSupply ~195 reach)
 WAT_CAMP_MIN_STRUCTS = 6  # min owned structures before late-game campaign Water-for-supply target activates
 WAT_CAMP_SUP_BONUS = 25.0 # campaign Water-for-supply bonus when PLAN_LEVEL >= 2, 12 <= wat < 30, structs >= 6, high-wind/MB/WT
+EARLY_WATER_STRUCTS = 5   # owned structures below which wrank uses EARLY_WATER_NEED instead of WATER_NEED (25)
+EARLY_WATER_NEED = 14     # opening net Water/day target (0..3 villages): avoids DewCollector spam at +18..23 starting water
+EARLY_WATER_FLOOR = 8     # opening net Water/day floor for full WFIRST_W ramp (0 at 14 -> full +20 at <= 8)
 MP_EMERG_WATER_MIN = 10   # min net Water/day before RecruitmentOffice gets Manpower-starvation boost
 MP_EMERG_STOCK = 45       # Manpower stock below which Manpower-starvation boost can fire
 MP_EMERG_NET = 2          # net Manpower/day at or below which tier-2 critical boost fires (+MP_EMERG_BONUS_HI)
@@ -863,3 +866,23 @@ def emit_rdem_protect(fb, b, cx, se, fac, ks, res):
     fb.label(prot)
     fb.op('Mov', dst=res, src=b.const('f64', RDEM_PROTECT_SCORE))
     fb.label(done)
+
+
+def emit_early_water_cap(fb, b, cx, fac, wcamp, wcap, wden, water_need, water_floor):
+    """Set `(wcap, wden)` for `econ.py`'s `wrank` water steering: campaign target when `wcamp`,
+    opening target `EARLY_WATER_NEED` (14, ramp span 6) while `structures.length < EARLY_WATER_STRUCTS`
+    (prevents building DewCollectors ahead of PlascreteFactory/ResearchHub/RecruitmentOffice at +18..23
+    starting water), and mid/late `WATER_NEED` (25) once the empire reaches 4+ villages."""
+    u = _uid('ewc')
+    fb.op('Mov', dst=wcap, src=b.const('f64', water_need))
+    fb.op('Mov', dst=wden, src=b.const('f64', water_need - water_floor))
+    fb.op('JFalse', cond=wcamp, offset=u + 'chk')
+    fb.op('Mov', dst=wcap, src=b.const('f64', WAT_CAMP_TARGET))
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'chk')
+    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset=u + 'd')
+    fb.op('JSGte', a=b.field(sts, 'length'), b=b.const('i32', EARLY_WATER_STRUCTS), offset=u + 'd')
+    fb.op('Mov', dst=wcap, src=b.const('f64', EARLY_WATER_NEED))
+    fb.op('Mov', dst=wden, src=b.const('f64', EARLY_WATER_NEED - EARLY_WATER_FLOOR))
+    fb.label(u + 'd')

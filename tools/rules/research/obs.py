@@ -12,7 +12,7 @@ preserved verbatim from legacy `rules/research.py` (exact names required by `cam
 and exact `rdev` row schemas).
 """
 from rules.build import redirect_all
-from rules.common import B, FB, _global_map, _log_ev, _map_val, _state, _uid
+from rules.common import B, FB, _global_map, _log_ev, _map_val, _state, _throttle, _uid
 from rules.research.state import (
     RR_DEC_AN,
     RR_DEC_AO,
@@ -164,7 +164,52 @@ def build_research_steer(cx, helpers, new_ids):
     wf = fb.build()
     gate_site(cx, sites[0], wf, new_ids, 1, ())  # rules/vgate.py: a VANILLA_FACTIONS faction keeps vanilla's map
     new_ids.add(wf)
-    return {'rsteer': 1, **build_research_obs(cx, helpers, new_ids)}
+    return {'rsteer': 1, **build_research_ignite(cx, helpers, new_ids), **build_research_obs(cx, helpers, new_ids)}
+
+
+def build_research_ignite(cx, helpers, new_ids):
+    """Day-1 research ignition on AIController.checkDevelopments in AIController.regularUpdate.
+
+    Vanilla only calls `AIController.startDevelopment` from `checkAlerts` when a `DevelopmentWaiting` alert
+    is present, which the engine does not post until after Village #1 is annexed (wasting 67-374 s of 5 kn/d
+    at game start across all 7 factions). When `Developments.canStartNewResearch` is true, invoke
+    `AIController.startDevelopment` with a fresh non-null `logic.faction.Alert` (`startDevelopment` only
+    checks `arg1 != null` at op 0 and never reads fields on it), running the full `rsteer` pipeline at g=1.
+    Gated via `gate_site` on `owner` so `VANILLA_FACTIONS` keep vanilla timing.
+    """
+    cd = cx.fn('logic.ai.AIController.checkDevelopments')
+    ru = cx.fn('logic.ai.AIController.regularUpdate')
+    sites = [op for op in ru.ops if op.op.startswith('Call') and op.df.get('fun') is not None
+             and op.df['fun'].value == cd.findex.value]
+    if len(sites) != 1:
+        raise ValueError(f'rignite: expected 1 checkDevelopments call in regularUpdate, found {len(sites)}')
+    sd = cx.fn('logic.ai.AIController.startDevelopment')
+    sd_ft = cx.code.types[sd.type.value].definition
+    ft = cx.code.types[cd.type.value].definition
+    fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=cd.type.value)
+    b = B(fb)
+    void = fb.reg(ft.ret.value)
+    fb.op('Call1', dst=void, fun=cd.findex.value, arg0=0)  # vanilla checkDevelopments outside the trap
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fac = b.field(0, 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    dvl = b.call('ent.Faction.get_developments', fac)
+    fb.op('JNull', reg=dvl, offset='end')
+    fb.op('JFalse', cond=b.call('logic.faction.Developments.canStartNewResearch', dvl), offset='end')
+    _throttle(fb, b, cx, 'rign_t', fac, 5, 'end')
+    alert = fb.reg(sd_ft.args[1].value)
+    fb.op('New', dst=alert)
+    sd_ret = fb.reg(sd_ft.ret.value)
+    fb.op('Call2', dst=sd_ret, fun=sd.findex.value, arg0=0, arg1=alert)
+    _log_ev(fb, b, cx, helpers, 'rignite', [('f', fb.get(fac, 'kind'))])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    wf = fb.build()
+    gate_site(cx, sites[0], wf, new_ids, 0, ('owner',))
+    new_ids.add(wf)
+    return {'rignite': 1}
 
 
 # ---- `rdev`: the engine's own research start / completion / patent cut (observer only; nothing reads it back)

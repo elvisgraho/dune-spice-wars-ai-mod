@@ -9,6 +9,7 @@ DISC_THREAT_R = 160.0   # consistent threat radius for Discovery launch gate & a
 DISC_THREAT_H = 15.0    # s: consistent arrival horizon with arrive=True (instead of DISC_HORIZON 40s / 514u)
 DISC_ACT_R = 120.0      # close threat radius for Phase 5 (Action) on own/allied territory
 DISC_ACT_H = 10.0       # s: close ETA horizon (arrive=True) for Phase 5 (Action) on own/allied territory
+DISC_OPEN_MIN_ARMIES = 3  # while 0 villages are owned, require >=3 live combat armies before peeling one onto a POI
 
 
 def _disc_threat(cx, pw, horizon_s, new_ids=None):
@@ -77,6 +78,23 @@ def build_discovery(cx, helpers, threat, pw, terrain, land, supok, new_ids):
     fb.op('JSLte', a=b.field(3, 'length'), b=b.const('i32', 0), offset='done')
     u = b.as_a(b.call('hl.types.ArrayObj.getDyn', 3, b.const('i32', 0)), 'ent.Unit', 'done')
     fb.op('Mov', dst=uu, src=u)
+    # Opening Village #1 protection: while 0 villages are owned, do not let Discovery peel half of a 1-2 unit
+    # opening army off Village #1 annexation (Match #60: 3 POI launches caused a 264 s Village #1 deadlock).
+    vils = b.call('ent.Faction.getVillages', fac)
+    fb.op('JNull', reg=vils, offset='dopen_ok')
+    fb.op('JSGte', a=b.field(vils, 'length'), b=b.const('i32', 1), offset='dopen_ok')
+    oarr, olen = _my_armies(fb, b, fac, 'dopen_ok')
+    oi, ocnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ocnt, src=b.const('i32', 0))
+    oa = _army_loop(fb, b, oarr, olen, oi, 'dopen_l', 'dopen_c')
+    fb.op('JNotNull', reg=b.field(oa, 'harvestComponent'), offset='dopen_l')
+    fb.op('Incr', dst=ocnt)
+    fb.op('JAlways', offset='dopen_l')
+    fb.label('dopen_c')
+    fb.op('JSGte', a=ocnt, b=b.const('i32', DISC_OPEN_MIN_ARMIES), offset='dopen_ok')
+    fb.op('Bool', dst=blocked, value=True)
+    fb.op('JAlways', offset='done')
+    fb.label('dopen_ok')
     fb.op('Call3', dst=h, fun=dthreat, arg0=fac, arg1=tgt, arg2=b.const('f64', DISC_THREAT_R))
     fb.op('Mov', dst=m, src=b.const('f64', 0))
     # given up recently (hostiles came): refused, logged with M 0

@@ -55,7 +55,8 @@ CHOAM_REQ_MIN_SOL = 2000.0    # minimum Solari stock before requesting/allowing 
 VOL_MATURE_STRUCTS = 7        # owned structures at which voluntary Phase-0 campaign stops yielding to grow
 CAP_FUEL_MIN = 25.0           # net FuelCell production below this requests K_FUSION for dfuel factions
 CAP_FUEL_EARLY = 10.0         # FuelCell capacity below this boosts K_FUSION once buildable
-CAP_FUEL_PRE_PRIO = 45.5      # K_FUSION priority when fc_cap < 10 before Main_FusionPlant is realistically buildable
+CAP_FUEL_MIN_STRUCTS = 3      # minimum owned structures (Main Base + >=2 villages) before K_FUSION is requested
+CAP_FUEL_PRE_PRIO = 43.5      # K_FUSION priority when fc_cap < 10 before Main_FusionPlant is buildable (strictly below RR_P_GROW 45.0)
 CAP_FUEL_EARLY_STRUCTS = 5    # minimum owned structures to boost K_FUSION to RR_P_FUEL_EARLY (51.0)
 CAP_FUEL_EARLY_SOL_NET = 40.0 # minimum Solari net/day (or stock >= CAP_FUEL_EARLY_SOL) to boost K_FUSION early
 CAP_FUEL_EARLY_SOL = 600.0    # minimum Solari stock (alternative to sol_net) to boost K_FUSION early
@@ -114,15 +115,15 @@ _GROW_FOUNDATIONS = {
         (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
         (K_ATR_CULT, float(RR_P_GROW), 3.0, 44.0, EV_GROW_OPP),
         (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
+        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
         (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 46.0, EV_GROW_CORE),
     ),
     'Corrino': (
         (K_CORR_ADMIN, float(RR_P_CORRINO_CORE), 0.0, 60.0, EV_GROW_CORR_CORE),
         (K_MOD_PARTS, float(RR_P_CORRINO_CORE), _SILOS_DAYS, 58.0, EV_GROW_ECON),
-        (K_CORR_TAX, float(RR_P_CORRINO_CORE), 0.0, 56.0, EV_GROW_CORR_CORE),
-        (K_CORR_RES, float(RR_P_CORRINO_CORE), 0.0, 52.0, EV_GROW_CORR_CORE),
-        (K_CORR_SPY, float(RR_P_CORRINO_CORE), 0.0, 51.0, EV_GROW_CORR_CORE),
+        (K_CORR_RES, float(RR_P_CORRINO_CORE), 0.0, 56.0, EV_GROW_CORR_CORE),
+        (K_CORR_SPY, float(RR_P_CORRINO_CORE), 0.0, 54.0, EV_GROW_CORR_CORE),
+        (K_CORR_TAX, float(RR_P_CORRINO_CORE), 0.0, 52.0, EV_GROW_CORR_CORE),
         (K_GRIDEX, float(RR_P_CORRINO_CORE), _CHOAM_BRANCH_DAYS, 50.0, EV_GROW_ECON),
         (K_MONUMENT, 45.5, _MONUMENT_DAYS, 46.0, EV_GROW_MONUMENT),
         (K_ANNEX_COST, float(RR_P_CORRINO_LATE), 2.0, 34.0, EV_GROW_CORR_LATE),
@@ -131,42 +132,42 @@ _GROW_FOUNDATIONS = {
         (K_ANNEX_ALL, float(RR_P_GROW), 1.0, 54.0, EV_GROW_CORE),
         (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
         (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
+        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
         (K_ANNEX_COST, float(RR_P_GROW), 2.0, 44.0, EV_GROW_CORE),
         (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 46.0, EV_GROW_CORE),
     ),
     'Fremen': (
         (K_ANNEX_ALL, float(RR_P_GROW), 1.0, 54.0, EV_GROW_CORE),
         (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
+        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
         (K_ANNEX_COST, float(RR_P_GROW), 2.0, 46.0, EV_GROW_CORE),
         (K_FREM_HEG, 44.0, 0.0, 44.0, EV_GROW_OPP),
         (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 46.0, EV_GROW_CORE),
     ),
     'Harkonnen': (
         (K_ANNEX_ALL, float(RR_P_GROW), 1.0, 54.0, EV_GROW_CORE),
         (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
         (K_HARK_FEAR, float(RR_P_GROW), 1.0, 46.0, EV_GROW_OPP),
         (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
+        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
         (K_ANNEX_COST, float(RR_P_GROW), 2.0, 44.0, EV_GROW_CORE),
         (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 46.0, EV_GROW_CORE),
     ),
     'Smugglers': (
         (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
         (K_SMUG_AEGIS, float(RR_P_GROW), 3.0, 44.0, EV_GROW_OPP),
         (K_MOD_PARTS, ECON_MULT_PRIO, _HARV_WORKS_DAYS, 52.0, EV_GROW_ECON),
+        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
         (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 46.0, EV_GROW_CORE),
         (K_SMUG_BOSS, 43.0, 2.0, 38.0, EV_GROW_OPP),
     ),
     'Vernius': (
         (K_VERN_SEQ, float(RR_P_GROW), 0.0, 56.0, EV_GROW_OPP),
         (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
         (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
+        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
         (K_ANNEX_COST, float(RR_P_GROW), 2.0, 44.0, EV_GROW_CORE),
         (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 46.0, EV_GROW_CORE),
     ),
 }
 
@@ -461,6 +462,7 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
 
     nfu, nfe, fe_yes = _uid('rfu'), _uid('rfe'), _uid('rfey')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=nfu)
+    fb.op('JSLt', a=snap.structs, b=b.const('i32', CAP_FUEL_MIN_STRUCTS), offset=nfu)
     fb.op('JSGte', a=snap.fc_net, b=s.f(CAP_FUEL_MIN), offset=nfu)
     fb.op('Bool', dst=dfuel_need, value=True)
     fb.op('JSGte', a=snap.fc_cap, b=s.f(CAP_FUEL_EARLY), offset=nfe)

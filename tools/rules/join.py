@@ -596,7 +596,12 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.label('jwide_go')
     fb.op('Bool', dst=wide, value=True)
     fb.op('Mov', dst=r, src=b.const('f64', 1 << 30))
+    # When vanilla pickUnits returned empty (`emp == True`, rejecting the available force as too weak), keep
+    # `sqm = SQ_MIN` so Step 2a tops up to BOTH `lbar` and Lanchester square-law (prevents 2 squishy ranged
+    # units from overriding vanilla's rejection and wiping against neutral militia, e.g. Match #63 Yedad g=273).
+    fb.op('JTrue', cond=emp, offset='jwide_sqk')
     fb.op('Mov', dst=sqm, src=b.const('f64', 0))
+    fb.label('jwide_sqk')
     fb.op('JAlways', offset='jo')
     fb.label('jdone2')
     # 2b. an owned village the launch gate passed: the order fields what the gate judged. The gate read our side over the pool of
@@ -659,7 +664,10 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='jlog')
     fb.op('Mul', dst=e, a=h, b=lbar)
     fb.op('SDiv', dst=e, a=e, b=tf)
-    fb.op('JSGte', a=m, b=e, offset='jlog')
+    fb.op('JSLt', a=m, b=e, offset='jw_empty')
+    fb.op('JFalse', cond=emp, offset='jlog')
+    fb.op('Call2', dst=sqv, fun=sqr, arg0=res, arg1=st)
+    fb.op('JSGte', a=sqv, b=sqm, offset='jlog')
     fb.op('JAlways', offset='jw_empty')
     fb.label('jw_site')
     sreq = fb.reg(cx.t('f64'))
