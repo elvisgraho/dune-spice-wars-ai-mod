@@ -367,7 +367,7 @@ def build_raid(cx, helpers, pw, raidable, land, terrain, raidsup, cover, defend,
             fb.op('Mul', dst=kp, a=kp, b=enter)
             fb.op('Call2', dst=tf, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', ve))
             fb.op('SDiv', dst=kp, a=kp, b=tf)
-            fb.op('Call3', dst=rel, fun=relunits, arg0=o, arg1=anx, arg2=kp)
+            fb.op('Call3', dst=rel, fun=relunits, arg0=o, arg1=fac, arg2=kp)
             fb.op('JSGt', a=rel, b=zi, offset=f'ab_{why}_rel')
             # nobody may leave without losing the capture: it is held, the need stays unanswered (visible in the log)
             _throttle(fb, b, cx, 'rkeep', o, 30, 'ord')

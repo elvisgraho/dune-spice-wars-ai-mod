@@ -31,6 +31,7 @@ safe position; vanilla only re-sends ArmySiege to it, which never takes hold (Fr
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.commands import _move_to, _snap_for_army
+from rules.micro import flee_owned, skip_focus, spos_owned
 
 
 def _unstick(fb, b, cx, helpers, fac, t, ph, a, ae, tgt, maps, sp_args, go, nxt):
@@ -67,6 +68,8 @@ def _unstick(fb, b, cx, helpers, fac, t, ph, a, ae, tgt, maps, sp_args, go, nxt)
     fb.op('SafeCast', dst=q, src=vt)
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSLt', a=q, b=b.const('f64', STUCK_T), offset=go)
+    fb.op('JNotNull', reg=b.call('ent.Entity.getFightingTarget', ae), offset=sclr)
+    skip_focus(fb, b, cx, a, t, sclr)
     pt = b.call('ent.Entity.getSafePosition', tgt, *sp_args)
     fb.op('JNull', reg=pt, offset=go)
     fb.op('Mov', dst=px, src=b.field(pt, 'x'))
@@ -146,6 +149,11 @@ def build_spos(cx, helpers, cover):
     fb.op('JTrue', cond=b.call('ent.Unit.isInDeployLock', a), offset='a')
     fb.op('Mov', dst=ae, src=a)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, tgt), b=lim, offset='a')
+    # Unstick and the capture leash also send Moves. Neither may reverse an emergency withdrawal.
+    _skip_striking(fb, b, cx, helpers, a, 'a')
+    flee_owned(fb, b, cx, a, t, 'not_fleeing')
+    fb.op('JAlways', offset='a')
+    fb.label('not_fleeing')
     _unstick(fb, b, cx, helpers, fac, t, ph, a, ae, tgt, maps, sp_args, 'cov', 'a')
     fb.label('cov')
     # capture leash (Action): an occupier out past CAPL_R from the target in contact only with at-war armies running
@@ -154,6 +162,7 @@ def build_spos(cx, helpers, cover):
     # out of the occupation range: Fremen's 10 armies at Atreides' Fon-Al'lulah followed 4 fleeing defenders to
     # 75-150 from the village, the capture fell from 24% to 0 and their own fight retreat pulled them home (user)
     fb.op('JNotEq', a=ph, b=b.const('i32', ACTION), offset='nol')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='nol')
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', ae, tgt))
     fb.op('JSLte', a=d, b=b.const('f64', CAPL_R), offset='nolk')
     larm = b.field(state, 'armies')
@@ -167,6 +176,7 @@ def build_spos(cx, helpers, cover):
     fb.op('JEq', a=lo, b=fac, offset='lf')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, lo), offset='lf')
     fb.op('JNotNull', reg=b.field(lf, 'harvestComponent'), offset='lf')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', lf, fac), offset='lf')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', lf, ae), b=b.const('f64', SPOS_FIGHT_R), offset='lf')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', lf, tgt), b=d, offset='nol')  # it stands between: a real fight
     fb.op('JFalse', cond=b.call('ent.Unit.isMoving', lf), offset='nol')  # it stands and fights
@@ -174,6 +184,14 @@ def build_spos(cx, helpers, cover):
     fb.op('JAlways', offset='lf')
     fb.label('lfd')
     fb.op('JFalse', cond=runr, offset='nolk')
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', a), offset='cl_send')
+    flee_owned(fb, b, cx, a, t, 'cl_send', ('clt', 'clx', 'cly'))
+    # A new chase can replace a return while its stamp is still fresh.
+    path_end = b.call('ent.MobileEntity.getCurrentPathEnd', a)
+    fb.op('JNull', reg=path_end, offset='cl_send')
+    _dist2(fb, b, tgt, b.field(path_end, 'x'), b.field(path_end, 'y'), dx, dy)
+    fb.op('JSLte', a=dx, b=b.const('f64', CAPL_R ** 2), offset='a')
+    fb.label('cl_send')
     _throttle(fb, b, cx, 'capl', a, SPOS_T, 'a')
     # P = target + SPOS_OFF towards the army (its own side of the village)
     fb.op('Sub', dst=dx, a=b.field(ae, 'posx'), b=b.field(tgt, 'posx'))
@@ -185,9 +203,8 @@ def build_spos(cx, helpers, cover):
     fb.op('Mul', dst=py, a=dy, b=off_l)
     fb.op('SDiv', dst=py, a=py, b=d)
     fb.op('Add', dst=py, a=py, b=b.field(tgt, 'posy'))
-    _snap_for_army(fb, b, cx, a, px, py, px, py)
+    okl = _move_to(fb, b, cx, a, px, py, fac, rejected='clrej', sent_point=(px, py))
     b.call('haxe.ds.ObjectMap.set', sposm, fb.dyn(a), fb.dyn(t))
-    okl = _move_to(fb, b, cx, a, px, py, fac, rejected='clrej')
     # an accepted leash Move owns the army until it reaches P (micro.flee_owned with `clt` / `clx` / `cly`): micro's
     # attack-resend yields, no clock shared with SPOS_T
     for key, value in (('clx', px), ('cly', py), ('clt', t)):
@@ -206,10 +223,14 @@ def build_spos(cx, helpers, cover):
     fb.label('clok')
     # siege-position ownership (micro.spos_owned): an army we stepped out of a gun's reach stays ours while this pass sees it
     # in range of its target: refreshed here, so micro's Reposition / attack on a covering structure don't walk it back
-    sov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spt'), fb.dyn(a))
-    fb.op('JNull', reg=sov, offset='sok')
-    for key, value in (('spt', t), ('spg', tgt)):
-        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(a), fb.dyn(value))
+    # A previous village's stamp must not grant ownership at every subsequent siege.
+    spos_owned(fb, b, cx, a, t, 'sok')
+    prev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spg'), fb.dyn(a))
+    fb.op('JEq', a=prev, b=fb.dyn(tgt), offset='srefresh')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'spt'), fb.dyn(a))
+    fb.op('JAlways', offset='sok')
+    fb.label('srefresh')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'spt'), fb.dyn(a), fb.dyn(t))
     fb.label('sok')
     # the village's own militia is a fight too: `_army_loop` leaves militia out (and State.armies scans skip it), so the
     # loop below never saw it as contact. The army reached P within ~3 game s, micro's ArmyFight on the militia walked it
@@ -246,6 +267,7 @@ def build_spos(cx, helpers, cover):
     fb.op('JEq', a=xo, b=fac, offset='sf')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, xo), offset='sf')
     fb.op('JNotNull', reg=b.field(xf, 'harvestComponent'), offset='sf')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', xf, fac), offset='sf')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', xf, ae), b=b.const('f64', SPOS_FIGHT_R), offset='sf')
     fb.op('JAlways', offset='a')  # in contact: leave it to the fight (and the fight retreat)
     fb.label('nofight')
@@ -309,10 +331,9 @@ def build_spos(cx, helpers, cover):
     fb.op('Mov', dst=dx, src=b.call('hxd.$Math.sqrt', dx))
     fb.op('Sub', dst=dx, a=dx, b=b.const('f64', 10))
     fb.op('JSLte', a=dx, b=bd, offset='a')
-    _skip_striking(fb, b, cx, helpers, a, 'a')  # en-route strike: it fights first
     _throttle(fb, b, cx, 'spos', a, SPOS_T, 'a')
-    b.call('haxe.ds.ObjectMap.set', sposm, fb.dyn(a), fb.dyn(t))
     ok = _move_to(fb, b, cx, a, px, py, fac, rejected='sprej')
+    b.call('haxe.ds.ObjectMap.set', sposm, fb.dyn(a), fb.dyn(t))
     for key, value in (('spt', t), ('spg', tgt)):  # an accepted step owns the army (micro.spos_owned)
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(a), fb.dyn(value))
     fb.label('sprej')

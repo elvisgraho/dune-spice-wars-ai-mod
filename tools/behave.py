@@ -232,6 +232,7 @@ def _install(cx, helpers, new_ids):
     new_ids.add(eta)
     helpers['eta'] = eta
     dthreat = build_threat(cx, pw, prey=True, rival_local=True)  # the forecast's their side at an owned village (rules/forecast.py)
+    helpers['dthreat'] = dthreat
     new_ids.add(dthreat)
     forecast = build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, mission, owner_pw, dthreat)  # rules/forecast.py
     new_ids.add(forecast)

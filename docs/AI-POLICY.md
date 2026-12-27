@@ -300,6 +300,19 @@ shared clock. Holding the village outranks a fight with a runner outside the occ
 A siege army spos stepped out of a covering gun's reach belongs to spos while its order lives (`spt`/`spg`, tested by
 `micro.spos_owned`): micro's Reposition and attack on another structure (a covering battery) wait; a fight with an army
 and the siege of the target itself go on. Staying out of the guns outranks micro's walk to the nearest point of the village.
+Refresh siege positioning only for the same target while its stamp is fresh. Respect withdrawals and a moving
+return whose path still ends near the village. Only accepted positioning moves hold off desert movement.
+
+**Finishing a capture.** Both routine releases and emergency splits require our own matching, uncontested
+occupation with militia cleared and a viable ground keeper in range. Only forces within `ENGAGE_R` count
+toward retained power. For an enemy Annex or Liberate, both release and guard selection also consider
+the owner's relief force within the remaining capture time, capped at `SIEGE_INC_T`. Take the larger of
+local and incoming army power so nearby defenders count once. This preserves the local split in quiet
+areas without assuming every unit at the enemy base will come.
+
+When an occupation loses its last ground unit, leave fighters and withdrawals alone and try the nearest
+available ground unit. A refused ArmySiege rests that unit for `REJOIN_T` and lets the next one try.
+Only a successful return order starts the group cooldown and logs `rejoin`.
 
 **Expansion and target value.** Follow `annex/`, `siege.py`, `join.py`, `gather.py`, `spos.py`,
 `drain.py` and `release.py` from candidate to occupation. Preserve the value of spice access,

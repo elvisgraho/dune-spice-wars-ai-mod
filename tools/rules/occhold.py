@@ -15,7 +15,7 @@ tasks.py (`build_tasks_tick` order stripping + 2 s recenter sweep), and bkcamp:
   - Enemy-owned village (`oc.get_owner() != null`):
     - Active `Liberate` or `Annex`: pin up to `OCCHOLD_LIB_GUARD = 3` healthiest/strongest occupiers (ranked by
       `(tier, pw, -__uid)` where `tier` = healthy + permanent) so neither `bkcamp` nor vanilla strips the liberation
-      guard. Once all 3 guards are pinned and local threat within `LOCAL` (250u) is low (`<= OCCHOLD_LOCAL_TH_K * pinned_pw`),
+      guard. Once all 3 guards are pinned and local and incoming threat is low (`<= OCCHOLD_LOCAL_TH_K * pinned_pw`),
       release surplus occupiers (#4..#18) so `vstrike`/`muster` can immediately roll them onto the next enemy village in
       parallel; when local threat exceeds `0.5 * pinned_pw`, hold additional healthy lowest-`__uid` defenders until
       `ENTER * loc_th`.
@@ -103,6 +103,25 @@ def _emit_slot_cmp(fb, tier, p, u, ts, ps, us, lose, win):
     fb.op('JAlways', offset=win)
 
 
+def include_relief(fb, b, cx, helpers, fac, village, entity, owner, power):
+    """Raise local army power to cover defenders in the siege keep window, without the global owner floor."""
+    done = _uid('relief_done')
+    rem, _ = _cap_rem(fb, b, cx, village, b.field(_state(fb, b, cx), 'time'), done)
+    window = b.const('f64', SIEGE_INC_T)
+    radius = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=radius, src=window)
+    fb.op('JSGte', a=rem, b=window, offset=done + '_range')
+    fb.op('Mov', dst=radius, src=rem)
+    fb.label(done + '_range')
+    fb.op('Mul', dst=radius, a=radius, b=b.const('f64', CONTEST_SPD))
+    fb.op('JSLte', a=radius, b=b.const('f64', LOCAL), offset=done)
+    incoming = fb.reg(cx.t('f64'))
+    fb.op('CallN', dst=incoming, fun=helpers['dthreat'], args=[fac, entity, radius, owner, b.const('f64', 0)])
+    fb.op('JSLte', a=incoming, b=power, offset=done)
+    fb.op('Mov', dst=power, src=incoming)
+    fb.label(done)
+
+
 def build_occhold(cx, helpers):
     fb = FB(cx, [cx.t('ent.Army')], cx.t('bool'))
     b = B(fb)
@@ -171,6 +190,9 @@ def build_occhold(cx, helpers):
     loc_th, lth = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     th_fn = helpers.get('nvil_threat') or helpers['threat']
     fb.op('Call3', dst=loc_th, fun=th_fn, arg0=own, arg1=oce, arg2=local)
+    fb.op('JFalse', cond=is_lib_ann, offset='local_only')
+    include_relief(fb, b, cx, helpers, own, oc, oce, vo, loc_th)
+    fb.label('local_only')
     if 'neutral' in helpers:
         fb.op('Call3', dst=q, fun=helpers['neutral'], arg0=own, arg1=oce, arg2=local)
         fb.op('Add', dst=loc_th, a=loc_th, b=q)
@@ -414,7 +436,7 @@ def _emit_occ_recenter_sweep(cx, helpers):
     if oc_fn is None:
         fb.op('JAlways', offset='end')
     else:
-        from rules.micro import spos_owned
+        from rules.micro import skip_withdrawing, spos_owned
         a = _army_loop(fb, b, my, mlen, i, 'lp', 'end')
         fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='lp')
         fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='lp')
@@ -430,6 +452,7 @@ def _emit_occ_recenter_sweep(cx, helpers):
         fb.op('JFalse', cond=ocq, offset='lp')
         # Gate recenter Moves on control, mobility, worm safety, and spos ownership (pin refresh above still ran)
         fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset='lp')
+        skip_withdrawing(fb, b, cx, a, t, 'lp')
         fb.op('JSLte', a=b.call('ent.Unit.getSpeed', a, spd_noref), b=f0, offset='lp')
         fb.op('Mov', dst=ae, src=a)
         if wh_fn is not None:
@@ -490,8 +513,8 @@ def _emit_occ_recenter_sweep(cx, helpers):
         sx, sy = emit_safe_pos(fb, b, cx, oce, ae)
         _dist2(fb, b, ae, sx, sy, sd2, sdt)
         fb.op('JSLte', a=sd2, b=safe_skip2, offset='lp')
+        _move_to(fb, b, cx, a, sx, sy, fac, rejected='lp')
         b.call('haxe.ds.ObjectMap.set', rec_map, fb.dyn(a), t_d)
-        _move_to(fb, b, cx, a, sx, sy, fac)
         fb.op('JAlways', offset='lp')
     fb.label('end')
     fb.end_try(guard)

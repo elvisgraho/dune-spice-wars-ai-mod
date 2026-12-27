@@ -5,7 +5,7 @@ Why: once our capture / pillage is in Action and the militia is beaten (occupati
 order standing there until it ends. User: "1 unit can always finish things"; free the rest whenever the place holds no
 danger, and when a structure of ours needs them (raid.py `defend` / `home` split).
 
-aimod_relunits(order, annex, keep) -> armies released. Who stays: an army below RELEASE_SUP supply (the pillage refill /
+aimod_relunits(order, faction, keep) -> armies released. Who stays: an army below RELEASE_SUP supply (the pillage refill /
 the captured village resupplies it there), on an Annex also one below RELEASE_LIFE health (it heals at the new
 village), and always the keeper: the weakest permanent ground army occupying the target (Army.occupiedStructure ==
 the order's target: only an army in occupation range holds the capture, and vanilla doesn't re-send an idle order
@@ -14,27 +14,26 @@ is cancelled; the weakest occupying ground one if none is permanent; never a fly
 occupy). No occupying ground army found: nothing is released. Everyone else is removed from the order
 (idle: vanilla's Defense / our hunts / raid pick them up). Nothing is released from an order of one army or when all
 need the refill. keep: power (aimod_pw) the staying armies must still hold; an army leaves only while the rest keep at
-least that much (release: 0; raid split: ENTER x the enemy side at the target / terrain: Fremen's Liberate of Arknit,
+least that much (release and raid split: ENTER x the relevant enemy side at the target / terrain: Fremen's Liberate of Arknit,
 95 from Arrakeen and winning 12:1, was split `home` at 22:24, 8 of 14 armies (96% of its power) left and the 6
 weakest were wiped by Atreides' relief). The caller checks phase Action and progress > 0. Capture speed doesn't depend
 on the army count (user).
 
 aimod_release(mil, dt), tick chain every RELEASE_CHECK s: our Military Annex / Pillage / Liberate
 orders on a structure in Action with progress > 0 and 2+ armies, uncontested and with no active militia:
-computes proportional local danger within LOCAL (250u): threat(LOCAL) + neutral(LOCAL) + cover, and passes
-keep = ENTER x local_d / terrain (0 when local_d == 0; no 480-1080u binary veto and no global owner_pw floor)
-to relunits so excess healthy armies (>= RELEASE_LIFE, >= RELEASE_SUP) peel down to 1 permanent ground keeper.
+computes local danger plus relief in the remaining siege window for enemy Annex / Liberate. Keep enough
+nearby power to cover that danger, with one occupying keeper or three ground guards on enemy captures.
 Logs `release` (tgt, sa, n released, of).
 Rejoin (same pass, any army count): an occupation under way (progress > 0, or one started in this siege with no
 militia alive and the siege still ours: a frozen capture may lose its progress) where no order army occupies the target
-and none fights: the nearest ground order army gets doAction("ArmySiege", EEntity(target)) (vanilla Action's own
+gets the nearest available ground army via doAction("ArmySiege", EEntity(target)) (vanilla Action's own
 call; vanilla re-sends it only while the village isn't under our siege, so a capture whose occupier walked off
 froze), at most once per order per REJOIN_T s; logs `rejoin` (tgt, a, d, pr, n). The keeper is protected from
 vanilla picks (heal.py pick-life: the last army of an order in Action). Fails safe: in a trap."""
-from rules.commands import _approaching_attack, _do_on, _take_army
+from rules.commands import _approaching_attack, _do_on, _if_rejected, _take_army
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.focus import focus_assigned
-from rules.micro import flee_owned
+from rules.micro import skip_focus, skip_withdrawing
+from rules.occhold import include_relief
 
 RELEASE_CHECK = 5   # s: scan period
 REJOIN_T = 10       # s: at most one rejoin per order this often (the walk in takes a few seconds)
@@ -45,7 +44,7 @@ RELEASE_KINDS = ('Annex', 'Pillage', 'Liberate')  # not sietch / renegade-base s
 
 
 def build_relunits(cx, pw):
-    fb = FB(cx, [cx.t('logic.ai.AIOrder'), cx.t('bool'), cx.t('f64')], cx.t('i32'))
+    fb = FB(cx, [cx.t('logic.ai.AIOrder'), cx.t('ent.Faction'), cx.t('f64')], cx.t('i32'))
     b = B(fb)
     n = b.const('i32', 0)
     tp = fb.reg(cx.t('f64'))  # power of the armies still in the order
@@ -62,14 +61,20 @@ def build_relunits(cx, pw):
     occ_e = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=occ_e, src=occ_s)
     tgt_own = b.call('ent.Entity.get_owner', occ_e)
+    # Both routine release and raid's emergency split must be looking at our actual capture.
+    osa = b.cast(fb.get(0, 'siegeAction'), 'String')
+    fb.op('JNull', reg=osa, offset='end')
+    siege = b.field(occ_s, 'siege')
+    _occupation_matches(fb, b, 1, siege, osa, 'end')
+    fb.op('JTrue', cond=b.field(siege, 'contested'), offset='end')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', siege), offset='end')
+    annex = b.call('String.__compare', osa, fb.dyn(fb.string('Annex')))
     sa_la, en_la = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=sa_la, value=False)
     fb.op('Bool', dst=en_la, value=False)
     fb.op('JNull', reg=tgt_own, offset='sla_d')
-    osa = b.cast(fb.get(0, 'siegeAction'), 'String')
-    fb.op('JNull', reg=osa, offset='sla_d')
     fb.op('JEq', a=b.call('String.__compare', osa, fb.dyn(fb.string('Liberate'))), b=i0, offset='sla_y')
-    fb.op('JEq', a=b.call('String.__compare', osa, fb.dyn(fb.string('Annex'))), b=i0, offset='sla_y')
+    fb.op('JEq', a=annex, b=i0, offset='sla_y')
     fb.op('JNotEq', a=b.call('String.__compare', osa, fb.dyn(fb.string('Pillage'))), b=i0, offset='sla_d')
     fb.op('JSLte', a=2, b=zero, offset='sla_d')  # enemy Pillage with local danger (keep > 0): protect top-3 ground occupiers
     fb.label('sla_y')
@@ -99,6 +104,7 @@ def build_relunits(cx, pw):
         fb.op('Mov', dst=pr_, src=zero)
         fb.op('Mov', dst=ur, src=big_i)
     gtier, gu = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    in_ring = fb.reg(cx.t('bool'))
 
     def slot_cmp(tier_, p_, u_, ts_, ps_, us_, lose, win):
         fb.op('JSLt', a=tier_, b=ts_, offset=lose)
@@ -116,27 +122,41 @@ def build_relunits(cx, pw):
         fb.op('SDiv', dst=q, a=b.call('ent.Army.get_supply', a), b=ms)
         fb.op('JSLt', a=q, b=rsup, offset=yes)
         fb.label(nl)
-        fb.op('JFalse', cond=1, offset=no)
+        fb.op('JNotEq', a=annex, b=i0, offset=no)
         fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=rlife, offset=yes)
         fb.op('JAlways', offset=no)
 
-    # pass 1: does any army need the refill; weakest occupying ground keeper (+ top-3 healthy ground guards for enemy Liberate/Annex)
+    # A distant straggler cannot replace a defender at the village. Use the same radius in both passes.
+    near = b.const('f64', ENGAGE_R)
+    now = b.field(_state(fb, b, cx), 'time')
     a = _army_loop(fb, b, units, un, j, 'p1', 'p1d')
+    skip_withdrawing(fb, b, cx, a, now, 'p1')
     needs(a, 'p1n', 'p1w')
     fb.label('p1n')
     fb.op('Bool', dst=needy, value=True)
     fb.label('p1w')
     fb.op('Call1', dst=p, fun=pw, arg0=a)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, occ_e), b=near, offset='p1_rank')
     fb.op('Add', dst=tp, a=tp, b=p)
+    fb.label('p1_rank')
     # the keeper must walk: flying armies (ships) can't occupy, a ship left alone stalls the occupation (Harkonnen's
     # Pillage of Tab-Al'lon kept its H_Ship, released the H_Elite at 23%: stuck 8+ min)
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='p1')
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', a), offset='p1')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='p1')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=zero, offset='p1_sup')
+    fb.op('JSLte', a=b.call('ent.Army.get_supply', a), b=zero, offset='p1')
+    fb.label('p1_sup')
+    fb.op('Bool', dst=in_ring, value=False)
+    fb.op('JNotEq', a=b.field(a, 'occupiedStructure'), b=occ_s, offset='p1_guard')
+    fb.op('Mov', dst=in_ring, src=b.call('ent.comp.SiegeComponent.isInOccupationRange', siege, a))
+    fb.label('p1_guard')
     # Enemy-owned Liberate/Annex: rank top-3 ground occupiers (matching occhold.py OCCHOLD_LIB_GUARD = 3)
     fb.op('JFalse', cond=sa_la, offset='p1_occ')
     fb.op('JEq', a=b.call('ent.Entity.get_owner', a), b=tgt_own, offset='p1_occ')
     fb.op('Bool', dst=en_la, value=True)
     fb.op('Mov', dst=gtier, src=one)
-    fb.op('JNotEq', a=b.field(a, 'occupiedStructure'), b=occ_s, offset='p1g_o')
+    fb.op('JFalse', cond=in_ring, offset='p1g_o')
     fb.op('Add', dst=gtier, a=gtier, b=four_i)
     fb.label('p1g_o')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=hlife, offset='p1g_h')
@@ -176,7 +196,7 @@ def build_relunits(cx, pw):
     # ... and it must be the one occupying: only an army in occupation range holds the capture, vanilla re-sends
     # ArmySiege to idle order armies only while the village isn't under our siege (Smugglers' Annex of Aynno kept an
     # S_Sneak standing 53 out and released the occupying S_Trooper at 1%: nobody occupied, the capture froze)
-    fb.op('JNotEq', a=b.field(a, 'occupiedStructure'), b=occ_s, offset='p1')
+    fb.op('JFalse', cond=in_ring, offset='p1')
     fb.op('JSGte', a=p, b=best, offset='p1r')
     fb.op('Mov', dst=best, src=p)
     fb.op('Mov', dst=weak, src=a)
@@ -193,6 +213,7 @@ def build_relunits(cx, pw):
     fb.op('Mov', dst=weak, src=weakr)
     fb.label('p1k')
     fb.op('JNull', reg=weak, offset='end')  # no ground army occupying it: nobody could finish it alone, release none
+    fb.op('JSLt', a=tp, b=2, offset='end')  # reinforcement still required, including any rear units
     min_keep = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=min_keep, src=one)
     fb.op('JFalse', cond=en_la, offset='mk_ok')
@@ -205,6 +226,9 @@ def build_relunits(cx, pw):
     fb.op('JSLte', a=j, b=i0, offset='end')
     fb.op('Sub', dst=j, a=j, b=one)
     x = b.as_a(b.call('hl.types.ArrayObj.getDyn', units, j), 'ent.Army', 'p2')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', x), offset='p2')
+    fb.op('JTrue', cond=b.call('ent.Entity.isTransported', x), offset='p2')
+    skip_withdrawing(fb, b, cx, x, now, 'p2')
     fb.op('JTrue', cond=en_la, offset='p2_en')
     fb.op('JEq', a=x, b=weak, offset='p2')  # neutral/safe Pillage: the keeper always stays (permanent if any)
     fb.op('JAlways', offset='p2_k')
@@ -218,10 +242,12 @@ def build_relunits(cx, pw):
     fb.label('p2go')
     fb.op('JSLte', a=b.field(units, 'length'), b=min_keep, offset='end')  # never below min_keep
     px = fb.reg(cx.t('f64'))
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, occ_e), b=near, offset='p2_free')
     fb.op('Call1', dst=px, fun=pw, arg0=x)
     fb.op('Sub', dst=q, a=tp, b=px)
     fb.op('JSLt', a=q, b=2, offset='p2')  # the rest would fall below `keep`: it stays
     fb.op('Mov', dst=tp, src=q)
+    fb.label('p2_free')
     _take_army(fb, b, cx, 0, x)
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='p2')
@@ -247,7 +273,6 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     zero, local = b.const('f64', 0), b.const('f64', LOCAL)
     k, ix, rn, un = (fb.reg(cx.t('i32')) for _ in range(4))
     d, q, pr, kp = (fb.reg(cx.t('f64')) for _ in range(4))
-    anx = fb.reg(cx.t('bool'))
     ve = fb.reg(cx.t('ent.Entity'))
     no_ent = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=no_ent)
@@ -255,7 +280,7 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.op('Bool', dst=t_false, value=False)
     no_arr = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=no_arr)
-    kinds = [(kd, fb.dyn(fb.string(kd))) for kd in RELEASE_KINDS]
+    kinds = [fb.dyn(fb.string(kd)) for kd in RELEASE_KINDS]
     unf0 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=k, src=b.field(orders, 'length'))
     b.loop_head('o')
@@ -276,12 +301,9 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.op('ToSFloat', dst=unf0, src=un)
     sa = b.cast(fb.get(o, 'siegeAction'), 'String')
     fb.op('JNull', reg=sa, offset='o')
-    fb.op('Bool', dst=anx, value=False)
-    for kd, kdyn in kinds:
+    for kdyn in kinds:
         nxt = _uid('kd')
         fb.op('JNotEq', a=b.call('String.__compare', sa, kdyn), b=b.const('i32', 0), offset=nxt)
-        if kd == 'Annex':
-            fb.op('Bool', dst=anx, value=True)
         fb.op('JAlways', offset='kok')
         fb.label(nxt)
     fb.op('JAlways', offset='o')
@@ -298,13 +320,8 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     # want the village ourselves)
     def skip_busy(army, skip):
         _skip_striking(fb, b, cx, helpers, army, skip)
-        free, no_flee = _uid('rel_free'), _uid('rel_no_flee')
-        flee_owned(fb, b, cx, army, t, no_flee)
-        fb.op('JAlways', offset=skip)
-        fb.label(no_flee)
-        focus_assigned(fb, b, cx, fac, army, t, fb.reg(cx.t('ent.Entity')), free)
-        fb.op('JAlways', offset=skip)
-        fb.label(free)
+        skip_withdrawing(fb, b, cx, army, t, skip)
+        skip_focus(fb, b, cx, army, t, skip)
 
     fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='mc_no')
     fb.op('JEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset='mc_no')
@@ -356,19 +373,34 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='o')
     fb.op('JNotEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset='o')
     fb.label('rj_go')
-    # rejoin: nobody of the order occupies the target and nobody fights -> the nearest ground army gets vanilla's
+    # A rival's progress cannot authorize a rejoin. A vacated siege can still belong to our faction.
+    occupier = b.call('ent.comp.SiegeComponent.getOccupierFaction', sg)
+    fb.op('JEq', a=occupier, b=fac, offset='rj_ours')
+    fb.op('JNotNull', reg=occupier, offset='o')
+    fb.op('JNotEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset='o')
+    fb.label('rj_ours')
+    # rejoin: nobody of the order occupies the target -> the nearest free ground army gets vanilla's
     # ArmySiege again (vanilla re-sends it only while the village isn't under our siege, so a capture whose occupier
     # left freezes for good: Aynno 1% with an idle S_Sneak 53 out; Atreides' Gurlon with an A_Elite 35 out)
     rj, rjd, rjq = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    refused = _global_map(fb, b, cx, 'rjref')
+    sent = _global_map(fb, b, cx, 'rejoin')
+    b.loop_head('rj_pick')
     fb.op('Null', dst=rj)
     fb.op('Mov', dst=rjd, src=b.const('f64', 1 << 30))
     rji = fb.reg(cx.t('i32'))
     ra = _army_loop(fb, b, units, un, rji, 'rjl', 'rjd')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ra), offset='rjl')  # flyers cannot occupy: never suppress rejoin
-    fb.op('JEq', a=b.field(ra, 'occupiedStructure'), b=s, offset='rj_ok')  # held: carry on with release
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ra), offset='rj_ok')  # a fight there: micro decides
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', ra), offset='rjl')
+    fb.op('JNotEq', a=b.field(ra, 'occupiedStructure'), b=s, offset='rj_free')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', sg, ra), offset='rj_ok')
+    fb.label('rj_free')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ra), offset='rjl')  # only this fighter is busy
     fb.op('JNotNull', reg=b.field(ra, 'harvestComponent'), offset='rjl')
     skip_busy(ra, 'rjl')
+    age = _age(fb, b, cx, refused, ra, t, 'rj_ready')
+    fb.op('JSLt', a=age, b=b.const('f64', REJOIN_T), offset='rjl')
+    fb.label('rj_ready')
     fb.op('Mov', dst=rjq, src=b.call('ent.Entity.getDistTo', ra, ve))
     fb.op('JSGte', a=rjq, b=rjd, offset='rjl')
     fb.op('Mov', dst=rjd, src=rjq)
@@ -377,21 +409,34 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.label('rjd')
     fb.op('JNull', reg=rj, offset='o')  # nobody can occupy (flyers only): leave it to vanilla
     _approaching_attack(fb, b, cx, rj, fb.string('ArmySiege'), ve, 'o')
-    _throttle(fb, b, cx, 'rejoin', o, REJOIN_T, 'o')
+    last = _age(fb, b, cx, sent, o, t, 'rj_send')
+    fb.op('JSLt', a=last, b=b.const('f64', REJOIN_T), offset='o')
+    fb.label('rj_send')
     rje = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=rje, src=rj)
-    _do_on(fb, b, cx, rje, 'ArmySiege', ve, fac)
+    result = _do_on(fb, b, cx, rje, 'ArmySiege', ve, fac)
+    _if_rejected(fb, b, cx, result, 'rj_failed')
+    b.call('haxe.ds.ObjectMap.set', sent, fb.dyn(o), fb.dyn(t))
     _log_ev(fb, b, cx, helpers, 'rejoin', [('f', fb.get(fac, 'kind')), ('tgt', ve), ('a', rje), ('d', rjd), ('pr%', pr),
                                            ('n', unf0)])
     fb.op('JAlways', offset='o')
+    fb.label('rj_failed')
+    # One refusal cannot consume the whole order's cooldown. Exclude this army before picking again.
+    b.call('haxe.ds.ObjectMap.set', refused, fb.dyn(rj), fb.dyn(t))
+    fb.op('JAlways', offset='rj_pick')
     fb.label('rj_ok')
     fb.op('JSLte', a=pr, b=zero, offset='o')  # release: only once the occupation runs
     fb.op('JSLt', a=un, b=b.const('i32', 2), offset='o')
     fb.op('JTrue', cond=b.field(sg, 'contested'), offset='o')  # contested: never release while a blocker pauses progress
     fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='o')
-    # Proportional local retention (within LOCAL = 250u): keep ENTER * local_d / tf (0.0 when local_d == 0 -> peel
-    # excess healthy armies down to 1 permanent ground keeper on both neutral and uncontested enemy occupations).
+    # At Esh-Al'khelon 15 of 18 left while visible relief stood 278-305 away. The rest retreated 50 s later.
     fb.op('Call3', dst=d, fun=threat, arg0=fac, arg1=ve, arg2=local)
+    owner = b.call('ent.Entity.get_owner', ve)
+    fb.op('JNull', reg=owner, offset='local_only')
+    fb.op('JEq', a=owner, b=fac, offset='local_only')
+    fb.op('JEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Pillage'))), b=b.const('i32', 0), offset='local_only')
+    include_relief(fb, b, cx, helpers, fac, s, ve, owner, d)
+    fb.label('local_only')
     fb.op('Call3', dst=q, fun=neutral, arg0=fac, arg1=ve, arg2=local)
     fb.op('Add', dst=d, a=d, b=q)
     fb.op('CallN', dst=q, fun=cover, args=[fac, ve, no_ent, t_false, no_arr])
@@ -408,7 +453,7 @@ def build_release(cx, helpers, relunits, threat, neutral, cover):
     fb.op('Mul', dst=kp, a=d, b=_ratio(fb, b, ENTER))
     fb.op('SDiv', dst=kp, a=kp, b=tf)
     fb.label('rel_go')
-    fb.op('Call3', dst=rn, fun=relunits, arg0=o, arg1=anx, arg2=kp)
+    fb.op('Call3', dst=rn, fun=relunits, arg0=o, arg1=fac, arg2=kp)
     fb.op('JSLte', a=rn, b=b.const('i32', 0), offset='o')
     rnf, unf = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=rnf, src=rn)

@@ -6,6 +6,13 @@ Last checked against archives: `20261219-194701` (`normal`, `4b07312`), `2026121
 
 ## Status
 
+- **26 Dec, Annex and Liberate guards, pending live check.** Corrino started 29 Liberates in the 11
+  Dec 26 archives through `194202`. Three succeeded, 25 cancelled and one had no recorded end.
+  At Esh-Al'khelon (`140907`) the g5550 `aw` showed three visible defenders 278–305 away. At g5555
+  `release` freed 15 of 18, then `sinc` triggered a retreat at g5605. At Talanim (`162804`) Corrino
+  released 8 of 11 at g5080 and retreated 40.5 s later. Check `release`, `sfire`, `sinc` and `end` for
+  holds against relief and timely splits at quiet villages. Check `dact` refusals and `rejoin` after the last occupier leaves.
+
 - **26 Dec, interrupted focus attacks and reinforcements, pending live check.** In `20261226-184623`,
   gather stopped Corrino 6694 at g2901 between focus attacks on 13751 at g2898 and g2902. At g3691.5
   Reposition interrupted 15175's attack on 48592, reissued at g3692. Check `fgrp`, `micro` and `dact`
