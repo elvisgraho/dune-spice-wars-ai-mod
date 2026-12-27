@@ -519,6 +519,12 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JEq', a=cki, b=ok_suc, offset=u + 'leg')
     fb.op('JNotEq', a=cki, b=ok_res, offset=u + 'lp')
     fb.label(u + 'leg')
+    if 'front_budget' in helpers:
+        fb.op('JTrue', cond=at_war, offset=u + 'fcok')
+        pfc = fb.reg(cx.t('i32'))
+        fb.op('Call3', dst=pfc, fun=helpers['front_budget'], arg0=fac, arg1=xf, arg2=b.const('i32', 0))
+        fb.op('JSLte', a=pfc, b=b.const('i32', 0), offset=u + 'lp')
+        fb.label(u + 'fcok')
     fb.op('Mov', dst=xlr, src=b.call('ent.Entity.get_lifeRatio', xe))
     # Actionability (`act_ok`): 1 if base is within FRONT_R, or damaged remembered front, or village within FRONT_R.
     fb.op('Mov', dst=act_ok, src=b.const('i32', 0))

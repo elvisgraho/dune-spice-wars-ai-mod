@@ -569,6 +569,17 @@ def build_dip_answer(cx, helpers, new_ids, act):
             b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, T_ANS), fb.dyn(sf),
                    fb.dyn(fb.string('accepted' if row_act == 'confirm' else 'declined')))
             b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, T_ANSF), fb.dyn(sf), fb.dyn(af))
+            if row_act == 'confirm' and 'rep_delta' in helpers:
+                rsk = _uid('rtrd')
+                fb.op('JNull', reg=stl, offset=rsk + 'go')
+                fb.op('JEq', a=b.call('String.__compare', fb.string('ForcePeace'), fb.dyn(b.call('$Std.string', stl))),
+                      b=b.const('i32', 0), offset=rsk)
+                fb.label(rsk + 'go')
+                rbf = _false(fb, cx)
+                rv = fb.reg(cx.t('void'))
+                fb.op('Call4', dst=rv, fun=helpers['rep_delta'], arg0=af, arg1=sf, arg2=b.const('f64', 10), arg3=rbf)
+                fb.op('Call4', dst=rv, fun=helpers['rep_delta'], arg0=sf, arg1=af, arg2=b.const('f64', 10), arg3=rbf)
+                fb.label(rsk)
         fb.label(skip)
         fb.end_try(g2)
 
@@ -627,6 +638,13 @@ def build_dip_break(cx, helpers, new_ids):
     ri = _result(fb, cx, res)
     _log_ev(fb, b, cx, helpers, 'dbrk', [('f', fb.get(2, 'kind')), ('to', fb.get(3, 'kind')), ('k', 1), ('r', ri),
                                          ('st0', st0), ('st1', st1)])
+    if 'rep_delta' in helpers:
+        rbs = _uid('rbrk')
+        fb.op('JNotEq', a=ri, b=_const_i32(fb, cx, 1), offset=rbs)
+        rbt = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=rbt, value=True)
+        fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['rep_delta'], arg0=3, arg1=2, arg2=b.const('f64', -20), arg3=rbt)
+        fb.label(rbs)
     fb.end_try(g2)
     fb.label('ret')
     fb.op('Ret', ret=res)
@@ -640,10 +658,16 @@ def build_dip_war(cx, helpers, new_ids):
     tid, args, ret_t, fb, b = _shell(cx, WAR)
     st0, st1 = _nul(fb, cx.t('String')), _nul(fb, cx.t('String'))
     hold = _holders(fb, cx)
+    had_t = _false(fb, cx)
     res = fb.reg(ret_t)
     g = fb.try_()
     _status(fb, b, cx, st0, 1, 2)
     _context(fb, b, cx, hold, 1)
+    for tnm in ('ImproveRelations', 'TradeAgreement', 'PoliticalAgreement', 'ResearchAgreement'):
+        tsk = _uid('wht')
+        fb.op('JFalse', cond=b.call('logic.state.DiplomacyManager.hasTreatyWith', 0, fb.string(tnm), 1, 2), offset=tsk)
+        fb.op('Bool', dst=had_t, value=True)
+        fb.label(tsk)
     fb.end_try(g)
     _call_orig(fb, res, tid, len(args))
     g2 = fb.try_()
@@ -651,6 +675,11 @@ def build_dip_war(cx, helpers, new_ids):
     ri = _result(fb, cx, res)
     _log_ev(fb, b, cx, helpers, 'dwar', [('f', fb.get(1, 'kind')), ('to', fb.get(2, 'kind')), ('r', ri), ('st0', st0),
                                          ('st1', st1), ('gr', hold['gr']), ('gt', hold['gt'])])
+    if 'rep_war' in helpers:
+        rws = _uid('rwar')
+        fb.op('JNotEq', a=ri, b=_const_i32(fb, cx, 1), offset=rws)
+        fb.op('Call3', dst=fb.reg(cx.t('void')), fun=helpers['rep_war'], arg0=1, arg1=2, arg2=had_t)
+        fb.label(rws)
     fb.end_try(g2)
     fb.label('ret')
     fb.op('Ret', ret=res)
@@ -674,6 +703,11 @@ def build_dip_treaty(cx, helpers, new_ids):
     _status(fb, b, cx, st1, 2, 3)
     _log_ev(fb, b, cx, helpers, 'dtrt', [('f', fb.get(2, 'kind')), ('to', fb.get(3, 'kind')), ('k', 1), ('re', re),
                                          ('st0', st0), ('st1', st1)])
+    if 'rep_treaty' in helpers:
+        rts = _uid('rtrt')
+        fb.op('JTrue', cond=re, offset=rts)
+        fb.op('Call3', dst=fb.reg(cx.t('void')), fun=helpers['rep_treaty'], arg0=2, arg1=3, arg2=1)
+        fb.label(rts)
     fb.end_try(g2)
     fb.label('ret')
     fb.op('Ret', ret=res)

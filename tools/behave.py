@@ -60,6 +60,12 @@ from rules.deployunits import build_deployunits
 from rules.shipbrain import build_ship_ability_gate, build_ship_tick
 from rules.peace import build_force_peace, build_peace_gate, build_treaty_scope
 from rules.standpact import build_stand_pact
+from rules.reputation import (
+    build_coop_ally, build_pivot_state, build_rep_council, build_rep_delta,
+    build_rep_tick, build_rep_treaty, build_rep_war, build_trust_ok, build_war_active,
+)
+from rules.frontcap import build_front_budget, build_front_peace, build_spare_pw
+from rules.armyclaims import build_bk_divert
 from rules.dipobs import build_dip_observer
 from rules.offercap import build_offer_cap
 from rules.trade import build_spice_hold, build_trade
@@ -200,6 +206,7 @@ def _install(cx, helpers, new_ids):
     new_ids.add(helpers['leave'])
     busy.update(fix_micro_inputs(cx, helpers, new_ids))  # rules/micro.py: vanilla micro re-sends every tick
     pw = build_pw(cx)
+    helpers['pw'] = pw
     threat = build_threat(cx, pw)
     helpers['threat'] = threat  # first: the launch gate's `sfc` row reads it (rules/siege.py); the Annex value's missing ring village under at-war threat (rules/annex/valuation.py)
     neutral = build_neutral(cx, pw)
@@ -260,6 +267,7 @@ def _install(cx, helpers, new_ids):
     helpers['ddhold'] = build_ddclean(cx, strict=True, threat=threat)  # ... strict: Annex hold, launch-gate tries
     new_ids.update({helpers['ddclean'], helpers['ddhold']})
     home = build_home(cx, pw, land)
+    helpers['home'] = home
     homeown = build_home(cx, pw, land, own=True)
     helpers['fopen'] = build_fopen(cx, helpers)  # rules/fopen.py: Fremen opening scout hold (read by the launch gate)
     new_ids.add(helpers['fopen'])
@@ -363,8 +371,6 @@ def _install(cx, helpers, new_ids):
                         short, neutral, threat)
     report.update(strat_levers(cx, new_ids))
     stance = build_pair_stance(cx)  # rules/pairs.py: the directed pair reading (leader / member / held siege); the war producers read it too
-    dmz = build_dmz(cx, helpers, fpow, defend, stance)  # rules/dmz.py: border observation, truce-break proposal
-    pguard = build_pguard(cx, helpers, fpow, defend, pw, stance)  # rules/dmz.py: truce-break proposal over our next Annex
     helpers['peace_hold'] = build_peace_hold(cx, helpers)  # rules/peacepledge.py: unified pair-protection lookup (read by roleplay.aimod_rpban)
     helpers['peace_activate'] = build_peace_activate(cx, helpers)  # rules/peacepledge.py: immediate activation on incoming truce confirm (peace.py)
     new_ids.update({helpers['peace_hold'], helpers['peace_activate']})
@@ -372,6 +378,27 @@ def _install(cx, helpers, new_ids):
     helpers['rpban'] = build_roleplay_ban(cx, helpers)  # orders may ask before the first pair tick
     helpers['rpadv'] = build_roleplay_adv(cx, helpers)  # rules/roleplay.py: the adviser's ban list entry (after rpon: it calls it)
     new_ids.update({helpers['rpban'], helpers['rpon'], helpers['rpadv']})
+    # Step 31b: observable reputation, cooperation, timed silent pivots, and unified front-capacity budget (built before all consumers)
+    helpers['war_active'] = build_war_active(cx)
+    helpers['coop_ally'] = build_coop_ally(cx)
+    helpers['spare_pw'] = build_spare_pw(cx, helpers)
+    helpers['front_budget'] = build_front_budget(cx, helpers)
+    helpers['trust_ok'] = build_trust_ok(cx, helpers)
+    helpers['pivot_state'] = build_pivot_state(cx, helpers)
+    helpers['rep_delta'] = build_rep_delta(cx)
+    helpers['rep_war'] = build_rep_war(cx)
+    helpers['rep_treaty'] = build_rep_treaty(cx)
+    helpers['rep_council'] = build_rep_council(cx)
+    rep_tick = build_rep_tick(cx, helpers)
+    front_peace = build_front_peace(cx, helpers, stance)
+    new_ids.update({
+        helpers['war_active'], helpers['coop_ally'], helpers['spare_pw'], helpers['front_budget'],
+        helpers['trust_ok'], helpers['pivot_state'], helpers['pivot_update'], helpers['rep_delta'],
+        helpers['rep_war'], helpers['rep_treaty'], helpers['rep_council'], rep_tick, front_peace,
+        build_bk_divert(cx),
+    })
+    dmz = build_dmz(cx, helpers, fpow, defend, stance)  # rules/dmz.py: border observation, truce-break proposal
+    pguard = build_pguard(cx, helpers, fpow, defend, pw, stance)  # rules/dmz.py: truce-break proposal over our next Annex
     pwake = build_pair_wake(cx)  # rules/pairs.py: wake records of refused actions
     new_ids.update({stance, pwake})
     build_cg_war(cx, helpers, stance, fpow, new_ids)  # rules/cgwar.py: what a war is worth to us (the Diplomatic Congresses vote reads it)
@@ -551,7 +578,7 @@ def _install(cx, helpers, new_ids):
         *build_op_test(cx, helpers, new_ids),
         *build_goals(cx, helpers, new_ids),
         # 3. Diplomacy, economy, victory, and pair-decision producers (trtick reconciles commands ahead of autonomous trading)
-        ptick, ttick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, spact,
+        ptick, ttick, rep_tick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, front_peace, spact,
         *trtick, bmarket, poih,
         # 4. Pair decisions (one diplomatic decision per pair, after every producer above)
         pdec,

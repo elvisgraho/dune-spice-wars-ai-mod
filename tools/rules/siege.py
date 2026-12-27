@@ -1,6 +1,7 @@
 """Vanilla siege and order inputs: turret/third-party-aware power reports, bunker target score, siege launch gate
 (defend / bunker / annex-spacing), discovery gate, busy-siege null fix."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.annex.pick import build_nea_clear, build_nea_fail
 from rules.annex.supplyblock import get_vsup_1hop
 from rules.armyclaims import _bk_split, _bk_target
 from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_budgets, annex_now
@@ -358,6 +359,9 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     bunker village); when that call created an order on the target (not NoAvailableArmy / NotEnoughArmies) its time is
     recorded (map 'alaunch'; the bunker skips a village launched less than RETRY s ago, the scoring wrapper drops it)."""
     v1hop = get_vsup_1hop(cx, helpers, land, new_ids)
+    nea_clear, nea_fail = build_nea_clear(cx), build_nea_fail(cx)
+    if new_ids is not None:
+        new_ids.update({nea_clear, nea_fail})
     orig = cx.fn('logic.ai.AIMilitary.tryArmyAction')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
@@ -954,6 +958,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.label('asd_set')
     b.call('haxe.ds.ObjectMap.set', asd, fb.dyn(s_e3), fb.dyn(now3))
     fb.label('asd_no')
+    fb.op('Call2', dst=void, fun=nea_clear, arg0=b.field(b.field(0, 'controller'), 'owner'), arg1=s_e3)
     # an Annex on an uncontested ring village: count it (the ring hold ends after DD_TRIES: resistance)
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='rec_done')
     rz = b.call('ent.Entity.get_zone', s_e3)
@@ -991,6 +996,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     # NoAvailableArmy, not this target's fault (new spawns must find every target open; no tension drop either)
     ffac = b.field(b.field(0, 'controller'), 'owner')
     fb.op('JNull', reg=ffac, offset='rec_done')
+    fb.op('Call3', dst=void, fun=nea_fail, arg0=ffac, arg1=s_e3, arg2=1)
     # ... nor when vanilla's idle list for this launch was empty (map `sidle`, set by the pick-life getUnits wrapper:
     # NoAvailableArmy): every faction's first target was blocked 120 s at 00:14, the opening Annexes waited to 02:14
     # ... nor when that list held only a few of our free armies (NotEnoughArmies with 1 idle while the rest spawned /

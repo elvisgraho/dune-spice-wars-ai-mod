@@ -22,29 +22,93 @@ def _bk_partner(fb, b, cx, fac, e, yes):
     fb.label(no)
 
 
-def _bk_split(fb, b, cx, fac, owner, yes, no):
-    """Jump to `yes` when `owner` (a Faction register) is fac's base-kill target (rules/victory.py, fac's own level >= 1)
-    and another faction (not fac, not the target) is publicly at war with it: the army is pulled several ways (BK_SPLIT);
-    else to `no`. Only the war status is read, never another faction's plan (its private decision). Used by the siege
-    sizing (siege.py), the forecast's their side (forecast.py) and the home need (world.aimod_home)."""
-    bkt = _bk_target(fb, b, cx, fac, no)
-    fb.op('JNull', reg=owner, offset=no)
-    fb.op('JNotEq', a=bkt, b=owner, offset=no)
+def build_bk_divert(cx):
+    """aimod_bk_divert(fac: ent.Faction, owner: ent.Faction) -> bool: True when `owner` is `fac`'s base-kill target
+    and a living third party publicly at war with `owner` is applying real military pressure: either proven public
+    active war contact (`aimod_war_active(pfx, owner)` <= 120s) OR FoW-safe visible combat/incursion
+    (`Entity.isVisibleForFaction(a, fac)`): visible `pfx` fighting/sieging in `owner` zone, visible `owner`
+    fighting/sieging in `pfx` zone, or >= 2 visible `pfx` combat armies inside `owner` zones. Cached on `cx.__dict__`."""
+    fid = cx.__dict__.get('_bk_divert_fid')
+    if fid is not None:
+        return fid
+    from rules.reputation import build_war_active
+    wact_fn = build_war_active(cx)
+    i32 = cx.t('i32')
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Faction')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    bkt = _bk_target(fb, b, cx, 0, 'end')
+    fb.op('JNotEq', a=bkt, b=1, offset='end')
     pst = _state(fb, b, cx)
+    fb.op('JNull', reg=pst, offset='end')
     pfs = b.cast(fb.get(pst, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=pfs, offset=no)
-    pk = fb.reg(cx.t('i32'))
+    fb.op('JNull', reg=pfs, offset='end')
+    pk, ai, oi, vis_in = (fb.reg(i32) for _ in range(4))
+    wa = fb.reg(cx.t('bool'))
+    ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=pk, src=b.const('i32', 0))
-    lp = _uid('bks')
-    b.loop_head(lp)
-    fb.op('JSGte', a=pk, b=b.field(pfs, 'length'), offset=no)
-    pfx = b.cast(b.call('hl.types.ArrayObj.getDyn', pfs, pk), 'ent.Faction')
+    b.loop_head('lp')
+    fb.op('JSGte', a=pk, b=b.field(pfs, 'length'), offset='end')
+    pfx = b.as_a(b.call('hl.types.ArrayObj.getDyn', pfs, pk), 'ent.Faction', 'nx')
+    fb.op('JEq', a=pfx, b=0, offset='nx')
+    fb.op('JEq', a=pfx, b=1, offset='nx')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', pfx), offset='nx')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', pst, pfx, 1), offset='nx')
+    fb.op('Call2', dst=wa, fun=wact_fn, arg0=pfx, arg1=1)
+    fb.op('JTrue', cond=wa, offset='yes')
+    # FoW-safe visible combat/incursion by pfx inside owner's zones
+    fb.op('Mov', dst=vis_in, src=b.const('i32', 0))
+    parr, plen = _my_armies(fb, b, pfx, 'chk_own')
+    pa = _army_loop(fb, b, parr, plen, ai, 'plp', 'chk_own')
+    fb.op('JNotNull', reg=b.field(pa, 'harvestComponent'), offset='plp')
+    fb.op('Mov', dst=ae, src=pa)
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ae, 0), offset='plp')
+    pz = b.call('ent.Entity.get_zone', ae)
+    fb.op('JNull', reg=pz, offset='plp')
+    fb.op('JNotEq', a=b.field(pz, 'owner'), b=1, offset='plp')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='yes')
+    fb.op('JNotNull', reg=b.field(pa, 'occupiedStructure'), offset='yes')
+    fb.op('Incr', dst=vis_in)
+    fb.op('JSGte', a=vis_in, b=b.const('i32', 2), offset='yes')
+    fb.op('JAlways', offset='plp')
+    # FoW-safe visible fighting/sieging by owner inside pfx's zones
+    fb.label('chk_own')
+    oarr, olen = _my_armies(fb, b, 1, 'nx')
+    oa = _army_loop(fb, b, oarr, olen, oi, 'olp', 'nx')
+    fb.op('JNotNull', reg=b.field(oa, 'harvestComponent'), offset='olp')
+    fb.op('Mov', dst=ae, src=oa)
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ae, 0), offset='olp')
+    oz = b.call('ent.Entity.get_zone', ae)
+    fb.op('JNull', reg=oz, offset='olp')
+    fb.op('JNotEq', a=b.field(oz, 'owner'), b=pfx, offset='olp')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='yes')
+    fb.op('JNotNull', reg=b.field(oa, 'occupiedStructure'), offset='yes')
+    fb.op('JAlways', offset='olp')
+    fb.label('nx')
     fb.op('Incr', dst=pk)
-    fb.op('JNull', reg=pfx, offset=lp)
-    fb.op('JEq', a=pfx, b=fac, offset=lp)
-    fb.op('JEq', a=pfx, b=owner, offset=lp)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', pst, pfx, owner), offset=lp)
-    fb.op('JAlways', offset=yes)
+    fb.op('JAlways', offset='lp')
+    fb.label('yes')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_bk_divert_fid'] = fid
+    return fid
+
+
+def _bk_split(fb, b, cx, fac, owner, yes, no):
+    """Jump to `yes` when `owner` is `fac`'s base-kill target and a living third party is applying real public or
+    FoW-visible military pressure on `owner` (`aimod_bk_divert`), else to `no`. Used by `siege.py`, `forecast.py`,
+    and `world.aimod_home`."""
+    r = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=r, fun=build_bk_divert(cx), arg0=fac, arg1=owner)
+    fb.op('JTrue', cond=r, offset=yes)
+    fb.op('JAlways', offset=no)
 
 
 EMERG_UNTIL = 'emu'  # army -> game time its emergency owner holds it until (the one record; readers: _emerg_held)

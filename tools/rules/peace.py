@@ -307,6 +307,10 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_PARTNER), offset='siege')
     # Never auto-confirm a coalition truce while holding an active Military siege order (`psh`) on sender.
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), offset='siege')
+    if 'trust_ok' in helpers:
+        ptok = fb.reg(cx.t('bool'))
+        fb.op('Call3', dst=ptok, fun=helpers['trust_ok'], arg0=fac, arg1=sender, arg2=b.const('i32', 3))
+        fb.op('JFalse', cond=ptok, offset='siege')
     # exactly the intended pact on both sides, nothing else; a bundle, a third treaty or another kind gets the general
     # evaluation: vanilla's value judgement and its upkeep-trait refusal (review: confirmTrade paid any demand bundled
     # with the truce, and the shortcut skipped the upkeep refusal)
@@ -344,7 +348,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.label('sgp')
     # Protect direct occupations and Engage/Action orders unless peace with this sender relieves our own siege.
     hv = b.cast(b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), 'ent.Structure')
-    fb.op('JNull', reg=hv, offset='dmz_chk')
+    fb.op('JNull', reg=hv, offset='trust_chk')
     # the held order (row fields sa / ph): the Military order on hv in Engage / Action that aimod_pstance found (a
     # structure may carry several; the first one). Its own trap: a failed read leaves them null / -1, never the refusal.
     sa, ph = fb.reg(cx.t('dyn')), fb.reg(cx.t('i32'))
@@ -386,6 +390,25 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
                                           ('tgt', hv), ('sa', sa), ('ph', ph), ('nt', nm)])
     fb.op('JAlways', offset='end')
+    # Anti-sucker defense: refuse bare incoming Normal truce from an untrusted / recent betrayer unless `pbs` or `spare_pw < 0`.
+    fb.label('trust_chk')
+    if 'trust_ok' in helpers:
+        tstl = fb.get(trade, 'style')
+        fb.op('JNull', reg=tstl, offset='tr_st_ok')
+        fb.op('JNotEq', a=b.call('String.__compare', fb.string('Normal'), fb.dyn(b.call('$Std.string', tstl))),
+              b=b.const('i32', 0), offset='dmz_chk')
+        fb.label('tr_st_ok')
+        exact_pact('dmz_chk')
+        ttok = fb.reg(cx.t('bool'))
+        fb.op('Call3', dst=ttok, fun=helpers['trust_ok'], arg0=fac, arg1=sender, arg2=b.const('i32', 0))
+        fb.op('JTrue', cond=ttok, offset='dmz_chk')
+        tmu = b.field(fac, 'tradeManager')
+        fb.op('JNull', reg=tmu, offset='end')
+        fb.op('Bool', dst=done, value=True)
+        fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tmu, sender))
+        _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
+                                              ('why', 'untrusted'), ('nt', nm)])
+        fb.op('JAlways', offset='end')
     # DMZ border-conflict guard (PLAN-CONSISTENCY §1D): before delegating an ordinary voluntary incoming
     # ImproveRelations offer (pure or mixed bundle) to vanilla, refuse when fresh DMZ observations show an active
     # border trigger with viable force and no emergency need for peace (prevents accepting peace then slamming into
@@ -473,6 +496,18 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('JNotEq', a=b.call('String.__compare', fb.string('Normal'), fb.dyn(b.call('$Std.string', pstl2))),
           b=b.const('i32', 0), offset='end')
     fb.label('pt_st_ok')
+    if 'pivot_state' in helpers:
+        pvst = fb.reg(cx.t('i32'))
+        fb.op('Call2', dst=pvst, fun=helpers['pivot_state'], arg0=fac, arg1=sender)
+        fb.op('JNotEq', a=pvst, b=b.const('i32', 1), offset='pt_npiv')
+        tmpv = b.field(fac, 'tradeManager')
+        fb.op('JNull', reg=tmpv, offset='end')
+        fb.op('Bool', dst=done, value=True)
+        fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tmpv, sender))
+        _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
+                                              ('why', 'pivot'), ('nt', nm)])
+        fb.op('JAlways', offset='end')
+        fb.label('pt_npiv')
     for mname, key_r in ((V_TGT, fac), (V_TGT2, fac)):
         sk_ = _uid('ptk')
         mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(key_r))

@@ -339,6 +339,8 @@ def build_council_close(cx, helpers, new_ids):
     fb.op('JAlways', offset='cc_v')
     fb.label('cc_plg')
     emit_pledge_close(fb, b, cx, helpers, n, lr, facs2, nf2)
+    if 'rep_council' in helpers:
+        fb.op('Call3', dst=fb.reg(cx.t('void')), fun=helpers['rep_council'], arg0=st2, arg1=lr, arg2=facs2)
     fb.label('cc_end')
     fb.end_try(g2)
     fb.label('ret')

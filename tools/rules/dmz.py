@@ -389,6 +389,10 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     # Harkonnen over 2 border villages mid-campaign, match 2026-10-24 16:05); the pair stance reads the partner from
     # public war status only (it also holds a pact we offered)
     _stance_partner(fb, b, cx, stance, fac, e, 'f')
+    if 'pivot_state' in helpers:
+        dpiv = fb.reg(cx.t('i32'))
+        fb.op('Call2', dst=dpiv, fun=helpers['pivot_state'], arg0=fac, arg1=e)
+        fb.op('JEq', a=dpiv, b=b.const('i32', 1), offset='f')
     dfs = fb.reg(cx.t('ent.Structure'))
     fb.op('Call1', dst=dfs, fun=defend, arg0=fac)
     fb.op('JNotNull', reg=dfs, offset='f')
@@ -397,8 +401,20 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JFalse', cond=fremen, offset='bq')
     fb.op('Mov', dst=q, src=_ratio(fb, b, DMZ_B_FREMEN))
     fb.label('bq')
+    if 'coop_ally' in helpers:
+        dcoop = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=dcoop, fun=helpers['coop_ally'], arg0=fac, arg1=e)
+        fb.op('JFalse', cond=dcoop, offset='ncoop')
+        fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, 1.4))
+        fb.op('JSGte', a=n, b=b.const('i32', DMZ_PEACE + 2), offset='ncoop')
+        fb.op('JSLt', a=enc, b=b.const('i32', 2), offset='f')
+        fb.label('ncoop')
     fb.op('Mul', dst=q, a=q, b=ep)
     fb.op('JSLt', a=mp, b=q, offset='f')
+    if 'front_budget' in helpers:
+        dfc = fb.reg(cx.t('i32'))
+        fb.op('Call3', dst=dfc, fun=helpers['front_budget'], arg0=fac, arg1=e, arg2=b.const('i32', 0))
+        fb.op('JSLte', a=dfc, b=b.const('i32', 0), offset='f')
     # Defer proposal until after scanning all factions: rank enclaves ahead of plain border villages, tie-break by weaker rival.
     fb.op('Mul', dst=sc, a=enc, b=b.const('i32', 100))
     fb.op('Add', dst=sc, a=sc, b=n)
@@ -545,6 +561,21 @@ def build_pguard(cx, helpers, fpow, defend, pw, stance):
     fb.op('Mul', dst=q, a=el, b=_ratio(fb, b, PG_LOCAL))
     fb.op('JSLt', a=ml, b=q, offset='v')
     _stance_partner(fb, b, cx, stance, fac, e, 'v')  # never against a base-kill partner
+    if 'pivot_state' in helpers:
+        ppiv = fb.reg(cx.t('i32'))
+        fb.op('Call2', dst=ppiv, fun=helpers['pivot_state'], arg0=fac, arg1=e)
+        fb.op('JEq', a=ppiv, b=b.const('i32', 1), offset='v')
+    if 'coop_ally' in helpers:
+        pcoop = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=pcoop, fun=helpers['coop_ally'], arg0=fac, arg1=e)
+        fb.op('JFalse', cond=pcoop, offset='pg_nc')
+        fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, 1.4))
+        fb.op('JSLt', a=ml, b=q, offset='v')
+        fb.label('pg_nc')
+    if 'front_budget' in helpers:
+        pfc = fb.reg(cx.t('i32'))
+        fb.op('Call3', dst=pfc, fun=helpers['front_budget'], arg0=fac, arg1=e, arg2=b.const('i32', 0))
+        fb.op('JSLte', a=pfc, b=b.const('i32', 0), offset='v')
     # a PROPOSAL (rules/pairs.py PK_GUARD, with the village): the pair decision checks the engine's legality (peace
     # grace, tribute, resources, units in E's land, shuttle), the wake records and the other proposals for the pair
     propose(fb, b, cx, fac, e, PK_GUARD, t, village=ve)

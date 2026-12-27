@@ -581,6 +581,10 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     fb.op('Mov', dst=why, src=fb.string('war'))
     fb.op('JAlways', offset='act')
     fb.label(nwi)
+    if 'trust_ok' in helpers:
+        fb.op('Mov', dst=why, src=fb.string('untrusted'))
+        fb.op('Call3', dst=agr, fun=helpers['trust_ok'], arg0=fac, arg1=sender, arg2=b.const('i32', 1))
+        fb.op('JFalse', cond=agr, offset='act')
     # an Agreement while Authority-bound (auth_bound): relax for non-leader Trade/Political Agreement when Authority net
     # comfortably covers upkeep (`>= TR_IN_AGR_AUP`) and no campaign foothold (`FOOT_ANNEX` / active `DENY`) waits on it
     upkeep_free(fb, b, cx, fac, sender, 'end')

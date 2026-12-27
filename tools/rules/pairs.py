@@ -23,15 +23,12 @@ from rules.paircost import (  # noqa: F401  re-exported to bkill / peace / stand
     PD_WAR_RETRY, _add_qty, _pact_quote, _skip_trade_draft, _war_cost, _war_funds_payable, _war_quote, _war_wake_ok,
 )
 
-PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND, PK_PLEDGE = 1, 2, 3, 4, 5, 6, 7, 8
+PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND, PK_PLEDGE, PK_CONSOL = 1, 2, 3, 4, 5, 6, 7, 8, 9
 SITE_KINDS = (PK_DMZ, PK_GUARD, PK_FORCE)
 PK_NAME = {PK_DMZ: 'dmz', PK_GUARD: 'pguard', PK_BKWAR: 'bk', PK_TRUCE: 'coalition', PK_FORCE: 'force', PK_BREAK: 'break',
-           PK_STAND: 'stand', PK_PLEDGE: 'pledge'}
+           PK_STAND: 'stand', PK_PLEDGE: 'pledge', PK_CONSOL: 'consol'}
 SP_FLOOR = 'spfl'  # faction -> the Influence its Standing pact proposal keeps (rules/standpact.py writes it, the dispatcher reads it)
 PD_EVICT_T = 20    # s: evict a blocking army from a peace partner's zone at most this often per army
-PK_BK2_ETA = 45.0        # days: max finish ETA for a secondary target (`V_TGT2`) war during an all-in PLAN_LEVEL >= 2 campaign
-PK_BK2_MIN_ARMIES = 10   # min living combat armies to open a secondary-target (`V_TGT2`) war during PLAN_LEVEL >= 2
-PK_BK2_SPARE = 3         # min living combat armies with fresh SPARE_ARMY stamp to open a 2nd-front war during PLAN_LEVEL >= 2
 PW_STALL_S = 300.0       # s: primary campaign stall age (PHASE != 2) allowing war on a Hegemony-leading rival despite plan_wait
 PW_OVERMATCH = 1.8       # combat power ratio (mp >= ep * PW_OVERMATCH) bypassing stalled plan_wait on a Hegemony-leading rival
 WAR, TRUCE, FORCE = 0, 1, 2      # action classes: one wake record per pair and class
@@ -424,7 +421,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     fb.op('Call2', dst=mp, fun=fpow, arg0=fac, arg1=fac)
     rsv = inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64')))  # the council reserve (0: none), read once per pass
     break_peer = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, BREAK_TARGET), fb.dyn(fac))
-    kinds = (PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND)
+    kinds = (PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND, PK_CONSOL)
     pp = {k: _pair_map(fb, b, cx, f'pp{k}', fac) for k in kinds}
     pwk = {c: _pair_map(fb, b, cx, f'pw{c}', fac) for c in (WAR, TRUCE, FORCE)}
     pfn = {c: _pair_map(fb, b, cx, f'pf{c}', fac) for c in (WAR, TRUCE, FORCE)}
@@ -532,8 +529,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             _log_ev(fb, b, cx, helpers, 'bkill', [('f', f_), ('act', 'war'), ('tgt', to_), ('r', fb.dyn(ri))])
         elif k == PK_TRUCE:
             _log_ev(fb, b, cx, helpers, 'bkill', [('f', f_), ('act', 'truce'), ('to', to_), ('r', fb.dyn(ri))])
-        elif k in (PK_BREAK, PK_STAND, PK_PLEDGE):
-            pass  # the `pdec` row (act truce, why break / stand / pledge) is the record
+        elif k in (PK_BREAK, PK_STAND, PK_PLEDGE, PK_CONSOL):
+            pass  # the `pdec` row (act truce, why break / stand / pledge / consol) is the record
         else:
             _log_ev(fb, b, cx, helpers, 'fpeace', [('f', f_), ('to', to_), ('s', sv), ('r', ri)])
 
@@ -674,6 +671,21 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.op('JAlways', offset=nxt)
         fb.label(ok)
 
+    def front_wait(urg, nxt):
+        if 'front_budget' not in helpers:
+            return
+        fok, flg = _uid('fck'), _uid('fcl')
+        fc = fb.reg(cx.t('i32'))
+        fb.op('Call3', dst=fc, fun=helpers['front_budget'], arg0=fac, arg1=x, arg2=b.const('i32', urg))
+        fb.op('JSGt', a=fc, b=zero, offset=fok)
+        _age(fb, b, cx, lgm, x, t, flg, dst=q)
+        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
+        fb.label(flg)
+        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
+        row('wait', 'front')
+        fb.op('JAlways', offset=nxt)
+        fb.label(fok)
+
     def war(k, nxt):
         fb.op('JTrue', cond=aw, offset=nxt)  # already at war: the proposal is obsolete
         fb.op('JTrue', cond=offer, offset=nxt)  # our own offer to the pair is waiting for its answer
@@ -693,46 +705,23 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.label(free)
         if k == PK_BKWAR:
             fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # only the leader the plan names
-            # Secondary target (`V_TGT2`, x != primary `V_TGT`) during an all-in `PLAN_LEVEL >= 2` campaign: keep the
-            # rear peaceful unless x has an urgent finish ETA (<= PK_BK2_ETA) AND fac has genuine spare army capacity.
-            b2ok, b2wt, b2lg, b2lp, b2dn = (_uid(p_) for p_ in ('b2k', 'b2w', 'b2l', 'b2s', 'b2d'))
+            # Secondary target (`V_TGT2`, x != primary `V_TGT`): gated by unified `aimod_front_budget(FC_URG_SEC)`.
+            b2ok = _uid('b2k')
             b2t1 = _bk_target(fb, b, cx, fac, b2ok)
             fb.op('JEq', a=x, b=b2t1, offset=b2ok)
             _phase0_stall_bypass(fb, b, cx, fac, b2t1, x, t, mp, ep, b2ok)
-            bks.plan_level_below(fb, b, cx, fac, 2, b2ok)
-            fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(fac)), offset=b2wt)
-            b2dv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkd'), fb.dyn(x))
-            fb.op('JNull', reg=b2dv, offset=b2wt)
-            fb.op('SafeCast', dst=q, src=b2dv)
-            fb.op('JSGt', a=q, b=b.const('f64', PK_BK2_ETA), offset=b2wt)
-            b2arr, b2len = _my_armies(fb, b, fac, b2wt)
-            b2i, b2tot, b2sp = (fb.reg(cx.t('i32')) for _ in range(3))
-            fb.op('Mov', dst=b2tot, src=zero)
-            fb.op('Mov', dst=b2sp, src=zero)
-            b2spm = _global_map(fb, b, cx, bks.SPARE_ARMY)
-            b2a = _army_loop(fb, b, b2arr, b2len, b2i, b2lp, b2dn, transported=True)
-            fb.op('JNotNull', reg=b.field(b2a, 'harvestComponent'), offset=b2lp)
-            fb.op('Incr', dst=b2tot)
-            _age(fb, b, cx, b2spm, b2a, t, b2lp, dst=q)
-            fb.op('JSGt', a=q, b=b.const('f64', SPARE_FRESH), offset=b2lp)
-            fb.op('Incr', dst=b2sp)
-            fb.op('JAlways', offset=b2lp)
-            fb.label(b2dn)
-            fb.op('JSLt', a=b2tot, b=b.const('i32', PK_BK2_MIN_ARMIES), offset=b2wt)
-            fb.op('JSGte', a=b2sp, b=b.const('i32', PK_BK2_SPARE), offset=b2ok)
-            fb.label(b2wt)
-            _age(fb, b, cx, lgm, x, t, b2lg, dst=q)
-            fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
-            fb.label(b2lg)
-            b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
-            row('wait', 'plan')
-            fb.op('JAlways', offset=nxt)
+            front_wait(1, nxt)
             fb.label(b2ok)
         else:
+            if 'pivot_state' in helpers:
+                pv = fb.reg(cx.t('i32'))
+                fb.op('Call2', dst=pv, fun=helpers['pivot_state'], arg0=fac, arg1=x)
+                fb.op('JEq', a=pv, b=b.const('i32', 1), offset=nxt)
             plan_wait(nxt)
             bought_wait(nxt)
             reserve_wait(nxt)
             afford_wait(nxt)
+            front_wait(0, nxt)
         wake_ok(WAR, nxt)
         armies_wait(nxt)
         ck =b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, x)
@@ -752,6 +741,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.label(nr)
         fb.op('JNotEq', a=ri, b=b.const('i32', succ), offset=failed)
         wake_clear(WAR)
+        b.call('haxe.ds.ObjectMap.remove', _pair_map(fb, b, cx, 'rep_piv', fac), fb.dyn(x))
         fb.op('JAlways', offset=logged)
         fb.label(failed)
         wake_set(WAR)
@@ -764,7 +754,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     def offer_pact(k, cls, style, nxt):
         fb.op('JFalse', cond=aw, offset=nxt)  # at peace already: nothing to offer
         fb.op('JNull', reg=tm, offset=nxt)
-        if k in (PK_TRUCE, PK_STAND):
+        if k in (PK_TRUCE, PK_STAND, PK_CONSOL):
             # A capture can start between the proposal and this pass. A capital defense uses
             # its own Normal -> Force timeline, never a competing routine pact on the same pair.
             fb.op('JNotNull', reg=hv, offset=nxt)
@@ -785,9 +775,9 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         elif k == PK_PLEDGE:
             pass  # delegated seekTruce overrides leader/stance heuristics
         else:
-            fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # never peace with the plan's target (force, break)
+            fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # never peace with the plan's target (force, break, consol)
         wake_ok(cls, nxt)
-        if k in (PK_TRUCE, PK_BREAK, PK_STAND, PK_PLEDGE):
+        if k in (PK_TRUCE, PK_BREAK, PK_STAND, PK_PLEDGE, PK_CONSOL):
             # an equivalent offer of theirs is already waiting in our requests (sendRes.object = them): the peace gate
             # answers it (accepts a member's / preapproved exact pact), so a second offer of ours would be a double response
             il, idn = _uid('inl'), _uid('ind')
@@ -824,7 +814,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         # (MissingResources), so nothing is sent; one `pdec` act wait why `quote` per PD_LOG s and pair
         pq, pgo = _uid('pqo'), _uid('pqg')
         pquote = _pact_quote(fb, b, cx, tm, fac, x, k == PK_FORCE)
-        if k in (PK_TRUCE, PK_FORCE):
+        if k in (PK_TRUCE, PK_FORCE, PK_CONSOL):
             # Don't spend the capital's emergency budget on an unrelated side war.
             free = _uid('brfree')
             fb.op('JNull', reg=break_peer, offset=free)
@@ -833,6 +823,9 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             _map_val(fb, b, cx, _global_map(fb, b, cx, BREAK_RESERVE), fac, free, dst=reserved)
             fb.op('Add', dst=pquote, a=pquote, b=reserved)
             fb.label(free)
+        if k == PK_CONSOL:
+            fb.op('Add', dst=pquote, a=pquote, b=rsv)
+            fb.op('Add', dst=pquote, a=pquote, b=b.const('f64', 30))
         if k == PK_PLEDGE:  # delegated seekTruce: enforce maxInfluence cap on actual Normal treaty cost
             pc_ok, pc_go = _uid('pco'), _uid('pcg')
             pc_ci, pc_cf = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
@@ -906,6 +899,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             (PK_TRUCE, lambda nx: offer_pact(PK_TRUCE, TRUCE, normal, nx)),
             (PK_BREAK, lambda nx: offer_pact(PK_BREAK, TRUCE, normal, nx)),
             (PK_FORCE, lambda nx: offer_pact(PK_FORCE, FORCE, force, nx)),
+            (PK_CONSOL, lambda nx: offer_pact(PK_CONSOL, TRUCE, normal, nx)),
             (PK_GUARD, lambda nx: war(PK_GUARD, nx)),
             (PK_DMZ, lambda nx: war(PK_DMZ, nx)),
             (PK_STAND, lambda nx: offer_pact(PK_STAND, TRUCE, normal, nx))]
@@ -963,6 +957,23 @@ def _war_ask(fb, b, cx, helpers, wake, dm, succ, fac, victim, stc, t, q, ri, inf
     fb.op('JTrue', cond=ban, offset=banned)
     _plan_hold(fb, b, cx, fac, victim, refuse)  # our plan targets another faction
     _bought_hold(fb, b, cx, _pair_map(fb, b, cx, 'pbk', fac), fac, victim, refuse)  # a peace we bought keeps its purpose
+    if 'pivot_state' in helpers:
+        opiv = fb.reg(cx.t('i32'))
+        fb.op('Call2', dst=opiv, fun=helpers['pivot_state'], arg0=fac, arg1=victim)
+        fb.op('JEq', a=opiv, b=b.const('i32', 1), offset=refuse)
+    if 'front_budget' in helpers:
+        ourg, ofc = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=ourg, src=b.const('i32', 0))
+        ou2, oud = _uid('ou2'), _uid('oud')
+        fb.op('JNotEq', a=_bk_target(fb, b, cx, fac, ou2), b=victim, offset=ou2)
+        fb.op('Mov', dst=ourg, src=b.const('i32', 2))
+        fb.op('JAlways', offset=oud)
+        fb.label(ou2)
+        fb.op('JNotEq', a=_bk_target2(fb, b, cx, fac, oud), b=victim, offset=oud)
+        fb.op('Mov', dst=ourg, src=b.const('i32', 1))
+        fb.label(oud)
+        fb.op('Call3', dst=ofc, fun=helpers['front_budget'], arg0=fac, arg1=victim, arg2=ourg)
+        fb.op('JSLte', a=ofc, b=b.const('i32', 0), offset=refuse)
     off = _uid('oo')
     _age(fb, b, cx, pto, victim, t, off, dst=q)  # our own offer to the pair is waiting for its answer
     fb.op('JSLte', a=q, b=b.const('f64', PD_HOLD), offset=refuse)

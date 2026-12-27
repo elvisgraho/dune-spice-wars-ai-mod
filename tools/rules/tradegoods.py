@@ -689,6 +689,14 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.label('gptr')
     fb.op('JTrue', cond=b.call('logic.state.DiplomacyManager.hasTreatyWith', dm, tname, fac, x), offset='gpl')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='gpl')  # an Agreement needs a Truce (GENERAL: Trade Agreement); resources do not
+    if 'trust_ok' in helpers:
+        gtok = fb.reg(cx.t('bool'))
+        fb.op('Call3', dst=gtok, fun=helpers['trust_ok'], arg0=fac, arg1=x, arg2=b.const('i32', 1))
+        fb.op('JFalse', cond=gtok, offset='gpl')
+    if 'pivot_state' in helpers:
+        gpiv = _i(fb, cx)
+        fb.op('Call2', dst=gpiv, fun=helpers['pivot_state'], arg0=fac, arg1=x)
+        fb.op('JEq', a=gpiv, b=b.const('i32', 1), offset='gpl')
     gwi = _uid('gwi')
     war_intent(fb, b, cx, fac, x, gwi, t)  # rules/pactkeep.py: no agreement with a faction we mean to fight (tdec why war)
     fb.op('Bool', dst=wskip, value=True)
@@ -698,6 +706,17 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.label('gpsc')
     _accept(fb, b, cx, fac, x, acc)
     fb.op('Mul', dst=sc, a=cap, b=acc)
+    if 'coop_ally' in helpers:
+        gca, gck, gcs = fb.reg(cx.t('bool')), _uid('gca'), _uid('gcs')
+        fb.op('Call2', dst=gca, fun=helpers['coop_ally'], arg0=fac, arg1=x)
+        fb.op('JFalse', cond=gca, offset=gck)
+        fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, 1.6))
+        fb.op('JAlways', offset=gcs)
+        fb.label(gck)
+        _map_val(fb, b, cx, _pair_map(fb, b, cx, 'rep_sc', fac), x, gcs, dst=q)
+        fb.op('JSGte', a=q, b=b.const('f64', -25), offset=gcs)
+        fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, 0.5))
+        fb.label(gcs)
     _age(fb, b, cx, cmap, x, t, pc, dst=q)  # we refused its offer lately: a fresh proposal to it comes first
     fb.op('JSGt', a=q, b=b.const('f64', TR_CTR_TTL), offset=pc)
     fb.op('Mul', dst=sc, a=sc, b=b.const('f64', 2))
