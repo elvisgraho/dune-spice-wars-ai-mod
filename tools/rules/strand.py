@@ -72,9 +72,16 @@ def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False)
     else:
         fb.op('Mul', dst=key, a=sd, b=sd)
         fb.op('Call4', dst=lvl, fun=unsafe, arg0=st, arg1=a, arg2=t_false, arg3=nf)
-        fb.op('JSGt', a=lvl, b=b.const('i32', 0 if strict else 1), offset=u + 's')  # overwhelming (strict: contested too): never walk into it
+        fb.op('JSGt', a=lvl, b=b.const('i32', 0 if strict else 2), offset=u + 's')  # strict: safe only; else skip truly unsafe (3), keep h==0 crossed (2) as fallback
         fb.op('JSLte', a=lvl, b=b.const('i32', 0), offset=u + 'f')
+        if not strict:
+            fb.op('JSGt', a=lvl, b=b.const('i32', 1), offset=u + 'cr')
         fb.op('Add', dst=key, a=key, b=b.const('f64', DETOUR * DETOUR))
+        if not strict:
+            from rules.heal.destinations import CROSS_PENALTY
+            fb.op('JAlways', offset=u + 'f')
+            fb.label(u + 'cr')
+            fb.op('Add', dst=key, a=key, b=b.const('f64', CROSS_PENALTY))
         fb.label(u + 'f')
         fb.op('JSGte', a=key, b=bk, offset=u + 's')
         fb.op('Mov', dst=bk, src=key)
@@ -175,9 +182,14 @@ def build_strand(cx, helpers, idle, unsafe):
     nf = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=nf)  # ownerless structure: judged for the army's owner
     fb.op('Call4', dst=lvl, fun=unsafe, arg0=s, arg1=a, arg2=t_false, arg3=nf)
-    fb.op('JSGt', a=lvl, b=b.const('i32', 1), offset='st')  # overwhelming: never walk into it
+    fb.op('JSGt', a=lvl, b=b.const('i32', 2), offset='st')  # truly unsafe (3): never walk into it; h==0 crossed (2) stays fallback
     fb.op('JSLte', a=lvl, b=zi, offset='safe')
+    fb.op('JSGt', a=lvl, b=b.const('i32', 1), offset='st_cr')
     fb.op('Add', dst=key, a=key, b=detour2)
+    fb.op('JAlways', offset='safe')
+    fb.label('st_cr')
+    from rules.heal.destinations import CROSS_PENALTY
+    fb.op('Add', dst=key, a=key, b=b.const('f64', CROSS_PENALTY))
     fb.label('safe')
     fb.op('JSGte', a=key, b=bk, offset='st')
     # a winning candidate with no free cell beside it for this army (common._slot_test) would have its order cancelled
@@ -849,6 +861,14 @@ def build_shuttle_hold(cx, helpers, new_ids):
     so = fb.reg(cx.t('logic.ai.AIOrder'))
     _order_of(fb, b, cx, fac, ue, so, 'allow_w')
     fb.op('JSLt', a=b.field(so, 'phase'), b=b.const('i32', SH_PREPARATION), offset='allow_w')
+    # Never strip an active Resupply (ot=4) order on shuttle refusal/timeout: cancelling freezes the unit in a 2s
+    # re-issue/cancel loop; let vanilla downgrade the step to Walk so it walks home to refill.
+    sot = b.field(so, 'type')
+    fb.op('JNull', reg=sot, offset='h_chk')
+    soix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=soix, value=sot)
+    fb.op('JEq', a=soix, b=b.const('i32', RESUPPLY), offset='allow_w')
+    fb.label('h_chk')
     bad = fb.reg(cx.t('bool'))
     fb.op('CallN', dst=bad, fun=sh_unsafe, args=[fac, sa, so, tx, ty])
     fb.op('JFalse', cond=bad, offset='allow_w')

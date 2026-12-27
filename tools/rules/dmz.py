@@ -31,10 +31,12 @@ whatever E's border count, pressable against a stronger E (strat), and one break
 Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target
+from rules.bkstate import CAMP_BASE, PHASE, SEEN
 from rules.pairs import _pair_map, propose, PK_DMZ, PK_GUARD, ST_PARTNER  # noqa: F401  (strat reads _pair_map from here)
 
 DMZ_OBS_FRESH = DMZ_T * 6  # s (30s): DMZ observation freshness window shared with peace.py
 DMZ_VIABLE_N = 2           # healthy combat armies within FRONT_R of target village for a viable border action
+DMZ_BCAMP_HOLD = 120.0     # s: active/recently-paused Phase >= 1 base-kill campaign suppresses distracting DMZ wars
 
 
 def _borders(fb, b, cx, z, fac, yes):
@@ -261,15 +263,22 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string('Fremen'))), b=b.const('i32', 0), offset='nfr')
     fb.op('Bool', dst=fremen, value=True)
     fb.label('nfr')
-    k, i, n, cap, nz, zi_, enc, j, vcnt, via = (fb.reg(cx.t('i32')) for _ in range(10))
-    mp, ep, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    k, i, n, cap, nz, zi_, enc, j, vcnt, via, wcnt, sc, best_sc = (fb.reg(cx.t('i32')) for _ in range(13))
+    mp, ep, q, best_ep = (fb.reg(cx.t('f64')) for _ in range(4))
     dv = fb.reg(cx.t('ent.Structure'))   # target border/capture village (pdec's `afford` gate)
     dve = fb.reg(cx.t('ent.Structure'))  # enclave village (preferred over non-enclave border villages when enc > 0)
     dve_e, ae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    best_e = fb.reg(cx.t('ent.Faction'))
+    best_v = fb.reg(cx.t('ent.Structure'))
+    fb.op('Null', dst=best_e)
+    fb.op('Null', dst=best_v)
+    fb.op('Mov', dst=wcnt, src=b.const('i32', 0))
+    fb.op('Mov', dst=best_sc, src=b.const('i32', 0))
+    fb.op('Mov', dst=best_ep, src=b.const('f64', 0))
     fb.op('Call2', dst=mp, fun=fpow, arg0=fac, arg1=fac)
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     b.loop_head('f')
-    fb.op('JSGte', a=k, b=b.field(facs, 'length'), offset='end')
+    fb.op('JSGte', a=k, b=b.field(facs, 'length'), offset='fdone')
     e = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, k), 'ent.Faction')
     fb.op('Incr', dst=k)
     fb.op('JNull', reg=e, offset='f')
@@ -390,10 +399,24 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.label('bq')
     fb.op('Mul', dst=q, a=q, b=ep)
     fb.op('JSLt', a=mp, b=q, offset='f')
-    propose(fb, b, cx, fac, e, PK_DMZ, t, village=dv)
+    # Defer proposal until after scanning all factions: rank enclaves ahead of plain border villages, tie-break by weaker rival.
+    fb.op('Mul', dst=sc, a=enc, b=b.const('i32', 100))
+    fb.op('Add', dst=sc, a=sc, b=n)
+    fb.op('JNull', reg=best_e, offset='dmz_pick')
+    fb.op('JSGt', a=sc, b=best_sc, offset='dmz_pick')
+    fb.op('JSLt', a=sc, b=best_sc, offset='f')
+    fb.op('JSGte', a=ep, b=best_ep, offset='f')
+    fb.label('dmz_pick')
+    fb.op('Mov', dst=best_e, src=e)
+    fb.op('Mov', dst=best_v, src=dv)
+    fb.op('Mov', dst=best_sc, src=sc)
+    fb.op('Mov', dst=best_ep, src=ep)
     fb.op('JAlways', offset='f')
-    # war: DMZ on (logged once per DMZ_LOG s per pair)
+    # war: count living at-war rivals (blocks multi-front DMZ declarations), then log DMZ on (once per DMZ_LOG s per pair)
     fb.label('war')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', e), offset='war_nc')
+    fb.op('Incr', dst=wcnt)
+    fb.label('war_nc')
     fb.op('JSLt', a=nz, b=b.const('i32', DMZ_WAR), offset='f')
     lv = b.call('haxe.ds.ObjectMap.get', logm, fb.dyn(e))
     fb.op('JNull', reg=lv, offset='lg')
@@ -405,6 +428,25 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     _log_ev(fb, b, cx, helpers, 'dmz', [('f', fb.get(fac, 'kind')), ('act', 'on'), ('vs', fb.get(e, 'kind')),
                                         ('n', nz), ('nv', n), ('cap', cap), ('enc', enc)])
     fb.op('JAlways', offset='f')
+    fb.label('fdone')
+    # Never open a DMZ war while already at war with any living rival or while an active/recently-paused Phase >= 1
+    # base-kill campaign is bound; emit at most ONE PK_DMZ proposal per pass (prevents simultaneous multi-war explosions).
+    fb.op('JSGt', a=wcnt, b=b.const('i32', 0), offset='end')
+    fb.op('JNull', reg=best_e, offset='end')
+    cbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CAMP_BASE), fb.dyn(fac))
+    fb.op('JNull', reg=cbv, offset='dmz_prop')
+    cbe = b.cast(cbv, 'ent.Entity')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', cbe), offset='dmz_prop')
+    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, PHASE), fb.dyn(cbe))
+    fb.op('JNull', reg=phv, offset='dmz_prop')
+    phi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=phi, src=phv)
+    fb.op('JSLt', a=phi, b=b.const('i32', 1), offset='dmz_prop')
+    _age(fb, b, cx, _global_map(fb, b, cx, SEEN), cbe, t, 'dmz_prop', dst=q)
+    fb.op('JSLt', a=q, b=b.const('f64', 0), offset='dmz_prop')
+    fb.op('JSLte', a=q, b=b.const('f64', DMZ_BCAMP_HOLD), offset='end')
+    fb.label('dmz_prop')
+    propose(fb, b, cx, fac, best_e, PK_DMZ, t, village=best_v)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

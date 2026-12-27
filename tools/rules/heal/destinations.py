@@ -2,6 +2,8 @@
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import gate_site, vanilla_gate
 
+CROSS_PENALTY = 1 << 24  # path-crossed clean (h == 0) refuge: >> max map d^2 + DETOUR^2 (~8e6), << PENALTY (1 << 28)
+
 
 def _pass_cached_f64(fb, b, cx, pass_on, map_name, owner, key_ent, dst, compute_fn):
     """Read or fill f64 register `dst` in the micro-pass cache `map_name` (owner -> key_ent -> f64) when `pass_on` is
@@ -26,13 +28,12 @@ def _pass_cached_f64(fb, b, cx, pass_on, map_name, owner, key_ent, dst, compute_
 def build_unsafe(cx, threat, own, pw, terrain):
     """aimod_unsafe(s, self, sticky, fac) -> judged for s's owner, else fac, else self's owner (an ownerless allied
     sietch: Fremen kept retreating to Karlon in Atreides land, into the fight there, rated safe as owner-less);
-    0 safe, 1 contested: threat(owner, s) > own(owner, s, without self) *
-    (sticky ? STICKY : 1), 2 overwhelming: threat > (own + power of self) * OVERWHELM, or within RALLY_MIN of the
-    owner's running rally's danger structure (map `rly`, `rlyt` within RALLY_HOLD: no heal / flee trip next to it),
-    or when self's straight walk to s passes within CROSS_R of the owner's structure under at-war siege (besieger or
-    occupier at war with the owner, threat within LOCAL >= RALLY_MIN_H), of an at-war faction's village with that much
-    power around it (the walk past an enemy village's militia and guns), or of the rally's danger structure (_crosses; not one
-    self stands within CROSS_R of: that fight is the retreat logic's).
+    0 safe & uncrossed, 1 contested & uncrossed: threat(owner, s) > own(owner, s, without self) *
+    (sticky ? STICKY : 1), 2 path-crossed ONLY with clean destination (h <= 0): self's straight walk to s crosses a
+    besieged own structure, at-war enemy Main Base (90u gun circle when within CROSS_R, CROSS_R beyond), at-war village
+    with threat >= RALLY_MIN_H, or rally danger structure, while s itself has zero hostiles (clean fallback when all
+    uncrossed refuges are blocked), 3 truly unsafe: threat > (own + power of self) * OVERWHELM, within RALLY_MIN of
+    the owner's running rally's danger structure, or path-crossed with hostiles at s (h > 0).
     Single-pass cache (owned and cleared on entry & exit by `_micro_owner`): when `umf[state]` is set and `umt[state]`
     equals `state.time`, reuses `threat(owner, s, SAFE_R)` (`uht`), `threat(owner, ce, LOCAL)` (`uhtl`), and
     `own(owner, s, SAFE_R, null)` (`uho`, only when `self == null` or `getDistTo(self, s) > SAFE_R`) per `(owner, ent)`.
@@ -81,7 +82,7 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.op('JSGt', a=rq, b=b.const('f64', RALLY_HOLD), offset='norly')
     re_ = b.cast(rd, 'ent.Entity')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', s, re_), b=b.const('f64', RALLY_MIN), offset='norly')
-    fb.op('Int', dst=res, ptr=cx.code.add_i32(2).value)
+    fb.op('Int', dst=res, ptr=cx.code.add_i32(3).value)
     fb.op('JAlways', offset='end')
     fb.label('norly')
     # the walk there passes our structure under at-war siege, or the rally's danger structure: through the enemy
@@ -146,7 +147,6 @@ def build_unsafe(cx, threat, own, pw, terrain):
     xfi, xfn, xsi, xsn = (fb.reg(cx.t('i32')) for _ in range(4))
     xf = fb.reg(cx.t('ent.Faction'))
     is_mb = fb.reg(cx.t('bool'))
-    dvx, dvy, dwx, dwy, ddt = (fb.reg(cx.t('f64')) for _ in range(5))
     fb.op('Mov', dst=xfn, src=b.field(xfs, 'length'))
     fb.op('Mov', dst=xfi, src=b.const('i32', 0))
     b.loop_head('xvf')
@@ -174,17 +174,10 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.op('Mov', dst=px, src=b.field(ce, 'posx'))
     fb.op('Mov', dst=py, src=b.field(ce, 'posy'))
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', 1, ce), b=cr, offset='xvcr')
-    # dist(self, ce) <= CROSS_R: skip non-MainBase; for an enemy Main Base only skip when moving away (dot <= 0)
+    # dist(self, ce) <= CROSS_R: skip non-MainBase; for an enemy Main Base only flag if chord enters its 90u gun circle
     fb.op('JFalse', cond=is_mb, offset='xvs')
-    fb.op('Sub', dst=dvx, a=sx, b=ax)
-    fb.op('Sub', dst=dvy, a=sy, b=ay)
-    fb.op('Sub', dst=dwx, a=px, b=ax)
-    fb.op('Sub', dst=dwy, a=py, b=ay)
-    fb.op('Mul', dst=ddt, a=dvx, b=dwx)
-    fb.op('Mul', dst=dwy, a=dvy, b=dwy)
-    fb.op('Add', dst=ddt, a=ddt, b=dwy)
-    fb.op('JSLte', a=ddt, b=b.const('f64', 0), offset='xvs')
-    fb.op('JAlways', offset='cross')
+    _crosses(fb, b, cx, ax, ay, sx, sy, px, py, 90, 'cross')
+    fb.op('JAlways', offset='xvs')
     fb.label('xvcr')
     _crosses(fb, b, cx, ax, ay, sx, sy, px, py, CROSS_R, 'xvh')
     fb.op('JAlways', offset='xvs')
@@ -209,14 +202,17 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.op('Bool', dst=crossed, value=True)
     fb.label('nocross')
     fb.end_try(cguard)
-    fb.op('JFalse', cond=crossed, offset='ncr')
-    fb.op('Int', dst=res, ptr=cx.code.add_i32(2).value)
-    fb.op('JAlways', offset='end')
-    fb.label('ncr')
     rng = b.const('f64', SAFE_R)
     h, m = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _pass_cached_f64(fb, b, cx, pass_on, 'uht', owner, s, h,
                      lambda d: fb.op('Call3', dst=d, fun=threat, arg0=owner, arg1=s, arg2=rng))
+    fb.op('JFalse', cond=crossed, offset='ncr')
+    # Path crossed an enemy/siege/rally: clean refuge (h <= 0 -> 2) stays strictly ahead of hostile-occupied (h > 0 -> 3)
+    fb.op('Int', dst=res, ptr=cx.code.add_i32(2).value)
+    fb.op('JSLte', a=h, b=b.const('f64', 0), offset='end')
+    fb.op('Int', dst=res, ptr=cx.code.add_i32(3).value)
+    fb.op('JAlways', offset='end')
+    fb.label('ncr')
     # m = own * terrain * (sticky ? STICKY : 1) >= 0, so h <= 0 is always safe (res is 0): skip own/terrain/pw
     fb.op('JSLte', a=h, b=b.const('f64', 0), offset='end')
     # When self is null or beyond SAFE_R of s, own(owner, s, SAFE_R, self) == own(owner, s, SAFE_R, null) bit-for-bit;
@@ -254,7 +250,7 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.label('nmb')
     fb.op('Int', dst=res, ptr=cx.code.add_i32(1).value)
     fb.op('JSLte', a=h, b=m2, offset='end')
-    fb.op('Int', dst=res, ptr=cx.code.add_i32(2).value)
+    fb.op('Int', dst=res, ptr=cx.code.add_i32(3).value)
     fb.label('end')
     cost.stop(fb, b, cx, 'hook.unsafe', t0)
     fb.op('Ret', ret=res)
@@ -359,13 +355,18 @@ def _gather_point(fb, b, cx, jf, d, d0, lvl, is_army):
     elsewhere) and the force couldn't regroup."""
     done, hit = _uid('gp'), _uid('gph')
     fb.op('JNull', reg=jf, offset=done)
-    fb.op('JSGt', a=lvl, b=b.const('i32', 1), offset=done)
-    # only the contested detour may have been added (no flee / overwhelming / in-fight / enemy-side penalty)
+    fb.op('JSGt', a=lvl, b=b.const('i32', 2), offset=done)
+    # only the contested detour (lvl 1) or path-crossed clean penalty (lvl 2) may have been added
+    # (no flee / overwhelming / in-fight / enemy-side / guest / noslot penalty)
     lim = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=lim, src=d0)
-    gl = _uid('gpl')
+    gl, gl2 = _uid('gpl'), _uid('gpl2')
     fb.op('JSLt', a=lvl, b=b.const('i32', 1), offset=gl)
+    fb.op('JSGt', a=lvl, b=b.const('i32', 1), offset=gl2)
     fb.op('Add', dst=lim, a=lim, b=b.const('f64', DETOUR * DETOUR))
+    fb.op('JAlways', offset=gl)
+    fb.label(gl2)
+    fb.op('Add', dst=lim, a=lim, b=b.const('f64', CROSS_PENALTY))
     fb.label(gl)
     fb.op('JSGt', a=d, b=lim, offset=done)
     se = fb.reg(cx.t('ent.Entity'))
@@ -414,7 +415,12 @@ def _gather_point(fb, b, cx, jf, d, d0, lvl, is_army):
     fb.op('Add', dst=px, a=px, b=py)
     fb.op('JSGt', a=px, b=b.const('f64', LOCAL * LOCAL), offset=done)
     fb.label(hit)
+    gh2 = _uid('gph2')
+    fb.op('JEq', a=lvl, b=b.const('i32', 2), offset=gh2)
     fb.op('Mov', dst=d, src=b.const('f64', 0))
+    fb.op('JAlways', offset=done)
+    fb.label(gh2)
+    fb.op('Mov', dst=d, src=b.const('f64', CROSS_PENALTY))
     fb.label(done)
 
 
@@ -702,9 +708,14 @@ def safe_heal(cx, unsafe, new_ids, threat_now, own, pw, threat, helpers):
                 fb.label('away')
             fb.op('Call4', dst=lvl, fun=unsafe, arg0=1, arg1=me, arg2=sticky, arg3=jf)
             fb.op('JSLte', a=lvl, b=b.const('i32', 0), offset='ok')
-            fb.op('JSGt', a=lvl, b=b.const('i32', 1), offset='hard')
+            fb.op('JSGt', a=lvl, b=b.const('i32', 1), offset='sh_hi')
             fb.op('Add', dst=d, a=d, b=b.const('f64', DETOUR * DETOUR))  # contested: worth a detour, not a trek
             heal_log('detour', None, None)
+            fb.op('JAlways', offset='ok')
+            fb.label('sh_hi')
+            fb.op('JSGt', a=lvl, b=b.const('i32', 2), offset='hard')
+            fb.op('Add', dst=d, a=d, b=b.const('f64', CROSS_PENALTY))  # path-crossed clean (h == 0): fallback over hostile avoid
+            heal_log('cross', None, None)
             fb.op('JAlways', offset='ok')
             fb.label('hard')
             fb.op('Add', dst=d, a=d, b=b.const('f64', PENALTY))

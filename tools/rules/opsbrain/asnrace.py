@@ -30,6 +30,7 @@ ASN_VAL_T = 'asnvt'    # faction -> f64 game time when checkAssassinationTarget 
 ASN_VAL_TGT = 'asnvf'  # faction -> ent.Faction target validated at ASN_VAL_T (cleared while isAssassinating)
 ASN_VAL_TTL = 20.0     # s: max age of ASN_VAL_T before buying.py waits for a fresh validation pass
 _ASN_BUY_CACHE = {}
+_CELL_CNT_CACHE = {}
 
 
 def _const(cid):
@@ -77,7 +78,48 @@ ASN_CHOAM_NEAR_SH = 0.40    # ... or >= 40% shares when CHOAM ETA is truly immin
 ASN_CHOAM_NEAR_D = 15.0     # days: imminent CHOAM finish window paired with ASN_CHOAM_NEAR_SH
 ASN_KIT_CONFLICT_INTEL = 650.0  # Intel ceiling below which an actively demanded MDefenseSabotage suppresses fresh ASN_TARGET
 ASN_SKIP_BASE_HP = 0.50     # active PLAN_LEVEL >= 2 base-kill target lifeRatio below which fresh Assassination is skipped (Match #59 P0-3)
-ASN_LEAD_MARGIN_D = 10.0    # days: skip launching a new offensive Assassination when own REAL_ETA (`es`) beats target by > 10 d
+ASN_SKIP_BASE_HP_P2 = 0.70  # ... or below 70% HP once bcamp on that SAME target is actively assaulting (PHASE >= 2)
+ASN_LEAD_MARGIN_D = 10.0    # days: skip launching a new 0-cell offensive Assassination when own REAL_ETA (`es`) beats target by > 10 d
+ASN_LEAD_MARGIN_1C_D = 30.0 # days: widened self-ahead margin with 1 planted InfiltrationCell (sunk-cost stickiness)
+ASN_LEAD_MARGIN_2C_D = 50.0 # days: widened self-ahead margin with >= 2 planted InfiltrationCells (still aborts if es < need)
+ASN_CELL_ETA_BONUS = 20.0   # days: fresh-selection ETA credit per planted InfiltrationCell (capped at 3 cells = 60 d)
+
+
+def _get_cell_count_fn(cx, new_ids=None):
+    """Cached standalone HL helper `(fac, tgt) -> i32`: count zones of `tgt` carrying an InfiltrationCell of `fac`."""
+    key = id(cx.code)
+    entry = _CELL_CNT_CACHE.get(key)
+    if entry is not None and entry[0]() is cx.code:
+        return entry[1]
+    i32, ft_f = cx.t('i32'), cx.t('ent.Faction')
+    fb = FB(cx, [ft_f, ft_f], i32)
+    b = B(fb)
+    zi = b.const('i32', 0)
+    cnt = fb.reg(i32)
+    fb.op('Mov', dst=cnt, src=zi)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    za = b.cast(fb.get(1, 'zones', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=za, offset='end')
+    z_i = fb.reg(i32)
+    fb.op('Mov', dst=z_i, src=zi)
+    b.loop_head('zl')
+    fb.op('JSGte', a=z_i, b=b.field(za, 'length'), offset='end')
+    z = b.as_a(b.call('hl.types.ArrayObj.getDyn', za, z_i), 'ent.Zone', 'zn')
+    fb.op('JFalse', cond=b.call('ent.Zone.hasInfiltrationCell', z, 0), offset='zn')
+    fb.op('Incr', dst=cnt)
+    fb.label('zn')
+    fb.op('Incr', dst=z_i)
+    fb.op('JAlways', offset='zl')
+    fb.label('end')
+    fb.end_try(g)
+    fb.op('Ret', ret=cnt)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    _CELL_CNT_CACHE[key] = (weakref.ref(cx.code), fid)
+    return fid
 
 
 def _emit_under_asn(fb, b, fac, yes_lbl):
@@ -93,17 +135,37 @@ def _emit_under_asn(fb, b, fac, yes_lbl):
     fb.label(u)
 
 
-def _emit_self_ahead(fb, b, cx, es, is_accel, tgt_eta, ahead_lbl):
-    """Jump to `ahead_lbl` when our own finite finish ETA (`es`) already comfortably beats `tgt_eta`
-    (`es + ASN_LEAD_MARGIN_D < tgt_eta`, or `V_RESP == 'accelerate'` with `es < tgt_eta`)."""
+def _emit_self_ahead(fb, b, cx, es, is_accel, tgt_eta, ahead_lbl, cells=None, need=None):
+    """Jump to `ahead_lbl` when our own finite finish ETA (`es`) already comfortably beats `tgt_eta`:
+    - 0 cells (`cells is None` or `cells <= 0`): `es + ASN_LEAD_MARGIN_D < tgt_eta`, or `V_RESP == 'accelerate'` with `es < tgt_eta`.
+    - >= 1 planted cell: `es < need` (we finish before the assassination can complete) OR `es + margin < tgt_eta`
+      (`ASN_LEAD_MARGIN_1C_D` for 1 cell, `ASN_LEAD_MARGIN_2C_D` for >= 2 cells); ignores transient `is_accel`."""
     u = _uid('asa')
     fb.op('JSLte', a=es, b=b.const('f64', 0), offset=u)
     fb.op('JSGte', a=es, b=b.const('f64', bks.ETA_MAX), offset=u)
     es_m = fb.reg(cx.t('f64'))
-    fb.op('Add', dst=es_m, a=es, b=b.const('f64', ASN_LEAD_MARGIN_D))
-    fb.op('JSLt', a=es_m, b=tgt_eta, offset=ahead_lbl)
-    fb.op('JFalse', cond=is_accel, offset=u)
-    fb.op('JSLt', a=es, b=tgt_eta, offset=ahead_lbl)
+    if cells is None:
+        fb.op('Add', dst=es_m, a=es, b=b.const('f64', ASN_LEAD_MARGIN_D))
+        fb.op('JSLt', a=es_m, b=tgt_eta, offset=ahead_lbl)
+        fb.op('JFalse', cond=is_accel, offset=u)
+        fb.op('JSLt', a=es, b=tgt_eta, offset=ahead_lbl)
+    else:
+        u0, um = u + 'z', u + 'm'
+        fb.op('JSLte', a=cells, b=b.const('i32', 0), offset=u0)
+        if need is not None:
+            fb.op('JSLt', a=es, b=need, offset=ahead_lbl)
+        fb.op('Mov', dst=es_m, src=b.const('f64', ASN_LEAD_MARGIN_1C_D))
+        fb.op('JSLt', a=cells, b=b.const('i32', 2), offset=um)
+        fb.op('Mov', dst=es_m, src=b.const('f64', ASN_LEAD_MARGIN_2C_D))
+        fb.label(um)
+        fb.op('Add', dst=es_m, a=es, b=es_m)
+        fb.op('JSLt', a=es_m, b=tgt_eta, offset=ahead_lbl)
+        fb.op('JAlways', offset=u)
+        fb.label(u0)
+        fb.op('Add', dst=es_m, a=es, b=b.const('f64', ASN_LEAD_MARGIN_D))
+        fb.op('JSLt', a=es_m, b=tgt_eta, offset=ahead_lbl)
+        fb.op('JFalse', cond=is_accel, offset=u)
+        fb.op('JSLt', a=es, b=tgt_eta, offset=ahead_lbl)
     fb.label(u)
 
 
@@ -260,8 +322,8 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.op('JNull', reg=2, offset='end')
     emit_deescalation_active(fb, b, cx, 1, 'end')
     _emit_under_asn(fb, b, 0, 'end')
-    # P0-3 (Match #59): block buying a fresh Assassination on our active PLAN_LEVEL >= 2 base-kill target
-    # once its active base is already alive below ASN_SKIP_BASE_HP (50% HP).
+    # P0-3 (Match #59) / P1-1 (Match #64): block buying a fresh Assassination on our active PLAN_LEVEL >= 2
+    # base-kill target once its active base is below ASN_SKIP_BASE_HP (50%) or in PHASE >= 2 below 70%.
     bks.plan_level_below(fb, b, cx, 0, 2, 'bk_ok')
     bk_vt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(0))
     fb.op('JNull', reg=bk_vt, offset='bk_ok')
@@ -270,7 +332,14 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', bk_be), offset='bk_ok')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.as_a(bk_be, 'ent.Structure', 'bk_ok')),
           offset='bk_ok')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', bk_be), b=b.const('f64', ASN_SKIP_BASE_HP), offset='end')
+    bk_lr = b.call('ent.Entity.get_lifeRatio', bk_be)
+    fb.op('JSLt', a=bk_lr, b=b.const('f64', ASN_SKIP_BASE_HP), offset='end')
+    fb.op('JSGte', a=bk_lr, b=b.const('f64', ASN_SKIP_BASE_HP_P2), offset='bk_ok')
+    bk_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(bk_be))
+    fb.op('JNull', reg=bk_pv, offset='bk_ok')
+    bk_pi = fb.reg(i32)
+    fb.op('SafeCast', dst=bk_pi, src=bk_pv)
+    fb.op('JSGte', a=bk_pi, b=b.const('i32', 2), offset='end')
     fb.label('bk_ok')
     tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ASN_VAL_T), fb.dyn(0))
     fb.op('JNull', reg=tv, offset='end')
@@ -292,25 +361,11 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.op('JNull', reg=own, offset='ok')  # vanilla Statecraft AI target with no finite finish deadline
     fb.op('JAlways', offset='end')
     fb.label('has_eta')
-    es_b, acc_b = _emit_read_self_race(fb, b, cx, 0)
-    _emit_self_ahead(fb, b, cx, es_b, acc_b, eta, 'end')
     emit_need(fb, b, cx, 0, b.const('f64', 0), need)
-    za = b.cast(fb.get(2, 'zones', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=za, offset='chk_eta')
-    z_i = fb.reg(i32)
     z_cnt = fb.reg(i32)
-    fb.op('Mov', dst=z_i, src=zi)
-    fb.op('Mov', dst=z_cnt, src=zi)
-    b.loop_head('zl')
-    fb.op('JSGte', a=z_i, b=b.field(za, 'length'), offset='z_done')
-    z = b.as_a(b.call('hl.types.ArrayObj.getDyn', za, z_i), 'ent.Zone', 'zn')
-    fb.op('JFalse', cond=b.call('ent.Zone.hasInfiltrationCell', z, 0), offset='zn')
-    fb.op('Incr', dst=z_cnt)
-    fb.op('JSGte', a=z_cnt, b=b.const('i32', 2), offset='z_done')
-    fb.label('zn')
-    fb.op('Incr', dst=z_i)
-    fb.op('JAlways', offset='zl')
-    fb.label('z_done')
+    fb.op('Call2', dst=z_cnt, fun=_get_cell_count_fn(cx, new_ids), arg0=0, arg1=2)
+    es_b, acc_b = _emit_read_self_race(fb, b, cx, 0)
+    _emit_self_ahead(fb, b, cx, es_b, acc_b, eta, 'end', cells=z_cnt, need=need)
     fb.op('JSLte', a=z_cnt, b=zi, offset='chk_eta')
     fb.op('JSLt', a=z_cnt, b=b.const('i32', 2), offset='has_c1')
     fb.op('Add', dst=eta, a=eta, b=b.const('f64', ASN_KEEP_HYST_2C))
@@ -543,16 +598,25 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('JEq', a=rrawi, b=b.const('i32', 0), offset=no_want)
     fb.label(rraw_ok)
     raw_t1 = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(f)), 'ent.Faction')
-    # P0-3 (Match #59): if `raw_t1` (`V_TGT[f]`) is our active PLAN_LEVEL >= 2 base-kill target whose active base is
-    # already alive at < ASN_SKIP_BASE_HP (50% HP), skip it for idle pre-start retention (!has_asn) and fresh selection.
-    bkd_d = _uid('arbkd')
+    # P0-3 (Match #59) / P1-1 (Match #64): if `raw_t1` (`V_TGT[f]`) is our active PLAN_LEVEL >= 2 base-kill target
+    # whose active base is alive below ASN_SKIP_BASE_HP (50%) or actively assaulted (PHASE >= 2) below 70% HP,
+    # skip it for idle pre-start retention (!has_asn) and fresh selection.
+    bkd_d, bkd_hit = _uid('arbkd'), _uid('arbkh')
     fb.op('JNull', reg=raw_t1, offset=bkd_d)
     bks.plan_level_below(fb, b, cx, f, 2, bkd_d)
     bkd_be = bks.camp_base(fb, b, cx, f, raw_t1, bkd_d)
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', bkd_be), offset=bkd_d)
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.as_a(bkd_be, 'ent.Structure', bkd_d)),
           offset=bkd_d)
-    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', bkd_be), b=b.const('f64', ASN_SKIP_BASE_HP), offset=bkd_d)
+    bkd_lr = b.call('ent.Entity.get_lifeRatio', bkd_be)
+    fb.op('JSLt', a=bkd_lr, b=b.const('f64', ASN_SKIP_BASE_HP), offset=bkd_hit)
+    fb.op('JSGte', a=bkd_lr, b=b.const('f64', ASN_SKIP_BASE_HP_P2), offset=bkd_d)
+    bkd_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(bkd_be))
+    fb.op('JNull', reg=bkd_pv, offset=bkd_d)
+    bkd_pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=bkd_pi, src=bkd_pv)
+    fb.op('JSLt', a=bkd_pi, b=b.const('i32', 2), offset=bkd_d)
+    fb.label(bkd_hit)
     fb.op('Mov', dst=bk_dmg_tgt, src=raw_t1)
     fb.label(bkd_d)
     t1 = fb.reg(cx.t('ent.Faction'))
@@ -569,13 +633,21 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('JNull', reg=t3, offset=sd_ok)
     _emit_asn_eta(fb, b, cx, st, t3, sd)
     fb.label(sd_ok)
-    # Fastest credible living enemy contender across `st.factions`, computed whenever any of (t1, t2, t3, own)
-    # names a non-self target. Ensures a slower 3rd-place target (eta=74) is never picked ahead of a materially
-    # faster living threat (sd=58), even when we ourselves are SOON (`t3 == f`) or `t3` has non-credible CHOAM ETA.
+    # Fastest credible living enemy contender (`t4`) and highest-invested planted-cell rival (`t5`, >= 1 cell,
+    # ties broken by lowest ETA) across `st.factions`, computed whenever any of (t1, t2, t3, own) names a non-self
+    # target. Ensures a slower 3rd-place target isn't picked ahead of a much faster threat, while existing planted
+    # cells remain eligible even if their owner momentarily drops out of (t1, t2, t3, t4) (Match #64 P1-1).
+    cell_fn = _get_cell_count_fn(cx)
     t4 = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=t4)
     t4_d = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t4_d, src=b.const('f64', bks.ETA_MAX))
+    t5 = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=t5)
+    t5_best_c = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=t5_best_c, src=b.const('i32', 0))
+    t5_d = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=t5_d, src=b.const('f64', bks.ETA_MAX))
     t4_go, t4_dn, t4_l, t4_nx = _uid('art4g'), _uid('art4d'), _uid('art4l'), _uid('art4n')
     for ref_t in (t1, t2, t3, own):
         t4_ck = _uid('art4c')
@@ -590,6 +662,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('Mov', dst=t4_i, src=b.const('i32', 0))
     t4_e = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t4_e, src=b.const('f64', bks.ETA_MAX))
+    t5_c = fb.reg(cx.t('i32'))
     b.loop_head(t4_l)
     fb.op('JSGte', a=t4_i, b=b.field(t4_fs, 'length'), offset=t4_dn)
     t4_f = b.cast(b.call('hl.types.ArrayObj.getDyn', t4_fs, t4_i), 'ent.Faction')
@@ -608,13 +681,25 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('Mov', dst=t4_d, src=t4_e)
     fb.op('Mov', dst=t4, src=t4_f)
     fb.label(t4_nx)
+    t5_nx, t5_set = _uid('art5n'), _uid('art5s')
+    fb.op('JSGte', a=t4_e, b=b.const('f64', bks.ETA_MAX), offset=t5_nx)
+    fb.op('Call2', dst=t5_c, fun=cell_fn, arg0=f, arg1=t4_f)
+    fb.op('JSLt', a=t5_c, b=b.const('i32', 1), offset=t5_nx)
+    fb.op('JSGt', a=t5_c, b=t5_best_c, offset=t5_set)
+    fb.op('JSLt', a=t5_c, b=t5_best_c, offset=t5_nx)
+    fb.op('JSGte', a=t4_e, b=t5_d, offset=t5_nx)
+    fb.label(t5_set)
+    fb.op('Mov', dst=t5_best_c, src=t5_c)
+    fb.op('Mov', dst=t5_d, src=t4_e)
+    fb.op('Mov', dst=t5, src=t4_f)
+    fb.label(t5_nx)
     fb.op('JAlways', offset=t4_l)
     fb.label(t4_dn)
     # a stopped racer stays blocked while any candidate still names it
     bv = b.cast(b.call('haxe.ds.ObjectMap.get', blk, fb.dyn(f)), 'ent.Faction')
     nb = _uid('arnb')
     fb.op('JNull', reg=bv, offset=nb)
-    for t in (t1, t2, t3, t4):
+    for t in (t1, t2, t3, t4, t5):
         fb.op('JEq', a=bv, b=t, offset=nb)
     b.call('haxe.ds.ObjectMap.remove', blk, fb.dyn(f))
     fb.label(nb)
@@ -748,13 +833,12 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('Bool', dst=conflict, value=True)
     fb.label(cf_d)
     sk = _uid('ars')
-    # Cell-backed retention hysteresis: when `own = ASN_TARGET[f]` is already set, alive, eligible, without
-    # conflict, and we already have >= 1 InfiltrationCell on `own`'s zones, keep `own` whenever
-    # `need <= eta + hyst` (`ASN_KEEP_HYST_2C = 14.0` d for >= 2 cells, `ASN_KEEP_HYST = 8.0` d for 1 cell)
-    # even if `eta < need` slightly or `vtgt` blipped transiently (Match #57 P0-2b).
-    kh_end, kh_ag2, kh_zl, kh_zn, kh_zc, kh_h1 = (
-        _uid('arkhe'), _uid('arkha2'), _uid('arkzl'), _uid('arkzn'), _uid('arkzc'), _uid('arkh1')
-    )
+    # Cell-backed retention hysteresis (Match #57 P0-2b, Match #64 P1-1): when `own = ASN_TARGET[f]` is already set,
+    # alive, eligible, and we already have >= 1 InfiltrationCell on `own`'s zones, keep `own` whenever
+    # `need <= eta + hyst` (`ASN_KEEP_HYST_2C = 14.0` d for >= 2 cells, `ASN_KEEP_HYST = 8.0` d for 1 cell) with
+    # widened cell-aware self-ahead margins (`ASN_LEAD_MARGIN_1C_D` / `ASN_LEAD_MARGIN_2C_D`) and WITHOUT dropping
+    # for soft `why=7` (`conflict`) — finishing sunk-cost cells instead of churning rivals every 150-500 s.
+    kh_end, kh_ag2, kh_h1 = _uid('arkhe'), _uid('arkha2'), _uid('arkh1')
     fb.op('JTrue', cond=under_asn, offset=kh_end)
     fb.op('JNull', reg=own, offset=kh_end)
     fb.op('JEq', a=own, b=f, offset=kh_end)
@@ -763,7 +847,6 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('JTrue', cond=has_asn, offset=kh_bk2)
     fb.op('JEq', a=own, b=bk_dmg_tgt, offset=kh_end)
     fb.label(kh_bk2)
-    fb.op('JTrue', cond=conflict, offset=kh_end)
     fb.op('JFalse', cond=other_ok, offset=kh_end)
     own_mb = b.call('ent.Faction.get_mainBase', own)
     fb.op('JNull', reg=own_mb, offset=kh_end)
@@ -776,28 +859,14 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.label(kh_ag2)
     fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('IFaction'), arg1=own)
     fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbSlots', spm, asg), b=b.const('i32', 1), offset=kh_end)
-    own_za = b.cast(fb.get(own, 'zones', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=own_za, offset=kh_end)
     own_cells = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=own_cells, src=b.const('i32', 0))
-    own_zi = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=own_zi, src=b.const('i32', 0))
-    b.loop_head(kh_zl)
-    fb.op('JSGte', a=own_zi, b=b.field(own_za, 'length'), offset=kh_zc)
-    own_z = b.as_a(b.call('hl.types.ArrayObj.getDyn', own_za, own_zi), 'ent.Zone', kh_zn)
-    fb.op('JFalse', cond=b.call('ent.Zone.hasInfiltrationCell', own_z, f), offset=kh_zn)
-    fb.op('Incr', dst=own_cells)
-    fb.op('JSGte', a=own_cells, b=b.const('i32', 2), offset=kh_zc)
-    fb.label(kh_zn)
-    fb.op('Incr', dst=own_zi)
-    fb.op('JAlways', offset=kh_zl)
-    fb.label(kh_zc)
+    fb.op('Call2', dst=own_cells, fun=cell_fn, arg0=f, arg1=own)
     fb.op('JSLt', a=own_cells, b=b.const('i32', 1), offset=kh_end)
     _emit_asn_eta(fb, b, cx, st, own, eta)
     fb.op('JSGte', a=eta, b=b.const('f64', bks.ETA_MAX), offset=kh_end)
     kh_sa = _uid('arksa')
     fb.op('JTrue', cond=has_asn, offset=kh_sa)
-    _emit_self_ahead(fb, b, cx, es, is_accel, eta, kh_end)
+    _emit_self_ahead(fb, b, cx, es, is_accel, eta, kh_end, cells=own_cells, need=need)
     fb.label(kh_sa)
     kh_hyst = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kh_hyst, src=b.const('f64', ASN_KEEP_HYST))
@@ -820,27 +889,40 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('Mov', dst=want, src=own)
     fb.op('JAlways', offset=sk)
     fb.label(kh_end)
-    # Fresh target selection: prefer the fastest credible living threat (minimum `_emit_asn_eta` across
-    # t1, t2, t3, t4; ties keep earlier priority) so a slower 3rd-place rival (eta=74) is never picked
-    # ahead of a materially faster threat (sd=58) (Match #57 P0-2b).
-    best_eta = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=best_eta, src=b.const('f64', bks.ETA_MAX))
+    # Fresh target selection: prefer the lowest effective ETA `c_eta - min(cells, 3) * ASN_CELL_ETA_BONUS` across
+    # (t1, t2, t3, t4, t5) so sunk-cost planted cells strongly favor finishing an existing target while a much
+    # faster threat (> 60 d ahead) still wins (Match #57 P0-2b, Match #64 P1-1).
+    best_score = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=best_score, src=b.const('f64', bks.ETA_MAX))
     c_eta = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=c_eta, src=b.const('f64', bks.ETA_MAX))
-    for t in (t1, t2, t3, t4):
+    c_score = fb.reg(cx.t('f64'))
+    c_bonus = fb.reg(cx.t('f64'))
+    c_cells = fb.reg(cx.t('i32'))
+    c_cc = fb.reg(cx.t('i32'))
+    t_mbe = fb.reg(cx.t('ent.Entity'))
+    for t in (t1, t2, t3, t4, t5):
         nx = _uid('arn')
         fb.op('JNull', reg=t, offset=nx)
         fb.op('JEq', a=t, b=f, offset=nx)
         t_mb = b.call('ent.Faction.get_mainBase', t)
         fb.op('JNull', reg=t_mb, offset=nx)
-        t_mbe = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=t_mbe, src=t_mb)
         fb.op('JTrue', cond=b.call('ent.Entity.isDead', t_mbe), offset=nx)
         fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', t_mb), offset=nx)
         _emit_asn_eta(fb, b, cx, st, t, c_eta)
+        fb.op('Call2', dst=c_cells, fun=cell_fn, arg0=f, arg1=t)
+        fb.op('Mov', dst=c_cc, src=c_cells)
+        cc_ok = _uid('arcc')
+        fb.op('JSLte', a=c_cc, b=b.const('i32', 3), offset=cc_ok)
+        fb.op('Mov', dst=c_cc, src=b.const('i32', 3))
+        fb.label(cc_ok)
+        fb.op('ToSFloat', dst=c_bonus, src=c_cc)
+        fb.op('Mul', dst=c_bonus, a=c_bonus, b=b.const('f64', ASN_CELL_ETA_BONUS))
+        fb.op('Sub', dst=c_score, a=c_eta, b=c_bonus)
         nw_chk = _uid('arnw')
         fb.op('JNull', reg=want, offset=nw_chk)
-        fb.op('JSGte', a=c_eta, b=best_eta, offset=nx)
+        fb.op('JSGte', a=c_score, b=best_score, offset=nx)
         fb.label(nw_chk)
 
         def _skip_why(code, cond_emit, _t=t, _nx=nx):
@@ -859,7 +941,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         _skip_why(4, lambda lbl, _t=t: fb.op('JEq', a=_t, b=bv, offset=lbl))
         _skip_why(8, lambda lbl, _t=t: fb.op('JEq', a=_t, b=bk_dmg_tgt, offset=lbl))
         _skip_why(1, lambda lbl: fb.op('JSGte', a=c_eta, b=b.const('f64', bks.ETA_MAX), offset=lbl))
-        _skip_why(10, lambda lbl: _emit_self_ahead(fb, b, cx, es, is_accel, c_eta, lbl))
+        _skip_why(10, lambda lbl: _emit_self_ahead(fb, b, cx, es, is_accel, c_eta, lbl, cells=c_cells, need=need))
         _skip_why(2, lambda lbl: fb.op('JSLt', a=c_eta, b=need, offset=lbl))
         for r_f, r_d in ((t3, sd), (t4, t4_d)):
             sf_ok = _uid('arsf')
@@ -877,10 +959,13 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('IFaction'), arg1=t)
         _skip_why(5, lambda lbl: fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbSlots', spm, asg),
                                        b=b.const('i32', 1), offset=lbl))
+        cf_skip_ok = _uid('arcfs')
+        fb.op('JSGte', a=c_cells, b=b.const('i32', 2), offset=cf_skip_ok)
         _skip_why(7, lambda lbl: fb.op('JTrue', cond=conflict, offset=lbl))
+        fb.label(cf_skip_ok)
         fb.op('Mov', dst=why, src=b.const('i32', 0))
         fb.op('Mov', dst=want, src=t)
-        fb.op('Mov', dst=best_eta, src=c_eta)
+        fb.op('Mov', dst=best_score, src=c_score)
         fb.op('Mov', dst=eta, src=c_eta)
         fb.label(nx)
     fb.op('JNotNull', reg=want, offset=sk)

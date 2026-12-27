@@ -29,7 +29,8 @@ from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.deploybase_mode import (
     DEF_QUIRK_IDS, DEPLOY_WIDE_PEN, DEPLOY_WIDE_PEN_N,
-    _emit_choam_accel_b3_skip, _min_mb_dist, _pick_deploy_mode, _reject_dev_own, _reject_hot_tile,
+    _emit_choam_accel_b3_skip, _min_mb_dist, _pick_deploy_mode, _refresh_alive_elim,
+    _reject_dev_own, _reject_hot_tile,
 )
 from rules.solcarry import KIT_SOL_PAD, emit_kit_reserve
 from rules.vgate import gate_site, vanilla_gate
@@ -733,6 +734,8 @@ def build_deploybase_exec(cx, helpers, new_ids):
     fac = b.field(0, 'owner')
     fb.op('JNull', reg=fac, offset='end')
     vanilla_gate(fb, b, fac, 'end')
+    st_g = _safe_state(fb, b, cx)
+    _refresh_alive_elim(fb, b, cx, st_g)
     ent_f = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ent_f, src=fac)
     ek = fb.reg(et)
@@ -747,7 +750,6 @@ def build_deploybase_exec(cx, helpers, new_ids):
     au = b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))
     fb.op('JSLt', a=au, b=b.const('f64', DEPLOY_AU), offset='defer_dep')
 
-    st_g = _safe_state(fb, b, cx)
     fb.op('JNull', reg=st_g, offset='st_ok')
     bks.own_base_siege(fb, b, cx, fac, 'defer_dep')
     fb.label('st_ok')

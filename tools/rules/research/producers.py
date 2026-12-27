@@ -55,11 +55,16 @@ CHOAM_REQ_MIN_SOL = 2000.0    # minimum Solari stock before requesting/allowing 
 VOL_MATURE_STRUCTS = 7        # owned structures at which voluntary Phase-0 campaign stops yielding to grow
 CAP_FUEL_MIN = 25.0           # net FuelCell production below this requests K_FUSION for dfuel factions
 CAP_FUEL_EARLY = 10.0         # FuelCell capacity below this boosts K_FUSION once buildable
+CAP_FUEL_TIGHT = 2.0          # net FuelCell at/below this triggers midgame K_FUSION / FuelCell tech priority
 CAP_FUEL_MIN_STRUCTS = 3      # minimum owned structures (Main Base + >=2 villages) before K_FUSION is requested
 CAP_FUEL_PRE_PRIO = 43.5      # K_FUSION priority when fc_cap < 10 before Main_FusionPlant is buildable (strictly below RR_P_GROW 45.0)
 CAP_FUEL_EARLY_STRUCTS = 5    # minimum owned structures to boost K_FUSION to RR_P_FUEL_EARLY (51.0)
 CAP_FUEL_EARLY_SOL_NET = 40.0 # minimum Solari net/day (or stock >= CAP_FUEL_EARLY_SOL) to boost K_FUSION early
 CAP_FUEL_EARLY_SOL = 600.0    # minimum Solari stock (alternative to sol_net) to boost K_FUSION early
+FUEL_TECH_DFUEL_NET = 10.0    # net FuelCell below this lifts startable MilitaryThreat / EnergyMarkets for dfuel factions
+FUEL_TECH_MIL_BONUS = 600.0   # direct res score lift for startable MilitaryThreat (+30% FC, -1 mech FC upkeep)
+FUEL_TECH_MKT_BONUS = 500.0   # direct res score lift for startable EnergyMarkets (FuelCellFactory +10 Sol / +5 Wat / +10%)
+FUEL_TECH_CUT_FLOOR = -500.0  # matches select.py CUT_FLOOR: ignore cut/NaN res entries
 CAP_HC_PEACE_PRIO = 46.0      # sustained CP-capped K_HIGH_CMD priority outside active level-2 campaigns (yields to econ multipliers)
 CAP_CP5_EARLY_STRUCTS = 5     # owned structures at/above which K_CP5 (CalltoArms) is pulled proactively ahead of late core fillers
 CAP_CP5_EARLY_PRIO = 49.5     # proactive K_CP5 priority once structs >= 5 (beats RR_P_CORRINO_CORE 48.5, yields to capped 52.0 / fuel 51.0)
@@ -189,8 +194,9 @@ _BASE_FLOATS = (
     float(RR_P_AUTH), float(RR_P_CAMPAIGN), float(RR_P_CAMPAIGN_URG),
     float(RR_P_GROW), float(RR_P_CORRINO_CORE), float(RR_P_CORRINO_LATE),
     _VOL_LO_PRIO, _VOL_MAT_SIEGE_PRIO, _VOL_MAT_GEAR_PRIO, _AUTH_CAP_PRIO,
-    float(CAP_FUEL_MIN), float(CAP_FUEL_EARLY), float(CAP_FUEL_PRE_PRIO),
+    float(CAP_FUEL_MIN), float(CAP_FUEL_EARLY), float(CAP_FUEL_TIGHT), float(CAP_FUEL_PRE_PRIO),
     float(CAP_FUEL_EARLY_SOL_NET), float(CAP_FUEL_EARLY_SOL), float(CAP_HC_PEACE_PRIO),
+    float(FUEL_TECH_DFUEL_NET), float(FUEL_TECH_MIL_BONUS), float(FUEL_TECH_MKT_BONUS), float(FUEL_TECH_CUT_FLOOR),
     float(CAP_CP5_EARLY_PRIO), float(CORR_GND_EARLY_PRIO), float(CORR_MON_B2_PRIO),
     float(ECON_MULT_PRIO), float(PREP_MIN_CP_USED), float(PASSIVE_OWNED_PRIO),
     float(ASN_SPY_PRIO), float(ASN_CELL_PRIO), float(ASN_SPY_VAL), float(ASN_CELL_VAL),
@@ -226,7 +232,7 @@ class _Scratch:
             fb.op('Bool', dst=sl[0], value=False)
             for reg in sl[1:]:
                 fb.op('Mov', dst=reg, src=self.f0)
-        devs = set(CHOAM_TECHS)
+        devs = set(CHOAM_TECHS) | {'MilitaryThreat', 'EnergyMarkets'}
         for fac_name in factions():
             for key in KEYS:
                 for t, _ in candidates(fac_name, key):
@@ -296,9 +302,46 @@ def _avail_key(fb, b, res, s, fac_name, ki, miss_lbl):
     fb.label(hit)
 
 
+# ---- 0. direct FuelCell follow-up tech lift (MilitaryThreat / EnergyMarkets)
+
+def _emit_fuel_tech_boost(fb, b, cx, fac, res, dvl, snap, s):
+    """When midgame (`structs >= 5`) non-Fremen factions are FuelCell-tight (`dfuel` & `fc_net < 10`, or
+    `fc_cap > 0` & `fc_net <= 2`), lift immediately startable `MilitaryThreat` (+600) and `EnergyMarkets` (+500)
+    in `res` and return `fuel_ready` so low-priority late fillers & non-urgent passive crafts yield for one pick."""
+    fuel_ready = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fuel_ready, value=False)
+    done_lbl, chk_cap, do_chk = _uid('rftd'), _uid('rftc'), _uid('rftg')
+    not_fr = _uid('rftf')
+    _is_fac(fb, b, cx, fac, 'Fremen', not_fr)
+    fb.op('JAlways', offset=done_lbl)
+    fb.label(not_fr)
+    fb.op('JSLt', a=snap.structs, b=b.const('i32', CAP_FUEL_EARLY_STRUCTS), offset=done_lbl)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=chk_cap)
+    fb.op('JSLt', a=snap.fc_net, b=s.f(FUEL_TECH_DFUEL_NET), offset=do_chk)
+    fb.label(chk_cap)
+    fb.op('JSLte', a=snap.fc_cap, b=s.f0, offset=done_lbl)
+    fb.op('JSGt', a=snap.fc_net, b=s.f(CAP_FUEL_TIGHT), offset=done_lbl)
+    fb.label(do_chk)
+    sc = fb.reg(cx.t('f64'))
+    for cid, bonus in (('MilitaryThreat', FUEL_TECH_MIL_BONUS), ('EnergyMarkets', FUEL_TECH_MKT_BONUS)):
+        nx = _uid('rftn')
+        cs = s.str(cid)
+        val = b.call('haxe.ds.StringMap.get', res, cs)
+        fb.op('JNull', reg=val, offset=nx)
+        fb.op('SafeCast', dst=sc, src=val)
+        fb.op('JSLt', a=sc, b=s.f(FUEL_TECH_CUT_FLOOR), offset=nx)
+        fb.op('JFalse', cond=b.call('logic.faction.Developments.canStartResearch', dvl, cs), offset=nx)
+        fb.op('Add', dst=sc, a=sc, b=s.f(bonus))
+        b.call('haxe.ds.StringMap.set', res, cs, fb.dyn(sc))
+        fb.op('Bool', dst=fuel_ready, value=True)
+        fb.label(nx)
+    fb.label(done_lbl)
+    return fuel_ready
+
+
 # ---- 1. single-pass passive & CHOAM live / cut / request
 
-def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, snap, now, s):
+def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, snap, fuel_ready, now, s):
     """Evaluate `passive_live` ONCE, cache `RR_CUTP`, apply cut to `res`, log `rpass`, post/clear PASSIVE."""
     pass_live = fb.reg(cx.t('bool'))
     owned_spec = fb.reg(cx.t('bool'))
@@ -346,10 +389,11 @@ def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, snap, now, s):
     fb.op('Mov', dst=live_f, src=s.f0)
     fb.op('Mov', dst=cut_f, src=s.f1)
     fb.op('Mov', dst=prio_r, src=s.f(RR_P_PASSIVE))
-    cut_lbl, p_ok, done_lbl = _uid('rpc'), _uid('rpw'), _uid('rpe')
+    cut_lbl, p_def, p_ok, done_lbl = _uid('rpc'), _uid('rpf'), _uid('rpw'), _uid('rpe')
     fb.op('JFalse', cond=pass_live, offset=cut_lbl)
     fb.op('Mov', dst=live_f, src=s.f1)
     fb.op('Mov', dst=cut_f, src=s.f0)
+    fb.op('JTrue', cond=fuel_ready, offset=p_def)
     fb.op('JFalse', cond=owned_spec, offset=p_ok)
     fb.op('JSLt', a=snap.structs, b=b.const('i32', PASSIVE_OWNED_STRUCTS), offset=p_ok)
     fb.op('Mov', dst=prio_r, src=s.f(PASSIVE_OWNED_PRIO))
@@ -360,6 +404,9 @@ def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, snap, now, s):
         lit(_WORKSHOP_DAYS), lit(32.0), lit(EV_PASSIVE_SPEC), now,
     )
     clear_slot(fb, b, cx, fac, PASSIVE, 1)
+    fb.op('JAlways', offset=done_lbl)
+    fb.label(p_def)
+    clear_owner_slots(fb, b, cx, fac, PASSIVE)
     fb.op('JAlways', offset=done_lbl)
     fb.label(cut_lbl)
     clear_owner_slots(fb, b, cx, fac, PASSIVE)
@@ -460,12 +507,18 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
     fb.op('Bool', dst=cp5_early, value=True)
     fb.label(nc5e)
 
-    nfu, nfe, fe_yes = _uid('rfu'), _uid('rfe'), _uid('rfey')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=nfu)
-    fb.op('JSLt', a=snap.structs, b=b.const('i32', CAP_FUEL_MIN_STRUCTS), offset=nfu)
-    fb.op('JSGte', a=snap.fc_net, b=s.f(CAP_FUEL_MIN), offset=nfu)
+    nfu, fu_alt, fu_go, fl_yes, nfe, fe_yes = _uid('rfu'), _uid('rfa'), _uid('rfg'), _uid('rfly'), _uid('rfe'), _uid('rfey')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=fu_alt)
+    fb.op('JSLt', a=snap.structs, b=b.const('i32', CAP_FUEL_MIN_STRUCTS), offset=fu_alt)
+    fb.op('JSLt', a=snap.fc_net, b=s.f(CAP_FUEL_MIN), offset=fu_go)
+    fb.label(fu_alt)
+    fb.op('JSLt', a=snap.structs, b=i_fe_st, offset=nfu)
+    fb.op('JSGt', a=snap.fc_net, b=s.f(CAP_FUEL_TIGHT), offset=nfu)
+    fb.label(fu_go)
     fb.op('Bool', dst=dfuel_need, value=True)
-    fb.op('JSGte', a=snap.fc_cap, b=s.f(CAP_FUEL_EARLY), offset=nfe)
+    fb.op('JSLt', a=snap.fc_cap, b=s.f(CAP_FUEL_EARLY), offset=fl_yes)
+    fb.op('JSGt', a=snap.fc_net, b=s.f(CAP_FUEL_TIGHT), offset=nfe)
+    fb.label(fl_yes)
     fb.op('Bool', dst=dfuel_low, value=True)
     # Gate RR_P_FUEL_EARLY (51.0) until Main_FusionPlant (1000 Sol + 500 PC) is realistically buildable:
     # plan_lvl >= 2 OR (structs >= 5 AND (sol_net >= 40.0 OR sol >= 600.0))
@@ -811,10 +864,12 @@ def _emit_campaign_owner(fb, b, cx, fac, res, st, snap, now, gain, s):
 
 # ---- 4. grow owner (slots 0 & 1 — economic foundations + faction opportunities)
 
-def _emit_foundation_ladder(fb, b, cx, res, snap, s, name, min_st_regs, done_lbl):
-    """Emit Slot 0 economic foundation ladder for faction `name`."""
+def _emit_foundation_ladder(fb, b, cx, res, snap, fuel_ready, s, name, min_st_regs, done_lbl):
+    """Emit Slot 0 economic foundation ladder for faction `name` (defers <= RR_P_CORRINO_LATE while `fuel_ready`)."""
     for ki, prio, use_d, val_d, ev_code in _GROW_FOUNDATIONS[name]:
         nxt = _uid('rgn')
+        if prio <= float(RR_P_CORRINO_LATE):
+            fb.op('JTrue', cond=fuel_ready, offset=nxt)
         min_st = _GROW_MIN_STRUCTS.get((name, ki))
         if min_st is not None:
             fb.op('JSLt', a=snap.structs, b=min_st_regs[min_st], offset=nxt)
@@ -832,7 +887,7 @@ def _try_opp_slot1(fb, b, cx, res, s, name, ki, prio, use_d, val_d, ev_code, nex
     fb.op('JAlways', offset=done_lbl)
 
 
-def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, now, s):
+def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
     """GROW owner: Slot 0 core economic foundation; Slot 1 live faction opportunity for all 7 factions."""
     from rules.army import CP_SHORT
     from rules.deploybase import DEPLOY_RES_MAP
@@ -880,7 +935,7 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, now, s):
         _set_slot(fb, cx, s.s0, s, lit(K_ASN_UNIT), lit(ASN_SPY_PRIO), lit(0.0), lit(0.0), lit(ASN_SPY_VAL), lit(EV_GROW_ASN))
         fb.op('JAlways', offset=opp_lbl)
         fb.label(asn_s0_no)
-        _emit_foundation_ladder(fb, b, cx, res, snap, s, name, min_st_regs, opp_lbl)
+        _emit_foundation_ladder(fb, b, cx, res, snap, fuel_ready, s, name, min_st_regs, opp_lbl)
         fb.label(opp_lbl)
         if candidates(name, KEYS[K_ASN_CELL]):
             asn_s1_no = _uid('rgas1')
@@ -906,6 +961,7 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, now, s):
             _try_opp_slot1(fb, b, cx, res, s, name, K_MONUMENT, lit(CORR_MON_B2_PRIO), lit(_MONUMENT_DAYS), lit(50.0), lit(EV_GROW_MONUMENT), n_mon_hi, grow_done)
             fb.label(n_mon_hi)
             fb.op('JTrue', cond=db_saving, offset=n_mon)
+            fb.op('JTrue', cond=fuel_ready, offset=n_mon)
             fb.op('JSLt', a=snap.sol_net, b=s.f(50.0), offset=n_mon)
             _try_opp_slot1(fb, b, cx, res, s, name, K_CORR_DIP, lit(RR_P_CORRINO_LATE), lit(3.0), lit(30.0), lit(EV_GROW_CORR_LATE), n_dip, grow_done)
             fb.label(n_dip)
@@ -1018,11 +1074,12 @@ def build_research_producers(cx, helpers, new_ids):
     snap = emit_snap(fb, b, cx, 0, st, 3)
     s = _Scratch(fb, b, cx)
 
-    pass_live = _emit_passive_pass(fb, b, cx, helpers, 0, 1, st, snap, 3, s)
+    fuel_ready = _emit_fuel_tech_boost(fb, b, cx, 0, 1, 2, snap, s)
+    pass_live = _emit_passive_pass(fb, b, cx, helpers, 0, 1, st, snap, fuel_ready, 3, s)
     _emit_choam_pass(fb, b, cx, helpers, 0, 1, st, snap, 3, s)
     _emit_cap_owner(fb, b, cx, 0, 1, snap, 3, s)
     _emit_campaign_owner(fb, b, cx, 0, 1, st, snap, 3, gain, s)
-    _emit_grow_owner(fb, b, cx, 0, 1, snap, pass_live, 3, s)
+    _emit_grow_owner(fb, b, cx, 0, 1, snap, pass_live, fuel_ready, 3, s)
 
     fb.label('end')
     fb.end_try(guard)

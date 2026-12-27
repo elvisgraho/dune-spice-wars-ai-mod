@@ -14,14 +14,15 @@ Regime classification:
 - `debuffed = (eff_rate < base_rate - 0.4)` (catches `Res_ControlledMarkets` -1.0 and `Traitor` x0.5).
 - HIGH (`!debuffed` and `base_rate >= 2.2`): urgent cashout at peak rate / Branch jackpot (`target_tr = tax_min`).
 - LOW (`debuffed` or (`has_branch` and `base_rate < 2.2`) or (`!has_branch` and `base_rate < 2.0`)): stockpile using the
-  EMA-smoothed `sol_net_ex` balance with continuous `min_net` ramp (`+40 -> 0` over `free_sol` `800..1800`), cap-approach
+  EMA-smoothed `sol_net_ex` balance with continuous `min_net` ramp (`+60 -> +40` over `free_sol` `800..1800`, keeping a
+  positive floor so normal Spice/harvester dips don't drive `sol_net < 0`), cap-approach
   taper, continuous weak-Solari bleed cap (`sol` `900..1700` x `snx` `0..-15`), continuous `m='liq'` release across
   `stock` and `eff_sol = min(sol, free_sol + 400)`, and continuous excess-hoard cap (`stock` `max(1.35*cost, 1800)` ->
   `min(max(1.75*cost, 2700), ceil)`, `sol` `2000..3000`, down to `0.25` regardless of `br < 1.80`); when `has_branch`
   and `!debuffed` and `2.0 <= base_rate < 2.2` and `stock >= max(1.5 * cost, 1400)` or `stock >= 0.75 * ceil`, cap
   `target_tr <= max(tax_min, 0.25)` (`m='mid'`).
 - NEUTRAL (`!has_branch`, `2.0 <= base_rate < 2.2`, `!debuffed`): cash out (`tax_min`) once `stock >= max(cost * 1.15, 300)`,
-  else hold `max(tr, tax_min)`.
+  else hold `max(min(tr, safe_tr), tax_min)` so stale high ratios cannot bleed below `min_net`.
 
 Solari emergency & cap-overflow overrides force cashout (`target_tr = tax_min`) in LOW/NEUTRAL:
 - `stock >= stock_ceil` (urgent `cap`), OR latched Schmitt-trigger `emg` (`sparb_emg`: enter on `sol < 600` or
@@ -62,9 +63,10 @@ ARB_BRN_MID_TR = 0.25       # max keep ratio during Branch mid-band excess casho
 ARB_CEIL_FLOOR = 1200.0   # minimum tax-based stockpile ceiling when cost > 0
 ARB_CEIL_NOTAX_RATIO = 0.5   # fraction of max_spice ceiling when cost <= 0
 ARB_CEIL_NOTAX_FLOOR = 1000.0  # absolute ceiling cap when cost <= 0
-ARB_FREE_NET_LO = 800.0   # free_sol <= this -> target +40 Solari/day net while stockpiling
-ARB_FREE_NET_HI = 1800.0  # free_sol >= this -> target 0 Solari/day net (linear ramp between LO and HI)
-ARB_MIN_NET_LOW = 40.0    # max Solari/day net floor at free_sol <= ARB_FREE_NET_LO
+ARB_FREE_NET_LO = 800.0   # free_sol <= this -> target +60 Solari/day net while stockpiling
+ARB_FREE_NET_HI = 1800.0  # free_sol >= this -> target +40 Solari/day net (linear ramp between LO and HI)
+ARB_MIN_NET_LOW = 60.0    # Solari/day net floor at free_sol <= ARB_FREE_NET_LO
+ARB_MIN_NET_HIGH = 40.0   # Solari/day net safety floor at free_sol >= ARB_FREE_NET_HI (never targets <= 0)
 ARB_LIQ_STK_LO_MULT = 1.15    # stock activation ramp start multiplier on tax cost (w_stk = 0)
 ARB_LIQ_STK_LO_FLOOR = 500.0  # stock activation ramp start floor (w_stk = 0)
 ARB_LIQ_STK_HI_MULT = 1.60    # stock activation ramp full multiplier on tax cost (w_stk = 1)
@@ -89,7 +91,8 @@ ARB_HOARD_SOL_LO = 2000.0 # sol <= this -> full excess-hoard cap weight (w_hsol 
 ARB_HOARD_SOL_HI = 3000.0 # sol >= this -> no excess-hoard cap (w_hsol = 0, continuous ramp LO..HI)
 ARB_HOARD_TR_MIN = 0.25   # max keep ratio at full excess hoard & sol <= 2000 (regardless of br < 1.80)
 ARB_TAPER_DAYS = 2.0      # days of raw Spice production over which stockpiling tapers into stock_ceil
-ARB_QUANT_STEPS = 20.0    # 5% quantization grid (1/20) for non-floor target_tr
+ARB_QUANT_STEPS = 20.0    # 5% quantization grid (1/20) for non-floor target_tr (floored so sell share rounds up)
+ARB_QUANT_EPS = 1e-9      # float tolerance so exact 5% multiples do not floor down a step
 ARB_EPS = 0.08            # minimum |target_tr - tr| change for non-urgent modes (lo/liq/mid/nu/deb)
 ARB_URGENT_EPS = 0.02     # minimum |target_tr - tr| change for urgent transitions (hi/cap/emg entry)
 ARB_FLOOR_TOL = 0.01      # Hard Invariant #1 urgent breach tolerance: tr < tfloor - 0.01
@@ -216,7 +219,7 @@ def _emit_snx_ema(fb, b, cx, fac, cm, now, raw_spd, eff_rate, zero, one):
     fb.op('Add', dst=sol_net_ex, a=sol_net_ex, b=delta)
     b.call('haxe.ds.ObjectMap.set', snx_map, fb.dyn(fac), fb.dyn(sol_net_ex))
     fb.label('snx_done')
-    return sol, cur_tr, spi_sol_max, sol_net_ex, ts_map, dt
+    return sol, sol_net, cur_tr, spi_sol_max, sol_net_ex, ts_map, dt
 
 
 def _emit_emg_check(fb, b, cx, fac, sol, free_sol, kit_rsv, mode, urgent, zero, one, zi, one_i, apply_lbl):
@@ -449,7 +452,7 @@ def build_spice_arb(cx, helpers):
     # ---- Solari cash, reserves, free Solari, and EMA-smoothed ex-Spice Solari net
     now = fb.reg(f64)
     fb.op('Mov', dst=now, src=b.field(2, 'time'))
-    sol, cur_tr, spi_sol_max, sol_net_ex, ts_map, dt = _emit_snx_ema(fb, b, cx, 0, 1, now, raw_spd, eff_rate, zero, one)
+    sol, sol_net, cur_tr, spi_sol_max, sol_net_ex, ts_map, dt = _emit_snx_ema(fb, b, cx, 0, 1, now, raw_spd, eff_rate, zero, one)
     sres, hsol, kit_rsv, free_sol = (fb.reg(f64) for _ in range(4))
     fb.op('Mov', dst=sres, src=zero)
     ctl = b.field(0, 'aiController')
@@ -486,6 +489,32 @@ def build_spice_arb(cx, helpers):
     fb.label('not_cap')
     # Latched Solari emergency Schmitt trigger -> force cashout (urgent on fresh entry)
     _emit_emg_check(fb, b, cx, 0, sol, free_sol, kit_rsv, mode, urgent, zero, one, zi, one_i, 'apply')
+    # Continuous min_net safety floor (+60 at free_sol <= 800 -> +40 at free_sol >= 1800) & solvency keep ceiling
+    min_net, sell_need, safe_tr = (fb.reg(f64) for _ in range(3))
+    fb.op('Sub', dst=min_net, a=b.const('f64', ARB_FREE_NET_HI), b=free_sol)
+    fb.op('JSGte', a=min_net, b=zero, offset='mn_lo')
+    fb.op('Mov', dst=min_net, src=zero)
+    fb.label('mn_lo')
+    fb.op('SDiv', dst=min_net, a=min_net, b=b.const('f64', ARB_FREE_NET_HI - ARB_FREE_NET_LO))
+    fb.op('JSLte', a=min_net, b=one, offset='mn_hi')
+    fb.op('Mov', dst=min_net, src=one)
+    fb.label('mn_hi')
+    fb.op('Mul', dst=min_net, a=min_net, b=b.const('f64', ARB_MIN_NET_LOW - ARB_MIN_NET_HIGH))
+    fb.op('Add', dst=min_net, a=min_net, b=b.const('f64', ARB_MIN_NET_HIGH))
+    fb.op('Sub', dst=sell_need, a=min_net, b=sol_net_ex)
+    fb.op('JSGt', a=sell_need, b=zero, offset='sn_pos')
+    fb.op('Mov', dst=sell_need, src=zero)
+    fb.op('JAlways', offset='sn_ok')
+    fb.label('sn_pos')
+    fb.op('SDiv', dst=sell_need, a=sell_need, b=spi_sol_max)
+    fb.label('sn_ok')
+    fb.op('Sub', dst=safe_tr, a=one, b=sell_need)
+    fb.op('JSLte', a=safe_tr, b=one, offset='at_hi')
+    fb.op('Mov', dst=safe_tr, src=one)
+    fb.label('at_hi')
+    fb.op('JSGte', a=safe_tr, b=tfloor, offset='at_lo')
+    fb.op('Mov', dst=safe_tr, src=tfloor)
+    fb.label('at_lo')
     # Classify LOW vs NEUTRAL vs Branch mid-band (`debuffed == 1` or `base_rate < 2.2` holds here)
     brn_mid_f = fb.reg(i32)
     fb.op('Mov', dst=brn_mid_f, src=zi)
@@ -504,6 +533,9 @@ def build_spice_arb(cx, helpers):
     fb.label('nu_t')
     fb.op('JSGte', a=4, b=nthr, offset='apply')  # target_tr already tfloor
     fb.op('Mov', dst=target_tr, src=cur_tr)
+    fb.op('JSLte', a=target_tr, b=safe_tr, offset='nu_sf')
+    fb.op('Mov', dst=target_tr, src=safe_tr)
+    fb.label('nu_sf')
     fb.op('JSGte', a=target_tr, b=tfloor, offset='apply')
     fb.op('Mov', dst=target_tr, src=tfloor)
     fb.op('JAlways', offset='apply')
@@ -526,31 +558,8 @@ def build_spice_arb(cx, helpers):
     fb.label('set_lo')
     fb.op('Mov', dst=mode, src=fb.string('lo'))
     fb.label('do_low')
-    min_net, sell_need, arb_tr, room, win, taper = (fb.reg(f64) for _ in range(6))
-    # Continuous min_net ramp: +40.0 at free_sol <= 800 -> 0.0 at free_sol >= 1800
-    fb.op('Sub', dst=min_net, a=b.const('f64', ARB_FREE_NET_HI), b=free_sol)
-    fb.op('JSGte', a=min_net, b=zero, offset='mn_lo')
-    fb.op('Mov', dst=min_net, src=zero)
-    fb.label('mn_lo')
-    fb.op('SDiv', dst=min_net, a=min_net, b=b.const('f64', ARB_FREE_NET_HI - ARB_FREE_NET_LO))
-    fb.op('JSLte', a=min_net, b=one, offset='mn_hi')
-    fb.op('Mov', dst=min_net, src=one)
-    fb.label('mn_hi')
-    fb.op('Mul', dst=min_net, a=min_net, b=b.const('f64', ARB_MIN_NET_LOW))
-    fb.op('Sub', dst=sell_need, a=min_net, b=sol_net_ex)
-    fb.op('JSGt', a=sell_need, b=zero, offset='sn_pos')
-    fb.op('Mov', dst=sell_need, src=zero)
-    fb.op('JAlways', offset='sn_ok')
-    fb.label('sn_pos')
-    fb.op('SDiv', dst=sell_need, a=sell_need, b=spi_sol_max)
-    fb.label('sn_ok')
-    fb.op('Sub', dst=arb_tr, a=one, b=sell_need)
-    fb.op('JSLte', a=arb_tr, b=one, offset='at_hi')
-    fb.op('Mov', dst=arb_tr, src=one)
-    fb.label('at_hi')
-    fb.op('JSGte', a=arb_tr, b=tfloor, offset='at_lo')
-    fb.op('Mov', dst=arb_tr, src=tfloor)
-    fb.label('at_lo')
+    arb_tr, room, win, taper = (fb.reg(f64) for _ in range(4))
+    fb.op('Mov', dst=arb_tr, src=safe_tr)
     fb.op('Sub', dst=room, a=ceil, b=4)
     fb.op('JSGt', a=room, b=zero, offset='tp_pos')
     fb.op('Mov', dst=arb_tr, src=tfloor)
@@ -590,7 +599,7 @@ def build_spice_arb(cx, helpers):
     fb.op('JSLte', a=target_tr, b=tfloor, offset='ap_qok')
     q_f, q_i = fb.reg(f64), fb.reg(i32)
     fb.op('Mul', dst=q_f, a=target_tr, b=b.const('f64', ARB_QUANT_STEPS))
-    fb.op('Add', dst=q_f, a=q_f, b=b.const('f64', 0.5))
+    fb.op('Add', dst=q_f, a=q_f, b=b.const('f64', ARB_QUANT_EPS))
     fb.op('ToInt', dst=q_i, src=q_f)
     fb.op('ToSFloat', dst=q_f, src=q_i)
     fb.op('SDiv', dst=target_tr, a=q_f, b=b.const('f64', ARB_QUANT_STEPS))
@@ -612,8 +621,14 @@ def build_spice_arb(cx, helpers):
     fb.op('JEq', a=urgent, b=zi, offset='ap_nonu')
     fb.op('JSLt', a=diff, b=b.const('f64', ARB_URGENT_EPS), offset='end')
     fb.op('JAlways', offset='ap_wr')
-    # Non-urgent modes (lo / liq / mid / nu / deb / latched emg): 8% deadband + 15s write cooldown
+    # Non-urgent modes: if live sol_net < 0 and lowering keep ratio (selling more), allow 2% eps / 5s rescue
     fb.label('ap_nonu')
+    fb.op('JSGte', a=sol_net, b=zero, offset='ap_std')
+    fb.op('JSGte', a=target_tr, b=cur_tr, offset='ap_std')
+    fb.op('JSLt', a=diff, b=b.const('f64', ARB_URGENT_EPS), offset='end')
+    fb.op('JSLt', a=dt, b=b.const('f64', ARB_SNX_FREEZE_T), offset='end')
+    fb.op('JAlways', offset='ap_wr')
+    fb.label('ap_std')
     fb.op('JSLt', a=diff, b=b.const('f64', ARB_EPS), offset='end')
     fb.op('JSLt', a=dt, b=b.const('f64', ARB_MOVE_CD), offset='end')
     fb.label('ap_wr')

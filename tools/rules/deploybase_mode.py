@@ -6,9 +6,9 @@ Decides between:
 - `mode == 1`: **Mode B — Aggressive Forward Siege** (forward staging base `<= 480u` from `tgt_mb` to project assault
   armies, shuttles, and airfields onto the enemy capital).
 
-Provides `_min_mb_dist`, `_pick_threat_mb`, `_pick_deploy_mode`, `_reject_hot_tile`, and `_reject_dev_own` so
-`build_deploybase_res` and `build_deploybase_exec` share identical mode selection and safety filters while keeping
-`rules/deploybase.py` well below the 1,300-line module cap."""
+Provides `_min_mb_dist`, `_pick_threat_mb`, `_refresh_alive_elim`, `_pick_deploy_mode`, `_reject_hot_tile`, and
+`_reject_dev_own` so `build_deploybase_res` and `build_deploybase_exec` share identical mode selection and safety
+filters while keeping `rules/deploybase.py` well below the 1,300-line module cap."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 
@@ -30,10 +30,10 @@ DEPLOY_CHOAM_PEACE_SH = 0.30      # CHOAM share ratio qualifying as active peace
 DEPLOY_ELIM_HOLD_S = 60.0         # post-elimination Base #3 Mode A hold (s) so bkill/victory can lock the next rival
 DEPLOY_ELIM_MODEB_S = 30.0        # post-elimination Base #3 hold (s) even on Mode B while V_TGT is null/dead
 DEPLOY_ELIM_LATE_T = 3000.0       # late-game timestamp floor for fallback post-elimination bkv == 0 hold
-DEPLOY_ALIVE_MAP = 'dbalvn'       # global ObjectMap: state -> last observed count of living non-self factions
+DEPLOY_ALIVE_MAP = 'dbalvn'       # global ObjectMap: state -> last observed count of living factions
 DEPLOY_ALIVE_T_MAP = 'dbalvt'     # global ObjectMap: state -> game time when dbalvn was last refreshed
 DEPLOY_ALIVE_FRESH_S = 15.0       # only stamp dbelmt on an alive-count drop if dbalvn was refreshed within 15s
-DEPLOY_ELIM_T_MAP = 'dbelmt'      # global ObjectMap: state -> game time when living enemy count last dropped
+DEPLOY_ELIM_T_MAP = 'dbelmt'      # global ObjectMap: state -> game time when living faction count last dropped
 DEPLOY_B3_HOLD_MAP = 'dbb3w'      # global ObjectMap: faction -> start time of post-elim bkv == 0 Base #3 hold window
 
 SOL_QUIRK_IDS = (
@@ -154,6 +154,62 @@ def _emit_choam_accel_b3_skip(fb, b, cx, fac, st_g, mb_cnt, skip_lbl):
     fb.label(u + 'ok')
 
 
+def _update_alive_elim(fb, b, cx, st_g, alive_all, now):
+    """Update `dbalvn` / `dbalvt` for non-null `st_g`, stamping `dbelmt` with `now` when `alive_all` drops within
+    `DEPLOY_ALIVE_FRESH_S` (15s) so stale readings never trigger a spurious post-elimination hold."""
+    u = _uid('uae')
+    zero = b.const('f64', 0)
+    prev_al = fb.reg(cx.t('i32'))
+    al_age = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=prev_al, src=b.const('i32', 0))
+    fb.op('Mov', dst=al_age, src=zero)
+    sk = fb.dyn(st_g)
+    al_m = _global_map(fb, b, cx, DEPLOY_ALIVE_MAP)
+    alt_m = _global_map(fb, b, cx, DEPLOY_ALIVE_T_MAP)
+    el_m = _global_map(fb, b, cx, DEPLOY_ELIM_T_MAP)
+    al_v = b.call('haxe.ds.ObjectMap.get', al_m, sk)
+    fb.op('JNull', reg=al_v, offset=u + 'al_set')
+    fb.op('SafeCast', dst=prev_al, src=al_v)
+    fb.op('JSGte', a=alive_all, b=prev_al, offset=u + 'al_chk')
+    _age(fb, b, cx, alt_m, st_g, now, u + 'al_set', dst=al_age)
+    fb.op('JSLt', a=al_age, b=zero, offset=u + 'al_set')
+    fb.op('JSGt', a=al_age, b=b.const('f64', DEPLOY_ALIVE_FRESH_S), offset=u + 'al_set')
+    b.call('haxe.ds.ObjectMap.set', el_m, sk, fb.dyn(now))
+    fb.op('JAlways', offset=u + 'al_set')
+    fb.label(u + 'al_chk')
+    fb.op('JEq', a=alive_all, b=prev_al, offset=u + 'al_ts')
+    fb.label(u + 'al_set')
+    b.call('haxe.ds.ObjectMap.set', al_m, sk, fb.dyn(alive_all))
+    fb.label(u + 'al_ts')
+    b.call('haxe.ds.ObjectMap.set', alt_m, sk, fb.dyn(now))
+
+
+def _refresh_alive_elim(fb, b, cx, st_g):
+    """Refresh living-faction count (`dbalvn` / `dbalvt`) and stamp `dbelmt` on any drop for `st_g`.
+    Called from `build_deploybase_exec` before early exits (`hasUnlocked`, `mb_cnt >= mainBaseMax`, `au < DEPLOY_AU`,
+    siege, CHOAM skip) so `dbalvt` stays fresh even while `mb_cnt == mainBaseMax`."""
+    u = _uid('rae')
+    zi = b.const('i32', 0)
+    fb.op('JNull', reg=st_g, offset=u + 'dn')
+    facs = b.cast(fb.get(st_g, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset=u + 'dn')
+    fi, alive_all = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=fi, src=zi)
+    fb.op('Mov', dst=alive_all, src=zi)
+    b.loop_head(u + 'lp')
+    fb.op('JSGte', a=fi, b=b.field(facs, 'length'), offset=u + 'end')
+    rf = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, fi), 'ent.Faction')
+    fb.op('Incr', dst=fi)
+    fb.op('JNull', reg=rf, offset=u + 'lp')
+    rmb = b.call('ent.Faction.get_mainBase', rf)
+    fb.op('JNull', reg=rmb, offset=u + 'lp')
+    fb.op('Incr', dst=alive_all)
+    fb.op('JAlways', offset=u + 'lp')
+    fb.label(u + 'end')
+    _update_alive_elim(fb, b, cx, st_g, alive_all, b.field(st_g, 'time'))
+    fb.label(u + 'dn')
+
+
 def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=None):
     """Choose Imperial Base Drop mode and target for `fac`. Returns `(mode, mode_why, tgt_fac, tgt_mb)`:
     - `mode` (i32): `0 = Mode A (Defensive Double-Base)`, `1 = Mode B (Aggressive Forward Siege)`.
@@ -167,8 +223,8 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     big_d = b.const('f64', 1 << 30)
     mode, mode_why, bkv = fb.reg(i32), fb.reg(i32), fb.reg(i32)
     routes_raw, routes_on, rbit = fb.reg(i32), fb.reg(i32), fb.reg(i32)
-    alive_en, dead_en, alive_all, prev_al, fi, mi = (fb.reg(i32) for _ in range(6))
-    for _r in (mode, bkv, rbit, alive_en, dead_en, alive_all, prev_al, fi, mi):
+    alive_en, dead_en, alive_all, fi, mi = (fb.reg(i32) for _ in range(5))
+    for _r in (mode, bkv, rbit, alive_en, dead_en, alive_all, fi, mi):
         fb.op('Mov', dst=_r, src=zi)
     fb.op('Mov', dst=mode_why, src=b.const('i32', 15))
     fb.op('Mov', dst=routes_raw, src=b.const('i32', 7))
@@ -187,8 +243,8 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     v_resp, rt_nm, cn_obj, ai_tp = (fb.reg(cx.t('String')) for _ in range(4))
     for _r in (v_resp, rt_nm, cn_obj, ai_tp):
         fb.op('Null', dst=_r)
-    now, pf_hp, war_d, cur_d, mb_sep, t_own_d, al_age, h_age = (fb.reg(f64) for _ in range(8))
-    for _r in (now, pf_hp, cur_d, mb_sep, t_own_d, al_age, h_age):
+    now, pf_hp, war_d, cur_d, mb_sep, t_own_d, h_age = (fb.reg(f64) for _ in range(7))
+    for _r in (now, pf_hp, cur_d, mb_sep, t_own_d, h_age):
         fb.op('Mov', dst=_r, src=zero)
     fb.op('Mov', dst=war_d, src=big_d)
     has_prev, is_gov, is_choam, is_mil, is_stc, clustered, want_b3_fwd = (fb.reg(bty) for _ in range(7))
@@ -269,26 +325,8 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     fb.op('Mov', dst=war_mb, src=tmp_e)
     fb.op('JAlways', offset=u + 'f_lp')
     fb.label(u + 'f_end')
-    # Track living-faction drops -> stamp elimination time per State for the Base #3 60s hold
-    # Store refresh timestamp in dbalvt so stale dbalvn readings (> 15s old) never trigger a spurious 60s hold.
-    al_m = _global_map(fb, b, cx, DEPLOY_ALIVE_MAP)
-    alt_m = _global_map(fb, b, cx, DEPLOY_ALIVE_T_MAP)
-    el_m = _global_map(fb, b, cx, DEPLOY_ELIM_T_MAP)
-    al_v = b.call('haxe.ds.ObjectMap.get', al_m, sk)
-    fb.op('JNull', reg=al_v, offset=u + 'al_set')
-    fb.op('SafeCast', dst=prev_al, src=al_v)
-    fb.op('JSGte', a=alive_all, b=prev_al, offset=u + 'al_chk')
-    _age(fb, b, cx, alt_m, st_g, now, u + 'al_set', dst=al_age)
-    fb.op('JSLt', a=al_age, b=zero, offset=u + 'al_set')
-    fb.op('JSGt', a=al_age, b=b.const('f64', DEPLOY_ALIVE_FRESH_S), offset=u + 'al_set')
-    b.call('haxe.ds.ObjectMap.set', el_m, sk, fb.dyn(now))
-    fb.op('JAlways', offset=u + 'al_set')
-    fb.label(u + 'al_chk')
-    fb.op('JEq', a=alive_all, b=prev_al, offset=u + 'al_ts')
-    fb.label(u + 'al_set')
-    b.call('haxe.ds.ObjectMap.set', al_m, sk, fb.dyn(alive_all))
-    fb.label(u + 'al_ts')
-    b.call('haxe.ds.ObjectMap.set', alt_m, sk, fb.dyn(now))
+    # Track living-faction drops -> stamp elimination time per State for the Base #3 hold
+    _update_alive_elim(fb, b, cx, st_g, alive_all, now)
     fb.label(u + 'f_dn')
     # Valid remembered damaged front (PREV_TGT + living active PREV_BASE, not at Peace)
     bks.valid_prev_front(fb, b, cx, st_g, fac, now, pf_fac, pf_mb, pf_hp, u + 'st_dn')
@@ -506,11 +544,16 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
         fb.op('JSLt', a=mb_cnt, b=b.const('i32', 2), offset=u + 'end')
         fb.op('JEq', a=mode_why, b=b.const('i32', 20), offset=u + 'end')
         fb.op('JNull', reg=st_g, offset=u + 'end')
-        # Post-elimination Mode B (and Mode A) hold: within 30s of an enemy elimination, defer Base #3 whenever
-        # V_TGT is null or dead / has 0 active Main Bases so bkill/victory can lock the next leader first.
-        _age(fb, b, cx, _global_map(fb, b, cx, DEPLOY_ELIM_T_MAP), st_g, now, u + 'h_ma', dst=h_age)
-        fb.op('JSLt', a=h_age, b=zero, offset=u + 'h_ma')
-        fb.op('JSGte', a=h_age, b=b.const('f64', DEPLOY_ELIM_MODEB_S), offset=u + 'h_ma')
+        # Hold Base #3 while V_TGT is null or dead / has 0 active Main Bases whenever EITHER:
+        # (1) within DEPLOY_ELIM_MODEB_S (30s) of an enemy elimination (Mode A or Mode B), OR
+        # (2) an active basekill/disrupt plan (bkv >= 1) lost its target before vdec re-evaluated, so it cannot
+        #     fall through pick_fwd into pf_3 (war_fac) and drop on the wrong front.
+        _age(fb, b, cx, _global_map(fb, b, cx, DEPLOY_ELIM_T_MAP), st_g, now, u + 'h_bkv', dst=h_age)
+        fb.op('JSLt', a=h_age, b=zero, offset=u + 'h_bkv')
+        fb.op('JSLt', a=h_age, b=b.const('f64', DEPLOY_ELIM_MODEB_S), offset=u + 'h_vchk')
+        fb.label(u + 'h_bkv')
+        fb.op('JSLt', a=bkv, b=b.const('i32', 1), offset=u + 'h_ma')
+        fb.label(u + 'h_vchk')
         fb.op('JNull', reg=v_tgt, offset=defer_b3_lbl)
         vmbs = b.field(v_tgt, 'mainBases')
         fb.op('JNull', reg=vmbs, offset=u + 'h_vfb')
@@ -533,6 +576,7 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
         fb.label(u + 'h_ma')
         fb.op('JNotEq', a=mode, b=zi, offset=u + 'end')
         _age(fb, b, cx, _global_map(fb, b, cx, DEPLOY_ELIM_T_MAP), st_g, now, u + 'h_fb', dst=h_age)
+        fb.op('JSLt', a=h_age, b=zero, offset=u + 'h_fb')
         fb.op('JSLt', a=h_age, b=b.const('f64', DEPLOY_ELIM_HOLD_S), offset=defer_b3_lbl)
         fb.label(u + 'h_fb')
         fb.op('JNotEq', a=bkv, b=zi, offset=u + 'end')

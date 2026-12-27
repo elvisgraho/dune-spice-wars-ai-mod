@@ -1066,18 +1066,8 @@ def _emit_muster(c):
     _arrive_gate(fb, b, cx, helpers, x, mgt, 'mu', 'muw_ok', route=True)
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JTrue', cond=ok, offset='mu_ok')
-    # an army the kit wait release freed (stamp within BC_KS_KIT_WAIT s) is taken back once the release is over, out of the Annex /
-    # raid / discovery order it took meanwhile (the claim outranks them; the gate above kept the hurt ones): the go needs it
-    fb.op('JTrue', cond=relo, offset='mu_nrc')
-    fb.op('JSLt', a=ph, b=b.const('i32', 1), offset='mu_nrc')
-    murl = _age(fb, b, cx, _global_map(fb, b, cx, bks.REL_ARMY), x, t, 'mu_nrc')
-    fb.op('JSGt', a=murl, b=b.const('f64', BC_KS_KIT_WAIT), offset='mu_nrc')
-    fb.op('JAlways', offset='mu_ok')
-    fb.label('mu_nrc')
-    # a member in a live Resupply order refills first: not renewed, its claim lapses and vanilla's Resupply(1, 1)
-    # runs to full. Renewing it walked the army off its heal point and `rsguard` turned it around: Smugglers at
-    # Hay-ur, 63 stops in 206 s for 9 armies (match 2026-12-15 16:30, wormtest). At our capture (within BC_DR_AT)
-    # its besiegers stay, as in the refill gate above
+    # Live Resupply (ot=4) refills first (including kit-wait released armies): never reclaim before it finishes;
+    # besiegers within BC_DR_AT of our active capture `ffv` stay on it.
     fb.op('JNull', reg=ffv, offset='mu_rk')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='mu_nrs')
     fb.label('mu_rk')
@@ -1094,6 +1084,13 @@ def _emit_muster(c):
     _log_ev(fb, b, cx, helpers, 'stay', [('f', fb.get(fac, 'kind')), ('a', x), ('why', 'refill')])
     fb.op('JAlways', offset='mu')
     fb.label('mu_nrs')
+    # Reclaim kit-wait released armies (non-Resupply) once release ends so the go has them.
+    fb.op('JTrue', cond=relo, offset='mu_nrc')
+    fb.op('JSLt', a=ph, b=b.const('i32', 1), offset='mu_nrc')
+    murl = _age(fb, b, cx, _global_map(fb, b, cx, bks.REL_ARMY), x, t, 'mu_nrc')
+    fb.op('JSGt', a=murl, b=b.const('f64', BC_KS_KIT_WAIT), offset='mu_nrc')
+    fb.op('JAlways', offset='mu_ok')
+    fb.label('mu_nrc')
     fb.op('JTrue', cond=cfm, offset='mu_ok')  # held marcher: ours whatever its stamp says
     owned_member(fb, b, cx, x, ffv, 'mu_ok')  # ... a recorded member of this capture too (capkeep.py)
     _ours_claimed(x, 'mu_ok', 'mu')

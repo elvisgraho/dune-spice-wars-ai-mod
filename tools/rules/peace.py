@@ -24,7 +24,7 @@ siege on it, another faction is still publicly at war with it and its real finis
 """
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import vanilla_gate
-from rules.bkstate import (REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, PHASE, ROUTES_RAW, V_TGT, camp_base,
+from rules.bkstate import (REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, PHASE, ROUTES_RAW, V_TGT, V_TGT2, camp_base,
                            plan_level_below, plan_voluntary)
 from rules.pairs import _pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote, ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE
 from rules.dmz import DMZ_OBS_FRESH
@@ -115,7 +115,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     sender = b.cast(so, 'ent.Faction')
     fb.op('JEq', a=sender, b=fac, offset='end')
     state = _state(fb, b, cx)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, sender), offset='end')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, sender), offset='peace_chk')
 
     def exact_pact(nogo):
         """Fall through only when the offer is exactly the intended pact: one ImproveRelations per side (a bilateral pact
@@ -462,6 +462,34 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm3, sender))
     _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
                                           ('why', 'dmz'), ('nt', nm)])
+    fb.op('JAlways', offset='end')
+    # Peace-state threat guard (P1-2): when at peace (`areAtWar == false`) and a voluntary Normal incoming offer carries
+    # a binding diplomatic treaty (pure resource deals and AssassinationTreaty-only offers already exited above), refuse
+    # when `sender` is already our flagged primary/secondary threat (`V_TGT`, `V_TGT2`, or consensus leader `bkl` while
+    # `PLAN_LEVEL >= 1`) instead of accepting agreements we will break on war declaration minutes later.
+    fb.label('peace_chk')
+    pstl2 = fb.get(trade, 'style')
+    fb.op('JNull', reg=pstl2, offset='pt_st_ok')
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('Normal'), fb.dyn(b.call('$Std.string', pstl2))),
+          b=b.const('i32', 0), offset='end')
+    fb.label('pt_st_ok')
+    for mname, key_r in ((V_TGT, fac), (V_TGT2, fac)):
+        sk_ = _uid('ptk')
+        mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(key_r))
+        fb.op('JNull', reg=mv, offset=sk_)
+        fb.op('JEq', a=b.cast(mv, 'ent.Faction'), b=sender, offset='peace_ref')
+        fb.label(sk_)
+    plan_level_below(fb, b, cx, fac, 1, 'end')
+    blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(state))
+    fb.op('JNull', reg=blv, offset='end')
+    fb.op('JNotEq', a=b.cast(blv, 'ent.Faction'), b=sender, offset='end')
+    fb.label('peace_ref')
+    tm4 = b.field(fac, 'tradeManager')
+    fb.op('JNull', reg=tm4, offset='end')
+    fb.op('Bool', dst=done, value=True)
+    fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tm4, sender))
+    _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
+                                          ('why', 'threat'), ('nt', nm)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('JTrue', cond=done, offset='ret')

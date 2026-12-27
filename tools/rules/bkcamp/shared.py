@@ -86,8 +86,8 @@ BC_AT_RING = 120    # an army this close to the strike point is ready to strike
 BC_FOOT_NEAR = 350   # our staging structure this close to the base is the strike point (a foothold: our land)
 BC_SKIP_T = 20       # s: one `skip` row per army and reason at most this often
 BC_PRIO = 4          # the assault's order priority (vanilla's Raze)
-BC_TAKE_LIFE = 0.9   # a Resupply order of an army at this life or more is a trip for supply (vanilla's checkUnits sends the heal trip below 0.9): the dispatch takes it, as it takes a
-                     # neutral siege (a guess: killplan 20261218-000633, 33 busy rows of Fremen / Smugglers armies at 90-100 % life on Resupply with supply that reaches the base)
+BC_TAKE_LIFE = 0.9   # Resupply >= BC_TAKE_LIFE & supply >= BC_TAKE_SUP can be taken for base strike
+BC_TAKE_SUP = 0.70   # min supply share before taking a Resupply army (prevents starving mid-refill)
 SHUTTLE_SOLARI = 20  # ability.Shuttle Solari cost (skip below 20 to avoid vanilla MissingResources Walk downgrade)
 BC_FH_MAX_T = 45.0   # hard cap (s after go time `gt`) on Phase-2 foothold hold
 BC_FH_STG_D = 250.0  # skip Phase-2 foothold hold when staging is already within safe walk dist of `be`
@@ -668,12 +668,16 @@ def _foreign_order(fb, b, cx, orders, army, yes, ot=None, oo=None):
 
 
 def _takeable(fb, b, cx, army, ot, oo, be, no):
-    """Falls through when `oo` (`ot`) can be taken for the base strike: Discovery, Resupply >= BC_TAKE_LIFE, or pre-Action
-    Military (< BC_PRIO) on a non-foothold structure (never Action sieges, `press_late`, `bcfan`, or neutral <= BC_FOOT_NEAR)."""
+    """Falls through when `oo` (`ot`) can be taken for base strike: Discovery, refilled Resupply, or pre-Action non-foothold Military."""
     u_ok = _uid('tk')
     fb.op('JEq', a=ot, b=b.const('i32', DISCOVERY), offset=u_ok)
     fb.op('JNotEq', a=ot, b=b.const('i32', RESUPPLY), offset=u_ok + 'm')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, BC_TAKE_LIFE), offset=no)
+    ms = b.call('ent.Army.get_maxSupply', army)
+    fb.op('JSLte', a=ms, b=b.const('f64', 0.0), offset=u_ok)
+    sr = fb.reg(cx.t('f64'))
+    fb.op('SDiv', dst=sr, a=b.call('ent.Army.get_supply', army), b=ms)
+    fb.op('JSLt', a=sr, b=b.const('f64', BC_TAKE_SUP), offset=no)
     fb.op('JAlways', offset=u_ok)
     fb.label(u_ok + 'm')
     fb.op('JNotEq', a=ot, b=b.const('i32', MILITARY), offset=no)

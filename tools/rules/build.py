@@ -206,48 +206,56 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
         fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, battery, dref] + cnul)
         fb.op('EnumIndex', dst=ri, value=rr)
 
+    has_tres = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=has_tres, value=False)
+    trv = b.call('haxe.ds.ObjectMap.get', tres, fb.dyn(s))
+    fb.op('JNull', reg=trv, offset='ht_d')
+    tq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=tq, src=trv)
+    fb.op('Sub', dst=tq, a=now, b=tq)
+    fb.op('JSGt', a=tq, b=b.const('f64', TRES_T), offset='ht_d')
+    fb.op('Bool', dst=has_tres, value=True)
+    fb.label('ht_d')
+    soln = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI))
+    tsol = b.const('f64', TURRET_EXPOSED_SOL)
     fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(battery)), b=zi, offset='isbat')
-    # slot reserve (user: Atreides' Ubin, a front village, filled up with a Marketplace / Research Hub / Dew Collector
-    # while its battery waited, full by 5:00, battery at 12:40; match 2026-10-24 late): an exposed village without a
-    # battery while another building goes up there (the battery check reads ConstructionInProgress) gets nothing else
-    # picked (NaN): when the construction ends, the boosted battery takes the slot; the other villages keep building
+    # Slot reserve on exposed village without a battery: drop other buildings while ConstructionInProgress, or drop
+    # TURRET_DEMOLISH kinds on the last open slot when MissileBattery is buildable/transient (prevents build->tdem churn)
     fb.op('JNotNull', reg=get_kind(battery), offset='nres')
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', TURRET_EXPOSED_SOL), offset='nres')
+    fb.op('JSLt', a=soln, b=tsol, offset='nres')
     exposed()
     fb.op('JFalse', cond=ex, offset='nres')
     battery_check()
-    fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('ConstructionInProgress')), offset='nres')
-    zr = b.const('f64', 0)
-    fb.op('SDiv', dst=res, a=zr, b=zr)
+    fb.op('JEq', a=ri, b=b.const('i32', rnames.index('ConstructionInProgress')), offset='tr_drop')
+    fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 1), offset='nres')
+    for rn in ('Success', 'MissingResources') + TRANSIENT:
+        fb.op('JEq', a=ri, b=b.const('i32', rnames.index(rn)), offset='tr_dk')
+    fb.op('JAlways', offset='nres')
+    fb.label('tr_dk')
+    for kind in TURRET_DEMOLISH:
+        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(kind))), b=zi, offset='tr_drop')
+    fb.op('JAlways', offset='nres')
+    fb.label('tr_drop')
+    fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
     _throttle(fb, b, cx, 'tresv', s, 60, 'end')
     _log_ev(fb, b, cx, helpers, 'tresv', [('f', fb.get(1, 'kind')), ('s', s), ('k', ks)])
     fb.op('JAlways', offset='end')
     fb.label('nres')
-    # another building on an exposed village whose slot we freed for its battery: dropped (NaN) until the battery
-    # stands or TRES_T passes (vanilla would refill the slot and the next scoring would demolish again)
-    trv = b.call('haxe.ds.ObjectMap.get', tres, fb.dyn(s))
-    fb.op('JNull', reg=trv, offset='end')
-    tq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=tq, src=trv)
-    fb.op('Sub', dst=tq, a=now, b=tq)
-    fb.op('JSGt', a=tq, b=b.const('f64', TRES_T), offset='end')
+    # Post-tdem slot reserve: stay active for TRES_T even if soln dips below TURRET_EXPOSED_SOL (aligned with isbat)
+    fb.op('JFalse', cond=has_tres, offset='end')
     fb.op('JNotNull', reg=get_kind(battery), offset='end')
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', TURRET_EXPOSED_SOL), offset='end')
     exposed()
     fb.op('JFalse', cond=ex, offset='end')  # the front moved on: the village builds freely again
-    zf = b.const('f64', 0)
-    fb.op('SDiv', dst=res, a=zf, b=zf)  # NaN: vanilla drops the pair
+    fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))  # NaN: vanilla drops the pair
     fb.op('JAlways', offset='end')
     fb.label('isbat')
-    # can a battery go up here now (or once paid)? the check checkBuildings runs before doAddBuilding
     battery_check()
     h = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=h, src=b.const('f64', 0))
-    # exposed village without a battery: build one when net Solari >= TURRET_EXPOSED_SOL (standing threat below stays unconditional)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', TURRET_EXPOSED_SOL), offset='stand')
+    # Exposed village without a battery: boost when soln >= TURRET_EXPOSED_SOL OR slot was just cleared via tdem (has_tres)
+    fb.op('JTrue', cond=has_tres, offset='ex_ok')
+    fb.op('JSLt', a=soln, b=tsol, offset='stand')
+    fb.label('ex_ok')
     exposed()
     fb.op('JFalse', cond=ex, offset='stand')
     fb.op('JNotNull', reg=get_kind(battery), offset='stand')
@@ -256,16 +264,7 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     for tn in TRANSIENT:  # blocked for now: its pick becomes vanilla's reserved request (else another building's)
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset='boost')
     fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='batnan')
-    # a demolition here within TRES_T: removeUpgrade(uid, null) only starts demolishUpgrade, the slot stays taken
-    # until it ends; neither demolish the next building nor boost (picked while full, checkBuildings' replace path
-    # would remove whatever scores lowest on vanilla's own score)
-    tr2 = b.call('haxe.ds.ObjectMap.get', tres, fb.dyn(s))
-    fb.op('JNull', reg=tr2, offset='dmok')
-    tq2 = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=tq2, src=tr2)
-    fb.op('Sub', dst=tq2, a=now, b=tq2)
-    fb.op('JSLte', a=tq2, b=b.const('f64', TRES_T), offset='batnan')
-    fb.label('dmok')
+    fb.op('JTrue', cond=has_tres, offset='batnan')  # demolition already running within TRES_T: don't demolish a second
     ctl = b.field(1, 'aiController')
     fb.op('JNull', reg=ctl, offset='batnan')
     gc = cx.fn('logic.Upgrades.getCost')

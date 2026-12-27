@@ -10,7 +10,8 @@ from rules.armyclaims import _bk_target
 from rules.vgate import gate_site
 from rules.opsbrain.designate import kit_due, kit_preparer, land_level
 from rules.opsbrain.asnrace import (
-    ASN_START_INTEL, ASN_START_SOLARI, ASN_VAL_T, ASN_VAL_TGT, emit_asn_buy_ok, emit_need, mission_present,
+    ASN_START_INTEL, ASN_START_SOLARI, ASN_VAL_T, ASN_VAL_TGT, _get_cell_count_fn,
+    emit_asn_buy_ok, emit_need, mission_present,
 )
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
@@ -44,45 +45,8 @@ DS_FINISH_HP = 0.08      # target mainBase lifeRatio <= 8% (matches bkcamp/gohel
 OPS_SURPLUS_INT = 300.0  # Abundant-Intel floor: when not saving for MDefenseSabotage, also offer MEMPBomb & MScavengerTeam so Intel doesn't hoard at 400+
 ASN_UNIT_INTEL = 200.0       # Intel reserve for recruiting an Assassin while actively assassinating with 0 living/queued
 ASN_UNIT_INTEL_DISC = 100.0  # ... halved when NegotiationTactics (Nefarious Contacts) is researched
-_CELL_CNT_CACHE = {}
+ASN_ACTIVE_INTEL = 150.0     # Intel floor while an active assassination is detected or has <= 2 cells (upkeep + Assassin contingency)
 _ASN_COST_CACHE = {}
-
-
-def _get_cell_count_fn(cx, new_ids=None):
-    """Cached standalone HL helper `(fac, tgt) -> i32`: count zones of `tgt` carrying an InfiltrationCell of `fac`."""
-    key = id(cx.code)
-    entry = _CELL_CNT_CACHE.get(key)
-    if entry is not None and entry[0]() is cx.code:
-        return entry[1]
-    i32, ft_f = cx.t('i32'), cx.t('ent.Faction')
-    fb = FB(cx, [ft_f, ft_f], i32)
-    b = B(fb)
-    zi = b.const('i32', 0)
-    cnt = fb.reg(i32)
-    fb.op('Mov', dst=cnt, src=zi)
-    g = fb.try_()
-    fb.op('JNull', reg=0, offset='end')
-    fb.op('JNull', reg=1, offset='end')
-    za = b.cast(fb.get(1, 'zones', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=za, offset='end')
-    z_i = fb.reg(i32)
-    fb.op('Mov', dst=z_i, src=zi)
-    b.loop_head('zl')
-    fb.op('JSGte', a=z_i, b=b.field(za, 'length'), offset='end')
-    z = b.as_a(b.call('hl.types.ArrayObj.getDyn', za, z_i), 'ent.Zone', 'zn')
-    fb.op('JFalse', cond=b.call('ent.Zone.hasInfiltrationCell', z, 0), offset='zn')
-    fb.op('Incr', dst=cnt)
-    fb.label('zn')
-    fb.op('Incr', dst=z_i)
-    fb.op('JAlways', offset='zl')
-    fb.label('end')
-    fb.end_try(g)
-    fb.op('Ret', ret=cnt)
-    fid = fb.build()
-    if new_ids is not None:
-        new_ids.add(fid)
-    _CELL_CNT_CACHE[key] = (weakref.ref(cx.code), fid)
-    return fid
 
 
 def _get_asn_cost_fn(cx, new_ids=None):
@@ -166,7 +130,10 @@ def _cf_present(fb, b, cx, mm, yes):
 
 
 BK_SAVE_OPS = ('MInterdictionZone', 'MEMPBomb')  # high-value base-kill / combat ops: restored from vanilla's filter & saved for once Supply Drop is held
-OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage') + BK_SAVE_OPS  # wanted ops vanilla's candidate filter drops wrongly: added back
+# Wanted ops vanilla's candidate filter drops wrongly: added back. Note: InfiltrationCells is NOT restored during
+# isAssassinating() because the engine hard-forbids it (EReason.VictoryMissionAlreadyOngoing in both
+# MissionManager.getMissionLockReason and AbilityManager.noUseReasonOn when isAssassinatingTarget(tgt) is true).
+OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage') + BK_SAVE_OPS
 
 
 def build_ops_buy(cx, helpers, new_ids):
@@ -678,6 +645,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Bool', dst=k_sdok, value=True)
     fb.op('JAlways', offset='kr_sdd')
     fb.label('kr_gs_chk')
+    fb.op('JTrue', cond=is_asn, offset='kr_sdd')  # Match #64 P1-1: never burn low Intel on MGearSabotage during active assassination
     fb.op('JFalse', cond=k_ph1, offset='kr_sdd')
     fb.op('JSGte', a=k_int, b=kri, offset='kr_sdd')
     fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_INT_MAX), offset='kr_sdd')
@@ -1083,38 +1051,56 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(abi))
     fb.op('JAlways', offset='ab_d')
     fb.label('ab_end')
-    # Assassin unit Intel reserve: while actively assassinating (`spm.isAssassinating()`), Assassin training is
-    # unlocked (`SpyingLogistic` or Vernius `PhysicalWiring`), and owning 0 living (or main-base queued) Assassin /
-    # Assassin_Resolution units, hold back non-critical Intel ops that would leave Intel below the Assassin's recruit
-    # price (200 Intel, or 100 Intel with NegotiationTactics). CellSearch, InfiltrationCells, MSupplyDrop, and
-    # MDefenseSabotage stay exempt.
+    # Active assassination Intel reserve (Match #64 P1-1): while `spm.isAssassinating()`:
+    #  1) If Assassin training is unlocked (`SpyingLogistic` / `PhysicalWiring`) and 0 Assassin units are living or
+    #     queued at mainBase, reserve the Assassin recruit price (`ASN_UNIT_INTEL` 200, or 100 with `NegotiationTactics`).
+    #  2) If the active assassination is detected OR has <= 2 remaining cells (`ic <= 2`), reserve at least
+    #     `ASN_ACTIVE_INTEL` (150 Intel) even while >= 1 Assassin is alive so non-emergency combat ops (e.g.
+    #     `MGearSabotage`) cannot drain the last Intel needed for upkeep and emergency Assassin replacement.
+    # CellSearch, InfiltrationCells, MSupplyDrop, and MDefenseSabotage stay exempt.
     aur_spm = b.call('ent.Faction.get_spyManager', fac)
     fb.op('JNull', reg=aur_spm, offset='aur_end')
     fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', aur_spm), offset='aur_end')
+    aur_keep = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=aur_keep, src=b.const('f64', 0))
     aur_dvl = b.call('ent.Faction.get_developments', fac)
-    fb.op('JNull', reg=aur_dvl, offset='aur_end')
+    fb.op('JNull', reg=aur_dvl, offset='aur_act')
     fb.op('JTrue', cond=b.call('logic.faction.Developments.has', aur_dvl, fb.string('SpyingLogistic')),
           offset='aur_dvok')
     fb.op('JFalse', cond=b.call('logic.faction.Developments.has', aur_dvl, fb.string('PhysicalWiring')),
-          offset='aur_end')
+          offset='aur_act')
     fb.label('aur_dvok')
     aur_arr, aur_len = _my_armies(fb, b, fac, 'aur_qchk')
     aur_ai = fb.reg(cx.t('i32'))
     aur_a = _army_loop(fb, b, aur_arr, aur_len, aur_ai, 'aur_al', 'aur_qchk', transported=True)
-    _has_trait(fb, b, cx, aur_a, 'Assassin_Trait', 'aur_end')
+    _has_trait(fb, b, cx, aur_a, 'Assassin_Trait', 'aur_act')
     fb.op('JAlways', offset='aur_al')
     fb.label('aur_qchk')
     aur_mb = b.call('ent.Faction.get_mainBase', fac)
     fb.op('JNull', reg=aur_mb, offset='aur_cost')
     aur_q = b.call('ent.Structure.getRecruiting', aur_mb, fb.string('Assassin'))
     fb.op('JNull', reg=aur_q, offset='aur_cost')
-    fb.op('JSGt', a=b.field(aur_q, 'length'), b=b.const('i32', 0), offset='aur_end')
+    fb.op('JSGt', a=b.field(aur_q, 'length'), b=b.const('i32', 0), offset='aur_act')
     fb.label('aur_cost')
-    aur_keep = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=aur_keep, src=b.const('f64', ASN_UNIT_INTEL))
     fb.op('JFalse', cond=b.call('logic.faction.Developments.has', aur_dvl, fb.string('NegotiationTactics')),
-          offset='aur_filt')
+          offset='aur_act')
     fb.op('Mov', dst=aur_keep, src=b.const('f64', ASN_UNIT_INTEL_DISC))
+    fb.label('aur_act')
+    aur_ic = b.call('logic.faction.SpyManager.getAssassinationInfiltrationCellCount', aur_spm)
+    fb.op('JSLte', a=aur_ic, b=b.const('i32', 2), offset='aur_flr')
+    aur_tgt = b.call('logic.faction.SpyManager.getAssassinationTarget', aur_spm)
+    fb.op('JNull', reg=aur_tgt, offset='aur_chk')
+    fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinatingTargetDetected', aur_spm, aur_tgt),
+          offset='aur_chk')
+    fb.label('aur_flr')
+    fb.op('JSGte', a=aur_keep, b=b.const('f64', ASN_ACTIVE_INTEL), offset='aur_chk')
+    fb.op('Mov', dst=aur_keep, src=b.const('f64', ASN_ACTIVE_INTEL))
+    fb.label('aur_chk')
+    fb.op('JSLte', a=aur_keep, b=b.const('f64', 0), offset='aur_end')
+    aur_gk = b.call('haxe.ds.ObjectMap.get', kkm, fb.dyn(fac))
+    fb.op('JNotNull', reg=aur_gk, offset='aur_filt')
+    b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(aur_keep))
     fb.label('aur_filt')
     aur_mm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=aur_mm, offset='aur_end')

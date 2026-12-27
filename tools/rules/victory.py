@@ -126,6 +126,7 @@ VP_STRIKE_HOLD_D = 45.0         # days: minimum real finish `elr` of a new conse
                                 # base assault on the incumbent target instead of aborting mid-approach
 VP_ACTIVE_STRIKE_HOLD_D = 20.0  # days: real finish `elr` must strictly exceed this to hold an active committed `STRIKE`
                                 # (`CAMP_BASE[fac]` alive, owned by incumbent, `PHASE == 2`, `STRIKE != null`) mid-siege (<= 20d = emergency)
+VP_RACE_IMMINENT_D = 25.0       # days: own ETA `es` must be <= this before `accelerate` can interrupt an active Phase-1/2 campaign on `cur`
 VK_RAW = 'vkdy'      # faction -> the kill days it needs now, without the safety / keep factors (rules/research.py reads it)
 VK_T0 = 'vkt0'       # faction -> game time its intervene started on this leader (the observed progress is measured from here)
 VK_L0 = 'vkl0'       # faction -> the leader's main base life ratio at that time
@@ -330,10 +331,10 @@ def build_victory_tick(cx, helpers):
     fb.op('JSGte', a=t, b=q, offset='v_hd')
     fb.op('Bool', dst=held, value=True)
     fb.label('v_hd')
-    # ---- incumbent campaign preservation (VP_CLOSE <= 0.55 or active Phase-2 assault) BEFORE `accelerate`:
+    # ---- incumbent campaign preservation (VP_CLOSE <= 0.55 or active Phase-1/2 campaign) BEFORE `accelerate`:
     # protects an active base kill (same target or another target) against 1-tick ETA jitter (`br='race'`) and
-    # target-switching; pre-strike Phase-2 (`go`/`arr`, STRIKE null) still holds cross-target switch (>= VP_STRIKE_HOLD_D)
-    # without blocking `accelerate` when clearly ahead (which restores `cur = ldr`).
+    # target-switching; active same-target Phase-1 muster and pre-strike Phase-2 approach (`otg2 == cur`, bound
+    # `CAMP_BASE == obe2`) suppress `accelerate` unless our own finish is imminent (`es <= VP_RACE_IMMINENT_D`).
     ldr = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=ldr, src=cur)
     clo = fb.reg(cx.t('bool'))
@@ -369,10 +370,9 @@ def build_victory_tick(cx, helpers):
     fb.op('SafeCast', dst=ph2i, src=ph2v)
     fb.op('JEq', a=ph2i, b=b.const('i32', 2), offset='v_ph2_go')
     fb.op('JNotEq', a=ph2i, b=b.const('i32', 1), offset='v_nc')
-    # Active Phase-1 muster (`CAMP_BASE == obe2`, fresh `PM_POST > 0` for `obe2`) on a different target `otg2 != cur`:
-    # hold against unscheduled `rl == 'gov'` (`CN_LIMIT == 'charter'`, `elr > VP_ACTIVE_STRIKE_HOLD_D`) or a farther
-    # non-imminent leader (`elr >= VP_STRIKE_HOLD_D`) so a transient cross-map blip never aborts a local muster.
-    fb.op('JEq', a=otg2, b=cur, offset='v_nc')
+    # Active Phase-1 muster (`CAMP_BASE == obe2`, fresh `PM_POST > 0` for `obe2`): on the same target (`otg2 == cur`)
+    # suppress non-imminent `accelerate` jitter (`v_nr_chk`); on a different target (`otg2 != cur`) hold against
+    # unscheduled `rl == 'gov'` (`CN_LIMIT == 'charter'`, `elr > VP_ACTIVE_STRIKE_HOLD_D`) or a farther non-imminent leader.
     cb1v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAMP_BASE), fb.dyn(fac))
     fb.op('JNull', reg=cb1v, offset='v_nc')
     fb.op('JNotEq', a=b.cast(cb1v, 'ent.Entity'), b=obe2, offset='v_nc')
@@ -383,6 +383,7 @@ def build_victory_tick(cx, helpers):
     fb.op('JSGt', a=p1q, b=b.const('f64', bks.BC_D_FRESH), offset='v_nc')
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), fac, 'v_nc', dst=p1q)
     fb.op('JSLte', a=p1q, b=b.const('f64', 0), offset='v_nc')
+    fb.op('JEq', a=otg2, b=cur, offset='v_nr_chk')
     _ne(fb, b, rl, 'gov', 'v_ph1_d')
     fb.op('JSLte', a=elr, b=b.const('f64', VP_ACTIVE_STRIKE_HOLD_D), offset='v_nc')
     p1l = fb.reg(cx.t('String'))
@@ -408,11 +409,13 @@ def build_victory_tick(cx, helpers):
     cb2v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAMP_BASE), fb.dyn(fac))
     fb.op('JNull', reg=cb2v, offset='v_ph2_pre')
     fb.op('JNotEq', a=b.cast(cb2v, 'ent.Entity'), b=obe2, offset='v_ph2_pre')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(obe2)), offset='v_ph2_pre')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), fb.dyn(obe2)), offset='v_ph2_own_pre')
     fb.op('JEq', a=otg2, b=cur, offset='v_nr_only')
     fb.op('JSLte', a=elr, b=b.const('f64', VP_ACTIVE_STRIKE_HOLD_D), offset='v_nc')
     fb.op('Bool', dst=ph2h, value=True)
     fb.op('JAlways', offset='v_keep_nr')
+    fb.label('v_ph2_own_pre')
+    fb.op('JEq', a=otg2, b=cur, offset='v_nr_chk')
     fb.label('v_ph2_pre')
     fb.op('JEq', a=otg2, b=cur, offset='v_nc')
     fb.op('JSLt', a=elr, b=b.const('f64', VP_STRIKE_HOLD_D), offset='v_nc')
@@ -431,6 +434,8 @@ def build_victory_tick(cx, helpers):
     fb.op('JFalse', cond=ph1h, offset='v_nc')
     fb.op('Mov', dst=br, src=fb.string('ph1'))
     fb.op('JAlways', offset='v_nc')
+    fb.label('v_nr_chk')
+    fb.op('JSLte', a=es, b=b.const('f64', VP_RACE_IMMINENT_D), offset='v_nc')
     fb.label('v_nr_only')
     fb.op('Bool', dst=no_race, value=True)
     fb.label('v_nc')
