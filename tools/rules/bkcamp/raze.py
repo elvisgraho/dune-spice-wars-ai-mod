@@ -2,7 +2,7 @@
 occupation Raze)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _do_on, _move_to, _treason_target
+from rules.commands import _do_on, _if_rejected, _move_to, _moving_to_point, _treason_target
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_APPROACH, BC_KS_AT, BC_KS_RING, _skip_bk_excluded
 from rules.bkcamp.gohelper import emit_coup_ready, emit_coup_refill
@@ -319,9 +319,9 @@ def _emit_raze(c):
     fb.label('dr_wvm')
     _march_slot(fb, b, cx, 'bcdm', dx_, 'dr_actn')
     _march_join(fb, b, cx, dx_, fac, t, djx, djy, 'dr_jn')  # the engaged stack calls its marchers in, as go.py's march does
-    _route_move(dx_, None, 'dr_spd', 'dr', tzone=apz, tx=apx, ty=apy)
+    _route_move(dx_, None, 'dr_spd', 'dr', tzone=apz, tx=apx, ty=apy, fail='dr_mf')
     fb.label('dr_spd')
-    _move_to(fb, b, cx, dx_, apx, apy, fac)
+    _march_move(c, dx_, apx, apy, 'dr_mf')
     fb.op('JAlways', offset='dr_actn')
     fb.label('dr_sp')
     # the wave left: an army arriving within BC_WAVE_JOIN s follows it (match 67: Smugglers' wave left with 75%, the
@@ -454,10 +454,10 @@ def _emit_raze(c):
     _march_join(fb, b, cx, dx_, fac, t, djx, djy, 'dr_jn')
     _route_move(dx_, dob, 'dr_dir', 'dr_hop', fail='dr_mf')
     fb.label('dr_dir')
-    _move_to(fb, b, cx, dx_, b.field(dob, 'posx'), b.field(dob, 'posy'), fac, rejected='dr_mf')
+    _march_move(c, dx_, b.field(dob, 'posx'), b.field(dob, 'posy'), 'dr_mf')
     fb.op('JAlways', offset='dr_actn')
     fb.label('dr_jn')
-    _move_to(fb, b, cx, dx_, djx, djy, fac, rejected='dr_mf')
+    _march_move(c, dx_, djx, djy, 'dr_mf')
     fb.label('dr_actn')
     # a member of this go that sent, waited for the column or was throttled: the accepted departure / explicit admission (a refused
     # send went to `dr_mf`: released, sent again next pass). `_route_move` already incremented `n`, so it lands at `dr_hop`
@@ -490,6 +490,8 @@ def _emit_raze(c):
     fb.op('JEq', a=b.call('ent.Entity.get_zone', dx_), b=bdz, offset='dr_in2')
     fb.op('JSGt', a=dr_rng, b=f_lr, offset='dr_in2')
     fb.op('JTrue', cond=b.call('ent.Unit.canUndeploy', dx_), offset='dr_in2')
+    _approaching_attack(fb, b, cx, dx_, fb.string('ArmySiege'), be, 'dr_acts')
+    _moving_to_point(fb, b, cx, dx_, bex_i, bey_i, 8, 'dr_actn')
     _throttle(fb, b, cx, 'bcsdi', dx_, BC_SD_IN_T, 'dr_actn')
     _move_to(fb, b, cx, dx_, bex_i, bey_i, fac, rejected='dr_mf')
     fb.op('JAlways', offset='dr_actn')
@@ -530,7 +532,8 @@ def _emit_raze(c):
     fb.label('dr_idle')
     _throttle(fb, b, cx, 'bcds', dx_, BC_DR_T, 'dr_acts')
     fb.op('Mov', dst=dxe, src=dx_)
-    _do_on(fb, b, cx, dxe, 'ArmySiege', dstg, fac)
+    siege = _do_on(fb, b, cx, dxe, 'ArmySiege', dstg, fac)
+    _if_rejected(fb, b, cx, siege, 'dr_mf')
     fb.label('dr_acts')
     fb.op('JFalse', cond=ddep, offset='dr_as')
     _march_admit(fb, b, cx, helpers, dx_, fac, be)  # sieging the base: a member of the wave
@@ -552,7 +555,9 @@ def _emit_raze(c):
     fb.label('dr_tz')
     bks.march_release(fb, b, cx, helpers, dx_, 'release', 'treason')
     fb.op('JAlways', offset='dr')
-    fb.label('dr_mf')  # a refused Move: no membership until an accepted send
+    fb.label('dr_mf')  # A failed attempt must not count as an active walk or siege on the next pass.
+    for key in ('bcdm', 'bcdsb', 'bcds', 'bcsdi', 'bcunf'):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, key), fb.dyn(dx_))
     bks.march_release(fb, b, cx, helpers, dx_, 'loss', 'rejected')
     fb.op('JAlways', offset='dr')
     fb.label('drd')

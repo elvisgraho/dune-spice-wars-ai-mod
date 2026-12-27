@@ -8,7 +8,8 @@ from types import SimpleNamespace
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target, _rallying
 from rules import bkstate as bks
-from rules.commands import _move_to
+from rules.commands import _move_to, _moving_to_point
+from rules.micro import skip_withdrawing, skip_focus
 from rules.warready import WR_CODE_UNITS, emit_war_ready_eta
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.numbers import _emit_numbers
@@ -18,7 +19,7 @@ from rules.bkcamp.vstrike import _emit_vstrike
 from rules.bkcamp.phase import _emit_phase
 from rules.bkcamp.member import _emit_member
 from rules.bkcamp.muster import _emit_muster
-from rules.bkcamp.go import _emit_go
+from rules.bkcamp.go import _emit_go, _skip_bk_excluded
 from rules.bkcamp.raze import _emit_raze
 
 BC_STAGE_MIN = 90    # staging structure: ours, at least this far from the leader's base (out of its guns, range 80;
@@ -62,6 +63,8 @@ def _emit_r74_evict(cx, helpers, arg_types):
     az = b.call('ent.Entity.get_zone', a)
     fb.op('JNull', reg=az, offset='r74_l')
     fb.op('JNotEq', a=b.field(az, 'owner'), b=ow, offset='r74_l')
+    _skip_striking(fb, b, cx, helpers, a, 'r74_l')
+    skip_withdrawing(fb, b, cx, a, b.field(st, 'time'), 'r74_l')
     _throttle(fb, b, cx, 'npwev', a, 15, 'r74_l')
     fb.op('JFalse', cond=b.call('ent.Unit.canUndeploy', a), offset='r74_mv')
     fb.op('Call2', dst=uo, fun=tu_fn.findex.value, arg0=a, arg1=ur)
@@ -112,6 +115,7 @@ def _emit_r74_evict(cx, helpers, arg_types):
     fb.op('JAlways', offset='r74_vl')
     fb.label('r74_go')
     fb.op('JNull', reg=rtgt, offset='r74_l')
+    _moving_to_point(fb, b, cx, a, b.field(rtgt, 'posx'), b.field(rtgt, 'posy'), ROT_HOME_R, 'r74_l')
     _move_to(fb, b, cx, a, b.field(rtgt, 'posx'), b.field(rtgt, 'posy'), fac)
     fb.op('JAlways', offset='r74_l')
     fb.label('r74_d')
@@ -208,6 +212,11 @@ def _emit_npstage(cx, helpers, free, arg_types, new_ids=None):
     x = _army_loop(fb, b, my, mlen, k, u + 'l', u + 'e')
     fb.op('Bool', dst=far, value=False)
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset=u + 'l')
+    ctx = SimpleNamespace(fb=fb, cx=cx, helpers=helpers, new_ids=new_ids, be=be, t=t)
+    _skip_bk_excluded(ctx, x, u + 'l')
+    skip_withdrawing(fb, b, cx, x, t, u + 'l')
+    skip_focus(fb, b, cx, x, t, u + 'l')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', x), offset=u + 'l')
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JTrue', cond=ok, offset=u + 'f')
     _age(fb, b, cx, bcmc, x, t, u + 'l', dst=ocq)

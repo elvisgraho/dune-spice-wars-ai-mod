@@ -6,6 +6,13 @@ Last checked against archives: `20261219-194701` (`normal`, `4b07312`), `2026121
 
 ## Status
 
+- **27 Dec, campaign movement, pending live check.** In six Dec 26 Corrino archives from `152002`
+  through `194202`, 29 accepted campaign siege commands were followed within six seconds by a
+  campaign Move over 50u from the siege target. Check whether each change follows a completed
+  capture or a new objective. Watch for walkers sent back out of the attack ring, interrupted
+  defender fights and repeated orders on the same route. Check that failed sends do not inflate
+  `direct` activity or delay the next rescue of a decaying occupation.
+
 - **27 Dec, movement conflicts, pending live check.** In the six Dec 26 archives from `152002`
   through `194202`, Corrino had 54 accepted resupply redirects followed by a micro ArmyFight
   within 10.2 s as the next successful command. In `194202`, #65162 turned back after 4.48 s

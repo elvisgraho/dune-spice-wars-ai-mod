@@ -1,11 +1,11 @@
 """Base-kill campaign section: the go (re-claims, strike point, gather/approach, foothold hold, strike commit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _move_to
+from rules.commands import _move_to, _moving_to_point
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.member import BC_GUN_R, _get_hop_point_fn
 from rules.bkcamp.numbers import BC_AMP_K, BC_AMP_MIN, BC_D_FRESH
-from rules.focus import _siege_artillery_units, struct_amp_units
+from rules.focus import _siege_artillery_units, focus_assigned, struct_amp_units
 from rules.bkcamp.screen import emit_kroute, emit_screen
 from rules.bkcamp.ring import BC_KS_RING, _emit_ring
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B
@@ -64,6 +64,7 @@ def _emit_bk_excluded(cx):
     fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', army), offset='end')
     fb.label('frigate')
     fb.op('JFalse', cond=b.call('ent.Unit.isFrigate', army), offset='eligible')
+    fb.op('JNull', reg=be, offset='end')
     can_hit_target(fb, b, cx, army, be, 'end')
     fb.label('eligible')
     fb.op('Bool', dst=excluded, value=False)
@@ -679,6 +680,11 @@ def _emit_go(c):
     fb.op('Mov', dst=gwhy, src=fb.string('claim'))
     fb.op('JAlways', offset='gz_sk')
     fb.label('gz_el')
+    # Keep the claim while a member engages a defender. A focus approach has no fighting target yet.
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', z), offset='gz')
+    focus_assigned(fb, b, cx, fac, z, t, fb.reg(cx.t('ent.Entity')), 'gz_free')
+    fb.op('JAlways', offset='gz')
+    fb.label('gz_free')
     fb.op('Add', dst=hfq, a=t, b=b.const('f64', float(BC_DEP_TOL)))
     fb.op('JSLt', a=hfq, b=zdp, offset='gz')  # claimed and held on its own ground until its own departure (`zdp`, within BC_DEP_TOL: rounds to nearest pass and prevents IEEE-754 ULP stalls)
     # Bounded `kdue` extension (<= BC_KS_DUE_EXT above GO_DUE0) when admitting late reinforcements while ring < floor
@@ -708,11 +714,12 @@ def _emit_go(c):
     fb.label('gz_out')
     fb.op('JTrue', cond=apok, offset='gz_apc')  # to the strike point (our land's edge) from anywhere
     zd = b.call('ent.Entity.getDistTo', z, be)
-    fb.op('JSGt', a=zd, b=b.const('f64', BC_APPROACH + 50), offset='gz_old')
+    fb.op('JSGt', a=zd, b=b.const('f64', BC_APPROACH + 60), offset='gz_old')
     _march_admit(fb, b, cx, helpers, z, fac, be)  # already standing in the strike: an explicit admission, no send
     fb.op('JAlways', offset='gz')
     fb.label('gz_apc')
     # at the approach point already (or nearer the base than it): stays
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', z, be), b=b.const('f64', BC_KS_RING + BC_KS_AT), offset='gz_pa')
     zpx, zpy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     _dist2(fb, b, z, apx, apy, zpx, zpy)
     fb.op('JSGt', a=zpx, b=b.const('f64', BC_KS_AT * BC_KS_AT), offset='gz_mvp')
@@ -796,6 +803,11 @@ def _emit_go(c):
     fb.op('Mov', dst=zx, src=b.field(ghc, 'x'))
     fb.op('Mov', dst=zy, src=b.field(ghc, 'y'))
     fb.label('gz_dir')
+    # Only existing members can carry a previous departure forward. A new recruit needs an accepted send.
+    bks.march_member(fb, b, cx, z, 'gz_check', 'gz_send', be=be, fac=fac)
+    fb.label('gz_check')
+    _moving_to_point(fb, b, cx, z, zx, zy, 8, 'gz')
+    fb.label('gz_send')
     _move_to(fb, b, cx, z, zx, zy, fac, rejected='gz_mf')
     _march_admit(fb, b, cx, helpers, z, fac, be)  # the accepted departure
     fb.op('Incr', dst=n)

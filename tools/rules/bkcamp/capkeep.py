@@ -23,7 +23,9 @@ from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.gohelper import BAIT_TGT, BAIT_TGT_T, BC_BAIT_PARITY, get_need_bait
 from rules.deployunits import deploy_move_owned
-from rules.occhold import emit_safe_pos, strip_noncombat_orders
+from rules.occhold import OCC_SAFE_SKIP_D, emit_safe_pos, strip_noncombat_orders
+from rules.commands import _if_rejected, _moving_to_point
+from rules.micro import skip_withdrawing
 from rules.vheg import emit_heg_emerg
 
 
@@ -334,7 +336,8 @@ def _emit_occ_recenter(cx, ring, helpers=None):
     _throttle(fb, b, cx, 'bcffb', x, BC_DR_BUSY_T, 'end')
     fb.label('idle')
     _throttle(fb, b, cx, 'bcffs', x, BC_DR_T, 'end')
-    _do_on(fb, b, cx, xe, 'ArmySiege', oc_e, fac)
+    siege = _do_on(fb, b, cx, xe, 'ArmySiege', oc_e, fac)
+    _if_rejected(fb, b, cx, siege, 'end')
     fb.op('Bool', dst=sent, value=True)
     fb.label('end')
     fb.end_try(guard)
@@ -811,6 +814,7 @@ def _emit_footann_anchor(cx, helpers):
     a = _army_loop(fb, b, occ_arr, b.field(occ_arr, 'length'), i, 'al', 'end')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', a), b=fac, offset='al')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='al')
+    skip_withdrawing(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'al')
     strip_noncombat_orders(fb, b, cx, ords, a, fb.dyn(a), k, ix, zi, one, 'mv')
     fb.label('mv')
     fb.op('Mov', dst=ae, src=a)
@@ -820,6 +824,7 @@ def _emit_footann_anchor(cx, helpers):
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='al')
     fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset='al')
     sx, sy = emit_safe_pos(fb, b, cx, ffv, ae)
+    _moving_to_point(fb, b, cx, a, sx, sy, OCC_SAFE_SKIP_D, 'al')
     _move_to(fb, b, cx, a, sx, sy, fac)
     fb.op('JAlways', offset='al')
     fb.label('end')
@@ -1049,11 +1054,12 @@ def _emit_rescue_decay_occ(cx, helpers):
         fb.op('JSGte', a=age, b=rt_t, offset=go_lbl)
         fb.op('JNotNull', reg=b.call('ent.Entity.getActionDesc', rx), offset=nxt)
         fb.label(go_lbl)
+        fb.op('Mov', dst=ae, src=rx)
+        siege = _do_on(fb, b, cx, ae, 'ArmySiege', ve, fac)
+        _if_rejected(fb, b, cx, siege, nxt)
         rxd2 = fb.dyn(rx)
         for mp_ in (m_rt, m_mv, m_fb, m_fs, m_af):
             b.call('haxe.ds.ObjectMap.set', mp_, rxd2, t_d)
-        fb.op('Mov', dst=ae, src=rx)
-        _do_on(fb, b, cx, ae, 'ArmySiege', ve, fac)
         fb.label(nxt)
     fb.op('JAlways', offset='ro_vl')
     fb.label('ro_d')

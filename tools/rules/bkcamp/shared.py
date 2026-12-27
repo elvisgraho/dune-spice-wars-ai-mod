@@ -4,12 +4,36 @@ shared campaign thresholds (`BC_DR_AT`, `BC_FF_GO_T`, ...) live in `rules.thresh
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _claimed, _emerg_held
 from rules import bkstate as bks
-from rules.commands import _approaching_attack, _do_on, _move_to, _take_army  # noqa: F401  re-exported via star import (vstrike.py)
+from rules.commands import _approaching_attack, _do_on, _move_to, _moving_to_point, _take_army  # noqa: F401  re-exported via star import (vstrike.py)
 from rules.tasks import _release_owner
 from rules.micro import flee_owned
 from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN
 from rules.worm import _worm_cohort_rock, _worm_starving
 from rules.bkcamp.logcheck import emit_fh_log
+
+
+def _march_move(c, army, x, y, rejected):
+    """Continue a matching walk or send a new one. Keep the command and logging registers out of the campaign frame."""
+    fb, cx = c.fb, c.cx
+    key = '_bk_march_move'
+    if key not in c.helpers:
+        fn = FB(cx, [cx.t('ent.Army'), cx.t('f64'), cx.t('f64'), cx.t('ent.Faction')], cx.t('bool'))
+        b = B(fn)
+        ok = fn.reg(cx.t('bool'))
+        fn.op('Bool', dst=ok, value=False)
+        _moving_to_point(fn, b, cx, 0, 1, 2, 8, 'walking')
+        _move_to(fn, b, cx, 0, 1, 2, 3, rejected='end')
+        fn.label('walking')
+        fn.op('Bool', dst=ok, value=True)
+        fn.label('end')
+        fn.op('Ret', ret=ok)
+        c.helpers[key] = fn.build()
+    fid = c.helpers[key]
+    if c.new_ids is not None:
+        c.new_ids.add(fid)
+    active = fb.reg(cx.t('bool'))
+    fb.op('Call4', dst=active, fun=fid, arg0=army, arg1=x, arg2=y, arg3=c.fac)
+    fb.op('JFalse', cond=active, offset=rejected)
 
 
 def _keep_village_siege(fb, b, cx, fac, army, village, keep):
@@ -987,6 +1011,7 @@ def _emit_airfield_step(cx, helpers, arg_types):
     fb.op('JAlways', offset='as_al')
     fb.label('as_ad')
     fb.op('JNull', reg=naf, offset='as_d')
+    _moving_to_point(fb, b, cx, a, b.field(naf, 'posx'), b.field(naf, 'posy'), 8, 'as_act')
     _throttle(fb, b, cx, 'bcaf', a, BC_MOVE_T, 'as_act')
     fb.op('JNull', reg=pold, offset='as_ao')
     _take_army(fb, b, cx, pold, a)

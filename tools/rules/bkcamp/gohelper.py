@@ -1,7 +1,7 @@
 """Base-kill campaign go/muster helpers extracted to keep go.py and muster.py under the 1,300-line cap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _move_to
+from rules.commands import _move_to, _moving_to_point
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.ring import BC_KS_RING
 from rules.travel import SHUTTLE_MAXD
@@ -190,6 +190,7 @@ def _emit_go_shuttle(cx, helpers, add, at, arg_types):
     fb.op('JAlways', offset='gs_al')
     fb.label('gs_ad')
     fb.op('JNull', reg=naf, offset='gs_d')
+    _moving_to_point(fb, b, cx, a, b.field(naf, 'posx'), b.field(naf, 'posy'), 8, 'gs_ok')
     _throttle(fb, b, cx, 'bcaf', a, BC_MOVE_T, 'gs_ok')
     fb.op('JNull', reg=pold, offset='gs_ao')
     _take_army(fb, b, cx, pold, a)

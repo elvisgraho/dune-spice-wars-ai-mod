@@ -3,7 +3,8 @@ capture as one pack, the staging walk)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_partner
 from rules import bkstate as bks
-from rules.commands import _do_on, _move_to, _treason_target
+from rules.commands import _do_on, _if_rejected, _treason_target
+from rules.micro import skip_withdrawing
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
 from rules.bkcamp.capmode import emit_foothold_keep
@@ -1034,6 +1035,7 @@ def _emit_muster(c):
     owned_member(fb, b, cx, x, ffv, 'mu_att')  # a recorded member of this capture stays, its stamp lapsed or not (capkeep.py)
     _ours_claimed(x, 'mu_att', 'mu')
     fb.label('mu_ready')
+    skip_withdrawing(fb, b, cx, x, t, 'mu')
     # refill first (user 2026-10-25: Harkonnen turned back with bleeding units; it could have resupplied first): below
     # BC_DEP_SUP supply or BC_DEP_LIFE life it isn't mustered: vanilla resupplies it
     # ... except at our capture (within BC_DR_AT of it): its besiegers stay on it (review 2026-10-25)
@@ -1172,6 +1174,8 @@ def _emit_muster(c):
     fb.label('mu_nok')
     fb.op('JTrue', cond=cfm, offset='mu_st')  # cfhold pullback marcher returns to staging, never diverted to ffv/fsv
     fb.op('JNull', reg=ffv, offset='mu_nff')
+    # A new gather or shuttle decision must not undo an approach already accepted for this village.
+    _keep_village_siege(fb, b, cx, fac, x, ffv, 'mu')
     _ff_shuttle_dispatch(fb, b, cx, helpers, add, at, fac, x, ffv, mufly, orders, ctrl, 'mu', new_ids=c.new_ids, tmp=ok)
     ffxd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffxd, src=b.call('ent.Entity.getDistTo', x, ffv))
@@ -1183,7 +1187,7 @@ def _emit_muster(c):
     _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu_ffh')
     _route_move(x, None, 'mu_ffgd', 'mu', tzone=fgz, tx=gpx, ty=gpy)
     fb.label('mu_ffgd')
-    _move_to(fb, b, cx, x, gpx, gpy, fac)
+    _march_move(c, x, gpx, gpy, 'mu')
     fb.label('mu_ffh')
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
@@ -1194,21 +1198,21 @@ def _emit_muster(c):
     fb.op('JAlways', offset='mu_ffw')
     fb.label('mu_ffg')
     fb.op('JSGt', a=ffxd, b=b.const('f64', BC_DR_AT), offset='mu_ffw')
-    _keep_village_siege(fb, b, cx, fac, x, ffv, 'mu')
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', x), offset='mu_ffi')  # idle: now; busy: every BC_DR_BUSY_T
     _throttle(fb, b, cx, 'bcffb', x, BC_DR_BUSY_T, 'mu')
     fb.label('mu_ffi')
     _throttle(fb, b, cx, 'bcffs', x, BC_DR_T, 'mu')
     ffxe = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ffxe, src=x)
-    _do_on(fb, b, cx, ffxe, 'ArmySiege', ffv, fac)
+    siege = _do_on(fb, b, cx, ffxe, 'ArmySiege', ffv, fac)
+    _if_rejected(fb, b, cx, siege, 'mu')
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mu_ffw')
     _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu')
     _route_move(x, ffv, 'mu_ffd', 'mu')
     fb.label('mu_ffd')
-    _move_to(fb, b, cx, x, b.field(ffv, 'posx'), b.field(ffv, 'posy'), fac)
+    _march_move(c, x, b.field(ffv, 'posx'), b.field(ffv, 'posy'), 'mu')
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mu_nff')
@@ -1220,7 +1224,7 @@ def _emit_muster(c):
     _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu')
     _route_move(x, fsv, 'mu_fd', 'mu')
     fb.label('mu_fd')
-    _move_to(fb, b, cx, x, b.field(fsv, 'posx'), b.field(fsv, 'posy'), fac)
+    _march_move(c, x, b.field(fsv, 'posx'), b.field(fsv, 'posy'), 'mu')
     fb.op('Incr', dst=n)
     _throttle(fb, b, cx, 'bcftl', fac, 30, 'mu')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'foot'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', fsv)])
@@ -1260,7 +1264,7 @@ def _emit_muster(c):
     _throttle(fb, b, cx, 'mudead', stg, 30, mdl)
     _log_ev(fb, b, cx, helpers, 'mudead', [('f', fb.get(fac, 'kind')), ('s', stg), ('a', x)])
     fb.label(mdl)
-    _move_to(fb, b, cx, x, b.field(stg, 'posx'), b.field(stg, 'posy'), fac)
+    _march_move(c, x, b.field(stg, 'posx'), b.field(stg, 'posy'), 'mu')
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mud')

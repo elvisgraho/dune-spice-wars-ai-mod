@@ -3,7 +3,7 @@
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _rallying
 from rules import bkstate as bks
-from rules.commands import _get_snap_army_fn, _move_to
+from rules.commands import _get_snap_army_fn
 from rules.bkcamp.shared import *  # noqa: F401,F403
 
 BC_BACK_D = 100      # a route hop this much farther from the target than the army: the plain (no worm pass) path
@@ -223,7 +223,7 @@ def _emit_member(c):
     def _route_move(a_, target, direct, moved, tzone=None, tx=None, ty=None, fail=None):
         """Army a_ toward entity `target` (or toward point tx, ty in zone `tzone`): the next zone of a desert-free
         zone path when that isn't the target's zone (doAction Move to its centre, then jump to `moved`); else (or no
-        path / no zone) fall to `direct`. `fail`: a label the refused Move jumps to (the caller's release); None: as before."""
+        path / no zone) fall to `direct`. A refusal skips the activity count and jumps to `fail` or the next army."""
         u = _uid('rm')
         ae_ = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=ae_, src=a_)
@@ -282,7 +282,7 @@ def _emit_member(c):
         fb.op('JNull', reg=hc, offset=direct)
         fb.label(u + 'm')
         fb.op('Call3', dst=fb.reg(cx.t('void')), fun=helpers['rhop'], arg0=ae_, arg1=az_, arg2=hop)  # the `rhop` row
-        _move_to(fb, b, cx, a_, b.field(hc, 'x'), b.field(hc, 'y'), fac, rejected=fail)
+        _march_move(c, a_, b.field(hc, 'x'), b.field(hc, 'y'), fail or moved)
         fb.op('Incr', dst=n)
         fb.op('JAlways', offset=moved)
 
