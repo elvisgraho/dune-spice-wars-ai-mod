@@ -14,14 +14,9 @@ is confirmed (confirmTrade, vanilla's value judgement skipped) only when it is e
 ImproveRelations on each side (a bilateral treaty is on both sides: TradeManager.addTreaty pushes it onto the other
 side unless HDiplomacy.isTreatyOneWay, so the one pact counts `nt` 2) and no resources or agents either way; any other
 bundle, third treaty or kind takes the path below, so vanilla's value judgement and its upkeep-trait refusal apply.
-Otherwise the offer is refused (TradeManager.refuseTrade(sender), the vanilla refusal) while the stance holds a siege
-record: one of our Military orders targets a structure of the sender in Engage or Action and none of our structures is
-besieged (vanilla's fight retreat cancels a siege that is losing, so an order still there is one we hold: the policy's
-"local ratio >= keep" without another power query). Everything else, and any error before our answer, goes to vanilla
-unchanged; the response is marked consumed before the confirm / refuse call, so an error inside it never replays vanilla
-(a partial confirm or refusal stands), and so
-does every offer while one of our structures is besieged (peace may be what saves it, policy §3b "accept when
-losing"). Treaties are counted on both sides of the deal (sendRes and receiveRes; rows dsend / dans / dtrt,
+Protect our direct occupations and Military orders in Engage or Action against the sender. Only a siege by that
+sender on our own territory can justify a defensive exception. Mark the response consumed before confirm / refuse
+so an error inside it never replays vanilla. Treaties are counted on both sides of the deal (sendRes and receiveRes; rows dsend / dans / dtrt,
 rules/dipobs.py, give the terms). Logs `peace` act=refuse with the sender, the protected target (`tgt`) and the held order's siege action and phase (`sa`, `ph`), or why
 leader, and act=accept why coalition. The leader's own offer is confirmed too (`why peel`) when it is exactly the pact, we hold no
 siege on it, another faction is still publicly at war with it and its real finish is farther than PEEL_ETA days and it is below LATE_HEG x LATE_KEEP hegemony
@@ -309,18 +304,6 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.label('rc_hl_c')
     fb.op('JSGte', a=sh_r, b=th_r, offset='racer_hit')
     fb.label('rc_hl_d')
-    # Never sell an active direct-commanded occupation of sender's structure (even for ST_PARTNER; emergency pbs overrides in racer_hit).
-    oarr, olen = _my_armies(fb, b, fac, 'rc_occ_d')
-    oai = fb.reg(cx.t('i32'))
-    oce = fb.reg(cx.t('ent.Entity'))
-    oa = _army_loop(fb, b, oarr, olen, oai, 'rc_occ_l', 'rc_occ_d', transported=False)
-    fb.op('JNotNull', reg=b.field(oa, 'harvestComponent'), offset='rc_occ_l')
-    oc_s = b.field(oa, 'occupiedStructure')
-    fb.op('JNull', reg=oc_s, offset='rc_occ_l')
-    fb.op('Mov', dst=oce, src=oc_s)
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', oce), b=sender, offset='racer_hit')
-    fb.op('JAlways', offset='rc_occ_l')
-    fb.label('rc_occ_d')
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_PARTNER), offset='siege')
     # Never auto-confirm a coalition truce while holding an active Military siege order (`psh`) on sender.
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), offset='siege')
@@ -330,7 +313,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     exact_pact('siege')
     confirm('coalition')
     fb.label('siege')
-    # a racer's truce (state, not the plan's single target): refuses while none of our structures is besieged (`pbs`
+    # a racer's truce (state, not the plan's single target): refuses while the sender besieges none of our structures (`pbs`
     # null) when the sender is a CHOAM holder at >= PEACE_CHOAM_MIN (20%, Economy enabled) or a late Hegemony racer
     # (>= LATE_HEG x LATE_KEEP) ahead of us. Checked after ST_PARTNER so a non-finishing coalition partner holding a
     # standing CHOAM bonus stake can still truce, while ordinary offers from >= 20% CHOAM holders are refused before
@@ -359,9 +342,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
                                           ('why', 'racer'), ('nt', nm)])
     fb.op('JAlways', offset='end')
     fb.label('sgp')
-    # siege protection: the stance holds a record (map `psh`) when one of our Military orders on a structure of the
-    # sender is in Engage or Action and none of our structures is besieged (peace may save it, policy §3b: accept when
-    # losing). Vanilla's fight retreat cancels a siege that is losing, so an order still there is one we hold.
+    # Protect direct occupations and Engage/Action orders unless peace with this sender relieves our own siege.
     hv = b.cast(b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), 'ent.Structure')
     fb.op('JNull', reg=hv, offset='dmz_chk')
     # the held order (row fields sa / ph): the Military order on hv in Engage / Action that aimod_pstance found (a
@@ -573,7 +554,7 @@ def _faction_class(fb, cx):
     return r
 
 
-def build_force_peace(cx, helpers):
+def build_force_peace(cx, helpers, stance):
     """aimod_fpeace(mil, dt): the PROPOSER of the defense by peace. Every START s it writes proposals only
     (rules/pairs.py; `aimod_pdec` decides, legality, price and wake records included) for two cases, both over our own
     structures that an at-war faction besieges (`structure.siege.besiegingFaction`), never for a FP_SKIP faction (Fremen
@@ -611,6 +592,8 @@ def build_force_peace(cx, helpers):
     fb.op('Mov', dst=t, src=b.field(state, 'time'))
     _tick(fb, b, cx, t, START, 'end')
     rsv = _global_map(fb, b, cx, BREAK_RESERVE)
+    peer = _global_map(fb, b, cx, BREAK_TARGET)
+    b.call('haxe.ds.ObjectMap.remove', peer, fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', rsv, fb.dyn(fac))  # rewritten below while the main base is besieged
     ha = cx.fn('ent.Object.hasAttribute')
     hat = [a.value for a in cx.code.types[ha.type.value].definition.args]
@@ -651,6 +634,11 @@ def build_force_peace(cx, helpers):
         fb.op('JEq', a=b.call('String.__compare', b.field(bf, 'kind'), fb.dyn(fb.string(name))),
               b=b.const('i32', 0), offset='sl')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', s), offset='vil')
+    # The dispatcher forbids offers to the plan's target. Don't reserve Influence for an impossible
+    # offer or let that attacker crowd out a second eligible besieger.
+    stance_id = fb.reg(cx.t('i32'))
+    fb.op('Call2', dst=stance_id, fun=stance, arg0=fac, arg1=bf)
+    fb.op('JEq', a=stance_id, b=b.const('i32', ST_LEADER), offset='sl')
     # the main base: score the attacker, cheapest quote first (a gap under 1 Influence is a tie), then the farthest finish
     fb.op('Mov', dst=cq, src=_pact_quote(fb, b, cx, fac, fac, bf, False))
     fb.op('Mov', dst=cd, src=b.const('f64', ETA_MAX))
@@ -696,6 +684,7 @@ def build_force_peace(cx, helpers):
     fb.op('Mov', dst=price, src=_pact_quote(fb, b, cx, tm, fac, bx, False))
     fb.label('brs')
     b.call('haxe.ds.ObjectMap.set', rsv, fb.dyn(fac), fb.dyn(price))
+    b.call('haxe.ds.ObjectMap.set', peer, fb.dyn(fac), fb.dyn(bx))
     fb.op('JFalse', cond=has, offset='brp')
     _age(fb, b, cx, _pair_map(fb, b, cx, 'pto', fac), bx, t, 'brp', dst=q)  # no offer of ours yet: Normal first
     fb.op('JSLt', a=q, b=b.const('f64', PD_HOLD), offset='end')  # our Normal offer is still waiting for its answer

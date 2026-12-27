@@ -47,7 +47,7 @@ from rules.army import _one_site
 from rules.taxprobe import tax_pre_row, spice_step_row
 from rules.taxreading import emit_tax_reading
 from rules.annexstamp import auth_bound
-from rules.pairs import _pair_map, _reasons, invalid_reason, ST_LEADER
+from rules.pairs import _pair_map, _reasons, _skip_trade_draft, invalid_reason, ST_LEADER
 from rules.councilobj import inf_reserve
 from rules import reserve
 from rules.pactkeep import war_intent
@@ -335,18 +335,7 @@ def build_trade_exec(cx, helpers):
     fb.label('cok')
     # a draft of someone else: unsent (time 0 / null) with items. A sent one keeps its time; an empty one is free.
     fb.op('Mov', dst=res, src=b.const('i32', C_DRAFT))
-    cur = b.field(tm, 'activeTrade')
-    fb.op('JNull', reg=cur, offset='dok')
-    ct = fb.get(cur, 'time')
-    fb.op('JNull', reg=ct, offset='dchk')
-    cf = _f(fb, cx)
-    fb.op('SafeCast', dst=cf, src=ct)
-    fb.op('JSGt', a=cf, b=zero, offset='dok')
-    fb.label('dchk')
-    ci = b.call('$HTrade.getItemCount', fb.get(cur, 'sendRes'))
-    fb.op('Add', dst=ci, a=ci, b=b.call('$HTrade.getItemCount', fb.get(cur, 'receiveRes')))
-    fb.op('JSGt', a=ci, b=b.const('i32', 0), offset='fin')
-    fb.label('dok')
+    _skip_trade_draft(fb, b, cx, tm, 'fin')
     fb.op('Mov', dst=a0, src=b.call('ent.Faction.getResource', 0, 8))
     b.call('logic.TradeManager.startTrade', tm, xo)
     trade = b.field(tm, 'activeTrade')

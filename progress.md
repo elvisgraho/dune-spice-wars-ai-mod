@@ -6,6 +6,13 @@ Last checked against archives: `20261219-194701` (`normal`, `4b07312`), `2026121
 
 ## Status
 
+- **27 Dec, diplomacy, pending live check.** The 11 Dec 26 Corrino archives had six `pdec` break
+  offers, eleven coalition offers and five Standing offers. Compare `pdec`, `peace`, `dsend` and
+  `dstat` against actual siege participants. Check that a third party's raid cannot buy a rival
+  peace during our capture, that an eligible second attacker can get a capital rescue offer,
+  and that unrelated pacts leave the rescue price available. Check partner status after a
+  contender or plan change and preserve unsent drafts.
+
 - **27 Dec, campaign movement, pending live check.** In six Dec 26 Corrino archives from `152002`
   through `194202`, 29 accepted campaign siege commands were followed within six seconds by a
   campaign Move over 50u from the siege target. Check whether each change follows a completed

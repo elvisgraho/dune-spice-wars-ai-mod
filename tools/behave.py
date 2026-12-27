@@ -362,7 +362,7 @@ def _install(cx, helpers, new_ids):
     strat = build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, home,
                         short, neutral, threat)
     report.update(strat_levers(cx, new_ids))
-    stance = build_pair_stance(cx, defend)  # rules/pairs.py: the directed pair reading (leader / member / held siege); the war producers read it too
+    stance = build_pair_stance(cx)  # rules/pairs.py: the directed pair reading (leader / member / held siege); the war producers read it too
     dmz = build_dmz(cx, helpers, fpow, defend, stance)  # rules/dmz.py: border observation, truce-break proposal
     pguard = build_pguard(cx, helpers, fpow, defend, pw, stance)  # rules/dmz.py: truce-break proposal over our next Annex
     helpers['peace_hold'] = build_peace_hold(cx, helpers)  # rules/peacepledge.py: unified pair-protection lookup (read by roleplay.aimod_rpban)
@@ -487,7 +487,7 @@ def _install(cx, helpers, new_ids):
     # rally: active threat at D and rally-point safety count movers only when they arrive there (not border shuffles)
     threat_arrive = build_threat(cx, pw, arrive=True)
     rally = build_rally(cx, helpers, pw, threat_arrive, mission, forecast)
-    fpeace = build_force_peace(cx, helpers)
+    fpeace = build_force_peace(cx, helpers, stance)
     spact = build_stand_pact(cx, helpers, stance)  # rules/standpact.py: Influence at the cap buys a pact for Standing (proposal; pdec sends)
     spos = build_spos(cx, helpers, cover)
     report.update(build_keep_capture(cx, helpers, new_ids))

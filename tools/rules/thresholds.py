@@ -478,6 +478,7 @@ FP_RETRY = 60      # s: force-peace (rules/peace.py) tries at most this often pe
 FP_SKIP = ('Fremen',)  # never forced: they break treaties at no Landsraad cost, the Influence is wasted
 # coalition break (rules/peace.py `aimod_fpeace`, `peace` gate; AI-POLICY "Own base under a coalition")
 BREAK_RESERVE = 'brsv'  # map: faction -> f64 Influence a besieged main base needs for the pact (or ForcePeace) on its cheapest attacker
+BREAK_TARGET = 'brsvpeer'  # faction -> the attacker this emergency budget can be spent on
                         # (written each START pass while the base is besieged, removed otherwise); council.inf_reserve reads the
                         # max of CN_RESERVE, WAR_RESERVE and this, so the council ballot, the Annex floor and trades keep it
 PEEL_ETA = 80           # days (= bkill.ETA_Q): a member accepts the besieged leader's pact only while the leader's real finish

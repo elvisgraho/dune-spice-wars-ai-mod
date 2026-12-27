@@ -1091,7 +1091,9 @@ def build_bkill_propose(cx, helpers):
     fb.label('tr_hgo')
     # Never offer voluntary PK_TRUCE to a faction we recently targeted (`bktg`, `PREV_TGT`, `V_STALL_SKIP`) or hold a siege on (`psh`).
     fb.op('JNull', reg=prev_f, offset='tr_npf')
-    fb.op('JEq', a=x, b=prev_f, offset='tr')
+    fb.op('JNotEq', a=x, b=prev_f, offset='tr_npf')
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.PREV_T), fac, t, 'tr_npf', dst=tr_q)
+    fb.op('JSLte', a=tr_q, b=b.const('f64', TRUCE_PREV_TGT_T), offset='tr')
     fb.label('tr_npf')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', pshm, fb.dyn(x)), offset='tr')
     _age(fb, b, cx, bktgm, x, t, 'tr_nbt', dst=tr_q)
