@@ -25,6 +25,7 @@ BC_POT_SOLO_URG, BC_KILL_SOLO_URG = 0.85, 0.8  # solo urgent / late attrition->m
 BC_POT_SOLO_UMAT, BC_KILL_SOLO_UMAT = 0.70, 0.65  # urgent + CP-maxed solo kpot/kkill caps on Da
 BC_SOLO_LATE_ETA, BC_SOLO_LATE_DA, BC_SOLO_LATE_DA_K = 30.0, 300000.0, 0.35  # non-urgent late (elr > 30d) & strong Da (>= 300k or >= 35% D_eff): keep kp>=1.10 / kk>=1.05
 BC_SOLO_GUN_BASE, BC_SOLO_MIN_KILL = 650000.0, 600000.0  # solo 0->1 / 1->2 base gun floors before siege_k scaling (x sqrt(hp))
+BC_SOLO_GUN_FWD, BC_SOLO_FWD_DA_K, BC_SOLO_FWD_D = 550000.0, 1.5, 300.0  # solo 0->1 fwd-base gun floor (Pm >= 1.5*Da, dist(stg, be) <= 300)
 BC_SOLO_MIN_P = BC_SOLO_GUN_BASE  # exported alias for solo 0->1 base gun floor
 BC_SOLO_NEAR_KILL_K, BC_SOLO_NEAR_PMO_K = 0.5, 0.45  # solo 1->2 near-base floor: min(0.5*kill_bar, 0.45*pmo)
 BC_SOLO_CP_MIN, BC_SOLO_CP_UTIL, BC_SOLO_CP_HOLD = 55.0, 0.85, 0.72  # CP cap & util ratio (0.72 hysteresis in Phase 1)
@@ -375,7 +376,7 @@ def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph, be_d):
 
 def _emit_phase(c):
     """The shared phase machine per base B (attrition / muster / go / regroup) and its change log."""
-    (b, be, cx, dd, fac, fb, helpers, ld, mc, mm_, mn, pm, pmo, po, pp, q, st, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mc mm_ mn pm pmo po pp q st t zero')
+    (b, be, cx, dd, fac, fb, helpers, ld, mc, mm_, mn, pm, pmo, po, pp, q, st, stg, t, zero,) = _take(c, 'b be cx dd fac fb helpers ld mc mm_ mn pm pmo po pp q st stg t zero')
     # kit wait release (`kit_gate`): relo = this pass lets the muster free the armies beyond relq (this member's share of the go bar)
     relo, relq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
     gmc = fb.reg(cx.t('i32'))  # 1 when this pass's muster -> go change rests on Mc (map `bcgmc`, gobasis.py); the anvil, the fallback and a re-arm leave 0
@@ -652,7 +653,15 @@ def _emit_phase(c):
     fb.op('Mov', dst=flr_k, src=q)
     fb.op('JAlways', offset='sf_ap')
     fb.label('sf_sk')
-    fb.op('SDiv', dst=flr_p, a=b.const('f64', BC_SOLO_GUN_BASE), b=siege_k)
+    fb.op('Mov', dst=thr, src=b.const('f64', BC_SOLO_GUN_BASE))
+    fb.op('JNull', reg=stg, offset='sf_s1')
+    fb.op('JSLt', a=pm, b=b.const('f64', BC_SOLO_GUN_FWD), offset='sf_s1')
+    fb.op('Mul', dst=flr_p, a=dda, b=b.const('f64', float(BC_SOLO_FWD_DA_K)))
+    fb.op('JSLt', a=pm, b=flr_p, offset='sf_s1')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', stg, be), b=b.const('f64', BC_SOLO_FWD_D), offset='sf_s1')
+    fb.op('Mov', dst=thr, src=b.const('f64', BC_SOLO_GUN_FWD))
+    fb.label('sf_s1')
+    fb.op('SDiv', dst=flr_p, a=thr, b=siege_k)
     fb.op('Mul', dst=flr_p, a=flr_p, b=bsc)
     fb.op('JSGte', a=flr_p, b=q, offset='sf_s2')
     fb.op('Mov', dst=flr_p, src=q)

@@ -20,6 +20,16 @@ MKT_NEG_BONUS = 40.0        # Marketplace boost when soln < 0
 INV_STRESS_BONUS = 20.0     # realized-synergy InvestmentOffice boost when soln < 25
 REF_STRESS_BONUS = 25.0     # Refinery boost when soln < 25
 DEM_SOL_PROTECT = 30.0      # net Solari/day below which wdem/sdem avoid Marketplace if any non-Solari building exists
+TURRET_SOL_FLOOR = 100.0    # min net Solari/day for static map-exposure MissileBattery / tdem (matches build.py)
+TURRET_WATER_FLOOR = 10.0   # min net Water/day for static map-exposure MissileBattery / tdem (prevents Water crash)
+WAT_STRESS = 10.0           # net Water/day below which non-essential water-draining fillers are penalized
+WAT_CRIT = 6.0              # net Water/day below which excess (>= 2) water-draining fillers are hard-vetoed
+WAT_FILLER_PEN = 60.0       # score penalty on water-draining fillers when watn < WAT_STRESS
+WAT_MKT_SOL_EXEMPT = 20.0   # net Solari/day below which Marketplace is exempt from water-stress penalty
+WAT_FILLERS = (
+    'MonitoringStation', 'CraftsWorkshop', 'PlascreteFactory', 'ResearchHub',
+    'MilitaryBase', 'RecruitmentOffice', 'Marketplace',
+)
 
 WDEM_FILLERS_NORM = (
     'MonitoringStation', 'Marketplace', 'PlascreteFactory', 'DataCenter',
@@ -114,43 +124,66 @@ def get_upkeep_guard_helper(cx, helpers, new_ids):
 
     # 2) Solari-stressed upkeep bloat curb (soln < 25)
     fb.label('chk_sol')
-    fb.op('JSGte', a=soln, b=stress, offset='end')
+    fb.op('JSGte', a=soln, b=stress, offset='chk_wat')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('ResearchHub'))), b=zi, offset='chk_mon')
     rhc = _call_nulls(fb, cx, 'ent.Faction.getUpgradeFactionCount', [fac, fb.string('ResearchHub')])
-    fb.op('JSLt', a=rhc, b=b.const('i32', RH_STRESS_CAP), offset='end')
+    fb.op('JSLt', a=rhc, b=b.const('i32', RH_STRESS_CAP), offset='chk_wat')
     fb.op('JSGte', a=soln, b=zero, offset='rh_pen')
     fb.op('JSGte', a=rhc, b=b.const('i32', RH_STRESS_CAP + 1), offset='veto')
     fb.op('Sub', dst=res, a=res, b=b.const('f64', RH_NEG_PEN))
-    fb.op('JAlways', offset='end')
+    fb.op('JAlways', offset='chk_wat')
     fb.label('rh_pen')
     fb.op('Sub', dst=res, a=res, b=b.const('f64', RH_STRESS_PEN))
-    fb.op('JAlways', offset='end')
+    fb.op('JAlways', offset='chk_wat')
 
     fb.label('chk_mon')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('MonitoringStation'))), b=zi, offset='chk_mkt')
     mnc = _call_nulls(fb, cx, 'ent.Faction.getUpgradeFactionCount', [fac, fb.string('MonitoringStation')])
-    fb.op('JSLt', a=mnc, b=b.const('i32', MON_STRESS_CAP), offset='end')
+    fb.op('JSLt', a=mnc, b=b.const('i32', MON_STRESS_CAP), offset='chk_wat')
     fb.op('JSLt', a=soln, b=zero, offset='veto')
     fb.op('Sub', dst=res, a=res, b=b.const('f64', MON_STRESS_PEN))
-    fb.op('JAlways', offset='end')
+    fb.op('JAlways', offset='chk_wat')
 
     fb.label('chk_mkt')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Marketplace'))), b=zi, offset='chk_inv')
     fb.op('JSLt', a=soln, b=zero, offset='mkt_neg')
     fb.op('Add', dst=res, a=res, b=b.const('f64', MKT_STRESS_BONUS))
-    fb.op('JAlways', offset='end')
+    fb.op('JAlways', offset='chk_wat')
     fb.label('mkt_neg')
     fb.op('Add', dst=res, a=res, b=b.const('f64', MKT_NEG_BONUS))
-    fb.op('JAlways', offset='end')
+    fb.op('JAlways', offset='chk_wat')
 
     fb.label('chk_inv')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('InvestmentOffice'))), b=zi, offset='chk_ref')
     fb.op('Add', dst=res, a=res, b=b.const('f64', INV_STRESS_BONUS))
-    fb.op('JAlways', offset='end')
+    fb.op('JAlways', offset='chk_wat')
 
     fb.label('chk_ref')
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Refinery'))), b=zi, offset='end')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Refinery'))), b=zi, offset='chk_wat')
     fb.op('Add', dst=res, a=res, b=b.const('f64', REF_STRESS_BONUS))
+    fb.op('JAlways', offset='end')
+
+    # 3) Water-floor guard (watn < 10): penalize non-essential water-draining fillers (-60; veto at watn < 6 & n >= 2)
+    fb.label('chk_wat')
+    watn = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER))
+    fb.op('JSGte', a=watn, b=b.const('f64', WAT_STRESS), offset='end')
+    wcrit = b.const('f64', WAT_CRIT)
+    wpen = b.const('f64', WAT_FILLER_PEN)
+    for wkind in WAT_FILLERS:
+        nx = _uid('wf')
+        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(wkind))), b=zi, offset=nx)
+        if wkind == 'Marketplace':
+            fb.op('JSLt', a=soln, b=b.const('f64', WAT_MKT_SOL_EXEMPT), offset='end')
+        wc = _call_nulls(fb, cx, 'ent.Faction.getUpgradeFactionCount', [fac, fb.string(wkind)])
+        if wkind == 'PlascreteFactory':
+            fb.op('JSLt', a=wc, b=i2, offset='end')
+        w_pen_lbl = _uid('wfp')
+        fb.op('JSGte', a=watn, b=wcrit, offset=w_pen_lbl)
+        fb.op('JSGte', a=wc, b=i2, offset='veto')
+        fb.label(w_pen_lbl)
+        fb.op('Sub', dst=res, a=res, b=wpen)
+        fb.op('JAlways', offset='end')
+        fb.label(nx)
     fb.op('JAlways', offset='end')
 
     fb.label('veto')
@@ -161,6 +194,32 @@ def get_upkeep_guard_helper(cx, helpers, new_ids):
     fid = fb.build()
     new_ids.add(fid)
     helpers['_upkeep_guard'] = fid
+    return fid
+
+
+def get_turret_econ_ok_helper(cx, helpers, new_ids):
+    """Cached `(ent.Faction) -> bool`: True when `soln >= TURRET_SOL_FLOOR` (100) AND `watn >= TURRET_WATER_FLOOR`
+    (10.0) so static map-exposure `MissileBattery` pushes / `tdem` demolitions never crash net Water below 10."""
+    fid = helpers.get('_turret_econ_ok')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 0, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', TURRET_SOL_FLOOR), offset='end')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 0, b.const('i32', RES_WATER)),
+          b=b.const('f64', TURRET_WATER_FLOOR), offset='end')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    new_ids.add(fid)
+    helpers['_turret_econ_ok'] = fid
     return fid
 
 

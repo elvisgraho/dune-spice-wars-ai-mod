@@ -1,7 +1,7 @@
 """CHOAM purchases and denial estimates, priced for the buyer. Never use private reserves in a rival's ETA."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks, reserve
-from rules.chstake import WIN_FRAC, bonus_shortfall, null_arg
+from rules.chstake import CH_BLOCK_CRIT_D, CH_BLOCK_CRIT_SH, WIN_FRAC, bonus_shortfall, null_arg
 from rules.solcarry import emit_kit_reserve
 
 CH_BLOCK_BYPASS_SH = 0.44  # rival CHOAM share ratio bypassing stuck sres/building reserves in `block` mode
@@ -9,24 +9,33 @@ CH_BLOCK_BYPASS_D = 10.0   # days: rival finish horizon bypassing stuck sres/bui
 
 
 def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free):
-    """Return `(b_free, b_emerg)` for CHOAM `block` mode: when `crit_now` is True or the rival is in imminent
-    emergency win range (`lsh >= 0.44` or `dl <= 10d`), `b_emerg` is True and `b_free = max(free, sol)` (so a stuck
-    engine `sres` or building reserve cannot block a match-saving purchase; `CH_KEEP_SOL` is still enforced by the
-    caller's `bml` / `keep`). Otherwise `(free, False)`."""
+    """Return `(b_free, b_emerg, b_keep)` for CHOAM `block` mode:
+    - When `crit_now` is True or rival is in imminent emergency win range (`lsh >= 0.44` or `dl <= 10d`), `b_emerg`
+      is True and `b_free = max(free, sol)` (bypassing stuck engine `sres`/building reserves).
+    - When `crit_now` is True (`ldn <= open + CH_LOT`) OR `lsh >= CH_BLOCK_CRIT_SH` (0.45) OR `dl <= CH_BLOCK_CRIT_D`
+      (5d), `b_keep = 0.0` (dropping `CH_KEEP_SOL` to 0 so every last Solari buys `floor(sol / px)` blocking shares);
+      otherwise `b_keep = CH_KEEP_SOL`."""
     u = _uid('cheb')
-    b_free = fb.reg(cx.t('f64'))
+    f64 = cx.t('f64')
+    b_free, b_keep = fb.reg(f64), fb.reg(f64)
     b_emerg = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=b_free, src=free)
+    fb.op('Mov', dst=b_keep, src=b.const('f64', CH_KEEP_SOL))
     fb.op('Bool', dst=b_emerg, value=False)
-    fb.op('JTrue', cond=crit_now, offset=u + 'y')
+    fb.op('JTrue', cond=crit_now, offset=u + 'c')
+    fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_CRIT_SH), offset=u + 'c')
+    fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_CRIT_D), offset=u + 'c')
     fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_BYPASS_SH), offset=u + 'y')
     fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_BYPASS_D), offset=u + 'd')
+    fb.op('JAlways', offset=u + 'y')
+    fb.label(u + 'c')
+    fb.op('Mov', dst=b_keep, src=b.const('f64', 0))
     fb.label(u + 'y')
     fb.op('Bool', dst=b_emerg, value=True)
     fb.op('JSLte', a=sol, b=b_free, offset=u + 'd')
     fb.op('Mov', dst=b_free, src=sol)
     fb.label(u + 'd')
-    return b_free, b_emerg
+    return b_free, b_emerg, b_keep
 
 
 def available_cash(fb, b, cx, st, fac, t, sol):

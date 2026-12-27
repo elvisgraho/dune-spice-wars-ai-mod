@@ -136,8 +136,8 @@ def _wind(fb, b, cx, z, dst):
 
 def _wopen(fb, b, cx, st, up, ks, no, allow_busy=True, wn=None):
     """Jump to `no` unless `up` holds < WPER_VIL of ks and ks can go up without demolition.
-    When `allow_busy` is True (`_wcache`), `WBUSY` counts only if `wn >= WATER_EMERG_HI`, `n == 0`, and `empty > 0`;
-    when `allow_busy` is False (`_wvillage`), busy villages are never considered open."""
+    When `allow_busy` is True, `WBUSY` counts when `n == 0` and `empty > 0` (plus `wn >= WATER_EMERG_HI` when
+    `wn` is supplied by `_wcache`); when `allow_busy` is False, busy villages are never considered open."""
     gkc = cx.fn('logic.Upgrades.getKindCount')
     nref, n = fb.reg(cx.code.types[gkc.type.value].definition.args[2].value), fb.reg(cx.t('i32'))
     fb.op('Null', dst=nref)
@@ -238,7 +238,8 @@ def _wcache(fb, b, cx, fac, t, ks, wn, mb_adj_fn):
 
 def _wvillage(fb, b, cx, fac, s, z, ks, nmb, mb_adj_fn):
     """(mb, open) Bool registers for village `s` (ent.Structure) in zone `z` (may be null), faction `fac`:
-    `mb` = `s` lies next to our main base while >= `WMB_MIN` of our villages do (`nmb`); `open` = `_wopen` without `WBUSY`."""
+    `mb` = `s` lies next to our main base while >= `WMB_MIN` of our villages do (`nmb`); `open` = `_wopen`
+    allowing `WBUSY` when `n == 0` and `emptySlots > 0` so busy newly-annexed villages keep Water boosts."""
     mb, op = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     u = _uid('wv')
     fb.op('Bool', dst=mb, value=False)
@@ -256,7 +257,7 @@ def _wvillage(fb, b, cx, fac, s, z, ks, nmb, mb_adj_fn):
     fb.label(u + 'o')
     up = b.field(s, 'upgrades')
     fb.op('JNull', reg=up, offset=u + 'd')
-    _wopen(fb, b, cx, s, up, ks, u + 'd', allow_busy=False)
+    _wopen(fb, b, cx, s, up, ks, u + 'd', allow_busy=True)
     fb.op('Bool', dst=op, value=True)
     fb.label(u + 'd')
     return mb, op

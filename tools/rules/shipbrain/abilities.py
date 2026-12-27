@@ -44,6 +44,7 @@ CFRIG_SOL_FLOOR = 40.0
 CFRIG_ANCHOR_D = 125.0
 CFRIG_STAGE_ANCHOR_D = 30.0  # tighter standoff on own safe Phase-0 staging village (lands shuttles right at front)
 CFRIG_P0_FWD_MIN_D = 350.0   # min dist(stage, camp_base) to project forward past an already-airfielded staging village
+CFRIG_P0_GFAR_K, CFRIG_P0_GFAR_D = 0.35, 350.0  # Phase-0 high-gfar share & max dist(stage, camp_base) for fwd consolidation
 CFRIG_P0_FWD_STEP = 180.0    # forward deploy distance ahead of staging Airfield toward camp_base
 CFRIG_P0_REPOS_D = 120.0     # max drift from Phase-0 forward anchor before undeploying to reposition
 CFRIG_ANCHOR_ARR = 25.0
@@ -106,11 +107,23 @@ def _build_camp_active(cx, new_ids):
     return _cached_fn(cx, '_ship_camp_active', new_ids, _build)
 
 
+def _emit_gfar_high(fb, b, cx, fac, no_lbl):
+    """Jump to `no_lbl` unless `GF_POST[fac] > CFRIG_P0_GFAR_K * P_POST[fac]` (`P_POST > 0`)."""
+    fd = fb.dyn(fac)
+    gfv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GF_POST), fd)
+    fb.op('JNull', reg=gfv, offset=no_lbl)
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST), fd)
+    fb.op('JNull', reg=pv, offset=no_lbl)
+    gf, pp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=gf, src=gfv)
+    fb.op('SafeCast', dst=pp, src=pv)
+    fb.op('JSLte', a=pp, b=b.const('f64', 0), offset=no_lbl)
+    fb.op('Mul', dst=pp, a=pp, b=b.const('f64', CFRIG_P0_GFAR_K))
+    fb.op('JSLte', a=gf, b=pp, offset=no_lbl)
+
+
 def _build_p0_fwd_pt(cx, new_ids):
-    """Cached standalone HL helper: `(fac: ent.Faction, front: ent.Entity, out_pt: PointImpl) -> bool`.
-    True (writing a safe-projection point `CFRIG_P0_FWD_STEP` ahead of `bks.STAGING` toward `camp_base` into
-    `out_pt`) when `PLAN_LEVEL >= 2` is in Phase 0 with `FOOT_REACH == False`, `front == camp_base`, our staging
-    structure already has an Airfield (`af_fn <= SHIP_AF_MIN_D`), and `dist(stage, camp_base) > CFRIG_P0_FWD_MIN_D`."""
+    """`(fac, front, out_pt) -> bool`: Phase-0 forward step (`!FOOT_REACH`, `dist(stage, be) > 350`) or high-`gfar` relay midpoint (`omb`..`stage`, `dist(stage, be) <= 350`)."""
     def _build():
         af_fn = _build_own_af_dist(cx, new_ids)
         pt_t = cx.t('h2d.col.PointImpl')
@@ -122,8 +135,11 @@ def _build_p0_fwd_pt(cx, new_ids):
         for r_ in (0, 1, 2):
             fb.op('JNull', reg=r_, offset='end')
         bks.plan_level_below(fb, b, cx, 0, 2, 'end')
+        nrch = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=nrch, value=True)
         bks.foot_reach(fb, b, cx, 0, 'norch')
-        fb.op('JAlways', offset='end')
+        fb.op('Bool', dst=nrch, value=False)
+        _emit_gfar_high(fb, b, cx, 0, 'end')
         fb.label('norch')
         ld = _bk_target(fb, b, cx, 0, 'end')
         be = bks.camp_base(fb, b, cx, 0, ld, 'end')
@@ -152,7 +168,8 @@ def _build_p0_fwd_pt(cx, new_ids):
         fb.op('Mul', dst=d2, a=dx, b=dx)
         fb.op('Mul', dst=dd, a=dy, b=dy)
         fb.op('Add', dst=d2, a=d2, b=dd)
-        fb.op('JSLte', a=d2, b=b.const('f64', CFRIG_P0_FWD_MIN_D * CFRIG_P0_FWD_MIN_D), offset='end')
+        fb.op('JSLte', a=d2, b=b.const('f64', CFRIG_P0_FWD_MIN_D * CFRIG_P0_FWD_MIN_D), offset='gfar_rly')
+        fb.op('JFalse', cond=nrch, offset='end')
         fb.op('Mov', dst=dd, src=b.call('hxd.$Math.sqrt', d2))
         fb.op('SDiv', dst=dx, a=dx, b=dd)
         fb.op('SDiv', dst=dy, a=dy, b=dd)
@@ -161,6 +178,18 @@ def _build_p0_fwd_pt(cx, new_ids):
         fb.op('Add', dst=px, a=b.field(stge, 'posx'), b=px)
         fb.op('Mul', dst=py, a=dy, b=step)
         fb.op('Add', dst=py, a=b.field(stge, 'posy'), b=py)
+        fb.op('JAlways', offset='set_pt')
+        fb.label('gfar_rly')
+        _emit_gfar_high(fb, b, cx, 0, 'end')
+        omb = b.call('ent.Faction.get_mainBase', 0)
+        fb.op('JNull', reg=omb, offset='end')
+        _dist2(fb, b, stge, b.field(omb, 'posx'), b.field(omb, 'posy'), d2, dd)
+        fb.op('JSLte', a=d2, b=b.const('f64', (2 * SHIP_AF_MIN_D) ** 2), offset='end')
+        fb.op('Add', dst=px, a=b.field(omb, 'posx'), b=b.field(stge, 'posx'))
+        fb.op('Mul', dst=px, a=px, b=b.const('f64', 0.5))
+        fb.op('Add', dst=py, a=b.field(omb, 'posy'), b=b.field(stge, 'posy'))
+        fb.op('Mul', dst=py, a=py, b=b.const('f64', 0.5))
+        fb.label('set_pt')
         fb.op('SetField', obj=2, field=cx.field(pt_t, 'x'), src=px)
         fb.op('SetField', obj=2, field=cx.field(pt_t, 'y'), src=py)
         fb.op('Bool', dst=res, value=True)
@@ -173,15 +202,7 @@ def _build_p0_fwd_pt(cx, new_ids):
 
 
 def _build_af_front(cx, helpers, new_ids):
-    """Cached standalone HL helper: `(fac: ent.Faction) -> ent.Entity`.
-    Returns an active front needing a mobile Airfield:
-    1) Live `CAMP_BASE` in Phase 1 (muster) or Phase 2 (go), OR
-    2) Phase 0 (`PLAN_LEVEL >= 2` and `FOOT_REACH == False`) safe forward owned staging village (`bks.STAGING`)
-       more than `SHIP_AF_MIN_D` (160u) from existing owned Airfields/MainBases with zero hostile threat; OR when
-       staging already has an Airfield (`af_fn <= 160`) and `dist(stage, camp_base) > 350`, returns `camp_base` so
-       `C_Frigate` deploys `CFRIG_P0_FWD_STEP` (180u) forward toward `camp_base` if that point is safe, OR
-    3) Target entity/structure of an active Military/Defense order (with >= 1 assigned unit)
-       more than `SHIP_AF_MIN_D` (160u) from existing owned Airfields/MainBases."""
+    """`(fac) -> ent.Entity`: active mobile-Airfield front: Phase 1/2 `camp_base`, Phase 0 (`!FOOT_REACH` or high-`gfar` fwd `STAGING <= 350`) staging/relay, or Military/Defense order > 160u from own AF."""
     def _build():
         af_fn = _build_own_af_dist(cx, new_ids)
         p0_fwd_fn = _build_p0_fwd_pt(cx, new_ids)
@@ -208,8 +229,11 @@ def _build_af_front(cx, helpers, new_ids):
 
         fb.label('try_p0')
         bks.plan_level_below(fb, b, cx, 0, 2, 'try_ord')
+        p0_gf = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=p0_gf, value=False)
         bks.foot_reach(fb, b, cx, 0, 'p0_norch')
-        fb.op('JAlways', offset='try_ord')
+        _emit_gfar_high(fb, b, cx, 0, 'try_ord')
+        fb.op('Bool', dst=p0_gf, value=True)
         fb.label('p0_norch')
         stgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STAGING), fb.dyn(0))
         fb.op('JNull', reg=stgv, offset='try_ord')
@@ -218,6 +242,9 @@ def _build_af_front(cx, helpers, new_ids):
         fb.op('Mov', dst=stge, src=stgs)
         fb.op('JTrue', cond=b.call('ent.Entity.isDead', stge), offset='try_ord')
         fb.op('JNotEq', a=b.call('ent.Entity.get_owner', stge), b=0, offset='try_ord')
+        fb.op('JFalse', cond=p0_gf, offset='p0_st')
+        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', stge, be), b=b.const('f64', CFRIG_P0_GFAR_D), offset='try_ord')
+        fb.label('p0_st')
         p0d = fb.reg(cx.t('f64'))
         fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', stgs), offset='p0_fwd')
         fb.op('Call2', dst=p0d, fun=af_fn, arg0=0, arg1=stge)

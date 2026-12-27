@@ -12,6 +12,7 @@ TURRET_EXPOSED_SOL = 100  # min net Solari/day for static map-exposure MissileBa
 
 
 def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=None):
+    from rules.econ_guard import get_turret_econ_ok_helper
     """Redirect the getBuildingStructureScore calls to the wrapper (see module doc). `inner`: a score wrapper with
     vanilla's signature to call instead of vanilla (uhq-ext). `outer`: builds a score wrapper (w -> wrapper) the closure calls
     instead of this wrapper (rules/reserve.py: the reservation's hold sees the final score)."""
@@ -216,13 +217,13 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     fb.op('JSGt', a=tq, b=b.const('f64', TRES_T), offset='ht_d')
     fb.op('Bool', dst=has_tres, value=True)
     fb.label('ht_d')
-    soln = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI))
-    tsol = b.const('f64', TURRET_EXPOSED_SOL)
+    tecon = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=tecon, fun=get_turret_econ_ok_helper(cx, helpers, new_ids), arg0=1)
     fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(battery)), b=zi, offset='isbat')
     # Slot reserve on exposed village without a battery: drop other buildings while ConstructionInProgress, or drop
     # TURRET_DEMOLISH kinds on the last open slot when MissileBattery is buildable/transient (prevents build->tdem churn)
     fb.op('JNotNull', reg=get_kind(battery), offset='nres')
-    fb.op('JSLt', a=soln, b=tsol, offset='nres')
+    fb.op('JFalse', cond=tecon, offset='nres')
     exposed()
     fb.op('JFalse', cond=ex, offset='nres')
     battery_check()
@@ -252,9 +253,9 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     battery_check()
     h = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=h, src=b.const('f64', 0))
-    # Exposed village without a battery: boost when soln >= TURRET_EXPOSED_SOL OR slot was just cleared via tdem (has_tres)
+    # Exposed village without a battery: boost when soln >= 100 & watn >= 10 OR slot was just cleared via tdem (has_tres)
     fb.op('JTrue', cond=has_tres, offset='ex_ok')
-    fb.op('JSLt', a=soln, b=tsol, offset='stand')
+    fb.op('JFalse', cond=tecon, offset='stand')
     fb.label('ex_ok')
     exposed()
     fb.op('JFalse', cond=ex, offset='stand')

@@ -235,10 +235,11 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     # bkrt[rival]. Buying incrementally removes shares from the pool the leader can only draw from, gated per lot by
     # CH_BLOCK_PX and the normal lot budget. Victory compares the full block instead.
     nbk = _uid('chnbk')
-    max_rsh, cash = fb.reg(f64), fb.reg(f64)
+    max_rsh, cash, ksol = fb.reg(f64), fb.reg(f64), fb.reg(f64)
     blk_em = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=max_rsh, src=zero)
     fb.op('Mov', dst=cash, src=free)
+    fb.op('Mov', dst=ksol, src=c_ksol)
     fb.op('Bool', dst=blk_em, value=False)
     fb.op('JNotEq', a=bid, b=zi, offset=nbk)
     require_economy(fb, b, cx, st, nbk)
@@ -293,7 +294,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JNull', reg=ldr, offset=nbk)
     bceil, ldn, crit_now = block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, CH_BLOCK_EMERG_SH, CH_BLOCK_EMERG_D)
     fb.op('JSGt', a=bpx, b=bceil, offset=nbk)
-    bfree, b_em = emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free)
+    bfree, b_em, b_ksol = emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free)
     # Army CP utilization for war/rebuild and low-net emergency `block` guards (cp_used = cp_cap - cp_free vs 0.85 * cp_cap).
     b_cp_cap, b_cp_free, b_cp_used, b_cp_bar = (fb.reg(f64) for _ in range(4))
     fb.op('Mov', dst=b_cp_cap, src=b.call('ent.Faction.getCachedResProd', x, b.const('i32', RES_CP)))
@@ -350,7 +351,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(bf_em_ec)
     fb.op('ToSFloat', dst=bml, src=b.field(market, 'openShares'))
     fb.op('JSLt', a=bml, b=one, offset=bf_em_no)
-    fb.op('Add', dst=bml, a=bpx, b=c_ksol)
+    fb.op('Add', dst=bml, a=bpx, b=b_ksol)
     fb.op('JTrue', cond=b_em, offset=bf_em_chk)
     fb.op('JSGte', a=net, b=zero, offset=bf_em_chk)
     fb.op('Sub', dst=ldc, a=zero, b=net)
@@ -407,6 +408,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=mode, src=fb.string('block'))
     fb.op('Mov', dst=cash, src=bfree)
     fb.op('Mov', dst=blk_em, src=b_em)
+    fb.op('Mov', dst=ksol, src=b_ksol)
     fb.label(nbk)
     # ---- the war's own Solari first (plain stake only; why `war`): the kit, the command-point refill and the deficit carried to the
     # target leader's finish, plus Assassination start Solari when ASN_TARGET is pending. A CHOAM leader (blocking it is the
@@ -705,7 +707,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Sub', dst=keep, a=zero, b=net)
     fb.op('Mul', dst=keep, a=keep, b=c_kd)
     fb.label(nk)
-    fb.op('Add', dst=keep, a=keep, b=c_ksol)
+    fb.op('Add', dst=keep, a=keep, b=ksol)
     fb.op('Add', dst=keep, a=keep, b=wr)  # the war's Solari (`wr`, read before the stake line)
     fb.op('Add', dst=cost, a=cost, b=keep)
     # In `block` mode, downsize to the largest integer lot (1..lv-1) fitting in `cash - keep` (`cash` bypasses stuck sres on `blk_em`).

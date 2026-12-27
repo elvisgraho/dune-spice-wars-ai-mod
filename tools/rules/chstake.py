@@ -298,12 +298,18 @@ def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt, free=None, wr=None
         fb.op('JSGte', a=sur, b=b.const('f64', CH_CORRINO_CAMP_SURPLUS), offset=exempt)
     if sol_net is None:
         sol_net = b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_SOLARI))
+    cnet, _, _ = solari_carry(fb, b, cx, x)
+    eff_net = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=eff_net, src=sol_net)
+    ce_m = _uid('chcm')
+    fb.op('JSLte', a=cnet, b=eff_net, offset=ce_m)
+    fb.op('Mov', dst=eff_net, src=cnet)
+    fb.label(ce_m)
     if active_l2 is not None:
         l2_no = _uid('chcl2')
         fb.op('JFalse', cond=active_l2, offset=l2_no)
         if sur is not None and qb is not None:
-            fb.op('JSLt', a=sol_net, b=b.const('f64', CH_CORRINO_CAMP_NET), offset=no)
-            cnet, _, _ = solari_carry(fb, b, cx, x)
+            fb.op('JSLt', a=eff_net, b=b.const('f64', CH_CORRINO_CAMP_NET), offset=no)
             fb.op('JSLte', a=cnet, b=b.const('f64', 0), offset=no)
             need_l = fb.reg(cx.t('f64'))
             fb.op('Mul', dst=need_l, a=qb, b=b.const('f64', CH_BUY_LOT))
@@ -316,7 +322,7 @@ def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt, free=None, wr=None
         bks.plan_level_below(fb, b, cx, x, 2, chk)
         fb.op('JAlways', offset=no)
         fb.label(chk)
-    fb.op('JSGte', a=sol_net, b=b.const('f64', CH_CORRINO_STAKE_NET), offset=exempt)
+    fb.op('JSGte', a=eff_net, b=b.const('f64', CH_CORRINO_STAKE_NET), offset=exempt)
     if qb is not None:
         fb.op('JSGt', a=qb, b=b.const('f64', CH_CORRINO_CHEAP_PX), offset=no)
         req = fb.reg(cx.t('f64'))
@@ -326,7 +332,7 @@ def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt, free=None, wr=None
         fb.op('JSGte', a=req, b=cmin, offset=fl)
         fb.op('Mov', dst=req, src=cmin)
         fb.label(fl)
-        fb.op('JSGte', a=sol_net, b=req, offset=exempt)
+        fb.op('JSGte', a=eff_net, b=req, offset=exempt)
     fb.label(no)
 
 

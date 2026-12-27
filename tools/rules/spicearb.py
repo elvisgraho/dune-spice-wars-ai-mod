@@ -90,6 +90,10 @@ ARB_HOARD_HI_FLOOR = 2700.0   # minimum Spice stock floor for full excess-hoard 
 ARB_HOARD_SOL_LO = 2000.0 # sol <= this -> full excess-hoard cap weight (w_hsol = 1)
 ARB_HOARD_SOL_HI = 3000.0 # sol >= this -> no excess-hoard cap (w_hsol = 0, continuous ramp LO..HI)
 ARB_HOARD_TR_MIN = 0.25   # max keep ratio at full excess hoard & sol <= 2000 (regardless of br < 1.80)
+ARB_RECALL_SOL = 400.0    # Solari stock below which harvester-recall tfloor cap can engage
+ARB_RECALL_NET_TRIG = -50.0   # projected Solari/day at tfloor below which tfloor is capped (prevents recall bankruptcy)
+ARB_RECALL_NET_FLOOR = -25.0  # target Solari/day floor held when capping tfloor during transient harvester recalls
+ARB_RECALL_REM_D = 3.0    # min days remaining before Guild Tax deadline to allow recall tfloor cap (preserves tax!)
 ARB_TAPER_DAYS = 2.0      # days of raw Spice production over which stockpiling tapers into stock_ceil
 ARB_QUANT_STEPS = 20.0    # 5% quantization grid (1/20) for non-floor target_tr (floored so sell share rounds up)
 ARB_QUANT_EPS = 1e-9      # float tolerance so exact 5% multiples do not floor down a step
@@ -219,7 +223,32 @@ def _emit_snx_ema(fb, b, cx, fac, cm, now, raw_spd, eff_rate, zero, one):
     fb.op('Add', dst=sol_net_ex, a=sol_net_ex, b=delta)
     b.call('haxe.ds.ObjectMap.set', snx_map, fb.dyn(fac), fb.dyn(sol_net_ex))
     fb.label('snx_done')
-    return sol, sol_net, cur_tr, spi_sol_max, sol_net_ex, ts_map, dt
+    return sol, sol_net, cur_tr, spi_sol_max, raw_snx, sol_net_ex, ts_map, dt
+
+
+def _emit_recall_floor_cap(fb, b, cx, cm, now, sol, raw_snx, spi_sol_max, tfloor, zero, one):
+    """Harvester-recall Solari cushion: when `sol < 400`, tax is not imminent (`rem > 3d`), and holding `tfloor`
+    would leave `sol_net < -50/d`, cap `tfloor` so enough Spice is sold to hold `sol_net >= -25/d` (clamped >= 0).
+    Uses fixed-point `raw_snx` so lowering `tradeRatio` does not oscillate back to `tfloor` on the next tick."""
+    f64 = cx.t('f64')
+    rem, snet_flr, rcap = (fb.reg(f64) for _ in range(3))
+    fb.op('JSGte', a=sol, b=b.const('f64', ARB_RECALL_SOL), offset='rc_ok')
+    fb.op('JSLte', a=spi_sol_max, b=zero, offset='rc_ok')
+    fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=now)
+    fb.op('JSLte', a=rem, b=b.const('f64', ARB_RECALL_REM_D * bks.DAY), offset='rc_ok')
+    fb.op('Sub', dst=snet_flr, a=one, b=tfloor)
+    fb.op('Mul', dst=snet_flr, a=snet_flr, b=spi_sol_max)
+    fb.op('Add', dst=snet_flr, a=raw_snx, b=snet_flr)
+    fb.op('JSGte', a=snet_flr, b=b.const('f64', ARB_RECALL_NET_TRIG), offset='rc_ok')
+    fb.op('Sub', dst=rcap, a=b.const('f64', ARB_RECALL_NET_FLOOR), b=raw_snx)
+    fb.op('SDiv', dst=rcap, a=rcap, b=spi_sol_max)
+    fb.op('Sub', dst=rcap, a=one, b=rcap)
+    fb.op('JSGte', a=rcap, b=zero, offset='rc_lo')
+    fb.op('Mov', dst=rcap, src=zero)
+    fb.label('rc_lo')
+    fb.op('JSGte', a=rcap, b=tfloor, offset='rc_ok')
+    fb.op('Mov', dst=tfloor, src=rcap)
+    fb.label('rc_ok')
 
 
 def _emit_emg_check(fb, b, cx, fac, sol, free_sol, kit_rsv, mode, urgent, zero, one, zi, one_i, apply_lbl):
@@ -452,7 +481,8 @@ def build_spice_arb(cx, helpers):
     # ---- Solari cash, reserves, free Solari, and EMA-smoothed ex-Spice Solari net
     now = fb.reg(f64)
     fb.op('Mov', dst=now, src=b.field(2, 'time'))
-    sol, sol_net, cur_tr, spi_sol_max, sol_net_ex, ts_map, dt = _emit_snx_ema(fb, b, cx, 0, 1, now, raw_spd, eff_rate, zero, one)
+    sol, sol_net, cur_tr, spi_sol_max, raw_snx, sol_net_ex, ts_map, dt = _emit_snx_ema(fb, b, cx, 0, 1, now, raw_spd, eff_rate, zero, one)
+    _emit_recall_floor_cap(fb, b, cx, 1, now, sol, raw_snx, spi_sol_max, tfloor, zero, one)
     sres, hsol, kit_rsv, free_sol = (fb.reg(f64) for _ in range(4))
     fb.op('Mov', dst=sres, src=zero)
     ctl = b.field(0, 'aiController')
