@@ -44,7 +44,7 @@ Readers (rules/victory.py, rules/bkill.py): ObjectMap CH_FINISH ('chfin'): facti
 faction -> String. Absent while the market is closed or the faction has no main base. `choam_finish` loads one."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
-from rules.chbudget import available_cash, block_cost, require_economy, winning_lot
+from rules.chbudget import available_cash, block_cost, emergency_block_cash, require_economy, winning_lot
 from rules.opsbrain.asnrace import ASN_START_INTEL, ASN_START_SOLARI, mission_present
 from rules.opsbrain.designate import KIT_DUE_T
 from rules.solcarry import solari_carry
@@ -235,8 +235,11 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     # bkrt[rival]. Buying incrementally removes shares from the pool the leader can only draw from, gated per lot by
     # CH_BLOCK_PX and the normal lot budget. Victory compares the full block instead.
     nbk = _uid('chnbk')
-    max_rsh = fb.reg(f64)
+    max_rsh, cash = fb.reg(f64), fb.reg(f64)
+    blk_em = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=max_rsh, src=zero)
+    fb.op('Mov', dst=cash, src=free)
+    fb.op('Bool', dst=blk_em, value=False)
     fb.op('JNotEq', a=bid, b=zi, offset=nbk)
     require_economy(fb, b, cx, st, nbk)
     ldr, cand = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
@@ -290,6 +293,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JNull', reg=ldr, offset=nbk)
     bceil, ldn, crit_now = block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, CH_BLOCK_EMERG_SH, CH_BLOCK_EMERG_D)
     fb.op('JSGt', a=bpx, b=bceil, offset=nbk)
+    bfree, b_em = emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free)
     # Army CP utilization for war/rebuild and low-net emergency `block` guards (cp_used = cp_cap - cp_free vs 0.85 * cp_cap).
     b_cp_cap, b_cp_free, b_cp_used, b_cp_bar = (fb.reg(f64) for _ in range(4))
     fb.op('Mov', dst=b_cp_cap, src=b.call('ent.Faction.getCachedResProd', x, b.const('i32', RES_CP)))
@@ -324,7 +328,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     bf_ok, bf_nn = _uid('chbf'), _uid('chbn')
     blc = block_cost(fb, b, cx, bkn, tot, qb)
     fb.op('JSLte', a=blc, b=zero, offset=bf_ok)
-    fb.op('Mov', dst=bcap, src=free)
+    fb.op('Mov', dst=bcap, src=bfree)
     fb.op('JSLte', a=net, b=zero, offset=bf_nn)
     fb.op('JSLte', a=dl, b=zero, offset=bf_nn)
     fb.op('Mul', dst=binc, a=net, b=dl)
@@ -333,7 +337,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mul', dst=blc, a=blc, b=_ratio(fb, b, CH_BLOCK_FEAS))
     fb.op('JSGte', a=bcap, b=blc, offset=bf_ok)
     bf_em, bf_em_ec, bf_em_chk, bf_em_no = _uid('chbe'), _uid('chbee'), _uid('chbec'), _uid('chben')
-    fb.op('JTrue', cond=crit_now, offset=bf_em_ec)  # rival can win within open + 20: never gate out by war/CP floor
+    fb.op('JTrue', cond=b_em, offset=bf_em_ec)  # imminent/crit rival win: bypass stuck sres & war/CP floor
     fb.op('JSGte', a=lsh, b=c_emsh, offset=bf_em)
     fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_EMERG_D), offset=bf_em_no)
     fb.label(bf_em)
@@ -347,12 +351,13 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('ToSFloat', dst=bml, src=b.field(market, 'openShares'))
     fb.op('JSLt', a=bml, b=one, offset=bf_em_no)
     fb.op('Add', dst=bml, a=bpx, b=c_ksol)
+    fb.op('JTrue', cond=b_em, offset=bf_em_chk)
     fb.op('JSGte', a=net, b=zero, offset=bf_em_chk)
     fb.op('Sub', dst=ldc, a=zero, b=net)
     fb.op('Mul', dst=ldc, a=ldc, b=c_kd)
     fb.op('Add', dst=bml, a=bml, b=ldc)
     fb.label(bf_em_chk)
-    fb.op('JSGte', a=free, b=bml, offset=bf_ok)
+    fb.op('JSGte', a=bfree, b=bml, offset=bf_ok)
     fb.label(bf_em_no)
     # Earlier `block` against confirmed CHOAM-route leaders (`bkrt == 'choam'`): engage at >= 28% or <= 45d while
     # prices are still <= CH_BLOCK_PX, economy is positive with >= CH_BLOCK_EARLY_SOL free, and army CP is healthy.
@@ -381,9 +386,9 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=ldc, src=block_cost(fb, b, cx, ldn, tot, qb))
     fb.op('JSLt', a=bcap, b=ldc, offset=nbk)
     fb.label(bf_ok)
-    # Any active military plan (`PLAN_LEVEL >= 1`): guard Solari/CP unless rival is at immediate next-click win (`crit_now`).
+    # Any active military plan (`PLAN_LEVEL >= 1`): guard Solari/CP unless rival is in imminent/crit emergency (`b_em`).
     bkw_ok = _uid('chbkw')
-    fb.op('JTrue', cond=crit_now, offset=bkw_ok)
+    fb.op('JTrue', cond=b_em, offset=bkw_ok)
     bks.plan_level_below(fb, b, cx, x, 1, bkw_ok)
     fb.op('JSLt', a=sol, b=b_war_sol, offset=nbk)
     fb.op('JSLt', a=b_cp_used, b=b_cp_bar, offset=nbk)
@@ -400,6 +405,8 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(bkt)
     fb.op('Mov', dst=ceil, src=bceil)
     fb.op('Mov', dst=mode, src=fb.string('block'))
+    fb.op('Mov', dst=cash, src=bfree)
+    fb.op('Mov', dst=blk_em, src=b_em)
     fb.label(nbk)
     # ---- the war's own Solari first (plain stake only; why `war`): the kit, the command-point refill and the deficit carried to the
     # target leader's finish, plus Assassination start Solari when ASN_TARGET is pending. A CHOAM leader (blocking it is the
@@ -693,6 +700,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=keep, src=zero)
     nk = _uid('chd')
     fb.op('JNotEq', a=bid, b=zi, offset=nk)  # the bid keeps no deficit days: the win ends the match
+    fb.op('JTrue', cond=blk_em, offset=nk)   # emergency block keeps CH_KEEP_SOL only (no deficit-day veto)
     fb.op('JSGte', a=net, b=zero, offset=nk)
     fb.op('Sub', dst=keep, a=zero, b=net)
     fb.op('Mul', dst=keep, a=keep, b=c_kd)
@@ -700,14 +708,13 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Add', dst=keep, a=keep, b=c_ksol)
     fb.op('Add', dst=keep, a=keep, b=wr)  # the war's Solari (`wr`, read before the stake line)
     fb.op('Add', dst=cost, a=cost, b=keep)
-    # In `block` mode, if a full lot exceeds `free - keep`, downsize to the largest integer lot (1..lv-1) that fits above `keep`
-    # so non-mega-cash defenders still starve the open pool share-by-share instead of sitting idle at `why=budget`.
+    # In `block` mode, downsize to the largest integer lot (1..lv-1) fitting in `cash - keep` (`cash` bypasses stuck sres on `blk_em`).
     bds = _uid('chbds')
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('block'))), b=zi, offset=bds)
-    fb.op('JSLte', a=cost, b=free, offset=bds)
+    fb.op('JSLte', a=cost, b=cash, offset=bds)
     fb.op('JSLte', a=lv, b=one, offset=bds)
     fb.op('JSLte', a=px, b=zero, offset=bds)
-    fb.op('Sub', dst=q, a=free, b=keep)
+    fb.op('Sub', dst=q, a=cash, b=keep)
     fb.op('JSLt', a=q, b=px, offset=bds)
     fb.op('SDiv', dst=q, a=q, b=px)
     fb.op('ToInt', dst=li, src=q)
@@ -780,11 +787,11 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=why, src=fb.string('price'))
     fb.op('JAlways', offset=note)
     fb.label(px_ok)
-    fb.op('JSLte', a=cost, b=free, offset=stk_ok)
+    fb.op('JSLte', a=cost, b=cash, offset=stk_ok)
     fb.op('Mov', dst=why, src=fb.string('budget'))
     wrc = fb.reg(f64)
     fb.op('Sub', dst=wrc, a=cost, b=wr)
-    fb.op('JSGt', a=wrc, b=free, offset=note)  # short even without the war's share: plain budget
+    fb.op('JSGt', a=wrc, b=cash, offset=note)  # short even without the war's share: plain budget
     fb.op('Mov', dst=why, src=fb.string('war'))  # affordable but for the war's Solari
     fb.op('JAlways', offset=note)
     fb.label(stk_ok)

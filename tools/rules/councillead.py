@@ -82,6 +82,32 @@ LEAD_BONUS = ('ImperialPropaganda', 'InfrastructureValidations', 'TaxNegociation
               'MilitaryService', 'SpacingGuildRessources')
 LEAD_IDLE_INF = 200.0      # idle Influence stock threshold to unlock surplus spending on LEAD_DENY / LEAD_BONUS
 LEAD_SURPLUS_FLOOR = 100.0 # Influence floor kept when WAR_RESERVE == 0 and stock >= LEAD_IDLE_INF (for LEAD_DENY / LEAD_BONUS)
+CN_OVERKILL_MARGIN = 50    # excess standing votes above safe winning `keep` trimmed even when placed Influence == 0
+
+
+def emit_surplus_clamp(fb, b, cx, lm, fac, r, pnd, mine, keep, dl, nulp, skip_lbl):
+    """Clamp a surplus cut (`keep < mine`) in `councilsteer.emit_surplus_cut`: preserve small standing-vote cushions
+    when `placedInfluence == 0`, EXCEPT trim overkill standing votes cleanly down to `keep` (which already covers
+    `best + pending + tie + margin`) whenever `pnd == 0`, `r` is Tier-0 (e.g. `ControlledMarkets = no`), or
+    `mine - keep >= CN_OVERKILL_MARGIN` (freeing standing votes for contested `LEAD_MALUS` / `LEAD_BONUS` ballots)."""
+    from rules.councilsmart import emit_is_tier0
+    u = _uid('scmp')
+    zi = b.const('i32', 0)
+    fb.op('JSLte', a=pnd, b=zi, offset=u + 'ok')
+    fb.op('Sub', dst=dl, a=mine, b=keep)
+    fb.op('JSGte', a=dl, b=b.const('i32', CN_OVERKILL_MARGIN), offset=u + 'ok')
+    emit_is_tier0(fb, b, cx, r, None, fac, u + 'ok', u + 'pi')
+    fb.label(u + 'pi')
+    fb.op('Mov', dst=dl, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
+    fb.op('JSLte', a=dl, b=zi, offset=skip_lbl)
+    fb.op('Add', dst=dl, a=dl, b=b.const('i32', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=dl, a=dl, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Mul', dst=dl, a=dl, b=b.const('i32', CN_VOTE_STEP))
+    fb.op('Sub', dst=dl, a=mine, b=dl)
+    fb.op('JSLte', a=dl, b=keep, offset=u + 'ok')
+    fb.op('Mov', dst=keep, src=dl)
+    fb.label(u + 'ok')
+    fb.op('JSGte', a=keep, b=mine, offset=skip_lbl)
 
 
 def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
@@ -356,6 +382,15 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.label(az)
     fb.op('Add', dst=lim, a=b.to_int(av), b=fl)
     fb.op('Add', dst=lim, a=lim, b=pool_tr)
+    # Also credit unused free standing CouncilVotes (`max(0, floor(CN_RES_VOTE) - totalPlacedVotes)`) freed by
+    # earlier `t0cut` / `cut` / `lost` trims: 0 Influence cost and disjoint from `pool_tr` (already placed on `tr`).
+    un_s = fb.reg(i32)
+    fb.op('Sub', dst=un_s, a=b.to_int(b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CN_RES_VOTE))),
+          b=b.call(LM + 'getFactionTotalPlacedVotes', lm, fac))
+    un_z = _uid('clun')
+    fb.op('JSLte', a=un_s, b=zi, offset=un_z)
+    fb.op('Add', dst=lim, a=lim, b=un_s)
+    fb.label(un_z)
     # the factions on our side that have not committed finish what one ballot cannot cover (module doc of rules/councilden.py): the
     # target and, on a Bonus vote or a denial, the racers are not on it
     e1, e2 = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))

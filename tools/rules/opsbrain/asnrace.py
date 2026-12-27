@@ -74,8 +74,14 @@ ASN_KEEP_HYST_2C = 14.0     # days: widened retention hysteresis for >= 2 plante
 ASN_MIN_AGENTS = 5          # entry agent floor to set ASN_TARGET and start InfiltrationCells while agents 6-7 recruit
 ASN_SOL_RATE_MIN = 25.0     # Solari/day floor in emit_need so temporary worm/spice-tax dips (snet <= 0) don't yield ETA_MAX
 ASN_CHOAM_SHARE_MIN = 0.45  # CHOAM share ratio at which CHOAM ETA is treated as a hard deadline alongside Hegemony/Gov
+ASN_CHOAM_LEAD_SH = 0.28    # lowered CHOAM-ETA admission for consensus leader (`bkl`) or confirmed `choam`-route rival
 ASN_CHOAM_NEAR_SH = 0.40    # ... or >= 40% shares when CHOAM ETA is truly imminent (<= ASN_CHOAM_NEAR_D days)
 ASN_CHOAM_NEAR_D = 15.0     # days: imminent CHOAM finish window paired with ASN_CHOAM_NEAR_SH
+ASN_SOL_MIN = 1400.0        # min Solari stock to purchase a fresh `Assassination` (unless imminent <= ASN_SOL_DESP_D)
+ASN_SOL_NET_MIN = 15.0      # min Solari net/day to purchase a fresh `Assassination` (unless imminent <= ASN_SOL_DESP_D)
+ASN_SOL_DESP_D = 25.0       # days: imminent win threat waiving Solari sustainability guard (desperation justified)
+ASN_CHOAM_VETO_SH = 0.28    # living rival CHOAM share blocking new non-leader Assassinations (anti-self-own)
+ASN_CHOAM_VETO_D = 45.0     # days: living rival ROUTE_CHOAM horizon blocking new non-leader Assassinations
 ASN_KIT_CONFLICT_INTEL = 650.0  # Intel ceiling below which an actively demanded MDefenseSabotage suppresses fresh ASN_TARGET
 ASN_SKIP_BASE_HP = 0.50     # active PLAN_LEVEL >= 2 base-kill target lifeRatio below which fresh Assassination is skipped (Match #59 P0-3)
 ASN_SKIP_BASE_HP_P2 = 0.70  # ... or below 70% HP once bcamp on that SAME target is actively assaulting (PHASE >= 2)
@@ -190,8 +196,8 @@ def _emit_read_self_race(fb, b, cx, fac):
 
 def _emit_asn_eta(fb, b, cx, st, fac_r, dst):
     """f64 register `dst` = credible days to finish for target `fac_r` (ETA_MAX when none). Uses ROUTE_HEG and
-    ROUTE_GOV directly; ignores volatile sub-40% (or non-imminent 40-44%) CHOAM projections unless no Hegemony/Governor
-    finish exists, so a 20-44% CHOAM ETA cannot falsely veto a 55-day assassination for thousands of seconds."""
+    ROUTE_GOV directly; admits live ROUTE_CHOAM when no other finish exists, at >= 45% shares, at >= 28% shares
+    when `fac_r` is the consensus leader (`bkl`) or on `ROUTE_NAME == 'choam'`, or at >= 40% within 15d."""
     f64 = cx.t('f64')
     u = _uid('aeta')
     fb.op('Mov', dst=dst, src=b.const('f64', bks.ETA_MAX))
@@ -214,11 +220,73 @@ def _emit_asn_eta(fb, b, cx, st, fac_r, dst):
     fb.op('JNull', reg=mkt, offset=u + 'd')
     sh = b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, fac_r)
     fb.op('JSGte', a=sh, b=_ratio(fb, b, ASN_CHOAM_SHARE_MIN), offset=u + 'set')
+    fb.op('JSLt', a=sh, b=_ratio(fb, b, ASN_CHOAM_LEAD_SH), offset=u + 'd')
+    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st))
+    fb.op('JNull', reg=bkl_v, offset=u + 'rt')
+    fb.op('JEq', a=b.cast(bkl_v, 'ent.Faction'), b=fac_r, offset=u + 'set')
+    fb.label(u + 'rt')
+    rt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_NAME), fb.dyn(fac_r))
+    fb.op('JNull', reg=rt_v, offset=u + 'nr')
+    fb.op('JEq', a=b.call('String.__compare', b.cast(rt_v, 'String'), fb.dyn(fb.string('choam'))),
+          b=b.const('i32', 0), offset=u + 'set')
+    fb.label(u + 'nr')
     fb.op('JSLt', a=sh, b=_ratio(fb, b, ASN_CHOAM_NEAR_SH), offset=u + 'd')
     fb.op('JSGt', a=val, b=b.const('f64', ASN_CHOAM_NEAR_D), offset=u + 'd')
     fb.label(u + 'set')
     fb.op('Mov', dst=dst, src=val)
     fb.label(u + 'd')
+
+
+def _emit_choam_nonleader_veto(fb, b, cx, fac, st, tgt, veto_lbl):
+    """Jump to `veto_lbl` when `tgt` is a non-leader (`tgt != bkl[st]` and `tgt != V_TGT[fac]`) while Economy victory
+    is enabled and another living rival threatens CHOAM victory (`share >= 0.28` or `ROUTE_CHOAM <= 45d`) — killing a
+    3rd party crashes CHOAM prices into the leader's lap and removes a potential ally."""
+    u = _uid('acnv')
+    zi = b.const('i32', 0)
+    fb.op('JNull', reg=st, offset=u + 'ok')
+    fb.op('JNull', reg=tgt, offset=u + 'ok')
+    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st))
+    fb.op('JNull', reg=bkl_v, offset=u + 'vt')
+    fb.op('JEq', a=b.cast(bkl_v, 'ent.Faction'), b=tgt, offset=u + 'ok')
+    fb.label(u + 'vt')
+    vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=vt_v, offset=u + 'rr')
+    fb.op('JEq', a=b.cast(vt_v, 'ent.Faction'), b=tgt, offset=u + 'ok')
+    fb.label(u + 'rr')
+    rr_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), fb.dyn(st))
+    fb.op('JNull', reg=rr_v, offset=u + 'mk')
+    rr_i = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=rr_i, src=rr_v)
+    fb.op('And', dst=rr_i, a=rr_i, b=b.const('i32', 2))
+    fb.op('JEq', a=rr_i, b=zi, offset=u + 'ok')
+    fb.label(u + 'mk')
+    mkt = b.field(st, 'choamMarket')
+    fb.op('JNull', reg=mkt, offset=u + 'ok')
+    fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', mkt), offset=u + 'ok')
+    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset=u + 'ok')
+    rcm = _global_map(fb, b, cx, bks.ROUTE_CHOAM)
+    rsh_min = _ratio(fb, b, ASN_CHOAM_VETO_SH)
+    rd_max = b.const('f64', ASN_CHOAM_VETO_D)
+    ri = fb.reg(cx.t('i32'))
+    rd = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ri, src=zi)
+    b.loop_head(u + 'lp')
+    fb.op('JSGte', a=ri, b=b.field(facs, 'length'), offset=u + 'ok')
+    rf = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, ri), 'ent.Faction')
+    fb.op('Incr', dst=ri)
+    fb.op('JNull', reg=rf, offset=u + 'lp')
+    fb.op('JEq', a=rf, b=fac, offset=u + 'lp')
+    fb.op('JEq', a=rf, b=tgt, offset=u + 'lp')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', rf), offset=u + 'lp')
+    fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', mkt, rf), offset=u + 'rc')
+    fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, rf),
+          b=rsh_min, offset=veto_lbl)
+    fb.label(u + 'rc')
+    _map_val(fb, b, cx, rcm, rf, u + 'lp', dst=rd)
+    fb.op('JSLte', a=rd, b=rd_max, offset=veto_lbl)
+    fb.op('JAlways', offset=u + 'lp')
+    fb.label(u + 'ok')
 
 
 def mission_present(fb, b, cx, mm, mid, yes):
@@ -341,6 +409,7 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.op('SafeCast', dst=bk_pi, src=bk_pv)
     fb.op('JSGte', a=bk_pi, b=b.const('i32', 2), offset='end')
     fb.label('bk_ok')
+    _emit_choam_nonleader_veto(fb, b, cx, 0, 1, 2, 'end')
     tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ASN_VAL_T), fb.dyn(0))
     fb.op('JNull', reg=tv, offset='end')
     fv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ASN_VAL_TGT), fb.dyn(0))
@@ -358,7 +427,7 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     eta, need = fb.reg(f64), fb.reg(f64)
     _emit_asn_eta(fb, b, cx, 1, 2, eta)
     fb.op('JSLt', a=eta, b=b.const('f64', bks.ETA_MAX), offset='has_eta')
-    fb.op('JNull', reg=own, offset='ok')  # vanilla Statecraft AI target with no finite finish deadline
+    fb.op('JNull', reg=own, offset='chk_sol')  # vanilla Statecraft AI target with no finite finish deadline
     fb.op('JAlways', offset='end')
     fb.label('has_eta')
     emit_need(fb, b, cx, 0, b.const('f64', 0), need)
@@ -374,6 +443,14 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.op('Add', dst=eta, a=eta, b=b.const('f64', ASN_KEEP_HYST))
     fb.label('chk_eta')
     fb.op('JSGt', a=need, b=eta, offset='end')
+    # Solari sustainability guard: launching a fresh Assassination costs 1000 Solari + upkeep; require healthy Solari
+    # stock & net income unless target is an imminent <= 25d win threat (desperation justified).
+    fb.label('chk_sol')
+    fb.op('JSLte', a=eta, b=b.const('f64', ASN_SOL_DESP_D), offset='ok')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', 0, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', ASN_SOL_MIN), offset='end')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 0, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', ASN_SOL_NET_MIN), offset='end')
     fb.label('ok')
     fb.op('Mov', dst=res, src=one)
     fb.label('end')
@@ -724,6 +801,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     kh_bk = _uid('arkbk')
     fb.op('JTrue', cond=has_asn, offset=kh_bk)
     fb.op('JEq', a=own, b=bk_dmg_tgt, offset=keep)
+    _emit_choam_nonleader_veto(fb, b, cx, f, st, own, keep)
     fb.label(kh_bk)
     _emit_asn_eta(fb, b, cx, st, own, eta)
     fb.op('JSGte', a=eta, b=b.const('f64', bks.ETA_MAX), offset=keep)
@@ -846,6 +924,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     kh_bk2 = _uid('arkbk2')
     fb.op('JTrue', cond=has_asn, offset=kh_bk2)
     fb.op('JEq', a=own, b=bk_dmg_tgt, offset=kh_end)
+    _emit_choam_nonleader_veto(fb, b, cx, f, st, own, kh_end)
     fb.label(kh_bk2)
     fb.op('JFalse', cond=other_ok, offset=kh_end)
     own_mb = b.call('ent.Faction.get_mainBase', own)
@@ -940,6 +1019,10 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         _skip_why(9, lambda lbl: fb.op('JTrue', cond=under_asn, offset=lbl))
         _skip_why(4, lambda lbl, _t=t: fb.op('JEq', a=_t, b=bv, offset=lbl))
         _skip_why(8, lambda lbl, _t=t: fb.op('JEq', a=_t, b=bk_dmg_tgt, offset=lbl))
+        cnv_ok = _uid('arcnv')
+        fb.op('JTrue', cond=has_asn, offset=cnv_ok)
+        _skip_why(11, lambda lbl, _t=t: _emit_choam_nonleader_veto(fb, b, cx, f, st, _t, lbl))
+        fb.label(cnv_ok)
         _skip_why(1, lambda lbl: fb.op('JSGte', a=c_eta, b=b.const('f64', bks.ETA_MAX), offset=lbl))
         _skip_why(10, lambda lbl: _emit_self_ahead(fb, b, cx, es, is_accel, c_eta, lbl, cells=c_cells, need=need))
         _skip_why(2, lambda lbl: fb.op('JSLt', a=c_eta, b=need, offset=lbl))
@@ -989,10 +1072,13 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     _clear_val()
     fb.op('JAlways', offset=done)
     fb.label(nw_van)
-    nw_st = _uid('arnst')
+    nw_st, nw_clr = _uid('arnst'), _uid('arncl')
     fb.op('JNull', reg=cur, offset=nw_st)
     fb.op('JTrue', cond=has_asn, offset=nw_st)
-    fb.op('JNotEq', a=cur, b=bk_dmg_tgt, offset=nw_st)
+    fb.op('JEq', a=cur, b=bk_dmg_tgt, offset=nw_clr)
+    _emit_choam_nonleader_veto(fb, b, cx, f, st, cur, nw_clr)
+    fb.op('JAlways', offset=nw_st)
+    fb.label(nw_clr)
     nul2 = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=nul2)
     fb.op('SetField', obj=sp, field=cx.field(fb.regs[sp], 'assassinationTarget'), src=nul2)

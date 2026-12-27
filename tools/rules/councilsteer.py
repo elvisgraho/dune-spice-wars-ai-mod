@@ -653,8 +653,8 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     q, q2, stock = fb.reg(f64), fb.reg(f64), fb.reg(f64)
     nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
     nulp = _null_arg(fb, cx, LM + 'getFactionPlacedInfluence', 2)
-    lp, ck, cd, diff, pos, kp, kf, up, tk = (
-        _uid(p) for p in ('scur', 'scuk', 'scud', 'scuf', 'scup', 'scux', 'scuv', 'scut', 'scuo'))
+    lp, ck, cd, diff, pos, kp, up, tk = (
+        _uid(p) for p in ('scur', 'scuk', 'scud', 'scuf', 'scup', 'scux', 'scut', 'scuo'))
     fb.op('Mov', dst=j, src=zi)
     b.loop_head(lp)
     fb.op('JSGte', a=j, b=np_, offset=end)
@@ -707,17 +707,9 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     fb.label(kp)
     fb.op('JSGt', a=keep, b=mine, offset=up)  # short of the reach: the top-up below
     fb.op('JSGte', a=keep, b=mine, offset=lp)  # nothing to cut
-    # free standing CouncilVotes cost 0 Influence: never cut when placed Influence <= 0, and clamp cut to paid votes
-    fb.op('Mov', dst=dl, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
-    fb.op('JSLte', a=dl, b=zi, offset=lp)
-    fb.op('Add', dst=dl, a=dl, b=b.const('i32', CN_VOTE_STEP - 1))
-    fb.op('SDiv', dst=dl, a=dl, b=b.const('i32', CN_VOTE_STEP))
-    fb.op('Mul', dst=dl, a=dl, b=b.const('i32', CN_VOTE_STEP))
-    fb.op('Sub', dst=dl, a=mine, b=dl)
-    fb.op('JSLte', a=dl, b=keep, offset=kf)
-    fb.op('Mov', dst=keep, src=dl)
-    fb.label(kf)
-    fb.op('JSGte', a=keep, b=mine, offset=lp)
+    # Trim overkill standing CouncilVotes cleanly on `pnd == 0`, Tier-0 ballots, or >= 50 overkill (`councillead.py`).
+    from rules.councillead import emit_surplus_clamp
+    emit_surplus_clamp(fb, b, cx, lm, fac, r, pnd, mine, keep, dl, nulp, lp)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     b.call('logic.ai.Politics.setVotes', 0, r, mine_c, keep)
     _log_ev(fb, b, cx, helpers, 'cnact',

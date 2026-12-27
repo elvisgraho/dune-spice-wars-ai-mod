@@ -20,6 +20,7 @@ from rules.shipbrain import (
     _build_nearest_hostile_air,
     _build_own_af_dist,
     _cached_fn,
+    _get_strip_orders_fn,
     _hostile_army_loop,
     _kind_eq,
     _ship_use_ability,
@@ -42,6 +43,9 @@ CFRIG_AA_SCREEN_R = 150.0    # friendly ground screen radius around distant enem
 CFRIG_SOL_FLOOR = 40.0
 CFRIG_ANCHOR_D = 125.0
 CFRIG_STAGE_ANCHOR_D = 30.0  # tighter standoff on own safe Phase-0 staging village (lands shuttles right at front)
+CFRIG_P0_FWD_MIN_D = 350.0   # min dist(stage, camp_base) to project forward past an already-airfielded staging village
+CFRIG_P0_FWD_STEP = 180.0    # forward deploy distance ahead of staging Airfield toward camp_base
+CFRIG_P0_REPOS_D = 120.0     # max drift from Phase-0 forward anchor before undeploying to reposition
 CFRIG_ANCHOR_ARR = 25.0
 CFRIG_ANCHOR_THREAT_R = 75.0  # Unsafe enemy army radius around mobile Airfield anchor point
 CFRIG_SHUTTLE_HP = 0.55      # Min HP ratio for friendly ground unit ready to shuttle
@@ -102,16 +106,86 @@ def _build_camp_active(cx, new_ids):
     return _cached_fn(cx, '_ship_camp_active', new_ids, _build)
 
 
+def _build_p0_fwd_pt(cx, new_ids):
+    """Cached standalone HL helper: `(fac: ent.Faction, front: ent.Entity, out_pt: PointImpl) -> bool`.
+    True (writing a safe-projection point `CFRIG_P0_FWD_STEP` ahead of `bks.STAGING` toward `camp_base` into
+    `out_pt`) when `PLAN_LEVEL >= 2` is in Phase 0 with `FOOT_REACH == False`, `front == camp_base`, our staging
+    structure already has an Airfield (`af_fn <= SHIP_AF_MIN_D`), and `dist(stage, camp_base) > CFRIG_P0_FWD_MIN_D`."""
+    def _build():
+        af_fn = _build_own_af_dist(cx, new_ids)
+        pt_t = cx.t('h2d.col.PointImpl')
+        fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), pt_t], cx.t('bool'))
+        b = B(fb)
+        res = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=res, value=False)
+        guard = fb.try_()
+        for r_ in (0, 1, 2):
+            fb.op('JNull', reg=r_, offset='end')
+        bks.plan_level_below(fb, b, cx, 0, 2, 'end')
+        bks.foot_reach(fb, b, cx, 0, 'norch')
+        fb.op('JAlways', offset='end')
+        fb.label('norch')
+        ld = _bk_target(fb, b, cx, 0, 'end')
+        be = bks.camp_base(fb, b, cx, 0, ld, 'end')
+        fb.op('JNull', reg=be, offset='end')
+        fb.op('JNotEq', a=be, b=1, offset='end')
+        fb.op('JTrue', cond=b.call('ent.Entity.isDead', be), offset='end')
+        ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(be))
+        fb.op('JNull', reg=ph, offset='end')
+        phi = fb.reg(cx.t('i32'))
+        fb.op('SafeCast', dst=phi, src=ph)
+        fb.op('JNotEq', a=phi, b=b.const('i32', 0), offset='end')
+        stgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STAGING), fb.dyn(0))
+        fb.op('JNull', reg=stgv, offset='end')
+        stgs = b.as_a(stgv, 'ent.Structure', 'end')
+        stge = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=stge, src=stgs)
+        fb.op('JTrue', cond=b.call('ent.Entity.isDead', stge), offset='end')
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', stge), b=0, offset='end')
+        f64 = cx.t('f64')
+        p0d, dx, dy, d2, dd, px, py = (fb.reg(f64) for _ in range(7))
+        fb.op('Call2', dst=p0d, fun=af_fn, arg0=0, arg1=stge)
+        fb.op('JSLt', a=p0d, b=b.const('f64', 0), offset='end')
+        fb.op('JSGt', a=p0d, b=b.const('f64', SHIP_AF_MIN_D), offset='end')
+        fb.op('Sub', dst=dx, a=b.field(be, 'posx'), b=b.field(stge, 'posx'))
+        fb.op('Sub', dst=dy, a=b.field(be, 'posy'), b=b.field(stge, 'posy'))
+        fb.op('Mul', dst=d2, a=dx, b=dx)
+        fb.op('Mul', dst=dd, a=dy, b=dy)
+        fb.op('Add', dst=d2, a=d2, b=dd)
+        fb.op('JSLte', a=d2, b=b.const('f64', CFRIG_P0_FWD_MIN_D * CFRIG_P0_FWD_MIN_D), offset='end')
+        fb.op('Mov', dst=dd, src=b.call('hxd.$Math.sqrt', d2))
+        fb.op('SDiv', dst=dx, a=dx, b=dd)
+        fb.op('SDiv', dst=dy, a=dy, b=dd)
+        step = b.const('f64', CFRIG_P0_FWD_STEP)
+        fb.op('Mul', dst=px, a=dx, b=step)
+        fb.op('Add', dst=px, a=b.field(stge, 'posx'), b=px)
+        fb.op('Mul', dst=py, a=dy, b=step)
+        fb.op('Add', dst=py, a=b.field(stge, 'posy'), b=py)
+        fb.op('SetField', obj=2, field=cx.field(pt_t, 'x'), src=px)
+        fb.op('SetField', obj=2, field=cx.field(pt_t, 'y'), src=py)
+        fb.op('Bool', dst=res, value=True)
+        fb.label('end')
+        fb.end_try(guard)
+        fb.op('Ret', ret=res)
+        return fb.build()
+
+    return _cached_fn(cx, '_ship_p0_fwd_pt', new_ids, _build)
+
+
 def _build_af_front(cx, helpers, new_ids):
     """Cached standalone HL helper: `(fac: ent.Faction) -> ent.Entity`.
     Returns an active front needing a mobile Airfield:
     1) Live `CAMP_BASE` in Phase 1 (muster) or Phase 2 (go), OR
     2) Phase 0 (`PLAN_LEVEL >= 2` and `FOOT_REACH == False`) safe forward owned staging village (`bks.STAGING`)
-       more than `SHIP_AF_MIN_D` (160u) from existing owned Airfields/MainBases with zero hostile threat, OR
+       more than `SHIP_AF_MIN_D` (160u) from existing owned Airfields/MainBases with zero hostile threat; OR when
+       staging already has an Airfield (`af_fn <= 160`) and `dist(stage, camp_base) > 350`, returns `camp_base` so
+       `C_Frigate` deploys `CFRIG_P0_FWD_STEP` (180u) forward toward `camp_base` if that point is safe, OR
     3) Target entity/structure of an active Military/Defense order (with >= 1 assigned unit)
        more than `SHIP_AF_MIN_D` (160u) from existing owned Airfields/MainBases."""
     def _build():
         af_fn = _build_own_af_dist(cx, new_ids)
+        p0_fwd_fn = _build_p0_fwd_pt(cx, new_ids)
+        pt_th_fn = _build_pt_threat(cx, new_ids)
         fb = FB(cx, [cx.t('ent.Faction')], cx.t('ent.Entity'))
         b = B(fb)
         out = fb.reg(cx.t('ent.Entity'))
@@ -140,18 +214,31 @@ def _build_af_front(cx, helpers, new_ids):
         stgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STAGING), fb.dyn(0))
         fb.op('JNull', reg=stgv, offset='try_ord')
         stgs = b.as_a(stgv, 'ent.Structure', 'try_ord')
-        fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', stgs), offset='try_ord')
         stge = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=stge, src=stgs)
         fb.op('JTrue', cond=b.call('ent.Entity.isDead', stge), offset='try_ord')
         fb.op('JNotEq', a=b.call('ent.Entity.get_owner', stge), b=0, offset='try_ord')
         p0d = fb.reg(cx.t('f64'))
+        fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', stgs), offset='p0_fwd')
         fb.op('Call2', dst=p0d, fun=af_fn, arg0=0, arg1=stge)
-        fb.op('JSLte', a=p0d, b=b.const('f64', SHIP_AF_MIN_D), offset='try_ord')
+        fb.op('JSLte', a=p0d, b=b.const('f64', SHIP_AF_MIN_D), offset='p0_fwd')
         p0th = fb.reg(cx.t('f64'))
         fb.op('Call3', dst=p0th, fun=helpers['threat'], arg0=0, arg1=stge, arg2=b.const('f64', CFRIG_ANCHOR_THREAT_R))
         fb.op('JSGt', a=p0th, b=b.const('f64', 0), offset='try_ord')
         fb.op('Mov', dst=out, src=stge)
+        fb.op('JAlways', offset='end')
+        fb.label('p0_fwd')
+        fb.op('Call2', dst=p0d, fun=af_fn, arg0=0, arg1=be)
+        fb.op('JSLte', a=p0d, b=b.const('f64', SHIP_AF_MIN_D), offset='try_ord')
+        p0_pt = fb.reg(cx.t('h2d.col.PointImpl'))
+        fb.op('New', dst=p0_pt)
+        p0ok, p0bad = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+        fb.op('Call3', dst=p0ok, fun=p0_fwd_fn, arg0=0, arg1=be, arg2=p0_pt)
+        fb.op('JFalse', cond=p0ok, offset='try_ord')
+        fb.op('Call4', dst=p0bad, fun=pt_th_fn, arg0=0, arg1=b.field(p0_pt, 'x'), arg2=b.field(p0_pt, 'y'),
+              arg3=b.const('f64', CFRIG_ANCHOR_THREAT_R))
+        fb.op('JTrue', cond=p0bad, offset='try_ord')
+        fb.op('Mov', dst=out, src=be)
         fb.op('JAlways', offset='end')
 
         fb.label('try_ord')
@@ -458,6 +545,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         air_fn = _build_nearest_hostile_air(cx, new_ids)
         aa_tgt_fn = _build_cfrig_aa_target(cx, new_ids)
         af_front_fn = _build_af_front(cx, helpers, new_ids)
+        p0_fwd_fn = _build_p0_fwd_pt(cx, new_ids)
         camp_fn = _build_camp_active(cx, new_ids)
         shuttle_fn = _build_ready_shuttle(cx, new_ids)
         af_fn = _build_own_af_dist(cx, new_ids)
@@ -466,6 +554,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         pt_th_fn = _build_pt_threat(cx, new_ids)
         cluster_fn = _build_ground_cluster(cx, new_ids)
         gscr_fn = _build_ground_screen(cx, new_ids)
+        strip_fn = _get_strip_orders_fn(cx, new_ids)
         fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('f64')], cx.t('void'))
         b = B(fb)
         void = fb.reg(cx.t('void'))
@@ -514,6 +603,9 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.op('Mov', dst=why, src=fb.string('lowhp'))
         gs, rdy, ok = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
         camp_on = fb.reg(cx.t('bool'))
+        pt_t = cx.t('h2d.col.PointImpl')
+        p0_pt = fb.reg(pt_t)
+        fb.op('New', dst=p0_pt)
 
         fb.op('JFalse', cond=b.call('ent.Unit.isDeployed', 1), offset='mobile')
         # Deployed C_Frigate_Deployed: undeploy on lowhp / nearby air / unscreened threat / far front / nodemand
@@ -529,6 +621,13 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.label('chk_far')
         fb.op('JNull', reg=front, offset='chk_dem')
         fb.op('Mov', dst=why, src=fb.string('far'))
+        fb.op('Call3', dst=ok, fun=p0_fwd_fn, arg0=0, arg1=front, arg2=p0_pt)
+        fb.op('JFalse', cond=ok, offset='chk_far_std')
+        fd2, ftmp = fb.reg(f64), fb.reg(f64)
+        _dist2(fb, b, 1, b.field(p0_pt, 'x'), b.field(p0_pt, 'y'), fd2, ftmp)
+        fb.op('JSGt', a=fd2, b=b.const('f64', CFRIG_P0_REPOS_D * CFRIG_P0_REPOS_D), offset='do_und')
+        fb.op('JAlways', offset='chk_dem')
+        fb.label('chk_far_std')
         fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, front), b=b.const('f64', SHIP_AF_MOVE_D), offset='do_und')
         # After 30s min hold, undeploy (`nodemand`) if no Phase 1/2 campaign and < 2 ground units waiting to shuttle
         fb.label('chk_dem')
@@ -545,6 +644,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         b.call('haxe.ds.ObjectMap.set', afdt_map, fb.dyn(ae), fb.dyn(2))
         fb.label('keep_dep')
         b.call('haxe.ds.ObjectMap.set', af_map, fb.dyn(1), fb.dyn(2))
+        fb.op('Call2', dst=void, fun=strip_fn, arg0=0, arg1=1)
         fb.op('JAlways', offset='end')
         fb.label('do_und')
         fb.op('Mov', dst=ok, src=_try_undeploy_ship(fb, b, cx, 1))
@@ -555,9 +655,23 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         _log_ev(fb, b, cx, helpers, 'shipaf', [('f', fb.get(0, 'kind')), ('u', ae), ('act', 'undeploy'), ('why', why)])
         fb.op('JAlways', offset='end')
 
-        # Mobile C_Frigate: 1) Wide AA hunting (550u, gated on healthy HP/supply & flee cooldown),
-        # 2) Demand-gated Airfield deploy, 3) Ground-army escort
+        # Mobile C_Frigate: detect external undeploy (`afdt` set while `!isDeployed()` -> stamp `shpafcd`),
+        # then 1) Wide AA hunting (550u), 2) Demand-gated Airfield deploy, 3) Ground-army escort
         fb.label('mobile')
+        afdt_v = b.call('haxe.ds.ObjectMap.get', afdt_map, fb.dyn(ae))
+        fb.op('JNull', reg=afdt_v, offset='mob_ok')
+        dep_t = fb.reg(f64)
+        fb.op('SafeCast', dst=dep_t, src=afdt_v)
+        b.call('haxe.ds.ObjectMap.remove', afdt_map, fb.dyn(ae))
+        b.call('haxe.ds.ObjectMap.remove', af_map, fb.dyn(1))
+        cd_v = b.call('haxe.ds.ObjectMap.get', afcd_map, fb.dyn(ae))
+        fb.op('JNull', reg=cd_v, offset='ext_cd')
+        cd_t = fb.reg(f64)
+        fb.op('SafeCast', dst=cd_t, src=cd_v)
+        fb.op('JSGte', a=cd_t, b=dep_t, offset='mob_ok')
+        fb.label('ext_cd')
+        b.call('haxe.ds.ObjectMap.set', afcd_map, fb.dyn(ae), fb.dyn(2))
+        fb.label('mob_ok')
         fb.op('JSLt', a=hp, b=_ratio(fb, b, SHIP_REJOIN), offset='try_af')
         fb.op('JFalse', cond=b.call('ent.Army.hasSupply', 1), offset='aa_sup_ok')
         aa_ms = b.call('ent.Army.get_maxSupply', 1)
@@ -599,9 +713,15 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         # Demand gate: require >= 4 ready friendly ground combat units waiting to shuttle from an owned AF/MB
         fb.op('Call2', dst=rdy, fun=shuttle_fn, arg0=0, arg1=front)
         fb.op('JSLt', a=rdy, b=b.const('i32', CFRIG_SHUTTLE_MIN), offset='escort_army')
+        dx, dy, dd, ax, ay, da2 = (fb.reg(f64) for _ in range(6))
+        fb.op('Call3', dst=ok, fun=p0_fwd_fn, arg0=0, arg1=front, arg2=p0_pt)
+        fb.op('JFalse', cond=ok, offset='anc_std')
+        fb.op('Mov', dst=ax, src=b.field(p0_pt, 'x'))
+        fb.op('Mov', dst=ay, src=b.field(p0_pt, 'y'))
+        fb.op('JAlways', offset='anc_safe')
+        fb.label('anc_std')
         omb = b.call('ent.Faction.get_mainBase', 0)
         fb.op('JNull', reg=omb, offset='escort_army')
-        dx, dy, dd, ax, ay, da2 = (fb.reg(f64) for _ in range(6))
         fb.op('Sub', dst=dx, a=b.field(omb, 'posx'), b=b.field(front, 'posx'))
         fb.op('Sub', dst=dy, a=b.field(omb, 'posy'), b=b.field(front, 'posy'))
         fb.op('Mul', dst=dd, a=dx, b=dx)
@@ -620,6 +740,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.op('Add', dst=ax, a=b.field(front, 'posx'), b=ax)
         fb.op('Mul', dst=ay, a=dy, b=anc_d)
         fb.op('Add', dst=ay, a=b.field(front, 'posy'), b=ay)
+        fb.label('anc_safe')
         # Anchor safety: refuse if hostile armies within 75u or enemy MainBase within 100u of (ax, ay)
         fb.op('Call4', dst=ok, fun=pt_th_fn, arg0=0, arg1=ax, arg2=ay, arg3=b.const('f64', CFRIG_ANCHOR_THREAT_R))
         fb.op('JTrue', cond=ok, offset='escort_army')
@@ -636,6 +757,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.op('JFalse', cond=ok, offset='end')
         b.call('haxe.ds.ObjectMap.set', af_map, fb.dyn(1), fb.dyn(2))
         b.call('haxe.ds.ObjectMap.set', afdt_map, fb.dyn(ae), fb.dyn(2))
+        fb.op('Call2', dst=void, fun=strip_fn, arg0=0, arg1=1)
         _log_ev(fb, b, cx, helpers, 'shipaf', [('f', fb.get(0, 'kind')), ('u', ae), ('act', 'deploy'), ('why', 'front')])
         fb.op('JAlways', offset='end')
         fb.label('move_af')
@@ -648,9 +770,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
 
         # Main Army Escort / Loiter: follow Corrino's largest friendly ground combat cluster (>= 2 units, safe from enemy MB)
         fb.label('escort_army')
-        pt_t = cx.t('h2d.col.PointImpl')
-        cl_pt = fb.reg(pt_t)
-        fb.op('New', dst=cl_pt)
+        cl_pt = p0_pt
         fb.op('Call2', dst=gs, fun=cluster_fn, arg0=0, arg1=cl_pt)
         fb.op('JSLt', a=gs, b=b.const('i32', 2), offset='end')
         cx_r, cy_r = b.field(cl_pt, 'x'), b.field(cl_pt, 'y')

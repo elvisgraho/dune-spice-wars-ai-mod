@@ -27,6 +27,8 @@ DEPLOY_OWN_KEEP_BLDS = ('Refinery', 'MilitaryBase', 'Airfield', 'SpacingGuildBra
 DEPLOY_CLUSTER_MAX_D = 420.0      # dist(MB1, MB2) <= 420u -> Base #2 was clustered (Double-Base)
 DEPLOY_FWD_COVER_D = 480.0        # Base #3 spread: skip Mode B if tgt_mb is already <= 480u from an existing own MB
 DEPLOY_CHOAM_PEACE_SH = 0.30      # CHOAM share ratio qualifying as active peaceful Economy route when bkv == 0 and not at war
+DEPLOY_RIVAL_CHOAM_SH = 0.28      # living rival CHOAM share ratio that yields Base #3 reservation/deployment
+DEPLOY_RIVAL_CHOAM_D = 55.0       # days: living rival ROUTE_CHOAM horizon that yields Base #3 reservation/deployment
 DEPLOY_ELIM_HOLD_S = 60.0         # post-elimination Base #3 Mode A hold (s) so bkill/victory can lock the next rival
 DEPLOY_ELIM_MODEB_S = 30.0        # post-elimination Base #3 hold (s) even on Mode B while V_TGT is null/dead
 DEPLOY_ELIM_LATE_T = 3000.0       # late-game timestamp floor for fallback post-elimination bkv == 0 hold
@@ -129,28 +131,66 @@ def _str_eq(fb, b, sreg, lit, yes):
 
 
 def _emit_choam_accel_b3_skip(fb, b, cx, fac, st_g, mb_cnt, skip_lbl):
-    """Jump to `skip_lbl` to suppress Base #3+ (`mb_cnt >= 2`) Solari reservation and deployment when `fac` is
-    accelerating (`V_RESP == 'accelerate'`) on a CHOAM win sprint (`ROUTE_NAME == 'choam'` or `shareRatio >= 0.30`).
+    """Jump to `skip_lbl` to suppress Base #3+ (`mb_cnt >= 2`) Solari reservation and deployment when EITHER:
+    (a) `fac` is accelerating (`V_RESP == 'accelerate'`) on a CHOAM win sprint (`ROUTE_NAME == 'choam'` or own
+        `shareRatio >= 0.30`), OR
+    (b) Economic victory is enabled and ANY living rival is in CHOAM block/emergency range (`shareRatio >= 0.28`
+        or `ROUTE_CHOAM[rival] <= 55.0` days), freeing Solari (`sres`) for CHOAM blocking.
     Base #2 (`mb_cnt < 2`) is always unaffected."""
     u = _uid('cab3')
     zi = b.const('i32', 0)
     fb.op('JSLt', a=mb_cnt, b=b.const('i32', 2), offset=u + 'ok')
     fd = fb.dyn(fac)
     vr_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_RESP), fd)
-    fb.op('JNull', reg=vr_v, offset=u + 'ok')
+    fb.op('JNull', reg=vr_v, offset=u + 'riv')
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(vr_v, 'String'), fb.dyn(fb.string('accelerate'))),
-          b=zi, offset=u + 'ok')
+          b=zi, offset=u + 'riv')
     rt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_NAME), fd)
     fb.op('JNull', reg=rt_v, offset=u + 'sh')
     fb.op('JEq', a=b.call('String.__compare', b.cast(rt_v, 'String'), fb.dyn(fb.string('choam'))),
           b=zi, offset=skip_lbl)
     fb.label(u + 'sh')
     fb.op('JNull', reg=st_g, offset=u + 'ok')
+    mkt0 = b.field(st_g, 'choamMarket')
+    fb.op('JNull', reg=mkt0, offset=u + 'ok')
+    fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', mkt0), offset=u + 'ok')
+    fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt0, fac),
+          b=_ratio(fb, b, DEPLOY_CHOAM_PEACE_SH), offset=skip_lbl)
+    # Rival CHOAM emergency yield: release Base #3 Solari reserve so `choam.py` can fund `block` buys
+    fb.label(u + 'riv')
+    fb.op('JNull', reg=st_g, offset=u + 'ok')
+    rr_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), fb.dyn(st_g))
+    fb.op('JNull', reg=rr_v, offset=u + 'rmk')
+    rr_i = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=rr_i, src=rr_v)
+    fb.op('And', dst=rr_i, a=rr_i, b=b.const('i32', 2))
+    fb.op('JEq', a=rr_i, b=zi, offset=u + 'ok')
+    fb.label(u + 'rmk')
     mkt = b.field(st_g, 'choamMarket')
     fb.op('JNull', reg=mkt, offset=u + 'ok')
     fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', mkt), offset=u + 'ok')
-    fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, fac),
-          b=_ratio(fb, b, DEPLOY_CHOAM_PEACE_SH), offset=skip_lbl)
+    facs = b.cast(fb.get(st_g, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset=u + 'ok')
+    rcm = _global_map(fb, b, cx, bks.ROUTE_CHOAM)
+    rsh_min = _ratio(fb, b, DEPLOY_RIVAL_CHOAM_SH)
+    rd_max = b.const('f64', DEPLOY_RIVAL_CHOAM_D)
+    ri = fb.reg(cx.t('i32'))
+    rd = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ri, src=zi)
+    b.loop_head(u + 'rlp')
+    fb.op('JSGte', a=ri, b=b.field(facs, 'length'), offset=u + 'ok')
+    rf = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, ri), 'ent.Faction')
+    fb.op('Incr', dst=ri)
+    fb.op('JNull', reg=rf, offset=u + 'rlp')
+    fb.op('JEq', a=rf, b=fac, offset=u + 'rlp')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', rf), offset=u + 'rlp')
+    fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', mkt, rf), offset=u + 'rct')
+    fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, rf),
+          b=rsh_min, offset=skip_lbl)
+    fb.label(u + 'rct')
+    _map_val(fb, b, cx, rcm, rf, u + 'rlp', dst=rd)
+    fb.op('JSLte', a=rd, b=rd_max, offset=skip_lbl)
+    fb.op('JAlways', offset=u + 'rlp')
     fb.label(u + 'ok')
 
 

@@ -11,6 +11,7 @@ from rules.annex.corrino import emit_bkden_exempt, emit_is_corrino
 from rules.annex.pannexsweep import emit_pannex_sweep
 from rules.annex.supplyblock import build_supply_block, emit_areach  # noqa: F401  build_supply_block re-exported (rules/annex/__init__.py)
 from rules.capcontest import public_slot_uid
+from rules.econ_guard import get_spice2_post_helper, get_spice2_pre_helper
 from rules.pressmode import PM_ANNEX, PM_LIBERATE
 from rules.siegeforecast import NEUTRAL_FC_T
 
@@ -72,6 +73,8 @@ def build_scoring(cx, new_ids, helpers):
     res = fb.reg(ft.ret.value)
     fb.op('CallN', dst=res, fun=orig.findex.value, args=list(range(len(args))))
     guard = fb.try_()
+    sp2_e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=sp2_e)
     fb.op('JNull', reg=res, offset='end')
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
@@ -1248,6 +1251,7 @@ def build_scoring(cx, new_ids, helpers):
     # an enemy village the launch gate would refuse for power leaves the pick while another candidate stays (annex/powerdrop.py;
     # Fremen's Lardah drawn and refused every ~26 g for 1800 g at the Authority cap, a payable neutral behind it)
     fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['pdrop'], arg0=0, arg1=1, arg2=2, arg3=res)
+    fb.op('Call4', dst=sp2_e, fun=get_spice2_pre_helper(cx, helpers, new_ids), arg0=0, arg1=1, arg2=2, arg3=res)
     _annex_value(fb, b, cx, helpers, res, mine, mn)
     # nothing left with a positive score: vanilla's tryAction picks no structure and the action ends `Invalid` (REVERSING
     # target pick). `n` = what vanilla listed, `has` = entries still scored, the rest = how many our drops took, per kind
@@ -1278,6 +1282,9 @@ def build_scoring(cx, new_ids, helpers):
                                              ('sx', fb.dyn(csx)), ('lr', fb.dyn(ldrop)), ('re', fb.dyn(cre)),
                                              ('st', fb.dyn(cst))])
     fb.label('end')
+    fb.op('JNull', reg=sp2_e, offset='end_done')
+    fb.op('CallN', dst=fb.reg(cx.t('void')), fun=get_spice2_post_helper(cx, helpers, new_ids), args=[0, 1, 2, res, sp2_e])
+    fb.label('end_done')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     wr = fb.build()

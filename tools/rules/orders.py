@@ -859,17 +859,26 @@ def build_term_probe(cx, helpers, new_ids):
     fb.op('JNull', reg=sv, offset='done')
     fb.op('ToVirtual', dst=step, src=sv)
     # Non-shuttleable units (e.g. C_LazaTiger, C_Frigate): never downgrade to a hostile/long-distance (>450u) or
-    # Patrol/Discovery foot walk; remove the unit from the order instead so remaining shuttleable armies proceed.
+    # Patrol/Discovery foot walk, and never pull a deployed mobile Airfield (`C_Frigate_Deployed` or fresh `shpaf`
+    # lock) into a Walk move (auto-undeploy loop); remove the unit from the order instead so remaining armies proceed.
+    from rules.shipbrain import SHIP_AF_LOCK_MAP, SHIP_RET_TTL
+    sa = b.as_a(su, 'ent.Army', 'sk_w')
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', su), offset='sk_drop')
+    sk_age = fb.reg(cx.t('f64'))
+    sk_now = b.field(_state(fb, b, cx), 'time')
+    _age(fb, b, cx, _global_map(fb, b, cx, SHIP_AF_LOCK_MAP), sa, sk_now, 'sk_chk_to', dst=sk_age)
+    fb.op('JSLt', a=sk_age, b=b.const('f64', SHIP_RET_TTL), offset='sk_drop')
+    fb.label('sk_chk_to')
     sto = fb.reg(pt_t)
     fb.op('Field', dst=sto, obj=step, field=to_i)
     fb.op('JNull', reg=sto, offset='sk_w')
-    sa = b.as_a(su, 'ent.Army', 'sk_w')
     stx, sty = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Field', dst=stx, obj=sto, field=x_i)
     fb.op('Field', dst=sty, obj=sto, field=y_i)
     sbad = fb.reg(cx.t('bool'))
     fb.op('CallN', dst=sbad, fun=sh_unsafe, args=[sfac, sa, so, stx, sty])
     fb.op('JFalse', cond=sbad, offset='sk_w')
+    fb.label('sk_drop')
     fb.op('JSLt', a=b.field(so, 'phase'), b=b.const('i32', PREPARATION), offset='done')
     _take_army(fb, b, cx, so, sa)
     _throttle(fb, b, cx, 'shdropl', sa, 10, 'skok')

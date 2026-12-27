@@ -15,6 +15,7 @@ enforces unlocked/discovered state, zone/neighbour ownership (`reqZoneOrNbr`), f
   700; preferred) or `WaterSellerCaravan` (`Hire`, Solari >= 1800) if `canStartOrContinueAction` passes, and logs
   `poih` (`f`, `k`, `m='pay'`). Fails safe: nothing on error."""
 from rules.common import *  # noqa: F401,F403
+from rules import bkstate as bks
 from rules.pairs import _reasons
 
 POI_T = 10            # s between passes per faction
@@ -23,6 +24,10 @@ ACT_AGENT = 4         # WorldEventActionType: FieldAgents
 PAY_AU_MAX = 350.0    # buy Authority only below this floor (headroom below 500 cap)
 RUINS_PLAS_MIN = 700.0
 CARAVAN_SOL_MIN = 1800.0
+CARAVAN_EST_COST = 1400.0      # late-game WaterSellerCaravan Hire Solari cost (~1396)
+CARAVAN_NEG_SOL_FLOOR = 800.0  # min post-payment Solari floor when soln < 0 (requires sol >= 2200)
+CARAVAN_CHOAM_SH = 0.35        # living rival CHOAM share ratio skipping expensive Solari POI pays
+CARAVAN_CHOAM_D = 30.0         # days: living rival ROUTE_CHOAM horizon skipping expensive Solari POI pays
 FA_DEFAULT_SCORE = 40
 FA_SCORES = (
     ('MinorHousesDonation', 100),
@@ -80,6 +85,45 @@ def build_poi_harvest(cx, helpers, new_ids=None):
     fb.label('chk_car')
     sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
     fb.op('JSLt', a=sol, b=b.const('f64', CARAVAN_SOL_MIN), offset='pay_chk_done')
+    # Skip expensive Solari POI payment when soln < 0 and paying would drop Solari below CARAVAN_NEG_SOL_FLOOR (800).
+    soln = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSGte', a=soln, b=b.const('f64', 0), offset='chk_car_ch')
+    fb.op('JSLt', a=sol, b=b.const('f64', CARAVAN_NEG_SOL_FLOOR + CARAVAN_EST_COST), offset='pay_chk_done')
+    # Skip expensive Solari POI payment when Economy victory is enabled and any living rival is in CHOAM emergency.
+    fb.label('chk_car_ch')
+    rr_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), fb.dyn(st))
+    fb.op('JNull', reg=rr_v, offset='chk_car_mk')
+    rr_i = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=rr_i, src=rr_v)
+    fb.op('And', dst=rr_i, a=rr_i, b=b.const('i32', 2))
+    fb.op('JEq', a=rr_i, b=zi, offset='car_ok')
+    fb.label('chk_car_mk')
+    mkt = b.field(st, 'choamMarket')
+    fb.op('JNull', reg=mkt, offset='car_ok')
+    fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', mkt), offset='car_ok')
+    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset='car_ok')
+    rcm = _global_map(fb, b, cx, bks.ROUTE_CHOAM)
+    rsh_min = _ratio(fb, b, CARAVAN_CHOAM_SH)
+    rd_max = b.const('f64', CARAVAN_CHOAM_D)
+    fi = fb.reg(cx.t('i32'))
+    rd = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=fi, src=zi)
+    b.loop_head('car_rlp')
+    fb.op('JSGte', a=fi, b=b.field(facs, 'length'), offset='car_ok')
+    rf = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, fi), 'ent.Faction')
+    fb.op('Incr', dst=fi)
+    fb.op('JNull', reg=rf, offset='car_rlp')
+    fb.op('JEq', a=rf, b=fac, offset='car_rlp')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', rf), offset='car_rlp')
+    fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', mkt, rf), offset='car_rct')
+    fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, rf),
+          b=rsh_min, offset='pay_chk_done')
+    fb.label('car_rct')
+    _map_val(fb, b, cx, rcm, rf, 'car_rlp', dst=rd)
+    fb.op('JSLte', a=rd, b=rd_max, offset='pay_chk_done')
+    fb.op('JAlways', offset='car_rlp')
+    fb.label('car_ok')
     fb.op('Bool', dst=can_caravan, value=True)
     fb.label('pay_chk_done')
     # Hoist all kind strings outside the scan loop to avoid per-iteration allocations

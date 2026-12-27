@@ -4,6 +4,30 @@ from rules import bkstate as bks, reserve
 from rules.chstake import WIN_FRAC, bonus_shortfall, null_arg
 from rules.solcarry import emit_kit_reserve
 
+CH_BLOCK_BYPASS_SH = 0.44  # rival CHOAM share ratio bypassing stuck sres/building reserves in `block` mode
+CH_BLOCK_BYPASS_D = 10.0   # days: rival finish horizon bypassing stuck sres/building reserves in `block` mode
+
+
+def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free):
+    """Return `(b_free, b_emerg)` for CHOAM `block` mode: when `crit_now` is True or the rival is in imminent
+    emergency win range (`lsh >= 0.44` or `dl <= 10d`), `b_emerg` is True and `b_free = max(free, sol)` (so a stuck
+    engine `sres` or building reserve cannot block a match-saving purchase; `CH_KEEP_SOL` is still enforced by the
+    caller's `bml` / `keep`). Otherwise `(free, False)`."""
+    u = _uid('cheb')
+    b_free = fb.reg(cx.t('f64'))
+    b_emerg = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=b_free, src=free)
+    fb.op('Bool', dst=b_emerg, value=False)
+    fb.op('JTrue', cond=crit_now, offset=u + 'y')
+    fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_BYPASS_SH), offset=u + 'y')
+    fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_BYPASS_D), offset=u + 'd')
+    fb.label(u + 'y')
+    fb.op('Bool', dst=b_emerg, value=True)
+    fb.op('JSLte', a=sol, b=b_free, offset=u + 'd')
+    fb.op('Mov', dst=b_free, src=sol)
+    fb.label(u + 'd')
+    return b_free, b_emerg
+
 
 def available_cash(fb, b, cx, st, fac, t, sol):
     """Return free Solari, engine reservations and the kit allowance before mode-specific spending floors."""

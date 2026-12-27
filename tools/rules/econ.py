@@ -12,7 +12,8 @@ from rules.quirks import (EARLY_WATER_STRUCTS, WATER_EMERG_HI, WAT_CAMP_MIN_STRU
                           get_mb_adj_hops)
 from rules.quirkscore import get_quirk_score_helper, get_village_qmask_helper
 from rules.solcarry import emit_upkeep_pick
-from rules.wdem import WBUSY, _can_add, _wcache, _wind, _wvillage, get_wdem_helper
+from rules.wdem import WBUSY, _can_add, _wcache, _wind, _wvillage
+from rules.econ_guard import get_upkeep_guard_helper, get_wdem_solari_safe_helper
 
 WX_BONUS = 50       # Water Extractor + this (user: always, after the turret / airfield bonuses of 100)
 BSTALL_T = 120      # s: the same picked building refused at a village this long (not a full village) is banned there ...
@@ -438,7 +439,8 @@ def _get_water_mid_boost(cx, helpers, new_ids):
 
 def build_econ_score(cx, helpers, new_ids, inner):
     mb_adj_fn = get_mb_adj_hops(cx, helpers, new_ids)
-    wdem_fn = get_wdem_helper(cx, helpers, new_ids)
+    wdem_fn = get_wdem_solari_safe_helper(cx, helpers, new_ids)
+    upkeep_fn = get_upkeep_guard_helper(cx, helpers, new_ids)
     qmask_fn = get_village_qmask_helper(cx, helpers, new_ids)
     qscore_fn = get_quirk_score_helper(cx, helpers, new_ids)
     frig_res_fn = get_frig_fc_reserve_helper(cx, helpers, new_ids)
@@ -899,6 +901,10 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='qok')
     fb.op('JAlways', offset='nan')
     fb.label('qok')
+    fb.op('Call4', dst=res, fun=upkeep_fn, arg0=1, arg1=s, arg2=ks, arg3=res)
+    fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='uok')
+    fb.op('JAlways', offset='nan')
+    fb.label('uok')
     fb.op('JSLt', a=res, b=v0, offset='log')
     fb.op('JSGt', a=res, b=v0, offset='log')
     fb.op('JAlways', offset='end')

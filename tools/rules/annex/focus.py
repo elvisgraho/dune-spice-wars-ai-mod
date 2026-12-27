@@ -264,6 +264,21 @@ def build_annex_focus(cx, helpers, new_ids):
     b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))   # our own, lapsed
     fb.op('JAlways', offset='choose')
     fb.label('mine')
+    # Drop any active `why: heg` (`sl > 0`, `hi = 1`) focus immediately when a level-2 intervene campaign lacks a
+    # foothold (`PLAN_LEVEL >= 2` and `FOOT_REACH == False`), BEFORE checking candidate presence (`found > 0`), so
+    # rear-corner focuses never survive when absent from the Phase-0 candidate list or during blocked scans.
+    sl0 = fb.reg(cx.t('i32'))
+    fb.op('DynGet', dst=sl0, obj=fx, field=cx.s('sl'))
+    fb.op('JSLte', a=sl0, b=zero, offset='af_mscan')
+    bks.plan_level_below(fb, b, cx, 1, 2, 'af_mscan')
+    bks.foot_reach(fb, b, cx, 1, 'af_kdrp')
+    fb.op('JAlways', offset='af_mscan')
+    fb.label('af_kdrp')
+    b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
+    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'camp'),
+                                           ('sl', sl0), ('tgt', tgt)])
+    fb.op('JAlways', offset='end')
+    fb.label('af_mscan')
     _scan(fb, b, cx, 3, n, 'afm', 'afm_d', tgt, cnt, found, best, bs, hit=oent)
     fb.label('afm_d')
     fb.op('JSGt', a=found, b=b.const('f64', 0), offset='keep')
@@ -287,20 +302,6 @@ def build_annex_focus(cx, helpers, new_ids):
         fb.op('JAlways', offset='choose')
         fb.label(nk)
     route_objective(fb, b, cx, 1, 'end')   # objective gone: no refresh, the record lapses
-    # Drop any active `why: heg` (`sl > 0`, `hi = 1`) focus while a level-2 intervene campaign lacks a foothold
-    # (`PLAN_LEVEL >= 2` and `FOOT_REACH == False`) so rear-corner focuses cannot steal Authority from footholds.
-    sl0 = fb.reg(cx.t('i32'))
-    fb.op('DynGet', dst=sl0, obj=fx, field=cx.s('sl'))
-    fb.op('JSLte', a=sl0, b=zero, offset='af_kref')
-    bks.plan_level_below(fb, b, cx, 1, 2, 'af_kref')
-    bks.foot_reach(fb, b, cx, 1, 'af_kdrp')
-    fb.op('JAlways', offset='af_kref')
-    fb.label('af_kdrp')
-    b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
-    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'camp'),
-                                           ('sl', sl0), ('tgt', tgt)])
-    fb.op('JAlways', offset='end')
-    fb.label('af_kref')
     b.put(fx, 'exp', _plus(fb, b, cx, now, AFOC_TTL))
     # a focus chosen by vanilla's score (sl 0) gives way to a counted village that has appeared since: choose looks
     fb.op('JSGt', a=sl0, b=zero, offset='end')
