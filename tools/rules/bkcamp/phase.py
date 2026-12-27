@@ -18,69 +18,37 @@ BC_MUSTER_MAX = 300  # s: a muster still short of go after this: go at M >= BC_E
 BC_EVEN = 1.0
 BC_EVEN_SOLO = 1.20  # solo BC_MUSTER_MAX fallback bar on Da (respects defender army + 600k base gun)
 BC_SOLO_RATIO = 1.05 # pp <= po x this: no meaningful coalition partner force posted (solo campaign)
-BC_POT_SOLO = 1.40   # solo attrition -> muster bar on Da (coalition keeps BC_POT = 1.65)
-BC_KILL_SOLO = 1.30  # solo muster -> go bar on Da (coalition keeps BC_KILL = 1.5)
-BC_POT_SOLO_MAT = 1.25   # CP-mature solo attrition -> muster base bar on Da (scaled by 1/siege_k)
-BC_KILL_SOLO_MAT = 1.15  # CP-mature solo muster -> go base bar on Da (scaled by 1/siege_k)
-BC_POT_SOLO_MAT_MIN, BC_KILL_SOLO_MAT_MIN = 1.10, 1.05  # CP-mature solo 1/siege_k floor on Da (never below defender Da)
-BC_POT_SOLO_URG = 0.85  # solo urgent / late attrition -> muster bar on Da
-BC_KILL_SOLO_URG = 0.8  # solo urgent / late muster -> go bar on Da
+BC_POT_SOLO, BC_KILL_SOLO = 1.40, 1.30  # solo attrition->muster / muster->go bars on Da (coalition keeps BC_POT/BC_KILL)
+BC_POT_SOLO_MAT, BC_KILL_SOLO_MAT = 1.25, 1.15  # CP-mature solo base bars on Da (scaled by 1/siege_k)
+BC_POT_SOLO_MAT_MIN, BC_KILL_SOLO_MAT_MIN = 1.10, 1.05  # CP-mature / non-urgent-late defended solo floors on Da
+BC_POT_SOLO_URG, BC_KILL_SOLO_URG = 0.85, 0.8  # solo urgent / late attrition->muster & muster->go bars on Da
 BC_POT_SOLO_UMAT, BC_KILL_SOLO_UMAT = 0.70, 0.65  # urgent + CP-maxed solo kpot/kkill caps on Da
-BC_SOLO_GUN_BASE = 650000.0  # solo base gun floor before siege_k scaling (at 100% HP, x sqrt(hp))
+BC_SOLO_LATE_ETA, BC_SOLO_LATE_DA, BC_SOLO_LATE_DA_K = 30.0, 300000.0, 0.35  # non-urgent late (elr > 30d) & strong Da (>= 300k or >= 35% D_eff): keep kp>=1.10 / kk>=1.05
+BC_SOLO_GUN_BASE, BC_SOLO_MIN_KILL = 650000.0, 600000.0  # solo 0->1 / 1->2 base gun floors before siege_k scaling (x sqrt(hp))
 BC_SOLO_MIN_P = BC_SOLO_GUN_BASE  # exported alias for solo 0->1 base gun floor
-BC_SOLO_MIN_KILL = 600000.0  # solo 1->2 base gun floor before siege_k scaling (at 100% HP, x sqrt(hp))
-BC_SOLO_NEAR_KILL_K = 0.5    # solo 1->2 near-base floor: at least min(0.5 * kill_bar, 0.45 * pmo) mustered near target
-BC_SOLO_NEAR_PMO_K = 0.45
-BC_SOLO_CP_MIN = 55.0        # CP cap required for solo CP-maturity floor override
-BC_SOLO_CP_UTIL, BC_SOLO_CP_HOLD = 0.85, 0.72  # CP utilization ratio for solo CP-maturity (0.72 hysteresis once in Phase 1)
-BC_SOLO_REACH_K = 0.75       # reachable army share (pmo >= 0.75 * po) and staging share (0.75 * pmo) for CP-maturity
-BC_SOLO_STAGE_K = 0.80       # solo p1b timeout: M >= 0.80 * Pm relaxes floor clamp to min(flr_k, BC_SOLO_HARD_MIN * bsc)
-BC_SOLO_AMP_MIN = 2          # ready struct_amp_units() count for x1.20 siege_k bonus
-BC_SOLO_AMP_K = 1.20
-BC_SOLO_DEMO_STEP = 0.06     # +0.06 siege_k per ready HeavyDemo_Trait unit ...
-BC_SOLO_DEMO_MAX = 4         # ... capped at +0.24 (4 units)
-BC_SOLO_KIT_K = 1.25         # x1.25 siege_k bonus when MDefenseSabotage (kit) is held/started
-BC_SOLO_URG_ETA = 20.0       # days: bypass solo floor when urg OR leader REAL_ETA <= 20d
-BC_URG_ETA = 10     # days: the leader this close to winning (map `bke`) -> urgent: the bars below replace BC_POT / BC_KILL
-BC_POT_URG = 1.2    # (match 2026-10-24 18:00: P 1.5M vs D 1.2M all match, ETA 1 day, the coalition never
-BC_KILL_URG = 1.25  # mustered; better a thin go than a leader's win)
+BC_SOLO_NEAR_KILL_K, BC_SOLO_NEAR_PMO_K = 0.5, 0.45  # solo 1->2 near-base floor: min(0.5*kill_bar, 0.45*pmo)
+BC_SOLO_CP_MIN, BC_SOLO_CP_UTIL, BC_SOLO_CP_HOLD = 55.0, 0.85, 0.72  # CP cap & util ratio (0.72 hysteresis in Phase 1)
+BC_SOLO_REACH_K, BC_SOLO_STAGE_K = 0.75, 0.80  # reachable/staging share for CP-maturity; p1b timeout floor relax
+BC_SOLO_AMP_MIN, BC_SOLO_AMP_K = 2, 1.20  # ready struct_amp_units() count for x1.20 siege_k bonus
+BC_SOLO_DEMO_STEP, BC_SOLO_DEMO_MAX, BC_SOLO_KIT_K = 0.06, 4, 1.25  # HeavyDemo_Trait +0.06 (cap 4) & MDefenseSabotage x1.25
+BC_SOLO_URG_ETA, BC_URG_ETA = 20.0, 10  # days: REAL_ETA <= 20d bypasses solo floor; PLAN_ETA <= 10d = urgent
+BC_POT_URG, BC_KILL_URG = 1.2, 1.25  # urgent coalition bars (better a thin go than a leader's win)
 BC_LATE_H = LATE_HEG * LATE_KEEP  # hegemony threshold (rules/bkill.py `late`): takes urgent bars at any ETA (damage stays; strike early)
-BC_HOLD = 20         # s a phase change's condition must hold
-BC_GOHOLD = BC_T * 0.8  # s `kgohold` (2 -> 1) hold: one pass (< BC_T) inside go.py's 11 s pre-departure sync window
+BC_HOLD, BC_GOHOLD = 20, BC_T * 0.8  # s: phase-change hold; `kgohold` (2 -> 1) hold inside go.py's 11 s sync window
 BC_COMMIT, BC_BANKRUPT_T = 600, 240  # s: attrition-return commit window; solo bankrupt dead-hold (Pm < out_bar, sol < 0) early exit
-BC_REGROUP = 120     # s of regroup before mustering again
-BC_GO_MAX = 300      # s: a try lasts at most this, then regroup (300: a Raze dead in Waiting gets its drop and a retry)
-BC_GO_CAP = 600      # s: a go held by its live Raze ends after this anyway ...
-BC_GO_CAP_DMG = 1200 # ... this long once the base is below BC_DMG_HP (suppressed <= BC_FINISH_HP or while KS_DMG_T is fresh)
-BC_DMG_HP = 0.97
-BC_STALE = 30        # s: paused campaign gap; clocks stand still, a go re-arms at its force test
-BC_KS_KIT_WAIT = 600 # kit strike: max muster wait for Defense Breaches
-BC_KS_WAIT_MAX = 120    # s: max time unstarted kitwait holds a ready army once it reaches kg_in
-BC_KS_WAIT_L2 = 180     # s: extended kitwait cap when ILandsraad >= 2 & Intel >= BC_KS_WAIT_INT (or partner keta <= 180)
-BC_KS_WAIT_L1 = 90      # s: solo kitwait cap while ILandsraad == 1 w/ >= 2 agents & Intel >= BC_KS_WAIT_INT
-BC_KS_WAIT_INT = 250    # Intel floor for extended / solo L1-L2 kitwait
-BC_KS_UNSTART_EL = 240  # s: max Phase-1 elapsed time before unstarted kitwait stops blocking 1 -> 2
-BC_KS_UNSTART_L2 = 300  # s: Phase-1 elapsed cap when extended kitwait (BC_KS_WAIT_L2) is active
+BC_REGROUP, BC_GO_MAX, BC_GO_CAP = 120, 300, 600  # s: regroup wait; go try max; go cap held by live Raze
+BC_GO_CAP_DMG, BC_DMG_HP, BC_STALE = 1200, 0.97, 30  # s/hp: damaged-base go cap; damaged threshold; paused campaign gap
+BC_KS_KIT_WAIT, BC_KS_WAIT_MAX, BC_KS_WAIT_L2 = 600, 120, 180  # s: max kit wait; unstarted cap; L2/partner extended cap
+BC_KS_WAIT_L1, BC_KS_WAIT_INT = 90, 250  # s/Intel: solo L1 (>=2 agents) kitwait cap; Intel floor for L1/L2 kitwait
+BC_KS_UNSTART_EL, BC_KS_UNSTART_L2 = 240, 300  # s: Phase-1 elapsed cap before unstarted kitwait stops blocking 1 -> 2
 BC_KS_WAIT_L2_NEAR, BC_KS_UNSTART_L2_NEAR, BC_KS_NEAR_INT, BC_KS_NEAR_SOL = 260, 380, 350, 500  # solo L2 near-buy kitwait cap / elapsed / Intel / Solari
-BC_KS_WAIT_LATE = 20    # s: grace window past elapsed cap so buying.py sees KIT_WANT on late arrival
-BC_KS_NOPREP = 120      # s: coalition wait cap when no member can pay Defense Breaches inside lim
-BC_REL_K = 1.2       # kitwait release: muster holds this x go bar (BC_KILL x Da), split by Pm share
-BC_REL_BACK = 150    # ... only while the wait has this many s left (march back ~130 s) ...
-BC_REL_ETA = 270     # ... and soonest Landsraad 2 member's kit_eta is over this
-BC_KS_LEAD = 150     # s from go to first damage (approach walk + ring decide), checked against KILL_FIT
-BC_PRESS_RATE_T = 30 # s of muster before gain rate (M / elapsed) is read for press release
-BC_KS_FRESH = 3 * BC_T  # s: a member's kit post counts this long (pass runs every BC_T)
-BC_KS_LOST_MIN = 3   # kit strike: trade read once this many wave armies are gone ...
-BC_KS_TRADE = MARCH_TRADE_BASE  # ... and bad when more than this many are gone per 1% base life taken
-BC_KS_BAD_T = 60     # s the trade reads bad before the go ends
-BC_KS_STALL = 60     # s: a strike whose base life has not dropped by BC_KS_DROP is spent (re-arms)
-BC_KS_DROP = 0.001   # life ratio drop that counts as damage (40 of 40000 hp)
-BC_KS_CLR_K = 1.25   # kitend skip: defenders cleared when Da <= BC_KS_DA_FLOOR * 1.25 (187.5k)
-BC_KS_CLR_MN = 150000  # ... and surviving Mn >= 150k (or >= BC_KS_CLR_N wave armies) keeps sieging
-BC_KS_CLR_N = 3      # ... minimum live wave armies to keep sieging an undefended base
-BC_KS_DOM_K = 1.15   # kitend skip: surviving Mn >= 1.15 * Da (and >= BC_KS_DOM_MN) dominates defenders
-BC_KS_DOM_MN = 200000  # ... minimum near-base power Mn for dominance skip
-BC_ANV_NL = 2        # anvil (Plan B): strike window open AND leader has <= this many armies at home
+BC_KS_WAIT_LATE, BC_KS_NOPREP = 20, 120  # s: late-arrival grace so buying.py sees KIT_WANT; coalition no-preparer wait cap
+BC_REL_K, BC_REL_BACK, BC_REL_ETA = 1.2, 150, 270  # kitwait release: hold 1.2x go bar while wait >150s & keta >270s
+BC_KS_LEAD, BC_PRESS_RATE_T, BC_KS_FRESH = 150, 30, 3 * BC_T  # s: go->first-dmg lead; muster rate window; kit post TTL
+BC_KS_LOST_MIN, BC_KS_TRADE, BC_KS_BAD_T = 3, MARCH_TRADE_BASE, 60  # kitend trade: min lost; armies/1% base; bad hold s
+BC_KS_STALL, BC_KS_DROP = 60, 0.001  # s/hp: kspent stall timeout; life drop that counts as damage (40 of 40000 hp)
+BC_KS_CLR_K, BC_KS_CLR_MN, BC_KS_CLR_N = 1.25, 150000, 3  # kitend skip: defenders cleared (Da <= 187.5k) with Mn/wave left
+BC_KS_DOM_K, BC_KS_DOM_MN, BC_ANV_NL = 1.15, 200000, 2  # kitend dominance skip (Mn >= 1.15*Da & 200k); anvil max home armies
 
 
 def heavy_demo_units():
@@ -556,12 +524,14 @@ def _emit_phase(c):
     fb.op('JSLt', a=q, b=thr, offset='sf_cf')
     fb.op('Bool', dst=cp_mat, value=True)
     fb.label('sf_cf')
+    fb.op('Mov', dst=q, src=b.const('f64', bks.ETA_MAX))
     fb.op('JTrue', cond=urg, offset='sf_urg')
     fb.op('JEq', a=rraw, b=i0_0, offset='sf_on')  # domination-only: synthetic REAL_ETA never bypasses solo floor
     sfev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), ld_db)
     fb.op('JNull', reg=sfev, offset='sf_on')
     fb.op('SafeCast', dst=thr, src=sfev)
     fb.op('JSLte', a=thr, b=zero, offset='sf_on')
+    fb.op('Mov', dst=q, src=thr)
     fb.op('JSLte', a=thr, b=b.const('f64', BC_SOLO_URG_ETA), offset='sf_urg')
     fb.op('JAlways', offset='sf_on')
     fb.label('sf_urg')
@@ -583,6 +553,20 @@ def _emit_phase(c):
     fb.op('JAlways', offset='sf_ap')
     fb.label('sf_on')
     fb.op('Bool', dst=solo_flr, value=True)
+    # Non-urgent late solo (`late && !urg`, `elr > 30d`) facing substantial defenders (`Da >= 300k` or `Da >= 0.35 * D_eff`):
+    # keep kp >= 1.10 / kk >= 1.05 instead of dropping to desperate 0.85/0.80 and wiping for 2% base damage.
+    fb.op('JFalse', cond=late, offset='sf_lgd')
+    fb.op('JSLte', a=q, b=b.const('f64', BC_SOLO_LATE_ETA), offset='sf_lgd')
+    fb.op('JSGte', a=dda, b=b.const('f64', BC_SOLO_LATE_DA), offset='sf_lgr')
+    fb.op('JSLte', a=deff, b=zero, offset='sf_lgd')
+    fb.op('Mul', dst=thr, a=deff, b=b.const('f64', float(BC_SOLO_LATE_DA_K)))
+    fb.op('JSLt', a=dda, b=thr, offset='sf_lgd')
+    fb.label('sf_lgr')
+    fb.op('Mov', dst=kpot, src=b.const('f64', float(BC_POT_SOLO_MAT_MIN)))
+    fb.op('Mov', dst=kkill, src=b.const('f64', float(BC_KILL_SOLO_MAT_MIN)))
+    fb.op('Mul', dst=pot_bar, a=dda, b=kpot)
+    fb.op('Mul', dst=kill_bar, a=dda, b=kkill)
+    fb.label('sf_lgd')
     # data-derived siege_k from ready struct_amp_units() + HeavyDemo_Trait units + MDefenseSabotage kit
     amp_kinds, demo_kinds = sorted(struct_amp_units()), sorted(heavy_demo_units())
     if amp_kinds or demo_kinds:

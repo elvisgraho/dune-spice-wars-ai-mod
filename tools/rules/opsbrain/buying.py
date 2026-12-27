@@ -35,7 +35,7 @@ DS_SOLARI = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseS
                  if q['res'] == 'Solari')
 DS_SOL_INT_MIN = 200.0  # Intel floor to activate the MDefenseSabotage Solari reserve (before buildings drain Solari to 0)
 DS_SD_INT_MAX = 250.0   # Intel cap for unconditional Phase-2 MSupplyDrop exemption under MDefenseSabotage reserve (Match #17 Bug #3A)
-DS_SD_P2_INT_MAX = 420.0  # Hard Intel cap in Phase 2: once >= 420 Intel, hold for MDefenseSabotage (Match #22)
+DS_SD_P2_INT_MAX = 320.0  # Hard Intel cap in active campaign: once >= 320 Intel, hold for MDefenseSabotage instead of spending 100 on MSupplyDrop
 DS_SD_P2_ETA_S = 90.0   # s (3 days): allow Phase-2 MSupplyDrop under DS_SD_P2_INT_MAX when MDefenseSabotage takes > 90 s at net Intel prod
 DS_KEEP_INT_MIN = 250.0  # Intel floor to keep MDefenseSabotage reserve across brief lvl 2->0 blinks while at war with live leader `bkl` (Match #20 Bug #1a)
 DS_BLIP_GRACE_S = 30.0   # s: preserve MDefenseSabotage Intel reserve across transient 1-tick lock/level blips (Match #33 g=6631)
@@ -627,9 +627,9 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('kr_ng')
     # Urgent MSupplyDrop & fallback MGearSabotage exemptions (Match #17 Bug #3A, Match #22, Match #27, Match #30, Match #53):
     #  1) k_sdok (Priority 1, MSupplyDrop): whenever `fac` has a live base-kill campaign (`lvl2` / PLAN_LEVEL >= 2 OR
-    #     `k_ph1` / PHASE >= 1) AND currently holds 0 started/complete MSupplyDrop ops, ALWAYS exempt MSupplyDrop from
-    #     the kit Intel/Solari hold (only `k_dsbuy` when MDefenseSabotage is literally affordable right now takes
-    #     priority on that single tick) so an active campaign is NEVER starved of its Supply Drop.
+    #     `k_ph1` / PHASE >= 1), holds 0 started/complete MSupplyDrop ops, AND `k_int < DS_SD_P2_INT_MAX` (320),
+    #     exempt MSupplyDrop from the kit Intel/Solari hold (only `k_dsbuy` when MDefenseSabotage is literally
+    #     affordable right now takes priority on that tick); once Intel >= 320, hold cleanly for MDefenseSabotage.
     #  2) k_gsok (Priority 2, MGearSabotage — breaks Match #27 1,156 s MSupplyDrop vs 500-Intel deadlock): PHASE >= 1,
     #     MSupplyDrop is already started/held, no MGearSabotage is started/held, fac is at war with bkl_r,
     #     k_int < kri and k_int < DS_SD_INT_MAX (250), and MDefenseSabotage cannot be reached within DS_SD_P2_ETA_S
@@ -642,6 +642,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JFalse', cond=k_ph1, offset='kr_sdd')
     fb.label('kr_sd_ck')
     mission_present(fb, b, cx, kmm, 'MSupplyDrop', 'kr_gs_chk')
+    fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_P2_INT_MAX), offset='kr_sdd')
     fb.op('Bool', dst=k_sdok, value=True)
     fb.op('JAlways', offset='kr_sdd')
     fb.label('kr_gs_chk')

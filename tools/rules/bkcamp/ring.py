@@ -14,6 +14,9 @@ BC_KS_SAND = 3       # ... a safe bearing whose ring point is open to worms (san
                      # bearings score dot + 5 (4..6) vs open sand dot + 2 (1..3) vs unsafe turret bearings (0..1) vs gun-crossing (-10), so ANY safe
                      # non-sand bearing on the non-crossing semicircle beats open sand (194701 Tabr: sand=true ring lost 5 armies to worms) while
                      # safe sand still beats turret exposure and never crosses the base's guns
+BC_KS_EV_R = 65      # ... any ring point within this of an enemy-owned village (even cover1 == 0) is penalized (garrison/militia + hostile drain)
+BC_KS_EV_PEN = 3.5   # ... base enemy-village proximity penalty (plus up to BC_KS_EV_PROX at d=0: total 3.5..5.0, below gun-crossing 10)
+BC_KS_EV_PROX = 1.5  # ... extra slope inside BC_KS_EV_R so farther points beat 23u-adjacent ones when forced near a village
 KS_BEARINGS = 16
 KS_COS, KS_SIN = math.cos(2 * math.pi / KS_BEARINGS), math.sin(2 * math.pi / KS_BEARINGS)
 KS_SCALE = 1000000  # the bearing step's cos / sin enter as int / KS_SCALE (constants are i32)
@@ -44,6 +47,70 @@ def _get_ring_bad_pen_fn(cx):
     fb.op('Ret', ret=ret)
     fid = fb.build()
     cx.__dict__['_aimod_ring_bad_pen'] = fid
+    return fid
+
+
+def _get_ring_ev_pen_fn(cx):
+    """Cached standalone HL fn: `(st: State, fac: Faction, ld: Faction, be: Entity, px: f64, py: f64) -> f64`.
+    Penalizes ring points within `BC_KS_EV_R` (65u) of ANY non-`be` structure owned by `ld` or an at-war enemy
+    (even when `cover1 == 0` / un-turreted), returning `BC_KS_EV_PEN + BC_KS_EV_PROX * (1 - d / BC_KS_EV_R)`
+    (3.5..5.0) for the nearest such structure, else 0.0. Outlined so `_emit_ring` adds 0 net registers."""
+    fid = cx.__dict__.get('_aimod_ring_ev_pen')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('logic.state.State'), cx.t('ent.Faction'), cx.t('ent.Faction'),
+                 cx.t('ent.Entity'), cx.t('f64'), cx.t('f64')], cx.t('f64'))
+    b = B(fb)
+    ret = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ret, src=b.const('f64', 0))
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    fb.op('JNull', reg=1, offset='done')
+    r2 = b.const('f64', BC_KS_EV_R * BC_KS_EV_R)
+    best_d2 = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=best_d2, src=r2)
+    ffs = b.cast(fb.get(0, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ffs, offset='done')
+    fi, si = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    se = fb.reg(cx.t('ent.Entity'))
+    d, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=fi, src=b.const('i32', 0))
+    b.loop_head('fl')
+    fb.op('JSGte', a=fi, b=b.field(ffs, 'length'), offset='fd')
+    fx = b.cast(b.call('hl.types.ArrayObj.getDyn', ffs, fi), 'ent.Faction')
+    fb.op('Incr', dst=fi)
+    fb.op('JNull', reg=fx, offset='fl')
+    fb.op('JEq', a=fx, b=1, offset='fl')
+    fb.op('JEq', a=fx, b=2, offset='fok')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', 0, 1, fx), offset='fl')
+    fb.label('fok')
+    ss = b.cast(fb.get(fx, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ss, offset='fl')
+    fb.op('Mov', dst=si, src=b.const('i32', 0))
+    b.loop_head('sl')
+    fb.op('JSGte', a=si, b=b.field(ss, 'length'), offset='fl')
+    sst = b.cast(b.call('hl.types.ArrayObj.getDyn', ss, si), 'ent.Structure')
+    fb.op('Incr', dst=si)
+    fb.op('JNull', reg=sst, offset='sl')
+    fb.op('Mov', dst=se, src=sst)
+    fb.op('JEq', a=se, b=3, offset='sl')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset='sl')
+    _dist2(fb, b, se, 4, 5, d, q)
+    fb.op('JSGte', a=d, b=best_d2, offset='sl')
+    fb.op('Mov', dst=best_d2, src=d)
+    fb.op('JAlways', offset='sl')
+    fb.label('fd')
+    fb.op('JSGte', a=best_d2, b=r2, offset='done')
+    fb.op('Mov', dst=d, src=b.call('hxd.$Math.sqrt', best_d2))
+    fb.op('SDiv', dst=q, a=d, b=b.const('f64', BC_KS_EV_R))
+    fb.op('Sub', dst=q, a=b.const('f64', 1), b=q)
+    fb.op('Mul', dst=q, a=q, b=b.const('f64', float(BC_KS_EV_PROX)))
+    fb.op('Add', dst=ret, a=b.const('f64', float(BC_KS_EV_PEN)), b=q)
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=ret)
+    fid = fb.build()
+    cx.__dict__['_aimod_ring_ev_pen'] = fid
     return fid
 
 
@@ -177,9 +244,13 @@ def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st, new
     fb.op('SDiv', dst=key, a=key, b=b.const('f64', BC_KS_SAFE))
     fb.label('ks_ck')
     ring_pen_fn = _get_ring_bad_pen_fn(cx)
+    ring_ev_fn = _get_ring_ev_pen_fn(cx)
     if new_ids is not None:
         new_ids.add(ring_pen_fn)
+        new_ids.add(ring_ev_fn)
     fb.op('Call3', dst=q, fun=ring_pen_fn, arg0=rwd, arg1=px, arg2=py)
+    fb.op('Sub', dst=key, a=key, b=q)
+    fb.op('CallN', dst=q, fun=ring_ev_fn, args=[st, fac, ld, be, px, py])
     fb.op('Sub', dst=key, a=key, b=q)
     # the march must not cross the guns: a bearing more than 90 degrees off a member's staging direction puts the
     # staging -> ring line through B's gun radius (match 141526: ring 180 degrees from Fremen's staging, its armies

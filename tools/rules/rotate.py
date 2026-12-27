@@ -60,7 +60,7 @@ ROT_LIST = 'rotl'   # faction -> ArrayObj of the armies it tracks
 ROT_LIFE0 = 'rotv'  # army -> its life when it left (rows `hp0`: health regained = hp - hp0)
 ROT_LONGRANGE_R = 80.0   # main-base gun range: units outranging > 80 take 0 base damage and never rotate
 ROT_FINISH_LIFE = 0.12   # base lifeRatio at or below which we fight to finish the base instead of rotating
-ROT_OUT_HP = 0.25        # critical unit lifeRatio: still rotate during Defense Breaches or nearby defender pursuit
+ROT_OUT_HP = 0.36        # critical unit lifeRatio: still rotate during Defense Breaches or nearby defender pursuit
 ROT_BREACH_DUR = 90.0    # s: Defense Breaches (MDefenseSabotage) duration (OPS_DUR)
 ROT_HOME_MAX = 350.0     # max distance to nearest safe structure for starting a rotation
 
@@ -85,16 +85,25 @@ def _row(fb, b, cx, helpers, act, ae, hp, d, age, ph, h0, why=''):
                                         ('d', d), ('age', age), ('why', why), ('ph', ph)])
 
 
-def _home_move(fb, b, cx, helpers, a, ae, rejected, gone=None, max_d=None):
+def _home_move(fb, b, cx, helpers, a, ae, rejected, gone=None, max_d=None, sup_check=None):
     """Move army `a` (register; ae = the same army as an ent.Entity) to our nearest SAFE structure (strand._nearest_home
     strict: aimod_unsafe level 1 and 2 skipped, a dead heal target skipped); jump to `gone` (default `rejected`) when no
     structure of ours is safe for it, to `rejected` when the army is within ROT_HOME_R of it (nothing to send), farther
-    than `max_d` (when given), already walking to safety on a retry, or the Move fails."""
+    than `max_d` (when given), short of supply for the walk home (`sup_check=(r_walk, r_res)`), already walking to
+    safety on a retry, or the Move fails."""
     near, nd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
     _nearest_home(fb, b, cx, helpers, 1, a, ae, near, nd, gone or rejected, _uid('rth'), strict=True)
     fb.op('JSLte', a=nd, b=b.const('f64', ROT_HOME_R), offset=rejected)
     if max_d is not None:
         fb.op('JSGt', a=nd, b=b.const('f64', max_d), offset=rejected)
+    if sup_check is not None:
+        r_sw, r_sr = sup_check
+        sup_ok = _uid('rths')
+        fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset=sup_ok)
+        fb.op('Mul', dst=nd, a=nd, b=r_sw)
+        fb.op('Add', dst=nd, a=nd, b=r_sr)
+        fb.op('JSLt', a=b.call('ent.Army.get_supply', a), b=nd, offset=rejected)
+        fb.label(sup_ok)
     if gone is not None:
         _moving_to_point(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), ROT_HOME_R, rejected)
     _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), 1, rejected=rejected)
@@ -250,6 +259,8 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     mt, mp = _global_map(fb, b, cx, ROT_MOVED), _global_map(fb, b, cx, ROT_PHASE)
     r_life = _ratio(fb, b, ROT_LIFE)
     r_crit = _ratio(fb, b, ROT_OUT_HP)
+    r_sw = _ratio(fb, b, SUP_WALK)
+    r_sr = _ratio(fb, b, SUP_RESERVE)
     zero = b.const('f64', 0)
     i, ej = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     dx, dy, wl, d, life = (fb.reg(cx.t('f64')) for _ in range(5))
@@ -301,7 +312,7 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     _emerg_held(fb, b, cx, a, held, free)
     fb.op('JAlways', offset=head)
     fb.label(free)
-    _home_move(fb, b, cx, helpers, a, ae, head, max_d=ROT_HOME_MAX)
+    _home_move(fb, b, cx, helpers, a, ae, head, max_d=ROT_HOME_MAX, sup_check=(r_sw, r_sr))
     b.call('haxe.ds.ObjectMap.set', mt, fb.dyn(a), fb.dyn(now))
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(a), fb.dyn(zero))
     _emerg_set(fb, b, cx, a, EMERG_ROT, b.const('f64', ROT_CAP))  # the rotation is its only commander until released / capped

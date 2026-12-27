@@ -31,6 +31,7 @@ ASN_VAL_TGT = 'asnvf'  # faction -> ent.Faction target validated at ASN_VAL_T (c
 ASN_VAL_TTL = 20.0     # s: max age of ASN_VAL_T before buying.py waits for a fresh validation pass
 _ASN_BUY_CACHE = {}
 _CELL_CNT_CACHE = {}
+_ALLY_VETO_CACHE = {}
 
 
 def _const(cid):
@@ -83,6 +84,8 @@ ASN_SOL_NET_MIN = 15.0      # min Solari net/day to purchase a fresh `Assassinat
 ASN_SOL_DESP_D = 25.0       # days: imminent win threat waiving Solari sustainability guard (desperation justified)
 ASN_CHOAM_VETO_SH = 0.28    # living rival CHOAM share blocking new non-leader Assassinations (anti-self-own)
 ASN_CHOAM_VETO_D = 45.0     # days: living rival ROUTE_CHOAM horizon blocking new non-leader Assassinations
+ASN_ALLY_ETA_D = 45.0       # days: Peace trading ally with finish ETA <= 45d overrides non-leader ally protection
+ASN_ALLY_REP_MIN = 30.0     # rep_sc[fac][tgt] floor protecting a Peace ally even without an active Trade/Political pact
 ASN_KIT_CONFLICT_INTEL = 650.0  # Intel ceiling below which an actively demanded MDefenseSabotage suppresses fresh ASN_TARGET
 ASN_SKIP_BASE_HP = 0.50     # active PLAN_LEVEL >= 2 base-kill target lifeRatio below which fresh Assassination is skipped (Match #59 P0-3)
 ASN_SKIP_BASE_HP_P2 = 0.70  # ... or below 70% HP once bcamp on that SAME target is actively assaulting (PHASE >= 2)
@@ -290,6 +293,70 @@ def _emit_choam_nonleader_veto(fb, b, cx, fac, st, tgt, veto_lbl):
     fb.label(u + 'ok')
 
 
+def _get_ally_veto_fn(cx, new_ids=None):
+    """Cached standalone HL helper `(fac, st, tgt, eta) -> bool`: True when `tgt` is a non-leader
+    (`tgt != bkl[st]` and `tgt != V_TGT[fac]`), not close to winning (`eta > ASN_ALLY_ETA_D`), at Peace with `fac`
+    (`State.areAtPeace`), AND either holds an active `TradeAgreement` / `PoliticalAgreement` with `fac` or has
+    observable reputation `rep_sc[fac][tgt] >= ASN_ALLY_REP_MIN`."""
+    key = id(cx.code)
+    entry = _ALLY_VETO_CACHE.get(key)
+    if entry is not None and entry[0]() is cx.code:
+        if new_ids is not None:
+            new_ids.add(entry[1])
+        return entry[1]
+    ft_f = cx.t('ent.Faction')
+    fb = FB(cx, [ft_f, cx.t('logic.state.State'), ft_f, cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JNull', reg=2, offset='end')
+    fb.op('JEq', a=0, b=2, offset='end')
+    fb.op('JSLte', a=3, b=b.const('f64', ASN_ALLY_ETA_D), offset='end')
+    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(1))
+    fb.op('JNull', reg=bkl_v, offset='chk_vt')
+    fb.op('JEq', a=b.cast(bkl_v, 'ent.Faction'), b=2, offset='end')
+    fb.label('chk_vt')
+    vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(0))
+    fb.op('JNull', reg=vt_v, offset='chk_pc')
+    fb.op('JEq', a=b.cast(vt_v, 'ent.Faction'), b=2, offset='end')
+    fb.label('chk_pc')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', 1, 0, 2), offset='end')
+    dm = b.field(1, 'diplomacy')
+    fb.op('JNull', reg=dm, offset='chk_rep')
+    fb.op('JTrue', cond=b.call('logic.state.DiplomacyManager.hasTreatyWith', dm, fb.string('TradeAgreement'), 0, 2),
+          offset='veto')
+    fb.op('JTrue', cond=b.call('logic.state.DiplomacyManager.hasTreatyWith', dm, fb.string('PoliticalAgreement'), 0, 2),
+          offset='veto')
+    fb.label('chk_rep')
+    rsm = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rep_sc'), fb.dyn(0))
+    fb.op('JNull', reg=rsm, offset='end')
+    rsv = b.call('haxe.ds.ObjectMap.get', b.cast(rsm, 'haxe.ds.ObjectMap'), fb.dyn(2))
+    fb.op('JNull', reg=rsv, offset='end')
+    rsc = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=rsc, src=rsv)
+    fb.op('JSLt', a=rsc, b=b.const('f64', ASN_ALLY_REP_MIN), offset='end')
+    fb.label('veto')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(g)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    _ALLY_VETO_CACHE[key] = (weakref.ref(cx.code), fid)
+    return fid
+
+
+def _emit_ally_nonleader_veto(fb, b, cx, fac, st, tgt, eta, veto_lbl, *, new_ids=None):
+    """Jump to `veto_lbl` when `tgt` is a protected non-leader Peace trading/reputation ally (`eta > 45d`)."""
+    v = fb.reg(cx.t('bool'))
+    fb.op('Call4', dst=v, fun=_get_ally_veto_fn(cx, new_ids), arg0=fac, arg1=st, arg2=tgt, arg3=eta)
+    fb.op('JTrue', cond=v, offset=veto_lbl)
+
+
 def mission_present(fb, b, cx, mm, mid, yes):
     """Jump to `yes` when mission `mid` is started or held (complete, unused) in mission manager `mm`; else fall through."""
     u = _uid('msp')
@@ -427,6 +494,7 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.label('chk_live')
     eta, need = fb.reg(f64), fb.reg(f64)
     _emit_asn_eta(fb, b, cx, 1, 2, eta)
+    _emit_ally_nonleader_veto(fb, b, cx, 0, 1, 2, eta, 'end', new_ids=new_ids)
     fb.op('JSLt', a=eta, b=b.const('f64', bks.ETA_MAX), offset='has_eta')
     fb.op('JNull', reg=own, offset='chk_sol')  # vanilla Statecraft AI target with no finite finish deadline
     fb.op('JAlways', offset='end')
@@ -817,6 +885,10 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.label(kh_bk)
     _emit_asn_eta(fb, b, cx, st, own, eta)
     fb.op('JSGte', a=eta, b=b.const('f64', bks.ETA_MAX), offset=keep)
+    kh_al = _uid('arkal')
+    fb.op('JTrue', cond=has_asn, offset=kh_al)
+    _emit_ally_nonleader_veto(fb, b, cx, f, st, own, eta, keep)
+    fb.label(kh_al)
     fb.op('JSLt', a=eta, b=need, offset=keep)
     kh_ag = _uid('arkha')
     fb.op('JTrue', cond=has_asn, offset=kh_ag)
@@ -957,6 +1029,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('JSGte', a=eta, b=b.const('f64', bks.ETA_MAX), offset=kh_end)
     kh_sa = _uid('arksa')
     fb.op('JTrue', cond=has_asn, offset=kh_sa)
+    _emit_ally_nonleader_veto(fb, b, cx, f, st, own, eta, kh_end)
     _emit_self_ahead(fb, b, cx, es, is_accel, eta, kh_end, cells=own_cells, need=need)
     fb.label(kh_sa)
     kh_hyst = fb.reg(cx.t('f64'))
@@ -1034,6 +1107,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         cnv_ok = _uid('arcnv')
         fb.op('JTrue', cond=has_asn, offset=cnv_ok)
         _skip_why(11, lambda lbl, _t=t: _emit_choam_nonleader_veto(fb, b, cx, f, st, _t, lbl))
+        _skip_why(12, lambda lbl, _t=t: _emit_ally_nonleader_veto(fb, b, cx, f, st, _t, c_eta, lbl))
         fb.label(cnv_ok)
         _skip_why(1, lambda lbl: fb.op('JSGte', a=c_eta, b=b.const('f64', bks.ETA_MAX), offset=lbl))
         _skip_why(10, lambda lbl: _emit_self_ahead(fb, b, cx, es, is_accel, c_eta, lbl, cells=c_cells, need=need))
@@ -1089,6 +1163,9 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('JTrue', cond=has_asn, offset=nw_st)
     fb.op('JEq', a=cur, b=bk_dmg_tgt, offset=nw_clr)
     _emit_choam_nonleader_veto(fb, b, cx, f, st, cur, nw_clr)
+    nw_eta = fb.reg(cx.t('f64'))
+    _emit_asn_eta(fb, b, cx, st, cur, nw_eta)
+    _emit_ally_nonleader_veto(fb, b, cx, f, st, cur, nw_eta, nw_clr)
     fb.op('JAlways', offset=nw_st)
     fb.label(nw_clr)
     nul2 = fb.reg(cx.t('ent.Faction'))

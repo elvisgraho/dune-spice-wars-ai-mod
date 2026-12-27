@@ -18,7 +18,9 @@ from rules.common import *  # noqa: F401,F403
 from rules.common import _fac_map, _global_map, _log_ev, _state, _throttle, _uid
 
 NEA_MIN_IDLE = 2        # sidle[fac] >= 2 so NoAvailableArmy / early game never trips
-NEA_FAIL_N = 2          # consecutive NotEnoughArmies / ArmyNotStrongEnough Annex fails in FAIL_WIN before demotion
+NEA_HOARD_COMBAT = 4    # living combat armies floor when Authority >= NEA_WAKE_AU relaxes sidle < NEA_MIN_IDLE
+NEA_FAIL_N = 2          # consecutive NotEnoughArmies / ArmyNotStrongEnough Annex fails in NEA_FAIL_WIN before demotion
+NEA_FAIL_WIN = 180.0    # s: window for consecutive NEA Annex failures (gauge cycles ~40-55 s apart)
 NEA_DEMOTE_T = 75.0     # s: initial temporary demotion duration
 NEA_DEMOTE_MAX = 180.0  # s: max temporary demotion duration on repeated failure
 NEA_WAKE_AU = 250.0     # Authority floor to wake Annexation gauge when a demoted target yields to an alternative
@@ -45,8 +47,9 @@ def _store_fid(cx, helpers, key, fid):
 def build_nea_fail(cx):
     """Cached HL helper `aimod_nea_fail(fac, tgt, kind) -> void` (called from `siege.py` `rec_none`):
     Tracks consecutive per-faction Annex `NotEnoughArmies` / `ArmyNotStrongEnough` failures (`afnc`/`afnt`) on an
-    affordable target when `sidle[fac] >= NEA_MIN_IDLE`; after `NEA_FAIL_N` within `FAIL_WIN`, temporarily demotes
-    `tgt` in `afnd[fac][tgt]` (`NEA_DEMOTE_T`, doubling up to `NEA_DEMOTE_MAX` via `afnb`) and logs `aneadem`."""
+    affordable target when `sidle[fac] >= NEA_MIN_IDLE` (or `Authority >= NEA_WAKE_AU` with >= `NEA_HOARD_COMBAT`
+    living combat armies); after `NEA_FAIL_N` within `NEA_FAIL_WIN`, temporarily demotes `tgt` in `afnd[fac][tgt]`
+    (`NEA_DEMOTE_T`, doubling up to `NEA_DEMOTE_MAX` via `afnb`) and logs `aneadem`."""
     helpers = getattr(cx, 'helpers', None)
     cached = _cached_fid(cx, helpers, '_nea_fail')
     if cached is not None:
@@ -70,7 +73,22 @@ def build_nea_fail(cx):
     fb.op('JNull', reg=sv, offset='end')
     idle = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=idle, src=sv)
-    fb.op('JSLt', a=idle, b=b.const('i32', NEA_MIN_IDLE), offset='end')
+    fb.op('JSGte', a=idle, b=b.const('i32', NEA_MIN_IDLE), offset='idle_ok')
+    # Hoarded Authority + standing combat force: demote unreachable/claim-stripped Annex target even when sidle < 2
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', 0, b.const('i32', RES_AUTHORITY)),
+          b=b.const('f64', NEA_WAKE_AU), offset='end')
+    carr, clen = _my_armies(fb, b, 0, 'end')
+    ci, ccnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ccnt, src=zi)
+    ca = _army_loop(fb, b, carr, clen, ci, 'cl_l', 'cl_d')
+    fb.op('JNotNull', reg=b.field(ca, 'harvestComponent'), offset='cl_l')
+    _has_trait(fb, b, cx, ca, 'Assassin_Trait', 'cl_l')
+    fb.op('Incr', dst=ccnt)
+    fb.op('JSGte', a=ccnt, b=b.const('i32', NEA_HOARD_COMBAT), offset='idle_ok')
+    fb.op('JAlways', offset='cl_l')
+    fb.label('cl_d')
+    fb.op('JAlways', offset='end')
+    fb.label('idle_ok')
     st = b.as_a(1, 'ent.Structure', 'end')
     sg = b.field(st, 'siege')
     fb.op('JNull', reg=sg, offset='end')
@@ -98,7 +116,7 @@ def build_nea_fail(cx):
     fb.op('JNull', reg=tv, offset='fnew')
     fb.op('SafeCast', dst=dt, src=tv)
     fb.op('Sub', dst=dt, a=now, b=dt)
-    fb.op('JSGt', a=dt, b=b.const('f64', FAIL_WIN), offset='fnew')
+    fb.op('JSGt', a=dt, b=b.const('f64', NEA_FAIL_WIN), offset='fnew')
     cv = b.call('haxe.ds.ObjectMap.get', fcm, fb.dyn(1))
     fb.op('JNull', reg=cv, offset='fnew')
     fb.op('SafeCast', dst=cnt, src=cv)
@@ -114,7 +132,7 @@ def build_nea_fail(cx):
     fb.op('JNull', reg=dv, offset='dset')
     fb.op('SafeCast', dst=dt, src=dv)
     fb.op('Sub', dst=dt, a=now, b=dt)
-    fb.op('JSGt', a=dt, b=b.const('f64', FAIL_WIN), offset='dset')
+    fb.op('JSGt', a=dt, b=b.const('f64', NEA_FAIL_WIN), offset='dset')
     bv = b.call('haxe.ds.ObjectMap.get', fbm, fb.dyn(1))
     fb.op('JNull', reg=bv, offset='ddbl')
     fb.op('SafeCast', dst=dur, src=bv)

@@ -26,6 +26,8 @@ from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, 
                                     vs_solo_bait_init, vs_turret, vs_wait_check, vs_walk, vs_xthrottle)
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
+BC_FOOT_UPG_STG = 220  # staging farther than this from camp_base (<= BC_FOOT_NEAR) may still take a closer foothold in Phase 0
+BC_FOOT_UPG_MAX = 190  # ... when an affordable/capturable village lies <= this from camp_base
 BC_FF_GATHER_D = 180  # ... its armies gather this far from the village on our staging's side ...
 BC_STEP_MIN_GAIN = 80.0  # minimum distance gain toward base for a stepping stone (blocks sideways Authority sinks)
 BC_STEP_KEY = 4000   # (pick order: every foothold before any step)
@@ -194,18 +196,14 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffcc, src=zero)
     fb.op('Mov', dst=ffcm, src=b.const('f64', 1 << 20))
     fb.op('Mov', dst=ffpm, src=b.const('f64', 1 << 20))
-    # candidates the power test refused one by one (`np`), the largest free power (`pb`) and the lowest bar (`pn`) among them: `pb` under
-    # `pn` = too few free armies for any candidate, `pb` over it = the strong ones were refused on the at-war armies near them
+    # Candidates refused on power (`np`), largest free power (`pb`), lowest bar (`pn`); cheapest cost reaching cost test (`ca`),
+    # not-free (`nf`), refill (`rf`), unattackable (`ub`), and temporary untargetable wait (`up`/`uc`/`ul`/`pd`).
     ffnp, ffpb, ffpn = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=ffnp, src=zero)
     fb.op('Mov', dst=ffpb, src=zero)
     fb.op('Mov', dst=ffpn, src=b.const('f64', 1 << 30))
-    # the cheapest Annex cost among every candidate that reached the cost test, affordable or not (`ca`; the chain reading below),
-    # and what the last power test left out: armies not free (`nf`: an order above a chase, no claim of ours) / sent to refill (`rf`)
     ffca, ffnf, ffrf, ffub = (fb.reg(cx.t('f64')) for _ in range(4))
-    fb.op('Mov', dst=ffub, src=zero)  # candidates skipped as unattackable (`ub`)
-    # an unattackable candidate whose block ends (`_untarget_left` > 0): the count `ffup`, the cheapest one's Annex cost `ffuc` and its
-    # seconds left `fful`; `ffpd` 1 = the denial reading below rests on it
+    fb.op('Mov', dst=ffub, src=zero)
     ffup, ffuc, fful, ffpd, ffwl = (fb.reg(cx.t('f64')) for _ in range(5))
     fb.op('Mov', dst=ffup, src=zero)
     fb.op('Mov', dst=ffuc, src=b.const('f64', 1 << 20))
@@ -248,9 +246,9 @@ def _emit_muster(c):
     ffbs, ffrc, ffhf = (fb.reg(cx.t('bool')) for _ in range(3))  # pick is a step / puts base in reach / any non-step cand reached ffl_cl
     for r_ in (ffbs, ffrc, ffhf):
         fb.op('Bool', dst=r_, value=False)
-    sbait, has_ft = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=sbait, value=False)
-    fb.op('Bool', dst=has_ft, value=False)
+    sbait, has_ft, ft_up = (fb.reg(cx.t('bool')) for _ in range(3))
+    for r_ in (sbait, has_ft, ft_up):
+        fb.op('Bool', dst=r_, value=False)
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac))
     # Never pick/launch a brand-new foothold capture during Phase 2 (_sweep_orphan_occ + occhold finish running occupations)
     fb.op('JEq', a=ph, b=b.const('i32', 2), offset='ff_d')
@@ -267,6 +265,13 @@ def _emit_muster(c):
     fb.label('ff_bi')
     vs_solo_bait_init(fb, b, cx, fac, be, lo, cpm, ph, dd, dg, mm_, pm, pmo, sbait, 'ff_srch', helpers=helpers, new_ids=c.new_ids)
     fb.op('JFalse', cond=has_ft, offset='ff_srch')
+    fb.op('JTrue', cond=ocap, offset='ff_up')
+    fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset='ff_w3')
+    fb.label('ff_up')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffse, be), b=b.const('f64', BC_FOOT_UPG_STG), offset='ff_w3')
+    fb.op('Bool', dst=ft_up, value=True)
+    fb.op('JAlways', offset='ff_srch')
+    fb.label('ff_w3')
     fb.op('Mov', dst=ffwy, src=b.const('i32', 3))
     fb.op('JAlways', offset='ff_d')
     fb.label('ff_srch')
@@ -410,6 +415,9 @@ def _emit_muster(c):
     fb.op('Bool', dst=ffst, value=False)
     vs_solo_bait_cand(fb, b, sbait, has_ft, ffc, ld, ffdb, 'ffl', 'ffl_ft', cx=cx, helpers=helpers, fac=fac, stg=stg, be=be, new_ids=c.new_ids, tmp=ok)
     vs_open(fb, b, vsm, ffc, ld, ocap, oce, 'ffl_ft', vs2=vs2, fac=fac, cx=cx, t=t, st=st, helpers=helpers, new_ids=c.new_ids, reject='ffl', tmp=ok)
+    fb.op('JFalse', cond=ft_up, offset='ffl_nup')
+    fb.op('JSGt', a=ffdb, b=b.const('f64', BC_FOOT_UPG_MAX), offset='ffl')
+    fb.label('ffl_nup')
     fb.op('JSLte', a=ffdb, b=b.const('f64', BC_FOOT_NEAR), offset='ffl_ft')
     fb.op('JNull', reg=stg, offset='ffl')
     fb.op('Add', dst=ffq, a=ffdb, b=b.const('f64', BC_STEP_MIN_GAIN))
@@ -474,10 +482,7 @@ def _emit_muster(c):
     fb.op('JAlways', offset='ffl')
     fb.label('ffl_ba')
     skip_own_siege_order(fb, b, cx, orders, ffs, ffc, be, 'ffl', helpers=helpers, new_ids=c.new_ids, tmp=ok)
-    # a neutral candidate is held against every faction's raid (map `bcffc`, FOOT_HOLD in rules/raid.py): killplan 190306 Smugglers'
-    # own raid pillaged Run-riyah under both its `footgo`s (the raid's Pillage was the siege action, so no `footann`), Fremen / Harkonnen
-    # pillaged Za-iel / Zay-dak: Devastated 20 days, the pick found no candidate (`footx` why 4 nc 0) from g1445 to g2150
-    # (a third party's village too: our own raid would Pillage it and Devastate it under the pack; the leader's stays raidable)
+    # Hold neutral / third-party candidates against own raids (`FOOT_CAND`) so Pillage doesn't Devastate under the pack.
     fb.op('JNull', reg=ffo, offset='ffl_hd')
     fb.op('JNotEq', a=ffo, b=ld, offset='ffl_hd')
     fb.op('JAlways', offset='ffl_nc')  # leader strike villages stamp FOOT_CAND only at ff_ok once _ff_power passes
@@ -530,16 +535,9 @@ def _emit_muster(c):
         fb.op('JSGte', a=ffcc, b=ffca, offset='ffl_ca')
         fb.op('Mov', dst=ffca, src=ffcc)
         fb.label('ffl_ca')
-    # the power test per candidate (killplan 20261217-161849: Fremen's pick ended `footx` why 5 with 4-5 candidates, none refused
-    # on cost, for ~850 s: the one best-ranked village (the nearest to staging, or the step that gains most) failed the test
-    # and no other was tried, while Smugglers / Harkonnen lost the same way): a village our free power can't hold is next
-    # candidate, not the end of the pick. The pin is judged after the loop (`pinx` why power).
+    # Power test per candidate (skip already-besieged/occupied own target so active Annex isn't dropped on minor bar jitter).
     if pinned:
         fb.op('JTrue', cond=ffpin, offset='ffl_pw')
-    # a village whose siege we hold (we occupy it, its Annex running, or are its besieging faction) is not re-tested on power: killplan
-    # 173548 Zay-dak, the bar rose to 286710 while our free power read 285471 right after `footann` (g2865), the pick ended (`footx` why 5),
-    # the claims lapsed, vanilla's Resupply took all 11 armies home and the Annex was abandoned (68247e9: occupier only). 100309 Arn-Al'nit:
-    # the same test, before the occupation (the siege fight cost 3%: P 811791 < 834709, g1845), ended the pick (capkeep.py)
     fb.op('JEq', a=ffof, b=fac, offset='ffl_pw')
     fb.op('JEq', a=ffbf, b=fac, offset='ffl_pw')
     _ff_power(ffc, 'c')
