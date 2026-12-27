@@ -79,6 +79,7 @@ from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
 from rules.cfire import CF_TRAIT
 from rules.chbudget import require_funded_block
+from rules.hegfinish import VH_OWN_FIN
 from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MIN
 from rules.vplan_eval import (  # noqa: F401  re-exported for callers & unit tests
     NH_INTERVENE_ENTER, NH_INTERVENE_HOLD, VK_EH, VK_EJ, VK_EJ_MAPS, VK_EO, VK_ER, VK_ET, VK_GOV_JUMP_D,
@@ -279,6 +280,24 @@ def build_victory_tick(cx, helpers):
     emit_obs_deadline(fb, b, cx, st, rl, t, elr)
     _map_str(fb, b, bkrt, fac, rs, 'v_rs')
     fb.label('v_rs')
+    # Self-racing Hegemony ETA uses own realistic scan (`VH_OWN_FIN`, +1 day padded to match `bke`), keeping public `fin` intact
+    _ne(fb, b, rs, 'heg', 'v_es_own')
+    ofv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_OWN_FIN), fb.dyn(fac))
+    fb.op('JNull', reg=ofv, offset='v_es_own')
+    fb.op('SafeCast', dst=q, src=ofv)
+    fb.op('JSGte', a=q, b=b.const('f64', 0), offset='v_es_pos')
+    fb.op('Mov', dst=q, src=b.const('f64', 0))
+    fb.label('v_es_pos')
+    gv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_GOV), fb.dyn(fac))
+    fb.op('JNull', reg=gv_, offset='v_es_pad')
+    fb.op('SafeCast', dst=xs, src=gv_)
+    fb.op('JSGte', a=xs, b=q, offset='v_es_pad')
+    fb.op('Mov', dst=q, src=xs)
+    fb.label('v_es_pad')
+    fb.op('Add', dst=q, a=q, b=b.const('f64', 1))
+    fb.op('JSLte', a=q, b=es, offset='v_es_own')
+    fb.op('Mov', dst=es, src=q)
+    fb.label('v_es_own')
     fb.op('JSGt', a=elr, b=b.const('f64', IMMINENT_D), offset='v_nim')
     fb.op('Mov', dst=imm, src=b.const('i32', 1))
     fb.label('v_nim')
@@ -454,6 +473,12 @@ def build_victory_tick(cx, helpers):
     # leader finish too made es <= 1.25 x el and the whole coalition 'accelerate' instead of containing a clear leader)
     fb.op('JSGte', a=es, b=b.const('f64', ETA_MAX), offset='v_nrace')
     fb.op('JSGt', a=es, b=q, offset='v_nrace')
+    # Trailing the leader in Hegemony: never enter or hold `accelerate` on a tie/slower finish (`es >= el`, no 1.3x hold)
+    _ne(fb, b, rl, 'heg', 'v_ace_ok')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
+          b=b.call('ent.Faction.getResource', ldr, b.const('i32', 7)), offset='v_ace_ok')
+    fb.op('JSGte', a=es, b=el, offset='v_nrace')
+    fb.label('v_ace_ok')
     fb.op('Mov', dst=cur, src=ldr)
     fb.op('Mov', dst=resp, src=fb.string('accelerate'))
     fb.op('Mov', dst=br, src=fb.string('race'))

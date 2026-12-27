@@ -72,6 +72,8 @@ VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent:
 VH_ACT = 'vhact'   # faction -> game time of its last PUBLIC capture activity: a village gained (`VH_OWN` count rose) or an Annex occupation / Peaceful
 #                    Annexation of its running (public scan). The days since are logged as `vheg` `ix`.
 VH_OWN = 'vhown'   # faction -> number of villages it owned at the last public scan (a rise is a capture landed)
+VH_OWN_FIN = 'vhfown'  # faction -> own realistic Hegemony finish days (max(fg, fr), damped to fin0 when idle >= VH_OWN_IDLE_D with lq == 0)
+VH_OWN_IDLE_D = 15.0   # days: capture inactivity with lq == 0 before own realistic Hegemony finish damps to fin0
 
 
 def _tail_start(fb, b, cx, caps):
@@ -1047,6 +1049,20 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     _bisect(fb, b, cx, h, pr, tt, cp, ap, win, fg, tax, _tail(fb, b, cx, x, cp, vv, 'p'))
     cost.stop(fb, b, cx, 'heg.finish', t_fin)
     fb.op('Mov', dst=fin, src=fg)
+    # Own realistic Hegemony finish (`VH_OWN_FIN`, read by victory.py for self-racing `es`; leaves public `fin`
+    # untouched for rival views / calibration): max(fg, f1), damped to f0 when idle >= VH_OWN_IDLE_D with lpm == 0.
+    fown = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=fown, src=f1)
+    of1, of2 = _uid('vhof'), _uid('vhof')
+    fb.op('JSLte', a=fg, b=fown, offset=of1)
+    fb.op('Mov', dst=fown, src=fg)
+    fb.label(of1)
+    fb.op('JNotEq', a=lpm, b=b.const('i32', 0), offset=of2)
+    fb.op('JSLt', a=idle, b=b.const('f64', VH_OWN_IDLE_D), offset=of2)
+    fb.op('JSLte', a=f0, b=fown, offset=of2)
+    fb.op('Mov', dst=fown, src=f0)
+    fb.label(of2)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_OWN_FIN), fb.dyn(x), fb.dyn(fown))
     # what the finish depends on: the taxes and captures landed by it, the captures it dropped
     tn, cn, cm_ = (fb.reg(cx.t('i32')) for _ in range(3))
     for r_ in (tn, cn, cm_):
