@@ -355,6 +355,9 @@ CG_CO_BASE = 1        # war between two others on a racer or `tgt` with no activ
 CG_CO_BK = 4          # coalition war on `tgt` while our base-kill plan is active (`PLAN_LEVEL >= 2` or `PHASE` in {1, 2})
 CG_CO_MUSTER = 12     # coalition member actively mustering (`PHASE == 1`, fresh `M_POST > 0` on `be`)
 CG_CO_ASSAULT = 24    # coalition member actively assaulting (`PHASE == 2` with fresh `KS_WAVE`/`GO_PW` on `be`, or besieging `be` / a racer's main base)
+CG_CONTENDER_PEN = 15       # score penalty on non-self victory contenders so DiplomaticCongresses never gifts them free peace
+CG_CONTENDER_ETA = 35.0     # days: REAL_ETA horizon flagging a non-self candidate as a racing contender
+CG_CONTENDER_HEG = 24000.0  # Hegemony floor flagging a non-self candidate as a racing contender
 
 
 def _emit_base_siege(fb, b, cx, target_fac, attacker_fac, yes):
@@ -561,8 +564,21 @@ def _judge_congress(fb, b, cx, helpers, tr, fac, st, lm, ch, rvf, rvc, scb, scr)
     ld = _bk_target(fb, b, cx, fac, nt)
     fb.op('Mov', dst=tgt, src=ld)
     fb.label(nt)
+    t2 = _nul(fb, cx.t('ent.Faction'))
+    t2v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT2), fb.dyn(fac))
+    nt2 = _uid('cjt2')
+    fb.op('JNull', reg=t2v, offset=nt2)
+    fb.op('Mov', dst=t2, src=b.cast(t2v, 'ent.Faction'))
+    fb.label(nt2)
+    rv_s = _nul(fb, cx.t('ent.Faction'))
+    rvsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.RIVAL), fb.dyn(st))
+    nrv = _uid('cjrv')
+    fb.op('JNull', reg=rvsv, offset=nrv)
+    fb.op('Mov', dst=rv_s, src=b.cast(rvsv, 'ent.Faction'))
+    fb.label(nrv)
+    m_eta = _global_map(fb, b, cx, bks.REAL_ETA)
     sb, bv, rr, i, acc, sc, ix = (fb.reg(i32) for _ in range(7))
-    bp, pwc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    bp, pwc, c_eta = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=bp, src=b.const('f64', 0))
     fb.op('Mov', dst=sb, src=b.const('i32', -(1 << 20)))
     fb.op('Mov', dst=bv, src=b.const('i32', -1))
@@ -582,6 +598,23 @@ def _judge_congress(fb, b, cx, helpers, tr, fac, st, lm, ch, rvf, rvc, scb, scr)
         fb.op('EnumField', dst=te, value=e, construct=fi, field=0)
         fb.op('JNull', reg=te, offset=lp)
         _cg_score(fb, b, cx, helpers, st, facs, nf, fac, tgt, te, sc)
+        # Never gift DiplomaticCongresses (free peace/truce) to a racing victory contender
+        cn_p, cn_d = _uid('cgcp'), _uid('cgcd')
+        fb.op('JEq', a=te, b=fac, offset=cn_d)
+        fb.op('JNull', reg=t2, offset=cn_p + 'r')
+        fb.op('JEq', a=te, b=t2, offset=cn_p)
+        fb.label(cn_p + 'r')
+        fb.op('JNull', reg=rv_s, offset=cn_p + 'e')
+        fb.op('JEq', a=te, b=rv_s, offset=cn_p)
+        fb.label(cn_p + 'e')
+        _map_val(fb, b, cx, m_eta, te, cn_p + 'h', dst=c_eta)
+        fb.op('JSLte', a=c_eta, b=b.const('f64', CG_CONTENDER_ETA), offset=cn_p)
+        fb.label(cn_p + 'h')
+        fb.op('JSLt', a=b.call('ent.Faction.getResource', te, b.const('i32', 7)),
+              b=b.const('f64', CG_CONTENDER_HEG), offset=cn_d)
+        fb.label(cn_p)
+        fb.op('Sub', dst=sc, a=sc, b=b.const('i32', CG_CONTENDER_PEN))
+        fb.label(cn_d)
 
     # pass 1: the best candidate for us
     lp, fin, take = _uid('cja'), _uid('cjf'), _uid('cjk')

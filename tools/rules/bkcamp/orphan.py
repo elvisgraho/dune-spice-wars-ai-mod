@@ -14,6 +14,7 @@ def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
     == fac`, an occupier in range, no live siege order and no occupation action. Start Annex -> Liberate (if enemy-owned) -> Pillage
     (skipping Pillage on a leader village during a village strike `vsm`), logging `footann` / `footalt`."""
     from rules.bkcamp.capkeep import siege_order_on
+    from rules.bkcamp.shared import BC_FOOT_NEAR
 
     fb = FB(cx, arg_types, cx.t('void'))
     b = B(fb)
@@ -55,9 +56,16 @@ def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
     # (20261221-122017, Had-Al'po: the sweep started Pillage under Annex order 66895).
     siege_order_on(fb, b, cx, orders, ovs, 'oo_l', helpers=helpers, new_ids=new_ids)
     fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.hasOccupierInRange', sg), offset='oo_l')
+    # Guard footann: only Annex if neutral, owned by current target `ld`, or within BC_FOOT_NEAR of current `camp_base` `be`.
+    fb.op('JNull', reg=own, offset='oo_ann')
+    fb.op('JEq', a=own, b=ld, offset='oo_ann')
+    fb.op('JNull', reg=be, offset='oo_lib')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ove, be), b=b.const('f64', BC_FOOT_NEAR), offset='oo_lib')
+    fb.label('oo_ann')
     fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=sg, arg1=fb.string('Annex'), arg2=fac, arg3=fffr)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footann'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ove), ('r', ffer)])
     fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_l')
+    fb.label('oo_lib')
     fb.op('JNull', reg=own, offset='oo_pil')
     fb.op('Mov', dst=sa, src=fb.string('Liberate'))
     fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=sg, arg1=sa, arg2=fac, arg3=fffr)

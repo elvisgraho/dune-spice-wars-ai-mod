@@ -38,6 +38,8 @@ FC_VOL2_SPARE_K = 1.60    # active_wars == 1 voluntary overmatch spare_pw / ep f
 FC_VOL2_TOT_K = 1.35      # active_wars == 1 voluntary overmatch mp / (war_epw + ep) floor
 FC_CRISIS_ETA_D = 15.0    # active_wars >= 2 imminent close crisis finish horizon (days)
 FC_CRISIS_SPARE_K = 0.85  # active_wars >= 2 imminent close crisis spare_pw / ep floor
+FC_COLD2_ETA_D = 25.0     # active_wars == 2 urgent V_TGT2 finish horizon (days) when >= 1 existing war is cold
+FC_COLD2_OVER_K = 2.0     # active_wars == 2 cold-war V_TGT2 overmatch floor (mp >= ep * 2.0)
 FC_OVER_WAR_K = 1.50      # overwhelming 2-front power threshold (mp >= war_epw * 1.50)
 FC_OVER_SPARE_K = 0.25    # ... and spare_pw >= mp * 0.25
 FC_CONSOL_INF_BUF = 30.0  # Influence buffer kept above inf_reserve when proposing PK_CONSOL
@@ -84,13 +86,17 @@ def _emit_faction_dist(fb, b, cx, land_fn, fac, target_f, dst, out_anchor=None):
     fb.label(u + 'end')
 
 
-def _emit_war_load(fb, b, cx, st, fac, fpow_fn, home_fn, land_fn, war_act_fn, out_nw, out_wepw, out_mp, out_spare):
+def _emit_war_load(fb, b, cx, st, fac, fpow_fn, home_fn, land_fn, war_act_fn, out_nw, out_wepw, out_mp, out_spare,
+                   out_cold=None):
     """Compute `(active_wars, war_epw, mp, spare_pw)` for `fac` using 100% FoW-safe public reads.
-    Distant cold wars (`d_land > FRONT_R` and `!aimod_war_active`) discount enemy `fpow` by `FC_COLD_DISC`."""
+    Distant cold wars (`d_land > FRONT_R` and `!aimod_war_active`) discount enemy `fpow` by `FC_COLD_DISC`.
+    When `out_cold` (i32 reg) is given, also counts existing wars where `!aimod_war_active(fac, xf)`."""
     u = _uid('fcl')
     f64, i32 = cx.t('f64'), cx.t('i32')
     zero = b.const('f64', 0)
     fb.op('Mov', dst=out_nw, src=b.const('i32', 0))
+    if out_cold is not None:
+        fb.op('Mov', dst=out_cold, src=b.const('i32', 0))
     fb.op('Mov', dst=out_wepw, src=zero)
     fb.op('Call2', dst=out_mp, fun=fpow_fn, arg0=fac, arg1=fac)
     hneed = fb.reg(f64)
@@ -111,10 +117,17 @@ def _emit_war_load(fb, b, cx, st, fac, fpow_fn, home_fn, land_fn, war_act_fn, ou
     fb.op('Incr', dst=out_nw)
     fb.op('Call2', dst=xpw, fun=fpow_fn, arg0=xf, arg1=fac)
     _emit_faction_dist(fb, b, cx, land_fn, fac, xf, xd)
-    fb.op('JSLte', a=xd, b=b.const('f64', FRONT_R), offset=u + 'add')
-    fb.op('Call2', dst=wa, fun=war_act_fn, arg0=fac, arg1=xf)
-    fb.op('JTrue', cond=wa, offset=u + 'add')
-    fb.op('Mul', dst=xpw, a=xpw, b=_ratio(fb, b, FC_COLD_DISC))
+    if out_cold is not None:
+        fb.op('Call2', dst=wa, fun=war_act_fn, arg0=fac, arg1=xf)
+        fb.op('JTrue', cond=wa, offset=u + 'add')
+        fb.op('Incr', dst=out_cold)
+        fb.op('JSLte', a=xd, b=b.const('f64', FRONT_R), offset=u + 'add')
+        fb.op('Mul', dst=xpw, a=xpw, b=_ratio(fb, b, FC_COLD_DISC))
+    else:
+        fb.op('JSLte', a=xd, b=b.const('f64', FRONT_R), offset=u + 'add')
+        fb.op('Call2', dst=wa, fun=war_act_fn, arg0=fac, arg1=xf)
+        fb.op('JTrue', cond=wa, offset=u + 'add')
+        fb.op('Mul', dst=xpw, a=xpw, b=_ratio(fb, b, FC_COLD_DISC))
     fb.label(u + 'add')
     fb.op('Add', dst=out_wepw, a=out_wepw, b=xpw)
     fb.label(u + 'nx')
@@ -182,10 +195,10 @@ def build_front_budget(cx, helpers):
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(0)), offset='deny_crisis')
     if 'threat' in helpers and 'forecast' in helpers:
         bks.own_base_siege(fb, b, cx, 0, 'deny_crisis')
-    nw = fb.reg(i32)
+    nw, ncold = fb.reg(i32), fb.reg(i32)
     wepw, mp, spare, ep, dland, req, eta = (fb.reg(f64) for _ in range(7))
     _emit_war_load(fb, b, cx, st, 0, helpers['fpow'], helpers['home'], helpers['land'],
-                   build_war_active(cx), nw, wepw, mp, spare)
+                   build_war_active(cx), nw, wepw, mp, spare, out_cold=ncold)
     fb.op('Call2', dst=ep, fun=helpers['fpow'], arg0=1, arg1=0)
     _emit_faction_dist(fb, b, cx, helpers['land'], 0, 1, dland)
     fb.op('JSLt', a=mp, b=b.const('f64', RALLY_MIN_H), offset='deny_pow')
@@ -233,9 +246,17 @@ def build_front_budget(cx, helpers):
     fb.op('JNotEq', a=2, b=b.const('i32', FC_URG_SEC), offset='deny_fronts')
     fb.op('JSGt', a=dland, b=b.const('f64', FRONT_R), offset='deny_fronts')
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), 1, 'deny_fronts', dst=eta)
-    fb.op('JSGt', a=eta, b=b.const('f64', FC_CRISIS_ETA_D), offset='deny_fronts')
+    fb.op('JSGt', a=eta, b=b.const('f64', FC_CRISIS_ETA_D), offset='nw2_cold')
     fb.op('Mul', dst=req, a=ep, b=_ratio(fb, b, FC_CRISIS_SPARE_K))
-    fb.op('JSLt', a=spare, b=req, offset='deny_fronts')
+    fb.op('JSGte', a=spare, b=req, offset='end')
+    fb.label('nw2_cold')
+    # Also allow urgent V_TGT2 at active_wars == 2 when >= 1 existing war is cold/inactive and we overmatch victim
+    fb.op('JNotEq', a=nw, b=b.const('i32', 2), offset='deny_fronts')
+    fb.op('JSLte', a=ncold, b=b.const('i32', 0), offset='deny_fronts')
+    fb.op('JSGt', a=eta, b=b.const('f64', FC_COLD2_ETA_D), offset='deny_fronts')
+    fb.op('JSLt', a=spare, b=ep, offset='deny_fronts')
+    fb.op('Mul', dst=req, a=ep, b=_ratio(fb, b, FC_COLD2_OVER_K))
+    fb.op('JSLt', a=mp, b=req, offset='deny_fronts')
     fb.op('JAlways', offset='end')
     fb.label('deny_zero')
     fb.op('Mov', dst=res, src=b.const('i32', 0))

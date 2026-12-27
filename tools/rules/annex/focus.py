@@ -399,6 +399,20 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.label('afm_d')
     fb.op('JSGt', a=found, b=b.const('f64', 0), offset='keep')
     fb.op('JSLte', a=cnt, b=b.const('f64', 0), offset='end')   # a blocked scan: the record and its wait clock stay
+    # Stale autonomous focus: if `goals.py` logged >= 3 consecutive `gfx st=nocand` while valid candidates exist
+    # and Authority is hoarded (`au >= AFOC_SPEC_AU`), drop before `_launched`/`_gated` so we rotate to a live target.
+    fb.op('JSLt', a=au, b=b.const('f64', AFOC_SPEC_AU), offset='af_nnc')
+    ncm = _global_map(fb, b, cx, 'afncnd')
+    ncv = b.call('haxe.ds.ObjectMap.get', ncm, fb.dyn(1))
+    fb.op('JNull', reg=ncv, offset='af_nnc')
+    nci = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=nci, src=ncv)
+    fb.op('JSLt', a=nci, b=b.const('i32', 3), offset='af_nnc')
+    b.call('haxe.ds.ObjectMap.remove', ncm, fb.dyn(1))
+    b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
+    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'nocand'), ('tgt', tgt), ('sc', found)])
+    fb.op('JAlways', offset='choose')
+    fb.label('af_nnc')
     _launched(fb, b, cx, tgt, now, 'end')   # our launch on it is under way: keep the record, no refresh (the sweep ends it)
     _gated(fb, b, cx, tgt, n, 'end')   # an enemy village in a list with no enemy village (enemy gate shut): not judged
     b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))   # the village is no candidate while others are: replace it
@@ -616,6 +630,7 @@ def build_annex_focus(cx, helpers, new_ids):
     b.put(rec, 'hq', b.const('f64', 0))
     b.put(rec, 'hx', b.const('i32', 0))
     b.call('haxe.ds.ObjectMap.set', fxm, fb.dyn(1), fb.dyn(rec))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'afncnd'), fb.dyn(1))
     plain = _uid('afp')
     fb.op('JSLte', a=slot, b=b.const('i32', 0), offset=plain)
     _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'set'), ('why', 'heg'), ('sl', slot),

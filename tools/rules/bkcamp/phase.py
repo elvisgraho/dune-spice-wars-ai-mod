@@ -1081,6 +1081,14 @@ def _emit_phase(c):
     fb.op('JTrue', cond=kg_b, offset='p1b_ok')
     fb.op('JAlways', offset='p1g_ok')
     fb.label('p1c')
+    # Impossible solo muster breakout: after BC_MUSTER_MAX with Pm < kill_bar and p1b failed, drop 1 -> 0 if CP-capped (cpf <= 2) or el >= 1.5*BC_MUSTER_MAX.
+    fb.op('JFalse', cond=solo, offset='p1c_n')
+    fb.op('JSLte', a=dd, b=zero, offset='p1c_n')
+    fb.op('JSLt', a=el, b=f_mmax1, offset='p1c_n')
+    fb.op('JSGte', a=pm, b=kill_bar, offset='p1c_n')
+    fb.op('JSGte', a=el, b=b.const('f64', BC_MUSTER_MAX * 1.5), offset='p1n')
+    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP)), b=b.const('f64', 2.0), offset='p1n')
+    fb.label('p1c_n')
     # Return to attrition BC_COMMIT s after leaving it (`bcat`) when reach < out_bar; solo bankrupt dead-hold (el >= BC_BANKRUPT_T, Pm < out_bar, sol < 0) exits early.
     atq = _age(fb, b, cx, _global_map(fb, b, cx, bks.LEFT_ATT), be, t, 'p1o')
     fb.op('JSGte', a=atq, b=b.const('f64', BC_COMMIT), offset='p1o')

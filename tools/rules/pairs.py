@@ -121,9 +121,10 @@ def _armies_hold(fb, b, cx, kept, fac, e, hold):
 
 
 def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow, helpers=None, st=None):
-    """Jump to `allow` when primary campaign on `ld` is stalled in Phase 0 for >= PW_STALL_S, `mp >= ep * PW_OVERMATCH`,
-    and `e` leads `fac` in Hegemony — never bypassing when `active_wars >= 2` or `e` is fighting `ld` / a `coop_ally`."""
-    no, pt_fb = _uid('psn'), _uid('psf')
+    """Jump to `allow` when primary campaign on `ld` is stalled in Phase 0 or Phase 1 muster (without an imminent
+    kit-only wait) for >= PW_STALL_S, `mp >= ep * PW_OVERMATCH`, and `e` leads `fac` in Hegemony — never bypassing
+    when `active_wars >= 2` or `e` is fighting `ld` / a `coop_ally`."""
+    no, pt_fb, p1_chk = _uid('psn'), _uid('psf'), _uid('psp1')
     fb.op('JSLte', a=mp, b=b.const('f64', 0), offset=no)
     pw = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=pw, a=ep, b=b.const('f64', PW_OVERMATCH))
@@ -164,10 +165,20 @@ def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow, helpers=None, 
     fb.op('JNull', reg=pv, offset=pt_fb)
     pi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=pi, src=pv)
-    fb.op('JNotEq', a=pi, b=b.const('i32', 0), offset=no)
     pt = fb.reg(cx.t('f64'))
+    fb.op('JNotEq', a=pi, b=b.const('i32', 0), offset=p1_chk)
     _age(fb, b, cx, _global_map(fb, b, cx, bks.PHASE_T), be, t, pt_fb, dst=pt)
     fb.op('JSGte', a=pt, b=b.const('f64', PW_STALL_S), offset=allow)
+    fb.op('JAlways', offset=no)
+    fb.label(p1_chk)
+    # Phase-1 muster stall: stuck in muster >= PW_STALL_S without meeting go bar (PRESS_CUT or KIT_WANT absent/stale)
+    fb.op('JNotEq', a=pi, b=b.const('i32', 1), offset=no)
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.PHASE_T), be, t, pt_fb, dst=pt)
+    fb.op('JSLt', a=pt, b=b.const('f64', PW_STALL_S), offset=no)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(fac)), offset=allow)
+    ka = fb.reg(cx.t('f64'))
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.KIT_WANT), be, t, allow, dst=ka)
+    fb.op('JSGt', a=ka, b=b.const('f64', bks.PREP_FRESH), offset=allow)
     fb.op('JAlways', offset=no)
     fb.label(pt_fb)
     vd_ = plan_did(fb, b, cx, fac)

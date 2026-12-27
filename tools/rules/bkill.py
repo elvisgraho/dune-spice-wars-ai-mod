@@ -91,6 +91,8 @@ R2_WAR_REACH_R = 500.0    # units: max nearest-structure distance to open a 3rd-
 R2_WAR_CLOSE_R = 350.0    # units: bordering distance allowing a 3rd-front PK_BKWAR on V_TGT2 outside imminent crisis
 R2_WAR_CRISIS_D = 8.0     # days: imminent V_TGT2 finish ETA allowing a 3rd-front war when reachable (<= R2_WAR_REACH_R)
 R2_WAR_OWN_HEG = 27500.0  # own Hegemony sprint floor: when already at war (>= 1), don't break peace on distant V_TGT2
+LATE_SPRINT_D = 15.0      # days: endgame sprint horizon tightening OVERTAKE_K and capping NEAR_HOLD to LEAD_CONFIRM
+LATE_SPRINT_HEG = 27000.0 # Hegemony: endgame sprint floor tightening OVERTAKE_K when strictly faster in REAL_ETA
 
 
 def _routes_enabled(fb, b, cx):
@@ -444,14 +446,6 @@ def build_bkill_tick(cx, helpers):
     fb.op('JEq', a=hl1, b=cur, offset='ot_k')
     fb.op('JSLt', a=hb1, b=b.const('f64', LATE_HEG), offset='ot_k')
     fb.op('JSLte', a=hb1, b=v2, offset='ot_k')
-    # ... and by a clear margin, scaled by its distance to the win line (OVERTAKE_K): a few hundred of lead 7k from 30k is a race the
-    # next tax or Annex swaps back, and every swap drops the campaign, truces the old leader and wars the members (killplan
-    # 20261217-231522: Fremen 23.7k vs Atreides 23.4k, finish 73 vs 97 d inflated by our own Annex of Birnin, crowned g3070,
-    # Atreides again g3510); in the last stretch a small lead decides (173548, Fremen +260 at ~28.5k)
-    fb.op('Sub', dst=q, a=hb1, b=v2)
-    fb.op('Sub', dst=d, a=b.const('f64', H_WIN), b=hb1)
-    fb.op('Mul', dst=d, a=d, b=_ratio(fb, b, OVERTAKE_K))
-    fb.op('JSLt', a=q, b=d, offset='ot_k')
     otr, otc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     otv = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(hl1))
     fb.op('JNull', reg=otv, offset='ot_k')
@@ -460,12 +454,24 @@ def build_bkill_tick(cx, helpers):
     fb.op('JNull', reg=otv, offset='ot_k')
     fb.op('SafeCast', dst=otc, src=otv)
     fb.op('JSGt', a=otr, b=otc, offset='ot_k')
+    # ... and by a clear margin, scaled by its distance to the win line (OVERTAKE_K): a few hundred of lead 7k from 30k is a race the
+    # next tax or Annex swaps back, and every swap drops the campaign, truces the old leader and wars the members (killplan
+    # 20261217-231522: Fremen 23.7k vs Atreides 23.4k, finish 73 vs 97 d inflated by our own Annex of Birnin, crowned g3070,
+    # Atreides again g3510); in the endgame sprint (<= 15d or >= 27k Heg) a strictly faster REAL_ETA overtakes on any raw lead
+    fb.op('Sub', dst=q, a=hb1, b=v2)
+    fb.op('Sub', dst=d, a=b.const('f64', H_WIN), b=hb1)
+    fb.op('Mul', dst=d, a=d, b=_ratio(fb, b, OVERTAKE_K))
+    fb.op('JSGte', a=q, b=d, offset='ot_ok')
+    fb.op('JSGte', a=otr, b=otc, offset='ot_k')
+    fb.op('JSLte', a=otr, b=b.const('f64', LATE_SPRINT_D), offset='ot_ok')
+    fb.op('JSLt', a=hb1, b=b.const('f64', LATE_SPRINT_HEG), offset='ot_k')
+    fb.label('ot_ok')
     fb.op('Mov', dst=cand, src=hl1)
     fb.op('JAlways', offset='cand_d')
     fb.label('ot_k')
     # nearer finish: the hegemony top is not always the one that wins first (taxes and captures land on the lower faction): a
     # contender of the leader (heg_contender band) whose hegemony finish is its nearest, strictly the nearest real finish of all,
-    # at any distance and <= NEAR_RATIO x the leader's real days becomes the candidate (NEAR_HOLD hold below)
+    # at any distance and <= NEAR_RATIO x the leader's real days becomes the candidate (NEAR_HOLD hold below, hysteresis once held)
     fb.op('JNull', reg=leadi, offset='nf_d')
     fb.op('JEq', a=leadi, b=cur, offset='nf_d')
     fb.op('JSGte', a=bi1, b=bi2, offset='nf_d')
@@ -479,8 +485,16 @@ def build_bkill_tick(cx, helpers):
     nfv = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(cur))
     fb.op('JNull', reg=nfv, offset='nf_d')
     fb.op('SafeCast', dst=otc, src=nfv)
+    fb.op('JSGte', a=otr, b=otc, offset='nf_d')
+    # Hysteresis on hold: once bkcand already holds leadi with an active bkct, don't wipe confirmation on 1-day ratio jitter
+    nfcv = b.call('haxe.ds.ObjectMap.get', bkcand, sk)
+    fb.op('JNull', reg=nfcv, offset='nf_rat')
+    fb.op('JNotEq', a=b.cast(nfcv, 'ent.Faction'), b=leadi, offset='nf_rat')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', bkct, sk), offset='nf_ok')
+    fb.label('nf_rat')
     fb.op('Mul', dst=otc, a=otc, b=_ratio(fb, b, NEAR_RATIO))
     fb.op('JSGt', a=otr, b=otc, offset='nf_d')
+    fb.label('nf_ok')
     fb.op('Mov', dst=cand, src=leadi)
     fb.op('Bool', dst=nfc, value=True)
     fb.op('JAlways', offset='cand_d')
@@ -630,6 +644,7 @@ def build_bkill_tick(cx, helpers):
     wcf = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=wcf, src=b.const('f64', LEAD_CONFIRM))
     fb.op('JFalse', cond=nfc, offset='cf_nh')
+    fb.op('JSLte', a=bi1, b=b.const('f64', LATE_SPRINT_D), offset='cf_nh')
     fb.op('Mov', dst=wcf, src=b.const('f64', NEAR_HOLD))
     fb.label('cf_nh')
     fb.op('JNotEq', a=cand, b=leadi, offset='cf_w')
