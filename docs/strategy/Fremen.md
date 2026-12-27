@@ -33,7 +33,7 @@ Good vs Corrino (skirmishers on riflemen), Smugglers (dive on snipers), Ecaz, Ve
 
 ## For our AI
 **As Fremen (defaults):**
-- Liberate rather than pillage where it can hold the village (C11: 6 days, +500 Solari with Freedom Fighters, +70 Authority with Jamis); deep desert ring (built); early pressure (C7).
+- Liberate rather than pillage where it can hold the village (`pressmode.py`/`oppcost.py` already run and price `PM_LIBERATE` with +500 Solari for Freedom Fighters and +70 Authority for Jamis on DMZ/leader presses; non-DMZ preference is C11); deep desert ring (built); early pressure (`pressmode.py`/`vproact.py`; stepping-stone gaps in C7).
 - Bunker attacks carry a margin penalty (cover sizing, built) and a comfort penalty off sand / off its land (C14); they stay available under O1, or to break a rival's bunker pair.
 
 **Overrides / edge cases:**
@@ -41,12 +41,11 @@ Good vs Corrino (skirmishers on riflemen), Smugglers (dive on snipers), Ecaz, Ve
 - A liberated village is Just Freed for 20 days (W: untargetable): nobody, Fremen included, can take it in that time; good for denial, slow for expansion.
 - Worm rides need sand paths (rock blocks them); after 5k rides reach farther: threat ETAs from Fremen armies can be shorter than walking paths suggest (*unverified* in `aimod_threat`).
 - A pillaged allied sietch stops serving as a rally / heal point; plans relying on it re-check after each pillage.
-
-- Reach is not a water target (user 2026-12-18: real players are fine at 25 water, even far off the map; GENERAL Supply): max supply is about 50 + 5 x net water, 175 at 25 water (139 off land at 105, 440 at 330 by the engine check's price), so one hop walks ~230 off our land at 25 water and a captured village is new no-drain ground and a resupply stop. We do not buy water for reach (the research reach owner, the `reach-water` rule and the Vats rank were removed, AI-POLICY "Reach is not a water target"); Wind Traps and Desert Trekkers are bought for what water pays (costs, upkeep). Allied sietches resupply an army standing at them (`canSupply`) but are not no-drain ground.
+- Reach is not a water target (25 water is enough across the map; GENERAL "Combat knowledge"): max supply is `50 + 5 × net water` (175 at 25 water, ~230 map units per hop off own land), and each captured village creates new no-drain ground and a resupply stop. Wind Traps and Desert Trekkers are bought for water's economic/upkeep needs, never for reach (AI-POLICY "Reach is not a water target"). Allied sietches resupply an army standing at them (`canSupply`) but are not no-drain ground.
 
 **Against Fremen:**
 - Pillaging its allied sietches cuts reinforcement, healing and trade income; Fremen restore one for 150 manpower + 1k Solari + 10 days (W).
 - Expect stealth in its territory and near its sietches (Desert Watchers): probes (R1) or contact-only detection.
 - Its ring villages are left alone by our raids while the ring is uncontested (built rule); under O1 that exemption lapses.
 
-**Already covered:** deep desert ring focus / ring first, `undeploy` for installed mobile turrets, worm reaction, FP_SKIP (no force peace on Fremen).
+**Already covered:** deep desert ring focus / ring first, Mobile Turret AA deploy/teardown (`deploy.py`, `deployunits.py`), Altar & Spire ship AI (`shipbrain/`), worm reaction & rides (`worm.py`, `ride.py`), Fremen research progression (`research/`), `FP_SKIP` (no force peace on Fremen).

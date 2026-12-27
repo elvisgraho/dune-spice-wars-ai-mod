@@ -33,8 +33,8 @@ Beats Harkonnen (Sardaukar) and Vernius (mass riflemen). Weak vs Fremen (skirmis
 
 ## For our AI
 **As Corrino (defaults):**
-- Early caution (C8) until 5k or the second base; Annex prefers villages near main bases (vanilla's ×3 distance cost does most of it).
-- Check the second-base drop happens at all (R4); after it, the distance term counts from the nearest Imperial Base (C: `concatAnnexationCostDetails` uses the main-base distance; *unverified* which base).
+- Early home-ring focus and safe exposure pricing (`annex/corrino.py`, `oppcost.py`, C8) until 5k or the second base; vanilla's ×3 distance cost already favors villages near main bases.
+- Second/third Imperial Base deployment is owned by `rules/deploybase.py` and `rules/deploybase_mode.py` (fixing vanilla's early 3k Solari starvation lock and selecting Mode A defensive ring overlap vs Mode B forward siege staging with threat filters). After deployment, `concatAnnexationCostDetails` uses main-base distance (*unverified* which base when multiple exist).
 - Mid/late its army is the strongest: normal offensive ratios; comfort where it has numerical superiority (Imperial Protocols: -20% damage taken) fits C14.
 
 **Overrides / edge cases:**
@@ -43,8 +43,8 @@ Beats Harkonnen (Sardaukar) and Vernius (mass riflemen). Weak vs Fremen (skirmis
 - Zum Garon makes truces a combat stat (+15% per truce): diplomacy changes its army strength, our `B(F)` reads live power so it follows.
 
 **Against Corrino:**
-- Pressure before 5k (C7); after that, prefer its far villages (outside main-base guns, built: MB_GUN_W).
+- Pressure before 5k (executable early pressure built in `pressmode.py`/`vproact.py`; stepping-stone gaps in C7); after that, prefer its far villages (outside main-base guns, built: `MB_GUN_W`).
 - Pre-capturing or pillaging a likely drop site (a neutral, non-special village) denies the second base: D says occupied villages are invalid targets.
 - A Corrino near 50% CHOAM is an O1 target even with low hegemony.
 
-**Already covered:** bunker under main base (BUNKER_R), main-base gun weight.
+**Already covered:** bunker under main base (`BUNKER_R`), main-base gun weight (`MB_GUN_W`), home-ring Annex scoring (`annex/corrino.py`), dual-mode Imperial Base drop (`deploybase.py`, `deploybase_mode.py`), Artillery Drone standoff/teardown (`deployunits.py`), Cronos mobile airfield & ship survival (`shipbrain/`), Corrino research progression (`research/`), Interdiction Zone airfield/refinery targeting (`opsbrain/fieldops.py`).

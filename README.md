@@ -26,12 +26,9 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - [TESTBED.md](docs/TESTBED.md): scenarios, unattended matches and log/export formats.
 - [REVERSING.md](docs/REVERSING.md): verified engine facts, hook points and function identities.
 - [AI-POLICY.md](docs/AI-POLICY.md) explains decision ownership, current behavior and known limits.
-- [AI-IMPROVEMENT-PLAN.md](docs/AI-IMPROVEMENT-PLAN.md) covers measured caching, deferred debt-disband cost and experiment guardrails.
 - [LOG-CONTRACT.md](docs/LOG-CONTRACT.md): the declared log rows.
 - [STRATEGY-FEEDBACK.md](docs/STRATEGY-FEEDBACK.md): remaining unbuilt review joins, sparse instrumentation, and post-pilot win model.
-- [COMBAT-FEEDBACK.md](docs/COMBAT-FEEDBACK.md): remaining unbuilt survivor wake-up (outcome review, engine events, opening observer, and combat fixes are built).
 - [AUTONOMOUS-DIPLOMACY.md](docs/AUTONOMOUS-DIPLOMACY.md): remaining unbuilt local trade terms/valuation and live checks.
-- [COMBAT-PUSH.md](docs/COMBAT-PUSH.md): remaining unbuilt item 4 (concentration beyond base-kill, gated on items 1–3 live checks).
 - [strategy/GENERAL.md](docs/strategy/GENERAL.md) and the faction files: game knowledge;
   [DOCTRINE.md](docs/strategy/DOCTRINE.md) and [ARMORY-OPS.md](docs/strategy/ARMORY-OPS.md): unit and gear tables read
   by `rules/doctrine.py`; [CANDIDATES.md](docs/strategy/CANDIDATES.md): ideas that need log evidence first.
@@ -55,6 +52,12 @@ press O in the main menu, then P in game. Tab takes control of a faction and can
 - Autonomous trading, council observation, and v3 requests: `rules/trade.py`, `rules/tradegoods.py`, `rules/council.py`, `rules/cgwar.py`, `rules/ballotreq.py`, `tools/tradeledger.py`, `tools/steer/menus.py`, `tools/steer/requests.py`.
 - Four-player strategy review, economy/assassination joins, and decision records: `tools/matchoutcome.py`, `tools/strategyreview.py`, `tools/strategypush.py`, `tools/strategypairs.py`, `tools/strategyagg.py`, `tools/strategyexp.py`, `tools/econjoin.py`, `tools/ownership_report.py`, `rules/opsbrain/assassin.py`.
 - Shared facts & helper ownership: `tools/combatreview.py` (v5 authoritative `incidents_by_faction` + opening fact recovery), `rules/orders._order_stop_check`, `goalspec.COMMAND_CAP_BITS` + `rules/goals.command_handlers`, `rules/heal/` decoupled from `rules/bkcamp/` via `rules/common.py` (`_take`/`_give`) and `rules/thresholds.py` (`BC_DR_AT`/`BC_FF_GO_T`), `rules/annexstamp.py` (`stamp_reserve`/`auth_bound`) + `rules/annex/hold.denial_hold`, `rules/ballotviews._pick_choice` + `rules/councilsteer._first_choice`.
+- Combat outcome instrumentation & pre-selector opening observer: `rules/combatobs.py`, `rules/openobs.py`, `tools/combatreview.py`.
+- Adaptive research across all seven factions: `tools/rules/research/` (`catalog.py`, `defend.py`, `obs.py`, `producers.py`, `select.py`, `state.py`).
+- Shared directed-pair war readiness and buyer-scoped CHOAM budgeting: `rules/warready.py`, `rules/chbudget.py`.
+- Executable early pressure, 20-day incremental opportunity-cost valuation, and proactive 1-by-1 base-kill targeting: `rules/pressmode.py`, `rules/oppcost.py`, `rules/vproact.py` (with per-faction `sfail`/`rlaunch` isolation and `rules/stratlevers.py`).
+- Ship and frigate tactical AI across all seven factions: `rules/shipbrain/` (`__init__.py`, `abilities.py`, `altar.py`, `survival.py`).
+- Ground deployable unit controller (Corrino Artillery, Vernius Repair Stations, Fremen AA Mobile Turrets) and Corrino dual-mode Imperial Base drop: `rules/deployunits.py`, `rules/deploybase.py`, `rules/deploybase_mode.py`.
 
 ## Change and verify AI behavior
 
@@ -132,7 +135,7 @@ Do not play online with the testbed installed.
 | `rules/world.py`, `forecast.py`, `tasks.py`, `value.py`, `board.py` | Shared queries, forecasts, claims, values and task ranking |
 | `rules/armyclaims.py`, `crumbs.py`, `defend.py` | Army holds and claim tests, base-kill target reads; failure crumbs and the trap log; `aimod_defend` |
 | `rules/commands.py` | Shared movement, entity actions, accepted move holds and command diagnostics |
-| `rules/heal/`, `hunt/`, `annex/`, `opsbrain/`, `bkcamp/` | Rule packages split by responsibility |
+| `rules/heal/`, `hunt/`, `annex/`, `opsbrain/`, `bkcamp/`, `research/`, `shipbrain/` | Rule packages split by responsibility |
 | `tools/goalspec.py`, `goalfeed.py`, `rules/goals.py`, `goalcheck.ps1` | Goal file contract, its writer, the read-only game hook and its pause / save-load live check |
 | `tools/aireport.py`, `logfeedback.py`, `logdata.py`, `logarchive.py`, `matchoutcome.py` (outcome category per session, launch record), `scorecard.py`, `razecheck.py` | Reports, validation, export and archives |
 | `tools/logschema.py` | The log contract: every AIMOD row declared at build time ([docs/LOG-CONTRACT.md](docs/LOG-CONTRACT.md)) |
@@ -141,10 +144,22 @@ Do not play online with the testbed installed.
 
 A rule module has one concern and stays within 1,300 lines. Thresholds need names and a short reason;
 shared values live in `rules/thresholds.py`, re-exported by `rules/common.py`.
-Import package helpers from their owning modules. Shared support depends in one direction:
-`common` -> `thresholds` -> `game_data`. `common` owns mutable emitter state; `game_data` owns `_DB`.
+Import package helpers from their owning modules, and convert wildcard imports of `rules.common` to explicit
+imports one domain concern at a time as files change (no mass rewrites). Split candidate observation, evaluation,
+and dispatch inside existing packages as those areas change while preserving diagnostic module names.
+Shared support depends in one direction: `common` -> `thresholds` -> `game_data`. `common` owns mutable emitter
+state; `game_data` owns `_DB`.
+Document ownership beside each new shared map (writer, key, perspective, validity, and release path); prefer an
+existing owner and a short-lived result. Extract Python emitters before adding runtime calls, and check combined
+frame depth when a runtime split is required.
 Module docstrings explain the failure a rule fixes; REVERSING holds its hook points.
 `RULE_LOG_GROUP` preserves diagnostic identities across file moves while source maps retain physical paths.
+
+Record one hypothesis, competing explanation, metric, and harm to watch in `tools/strategyexp.py`, citing archives
+and verdicts. Mark unexercised cases inconclusive and use a focused scenario; revert an isolated behavior change
+when observed cost outweighs benefit while keeping useful diagnostics. Accept performance-only changes only when
+equivalent-input behavior is preserved, both boots pass `bcheck` frame/chain checks, and matched runs improve live
+`cost` rows without losing responsiveness.
 
 A pure refactor must produce byte-identical boot files. From `ai-mod/`, save a fresh baseline before editing:
 

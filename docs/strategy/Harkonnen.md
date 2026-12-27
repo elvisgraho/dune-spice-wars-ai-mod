@@ -33,19 +33,19 @@ Strong vs Smugglers, Ecaz, Fremen, Vernius in the open. Corrino is the hard coun
 
 ## For our AI
 **As Harkonnen (defaults):**
-- Pillage future captures once Instill Fear is researched (C2, built in raidfear.py; D: -10% Annex Authority per stack, limit 9, permanent, but each pillage locks the village 22 days with no Annex, so ~2 stacks pay when the Authority shortfall is long, e.g. 370 cost at 5.6 / day; the stacks help any later annexer); sietch strikes valued by Savage Cleansing (C5: +100 Authority first time per sietch).
+- Pillage future captures once Instill Fear is researched (built: `raidfear.py`; D: -10% Annex Authority per stack, limit 9, permanent, but each pillage locks the village 22 days with no Annex, so ~2 stacks pay when the Authority shortfall is long; the stacks help any later annexer); sietch strikes valued by Savage Cleansing (C5: +100 Authority first time per sietch).
 - Fights near own land / with own ops count stronger (C14), since its units are cheap to replace; the one retreat measure stays.
-- Pressure weak-early neighbors (C7), stay in the CHOAM race.
+- Pressure weak-early neighbors (`pressmode.py`/`oppcost.py`/`vproact.py`; stepping-stone gaps in C7) and stay in the CHOAM race (`choam.py`, `chbudget.py`).
 
 **Overrides / edge cases:**
-- Before Instill Fear, pillaging a future capture doubles its cost for 90 days (D `Pillaged`): C2 checks the development, not the faction name.
-- A pillaged village is untargetable for 20 days (D `Devastated`): the close-out (C13) times the last pillage so the village is free at capture time.
+- Before Instill Fear, pillaging a future capture doubles its cost for 90 days (D `Pillaged`): `raidfear.py` checks the development, not the faction name.
+- A pillaged village is untargetable for 20 days (D `Devastated`): close-out timing must leave the village free at capture time.
 - Rebellions from oppression are expected: vanilla Defense handles rebels; an at-war army at the same village still triggers the rally (built).
 - Against Corrino the comfort factor stays neutral.
 
 **Against Harkonnen:**
 - Toxic Vapors: -30% health/day for non-mech units in the region; prefer waiting it out unless O1 / O2.
-- Its feared backline is its close-out. Our pillage of one makes it untargetable for 20 days (D `Devastated`), which delays a Harkonnen capture right before a tax (C6(b)); taking the village removes it. The fear stacks sit on the village (D trait); whether they survive an owner change is *unverified*.
+- Its feared backline is its close-out. Our pillage of one makes it untargetable for 20 days (D `Devastated`), which delays a Harkonnen capture right before a tax; taking the village removes it. The fear stacks sit on the village (D trait); whether they survive an owner change is *unverified*.
 - Expect sacrifice-launched ops (undetectable) and assassination attempts.
 
-**Already covered:** rebels vs rally (`rally standoff / raiders` row), `dstop`, raid.
+**Already covered:** Instill Fear raid scoring (`raidfear.py`), oppression (`oppress.py`), Harkonnen ops (`opsbrain/`: Sleeper Agent, Combat Drugs, Toxic Vapors), research progression (`research/`), CHOAM budgeting (`chbudget.py`), ship/frigate AI (`shipbrain/`), rebels vs rally (`rally standoff / raiders`), `dstop`, `raidlaunch.py`.
