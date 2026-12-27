@@ -4,26 +4,24 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
-- **HEAD:** `e5f4b64` — `539/539` unit tests, `4/4` `bcheck` clean (0 issues). Pinned game build `26892463` (Steam launch only; close game before `testbed`/`install`).
-- **Latest verified live (`corrino-dom`, all 4 wincons enabled):** Back-to-back Corrino Hegemony wins with solo enemy main-base kills:
-  - **Match #63 (`6779f8d`):** Win at `g=8,206` + solo `Carthag` base kill.
-  - **Match #64 (`b1fd7b9`, `20261227-070441-a9ff4898-d05b4ef91b.log`):** Win at `g=8,435` + solo `Tuek` base kill.
-- **Major shipped waves (Steps 24–29):**
-  - **Steps 24–27 (`d2fd7b4`..`c4edf79`):** 300IQ `shipbrain` + `C_Frigate` overhaul, `deployunits` ground deployables, faction-universal Fuel Cell flagship reserve, assassination defense/offense overhaul (Assassins excluded from base sieges), `raze can_hit_target`, active-siege cap guard, `RecruitCenter` MP, `sdrop` & `pilotcheck`.
-  - **Combat & diplomacy hardening (`8dc58d9`..`b1fd7b9`):** Protected siege approaches, artillery withdrawals, focus attacks, village occupation holds/recovery, cross-fight retreats, and peace offers tied to the actual besieger with protected pact funds.
-  - **Step 28 (`72fe898`):** Early-game optimization (`rignite`, early water cap, `AdminHall` retention, V1 POI/militia guards, early tech order).
-  - **Step 29 (`e5f4b64`, unrun live):** Match #64 P0/P1 audit fixes — `vdec` hysteresis, `dmz` war cap, 30 s post-elim Base #3 hold, cell-churn fix & Intel reserve, peace-state threat filter, Solari floor, turret churn fix, `heal`/`Resupply` protection.
+- **HEAD:** Step 30 (following `d888427` rule-size refactor) — `check_rule_size` 239/239 PASS, `bcheck` 0 issues across both boots, `namecheck` 0 issues, `test_log_schema`/`test_emitted_sections_run`/`test_namecheck`/`test_inject_sources`/`test_scenario_config` all PASS. Pinned game build `26892463` (Steam launch only; close game before `testbed`/`install`).
+- **Latest verified live (`corrino-dom`, all 4 wincons enabled):**
+  - **Match #63 (`6779f8d`):** Corrino Hegemony win at `g=8,206` + solo `Carthag` base kill.
+  - **Match #64 (`b1fd7b9`, `20261227-070441-a9ff4898-d05b4ef91b.log`):** Corrino Hegemony win at `g=8,435` + solo `Tuek` base kill.
+  - **Match #65 (`6666431` / Step 29 `e5f4b64`, `20261227-090923-24c60a70-9c2d552f0b.log`):** Loss — Vanilla Insane Atreides Economy win at `g=6,799` (`HEALTH OK`, 0 invalid rows). Step 29 passed all exercised checks (0 `vdec` flips, 0 3-front DMZ wars, 0 cell churn, 2/2 assassination detections / 1 defeated, 0 `tdem` rebuild loops, 0 `h=0` refuges / mod `Resupply` strips, 0 Corrino worm deaths). Exposed CHOAM emergency cutoff (`px > 600`), 2,100 s CHOAM buy freeze, Phase-0 supply/Authority stall, Base #2 Mode B on early `PLAN_LEVEL == 0` skirmish, Session 9 `DiplomaticCongresses` free-vote fumble, `C_Frigate` `Flee`/`AAEscort` loop, `Main_ChoamBranch` slot lockout, and vanilla `Investigate` stealing `Resupply` units.
+- **Major shipped waves (Steps 24–30):**
+  - **Steps 24–29 (`d2fd7b4`..`e5f4b64`):** `shipbrain`, `deployunits`, Fuel Cell reserve, assassination overhaul, combat/diplomacy hardening, early-game optimization, Match #64 P0/P1 fixes.
+  - **Refactor (`d888427`):** Split `bkcamp/shared.py` (`bkcamp/orphan.py`), `pairs.py` (`paircost.py`), and `micro.py` (`microflee.py`) — byte-identical boots, 239/239 modules `<= 1,300` lines.
+  - **Step 30 (unrun live):** Match #65 root-cause fixes — emergency CHOAM `block` ceiling, mid-game CHOAM buy freeze & incremental Corrino buys, `DiplomaticCongresses` `again`/free-vote `topup`/`realloc`, relaxed `tin why=auth` & CHOAM-emergency Solari trades, Phase-0 `afocus` guard, CHOAM `DENY` & `footcap` lock, Supply Drop stepping-stone reach & Phase-0 `C_Frigate` Airfield, mid/late Water boost, Base #2 Mode A at `PLAN_LEVEL == 0`, `C_Frigate` `Flee`/`AAEscort` loop fix, `Main_ChoamBranch` slot reservation, `gear` unit-availability guard, and `Investigate` vs `Resupply` protection.
 - **Stable foundation:** Delegated steering v4 (`gcap {rq: 7, cmd: 63, v: 4}` live-smoked), `combatreview v5`, `bcheck argtype`, public-only coalition forecasts.
-- **Open hygiene:** `check_rule_size.py` > 1,300 lines in `bkcamp/shared.py`, `pairs.py`, and `micro.py` (pre-existing).
 - **Environment:** `testbed off` clears macro slots (`mod.clean_macros`); human-vs-AI play and the multi-seed release gate are unrun.
 
 ## Next, in order
 
-1. **Live-verify `e5f4b64` on `corrino-dom` (all 4 wincons enabled):** confirm 0 `vdec` flickers / 3-front DMZ wars, Base #3 30 s elim hold, assassination cell retention & Intel reserve, positive `sol_net` & 0 `tdem` rebuild loops, 0 `h=0` refuge rejections / `Resupply` strips, and earlier Fuel Cell techs.
-2. **Fix remaining Match #64 P2 macro items:** CHOAM under-investment during long `active_l2` base-kill campaigns, and late Authority hoarding (`>= 250`).
-3. **Verify other wincons & factions (all 4 wincons always enabled):** Political/Governor, Economy/CHOAM, and Domination/Assassination paths across other factions, plus Ecaz & Vernius live baselines (`V_Elite`/`V_Hero_1`/`V_Frigate`, `F_Special`/`F_Frigate` Altar, `E/H/A_Frigate`).
-4. **Trim oversized rule files:** bring `bkcamp/shared.py`, `pairs.py`, and `micro.py` back under the 1,300-line `check_rule_size.py` limit.
-5. **Concentration beyond base-kill & release gate:** evaluate decisive village/field combat concentration after baseline win-rate checks, then run the multi-seed release gate (`tools/revcompare.py`) and a human-vs-AI match.
+1. **Live-verify Step 30 across diverse enemy rosters (`corrino-fev`: Fremen/Ecaz/Vernius + `corrino-dom`: Atreides/Harkonnen/Smugglers, all 4 wincons enabled):** verify CHOAM blocking/buying, Phase-0 mobilization, `C_Frigate` stability/Airfield, `Main_ChoamBranch`, `DiplomaticCongresses`, and `Investigate` vs `Resupply`.
+2. **Strengthen competitive diplomacy, cooperation & betrayal fundamentals:** evidence-based `_bk_split` diversion checks, unified multi-front war capacity across `pairs`/`dmz`/`_war_ask`, and observable relationship/reciprocity/pivot logic.
+3. **Fix remaining late-game macro items:** repeated `NotEnoughArmies` Annex fallback to capturable alternatives; verify other wincons & factions (Political/Economy/Assassination + Ecaz/Vernius/Fremen baselines).
+4. **Concentration beyond base-kill & release gate:** evaluate decisive village/field combat concentration after baseline win-rate checks, then run the multi-seed release gate (`tools/revcompare.py`) and a human-vs-AI match.
 
 ## Open
 

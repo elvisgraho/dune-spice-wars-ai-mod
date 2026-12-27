@@ -1,19 +1,4 @@
-"""Army doctrine: docs/strategy/DOCTRINE.md (unit mixes) and ARMORY-OPS.md (gear sets) parsed at build time.
-
-- Mode (`aimod_dmode`): Hold (posture defend/recover), Siege (`dsiege` < SIEGE_T), else Early (< EARLY_T) / Late;
-  switches after CAND_T and SET_HOLD cooldown. Logs `dmode`.
-- Units (`dpick`): wraps HScoring.buyableUnits in pickBuyableUnit. Drops unrecruitable kinds (saving MP/Solari-waitable
-  in `wait_arr` + MP-shortfall in `wmp`, and CP-blocked in `cp_arr`), scores by `weight - share + 1` (removing > OVER),
-  prioritizes flagships (+250), `C_Drone` (+200 up to 3 when `dfuel` & FC >= 5), and Corrino `C_Special` (+150 up to 4
-  in Siege or PLAN_LEVEL >= 2); holds MP/over-weight filler once >= WAIT_MIN_UNITS exist (outside own-base siege < 6)
-  and reserves <= WAIT_CP_FREE CP near cap. Picks style once per match (`dstyle`, marking `dfuel`), logs `dpick`.
-- Gear (`dgear`): wraps both HScoring.equipments calls in checkEquipments (+GEAR_W / +GEAR_FIRST, anti-air +AIR_W via
-  `dair`/`dcounter`, `_gear_slots` limits to contiguous unlocked slots); `gear` logs Equipments.apply.
-- Gear gate (`gear-gate`): wraps ResourceManager.compareGoals in checkEquipments. Free empty-slot upgrades (slot 0 or
-  unlocked slot 1; Equipments.apply costs 0 Solari) always pass (`delta >= 0` directly; below-buffer passes set `gdl`
-  so `_drone_only_scores` keeps empty-slot units + Corrino C_Drone LongCannons while stripping full-slot paid swaps).
-- Recruit priority (`recruit-prio`): retries Structure.implInlineRecruit hasResources at RECRUIT_PRIO (3) during Siege,
-  own_base_siege, or Solari < RECRUIT_SAVE_SOL. Fails safe: vanilla on error."""
+"""Army doctrine: docs/strategy/DOCTRINE.md (unit mixes) and ARMORY-OPS.md (gear sets) parsed at build time."""
 import re
 from pathlib import Path
 
@@ -243,10 +228,20 @@ def _new_smap(fb, b, cx):
 
 
 def _is_fac(fb, b, cx, fac, name, no):
-    """Jump to `no` unless faction register fac is `name`."""
     k = b.cast(fb.get(fac, 'kind'), 'String')
     fb.op('JNull', reg=k, offset=no)
     fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string(name))), b=b.const('i32', 0), offset=no)
+
+
+def _om_cast(fb, b, mp, key, dst, miss):
+    v = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(key))
+    fb.op('JNull', reg=v, offset=miss)
+    fb.op('SafeCast', dst=dst, src=v)
+
+
+def _om_age(fb, b, mp, key, t, dst, miss):
+    _om_cast(fb, b, mp, key, dst, miss)
+    fb.op('Sub', dst=dst, a=t, b=dst)
 
 
 def build_dmode(cx, helpers):
@@ -260,43 +255,28 @@ def build_dmode(cx, helpers):
     t, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('Mov', dst=cand, src=b.const('i32', 0))
-    sp = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spost'), fb.dyn(0))
-    fb.op('JNull', reg=sp, offset='nsp')
-    fb.op('SafeCast', dst=ci, src=sp)
+    _om_cast(fb, b, _global_map(fb, b, cx, 'spost'), 0, ci, 'nsp')
     fb.op('JEq', a=ci, b=b.const('i32', 1), offset='hold')
     fb.op('JNotEq', a=ci, b=b.const('i32', RECOVER_POST), offset='nsp')
     fb.label('hold')
     fb.op('Mov', dst=cand, src=b.const('i32', 2))
     fb.label('nsp')
-    sg = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dsiege'), fb.dyn(0))
-    fb.op('JNull', reg=sg, offset='nsg')
-    fb.op('SafeCast', dst=q, src=sg)
-    fb.op('Sub', dst=q, a=t, b=q)
+    _om_age(fb, b, _global_map(fb, b, cx, 'dsiege'), 0, t, q, 'nsg')
     fb.op('JSGt', a=q, b=b.const('f64', SIEGE_T), offset='nsg')
     fb.op('Mov', dst=cand, src=b.const('i32', 1))
     fb.label('nsg')
     dmd, dmdt = _global_map(fb, b, cx, 'dmd'), _global_map(fb, b, cx, 'dmdt')
     dmc, dmct = _global_map(fb, b, cx, 'dmc'), _global_map(fb, b, cx, 'dmct')
-    cv = b.call('haxe.ds.ObjectMap.get', dmd, fb.dyn(0))
-    fb.op('JNull', reg=cv, offset='switch')  # first look: take the candidate
-    fb.op('SafeCast', dst=cur, src=cv)
+    _om_cast(fb, b, dmd, 0, cur, 'switch')
     fb.op('JNotEq', a=cand, b=cur, offset='diff')
     b.call('haxe.ds.ObjectMap.remove', dmc, fb.dyn(0))
     fb.op('JAlways', offset='col')
     fb.label('diff')
-    cc = b.call('haxe.ds.ObjectMap.get', dmc, fb.dyn(0))
-    fb.op('JNull', reg=cc, offset='newc')
-    fb.op('SafeCast', dst=ci, src=cc)
+    _om_cast(fb, b, dmc, 0, ci, 'newc')
     fb.op('JNotEq', a=ci, b=cand, offset='newc')
-    ct = b.call('haxe.ds.ObjectMap.get', dmct, fb.dyn(0))
-    fb.op('JNull', reg=ct, offset='newc')
-    fb.op('SafeCast', dst=q, src=ct)
-    fb.op('Sub', dst=q, a=t, b=q)
+    _om_age(fb, b, dmct, 0, t, q, 'newc')
     fb.op('JSLt', a=q, b=b.const('f64', CAND_T), offset='col')
-    lt = b.call('haxe.ds.ObjectMap.get', dmdt, fb.dyn(0))
-    fb.op('JNull', reg=lt, offset='switch')
-    fb.op('SafeCast', dst=q, src=lt)
-    fb.op('Sub', dst=q, a=t, b=q)
+    _om_age(fb, b, dmdt, 0, t, q, 'switch')
     fb.op('JSLt', a=q, b=b.const('f64', SET_HOLD), offset='col')
     fb.label('switch')
     fb.op('Mov', dst=cur, src=cand)
@@ -404,18 +384,16 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
         fb.op('Null', dst=r_)
     # Drop unrecruitable kinds; save MP/Solari-waitable (<= WAIT_MAX_DAYS) in wait_arr (+ MP-shortfall in wmp)
     g0 = fb.try_()
-    fb.op('JNull', reg=0, offset='a_end')
-    fb.op('JNull', reg=1, offset='a_end')
+    for r_ in (0, 1):
+        fb.op('JNull', reg=r_, offset='a_end')
     mb = b.call('ent.Faction.get_mainBase', 1)
     fb.op('JNull', reg=mb, offset='a_end')
     fb.op('Mov', dst=wait_arr, src=_new_array(fb, b, cx))
     fb.op('Mov', dst=wmp, src=_new_smap(fb, b, cx))
     fb.op('Mov', dst=cp_arr, src=_new_array(fb, b, cx))
-    nulls = []
-    for a in crt.args[2:]:
-        r = fb.reg(a.value)
-        fb.op('Null', dst=r)  # as AIUnits.buyUnit calls it
-        nulls.append(r)
+    nulls = [fb.reg(a.value) for a in crt.args[2:]]
+    for r in nulls:
+        fb.op('Null', dst=r)
     rr, marr, rnm = fb.reg(crt.ret.value), fb.reg(marr_t), fb.reg(cx.t('String'))
     mq, mnet, mlim = (fb.reg(cx.t('f64')) for _ in range(3))
     emit_frig_fc_reserve(fb, b, cx, 1, mb, frig_id, reserve_fc, (cr, crt, nulls, ok_idx, mr_idx, mur_idx))
@@ -687,12 +665,9 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('JAlways', offset='ch_d')
     fb.label('ch_d')
     fb.op('Mov', dst=best, src=b.const('f64', -1))
-    bk = fb.reg(cx.t('String'))
-    fb.op('Null', dst=bk)
-    fb_k = fb.reg(cx.t('String'))
-    fb.op('Null', dst=fb_k)
-    frig_pick = fb.reg(cx.t('String'))
-    fb.op('Null', dst=frig_pick)
+    bk, fb_k, frig_pick = (fb.reg(cx.t('String')) for _ in range(3))
+    for r_ in (bk, fb_k, frig_pick):
+        fb.op('Null', dst=r_)
     fb.op('Mov', dst=fb_sc, src=b.const('f64', 0))
     n_left = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n_left, src=b.const('i32', 0))
@@ -820,9 +795,8 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('Null', dst=bk)
     fb.label('wh_hold_d')
     fb.op('JSGt', a=n_left, b=b.const('i32', 0), offset='log')
-    fb.op('JTrue', cond=near_cap, offset='log')
-    fb.op('JTrue', cond=screen_ok, offset='log')
-    fb.op('JTrue', cond=cp_wait, offset='log')
+    for r_ in (near_cap, screen_ok, cp_wait):
+        fb.op('JTrue', cond=r_, offset='log')
     fb.op('JNull', reg=fb_k, offset='log')
     fb.op('Mov', dst=best, src=b.const('f64', 1))
     fb.op('Mov', dst=bk, src=fb_k)
@@ -836,7 +810,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.end_try(g1)
     fb.op('Ret', ret=res)
     wf = fb.build()
-    gate_site(cx, sites[0], wf, new_ids, 1, ())  # rules/vgate.py
+    gate_site(cx, sites[0], wf, new_ids, 1, ())
     new_ids.add(wf)
     return {'dpick': 1}
 
@@ -895,28 +869,20 @@ def _air_check(fb, b, cx, helpers, fac, airk):
     fb.op('JAlways', offset=u)
     fb.label(u + 'd')
     fb.op('JSLt', a=na, b=b.const('i32', AIR_MIN), offset=u + 'x')
-    q = fb.reg(cx.t('i32'))
+    q, h = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mul', dst=q, a=na, b=b.const('i32', 100))
-    h = fb.reg(cx.t('i32'))
     fb.op('Mul', dst=h, a=nt, b=b.const('i32', AIR_PCT))
     fb.op('JSLt', a=q, b=h, offset=u + 'x')
-    dair = _global_map(fb, b, cx, 'dair')
-    t = b.field(st, 'time')
-    old = b.call('haxe.ds.ObjectMap.get', dair, fb.dyn(fac))
-    fb.op('JNotNull', reg=old, offset=u + 'set')
-    _log_ev(fb, b, cx, helpers, 'dcounter', [('f', fb.get(fac, 'kind')), ('k', 'air'), ('n', fb.dyn(na)),
-                                             ('of', fb.dyn(nt))])
+    dair, t = _global_map(fb, b, cx, 'dair'), b.field(st, 'time')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', dair, fb.dyn(fac)), offset=u + 'set')
+    _log_ev(fb, b, cx, helpers, 'dcounter', [('f', fb.get(fac, 'kind')), ('k', 'air'), ('n', fb.dyn(na)), ('of', fb.dyn(nt))])
     fb.label(u + 'set')
     b.call('haxe.ds.ObjectMap.set', dair, fb.dyn(fac), fb.dyn(t))
     fb.label(u + 'x')
 
 
 def _first_slot_scores(cx, eqf, score):
-    """Keep the best feasible item per unit in the random shortlist while only slot zero is unlocked.
-
-    checkEquipments filters affordability and unlocks before scoring, but then samples the top N pairs.
-    A second choice for the same unit can win that draw. Leave replacement scoring intact.
-    """
+    """Keep the best feasible item per unit in the shortlist while only slot zero is unlocked."""
     ft = cx.code.types[eqf.type.value].definition
     fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=eqf.type.value)
     b = B(fb)
@@ -956,16 +922,14 @@ def _first_slot_scores(cx, eqf, score):
 
 
 def _gear_slots(cx, new_ids):
-    """The AI scans capacity, but apply checks hasUnlockedSlot. Enter replacement logic at the first locked slot."""
+    """Stop replacement scan at the first locked equipment slot."""
     name = 'logic.faction.Equipments.getMaxSlots'
-    site = _one_site(cx, 'logic.ai.AIController.checkEquipments', name)
-    fn = cx.fn(name)
+    site, fn = _one_site(cx, 'logic.ai.AIController.checkEquipments', name), cx.fn(name)
     ft = cx.code.types[fn.type.value].definition
     fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=fn.type.value)
     b = B(fb)
     capacity = b.call(name, 0, 1)
     guard = fb.try_()
-    # Slot zero has already passed canApply. Count additional contiguous unlocked slots only.
     i = b.const('i32', 1)
     b.loop_head('slot')
     fb.op('JSGte', a=i, b=capacity, offset='done')
@@ -994,11 +958,9 @@ def _drone_only_scores(cx, eqf, score):
     for r in (0, 1, result):
         fb.op('JNull', reg=r, offset='done')
     gdl = _global_map(fb, b, cx, 'gdl')
-    gv = b.call('haxe.ds.ObjectMap.get', gdl, fb.dyn(1))
-    fb.op('JNull', reg=gv, offset='done')
-    b.call('haxe.ds.ObjectMap.remove', gdl, fb.dyn(1))
     mode = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=mode, src=gv)
+    _om_cast(fb, b, gdl, 1, mode, 'done')
+    b.call('haxe.ds.ObjectMap.remove', gdl, fb.dyn(1))
     eq = b.call('ent.Faction.get_equipments', 1)
     fb.op('JNull', reg=eq, offset='done')
     i, s = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
@@ -1010,12 +972,10 @@ def _drone_only_scores(cx, eqf, score):
     fb.op('JNull', reg=item, offset='next')
     uobj = fb.get(item, 'unit')
     fb.op('JNull', reg=uobj, offset='drop')
-    unit = b.cast(fb.get(uobj, 'id'), 'String')
-    gear = b.cast(fb.get(item, 'equipment', 'id'), 'String')
-    fb.op('JNull', reg=unit, offset='drop')
-    fb.op('JNull', reg=gear, offset='drop')
-    used = b.call('logic.faction.Equipments.countCurrentFor', eq, uobj)
-    cap = b.call('logic.faction.Equipments.getMaxSlots', eq, unit)
+    unit, gear = b.cast(fb.get(uobj, 'id'), 'String'), b.cast(fb.get(item, 'equipment', 'id'), 'String')
+    for r_ in (unit, gear):
+        fb.op('JNull', reg=r_, offset='drop')
+    used, cap = b.call('logic.faction.Equipments.countCurrentFor', eq, uobj), b.call('logic.faction.Equipments.getMaxSlots', eq, unit)
     fb.op('Mov', dst=s, src=b.const('i32', 0))
     b.loop_head('sl')
     fb.op('JSGte', a=s, b=cap, offset='sl_d')
@@ -1036,23 +996,81 @@ def _drone_only_scores(cx, eqf, score):
     return fb.build()
 
 
-def build_gear_pick(cx, helpers, armory, new_ids):
+def _get_gear_unit_ok(cx, helpers, vmap, new_ids):
+    """Cached `(ent.Faction, String) -> bool`: True iff `fac` owns/queued >= 1 unit of `uk` (or variant) or `checkRecruit(uk)` is Success/MissingResources."""
+    fid = helpers.get('_gear_unit_ok')
+    if fid is not None:
+        return fid
+    cr = cx.fn('ent.Structure.checkRecruit')
+    crt = cx.code.types[cr.type.value].definition
+    er_names = [c.name.resolve(cx.code) for c in cx.code.types[crt.ret.value].definition.constructs]
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('String')], cx.t('bool'))
+    b = B(fb)
+    zi, res = b.const('i32', 0), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=True)
+    guard = fb.try_()
+    for r_ in (0, 1):
+        fb.op('JNull', reg=r_, offset='end')
+    al = _new_smap(fb, b, cx)
+    for fac_m in vmap.values():
+        for vid, base in fac_m.items():
+            b.call('haxe.ds.StringMap.set', al, fb.string(vid), fb.dyn(fb.string(base)))
+    mb = b.call('ent.Faction.get_mainBase', 0)
+    for is_u in (True, False):
+        u = _uid('gu')
+        if not is_u:
+            fb.op('JNull', reg=mb, offset=u + 'd')
+        arr = b.cast(fb.get(0, 'units', 'array') if is_u else fb.get(mb, 'recruitments', 'array'), 'hl.types.ArrayObj')
+        fb.op('JNull', reg=arr, offset=u + 'd')
+        i = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=i, src=zi)
+        b.loop_head(u)
+        fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=u + 'd')
+        e = b.call('hl.types.ArrayObj.getDyn', arr, i)
+        fb.op('Incr', dst=i)
+        fb.op('JNull', reg=e, offset=u)
+        k = b.cast(fb.get(e, 'kind'), 'String')
+        fb.op('JNull', reg=k, offset=u)
+        fb.op('JEq', a=b.call('String.__compare', k, fb.dyn(1)), b=zi, offset='end')
+        av = b.call('haxe.ds.StringMap.get', al, k)
+        fb.op('JNull', reg=av, offset=u)
+        fb.op('JEq', a=b.call('String.__compare', b.cast(av, 'String'), fb.dyn(1)), b=zi, offset='end')
+        fb.op('JAlways', offset=u)
+        fb.label(u + 'd')
+    fb.op('JNull', reg=mb, offset='no')
+    nulls = [fb.reg(a.value) for a in crt.args[2:]]
+    for nr in nulls:
+        fb.op('Null', dst=nr)
+    rr, ri = fb.reg(crt.ret.value), fb.reg(cx.t('i32'))
+    fb.op('CallN', dst=rr, fun=cr.findex.value, args=[mb, 1] + nulls)
+    fb.op('EnumIndex', dst=ri, value=rr)
+    for nm in ('Success', 'MissingResources'):
+        fb.op('JEq', a=ri, b=b.const('i32', er_names.index(nm)), offset='end')
+    fb.label('no')
+    fb.op('Bool', dst=res, value=False)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    new_ids.add(fid)
+    helpers['_gear_unit_ok'] = fid
+    return fid
+
+
+def build_gear_pick(cx, helpers, armory, new_ids, vmap=None):
     """dgear wrapper on both HScoring.equipments calls in AIController.checkEquipments (see module doc)."""
-    eqf = cx.fn('logic.ai.$HScoring.equipments')
-    ce = cx.fn('logic.ai.AIController.checkEquipments')
-    sites = [op for op in ce.ops if op.op.startswith('Call') and op.df.get('fun') is not None
-             and op.df['fun'].value == eqf.findex.value]
+    guok_fn = _get_gear_unit_ok(cx, helpers, vmap or {}, new_ids)
+    eqf, ce = cx.fn('logic.ai.$HScoring.equipments'), cx.fn('logic.ai.AIController.checkEquipments')
+    sites = [op for op in ce.ops if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == eqf.findex.value]
     if len(sites) != 2:
         raise ValueError(f'dgear: expected 2 equipments calls in checkEquipments, found {len(sites)}')
     ft = cx.code.types[eqf.type.value].definition
     fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=eqf.type.value)
-    b = B(fb)
-    res = fb.reg(ft.ret.value)
-    fb.op('CallN', dst=res, fun=eqf.findex.value, args=[0, 1])  # vanilla, outside the trap
+    b, res = B(fb), fb.reg(ft.ret.value)
+    fb.op('CallN', dst=res, fun=eqf.findex.value, args=[0, 1])
     guard = fb.try_()
-    fb.op('JNull', reg=res, offset='end')
-    fb.op('JNull', reg=0, offset='end')
-    fb.op('JNull', reg=1, offset='end')
+    for r_ in (res, 0, 1):
+        fb.op('JNull', reg=r_, offset='end')
     col = fb.reg(cx.t('i32'))
     fb.op('Call1', dst=col, fun=helpers['dmode'], arg0=1)
     gs = _new_smap(fb, b, cx)  # unit id -> StringMap gear id -> bonus
@@ -1061,16 +1079,14 @@ def build_gear_pick(cx, helpers, armory, new_ids):
         _is_fac(fb, b, cx, 1, fac, nf)
         for s_, sname in enumerate(SETS):
             ns = _uid('gs')
-            cols = (0, 1) if s_ == 0 else (s_ + 1,)
-            for c in cols:
+            for c in ((0, 1) if s_ == 0 else (s_ + 1,)):
                 fb.op('JEq', a=col, b=b.const('i32', c), offset=ns + 'y')
             fb.op('JAlways', offset=ns)
             fb.label(ns + 'y')
             for uid, row in units.items():
                 inner = _new_smap(fb, b, cx)
                 for n_, gid in enumerate(row[sname]):
-                    bonus = GEAR_W + (GEAR_FIRST if n_ == 0 else 0)
-                    b.call('haxe.ds.StringMap.set', inner, fb.string(gid), fb.dyn(b.const('f64', bonus)))
+                    b.call('haxe.ds.StringMap.set', inner, fb.string(gid), fb.dyn(b.const('f64', GEAR_W + (GEAR_FIRST if n_ == 0 else 0))))
                 b.call('haxe.ds.StringMap.set', gs, fb.string(uid), fb.dyn(inner))
             fb.op('JAlways', offset='apply')
             fb.label(ns)
@@ -1078,16 +1094,12 @@ def build_gear_pick(cx, helpers, armory, new_ids):
         fb.label(nf)
     fb.op('JAlways', offset='end')
     fb.label('apply')
-    # anti-air counter swap: one gear on one unit kind while the enemy fields air (AIR_HOLD since the last sighting)
     airk = _new_smap(fb, b, cx)
     for aid in sorted(air_kinds()):
         b.call('haxe.ds.StringMap.set', airk, fb.string(aid), fb.dyn(b.const('i32', 1)))
     _air_check(fb, b, cx, helpers, 1, airk)
-    dav = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dair'), fb.dyn(1))
-    fb.op('JNull', reg=dav, offset='noair')
     daq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=daq, src=dav)
-    fb.op('Sub', dst=daq, a=b.field(_state(fb, b, cx), 'time'), b=daq)
+    _om_age(fb, b, _global_map(fb, b, cx, 'dair'), 1, b.field(_state(fb, b, cx), 'time'), daq, 'noair')
     fb.op('JSGt', a=daq, b=b.const('f64', AIR_HOLD), offset='noair')
     for fac, (uid, gid) in aa_gear(armory).items():
         na_ = _uid('aa')
@@ -1105,18 +1117,21 @@ def build_gear_pick(cx, helpers, armory, new_ids):
         fb.op('JAlways', offset='noair')
         fb.label(na_)
     fb.label('noair')
-    i = fb.reg(cx.t('i32'))
-    sc = fb.reg(cx.t('f64'))
+    i, sc, bf, gok = fb.reg(cx.t('i32')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('bool'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('e')
     fb.op('JSGte', a=i, b=b.field(0, 'length'), offset='end')
     e = b.call('hl.types.ArrayObj.getDyn', 0, i)
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=e, offset='e')
-    uk = b.cast(fb.get(e, 'unit', 'id'), 'String')
-    gk = b.cast(fb.get(e, 'equipment', 'id'), 'String')
-    fb.op('JNull', reg=uk, offset='e')
-    fb.op('JNull', reg=gk, offset='e')
+    uk, gk = b.cast(fb.get(e, 'unit', 'id'), 'String'), b.cast(fb.get(e, 'equipment', 'id'), 'String')
+    for r_ in (uk, gk):
+        fb.op('JNull', reg=r_, offset='e')
+    fb.op('Call2', dst=gok, fun=guok_fn, arg0=1, arg1=uk)
+    fb.op('JTrue', cond=gok, offset='e_ok')
+    b.call('haxe.ds.ObjectMap.remove', res, e)
+    fb.op('JAlways', offset='e')
+    fb.label('e_ok')
     iv = b.call('haxe.ds.StringMap.get', gs, uk)
     fb.op('JNull', reg=iv, offset='e')
     bv = b.call('haxe.ds.StringMap.get', b.cast(iv, 'haxe.ds.StringMap'), gk)
@@ -1126,7 +1141,6 @@ def build_gear_pick(cx, helpers, armory, new_ids):
     fb.op('JNull', reg=ov, offset='e0')
     fb.op('SafeCast', dst=sc, src=ov)
     fb.label('e0')
-    bf = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=bf, src=bv)
     fb.op('Add', dst=sc, a=sc, b=bf)
     b.call('haxe.ds.ObjectMap.set', res, e, fb.dyn(sc))
@@ -1145,24 +1159,19 @@ def build_gear_pick(cx, helpers, armory, new_ids):
 
 
 def build_gear_log(cx, helpers, new_ids):
-    """`gear` log: the Equipments.apply call in checkEquipments (the AI's one gear change per call) is wrapped; logs f,
-    u (unit id), gr (gear id), slot, r (EReason index) after vanilla."""
-    ap = cx.fn('logic.faction.Equipments.apply')
-    ce = cx.fn('logic.ai.AIController.checkEquipments')
-    sites = [op for op in ce.ops if op.op.startswith('Call') and op.df.get('fun') is not None
-             and op.df['fun'].value == ap.findex.value]
+    """`gear` log: wraps `Equipments.apply` in `checkEquipments` to log f, u, gr, slot, r."""
+    ap, ce = cx.fn('logic.faction.Equipments.apply'), cx.fn('logic.ai.AIController.checkEquipments')
+    sites = [op for op in ce.ops if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == ap.findex.value]
     if len(sites) != 1:
         raise ValueError(f'gear: expected 1 Equipments.apply call in checkEquipments, found {len(sites)}')
     ft = cx.code.types[ap.type.value].definition
     fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=ap.type.value)
-    b = B(fb)
-    r = fb.reg(ft.ret.value)
-    fb.op('CallN', dst=r, fun=ap.findex.value, args=[0, 1, 2, 3])  # vanilla, outside the trap
+    b, r = B(fb), fb.reg(ft.ret.value)
+    fb.op('CallN', dst=r, fun=ap.findex.value, args=[0, 1, 2, 3])
     guard = fb.try_()
     ri = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri, value=r)
-    _log_ev(fb, b, cx, helpers, 'gear', [('f', fb.get(0, 'owner', 'kind')), ('u', fb.dyn(1)), ('gr', fb.dyn(2)),
-                                         ('slot', fb.dyn(3)), ('r', fb.dyn(ri))])
+    _log_ev(fb, b, cx, helpers, 'gear', [('f', fb.get(0, 'owner', 'kind')), ('u', fb.dyn(1)), ('gr', fb.dyn(2)), ('slot', fb.dyn(3)), ('r', fb.dyn(ri))])
     fb.end_try(guard)
     fb.op('Ret', ret=r)
     w = fb.build()
@@ -1183,37 +1192,28 @@ def build_gear_gate(cx, helpers, new_ids):
     r = fb.reg(ct.ret.value)
     fb.op('CallN', dst=r, fun=site.df['fun'].value, args=list(range(len(ct.args))))
     guard = fb.try_()
-    one = b.const('i32', 1)
+    one, zero = b.const('i32', 1), b.const('f64', 0)
     fb.op('JNull', reg=1, offset='end')
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('Solari'))), b=b.const('i32', 0), offset='end')
-    ctrl = b.field(0, 'controller')
-    fb.op('JNull', reg=ctrl, offset='end')
-    fac = b.cast(b.field(ctrl, 'owner'), 'ent.Faction')
+    fac = b.cast(fb.get(0, 'controller', 'owner'), 'ent.Faction')
     fb.op('JNull', reg=fac, offset='end')
     vanilla_gate(fb, b, fac, 'end')
-    zero = b.const('f64', 0)
     fb.op('JNull', reg=6, offset='free_d')
-    delta = fb.reg(f64)
+    delta, cost, free, keep, need, after = (fb.reg(f64) for _ in range(6))
     fb.op('Unref', dst=delta, src=6)
     fb.op('JSGte', a=delta, b=zero, offset='free_d')
-    cost = fb.reg(f64)
     fb.op('Sub', dst=cost, a=zero, b=delta)
     _, sol, carry = solari_carry(fb, b, cx, fac)
-    sres = b.call('logic.ai.ResourceManager.getReservedResources', 0, fb.string('Solari'), b.const('i32', -1))
-    free = fb.reg(f64)
-    fb.op('Sub', dst=free, a=sol, b=sres)
-    keep = fb.reg(f64)
+    fb.op('Sub', dst=free, a=sol, b=b.call('logic.ai.ResourceManager.getReservedResources', 0, fb.string('Solari'), b.const('i32', -1)))
     fb.op('Mov', dst=keep, src=b.const('f64', GEAR_PEACE_SOL))
     bks.plan_level_below(fb, b, cx, fac, 2, 'no_bk')
     fb.op('Mov', dst=keep, src=b.const('f64', GEAR_KEEP_SOL))
     fb.label('no_bk')
-    need = fb.reg(f64)
     fb.op('Add', dst=need, a=cost, b=keep)
     gdl = _global_map(fb, b, cx, 'gdl')
     b.call('haxe.ds.ObjectMap.remove', gdl, fb.dyn(fac))
     fb.op('JSLt', a=free, b=need, offset='low')
     fb.op('JSGte', a=r, b=one, offset='end')
-    after = fb.reg(f64)
     fb.op('SDiv', dst=after, a=cost, b=b.const('f64', NEED_DAYS))
     fb.op('Sub', dst=after, a=carry, b=after)
     fb.op('JSLt', a=after, b=zero, offset='low')
@@ -1221,15 +1221,17 @@ def build_gear_gate(cx, helpers, new_ids):
     fb.op('JAlways', offset='end')
     fb.label('low')
     mode = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=mode, src=b.const('i32', 2))  # 2 = free empty unlocked slots only
+    fb.op('Mov', dst=mode, src=b.const('i32', 2))
     fb.op('Mov', dst=r, src=one)
     _is_fac(fb, b, cx, fac, 'Corrino', 'set_gdl')
     fb.op('JSLt', a=sol, b=b.const('f64', GEAR_DRONE_SOL), offset='set_gdl')
     eq = b.call('ent.Faction.get_equipments', fac)
     fb.op('JNull', reg=eq, offset='set_gdl')
-    fb.op('JFalse', cond=b.call('logic.faction.Equipments.canApply', eq, fb.string('C_Drone'),
-                                fb.string('LongCannons'), b.const('i32', 0)), offset='set_gdl')
-    fb.op('Mov', dst=mode, src=b.const('i32', 3))  # 3 = free empty slots or Corrino C_Drone LongCannons
+    fb.op('JFalse', cond=b.call('logic.faction.Equipments.canApply', eq, fb.string('C_Drone'), fb.string('LongCannons'), b.const('i32', 0)), offset='set_gdl')
+    gok = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=gok, fun=_get_gear_unit_ok(cx, helpers, {}, new_ids), arg0=fac, arg1=fb.string('C_Drone'))
+    fb.op('JFalse', cond=gok, offset='set_gdl')
+    fb.op('Mov', dst=mode, src=b.const('i32', 3))
     fb.label('set_gdl')
     b.call('haxe.ds.ObjectMap.set', gdl, fb.dyn(fac), fb.dyn(mode))
     fb.op('JAlways', offset='end')
@@ -1253,11 +1255,11 @@ def build_recruit_prio(cx, helpers, new_ids):
     fb = FB(cx, args, ft.ret.value, fun_type=hr.type.value)
     b = B(fb)
     res = fb.reg(ft.ret.value)
-    fb.op('Call3', dst=res, fun=hr.findex.value, arg0=0, arg1=1, arg2=2)  # vanilla, outside the trap
+    fb.op('Call3', dst=res, fun=hr.findex.value, arg0=0, arg1=1, arg2=2)
     guard = fb.try_()
     fb.op('JTrue', cond=res, offset='end')
-    fb.op('JNull', reg=0, offset='end')
-    fb.op('JNull', reg=1, offset='end')
+    for r_ in (0, 1):
+        fb.op('JNull', reg=r_, offset='end')
     fb.op('JNull', reg=2, offset='chk_fac')
     pi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=pi, src=2)
@@ -1269,8 +1271,7 @@ def build_recruit_prio(cx, helpers, new_ids):
     fb.op('Call1', dst=col, fun=helpers['dmode'], arg0=fac)
     fb.op('JEq', a=col, b=b.const('i32', 2), offset='elev')
     bks.own_base_siege(fb, b, cx, fac, 'elev')
-    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
-    fb.op('JSLt', a=sol, b=b.const('f64', RECRUIT_SAVE_SOL), offset='elev')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)), b=b.const('f64', RECRUIT_SAVE_SOL), offset='elev')
     fb.op('JAlways', offset='end')
     fb.label('elev')
     p3 = fb.reg(args[2])
@@ -1280,7 +1281,7 @@ def build_recruit_prio(cx, helpers, new_ids):
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     wf = fb.build()
-    gate_site(cx, site, wf, new_ids, 0, ('owner',))  # rules/vgate.py
+    gate_site(cx, site, wf, new_ids, 0, ('owner',))
     new_ids.add(wf)
     return {'recruit-prio': 1}
 
@@ -1291,6 +1292,6 @@ def build_doctrine(cx, helpers, new_ids):
     new_ids.add(helpers['dmode'])
     rep = build_unit_pick(cx, helpers, doctrine, new_ids)
     rep.update(build_recruit_prio(cx, helpers, new_ids))
-    rep.update(build_gear_pick(cx, helpers, armory, new_ids))
+    rep.update(build_gear_pick(cx, helpers, armory, new_ids, variants(doctrine)))
     rep.update(build_gear_log(cx, helpers, new_ids))
     return rep

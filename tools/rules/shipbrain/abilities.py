@@ -12,6 +12,7 @@ from rules.shipbrain import (
     SHIP_AF_MOVE_D,
     SHIP_AF_THREAT_R,
     SHIP_MB_STANDOFF,
+    SHIP_REJOIN,
     SHIP_RET_LOCK_MAP,
     SHIP_RET_TTL,
     SHIP_SONG_MAP,
@@ -34,8 +35,13 @@ from rules.shipbrain.survival import (
 CFRIG_AIR_UND_R = 100.0
 SHIP_AA_HUNT_R = 550.0       # Wide AA hunting scan radius (up from 220u)
 CFRIG_FLEE_TTL = 8.0         # s: yield to a recent Flee send even after point arrival
+CFRIG_AA_FLEE_CD = 25.0      # s: post-flee / post-retreat / post-rsloop cooldown before AAEscort re-engages
+CFRIG_AA_SUP_MIN = 0.65      # min supply ratio before AAEscort chases flying targets
+CFRIG_AA_SAFE_R = 180.0      # beyond this distance, require friendly ground screen to dive into an at-war enemy zone
+CFRIG_AA_SCREEN_R = 150.0    # friendly ground screen radius around distant enemy-zone air target
 CFRIG_SOL_FLOOR = 40.0
 CFRIG_ANCHOR_D = 125.0
+CFRIG_STAGE_ANCHOR_D = 30.0  # tighter standoff on own safe Phase-0 staging village (lands shuttles right at front)
 CFRIG_ANCHOR_ARR = 25.0
 CFRIG_ANCHOR_THREAT_R = 75.0  # Unsafe enemy army radius around mobile Airfield anchor point
 CFRIG_SHUTTLE_HP = 0.55      # Min HP ratio for friendly ground unit ready to shuttle
@@ -49,6 +55,7 @@ CFRIG_ESCORT_HOLD_R = 75.0   # Fly to escort cluster when dist(ae, cluster) > 75
 CFRIG_ESCORT_MB_R = 100.0    # Do not escort into cluster within 100u of enemy MainBase guns
 CFRIG_ESCORT_CD = 6.0        # s: throttle escort Move commands
 SHP_AFDT_MAP = 'shpafdt'     # army -> game time C_Frigate_Deployed initially deployed (for 30s min hold)
+SHP_FCD_MAP = 'shpfcd'       # army -> last game time ship was fleeing/retreating (survives fmsent arrival cleanup)
 HFRIG_DECI_R = 25.0
 HFRIG_PART_HP = 0.55
 AFRIG_PICK_R = 45.0
@@ -95,11 +102,13 @@ def _build_camp_active(cx, new_ids):
     return _cached_fn(cx, '_ship_camp_active', new_ids, _build)
 
 
-def _build_af_front(cx, new_ids):
+def _build_af_front(cx, helpers, new_ids):
     """Cached standalone HL helper: `(fac: ent.Faction) -> ent.Entity`.
     Returns an active front needing a mobile Airfield:
     1) Live `CAMP_BASE` in Phase 1 (muster) or Phase 2 (go), OR
-    2) Target entity/structure of an active Military/Defense order (with >= 1 assigned unit)
+    2) Phase 0 (`PLAN_LEVEL >= 2` and `FOOT_REACH == False`) safe forward owned staging village (`bks.STAGING`)
+       more than `SHIP_AF_MIN_D` (160u) from existing owned Airfields/MainBases with zero hostile threat, OR
+    3) Target entity/structure of an active Military/Defense order (with >= 1 assigned unit)
        more than `SHIP_AF_MIN_D` (160u) from existing owned Airfields/MainBases."""
     def _build():
         af_fn = _build_own_af_dist(cx, new_ids)
@@ -117,9 +126,32 @@ def _build_af_front(cx, new_ids):
         fb.op('JNull', reg=ph, offset='try_ord')
         phi = fb.reg(cx.t('i32'))
         fb.op('SafeCast', dst=phi, src=ph)
+        fb.op('JEq', a=phi, b=b.const('i32', 0), offset='try_p0')
         fb.op('JSLt', a=phi, b=b.const('i32', 1), offset='try_ord')
         fb.op('JSGt', a=phi, b=b.const('i32', 2), offset='try_ord')
         fb.op('Mov', dst=out, src=be)
+        fb.op('JAlways', offset='end')
+
+        fb.label('try_p0')
+        bks.plan_level_below(fb, b, cx, 0, 2, 'try_ord')
+        bks.foot_reach(fb, b, cx, 0, 'p0_norch')
+        fb.op('JAlways', offset='try_ord')
+        fb.label('p0_norch')
+        stgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STAGING), fb.dyn(0))
+        fb.op('JNull', reg=stgv, offset='try_ord')
+        stgs = b.as_a(stgv, 'ent.Structure', 'try_ord')
+        fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', stgs), offset='try_ord')
+        stge = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=stge, src=stgs)
+        fb.op('JTrue', cond=b.call('ent.Entity.isDead', stge), offset='try_ord')
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', stge), b=0, offset='try_ord')
+        p0d = fb.reg(cx.t('f64'))
+        fb.op('Call2', dst=p0d, fun=af_fn, arg0=0, arg1=stge)
+        fb.op('JSLte', a=p0d, b=b.const('f64', SHIP_AF_MIN_D), offset='try_ord')
+        p0th = fb.reg(cx.t('f64'))
+        fb.op('Call3', dst=p0th, fun=helpers['threat'], arg0=0, arg1=stge, arg2=b.const('f64', CFRIG_ANCHOR_THREAT_R))
+        fb.op('JSGt', a=p0th, b=b.const('f64', 0), offset='try_ord')
+        fb.op('Mov', dst=out, src=stge)
         fb.op('JAlways', offset='end')
 
         fb.label('try_ord')
@@ -306,9 +338,11 @@ def _build_pt_threat(cx, new_ids):
 def _build_cfrig_aa_target(cx, new_ids):
     """Cached standalone HL helper: `(fac: ent.Faction, u: ent.Army, radius: f64) -> ent.Army`.
     Returns nearest visible at-war flying unit within `radius` of `u` that `can_hit_target`
-    (ignoreRange=true) allows and that is NOT within `SHIP_MB_STANDOFF` (95u) of an enemy MainBase."""
+    (ignoreRange=true) allows, is NOT within `SHIP_MB_STANDOFF` (95u) of an enemy MainBase, and when beyond
+    `CFRIG_AA_SAFE_R` (180u) inside an at-war enemy zone has >= 1 friendly ground unit within `CFRIG_AA_SCREEN_R`."""
     def _build():
         emb_fn = _build_enemy_mb_near(cx, new_ids)
+        gscr_fn = _build_ground_screen(cx, new_ids)
         fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('f64')], cx.t('ent.Army'))
         b = B(fb)
         best = fb.reg(cx.t('ent.Army'))
@@ -321,10 +355,13 @@ def _build_cfrig_aa_target(cx, new_ids):
         fb.op('JNull', reg=armies, offset='end')
         ue = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=ue, src=1)
-        i = fb.reg(cx.t('i32'))
+        i, gs = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
         best_d, d = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
         fb.op('Mov', dst=best_d, src=2)
         r_mb = b.const('f64', SHIP_MB_STANDOFF)
+        r_safe = b.const('f64', CFRIG_AA_SAFE_R)
+        r_scr = b.const('f64', CFRIG_AA_SCREEN_R)
+        zi = b.const('i32', 0)
         emb = fb.reg(cx.t('ent.Structure'))
         xe = fb.reg(cx.t('ent.Entity'))
         x = _hostile_army_loop(fb, b, st, 0, armies, b.field(armies, 'length'), i, 'loop', 'end', xe)
@@ -334,6 +371,16 @@ def _build_cfrig_aa_target(cx, new_ids):
         can_hit_target(fb, b, cx, 1, xe, 'loop')
         fb.op('Call3', dst=emb, fun=emb_fn, arg0=0, arg1=xe, arg2=r_mb)
         fb.op('JNotNull', reg=emb, offset='loop')
+        fb.op('JSLte', a=d, b=r_safe, offset='aa_ok')
+        xz = b.call('ent.Entity.get_zone', xe)
+        fb.op('JNull', reg=xz, offset='aa_ok')
+        xzo = b.field(xz, 'owner')
+        fb.op('JNull', reg=xzo, offset='aa_ok')
+        fb.op('JEq', a=xzo, b=0, offset='aa_ok')
+        fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, xzo), offset='aa_ok')
+        fb.op('Call3', dst=gs, fun=gscr_fn, arg0=0, arg1=xe, arg2=r_scr)
+        fb.op('JSLte', a=gs, b=zi, offset='loop')
+        fb.label('aa_ok')
         fb.op('Mov', dst=best_d, src=d)
         fb.op('Mov', dst=best, src=x)
         fb.op('JAlways', offset='loop')
@@ -410,7 +457,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
     def _build():
         air_fn = _build_nearest_hostile_air(cx, new_ids)
         aa_tgt_fn = _build_cfrig_aa_target(cx, new_ids)
-        af_front_fn = _build_af_front(cx, new_ids)
+        af_front_fn = _build_af_front(cx, helpers, new_ids)
         camp_fn = _build_camp_active(cx, new_ids)
         shuttle_fn = _build_ready_shuttle(cx, new_ids)
         af_fn = _build_own_af_dist(cx, new_ids)
@@ -429,15 +476,28 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.op('Mov', dst=ae, src=1)
         f64 = cx.t('f64')
         age = fb.reg(f64)
-        # A long retreat can still own the ship after the last send ages out.
+        fcd_map = _global_map(fb, b, cx, SHP_FCD_MAP)
+        # A long retreat can still own the ship after the last send ages out; stamp `shpfcd` so arrival cleanup
+        # clearing `fmsent` cannot re-trigger AAEscort on the next tick.
         _age(fb, b, cx, _global_map(fb, b, cx, SHIP_RET_LOCK_MAP), ae, 2, 'chk_fms', dst=age)
-        fb.op('JSLt', a=age, b=b.const('f64', SHIP_RET_TTL), offset='end')
+        fb.op('JSLt', a=age, b=b.const('f64', SHIP_RET_TTL), offset='stamp_flee')
         fb.label('chk_fms')
         _age(fb, b, cx, _global_map(fb, b, cx, 'fmsent'), ae, 2, 'chk_fmt', dst=age)
-        fb.op('JSLt', a=age, b=b.const('f64', CFRIG_FLEE_TTL), offset='end')
+        fb.op('JSLt', a=age, b=b.const('f64', CFRIG_FLEE_TTL), offset='stamp_flee')
         fb.label('chk_fmt')
-        flee_owned(fb, b, cx, 1, 2, 'guards_ok')
+        flee_owned(fb, b, cx, 1, 2, 'chk_rs')
+        fb.label('stamp_flee')
+        b.call('haxe.ds.ObjectMap.set', fcd_map, fb.dyn(ae), fb.dyn(2))
         fb.op('JAlways', offset='end')
+        fb.label('chk_rs')
+        # Never pull a C_Frigate out of an active Resupply order (lets it finish healing & refilling).
+        ord_r = fb.reg(cx.t('logic.ai.AIOrder'))
+        oix = fb.reg(cx.t('i32'))
+        _order_of(fb, b, cx, 0, ae, ord_r, 'guards_ok')
+        ot = b.field(ord_r, 'type')
+        fb.op('JNull', reg=ot, offset='guards_ok')
+        fb.op('EnumIndex', dst=oix, value=ot)
+        fb.op('JEq', a=oix, b=b.const('i32', RESUPPLY), offset='end')
         fb.label('guards_ok')
 
         af_map = _global_map(fb, b, cx, SHIP_AF_LOCK_MAP)
@@ -495,8 +555,21 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         _log_ev(fb, b, cx, helpers, 'shipaf', [('f', fb.get(0, 'kind')), ('u', ae), ('act', 'undeploy'), ('why', why)])
         fb.op('JAlways', offset='end')
 
-        # Mobile C_Frigate: 1) Wide AA hunting (550u), 2) Demand-gated Airfield deploy, 3) Ground-army escort
+        # Mobile C_Frigate: 1) Wide AA hunting (550u, gated on healthy HP/supply & flee cooldown),
+        # 2) Demand-gated Airfield deploy, 3) Ground-army escort
         fb.label('mobile')
+        fb.op('JSLt', a=hp, b=_ratio(fb, b, SHIP_REJOIN), offset='try_af')
+        fb.op('JFalse', cond=b.call('ent.Army.hasSupply', 1), offset='aa_sup_ok')
+        aa_ms = b.call('ent.Army.get_maxSupply', 1)
+        fb.op('JSLte', a=aa_ms, b=zero, offset='aa_sup_ok')
+        aa_sr = fb.reg(f64)
+        fb.op('SDiv', dst=aa_sr, a=b.call('ent.Army.get_supply', 1), b=aa_ms)
+        fb.op('JSLt', a=aa_sr, b=_ratio(fb, b, CFRIG_AA_SUP_MIN), offset='try_af')
+        fb.label('aa_sup_ok')
+        for cd_m, cd_lbl in ((SHP_FCD_MAP, 'aa_cd1'), ('fled', 'aa_cd2'), ('rsq', 'aa_cd3')):
+            _age(fb, b, cx, _global_map(fb, b, cx, cd_m), ae, 2, cd_lbl, dst=age)
+            fb.op('JSLt', a=age, b=b.const('f64', CFRIG_AA_FLEE_CD), offset='try_af')
+            fb.label(cd_lbl)
         fb.op('Call3', dst=air_t, fun=aa_tgt_fn, arg0=0, arg1=1, arg2=b.const('f64', SHIP_AA_HUNT_R))
         fb.op('JNull', reg=air_t, offset='try_af')
         aire = fb.reg(cx.t('ent.Entity'))
@@ -538,9 +611,14 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.op('Mov', dst=dd, src=b.call('hxd.$Math.sqrt', dd))
         fb.op('SDiv', dst=dx, a=dx, b=dd)
         fb.op('SDiv', dst=dy, a=dy, b=dd)
-        fb.op('Mul', dst=ax, a=dx, b=b.const('f64', CFRIG_ANCHOR_D))
+        anc_d = fb.reg(f64)
+        fb.op('Mov', dst=anc_d, src=b.const('f64', CFRIG_ANCHOR_D))
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', front), b=0, offset='anc_d_ok')
+        fb.op('Mov', dst=anc_d, src=b.const('f64', CFRIG_STAGE_ANCHOR_D))
+        fb.label('anc_d_ok')
+        fb.op('Mul', dst=ax, a=dx, b=anc_d)
         fb.op('Add', dst=ax, a=b.field(front, 'posx'), b=ax)
-        fb.op('Mul', dst=ay, a=dy, b=b.const('f64', CFRIG_ANCHOR_D))
+        fb.op('Mul', dst=ay, a=dy, b=anc_d)
         fb.op('Add', dst=ay, a=b.field(front, 'posy'), b=ay)
         # Anchor safety: refuse if hostile armies within 75u or enemy MainBase within 100u of (ax, ay)
         fb.op('Call4', dst=ok, fun=pt_th_fn, arg0=0, arg1=ax, arg2=ay, arg3=b.const('f64', CFRIG_ANCHOR_THREAT_R))

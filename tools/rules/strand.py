@@ -977,3 +977,148 @@ def build_shuttle_hold(cx, helpers, new_ids):
     gate_site(cx, np_op, w_np, new_ids, 0, ('orders', 'controller', 'owner'))
     new_ids.add(w_np)
     return {'shuttle-hold': 1}
+
+
+RESUP_INV_HP = 0.70   # units in Resupply below this lifeRatio are never stolen by Investigate
+RESUP_INV_SUP = 0.65  # units in Resupply below this supply share are never stolen by Investigate
+
+
+def _get_resup_healing_fn(cx, new_ids):
+    """Cached HL helper `(ent.Faction, ent.Army) -> bool`: True iff army `a` is currently in an active `Resupply`
+    order and still below healthy HP (`RESUP_INV_HP`) or supply (`RESUP_INV_SUP`), so `Investigate` will not strip it."""
+    fid = cx.__dict__.get('_aimod_resup_heal')
+    if fid is not None:
+        new_ids.add(fid)
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=1)
+    ord_r = fb.reg(cx.t('logic.ai.AIOrder'))
+    oix = fb.reg(cx.t('i32'))
+    _order_of(fb, b, cx, 0, ae, ord_r, 'end')
+    ot = b.field(ord_r, 'type')
+    fb.op('JNull', reg=ot, offset='end')
+    fb.op('EnumIndex', dst=oix, value=ot)
+    fb.op('JNotEq', a=oix, b=b.const('i32', RESUPPLY), offset='end')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ae), b=_ratio(fb, b, RESUP_INV_HP), offset='yes')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', 1), offset='end')
+    ms = b.call('ent.Army.get_maxSupply', 1)
+    fb.op('JSLte', a=ms, b=b.const('f64', 0), offset='end')
+    sr = fb.reg(cx.t('f64'))
+    fb.op('SDiv', dst=sr, a=b.call('ent.Army.get_supply', 1), b=ms)
+    fb.op('JSGte', a=sr, b=_ratio(fb, b, RESUP_INV_SUP), offset='end')
+    fb.label('yes')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_aimod_resup_heal'] = fid
+    new_ids.add(fid)
+    return fid
+
+
+def _inv_resup_getunits_wrapper(cx, helpers, ft, fun_type, inner, rh_fn):
+    """Wrap `Spying.checkInvestigateVillages`'s `AIUnits.getUnits` call to drop armies actively refilling/healing in
+    `Resupply` so vanilla immediately picks the next healthy unit instead of stealing from `Resupply(1,1)`."""
+    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=fun_type)
+    b = B(fb)
+    res = fb.reg(ft.ret.value)
+    fb.op('Call2', dst=res, fun=inner, arg0=0, arg1=1)
+    guard = fb.try_()
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    fb.op('JNull', reg=res, offset='end')
+    ctrl = b.field(0, 'controller')
+    fb.op('JNull', reg=ctrl, offset='end')
+    fac = b.field(ctrl, 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    i, hit = fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=i, src=b.field(res, 'length'))
+    b.loop_head('rl')
+    fb.op('JSLte', a=i, b=zi, offset='end')
+    fb.op('Sub', dst=i, a=i, b=one)
+    a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', 'rl')
+    fb.op('Call2', dst=hit, fun=rh_fn, arg0=fac, arg1=a)
+    fb.op('JFalse', cond=hit, offset='rl')
+    b.call('hl.types.ArrayObj.splice', res, i, one)
+    _throttle(fb, b, cx, 'invrs', a, 15, 'rl')
+    _log_ev(fb, b, cx, helpers, 'invrs', [('f', fb.get(fac, 'kind')), ('a', a), ('src', 'pick')])
+    fb.op('JAlways', offset='rl')
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def build_inv_resup_add(cx, helpers, new_ids, inv_i):
+    """Wrap `AIOrders.addOrder` at every `Investigate` dispatch site (both vanilla `Spying.checkInvestigateVillages`
+    and `opsbrain/assassin.py:_build_inv_dispatch`): strip armies actively refilling/healing in `Resupply`."""
+    add = cx.fn('logic.ai.AIOrders.addOrder')
+    ids = {add.findex.value, helpers.get('addOrder', add.findex.value)}
+    otype_t = cx.t('logic.ai.AIOrderType')
+    rh_fn = _get_resup_healing_fn(cx, new_ids)
+    at = cx.code.types[add.type.value].definition
+    callers = [cx.fn('logic.ai.Spying.checkInvestigateVillages')]
+    for f in cx.code.functions:
+        if f.findex.value in new_ids and any(
+            op.op == 'MakeEnum' and f.regs[op.df['dst'].value].value == otype_t and op.df['construct'].value == inv_i
+            for op in f.ops
+        ):
+            callers.append(f)
+    wrappers, n = {}, 0
+    for fn in callers:
+        for op in fn.ops:
+            if not (op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value in ids):
+                continue
+            inner = op.df['fun'].value
+            if inner not in wrappers:
+                fb = FB(cx, [a.value for a in at.args], at.ret.value, fun_type=add.type.value)
+                b = B(fb)
+                res = fb.reg(at.ret.value)
+                fb.op('Null', dst=res)
+                skip = fb.reg(cx.t('bool'))
+                fb.op('Bool', dst=skip, value=False)
+                guard = fb.try_()
+                zi, one = b.const('i32', 0), b.const('i32', 1)
+                fb.op('JNull', reg=1, offset='go')
+                ix = fb.reg(cx.t('i32'))
+                fb.op('EnumIndex', dst=ix, value=1)
+                fb.op('JNotEq', a=ix, b=b.const('i32', inv_i), offset='go')
+                fb.op('JNull', reg=3, offset='go')
+                ctrl = b.field(0, 'controller')
+                fb.op('JNull', reg=ctrl, offset='go')
+                fac = b.field(ctrl, 'owner')
+                fb.op('JNull', reg=fac, offset='go')
+                i, hit = fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
+                fb.op('Mov', dst=i, src=b.field(3, 'length'))
+                b.loop_head('al')
+                fb.op('JSLte', a=i, b=zi, offset='ad')
+                fb.op('Sub', dst=i, a=i, b=one)
+                a = b.as_a(b.call('hl.types.ArrayObj.getDyn', 3, i), 'ent.Army', 'al')
+                fb.op('Call2', dst=hit, fun=rh_fn, arg0=fac, arg1=a)
+                fb.op('JFalse', cond=hit, offset='al')
+                b.call('hl.types.ArrayObj.splice', 3, i, one)
+                _throttle(fb, b, cx, 'invrs', a, 15, 'al')
+                _log_ev(fb, b, cx, helpers, 'invrs', [('f', fb.get(fac, 'kind')), ('a', a), ('src', 'add')])
+                fb.op('JAlways', offset='al')
+                fb.label('ad')
+                fb.op('JSGt', a=b.field(3, 'length'), b=zi, offset='go')
+                fb.op('Bool', dst=skip, value=True)
+                fb.label('go')
+                fb.end_try(guard)
+                fb.op('JTrue', cond=skip, offset='end')
+                fb.op('CallN', dst=res, fun=inner, args=list(range(len(at.args))))
+                fb.label('end')
+                fb.op('Ret', ret=res)
+                w = fb.build()
+                new_ids.add(w)
+                wrappers[inner] = w
+            gate_site(cx, op, wrappers[inner], new_ids, 0, ('controller', 'owner'))
+            n += 1
+    return {'inv-resup-guard': n}

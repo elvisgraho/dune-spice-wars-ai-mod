@@ -45,15 +45,18 @@ faction -> String. Absent while the market is closed or the faction has no main 
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.chbudget import available_cash, block_cost, require_economy, winning_lot
-from rules.opsbrain.asnrace import ASN_START_SOLARI, mission_present
+from rules.opsbrain.asnrace import ASN_START_INTEL, ASN_START_SOLARI, mission_present
 from rules.opsbrain.designate import KIT_DUE_T
 from rules.solcarry import solari_carry
 from rules.vgate import vanilla_gate
 from rules.chstake import (
-    CH_COOLDOWN_D, LINE_1_FRAC, WIN_FRAC,
-    active_l2_camp, bonus_line_index, bonus_shortfall, bonus_shortfall_for, corrino_stake_exempt,
+    CH_BLOCK_EARLY_D, CH_BLOCK_EARLY_SH, CH_BLOCK_EARLY_SOL, CH_COOLDOWN_D, LINE_1_FRAC, WIN_FRAC,
+    active_l2_camp, block_price_ceil, bonus_line_index, bonus_shortfall, bonus_shortfall_for, corrino_stake_exempt,
     hoard_target, null_arg as _null_arg, path_check, plan_stamp, run_cost,
 )
+
+CH_WAR_CP_MIN = 10.0   # min CP replacement buffer in war reserve (prices max(cp_free, 10) * 20 instead of full CP cap)
+CH_ASN_SOL_INTEL = ASN_START_INTEL * 0.7  # Intel threshold (350) before reserving ASN_START_SOLARI in `wr`
 
 CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
 CH_STAKE_FLOOR = 1000  # base min (sol - sres - lot_cost) kept after voluntary `stake` buy at soln <= 0 (prevents draining into solgate)
@@ -239,7 +242,6 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     ldr, cand = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
     dl, cdl, bkn, cbkn = (fb.reg(f64) for _ in range(4))
     bpx = qb  # single-lot settlement is at the current quote
-    fb.op('JSGt', a=bpx, b=b.const('f64', CH_BLOCK_PX), offset=nbk)
     bi = fb.reg(i32)
     lsh, csh = fb.reg(f64), fb.reg(f64)
     fb.op('Null', dst=ldr)
@@ -250,6 +252,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     finm = _global_map(fb, b, cx, CH_FINISH)
     blkm = _global_map(fb, b, cx, CH_BLOCK)
     c_bkd, c_emsh = b.const('f64', CH_BLOCK_D), _ratio(fb, b, CH_BLOCK_EMERG_SH)
+    c_ersh = _ratio(fb, b, CH_BLOCK_EARLY_SH)
     bkl_h, bkl_d = _uid('chblh'), _uid('chbld')
     fb.op('Mov', dst=bi, src=zi)
     b.loop_head(bkl_h)
@@ -269,7 +272,11 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     _map_val(fb, b, cx, finm, cand, bkl_h, dst=cdl)
     bkl_ok = _uid('chbko')
     fb.op('JSLte', a=cdl, b=c_bkd, offset=bkl_ok)
-    fb.op('JSLt', a=csh, b=c_emsh, offset=bkl_h)
+    fb.op('JSGte', a=csh, b=c_emsh, offset=bkl_ok)
+    fb.op('JSLt', a=csh, b=c_ersh, offset=bkl_h)
+    crt_v = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(cand))
+    fb.op('JNull', reg=crt_v, offset=bkl_h)
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(crt_v, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=bkl_h)
     fb.label(bkl_ok)
     _map_val(fb, b, cx, blkm, cand, bkl_h, dst=cbkn)
     fb.op('JSLte', a=cbkn, b=zero, offset=bkl_h)
@@ -281,6 +288,8 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JAlways', offset=bkl_h)
     fb.label(bkl_d)
     fb.op('JNull', reg=ldr, offset=nbk)
+    bceil, ldn, crit_now = block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, CH_BLOCK_EMERG_SH, CH_BLOCK_EMERG_D)
+    fb.op('JSGt', a=bpx, b=bceil, offset=nbk)
     # Army CP utilization for war/rebuild and low-net emergency `block` guards (cp_used = cp_cap - cp_free vs 0.85 * cp_cap).
     b_cp_cap, b_cp_free, b_cp_used, b_cp_bar = (fb.reg(f64) for _ in range(4))
     fb.op('Mov', dst=b_cp_cap, src=b.call('ent.Faction.getCachedResProd', x, b.const('i32', RES_CP)))
@@ -324,6 +333,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mul', dst=blc, a=blc, b=_ratio(fb, b, CH_BLOCK_FEAS))
     fb.op('JSGte', a=bcap, b=blc, offset=bf_ok)
     bf_em, bf_em_ec, bf_em_chk, bf_em_no = _uid('chbe'), _uid('chbee'), _uid('chbec'), _uid('chben')
+    fb.op('JTrue', cond=crit_now, offset=bf_em_ec)  # rival can win within open + 20: never gate out by war/CP floor
     fb.op('JSGte', a=lsh, b=c_emsh, offset=bf_em)
     fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_EMERG_D), offset=bf_em_no)
     fb.label(bf_em)
@@ -344,18 +354,36 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(bf_em_chk)
     fb.op('JSGte', a=free, b=bml, offset=bf_ok)
     fb.label(bf_em_no)
+    # Earlier `block` against confirmed CHOAM-route leaders (`bkrt == 'choam'`): engage at >= 28% or <= 45d while
+    # prices are still <= CH_BLOCK_PX, economy is positive with >= CH_BLOCK_EARLY_SOL free, and army CP is healthy.
+    bf_er_ok, bf_er_no = _uid('chbero'), _uid('chbern')
+    lrt_v = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(ldr))
+    fb.op('JNull', reg=lrt_v, offset=bf_er_no)
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(lrt_v, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=bf_er_no)
+    fb.op('JSGt', a=bpx, b=b.const('f64', CH_BLOCK_PX), offset=bf_er_no)
+    fb.op('JSGte', a=lsh, b=c_ersh, offset=bf_er_ok)
+    fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_EARLY_D), offset=bf_er_no)
+    fb.label(bf_er_ok)
+    fb.op('JSLte', a=net, b=zero, offset=bf_er_no)
+    fb.op('JSLt', a=free, b=b.const('f64', CH_BLOCK_EARLY_SOL), offset=bf_er_no)
+    fb.op('JSLt', a=b_cp_used, b=b_cp_bar, offset=bf_er_no)
+    fb.op('ToSFloat', dst=bml, src=b.field(market, 'openShares'))
+    fb.op('JSLt', a=bml, b=one, offset=bf_er_no)
+    fb.op('Mul', dst=bml, a=bpx, b=lot_f)
+    fb.op('Add', dst=bml, a=bml, b=c_ksol)
+    fb.op('JSGte', a=free, b=bml, offset=bf_ok)
+    fb.label(bf_er_no)
     fb.op('Mul', dst=bml, a=bpx, b=b.const('f64', CH_BLOCK_MIN_LOTS * CH_BUY_LOT))
     fb.op('JSLt', a=free, b=bml, offset=nbk)
     fb.op('JSGte', a=free, b=b.const('f64', CH_BLOCK_WARCHEST), offset=bf_ok)
     fb.op('JSGte', a=dl, b=b.const('f64', CH_BLOCK_IMMINENT_D), offset=nbk)
-    ldn = bonus_shortfall(fb, b, cx, b.call('ent.Faction.getResource', ldr, b.const('i32', RES_SHARE)), tot, *WIN_FRAC)
     fb.op('JSLte', a=ldn, b=zero, offset=nbk)
     fb.op('Mov', dst=ldc, src=block_cost(fb, b, cx, ldn, tot, qb))
     fb.op('JSLt', a=bcap, b=ldc, offset=nbk)
     fb.label(bf_ok)
-    # Any active military plan (`PLAN_LEVEL >= 1`: disrupt / intervene, including Phase 0 rebuilds): never starve army
-    # recruitment, Base #2, or ops for incremental `block` shares while Solari < b_war_sol or CP utilization < 85%.
+    # Any active military plan (`PLAN_LEVEL >= 1`): guard Solari/CP unless rival is at immediate next-click win (`crit_now`).
     bkw_ok = _uid('chbkw')
+    fb.op('JTrue', cond=crit_now, offset=bkw_ok)
     bks.plan_level_below(fb, b, cx, x, 1, bkw_ok)
     fb.op('JSLt', a=sol, b=b_war_sol, offset=nbk)
     fb.op('JSLt', a=b_cp_used, b=b_cp_bar, offset=nbk)
@@ -370,7 +398,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JSLte', a=bkn, b=tgt, offset=bkt)
     fb.op('Mov', dst=tgt, src=bkn)
     fb.label(bkt)
-    fb.op('Mov', dst=ceil, src=b.const('f64', CH_BLOCK_PX))
+    fb.op('Mov', dst=ceil, src=bceil)
     fb.op('Mov', dst=mode, src=fb.string('block'))
     fb.label(nbk)
     # ---- the war's own Solari first (plain stake only; why `war`): the kit, the command-point refill and the deficit carried to the
@@ -425,9 +453,12 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(nkit)
     wcp = fb.reg(f64)
     fb.op('Mov', dst=wcp, src=zero)
-    ncp = _uid('chwcp')
+    ncp, ncp_f = _uid('chwcp'), _uid('chwcf')
     fb.op('JTrue', cond=vol_p0, offset=ncp)
-    fb.op('Mov', dst=wcp, src=b.call('ent.Faction.getCachedResProd', x, b.const('i32', RES_CP)))
+    fb.op('Mov', dst=wcp, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_CP)))
+    fb.op('JSGte', a=wcp, b=b.const('f64', CH_WAR_CP_MIN), offset=ncp_f)
+    fb.op('Mov', dst=wcp, src=b.const('f64', CH_WAR_CP_MIN))
+    fb.label(ncp_f)
     fb.op('Mul', dst=wcp, a=wcp, b=b.const('f64', CH_WAR_CP_SOL))
     fb.op('Add', dst=wr, a=wr, b=wcp)
     fb.label(ncp)
@@ -441,8 +472,10 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Add', dst=wr, a=wr, b=wcp)
     fb.label(wdn)
     fb.label(wasn)
-    # assassination start Solari (stake mode only): reserve ASN_START_SOLARI while ASN_TARGET is set and Assassination is not paid
+    # assassination start Solari (stake mode only): reserve ASN_START_SOLARI only once Intel is close to starting (>= 350)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(x)), offset=nwr)
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', x, b.const('i32', RES_INTEL)),
+          b=b.const('f64', CH_ASN_SOL_INTEL), offset=nwr)
     wspm = b.call('ent.Faction.get_spyManager', x)
     wsp_n = _uid('chws')
     fb.op('JNull', reg=wspm, offset=wsp_n)

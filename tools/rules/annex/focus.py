@@ -47,10 +47,14 @@ AFOC_COR1_K = 0.75     # min score ratio for a non-spice, non-1-hop counted slot
 
 def _heg_urgent(fb, b, cx, fac):
     """bool register = True when `fac` is genuinely close to a Hegemony finish (own Hegemony >= AFOC_HEG_MIN or
-    Hegemony ETA `bkdh` <= AFOC_HEG_FIN days). Gates `why: heg` / `hi=1` overrides off mid-game Annex choices."""
+    Hegemony ETA `bkdh` <= AFOC_HEG_FIN days), and NOT in a level-2 intervene campaign lacking a foothold
+    (`PLAN_LEVEL >= 2` with `FOOT_REACH == False`). Gates `why: heg` / `hi=1` overrides off mid-game Annex choices."""
     ok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ok, value=False)
-    yes, done = _uid('afhy'), _uid('afhd')
+    yes, done, n_camp = _uid('afhy'), _uid('afhd'), _uid('afhc')
+    bks.plan_level_below(fb, b, cx, fac, 2, n_camp)
+    bks.foot_reach(fb, b, cx, fac, done)
+    fb.label(n_camp)
     hv = b.call('ent.Faction.getResource', fac, b.const('i32', RES_HEGEMONY))
     fb.op('JSGte', a=hv, b=b.const('f64', AFOC_HEG_MIN), offset=yes)
     fv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_HEG), fb.dyn(fac))
@@ -283,10 +287,22 @@ def build_annex_focus(cx, helpers, new_ids):
         fb.op('JAlways', offset='choose')
         fb.label(nk)
     route_objective(fb, b, cx, 1, 'end')   # objective gone: no refresh, the record lapses
-    b.put(fx, 'exp', _plus(fb, b, cx, now, AFOC_TTL))
-    # a focus chosen by vanilla's score (sl 0) gives way to a counted village that has appeared since: choose looks
+    # Drop any active `why: heg` (`sl > 0`, `hi = 1`) focus while a level-2 intervene campaign lacks a foothold
+    # (`PLAN_LEVEL >= 2` and `FOOT_REACH == False`) so rear-corner focuses cannot steal Authority from footholds.
     sl0 = fb.reg(cx.t('i32'))
     fb.op('DynGet', dst=sl0, obj=fx, field=cx.s('sl'))
+    fb.op('JSLte', a=sl0, b=zero, offset='af_kref')
+    bks.plan_level_below(fb, b, cx, 1, 2, 'af_kref')
+    bks.foot_reach(fb, b, cx, 1, 'af_kdrp')
+    fb.op('JAlways', offset='af_kref')
+    fb.label('af_kdrp')
+    b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
+    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'camp'),
+                                           ('sl', sl0), ('tgt', tgt)])
+    fb.op('JAlways', offset='end')
+    fb.label('af_kref')
+    b.put(fx, 'exp', _plus(fb, b, cx, now, AFOC_TTL))
+    # a focus chosen by vanilla's score (sl 0) gives way to a counted village that has appeared since: choose looks
     fb.op('JSGt', a=sl0, b=zero, offset='end')
     fb.op('Mov', dst=swap, src=b.const('i32', 1))
     fb.op('Mov', dst=otgt, src=tgt)
@@ -294,6 +310,11 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('JAlways', offset='choose')
     fb.label('choose')
     route_objective(fb, b, cx, 1, 'end')
+    # During Phase-0 `intervene` without foothold reach (`PLAN_LEVEL >= 2` & `FOOT_REACH == False`), do not set a
+    # rear-village `afocus` that would hold/burn Authority needed by the campaign's foothold chain.
+    bks.plan_level_below(fb, b, cx, 1, 2, 'af_chok')
+    bks.foot_reach(fb, b, cx, 1, 'end')
+    fb.label('af_chok')
     fb.op('Null', dst=best)   # nothing carries over from the `mine` scan: a village just dropped must not be picked again
     fb.op('Mov', dst=cnt, src=b.const('f64', 0))
     fb.op('Mov', dst=bs, src=b.const('f64', 0))

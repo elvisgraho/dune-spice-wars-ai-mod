@@ -1,26 +1,10 @@
-"""Smart Landsraad voting tier system and 0-Influence free-vote reallocator (split from rules/council.py, the 1,300-line
-limit). Four public emitters, backed by standalone cached HL helper functions so `build_council_vote`'s stack frame stays
-well below FRAME_BUDGET (128 KB):
-
-- `emit_is_tier0(fb, b, cx, r, tr, fac, tier0_lbl, keep_lbl)`: runtime `possibleChoices`-aware classifier (handles
-  `ImperialEdict` flipping target kinds). Keeps active objective `tr`, charters, `DiplomaticCongresses`, `TerritoryContest`,
-  and faction-targeted non-low-ROI resolutions (except self-targeted `FACTION_MALUSES`); everything else is Tier 0.
-- `emit_tier0_reclaim`: reclaims paid Influence on Tier-0 ballots (`keep = max(free, mine - ceil10(pi))`, row `cnact` act
-  `t0cut`) and zeroes ALL votes (including free standing votes, even when `pi == 0`) on `GLOBAL_MALUSES` `RCSupport(true)`
-  (`yes`) ballots and self-targeted faction penalties, freeing votes for `emit_free_vote_reallocate`,
-  while sparing pledged resolutions and active `cv_cap` guard stances (`LossOfRights`, `CHOAMDilution` yes,
-  `SaleIncentive` no, `WaterRegulation` no).
-- `emit_faction_malus_defense`: defends against faction-targeted `ArchitecturalSurveys`, `VehicleRegulation`, and
-  (`shares >= 30`) `SaleIncentive` when `RCFaction(fac)` leads the open ballot: zeroes any self-votes and deflects onto the
-  leading rival candidate (preferring public leader `bkl`) within non-reserved budget (row `cnact` act `fmalus`).
-- `emit_free_vote_reallocate`: reallocates unused standing `CouncilVote` income (`unused = floor10(floor(vprod) - placed)`)
-  onto the highest-priority winnable choice (P0 strategic defense, P1 faction flip, P2 global or low-cost faction flip,
-  P3 reinforce a preferred winner) with a hard 0-Influence rollback guarantee (`pi_after >
-  pi_before` restores `(prev_ch, prev_mine)`; row `cnact` act `realloc`)."""
+"""Smart Landsraad voting tier system and 0-Influence free-vote reallocator (split from rules/council.py).
+Four standalone cached HL helpers keep `build_council_vote`'s stack frame below FRAME_BUDGET (128 KB):
+- `emit_is_tier0`, `emit_tier0_reclaim`, `emit_faction_malus_defense`, `emit_free_vote_reallocate`, `emit_cg_again_check`."""
 import weakref
 
 from rules import bkstate as bks
-from rules.ballotviews import _choice_text, _faction_list, _null_arg, _open_votes, _pick_choice, _same_choice
+from rules.ballotviews import _choice_text, _faction_list, _judge_congress, _null_arg, _open_votes, _pick_choice, _same_choice
 from rules.common import *  # noqa: F401,F403
 from rules.councilpledge import emit_pledge_cap_clamp, emit_pledge_skip
 from rules.wrappers import _nul
@@ -37,16 +21,13 @@ SMART_DIL_RIVAL_SH = 0.18   # rival CHOAM share ratio (matches councilinv.CN_DIL
 SMART_DIL_HIGH_SH = 0.20    # CHOAM share ratio unconditionally defending CHOAMDilution/PortfolioScrutiny NO (matches councilinv)
 ANTI_CHOAM_RES = ('CHOAMDilution', 'PortfolioScrutiny')
 REALLOC_MAX_PASSES = 3
+REALLOC_P3_LEAD_CAP = 50    # max open-ballot lead reinforced by pass-3 free votes (prevents +200 overkill dumps)
 GLOBAL_MALUSES = (
     'EconomicInvestigation', 'PortfolioScrutiny', 'WaterRegulation', 'LandSales', 'LaborRights',
     'MilitaryInvestigations', 'Deescalation', 'StatecraftInvestigations', 'TrialoftheGreatHouses',
     'SaleIncentive', 'ControlledMarkets', 'ArchitecturalSurveys', 'VehicleRegulation',
 )
-# ImperialEdict can turn a global penalty into a faction ballot. Contextual effects
-# (cancel assassinations, abandon villages, freeze trading) are not generic weapons.
-FACTION_MALUSES = tuple(k for k in GLOBAL_MALUSES if k not in (
-    'Deescalation', 'LandSales', 'PortfolioScrutiny',
-)) + ('CHOAMDilution',)
+FACTION_MALUSES = tuple(k for k in GLOBAL_MALUSES if k not in ('Deescalation', 'LandSales', 'PortfolioScrutiny')) + ('CHOAMDilution',)
 GLOBAL_BONUSES = (
     'CHOAMContracts', 'IndustrialRegulations', 'CHOAMSubsidies', 'WaterSubsidies', 'LandsraadWitnesses',
     'ScientificCongress', 'SisterhoodInvolvement', 'SurveillanceCommittee', 'ImperialIntelligence',
@@ -105,15 +86,31 @@ def _emit_has_active_asn(fb, b, cx, fac, no_lbl):
     fb.label(yes)
 
 
+def _rival_max_choam(fb, b, cx, mkt, facs, nf, fac, dst):
+    """f64 `dst` = max CHOAM share ratio among living rivals (`dy != fac`) in `facs`."""
+    u = _uid('crm')
+    rsh, di = fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
+    dy = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    fb.op('Mov', dst=di, src=b.const('i32', 0))
+    b.loop_head(u + 'l')
+    fb.op('JSGte', a=di, b=nf, offset=u + 'd')
+    fb.op('Mov', dst=dy, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, di), 'ent.Faction'))
+    fb.op('Incr', dst=di)
+    fb.op('JNull', reg=dy, offset=u + 'l')
+    fb.op('JEq', a=dy, b=fac, offset=u + 'l')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', dy), offset=u + 'l')
+    fb.op('Mov', dst=rsh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, dy))
+    fb.op('JSLte', a=rsh, b=dst, offset=u + 'l')
+    fb.op('Mov', dst=dst, src=rsh)
+    fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'd')
+
+
 def _emit_choam_dil_def_gate(fb, b, cx, fac, st, no_lbl, strong_reg=None, spare_only=False):
-    """Fall through when `CHOAMDilution` threatens `fac`'s CHOAM shares (so `CHOAMDilution NO` must be spared/defended
-    and `YES` zeroed); else jump to `no_lbl`.
-    - `spare_only=True`: `ROUTE_NAME == 'choam'` OR `shareRatio >= SMART_DIL_MIN_SH` (12%).
-    - `spare_only=False`: `ROUTE_NAME == 'choam'` OR `shareRatio >= SMART_DIL_HIGH_SH` (20%) OR (`>= 12%` and CHOAM
-      leader `osh >= max_rival_sh`) OR (`>= 15%` and no living rival `>= 18%`). Mutually exclusive with
-      `councilinv._emit_dilute_ballot`. Sets `strong_reg = True` for CHOAM route, `>= 20%`, or `>= 15%` leader."""
+    """Fall through when `CHOAMDilution` threatens `fac`'s CHOAM shares; else jump to `no_lbl`."""
     u = _uid('cdg')
-    f64, i32 = cx.t('f64'), cx.t('i32')
+    f64 = cx.t('f64')
     zi = b.const('i32', 0)
     if strong_reg is not None:
         fb.op('Bool', dst=strong_reg, value=False)
@@ -139,23 +136,8 @@ def _emit_choam_dil_def_gate(fb, b, cx, fac, st, no_lbl, strong_reg=None, spare_
         fb.op('JAlways', offset=u + 'yes')
         fb.label(u + 'riv')
         facs, nf = _faction_list(fb, b, st, no_lbl)
-        max_rsh, rsh = fb.reg(f64), fb.reg(f64)
-        fb.op('Mov', dst=max_rsh, src=b.const('f64', 0))
-        di = fb.reg(i32)
-        dy = fb.reg(cx.t('ent.Faction'))
-        fb.op('Mov', dst=di, src=zi)
-        b.loop_head(u + 'lp')
-        fb.op('JSGte', a=di, b=nf, offset=u + 'dn')
-        fb.op('Mov', dst=dy, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, di), 'ent.Faction'))
-        fb.op('Incr', dst=di)
-        fb.op('JNull', reg=dy, offset=u + 'lp')
-        fb.op('JEq', a=dy, b=fac, offset=u + 'lp')
-        fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', dy), offset=u + 'lp')
-        fb.op('Mov', dst=rsh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, dy))
-        fb.op('JSLte', a=rsh, b=max_rsh, offset=u + 'lp')
-        fb.op('Mov', dst=max_rsh, src=rsh)
-        fb.op('JAlways', offset=u + 'lp')
-        fb.label(u + 'dn')
+        max_rsh = fb.reg(f64)
+        _rival_max_choam(fb, b, cx, mkt, facs, nf, fac, max_rsh)
         fb.op('JSGte', a=osh, b=max_rsh, offset=u + 'ldr')
         fb.op('JSLt', a=osh, b=_ratio(fb, b, SMART_DIL_SELF_SH), offset=no_lbl)
         fb.op('JSGte', a=max_rsh, b=_ratio(fb, b, SMART_DIL_RIVAL_SH), offset=no_lbl)
@@ -168,12 +150,9 @@ def _emit_choam_dil_def_gate(fb, b, cx, fac, st, no_lbl, strong_reg=None, spare_
 
 
 def _emit_choam_anti_gate(fb, b, cx, fac, st, no_lbl):
-    """Fall through when a non-self rival threatens CHOAM victory (`max_rsh >= SMART_DIL_RIVAL_SH` or CHOAM-route
-    `V_TGT` while `osh < SMART_DIL_SELF_SH`) and `fac` is neither on the CHOAM route, `>= SMART_DIL_HIGH_SH`, nor
-    the CHOAM leader (`max_rsh > osh`); else jump to `no_lbl`. Mirrors `councilinv._emit_dilute_ballot` and is
-    strictly mutually exclusive with `_emit_choam_dil_def_gate(..., spare_only=False)`."""
+    """Fall through when a non-self rival threatens CHOAM victory; else jump to `no_lbl`."""
     u = _uid('cag')
-    f64, i32 = cx.t('f64'), cx.t('i32')
+    f64 = cx.t('f64')
     zi = b.const('i32', 0)
     fb.op('JNull', reg=fac, offset=no_lbl)
     fb.op('JNull', reg=st, offset=no_lbl)
@@ -189,23 +168,8 @@ def _emit_choam_anti_gate(fb, b, cx, fac, st, no_lbl):
     fb.op('Mov', dst=osh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, fac))
     fb.op('JSGte', a=osh, b=_ratio(fb, b, SMART_DIL_HIGH_SH), offset=no_lbl)
     facs, nf = _faction_list(fb, b, st, no_lbl)
-    max_rsh, rsh = fb.reg(f64), fb.reg(f64)
-    fb.op('Mov', dst=max_rsh, src=b.const('f64', 0))
-    di = fb.reg(i32)
-    dy = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=di, src=zi)
-    b.loop_head(u + 'lp')
-    fb.op('JSGte', a=di, b=nf, offset=u + 'dn')
-    fb.op('Mov', dst=dy, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, di), 'ent.Faction'))
-    fb.op('Incr', dst=di)
-    fb.op('JNull', reg=dy, offset=u + 'lp')
-    fb.op('JEq', a=dy, b=fac, offset=u + 'lp')
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', dy), offset=u + 'lp')
-    fb.op('Mov', dst=rsh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, dy))
-    fb.op('JSLte', a=rsh, b=max_rsh, offset=u + 'lp')
-    fb.op('Mov', dst=max_rsh, src=rsh)
-    fb.op('JAlways', offset=u + 'lp')
-    fb.label(u + 'dn')
+    max_rsh = fb.reg(f64)
+    _rival_max_choam(fb, b, cx, mkt, facs, nf, fac, max_rsh)
     fb.op('JSLte', a=max_rsh, b=osh, offset=no_lbl)
     fb.op('JSGte', a=max_rsh, b=_ratio(fb, b, SMART_DIL_RIVAL_SH), offset=u + 'yes')
     fb.op('JSGte', a=osh, b=_ratio(fb, b, SMART_DIL_SELF_SH), offset=no_lbl)
@@ -1158,6 +1122,19 @@ def _get_realloc_fn(cx, helpers):
     # Choose once per ballot. Reinforcement must agree with the flip strategy.
     fb.op('Null', dst=cand_ch)
     fb.op('JEq', a=has_fac, b=zi, offset='try_p2')
+    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('DiplomaticCongresses'))), b=zi, offset='p1_ncg')
+    fb.op('JSLte', a=prev_mine, b=zi, offset='p1_cg0')
+    fb.op('Mov', dst=cand_ch, src=mc)
+    _eval_flip(0, 'p0', 'try_p3')
+    fb.op('JAlways', offset='try_p3')
+    fb.label('p1_cg0')
+    cg_rvf, cg_rvc = _nul(fb, cx.t('ent.Faction')), _nul(fb, ect)
+    cg_scb, cg_scr = fb.reg(i32), fb.reg(i32)
+    _judge_congress(fb, b, cx, helpers, r, 1, 2, 3, cand_ch, cg_rvf, cg_rvc, cg_scb, cg_scr)
+    fb.op('JNull', reg=cg_rvc, offset='rlp')
+    _eval_flip(0, 'p0', 'try_p3')
+    fb.op('JAlways', offset='try_p3')
+    fb.label('p1_ncg')
     for k_nm in FACTION_MALUSES:
         fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='p1_mal')
     # Never infer a self-benefit just because a resolution has faction choices.
@@ -1244,12 +1221,21 @@ def _get_realloc_fn(cx, helpers):
     fb.op('JEq', a=tf, b=1, offset='rlp')
     fb.label('p3_ok')
     fb.op('Sub', dst=gap, a=top1_v, b=top2_v)
+    fb.op('JSGte', a=gap, b=b.const('i32', REALLOC_P3_LEAD_CAP), offset='rlp')
+    fb.op('Sub', dst=add, a=b.const('i32', REALLOC_P3_LEAD_CAP), b=gap)
+    fb.op('Add', dst=add, a=add, b=b.const('i32', CN_VOTE_STEP - 1))
+    fb.op('SDiv', dst=add, a=add, b=step_i)
+    fb.op('Mul', dst=add, a=add, b=step_i)
+    fb.op('JSLte', a=add, b=cap_add, offset='p3_cap')
+    fb.op('Mov', dst=add, src=cap_add)
+    fb.label('p3_cap')
+    fb.op('JSLte', a=add, b=zi, offset='rlp')
     fb.op('JSLte', a=prev_mine, b=zi, offset='try_p3b')
-    fb.op('Add', dst=cv, a=prev_mine, b=cap_add)
+    fb.op('Add', dst=cv, a=prev_mine, b=add)
     _consider(3, gap, mc, cv, top2_v, top1_v, 'p3', 'rlp')
     fb.op('JAlways', offset='rlp')
     fb.label('try_p3b')
-    _consider(4, gap, top1_c, cap_add, top2_v, top1_v, 'p3p', 'rlp')
+    _consider(4, gap, top1_c, add, top2_v, top1_v, 'p3p', 'rlp')
     fb.op('JAlways', offset='rlp')
     fb.label('rdn')
     fb.op('JNull', reg=best_r, offset='end')

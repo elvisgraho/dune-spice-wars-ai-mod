@@ -1,19 +1,4 @@
-"""Council Influence discipline, split from rules/council.py (the 1,300-line rule limit). Four emitters, each called once by
-council.py (docs/AI-POLICY.md "Council steering"):
-
-- `emit_watch` (estimate pass, `_objective`): the reserve of a faction with no council objective of its own while another
-  faction is publicly eligible for the Governor charter (`CN_FINISH` holds an entry only for an eligible faction): the
-  usable votes of the strongest such rival less our vote income, never above the stock. Published in CN_RESERVE only
-  (no CN_OBJ entry: the faction's ballot logic is unchanged); the `cnobj` row says `watch`.
-- `emit_outbid` (estimate pass, `_objective`): a `deny` objective answers the Governor charter's agenda slot by investing
-  in the strongest other eligible charter (`investOnCharter`, the click a human makes) when that costs less than the
-  reserve the ballot would need. Row `cnact` act `block`.
-- `emit_lost_drop` (placeVotes wrapper, `cv_trim`): vanilla's paid ballots that cannot win any more are removed. Row `cnact`
-  act `lost`.
-- `emit_surplus_cut` (same place, before the `lost` drop): a paid ballot on the side that already wins by more than the opposition
-  can still add is cut to the margin that keeps it safe (`cut`); one that falls short of it by an affordable step is raised
-  to it when no faction that can still commit may answer (`topup`). Both read a faction that has placed a ballot but not
-  committed by that ballot (`_pending`), since `build_council_commit` keeps every AI ballot open until the end of the phase."""
+"""Council Influence discipline (split from rules/council.py): `emit_watch`, `emit_outbid`, `emit_lost_drop`, `emit_surplus_cut`."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.ballotviews import _choice_text, _faction_list, _null_arg, _open_votes, _pick_choice, _same_choice
@@ -506,14 +491,15 @@ def emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, end):
     fb.op('JSGte', a=room, b=zi, offset=rk)
     fb.op('Mov', dst=room, src=zi)
     fb.label(rk)
-    # only what `topup` can raise counts: nothing else puts votes on the ballot (govlead 050737 C8: the whole bank as room
-    # kept a paid 410 that lost by 29)
-    fb.op('JSLte', a=room, b=b.const('i32', CN_TOPUP_MAX), offset=rk2)
-    fb.op('Mov', dst=room, src=b.const('i32', CN_TOPUP_MAX))
+    # Only what `topup` can raise counts: max(CN_TOPUP_MAX, unused free standing CouncilVotes).
+    fb.op('Mov', dst=stock, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CN_RES_VOTE)))
+    fb.op('Sub', dst=cv, a=b.to_int(stock), b=b.call(LM + 'getFactionTotalPlacedVotes', lm, fac))
+    fb.op('JSGte', a=cv, b=b.const('i32', CN_TOPUP_MAX), offset=rk2 + 'f')
+    fb.op('Mov', dst=cv, src=b.const('i32', CN_TOPUP_MAX))
+    fb.label(rk2 + 'f')
+    fb.op('JSLte', a=room, b=cv, offset=rk2)
+    fb.op('Mov', dst=room, src=cv)
     fb.label(rk2)
-    # `topup` raises a ballot only while no faction can still commit (`pnd` 0), so with a later committer the ballot cannot
-    # be raised past what it is: no room credit (govlead 054923 C2: Atreides 1367 v 1433, 60 of room credited, Harkonnen the
-    # last committer cut to 1390 and won; the answer of a later committer is the whole of what it can bring)
     fb.op('JSLte', a=pnd, b=zi, offset=rk3)
     fb.op('Mov', dst=room, src=zi)
     fb.label(rk3)
@@ -744,13 +730,21 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     # votes the engine still takes and the Influence above the reserve; else left as it is (`lost` drops it when it cannot win)
     fb.label(up)
     from rules.councilsmart import emit_is_tier0
-    topup_ok = _uid('scu0')
+    topup_ok, tu_cap, tu_rb = _uid('scu0'), _uid('scuc'), _uid('scur')
     emit_is_tier0(fb, b, cx, r, None, fac, lp, topup_ok)
     fb.label(topup_ok)
     fb.op('JSGt', a=pnd, b=zi, offset=lp)
     fb.op('Sub', dst=dl, a=keep, b=mine)
-    fb.op('JSGt', a=dl, b=b.const('i32', CN_TOPUP_MAX), offset=lp)
     fb.op('JSGt', a=dl, b=b.call(LM + 'getFactionVotesLeft', lm, r, fac, nl3), offset=lp)
+    free_only = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=free_only, value=False)
+    fb.op('JSLte', a=dl, b=b.const('i32', CN_TOPUP_MAX), offset=tu_cap)
+    # Beyond CN_TOPUP_MAX: allow when funded purely by unused free standing CouncilVotes (0 extra Influence).
+    fb.op('Mov', dst=q, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CN_RES_VOTE)))
+    fb.op('Sub', dst=need, a=b.to_int(q), b=b.call(LM + 'getFactionTotalPlacedVotes', lm, fac))
+    fb.op('JSGt', a=dl, b=need, offset=lp)
+    fb.op('Bool', dst=free_only, value=True)
+    fb.label(tu_cap)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     pb = fb.reg(f64)
     fb.op('ToSFloat', dst=pb, src=b.call(LM + 'getFactionPlacedInfluence', lm, fac, nulp))
@@ -760,9 +754,11 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     emit_pledge_cap_clamp(fb, b, cx, fac, lm, q2)
     ok = fb.reg(i32)
     fb.op('Mov', dst=ok, src=b.const('i32', 1))
+    fb.op('JSLte', a=q, b=pb, offset=tk)  # 0 extra Influence (income votes): always allowed
+    fb.op('JTrue', cond=free_only, offset=tu_rb)
     fb.op('JSLte', a=q, b=q2, offset=tk)
-    fb.op('JSLte', a=q, b=pb, offset=tk)  # the raise costs no Influence (income votes): the reserve is not touched
-    b.call('logic.ai.Politics.setVotes', 0, r, mine_c, mine)  # the stock cannot pay it beyond the reserve: undone
+    fb.label(tu_rb)
+    b.call('logic.ai.Politics.setVotes', 0, r, mine_c, mine)
     fb.op('Mov', dst=ok, src=zi)
     fb.label(tk)
     _log_ev(fb, b, cx, helpers, 'cnact',

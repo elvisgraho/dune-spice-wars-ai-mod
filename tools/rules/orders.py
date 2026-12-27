@@ -34,7 +34,8 @@ from rules.vgate import gate_site, vanilla_gate
 from rules.tasks import _pay_row, _release_owner
 from rules.opsbrain.slots import _assassination
 from rules.defaf import build_defaf_fix
-from rules.strand import _shuttle_unsafe_fn, build_shuttle_hold
+from rules.strand import (_get_resup_healing_fn, _inv_resup_getunits_wrapper, _shuttle_unsafe_fn,
+                          build_inv_resup_add, build_shuttle_hold)
 
 MILITARY_T = 1     # AIOrderType Military
 PREPARATION = 2    # AIOrder.phase: 0 Paused, 1 Waiting/Planning (async pathfinders in flight -> never unlink), 2 Preparation, 3 Regroup, 4 Engage, 5 Action
@@ -740,9 +741,10 @@ def _inv_protect_wrapper(cx, helpers, ft, fun_type, inner, tag, inv_i):
 
 def _build_inv_protect(cx, helpers, new_ids):
     """Protect active `Investigate` units at every combat/world `AIUnits.getUnits` site (stacks cleanly on `pick-life`,
-    gated via `gate_site` so `VANILLA_FACTIONS` keep vanilla's calls)."""
+    gated via `gate_site` so `VANILLA_FACTIONS` keep vanilla's calls), and guard `Resupply` units from `Investigate`."""
     gu = cx.fn('logic.ai.AIUnits.getUnits')
     inv_i = _inv_enum(cx)
+    rh_fn = _get_resup_healing_fn(cx, new_ids)
     ftypes = {f.findex.value: f.type.value for f in cx.code.functions}
     ft = cx.code.types[gu.type.value].definition
     n = 0
@@ -762,6 +764,14 @@ def _build_inv_protect(cx, helpers, new_ids):
                 new_ids.add(wrappers[key])
             gate_site(cx, op, wrappers[key], new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
             n += 1
+    inv_sites = [op for op in cx.fn('logic.ai.Spying.checkInvestigateVillages').ops
+                 if op.op.startswith('Call') and op.df.get('fun') is not None
+                 and ftypes.get(op.df['fun'].value) == gu.type.value]
+    for op in inv_sites:
+        w = _inv_resup_getunits_wrapper(cx, helpers, ft, gu.type.value, op.df['fun'].value, rh_fn)
+        new_ids.add(w)
+        gate_site(cx, op, w, new_ids, 0, ('controller', 'owner'))
+        n += 1
     return {'inv-protect': n}
 
 
@@ -1059,7 +1069,7 @@ def build_noslot_resupply(cx, helpers, new_ids):
     w = fb.build()
     gate_site(cx, sites[0], w, new_ids, 0, ('controller', 'owner'))  # rules/vgate.py
     new_ids.add(w)
-    return {'noslot-resupply': 1}
+    return {'noslot-resupply': 1, **build_inv_resup_add(cx, helpers, new_ids, _inv_enum(cx))}
 
 
 def build_stop_stamps(cx, helpers, new_ids):

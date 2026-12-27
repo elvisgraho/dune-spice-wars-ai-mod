@@ -51,14 +51,15 @@ from rules.pairs import _pair_map, _reasons, _skip_trade_draft, invalid_reason, 
 from rules.councilobj import inf_reserve
 from rules import reserve
 from rules.pactkeep import war_intent
-from rules.bkstate import (DAY, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK, T_ROW, KIT_KEEP,
+from rules.bkstate import (DAY, FOOT_ANNEX, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK, T_ROW, KIT_KEEP,
                            T_WRATIO, T_PREM, T_TRIES, T_TAXKEY, T_ATT, T_REFUSED, T_LOGGED, T_DKEY, T_CAND, T_PAYN, T_SETTLED,
-                           T_CTR, T_CTRO, T_FIN, T_ANS, T_ANSF, plan_did)
+                           T_CTR, T_CTRO, T_FIN, T_ANS, T_ANSF, V_TGT, denial_need, plan_did)
 from rules.tradepledge import (emit_texec_after_send, emit_texec_before_send, emit_trade_preapprove,
                                emit_trade_resv_by_idx, emit_trade_resv_incoming)
 
 NONE = -1000000000  # tgap's answer when there is no tax to project
 C_BAD, C_BUSY, C_DRAFT, C_NODRAFT, C_ITEMS, C_WEIGHT, C_TRADABLE, C_UNLOCK = -1, -2, -3, -4, -5, -6, -7, -8
+TR_IN_AGR_AUP = 4.0  # min net Authority/day to accept non-leader Trade/Political Agreement while auth_bound
 GIVES = ('Solari', 'Plascrete', 'Intel', 'Influence')
 KEEPS = {'Solari': TR_KEEP_SOLARI, 'Plascrete': TR_KEEP_PLASCRETE, 'Intel': TR_KEEP_INTEL, 'Influence': TR_KEEP_INFLUENCE}
 
@@ -580,9 +581,31 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     fb.op('Mov', dst=why, src=fb.string('war'))
     fb.op('JAlways', offset='act')
     fb.label(nwi)
-    # an Agreement while Authority-bound (auth_bound): its upkeep slows the Annex we are saving Authority for; otherwise vanilla decides
-    upkeep_free(fb, b, cx, fac, sender, 'end')  # no upkeep for us with this sender (Jessica on either side): only the 10 at its send, paid by it
+    # an Agreement while Authority-bound (auth_bound): relax for non-leader Trade/Political Agreement when Authority net
+    # comfortably covers upkeep (`>= TR_IN_AGR_AUP`) and no campaign foothold (`FOOT_ANNEX` / active `DENY`) waits on it
+    upkeep_free(fb, b, cx, fac, sender, 'end')
     auth_bound(fb, b, cx, fac, 'end')
+    ar_ref, ar_ok = _uid('tarr'), _uid('taro')
+    for side in ('sendRes', 'receiveRes'):
+        txs = b.call('$Std.string', fb.get(trade, side, 'treaties'))
+        fb.op('JNull', reg=txs, offset=ar_ref + side[0])
+        fb.op('JSGte', a=b.call('String.indexOf', txs, fb.string('TradeAgreement'), ndy), b=b.const('i32', 0), offset=ar_ok)
+        fb.op('JSGte', a=b.call('String.indexOf', txs, fb.string('PoliticalAgreement'), ndy), b=b.const('i32', 0), offset=ar_ok)
+        fb.label(ar_ref + side[0])
+    fb.op('JAlways', offset=ar_ref)
+    fb.label(ar_ok)
+    st_i = _state(fb, b, cx)
+    for mp_nm, key_r in ((V_TGT, fac), ('bkl', st_i)):
+        lsk = _uid('tarl')
+        lv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mp_nm), fb.dyn(key_r))
+        fb.op('JNull', reg=lv_, offset=lsk)
+        fb.op('JEq', a=b.cast(lv_, 'ent.Faction'), b=sender, offset=ar_ref)
+        fb.label(lsk)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)),
+          b=b.const('f64', TR_IN_AGR_AUP), offset=ar_ref)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, FOOT_ANNEX), fb.dyn(fac)), offset=ar_ref)
+    denial_need(fb, b, cx, fac, 'end')
+    fb.label(ar_ref)
     fb.op('Mov', dst=why, src=fb.string('auth'))
     fb.op('JAlways', offset='act')
     fb.label(nag)

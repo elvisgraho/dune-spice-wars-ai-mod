@@ -27,7 +27,10 @@ FF_GO_SUP_MIN = 0.55     # minimum supply ratio to dispatch a unit into a hostil
 FF_TRICKLE_IN = 60.0     # armies already within this of a contested foothold stay in the fight (not pulled back)
 FF_TRICKLE_RV_K = 1.2    # coherent stack multiplier over local threat required to override an active `rvlatch`
 FF_TRICKLE_GP_MAX = 240.0  # BC_FF_GATHER_D (180) + 60: beyond this, ff_gather_point fell back to a distant home village
-BC_BAIT_MAX_LB = 280.0   # max off-land leg `leg_d` eligible for Army-First `bcsbt` Supply Drop credit (blocks >280u deep marches)
+BC_BAIT_MAX_LB = 280.0   # max off-land leg `leg_d` eligible for Supply Drop reach credit (blocks >280u deep marches)
+SD_INTEL_COST = 100.0    # Intel cost of MSupplyDrop (CDB: 100 Intel)
+DEN_CHOAM_ETA = 60.0     # days floor for DEN_SAVE_FRAC when leader threat route is CHOAM (held at 0-4d by block buys)
+DEN_FALLBACK_AU = 150.0  # fallback Authority reserve when nc == 0 transiently with supply-blocked candidates (`nl > 0`)
 OL_BFS_MAX = 64          # safety cap on contiguous `_nodrain_zone` BFS queue pops in `_emit_offland_rlen`
 P0_STAGE_MAP = 'p0stg'   # army -> State.time when Phase-0 forward shuttle staged/kept it at hub (blocks checkPatrols only)
 P0_STAGE_TTL = 45.0      # s: fresh window during which checkPatrols leaves Phase-0 forward-staged armies at hub
@@ -561,6 +564,98 @@ def _p0_shuttle_sweep(fb, cx, helpers, add, at, free, fac, stg, be, my, mlen, or
     fb.op('CallN', dst=dst, fun=fid, args=args)
 
 
+def _sdrop_producible(fb, b, cx, fac, yes):
+    """Jump to `yes` when `fac` can start an `MSupplyDrop` now (Intel >= `SD_INTEL_COST` and a free operation slot);
+    falls through otherwise. Used in `from_land=True` foothold scans so low-Water armies aren't deadlocked at `nc=0`."""
+    u = _uid('sdp')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
+          b=b.const('f64', SD_INTEL_COST), offset=u + 'n')
+    mm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=mm, offset=u + 'n')
+    sl = b.call('logic.faction.MissionManager.getOperationNbSlots', mm)
+    fb.op('JSLte', a=sl, b=b.const('i32', 0), offset=u + 'n')
+    used = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=used, src=b.const('i32', 0))
+    for fn_nm in ('getStartedMissions', 'getCompleteMissions'):
+        gf = cx.fn('logic.faction.MissionManager.' + fn_nm)
+        fnul = fb.reg(cx.code.types[gf.type.value].definition.args[1].value)
+        fb.op('Null', dst=fnul)
+        lst = b.call('logic.faction.MissionManager.' + fn_nm, mm, fnul)
+        nx = _uid('sdm')
+        fb.op('JNull', reg=lst, offset=nx)
+        fb.op('Add', dst=used, a=used, b=b.field(lst, 'length'))
+        fb.label(nx)
+    fb.op('JSLt', a=used, b=sl, offset=yes)
+    fb.label(u + 'n')
+
+
+def emit_deny_fallback(fb, b, cx, fac, ffdn, ffdn0, ffnl2, zero, ok_lbl, no_lbl):
+    """Preserve `DENY` on transient `why=4, nc=0` (e.g. brief Water/supply dip): reuse persisted `FOOT_COST` if
+    valid (<= `DEN_AUTH_CAP`), else hold `DEN_FALLBACK_AU` when supply-blocked stepping stones exist (`ffnl2 > 0`)."""
+    u = _uid('dnf')
+    fc = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=fc, src=zero)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_COST), fac, u + 'nl', dst=fc)
+    fb.op('JSLte', a=fc, b=zero, offset=u + 'nl')
+    fb.op('JSGt', a=fc, b=b.const('f64', DEN_AUTH_CAP), offset=u + 'nl')
+    fb.op('Mov', dst=ffdn, src=fc)
+    fb.op('Mov', dst=ffdn0, src=fc)
+    fb.op('JAlways', offset=ok_lbl)
+    fb.label(u + 'nl')
+    fb.op('JSLte', a=ffnl2, b=zero, offset=no_lbl)
+    fb.op('Mov', dst=ffdn, src=b.const('f64', DEN_FALLBACK_AU))
+    fb.op('Mov', dst=ffdn0, src=b.const('f64', DEN_FALLBACK_AU))
+    fb.op('JAlways', offset=ok_lbl)
+
+
+def _is_choam_leader(fb, b, cx, ld, yes_lbl):
+    """Jump to `yes_lbl` when `ld`'s primary threat route (`bks.ROUTE_NAME[ld]`) is `'choam'`."""
+    u = _uid('chl')
+    fb.op('JNull', reg=ld, offset=u + 'n')
+    rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_NAME), fb.dyn(ld))
+    fb.op('JNull', reg=rv, offset=u + 'n')
+    rs = b.cast(rv, 'String')
+    fb.op('JNull', reg=rs, offset=u + 'n')
+    fb.op('JEq', a=b.call('String.__compare', rs, fb.dyn(fb.string('choam'))), b=b.const('i32', 0), offset=yes_lbl)
+    fb.label(u + 'n')
+
+
+def emit_deny_eta_guard(fb, b, cx, ld, ffv, dnd, no_lbl):
+    """Do not drop `DENY` for `eta < DEN_MIN_D` when `ld` is a CHOAM leader (whose ETA sits at 0-4d while `block`
+    buys hold them off; floors `dnd` at `DEN_CHOAM_ETA` for `DEN_SAVE_FRAC`) or when `footcap` already committed
+    to `ffv` (locks `DENY` immediately on commit)."""
+    u = _uid('deg')
+    _is_choam_leader(fb, b, cx, ld, u + 'ch')
+    fb.op('JNotNull', reg=ffv, offset=u + 'fv')
+    fb.op('JSLt', a=dnd, b=b.const('f64', DEN_MIN_D), offset=no_lbl)
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'ch')
+    fb.op('JSGte', a=dnd, b=b.const('f64', DEN_CHOAM_ETA), offset=u + 'd')
+    fb.op('Mov', dst=dnd, src=b.const('f64', DEN_CHOAM_ETA))
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'fv')
+    fb.op('JSGte', a=dnd, b=b.const('f64', DEN_MIN_D), offset=u + 'd')
+    fb.op('Mov', dst=dnd, src=b.const('f64', DEN_MIN_D))
+    fb.label(u + 'd')
+
+
+def emit_chain_eta_guard(fb, b, cx, ld, cre, no_lbl):
+    """Do not drop `CHAIN` for `eta < DEN_MIN_D` when `ld` is a CHOAM leader."""
+    u = _uid('ceg')
+    _is_choam_leader(fb, b, cx, ld, u + 'd')
+    fb.op('JSLt', a=cre, b=b.const('f64', DEN_MIN_D), offset=no_lbl)
+    fb.label(u + 'd')
+
+
+def emit_foot_idle_active(fb, b, cx, ffv, t, clear_lbl):
+    """Jump to `clear_lbl` (removing `FOOT_IDLE`) when committed `ffv` has a fresh `FOOT_GO` launch so a stale
+    pre-launch `FOOT_IDLE` stamp cannot let vanilla Annex spend committed foothold Authority mid-march."""
+    u = _uid('fia')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), ffv, t, u + 'n')
+    fb.op('JSLte', a=age, b=b.const('f64', BC_FF_GO_T), offset=clear_lbl)
+    fb.label(u + 'n')
+
+
 def _foot_drop_credit(fb, b, cx, fac, tgt, yes, army=None):
     """Jump to `yes` when a free Supply Drop (`DROP_FREE`, fresh within `SD_FRESH`) or an active drop on `tgt`'s zone
     (`DROP_ZONES`) covers the militia fight at `tgt`; falls through otherwise (and for mechanical armies)."""
@@ -692,21 +787,19 @@ def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None
     fb.label('vl_emg')
     fb.op('Mov', dst=flr, src=_ratio(fb, b, SUP_RESERVE))
     fb.label('vl_nhe')
-    _foot_drop_credit(fb, b, cx, fac, tgt, 'vl_dc', army=army)
-    # When Army-First baiting (`bcsbt[fac]`) is active, credit campaign Supply Drop (`_drop_credit` + `SD_DROP_BONUS`)
-    # up to `BC_BAIT_MAX_LB` (280u off-land) so ms=110 doesn't lock out a ~243u front/flank bait march, while blocking
-    # deep >280u bait marches (Match #60: 484u Gurkhelon->Ya-wan) that drop below 55% supply before arrival.
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac)), offset='vl_nd')
+    # Credit Supply Drop (`SD_DROP_BONUS` up to `BC_BAIT_MAX_LB` 280u off-land, floor `SUP_RESERVE`) for ALL
+    # non-mechanical stepping-stone / foothold / bait legs when a drop is free/held/camp/prepping/active (or
+    # producible with Intel + slot during `from_land` candidate scans), breaking low-Water `nc=0` deadlocks.
     if army is not None:
         fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', army), offset='vl_nd')
-    _drop_credit(fb, b, cx, fac, tgt, 'vl_sb', prep=from_land)
+    _foot_drop_credit(fb, b, cx, fac, tgt, 'vl_dc')
+    _drop_credit(fb, b, cx, fac, tgt, 'vl_dc', prep=True)
+    if from_land:
+        _sdrop_producible(fb, b, cx, fac, 'vl_dc')
     fb.op('JAlways', offset='vl_nd')
     fb.label('vl_dc')
     fb.op('Mov', dst=flr, src=_ratio(fb, b, SUP_RESERVE))
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac)), offset='vl_nd')
-    fb.label('vl_sb')
     fb.op('JSGt', a=leg_d, b=b.const('f64', BC_BAIT_MAX_LB), offset='vl_nd')
-    fb.op('Mov', dst=flr, src=_ratio(fb, b, SUP_RESERVE))
     fb.op('Add', dst=leg, a=leg, b=b.const('f64', SD_DROP_BONUS))
     fb.label('vl_nd')
     fb.op('JSGte', a=leg, b=flr, offset='vl_ok')

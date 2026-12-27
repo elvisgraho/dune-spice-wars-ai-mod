@@ -18,7 +18,9 @@ from rules.bkcamp.go import _skip_bk_excluded
 from rules.bkcamp.gohelper import emit_pri_foot_guard
 from rules.focus import focus_assigned
 from rules.join import _is_assassin
-from rules.bkcamp.vleg import BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, ff_trickle_hold, footgo_sup_guard
+from rules.bkcamp.vleg import (BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, emit_chain_eta_guard,
+                               emit_deny_eta_guard, emit_deny_fallback, emit_foot_idle_active, ff_trickle_hold,
+                               footgo_sup_guard)
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
                                     vs_open, vs_p0_yield, vs_power, vs_rank, vs_shift, vs_skip_check, vs_solo_bait_cand,
                                     vs_solo_bait_init, vs_turret, vs_wait_check, vs_walk, vs_xthrottle)
@@ -738,7 +740,9 @@ def _emit_muster(c):
     fb.op('JAlways', offset='dn_chk')
     fb.label('dn_w4')
     fb.op('JSGt', a=ffnc, b=zero, offset='dn_w4c')
-    fb.op('JSLte', a=ffup, b=zero, offset='dn_no')
+    fb.op('JSGt', a=ffup, b=zero, offset='dn_w4u')
+    emit_deny_fallback(fb, b, cx, fac, ffdn, ffdn0, ffnl2, zero, 'dn_chk', 'dn_no')
+    fb.label('dn_w4u')
     fb.op('Mov', dst=ffpd, src=b.const('f64', 1))
     fb.op('Mov', dst=ffdn, src=ffuc)
     fb.op('Mov', dst=ffdn0, src=ffuc)
@@ -780,7 +784,7 @@ def _emit_muster(c):
     fb.op('Mov', dst=dnd, src=b.const('f64', bks.ETA_MAX))
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), ld, 'dn_eta', dst=dnd)
     fb.label('dn_eta')
-    fb.op('JSLt', a=dnd, b=b.const('f64', DEN_MIN_D), offset='dn_no')
+    emit_deny_eta_guard(fb, b, cx, ld, ffv, dnd, 'dn_no')
     # waited-for untargetable candidate: block must end within DEN_SAVE_FRAC of days to finish
     fb.op('JSLte', a=ffpd, b=zero, offset='dn_pw')
     dnw = fb.reg(cx.t('f64'))
@@ -810,17 +814,13 @@ def _emit_muster(c):
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.DENY_NEED), fb.dyn(fac))
     post_ready_no(fb, b, cx, fac, t, ffwy)  # no reading: a pick that needs no foothold is ready now, any other has no estimate
     fb.label('dn_d')
-    # chain reading (maps `bcfnt` / `bcfnd`, read by the Underworld HQ cap only: uhq.py): the pick found candidates and ended on the Annex
-    # cost (why 4) or on the armies (why 5): the cheapest candidate's cost is kept from the HQ installs. The denial reading above is
-    # dropped on why 5 (more Authority does not help the neutral Annexes), so when the Authority first reached the cost with the armies
-    # not free the HQ cap lost its hold and two installs (105 of 202, killplan 201717 Smugglers g1975) took the stock back under the cost
-    # a capture runs (no scan, why 0): the denial reading holds its cost. Our armies at its village (`footsg` n): it is landing and needs the
-    # Authority now, so the idle stamp goes. None there yet (the pack gathers, or `mskip` refuses its armies: 100309 Smugglers g985-1505
-    # `footsg` n 0 with `mskip` n 11-13, 870 g with no Annex scoring row): it waits on armies, so the stamp starts or stays. The chain
-    # reading is left as it was. Refines e800bce, which stamped on a scan only
+    # chain reading (`bcfnt`/`bcfnd`, uhq.py): holds cheapest candidate's cost on why 4/5; running capture clears FOOT_IDLE once armies arrive or pack launches.
     fb.op('JNull', reg=ffv, offset='cr_sc')
     fb.op('JSLte', a=ffdn, b=zero, offset='cr_no')  # no unpaid step left to protect from HQ spending
-    fb.op('JSLte', a=ffsn, b=b.const('i32', 0), offset='cr_id')
+    fb.op('JSGt', a=ffsn, b=b.const('i32', 0), offset='cr_clr')
+    emit_foot_idle_active(fb, b, cx, ffv, t, 'cr_clr')
+    fb.op('JAlways', offset='cr_id')
+    fb.label('cr_clr')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac))
     fb.op('JAlways', offset='cr_d')
     fb.label('cr_sc')
@@ -833,16 +833,11 @@ def _emit_muster(c):
     fb.op('Mov', dst=cre, src=b.const('f64', bks.ETA_MAX))
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), ld, 'cr_eta', dst=cre)
     fb.label('cr_eta')
-    fb.op('JSLt', a=cre, b=b.const('f64', DEN_MIN_D), offset='cr_no')
+    emit_chain_eta_guard(fb, b, cx, ld, cre, 'cr_no')
     fb.op('Mov', dst=ffcp, src=b.const('f64', 1))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.CHAIN), fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.CHAIN_NEED), fb.dyn(fac), fb.dyn(ffca))
-    # idle foothold (bks.FOOT_IDLE, read by annex/scoring.py's denial reading): the pick ended on the armies / power (why 5), or the capture
-    # runs with none of our armies at its village (above): it waits on armies, not on the Authority, which is needed only when they come.
-    # Killplan 20261218-091121 Harkonnen: no target g840-3955, why 5 with pb 51k-420k vs pn 1.1-1.5M g2370-2975, the hold dropped 5-10
-    # neutral Annexes per pass for 66 days. The stamp keeps its first time; why 4 (cost-bound: the capture needs the Authority now) removes
-    # it. It no longer needs the Authority to cover the cost (100309 Smugglers why 5 at au 116-147 under cm 179, ca 104: the wait counted
-    # nothing): the Annex check adds the production of the wait to what the stock holds above the need
+    # idle foothold (`bks.FOOT_IDLE`, annex/scoring.py): why 5 or running capture with no army there yet; cleared on why 4 or active launch.
     fb.op('JNotEq', a=ffwy, b=b.const('i32', 5), offset='cr_ni')
     fb.label('cr_id')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac)), offset='cr_d')

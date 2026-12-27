@@ -418,6 +418,11 @@ def _pick_deploy_mode(fb, b, cx, fac, st_g, mb_cnt, my_mbs=None, defer_b3_lbl=No
     fb.op('Bool', dst=is_stc, value=True)
     fb.label(u + 'stc_n')
     _str_eq(fb, b, v_resp, 'deny', u + 'deny_b')
+    # Non-Domination-only games (`ROUTES_RAW != 0`): never commit Base #2 to Mode B (`mwhy = 14`) at `PLAN_LEVEL == 0`
+    # during an early border skirmish; prefer Mode A Double-Base economy until a real `PLAN_LEVEL >= 1` threat exists.
+    fb.op('JEq', a=routes_raw, b=zi, offset=u + 't_dom')
+    fb.op('JEq', a=bkv, b=zi, offset=u + 'tie_a')
+    fb.label(u + 't_dom')
     fb.op('JTrue', cond=is_mil, offset=u + 'tie_b')
     fb.op('JNull', reg=war_fac, offset=u + 'tie_a')
     fb.op('JTrue', cond=is_stc, offset=u + 'tie_a')

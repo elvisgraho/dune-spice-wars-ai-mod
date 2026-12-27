@@ -1,54 +1,16 @@
-"""Landsraad council observer and the per-faction Governor finish estimate (docs/AI-POLICY.md, political
-half: the observation, the per-faction objective, the Influence reserve, one charter-investment click per pass and the
-ballot wrapper of `Politics.placeVotes` (`_objective`, `build_council_vote`; docs/AI-POLICY.md "Council steering", rows
-`cnobj` / `cnact`, maps CN_OBJ / CN_RESERVE, reader `inf_reserve`); docs/REVERSING.md "Landsraad council" has the engine
-trace behind every number here). The Influence discipline (reserve for a publicly eligible rival, lost ballots dropped,
-the charter outbid of a deny) is emitted by rules/councilsteer.py.
-
-Rows (docs/LOG-CONTRACT.md "Council rows"; nothing reads them):
-
-- `cnf` (one per living faction, written by the wrapper of `LandsraadManager.closeVotes` BEFORE the original runs, i.e.
-  before the Influence is paid and the ballots counted): n (the council that closes, 1 = the first), inf (Influence
-  stock), cv% (net rate of resource CouncilVote, x100: the vote income), us (`getFactionSpendableVotes`: the engine's
-  own usable votes = floor(cv + inf), the conversion is read from the engine and never assumed), pl
-  (`getFactionTotalPlacedVotes`: votes cast over all resolutions, free ones included), pi (`getFactionPlacedInfluence`:
-  the Influence `closeVotes` will pay), cm (confirmed), acc (`hasAccessToLandsraad`: a seat; Fremen have none), sd
-  (Standing, the Governor's non-Fremen prerequisite is 450).
-- `cnr` (one per resolution of the council, after the original ran): n, r (kind), nc (choices that got a vote entry), v0 /
-  v1 (total votes of the first and second choice of `compiledVotes`; v0 > 0 means the choice was applied), wi / wk (the
-  winning choice: wi 0 = a faction and wk its kind, wi 1 = yes / no and wk true / false), own (the faction that holds
-  the resolution's application now: for a charter its owner), gov / grem% (the Governor charter holder and its remaining
-  days x100, -100 / null when nobody holds it).
-- `cnv` (one per resolution and faction that cast votes): n, r, f, v (votes cast), fr (free votes on it), w (it voted for
-  the winning choice). Votes beyond the free ones are what the Influence paid.
-- `cnest` (per living faction, on a change of its limit, the first sighting, every CN_BEAT s or once per council when it opens within CN_SOON_S s): f, why (seed / chg /
-  beat / soon), lim, d% (days x100 to its earliest Governor win; 0 when none), el (eligible now), hold, sc (the Governor charter's
-  investment score), ch (the charter chosen for the next council), cs (the best score among the other eligible charters), nx% (days to the next council, 0 in one), gov, grem%,
-  n (councils held), inf (Influence stock), us (usable votes) and rv (the Influence its council objective keeps back, CN_RESERVE: the previous pass's value).
-
-- `cnasm` (once per our AI faction and open council, before its own ballot changes anything, one per agenda resolution; rules/ballotviews.py `_assess`): the leading choice and what that outcome changes, with the stocks the owner weighs (docs/LOG-CONTRACT.md).
-
-The estimate (maps CN_FINISH / CN_LIMIT, one pass per CN_T s, one for all factions) is the faction's CAPABILITY, not
-its intent. A sitting governor: the engine's own remaining time (`getGovernorRemainingTime`). Another faction that is
-eligible now (`ResolutionManager.isEligible`: the data row's conditions per faction; standing, owning a charter, and for
-the Fremen regions and sietches): days to the next council + the tenure (CN_GOV_DAYS, CN_GOV_DAYS_KANLY in Kanly). That
-is a lower bound: it assumes the Governor charter is the next council's and the faction wins its vote. lim says whether
-the charter is already set (`next`: the engine chose it; another charter with a higher score takes the slot) or not (`charter`). Not eligible (`inel`) or
-the Political victory off / Conquest (`off`: the charter is not available): no entry. Not modelled: when an ineligible
-faction becomes eligible, the vote itself (read `cnf` / `cnv` of earlier councils), a LossOfRights proposal.
-
-Readers (rules/victory.py, rules/bkill.py): ObjectMap CN_FINISH ('cnfin'): faction -> f64 days; CN_LIMIT ('cnlim'):
-faction -> String. `gov_finish` loads one. Fails safe: each in a trap, the original called outside any trap."""
+"""Landsraad council observer, Governor finish estimate, and ballot steering (`cnest`/`cnf`/`cnr`/`cnv`/`cnobj`/`cnact`).
+Influence discipline lives in `councilsteer.py`; smart voting / reallocation in `councilsmart.py`.
+Publishes ObjectMaps `CN_FINISH` ('cnfin') and `CN_LIMIT` ('cnlim'). Fails safe: each in a trap, original outside."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.ballotreq import emit_allocate_ballot
-from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _pick_choice, _same_choice, _tally, _judge_congress, _later_free  # noqa: F401
+from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _open_votes, _pick_choice, _same_choice, _tally, _judge_congress, _later_free  # noqa: F401
 from rules.wrappers import _shell, _call_orig, _nul
-from rules.councilsteer import emit_base_regen_guard, emit_lost_drop, emit_sale_incentive_guard, emit_shed
+from rules.councilsteer import CN_TIE_VOTES, _first_choice, emit_base_regen_guard, emit_lost_drop, emit_sale_incentive_guard, emit_shed
 from rules.councilpool import emit_pursue_ask, emit_cg_share
 from rules.councilprop import emit_prop_ballot, emit_terr_ballot, emit_lost_then_lead, emit_trim_smart, emit_cap_smart
 from rules.councilpay import emit_pay_before, emit_pay_after, emit_inf_cap
-from rules.councilpledge import emit_pledge_apply, emit_pledge_filter, emit_pledge_cap_enforce, emit_pledge_commit, emit_pledge_close
+from rules.councilpledge import emit_pledge_apply, emit_pledge_filter, emit_pledge_cap_enforce, emit_pledge_commit, emit_pledge_close, emit_pledge_skip
 from rules.vgate import vanilla_gate
 from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, emit_skip_own_charter, _clamp_sub, emit_post_vote_jump, emit_choam_neg_contest, LM
 
@@ -387,29 +349,14 @@ def build_council_close(cx, helpers, new_ids):
 
 
 def build_council_vote(cx, helpers, new_ids):
-    """Wrapper of `Politics.placeVotes` (the vanilla AI's ballot, once per Votes phase before it commits): vanilla places its
-    ballot first, then a faction with a council objective (map CN_OBJ, written by the estimate pass) puts every usable vote
-    on one choice through `Politics.setVotes`, the call vanilla's own placeVotes makes (it checks the ballot against
-    `getFactionVotesLeft`; `closeVotes` pays the Influence). A `deny` ballot is sized to the margin, not to the stock:
-    the deniers vote one after the other (each faction's placeVotes + commit is one call) and `CouncilResolution.votes` is
-    readable live (`getPlayerVoteDetails` per faction, the `EFaction("MinorHouses")` key for the minor houses), so the
-    faction asks for (the votes on the leader's choice now + the leader's `getFactionVotesLeft` while it has not
-    committed + 1) - the votes already on our choice, rounded up to CN_VOTE_STEP, never above every vote the engine
-    still takes; it pays that margin itself (no share is assumed paid by another faction: only votes already on our
-    choice count, the next voter sees them and asks the rest). Rival votes on any
-    other choice are not counted (deniers on different candidates each size alone, as before). deny: LossOfRights yes while another faction governs, else the
-    Governor charter's `no` choice (or our own candidacy, else another candidate than the leader when the leader is on the ballot); dilute: CHOAMDilution yes; hold: LossOfRights no; pursue: our own candidacy on the Governor
-    charter. The votes vanilla spread over the other resolutions are zeroed first (only where above the free votes), else
-    the ballot would have no room. No resolution or choice of the objective on the agenda: vanilla's ballot stands.
-    Row `cnact` act vote."""
+    """Wrapper of `Politics.placeVotes`: runs vanilla on first call of a council (CN_VOTED), then places objective
+    (`deny`/`dilute`/`hold`/`pursue`), DiplomaticCongresses, TerritoryContest, or ImperialPropaganda ballots, trims
+    surplus/lost/reserve votes, and runs `cv_cap` guards and free-vote reallocation. Row `cnact` act vote."""
     tid, args, ret_t, fb, b = _shell(cx, PLACE)
     f64, i32 = cx.t('f64'), cx.t('i32')
     res = fb.reg(ret_t)
     zi, one = b.const('i32', 0), b.const('i32', 1)
-    # the commit is held back until the end of the phase (`build_council_commit`), so the engine calls this wrapper every AI
-    # update until then: the first call of a council is the whole logic (vanilla's ballot, the objective's, the first trim);
-    # a later one only re-reads the open ballot (`lost` / `cut` / `topup`, from `cv_trim`) and does not re-place vanilla's
-    # ballot, which would restore what the trims removed. CN_VOTED marks the council a faction already ran the first call for.
+    # First call of a council runs full logic; later calls (`again == 1`) re-read the open ballot without re-running vanilla.
     again = fb.reg(i32)
     fb.op('Mov', dst=again, src=zi)
     ga = fb.try_()
@@ -507,10 +454,10 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=gv, src=r)
     fb.op('JAlways', offset='cv_f')
     fb.label('cv_fd')
-    fb.op('JNotEq', a=again, b=zi, offset='cv_ag')
-    # the target resolution and choice by objective
     ch = _nul(fb, cx.t('EResolutionChoice'))
     fkd = fb.dyn(b.cast(fb.get(fac, 'kind'), 'String'))
+    fb.op('JNotEq', a=again, b=zi, offset='cv_ag')
+    # the target resolution and choice by objective
     _ne(fb, b, obj, 'dilute', 'cv_deny')
     fb.op('JNull', reg=dil, offset='cv_trim')
     fb.op('Mov', dst=tr, src=dil)
@@ -553,12 +500,10 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=tr, src=gv)
     _pick_choice(fb, b, cx, tr, 'self', fkd, ch)
     fb.op('JAlways', offset='cv_go')
-    # Diplomatic Congresses (faction vote; its winner is forced into peace with every player it is not at peace with, which
-    # ends that winner's wars): a faction with no council objective judges what each candidate's win does to its own wars and
-    # its plan (`_judge_congress`, rules/ballotviews.py), with or without a named leader, and backs the best candidate only
-    # against a worse rival that can reach votes; the ballot is sized against that rival below (nothing at stake: no vote)
+    # Diplomatic Congresses: zero vanilla's ballot, judge candidate vs worse rival, then size in `cv_go`.
     fb.label('cv_cg')
     emit_terr_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, 'cv_trim')  # Territory Contest first (jumps to cv_trim unless obj is none)
+    fb.label('cv_cg_re')
     fb.op('JNull', reg=cg, offset='cv_pp')  # no Diplomatic Congresses vote: an Authority-bound faction's Imperial Propaganda ballot (rules/councilprop.py)
     # our own ballot on it (vanilla's, which may back a candidate that ends our war) is zeroed first: the tally is the others'
     cgz = fb.reg(i32)
@@ -603,9 +548,11 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=tr, src=lor)
     fb.op('JAlways', offset='cv_trim')
     fb.label('cv_ag3')
-    _ne(fb, b, obj, 'pursue', 'cv_trim')
+    _ne(fb, b, obj, 'pursue', 'cv_ag4')
     fb.op('Mov', dst=tr, src=gv)
     fb.op('JAlways', offset='cv_trim')
+    fb.label('cv_ag4')
+    _emit_cg_again_check(fb, b, cx, helpers, fac, st, lm, cg, tr, 'cv_cg_re', 'cv_trim')
     fb.label('cv_go')
     fb.op('JNull', reg=ch, offset='cv_trim')
     fb.op('JNull', reg=tr, offset='cv_trim')
@@ -834,6 +781,10 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JSGte', a=lmf, b=b.const('f64', 0), offset='cvs_np')
     fb.op('Mov', dst=lmf, src=b.const('f64', 0))
     fb.label('cvs_np')
+    vpf = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CN_RES_VOTE))
+    fb.op('JSLte', a=vpf, b=b.const('f64', 0), offset='cvs_nfv')
+    fb.op('Add', dst=lmf, a=lmf, b=vpf)  # standing free CouncilVotes cost 0 Influence
+    fb.label('cvs_nfv')
     lim = fb.reg(i32)
     fb.op('Add', dst=lim, a=b.to_int(lmf), b=b.call(CR + 'getFreeVotes', tr, fac))
     fb.op('JSLte', a=want, b=lim, offset='cvs_nl')
@@ -866,10 +817,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('JEq', a=cng, b=zi, offset='cvs_fre')
     fb.op('Mov', dst=want, src=zi)  # a lost Diplomatic Congresses ballot keeps the Influence (the war chest)
     fb.op('JAlways', offset='cvs_end')
-    # deny, margin not coverable by our votes plus the ones already on our choice: only the votes that cost no Influence (the
-    # vote income, `getFactionPlacedInfluence` charges the cast votes beyond it) go on our choice, so the next denier sees
-    # them and pays only what is still uncovered when it votes (docs/AI-POLICY.md; pivot4 council 8: the first voter paid
-    # 190 of 190 Influence for a margin its own votes could not cover, the later ones' income votes alone would have)
+    # `deny` fallback when uncovered: cast free vote income first, or pooled equal share when uncommitted allies cover `w2`.
     fb.label('cvs_fre')
     fq, fpc = fb.reg(f64), fb.reg(f64)
     fw, sfq, sfl2 = (fb.reg(i32) for _ in range(3))
@@ -885,12 +833,7 @@ def build_council_vote(cx, helpers, new_ids):
     fb.op('Mov', dst=capw, src=want)
     fb.op('Mov', dst=want, src=fw)
     fb.op('Mov', dst=fre, src=one)
-    # pooled: the factions publicly at war with the leader that have not run yet (`pl`, `nd`) can together cover what none
-    # covers alone (govlead 012646 council 1: caps 1300 / 1244 / 1200 against ~1455, each cast free votes and assumed the
-    # next paid; pooled 3744). Each pays an equal share of the margin left (`w2`: this faction's own and every one still to
-    # come, `nd` + 1), at least what the others' caps cannot carry (`w2` less the pool) and at least the free votes; the
-    # next denier sees these votes on the open ballot and pays the rest, so the last one covers what is left. Not pooled
-    # (the caps together fall short): the free-only fallback above, which pivot4 C8 needed (6214920)
+    # Pooled deny: uncommitted allies (`pl`, `ndn`) together cover `w2`; pay equal share >= uncovered floor >= free votes.
     fb.op('JSLte', a=ndn, b=zi, offset='cvs_end')
     fb.op('Add', dst=sfq, a=capw, b=pl)
     fb.op('JSLt', a=sfq, b=w2, offset='cvs_end')
@@ -964,10 +907,8 @@ def build_council_vote(cx, helpers, new_ids):
     fb.label('cvs_ro')
     inf0 = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE))
     b.call('logic.ai.Politics.setVotes', 0, tr, ch, want)
-    # the other paid ballots kept must fit what the stock can pay beyond the reserve: a ballot we could not cover (`fre`)
-    # leaves the objective's reserve unused this council, so only the war / break chests count
     sfl, sfa = fb.reg(f64), fb.reg(f64)
-    fb.op('JSLte', a=want, b=zi, offset='cvs_rw')  # nothing to fund (the deniers' public ballots cover it): the objective's reserve is unused
+    fb.op('JSLte', a=want, b=zi, offset='cvs_rw')
     fb.op('JEq', a=fre, b=zi, offset='cvs_rf')
     fb.label('cvs_rw')
     inf_reserve(fb, b, cx, fac, sfl, False)
@@ -1018,6 +959,7 @@ def build_council_vote(cx, helpers, new_ids):
              ('want', want), ('cap', tot), ('ld', ldt), ('sd', dside), ('nd', ndn), ('va', van), ('pl', pl), ('inf', inf0),
              ('inf2', pi), ('obj', obj), ('res', ok), ('ch', chs), ('sk', sk), ('ag', shr), ('fl', fls), ('cgs', scb), ('cgr', scr), ('ab', abn), ('ak', abk), ('df', dfn),
              ('vd', bks.plan_did(fb, b, cx, fac))])
+    fb.op('JNotEq', a=again, b=zi, offset='cv_trim')
     emit_post_vote_jump(fb, b, cng, want, obj, 'cv_cap', 'cv_trim')
     # Diplomatic Congresses with no candidate at all outside the leader (the member pick found none): our ballot on it is
     # removed, the paid and the free votes alike (vanilla's own ballot, placed before this wrapper, may have backed the leader)
@@ -1171,25 +1113,83 @@ def build_council_vote(cx, helpers, new_ids):
     return tid, w
 
 
+def _get_cg_again_fn(cx, helpers):
+    """Standalone HL helper `(fac, st, lm, cg) -> i32`: 0=skip, 1=keep `tr=cg`, 2=re-evaluate `cg` (`pnd==0` & shifted)."""
+    fid = helpers.get('cn_cgag')
+    if fid is not None:
+        return fid
+    i32 = cx.t('i32')
+    crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('logic.state.State'), cx.t('logic.state.LandsraadManager'), crt], i32)
+    b = B(fb)
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    res, j, mine, ours, best, cv = (fb.reg(i32) for _ in range(6))
+    mc, c = fb.reg(ect), fb.reg(ect)
+    fb.op('Mov', dst=res, src=zi)
+    g = fb.try_()
+    fb.op('JNull', reg=3, offset='end')
+    emit_pledge_skip(fb, b, cx, 0, 2, 3, 'end')
+    facs, nf = _faction_list(fb, b, 1, 'end')
+    fb.op('Mov', dst=res, src=one)
+    y = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=j, src=zi)
+    b.loop_head('pl')
+    fb.op('JSGte', a=j, b=nf, offset='pd')
+    fb.op('Mov', dst=y, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, j), 'ent.Faction'))
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=y, offset='pl')
+    fb.op('JEq', a=y, b=0, offset='pl')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset='pl')
+    fb.op('JTrue', cond=b.call(LM + 'hasCommited', 2, y), offset='pl')
+    fb.op('JTrue', cond=b.call(LM + 'hasAction', 2, y), offset='end')
+    fb.op('JAlways', offset='pl')
+    fb.label('pd')
+    fb.op('Mov', dst=mine, src=b.call(CR + 'getPlayerVotes', 3, 0))
+    fb.op('JSLte', a=mine, b=zi, offset='reev')
+    _first_choice(fb, b, 3, 0, zi, mc, 'reev')
+    _open_votes(fb, b, cx, 3, facs, nf, mc, ours)
+    ca = b.cast(fb.get(3, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ca, offset='end')
+    fb.op('Mov', dst=best, src=zi)
+    fb.op('Mov', dst=j, src=zi)
+    b.loop_head('cl')
+    fb.op('JSGte', a=j, b=b.field(ca, 'length'), offset='cd')
+    fb.op('Mov', dst=c, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca, j), 'EResolutionChoice'))
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=c, offset='cl')
+    _same_choice(fb, b, cx, c, mc, 'df')
+    fb.op('JAlways', offset='cl')
+    fb.label('df')
+    _open_votes(fb, b, cx, 3, facs, nf, c, cv)
+    fb.op('JSLte', a=cv, b=best, offset='cl')
+    fb.op('Mov', dst=best, src=cv)
+    fb.op('JAlways', offset='cl')
+    fb.label('cd')
+    fb.op('Add', dst=best, a=best, b=b.const('i32', CN_TIE_VOTES))
+    fb.op('JSGt', a=ours, b=best, offset='end')
+    fb.label('reev')
+    fb.op('Mov', dst=res, src=b.const('i32', 2))
+    fb.label('end')
+    fb.end_try(g)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    helpers['cn_cgag'] = fid
+    return fid
+
+
+def _emit_cg_again_check(fb, b, cx, helpers, fac, st, lm, cg, tr, reev_lbl, trim_lbl):
+    """On `again` pass with `obj == 'none'`: persist `tr = cg`, or jump to `reev_lbl` when `pnd == 0` and shifted."""
+    r = fb.reg(cx.t('i32'))
+    fb.op('Call4', dst=r, fun=_get_cg_again_fn(cx, helpers), arg0=fac, arg1=st, arg2=lm, arg3=cg)
+    fb.op('JEq', a=r, b=b.const('i32', 2), offset=reev_lbl)
+    fb.op('JNotEq', a=r, b=b.const('i32', 1), offset=trim_lbl)
+    fb.op('Mov', dst=tr, src=cg)
+    fb.op('JAlways', offset=trim_lbl)
+
+
 def build_council_commit(cx, helpers, new_ids):
-    """Wrapper of `LandsraadManager.commitAction(f, phaseKind)`: an AI faction's commit of the Votes phase is held back until
-    every AI faction that can still commit has placed its ballot this council, so the ballot stays open to the revisions of
-    `build_council_vote` while the others place theirs (docs/REVERSING.md "Vote timing and the open ballot": vanilla placed the
-    ballot and committed it in the same call, so the first voter never saw the others; `implSetVotes` refuses a committed
-    faction). Held back = the original is called with an empty phase string, which `implInlineCommitAction` answers `Invalid`
-    without touching anything (a human's commit, a vanilla faction's and every other phase pass through). Once all have
-    placed (marker CN_VOTED = this council's number, set by our placeVotes wrapper at a faction's first call), one faction
-    commits per turn, the first that has not in the state's faction list read from index (council number mod faction count)
-    on, so the faction that commits first, blind to the later ballots, changes every council (govlead 023737: Harkonnen
-    was the blind first mover at councils 2-4 and paid 230 and 850 Influence for ballots Fremen, always last, then beat
-    at the minimal margin; a ballot is paid at the close win or lose, so the blind first mover carries the loss). The
-    others wait for the engine's next AI update.
-    No clock is read: `LandsraadState.isEnded` ends the Votes phase on the clock only in a timed (multiplayer) council
-    (`checkEndTime`), and the phase's council time (300 s at the fast config) is not advanced the way game time is, so a
-    release on the time left froze the first council of killplan 02:45 (build 5ef16ad). The release here needs only each
-    AI faction's own placeVotes call, which the engine makes in the same closure as its commit (`checkAction("Votes")`:
-    `placeVotes` then `commitAction`, every AI update while it has not committed). Row `cnact` act `commit` (`n` the AI
-    factions that could still commit, `cap` 0)."""
+    """Wrapper of `LandsraadManager.commitAction(f, phaseKind)`: defer AI Votes commits until all AI ballots are placed
+    (CN_VOTED == council), then commit one per turn rotating by `(council mod factions)`. Row `cnact` act `commit`."""
     tid, args, ret_t, fb, b = _shell(cx, COMMIT)
     f64, i32 = cx.t('f64'), cx.t('i32')
     res = fb.reg(ret_t)

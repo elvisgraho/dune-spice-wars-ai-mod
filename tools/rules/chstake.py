@@ -38,9 +38,17 @@ CH_CORRINO_CHEAP_PX = 120.0    # max share quote `qb` for Corrino's early cheap-
 CH_CORRINO_CHEAP_NET = 30.0    # min Solari net/day floor for cheap-CHOAM exemption (CH_STAKE_FLOOR / reserve.held / sres guard Solari)
 CH_CORRINO_CHEAP_K = 0.5       # Solari/day per share quote (0.5 * qb => 5-share lot <= 10 days of net income)
 CH_CORRINO_CAMP_SURPLUS = 3500.0  # min (free - wr) Solari to exempt Corrino unconditionally (ignores 1-day sol_net dips and campaigns)
-CH_CORRINO_WAR_CAP_SH = 0.10    # share ratio (10% = 1000 bp) capping Corrino's war-time (PLAN_LEVEL >= 1) stake buying
-CH_CORRINO_WAR_OVF_SOL = 5000.0 # Solari stock override allowing Corrino above 10% during PLAN_LEVEL >= 1 (with full army)
-CH_CORRINO_WAR_OVF_CPF = 2.0    # max free CP required alongside CH_CORRINO_WAR_OVF_SOL to buy > 10% during war
+CH_CORRINO_CAMP_NET = 50.0        # min Solari net/day (with positive structural carry) for Corrino incremental buys during active L2 camp
+CH_CORRINO_CAMP_FLOOR = 600.0     # extra liquidity cushion above wr + CH_BUY_LOT * qb for Corrino incremental buys during active L2 camp
+CH_CORRINO_WAR_CAP_SH = 0.10      # share ratio (10% = 1000 bp) capping Corrino's war-time (PLAN_LEVEL >= 1) stake buying
+CH_CORRINO_WAR_OVF_SOL = 5000.0   # Solari stock override allowing Corrino above 10% during PLAN_LEVEL >= 1 (with full army)
+CH_CORRINO_WAR_OVF_CPF = 2.0      # max free CP required alongside CH_CORRINO_WAR_OVF_SOL to buy > 10% during war
+CH_BLOCK_CRIT_PX = 2500.0         # emergency block share ceiling when rival is >= 45% / <= 5d or can win within open + CH_LOT
+CH_BLOCK_CRIT_SH = 0.45           # rival CHOAM share ratio triggering CH_BLOCK_CRIT_PX
+CH_BLOCK_CRIT_D = 5.0             # rival finish horizon triggering CH_BLOCK_CRIT_PX
+CH_BLOCK_EARLY_SH = 0.28          # rival CHOAM share ratio for early `block` entry against a confirmed CHOAM-route leader
+CH_BLOCK_EARLY_D = 45.0           # rival finish horizon for early `block` entry against a confirmed CHOAM-route leader
+CH_BLOCK_EARLY_SOL = 1200.0       # min `free` Solari for early `block` entry against a confirmed CHOAM-route leader
 
 
 def pinned_frac(v):
@@ -202,12 +210,59 @@ def active_l2_camp(fb, b, cx, st, x):
     return out
 
 
+def block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, emerg_sh, emerg_d):
+    """(bceil, ldn, crit_now) for CHOAM `block` leader `ldr`:
+    - `ldn`: leader's exact remaining shares needed to strictly pass 50% (`bonus_shortfall(..., *WIN_FRAC)`).
+    - `crit_now` (bool): True when `ldn > 0` and `ldn <= openShares + CH_LOT` (rival can win on next click/drop).
+    - `bceil` (f64): `CH_BLOCK_PX` (600) normally; `CH_BID_PX` (1000) in emergency range (`lsh >= emerg_sh` or
+      `dl <= emerg_d`); `CH_BLOCK_CRIT_PX` (2500) at `lsh >= 0.45` or `dl <= 5d`; `max(CH_BLOCK_CRIT_PX, bpx)` when
+      `crit_now` is True so share price never aborts a last-click save."""
+    f64 = cx.t('f64')
+    bceil = fb.reg(f64)
+    crit_now = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=bceil, src=b.const('f64', CH_BLOCK_PX))
+    fb.op('Bool', dst=crit_now, value=False)
+    ldn = bonus_shortfall(fb, b, cx, b.call('ent.Faction.getResource', ldr, b.const('i32', RES_SHARE)), tot, *WIN_FRAC)
+    em_l, cr_l, cr_c, dn_l = _uid('chbpe'), _uid('chbpc'), _uid('chbpk'), _uid('chbpd')
+    opn_pad = fb.reg(f64)
+    fb.op('ToSFloat', dst=opn_pad, src=b.field(market, 'openShares'))
+    fb.op('Add', dst=opn_pad, a=opn_pad, b=b.const('f64', CH_LOT))
+    fb.op('JSLte', a=ldn, b=b.const('f64', 0), offset=cr_c)
+    fb.op('JSGt', a=ldn, b=opn_pad, offset=cr_c)
+    fb.op('Bool', dst=crit_now, value=True)
+    fb.op('Mov', dst=bceil, src=b.const('f64', CH_BLOCK_CRIT_PX))
+    fb.op('JSLte', a=bpx, b=bceil, offset=dn_l)
+    fb.op('Mov', dst=bceil, src=bpx)
+    fb.op('JAlways', offset=dn_l)
+    fb.label(cr_c)
+    fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_CRIT_SH), offset=cr_l)
+    fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_CRIT_D), offset=cr_l)
+    fb.op('JSGte', a=lsh, b=_ratio(fb, b, emerg_sh), offset=em_l)
+    fb.op('JSGt', a=dl, b=b.const('f64', emerg_d), offset=dn_l)
+    fb.label(em_l)
+    fb.op('Mov', dst=bceil, src=b.const('f64', CH_BID_PX))
+    fb.op('JAlways', offset=dn_l)
+    fb.label(cr_l)
+    fb.op('Mov', dst=bceil, src=b.const('f64', CH_BLOCK_CRIT_PX))
+    fb.label(dn_l)
+    return bceil, ldn, crit_now
+
+
 def _corrino_war_capped(fb, b, cx, x, capped):
-    """Jump to `capped` when Corrino (verified by caller) is in war/disrupt (`PLAN_LEVEL >= 1`), already holds
-    `>= CH_CORRINO_WAR_CAP_SH` (10% / 1000 bp) CHOAM shares, and does NOT have both `Solari >= 5000` and
-    `cp_free <= 2` (keeps cheap early <=10% buff accumulation; stops pouring 35k Solari into 10%->30% during war)."""
+    """Jump to `capped` when Corrino (verified by caller) is in war/disrupt (`PLAN_LEVEL >= 1`) against a non-CHOAM
+    target, already holds `>= CH_CORRINO_WAR_CAP_SH` (10% / 1000 bp) CHOAM shares, and does NOT have both
+    `Solari >= 5000` and `cp_free <= 2` (exempts CHOAM-route targets matching `choam.py`; keeps cheap early <=10% buff
+    accumulation; stops pouring 35k Solari into 10%->30% during non-CHOAM wars)."""
     ok = _uid('chcw')
     bks.plan_level_below(fb, b, cx, x, 1, ok)
+    wl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(x))
+    ncho = _uid('chcwc')
+    fb.op('JNull', reg=wl_v, offset=ncho)
+    wrt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_NAME), wl_v)
+    fb.op('JNull', reg=wrt, offset=ncho)
+    fb.op('JEq', a=b.call('String.__compare', b.cast(wrt, 'String'), fb.dyn(fb.string('choam'))),
+          b=b.const('i32', 0), offset=ok)
+    fb.label(ncho)
     mkt = b.field(_state(fb, b, cx), 'choamMarket')
     fb.op('JNull', reg=mkt, offset=ok)
     shr = b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, x)
@@ -220,18 +275,20 @@ def _corrino_war_capped(fb, b, cx, x, capped):
 
 
 def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt, free=None, wr=None, qb=None, active_l2=None):
-    """Jump to `exempt` when `x` is Corrino, NOT war-capped above 10% (`PLAN_LEVEL >= 1` & shares >= 10% unless
-    `Solari >= 5000` and `cp_free <= 2`), and EITHER:
+    """Jump to `exempt` when `x` is Corrino, NOT war-capped above 10% (`PLAN_LEVEL >= 1` vs non-CHOAM target &
+    shares >= 10% unless `Solari >= 5000` and `cp_free <= 2`), and EITHER:
     (1) holding genuine idle cash surplus (`free - wr >= CH_CORRINO_CAMP_SURPLUS`, ignoring 1-day `sol_net` dips and campaigns), OR
-    (2) NOT in an active level-2 base-kill campaign (`active_l2` false: `PLAN_LEVEL < 2`, `nowar`, or `PHASE == 0`) AND EITHER:
+    (2) during an active L2 campaign (`active_l2` true), earning sustained positive income (`sol_net >= CH_CORRINO_CAMP_NET`
+        and positive `solari_carry`) with `free - wr >= CH_BUY_LOT * qb + CH_CORRINO_CAMP_FLOOR` (bounded incremental buy
+        toward Corrino's next 1% benefit while `wr`, `why=defend`, `why=army`, and `CH_STAKE_FLOOR` guard war/kit/defense), OR
+    (3) NOT in an active level-2 base-kill campaign (`active_l2` false) AND EITHER:
         (a) earning strong Solari net (`sol_net >= CH_CORRINO_STAKE_NET`), OR
-        (b) share quote is cheap (`qb <= CH_CORRINO_CHEAP_PX`) and `sol_net >= max(CH_CORRINO_CHEAP_NET, CH_CORRINO_CHEAP_K * qb)`
-            (early per-1% buff + market price defense; `CH_STAKE_FLOOR`, `CH_KEEP_SOL`, `reserve.held`, `sres`, and `why=army` guard economy).
-    Otherwise fall through so Corrino obeys the standard stake-line and `path_check` funding gates instead of leaking
-    Solari into 5-share drips while broke or actively campaigning."""
+        (b) share quote is cheap (`qb <= CH_CORRINO_CHEAP_PX`) and `sol_net >= max(CH_CORRINO_CHEAP_NET, CH_CORRINO_CHEAP_K * qb)`.
+    Otherwise fall through so Corrino obeys the standard stake-line and `path_check` funding gates."""
     no = _uid('chce')
     fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Corrino'))), b=b.const('i32', 0), offset=no)
     _corrino_war_capped(fb, b, cx, x, no)
+    sur = None
     if free is not None:
         sur = fb.reg(cx.t('f64'))
         if wr is not None:
@@ -239,15 +296,26 @@ def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt, free=None, wr=None
         else:
             fb.op('Mov', dst=sur, src=free)
         fb.op('JSGte', a=sur, b=b.const('f64', CH_CORRINO_CAMP_SURPLUS), offset=exempt)
+    if sol_net is None:
+        sol_net = b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_SOLARI))
     if active_l2 is not None:
-        fb.op('JTrue', cond=active_l2, offset=no)
+        l2_no = _uid('chcl2')
+        fb.op('JFalse', cond=active_l2, offset=l2_no)
+        if sur is not None and qb is not None:
+            fb.op('JSLt', a=sol_net, b=b.const('f64', CH_CORRINO_CAMP_NET), offset=no)
+            cnet, _, _ = solari_carry(fb, b, cx, x)
+            fb.op('JSLte', a=cnet, b=b.const('f64', 0), offset=no)
+            need_l = fb.reg(cx.t('f64'))
+            fb.op('Mul', dst=need_l, a=qb, b=b.const('f64', CH_BUY_LOT))
+            fb.op('Add', dst=need_l, a=need_l, b=b.const('f64', CH_CORRINO_CAMP_FLOOR))
+            fb.op('JSGte', a=sur, b=need_l, offset=exempt)
+        fb.op('JAlways', offset=no)
+        fb.label(l2_no)
     else:
         chk = _uid('chcl')
         bks.plan_level_below(fb, b, cx, x, 2, chk)
         fb.op('JAlways', offset=no)
         fb.label(chk)
-    if sol_net is None:
-        sol_net = b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_SOLARI))
     fb.op('JSGte', a=sol_net, b=b.const('f64', CH_CORRINO_STAKE_NET), offset=exempt)
     if qb is not None:
         fb.op('JSGt', a=qb, b=b.const('f64', CH_CORRINO_CHEAP_PX), offset=no)

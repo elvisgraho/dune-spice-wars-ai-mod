@@ -1,14 +1,4 @@
-"""Economy buildout (`econ-score`, `bres`/`bstall`, `rdem`, `demo-gate`, `goal-smooth`).
-
-- `econ-score` (`getBuildingStructureScore`, between wonder-steer and spice-first): `solcarry.emit_upkeep_pick` (upkeep
-  beyond carry -> NaN), `_passive_swap` + `_passive_worth` (Crafts Workshop), `bstall`/`full`/`req` bans, `own_base_siege`
-  (`Main_Command` + `STAND_BONUS`), `FACTION_BUILD` (`OppressionHeadquarter`, `Main_BlackMarketBranch`, `SpiceSilos`
-  +`SILO_W` on/adjacent to owned Spice, `MaintenanceCenter` +`MAINT_W` on `>=2`-building clusters, `InvestmentOffice`/
-  `PropagandaOffice` & village quirk/consolidation scoring via `rules/quirks.py`, plus Main wings), `NuclearSilo` -> NaN, `MonitoringStation` cap,
-  `fc_upkeep_kinds()` FuelCell guard, and the value model (`RES_VALUE`, `RES_CAPPED`, `RES_SOFT`, water wind rank,
-  `WX_BONUS`, `FuelCellFactory`, `DataCenter`, `PlascreteFactory` excess penalty skipped on quirk villages).
-- `bres`/`bstall`, `rdem`, `bstart`, `bdone`, `hadd`, `demo-gate`, `goal-smooth`: refusal tracking, observers, demolition
-  and goal smoothing. Fails safe: every wrapper returns vanilla's value on error."""
+"""Economy buildout (`econ-score`, `bres`/`bstall`, `rdem`, `demo-gate`, `goal-smooth`). Fails safe on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.build import _nan_f, _write_names, redirect_all
@@ -16,9 +6,10 @@ from rules.authbuild import auth_kinds
 from rules.doctrine_util import get_frig_fc_reserve_helper
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
-from rules.quirks import (WATER_EMERG_HI, WAT_CAMP_MIN_STRUCTS, WAT_CAMP_TARGET, Q_WTRAD, clamp_res_need,
-                          emit_early_water_cap, emit_fc_needed, emit_fcf_bonus, emit_full_village_skip, emit_mp_emerg,
-                          emit_pc_early_ramp, emit_pc_excess_pen, emit_rdem_protect, emit_water_emerg, get_mb_adj_hops)
+from rules.quirks import (EARLY_WATER_STRUCTS, WATER_EMERG_HI, WAT_CAMP_MIN_STRUCTS, WAT_CAMP_TARGET, Q_WTRAD,
+                          clamp_res_need, emit_early_water_cap, emit_fc_needed, emit_fcf_bonus, emit_full_village_skip,
+                          emit_mp_emerg, emit_pc_early_ramp, emit_pc_excess_pen, emit_rdem_protect, emit_water_emerg,
+                          get_mb_adj_hops)
 from rules.quirkscore import get_quirk_score_helper, get_village_qmask_helper
 from rules.solcarry import emit_upkeep_pick
 from rules.wdem import WBUSY, _can_add, _wcache, _wind, _wvillage, get_wdem_helper
@@ -55,6 +46,12 @@ FACTION_BUILD = ('Main_Bazaar', 'Main_Temple', 'Main_CouncilChamber', 'Main_Inte
                  'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks', 'Main_ChoamBranch',
                  'Main_IntelAgency', 'Main_Monument', 'InvestmentOffice', 'SpiceSilos')
 FACTION_W, SILO_W, MAINT_W = 15, 25, 28  # boosts: generic faction, SpiceSilos (own/adj Spice), MaintenanceCenter (cluster)
+MAIN_CHOAM_BOOST = 65                    # extra Main_ChoamBranch boost in econ-score (beats fillers once GridexPlane unlocks)
+MB_CORE_KINDS = ('Main_Command', 'Main_FusionPlant', 'Main_AdministrativeHall', 'Main_HarvesterWorks', 'SpacingGuildBranch')
+MB_LOW_FILLERS = ('Main_Fortifications', 'Main_RecruitCenter', 'Main_MasonGuild',
+                  'Main_Embassy', 'Main_Embassy_Fremen', 'Main_LandsraadQuarters')
+WAT_MID_HI, WAT_MID_LO, WAT_MID_CRIT = 20, 12, 8  # mid/late Water thresholds (structs >= EARLY_WATER_STRUCTS)
+WAT_MID_B_CRIT, WAT_MID_B_LO, WAT_MID_B_BEST, WAT_MID_B_ALT = 80, 50, 32, 18
 MAINT_MIN_BLD = 2                        # MaintenanceCenter min cluster buildings
 BMB_HQS = 3         # Black Market Branch: from this many Underworld HQs
 NUKE = ('NuclearSilo',)  # never: NukeTargeting is aiProhibited for Economy / Military / Statecraft AIs
@@ -95,6 +92,35 @@ def fc_upkeep_kinds():
 def _is(fb, b, ks, ids, yes):
     for i in ids:
         fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(i))), b=b.const('i32', 0), offset=yes)
+
+
+def _call_nulls(fb, cx, name, args):
+    fn = cx.fn(name)
+    ft = cx.code.types[fn.type.value].definition
+    nulls = [fb.reg(a.value) for a in ft.args[len(args):]]
+    for r_ in nulls:
+        fb.op('Null', dst=r_)
+    out = fb.reg(ft.ret.value)
+    fb.op('CallN', dst=out, fun=fn.findex.value, args=list(args) + nulls)
+    return out
+
+
+def _check_add_idx(fb, b, cx, up, kind_r, d_val):
+    ca = cx.fn('logic.Upgrades.checkAddUpgrade')
+    ft = cx.code.types[ca.type.value].definition
+    rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[ft.ret.value].definition.constructs]
+    dref = fb.reg(ft.args[2].value)
+    fb.op('Ref', dst=dref, src=d_val)
+    rr = _call_nulls(fb, cx, 'logic.Upgrades.checkAddUpgrade', [up, kind_r, dref])
+    ri = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ri, value=rr)
+    return ri, rnames
+
+
+def _map_f64(fb, b, mp, key, dst, miss, smap=False):
+    got = b.call('haxe.ds.StringMap.get' if smap else 'haxe.ds.ObjectMap.get', mp, key if smap else fb.dyn(key))
+    fb.op('JNull', reg=got, offset=miss)
+    fb.op('SafeCast', dst=dst, src=got)
 
 
 def value_table():
@@ -219,10 +245,8 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     iscr = b.call('String.__compare', ks, fb.dyn(craft))
     slots = b.call('ent.Structure.getEmptyOutpostSlots', s)
     cres = _global_map(fb, b, cx, 'cres')      # village -> when a building was demolished for its workshop
-    cwv = b.call('haxe.ds.ObjectMap.get', cres, fb.dyn(se))
-    fb.op('JNull', reg=cwv, offset='cpfree')
     cwq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=cwq, src=cwv)
+    _map_f64(fb, b, cres, se, cwq, 'cpfree')
     fb.op('Sub', dst=cwq, a=t, b=cwq)
     fb.op('JSGt', a=cwq, b=b.const('f64', TRES_T), offset='cpfree')
     fb.op('JNotEq', a=iscr, b=b.const('i32', 0), offset='cpnan')       # inside the window every other pair drops
@@ -240,75 +264,46 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     cawf = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=cawf, src=caw)
     fb.op('JSLt', a=cawf, b=b.const('f64', 20), offset='cpend')
-    gk = cx.fn('logic.Upgrades.getKind')
-    gkn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gk.type.value].definition.args][2:]]
-    for r_ in gkn:
-        fb.op('Null', dst=r_)
-    ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
-    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, craft] + gkn)
+    ku = _call_nulls(fb, cx, 'logic.Upgrades.getKind', [up, craft])
     fb.op('JNotNull', reg=ku, offset='cpend')                          # one workshop per village
-    ca = cx.fn('logic.Upgrades.checkAddUpgrade')
-    cat = [a.value for a in cx.code.types[ca.type.value].definition.args]
-    cret = cx.code.types[ca.type.value].definition.ret.value
-    rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[cret].definition.constructs]
-    dref = fb.reg(cat[2])
-    fb.op('Ref', dst=dref, src=b.const('i32', 0))
-    cnul = [fb.reg(t_) for t_ in cat[3:]]
-    for r_ in cnul:
-        fb.op('Null', dst=r_)
-    rr = fb.reg(cret)
-    fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, craft, dref] + cnul)
-    cri = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=cri, value=rr)
+    cri, rnames = _check_add_idx(fb, b, cx, up, craft, b.const('i32', 0))
     _write_names(rnames)
     fb.op('JNotEq', a=cri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='cpend')
     ctl = b.field(1, 'aiController')
     fb.op('JNull', reg=ctl, offset='cpend')
-    gc = cx.fn('logic.Upgrades.getCost')
-    gcn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gc.type.value].definition.args][2:]]
-    for r_ in gcn:
-        fb.op('Null', dst=r_)
-    cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
-    fb.op('CallN', dst=cost, fun=gc.findex.value, args=[up, craft] + gcn)
+    cost = _call_nulls(fb, cx, 'logic.Upgrades.getCost', [up, craft])
     fb.op('JNull', reg=cost, offset='cpend')
     miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', 3)))
     fb.op('JNull', reg=miss, offset='cpaff')
     fb.op('JSGt', a=b.field(miss, 'length'), b=b.const('i32', 0), offset='cpend')   # not affordable now: keep what stands
     fb.label('cpaff')
-    # the victim by the faction's live resource values (`_res_value`: need against target, the stock against its bank; Intel
-    # banks up to Cease Fire's price, the reserve the ops brain saves for), against what the workshop is worth now
     from rules.opsbrain.buying import CF_INTEL   # local: the ops rules import the build rules
-    kinds = swap_kinds()
-    _, wupk = passive_workshop()
+    kinds, (_, wupk) = swap_kinds(), passive_workshop()
     ids_ = [r['id'] for r in game_rows('resource', False)]
     used = sorted({ri for _, pr_, uk_ in kinds for ri, _ in pr_ + uk_} | {ri for ri, _ in wupk})
     rv = {}
     for ri in used:
         rv[ri] = fb.reg(cx.t('f64'))
         _res_value(fb, b, cx, 1, ri, rv[ri], CF_INTEL if ids_[ri] == 'Intel' else None)
-    wv = fb.reg(cx.t('f64'))
+    wv, q, best, w = (fb.reg(cx.t('f64')) for _ in range(4))
     _passive_worth(fb, b, cx, wv)
     fb.op('Mul', dst=wv, a=wv, b=b.call('logic.Upgrades.getUpgradeFactor', up, craft))
-    q = fb.reg(cx.t('f64'))
     for ri, qty in wupk:
         fb.op('Mul', dst=q, a=rv[ri], b=b.const('f64', qty))
         fb.op('Sub', dst=wv, a=wv, b=q)
-    best, w = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=best, src=b.const('f64', 1e9))  # integral f64 consts go through the i32 pool
-    bestk = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=best, src=b.const('f64', 1e9))
+    bestk, buid = fb.reg(cx.t('String')), fb.reg(cx.t('i32'))
     fb.op('Null', dst=bestk)
-    buid = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=buid, src=b.const('i32', 0))
     for kind, prod, upk in kinds:
-        nxt = _uid('pd')
-        kr = fb.string(kind)
-        fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, kr] + gkn)
+        nxt, kr = _uid('pd'), fb.string(kind)
+        ku = _call_nulls(fb, cx, 'logic.Upgrades.getKind', [up, kr])
         fb.op('JNull', reg=ku, offset=nxt)
         fb.op('Mov', dst=w, src=b.const('f64', 0))
         for ri, amt in prod:
             fb.op('Mul', dst=q, a=rv[ri], b=b.const('f64', amt))
             fb.op('Add', dst=w, a=w, b=q)
-        fb.op('Mul', dst=w, a=w, b=b.call('logic.Upgrades.getUpgradeFactor', up, kr))   # a quirk's factor scales the output
+        fb.op('Mul', dst=w, a=w, b=b.call('logic.Upgrades.getUpgradeFactor', up, kr))
         for ri, qty in upk:
             fb.op('Mul', dst=q, a=rv[ri], b=b.const('f64', qty))
             fb.op('Sub', dst=w, a=w, b=q)
@@ -317,16 +312,12 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
         fb.op('Mov', dst=bestk, src=kr)
         fb.op('SafeCast', dst=buid, src=fb.get(ku, 'uid'))
         fb.label(nxt)
-    fb.op('JNull', reg=bestk, offset='cpend')                              # nothing priced stands here
-    fb.op('JSGte', a=best, b=wv, offset='cpend')                           # the workshop is worth no more than it
+    fb.op('JNull', reg=bestk, offset='cpend')
+    fb.op('JSGte', a=best, b=wv, offset='cpend')
     rm = cx.fn('logic.Upgrades.removeUpgrade')
-    rmt = [a.value for a in cx.code.types[rm.type.value].definition.args]
     rmret = cx.code.types[rm.type.value].definition.ret.value
     rmnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[rmret].definition.constructs]
-    inst = fb.reg(rmt[2])
-    fb.op('Null', dst=inst)
-    rr2, ri2 = fb.reg(rmret), fb.reg(cx.t('i32'))
-    fb.op('CallN', dst=rr2, fun=rm.findex.value, args=[up, buid, inst])
+    rr2, ri2 = _call_nulls(fb, cx, 'logic.Upgrades.removeUpgrade', [up, buid]), fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri2, value=rr2)
     fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset='cpend')
     b.call('haxe.ds.ObjectMap.set', cres, fb.dyn(se), fb.dyn(t))
@@ -336,12 +327,123 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     fb.label('cpend')
 
 
+def _get_mb_slot_guard(cx, helpers, new_ids):
+    """Cached `(Faction, Structure, Upgrades, String) -> i32`: 0 normal, 1 veto Main filler (`mbslot`), 2 boost `Main_ChoamBranch`."""
+    fid = helpers.get('_mb_slot_guard')
+    if fid is not None:
+        return fid
+    i32 = cx.t('i32')
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure'), cx.t('logic.Upgrades'), cx.t('String')], i32)
+    b = B(fb)
+    zi, i1, res = b.const('i32', 0), b.const('i32', 1), fb.reg(i32)
+    fb.op('Mov', dst=res, src=zi)
+    guard = fb.try_()
+    for r_ in (0, 1, 2, 3):
+        fb.op('JNull', reg=r_, offset='end')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', 1), offset='end')
+    cb = fb.string('Main_ChoamBranch')
+    fb.op('JNotEq', a=b.call('String.__compare', 3, fb.dyn(cb)), b=zi, offset='ncb')
+    fb.op('Mov', dst=res, src=b.const('i32', 2))
+    fb.op('JAlways', offset='end')
+    fb.label('ncb')
+    fcnt = _call_nulls(fb, cx, 'ent.Faction.getUpgradeFactionCount', [0, cb])
+    fb.op('JSGt', a=fcnt, b=zi, offset='end')
+    _is(fb, b, 3, MB_CORE_KINDS, 'end')
+    d_r = b.call('logic.ai.$BuildingManager.findBestDistrict', 1, cb)
+    fb.op('JSLt', a=d_r, b=zi, offset='chk_last')
+    ri, rnames = _check_add_idx(fb, b, cx, 2, cb, d_r)
+    for nm in ('Success', 'MissingResources') + TRANSIENT:
+        fb.op('JEq', a=ri, b=b.const('i32', rnames.index(nm)), offset='veto')
+    fb.label('chk_last')
+    slots = b.call('logic.Upgrades.getAllDistrictSlotTypes', 2)
+    fb.op('JNull', reg=slots, offset='end')
+    tot_sl, si, sc, rem = (fb.reg(i32) for _ in range(4))
+    fb.op('Mov', dst=tot_sl, src=zi)
+    fb.op('Mov', dst=si, src=zi)
+    b.loop_head('slp')
+    fb.op('JSGte', a=si, b=b.field(slots, 'length'), offset='sld')
+    fb.op('SafeCast', dst=sc, src=b.call('hl.types.ArrayBytes_Int.getDyn', slots, si))
+    fb.op('Add', dst=tot_sl, a=tot_sl, b=sc)
+    fb.op('Incr', dst=si)
+    fb.op('JAlways', offset='slp')
+    fb.label('sld')
+    barr = b.cast(fb.get(1, 'buildings', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=barr, offset='end')
+    fb.op('Sub', dst=rem, a=tot_sl, b=b.field(barr, 'length'))
+    fb.op('JSGt', a=rem, b=i1, offset='end')
+    dvl = b.call('ent.Faction.get_developments', 0)
+    fb.op('JNull', reg=dvl, offset='chk_f6')
+    gx = fb.string('GridexPlane')
+    fb.op('JTrue', cond=b.call('logic.faction.Developments.has', dvl, gx), offset='veto')
+    fb.op('JSGt', a=b.call('logic.faction.Developments.getDevProgress', dvl, gx), b=b.const('f64', 0), offset='veto')
+    fb.label('chk_f6')
+    fb.op('JSGt', a=tot_sl, b=b.const('i32', 6), offset='end')
+    _is(fb, b, 3, MB_LOW_FILLERS, 'veto')
+    fb.op('JAlways', offset='end')
+    fb.label('veto')
+    fb.op('Mov', dst=res, src=i1)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    new_ids.add(fid)
+    helpers['_mb_slot_guard'] = fid
+    return fid
+
+
+def _get_water_mid_boost(cx, helpers, new_ids):
+    """Cached `(Faction, f64, f64, f64, bool, bool, i32) -> f64`: mid/late Water boost (`structs >= 5`, `wn < 20`)."""
+    fid = helpers.get('_water_mid_boost')
+    if fid is not None:
+        return fid
+    f64 = cx.t('f64')
+    fb = FB(cx, [cx.t('ent.Faction'), f64, f64, f64, cx.t('bool'), cx.t('bool'), cx.t('i32')], f64)
+    b = B(fb)
+    fac, wn, wfr, best, wmb, wopen, min_w = range(7)
+    out, mwf = fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=out, src=b.const('f64', 0))
+    guard = fb.try_()
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JFalse', cond=wopen, offset='end')
+    fb.op('JSGte', a=wn, b=b.const('f64', WAT_MID_HI), offset='end')
+    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset='end')
+    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', EARLY_WATER_STRUCTS), offset='end')
+    fb.op('ToSFloat', dst=mwf, src=min_w)
+    fb.op('JSLt', a=wn, b=b.const('f64', WAT_MID_CRIT), offset='crit')
+    fb.op('JSGte', a=wfr, b=mwf, offset='w_ok')
+    fb.op('JFalse', cond=wmb, offset='end')
+    fb.op('JSLt', a=wfr, b=b.const('f64', 2), offset='end')
+    fb.label('w_ok')
+    fb.op('Mov', dst=out, src=b.const('f64', WAT_MID_B_LO))
+    fb.op('JSLt', a=wn, b=b.const('f64', WAT_MID_LO), offset='end')
+    fb.op('Mov', dst=out, src=b.const('f64', WAT_MID_B_ALT))
+    fb.op('JSLt', a=wfr, b=best, offset='end')
+    fb.op('Mov', dst=out, src=b.const('f64', WAT_MID_B_BEST))
+    fb.op('JAlways', offset='end')
+    fb.label('crit')
+    fb.op('JSGte', a=wfr, b=b.const('f64', 2), offset='cr_y')
+    fb.op('JSLt', a=wn, b=b.const('f64', 6), offset='cr_y')
+    fb.op('JFalse', cond=wmb, offset='end')
+    fb.label('cr_y')
+    fb.op('Mov', dst=out, src=b.const('f64', WAT_MID_B_CRIT))
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=out)
+    fid = fb.build()
+    new_ids.add(fid)
+    helpers['_water_mid_boost'] = fid
+    return fid
+
+
 def build_econ_score(cx, helpers, new_ids, inner):
     mb_adj_fn = get_mb_adj_hops(cx, helpers, new_ids)
     wdem_fn = get_wdem_helper(cx, helpers, new_ids)
     qmask_fn = get_village_qmask_helper(cx, helpers, new_ids)
     qscore_fn = get_quirk_score_helper(cx, helpers, new_ids)
     frig_res_fn = get_frig_fc_reserve_helper(cx, helpers, new_ids)
+    mb_guard_fn = _get_mb_slot_guard(cx, helpers, new_ids)
+    wmid_fn = _get_water_mid_boost(cx, helpers, new_ids)
     orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
     ft = cx.code.types[orig.type.value].definition
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
@@ -352,60 +454,44 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')  # NaN = not buildable: keep it
     fb.op('JAlways', offset='end')
     fb.label('real')
-    fb.op('JNull', reg=1, offset='end')
-    k = fb.get(0, 'k')
-    fb.op('JNull', reg=k, offset='end')
-    ks = b.cast(k, 'String')
-    so = fb.get(0, 's')
-    fb.op('JNull', reg=so, offset='end')
-    s = b.cast(so, 'ent.Structure')
+    for r_ in (1,):
+        fb.op('JNull', reg=r_, offset='end')
+    k, so = fb.get(0, 'k'), fb.get(0, 's')
+    for r_ in (k, so):
+        fb.op('JNull', reg=r_, offset='end')
+    ks, s = b.cast(k, 'String'), b.cast(so, 'ent.Structure')
     fb.op('JNull', reg=s, offset='end')
-    se = fb.reg(cx.t('ent.Entity'))
+    se, v0, why, t = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64')), fb.reg(cx.t('String')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=se, src=s)
-    v0 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=v0, src=res)
-    why = fb.reg(cx.t('String'))
-    t = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
-    # a stalled pick banned at this village
     up = b.field(s, 'upgrades')
-    # Water-crisis demolition & slot reservation (rules/wdem.py) before upkeep & _passive_swap
     wdem_hit = fb.reg(cx.t('bool'))
     fb.op('CallN', dst=wdem_hit, fun=wdem_fn, args=[1, s, se, up, ks, t])
     fb.op('JFalse', cond=wdem_hit, offset='nowdem')
     fb.op('Mov', dst=why, src=fb.string('wdem'))
     fb.op('JAlways', offset='nan')
     fb.label('nowdem')
-    # Solari carry (rules/solcarry.py): upkeep a pick adds beyond what the persistent net carries (net of its own Spice income) scores NaN (why carry); non-producers pay it
     vt, rvt = value_table(), ratio_value_table()
     emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, _res_value, set(vt) | set(rvt))
     fb.op('Mov', dst=v0, src=res)
     _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why)
     fb.op('JNull', reg=up, offset='noban')
-    bu = b.call('haxe.ds.StringMap.get', _sub_map(fb, b, cx, 'bstb', up), ks)
-    fb.op('JNull', reg=bu, offset='noban')
     until = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=until, src=bu)
+    _map_f64(fb, b, _sub_map(fb, b, cx, 'bstb', up), ks, until, 'noban', True)
     fb.op('JSGte', a=t, b=until, offset='noban')
     fb.op('Mov', dst=why, src=fb.string('stall'))
     fb.op('JAlways', offset='nan')
     fb.label('noban')
-    # a pair refused twice for a full village stays out while the village is full (no empty outpost slot), until its ban ends
     fb.op('JNull', reg=up, offset='nocap')
-    fbm = _sub_map(fb, b, cx, 'bstc', up)
-    funtil = fb.reg(cx.t('f64'))
-    # Pair's own entry counts only while active; expired entry must not hide the village-wide `*` ban.
-    banned = b.call('haxe.ds.StringMap.get', fbm, ks)
-    fb.op('JNull', reg=banned, offset='fball')
-    fb.op('SafeCast', dst=funtil, src=banned)
+    fbm, funtil = _sub_map(fb, b, cx, 'bstc', up), fb.reg(cx.t('f64'))
+    _map_f64(fb, b, fbm, ks, funtil, 'fball', True)
     fb.op('JSLt', a=t, b=funtil, offset='fbact')
     fb.label('fball')
-    banned = b.call('haxe.ds.StringMap.get', fbm, fb.string(FULL_ALL))   # the village-wide ban
-    fb.op('JNull', reg=banned, offset='nocap')
-    fb.op('SafeCast', dst=funtil, src=banned)
+    _map_f64(fb, b, fbm, fb.string(FULL_ALL), funtil, 'nocap', True)
     fb.op('JSGte', a=t, b=funtil, offset='nocap')
     fb.label('fbact')
-    fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 0), offset='nocap')   # the engine's own full test
+    fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 0), offset='nocap')
     fb.op('Mov', dst=why, src=fb.string('full'))
     fb.op('JAlways', offset='nan')
     fb.label('nocap')
@@ -426,11 +512,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JAlways', offset='nan')
     fb.label('fvk_d')
     # Drop other kinds on a village with a pending BuildingManager request (`req`) so the freed slot isn't stolen.
-    ctl = b.field(1, 'aiController')
-    fb.op('JNull', reg=ctl, offset='noreq')
-    bm = b.field(ctl, 'buildingManager')
-    fb.op('JNull', reg=bm, offset='noreq')
-    reqs = b.cast(b.field(bm, 'requests'), 'hl.types.ArrayObj')
+    reqs = b.cast(fb.get(1, 'aiController', 'buildingManager', 'requests'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=reqs, offset='noreq')
     ri_ = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ri_, src=b.const('i32', 0))
@@ -439,8 +521,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     pr = b.call('hl.types.ArrayObj.getDyn', reqs, ri_)
     fb.op('Incr', dst=ri_)
     fb.op('JNull', reg=pr, offset='rql')
-    rs = b.cast(fb.get(pr, 's'), 'ent.Structure')
-    fb.op('JNotEq', a=rs, b=s, offset='rql')
+    fb.op('JNotEq', a=b.cast(fb.get(pr, 's'), 'ent.Structure'), b=s, offset='rql')
     rk = b.cast(fb.get(pr, 'k'), 'String')
     fb.op('JNull', reg=rk, offset='rql')
     fb.op('JEq', a=b.call('String.__compare', rk, fb.dyn(ks)), b=b.const('i32', 0), offset='noreq')
@@ -461,6 +542,15 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('defend'))
     fb.op('JAlways', offset='nan')
     fb.label('sgn')
+    mbg = fb.reg(cx.t('i32'))
+    fb.op('Call4', dst=mbg, fun=mb_guard_fn, arg0=1, arg1=s, arg2=up, arg3=ks)
+    fb.op('JEq', a=mbg, b=b.const('i32', 0), offset='mbg_d')
+    fb.op('JEq', a=mbg, b=b.const('i32', 2), offset='mbg_cb')
+    fb.op('Mov', dst=why, src=fb.string('mbslot'))
+    fb.op('JAlways', offset='nan')
+    fb.label('mbg_cb')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAIN_CHOAM_BOOST))
+    fb.label('mbg_d')
     wz = b.call('ent.Entity.get_zone', se)
     qmask = fb.reg(cx.t('i32'))
     fb.op('Call1', dst=qmask, fun=qmask_fn, arg0=s)
@@ -483,12 +573,8 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('Mov', dst=why, src=fb.string('fcupk'))
     fb.op('JAlways', offset='nan')
     fb.label('nfcupk')
-    # MonitoringStation zero-upkeep slot-spam cap: NaN at >= MON_CAP owned; penalize on last slot when fuel/intel short
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('MonitoringStation'))), b=b.const('i32', 0), offset='nmon')
-    mgkc = cx.fn('logic.Upgrades.getKindCount')
-    mnref = fb.reg(cx.code.types[mgkc.type.value].definition.args[2].value)
-    fb.op('Null', dst=mnref)
-    mcnt, mcur, mi = (fb.reg(cx.t('i32')) for _ in range(3))
+    mcnt, mi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=mcnt, src=b.const('i32', 0))
     mss = b.cast(fb.get(1, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=mss, offset='mond')
@@ -500,8 +586,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JNull', reg=mst, offset='monl')
     mup = b.field(mst, 'upgrades')
     fb.op('JNull', reg=mup, offset='monl')
-    fb.op('Call3', dst=mcur, fun=mgkc.findex.value, arg0=mup, arg1=ks, arg2=mnref)
-    fb.op('Add', dst=mcnt, a=mcnt, b=mcur)
+    fb.op('Add', dst=mcnt, a=mcnt, b=_call_nulls(fb, cx, 'logic.Upgrades.getKindCount', [mup, ks]))
     fb.op('JAlways', offset='monl')
     fb.label('mond')
     fb.op('JSLt', a=mcnt, b=b.const('i32', MON_CAP), offset='monok')
@@ -677,6 +762,9 @@ def build_econ_score(cx, helpers, new_ids, inner):
             fb.op('Mul', dst=wb, a=q, b=b.const('f64', WMB_W))
             fb.label(u + 'rd')
             emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb, min_alt1=min_w)
+            wmb_ = fb.reg(cx.t('f64'))
+            fb.op('CallN', dst=wmb_, fun=wmid_fn, args=[1, wn, wfr, best, wmb, wopen, b.const('i32', min_w)])
+            fb.op('Add', dst=wb, a=wb, b=wmb_)
         fb.op('Mul', dst=acc, a=acc, b=_ratio(fb, b, ECON_K))
         fb.op('Add', dst=res, a=res, b=acc)
         if bid == 'WaterExtractor':  # user: always, after the turret / airfield
@@ -728,20 +816,16 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('SafeCast', dst=oawf, src=oaw)
     fb.op('JSGte', a=oawf, b=b.const('f64', 20), offset='ofbig')
     fb.label('ofsol')
-    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)), b=b.const('f64', 0),
-          offset='end')
+    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)), b=b.const('f64', 0), offset='end')
     fb.op('JAlways', offset='fadd')
     fb.label('ofbig')
     fb.op('Add', dst=res, a=res, b=b.const('f64', FACTION_W))
-    # Black Market Branch: from BMB_HQS Underworld HQs
     fb.label('fbmb')
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_BlackMarketBranch'))),
-          b=b.const('i32', 0), offset='fsp')
-    hn = fb.reg(cx.t('i32'))
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_BlackMarketBranch'))), b=b.const('i32', 0), offset='fsp')
+    hn, hi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=hn, src=b.const('i32', 0))
     hss = b.cast(fb.get(1, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=hss, offset='end')
-    hi = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=hi, src=b.const('i32', 0))
     b.loop_head('hq')
     fb.op('JSGte', a=hi, b=b.field(hss, 'length'), offset='hqd')
@@ -750,8 +834,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JNull', reg=hs, offset='hq')
     hk = fb.get(hs, 'kind')
     fb.op('JNull', reg=hk, offset='hq')
-    fb.op('JNotEq', a=b.call('String.__compare', b.cast(hk, 'String'), fb.dyn(fb.string('UWHeadquarters'))),
-          b=b.const('i32', 0), offset='hq')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(hk, 'String'), fb.dyn(fb.string('UWHeadquarters'))), b=b.const('i32', 0), offset='hq')
     fb.op('Incr', dst=hn)
     fb.op('JAlways', offset='hq')
     fb.label('hqd')
@@ -777,15 +860,10 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.label('fsadd')
     fb.op('Add', dst=res, a=res, b=b.const('f64', SILO_W))
     fb.op('JAlways', offset='flog')
-    # MaintenanceCenter & SpiceSilos & InvestmentOffice: compact cluster/adj/quirk checks
     fb.label('fmnt')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('MaintenanceCenter'))), b=b.const('i32', 0), offset='finv')
     fb.op('JNull', reg=wz, offset='fqrk')
-    gos = cx.fn('ent.Structure.getOccupiedOutpostSlots')
-    gnul = fb.reg(cx.code.types[gos.type.value].definition.args[1].value)
-    fb.op('Null', dst=gnul)
-    mtot, mnc, mni = (fb.reg(cx.t('i32')) for _ in range(3))
-    fb.op('Call2', dst=mtot, fun=gos.findex.value, arg0=s, arg1=gnul)
+    mtot, mni = _call_nulls(fb, cx, 'ent.Structure.getOccupiedOutpostSlots', [s]), fb.reg(cx.t('i32'))
     fb.op('JSGte', a=mtot, b=b.const('i32', MAINT_MIN_BLD), offset='fmadd')
     mnb = b.field(wz, 'neighbors')
     fb.op('JNull', reg=mnb, offset='fqrk')
@@ -798,8 +876,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     fb.op('JNotEq', a=b.field(mnz, 'owner'), b=1, offset='mntl')
     mnv = b.call('ent.Zone.getVillage', mnz)
     fb.op('JNull', reg=mnv, offset='mntl')
-    fb.op('Call2', dst=mnc, fun=gos.findex.value, arg0=mnv, arg1=gnul)
-    fb.op('Add', dst=mtot, a=mtot, b=mnc)
+    fb.op('Add', dst=mtot, a=mtot, b=_call_nulls(fb, cx, 'ent.Structure.getOccupiedOutpostSlots', [mnv]))
     fb.op('JSGte', a=mtot, b=b.const('i32', MAINT_MIN_BLD), offset='fmadd')
     fb.op('JAlways', offset='mntl')
     fb.label('fmadd')
@@ -880,16 +957,13 @@ def build_bres(cx, helpers, new_ids):
     # Time blocked by capacity cannot count toward a resource or combat stall.
     b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, 'bstk', 0), 1)
     stm, sc = (_sub_map(fb, b, cx, n_, 0) for n_ in ('bstgt', 'bstc'))
-    sv = b.call('haxe.ds.StringMap.get', stm, 1)
-    fb.op('JNull', reg=sv, offset='cnew')
-    since, el = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=since, src=sv)
+    since, el, q0 = (fb.reg(cx.t('f64')) for _ in range(3))
+    _map_f64(fb, b, stm, 1, since, 'cnew', True)
     fb.op('Sub', dst=el, a=t, b=since)
-    fb.op('JSGt', a=el, b=b.const('f64', FULL_BAN), offset='cnew')   # an old first refusal does not count
-    q0 = fb.reg(cx.t('f64'))
+    fb.op('JSGt', a=el, b=b.const('f64', FULL_BAN), offset='cnew')
     fb.op('Add', dst=q0, a=t, b=b.const('f64', FULL_BAN))
     b.call('haxe.ds.StringMap.set', sc, 1, fb.dyn(q0))
-    b.call('haxe.ds.StringMap.set', sc, fb.string(FULL_ALL), fb.dyn(q0))   # ... and every other kind there
+    b.call('haxe.ds.StringMap.set', sc, fb.string(FULL_ALL), fb.dyn(q0))
     b.call('haxe.ds.StringMap.remove', stm, 1)
     _log_ev(fb, b, cx, helpers, 'bstall', [('f', fb.get(fac, 'kind')), ('s', se), ('k', 1), ('r', rf), ('for', el)])
     fb.op('JAlways', offset='end')
@@ -897,7 +971,6 @@ def build_bres(cx, helpers, new_ids):
     b.call('haxe.ds.StringMap.set', stm, 1, fb.dyn(t))
     fb.op('JAlways', offset='end')
     fb.label('tstall')
-    # Active construction/upgrade is NOT a stall (prevents Main_FusionPlant / Main_* bans while another wing builds)
     for nm in WBUSY:
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(nm)), offset='wbusy')
     fb.op('JAlways', offset='nobusy')
@@ -905,30 +978,23 @@ def build_bres(cx, helpers, new_ids):
     b.call('haxe.ds.StringMap.remove', _sub_map(fb, b, cx, 'bstk', 0), 1)
     fb.op('JAlways', offset='end')
     fb.label('nobusy')
-    # Non-full refusal: per-village/kind streak so alternating picks keep separate histories.
     rm, lm = (_sub_map(fb, b, cx, n_, 0) for n_ in ('bstk', 'bstl'))
-    sv = b.call('haxe.ds.StringMap.get', rm, 1)
-    fb.op('JNull', reg=sv, offset='new')
-    lv = b.call('haxe.ds.StringMap.get', lm, 1)
-    fb.op('JNull', reg=lv, offset='new')
-    since, el, lim, gp = (fb.reg(cx.t('f64')) for _ in range(4))
-    fb.op('SafeCast', dst=gp, src=lv)
+    since, el, lim, gp, q = (fb.reg(cx.t('f64')) for _ in range(5))
+    _map_f64(fb, b, rm, 1, since, 'new', True)
+    _map_f64(fb, b, lm, 1, gp, 'new', True)
     fb.op('Sub', dst=gp, a=t, b=gp)
-    b.call('haxe.ds.StringMap.set', lm, 1, fb.dyn(t))   # the pair's last refusal, read above
-    fb.op('JSGt', a=gp, b=b.const('f64', BSTALL_GAP), offset='new')   # a gap: not the same stall, it starts over
-    fb.op('SafeCast', dst=since, src=sv)
+    b.call('haxe.ds.StringMap.set', lm, 1, fb.dyn(t))
+    fb.op('JSGt', a=gp, b=b.const('f64', BSTALL_GAP), offset='new')
     fb.op('Sub', dst=el, a=t, b=since)
     fb.op('Mov', dst=lim, src=b.const('f64', BSTALL_T))
     fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('MissingResources')), offset='lim')
     fb.op('Mov', dst=lim, src=b.const('f64', BSTALL_RES_T))
     fb.label('lim')
     fb.op('JSLt', a=el, b=lim, offset='end')
-    # stalled: banned at this village for BSTALL_BAN, the record restarts
-    q = fb.reg(cx.t('f64'))
     fb.op('Add', dst=q, a=t, b=b.const('f64', BSTALL_BAN))
     b.call('haxe.ds.StringMap.set', _sub_map(fb, b, cx, 'bstb', 0), 1, fb.dyn(q))
     b.call('haxe.ds.StringMap.remove', rm, 1)
-    from rules.solcarry import solari_carry   # local: the structural Solari net the reserve's reach test divides by (`sn`)
+    from rules.solcarry import solari_carry
     sn, _, _ = solari_carry(fb, b, cx, fac)
     _log_ev(fb, b, cx, helpers, 'bstall', [('f', fb.get(fac, 'kind')), ('s', se), ('k', 1), ('r', rf), ('for', el), ('sn', sn)])
     fb.op('JAlways', offset='end')
@@ -946,34 +1012,25 @@ def build_bres(cx, helpers, new_ids):
 
 
 def build_rdem_min(cx, new_ids):
-    """`rdem`'s first half: the last getBuildingStructureScore call of checkBuildings (the replace path's minimum loop)
-    keeps the lowest score and its kind per village (maps `bdsc`, `bdkn`; `bpick` clears them)."""
-    sc = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
-    cb = cx.fn('logic.ai.BuildingManager.checkBuildings')
-    sites = [op for op in cb.ops if op.op.startswith('Call') and op.df.get('fun') is not None
-             and op.df['fun'].value == sc.findex.value]
+    """`rdem` helper: wraps `checkBuildings`'s replace-path minimum loop to record lowest score & kind in `bdsc`/`bdkn`."""
+    sc, cb = cx.fn('logic.ai.$HScoring.getBuildingStructureScore'), cx.fn('logic.ai.BuildingManager.checkBuildings')
+    sites = [op for op in cb.ops if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == sc.findex.value]
     if not sites:
         raise ValueError('rdem: no getBuildingStructureScore call in checkBuildings')
     ft = cx.code.types[sc.type.value].definition
     fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=sc.type.value)
-    b = B(fb)
-    res = fb.reg(cx.t('f64'))
-    fb.op('Call4', dst=res, fun=sc.findex.value, arg0=0, arg1=1, arg2=2, arg3=3)  # vanilla, outside the trap
+    b, res = B(fb), fb.reg(cx.t('f64'))
+    fb.op('Call4', dst=res, fun=sc.findex.value, arg0=0, arg1=1, arg2=2, arg3=3)
     guard = fb.try_()
-    so = fb.get(0, 's')
-    fb.op('JNull', reg=so, offset='end')
-    se = fb.reg(cx.t('ent.Entity'))
+    so, k = fb.get(0, 's'), fb.get(0, 'k')
+    for r_ in (so, k):
+        fb.op('JNull', reg=r_, offset='end')
+    se, ks = fb.reg(cx.t('ent.Entity')), b.cast(k, 'String')
     fb.op('Mov', dst=se, src=b.cast(so, 'ent.Structure'))
     fb.op('JNull', reg=se, offset='end')
-    k = fb.get(0, 'k')
-    fb.op('JNull', reg=k, offset='end')
-    ks = b.cast(k, 'String')
     emit_rdem_protect(fb, b, cx, se, 1, ks, res)
-    msc = _global_map(fb, b, cx, 'bdsc')
-    cur = b.call('haxe.ds.ObjectMap.get', msc, fb.dyn(se))
-    fb.op('JNull', reg=cur, offset='keep')
-    cf = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=cf, src=cur)
+    msc, cf = _global_map(fb, b, cx, 'bdsc'), fb.reg(cx.t('f64'))
+    _map_f64(fb, b, msc, se, cf, 'keep')
     fb.op('JSGte', a=res, b=cf, offset='end')
     fb.label('keep')
     b.call('haxe.ds.ObjectMap.set', msc, fb.dyn(se), fb.dyn(res))
@@ -988,52 +1045,39 @@ def build_rdem_min(cx, new_ids):
 
 
 def build_rdem(cx, helpers, new_ids):
-    """`rdem` (observer only): wraps `removeUpgrade` in `checkBuildings` to log replace demolitions (f, s, k, sc%, pk, ps%, sl)."""
-    rm = cx.fn('logic.Upgrades.removeUpgrade')
-    cb = cx.fn('logic.ai.BuildingManager.checkBuildings')
+    """`rdem`: wraps `removeUpgrade` in `checkBuildings` to log replace demolitions (f, s, k, sc%, pk, ps%, sl)."""
+    rm, cb = cx.fn('logic.Upgrades.removeUpgrade'), cx.fn('logic.ai.BuildingManager.checkBuildings')
     tid = rm.findex.value
-    rsites = [op for op in cb.ops if op.op.startswith('Call') and op.df.get('fun') is not None
-              and op.df['fun'].value == tid]
+    rsites = [op for op in cb.ops if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == tid]
     if len(rsites) != 1:
         raise ValueError(f'rdem: {len(rsites)} removeUpgrade sites in checkBuildings')
     build_rdem_min(cx, new_ids)
-    rt = [a.value for a in cx.code.types[rm.type.value].definition.args]
-    rret = cx.code.types[rm.type.value].definition.ret.value
-    fb = FB(cx, rt, rret, fun_type=rm.type.value)
-    b = B(fb)
+    _, fb, b, r, rt = _fn_wrap(cx, 'logic.Upgrades.removeUpgrade', new_ids)
     slf = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=slf, src=b.const('f64', -1))
-    gs = cx.fn('logic.Upgrades.get_structure')
-    st = fb.reg(cx.code.types[gs.type.value].definition.ret.value)
+    st = fb.reg(cx.code.types[cx.fn('logic.Upgrades.get_structure').type.value].definition.ret.value)
     fb.op('Null', dst=st)
-    g0 = fb.try_()   # the slot read runs before vanilla: trapped, so a throw here never skips the demolition
+    g0 = fb.try_()
     fb.op('Mov', dst=st, src=b.call('logic.Upgrades.get_structure', 0))
     fb.op('JNull', reg=st, offset='go')
     fb.op('ToSFloat', dst=slf, src=b.call('ent.Structure.getEmptyOutpostSlots', st))
     fb.label('go')
     fb.end_try(g0)
-    r = fb.reg(rret)
-    fb.op('CallN', dst=r, fun=rm.findex.value, args=list(range(len(rt))))  # vanilla, outside the trap
+    fb.op('CallN', dst=r, fun=tid, args=list(range(len(rt))))
     guard = fb.try_()
     fb.op('JNull', reg=st, offset='end')
     fac = b.call('logic.Upgrades.get_factionOwner', 0)
     fb.op('JNull', reg=fac, offset='end')
     vk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bdkn'), fb.dyn(st))
-    fb.op('JNull', reg=vk, offset='end')
-    vs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bdsc'), fb.dyn(st))
-    fb.op('JNull', reg=vs, offset='end')
     pk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bdpk'), fb.dyn(st))
-    fb.op('JNull', reg=pk, offset='end')
-    ps = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bdps'), fb.dyn(st))
-    fb.op('JNull', reg=ps, offset='end')
+    for r_ in (vk, pk):
+        fb.op('JNull', reg=r_, offset='end')
     vsf, psf = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=vsf, src=vs)
-    fb.op('SafeCast', dst=psf, src=ps)
-    _log_ev(fb, b, cx, helpers, 'rdem', [('f', fb.get(fac, 'kind')), ('s', st), ('k', b.cast(vk, 'String')),
-                                         ('sc%', vsf), ('pk', b.cast(pk, 'String')), ('ps%', psf), ('sl', slf)])
+    _map_f64(fb, b, _global_map(fb, b, cx, 'bdsc'), st, vsf, 'end')
+    _map_f64(fb, b, _global_map(fb, b, cx, 'bdps'), st, psf, 'end')
+    _log_ev(fb, b, cx, helpers, 'rdem', [('f', fb.get(fac, 'kind')), ('s', st), ('k', b.cast(vk, 'String')), ('sc%', vsf), ('pk', b.cast(pk, 'String')), ('ps%', psf), ('sl', slf)])
     fb.label('end')
     fb.end_try(guard)
-    fb.label('ret')
     fb.op('Ret', ret=r)
     w2 = fb.build()
     new_ids.add(w2)
@@ -1041,31 +1085,32 @@ def build_rdem(cx, helpers, new_ids):
     return {'rdem': 1}
 
 
-def build_build_start(cx, helpers, new_ids):
-    """`bstart` (observer only): wraps `Upgrades.doAddUpgrade` to log accepted construction starts (f, s, k, d)."""
-    orig = cx.fn('logic.Upgrades.doAddUpgrade')
+def _fn_wrap(cx, name, new_ids):
+    orig = cx.fn(name)
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
-    tid = orig.findex.value
     fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
-    res = fb.reg(ft.ret.value)
-    fb.op('CallN', dst=res, fun=tid, args=list(range(len(args))))  # vanilla, outside the trap
+    return orig, fb, B(fb), fb.reg(ft.ret.value), args
+
+
+def build_build_start(cx, helpers, new_ids):
+    """`bstart`: wraps `Upgrades.doAddUpgrade` to log accepted construction starts (f, s, k, d)."""
+    orig, fb, b, res, args = _fn_wrap(cx, 'logic.Upgrades.doAddUpgrade', new_ids)
+    tid = orig.findex.value
+    fb.op('CallN', dst=res, fun=tid, args=list(range(len(args))))
     guard = fb.try_()
     st = b.call('logic.Upgrades.get_structure', 0)
     fb.op('JNull', reg=st, offset='end')
-    fac = b.call('logic.Upgrades.get_factionOwner', 0)
-    _log_ev(fb, b, cx, helpers, 'bstart', [('f', fb.get(fac, 'kind')), ('s', st), ('k', 2), ('d', 3)])
+    _log_ev(fb, b, cx, helpers, 'bstart', [('f', fb.get(b.call('logic.Upgrades.get_factionOwner', 0), 'kind')), ('s', st), ('k', 2), ('d', 3)])
     from rules.mainrank import emit_record_mdom, main_domains
     fb.op('JNull', reg=res, offset='end')
     emit_record_mdom(fb, b, cx, st, 2, 3, main_domains())
     fb.label('end')
     fb.end_try(guard)
-    fb.label('ret')
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
-    from inject import _sites   # local: inject imports the rules
+    from inject import _sites
     n = 0
     for refs in _sites(cx.code, tid, new_ids).values():
         for ref in refs:
@@ -1077,24 +1122,17 @@ def build_build_start(cx, helpers, new_ids):
 
 
 def build_build_done(cx, helpers, new_ids):
-    """`bdone` (observer only): wraps `BaseBuilding.onFinishConstruction` (`redirect_all`) to log completed buildings (f, s, k)."""
-    orig = cx.fn('ent.BaseBuilding.onFinishConstruction')
-    ft = cx.code.types[orig.type.value].definition
-    args = [a.value for a in ft.args]
+    """`bdone`: wraps `BaseBuilding.onFinishConstruction` (`redirect_all`) to log completed buildings (f, s, k)."""
+    orig, fb, b, res, _ = _fn_wrap(cx, 'ent.BaseBuilding.onFinishConstruction', new_ids)
     tid = orig.findex.value
-    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
-    res = fb.reg(ft.ret.value)
-    fb.op('Call1', dst=res, fun=tid, arg0=0)  # vanilla, outside the trap
+    fb.op('Call1', dst=res, fun=tid, arg0=0)
     guard = fb.try_()
-    fac = b.call('ent.BaseBuilding.get_owner', 0)
-    fb.op('JNull', reg=fac, offset='end')
-    st = b.field(0, 'structure')
-    fb.op('JNull', reg=st, offset='end')
+    fac, st = b.call('ent.BaseBuilding.get_owner', 0), b.field(0, 'structure')
+    for r_ in (fac, st):
+        fb.op('JNull', reg=r_, offset='end')
     _log_ev(fb, b, cx, helpers, 'bdone', [('f', fb.get(fac, 'kind')), ('s', st), ('k', b.field(0, 'kind'))])
     fb.label('end')
     fb.end_try(guard)
-    fb.label('ret')
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
@@ -1102,52 +1140,41 @@ def build_build_done(cx, helpers, new_ids):
 
 
 def build_heg_add(cx, helpers, new_ids):
-    """`hadd` (observer only): wraps `HegemonyData.addValue` (excluding `updateResource`) to log discrete Hegemony gains (f, src, v%)."""
-    orig = cx.fn('ent.HegemonyData.addValue')
-    ft = cx.code.types[orig.type.value].definition
-    args = [a.value for a in ft.args]
+    """`hadd`: wraps `HegemonyData.addValue` (excluding `updateResource`) to log discrete Hegemony gains (f, src, v%)."""
+    orig, fb, b, res, _ = _fn_wrap(cx, 'ent.HegemonyData.addValue', new_ids)
     tid = orig.findex.value
-    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
-    res = fb.reg(ft.ret.value)
-    fb.op('Call4', dst=res, fun=tid, arg0=0, arg1=1, arg2=2, arg3=3)  # vanilla, outside the trap
+    fb.op('Call4', dst=res, fun=tid, arg0=0, arg1=1, arg2=2, arg3=3)
     guard = fb.try_()
-    fb.op('JNull', reg=1, offset='end')
     fac = b.field(0, 'faction')
-    fb.op('JNull', reg=fac, offset='end')
+    for r_ in (1, fac):
+        fb.op('JNull', reg=r_, offset='end')
     _log_ev(fb, b, cx, helpers, 'hadd', [('f', fb.get(fac, 'kind')), ('src', 1), ('v%', 2)])
     fb.label('end')
     fb.end_try(guard)
-    fb.label('ret')
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
-    from inject import _sites   # local: inject imports the rules
+    from inject import _sites
     n = 0
     for caller, refs in _sites(cx.code, tid, new_ids).items():
-        if caller == 'ent.Faction.updateResource':
-            continue
-        for ref in refs:
-            ref.value = w
-            n += 1
+        if caller != 'ent.Faction.updateResource':
+            for ref in refs:
+                ref.value = w
+                n += 1
     if not n:
         raise ValueError('hadd: no call site of HegemonyData.addValue outside updateResource')
     return {'hadd': n}
 
 
 def _sub_map(fb, b, cx, name, key):
-    """StringMap stored under `key` in global ObjectMap `name` (created on first use)."""
-    gm = _global_map(fb, b, cx, name)
-    sm = fb.reg(cx.t('haxe.ds.StringMap'))
-    u = _uid('sm')
+    gm, sm, u = _global_map(fb, b, cx, name), fb.reg(cx.t('haxe.ds.StringMap')), _uid('sm')
     got = b.call('haxe.ds.ObjectMap.get', gm, fb.dyn(key))
     fb.op('JNull', reg=got, offset=u)
     fb.op('SafeCast', dst=sm, src=got)
     fb.op('JNotNull', reg=sm, offset=u + 'd')
     fb.label(u)
     fb.op('New', dst=sm)
-    v = fb.reg(cx.t('void'))
-    fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=sm)
+    fb.op('Call1', dst=fb.reg(cx.t('void')), fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=sm)
     b.call('haxe.ds.ObjectMap.set', gm, fb.dyn(key), fb.dyn(sm))
     fb.label(u + 'd')
     return sm
@@ -1189,18 +1216,15 @@ def build_demo_gate(cx, helpers, new_ids):
     fb.op('Mov', dst=r, src=one)
     fb.op('JAlways', offset='end')
     fb.label('nmp')
-    t = fb.reg(cx.t('f64'))
+    t, since = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
-    sv = b.call('haxe.ds.StringMap.get', sm, 1)
-    fb.op('JNotNull', reg=sv, offset='have')
-    b.call('haxe.ds.StringMap.set', sm, 1, fb.dyn(t))
-    fb.op('Mov', dst=r, src=one)
-    fb.op('JAlways', offset='end')
-    fb.label('have')
-    since = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=since, src=sv)
+    _map_f64(fb, b, sm, 1, since, 'dnew', True)
     fb.op('Sub', dst=since, a=t, b=since)
     fb.op('JSGte', a=since, b=b.const('f64', DEMO_HOLD), offset='go')
+    fb.op('Mov', dst=r, src=one)
+    fb.op('JAlways', offset='end')
+    fb.label('dnew')
+    b.call('haxe.ds.StringMap.set', sm, 1, fb.dyn(t))
     fb.op('Mov', dst=r, src=one)
     fb.op('JAlways', offset='end')
     fb.label('go')
@@ -1227,17 +1251,12 @@ def build_goal_smooth(cx, helpers, new_ids):
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
     ma, mt = _sub_map(fb, b, cx, 'gsm', 0), _sub_map(fb, b, cx, 'gst', 0)
-    t, v, avg, t0, k = (fb.reg(cx.t('f64')) for _ in range(5))
+    t, v, avg, t0, k, d = (fb.reg(cx.t('f64')) for _ in range(6))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('ToSFloat', dst=v, src=r)
-    fb.op('Mov', dst=avg, src=v)  # first reading: as vanilla
-    av = b.call('haxe.ds.StringMap.get', ma, 1)
-    tv = b.call('haxe.ds.StringMap.get', mt, 1)
-    fb.op('JNull', reg=av, offset='put')
-    fb.op('JNull', reg=tv, offset='put')
-    fb.op('SafeCast', dst=avg, src=av)
-    fb.op('SafeCast', dst=t0, src=tv)
-    # avg += (v - avg) x min(1, dt / GOAL_TAU)
+    fb.op('Mov', dst=avg, src=v)
+    _map_f64(fb, b, mt, 1, t0, 'put', True)
+    _map_f64(fb, b, ma, 1, avg, 'put', True)
     fb.op('Sub', dst=k, a=t, b=t0)
     fb.op('SDiv', dst=k, a=k, b=b.const('f64', GOAL_TAU))
     fb.op('JSLte', a=k, b=b.const('f64', 1), offset='kk')
@@ -1246,7 +1265,6 @@ def build_goal_smooth(cx, helpers, new_ids):
     fb.op('JSGte', a=k, b=b.const('f64', 0), offset='kp')
     fb.op('Mov', dst=k, src=b.const('f64', 0))
     fb.label('kp')
-    d = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=d, a=v, b=avg)
     fb.op('Mul', dst=d, a=d, b=k)
     fb.op('Add', dst=avg, a=avg, b=d)
