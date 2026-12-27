@@ -117,6 +117,7 @@ EMERG_ROT, EMERG_OPZ = 1, 2
 EMERG_P = 1000  # the priority an emergency hold reads as in `_claimed` (above every ask, P_MAINBASE 100 included)  # rules/rotate.py base-kill rotation, rules/opzone.py operation-zone exit
 SURPLUS_AU_EXEMPT = 180.0  # surplus Authority floor allowing neutral 1-hop / Spice Annex picks through P_RALLY in Phase 1/3
 DISRUPT_NEUT_AU = 250.0    # hoarded Authority floor allowing neutral Annex during PLAN_LEVEL <= 1 to bypass non-EMERG/non-Defense staging/patrol/disrupt claims (<= P_CAPTURE)
+SPEC_NEUT_AU = 240.0       # hoarded Authority floor allowing neutral Special Region Annex outside Phase 1/2 to bypass non-EMERG/non-Defense staging/patrol/disrupt claims (<= P_CAPTURE)
 EXPAND_SURPLUS_AU = 300.0  # surplus/near-cap Authority floor allowing ANY affordable neutral Annex pick through plain P_RALLY outside Phase 2 / defense rally
 STAGE_HOLD_P = 20.0        # staged `gfar` hold priority (matches bkcamp/go.py BC_STAGE_HOLD_P: above P_IDLE Patrol, below P_HEAL Resupply)
 
@@ -156,9 +157,12 @@ def build_siege_rally_exempt(cx):
     Whether a siege pick / fieldable forecast for `(fac, tgt, kind)` may bypass staging/disrupt claims (never
     `EMERG_P`, `march_member` / `P_RAZE`, `P_MAINBASE`, `P_CONTEST`, or `P_DEFENSE`):
     - `3`: neutral village (Annex/null kind, affordable, no active home defense rally `rly` or `own_base_siege`)
-           when `PLAN_LEVEL <= 1` (no active level-2 base-kill assault) AND `Authority >= DISRUPT_NEUT_AU` (250),
-           preserving Base #2's `DEPLOY_AU_FOLLOW` cushion for non-1-hop/non-Spice targets when `dbres` is active ->
-           bypasses non-`EMERG`, non-`P_DEFENSE`, non-occupying staging/patrol/disrupt claims (`<= P_CAPTURE`);
+           when EITHER:
+           (a) discovered Special Region (`z.inf.props.aiWeight >= 20`) AND `Authority >= SPEC_NEUT_AU` (240) AND
+               `bkcamp` is NOT actively in Phase 1 (muster) or Phase 2 (go), OR
+           (b) `PLAN_LEVEL <= 1` (no active level-2 base-kill assault) AND `Authority >= DISRUPT_NEUT_AU` (250),
+               preserving Base #2's `DEPLOY_AU_FOLLOW` cushion for non-1-hop/non-Spice targets when `dbres` is active
+           -> bypasses non-`EMERG`, non-`P_DEFENSE`, non-occupying staging/patrol/disrupt claims (`<= P_CAPTURE`);
     - `2`: enemy-held 1-hop Main-Base-adjacent village (touching Base #1 or #2, at war, Annex/Liberate/null kind) ->
            home-ring reclaim bypasses `P_RALLY` even with `CAPTURE_TARGET` set;
     - `1`: neutral village (Annex/null kind, affordable, outside Phase 2 Go, no active home defense rally `rly` or
@@ -226,8 +230,27 @@ def build_siege_rally_exempt(cx):
     fb.op('JSLte', a=cost, b=b.const('f64', 0), offset='end')
     au = b.call('ent.Faction.getResource', 0, b.const('i32', RES_AUTHORITY))
     fb.op('JSLt', a=au, b=cost, offset='end')
+    # Hoarded Authority (>= 240) on an affordable neutral Special Region outside active Phase-1 muster / Phase-2 Go:
+    # bypass non-EMERG/non-Defense/non-occupying staging claims (<= P_CAPTURE) so +1,800 Hegemony Special Regions convert.
+    fb.op('JSLt', a=au, b=b.const('f64', SPEC_NEUT_AU), offset='nt_d3')
+    fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', z, fb.dyn(0)), offset='nt_d3')
+    awd = fb.get(z, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=awd, offset='nt_d3')
+    awf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=awf, src=awd)
+    fb.op('JSLt', a=awf, b=b.const('f64', 20), offset='nt_d3')
+    bkts = _bk_target(fb, b, cx, 0, 'ret3')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, bkts), offset='ret3')
+    cbs = bks.camp_base(fb, b, cx, 0, bkts, 'ret3')
+    phvs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cbs))
+    fb.op('JNull', reg=phvs, offset='ret3')
+    phs = fb.reg(i32)
+    fb.op('SafeCast', dst=phs, src=phvs)
+    fb.op('JEq', a=phs, b=one, offset='nt_d3')
+    fb.op('JNotEq', a=phs, b=b.const('i32', 2), offset='ret3')
     # Hoarded Authority during non-base-kill (PLAN_LEVEL <= 1): bypass non-EMERG/non-Defense disrupt/staging claims
     # (<= P_CAPTURE) so late neutral Annexes convert immediately into villages & Hegemony.
+    fb.label('nt_d3')
     fb.op('JSLt', a=au, b=b.const('f64', DISRUPT_NEUT_AU), offset='nt_hops')
     plv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(0))
     fb.op('JNull', reg=plv, offset='nt_d3_db')
@@ -420,8 +443,9 @@ def _claimed(fb, b, cx, a, prio, t, held, free, *, siege_exempt=None, disc_exemp
     fb.op('SafeCast', dst=ct, src=tv)
     fb.op('Sub', dst=ct, a=t, b=ct)
     fb.op('JSGt', a=ct, b=b.const('f64', CLAIM_TTL), offset=free)
-    # Siege rally/disrupt exemption: ex == 3 (hoarded-Au neutral Annex at PLAN_LEVEL <= 1) bypasses non-Defense,
-    # non-occupying claims <= P_CAPTURE; ex == 1/2 (neutral expansion / 1-hop home-ring reclaim) applies only to P_RALLY.
+    # Siege rally/disrupt exemption: ex == 3 (hoarded-Au neutral Special Region outside Phase 1/2, or neutral Annex
+    # at PLAN_LEVEL <= 1) bypasses non-Defense, non-occupying claims <= P_CAPTURE; ex == 1/2 (neutral expansion /
+    # 1-hop home-ring reclaim) applies only to P_RALLY.
     is_field = (siege_exempt is None and fb._nargs == 4
                 and fb.regs[:4] == [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('String')])
     if siege_exempt is not None or is_field:

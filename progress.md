@@ -30,9 +30,10 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   At g66 a second fight interrupted its reposition, then the first fight sent it
   to the identical point half a second later. The two-second hold now extends to
   at most four seconds while the army is still walking to that point.
-- **Build checks.** Both boots passed `bcheck` with 725 functions, 579,704 ops and
+- **Step 35 (unrun live):** Match #70 closing fixes — Mode B Base #3 unblock during active `intervene` unless rival CHOAM is imminent (`>= 44%` / `<= 12d`), `bkill.py` unscheduled `gov` (`CN_LIMIT == 'charter'`) & `CHOAM_RIVAL` blocking fixes + `victory.py` damaged-base/Phase-3 regroup hold, `bkcamp/go.py` immediate `ks_bar` ring commit (`rsum >= kfl` & `rsarr <= 0` or `>= 90%`), `bkcamp/gohelper.py` urgent solo `BC_GO_URG_MIN_D = 0.50` when beating defenders (`Pm >= 1.15 * Da`), and `annex/focus.py` + `armyclaims.py` affordable neutral Special Region (`au >= 240`, `PHASE in (0, 3)`) preservation & claim exemption.
+- **Build checks.** Both boots passed `bcheck` with 727 functions, 580,313 ops and
   0 issues. All 244 modules passed the size check. Name and test policy checks and all
-  17 ownership report, log schema and emitted section tests passed. Pinned game build
+  log schema, downcast, and emitted section tests passed. Pinned game build
   `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).

@@ -36,6 +36,7 @@ adds a record, the weight and the hold are the goal hooks'."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules.common import _global_map, _log_ev, _ratio, _state, _uid
 from rules import bkstate as bks
+from rules.armyclaims import _bk_target
 from rules.research import route_objective
 from rules.hegfinish import VH_CAPS, VH_STAT, VH_TAXT, VH_UIDS
 from rules.hegvalue import RES_HEGEMONY
@@ -43,15 +44,108 @@ from rules.hegvalue import RES_HEGEMONY
 AFOC_HEG_FIN = 120.0   # days: `why: heg` counted-slot override only runs when Hegemony finish is genuinely close
 AFOC_HEG_MIN = 15000.0 # Hegemony stock threshold for `why: heg` counted-slot override
 AFOC_COR1_K = 0.75     # min score ratio for a non-spice, non-1-hop counted slot to replace a Corrino 1-hop village
+AFOC_SPEC_AU = 240.0   # Authority floor to preserve/pick an affordable neutral Special Region outside Phase 1/2
 
 
-def _heg_urgent(fb, b, cx, fac):
+def build_camp_not_striking(cx):
+    """aimod_afoc_cfree(fac: ent.Faction) -> bool: True when `fac`'s base-kill campaign is NOT actively in
+    Phase 1 (muster) or Phase 2 (go) — i.e., no active campaign, peace, Phase 0 (attrition), or Phase 3 (regroup)."""
+    fid = cx.__dict__.get('_afoc_cfree_fid')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset='yes')
+    bkt = _bk_target(fb, b, cx, 0, 'yes')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, bkt), offset='yes')
+    cb = bks.camp_base(fb, b, cx, 0, bkt, 'yes')
+    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
+    fb.op('JNull', reg=phv, offset='yes')
+    ph = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=ph, src=phv)
+    fb.op('JEq', a=ph, b=b.const('i32', 1), offset='end')
+    fb.op('JEq', a=ph, b=b.const('i32', 2), offset='end')
+    fb.label('yes')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_afoc_cfree_fid'] = fid
+    return fid
+
+
+def build_neut_spec_aff(cx):
+    """aimod_afoc_spec(fac: ent.Faction, e: ent.Entity, au: f64) -> bool: True when `e` is a live, discovered,
+    neutral, affordable Special Region (`owner == null`, `z.inf.props.aiWeight >= 20`, `0 < cost <= au`)."""
+    fid = cx.__dict__.get('_afoc_spec_fid')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', 1), offset='end')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', 1), offset='end')
+    z = b.call('ent.Entity.get_zone', 1)
+    fb.op('JNull', reg=z, offset='end')
+    fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', z, fb.dyn(0)), offset='end')
+    awd = fb.get(z, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=awd, offset='end')
+    awf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=awf, src=awd)
+    fb.op('JSLt', a=awf, b=b.const('f64', 20), offset='end')
+    s = b.as_a(fb.dyn(1), 'ent.Structure', 'end')
+    cost = _annex_cost(fb, b, cx, s, 0)
+    fb.op('JSLte', a=cost, b=b.const('f64', 0), offset='end')
+    fb.op('JSLt', a=2, b=cost, offset='end')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_afoc_spec_fid'] = fid
+    return fid
+
+
+def _uid_neut_spec_aff(fb, b, cx, fac, uid, au, no):
+    """Fall through when the live village with `__uid == uid` is a neutral affordable Special Region for `fac`
+    at Authority `au`, else jump to `no`."""
+    head = _uid('afuh')
+    vs = b.field(_state(fb, b, cx), 'villages')
+    fb.op('JNull', reg=vs, offset=no)
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    e = fb.reg(cx.t('ent.Entity'))
+    b.loop_head(head)
+    fb.op('JSGte', a=i, b=b.field(vs, 'length'), offset=no)
+    fb.op('Mov', dst=e, src=b.cast(b.call('hl.types.ArrayObj.getDyn', vs, i), 'ent.Entity'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=head)
+    fb.op('JNotEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=uid, offset=head)
+    ok = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=ok, fun=build_neut_spec_aff(cx), arg0=fac, arg1=e, arg2=au)
+    fb.op('JFalse', cond=ok, offset=no)
+
+
+def _heg_urgent(fb, b, cx, fac, allow_camp=None):
     """bool register = True when `fac` is genuinely close to a Hegemony finish (own Hegemony >= AFOC_HEG_MIN or
     Hegemony ETA `bkdh` <= AFOC_HEG_FIN days), and NOT in a level-2 intervene campaign lacking a foothold
-    (`PLAN_LEVEL >= 2` with `FOOT_REACH == False`). Gates `why: heg` / `hi=1` overrides off mid-game Annex choices."""
+    (`PLAN_LEVEL >= 2` with `FOOT_REACH == False`, unless `allow_camp` is True for an affordable neutral Special Region
+    outside Phase 1/2). Gates `why: heg` / `hi=1` overrides off mid-game Annex choices."""
     ok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ok, value=False)
     yes, done, n_camp = _uid('afhy'), _uid('afhd'), _uid('afhc')
+    if allow_camp is not None:
+        fb.op('JTrue', cond=allow_camp, offset=n_camp)
     bks.plan_level_below(fb, b, cx, fac, 2, n_camp)
     bks.foot_reach(fb, b, cx, fac, done)
     fb.label(n_camp)
@@ -182,9 +276,11 @@ def _gated(fb, b, cx, uid, n, yes):
     fb.label(no)   # an enemy village is a candidate: the gate is open, so this village's absence is real
 
 
-def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs, hit=None, late=()):
+def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs, hit=None, late=(),
+          spec_only=None, fac=None, au=None):
     """Loop over the candidates (reg 0): cnt valid ones, `found` the target's score (tgt None: skip), `hit` its entity, best /
-    bs the best. `late`: i32 registers of villages the Hegemony estimate dropped; they are skipped (not candidates)."""
+    bs the best. `late`: i32 registers of villages the Hegemony estimate dropped; they are skipped (not candidates).
+    When `spec_only` (bool reg) is True, only affordable neutral Special Regions are accepted."""
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     e = fb.reg(cx.t('ent.Entity'))
@@ -201,6 +297,13 @@ def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs, hit=None, la
     fb.op('JSLte', a=sc, b=b.const('f64', 0), offset=head)
     for lt in late:
         fb.op('JEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=lt, offset=head)
+    if spec_only is not None:
+        sp_ok = _uid('afsp')
+        fb.op('JFalse', cond=spec_only, offset=sp_ok)
+        is_sp = fb.reg(cx.t('bool'))
+        fb.op('Call3', dst=is_sp, fun=build_neut_spec_aff(cx), arg0=fac, arg1=e, arg2=au)
+        fb.op('JFalse', cond=is_sp, offset=head)
+        fb.label(sp_ok)
     fb.op('Add', dst=cnt, a=cnt, b=b.const('f64', 1))
     if tgt is not None:
         nt = _uid('afn')
@@ -229,6 +332,10 @@ def build_annex_focus(cx, helpers, new_ids):
     for r in (0, 1, 3):
         fb.op('JNull', reg=r, offset='end')
     now = b.field(_state(fb, b, cx), 'time')
+    au = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=au, src=b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY)))
+    spec_only = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=spec_only, value=False)
     fxm = _global_map(fb, b, cx, 'goalfx')
     fx = fb.reg(cx.t('dyn'))
     fb.op('Mov', dst=fx, src=b.call('haxe.ds.ObjectMap.get', fxm, fb.dyn(1)))
@@ -267,11 +374,20 @@ def build_annex_focus(cx, helpers, new_ids):
     # Drop any active `why: heg` (`sl > 0`, `hi = 1`) focus immediately when a level-2 intervene campaign lacks a
     # foothold (`PLAN_LEVEL >= 2` and `FOOT_REACH == False`), BEFORE checking candidate presence (`found > 0`), so
     # rear-corner focuses never survive when absent from the Phase-0 candidate list or during blocked scans.
+    # Exception: preserve an affordable neutral Special Region focus when Authority >= AFOC_SPEC_AU (240) and
+    # `bkcamp` is not actively striking (Phase 0 / 3).
     sl0 = fb.reg(cx.t('i32'))
     fb.op('DynGet', dst=sl0, obj=fx, field=cx.s('sl'))
     fb.op('JSLte', a=sl0, b=zero, offset='af_mscan')
     bks.plan_level_below(fb, b, cx, 1, 2, 'af_mscan')
-    bks.foot_reach(fb, b, cx, 1, 'af_kdrp')
+    bks.foot_reach(fb, b, cx, 1, 'af_kchk')
+    fb.op('JAlways', offset='af_mscan')
+    fb.label('af_kchk')
+    fb.op('JSLt', a=au, b=b.const('f64', AFOC_SPEC_AU), offset='af_kdrp')
+    cfree_m = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=cfree_m, fun=build_camp_not_striking(cx), arg0=1)
+    fb.op('JFalse', cond=cfree_m, offset='af_kdrp')
+    _uid_neut_spec_aff(fb, b, cx, 1, tgt, au, 'af_kdrp')
     fb.op('JAlways', offset='af_mscan')
     fb.label('af_kdrp')
     b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
@@ -312,14 +428,25 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.label('choose')
     route_objective(fb, b, cx, 1, 'end')
     # During Phase-0 `intervene` without foothold reach (`PLAN_LEVEL >= 2` & `FOOT_REACH == False`), do not set a
-    # rear-village `afocus` that would hold/burn Authority needed by the campaign's foothold chain.
+    # rear-village `afocus` that would hold/burn Authority needed by the campaign's foothold chain — UNLESS
+    # Authority >= AFOC_SPEC_AU (240) and `bkcamp` is not actively striking (Phase 0 / 3), in which case only an
+    # affordable neutral Special Region may be chosen (`spec_only = True`).
+    fb.op('Bool', dst=spec_only, value=False)
     bks.plan_level_below(fb, b, cx, 1, 2, 'af_chok')
-    bks.foot_reach(fb, b, cx, 1, 'end')
+    bks.foot_reach(fb, b, cx, 1, 'af_cchk')
+    fb.op('JAlways', offset='af_chok')
+    fb.label('af_cchk')
+    fb.op('JSLt', a=au, b=b.const('f64', AFOC_SPEC_AU), offset='end')
+    cfree_c = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=cfree_c, fun=build_camp_not_striking(cx), arg0=1)
+    fb.op('JFalse', cond=cfree_c, offset='end')
+    fb.op('Bool', dst=spec_only, value=True)
     fb.label('af_chok')
     fb.op('Null', dst=best)   # nothing carries over from the `mine` scan: a village just dropped must not be picked again
     fb.op('Mov', dst=cnt, src=b.const('f64', 0))
     fb.op('Mov', dst=bs, src=b.const('f64', 0))
-    _scan(fb, b, cx, 3, n, 'afc', 'afc_d', None, cnt, found, best, bs, late=[lu for _s, _u, lu in slots])
+    _scan(fb, b, cx, 3, n, 'afc', 'afc_d', None, cnt, found, best, bs, late=[lu for _s, _u, lu in slots],
+          spec_only=spec_only, fac=1, au=au)
     fb.label('afc_d')
     # a capture the estimate counts (lands before the finish, saves days) is preferred over the best score ONLY when
     # Hegemony is genuinely close (fin <= AFOC_HEG_FIN or own Hegemony >= AFOC_HEG_MIN); never swap off a needed Spice
@@ -332,7 +459,7 @@ def build_annex_focus(cx, helpers, new_ids):
     ltime = fb.reg(cx.t('f64'))
     fb.op('Null', dst=hit)   # read only after a slot's scan found its village, but set on every path
     fb.op('Mov', dst=ltime, src=b.const('f64', 0))   # logged (lt) only with a slot, else unread
-    heg_ok = _heg_urgent(fb, b, cx, 1)
+    heg_ok = _heg_urgent(fb, b, cx, 1, allow_camp=spec_only)
     fb.op('JFalse', cond=heg_ok, offset='picked')
     # protection baseline: existing sl=0 focus (`oent`/`osc`) on swap, else highest-scored candidate (`best`/`bs`);
     # Corrino 1-hop guard below ALSO checks `best`/`bs` so a non-1-hop outgoing focus cannot bypass a 1-hop `best`.
@@ -418,6 +545,12 @@ def build_annex_focus(cx, helpers, new_ids):
             _scan(fb, b, cx, 3, n, hd, hdn, u, cnt2, found, best2, bs2, hit=hit)
             fb.label(hdn)
             fb.op('JSLte', a=found, b=b.const('f64', 0), offset=nk)
+            sp_sl = _uid('afsl')
+            fb.op('JFalse', cond=spec_only, offset=sp_sl)
+            sl_sp = fb.reg(cx.t('bool'))
+            fb.op('Call3', dst=sl_sp, fun=build_neut_spec_aff(cx), arg0=1, arg1=hit, arg2=au)
+            fb.op('JFalse', cond=sl_sp, offset=nk)
+            fb.label(sp_sl)
             ok_sl, chk_c1, chk_h1 = _uid('afo'), _uid('af1'), _uid('af2')
             fb.op('JFalse', cond=ref_sp, offset=chk_c1)
             _ent_spice(fb, b, cx, hit, nk)               # never swap off Spice #1/#2 onto a non-Spice village

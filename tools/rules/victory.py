@@ -97,21 +97,8 @@ SELF_RACE = 1.0   # our own ETA at most this x the leader's: we race, we don't j
 #                   es 108 against the leader's 103 at g1560, took `accelerate`, sent the leader a peace offer that Atreides
 #                   confirmed at g1638, and raced again at g1960-2160; every accelerate row of its had es > el)
 LVL_HYST = 1.3    # the race edge holds while accelerate is the incumbent: up to SELF_RACE x this
-LVL_ENTER = 0.8   # a faction that is NOT racing starts only with a clear lead: es <= el x SELF_RACE x this. A guess: the finish
-#                   forecast reads a climb of jumps with a spread far over 20%, and a near-equal pair is a coin toss that the
-#                   coalition should not bet a member on (killplan 20261218-000633: Fremen es 135 vs el 138 at g1730, 81 vs 83 at
-#                   g2680 took `accelerate`, level 0, out of the base window of both; the leader's finish then halved after a capture
-#                   and it went back to `intervene`). Narrows the entry of 5ce9cc5 (accelerate only when no later than the leader);
-#                   its hold edge (SELF_RACE, LVL_HYST) is unchanged
-# The days a base kill takes (docs/AI-POLICY.md "Victory planner"): VP_ASM_D (assembly + travel) + the base's life / the pace a campaign
-# really takes it off. Evidence (work/logs, `bcp` rows `life` of the campaign base, every archived match with a base hit, 20 campaigns;
-# the first damage to the last, `tools` one-off script, recorded in progress.md): 733 % of a base taken over 704 game days = 1.04 % a
-# day, 96 days a whole base, failed campaigns and the four kills (211827 26 d, 030945 31 d, 221611 96 % in 52 d, 173548 71 % in 28 d)
-# together. Damage is permanent (no regen outside the Landsraad window, REVERSING "Base death"): strikes add up. A joint strike takes
-# 100-330 hp/s while it hits (211827 ring 590 k: 40000 -> 13778 in 325 s; 030945 three members: 34840 -> 0 in 175 s), the pace is the
-# cycles between strikes (the re-muster, VP_REARM_S), not the hit. The old prior, 23 hp/s x 11 % duty = 527 days (f268f14), was read
-# from three matches in which no base fell and replaced the flat 35 days that the kills match (26-31 days); it priced every fresh kill
-# past any hegemony finish of a normal match (elr 54 against 672)
+LVL_ENTER = 0.8   # non-racing entry requires a clear lead: es <= el * SELF_RACE * 0.8 (avoids coin-toss races)
+# Base-kill days (docs/AI-POLICY.md "Victory planner"): VP_ASM_D + base life / measured campaign pace (1.04%/day = 96d full base).
 VP_BASE_HP = 40000   # a main base's hp (REVERSING "Base death"); a Corrino base has 30000: VP_EXTRA of one
 VP_EXTRA = 0.75      # an additional active main base of the leader (Corrino has up to 2): its hp as a share of VP_BASE_HP
 VP_PACE = 0.0104     # life ratio of a base a campaign takes off per game day, counted from its first damage (the 20 campaigns above)
@@ -120,9 +107,8 @@ VP_ASM_MIN_D = 2 / KILL_DAYS_DIV  # days: minimum remaining travel / approach fl
 VP_DUE_STALE_S = 120  # s: matches BC_KS_GATHER_MAX; a Phase-2 GO_DUE older than this with no strike / damage falls back to remaining walk
 VP_FULL_D = 1 / VP_PACE / KILL_DAYS_DIV  # days of one whole base (96; a scenario's test lever divides it)
 VP_REARM_D = VP_REARM_S / DAY  # days from the end of a strike to the next one's first damage (the campaign's own timetable: 19)
-VP_CLOSE = 0.55      # a leader's base at or below this life ratio is a kill close to done: it outranks switching to a new consensus leader
-                     # while the remaining kill (prior pace x VP_KEEP) still ends before that leader's real finish (finishes a half-dead
-                     # main base like 48%-HP Carthag instead of abandoning it for a free truce); docs/AI-POLICY.md "Campaign target" (kill close)
+VP_CLOSE = 0.55      # life ratio <= this outranks switching to a new leader while remaining kill * VP_KEEP <= elr
+VP_DMG_HOLD = 0.92   # damaged-base life ratio below which incumbent intervene holds against charter / non-imminent (>45d) switches
 VP_STRIKE_HOLD_D = 45.0         # days: minimum real finish `elr` of a new consensus leader to keep a Phase-2 pre-strike (`go`/`arr`)
                                 # base assault on the incumbent target instead of aborting mid-approach
 VP_ACTIVE_STRIKE_HOLD_D = 20.0  # days: real finish `elr` must strictly exceed this to hold an active committed `STRIKE`
@@ -384,11 +370,24 @@ def build_victory_tick(cx, helpers):
     fb.op('JNotEq', a=ob2_own, b=otg2, offset='v_nc')
     fb.label('v_ph2_o')
     ph2v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(obe2))
-    fb.op('JNull', reg=ph2v, offset='v_nc')
     ph2i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ph2i, src=b.const('i32', 0))
+    fb.op('JNull', reg=ph2v, offset='v_ph3')
     fb.op('SafeCast', dst=ph2i, src=ph2v)
     fb.op('JEq', a=ph2i, b=b.const('i32', 2), offset='v_ph2_go')
-    fb.op('JNotEq', a=ph2i, b=b.const('i32', 1), offset='v_nc')
+    fb.op('JEq', a=ph2i, b=b.const('i32', 1), offset='v_ph1_go')
+    fb.label('v_ph3')
+    fb.op('JEq', a=otg2, b=cur, offset='v_nc')
+    fb.op('JEq', a=ph2i, b=b.const('i32', 3), offset='v_ph3_ok')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', obe2), b=_ratio(fb, b, VP_DMG_HOLD), offset='v_nc')
+    fb.label('v_ph3_ok')
+    fb.op('JSGt', a=elr, b=b.const('f64', VP_STRIKE_HOLD_D), offset='v_keep')
+    _ne(fb, b, rl, 'gov', 'v_nc')
+    p3l = fb.reg(cx.t('String'))
+    _map_str(fb, b, _global_map(fb, b, cx, CN_LIMIT), ldr, p3l, 'v_nc')
+    _ne(fb, b, p3l, 'charter', 'v_nc')
+    fb.op('JAlways', offset='v_keep')
+    fb.label('v_ph1_go')
     # Active Phase-1 muster (`CAMP_BASE == obe2`, fresh `PM_POST > 0` for `obe2`): on the same target (`otg2 == cur`)
     # suppress non-imminent `accelerate` jitter (`v_nr_chk`); on a different target (`otg2 != cur`) hold against
     # unscheduled `rl == 'gov'` (`CN_LIMIT == 'charter'`, `elr > VP_ACTIVE_STRIKE_HOLD_D`) or a farther non-imminent leader.
@@ -419,7 +418,7 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=p1me, src=p1m)
     fb.op('Mov', dst=p1ce, src=p1c)
     fb.op('JSGte', a=b.call('ent.Entity.getDistTo', p1me, obe2),
-          b=b.call('ent.Entity.getDistTo', p1me, p1ce), offset='v_nc')
+          b=b.call('ent.Entity.getDistTo', p1me, p1ce), offset='v_ph3')
     fb.label('v_ph1_ok')
     fb.op('Bool', dst=ph2h, value=True)
     fb.op('Bool', dst=ph1h, value=True)

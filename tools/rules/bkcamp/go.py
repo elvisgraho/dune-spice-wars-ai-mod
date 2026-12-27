@@ -34,6 +34,7 @@ BC_KS_TO_K = 0.5     # floor share of Da bar (BC_KS_DA_K x Da) required for time
 BC_KS_MELT = 0.1     # ring shrunk by this share below peak while holding floor -> commit now (`melt`)
 BC_KS_MELT_SHARE = 0.70  # min share of ring + arriving power (`rtot`) on ring for `melt` commit
 BC_KS_BAR_SHARE, BC_KS_BAR_NEAR, BC_KS_BAR_WAIT = 0.70, 220.0, 25.0  # bar sync: min on-ring share, approaching dist from ring, max hold (s)
+BC_KS_BAR_FAST_SHARE = 0.90  # immediate `ks_bar` commit share of `gtn` on ring when `rsum >= kfl` (ignores single straggler/artillery)
 BC_KS_SYNC_PAD = 10.0  # s: cohesive arrival cushion above power-weighted mean walk (prevents 1 slow straggler/frigate freezing stack)
 BC_KS_ARR_WAIT = 0.20  # arriving power share of present ring required to hold `ks_bw` bar-commit
 BC_DEP_TOL = BC_T * 0.5  # s: departure tolerance (half pass cadence; avoids IEEE-754 ULP stalls)
@@ -1190,9 +1191,17 @@ def _emit_go(c):
     fb.op('JSLte', a=rsarr, b=rq2, offset='ks_bar')
     fb.op('JAlways', offset='ks_rs')
     fb.label('ks_bar')
-    # Ring arrival sync: hold `bar` up to BC_KS_BAR_WAIT s when !urg and stragglers are approaching within BC_KS_BAR_NEAR of ring
+    # Ring arrival sync: commit immediately when ring already holds `kfl` AND (`rsarr <= 0` OR `gr_on >= 0.90 * gtn`);
+    # otherwise hold `bar` up to BC_KS_BAR_WAIT s when !urg and stragglers are approaching within BC_KS_BAR_NEAR of ring
     # (< BC_KS_BAR_SHARE on ring or an approaching siege artillery unit); melt / arrive / plateau / timeout / urg stay immediate.
     fb.op('JFalse', cond=gr_near, offset='ks_bgo')
+    fb.op('JSLt', a=rsum, b=kfl, offset='kb_gr')
+    fb.op('JSLte', a=rsarr, b=zero, offset='ks_bgo')
+    fb.op('ToSFloat', dst=rq2, src=gtn)
+    fb.op('Mul', dst=rq2, a=rq2, b=b.const('f64', float(BC_KS_BAR_FAST_SHARE)))
+    fb.op('ToSFloat', dst=pkq, src=gr_on)
+    fb.op('JSGte', a=pkq, b=rq2, offset='ks_bgo')
+    fb.label('kb_gr')
     fb.op('JTrue', cond=gr_art, offset='kb_ch')
     fb.op('ToSFloat', dst=rq2, src=gtn)
     fb.op('Mul', dst=rq2, a=rq2, b=b.const('f64', float(BC_KS_BAR_SHARE)))

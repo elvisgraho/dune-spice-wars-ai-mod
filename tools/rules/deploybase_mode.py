@@ -29,6 +29,8 @@ DEPLOY_FWD_COVER_D = 480.0        # Base #3 spread: skip Mode B if tgt_mb is alr
 DEPLOY_CHOAM_PEACE_SH = 0.30      # CHOAM share ratio qualifying as active peaceful Economy route when bkv == 0 and not at war
 DEPLOY_RIVAL_CHOAM_SH = 0.28      # living rival CHOAM share ratio that yields Base #3 reservation/deployment
 DEPLOY_RIVAL_CHOAM_D = 55.0       # days: living rival ROUTE_CHOAM horizon that yields Base #3 reservation/deployment
+DEPLOY_RIVAL_CHOAM_EMERG_SH = 0.44  # living rival CHOAM share ratio that still suppresses Base #3 during active intervene
+DEPLOY_RIVAL_CHOAM_EMERG_D = 12.0   # days: living rival ROUTE_CHOAM horizon that still suppresses Base #3 during active intervene
 DEPLOY_ELIM_HOLD_S = 60.0         # post-elimination Base #3 Mode A hold (s) so bkill/victory can lock the next rival
 DEPLOY_ELIM_MODEB_S = 30.0        # post-elimination Base #3 hold (s) even on Mode B while V_TGT is null/dead
 DEPLOY_ELIM_LATE_T = 3000.0       # late-game timestamp floor for fallback post-elimination bkv == 0 hold
@@ -172,8 +174,17 @@ def _emit_choam_accel_b3_skip(fb, b, cx, fac, st_g, mb_cnt, skip_lbl):
     facs = b.cast(fb.get(st_g, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=facs, offset=u + 'ok')
     rcm = _global_map(fb, b, cx, bks.ROUTE_CHOAM)
-    rsh_min = _ratio(fb, b, DEPLOY_RIVAL_CHOAM_SH)
-    rd_max = b.const('f64', DEPLOY_RIVAL_CHOAM_D)
+    rsh_min = fb.reg(cx.t('f64'))
+    rd_max = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rsh_min, src=_ratio(fb, b, DEPLOY_RIVAL_CHOAM_SH))
+    fb.op('Mov', dst=rd_max, src=b.const('f64', DEPLOY_RIVAL_CHOAM_D))
+    # Active `intervene` (Mode B siege campaign): only suppress Base #3 if a rival is in imminent CHOAM win emergency
+    fb.op('JNull', reg=vr_v, offset=u + 'rth')
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(vr_v, 'String'), fb.dyn(fb.string('intervene'))),
+          b=zi, offset=u + 'rth')
+    fb.op('Mov', dst=rsh_min, src=_ratio(fb, b, DEPLOY_RIVAL_CHOAM_EMERG_SH))
+    fb.op('Mov', dst=rd_max, src=b.const('f64', DEPLOY_RIVAL_CHOAM_EMERG_D))
+    fb.label(u + 'rth')
     ri = fb.reg(cx.t('i32'))
     rd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ri, src=zi)

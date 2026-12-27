@@ -12,6 +12,9 @@ BC_DEPLOY_LEAD = 10.0  # s: departure lead for deployed / speed<1 deployables (C
 BC_STAGE_HOLD_P = 20  # staged gfar hold: above P_IDLE (10, blocks checkPatrols) and below P_HEAL (30, keeps Annex/Resupply open)
 BC_PRI_AUTH_GAP = 100.0  # max Authority gap to hold off a neutral stepping stone while saving for a direct foothold
 BC_GO_MIN_D = 0.70       # hard minimum total combat viability floor on D_eff = Da + Dg_eff for Phase-2 entry (incl. late+solo)
+BC_GO_URG_MIN_D = 0.50   # relaxed viability floor under urgent finish (urg / elr <= 20d) when Pm >= 1.15 * Da
+BC_GO_URG_ETA = 20.0     # days: leader REAL_ETA horizon qualifying for urgent viability floor relaxation
+BC_GO_URG_BEAT_K = 1.15  # min Pm / Da ratio required to relax BC_GO_MIN_D -> BC_GO_URG_MIN_D under urgent finish
 BC_KITFIT_MIN_D = 0.85   # hard minimum total combat viability floor on D_eff for kitfit bypass without MDefenseSabotage
 BC_KIT_DG_K = 0.70       # MDefenseSabotage effective base-gun discount factor
 BC_FINISH_HP = 0.08      # base lifeRatio <= 8% (~3,200 HP): finish-off Da scaling & coup-de-grace bypasses
@@ -422,10 +425,60 @@ def emit_d_eff(fb, cx, helpers, dd, dg, bsc, kit, dst, *, new_ids=None):
 
 
 def emit_phase_viab_bars(fb, b, cx, deff, pot_bar, kill_bar, out_bar, thr):
-    """Enforce hard minimum total combat viability floor `BC_GO_MIN_D * D_eff` on phase bars (incl. late+solo)."""
+    """Enforce hard minimum total combat viability floor `BC_GO_MIN_D * D_eff` on phase bars (incl. late+solo),
+    relaxed to `BC_GO_URG_MIN_D (0.50)` under urgent finish (`urg` or `elr <= 20d`) when `Pm >= 1.15 * Da`."""
     u = _uid('pvb')
-    fb.op('JSLte', a=deff, b=b.const('f64', 0), offset=u + 'd')
+    zero = b.const('f64', 0)
+    fb.op('JSLte', a=deff, b=zero, offset=u + 'd')
     fb.op('Mul', dst=thr, a=deff, b=b.const('f64', float(BC_GO_MIN_D)))
+    fac = b.field(b.field(0, 'controller'), 'owner')
+    fb.op('JNull', reg=fac, offset=u + 'ap')
+    fd = fb.dyn(fac)
+    uv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcurg'), fd)
+    pvb = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=pvb, value=False)
+    fb.op('JNull', reg=uv, offset=u + 'et')
+    fb.op('SafeCast', dst=pvb, src=uv)
+    fb.op('JTrue', cond=pvb, offset=u + 'ug')
+    fb.label(u + 'et')
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset=u + 'ap')
+    rrv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), fb.dyn(st))
+    fb.op('JNull', reg=rrv, offset=u + 'rr')
+    rri = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=rri, src=rrv)
+    fb.op('JEq', a=rri, b=b.const('i32', 0), offset=u + 'ap')
+    fb.label(u + 'rr')
+    ldv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fd)
+    fb.op('JNull', reg=ldv, offset=u + 'ap')
+    ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), ldv)
+    fb.op('JNull', reg=ev, offset=u + 'ap')
+    pvq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=pvq, src=ev)
+    fb.op('JSLt', a=pvq, b=zero, offset=u + 'ap')
+    fb.op('JSGt', a=pvq, b=b.const('f64', float(BC_GO_URG_ETA)), offset=u + 'ap')
+    fb.label(u + 'ug')
+    pmv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PM_POST), fd)
+    fb.op('JNull', reg=pmv, offset=u + 'ap')
+    pvm = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=pvm, src=pmv)
+    fb.op('JSLte', a=pvm, b=zero, offset=u + 'ap')
+    ddv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.D_SHARED), fd)
+    fb.op('JNull', reg=ddv, offset=u + 'ap')
+    pvd = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=pvd, src=ddv)
+    dgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DG_OWN), fd)
+    fb.op('JNull', reg=dgv, offset=u + 'da')
+    pvg = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=pvg, src=dgv)
+    fb.op('Sub', dst=pvd, a=pvd, b=pvg)
+    fb.op('JSGte', a=pvd, b=zero, offset=u + 'da')
+    fb.op('Mov', dst=pvd, src=zero)
+    fb.label(u + 'da')
+    fb.op('Mul', dst=pvd, a=pvd, b=b.const('f64', float(BC_GO_URG_BEAT_K)))
+    fb.op('JSLt', a=pvm, b=pvd, offset=u + 'ap')
+    fb.op('Mul', dst=thr, a=deff, b=b.const('f64', float(BC_GO_URG_MIN_D)))
+    fb.label(u + 'ap')
     fb.op('JSGte', a=pot_bar, b=thr, offset=u + 'k')
     fb.op('Mov', dst=pot_bar, src=thr)
     fb.label(u + 'k')
