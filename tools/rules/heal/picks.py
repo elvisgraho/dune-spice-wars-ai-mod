@@ -7,6 +7,7 @@ from rules.tasks import _release_owner
 from rules.leave import occ_keeper
 from rules.heal.homespare import home_spare, clear_idle_alarm
 from rules.heal.defdiv import build_defdiv
+from rules.heal.supfloor import _sup_floor_release
 from rules.worm import _worm_starving
 from rules.shipbrain import SHIP_AF_LOCK_MAP, SHIP_FRIG_FLEE, SHIP_LIGHT_FLEE, SHIP_RET_TTL
 
@@ -891,8 +892,10 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.label('bc_sup')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='bc_ok')
     bcq = _supply_share(fb, b, cx, a, 'bc_ok')
-    fb.op('JSGte', a=bcq, b=_ratio(fb, b, DR_HOLD_SUP), offset='bc_ok')
+    fb.op('JSGte', a=bcq, b=_ratio(fb, b, DR_HOLD_SUP), offset='bc_sf')
     _sdrop_active(fb, b, cx, a, 'bc_ok', 'bc_go')
+    fb.label('bc_sf')
+    _sup_floor_release(fb, b, cx, a, helpers['land'], 'bc_go', 'bc_ok')
     fb.label('bc_ok')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
     _throttle(fb, b, cx, 'stay', a, 30, 'l')
@@ -971,8 +974,10 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.label('dk_sup')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='dk_hold')
     _supply_share(fb, b, cx, a, 'dk_hold', q=dkq)
-    fb.op('JSGte', a=dkq, b=_ratio(fb, b, DR_HOLD_SUP), offset='dk_hold')
+    fb.op('JSGte', a=dkq, b=_ratio(fb, b, DR_HOLD_SUP), offset='dk_sf')
     _sdrop_active(fb, b, cx, a, 'dk_hold', 'dk_go')
+    fb.label('dk_sf')
+    _sup_floor_release(fb, b, cx, a, helpers['land'], 'dk_go', 'dk_hold')
     fb.label('dk_hold')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
     _throttle(fb, b, cx, 'stay', a, 30, 'l')

@@ -50,7 +50,7 @@ from rules.pactkeep import war_intent
 from rules.bkstate import (KIT_NEED, ROUTE_CHOAM, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT,
                            V_RESP, V_TGT, SOON, SOON_D, LATE_HEG, LATE_KEEP, denial_need, plan_did)
 from rules.dipobs import LEAD_RESP, SOON_FEED_D
-from rules.trade import (war_trade_skip, C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
+from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
                          _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, upkeep_free, atb_zero)
 from rules.tradepledge import emit_trade_resv_res
 
@@ -640,7 +640,6 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('Bool', dst=chk_min, value=True)
     fb.label('cm_done')
     fb.op('Mov', dst=i, src=b.const('i32', 0))
-    gpsh, gpbs = _pair_map(fb, b, cx, 'psh', fac), _pair_map(fb, b, cx, 'pbs', fac)
     wskip = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=wskip, value=False)
     b.loop_head('gpl')
@@ -668,12 +667,8 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
         fb.op('JTrue', cond=dl_ca, offset=dl_ok)
     fb.op('JAlways', offset='gpl')
     fb.label(dl_ok)
-    war_trade_skip(fb, b, cx, st, fac, x, gpsh, gpbs, t, 'gpl')  # at war is no skip (REVERSING "Trade at war"); a siege or a war decision is
-    # surplus Plascrete liquidation: non-war partners only
-    fb.op('JSLte', a=sellq, b=zero, offset='gp_nw')
-    fb.op('JNotEq', a=b.call('String.__compare', sellnm, fb.string('Plascrete')), b=b.const('i32', 0), offset='gp_nw')
+    # Skip at-war partners on routine goods swaps (avoids 105-150 Inf war-surcharge trade fees).
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='gpl')
-    fb.label('gp_nw')
     pa, pb_, pc = _uid('gpa'), _uid('gpb'), _uid('gpc')
     a_ = _age(fb, b, cx, pto, x, t, pa, dst=q)
     fb.op('JSLte', a=a_, b=b.const('f64', PD_HOLD), offset='gpl')

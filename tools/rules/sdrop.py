@@ -43,6 +43,7 @@ from rules.armyclaims import _bk_target
 from rules import bkstate as bks
 from rules.opsbrain.asnrace import mission_present
 from rules.opsbrain.loadouts import ops_scores
+from rules.bkcamp.shared import BC_DEEP_LOG_D, BC_DEEP_AF_D
 from rules.bkcamp.vleg import BC_VIL_ARR
 from rules.sdrop_helper import _find_starve_zone, _small_neutral_pillage, _zone_log
 from rules.vgate import vanilla_gate
@@ -877,6 +878,65 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('SafeCast', dst=q, src=ftx)
     fb.op('JSGt', a=q, b=t, offset='ft_end')  # our drop already runs there
     fb.label('ft_new')
+    # Save our last/only held MSupplyDrop for an active intervene:2 base-kill strike when nd > BC_DEEP_LOG_D,
+    # no forward live Airfield <= BC_DEEP_AF_D exists, and either Phase >= 1 or P >= 0.7 * D (why=starve above
+    # already rescues genuinely starving clusters).
+    fb.op('JSGte', a=nd, b=b.const('i32', 2), offset='ft_sv_no')
+    bks.plan_level_below(fb, b, cx, fac, 2, 'ft_sv_no')
+    sv_bl = _bk_target(fb, b, cx, fac, 'ft_sv_no')
+    sv_be = bks.camp_base(fb, b, cx, fac, sv_bl, 'ft_sv_no')
+    sv_nd = fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=sv_nd, fun=helpers['ndland'], arg0=fac, arg1=sv_be)
+    fb.op('JSLte', a=sv_nd, b=b.const('f64', float(BC_DEEP_LOG_D)), offset='ft_sv_no')
+    sv_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(sv_be))
+    fb.op('JNull', reg=sv_pv, offset='ft_sv_pd')
+    sv_pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=sv_pi, src=sv_pv)
+    fb.op('JSGte', a=sv_pi, b=b.const('i32', 1), offset='ft_sv_af')
+    fb.label('ft_sv_pd')
+    sv_pp = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST), fb.dyn(fac))
+    fb.op('JNull', reg=sv_pp, offset='ft_sv_no')
+    sv_p, sv_d = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sv_p, src=sv_pp)
+    sv_dp = fb.reg(cx.t('dyn'))
+    fb.op('Mov', dst=sv_dp, src=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.D_SHARED), fb.dyn(fac)))
+    fb.op('JNotNull', reg=sv_dp, offset='ft_sv_dk')
+    fb.op('Mov', dst=sv_dp, src=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.D_OWN), fb.dyn(fac)))
+    fb.op('JNull', reg=sv_dp, offset='ft_sv_no')
+    fb.label('ft_sv_dk')
+    fb.op('SafeCast', dst=sv_d, src=sv_dp)
+    fb.op('JSLte', a=sv_d, b=zero, offset='ft_sv_no')
+    fb.op('Mul', dst=sv_d, a=sv_d, b=_ratio(fb, b, 0.7))
+    fb.op('JSLt', a=sv_p, b=sv_d, offset='ft_sv_no')
+    fb.label('ft_sv_af')
+    sv_ga = cx.fn('ent.Faction.getAirfields')
+    sv_gn = fb.reg(cx.code.types[sv_ga.type.value].definition.args[1].value)
+    fb.op('Null', dst=sv_gn)
+    sv_a0 = fb.reg(cx.code.types[sv_ga.type.value].definition.ret.value)
+    fb.op('Call2', dst=sv_a0, fun=sv_ga.findex.value, arg0=fac, arg1=sv_gn)
+    fb.op('JNull', reg=sv_a0, offset='ft_end')
+    sv_as = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(sv_a0), 'hl.types.ArrayObj'))
+    fb.op('JSLt', a=b.field(sv_as, 'length'), b=b.const('i32', 2), offset='ft_end')
+    sv_ai, sv_al = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    sv_an = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=sv_ai, src=zi)
+    fb.op('Mov', dst=sv_al, src=zi)
+    fb.op('Bool', dst=sv_an, value=False)
+    b.loop_head('ft_afl')
+    fb.op('JSGte', a=sv_ai, b=b.field(sv_as, 'length'), offset='ft_afd')
+    sv_ae = b.as_a(b.call('hl.types.ArrayObj.getDyn', sv_as, sv_ai), 'ent.Entity', 'ft_afi')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', sv_ae), offset='ft_afi')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', sv_ae), b=fac, offset='ft_afi')
+    fb.op('Incr', dst=sv_al)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', sv_ae, sv_be), b=b.const('f64', float(BC_DEEP_AF_D)), offset='ft_afi')
+    fb.op('Bool', dst=sv_an, value=True)
+    fb.label('ft_afi')
+    fb.op('Incr', dst=sv_ai)
+    fb.op('JAlways', offset='ft_afl')
+    fb.label('ft_afd')
+    fb.op('JSLt', a=sv_al, b=b.const('i32', 2), offset='ft_end')
+    fb.op('JFalse', cond=sv_an, offset='ft_end')
+    fb.label('ft_sv_no')
     # Pre-strike neutral foothold guard (Match #22 g3441 Mimbat): when PLAN_LEVEL >= 2, PHASE != 2,
     # and MDefenseSabotage is not started/held (so buying.py's Intel reserve blocks replacing a spent
     # Supply Drop), do not casually spend our only drop at BC_VIL_ARR (~40-45% supply) on a neutral

@@ -13,6 +13,7 @@ from rules.heal.vlatch import vanilla_latch
 from rules.heal.siegekeep import _rt_sinc
 from rules.heal.rcause import rc_note
 from rules.heal.marchhold import _rt_march
+from rules.heal.supfloor import _rt_supfloor
 from rules.worm import _worm_starving
 
 CAP_SUP_K = 0.85  # friendly healthy combat power / hostile threat within LOCAL to hold an active village capture against local warzone panic
@@ -1287,6 +1288,7 @@ def build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land):
     _rt_sinc(rc)
     _rt_march(rc)
     _rt_directraze(rc)
+    _rt_supfloor(rc)
     vanilla_latch(rc)  # before the home hold: a held vanilla latch must not undo a defender at its own base
     _rt_homehold(rc)
     _rt_wave(rc)

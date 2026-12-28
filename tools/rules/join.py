@@ -4,7 +4,7 @@ target pass enter)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules import bkstate as bks
-from rules.armyclaims import _bk_target
+from rules.armyclaims import _bk_target, _bk_target2
 from rules.joint import joint_launch
 from rules.siegeforecast import emit_fc_bar, NEUTRAL_FC_T
 from rules.commands import _order_change
@@ -497,6 +497,27 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.label('jmin_0')
     fb.op('Mov', dst=jmin, src=b.const('i32', 0))
     fb.label('jmin_done')
+    # Active intervene:2 campaign protection (ANY phase, including Phase 3 Regroup):
+    # - Never launch or top up RenegadeBase (Dismantle) / Sietch (PillageSietch) sieges (`jmin > 0`): empty the pick.
+    # - Do not top up other non-leader targets that are neither the campaign target/target2 nor the campaign foothold.
+    jp_notop = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=jp_notop, value=False)
+    bks.plan_level_below(fb, b, cx, fac, 2, 'jp_ok')
+    fb.op('JSGt', a=jmin, b=b.const('i32', 0), offset='jw_empty')
+    jp_own = b.call('ent.Entity.get_owner', s)
+    fb.op('JNull', reg=jp_own, offset='jp_ft')
+    jp_t1 = _bk_target(fb, b, cx, fac, 'jp_t2')
+    fb.op('JEq', a=jp_own, b=jp_t1, offset='jp_ok')
+    fb.label('jp_t2')
+    jp_t2 = _bk_target2(fb, b, cx, fac, 'jp_ft')
+    fb.op('JEq', a=jp_own, b=jp_t2, offset='jp_ok')
+    fb.label('jp_ft')
+    jp_fa = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
+    fb.op('JNull', reg=jp_fa, offset='jp_nt')
+    fb.op('JEq', a=jp_fa, b=fb.dyn(s), offset='jp_ok')
+    fb.label('jp_nt')
+    fb.op('Bool', dst=jp_notop, value=True)
+    fb.label('jp_ok')
     # an empty pick: only a neutral village (no owner, not a main base, sietch or renegade base) with candidates left, and only the
     # keep-bar loop of 2a (the near top-up and its JOIN_TO / square law size a vanilla pick, not a field from nothing)
     fb.op('JFalse', cond=emp, offset='emp_ok')
@@ -514,6 +535,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     fb.op('Mov', dst=sqm, src=_ratio(fb, b, SQ_MIN))
     _nbump(fb, b, cx, fac, s, sqm)  # a neutral village whose militia beat us lately: a little more
     fb.op('JTrue', cond=emp, offset='jdone')
+    fb.op('JTrue', cond=jp_notop, offset='jdone')
     b.loop_head('jo')
     fb.op('JSLt', a=m, b=q, offset='jgo')
     fb.op('JSLt', a=b.field(res, 'length'), b=jmin, offset='jgo')
@@ -578,6 +600,7 @@ def build_join(cx, helpers, supok, land, pw, threat, cover, militia, terrain, ne
     # `sweak` M 117k against H 308k x the bar, while free armies stood idle; it launched only when H fell
     lbar = fb.reg(cx.t('f64'))  # a neutral village's LAUNCH bar (the owned gate's: SIEGE_FC_ENTER, the finishing Annex SIEGE_FC_FINISH), not the keep's
     emit_fc_bar(fb, b, cx, fac, None, lbar)
+    fb.op('JTrue', cond=jp_notop, offset='jdone2')
     fb.op('JTrue', cond=wide, offset='jdone2')
     fb.op('JNotNull', reg=tfw, offset='jdone2')
     fb.op('JNull', reg=st, offset='jdone2')

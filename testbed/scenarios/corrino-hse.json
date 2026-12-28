@@ -1,0 +1,52 @@
+{
+  "_doc": "Corrino 1v3 vs Harkonnen, Smugglers, Ecaz (all vanilla Insane via VANILLA_FACTIONS; Corrino slot 2 in data order, Medium AI constants after `ai true`). Random map seed (0) with ALL victories enabled.",
+  "startResources": {},
+  "armies": {},
+  "factions": [
+    "Harkonnen",
+    "Smugglers",
+    "Corrino",
+    "Ecaz"
+  ],
+  "humanSlot": 2,
+  "mapCells": 130,
+  "noFog": false,
+  "macros": {
+    "O": [
+      "seed 0",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "info"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "constants": {},
+  "lateMinutes": 0,
+  "speed": 8,
+  "grantDevelopments": {},
+  "allowVictories": [
+    "Hegemony",
+    "Political",
+    "Economy"
+  ],
+  "switches": {
+    "VANILLA_FACTIONS": [
+      "Harkonnen",
+      "Smugglers",
+      "Ecaz"
+    ]
+  }
+}

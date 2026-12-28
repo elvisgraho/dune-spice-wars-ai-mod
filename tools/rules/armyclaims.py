@@ -569,11 +569,18 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     sex = None
     dex = None
+    rb_blk = None
+    ask_use = ask
     if tag == 'siege':
         # Compute 1-hop home-ring / Spice / surplus-Au siege rally exemption once per getUnits call (Annex qprio=3 -> 1/2,
-        # Liberate/Pillage qprio=1 -> 2 only when acbs is an enemy-held 1-hop village; Raze qprio=4 -> 0).
+        # Liberate/Pillage qprio=1 -> 2 only when acbs is an enemy-held 1-hop village; Dismantle/PillageSietch qprio=2 ->
+        # block campaign-reserved armies during active PLAN_LEVEL >= 2 in ANY phase including Phase 3 Regroup; Raze qprio=4 -> 0).
         sex = fb.reg(cx.t('i32'))
         fb.op('Mov', dst=sex, src=b.const('i32', 0))
+        rb_blk = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=rb_blk, value=False)
+        ask_use = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=ask_use, src=ask)
         qfac = b.field(b.field(0, 'controller'), 'owner')
         fb.op('JNull', reg=qfac, offset=u + 'sx')
         qpr = fb.reg(cx.t('i32'))
@@ -593,9 +600,15 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
         fb.op('Call3', dst=sex, fun=build_siege_rally_exempt(cx), arg0=qfac, arg1=qne, arg2=qk)
         fb.op('JAlways', offset=u + 'sx')
         fb.label(u + 'q1')
-        fb.op('JNotEq', a=qpr, b=b.const('i32', 1), offset=u + 'sx')
+        fb.op('JNotEq', a=qpr, b=b.const('i32', 1), offset=u + 'q2')
         fb.op('Mov', dst=qk, src=fb.string('Liberate'))
         fb.op('Call3', dst=sex, fun=build_siege_rally_exempt(cx), arg0=qfac, arg1=qne, arg2=qk)
+        fb.op('JAlways', offset=u + 'sx')
+        fb.label(u + 'q2')
+        fb.op('JNotEq', a=qpr, b=b.const('i32', 2), offset=u + 'sx')
+        bks.plan_level_below(fb, b, cx, qfac, 2, u + 'sx')
+        fb.op('Bool', dst=rb_blk, value=True)
+        fb.op('Mov', dst=ask_use, src=b.const('f64', STAGE_HOLD_P - 1.0))
         fb.label(u + 'sx')
     elif tag == 'discovery':
         # Compute World Discovery rally exemption once per getUnits call (0 = rly/own_base_siege, 1 = Phase 2 Go gfar
@@ -625,7 +638,23 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
         b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
         fb.op('JAlways', offset=u)
         fb.label(u + 'na')
-    cp = _claimed(fb, b, cx, a, ask, t, u + 'h', u, siege_exempt=sex, disc_exempt=dex)
+    if rb_blk is not None:
+        # During active PLAN_LEVEL >= 2 (any phase, including Phase 3 Regroup), prevent Dismantle / PillageSietch
+        # (qprio=2) from claiming campaign-owned, spare, or kit-wait-released armies.
+        fb.op('JFalse', cond=rb_blk, offset=u + 'nrb')
+        _campaign_owned(fb, b, cx, a, t, u + 'rbh', u + 'rb1')
+        fb.label(u + 'rb1')
+        rba = _age(fb, b, cx, _global_map(fb, b, cx, bks.SPARE_ARMY), a, t, u + 'rb2')
+        fb.op('JSLte', a=rba, b=b.const('f64', CLAIM_TTL), offset=u + 'rbh')
+        fb.label(u + 'rb2')
+        rba2 = _age(fb, b, cx, _global_map(fb, b, cx, bks.REL_ARMY), a, t, u + 'nrb')
+        fb.op('JSLte', a=rba2, b=b.const('f64', CLAIM_TTL), offset=u + 'rbh')
+        fb.op('JAlways', offset=u + 'nrb')
+        fb.label(u + 'rbh')
+        b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+        fb.op('JAlways', offset=u)
+        fb.label(u + 'nrb')
+    cp = _claimed(fb, b, cx, a, ask_use, t, u + 'h', u, siege_exempt=sex, disc_exempt=dex)
     fb.label(u + 'h')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
     _throttle(fb, b, cx, 'claimx', a, 30, u)
