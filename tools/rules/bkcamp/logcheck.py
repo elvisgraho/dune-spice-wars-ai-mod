@@ -11,10 +11,12 @@ actively on-ring or arriving for this go, set `KS_GIVEUP[be] = t` (transitioning
 pass with zero `1 <-> 2` oscillation) and log `bcamp act=logabort`."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.supply import SUP_FLOOR_MARGIN, SUP_FLOOR_MIN, build_nodrain_dist
 
 BC_LOG_URG_ETA = 20.0  # days: real enemy win ETA at or below this bypasses Phase-2 logistics hold (non-Domination-only)
 BC_DEEP_CAP_D = 300.0  # hard deep-desert safety cap: beyond this, unit maxSupply alone never bypasses drop/airfield
 BC_LOG_AF_WAIT_T = 120.0  # s: hold window while a forward Airfield within BC_DEEP_AF_D is under construction
+BC_LOG_RING_D = 130.0  # matches bkcamp/shared.py BC_ARR_RING (assembly ring offset from target Main Base)
 
 
 def emit_fh_log(fb, b, cx, helpers, fac, st, be, stg, t, gt, gprs, ret, *,
@@ -54,7 +56,7 @@ def emit_fh_log(fb, b, cx, helpers, fac, st, be, stg, t, gt, gprs, ret, *,
     fb.label('dl_nu')
     # Deep-sand check: skip logistics gate ONLY when BOTH ndland <= deep_log_d AND (stg == null or dist(stg, be) <= deep_log_d).
     dl_nd = fb.reg(cx.t('f64'))
-    fb.op('Call2', dst=dl_nd, fun=helpers['ndland'], arg0=fac, arg1=be)
+    fb.op('Call2', dst=dl_nd, fun=build_nodrain_dist(cx), arg0=fac, arg1=be)
     dl_sd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=dl_sd, src=dl_nd)
     fb.op('JNull', reg=stg, offset='dl_ns')
@@ -99,8 +101,10 @@ def emit_fh_log(fb, b, cx, helpers, fac, st, be, stg, t, gt, gprs, ret, *,
     fb.op('JSLt', a=aflive, b=b.const('i32', 2), offset='dl_sr')
     fb.op('JTrue', cond=afnear, offset='fh_ret')
     # Border-band supply reach check (deep_log_d < max(nd, sd) <= BC_DEEP_CAP_D): allow march when >= 70% of our
-    # combat stack (>= 3 units) can cover the off-land leg + reserve on its own maxSupply (or is mechanical);
-    # keeps the genuine deep-desert safety net (nd or sd > BC_DEEP_CAP_D = 300u without drop/airfield) intact.
+    # combat stack (>= 3 units) can cover BOTH the off-land leg + reserve AND outbound walk to the assembly ring
+    # (`dl_leg - BC_ARR_RING`) plus `supfloor`'s no-drop return floor (`max(SUP_FLOOR_MIN, dl_nd * SUP_WALK +
+    # SUP_FLOOR_MARGIN)`) on its own maxSupply (or is mechanical), so logcheck never launches a march that `supfloor`
+    # immediately withdraws on arrival.
     fb.label('dl_sr')
     dl_leg = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=dl_leg, src=dl_nd)
@@ -108,9 +112,23 @@ def emit_fh_log(fb, b, cx, helpers, fac, st, be, stg, t, gt, gprs, ret, *,
     fb.op('Mov', dst=dl_leg, src=dl_sd)
     fb.label('dl_lg')
     fb.op('JSGt', a=dl_leg, b=b.const('f64', float(BC_DEEP_CAP_D)), offset='dl_wait')
-    dl_req = fb.reg(cx.t('f64'))
+    dl_req, dl_out, dl_ret = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mul', dst=dl_req, a=dl_leg, b=_ratio(fb, b, SUP_U))
     fb.op('Add', dst=dl_req, a=dl_req, b=_ratio(fb, b, SUP_RESERVE))
+    fb.op('Sub', dst=dl_out, a=dl_leg, b=b.const('f64', float(BC_LOG_RING_D)))
+    fb.op('JSGte', a=dl_out, b=b.const('f64', 0), offset='dl_op')
+    fb.op('Mov', dst=dl_out, src=b.const('f64', 0))
+    fb.label('dl_op')
+    fb.op('Mul', dst=dl_out, a=dl_out, b=_ratio(fb, b, SUP_U))
+    fb.op('Mul', dst=dl_ret, a=dl_nd, b=_ratio(fb, b, SUP_WALK))
+    fb.op('Add', dst=dl_ret, a=dl_ret, b=b.const('f64', SUP_FLOOR_MARGIN))
+    fb.op('JSGte', a=dl_ret, b=b.const('f64', SUP_FLOOR_MIN), offset='dl_rp')
+    fb.op('Mov', dst=dl_ret, src=b.const('f64', SUP_FLOOR_MIN))
+    fb.label('dl_rp')
+    fb.op('Add', dst=dl_out, a=dl_out, b=dl_ret)
+    fb.op('JSLte', a=dl_out, b=dl_req, offset='dl_rq')
+    fb.op('Mov', dst=dl_req, src=dl_out)
+    fb.label('dl_rq')
     smy, smlen = _my_armies(fb, b, fac, 'dl_wait')
     sri, srtot, srok = (fb.reg(cx.t('i32')) for _ in range(3))
     fb.op('Mov', dst=srtot, src=b.const('i32', 0))

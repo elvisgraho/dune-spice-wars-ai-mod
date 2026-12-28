@@ -2,7 +2,7 @@
 occupation Raze)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _do_on, _if_rejected, _move_to, _moving_to_point, _treason_target
+from rules.commands import LEASE_FOCUS, _do_on, _if_rejected, _move_to, _moving_to_point, _treason_target, build_cmd_lease_held
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_APPROACH, BC_KS_AT, BC_KS_RING, _skip_bk_excluded
 from rules.bkcamp.gohelper import emit_coup_ready, emit_coup_refill
@@ -71,6 +71,45 @@ def _emit_raze_live_join(cx):
     fb.label('end')
     fb.op('Ret', ret=res)
     return fb.build()
+
+
+def _emit_raze_focus_guard(cx, new_ids=None):
+    """Cached standalone HL helper (1 reg in build_bk_campaign): `(dx: ent.Army, now: f64) -> i32`.
+    Returns 1 if focus.py actively assigned `dx` (`fgt[dx]` live && `fgsn[dx] > now - 5.0`),
+    2 if `aimod_cmd_lease_held(dx, LEASE_FOCUS)` is True, else 0."""
+    fid = cx.__dict__.get('_raze_focus_guard_fid')
+    if fid is not None:
+        if new_ids is not None:
+            new_ids.add(fid)
+        return fid
+    lheld = build_cmd_lease_held(cx, new_ids)
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('f64')], cx.t('i32'))
+    b = B(fb)
+    out = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=out, src=b.const('i32', 0))
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fgt'), fb.dyn(0))
+    fb.op('JNull', reg=fgv, offset='chk_lease')
+    fge = b.as_a(fgv, 'ent.Entity', 'chk_lease')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', fge), offset='chk_lease')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, 'fgsn'), 0, 1, 'chk_lease')
+    fb.op('JSGte', a=age, b=b.const('f64', 5.0), offset='chk_lease')
+    fb.op('Mov', dst=out, src=b.const('i32', 1))
+    fb.op('JAlways', offset='end')
+    fb.label('chk_lease')
+    held = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=held, fun=lheld, arg0=0, arg1=b.const('i32', LEASE_FOCUS))
+    fb.op('JFalse', cond=held, offset='end')
+    fb.op('Mov', dst=out, src=b.const('i32', 2))
+    fb.label('end')
+    fb.end_try(g)
+    fb.op('Ret', ret=out)
+    fid = fb.build()
+    cx.__dict__['_raze_focus_guard_fid'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
 
 
 def _heavy_demo_units():
@@ -469,12 +508,19 @@ def _emit_raze(c):
     fb.op('JAlways', offset='dr')
     # ---- in a wave, inside BC_DR_AT: the base
     fb.label('dr_in')
+    # Never overwrite an active focus assignment (`fgt` + `fgsn > now - 5.0`, even while walking EGoingToTarget)
+    # or a higher-priority command lease (`LEASE_FOCUS`+) with Supply Drop Move or ArmySiege(be).
+    dr_fg = fb.reg(cx.t('i32'))
+    fb.op('Call2', dst=dr_fg, fun=_emit_raze_focus_guard(cx, c.new_ids), arg0=dx_, arg1=t)
+    fb.op('JEq', a=dr_fg, b=b.const('i32', 2), offset='dr')
+    fb.op('JEq', a=dr_fg, b=b.const('i32', 1), offset='dr_in_fg')
     # Never overwrite an active defender fight (isFighting with target != be and dchase == False) with Supply Drop Move or ArmySiege(be).
     fb.op('JTrue', cond=dchase, offset='dr_in_ok')
     fb.op('JFalse', cond=b.call('ent.Entity.isFighting', dx_), offset='dr_in_ok')
     fb.op('Mov', dst=dxe, src=b.call('ent.Entity.getFightingTarget', dx_))
     fb.op('JNull', reg=dxe, offset='dr_in_ok')
     fb.op('JEq', a=dxe, b=be, offset='dr_in_ok')
+    fb.label('dr_in_fg')
     fb.op('Incr', dst=dfg)
     fb.op('JAlways', offset='dr')
     fb.label('dr_in_ok')

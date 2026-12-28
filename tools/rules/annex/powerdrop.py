@@ -8,15 +8,15 @@ against SIEGE_FC_ENTER) refuses it (`sfc` fc 30-57 % of the bar's 100 %: ours 33
 ~26 g later the same village is drawn again. 40 refusals, 2 neutral launches. The unaffordable swap (annex/pick.py) never saw it:
 the village WAS affordable, it was too strong. Vanilla keeps no memory of a refusal and scores nothing by what we can take.
 
-What: before the valuation's top-3 swap, every candidate that is an enemy village (owner not us, not a main base) and whose
+What: before focus, goal weighting, and the valuation's top-3 swap, every candidate that is an enemy village (owner not us, not a main base) and whose
 forecast ratio at the launch gate (`siege.emit_fc_ratio` / `emit_fc_bar`: the same two numbers the gate reads, joint press
 included) is under the gate's bar leaves the map, when at least one other candidate stays (a neutral village, a main base, an enemy
-village that passes, the pressed village, the capture focus). With every candidate too strong the map stays as it is: the gate
+village that passes, the pressed village, an external capture goal with `rev > 0`). With every candidate too strong the map stays as it is: the gate
 refuses and the gauge decays as before, there is nothing better to pick. Taking leader territory stays preferred: a leader village
 that passes the bar keeps its score (the 3x foothold, the leader weights), and it is re-read on every fire, so it is back in the
 pick the pass our power covers it, with no timer and no memory (the reading is the gate's own). A base is never judged (the base
-kill has its own gates), the pressed village and the capture focus stand (their own rules decide, annex/focus.py would drop a
-focus that left the list `gone` and swap back). A village another faction we see besieges or occupies counts as too weak (the gate
+kill has its own gates); the pressed village and external steering goals (`goalfx.rev > 0`) stand, while autonomous `rev == 0`
+`afocus` is NEVER exempt so an unlaunchable enemy village is dropped before focus & valuation. A village another faction we see besieges or occupies counts as too weak (the gate
 refuses it, `space` why besieged: vanilla cancels a siege order on it).
 
 A neutral village is judged the same way, at the same launch bar (the gate does not judge neutrals; join.py's step 4 refuses the force it
@@ -56,10 +56,11 @@ def build_power_drop(cx, helpers, new_ids):
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     apw = _global_map(fb, b, cx, 'apw')
     prs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spv'), fb.dyn(fac))  # the director's pressed village stands
-    fxu = fb.reg(cx.t('i32'))  # the capture focus' village uid (0: none): stands
-    fb.op('Mov', dst=fxu, src=b.const('i32', 0))
+    fxu = fb.reg(cx.t('i32'))  # external capture goal's village uid (rev > 0; -1: none): stands; autonomous rev==0 afocus is NOT exempt
+    fb.op('Mov', dst=fxu, src=b.const('i32', -1))
     nfx = _uid('pwf')
-    _fx, fxt, _rev = _capture_focus(fb, b, cx, fac, nfx)
+    _fx, fxt, fxrev = _capture_focus(fb, b, cx, fac, nfx)
+    fb.op('JSLte', a=fxrev, b=b.const('i32', 0), offset=nfx)
     fb.op('Mov', dst=fxu, src=fxt)
     fb.label(nfx)
     i, strong, weak = (fb.reg(cx.t('i32')) for _ in range(3))

@@ -901,16 +901,10 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JAlways', offset='ps')
     fb.label('nopress')
     race_waits = filter_races(fb, b, cx, helpers, 1, res, pvd, n)
-    if helpers.get('afocus') is not None:  # the faction's own Annex focus while it races Hegemony (rules/annex/focus.py)
-        fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['afocus'], arg0=0, arg1=1, arg2=2, arg3=res)
-    # (the supply reach drop below runs AFTER the focus: it fires only on a pass after a launch that ended NotEnoughArmies /
-    # ArmyNotStrongEnough, so an unreachable village was in the list one pass and out the next and the focus dropped it `gone`
-    # and swapped back: killplan 071904, 18 of 29 `afocus` sets within 40 g, every `gone` on an `areach` row's game time)
-    # supply reach drop + Peaceful Annexation focus check (extracted to annex/supplyblock.py `emit_areach` for rule-size headroom)
+    # Filter-first monotonic pipeline: all hard filters (areach, tension, DMZ, retry, stuck/afu, pdrop) run BEFORE
+    # autonomous `afocus` and `goalw` so focus only selects from post-filter feasible candidates.
     emit_areach(fb, b, cx, helpers, n, res, new_ids)
     emit_pannex_sweep(fb, b, cx, helpers)  # neutral villages outside vanilla's list: the ability is asked on every Annex pass (annex/pannexsweep.py)
-    if helpers.get('goalw') is not None:  # an accepted capture goal (rules/goals.py build_goal_weight)
-        fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['goalw'], arg0=0, arg1=1, arg2=2, arg3=res)
     # tension lift (strat_levers): an at-war owner vanilla doesn't target (desiredStatus 0) keeps only the villages
     # that are our contact partners at TEN_GATE (Smugglers' Shariyah / Atreides' Hadnin 113 apart, at war, T at the
     # cap: neither ever listed the other's village)
@@ -983,10 +977,22 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JAlways', offset='akl')
     fb.label('akdone')
     stuck_until = _fac_map(fb, b, cx, 'afu', 1)
-    # renegade base next to our home (user): pre-filter Dismantle candidates we cannot field/beat (pool < RENEGADE_ARMIES - 2
-    # or pool power < 0.85 * RENEG_LIN_REQ * H) so Dismantle never loops `nolaunch` -> `afu` stuck for 2000s; skip rghome while stuck.
+    # renegade base next to our home (user): during PLAN_LEVEL >= 2 (active intervene:2 campaign), Step 42 blocks
+    # Dismantle downstream, so drop all Dismantle candidates here to avoid wasted gauge fires; otherwise pre-filter
+    # candidates we cannot field/beat (pool < RENEGADE_ARMIES - 2 or pool power < 0.85 * RENEG_LIN_REQ * H).
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Dismantle'))), b=b.const('i32', 0),
           offset='rgdone')
+    bks.plan_level_below(fb, b, cx, 1, 2, 'rg_plok')
+    rg_di = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=rg_di, src=b.const('i32', 0))
+    b.loop_head('rg_plrm')
+    fb.op('JSGte', a=rg_di, b=n, offset='rgdone')
+    rg_de = b.call('hl.types.ArrayObj.getDyn', 0, rg_di)
+    fb.op('Incr', dst=rg_di)
+    fb.op('JNull', reg=rg_de, offset='rg_plrm')
+    b.call('haxe.ds.ObjectMap.remove', res, rg_de)
+    fb.op('JAlways', offset='rg_plrm')
+    fb.label('rg_plok')
     rggtd = cx.fn('ent.Zone.getDistanceToPlayerTerritory')
     rggtt = [x.value for x in cx.code.types[rggtd.type.value].definition.args]
     rgpf, rgaf = fb.reg(rggtt[1]), fb.reg(rggtt[2])
@@ -1248,6 +1254,10 @@ def build_scoring(cx, new_ids, helpers):
     # an enemy village the launch gate would refuse for power leaves the pick while another candidate stays (annex/powerdrop.py;
     # Fremen's Lardah drawn and refused every ~26 g for 1800 g at the Authority cap, a payable neutral behind it)
     fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['pdrop'], arg0=0, arg1=1, arg2=2, arg3=res)
+    if helpers.get('afocus') is not None:  # post-filter autonomous Annex focus (rules/annex/focus.py)
+        fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['afocus'], arg0=0, arg1=1, arg2=2, arg3=res)
+    if helpers.get('goalw') is not None:  # capture goal / focus score weight (rules/goals.py build_goal_weight)
+        fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['goalw'], arg0=0, arg1=1, arg2=2, arg3=res)
     sp2_e = fb.reg(cx.t('ent.Entity'))
     fb.op('Call4', dst=sp2_e, fun=get_spice2_pre_helper(cx, helpers, new_ids), arg0=0, arg1=1, arg2=2, arg3=res)
     log_empty = fb.reg(cx.t('bool'))

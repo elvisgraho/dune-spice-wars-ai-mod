@@ -8,6 +8,7 @@ from rules.leave import occ_keeper
 from rules.heal.homespare import home_spare, clear_idle_alarm
 from rules.heal.defdiv import build_defdiv
 from rules.heal.supfloor import _sup_floor_release
+from rules.supply import build_is_doomed, sdrop_active
 from rules.worm import _worm_starving
 from rules.shipbrain import SHIP_AF_LOCK_MAP, SHIP_FRIG_FLEE, SHIP_LIGHT_FLEE, SHIP_RET_TTL
 
@@ -746,21 +747,6 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
     return fb.build()
 
 
-
-def _sdrop_active(fb, b, cx, a, yes, no):
-    """Jump to `yes` when `a`'s owner has an active friendly Supply Drop (bks.DROP_ZONES) on `a`'s zone, else to `no`."""
-    z = b.call('ent.Entity.get_zone', a)
-    fb.op('JNull', reg=z, offset=no)
-    fac = b.call('ent.Entity.get_owner', a)
-    fb.op('JNull', reg=fac, offset=no)
-    v = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(z))
-    fb.op('JNull', reg=v, offset=no)
-    exp = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=exp, src=v)
-    fb.op('JSGt', a=exp, b=b.field(_state(fb, b, cx), 'time'), offset=yes)
-    fb.op('JAlways', offset=no)
-
-
 def _coup_base_hold(fb, b, cx, a, yes, no):
     """Jump to `yes` when `a` is within COUP_BASE_R of its faction's live, attackable, strike-active campaign
     Main Base with lifeRatio <= COUP_BASE_HP (coup de grâce: keep firing to finish the faction); else `no`."""
@@ -893,9 +879,9 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='bc_ok')
     bcq = _supply_share(fb, b, cx, a, 'bc_ok')
     fb.op('JSGte', a=bcq, b=_ratio(fb, b, DR_HOLD_SUP), offset='bc_sf')
-    _sdrop_active(fb, b, cx, a, 'bc_ok', 'bc_go')
+    sdrop_active(fb, b, cx, None, a, 'bc_ok', 'bc_go')
     fb.label('bc_sf')
-    _sup_floor_release(fb, b, cx, a, helpers['land'], 'bc_go', 'bc_ok')
+    _sup_floor_release(fb, b, cx, a, 'bc_go', 'bc_ok')
     fb.label('bc_ok')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
     _throttle(fb, b, cx, 'stay', a, 30, 'l')
@@ -975,9 +961,9 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='dk_hold')
     _supply_share(fb, b, cx, a, 'dk_hold', q=dkq)
     fb.op('JSGte', a=dkq, b=_ratio(fb, b, DR_HOLD_SUP), offset='dk_sf')
-    _sdrop_active(fb, b, cx, a, 'dk_hold', 'dk_go')
+    sdrop_active(fb, b, cx, None, a, 'dk_hold', 'dk_go')
     fb.label('dk_sf')
-    _sup_floor_release(fb, b, cx, a, helpers['land'], 'dk_go', 'dk_hold')
+    _sup_floor_release(fb, b, cx, a, 'dk_go', 'dk_hold')
     fb.label('dk_hold')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
     _throttle(fb, b, cx, 'stay', a, 30, 'l')
@@ -985,27 +971,17 @@ def no_regen_heal(cx, helpers, new_ids):
                                          ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', 'raze')])
     fb.op('JAlways', offset='l')
     fb.label('dk_go')
-    # doomed (the fight retreat's measure): on hostile land, its supply can't pay the walk to our land (< SUP_WALK x
-    # aimod_land) and the dry stretch is at least DRY_DEATH_D x its health ratio: walking home kills it. With at-war
-    # armies within FLEE_R it isn't sent off alone (it stays with its order / stack; the fight retreat decides for the
-    # whole stack, and holds doomed ones in). User: Atreides' 8 starved armies at Harkonnen's Aswnun were sent home one
-    # by one to Runkus 350 away and 6 died walking through Harkonnen's army while the fight there read 2.7 (match
-    # 2026-10-24 late, 6:07-6:19). Logs `stay` (a, hp%, why doomed)
+    # doomed (unified aimod_is_doomed): on hostile land, walking home kills it. With at-war armies within FLEE_R it
+    # stays with its order / stack so fight retreat decides for the whole stack. Logs `stay` (a, hp%, why doomed)
     dmo = b.call('ent.Entity.get_owner', a)
     fb.op('JNull', reg=dmo, offset='dm_go')
     fb.op('JFalse', cond=b.call('ent.Army.isInHostileZone', a), offset='dm_go')
+    dm_ok = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=dm_ok, fun=build_is_doomed(cx), arg0=dmo, arg1=a)
+    fb.op('JFalse', cond=dm_ok, offset='dm_go')
     dme = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=dme, src=a)
-    dneed, dsup, dlim = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Call2', dst=dneed, fun=helpers['land'], arg0=dmo, arg1=dme)
-    fb.op('JSGte', a=dneed, b=b.const('f64', 1 << 29), offset='dm_go')  # no land of ours (2^30): no measure (review)
-    fb.op('Mul', dst=dneed, a=dneed, b=_ratio(fb, b, SUP_WALK))
-    fb.op('Mov', dst=dsup, src=b.call('ent.Army.get_supply', a))
-    fb.op('JSGte', a=dsup, b=dneed, offset='dm_go')  # can pay the walk
-    fb.op('Sub', dst=dsup, a=dneed, b=dsup)
-    fb.op('SDiv', dst=dsup, a=dsup, b=_ratio(fb, b, SUP_WALK))  # the dry stretch
-    fb.op('Mul', dst=dlim, a=b.call('ent.Entity.get_lifeRatio', a), b=b.const('f64', DRY_DEATH_D))
-    fb.op('JSLt', a=dsup, b=dlim, offset='dm_go')
+    dlim = fb.reg(cx.t('f64'))
     fb.op('Call3', dst=dlim, fun=helpers['threat'], arg0=dmo, arg1=dme, arg2=b.const('f64', FLEE_R))
     fb.op('JSLte', a=dlim, b=b.const('f64', 0), offset='dm_go')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))

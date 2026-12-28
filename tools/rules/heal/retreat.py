@@ -14,6 +14,7 @@ from rules.heal.siegekeep import _rt_sinc
 from rules.heal.rcause import rc_note
 from rules.heal.marchhold import _rt_march
 from rules.heal.supfloor import _rt_supfloor
+from rules.supply import build_is_doomed, build_nodrain_dist, sdrop_active as _sdrop_active
 from rules.worm import _worm_starving
 
 CAP_SUP_K = 0.85  # friendly healthy combat power / hostile threat within LOCAL to hold an active village capture against local warzone panic
@@ -170,18 +171,6 @@ def _call_march_guard(rc, wx, wy, yes):
     ok = fb.reg(cx.t('bool'))
     fb.op('Call3', dst=ok, fun=mg, arg0=1, arg1=wx, arg2=wy)
     fb.op('JTrue', cond=ok, offset=yes)
-
-
-def _sdrop_active(fb, b, cx, fac, a, yes, no):
-    """Jump to `yes` when `fac` has an active friendly Supply Drop (bks.DROP_ZONES) on `a`'s zone, else to `no`."""
-    z = b.call('ent.Entity.get_zone', a)
-    fb.op('JNull', reg=z, offset=no)
-    v = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(z))
-    fb.op('JNull', reg=v, offset=no)
-    exp = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=exp, src=v)
-    fb.op('JSGt', a=exp, b=b.field(_state(fb, b, cx), 'time'), offset=yes)
-    fb.op('JAlways', offset=no)
 
 
 def _wave_near(fb, b, cx, wx, wy, wave, dist):
@@ -453,19 +442,20 @@ def _rt_zone(rc):
 
 def _rt_supply(rc):
     """Judge: supply factor over our armies there (short / stranded / doomed power), the recall, the doomed hold."""
-    (fb, cx, b, cxp, cyp, pw, short, land, mission, sf, bal, tot,) = _take(rc, 'fb cx b cxp cyp pw short land mission sf bal tot')
+    (fb, cx, b, cxp, cyp, pw, short, mission, sf, bal, tot,) = _take(rc, 'fb cx b cxp cyp pw short mission sf bal tot')
     # supply factor over our armies in the warzone (same radius as vanilla's balance)
     st, p, dx, dy = (fb.reg(cx.t('f64')) for _ in range(4))
     zero = b.const('f64', 0)
     fb.op('Mov', dst=tot, src=zero)
     fb.op('Mov', dst=st, src=zero)
-    dm, dd, dry, dlim = (fb.reg(cx.t('f64')) for _ in range(4))
+    dm, dd, dry = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=dm, src=zero)
     fb.op('Mov', dst=dd, src=zero)
     doom = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=doom, value=False)
     ent_r, need = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
     walk = _ratio(fb, b, SUP_WALK)
+    nd_fn, dm_fn = build_nodrain_dist(cx), build_is_doomed(cx)
     r2 = b.const('f64', FLEE_R * FLEE_R)
     i, ok = fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
     arr, alen = _my_armies(fb, b, 1, 'sfdone')
@@ -499,16 +489,14 @@ def _rt_supply(rc):
     fb.op('JFalse', cond=ok, offset='sfl')
     # stranded: can't pay the walk home anyway -> not counted as short
     fb.op('Mov', dst=ent_r, src=a)
-    fb.op('Call2', dst=need, fun=land, arg0=1, arg1=ent_r)
+    fb.op('Call2', dst=need, fun=nd_fn, arg0=1, arg1=ent_r)
     fb.op('Mul', dst=need, a=need, b=walk)
     fb.op('Mov', dst=dry, src=b.call('ent.Army.get_supply', a))
     fb.op('JSGte', a=dry, b=need, offset='notstr')
-    # stranded vs doomed: compute dry stretch home vs DRY_DEATH_D * lifeRatio
-    fb.op('Sub', dst=dry, a=need, b=dry)
-    fb.op('SDiv', dst=dry, a=dry, b=walk)
-    fb.op('Mul', dst=dlim, a=b.call('ent.Entity.get_lifeRatio', a), b=b.const('f64', DRY_DEATH_D))
-    fb.op('JSGte', a=dry, b=dlim, offset='isdoom')
-    # survivable walk on sand at critical supply (< WORM_SUP_CRIT): count as short so it pulls out before starving
+    # stranded vs doomed via unified aimod_is_doomed
+    fb.op('Call2', dst=ok, fun=dm_fn, arg0=1, arg1=a)
+    fb.op('JTrue', cond=ok, offset='isdoom')
+    # survivable walk on sand below distance-scaled floor: count as short so it pulls out before starving
     fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', a), offset='isstr')
     _worm_starving(fb, b, cx, a, 'notstr')
     fb.label('isstr')

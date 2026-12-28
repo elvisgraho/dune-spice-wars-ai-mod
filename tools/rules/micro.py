@@ -9,8 +9,8 @@ to the same point or was sent there within FLEE_RESEND_T s; otherwise the call i
 when installed, else doAction). Logs `fskip` (f, a, n skipped since the last row) per army per FSKIP_T s."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _emerg_held, _campaign_owned
-from rules.commands import (_if_rejected, _action_entity, _treason_target, _treason_log, _clear_attack_cache,
-                            _approaching_attack, _moving_to_point)
+from rules.commands import (LEASE_STAGING, _if_rejected, _action_entity, _treason_target, _treason_log,
+                            _clear_attack_cache, _approaching_attack, _moving_to_point, cmd_lease_held)
 from rules.vgate import gate_site
 from rules.worm import worm_dest_open, worm_free_log, _no_worm_zone
 from rules.leave import divert_log, LV_CHASE, can_hit_target, _live_capture_target
@@ -133,7 +133,7 @@ def _micro_site(cx, helpers, new_ids, site, name, rs_blk=None):
     fb.op('Null', dst=res)
     skip = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=skip, value=False)
-    _hold_pre(fb, b, cx, helpers, skip, name, rs_blk)
+    _hold_pre(fb, b, cx, helpers, skip, name, rs_blk, new_ids)
     fb.op('JTrue', cond=skip, offset='ret')
     opt2 = 2
     if name == 'attack':
@@ -716,7 +716,7 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     return opt2, post
 
 
-def _hold_pre(fb, b, cx, helpers, skip, name, rs_blk=None):
+def _hold_pre(fb, b, cx, helpers, skip, name, rs_blk=None, new_ids=None):
     """our-hold: skip micro commands while worm-held (`wormonly`/`wormnear`), emergency-held (`_emerg_held`), ship-held,
     resupply/starve-held (`rs_blk` on attack/reposition), strike/campaign/spos-held (reposition), or moved by our rules
     (`ourmv` within OUR_HOLD_T s). Logs `ohold` / `rot` / `wfree`."""
@@ -748,6 +748,9 @@ def _hold_pre(fb, b, cx, helpers, skip, name, rs_blk=None):
     fb.label('h_ro_no')
     hnow = b.field(_state(fb, b, cx), 'time')
     ship_micro_block(fb, b, cx, 0, hnow, 'h_held')
+    ha = b.as_a(0, 'ent.Army', 'h_cl_no')
+    cmd_lease_held(fb, b, cx, ha, LEASE_STAGING, 'h_held', new_ids)
+    fb.label('h_cl_no')
     if name != 'flee' and rs_blk is not None:
         rsb = fb.reg(cx.t('bool'))
         fb.op('Call2', dst=rsb, fun=rs_blk, arg0=0, arg1=hnow)
@@ -916,6 +919,7 @@ def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
     now = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     ship_micro_block(fb, b, cx, 2, now, 'rg_held')
+    cmd_lease_held(fb, b, cx, 2, LEASE_STAGING, 'rg_held', new_ids)
     fb.op('JEq', a=ix, b=b.const('i32', flee_i), offset='rg_flee')
     # Attack and Reposition dispatch already yield. Preserve the Flee behavior that can retry a stopped walk.
     skip_withdrawing(fb, b, cx, 2, now, 'rg_keep')

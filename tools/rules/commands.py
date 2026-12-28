@@ -3,6 +3,139 @@ from rules.common import *  # noqa: F401,F403
 
 RULE_LOG_GROUP = 'worm'  # preserve legacy fallback IDs for command helpers
 
+# Unified per-army command lease priorities (higher wins; strictly above LEASE_VANILLA blocks vanilla micro).
+LEASE_EMERG = 100     # worm / opzone / rotate / rsguard
+LEASE_WITHDRAW = 80   # flee / resupply / ship_survival
+LEASE_FOCUS = 60      # focus / strike
+LEASE_MISSION = 50    # bkcamp_raze / spos / occhold / deployunits
+LEASE_STAGING = 30    # rally / gather / stage / ship_escort
+LEASE_VANILLA = 20    # vanilla micro baseline
+
+OWN_SHIP_SURV = 1
+OWN_SHIP_ESCORT = 2
+OWN_DEPLOY = 3
+OWN_RAZE = 4
+OWN_FOCUS = 5
+
+
+def build_cmd_lease(cx, new_ids=None):
+    """Cached standalone HL fn: `aimod_cmd_lease(army: ent.Army, owner: i32, prio: i32, ttl: f64) -> bool`.
+    Flat ObjectMaps `'cl_own'`, `'cl_pri'`, `'cl_exp'`. Returns False (caller MUST skip issuing command) when a
+    higher-priority lease from another owner is still active (`exp > now && cur_pri > prio && cur_own != owner`);
+    otherwise stamps `(owner, prio, now + ttl)` and returns True."""
+    fid = cx.__dict__.get('_cmd_lease_fid')
+    if fid is not None:
+        if new_ids is not None:
+            new_ids.add(fid)
+        return fid
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('i32'), cx.t('i32'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    out = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=out, value=False)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    ad = fb.dyn(0)
+    now = b.field(_state(fb, b, cx), 'time')
+    cl_own = _global_map(fb, b, cx, 'cl_own')
+    cl_pri = _global_map(fb, b, cx, 'cl_pri')
+    cl_exp = _global_map(fb, b, cx, 'cl_exp')
+    ev = b.call('haxe.ds.ObjectMap.get', cl_exp, ad)
+    fb.op('JNull', reg=ev, offset='stamp')
+    exp = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=exp, src=ev)
+    fb.op('JSLte', a=exp, b=now, offset='stamp')
+    pv = b.call('haxe.ds.ObjectMap.get', cl_pri, ad)
+    fb.op('JNull', reg=pv, offset='stamp')
+    cur_pri = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=cur_pri, src=pv)
+    fb.op('JSLte', a=cur_pri, b=2, offset='stamp')
+    ov = b.call('haxe.ds.ObjectMap.get', cl_own, ad)
+    fb.op('JNull', reg=ov, offset='stamp')
+    cur_own = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=cur_own, src=ov)
+    fb.op('JEq', a=cur_own, b=1, offset='stamp')
+    fb.op('JAlways', offset='done')
+    fb.label('stamp')
+    b.call('haxe.ds.ObjectMap.set', cl_own, ad, fb.dyn(1))
+    b.call('haxe.ds.ObjectMap.set', cl_pri, ad, fb.dyn(2))
+    nexp = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=nexp, a=now, b=3)
+    b.call('haxe.ds.ObjectMap.set', cl_exp, ad, fb.dyn(nexp))
+    fb.op('Bool', dst=out, value=True)
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=out)
+    fid = fb.build()
+    cx.__dict__['_cmd_lease_fid'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def build_cmd_lease_held(cx, new_ids=None):
+    """Cached standalone HL fn: `aimod_cmd_lease_held(army: ent.Army, min_prio: i32) -> bool`.
+    O(1) read-only check: True iff `cl_exp[army] > game.time && cl_pri[army] >= min_prio`."""
+    fid = cx.__dict__.get('_cmd_lheld_fid')
+    if fid is not None:
+        if new_ids is not None:
+            new_ids.add(fid)
+        return fid
+    fb = FB(cx, [cx.t('ent.Army'), cx.t('i32')], cx.t('bool'))
+    b = B(fb)
+    out = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=out, value=False)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    ad = fb.dyn(0)
+    ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'cl_exp'), ad)
+    fb.op('JNull', reg=ev, offset='done')
+    exp = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=exp, src=ev)
+    fb.op('JSLte', a=exp, b=b.field(_state(fb, b, cx), 'time'), offset='done')
+    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'cl_pri'), ad)
+    fb.op('JNull', reg=pv, offset='done')
+    cur_pri = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=cur_pri, src=pv)
+    fb.op('JSLt', a=cur_pri, b=1, offset='done')
+    fb.op('Bool', dst=out, value=True)
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=out)
+    fid = fb.build()
+    cx.__dict__['_cmd_lheld_fid'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def cmd_lease(fb, b, cx, army, owner, prio, ttl, denied_lbl=None, new_ids=None):
+    """Acquire/refresh command lease on `army`; jump to `denied_lbl` if refused by a higher-priority owner."""
+    ok = fb.reg(cx.t('bool'))
+    fb.op('Call4', dst=ok, fun=build_cmd_lease(cx, new_ids), arg0=army,
+          arg1=b.const('i32', owner), arg2=b.const('i32', prio), arg3=b.const('f64', float(ttl)))
+    if denied_lbl is not None:
+        fb.op('JFalse', cond=ok, offset=denied_lbl)
+    return ok
+
+
+def cmd_lease_held(fb, b, cx, army, min_prio, held_lbl, new_ids=None):
+    """Jump to `held_lbl` when `army` holds an active command lease with priority >= `min_prio`."""
+    held = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=held, fun=build_cmd_lease_held(cx, new_ids), arg0=army, arg1=b.const('i32', min_prio))
+    fb.op('JTrue', cond=held, offset=held_lbl)
+
+
+def in_order_type(fb, b, cx, fac, army, order_type, yes_lbl):
+    """Jump to `yes_lbl` when `army`'s highest-priority live order for `fac` has `AIOrderType` index `order_type`."""
+    done = _uid('iot')
+    ord_r, oix = fb.reg(cx.t('logic.ai.AIOrder')), fb.reg(cx.t('i32'))
+    _order_of(fb, b, cx, fac, army, ord_r, done)
+    ot = b.field(ord_r, 'type')
+    fb.op('JNull', reg=ot, offset=done)
+    fb.op('EnumIndex', dst=oix, value=ot)
+    fb.op('JEq', a=oix, b=b.const('i32', order_type), offset=yes_lbl)
+    fb.label(done)
+
 
 def _dact_log(fb, b, cx, who, kind, fac, result, tgt=None, point=None, order=None, why=None, to=None):
     """Log `dact` (a, k, tgt / tx ty, f, src = the building rule) for a command one of our rules sends;

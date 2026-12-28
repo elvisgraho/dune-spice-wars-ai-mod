@@ -1,7 +1,7 @@
 """Faction-specific 300IQ Frigate ability dispatch: Corrino, Harkonnen, Atreides, Smugglers, Ecaz, Vernius."""
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
-from rules.commands import _approaching_attack, _do_on, _if_rejected, _move_to, _moving_to_point
+from rules.commands import LEASE_WITHDRAW, _approaching_attack, _do_on, _if_rejected, _move_to, _moving_to_point, cmd_lease_held
 from rules.common import *
 from rules.leave import can_hit_target
 from rules.shipbrain import (
@@ -795,6 +795,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.op('Call3', dst=th, fun=helpers['threat'], arg0=0, arg1=ae, arg2=b.const('f64', SHIP_AF_THREAT_R))
         fb.op('JSGt', a=th, b=zero, offset='end')
         _moving_to_point(fb, b, cx, 1, ax, ay, CFRIG_ANCHOR_ARR, 'end')
+        cmd_lease_held(fb, b, cx, 1, LEASE_WITHDRAW, 'end', new_ids)
         _throttle(fb, b, cx, 'shpafmv', 1, 4, 'end')
         _move_to(fb, b, cx, 1, ax, ay, 0)
         fb.op('JAlways', offset='end')
@@ -811,6 +812,7 @@ def _build_corrino_frigate(cx, helpers, new_ids):
         fb.op('Call4', dst=ok, fun=pt_emb_fn, arg0=0, arg1=cx_r, arg2=cy_r, arg3=b.const('f64', CFRIG_ESCORT_MB_R))
         fb.op('JTrue', cond=ok, offset='end')
         _moving_to_point(fb, b, cx, 1, cx_r, cy_r, CFRIG_ANCHOR_ARR, 'end')
+        cmd_lease_held(fb, b, cx, 1, LEASE_WITHDRAW, 'end', new_ids)
         _throttle(fb, b, cx, 'shpesc', 1, CFRIG_ESCORT_CD, 'end')
         _move_to(fb, b, cx, 1, cx_r, cy_r, 0, rejected='end')
         _log_ev(fb, b, cx, helpers, 'shipab', [('f', fb.get(0, 'kind')), ('u', ae), ('ab', 'AAEscort'), ('act', 'escort')])
@@ -860,6 +862,7 @@ def _build_harkonnen_frigate(cx, helpers, new_ids):
         omb = b.call('ent.Faction.get_mainBase', 0)
         fb.op('JNull', reg=omb, offset='end')
         _moving_to_point(fb, b, cx, 1, b.field(omb, 'posx'), b.field(omb, 'posy'), ROT_HOME_R, 'end')
+        cmd_lease_held(fb, b, cx, 1, LEASE_WITHDRAW, 'end', new_ids)
         _throttle(fb, b, cx, 'shphbk', 1, 5, 'end')
         _move_to(fb, b, cx, 1, b.field(omb, 'posx'), b.field(omb, 'posy'), 0)
         fb.op('JAlways', offset='end')

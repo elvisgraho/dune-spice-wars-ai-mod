@@ -2,7 +2,8 @@
 Hegemony route, through the hooks the external capture goal already uses (rules/goals.py: map `goalfx`, the score weight
 `goalw`, the Authority hold `goalhold`, the held-focus sweep that ends a record when its village is ours or gone).
 
-`aimod_afocus(structures, faction, k, scores)` runs in the Annex target scores right before `goalw` (rules/annex/scoring.py).
+`aimod_afocus(structures, faction, k, scores)` runs in the Annex target scores after all hard candidate filters
+(`areach`, `tension`, `DMZ`, `retry`, `stuck`, `pdrop`) and right before `goalw` (rules/annex/scoring.py).
 The objective is `rules/research.py route_objective` (the same predicate as the cheaper-Annex research request): the
 faction has a victory response (lead, accelerate, or a member's intervene / disrupt / deny) and its own finish route is heg. Then, in an Annex scan of a faction without a focus, the
 best valid candidate (score above 0: 0 is vanilla's invalid target) becomes its focus: a `goalfx` record with rev 0 (an

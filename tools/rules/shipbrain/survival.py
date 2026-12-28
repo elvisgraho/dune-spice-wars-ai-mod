@@ -1,5 +1,5 @@
 """Per-ship & per-frigate survival, early disengage, hysteresis healing, and MainBase standoff logic."""
-from rules.commands import _move_to, _moving_to_point
+from rules.commands import LEASE_WITHDRAW, OWN_SHIP_SURV, _move_to, _moving_to_point, cmd_lease
 from rules.common import *
 from rules.shipbrain import (
     SHIP_AF_DEPLOY_HP,
@@ -428,6 +428,7 @@ def build_ship_survival(cx, helpers, new_ids):
     _dist2(fb, b, a, home_x, home_y, d2, fb.reg(f64))
     fb.op('JSLte', a=d2, b=b.const('f64', ROT_HOME_R ** 2), offset='loop')
     _moving_to_point(fb, b, cx, a, home_x, home_y, ROT_HOME_R, 'loop')
+    cmd_lease(fb, b, cx, a, OWN_SHIP_SURV, LEASE_WITHDRAW, 8.0, 'loop', new_ids)
     _move_to(fb, b, cx, a, home_x, home_y, 0)
     fb.op('JAlways', offset='loop')
 
@@ -469,6 +470,7 @@ def build_ship_survival(cx, helpers, new_ids):
     fb.op('Call2', dst=void, fun=strip_fn, arg0=0, arg1=a)
     fb.op('Call3', dst=ok, fun=safe_fn, arg0=0, arg1=a, arg2=pt)
     fb.op('JFalse', cond=ok, offset='flee_log')
+    cmd_lease(fb, b, cx, a, OWN_SHIP_SURV, LEASE_WITHDRAW, 8.0, 'flee_log', new_ids)
     _move_to(fb, b, cx, a, b.field(pt, 'x'), b.field(pt, 'y'), 0)
     fb.label('flee_log')
     fb.op('Mov', dst=why, src=fb.string('lowhp'))
@@ -499,6 +501,7 @@ def build_ship_survival(cx, helpers, new_ids):
     fb.op('Call4', dst=ok, fun=soff_fn, arg0=0, arg1=a, arg2=mb, arg3=pt)
     fb.op('JFalse', cond=ok, offset='loop')
     _moving_to_point(fb, b, cx, a, b.field(pt, 'x'), b.field(pt, 'y'), 8, 'loop')
+    cmd_lease(fb, b, cx, a, OWN_SHIP_SURV, LEASE_WITHDRAW, 8.0, 'loop', new_ids)
     _move_to(fb, b, cx, a, b.field(pt, 'x'), b.field(pt, 'y'), 0, rejected='loop')
     _throttle(fb, b, cx, 'shpmblg', a, 15, 'loop')
     _log_ev(fb, b, cx, helpers, 'shipret', [('f', fb.get(0, 'kind')), ('u', ae), ('hp%', hp), ('why', why)])

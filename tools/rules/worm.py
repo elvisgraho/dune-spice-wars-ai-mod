@@ -75,50 +75,43 @@ def _get_nearest_rock_fn(cx):
     fid = fb.build()
     cx.__dict__['_aimod_nearest_rock'] = fid
     return fid
-from rules import bkstate as bks
+from rules.supply import WORM_SUP_CAP, build_worm_starving, sdrop_active
 
 WFREE_T = 5  # game s: one `wfree` row per army this often
-WORM_SUP_CRIT = 0.35  # supply share below which a losing-supply army is not worm-locked to starve
 WORM_NEUT_CUT_B = 0.20  # lower `_remnant_cut` balance floor for healthy neutral village sieges (no enemy threat)
 WORM_NEUT_HP = 0.65  # minimum mean lifeRatio of remaining units on a neutral village siege to skip `wcut`
 WORM_LINGER_T = 12.0  # s: post-wsafe rock linger hold so bkcamp does not yank a unit straight back onto an active worm
 
 
 def _worm_starving(fb, b, cx, a_ent, yes, *, campaign_time=None):
-    """Jump to `yes` when `a_ent` (ent.Army or ent.Entity) is a non-mech army losing supply below WORM_SUP_CRIT with no
-    active friendly Supply Drop on its zone. For campaign eligibility outside a confirmed worm hold, use the normal
-    Resupply floor unless this army recently fled a worm."""
+    """Jump to `yes` when `a_ent` (ent.Army or ent.Entity) is a non-mech army losing supply below
+    `min(max(SUP_FLOOR_MIN, nodrain_dist * SUP_WALK + SUP_FLOOR_MARGIN), WORM_SUP_CAP * maxSupply)` with no active
+    friendly Supply Drop (`DROP_ST_ACTIVE`) on its zone (`aimod_worm_starving`). For campaign eligibility outside a
+    confirmed worm hold, use `DR_HOLD_SUP` unless this army recently fled a worm."""
     u = _uid('wst')
-    no = u + 'n'
+    no, chk_ws = u + 'n', u + 'w'
     if fb.regs[a_ent] == cx.t('ent.Army'):
         sa = a_ent
         fb.op('JNull', reg=sa, offset=no)
     else:
         sa = b.as_a(a_ent, 'ent.Army', no)
-    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', sa), offset=no)
-    fb.op('JTrue', cond=b.call('ent.Army.isGainingSupply', sa), offset=no)
-    sq = _supply_share(fb, b, cx, sa, no)
-    fb.op('JSGte', a=sq, b=_ratio(fb, b, WORM_SUP_CRIT), offset=no)
     if campaign_time is not None:
-        fb.op('JSLt', a=sq, b=_ratio(fb, b, DR_HOLD_SUP), offset=u + 'drop')
+        fb.op('JFalse', cond=b.call('ent.Army.hasSupply', sa), offset=no)
+        fb.op('JTrue', cond=b.call('ent.Army.isGainingSupply', sa), offset=no)
+        sq = _supply_share(fb, b, cx, sa, no)
+        fb.op('JSGte', a=sq, b=_ratio(fb, b, DR_HOLD_SUP), offset=chk_ws)
+        sdrop_active(fb, b, cx, None, sa, no, yes)
+        fb.label(chk_ws)
+    ws = fb.reg(cx.t('bool'))
+    fb.op('Call1', dst=ws, fun=build_worm_starving(cx), arg0=sa)
+    fb.op('JFalse', cond=ws, offset=no)
+    if campaign_time is not None:
         fled = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfled'), fb.dyn(sa))
         fb.op('JNull', reg=fled, offset=no)
         age = fb.reg(cx.t('f64'))
         fb.op('SafeCast', dst=age, src=fled)
         fb.op('Sub', dst=age, a=campaign_time, b=age)
         fb.op('JSGt', a=age, b=b.const('f64', WORM_HOLD), offset=no)
-        fb.label(u + 'drop')
-    se = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=se, src=sa)
-    sz = b.call('ent.Entity.get_zone', se)
-    fb.op('JNull', reg=sz, offset=yes)
-    sf = b.call('ent.Entity.get_owner', se)
-    fb.op('JNull', reg=sf, offset=yes)
-    sv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, sf), fb.dyn(sz))
-    fb.op('JNull', reg=sv, offset=yes)
-    sexp = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=sexp, src=sv)
-    fb.op('JSGt', a=sexp, b=b.field(_state(fb, b, cx), 'time'), offset=no)
     fb.op('JAlways', offset=yes)
     fb.label(no)
 
