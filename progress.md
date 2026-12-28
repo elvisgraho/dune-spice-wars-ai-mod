@@ -171,15 +171,21 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   Watch `hunt` rejections (`cl`, `lt`, `cm`) and whether `engage` and `ring` arrive before capture.
   Both boots passed `bcheck` (744 appended functions, 589,507 ops each) and so did the
   `corrino-afv` build on `hlboot.dat`. All three modules passed `namecheck`. No match run.
-- **Step 56 (offline only).** In archived Match #85, Corrino picked Ayn-nun at `g=5670`
+- **Step 56 (`4b5c25d`, live-verified in Matches #86–#87).** In archived Match #85, Corrino picked Ayn-nun at `g=5670`
   with no target (`nogroup`). At `g=5740` and `5750` it picked a Renegades chase with
   124,300 mobile power against a launch requirement above 357,000. The hunt now checks
   mobile strength before replacing a better option, confirms a visible target before
   committing to a contest or redirecting a chase, and bases pursuit and retreat on
   remaining units after group splits and supply releases.
-  Both boots passed `bcheck` (744 appended functions, 589,629 ops each), as did
-  `corrino-afv` on `hlboot.dat`. All three modules passed `namecheck`. No match run.
-- **Build checks through Step 52.** Both boots passed `bcheck` with 0 issues (`744` appended functions, `588,710` ops) on `corrino-afv`. All `249` modules passed `check_rule_size`, `check_test_policy`, `namecheck`, and all `16` unit tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`). Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+  - **Match #86 (`corrino-afv`, `4b5c25d`, random seed, `20261228-193718-4e82f0e9-32b200355e.log`):** **WIN — Corrino Hegemony at `g=8,254` (`blk=0`) + DOUBLE SOLO BASE-KILL** (`Fremen Tabr g=5,687`, `98.7%` in one wave; `Atreides Arrakeen g=6,915`, `79.9%` in Wave 2; `HEALTH OK`, 0 invalid rows — first win on `corrino-afv`, conquering all 4 enemy rosters!). `0` `kabort`, `26/26` (`100%`) worm survival, `gfx nocand 1`, only `27` removals across 137.5 min.
+  - **Match #87 (`corrino-fev`, `4b5c25d`, random seed, `20261228-195637-6bb5e017-e07171c1cb.log`):** Loss — Fremen Hegemony at `g=7,057` (`HEALTH OK`, 0 invalid rows, `0` `bstall`, `0` stuck `sres`, `0` `soldis`, `0` villages lost, `23/23` worm survival, `2` Supply deaths, `c.ours/ours=2`, `reversal=19` vs Fremen `2,330`, `capconflict=0`). Steps 54–56 verified cleanly (`chbuy why=war` 13, `deadline` 19; `hunt` 12 starts / 10 engages / 23 `nogo`). Exposed 4 bugs fixed in Step 57: (1) `hegfinish.py` counted Ecaz's neutral `Ecaz_Sanctuary` villages as 1-day Annexes, fabricating `fin=1..3d` (`imm=1`) for 37 in-game days (`g=5,910–7,040`), (2) `vplan_eval.py` suppressed close #2 Fremen as `t2r=ally` for all 18 ticks, (3) `goals.py` omitted `_gated` before `gfx nocand` (`12` false positives), (4) zero hysteresis on `victory.py` `disrupt -> intervene` `press` re-entry + voluntary truce-break on unreachable Ecaz (`g=3,940`).
+- **Step 57 (verified offline, ready for Match #88 `corrino-hse`):**
+  - `hegfinish.py`: Exclude `Ecaz_Sanctuary` villages when scanning for `Ecaz` in `_scan_captures`, and apply public capture-inactivity damping (`VH_PUB_IDLE_SPAN = 20.0`, `VH_PUB_IDLE_MAX = 0.75`) when `lq == 0` and `idle >= 15d`.
+  - `vplan_eval.py`: Exempt close #2 threats (`c2_eta <= 15d` or `heg >= 27,000`) from `lvl == 1` ally deferral (`_emit_ally_defer`).
+  - `victory.py`: Add `+3.0d` hysteresis on `disrupt -> intervene` (`mode=press`) re-entry.
+  - `goals.py`: Add `_gated` guard right beside `_active_annex` at `gw_none` before logging `gfx nocand` / incrementing `afncnd`.
+  - `vproact.py`: Skip Peace/Truce voluntary (`pro=1`) targets when `nodrain_dist > 450u` (with own-territory fallback for Corrino truce-456) and `au < 240` (keeps at-war targets and `br='asn'` retaliation unaffected).
+- **Build checks.** Both boots passed `bcheck` with 0 issues (`744` appended functions, `589,891` ops) on `corrino-hse`. All `249` modules passed `check_rule_size`, `check_test_policy`, `namecheck`, and all `16` unit tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`). Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

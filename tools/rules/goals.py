@@ -893,8 +893,9 @@ def build_goal_weight(cx, helpers, new_ids):
     fb.op('JAlways', offset='gw_cnt')
     fb.label('gw_cntd')
     fb.op('JSLte', a=cnt, b=zero, offset='end')
-    from rules.annex.focus import _active_annex
+    from rules.annex.focus import _active_annex, _gated
     _active_annex(fb, b, cx, 1, tgt, 'end')
+    _gated(fb, b, cx, tgt, n, 'end')
     _throttle(fb, b, cx, 'gfxn', 1, GOAL_LOG_T, 'end')
     _log_ev(fb, b, cx, helpers, 'gfx', [('f', fb.get(1, 'kind')), ('st', 'nocand'), ('rev', rev), ('tgt', tgt),
                                         ('n', cnt)])

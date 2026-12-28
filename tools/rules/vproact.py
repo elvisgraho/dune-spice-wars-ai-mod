@@ -21,6 +21,7 @@ Runs when a faction has no real victory deadline (Domination-only, no consensus 
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules import bkstate as bks
 from rules.pairs import _reasons
+from rules.supply import build_nodrain_dist
 
 PROACTIVE_START = 10      # living combat armies (non-militia, non-harvester) to launch a proactive 1-by-1 base kill
 PROACTIVE_MIN_CP = 55.0   # minimum CP cap (`getCachedResProd(fac, RES_CP)`) to launch a fresh proactive base kill
@@ -48,6 +49,8 @@ PROACT_SWITCH_MARGIN = 250.0  # min eff_d advantage (u) another legal rival need
 PROACT_WIN_ETA = 35.0     # days: skip fresh proactive war if our own real non-military finish ETA <= this and fastest
 PROACT_WIN_FAR_ETA = 60.0 # days: skip fresh unreachable-gfar (> PROACT_GFAR_D, act_ok == 0) war if own win ETA <= this and fastest
 PROACT_GFAR_D = 900.0     # units: mean combat army distance above which a non-actionable fresh target is guaranteed gfar
+PROACT_TRUCE_REACH_D = 450.0  # units: nodrain distance beyond which breaking Peace/Truce requires foothold Authority
+PROACT_TRUCE_AU = 240.0   # Authority needed to immediately afford a stepping-stone foothold before breaking Peace/Truce
 
 
 def _own_combat_count(fb, b, cx, fac):
@@ -469,6 +472,13 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('Mov', dst=min_dist, src=b.const('f64', 1 << 30))
     fb.op('Mov', dst=ot_eff, src=b.const('f64', 0))
     ve, me = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    nd_fid = build_nodrain_dist(cx)
+    own_au = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=own_au, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    nd_d = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=nd_d, src=b.const('f64', 0))
+    ts_i = fb.reg(cx.t('i32'))
+    ts_e = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head(u + 'lp')
     fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset=u + 'ld')
@@ -580,6 +590,33 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JAlways', offset=u + 'dpd')
     fb.label(u + 'nwr')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', st, fac, xf), offset=u + 'dpd')
+    # Gate voluntary Peace/Truce-break on reach or immediate foothold affordability: skip deep-desert unreachable
+    # targets (`nodrain_dist > PROACT_TRUCE_REACH_D`) when `au < PROACT_TRUCE_AU`.
+    fb.op('JSGte', a=own_au, b=b.const('f64', PROACT_TRUCE_AU), offset=u + 'trp')
+    fb.op('Call2', dst=nd_d, fun=nd_fid, arg0=fac, arg1=xe)
+    fb.op('JSGt', a=nd_d, b=b.const('f64', 0), offset=u + 'trd')
+    # Under Corrino `ATB_TRUCE_NODRAIN` (456), `aimod_nodrain_dist` returns 0.0 on a Peace partner's own zone,
+    # which vanishes the instant we break the truce; fall back to distance from our own living structures.
+    fb.op('Mov', dst=nd_d, src=dist)
+    fb.op('JNull', reg=own_sts, offset=u + 'trd')
+    fb.op('Mov', dst=ts_i, src=b.const('i32', 0))
+    b.loop_head(u + 'tsl')
+    fb.op('JSGte', a=ts_i, b=b.field(own_sts, 'length'), offset=u + 'trd')
+    ts_s = b.cast(b.call('hl.types.ArrayObj.getDyn', own_sts, ts_i), 'ent.Structure')
+    fb.op('Incr', dst=ts_i)
+    fb.op('JNull', reg=ts_s, offset=u + 'tsl')
+    fb.op('Mov', dst=ts_e, src=ts_s)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ts_e), offset=u + 'tsl')
+    ts_z = b.call('ent.Entity.get_zone', ts_e)
+    fb.op('JNull', reg=ts_z, offset=u + 'tsl')
+    fb.op('JNotEq', a=b.field(ts_z, 'owner'), b=fac, offset=u + 'tsl')
+    fb.op('Mov', dst=tmp_d, src=b.call('ent.Entity.getDistTo', xe, ts_e))
+    fb.op('JSGte', a=tmp_d, b=nd_d, offset=u + 'tsl')
+    fb.op('Mov', dst=nd_d, src=tmp_d)
+    fb.op('JAlways', offset=u + 'tsl')
+    fb.label(u + 'trd')
+    fb.op('JSGt', a=nd_d, b=b.const('f64', PROACT_TRUCE_REACH_D), offset=u + 'lp')
+    fb.label(u + 'trp')
     fb.op('Add', dst=eff_d, a=eff_d, b=b.const('f64', PROACT_PEACE_PEN))
     fb.label(u + 'dpd')
     fb.op('JSGte', a=xlr, b=_ratio(fb, b, bks.PREV_DMG_HP), offset=u + 'ndg')

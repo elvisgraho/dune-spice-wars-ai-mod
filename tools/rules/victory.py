@@ -924,7 +924,12 @@ def build_victory_tick(cx, helpers):
     fb.op('JSLte', a=raw, b=b.const('f64', 0), offset='v_rjt')
     fb.op('SDiv', dst=xs, a=need, b=raw)
     fb.op('Mul', dst=xs, a=xs, b=lnd)  # the days the next strike needs, with the plan's own factor
-    fb.op('JSGt', a=xs, b=elr, offset='v_rjt')
+    fb.op('Mov', dst=ob, src=xs)
+    fb.op('JTrue', cond=clo, offset='v_prh')
+    fb.op('JEq', a=b.call('String.__compare', inc, fb.dyn(fb.string('intervene'))), b=b.const('i32', 0), offset='v_prh')
+    fb.op('Add', dst=ob, a=xs, b=b.const('f64', 3.0))  # +3d hysteresis to re-enter press from lvl < 2 (disrupt/none/deny)
+    fb.label('v_prh')
+    fb.op('JSGt', a=ob, b=elr, offset='v_rjt')
     emit_press_reach_gate(fb, b, cx, helpers, st, fac, cur, be, rl, clo, liv, rcr, lr, t, ob, nrk,
                           VK_UNR_B, VK_UNR_T, VP_PRESS_UNREACH_T, VP_PRESS_UNREACH_CD, VP_DAMAGED, 'v_rjt')
     fb.op('Sub', dst=xs, a=elr, b=xs)

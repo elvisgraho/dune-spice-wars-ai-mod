@@ -73,7 +73,9 @@ VH_ACT = 'vhact'   # faction -> game time of its last PUBLIC capture activity: a
 #                    Annexation of its running (public scan). The days since are logged as `vheg` `ix`.
 VH_OWN = 'vhown'   # faction -> number of villages it owned at the last public scan (a rise is a capture landed)
 VH_OWN_FIN = 'vhfown'  # faction -> own realistic Hegemony finish days (max(fg, fr), damped to fin0 when idle >= VH_OWN_IDLE_D with lq == 0)
-VH_OWN_IDLE_D = 15.0   # days: capture inactivity with lq == 0 before own realistic Hegemony finish damps to fin0
+VH_OWN_IDLE_D = 15.0   # days: capture inactivity with lq == 0 before own/public Hegemony finish damps toward fin0
+VH_PUB_IDLE_SPAN = 20.0  # days past VH_OWN_IDLE_D to reach max public inactivity damping
+VH_PUB_IDLE_MAX = 0.75   # max fraction of hypothetical capture savings damped toward fin0 (keeps 0.25 residual caution)
 
 
 def _tail_start(fb, b, cx, caps):
@@ -562,6 +564,13 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     fb.op('JNotEq', a=b.call('String.__compare', fkd_, fb.dyn(fb.string('Corrino'))), b=b.const('i32', 0), offset=cor_d)
     fb.op('Bool', dst=is_cor, value=True)
     fb.label(cor_d)
+    is_ecaz = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=is_ecaz, value=False)
+    ec_d = _uid('vhec')
+    fb.op('JNull', reg=fkd_, offset=ec_d)
+    fb.op('JNotEq', a=b.call('String.__compare', fkd_, fb.dyn(fb.string('Ecaz'))), b=b.const('i32', 0), offset=ec_d)
+    fb.op('Bool', dst=is_ecaz, value=True)
+    fb.label(ec_d)
     gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
     gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
     fb.op('Null', dst=gnull)
@@ -587,6 +596,10 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=we, src=w)
         fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=mine)  # neutral and enemy villages, not our own
         fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', w), offset=lp)
+        ec_ok = _uid('vheo')
+        fb.op('JFalse', cond=is_ecaz, offset=ec_ok)
+        _has_trait(fb, b, cx, we, 'Ecaz_Sanctuary', lp)  # Ecaz never annexes its own Sanctuaries
+        fb.label(ec_ok)
         for ex in picked:
             fb.op('JEq', a=w, b=ex, offset=lp)
         mil_ok = fb.reg(cx.t('bool'))
@@ -1048,6 +1061,23 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     fg = fb.reg(cx.t('f64'))
     _bisect(fb, b, cx, h, pr, tt, cp, ap, win, fg, tax, _tail(fb, b, cx, x, cp, vv, 'p'))
     cost.stop(fb, b, cx, 'heg.finish', t_fin)
+    # Public inactivity damping: when lpm == 0 (no live public Annex) and idle >= VH_OWN_IDLE_D (15d),
+    # damp hypothetical unstarted capture savings toward f0 by min(VH_PUB_IDLE_MAX, (idle - 15) / 20),
+    # keeping 0.25 residual caution while preventing long-idle neutral villages from pinning fin = 1..3d.
+    pd1, pd2 = _uid('vhpd'), _uid('vhpd')
+    fb.op('JNotEq', a=lpm, b=b.const('i32', 0), offset=pd2)
+    fb.op('JSLt', a=idle, b=b.const('f64', VH_OWN_IDLE_D), offset=pd2)
+    fb.op('JSLte', a=f0, b=fg, offset=pd2)
+    pw_, pd_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=pw_, a=idle, b=b.const('f64', VH_OWN_IDLE_D))
+    fb.op('SDiv', dst=pw_, a=pw_, b=b.const('f64', VH_PUB_IDLE_SPAN))
+    fb.op('JSLte', a=pw_, b=_ratio(fb, b, VH_PUB_IDLE_MAX), offset=pd1)
+    fb.op('Mov', dst=pw_, src=_ratio(fb, b, VH_PUB_IDLE_MAX))
+    fb.label(pd1)
+    fb.op('Sub', dst=pd_, a=f0, b=fg)
+    fb.op('Mul', dst=pd_, a=pd_, b=pw_)
+    fb.op('Add', dst=fg, a=fg, b=pd_)
+    fb.label(pd2)
     fb.op('Mov', dst=fin, src=fg)
     # Own realistic Hegemony finish (`VH_OWN_FIN`, read by victory.py for self-racing `es`; leaves public `fin`
     # untouched for rival views / calibration): max(fg, f1), damped to f0 when idle >= VH_OWN_IDLE_D with lpm == 0.
