@@ -96,7 +96,13 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   compare `fgrp` kill times with defender deaths, assault losses and completed base kills.
   Watch for delayed attacks when a partner stages outside vision or the front line briefly
   moves out of range.
-- **Build checks.** Both default boots passed `bcheck` with 0 issues (`731` appended functions, `585,927` ops). All `245` modules passed `check_rule_size` and `namecheck`. The test policy check and all `16` tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+- **Step 46 (offline only).** Marching armies judge local strength from eligible joiners and
+  troops committed to the same enemy. Repeat sightings now fill only the remaining gap to
+  `STRIKE_TO`. Group targets expire five seconds after their last confirmed assignment,
+  even if the siege order disappeared. In a future match, check repeated `strike start`
+  rows for the same order and enemy, losses on the march and time to reach the objective.
+  Watch for missed interceptions when nearby units are still occupied with another target.
+- **Build checks.** Both default boots passed `bcheck` with 0 issues (`731` appended functions, `586,193` ops). All `245` modules passed `check_rule_size` and `namecheck`. The test policy check and all `16` tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

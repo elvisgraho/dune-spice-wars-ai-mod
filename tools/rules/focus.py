@@ -18,7 +18,7 @@ from rules.leave import can_hit_target
 from rules.world import _raider_vs
 
 BIG = 1000000000  # "never": a time no estimate reaches
-FK = ('t0', 'l0', 'lp', 'tp', 'hit', 'bl', 'bt', 'bq', 'bscale', 'bs')  # per-faction per-structure f64 state
+FK = ('t0', 'l0', 'lp', 'tp', 'hit', 'bl', 'bt', 'bq', 'bscale', 'bs', 'seen')  # per-faction per-structure f64 state
 FGRP_QUICK_T = 5.0       # s: lowered from 8.0 so melee/Sardaukar detachments burst down berserkers (H_Demo)
 FGRP_RANK_TTK_MIN = 4.0  # s: clamp ttk denominator in benefit/ttk ranking so 1s low-HP spikes don't thrash focus
 FGRP_LONGRANGE_R = 80.0  # main-base gun range: long-range artillery (> 80) stays pinned on M in base-kill attacks
@@ -168,9 +168,19 @@ def focus_held(fb, b, cx, army, t, no):
     fb.op('JSGt', a=q, b=b.const('f64', FGRP_FRESH_T), offset=no)
 
 
-def focus_pref(fb, b, cx, fac, m):
-    """Standing target for this structure. Strike still checks reach, route and enemy eligibility."""
-    return b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'fktg', fac), fb.dyn(m))
+def focus_pref(fb, b, cx, fac, m, t, maps=None):
+    """A cancelled order stops refreshing its focus without ever visiting the group's cleanup."""
+    if maps is None:
+        maps = {n: _fac_map(fb, b, cx, 'fk' + n, fac) for n in ('tg', 'seen')}
+    done = _uid('focus_pref')
+    target = fb.reg(cx.t('dyn'))
+    fb.op('Null', dst=target)
+    age = _age(fb, b, cx, maps['seen'], m, t, done)
+    fb.op('JSLt', a=age, b=b.const('f64', 0), offset=done)
+    fb.op('JSGt', a=age, b=b.const('f64', FGRP_FRESH_T), offset=done)
+    fb.op('Mov', dst=target, src=b.call('haxe.ds.ObjectMap.get', maps['tg'], fb.dyn(m)))
+    fb.label(done)
+    return target
 
 
 def build_focus(cx, helpers):
@@ -421,7 +431,7 @@ def build_focus(cx, helpers):
             fb.label(E('kdone'))
         rtg = fb.reg(cx.t('ent.Entity'))  # the standing focus (null: none)
         fb.op('Null', dst=rtg)
-        rv = b.call('haxe.ds.ObjectMap.get', fk['tg'], fb.dyn(M))
+        rv = focus_pref(fb, b, cx, fac, M, t, fk)
         fb.op('JNull', reg=rv, offset=E('rt'))
         fb.op('SafeCast', dst=rtg, src=rv)
         fb.label(E('rt'))
@@ -1081,6 +1091,7 @@ def build_focus(cx, helpers):
         fb.label(E('wd'))
         # Rejected orders cannot establish a hold or start a damage observation.
         fb.op('JSLte', a=na, b=b.const('i32', 0), offset=E('nb2'))
+        b.call('haxe.ds.ObjectMap.set', fk['seen'], fb.dyn(M), fb.dyn(t))
         # the standing record: the same focus keeps its observation, a new one starts it
         act = fb.reg(cx.t('String'))
         fb.op('JEq', a=rtg, b=bxe, offset=E('same'))
@@ -1161,6 +1172,7 @@ def build_focus(cx, helpers):
         fb.label(E('end_focus'))
         fb.op('JNull', reg=rtg, offset=E('e'))
         b.call('haxe.ds.ObjectMap.remove', fk['tg'], fb.dyn(M))
+        b.call('haxe.ds.ObjectMap.remove', fk['seen'], fb.dyn(M))
         why = fb.reg(cx.t('String'))
         fb.op('Mov', dst=why, src=fb.string('gone'))  # dead, hidden, unattackable, out of reach, refused by aimod_leave, or not worth it now
         fb.op('JFalse', cond=dropped, offset=E('ew'))

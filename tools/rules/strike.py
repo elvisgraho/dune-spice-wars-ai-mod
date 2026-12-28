@@ -12,9 +12,9 @@ striking: the nearest visible army of a faction at war with us (neutral raiders 
 their way to someone else) within STRIKE_R (turret range + a little) and no farther from the order's target than our army (+ STRIKE_R / 2: on
 the way, not a chase) starts a strike when the order's armies within STRIKE_JOIN_R (2 x STRIKE_R: the ones that can reach it; user, per army) of it
 >= STRIKE_RATIO x (aimod_threat(fac, it, LOCAL) + enemy cover there). Only armed targets (aimod_pw > 0, no
-harvester: Harkonnen sent 14 of 15 Annex armies at a Fremen harvester with Fremen armies near it). Order armies within
-STRIKE_JOIN_R of it join nearest first until their power >= STRIKE_TO x that side; each gets doAction("ArmyFight",
-EEntity(it)) (vanilla micro's attack call) without leaving the order (maps `strk`
+harvester: Harkonnen sent 14 of 15 Annex armies at a Fremen harvester with Fremen armies near it). Count only eligible
+reinforcements and armies committed to this enemy. New joiners fill the gap to STRIKE_TO nearest first.
+Each gets doAction("ArmyFight", EEntity(it)) without leaving the order (maps `strk`
 army -> last refresh, `strt` -> target, `strs` -> start time, `strx` / `stry` -> start position, `strd` -> initial gap). Only accepted
 attacks count. A refusal rests that army for STRIKE_REST_T and lets the next nearest army try.
 Pass 1 re-judges every striking army of ours (map `stro` army -> its order), also one whose order ended: it ends
@@ -40,7 +40,7 @@ from rules.commands import _move_to, _do_on, _if_rejected, _approaching_attack, 
 from rules.deployunits import deploy_move_owned
 from rules.micro import skip_focus, skip_withdrawing
 from rules.worm import worm_free_log
-from rules.leave import can_hit_target, divert_log
+from rules.leave import divert_log
 from rules.focus import focus_pref
 
 
@@ -48,22 +48,6 @@ STRIKE_BC_T = 20  # s: an army the base-kill campaign claimed this recently marc
 STRIKE_CAMP_TO = 100  # pass 3 (the campaign's marchers): join until this x the target's side (in effect all of them) ...
 STRIKE_CAMP_R = 300   # ... within this of the target (the column: BC_COH 150 deep, plus the walk in)
 STRIKE_REST_T = 6  # s: an army whose strike ended isn't picked for another one this soon
-
-
-def _strike_free(fb, b, cx, e, t, skip):
-    """Jump to `skip` for an army micro already has (fighting: its fight's target choice runs it) or whose strike
-    ended within STRIKE_REST_T s (strikes started in fights micro ran, and `done` ended
-    every striker at once before the next pass restarted them on a new target)."""
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', e), offset=skip)
-    skip_withdrawing(fb, b, cx, b.as_a(e, 'ent.Army', skip), t, skip)
-    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'strend'), fb.dyn(e))
-    u = _uid('sf')
-    fb.op('JNull', reg=v, offset=u)
-    q = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=q, src=v)
-    fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSLt', a=q, b=b.const('f64', STRIKE_REST_T), offset=skip)
-    fb.label(u)
 
 
 def strike_fresh(fb, b, cx, army, ok, end):
@@ -211,8 +195,6 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Null', dst=ne)
     na = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=na)
-    nul = fb.reg(cx.t('ent.Entity'))  # no destination given: aimod_leave reads the campaign's base for its own marchers
-    fb.op('Null', dst=nul)
     rd = fb.reg(cx.t('ent.Entity'))  # pass 1: the running strike's destination (its order's target, or the campaign's base)
     lv = fb.reg(cx.t('i32'))  # the aimod_leave verdict of the last test
     dvt = fb.reg(cx.t('ent.Entity'))  # the enemy of the strike being ended (read before its maps are cleared)
@@ -275,7 +257,9 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JAlways', offset='cg')
     fb.label('camp_d')
     strc = _global_map(fb, b, cx, 'strc')
+    last_end = _global_map(fb, b, cx, 'strend')
     assigned = _global_map(fb, b, cx, 'fgs')
+    focus_target = _global_map(fb, b, cx, 'fgt')
     siege_hold = _global_map(fb, b, cx, 'fgm')
 
     def focus_owns(army, skip):
@@ -293,19 +277,71 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
         fb.op('JSGt', a=d, b=dn, offset=loop)
         fb.label(loop + '_check')
 
-    def balance(tgt, lbl):
-        """m = power of the order's armies (units / un) within STRIKE_JOIN_R of tgt (the ones a strike may send: user,
-        judged per army; rear armies 220 back turned to a target that ran 2 s later at Sad-po); h = STRIKE_RATIO x (at-war armies
-        within LOCAL of it + enemy cover there)."""
+    def balance(tgt, route, lbl, *, campaign=False, running=None):
+        """Judge contact and build the dispatch list from the same per-army decisions.
+
+        A running strike passes its binding (null for an order). A campaign can bring its
+        whole column once the nearby force alone passes the local strength check.
+        """
+        ready = _new_array(fb, b, cx) if running is None else None
+        committed = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=committed, src=zero)
         fb.op('Mov', dst=m, src=zero)
         y = _army_loop(fb, b, units, un, k, lbl, lbl + 'd')
-        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', y, tgt), b=jr, offset=lbl)
-        held_age = _age(fb, b, cx, siege_hold, y, t, lbl + '_power')
-        fb.op('JEq', a=held_age, b=zero, offset=lbl)  # pinned to the structure, unavailable to fight
-        fb.label(lbl + '_power')
+        gap = b.call('ent.Entity.getDistTo', y, tgt)
+        fb.op('JSGt', a=gap, b=b.const('f64', STRIKE_CAMP_R) if campaign else jr, offset=lbl)
+        fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset=lbl)
+        fb.op('JFalse', cond=b.call('ent.Unit.hasControl', y), offset=lbl)
+        if not campaign:
+            if running is not None:
+                fb.op('JNotNull', reg=running, offset=lbl + '_free')
+            bks.march_member(fb, b, cx, y, lbl, lbl + '_free')
+            fb.label(lbl + '_free')
+        held_age = _age(fb, b, cx, siege_hold, y, t, lbl + '_mobile')
+        fb.op('JEq', a=held_age, b=zero, offset=lbl)
+        fb.label(lbl + '_mobile')
+        held = fb.reg(cx.t('bool'))
+        fb.op('Call1', dst=held, fun=helpers['wormonly'], arg0=y)
+        fb.op('JTrue', cond=held, offset=lbl)
+        _emerg_held(fb, b, cx, y, held, lbl + '_deploy')
+        fb.op('JAlways', offset=lbl)
+        fb.label(lbl + '_deploy')
+        deploy_move_owned(fb, b, cx, y, t, lbl)
         skip_withdrawing(fb, b, cx, y, t, lbl)
-        can_hit_target(fb, b, cx, y, tgt, lbl)
+        # A nearby fighter on another target is unavailable even when it could hit this one.
+        fighting = b.call('ent.Entity.getFightingTarget', y)
+        fb.op('JNull', reg=fighting, offset=lbl + '_check')
+        fb.op('JNotEq', a=fighting, b=tgt, offset=lbl)
+        fb.label(lbl + '_check')
+        verdict = fb.reg(cx.t('i32'))
+        fb.op('Call3', dst=verdict, fun=helpers['leave'], arg0=y, arg1=tgt, arg2=route)
+        fb.op('JSLt', a=verdict, b=zi, offset=lbl)
         fb.op('Call1', dst=q, fun=pw, arg0=y)
+        fb.op('JSLte', a=q, b=zero, offset=lbl)
+        # Focus can take over from a strike earlier in this same tick. Only its new target counts.
+        focus_age = _age(fb, b, cx, assigned, y, t, lbl + '_strike')
+        fb.op('JNotEq', a=focus_age, b=zero, offset=lbl + '_strike')
+        fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', focus_target, fb.dyn(y)), b=fb.dyn(tgt), offset=lbl)
+        fb.op('JAlways', offset=lbl + '_committed')
+        fb.label(lbl + '_strike')
+        age = _age(fb, b, cx, strk, y, t, lbl + '_idle')
+        fb.op('JSGt', a=age, b=b.const('f64', 2 * STRIKE_T), offset=lbl + '_idle')
+        fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', strt, fb.dyn(y)), b=fb.dyn(tgt), offset=lbl)
+        fb.op('JAlways', offset=lbl + '_committed')
+        fb.label(lbl + '_idle')
+        fb.op('JNotNull', reg=fighting, offset=lbl + '_committed')
+        fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset=lbl)
+        rest_age = _age(fb, b, cx, last_end, y, t, lbl + '_join')
+        fb.op('JSLt', a=rest_age, b=b.const('f64', STRIKE_REST_T), offset=lbl)
+        fb.label(lbl + '_join')
+        if ready is not None:
+            b.call('hl.types.ArrayObj.push', ready, fb.dyn(y))
+        fb.op('JAlways', offset=lbl + '_power')
+        fb.label(lbl + '_committed')
+        fb.op('Add', dst=committed, a=committed, b=q)
+        fb.label(lbl + '_power')
+        if campaign:
+            fb.op('JSGt', a=gap, b=jr, offset=lbl)
         fb.op('Add', dst=m, a=m, b=q)
         fb.op('JAlways', offset=lbl)
         fb.label(lbl + 'd')
@@ -313,6 +349,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
         fb.op('CallN', dst=q, fun=cover, args=[fac, tgt, ne, t_false, na])
         fb.op('Add', dst=h, a=h, b=q)
         fb.op('Mul', dst=h, a=h, b=_ratio(fb, b, STRIKE_RATIO))
+        return ready, committed
 
     def marching(lbl_no):
         """Fall through when order o is one of our Military orders on a structure in Regroup / Engage."""
@@ -434,7 +471,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.label('r_rok')
     fb.op('Bool', dst=mv, value=False)
     fb.op('Mov', dst=why, src=fb.string('weak'))
-    balance(ee, 'kb')
+    balance(ee, rd, 'kb', running=bound)
     # hysteresis: a running strike ends below STRIKE_END_K x the start test (start and end at the same 1.0 flipped
     # every 2-4 s at 666k vs 630-660k: Fremen's 11 armies re-sent 6 times in 25 s, match 2026-10-05 02:50)
     fb.op('Mul', dst=h, a=h, b=_ratio(fb, b, STRIKE_END_K))
@@ -470,7 +507,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.label('sc_n')
     for mp in (strk, strt, strs, stro, strx, stry, strd, strc):
         b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(a))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'strend'), fb.dyn(a), fb.dyn(t))  # rests STRIKE_REST_T
+    b.call('haxe.ds.ObjectMap.set', last_end, fb.dyn(a), fb.dyn(t))  # rests STRIKE_REST_T
     # stop it (idle: vanilla re-sends the march, or gives it new work) unless it is fighting and wasn't leashed: then
     # the fight is vanilla micro's (other enemies there, or the fight retreat), and the march resumes when it ends
     fb.op('JTrue', cond=mv, offset='smv')
@@ -491,10 +528,30 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JAlways', offset='r')
     fb.label('rdone')
 
-    def send(army, entity, owner_map, owner, total, count, retry):
-        """Only an accepted attack takes the army off its march and contributes to the strike."""
-        refused = _uid('strike_refused')
-        accepted = _uid('strike_accepted')
+    def dispatch(ready, committed, owner_map, owner, count, lbl, *, campaign=False):
+        """Fill only the remaining gap, including after another scout picked this target."""
+        need, total, nearest = (fb.reg(cx.t('f64')) for _ in range(3))
+        factor = STRIKE_CAMP_TO if campaign else STRIKE_TO
+        fb.op('Mul', dst=need, a=h, b=_ratio(fb, b, factor))
+        fb.op('Sub', dst=need, a=need, b=committed)
+        fb.op('Mov', dst=total, src=zero)
+        fb.op('Mov', dst=count, src=zi)
+        army, entity = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('ent.Entity'))
+        retry, refused, accepted = lbl + '_next', lbl + '_refused', lbl + '_accepted'
+        fb.label(retry)
+        fb.op('JSGte', a=total, b=need, offset=lbl + '_done')
+        fb.op('Null', dst=army)
+        fb.op('Mov', dst=nearest, src=b.const('f64', STRIKE_CAMP_R) if campaign else jr)
+        candidate = _army_loop(fb, b, ready, b.field(ready, 'length'), k, lbl, lbl + '_pick')
+        gap = b.call('ent.Entity.getDistTo', candidate, ee)
+        fb.op('JSGt', a=gap, b=nearest, offset=lbl)
+        fb.op('Mov', dst=nearest, src=gap)
+        fb.op('Mov', dst=army, src=candidate)
+        fb.op('JAlways', offset=lbl)
+        fb.label(lbl + '_pick')
+        fb.op('JNull', reg=army, offset=lbl + '_done')
+        # Remove from the local list before issuing the command. A refusal tries the next army.
+        b.call('hl.types.ArrayObj.remove', ready, fb.dyn(army))
         fb.op('Mov', dst=entity, src=army)
         _approaching_attack(fb, b, cx, army, fb.string('ArmyFight'), ee, accepted)
         result = _do_on(fb, b, cx, entity, 'ArmyFight', ee, fac)
@@ -508,9 +565,17 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
         fb.op('Incr', dst=count)
         fb.op('JAlways', offset=retry)
         fb.label(refused)
-        # _strike_free must skip this army on the next iteration or we pick it forever.
-        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'strend'), fb.dyn(army), fb.dyn(t))
+        b.call('haxe.ds.ObjectMap.set', last_end, fb.dyn(army), fb.dyn(t))
+        # A refusal can invalidate the start check. Still reinforce a fight already under way.
+        fb.op('JSGt', a=nearest, b=jr, offset=retry)
+        fb.op('Call1', dst=q, fun=pw, arg0=army)
+        fb.op('Sub', dst=m, a=m, b=q)
+        fb.op('JSGt', a=count, b=zi, offset=retry)
+        fb.op('JSGt', a=committed, b=zero, offset=retry)
+        fb.op('JSLt', a=m, b=h, offset=lbl + '_done')
         fb.op('JAlways', offset=retry)
+        fb.label(lbl + '_done')
+        return total
 
     # ---- pass 1b: stall clock of every order army (`lastSufficientPathMovementTime`, see strike_skip). checkRegroupOrder
     # cancels the whole order 5 s after ANY of its armies stops making path progress while it has a move target, and the clock
@@ -567,6 +632,9 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Mov', dst=units, src=b.field(o, 'units'))
     fb.op('JNull', reg=units, offset='o')
     fb.op('Mov', dst=un, src=b.field(units, 'length'))
+    otg = b.call('logic.ai.AIOrder.getTarget', o)
+    fb.op('JNull', reg=otg, offset='o')
+    preferred = focus_pref(fb, b, cx, fac, otg, t)
     a2 = _army_loop(fb, b, units, un, j, 'u', 'o')
     fb.op('JNotNull', reg=b.field(a2, 'harvestComponent'), offset='u')
     bks.march_member(fb, b, cx, a2, 'u', 'u_nm')  # never hijack active Phase-2 marchers onto en-route enemies
@@ -581,10 +649,6 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     # or shooting from where it stands; one off to the side or behind is a chase (Fremen's 14-army Annex of Harrekh
     # 13:18-14:55: strike after strike on Harkonnen armies falling back to Carthag drew the stack ~250 east under its main
     # base and 12 armies died; the old test let an enemy STRIKE_R / 2 farther from the target than the army through)
-    otg = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=otg, src=b.call('logic.ai.AIOrder.getTarget', o))
-    fb.op('JNull', reg=otg, offset='u')
-    preferred = focus_pref(fb, b, cx, fac, otg)
     x = _army_loop(fb, b, armies, b.field(armies, 'length'), n, 'x', 'xd')
     xo = b.call('ent.Entity.get_owner', x)
     fb.op('JNull', reg=xo, offset='x')  # neutral raiders: maybe on their way to someone else
@@ -607,44 +671,10 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.label('xd')
     fb.op('JNull', reg=e, offset='u')
     fb.op('Mov', dst=ee, src=e)
-    balance(ee, 'sb')
-    fb.op('JSLte', a=h, b=zero, offset='u')  # nothing armed there
+    ready, committed = balance(ee, otg, 'sb')
+    fb.op('JSLte', a=h, b=zero, offset='u')
     fb.op('JSLt', a=m, b=h, offset='u')
-    # start: order armies within STRIKE_JOIN_R of it that aren't striking yet, nearest first, until STRIKE_TO x its side
-    need, sent, bd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=need, a=h, b=_ratio(fb, b, STRIKE_TO))
-    fb.op('Mov', dst=sent, src=zero)
-    fb.op('Mov', dst=n, src=zi)
-    best = fb.reg(cx.t('ent.Army'))
-    ye = fb.reg(cx.t('ent.Entity'))
-    fb.label('gp')
-    fb.op('JSLte', a=n, b=zi, offset='gpick')
-    fb.op('JSGte', a=sent, b=need, offset='gd')
-    fb.label('gpick')
-    fb.op('Null', dst=best)
-    fb.op('Mov', dst=bd, src=jr)  # only armies that can reach it before it gets away (STRIKE_JOIN_R)
-    y = _army_loop(fb, b, units, un, k, 'g', 'gsel')
-    fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='g')
-    bks.march_member(fb, b, cx, y, 'g', 'g_nm')  # never recruit active Phase-2 marchers into order strikes
-    fb.label('g_nm')
-    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', y, ee))
-    fb.op('JSGt', a=d, b=bd, offset='g')
-    focus_owns(y, 'g')
-    fb.op('Mov', dst=ye, src=y)
-    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=ye, arg1=ee, arg2=otg)  # each joiner is judged on its own route
-    fb.op('JSLt', a=lv, b=zi, offset='g')
-    fb.op('Call1', dst=st, fun=striking, arg0=ye)
-    fb.op('JTrue', cond=st, offset='g')
-    fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=ye)  # waiting on rock from a worm: not sent onto the sand
-    fb.op('JTrue', cond=st, offset='g')
-    _strike_free(fb, b, cx, ye, t, 'g')
-    fb.op('Mov', dst=bd, src=d)
-    fb.op('Mov', dst=best, src=y)
-    fb.op('JAlways', offset='g')
-    fb.label('gsel')
-    fb.op('JNull', reg=best, offset='gd')
-    send(best, ye, stro, o, sent, n, 'gp')
-    fb.label('gd')
+    dispatch(ready, committed, stro, o, n, 'g')
     fb.op('JSLte', a=n, b=zi, offset='u')  # nobody new sent (all already striking): no row
     nf = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=nf, src=n)
@@ -662,7 +692,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('JSLte', a=cun, b=zi, offset='end')
     fb.op('Mov', dst=units, src=camp)
     fb.op('Mov', dst=un, src=cun)
-    camp_preferred = focus_pref(fb, b, cx, fac, cbase)
+    camp_preferred = focus_pref(fb, b, cx, fac, cbase, t)
     cj = fb.reg(cx.t('i32'))
     a3 = _army_loop(fb, b, camp, cun, cj, 'cu', 'end')
     focus_owns(a3, 'cu')
@@ -697,44 +727,11 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.label('cxd')
     fb.op('JNull', reg=e, offset='cu')
     fb.op('Mov', dst=ee, src=e)
-    balance(ee, 'csb')
+    camp_ready, camp_committed = balance(ee, cbase, 'csb', campaign=True)
     fb.op('JSLte', a=h, b=zero, offset='cu')
     fb.op('JSLt', a=m, b=h, offset='cu')
-    cneed, csent, cbd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    # the campaign's column fights as one (user 2026-10-25, match 71: Fremen's column split at Atreides' Qaldak, part
-    # striking, the rest marching on to Arrakeen): every marcher within STRIKE_CAMP_R of the target joins
-    fb.op('Mul', dst=cneed, a=h, b=_ratio(fb, b, STRIKE_CAMP_TO))
-    fb.op('Mov', dst=csent, src=zero)
     cnn = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=cnn, src=zi)
-    cbest = fb.reg(cx.t('ent.Army'))
-    cye = fb.reg(cx.t('ent.Entity'))
-    ck2 = fb.reg(cx.t('i32'))
-    fb.label('cgp')
-    fb.op('JSLte', a=cnn, b=zi, offset='cgpick')
-    fb.op('JSGte', a=csent, b=cneed, offset='cgd')
-    fb.label('cgpick')
-    fb.op('Null', dst=cbest)
-    fb.op('Mov', dst=cbd, src=b.const('f64', STRIKE_CAMP_R))
-    cy = _army_loop(fb, b, camp, cun, ck2, 'cgl', 'cgsel')
-    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', cy, ee))
-    fb.op('JSGt', a=d, b=cbd, offset='cgl')
-    focus_owns(cy, 'cgl')
-    fb.op('Mov', dst=cye, src=cy)
-    fb.op('Call3', dst=lv, fun=helpers['leave'], arg0=cye, arg1=ee, arg2=cbase)  # each recruit on its own route
-    fb.op('JSLt', a=lv, b=zi, offset='cgl')
-    fb.op('Call1', dst=st, fun=striking, arg0=cye)
-    fb.op('JTrue', cond=st, offset='cgl')
-    fb.op('Call1', dst=st, fun=helpers['wormonly'], arg0=cye)
-    fb.op('JTrue', cond=st, offset='cgl')
-    _strike_free(fb, b, cx, cye, t, 'cgl')
-    fb.op('Mov', dst=cbd, src=d)
-    fb.op('Mov', dst=cbest, src=cy)
-    fb.op('JAlways', offset='cgl')
-    fb.label('cgsel')
-    fb.op('JNull', reg=cbest, offset='cgd')
-    send(cbest, cye, strc, cbase, csent, cnn, 'cgp')
-    fb.label('cgd')
+    csent = dispatch(camp_ready, camp_committed, strc, cbase, cnn, 'cgl', campaign=True)
     fb.op('JSLte', a=cnn, b=zi, offset='cu')
     cnf = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=cnf, src=cnn)

@@ -335,7 +335,9 @@ proposing an action; it cannot grant permission to move another mission's army.
   *Group focus (`focus.py`):* one cross-zone primary enemy per local group (committed
   campaign first, then newest order). Clear nearby defenders in arrival order. At a base,
   close escorts can join as insurance without extending the predicted kill time. A target
-  needs at least one accepted or ongoing attack to earn a hold. During a finish race,
+  needs at least one accepted or ongoing attack to earn a hold. Both group focus and
+  marching strikes forget the preference after `FGRP_FRESH_T` without a renewed assignment,
+  including when an order disappears. During a finish race,
   exclude units arriving after the structure falls and use `FGRP_GAIN` and `FGRP_QUICK_T`
   to limit the detachment. Count only eligible weapons in range for immediate siege damage.
   Estimate survival from the nearby screen and units in firing range. The higher Defense
@@ -646,9 +648,13 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   `BK_ENGAGE_R` (70) from base (`wave_chase`) and re-issue `ArmySiege`. Rotation walks only to safe
   structures (`aimod_unsafe == 0`) and clears wave stamps. Late members wait for wave-2 pack bar.
   Spent strikes (`kspent`) and trade ends (`kitend`) re-arm in place or regroup.
-- **Contact on the march (`leave.py`).** `aimod_leave` gates en-route strike, micro Attack and raze
+- **Contact on the march (`leave.py`, `strike.py`).** `aimod_leave` gates en-route strike, micro Attack and raze
   return: allows in-range fire, direct-attacker response and leg blockers within `LV_BLOCK_X`
   detour fitting the strike window; refuses behind/late/off-route targets and unsafe rejoin legs.
+  Judge strength using troops able to join and troops already committed to that enemy. Each
+  order sends the nearest reinforcements up to `STRIKE_TO`, counting existing commitments
+  toward the goal. A refusal reduces available strength before starting a new fight.
+  The base assault keeps its separate whole-column reinforcement rule.
 - **Coalition village strike (`bkcamp/vstrike.py`).** Level-1 (and phase-0 level-2 with unmet entry
   bar and no cost-waiting foothold) converges on one leader village `V` (Annex/Liberate, never
   Pillage), syncing departure (`vs_walk`/`vs_launch`). Partner credit uses free power before launch
