@@ -1138,6 +1138,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
             fb.op('JAlways', offset=sw_d)
             fb.label(sw_h)
             fb.op('JNotNull', reg=want, offset=_nx)
+            fb.op('JNotNull', reg=cand, offset=_nx)
             fb.op('Mov', dst=cand, src=_t)
             fb.op('Mov', dst=eta, src=c_eta)
             fb.op('Mov', dst=why, src=b.const('i32', code))

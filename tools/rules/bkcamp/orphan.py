@@ -126,31 +126,38 @@ def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
 
 
 def _emit_bait_free_pay(fb, sbait, ffo, ld, pay_lbl):
-    """Allow 0-Authority Liberate fallback for enemy villages owned by `ld` when `sbait` is active OR when `ld`
-    is the consensus leader (`bkl[st] == ld`, preventing Authority-stall loops during `disrupt:1` / `capmode`).
-    During `intervene:2` (`PLAN_LEVEL >= 2`, `sbait` False), do NOT bypass the Authority cost check when
-    Authority is already close (`au >= 0.70 * ORPHAN_NEAR_AU_REF`) so the faction waits briefly to Annex instead
-    of throwing away its stepping-stone foothold to Liberate. Never bypasses Authority cost for neutral stepping
-    stones (`ffo == null`)."""
+    """Allow 0-Authority Liberate fallback for enemy villages owned by `ld` when:
+    - `sbait` is active, OR
+    - `PLAN_LEVEL == 1` (`disrupt:1`: unconditional bypass for `ffo == ld` so `vstrike`/`footgo` never stalls on
+      `au < cm` regardless of `bkl` state), OR
+    - `ld` is the consensus leader (`bkl[st] == ld`): unconditional at `PLAN_LEVEL < 2` (`capmode`), and gated on
+      `au < 0.70 * ORPHAN_NEAR_AU_REF` during `intervene:2` (`PLAN_LEVEL >= 2`, `sbait` False) so the faction waits
+      briefly to Annex instead of throwing away its stepping-stone foothold to Liberate.
+    Never bypasses Authority cost for neutral stepping stones (`ffo == null`)."""
     u = _uid('bfp')
     fb.op('JNull', reg=ffo, offset=u)
     fb.op('JNotEq', a=ffo, b=ld, offset=u)
     fb.op('JTrue', cond=sbait, offset=pay_lbl)
     b = B(fb)
     cx = fb.cx
+    ctrl = b.field(0, 'controller')
+    fac = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=fac)
+    pl_i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=pl_i, src=b.const('i32', -1))
+    fb.op('JNull', reg=ctrl, offset=u + 'bkl')
+    fb.op('Mov', dst=fac, src=b.field(ctrl, 'owner'))
+    fb.op('JNull', reg=fac, offset=u + 'bkl')
+    pl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=pl_v, offset=u + 'bkl')
+    fb.op('SafeCast', dst=pl_i, src=pl_v)
+    fb.op('JEq', a=pl_i, b=b.const('i32', 1), offset=pay_lbl)
+    fb.label(u + 'bkl')
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset=u)
     lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st))
     fb.op('JNull', reg=lv, offset=u)
     fb.op('JNotEq', a=b.cast(lv, 'ent.Faction'), b=ld, offset=u)
-    ctrl = b.field(0, 'controller')
-    fb.op('JNull', reg=ctrl, offset=pay_lbl)
-    fac = b.field(ctrl, 'owner')
-    fb.op('JNull', reg=fac, offset=pay_lbl)
-    pl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
-    fb.op('JNull', reg=pl_v, offset=pay_lbl)
-    pl_i = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=pl_i, src=pl_v)
     fb.op('JSLt', a=pl_i, b=b.const('i32', 2), offset=pay_lbl)
     au = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=au, src=_annex_authority(fb, b, ctrl))

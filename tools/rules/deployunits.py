@@ -16,7 +16,7 @@ Public exports for Wave 2 wiring:
   - `build_deployunits(cx, helpers, new_ids)` -> `fun_id` for `AIMilitary.regularUpdate` chain in `behave.py`.
 """
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
-from rules.commands import LEASE_FOCUS, _move_to, _safe_pos, cmd_lease_held, in_order_type
+from rules.commands import LEASE_MISSION, _move_to, _safe_pos, cmd_lease_held, in_order_type
 from rules.deploy import UNIT_TGT, _get_drone_need_fn, build_air
 from rules.vgate import vanilla_gate
 from rules.worm import _get_nearest_rock_fn
@@ -1261,7 +1261,7 @@ def build_deployunits(cx, helpers, new_ids):
     fb.op('JAlways', offset='army')
 
     fb.label('disp')
-    cmd_lease_held(fb, b, cx, a, LEASE_FOCUS, 'army', new_ids)
+    cmd_lease_held(fb, b, cx, a, LEASE_MISSION, 'army', new_ids)
     in_order_type(fb, b, cx, fac, a, RESUPPLY, 'army')
     fb.op('Call1', dst=is_a, fun=is_art, arg0=a)
     fb.op('JFalse', cond=is_a, offset='chk_kind')
