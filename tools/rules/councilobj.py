@@ -113,24 +113,13 @@ def _ne(fb, b, s, lit, skip):
     fb.op('JNotEq', a=b.call('String.__compare', s, fb.dyn(fb.string(lit))), b=b.const('i32', 0), offset=skip)
 
 
-def _drop_hopeless(fb, b, cx, x, hold, el, lm, facs, nf, clear):
-    """The Governor route is a plan only a faction that can win the ballot has. For faction `x` (eligible, not the sitting
-    governor), whether or not it is the public leader now: the Governor route itself is what crowns it (the leader's ETA is
-    `CN_FINISH`, rules/bkill.py), and a public leader is denied by every other faction, so the side to beat is all of them.
-    When the best its bank can be (the Influence cap `getMaxResStock`, or the stock if higher, + its vote income) cannot beat
-    their usable votes by what the ballot asks (tie-breaker + CN_PURSUE_MARGIN + 1), its `CN_FINISH` entry is removed (the
-    estimate pass sets it every pass, this runs after it): no Governor route (rules/bkill.py), so it is never crowned on it, no
-    `deny` against it, no `watch` for it, no `block` clicks on its charter, no reserve held back against it, and `x` falls
-    through to `clear` (its Landsraad play is its charters and resolutions, other routes). The test must not read `bkl`: f5b18e9
-    judged only the sitting leader, so the drop took its ETA away, bkill uncrowned it, the entry came back and 90 s later it was
-    crowned again (govlead 054923: Harkonnen at 250-300 Influence against 3600+ was `pursue/wait` -> leader -> entry dropped ->
-    the other three `deny` 30 s with 1200 reserves -> `pursue/wait`, ~20 cycles of 240 s, while three factions idled at the
-    Influence cap). Before f5b18e9 (050737: 144 `block` clicks at 1230 usable votes against 4500) the hopeless entry stayed."""
+def skip_unwinnable_governor(fb, b, cx, x, lm, facs, nf, skip):
+    """Public forecast for an eligible challenger, before any faction invests. Assume a prospective
+    leader faces all living rivals. Conditioning on the current leader would make the forecast
+    oscillate as the candidate gains and loses the lead (govlead 054923)."""
     f64, i32 = cx.t('f64'), cx.t('i32')
-    zi, one, zero = b.const('i32', 0), b.const('i32', 1), b.const('f64', 0)
-    skip, lp, dn, nc = (_uid(p) for p in ('cnhs', 'cnhl', 'cnhd', 'cnhc'))
-    fb.op('JSGte', a=hold, b=one, offset=skip)
-    fb.op('JSLt', a=el, b=one, offset=skip)
+    zi, zero = b.const('i32', 0), b.const('f64', 0)
+    lp, dn, nc = (_uid(p) for p in ('cnhl', 'cnhd', 'cnhc'))
     opp, ut, inf0, cv, per = (fb.reg(f64) for _ in range(5))
     oi = fb.reg(i32)
     y = fb.reg(cx.t('ent.Faction'))
@@ -158,17 +147,39 @@ def _drop_hopeless(fb, b, cx, x, hold, el, lm, facs, nf, clear):
     fb.label(nc)
     fb.op('Add', dst=per, a=per, b=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', CN_RES_VOTE)))
     fb.op('Add', dst=opp, a=opp, b=b.const('f64', CN_TIE_VOTES + CN_PURSUE_MARGIN + 1))
-    fb.op('JSGte', a=per, b=opp, offset=skip)
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, CN_FINISH), fb.dyn(x))
-    fb.op('JAlways', offset=clear)
-    fb.label(skip)
+    fb.op('JSLt', a=per, b=opp, offset=skip)
+
+
+def emit_objectives(fb, b, cx, helpers, limits, sc, rdy, nx, lm, gk, cs, csk, facs, nf):
+    """Choose objectives only after every candidate's forecast is current. Keep the raw
+    eligibility flag for cnobj even when the candidate falls short on votes."""
+    i, hold, el = (fb.reg(cx.t('i32')) for _ in range(3))
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    lim = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=i, src=zi)
+    b.loop_head('cn_obj')
+    fb.op('JSGte', a=i, b=nf, offset='end')
+    x = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=x, offset='cn_obj')
+    _mstr(fb, b, limits, x, lim, 'cn_obj')  # eliminated factions have no reading
+    fb.op('Mov', dst=hold, src=zi)
+    fb.op('Mov', dst=el, src=zi)
+    for kind in ('off', 'inel'):
+        fb.op('JEq', a=b.call('String.__compare', lim, fb.dyn(fb.string(kind))), b=zi, offset='cn_decide')
+    fb.op('Mov', dst=el, src=one)
+    _ne(fb, b, lim, 'hold', 'cn_decide')
+    fb.op('Mov', dst=hold, src=one)
+    fb.label('cn_decide')
+    _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, facs, nf)
+    fb.op('JAlways', offset='cn_obj')
 
 
 def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, facs, nf):
     """Faction register `x`'s council objective, its Influence reserve and the charter investment (docs/AI-POLICY.md
     council paragraph), emitted in the estimate pass after the faction's `cnest` row. Only an AI of ours (a human buys by
     hand, a VANILLA_FACTIONS faction keeps vanilla) has one. From victory.py's response (`vobj`, `vtgt`) and the route
-    map `bkrt`: deny on a leader whose route is the Governor -> `deny`; deny on a CHOAM-route leader while our own CHOAM
+    map `bkrt`: deny, intervene or disrupt against a Governor threat -> `deny`; against a CHOAM leader while our own CHOAM
     share is under CN_DIL_OWN and our route is not CHOAM -> `dilute` (the CHOAMDilution vote); lead / accelerate with our own route the Governor
     -> `hold` (we sit on the charter) or `pursue` (eligible, not yet governor); also with no leader (response `none`) while
     our own best route is the Governor and we are eligible. Publishes CN_OBJ / CN_RESERVE (absent when
@@ -220,38 +231,29 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('Mov', dst=rsv, src=zero)
     fb.op('JNull', reg=b.field(x, 'aiController'), offset=off)  # a human / a VANILLA_FACTIONS faction: nothing at all
     vanilla_gate(fb, b, x, off)
-    chk_dil, chk_id, id_go = _uid('cnodp'), _uid('cnoid'), _uid('cnoig')
-    _drop_hopeless(fb, b, cx, x, hold, el, lm, facs, nf, chk_dil)
+    chk_dil, check_choam, counter = _uid('cnodp'), _uid('cnoid'), _uid('cnoig')
     _mstr(fb, b, vobj, x, rs, chk_dil)
     _mstr(fb, b, bkrt, x, xr, chk_dil)
     lrt = fb.reg(string)
-    _ne(fb, b, rs, 'deny', chk_id)
-    # deny: the leader the response is about must itself be on the Governor route, and not us
+    # A military response still needs a ballot against a Governor or CHOAM threat.
+    for response in ('deny', 'intervene'):
+        fb.op('JEq', a=b.call('String.__compare', rs, fb.dyn(fb.string(response))), b=zi, offset=counter)
+    _ne(fb, b, rs, 'disrupt', own)
+    fb.label(counter)
     tv = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(x))
     fb.op('JNull', reg=tv, offset=chk_dil)
     tg = b.cast(tv, 'ent.Faction')
     fb.op('JEq', a=tg, b=x, offset=chk_dil)
     fb.op('Mov', dst=tgf, src=tg)
     _mstr(fb, b, bkrt, tg, lrt, chk_dil)
-    _ne(fb, b, lrt, 'gov', 'cnodc')
+    _ne(fb, b, lrt, 'gov', check_choam)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CN_FINISH), fb.dyn(tg)), offset=chk_dil)
     fb.op('Mov', dst=obj, src=fb.string('deny'))
     fb.op('JAlways', offset=setd)
-    # intervene / disrupt against a CHOAM-route leader also takes `dilute` (Match #30 g4201: Corrino in `intervene`
-    # against 35.8% CHOAM Atreides missed `dilute` because only `deny` entered this path)
-    fb.label(chk_id)
-    fb.op('JEq', a=b.call('String.__compare', rs, fb.dyn(fb.string('intervene'))), b=zi, offset=id_go)
-    _ne(fb, b, rs, 'disrupt', own)
-    fb.label(id_go)
-    tv2 = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(x))
-    fb.op('JNull', reg=tv2, offset=chk_dil)
-    tg2 = b.cast(tv2, 'ent.Faction')
-    fb.op('JEq', a=tg2, b=x, offset=chk_dil)
-    fb.op('Mov', dst=tgf, src=tg2)
-    _mstr(fb, b, bkrt, tg2, lrt, chk_dil)
+    fb.label(check_choam)
     # a CHOAM leader: the CHOAMDilution resolution takes 20% of every player's own shares (REVERSING "CHOAM market"), so
     # only a faction with a small stake that is not on the CHOAM route itself votes it (objective `dilute`), and ONLY
     # when CHOAMDilution is actually on the current council agenda (never reserve Influence across non-dilution councils)
-    fb.label('cnodc')
     _ne(fb, b, lrt, 'choam', chk_dil)
     _has_agenda_res(fb, b, cx, lm, 'CHOAMDilution', clear)
     _ne(fb, b, xr, 'choam', 'cnodk')
@@ -275,7 +277,7 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('Mov', dst=obj, src=fb.string('hold'))
     fb.op('JAlways', offset=setd)
     fb.label(pch)
-    fb.op('JSLt', a=el, b=one, offset=chk_dil)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CN_FINISH), fb.dyn(x)), offset=chk_dil)
     fb.op('Mov', dst=obj, src=fb.string('pursue'))
     fb.op('JAlways', offset=setd)
     # proactive CHOAM dilution: when no Governor/leader-CHOAM objective fired and CHOAMDilution IS on the active council

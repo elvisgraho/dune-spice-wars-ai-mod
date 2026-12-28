@@ -537,8 +537,13 @@ untouched):
   posts only (never private plan levels).
 - **Kill close (`VP_CLOSE` 0.25).** Incumbent `intervene` holds a base <= 25% life if at war and
   remaining kill beats the new leader's `elr`.
-- **Campaign reach (`bcrr`).** Telemetry and `vplan` reliability flag (`ru`) only; never suppresses
-  level 2 or base attacks.
+- **Campaign reach (`bcrr`).** When a full kill misses the Hegemony deadline, 30 seconds of zero
+  reachable power in phase 0 outside home defense shifts pressure to villages
+  (`vplan res=unreachable`). Once the reach post expires, the planner checks the same base every
+  `REACH_FRESH` seconds. A combat unit that can arrive or a fresh partner post with reachable
+  power reopens the attempt. This check leaves current movement routes intact. The campaign
+  still requires the usual muster and launch strength. A new base, a base at or below
+  `VP_DAMAGED`, a held finish or a live strike bypasses the retry wait.
 - **Kit wait, ETA, release and Intel pooling (`opsbrain/designate.py`, `opsbrain/buying.py`,
   `tradegoods.py`, `bkcamp/phase.py`).** `kit_eta` prices Defense Breaches Intel/Solari gap at net
   production; least-ETA Landsraad 2 member is `kit_preparer`, reserves Intel and posts gap
@@ -655,8 +660,11 @@ Covers `council.py`, `councilobj.py`, `councilsteer.py`, `councilinv.py`, `counc
   checking richer-rival answer; leading charter ballots never shed for non-charter objectives).
   Placed-but-uncommitted factions count `CN_TENT_MARGIN` pending rather than full remaining bank.
 - **Governor and charter-slot race (`councilobj.py`, `councilpool.py`, `councilsteer.py`,
-  `councilgate.py`).** Any eligible non-governor whose max bank + income cannot beat all others'
-  summed usable votes + tie + margin drops `cnfin` (`_drop_hopeless`) with `0` reserve / `0` clicks.
+  `councilgate.py`).** Before any faction invests, the observer checks every eligible challenger,
+  including human and vanilla seats. If the best bank plus vote income cannot beat the other
+  living factions' combined usable votes plus tie and margin, the challenger keeps its eligibility
+  in `cnest` but gets no `cnfin` forecast or Governor bid. The holder uses the engine countdown.
+  A military response to a credible Governor threat keeps its council denial objective too.
   Deniers block before score 50 via `emit_pursuer_reach` (richest clicks; post-seat `LossOfRights`
   blocks only if winnable). Pursuers click in one pass, hold (`pursue/wait`) if usable votes fall
   short, and size ballots to at-war opposition reach + tie + `CN_PURSUE_MARGIN` (free-only if

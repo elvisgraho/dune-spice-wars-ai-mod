@@ -12,7 +12,8 @@ from rules.councilprop import emit_prop_ballot, emit_terr_ballot, emit_lost_then
 from rules.councilpay import emit_pay_before, emit_pay_after, emit_inf_cap
 from rules.councilpledge import emit_pledge_apply, emit_pledge_filter, emit_pledge_cap_enforce, emit_pledge_commit, emit_pledge_close, emit_pledge_skip
 from rules.vgate import vanilla_gate
-from rules.councilobj import inf_reserve, _pair_map, _ne, _objective, _governor_kind, emit_skip_own_charter, _clamp_sub, emit_post_vote_jump, emit_choam_neg_contest, LM
+from rules.councilobj import (inf_reserve, _pair_map, _ne, emit_objectives, skip_unwinnable_governor, _governor_kind,
+                              emit_skip_own_charter, _clamp_sub, emit_post_vote_jump, emit_choam_neg_contest, LM)
 
 CLOSE = 'logic.state.LandsraadManager.closeVotes'
 PLACE = 'logic.ai.Politics.placeVotes'
@@ -41,17 +42,13 @@ def build_council_tick(cx, helpers):
     ginst, gk = _governor_kind(fb, b, cx, 'end')
     zero, day = b.const('f64', 0), b.const('f64', CN_DAY_S)
     zi, one = b.const('i32', 0), b.const('i32', 1)
-    # the tenure in days: 30, 25 in Kanly
     dur = fb.reg(f64)
     fb.op('Mov', dst=dur, src=b.const('f64', CN_GOV_DAYS))
     fb.op('JNotEq', a=b.call('String.__compare', b.call('Game.get_gameType', ginst), fb.dyn(fb.string('Kanly'))),
           b=zi, offset='cn_dur')
     fb.op('Mov', dst=dur, src=b.const('f64', CN_GOV_DAYS_KANLY))
     fb.label('cn_dur')
-    # the Governor charter's data row, among the charters the game offers (absent: the victory is off / Conquest)
-    # and cs, the best invested score among the OTHER available charters the engine could choose instead
-    # (`chooseNextCharter`: the highest score of the eligible ones; a charter below the minimum is not chosen, so cs
-    # below it only means "none")
+    # Find the Governor row (absent with victory off / Conquest) and best alternative charter score.
     row = _nul(fb, dyn)
     cs = fb.reg(i32)
     fb.op('Mov', dst=cs, src=zi)
@@ -81,9 +78,7 @@ def build_council_tick(cx, helpers):
     fb.op('Mov', dst=row, src=e)
     fb.op('JAlways', offset='cn_av')
     fb.label('cn_nrow')
-    # days to the next council (0 while one is open: the clock is paused)
-    nx = fb.reg(f64)
-    fb.op('Mov', dst=nx, src=zero)
+    nx = b.const('f64', 0)  # days to the next council (clock paused during a council)
     fb.op('JTrue', cond=b.call(LM + 'isInCouncil', lm), offset='cn_nx')
     fb.op('SDiv', dst=nx, a=b.call(LM + 'getRemainingStateTime', lm), b=day)
     fb.label('cn_nx')
@@ -96,9 +91,7 @@ def build_council_tick(cx, helpers):
     fb.op('JNull', reg=gr, offset='cn_ngr')
     fb.op('SafeCast', dst=grem, src=fb.dyn(gr))
     fb.label('cn_ngr')
-    # is the Governor charter the next council's: the engine chose it (`chooseNextCharter` runs on every score change and
-    # takes the highest eligible score of at least the minimum; a score of 50 does not make it the one while another
-    # charter's is higher)
+    # Only the engine's winning charter has the slot, even if several cleared the minimum.
     sc = fb.reg(i32)
     fb.op('Mov', dst=sc, src=b.call(LM + 'getCharterPriority', lm, gk))
     chosen = fb.get(lm, 'data', 'choosenCharter')
@@ -121,11 +114,13 @@ def build_council_tick(cx, helpers):
     lim, why, last = fb.reg(string), fb.reg(string), fb.reg(string)
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('cn_l')
-    fb.op('JSGte', a=i, b=nf, offset='end')
+    fb.op('JSGte', a=i, b=nf, offset='cn_plans')
     fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction'))
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=x, offset='cn_l')
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='cn_l')  # eliminated: no estimate, no row
+    b.call('haxe.ds.ObjectMap.remove', fin, fb.dyn(x))
+    b.call('haxe.ds.ObjectMap.remove', limm, fb.dyn(x))
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='cn_l')
     fb.op('Mov', dst=d, src=zero)
     fb.op('Mov', dst=el, src=zi)
     fb.op('Mov', dst=hold, src=zi)
@@ -140,19 +135,18 @@ def build_council_tick(cx, helpers):
     fb.op('JAlways', offset='cn_set')
     fb.label('cn_nh')
     fb.op('Mov', dst=lim, src=s_off)
-    fb.op('JNull', reg=row, offset='cn_none')
+    fb.op('JNull', reg=row, offset='cn_lim')
     fb.op('Mov', dst=lim, src=s_inel)
-    fb.op('JFalse', cond=b.call(RM + 'isEligible', res, x, row), offset='cn_none')
+    fb.op('JFalse', cond=b.call(RM + 'isEligible', res, x, row), offset='cn_lim')
     fb.op('Mov', dst=el, src=one)
     fb.op('Add', dst=d, a=nx, b=dur)
     fb.op('Mov', dst=lim, src=s_charter)
-    fb.op('JSLt', a=rdy, b=one, offset='cn_set')
+    fb.op('JSLt', a=rdy, b=one, offset='cn_votes')
     fb.op('Mov', dst=lim, src=s_next)
+    fb.label('cn_votes')
+    skip_unwinnable_governor(fb, b, cx, x, lm, facs, nf, 'cn_lim')
     fb.label('cn_set')
     b.call('haxe.ds.ObjectMap.set', fin, fb.dyn(x), fb.dyn(d))
-    fb.op('JAlways', offset='cn_lim')
-    fb.label('cn_none')
-    b.call('haxe.ds.ObjectMap.remove', fin, fb.dyn(x))
     fb.label('cn_lim')
     b.call('haxe.ds.ObjectMap.set', limm, fb.dyn(x), fb.dyn(lim))
     # row: why it is written now (none: it is not)
@@ -185,8 +179,7 @@ def build_council_tick(cx, helpers):
     fb.op('Mov', dst=why, src=fb.string('seed'))
     fb.label('cn_dec')
     b.call('haxe.ds.ObjectMap.set', cnlt, fb.dyn(x), fb.dyn(t))
-    # what the faction can put on the next council's ballot (the adviser's ballot menu, steer/menus.py): its Influence, its
-    # usable votes (the engine's own floor(vote income + Influence)) and the Influence its objective keeps back (CN_RESERVE)
+    # Raw eligibility and usable votes for the adviser's ballot menu.
     stk, ust, rsvq = fb.reg(f64), fb.reg(i32), fb.reg(f64)
     fb.op('Mov', dst=stk, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
     fb.op('Mov', dst=ust, src=b.call(LM + 'getFactionSpendableVotes', lm, x, _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)))
@@ -197,8 +190,9 @@ def build_council_tick(cx, helpers):
              ('us', ust), ('rv', rsvq)])
     fb.label('cn_nl')
     b.call('haxe.ds.ObjectMap.set', cnll, fb.dyn(x), fb.dyn(lim))
-    _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, facs, nf)
     fb.op('JAlways', offset='cn_l')
+    fb.label('cn_plans')
+    emit_objectives(fb, b, cx, helpers, limm, sc, rdy, nx, lm, gk, cs, csk, facs, nf)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

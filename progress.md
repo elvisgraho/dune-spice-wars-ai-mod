@@ -37,8 +37,17 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - **Match #73 (`corrino-fev`, `7758845`, random seed, `20261227-191115-ff366f68-3bb972f650.log`):** Loss — Fremen Economy at `g=6,432` (`HEALTH OK`, 0 invalid rows). Verified Step 36 `afocus why=nocand` (`1`, `gfx done 1`), `0` diplomacy consistency faults, `9/10` Annexes, `24/28` Pillages, only `11` removals, `41` CHOAM `block` buys; exposed a severe **Water collapse (`water=4`)** + early `soln=-170` dip that starved cross-map supply reach (`Tabr` stuck in Phase 0 for 48 samples) and CHOAM blocking budget (`45` `budget` skips, `13.3%` share).
 - **Step 37 (`1399a9f`, live-verified):** Match #73 fixes — `wdem.py` busy-village `WBUSY` `DewCollector` boost (`n == 0` & `emptySlots > 0`), `econ_guard.py` + `build.py` Water-floor (`watn < 10`) turret/filler guard, `chbudget.py` + `choam.py` `crit_now` `CH_KEEP_SOL = 0` emergency block + `chstake.py` `max(sol_net, solari_carry)` exemption, `spicearb.py` harvester-recall `tfloor` cushion (`sol < 400`, `sol_net < -50`, `rem > 3d`), `bkcamp/phase.py` forward-base solo `0 -> 1` floor (`550k` when `Pm >= 1.5 * Da` & `dist(stg, be) <= 300`), and `shipbrain/abilities.py` Phase-0 `gfar > 0.35 * P` forward Airfield/relay bias.
   - **Match #74 (`corrino-fev`, `1399a9f`, random seed, `20261227-194821-b5e65011-482a4baa19.log`):** Loss — Fremen Hegemony at `g=6,446` (`HEALTH OK`, 0 invalid rows). Step 37 verified PASS on Water (`water=12` vs `4`), **`0` CHOAM `path` skips** (vs `29`), Economy stopped, `15` structs (`8/9` Annexes), `afocus why=nocand` (`4x`), `0` worm deaths, only `11` removals, `0` diplomacy consistency faults, `0` `bstall`. Exposed rapid `deny <-> intervene <-> disrupt` oscillation (`13` level flips `48m–98m`, dropping `intervene -> disrupt` within 1 min on `80m/86m/90m/97m`, leaving only `7` ticks in `intervene` and `0` phase changes).
-- **Build checks.** Both boots passed `bcheck` with 728 functions, 581,168 ops and
-  0 issues. All 244 modules passed the size check. Name and test policy checks and all
+- **Step 38 (offline only).** In Match #74, the Governor forecast skipped the vote check for
+  non-mod seats. At council 7 Fremen had a 400 Influence cap and no vote income against 808
+  combined usable votes. The AI now assesses all challengers before choosing objectives,
+  keeps ballot denial during military intervention, and checks surplus bids for feasibility.
+  The Ecaz and Fremen base retries at g5200 and g5850 followed expired cooldowns. Both
+  returned to village pressure within 40 seconds. Retries now check arrival supply and partner
+  power. In a future match, check `vplan res=unreachable`, uninterrupted village
+  captures and whether new footholds reopen assaults. Watch for split votes and late retries.
+- **Build checks.** Both boots passed `bcheck` with 0 issues for the default build
+  (729 functions, 581,855 ops) and `corrino-fev` (869 functions, 589,404 ops).
+  All 244 modules passed the size check. Name and test policy checks and all
   log schema, downcast, and emitted section tests passed. Pinned game build
   `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**

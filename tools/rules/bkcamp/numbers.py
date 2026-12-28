@@ -44,6 +44,60 @@ def _flux(fb, b, cx, a, sc, mxm, fids, ffrm, fto, fmore):
     fb.label(u + 'd')
 
 
+def _combat_army(fb, b, cx, a, be, skip):
+    """Same exclusions for a live campaign and a prospective retry."""
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=skip)
+    _is_assassin(fb, b, cx, a, skip)
+    ground = _uid('mafg')
+    fb.op('JFalse', cond=b.call('ent.Unit.isFrigate', a), offset=ground)
+    can_hit_target(fb, b, cx, a, be, skip)
+    fb.label(ground)
+
+
+def _partner_loop(fb, b, cx, st, fac, ld, be, t, loop, done):
+    """Next living partner with a fresh power post for this exact base."""
+    ppt = _global_map(fb, b, cx, bks.P_POST_T)
+    fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=fs, offset=done)
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head(loop)
+    fb.op('JSGte', a=i, b=b.field(fs, 'length'), offset=done)
+    x = b.cast(b.call('hl.types.ArrayObj.getDyn', fs, i), 'ent.Faction')
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=x, offset=loop)
+    fb.op('JEq', a=x, b=fac, offset=loop)
+    fb.op('JEq', a=x, b=ld, offset=loop)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset=loop)
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset=loop)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, x, ld), offset=loop)
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(x)), b=fb.dyn(be), offset=loop)
+    age = _age(fb, b, cx, ppt, x, t, loop)
+    fb.op('JSLt', a=age, b=b.const('f64', 0), offset=loop)
+    fb.op('JSGt', a=age, b=b.const('f64', BC_D_FRESH), offset=loop)
+    return x
+
+
+def emit_press_retry(fb, b, cx, helpers, st, fac, ld, be, t, retry, blocked):
+    """After zero reach, check for a possible arrival without claiming armies or publishing a route.
+    The campaign still prices actual available power, defense and muster before dispatch."""
+    u = _uid('vpre')
+    x = _partner_loop(fb, b, cx, st, fac, ld, be, t, u + 'p', u + 'own')
+    pm = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), x, u + 'p')
+    fb.op('JSGt', a=pm, b=b.const('f64', 0), offset=retry)
+    fb.op('JAlways', offset=u + 'p')
+    fb.label(u + 'own')
+    arr, n = _my_armies(fb, b, fac, blocked)
+    a = _army_loop(fb, b, arr, n, fb.reg(cx.t('i32')), u + 'a', blocked)
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset=u + 'a')
+    _combat_army(fb, b, cx, a, be, u + 'a')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=u + 'a')
+    ok = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=ok, fun=helpers['press_reach'], arg0=a, arg1=be)
+    fb.op('JTrue', cond=ok, offset=retry)
+    fb.op('JAlways', offset=u + 'a')
+
+
 def _emit_numbers(c):
     """The numbers: the shared defense reading D, member power P and mustered M, the strongest member's M."""
     (b, bcsg, be, cx, fac, fb, free, helpers, ld, pw, st, t, zero,) = _take(c, 'b bcsg be cx fac fb free helpers ld pw st t zero')
@@ -190,12 +244,7 @@ def _emit_numbers(c):
     ao = b.call('ent.Entity.get_owner', a)
     fb.op('JNull', reg=ao, offset='ma')
     fb.op('JEq', a=ao, b=ld, offset='ma')
-    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='ma')
-    _is_assassin(fb, b, cx, a, 'ma')
-    u_fg = _uid('mafg')
-    fb.op('JFalse', cond=b.call('ent.Unit.isFrigate', a), offset=u_fg)
-    can_hit_target(fb, b, cx, a, be, 'ma')
-    fb.label(u_fg)
+    _combat_army(fb, b, cx, a, be, 'ma')
     fb.op('JEq', a=ao, b=fac, offset='mcount')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ao), offset='ma')  # not a partner of ours
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, ao, ld), offset='ma')
@@ -498,23 +547,8 @@ def _emit_numbers(c):
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.GF_POST), fb.dyn(fac), fb.dyn(xgf))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.P_POST_T), fb.dyn(fac), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(fac), fb.dyn(be))
-    ppost, ppt, ppq = _global_map(fb, b, cx, bks.P_POST), _global_map(fb, b, cx, bks.P_POST_T), fb.reg(cx.t('f64'))
-    pfs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=pfs, offset='pq_d')
-    pfk = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=pfk, src=b.const('i32', 0))
-    b.loop_head('pql')
-    fb.op('JSGte', a=pfk, b=b.field(pfs, 'length'), offset='pq_d')
-    pfx = b.cast(b.call('hl.types.ArrayObj.getDyn', pfs, pfk), 'ent.Faction')
-    fb.op('Incr', dst=pfk)
-    fb.op('JNull', reg=pfx, offset='pql')
-    fb.op('JEq', a=pfx, b=fac, offset='pql')
-    fb.op('JEq', a=pfx, b=ld, offset='pql')
-    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, pfx), offset='pql')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, pfx, ld), offset='pql')
-    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(pfx)), b=fb.dyn(be), offset='pql')
-    _age(fb, b, cx, ppt, pfx, t, 'pql', dst=ppq)
-    fb.op('JSGt', a=ppq, b=b.const('f64', BC_D_FRESH), offset='pql')
+    ppost, ppq = _global_map(fb, b, cx, bks.P_POST), fb.reg(cx.t('f64'))
+    pfx = _partner_loop(fb, b, cx, st, fac, ld, be, t, 'pql', 'pq_d')
     pfv = b.call('haxe.ds.ObjectMap.get', ppost, fb.dyn(pfx))
     fb.op('JNull', reg=pfv, offset='pql')
     fb.op('SafeCast', dst=ppq, src=pfv)

@@ -14,6 +14,7 @@ Pure bytecode-emission helpers shared by `rules/victory.py`:
   whenever `(thr, trl, pro, V_TGT2)` changes under the same decision ID (`did`)."""
 from rules.common import *  # noqa: F401,F403  bytecode & map helpers
 from rules import bkstate as bks
+from rules.bkcamp.numbers import emit_press_retry
 from rules.bkstate import DAY, ETA_MAX
 from rules.thresholds import CH_FINISH, CH_NONE, CONTEST_SPD, KILL_DAYS_DIV, RES_SOLARI, SPARE_FRESH
 from rules.vproact import PROACTIVE_DMG_HOLD_HP, PROACTIVE_KEEP, PROACTIVE_KEEP_DMG, _own_combat_count
@@ -55,18 +56,19 @@ def _emit_ally_defer(fb, b, cx, tdl, c2_eta, defer_lbl):
     fb.label(u + 'ok')
 
 
-def emit_press_reach_gate(fb, b, cx, fac, be, rl, clo, liv, rcr, lr, t, ob,
+def emit_press_reach_gate(fb, b, cx, helpers, st, fac, ld, be, rl, clo, liv, rcr, lr, t, ob, reason,
                           vk_unr_b, vk_unr_t, vp_unr_t, vp_unr_cd, vp_dmg, rej_lbl):
     """Hegemony `press` reach gate: drop to `disrupt` (lvl 1) only after continuous true zero-reach (`REACH_ZERO_S`,
-    `rcr <= 0`, `Pm <= 0`, not defending home) for `vp_unr_t` s, with `vp_unr_cd` cooldown on the same undamaged base."""
+    `rcr <= 0`, `Pm <= 0`, not defending home) for `vp_unr_t` s. Once posts stop, retry the same
+    undamaged base only if a new arrival is possible. A first visit has no rejection to validate."""
     u = _uid('vpr')
     _ne(fb, b, rl, 'heg', u + 'rok')
     fb.op('JTrue', cond=clo, offset=u + 'rok')
     fb.op('JTrue', cond=liv, offset=u + 'rok')
     fb.op('JNull', reg=be, offset=u + 'rok')
     unrb, unrt = _global_map(fb, b, cx, vk_unr_b), _global_map(fb, b, cx, vk_unr_t)
-    fb.op('JSLt', a=rcr, b=b.const('f64', 0), offset=u + 'unk')
     fb.op('JSGt', a=rcr, b=b.const('f64', 0), offset=u + 'clr')
+    fb.op('JSLt', a=rcr, b=b.const('f64', 0), offset=u + 'unk')
     fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(fac)),
           b=fb.dyn(be), offset=u + 'rs')
     _age(fb, b, cx, _global_map(fb, b, cx, bks.P_POST_T), fac, t, u + 'rs', dst=ob)
@@ -79,15 +81,22 @@ def emit_press_reach_gate(fb, b, cx, fac, be, rl, clo, liv, rcr, lr, t, ob,
     fb.op('JTrue', cond=hdef, offset=u + 'rok')
     _age(fb, b, cx, _global_map(fb, b, cx, bks.REACH_ZERO_S), fac, t, u + 'rok', dst=ob)
     fb.op('JSLt', a=ob, b=b.const('f64', vp_unr_t), offset=u + 'rok')
-    b.call('haxe.ds.ObjectMap.set', unrb, fb.dyn(fac), fb.dyn(be))
-    b.call('haxe.ds.ObjectMap.set', unrt, fb.dyn(fac), fb.dyn(t))
-    fb.op('JAlways', offset=rej_lbl)
+    # Re-reading the last zero post during disruption must not restart the retry clock.
+    fb.op('JEq', a=b.call('haxe.ds.ObjectMap.get', unrb, fb.dyn(fac)), b=fb.dyn(be), offset=u + 'deny')
+    fb.op('JAlways', offset=u + 'stamp')
     fb.label(u + 'unk')
     fb.op('JSLte', a=lr, b=_ratio(fb, b, vp_dmg), offset=u + 'clr')
     fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', unrb, fb.dyn(fac)), b=fb.dyn(be), offset=u + 'clr')
     _age(fb, b, cx, unrt, fac, t, u + 'clr', dst=ob)
     fb.op('JSLt', a=ob, b=b.const('f64', 0), offset=u + 'clr')
-    fb.op('JSLt', a=ob, b=b.const('f64', vp_unr_cd), offset=rej_lbl)
+    fb.op('JSLt', a=ob, b=b.const('f64', vp_unr_cd), offset=u + 'deny')
+    emit_press_retry(fb, b, cx, helpers, st, fac, ld, be, t, u + 'clr', u + 'stamp')
+    fb.label(u + 'stamp')
+    b.call('haxe.ds.ObjectMap.set', unrb, fb.dyn(fac), fb.dyn(be))
+    b.call('haxe.ds.ObjectMap.set', unrt, fb.dyn(fac), fb.dyn(t))
+    fb.label(u + 'deny')
+    fb.op('Mov', dst=reason, src=fb.string('unreachable'))
+    fb.op('JAlways', offset=rej_lbl)
     fb.label(u + 'clr')
     b.call('haxe.ds.ObjectMap.remove', unrb, fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', unrt, fb.dyn(fac))

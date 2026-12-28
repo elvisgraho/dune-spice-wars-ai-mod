@@ -264,8 +264,8 @@ def emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor):
     fb.label(isgov)
     fb.op('Mov', dst=gel, src=one)
     fb.op('Mov', dst=gsc, src=ps)
-    # the Governor charter is one this faction can bid for itself (the surplus pays its investment, `emit_surplus_invest` doc)
-    fb.op('JFalse', cond=b.call(RM + 'isEligible', res, x, e), offset=loop)
+    # The public estimate already checked eligibility and votes. Surplus must not revive a rejected bid.
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CN_FINISH), fb.dyn(x)), offset=loop)
     fb.op('JEq', a=b.call(RM + 'getCharterOwner', res, b.cast(eid, 'String')), b=x, offset=loop)  # it holds it: `hold`
     fb.op('Mov', dst=gxel, src=one)
     fb.op('Mov', dst=gkrow, src=e)

@@ -127,9 +127,9 @@ VK_FLOOR = 'vkfl'    # faction -> the kill days (`raw`) its running intervene wa
 #                      paused and fell back to phase 1 each time. Cleared when the response is intervene again or the incumbent is none (another leader)
 VK_FLOORL = 'vkfll'  # faction -> the days to the next strike (`lnd`) its running intervene was REJECTED on (the pressure test's floor, as VK_FLOOR is the kill's)
 VK_UNR_B = 'vkub'    # faction -> base entity last rejected from `mode=press` for sustained Phase-0 zero reach (`rcr == 0`)
-VK_UNR_T = 'vkut'    # faction -> game time of that unreachable `press` rejection (cooldown `VP_PRESS_UNREACH_CD`)
+VK_UNR_T = 'vkut'    # faction -> game time of the last failed reach check against VK_UNR_B
 VP_PRESS_UNREACH_T = 30.0    # s: continuous Phase-0 true zero-reach (`REACH_ZERO_S`) before `mode=press` drops to `disrupt`
-VP_PRESS_UNREACH_CD = 300.0  # s: cooldown before re-probing `mode=press` on the same undamaged unreachable base
+VP_PRESS_UNREACH_CD = bks.REACH_FRESH  # after the last post expires, check for a new route once per reach window
 # VK_EJ / VK_ET / VK_EH / VK_EO / VK_ER are defined in rules/vplan_eval.py (keyed by opponent + route)
 VK_SC = 'vksc'       # faction -> commit time of the latest strike on the campaign base it saw (map `bcsk`)
 VK_SH = 'vksh'       # faction -> the base's life ratio at that commit
@@ -925,7 +925,7 @@ def build_victory_tick(cx, helpers):
     fb.op('SDiv', dst=xs, a=need, b=raw)
     fb.op('Mul', dst=xs, a=xs, b=lnd)  # the days the next strike needs, with the plan's own factor
     fb.op('JSGt', a=xs, b=elr, offset='v_rjt')
-    emit_press_reach_gate(fb, b, cx, fac, be, rl, clo, liv, rcr, lr, t, ob,
+    emit_press_reach_gate(fb, b, cx, helpers, st, fac, cur, be, rl, clo, liv, rcr, lr, t, ob, nrk,
                           VK_UNR_B, VK_UNR_T, VP_PRESS_UNREACH_T, VP_PRESS_UNREACH_CD, VP_DAMAGED, 'v_rjt')
     fb.op('Sub', dst=xs, a=elr, b=xs)
     fb.op('Mul', dst=xs, a=xs, b=b.const('f64', DAY))

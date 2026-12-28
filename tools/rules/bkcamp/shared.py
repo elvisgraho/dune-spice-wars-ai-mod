@@ -392,11 +392,12 @@ def _detour(fb, b, cx, e, bb, leg):
     return dtr
 
 
-def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False):
+def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False, remember_route=True):
     """aimod_agate_*(army, base) -> bool: arrival supply/life projection emitted once per flag set (`_arrive_gate` calls it).
     Projects supply after off-land leg (`SUP_U`/u) + ring fight (`BC_ARR_FIGHT_S`, 0 under Supply Drop) against `BC_DEP_LIFE`
     (`BC_ARR_LIFE_DMG` on damaged main base). `route`: uses screened/plain zone-route walk (`bcsrk`). `march`: in-transit pull
-    only when walk runs dry past life floor while nearer home than ring. `full`/`idle`: max-supply reach test for `Pm`/`gfar`."""
+    only when walk runs dry past life floor while nearer home than ring. `full`/`idle`: max-supply reach test for `Pm`/`gfar`.
+    A prospective target must not change the route selected for an army's current orders."""
     fb = FB(cx, [cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     a, be, refill, ok = 0, 1, 'no', 'yes'  # the arguments' registers; the labels the body jumps to
@@ -579,16 +580,16 @@ def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False
         fb.op('JSLt', a=fc, b=lf, offset=faill)
 
     if route:
-        one, zero_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-        fb.op('Mov', dst=one, src=b.const('f64', 1))
-        fb.op('Mov', dst=zero_, src=b.const('f64', 0))
-        scr_m = _global_map(fb, b, cx, 'bcsrk')
+        if remember_route:
+            scr_m = _global_map(fb, b, cx, 'bcsrk')
         attempt(helpers['rlenws'], u + 'k1', u + 'f1', 'a')
-        fb.label(u + 'k1')
-        b.call('haxe.ds.ObjectMap.set', scr_m, fb.dyn(a), fb.dyn(one))
+        fb.label(u + 'k1')  # also reached by falling through the dry-walk life check
+        if remember_route:
+            b.call('haxe.ds.ObjectMap.set', scr_m, fb.dyn(a), fb.dyn(b.const('f64', 1)))
         fb.op('JAlways', offset=ok)
         fb.label(u + 'f1')
-        b.call('haxe.ds.ObjectMap.set', scr_m, fb.dyn(a), fb.dyn(zero_))
+        if remember_route:
+            b.call('haxe.ds.ObjectMap.set', scr_m, fb.dyn(a), fb.dyn(b.const('f64', 0)))
         attempt(helpers['rlenw'], ok, refill, 'b')
     else:
         attempt(None, ok, refill, 'a')
