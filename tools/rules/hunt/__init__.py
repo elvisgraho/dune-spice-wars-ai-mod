@@ -8,7 +8,9 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_partner, _bk_target, _capture_record, _claimed, _rallying
 from rules.crumbs import _crumb_begin, _crumb_end
-from rules.hunt.support import HUNT_FC_T, _log_hunt, _near_base, contest_eta, contest_walk, contest_window, winning_annex
+from rules.hunt.support import (
+    HUNT_FC_T, _log_hunt, _near_base, contest_eta, contest_walk, contest_window, find_target, target_member, winning_annex,
+)
 from rules.hunt.running import _emit_running
 
 # Contest stake tie-breaks (x CONTEST_W): keep max pillage (0.5 + 0.25 + 0.12 + 0.05 = 0.92) < min capture (1.0)
@@ -66,7 +68,6 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     drop_dist_r = _ratio(fb, b, HUNT_DROP_BONUS / SUP_U)
     gather_r = b.const('f64', GATHER_R)
     kill = _ratio(fb, b, KILL)
-    kill_x = _ratio(fb, b, KILL / ENTER)  # need (= ENTER x threat / terrain) x this = KILL x threat / terrain
     dfs = fb.reg(cx.t('ent.Structure'))  # our besieged structure (defensive posture), else null
     tc, tm, q, tv = (fb.reg(cx.t('f64')) for _ in range(4))  # enemy / own turret cover, scratch, scratch
     no_ent = fb.reg(cx.t('ent.Entity'))
@@ -98,7 +99,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     i, j, k = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     p, h, m, need, sd, sdx, tf = (fb.reg(cx.t('f64')) for _ in range(7))
     cnt, war, vis, home, nn = (fb.reg(cx.t('i32')) for _ in range(5))
-    ok, losing, neu = fb.reg(cx.t('bool')), fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    ok, losing = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     ourdd = fb.reg(cx.t('bool'))  # one of the hunt's armies stands in a deep desert zone (abort pass)
     ent_r = fb.reg(cx.t('ent.Entity'))
     first = fb.reg(cx.t('ent.Entity'))
@@ -229,7 +230,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
         fb=fb, first=first, found=found, free=free, gap=gap, givemap=givemap, h=h, hat=hat,
         hax=hax, hay=hay, helpers=helpers, home=home, home_exit=home_exit, hunt_r=hunt_r, i=i,
         idx=idx, j=j, k=k, kill=kill, land=land, lastmap=lastmap, leash=leash, local=local,
-        losing=losing, m=m, need=need, neu=neu, neutral=neutral, nn=nn, no_ent=no_ent,
+        losing=losing, m=m, need=need, neutral=neutral, nn=nn, no_ent=no_ent,
         no_orders=no_orders, objmap=objmap, ok=ok, one=one, orders=orders, ourdd=ourdd, p=p,
         pd_map=pd_map, pf=pf, pp=pp, pp_map=pp_map, prog=prog, pt_map=pt_map, pw=pw, q=q, rdf=rdf,
         rpf=rpf, rtf=rtf, sd=sd, sdx=sdx, short=short, sieged=sieged, state=state,
@@ -250,6 +251,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('gapok')
     best_h, best_m, best_s = b.const('f64', 0), b.const('f64', 0), b.const('f64', 0)
     best_d, best_sd = b.const('f64', 0), b.const('f64', 0)
+    hs = b.const('f64', 0)  # terrain-adjusted enemy strength used for both ranking and dispatch
     responders, best_pool = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('hl.types.ArrayObj'))
     fastest, best_fast = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('ent.Army'))
     fb.op('Mov', dst=best_pool, src=my_armies)
@@ -258,6 +260,8 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Null', dst=best)
     best_pf = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=best_pf)
+    primary = fb.reg(cx.t('ent.Army'))
+    fb.op('Null', dst=primary)
     anc, best_anc, prey = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=best_anc)
     # capture guard: our captures in Action that the forecast says we lose (gcaps: their targets)
@@ -517,12 +521,15 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Mov', dst=responders, src=my_armies)
     fb.op('Mov', dst=cutoff, src=big)
     fb.op('Bool', dst=can_ride, value=False)
+    # Turrets can hold a village, but cannot follow a chase. Count only mobile power
+    # for moving prey, as the final force selection does.
+    fb.op('Mov', dst=tm, src=zero)
     fb.op('JNotEq', a=mode, b=one, offset='cvis_d')
     fb.op('Mov', dst=c_vis, src=b.call('ent.Faction.isInVisibleCell', fac, anc))
     contest_window(fb, b, cx, fac, v, t, c_rem, cutoff, can_ride)
     fb.op('Mov', dst=responders, src=_new_array(fb, b, cx))
-    fb.label('cvis_d')
     cover_at(tm, anc, anc, True)
+    fb.label('cvis_d')
     fb.op('Mov', dst=m, src=tm)  # our turrets there fight with us
     fb.op('Mov', dst=dmin, src=big)
     y = _army_loop(fb, b, my_armies, mlen, j, 'mloop', 'mdone2')
@@ -593,10 +600,6 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JAlways', offset='cs_log')
     fb.label('lt_diag_d')
     threat_at(h, anc, dmin)
-    threat_at(p, prey, dmin)  # the abort pass looks at the group
-    fb.op('JSGte', a=h, b=p, offset='hmax')
-    fb.op('Mov', dst=h, src=p)
-    fb.label('hmax')
     fb.op('JEq', a=mode, b=two, offset='hneuy')  # neutral prey: raiders busy elsewhere fight back too
     fb.op('JNotEq', a=mode, b=one, offset='hneu')
     fb.op('JNotNull', reg=pf, offset='hneu')  # contest of a raider siege: its raiders count
@@ -648,7 +651,10 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # from Rabnah, never moving towards it) set the floor 330-780k against rebels worth 75-280k: 8 `cfloor` rows, the
     # village occupied for the rest of the match (AI-POLICY §5c rebels). Armies within LOCAL are in h already, and
     # the abort pass judges the group with the same HUNT_FC_T forecast at its core.
-    fb.op('JNotEq', a=mode, b=one, offset='cfloor')
+    strength, chase_ratio = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=chase_ratio, src=enter)
+    fb.op('Mov', dst=strength, src=h)
+    fb.op('JNotEq', a=mode, b=one, offset='chase_gate')
     fb.op('Mov', dst=q, src=zero)
     fb.op('JNull', reg=pf, offset='cfraid')
     _fc_theirs(fb, b, cx, helpers, fac, prey, q, contest=True)
@@ -656,20 +662,22 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JSGte', a=q, b=h, offset='cfmax')
     fb.op('Mov', dst=q, src=h)
     fb.label('cfmax')
-    fb.op('SDiv', dst=q, a=q, b=tf)
-    fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, DEF_HOPE_IN))
+    fb.op('SDiv', dst=strength, a=q, b=tf)
+    fb.op('Mul', dst=q, a=strength, b=_ratio(fb, b, DEF_HOPE_IN))
     fb.op('Sub', dst=p, a=m, b=tm)  # armies alone
     fb.op('JSLt', a=p, b=q, offset='cs_floor')
-    fb.label('cfloor')
+    fb.op('JAlways', offset='score')
+    fb.label('chase_gate')
     # a chase while we defend, or under enemy turret cover: only when the prey is in contact and we have KILL x
     # (its threat + cover)
-    fb.op('JEq', a=mode, b=one, offset='score')
     fb.op('JTrue', cond=far, offset='restrict')
     fb.op('JNotNull', reg=dfs, offset='restrict')
     fb.op('JSLte', a=tc, b=zero, offset='score')
     fb.label('restrict')
     fb.op('JSGt', a=dmin, b=contact, offset='next')
-    fb.op('Mul', dst=q, a=need, b=kill_x)
+    fb.op('Mov', dst=chase_ratio, src=kill)
+    fb.op('SDiv', dst=q, a=h, b=tf)
+    fb.op('Mul', dst=q, a=q, b=kill)
     fb.op('JSLt', a=m, b=q, offset='next')
     fb.label('score')
     # score = threat / (distance of our nearest free army + DIST0)^2: the enemy in front of us first (linear distance
@@ -721,6 +729,37 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Add', dst=sc, a=sc, b=q)
     fb.label('scg')
     fb.op('JSLte', a=sc, b=best_s, offset='next')
+    # Only a chase that would take the lead needs the full reinforcement estimate.
+    # Reject it here if the available force cannot meet the eventual launch gate.
+    fb.op('JNotEq', a=mode, b=one, offset='size_chase')
+    # A siege without a target must not displace a usable choice or stop the search.
+    candidate = find_target(fb, b, cx, state, fac, pf, anc, pw)
+    fb.op('JNotNull', reg=candidate, offset='has_prey')
+    _log_hunt(fb, b, cx, helpers, fac, 'nogroup', None, anc, h, m, {'mode': mode})
+    fb.op('JAlways', offset='next')
+    fb.label('has_prey')
+    fb.op('Mov', dst=primary, src=candidate)
+    fb.op('JAlways', offset='pick')
+    fb.label('size_chase')
+    fb.op('JNull', reg=pf, offset='chase_size')
+    _fc_theirs(fb, b, cx, helpers, fac, prey, q, contest=True)
+    fb.op('JSLte', a=q, b=strength, offset='chase_home')
+    fb.op('Mov', dst=strength, src=q)
+    fb.label('chase_home')
+    # On enemy land include defenders known from earlier sightings.
+    fb.op('JNull', reg=pz, offset='chase_size')
+    fb.op('JNotEq', a=b.field(pz, 'owner'), b=pf, offset='chase_size')
+    hv = b.call('ent.Zone.getVillage', pz)
+    fb.op('JNull', reg=hv, offset='chase_size')
+    fb.op('Call2', dst=q, fun=owner_pw, arg0=fac, arg1=hv)
+    fb.op('JSLte', a=q, b=strength, offset='chase_size')
+    fb.op('Mov', dst=strength, src=q)
+    fb.label('chase_size')
+    fb.op('SDiv', dst=strength, a=strength, b=tf)
+    fb.op('Mul', dst=q, a=strength, b=chase_ratio)
+    fb.op('JSLt', a=m, b=q, offset='next')
+    fb.label('pick')
+    fb.op('Mov', dst=hs, src=strength)
     fb.op('Mov', dst=best_s, src=sc)
     fb.op('Mov', dst=best_d, src=dmin)
     fb.op('Mov', dst=best_h, src=h)
@@ -857,62 +896,16 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JNull', reg=best, offset='end')
     fb.op('Mov', dst=sd, src=best_sd)  # logged sd = the chosen anchor's
 
-    # target = group of the prey faction's armies around the anchor (the besieged village for a contest, else the
-    # prey; neutral hunt: the raiders there), the one nearest the anchor first: Engage walks every hunter to
-    # entities[0] and they fight nobody else on the way (a mixed group sent Harkonnen towards an Atreides stack past
-    # the Fremen prey). Vanilla checkStructures pattern; the group drops dead members and removes itself when
-    # empty; checkEngageOrder requires a Group target for ArmyFight
-    def member(lp, ok):
-        """Fall through to label `ok` if army x of loop `lp` belongs in the group, else jump back to `lp`. Fog of
-        war: only armies we see (an unseen one can't be targeted)."""
-        fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', x, fac), offset=lp)
-        xo = b.call('ent.Entity.get_owner', x)
-        fb.op('JNotNull', reg=xo, offset=f'{lp}own')
-        fb.op('JEq', a=best_mode, b=two, offset=f'{lp}rd')
-        fb.op('JNotEq', a=best_mode, b=one, offset=lp)
-        fb.op('JNotNull', reg=best_pf, offset=lp)  # contest of a raider siege (no besieging faction): its raiders
-        fb.label(f'{lp}rd')
-        fb.op('JNull', reg=b.field(x, 'raid'), offset=lp)
-        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, best_anc), b=local, offset=lp)
-        fb.op('JAlways', offset=ok)
-        fb.label(f'{lp}own')
-        fb.op('JEq', a=xo, b=fac, offset=lp)
-        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, best_anc), b=local, offset=lp)
-        fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, xo), offset=lp)
-        # no prey faction (raider-siege contest, neutral hunt): raiders only. A Fremen F_Harvester 201 from
-        # Atreides' Qartnah joined a raider contest, outlived the raiders and was chased (H 0) to a `supply` abort, twice
-        fb.op('JNull', reg=best_pf, offset=lp)
-        fb.op('JNotEq', a=xo, b=best_pf, offset=lp)
-        fb.label(ok)
-    nx = fb.reg(cx.t('ent.Army'))
-    fb.op('Null', dst=nx)
-    nd = b.const('f64', 1 << 30)
-    x = _army_loop(fb, b, armies, alen, j, 'grp1', 'grp1done')
-    member('grp1', 'g1ok')
-    dx_ = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=dx_, src=b.call('ent.Entity.getDistTo', x, best_anc))
-    # an armed member first: Atreides walked 7 armies past a 155k escort to a 0-power F_Harvester 110 from it
-    gpw = fb.reg(cx.t('f64'))
-    fb.op('Call1', dst=gpw, fun=pw, arg0=x)
-    fb.op('JSGt', a=gpw, b=b.const('f64', 0), offset='g1arm')
-    fb.op('Add', dst=dx_, a=dx_, b=b.const('f64', 1 << 20))
-    fb.label('g1arm')
-    fb.op('JSGte', a=dx_, b=nd, offset='grp1')
-    fb.op('Mov', dst=nd, src=dx_)
-    fb.op('Mov', dst=nx, src=x)
-    fb.op('JAlways', offset='grp1')
-    fb.label('grp1done')
-    fb.op('JNotNull', reg=nx, offset='grp1ok')
-    # siege state but no besieger in reach: logged, an `objective` abort may have released a chase for this (Fremen
-    # 41:36 for a raider siege of Harkonnen's O-ram, Smugglers 50:33 Tal-ras: no contest followed either)
-    _log_hunt(fb, b, cx, helpers, fac, 'nogroup', None, best_anc, best_h, best_m, {'mode': best_mode})
-    fb.op('JAlways', offset='end')
-    fb.label('grp1ok')
+    # Contests already found their first visible target before taking the lead.
+    fb.op('JEq', a=best_mode, b=one, offset='group_ready')
+    fb.op('Mov', dst=primary, src=find_target(fb, b, cx, state, fac, best_pf, best_anc, pw))
+    fb.op('JNull', reg=primary, offset='end')
+    fb.label('group_ready')
     garr = _new_array(fb, b, cx)
-    b.call('hl.types.ArrayObj.push', garr, fb.dyn(nx))
+    b.call('hl.types.ArrayObj.push', garr, fb.dyn(primary))
     x = _army_loop(fb, b, armies, alen, j, 'grp', 'grpdone')
-    member('grp', 'gpush')
-    fb.op('JEq', a=x, b=nx, offset='grp')
+    fb.op('JEq', a=x, b=primary, offset='grp')
+    target_member(fb, b, cx, state, fac, best_pf, best_anc, x, 'grp')
     b.call('hl.types.ArrayObj.push', garr, fb.dyn(x))
     fb.op('JAlways', offset='grp')
     fb.label('grpdone')
@@ -958,32 +951,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # the forecast's their side at the prey, common._fc_theirs): enemy armies free to come within REACT_R's walk
     # raise the force. Contests
     # (mode 1) take armies until HUNT_TO whatever the count, every free army in reach if short (policy §5a goal 2)
-    hs, tfb, goal, gate, mt, dq = (fb.reg(cx.t('f64')) for _ in range(6))
-    fb.op('Mov', dst=hs, src=best_h)
-    fb.op('Mov', dst=dq, src=zero)
-    fb.op('JNull', reg=best_pf, offset='hs_raid')  # raiders only: their side is h (see the contest floor above)
-    _fc_theirs(fb, b, cx, helpers, fac, best, dq, contest=True)  # a structure here is a contested village (review)
-    fb.label('hs_raid')
-    fb.op('JSGte', a=hs, b=dq, offset='hs_ok')
-    fb.op('Mov', dst=hs, src=dq)
-    fb.label('hs_ok')
-    # prey on its own faction's land (not a contest): the owner's unseen armies count as we know them
-    # (aimod_owner_pw at that zone's village; fog: Smugglers lost 3 of 4 / 98% on harvester hunts in Fremen land at
-    # est 355-520k vs 40-49k, the defenders out of sight)
-    fb.op('JEq', a=best_mode, b=one, offset='ho_d')
-    hpo = b.call('ent.Entity.get_owner', best_anc)
-    fb.op('JNull', reg=hpo, offset='ho_d')
-    hz = b.call('ent.Entity.get_zone', best_anc)
-    fb.op('JNull', reg=hz, offset='ho_d')
-    fb.op('JNotEq', a=b.field(hz, 'owner'), b=hpo, offset='ho_d')
-    hv = b.call('ent.Zone.getVillage', hz)
-    fb.op('JNull', reg=hv, offset='ho_d')
-    fb.op('Call2', dst=dq, fun=owner_pw, arg0=fac, arg1=hv)
-    fb.op('JSLte', a=dq, b=hs, offset='ho_d')
-    fb.op('Mov', dst=hs, src=dq)
-    fb.label('ho_d')
-    fb.op('Call2', dst=tfb, fun=terrain, arg0=fac, arg1=b.call('ent.Entity.get_zone', best_anc))
-    fb.op('SDiv', dst=hs, a=hs, b=tfb)
+    goal, gate, mt, dq = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mul', dst=goal, a=hs, b=_ratio(fb, b, HUNT_TO))
     fb.op('Mul', dst=gate, a=hs, b=enter)
     # restricted start (far, defending, under enemy cover; not a contest): KILL for both
@@ -999,7 +967,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Mov', dst=cap, src=b.field(garr, 'length'))
     fb.op('Mul', dst=cap, a=cap, b=b.const('i32', HUNT_CAP))
     fb.op('Add', dst=cap, a=cap, b=one)
-    # armies alone fill goal and gate, every mode (the evaluation still counts our cover): main-base guns x3 filled
+    # armies alone fill goal and gate, every mode: main-base guns x3 filled
     # both before one army was added, so Harkonnen sent single armies at 58k Rebels by Fonval (order balance 0.01
     # for 40 s); the prey doesn't stay under our guns, the hunt follows it
     fb.op('Mov', dst=mt, src=zero)

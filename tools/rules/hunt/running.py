@@ -7,7 +7,9 @@ returned to the new-hunt pass. Runtime labels may jump to that later pass.
 from rules import bkstate as bks
 from rules.commands import _move_to, _order_change, _safe_pos, _take_army
 from rules.common import *  # noqa: F401,F403
-from rules.hunt.support import HUNT_FC_T, _log_hunt, _near_base, advancing_occupation, contest_eta, contest_window, winning_annex
+from rules.hunt.support import (
+    HUNT_FC_T, _log_hunt, _near_base, advancing_occupation, contest_eta, contest_window, find_target, winning_annex,
+)
 from rules.microflee import skip_withdrawing
 
 
@@ -16,7 +18,7 @@ def _emit_running(
     _trip_supok, abort, b, besieger, big, close, cnt, conmap, contact, contest_r, core, cover_at, cx,
     defend, dfs, drift_r, ent_r, enter, eta_fn, fac, fb, first, found, free, gap, givemap, h, hat,
     hax, hay, helpers, home, home_exit, hunt_r, i, idx, j, k, kill, land, lastmap, leash, local,
-    losing, m, need, neu, neutral, nn, no_ent, no_orders, objmap, ok, one, orders, ourdd, p,
+    losing, m, need, neutral, nn, no_ent, no_orders, objmap, ok, one, orders, ourdd, p,
     pd_map, pf, pp, pp_map, prog, pt_map, pw, q, rdf, rpf, rtf, sd, sdx, short, sieged, state,
     one_f, t, tc, terrain, tf, threat_at, tm, tv, ve, villages, vis, vlen, void,
     war, zero, zi,
@@ -42,7 +44,8 @@ def _emit_running(
     g = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'logic.ai.AIEntityGroup', 'ab_nolog')
     fb.op('Mov', dst=ent_r, src=g)
     fb.op('Mov', dst=first, src=g)
-    fb.op('Mov', dst=core, src=g)
+    fb.op('Null', dst=core)
+    fb.op('Mov', dst=need, src=big)
     for r in (h, m, pp):
         fb.op('Mov', dst=r, src=zero)
     for r in (cnt, war, vis, home, nn):
@@ -50,7 +53,8 @@ def _emit_running(
     fb.op('Mov', dst=sd, src=big)
     fb.op('Mov', dst=tc, src=zero)
     fb.op('JTrue', cond=b.field(g, 'removed'), offset='ab_gone')
-    # members: alive / at war with us / visible / on their owner's own zone
+    # Establish the core first. A runner that leaves the group must not keep it
+    # visible, count as an enemy at war, or prevent a home-territory retreat.
     mem = b.field(g, 'entities')
     fb.op('JNull', reg=mem, offset='ab_gone')
     mn = b.field(mem, 'length')
@@ -61,41 +65,18 @@ def _emit_running(
     fb.op('Incr', dst=j)
     fb.op('JNull', reg=e, offset='mem')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', e), offset='mem')
-    fb.op('Bool', dst=neu, value=False)
-    eo = b.call('ent.Entity.get_owner', e)
-    fb.op('JNotNull', reg=eo, offset='mown')
-    fb.op('JNull', reg=fb.get(e, 'raid'), offset='mem')  # a neutral raider (neutral hunt): hostile, no home
-    fb.op('Bool', dst=neu, value=True)
-    fb.op('Add', dst=nn, a=nn, b=one)
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', e), offset='mown')
+    fb.op('JNull', reg=fb.get(e, 'raid'), offset='mem')
     fb.label('mown')
-    fb.op('Add', dst=cnt, a=cnt, b=one)
-    fb.op('Call1', dst=p, fun=pw, arg0=b.cast(e, 'ent.Army'))
-    fb.op('Add', dst=pp, a=pp, b=p)
-    fb.op('Mov', dst=first, src=e)
     fb.op('Call2', dst=sdx, fun=land, arg0=fac, arg1=e)
-    fb.op('JSGte', a=sdx, b=sd, offset='nomin')
+    fb.op('JNull', reg=core, offset='set_core')
+    fb.op('JSGte', a=sdx, b=sd, offset='mem')
+    fb.label('set_core')
     fb.op('Mov', dst=sd, src=sdx)
     fb.op('Mov', dst=core, src=e)
-    fb.label('nomin')
-    fb.op('JTrue', cond=neu, offset='mwar')
-    fb.op('JEq', a=eo, b=fac, offset='nowar')  # areAtWar(us, us) logs a vanilla warning per call
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, eo), offset='nowar')
-    fb.label('mwar')
-    fb.op('Add', dst=war, a=war, b=one)
-    fb.label('nowar')
-    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', e, fac), offset='novis')
-    fb.op('Add', dst=vis, a=vis, b=one)
-    fb.label('novis')
-    fb.op('JTrue', cond=neu, offset='mem')
-    z = b.call('ent.Entity.get_zone', e)
-    fb.op('JNull', reg=z, offset='mem')
-    fb.op('JNotEq', a=b.field(z, 'owner'), b=eo, offset='mem')
-    fb.op('Add', dst=home, a=home, b=one)
     fb.op('JAlways', offset='mem')
     fb.label('mdone')
-    # the group is judged at its core (the member nearest our land, sd), not at its centroid: a member walking home
-    # dragged the centroid under its own base's guns and aborted a winning hunt as `weak`. Members more than LOCAL
-    # from the core have split off: they leave the group, so the order's target (centroid) stays on the prey
+    fb.op('JNull', reg=core, offset='ab_gone')
     fb.op('Mov', dst=first, src=core)
     fb.op('Mov', dst=ent_r, src=core)
     fb.op('Mov', dst=j, src=mn)
@@ -103,69 +84,85 @@ def _emit_running(
     fb.op('JSLte', a=j, b=zi, offset='pdone')
     fb.op('Sub', dst=j, a=j, b=one)
     pe = b.as_a(b.call('hl.types.ArrayObj.getDyn', mem, j), 'ent.Entity', 'prune')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', pe, core), b=local, offset='prune')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', pe, core), b=local, offset='retained')
     b.call('hl.types.ArrayObj.remove', mem, fb.dyn(pe))
+    fb.op('JAlways', offset='prune')
+    fb.label('retained')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', pe), offset='prune')
+    eo = b.call('ent.Entity.get_owner', pe)
+    fb.op('JNotNull', reg=eo, offset='owned_member')
+    fb.op('JNull', reg=fb.get(pe, 'raid'), offset='prune')
+    fb.op('Incr', dst=nn)
+    fb.op('JAlways', offset='mwar')
+    fb.label('owned_member')
+    fb.op('JEq', a=eo, b=fac, offset='nowar')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, eo), offset='nowar')
+    fb.label('mwar')
+    fb.op('Incr', dst=war)
+    fb.label('nowar')
+    fb.op('Incr', dst=cnt)
     fb.op('Call1', dst=p, fun=pw, arg0=b.cast(pe, 'ent.Army'))
-    fb.op('Sub', dst=pp, a=pp, b=p)  # progress is measured on the members that stay
+    fb.op('Add', dst=pp, a=pp, b=p)
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', pe, fac), offset='novis')
+    fb.op('Incr', dst=vis)
+    fb.label('novis')
+    fb.op('JNull', reg=eo, offset='prune')
+    z = b.call('ent.Entity.get_zone', pe)
+    fb.op('JNull', reg=z, offset='prune')
+    fb.op('JNotEq', a=b.field(z, 'owner'), b=eo, offset='prune')
+    fb.op('Incr', dst=home)
     fb.op('JAlways', offset='prune')
     fb.label('pdone')
     # our side: power, nearest order army to the core, anyone short of supply for the way back
     units = b.field(o, 'units')
     fb.op('JNull', reg=units, offset='ab_gone')
     un = b.field(units, 'length')
-    fb.op('Mov', dst=need, src=big)
     fb.op('Bool', dst=losing, value=False)
-    nsh, nlv, rk = (fb.reg(cx.t('i32')) for _ in range(3))  # short members, live members, release index
-    fb.op('Mov', dst=nsh, src=zi)
-    fb.op('Mov', dst=nlv, src=zi)
+    # Keep a list only when a unit needs to leave. If everyone is short, keep the
+    # order together and apply the existing group supply decision to the full force.
+    release = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Null', dst=release)
     fb.op('Bool', dst=ourdd, value=False)
-    # in transit (worm ride / shuttle): no re-decision until it lands; _army_loop skips transported armies, so
-    # power read 0 (Fremen: 6 armies riding to contest Hadwaz, M 0, aborted `weak`, landed orderless as it fell)
+    # In transit the army loop would see zero power. Wait for the ride to land.
     _riding(fb, b, cx, helpers, fac, o, units, 'hride', 'ord')
+    b.loop_head('assess_units')
     u = _army_loop(fb, b, units, un, j, 'units', 'udone')
+    fb.op('JTrue', cond=losing, offset='staying')
+    fb.op('Call2', dst=ok, fun=short, arg0=fac, arg1=u)
+    fb.op('JFalse', cond=ok, offset='staying')
+    fb.op('JNotNull', reg=release, offset='release_add')
+    fb.op('Mov', dst=release, src=_new_array(fb, b, cx))
+    fb.label('release_add')
+    b.call('hl.types.ArrayObj.push', release, fb.dyn(u))
+    fb.op('JAlways', offset='units')
+    fb.label('staying')
     fb.op('Call1', dst=p, fun=pw, arg0=u)
     fb.op('Add', dst=m, a=m, b=p)
-    fb.op('Add', dst=nlv, a=nlv, b=one)
-    # one of ours in the deep desert (user: Atreides chased a Fremen group along the sand; the prey's own zone test
-    # missed it): the desert abort below judges it like a prey there
     uz = b.call('ent.Entity.get_zone', u)
     fb.op('JNull', reg=uz, offset='udd')
     fb.op('JFalse', cond=b.call('ent.Zone.isDeepDesert', uz), offset='udd')
     fb.op('Bool', dst=ourdd, value=True)
     fb.label('udd')
-    fb.op('Call2', dst=ok, fun=short, arg0=fac, arg1=u)
-    fb.op('JFalse', cond=ok, offset='sup')  # hysteresis: the start needs SUP_ENTER x the budget
-    fb.op('Bool', dst=losing, value=True)
-    fb.op('Add', dst=nsh, a=nsh, b=one)
-    fb.label('sup')
     dd = b.call('ent.Entity.getDistTo', u, core)
     fb.op('JSGte', a=dd, b=need, offset='units')
     fb.op('Mov', dst=need, src=dd)
     fb.op('JAlways', offset='units')
     fb.label('udone')
-    # a short member leaves the order to resupply, the others keep it (one short army of nine aborted a 9-army contest
-    # of 372k against 48k rebels 3 s after `engage`, g3570): the order's own check below then judges the force that
-    # stays. Only while someone stays; all short is the whole group's turn back (`supply`, as before)
-    rel_d, rel_l, rel_e = _uid('rel_d'), _uid('rel_l'), _uid('rel_e')
-    fb.op('JFalse', cond=losing, offset=rel_d)
-    fb.op('JSGte', a=nsh, b=nlv, offset=rel_d)
-    fb.op('Mov', dst=rk, src=b.field(units, 'length'))
-    b.loop_head(rel_l)
-    fb.op('JSLte', a=rk, b=zi, offset=rel_e)
-    fb.op('Sub', dst=rk, a=rk, b=one)
-    ru = b.as_a(b.call('hl.types.ArrayObj.getDyn', units, rk), 'ent.Army', rel_l)
-    fb.op('JTrue', cond=b.field(ru, 'isMilitia'), offset=rel_l)
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ru), offset=rel_l)
-    fb.op('Call2', dst=ok, fun=short, arg0=fac, arg1=ru)
-    fb.op('JFalse', cond=ok, offset=rel_l)
-    fb.op('Call1', dst=p, fun=pw, arg0=ru)
-    fb.op('Sub', dst=m, a=m, b=p)
+    fb.op('JNull', reg=release, offset='release_done')
+    fb.op('JSLt', a=need, b=big, offset='release_some')
+    # No remaining responder. No stats have been added, so measure all once.
+    fb.op('Bool', dst=losing, value=True)
+    fb.op('Null', dst=release)
+    fb.op('JAlways', offset='assess_units')
+    fb.label('release_some')
+    rk = b.field(release, 'length')
+    b.loop_head('release_loop')
+    fb.op('JSLte', a=rk, b=zi, offset='release_done')
+    fb.op('Decr', dst=rk)
+    ru = b.cast(b.call('hl.types.ArrayObj.getDyn', release, rk), 'ent.Army')
     _take_army(fb, b, cx, o, ru)
-    fb.op('JAlways', offset=rel_l)
-    fb.label(rel_e)
-    fb.op('Bool', dst=losing, value=False)
-    fb.label(rel_d)
+    fb.op('JAlways', offset='release_loop')
+    fb.label('release_done')
     # triggers, in priority order (sd = the member nearest to our land, same measure as the start pass)
     fb.op('JSLte', a=cnt, b=zi, offset='ab_gone')
     fb.op('JSLte', a=war, b=zi, offset='ab_truce')
@@ -409,6 +406,8 @@ def _emit_running(
     fb.label('oenx2')
     fb.op('SDiv', dst=hv, a=hv, b=tv)
     fb.op('JSLt', a=mv, b=hv, offset='obj')
+    # Keep chasing when the replacement ArmyFight would have no legal target.
+    fb.op('JNull', reg=find_target(fb, b, cx, state, fac, pf, ve), offset='obj')
     fb.op('Mov', dst=found, src=ve)
     fb.op('JAlways', offset='obj')
     fb.label('objdone')

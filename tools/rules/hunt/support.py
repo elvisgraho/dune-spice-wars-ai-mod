@@ -8,6 +8,52 @@ from rules.travel import SHUTTLE_MIN
 HUNT_FC_T = 30  # s: a running hunt is judged on what can join its fight within this (forecast window)
 
 
+def target_member(fb, b, cx, state, fac, rival, anchor, army, skip):
+    """Return distance for a visible, local member of the target faction (or a neutral raider)."""
+    local = _uid('hlocal')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', army, fac), offset=skip)
+    owner = b.call('ent.Entity.get_owner', army)
+    fb.op('JNotEq', a=owner, b=rival, offset=skip)
+    fb.op('JNotNull', reg=owner, offset=local + 'owned')
+    fb.op('JNull', reg=b.field(army, 'raid'), offset=skip)
+    fb.op('JAlways', offset=local)
+    fb.label(local + 'owned')
+    fb.op('JEq', a=owner, b=fac, offset=skip)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, owner), offset=skip)
+    fb.label(local)
+    distance = b.call('ent.Entity.getDistTo', army, anchor)
+    fb.op('JSGt', a=distance, b=b.const('f64', LOCAL), offset=skip)
+    return distance
+
+
+def find_target(fb, b, cx, state, fac, rival, anchor, pw=None):
+    """Engage walks to the first group member. Prefer the closest armed target.
+
+    A running chase only needs proof that a replacement target exists (pw omitted).
+    """
+    loop = _uid('hprey')
+    armies = b.field(state, 'armies')
+    chosen = fb.reg(cx.t('ent.Army'))
+    fb.op('Null', dst=chosen)
+    if pw is not None:
+        nearest = b.const('f64', 1 << 30)
+    army = _army_loop(fb, b, armies, b.field(armies, 'length'), fb.reg(cx.t('i32')), loop, loop + 'done')
+    distance = target_member(fb, b, cx, state, fac, rival, anchor, army, loop)
+    if pw is not None:
+        power = fb.reg(cx.t('f64'))
+        fb.op('Call1', dst=power, fun=pw, arg0=army)
+        fb.op('JSGt', a=power, b=b.const('f64', 0), offset=loop + 'armed')
+        fb.op('Add', dst=distance, a=distance, b=b.const('f64', 1 << 20))
+        fb.label(loop + 'armed')
+        fb.op('JSGte', a=distance, b=nearest, offset=loop)
+        fb.op('Mov', dst=nearest, src=distance)
+    fb.op('Mov', dst=chosen, src=army)
+    if pw is not None:
+        fb.op('JAlways', offset=loop)
+    fb.label(loop + 'done')
+    return chosen
+
+
 def advancing_occupation(fb, b, village, no):
     """Fall through only when the contest needs units inside the occupation ring."""
     siege = b.field(village, 'siege')

@@ -171,6 +171,14 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   Watch `hunt` rejections (`cl`, `lt`, `cm`) and whether `engage` and `ring` arrive before capture.
   Both boots passed `bcheck` (744 appended functions, 589,507 ops each) and so did the
   `corrino-afv` build on `hlboot.dat`. All three modules passed `namecheck`. No match run.
+- **Step 56 (offline only).** In archived Match #85, Corrino picked Ayn-nun at `g=5670`
+  with no target (`nogroup`). At `g=5740` and `5750` it picked a Renegades chase with
+  124,300 mobile power against a launch requirement above 357,000. The hunt now checks
+  mobile strength before replacing a better option, confirms a visible target before
+  committing to a contest or redirecting a chase, and bases pursuit and retreat on
+  remaining units after group splits and supply releases.
+  Both boots passed `bcheck` (744 appended functions, 589,629 ops each), as did
+  `corrino-afv` on `hlboot.dat`. All three modules passed `namecheck`. No match run.
 - **Build checks through Step 52.** Both boots passed `bcheck` with 0 issues (`744` appended functions, `588,710` ops) on `corrino-afv`. All `249` modules passed `check_rule_size`, `check_test_policy`, `namecheck`, and all `16` unit tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`). Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).

@@ -270,6 +270,12 @@ proposing an action; it cannot grant permission to move another mission's army.
   clock plus `CONTEST_SLACK`. Stalled captures have no deadline. The fastest eligible responder
   goes first, then the nearest remaining armies that can arrive in time. In rejected `hunt` rows,
   `lt` counts late arrivals and `cm` counts timely armies rejected on combat strength.
+  A contest must have a visible attacker within `LOCAL` before it replaces another candidate
+  or redirects a chase. A `nogroup` rejection leaves the previous choice available.
+  For moving targets, compare the available mobile force with the launch requirement,
+  including known reinforcements, before replacing the current choice. Friendly turret
+  cover counts for village contests. After groups split, only remaining members determine
+  target visibility, hostility, home territory, contact distance and desert exposure.
   While an occupation has positive progress and is uncontested,
   `gather.py` leaves contest members within `LOCAL` of the village to `hunt/running.py`.
   An accepted ring move clears the old gather hold. Withdrawal walks keep priority.
