@@ -261,8 +261,16 @@ proposing an action; it cannot grant permission to move another mission's army.
   special regions and Crafts Workshops; main bases are never conceded. Raider-only village
   occupations size on local threat `h`, skip rally danger, extract short-supply hunt members
   individually and spare winning local fights from Resupply pull (main-base Defense still outranks).
-  Contests on our own besieged village use `DEF_HOPE_IN` and draw from `aimod_dfree` (Resupply and
-  armies down to `PICK_LIFE`). While an occupation has positive progress and is uncontested,
+  A visible enemy Annex worth enough to reach `H_WIN` with Hegemony enabled takes priority over
+  ordinary village contests. It uses the home defense radius and can draw from `aimod_dfree`
+  (Resupply and armies down to `PICK_LIFE`). Both it and our own besieged villages use
+  `DEF_HOPE_IN` at entry and when advancing from Regroup. Other active defenses still have
+  first claim on their armies.
+  Chase redirection and contest starts check each army's supply and arrival against the occupation
+  clock plus `CONTEST_SLACK`. Stalled captures have no deadline. The fastest eligible responder
+  goes first, then the nearest remaining armies that can arrive in time. In rejected `hunt` rows,
+  `lt` counts late arrivals and `cm` counts timely armies rejected on combat strength.
+  While an occupation has positive progress and is uncontested,
   `gather.py` leaves contest members within `LOCAL` of the village to `hunt/running.py`.
   An accepted ring move clears the old gather hold. Withdrawal walks keep priority.
   Mobile Corrino frigates honor live Military, Defense, Discovery and Resupply orders before

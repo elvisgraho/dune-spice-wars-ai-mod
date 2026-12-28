@@ -7,18 +7,18 @@ returned to the new-hunt pass. Runtime labels may jump to that later pass.
 from rules import bkstate as bks
 from rules.commands import _move_to, _order_change, _safe_pos, _take_army
 from rules.common import *  # noqa: F401,F403
-from rules.hunt.support import HUNT_FC_T, _late, _log_hunt, _near_base, advancing_occupation
+from rules.hunt.support import HUNT_FC_T, _log_hunt, _near_base, advancing_occupation, contest_eta, contest_window, winning_annex
 from rules.microflee import skip_withdrawing
 
 
 def _emit_running(
     *,
-    _trip, abort, b, besieger, big, close, cnt, conmap, contact, contest_r, core, cover_at, cx,
+    _trip_supok, abort, b, besieger, big, close, cnt, conmap, contact, contest_r, core, cover_at, cx,
     defend, dfs, drift_r, ent_r, enter, eta_fn, fac, fb, first, found, free, gap, givemap, h, hat,
     hax, hay, helpers, home, home_exit, hunt_r, i, idx, j, k, kill, land, lastmap, leash, local,
     losing, m, need, neu, neutral, nn, no_ent, no_orders, objmap, ok, one, orders, ourdd, p,
     pd_map, pf, pp, pp_map, prog, pt_map, pw, q, rdf, rpf, rtf, sd, sdx, short, sieged, state,
-    sup_enter, supok, t, tc, terrain, tf, threat_at, tm, tripd, tv, ve, villages, vis, vlen, void,
+    one_f, t, tc, terrain, tf, threat_at, tm, tv, ve, villages, vis, vlen, void,
     war, zero, zi,
 ):
     """Emit existing-order checks using the caller's register allocation and trap."""
@@ -174,13 +174,26 @@ def _emit_running(
     # (Smugglers' 11 armies broke Harkonnen's Annex of Lam-nih, followed the group ~300 north, then drifted under
     # Carthag's guns). Ends once the core is WON_R from the village; the fight at the village itself is finished
     cv = b.call('haxe.ds.ObjectMap.get', conmap, fb.dyn(o))
+    live_contest, defend_at_parity = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=live_contest, value=False)
+    fb.op('Bool', dst=defend_at_parity, value=False)
     fb.op('JNull', reg=cv, offset='nowon')
     wv = b.cast(cv, 'ent.Structure')
     fb.op('JNull', reg=wv, offset='nowon')
     fb.op('Call2', dst=ok, fun=sieged, arg0=fac, arg1=wv)
-    fb.op('JTrue', cond=ok, offset='nowon')
+    fb.op('JTrue', cond=ok, offset='live_contest')
     fb.op('Mov', dst=ve, src=wv)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', core, ve), b=b.const('f64', WON_R), offset='ab_won')
+    fb.op('JAlways', offset='nowon')
+    fb.label('live_contest')
+    fb.op('Bool', dst=live_contest, value=True)
+    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='nowon')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', wv), b=fac, offset='reg_enemy')
+    fb.op('Bool', dst=defend_at_parity, value=True)
+    fb.op('JAlways', offset='nowon')
+    fb.label('reg_enemy')
+    besieger(wv)
+    fb.op('Mov', dst=defend_at_parity, src=winning_annex(fb, b, cx, state, wv, pf))
     fb.label('nowon')
     # a capture guard (map `hgrd`): while we still besiege / occupy its target no leash / home / drift; once the
     # capture has ended (taken, lost, cancelled) `won`
@@ -307,6 +320,8 @@ def _emit_running(
     # objective: a chase (no besieged village within LOCAL of its group) yields to a siege near our land that its
     # own armies could stop (same entry test as a contest start: free, within HUNT_R, supply budget, ENTER x
     # threat / terrain)
+    chase_owner = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=chase_owner, src=pf)
     fb.op('Null', dst=found)
     fb.op('Mov', dst=k, src=zi)
     b.loop_head('obj')
@@ -324,49 +339,58 @@ def _emit_running(
     fb.op('JNotNull', reg=found, offset='obj')
     fb.op('Call2', dst=sdx, fun=land, arg0=fac, arg1=ve)
     fb.op('JSGt', a=sdx, b=contest_r, offset='obj')
-    # a minor contest (not ours, farther than CONTEST_NEAR) doesn't cancel a running chase
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=fac, offset='objmaj')
+    besieger(v)
+    relief = winning_annex(fb, b, cx, state, v, pf)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=fac, offset='objother')
+    fb.op('Bool', dst=relief, value=True)
+    fb.op('JAlways', offset='objmaj')
+    fb.label('objother')
+    fb.op('JEq', a=dfs, b=v, offset='objmaj')
+    fb.op('JNotNull', reg=dfs, offset='obj')
+    fb.op('JTrue', cond=relief, offset='objmaj')
     fb.op('JSGt', a=sdx, b=b.const('f64', CONTEST_NEAR), offset='obj')
     fb.label('objmaj')
-    # a village of ours (vown): the start's own-village contest measure (hunt/__init__ `dwn`): `dfree` armies count,
-    # entry DEF_HOPE_IN
-    vown = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=vown, value=False)
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=fac, offset='vow_x')
-    fb.op('Bool', dst=vown, value=True)
-    fb.label('vow_x')
+    radius, remaining, limit = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('Mov', dst=radius, src=b.const('f64', GATHER_R))
+    fb.op('JTrue', cond=relief, offset='objrange')
+    fb.op('JEq', a=dfs, b=v, offset='objrange')
+    fb.op('Mov', dst=radius, src=hunt_r)
+    fb.label('objrange')
+    can_ride = fb.reg(cx.t('bool'))
+    contest_window(fb, b, cx, fac, v, t, remaining, limit, can_ride)
     mv, dv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    dva = fb.reg(cx.t('ent.Entity'))  # the nearest of them (aimod_eta in the arrival test)
-    fb.op('Null', dst=dva)
     fb.op('Mov', dst=mv, src=zero)
     fb.op('Mov', dst=dv, src=big)
     uu = _army_loop(fb, b, units, un, j, 'ou', 'oudone')
     du = b.call('ent.Entity.getDistTo', uu, ve)
-    fb.op('JSGt', a=du, b=hunt_r, offset='ou')
+    fb.op('JSGt', a=du, b=radius, offset='ou')
     fb.op('Call2', dst=ok, fun=free, arg0=uu, arg1=no_orders)
     fb.op('JTrue', cond=ok, offset='oufree')
-    fb.op('JFalse', cond=vown, offset='ou')
+    fb.op('JFalse', cond=relief, offset='ou')
     fb.op('Call2', dst=ok, fun=helpers['dfree'], arg0=uu, arg1=no_orders)
     fb.op('JFalse', cond=ok, offset='ou')
     fb.label('oufree')
-    _trip(uu, du, sdx, tripd)  # same test as a contest start
-    fb.op('Call3', dst=ok, fun=supok, arg0=uu, arg1=tripd, arg2=sup_enter)
+    _trip_supok(uu, du, sdx, one, ok, one_f, can_ride)
     fb.op('JFalse', cond=ok, offset='ou')
+    fb.op('JSGt', a=contest_eta(fb, b, cx, fac, uu, ve, du, can_ride, eta_fn), b=limit, offset='ou')
     fb.op('Call1', dst=p, fun=pw, arg0=uu)
     fb.op('Add', dst=mv, a=mv, b=p)
     fb.op('JSGte', a=du, b=dv, offset='ou')
     fb.op('Mov', dst=dv, src=du)
-    fb.op('Mov', dst=dva, src=uu)
     fb.op('JAlways', offset='ou')
     fb.label('oudone')
     fb.op('JSGte', a=dv, b=big, offset='obj')
-    _late(fb, b, cx, v, dv, t, 'obj', _uid('olt'), fall=True, fac=fac, eta=(eta_fn, dva))  # same arrival test as the contest start
     hv, rv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    besieger(v)  # same measure as the contest start
     threat_at(hv, ve, dv)
+    fb.op('JNotNull', reg=pf, offset='objcover')
+    fb.op('Call3', dst=q, fun=neutral, arg0=fac, arg1=ve, arg2=local)
+    fb.op('Add', dst=hv, a=hv, b=q)
+    fb.label('objcover')
     cover_at(q, ve, ve, False)  # same measure as the contest start: + enemy cover, + our cover on our side
     fb.op('Add', dst=hv, a=hv, b=q)
     # ... and its size floor: armies alone >= DEF_HOPE_IN x max(threat, the forecast's their side) / terrain
+    fb.op('Mov', dst=rv, src=hv)
+    fb.op('JNull', reg=pf, offset='rvmax')  # raider-only contests size on local threat
     _fc_theirs(fb, b, cx, helpers, fac, ve, rv, contest=True)
     fb.op('JSGte', a=rv, b=hv, offset='rvmax')
     fb.op('Mov', dst=rv, src=hv)
@@ -377,7 +401,7 @@ def _emit_running(
     fb.op('JSLt', a=mv, b=rv, offset='obj')
     cover_at(q, ve, ve, True)
     fb.op('Add', dst=mv, a=mv, b=q)
-    fb.op('JFalse', cond=vown, offset='oenx')
+    fb.op('JFalse', cond=relief, offset='oenx')
     fb.op('Mul', dst=hv, a=hv, b=_ratio(fb, b, DEF_HOPE_IN))
     fb.op('JAlways', offset='oenx2')
     fb.label('oenx')
@@ -388,6 +412,7 @@ def _emit_running(
     fb.op('Mov', dst=found, src=ve)
     fb.op('JAlways', offset='obj')
     fb.label('objdone')
+    fb.op('Mov', dst=pf, src=chase_owner)  # rejected contests must not change whose territory the chase is on
     fb.op('JNotNull', reg=found, offset='ab_objective')
     # chase: the prey runs and we follow without progress (it loses no power and we don't close in) for PURSUIT_T
     # s once engaged: give up (contests never get here: the objective loop above leaves for them). Smugglers' 8 armies followed an unhurt F_Trooper south from Larram toward Grimpo's
@@ -482,7 +507,7 @@ def _emit_running(
     # updateOccupationContenders); fighting the besiegers from weapon range outside it leaves the progress running.
     # While the occupation advances uncontested, every order army within LOCAL of the village and not fighting
     # steps to RING_IN inside its radius, on its own side; vanilla / micro take it from there
-    fb.op('JNull', reg=cv, offset='noring')
+    fb.op('JFalse', cond=live_contest, offset='noring')
     fb.op('JSLte', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='noring')
     rvs = b.cast(cv, 'ent.Structure')
     fb.op('JNull', reg=rvs, offset='noring')
@@ -549,6 +574,10 @@ def _emit_running(
     fb.op('JAlways', offset='gu')
     fb.label('gudone')
     fb.op('Mul', dst=tv, a=h, b=enter)
+    # A force accepted at parity should not wait for attack odds as the occupation advances.
+    fb.op('JFalse', cond=defend_at_parity, offset='reg_gate')
+    fb.op('Mul', dst=tv, a=h, b=_ratio(fb, b, DEF_HOPE_IN))
+    fb.label('reg_gate')
     fb.op('SDiv', dst=tv, a=tv, b=tf)
     fb.op('JSLt', a=q, b=tv, offset='ord')
     fb.op('Call1', dst=void, fun=helpers.get('nextPhase', cx.fn('logic.ai.AIOrder.nextPhase').findex.value), arg0=o)

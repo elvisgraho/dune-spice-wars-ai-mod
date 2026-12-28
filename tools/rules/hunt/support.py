@@ -1,5 +1,9 @@
 """Shared hunt emitters: event logs, enemy-base proximity and contest arrival checks."""
 from rules.common import *  # noqa: F401,F403
+from rules import bkstate as bks
+from rules.hegfinish import _village_value
+from rules.hegvalue import RES_HEGEMONY, VH_VILLAGE, _heg_val
+from rules.travel import SHUTTLE_MIN
 
 HUNT_FC_T = 30  # s: a running hunt is judged on what can join its fight within this (forecast window)
 
@@ -61,42 +65,69 @@ def _near_base(fb, b, cx, state, fac, e, mbr, wr):
 
 
 
-def _late(fb, b, cx, v, d, t, late_lbl, ok_lbl, fall=False, fac=None, eta=None):
-    """Contest arrival test (start and `objective` abort alike): jump to late_lbl when an army d away (CONTEST_SPD)
-    arrives after the occupation at village v ends (+ CONTEST_SLACK), else to ok_lbl (fall=True: ok falls through).
-    With fac: a trip of at least RIDE_MIN while fac can ride a worm (rules/ride.py: the contest gets the worm plan)
-    arrives by worm (RIDE_LEG at RIDE_SPD + RIDE_OVER, the rest walked), when that is sooner.
-    eta = (aimod_eta id, army register): that army's travel time via our airfields / main base when sooner (rules/travel.py).
-    Remaining time: _cap_rem (rules/common.py); a capture making no progress is never late. Returns the (arrival, remaining, progress) registers."""
-    u = _uid('lt')
-    lq = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=lq, src=b.const('f64', 0))
-    lrem, lp = _cap_rem(fb, b, cx, v, t, u + 'ok')  # stalled / no siege: never late, worth contesting
-    fb.op('SDiv', dst=lq, a=d, b=b.const('f64', CONTEST_SPD))
-    if fac is not None:
-        rq, rw = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-        fb.op('Mov', dst=rw, src=d)
-        _ride_leg(fb, b, cx, fac, t, rw, critical=True)  # a contest may take the last free thumper; unchanged: no ride
-        fb.op('JEq', a=rw, b=d, offset=u + 'nr')
-        fb.op('Sub', dst=rq, a=d, b=rw)  # the ridden part
-        fb.op('SDiv', dst=rq, a=rq, b=b.const('f64', RIDE_SPD))
-        fb.op('SDiv', dst=rw, a=rw, b=b.const('f64', CONTEST_SPD))
-        fb.op('Add', dst=rw, a=rw, b=rq)
-        fb.op('Add', dst=rw, a=rw, b=b.const('f64', RIDE_OVER))
-        fb.op('JSGte', a=rw, b=lq, offset=u + 'nr')
-        fb.op('Mov', dst=lq, src=rw)
-        fb.label(u + 'nr')
-    if eta is not None and fac is not None:
-        eq, ve = fb.reg(cx.t('f64')), fb.reg(cx.t('ent.Entity'))
-        fb.op('JNull', reg=eta[1], offset=u + 'ne')
-        fb.op('Mov', dst=ve, src=v)
-        fb.op('Call3', dst=eq, fun=eta[0], arg0=fac, arg1=eta[1], arg2=ve)
-        fb.op('JSGte', a=eq, b=lq, offset=u + 'ne')
-        fb.op('Mov', dst=lq, src=eq)
-        fb.label(u + 'ne')
-    fb.op('Add', dst=lrem, a=lrem, b=b.const('f64', CONTEST_SLACK))
-    fb.op('JSGt', a=lq, b=lrem, offset=late_lbl)
-    fb.label(u + 'ok')
-    if not fall:
-        fb.op('JAlways', offset=ok_lbl)
-    return lq, lrem, lp
+def winning_annex(fb, b, cx, state, village, rival):
+    """After aimod_sieged, flag a visible enemy Annex worth enough to win immediately."""
+    done = _uid('hwin')
+    win = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=win, value=False)
+    fb.op('JNull', reg=rival, offset=done)
+    _occupation_matches(fb, b, rival, b.field(village, 'siege'), fb.string('Annex'), done)
+    routes = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.ROUTES_RAW), state, done, typ='i32')
+    fb.op('And', dst=routes, a=routes, b=b.const('i32', 1))
+    fb.op('JEq', a=routes, b=b.const('i32', 0), offset=done)
+    value = _heg_val(fb, b, cx, rival, 'ControlledRegions', VH_VILLAGE)
+    score = _village_value(fb, b, cx, village, value)
+    fb.op('Add', dst=score, a=score, b=b.call('ent.Faction.getResource', rival, b.const('i32', RES_HEGEMONY)))
+    fb.op('JSLt', a=score, b=b.const('f64', bks.H_WIN), offset=done)
+    fb.op('Bool', dst=win, value=True)
+    fb.label(done)
+    return win
+
+
+def contest_window(fb, b, cx, fac, village, t, remaining, limit, can_ride):
+    """Read the route and occupation clock once per candidate. A stalled siege has no arrival cutoff."""
+    done = _uid('hwindow')
+    fb.op('Bool', dst=can_ride, value=False)
+    _ride_free(fb, b, cx, fac, t, done + 'clock')
+    _ride_reach(fb, b, cx, fac, village, done + 'clock')
+    fb.op('Bool', dst=can_ride, value=True)
+    fb.label(done + 'clock')
+    fb.op('Mov', dst=remaining, src=b.const('f64', -1))
+    fb.op('Mov', dst=limit, src=b.const('f64', 1 << 30))
+    left, _ = _cap_rem(fb, b, cx, village, t, done)
+    fb.op('Mov', dst=remaining, src=left)
+    fb.op('Add', dst=limit, a=left, b=b.const('f64', CONTEST_SLACK))
+    fb.label(done)
+
+
+def contest_walk(fb, b, can_ride, distance):
+    """Remove the ridden leg from the walk for both supply and arrival estimates."""
+    done = _uid('hwalk')
+    fb.op('JFalse', cond=can_ride, offset=done)
+    fb.op('JSLt', a=distance, b=b.const('f64', RIDE_MIN), offset=done)
+    fb.op('Sub', dst=distance, a=distance, b=b.const('f64', RIDE_LEG))
+    fb.op('JSGte', a=distance, b=b.const('f64', 0), offset=done)
+    fb.op('Mov', dst=distance, src=b.const('f64', 0))
+    fb.label(done)
+
+
+def contest_eta(fb, b, cx, fac, army, anchor, d, can_ride, eta_fn):
+    """Earliest arrival of this responder by walking, shuttle or an available worm ride."""
+    u = _uid('heta')
+    eta, walk, ride = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('SDiv', dst=eta, a=d, b=b.const('f64', CONTEST_SPD))
+    fb.op('JSLt', a=d, b=b.const('f64', SHUTTLE_MIN), offset=u + 'worm')
+    fb.op('Call3', dst=eta, fun=eta_fn, arg0=fac, arg1=army, arg2=anchor)
+    fb.label(u + 'worm')
+    fb.op('Mov', dst=walk, src=d)
+    contest_walk(fb, b, can_ride, walk)
+    fb.op('JEq', a=walk, b=d, offset=u)
+    fb.op('Sub', dst=ride, a=d, b=walk)
+    fb.op('SDiv', dst=ride, a=ride, b=b.const('f64', RIDE_SPD))
+    fb.op('SDiv', dst=walk, a=walk, b=b.const('f64', CONTEST_SPD))
+    fb.op('Add', dst=ride, a=ride, b=walk)
+    fb.op('Add', dst=ride, a=ride, b=b.const('f64', RIDE_OVER))
+    fb.op('JSGte', a=ride, b=eta, offset=u)
+    fb.op('Mov', dst=eta, src=ride)
+    fb.label(u)
+    return eta

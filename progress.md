@@ -161,6 +161,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   the cash floor after payment. Check `chbuy.why=deadline` against `bthreat` in future logs.
   Both boots passed `bcheck` (744 appended functions, 589,041 ops each, zero issues).
   All three changed modules passed `namecheck`. No match run.
+- **Step 55 (offline only).** In archived Match #85, Corrino reported zero free responders
+  for Za-ron at `g=6760` and `6800` with eight and nine armies excluded by claims. At
+  `g=6810`, Fremen had 28,336 Hegemony and the village was worth an estimated 1,800.
+  The hunt now treats a visible winning Annex like a home defense, including eligible units
+  on Resupply and parity at Regroup. Existing capture and main-base assignments stay protected.
+  Each responder must fit the occupation clock. Chase redirection uses the same trip checks
+  and preserves the original chase target's faction after evaluating other sieges.
+  Watch `hunt` rejections (`cl`, `lt`, `cm`) and whether `engage` and `ring` arrive before capture.
+  Both boots passed `bcheck` (744 appended functions, 589,507 ops each) and so did the
+  `corrino-afv` build on `hlboot.dat`. All three modules passed `namecheck`. No match run.
 - **Build checks through Step 52.** Both boots passed `bcheck` with 0 issues (`744` appended functions, `588,710` ops) on `corrino-afv`. All `249` modules passed `check_rule_size`, `check_test_policy`, `namecheck`, and all `16` unit tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`). Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).

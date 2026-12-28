@@ -8,7 +8,7 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_partner, _bk_target, _capture_record, _claimed, _rallying
 from rules.crumbs import _crumb_begin, _crumb_end
-from rules.hunt.support import HUNT_FC_T, _log_hunt, _near_base, _late
+from rules.hunt.support import HUNT_FC_T, _log_hunt, _near_base, contest_eta, contest_walk, contest_window, winning_annex
 from rules.hunt.running import _emit_running
 
 # Contest stake tie-breaks (x CONTEST_W): keep max pillage (0.5 + 0.25 + 0.12 + 0.05 = 0.92) < min capture (1.0)
@@ -134,7 +134,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
         fb.label(lbl)
         fb.op('Add', dst=dst, a=dst, b=back)
 
-    def _trip_supok(a, da, back, m_reg, dst_ok):
+    def _trip_supok(a, da, back, m_reg, dst_ok, multiplier, can_ride):
         """Supply check for hunt/contest army `a` (distance `da` to anchor, anchor `back` from our land) -> `dst_ok`.
         For contests (`m_reg == 1`): (1) 1-hop own-land direct pass (`back <= 190`, `land(a) <= 80`, ratio >= 0.85),
         (2) own-zone non-draining discount (`HUNT_OWN_ZONE_R` per leg on `back <= 220`) before worm-ride reduction,
@@ -162,7 +162,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
         fb.op('JSGte', a=tripl, b=zero, offset=do_ride)
         fb.op('Mov', dst=tripl, src=zero)
         fb.label(do_ride)
-        _ride_leg(fb, b, cx, fac, t, tripl, critical=True)
+        contest_walk(fb, b, can_ride, tripl)
         fb.op('Add', dst=tripd, a=tripl, b=c_dr_sd)
         fb.op('JSGt', a=back, b=b.const('f64', HUNT_DROP_MAX_SD), offset=call_sup)
         fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', a), offset=call_sup)
@@ -175,7 +175,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
         fb.op('JSGte', a=tripd, b=zero, offset=call_sup)
         fb.op('Mov', dst=tripd, src=zero)
         fb.label(call_sup)
-        fb.op('Call3', dst=dst_ok, fun=supok, arg0=a, arg1=tripd, arg2=sup_k)
+        fb.op('Call3', dst=dst_ok, fun=supok, arg0=a, arg1=tripd, arg2=multiplier)
         fb.op('JAlways', offset=done)
         fb.label(pass_dir)
         fb.op('Bool', dst=dst_ok, value=True)
@@ -223,7 +223,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
         b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(key), fb.dyn(t))
 
     _emit_running(
-        _trip=_trip, abort=abort, b=b, besieger=besieger, big=big, close=close, cnt=cnt,
+        _trip_supok=_trip_supok, abort=abort, b=b, besieger=besieger, big=big, close=close, cnt=cnt,
         conmap=conmap, contact=contact, contest_r=contest_r, core=core, cover_at=cover_at, cx=cx,
         defend=defend, dfs=dfs, drift_r=drift_r, ent_r=ent_r, enter=enter, eta_fn=eta_fn, fac=fac,
         fb=fb, first=first, found=found, free=free, gap=gap, givemap=givemap, h=h, hat=hat,
@@ -233,8 +233,8 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
         no_orders=no_orders, objmap=objmap, ok=ok, one=one, orders=orders, ourdd=ourdd, p=p,
         pd_map=pd_map, pf=pf, pp=pp, pp_map=pp_map, prog=prog, pt_map=pt_map, pw=pw, q=q, rdf=rdf,
         rpf=rpf, rtf=rtf, sd=sd, sdx=sdx, short=short, sieged=sieged, state=state,
-        sup_enter=one_f, supok=supok, t=t, tc=tc, terrain=terrain, tf=tf, threat_at=threat_at,
-        tm=tm, tripd=tripd, tv=tv, ve=ve, villages=villages, vis=vis, vlen=vlen, void=void,
+        one_f=one_f, t=t, tc=tc, terrain=terrain, tf=tf, threat_at=threat_at,
+        tm=tm, tv=tv, ve=ve, villages=villages, vis=vis, vlen=vlen, void=void,
         war=war, zero=zero, zi=zi,
     )
 
@@ -250,8 +250,10 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('gapok')
     best_h, best_m, best_s = b.const('f64', 0), b.const('f64', 0), b.const('f64', 0)
     best_d, best_sd = b.const('f64', 0), b.const('f64', 0)
-    bdwn = fb.reg(cx.t('bool'))  # the chosen candidate is a contest of our own village
-    fb.op('Bool', dst=bdwn, value=False)
+    responders, best_pool = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('hl.types.ArrayObj'))
+    fastest, best_fast = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('ent.Army'))
+    fb.op('Mov', dst=best_pool, src=my_armies)
+    fb.op('Null', dst=best_fast)
     best = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=best)
     best_pf = fb.reg(cx.t('ent.Faction'))
@@ -293,7 +295,10 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JAlways', offset='gc')
     fb.label('gc_done')
     dmin, w, sc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    dmina = fb.reg(cx.t('ent.Entity'))  # the nearest free army (aimod_eta in the arrival test)
+    cutoff = fb.reg(cx.t('f64'))
+    can_ride = fb.reg(cx.t('bool'))
+    decisive = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=decisive, value=False)
     contest_w, dist0 = b.const('f64', CONTEST_W), b.const('f64', DIST0)
     neg1 = b.const('f64', -1)
     sup_k = fb.reg(cx.t('f64'))  # per-candidate supply budget multiplier (1.0 contests, SUP_ENTER chases/raiders)
@@ -359,7 +364,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JNotEq', a=b.field(z, 'owner'), b=eo, offset='away')
     fb.op('JSGt', a=sd, b=home_r, offset='cand')  # on its own land: only right next to us
     fb.label('away')
-    v = fb.reg(cx.t('ent.Structure'))  # the contest village (b); null on a chase (a), where _late is not reached
+    v = fb.reg(cx.t('ent.Structure'))  # the contest village (b), null on a chase (a)
     fb.op('Null', dst=v)
     fb.op('Mov', dst=pf, src=eo)
     fb.op('Mov', dst=anc, src=e)
@@ -435,6 +440,8 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JSGte', a=q, b=b.const('f64', AKEEP_T), offset='vcand')
     fb.op('Bool', dst=akx, value=True)
     fb.label('vnear')
+    besieger(v)
+    fb.op('Mov', dst=decisive, src=winning_annex(fb, b, cx, state, v, pf))
     # the village we defend (ours, or a neutral one in our home ring: aimod_defend) or any of ours: everyone free
     # within GATHER_R comes (vanilla Regroup gathers them)
     dfe = fb.reg(cx.t('ent.Entity'))
@@ -448,6 +455,10 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JAlways', offset='vown')
     fb.label('notown')
     fb.op('JNotNull', reg=dfs, offset='vcand')  # defending: our own villages first
+    fb.op('JFalse', cond=decisive, offset='ordinary_contest')
+    fb.op('Mov', dst=rr, src=gather_r)
+    fb.op('JAlways', offset='vown')
+    fb.label('ordinary_contest')
     fb.op('JSLte', a=sd, b=b.const('f64', CONTEST_NEAR), offset='vown')
     # a base-kill partner's village besieged / occupied by the leader: a full contest (user 2026-10-24: Atreides
     # bullied Fremen while Smugglers / Harkonnen looked on; kick him off, then go for the base)
@@ -475,7 +486,6 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('vminor')
     fb.op('Bool', dst=minor, value=True)
     fb.label('vown')
-    besieger(v)
     fb.op('Mov', dst=anc, src=ent_r)
     fb.op('Mov', dst=prey, src=ent_r)
     fb.op('Mov', dst=w, src=contest_w)
@@ -483,12 +493,11 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # shared evaluation (anc, prey, pf, w, sd = anc's distance to our land): our side first (dmin sets how long
     # the prey's allies have to arrive)
     fb.label('eval')
-    # a contest of our OWN village (dwn): we defend it, our turrets / militia fight beside us, its loss gives the
-    # besieger its Hegemony: every army that can come counts (armies refilling at a Resupply order too, `dfree`) and
-    # the entry is parity (DEF_HOPE_IN, the defense's own bar), not the attacker's ENTER
+    # Defend our own villages and game-ending Annexes at parity, including eligible refilling armies.
     dwn = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=dwn, value=False)
     fb.op('JNotEq', a=mode, b=one, offset='dwn_x')
+    fb.op('Mov', dst=dwn, src=decisive)
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', anc), b=fac, offset='dwn_x')
     fb.op('Bool', dst=dwn, value=True)
     fb.label('dwn_x')
@@ -504,13 +513,18 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Mov', dst=c_eta, src=neg1)
     fb.op('Mov', dst=c_rem, src=neg1)
     fb.op('Bool', dst=c_vis, value=False)
+    fb.op('Null', dst=fastest)
+    fb.op('Mov', dst=responders, src=my_armies)
+    fb.op('Mov', dst=cutoff, src=big)
+    fb.op('Bool', dst=can_ride, value=False)
     fb.op('JNotEq', a=mode, b=one, offset='cvis_d')
     fb.op('Mov', dst=c_vis, src=b.call('ent.Faction.isInVisibleCell', fac, anc))
+    contest_window(fb, b, cx, fac, v, t, c_rem, cutoff, can_ride)
+    fb.op('Mov', dst=responders, src=_new_array(fb, b, cx))
     fb.label('cvis_d')
     cover_at(tm, anc, anc, True)
     fb.op('Mov', dst=m, src=tm)  # our turrets there fight with us
     fb.op('Mov', dst=dmin, src=big)
-    fb.op('Null', dst=dmina)
     y = _army_loop(fb, b, my_armies, mlen, j, 'mloop', 'mdone2')
     dy = b.call('ent.Entity.getDistTo', y, anc)
     fb.op('JSGt', a=dy, b=rr, offset='mloop')
@@ -538,35 +552,38 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('mfree')
     # supply for the trip: off-land walk there + way back (contests discount own-zone non-draining radius, allow
     # near-full 1-hop own-land units, reduce outbound via worm ride, and credit held unlocked MSupplyDrop)
-    _trip_supok(y, dy, sd, mode, ok)
+    _trip_supok(y, dy, sd, mode, ok, sup_k, can_ride)
     fb.op('JTrue', cond=ok, offset='msup_ok')
     fb.op('Add', dst=c_sup, a=c_sup, b=one)
     fb.op('JAlways', offset='mloop')
     fb.label('msup_ok')
+    fb.op('JNotEq', a=mode, b=one, offset='mpower')
+    arrival = contest_eta(fb, b, cx, fac, y, anc, dy, can_ride, eta_fn)
+    fb.op('JSLt', a=c_eta, b=zero, offset='mfast')
+    fb.op('JSGte', a=arrival, b=c_eta, offset='mtime')
+    fb.label('mfast')
+    fb.op('Mov', dst=c_eta, src=arrival)
+    fb.op('Mov', dst=fastest, src=y)
+    fb.label('mtime')
+    fb.op('JSLte', a=arrival, b=cutoff, offset='mtimely')
+    fb.op('Incr', dst=c_late)
+    fb.op('JAlways', offset='mloop')
+    fb.label('mtimely')
+    b.call('hl.types.ArrayObj.push', responders, fb.dyn(y))
+    fb.label('mpower')
     fb.op('Add', dst=c_elg, a=c_elg, b=one)
     fb.op('Call1', dst=p, fun=pw, arg0=y)
     fb.op('Add', dst=m, a=m, b=p)
     fb.op('JSGte', a=dy, b=dmin, offset='mloop')
     fb.op('Mov', dst=dmin, src=dy)
-    fb.op('Mov', dst=dmina, src=y)
     fb.op('JAlways', offset='mloop')
     fb.label('mdone2')
-    fb.op('JSGte', a=dmin, b=big, offset='cs_free')  # no free army in reach (our turrets alone don't hunt)
-    # contest that can't arrive before the capture ends: skip (Smugglers' contest of Fremen's Annex of Tuoiel started
-    # 329 away 36 s into the 72 s capture and arrived after it)
-    fb.op('JNotEq', a=mode, b=one, offset='lt_diag_d')
-    lq, lrem, _ = _late(fb, b, cx, v, dmin, t, 'lt_late', 'lt_ok', fac=fac, eta=(eta_fn, dmina))
-    fb.label('lt_late')
+    fb.op('JSLt', a=dmin, b=big, offset='lt_diag_d')
+    fb.op('JSLte', a=c_late, b=zi, offset='cs_free')
     _fac_throttle('hlate', anc, 30, 'next')
     fb.op('Mov', dst=need, src=zero)
     fb.op('Mov', dst=q, src=zero)
-    fb.op('Mov', dst=c_eta, src=lq)
-    fb.op('Sub', dst=c_rem, a=lrem, b=b.const('f64', CONTEST_SLACK))
-    fb.op('JSGte', a=c_rem, b=zero, offset='lt_rem_ok')
-    fb.op('Mov', dst=c_rem, src=zero)
-    fb.label('lt_rem_ok')
-    fb.op('Mov', dst=c_late, src=c_elg)
-    fb.op('Mov', dst=c_cm, src=zi)
+    fb.op('Mov', dst=dmin, src=b.call('ent.Entity.getDistTo', fastest, anc))
     threat_at(h, anc, dmin)
     fb.op('JNotNull', reg=pf, offset='lt_np')
     fb.op('Call3', dst=p, fun=neutral, arg0=fac, arg1=prey, arg2=local)
@@ -574,21 +591,6 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('lt_np')
     fb.op('Mov', dst=cwhy, src=fb.string('late'))
     fb.op('JAlways', offset='cs_log')
-    fb.label('lt_ok')
-    # record earliest viable ETA and time left for any later combat-margin rejection diagnostic
-    fb.op('JSLte', a=lrem, b=zero, offset='lt_stalled')
-    fb.op('Mov', dst=c_eta, src=lq)
-    fb.op('Sub', dst=c_rem, a=lrem, b=b.const('f64', CONTEST_SLACK))
-    fb.op('JSGte', a=c_rem, b=zero, offset='lt_diag_d')
-    fb.op('Mov', dst=c_rem, src=zero)
-    fb.op('JAlways', offset='lt_diag_d')
-    fb.label('lt_stalled')
-    fb.op('Mov', dst=c_rem, src=neg1)
-    fb.op('SDiv', dst=c_eta, a=dmin, b=b.const('f64', CONTEST_SPD))
-    fb.op('JNull', reg=dmina, offset='lt_diag_d')
-    fb.op('Call3', dst=q, fun=eta_fn, arg0=fac, arg1=dmina, arg2=anc)
-    fb.op('JSGte', a=q, b=c_eta, offset='lt_diag_d')
-    fb.op('Mov', dst=c_eta, src=q)
     fb.label('lt_diag_d')
     threat_at(h, anc, dmin)
     threat_at(p, prey, dmin)  # the abort pass looks at the group
@@ -708,6 +710,10 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Mul', dst=q, a=contest_w, b=_ratio(fb, b, CONTEST_SPICE_W))
     fb.op('Add', dst=cw, a=cw, b=q)
     fb.label('scadd')
+    # A live Annex that crosses the victory line outranks every ordinary village contest.
+    fb.op('JFalse', cond=decisive, offset='scnormal')
+    fb.op('Add', dst=cw, a=cw, b=contest_w)
+    fb.label('scnormal')
     fb.op('Add', dst=sc, a=sc, b=cw)
     fb.label('scx')
     fb.op('JNull', reg=gtg, offset='scg')
@@ -725,7 +731,8 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Mov', dst=best, src=prey)
     fb.op('Mov', dst=best_anc, src=anc)
     fb.op('Mov', dst=best_mode, src=mode)
-    fb.op('Mov', dst=bdwn, src=dwn)
+    fb.op('Mov', dst=best_pool, src=responders)
+    fb.op('Mov', dst=best_fast, src=fastest)
     fb.op('Mov', dst=best_pf, src=pf)
     fb.op('Mov', dst=best_far, src=far)
     fb.op('Mov', dst=best_g, src=gtg)
@@ -750,14 +757,6 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Call3', dst=p, fun=neutral, arg0=fac, arg1=prey, arg2=local)
     fb.op('Add', dst=h, a=h, b=p)
     fb.label('csf_np')
-    frem, _ = _cap_rem(fb, b, cx, v, t, 'csf_st')
-    fb.op('Mov', dst=c_rem, src=frem)
-    fb.op('JSGte', a=c_rem, b=zero, offset='csf_rm')
-    fb.op('Mov', dst=c_rem, src=zero)
-    fb.op('JAlways', offset='csf_rm')
-    fb.label('csf_st')
-    fb.op('Mov', dst=c_rem, src=neg1)
-    fb.label('csf_rm')
     fb.op('Mov', dst=cwhy, src=fb.string('cfree'))
     fb.op('JAlways', offset='cs_log')
 
@@ -1004,33 +1003,29 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # both before one army was added, so Harkonnen sent single armies at 58k Rebels by Fonval (order balance 0.01
     # for 40 s); the prey doesn't stay under our guns, the hunt follows it
     fb.op('Mov', dst=mt, src=zero)
-    fb.op('Mov', dst=sup_k, src=sup_enter)
-    fb.op('JNotEq', a=best_mode, b=one, offset='gsupk_d')
-    fb.op('Mov', dst=sup_k, src=one_f)
-    fb.label('gsupk_d')
     arr = _new_array(fb, b, cx)
     ny = fb.reg(cx.t('ent.Army'))
     nd2 = fb.reg(cx.t('f64'))
     b.loop_head('sel')
     fb.op('Null', dst=ny)
     fb.op('Mov', dst=nd2, src=big)
-    y = _army_loop(fb, b, my_armies, mlen, j, 'gloop', 'gdone')
+    # A contest reuses its checked roster. Send the fastest responder first even if a
+    # nearer army would meet the power goal by itself. Chases still use distance.
+    y = _army_loop(fb, b, best_pool, b.field(best_pool, 'length'), j, 'gloop', 'gdone')
     dg = b.call('ent.Entity.getDistTo', y, best_anc)
     fb.op('JSGt', a=dg, b=best_rr, offset='gloop')
+    fb.op('JNotEq', a=y, b=best_fast, offset='gdist')
+    fb.op('Mov', dst=dg, src=neg1)
+    fb.label('gdist')
     fb.op('JSGte', a=dg, b=nd2, offset='gloop')
     fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', arr, fb.dyn(y)), offset='gloop')
+    fb.op('JEq', a=best_mode, b=one, offset='gready')
     fb.op('Call2', dst=ok, fun=free, arg0=y, arg1=orders)
-    fb.op('JTrue', cond=ok, offset='gfree')
-    fb.op('JNotEq', a=best_mode, b=one, offset='gloop')  # a contest takes rally-held armies too (see eval)
-    fb.op('JFalse', cond=bdwn, offset='gnd')
-    fb.op('Call2', dst=ok, fun=helpers['dfree'], arg0=y, arg1=orders)
-    fb.op('JTrue', cond=ok, offset='gfree')
-    fb.label('gnd')
-    _capture_record(fb, b, cx, y, 'gloop')
-    _rallying(fb, b, cx, y, t, 'gfree', 'gloop')
-    fb.label('gfree')
-    _trip_supok(y, dg, sd, best_mode, ok)
     fb.op('JFalse', cond=ok, offset='gloop')
+    _trip(y, dg, sd, tripd)
+    fb.op('Call3', dst=ok, fun=supok, arg0=y, arg1=tripd, arg2=sup_enter)
+    fb.op('JFalse', cond=ok, offset='gloop')
+    fb.label('gready')
     fb.op('Mov', dst=ny, src=y)
     fb.op('Mov', dst=nd2, src=dg)
     fb.op('JAlways', offset='gloop')
