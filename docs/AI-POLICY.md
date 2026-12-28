@@ -538,11 +538,23 @@ Three chained passes run every 10 s per faction: `bkill.py` **observes**, `victo
     and its own purchase restrictions. If the smallest legal winning lot is `n`, buy
     `openShares - n + 1` shares, leaving at most `n - 1` available. Use up to the full Solari
     stock for this emergency. A partial purchase can still leave the rival able to win.
+  - **Competing victories** limit spending when the nearest public finish is a rival's Hegemony
+    or Governor victory within five days. Unless our own enabled Economy finish is also within
+    five days, pause long bids and buy a stake only if this lot earns the bonus (`why=deadline`
+    otherwise). Keep immediate wins and denials, plus blocks against a projected finish within
+    five days or a rival within the open pool plus 20 shares of a majority.
+  - **Bonus thresholds** require strictly more than 10% or 30%, including for Corrino.
+    Buy the last one to five shares at the current quote when available. Model price impact
+    and cooldown income only for paths requiring multiple purchases.
+  - **Wartime blocks** leave the military cash floor after settlement, counting existing
+    reservations once. Urgent blocks can bypass it. Critical blocks keep 150 Solari if the
+    pool or buyer's quote limits the purchase to one share, except for immediate denials.
   - **Ordinary buys** take up to five shares per `CH_T`, or ten for an incremental block
     during a rival sprint or price crash. Mod AIs skip vanilla `checkCHOAMShares` and never sell.
-  - *Modes:* stake factions (Corrino, Harkonnen, Smugglers) climb 10% -> 30% only when whole path
-    (with impact and cooldown income) fits free Solari after reserves, building holds, `CH_KEEP_SOL`
-    and non-CHOAM war Solari (`CH_WAR_*`). Non-stake factions hoard to 10% only if path <=
+  - Stake factions (Corrino, Harkonnen, Smugglers) normally fund the full path after reserves,
+    building holds, `CH_KEEP_SOL` and non-CHOAM war Solari (`CH_WAR_*`). Corrino can invest
+    incrementally for per-percent rewards, and factions with ample surplus and positive income
+    can work toward the second bonus in stages. Non-stake factions hoard to 10% only if path <=
     `CH_HOARD_SHARE` (0.75) of idle Solari. Route (requiring stake or no rival buyer) aims 45% and
     bids 50% within `CH_BID_D` (`CH_BID_PX`). Defenders buy incrementally in `block` mode when
     `CH_BLOCK_PX` and uncommitted Solari fit.

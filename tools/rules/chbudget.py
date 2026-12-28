@@ -10,18 +10,16 @@ CH_BLOCK_BIG_LOT = 10     # incremental block during a rival sprint or price cra
 CH_BLOCK_BIG_SH = 0.32    # minimum rival share ratio for a sprint
 CH_BLOCK_BIG_PX = 200.0   # maximum crash quote
 CH_BLOCK_BIG_OPEN = 20.0  # minimum crash supply
-CH_BLOCK_DRIBBLE_KEEP = 150.0  # operational Solari floor when emergency block can only buy a 1-share dribble (`sol < 2 * px`)
-CH_BLOCK_PX2_MUL = 2.8    # 2.0 * CMarket_Share_Price_BuyFactor (1.4): 2-share buy quote threshold on `sharePrice`
+CH_BLOCK_DRIBBLE_KEEP = 150.0  # operating cash when only one share can be bought
 
 
-def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free):
+def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, quote, pool):
     """Return `(b_free, b_emerg, b_keep)` for CHOAM `block` mode:
     - When `crit_now` is True or rival is in imminent emergency win range (`lsh >= 0.44` or `dl <= 10d`), `b_emerg`
       is True and `b_free = max(free, sol)` (bypassing stuck engine `sres`/building reserves).
     - When `crit_now` is True (`ldn <= open + CH_LOT`) OR `lsh >= CH_BLOCK_CRIT_SH` (0.45) OR `dl <= CH_BLOCK_CRIT_D`
-      (5d), `b_keep = 0.0` when `sol >= 2.0 * px` (multi-share buy; immediate 1-tx `deny > 0` blocks bypass this helper
-      directly with `ksol = 0`), or `CH_BLOCK_DRIBBLE_KEEP` (150.0) when `sol < 2.0 * px` so futile 1-share dribbles
-      don't bankrupt unit/econ/airfield spending; otherwise `b_keep = CH_KEEP_SOL`."""
+      (5d), release the last 150 Solari only if the pool and buyer can cover two shares.
+      An immediate denial bypasses this helper. Other blocks keep CH_KEEP_SOL."""
     u = _uid('cheb')
     f64 = cx.t('f64')
     b_free, b_keep = fb.reg(f64), fb.reg(f64)
@@ -37,13 +35,12 @@ def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free):
     fb.op('JAlways', offset=u + 'y')
     fb.label(u + 'c')
     fb.op('Mov', dst=b_keep, src=b.const('f64', 0))
-    st = _state(fb, b, cx)
-    fb.op('JNull', reg=st, offset=u + 'y')
-    mkt = b.field(st, 'choamMarket')
-    fb.op('JNull', reg=mkt, offset=u + 'y')
+    fb.op('JSLt', a=pool, b=b.const('f64', 2), offset=u + 'single')
+    # The market applies the buyer's developments and faction discounts to the whole lot.
     px2 = fb.reg(f64)
-    fb.op('Mul', dst=px2, a=b.field(mkt, 'sharePrice'), b=_ratio(fb, b, CH_BLOCK_PX2_MUL))
+    fb.op('Add', dst=px2, a=quote, b=quote)
     fb.op('JSGte', a=sol, b=px2, offset=u + 'y')
+    fb.label(u + 'single')
     fb.op('Mov', dst=b_keep, src=b.const('f64', CH_BLOCK_DRIBBLE_KEEP))
     fb.label(u + 'y')
     fb.op('Bool', dst=b_emerg, value=True)
@@ -51,6 +48,46 @@ def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free):
     fb.op('Mov', dst=b_free, src=sol)
     fb.label(u + 'd')
     return b_free, b_emerg, b_keep
+
+
+def protect_war_cash(fb, b, cx, sol, free, floor, keep):
+    """Keep the wartime minimum after settlement. Cash already held counts toward that minimum."""
+    extra = fb.reg(cx.t('f64'))
+    done = _uid('chfloor')
+    fb.op('Sub', dst=extra, a=sol, b=free)
+    fb.op('Sub', dst=extra, a=floor, b=extra)
+    fb.op('JSLte', a=extra, b=keep, offset=done)
+    fb.op('Mov', dst=keep, src=extra)
+    fb.label(done)
+
+
+def rival_closing(fb, b, cx, st, fac, days):
+    """Reserve discretionary cash if a rival is about to win by Hegemony or Governor.
+
+    Use the public nearest finish, even before a leader switch confirms. Keep our own
+    imminent Economy race open. The caller still checks every legal win and denial.
+    """
+    u = _uid('chclose')
+    closing = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=closing, value=False)
+    horizon = b.const('f64', bks.IMMINENT_D)
+    eta = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.SOON_D), st, u)
+    fb.op('JSGt', a=eta, b=horizon, offset=u)
+    soon = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.SOON), st, u, typ='ent.Faction')
+    fb.op('JEq', a=soon, b=fac, offset=u)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', soon), offset=u)
+    route = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.ROUTE_NAME), soon, u, typ='String')
+    zero = b.const('i32', 0)
+    fb.op('JEq', a=b.call('String.__compare', route, fb.dyn(fb.string('heg'))), b=zero, offset=u + 'race')
+    fb.op('JNotEq', a=b.call('String.__compare', route, fb.dyn(fb.string('gov'))), b=zero, offset=u)
+    fb.label(u + 'race')
+    fb.op('JSGt', a=days, b=horizon, offset=u + 'hold')
+    require_economy(fb, b, cx, st, u + 'hold')
+    fb.op('JAlways', offset=u)
+    fb.label(u + 'hold')
+    fb.op('Bool', dst=closing, value=True)
+    fb.label(u)
+    return closing
 
 
 def available_cash(fb, b, cx, st, fac, t, sol):

@@ -152,6 +152,15 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   `lardah` build on `hlboot.dat`. The three changed modules passed `namecheck`. No match run.
   Check `cmode` against `footx` cost refusals and `footgo` against `mskip` and `footcap.jc`
   when evaluating a future match.
+- **Step 54 (offline only).** In archived Match #85, Fremen had a two-day Hegemony forecast
+  at `g=6740`. Corrino then spent 2,037 Solari on a stake and 2,763 on a block, reaching
+  494 of 1,772 shares. The army bonus required 532. The AI now pauses slow market spending
+  near a rival Hegemony or Governor finish, preserving immediate bonuses, wins and urgent blocks.
+  Corrino can finish strict bonus thresholds with a partial lot. Available final lots use
+  the buyer's quote without future income or price impact. Routine wartime blocks preserve
+  the cash floor after payment. Check `chbuy.why=deadline` against `bthreat` in future logs.
+  Both boots passed `bcheck` (744 appended functions, 589,041 ops each, zero issues).
+  All three changed modules passed `namecheck`. No match run.
 - **Build checks through Step 52.** Both boots passed `bcheck` with 0 issues (`744` appended functions, `588,710` ops) on `corrino-afv`. All `249` modules passed `check_rule_size`, `check_test_policy`, `namecheck`, and all `16` unit tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`). Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).

@@ -1,6 +1,6 @@
 """The first-line stake path (docs/AI-POLICY.md "CHOAM stake": the path to the line). Called by `rules/choam.py` `_stake_buy`.
 
-Shares below the first CHOAM level line (CH_LINE_1 of the total) return nothing: the Prime Investor bonus starts at the line
+The Prime Investor bonus starts strictly above the first CHOAM level line (CH_LINE_1 of the total)
 (data `CMarket_Bonus_Thresholds`; docs/REVERSING.md "CHOAM market"). So a stake is worth buying only when the whole path to
 the line gets paid. Match 20261218-112940 (c563968): Harkonnen bought lots of 5 whenever Solari were free (10 -> 45 shares by
 g1432, 100 at g4962) while the total grew 1000 -> 1364 (generation, CH_GEN_D a day), so the line ran from 100 to 136 shares
@@ -138,12 +138,20 @@ def null_arg(fb, cx, fn_name, index):
     return r
 
 
-def run_cost(fb, b, cx, kb, tot, qb):
+def run_cost(fb, b, cx, kb, tot, qb, pool):
     """(kf, avg, c0) f64 registers for buying `kb` shares from quote `qb` at total `tot`:
-    `kf = kb / tot`, `avg = qb x (1 + CH_RUN_MUL x kf) + (CH_RUN_ADD / tot) x kf`, `c0 = avg x kb`.
+    A single available lot settles at qb with no time to earn income before payment.
+    For multiple lots, kf = kb / tot and avg includes market impact and pool drift.
     Shared by line 1 (`line_cost` / `path_check` / `hoard_target`) and the line 2 (10% -> 30%) block test."""
     f64 = cx.t('f64')
     kf, mul, add, avg, c0 = (fb.reg(f64) for _ in range(5))
+    project, price = _uid('chproject'), _uid('chprice')
+    fb.op('JSGt', a=kb, b=b.const('f64', CH_BUY_LOT), offset=project)
+    fb.op('JSGt', a=kb, b=pool, offset=project)
+    fb.op('Mov', dst=kf, src=b.const('f64', 0))
+    fb.op('Mov', dst=avg, src=qb)
+    fb.op('JAlways', offset=price)
+    fb.label(project)
     fb.op('SDiv', dst=kf, a=kb, b=tot)
     fb.op('Mul', dst=mul, a=kf, b=_ratio(fb, b, CH_RUN_MUL))
     fb.op('Add', dst=mul, a=mul, b=b.const('f64', 1))
@@ -151,21 +159,22 @@ def run_cost(fb, b, cx, kb, tot, qb):
     fb.op('SDiv', dst=add, a=b.const('f64', CH_RUN_ADD), b=tot)
     fb.op('Mul', dst=add, a=add, b=kf)
     fb.op('Add', dst=avg, a=avg, b=add)
+    fb.label(price)
     fb.op('Mul', dst=c0, a=avg, b=kb)
     return kf, avg, c0
 
 
-def line_cost(fb, b, cx, s, tot, qb, skip):
+def line_cost(fb, b, cx, s, tot, qb, pool, skip):
     """(kb, kf, c0) f64 registers: the shares still short of strictly exceeding the first line (kb = `bonus_shortfall`),
-    kb / total (kf) and the whole path to the line via `run_cost` (c0, Solari).
+    cooldown fraction (kf) and the whole path to the line via `run_cost` (c0, Solari).
     Jumps to `skip` when the stake strictly exceeds the first line (`kb <= 0`)."""
     kb = bonus_shortfall(fb, b, cx, s, tot, *LINE_1_FRAC)
     fb.op('JSLte', a=kb, b=b.const('f64', 0), offset=skip)  # strictly past the line: held
-    kf, _, c0 = run_cost(fb, b, cx, kb, tot, qb)
+    kf, _, c0 = run_cost(fb, b, cx, kb, tot, qb, pool)
     return kb, kf, c0
 
 
-def hoard_target(fb, b, cx, kind, mode, tgt, s, tot, qb, free, wr, done):
+def hoard_target(fb, b, cx, mode, tgt, s, tot, qb, pool, free, wr, done):
     """Emitted in `_stake_buy` after the war's Solari (`wr`) is known, before the stake line. A kind with no CH_STAKE entry (tgt 0, plain
     stake mode) takes the first line as its target only while the whole path to it costs at most CH_HOARD_SHARE of the idle Solari
     (free less the war's and the kept floor): the stock is then idle, not the faction's plan. Every pass tests the same ratio, which
@@ -179,7 +188,7 @@ def hoard_target(fb, b, cx, kind, mode, tgt, s, tot, qb, free, wr, done):
     fb.op('Sub', dst=idle, a=free, b=wr)
     fb.op('Sub', dst=idle, a=idle, b=b.const('f64', CH_KEEP_SOL))
     fb.op('JSLte', a=idle, b=zero, offset=done)
-    _, _, c0 = line_cost(fb, b, cx, s, tot, qb, done)
+    _, _, c0 = line_cost(fb, b, cx, s, tot, qb, pool, done)
     fb.op('Mul', dst=idle, a=idle, b=b.const('f64', CH_HOARD_SHARE))
     fb.op('JSGt', a=c0, b=idle, offset=done)
     fb.op('Mov', dst=tgt, src=_ratio(fb, b, CH_LINE_1))
@@ -250,7 +259,7 @@ def block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, emerg_sh, emerg_
 
 def _corrino_war_capped(fb, b, cx, x, capped):
     """Jump to `capped` when Corrino (verified by caller) is in war/disrupt (`PLAN_LEVEL >= 1`) against a non-CHOAM
-    target, already holds `>= CH_CORRINO_WAR_CAP_SH` (10% / 1000 bp) CHOAM shares, and does NOT have both
+    target, already holds `> CH_CORRINO_WAR_CAP_SH` (10% / 1000 bp) CHOAM shares, and does NOT have both
     `Solari >= 5000` and `cp_free <= 2` (exempts CHOAM-route targets matching `choam.py`; keeps cheap early <=10% buff
     accumulation; stops pouring 35k Solari into 10%->30% during non-CHOAM wars)."""
     ok = _uid('chcw')
@@ -266,7 +275,7 @@ def _corrino_war_capped(fb, b, cx, x, capped):
     mkt = b.field(_state(fb, b, cx), 'choamMarket')
     fb.op('JNull', reg=mkt, offset=ok)
     shr = b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, x)
-    fb.op('JSLt', a=shr, b=_ratio(fb, b, CH_CORRINO_WAR_CAP_SH), offset=ok)
+    fb.op('JSLte', a=shr, b=_ratio(fb, b, CH_CORRINO_WAR_CAP_SH), offset=ok)
     fb.op('JSLt', a=b.call('ent.Faction.getResource', x, b.const('i32', RES_SOLARI)),
           b=b.const('f64', CH_CORRINO_WAR_OVF_SOL), offset=capped)
     fb.op('JSGt', a=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_CP)),
@@ -276,7 +285,7 @@ def _corrino_war_capped(fb, b, cx, x, capped):
 
 def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt, free=None, wr=None, qb=None, active_l2=None):
     """Jump to `exempt` when `x` is Corrino, NOT war-capped above 10% (`PLAN_LEVEL >= 1` vs non-CHOAM target &
-    shares >= 10% unless `Solari >= 5000` and `cp_free <= 2`), and EITHER:
+    shares > 10% unless `Solari >= 5000` and `cp_free <= 2`), and EITHER:
     (1) holding genuine idle cash surplus (`free - wr >= CH_CORRINO_CAMP_SURPLUS`, ignoring 1-day `sol_net` dips and campaigns), OR
     (2) during an active L2 campaign (`active_l2` true), earning sustained positive income (`sol_net >= CH_CORRINO_CAMP_NET`
         and positive `solari_carry`) with `free - wr >= CH_BUY_LOT * qb + CH_CORRINO_CAMP_FLOOR` (bounded incremental buy
@@ -336,7 +345,7 @@ def corrino_stake_exempt(fb, b, cx, x, kind, sol_net, exempt, free=None, wr=None
     fb.label(no)
 
 
-def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note, sol_net=None, active_l2=None):
+def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, pool, free, wr, why, note, sol_net=None, active_l2=None):
     """Emitted inside `_stake_buy` before the lot is priced. Falls through when the faction buys on (not in plain stake mode,
     an exempt Corrino, strictly past the first line, or the whole path to the line is paid).
     Else sets `why` (`war` for war-capped Corrino >10%, or `path`) and jumps to `note`: nothing is bought, nothing is sold."""
@@ -354,7 +363,7 @@ def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, free, wr, why, note, s
     corrino_stake_exempt(fb, b, cx, x, kind, sol_net, skip, free=free, wr=wr, qb=qb, active_l2=active_l2)
     fb.op('JSLte', a=tgt, b=zero, offset=skip)
     f, inc = fb.reg(f64), fb.reg(f64)
-    kb, kf, c0 = line_cost(fb, b, cx, s, tot, qb, skip)
+    kb, kf, c0 = line_cost(fb, b, cx, s, tot, qb, pool, skip)
     net, _, _ = solari_carry(fb, b, cx, x)   # the structural net (rules/solcarry.py): a one-day trough does not stop a run, a spike does not start one
     # what funds it: the free Solari less the war's own and the kept floor, plus the income of the run's own days
     fb.op('Sub', dst=f, a=free, b=wr)
