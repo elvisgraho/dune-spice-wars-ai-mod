@@ -34,7 +34,7 @@ gets its sl set). Rows `afocus` (f, st set / drop, why heg / score / late / gone
 lt landing game time, tx next payable tax game time, 0 none) at each change. Original scores on any error: it only
 adds a record, the weight and the hold are the goal hooks'."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
-from rules.common import _global_map, _log_ev, _ratio, _state, _uid
+from rules.common import _fac_map, _global_map, _log_ev, _ratio, _state, _uid
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
 from rules.research import route_objective
@@ -47,6 +47,9 @@ AFOC_COR1_K = 0.75     # min score ratio for a non-spice, non-1-hop counted slot
 AFOC_SPEC_AU = 240.0   # Authority floor to preserve/pick an affordable neutral Special Region outside Phase 1/2
 AFOC_INFL_GAP = 120.0  # Authority shortfall above which an unaffordable non-special neutral is demoted as inflated
 AFOC_INFL_CAP = 420.0  # Absolute Authority cost above which any unaffordable non-special neutral is demoted
+AFOC_LATE_HOLD = 120.0 # min age (s) before a focus may be dropped for `why='late'` (hysteresis vs ETA jitter)
+AFOC_STALE_T = 360.0   # max unlaunched age (s) before rotating an affordable/superseded focus (`why='stale'`)
+AFOC_SKIP_CD = 300.0   # cooldown (s) before a `why='stale'` dropped village may be re-selected as focus
 
 
 def build_camp_not_striking(cx):
@@ -322,11 +325,12 @@ def _gated(fb, b, cx, uid, n, yes):
 
 
 def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs, hit=None, late=(),
-          spec_only=None, fac=None, au=None, skip_infl=False):
+          spec_only=None, fac=None, au=None, skip_infl=False, skip_map=None, now=None):
     """Loop over the candidates (reg 0): cnt valid ones, `found` the target's score (tgt None: skip), `hit` its entity, best /
     bs the best. `late`: i32 registers of villages the Hegemony estimate dropped; they are skipped (not candidates).
     When `spec_only` (bool reg) is True, only affordable neutral Special Regions are accepted.
-    When `skip_infl` is True, unaffordable heavily-inflated non-special neutrals are skipped."""
+    When `skip_infl` is True, unaffordable heavily-inflated non-special neutrals are skipped.
+    When `skip_map` is set, villages with `skip_map[e] > now` (stale-drop cooldown) are skipped."""
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     e = fb.reg(cx.t('ent.Entity'))
@@ -343,6 +347,14 @@ def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs, hit=None, la
     fb.op('JSLte', a=sc, b=b.const('f64', 0), offset=head)
     for lt in late:
         fb.op('JEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=lt, offset=head)
+    if skip_map is not None:
+        sk_ok = _uid('afsk')
+        skv = b.call('haxe.ds.ObjectMap.get', skip_map, fb.dyn(e))
+        fb.op('JNull', reg=skv, offset=sk_ok)
+        skt = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=skt, src=skv)
+        fb.op('JSGt', a=skt, b=now, offset=head)
+        fb.label(sk_ok)
     if spec_only is not None:
         sp_ok = _uid('afsp')
         fb.op('JFalse', cond=spec_only, offset=sp_ok)
@@ -387,6 +399,7 @@ def build_annex_focus(cx, helpers, new_ids):
     spec_only = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=spec_only, value=False)
     fxm = _global_map(fb, b, cx, 'goalfx')
+    afskip = _fac_map(fb, b, cx, 'afskip', 1)
     fx = fb.reg(cx.t('dyn'))
     fb.op('Mov', dst=fx, src=b.call('haxe.ds.ObjectMap.get', fxm, fb.dyn(1)))
     slots = _slots(fb, b, cx, 1)   # the victory pass's verdicts (it owns which captures count)
@@ -421,6 +434,9 @@ def build_annex_focus(cx, helpers, new_ids):
     b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))   # our own, lapsed
     fb.op('JAlways', offset='choose')
     fb.label('mine')
+    st0, fage = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('DynGet', dst=st0, obj=fx, field=cx.s('st'))
+    fb.op('Sub', dst=fage, a=now, b=st0)
     # Drop any active `why: heg` (`sl > 0`, `hi = 1`) focus immediately when a level-2 intervene campaign lacks a
     # foothold (`PLAN_LEVEL >= 2` and `FOOT_REACH == False`), BEFORE checking candidate presence (`found > 0`), so
     # rear-corner focuses never survive when absent from the Phase-0 candidate list or during blocked scans.
@@ -469,7 +485,9 @@ def build_annex_focus(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'gone'), ('tgt', tgt), ('sc', found)])
     fb.op('JAlways', offset='choose')
     fb.label('keep')
-    # its capture lands after the Hegemony finish (the victory pass dropped it): never wait for it
+    # its capture lands after the Hegemony finish (the victory pass dropped it): never wait for it,
+    # subject to minimum hold hysteresis (`AFOC_LATE_HOLD`) so late-game ETA jitter does not thrash `drop/late`.
+    fb.op('JSLt', a=fage, b=b.const('f64', AFOC_LATE_HOLD), offset='keep_stale')
     ltime = fb.reg(cx.t('f64'))
     for k, (s, u, _lu) in enumerate(slots):
         nk = _uid('afk')
@@ -481,6 +499,56 @@ def build_annex_focus(cx, helpers, new_ids):
                                                ('sl', b.const('i32', k + 1)), ('tgt', tgt), ('lt', ltime)])
         fb.op('JAlways', offset='choose')
         fb.label(nk)
+    fb.label('keep_stale')
+    # Rotate an unlaunched focus after AFOC_STALE_T (360 s) when we can already afford it OR another affordable
+    # non-late, non-skipped candidate is ready, provided a valid alternative candidate exists to rotate to.
+    fb.op('JNull', reg=oent, offset='keep_infl')
+    fb.op('JSLt', a=fage, b=b.const('f64', AFOC_STALE_T), offset='keep_infl')
+    _launched(fb, b, cx, tgt, now, 'keep_infl')
+    st_os = b.as_a(fb.dyn(oent), 'ent.Structure', 'keep_infl')
+    st_oc = _annex_cost(fb, b, cx, st_os, 1)
+    st_aff = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=st_aff, value=False)
+    st_na = _uid('afsa')
+    fb.op('JSLte', a=st_oc, b=b.const('f64', 0), offset=st_na)
+    fb.op('JSLt', a=au, b=st_oc, offset=st_na)
+    fb.op('Bool', dst=st_aff, value=True)
+    fb.label(st_na)
+    si_s = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=si_s, src=b.const('i32', 0))
+    se_s = fb.reg(cx.t('ent.Entity'))
+    ssc_s = fb.reg(cx.t('f64'))
+    b.loop_head('keep_sl')
+    fb.op('JSGte', a=si_s, b=n, offset='keep_infl')
+    ss_s = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, si_s), 'ent.Structure')
+    fb.op('Incr', dst=si_s)
+    fb.op('JNull', reg=ss_s, offset='keep_sl')
+    fb.op('Mov', dst=se_s, src=ss_s)
+    fb.op('JEq', a=b.cast(fb.get(se_s, '__uid'), 'i32'), b=tgt, offset='keep_sl')
+    ssv_s = b.call('haxe.ds.ObjectMap.get', 3, fb.dyn(se_s))
+    fb.op('JNull', reg=ssv_s, offset='keep_sl')
+    fb.op('SafeCast', dst=ssc_s, src=ssv_s)
+    fb.op('JSLte', a=ssc_s, b=b.const('f64', 0), offset='keep_sl')
+    for _s, _u, lt_s in slots:
+        fb.op('JEq', a=b.cast(fb.get(se_s, '__uid'), 'i32'), b=lt_s, offset='keep_sl')
+    skv_s = b.call('haxe.ds.ObjectMap.get', afskip, fb.dyn(se_s))
+    sk_s_ok = _uid('afss')
+    fb.op('JNull', reg=skv_s, offset=sk_s_ok)
+    skt_s = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=skt_s, src=skv_s)
+    fb.op('JSGt', a=skt_s, b=now, offset='keep_sl')
+    fb.label(sk_s_ok)
+    fb.op('JTrue', cond=st_aff, offset='keep_sdrop')
+    alt_c = _annex_cost(fb, b, cx, ss_s, 1)
+    fb.op('JSLte', a=alt_c, b=b.const('f64', 0), offset='keep_sl')
+    fb.op('JSLt', a=au, b=alt_c, offset='keep_sl')
+    fb.label('keep_sdrop')
+    b.call('haxe.ds.ObjectMap.set', afskip, fb.dyn(oent), fb.dyn(_plus(fb, b, cx, now, AFOC_SKIP_CD)))
+    b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
+    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'stale'),
+                                           ('tgt', tgt), ('sc', found), ('age', fage)])
+    fb.op('JAlways', offset='choose')
+    fb.label('keep_infl')
     # Drop an existing focus on an unaffordable inflated non-special neutral whenever a non-inflated candidate exists
     fb.op('JNull', reg=oent, offset='keep_ok')
     oinf = fb.reg(cx.t('bool'))
@@ -539,7 +607,7 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('Mov', dst=cnt, src=b.const('f64', 0))
     fb.op('Mov', dst=bs, src=b.const('f64', 0))
     _scan(fb, b, cx, 3, n, 'afc', 'afc_d', None, cnt, found, best, bs, late=[lu for _s, _u, lu in slots],
-          spec_only=spec_only, fac=1, au=au, skip_infl=True)
+          spec_only=spec_only, fac=1, au=au, skip_infl=True, skip_map=afskip, now=now)
     fb.label('afc_d')
     fb.op('JNotNull', reg=best, offset='afc_ok')
     fb.op('JTrue', cond=spec_only, offset='afc_ok')
@@ -563,6 +631,13 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('JSLte', a=fsc_c, b=b.const('f64', 0), offset='afc_fb')
     for _s, _u, lt_c in slots:
         fb.op('JEq', a=b.cast(fb.get(fe_c, '__uid'), 'i32'), b=lt_c, offset='afc_fb')
+    skv_f = b.call('haxe.ds.ObjectMap.get', afskip, fb.dyn(fe_c))
+    sk_f_ok = _uid('afsf')
+    fb.op('JNull', reg=skv_f, offset=sk_f_ok)
+    skt_f = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=skt_f, src=skv_f)
+    fb.op('JSGt', a=skt_f, b=now, offset='afc_fb')
+    fb.label(sk_f_ok)
     fc_c = _annex_cost(fb, b, cx, fs_c, 1)
     fb.op('JSGt', a=fc_c, b=fcost_b, offset='afc_fb')
     fb.op('JSLt', a=fc_c, b=fcost_b, offset='afc_fbt')
@@ -667,7 +742,7 @@ def build_annex_focus(cx, helpers, new_ids):
                 fb.op('JSGt', a=ltime, b=taxt, offset=nk)
             for r_ in (found, bs2, cnt2):
                 fb.op('Mov', dst=r_, src=b.const('f64', 0))
-            _scan(fb, b, cx, 3, n, hd, hdn, u, cnt2, found, best2, bs2, hit=hit)
+            _scan(fb, b, cx, 3, n, hd, hdn, u, cnt2, found, best2, bs2, hit=hit, skip_map=afskip, now=now)
             fb.label(hdn)
             fb.op('JSLte', a=found, b=b.const('f64', 0), offset=nk)
             sp_sl = _uid('afsl')
@@ -729,6 +804,7 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('New', dst=rec)
     b.put(rec, 'k', fb.string('capture'))
     b.put(rec, 'tgt', uid)
+    b.put(rec, 'st', now)
     b.put(rec, 'exp', _plus(fb, b, cx, now, AFOC_TTL))
     b.put(rec, 'rev', b.const('i32', 0))
     b.put(rec, 'sl', slot)   # 0: vanilla's score chose it; else the victory pass's counted slot

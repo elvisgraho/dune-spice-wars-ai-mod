@@ -294,6 +294,7 @@ def occ_uncontested_mine(fb, b, cx, helpers, fac, s, yes, *, new_ids=None, tmp=N
     key = '_occ_unc'
     if key not in helpers:
         helpers[key] = _build_occ_uncontested(cx, helpers)
+    cx.__dict__['_occ_unc_fid'] = helpers[key]
     if new_ids is not None:
         new_ids.add(helpers[key])
     r = fb.reg(cx.t('bool')) if tmp is None else tmp
@@ -699,58 +700,9 @@ def ff_gather_point(fb, b, cx, fac, ffv, stg, gather_d, gpx, gpy, gpq, gpd, done
     fb.op('Mov', dst=gpy, src=b.field(ffgs, 'posy'))
 
 
-def _emit_fh_occ_hold(cx):
-    """Standalone HL helper (non-`build_*`, 0 extra regs in `build_bk_campaign`): `(fac, siege) -> bool`.
-    Returns True to keep holding Phase 2, False to release:
-    - No `occupationAction` yet or `Annex`: True.
-    - `Liberate`: True while contested, militia active, or fewer than `OCCHOLD_LIB_GUARD` (3) healthy in-range
-      occupiers; False once >= 3 healthy occupiers are pinned inside the ring (kept by `occhold`).
-    - Anything else (e.g. `Pillage`): False."""
-    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.comp.SiegeComponent')], cx.t('bool'))
-    b = B(fb)
-    fac, siege = 0, 1
-    res = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=res, value=False)
-    fb.op('JNull', reg=fac, offset='end')
-    fb.op('JNull', reg=siege, offset='end')
-    fb.op('JNull', reg=b.field(siege, 'occupationAction'), offset='hold')
-    kind = b.call('ent.comp.SiegeComponent.getOccupationActionKind', siege)
-    fb.op('JNull', reg=kind, offset='end')
-    fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='hold')
-    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Liberate'))), b=b.const('i32', 0), offset='end')
-    fb.op('JTrue', cond=b.field(siege, 'contested'), offset='hold')
-    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', siege), offset='hold')
-    occ_apd = b.field(siege, 'occupyingArmies')
-    fb.op('JNull', reg=occ_apd, offset='hold')
-    occ_raw = b.field(occ_apd, 'array')
-    fb.op('JNull', reg=occ_raw, offset='hold')
-    occ_arr = b.cast(occ_raw, 'hl.types.ArrayObj')
-    fb.op('JNull', reg=occ_arr, offset='hold')
-    olen = b.field(occ_arr, 'length')
-    fb.op('JSLt', a=olen, b=b.const('i32', OCCHOLD_LIB_GUARD), offset='hold')
-    life_min, sup_min = _ratio(fb, b, PICK_LIFE), _ratio(fb, b, DR_HOLD_SUP)
-    i, hcnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    sq = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=hcnt, src=b.const('i32', 0))
-    a = _army_loop(fb, b, occ_arr, olen, i, 'fhl', 'hold')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', a), b=fac, offset='fhl')
-    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', siege, a), offset='fhl')
-    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='fhl')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=life_min, offset='fhl')
-    _supply_share(fb, b, cx, a, 'fhl', q=sq)
-    fb.op('JSLt', a=sq, b=sup_min, offset='fhl')
-    fb.op('Incr', dst=hcnt)
-    fb.op('JSGte', a=hcnt, b=b.const('i32', OCCHOLD_LIB_GUARD), offset='end')
-    fb.op('JAlways', offset='fhl')
-    fb.label('hold')
-    fb.op('Bool', dst=res, value=True)
-    fb.label('end')
-    fb.op('Ret', ret=res)
-    return fb.build()
-
-
 def fh_occ_hold(fb, b, cx, fac, siege, ok, no):
-    """Phase-2 foothold hold check for `_foothold_wait_left`: delegates to cached `_emit_fh_occ_hold`."""
+    """Phase-2 foothold hold check for `_foothold_wait_left`: delegates to cached `orphan._emit_fh_occ_hold`."""
+    from rules.bkcamp.orphan import _emit_fh_occ_hold
     fid = cx.__dict__.get('_fh_occ_hold_fid')
     if fid is None:
         fid = _emit_fh_occ_hold(cx)

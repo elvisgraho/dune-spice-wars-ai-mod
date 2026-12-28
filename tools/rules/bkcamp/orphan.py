@@ -1,6 +1,8 @@
-"""Base-kill campaign helper: orphaned village occupation sweeper (`_emit_orphan_occ`, `_sweep_orphan_occ`)."""
+"""Base-kill campaign helpers: orphaned village occupation sweeper (`_emit_orphan_occ`, `_sweep_orphan_occ`) and
+Phase-2 foothold occupation hold (`_emit_fh_occ_hold`)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.occhold import OCCHOLD_LIB_GUARD
 
 
 def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
@@ -142,3 +144,65 @@ def _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, orders, new_id
     dst = fb.reg(cx.t('void')) if void is None else void
     fb.op('CallN', dst=dst, fun=fid, args=args)
     return fid
+
+
+def _emit_fh_occ_hold(cx):
+    """Standalone HL helper (non-`build_*`, 0 extra regs in `build_bk_campaign`): `(fac, siege) -> bool`.
+    Returns True to keep holding Phase 2, False to release:
+    - No `occupationAction` yet or `Annex`: True.
+    - `Liberate`: True while contested, militia active, fewer than `OCCHOLD_LIB_GUARD` (3) healthy supplied in-range
+      occupiers, OR `_build_occ_uncontested(fac, siege.entity)` is False (local/360u threat exceeds
+      `OCCHOLD_LOCAL_TH_K * pinned_pw`, matching `occhold`'s local-threat gate so Phase 1 -> 2 does not release into
+      an `occhold` pin deadlock). False only when both `>= 3` healthy guards AND uncontested threat gate pass.
+    - Anything else (e.g. `Pillage`): False."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.comp.SiegeComponent')], cx.t('bool'))
+    b = B(fb)
+    fac, siege = 0, 1
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNull', reg=siege, offset='end')
+    fb.op('JNull', reg=b.field(siege, 'occupationAction'), offset='hold')
+    kind = b.call('ent.comp.SiegeComponent.getOccupationActionKind', siege)
+    fb.op('JNull', reg=kind, offset='end')
+    fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset='hold')
+    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Liberate'))), b=b.const('i32', 0), offset='end')
+    fb.op('JTrue', cond=b.field(siege, 'contested'), offset='hold')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', siege), offset='hold')
+    occ_apd = b.field(siege, 'occupyingArmies')
+    fb.op('JNull', reg=occ_apd, offset='hold')
+    occ_raw = b.field(occ_apd, 'array')
+    fb.op('JNull', reg=occ_raw, offset='hold')
+    occ_arr = b.cast(occ_raw, 'hl.types.ArrayObj')
+    fb.op('JNull', reg=occ_arr, offset='hold')
+    olen = b.field(occ_arr, 'length')
+    fb.op('JSLt', a=olen, b=b.const('i32', OCCHOLD_LIB_GUARD), offset='hold')
+    life_min, sup_min = _ratio(fb, b, PICK_LIFE), _ratio(fb, b, DR_HOLD_SUP)
+    i, hcnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    sq = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=hcnt, src=b.const('i32', 0))
+    a = _army_loop(fb, b, occ_arr, olen, i, 'fhl', 'hold')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', a), b=fac, offset='fhl')
+    fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.isInOccupationRange', siege, a), offset='fhl')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='fhl')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=life_min, offset='fhl')
+    _supply_share(fb, b, cx, a, 'fhl', q=sq)
+    fb.op('JSLt', a=sq, b=sup_min, offset='fhl')
+    fb.op('Incr', dst=hcnt)
+    fb.op('JSGte', a=hcnt, b=b.const('i32', OCCHOLD_LIB_GUARD), offset='chk_th')
+    fb.op('JAlways', offset='fhl')
+    fb.label('chk_th')
+    occ_unc = cx.__dict__.get('_occ_unc_fid')
+    if occ_unc is not None:
+        se = b.field(siege, 'entity')
+        fb.op('JNull', reg=se, offset='hold')
+        ss = b.as_a(se, 'ent.Structure', 'hold')
+        unc = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=unc, fun=occ_unc, arg0=fac, arg1=ss)
+        fb.op('JFalse', cond=unc, offset='hold')
+    fb.op('JAlways', offset='end')
+    fb.label('hold')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    return fb.build()
