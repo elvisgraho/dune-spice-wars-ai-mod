@@ -15,6 +15,9 @@ BC_GO_MIN_D = 0.70       # hard minimum total combat viability floor on D_eff = 
 BC_GO_URG_MIN_D = 0.50   # relaxed viability floor under urgent finish (urg / elr <= 20d) when Pm >= 1.15 * Da
 BC_GO_URG_ETA = 20.0     # days: leader REAL_ETA horizon qualifying for urgent viability floor relaxation
 BC_GO_URG_BEAT_K = 1.15  # min Pm / Da ratio required to relax BC_GO_MIN_D -> BC_GO_URG_MIN_D under urgent finish
+BC_POT_MIN_D = 0.55      # relaxed Phase 0->1 muster-entry floor on D_eff when Pm >= 1.25 * Da and Pm >= BC_POT_HARD_MIN
+BC_POT_BEAT_K = 1.25     # min Pm / Da ratio required to relax pot_bar floor from BC_GO_MIN_D -> BC_POT_MIN_D
+BC_POT_HARD_MIN = 520000.0  # min Pm floor (matches go.py BC_SOLO_HARD_MIN) for Phase 0->1 pot_bar floor relaxation
 BC_KITFIT_MIN_D = 0.85   # hard minimum total combat viability floor on D_eff for kitfit bypass without MDefenseSabotage
 BC_KIT_DG_K = 0.70       # MDefenseSabotage effective base-gun discount factor
 BC_FINISH_HP = 0.08      # base lifeRatio <= 8% (~3,200 HP): finish-off Da scaling & coup-de-grace bypasses
@@ -437,10 +440,30 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     fb.op('JSGte', a=floor, b=army, offset=u + 'ap')
     fb.op('Mov', dst=floor, src=army)
     fb.label(u + 'ap')
-    for bar in (pot_bar, kill_bar):
+    # Phase 0->1 muster entry (`pot_bar` ONLY; `kill_bar` keeps full `floor` / 0.70 * D_eff): when reachable
+    # power already clears BC_POT_HARD_MIN (520k) and beats defenders (`Pm >= 1.25 * Da`), relax `pot_bar` floor
+    # down to `max(0.55 * D_eff, 1.25 * Da, 520k)` so muster & Phase-1 KIT_WANT activate for MDefenseSabotage.
+    pfloor = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=pfloor, src=floor)
+    f_pmin = b.const('f64', BC_POT_HARD_MIN)
+    fb.op('JSLt', a=pmo, b=f_pmin, offset=u + 'pf')
+    fb.op('Sub', dst=army, a=dd, b=dg)
+    fb.op('Mul', dst=army, a=army, b=b.const('f64', BC_POT_BEAT_K))
+    fb.op('JSLt', a=pmo, b=army, offset=u + 'pf')
+    fb.op('JSGte', a=army, b=f_pmin, offset=u + 'pm')
+    fb.op('Mov', dst=army, src=f_pmin)
+    fb.label(u + 'pm')
+    fb.op('Mul', dst=pfloor, a=deff, b=b.const('f64', BC_POT_MIN_D))
+    fb.op('JSGte', a=pfloor, b=army, offset=u + 'pc')
+    fb.op('Mov', dst=pfloor, src=army)
+    fb.label(u + 'pc')
+    fb.op('JSLt', a=pfloor, b=floor, offset=u + 'pf')
+    fb.op('Mov', dst=pfloor, src=floor)
+    fb.label(u + 'pf')
+    for bar, flr in ((pot_bar, pfloor), (kill_bar, floor)):
         ready = _uid('pvok')
-        fb.op('JSGte', a=bar, b=floor, offset=ready)
-        fb.op('Mov', dst=bar, src=floor)
+        fb.op('JSGte', a=bar, b=flr, offset=ready)
+        fb.op('Mov', dst=bar, src=flr)
         fb.label(ready)
     fb.op('Mov', dst=out_bar, src=kill_bar)
     fb.op('JSLte', a=kill_bar, b=pot_bar, offset=u + 'd')

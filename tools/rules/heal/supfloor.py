@@ -3,9 +3,10 @@
 Prevents deep-desert starvation wipes by withdrawing off-land combat units *before* supply drops below the return-walk
 cost (`max(SUP_FLOOR_MIN, land_dist * SUP_WALK + SUP_FLOOR_MARGIN)`, capped at `SUP_FLOOR_MAX_SHARE * maxSupply`) when
 no friendly Supply Drop is active on the unit's zone and the unit is not in an imminent-kill final push on a target
-Main Base (< SUP_FLOOR_BASE_HP). When a ready held/locked Supply Drop covers the engagement, or the unit is actively
-occupying a village (or in a crushing village siege `raw >= SUP_FLOOR_CRUSH`), the floor relaxes to emergency-only
-`SUP_FLOOR_MIN` (20.0) so `sdrop.py` gets to cast first and winning Annexes/Pillages finish."""
+Main Base (< SUP_FLOOR_BASE_HP). When a ready held/locked Supply Drop covers the engagement, the floor relaxes to
+emergency-only `SUP_FLOOR_MIN` (20.0) so `sdrop.py` gets to cast first; when the unit is actively occupying a village
+or in a crushing village siege (`raw >= SUP_FLOOR_CRUSH`), the floor relaxes to `SUP_FLOOR_CAP` (8.0) so winning
+Annexes/Pillages finish before capture restores supply."""
 from rules.common import *  # noqa: F401,F403
 from rules.common import _global_map, _take
 from rules.armyclaims import _bk_target
@@ -13,6 +14,7 @@ from rules import bkstate as bks
 from rules.heal.rcause import rc_note
 
 SUP_FLOOR_MIN = 20.0        # minimum absolute supply floor off-land (emergency floor below sdrop's 35% trigger)
+SUP_FLOOR_CAP = 8.0         # emergency-only floor while actively occupying a village or in a crushing village siege
 SUP_FLOOR_MARGIN = 18.0     # safety margin above straight-line return-walk cost (land_dist * SUP_WALK)
 SUP_FLOOR_MAX_SHARE = 0.85  # cap floor at 85% of maxSupply so low-cap units do not bounce at full supply
 SUP_FLOOR_BASE_HP = 0.25    # exempt imminent-kill final push when target Main Base HP < 25%
@@ -143,10 +145,11 @@ def _wz_crushing_village_siege(fb, b, cx, fac, cxp, cyp, raw, yes_lbl, no_lbl):
 def _sup_below_floor(fb, b, cx, fac, a, land, low_lbl, ok_lbl, emerg_only=None):
     """Jump to `low_lbl` when off-land non-mech combat army `a` is losing supply, has no active friendly Supply Drop on
     its zone, is below `min(max(SUP_FLOOR_MIN, land_dist * SUP_WALK + SUP_FLOOR_MARGIN), SUP_FLOOR_MAX_SHARE * maxSup)`
-    (relaxed to `SUP_FLOOR_MIN` when `emerg_only` is True, `a` is actively occupying a village, or `fac` holds a ready
-    Supply Drop covering `a`), and can still survive the walk home (not already doomed); else jump to `ok_lbl`."""
-    nd_ok, fl_set, chk_drop, calc_w, fl_ok, cap_ok = (
-        _uid('sfnd'), _uid('sffs'), _uid('sfcd'), _uid('sfcw'), _uid('sffl'), _uid('sfcp')
+    (relaxed to `SUP_FLOOR_CAP` when `emerg_only` is True or `a` is actively occupying a village, or `SUP_FLOOR_MIN`
+    when `fac` holds a ready Supply Drop covering `a`), and can still survive the walk home (not already doomed); else
+    jump to `ok_lbl`."""
+    nd_ok, fl_cap, fl_set, chk_drop, calc_w, fl_ok, cap_ok = (
+        _uid('sfnd'), _uid('sffc'), _uid('sffs'), _uid('sfcd'), _uid('sfcw'), _uid('sffl'), _uid('sfcp')
     )
     fb.op('JNull', reg=a, offset=ok_lbl)
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=ok_lbl)
@@ -171,8 +174,8 @@ def _sup_below_floor(fb, b, cx, fac, a, land, low_lbl, ok_lbl, emerg_only=None):
     fb.op('Mul', dst=wn, a=d, b=walk)
     fb.op('Mov', dst=fl, src=b.const('f64', SUP_FLOOR_MIN))
     if emerg_only is not None:
-        fb.op('JTrue', cond=emerg_only, offset=fl_set)
-    _is_occupying_village(fb, b, cx, fac, a, fl_set, chk_drop)
+        fb.op('JTrue', cond=emerg_only, offset=fl_cap)
+    _is_occupying_village(fb, b, cx, fac, a, fl_cap, chk_drop)
     fb.label(chk_drop)
     _has_held_drop(fb, b, cx, fac, a, fl_set, calc_w)
     fb.label(calc_w)
@@ -180,6 +183,9 @@ def _sup_below_floor(fb, b, cx, fac, a, land, low_lbl, ok_lbl, emerg_only=None):
     fb.op('JSGte', a=fl, b=b.const('f64', SUP_FLOOR_MIN), offset=fl_ok)
     fb.op('Mov', dst=fl, src=b.const('f64', SUP_FLOOR_MIN))
     fb.label(fl_ok)
+    fb.op('JAlways', offset=fl_set)
+    fb.label(fl_cap)
+    fb.op('Mov', dst=fl, src=b.const('f64', SUP_FLOOR_CAP))
     fb.label(fl_set)
     fb.op('Mov', dst=ms, src=b.call('ent.Army.get_maxSupply', a))
     fb.op('JSLte', a=ms, b=b.const('f64', 0), offset=ok_lbl)
@@ -214,8 +220,8 @@ def _rt_supfloor(rc):
     """Judge: force warzone withdrawal (`bal = 0`, `zforce = True`, `rlatch`, `rc = supfloor`) when >= SUP_FLOOR_SHARE
     of our off-land supply-using combat power in the warzone has dropped below the return-walk supply floor without an
     active Supply Drop (and not in an imminent-kill final push on a target Main Base < 25% HP). Crushing village sieges
-    (`raw >= SUP_FLOOR_CRUSH`), active village occupations, and engagements covered by a ready held/locked Supply Drop
-    only trigger at emergency `SUP_FLOOR_MIN`."""
+    (`raw >= SUP_FLOOR_CRUSH`) and active village occupations only trigger at emergency `SUP_FLOOR_CAP` (8.0);
+    engagements covered by a ready held/locked Supply Drop trigger at `SUP_FLOOR_MIN` (20.0)."""
     (fb, zforce, b, cx, pw, land, bal, helpers, raw,) = _take(rc, 'fb zforce b cx pw land bal helpers raw')
     end, chk_cr, cr_yes, scan, lp, done, low = (
         _uid('sfe'), _uid('sfcc'), _uid('sfcy'), _uid('sfs'), _uid('sflp'), _uid('sfdn'), _uid('sfhi')

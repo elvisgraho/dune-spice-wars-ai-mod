@@ -332,6 +332,24 @@ def _gated(fb, b, cx, uid, n, yes):
     fb.label(no)   # an enemy village is a candidate: the gate is open, so this village's absence is real
 
 
+def _skip_uid(fb, b, cx, skip_map, uid, exp_t):
+    """Record `skip_map[e] = exp_t` for the live village with `__uid == uid` (no-op if not found)."""
+    done, head = _uid('afsud'), _uid('afsuh')
+    vs = b.field(_state(fb, b, cx), 'villages')
+    fb.op('JNull', reg=vs, offset=done)
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    e = fb.reg(cx.t('ent.Entity'))
+    b.loop_head(head)
+    fb.op('JSGte', a=i, b=b.field(vs, 'length'), offset=done)
+    fb.op('Mov', dst=e, src=b.cast(b.call('hl.types.ArrayObj.getDyn', vs, i), 'ent.Entity'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=head)
+    fb.op('JNotEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=uid, offset=head)
+    b.call('haxe.ds.ObjectMap.set', skip_map, fb.dyn(e), fb.dyn(exp_t))
+    fb.label(done)
+
+
 def _skip_cooling(fb, b, cx, skip_map, village, now, skip):
     """A rotated village cannot justify dropping a focus until it can actually replace it."""
     ready = _uid('afready')
@@ -486,11 +504,47 @@ def build_annex_focus(cx, helpers, new_ids):
     nci = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=nci, src=ncv)
     fb.op('JSLt', a=nci, b=b.const('i32', 3), offset='af_nnc')
+    _skip_uid(fb, b, cx, afskip, tgt, _plus(fb, b, cx, now, AFOC_SKIP_CD))
     b.call('haxe.ds.ObjectMap.remove', ncm, fb.dyn(1))
     b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
     _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'nocand'), ('tgt', tgt), ('sc', found)])
     fb.op('JAlways', offset='choose')
     fb.label('af_nnc')
+    # Stale unlaunched focus on a gated/neutral-only scan (`found == 0`, `cnt > 0`, `fage >= AFOC_STALE_T`):
+    # rotate off before `_gated` if a viable non-late, non-cooling alternative exists (when hoarding Authority
+    # `au >= AFOC_SPEC_AU` or the alternative is affordable), applying `AFOC_SKIP_CD` so the blocked enemy target
+    # is not immediately re-picked on the next all-village scan.
+    fb.op('JSLt', a=fage, b=b.const('f64', AFOC_STALE_T), offset='af_gate')
+    ns_i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ns_i, src=b.const('i32', 0))
+    ns_e = fb.reg(cx.t('ent.Entity'))
+    ns_sc = fb.reg(cx.t('f64'))
+    b.loop_head('af_nsl')
+    fb.op('JSGte', a=ns_i, b=n, offset='af_gate')
+    ns_s = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, ns_i), 'ent.Structure')
+    fb.op('Incr', dst=ns_i)
+    fb.op('JNull', reg=ns_s, offset='af_nsl')
+    fb.op('Mov', dst=ns_e, src=ns_s)
+    fb.op('JEq', a=b.cast(fb.get(ns_e, '__uid'), 'i32'), b=tgt, offset='af_nsl')
+    ns_sv = b.call('haxe.ds.ObjectMap.get', 3, fb.dyn(ns_e))
+    fb.op('JNull', reg=ns_sv, offset='af_nsl')
+    fb.op('SafeCast', dst=ns_sc, src=ns_sv)
+    fb.op('JSLte', a=ns_sc, b=b.const('f64', 0), offset='af_nsl')
+    for _s, _u, lt_ns in slots:
+        fb.op('JEq', a=b.cast(fb.get(ns_e, '__uid'), 'i32'), b=lt_ns, offset='af_nsl')
+    _skip_cooling(fb, b, cx, afskip, ns_e, now, 'af_nsl')
+    fb.op('JSGte', a=au, b=b.const('f64', AFOC_SPEC_AU), offset='af_nsdrop')
+    ns_c = _annex_cost(fb, b, cx, ns_s, 1)
+    fb.op('JSLte', a=ns_c, b=b.const('f64', 0), offset='af_nsl')
+    fb.op('JSLt', a=au, b=ns_c, offset='af_nsl')
+    fb.label('af_nsdrop')
+    _skip_uid(fb, b, cx, afskip, tgt, _plus(fb, b, cx, now, AFOC_SKIP_CD))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'afncnd'), fb.dyn(1))
+    b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
+    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'stale'),
+                                           ('tgt', tgt), ('sc', found), ('age', fage)])
+    fb.op('JAlways', offset='choose')
+    fb.label('af_gate')
     _gated(fb, b, cx, tgt, n, 'end')   # an enemy village in a list with no enemy village (enemy gate shut): not judged
     b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))   # the village is no candidate while others are: replace it
     _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'gone'), ('tgt', tgt), ('sc', found)])
@@ -511,19 +565,26 @@ def build_annex_focus(cx, helpers, new_ids):
         fb.op('JAlways', offset='choose')
         fb.label(nk)
     fb.label('keep_stale')
-    # Rotate an unlaunched focus after AFOC_STALE_T (360 s) when we can already afford it OR another affordable
-    # non-late, non-skipped candidate is ready, provided a valid alternative candidate exists to rotate to.
+    # Rotate an unlaunched focus after AFOC_STALE_T (360 s) when we can already afford it, we are hoarding Authority
+    # (`au >= AFOC_SPEC_AU`), it is an enemy village (e.g. blocked by `space|fc`), OR another affordable non-late,
+    # non-skipped candidate is ready, provided a valid alternative candidate exists to rotate to.
     fb.op('JNull', reg=oent, offset='keep_infl')
     fb.op('JSLt', a=fage, b=b.const('f64', AFOC_STALE_T), offset='keep_infl')
     st_os = b.as_a(fb.dyn(oent), 'ent.Structure', 'keep_infl')
     st_oc = _annex_cost(fb, b, cx, st_os, 1)
     st_aff = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=st_aff, value=False)
-    st_na = _uid('afsa')
-    fb.op('JSLte', a=st_oc, b=b.const('f64', 0), offset=st_na)
-    fb.op('JSLt', a=au, b=st_oc, offset=st_na)
-    fb.op('Bool', dst=st_aff, value=True)
+    st_ok, st_na, st_na2 = _uid('afso'), _uid('afsa'), _uid('afsb')
+    fb.op('JSGte', a=au, b=b.const('f64', AFOC_SPEC_AU), offset=st_ok)
+    st_ow = b.call('ent.Entity.get_owner', oent)
+    fb.op('JNull', reg=st_ow, offset=st_na)
+    fb.op('JNotEq', a=st_ow, b=1, offset=st_ok)
     fb.label(st_na)
+    fb.op('JSLte', a=st_oc, b=b.const('f64', 0), offset=st_na2)
+    fb.op('JSLt', a=au, b=st_oc, offset=st_na2)
+    fb.label(st_ok)
+    fb.op('Bool', dst=st_aff, value=True)
+    fb.label(st_na2)
     si_s = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=si_s, src=b.const('i32', 0))
     se_s = fb.reg(cx.t('ent.Entity'))
@@ -548,6 +609,7 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('JSLt', a=au, b=alt_c, offset='keep_sl')
     fb.label('keep_sdrop')
     b.call('haxe.ds.ObjectMap.set', afskip, fb.dyn(oent), fb.dyn(_plus(fb, b, cx, now, AFOC_SKIP_CD)))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'afncnd'), fb.dyn(1))
     b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
     _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'stale'),
                                            ('tgt', tgt), ('sc', found), ('age', fage)])

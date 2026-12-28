@@ -96,13 +96,19 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   compare `fgrp` kill times with defender deaths, assault losses and completed base kills.
   Watch for delayed attacks when a partner stages outside vision or the front line briefly
   moves out of range.
-- **Step 46 (offline only).** Marching armies judge local strength from eligible joiners and
+- **Step 46 (live-verified in Match #79).** Marching armies judge local strength from eligible joiners and
   troops committed to the same enemy. Repeat sightings now fill only the remaining gap to
   `STRIKE_TO`. Group targets expire five seconds after their last confirmed assignment,
-  even if the siege order disappeared. In a future match, check repeated `strike start`
-  rows for the same order and enemy, losses on the march and time to reach the objective.
-  Watch for missed interceptions when nearby units are still occupied with another target.
-- **Build checks.** Both default boots passed `bcheck` with 0 issues (`731` appended functions, `586,193` ops). All `245` modules passed `check_rule_size` and `namecheck`. The test policy check and all `16` tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+  even if the siege order disappeared.
+  - **Match #79 (`corrino-fev`, `04da32b`, random seed, `20261228-140012-fdcf3b77-a35f4e630a.log`):** Loss — Fremen Hegemony at `g=6,752` (`HEALTH OK`, 0 invalid rows, 0 `bstall`). Steps 44–46 verified clean (`NotEnoughArmies` = 1 at `g=21.5`, `fgrp` firepower/armor estimate clean, `focus_pref` expiry clean, `capconflict=0`, `soldis=0`, `98.9%` worm survival). Exposed 5 general fundamentals: (1) Phase-0 `DS_P0_KEEP = 150` let `MSupplyDrop` drain Intel to `1–13` so Corrino never saved for `MDefenseSabotage`, stalling Tabr in Phase 0 for 1,500 s, (2) `afocus` locked on `space|fc`-blocked enemy `Nunwaz` for 625 s while hoarding 348–399 Authority, (3) `frontcap.py` `FC_CONSOL_INF_BUF` + `bkrv` veto blocked trucing non-imminent Vernius (`pw=832k`), forcing a 3,500 s two-front war, (4) `supfloor` aborted 2 opening neutral Annexes (`Adwahad`, `Arndah`) at `raw=100`, (5) `WaterSellersContacts` (`CraftsWorkshop`) was researched 16th (`p=0` for 65 min despite owning Special Regions since `g=1,650`).
+- **Step 47 (verified offline, ready for Match #80 `corrino-afv`):**
+  - `opsbrain/buying.py`: Raise Phase-0 Intel reserve past `DS_P0_KEEP (150)` to full `MDefenseSabotage` cost when `PLAN_LEVEL >= 2`, `ILandsraad >= 2`, and `REAL_ETA <= 35d` or `P_POST >= 0.50 * D_SHARED` (`k_p0_ds`), blocking 100-Intel drains until `MDefenseSabotage` is bought.
+  - `bkcamp/gohelper.py`: Relax `pot_bar` (Phase `0 -> 1` muster entry only, keeping `0.70 * D_eff` on `kill_bar`) down to `max(0.55 * D_eff, 1.25 * Da, 520k)` when solo `Pm >= 1.25 * Da` and `>= 520k` so Phase 1 `KIT_WANT` activates cleanly.
+  - `frontcap.py`: During active leader campaign (`PLAN_LEVEL >= 1`), relax `FC_CONSOL_INF_BUF` (`30 -> 10`) and allow trucing distant `bkrv` secondary enemies (`REAL_ETA > 40d`) while keeping imminent-threat vetoes intact.
+  - `annex/focus.py` + `goals.py`: Rotate unlaunched stale focuses (`fage >= 360 s`, including `space|fc`-blocked enemy villages) on both gated and full scans with `AFOC_SKIP_CD`, and skip `gfx st=nocand` / `afncnd` increment when `_active_annex` is running on `tgt`.
+  - `heal/supfloor.py`: Lower emergency-only floor from `20.0` to `SUP_FLOOR_CAP = 8.0` for active village occupations and crushing (`raw >= 2.0`) village sieges so opening neutral Annexes finish cleanly.
+  - `research/producers.py`: Raise `PASSIVE_OWNED_PRIO` (`49 -> 52.5`, `PASSIVE_OWNED_VAL = 60.0`) and boost `WaterSellersContacts` (`CraftsWorkshop`) as soon as a Special Region is owned.
+- **Build checks.** Both boots passed `bcheck` with 0 issues (`731` appended functions, `586,640` ops) on `corrino-afv`. All `245` modules passed `check_rule_size`, `check_test_policy`, `namecheck`, and all `16` unit tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`). Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

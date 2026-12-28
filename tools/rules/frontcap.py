@@ -43,6 +43,8 @@ FC_COLD2_OVER_K = 2.0     # active_wars == 2 cold-war V_TGT2 overmatch floor (mp
 FC_OVER_WAR_K = 1.50      # overwhelming 2-front power threshold (mp >= war_epw * 1.50)
 FC_OVER_SPARE_K = 0.25    # ... and spare_pw >= mp * 0.25
 FC_CONSOL_INF_BUF = 30.0  # Influence buffer kept above inf_reserve when proposing PK_CONSOL
+FC_CONSOL_CAMP_BUF = 10.0  # ... relaxed during active leader campaign (PLAN_LEVEL >= 1) to close secondary wars
+FC_CONSOL_RIV_ETA = 40.0   # days: bkrv secondary enemy with REAL_ETA > 40d (or absent) is not an imminent threat
 FC_LOG_T = 30
 
 
@@ -317,11 +319,24 @@ def build_front_peace(cx, helpers, stance):
     fb.op('Mul', dst=ov_s, a=mp, b=_ratio(fb, b, FC_OVER_SPARE_K))
     fb.op('JSGte', a=spare, b=ov_s, offset='end')
     fb.label('need_consol')
-    inf, rsv, avail = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    camp_act = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=camp_act, value=False)
+    plv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=plv, offset='pl_done')
+    pli = fb.reg(i32)
+    fb.op('SafeCast', dst=pli, src=plv)
+    fb.op('JSLt', a=pli, b=b.const('i32', 1), offset='pl_done')
+    fb.op('Bool', dst=camp_act, value=True)
+    fb.label('pl_done')
+    inf, rsv, avail, inf_buf = (fb.reg(f64) for _ in range(4))
     fb.op('Mov', dst=inf, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     inf_reserve(fb, b, cx, fac, rsv)
+    fb.op('Mov', dst=inf_buf, src=b.const('f64', FC_CONSOL_INF_BUF))
+    fb.op('JFalse', cond=camp_act, offset='ib_done')
+    fb.op('Mov', dst=inf_buf, src=b.const('f64', FC_CONSOL_CAMP_BUF))
+    fb.label('ib_done')
     fb.op('Sub', dst=avail, a=inf, b=rsv)
-    fb.op('Sub', dst=avail, a=avail, b=b.const('f64', FC_CONSOL_INF_BUF))
+    fb.op('Sub', dst=avail, a=avail, b=inf_buf)
     fb.op('JSLte', a=avail, b=b.const('f64', 0), offset='end')
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=facs, offset='end')
@@ -397,13 +412,19 @@ def build_front_peace(cx, helpers, stance):
     fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset='fnx')
     # Voluntary-truce contender & recent-target guards (ported from bkill.py PK_TRUCE; bypassed only in survival emergency)
     fb.op('JTrue', cond=emerg, offset='em_ok')
-    fb.op('JEq', a=x, b=bkrv, offset='fnx')
-    fb.op('JEq', a=x, b=bkc, offset='fnx')
+    fb.op('Mov', dst=xd, src=b.const('f64', bks.ETA_MAX))
     xdv = b.call('haxe.ds.ObjectMap.get', retam, fb.dyn(x))
     fb.op('JNull', reg=xdv, offset='fp_neta')
     fb.op('SafeCast', dst=xd, src=xdv)
     fb.op('JSLte', a=xd, b=b.const('f64', TRUCE_CONTENDER_D), offset='fnx')
     fb.label('fp_neta')
+    # During an active leader campaign (`camp_act`), allow trucing a distant `bkrv` (`REAL_ETA > 40d`);
+    # `TRUCE_CONTENDER_D` above and `LATE_HEG` below keep actual imminent-threat vetoes intact.
+    fb.op('JNotEq', a=x, b=bkrv, offset='fp_nrv')
+    fb.op('JFalse', cond=camp_act, offset='fnx')
+    fb.op('JSLte', a=xd, b=b.const('f64', FC_CONSOL_RIV_ETA), offset='fnx')
+    fb.label('fp_nrv')
+    fb.op('JEq', a=x, b=bkc, offset='fnx')
     fb.op('Mov', dst=xh, src=b.call('ent.Faction.getResource', x, b.const('i32', 7)))
     fb.op('JSGte', a=xh, b=b.const('f64', bks.LATE_HEG), offset='fnx')
     fb.op('JSLt', a=xh, b=b.const('f64', bks.LATE_HEG * bks.LATE_KEEP), offset='fp_hegok')

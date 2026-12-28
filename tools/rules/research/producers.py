@@ -73,8 +73,9 @@ CORR_MON_B2_PRIO = 47.5       # Corrino K_MONUMENT priority once structs >= 7 or
 ECON_MULT_PRIO = 47.0         # early-midgame economy multiplier unlock priority (ModularParts / GridexPlane)
 PREP_MIN_STRUCTS = 6          # pre-campaign prep structure threshold (generalizes pending Corrino prep)
 PREP_MIN_CP_USED = 30.0       # pre-campaign prep fielded CP threshold
-PASSIVE_OWNED_STRUCTS = 5     # min owned structures to lift K_WORKSHOP when a Special Region is already owned
-PASSIVE_OWNED_PRIO = 49.0     # K_WORKSHOP priority when Special Region is owned & structs >= 5 (above Corrino core 48.5)
+PASSIVE_OWNED_STRUCTS = 5     # min owned structures to lift K_WORKSHOP when a Special Region is imminent
+PASSIVE_OWNED_PRIO = 52.5     # K_WORKSHOP priority when Special Region is owned (or structs >= 5 w/ imminent spec); below Tier-1 (55)
+PASSIVE_OWNED_VAL = 60.0      # WSJF value/day for K_WORKSHOP when Special Region is owned (beats mid-game fillers)
 ASN_SPY_PRIO = 49.5           # Assassin auth (K_ASN_UNIT: SpyingLogistic / Vernius PhysicalWiring) priority during active assassination
 ASN_CELL_PRIO = 49.0          # NegotiationTactics (K_ASN_CELL: +1 max cell & -50% Assassin cost) priority during active assassination
 ASN_SPY_VAL = 64.0            # value/day weight for Assassin unit auth during active assassination
@@ -198,7 +199,7 @@ _BASE_FLOATS = (
     float(CAP_FUEL_EARLY_SOL_NET), float(CAP_FUEL_EARLY_SOL), float(CAP_HC_PEACE_PRIO),
     float(FUEL_TECH_DFUEL_NET), float(FUEL_TECH_MIL_BONUS), float(FUEL_TECH_MKT_BONUS), float(FUEL_TECH_CUT_FLOOR),
     float(CAP_CP5_EARLY_PRIO), float(CORR_GND_EARLY_PRIO), float(CORR_MON_B2_PRIO),
-    float(ECON_MULT_PRIO), float(PREP_MIN_CP_USED), float(PASSIVE_OWNED_PRIO),
+    float(ECON_MULT_PRIO), float(PREP_MIN_CP_USED), float(PASSIVE_OWNED_PRIO), float(PASSIVE_OWNED_VAL),
     float(ASN_SPY_PRIO), float(ASN_CELL_PRIO), float(ASN_SPY_VAL), float(ASN_CELL_VAL),
     float(CHOAM_REQ_MIN_SHARES), float(CHOAM_REQ_DEEP_SHARES), float(CHOAM_REQ_MAX_ETA),
     float(CHOAM_REQ_MIN_SOL), float(VP_ASM_D), float(VP_ASM_MIN_D),
@@ -385,23 +386,29 @@ def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, snap, fuel_ready, now, 
     fb.op('Bool', dst=pass_live, value=True)
     fb.label(eval_done)
 
-    live_f, cut_f, prio_r = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    live_f, cut_f, prio_r, val_r = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=live_f, src=s.f0)
     fb.op('Mov', dst=cut_f, src=s.f1)
     fb.op('Mov', dst=prio_r, src=s.f(RR_P_PASSIVE))
-    cut_lbl, p_def, p_ok, done_lbl = _uid('rpc'), _uid('rpf'), _uid('rpw'), _uid('rpe')
+    fb.op('Mov', dst=val_r, src=s.f(32.0))
+    cut_lbl, p_def, p_chk_st, p_lift, p_ok, done_lbl = (
+        _uid('rpc'), _uid('rpf'), _uid('rpst'), _uid('rplf'), _uid('rpw'), _uid('rpe')
+    )
     fb.op('JFalse', cond=pass_live, offset=cut_lbl)
     fb.op('Mov', dst=live_f, src=s.f1)
     fb.op('Mov', dst=cut_f, src=s.f0)
+    fb.op('JTrue', cond=owned_spec, offset=p_lift)
     fb.op('JTrue', cond=fuel_ready, offset=p_def)
-    fb.op('JFalse', cond=owned_spec, offset=p_ok)
+    fb.label(p_chk_st)
     fb.op('JSLt', a=snap.structs, b=b.const('i32', PASSIVE_OWNED_STRUCTS), offset=p_ok)
+    fb.label(p_lift)
     fb.op('Mov', dst=prio_r, src=s.f(PASSIVE_OWNED_PRIO))
+    fb.op('Mov', dst=val_r, src=s.f(PASSIVE_OWNED_VAL))
     fb.label(p_ok)
     post_candidate(
         fb, b, cx, fac, PASSIVE, 0,
         lit(K_WORKSHOP), prio_r, lit(0.0),
-        lit(_WORKSHOP_DAYS), lit(32.0), lit(EV_PASSIVE_SPEC), now,
+        lit(_WORKSHOP_DAYS), val_r, lit(EV_PASSIVE_SPEC), now,
     )
     clear_slot(fb, b, cx, fac, PASSIVE, 1)
     fb.op('JAlways', offset=done_lbl)

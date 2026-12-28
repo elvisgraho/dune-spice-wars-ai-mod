@@ -41,6 +41,8 @@ DS_KEEP_INT_MIN = 250.0  # Intel floor to keep MDefenseSabotage reserve across b
 DS_BLIP_GRACE_S = 30.0   # s: preserve MDefenseSabotage Intel reserve across transient 1-tick lock/level blips (Match #33 g=6631)
 DS_P0_KEEP = 150.0       # Phase-0 capped Intel reserve when MDefenseSabotage is not immediately affordable (keeps tactical ops flowing)
 DS_P0_BUY_MIN = 200.0    # Phase-0 Intel floor unlocking tactical ops (MGearSabotage, MInterdictionZone, MEMPBomb, MScavengerTeam, MSupplyDrop)
+DS_P0_SAVE_K = 0.50      # Phase-0 striking-range P / D_SHARED floor to hold full MDefenseSabotage Intel reserve
+DS_P0_SAVE_ETA = 35.0    # days: Phase-0 leader REAL_ETA ceiling to hold full MDefenseSabotage Intel reserve
 DS_FINISH_HP = 0.08      # target mainBase lifeRatio <= 8% (matches bkcamp/gohelper.py BC_FINISH_HP): never buy/reserve MDefenseSabotage for a dying base
 OPS_SURPLUS_INT = 300.0  # Abundant-Intel floor: when not saving for MDefenseSabotage, also offer MEMPBomb & MScavengerTeam so Intel doesn't hoard at 400+
 ASN_UNIT_INTEL = 200.0       # Intel reserve for recruiting an Assassin while actively assassinating with 0 living/queued
@@ -310,12 +312,43 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLt', a=kp_i, b=b.const('i32', 1), offset='bko_phd')
     fb.op('Bool', dst=k_ph1, value=True)
     fb.label('bko_phd')
+    # Phase-0 striking-range MDefenseSabotage save (`k_p0_ds`): when lvl2, PHASE == 0, ILandsraad >= 2, and either
+    # leader REAL_ETA <= DS_P0_SAVE_ETA (35d) or fresh own P >= DS_P0_SAVE_K (0.50) * D_SHARED, hold full
+    # MDefenseSabotage Intel reserve instead of capping at DS_P0_KEEP (150) so non-emergency ops don't drain Intel.
+    k_p0_ds = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=k_p0_ds, value=False)
+    fb.op('JFalse', cond=lvl2, offset='p0ds_d')
+    fb.op('JTrue', cond=k_ph1, offset='p0ds_d')
+    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='p0ds_d')
+    p0_q = fb.reg(cx.t('f64'))
+    p0_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(bkl_r))
+    fb.op('JNull', reg=p0_v, offset='p0ds_p')
+    fb.op('SafeCast', dst=p0_q, src=p0_v)
+    fb.op('JSLte', a=p0_q, b=b.const('f64', 0), offset='p0ds_p')
+    fb.op('JSLte', a=p0_q, b=b.const('f64', DS_P0_SAVE_ETA), offset='p0ds_y')
+    fb.label('p0ds_p')
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.P_POST_T), fac, b.field(state, 'time'), 'p0ds_d', dst=p0_q)
+    fb.op('JSGt', a=p0_q, b=b.const('f64', bks.BC_D_FRESH), offset='p0ds_d')
+    p0_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST), fb.dyn(fac))
+    fb.op('JNull', reg=p0_pv, offset='p0ds_d')
+    p0_dv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.D_SHARED), fb.dyn(fac))
+    fb.op('JNull', reg=p0_dv, offset='p0ds_d')
+    p0_d = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=p0_q, src=p0_pv)
+    fb.op('SafeCast', dst=p0_d, src=p0_dv)
+    fb.op('JSLte', a=p0_d, b=b.const('f64', 0), offset='p0ds_d')
+    fb.op('Mul', dst=p0_d, a=p0_d, b=b.const('f64', DS_P0_SAVE_K))
+    fb.op('JSLt', a=p0_q, b=p0_d, offset='p0ds_d')
+    fb.label('p0ds_y')
+    fb.op('Bool', dst=k_p0_ds, value=True)
+    fb.label('p0ds_d')
     # Abundant-Intel spending expansion (>= OPS_SURPLUS_INT, or >= DS_P0_BUY_MIN in Phase 0): offer MEMPBomb and
-    # MScavengerTeam unless saving in PHASE >= 1 for MDefenseSabotage (!has_def_sab).
+    # MScavengerTeam unless saving in PHASE >= 1 (or Phase-0 striking-range `k_p0_ds`) for MDefenseSabotage (!has_def_sab).
     sur_i = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
     fb.op('JSGte', a=sur_i, b=b.const('f64', OPS_SURPLUS_INT), offset='sur_g')
     fb.op('JFalse', cond=kres, offset='sur_end')
     fb.op('JTrue', cond=k_ph1, offset='sur_end')
+    fb.op('JTrue', cond=k_p0_ds, offset='sur_end')
     fb.op('JSLt', a=sur_i, b=b.const('f64', DS_P0_BUY_MIN), offset='sur_end')
     fb.op('JAlways', offset='sur_ok')
     fb.label('sur_g')
@@ -323,7 +356,9 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JFalse', cond=lvl2, offset='sur_ok')
     fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='sur_ok')
     fb.label('sur_chk')
-    fb.op('JFalse', cond=k_ph1, offset='sur_ok')
+    fb.op('JTrue', cond=k_ph1, offset='sur_hm')
+    fb.op('JFalse', cond=k_p0_ds, offset='sur_ok')
+    fb.label('sur_hm')
     smm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=smm, offset='sur_end')
     mission_present(fb, b, cx, smm, 'MDefenseSabotage', 'sur_ok')
@@ -612,9 +647,10 @@ def build_ops_buy(cx, helpers, new_ids):
           offset='kr_dsl')
     fb.op('Bool', dst=k_dsbuy, value=True)
     fb.label('kr_dsd')
-    # Phase-0 reserve cap: only enforce the full 500-Intel reserve when PHASE >= 1 (staging/go/regroup) OR when
-    # MDefenseSabotage is literally affordable right now (`k_dsbuy`). In Phase 0, cap `kri` to DS_P0_KEEP (150).
+    # Phase-0 reserve cap: enforce the full 500-Intel reserve when PHASE >= 1 (staging/go/regroup), when in Phase-0
+    # striking range with ILandsraad >= 2 (`k_p0_ds`), OR when MDefenseSabotage is literally affordable right now (`k_dsbuy`).
     fb.op('JTrue', cond=k_ph1, offset='kr_post')
+    fb.op('JTrue', cond=k_p0_ds, offset='kr_post')
     fb.op('JTrue', cond=k_dsbuy, offset='kr_post')
     fb.op('JSLte', a=kri, b=b.const('f64', DS_P0_KEEP), offset='kr_post')
     fb.op('Mov', dst=kri, src=b.const('f64', DS_P0_KEEP))
@@ -641,6 +677,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JTrue', cond=lvl2, offset='kr_sd_ck')
     fb.op('JFalse', cond=k_ph1, offset='kr_sdd')
     fb.label('kr_sd_ck')
+    fb.op('JTrue', cond=k_p0_ds, offset='kr_sdd')  # Phase-0 striking-range save: don't let MSupplyDrop drain Intel to 0
     mission_present(fb, b, cx, kmm, 'MSupplyDrop', 'kr_gs_chk')
     fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_P2_INT_MAX), offset='kr_sdd')
     fb.op('Bool', dst=k_sdok, value=True)
@@ -715,8 +752,9 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('InfiltrationCells'))), b=b.const('i32', 0), offset='kr_d')
     fb.label('kr_nas')
     fb.op('JTrue', cond=k_dsbuy, offset='kr_drp')  # MDefenseSabotage is affordable right now: buy it before any other op
-    # Phase 0 (attrition/mobilization): allow buying core tactical ops once Intel >= DS_P0_BUY_MIN (200).
+    # Phase 0 (attrition/mobilization): allow buying core tactical ops once Intel >= DS_P0_BUY_MIN (200) unless saving (`k_p0_ds`).
     fb.op('JTrue', cond=k_ph1, offset='kr_np0')
+    fb.op('JTrue', cond=k_p0_ds, offset='kr_np0')
     fb.op('JSLt', a=k_int, b=b.const('f64', DS_P0_BUY_MIN), offset='kr_np0')
     for tacid in ('MSupplyDrop', 'MGearSabotage', 'MInterdictionZone', 'MEMPBomb', 'MScavengerTeam'):
         fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string(tacid))), b=b.const('i32', 0), offset='kr_d')
