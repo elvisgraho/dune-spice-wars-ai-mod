@@ -208,7 +208,9 @@ DROP_PREP = 'sdpr'     # faction -> last sdrop pass that found a Supply Drop sta
 CAMP_BASE = 'bcb'      # faction -> the exact base entity its campaign is bound to (bound by bkcamp each pass; a reader without a
                        # bound base, or one whose base left the leader's active main bases, falls to the leader's main base)
 CAMP_GEN = 'bcgn'      # faction -> campaign generation: +1 each time the faction binds to a different base (logged `cg`)
-REBIND_RESET = ('bcdep', 'bcdepw', 'bcpw', 'bcl', 'bcdr', 'bcgt', 'bcsw', 'bcswt', 'bcrch',
+# Invalidate post timestamps too. A quick switch back to the same base starts a new wave.
+REBIND_RESET = (D_OWN_T, P_POST_T, M_POST_T, GO_PW_T, GO_APPR,
+                'bcdep', 'bcdepw', 'bcpw', 'bcl', 'bcdr', 'bcgt', 'bcsw', 'bcswt', 'bcrch',
                 'bcrr', 'bcrrt', 'bcrrs', 'bcrrz', 'bcrrb', 'bcrrg')  # WAVE_GONE WAVE_PW WORM_WAIT LAUNCH RAZE_ACT
                        # GO_TIME KS_WAVE KS_WAVE_T FOOT_REACH REACH REACH_T REACH_S REACH_ZERO_S REACH_BASE REACH_GEN:
                        # the faction's own wave and reach state of the base it left, dropped at a rebind
@@ -937,6 +939,43 @@ def same_base(fb, b, cx, key, be, no):
     (the same target base; its post's freshness is its own map's)."""
     cv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CAMP_BASE), key)
     fb.op('JNotEq', a=cv, b=fb.dyn(be), offset=no)
+
+
+def live_attacker(fb, b, st, faction, leader, no):
+    """Public eligibility for a contribution against leader, independent of the observer's alliances."""
+    fb.op('JNull', reg=faction, offset=no)
+    fb.op('JEq', a=faction, b=leader, offset=no)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', faction), offset=no)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, faction, leader), offset=no)
+
+
+def wave_member(fb, b, cx, st, key, be, no):
+    """Shared wave decisions can include mutual rivals, but only while both fight this base's owner."""
+    same_base(fb, b, cx, key, be, no)
+    leader = b.call('ent.Entity.get_owner', be)
+    fb.op('JNull', reg=leader, offset=no)
+    faction = b.cast(key, 'ent.Faction')
+    live_attacker(fb, b, st, faction, leader, no)
+    return faction
+
+
+def post_time(fb, b, key, be_dyn, base_map, time_map, now, dst, no, since=None):
+    """Read a timestamp for this exact base, optionally restricted to the current wave."""
+    base = b.call('haxe.ds.ObjectMap.get', base_map, key)
+    fb.op('JNotEq', a=base, b=be_dyn, offset=no)
+    stamp = b.call('haxe.ds.ObjectMap.get', time_map, key)
+    fb.op('JNull', reg=stamp, offset=no)
+    fb.op('SafeCast', dst=dst, src=stamp)
+    fb.op('JSGt', a=dst, b=now, offset=no)
+    if since is not None:
+        fb.op('JSLt', a=dst, b=since, offset=no)
+
+
+def power_post(fb, b, key, be_dyn, base_map, time_map, now, max_age, age, no, since=None):
+    """Read the age of a fresh power report. Regroup can read readiness across wave boundaries."""
+    post_time(fb, b, key, be_dyn, base_map, time_map, now, age, no, since)
+    fb.op('Sub', dst=age, a=now, b=age)
+    fb.op('JSGt', a=age, b=b.const('f64', max_age), offset=no)
 
 
 # ---- the campaign's reach map and the anvil (docs/AI-POLICY.md "Campaign reach", "Anvil"). Posted by bkcamp/phase.py every pass of a

@@ -87,7 +87,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   In a future match, check contested villages for cross-faction retry blocks, `arace w=0` followed by
   launches before the rival deadline, and `aswap` followed by `MissingResources`. Compare completed
   Annexes and army losses, including missed opportunities when the rival cancels.
-- **Build checks.** Both default boots passed `bcheck` with 0 issues (`731` appended functions, `585,629` ops). All `245` modules passed `check_rule_size` and `namecheck`. The test policy check and all `16` tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+- **Step 45 (offline only).** Siege estimates use weapons in range and the health and armor of
+  the exposed force. A timed Defense Breach only raises the loss allowance if the estimated
+  kill fits before expiry. Groups engage defenders in arrival order outside finish races.
+  Campaigns recheck war status, base and timing before relying on another faction's wave.
+  Observed partner support needs evidence of local engagement or approach. Visible attacks
+  headed home retain full weight even if the attacker faces another war. In a future match,
+  compare `fgrp` kill times with defender deaths, assault losses and completed base kills.
+  Watch for delayed attacks when a partner stages outside vision or the front line briefly
+  moves out of range.
+- **Build checks.** Both default boots passed `bcheck` with 0 issues (`731` appended functions, `585,927` ops). All `245` modules passed `check_rule_size` and `namecheck`. The test policy check and all `16` tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

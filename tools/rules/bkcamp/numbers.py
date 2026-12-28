@@ -7,6 +7,7 @@ from rules.focus import struct_amp_units
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.join import _is_assassin
 from rules.leave import can_hit_target
+from rules.world import partner_support
 
 BC_FC_T = 120        # s: the base's defense = the battle forecast's their side at it over this window
 BC_D_FRESH = 30      # s: a member's posted defense reading counts this long
@@ -69,12 +70,9 @@ def _partner_loop(fb, b, cx, st, fac, ld, be, t, loop, done):
     fb.op('JSGte', a=i, b=b.field(fs, 'length'), offset=done)
     x = b.cast(b.call('hl.types.ArrayObj.getDyn', fs, i), 'ent.Faction')
     fb.op('Incr', dst=i)
-    fb.op('JNull', reg=x, offset=loop)
     fb.op('JEq', a=x, b=fac, offset=loop)
-    fb.op('JEq', a=x, b=ld, offset=loop)
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset=loop)
+    bks.live_attacker(fb, b, st, x, ld, loop)
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset=loop)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, x, ld), offset=loop)
     fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(x)), b=fb.dyn(be), offset=loop)
     age = _age(fb, b, cx, ppt, x, t, loop)
     fb.op('JSLt', a=age, b=b.const('f64', 0), offset=loop)
@@ -176,15 +174,14 @@ def _emit_numbers(c):
     fb.op('JSGte', a=dk, b=b.field(dfs, 'length'), offset='dd_d')
     dfx = b.cast(b.call('hl.types.ArrayObj.getDyn', dfs, dk), 'ent.Faction')
     fb.op('Incr', dst=dk)
-    fb.op('JNull', reg=dfx, offset='dd')
-    fb.op('JEq', a=dfx, b=ld, offset='dd')
     fb.op('JEq', a=dfx, b=fac, offset='dd_m')
+    bks.live_attacker(fb, b, st, dfx, ld, 'dd')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, dfx), offset='dd')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, dfx, ld), offset='dd')
     fb.label('dd_m')
     dbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.D_OWN_B), fb.dyn(dfx))
     fb.op('JNotEq', a=dbv, b=fb.dyn(be), offset='dd')
     _age(fb, b, cx, bcdt, dfx, t, 'dd', dst=dv)
+    fb.op('JSLt', a=dv, b=zero, offset='dd')
     fb.op('JSGt', a=dv, b=b.const('f64', BC_D_FRESH), offset='dd')
     ddv = b.call('haxe.ds.ObjectMap.get', bcd, fb.dyn(dfx))
     fb.op('JNull', reg=ddv, offset='dd')
@@ -281,19 +278,21 @@ def _emit_numbers(c):
     ao = b.call('ent.Entity.get_owner', a)
     fb.op('JNull', reg=ao, offset='ma')
     fb.op('JEq', a=ao, b=ld, offset='ma')
+    fb.op('JEq', a=ao, b=fac, offset='ma_visible')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', a, fac), offset='ma')
+    fb.label('ma_visible')
     _combat_army(fb, b, cx, a, be, 'ma')
     fb.op('JEq', a=ao, b=fac, offset='mcount')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ao), offset='ma')  # not a partner of ours
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, ao, ld), offset='ma')
-    # another faction at war with the leader and not with us counts in M by where its armies stand, never in P / Pm: P and Pm add
-    # its own posts below (`bcpo` / `bcpq`), so no pass reads another AI's plan level, target or base binding (AUTONOMOUS-DIPLOMACY:
-    # public war status and explicit posts only). A human at truce with us helps the same way (user 2026-10-24: one AI against
-    # 3 humans must run the campaign itself; humans join by truce when they want to stop the leader's win)
-    fb.label('m_hum')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_MUSTER_R), offset='ma')
+    # Treat visible support from human and AI partners alike. A staging commitment out of
+    # sight can still contribute via explicit P / Pm / Mc posts below.
+    partner_d = b.call('ent.Entity.getDistTo', a, be)
+    fb.op('JSGt', a=partner_d, b=b.const('f64', BC_MUSTER_R), offset='ma')
+    partner_support(fb, b, cx, fac, a, be, ld, partner_d, 'ma')
     fb.op('Call1', dst=q, fun=pw, arg0=a)
     fb.op('Add', dst=mm_, a=mm_, b=q)
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, be), b=b.const('f64', BC_M_R), offset='ma')
+    fb.op('JSGt', a=partner_d, b=b.const('f64', BC_M_R), offset='ma')
     fb.op('Add', dst=mn, a=mn, b=q)
     fb.op('JAlways', offset='ma')
     fb.label('mcount')
@@ -623,12 +622,8 @@ def _emit_numbers(c):
     fb.op('JSGte', a=gmk, b=b.field(gmfs, 'length'), offset='gm_d')
     gmx = b.call('hl.types.ArrayObj.getDyn', gmfs, gmk)
     fb.op('Incr', dst=gmk)
-    gmtv = b.call('haxe.ds.ObjectMap.get', bcmmt, gmx)
-    fb.op('JNull', reg=gmtv, offset='gml')
-    fb.op('SafeCast', dst=gmq, src=gmtv)
-    fb.op('Sub', dst=gmq, a=t, b=gmq)
-    fb.op('JSGt', a=gmq, b=b.const('f64', BC_D_FRESH), offset='gml')
-    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', bcmmb, gmx), b=fb.dyn(be), offset='gml')
+    bks.wave_member(fb, b, cx, st, gmx, be, 'gml')
+    bks.power_post(fb, b, gmx, fb.dyn(be), bcmmb, bcmmt, t, BC_D_FRESH, gmq, 'gml')
     gmv = b.call('haxe.ds.ObjectMap.get', bcmm, gmx)
     fb.op('JNull', reg=gmv, offset='gml')
     fb.op('SafeCast', dst=gmq, src=gmv)

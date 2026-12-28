@@ -333,8 +333,14 @@ proposing an action; it cannot grant permission to move another mission's army.
   micro. When `drain.py` successfully sends a wounded unit home, it releases the old capture
   leash and uses the same withdrawal hold at the destination accepted by the engine.
   *Group focus (`focus.py`):* one cross-zone primary enemy per local group (committed
-  campaign first, then newest order). Clear nearby defenders unless racing to finish, when
-  `FGRP_GAIN` and `FGRP_QUICK_T` limit the detachment. Both options use the same structure
+  campaign first, then newest order). Clear nearby defenders in arrival order. At a base,
+  close escorts can join as insurance without extending the predicted kill time. A target
+  needs at least one accepted or ongoing attack to earn a hold. During a finish race,
+  exclude units arriving after the structure falls and use `FGRP_GAIN` and `FGRP_QUICK_T`
+  to limit the detachment. Count only eligible weapons in range for immediate siege damage.
+  Estimate survival from the nearby screen and units in firing range. The higher Defense
+  Breaches loss allowance requires a recorded cast with time left to finish. Numerical
+  advantage alone cannot waive the survival check. Both options use the same structure
   damage correction until the next sample (`focusrate.py`). A diversion invalidates that
   observation window. During the first `FGRP_HOLD_T` seconds, a favorable base assault can
   finish fighting its current eligible defender. It immediately resumes the siege if that
@@ -557,8 +563,15 @@ untouched):
 
 - **Per-faction binding (`bkstate.py`).** Each faction binds its own `vtgt` (level >= 1) and one
   active main base (`camp_base`, generation `bcgn`). Rebinding after a Corrino base falls bumps
-  `bcgn` and drops only old-base wave state. Shared estimates use public war status and same-base
-  posts only (never private plan levels).
+  `bcgn` and invalidates the faction's old wave and strength reports. Shared estimates use
+  public war status and same-base posts. Only living attackers still at war with the owner
+  contribute to the shared wave. Mutual rivals can keep the wave alive, but only friendly
+  partners contribute to the faction's own coalition power.
+- **Visible support (`world.py`, `forecast.py`, `bkcamp/numbers.py`).** Credit nearby
+  partners fighting the target or its local defenders, standing free inside `ENGAGE_R`,
+  or moving closer with a known destination inside it. Explicit staging reports remain
+  separate. A visible enemy heading into our territory or within `OUT_R` of our structures
+  on home land counts at full strength for home defense even during a joint attack.
 - **Kill close (`VP_CLOSE` 0.25).** Incumbent `intervene` holds a base <= 25% life if at war and
   remaining kill beats the new leader's `elr`.
 - **Campaign reach (`bcrr`).** When a full kill misses the Hegemony deadline, 30 seconds of zero

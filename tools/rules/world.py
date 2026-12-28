@@ -66,15 +66,15 @@ def _raider_vs(fb, b, x, fac, yes, no):
     fb.op('JAlways', offset=no)
 
 
-def _approaching(fb, b, cx, x, p, d, skip, r=None):
+def _approaching(fb, b, cx, x, p, d, skip, r=None, *, require_path=False):
     """Fall through if mover x heads towards entity p (its path ends nearer to p than x is now, or no path is
     known); jump to `skip` if it is moving elsewhere (e.g. milling around its own base). With r (a register): its
     path must also end within r of p, i.e. it arrives: Atreides' Patrol / Resupply shuffles at Gun-dah ended
     ~90-100 from Smugglers' Annarekh, read as an attack within FLEE_R, and the rally pulled Smugglers' hunters home
-    (22:02-22:28). Rally only: elsewhere a mover bound for a regroup point just outside r is still coming."""
+    (22:02-22:28). With require_path, unknown movement cannot be used as evidence of support."""
     pe = b.call('ent.MobileEntity.getCurrentPathEnd', x)
     ok = f'appr{len(fb.ops)}'
-    fb.op('JNull', reg=pe, offset=ok)
+    fb.op('JNull', reg=pe, offset=skip if require_path else ok)
     dx, dy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Sub', dst=dx, a=b.field(pe, 'x'), b=b.field(p, 'posx'))
     fb.op('Sub', dst=dy, a=b.field(pe, 'y'), b=b.field(p, 'posy'))
@@ -87,6 +87,27 @@ def _approaching(fb, b, cx, x, p, d, skip, r=None):
         fb.op('Mul', dst=dy, a=r, b=r)
         fb.op('JSGt', a=dx, b=dy, offset=skip)
     fb.label(ok)
+
+
+def partner_support(fb, b, cx, observer, army, target, owner, distance, skip):
+    """For a visible partner, require local engagement, a nearby screen or a path into the fight."""
+    u = _uid('support')
+    radius = b.const('f64', ENGAGE_R)
+    fighting = b.call('ent.Entity.getFightingTarget', army)
+    fb.op('JNull', reg=fighting, offset=u + 'free')
+    fb.op('JEq', a=fighting, b=target, offset=u + 'ok')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', fighting, observer), offset=skip)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', fighting), b=owner, offset=skip)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fighting, target), b=radius, offset=skip)
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'free')
+    fb.op('JNotNull', reg=b.field(army, 'occupiedStructure'), offset=skip)
+    fb.op('JTrue', cond=b.call('ent.Unit.isMoving', army), offset=u + 'moving')
+    fb.op('JSGt', a=distance, b=radius, offset=skip)
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'moving')
+    _approaching(fb, b, cx, army, target, distance, skip, r=radius, require_path=True)
+    fb.label(u + 'ok')
 
 
 def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=True, arrive=False, rival_local=False):
@@ -551,7 +572,7 @@ def build_home(cx, pw, land, own=False):
         now = b.field(state, 'time')
         # base-kill plan: the leader's armies count x BK_SPLIT in our home need while another plan member is at war with
         # it too (armyclaims._bk_split; user: every coalition member held home against the whole parked stack, none
-        # attacked); one already at our structures (within OUT_R) stays full
+        # attacked). Keep full weight at our structures and on visible approaches to our land.
         hsl = fb.reg(cx.t('ent.Faction'))
         fb.op('Null', dst=hsl)
         hsf = fb.reg(cx.t('bool'))
@@ -600,7 +621,7 @@ def build_home(cx, pw, land, own=False):
         # zone and > OUT_R from every structure on our land. A vanilla Patrol inside Atreides land (3 of 8 armies
         # moving) read full and cancelled Fremen's Yelat pillage at 0% (`home` H 237k vs M 126k); they never came.
         # A mover heading for our border (path end within OUT_R) or off its land, or with no path end, stays full.
-        mv, half = _uid('hgm'), _uid('hgh')
+        mv, half, hsx = _uid('hgm'), _uid('hgh'), _uid('hsx')
         fb.op('JNull', reg=xo, offset=hg)  # a raider (no owner) is no home guard
         fb.op('JTrue', cond=b.call('ent.Unit.isMoving', x), offset=mv)
         xz = b.call('ent.Entity.get_zone', x)
@@ -615,13 +636,20 @@ def build_home(cx, pw, land, own=False):
         ex, ey = b.field(pe, 'x'), b.field(pe, 'y')
         ez = b.call('world.World.getZoneAt', world, ex, ey)
         fb.op('JNull', reg=ez, offset=hg)
-        fb.op('JNotEq', a=b.field(ez, 'owner'), b=xo, offset=hg)
-        # the path end within OUT_R of a structure on our land: walking up to our border, full
-        fb.op('JNull', reg=ours, offset=half)
+        end_owner = b.field(ez, 'owner')
+        fb.op('JEq', a=end_owner, b=0, offset=hsx)
+        # A visible destination on our border also overrides the coalition split,
+        # even across a neutral zone. Other off-territory movers already count in full.
+        check, outside = _uid('hgc'), _uid('hgoff')
+        fb.op('JEq', a=end_owner, b=xo, offset=check)
+        fb.op('JFalse', cond=hsf, offset=hsx)
+        fb.op('JNotEq', a=xo, b=hsl, offset=hsx)
+        fb.label(check)
+        fb.op('JNull', reg=ours, offset=outside)
         fb.op('Mov', dst=j, src=b.const('i32', 0))
         ol = _uid('hgo')
         b.loop_head(ol)
-        fb.op('JSGte', a=j, b=on, offset=half)
+        fb.op('JSGte', a=j, b=on, offset=outside)
         s = b.cast(b.call('hl.types.ArrayObj.getDyn', ours, j), 'ent.Entity')
         fb.op('Incr', dst=j)
         fb.op('JNull', reg=s, offset=ol)
@@ -633,12 +661,13 @@ def build_home(cx, pw, land, own=False):
         fb.op('Mul', dst=qx, a=qx, b=qx)
         fb.op('Mul', dst=qy, a=qy, b=qy)
         fb.op('Add', dst=qx, a=qx, b=qy)
-        fb.op('JSLte', a=qx, b=out2, offset=hg)
+        fb.op('JSLte', a=qx, b=out2, offset=hsx)
         fb.op('JAlways', offset=ol)
+        fb.label(outside)
+        fb.op('JNotEq', a=end_owner, b=xo, offset=hg)
         fb.label(half)
         fb.op('Mul', dst=p, a=p, b=_ratio(fb, b, OUT_W))
         fb.label(hg)
-        hsx = _uid('hsx')
         fb.op('JFalse', cond=hsf, offset=hsx)
         fb.op('JNotEq', a=xo, b=hsl, offset=hsx)
         fb.op('JSLte', a=d, b=b.const('f64', OUT_R), offset=hsx)

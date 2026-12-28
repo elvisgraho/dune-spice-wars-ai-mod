@@ -136,7 +136,7 @@ def _kit_held(fb, b, cx, fac, mid, yes):
     fb.label(no)
 
 
-def _emit_kit_posts(fb, b, cx, fac, ld, be, st, t):
+def _emit_kit_posts(fb, b, cx, fac, be, st, t):
     """Post Defense Breaches / Gear Sabotage (`bckb`/`bckg`); return (kit, sab) fresh for `be` and least at-war L2 `keta` (else KIT_ETA_NONE)."""
     post_land(fb, b, cx, fac, t)
     fac_d, t_d = fb.dyn(fac), fb.dyn(t)
@@ -163,13 +163,14 @@ def _emit_kit_posts(fb, b, cx, fac, ld, be, st, t):
     fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset='ks_kd')
     fx = b.call('hl.types.ArrayObj.getDyn', fs, k)
     fb.op('Incr', dst=k)
+    bks.wave_member(fb, b, cx, st, fx, be, 'ks_kl')
     for mp, reg in zip(kit_maps, (kit, sab)):
         nx = _uid('ksn')
-        bks.same_base(fb, b, cx, fx, be, nx)  # a kit held for another base's campaign is not this go's
         pv = b.call('haxe.ds.ObjectMap.get', mp, fx)
         fb.op('JNull', reg=pv, offset=nx)
         fb.op('SafeCast', dst=q, src=pv)
         fb.op('Sub', dst=q, a=t, b=q)
+        fb.op('JSLt', a=q, b=b.const('f64', 0), offset=nx)
         fb.op('JSGt', a=q, b=f_fresh, offset=nx)
         fb.op('Bool', dst=reg, value=True)
         fb.label(nx)
@@ -185,14 +186,12 @@ def _emit_kit_posts(fb, b, cx, fac, ld, be, st, t):
     fb.op('JSGte', a=k2, b=b.field(fs2, 'length'), offset='ks_ld')
     fx2 = b.call('hl.types.ArrayObj.getDyn', fs2, k2)
     fb.op('Incr', dst=k2)
-    bks.same_base(fb, b, cx, fx2, be, 'ks_ll')  # only members of this base's campaign (matching KIT_BREACH / KIT_SAB above)
-    ft2 = b.cast(fx2, 'ent.Faction')
-    fb.op('JNull', reg=ft2, offset='ks_ll')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, ft2, ld), offset='ks_ll')
+    bks.wave_member(fb, b, cx, st, fx2, be, 'ks_ll')
     pv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LAND_L2), fx2)
     fb.op('JNull', reg=pv2, offset='ks_ll')
     fb.op('SafeCast', dst=q, src=pv2)
     fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSLt', a=q, b=b.const('f64', 0), offset='ks_ll')
     fb.op('JSGt', a=q, b=b.const('f64', BC_KS_FRESH), offset='ks_ll')
     ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_ETA), fx2)
     fb.op('JNull', reg=ev, offset='ks_ll')
@@ -335,7 +334,7 @@ def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph, be_d):
     fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset='fb_ok')
     fx = b.call('hl.types.ArrayObj.getDyn', fs, k)
     fb.op('Incr', dst=k)
-    bks.same_base(fb, b, cx, fx, be, 'fb_l')
+    bks.wave_member(fb, b, cx, st, fx, be, 'fb_l')
     tv = b.call('haxe.ds.ObjectMap.get', m_mb, fx)
     fb.op('JNull', reg=tv, offset='fb_l')
     fb.op('SafeCast', dst=tq, src=tv)
@@ -350,15 +349,8 @@ def _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph, be_d):
     fb.op('JSGte', a=gk, b=b.field(fs, 'length'), offset='fb_rg')
     gx = b.call('hl.types.ArrayObj.getDyn', fs, gk)
     fb.op('Incr', dst=gk)
-    bks.same_base(fb, b, cx, gx, be, 'fb_g')
-    gxb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_APPR_B), gx)
-    fb.op('JNull', reg=gxb, offset='fb_gb')
-    fb.op('JNotEq', a=gxb, b=be_d, offset='fb_g')
-    fb.label('fb_gb')
-    gav = b.call('haxe.ds.ObjectMap.get', gapm, gx)
-    fb.op('JNull', reg=gav, offset='fb_g')
-    fb.op('SafeCast', dst=tq, src=gav)
-    fb.op('JSLt', a=tq, b=gt, offset='fb_g')  # has not sent an army in this go
+    bks.wave_member(fb, b, cx, st, gx, be, 'fb_g')
+    bks.post_time(fb, b, gx, be_d, _global_map(fb, b, cx, GO_APPR_B), gapm, t, tq, 'fb_g', since=gt)
     gbv = b.call('haxe.ds.ObjectMap.get', m_mb, gx)
     fb.op('JNull', reg=gbv, offset='fb_kp')
     fb.op('SafeCast', dst=tq, src=gbv)
@@ -388,7 +380,7 @@ def _emit_phase(c):
     dg = c.dg
     # the phase (shared per base)
     bcp, bcpt, bcgo = (_global_map(fb, b, cx, n) for n in (bks.PHASE, bks.PHASE_T, bks.GO))
-    kit, ksab, keta = _emit_kit_posts(fb, b, cx, fac, ld, be, st, t)
+    kit, ksab, keta = _emit_kit_posts(fb, b, cx, fac, be, st, t)
     # per-member hold timer (`bccs` fac -> base -> since): one member's view held BC_HOLD s moves the shared phase
     bccs = _fac_map(fb, b, cx, bks.COND_SINCE, fac)
     ph, nph = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
@@ -1161,7 +1153,7 @@ def _emit_phase(c):
     fb.op('JSGte', a=rk_, b=b.field(rfs, 'length'), offset='p_set')  # no live direct raze: regroup now
     rfx = b.call('hl.types.ArrayObj.getDyn', rfs, rk_)
     fb.op('Incr', dst=rk_)
-    bks.same_base(fb, b, cx, rfx, be, 'p2r')  # a live raze of another base's campaign does not hold this go
+    bks.wave_member(fb, b, cx, st, rfx, be, 'p2r')
     rbv = b.call('haxe.ds.ObjectMap.get', rbcl, rfx)
     fb.op('JNull', reg=rbv, offset='p2r')
     fb.op('SafeCast', dst=rlq, src=rbv)
@@ -1212,16 +1204,9 @@ def _emit_phase(c):
     fb.op('JSGte', a=rk3, b=b.field(rfs3, 'length'), offset='rg_rd')
     rfx3 = b.call('hl.types.ArrayObj.getDyn', rfs3, rk3)
     fb.op('Incr', dst=rk3)
-    bks.same_base(fb, b, cx, rfx3, be, 'rg_l')
-    rpb3 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, GO_PW_B), rfx3)
-    fb.op('JNull', reg=rpb3, offset='rg_pb')
-    fb.op('JNotEq', a=rpb3, b=be_d0, offset='rg_l')
-    fb.label('rg_pb')
-    rpt3 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW_T), rfx3)
-    fb.op('JNull', reg=rpt3, offset='rg_l')
-    fb.op('SafeCast', dst=rq3, src=rpt3)
-    fb.op('Sub', dst=rq3, a=t, b=rq3)
-    fb.op('JSGt', a=rq3, b=b.const('f64', 2 * BC_T + 1), offset='rg_l')
+    bks.wave_member(fb, b, cx, st, rfx3, be, 'rg_l')
+    bks.power_post(fb, b, rfx3, be_d0, _global_map(fb, b, cx, GO_PW_B), _global_map(fb, b, cx, bks.GO_PW_T),
+                   t, 2 * BC_T + 1, rq3, 'rg_l')
     rpv3 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_PW), rfx3)
     fb.op('JNull', reg=rpv3, offset='rg_l')
     fb.op('SafeCast', dst=rq3, src=rpv3)

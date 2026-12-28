@@ -1,5 +1,48 @@
-"""Structure damage observations used by group focus."""
-from rules.common import FGRP_FRESH_T, FGRP_OBS_K, FGRP_OBS_T, _map_val, _uid
+"""Structure damage and breach timing used by group focus."""
+from rules import bkstate as bks
+from rules.common import FGRP_FRESH_T, FGRP_OBS_K, FGRP_OBS_T, _age, _global_map, _map_val, _uid
+from rules.leave import can_hit_target
+
+FGRP_SAB_DUR = 90.0  # s: MDefenseSabotage duration (matches casting.OPS_DUR)
+
+
+def siege_power(fb, b, cx, army, target, life, stats, armor):
+    """Damage available now. A marching reinforcement can fight a blocker without costing siege DPS."""
+    done = _uid('siege_power')
+    power = fb.reg(cx.t('f64'))
+    zero = b.const('f64', 0)
+    fb.op('Mov', dst=power, src=zero)
+    fb.op('JSLte', a=life, b=zero, offset=done)
+    fb.op('JNull', reg=b.field(army, 'attacks'), offset=done)
+    can_hit_target(fb, b, cx, army, target, done)
+    delta = fb.reg(cx.code.types[cx.fn('ent.Army.isInAttackRange').type.value].definition.args[2].value)
+    fb.op('Null', dst=delta)
+    fb.op('JFalse', cond=b.call('ent.Army.isInAttackRange', army, target, delta), offset=done)
+    fb.op('Mov', dst=power, src=b.call('$HPowerScore.offensivePotential', fb.dyn(stats), armor))
+    fb.label(done)
+    return power
+
+
+def breach_window(fb, b, cx, target, now, armor, fall_time):
+    """Negative armor signals a breach. Only a timed cast can justify racing its expiry."""
+    done = _uid('breach_window')
+    active, enough = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    zero = b.const('f64', 0)
+    duration = b.const('f64', FGRP_SAB_DUR)
+    fb.op('Bool', dst=active, value=False)
+    fb.op('Bool', dst=enough, value=False)
+    fb.op('JSGte', a=armor, b=zero, offset=done + 'time')
+    fb.op('Bool', dst=active, value=True)
+    fb.label(done + 'time')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.BREACH_CAST), target, now, done)
+    fb.op('JSLt', a=age, b=zero, offset=done)
+    fb.op('JSGte', a=age, b=duration, offset=done)
+    fb.op('Bool', dst=active, value=True)
+    fb.op('Add', dst=age, a=age, b=fall_time)
+    fb.op('JSGt', a=age, b=duration, offset=done)
+    fb.op('Bool', dst=enough, value=True)
+    fb.label(done)
+    return active, enough
 
 
 def siege_work(fb, b, cx, maps, target, now, life, power, defender):

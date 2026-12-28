@@ -3,7 +3,7 @@ warrants leaving the route/siege at all. aimod_focus(mil, dt) runs every FGRP_T 
 group and each Military structure order in Engage/Action (within FGRP_MEM_R of M). Per group:
   - considers visible, attackable, at-war (or targeting raider), armed enemies hit-able by a member (not refused by aimod_leave);
     retains one eligible occupier in `mocc` during our village occupation, unblocks contest blockers, and drops distant runners;
-  - clears defenders in arrival order during base assaults (or best army-killers in finish-race), ranked by benefit/ttk with
+  - clears defenders in arrival order (or best army-killers in finish-race), ranked by benefit/ttk with
     standing-focus stickiness and stall bans; holds nearby units on a dying enemy Main Base (<= FGRP_COUP_HP within FGRP_COUP_R);
   - assigns winners (`fgt`/`fgs`/`fgg`) via ArmyFight, stamps `fgm` on held units, and returns unassigned prior assignees to
     ArmySiege(M) (respecting war status, active strike, and march rings).
@@ -13,7 +13,7 @@ from rules import bkstate as bks
 from rules.armyclaims import _emerg_held, _bk_target
 from rules.commands import _do_on, _if_rejected, _approaching_attack
 from rules.deployunits import deploy_move_owned
-from rules.focusrate import siege_work
+from rules.focusrate import breach_window, siege_power, siege_work
 from rules.leave import can_hit_target
 from rules.world import _raider_vs
 
@@ -27,8 +27,8 @@ FGRP_RACE_T = 18.0       # s: structure fall time Tb at or below which finish-ra
 FGRP_RACE_HP_HYST = 0.12 # tighter lifeRatio threshold when already fighting a standing focus rtg (anti-flip-flop)
 FGRP_RACE_T_HYST = 12.0  # s: tighter Tb threshold when already fighting a standing focus rtg (anti-flip-flop)
 FGRP_RACE_DIST = 95.0    # closest group member must be within this of M for Tb (no walk time) to trigger finish-race
-FGRP_RACE_SCAN_R = 150.0 # enemy distance from M counted in finish-race survival check (edps + BG) * Tb < GL * FGRP_RACE_SURV
-FGRP_RACE_SURV = 0.45    # abort finish-race if ignoring defenders + M's guns deals >= this share of group life GL
+FGRP_RACE_SCAN_R = 150.0 # enemy distance from M counted in finish-race survival check
+FGRP_RACE_SURV = 0.45    # abort finish-race at this share of the exposed group's life
 FGRP_INSTANT_HP = 0.06   # Main Base lifeRatio at or below which (with Tb <= FGRP_INSTANT_T) instant faction-kill overrides survival
 FGRP_INSTANT_T = 6.0     # s: Main Base fall time for instant faction-kill override
 FGRP_COUP_HP = 0.08      # enemy Main Base lifeRatio <= 8% (~3,200 HP): nearby units never divert onto defenders
@@ -56,8 +56,7 @@ FGRP_BASE_STICK_K = 2.5  # post-hold stickiness multiplier for standing focus rt
 FGRP_BREACH_N95 = 4      # matches opsbrain/fieldops.py BK_OP_MIN_ARMIES
 FGRP_BREACH_N75 = 3      # matches opsbrain/fieldops.py BK_OP_MIN_HIT
 FGRP_BREACH_DEF_R = 105.0  # local defender scan radius around M for sabotage / high-advantage base-burn
-FGRP_SAB_DUR = 90.0      # s: MDefenseSabotage duration (matches casting.OPS_DUR)
-FGRP_SAB_SURV = 0.65     # survivable sabotage base-burn threshold: (edps_loc + BG) * Tb < GL * FGRP_SAB_SURV
+FGRP_SAB_SURV = 0.65     # maximum exposed life spent finishing inside a known breach
 FGRP_SAB_MAX_T = 85.0    # s: max Tb for sabotage base-burn (within 90s MDefenseSabotage window)
 FGRP_ADV_SURV = 0.50     # survivable non-sabotage high-advantage base-burn threshold (n >= 2 * ndef, n >= 6)
 FGRP_ADV_MAX_T = 45.0    # s: max Tb for non-sabotage high-advantage base-burn
@@ -245,6 +244,7 @@ def build_focus(cx, helpers):
         fb.op('JNull', reg=M, offset=E('e'))
         fb.op('JTrue', cond=b.call('ent.Entity.isDead', M), offset=E('e'))
         ML, GL, GAw, SD, BG, Tb, GA = (fb.reg(cx.t('f64')) for _ in range(7))
+        exposed, exposed_arm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
         fb.op('Mov', dst=ML, src=b.field(M, 'life'))
         barm = b.call('ent.Entity.get_armor', M)
         coup_mb = fb.reg(cx.t('bool'))
@@ -258,7 +258,7 @@ def build_focus(cx, helpers):
         fb.op('JSGt', a=b.call('ent.Entity.get_lifeRatio', M), b=b.const('f64', FGRP_COUP_HP), offset=E('cmb_d'))
         fb.op('Bool', dst=coup_mb, value=True)
         fb.label(E('cmb_d'))
-        for r_ in (GL, GAw, SD, BG):
+        for r_ in (GL, GAw, SD, BG, exposed, exposed_arm):
             fb.op('Mov', dst=r_, src=zero)
         # the structure's standing record (state per faction and structure)
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', fk['t0'], fb.dyn(M)), offset=E('rh'))
@@ -295,8 +295,8 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=dmemM, src=big)
         if order is None:
             mamp, mart = _newmap(fb, b, cx), _newmap(fb, b, cx)
-            nfront, n_in95, n_in75 = (fb.reg(cx.t('i32')) for _ in range(3))
-            for r_ in (nfront, n_in95, n_in75):
+            nfront, screen, n_in95, n_in75 = (fb.reg(cx.t('i32')) for _ in range(4))
+            for r_ in (nfront, screen, n_in95, n_in75):
                 fb.op('Mov', dst=r_, src=b.const('i32', 0))
             amp_pin_r = fb.reg(cx.t('f64'))
             fb.op('Mov', dst=amp_pin_r, src=b.const('f64', FGRP_AMP_PIN_R))
@@ -326,11 +326,11 @@ def build_focus(cx, helpers):
         fb.op('JSGt', a=dmM, b=b.const('f64', FGRP_MEM_R), offset=E('m'))
         stt = b.call('$HCombatStats.unitCombatStats', a)
         fb.op('JNull', reg=stt, offset=E('m'))
-        life, arm, ob = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        life, arm = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
         fb.op('Mov', dst=life, src=b.field(ae, 'life'))
         fb.op('JSLte', a=life, b=zero, offset=E('m'))
         fb.op('Mov', dst=arm, src=b.call('ent.Entity.get_armor', ae))
-        fb.op('Mov', dst=ob, src=ops(fb.dyn(stt), barm))
+        ob = siege_power(fb, b, cx, a, M, ML, stt, barm)
         b.call('haxe.ds.ObjectMap.set', mmem, fb.dyn(a), fb.dyn(one))
         fb.op('JSGte', a=dmM, b=dmemM, offset=E('dmm'))
         fb.op('Mov', dst=dmemM, src=dmM)
@@ -378,6 +378,8 @@ def build_focus(cx, helpers):
                     fb.op('JEq', a=b.call('String.__compare', ak, fb.dyn(fb.string(sk))), b=b.const('i32', 0), offset=E('pamp'))
             fb.label(E('pfront'))
             fb.op('Incr', dst=nfront)
+            fb.op('JSGt', a=dmM, b=b.const('f64', FGRP_SIEGE_AT_R), offset=E('namp'))
+            fb.op('Incr', dst=screen)
             fb.op('JAlways', offset=E('namp'))
             fb.label(E('part'))
             b.call('haxe.ds.ObjectMap.set', mart, fb.dyn(a), fb.dyn(one))
@@ -392,6 +394,13 @@ def build_focus(cx, helpers):
         fb.op('Add', dst=GL, a=GL, b=life)
         fb.op('Mul', dst=arm, a=arm, b=life)
         fb.op('Add', dst=GAw, a=GAw, b=arm)
+        # A nearby screen and guns already in range can take fire. Marchers cannot tank it.
+        fb.op('JSGt', a=ob, b=zero, offset=E('exposed'))
+        fb.op('JSGt', a=dmM, b=b.const('f64', FGRP_SIEGE_AT_R), offset=E('reserve'))
+        fb.label(E('exposed'))
+        fb.op('Add', dst=exposed, a=exposed, b=life)
+        fb.op('Add', dst=exposed_arm, a=exposed_arm, b=arm)
+        fb.label(E('reserve'))
         fb.op('Add', dst=SD, a=SD, b=ob)
         b.call('haxe.ds.ObjectMap.set', ms, fb.dyn(a), fb.dyn(stt))
         b.call('haxe.ds.ObjectMap.set', mob, fb.dyn(a), fb.dyn(ob))
@@ -421,12 +430,11 @@ def build_focus(cx, helpers):
         fb.op('JSLte', a=n, b=b.const('i32', 0), offset=E('nh2'))
         fb.op('JSLte', a=GL, b=zero, offset=E('nh2'))
         fb.op('SDiv', dst=GA, a=GAw, b=GL)
-        # M's fall time: health / the group's damage on it; a neutralised structure has no fall: the damage horizon
+        # Use the field horizon before contact or during occupation. Neither can start a finish race.
         work = siege_work(fb, b, cx, fk, M, t, ML, SD, rtg)
         fb.op('Mov', dst=Tb, src=b.const('f64', HORIZON))
-        fb.op('JSLte', a=ML, b=zero, offset=E('tb'))
-        fb.op('Mov', dst=Tb, src=big)
         fb.op('JSLte', a=SD, b=zero, offset=E('tb'))
+        fb.op('SDiv', dst=GA, a=exposed_arm, b=exposed)
         fb.op('SDiv', dst=Tb, a=work, b=SD)
         fb.label(E('tb'))
         # M's guns (a main base's missiles, a village's batteries) against the group's weighted armor
@@ -446,10 +454,10 @@ def build_focus(cx, helpers):
         fb.op('Add', dst=BG, a=BG, b=ops(sst, GA))
         fb.op('JAlways', offset=E('bgl'))
         fb.label(E('bg'))
-        # Finish-race: lock on M only when M is alive, about to fall (hysteresis on rtg), and (edps + BG)*Tb < GL*FGRP_RACE_SURV.
+        # Finish-race needs a live target and immediate damage even on the low-HP path.
         finish_race = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=finish_race, value=False)
-        fb.op('JSLte', a=ML, b=zero, offset=E('fr_d'))
+        fb.op('JSLte', a=SD, b=zero, offset=E('fr_d'))
         lrM = fb.reg(cx.t('f64'))
         fb.op('Mov', dst=lrM, src=b.call('ent.Entity.get_lifeRatio', M))
         rhp, rt_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -504,7 +512,7 @@ def build_focus(cx, helpers):
         fb.label(E('efd'))
         fb.op('Add', dst=efq, a=edps, b=BG)
         fb.op('Mul', dst=efq, a=efq, b=Tb)
-        fb.op('Mul', dst=efl, a=GL, b=b.const('f64', FGRP_RACE_SURV))
+        fb.op('Mul', dst=efl, a=exposed, b=b.const('f64', FGRP_RACE_SURV))
         fb.op('JSGte', a=efq, b=efl, offset=E('fr_d'))
         fb.op('Bool', dst=finish_race, value=True)
         fb.label(E('fr_p'))
@@ -527,24 +535,13 @@ def build_focus(cx, helpers):
             fb.op('JAlways', offset=E('unp'))
             fb.label(E('unp_d'))
             # Main-base siege state: at_base (dmemM <= 95), sab_active, breached, and burn_base.
-            at_base, has_drop, sab_active, breached, burn_base = (fb.reg(cx.t('bool')) for _ in range(5))
-            for r_ in (at_base, has_drop, sab_active, breached, burn_base):
+            at_base, has_drop, breached, burn_base = (fb.reg(cx.t('bool')) for _ in range(4))
+            for r_ in (at_base, has_drop, breached, burn_base):
                 fb.op('Bool', dst=r_, value=False)
             fb.op('JSGt', a=dmemM, b=b.const('f64', FGRP_SIEGE_AT_R), offset=E('ab_d'))
             fb.op('Bool', dst=at_base, value=True)
             fb.label(E('ab_d'))
-            fb.op('JSGte', a=barm, b=zero, offset=E('sab_c'))
-            fb.op('Bool', dst=sab_active, value=True)
-            fb.op('JAlways', offset=E('sab_d'))
-            fb.label(E('sab_c'))
-            sbv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.BREACH_CAST), fb.dyn(M))
-            fb.op('JNull', reg=sbv_, offset=E('sab_d'))
-            fb.op('SafeCast', dst=efq, src=sbv_)
-            fb.op('Sub', dst=efq, a=t, b=efq)
-            fb.op('JSLt', a=efq, b=zero, offset=E('sab_d'))
-            fb.op('JSGte', a=efq, b=b.const('f64', FGRP_SAB_DUR), offset=E('sab_d'))
-            fb.op('Bool', dst=sab_active, value=True)
-            fb.label(E('sab_d'))
+            sab_active, sab_finish = breach_window(fb, b, cx, M, t, barm, Tb)
             fb.op('JSLt', a=n_in95, b=b.const('i32', FGRP_BREACH_N95), offset=E('br_f'))
             fb.op('JSLt', a=n_in75, b=b.const('i32', FGRP_BREACH_N75), offset=E('br_f'))
             fb.op('Bool', dst=breached, value=True)
@@ -567,11 +564,11 @@ def build_focus(cx, helpers):
             fb.label(E('sd_d'))
             # Sabotage / high-advantage base-burn: hold assault pack on M during advantageous/survivable breach
             fb.op('JFalse', cond=breached, offset=E('bb_d'))
-            fb.op('JSLte', a=ML, b=zero, offset=E('bb_d'))
-            fb.op('JSLt', a=n, b=b.const('i32', FGRP_BREACH_N95), offset=E('bb_d'))
-            fb.op('JSLt', a=nfront, b=b.const('i32', 2), offset=E('bb_d'))
-            fb.op('JTrue', cond=sab_active, offset=E('bb_tb'))
-            fb.op('JSLt', a=n, b=b.const('i32', 6), offset=E('bb_d'))
+            fb.op('JSLte', a=SD, b=zero, offset=E('bb_d'))
+            fb.op('JSLt', a=n_in95, b=b.const('i32', FGRP_BREACH_N95), offset=E('bb_d'))
+            fb.op('JSLt', a=screen, b=b.const('i32', 2), offset=E('bb_d'))
+            fb.op('JTrue', cond=sab_finish, offset=E('bb_tb'))
+            fb.op('JSLt', a=n_in95, b=b.const('i32', 6), offset=E('bb_d'))
             fb.op('JSGt', a=Tb, b=b.const('f64', FGRP_ADV_MAX_T), offset=E('bb_d'))
             fb.op('JAlways', offset=E('bb_sc'))
             fb.label(E('bb_tb'))
@@ -598,21 +595,17 @@ def build_focus(cx, helpers):
             fb.op('Add', dst=edps, a=edps, b=efq)
             fb.op('JAlways', offset=E('bd'))
             fb.label(E('bdd'))
-            fb.op('Add', dst=ndef, a=ndef, b=ndef)  # 2 * local defenders
-            fb.op('JFalse', cond=sab_active, offset=E('bb_ns'))
-            fb.op('JSGte', a=n, b=ndef, offset=E('bb_y'))
             fb.op('Add', dst=efq, a=edps, b=BG)
             fb.op('Mul', dst=efq, a=efq, b=Tb)
-            fb.op('Mul', dst=efl, a=GL, b=b.const('f64', FGRP_SAB_SURV))
-            fb.op('JSLt', a=efq, b=efl, offset=E('bb_y'))
-            fb.op('JAlways', offset=E('bb_d'))
+            fb.op('JFalse', cond=sab_finish, offset=E('bb_ns'))
+            fb.op('Mul', dst=efl, a=exposed, b=b.const('f64', FGRP_SAB_SURV))
+            fb.op('JAlways', offset=E('bb_check'))
             fb.label(E('bb_ns'))
-            fb.op('JSLt', a=n, b=ndef, offset=E('bb_d'))
-            fb.op('Add', dst=efq, a=edps, b=BG)
-            fb.op('Mul', dst=efq, a=efq, b=Tb)
-            fb.op('Mul', dst=efl, a=GL, b=b.const('f64', FGRP_ADV_SURV))
+            fb.op('Add', dst=ndef, a=ndef, b=ndef)
+            fb.op('JSLt', a=n_in95, b=ndef, offset=E('bb_d'))
+            fb.op('Mul', dst=efl, a=exposed, b=b.const('f64', FGRP_ADV_SURV))
+            fb.label(E('bb_check'))
             fb.op('JSGte', a=efq, b=efl, offset=E('bb_d'))
-            fb.label(E('bb_y'))
             fb.op('Bool', dst=burn_base, value=True)
             fb.label(E('bb_d'))
         # ---- the enemies
@@ -780,15 +773,16 @@ def build_focus(cx, helpers):
         fb.label(E('thf'))
         fb.op('Sub', dst=th, a=dm, b=rm)
         fb.label(E('th'))
-        obm = _map_val(fb, b, cx, mob, y, E('y'))
+        # Field fights use arrival order. In a race, spend the least siege power possible
+        # and rule out anyone who cannot fire before the structure falls.
+        obm = fb.reg(cx.t('f64'))
+        fb.op('Sub', dst=obm, a=zero, b=th)
+        fb.op('JFalse', cond=finish_race, offset=E('ranked'))
+        fb.op('JSGte', a=th, b=Tb, offset=E('y'))
+        _map_val(fb, b, cx, mob, y, E('y'), obm)
         fb.op('Add', dst=obm, a=obm, b=one)
-        fb.op('SDiv', dst=obm, a=oc, b=obm)  # army-killing power per unit of siege power given up
-        if order is None:
-            # Largest rank first. In a field fight process arrivals in time order, including all in-range
-            # fighters together. This keeps every term in the damage-weighted kill time physically possible.
-            fb.op('JTrue', cond=finish_race, offset=E('ranked'))
-            fb.op('Sub', dst=obm, a=zero, b=th)
-            fb.label(E('ranked'))
+        fb.op('SDiv', dst=obm, a=oc, b=obm)
+        fb.label(E('ranked'))
         b.call('haxe.ds.ObjectMap.set', mr, fb.dyn(y), fb.dyn(obm))
         b.call('haxe.ds.ObjectMap.set', mt_, fb.dyn(y), fb.dyn(th))
         b.call('haxe.ds.ObjectMap.set', mo_, fb.dyn(y), fb.dyn(oc))
@@ -874,20 +868,19 @@ def build_focus(cx, helpers):
         b.call('haxe.ds.ObjectMap.set', mu, fb.dyn(bm), fb.dyn(one))
         fb.op('Mov', dst=ocb, src=_map_val(fb, b, cx, mo_, bm, E('gr')))
         fb.op('Mov', dst=thb, src=_map_val(fb, b, cx, mt_, bm, E('gr')))
+        fb.op('JTrue', cond=finish_race, offset=E('gadd'))
+        fb.op('JSLt', a=thb, b=ttk, offset=E('gadd'))
         if order is None:
-            # In !finish_race defender crush, ops() overestimates DPS (~5-10x) so raw ttk drops to ~1s; keep nearby
-            # frontline brawlers joining (<= FGRP_BASE_JOIN_T = 4.5s at base; <= FGRP_JOIN_MAX_T = 6s otherwise)
-            # without pulling far-side siege units across the base.
-            fb.op('JTrue', cond=finish_race, offset=E('gadd'))
-            fb.op('JSLte', a=dps, b=zero, offset=E('gadd'))
+            # Raw DPS is optimistic. Keep nearby base escorts as insurance, but their
+            # late arrival must never increase the predicted time to kill.
             jlim = fb.reg(cx.t('f64'))
             fb.op('Mov', dst=jlim, src=b.const('f64', FGRP_JOIN_MAX_T))
             fb.op('JFalse', cond=at_base, offset=E('gjl'))
             fb.op('Mov', dst=jlim, src=b.const('f64', FGRP_BASE_JOIN_T))
             fb.label(E('gjl'))
-            fb.op('JSLte', a=thb, b=jlim, offset=E('gadd'))
-            fb.op('JSGte', a=thb, b=ttk, offset=E('gd'))
-            fb.label(E('gadd'))
+            fb.op('JSLte', a=thb, b=jlim, offset=E('gjoin'))
+        fb.op('JAlways', offset=E('gd'))
+        fb.label(E('gadd'))
         fb.op('Add', dst=d2, a=dps, b=ocb)
         fb.op('Mul', dst=w2, a=ocb, b=thb)
         fb.op('Add', dst=w2, a=w2, b=wsum)
@@ -902,6 +895,7 @@ def build_focus(cx, helpers):
         fb.op('Mov', dst=dps, src=d2)
         fb.op('Mov', dst=wsum, src=w2)
         fb.op('Mov', dst=ttk, src=t2)
+        fb.label(E('gjoin'))
         b.call('haxe.ds.ObjectMap.set', acc, fb.dyn(bm), fb.dyn(one))
         fb.op('Add', dst=obS, a=obS, b=_map_val(fb, b, cx, mob, bm, E('gr')))
         fb.op('JFalse', cond=finish_race, offset=E('gr'))  # !finish_race: bypass FGRP_QUICK_T cap
@@ -1085,6 +1079,8 @@ def build_focus(cx, helpers):
         b.call('haxe.ds.ObjectMap.set', fgm, fb.dyn(w), fb.dyn(t))
         fb.op('JAlways', offset=E('w'))
         fb.label(E('wd'))
+        # Rejected orders cannot establish a hold or start a damage observation.
+        fb.op('JSLte', a=na, b=b.const('i32', 0), offset=E('nb2'))
         # the standing record: the same focus keeps its observation, a new one starts it
         act = fb.reg(cx.t('String'))
         fb.op('JEq', a=rtg, b=bxe, offset=E('same'))

@@ -21,7 +21,7 @@ failed call's sides (_fc_sides / _fc_theirs) sees 0, never the previous call's p
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_split
 from rules.intel import _ghost, _seen_map
-from rules.world import _approaching, _raider_vs
+from rules.world import _approaching, _raider_vs, partner_support
 
 FC_MAX_R = 900     # their armies counted within at most this (a long T must not pull in the whole map)
 FC_NONE = 1 << 20  # ratio when their side is 0
@@ -415,7 +415,7 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('JAlways', offset='a')
     fb.label('adone')
     # base-kill plan, a joint attack: at the leader's structure (armyclaims._bk_split holds), the armies of our partners
-    # (factions publicly at war with the leader, not with us) already within LOCAL fight the leader too: x PARTNER_W taken
+    # (factions publicly at war with the leader, not with us) supporting this fight within LOCAL: x PARTNER_W taken
     # off their side, never below PARTNER_FLOOR of it (one place for every reader: the ratio and every sizing through
     # _fc_theirs; user: the coalition should chip at the leader together, not one by one)
     jh = fb.reg(cx.t('f64'))
@@ -432,9 +432,11 @@ def build_forecast(cx, helpers, pw, threat, cover, terrain, eta, militia, missio
     fb.op('JEq', a=jo, b=po, offset='jl')
     fb.op('JNotNull', reg=b.field(ja, 'harvestComponent'), offset='jl')
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ja, 0), offset='jl')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ja, 1), b=b.const('f64', LOCAL), offset='jl')
+    jd = b.call('ent.Entity.getDistTo', ja, 1)
+    fb.op('JSGt', a=jd, b=b.const('f64', LOCAL), offset='jl')
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', jst, 0, jo), offset='jl')  # not a partner of ours
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', jst, jo, po), offset='jl')
+    partner_support(fb, b, cx, 0, ja, 1, po, jd, 'jl')
     fb.op('Call1', dst=q, fun=pw, arg0=ja)
     fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, PARTNER_W))
     fb.op('Add', dst=jh, a=jh, b=q)
