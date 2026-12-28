@@ -515,7 +515,7 @@ def build_wplan(cx, helpers, new_ids):
     # supply waiver for a free thumper (common._unreach) no longer applies to it (Fremen's Annex of Ashfir across the
     # desert: InvalidThumperSlots, the walk failed the supply check, match 2026-10-04 22:0x)
     wbt = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Entity', 'wb_no')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'wbad'), fb.dyn(wbt),
+    b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'wbad', fac), fb.dyn(wbt),
            fb.dyn(b.field(_state(fb, b, cx), 'time')))
     fb.label('wb_no')
     # and the faction (map `wbadf` -> now): no free ride is published for RIDE_BAD_T (the refusal depends on where our

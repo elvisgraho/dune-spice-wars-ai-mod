@@ -152,31 +152,22 @@ def _order_of(fb, b, cx, fac, a, dst, none):
     fb.op('JNull', reg=dst, offset=none)
 
 
-def _unreach(fb, b, cx, s_e, t, yes, fac=None):
-    """Jump to `yes` when siege target s_e is out of supply reach: our last order on it (map `aord`, set by the
-    launch gate; fac given: only an order of fac's, the maps are keyed by target and another faction's launch must not
-    block us) died in Waiting (phase < REGROUP, units emptied by stop: vanilla's path supply check or a refused
+def _unreach(fb, b, cx, s_e, t, yes, fac):
+    """Jump to `yes` when siege target s_e is out of supply reach: our last order on it (per-faction map `aord`)
+    died in Waiting (phase < REGROUP, units emptied by stop: vanilla's path supply check or a refused
     Shuttle step), launched (map `alaunch`) less than UNREACH_T before t, and its faction holds no free Supply Drop
     (map `sdfree` within SD_FRESH: sdrop-trip lifts the check) or that launch already ran with one (map `asd`)."""
     no = _uid('unr')
-    ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aord'), fb.dyn(s_e))
+    ov = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'aord', fac), fb.dyn(s_e))
     fb.op('JNull', reg=ov, offset=no)
     po = b.cast(ov, 'logic.ai.AIOrder')
     fb.op('JNull', reg=po, offset=no)
-    pos = b.field(po, 'orders')
-    fb.op('JNull', reg=pos, offset=no)
-    pct = b.field(pos, 'controller')
-    fb.op('JNull', reg=pct, offset=no)
-    pfac = b.field(pct, 'owner')
-    fb.op('JNull', reg=pfac, offset=no)
-    if fac is not None:
-        fb.op('JNotEq', a=pfac, b=fac, offset=no)
     fb.op('JSGte', a=b.field(po, 'phase'), b=b.const('i32', REGROUP), offset=no)
     pu = b.field(po, 'units')
     fb.op('JNull', reg=pu, offset=no + 'd')
     fb.op('JSGt', a=b.field(pu, 'length'), b=b.const('i32', 0), offset=no)  # still waiting, alive
     fb.label(no + 'd')
-    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'alaunch'), fb.dyn(s_e))
+    lv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'alaunch', fac), fb.dyn(s_e))
     fb.op('JNull', reg=lv, offset=no)
     lq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=lq, src=lv)
@@ -184,8 +175,8 @@ def _unreach(fb, b, cx, s_e, t, yes, fac=None):
     fb.op('JSGte', a=lq, b=b.const('f64', UNREACH_T), offset=no)
     # that launch already had a free drop's lift (map `asd`, siege.py launch record) and still died: the drop can't
     # make this trip, no waiver
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'asd'), fb.dyn(s_e)), offset=yes)
-    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'), fb.dyn(pfac))
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'asd', fac), fb.dyn(s_e)), offset=yes)
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'), fb.dyn(fac))
     fb.op('JNull', reg=sv, offset=no + 'w')
     sq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=sq, src=sv)
@@ -194,14 +185,14 @@ def _unreach(fb, b, cx, s_e, t, yes, fac=None):
     # a worm ride available (rules/ride.py map `wfree`): the worm plan has no supply check and rides most of the way;
     # not for a target whose ride plan failed lately (map `wbad`, within UNREACH_T: no thumper slots from there)
     fb.label(no + 'w')
-    wbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wbad'), fb.dyn(s_e))
+    wbv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'wbad', fac), fb.dyn(s_e))
     fb.op('JNull', reg=wbv, offset=no + 'wr')
     wbq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=wbq, src=wbv)
     fb.op('Sub', dst=wbq, a=t, b=wbq)
     fb.op('JSLt', a=wbq, b=b.const('f64', UNREACH_T), offset=yes)
     fb.label(no + 'wr')
-    _ride_free(fb, b, cx, pfac, t, yes)
+    _ride_free(fb, b, cx, fac, t, yes)
     fb.label(no)
 
 
@@ -1045,90 +1036,79 @@ def _slost_set(fb, b, cx, fac, tgt, t):
     b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'slostp', fac), fb.dyn(tgt), fb.dyn(t))
 
 
-def _recent_launch(fb, b, cx, s_e, t, recent, fac=None, helpers=None):
+def _recent_launch(fb, b, cx, s_e, t, recent, fac, helpers=None):
     """Jump to `recent` if vanilla launched a siege on s_e less than its block ago (map 'alaunch', set by the
     tryArmyAction wrapper; block = map 'ablk', RETRY doubling up to RETRY_MAX for a target relaunched right after
     its block ran out; at least UNREACH_T when its last order died in Waiting: out of supply reach).
-    fac given: the records (keyed by target) count only when the last order on s_e (map `aord`) is fac's: another
-    faction's failed launch on a village blocked ours too. Lost siege (fac given): that order reached Engage and
+    All records are per faction and target, including the snapshot of the last order. If it reached Engage and
     ended with at least 1 / LOST_SHARE_DEN of the armies it launched with (map `aunits`, copied at launch) dead ->
     s_e is out for LOST_T s from when this is first seen within LOST_WIN of that launch, never on a village of
     ours (map `slostp` per faction; log `slost`): Harkonnen lost 10
     armies under Mar-iel / Qartnin's batteries at Atreides' Yawan (28:16) and sent 14 more the same way at 43:47."""
     old = _uid('old')
-    if fac is not None:
-        ao = b.as_a(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aord'), fb.dyn(s_e)), 'logic.ai.AIOrder', old + 'own')
-        aos = b.field(ao, 'orders')
-        fb.op('JNull', reg=aos, offset=old + 'own')
-        fb.op('JNotEq', a=b.field(b.field(aos, 'controller'), 'owner'), b=fac, offset=old)
-        fb.label(old + 'own')
-        # lost siege memory
-        pfv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'slostp', fac), fb.dyn(s_e))
-        fb.op('JNull', reg=pfv, offset=old + 'det')
-        pfq = fb.reg(cx.t('f64'))
-        fb.op('SafeCast', dst=pfq, src=pfv)
-        fb.op('Sub', dst=pfq, a=t, b=pfq)
-        fb.op('JSLt', a=pfq, b=b.const('f64', LOST_T), offset=recent)
-        fb.label(old + 'det')
-        aum = _global_map(fb, b, cx, 'aunits')
-        au = b.cast(b.call('haxe.ds.ObjectMap.get', aum, fb.dyn(s_e)), 'hl.types.ArrayObj')
-        fb.op('JNull', reg=au, offset=old + 'n')
-        fb.op('JNull', reg=ao, offset=old + 'n')
-        aou = b.field(ao, 'units')
-        fb.op('JNull', reg=aou, offset=old + 'nd')
-        fb.op('JSGt', a=b.field(aou, 'length'), b=b.const('i32', 0), offset=old + 'n')  # still running
-        fb.label(old + 'nd')
-        fb.op('JSLte', a=b.field(ao, 'phase'), b=b.const('i32', REGROUP), offset=old + 'n')  # never fought there
-        # judged only soon after it (LOST_WIN from its launch) and not on a village of ours: a costly capture that
-        # succeeded and was lost much later must stay a target (the bunker retake)
-        fb.op('JEq', a=b.call('ent.Entity.get_owner', s_e), b=fac, offset=old + 'n')
-        alv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'alaunch'), fb.dyn(s_e))
-        fb.op('JNull', reg=alv, offset=old + 'n')
-        alq = fb.reg(cx.t('f64'))
-        fb.op('SafeCast', dst=alq, src=alv)
-        fb.op('Sub', dst=alq, a=t, b=alq)
-        fb.op('JSGt', a=alq, b=b.const('f64', LOST_WIN), offset=old + 'n')
-        an, ad, ai = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-        fb.op('Mov', dst=an, src=b.field(au, 'length'))
-        fb.op('Mov', dst=ad, src=b.const('i32', 0))
-        fb.op('Mov', dst=ai, src=b.const('i32', 0))
-        b.loop_head(old + 'l')
-        fb.op('JSGte', a=ai, b=an, offset=old + 'ld')
-        ae = b.cast(b.call('hl.types.ArrayObj.getDyn', au, ai), 'ent.Entity')
-        fb.op('Incr', dst=ai)
-        fb.op('JNull', reg=ae, offset=old + 'l')
-        fb.op('JFalse', cond=b.call('ent.Entity.isDead', ae), offset=old + 'l')
-        fb.op('Incr', dst=ad)
-        fb.op('JAlways', offset=old + 'l')
-        fb.label(old + 'ld')
-        b.call('haxe.ds.ObjectMap.remove', aum, fb.dyn(s_e))  # judged once
-        aq = fb.reg(cx.t('i32'))
-        fb.op('Mul', dst=aq, a=ad, b=b.const('i32', LOST_SHARE_DEN))
-        fb.op('JSLt', a=aq, b=an, offset=old + 'n')
-        # a neutral village (militia only) is no fear memory (user: we always bring enough for a neutral village; if
-        # we got it wrong, a little more next time): `nbump`, no block
-        _neutral_village(fb, b, cx, s_e, old + 'nn')
-        _nbump_mark(fb, b, cx, fac, s_e, t)
-        if helpers is not None:
-            _log_ev(fb, b, cx, helpers, 'slost', [('f', fb.get(fac, 'kind')), ('tgt', s_e), ('why', 'bump')])
-        fb.op('JAlways', offset=old + 'n')
-        fb.label(old + 'nn')
-        _slost_set(fb, b, cx, fac, s_e, t)
-        if helpers is not None:
-            anf, adf = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-            fb.op('ToSFloat', dst=anf, src=an)
-            fb.op('ToSFloat', dst=adf, src=ad)
-            _log_ev(fb, b, cx, helpers, 'slost', [('f', fb.get(fac, 'kind')), ('tgt', s_e), ('n', anf), ('dead', adf),
-                                                  ('ph', fb.dyn(b.field(ao, 'phase')))])
-        fb.op('JAlways', offset=recent)
-        fb.label(old + 'n')
-    last = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'alaunch'), fb.dyn(s_e))
+    # Lost sieges can also be recorded outside the launch wrapper.
+    pfv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'slostp', fac), fb.dyn(s_e))
+    fb.op('JNull', reg=pfv, offset=old + 'det')
+    pfq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=pfq, src=pfv)
+    fb.op('Sub', dst=pfq, a=t, b=pfq)
+    fb.op('JSLt', a=pfq, b=b.const('f64', LOST_T), offset=recent)
+    fb.label(old + 'det')
+    last = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'alaunch', fac), fb.dyn(s_e))
     fb.op('JNull', reg=last, offset=old)
     lf, bl = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=lf, src=last)
     fb.op('Sub', dst=lf, a=t, b=lf)
+    fb.op('JSGt', a=lf, b=b.const('f64', LOST_WIN), offset=old + 'n')
+    ao = b.as_a(b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'aord', fac), fb.dyn(s_e)),
+                'logic.ai.AIOrder', old + 'n')
+    aum = _fac_map(fb, b, cx, 'aunits', fac)
+    au = b.cast(b.call('haxe.ds.ObjectMap.get', aum, fb.dyn(s_e)), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=au, offset=old + 'n')
+    aou = b.field(ao, 'units')
+    fb.op('JNull', reg=aou, offset=old + 'nd')
+    fb.op('JSGt', a=b.field(aou, 'length'), b=b.const('i32', 0), offset=old + 'n')  # still running
+    fb.label(old + 'nd')
+    fb.op('JSLte', a=b.field(ao, 'phase'), b=b.const('i32', REGROUP), offset=old + 'n')  # never fought there
+    # judged only soon after it (LOST_WIN from its launch) and not on a village of ours: a costly capture that
+    # succeeded and was lost much later must stay a target (the bunker retake)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', s_e), b=fac, offset=old + 'n')
+    an, ad, ai = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=an, src=b.field(au, 'length'))
+    fb.op('Mov', dst=ad, src=b.const('i32', 0))
+    fb.op('Mov', dst=ai, src=b.const('i32', 0))
+    b.loop_head(old + 'l')
+    fb.op('JSGte', a=ai, b=an, offset=old + 'ld')
+    ae = b.cast(b.call('hl.types.ArrayObj.getDyn', au, ai), 'ent.Entity')
+    fb.op('Incr', dst=ai)
+    fb.op('JNull', reg=ae, offset=old + 'l')
+    fb.op('JFalse', cond=b.call('ent.Entity.isDead', ae), offset=old + 'l')
+    fb.op('Incr', dst=ad)
+    fb.op('JAlways', offset=old + 'l')
+    fb.label(old + 'ld')
+    b.call('haxe.ds.ObjectMap.remove', aum, fb.dyn(s_e))  # judged once
+    aq = fb.reg(cx.t('i32'))
+    fb.op('Mul', dst=aq, a=ad, b=b.const('i32', LOST_SHARE_DEN))
+    fb.op('JSLt', a=aq, b=an, offset=old + 'n')
+    # a neutral village (militia only) is no fear memory (user: we always bring enough for a neutral village; if
+    # we got it wrong, a little more next time): `nbump`, no block
+    _neutral_village(fb, b, cx, s_e, old + 'nn')
+    _nbump_mark(fb, b, cx, fac, s_e, t)
+    if helpers is not None:
+        _log_ev(fb, b, cx, helpers, 'slost', [('f', fb.get(fac, 'kind')), ('tgt', s_e), ('why', 'bump')])
+    fb.op('JAlways', offset=old + 'n')
+    fb.label(old + 'nn')
+    _slost_set(fb, b, cx, fac, s_e, t)
+    if helpers is not None:
+        anf, adf = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+        fb.op('ToSFloat', dst=anf, src=an)
+        fb.op('ToSFloat', dst=adf, src=ad)
+        _log_ev(fb, b, cx, helpers, 'slost', [('f', fb.get(fac, 'kind')), ('tgt', s_e), ('n', anf), ('dead', adf),
+                                              ('ph', fb.dyn(b.field(ao, 'phase')))])
+    fb.op('JAlways', offset=recent)
+    fb.label(old + 'n')
     fb.op('Mov', dst=bl, src=b.const('f64', RETRY))
-    bv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ablk'), fb.dyn(s_e))
+    bv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'ablk', fac), fb.dyn(s_e))
     fb.op('JNull', reg=bv, offset=old + 'b')
     fb.op('SafeCast', dst=bl, src=bv)
     fb.label(old + 'b')

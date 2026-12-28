@@ -795,10 +795,11 @@ def get_spice2_post_helper(cx, helpers, new_ids):
     fb.op('JSLte', a=cost, b=zero, offset='end')
     au = b.call('ent.Faction.getResource', 1, b.const('i32', RES_AUTHORITY))
     spv = b.call('haxe.ds.ObjectMap.get', 3, fb.dyn(4))
+    # A payable village removed by the army or ring filters cannot be restored as a savings target.
     fb.op('JSGt', a=cost, b=au, offset='hold')
-    fb.op('JNull', reg=spv, offset='hold')
+    fb.op('JNull', reg=spv, offset='end')
     fb.op('SafeCast', dst=sc, src=spv)
-    fb.op('JSLte', a=sc, b=zero, offset='hold')
+    fb.op('JSLte', a=sc, b=zero, offset='end')
     # Branch 1: sp2 is affordable and survived valuation -> boost decisively to #1
     boost = fb.reg(f64)
     fb.op('Mul', dst=boost, a=max_sc, b=b.const('f64', 10.0))

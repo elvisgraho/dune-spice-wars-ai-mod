@@ -6,16 +6,16 @@ weighted random `pickWeight` over that top, and ends `MissingResources` (gauge x
 when the draw is unaffordable. The swap only reordered: the unaffordable best stayed in the map at 0.99 x the pick's score, a
 coin flip. Killplan 043714 (Smugglers g2806): Damwahad (cost 175, 36) affordable at Authority 211, Aldalus (410, 34) drawn,
 `MissingResources` 199, and the next fire ~220 g later (the gauge fills at Authority production / the average cost of the top 3).
-Every scored candidate that cannot be paid now leaves the map while another can (the pressed village and the leading goal
-target stay), so the fire takes a payable one.
+Every scored candidate that cannot be paid now leaves the map while another can (the pressed village and a leading
+external goal stay). A Hegemony focus that yielded to the swap must also yield in the weighted draw.
 
 `wake_gauge`: a fire that ended `MissingResources` (map `amiss` faction -> time, set by rules/annexkeep.py's onActionEnd
 wrapper, cleared by any other Annexation end) leaves the Authority to arrive and waits for the gauge to fill again from x0.85:
 Smugglers g2578 was 7.6 short of Damwahad, affordable ~20 g later, and the next fire came at g2806. The first scan after that
 with a payable candidate lifts the Annexation gauge to GAUGE_FIRE once (the flag is cleared at once, so a launch that fails for
 armies waits for the gauge as before, no re-lift). Log `alift` (f, au, gv the gauge before, n scored candidates)."""
-from rules.common import *  # noqa: F401,F403
-from rules.common import _fac_map, _global_map, _log_ev, _state, _throttle, _uid
+from rules.common import (B, FB, GAUGE_FIRE, RES_AUTHORITY, _army_loop, _fac_map, _global_map,
+                          _has_trait, _log_ev, _my_armies, _ratio, _state, _throttle, _uid)
 
 NEA_MIN_IDLE = 2        # sidle[fac] >= 2 so NoAvailableArmy / early game never trips
 NEA_HOARD_COMBAT = 4    # living combat armies floor when Authority >= NEA_WAKE_AU relaxes sidle < NEA_MIN_IDLE
@@ -240,16 +240,6 @@ def build_nea_filter(cx, helpers):
     fb.label('p1_done')
     fb.op('JSLte', a=dem_cnt, b=zi, offset='end')
     fb.op('JSLte', a=alt_cnt, b=zi, offset='end')
-    ext_gld = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=ext_gld)
-    fb.op('JNull', reg=4, offset='gld_done')
-    fx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'goalfx'), fb.dyn(1))
-    fb.op('JNull', reg=fx, offset='gld_done')
-    rev = fb.reg(cx.t('i32'))
-    fb.op('DynGet', dst=rev, obj=fx, field=cx.s('rev'))
-    fb.op('JSLte', a=rev, b=zi, offset='gld_done')
-    fb.op('Mov', dst=ext_gld, src=4)
-    fb.label('gld_done')
     fb.op('Mov', dst=i, src=zi)
     fb.op('Mov', dst=rem, src=zi)
     b.loop_head('p2')
@@ -263,7 +253,7 @@ def build_nea_filter(cx, helpers):
     fb.op('SafeCast', dst=sc, src=sv2)
     fb.op('JSLte', a=sc, b=zero, offset='p2')
     fb.op('JEq', a=fb.dyn(se), b=3, offset='p2')
-    fb.op('JEq', a=se, b=ext_gld, offset='p2')
+    fb.op('JEq', a=se, b=4, offset='p2')  # caller passes only an external high goal
     dv2 = b.call('haxe.ds.ObjectMap.get', dm, fb.dyn(se))
     fb.op('JNull', reg=dv2, offset='p2')
     fb.op('SafeCast', dst=dl, src=dv2)
@@ -309,10 +299,37 @@ def build_nea_filter(cx, helpers):
     return fid
 
 
+def promote_swap(fb, b, cx, scores, first, second, pick, score):
+    """Keep the original order in the Annex-keep ranking behind the chosen affordable village.
+
+    Only change scores after every hold has released. The actual launch draw also removes unpayable entries.
+    """
+    done = _uid('aprom')
+    adjusted = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=adjusted, a=score, b=_ratio(fb, b, 0.99))
+    b.call('haxe.ds.ObjectMap.set', scores, fb.dyn(first), fb.dyn(adjusted))
+    fb.op('JEq', a=pick, b=second, offset=done)
+    fb.op('Mul', dst=adjusted, a=score, b=_ratio(fb, b, 0.98))
+    b.call('haxe.ds.ObjectMap.set', scores, fb.dyn(second), fb.dyn(adjusted))
+    fb.label(done)
+
+
 def drop_unaffordable(fb, b, cx, fac, n, res, i, se, prs, gld, affordable):
     """Remove from `res` every candidate of list reg 0 (length n) whose Annex cost is not payable now (`affordable(st, no)`:
-    falls through when payable, else jumps to `no`), except the pressed village `prs` (dyn) and the goal target `gld` (entity
-    reg or None). `i` / `se` are scratch registers; falls through at the end."""
+    falls through when payable, else jumps to `no`), except the pressed village and external high goal. Share those
+    exceptions with the army availability filter. Autonomous holds have already been judged in valuation."""
+    external = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=external)
+    if gld is not None:
+        ready = _uid('apg')
+        fb.op('JNull', reg=gld, offset=ready)
+        fx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'goalfx'), fb.dyn(fac))
+        fb.op('JNull', reg=fx, offset=ready)
+        rev = fb.reg(cx.t('i32'))
+        fb.op('DynGet', dst=rev, obj=fx, field=cx.s('rev'))
+        fb.op('JSLte', a=rev, b=b.const('i32', 0), offset=ready)
+        fb.op('Mov', dst=external, src=gld)
+        fb.label(ready)
     head, no, done = _uid('apd'), _uid('apm'), _uid('apx')
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head(head)
@@ -323,20 +340,15 @@ def drop_unaffordable(fb, b, cx, fac, n, res, i, se, prs, gld, affordable):
     fb.op('Mov', dst=se, src=s)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', res, fb.dyn(se)), offset=head)
     fb.op('JEq', a=fb.dyn(se), b=prs, offset=head)
-    if gld is not None:
-        fb.op('JEq', a=se, b=gld, offset=head)
+    fb.op('JEq', a=se, b=external, offset=head)
     affordable(se, no)
     fb.op('JAlways', offset=head)
     fb.label(no)
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(se))
     fb.op('JAlways', offset=head)
     fb.label(done)
-    gld_r = gld
-    if gld_r is None:
-        gld_r = fb.reg(cx.t('ent.Entity'))
-        fb.op('Null', dst=gld_r)
     nf = build_nea_filter(cx, getattr(cx, 'helpers', None))
-    fb.op('CallN', dst=fb.reg(cx.t('bool')), fun=nf, args=[0, fac, res, prs, gld_r])
+    fb.op('CallN', dst=fb.reg(cx.t('bool')), fun=nf, args=[0, fac, res, prs, external])
 
 
 def wake_gauge(fb, b, cx, helpers, fac, n):

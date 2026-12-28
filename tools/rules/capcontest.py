@@ -254,7 +254,7 @@ def annex_afford(fb, b, cx, helpers, fac, ranked, sc, aff, okc, soon, limit, *, 
     fb.op('Mov', dst=ce, src=c)
     sv = b.call('haxe.ds.ObjectMap.get', sc, fb.dyn(c))
     fb.op('JNotNull', reg=sv, offset=u + 's')
-    stk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'afu'), fb.dyn(c))  # unscored: only a stuck block counts
+    stk = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'afu', fac), fb.dyn(c))  # our stuck block
     fb.op('JNull', reg=stk, offset=u + 'l')
     fb.op('SafeCast', dst=sf, src=stk)
     fb.op('JSGte', a=b.field(_state(fb, b, cx), 'time'), b=sf, offset=u + 'l')

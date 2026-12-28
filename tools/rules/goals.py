@@ -862,6 +862,7 @@ def build_goal_weight(cx, helpers, new_ids):
     fb.op('JNull', reg=sc, offset='gw_none')  # an earlier filter dropped it
     s0, s1 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=s0, src=sc)
+    fb.op('JSLte', a=s0, b=b.const('f64', 0), offset='gw_none')  # invalid scores cannot break a nocand streak
     fb.op('Mul', dst=s1, a=s0, b=w)
     b.call('haxe.ds.ObjectMap.set', 3, fb.dyn(e), fb.dyn(s1))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'afncnd'), fb.dyn(1))

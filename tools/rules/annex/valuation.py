@@ -6,13 +6,12 @@ Scoring owns the candidate list, registers and enclosing trap.
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules.annex.hold import denial_hold, focus_yields, foothold_swap_hold, ring_yields
-from rules.annex.rivalpa import rival_race
 from rules.annex.swapgate import swap_waits
-from rules.annex.pick import drop_unaffordable, wake_gauge
+from rules.annex.pick import drop_unaffordable, promote_swap, wake_gauge
 from rules.annex.corrino import (_has_fac_trait, build_quirk_map, emit_corrino_cost_roi,
                                  emit_corrino_post_cost, emit_corrino_pre_cost,
                                  emit_count_active_bases, emit_need_geo, emit_priority_holds)
-from rules.annexstamp import stamp_best, stamp_candidate, stamp_count, stamp_reserve
+from rules.annexstamp import stamp_candidate, stamp_count, stamp_reserve
 from rules.pillagecost import emit_special_heg_boost
 from rules.siegeforecast import emit_near_main_base
 
@@ -54,7 +53,7 @@ def _spice_holds(fb, b, cx, fac, exempt, nsp, mn, t1, pick, cost_of, zero, c2, s
     fb.label(sk)
 
 
-def _annex_value(fb, b, cx, helpers, res, mine, mn):
+def _annex_value(fb, b, cx, helpers, res, mine, mn, race_waits):
     """Annex-only (k = arg 2) value-per-cost scoring on top of vanilla's scores: hop cap, specials, sietch,
     PreciousMetals, quirks, Corrino 1-hop/dual-base ring, Geothermal, spice #1-#3, compactness, centre, cmin/cost,
     Fremen deep-desert rings/hold, top-3 affordability swap, and `acand`/`ascore` logs."""
@@ -122,7 +121,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     ddc = helpers['ddhold']
     now = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
-    dring, dtries = _global_map(fb, b, cx, 'dring'), _global_map(fb, b, cx, 'dtries')
+    dring, dtries = (_fac_map(fb, b, cx, key, fac) for key in ('dring', 'dtries'))
     hold, isr, cln = fb.reg(cx.t('bool')), fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=hold, value=False)
     nh = fb.reg(cx.t('i32'))
@@ -1022,9 +1021,9 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Incr', dst=swi)
     fb.op('JAlways', offset=sw + 'dl')
     fb.label(sw + 'dd')
-    _throttle(fb, b, cx, 'scout', fac, ASCORE_T, 'end')
+    _throttle(fb, b, cx, 'scout', fac, ASCORE_T, 'an_finish')
     _log_ev(fb, b, cx, helpers, 'scout', [('f', fb.get(fac, 'kind')), ('tgt', best), ('w', swt), ('n', n), ('need', need)])
-    fb.op('JAlways', offset='end')
+    fb.op('JAlways', offset='an_finish')
     fb.label(sw + 'reset')
     b.call('haxe.ds.ObjectMap.remove', swm, fb.dyn(fac))
     fb.label(sw)
@@ -1048,9 +1047,9 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_lnx')
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(best))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'alonev'), fb.dyn(best), fb.dyn(b.field(_state(fb, b, cx), 'time')))
-    _throttle(fb, b, cx, 'alone', fac, ASCORE_T, 'end')
+    _throttle(fb, b, cx, 'alone', fac, ASCORE_T, 'an_finish')
     _log_ev(fb, b, cx, helpers, 'alone', [('f', fb.get(fac, 'kind')), ('tgt', best), ('s', bs), ('c', bc)])
-    fb.op('JAlways', offset='end')
+    fb.op('JAlways', offset='an_finish')
     fb.label('an_lone')
     # ring hold: also while one of our armies runs an Annex order on an uncontested ring village (it isn't a
     # candidate then)
@@ -1172,15 +1171,17 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
         fb.label(ok_)
 
     fb.op('JNull', reg=t1, offset='an_lgb0')
-    fb.op('JNull', reg=t2, offset='an_lgb0')
     prs2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spv'), fb.dyn(fac))
     fb.op('JEq', a=fb.dyn(t1), b=prs2, offset='an_lgb0')  # the director's pressed village stands
-    rival_race(fb, b, cx, helpers, fac, t1, sc2, now, res, 'an_lgb0', 'an_dro')  # a rival's Peaceful Annexation of t1 (rivalpa.py)
+    fb.op('JNull', reg=race_waits, offset='af_pay')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', race_waits, fb.dyn(t1)), offset='an_lgb0')
+    fb.label('af_pay')
     aswt = _global_map(fb, b, cx, 'aswt')  # faction -> since when the best is unaffordable
     affordable(t1, 'af1no', miss1)
     b.call('haxe.ds.ObjectMap.remove', aswt, fb.dyn(fac))
     fb.op('JAlways', offset='an_dro')  # the best is affordable: vanilla takes it (rules/annex/pick.py: only a payable draw)
     fb.label('af1no')
+    fb.op('JNull', reg=t2, offset='an_lgb0')  # a lone payable target still wakes the gauge above
     if helpers.get('goalhold') is not None:  # an external capture goal's target stands (rules/goals.py)
         gh = fb.reg(cx.t('bool'))
         fb.op('Call3', dst=gh, fun=helpers['goalhold'], arg0=fac, arg1=t1, arg2=miss1)
@@ -1209,16 +1210,12 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.op('Mov', dst=pick, src=t3)
     fb.op('Mov', dst=ps_, src=sc3)
     affordable(t3, 'af3no')
-    # t2 unaffordable and above t3: below t3 too
-    fb.op('Mul', dst=q, a=ps_, b=_ratio(fb, b, 0.98))
-    b.call('haxe.ds.ObjectMap.set', res, fb.dyn(t2), fb.dyn(q))
     fb.label('afswap')
     foothold_swap_hold(fb, b, cx, fac, exempt, nsp, pick, cost_of, zero, sc2c, 'an_lgb0')
     _spice_holds(fb, b, cx, fac, exempt, nsp, mn, t1, pick, cost_of, zero, sc2c, 'an_lgb0')
     emit_priority_holds(fb, b, cx, fac, is_cor, exempt, nsp, need_geo, t1, pick, gdb, gnull, cost_of, zero, sc2c, 'an_lgb0')
     swap_waits(fb, b, cx, fac, t1, pick, miss1, 'an_lgb0')  # the swap's worth test (annex/swapgate.py)
-    fb.op('Mul', dst=q, a=ps_, b=_ratio(fb, b, 0.99))
-    b.call('haxe.ds.ObjectMap.set', res, fb.dyn(t1), fb.dyn(q))
+    promote_swap(fb, b, cx, res, t1, t2, pick, ps_)
     _throttle(fb, b, cx, 'aswap', fac, ASCORE_T, 'an_dro')
     _log_ev(fb, b, cx, helpers, 'aswap', [('f', fb.get(fac, 'kind')), ('from', t1), ('to', pick), ('s', ps_)])
     fb.op('JAlways', offset='an_dro')
@@ -1279,11 +1276,11 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn):
     fb.label('an_dwk')
     wake_gauge(fb, b, cx, helpers, fac, n)
     fb.label('an_lgb0')
-    stamp_best(fb, b, cx, fac, best)
+    # ascore describes valuation. The final score map after swaps and Spice priority owns acbs.
     fb.op('JNotNull', reg=best, offset='an_lgb')
-    fb.op('JSLte', a=nh, b=zi, offset='end')  # held with no ring candidate (its Annex runs): still logged
+    fb.op('JSLte', a=nh, b=zi, offset='an_finish')  # held with no ring candidate (its Annex runs): still logged
     fb.label('an_lgb')
-    _throttle(fb, b, cx, 'ascore', fac, ASCORE_T, 'end')
+    _throttle(fb, b, cx, 'ascore', fac, ASCORE_T, 'an_finish')
     vs = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=vs, src=zero)
     fb.op('JNull', reg=vb, offset='an_lg')

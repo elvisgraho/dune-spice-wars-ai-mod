@@ -1,9 +1,10 @@
 """What the Annex scoring last saw: which neutral villages were Annex candidates, how many, the pick, and the Annex reserve.
 
-`annex/valuation.py` writes, per faction, on every scoring pass:
+`annex/valuation.py` and `annex/scoring.py` write per faction on each completed Annex pass:
 - `acsc` (per-faction map: village -> game time of the pass that listed it as a neutral candidate with an Annex cost above 0);
 - `acnn` (faction -> f64, how many neutral candidates that pass listed; set after the cost loop, so it reads the last full pass);
-- `acbs` (faction -> the pass's best candidate, the village the Annex pipeline takes next; removed when there is none);
+- `acbs` (faction -> highest positive final score after filters and Spice priority, cleared when none survive).
+  The engine still draws from the top candidates by weight.
 - `acmin` / `acmt` (`stamp_reserve`: faction -> cheapest neutral candidate's Authority cost and sample game time; `acmin` is removed
   when there is no neutral candidate, and `auth_bound` checks freshness within TR_AB_FRESH s against the faction's Authority stock).
 A village the scan never listed (out of reach, unscorable, `getSiegeableVillages` dropped it) is no Annex we would make, and a Pillage of it
@@ -60,13 +61,36 @@ def auth_bound(fb, b, cx, fac, free):
     fb.op('JSGte', a=au, b=cmf, offset=free)
 
 
-def stamp_best(fb, b, cx, fac, best):
-    """The pass's best candidate (Entity register, may be null: none)."""
+def stamp_best(fb, b, cx, fac, candidates, n, scores):
+    """Publish the highest positive final score. Return (leader or null, number of entries) for annempty."""
+    head, ranked = _uid('asb'), _uid('asbr')
+    i, entries = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    score, top_score = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    top = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=top)
+    fb.op('Mov', dst=top_score, src=b.const('f64', 0))
+    for r_ in (i, entries):
+        fb.op('Mov', dst=r_, src=b.const('i32', 0))
+    b.loop_head(head)
+    fb.op('JSGte', a=i, b=n, offset=ranked)
+    entity = b.call('hl.types.ArrayObj.getDyn', candidates, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=entity, offset=head)
+    value = b.call('haxe.ds.ObjectMap.get', scores, entity)
+    fb.op('JNull', reg=value, offset=head)
+    fb.op('Incr', dst=entries)
+    fb.op('SafeCast', dst=score, src=value)
+    fb.op('JSLte', a=score, b=top_score, offset=head)
+    fb.op('Mov', dst=top_score, src=score)
+    fb.op('Mov', dst=top, src=b.cast(entity, 'ent.Entity'))
+    fb.op('JAlways', offset=head)
+    fb.label(ranked)
     mp = _global_map(fb, b, cx, 'acbs')
     nul, done = _uid('asbn'), _uid('asbd')
-    fb.op('JNull', reg=best, offset=nul)
-    b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(fac), fb.dyn(best))
+    fb.op('JNull', reg=top, offset=nul)
+    b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(fac), fb.dyn(top))
     fb.op('JAlways', offset=done)
     fb.label(nul)
     b.call('haxe.ds.ObjectMap.remove', mp, fb.dyn(fac))
     fb.label(done)
+    return top, entries

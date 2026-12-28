@@ -881,7 +881,10 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     guard3 = fb.try_()
     s_e3 = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=s_e3, src=tgt)
-    ords = b.field(b.field(b.field(0, 'controller'), 'aiOrders'), 'orders')
+    controller = b.field(0, 'controller')
+    launcher = b.field(controller, 'owner')
+    fb.op('JNull', reg=launcher, offset='rec_done')
+    ords = b.field(b.field(controller, 'aiOrders'), 'orders')
     fb.op('JNull', reg=ords, offset='rec_done')
     k3, ix3 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k3, src=b.field(ords, 'length'))
@@ -897,7 +900,8 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     # block for the next relaunch: doubled (up to RETRY_MAX) when this launch came within block + RETRY of the last
     # one (it ended at once again: Smugglers' Liberation on Dam-Al'riyah, InsufficientSupply every 30-60 s for 10
     # min), else RETRY
-    amap, bmap = _global_map(fb, b, cx, 'alaunch'), _global_map(fb, b, cx, 'ablk')
+    # Keep the whole attempt together. Rivals can launch on the same target between our scans.
+    amap, bmap = (_fac_map(fb, b, cx, key, launcher) for key in ('alaunch', 'ablk'))
     now3, pl, pb = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=now3, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('Mov', dst=pb, src=b.const('f64', RETRY))
@@ -909,7 +913,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     # -> double, however long ago; reached Regroup or later -> it lasted: RETRY. The gap alone reset the block
     # while every launch still died at once (Fremen Liberate of Hal-nit 31:38-37:37 x6, 550-850 away, block back to
     # RETRY after a 101 s gap; each launch also cancelled its armies' Resupply / Patrol)
-    omap = _global_map(fb, b, cx, 'aord')
+    omap = _fac_map(fb, b, cx, 'aord', launcher)
     pov = b.call('haxe.ds.ObjectMap.get', omap, fb.dyn(s_e3))
     fb.op('JNull', reg=pov, offset='blkgap')
     po2 = b.cast(pov, 'logic.ai.AIOrder')
@@ -936,14 +940,16 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     b.call('haxe.ds.ObjectMap.set', omap, fb.dyn(s_e3), fb.dyn(o3))
     # the armies it set out with (map `aunits`: common._recent_launch's lost-siege memory counts the dead once it ends)
     ou3 = b.field(o3, 'units')
+    units_map = _fac_map(fb, b, cx, 'aunits', launcher)
+    b.call('haxe.ds.ObjectMap.remove', units_map, fb.dyn(s_e3))
     fb.op('JNull', reg=ou3, offset='au_no')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'aunits'), fb.dyn(s_e3),
-           fb.dyn(b.call('hl.types.ArrayObj.copy', ou3)))
+    fb.op('JSLte', a=b.field(ou3, 'length'), b=b.const('i32', 0), offset='au_no')
+    b.call('haxe.ds.ObjectMap.set', units_map, fb.dyn(s_e3), fb.dyn(b.call('hl.types.ArrayObj.copy', ou3)))
     fb.label('au_no')
     # launched while a free Supply Drop was held (map `sdfree` within SD_FRESH: vanilla's supply check already ran
     # with sdrop-trip's lift): map `asd` target -> 1, so common._unreach doesn't waive the next block for the drop
     # (Fremen's 10-army Liberate of Tab-ras, 1018 away, died InsufficientSupply 5 times in 8 min with a drop held)
-    asd = _global_map(fb, b, cx, 'asd')
+    asd = _fac_map(fb, b, cx, 'asd', launcher)
     b.call('haxe.ds.ObjectMap.remove', asd, fb.dyn(s_e3))
     sdv3 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'),
                   fb.dyn(b.field(b.field(0, 'controller'), 'owner')))
@@ -966,7 +972,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     rcl = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=rcl, fun=helpers['ddhold'], arg0=b.field(b.field(0, 'controller'), 'owner'), arg1=rz)
     fb.op('JFalse', cond=rcl, offset='rec_done')
-    tmap = _global_map(fb, b, cx, 'dtries')
+    tmap = _fac_map(fb, b, cx, 'dtries', launcher)
     tq = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=tq, src=b.const('f64', 0))
     tv = b.call('haxe.ds.ObjectMap.get', tmap, fb.dyn(s_e3))
@@ -1066,7 +1072,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     fb.op('JNull', reg=fmiss, offset='faff')
     fb.op('JSGt', a=b.field(fmiss, 'length'), b=b.const('i32', 0), offset='rec_done')
     fb.label('faff')
-    fcm, ftm, fum, fbm = (_global_map(fb, b, cx, n) for n in ('afc', 'aft', 'afu', 'afb'))
+    fcm, ftm, fum, fbm = (_fac_map(fb, b, cx, key, ffac) for key in ('afc', 'aft', 'afu', 'afb'))
     fnow, fq, fc, fbk = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=fnow, src=b.field(_state(fb, b, cx), 'time'))
     fb.op('Mov', dst=fc, src=b.const('f64', 1))

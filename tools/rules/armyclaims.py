@@ -172,7 +172,7 @@ def build_siege_rally_exempt(cx):
            (b) ANY neutral village with surplus/near-cap Authority `>= EXPAND_SURPLUS_AU` (300), preserving Base #2's
                `DEPLOY_AU_FOLLOW` (230) Authority cushion whenever `dbres` is active -> bypasses plain `P_RALLY`
                without `CAPTURE_TARGET`;
-    - `0`: no exemption. When `tgt` is null, reads `acbs[fac]` (annex/valuation's best Annex candidate)."""
+    - `0`: no exemption. When `tgt` is null, reads `acbs[fac]` (the final Annex ranking leader)."""
     fid = cx.__dict__.get('_siege_exempt_fid')
     if fid is not None:
         return fid

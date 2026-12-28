@@ -80,7 +80,14 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - `bkcamp/capkeep.py` + `bkcamp/orphan.py`: Move `_emit_fh_occ_hold` to `orphan.py` (`capkeep.py` shrank to 1,249 lines) and gate `Liberate` Phase `1 -> 2` release on `_build_occ_uncontested` so `bkcamp` never enters Phase 2 while `occhold` is still pinning the stack.
   - `annex/focus.py`: Add `AFOC_LATE_HOLD = 120.0` hysteresis on `drop/late` and `AFOC_STALE_T = 360.0` / `AFOC_SKIP_CD = 300.0` rotation for unlaunched stale focus targets.
   - **Match #78 (`corrino-fev`, `1faf323`, random seed, `20261228-091438-0de9607f-9569be544d.log`):** **Fremen SOLO-DESTROYED (`Tabr 100% -> 0%`, `g=5,261`) in 1 uninterrupted Phase-2 assault** (`HEALTH OK`, 0 invalid rows; paused at `g=6,002.45` by vanilla engine Council #10 `Politics.checkResolutionDecisions` loop, no faction near win). Step 43 verified PASS across the board: `supfloor` (`0` interference on `Tabr`, only `4` `Supply` deaths match-wide), `4` clean `sdrop` `basekill` casts on `Tabr`, `0` `kabort`, `13/13` (`100%`) rotation survival, `0` `afocus` `drop/late` thrash, `0` war-fee trades, `0` negative Water snaps (`min 8.54`), `0` `soldis`, forward Main Base #2 (`g=3,901`), clean pivot onto #1 Ecaz (`g=5,360`) alongside wartime ally Vernius.
-- **Build checks.** Both boots passed `bcheck` with 0 issues (`731` appended functions, `585,044` ops) on `corrino-fev`. All `245` modules passed `check_rule_size`, `check_test_policy`, `namecheck`, and all `16` unit tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`). Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+- **Step 44 (offline only).** Siege retries, losses and supply failures now belong to the faction
+  that attempted the siege. Focus protection checks that faction's active Annex orders. The Annex
+  draw excludes losing Peaceful Annexation races and unaffordable autonomous targets after a swap.
+  A single payable choice can wake the gauge. Army claims and pillage protection read the final ranking.
+  In a future match, check contested villages for cross-faction retry blocks, `arace w=0` followed by
+  launches before the rival deadline, and `aswap` followed by `MissingResources`. Compare completed
+  Annexes and army losses, including missed opportunities when the rival cancels.
+- **Build checks.** Both default boots passed `bcheck` with 0 issues (`731` appended functions, `585,629` ops). All `245` modules passed `check_rule_size` and `namecheck`. The test policy check and all `16` tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

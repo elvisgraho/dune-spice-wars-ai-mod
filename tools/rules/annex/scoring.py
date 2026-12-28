@@ -9,6 +9,8 @@ from rules import bkstate as bks
 from rules.annex.valuation import _annex_value
 from rules.annex.corrino import emit_bkden_exempt, emit_is_corrino
 from rules.annex.pannexsweep import emit_pannex_sweep
+from rules.annex.rivalpa import filter_races
+from rules.annexstamp import stamp_best
 from rules.annex.supplyblock import build_supply_block, emit_areach  # noqa: F401  build_supply_block re-exported (rules/annex/__init__.py)
 from rules.capcontest import public_slot_uid
 from rules.econ_guard import get_spice2_post_helper, get_spice2_pre_helper
@@ -73,8 +75,6 @@ def build_scoring(cx, new_ids, helpers):
     res = fb.reg(ft.ret.value)
     fb.op('CallN', dst=res, fun=orig.findex.value, args=list(range(len(args))))
     guard = fb.try_()
-    sp2_e = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=sp2_e)
     fb.op('JNull', reg=res, offset='end')
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
@@ -709,50 +709,46 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('JNull', reg=mmsv, offset='mmd')  # no InsufficientSupply end for this faction yet
     mmsq, mmal, mmld, mmq = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('SafeCast', dst=mmsq, src=mmsv)
+    # A rival's order must neither erase our failed trip nor supply the baseline for a retry.
+    orders_map, launches, snapshots, distances, supplies = (
+        _fac_map(fb, b, cx, key, 1) for key in ('aord', 'alaunch', 'sfv', 'sfl', 'sfs'))
     fb.op('Mov', dst=ui, src=b.const('i32', 0))
     b.loop_head('mm')
     fb.op('JSGte', a=ui, b=n, offset='mme')
     fb.op('Mov', dst=use, src=b.cast(b.call('hl.types.ArrayObj.getDyn', 0, ui), 'ent.Entity'))
     fb.op('Incr', dst=ui)
     fb.op('JNull', reg=use, offset='mm')
-    mmov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'aord'), fb.dyn(use))
+    mmov = b.call('haxe.ds.ObjectMap.get', orders_map, fb.dyn(use))
     fb.op('JNull', reg=mmov, offset='mm')
     mmo = b.cast(mmov, 'logic.ai.AIOrder')
     fb.op('JNull', reg=mmo, offset='mm')
-    mmos = b.field(mmo, 'orders')
-    fb.op('JNull', reg=mmos, offset='mm')
-    mmoc = b.field(mmos, 'controller')
-    fb.op('JNull', reg=mmoc, offset='mm')
-    mmof = b.field(mmoc, 'owner')
-    fb.op('JNull', reg=mmof, offset='mm')
-    fb.op('JNotEq', a=mmof, b=1, offset='mm')  # another faction's order on this village
     fb.op('JSGte', a=b.field(mmo, 'phase'), b=b.const('i32', REGROUP), offset='mm')  # it lasted
     mmu = b.field(mmo, 'units')
     fb.op('JNull', reg=mmu, offset='mm_w')
     fb.op('JSGt', a=b.field(mmu, 'length'), b=b.const('i32', 0), offset='mm')  # still waiting, alive
     fb.label('mm_w')
-    mmlv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'alaunch'), fb.dyn(use))
+    mmlv = b.call('haxe.ds.ObjectMap.get', launches, fb.dyn(use))
     fb.op('JNull', reg=mmlv, offset='mm')
     fb.op('SafeCast', dst=mmal, src=mmlv)
     fb.op('JSLt', a=mmsq, b=mmal, offset='mm')  # no InsufficientSupply end since that launch: another cancel
     fb.op('Call2', dst=mmld, fun=helpers['land'], arg0=1, arg1=use)
-    mmsn = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sfv'), fb.dyn(use))
+    mmsn = b.call('haxe.ds.ObjectMap.get', snapshots, fb.dyn(use))
     fb.op('JNull', reg=mmsn, offset='mm_new')
     fb.op('SafeCast', dst=mmq, src=mmsn)
     fb.op('JSGt', a=mmal, b=mmq, offset='mm_new')  # a launch after the snapshot: judge it afresh
-    mmlq = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sfl'), fb.dyn(use))
+    mmlq = b.call('haxe.ds.ObjectMap.get', distances, fb.dyn(use))
     fb.op('JNull', reg=mmlq, offset='mm_new')
     fb.op('SafeCast', dst=mmq, src=mmlq)
     fb.op('JSLt', a=mmld, b=mmq, offset='mm')  # a nearer own village: the trip is shorter, try again
-    mmss = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sfs'), fb.dyn(use))
+    mmss = b.call('haxe.ds.ObjectMap.get', supplies, fb.dyn(use))
     fb.op('JNull', reg=mmss, offset='mm_new')
     fb.op('SafeCast', dst=mmq, src=mmss)
     fb.op('JSGt', a=mmb, b=mmq, offset='mm')  # stronger armies (more max supply): try again
     fb.op('JAlways', offset='mm_rm')
     fb.label('mm_new')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfv'), fb.dyn(use), fb.dyn(mmal))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfl'), fb.dyn(use), fb.dyn(mmld))
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sfs'), fb.dyn(use), fb.dyn(mmb))
+    b.call('haxe.ds.ObjectMap.set', snapshots, fb.dyn(use), fb.dyn(mmal))
+    b.call('haxe.ds.ObjectMap.set', distances, fb.dyn(use), fb.dyn(mmld))
+    b.call('haxe.ds.ObjectMap.set', supplies, fb.dyn(use), fb.dyn(mmb))
     fb.label('mm_rm')
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(use))
     _throttle(fb, b, cx, 'spacesup', use, 30, 'mm')
@@ -834,7 +830,7 @@ def build_scoring(cx, new_ids, helpers):
     # walk fallback then failed the supply check: Fremen's Liberates of Aidesek / Markus died 1 s after launch, each
     # pulling 7-12 armies off their orders, match 2026-10-24 01:03)
     fb.op('JFalse', cond=lrf, offset='lr_rm')
-    lwb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wbad'), fb.dyn(lse))
+    lwb = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'wbad', 1), fb.dyn(lse))
     fb.op('JNull', reg=lwb, offset='lr')
     lwq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=lwq, src=lwb)
@@ -904,6 +900,7 @@ def build_scoring(cx, new_ids, helpers):
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(pse))
     fb.op('JAlways', offset='ps')
     fb.label('nopress')
+    race_waits = filter_races(fb, b, cx, helpers, 1, res, pvd, n)
     if helpers.get('afocus') is not None:  # the faction's own Annex focus while it races Hegemony (rules/annex/focus.py)
         fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['afocus'], arg0=0, arg1=1, arg2=2, arg3=res)
     # (the supply reach drop below runs AFTER the focus: it fires only on a pass after a launch that ended NotEnoughArmies /
@@ -985,6 +982,7 @@ def build_scoring(cx, new_ids, helpers):
     b.call('haxe.ds.ObjectMap.remove', res, fb.dyn(ase))
     fb.op('JAlways', offset='akl')
     fb.label('akdone')
+    stuck_until = _fac_map(fb, b, cx, 'afu', 1)
     # renegade base next to our home (user): pre-filter Dismantle candidates we cannot field/beat (pool < RENEGADE_ARMIES - 2
     # or pool power < 0.85 * RENEG_LIN_REQ * H) so Dismantle never loops `nolaunch` -> `afu` stuck for 2000s; skip rghome while stuck.
     fb.op('JNotEq', a=b.call('String.__compare', 2, fb.dyn(fb.string('Dismantle'))), b=b.const('i32', 0),
@@ -997,7 +995,6 @@ def build_scoring(cx, new_ids, helpers):
     ri_, rh, rth = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     rq, rse = fb.reg(cx.t('f64')), fb.reg(cx.t('ent.Entity'))
     rg_now, rg_o, rg_h, rg_q = (fb.reg(cx.t('f64')) for _ in range(4))
-    rg_afu = _global_map(fb, b, cx, 'afu')
     rg_big, rg_dsm, rg_tr = b.const('f64', 1 << 30), fb.string('Dismantle'), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rg_tr, value=True)
     fb.op('Mov', dst=rg_now, src=b.field(_state(fb, b, cx), 'time'))
@@ -1008,7 +1005,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Incr', dst=ri_)
     fb.op('JNull', reg=rst, offset='rgl')
     fb.op('Mov', dst=rse, src=rst)
-    rg_av = b.call('haxe.ds.ObjectMap.get', rg_afu, fb.dyn(rse))
+    rg_av = b.call('haxe.ds.ObjectMap.get', stuck_until, fb.dyn(rse))
     fb.op('JNull', reg=rg_av, offset='rg_chk')
     fb.op('SafeCast', dst=rg_q, src=rg_av)
     fb.op('JSLt', a=rg_now, b=rg_q, offset='rgl')  # already stuck-blocked: skip rghome boost/log; 's' loop removes it
@@ -1183,7 +1180,7 @@ def build_scoring(cx, new_ids, helpers):
     fb.op('Mov', dst=spice1, src=b.call('ent.Zone.hasSpice', spz))
     fb.label('sp1d')
     # stuck: launches here kept ending without an order (map `afu` = blocked until)
-    afu = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'afu'), fb.dyn(se))
+    afu = b.call('haxe.ds.ObjectMap.get', stuck_until, fb.dyn(se))
     fb.op('JNull', reg=afu, offset='nstk')
     fb.op('SafeCast', dst=r, src=afu)
     fb.op('JSGte', a=now, b=r, offset='nstk')
@@ -1191,7 +1188,7 @@ def build_scoring(cx, new_ids, helpers):
     # SPICE_ANY harvest anywhere). A block that came back (map `afb` doubled past FAIL_BLOCK: it failed again right
     # after) is a real loop (a raider band we can't beat sits there): the backoff applies
     fb.op('JFalse', cond=spice1, offset='stuck')
-    afbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'afb'), fb.dyn(se))
+    afbv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'afb', 1), fb.dyn(se))
     fb.op('JNull', reg=afbv, offset='nstk')
     fb.op('SafeCast', dst=r, src=afbv)
     fb.op('JSLte', a=r, b=b.const('f64', FAIL_BLOCK), offset='nstk')
@@ -1251,40 +1248,27 @@ def build_scoring(cx, new_ids, helpers):
     # an enemy village the launch gate would refuse for power leaves the pick while another candidate stays (annex/powerdrop.py;
     # Fremen's Lardah drawn and refused every ~26 g for 1800 g at the Authority cap, a payable neutral behind it)
     fb.op('Call4', dst=fb.reg(cx.t('void')), fun=helpers['pdrop'], arg0=0, arg1=1, arg2=2, arg3=res)
+    sp2_e = fb.reg(cx.t('ent.Entity'))
     fb.op('Call4', dst=sp2_e, fun=get_spice2_pre_helper(cx, helpers, new_ids), arg0=0, arg1=1, arg2=2, arg3=res)
-    _annex_value(fb, b, cx, helpers, res, mine, mn)
-    # nothing left with a positive score: vanilla's tryAction picks no structure and the action ends `Invalid` (REVERSING
-    # target pick). `n` = what vanilla listed, `has` = entries still scored, the rest = how many our drops took, per kind
-    # (bp bkpart, dn bkden, ut untgt, sx sxblock, lr lreach, re retry, st stuck; the press / tension / akeep / DMZ drops are
-    # in n - has - the sum). All zero with n > 0: vanilla scored every candidate <= 0. Per faction per 5 s
+    log_empty = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=log_empty, value=False)
+    _annex_value(fb, b, cx, helpers, res, mine, mn, race_waits)
+    fb.op('Bool', dst=log_empty, value=True)
+    fb.label('an_finish')
+    fb.op('JNull', reg=sp2_e, offset='an_rank')
+    fb.op('CallN', dst=fb.reg(cx.t('void')), fun=get_spice2_post_helper(cx, helpers, new_ids), args=[0, 1, 2, res, sp2_e])
+    fb.label('an_rank')
+    # Publish the leader even when ascore is throttled. 'has' includes invalid scores still in the map.
+    top, aeh = stamp_best(fb, b, cx, 1, 0, n, res)
+    fb.op('JNotNull', reg=top, offset='end')
+    fb.op('JFalse', cond=log_empty, offset='end')
     fb.op('JSLte', a=n, b=b.const('i32', 0), offset='end')
-    aei, aep, aeh = (fb.reg(cx.t('i32')) for _ in range(3))
-    aes = fb.reg(cx.t('f64'))
-    for r_ in (aei, aep, aeh):
-        fb.op('Mov', dst=r_, src=b.const('i32', 0))
-    b.loop_head('ae')
-    fb.op('JSGte', a=aei, b=n, offset='aed')
-    aee = b.call('hl.types.ArrayObj.getDyn', 0, aei)
-    fb.op('Incr', dst=aei)
-    fb.op('JNull', reg=aee, offset='ae')
-    aev = b.call('haxe.ds.ObjectMap.get', res, aee)
-    fb.op('JNull', reg=aev, offset='ae')
-    fb.op('Incr', dst=aeh)
-    fb.op('SafeCast', dst=aes, src=aev)
-    fb.op('JSLte', a=aes, b=b.const('f64', 0), offset='ae')
-    fb.op('Incr', dst=aep)
-    fb.op('JAlways', offset='ae')
-    fb.label('aed')
-    fb.op('JSGt', a=aep, b=b.const('i32', 0), offset='end')
     _throttle(fb, b, cx, 'annempty', 1, 5, 'end')
     _log_ev(fb, b, cx, helpers, 'annempty', [('f', fb.get(1, 'kind')), ('k', 2), ('n', fb.dyn(n)), ('has', fb.dyn(aeh)),
                                              ('bp', fb.dyn(bkn)), ('dn', fb.dyn(dnc)), ('ut', fb.dyn(cut)),
                                              ('sx', fb.dyn(csx)), ('lr', fb.dyn(ldrop)), ('re', fb.dyn(cre)),
                                              ('st', fb.dyn(cst))])
     fb.label('end')
-    fb.op('JNull', reg=sp2_e, offset='end_done')
-    fb.op('CallN', dst=fb.reg(cx.t('void')), fun=get_spice2_post_helper(cx, helpers, new_ids), args=[0, 1, 2, res, sp2_e])
-    fb.label('end_done')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     wr = fb.build()

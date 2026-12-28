@@ -297,20 +297,30 @@ proposing an action; it cannot grant permission to move another mission's army.
   renew recorded members regardless of stamp age.
 - **Expansion, Annex valuation and Peaceful Annexation (`annex/`, `siege.py`, `pannex.py`,
   `pannex_fallback.py`, `pillagecost.py`).**
+  - *Siege history.* Each faction keeps its own launch order, unit snapshot, retry delay,
+    failed attempts, ring tries and supply or ride failures for each target. Only a live Annex
+    order with assigned units protects an ongoing attempt from focus rotation.
   - *Holds yield (`annex/hold.py`, `annex/valuation.py`):* ring and own-focus holds yield past
     `AHOLD_SOON` only if an affordable pick passes `v2 * (c2 + m) > v1 * c2` (external goals keep
     hold).
   - *Focus, pick and power drop (`annex/focus.py`, `annex/pick.py`, `annex/powerdrop.py`):* own
     focus (`goalfx` rev 0) promotes verdict-1 Hegemony slots (`hi=1`, pre-tax first), skips
-    verdict-2 and runs before `areach`. When any candidate is payable, drop unaffordable ones
-    (except press, focus and `akeep` ranking) and lift gauge once after `MissingResources`. Drop
+    verdict-2 and runs before `areach`. Once a payable choice clears the holds, remove unpayable
+    alternatives from the draw, including an autonomous focus that yielded. The pressed village,
+    high external goals and `akeep` ranking retain their exceptions. A single payable choice can
+    also wake the gauge after `MissingResources`. Army claims and pillage protection use the
+    highest positive score after filtering and Spice priority (`acbs`). The engine draws by weight. Drop
     enemy/neutral candidates below `siege.emit_fc_bar` while another stays (press, focus, bases
     exempt).
   - *Peaceful Annexation (`pannex.py`, `pannex_fallback.py`, `annex/pannexsweep.py`,
     `annex/rivalpa.py`):* dynamic `isAbilityForFaction`; `missingResourceReserveRatio` patched to
     `0`. Unreachable neutral candidates (including focus and ownerless sweep outside vanilla's list)
     use PA without village-count gate at `reserve + PANNEX_COST`. Siege fallback prioritizes leader
-    public forecast slots above denial need. Contest rival PA only if our Annex lands first.
+    public forecast slots above denial need. Before choosing a focus, check neutral candidates
+    against the rival's earliest public capture deadline. Subtract the Authority wait and neutral
+    occupation time, then check whether an available army can reach the village in time. Remove
+    losing races from this scan, preserving player goals and the director's press. A winnable
+    race can retain its Authority hold if it leads the ranking.
   - *Drop want & Pillage cost (`annex/dropwant.py`, `pillagecost.py`, `annexstamp.py`):* non-PA
     factions with an affordable `areach`-dropped candidate boost `MSupplyDrop` for `SD_WANT_T`.
     Refuse neutral Pillage when doubling Annex cost over 90 days loses more Hegemony-per-Authority

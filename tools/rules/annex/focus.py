@@ -15,8 +15,8 @@ external goal's revision is 1 or more), weight AFOC_W, expiry AFOC_TTL s. Each l
   enemy village while our focus is one (vanilla's enemy gate, aggressiveness below the Annexation requirement, is shut:
   `_gated`; the list is neutral villages only and judges nothing about an enemy village);
 - our own focus whose village is not a candidate while others are (taken, out of reach, DMZ, not attackable) is dropped
-  and the best candidate takes its place: only this dependent step is replaced, the objective stays. Exception: a siege
-  of ours launched on it less than AFOC_TTL s ago (map `alaunch`): vanilla scores a village with its own launch running as
+  and the best candidate takes its place: only this dependent step is replaced, the objective stays. Exception: an active
+  Annex order of ours with units assigned to that village. Vanilla scores a village with its own launch running as
   no target, so that is the Annex under way, not a loss. The record stays untouched (no refresh) and the goal sweep ends
   it: `gfx` st done when the village turns ours, expired at its expiry (live match 20261216-215326: 9 of 10 focuses were
   dropped "gone" at or right after the faction's own launch, so `done` could never be logged).
@@ -24,8 +24,8 @@ The victory pass (rules/hegfinish.py `emit_heg_finish`) owns which captures coun
 (`vhu1`-`vhu3`) and a verdict (`vhs1`-`vhs3`: 1 counted and saves days, 2 dropped, 3 counted without a saving) next to the
 landing time `vhc1`-`vhc3`; this module only reads them, no second scan. A new focus prefers the first valid candidate of
 a verdict-1 slot over the best score (why heg, sl the slot, lt its landing game time); a village of a verdict-2 slot is
-never chosen (the scan skips it), and an own focus on one is dropped at once (why late) so the faction never waits
-Authority for a capture that misses the finish. Among counted villages the first one landing before the faction's next
+skipped for new choices. An existing focus gets AFOC_LATE_HOLD seconds before a late verdict can displace it
+to avoid reacting to small forecast changes. Among counted villages the first one landing before the faction's next
 payable spice tax (map `vhtx`) goes first: it counts for that tax's Hegemony; none such, the first counted. The verdict
 covers enemy villages too (their Annex takes 6 days, a special region adds 1000 Hegemony: hegfinish.py). No verdict (no scan
 yet, no neighbour village): vanilla's best (why score; the record keeps sl 0). A kept focus with sl 0 is checked again each
@@ -33,8 +33,8 @@ scan: once a counted village is a valid candidate it takes over (drop why swap, 
 gets its sl set). Rows `afocus` (f, st set / drop, why heg / score / late / gone / swap, sl, tgt village uid, sc its score,
 lt landing game time, tx next payable tax game time, 0 none) at each change. Original scores on any error: it only
 adds a record, the weight and the hold are the goal hooks'."""
-from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
-from rules.common import _fac_map, _global_map, _log_ev, _ratio, _state, _uid
+from rules.common import (AFOC_TTL, AFOC_W, B, FB, RES_AUTHORITY, SPICE_ANY, T_STRUCT, _annex_cost,
+                          _fac_map, _global_map, _log_ev, _ratio, _state, _uid)
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
 from rules.research import route_objective
@@ -262,29 +262,37 @@ def _landing(fb, b, cx, fac, k, out):
     fb.label(skip)
 
 
-def _launched(fb, b, cx, uid, now, yes):
-    """Jump to `yes` when the live village `uid` (i32) had a siege launched on it (map `alaunch`, rules/siege.py) less than
-    AFOC_TTL game s ago: vanilla scores a village with its own launch running as no target at all, so the focus finds it
-    "gone" the moment its Annex starts. The record then waits for the goal sweep (rules/goals.py `_sweep`: `gfx` st done
-    on capture, expired at its expiry) instead of being replaced; falls through otherwise."""
+def _active_annex(fb, b, cx, fac, uid, yes):
+    """Protect an actual Annex, including after reload. A retry timestamp also covers aborted and non-Annex orders."""
     no, head = _uid('afln'), _uid('aflh')
-    vs = b.field(_state(fb, b, cx), 'villages')
-    fb.op('JNull', reg=vs, offset=no)
+    ctl = b.field(fac, 'aiController')
+    fb.op('JNull', reg=ctl, offset=no)
+    aio = b.field(ctl, 'aiOrders')
+    fb.op('JNull', reg=aio, offset=no)
+    orders = b.field(aio, 'orders')
+    fb.op('JNull', reg=orders, offset=no)
+    zero = b.const('i32', 0)
     i = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=i, src=b.const('i32', 0))
-    e = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=i, src=zero)
     b.loop_head(head)
-    fb.op('JSGte', a=i, b=b.field(vs, 'length'), offset=no)
-    fb.op('Mov', dst=e, src=b.cast(b.call('hl.types.ArrayObj.getDyn', vs, i), 'ent.Entity'))
+    fb.op('JSGte', a=i, b=b.field(orders, 'length'), offset=no)
+    raw = b.call('hl.types.ArrayObj.getDyn', orders, i)
     fb.op('Incr', dst=i)
-    fb.op('JNull', reg=e, offset=head)
-    fb.op('JNotEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=uid, offset=head)
-    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'alaunch'), fb.dyn(e))
-    fb.op('JNull', reg=lv, offset=no)
-    age = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=age, src=lv)
-    fb.op('Sub', dst=age, a=now, b=age)
-    fb.op('JSLt', a=age, b=b.const('f64', AFOC_TTL), offset=yes)
+    order = b.as_a(raw, 'logic.ai.AIOrder', head)
+    target_type = b.field(order, 'targetType')
+    fb.op('JNull', reg=target_type, offset=head)
+    kind = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=kind, value=target_type)
+    fb.op('JNotEq', a=kind, b=b.const('i32', T_STRUCT), offset=head)
+    action = b.cast(fb.get(order, 'siegeAction'), 'String')
+    fb.op('JNull', reg=action, offset=head)
+    fb.op('JNotEq', a=b.call('String.__compare', action, fb.dyn(fb.string('Annex'))), b=zero, offset=head)
+    units = b.field(order, 'units')
+    fb.op('JNull', reg=units, offset=head)
+    fb.op('JSLte', a=b.field(units, 'length'), b=zero, offset=head)
+    target = b.as_a(b.call('logic.ai.AIOrder.getTarget', order), 'ent.Entity', head)
+    fb.op('JEq', a=b.cast(fb.get(target, '__uid'), 'i32'), b=uid, offset=yes)
+    fb.op('JAlways', offset=head)
     fb.label(no)
 
 
@@ -324,6 +332,15 @@ def _gated(fb, b, cx, uid, n, yes):
     fb.label(no)   # an enemy village is a candidate: the gate is open, so this village's absence is real
 
 
+def _skip_cooling(fb, b, cx, skip_map, village, now, skip):
+    """A rotated village cannot justify dropping a focus until it can actually replace it."""
+    ready = _uid('afready')
+    until = b.call('haxe.ds.ObjectMap.get', skip_map, fb.dyn(village))
+    fb.op('JNull', reg=until, offset=ready)
+    fb.op('JSGt', a=b.cast(until, 'f64'), b=now, offset=skip)
+    fb.label(ready)
+
+
 def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs, hit=None, late=(),
           spec_only=None, fac=None, au=None, skip_infl=False, skip_map=None, now=None):
     """Loop over the candidates (reg 0): cnt valid ones, `found` the target's score (tgt None: skip), `hit` its entity, best /
@@ -348,13 +365,7 @@ def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs, hit=None, la
     for lt in late:
         fb.op('JEq', a=b.cast(fb.get(e, '__uid'), 'i32'), b=lt, offset=head)
     if skip_map is not None:
-        sk_ok = _uid('afsk')
-        skv = b.call('haxe.ds.ObjectMap.get', skip_map, fb.dyn(e))
-        fb.op('JNull', reg=skv, offset=sk_ok)
-        skt = fb.reg(cx.t('f64'))
-        fb.op('SafeCast', dst=skt, src=skv)
-        fb.op('JSGt', a=skt, b=now, offset=head)
-        fb.label(sk_ok)
+        _skip_cooling(fb, b, cx, skip_map, e, now, head)
     if spec_only is not None:
         sp_ok = _uid('afsp')
         fb.op('JFalse', cond=spec_only, offset=sp_ok)
@@ -461,11 +472,11 @@ def build_annex_focus(cx, helpers, new_ids):
                                            ('sl', sl0), ('tgt', tgt)])
     fb.op('JAlways', offset='end')
     fb.label('af_mscan')
+    _active_annex(fb, b, cx, 1, tgt, 'end')  # no refresh: capture or expiry ends the record
     _scan(fb, b, cx, 3, n, 'afm', 'afm_d', tgt, cnt, found, best, bs, hit=oent)
     fb.label('afm_d')
     fb.op('JSGt', a=found, b=b.const('f64', 0), offset='keep')
     fb.op('JSLte', a=cnt, b=b.const('f64', 0), offset='end')   # a blocked scan: the record and its wait clock stay
-    _launched(fb, b, cx, tgt, now, 'end')   # our launch on it is under way: keep the record, no refresh (the sweep ends it)
     # Stale autonomous focus: if `goals.py` logged >= 3 consecutive `gfx st=nocand` while valid candidates exist
     # and Authority is hoarded (`au >= AFOC_SPEC_AU`), drop before `_gated` so we rotate to a live target.
     fb.op('JSLt', a=au, b=b.const('f64', AFOC_SPEC_AU), offset='af_nnc')
@@ -504,7 +515,6 @@ def build_annex_focus(cx, helpers, new_ids):
     # non-late, non-skipped candidate is ready, provided a valid alternative candidate exists to rotate to.
     fb.op('JNull', reg=oent, offset='keep_infl')
     fb.op('JSLt', a=fage, b=b.const('f64', AFOC_STALE_T), offset='keep_infl')
-    _launched(fb, b, cx, tgt, now, 'keep_infl')
     st_os = b.as_a(fb.dyn(oent), 'ent.Structure', 'keep_infl')
     st_oc = _annex_cost(fb, b, cx, st_os, 1)
     st_aff = fb.reg(cx.t('bool'))
@@ -531,13 +541,7 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('JSLte', a=ssc_s, b=b.const('f64', 0), offset='keep_sl')
     for _s, _u, lt_s in slots:
         fb.op('JEq', a=b.cast(fb.get(se_s, '__uid'), 'i32'), b=lt_s, offset='keep_sl')
-    skv_s = b.call('haxe.ds.ObjectMap.get', afskip, fb.dyn(se_s))
-    sk_s_ok = _uid('afss')
-    fb.op('JNull', reg=skv_s, offset=sk_s_ok)
-    skt_s = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=skt_s, src=skv_s)
-    fb.op('JSGt', a=skt_s, b=now, offset='keep_sl')
-    fb.label(sk_s_ok)
+    _skip_cooling(fb, b, cx, afskip, se_s, now, 'keep_sl')
     fb.op('JTrue', cond=st_aff, offset='keep_sdrop')
     alt_c = _annex_cost(fb, b, cx, ss_s, 1)
     fb.op('JSLte', a=alt_c, b=b.const('f64', 0), offset='keep_sl')
@@ -570,6 +574,7 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('JSLte', a=ksc_c, b=b.const('f64', 0), offset='keep_cl')
     for _s, _u, lt_k in slots:
         fb.op('JEq', a=b.cast(fb.get(ke_c, '__uid'), 'i32'), b=lt_k, offset='keep_cl')
+    _skip_cooling(fb, b, cx, afskip, ke_c, now, 'keep_cl')
     kinf = fb.reg(cx.t('bool'))
     fb.op('Call3', dst=kinf, fun=build_neut_infl_unaff(cx), arg0=1, arg1=ke_c, arg2=au)
     fb.op('JTrue', cond=kinf, offset='keep_cl')
@@ -631,13 +636,7 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('JSLte', a=fsc_c, b=b.const('f64', 0), offset='afc_fb')
     for _s, _u, lt_c in slots:
         fb.op('JEq', a=b.cast(fb.get(fe_c, '__uid'), 'i32'), b=lt_c, offset='afc_fb')
-    skv_f = b.call('haxe.ds.ObjectMap.get', afskip, fb.dyn(fe_c))
-    sk_f_ok = _uid('afsf')
-    fb.op('JNull', reg=skv_f, offset=sk_f_ok)
-    skt_f = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=skt_f, src=skv_f)
-    fb.op('JSGt', a=skt_f, b=now, offset='afc_fb')
-    fb.label(sk_f_ok)
+    _skip_cooling(fb, b, cx, afskip, fe_c, now, 'afc_fb')
     fc_c = _annex_cost(fb, b, cx, fs_c, 1)
     fb.op('JSGt', a=fc_c, b=fcost_b, offset='afc_fb')
     fb.op('JSLt', a=fc_c, b=fcost_b, offset='afc_fbt')
@@ -755,10 +754,9 @@ def build_annex_focus(cx, helpers, new_ids):
             fb.op('Call3', dst=sl_inf, fun=build_neut_infl_unaff(cx), arg0=1, arg1=hit, arg2=au)
             inf_ok = _uid('afio')
             fb.op('JFalse', cond=sl_inf, offset=inf_ok)
-            fb.op('JNull', reg=best, offset=inf_ok)
-            b_inf = fb.reg(cx.t('bool'))
-            fb.op('Call3', dst=b_inf, fun=build_neut_infl_unaff(cx), arg0=1, arg1=best, arg2=au)
-            fb.op('JFalse', cond=b_inf, offset=nk)
+            # If every choice is inflated, the cheapest fallback may itself be counted.
+            # A different inflated slot must not undo the cost comparison above.
+            fb.op('JNotEq', a=hit, b=best, offset=nk)
             fb.label(inf_ok)
             ok_sl, chk_c1, chk_h1 = _uid('afo'), _uid('af1'), _uid('af2')
             fb.op('JFalse', cond=ref_sp, offset=chk_c1)
