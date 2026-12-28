@@ -6,6 +6,10 @@ from rules.solcarry import emit_kit_reserve
 
 CH_BLOCK_BYPASS_SH = 0.44  # rival CHOAM share ratio bypassing stuck sres/building reserves in `block` mode
 CH_BLOCK_BYPASS_D = 10.0   # days: rival finish horizon bypassing stuck sres/building reserves in `block` mode
+CH_BLOCK_BIG_LOT = 10     # incremental block during a rival sprint or price crash
+CH_BLOCK_BIG_SH = 0.32    # minimum rival share ratio for a sprint
+CH_BLOCK_BIG_PX = 200.0   # maximum crash quote
+CH_BLOCK_BIG_OPEN = 20.0  # minimum crash supply
 
 
 def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free):
@@ -108,16 +112,12 @@ def require_funded_block(fb, b, cx, st, fac, rival, t, skip):
     fb.op('JSGt', a=cost, b=budget, offset=skip)
 
 
-def winning_lot(fb, b, cx, st, market, fac, shares, total, quote, stock):
-    """Return the exact executable majority lot, or zero. Only this lot can spend through reserves."""
+def winning_lot(fb, b, cx, st, market, fac, need):
+    """Return the executable majority lot or zero. checkBuyShares includes the buyer's price and cash."""
     qty, count = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     done = _uid('chwin')
     fb.op('Mov', dst=qty, src=b.const('i32', 0))
-    need = bonus_shortfall(fb, b, cx, shares, total, *WIN_FRAC)
     fb.op('JSLte', a=need, b=b.const('f64', 0), offset=done)
-    cost = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=cost, a=need, b=quote)
-    fb.op('JSGt', a=cost, b=stock, offset=done)
     fb.op('ToInt', dst=count, src=need)
     fb.op('JSGt', a=count, b=b.field(market, 'openShares'), offset=done)
     require_economy(fb, b, cx, st, done)
@@ -137,4 +137,48 @@ def winning_lot(fb, b, cx, st, market, fac, shares, total, quote, stock):
     fb.op('JNotEq', a=code, b=b.const('i32', 1), offset=done)
     fb.op('Mov', dst=qty, src=count)
     fb.label(done)
+    return qty
+
+
+def update_immediate_block(fb, b, cx, st, market, rival, total, deny):
+    """Keep enough shares to deny every legal one-transaction win in the current pool."""
+    shares = b.call('ent.Faction.getResource', rival, b.const('i32', RES_SHARE))
+    need = bonus_shortfall(fb, b, cx, shares, total, *WIN_FRAC)
+    win = winning_lot(fb, b, cx, st, market, rival, need)
+    done = _uid('chdeny')
+    fb.op('JEq', a=win, b=b.const('i32', 0), offset=done)
+    # Buying leaves totalShares unchanged. Leave at most need - 1 shares open.
+    take = fb.reg(cx.t('f64'))
+    fb.op('ToSFloat', dst=take, src=b.field(market, 'openShares'))
+    fb.op('Sub', dst=take, a=take, b=need)
+    fb.op('Add', dst=take, a=take, b=b.const('f64', 1))
+    fb.op('JSLte', a=take, b=deny, offset=done)
+    fb.op('Mov', dst=deny, src=take)
+    fb.label(done)
+
+
+def purchase_lot(fb, b, cx, mode, pool, quote, max_rsh, strict_cap, want, win, deny):
+    """Choose one lot before the buyer's budget check. Only a live win or denial overrides ordinary caps."""
+    u = _uid('chlot')
+    qty = fb.reg(cx.t('f64'))
+    zi = b.const('i32', 0)
+    fb.op('ToSFloat', dst=qty, src=win)
+    fb.op('JNotEq', a=win, b=zi, offset=u + 'done')
+    fb.op('Mov', dst=qty, src=deny)
+    fb.op('JSGt', a=deny, b=b.const('f64', 0), offset=u + 'done')
+    fb.op('Mov', dst=qty, src=b.const('f64', CH_BUY_LOT))
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('block'))), b=zi, offset=u + 'cap')
+    fb.op('JSGte', a=max_rsh, b=_ratio(fb, b, CH_BLOCK_BIG_SH), offset=u + 'big')
+    fb.op('JSGt', a=quote, b=b.const('f64', CH_BLOCK_BIG_PX), offset=u + 'cap')
+    fb.op('JSLt', a=pool, b=b.const('f64', CH_BLOCK_BIG_OPEN), offset=u + 'cap')
+    fb.label(u + 'big')
+    fb.op('Mov', dst=qty, src=b.const('f64', CH_BLOCK_BIG_LOT))
+    fb.label(u + 'cap')
+    fb.op('JSLte', a=qty, b=pool, offset=u + 'strict')
+    fb.op('Mov', dst=qty, src=pool)
+    fb.label(u + 'strict')
+    fb.op('JEq', a=strict_cap, b=zi, offset=u + 'done')
+    fb.op('JSLte', a=qty, b=want, offset=u + 'done')
+    fb.op('Mov', dst=qty, src=want)
+    fb.label(u + 'done')
     return qty

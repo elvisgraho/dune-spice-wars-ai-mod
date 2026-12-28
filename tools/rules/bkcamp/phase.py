@@ -4,9 +4,9 @@ from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.opsbrain.designate import post_land
 from rules.bkcamp.go import BC_KS_DA_FLOOR, BC_KS_DA_K, BC_SOLO_HARD_MIN, BC_SOLO_URG_MIN_K
-from rules.bkcamp.gohelper import (BAIT_HOLD_DA, BAIT_HOLD_T, BC_FINISH_HP, BC_GO_MIN_D, emit_bait_hold, emit_d_eff,
+from rules.bkcamp.gohelper import (BAIT_HOLD_DA, BAIT_HOLD_T, BC_FINISH_HP, emit_bait_hold, emit_d_eff,
                                      emit_kitfit_viab, emit_late_wipe_guard, emit_phase_da, emit_phase_viab_bars,
-                                     emit_spent_stall, emit_viab_floor)
+                                     emit_spent_stall)
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B, _emit_gobasis, _emit_gomc_row
 from rules.bkill import LATE_HEG, LATE_KEEP
 from rules.focus import struct_amp_units
@@ -681,7 +681,7 @@ def _emit_phase(c):
     fb.op('JSLte', a=kill_bar, b=pot_bar, offset='sf_d')
     fb.op('Mov', dst=out_bar, src=pot_bar)
     fb.label('sf_d')
-    emit_phase_viab_bars(fb, b, cx, deff, pot_bar, kill_bar, out_bar, thr)
+    viability = emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, rraw, ld, pot_bar, kill_bar, out_bar)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcsfl'), fac_db, fb.dyn(solo_flr))
     # spare armies (spo / spq for muster.py & go.py): in phase 1/3 claim only member's share of BC_SPARE_K * go bar, leaving excess for leader villages
     spo, spq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
@@ -867,7 +867,7 @@ def _emit_phase(c):
     fb.op('Mov', dst=thr, src=q)
     fb.label('p1n1_t')
     fb.op('JSLt', a=mcl1, b=thr, offset='p1b')
-    emit_viab_floor(fb, b, cx, mcl1, deff, BC_GO_MIN_D, 'p1b', thr)
+    fb.op('JSLt', a=mcl1, b=viability, offset='p1b')
     # Wait for `mc >= kill_bar` (staged stack) until BC_MUSTER_MAX unless anvil window is open.
     fb.op('JTrue', cond=anv, offset='p1g')
     fb.op('JSGte', a=mc, b=kill_bar, offset='p1m')
@@ -911,7 +911,7 @@ def _emit_phase(c):
     fb.op('Mov', dst=thr, src=flr_p)
     fb.label('p1b_t')
     fb.op('JSLt', a=mcl2, b=thr, offset='p1c')
-    emit_viab_floor(fb, b, cx, mcl2, deff, BC_GO_MIN_D, 'p1c', thr)
+    fb.op('JSLt', a=mcl2, b=viability, offset='p1c')
     fb.op('Bool', dst=kg_b, value=True)
     fb.op('Mov', dst=q, src=mcl2)
     fb.op('JAlways', offset='kg_in')
@@ -1198,7 +1198,7 @@ def _emit_phase(c):
     fb.op('JSLte', a=mcl3, b=f0_r, offset='rg_m')
     fb.op('Mul', dst=rgt, a=dda, b=b.const('f64', float(BC_GO_NEAR)))
     fb.op('JSLt', a=mcl3, b=rgt, offset='rg_m')
-    emit_viab_floor(fb, b, cx, mcl3, deff, BC_GO_MIN_D, 'rg_m', thr)
+    fb.op('JSLt', a=mcl3, b=viability, offset='rg_m')
     emit_late_wipe_guard(fb, cx, helpers, late, kit, dda, mcl3, dd, be, t, sol_b, new_ids=c.new_ids)
     fb.op('JTrue', cond=sol_b, offset='rg_m')
     rdy, rq3 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))

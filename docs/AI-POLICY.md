@@ -500,10 +500,15 @@ Three chained passes run every 10 s per faction: `bkill.py` **observes**, `victo
   leader war; `wrsv` reserves cheapest pending pact or legal war quote (`Success`/`MissingResources`
   only). Guard/DMZ wars wait (`why afford`) unless Authority covers the action now.
 - **CHOAM policy (`choam.py`, `chbudget.py`, `chstake.py`, `siegespend.py`).**
-  - *Immediate win (`chbudget.py`):* exact `floor(total / 2) + 1 - held` in one buy when Economy
-    victory enabled, threshold 50%, pool and stock cover it (only override of lot cap/price/reserves).
-  - *Exclusive mod control:* vanilla `checkCHOAMShares` skipped always for mod AIs; mod buys <= 5
-    shares per `CH_T` and **never sells**.
+  - **Immediate wins** take priority. With Economy enabled at 50%, an engine-approved purchase
+    of `floor(total / 2) + 1 - held` shares gives a zero-day forecast for any faction. A mod AI
+    buys that exact lot through reserves. Price impact and cooldown start after settlement.
+  - **Immediate blocks** precede projected bids. Check each living rival against the live pool
+    and its own purchase restrictions. If the smallest legal winning lot is `n`, buy
+    `openShares - n + 1` shares, leaving at most `n - 1` available. Use up to the full Solari
+    stock for this emergency. A partial purchase can still leave the rival able to win.
+  - **Ordinary buys** take up to five shares per `CH_T`, or ten for an incremental block
+    during a rival sprint or price crash. Mod AIs skip vanilla `checkCHOAMShares` and never sell.
   - *Modes:* stake factions (Corrino, Harkonnen, Smugglers) climb 10% -> 30% only when whole path
     (with impact and cooldown income) fits free Solari after reserves, building holds, `CH_KEEP_SOL`
     and non-CHOAM war Solari (`CH_WAR_*`). Non-stake factions hoard to 10% only if path <=
@@ -567,7 +572,10 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   `Mc >= kk * Da` (`BC_MUSTER_MAX` falls back to reach + ring). Bars: 1.65 / 1.5 `Da` normally,
   1.2 / 1.25 `Da` at leader >= 18k or `BC_URG_ETA`; all scale by `sqrt(base life ratio)`. No go or
   commit during Landsraad regen (`resregen > 0`). In-place re-arm (`p_rearm`) requires go bars, else
-  returns to muster (2 -> 1).
+  returns to muster (2 -> 1). Muster, launch, timeout and re-arm use the same minimum of 70%
+  of effective defense. Under urgency or a real victory ETA within 20 days, that minimum can
+  drop to 50% if both the reachable and staged forces cover 115% of the unscaled field army.
+  Domination-only games retain the normal minimum.
 - **Footholds, steps and logistics (`bkcamp/muster.py`, `bkcamp/shared.py`, `denwait.py`,
   `annex/scoring.py`).** *No-drain ground (`_nodrain_zone`):* `alliedZones` (Smugglers UHQ is NOT
   no-drain; UHQ footholds ruled out); staging, foothold gathering and `gather.py` waits stay on

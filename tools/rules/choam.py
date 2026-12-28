@@ -22,8 +22,8 @@ then pays Hegemony, not Solari: `dsol` stays 0). Row `chtx` (see `_txn_rows`): o
 record, with the lot, price and source (mod / ai / human). The `call` rows of `buyShares` / `sellShares` (testbed/ailog.json) cannot
 carry this: vanilla's checkCHOAMShares reaches them through virtual dispatch (no direct call site, `trace` skips them).
 
-The estimate is the faction's CAPABILITY, not its intent (vanilla's AI buys 20 shares only from a Solari surplus and
-never aims at 50%): days = max of three limits for the shares k still needed to pass 0.5 x the diluted total:
+An engine-approved majority purchase has zero days left. Otherwise the forecast takes the maximum of
+three limits for the shares k still needed to pass 0.5 x the diluted total:
   money  cost(k) = k x quote x (1 + CH_IMPACT x k / total) against Solari stock + public smoothed net rate (`chne`,
          CH_NET_EMA_D-day EMA of `getCachedResNetProd`, no private reserves or `solema`) x days (published `chfin`;
          when the holder already holds >= CH_GROW_BP shares, linear money-limit days are divided by the bounded economy
@@ -44,7 +44,8 @@ Readers (rules/victory.py, rules/bkill.py): ObjectMap CH_FINISH ('chfin'): facti
 faction -> String. Absent while the market is closed or the faction has no main base. `choam_finish` loads one."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
-from rules.chbudget import available_cash, block_cost, emergency_block_cash, require_economy, winning_lot
+from rules.chbudget import (available_cash, block_cost, emergency_block_cash, purchase_lot, require_economy,
+                            update_immediate_block, winning_lot)
 from rules.opsbrain.asnrace import ASN_START_INTEL, ASN_START_SOLARI, mission_present
 from rules.opsbrain.designate import KIT_DUE_T
 from rules.solcarry import solari_carry
@@ -92,10 +93,6 @@ CH_BLOCK_FULLCP_SOL = 1100.0   # Solari: lowered war `block` floor when army CP 
 CH_BLOCK_FULLCP_FREE = 6.0     # max free CP to treat army as nearly full for CH_BLOCK_FULLCP_SOL
 CH_BLOCK_EMERG_WAR_SH = 0.35   # max rival CHOAM share ratio triggering CH_BLOCK_EMERG_SOL
 CH_BLOCK_EMERG_WAR_D = 25.0    # days: rival CH_FINISH or REAL_ETA <= 25d triggering CH_BLOCK_EMERG_SOL
-CH_BLOCK_BIG_LOT = 10          # larger `block` lot cap against a CHOAM sprint (>= 32% rival) or crash trough (px <= 200, open >= 20)
-CH_BLOCK_BIG_SH = 0.32         # max rival CHOAM share ratio allowing CH_BLOCK_BIG_LOT in `block` mode
-CH_BLOCK_BIG_PX = 200.0        # max share quote `px` for crash-trough CH_BLOCK_BIG_LOT in `block` mode
-CH_BLOCK_BIG_OPEN = 20.0       # min openShares for crash-trough CH_BLOCK_BIG_LOT in `block` mode
 CH_BLOCK_CP_UTIL = 0.85  # min CP utilization (cp_used / cp_cap) before war/rebuild or low-net emergency `block` buys shares
 CH_BLOCK_EMERG_NET = 400.0  # Solari/day: below this net (with bp < CH_BLOCK_WAR_BP), emergency `block` requires Solari & CP floors
 CH_GROW_BP = 2500      # basis points (25%): share threshold above which money-limited dm accounts for Solari economy growth
@@ -139,28 +136,13 @@ def _pub_sol_net(fb, b, cx, fac, t, dst):
     fb.op('Mov', dst=dst, src=ema)
 
 
-def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held):
-    """The one purchase verb (docs/AI-POLICY.md "CHOAM stake"), emitted in the pass for faction register `x`: when the
-    faction is an AI of ours (not a human, not in VANILLA_FACTIONS) with a stake target `tgt` (CH_STAKE by kind, raised
-    to CH_ROUTE_STAKE while map bkrt says its nearest finish is CHOAM) and still short of it (bonus-mode lines and the
-    economic-victory bid use the strict engine threshold `floor(total * num / den) + 1`, so equality is not complete and a
-    shortfall smaller than a lot still buys; route 45%, block and Corrino keep the lot-sized shortfall), buy up to
-    CH_BUY_LOT shares through `ChoamMarket.buyShares(n, f, null)`, the call vanilla's checkCHOAMShares makes (same
-    EReason gate, same settlement). Budget: the lot's live quote + CH_KEEP_SOL + CH_KEEP_D days of a
-    deficit must fit in `free` (stock minus vanilla's reserved Solari and the Solari a waiting building pick holds: `reserve.held`). Dilution needs no code: the deficit is measured
-    against the current total on every pass. Rows `chbuy` for a purchase and, throttled, for a pass that did not buy.
+def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held, win):
+    """Buy for a mod-controlled faction through the engine's normal settlement path.
 
-    Mode (row `m`): `stake` CH_STAKE, ceiling CH_STAKE_PX (Harkonnen / Smugglers: the first level line CH_LINE_1, bought only while the whole
-    path to it is paid (rules/chstake.py: else nothing is bought or sold, why `path`), and the CH_STAKE line only while the whole block to it is open,
-    cheap and paid with the war's Solari kept, see "the stake line" below); `route` (bkrt choam) CH_ROUTE_STAKE, ceiling CH_ROUTE_PX; `bid`
-    when the route is choam and this pass's own finish estimate `d` is within CH_BID_D days (CH_BID_HYST x that while the
-    map CH_BID latch holds): target 0.5, bought while shares <= half of the total (strictly more wins), ceiling
-    CH_BID_PX, no deficit-days reserve. An engine-approved immediate Economy win buys the exact majority in one
-    transaction even above the ordinary lot size or through reserves. Otherwise the live quote must fit the ceiling and
-    the purchase budget. A block depletes the pool without diluting the rival. Only a successful buy spends Solari, so a
-    blocked or dear market costs nothing. A besieged own base (`bkstate.own_base_siege`) holds the plain `stake` mode (why `defend`): the
-    Solari goes to fighting power first; Base #2 Solari is reserved via `sres` (subtracted from `free`), so `sres` is the single source
-    of truth; route / bid / block are the way to end the match and keep buying."""
+    A legal majority takes priority, then an immediate denial, then forecast bids and blocks.
+    Ordinary stakes keep war and construction funds available. See docs/AI-POLICY.md for the
+    thresholds and chbuy for the selected mode, budget and refusal reason.
+    """
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     nb = _uid('chnb')
     zero, one, zi = b.const('f64', 0), b.const('f64', 1), b.const('i32', 0)
@@ -176,7 +158,6 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JNull', reg=b.field(x, 'aiController'), offset=nb)  # a human buys by hand
     fb.op('JFalse', cond=b.field(x, 'isAI'), offset=nb)
     vanilla_gate(fb, b, x, nb)
-    win = winning_lot(fb, b, cx, st, market, x, s, tot, qb, sol)
     act_l2 = active_l2_camp(fb, b, cx, st, x)  # True only when PLAN_LEVEL >= 2, at war with V_TGT, and PHASE >= 1
     # ---- the target share of the total
     tgt, rt = fb.reg(f64), fb.reg(string)
@@ -241,7 +222,9 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=cash, src=free)
     fb.op('Mov', dst=ksol, src=c_ksol)
     fb.op('Bool', dst=blk_em, value=False)
-    fb.op('JNotEq', a=bid, b=zi, offset=nbk)
+    deny = fb.reg(f64)
+    fb.op('Mov', dst=deny, src=zero)
+    fb.op('JNotEq', a=win, b=zi, offset=nbk)
     require_economy(fb, b, cx, st, nbk)
     ldr, cand = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
     dl, cdl, bkn, cbkn = (fb.reg(f64) for _ in range(4))
@@ -267,6 +250,9 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JEq', a=cand, b=x, offset=bkl_h)
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', cand), offset=bkl_h)
     fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', market, cand), offset=bkl_h)
+    # Later seats may have stale forecasts. Check their actual ability to win before consulting the maps.
+    update_immediate_block(fb, b, cx, st, market, cand, tot, deny)
+    fb.op('JNotEq', a=bid, b=zi, offset=bkl_h)
     fb.op('Mov', dst=csh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', market, cand))
     bkl_mx = _uid('chbmx')
     fb.op('JSLte', a=csh, b=max_rsh, offset=bkl_mx)
@@ -291,6 +277,18 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=bkn, src=cbkn)
     fb.op('JAlways', offset=bkl_h)
     fb.label(bkl_d)
+    forecast = _uid('chforecast')
+    fb.op('JSLte', a=deny, b=zero, offset=forecast)
+    fb.op('Mov', dst=bid, src=zi)
+    fb.op('Mov', dst=mode, src=fb.string('block'))
+    fb.op('Add', dst=tgt, a=s, b=deny)
+    fb.op('SDiv', dst=tgt, a=tgt, b=tot)
+    fb.op('Mov', dst=ceil, src=qb)
+    fb.op('Mov', dst=cash, src=sol)
+    fb.op('Mov', dst=ksol, src=zero)
+    fb.op('Bool', dst=blk_em, value=True)
+    fb.op('JAlways', offset=nbk)
+    fb.label(forecast)
     fb.op('JNull', reg=ldr, offset=nbk)
     bceil, ldn, crit_now = block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, CH_BLOCK_EMERG_SH, CH_BLOCK_EMERG_D)
     fb.op('JSGt', a=bpx, b=bceil, offset=nbk)
@@ -644,6 +642,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mul', dst=want, a=tgt, b=tot)
     fb.op('Sub', dst=want, a=want, b=s)
     fb.label(wc_d)
+    fb.op('JSGt', a=deny, b=zero, offset=short)
     fb.op('JEq', a=strict_cap, b=zi, offset=wc_ns)
     fb.op('JSGt', a=want, b=zero, offset=short)
     fb.op('JAlways', offset=hit)
@@ -660,37 +659,11 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JNull', reg=hv, offset=nh)
     fb.op('Mov', dst=why, src=fb.string('keep'))
     fb.label(nh)
-    # ---- the lot: CH_BUY_LOT, or the whole pool when it holds fewer (`implInlineBuyShares` takes any amount; a fixed 5-lot was
-    # refused NotEnoughSharesToBuy while 1-4 shares were open, so a bid could never take the last ones). Read now: an earlier
-    # faction of this pass may have bought
-    po, lv, lot_cap, li = fb.reg(f64), fb.reg(f64), fb.reg(f64), fb.reg(i32)
+    po, li = fb.reg(f64), fb.reg(i32)
     fb.op('ToSFloat', dst=po, src=b.field(market, 'openShares'))
-    fb.op('Mov', dst=lot_cap, src=lot_f)
-    # In `block` mode against a CHOAM sprint (`max_rsh >= 32%`) or post-kill crash trough (`qb <= 200` and `open >= 20`),
-    # allow up to 10-share lots (`implInlineBuyShares` accepts any integer amount; `bds` below downsizes to `min(10, affordable)`).
-    bg_set, bg_d = _uid('chbgs'), _uid('chbgd')
-    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('block'))), b=zi, offset=bg_d)
-    fb.op('JSGte', a=max_rsh, b=_ratio(fb, b, CH_BLOCK_BIG_SH), offset=bg_set)
-    fb.op('JSGt', a=qb, b=b.const('f64', CH_BLOCK_BIG_PX), offset=bg_d)
-    fb.op('JSLt', a=po, b=b.const('f64', CH_BLOCK_BIG_OPEN), offset=bg_d)
-    fb.label(bg_set)
-    fb.op('Mov', dst=lot_cap, src=b.const('f64', CH_BLOCK_BIG_LOT))
-    fb.label(bg_d)
-    fb.op('Mov', dst=lv, src=po)
-    lk = _uid('chlk')
-    fb.op('JSLte', a=po, b=lot_cap, offset=lk)
-    fb.op('Mov', dst=lv, src=lot_cap)
-    fb.label(lk)
-    # strict-threshold modes (bonus and bid): cap the lot to the exact shortfall so we price and buy only what crosses the line
-    lmw = _uid('chlmw')
-    fb.op('JEq', a=strict_cap, b=zi, offset=lmw)
-    fb.op('JSLt', a=want, b=one, offset=lmw)
-    fb.op('JSLte', a=lv, b=want, offset=lmw)
-    fb.op('Mov', dst=lv, src=want)
-    fb.label(lmw)
+    lv = purchase_lot(fb, b, cx, mode, po, qb, max_rsh, strict_cap, want, win, deny)
     normal_lot = _uid('chnorm')
     fb.op('JEq', a=win, b=zi, offset=normal_lot)
-    fb.op('ToSFloat', dst=lv, src=win)  # a legal winning purchase need not wait for several small lots
     fb.op('Mov', dst=why, src=fb.string('win'))
     fb.label(normal_lot)
     fb.op('ToInt', dst=li, src=lv)
@@ -1131,8 +1104,13 @@ def build_choam_tick(cx, helpers):
     fb.op('Mov', dst=d, src=zero)
     fb.op('Mov', dst=lim, src=s_win)
     k0 = need(zero)
+    win = winning_lot(fb, b, cx, st, market, x, k0)
     fb.op('Mov', dst=kf, src=k0)
-    fb.op('JSLte', a=k0, b=zero, offset='ch_set')  # already above half: the game's own check ends the match
+    b.call('haxe.ds.ObjectMap.remove', takem, fb.dyn(x))
+    fb.op('JSGt', a=k0, b=zero, offset='ch_contest')
+    b.call('haxe.ds.ObjectMap.remove', blkm, fb.dyn(x))
+    fb.op('JAlways', offset='ch_set')
+    fb.label('ch_contest')
     # competition: a share held by another player never comes back to the pool (no steal; a sale is the holder's choice), so
     # x's reach is the total minus what the others hold. bk = the shares the others must still add together for it to stay
     # under half of the total after CH_NONE days of generation; none left to add: held (no finish, nobody can win by it)
@@ -1143,7 +1121,11 @@ def build_choam_tick(cx, helpers):
     fb.op('Mul', dst=th, a=th, b=half)
     fb.op('Sub', dst=bk, a=th, b=sall)
     fb.op('Add', dst=bk, a=bk, b=s)
-    b.call('haxe.ds.ObjectMap.remove', takem, fb.dyn(x))
+    # Price impact and cooldown start after settlement. No projected buyer can preempt this transaction.
+    fb.op('JEq', a=win, b=b.const('i32', 0), offset='ch_project')
+    fb.op('Mov', dst=lim, src=s_now)
+    fb.op('JAlways', offset='ch_nb')
+    fb.label('ch_project')
     fb.op('JSLte', a=bk, b=zero, offset='ch_hd')  # the others already hold >= half of the 99-day diluted total
     limits(k0, sol, pnet)  # published chfin/chlim must not leak private reserved Solari (`sres`, `reserve.held`, `solema`)
     k1 = need(d)  # the total grew while the first estimate ran
@@ -1286,7 +1268,7 @@ def build_choam_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', chrs, fb.dyn(x), fb.dyn(cc))
     b.call('haxe.ds.ObjectMap.set', chop, fb.dyn(x), fb.dyn(opn))
     b.call('haxe.ds.ObjectMap.set', chsl, fb.dyn(x), fb.dyn(sol))
-    _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held)  # after the stores: the next pass logs `buy`
+    _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held, win)
     _txn_rows(fb, b, cx, helpers, market, x)  # a winning buy has no next tick to collect its receipt
     fb.op('JTrue', cond=b.call('logic.state.State.hasGameEnded', st), offset='end')
     fb.op('JAlways', offset='ch_l')

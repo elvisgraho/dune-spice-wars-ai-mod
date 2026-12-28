@@ -45,8 +45,15 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   returned to village pressure within 40 seconds. Retries now check arrival supply and partner
   power. In a future match, check `vplan res=unreachable`, uninterrupted village
   captures and whether new footholds reopen assaults. Watch for split votes and late retries.
+- **Step 39 (offline only).** In Match #73 at g6336, Fremen held 636 of 1,281 shares.
+  The engine allowed the five-share winning purchase while the forecast reported `lim=cd`.
+  The forecast now recognizes a legal one-lot majority immediately. With 32 shares open,
+  buying 28 would have left four. The AI checks live rival purchases before ordinary bids
+  and attempts that full block when affordable. Urgent assaults now carry the same minimum
+  power from muster through launch and re-arm, including the margin over defending troops.
+  In a future match, check `choam lim=now`, `chbuy m=block` sizes and urgent phase transitions.
 - **Build checks.** Both boots passed `bcheck` with 0 issues for the default build
-  (729 functions, 581,855 ops) and `corrino-fev` (869 functions, 589,404 ops).
+  (729 functions, 581,862 ops) and `corrino-fev` (869 functions, 589,411 ops).
   All 244 modules passed the size check. Name and test policy checks and all
   log schema, downcast, and emitted section tests passed. Pinned game build
   `26892463`. Launch through Steam and close the game before `testbed` or `install`.
