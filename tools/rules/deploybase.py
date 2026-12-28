@@ -37,13 +37,18 @@ from rules.vgate import gate_site, vanilla_gate
 
 DEPLOY_ABILITY = 'DeployMainBase'
 DEPLOY_RES_MAP = 'dbres'        # global ObjectMap: faction -> 1.0 while DeployMainBase reserve hysteresis is active
-DEPLOY_RES_SOL = 1200.0         # start reserving DeployMainBase once Solari >= 1200, armies >= 6, and net Solari is positive
+DEPLOY_RES_SOL = 1200.0         # Base #3+: start reserving DeployMainBase once Solari >= 1200, armies >= 6, and net Solari is positive
+DEPLOY_RES_SOL_B2 = 700.0       # Base #2 (nb == 1): lower Solari threshold to start reserving the mid-game power spike
 DEPLOY_RES_MIN_ARMIES = 6       # ... minimum living combat armies to start reserving (also Mode B anti-suicide floor)
-DEPLOY_RES_DROP_SOL = 600.0     # hysteresis drop floor: once active, only cancel below 600 Solari ...
+DEPLOY_RES_DROP_SOL = 600.0     # Base #3+ hysteresis drop floor: once active, only cancel below 600 Solari ...
+DEPLOY_RES_DROP_SOL_B2 = 400.0  # Base #2 hysteresis drop floor on Solari
 DEPLOY_RES_DROP_ARMIES = 4      # ... or below 4 living combat armies (or own_base_siege / collapsed sol_net)
-DEPLOY_RES_PEACE_NET = 40.0     # Mode A minimum net Solari/day to activate DeployMainBase reservation
-DEPLOY_RES_FWD_NET = 25.0       # Mode B minimum net Solari/day to activate DeployMainBase reservation
-DEPLOY_RES_DROP_PEACE_NET = 15.0  # Mode A hysteresis drop floor on net Solari/day while still saving (< 3000 Sol)
+DEPLOY_RES_PEACE_NET = 40.0     # Base #3+ Mode A minimum net Solari/day to activate DeployMainBase reservation
+DEPLOY_RES_PEACE_NET_B2 = 15.0  # Base #2 Mode A minimum net Solari/day to activate DeployMainBase reservation
+DEPLOY_RES_FWD_NET = 25.0       # Base #3+ Mode B minimum net Solari/day to activate DeployMainBase reservation
+DEPLOY_RES_FWD_NET_B2 = 5.0     # Base #2 Mode B minimum net Solari/day to activate DeployMainBase reservation
+DEPLOY_RES_DROP_PEACE_NET = 15.0    # Base #3+ Mode A hysteresis drop floor on net Solari/day while still saving (< 3000 Sol)
+DEPLOY_RES_DROP_PEACE_NET_B2 = 0.0  # Base #2 Mode A hysteresis drop floor on net Solari/day (still yields if negative)
 DEPLOY_RES_DROP_FWD_NET = 0.0   # Mode B hysteresis drop floor on net Solari/day while still saving (< 3000 Sol)
 DEPLOY_BASE_COST = 3000.0       # fallback Solari cost of DeployMainBase if AbilityManager.getCost is unavailable
 DEPLOY_SOL = 3100               # legacy baseline (3000 + 100); live exec uses live cost + solvency cushions below
@@ -53,7 +58,8 @@ DEPLOY_AU_FOLLOW_PRIO = 4       # > Annex aiPrio (3) so Annex preserves Base #2 
 DEPLOY_AU_FOLLOW_ID = 94202     # unique ERRManual key for the Base #2 follow-up Authority reserve
 DEPLOY_AU_FOLLOW_MIN_SPICE = 2  # non-SPICE_ANY factions must own >= 2 Spice villages before locking DEPLOY_AU_FOLLOW
 DEPLOY_AU_FOLLOW_SOL_LEAD = 600.0  # only lock DEPLOY_AU_FOLLOW once Solari >= deploy_sol_cost - 600 (~100-200s away)
-DEPLOY_PEACE_MIN_NET = 25.0     # Mode A minimum net Solari/day to avoid post-deploy bankruptcy
+DEPLOY_PEACE_MIN_NET = 25.0     # Base #3+ Mode A minimum net Solari/day to avoid post-deploy bankruptcy
+DEPLOY_PEACE_MIN_NET_B2 = 10.0  # Base #2 Mode A minimum net Solari/day at deploy execution
 DEPLOY_PEACE_STRONG_NET = 55.0  # Mode A net Solari/day qualifying for the lighter post-deploy Solari cushion
 DEPLOY_PEACE_BUF_HI = 400.0     # Mode A post-deploy Solari cushion when sol_net is in [25, 55)
 DEPLOY_PEACE_BUF_LO = 250.0     # Mode A post-deploy Solari cushion when sol_net >= 55 (clears sres=3000 cleanly)
@@ -389,25 +395,46 @@ def build_deploybase_res(cx, helpers, new_ids):
     bks.own_base_siege(fb, b, cx, fac, 'suppress')
     fb.label('siege_ok')
     req_net = fb.reg(cx.t('f64'))
+    req_sol_r = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=req_net, src=b.const('f64', 0))
+    fb.op('Mov', dst=req_sol_r, src=b.const('f64', DEPLOY_RES_SOL))
     fb.op('JNotNull', reg=act, offset='active')
-    fb.op('JSLt', a=sol, b=b.const('f64', DEPLOY_RES_SOL), offset='suppress')
+    fb.op('JSGte', a=mb_cnt, b=b.const('i32', 2), offset='act_sol_chk')
+    fb.op('Mov', dst=req_sol_r, src=b.const('f64', DEPLOY_RES_SOL_B2))
+    fb.label('act_sol_chk')
+    fb.op('JSLt', a=sol, b=req_sol_r, offset='suppress')
     fb.op('JSLt', a=cnt, b=b.const('i32', DEPLOY_RES_MIN_ARMIES), offset='suppress')
     fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_RES_PEACE_NET))
-    fb.op('JEq', a=mode, b=b.const('i32', 0), offset='act_net_chk')
+    fb.op('JNotEq', a=mode, b=b.const('i32', 0), offset='act_net_fwd')
+    fb.op('JSGte', a=mb_cnt, b=b.const('i32', 2), offset='act_net_chk')
+    fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_RES_PEACE_NET_B2))
+    fb.op('JAlways', offset='act_net_chk')
+    fb.label('act_net_fwd')
     fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_RES_FWD_NET))
+    fb.op('JSGte', a=mb_cnt, b=b.const('i32', 2), offset='act_net_chk')
+    fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_RES_FWD_NET_B2))
     fb.label('act_net_chk')
     fb.op('JSLt', a=sol_net, b=req_net, offset='suppress')
     b.call('haxe.ds.ObjectMap.set', dbm, fb.dyn(fac), fb.dyn(b.const('f64', 1)))
     fb.op('JAlways', offset='keep_res')
     fb.label('active')
-    fb.op('JSLt', a=sol, b=b.const('f64', DEPLOY_RES_DROP_SOL), offset='suppress')
+    fb.op('Mov', dst=req_sol_r, src=b.const('f64', DEPLOY_RES_DROP_SOL))
+    fb.op('JSGte', a=mb_cnt, b=b.const('i32', 2), offset='drop_sol_chk')
+    fb.op('Mov', dst=req_sol_r, src=b.const('f64', DEPLOY_RES_DROP_SOL_B2))
+    fb.label('drop_sol_chk')
+    fb.op('JSLt', a=sol, b=req_sol_r, offset='suppress')
     fb.op('JSLt', a=cnt, b=b.const('i32', DEPLOY_RES_DROP_ARMIES), offset='suppress')
     fb.op('JNotEq', a=mode, b=b.const('i32', 0), offset='act_fwd_chk')
     fb.op('JSLt', a=sol, b=b.const('f64', DEPLOY_BASE_COST + DEPLOY_PEACE_BUF_HI), offset='act_peace_net')
-    fb.op('JSGte', a=sol_net, b=b.const('f64', DEPLOY_PEACE_MIN_NET), offset='keep_res')
+    fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_PEACE_MIN_NET))
+    fb.op('JSGte', a=mb_cnt, b=b.const('i32', 2), offset='act_pmin_chk')
+    fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_PEACE_MIN_NET_B2))
+    fb.label('act_pmin_chk')
+    fb.op('JSGte', a=sol_net, b=req_net, offset='keep_res')
     fb.label('act_peace_net')
     fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_RES_DROP_PEACE_NET))
+    fb.op('JSGte', a=mb_cnt, b=b.const('i32', 2), offset='drop_net_chk')
+    fb.op('Mov', dst=req_net, src=b.const('f64', DEPLOY_RES_DROP_PEACE_NET_B2))
     fb.op('JAlways', offset='drop_net_chk')
     fb.label('act_fwd_chk')
     fb.op('JSGte', a=sol, b=b.const('f64', DEPLOY_BASE_COST + DEPLOY_FWD_BUF), offset='keep_res')
@@ -779,7 +806,12 @@ def build_deploybase_exec(cx, helpers, new_ids):
     for _r in (req_sol, krs, kreq):
         fb.op('Mov', dst=_r, src=zero)
     fb.op('JNotEq', a=mode, b=zi, offset='sol_fwd')
-    fb.op('JSLt', a=sol_net, b=b.const('f64', DEPLOY_PEACE_MIN_NET), offset='defer_dep')
+    pmin = fb.reg(f64)
+    fb.op('Mov', dst=pmin, src=b.const('f64', DEPLOY_PEACE_MIN_NET))
+    fb.op('JSGte', a=mb_cnt, b=b.const('i32', 2), offset='sol_pmin_chk')
+    fb.op('Mov', dst=pmin, src=b.const('f64', DEPLOY_PEACE_MIN_NET_B2))
+    fb.label('sol_pmin_chk')
+    fb.op('JSLt', a=sol_net, b=pmin, offset='defer_dep')
     fb.op('JSGte', a=sol_net, b=b.const('f64', DEPLOY_PEACE_STRONG_NET), offset='sol_peace_lo')
     fb.op('Add', dst=req_sol, a=cost, b=b.const('f64', DEPLOY_PEACE_BUF_HI))
     fb.op('JAlways', offset='sol_kit')

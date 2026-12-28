@@ -52,17 +52,21 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   and attempts that full block when affordable. Urgent assaults now carry the same minimum
   power from muster through launch and re-arm, including the margin over defending troops.
   In a future match, check `choam lim=now`, `chbuy m=block` sizes and urgent phase transitions.
-- **Step 40 (offline only).** A blocked retreat destination could set the best score before
+- **Step 40 (live-verified in Match #75).** A blocked retreat destination could set the best score before
   the slot check and exclude all farther refuges. Retreat and stranded-army recovery now share
   the corrected selection. Movement checks recognize snapped ground destinations. Rally,
   staging and recovery verify that a Patrol kept the army after creation. A failed forward
-  shuttle now allows a ground route when the army can supply it. In future logs, compare
-  `dact` destinations with `strand`, `mudead` and rally orders after a cancelled Patrol.
-- **Build checks.** Both boots passed `bcheck` with 0 issues for the default build
-  (730 functions, 582,525 ops) and `corrino-fev` (870 functions, 590,074 ops).
-  All 244 modules passed the size check. Name and test policy checks and all
-  log schema, downcast, and emitted section tests passed. Pinned game build
-  `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+  shuttle now allows a ground route when the army can supply it.
+  - **Match #75 (`corrino-fev`, `5573bdb`, random seed, `20261228-073826-ac551f32-3e7481b952.log`):** Loss — Fremen Hegemony at `g=6,002` (`HEALTH OK`, 0 invalid rows). Verified Step 38 ballot denial during `intervene`, Step 40 `strand` (`13/13` ok), `vret` (`21/21` clean), `rally` (`14` clean), `shdrop` ground fallback (`1` clean), and `ownership_report` (`capconflict=0`, `reversal=6`). Exposed 5 fundamentals: (1) `res=unreachable` ↔ `disrupt:1` Catch-22 after capturing Sadmara (`356u`), (2) `1,040 s` `disrupt:1` Authority stall trying to Annex instead of Liberate, (3) 41-min neutral Annex stall (`_build_vsup_1hop` multi-hop own-territory lockout + pillage-inflated `c=500` `afocus` trap), (4) 62-min Base #2 delay (`g=5,308`), (5) premature 2nd-front war on Ecaz + 1 post-`wsafe` worm death.
+- **Step 41 (verified offline, ready for Match #76 `corrino-afv`):**
+  - `bkcamp/numbers.py` + `vplan_eval.py`: Break `res=unreachable` ↔ `disrupt:1` Catch-22 by retrying `intervene:2` when `ndland(fac, be) <= BC_DROP_MAX_LB + BC_ARR_RING` (`550u`) on a `>= 30u` foothold gain or `180 s` cooldown (`VK_UNR_D`/`VK_UNR_DT`).
+  - `bkcamp/capkeep.py` + `bkcamp/orphan.py`: Prefer 0-Authority `Liberate` over stalling on unaffordable `footann` (`au < cost`) on consensus-leader villages during `disrupt:1`.
+  - `vplan_eval.py`: Defer promoting `V_TGT2` (`t2r=ally`) during `disrupt:1` when `c2` is actively at war with the #1 leader and not overtaking them.
+  - `worm.py`: `WORM_LINGER_T = 12.0` post-`wsafe` rock hold respected by `build_wormheld` so `bkcamp` doesn't send fleeing armies straight back onto an active worm.
+  - `annex/supplyblock.py`: Own-territory BFS in `_build_vsup_1hop` so armies standing inside contiguous own territory get border-leg supply credit instead of failing `trippick` 2–3 hops back.
+  - `annex/focus.py`: `build_neut_infl_unaff` demotes unaffordable pillage-inflated non-Special neutrals (`c >= 420` or `c > au + 120`) whenever a cheaper candidate exists (lowest-cost fallback prevents deadlock).
+  - `deploybase.py`: Lower Main Base #2 (`mb_cnt < 2`) Solari reservation triggers (`sol >= 700`, `sol_net >= 15` Mode A / `5` Mode B) while keeping Base #3 and emergency yields intact.
+- **Build checks.** Both boots passed `bcheck` with 0 issues (`731` appended functions, `583,148` ops) on `corrino-afv`. All `244` modules passed `check_rule_size`, `check_test_policy`, `namecheck`, and all `16` unit tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`). Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

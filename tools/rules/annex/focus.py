@@ -45,6 +45,8 @@ AFOC_HEG_FIN = 120.0   # days: `why: heg` counted-slot override only runs when H
 AFOC_HEG_MIN = 15000.0 # Hegemony stock threshold for `why: heg` counted-slot override
 AFOC_COR1_K = 0.75     # min score ratio for a non-spice, non-1-hop counted slot to replace a Corrino 1-hop village
 AFOC_SPEC_AU = 240.0   # Authority floor to preserve/pick an affordable neutral Special Region outside Phase 1/2
+AFOC_INFL_GAP = 120.0  # Authority shortfall above which an unaffordable non-special neutral is demoted as inflated
+AFOC_INFL_CAP = 420.0  # Absolute Authority cost above which any unaffordable non-special neutral is demoted
 
 
 def build_camp_not_striking(cx):
@@ -113,6 +115,49 @@ def build_neut_spec_aff(cx):
     fb.op('Ret', ret=res)
     fid = fb.build()
     cx.__dict__['_afoc_spec_fid'] = fid
+    return fid
+
+
+def build_neut_infl_unaff(cx):
+    """aimod_afoc_infl(fac: ent.Faction, e: ent.Entity, au: f64) -> bool: True when `e` is a live neutral
+    non-Special village whose Annex Authority cost `c` is unaffordable (`au < c`) and heavily inflated
+    (`c >= AFOC_INFL_CAP` or `c > au + AFOC_INFL_GAP`). Prevents `afocus` from trapping on pillage-inflated
+    neutrals (e.g. `c=500`) whenever cheaper candidates exist."""
+    fid = cx.__dict__.get('_afoc_infl_fid')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JNull', reg=1, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', 1), offset='end')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', 1), offset='end')
+    z = b.call('ent.Entity.get_zone', 1)
+    fb.op('JNull', reg=z, offset='end')
+    awd = fb.get(z, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=awd, offset='no_spec')
+    awf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=awf, src=awd)
+    fb.op('JSGte', a=awf, b=b.const('f64', 20), offset='end')
+    fb.label('no_spec')
+    s = b.as_a(fb.dyn(1), 'ent.Structure', 'end')
+    cost = _annex_cost(fb, b, cx, s, 0)
+    fb.op('JSLte', a=cost, b=b.const('f64', 0), offset='end')
+    fb.op('JSGte', a=2, b=cost, offset='end')
+    fb.op('JSGte', a=cost, b=b.const('f64', AFOC_INFL_CAP), offset='yes')
+    lim = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=lim, a=2, b=b.const('f64', AFOC_INFL_GAP))
+    fb.op('JSLte', a=cost, b=lim, offset='end')
+    fb.label('yes')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_afoc_infl_fid'] = fid
     return fid
 
 
@@ -277,10 +322,11 @@ def _gated(fb, b, cx, uid, n, yes):
 
 
 def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs, hit=None, late=(),
-          spec_only=None, fac=None, au=None):
+          spec_only=None, fac=None, au=None, skip_infl=False):
     """Loop over the candidates (reg 0): cnt valid ones, `found` the target's score (tgt None: skip), `hit` its entity, best /
     bs the best. `late`: i32 registers of villages the Hegemony estimate dropped; they are skipped (not candidates).
-    When `spec_only` (bool reg) is True, only affordable neutral Special Regions are accepted."""
+    When `spec_only` (bool reg) is True, only affordable neutral Special Regions are accepted.
+    When `skip_infl` is True, unaffordable heavily-inflated non-special neutrals are skipped."""
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     e = fb.reg(cx.t('ent.Entity'))
@@ -304,6 +350,10 @@ def _scan(fb, b, cx, res, n, head, done, tgt, cnt, found, best, bs, hit=None, la
         fb.op('Call3', dst=is_sp, fun=build_neut_spec_aff(cx), arg0=fac, arg1=e, arg2=au)
         fb.op('JFalse', cond=is_sp, offset=head)
         fb.label(sp_ok)
+    if skip_infl:
+        is_inf = fb.reg(cx.t('bool'))
+        fb.op('Call3', dst=is_inf, fun=build_neut_infl_unaff(cx), arg0=fac, arg1=e, arg2=au)
+        fb.op('JTrue', cond=is_inf, offset=head)
     fb.op('Add', dst=cnt, a=cnt, b=b.const('f64', 1))
     if tgt is not None:
         nt = _uid('afn')
@@ -431,6 +481,35 @@ def build_annex_focus(cx, helpers, new_ids):
                                                ('sl', b.const('i32', k + 1)), ('tgt', tgt), ('lt', ltime)])
         fb.op('JAlways', offset='choose')
         fb.label(nk)
+    # Drop an existing focus on an unaffordable inflated non-special neutral whenever a non-inflated candidate exists
+    fb.op('JNull', reg=oent, offset='keep_ok')
+    oinf = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=oinf, fun=build_neut_infl_unaff(cx), arg0=1, arg1=oent, arg2=au)
+    fb.op('JFalse', cond=oinf, offset='keep_ok')
+    ki_c = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=ki_c, src=b.const('i32', 0))
+    ke_c = fb.reg(cx.t('ent.Entity'))
+    ksc_c = fb.reg(cx.t('f64'))
+    b.loop_head('keep_cl')
+    fb.op('JSGte', a=ki_c, b=n, offset='keep_ok')
+    ks_c = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, ki_c), 'ent.Structure')
+    fb.op('Incr', dst=ki_c)
+    fb.op('JNull', reg=ks_c, offset='keep_cl')
+    fb.op('Mov', dst=ke_c, src=ks_c)
+    ksv_c = b.call('haxe.ds.ObjectMap.get', 3, fb.dyn(ke_c))
+    fb.op('JNull', reg=ksv_c, offset='keep_cl')
+    fb.op('SafeCast', dst=ksc_c, src=ksv_c)
+    fb.op('JSLte', a=ksc_c, b=b.const('f64', 0), offset='keep_cl')
+    for _s, _u, lt_k in slots:
+        fb.op('JEq', a=b.cast(fb.get(ke_c, '__uid'), 'i32'), b=lt_k, offset='keep_cl')
+    kinf = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=kinf, fun=build_neut_infl_unaff(cx), arg0=1, arg1=ke_c, arg2=au)
+    fb.op('JTrue', cond=kinf, offset='keep_cl')
+    b.call('haxe.ds.ObjectMap.remove', fxm, fb.dyn(1))
+    _log_ev(fb, b, cx, helpers, 'afocus', [('f', fb.get(1, 'kind')), ('st', 'drop'), ('why', 'cost'),
+                                           ('tgt', tgt), ('sc', found)])
+    fb.op('JAlways', offset='choose')
+    fb.label('keep_ok')
     route_objective(fb, b, cx, 1, 'end')   # objective gone: no refresh, the record lapses
     b.put(fx, 'exp', _plus(fb, b, cx, now, AFOC_TTL))
     # a focus chosen by vanilla's score (sl 0) gives way to a counted village that has appeared since: choose looks
@@ -460,8 +539,40 @@ def build_annex_focus(cx, helpers, new_ids):
     fb.op('Mov', dst=cnt, src=b.const('f64', 0))
     fb.op('Mov', dst=bs, src=b.const('f64', 0))
     _scan(fb, b, cx, 3, n, 'afc', 'afc_d', None, cnt, found, best, bs, late=[lu for _s, _u, lu in slots],
-          spec_only=spec_only, fac=1, au=au)
+          spec_only=spec_only, fac=1, au=au, skip_infl=True)
     fb.label('afc_d')
+    fb.op('JNotNull', reg=best, offset='afc_ok')
+    fb.op('JTrue', cond=spec_only, offset='afc_ok')
+    # Fallback when every valid candidate is an unaffordable inflated neutral: pick the cheapest (ties by score)
+    # so `afocus` never deadlocks.
+    fi_c = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=fi_c, src=b.const('i32', 0))
+    fe_c = fb.reg(cx.t('ent.Entity'))
+    fsc_c = fb.reg(cx.t('f64'))
+    fcost_b = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=fcost_b, src=b.const('f64', 1e9))
+    b.loop_head('afc_fb')
+    fb.op('JSGte', a=fi_c, b=n, offset='afc_ok')
+    fs_c = b.cast(b.call('hl.types.ArrayObj.getDyn', 0, fi_c), 'ent.Structure')
+    fb.op('Incr', dst=fi_c)
+    fb.op('JNull', reg=fs_c, offset='afc_fb')
+    fb.op('Mov', dst=fe_c, src=fs_c)
+    fsv_c = b.call('haxe.ds.ObjectMap.get', 3, fb.dyn(fe_c))
+    fb.op('JNull', reg=fsv_c, offset='afc_fb')
+    fb.op('SafeCast', dst=fsc_c, src=fsv_c)
+    fb.op('JSLte', a=fsc_c, b=b.const('f64', 0), offset='afc_fb')
+    for _s, _u, lt_c in slots:
+        fb.op('JEq', a=b.cast(fb.get(fe_c, '__uid'), 'i32'), b=lt_c, offset='afc_fb')
+    fc_c = _annex_cost(fb, b, cx, fs_c, 1)
+    fb.op('JSGt', a=fc_c, b=fcost_b, offset='afc_fb')
+    fb.op('JSLt', a=fc_c, b=fcost_b, offset='afc_fbt')
+    fb.op('JSLte', a=fsc_c, b=bs, offset='afc_fb')
+    fb.label('afc_fbt')
+    fb.op('Mov', dst=fcost_b, src=fc_c)
+    fb.op('Mov', dst=bs, src=fsc_c)
+    fb.op('Mov', dst=best, src=fe_c)
+    fb.op('JAlways', offset='afc_fb')
+    fb.label('afc_ok')
     # a capture the estimate counts (lands before the finish, saves days) is preferred over the best score ONLY when
     # Hegemony is genuinely close (fin <= AFOC_HEG_FIN or own Hegemony >= AFOC_HEG_MIN); never swap off a needed Spice
     # village (nsp < 2, non-SPICE_ANY) onto non-Spice, or off a Corrino 1-hop ring village onto a weak non-1-hop village
@@ -565,6 +676,15 @@ def build_annex_focus(cx, helpers, new_ids):
             fb.op('Call3', dst=sl_sp, fun=build_neut_spec_aff(cx), arg0=1, arg1=hit, arg2=au)
             fb.op('JFalse', cond=sl_sp, offset=nk)
             fb.label(sp_sl)
+            sl_inf = fb.reg(cx.t('bool'))
+            fb.op('Call3', dst=sl_inf, fun=build_neut_infl_unaff(cx), arg0=1, arg1=hit, arg2=au)
+            inf_ok = _uid('afio')
+            fb.op('JFalse', cond=sl_inf, offset=inf_ok)
+            fb.op('JNull', reg=best, offset=inf_ok)
+            b_inf = fb.reg(cx.t('bool'))
+            fb.op('Call3', dst=b_inf, fun=build_neut_infl_unaff(cx), arg0=1, arg1=best, arg2=au)
+            fb.op('JFalse', cond=b_inf, offset=nk)
+            fb.label(inf_ok)
             ok_sl, chk_c1, chk_h1 = _uid('afo'), _uid('af1'), _uid('af2')
             fb.op('JFalse', cond=ref_sp, offset=chk_c1)
             _ent_spice(fb, b, cx, hit, nk)               # never swap off Spice #1/#2 onto a non-Spice village

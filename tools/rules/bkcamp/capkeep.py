@@ -557,11 +557,9 @@ def ff_att_r_gate(fb, b, att, vsm, sbait, ffa, tgt, ld, att_r, skip, ok_lbl):
 
 
 def bait_free_pay(fb, sbait, ffo, ld, pay_lbl):
-    """Allow 0-Authority Liberate fallback for leader villages when `sbait` is active (never for neutral stepping stones)."""
-    u = _uid('bfp')
-    fb.op('JFalse', cond=sbait, offset=u)
-    fb.op('JEq', a=ffo, b=ld, offset=pay_lbl)
-    fb.label(u)
+    """Allow 0-Authority Liberate fallback for leader villages under `sbait` or consensus leader (`orphan.py`)."""
+    from rules.bkcamp.orphan import _emit_bait_free_pay
+    _emit_bait_free_pay(fb, sbait, ffo, ld, pay_lbl)
 
 
 def _untarget_left(fb, b, cx, obj, now, left):

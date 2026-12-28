@@ -58,6 +58,20 @@ def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
     fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.hasOccupierInRange', sg), offset='oo_l')
     # Guard footann: only Annex if neutral, owned by current target `ld`, or within BC_FOOT_NEAR of current `camp_base` `be`.
     fb.op('JNull', reg=own, offset='oo_ann')
+    # During disrupt (PLAN_LEVEL == 1), skip unaffordable Annex on enemy villages and Liberate immediately (0 Authority).
+    lv_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=lv_v, offset='oo_auok')
+    lv_i = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=lv_i, src=lv_v)
+    fb.op('JNotEq', a=lv_i, b=b.const('i32', 1), offset='oo_auok')
+    au_c = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=au_c, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
+    f_ctl = b.field(fac, 'aiController')
+    fb.op('JNull', reg=f_ctl, offset='oo_auc')
+    fb.op('Mov', dst=au_c, src=_annex_authority(fb, b, f_ctl))
+    fb.label('oo_auc')
+    fb.op('JSLt', a=au_c, b=_annex_cost(fb, b, cx, ovs, fac), offset='oo_lib')
+    fb.label('oo_auok')
     fb.op('JEq', a=own, b=ld, offset='oo_ann')
     fb.op('JNull', reg=be, offset='oo_lib')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ove, be), b=b.const('f64', BC_FOOT_NEAR), offset='oo_lib')
@@ -93,6 +107,24 @@ def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
     fb.label('oo_d')
     fb.op('Ret', ret=void)
     return fb.build()
+
+
+def _emit_bait_free_pay(fb, sbait, ffo, ld, pay_lbl):
+    """Allow 0-Authority Liberate fallback for enemy villages owned by `ld` when `sbait` is active OR when `ld`
+    is the consensus leader (`bkl[st] == ld`, preventing Authority-stall loops during `disrupt:1` / `capmode`).
+    Never bypasses Authority cost for neutral stepping stones (`ffo == null`)."""
+    u = _uid('bfp')
+    fb.op('JNull', reg=ffo, offset=u)
+    fb.op('JNotEq', a=ffo, b=ld, offset=u)
+    fb.op('JTrue', cond=sbait, offset=pay_lbl)
+    b = B(fb)
+    cx = fb.cx
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset=u)
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st))
+    fb.op('JNull', reg=lv, offset=u)
+    fb.op('JEq', a=b.cast(lv, 'ent.Faction'), b=ld, offset=pay_lbl)
+    fb.label(u)
 
 
 def _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, orders, new_ids=None, *, void=None):

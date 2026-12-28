@@ -12,6 +12,10 @@ BC_FC_T = 120        # s: the base's defense = the battle forecast's their side 
 BC_D_FRESH = 30      # s: a member's posted defense reading counts this long
 BC_AMP_MIN = 2       # living controllable structure-amplifying units (e.g. Corrino C_Special) needed for burn-stacking credit
 BC_AMP_K = 1.0       # power multiplier for po / pmo (and mo when >= BC_AMP_MIN in muster); 1.0 keeps raw army power authoritative (burn-stacking adds 0 power vs enemy armies Da)
+BC_UNR_ND_GAIN = 30.0  # u: ndland improvement that immediately retries `intervene:2` within Supply Drop range
+BC_UNR_DROP_CD = 180.0  # s: cooldown between drop-range retries when ndland did not improve (prevents 30s oscillation)
+VK_UNR_D = 'vkud'    # faction -> last ndland(fac, be) recorded while `VK_UNR_B` is active
+VK_UNR_DT = 'vkudt'  # faction -> game time of last drop-range retry / initial unreachable stamp
 
 
 # the `mflux` state codes: where an own army stood in the member's M / Pm this pass (0 = not seen before)
@@ -80,22 +84,55 @@ def _partner_loop(fb, b, cx, st, fac, ld, be, t, loop, done):
 
 def emit_press_retry(fb, b, cx, helpers, st, fac, ld, be, t, retry, blocked):
     """After zero reach, check for a possible arrival without claiming armies or publishing a route.
-    The campaign still prices actual available power, defense and muster before dispatch."""
+    Also breaks the `unreachable <-> disrupt:1` logistics catch-22: when `fac` has healthy combat armies and
+    now owns land within Supply Drop range (`ndland(fac, be) <= BC_DROP_MAX_LB + BC_ARR_RING`), allow retrying
+    `intervene:2` immediately on a `ndland` improvement (`>= BC_UNR_ND_GAIN`) or after `BC_UNR_DROP_CD` s so
+    `sdrop` can prep `MSupplyDrop` without oscillating every cooldown tick."""
     u = _uid('vpre')
     x = _partner_loop(fb, b, cx, st, fac, ld, be, t, u + 'p', u + 'own')
     pm = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), x, u + 'p')
     fb.op('JSGt', a=pm, b=b.const('f64', 0), offset=retry)
     fb.op('JAlways', offset=u + 'p')
     fb.label(u + 'own')
+    has_army = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=has_army, value=False)
     arr, n = _my_armies(fb, b, fac, blocked)
-    a = _army_loop(fb, b, arr, n, fb.reg(cx.t('i32')), u + 'a', blocked)
+    a = _army_loop(fb, b, arr, n, fb.reg(cx.t('i32')), u + 'a', u + 'drop')
     fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset=u + 'a')
     _combat_army(fb, b, cx, a, be, u + 'a')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=u + 'a')
+    fb.op('Bool', dst=has_army, value=True)
     ok = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=ok, fun=helpers['press_reach'], arg0=a, arg1=be)
     fb.op('JTrue', cond=ok, offset=retry)
     fb.op('JAlways', offset=u + 'a')
+    fb.label(u + 'drop')
+    fb.op('JFalse', cond=has_army, offset=blocked)
+    if 'ndland' not in helpers:
+        fb.op('JAlways', offset=blocked)
+        return
+    nd = fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=nd, fun=helpers['ndland'], arg0=fac, arg1=be)
+    unrd = _global_map(fb, b, cx, VK_UNR_D)
+    unrdt = _global_map(fb, b, cx, VK_UNR_DT)
+    fb.op('JSGt', a=nd, b=b.const('f64', float(BC_DROP_MAX_LB + BC_ARR_RING)), offset=u + 'far')
+    pdv = b.call('haxe.ds.ObjectMap.get', unrd, fb.dyn(fac))
+    fb.op('JNull', reg=pdv, offset=u + 'cd')
+    prev_d = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=prev_d, src=pdv)
+    fb.op('Sub', dst=prev_d, a=prev_d, b=b.const('f64', BC_UNR_ND_GAIN))
+    fb.op('JSLte', a=nd, b=prev_d, offset=u + 'dok')
+    fb.label(u + 'cd')
+    age = _age(fb, b, cx, unrdt, fac, t, u + 'dok')
+    fb.op('JSLt', a=age, b=b.const('f64', 0), offset=u + 'dok')
+    fb.op('JSLt', a=age, b=b.const('f64', BC_UNR_DROP_CD), offset=blocked)
+    fb.label(u + 'dok')
+    b.call('haxe.ds.ObjectMap.set', unrd, fb.dyn(fac), fb.dyn(nd))
+    b.call('haxe.ds.ObjectMap.set', unrdt, fb.dyn(fac), fb.dyn(t))
+    fb.op('JAlways', offset=retry)
+    fb.label(u + 'far')
+    b.call('haxe.ds.ObjectMap.set', unrd, fb.dyn(fac), fb.dyn(nd))
+    fb.op('JAlways', offset=blocked)
 
 
 def _emit_numbers(c):

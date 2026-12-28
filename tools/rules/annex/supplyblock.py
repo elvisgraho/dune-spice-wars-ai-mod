@@ -40,12 +40,13 @@ def _build_vsup_1hop(cx, land):
     that global map `vsq[army]` holds the fresh priced supply cost for this `(fac, army, tgt)` pair (read by Path 1).
     Fallback when `vsupd` rejects `army` -> `tgt`, always requiring healthy supply (`sup >= 0.70 * ms`):
     1. Opening expansion (`structures.length <= 2`) or neutral village 1-hop from an own zone: pass if `vsq[army] <= 0.85 * sup`.
-    2. 1-hop non-deep-desert village / renegade-base march (`!Zone.isDeepDesert(tz)`, `tgt.isVillage() || tgt.isRenegadeBase()`, and either neutral bordering an
-       own zone OR 1-hop Main Base ring `hp == 1` via `getDistanceToPlayerBase` + `_emit_mb_adj_hops` for Base #1 & #2):
-       when `army` stands inside `tz`, OR in OWN territory directly bordering `tz`, OR in an owned <=1-hop village on the
-       same Main Base ring (`az.owner == fac`, `hp == 1`, `0 <= ahp <= 1`, sharing an active MB neighbor when multi-base),
-       discount own-territory interior distance (`d_out = min(d, max(0, land(fac, tgt) - 85))`) — or use `d` if already
-       inside `tz` — and pass if raw non-owned walk drain `d_out * SUP_WALK <= 0.80 * sup`."""
+    2. 1-hop non-deep-desert village / renegade-base march (`!Zone.isDeepDesert(tz)`, `tgt.isVillage() || tgt.isRenegadeBase()`, and either bordering an
+       own zone `own_nbr` OR 1-hop Main Base ring `hp == 1` via `getDistanceToPlayerBase` + `_emit_mb_adj_hops` for Base #1 & #2):
+       when `army` stands inside `tz`, OR in OWN territory (`az.owner == fac`) that borders `tz` directly (`az_nbr`)
+       or reaches `tz` purely through contiguous own territory (BFS over `owner == fac` neighbor zones, so armies
+       walking across own land resupply along the way while armies in neutral/enemy desert or disconnected own islands
+       still pay full desert supply), discount own-territory interior distance (`d_out = min(d, max(0, land(fac, tgt) - 85))`)
+       — or use `d` if already inside `tz` — and pass if raw non-owned walk drain `d_out * SUP_WALK <= 0.80 * sup`."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
     b = B(fb)
     res = fb.reg(cx.t('bool'))
@@ -136,7 +137,6 @@ def _build_vsup_1hop(cx, land):
     fb.op('Call3', dst=hp, fun=gdb.findex.value, arg0=tz, arg1=0, arg2=gnull)
     _emit_mb_adj_hops(fb, b, cx, 0, tz, hp)
     fb.op('JEq', a=hp, b=b.const('i32', 1), offset='tgt_ok')
-    fb.op('JFalse', cond=is_neut, offset='end')
     fb.op('JFalse', cond=own_nbr, offset='end')
     fb.label('tgt_ok')
     d_out = fb.reg(cx.t('f64'))
@@ -144,34 +144,33 @@ def _build_vsup_1hop(cx, land):
     fb.op('JEq', a=az, b=tz, offset='chk_cost')
     fb.op('JNotEq', a=b.field(az, 'owner'), b=0, offset='end')
     fb.op('JTrue', cond=az_nbr, offset='az_ok')
-    # Also allow armies in an owned <=1-hop zone on the same Main Base ring (e.g. opposite side of Base #2).
-    fb.op('JNotEq', a=hp, b=b.const('i32', 1), offset='end')
-    ahp = fb.reg(cx.t('i32'))
-    fb.op('Call3', dst=ahp, fun=gdb.findex.value, arg0=az, arg1=0, arg2=gnull)
-    _emit_mb_adj_hops(fb, b, cx, 0, az, ahp)
-    fb.op('JSLt', a=ahp, b=b.const('i32', 0), offset='end')
-    fb.op('JSGt', a=ahp, b=b.const('i32', 1), offset='end')
-    mbs2 = b.field(0, 'mainBases')
-    fb.op('JNull', reg=mbs2, offset='az_ok')
-    fb.op('JSLte', a=b.field(mbs2, 'length'), b=b.const('i32', 1), offset='az_ok')
-    aznb = b.field(az, 'neighbors')
-    fb.op('JNull', reg=aznb, offset='end')
-    tznb = b.field(tz, 'neighbors')
-    fb.op('JNull', reg=tznb, offset='end')
-    smi = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=smi, src=b.const('i32', 0))
-    sm_e = fb.reg(cx.t('ent.Entity'))
-    b.loop_head('sm_l')
-    fb.op('JSGte', a=smi, b=b.field(mbs2, 'length'), offset='end')
-    sms = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs2, smi), 'ent.Structure')
-    fb.op('Incr', dst=smi)
-    fb.op('JNull', reg=sms, offset='sm_l')
-    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', sms), offset='sm_l')
-    fb.op('Mov', dst=sm_e, src=sms)
-    smz = b.call('ent.Entity.get_zone', sm_e)
-    fb.op('JNull', reg=smz, offset='sm_l')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', tznb, fb.dyn(smz)), offset='sm_l')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', aznb, fb.dyn(smz)), offset='sm_l')
+    # Army is in an owned zone not directly bordering `tz`: BFS through contiguous own territory
+    # (`owner == fac` neighbor zones) so multi-hop own-land walks resupply along the way, while armies in
+    # disconnected own islands (separated by neutral/enemy desert) remain rejected.
+    q = _new_array(fb, b, cx)
+    b.call('hl.types.ArrayObj.push', q, fb.dyn(az))
+    qi, bi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=qi, src=b.const('i32', 0))
+    fb.op('Mov', dst=bi, src=b.const('i32', 0))
+    b.loop_head('bfs_q')
+    fb.op('JSGte', a=qi, b=b.field(q, 'length'), offset='end')
+    czd = b.call('hl.types.ArrayObj.getDyn', q, qi)
+    fb.op('Incr', dst=qi)
+    cz = b.as_a(czd, 'ent.Zone', 'bfs_q')
+    cnb = b.field(cz, 'neighbors')
+    fb.op('JNull', reg=cnb, offset='bfs_q')
+    fb.op('Mov', dst=bi, src=b.const('i32', 0))
+    b.loop_head('bfs_n')
+    fb.op('JSGte', a=bi, b=b.field(cnb, 'length'), offset='bfs_q')
+    nzd2 = b.call('hl.types.ArrayObj.getDyn', cnb, bi)
+    fb.op('Incr', dst=bi)
+    fb.op('JNull', reg=nzd2, offset='bfs_n')
+    nz2 = b.as_a(nzd2, 'ent.Zone', 'bfs_n')
+    fb.op('JEq', a=nz2, b=tz, offset='az_ok')
+    fb.op('JNotEq', a=b.field(nz2, 'owner'), b=0, offset='bfs_n')
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', q, fb.dyn(nz2)), offset='bfs_n')
+    b.call('hl.types.ArrayObj.push', q, fb.dyn(nz2))
+    fb.op('JAlways', offset='bfs_n')
     fb.label('az_ok')
     l2 = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=l2, fun=land, arg0=0, arg1=2)

@@ -81,6 +81,7 @@ WFREE_T = 5  # game s: one `wfree` row per army this often
 WORM_SUP_CRIT = 0.35  # supply share below which a losing-supply army is not worm-locked to starve
 WORM_NEUT_CUT_B = 0.20  # lower `_remnant_cut` balance floor for healthy neutral village sieges (no enemy threat)
 WORM_NEUT_HP = 0.65  # minimum mean lifeRatio of remaining units on a neutral village siege to skip `wcut`
+WORM_LINGER_T = 12.0  # s: post-wsafe rock linger hold so bkcamp does not yank a unit straight back onto an active worm
 
 
 def _worm_starving(fb, b, cx, a_ent, yes, *, campaign_time=None):
@@ -464,6 +465,7 @@ def _episode_close(fb, b, cx, helpers, fac, a, wepi, t):
     fb.op('SafeCast', dst=oid2, src=fb.get(o2, '__uid'))
     fb.label(nord)
     b.call('haxe.ds.ObjectMap.remove', wepi, fb.dyn(a))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'wsafe'), fb.dyn(a), fb.dyn(t))
     _log_ev(fb, b, cx, helpers, 'wsafe', [('f', fb.get(fac, 'kind')), ('a', a), ('dt', dt), ('n', n), ('pl', pl0),
                                           ('sd', sd), ('ord0', oid), ('ord1', oid2)])
     fb.label(none)
@@ -1207,8 +1209,18 @@ def build_wormheld(cx, rally=True, zone=True):
     fb.label('w_chk')
     # Active worm-escape episode still on sand: keep held even if isWormTarget flickers or worm briefly submerges
     # (bounded by WORM_HOLD, no-worm zone, and _worm_starving checks above).
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wepi'), fb.dyn(0)), offset='w_chk2')
-    fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', 0), offset='w_chk2')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wepi'), fb.dyn(0)), offset='w_chk_s')
+    fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', 0), offset='w_chk_s')
+    fb.op('Bool', dst=ok, value=True)
+    fb.op('JAlways', offset='end')
+    fb.label('w_chk_s')
+    # Post-wsafe rock linger hold so bkcamp does not yank a fleeing unit straight back onto an active worm.
+    wsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wsafe'), fb.dyn(0))
+    fb.op('JNull', reg=wsv, offset='w_chk2')
+    fb.op('SafeCast', dst=q, src=wsv)
+    fb.op('Sub', dst=q, a=b.field(st, 'time'), b=q)
+    fb.op('JSLt', a=q, b=b.const('f64', 0), offset='w_chk2')
+    fb.op('JSGte', a=q, b=b.const('f64', WORM_LINGER_T), offset='w_chk2')
     fb.op('Bool', dst=ok, value=True)
     fb.op('JAlways', offset='end')
     fb.label('w_chk2')
