@@ -56,22 +56,46 @@ def emit_post_vote_jump(fb, b, cng, want, obj, cap_lbl, trim_lbl):
     fb.op('JAlways', offset=trim_lbl)
 
 
+CN_WAR_CAP_SHARE = 0.85  # cap share ceiling when combining CN_RESERVE + WAR_RESERVE
+
+
 def inf_reserve(fb, b, cx, fac, dst, objective=True):
-    """f64 register `dst` = the Influence faction `fac` must keep for its council objective (CN_RESERVE) or for the war
-    on the leader its plan names (WAR_RESERVE) or for the pact on the attacker of its besieged main base (BREAK_RESERVE, the
-    largest of the three), 0 when it has none. The one reader other Influence
-    spenders call: they add it to their own floor (docs/AI-POLICY.md council, war chest)."""
-    fb.op('Mov', dst=dst, src=b.const('f64', 0))
+    """f64 register `dst` = the Influence faction `fac` must keep for its council objective (CN_RESERVE), the war on
+    the leader its plan names (WAR_RESERVE), and the pact on the attacker of its besieged main base (BREAK_RESERVE),
+    0 when it has none. When both CN_RESERVE > 0 and WAR_RESERVE > 0 (and `objective=True`), combines them additively
+    as `min(CN_RESERVE + WAR_RESERVE, CN_WAR_CAP_SHARE * inf_cap)` (falling back to `max` when `inf_cap <= 0`), then
+    keeps BREAK_RESERVE in the outer `max`. The one reader other Influence spenders call."""
+    zf = b.const('f64', 0)
+    fb.op('Mov', dst=dst, src=zf)
     done = _uid('cnrs')
     if objective:  # False: the chests alone (the objective's reserve has no use this council)
         _map_val(fb, b, cx, _global_map(fb, b, cx, CN_RESERVE), fac, done, dst=dst)
     fb.label(done)
-    # the war chest (WAR_RESERVE): the quote of the war on the leader our plan names, until it is declared. The larger of
-    # the two holds: the same stock pays for either.
+    # the war chest (WAR_RESERVE): the quote of the war on the leader our plan names, until it is declared.
+    # When both CN_RESERVE > 0 and WAR_RESERVE > 0, reserve min(CN_RESERVE + WAR_RESERVE, 0.85 * inf_cap) so council
+    # votes preserve the war-declaration chest (falling back to max if inf_cap <= 0 or either reserve is 0).
     war, wdone = fb.reg(cx.t('f64')), _uid('cnrw')
     _map_val(fb, b, cx, _global_map(fb, b, cx, WAR_RESERVE), fac, wdone, dst=war)
-    fb.op('JSLte', a=war, b=dst, offset=wdone)
-    fb.op('Mov', dst=dst, src=war)
+    if objective:
+        wmax = _uid('cnwm')
+        fb.op('JSLte', a=war, b=zf, offset=wdone)
+        fb.op('JSLte', a=dst, b=zf, offset=wmax)
+        mxi = b.call('ent.Faction.getMaxResStock', fac, fb.string('Influence'))
+        fb.op('JNull', reg=mxi, offset=wmax)
+        cap = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=cap, src=mxi)
+        fb.op('JSLte', a=cap, b=zf, offset=wmax)
+        fb.op('Mul', dst=cap, a=cap, b=_ratio(fb, b, CN_WAR_CAP_SHARE))
+        fb.op('Add', dst=dst, a=dst, b=war)
+        fb.op('JSLte', a=dst, b=cap, offset=wdone)
+        fb.op('Mov', dst=dst, src=cap)
+        fb.op('JAlways', offset=wdone)
+        fb.label(wmax)
+        fb.op('JSLte', a=war, b=dst, offset=wdone)
+        fb.op('Mov', dst=dst, src=war)
+    else:
+        fb.op('JSLte', a=war, b=dst, offset=wdone)
+        fb.op('Mov', dst=dst, src=war)
     fb.label(wdone)
     # the break chest (BREAK_RESERVE): a besieged main base keeps the price of the pact on its cheapest attacker (rules/peace.py)
     brk, bdone = fb.reg(cx.t('f64')), _uid('cnrb')

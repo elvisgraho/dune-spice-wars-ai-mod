@@ -18,6 +18,8 @@ PIV_NONE, PIV_CONCEAL, PIV_STRIKE = 0, 1, 2
 TRUST_TRUCE, TRUST_PACT, TRUST_CONSOL, TRUST_PARTNER = 0, 1, 2, 3
 COOP_ETA_D, COOP_LEAD_ETA_D, COOP_LEAD_GAP_D, COOP_CH_MAX, COOP_SC_MIN, COOP_BRK_TTL = 75.0, 45.0, 20.0, 0.25, -15.0, 300.0
 PIV_ETA_D, PIV_MIN_ARMIES, PIV_FPOW_K, PIV_BASE_HP, PIV_STAND_MIN = 75.0, 4, 1.45, 0.35, 280.0
+RWA_GRACE_T = 120.0  # s: fresh areAtWar grace window so newly declared allies aren't immediately rejected
+BSTG_MIN_N, BSTG_PW_K, BSTG_R = 3, 0.35, 300.0  # border-staging warning: >=3 visible combat armies (>=35% my_pw) within 300u
 CR, HRES = 'logic.state.CouncilResolution.', '$HResolutions.'
 
 
@@ -308,6 +310,215 @@ def build_war_active(cx):
         fb.op('JSGt', a=age, b=b.const('f64', REP_WACT_TTL), offset='end')
         fb.op('Bool', dst=res, value=True)
     return _cached_fn(cx, '_rep_war_active_fid', ['ent.Faction', 'ent.Faction'], 'bool', body, init=False)
+
+
+def build_real_war_ally(cx, new_ids=None):
+    """aimod_real_war_ally(fac, peer) -> bool (100% FoW-safe, cached on `cx.__dict__['_rep_rwa_fid']`):
+    True when `peer` is publicly at war with `bkl` / `_bk_target(fac)` AND has fresh observable war activity:
+    1) `rep_wact[peer][thr]` fresh within `REP_WACT_TTL` (120s), OR
+    2) `areAtWar` is fresh `< RWA_GRACE_T` (120s) grace window (`lastDeclareWarTime`), OR
+    3) `peer` is publicly sieging `thr`'s structures OR fog-visibly (`Entity.isVisibleForFaction`) fighting/occupying
+       against `thr` (armies or structures)."""
+    wact_fn = build_war_active(cx)
+    def body(fb, b, res, st):
+        i32, f64 = cx.t('i32'), cx.t('f64')
+        fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', 1), offset='end')
+        thr = fb.reg(cx.t('ent.Faction'))
+        _mget_fac(fb, b, _global_map(fb, b, cx, 'bkl'), st, thr)
+        fb.op('Mov', dst=thr, src=_bk_target(fb, b, cx, 0, 'ht'))
+        fb.label('ht')
+        fb.op('JNull', reg=thr, offset='end')
+        fb.op('JEq', a=thr, b=0, offset='end')
+        fb.op('JEq', a=thr, b=1, offset='end')
+        fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 1, thr), offset='end')
+        wa = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=wa, fun=wact_fn, arg0=1, arg1=thr)
+        fb.op('JTrue', cond=wa, offset='yes')
+        # Fresh war declaration grace window (< 120s) so newly declared allies aren't rejected before first contact
+        rd = b.call('logic.state.State.getRelationshipData', st, 1, thr)
+        fb.op('JNull', reg=rd, offset='chk_sg')
+        wt = b.field(rd, 'lastDeclareWarTime')
+        fb.op('JNull', reg=wt, offset='chk_sg')
+        wage = fb.reg(f64)
+        fb.op('Sub', dst=wage, a=b.field(st, 'time'), b=b.cast(wt, 'f64'))
+        fb.op('JSLt', a=wage, b=b.const('f64', 0), offset='chk_sg')
+        fb.op('JSLt', a=wage, b=b.const('f64', RWA_GRACE_T), offset='yes')
+        # Public siege on `thr`'s living structures by `peer`
+        fb.label('chk_sg')
+        tst = b.cast(fb.get(thr, 'structures', 'array'), 'hl.types.ArrayObj')
+        fb.op('JNull', reg=tst, offset='chk_pa')
+        si = fb.reg(i32)
+        sf = fb.reg(cx.t('ent.Faction'))
+        se = fb.reg(cx.t('ent.Entity'))
+        _arr_begin(fb, b, cx, tst, si, 'slp', 'chk_pa')
+        s = b.as_a(b.call('hl.types.ArrayObj.getDyn', tst, si), 'ent.Structure', 'snx')
+        fb.op('Mov', dst=se, src=s)
+        fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset='snx')
+        _siege_fac(fb, b, s, sf)
+        fb.op('JEq', a=sf, b=1, offset='yes')
+        _fl_end(fb, si, 'slp', 'snx')
+        # Fog-visible combat armies of `peer` fighting/occupying `thr`
+        fb.label('chk_pa')
+        ai = fb.reg(i32)
+        ae = fb.reg(cx.t('ent.Entity'))
+        parr, plen = _my_armies(fb, b, 1, 'chk_ta')
+        pa = _army_loop(fb, b, parr, plen, ai, 'plp', 'chk_ta')
+        fb.op('JNotNull', reg=b.field(pa, 'harvestComponent'), offset='plp')
+        fb.op('Mov', dst=ae, src=pa)
+        fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ae, 0), offset='plp')
+        pocc = b.field(pa, 'occupiedStructure')
+        fb.op('JNull', reg=pocc, offset='pft')
+        fb.op('Mov', dst=se, src=pocc)
+        fb.op('JEq', a=b.call('ent.Entity.get_owner', se), b=thr, offset='yes')
+        fb.label('pft')
+        ft = b.call('ent.Entity.getFightingTarget', ae)
+        fb.op('JNull', reg=ft, offset='pfz')
+        fb.op('JEq', a=b.call('ent.Entity.get_owner', ft), b=thr, offset='yes')
+        fb.label('pfz')
+        fb.op('JFalse', cond=b.call('ent.Entity.isFighting', ae), offset='plp')
+        pz = b.call('ent.Entity.get_zone', ae)
+        fb.op('JNull', reg=pz, offset='plp')
+        fb.op('JEq', a=b.field(pz, 'owner'), b=thr, offset='yes')
+        fb.op('JAlways', offset='plp')
+        # Fog-visible combat armies of `thr` fighting/occupying `peer`
+        fb.label('chk_ta')
+        tarr, tlen = _my_armies(fb, b, thr, 'end')
+        ta = _army_loop(fb, b, tarr, tlen, ai, 'tlp', 'end')
+        fb.op('JNotNull', reg=b.field(ta, 'harvestComponent'), offset='tlp')
+        fb.op('Mov', dst=ae, src=ta)
+        fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ae, 0), offset='tlp')
+        tocc = b.field(ta, 'occupiedStructure')
+        fb.op('JNull', reg=tocc, offset='tft')
+        fb.op('Mov', dst=se, src=tocc)
+        fb.op('JEq', a=b.call('ent.Entity.get_owner', se), b=1, offset='yes')
+        fb.label('tft')
+        ft2 = b.call('ent.Entity.getFightingTarget', ae)
+        fb.op('JNull', reg=ft2, offset='tfz')
+        fb.op('JEq', a=b.call('ent.Entity.get_owner', ft2), b=1, offset='yes')
+        fb.label('tfz')
+        fb.op('JFalse', cond=b.call('ent.Entity.isFighting', ae), offset='tlp')
+        tz = b.call('ent.Entity.get_zone', ae)
+        fb.op('JNull', reg=tz, offset='tlp')
+        fb.op('JEq', a=b.field(tz, 'owner'), b=1, offset='yes')
+        fb.op('JAlways', offset='tlp')
+        fb.label('yes')
+        fb.op('Bool', dst=res, value=True)
+    fid = _cached_fn(cx, '_rep_rwa_fid', ['ent.Faction', 'ent.Faction'], 'bool', body, init=False)
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def build_border_staged(cx, new_ids=None):
+    """aimod_border_staged(fac, peer) -> bool (100% FoW-safe, cached on `cx.__dict__['_rep_bstg_fid']`):
+    Scans fog-visible (`Entity.isVisibleForFaction`) combat armies of `peer` (works for both peace/truce and at-war
+    peers). Returns True when `peer` has `>= BSTG_MIN_N` (3) visible combat armies totaling `>= BSTG_PW_K` (0.35) of
+    `fac`'s own combat power parked within `BSTG_R` (300u) of `fac`'s owned territory structures while NOT fighting,
+    occupying, or positioned near any third faction that `peer` is at war with."""
+    h = getattr(cx, 'helpers', None) or {}
+    pw_fn, fpow_fn = h.get('pw'), h.get('fpow')
+    def body(fb, b, res, st):
+        i32, f64 = cx.t('i32'), cx.t('f64')
+        fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', 1), offset='end')
+        msts = b.cast(fb.get(0, 'structures', 'array'), 'hl.types.ArrayObj')
+        fb.op('JNull', reg=msts, offset='end')
+        parr, plen = _my_armies(fb, b, 1, 'end')
+        facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+        ai, si, fi_, tsi, tai, cnt = (fb.reg(i32) for _ in range(6))
+        spw, apw, my_pw, req = (fb.reg(f64) for _ in range(4))
+        ae, mse, tse, tae = (fb.reg(cx.t('ent.Entity')) for _ in range(4))
+        au = fb.reg(cx.t('ent.Unit'))
+        tf = fb.reg(cx.t('ent.Faction'))
+        fb.op('Mov', dst=cnt, src=b.const('i32', 0))
+        fb.op('Mov', dst=spw, src=b.const('f64', 0))
+        pa = _army_loop(fb, b, parr, plen, ai, 'plp', 'pdn')
+        fb.op('JNotNull', reg=b.field(pa, 'harvestComponent'), offset='plp')
+        fb.op('Mov', dst=ae, src=pa)
+        fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ae, 0), offset='plp')
+        # Must be within BSTG_R (300u) of a living owned-territory structure of `fac` (excludes covert cells/HQs)
+        _arr_begin(fb, b, cx, msts, si, 'msl', 'plp')
+        ms = b.as_a(b.call('hl.types.ArrayObj.getDyn', msts, si), 'ent.Structure', 'msnx')
+        fb.op('Mov', dst=mse, src=ms)
+        fb.op('JTrue', cond=b.call('ent.Entity.isDead', mse), offset='msnx')
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', mse), b=0, offset='msnx')
+        mz = b.call('ent.Entity.get_zone', mse)
+        fb.op('JNull', reg=mz, offset='msnx')
+        fb.op('JNotEq', a=b.field(mz, 'owner'), b=0, offset='msnx')
+        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ae, mse), b=b.const('f64', BSTG_R), offset='near_ok')
+        _fl_end(fb, si, 'msl', 'msnx')
+        fb.label('near_ok')
+        # Exclude armies actively fighting or occupying a non-`fac` target (third faction, neutrals, raiders)
+        ft = b.call('ent.Entity.getFightingTarget', ae)
+        fb.op('JNull', reg=ft, offset='chk_occ')
+        fto = b.call('ent.Entity.get_owner', ft)
+        fb.op('JNull', reg=fto, offset='plp')
+        fb.op('JNotEq', a=fto, b=0, offset='plp')
+        fb.label('chk_occ')
+        pocc = b.field(pa, 'occupiedStructure')
+        fb.op('JNull', reg=pocc, offset='chk_3rd')
+        fb.op('Mov', dst=tse, src=pocc)
+        poo = b.call('ent.Entity.get_owner', tse)
+        fb.op('JNull', reg=poo, offset='plp')
+        fb.op('JNotEq', a=poo, b=0, offset='plp')
+        # Exclude armies standing in or within BSTG_R (300u) of a 3rd faction's structures/visible armies that `peer` fights
+        fb.label('chk_3rd')
+        fb.op('JNull', reg=facs, offset='count_it')
+        pz = b.call('ent.Entity.get_zone', ae)
+        _fl_begin(fb, b, cx, facs, fi_, tf, 'tfl', 'count_it', 'tfn', skips=(0, 1))
+        fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 1, tf), offset='tfn')
+        fb.op('JNull', reg=pz, offset='tf_st')
+        fb.op('JEq', a=b.field(pz, 'owner'), b=tf, offset='plp')
+        fb.label('tf_st')
+        tsts = b.cast(fb.get(tf, 'structures', 'array'), 'hl.types.ArrayObj')
+        fb.op('JNull', reg=tsts, offset='tf_ar')
+        _arr_begin(fb, b, cx, tsts, tsi, 'tsl', 'tf_ar')
+        ts = b.as_a(b.call('hl.types.ArrayObj.getDyn', tsts, tsi), 'ent.Structure', 'tsnx')
+        fb.op('Mov', dst=tse, src=ts)
+        fb.op('JTrue', cond=b.call('ent.Entity.isDead', tse), offset='tsnx')
+        tsz = b.call('ent.Entity.get_zone', tse)
+        fb.op('JNull', reg=tsz, offset='tsnx')
+        fb.op('JNotEq', a=b.field(tsz, 'owner'), b=tf, offset='tsnx')
+        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ae, tse), b=b.const('f64', BSTG_R), offset='plp')
+        _fl_end(fb, tsi, 'tsl', 'tsnx')
+        fb.label('tf_ar')
+        tarr, tlen = _my_armies(fb, b, tf, 'tfn')
+        ta = _army_loop(fb, b, tarr, tlen, tai, 'tal', 'tfn')
+        fb.op('JNotNull', reg=b.field(ta, 'harvestComponent'), offset='tal')
+        fb.op('Mov', dst=tae, src=ta)
+        fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', tae, 0), offset='tal')
+        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ae, tae), b=b.const('f64', BSTG_R), offset='plp')
+        fb.op('JAlways', offset='tal')
+        _fl_end(fb, fi_, 'tfl', 'tfn')
+        fb.label('count_it')
+        fb.op('Incr', dst=cnt)
+        fb.op('Mov', dst=au, src=pa)
+        if pw_fn is not None:
+            fb.op('Call1', dst=apw, fun=pw_fn, arg0=au)
+        else:
+            fb.op('Mov', dst=apw, src=b.call('$HPowerScore.singlePowerScore', b.call('$HCombatStats.unitCombatStats', au)))
+        fb.op('Add', dst=spw, a=spw, b=apw)
+        fb.op('JAlways', offset='plp')
+        fb.label('pdn')
+        fb.op('JSLt', a=cnt, b=b.const('i32', BSTG_MIN_N), offset='end')
+        if fpow_fn is not None:
+            fb.op('Call2', dst=my_pw, fun=fpow_fn, arg0=0, arg1=0)
+        else:
+            fb.op('Mov', dst=my_pw, src=b.const('f64', 0))
+            marr, mlen = _my_armies(fb, b, 0, 'pw_dn')
+            ma = _army_loop(fb, b, marr, mlen, ai, 'mal', 'pw_dn')
+            fb.op('JNotNull', reg=b.field(ma, 'harvestComponent'), offset='mal')
+            fb.op('Mov', dst=au, src=ma)
+            fb.op('Mov', dst=apw, src=b.call('$HPowerScore.singlePowerScore', b.call('$HCombatStats.unitCombatStats', au)))
+            fb.op('Add', dst=my_pw, a=my_pw, b=apw)
+            fb.op('JAlways', offset='mal')
+            fb.label('pw_dn')
+        fb.op('Mul', dst=req, a=my_pw, b=_ratio(fb, b, BSTG_PW_K))
+        fb.op('JSLt', a=spw, b=req, offset='end')
+        fb.op('Bool', dst=res, value=True)
+    fid = _cached_fn(cx, '_rep_bstg_fid', ['ent.Faction', 'ent.Faction'], 'bool', body, init=False)
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
 
 
 def build_coop_ally(cx):

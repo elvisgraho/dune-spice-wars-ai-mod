@@ -42,6 +42,33 @@ VT2_SPARE_MIN = 3                    # min living combat armies with fresh SPARE
 VT2_ALLY_RATIO = 0.5                 # do not promote active war ally c2 to V_TGT2 when tdl < c2_eta * 0.5
 VT2_ALLY_TDL_MAX = 15.0              # ... or when tdl <= 15d and c2_eta > 25d (let ally keep fighting #1 threat)
 VT2_ALLY_C2_MIN = 25.0
+VT2_CRISIS_ETA = 15.0                # days: imminent finish crisis bypasses front_budget admission on V_TGT2
+
+
+def _emit_vt2_budget_ok(fb, b, cx, helpers, st, fac, cand, bkd, v2_ec, v2_chf, ok_lbl, deny_lbl,
+                        *, fb_r, fb_eta, cand_eta=None):
+    """Gate non-at-war `V_TGT2` admission through `helpers['front_budget'](fac, cand, FC_URG_SEC)` (unless already at
+    war with `fac` OR `cand`'s finish ETA <= `VT2_CRISIS_ETA` 15d) to prevent zombie `ST_LEADER` diplomacy blocks."""
+    if not helpers or 'front_budget' not in helpers:
+        fb.op('JAlways', offset=ok_lbl)
+        return
+    from rules.frontcap import FC_URG_SEC
+    u = _uid('vtb')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, cand), offset=ok_lbl)
+    if cand_eta is not None:
+        fb.op('JSLte', a=cand_eta, b=b.const('f64', VT2_CRISIS_ETA), offset=ok_lbl)
+    else:
+        fb.op('Mov', dst=fb_eta, src=b.const('f64', ETA_MAX))
+        _map_val(fb, b, cx, bkd, cand, u + 'ch', dst=fb_eta)
+        fb.op('JSLte', a=fb_eta, b=b.const('f64', VT2_CRISIS_ETA), offset=ok_lbl)
+        fb.label(u + 'ch')
+        fb.op('JEq', a=v2_ec, b=b.const('i32', 0), offset=u + 'fb')
+        _map_val(fb, b, cx, v2_chf, cand, u + 'fb', dst=fb_eta)
+        fb.op('JSLte', a=fb_eta, b=b.const('f64', VT2_CRISIS_ETA), offset=ok_lbl)
+        fb.label(u + 'fb')
+    fb.op('Call3', dst=fb_r, fun=helpers['front_budget'], arg0=fac, arg1=cand, arg2=b.const('i32', FC_URG_SEC))
+    fb.op('JSLte', a=fb_r, b=b.const('i32', 0), offset=deny_lbl)
+    fb.op('JAlways', offset=ok_lbl)
 
 
 def _emit_ally_defer(fb, b, cx, tdl, c2_eta, defer_lbl, lvl=None):
@@ -400,6 +427,7 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
     c_vch, c_vchh = _ratio(fb, b, VT2_RIVAL_CHOAM), _ratio(fb, b, VT2_RIVAL_CH_HI)
     c2 = fb.reg(cx.t('ent.Faction'))
     h2a, h2b = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    v2_fbr, v2_fbe = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
     for mp_ in ('bkl', bks.RIVAL):
         nx_ = _uid('vt2n')
         fb.op('Mov', dst=c2, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mp_), sk), 'ent.Faction'))
@@ -476,6 +504,12 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
             fb.label(ok_)
         else:
             fb.op('Mov', dst=t2r, src=fb.string('lead'))
+        cm_, bd_ = _uid('vt2m'), _uid('vt2b')
+        _emit_vt2_budget_ok(fb, b, cx, helpers, st, fac, c2, bkd, v2_ec, v2_chf, cm_, bd_, fb_r=v2_fbr, fb_eta=v2_fbe)
+        fb.label(bd_)
+        fb.op('Mov', dst=t2r, src=fb.string('budget'))
+        fb.op('JAlways', offset=nx_)
+        fb.label(cm_)
         fb.op('Mov', dst=nt2, src=c2)
         b.call('haxe.ds.ObjectMap.set', vt2, fd, fb.dyn(c2))
         fb.op('JAlways', offset=u + 'd')
@@ -542,6 +576,12 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
     fb.op('Mov', dst=t2r, src=fb.string('defer'))
     fb.op('JAlways', offset=u + 'd')
     fb.label(u + 'fgo')
+    _emit_vt2_budget_ok(fb, b, cx, helpers, st, fac, v2_bst, bkd, v2_ec, v2_chf, u + 'fcm', u + 'fbd',
+                        fb_r=v2_fbr, fb_eta=v2_fbe, cand_eta=v2_bd)
+    fb.label(u + 'fbd')
+    fb.op('Mov', dst=t2r, src=fb.string('budget'))
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'fcm')
     fb.op('Mov', dst=t2r, src=fb.string('contend'))
     fb.op('Mov', dst=nt2, src=v2_bst)
     b.call('haxe.ds.ObjectMap.set', vt2, fd, fb.dyn(v2_bst))

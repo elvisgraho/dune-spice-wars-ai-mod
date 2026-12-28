@@ -25,6 +25,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.councilobj import _pair_map
 from rules.game_data import const_index
 from rules.opsbrain.designate import KIT_DUE_T
+from rules.supply import build_nodrain_dist
 from rules.vgate import vanilla_gate_path
 
 ASN_VAL_T = 'asnvt'    # faction -> f64 game time when checkAssassinationTarget / asnrace last validated an idle target
@@ -80,7 +81,10 @@ ASN_CHOAM_LEAD_SH = 0.28    # lowered CHOAM-ETA admission for consensus leader (
 ASN_CHOAM_NEAR_SH = 0.40    # ... or >= 40% shares when CHOAM ETA is truly imminent (<= ASN_CHOAM_NEAR_D days)
 ASN_CHOAM_NEAR_D = 15.0     # days: imminent CHOAM finish window paired with ASN_CHOAM_NEAR_SH
 ASN_SOL_MIN = 1400.0        # min Solari stock to purchase a fresh `Assassination` (unless imminent <= ASN_SOL_DESP_D)
+ASN_SOL_MIN_UNR = 900.0     # relaxed min Solari stock when primary `bkl` is deep-desert unreachable in Phase 0
 ASN_SOL_FREE_MIN = 1200.0   # min unreserved Solari (`sol - sres`) to purchase a fresh `Assassination` (protects Base #2 / builds)
+ASN_SOL_FREE_MIN_UNR = 700.0  # relaxed min unreserved Solari (`sol - sres`) under deep-desert unreachable pivot
+ASN_UNR_DIST = 450.0        # units: `aimod_nodrain_dist(fac, bkl_base) > 450` in Phase 0 triggers deep-desert pivot
 ASN_SOL_NET_MIN = 15.0      # min Solari net/day to purchase a fresh `Assassination` (unless imminent <= ASN_SOL_DESP_D)
 ASN_SOL_DESP_D = 25.0       # days: imminent win threat waiving Solari sustainability guard (desperation justified)
 ASN_CHOAM_VETO_SH = 0.28    # living rival CHOAM share blocking new non-leader Assassinations (anti-self-own)
@@ -511,11 +515,53 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.op('JSGt', a=need, b=eta, offset='end')
     # Solari sustainability guard: launching a fresh Assassination costs 1000 Solari + upkeep; require healthy Solari
     # stock, unreserved cash (`sol - sres`), & net income unless target is an imminent <= 25d win threat (desperation).
+    # Deep-desert unreachable pivot: when targeting an unreachable primary `bkl` (`VK_UNR_B[fac] == bkl_base`, OR
+    # `aimod_nodrain_dist(fac, bkl_base) > 450.0` while `PHASE[bkl_base] == 0`), relax `ASN_SOL_MIN` to 900 and
+    # `sol - sres` floor to 700 so the AI pivots earlier when cross-map base-kill is stalled in Phase 0.
     fb.label('chk_sol')
     fb.op('JSLte', a=eta, b=b.const('f64', ASN_SOL_DESP_D), offset='ok')
+    sol_min, sfree_min = fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=sol_min, src=b.const('f64', ASN_SOL_MIN))
+    fb.op('Mov', dst=sfree_min, src=b.const('f64', ASN_SOL_FREE_MIN))
+    bkl_f = fb.reg(ft_f)
+    fb.op('Null', dst=bkl_f)
+    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(1))
+    fb.op('JNull', reg=bkl_v, offset='unr_vt')
+    fb.op('Mov', dst=bkl_f, src=b.as_a(bkl_v, 'ent.Faction', 'unr_vt'))
+    fb.op('JNotEq', a=bkl_f, b=0, offset='unr_chk')
+    fb.label('unr_vt')
+    vt_v2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(0))
+    fb.op('JNull', reg=vt_v2, offset='unr_done')
+    fb.op('Mov', dst=bkl_f, src=b.as_a(vt_v2, 'ent.Faction', 'unr_done'))
+    fb.label('unr_chk')
+    fb.op('JNull', reg=bkl_f, offset='unr_done')
+    fb.op('JNotEq', a=bkl_f, b=2, offset='unr_done')
+    bkl_be = bks.camp_base(fb, b, cx, 0, bkl_f, 'unr_done')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', bkl_be), offset='unr_done')
+    from rules.victory import VK_UNR_B
+    unr_bv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VK_UNR_B), fb.dyn(0))
+    fb.op('JNull', reg=unr_bv, offset='unr_ph')
+    fb.op('JEq', a=b.as_a(unr_bv, 'ent.Entity', 'unr_ph'), b=bkl_be, offset='unr_hit')
+    fb.label('unr_ph')
+    unr_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(bkl_be))
+    fb.op('JNull', reg=unr_pv, offset='unr_nd')
+    unr_pi = fb.reg(i32)
+    fb.op('SafeCast', dst=unr_pi, src=unr_pv)
+    fb.op('JNotEq', a=unr_pi, b=zi, offset='unr_done')
+    fb.label('unr_nd')
+    nd_fid = build_nodrain_dist(cx)
+    if new_ids is not None:
+        new_ids.add(nd_fid)
+    nd_d = fb.reg(f64)
+    fb.op('Call2', dst=nd_d, fun=nd_fid, arg0=0, arg1=bkl_be)
+    fb.op('JSLte', a=nd_d, b=b.const('f64', ASN_UNR_DIST), offset='unr_done')
+    fb.label('unr_hit')
+    fb.op('Mov', dst=sol_min, src=b.const('f64', ASN_SOL_MIN_UNR))
+    fb.op('Mov', dst=sfree_min, src=b.const('f64', ASN_SOL_FREE_MIN_UNR))
+    fb.label('unr_done')
     sol, sres, sfree = fb.reg(f64), fb.reg(f64), fb.reg(f64)
     fb.op('Mov', dst=sol, src=b.call('ent.Faction.getResource', 0, b.const('i32', RES_SOLARI)))
-    fb.op('JSLt', a=sol, b=b.const('f64', ASN_SOL_MIN), offset='end')
+    fb.op('JSLt', a=sol, b=sol_min, offset='end')
     fb.op('Mov', dst=sres, src=b.const('f64', 0))
     ctl = b.field(0, 'aiController')
     fb.op('JNull', reg=ctl, offset='sres_ok')
@@ -525,7 +571,7 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
                                      b.const('i32', -1)))
     fb.label('sres_ok')
     fb.op('Sub', dst=sfree, a=sol, b=sres)
-    fb.op('JSLt', a=sfree, b=b.const('f64', ASN_SOL_FREE_MIN), offset='end')
+    fb.op('JSLt', a=sfree, b=sfree_min, offset='end')
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 0, b.const('i32', RES_SOLARI)),
           b=b.const('f64', ASN_SOL_NET_MIN), offset='end')
     fb.label('ok')

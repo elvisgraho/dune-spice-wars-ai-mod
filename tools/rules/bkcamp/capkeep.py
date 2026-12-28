@@ -61,7 +61,8 @@ VS_DESP_OWN_W = 0.15          # Hegemony Emergency Tier 2 global owner_pw floor 
 UNTARGET_IDS = ('FreedforAll', 'Freed', 'Taxed', 'NukeDevastated')  # village traits with attribute Untargetable
 OCCHOLD_LIB_GUARD = 3         # enemy-owned Liberate/Annex: required healthy pinned guard count before rolling surplus on
 OCCHOLD_LOCAL_TH_K = 0.50     # release surplus when threat <= 0.50 * pinned_pw
-OCC_UNCONTESTED_R = 360.0     # threat scan radius for _build_occ_uncontested (catches adjacent-zone stacks at 252-360u)
+OCC_UNCONTESTED_R = 360.0     # min threat scan radius for _build_occ_uncontested (catches adjacent-zone stacks at 252-360u)
+OCC_RELIEF_MAX_R = 600.0      # cap on dynamic incoming-relief scan radius matching occhold's min(rem, SIEGE_INC_T) * CONTEST_SPD
 RESCUE_OCC_MAX = 3            # decaying-occupation rescue: dispatch up to 3 nearest healthy armies
 RESCUE_OCC_R = 280.0          # decaying-occupation rescue: max search radius (map units)
 RESCUE_OCC_LIFE = 0.45        # decaying-occupation rescue: min army life ratio
@@ -178,10 +179,11 @@ def skip_own_siege_order(fb, b, cx, orders, target, ent, be, yes, *, helpers=Non
 
 def _build_occ_uncontested(cx, helpers):
     """aimod_occ_uncontested(fac, s) -> bool: true when `s` (`ent.Structure`) is already occupied by `fac` with a live
-    `occupationAction`, not `contested`, no `hasActiveMilitia()`, and safe to leave to `occhold`:
-    - neutral (`owner == null`) or enemy `Pillage`: `threat(fac, s, OCC_UNCONTESTED_R) <= 0`
+    `occupationAction`, not `contested`, no `hasActiveMilitia()`, and safe to leave to `occhold` using a dynamic
+    mobile-threat scan radius `max(OCC_UNCONTESTED_R, min(min(rem, SIEGE_INC_T) * CONTEST_SPD, OCC_RELIEF_MAX_R))`:
+    - neutral (`owner == null`) or enemy `Pillage`: `threat(fac, s, scan_r) <= 0`
     - enemy-owned `Liberate` or `Annex`: `>= OCCHOLD_LIB_GUARD` (3) healthy in-range occupiers AND hostile threat
-      within `OCC_UNCONTESTED_R` (360u) `<= OCCHOLD_LOCAL_TH_K * pinned_pw` (top-3 healthy occupiers' power)."""
+      within `scan_r` `<= OCCHOLD_LOCAL_TH_K * pinned_pw` (top-3 healthy occupiers' power)."""
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure')], cx.t('bool'))
     b = B(fb)
     fac, s = 0, 1
@@ -197,7 +199,27 @@ def _build_occ_uncontested(cx, helpers):
     fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', sg), offset='end')
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=se, src=s)
-    zero, local, scan_r = b.const('f64', 0), b.const('f64', LOCAL), b.const('f64', OCC_UNCONTESTED_R)
+    zero, local = b.const('f64', 0), b.const('f64', LOCAL)
+    scan_r = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=scan_r, src=b.const('f64', OCC_UNCONTESTED_R))
+    st_u = _state(fb, b, cx)
+    fb.op('JNull', reg=st_u, offset='sr_done')
+    rem, _ = _cap_rem(fb, b, cx, s, b.field(st_u, 'time'), 'sr_done')
+    fb.op('JSLte', a=rem, b=zero, offset='sr_done')
+    rel_r = fb.reg(cx.t('f64'))
+    win = b.const('f64', SIEGE_INC_T)
+    fb.op('Mov', dst=rel_r, src=win)
+    fb.op('JSGte', a=rem, b=win, offset='sr_mul')
+    fb.op('Mov', dst=rel_r, src=rem)
+    fb.label('sr_mul')
+    fb.op('Mul', dst=rel_r, a=rel_r, b=b.const('f64', CONTEST_SPD))
+    cap_r = b.const('f64', OCC_RELIEF_MAX_R)
+    fb.op('JSLte', a=rel_r, b=cap_r, offset='sr_cap')
+    fb.op('Mov', dst=rel_r, src=cap_r)
+    fb.label('sr_cap')
+    fb.op('JSLte', a=rel_r, b=scan_r, offset='sr_done')
+    fb.op('Mov', dst=scan_r, src=rel_r)
+    fb.label('sr_done')
     is_la = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=is_la, value=False)
     vo = b.call('ent.Entity.get_owner', se)
@@ -287,18 +309,32 @@ def _build_occ_uncontested(cx, helpers):
     return fb.build()
 
 
+def get_occ_uncontested_fid(cx, helpers=None, new_ids=None):
+    """Lazily build and cache `_build_occ_uncontested` on `cx.__dict__['_occ_unc_fid']` on first call from either
+    `capkeep.py` or `orphan.py`, eliminating any build-order side-channel."""
+    fid = cx.__dict__.get('_occ_unc_fid')
+    h = helpers if helpers is not None else getattr(cx, 'helpers', None)
+    if fid is None:
+        if h is None:
+            raise RuntimeError('get_occ_uncontested_fid requires helpers (explicit or cx.helpers)')
+        fid = h.get('_occ_unc')
+        if fid is None:
+            fid = _build_occ_uncontested(cx, h)
+        cx.__dict__['_occ_unc_fid'] = fid
+    if h is not None:
+        h['_occ_unc'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
 def occ_uncontested_mine(fb, b, cx, helpers, fac, s, yes, *, new_ids=None, tmp=None):
     """Jump to `yes` when structure `s` (`ent.Structure`) is occupied by `fac` with a running `occupationAction`,
-    uncontested, no active militia, and safe to leave to `occhold` (neutral or Liberate/Pillage: zero LOCAL threat,
-    preserving Match #24 `Had-Al'po` Liberate release; enemy-owned Annex: zero 2*LOCAL threat and zero `owner_pw`)."""
-    key = '_occ_unc'
-    if key not in helpers:
-        helpers[key] = _build_occ_uncontested(cx, helpers)
-    cx.__dict__['_occ_unc_fid'] = helpers[key]
-    if new_ids is not None:
-        new_ids.add(helpers[key])
+    uncontested, no active militia, and safe to leave to `occhold` (neutral or Pillage: zero threat within `scan_r`;
+    enemy-owned Liberate/Annex: >= 3 healthy in-range occupiers and threat within `scan_r` <= `0.50 * pinned_pw`)."""
+    fid = get_occ_uncontested_fid(cx, helpers, new_ids)
     r = fb.reg(cx.t('bool')) if tmp is None else tmp
-    fb.op('Call2', dst=r, fun=helpers[key], arg0=fac, arg1=s)
+    fb.op('Call2', dst=r, fun=fid, arg0=fac, arg1=s)
     fb.op('JTrue', cond=r, offset=yes)
 
 
@@ -700,13 +736,15 @@ def ff_gather_point(fb, b, cx, fac, ffv, stg, gather_d, gpx, gpy, gpq, gpd, done
     fb.op('Mov', dst=gpy, src=b.field(ffgs, 'posy'))
 
 
-def fh_occ_hold(fb, b, cx, fac, siege, ok, no):
+def fh_occ_hold(fb, b, cx, fac, siege, ok, no, *, helpers=None, new_ids=None):
     """Phase-2 foothold hold check for `_foothold_wait_left`: delegates to cached `orphan._emit_fh_occ_hold`."""
     from rules.bkcamp.orphan import _emit_fh_occ_hold
     fid = cx.__dict__.get('_fh_occ_hold_fid')
     if fid is None:
-        fid = _emit_fh_occ_hold(cx)
+        fid = _emit_fh_occ_hold(cx, helpers=helpers, new_ids=new_ids)
         cx.__dict__['_fh_occ_hold_fid'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
     r = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=r, fun=fid, arg0=fac, arg1=siege)
     fb.op('JTrue', cond=r, offset=ok)

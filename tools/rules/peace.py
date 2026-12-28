@@ -28,7 +28,9 @@ from rules.bkstate import (REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, PHASE, ROUTES
                            plan_level_below, plan_voluntary)
 from rules.pairs import _pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote, ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE
 from rules.dmz import DMZ_OBS_FRESH
+from rules.contender import CONT_INCOMING, build_contender_veto
 from rules.peacepledge import emit_peace_preapproved
+from rules.reputation import build_border_staged, build_real_war_ally
 
 PEACE_CHOAM_MIN = 0.20  # sender CHOAM share ratio (>= 20%) triggering CHOAM-racer peace refusal (Economy enabled)
 PEACE_CHOAM_D = 80.0    # days: sender CHOAM finish ETA <= this triggers CHOAM-racer peace refusal (= ETA_Q / PEEL_ETA)
@@ -278,32 +280,14 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     _map_val(fb, b, cx, _global_map(fb, b, cx, CH_FINISH), sender, 'rc_chf_d', dst=rf)
     fb.op('JSLte', a=rf, b=b.const('f64', PEACE_CHOAM_D), offset='racer_hit')
     fb.label('rc_chf_d')
-    # Never accept voluntary truce past g=3,000 from the Hegemony leader leading us by >= 1,000 (even as ST_PARTNER).
-    fb.op('JSLt', a=b.field(state, 'time'), b=b.const('f64', PEACE_HEG_T), offset='rc_hl_d')
-    sh_r, fh_r, th_r = (fb.reg(cx.t('f64')) for _ in range(3))
-    fb.op('Mov', dst=sh_r, src=b.call('ent.Faction.getResource', sender, b.const('i32', 7)))
-    fb.op('Add', dst=fh_r, a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
-          b=b.const('f64', PEACE_HEG_LEAD))
-    fb.op('JSLt', a=sh_r, b=fh_r, offset='rc_hl_d')
-    hfs = b.cast(fb.get(state, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=hfs, offset='rc_hl_d')
-    fb.op('Mov', dst=th_r, src=b.const('f64', -1))
-    hfi = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=hfi, src=b.const('i32', 0))
-    b.loop_head('rc_hl_l')
-    fb.op('JSGte', a=hfi, b=b.field(hfs, 'length'), offset='rc_hl_c')
-    hfy = b.cast(b.call('hl.types.ArrayObj.getDyn', hfs, hfi), 'ent.Faction')
-    fb.op('Incr', dst=hfi)
-    fb.op('JNull', reg=hfy, offset='rc_hl_l')
-    fb.op('JEq', a=hfy, b=fac, offset='rc_hl_l')
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', hfy), offset='rc_hl_l')
-    fb.op('Mov', dst=rf, src=b.call('ent.Faction.getResource', hfy, b.const('i32', 7)))
-    fb.op('JSLte', a=rf, b=th_r, offset='rc_hl_l')
-    fb.op('Mov', dst=th_r, src=rf)
-    fb.op('JAlways', offset='rc_hl_l')
-    fb.label('rc_hl_c')
-    fb.op('JSGte', a=sh_r, b=th_r, offset='racer_hit')
-    fb.label('rc_hl_d')
+    # Unified contender / recent-target / active-battle veto (`rules/contender.py`, mode=CONT_INCOMING): closes
+    # incoming truce leak on `bkcand`, `REAL_ETA <= 75d`, `heg >= 18k & > my_heg`, late-game Hegemony leader
+    # (`t >= 3000 & top_heg >= my_heg + 1000`), `PREV_TGT`/`bktg`/`V_STALL_SKIP <= 600s`, and active `isFighting`/
+    # occupying friendly armies within 250u of `sender`'s structures (unless `sender` besieges us -> `pbs`).
+    cveto = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=cveto, fun=build_contender_veto(cx, new_ids=new_ids), arg0=fac, arg1=sender,
+          arg2=b.const('i32', CONT_INCOMING))
+    fb.op('JTrue', cond=cveto, offset='racer_hit')
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_PARTNER), offset='siege')
     # Never auto-confirm a coalition truce while holding an active Military siege order (`psh`) on sender.
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), offset='siege')
@@ -311,6 +295,14 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         ptok = fb.reg(cx.t('bool'))
         fb.op('Call3', dst=ptok, fun=helpers['trust_ok'], arg0=fac, arg1=sender, arg2=b.const('i32', 3))
         fb.op('JFalse', cond=ptok, offset='siege')
+    # Anti-deception: require observable active war against `bkl` (or <120s fresh war grace) AND no border staging
+    # before auto-confirming a bare coalition pact.
+    prwa = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=prwa, fun=build_real_war_ally(cx, new_ids=new_ids), arg0=fac, arg1=sender)
+    fb.op('JFalse', cond=prwa, offset='siege')
+    pbstg = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=pbstg, fun=build_border_staged(cx, new_ids=new_ids), arg0=fac, arg1=sender)
+    fb.op('JTrue', cond=pbstg, offset='siege')
     # exactly the intended pact on both sides, nothing else; a bundle, a third treaty or another kind gets the general
     # evaluation: vanilla's value judgement and its upkeep-trait refusal (review: confirmTrade paid any demand bundled
     # with the truce, and the shortcut skipped the upkeep refusal)
@@ -318,23 +310,17 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     confirm('coalition')
     fb.label('siege')
     # a racer's truce (state, not the plan's single target): refuses while the sender besieges none of our structures (`pbs`
-    # null) when the sender is a CHOAM holder at >= PEACE_CHOAM_MIN (20%, Economy enabled) or a late Hegemony racer
-    # (>= LATE_HEG x LATE_KEEP) ahead of us. Checked after ST_PARTNER so a non-finishing coalition partner holding a
-    # standing CHOAM bonus stake can still truce, while ordinary offers from >= 20% CHOAM holders are refused before
-    # they lock a 300s PeaceGracePeriod.
+    # null) when the sender is a CHOAM holder at >= PEACE_CHOAM_MIN (20%, Economy enabled). Checked after ST_PARTNER so
+    # a non-finishing coalition partner holding a standing CHOAM bonus stake can still truce, while ordinary offers
+    # from >= 20% CHOAM holders are refused before they lock a 300s PeaceGracePeriod.
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender)), offset='sgp')
     fb.op('And', dst=rbit, a=rraw, b=b.const('i32', 2))
-    fb.op('JEq', a=rbit, b=b.const('i32', 0), offset='rc_heg')
+    fb.op('JEq', a=rbit, b=b.const('i32', 0), offset='sgp')
     mkt = b.field(state, 'choamMarket')
-    fb.op('JNull', reg=mkt, offset='rc_heg')
+    fb.op('JNull', reg=mkt, offset='sgp')
     fb.op('Mov', dst=rf, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, sender))
     fb.op('JSGte', a=rf, b=_ratio(fb, b, PEACE_CHOAM_MIN), offset='racer_ref')
-    fb.label('rc_heg')
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', sender, b.const('i32', 7)), b=b.const('f64', LATE_HEG * LATE_KEEP),
-          offset='sgp')
-    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
-          b=b.call('ent.Faction.getResource', sender, b.const('i32', 7)), offset='sgp')
-    fb.op('JAlways', offset='racer_ref')
+    fb.op('JAlways', offset='sgp')
     fb.label('racer_hit')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender)), offset='sgp')
     fb.label('racer_ref')

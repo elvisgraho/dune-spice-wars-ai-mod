@@ -175,12 +175,12 @@ def _sweep_orphan_occ(fb, cx, helpers, fac, st, be, ld, vsm, ffv, orders, new_id
     return fid
 
 
-def _emit_fh_occ_hold(cx):
+def _emit_fh_occ_hold(cx, helpers=None, new_ids=None):
     """Standalone HL helper (non-`build_*`, 0 extra regs in `build_bk_campaign`): `(fac, siege) -> bool`.
     Returns True to keep holding Phase 2, False to release:
     - No `occupationAction` yet or `Annex`: True.
     - `Liberate`: True while contested, militia active, fewer than `OCCHOLD_LIB_GUARD` (3) healthy supplied in-range
-      occupiers, OR `_build_occ_uncontested(fac, siege.entity)` is False (local/360u threat exceeds
+      occupiers, OR `_build_occ_uncontested(fac, siege.entity)` is False (local/relief threat exceeds
       `OCCHOLD_LOCAL_TH_K * pinned_pw`, matching `occhold`'s local-threat gate so Phase 1 -> 2 does not release into
       an `occhold` pin deadlock). False only when both `>= 3` healthy guards AND uncontested threat gate pass.
     - Anything else (e.g. `Pillage`): False."""
@@ -221,14 +221,14 @@ def _emit_fh_occ_hold(cx):
     fb.op('JSGte', a=hcnt, b=b.const('i32', OCCHOLD_LIB_GUARD), offset='chk_th')
     fb.op('JAlways', offset='fhl')
     fb.label('chk_th')
-    occ_unc = cx.__dict__.get('_occ_unc_fid')
-    if occ_unc is not None:
-        se = b.field(siege, 'entity')
-        fb.op('JNull', reg=se, offset='hold')
-        ss = b.as_a(se, 'ent.Structure', 'hold')
-        unc = fb.reg(cx.t('bool'))
-        fb.op('Call2', dst=unc, fun=occ_unc, arg0=fac, arg1=ss)
-        fb.op('JFalse', cond=unc, offset='hold')
+    from rules.bkcamp.capkeep import get_occ_uncontested_fid
+    occ_unc = get_occ_uncontested_fid(cx, helpers, new_ids)
+    se = b.field(siege, 'entity')
+    fb.op('JNull', reg=se, offset='hold')
+    ss = b.as_a(se, 'ent.Structure', 'hold')
+    unc = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=unc, fun=occ_unc, arg0=fac, arg1=ss)
+    fb.op('JFalse', cond=unc, offset='hold')
     fb.op('JAlways', offset='end')
     fb.label('hold')
     fb.op('Bool', dst=res, value=True)

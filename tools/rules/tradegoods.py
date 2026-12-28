@@ -50,6 +50,7 @@ from rules.pactkeep import war_intent
 from rules.bkstate import (KIT_NEED, ROUTE_CHOAM, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT,
                            V_RESP, V_TGT, SOON, SOON_D, LATE_HEG, LATE_KEEP, denial_need, plan_did)
 from rules.dipobs import LEAD_RESP, SOON_FEED_D
+from rules.reputation import build_border_staged, build_real_war_ally
 from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
                          _ceil_unit, _ctr_link, _f, _i, _mset, _nul, _unlocked, kit_extra, upkeep_free, atb_zero)
 from rules.tradepledge import emit_trade_resv_res
@@ -639,6 +640,8 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JEq', a=b.call('String.__compare', nown, fb.string('kit')), b=b.const('i32', 0), offset='cm_done')
     fb.op('Bool', dst=chk_min, value=True)
     fb.label('cm_done')
+    rwa_fn, bstg_fn = build_real_war_ally(cx), build_border_staged(cx)
+    gbstg = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     wskip = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=wskip, value=False)
@@ -655,8 +658,11 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     fb.op('JEq', a=x, b=choam_ban, offset='gpl')
     fb.op('JEq', a=x, b=dlead_tgt, offset='gpl')
     fb.op('JEq', a=x, b=dlead_soon, offset='gpl')
+    # Anti-deception: never fund a peer staging >= 3 visible combat armies (>= 35% my_pw) on our border.
+    fb.op('Call2', dst=gbstg, fun=bstg_fn, arg0=fac, arg1=x)
+    fb.op('JTrue', cond=gbstg, offset='gpl')
     # mirror dipobs.py `_leader_gate` late-racer exclusion: skip any rival >= LATE_HEG * LATE_KEEP ahead of us
-    # unless `x` is a non-leader coalition ally (`aimod_coop_ally` already excludes leaders & win-close rivals).
+    # unless `x` is a non-leader coalition ally actively fighting `bkl` (`aimod_coop_ally` + `aimod_real_war_ally`).
     fb.op('Mov', dst=q, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_HEGEMONY)))
     dl_ok = _uid('gdl')
     fb.op('JSLt', a=q, b=b.const('f64', LATE_HEG * LATE_KEEP), offset=dl_ok)
@@ -664,6 +670,8 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     if 'coop_ally' in helpers:
         dl_ca = fb.reg(cx.t('bool'))
         fb.op('Call2', dst=dl_ca, fun=helpers['coop_ally'], arg0=fac, arg1=x)
+        fb.op('JFalse', cond=dl_ca, offset='gpl')
+        fb.op('Call2', dst=dl_ca, fun=rwa_fn, arg0=fac, arg1=x)
         fb.op('JTrue', cond=dl_ca, offset=dl_ok)
     fb.op('JAlways', offset='gpl')
     fb.label(dl_ok)
@@ -710,6 +718,9 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
     if 'coop_ally' in helpers:
         gca, gck, gcs = fb.reg(cx.t('bool')), _uid('gca'), _uid('gcs')
         fb.op('Call2', dst=gca, fun=helpers['coop_ally'], arg0=fac, arg1=x)
+        fb.op('JFalse', cond=gca, offset=gck)
+        # Anti-deception: 1.6x partner trade boost requires real observable war activity (`!border_staged` enforced above).
+        fb.op('Call2', dst=gca, fun=rwa_fn, arg0=fac, arg1=x)
         fb.op('JFalse', cond=gca, offset=gck)
         fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, 1.6))
         fb.op('JAlways', offset=gcs)
