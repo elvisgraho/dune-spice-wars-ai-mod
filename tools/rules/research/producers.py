@@ -342,7 +342,7 @@ def _emit_fuel_tech_boost(fb, b, cx, fac, res, dvl, snap, s):
 
 # ---- 1. single-pass passive & CHOAM live / cut / request
 
-def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, snap, fuel_ready, now, s):
+def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, snap, now, s):
     """Evaluate `passive_live` ONCE, cache `RR_CUTP`, apply cut to `res`, log `rpass`, post/clear PASSIVE."""
     pass_live = fb.reg(cx.t('bool'))
     owned_spec = fb.reg(cx.t('bool'))
@@ -391,15 +391,13 @@ def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, snap, fuel_ready, now, 
     fb.op('Mov', dst=cut_f, src=s.f1)
     fb.op('Mov', dst=prio_r, src=s.f(RR_P_PASSIVE))
     fb.op('Mov', dst=val_r, src=s.f(32.0))
-    cut_lbl, p_def, p_chk_st, p_lift, p_ok, done_lbl = (
-        _uid('rpc'), _uid('rpf'), _uid('rpst'), _uid('rplf'), _uid('rpw'), _uid('rpe')
+    cut_lbl, p_lift, p_ok, done_lbl = (
+        _uid('rpc'), _uid('rplf'), _uid('rpw'), _uid('rpe')
     )
     fb.op('JFalse', cond=pass_live, offset=cut_lbl)
     fb.op('Mov', dst=live_f, src=s.f1)
     fb.op('Mov', dst=cut_f, src=s.f0)
     fb.op('JTrue', cond=owned_spec, offset=p_lift)
-    fb.op('JTrue', cond=fuel_ready, offset=p_def)
-    fb.label(p_chk_st)
     fb.op('JSLt', a=snap.structs, b=b.const('i32', PASSIVE_OWNED_STRUCTS), offset=p_ok)
     fb.label(p_lift)
     fb.op('Mov', dst=prio_r, src=s.f(PASSIVE_OWNED_PRIO))
@@ -411,9 +409,6 @@ def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, snap, fuel_ready, now, 
         lit(_WORKSHOP_DAYS), val_r, lit(EV_PASSIVE_SPEC), now,
     )
     clear_slot(fb, b, cx, fac, PASSIVE, 1)
-    fb.op('JAlways', offset=done_lbl)
-    fb.label(p_def)
-    clear_owner_slots(fb, b, cx, fac, PASSIVE)
     fb.op('JAlways', offset=done_lbl)
     fb.label(cut_lbl)
     clear_owner_slots(fb, b, cx, fac, PASSIVE)
@@ -1082,7 +1077,7 @@ def build_research_producers(cx, helpers, new_ids):
     s = _Scratch(fb, b, cx)
 
     fuel_ready = _emit_fuel_tech_boost(fb, b, cx, 0, 1, 2, snap, s)
-    pass_live = _emit_passive_pass(fb, b, cx, helpers, 0, 1, st, snap, fuel_ready, 3, s)
+    pass_live = _emit_passive_pass(fb, b, cx, helpers, 0, 1, st, snap, 3, s)
     _emit_choam_pass(fb, b, cx, helpers, 0, 1, st, snap, 3, s)
     _emit_cap_owner(fb, b, cx, 0, 1, snap, 3, s)
     _emit_campaign_owner(fb, b, cx, 0, 1, st, snap, 3, gain, s)

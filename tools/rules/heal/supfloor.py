@@ -19,7 +19,8 @@ SUP_FLOOR_MARGIN = 18.0     # safety margin above straight-line return-walk cost
 SUP_FLOOR_MAX_SHARE = 0.85  # cap floor at 85% of maxSupply so low-cap units do not bounce at full supply
 SUP_FLOOR_BASE_HP = 0.25    # exempt imminent-kill final push when target Main Base HP < 25%
 SUP_FLOOR_SHARE = 0.50      # warzone withdrawal when >= 50% of supply-using off-land combat power is below floor
-SUP_FLOOR_CRUSH = 2.0       # warzone raw advantage threshold to exempt finishing village sieges above SUP_FLOOR_MIN
+SUP_FLOOR_CRUSH = 2.0       # warzone raw advantage threshold to exempt finishing enemy village sieges above SUP_FLOOR_MIN
+SUP_FLOOR_NEUT_RAW = 0.99   # warzone raw threshold for uncontested neutral village sieges (Warzone sets raw == 1.0)
 
 
 def _near_dying_base(fb, b, cx, fac, x, y, yes_lbl, no_lbl):
@@ -118,10 +119,12 @@ def _has_held_drop(fb, b, cx, fac, a, yes_lbl, no_lbl):
 
 
 def _wz_crushing_village_siege(fb, b, cx, fac, cxp, cyp, raw, yes_lbl, no_lbl):
-    """Jump to `yes_lbl` when `raw >= SUP_FLOOR_CRUSH` (2.0) and the warzone centroid `(cxp, cyp)` is within
-    `SITE_WZ_R` of a live non-owned village (winning village siege); else jump to `no_lbl`."""
-    lp = _uid('sfvl')
-    fb.op('JSLt', a=raw, b=_ratio(fb, b, SUP_FLOOR_CRUSH), offset=no_lbl)
+    """Jump to `yes_lbl` when the warzone centroid `(cxp, cyp)` is within `SITE_WZ_R` of a live non-owned village
+    that is either an uncontested neutral village (`owner == null` and `raw >= SUP_FLOOR_NEUT_RAW`, since `Warzone`
+    sets `raw == 1.0` when no rival faction is present) or an enemy village under a crushing siege
+    (`raw >= SUP_FLOOR_CRUSH`); else jump to `no_lbl`."""
+    lp, chk_d = _uid('sfvl'), _uid('sfvd')
+    fb.op('JSLt', a=raw, b=_ratio(fb, b, SUP_FLOOR_NEUT_RAW), offset=no_lbl)
     vs = b.field(_state(fb, b, cx), 'villages')
     fb.op('JNull', reg=vs, offset=no_lbl)
     i = fb.reg(cx.t('i32'))
@@ -130,13 +133,18 @@ def _wz_crushing_village_siege(fb, b, cx, fac, cxp, cyp, raw, yes_lbl, no_lbl):
     ve = fb.reg(cx.t('ent.Entity'))
     dx, dy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     vr2 = b.const('f64', SITE_WZ_R * SITE_WZ_R)
+    crush_r = _ratio(fb, b, SUP_FLOOR_CRUSH)
     b.loop_head(lp)
     fb.op('JSGte', a=i, b=n, offset=no_lbl)
     fb.op('Mov', dst=ve, src=b.cast(b.call('hl.types.ArrayObj.getDyn', vs, i), 'ent.Entity'))
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=ve, offset=lp)
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', ve), offset=lp)
-    fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=fac, offset=lp)
+    own = b.call('ent.Entity.get_owner', ve)
+    fb.op('JNull', reg=own, offset=chk_d)
+    fb.op('JEq', a=own, b=fac, offset=lp)
+    fb.op('JSLt', a=raw, b=crush_r, offset=lp)
+    fb.label(chk_d)
     _dist2(fb, b, ve, cxp, cyp, dx, dy)
     fb.op('JSLte', a=dx, b=vr2, offset=yes_lbl)
     fb.op('JAlways', offset=lp)

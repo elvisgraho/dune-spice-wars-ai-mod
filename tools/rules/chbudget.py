@@ -10,6 +10,8 @@ CH_BLOCK_BIG_LOT = 10     # incremental block during a rival sprint or price cra
 CH_BLOCK_BIG_SH = 0.32    # minimum rival share ratio for a sprint
 CH_BLOCK_BIG_PX = 200.0   # maximum crash quote
 CH_BLOCK_BIG_OPEN = 20.0  # minimum crash supply
+CH_BLOCK_DRIBBLE_KEEP = 150.0  # operational Solari floor when emergency block can only buy a 1-share dribble (`sol < 2 * px`)
+CH_BLOCK_PX2_MUL = 2.8    # 2.0 * CMarket_Share_Price_BuyFactor (1.4): 2-share buy quote threshold on `sharePrice`
 
 
 def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free):
@@ -17,8 +19,9 @@ def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free):
     - When `crit_now` is True or rival is in imminent emergency win range (`lsh >= 0.44` or `dl <= 10d`), `b_emerg`
       is True and `b_free = max(free, sol)` (bypassing stuck engine `sres`/building reserves).
     - When `crit_now` is True (`ldn <= open + CH_LOT`) OR `lsh >= CH_BLOCK_CRIT_SH` (0.45) OR `dl <= CH_BLOCK_CRIT_D`
-      (5d), `b_keep = 0.0` (dropping `CH_KEEP_SOL` to 0 so every last Solari buys `floor(sol / px)` blocking shares);
-      otherwise `b_keep = CH_KEEP_SOL`."""
+      (5d), `b_keep = 0.0` when `sol >= 2.0 * px` (multi-share buy; immediate 1-tx `deny > 0` blocks bypass this helper
+      directly with `ksol = 0`), or `CH_BLOCK_DRIBBLE_KEEP` (150.0) when `sol < 2.0 * px` so futile 1-share dribbles
+      don't bankrupt unit/econ/airfield spending; otherwise `b_keep = CH_KEEP_SOL`."""
     u = _uid('cheb')
     f64 = cx.t('f64')
     b_free, b_keep = fb.reg(f64), fb.reg(f64)
@@ -34,6 +37,14 @@ def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free):
     fb.op('JAlways', offset=u + 'y')
     fb.label(u + 'c')
     fb.op('Mov', dst=b_keep, src=b.const('f64', 0))
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset=u + 'y')
+    mkt = b.field(st, 'choamMarket')
+    fb.op('JNull', reg=mkt, offset=u + 'y')
+    px2 = fb.reg(f64)
+    fb.op('Mul', dst=px2, a=b.field(mkt, 'sharePrice'), b=_ratio(fb, b, CH_BLOCK_PX2_MUL))
+    fb.op('JSGte', a=sol, b=px2, offset=u + 'y')
+    fb.op('Mov', dst=b_keep, src=b.const('f64', CH_BLOCK_DRIBBLE_KEEP))
     fb.label(u + 'y')
     fb.op('Bool', dst=b_emerg, value=True)
     fb.op('JSLte', a=sol, b=b_free, offset=u + 'd')

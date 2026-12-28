@@ -4,6 +4,9 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.occhold import OCCHOLD_LIB_GUARD
 
+ORPHAN_NEAR_AU_RATIO = 0.70  # during intervene:2 (PLAN_LEVEL >= 2), don't Liberate an enemy foothold when au >= 70% of Annex cost
+ORPHAN_NEAR_AU_REF = 150.0   # baseline foothold Annex cost (FF_AUTH) for _emit_bait_free_pay pre-dispatch check
+
 
 def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
     """Orphaned village occupation sweeper emitted as its own HashLink function (called from `muster.py` inside
@@ -59,20 +62,26 @@ def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
     siege_order_on(fb, b, cx, orders, ovs, 'oo_l', helpers=helpers, new_ids=new_ids)
     fb.op('JFalse', cond=b.call('ent.comp.SiegeComponent.hasOccupierInRange', sg), offset='oo_l')
     # Guard footann: only Annex if neutral, owned by current target `ld`, or within BC_FOOT_NEAR of current `camp_base` `be`.
+    lv_i = fb.reg(cx.t('i32'))
+    au_c, cost_c, au_bar = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=lv_i, src=b.const('i32', 0))
+    fb.op('Mov', dst=au_c, src=b.const('f64', 0))
+    fb.op('Mov', dst=cost_c, src=b.const('f64', 0))
     fb.op('JNull', reg=own, offset='oo_ann')
-    # During disrupt (PLAN_LEVEL == 1), skip unaffordable Annex on enemy villages and Liberate immediately (0 Authority).
+    # Read PLAN_LEVEL + Authority/cost once for enemy villages:
+    # - During disrupt (PLAN_LEVEL == 1), skip unaffordable Annex and Liberate immediately (0 Authority).
+    # - During intervene (PLAN_LEVEL >= 2), if Annex fails but au >= 0.70 * cost, hold instead of Liberating.
     lv_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
     fb.op('JNull', reg=lv_v, offset='oo_auok')
-    lv_i = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=lv_i, src=lv_v)
-    fb.op('JNotEq', a=lv_i, b=b.const('i32', 1), offset='oo_auok')
-    au_c = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=au_c, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
     f_ctl = b.field(fac, 'aiController')
     fb.op('JNull', reg=f_ctl, offset='oo_auc')
     fb.op('Mov', dst=au_c, src=_annex_authority(fb, b, f_ctl))
     fb.label('oo_auc')
-    fb.op('JSLt', a=au_c, b=_annex_cost(fb, b, cx, ovs, fac), offset='oo_lib')
+    fb.op('Mov', dst=cost_c, src=_annex_cost(fb, b, cx, ovs, fac))
+    fb.op('JNotEq', a=lv_i, b=b.const('i32', 1), offset='oo_auok')
+    fb.op('JSLt', a=au_c, b=cost_c, offset='oo_lib')
     fb.label('oo_auok')
     fb.op('JEq', a=own, b=ld, offset='oo_ann')
     fb.op('JNull', reg=be, offset='oo_lib')
@@ -81,6 +90,11 @@ def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
     fb.op('Call4', dst=ffer, fun=ffsoa.findex.value, arg0=sg, arg1=fb.string('Annex'), arg2=fac, arg3=fffr)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footann'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ove), ('r', ffer)])
     fb.op('JNotNull', reg=b.field(sg, 'occupationAction'), offset='oo_l')
+    # During intervene:2 (PLAN_LEVEL >= 2), don't throw away a nearly-affordable enemy foothold to Liberate.
+    fb.op('JNull', reg=own, offset='oo_lib')
+    fb.op('JSLt', a=lv_i, b=b.const('i32', 2), offset='oo_lib')
+    fb.op('Mul', dst=au_bar, a=cost_c, b=_ratio(fb, b, ORPHAN_NEAR_AU_RATIO))
+    fb.op('JSGte', a=au_c, b=au_bar, offset='oo_l')
     fb.label('oo_lib')
     fb.op('JNull', reg=own, offset='oo_pil')
     fb.op('Mov', dst=sa, src=fb.string('Liberate'))
@@ -114,7 +128,10 @@ def _emit_orphan_occ(cx, helpers, arg_types, new_ids):
 def _emit_bait_free_pay(fb, sbait, ffo, ld, pay_lbl):
     """Allow 0-Authority Liberate fallback for enemy villages owned by `ld` when `sbait` is active OR when `ld`
     is the consensus leader (`bkl[st] == ld`, preventing Authority-stall loops during `disrupt:1` / `capmode`).
-    Never bypasses Authority cost for neutral stepping stones (`ffo == null`)."""
+    During `intervene:2` (`PLAN_LEVEL >= 2`, `sbait` False), do NOT bypass the Authority cost check when
+    Authority is already close (`au >= 0.70 * ORPHAN_NEAR_AU_REF`) so the faction waits briefly to Annex instead
+    of throwing away its stepping-stone foothold to Liberate. Never bypasses Authority cost for neutral stepping
+    stones (`ffo == null`)."""
     u = _uid('bfp')
     fb.op('JNull', reg=ffo, offset=u)
     fb.op('JNotEq', a=ffo, b=ld, offset=u)
@@ -125,7 +142,19 @@ def _emit_bait_free_pay(fb, sbait, ffo, ld, pay_lbl):
     fb.op('JNull', reg=st, offset=u)
     lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st))
     fb.op('JNull', reg=lv, offset=u)
-    fb.op('JEq', a=b.cast(lv, 'ent.Faction'), b=ld, offset=pay_lbl)
+    fb.op('JNotEq', a=b.cast(lv, 'ent.Faction'), b=ld, offset=u)
+    ctrl = b.field(0, 'controller')
+    fb.op('JNull', reg=ctrl, offset=pay_lbl)
+    fac = b.field(ctrl, 'owner')
+    fb.op('JNull', reg=fac, offset=pay_lbl)
+    pl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=pl_v, offset=pay_lbl)
+    pl_i = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=pl_i, src=pl_v)
+    fb.op('JSLt', a=pl_i, b=b.const('i32', 2), offset=pay_lbl)
+    au = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=au, src=_annex_authority(fb, b, ctrl))
+    fb.op('JSLt', a=au, b=b.const('f64', ORPHAN_NEAR_AU_RATIO * ORPHAN_NEAR_AU_REF), offset=pay_lbl)
     fb.label(u)
 
 
