@@ -246,19 +246,50 @@ def _safe_pos(fb, b, cx, ent, fx, fy, sx, sy, fallback=None):
 
 
 def _moving_to_point(fb, b, cx, army, px, py, tolerance, keep):
-    """Keep a live walk ending within tolerance of the requested point. Stopped units can retain a path."""
+    """Keep a live walk to the request or the walkable point _move_to would send."""
     send = _uid('move_send')
     fb.op('JFalse', cond=b.call('ent.Unit.isMoving', army), offset=send)
     end = b.call('ent.MobileEntity.getCurrentPathEnd', army)
     fb.op('JNull', reg=end, offset=send)
+    ex, ey = b.field(end, 'x'), b.field(end, 'y')
     dx, dy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=dx, a=b.field(end, 'x'), b=px)
-    fb.op('Sub', dst=dy, a=b.field(end, 'y'), b=py)
-    fb.op('Mul', dst=dx, a=dx, b=dx)
-    fb.op('Mul', dst=dy, a=dy, b=dy)
-    fb.op('Add', dst=dx, a=dx, b=dy)
-    fb.op('JSLte', a=dx, b=b.const('f64', tolerance ** 2), offset=keep)
+    radius2 = b.const('f64', tolerance ** 2)
+
+    def match(x, y):
+        fb.op('Sub', dst=dx, a=ex, b=x)
+        fb.op('Sub', dst=dy, a=ey, b=y)
+        fb.op('Mul', dst=dx, a=dx, b=dx)
+        fb.op('Mul', dst=dy, a=dy, b=dy)
+        fb.op('Add', dst=dx, a=dx, b=dy)
+        fb.op('JSLte', a=dx, b=radius2, offset=keep)
+
+    match(px, py)
+    if hasattr(cx, 'add_fn'):
+        snapped = fb.reg(cx.t('h2d.col.PointImpl'))
+        fb.op('Call3', dst=snapped, fun=_get_snap_army_fn(cx), arg0=army, arg1=px, arg2=py)
+        fb.op('JNull', reg=snapped, offset=send)
+        match(b.field(snapped, 'x'), b.field(snapped, 'y'))
     fb.label(send)
+
+
+def _patrol_to(fb, b, cx, helpers, orders, army, target, rejected):
+    """Issue a single-army Patrol. fillMoveSteps can cancel it before addOrder returns."""
+    add = cx.fn('logic.ai.AIOrders.addOrder')
+    params = cx.code.types[add.type.value].definition.args
+    units = _new_array(fb, b, cx)
+    b.call('hl.types.ArrayObj.push', units, fb.dyn(army))
+    kind = fb.reg(cx.t('logic.ai.AIOrderType'))
+    fb.op('MakeEnum', dst=kind, construct=PATROL, args=[target])
+    nulls = [fb.reg(arg.value) for arg in params[6:]]
+    for r in nulls:
+        fb.op('Null', dst=r)
+    order = fb.reg(cx.t('logic.ai.AIOrder'))
+    fb.op('CallN', dst=order, fun=helpers.get('addOrder', add.findex.value),
+          args=[orders, kind, b.const('i32', 0), units, target, fb.string('Move'), *nulls])
+    fb.op('JNull', reg=order, offset=rejected)
+    assigned = b.field(order, 'units')
+    fb.op('JNull', reg=assigned, offset=rejected)
+    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', assigned, fb.dyn(army)), offset=rejected)
 
 
 def _approaching_attack(fb, b, cx, army, kind, target, keep):

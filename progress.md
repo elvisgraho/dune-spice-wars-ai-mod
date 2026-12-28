@@ -52,8 +52,14 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   and attempts that full block when affordable. Urgent assaults now carry the same minimum
   power from muster through launch and re-arm, including the margin over defending troops.
   In a future match, check `choam lim=now`, `chbuy m=block` sizes and urgent phase transitions.
+- **Step 40 (offline only).** A blocked retreat destination could set the best score before
+  the slot check and exclude all farther refuges. Retreat and stranded-army recovery now share
+  the corrected selection. Movement checks recognize snapped ground destinations. Rally,
+  staging and recovery verify that a Patrol kept the army after creation. A failed forward
+  shuttle now allows a ground route when the army can supply it. In future logs, compare
+  `dact` destinations with `strand`, `mudead` and rally orders after a cancelled Patrol.
 - **Build checks.** Both boots passed `bcheck` with 0 issues for the default build
-  (729 functions, 581,862 ops) and `corrino-fev` (869 functions, 589,411 ops).
+  (730 functions, 582,525 ops) and `corrino-fev` (870 functions, 590,074 ops).
   All 244 modules passed the size check. Name and test policy checks and all
   log schema, downcast, and emitted section tests passed. Pinned game build
   `26892463`. Launch through Steam and close the game before `testbed` or `install`.

@@ -8,8 +8,9 @@ on them gathered).
 Every START s per faction, after hunt and raid (they claim armies first): each of our armies in no order at all
 (strand variant of aimod_free: any life / supply, a Patrol order counts as busy, never a harvester), not fighting,
 with `Army.isInHostileZone` gets a vanilla-style Patrol (prio 0, "Move") to the nearest structure on our land, keyed
-like safe-heal: aimod_unsafe level 1 (contested) costs DETOUR, level 2 (overwhelming) is skipped. Not when the army is
-within AT_HOME_R of it (the Patrol would end at once: re-issue loop); there, an army still losing supply
+like safe-heal. Contested and crossed destinations carry penalties, overwhelming threats are skipped.
+A cancelled Patrol falls back to a walk only if supply covers the terrain and reserve. When the army is
+within AT_HOME_R the Patrol would end at once, so an army still losing supply
 (outside the structure's supply radius, in the neighbouring zone) is moved straight into its safe position instead
 (once per STRAND_NEAR_T s; logged near=move). Patrol armies stay free
 for hunts, raids and sieges; once home the army is off hostile land, so it is never re-issued (no loop).
@@ -18,7 +19,8 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _campaign_owned, _pick_filter
 from rules.bkcamp.vleg import P0_STAGE_MAP, P0_STAGE_TTL
 from rules.vgate import gate_site
-from rules.commands import _move_to, _moving_to_point, _take_army
+from rules.commands import _move_to, _moving_to_point, _patrol_to, _take_army
+from rules.travel import require_walk_budget
 from rules.shipbrain import ship_micro_block
 
 PATROL_MAX_D = 450    # checkPatrols: drop units farther than this from the patrol target
@@ -31,7 +33,7 @@ SH_RETRY_GAP = 5      # s: gap after which a fresh retry episode starts
 SH_PREPARATION = 2    # AIOrder.phase: never unlink below Preparation (Waiting/Planning)
 
 
-def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False):
+def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False, *, direct_near=False):
     """The walk target of rsguard and leash: near (ent.Entity reg) = our structure nearest army a (ae: the same army
     as an ent.Entity reg), nd = its distance; jump to `no` when we own none. Skips one with no free cell beside it for the army (common._slot_test).
     Also skips one aimod_unsafe rates overwhelming and counts a contested one DETOUR farther, as the
@@ -63,6 +65,7 @@ def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False)
     else:
         fb.op('JNull', reg=st, offset=u + 's')
         fb.op('Mov', dst=se, src=st)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset=u + 's')
     z = b.call('ent.Entity.get_zone', se)
     fb.op('JNull', reg=z, offset=u + 's')
     fb.op('JNotEq', a=b.field(z, 'owner'), b=fac, offset=u + 's')
@@ -84,11 +87,13 @@ def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False)
             fb.op('Add', dst=key, a=key, b=b.const('f64', CROSS_PENALTY))
         fb.label(u + 'f')
         fb.op('JSGte', a=key, b=bk, offset=u + 's')
-        fb.op('Mov', dst=bk, src=key)
     # only a candidate that would win is tested: no free cell beside it for this army (common._slot_test) means its
     # Move order is cancelled in Waiting (InvalidMoveSlots), so it isn't where the army walks to
     sns = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=sns, value=False)
+    if direct_near:
+        # Strand uses a direct safe-position Move here, so no Patrol slot is needed.
+        fb.op('JSLte', a=sd, b=b.const('f64', AT_HOME_R), offset=u + 'nt')
     # findPositions runs on an AIOrders (AIOrders.get_pathGrid = get_aiOwner().pathGrid), and the caller's reg 0 is not
     # one in the fight retreat's rotate (a Warzone: `trap` retreat.build_retreat `Null access .pathGrid` x7 / x3,
     # 2026-12-17): the faction's own. A faction without an AI controller has no slot search to ask: no verdict, taken
@@ -99,6 +104,9 @@ def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False)
     _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), se, sns, saio)
     fb.label(u + 'nt')
     fb.op('JTrue', cond=sns, offset=u + 's')
+    if unsafe is not None:
+        # A blocked candidate must not rule out a farther reachable refuge.
+        fb.op('Mov', dst=bk, src=key)
     fb.op('Mov', dst=nd, src=sd)
     fb.op('Mov', dst=near, src=se)
     fb.op('JAlways', offset=u + 's')
@@ -121,20 +129,11 @@ def build_strand(cx, helpers, idle, unsafe):
     orders_obj = b.field(ctrl, 'aiOrders')
     orders = b.field(orders_obj, 'orders')
     fb.op('JNull', reg=orders, offset='end')
-    structs = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=structs, offset='end')
-    sn = b.field(structs, 'length')
     my_armies, mlen = _my_armies(fb, b, fac, 'end')
-    zi = b.const('i32', 0)
-    detour2, big = b.const('f64', DETOUR * DETOUR), b.const('f64', 1 << 30)
-    t_false = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=t_false, value=False)
-    i, k, lvl = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    i = fb.reg(cx.t('i32'))
     ok = fb.reg(cx.t('bool'))
-    key, bk, d, bd = (fb.reg(cx.t('f64')) for _ in range(4))
-    best = fb.reg(cx.t('ent.Structure'))
-    add = cx.fn('logic.ai.AIOrders.addOrder')
-    at = [a.value for a in cx.code.types[add.type.value].definition.args]
+    bd = fb.reg(cx.t('f64'))
+    best = fb.reg(cx.t('ent.Entity'))
 
     a = _army_loop(fb, b, my_armies, mlen, i, 'army', 'end')
     fb.op('Call2', dst=ok, fun=idle, arg0=a, arg1=orders)
@@ -165,47 +164,7 @@ def build_strand(cx, helpers, idle, unsafe):
     fb.label('noexn')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='army')
     fb.op('JFalse', cond=b.call('ent.Army.isInHostileZone', a), offset='army')
-    # nearest structure on our land, safe-heal penalties
-    fb.op('Null', dst=best)
-    fb.op('Mov', dst=bk, src=big)
-    fb.op('Mov', dst=k, src=zi)
-    b.loop_head('st')
-    fb.op('JSGte', a=k, b=sn, offset='stdone')
-    s = b.cast(b.call('hl.types.ArrayObj.getDyn', structs, k), 'ent.Structure')
-    fb.op('Incr', dst=k)
-    fb.op('JNull', reg=s, offset='st')
-    z = b.call('ent.Entity.get_zone', s)
-    fb.op('JNull', reg=z, offset='st')
-    fb.op('JNotEq', a=b.field(z, 'owner'), b=fac, offset='st')
-    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, s))
-    fb.op('Mul', dst=key, a=d, b=d)
-    nf = fb.reg(cx.t('ent.Faction'))
-    fb.op('Null', dst=nf)  # ownerless structure: judged for the army's owner
-    fb.op('Call4', dst=lvl, fun=unsafe, arg0=s, arg1=a, arg2=t_false, arg3=nf)
-    fb.op('JSGt', a=lvl, b=b.const('i32', 2), offset='st')  # truly unsafe (3): never walk into it; h==0 crossed (2) stays fallback
-    fb.op('JSLte', a=lvl, b=zi, offset='safe')
-    fb.op('JSGt', a=lvl, b=b.const('i32', 1), offset='st_cr')
-    fb.op('Add', dst=key, a=key, b=detour2)
-    fb.op('JAlways', offset='safe')
-    fb.label('st_cr')
-    from rules.heal.destinations import CROSS_PENALTY
-    fb.op('Add', dst=key, a=key, b=b.const('f64', CROSS_PENALTY))
-    fb.label('safe')
-    fb.op('JSGte', a=key, b=bk, offset='st')
-    # a winning candidate with no free cell beside it for this army (common._slot_test) would have its order cancelled
-    # in Waiting (InvalidMoveSlots): skipped
-    sns = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=sns, value=False)
-    sde = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=sde, src=s)
-    _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), sde, sns, orders_obj)
-    fb.op('JTrue', cond=sns, offset='st')
-    fb.op('Mov', dst=bk, src=key)
-    fb.op('Mov', dst=bd, src=d)
-    fb.op('Mov', dst=best, src=s)
-    fb.op('JAlways', offset='st')
-    fb.label('stdone')
-    fb.op('JNull', reg=best, offset='army')
+    _nearest_home(fb, b, cx, helpers, fac, a, a, best, bd, 'army', 'strand_home', direct_near=True)
     # already next to it (a zone border runs close to our village): a Patrol there ends at once and was re-issued
     # every scan. Its supply radius doesn't always cover the spot: Smugglers' 3 pillage armies stood 15-30 from
     # Allon on Devastated Sandnun losing supply (264 -> 230) for 25+ s; Atreides' A_Elite 19 from Ara-dud. So an army
@@ -213,44 +172,33 @@ def build_strand(cx, helpers, idle, unsafe):
     # no loop), at most once per STRAND_NEAR_T s
     fb.op('JSGt', a=bd, b=b.const('f64', AT_HOME_R), offset='patrol')
     fb.op('JFalse', cond=b.call('ent.Army.isLosingSupply', a), offset='army')
+    fb.op('JAlways', offset='near_walk')
+    fb.label('patrol')
+    _moving_to_point(fb, b, cx, a, b.field(best, 'posx'), b.field(best, 'posy'), 8, 'army')
+    _patrol_to(fb, b, cx, helpers, orders_obj, a, best, 'refused')
+    fb.op('Bool', dst=ok, value=True)
+    fb.op('JAlways', offset='lg')
+    fb.label('refused')
+    fb.op('Bool', dst=ok, value=False)
+    fb.label('lg')
+    _log_ev(fb, b, cx, helpers, 'strand', [('f', fb.get(fac, 'kind')), ('a', a), ('s', best), ('d', bd), ('ok', ok)])
+    fb.op('JTrue', cond=ok, offset='army')
+    require_walk_budget(fb, b, cx, helpers, a, best, 'army')
+    _move_to(fb, b, cx, a, b.field(best, 'posx'), b.field(best, 'posy'), fac)
+    fb.op('JAlways', offset='army')
+    fb.label('near_walk')
     _throttle(fb, b, cx, 'strandn', a, STRAND_NEAR_T, 'army')
     gsp = cx.fn('ent.Entity.getSafePosition')
     sp_args = [fb.reg(x.value) for x in cx.code.types[gsp.type.value].definition.args[1:]]
     for r_ in sp_args:
         fb.op('Null', dst=r_)
-    se = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=se, src=best)
-    pt = b.call('ent.Entity.getSafePosition', se, *sp_args)
+    pt = b.call('ent.Entity.getSafePosition', best, *sp_args)
     fb.op('JNull', reg=pt, offset='army')
-    px, py = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=px, src=b.field(pt, 'x'))
-    fb.op('Mov', dst=py, src=b.field(pt, 'y'))
+    px, py = b.field(pt, 'x'), b.field(pt, 'y')
     _moving_to_point(fb, b, cx, a, px, py, 2, 'army')
     mok = _move_to(fb, b, cx, a, px, py, fac)
-    _log_ev(fb, b, cx, helpers, 'strand', [('f', fb.get(fac, 'kind')), ('a', a), ('s', se), ('d', bd), ('ok', mok),
+    _log_ev(fb, b, cx, helpers, 'strand', [('f', fb.get(fac, 'kind')), ('a', a), ('s', best), ('d', bd), ('ok', mok),
                                            ('near', 'move')])
-    fb.op('JAlways', offset='army')
-    fb.label('patrol')
-    # vanilla checkPatrols order: Patrol(village), prio 0, "Move", no missions
-    arr = _new_array(fb, b, cx)
-    b.call('hl.types.ArrayObj.push', arr, fb.dyn(a))
-    kind = fb.reg(cx.t('logic.ai.AIOrderType'))
-    fb.op('MakeEnum', dst=kind, construct=PATROL, args=[best])
-    tgt = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=tgt, src=best)
-    nulls = []
-    for n in (6, 7, 8, 9, 10):  # sa, mm, om, data, onComplete
-        r = fb.reg(at[n])
-        fb.op('Null', dst=r)
-        nulls.append(r)
-    res = fb.reg(cx.t('logic.ai.AIOrder'))
-    fb.op('CallN', dst=res, fun=helpers.get('addOrder', add.findex.value),
-          args=[orders_obj, kind, zi, arr, tgt, fb.string('Move')] + nulls)
-    fb.op('Bool', dst=ok, value=False)
-    fb.op('JNull', reg=res, offset='lg')
-    fb.op('Bool', dst=ok, value=True)
-    fb.label('lg')
-    _log_ev(fb, b, cx, helpers, 'strand', [('f', fb.get(fac, 'kind')), ('a', a), ('s', tgt), ('d', bd), ('ok', ok)])
     fb.op('JAlways', offset='army')
     fb.label('end')
     fb.end_try(guard)

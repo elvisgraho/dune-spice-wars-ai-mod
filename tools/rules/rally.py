@@ -43,7 +43,8 @@ Before any of this: when the defenders already within RALLY_HERE of D (+ turrets
 DEF_HOPE_IN x H, the rally commits at once (log act here, M = that force, Mall = all within RALLY_R): gathering
 elsewhere would walk an army that stands together at D away and back (Harkonnen at Qafiel).
 Logs `rally` (D, R, H, M, n moved) once per faction per 10 s. In a trap."""
-from rules.commands import _move_to, _order_change, _safe_pos, _take_army, _world_collide
+from rules.commands import _move_to, _moving_to_point, _order_change, _patrol_to, _safe_pos, _take_army, _world_collide
+from rules.travel import require_walk_budget
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.armyclaims import _campaign_owned
@@ -786,6 +787,8 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     rhq = fb.reg(cx.t('f64'))
     fb.op('Add', dst=rhq, a=rat, b=b.const('f64', RALLY_AT_HYST))
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, rp), b=rhq, offset='rptfar')
+    last_dest = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rallydest'), fb.dyn(a))
+    fb.op('JNotEq', a=last_dest, b=fb.dyn(rp), offset='rptfar')
     rmv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rallymv'), fb.dyn(a))
     fb.op('JNull', reg=rmv, offset='rptfar')
     fb.op('SafeCast', dst=rhq, src=rmv)
@@ -835,10 +838,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # + SUP_RESERVE is left alone (its heal / strand trip home is vanilla's and ours; the two that starved above had 93
     # for ~700)
     fb.op('JFalse', cond=b.call('ent.Army.isInHostileZone', a), offset='rpay')
-    rsq = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=rsq, a=b.call('ent.Entity.getDistTo', a, rp), b=_ratio(fb, b, SUP_WALK))
-    fb.op('Add', dst=rsq, a=rsq, b=b.const('f64', int(round(SUP_RESERVE))))
-    fb.op('JSLt', a=b.call('ent.Army.get_supply', a), b=rsq, offset='a')
+    require_walk_budget(fb, b, cx, helpers, a, rp, 'a')
     fb.label('rpay')
     # task claim (rules/tasks.py): every pass while it walks to the point, P_RALLY (its Patrol order alone reads P_IDLE);
     # the live claim keeps it out of vanilla's Resupply / mission picks (armyclaims._rallying; was the `rallied` map)
@@ -846,12 +846,16 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Call2', dst=rcl, fun=helpers['claim'], arg0=a, arg1=b.const('f64', P_RALLY))
     fb.op('JFalse', cond=rcl, offset='a')  # a higher live claim (capture, contest, raze, Defense) keeps the army
     # already on its way in our Patrol order to the point: leave it (it may be flying)
-    fb.op('JNull', reg=rao, offset='rthr')
+    fb.op('JNotNull', reg=rao, offset='rpat')
+    _moving_to_point(fb, b, cx, a, rgx, rgy, 8, 'a')
+    fb.op('JAlways', offset='rthr')
+    fb.label('rpat')
     fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))
     fb.op('JNotEq', a=rix, b=b.const('i32', PATROL), offset='rthr')
     fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', rao), b=rp, offset='a')
     fb.label('rthr')
-    _throttle(fb, b, cx, 'rallymv', a, RALLY_MOVE_T, 'a')
+    # Throttle failed attempts too, but only a successful dispatch extends the arrival radius.
+    _throttle(fb, b, cx, 'rallytry', a, RALLY_MOVE_T, 'a')
     fb.op('JNull', reg=rao, offset='nord')
     _take_army(fb, b, cx, rao, a)  # its order goes on without it (a Resupply / Defense / Patrol of several armies)
     fb.label('nord')
@@ -868,29 +872,13 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JTrue', cond=ans, offset='rm_mv')
     # a Patrol order to the point (vanilla checkPatrols' shape, as strand's): vanilla plans the path, shuttles
     # included (user: armies walked across the map where they'd fly from the main base); a plain Move never shuttles
-    add = cx.fn('logic.ai.AIOrders.addOrder')
-    at = [x_.value for x_ in cx.code.types[add.type.value].definition.args]
-    parr = _new_array(fb, b, cx)
-    b.call('hl.types.ArrayObj.push', parr, fb.dyn(a))
-    pk = fb.reg(cx.t('logic.ai.AIOrderType'))
-    fb.op('MakeEnum', dst=pk, construct=PATROL, args=[rp])
-    pnul = []
-    for n_ in (6, 7, 8, 9, 10):  # sa, mm, om, data, onComplete
-        r_ = fb.reg(at[n_])
-        fb.op('Null', dst=r_)
-        pnul.append(r_)
-    pres = fb.reg(cx.t('logic.ai.AIOrder'))
-    fb.op('CallN', dst=pres, fun=helpers.get('addOrder', add.findex.value),
-          args=[raio, pk, zi, parr, rp, fb.string('Move')] + pnul)
-    # addOrder returns a non-null AIOrder even when fillMoveSteps cancels it synchronously inside the call (units
-    # emptied to 0): fall back to a plain Move on a null or empty order too
-    fb.op('JNull', reg=pres, offset='rm_mv')
-    punits = b.field(pres, 'units')
-    fb.op('JNull', reg=punits, offset='rm_mv')
-    fb.op('JSGt', a=b.field(punits, 'length'), b=zi, offset='rmok')
+    _patrol_to(fb, b, cx, helpers, raio, a, rp, 'rm_mv')
+    fb.op('JAlways', offset='rmok')
     fb.label('rm_mv')
-    _move_to(fb, b, cx, a, rgx, rgy, fac)  # no slot / refused / cancelled at once: walk there as before
+    _move_to(fb, b, cx, a, rgx, rgy, fac, rejected='a')
     fb.label('rmok')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rallymv'), fb.dyn(a), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rallydest'), fb.dyn(a), fb.dyn(rp))
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='a')
     fb.label('adone')

@@ -8,8 +8,9 @@ from types import SimpleNamespace
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target, _rallying
 from rules import bkstate as bks
-from rules.commands import _move_to, _moving_to_point
+from rules.commands import _move_to, _moving_to_point, _patrol_to
 from rules.micro import skip_withdrawing, skip_focus
+from rules.travel import require_walk_budget
 from rules.warready import WR_CODE_UNITS, emit_war_ready_eta
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.numbers import _emit_numbers
@@ -207,8 +208,6 @@ def _emit_npstage(cx, helpers, free, arg_types, new_ids=None):
         muhq, muap = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
         snj, muix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
         mns = fb.reg(cx.t('bool'))
-        add = cx.fn('logic.ai.AIOrders.addOrder')
-        at = [x_.value for x_ in cx.code.types[add.type.value].definition.args]
     x = _army_loop(fb, b, my, mlen, k, u + 'l', u + 'e')
     fb.op('Bool', dst=far, value=False)
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset=u + 'l')
@@ -238,29 +237,20 @@ def _emit_npstage(cx, helpers, free, arg_types, new_ids=None):
         # Airfield circle when shuttle beats walking (e.g. Base #1 -> forward Base #2), and issue Patrol(stg) for shuttle lift
         _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, ctrl, muv, muhq, muap, snj, muix,
                         u + 'l', u + 'pat', u + 'rt', new_ids=new_ids)
-        fb.op('JAlways', offset=u + 'mv')
+        fb.op('JAlways', offset=u + 'walk')
         fb.label(u + 'pat')
         fb.op('Bool', dst=mns, value=False)
         _slot_test(fb, b, cx, b.field(x, 'posx'), b.field(x, 'posy'), stg, mns, b.field(ctrl, 'aiOrders'))
         fb.op('JTrue', cond=mns, offset=u + 'mv')
-        parr = _new_array(fb, b, cx)
-        b.call('hl.types.ArrayObj.push', parr, fb.dyn(x))
-        pk = fb.reg(cx.t('logic.ai.AIOrderType'))
-        fb.op('MakeEnum', dst=pk, construct=PATROL, args=[stg])
-        pnul = []
-        for n_ in (6, 7, 8, 9, 10):
-            r_ = fb.reg(at[n_])
-            fb.op('Null', dst=r_)
-            pnul.append(r_)
-        pres = fb.reg(cx.t('logic.ai.AIOrder'))
-        fb.op('CallN', dst=pres, fun=helpers.get('addOrder', add.findex.value),
-              args=[b.field(ctrl, 'aiOrders'), pk, b.const('i32', 0), parr, stg, fb.string('Move')] + pnul)
+        _patrol_to(fb, b, cx, helpers, b.field(ctrl, 'aiOrders'), x, stg, u + 'mv')
         fb.op('JAlways', offset=u + 'l')
         fb.label(u + 'mv')
-        _move_to(fb, b, cx, x, b.field(stg, 'posx'), b.field(stg, 'posy'), fac)
+        require_walk_budget(fb, b, cx, helpers, x, stg, u + 'l')
+        fb.label(u + 'walk')
     else:
         _throttle(fb, b, cx, 'bcnm', x, BC_MOVE_T, u + 'l')
-        _move_to(fb, b, cx, x, b.field(stg, 'posx'), b.field(stg, 'posy'), fac)
+    _moving_to_point(fb, b, cx, x, b.field(stg, 'posx'), b.field(stg, 'posy'), 8, u + 'l')
+    _move_to(fb, b, cx, x, b.field(stg, 'posx'), b.field(stg, 'posy'), fac)
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'e')
     fb.op('JTrue', cond=rel, offset=u + 'r')

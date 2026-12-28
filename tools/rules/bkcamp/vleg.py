@@ -12,6 +12,7 @@ Separates short foothold village legs from long base-kill marches (`_arrive_gate
   `aimod_raidsup` while `sdrop.py` protects and casts that drop on `FOOT_ANNEX` if the fight runs low."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.commands import _patrol_to
 from rules.bkcamp.capkeep import nearest_nodrain_struct
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.travel import RLEN_HOPS
@@ -316,10 +317,10 @@ def _emit_vleg_shuttle(cx, helpers, hub_fn, new_ids=None):
     return fb.build()
 
 
-def _emit_issue_patrol(fb, b, cx, helpers, add, at, a, hub, orders, ctrl, done):
-    """Throttle `bcmv`, strip any stale non-`hub` `Patrol` holding `a`, and issue `Patrol(hub)` via `addOrder`."""
+def _emit_issue_patrol(fb, b, cx, helpers, a, hub, orders, ctrl, done, rejected):
+    """Keep the live Patrol or try to replace a stale one. Failed flights must leave walking available."""
     u = _uid('isp')
-    _throttle(fb, b, cx, 'bcmv', a, BC_MOVE_T, done)
+    _throttle(fb, b, cx, 'bcpat', a, BC_MOVE_T, rejected)
     fb.op('JNull', reg=orders, offset=u + 'no')
     k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     ad = fb.dyn(a)
@@ -339,19 +340,8 @@ def _emit_issue_patrol(fb, b, cx, helpers, add, at, a, hub, orders, ctrl, done):
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'no')
     aio = b.field(ctrl, 'aiOrders')
-    fb.op('JNull', reg=aio, offset=done)
-    parr = _new_array(fb, b, cx)
-    b.call('hl.types.ArrayObj.push', parr, fb.dyn(a))
-    pk = fb.reg(cx.t('logic.ai.AIOrderType'))
-    fb.op('MakeEnum', dst=pk, construct=PATROL, args=[hub])
-    pnul = []
-    for n_ in (6, 7, 8, 9, 10):
-        r_ = fb.reg(at[n_])
-        fb.op('Null', dst=r_)
-        pnul.append(r_)
-    pres = fb.reg(cx.t('logic.ai.AIOrder'))
-    fb.op('CallN', dst=pres, fun=helpers.get('addOrder', add.findex.value),
-          args=[aio, pk, b.const('i32', 0), parr, hub, fb.string('Move')] + pnul)
+    fb.op('JNull', reg=aio, offset=rejected)
+    _patrol_to(fb, b, cx, helpers, aio, a, hub, rejected)
 
 
 def _get_af_step(cx, helpers, arg_types, new_ids=None):
@@ -365,9 +355,8 @@ def _get_af_step(cx, helpers, arg_types, new_ids=None):
     return fid
 
 
-def _emit_ff_shuttle(cx, helpers, add, at, arg_types, new_ids=None):
-    """Standalone HL helper: `(fac, a, tgt, orders, ctrl) -> bool`. True when `a` is already in an active forward
-    shuttle `Patrol` toward `tgt`, or was stepped into an airfield circle / issued `Patrol(hub)` toward `tgt`."""
+def _emit_ff_shuttle(cx, helpers, arg_types, new_ids=None):
+    """True while taking a forward shuttle or waiting for one because the ground route is too costly."""
     fb = FB(cx, arg_types, cx.t('bool'))
     b = B(fb)
     fac, a, tgt, orders, ctrl = range(5)
@@ -414,8 +403,16 @@ def _emit_ff_shuttle(cx, helpers, add, at, arg_types, new_ids=None):
     af_fn = _get_af_step(cx, helpers, [arg_types[0], arg_types[1], cx.t('ent.Entity'), arg_types[3], arg_types[4]], new_ids)
     st_r = fb.reg(cx.t('i32'))
     fb.op('CallN', dst=st_r, fun=af_fn, args=[fac, a, hub, orders, ctrl])
-    fb.op('JNotEq', a=st_r, b=b.const('i32', 2), offset='ffs_ok')  # 1=stepped/in-Patrol/throttled, 0=wait slot (no foot-walk across gap)
-    _emit_issue_patrol(fb, b, cx, helpers, add, at, a, hub, orders, ctrl, 'ffs_ok')
+    fb.op('JEq', a=st_r, b=b.const('i32', 1), offset='ffs_ok')
+    fb.op('JEq', a=st_r, b=b.const('i32', 0), offset='ffs_walk')
+    _emit_issue_patrol(fb, b, cx, helpers, a, hub, orders, ctrl, 'ffs_ok', 'ffs_walk')
+    fb.op('JAlways', offset='ffs_ok')
+    fb.label('ffs_walk')
+    # The original reach check may have relied on this flight. Reprice the walk from the army itself.
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=b.const('f64', 0), offset='ffs_d')
+    _village_leg(fb, b, cx, helpers, fac, ae, tgt, b.call('ent.Army.get_supply', a), 'ffs_ok',
+                 army=a, allow_shuttle=False, new_ids=new_ids)
+    fb.op('JAlways', offset='ffs_d')
     fb.label('ffs_ok')
     fb.op('Bool', dst=ret, value=True)
     fb.label('ffs_d')
@@ -423,7 +420,7 @@ def _emit_ff_shuttle(cx, helpers, add, at, arg_types, new_ids=None):
     return fb.build()
 
 
-def _ff_shuttle_dispatch(fb, b, cx, helpers, add, at, fac, x, tgt, mufly, orders, ctrl, done, *, new_ids=None, tmp=None):
+def _ff_shuttle_dispatch(fb, b, cx, helpers, fac, x, tgt, mufly, orders, ctrl, done, *, new_ids=None, tmp=None):
     """If `x` should shuttle via an owned forward Airfield/Main Base toward `tgt` (or is already in a forward shuttle),
     handle it and jump to `done`; otherwise fall through to normal foot-walk. Adds 0 registers when `tmp` is passed."""
     if 'eta' not in helpers:
@@ -434,7 +431,7 @@ def _ff_shuttle_dispatch(fb, b, cx, helpers, add, at, fac, x, tgt, mufly, orders
     key = ('_ff_shuttle', tuple(fb.regs[r] for r in args))
     fid = helpers.get(key)
     if fid is None:
-        fid = _emit_ff_shuttle(cx, helpers, add, at, [fb.regs[r] for r in args], new_ids)
+        fid = _emit_ff_shuttle(cx, helpers, [fb.regs[r] for r in args], new_ids)
         helpers[key] = fid
     if new_ids is not None:
         new_ids.add(fid)
@@ -444,7 +441,7 @@ def _ff_shuttle_dispatch(fb, b, cx, helpers, add, at, fac, x, tgt, mufly, orders
     fb.label(u)
 
 
-def _emit_p0_shuttle(cx, helpers, add, at, free, arg_types, new_ids=None):
+def _emit_p0_shuttle(cx, helpers, free, arg_types, new_ids=None):
     """Phase-0 (att, ffv==null, fsv==null) idle Base #1 -> forward airfield/Base #2 shuttle regrouping (0 regs in
     build_bk_campaign). Leaves expansion/defense/resupply/occupied armies untouched (`free`, `_refill_gate`, no P_RALLY),
     and stamps `P0_STAGE_MAP` (`p0stg`) so vanilla `checkPatrols` never pulls staged armies back East."""
@@ -539,16 +536,17 @@ def _emit_p0_shuttle(cx, helpers, add, at, free, arg_types, new_ids=None):
     fb.op('JNull', reg=hub, offset='p0s_l')
     fb.op('CallN', dst=st_r, fun=af_fn, args=[fac, x, hub, orders, ctrl])
     fb.op('JSLte', a=st_r, b=b.const('i32', 0), offset='p0s_l')
+    fb.op('JNotEq', a=st_r, b=b.const('i32', 2), offset='p0s_mark')
+    _emit_issue_patrol(fb, b, cx, helpers, x, hub, orders, ctrl, 'p0s_mark', 'p0s_l')
+    fb.label('p0s_mark')
     b.call('haxe.ds.ObjectMap.set', p0m, fb.dyn(x), fb.dyn(t))
-    fb.op('JNotEq', a=st_r, b=b.const('i32', 2), offset='p0s_l')
-    _emit_issue_patrol(fb, b, cx, helpers, add, at, x, hub, orders, ctrl, 'p0s_l')
     fb.op('JAlways', offset='p0s_l')
     fb.label('p0s_d')
     fb.op('Ret', ret=void)
     return fb.build()
 
 
-def _p0_shuttle_sweep(fb, cx, helpers, add, at, free, fac, stg, be, my, mlen, orders, ctrl, lo, cpm, vs2, *, new_ids=None, void=None):
+def _p0_shuttle_sweep(fb, cx, helpers, free, fac, stg, be, my, mlen, orders, ctrl, lo, cpm, vs2, *, new_ids=None, void=None):
     """Call `_emit_p0_shuttle` (cached in `helpers`) from Phase-0 `att` exit in `muster.py` (0 extra regs)."""
     if 'eta' not in helpers:
         return
@@ -556,7 +554,7 @@ def _p0_shuttle_sweep(fb, cx, helpers, add, at, free, fac, stg, be, my, mlen, or
     key = ('_p0_shuttle', tuple(fb.regs[r] for r in args))
     fid = helpers.get(key)
     if fid is None:
-        fid = _emit_p0_shuttle(cx, helpers, add, at, free, [fb.regs[r] for r in args], new_ids)
+        fid = _emit_p0_shuttle(cx, helpers, free, [fb.regs[r] for r in args], new_ids)
         helpers[key] = fid
     if new_ids is not None:
         new_ids.add(fid)
@@ -679,7 +677,7 @@ def _foot_drop_credit(fb, b, cx, fac, tgt, yes, army=None):
     fb.label(u + 'n')
 
 
-def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None):
+def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None, *, allow_shuttle=True):
     """Standalone HL helper for `_village_leg` (non-`build_*`, saves ~6 inline copies / ~3.5 KB of stack frame in
     `build_bk_campaign`). Args: `(fac, x, tgt, sup[, army][, walker]) -> bool` (True = pass, False = short)."""
     arg_t = [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('f64')]
@@ -803,7 +801,7 @@ def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None
     fb.op('Add', dst=leg, a=leg, b=b.const('f64', SD_DROP_BONUS))
     fb.label('vl_nd')
     fb.op('JSGte', a=leg, b=flr, offset='vl_ok')
-    if not from_land and 'eta' in helpers:
+    if allow_shuttle and not from_land and 'eta' in helpers:
         vs_fid = helpers.get('_vleg_sh')
         if vs_fid is None:
             vs_fid = _emit_vleg_shuttle(cx, helpers, _get_ff_hub(cx, helpers, new_ids), new_ids=new_ids)
@@ -826,14 +824,16 @@ def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None
     return fb.build()
 
 
-def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, *, from_land=False, army=None, new_ids=None, tmp=None):
+def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, *, from_land=False, army=None,
+                 new_ids=None, tmp=None, allow_shuttle=True):
     """Jump to `short` when the walk of `x` (Entity: army, or staging structure for the pick) to village `tgt` leaves it
     under its arrival floor (`BC_VIL_ARR`, or `SUP_RESERVE` with `_foot_drop_credit`) of supply `sup` (f64); falls through
     otherwise. Emitted via cached standalone HL helper `_emit_village_leg` (0 extra regs in caller when `tmp` is passed)."""
-    key = ('_vleg_fn', bool(from_land), army is not None, walker is not None)
+    key = ('_vleg_fn', bool(from_land), army is not None, walker is not None, allow_shuttle)
     fid = helpers.get(key)
     if fid is None:
-        fid = _emit_village_leg(cx, helpers, bool(from_land), army is not None, walker is not None, new_ids=new_ids)
+        fid = _emit_village_leg(cx, helpers, bool(from_land), army is not None, walker is not None,
+                                new_ids=new_ids, allow_shuttle=allow_shuttle)
         helpers[key] = fid
     if new_ids is not None:
         new_ids.add(fid)

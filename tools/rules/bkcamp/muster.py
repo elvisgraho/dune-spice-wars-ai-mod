@@ -3,8 +3,9 @@ capture as one pack, the staging walk)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_partner
 from rules import bkstate as bks
-from rules.commands import _do_on, _if_rejected, _treason_target
+from rules.commands import _do_on, _if_rejected, _patrol_to, _treason_target
 from rules.micro import skip_withdrawing
+from rules.travel import require_walk_budget
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
 from rules.bkcamp.capmode import emit_foothold_keep
@@ -118,8 +119,8 @@ def _emit_muster(c):
     """Muster / regroup / attrition: partner foothold backing, our own foothold / stepping-stone capture (as one
     pack), the staging walk. A scenario `campaignTarget` {faction: village} pins that faction's capture to the village
     (see the foothold capture below); without it nothing here is emitted."""
-    (_ours_claimed, _route_move, add, at, att, b, bcmc, be, cfh, cpm, ctrl, cx, dd, dg, fac, fb, ffcap, ffneed, ffsp, free, helpers,
-     j, ld, lo, mlen, mm_, my, n, ok, orders, ph, pm, pmo, pw, relo, relq, spo, spq, st, stg, t, vs2, vsm, zero,) = _take(c, '_ours_claimed _route_move add at att b bcmc be cfh cpm ctrl cx dd dg fac fb ffcap ffneed ffsp free helpers j ld lo '
+    (_ours_claimed, _route_move, att, b, bcmc, be, cfh, cpm, ctrl, cx, dd, dg, fac, fb, ffcap, ffneed, ffsp, free, helpers,
+     j, ld, lo, mlen, mm_, my, n, ok, orders, ph, pm, pmo, pw, relo, relq, spo, spq, st, stg, t, vs2, vsm, zero,) = _take(c, '_ours_claimed _route_move att b bcmc be cfh cpm ctrl cx dd dg fac fb ffcap ffneed ffsp free helpers j ld lo '
         'mlen mm_ my n ok orders ph pm pmo pw relo relq spo spq st stg t vs2 vsm zero')
     fb.label('mu_start')  # (also a go member with no campaign armies: it musters / takes its foothold or step)
     # muster / regroup: free armies to our staging structure (found above)
@@ -909,7 +910,7 @@ def _emit_muster(c):
     # took the armies (`ownrel` why order prio 10, g5670) and `jc` fell to 0
     fb.op('JNotNull', reg=fsv, offset='fs_go')
     fb.op('JFalse', cond=att, offset='fs_na')  # Phase-0 attrition without a capture: shuttle idle Base #1 armies to forward airfield/Base #2
-    _p0_shuttle_sweep(fb, cx, helpers, add, at, free, fac, stg, be, my, mlen, orders, ctrl, lo, cpm, vs2, new_ids=c.new_ids, void=c.void)
+    _p0_shuttle_sweep(fb, cx, helpers, free, fac, stg, be, my, mlen, orders, ctrl, lo, cpm, vs2, new_ids=c.new_ids, void=c.void)
     fb.op('JAlways', offset='end')
     fb.label('fs_na')
     fb.op('JNull', reg=stg, offset='end')  # nowhere to stage: attrition tools only
@@ -1176,7 +1177,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=ffv, offset='mu_nff')
     # A new gather or shuttle decision must not undo an approach already accepted for this village.
     _keep_village_siege(fb, b, cx, fac, x, ffv, 'mu')
-    _ff_shuttle_dispatch(fb, b, cx, helpers, add, at, fac, x, ffv, mufly, orders, ctrl, 'mu', new_ids=c.new_ids, tmp=ok)
+    _ff_shuttle_dispatch(fb, b, cx, helpers, fac, x, ffv, mufly, orders, ctrl, 'mu', new_ids=c.new_ids, tmp=ok)
     ffxd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffxd, src=b.call('ent.Entity.getDistTo', x, ffv))
     ff_trickle_hold(fb, b, cx, helpers, fac, x, ffv, ffgo, ffxd, gpx, gpy, mufly, 'mu_ffl', 'mu_ffp', new_ids=c.new_ids, tmp=ok)
@@ -1218,7 +1219,7 @@ def _emit_muster(c):
     fb.label('mu_nff')
     fb.op('JNull', reg=fsv, offset='mu_st')
     vs_back(fb, b, cx, fac, vsm, x, fsv, n, 'mu')  # a village strike: within BC_DR_AT of the partner's besieged village the army fights its defenders (vstrike.py)
-    _ff_shuttle_dispatch(fb, b, cx, helpers, add, at, fac, x, fsv, mufly, orders, ctrl, 'mu', new_ids=c.new_ids, tmp=ok)
+    _ff_shuttle_dispatch(fb, b, cx, helpers, fac, x, fsv, mufly, orders, ctrl, 'mu', new_ids=c.new_ids, tmp=ok)
     # backing a partner's foothold siege: walk (around the deep desert) to it
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, fsv), b=b.const('f64', BC_AT_RING), offset='mu')
     _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu')
@@ -1243,23 +1244,14 @@ def _emit_muster(c):
     fb.op('Bool', dst=mns, value=False)
     _slot_test(fb, b, cx, b.field(x, 'posx'), b.field(x, 'posy'), stg, mns, b.field(ctrl, 'aiOrders'))
     fb.op('JTrue', cond=mns, offset='mu_mv')
-    parr = _new_array(fb, b, cx)
-    b.call('hl.types.ArrayObj.push', parr, fb.dyn(x))
-    pk = fb.reg(cx.t('logic.ai.AIOrderType'))
-    fb.op('MakeEnum', dst=pk, construct=PATROL, args=[stg])
-    pnul = []
-    for n_ in (6, 7, 8, 9, 10):  # sa, mm, om, data, onComplete
-        r_ = fb.reg(at[n_])
-        fb.op('Null', dst=r_)
-        pnul.append(r_)
-    pres = fb.reg(cx.t('logic.ai.AIOrder'))
-    fb.op('CallN', dst=pres, fun=helpers.get('addOrder', add.findex.value),
-          args=[b.field(ctrl, 'aiOrders'), pk, b.const('i32', 0), parr, stg, fb.string('Move')] + pnul)
-    fb.op('JNull', reg=pres, offset='mu')
+    _patrol_to(fb, b, cx, helpers, b.field(ctrl, 'aiOrders'), x, stg, 'mu_mv')
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mu_mv')
-    # one `mudead` row (f, s = the staging structure without a free cell, a = the army walked there) per structure per 30 s
+    fb.op('JNotEq', a=muix, b=b.const('i32', 2), offset='mu_walk')
+    require_walk_budget(fb, b, cx, helpers, x, stg, 'mu')
+    fb.label('mu_walk')
+    # One mudead row per staging structure per 30s for missing slots or an immediately cancelled Patrol.
     mdl = _uid('mdl')
     _throttle(fb, b, cx, 'mudead', stg, 30, mdl)
     _log_ev(fb, b, cx, helpers, 'mudead', [('f', fb.get(fac, 'kind')), ('s', stg), ('a', x)])

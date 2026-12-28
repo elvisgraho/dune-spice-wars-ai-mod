@@ -1,7 +1,7 @@
 """Base-kill campaign go/muster helpers extracted to keep go.py and muster.py under the 1,300-line cap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _move_to, _moving_to_point
+from rules.commands import _move_to, _moving_to_point, _patrol_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.ring import BC_KS_RING
 from rules.travel import SHUTTLE_MAXD
@@ -102,7 +102,7 @@ def _emit_gfar_hold(cx, helpers, arg_types):
     return fb.build()
 
 
-def _emit_go_shuttle(cx, helpers, add, at, arg_types):
+def _emit_go_shuttle(cx, helpers, arg_types):
     """Phase-2 cross-map shuttle helper (own HL fn, 0 regs in build_bk_campaign).
     (fac, a, stg, be, orders, ctrl) -> bool: True = in Patrol(stg), undeploying, stepping into airfield, throttled, or dispatched."""
     fb = FB(cx, arg_types, cx.t('bool'))
@@ -205,18 +205,7 @@ def _emit_go_shuttle(cx, helpers, add, at, arg_types):
     fb.op('JNull', reg=pold, offset='gs_no')
     _take_army(fb, b, cx, pold, a)
     fb.label('gs_no')
-    parr = _new_array(fb, b, cx)
-    b.call('hl.types.ArrayObj.push', parr, fb.dyn(a))
-    pk = fb.reg(cx.t('logic.ai.AIOrderType'))
-    fb.op('MakeEnum', dst=pk, construct=PATROL, args=[stg])
-    pnul = []
-    for n_ in (6, 7, 8, 9, 10):
-        r_ = fb.reg(at[n_])
-        fb.op('Null', dst=r_)
-        pnul.append(r_)
-    pres = fb.reg(cx.t('logic.ai.AIOrder'))
-    fb.op('CallN', dst=pres, fun=helpers.get('addOrder', add.findex.value), args=[aio, pk, b.const('i32', 0), parr, stg, fb.string('Move')] + pnul)
-    fb.op('JNull', reg=pres, offset='gs_d')
+    _patrol_to(fb, b, cx, helpers, aio, a, stg, 'gs_d')
     fb.label('gs_ok')
     fb.op('Bool', dst=ret, value=True)
     fb.label('gs_d')

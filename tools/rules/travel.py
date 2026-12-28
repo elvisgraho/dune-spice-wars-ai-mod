@@ -98,6 +98,18 @@ TRIP_MAX = 40     # at most this many samples (a longer path: coarser steps)
 DD_DRAIN_ATB = _attr_index('Army_DeepDesertDailySupplyDrain_MRatio')  # attribute Army_DeepDesertDailySupplyDrain_MRatio: Army.getSupplyChanges x this in a DeepDesert zone
 
 
+def require_walk_budget(fb, b, cx, helpers, army, target, short):
+    """Budget a direct walk including deep desert and a final supply reserve."""
+    ready = _uid('walk_paid')
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', army), b=b.const('f64', 0), offset=ready)
+    trip = fb.reg(cx.t('f64'))
+    fb.op('Call2', dst=trip, fun=helpers['trip'], arg0=army, arg1=target)
+    fb.op('Mul', dst=trip, a=trip, b=_ratio(fb, b, SUP_WALK))
+    fb.op('Add', dst=trip, a=trip, b=_ratio(fb, b, SUP_RESERVE))
+    fb.op('JSLt', a=b.call('ent.Army.get_supply', army), b=trip, offset=short)
+    fb.label(ready)
+
+
 def build_trip(cx):
     """aimod_trip(a, to) -> effective walk distance for supply: the straight path from army a to `to` sampled every
     TRIP_SEG (at most TRIP_MAX samples), a stretch in a deep desert zone counted x a's own drain factor there

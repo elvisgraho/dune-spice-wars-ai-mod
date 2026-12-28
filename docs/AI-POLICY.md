@@ -215,9 +215,18 @@ proposing an action; it cannot grant permission to move another mission's army.
   live order groups and `SiegeComponent` (`Unit.aiOrder` can be empty). Before Action, extracting
   one army can cancel the group—preserve siblings per `orders.py`. Release ownership explicitly on
   retreat, emergency heal, extraction or reassignment.
-- **Destination slot test (`common._slot_test`).** Patrol, Resupply, Discovery, rally, heal, strand,
-  `rsguard` and muster skip destinations with no free adjacent cell so vanilla does not cancel in
-  Waiting.
+- **Destination slots** are checked by `common._slot_test` for Patrol, Resupply, Discovery, rally,
+  heal, strand, `rsguard` and muster to avoid cancellation in Waiting.
+- **Retreat destinations** enter the ranking only after passing the slot check. A blocked village
+  cannot exclude farther refuges. Nearby stranded armies can move directly to a safe position
+  without needing a Patrol slot.
+- **Movement orders** keep a live walk ending near the requested point or its walkable adjustment.
+  Stopped armies can receive a new order. A single-army Patrol succeeds only if the returned order
+  still contains the army. Only a successful rally dispatch to the same destination widens its
+  arrival radius.
+- **Failed shuttles** to forward villages trigger a separate ground-route supply check with no
+  credit for the flight. Stranded armies and staging groups check deep desert drain and reserve
+  before substituting a direct walk for a rejected lift.
 - **March membership (`bkstate.py`, `bkcamp/`).** Granted only on an accepted departure Move or
   explicit ring/wave admission; bound to faction, active main base and go timestamp (no timer).
   Holds at `P_RAZE` against village rescues, hunts, rallies and forecasts. Yields to emergency

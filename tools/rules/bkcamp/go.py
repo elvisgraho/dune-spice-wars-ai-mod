@@ -124,11 +124,11 @@ def _emit_go_claim_renewal(c, gfar_hold):
 
 def _emit_go(c):
     """The go: re-claims, the strike point, gather / approach, the foothold hold, the strike commit."""
-    (add, at, b, bcgo, bcmc, be, ctrl, cx, dd, dg, fac, fb, gm, helpers, j, ld, mlen, mm_, mn, my, n,
+    (b, bcgo, bcmc, be, ctrl, cx, dd, dg, fac, fb, gm, helpers, j, ld, mlen, mm_, mn, my, n,
      new_ids, ok, orders, pw, q, st, stg, t, void, vsm, zero,) = _take(
-        c, 'add at b bcgo bcmc be ctrl cx dd dg fac fb gm helpers j ld mlen mm_ mn my n '
+        c, 'b bcgo bcmc be ctrl cx dd dg fac fb gm helpers j ld mlen mm_ mn my n '
            'new_ids ok orders pw q st stg t void vsm zero')
-    go_shuttle = _emit_go_shuttle(cx, helpers, add, at,
+    go_shuttle = _emit_go_shuttle(cx, helpers,
         [fb.regs[fac], cx.t('ent.Army'), fb.regs[stg], fb.regs[be], fb.regs[orders], fb.regs[ctrl]])
     go_far_shuttle = _emit_go_far_shuttle(cx, helpers, go_shuttle,
         [fb.regs[r] for r in (fac, my, mlen, stg, be, orders, ctrl, t, bcmc)])

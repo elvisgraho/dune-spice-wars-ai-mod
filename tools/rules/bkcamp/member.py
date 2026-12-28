@@ -293,8 +293,6 @@ def _emit_member(c):
         _rallying(fb, b, cx, a_, t, yes, mu)
         fb.label(mu)
         bks.march_member(fb, b, cx, a_, yes, no, be=be, fac=fac)  # a protected marcher holds the assault's claim, not the rally's
-    add = cx.fn('logic.ai.AIOrders.addOrder')
-    at = [x_.value for x_ in cx.code.types[add.type.value].definition.args]
     j = fb.reg(cx.t('i32'))
     ok = fb.reg(cx.t('bool'))
     n = fb.reg(cx.t('i32'))
@@ -313,5 +311,5 @@ def _emit_member(c):
     fb.op('JEq', a=ph, b=b.const('i32', 2), offset='go')
     fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset='mu_start')
     fb.op('Bool', dst=att, value=True)
-    _give(c, _ours_claimed=_ours_claimed, _route_move=_route_move, add=add, at=at, att=att, bcmc=bcmc, ffcap=ffcap,
+    _give(c, _ours_claimed=_ours_claimed, _route_move=_route_move, att=att, bcmc=bcmc, ffcap=ffcap,
           ffneed=ffneed, ffsp=ffsp, j=j, mlen=mlen, my=my, n=n, ok=ok, orders=orders)
