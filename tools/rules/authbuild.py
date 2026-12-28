@@ -28,7 +28,9 @@ leader it did all match (a base-kill campaign live on it; Arrakeen at 39925 / 40
 Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.build import _af_can, _nan_f
+from rules.bscore import stage_fb
+from rules.build import _af_can
+from rules.econ_util import _nan_f
 from rules.reserve import put_cost, reach_net
 from rules.hegvalue import _heg_val, VH_VILLAGE
 from rules.uhq import _days_left
@@ -101,18 +103,13 @@ def _wait_days(fb, b, cx, fac, cost, wait, no):
         fb.label(ok)
 
 
-def build_auth_build(cx, helpers, new_ids, inner):
-    """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by wonder-steer instead of `inner`
-    (the econ score under it); see the module doc. NaN (an invalid, banned or besieged pair) is kept for every pair but an
-    Authority kind that econ let through under siege. Fails safe: inner's score on error."""
-    orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
-    ft = cx.code.types[orig.type.value].definition
-    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
+def build_auth_build(cx, helpers, new_ids):
+    """Leaf building-score stage for getBuildingStructureScore (pair {s, k}, f, context, noStocks, score) -> f64,
+    invoked by rules/bscore.py after econ-score; see the module doc. NaN (an invalid, banned or besieged pair) is kept
+    for every pair but an Authority kind that econ let through under siege. Fails safe: incoming score on error."""
+    fb, b, res = stage_fb(cx)
     kinds = auth_kinds()
     rids = [x['id'] for x in game_rows('resource', False)]
-    res = fb.reg(cx.t('f64'))
-    fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
     guard = fb.try_()
     nan = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=nan, src=_nan_f(fb, b, cx))

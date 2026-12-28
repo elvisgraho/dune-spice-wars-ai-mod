@@ -6,6 +6,7 @@ to keep those modules well within the 1,300-line rule-size limit and `CHAIN_BUDG
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.common import _annex_cost, _global_map, _log_ev, _ratio, _uid
+from rules.econ_util import _call_nulls, _nan_f
 from rules.quirks import get_mb_adj_hops
 
 SILO_SOL_STRESS = 25.0      # net Solari/day below which excess SpiceSilos are hard-vetoed & upkeep bloat is curbed
@@ -47,24 +48,6 @@ SDEM_FILLERS_STRESS = (
 SPICE2_MIN_VILS = 2         # min owned villages before strong 2nd-Spice Annex priority activates
 SPICE2_MAX_COST = 300.0     # max cost for affordable 2nd-Spice boost
 SPICE2_HOLD_MAX_COST = 220.0  # max cost for saving Authority toward an unaffordable neutral 2nd Spice village
-
-
-def _nan_f(fb, b, cx):
-    r = fb.reg(cx.t('f64'))
-    z = b.const('f64', 0)
-    fb.op('SDiv', dst=r, a=z, b=z)
-    return r
-
-
-def _call_nulls(fb, cx, name, args):
-    fn = cx.fn(name)
-    ft = cx.code.types[fn.type.value].definition
-    nulls = [fb.reg(a.value) for a in ft.args[len(args):]]
-    for r_ in nulls:
-        fb.op('Null', dst=r_)
-    out = fb.reg(ft.ret.value)
-    fb.op('CallN', dst=out, fun=fn.findex.value, args=list(args) + nulls)
-    return out
 
 
 def get_upkeep_guard_helper(cx, helpers, new_ids):

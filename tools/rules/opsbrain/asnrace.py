@@ -22,6 +22,7 @@ import weakref
 
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.councilobj import _pair_map
 from rules.game_data import const_index
 from rules.opsbrain.designate import KIT_DUE_T
 from rules.vgate import vanilla_gate_path
@@ -331,12 +332,8 @@ def _get_ally_veto_fn(cx, new_ids=None):
     fb.op('JTrue', cond=b.call('logic.state.DiplomacyManager.hasTreatyWith', dm, fb.string('PoliticalAgreement'), 0, 2),
           offset='veto')
     fb.label('chk_rep')
-    rsm = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rep_sc'), fb.dyn(0))
-    fb.op('JNull', reg=rsm, offset='end')
-    rsv = b.call('haxe.ds.ObjectMap.get', b.cast(rsm, 'haxe.ds.ObjectMap'), fb.dyn(2))
-    fb.op('JNull', reg=rsv, offset='end')
     rsc = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=rsc, src=rsv)
+    _map_val(fb, b, cx, _pair_map(fb, b, cx, 'rep_sc', 0), 2, 'end', dst=rsc)
     fb.op('JSLt', a=rsc, b=b.const('f64', ASN_ALLY_REP_MIN), offset='end')
     fb.label('veto')
     fb.op('Bool', dst=res, value=True)

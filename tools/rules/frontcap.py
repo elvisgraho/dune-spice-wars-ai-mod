@@ -8,6 +8,9 @@ Provides three standalone cached HL helpers so every war-opening path (`pairs.py
   returns `FC_ALLOW (1)` or denial `<= 0` for `FC_URG_VOL (0)`, `FC_URG_SEC (1)`, `FC_URG_PRIM (2)`.
 - `build_front_peace(cx, helpers, stance)` -> `aimod_front_peace(mil, dt) -> void`:
   proposes `PK_CONSOL` to the best secondary at-war enemy when `active_wars >= 2` without overwhelming 2-front power.
+- `build_consol_buf(cx)` -> `aimod_consol_buf(fac) -> f64`:
+  shared Influence buffer (`FC_CONSOL_CAMP_BUF` while `PLAN_LEVEL[fac] >= 1`, else `FC_CONSOL_INF_BUF`) for both
+  `frontcap.py` and `pairs.py` (`PK_CONSOL`).
 """
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target, _bk_target2
@@ -282,10 +285,37 @@ def build_front_budget(cx, helpers):
     return fid
 
 
+def build_consol_buf(cx):
+    """aimod_consol_buf(fac: ent.Faction) -> f64: `FC_CONSOL_CAMP_BUF` (10.0) when `PLAN_LEVEL[fac] >= 1`,
+    else `FC_CONSOL_INF_BUF` (30.0). Cached once per image (`cx.__dict__['_fc_consol_buf_fid']`)."""
+    fid = cx.__dict__.get('_fc_consol_buf_fid')
+    if fid is not None:
+        return fid
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    fb = FB(cx, [cx.t('ent.Faction')], f64)
+    b = B(fb)
+    res = fb.reg(f64)
+    fb.op('Mov', dst=res, src=b.const('f64', FC_CONSOL_INF_BUF))
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    plv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(0))
+    fb.op('JNull', reg=plv, offset='end')
+    pli = fb.reg(i32)
+    fb.op('SafeCast', dst=pli, src=plv)
+    fb.op('JSLt', a=pli, b=b.const('i32', 1), offset='end')
+    fb.op('Mov', dst=res, src=b.const('f64', FC_CONSOL_CAMP_BUF))
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_fc_consol_buf_fid'] = fid
+    return fid
+
+
 def build_front_peace(cx, helpers, stance):
     """aimod_front_peace(mil, dt): when `active_wars >= 2` without overwhelming 2-front power, propose `PK_CONSOL`
     to the best secondary at-war enemy (preferring `aimod_coop_ally`, then cheapest `_pact_quote`), keeping
-    `inf_reserve + 30` and skipping primary/secondary targets, `bkl`, active sieges, units in their territory,
+    `inf_reserve + aimod_consol_buf(fac)` and skipping primary/secondary targets, `bkl`, active sieges, units in their territory,
     untrusted peers, or contenders/recent targets (`bkrv`, `bkcand`, `REAL_ETA <= TRUCE_CONTENDER_D`,
     `heg >= LATE_HEG` or `>= LATE_HEG * LATE_KEEP` while ahead, recent `PREV_TGT`/`bktg`/`V_STALL_SKIP` within
     `TRUCE_PREV_TGT_T` — bypassed only in survival emergency `spare_pw < 0` with own base under siege).
@@ -331,10 +361,7 @@ def build_front_peace(cx, helpers, stance):
     inf, rsv, avail, inf_buf = (fb.reg(f64) for _ in range(4))
     fb.op('Mov', dst=inf, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     inf_reserve(fb, b, cx, fac, rsv)
-    fb.op('Mov', dst=inf_buf, src=b.const('f64', FC_CONSOL_INF_BUF))
-    fb.op('JFalse', cond=camp_act, offset='ib_done')
-    fb.op('Mov', dst=inf_buf, src=b.const('f64', FC_CONSOL_CAMP_BUF))
-    fb.label('ib_done')
+    fb.op('Call1', dst=inf_buf, fun=build_consol_buf(cx), arg0=fac)
     fb.op('Sub', dst=avail, a=inf, b=rsv)
     fb.op('Sub', dst=avail, a=avail, b=inf_buf)
     fb.op('JSLte', a=avail, b=b.const('f64', 0), offset='end')

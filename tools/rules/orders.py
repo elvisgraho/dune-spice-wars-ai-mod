@@ -9,6 +9,8 @@ hp, ph, n = order armies before; `mod log` counts them per order as deaths; a un
 Discovery / Landsraad / Assassin temporary, is no death: in the 31 logs of 2026-12-15/16, 61 of 177 temporary and 111 of 1447 other `odead` rows had hp > 0). For
 our Military order before Action of at least KEEP_MIN armies losing at most 1 / KEEP_SHARE of them, the units are taken out the way removeUnits
 does it (units.remove, unitPaths.remove, removeAbilitiesOfUnit) without the cancel; logs `okeep` (f, n left, ph).
+A Defense / Resupply / Patrol order before Action of two or more armies with at least one left keeps the rest the same
+way (any size; its last army ends it as vanilla does; prevents 1 starving death from batch-cancelling a whole Resupply).
 The rest of the plan re-judges the smaller force (siege-engage needs ENTER at the target, stage gathers first).
 Other orders, Action, or nothing left: vanilla removeUnits. Fails safe: vanilla call on any error.
 
@@ -473,20 +475,26 @@ def build_order_keep(cx, helpers, new_ids):
                                           ('ci', fb.dyn(nci)), ('db', fb.dyn(odb))])
     fb.op('JAlways', offset='lg')
     fb.label('lgd')
-    # keep: our Military order after Planning and before Action with armies left
-    ix = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=ix, value=b.field(0, 'type'))
-    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY_T), offset='orig')
+    # keep: our Military or Defense/Resupply/Patrol order after Planning and before Action with armies left
     fb.op('JSLt', a=ph, b=b.const('i32', PREPARATION), offset='orig')  # ph < 2 (Planning/Paused): async pathfinders still hold pre-unlink units
     fb.op('JSGte', a=ph, b=b.const('i32', ACTION), offset='orig')
     left = fb.reg(cx.t('i32'))
     fb.op('Sub', dst=left, a=n0, b=inn)
     fb.op('JSLte', a=left, b=b.const('i32', 0), offset='orig')
     fb.op('JSLte', a=inn, b=b.const('i32', 0), offset='orig')  # nothing of ours to remove: vanilla (no-op)
+    ix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ix, value=b.field(0, 'type'))
+    for oty in (DEFENSE, RESUPPLY, PATROL):
+        fb.op('JEq', a=ix, b=b.const('i32', oty), offset='ok_lite')
+    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY_T), offset='orig')
     fb.op('JSLt', a=n0, b=b.const('i32', KEEP_MIN), offset='orig')
     q = fb.reg(cx.t('i32'))
     fb.op('Mul', dst=q, a=inn, b=b.const('i32', KEEP_SHARE))
     fb.op('JSGt', a=q, b=n0, offset='orig')
+    fb.op('JAlways', offset='ok_rm')
+    fb.label('ok_lite')
+    fb.op('JSLt', a=n0, b=b.const('i32', 2), offset='orig')
+    fb.label('ok_rm')
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('rm')
     fb.op('JSGte', a=i, b=rn, offset='rmd')

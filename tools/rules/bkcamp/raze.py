@@ -530,7 +530,7 @@ def _emit_raze(c):
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', dx_), offset='dr_idle')
     _throttle(fb, b, cx, 'bcdsb', dx_, BC_DR_BUSY_T, 'dr_acts')
     fb.label('dr_idle')
-    _throttle(fb, b, cx, 'bcds', dx_, BC_DR_T, 'dr_acts')
+    _throttle(fb, b, cx, 'bcdr_t', dx_, BC_DR_T, 'dr_acts')
     fb.op('Mov', dst=dxe, src=dx_)
     siege = _do_on(fb, b, cx, dxe, 'ArmySiege', dstg, fac)
     _if_rejected(fb, b, cx, siege, 'dr_mf')
@@ -556,7 +556,7 @@ def _emit_raze(c):
     bks.march_release(fb, b, cx, helpers, dx_, 'release', 'treason')
     fb.op('JAlways', offset='dr')
     fb.label('dr_mf')  # A failed attempt must not count as an active walk or siege on the next pass.
-    for key in ('bcdm', 'bcdsb', 'bcds', 'bcsdi', 'bcunf'):
+    for key in ('bcdm', 'bcdsb', 'bcdr_t', 'bcsdi', 'bcunf'):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, key), fb.dyn(dx_))
     bks.march_release(fb, b, cx, helpers, dx_, 'loss', 'rejected')
     fb.op('JAlways', offset='dr')

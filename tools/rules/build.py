@@ -6,26 +6,17 @@ map centre); demolishes TURRET_DEMOLISH (`tdem`, `tres`) when full & affordable;
 `build_spice_first`: prioritizes Refinery (+SPICE_FIRST_W) on spice villages; `build_wonder`: places wonders near home
 edges away from centre/fronts; `build_airfield`: boosts remote/camp-stage/front Airfields and drops near/behind/spaced."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.vgate import gate_site
+from rules.bscore import stage_fb
+from rules.econ_util import _nan_f, _sub_map
 
 TURRET_EXPOSED_SOL = 100  # min net Solari/day for static map-exposure MissileBattery (standing threat stnd stays unconditional)
 
 
-def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=None):
+def build_turret_steer(cx, helpers, threat, cover, new_ids):
+    """Leaf building-score stage for getBuildingStructureScore (pair, Faction, context, noStocks, score) -> f64;
+    invoked by rules/bscore.py after airfield-steer and before reserve-hold (see module doc)."""
     from rules.econ_guard import get_turret_econ_ok_helper
-    """Redirect the getBuildingStructureScore calls to the wrapper (see module doc). `inner`: a score wrapper with
-    vanilla's signature to call instead of vanilla (uhq-ext). `outer`: builds a score wrapper (w -> wrapper) the closure calls
-    instead of this wrapper (rules/reserve.py: the reservation's hold sees the final score)."""
-    orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
-    oid = orig.findex.value
-    ft = cx.code.types[orig.type.value].definition
-    args = [a.value for a in ft.args]
-    if args[1] != cx.t('ent.Faction') or ft.ret.value != cx.t('f64'):
-        raise ValueError('turret-steer: getBuildingStructureScore(pair, Faction, context, noStocks) -> f64 expected')
-    fb = FB(cx, args, ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
-    res = fb.reg(cx.t('f64'))
-    fb.op('Call4', dst=res, fun=inner or oid, arg0=0, arg1=1, arg2=2, arg3=3)  # vanilla score, outside any trap
+    fb, b, res = stage_fb(cx)
     guard = fb.try_()
     # NaN (invalid pair, dropped by vanilla) fails every ordered compare: only a real score falls through
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')
@@ -385,7 +376,6 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     fb.op('Mul', dst=dvq, a=dvq, b=b.const('f64', STAND_BONUS))
     fb.op('Add', dst=dv, a=dv, b=dvq)
     fb.label('dvset')
-    from rules.econ import _sub_map   # local: econ imports this module
     b.call('haxe.ds.StringMap.set', _sub_map(fb, b, cx, 'tdv', up), ks, fb.dyn(dv))
     fb.op('Add', dst=res, a=res, b=b.const('f64', STAND_BONUS))
     _throttle(fb, b, cx, 'turret', s, 30, 'end')
@@ -411,28 +401,15 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids, inner=None, outer=No
     fb.op('Ret', ret=res)
     w = fb.build()
     new_ids.add(w)
-    # only the pick's scoring closure (scoring_logic_ai_AIStructureBuilding): checkBuildings re-scores the pick and
-    # the village's existing buildings for VillageUpgradesLimitReached and demolishes any scoring below the pick, so
-    # a bonus there would tear down a standoff village's economy for a turret
-    skip = set(new_ids) | {w, inner, cx.fn('logic.ai.BuildingManager.checkBuildings').findex.value}  # our wrappers (chained)
-    sites = [op for g in cx.code.functions if g.findex.value not in skip for op in g.ops
-             if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == oid]
-    if len(sites) != 1:
-        raise ValueError(f'turret-steer: expected 1 scoring-closure call of getBuildingStructureScore, found {len(sites)}')
-    gate_site(cx, sites[0], outer(w) if outer else w, new_ids, 1, ())  # rules/vgate.py
-    return {'turret-steer': 1}
+    return w
 
 
-def build_spice_first(cx, helpers, new_ids, inner):
-    """Spice-first score wrapper for getBuildingStructureScore: on our spice villages lacking a Refinery (non-SPICE_ANY),
-    boosts Refinery (+SPICE_FIRST_W, `rfirst`) and drops other pairs while buildable/transient (demolishing TURRET_DEMOLISH
-    via `sdem`/`sres` when full & affordable), unless a remote/camp-stage village still needs an Airfield first (`rfaf`)."""
-    orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
-    ft = cx.code.types[orig.type.value].definition
-    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
-    res = fb.reg(cx.t('f64'))
-    fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
+def build_spice_first(cx, helpers, new_ids):
+    """Spice-first leaf building-score stage for getBuildingStructureScore: on our spice villages lacking a Refinery
+    (non-SPICE_ANY), boosts Refinery (+SPICE_FIRST_W, `rfirst`) and drops other pairs while buildable/transient
+    (demolishing TURRET_DEMOLISH via `sdem`/`sres` when full & affordable), unless a remote/camp-stage village still
+    needs an Airfield first (`rfaf`)."""
+    fb, b, res = stage_fb(cx)
     guard = fb.try_()
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')  # NaN = not buildable: keep it
     fb.op('JAlways', offset='end')
@@ -622,16 +599,11 @@ def build_spice_first(cx, helpers, new_ids, inner):
     return w
 
 
-def build_wonder(cx, helpers, new_ids, inner):
-    """Wonder placement wrapper for getBuildingStructureScore: vetoes wonders (`wveto`: centre/front/far) in the map's
-    centre ring, on exposed fronts (`>= TURRET_EXPOSED`), or when `m < WONDER_MIN_M`; otherwise adds `WONDER_ADD * m`
-    (`wsteer`) favoring home-edge, discounted, and `WONDER_BOOST` (Space Wreck) villages."""
-    orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
-    ft = cx.code.types[orig.type.value].definition
-    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
-    res = fb.reg(cx.t('f64'))
-    fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
+def build_wonder(cx, helpers, new_ids):
+    """Wonder placement leaf building-score stage for getBuildingStructureScore: vetoes wonders (`wveto`:
+    centre/front/far) in the map's centre ring, on exposed fronts (`>= TURRET_EXPOSED`), or when `m < WONDER_MIN_M`;
+    otherwise adds `WONDER_ADD * m` (`wsteer`) favoring home-edge, discounted, and `WONDER_BOOST` (Space Wreck) villages."""
+    fb, b, res = stage_fb(cx)
     guard = fb.try_()
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')  # NaN = not buildable: keep it
     fb.op('JAlways', offset='end')
@@ -1034,18 +1006,13 @@ def _af_front_clear(fb, b, cx, s, se, fac, airfield, gk, gkn, ku, behind, is_rem
     fb.label(u + 'd')
 
 
-def build_airfield(cx, helpers, threat, new_ids, inner):
-    """Airfield steering wrapper for getBuildingStructureScore: boosts Airfield (+AF_BONUS; +AF_CAMP_EXTRA on
-    level-2 `camp_stage`) on remote (`>= TURRET_REMOTE` hops or `>= REMOTE_D`, `> AF_CAMP_BASE_MIN`) or camp-stage
-    villages that are neither `behind` (exempt for the closest owned village to active `V_TGT` / at-war front with no
-    own Airfield within `AF_FRONT_COVER`) nor `spaced` (within `AF_SPACING`), dropping other Airfields (`afveto`),
-    deferring `MissileBattery` while wanted (unless standoff `>= STAND_MIN_H` or `tres`), and holding `afw`."""
-    orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
-    ft = cx.code.types[orig.type.value].definition
-    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
-    res = fb.reg(cx.t('f64'))
-    fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
+def build_airfield(cx, helpers, threat, new_ids):
+    """Airfield steering leaf building-score stage for getBuildingStructureScore: boosts Airfield (+AF_BONUS;
+    +AF_CAMP_EXTRA on level-2 `camp_stage`) on remote (`>= TURRET_REMOTE` hops or `>= REMOTE_D`, `> AF_CAMP_BASE_MIN`)
+    or camp-stage villages that are neither `behind` (exempt for the closest owned village to active `V_TGT` / at-war
+    front with no own Airfield within `AF_FRONT_COVER`) nor `spaced` (within `AF_SPACING`), dropping other Airfields
+    (`afveto`), deferring `MissileBattery` while wanted (unless standoff `>= STAND_MIN_H` or `tres`), and holding `afw`."""
+    fb, b, res = stage_fb(cx)
     guard = fb.try_()
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')  # NaN = not buildable: keep it
     fb.op('JAlways', offset='end')
@@ -1151,7 +1118,6 @@ def build_airfield(cx, helpers, threat, new_ids, inner):
     # airfields (logistics, not a defence that outbids a main-base building); a camp-stage Airfield keeps its boosted
     # worth so an active level-2 base-kill campaign is not held back by a waiting main-base building
     fb.op('JTrue', cond=camp_stage, offset='tdv_camp')
-    from rules.econ import _sub_map   # local: econ imports this module
     b.call('haxe.ds.StringMap.set', _sub_map(fb, b, cx, 'tdv', up), airfield, fb.dyn(res))
     fb.op('JAlways', offset='tdv_skip')
     fb.label('tdv_camp')
@@ -1231,13 +1197,6 @@ def redirect_all(cx, tid, w, new_ids, label):
     if not n:
         raise ValueError(f'{label}: no direct call site or proto entry of function {tid}')
     return n
-
-
-def _nan_f(fb, b, cx):
-    r = fb.reg(cx.t('f64'))
-    z = b.const('f64', 0)
-    fb.op('SDiv', dst=r, a=z, b=z)
-    return r
 
 
 def build_bpick(cx, helpers, new_ids):

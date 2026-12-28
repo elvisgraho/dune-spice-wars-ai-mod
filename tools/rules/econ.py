@@ -1,7 +1,9 @@
 """Economy buildout (`econ-score`, `bres`/`bstall`, `rdem`, `demo-gate`, `goal-smooth`). Fails safe on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
-from rules.build import _nan_f, _write_names, redirect_all
+from rules.bscore import stage_fb
+from rules.build import _write_names, redirect_all
+from rules.econ_util import _call_nulls, _nan_f, _sub_map
 from rules.authbuild import auth_kinds
 from rules.doctrine_util import get_frig_fc_reserve_helper
 from rules import bkstate as bks, reserve
@@ -93,17 +95,6 @@ def fc_upkeep_kinds():
 def _is(fb, b, ks, ids, yes):
     for i in ids:
         fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(i))), b=b.const('i32', 0), offset=yes)
-
-
-def _call_nulls(fb, cx, name, args):
-    fn = cx.fn(name)
-    ft = cx.code.types[fn.type.value].definition
-    nulls = [fb.reg(a.value) for a in ft.args[len(args):]]
-    for r_ in nulls:
-        fb.op('Null', dst=r_)
-    out = fb.reg(ft.ret.value)
-    fb.op('CallN', dst=out, fun=fn.findex.value, args=list(args) + nulls)
-    return out
 
 
 def _check_add_idx(fb, b, cx, up, kind_r, d_val):
@@ -437,7 +428,7 @@ def _get_water_mid_boost(cx, helpers, new_ids):
     return fid
 
 
-def build_econ_score(cx, helpers, new_ids, inner):
+def build_econ_score(cx, helpers, new_ids):
     mb_adj_fn = get_mb_adj_hops(cx, helpers, new_ids)
     wdem_fn = get_wdem_solari_safe_helper(cx, helpers, new_ids)
     upkeep_fn = get_upkeep_guard_helper(cx, helpers, new_ids)
@@ -446,12 +437,7 @@ def build_econ_score(cx, helpers, new_ids, inner):
     frig_res_fn = get_frig_fc_reserve_helper(cx, helpers, new_ids)
     mb_guard_fn = _get_mb_slot_guard(cx, helpers, new_ids)
     wmid_fn = _get_water_mid_boost(cx, helpers, new_ids)
-    orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
-    ft = cx.code.types[orig.type.value].definition
-    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
-    res = fb.reg(cx.t('f64'))
-    fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
+    fb, b, res = stage_fb(cx)
     guard = fb.try_()
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')  # NaN = not buildable: keep it
     fb.op('JAlways', offset='end')
@@ -1170,20 +1156,6 @@ def build_heg_add(cx, helpers, new_ids):
     if not n:
         raise ValueError('hadd: no call site of HegemonyData.addValue outside updateResource')
     return {'hadd': n}
-
-
-def _sub_map(fb, b, cx, name, key):
-    gm, sm, u = _global_map(fb, b, cx, name), fb.reg(cx.t('haxe.ds.StringMap')), _uid('sm')
-    got = b.call('haxe.ds.ObjectMap.get', gm, fb.dyn(key))
-    fb.op('JNull', reg=got, offset=u)
-    fb.op('SafeCast', dst=sm, src=got)
-    fb.op('JNotNull', reg=sm, offset=u + 'd')
-    fb.label(u)
-    fb.op('New', dst=sm)
-    fb.op('Call1', dst=fb.reg(cx.t('void')), fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=sm)
-    b.call('haxe.ds.ObjectMap.set', gm, fb.dyn(key), fb.dyn(sm))
-    fb.label(u + 'd')
-    return sm
 
 
 def _cg_site(cx, caller, new_ids):

@@ -129,9 +129,10 @@ from rules.joint import build_joint, build_jsync
 from rules.value import build_sval, build_aval
 from rules.board import build_board
 from rules.tasks import build_claim, build_held, build_tasks_tick
+from rules.bscore import build_bscore
 from rules.authbuild import build_auth_build
 from rules.mainrank import build_main_rank
-from rules.reserve import build_reserve_hold
+from rules.reserve import build_reserve_hold, build_sres_scrub
 from rules.solcarry import build_sol_recruit, build_sol_balance, build_sol_buy
 from rules.econ import build_econ_score, build_bres, build_demo_gate, build_goal_smooth
 from rules.pcdump import build_pcdump
@@ -418,22 +419,25 @@ def _install(cx, helpers, new_ids):
     report.update(build_uhq_goal(cx, helpers, new_ids))  # rules/uhqgate.py: the install is not refused by the Solari goals
     report.update(build_uhq_try(cx, helpers, new_ids))  # rules/uhqgate.py: row of the install's result
     uhqx = build_uhq_ext(cx, helpers, uhqval, new_ids)
-    report['uhq-ext'] = 1
-    spf = build_spice_first(cx, helpers, new_ids, uhqx)  # Refinery first on a spice village (rules/build.py)
-    report['spice-first'] = 1
-    eco = build_econ_score(cx, helpers, new_ids, spf)  # stall bans, water need, extractor / intel (rules/econ.py)
-    report['econ-score'] = 1
-    aub = build_auth_build(cx, helpers, new_ids, eco)  # Authority buildings by the Authority they add, noted into the reservation (rules/authbuild.py)
-    report['auth-build'] = 1
-    wnd = build_wonder(cx, helpers, new_ids, aub)  # wonders: near our base, away from the middle, on discounts (rules/build.py; inside main-rank so vetoed sites stay NaN before SGB put_cost)
-    report['wonder-steer'] = 1
-    mrk = build_main_rank(cx, helpers, new_ids, wnd)  # main-base buildings above village buildings once the income supports them, noted into the reservation (rules/mainrank.py)
-    report['main-rank'] = 1
-    afw = build_airfield(cx, helpers, threat, new_ids, mrk)  # remote villages: Airfield first, spaced (rules/build.py)
-    report.update(build_turret_steer(cx, helpers, threat, cover, new_ids, inner=afw,
-                                     outer=lambda w: build_reserve_hold(cx, helpers, new_ids, w)))  # the reservation's hold is the outermost score (rules/reserve.py)
-    report['reserve-hold'] = 1
-    report['airfield-steer'] = 1
+    spf = build_spice_first(cx, helpers, new_ids)  # Refinery first on a spice village (rules/build.py)
+    eco = build_econ_score(cx, helpers, new_ids)  # stall bans, water need, extractor / intel (rules/econ.py)
+    aub = build_auth_build(cx, helpers, new_ids)  # Authority buildings by the Authority they add, noted into the reservation (rules/authbuild.py)
+    wnd = build_wonder(cx, helpers, new_ids)  # wonders: near our base, away from the middle, on discounts (rules/build.py; inside main-rank so vetoed sites stay NaN before SGB put_cost)
+    mrk = build_main_rank(cx, helpers, new_ids)  # main-base buildings above village buildings once the income supports them, noted into the reservation (rules/mainrank.py)
+    afw = build_airfield(cx, helpers, threat, new_ids)  # remote villages: Airfield first, spaced (rules/build.py)
+    trt = build_turret_steer(cx, helpers, threat, cover, new_ids)  # exposed/standing-threat MissileBattery steering (rules/build.py)
+    rsv = build_reserve_hold(cx, helpers, new_ids)  # the reservation's hold is the outermost stage (rules/reserve.py)
+    report.update(build_bscore(cx, helpers, new_ids, [
+        ('uhq-ext', uhqx, False),
+        ('spice-first', spf, False),
+        ('econ-score', eco, False),
+        ('auth-build', aub, False),
+        ('wonder-steer', wnd, True),
+        ('main-rank', mrk, False),
+        ('airfield-steer', afw, False),
+        ('turret-steer', trt, False),
+        ('reserve-hold', rsv, False),
+    ]))
     report.update(build_bpick(cx, helpers, new_ids))  # diagnostics: the building pair vanilla picks (rules/build.py)
     report.update(build_bres(cx, helpers, new_ids))  # picked-building results, stall bans (rules/econ.py)
     sengage = build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral)
@@ -539,6 +543,7 @@ def _install(cx, helpers, new_ids):
     astall = build_astall(cx, helpers)  # rules/annex/stall.py: an Annex that can't pay or start its capture is called off
     rsguard = build_rsguard(cx, helpers)  # rules/rsguard.py: a resupply walk away from its target turned around
     pcdump = build_pcdump(cx, helpers)  # rules/econ.py: late plascrete factories out of full villages
+    sres_scrub = build_sres_scrub(cx, helpers)  # rules/reserve.py: scrub orphaned vanilla ERRStructureBuilding reservations
     leash = build_leash(cx, helpers, cover, pw)  # rules/leash.py: worn chase armies out of enemy land / guns
     opzone = build_opzone(cx, helpers)  # rules/opzone.py: armies out of Toxic Vapors / Orbital Strike zones
     intel = build_intel(cx, helpers, pw, land)  # rules/intel.py: fog of war, sightings first
@@ -585,14 +590,14 @@ def _install(cx, helpers, new_ids):
         # 4. Pair decisions (one diplomatic decision per pair, after every producer above)
         pdec,
         # 5. Strategic posture, campaigns, combat picks, and economy cleanup (akeep before raid; hunt/raid claim armies)
-        shipbrain, depunits, bkcamp, strat, hunt, leash, opzone, pcdump, akeep, sdrop, raid, rally, ops,
+        shipbrain, depunits, bkcamp, strat, hunt, leash, opzone, pcdump, sres_scrub, akeep, sdrop, raid, rally, ops,
         # 6. Group focus owns its detachment before strike recruits the remaining marchers.
         drain, astall, rsguard, sengage, focus, strike, stage, gather, spos, dstep, discabort, undeploy, strand, release, bunker,
         # 7. Diagnostics, combat observer flush, and map sweep at the end (stub here; install_sweep swaps in the real sweep last)
         sact, sfire, cobs_flush, sweep,
     ])
     tick = gate_tick(cx, chain, new_ids)  # rules/vgate.py: VANILLA_FACTIONS skip the chain (unchanged when empty)
-    new_ids.update({bunker, drain, astall, rsguard, leash, opzone, pcdump, ride, sdrop, dmz, pguard, sact, sfire, focus, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spact, spos,
+    new_ids.update({bunker, drain, astall, rsguard, leash, opzone, pcdump, sres_scrub, ride, sdrop, dmz, pguard, sact, sfire, focus, release, hthreat, hunt, raidable, raidsup, militia, home, homeown, raid, fpow, strat, sengage, threat_far, discabort, idle, strand, undeploy, danger, wormflee, wormrel, dstep, stage, gather, rally, threat_arrive, fpeace, spact, spos,
                     memory, intel, ops, tick})
     report['strand'] = 1
     report['worm-flee'] = 1

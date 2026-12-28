@@ -5,6 +5,7 @@ OPS_RESTORE adds wanted operations omitted by vanilla's candidate filter.
 import weakref
 
 from rules import bkstate as bks
+from rules.bkcamp.shared import BC_DEEP_LOG_D
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
 from rules.vgate import gate_site
@@ -677,9 +678,22 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JTrue', cond=lvl2, offset='kr_sd_ck')
     fb.op('JFalse', cond=k_ph1, offset='kr_sdd')
     fb.label('kr_sd_ck')
-    fb.op('JTrue', cond=k_p0_ds, offset='kr_sdd')  # Phase-0 striking-range save: don't let MSupplyDrop drain Intel to 0
     mission_present(fb, b, cx, kmm, 'MSupplyDrop', 'kr_gs_chk')
+    fb.op('JFalse', cond=k_p0_ds, offset='kr_sd_cap')
+    # Phase-0 striking-range save (`k_p0_ds`): block MSupplyDrop unless deep-desert reach
+    # (`ndland(fac, be) > BC_DEEP_LOG_D`) holds 0 drops and needs its first drop to avoid `Pm = 0`.
+    if 'ndland' in helpers:
+        fb.op('JNull', reg=bkl_r, offset='kr_sdd')
+        ksd_be = bks.camp_base(fb, b, cx, fac, bkl_r, 'kr_sdd')
+        ksd_nd = fb.reg(cx.t('f64'))
+        fb.op('Call2', dst=ksd_nd, fun=helpers['ndland'], arg0=fac, arg1=ksd_be)
+        fb.op('JSLte', a=ksd_nd, b=b.const('f64', float(BC_DEEP_LOG_D)), offset='kr_sdd')
+        fb.op('JAlways', offset='kr_sd_y')
+    else:
+        fb.op('JAlways', offset='kr_sdd')
+    fb.label('kr_sd_cap')
     fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_P2_INT_MAX), offset='kr_sdd')
+    fb.label('kr_sd_y')
     fb.op('Bool', dst=k_sdok, value=True)
     fb.op('JAlways', offset='kr_sdd')
     fb.label('kr_gs_chk')

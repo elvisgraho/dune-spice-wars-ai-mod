@@ -74,7 +74,7 @@ COH_WAIT = 'bccw'      # army -> since when it waits for the column
 BUSY_ORD = 'bcbo'      # army -> AIOrderType index of the foreign order that made `_ready_gate` call it busy (shared `_log_skip` row field `bo`)
 MARCH_GO = 'bcmg'      # army -> the go time (GO of its base) it was admitted in: the march membership (see `march_member`)
 MARCH_BASE = 'bcmb'    # army -> the exact base it marches on (bound with the army's own faction, and the go above)
-MARCH_OUT = 'bcmo'     # army -> the go time it last lost its membership in (a rejoin in that go passes the route gate again)
+MARCH_OUT = 'bcmout'   # army -> the go time it last lost its membership in (a rejoin in that go passes the route gate again)
 OWN_HPL = 'bcol'      # our own main base -> its life ratio at the last sample (`own_base_sample`, one per member pass)
 OWN_HPT = 'bcot'      # ... and when it was taken
 OWN_HP0 = 'bco0'      # ... its life ratio when the current loss began (absent while it does not drop)
@@ -189,8 +189,7 @@ WIN_MEDIAN = 'bcdam'   # faction -> running median of Da (the strike window, bkc
 WIN_START = 'bcdaw'    # faction -> since when Da has read under half of that median
 WIN_OPEN = 'bcdao'     # faction -> start of the open window (logged `window` close)
 GEAR_SAB_CAST = 'bcgs'  # B -> time the coalition last cast Defense Sabotage (MGearSabotage) on it (opsbrain/casting.py)
-BREACH_CAST = 'bcds'   # B -> time the coalition last cast Defense Breaches on it. The raze's per-army ArmySiege throttle is a second
-                       # use of the same map name (army keys, bkcamp/raze.py `_throttle 'bcds'`): the keys never meet
+BREACH_CAST = 'bcds'   # B -> time the coalition last cast Defense Breaches on it (opsbrain/casting.py; raze throttle is 'bcdr_t')
 BURDEN_CAST = 'bcab'   # B -> time the coalition last cast Administrative Burden on it
 DROP_ZONES = 'sdz'     # per faction (_fac_map): zone -> expiry of its own Supply Drop there (rules/sdrop.py)
 DROP_LOCK = 'sdlk'     # faction -> the order its Supply Drop is locked to (rules/sdrop.py)
@@ -211,9 +210,10 @@ CAMP_GEN = 'bcgn'      # faction -> campaign generation: +1 each time the factio
 # Invalidate post timestamps too. A quick switch back to the same base starts a new wave.
 REBIND_RESET = (D_OWN_T, P_POST_T, M_POST_T, GO_PW_T, GO_APPR,
                 'bcdep', 'bcdepw', 'bcpw', 'bcl', 'bcdr', 'bcgt', 'bcsw', 'bcswt', 'bcrch',
-                'bcrr', 'bcrrt', 'bcrrs', 'bcrrz', 'bcrrb', 'bcrrg')  # WAVE_GONE WAVE_PW WORM_WAIT LAUNCH RAZE_ACT
-                       # GO_TIME KS_WAVE KS_WAVE_T FOOT_REACH REACH REACH_T REACH_S REACH_ZERO_S REACH_BASE REACH_GEN:
-                       # the faction's own wave and reach state of the base it left, dropped at a rebind
+                'bcrr', 'bcrrt', 'bcrrs', 'bcrrz', 'bcrrb', 'bcrrg',
+                'bcsol', 'bcurg', 'bclate', 'bckit', 'bcsmc', 'bcsfl', 'bcanv',
+                'bcsbt', 'bcbtt', 'bcbttt', 'bcbht', 'bcbhd', 'bckrit')  # fac-keyed wave, reach, phase/bait side-channel,
+                       # and kit-blip state of the base it left, dropped at a rebind
                        # (nobody else's: the shared per-base maps are keyed by the base and stay)
 
 # ---- per order
@@ -1208,3 +1208,22 @@ def heg_contender(fb, b, cx, x, leader, yes):
 
 ASN_TARGET = 'asnt'    # faction -> the racer it took as its assassination target (rules/opsbrain/asnrace.py; read by agents.py steering and loadouts.py scores; removed when dropped)
 ASN_BLOCK = 'asnx'     # faction -> the racer whose assassination it stopped because its own progress rate fell short (rules/opsbrain/asnrace.py; no restart, no Cells / Assassination purchase on it while it stays a racer of our decision)
+
+
+def _assert_unique_keys():
+    """Verify every global map-key constant in this module has a unique string value."""
+    seen = {}
+    for name, val in globals().items():
+        if not name.isupper() or name == 'REBIND_RESET':
+            continue
+        keys = (val,) if isinstance(val, str) else (
+            val if isinstance(val, tuple) and val and all(isinstance(x, str) for x in val) else ())
+        for k in keys:
+            if k in seen:
+                raise AssertionError(f'bkstate duplicate map key {k!r}: {seen[k]} vs {name}')
+            seen[k] = name
+    if len(REBIND_RESET) != len(set(REBIND_RESET)):
+        raise AssertionError('bkstate REBIND_RESET contains duplicate keys')
+
+
+_assert_unique_keys()

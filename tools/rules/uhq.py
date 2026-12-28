@@ -42,6 +42,7 @@ host-gain extensions were built.
 Fails safe: every wrapper runs vanilla on error (trap), and the score wrappers keep vanilla's value."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.bscore import stage_fb
 from rules.hegvalue import _heg_val, VH_VILLAGE
 
 
@@ -491,14 +492,9 @@ def build_uhq_place(cx, helpers, gain, pay, new_ids):
 
 
 def build_uhq_ext(cx, helpers, val, new_ids):
-    """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks); returns its function id for
-    turret-steer to call instead of vanilla (see module doc)."""
-    orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
-    ft = cx.code.types[orig.type.value].definition
-    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
-    res = fb.reg(cx.t('f64'))
-    fb.op('Call4', dst=res, fun=orig.findex.value, arg0=0, arg1=1, arg2=2, arg3=3)  # vanilla, outside the trap
+    """Leaf building-score stage for getBuildingStructureScore (pair {s, k}, f, context, noStocks, score) -> f64;
+    invoked by rules/bscore.py (see module doc)."""
+    fb, b, res = stage_fb(cx)
     guard = fb.try_()
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')  # NaN = not buildable: keep it
     fb.op('JAlways', offset='end')

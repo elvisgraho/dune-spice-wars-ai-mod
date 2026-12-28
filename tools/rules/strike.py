@@ -502,7 +502,7 @@ def build_strike(cx, helpers, pw, threat, cover, striking):
     fb.op('Mov', dst=dvt, src=b.cast(b.call('haxe.ds.ObjectMap.get', strt, fb.dyn(a)), 'ent.Entity'))
     fb.op('JNull', reg=bound, offset='sc_n')
     fb.op('Bool', dst=scamp, value=True)
-    for thr_ in ('bcdm', 'bcmv', 'bcap', 'bcds', 'bcdsb'):  # rules/bkcamp: the raze / muster / approach move and siege re-send throttles
+    for thr_ in ('bcdm', 'bcmv', 'bcap', 'bcdr_t', 'bcdsb'):  # rules/bkcamp: the raze / muster / approach move and siege re-send throttles
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, thr_), fb.dyn(a))
     fb.label('sc_n')
     for mp in (strk, strt, strs, stro, strx, stry, strd, strc):

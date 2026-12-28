@@ -866,8 +866,11 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             fb.op('Add', dst=pquote, a=pquote, b=reserved)
             fb.label(free)
         if k == PK_CONSOL:
+            from rules.frontcap import build_consol_buf
+            cbuf = fb.reg(cx.t('f64'))
+            fb.op('Call1', dst=cbuf, fun=build_consol_buf(cx), arg0=fac)
             fb.op('Add', dst=pquote, a=pquote, b=rsv)
-            fb.op('Add', dst=pquote, a=pquote, b=b.const('f64', 30))
+            fb.op('Add', dst=pquote, a=pquote, b=cbuf)
         if k == PK_PLEDGE:  # delegated seekTruce: enforce maxInfluence cap on actual Normal treaty cost
             pc_ok, pc_go = _uid('pco'), _uid('pcg')
             pc_ci, pc_cf = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))

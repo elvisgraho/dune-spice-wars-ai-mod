@@ -38,7 +38,9 @@ Log `mrank`: f, k, sc (vanilla), w (days to pay), new. Log `mdead`: f, k, sc (va
 Fails safe: inner's score on error."""
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.build import _AF_READY, _nan_f
+from rules.bscore import stage_fb
+from rules.build import _AF_READY
+from rules.econ_util import _nan_f
 from rules.reserve import put_cost
 
 CP_RES = 13   # resource sheet index of CommandPoint (net a day = free Command Points)
@@ -894,13 +896,11 @@ def _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, 
     fb.op('JAlways', offset=end_lbl)
 
 
-def build_main_rank(cx, helpers, new_ids, inner):
-    """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks) called by wonder-steer instead of `inner`
-    (auth-build under it); see the module doc. NaN is kept. Fails safe: inner's score on error."""
-    orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
-    ft = cx.code.types[orig.type.value].definition
-    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
+def build_main_rank(cx, helpers, new_ids):
+    """Leaf building-score stage for getBuildingStructureScore (pair {s, k}, f, context, noStocks, score) -> f64,
+    invoked by rules/bscore.py after wonder-steer; see the module doc. NaN is kept (except fresh sgfull SpacingGuildBranch
+    handoff from wonder-steer). Fails safe: incoming score on error."""
+    fb, b, res = stage_fb(cx)
     kinds = main_kinds()
     use = main_use()
     domains = main_domains()
@@ -910,8 +910,6 @@ def build_main_rank(cx, helpers, new_ids, inner):
     need = cp_need()
     need_d = min(need.values()) if need else 3.0
     rids = [x['id'] for x in game_rows('resource', False)]
-    res = fb.reg(cx.t('f64'))
-    fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
     guard = fb.try_()
     v0 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=v0, src=res)

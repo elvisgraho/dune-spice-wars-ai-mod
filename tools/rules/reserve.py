@@ -49,7 +49,8 @@ and the dear, higher-valued one never fits. 500 Plascrete is ~8 days (~230 s) of
   `tradegoods.py`): they pay from stock - held. The hold wrapper still yields only to a shortfall (`rvq` > 0).
 Fails safe: inner's score on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.build import _nan_f
+from rules.bscore import stage_fb
+from rules.econ_util import _call_nulls, _nan_f, _sub_map, faction_limits
 from rules.uhq import _days_left
 
 RSV_S, RSV_T, RSV_SC = 'rvs', 'rvt', 'rsc'   # maps: faction -> StringMap resource id -> held score / game time it was noted; Upgrades -> StringMap kind -> last score
@@ -63,6 +64,9 @@ RHOLD_MAX_T = 180      # s (6 game days): max continuous hold before releasing s
 RHOLD_MAIN_MAX_T = 420 # s (14 game days): max continuous hold for Main_* / SpacingGuildBranch (eliminates premature rrel)
 RHOLD_COOL_T = 90      # s (3 game days): breathing window after a hold timeout before the same resource may re-hold
 PC_FACT_YIELD_Q = 180  # Plascrete shortfall at or below which PlascreteFactory yields so an almost-funded Main_* lands cleanly
+SRES_SCRUB_T = 30      # s: per-faction cadence for vanilla ERRStructureBuilding ghost-sres scrub
+SRES_STALE_T = 240     # s (8 game days): evict orphaned ERRStructureBuilding with no active reserve.py rwait
+SRES_RM_CAP = 16       # max removeReservedResources calls per evicted entry (handles stacked count > 1)
 
 
 def _spend_table():
@@ -114,7 +118,6 @@ def ai_prio():
 
 
 def _sub(fb, b, cx, name, key):
-    from rules.econ import _sub_map   # local: econ imports this module
     return _sub_map(fb, b, cx, name, key)
 
 
@@ -462,19 +465,13 @@ def build_reserve_wait(cx, helpers, new_ids, cau):
     return w
 
 
-def build_reserve_hold(cx, helpers, new_ids, inner):
-    """Score wrapper for getBuildingStructureScore (pair {s, k}, f, context, noStocks): the outermost one, called by the scoring
-    closure's gate instead of `inner` (turret-steer's wrapper). Keeps the pair's score for the wait writer (map `rsc`) and makes
-    the pair NaN while a fresh record of a resource it costs scores above it (log `rhold`: f, k, sc, res, hs). Fails safe:
-    inner's score on error."""
-    orig = cx.fn('logic.ai.$HScoring.getBuildingStructureScore')
-    ft = cx.code.types[orig.type.value].definition
-    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=orig.type.value)
-    b = B(fb)
+def build_reserve_hold(cx, helpers, new_ids):
+    """Outermost leaf building-score stage for getBuildingStructureScore (pair {s, k}, f, context, noStocks, score) -> f64,
+    invoked last by rules/bscore.py. Keeps the pair's score for the wait writer (map `rsc`) and makes the pair NaN while
+    a fresh record of a resource it costs scores above it (log `rhold`: f, k, sc, res, hs). Fails safe: incoming score on error."""
+    fb, b, res = stage_fb(cx)
     spend = _spend_table()
     selfp = _self_producers()
-    res = fb.reg(cx.t('f64'))
-    fb.op('Call4', dst=res, fun=inner, arg0=0, arg1=1, arg2=2, arg3=3)  # outside the trap
     guard = fb.try_()
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')  # NaN = not buildable: kept
     fb.op('JAlways', offset='end')
@@ -585,4 +582,161 @@ def build_reserve_hold(cx, helpers, new_ids, inner):
     w = fb.build()
     new_ids.add(w)
     return w
+
+
+def build_sres_scrub(cx, helpers):
+    """aimod_sres_scrub(mil, dt), tick chain, every SRES_SCRUB_T s per faction: scrub orphaned vanilla
+    `ERRStructureBuilding(s, kind)` entries from `ctrl.resourceManager.newReservedResources` (Matches #79 & #80:
+    duplicate SpacingGuildBranch reservations stayed alive forever once another village finished it, leaking sres=500-1000).
+    Evicts via `ResourceManager.removeReservedResources` when ANY of:
+    1. `s == null` or `s.isDead()` or `s.owner != fac` (structure lost/destroyed);
+    2. `kind == null` or `s` already has `kind` built/in-progress (`logic.Upgrades.getKind(s.upgrades, kind) != null`);
+    3. `kind` has a CDB `factionLimit >= 1` (`SpacingGuildBranch`, `Main_*`, wonders, ...) and `fac` already hit it;
+    4. Reservation stayed >= SRES_STALE_T (240 s) since first-seen (`srseen` per-faction ObjectMap) with no matching
+       active `reserve.py` `rwait` (`rvt`/`rvq`/`rvk`), letting vanilla re-reserve legitimately if still desired.
+    Logs `rrel` (f, res, for) once per scrub pass that evicts >= 1 entry (reuses existing schema)."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    ctl = b.field(0, 'controller')
+    fb.op('JNull', reg=ctl, offset='end')
+    fac = b.field(ctl, 'owner')
+    fb.op('JNull', reg=fac, offset='end')
+    _throttle(fb, b, cx, 'srscr', fac, SRES_SCRUB_T, 'end')
+    rm = b.field(ctl, 'resourceManager')
+    fb.op('JNull', reg=rm, offset='end')
+    arr = b.field(rm, 'newReservedResources')
+    fb.op('JNull', reg=arr, offset='end')
+    zi, zero = b.const('i32', 0), b.const('f64', 0)
+    alen = b.field(arr, 'length')
+    fb.op('JSGt', a=alen, b=zi, offset='has_res')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'srseen'), fb.dyn(fac))
+    fb.op('JAlways', offset='end')
+    fb.label('has_res')
+    now = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    srseen = _fac_map(fb, b, cx, 'srseen', fac)
+    _, htm = rec_maps(fb, b, cx, fac)
+    hqm = qty_map(fb, b, cx, fac)
+    hkm = kind_map(fb, b, cx, fac)
+    err_t = cx.t('logic.ai.EReservedResourceSource')
+    err_sb_idx = [c_.name.resolve(cx.code) for c_ in cx.code.types[err_t].definition.constructs].index('ERRStructureBuilding')
+    evict = _new_array(fb, b, cx)
+    i, eidx, fl_lim, nev = (fb.reg(cx.t('i32')) for _ in range(4))
+    for r_ in (i, eidx, fl_lim, nev):
+        fb.op('Mov', dst=r_, src=zi)
+    src_e = fb.reg(err_t)
+    st = fb.reg(cx.t('ent.Structure'))
+    se = fb.reg(cx.t('ent.Entity'))
+    bk, res_s, rks = (fb.reg(cx.t('String')) for _ in range(3))
+    for r_ in (src_e, st, se, bk, res_s, rks):
+        fb.op('Null', dst=r_)
+    rs_safe, log_res = fb.reg(cx.t('String')), fb.reg(cx.t('String'))
+    qmark = fb.string('?')
+    fb.op('Mov', dst=rs_safe, src=qmark)
+    fb.op('Mov', dst=log_res, src=qmark)
+    fseen, age_f, log_age, rtf, rqf = (fb.reg(cx.t('f64')) for _ in range(5))
+    for r_ in (fseen, age_f, log_age, rtf, rqf):
+        fb.op('Mov', dst=r_, src=zero)
+    flims = sorted(faction_limits().items())
+    b.loop_head('lp')
+    fb.op('JSGte', a=i, b=alen, offset='lp_done')
+    it = b.call('hl.types.ArrayObj.getDyn', arr, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=it, offset='lp')
+    fb.op('DynGet', dst=src_e, obj=it, field=cx.s('src'))
+    fb.op('JNull', reg=src_e, offset='lp')
+    fb.op('EnumIndex', dst=eidx, value=src_e)
+    fb.op('JNotEq', a=eidx, b=b.const('i32', err_sb_idx), offset='lp')
+    fb.op('EnumField', dst=st, value=src_e, construct=err_sb_idx, field=0)
+    fb.op('EnumField', dst=bk, value=src_e, construct=err_sb_idx, field=1)
+    fb.op('DynGet', dst=res_s, obj=it, field=cx.s('res'))
+    fb.op('Mov', dst=rs_safe, src=qmark)
+    fb.op('JNull', reg=res_s, offset='rs_ok')
+    fb.op('Mov', dst=rs_safe, src=res_s)
+    fb.label('rs_ok')
+    sv = b.call('haxe.ds.ObjectMap.get', srseen, fb.dyn(it))
+    fb.op('JNull', reg=sv, offset='seen_new')
+    fb.op('SafeCast', dst=fseen, src=sv)
+    fb.op('Sub', dst=age_f, a=now, b=fseen)
+    fb.op('JSGte', a=age_f, b=zero, offset='seen_ok')
+    fb.label('seen_new')
+    b.call('haxe.ds.ObjectMap.set', srseen, fb.dyn(it), fb.dyn(now))
+    fb.op('Mov', dst=age_f, src=zero)
+    fb.label('seen_ok')
+    # 1. Structure lost, destroyed, or changed owner
+    fb.op('JNull', reg=st, offset='evict_hit')
+    fb.op('JTrue', cond=b.call('ent.Structure.isDead', st), offset='evict_hit')
+    fb.op('Mov', dst=se, src=st)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', se), b=fac, offset='evict_hit')
+    # 2. Building already built or in-progress on s
+    fb.op('JNull', reg=bk, offset='evict_hit')
+    up = b.field(st, 'upgrades')
+    fb.op('JNull', reg=up, offset='chk_uniq')
+    ku = _call_nulls(fb, cx, 'logic.Upgrades.getKind', [up, bk])
+    fb.op('JNotNull', reg=ku, offset='evict_hit')
+    # 3. Faction-limited building (SpacingGuildBranch, Main_*, wonders, ...) already at CDB factionLimit
+    fb.label('chk_uniq')
+    fb.op('Mov', dst=fl_lim, src=zi)
+    for bid_, fl_ in flims:
+        nx = _uid('sfl')
+        fb.op('JNotEq', a=b.call('String.__compare', bk, fb.dyn(fb.string(bid_))), b=zi, offset=nx)
+        fb.op('Mov', dst=fl_lim, src=b.const('i32', fl_))
+        fb.op('JAlways', offset='fl_chk')
+        fb.label(nx)
+    fb.op('JAlways', offset='chk_stale')
+    fb.label('fl_chk')
+    fcnt = _call_nulls(fb, cx, 'ent.Faction.getUpgradeFactionCount', [fac, bk])
+    fb.op('JSGte', a=fcnt, b=fl_lim, offset='evict_hit')
+    # 4. Stale reservation (>= SRES_STALE_T) without a matching active reserve.py rwait
+    fb.label('chk_stale')
+    fb.op('JSLt', a=age_f, b=b.const('f64', SRES_STALE_T), offset='lp')
+    fb.op('JNull', reg=res_s, offset='evict_hit')
+    rtv = b.call('haxe.ds.StringMap.get', htm, res_s)
+    fb.op('JNull', reg=rtv, offset='evict_hit')
+    fb.op('SafeCast', dst=rtf, src=rtv)
+    fb.op('Sub', dst=rtf, a=now, b=rtf)
+    fb.op('JSGt', a=rtf, b=b.const('f64', RESERVE_T), offset='evict_hit')
+    rqv = b.call('haxe.ds.StringMap.get', hqm, res_s)
+    fb.op('JNull', reg=rqv, offset='evict_hit')
+    fb.op('SafeCast', dst=rqf, src=rqv)
+    fb.op('JSLte', a=rqf, b=zero, offset='evict_hit')
+    rkv = b.call('haxe.ds.StringMap.get', hkm, res_s)
+    fb.op('JNull', reg=rkv, offset='evict_hit')
+    fb.op('SafeCast', dst=rks, src=rkv)
+    fb.op('JEq', a=b.call('String.__compare', rks, fb.dyn(bk)), b=zi, offset='lp')
+    fb.label('evict_hit')
+    b.call('haxe.ds.ObjectMap.remove', srseen, fb.dyn(it))
+    b.call('hl.types.ArrayObj.push', evict, fb.dyn(src_e))
+    fb.op('Mov', dst=log_res, src=rs_safe)
+    fb.op('Mov', dst=log_age, src=age_f)
+    fb.op('Incr', dst=nev)
+    fb.op('JAlways', offset='lp')
+    fb.label('lp_done')
+    fb.op('JSLte', a=nev, b=zi, offset='end')
+    ei, rc = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    esrc = fb.reg(err_t)
+    fb.op('Mov', dst=ei, src=zi)
+    fb.op('Mov', dst=rc, src=zi)
+    fb.op('Null', dst=esrc)
+    ev_len = b.field(evict, 'length')
+    b.loop_head('ev_lp')
+    fb.op('JSGte', a=ei, b=ev_len, offset='ev_done')
+    esrc_d = b.call('hl.types.ArrayObj.getDyn', evict, ei)
+    fb.op('Incr', dst=ei)
+    fb.op('JNull', reg=esrc_d, offset='ev_lp')
+    fb.op('SafeCast', dst=esrc, src=esrc_d)
+    fb.op('Mov', dst=rc, src=zi)
+    b.loop_head('rm_lp')
+    fb.op('JSGte', a=rc, b=b.const('i32', SRES_RM_CAP), offset='ev_lp')
+    fb.op('Incr', dst=rc)
+    fb.op('JTrue', cond=b.call('logic.ai.ResourceManager.removeReservedResources', rm, esrc), offset='rm_lp')
+    fb.op('JAlways', offset='ev_lp')
+    fb.label('ev_done')
+    _log_ev(fb, b, cx, helpers, 'rrel', [('f', fb.get(fac, 'kind')), ('res', log_res), ('for', log_age)])
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=void)
+    return fb.build()
 
