@@ -143,7 +143,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - `deployunits.py`: Guard `LEASE_MISSION (50)` instead of `LEASE_FOCUS (60)`.
   - `opsbrain/asnrace.py`: Preserve highest-priority (`t1`) rejected target in `asnskip` instead of overwriting with `t2..t5`.
   - **Match #85 (`corrino-afv`, `e3cb6d2`, random seed, `20261228-180111-8f61d8bf-49bfa93b6c.log`):** Loss — Fremen Hegemony at `g=6,831` after Corrino **solo-destroyed Atreides (`Arrakeen` `97%` in one wave, `g=4,825`)** (`HEALTH OK`, 0 invalid rows). Verified Step 52 PASS: `gfx nocand` dropped `18 -> 2`, **`34/34` (`100%`) rotation survival (`dead 0`)**, **`30/30` (`100%`) worm survival (`order gone 0`)**, only **`7` order cancels all match** (`20` ok / `7` cancel), and clean Vernius consolidation truce (`g=5,260`).
-- **Build checks.** Both boots passed `bcheck` with 0 issues (`744` appended functions, `588,710` ops) on `corrino-afv`. All `249` modules passed `check_rule_size`, `check_test_policy`, `namecheck`, and all `16` unit tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`). Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+- **Step 53 (offline only).** Capture mode prefers affordable villages and free leader Liberates.
+  When only a stepping-stone route remains, it checks for a direct capture every 30 game seconds.
+  Village attacks and escorts now use the village supply check even when the village is the campaign
+  target. Support stays on the agreed village through combat. Coalition strength reports expire
+  on the next pass and reinforcement estimates require a current claim.
+  Both default boots passed `bcheck` (744 functions, 588,923 ops each), as did the pinned
+  `lardah` build on `hlboot.dat`. The three changed modules passed `namecheck`. No match run.
+  Check `cmode` against `footx` cost refusals and `footgo` against `mskip` and `footcap.jc`
+  when evaluating a future match.
+- **Build checks through Step 52.** Both boots passed `bcheck` with 0 issues (`744` appended functions, `588,710` ops) on `corrino-afv`. All `249` modules passed `check_rule_size`, `check_test_policy`, `namecheck`, and all `16` unit tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`). Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

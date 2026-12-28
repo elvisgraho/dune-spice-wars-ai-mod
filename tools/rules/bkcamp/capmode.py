@@ -20,7 +20,8 @@ Annex). V's owner's villages rank before a third party's (BC_THIRD_KEY), the Sup
 
 V: the village of an at-war faction (not deep desert, attackable, not a main base's weight class: bases keep their own gates) that our
 power can take now, with the smallest distance to our no-drain land (`aimod_ndland`), x CAP_LEAD_K for the consensus leader's (map
-`bkl`: denial, user "when someone is leading hegemony we also can take that faction's territories"). "Can take now" is the launch
+`bkl`: denial). Prefer a payable Annex or a free leader Liberate. An unaffordable village can still guide a stepping-stone
+capture when no direct target qualifies, but cannot lock out a payable alternative. "Can take now" is the launch
 gate's own reading (`siege.emit_fc_bar` / `emit_fc_ratio`: the forecast ratio against SIEGE_FC_ENTER, the same two numbers the Annex
 pick's power drop reads), judged on a candidate only when it would beat the best so far and on the kept V every pass: no timer, no
 memory (Fremen 125938 held Sadram, then Lardah, 600 s each with `run` false, 15-18 free armies and `footx` why 5: V was the nearest
@@ -37,11 +38,13 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.capkeep import nearest_nodrain_struct
+from rules.join import _is_assassin
 from rules.siegeforecast import emit_fc_bar, emit_fc_ratio, siege_window
 
 CAP_ARMIES = 4       # free armies that make a stack (the CP cap is 12-19 armies; one big stack, not a pair)
 CAP_IDLE_T = 120     # s the free stack stood idle before capture mode starts (vanilla's own launches take armies first)
 CAP_STALE_T = 600    # s a target village holds with no capture of ours running before the next best replaces it
+CAP_REPRICE_T = 30   # s between full alternative scans while only an indirect target is available
 CAP_LEAD_K = 0.6     # the consensus leader's village counts this x its distance (denial; a guess)
 CAP_LOG_T = 30       # s between `cmode` rows per faction
 CAP_RUN_ABORT = 0.60   # abort an active capture when forecast ratio (committed + local + nearby free vs enemy) falls below this
@@ -56,12 +59,23 @@ def _clear_foothold(fb, b, cx, fac, tgt, ffbv=None, ffbt=None):
     """Drop `fac`'s active foothold claim and capmode village lock on `tgt` so surviving units retreat instead of feeding."""
     u = _uid('cfh')
     dfac = fb.dyn(fac)
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_ANNEX), dfac)
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_VIL), dfac)
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_VIL_T), dfac)
     fb.op('JNull', reg=tgt, offset=u + 'd')
     dtgt = fb.dyn(tgt)
-    b.call('haxe.ds.ObjectMap.remove', ffbv if ffbv is not None else _global_map(fb, b, cx, bks.FOOT_CLAIM), dtgt)
+    # The power scan also checks secondary sieges. Losing one must not cancel a different
+    # capture or erase a partner's village claim and shared launch stamp.
+    active = _global_map(fb, b, cx, bks.FOOT_ANNEX)
+    held = b.call('haxe.ds.ObjectMap.get', active, dfac)
+    fb.op('JNull', reg=held, offset=u + 'claim')
+    fb.op('JNotEq', a=b.cast(held, 'ent.Entity'), b=tgt, offset=u + 'claim')
+    b.call('haxe.ds.ObjectMap.remove', active, dfac)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_VIL), dfac)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAP_VIL_T), dfac)
+    fb.label(u + 'claim')
+    claims = ffbv if ffbv is not None else _global_map(fb, b, cx, bks.FOOT_CLAIM)
+    owner = b.call('haxe.ds.ObjectMap.get', claims, dtgt)
+    fb.op('JNull', reg=owner, offset=u + 'd')
+    fb.op('JNotEq', a=b.cast(owner, 'ent.Faction'), b=fac, offset=u + 'd')
+    b.call('haxe.ds.ObjectMap.remove', claims, dtgt)
     b.call('haxe.ds.ObjectMap.remove', ffbt if ffbt is not None else _global_map(fb, b, cx, bks.FOOT_CLAIM_T), dtgt)
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_GO), dtgt)
     fb.label(u + 'd')
@@ -261,11 +275,16 @@ def emit_foothold_keep(fb, b, cx, helpers, fac, ffv, ffp, ffh, ffbv, ffbt, keep,
 
 
 def _cap_power(fb, b, cx, helpers, fac, s, se, weak):
-    """Jumps to `weak` when the enemy village `se` (`s` its ent.Structure register) is under the launch gate's bar for an Annex of ours
-    (`siege.emit_fc_bar` / `emit_fc_ratio`, the Annex pick's power drop reads the same); falls through otherwise. A main base is not
-    judged (the base kill has its own gates) and a forecast with no sides stays (no reading)."""
+    """Reject unavailable villages and those below the Annex launch bar. A forecast without sides is inconclusive."""
     ok = _uid('cpo')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=ok)
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=weak)
+    siege = b.field(s, 'siege')
+    fb.op('JNull', reg=siege, offset=weak)
+    for holder in (b.field(siege, 'besiegingFaction'), b.call('ent.comp.SiegeComponent.getOccupierFaction', siege)):
+        clear = _uid('cap_clear')
+        fb.op('JNull', reg=holder, offset=clear)
+        fb.op('JNotEq', a=holder, b=fac, offset=weak)
+        fb.label(clear)
     fct, fcr, fcbar, fco, fcth = (fb.reg(cx.t('f64')) for _ in range(5))
     fb.op('Mov', dst=fct, src=b.const('f64', siege_window('Annex')))
     emit_fc_bar(fb, b, cx, fac, None, fcbar)
@@ -334,6 +353,8 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     ok = fb.reg(cx.t('bool'))
     a = _army_loop(fb, b, my, mlen, j, u + 'al', u + 'ad')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'al')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset=u + 'al')
+    _is_assassin(fb, b, cx, a, u + 'al')
     fb.op('Call2', dst=ok, fun=free, arg0=a, arg1=orders)
     fb.op('JFalse', cond=ok, offset=u + 'al')
     fb.op('Incr', dst=nf)
@@ -353,6 +374,8 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     # 5. the target village: the kept one while it still holds, else the best of the at-war factions' villages
     fb.label(u + 'tg')
     cvm, ctm = _global_map(fb, b, cx, bks.CAP_VIL), _global_map(fb, b, cx, bks.CAP_VIL_T)
+    lead = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction')
+    au = _annex_authority(fb, b, ctrl)
     cur, skip, ce = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
     fb.op('Null', dst=cur)
     fb.op('Null', dst=skip)
@@ -368,21 +391,32 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     fb.op('JTrue', cond=run, offset=u + 'use')  # a capture of ours runs: its armies are in the siege, the reading would call V weak
     cst = b.as_a(cur, 'ent.Structure', u + 'inv')
     _cap_power(fb, b, cx, helpers, fac, cst, cur, u + 'inv')  # under the gate's bar now: V is no target, the pick below judges the rest
-    cage = _age(fb, b, cx, ctm, fac, t, u + 'use')
-    fb.op('JSLt', a=cage, b=b.const('f64', CAP_STALE_T), offset=u + 'use')
+    cage = _age(fb, b, cx, ctm, fac, t, u + 'pk')
+    fb.op('JSLt', a=cage, b=b.const('f64', CAP_STALE_T), offset=u + 'price')
     fb.op('Mov', dst=skip, src=cur)  # held CAP_STALE_T s with no capture: the next best, this one skipped
+    # If there is no replacement, skip for one pass, not forever.
+    b.call('haxe.ds.ObjectMap.remove', cvm, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', ctm, fb.dyn(fac))
+    fb.op('JAlways', offset=u + 'pk')
+    fb.label(u + 'price')
+    fb.op('JEq', a=cow, b=lead, offset=u + 'use')
+    fb.op('JSLte', a=_annex_cost(fb, b, cx, cst, fac), b=au, offset=u + 'use')
+    _throttle(fb, b, cx, 'bccprice', fac, CAP_REPRICE_T, u + 'use')
+    fb.op('JAlways', offset=u + 'scan')
     fb.label(u + 'inv')
     fb.label(u + 'pk')
+    fb.op('Null', dst=cur)
+    fb.label(u + 'scan')
     vl = b.field(st, 'villages')
     fb.op('JNull', reg=vl, offset=no)
-    lead = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=lead, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction'))
     k = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     bkey, key = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=bkey, src=b.const('f64', 1 << 20))
     best = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=best)
+    fallback = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fallback, value=True)
     b.loop_head(u + 'vl')
     fb.op('JSGte', a=k, b=b.field(vl, 'length'), offset=u + 'vd')
     s = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, k), 'ent.Structure')
@@ -399,16 +433,37 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', vz), offset=u + 'vl')
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', ce, fac), offset=u + 'vl')
     fb.op('Call2', dst=key, fun=helpers['ndland'], arg0=fac, arg1=ce)
+    # A leader village has the same zero-Authority fallback as muster. Only compare
+    # distances inside one affordability class, and forecast only potential winners.
+    indirect = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=indirect, value=False)
     fb.op('JNotEq', a=vo, b=lead, offset=u + 'nl')
     fb.op('Mul', dst=key, a=key, b=_ratio(fb, b, CAP_LEAD_K))
+    fb.op('JAlways', offset=u + 'direct')
     fb.label(u + 'nl')
+    fb.op('JTrue', cond=fallback, offset=u + 'quote')
     fb.op('JSGte', a=key, b=bkey, offset=u + 'vl')
+    fb.label(u + 'quote')
+    fb.op('JSLte', a=_annex_cost(fb, b, cx, s, fac), b=au, offset=u + 'direct')
+    fb.op('JNotNull', reg=cur, offset=u + 'vl')  # reprice only to replace a viable fallback with a direct capture
+    fb.op('JFalse', cond=fallback, offset=u + 'vl')
+    fb.op('Bool', dst=indirect, value=True)
+    fb.op('JAlways', offset=u + 'dist')
+    fb.label(u + 'direct')
+    fb.op('JTrue', cond=fallback, offset=u + 'power')
+    fb.label(u + 'dist')
+    fb.op('JSGte', a=key, b=bkey, offset=u + 'vl')
+    fb.label(u + 'power')
     _cap_power(fb, b, cx, helpers, fac, s, ce, u + 'vl')  # only a candidate that would be the pick is judged
+    fb.op('Mov', dst=fallback, src=indirect)
     fb.op('Mov', dst=bkey, src=key)
     fb.op('Mov', dst=best, src=ce)
     fb.op('JAlways', offset=u + 'vl')
     fb.label(u + 'vd')
-    fb.op('JNull', reg=best, offset=no)
+    fb.op('JNotNull', reg=best, offset=u + 'set')
+    fb.op('JNull', reg=cur, offset=no)
+    fb.op('JAlways', offset=u + 'use')  # retain the indirect target's original stale clock
+    fb.label(u + 'set')
     fb.op('Mov', dst=cur, src=best)
     b.call('haxe.ds.ObjectMap.set', cvm, fb.dyn(fac), fb.dyn(cur))
     b.call('haxe.ds.ObjectMap.set', ctm, fb.dyn(fac), fb.dyn(t))

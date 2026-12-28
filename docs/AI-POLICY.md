@@ -284,10 +284,14 @@ proposing an action; it cannot grant permission to move another mission's army.
   return leg and abort stalled Liberates before stranding, EXCEPT level-1 `disrupt` strikes on
   `vtgt` leader villages skip the way-home term. **Reach is not a water target:** never chase Water
   floors, reach research or UHQ water bonuses for range; advance via stepping-stone captures or
-  Supply Drop. **Capture mode (`bkcamp/capmode.py`):** level-0 non-`deny` factions with >=
-  `EARLY_VILLAGES` and `CAP_ARMIES` idle for `CAP_IDLE_T` hop enemy villages via muster attrition
-  targeting the nearest attackable enemy village `V` (leader x `CAP_LEAD_K`) passing
-  `siege.emit_fc_bar`. **Ruled out:** no general cancel of 0-progress Action sieges below `RETREAT`.
+  Supply Drop. **Capture mode (`bkcamp/capmode.py`)** starts after `EARLY_VILLAGES` when
+  `CAP_ARMIES` free ground troops have idled for `CAP_IDLE_T`. Level-zero factions skip it during
+  denial, acceleration or a close or non-Hegemony lead. Among attackable villages passing the
+  Annex forecast, prefer an Annex within spendable Authority or a free Liberate against the
+  leader. Rank by distance to friendly supply, weighted by `CAP_LEAD_K` for the leader. When
+  neither is possible, keep a destination for stepping stones and check alternatives every
+  `CAP_REPRICE_T`. A running capture keeps its destination. Falling below `RETREAT` alone
+  does not cancel an Action siege at zero progress.
 - **Finishing a capture (`release.py`, `occhold.py`, `bkcamp/capkeep.py`).** Releases/splits require
   uncontested own occupation, cleared militia, viable ground keeper in `ENGAGE_R`, and relief
   checked over `min(remaining capture, SIEGE_INC_T)` (`max(local, incoming)`). Lost last keeper
@@ -657,10 +661,13 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   The base assault keeps its separate whole-column reinforcement rule.
 - **Coalition village strike (`bkcamp/vstrike.py`).** Level-1 (and phase-0 level-2 with unmet entry
   bar and no cost-waiting foothold) converges on one leader village `V` (Annex/Liberate, never
-  Pillage), syncing departure (`vs_walk`/`vs_launch`). Partner credit uses free power before launch
-  (`bcvsf`) and power at/arriving at `V` after (`bcvsc`). Backing armies keep claims (`fsv` before
-  attrition exit) and assist via direct `ArmySiege`; releases `foot` hold after `BC_FF_GO_T + walk`
-  without launch. Members drop non-`V` leader presses unless own spare power alone wins (`sure`).
+  Pillage), syncing departure (`vs_walk`/`vs_launch`). Partners report free power for planning
+  (`bcvsf`), gathered power for launch (`bcvsg`), then arrived and approaching power (`bcvsa`,
+  `bcvss`). Each pass invalidates prior strength reports. Only members claimed this pass count
+  toward arrived and approaching power. Escorts back the agreed village, keep their assignment
+  in combat and use the same village supply projection as the capture force. Ground units can
+  assist via `ArmySiege`. The `foot` hold expires after `BC_FF_GO_T + walk` without launch.
+  Members drop non-`V` leader presses unless own spare power alone wins (`sure`).
 
 ### Trade
 

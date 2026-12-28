@@ -54,6 +54,7 @@ the capture logs the usual `footx` / `footcap` (with `tu` the turret cover and `
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target, build_siege_rally_exempt
 from rules import bkstate as bks
+from rules.commands import _if_rejected
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
 from rules.bkcamp.capkeep import bait_init, occ_uncontested_mine, vs_bar_k, vs_emerg_neut_block
@@ -459,6 +460,10 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     fb.op('Bool', dst=npc, value=False)
     fb.op('Bool', dst=vsm, value=True)
     # the strike's membership, first thing in the pass (before the scan and its power post): `vs_credit` and `vs_yield` read it.
+    # A pass may stop before launch or take a different foothold. Invalidate last
+    # pass's strength timestamps now so renewing membership cannot renew those posts.
+    # Keep VS_WALK for the synchronized departure of a pack that already launched.
+    _clear_maps(fb, cx, fac_d, (bks.VS_FREE[2], bks.VS_GATH[2], bks.VS_ARR[2], bks.VS_SENT[2]))
     b.call('haxe.ds.ObjectMap.set', mm, fac_d, fb.dyn(cur))
     b.call('haxe.ds.ObjectMap.set', mmt, fac_d, t_d)
     _throttle(fb, b, cx, 'bcvsl', fac_d, VS_LOG_T, u + 'lg')
@@ -681,6 +686,7 @@ def vs_back(fb, b, cx, fac, vsm, x, fsv, n, nxt):
     loop goes on at `nxt`; `n` (i32 register) counts it as sent. Outside a strike, and farther out, nothing here: the walk to the ring follows."""
     skip = _uid('vsb')
     fb.op('JFalse', cond=vsm, offset=skip)
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', x), offset=skip)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, fsv), b=b.const('f64', BC_DR_AT), offset=skip)
     _keep_village_siege(fb, b, cx, fac, x, fsv, nxt)
     fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', x), offset=skip + 'i')  # idle: now; busy: every BC_DR_BUSY_T
@@ -689,7 +695,7 @@ def vs_back(fb, b, cx, fac, vsm, x, fsv, n, nxt):
     _throttle(fb, b, cx, 'bcffs', x, BC_DR_T, nxt)
     e = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=e, src=x)
-    _do_on(fb, b, cx, e, 'ArmySiege', fsv, fac)
+    _if_rejected(fb, b, cx, _do_on(fb, b, cx, e, 'ArmySiege', fsv, fac), nxt)
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset=nxt)
     fb.label(skip)
@@ -741,34 +747,14 @@ def vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc, *, ld=Non
     fb.label(skip)
 
 
-def vs_held(fb, b, cx, fac, vsm, ffv, fsv, be, ffgo, t, my, mlen, pw):
-    """After the muster's claim loop: post `fac`'s arrived (`VS_ARR`) and dispatched (`VS_SENT`) power for the strike village `be` separately.
-    - Active on `be` when `ffv == be` (`snt = ffgo`) or backing a partner's siege `fsv == be` (`snt = True`); otherwise clears `VS_ARR` and `VS_SENT`.
-    - When `snt` is true (launched or backing): armies within `BC_DR_AT` count as `VS_ARR`, armies outside `BC_DR_AT` with `_walk_s <= VS_ARR_T`
-      count as `VS_SENT`.
-    - When `snt` is false (still gathering at `BC_FF_GATHER_D = 180`): only armies already at V's ring (`<= BC_AT_RING = 120`) count as `VS_ARR`,
-      and `VS_SENT` is 0, so an unlaunched gathering pack never leaks into `VS_ARR` or `VS_SENT`."""
+def vs_held(fb, b, cx, fac, vsm, village, be, ffgo, t, my, mlen, pw, members):
+    """Post accepted members at V and on the way separately. Before launch only the ring counts.
+    After launch or when backing a partner, count members within BC_DR_AT and reinforcements
+    within VS_ARR_T seconds. Entry already invalidated the previous pass's totals."""
     skip = _uid('vsh')
     fb.op('JFalse', cond=vsm, offset=skip)
     fb.op('JNull', reg=be, offset=skip)
-    act, snt = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=act, value=False)
-    fb.op('Bool', dst=snt, value=False)
-    fb.op('JNull', reg=ffv, offset=skip + 'f')
-    fb.op('JNotEq', a=ffv, b=be, offset=skip + 'f')
-    fb.op('Bool', dst=act, value=True)
-    fb.op('Mov', dst=snt, src=ffgo)
-    fb.op('JAlways', offset=skip + 'a')
-    fb.label(skip + 'f')
-    fb.op('JNull', reg=fsv, offset=skip + 'a')
-    fb.op('JNotEq', a=fsv, b=be, offset=skip + 'a')
-    fb.op('Bool', dst=act, value=True)
-    fb.op('Bool', dst=snt, value=True)
-    fb.label(skip + 'a')
-    fb.op('JTrue', cond=act, offset=skip + 'go')
-    _clear_maps(fb, cx, fb.dyn(fac), (*bks.VS_SENT, *bks.VS_ARR))
-    fb.op('JAlways', offset=skip)
-    fb.label(skip + 'go')
+    fb.op('JNotEq', a=village, b=be, offset=skip)
     sj = fb.reg(cx.t('i32'))
     sarr, ssnt, sd, sw = (fb.reg(cx.t('f64')) for _ in range(4))
     f0 = b.const('f64', 0)
@@ -776,9 +762,18 @@ def vs_held(fb, b, cx, fac, vsm, ffv, fsv, be, ffgo, t, my, mlen, pw):
     fb.op('Mov', dst=ssnt, src=f0)
     sa = _army_loop(fb, b, my, mlen, sj, skip + 'l', skip + 'd')
     fb.op('JNotNull', reg=b.field(sa, 'harvestComponent'), offset=skip + 'l')
+    # _claim_member stamps both the assault pack and the partner's escort. A
+    # nearby patrol, retreat or refused claim contributes nothing on this pass.
+    _map_val(fb, b, cx, members, sa, skip + 'l', dst=sd)
+    fb.op('JNotEq', a=sd, b=t, offset=skip + 'l')
+    occupied = b.field(sa, 'occupiedStructure')
+    fb.op('JNull', reg=occupied, offset=skip + 'dist')
+    fb.op('JNotEq', a=occupied, b=be, offset=skip + 'l')
+    fb.label(skip + 'dist')
     fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', sa, be))
-    fb.op('JFalse', cond=snt, offset=skip + 'ng')
+    fb.op('JFalse', cond=ffgo, offset=skip + 'ng')  # backing an existing siege starts with ffgo true
     fb.op('JSLte', a=sd, b=b.const('f64', BC_DR_AT), offset=skip + 'ar')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', sa), offset=skip + 'l')
     _walk_s(fb, b, cx, sa, be, sw)
     fb.op('JSGt', a=sw, b=b.const('f64', VS_ARR_T), offset=skip + 'l')
     fb.op('Call1', dst=sw, fun=pw, arg0=sa)
@@ -1250,15 +1245,15 @@ def vs_solo_bait_cand(fb, b, sbait, has_ft, ffc, ld, ffdb, skip, yes, *, cx=None
     fb.label(no)
 
 
-def vs_p0_yield(fb, b, cx, fac, ld, ph, ffv, t, zero, tmp, p0yld, urg_eta, solo_urg_eta, ann_s, ann_au):
-    """Phase-0 idle army release (muster.py): set `p0yld = True` (skip P_RALLY claiming) when `ph == 0`, `ffv == null`,
+def vs_p0_yield(fb, b, cx, fac, ld, ph, village, t, zero, tmp, p0yld, urg_eta, solo_urg_eta, ann_s, ann_au):
+    """Release idle phase-zero armies only when neither capturing nor backing a partner,
     not urgent (`PLAN_ETA > urg_eta` and `REAL_ETA <= 0 or REAL_ETA > solo_urg_eta`), AND either fresh `REACH < 1.0`
     (base not yet reachable/ready for Phase 1) OR (`structs < ann_s` and `Authority >= ann_au`)."""
     u = _uid('p0y')
     fac_d, ld_d = fb.dyn(fac), fb.dyn(ld)
     fb.op('Bool', dst=p0yld, value=False)
     fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset=u + 'd')
-    fb.op('JNotNull', reg=ffv, offset=u + 'd')
+    fb.op('JNotNull', reg=village, offset=u + 'd')
     p0ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_ETA), ld_d)
     fb.op('JNull', reg=p0ev, offset=u + 'r')
     fb.op('SafeCast', dst=tmp, src=p0ev)

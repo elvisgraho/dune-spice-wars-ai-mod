@@ -18,7 +18,6 @@ from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.go import _skip_bk_excluded
 from rules.bkcamp.gohelper import emit_pri_foot_guard
 from rules.focus import focus_assigned
-from rules.join import _is_assassin
 from rules.bkcamp.vleg import (BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, emit_chain_eta_guard,
                                emit_deny_eta_guard, emit_deny_fallback, emit_foot_idle_active, ff_trickle_hold,
                                footgo_sup_guard)
@@ -152,7 +151,10 @@ def _emit_muster(c):
     fb.op('JNull', reg=fss, offset='fsl')
     fse_ = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=fse_, src=fss)
-    fb.op('JTrue', cond=vsm, offset='fs_vn')  # (the strike village is what it backs; `be` is the base otherwise)
+    fb.op('JFalse', cond=vsm, offset='fs_base')
+    fb.op('JNotEq', a=fse_, b=be, offset='fsl')  # a joint strike backs only its agreed village
+    fb.op('JAlways', offset='fs_vn')
+    fb.label('fs_base')
     fb.op('JEq', a=fse_, b=be, offset='fsl')
     fb.label('fs_vn')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', fse_, be), b=b.const('f64', BC_FOOT_NEAR), offset='fsl')
@@ -309,7 +311,7 @@ def _emit_muster(c):
         ffa = _army_loop(fb, b, my, mlen, ffj, lp, lpd)
         fb.op('JNotNull', reg=b.field(ffa, 'harvestComponent'), offset=lp)
         fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ffa), offset=lp)
-        _is_assassin(fb, b, cx, ffa, lp)
+        _skip_bk_excluded(c, ffa, lp)
         fb.op('Call2', dst=ok, fun=free, arg0=ffa, arg1=orders)
         fb.op('JTrue', cond=ok, offset=lp + '_ok')
         _ours_claimed(ffa, lp + '_ok', lp + '_nf')
@@ -940,17 +942,19 @@ def _emit_muster(c):
     ffga = _army_loop(fb, b, my, mlen, ffgj, 'ffgl', 'ffgld')
     fb.op('JNotNull', reg=b.field(ffga, 'harvestComponent'), offset='ffgl')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ffga), offset='ffgl')
-    _is_assassin(fb, b, cx, ffga, 'ffgl')
+    _skip_bk_excluded(c, ffga, 'ffgl')
     # The pack may count only armies that its executor can actually send.
     fb.op('Call2', dst=ok, fun=free, arg0=ffga, arg1=orders)
     fb.op('JTrue', cond=ok, offset='ffgl_free')
     _ours_claimed(ffga, 'ffgl_free', 'ffgl')
     fb.label('ffgl_free')
     skip_other_occhold(fb, b, cx, helpers, ffga, ffv, 'ffgl', new_ids=c.new_ids, tmp=ok)
+    skip_withdrawing(fb, b, cx, ffga, t, 'ffgl')
     footgo_sup_guard(fb, b, cx, fac, ffga, ffv, None, 'ffgl', helpers=helpers, new_ids=c.new_ids, tmp=ok)
     # ... and only one that can walk to the village with BC_VIL_ARR left (the claim loop's gate: an army it refuses never goes, so its power
     # must not open the launch; killplan 20261218-043714 `footgo` x3, no army walked)
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffga, ffv), b=b.const('f64', BC_DR_AT), offset='ffgl_c')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ffga), b=_ratio(fb, b, BC_DEP_LIFE), offset='ffgl')
     fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', ffga), b=b.const('f64', 0), offset='ffgl_c')
     ffge, fftg = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ffge, src=ffga)
@@ -985,15 +989,16 @@ def _emit_muster(c):
     fb.op('JNull', reg=fgw, offset='ffgz_d')
     fb.op('Mov', dst=fgz, src=b.call('world.World.getZoneAt', fgw, gpx, gpy))
     fb.label('ffgz_d')
-    # Project refill walk to capture/partner target when active, else base `be`.
-    mgt = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=mgt, src=be)
-    fb.op('JNotNull', reg=ffv, offset='mgt_f')
-    fb.op('JNull', reg=fsv, offset='mgt_d')
-    fb.op('Mov', dst=mgt, src=fsv)
-    fb.op('JAlways', offset='mgt_d')
+    # Keep one village for claims, combat renewal and the supply gate. A partner's
+    # siege has no ffv. In capture mode even be itself can be a village.
+    village, mgt = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=village, src=ffv)
+    fb.op('JNotNull', reg=village, offset='mgt_f')
+    fb.op('Mov', dst=village, src=fsv)
     fb.label('mgt_f')
-    fb.op('Mov', dst=mgt, src=ffv)
+    fb.op('Mov', dst=mgt, src=be)
+    fb.op('JNull', reg=village, offset='mgt_d')
+    fb.op('Mov', dst=mgt, src=village)
     fb.label('mgt_d')
     # Kit-wait release (phase.py relo/relq): hold up to member's share of go bar; leave rest unclaimed.
     rhd, nrl = fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))
@@ -1011,7 +1016,7 @@ def _emit_muster(c):
     fb.label('muwk_d')
     ngm = fb.reg(cx.t('f64'))  # lowest supply among the armies the walk gate refused this pass (`mskip` `sp`)
     p0yld = fb.reg(cx.t('bool'))
-    vs_p0_yield(fb, b, cx, fac, ld, ph, ffv, t, zero, ngm, p0yld, BC_URG_ETA, BC_SOLO_URG_ETA, BC_ANN_YIELD_S, BC_ANN_YIELD_AU)
+    vs_p0_yield(fb, b, cx, fac, ld, ph, village, t, zero, ngm, p0yld, BC_URG_ETA, BC_SOLO_URG_ETA, BC_ANN_YIELD_S, BC_ANN_YIELD_AU)
     fb.op('Mov', dst=ngm, src=b.const('f64', 1 << 30))
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
@@ -1029,10 +1034,10 @@ def _emit_muster(c):
     # campaign member with a live P_RALLY claim. Never recruit by proximity alone.
     fighting = b.call('ent.Entity.isFighting', x)
     fb.op('JFalse', cond=fighting, offset='mu_ready')
-    fb.op('JNull', reg=ffv, offset='mu')
-    _treason_target(fb, b, cx, fac, ffv, 'mu')  # a village of a faction we are not at war with (a peace landed): the army is not taken, its ArmySiege would be treason
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='mu')
-    owned_member(fb, b, cx, x, ffv, 'mu_att')  # a recorded member of this capture stays, its stamp lapsed or not (capkeep.py)
+    fb.op('JNull', reg=village, offset='mu')
+    _treason_target(fb, b, cx, fac, village, 'mu')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', x, village), b=b.const('f64', BC_DR_AT), offset='mu')
+    owned_member(fb, b, cx, x, village, 'mu_att')
     _ours_claimed(x, 'mu_att', 'mu')
     fb.label('mu_ready')
     skip_withdrawing(fb, b, cx, x, t, 'mu')
@@ -1043,7 +1048,7 @@ def _emit_muster(c):
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='muw_ok')
     fb.label('muw_g')
     fb.op('JTrue', cond=cfm, offset='muw_ok')  # held marcher: no refill gate, it walks to staging
-    fb.op('JEq', a=mgt, b=be, offset='muw_bs')
+    fb.op('JNull', reg=village, offset='muw_bs')
     # a village (our capture / the partner's foothold): the army must arrive with the walk paid and BC_VIL_ARR left, not the base
     # fight's BC_DEP_SUP share (the village's occupation range stops the drain; Annex / Pillage then resupply it). Off our land the
     # leg is the route to the village, from our land the village's own distance to our no-drain ground when that is shorter
@@ -1092,7 +1097,7 @@ def _emit_muster(c):
     fb.op('JAlways', offset='mu_ok')
     fb.label('mu_nrc')
     fb.op('JTrue', cond=cfm, offset='mu_ok')  # held marcher: ours whatever its stamp says
-    owned_member(fb, b, cx, x, ffv, 'mu_ok')  # ... a recorded member of this capture too (capkeep.py)
+    owned_member(fb, b, cx, x, village, 'mu_ok')
     _ours_claimed(x, 'mu_ok', 'mu')
     fb.label('mu_ok')
     fb.op('JTrue', cond=cfm, offset='mu_att')
@@ -1147,7 +1152,7 @@ def _emit_muster(c):
     fb.op('JTrue', cond=ok, offset='mcf_cl')  # active village occupation: keep P_RALLY claim even during p0yld
     fb.op('JTrue', cond=p0yld, offset='mu')
     fb.label('mcf_cl')
-    _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', capture=ffv)
+    _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', capture=village)
     fb.label('mcf_c')
     muhq = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=muhq, fun=pw, arg0=x)
@@ -1260,7 +1265,7 @@ def _emit_muster(c):
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mud')
-    vs_held(fb, b, cx, fac, vsm, ffv, fsv, be, ffgo, t, my, mlen, pw)  # a village strike: separate arrived (`VS_ARR`) and dispatched (`VS_SENT`) posts
+    vs_held(fb, b, cx, fac, vsm, village, be, ffgo, t, my, mlen, pw, bcmc)
     # `mskip`: the claim loop's village gate refused armies of a capture / foothold backing (`gl` on life, `gs` on the walk's supply, `n` sent
     # this pass), once per 30 s: a pack that formed (`footgo`) with no army walking names its gate here
     fb.op('JSGt', a=ngl, b=b.const('i32', 0), offset='mu_sk')
