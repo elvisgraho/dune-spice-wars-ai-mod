@@ -560,6 +560,10 @@ Three chained passes run every 10 s per faction: `bkill.py` **observes**, `victo
   leader war; `wrsv` reserves cheapest pending pact or legal war quote (`Success`/`MissingResources`
   only). Guard/DMZ wars wait (`why afford`) unless Authority covers the action now.
 - **CHOAM policy (`choam.py`, `chbudget.py`, `chstake.py`, `siegespend.py`).**
+  - **Market timing.** Every five game seconds, publish all forecasts before deciding purchases.
+    When a purchase changes the pool, refresh all forecasts at the new price and holdings
+    before the next buyer acts. Each faction gets one decision and receipt review per pass.
+    Buyers on cooldown still report transactions.
   - **Immediate wins** take priority. With Economy enabled at 50%, an engine-approved purchase
     of `floor(total / 2) + 1 - held` shares gives a zero-day forecast for any faction. A mod AI
     buys that exact lot through reserves. Price impact and cooldown start after settlement.
@@ -567,14 +571,21 @@ Three chained passes run every 10 s per faction: `bkill.py` **observes**, `victo
     and its own purchase restrictions. If the smallest legal winning lot is `n`, buy
     `openShares - n + 1` shares, leaving at most `n - 1` available. Use up to the full Solari
     stock for this emergency. A partial purchase can still leave the rival able to win.
+  - **Expiring cooldowns.** A winning lot refused only for cooldown gets the remaining wait
+    as its ETA if it unlocks within five seconds, before the next spice report, and the buyer
+    already covers the quote plus any deficit until then. The quote and pool can still change.
+    Preempt a projected bid with the exact denial only when free cash covers the entire lot,
+    400 Solari and three days of deficit. Otherwise the ordinary forecast rules still apply.
   - **Competing victories** limit spending when the nearest public finish is a rival's Hegemony
-    or Governor victory within five days. Unless our own enabled Economy finish is also within
-    five days, pause long bids and buy a stake only if this lot earns the bonus (`why=deadline`
+    or Governor victory within five days. Unless our own enabled Economy finish can meet
+    that deadline, pause long bids and buy a stake only if this lot earns the bonus (`why=deadline`
     otherwise). Keep immediate wins and denials, plus blocks against a projected finish within
     five days or a rival within the open pool plus 20 shares of a majority.
   - **Bonus thresholds** require strictly more than 10% or 30%, including for Corrino.
-    Buy the last one to five shares at the current quote when available. Model price impact
-    and cooldown income only for paths requiring multiple purchases.
+    Any faction already past 10% can finish the second bonus in one available lot of up to
+    five shares, even after dilution or under Corrino's wartime investment cap. The price,
+    defense, army and reserve checks still apply. The army check credits refill cash already
+    in the war reserve. Model price impact and cooldown income only for multi-lot paths.
   - **Wartime blocks** leave the military cash floor after settlement, counting existing
     reservations once. Urgent blocks can bypass it. Critical blocks keep 150 Solari if the
     pool or buyer's quote limits the purchase to one share, except for immediate denials.

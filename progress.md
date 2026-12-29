@@ -196,7 +196,14 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - Live checks remain open for a decisive Annex after 15 idle days, two simultaneous unpaid
     orders, a contested CHOAM deadline, and a sole rival with multiple bases. Watch for
     `accelerate` reversals if an occupation stalls and for missed attacks after a stall release.
-- **Build checks.** Both default boots passed `bcheck` with 0 issues (`744` appended functions, `590,386` ops each). All `249` modules passed `check_rule_size`. The test policy, `namecheck` and all `16` contract tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+- **Step 59 (offline only).** CHOAM forecasts refresh before decisions and after each purchase.
+  The AI can preempt a funded majority unlocking before the next review, keeps long bids
+  behind a faster rival deadline, and counts wartime army refill cash once. A one-lot
+  Board Member finish can now clear the incremental investment restrictions.
+  - Live checks remain open for quote changes during cooldown, a later seat denying an earlier
+    majority, and a diluted 30% stake during a campaign. Check `choam`, `chbuy` and `chtx`
+    for duplicate decisions and the amount left for recruitment.
+- **Build checks.** Both default boots passed `bcheck` with 0 issues (`744` appended functions, `590,562` ops each). All `249` modules passed `check_rule_size`. The test policy, `namecheck` and all `16` contract tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

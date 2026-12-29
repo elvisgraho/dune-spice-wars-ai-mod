@@ -11,6 +11,40 @@ CH_BLOCK_BIG_SH = 0.32    # minimum rival share ratio for a sprint
 CH_BLOCK_BIG_PX = 200.0   # maximum crash quote
 CH_BLOCK_BIG_OPEN = 20.0  # minimum crash supply
 CH_BLOCK_DRIBBLE_KEEP = 150.0  # operating cash when only one share can be bought
+CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
+CH_STAKE_FLOOR = 1000  # minimum after a voluntary stake before income adjustments
+CH_ARMY_SURPLUS = 2000  # extra Solari cushion above the war reserve, uncovered refill, operating floor and lot
+CH_ARMY_CHEAP_PX = 100  # max share price `px` exempt from `why=army` (don't skip cheap early shares; CH_STAKE_FLOOR still guards Solari)
+CH_ARMY_MP_LOW = 40     # Manpower stock below which infantry recruitment is MP-bottlenecked
+CH_ARMY_MP_FREE = 900   # min (free - wr) Solari (when net > 0) to bypass `why=army` while MP-bottlenecked (mp < CH_ARMY_MP_LOW)
+
+
+def check_army_budget(fb, b, cx, x, mode, net, surplus, refill_held, price, lot_cost, why, note):
+    """Check a voluntary stake against the army refill still missing from the war reserve."""
+    f64, zero, zi = cx.t('f64'), b.const('f64', 0), b.const('i32', 0)
+    cp_ok = _uid('chcp')
+    fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=cp_ok)
+    cpf, cpc = fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=cpf, src=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_CP)))
+    fb.op('JSLte', a=cpf, b=b.const('f64', CH_STAKE_CPF), offset=cp_ok)
+    fb.op('JSLte', a=price, b=b.const('f64', CH_ARMY_CHEAP_PX), offset=cp_ok)
+    cp_mp = _uid('chcm')
+    fb.op('JSLte', a=net, b=zero, offset=cp_mp)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', x, b.const('i32', DEN_RES_MP)),
+          b=b.const('f64', CH_ARMY_MP_LOW), offset=cp_mp)
+    fb.op('JSGte', a=surplus, b=b.const('f64', CH_ARMY_MP_FREE), offset=cp_ok)
+    fb.label(cp_mp)
+    fb.op('Mul', dst=cpc, a=cpf, b=b.const('f64', CH_WAR_CP_SOL))
+    fb.op('Sub', dst=cpc, a=cpc, b=refill_held)
+    fb.op('JSGte', a=cpc, b=zero, offset=cp_ok + 'floor')
+    fb.op('Mov', dst=cpc, src=zero)
+    fb.label(cp_ok + 'floor')
+    fb.op('Add', dst=cpc, a=cpc, b=b.const('f64', CH_STAKE_FLOOR + CH_ARMY_SURPLUS))
+    fb.op('Add', dst=cpc, a=cpc, b=lot_cost)
+    fb.op('JSGte', a=surplus, b=cpc, offset=cp_ok)
+    fb.op('Mov', dst=why, src=fb.string('army'))
+    fb.op('JAlways', offset=note)
+    fb.label(cp_ok)
 
 
 def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, quote, pool):
@@ -65,7 +99,7 @@ def rival_closing(fb, b, cx, st, fac, days):
     """Reserve discretionary cash if a rival is about to win by Hegemony or Governor.
 
     Use the public nearest finish, even before a leader switch confirms. Keep our own
-    imminent Economy race open. The caller still checks every legal win and denial.
+    Economy race open only if it can finish by that deadline. The caller still checks every legal win and denial.
     """
     u = _uid('chclose')
     closing = fb.reg(cx.t('bool'))
@@ -81,13 +115,43 @@ def rival_closing(fb, b, cx, st, fac, days):
     fb.op('JEq', a=b.call('String.__compare', route, fb.dyn(fb.string('heg'))), b=zero, offset=u + 'race')
     fb.op('JNotEq', a=b.call('String.__compare', route, fb.dyn(fb.string('gov'))), b=zero, offset=u)
     fb.label(u + 'race')
-    fb.op('JSGt', a=days, b=horizon, offset=u + 'hold')
+    fb.op('JSGt', a=days, b=eta, offset=u + 'hold')
     require_economy(fb, b, cx, st, u + 'hold')
     fb.op('JAlways', offset=u)
     fb.label(u + 'hold')
     fb.op('Bool', dst=closing, value=True)
     fb.label(u)
     return closing
+
+
+def public_sol_net(fb, b, cx, fac, t, dst):
+    """Update and load `dst` (f64) = public CH_NET_EMA_D-day EMA of `getCachedResNetProd(fac, RES_SOLARI)`.
+    Reads only public cached production and `state.time` (no `sres`, `reserve.held`, or `solema`: sec4 safe).
+    Initializes to instant net on first sight so single-pass checks match instant rate."""
+    f64 = cx.t('f64')
+    inst, ema, age, al, dn = (fb.reg(f64) for _ in range(5))
+    u = _uid('chne')
+    emap, tmap = _global_map(fb, b, cx, CH_NET_EMA), _global_map(fb, b, cx, CH_NET_T)
+    fb.op('Mov', dst=inst, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)))
+    fb.op('Mov', dst=ema, src=inst)
+    ev = b.call('haxe.ds.ObjectMap.get', emap, fb.dyn(fac))
+    fb.op('JNull', reg=ev, offset=u + 's')
+    fb.op('SafeCast', dst=ema, src=ev)
+    _age(fb, b, cx, tmap, fac, t, u + 's', dst=age)
+    fb.op('SDiv', dst=al, a=age, b=b.const('f64', CH_NET_EMA_D * CH_DAY_S))
+    fb.op('JSLt', a=al, b=b.const('f64', 1), offset=u + 'a')
+    fb.op('Mov', dst=al, src=b.const('f64', 1))
+    fb.label(u + 'a')
+    fb.op('JSGte', a=al, b=b.const('f64', 0), offset=u + 'b')
+    fb.op('Mov', dst=al, src=b.const('f64', 0))
+    fb.label(u + 'b')
+    fb.op('Sub', dst=dn, a=inst, b=ema)
+    fb.op('Mul', dst=dn, a=dn, b=al)
+    fb.op('Add', dst=ema, a=ema, b=dn)
+    fb.label(u + 's')
+    b.call('haxe.ds.ObjectMap.set', emap, fb.dyn(fac), fb.dyn(ema))
+    b.call('haxe.ds.ObjectMap.set', tmap, fb.dyn(fac), fb.dyn(t))
+    fb.op('Mov', dst=dst, src=ema)
 
 
 def available_cash(fb, b, cx, st, fac, t, sol):
@@ -160,12 +224,20 @@ def require_funded_block(fb, b, cx, st, fac, rival, t, skip):
     fb.op('JSGt', a=cost, b=budget, offset=skip)
 
 
-def winning_lot(fb, b, cx, st, market, fac, need):
-    """Return the executable majority lot or zero. checkBuyShares includes the buyer's price and cash."""
+def majority_window(fb, b, cx, st, market, fac, need):
+    """Return (executable quantity, days until a funded cooldown expires before our next review).
+
+    Both are zero for an ordinary forecast. Only an engine-approved purchase sets the quantity.
+    """
+    from rules.pairs import _reasons
+    reasons = _reasons(cx)
     qty, count = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    wait, unlock, cost, funds = (fb.reg(cx.t('f64')) for _ in range(4))
     done = _uid('chwin')
+    zero = b.const('f64', 0)
     fb.op('Mov', dst=qty, src=b.const('i32', 0))
-    fb.op('JSLte', a=need, b=b.const('f64', 0), offset=done)
+    fb.op('Mov', dst=wait, src=zero)
+    fb.op('JSLte', a=need, b=zero, offset=done)
     fb.op('ToInt', dst=count, src=need)
     fb.op('JSGt', a=count, b=b.field(market, 'openShares'), offset=done)
     require_economy(fb, b, cx, st, done)
@@ -182,26 +254,68 @@ def winning_lot(fb, b, cx, st, market, fac, need):
     reason = b.call(check, market, count, fac, null_arg(fb, cx, check, 3))
     code = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=code, value=reason)
-    fb.op('JNotEq', a=code, b=b.const('i32', 1), offset=done)
+    fb.op('JNotEq', a=code, b=b.const('i32', reasons.index('Success')), offset=done + 'cd')
     fb.op('Mov', dst=qty, src=count)
+    fb.op('JAlways', offset=done)
+    fb.label(done + 'cd')
+    # Cooldown is checked after sanctions and supply, but BEFORE funds. Never count future income.
+    fb.op('JNotEq', a=code, b=b.const('i32', reasons.index('CHOAMCooldown')), offset=done)
+    timer = 'logic.state.ChoamMarket.getTimeToNextTransaction'
+    seconds = b.call(timer, market, fac, null_arg(fb, cx, timer, 2))
+    fb.op('JSLte', a=seconds, b=zero, offset=done)
+    fb.op('JSGt', a=seconds, b=b.const('f64', CH_T), offset=done)
+    report = b.field(st, 'spiceReport')
+    fb.op('JNull', reg=report, offset=done)
+    fb.op('Add', dst=unlock, a=b.field(st, 'time'), b=seconds)
+    fb.op('JSGte', a=unlock, b=b.call('logic.state.SpiceReport.getNextReportDate', report), offset=done)
+    quote = b.call('logic.state.ChoamMarket.getShareBuyPrice', market, fac)
+    fb.op('JSLte', a=quote, b=zero, offset=done)
+    fb.op('Mul', dst=cost, a=quote, b=need)
+    fb.op('Mov', dst=funds, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
+    days, loss = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SDiv', dst=days, a=seconds, b=b.const('f64', CH_DAY_S))
+    net = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSGte', a=net, b=zero, offset=done + 'cash')
+    fb.op('Mul', dst=loss, a=net, b=days)
+    fb.op('Add', dst=funds, a=funds, b=loss)
+    fb.label(done + 'cash')
+    fb.op('JSLt', a=funds, b=cost, offset=done)
+    fb.op('Mov', dst=wait, src=days)
     fb.label(done)
-    return qty
+    return qty, wait
 
 
-def update_immediate_block(fb, b, cx, st, market, rival, total, deny):
-    """Keep enough shares to deny every legal one-transaction win in the current pool."""
+def update_immediate_block(fb, b, cx, st, market, rival, total, deny, soon, free, quote, net):
+    """Keep the largest live denial and the largest fully affordable preemption separately."""
     shares = b.call('ent.Faction.getResource', rival, b.const('i32', RES_SHARE))
     need = bonus_shortfall(fb, b, cx, shares, total, *WIN_FRAC)
-    win = winning_lot(fb, b, cx, st, market, rival, need)
+    win, wait = majority_window(fb, b, cx, st, market, rival, need)
     done = _uid('chdeny')
-    fb.op('JEq', a=win, b=b.const('i32', 0), offset=done)
+    zero = b.const('f64', 0)
+    fb.op('JNotEq', a=win, b=b.const('i32', 0), offset=done + 'take')
+    fb.op('JSLte', a=wait, b=zero, offset=done)
+    fb.label(done + 'take')
     # Buying leaves totalShares unchanged. Leave at most need - 1 shares open.
     take = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=take, src=b.field(market, 'openShares'))
     fb.op('Sub', dst=take, a=take, b=need)
     fb.op('Add', dst=take, a=take, b=b.const('f64', 1))
+    fb.op('JSGt', a=wait, b=zero, offset=done + 'soon')
     fb.op('JSLte', a=take, b=deny, offset=done)
     fb.op('Mov', dst=deny, src=take)
+    fb.op('JAlways', offset=done)
+    fb.label(done + 'soon')
+    fb.op('JSLte', a=take, b=soon, offset=done)
+    fb.op('JSLte', a=quote, b=zero, offset=done)
+    cost, deficit = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=cost, a=take, b=quote)
+    fb.op('Add', dst=cost, a=cost, b=b.const('f64', CH_KEEP_SOL))
+    fb.op('JSGte', a=net, b=zero, offset=done + 'test')
+    fb.op('Mul', dst=deficit, a=net, b=b.const('f64', CH_KEEP_D))
+    fb.op('Sub', dst=cost, a=cost, b=deficit)
+    fb.label(done + 'test')
+    fb.op('JSGt', a=cost, b=free, offset=done)
+    fb.op('Mov', dst=soon, src=take)
     fb.label(done)
 
 
