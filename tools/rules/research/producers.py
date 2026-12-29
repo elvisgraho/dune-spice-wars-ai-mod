@@ -71,6 +71,8 @@ CAP_CP5_EARLY_PRIO = 49.5     # proactive K_CP5 priority once structs >= 5 (beat
 CORR_GND_EARLY_PRIO = 49.0    # Corrino GroundCommand priority once structs >= 5 or cp_free < 5 (beats late core fillers & Monument)
 CORR_MON_B2_PRIO = 47.5       # Corrino K_MONUMENT priority once structs >= 7 or countAllMainBases >= 2 (unlocks around Base #2)
 ECON_MULT_PRIO = 47.0         # early-midgame economy multiplier unlock priority (ModularParts / GridexPlane)
+GRIDEX_MIN_STRUCTS = 6        # minimum owned structures before K_GRIDEX (GridexPlane) is prioritized
+GRIDEX_MAX_SOL_NET = 200.0    # Solari net/day ceiling above which K_GRIDEX yields to other priorities
 PREP_MIN_STRUCTS = 6          # pre-campaign prep structure threshold (generalizes pending Corrino prep)
 PREP_MIN_CP_USED = 30.0       # pre-campaign prep fielded CP threshold
 PASSIVE_OWNED_STRUCTS = 5     # min owned structures to lift K_WORKSHOP when a Special Region is imminent
@@ -78,6 +80,7 @@ PASSIVE_OWNED_PRIO = 52.5     # K_WORKSHOP priority when Special Region is owned
 PASSIVE_OWNED_VAL = 60.0      # WSJF value/day for K_WORKSHOP when Special Region is owned (beats mid-game fillers)
 ASN_SPY_PRIO = 49.5           # Assassin auth (K_ASN_UNIT: SpyingLogistic / Vernius PhysicalWiring) priority during active assassination
 ASN_CELL_PRIO = 49.0          # NegotiationTactics (K_ASN_CELL: +1 max cell & -50% Assassin cost) priority during active assassination
+ASN_CELL_SPEC_PRIO = 46.5     # NegotiationTactics priority when only ASN_TARGET is set (speculative; yields to core econ compounders)
 ASN_SPY_VAL = 64.0            # value/day weight for Assassin unit auth during active assassination
 ASN_CELL_VAL = 62.0           # value/day weight for NegotiationTactics during active assassination
 
@@ -128,8 +131,8 @@ _GROW_FOUNDATIONS = {
         (K_CORR_ADMIN, float(RR_P_CORRINO_CORE), 0.0, 60.0, EV_GROW_CORR_CORE),
         (K_MOD_PARTS, float(RR_P_CORRINO_CORE), _SILOS_DAYS, 58.0, EV_GROW_ECON),
         (K_CORR_RES, float(RR_P_CORRINO_CORE), 0.0, 56.0, EV_GROW_CORR_CORE),
-        (K_CORR_SPY, float(RR_P_CORRINO_CORE), 0.0, 54.0, EV_GROW_CORR_CORE),
-        (K_CORR_TAX, float(RR_P_CORRINO_CORE), 0.0, 52.0, EV_GROW_CORR_CORE),
+        (K_CORR_TAX, float(RR_P_CORRINO_CORE), 0.0, 54.0, EV_GROW_CORR_CORE),
+        (K_CORR_SPY, float(RR_P_CORRINO_CORE), _INTEL_AGENCY_DAYS, 52.0, EV_GROW_CORR_CORE),
         (K_GRIDEX, float(RR_P_CORRINO_CORE), _CHOAM_BRANCH_DAYS, 50.0, EV_GROW_ECON),
         (K_MONUMENT, 45.5, _MONUMENT_DAYS, 46.0, EV_GROW_MONUMENT),
         (K_ANNEX_COST, float(RR_P_CORRINO_LATE), 2.0, 34.0, EV_GROW_CORR_LATE),
@@ -199,8 +202,10 @@ _BASE_FLOATS = (
     float(CAP_FUEL_EARLY_SOL_NET), float(CAP_FUEL_EARLY_SOL), float(CAP_HC_PEACE_PRIO),
     float(FUEL_TECH_DFUEL_NET), float(FUEL_TECH_MIL_BONUS), float(FUEL_TECH_MKT_BONUS), float(FUEL_TECH_CUT_FLOOR),
     float(CAP_CP5_EARLY_PRIO), float(CORR_GND_EARLY_PRIO), float(CORR_MON_B2_PRIO),
-    float(ECON_MULT_PRIO), float(PREP_MIN_CP_USED), float(PASSIVE_OWNED_PRIO), float(PASSIVE_OWNED_VAL),
-    float(ASN_SPY_PRIO), float(ASN_CELL_PRIO), float(ASN_SPY_VAL), float(ASN_CELL_VAL),
+    float(ECON_MULT_PRIO), float(GRIDEX_MAX_SOL_NET), float(PREP_MIN_CP_USED),
+    float(PASSIVE_OWNED_PRIO), float(PASSIVE_OWNED_VAL),
+    float(ASN_SPY_PRIO), float(ASN_CELL_PRIO), float(ASN_CELL_SPEC_PRIO),
+    float(ASN_SPY_VAL), float(ASN_CELL_VAL),
     float(CHOAM_REQ_MIN_SHARES), float(CHOAM_REQ_DEEP_SHARES), float(CHOAM_REQ_MAX_ETA),
     float(CHOAM_REQ_MIN_SOL), float(VP_ASM_D), float(VP_ASM_MIN_D),
     _WORKSHOP_DAYS, _CMD_POST_DAYS, _FUSION_DAYS, _MONUMENT_DAYS,
@@ -872,6 +877,9 @@ def _emit_foundation_ladder(fb, b, cx, res, snap, fuel_ready, s, name, min_st_re
         nxt = _uid('rgn')
         if prio <= float(RR_P_CORRINO_LATE):
             fb.op('JTrue', cond=fuel_ready, offset=nxt)
+        if ki == K_GRIDEX:
+            fb.op('JSLt', a=snap.structs, b=min_st_regs[GRIDEX_MIN_STRUCTS], offset=nxt)
+            fb.op('JSGte', a=snap.sol_net, b=s.f(GRIDEX_MAX_SOL_NET), offset=nxt)
         min_st = _GROW_MIN_STRUCTS.get((name, ki))
         if min_st is not None:
             fb.op('JSLt', a=snap.structs, b=min_st_regs[min_st], offset=nxt)
@@ -899,9 +907,11 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
     capped = fb.reg(bl)
     db_saving = fb.reg(bl)
     asn_act = fb.reg(bl)
+    asn_cell_pri = fb.reg(cx.t('f64'))
     fb.op('Bool', dst=capped, value=False)
     fb.op('Bool', dst=db_saving, value=False)
     fb.op('Bool', dst=asn_act, value=False)
+    fb.op('Mov', dst=asn_cell_pri, src=s.f(ASN_CELL_SPEC_PRIO))
     ncp, ndb = _uid('rgcp'), _uid('rgdb')
     fb.op('JSGte', a=snap.cp_free, b=b.const('f64', CP_SHORT), offset=ncp)
     fb.op('Bool', dst=capped, value=True)
@@ -909,13 +919,15 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac)), offset=ndb)
     fb.op('Bool', dst=db_saving, value=True)
     fb.label(ndb)
-    asn_y, asn_d = _uid('rgay'), _uid('rgad')
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac)), offset=asn_y)
+    asn_t_no, asn_d = _uid('rgat'), _uid('rgad')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac)), offset=asn_t_no)
+    fb.op('Bool', dst=asn_act, value=True)
+    fb.label(asn_t_no)
     aspm = b.call('ent.Faction.get_spyManager', fac)
     fb.op('JNull', reg=aspm, offset=asn_d)
     fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', aspm), offset=asn_d)
-    fb.label(asn_y)
     fb.op('Bool', dst=asn_act, value=True)
+    fb.op('Mov', dst=asn_cell_pri, src=s.f(ASN_CELL_PRIO))
     fb.label(asn_d)
 
     i2, i4, i5, i6, i7 = (b.const('i32', v) for v in (2, 4, 5, 6, 7))
@@ -942,7 +954,7 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
         if candidates(name, KEYS[K_ASN_CELL]):
             asn_s1_no = _uid('rgas1')
             fb.op('JFalse', cond=asn_act, offset=asn_s1_no)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_ASN_CELL, lit(ASN_CELL_PRIO), lit(0.0), lit(ASN_CELL_VAL), lit(EV_GROW_ASN), asn_s1_no, grow_done)
+            _try_opp_slot1(fb, b, cx, res, s, name, K_ASN_CELL, asn_cell_pri, lit(0.0), lit(ASN_CELL_VAL), lit(EV_GROW_ASN), asn_s1_no, grow_done)
             fb.label(asn_s1_no)
 
         if name == 'Corrino':
@@ -1102,6 +1114,7 @@ __all__ = [
     'EV_CAMP_URG', 'EV_CAMP_ACTIVE', 'EV_CAMP_PREP',
     'EV_GROW_CORE', 'EV_GROW_OPP', 'EV_GROW_CORR_CORE', 'EV_GROW_CORR_LATE',
     'EV_GROW_MONUMENT', 'EV_GROW_ECON', 'EV_GROW_ASN',
-    'ASN_SPY_PRIO', 'ASN_CELL_PRIO',
+    'ASN_SPY_PRIO', 'ASN_CELL_PRIO', 'ASN_CELL_SPEC_PRIO',
+    'GRIDEX_MIN_STRUCTS', 'GRIDEX_MAX_SOL_NET',
     'build_research_producers',
 ]

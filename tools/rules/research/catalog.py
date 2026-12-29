@@ -138,7 +138,7 @@ GROW_ORDER = (K_ANNEX_ALL, K_KNOW, K_ANNEX_COST, K_ATR_CULT)
 GROW_EXTRA = {'Smugglers': (K_SMUG_AEGIS,)}
 GROW_CORRINO_CORE = (K_CORR_TAX, K_CORR_RES, K_CORR_ADMIN)
 GROW_CORRINO_LATE = (K_CORR_DIP, K_CORR_SPY, K_ANNEX_COST)
-CHOAM_TECHS = ('StructuredWarehouses', 'CHOAMManipulation')
+CHOAM_TECHS = ('StructuredWarehouses', 'CHOAMManipulation', 'SandDiplomacy')
 WHY = ('none', 'tree', 'have', 'nospeed', 'late', 'pick')
 
 DEFENSE_KEYS = (K_SPEC_IMG, K_BORDER_DEF, K_COUNTER_M)

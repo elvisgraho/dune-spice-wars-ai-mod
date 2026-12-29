@@ -86,8 +86,11 @@ MAINB_CHOAM_BONUS = 45        # Main_ChoamBranch bonus once >= MAINB_CHOAM_REFS 
 MAINB_CHOAM_REFS = 2          # min owned Spice Refineries for Main_ChoamBranch bonus
 MAINB_CHOAM_SPP = 35          # min gross Spice/day for Main_ChoamBranch bonus (also covers Fremen/Vernius)
 MAINB_CMD_UPK_BONUS = 35      # Main_Command bonus once cp_used >= MAINB_CMD_CP_USED (-30% army Solari upkeep ROI)
-MAINB_CMD_CP_USED = 25        # army CP used at or above which Main_Command gets upkeep-ROI priority
-MAINB_RESEARCH_BONUS = 75     # Main_ResearchCenter priority boost while net Knowledge/day < MAINB_RESEARCH_KN_MAX
+MAINB_CMD_CP_USED = 20        # army CP used at or above which Main_Command gets upkeep-ROI priority
+MAINB_CMD_STRESS_CP = 18      # army CP used at or above which Solari-stress bonus can fire for Main_Command
+MAINB_CMD_STRESS_SOL = 40.0   # net Solari/day below which Main_Command gets +MAINB_CMD_STRESS_BONUS
+MAINB_CMD_STRESS_BONUS = 15.0 # extra Main_Command priority when cp_used >= 18 and sol_net < 40
+MAINB_RESEARCH_BONUS = 90.0   # Main_ResearchCenter priority boost while net Knowledge/day < MAINB_RESEARCH_KN_MAX (> Main_IntelAgency 85)
 MAINB_RESEARCH_BASE = 30      # Main_ResearchCenter baseline boost once net Knowledge/day >= MAINB_RESEARCH_KN_MAX
 MAINB_RESEARCH_KN_MAX = 20    # net Knowledge/day below which Main_ResearchCenter gets full MAINB_RESEARCH_BONUS
 MAINB_VATS_WAT_LO = 15        # net Water/day below which Main_RecyclingVats* gets +MAINB_VATS_BONUS
@@ -263,7 +266,11 @@ def reach_days(fb, b, cx, fac, ks, dst):
     fb.label(done + 'u')
     cp_used = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=cp_used, a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', CP_RES)), b=cp_free)
-    fb.op('JSLt', a=cp_used, b=b.const('f64', MAINB_CMD_CP_USED), offset=done)
+    fb.op('JSGte', a=cp_used, b=b.const('f64', MAINB_CMD_CP_USED), offset=done + 'e')
+    fb.op('JSLt', a=cp_used, b=b.const('f64', MAINB_CMD_STRESS_CP), offset=done)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', MAINB_CMD_STRESS_SOL), offset=done)
+    fb.label(done + 'e')
     fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
     fb.label(done)
 
@@ -657,7 +664,7 @@ def _emit_mason_guild_bonus(fb, b, cx, ks, res):
 
 def _emit_research_center_bonus(fb, b, cx, ks, res):
     """Add +MAINB_RESEARCH_BONUS (when net Knowledge/day < MAINB_RESEARCH_KN_MAX) or +MAINB_RESEARCH_BASE to
-    Main_ResearchCenter (+20% Knowledge & research Hegemony) while staying behind ChoamBranch / HarvesterWorks / Command."""
+    Main_ResearchCenter (+20% Knowledge & research Hegemony; outranks Main_IntelAgency while kn < 20)."""
     done, base_b = _uid('mrcd'), _uid('mrcb')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_ResearchCenter'))), b=b.const('i32', 0), offset=done)
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_KNOWLEDGE)),
@@ -1062,13 +1069,19 @@ def build_main_rank(cx, helpers, new_ids):
     fb.label('m_lifted')
 
     # Command Post: +MAINB_CMD_UPK_BONUS once cp_used >= MAINB_CMD_CP_USED (-30% army Solari upkeep ROI),
+    # +MAINB_CMD_STRESS_BONUS when cp_used >= MAINB_CMD_STRESS_CP & sol_net < MAINB_CMD_STRESS_SOL,
     # plus +MAINB_RANK unlock bonus when CP-capped with Solari in stock
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset='m_ncmd')
     cmd_free = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES))
     cmd_used = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=cmd_used, a=b.call('ent.Faction.getCachedResProd', 1, b.const('i32', CP_RES)), b=cmd_free)
-    fb.op('JSLt', a=cmd_used, b=b.const('f64', MAINB_CMD_CP_USED), offset='m_cmdcp')
+    fb.op('JSLt', a=cmd_used, b=b.const('f64', MAINB_CMD_CP_USED), offset='m_cmdst')
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_CMD_UPK_BONUS))
+    fb.label('m_cmdst')
+    fb.op('JSLt', a=cmd_used, b=b.const('f64', MAINB_CMD_STRESS_CP), offset='m_cmdcp')
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', MAINB_CMD_STRESS_SOL), offset='m_cmdcp')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_CMD_STRESS_BONUS))
     fb.label('m_cmdcp')
     thr_c = _cp_thr(fb, b, cx, need, need_d)
     fb.op('JSLt', a=cmd_free, b=thr_c, offset='m_cmdgo')

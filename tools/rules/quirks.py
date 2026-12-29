@@ -38,8 +38,15 @@ COR_DUP_BONUS = (         # Corrino 1-hop 2x stacking bonuses on high-ROI buildi
 )
 RH_KN_LOW = 12            # net Knowledge/day below which ResearchHub gets RH_LOW_BONUS
 RH_KN_MID = 17            # net Knowledge/day below which ResearchHub gets RH_MID_BONUS
+RH_KN_HIGH = 24.0         # net Knowledge/day below which booming mid-game empires get RH_HIGH_BONUS
 RH_LOW_BONUS = 24         # early Knowledge ramp bonus for ResearchHub when kn < RH_KN_LOW
 RH_MID_BONUS = 12         # mid Knowledge ramp bonus for ResearchHub when RH_KN_LOW <= kn < RH_KN_MID
+RH_HIGH_BONUS = 9.0       # mid-game Knowledge scaling bonus when RH_KN_MID <= kn < RH_KN_HIGH
+RH_HIGH_MIN_STRUCTS = 7   # min owned structures for mid-game RH_HIGH_BONUS tier
+RH_HIGH_SOL_MIN = 60.0    # min net Solari/day for mid-game RH_HIGH_BONUS tier (unless stock >= RH_HIGH_SOL_STOCK)
+RH_HIGH_SOL_STOCK = 950.0 # fallback Solari stock floor for mid-game RH_HIGH_BONUS tier
+RH_OPEN_PC_MIN = 45.0     # min net Plascrete/day before opening ResearchHub ramp fires (or g >= RH_OPEN_TIME / Scientists)
+RH_OPEN_TIME = 450.0      # game time (s) after which opening ResearchHub ramp fires regardless of Plascrete/day
 RH_WATER_MIN = 8          # min net Water/day for ResearchHub ramp bonus (preserves Water headroom before deficit)
 RH_MAX_COR_1HOP = 2       # max ResearchHubs per village (matches Corrino 1-hop 2x passive; stops 3x/4x slot spam)
 RH_MAX_OTHER = 1          # max ResearchHubs getting ramp bonus on non-Corrino / non-1-hop villages
@@ -78,10 +85,13 @@ MP_EMERG_NET_LO = 6       # net Manpower/day below which tier-1 boost fires when
 MP_EMERG_CPF = 8          # min free CP for tier-1 Manpower-starvation boost (unfilled army stuck on Manpower)
 MP_EMERG_BONUS_HI = 55    # critical RecruitmentOffice boost when mp < 45 & mpn <= 2 (below first-Spice Refinery / crit Water)
 MP_EMERG_BONUS_LO = 40    # tier-1 RecruitmentOffice boost when mp < 45 & mpn < 6 & cpf >= 8 (bridges +4/-3 mpn oscillation)
+MP_EMERG_MAX = 2          # empire-wide cap on owned+building RecruitmentOffices for Manpower-starvation boost
+MP_EMERG_SOL_MIN = 30.0   # net Solari/day below which empire-wide RecruitmentOffice cap tightens to 1
 PC_NET_BASE = 45          # base Plascrete/day excess-penalty cap (plus PC_NET_PER_VIL x owned villages)
 PC_NET_PER_VIL = 6        # additional Plascrete/day headroom per owned village before excess penalty fires
 PC_EARLY_NET_MAX = 60     # net Plascrete/day below which first PlascreteFactory on an open village gets PC_EARLY_BONUS
-PC_EARLY_SOL_MIN = 40     # min net Solari/day for early PlascreteFactory ramp bonus (first 2 factories)
+PC_EARLY_SOL_MIN = 25.0   # min net Solari/day for early PlascreteFactory ramp bonus (first 2 factories)
+PC_EARLY_SOL_STOCK_MIN = 500.0  # fallback Solari stock floor for first 2 PlascreteFactory ramp bonus
 PC_EARLY_WAT_MIN = 12     # min net Water/day for early PlascreteFactory ramp bonus
 PC_EARLY_MAX = 2          # empire-wide PlascreteFactory count at/above which 3rd+ factory requires PC_THIRD_SOL_MIN
 PC_THIRD_SOL_MIN = 35.0   # min net Solari/day for 3rd+ PlascreteFactory (spicearb-safe; bypassed on high stock)
@@ -272,8 +282,8 @@ def emit_full_village_skip(fb, b, cx, fac, s, ks, why, nan_lbl):
 
 def emit_pc_early_ramp(fb, b, cx, fac, s, up, res):
     """Boost the first `PlascreteFactory` on an open village by `+PC_EARLY_BONUS` (+28) while net Plascrete < 60/d,
-    Water net >= 12/d, and Solari net >= `PC_EARLY_SOL_MIN` (40, first 2) / `PC_THIRD_SOL_MIN` (35, 3rd+) or
-    `_emit_sol_stock_bypass` holds."""
+    Water net >= 12/d, and Solari net >= `PC_EARLY_SOL_MIN` (25, or stock >= 500, first 2) / `PC_THIRD_SOL_MIN`
+    (35, 3rd+, or `_emit_sol_stock_bypass`)."""
     zi = b.const('i32', 0)
     u = _uid('pcr')
     done, s_ok, c3 = u + 'd', u + 's', u + 'c3'
@@ -287,7 +297,8 @@ def emit_pc_early_ramp(fb, b, cx, fac, s, up, res):
     fcnt = _emit_fac_upg_cnt(fb, cx, fac, fb.string('PlascreteFactory'))
     fb.op('JSGte', a=fcnt, b=b.const('i32', PC_EARLY_MAX), offset=c3)
     fb.op('JSGte', a=soln, b=b.const('f64', PC_EARLY_SOL_MIN), offset=s_ok)
-    _emit_sol_stock_bypass(fb, b, cx, fac, s_ok)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', PC_EARLY_SOL_STOCK_MIN), offset=s_ok)
     fb.op('JAlways', offset=done)
     fb.label(c3)
     fb.op('JSGte', a=soln, b=b.const('f64', PC_THIRD_SOL_MIN), offset=s_ok)
@@ -482,15 +493,22 @@ def emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb, min_alt1=3):
 
 def emit_mp_emerg(fb, b, cx, fac, s, res):
     """Boost `RecruitmentOffice` when Manpower is starving (`mp < MP_EMERG_STOCK` and Water >= `MP_EMERG_WATER_MIN`
-    and village `s` has an empty slot): `+MP_EMERG_BONUS_HI` if `mpn <= MP_EMERG_NET`, else `+MP_EMERG_BONUS_LO` if
-    `mpn < MP_EMERG_NET_LO` and free CP >= `MP_EMERG_CPF` (bridges early +4/-3 mpn recruitment oscillations)."""
+    and village `s` has an empty slot, capped empire-wide at `< MP_EMERG_MAX` (2), or `< 1` if `sol_net < 30`):
+    `+MP_EMERG_BONUS_HI` if `mpn <= MP_EMERG_NET`, else `+MP_EMERG_BONUS_LO` if `mpn < MP_EMERG_NET_LO` and
+    free CP >= `MP_EMERG_CPF` (bridges early +4/-3 mpn recruitment oscillations)."""
     u = _uid('mpe')
-    done, lo = u + 'd', u + 'l'
+    done, lo, rok = u + 'd', u + 'l', u + 'r'
     fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 0), offset=done)
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
           b=b.const('f64', MP_EMERG_WATER_MIN), offset=done)
     fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', DEN_RES_MP)),
           b=b.const('f64', MP_EMERG_STOCK), offset=done)
+    rcnt = _emit_fac_upg_cnt(fb, cx, fac, fb.string('RecruitmentOffice'))
+    fb.op('JSGte', a=rcnt, b=b.const('i32', MP_EMERG_MAX), offset=done)
+    fb.op('JSLt', a=rcnt, b=b.const('i32', 1), offset=rok)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', MP_EMERG_SOL_MIN), offset=done)
+    fb.label(rok)
     mpn = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', DEN_RES_MP))
     fb.op('JSGt', a=mpn, b=b.const('f64', MP_EMERG_NET), offset=lo)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MP_EMERG_BONUS_HI))
@@ -674,6 +692,13 @@ def _emit_rh_ramp(fb, b, cx, fac, up, k, res, is_cor, hops, gkc, nref, nan_lbl=N
     fb.op('JFalse', cond=is_cor, offset=done)
     fb.op('JNotEq', a=hops, b=i1, offset=done)
     fb.label(u + 'rok')
+    pcok = u + 'po'
+    if has_sci is not None:
+        fb.op('JTrue', cond=has_sci, offset=pcok)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_PLASCRETE)),
+          b=b.const('f64', RH_OPEN_PC_MIN), offset=pcok)
+    fb.op('JSLt', a=b.field(_state(fb, b, cx), 'time'), b=b.const('f64', RH_OPEN_TIME), offset=done)
+    fb.label(pcok)
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
           b=b.const('f64', RH_WATER_MIN), offset=done)
     fb.op('JSLt', a=fcnt, b=b.const('i32', RH_THIRD_CNT), offset=s2)
@@ -690,8 +715,19 @@ def _emit_rh_ramp(fb, b, cx, fac, up, k, res, is_cor, hops, gkc, nref, nan_lbl=N
     fb.op('Add', dst=res, a=res, b=b.const('f64', RH_LOW_BONUS))
     fb.op('JAlways', offset=done)
     fb.label(mid)
-    fb.op('JSGte', a=kn, b=b.const('f64', RH_KN_MID), offset=done)
+    fb.op('JSGte', a=kn, b=b.const('f64', RH_KN_MID), offset=u + 'hi')
     fb.op('Add', dst=res, a=res, b=b.const('f64', RH_MID_BONUS))
+    fb.op('JAlways', offset=done)
+    fb.label(u + 'hi')
+    fb.op('JSGte', a=kn, b=b.const('f64', RH_KN_HIGH), offset=done)
+    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset=done)
+    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', RH_HIGH_MIN_STRUCTS), offset=done)
+    fb.op('JSGte', a=soln, b=b.const('f64', RH_HIGH_SOL_MIN), offset=u + 'hb')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', RH_HIGH_SOL_STOCK), offset=done)
+    fb.label(u + 'hb')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', RH_HIGH_BONUS))
     fb.label(done)
 
 

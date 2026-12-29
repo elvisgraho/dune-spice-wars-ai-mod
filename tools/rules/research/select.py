@@ -40,6 +40,7 @@ HYST_BONUS = 1.5        # continuity bonus when goal matches previous RR_GOAL
 FINISH_BONUS = 4.0      # completion bonus when n_left == 1 on the active RR_GOAL multi-step (len >= 2) chain with prio >= 44.0
 FINISH_MIN_PRIO = 44.0  # minimum priority eligible for the finish-what-you-started completion bonus
 WSJF_CAP = 25.0         # cap on Tier-2 WSJF term so it never overrides Tier 1
+PROXY_PRIO_PENALTY = 5.0  # Tier-2 priority discount when target is already proxy-owned (hasProxy)
 SWAP_BAND = 2.0         # close Tier-2 priority band for pairwise step-growth A-vs-B swap (keeps lower-prio military from jumping econ multipliers)
 WINDOW_GAP = 15.0       # max priority gap for deadline-window preservation swap
 
@@ -408,6 +409,7 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
     f0, f1, fday = b.const('f64', 0), b.const('f64', 1), b.const('f64', DAY)
     f20, fhalf, fneg_inf = b.const('f64', 20), b.const('f64', 0.5), b.const('f64', -1e9)
     furg, f_finmin = b.const('f64', RR_P_CAMPAIGN_URG), b.const('f64', FINISH_MIN_PRIO)
+    f_t1p, f_prox_pen = b.const('f64', TIER1_PRIO), b.const('f64', PROXY_PRIO_PENALTY)
     i0, i1, ineg1 = b.const('i32', 0), b.const('i32', 1), b.const('i32', -1)
     s_dash, s_race = fb.string('-'), fb.string('race')
     u_consts = [b.const('i32', idx) for idx in range(num_u)]
@@ -508,12 +510,12 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
 
     r_ki, r_tu, r_rst, r_nx = (fb.reg(i32) for _ in range(4))
     r_have, r_bad, r_prox, r_multi = (fb.reg(bl) for _ in range(4))
-    r_tot, r_nd, r_ng, r_nl, r_dlsec, r_need, r_use, r_val = (fb.reg(f64) for _ in range(8))
+    r_tot, r_nd, r_ng, r_nl, r_dlsec, r_need, r_use, r_val, r_prio = (fb.reg(f64) for _ in range(9))
     for r_i in (r_ki, r_tu, r_rst, r_nx):
         fb.op('Mov', dst=r_i, src=ineg1)
     for r_b in (r_have, r_bad, r_prox, r_multi):
         fb.op('Bool', dst=r_b, value=False)
-    for r_f in (r_tot, r_nd, r_ng, r_nl, r_dlsec, r_need, r_use, r_val):
+    for r_f in (r_tot, r_nd, r_ng, r_nl, r_dlsec, r_need, r_use, r_val, r_prio):
         fb.op('Mov', dst=r_f, src=f0)
 
     for s_idx, (o_idx, sl_idx) in enumerate(_SLOTS):
@@ -584,27 +586,31 @@ def _build_faction_select(cx, fac_name, sh, new_ids):
         fb.op('SDiv', dst=s_dleft[s_idx], a=r_dlsec, b=fday)
         fb.label(l_dlok)
 
-        # Normalize effective value per day (priority fallback when caller passed val_d == 0; proxy x0.5).
-        l_vok, l_npx = _uid('vok'), _uid('npx')
+        # Normalize effective value per day (priority fallback when caller passed val_d == 0; proxy x0.5 & Tier-2 prio -5).
+        l_vok, l_npx, l_npxp = _uid('vok'), _uid('npx'), _uid('npxp')
+        fb.op('Mov', dst=r_prio, src=t_p)
         fb.op('Mov', dst=r_val, src=t_v)
         fb.op('JSGt', a=r_val, b=f0, offset=l_vok)
-        fb.op('Sub', dst=r_val, a=t_p, b=f20)
+        fb.op('Sub', dst=r_val, a=r_prio, b=f20)
         _clamp_lo(fb, r_val, f1)
         fb.op('Mul', dst=r_val, a=r_val, b=fhalf)
         fb.label(l_vok)
         fb.op('JFalse', cond=r_prox, offset=l_npx)
         fb.op('Mul', dst=r_val, a=r_val, b=fhalf)
+        fb.op('JSGte', a=r_prio, b=f_t1p, offset=l_npxp)
+        fb.op('Sub', dst=r_prio, a=r_prio, b=f_prox_pen)
+        fb.label(l_npxp)
         fb.label(l_npx)
 
         fb.op('Bool', dst=s_ok[s_idx], value=True)
         l_nofin = _uid('nfn')
         fb.op('JFalse', cond=r_multi, offset=l_nofin)
         fb.op('JSGt', a=r_nl, b=f1, offset=l_nofin)
-        fb.op('JSLt', a=t_p, b=f_finmin, offset=l_nofin)
+        fb.op('JSLt', a=r_prio, b=f_finmin, offset=l_nofin)
         fb.op('Bool', dst=s_fin[s_idx], value=True)
         fb.label(l_nofin)
         _movs(fb, (
-            (s_next[s_idx], r_nx), (s_goal[s_idx], r_tu), (s_prio[s_idx], t_p), (s_val[s_idx], r_val),
+            (s_next[s_idx], r_nx), (s_goal[s_idx], r_tu), (s_prio[s_idx], r_prio), (s_val[s_idx], r_val),
             (s_eta[s_idx], r_tot), (s_nday[s_idx], r_nd), (s_ngrow[s_idx], r_ng),
             (s_nleft[s_idx], r_nl), (s_use[s_idx], r_use), (s_ev[s_idx], t_e),
         ))
