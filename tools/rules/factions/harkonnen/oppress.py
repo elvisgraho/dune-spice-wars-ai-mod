@@ -27,6 +27,7 @@ the draw ignores that, so the rule picks the village itself.
 - `oppress`: the useAbilityOn call -> logs its result (f, r), except NoVillageSelected (vanilla casts with an
   empty pick every cycle: 1811 of 2013 calls in match 2026-10-04 19:36).
 Original answer / call on any error."""
+from rules import bkstate as bks
 from rules.common import (
     B, FB, RES_CP, RES_SOLARI, _global_map, _has_trait, _log_ev, _map_val,
     _ratio, _state, _throttle, _uid, game_rows,
@@ -41,6 +42,7 @@ RULE_LOG_GROUP = 'oppress'
 OPP_MP = 40            # Manpower stock at which Harkonnen oppresses (cost 20 + 20 kept for a reinforcement)
 OPP_MP_REBUILD = 75.0  # higher Manpower floor when free CP >= OPP_REBUILD_CPF (preserve MP for army rebuild)
 OPP_REBUILD_CPF = 12   # free CP at/above which army is severely depleted and needs MP to rebuild
+OPP_CAMP_SOL_EMERG = 300.0  # Solari floor (with net < 0) allowing Oppression during active base-kill muster/assault
 OPP_SOL_SLUMP = 50.0   # net Solari/day below which Oppression production value scales by OPP_SLUMP_MULT
 OPP_SLUMP_MP = 60.0    # minimum Manpower stock for Solari-slump Oppression valuation boost
 OPP_SLUMP_MULT = 1.5   # multiplier on P * OPP_NET during Solari slump (when MP >= 60 and free CP < 12)
@@ -147,6 +149,22 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('Sub', dst=lf, a=t, b=lf)
     fb.op('JSLt', a=lf, b=b.const('f64', OPP_RECHECK_T), offset=hold)
     fb.label(go)
+    # Match #112: hold manual Oppression during active base-kill muster/assault (PLAN_LEVEL >= 2 && PHASE >= 1)
+    # unless Solari is in emergency (sol < 300 && sol_net < 0), so backline rebellions don't pull the strike army.
+    camp_ok = _uid('opcm')
+    bks.plan_level_below(fb, b, cx, fac, 2, camp_ok)
+    c_bkl = _bk_target(fb, b, cx, fac, camp_ok)
+    c_be = bks.camp_base(fb, b, cx, fac, c_bkl, camp_ok)
+    c_phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(c_be))
+    fb.op('JNull', reg=c_phv, offset=camp_ok)
+    c_phi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=c_phi, src=c_phv)
+    fb.op('JSLt', a=c_phi, b=b.const('i32', 1), offset=camp_ok)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', OPP_CAMP_SOL_EMERG), offset=hold)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', 0), offset=hold)
+    fb.label(camp_ok)
     one = b.const('i32', 1)
     mp = b.call('ent.Faction.getResource', fac, b.const('i32', MP_RES))
     cpf = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP))

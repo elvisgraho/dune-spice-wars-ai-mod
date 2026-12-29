@@ -157,7 +157,20 @@ def kit_preparer(fb, b, cx, state, fac, bkl, no):
     fb.op('Mov', dst=best, src=f)
     fb.op('JAlways', offset=u)
     fb.label(u + 'd')
-    fb.op('JNotEq', a=best, b=fac, offset=no)
+    fb.op('JEq', a=best, b=fac, offset=u + 'ok')
+    # Coalition self-prep fallback (Match #113): when no war partner currently holds/prepares MDefenseSabotage
+    # (bt < 2), allow an actively assaulting member (PLAN_LEVEL >= 2, PHASE >= 1, ILandsraad >= 2) to also
+    # self-prep the kit so a stalling/Phase-0 designated preparer never locks coalition waves into full base armor.
+    fb.op('JSGte', a=bt, b=b.const('i32', 2), offset=no)
+    bks.plan_level_below(fb, b, cx, fac, 2, no)
+    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset=no)
+    kp_be = bks.camp_base(fb, b, cx, fac, bkl, no)
+    kp_phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(kp_be))
+    fb.op('JNull', reg=kp_phv, offset=no)
+    kp_phi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=kp_phi, src=kp_phv)
+    fb.op('JSLt', a=kp_phi, b=b.const('i32', 1), offset=no)
+    fb.label(u + 'ok')
 
 
 KIT_DUE_T = 90  # s: a kit gate post (map KIT_WANT) counts this long as 'the strike is due' (its pass runs every BC_T; as BC_KS_FRESH)

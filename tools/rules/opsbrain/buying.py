@@ -350,14 +350,15 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLt', a=kp_i, b=b.const('i32', 1), offset='bko_phd')
     fb.op('Bool', dst=k_ph1, value=True)
     fb.label('bko_phd')
-    # Phase-0 striking-range MDefenseSabotage save (`k_p0_ds`): when lvl2, PHASE == 0, ILandsraad >= 2, and either
-    # leader REAL_ETA <= DS_P0_SAVE_ETA (35d) or fresh own P >= DS_P0_SAVE_K (0.50) * D_SHARED, hold full
-    # MDefenseSabotage Intel reserve instead of capping at DS_P0_KEEP (150) so non-emergency ops don't drain Intel.
+    # Phase-0 MDefenseSabotage save (`k_p0_ds`): when lvl2, PHASE == 0, ILandsraad >= 2, and either
+    # Intel >= DS_KEEP_INT_MIN (250, Match #112), leader REAL_ETA <= 35d, or fresh P >= 0.50 * D_SHARED, hold full reserve.
     k_p0_ds = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=k_p0_ds, value=False)
     fb.op('JFalse', cond=lvl2, offset='p0ds_d')
     fb.op('JTrue', cond=k_ph1, offset='p0ds_d')
     fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='p0ds_d')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
+          b=b.const('f64', DS_KEEP_INT_MIN), offset='p0ds_y')
     p0_q = fb.reg(cx.t('f64'))
     p0_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(bkl_r))
     fb.op('JNull', reg=p0_v, offset='p0ds_p')
@@ -505,16 +506,9 @@ def build_ops_buy(cx, helpers, new_ids):
     # Supply Drop (and Cell Search: Solari only, vanilla's answer to an assassination against us)
     _keep_only_when(fb, b, cx, res, dids, 'Assassination',
                     ('Assassination', 'InfiltrationCells', 'MSupplyDrop', 'CellSearch') + BK_OPS, 'as')
-    # Defense Breaches reserve: the kit preparer (designate.kit_preparer) with Defense Breaches unlocked (Landsraad 2) and
-    # neither started nor held (the kit is wanted and missing) buys no other operation that leaves its Intel under the engine's
-    # quote of Defense Breaches — including during muster before `due` (when MDefenseSabotage is withheld from `res` so vanilla
-    # does not buy it early, yet KIT_KEEP / KIT_NEED still bank Intel so the preparer hits `kit_gate` ready to buy immediately).
-    # Killplan 590cda3d: the preparer sat at 39-260 Intel against the quote's 500 (+0.37/s) for the whole kit wait because
-    # 100 Intel operations (Gear Sabotage, Supply Drop, Sand Cloak ...) were bought as fast as it earned.
-    # Kept whatever the Intel: the kit itself (Administrative Burden, the other 500 Intel base-kill op, is held back like the
-    # rest), Supply Drop (the campaign's, slots.py rule 3 cancels a held op to buy it), Cell Search (the answer to a detected
-    # assassination: Solari only), Assassination (and InfiltrationCells while ASN_TARGET is active, matching cr_d / or_d),
-    # and Cease Fire while `due` is false.
+    # Defense Breaches reserve: hold the engine's MDefenseSabotage Intel/Solari quote (posting KIT_KEEP / KIT_NEED)
+    # while `kres` is true and MDefenseSabotage is neither started nor held. Kept regardless: MDefenseSabotage,
+    # Assassination, CellSearch, active-race InfiltrationCells, exempt MSupplyDrop/MGearSabotage, and pre-due MCeaseFire.
     kri = fb.reg(cx.t('f64'))  # the reserve: the quote's Intel (0: no reserve this pass)
     krs = fb.reg(cx.t('f64'))  # the quote's Solari (0: no Solari reserve this pass)
     fb.op('Mov', dst=kri, src=b.const('f64', 0))
