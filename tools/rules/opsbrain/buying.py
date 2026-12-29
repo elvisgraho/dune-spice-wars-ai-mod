@@ -713,7 +713,11 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSGte', a=k_int, b=kri, offset='kr_sdd')
     fb.op('JSGte', a=k_int, b=b.const('f64', DS_SD_INT_MAX), offset='kr_sdd')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, bkl_r), offset='kr_sdd')
-    mission_present(fb, b, cx, kmm, 'MGearSabotage', 'kr_sdd')
+    mission_present(fb, b, cx, kmm, 'MGearSabotage', 'kr_cd_chk')
+    fb.op('JAlways', offset='kr_gs_ip')
+    fb.label('kr_cd_chk')
+    mission_present(fb, b, cx, kmm, 'MCombatDrugs', 'kr_sdd')
+    fb.label('kr_gs_ip')
     k_gip = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_INTEL))
     fb.op('JSLte', a=k_gip, b=b.const('f64', 0), offset='kr_gs_y')
     k_gproj = fb.reg(cx.t('f64'))
@@ -788,7 +792,8 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0), offset='kr_d')
     fb.label('kr_nsd')
     fb.op('JFalse', cond=k_gsok, offset='kr_ngs')
-    fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MGearSabotage'))), b=b.const('i32', 0), offset='kr_d')
+    for gsid in ('MGearSabotage', 'MCombatDrugs'):
+        fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string(gsid))), b=b.const('i32', 0), offset='kr_d')
     fb.label('kr_ngs')
     # kit not on offer (pre-war, non-preparer, or Atreides under own_base_siege): Cease Fire (Atreides' defence of the
     # base, same 500 Intel) is not held back by the kit reserve; when MDefenseSabotage is on offer it is

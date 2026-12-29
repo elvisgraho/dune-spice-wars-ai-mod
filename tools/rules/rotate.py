@@ -63,6 +63,8 @@ ROT_LIFE0 = 'rotv'  # army -> its life when it left (rows `hp0`: health regained
 ROT_LONGRANGE_R = 80.0   # main-base gun range: units outranging > 80 take 0 base damage and never rotate
 ROT_FINISH_LIFE = 0.12   # base lifeRatio at or below which we fight to finish the base instead of rotating
 ROT_OUT_HP = 0.36        # critical unit lifeRatio: still rotate during Defense Breaches or nearby defender pursuit
+ROT_HARK_LOW_HP = 0.20   # Harkonnen low-HP peak-DPS units (H_Demo/H_Trooper/H_Elite): stay in at peak DPS
+ROT_HARK_KINDS = ('H_Demo', 'H_Trooper', 'H_Elite')
 ROT_BREACH_DUR = 90.0    # s: Defense Breaches (MDefenseSabotage) duration (OPS_DUR)
 ROT_HOME_MAX = 350.0     # max distance for a new walk to a safe structure
 
@@ -267,12 +269,17 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     mt, mp = _global_map(fb, b, cx, ROT_MOVED), _global_map(fb, b, cx, ROT_PHASE)
     r_life = _ratio(fb, b, ROT_LIFE)
     r_crit = _ratio(fb, b, ROT_OUT_HP)
+    r_hk = _ratio(fb, b, ROT_HARK_LOW_HP)
     zero = b.const('f64', 0)
     i, ej = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    dx, dy, wl, d, life = (fb.reg(cx.t('f64')) for _ in range(5))
+    dx, dy, wl, d, life, u_life, u_crit = (fb.reg(cx.t('f64')) for _ in range(7))
+    fb.op('Mov', dst=u_life, src=r_life)
+    fb.op('Mov', dst=u_crit, src=r_crit)
+    uk = fb.reg(cx.t('String'))
+    fb.op('Null', dst=uk)
     ae = fb.reg(cx.t('ent.Entity'))
     head, done, pur_h, no_pur = _uid('rtsh'), _uid('rtsd'), _uid('rtph'), _uid('rtpn')
-    elig_ok, br_ok = _uid('rtel'), _uid('rtbk')
+    elig_ok, br_ok, hk_hit, hk_done = _uid('rtel'), _uid('rtbk'), _uid('rthk'), _uid('rthd')
     a = _army_loop(fb, b, marr, mlen, i, head, done)
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=head)
     _dist2(fb, b, a, wx, wy, dx, dy)
@@ -283,10 +290,25 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     bks.wave_left(fb, b, cx, a, head, dst=wl)
     fb.op('JSLt', a=wl, b=gt, offset=head)
     fb.label(elig_ok)
+    # Skip units without safe regen (Unchained Cerberus, Sleepers, Cannon Fodder, temp summons) and units under
+    # active Combat Drugs (regen disabled, +30% damage burst window).
+    fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', a), offset=head)
+    _has_trait(fb, b, cx, a, 'TCombatDrugs_Armies', head)
+    fb.op('Mov', dst=u_life, src=r_life)
+    fb.op('Mov', dst=u_crit, src=r_crit)
+    fb.op('Mov', dst=uk, src=b.cast(fb.get(a, 'kind'), 'String'))
+    fb.op('JNull', reg=uk, offset=hk_done)
+    for hkid in ROT_HARK_KINDS:
+        fb.op('JEq', a=b.call('String.__compare', uk, fb.dyn(fb.string(hkid))), b=b.const('i32', 0), offset=hk_hit)
+    fb.op('JAlways', offset=hk_done)
+    fb.label(hk_hit)
+    fb.op('Mov', dst=u_life, src=r_hk)
+    fb.op('Mov', dst=u_crit, src=r_hk)
+    fb.label(hk_done)
     fb.op('Mov', dst=life, src=b.call('ent.Entity.get_lifeRatio', a))
-    fb.op('JSGte', a=life, b=r_life, offset=head)
+    fb.op('JSGte', a=life, b=u_life, offset=head)
     fb.op('JFalse', cond=breach, offset=br_ok)
-    fb.op('JSGt', a=life, b=r_crit, offset=head)
+    fb.op('JSGt', a=life, b=u_crit, offset=head)
     fb.label(br_ok)
     fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, be))
     fb.op('JSGt', a=d, b=b.const('f64', ROT_R), offset=head)
@@ -296,8 +318,8 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     fb.op('Mov', dst=ae, src=a)
     fb.op('JSGt', a=b.call('ent.Entity.get_attackRange', ae), b=b.const('f64', ROT_LONGRANGE_R), offset=head)
     # Never rotate under active defender pursuit (visible at-war enemy army within FLEE_R = 80), unless critically
-    # wounded (<= ROT_OUT_HP) where the base gun is about to kill the unit.
-    fb.op('JSLte', a=life, b=r_crit, offset=no_pur)
+    # wounded (<= u_crit) where the base gun is about to kill the unit.
+    fb.op('JSLte', a=life, b=u_crit, offset=no_pur)
     fb.op('JNull', reg=all_armies, offset=no_pur)
     ex = _army_loop(fb, b, all_armies, b.field(all_armies, 'length'), ej, pur_h, no_pur)
     fb.op('JNotNull', reg=b.field(ex, 'harvestComponent'), offset=pur_h)

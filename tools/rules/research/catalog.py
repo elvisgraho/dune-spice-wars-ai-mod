@@ -80,6 +80,7 @@ KEYS = (
     Key('unlock', INTEL_AGENCY),                            # 39 K_INTEL_AGENCY (Main_IntelAgency: SpyingLogistic / HereticalComputing)
     Key('effect', EXTRA_CELL),                              # 40 K_ASN_CELL (+1 max InfiltrationCell: NegotiationTactics / Ecaz InfluentialPlots)
     Key('unit_auth', ASN_UNIT),                             # 41 K_ASN_UNIT (Assassin auth: SpyingLogistic / Vernius PhysicalWiring)
+    Key('dev', 'MartialEconomy', 'Harkonnen'),              # 42 K_HARK_MARTIAL (unlocks OppressionHeadquarter + 1 Militia slot)
 )
 
 # ---- named key index constants
@@ -126,6 +127,7 @@ K_GRIDEX = 38
 K_INTEL_AGENCY = 39
 K_ASN_CELL = 40
 K_ASN_UNIT = 41
+K_HARK_MARTIAL = 42
 
 # ---- owners & shared compatibility tables
 
@@ -147,7 +149,7 @@ FACTION_OPPORTUNITY_KEYS = {
     'Corrino': (K_CORR_TAX, K_CORR_RES, K_CORR_ADMIN, K_CORR_DIP, K_CORR_SPY, K_CORR_GND, K_MONUMENT),
     'Ecaz': (K_ECAZ_ART, K_CP5),
     'Fremen': (K_FREM_FAITH, K_FREM_HEG),
-    'Harkonnen': (K_HARK_BUTCH, K_HARK_FEAR, K_HARK_SYM),
+    'Harkonnen': (K_HARK_BUTCH, K_HARK_FEAR, K_HARK_SYM, K_HARK_MARTIAL),
     'Smugglers': (K_SMUG_LOOT, K_SMUG_BOSS, K_SMUG_AEGIS),
     'Vernius': (K_VERN_SEQ, K_VERN_EXCH, K_VERN_WBAT),
 }

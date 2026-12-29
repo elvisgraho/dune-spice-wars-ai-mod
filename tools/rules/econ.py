@@ -49,6 +49,7 @@ FACTION_BUILD = ('Main_Bazaar', 'Main_Temple', 'Main_CouncilChamber', 'Main_Inte
                  'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks', 'Main_ChoamBranch',
                  'Main_IntelAgency', 'Main_Monument', 'InvestmentOffice', 'SpiceSilos')
 FACTION_W, SILO_W, MAINT_W = 15, 25, 28  # boosts: generic faction, SpiceSilos (own/adj Spice), MaintenanceCenter (cluster)
+OO_MIN_MP_NET, OO_MIN_WAT_NET = 10.0, 8.0  # Office of Order (6 MP/d, 2 Wat/d upkeep) net floors before boost
 MAIN_CHOAM_BOOST = 65                    # extra Main_ChoamBranch boost in econ-score (beats fillers once GridexPlane unlocks)
 MB_CORE_KINDS = ('Main_Command', 'Main_FusionPlant', 'Main_AdministrativeHall', 'Main_HarvesterWorks', 'SpacingGuildBranch')
 MB_LOW_FILLERS = ('Main_Fortifications', 'Main_RecruitCenter', 'Main_MasonGuild',
@@ -793,10 +794,13 @@ def build_econ_score(cx, helpers, new_ids):
     fb.label('fac')
     fb.op('JNull', reg=up, offset='end')
     fb.op('JFalse', cond=_can_add(fb, b, cx, up, ks), offset='end')  # full (a demolition) or not possible: vanilla's
-    # Office of Order: +2*FACTION_W on Spice/special villages; +FACTION_W elsewhere when net Solari > 0.
+    # Office of Order (6 MP/d, 10 Sol/d, 2 Wat/d upkeep): require mp_net >= 10 & wat_net >= 8;
+    # +2*FACTION_W on Spice/special villages; +FACTION_W elsewhere when net Solari > 0.
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('OppressionHeadquarter'))), b=b.const('i32', 0),
           offset='fbmb')
     fb.op('JNull', reg=wz, offset='end')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', DEN_RES_MP)), b=b.const('f64', OO_MIN_MP_NET), offset='end')
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_WATER)), b=b.const('f64', OO_MIN_WAT_NET), offset='end')
     fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', wz), offset='ofbig')
     oaw = fb.get(wz, 'inf', 'props', 'aiWeight')
     fb.op('JNull', reg=oaw, offset='ofsol')

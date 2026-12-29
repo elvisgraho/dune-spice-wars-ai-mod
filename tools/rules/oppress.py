@@ -32,6 +32,9 @@ from rules.army import _one_site, MP_RES
 OPP_MP = 40            # Manpower stock at which Harkonnen oppresses (cost 20 + 20 kept for a reinforcement)
 OPP_MP_REBUILD = 75.0  # higher Manpower floor when free CP >= OPP_REBUILD_CPF (preserve MP for army rebuild)
 OPP_REBUILD_CPF = 12   # free CP at/above which army is severely depleted and needs MP to rebuild
+OPP_SOL_SLUMP = 50.0   # net Solari/day below which Oppression production value scales by OPP_SLUMP_MULT
+OPP_SLUMP_MP = 60.0    # minimum Manpower stock for Solari-slump Oppression valuation boost
+OPP_SLUMP_MULT = 1.5   # multiplier on P * OPP_NET during Solari slump (when MP >= 60 and free CP < 12)
 OPP_LOG_T = 60         # s: `oppgate` log throttle per faction
 OPP_RECHECK_T = 30  # s (one game day): scoring again after a pass that found no village worth a cast
 CHECK = 'logic.ai.AIController.checkOppression'
@@ -228,6 +231,15 @@ def build_oppress(cx, helpers, new_ids):
     fb.label(nocap)
     mvt = fb.reg(cx.t('f64'))  # one Manpower's price now
     fb.op('Mul', dst=mvt, a=mv, b=b.const('f64', int(OPP_MP_TV)))
+    # Solari-slump boost: when net Solari < 50, MP >= 60, and army is healthy (free CP < 12), scale P * OPP_NET by 1.5x
+    eff_net = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=eff_net, src=_ratio(fb, b, OPP_NET))
+    noslump = _uid('opsl')
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)), b=b.const('f64', OPP_SOL_SLUMP), offset=noslump)
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', MP_RES)), b=b.const('f64', OPP_SLUMP_MP), offset=noslump)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_CP)), b=b.const('f64', OPP_REBUILD_CPF), offset=noslump)
+    fb.op('Mul', dst=eff_net, a=eff_net, b=_ratio(fb, b, OPP_SLUMP_MULT))
+    fb.label(noslump)
     # the candidate with the highest net (the map holds P - MinimumScore; Office of Order villages oppress for free)
     best_p = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=best_p, src=b.const('f64', 0))
@@ -264,7 +276,7 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('Mul', dst=nt, a=mpq, b=mvt)
     fb.op('Sub', dst=nt, a=bonus, b=nt)
     pn = fb.reg(cx.t('f64'))
-    fb.op('Mul', dst=pn, a=p, b=_ratio(fb, b, OPP_NET))
+    fb.op('Mul', dst=pn, a=p, b=eff_net)
     fb.op('Add', dst=nt, a=nt, b=pn)
     fb.op('JSLte', a=nt, b=best_n, offset=head)
     fb.op('Mov', dst=best_n, src=nt)

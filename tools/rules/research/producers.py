@@ -31,7 +31,7 @@ from rules.research.catalog import (
     K_ANNEX_ALL, K_ANNEX_COST, K_ASN_CELL, K_ASN_UNIT, K_ATR_BEAUTY, K_ATR_CULT, K_ATR_MERC,
     K_AUTH_PROP, K_CHOAM_SUP, K_CMD_POST, K_CP5, K_ECAZ_ART, K_EQUIP_SLOT,
     K_CORR_ADMIN, K_CORR_DIP, K_CORR_GND, K_CORR_RES, K_CORR_SPY, K_CORR_TAX,
-    K_FREM_FAITH, K_FREM_HEG, K_FUSION, K_GRIDEX, K_HARK_BUTCH, K_HARK_FEAR, K_HARK_SYM,
+    K_FREM_FAITH, K_FREM_HEG, K_FUSION, K_GRIDEX, K_HARK_BUTCH, K_HARK_FEAR, K_HARK_MARTIAL, K_HARK_SYM,
     K_HIGH_CMD, K_INTEL_AGENCY, K_KNOW, K_MOD_PARTS, K_MONUMENT, K_SIEGE, K_SMUG_AEGIS, K_SMUG_BOSS,
     K_SMUG_LOOT, K_VERN_EXCH, K_VERN_SEQ, K_VERN_WBAT, K_WORKSHOP,
     candidates, effect_gain, factions,
@@ -192,7 +192,7 @@ _AUTH_CAP_PRIO = float(max(RR_P_CAP2, RR_P_AUTH))
 _BASE_FLOATS = (
     0.0, 1.0, 2.0, 3.0, 4.0, 15.0, 20.0, 22.0, 25.0, 28.0, 30.0, 32.0, 34.0, 35.0,
     36.0, 38.0, 40.0, 41.0, 41.5, 42.0, 42.5, 43.0, 43.5, 44.0, 44.5, 45.0, 45.5,
-    46.0, 47.0, 48.0, 50.0, 51.0, 52.0, 54.0, 55.0, 56.0, 58.0, 60.0, 65.0, 80.0, 95.0,
+    46.0, 46.5, 47.0, 48.0, 50.0, 51.0, 52.0, 54.0, 55.0, 56.0, 58.0, 60.0, 65.0, 80.0, 95.0,
     float(DAY), float(ETA_MAX), float(RR_P_PASSIVE), float(RR_P_CHOAM),
     float(RR_P_CAP), float(RR_P_CAP2), float(RR_P_CAP_CAPPED), float(RR_P_FUEL_EARLY),
     float(RR_P_AUTH), float(RR_P_CAMPAIGN), float(RR_P_CAMPAIGN_URG),
@@ -1018,8 +1018,8 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
             fb.label(n_fa2)
 
         elif name == 'Harkonnen':
-            # SymbolsOfAuthority ONLY when passive_live holds (special village); else Arrakis Butchers
-            n_sym, n_bt = _uid('rhs'), _uid('rhb')
+            # SymbolsOfAuthority ONLY when passive_live holds (special village); else Arrakis Butchers / Martial Economy
+            n_sym, n_bt, n_mt = _uid('rhs'), _uid('rhb'), _uid('rhm')
             fb.op('JFalse', cond=pass_live, offset=n_sym)
             fb.op('JSLt', a=snap.structs, b=i5, offset=n_sym)
             _try_opp_slot1(fb, b, cx, res, s, name, K_HARK_SYM, lit(44.5), lit(_WORKSHOP_DAYS), lit(46.0), lit(EV_GROW_OPP), n_sym, grow_done)
@@ -1027,6 +1027,9 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
             fb.op('JSLt', a=snap.cp_used, b=s.f(20.0), offset=n_bt)
             _try_opp_slot1(fb, b, cx, res, s, name, K_HARK_BUTCH, lit(43.5), lit(1.0), lit(40.0), lit(EV_GROW_OPP), n_bt, grow_done)
             fb.label(n_bt)
+            fb.op('JSLt', a=snap.structs, b=i5, offset=n_mt)
+            _try_opp_slot1(fb, b, cx, res, s, name, K_HARK_MARTIAL, lit(46.5), lit(2.0), lit(42.0), lit(EV_GROW_OPP), n_mt, grow_done)
+            fb.label(n_mt)
 
         elif name == 'Atreides':
             # Local Community (AtreidesMerchants) when Plascrete is tight; Air Network (UnderstandTheBeauty) at 6+ structs
