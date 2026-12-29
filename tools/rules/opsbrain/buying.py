@@ -140,6 +140,34 @@ BK_SAVE_OPS = ('MInterdictionZone', 'MEMPBomb')  # high-value base-kill / combat
 OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage') + BK_SAVE_OPS
 
 
+def _keep_only_when(fb, b, cx, res, dids, target, keep_ids, tag):
+    """When `target` is in `res`, remove every candidate whose id is not in `keep_ids` (logging drops to `dids`)."""
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(tag + '_f')
+    fb.op('JSGte', a=k, b=b.field(res, 'length'), offset=tag + '_e')
+    el = b.call('hl.types.ArrayObj.getDyn', res, k)
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=el, offset=tag + '_f')
+    eid = b.cast(fb.get(el, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=eid, offset=tag + '_f')
+    fb.op('JNotEq', a=b.call('String.__compare', eid, fb.dyn(fb.string(target))), b=b.const('i32', 0), offset=tag + '_f')
+    fb.op('Mov', dst=k, src=b.field(res, 'length'))
+    b.loop_head(tag + '_d')
+    fb.op('JSLte', a=k, b=b.const('i32', 0), offset=tag + '_e')
+    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
+    el = b.call('hl.types.ArrayObj.getDyn', res, k)
+    fb.op('JNull', reg=el, offset=tag + '_d')
+    eid = b.cast(fb.get(el, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=eid, offset=tag + '_d')
+    for kid in keep_ids:
+        fb.op('JEq', a=b.call('String.__compare', eid, fb.dyn(fb.string(kid))), b=b.const('i32', 0), offset=tag + '_d')
+    b.call('hl.types.ArrayObj.splice', res, k, b.const('i32', 1))
+    b.call('hl.types.ArrayObj.push', dids, fb.dyn(eid))
+    fb.op('JAlways', offset=tag + '_d')
+    fb.label(tag + '_e')
+
+
 def build_ops_buy(cx, helpers, new_ids):
     """opsbuy: checkMissions' getAllPossibleMissions call -> wrapper (candidates = wants + OPS_VANILLA); and the
     rank scores, applied by build_ops_scores on the spyingMissions result."""
@@ -475,32 +503,8 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('asg_end')
     # save for Assassination (user): while it is buyable (500 Intel + 1000 Solari), nothing else is bought except a
     # Supply Drop (and Cell Search: Solari only, vanilla's answer to an assassination against us)
-    k2 = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=k2, src=b.const('i32', 0))
-    b.loop_head('as_f')
-    fb.op('JSGte', a=k2, b=b.field(res, 'length'), offset='as_end')
-    ela = b.call('hl.types.ArrayObj.getDyn', res, k2)
-    fb.op('Incr', dst=k2)
-    fb.op('JNull', reg=ela, offset='as_f')
-    ida = b.cast(fb.get(ela, 'inf', 'id'), 'String')
-    fb.op('JNull', reg=ida, offset='as_f')
-    fb.op('JNotEq', a=b.call('String.__compare', ida, fb.dyn(fb.string('Assassination'))), b=b.const('i32', 0),
-          offset='as_f')
-    fb.op('Mov', dst=k2, src=b.field(res, 'length'))
-    b.loop_head('as_d')  # backwards: removal shifts the tail
-    fb.op('JSLte', a=k2, b=b.const('i32', 0), offset='as_end')
-    fb.op('Sub', dst=k2, a=k2, b=b.const('i32', 1))
-    elb = b.call('hl.types.ArrayObj.getDyn', res, k2)
-    fb.op('JNull', reg=elb, offset='as_d')
-    idb = b.cast(fb.get(elb, 'inf', 'id'), 'String')
-    fb.op('JNull', reg=idb, offset='as_d')
-    for keepid in ('Assassination', 'InfiltrationCells', 'MSupplyDrop', 'CellSearch') + BK_OPS:  # base-kill ops: only offered in a plan
-        fb.op('JEq', a=b.call('String.__compare', idb, fb.dyn(fb.string(keepid))), b=b.const('i32', 0),
-              offset='as_d')
-    b.call('hl.types.ArrayObj.splice', res, k2, b.const('i32', 1))
-    b.call('hl.types.ArrayObj.push', dids, fb.dyn(idb))
-    fb.op('JAlways', offset='as_d')
-    fb.label('as_end')
+    _keep_only_when(fb, b, cx, res, dids, 'Assassination',
+                    ('Assassination', 'InfiltrationCells', 'MSupplyDrop', 'CellSearch') + BK_OPS, 'as')
     # Defense Breaches reserve: the kit preparer (designate.kit_preparer) with Defense Breaches unlocked (Landsraad 2) and
     # neither started nor held (the kit is wanted and missing) buys no other operation that leaves its Intel under the engine's
     # quote of Defense Breaches — including during muster before `due` (when MDefenseSabotage is withheld from `res` so vanilla
@@ -1189,6 +1193,15 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(aur_id))
     fb.op('JAlways', offset='aur_d')
     fb.label('aur_end')
+    # Prioritize MSupplyDrop over non-critical ops when (lvl2 or k_ph1), 0 MSupplyDrop held/started, and it is in `res`.
+    fb.op('JTrue', cond=lvl2, offset='sdp_c')
+    fb.op('JFalse', cond=k_ph1, offset='sdp_e')
+    fb.label('sdp_c')
+    sdm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=sdm, offset='sdp_e')
+    mission_present(fb, b, cx, sdm, 'MSupplyDrop', 'sdp_e')
+    _keep_only_when(fb, b, cx, res, dids, 'MSupplyDrop',
+                    ('MSupplyDrop', 'MDefenseSabotage', 'CellSearch', 'InfiltrationCells', 'Assassination'), 'sdp')
     # `opbuy` (OPB_LOG per faction): the candidates vanilla may buy from now
     # The row is read at the first call after its timer, where vanilla has bought what was affordable one call earlier, so a
     # periodic row alone showed `cand` [] all match (20261218-164535, 236 rows). It is also written when the offer changed (the

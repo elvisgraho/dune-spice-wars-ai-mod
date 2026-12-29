@@ -19,6 +19,7 @@ BC_GO_URG_CP_MIN = 55.0  # min CP cap for urgent CP-capped viability floor relax
 BC_GO_URG_CP_UTIL = 0.85 # min CP utilization ratio for urgent CP-capped viability floor relaxation (matches phase.py BC_SOLO_CP_UTIL)
 BC_GO_URG_DMG_HP = 0.75  # target base lifeRatio < this qualifies for urgent viability floor relaxation without Pm >= 1.15 * Da
 BC_POT_MIN_D = 0.55      # relaxed Phase 0->1 muster-entry floor on D_eff when Pm >= 1.25 * Da and Pm >= BC_POT_HARD_MIN
+BC_POT_URG_MIN_D = 0.35  # relaxed Phase 0->1 muster-entry floor on D_eff under urgent finish when CP-capped or base damaged
 BC_POT_BEAT_K = 1.25     # min Pm / Da ratio required to relax pot_bar floor from BC_GO_MIN_D -> BC_POT_MIN_D
 BC_POT_HARD_MIN = 520000.0  # min Pm floor (matches go.py BC_SOLO_HARD_MIN) for Phase 0->1 pot_bar floor relaxation
 BC_KITFIT_MIN_D = 0.85   # hard minimum total combat viability floor on D_eff for kitfit bypass without MDefenseSabotage
@@ -459,8 +460,10 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     """Apply and return the same power floor for mustering, launching and re-arming."""
     u = _uid('pvb')
     floor, army = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    uok = fb.reg(cx.t('bool'))
     zero = b.const('f64', 0)
     fb.op('Mov', dst=floor, src=zero)
+    fb.op('Bool', dst=uok, value=False)
     fb.op('JSLte', a=deff, b=zero, offset=u + 'd')
     fb.op('Mul', dst=floor, a=deff, b=b.const('f64', BC_GO_MIN_D))
     fb.op('JEq', a=routes, b=b.const('i32', 0), offset=u + 'ap')
@@ -474,7 +477,6 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     # allow `BC_GO_URG_MIN_D * D_eff` (0.50) whenever `pmo >= 0.50 * D_eff` so CP-capped campaigns don't lock in Phase 0.
     fb.op('JSLte', a=pmo, b=zero, offset=u + 'ap')
     fb.op('JFalse', cond=urg, offset=u + 'ug_a')
-    uok = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=uok, fun=_get_urg_viab_ok(cx),
           arg0=b.field(b.field(0, 'controller'), 'owner'), arg1=leader)
     fb.op('JFalse', cond=uok, offset=u + 'ug_a')
@@ -492,11 +494,18 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     fb.op('JSGte', a=floor, b=army, offset=u + 'ap')
     fb.op('Mov', dst=floor, src=army)
     fb.label(u + 'ap')
-    # Phase 0->1 muster entry (`pot_bar` ONLY; `kill_bar` keeps full `floor` / 0.70 * D_eff): when reachable
-    # power already clears BC_POT_HARD_MIN (520k) and beats defenders (`Pm >= 1.25 * Da`), relax `pot_bar` floor
-    # down to `max(0.55 * D_eff, 1.25 * Da, 520k)` so muster & Phase-1 KIT_WANT activate for MDefenseSabotage.
+    # Phase 0->1 muster entry (`pot_bar` ONLY; `kill_bar` keeps full `floor` / 0.70 * D_eff):
+    # - Urgent + CP-capped/damaged base (`uok`): relax `pfloor` to `BC_POT_URG_MIN_D * D_eff` (0.35; `pot_bar` already
+    #   carries `BC_SOLO_HARD_MIN * BC_SOLO_URG_MIN_K * bsc` from phase.py) so muster & MDefenseSabotage prep don't stall in Phase 0.
+    # - Otherwise, when `pmo >= BC_POT_HARD_MIN` (520k) and `Pm >= 1.25 * Da`, relax `pfloor` to `max(0.55 * D_eff, 1.25 * Da, 520k)`.
     pfloor = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pfloor, src=floor)
+    fb.op('JFalse', cond=uok, offset=u + 'pn')
+    fb.op('Mul', dst=pfloor, a=deff, b=b.const('f64', BC_POT_URG_MIN_D))
+    fb.op('JSLt', a=pfloor, b=floor, offset=u + 'pf')
+    fb.op('Mov', dst=pfloor, src=floor)
+    fb.op('JAlways', offset=u + 'pf')
+    fb.label(u + 'pn')
     f_pmin = b.const('f64', BC_POT_HARD_MIN)
     fb.op('JSLt', a=pmo, b=f_pmin, offset=u + 'pf')
     fb.op('Sub', dst=army, a=dd, b=dg)
