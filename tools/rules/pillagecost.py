@@ -33,10 +33,10 @@ PILL_OTHER_D = 20        # days: horizon for non-pick neutral candidates (matche
 SPEC_FIRST_NEU_M = 2.2   # post-cost multiplier for neutral Special Regions when fac owns 0 Special Regions (CraftsWorkshop unlock)
 SPEC_FIRST_EN_M = 1.5    # ... for enemy Special Regions when fac owns 0 Special Regions
 SPEC_FIRST_ADD = 60.0    # cost-scaled flat bonus (+60 * cmin/c) on neutral Special Regions when fac owns 0 Special Regions
-SPEC_HEG_MID = 18000.0   # Hegemony threshold for mid-game Special Region Hegemony-efficiency boost (1,800 vs 800 = 2.25x)
+SPEC_HEG_MID = 6000.0    # Hegemony threshold for mid-game Special Region Hegemony-efficiency boost (1,800 vs 800 = 2.25x)
 SPEC_HEG_LATE = 24000.0  # Hegemony threshold for late-game Special Region Hegemony-efficiency boost (winning race)
-SPEC_HEG_MID_NEU_M = 2.5   # post-cost multiplier for neutral Special Regions at heg >= 18,000
-SPEC_HEG_MID_EN_M = 1.75   # ... for enemy Special Regions at heg >= 18,000
+SPEC_HEG_MID_NEU_M = 2.5   # post-cost multiplier for neutral Special Regions at heg >= 6,000
+SPEC_HEG_MID_EN_M = 1.75   # ... for enemy Special Regions at heg >= 6,000
 SPEC_HEG_LATE_NEU_M = 3.5  # post-cost multiplier for neutral Special Regions at heg >= 24,000
 SPEC_HEG_LATE_EN_M = 2.25  # ... for enemy Special Regions at heg >= 24,000
 

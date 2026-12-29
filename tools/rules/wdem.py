@@ -25,9 +25,11 @@ WDEM_RES_T = 180          # s: slot reservation window after wdem so fillers can
 WDEM_COOLDOWN = 150       # s: faction-wide cooldown between water-crisis demolitions (prevents cascading demos)
 WATER_PRIO = 4            # aiPrio for DewCollector/WindTrap affordability check (matches Spice Refinery prio 4)
 WDEM_PHASE1_EXEMPT = ('Refinery', 'MissileBattery', 'WaterExtractor', 'Airfield')  # urgent kinds never blocked by wdemr
-WDEM_FILLERS = ('MonitoringStation', 'Marketplace', 'PlascreteFactory', 'DataCenter', 'RecruitmentOffice',
-                'CraftsWorkshop')  # lowest-priority victims for wdem (never InvestmentOffice/Refinery/SpiceSilos/Airfield/MissileBattery/DewCollector/SpacingGuildBranch/ResearchHub; protects Special CraftsWorkshop & quirk PlascreteFactory)
+WDEM_FILLERS = ('MonitoringStation', 'Marketplace', 'PlascreteFactory', 'RecruitmentOffice',
+                'CraftsWorkshop', 'DataCenter')  # lowest-priority victims for wdem (never InvestmentOffice/Refinery/SpiceSilos/Airfield/MissileBattery/DewCollector/SpacingGuildBranch/ResearchHub; protects Special CraftsWorkshop, quirk PlascreteFactory & low-Intel DataCenter)
 WDEM_PC_QUIRK_FCT = 2.0   # min getUpgradeFactor protecting Minerals/R_MountIdaho PlascreteFactory from wdem
+WDEM_DC_INTEL_NET = 15.0  # protect DataCenter from wdem when net Intel/day < this
+WDEM_DC_INTEL_MIN = 500.0 # ... or Intel stock < this
 
 
 def _skip_fresh_res(fb, b, cx, ent_reg, t, skip_lbl):
@@ -431,9 +433,17 @@ def get_wdem_helper(cx, helpers, new_ids):
     fb.op('JSGt', a=b.field(miss, 'length'), b=zi, offset='done')
     fb.label('afok')
 
-    # Find lowest-priority WDEM_FILLERS victim on `s` (skip Special CraftsWorkshop & quirk PlascreteFactory)
+    # Find lowest-priority WDEM_FILLERS victim on `s` (skip Special CraftsWorkshop, quirk PlascreteFactory & low-Intel DataCenter)
     s_spec = _is_special_zone(fb, b, cx, sz)
     s_pcp = _is_pc_protected(fb, b, cx, s, up)
+    dc_prot = fb.reg(b_t)
+    fb.op('Bool', dst=dc_prot, value=True)
+    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_INTEL)),
+          b=b.const('f64', WDEM_DC_INTEL_NET), offset='dcp_d')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
+          b=b.const('f64', WDEM_DC_INTEL_MIN), offset='dcp_d')
+    fb.op('Bool', dst=dc_prot, value=False)
+    fb.label('dcp_d')
     gk = cx.fn('logic.Upgrades.getKind')
     gkn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gk.type.value].definition.args][2:]]
     for r_ in gkn:
@@ -450,6 +460,8 @@ def get_wdem_helper(cx, helpers, new_ids):
             fb.op('JTrue', cond=s_spec, offset=nx_f)
         elif fk_nm == 'PlascreteFactory':
             fb.op('JTrue', cond=s_pcp, offset=nx_f)
+        elif fk_nm == 'DataCenter':
+            fb.op('JTrue', cond=dc_prot, offset=nx_f)
         fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, fb.string(fk_nm)] + gkn)
         fb.op('JNull', reg=ku, offset=nx_f)
         fb.op('SafeCast', dst=vuid, src=fb.get(ku, 'uid'))
@@ -554,6 +566,8 @@ def get_wdem_helper(cx, helpers, new_ids):
             fb.op('JTrue', cond=st_spec, offset=nx_f2)
         elif fk_nm2 == 'PlascreteFactory':
             fb.op('JTrue', cond=st_pcp, offset=nx_f2)
+        elif fk_nm2 == 'DataCenter':
+            fb.op('JTrue', cond=dc_prot, offset=nx_f2)
         fb.op('CallN', dst=ku, fun=gk.findex.value, args=[stup, fb.string(fk_nm2)] + gkn)
         fb.op('JNotNull', reg=ku, offset='done')
         fb.label(nx_f2)

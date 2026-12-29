@@ -48,7 +48,7 @@ from rules.councilobj import inf_reserve
 from rules import reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (KIT_NEED, ROUTE_CHOAM, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT,
-                           V_RESP, V_TGT, SOON, SOON_D, LATE_HEG, LATE_KEEP, denial_need, plan_did)
+                           V_RESP, V_TGT, SOON, SOON_D, LATE_HEG, LATE_KEEP, denial_need, plan_did, plan_level_below)
 from rules.dipobs import LEAD_RESP, SOON_FEED_D
 from rules.reputation import build_border_staged, build_real_war_ally
 from rules.trade import (C_BAD, C_BUSY, C_DRAFT, C_ITEMS, C_NODRAFT, C_TRADABLE, C_UNLOCK, C_WEIGHT, GIVES, KEEPS, _accept, _add,
@@ -64,6 +64,7 @@ PC_SELL_KEEP = 450.0  # Plascrete stock retained when liquidating surplus (pc - 
 PC_SELL_PROD = 35.0   # minimum net Plascrete production/day required to liquidate surplus
 SELL_MIN_W = 300.0    # minimum deal receive-weight for non-Influence/non-kit goods deals (= 150 Solari-eq)
 SELL_INF_HEAD = 70.0  # Influence headroom above inf_reserve required to liquidate surplus resources
+TG_INF_WAR_FLOOR = 100.0  # Influence floor in _pick_give during active war or PLAN_LEVEL >= 1 (truce reserve)
 LEAD_HEG_BAN = 10000.0  # #1 Hegemony rival threshold (>= 10k & ahead of us) blocked in goods pass
 LEAD_CHOAM_BAN = 0.20   # #1 CHOAM rival share threshold (>= 20% & ahead of us) blocked in goods pass
 CH_TRADE_THREAT_SH = 0.30  # rival CHOAM share ratio (>= 30% with live ROUTE_CHOAM) scaling Solari asks
@@ -126,12 +127,40 @@ def _pick_give(fb, b, cx, fac, give, ex, needw, rsv, sres, gnm, gq):
             fb.op('JNull', reg=e, offset=sk)
             fb.op('JEq', a=b.call('String.__compare', e, fb.string(res_)), b=b.const('i32', 0), offset=nx)
             fb.label(sk)
-        extra = rsv if res_ == 'Influence' else (kx if res_ == 'Intel' else zero)
-        if res_ in ('Solari', 'Plascrete'):   # what a waiting building pick holds (rules/reserve.py) is not a give
+        if res_ == 'Influence':
+            extra = _f(fb, cx)
+            fb.op('Mov', dst=extra, src=rsv)
+            u_war, u_flr, u_dn, u_lp = _uid('pgw'), _uid('pgf'), _uid('pgd'), _uid('pgl')
+            plan_level_below(fb, b, cx, fac, 1, u_war)
+            fb.op('JAlways', offset=u_flr)
+            fb.label(u_war)
+            st_ = _state(fb, b, cx)
+            wfs = b.cast(fb.get(st_, 'factions', 'array'), 'hl.types.ArrayObj')
+            fb.op('JNull', reg=wfs, offset=u_dn)
+            wi, wx = _i(fb, cx), fb.reg(cx.t('ent.Faction'))
+            fb.op('Mov', dst=wi, src=b.const('i32', 0))
+            b.loop_head(u_lp)
+            fb.op('JSGte', a=wi, b=b.field(wfs, 'length'), offset=u_dn)
+            fb.op('Mov', dst=wx, src=b.cast(b.call('hl.types.ArrayObj.getDyn', wfs, wi), 'ent.Faction'))
+            fb.op('Incr', dst=wi)
+            fb.op('JNull', reg=wx, offset=u_lp)
+            fb.op('JEq', a=wx, b=fac, offset=u_lp)
+            fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', wx), offset=u_lp)
+            fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st_, fac, wx), offset=u_flr)
+            fb.op('JAlways', offset=u_lp)
+            fb.label(u_flr)
+            fb.op('JSGte', a=extra, b=b.const('f64', TG_INF_WAR_FLOOR), offset=u_dn)
+            fb.op('Mov', dst=extra, src=b.const('f64', TG_INF_WAR_FLOOR))
+            fb.label(u_dn)
+        elif res_ == 'Intel':
+            extra = kx
+        elif res_ in ('Solari', 'Plascrete'):   # what a waiting building pick holds (rules/reserve.py) is not a give
             extra = _f(fb, cx)
             reserve.held(fb, b, cx, fac, res_, extra)
             if res_ == 'Solari':              # vanilla ResourceManager reservations (e.g. DeployMainBase sres=3000) are not a give
                 fb.op('Add', dst=extra, a=extra, b=sres)
+        else:
+            extra = zero
         fb.op('CallN', dst=gu, fun=give, args=[fac, b.const('i32', TR_RES[res_]), b.const('f64', TR_WEIGHT[res_]),
                                                b.const('f64', KEEPS[res_]), extra, needw])
         fb.op('JSLt', a=gu, b=zero, offset=nx)

@@ -94,10 +94,10 @@ Numbers, expendable troopers; gunner splash triggers the troopers' berserk; gunn
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Trooper | 45 | 30 | 30 | 40 |
-| Gunner | 35 | 30 | 50 | 35 |
+| Gunner | 35 | 30 | 25 | 35 |
 | Cerberus | 20 | 10 | 0 | 0 |
 | Combat Probe | 0 | 0 | 0 | 0 |
-| Executioner | 0 | 30 | 15 | 25 |
+| Executioner | 0 | 30 | 40 | 25 |
 | Harpy | 0 | 0 | 0 | 0 |
 | Overlord | 0 | 0 | 5 | 0 |
 
@@ -108,10 +108,10 @@ probes are 100-health fodder in AI hands: 43 of 70 Harkonnen deaths at 30 / 10, 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Trooper | 35 | 20 | 30 | 35 |
-| Gunner | 20 | 25 | 50 | 30 |
+| Gunner | 20 | 25 | 25 | 30 |
 | Cerberus | 15 | 20 | 0 | 10 |
 | Combat Probe | 15 | 5 | 0 | 0 |
-| Executioner | 0 | 25 | 15 | 25 |
+| Executioner | 0 | 25 | 40 | 25 |
 | Harpy | 0 | 0 | 0 | 0 |
 | Overlord | 0 | 0 | 5 | 0 |
 
@@ -121,10 +121,10 @@ W theorycraft: Harpies (AoE, armor break vs bases) + an Overlord (tanks base mis
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Trooper | 45 | 25 | 25 | 35 |
-| Gunner | 35 | 20 | 45 | 30 |
+| Gunner | 35 | 20 | 20 | 30 |
 | Cerberus | 20 | 5 | 0 | 0 |
 | Combat Probe | 0 | 0 | 0 | 0 |
-| Executioner | 0 | 25 | 15 | 25 |
+| Executioner | 0 | 25 | 40 | 25 |
 | Harpy | 0 | 20 | 5 | 10 |
 | Overlord | 0 | 5 | 10 | 0 |
 

@@ -22,6 +22,7 @@ BC_POT_MIN_D = 0.55      # relaxed Phase 0->1 muster-entry floor on D_eff when P
 BC_POT_URG_MIN_D = 0.35  # relaxed Phase 0->1 muster-entry floor on D_eff under urgent finish when CP-capped or base damaged
 BC_POT_BEAT_K = 1.25     # min Pm / Da ratio required to relax pot_bar floor from BC_GO_MIN_D -> BC_POT_MIN_D
 BC_POT_HARD_MIN = 520000.0  # min Pm floor (matches go.py BC_SOLO_HARD_MIN) for Phase 0->1 pot_bar floor relaxation
+BC_POT_CAP_K = 0.75      # CP-capped / damaged-base relaxation on BC_POT_HARD_MIN (390k) when Pm >= 1.25 * Da
 BC_KITFIT_MIN_D = 0.85   # hard minimum total combat viability floor on D_eff for kitfit bypass without MDefenseSabotage
 BC_KIT_DG_K = 0.70       # MDefenseSabotage effective base-gun discount factor
 BC_FINISH_HP = 0.08      # base lifeRatio <= 8% (~3,200 HP): finish-off Da scaling & coup-de-grace bypasses
@@ -497,7 +498,8 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     # Phase 0->1 muster entry (`pot_bar` ONLY; `kill_bar` keeps full `floor` / 0.70 * D_eff):
     # - Urgent + CP-capped/damaged base (`uok`): relax `pfloor` to `BC_POT_URG_MIN_D * D_eff` (0.35; `pot_bar` already
     #   carries `BC_SOLO_HARD_MIN * BC_SOLO_URG_MIN_K * bsc` from phase.py) so muster & MDefenseSabotage prep don't stall in Phase 0.
-    # - Otherwise, when `pmo >= BC_POT_HARD_MIN` (520k) and `Pm >= 1.25 * Da`, relax `pfloor` to `max(0.55 * D_eff, 1.25 * Da, 520k)`.
+    # - Otherwise, when `pmo >= f_pmin` (520k, or 0.75 * 520k = 390k when CP-capped / target base damaged via
+    #   `_get_urg_viab_ok`) and `Pm >= 1.25 * Da`, relax `pfloor` to `max(0.55 * D_eff, 1.25 * Da, f_pmin)`.
     pfloor = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pfloor, src=floor)
     fb.op('JFalse', cond=uok, offset=u + 'pn')
@@ -506,7 +508,14 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     fb.op('Mov', dst=pfloor, src=floor)
     fb.op('JAlways', offset=u + 'pf')
     fb.label(u + 'pn')
-    f_pmin = b.const('f64', BC_POT_HARD_MIN)
+    f_pmin = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=f_pmin, src=b.const('f64', BC_POT_HARD_MIN))
+    cpok = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=cpok, fun=_get_urg_viab_ok(cx),
+          arg0=b.field(b.field(0, 'controller'), 'owner'), arg1=leader)
+    fb.op('JFalse', cond=cpok, offset=u + 'pchk')
+    fb.op('Mov', dst=f_pmin, src=b.const('f64', BC_POT_HARD_MIN * BC_POT_CAP_K))
+    fb.label(u + 'pchk')
     fb.op('JSLt', a=pmo, b=f_pmin, offset=u + 'pf')
     fb.op('Sub', dst=army, a=dd, b=dg)
     fb.op('Mul', dst=army, a=army, b=b.const('f64', BC_POT_BEAT_K))

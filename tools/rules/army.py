@@ -68,7 +68,7 @@ def _new_smap(fb, b, cx):
 
 def _roster_upgrade_tables():
     """Build-time (t1_ids, hi_ids, hi_by_fac) from data.cdb `unit`:
-    - t1_ids: basic early infantry (inherits Trooper / Ranged / Flanker, CP > 0, no Solari recruit cost, no FuelCell upkeep)
+    - t1_ids: basic early infantry (inherits Trooper / Ranged / Flanker / Demo, CP > 0, no Solari recruit cost, no FuelCell upkeep)
     - hi_ids: higher-tier combat units counted toward elite/heavy roster (inherits Elite / Sardaukar / Ship, or CP >= 4 Drone)
     - hi_by_fac: {faction: [recruitable base higher-tier unit ids]} tested via Structure.checkRecruit for pure CP-block."""
     t1_ids, hi_ids, hi_by_fac = set(), set(), {}
@@ -85,7 +85,7 @@ def _roster_upgrade_tables():
         uid = u['id']
         inh = u.get('inherits')
         base = (u.get('props') or {}).get('baseUnit')
-        if inh in ('Trooper', 'Ranged', 'Flanker') and up.get('FuelCell', 0.0) <= 0 and rec.get('Solari', 0.0) <= 0:
+        if inh in ('Trooper', 'Ranged', 'Flanker', 'Demo') and up.get('FuelCell', 0.0) <= 0 and rec.get('Solari', 0.0) <= 0:
             t1_ids.add(uid)
         if inh in ('Elite', 'Sardaukar', 'Ship') or (inh == 'Drone' and cp >= 4):
             hi_ids.add(uid)

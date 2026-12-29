@@ -81,6 +81,8 @@ KEEP_LAST = 2 * KEEP_SPEC  # keep a committed army ahead of even an idle elite, 
 KEEP_SIEGE = 1000000000   # sol-balance key added to siege specialists (C_Drone*, C_Special): shed last even in crisis
 P1_CRISIS_SOL = -250      # Phase-1 muster: skip sol-balance unless debt < -250 AND persistent net < -15
 P1_CRISIS_NET = -15       # Phase-1 muster: persistent net floor required alongside P1_CRISIS_SOL for crisis disband
+SOL_BAL_DEBT_FLOOR = -100 # require real debt (stock < -100) before sol-balance disbands combat armies
+SOL_BAL_NET_FLOOR = -3    # require persistent deficit (net < -3) before sol-balance disbands (blocks transient spice-outage wipes)
 SPEC_CRISIS_SOL = -400    # PLAN_LEVEL >= 2: hard-skip siege specialists (C_Drone*, C_Special) unless stock < -400
 ASN_MIN_ARMIES = 2    # living combat armies kept under a detected assassination (sol-recruit floor & sol-balance stop)
 RECOVERY_MIN_ARMIES = 2  # retain a pair if removing every paid unit still leaves a daily deficit
@@ -92,6 +94,8 @@ INVESTIGATE_T = 7     # AIOrderType Investigate (Basic Military Defense Protect 
 SOL_CARRY_FLOOR = 500  # positive free Solari above this adds (hv - floor) / (2 * NEED_DAYS) to lasting carry
 SOL_BUF_SMOOTH = 600   # at or above this Solari stock, lasting/spend carry uses symmetric ema_slow (ignores 2-day troughs)
 BOTTLENECK_SOL = 400   # minimum Solari stock for critical bottleneck buildings to bypass hard carry NaN veto
+CRAFTS_EXEMPT_SOL = 300  # minimum Solari stock for CraftsWorkshop (0 Sol build cost) to bypass hard carry NaN veto
+CRAFTS_EXEMPT_NET = -40  # structural Solari net floor (net > -40) for CraftsWorkshop carry NaN exemption
 CAMP_AIRFIELD_SOL = 150  # minimum Solari stock for Airfield to bypass carry NaN during PLAN_LEVEL >= 2
 KIT_SOL_MAP = 'bckrs'      # faction -> Solari quote reserved for MDefenseSabotage (posted by opsbrain/buying.py)
 KIT_SOL_T_MAP = 'bckrt'    # faction -> State.time when KIT_SOL_MAP was posted
@@ -116,7 +120,7 @@ UPKEEP_EXEMPT = frozenset({  # Solari-generating & multiplier buildings exempt f
 BOTTLENECK_EXEMPT = (  # (kinds, resource index, net-prod threshold): exempt from carry NaN when stock >= BOTTLENECK_SOL
     (('FuelCellFactory', 'Main_FusionPlant'), RES_FUEL, 15),
     (('DewCollector', 'WindTrap'), RES_WATER, 18),
-    (('ResearchHub',), RES_KNOWLEDGE, 10),
+    (('ResearchHub',), RES_KNOWLEDGE, 18),
 )
 
 
@@ -225,7 +229,7 @@ def upkeep_table(priced):
                   and float(a.get('val') or 0) < 1 for a in attrs)
         spice = sum(float(a.get('val') or 0) for a in attrs if a.get('ref') == 'Harvester_Prod_MRatio' and not a.get('faction'))
         if qty - gain > 0 and not cut and r['id'] not in UPKEEP_EXEMPT:
-            out[r['id']] = (qty - gain, r['id'] in priced, spice * harvest_base() * spice_solari())
+            out[r['id']] = (qty - gain, r['id'] in priced or r['id'] == 'CraftsWorkshop', spice * harvest_base() * spice_solari())
     return out
 
 
@@ -522,6 +526,13 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
     bks.plan_level_below(fb, b, cx, 1, 2, u + 'no')
     fb.op('JAlways', offset=u + 'ok')
     fb.label(u + 'naf')
+    # CraftsWorkshop (0 Solari build cost, #1 Hegemony win engine) bypasses the hard NaN carry veto when
+    # cash >= CRAFTS_EXEMPT_SOL (300) and structural sol_net > CRAFTS_EXEMPT_NET (-40).
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('CraftsWorkshop'))), b=b.const('i32', 0), offset=u + 'ncw')
+    fb.op('JSLt', a=stock, b=b.const('f64', CRAFTS_EXEMPT_SOL), offset=u + 'no')
+    fb.op('JSLte', a=net, b=b.const('f64', CRAFTS_EXEMPT_NET), offset=u + 'no')
+    fb.op('JAlways', offset=u + 'ok')
+    fb.label(u + 'ncw')
     # Critical bottleneck buildings bypass the hard NaN carry veto when cash >= BOTTLENECK_SOL and their resource is short
     fb.op('JSLt', a=stock, b=b.const('f64', BOTTLENECK_SOL), offset=u + 'no')
     for bi, (kinds, ri, thr) in enumerate(BOTTLENECK_EXEMPT):
@@ -753,11 +764,11 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     net, stock, cv = solari_carry(fb, b, cx, fac, persist=True)   # net: the persistent net (both means agree on a fall); cv: its carry, the debt repaid over the horizon or not
     tnow = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
-    fb.op('JSGte', a=stock, b=zero, offset='orig')   # no debt
+    fb.op('JSGte', a=stock, b=b.const('f64', SOL_BAL_DEBT_FLOOR), offset='orig')   # require real debt (stock < -100)
     fb.op('JSGte', a=cv, b=zero, offset='orig')
-    # Already cash-flow positive (`net >= 0`): debt is self-healing and disbanding units cannot add Solari to stock
-    # (Match #7 g=4930..5089; Match #8 g=5403 deleted 12 units at net=+30, stock=-1040).
-    fb.op('JSGte', a=net, b=zero, offset='orig')
+    # Require persistent deficit (`net < -3`): cash-flow positive or tiny transient spice-outage dips self-heal
+    # and disbanding units cannot add Solari to stock (Match #7/#8; Match #104 stock=-2/net=-0.2 wiped 9 armies).
+    fb.op('JSGte', a=net, b=b.const('f64', SOL_BAL_NET_FLOOR), offset='orig')
     lvl2 = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=lvl2, value=False)
     bks.plan_level_below(fb, b, cx, fac, 2, 'no_l2')
