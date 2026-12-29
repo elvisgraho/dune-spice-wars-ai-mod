@@ -44,7 +44,8 @@ DS_P0_KEEP = 150.0       # Phase-0 capped Intel reserve when MDefenseSabotage is
 DS_P0_BUY_MIN = 200.0    # Phase-0 Intel floor unlocking tactical ops (MGearSabotage, MInterdictionZone, MEMPBomb, MScavengerTeam, MSupplyDrop)
 DS_P0_SAVE_K = 0.50      # Phase-0 striking-range P / D_SHARED floor to hold full MDefenseSabotage Intel reserve
 DS_P0_SAVE_ETA = 35.0    # days: Phase-0 leader REAL_ETA ceiling to hold full MDefenseSabotage Intel reserve
-DS_FINISH_HP = 0.08      # target mainBase lifeRatio <= 8% (matches bkcamp/gohelper.py BC_FINISH_HP): never buy/reserve MDefenseSabotage for a dying base
+DS_FINISH_HP = 0.20      # target mainBase lifeRatio <= 20%: never buy/reserve MDefenseSabotage for a dying base (buy combat ops now)
+DS_IMMINENT_ETA = 5.0    # days: when leader REAL_ETA <= 5d, release MDefenseSabotage reserve (too late to save+prep) so combat ops fire now
 OPS_SURPLUS_INT = 300.0  # Abundant-Intel floor: when not saving for MDefenseSabotage, also offer MEMPBomb & MScavengerTeam so Intel doesn't hoard at 400+
 ASN_UNIT_INTEL = 200.0       # Intel reserve for recruiting an Assassin while actively assassinating with 0 living/queued
 ASN_UNIT_INTEL_DISC = 100.0  # ... halved when NegotiationTactics (Nefarious Contacts) is researched
@@ -225,14 +226,22 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('bko_fb_ok')
     fb.op('Mov', dst=bkl_r, src=ld_c)
     fb.label('bko_chk')
-    # P0-3 (Match #59): never offer, keep, or reserve 400-Intel MDefenseSabotage when target mainBase is dying
-    # (alive & lifeRatio <= DS_FINISH_HP = 0.08); let MSupplyDrop buy immediately and finish the base.
+    # P0-3 (Match #59) / Step 63B: never offer, keep, or reserve MDefenseSabotage when target mainBase is dying
+    # (alive & lifeRatio <= DS_FINISH_HP = 0.20) or leader REAL_ETA is imminent (0 < elr <= DS_IMMINENT_ETA = 5d);
+    # release kres so banked Intel immediately buys MGearSabotage / MEMPBomb / MSupplyDrop to finish the base.
     bk_be = bks.camp_base(fb, b, cx, fac, bkl_r, 'bko_ndy')
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', bk_be), offset='bko_ndy')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.as_a(bk_be, 'ent.Structure', 'bko_ndy')),
           offset='bko_ndy')
     fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', bk_be), b=b.const('f64', DS_FINISH_HP), offset='bko_end')
     fb.label('bko_ndy')
+    bk_ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(bkl_r))
+    fb.op('JNull', reg=bk_ev, offset='bko_nim')
+    bk_eq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=bk_eq, src=bk_ev)
+    fb.op('JSLte', a=bk_eq, b=b.const('f64', 0), offset='bko_nim')
+    fb.op('JSLte', a=bk_eq, b=b.const('f64', DS_IMMINENT_ETA), offset='bko_end')
+    fb.label('bko_nim')
     # at war with the leader (both ops need War / Hostility: a member whose declaration was refused would hold one
     # it can't cast); before war is declared, still bank 500 Intel once Landsraad 2 is unlocked (and Solari once
     # Landsraad 1 + Intel >= DS_SOL_INT_MIN at PLAN_LEVEL >= 2) so Strike 1 has the kit — live level-2 only.
@@ -353,9 +362,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLt', a=sur_i, b=b.const('f64', DS_P0_BUY_MIN), offset='sur_end')
     fb.op('JAlways', offset='sur_ok')
     fb.label('sur_g')
-    fb.op('JTrue', cond=kres, offset='sur_chk')
-    fb.op('JFalse', cond=lvl2, offset='sur_ok')
-    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset='sur_ok')
+    fb.op('JFalse', cond=kres, offset='sur_ok')
     fb.label('sur_chk')
     fb.op('JTrue', cond=k_ph1, offset='sur_hm')
     fb.op('JFalse', cond=k_p0_ds, offset='sur_ok')

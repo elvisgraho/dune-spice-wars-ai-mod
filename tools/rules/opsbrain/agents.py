@@ -6,7 +6,7 @@ scores for categories outside the faction's table.
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
-from rules.opsbrain.designate import kit_preparer
+from rules.opsbrain.designate import kit_preparer, land_level
 from rules.opsbrain.asnrace import ASN_FAC_AGENTS, ASN_OTHER_CATS
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
 from rules.opsbrain.loadouts import WANTS
@@ -390,11 +390,22 @@ def build_agent_steer(cx, helpers, new_ids):
         fb.op('Mov', dst=top, src=fb.string(cat + '+asn'))
         fb.label(os)
     fb.label('ar_d')
-    # 4. base-kill Landsraad kit preparer (highest priority below Counter-Intel survival;
-    # stays active across wave-recovery dips while a valid remembered front bks.PREV_TGT stands so 600-tick rerolls never wipe ILandsraad)
+    # 4. base-kill Landsraad kit preparer & L2 retention during disrupt/intervene (highest priority below Counter-Intel
+    # survival; stays active across wave-recovery dips via bks.PREV_TGT AND protects an already-earned ILandsraad l>=2
+    # while PLAN_LEVEL >= 1 so temporary intervene -> disrupt -> intervene dips never decay ILandsraad 2 -> 0)
     bkwhy = fb.reg(cx.t('String'))
     fb.op('Mov', dst=bkwhy, src=fb.string('have'))
-    bkl = _land_target(fb, b, cx, st, 1, 'agl')
+    bkl_keep = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=bkl_keep, value=False)
+    bkl = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=bkl)
+    fb.op('JSLt', a=bg_li, b=b.const('i32', 1), offset='bkl_t')
+    fb.op('JSLt', a=land_level(fb, b, cx, 1), b=b.const('i32', AG_LAND_N), offset='bkl_t')
+    fb.op('Bool', dst=bkl_keep, value=True)
+    fb.op('JAlways', offset='bkl_sp')
+    fb.label('bkl_t')
+    fb.op('Mov', dst=bkl, src=_land_target(fb, b, cx, st, 1, 'agl'))
+    fb.label('bkl_sp')
     basg = fb.reg(gaf_r)
     fb.op('Call2', dst=basg, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tnul)
     bspm = b.call('ent.Faction.get_spyManager', 1)
@@ -403,6 +414,7 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('JSGte', a=bmy, b=b.const('i32', AG_LAND_N), offset='bkl_x')  # ours already (check before `noslot`!)
     fb.op('Mov', dst=bkwhy, src=fb.string('noslot'))
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('ILandsraad')), offset='bkl_x')
+    fb.op('JTrue', cond=bkl_keep, offset='bkl_go')
     fb.op('Mov', dst=bkwhy, src=fb.string('notme'))
     kit_preparer(fb, b, cx, st, 1, bkl, 'bkl_fb')
     fb.op('JAlways', offset='bkl_go')
@@ -602,6 +614,11 @@ def build_agent_kick(cx, helpers, new_ids):
     fb.op('JAlways', offset='lchk')
     fb.label(nat)
     kst = _state(fb, b, cx)
+    # Protect already-earned ILandsraad l>=2 during active leader disrupt/intervene (PLAN_LEVEL >= 1)
+    kl_keep = _uid('klk')
+    bks.plan_level_below(fb, b, cx, fac, 1, kl_keep)
+    fb.op('JSGte', a=land_level(fb, b, cx, fac), b=b.const('i32', AG_LAND_N), offset='lchk')
+    fb.label(kl_keep)
     bkl = _land_target(fb, b, cx, kst, fac, 'achk')
     kit_preparer(fb, b, cx, kst, fac, bkl, 'lk_fb')
     fb.op('JAlways', offset='lchk')

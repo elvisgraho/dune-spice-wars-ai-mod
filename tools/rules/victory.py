@@ -128,6 +128,7 @@ VK_UNR_B = 'vkub'    # faction -> base entity last rejected from `mode=press` fo
 VK_UNR_T = 'vkut'    # faction -> game time of the last failed reach check against VK_UNR_B
 VP_PRESS_UNREACH_T = 30.0    # s: continuous Phase-0 true zero-reach (`REACH_ZERO_S`) before `mode=press` drops to `disrupt`
 VP_PRESS_UNREACH_CD = bks.REACH_FRESH  # after the last post expires, check for a new route once per reach window
+VP_PRESS_CRISIS_D = 15.0     # days: imminent finish window dropping +3d press re-entry hysteresis and enabling last-chance Hegemony press
 # VK_EJ / VK_ET / VK_EH / VK_EO / VK_ER are defined in rules/vplan_eval.py (keyed by opponent + route)
 VK_SC = 'vksc'       # faction -> commit time of the latest strike on the campaign base it saw (map `bcsk`)
 VK_SH = 'vksh'       # faction -> the base's life ratio at that commit
@@ -894,6 +895,7 @@ def build_victory_tick(cx, helpers):
     fb.op('Mul', dst=xs, a=xs, b=lnd)  # the days the next strike needs, with the plan's own factor
     fb.op('Mov', dst=ob, src=xs)
     fb.op('JTrue', cond=clo, offset='v_prh')
+    fb.op('JSLte', a=elr, b=b.const('f64', VP_PRESS_CRISIS_D), offset='v_prh')
     fb.op('JEq', a=b.call('String.__compare', inc, fb.dyn(fb.string('intervene'))), b=b.const('i32', 0), offset='v_prh')
     fb.op('Add', dst=ob, a=xs, b=b.const('f64', 3.0))  # +3d hysteresis to re-enter press from lvl < 2 (disrupt/none/deny)
     fb.label('v_prh')
@@ -924,9 +926,19 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_rjl')
-    # Preserved 96729d5 last-chance CHOAM/Governor action when already targeting the deadline rival (`not clo`) and `nh_ok`.
+    # Preserved 96729d5 last-chance CHOAM/Governor action when already targeting the deadline rival (`not clo`) and `nh_ok`,
+    # plus imminent Hegemony (`elr <= VP_PRESS_CRISIS_D`) last-chance `press` when not blocked by `unreachable` or `peace`
+    # (PRESS_CUT still shares non-ring armies with village pressure).
     fb.op('JTrue', cond=clo, offset='v_rej')
     fb.op('JTrue', cond=nh_ok, offset='v_nhg_iv')
+    _ne(fb, b, rl, 'heg', 'v_rej')
+    fb.op('JSGt', a=elr, b=b.const('f64', VP_PRESS_CRISIS_D), offset='v_rej')
+    fb.op('JNull', reg=be, offset='v_rej')
+    fb.op('JEq', a=b.call('String.__compare', nrk, fb.dyn(fb.string('unreachable'))), b=b.const('i32', 0), offset='v_rej')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtPeace', st, fac, cur), offset='v_rej')
+    emit_press_reach_gate(fb, b, cx, helpers, st, fac, cur, be, rl, clo, liv, rcr, lr, t, ob, nrk,
+                          VK_UNR_B, VK_UNR_T, VP_PRESS_UNREACH_T, VP_PRESS_UNREACH_CD, VP_DAMAGED, 'v_rej')
+    fb.op('JAlways', offset='v_nhg_iv')
     fb.label('v_rej')
     emit_ej_record(fb, b, cx, st, fac, ldr, rl, t, elr)
     _ne(fb, b, inc, 'intervene', 'v_rjf')  # the running plan is dropped on these days: the fresh estimate keeps them
