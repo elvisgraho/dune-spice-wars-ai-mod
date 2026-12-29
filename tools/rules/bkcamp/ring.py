@@ -8,12 +8,14 @@ from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.worm import _no_worm_zone
 
 BC_KS_RING = BC_ARR_RING  # (shared.py: the supply projection's ring) kit strike: the assembly ring's radius from the base (guns reach 80) ...
+BC_KS_RING_N = 3     # ... number of concentric ring radii tried per bearing (BC_KS_RING + i * BC_KS_RING_STEP: 130, 155, 180)
+BC_KS_RING_STEP = 25 # ... outward radial step to find safe rock when the inner 130u circle falls on open sand (Match #114 Carthag)
+BC_KS_RING_PEN = 0.5 # ... per-step radius penalty (0.0 / 0.5 / 1.0) so inner rock wins over outer rock while any safe rock beats sand
 BC_KS_SAFE = 125     # ... a ring bearing is safe when no turret village lies nearer than this to its point (battery range 80 + the on-point tolerance BC_KS_AT 45: the stack spreads around its point)
 BC_KS_TUR_R = 220    # ... the leader's villages this close to the base with turret cover count (the retired raze.py field / turret-village targets)
-BC_KS_SAND = 3       # ... a safe bearing whose ring point is open to worms (sand in a zone with worm activity) loses this much key: safe rock
-                     # bearings score dot + 5 (4..6) vs open sand dot + 2 (1..3) vs unsafe turret bearings (0..1) vs gun-crossing (-10), so ANY safe
-                     # non-sand bearing on the non-crossing semicircle beats open sand (194701 Tabr: sand=true ring lost 5 armies to worms) while
-                     # safe sand still beats turret exposure and never crosses the base's guns
+BC_KS_SAND = 4.5     # ... any candidate point open to worms (sand in a zone with worm activity) loses this much key: safe rock
+                     # on any ring (3.0..6.0) beats open sand (-0.5..1.5) by >= 1.5, while safe staging-side sand (0.5..1.5) still
+                     # beats turret exposure (0.0..1.0) and never crosses the base's guns (-10)
 BC_KS_EV_R = 65      # ... any ring point within this of an enemy-owned village (even cover1 == 0) is penalized (garrison/militia + hostile drain)
 BC_KS_EV_PEN = 3.5   # ... base enemy-village proximity penalty (plus up to BC_KS_EV_PROX at d=0: total 3.5..5.0, below gun-crossing 10)
 BC_KS_EV_PROX = 1.5  # ... extra slope inside BC_KS_EV_R so farther points beat 23u-adjacent ones when forced near a village
@@ -116,10 +118,11 @@ def _get_ring_ev_pen_fn(cx):
 
 def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st, new_ids=None):
     """Kit strike: the assembly ring point (apx, apy), shared by every member of the go (maps `bcsrx` / `bcsry` / `bcsrt`
-    base -> x / y / the go time it was picked for). Candidates: BC_KS_RING from B on 16 bearings. Safe = no turret
-    village of the leader (within BC_KS_TUR_R of B, turret cover > 0) nearer than BC_KS_SAFE (battery range 80 + pad).
-    Pick the safe bearing nearest the direction away from those villages (the sum of their unit bearings, negated;
-    none: the direction of our staging structure); no safe bearing: the one farthest from the nearest village.
+    base -> x / y / the go time it was picked for). Candidates: 16 bearings x BC_KS_RING_N concentric radii (BC_KS_RING +
+    i * BC_KS_RING_STEP: 130, 155, 180) from B. Safe = no turret village of the leader (within BC_KS_TUR_R of B, turret
+    cover > 0) nearer than BC_KS_SAFE (battery range 80 + pad). Pick the safe rock point nearest the direction away from
+    those villages (the sum of their unit bearings, negated; none: the direction of our staging structure), falling back
+    to open sand only when no valid safe rock point exists; no safe bearing: the one farthest from the nearest village.
     Without a staging structure the old strike point stays. Log `bcamp` act kring once per go."""
     fb.label('ks_ring')
     rx, ry, rt = (_global_map(fb, b, cx, n) for n in (bks.KS_RING_X, bks.KS_RING_Y, bks.KS_RING_T))
@@ -209,52 +212,19 @@ def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st, new
     kc, ks = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SDiv', dst=kc, a=b.const('f64', round(KS_COS * KS_SCALE)), b=b.const('f64', KS_SCALE))
     fb.op('SDiv', dst=ks, a=b.const('f64', round(KS_SIN * KS_SCALE)), b=b.const('f64', KS_SCALE))
-    b.loop_head('ks_c')
-    fb.op('JSGte', a=k, b=b.const('i32', KS_BEARINGS), offset='ks_cd')
-    fb.op('Mul', dst=px, a=ux, b=b.const('f64', BC_KS_RING))
-    fb.op('Add', dst=px, a=px, b=bx)
-    fb.op('Mul', dst=py, a=uy, b=b.const('f64', BC_KS_RING))
-    fb.op('Add', dst=py, a=py, b=by)
-    fb.op('Mov', dst=m2, src=b.const('f64', 2**30))
-    vi = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=vi, src=b.const('i32', 0))
-    b.loop_head('ks_v')
-    fb.op('JSGte', a=vi, b=b.field(tva, 'length'), offset='ks_vd')
-    ve = b.cast(b.call('hl.types.ArrayObj.getDyn', tva, vi), 'ent.Entity')
-    fb.op('Incr', dst=vi)
-    fb.op('JNull', reg=ve, offset='ks_v')
-    _dist2(fb, b, ve, px, py, d, q)
-    fb.op('JSGte', a=d, b=m2, offset='ks_v')
-    fb.op('Mov', dst=m2, src=d)
-    fb.op('JAlways', offset='ks_v')
-    fb.label('ks_vd')
-    fb.op('JSLt', a=m2, b=b.const('f64', BC_KS_SAFE * BC_KS_SAFE), offset='ks_us')
-    fb.op('Mul', dst=key, a=ux, b=ax)
-    fb.op('Mul', dst=q, a=uy, b=ay)
-    fb.op('Add', dst=key, a=key, b=q)
-    fb.op('Add', dst=key, a=key, b=b.const('f64', 5))
-    # worms: a ring point on rock, or on sand where no worm can strike (_no_worm_zone), scores 4..6; open sand loses BC_KS_SAND (1..3)
-    fb.op('JNull', reg=rwd, offset='ks_ck')
-    fb.op('JFalse', cond=b.call('world.WorldBase.isSandAt', rwd, px, py), offset='ks_ck')
-    _no_worm_zone(fb, b, cx, b.call('world.World.getZoneAt', rwd, px, py), 'ks_ck')
-    fb.op('Sub', dst=key, a=key, b=b.const('f64', BC_KS_SAND))
-    fb.op('JAlways', offset='ks_ck')
-    fb.label('ks_us')
-    fb.op('Mov', dst=key, src=b.call('hxd.$Math.sqrt', m2))
-    fb.op('SDiv', dst=key, a=key, b=b.const('f64', BC_KS_SAFE))
-    fb.label('ks_ck')
     ring_pen_fn = _get_ring_bad_pen_fn(cx)
     ring_ev_fn = _get_ring_ev_pen_fn(cx)
     if new_ids is not None:
         new_ids.add(ring_pen_fn)
         new_ids.add(ring_ev_fn)
-    fb.op('Call3', dst=q, fun=ring_pen_fn, arg0=rwd, arg1=px, arg2=py)
-    fb.op('Sub', dst=key, a=key, b=q)
-    fb.op('CallN', dst=q, fun=ring_ev_fn, args=[st, fac, ld, be, px, py])
-    fb.op('Sub', dst=key, a=key, b=q)
+    ri = fb.reg(cx.t('i32'))
+    rr, rpen = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    b.loop_head('ks_c')
+    fb.op('JSGte', a=k, b=b.const('i32', KS_BEARINGS), offset='ks_cd')
     # the march must not cross the guns: a bearing more than 90 degrees off a member's staging direction puts the
     # staging -> ring line through B's gun radius (match 141526: ring 180 degrees from Fremen's staging, its armies
-    # walked past B at 39-60 and died one by one). Each such member costs the bearing 10 (below any clear one)
+    # walked past B at 39-60 and died one by one). Each such member costs the bearing 10 (below any clear one).
+    # Computed once per bearing (independent of ring radius).
     fb.op('Mov', dst=pen, src=b.const('f64', 0))
     ffs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=ffs, offset='ks_fd')
@@ -287,12 +257,60 @@ def _emit_ring(fb, b, cx, helpers, fac, be, ld, stg, gt, apx, apy, apok, st, new
     fb.op('Add', dst=pen, a=pen, b=b.const('f64', 10))
     fb.op('JAlways', offset='ks_f')
     fb.label('ks_fd')
+    fb.op('Mov', dst=ri, src=b.const('i32', 0))
+    fb.op('Mov', dst=rr, src=b.const('f64', BC_KS_RING))
+    fb.op('Mov', dst=rpen, src=b.const('f64', 0))
+    b.loop_head('ks_r')
+    fb.op('JSGte', a=ri, b=b.const('i32', BC_KS_RING_N), offset='ks_cn')
+    fb.op('Mul', dst=px, a=ux, b=rr)
+    fb.op('Add', dst=px, a=px, b=bx)
+    fb.op('Mul', dst=py, a=uy, b=rr)
+    fb.op('Add', dst=py, a=py, b=by)
+    fb.op('Mov', dst=m2, src=b.const('f64', 2**30))
+    vi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=vi, src=b.const('i32', 0))
+    b.loop_head('ks_v')
+    fb.op('JSGte', a=vi, b=b.field(tva, 'length'), offset='ks_vd')
+    ve = b.cast(b.call('hl.types.ArrayObj.getDyn', tva, vi), 'ent.Entity')
+    fb.op('Incr', dst=vi)
+    fb.op('JNull', reg=ve, offset='ks_v')
+    _dist2(fb, b, ve, px, py, d, q)
+    fb.op('JSGte', a=d, b=m2, offset='ks_v')
+    fb.op('Mov', dst=m2, src=d)
+    fb.op('JAlways', offset='ks_v')
+    fb.label('ks_vd')
+    fb.op('JSLt', a=m2, b=b.const('f64', BC_KS_SAFE * BC_KS_SAFE), offset='ks_us')
+    fb.op('Mul', dst=key, a=ux, b=ax)
+    fb.op('Mul', dst=q, a=uy, b=ay)
+    fb.op('Add', dst=key, a=key, b=q)
+    fb.op('Add', dst=key, a=key, b=b.const('f64', 5))
+    fb.op('JAlways', offset='ks_ck')
+    fb.label('ks_us')
+    fb.op('Mov', dst=key, src=b.call('hxd.$Math.sqrt', m2))
+    fb.op('SDiv', dst=key, a=key, b=b.const('f64', BC_KS_SAFE))
+    fb.label('ks_ck')
+    fb.op('Sub', dst=key, a=key, b=rpen)
+    # worms: a ring point on rock, or on sand where no worm can strike (_no_worm_zone), keeps full score; open sand loses BC_KS_SAND
+    fb.op('JNull', reg=rwd, offset='ks_sn')
+    fb.op('JFalse', cond=b.call('world.WorldBase.isSandAt', rwd, px, py), offset='ks_sn')
+    _no_worm_zone(fb, b, cx, b.call('world.World.getZoneAt', rwd, px, py), 'ks_sn')
+    fb.op('Sub', dst=key, a=key, b=b.const('f64', float(BC_KS_SAND)))
+    fb.label('ks_sn')
+    fb.op('Call3', dst=q, fun=ring_pen_fn, arg0=rwd, arg1=px, arg2=py)
+    fb.op('Sub', dst=key, a=key, b=q)
+    fb.op('CallN', dst=q, fun=ring_ev_fn, args=[st, fac, ld, be, px, py])
+    fb.op('Sub', dst=key, a=key, b=q)
     fb.op('Sub', dst=key, a=key, b=pen)
-    fb.op('JSLte', a=key, b=best, offset='ks_cn')
+    fb.op('JSLte', a=key, b=best, offset='ks_rn')
     fb.op('Mov', dst=best, src=key)
     fb.op('Mov', dst=bpen, src=pen)
     fb.op('Mov', dst=kx, src=px)
     fb.op('Mov', dst=ky, src=py)
+    fb.label('ks_rn')
+    fb.op('Add', dst=rr, a=rr, b=b.const('f64', BC_KS_RING_STEP))
+    fb.op('Add', dst=rpen, a=rpen, b=b.const('f64', float(BC_KS_RING_PEN)))
+    fb.op('Incr', dst=ri)
+    fb.op('JAlways', offset='ks_r')
     fb.label('ks_cn')
     ny = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=nx, a=ux, b=kc)
