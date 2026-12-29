@@ -3,6 +3,11 @@ from rules.common import *  # noqa: F401,F403
 from rules.common import _take
 from rules.heal.rcause import rc_note
 
+SINC_NEAR_PR_LO = 0.45  # occupation progress where locally-winning keep bar begins relaxing from SINC_WIN_BAR (0.50)
+SINC_NEAR_PR_HI = 0.65  # occupation progress where locally-winning keep bar reaches SINC_NEAR_BAR (0.35)
+SINC_NEAR_REM = 60.0    # s: remaining occupation time <= this also relaxes locally-winning keep bar to SINC_NEAR_BAR
+SINC_NEAR_BAR = 0.35    # relaxed keep bar for near-complete, locally-winning occupations (militia dead, raw >= SINC_WIN_RAW)
+
 
 def _rt_sinc(rc):
     """Judge: a running siege of an at-war village whose side can't hold once the owner's force arrives leaves as one; logs `sinc`."""
@@ -92,7 +97,7 @@ def _rt_sinc(rc):
     fb.label('sin_nt')
     snow = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=snow, src=b.field(_state(fb, b, cx), 'time'))
-    srem, _ = _cap_rem(fb, b, cx, sst, snow, 'sin_tk', 'sin_tk')
+    srem, spr = _cap_rem(fb, b, cx, sst, snow, 'sin_tk', 'sin_tk')
     fb.op('JSLte', a=srem, b=b.const('f64', 0), offset='sin_tk')
     fb.op('JSGte', a=srem, b=sT, offset='sin_tk')
     fb.op('Mov', dst=sT, src=srem)
@@ -153,11 +158,29 @@ def _rt_sinc(rc):
     fb.op('JFalse', cond=b.call('ent.Unit.isMoving', sna), offset='snl')
     fb.label('sin_rc_ok')
     # When locally crushing enemy units (raw >= SINC_WIN_RAW, strictly above vanilla's 1.0 no-enemy sentinel),
-    # relax keep bar to SINC_WIN_BAR so winning sieges finish unless genuinely overwhelmed.
+    # relax keep bar to SINC_WIN_BAR so winning sieges finish unless genuinely overwhelmed; when our occupation is
+    # already active (militia dead) and well-progressed (pr > 0.45 or remaining <= 60s), smoothly relax down to
+    # SINC_NEAR_BAR (0.35 at pr >= 0.65 or rem <= 60s) so near-complete captures don't abort on a marginal forecast.
     sbar = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=sbar, src=_ratio(fb, b, SIEGE_KEEP_BAR))
     fb.op('JSLt', a=raw, b=b.const('f64', SINC_WIN_RAW), offset='sin_bk')
     fb.op('Mov', dst=sbar, src=_ratio(fb, b, SINC_WIN_BAR))
+    ssg2 = b.field(sst, 'siege')
+    fb.op('JNull', reg=ssg2, offset='sin_bk')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', ssg2), offset='sin_bk')
+    fb.op('JNull', reg=b.field(ssg2, 'occupationAction'), offset='sin_bk')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', ssg2), b=1, offset='sin_bk')
+    fb.op('JSGte', a=spr, b=b.const('f64', SINC_NEAR_PR_HI), offset='sin_nb')
+    fb.op('JSLte', a=srem, b=b.const('f64', 0), offset='sin_nr')
+    fb.op('JSLte', a=srem, b=b.const('f64', SINC_NEAR_REM), offset='sin_nb')
+    fb.label('sin_nr')
+    fb.op('JSLte', a=spr, b=b.const('f64', SINC_NEAR_PR_LO), offset='sin_bk')
+    fb.op('Sub', dst=sdx, a=spr, b=b.const('f64', SINC_NEAR_PR_LO))
+    fb.op('Mul', dst=sdx, a=sdx, b=b.const('f64', (SINC_WIN_BAR - SINC_NEAR_BAR) / (SINC_NEAR_PR_HI - SINC_NEAR_PR_LO)))
+    fb.op('Sub', dst=sbar, a=sbar, b=sdx)
+    fb.op('JAlways', offset='sin_bk')
+    fb.label('sin_nb')
+    fb.op('Mov', dst=sbar, src=_ratio(fb, b, SINC_NEAR_BAR))
     fb.label('sin_bk')
     # the siege's own armies in full (committed), against everything that can be there within that horizon
     fb.op('CallN', dst=sfc, fun=helpers['forecast'], args=[1, sse, sT, sdef, sun])

@@ -12,9 +12,12 @@ BC_DEPLOY_LEAD = 10.0  # s: departure lead for deployed / speed<1 deployables (C
 BC_STAGE_HOLD_P = 20  # staged gfar hold: above P_IDLE (10, blocks checkPatrols) and below P_HEAL (30, keeps Annex/Resupply open)
 BC_PRI_AUTH_GAP = 100.0  # max Authority gap to hold off a neutral stepping stone while saving for a direct foothold
 BC_GO_MIN_D = 0.70       # hard minimum total combat viability floor on D_eff = Da + Dg_eff for Phase-2 entry (incl. late+solo)
-BC_GO_URG_MIN_D = 0.50   # relaxed viability floor under urgent finish (urg / elr <= 20d) when Pm >= 1.15 * Da
+BC_GO_URG_MIN_D = 0.50   # relaxed viability floor under urgent finish (urg / elr <= 20d) when Pm >= 1.15 * Da (or urg + CP-capped/damaged base)
 BC_GO_URG_ETA = 20.0     # days: leader REAL_ETA horizon qualifying for urgent viability floor relaxation
 BC_GO_URG_BEAT_K = 1.15  # min Pm / Da ratio required to relax BC_GO_MIN_D -> BC_GO_URG_MIN_D under urgent finish
+BC_GO_URG_CP_MIN = 55.0  # min CP cap for urgent CP-capped viability floor relaxation (matches phase.py BC_SOLO_CP_MIN)
+BC_GO_URG_CP_UTIL = 0.85 # min CP utilization ratio for urgent CP-capped viability floor relaxation (matches phase.py BC_SOLO_CP_UTIL)
+BC_GO_URG_DMG_HP = 0.75  # target base lifeRatio < this qualifies for urgent viability floor relaxation without Pm >= 1.15 * Da
 BC_POT_MIN_D = 0.55      # relaxed Phase 0->1 muster-entry floor on D_eff when Pm >= 1.25 * Da and Pm >= BC_POT_HARD_MIN
 BC_POT_BEAT_K = 1.25     # min Pm / Da ratio required to relax pot_bar floor from BC_GO_MIN_D -> BC_POT_MIN_D
 BC_POT_HARD_MIN = 520000.0  # min Pm floor (matches go.py BC_SOLO_HARD_MIN) for Phase 0->1 pot_bar floor relaxation
@@ -416,6 +419,42 @@ def emit_d_eff(fb, cx, helpers, dd, dg, bsc, kit, dst, *, new_ids=None):
     fb.op('Call4', dst=dst, fun=fid, arg0=dd, arg1=dg, arg2=bsc, arg3=kit)
 
 
+def _get_urg_viab_ok(cx):
+    """Cached HL helper `(fac: ent.Faction, leader: ent.Faction) -> bool`:
+    True when `fac` is CP-capped (`cp_cap >= BC_GO_URG_CP_MIN` and `used >= BC_GO_URG_CP_UTIL * cp_cap`)
+    OR the bound campaign target base is already damaged (`lifeRatio < BC_GO_URG_DMG_HP`)."""
+    fid = cx.__dict__.get('_urg_viab_ok_fid')
+    if fid is not None:
+        return fid
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Faction')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    c_cp = b.const('i32', RES_CP)
+    cp_cap = b.call('ent.Faction.getCachedResProd', 0, c_cp)
+    fb.op('JSLt', a=cp_cap, b=b.const('f64', BC_GO_URG_CP_MIN), offset='chk_hp')
+    cp_free = b.call('ent.Faction.getCachedResNetProd', 0, c_cp)
+    used, thr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=used, a=cp_cap, b=cp_free)
+    fb.op('Mul', dst=thr, a=cp_cap, b=b.const('f64', float(BC_GO_URG_CP_UTIL)))
+    fb.op('JSGte', a=used, b=thr, offset='yes')
+    fb.label('chk_hp')
+    fb.op('JNull', reg=1, offset='end')
+    cb = bks.camp_base(fb, b, cx, 0, 1, 'end')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', cb), b=b.const('f64', float(BC_GO_URG_DMG_HP)), offset='yes')
+    fb.op('JAlways', offset='end')
+    fb.label('yes')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_urg_viab_ok_fid'] = fid
+    return fid
+
+
 def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_bar, kill_bar, out_bar):
     """Apply and return the same power floor for mustering, launching and re-arming."""
     u = _uid('pvb')
@@ -430,8 +469,21 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     fb.op('JSLt', a=eta, b=zero, offset=u + 'ap')
     fb.op('JSGt', a=eta, b=b.const('f64', BC_GO_URG_ETA), offset=u + 'ap')
     fb.label(u + 'ug')
-    # Only discount the guns. Both reachable and staged troops must beat the unscaled field army.
+    # Only discount the guns. Both reachable and staged troops must beat the unscaled field army,
+    # EXCEPT under urgent finish (`urg`) when already CP-capped or target base is damaged (`hp < 0.75`):
+    # allow `BC_GO_URG_MIN_D * D_eff` (0.50) whenever `pmo >= 0.50 * D_eff` so CP-capped campaigns don't lock in Phase 0.
     fb.op('JSLte', a=pmo, b=zero, offset=u + 'ap')
+    fb.op('JFalse', cond=urg, offset=u + 'ug_a')
+    uok = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=uok, fun=_get_urg_viab_ok(cx),
+          arg0=b.field(b.field(0, 'controller'), 'owner'), arg1=leader)
+    fb.op('JFalse', cond=uok, offset=u + 'ug_a')
+    fb.op('Mul', dst=army, a=deff, b=b.const('f64', BC_GO_URG_MIN_D))
+    fb.op('JSLt', a=pmo, b=army, offset=u + 'ap')
+    fb.op('JSGte', a=army, b=floor, offset=u + 'ap')
+    fb.op('Mov', dst=floor, src=army)
+    fb.op('JAlways', offset=u + 'ap')
+    fb.label(u + 'ug_a')
     fb.op('Sub', dst=army, a=dd, b=dg)
     fb.op('Mul', dst=army, a=army, b=b.const('f64', BC_GO_URG_BEAT_K))
     fb.op('JSLt', a=pmo, b=army, offset=u + 'ap')

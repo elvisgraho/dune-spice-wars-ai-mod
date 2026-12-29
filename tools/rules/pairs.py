@@ -818,6 +818,30 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             pass  # delegated seekTruce overrides leader/stance heuristics
         else:
             fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # never peace with the plan's target (force, break, consol)
+            # Also block PK_BREAK / PK_FORCE / PK_CONSOL against active leader (`bkl` / `bkcand`) when `stc != ST_LEADER`
+            # (e.g. `deny` / `accelerate` / `lead` with `PLAN_LEVEL == 0`), unless genuine last-base existential `PK_BREAK`.
+            lok, lhit = _uid('bko'), _uid('bkh')
+            for mname in ('bkl', 'bkcand'):
+                sk_ = _uid('bkm')
+                mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(st))
+                fb.op('JNull', reg=mv, offset=sk_)
+                fb.op('JEq', a=b.as_a(mv, 'ent.Faction', sk_), b=x, offset=lhit if k == PK_BREAK else nxt)
+                fb.label(sk_)
+            fb.op('JAlways', offset=lok)
+            if k == PK_BREAK:
+                from rules.peace import _main_base_siege_counts
+                fb.label(lhit)
+                btot, bunb, bdmg = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
+                _main_base_siege_counts(fb, b, cx, fac, st, btot, bunb, bdmg)
+                fb.op('JSLte', a=btot, b=zero, offset=nxt)
+                fb.op('JSGt', a=bunb, b=zero, offset=nxt)
+                fb.op('JTrue', cond=bdmg, offset=lok)
+                if 'spare_pw' in helpers:
+                    bsp = fb.reg(cx.t('f64'))
+                    fb.op('Call1', dst=bsp, fun=helpers['spare_pw'], arg0=fac)
+                    fb.op('JSLt', a=bsp, b=b.const('f64', 0), offset=lok)
+                fb.op('JAlways', offset=nxt)
+            fb.label(lok)
         wake_ok(cls, nxt)
         if k in (PK_TRUCE, PK_BREAK, PK_STAND, PK_PLEDGE, PK_CONSOL):
             # an equivalent offer of theirs is already waiting in our requests (sendRes.object = them): the peace gate

@@ -26,9 +26,10 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import vanilla_gate
 from rules.bkstate import (REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, PHASE, ROUTES_RAW, V_TGT, V_TGT2, camp_base,
                            plan_level_below, plan_voluntary)
-from rules.pairs import _pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote, ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE
+from rules.pairs import (_pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote,
+                         ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE)
 from rules.dmz import DMZ_OBS_FRESH
-from rules.contender import CONT_INCOMING, build_contender_veto
+from rules.contender import CONT_CONSOL, CONT_INCOMING, build_contender_veto
 from rules.peacepledge import emit_peace_preapproved
 from rules.reputation import build_border_staged, build_real_war_ally
 
@@ -37,6 +38,46 @@ PEACE_CHOAM_D = 80.0    # days: sender CHOAM finish ETA <= this triggers CHOAM-r
 PEACE_GOV_D = 80.0      # days: sender Governor finish ETA <= this triggers Political-racer peace refusal (= ETA_Q)
 PEACE_HEG_T = 3000.0    # s: past this game time, refuse voluntary truce from Hegemony leader leading us by >= PEACE_HEG_LEAD
 PEACE_HEG_LEAD = 1000.0 # Hegemony lead over us (combined with top rival Hegemony) refusing voluntary truce
+BREAK_EXIST_HP = 0.95   # MainBase lifeRatio below which a last-base siege counts as losing HP (existential PK_BREAK)
+
+
+def _main_base_siege_counts(fb, b, cx, fac, state, out_tot, out_unb, out_dmg):
+    """Count living MainBases owned by `fac`: `out_tot` (i32), `out_unb` (i32, unbesieged by at-war enemies),
+    and `out_dmg` (bool, True if any besieged living MainBase has `lifeRatio < BREAK_EXIST_HP`)."""
+    u = _uid('mbc')
+    zi = b.const('i32', 0)
+    fb.op('Mov', dst=out_tot, src=zi)
+    fb.op('Mov', dst=out_unb, src=zi)
+    fb.op('Bool', dst=out_dmg, value=False)
+    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset=u + 'dn')
+    k, se = fb.reg(cx.t('i32')), fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=k, src=zi)
+    b.loop_head(u + 'lp')
+    fb.op('JSGte', a=k, b=b.field(sts, 'length'), offset=u + 'dn')
+    raw = b.call('hl.types.ArrayObj.getDyn', sts, k)
+    fb.op('Incr', dst=k)
+    s = b.as_a(raw, 'ent.Structure', u + 'lp')
+    fb.op('Mov', dst=se, src=s)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset=u + 'lp')
+    z = b.call('ent.Entity.get_zone', s)
+    fb.op('JNull', reg=z, offset=u + 'lp')
+    fb.op('JNotEq', a=b.field(z, 'owner'), b=fac, offset=u + 'lp')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', s), offset=u + 'lp')
+    fb.op('Incr', dst=out_tot)
+    sg = b.field(s, 'siege')
+    fb.op('JNull', reg=sg, offset=u + 'sf')
+    bf = b.field(sg, 'besiegingFaction')
+    fb.op('JNull', reg=bf, offset=u + 'sf')
+    fb.op('JEq', a=bf, b=fac, offset=u + 'sf')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, bf), offset=u + 'sf')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', se), b=_ratio(fb, b, BREAK_EXIST_HP), offset=u + 'lp')
+    fb.op('Bool', dst=out_dmg, value=True)
+    fb.op('JAlways', offset=u + 'lp')
+    fb.label(u + 'sf')
+    fb.op('Incr', dst=out_unb)
+    fb.op('JAlways', offset=u + 'lp')
+    fb.label(u + 'dn')
 
 
 def _active_bk_campaign(fb, b, cx, fac, sender, yes):
@@ -655,9 +696,28 @@ def build_force_peace(cx, helpers, stance):
     fb.op('Call4', dst=has, fun=ha.findex.value, arg0=fo, arg1=b.const('i32', ATTR_PEACE_FORCE), arg2=n2, arg3=n3)
     sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset='end')
+    # Step 62A: count living MainBases owned by `fac` (total, unbesieged, and whether any besieged one is losing HP).
+    # Only trigger PK_BREAK / BREAK_RESERVE when ALL living MainBases are under siege; against `bkl` / `bkcand` or a
+    # `CONT_CONSOL`-vetoed contender, require genuine existential siege (all bases besieged AND losing HP or spare_pw < 0).
+    mb_total, mb_unbes = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    mb_dmg, exist_siege = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    _main_base_siege_counts(fb, b, cx, fac, state, mb_total, mb_unbes, mb_dmg)
+    fb.op('Bool', dst=exist_siege, value=False)
+    fb.op('JSLte', a=mb_total, b=b.const('i32', 0), offset='ex_dn')
+    fb.op('JSGt', a=mb_unbes, b=b.const('i32', 0), offset='ex_dn')
+    fb.op('JTrue', cond=mb_dmg, offset='ex_yes')
+    if 'spare_pw' in helpers:
+        spw = fb.reg(cx.t('f64'))
+        fb.op('Call1', dst=spw, fun=helpers['spare_pw'], arg0=fac)
+        fb.op('JSLt', a=spw, b=b.const('f64', 0), offset='ex_yes')
+    fb.op('JAlways', offset='ex_dn')
+    fb.label('ex_yes')
+    fb.op('Bool', dst=exist_siege, value=True)
+    fb.label('ex_dn')
     k = fb.reg(cx.t('i32'))
     q = fb.reg(cx.t('f64'))
     s = fb.reg(cx.t('ent.Structure'))
+    se = fb.reg(cx.t('ent.Entity'))
     bf = fb.reg(cx.t('ent.Faction'))
     bx = fb.reg(cx.t('ent.Faction'))  # the break's pick: cheapest attacker of the main base
     bq, bd, cq, cd = (fb.reg(cx.t('f64')) for _ in range(4))
@@ -670,6 +730,8 @@ def build_force_peace(cx, helpers, stance):
     fb.op('Mov', dst=s, src=b.cast(b.call('hl.types.ArrayObj.getDyn', sts, k), 'ent.Structure'))
     fb.op('Incr', dst=k)
     fb.op('JNull', reg=s, offset='sl')
+    fb.op('Mov', dst=se, src=s)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset='sl')
     z = b.call('ent.Entity.get_zone', s)
     fb.op('JNull', reg=z, offset='sl')
     fb.op('JNotEq', a=b.field(z, 'owner'), b=fac, offset='sl')
@@ -683,11 +745,26 @@ def build_force_peace(cx, helpers, stance):
         fb.op('JEq', a=b.call('String.__compare', b.field(bf, 'kind'), fb.dyn(fb.string(name))),
               b=b.const('i32', 0), offset='sl')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', s), offset='vil')
+    # Never trigger PK_BREAK / BREAK_RESERVE over a secondary forward MainBase when another living MainBase is safe.
+    fb.op('JSGt', a=mb_unbes, b=b.const('i32', 0), offset='sl')
     # The dispatcher forbids offers to the plan's target. Don't reserve Influence for an impossible
     # offer or let that attacker crowd out a second eligible besieger.
     stance_id = fb.reg(cx.t('i32'))
     fb.op('Call2', dst=stance_id, fun=stance, arg0=fac, arg1=bf)
     fb.op('JEq', a=stance_id, b=b.const('i32', ST_LEADER), offset='sl')
+    # Also block PK_BREAK against active leader (`bkl` / `bkcand`) or any `CONT_CONSOL`-vetoed contender unless our
+    # last/only living MainBase is genuinely under existential siege.
+    fb.op('JTrue', cond=exist_siege, offset='brk_ok')
+    for mname in ('bkl', 'bkcand'):
+        sk_ = _uid('bkl')
+        mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(state))
+        fb.op('JNull', reg=mv, offset=sk_)
+        fb.op('JEq', a=b.as_a(mv, 'ent.Faction', sk_), b=bf, offset='sl')
+        fb.label(sk_)
+    cv_hit = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=cv_hit, fun=build_contender_veto(cx), arg0=fac, arg1=bf, arg2=b.const('i32', CONT_CONSOL))
+    fb.op('JTrue', cond=cv_hit, offset='sl')
+    fb.label('brk_ok')
     # the main base: score the attacker, cheapest quote first (a gap under 1 Influence is a tie), then the farthest finish
     fb.op('Mov', dst=cq, src=_pact_quote(fb, b, cx, fac, fac, bf, False))
     fb.op('Mov', dst=cd, src=b.const('f64', ETA_MAX))
