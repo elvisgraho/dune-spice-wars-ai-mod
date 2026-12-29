@@ -48,7 +48,11 @@ outside when the ROT_TRACK_T tracking ended), `dead` (isDead; ph says where). `h
 skipped for a rotating army: n per army per 10 s) names the owner of the commands that used to go out untagged.
 Survival, health regained and a useful return (`in` / `end` hp at or above ROT_BACK) read from these rows whatever
 radius the army crossed. Proven if the armies seen alive at `end` or `in` with hp above ROT_BACK are most of the exits."""
-from rules.common import *  # noqa: F401,F403
+from rules.common import (
+    BK_DR_LIVE, FLEE_R, RETREAT, ROT_BACK, ROT_CAP, ROT_HOME_R, ROT_LIFE, ROT_R, ROT_RESEND_T, ROT_SAFE_D,
+    ROT_T, ROT_TRACK_T, _age, _army_loop, _dist2, _global_map, _log_ev, _map_val, _my_armies, _new_array,
+    _ratio, _state, _throttle, _uid,
+)
 from rules.armyclaims import EMERG_ROT, _emerg_set, _emerg_clear, _emerg_held, _bk_target
 from rules.deployunits import deploy_move_owned
 from rules.factions.harkonnen.combat import ROT_HARK_LOW_HP, rotation_limits

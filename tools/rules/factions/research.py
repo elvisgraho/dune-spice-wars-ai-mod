@@ -2,7 +2,8 @@
 
 Foundations and opportunities run independently. The selector still prices the
 prerequisite path and compares the winning offers with other research owners.
-Use floats for days until first use and value per day. Guards emit runtime checks.
+Each offer lists key, priority, days until first use and value per day.
+Guards emit runtime checks. Fallbacks run after all regular opportunities miss.
 """
 from dataclasses import dataclass
 from typing import Callable
@@ -66,21 +67,28 @@ class Growth:
     fuel_ready: int
     passive: int
 
+    def count(self, n):
+        # A new threshold must also work without editing the shared register pool.
+        return self.counts[n] if n in self.counts else self.b.const('i32', n)
+
+    def number(self, value):
+        return self.numbers[value] if value in self.numbers else self.b.const('f64', value)
+
 
 def structures(n):
     def check(g, skip):
-        g.fb.op('JSLt', a=g.snap.structs, b=g.counts[n], offset=skip)
+        g.fb.op('JSLt', a=g.snap.structs, b=g.count(n), offset=skip)
     return check
 
 
 def below(resource, threshold):
     def check(g, skip):
-        g.fb.op('JSGte', a=getattr(g.snap, resource), b=g.numbers[threshold], offset=skip)
+        g.fb.op('JSGte', a=getattr(g.snap, resource), b=g.number(threshold), offset=skip)
     return check
 
 
 def deployed_army(g, skip):
-    g.fb.op('JSLt', a=g.snap.cp_used, b=g.numbers[20], offset=skip)
+    g.fb.op('JSLt', a=g.snap.cp_used, b=g.number(20), offset=skip)
 
 
 def workshop_ready(g, skip):
@@ -97,15 +105,15 @@ def training_needed(g, skip):
 
 def expanded_empire(g, skip):
     ready = _uid('rcmo')
-    g.fb.op('JSGte', a=g.snap.structs, b=g.counts[7], offset=ready)
-    g.fb.op('JSLt', a=g.b.call('ent.Faction.countAllMainBases', g.fac), b=g.counts[2], offset=skip)
+    g.fb.op('JSGte', a=g.snap.structs, b=g.count(7), offset=ready)
+    g.fb.op('JSLt', a=g.b.call('ent.Faction.countAllMainBases', g.fac), b=g.count(2), offset=skip)
     g.fb.label(ready)
 
 
 def spare_income(g, skip):
     g.fb.op('JTrue', cond=g.saving_base, offset=skip)
     g.fb.op('JTrue', cond=g.fuel_ready, offset=skip)
-    g.fb.op('JSLt', a=g.snap.sol_net, b=g.numbers[50], offset=skip)
+    g.fb.op('JSLt', a=g.snap.sol_net, b=g.number(50), offset=skip)
 
 
 # Common foundation offers. Order in each plan determines which becomes visible.

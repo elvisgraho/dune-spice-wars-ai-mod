@@ -34,7 +34,6 @@ from rules.common import (
 from rules.vgate import gate_site
 from rules.army import _one_site, MP_RES
 from rules.armyclaims import _bk_target
-from rules.pressready import _camp_live
 
 RULE_LOG_GROUP = 'oppress'
 
@@ -136,6 +135,8 @@ def _fac_prod(fb, b, cx, fac, res, out):
 
 
 def build_oppress(cx, helpers, new_ids):
+    from rules.pressready import _camp_live  # campaign imports Annex scoring during initialization
+
     # 1. Manpower gate, and no scoring pass again while the last one found no village worth a cast
     cg = cx.fn('logic.ai.ResourceManager.compareGoals')
     site = _one_site(cx, CHECK, 'logic.ai.ResourceManager.compareGoals')

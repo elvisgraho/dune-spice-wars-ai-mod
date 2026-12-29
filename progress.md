@@ -4,6 +4,21 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
+- **Step 76, Harkonnen expansion and Office placement. Offline checks only.** In #108–110,
+  seven accepted neutral raids targeted the first ranked Annex choice. Sadras (#109)
+  had a 26-day Authority wait and `fz=1`. Six had `fz=0`. At Kultar (#110), the last
+  quoted Annex cost was 150 at g1190. At g1200, 24.4 Authority and +7.8/day implied
+  about 16 days of saving before reservations. The raid launched at g1210 and completed
+  at g1288, starting 20 days of Devastated. These observations do not establish which
+  alternative captures would have succeeded.
+  - Check `raid why=pilllock`, later `sdone`, income and rival captures. Confirm long waits
+    still allow Fear raids and that `fd` follows the selected target.
+  - Check `esteer why=office`, first Office locations, `snap.mpn` and army recovery.
+    The #110 dip around g4516 cannot be attributed to one building from snapshots alone.
+  - [Growth plans](tools/rules/factions/research.py) and [Harkonnen rules](tools/rules/factions/harkonnen/)
+    were separated in `e30f4c4` with both generated boot hashes unchanged.
+    [Experiments](validation/experiments.jsonl) record the observations and tradeoffs.
+
 - **Command consistency (after Step 34).** Match #70 had 50 overlapping eight-second
   `ArmyFight → ArmySiege → ArmyFight` or reverse triples from `focus.build_focus` alone.
   At Carthag the same defender (148238) was picked at g7022, g7028 and g7034 and released

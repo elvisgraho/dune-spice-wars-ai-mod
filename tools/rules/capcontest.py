@@ -1,9 +1,13 @@
 """Leader capture contest (raid.py): which neutral villages the base-kill leader is about to capture, and whether a member's
 Pillage of a neutral village may skip the race rule. Split out of raid.py (rule size limit) so the race skip and the ranking
 read one test."""
-from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.common import (
+    CAP_ANNEX_RACE_D, CAP_DAY, CAP_PA_FIN_D, CAP_PA_NEAR_R, CAP_PUB_SLACK_D, RAID_ANNEX_SOON, _annex_cost,
+    _army_loop, _fac_map, _global_map, _my_armies, _state, _uid,
+)
 from rules import bkstate as bks
 from rules.annex.supplyblock import get_vsup_1hop
+from rules.annexfunds import annex_funds
 from rules.deploybase import DEPLOY_AU, DEPLOY_AU_FOLLOW, DEPLOY_RES_MAP
 from rules.hegfinish import VH_CAPS, VH_LIVE, VH_UIDS, _peace_ok
 from rules.quirks import _emit_mb_adj_hops
@@ -120,43 +124,8 @@ def _forecast_lands_soon(fb, b, cx, ld, ve, no):
 
 
 def _annex_soon(fb, b, cx, fac):
-    """f64 register: the Authority fac can pay within RAID_ANNEX_SOON s (stock net of prio->3 vanilla reservations and any
-    active DeployMainBase Authority reserve in `dbres`, plus that long of its non-negative net production, a per-DAY figure
-    x s / CAP_DAY; agrees with annex/valuation.py's getMissingResources(cost, prio=3) and avoids Annex/Pillage deadlock when
-    Base #2's 100 Au reserve is held)."""
-    zero = b.const('f64', 0)
-    u = _uid('aso')
-    prod = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
-    fb.op('JSGte', a=prod, b=zero, offset=u)
-    fb.op('Mov', dst=prod, src=zero)
-    fb.label(u)
-    avail = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=avail, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
-    rv = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rv, src=zero)
-    ctl = b.field(fac, 'aiController')
-    fb.op('JNull', reg=ctl, offset=u + 'nr')
-    rm = b.field(ctl, 'resourceManager')
-    fb.op('JNull', reg=rm, offset=u + 'nr')
-    fb.op('Mov', dst=rv, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, fb.string('Authority'),
-                                    b.const('i32', 3)))
-    fb.op('JSLte', a=rv, b=zero, offset=u + 'nr')
-    fb.op('Sub', dst=avail, a=avail, b=rv)
-    fb.label(u + 'nr')
-    # Active DeployMainBase save (`dbres`) protects DEPLOY_AU_FOLLOW (230 = 100 drop + 130 1-hop follow-up) Authority:
-    # deduct any uncovered portion beyond `rv` so `annex_now` returns False and allows far neutral Pillage while saving.
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac)),
-          offset=u + 'nd')
-    dep_au = b.const('f64', DEPLOY_AU_FOLLOW)
-    fb.op('JSGte', a=rv, b=dep_au, offset=u + 'nd')
-    rem_dep = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rem_dep, src=dep_au)
-    fb.op('JSLte', a=rv, b=zero, offset=u + 'dr')
-    fb.op('Sub', dst=rem_dep, a=dep_au, b=rv)
-    fb.label(u + 'dr')
-    fb.op('Sub', dst=avail, a=avail, b=rem_dep)
-    fb.label(u + 'nd')
+    """Spendable Authority within RAID_ANNEX_SOON seconds."""
+    avail, prod = annex_funds(fb, b, cx, fac)
     soon = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=soon, a=prod, b=b.const('f64', RAID_ANNEX_SOON / CAP_DAY))  # getCachedResNetProd is per DAY (econ `aun` 7 = 7.1 / day of stock): s / CAP_DAY days
     fb.op('Add', dst=soon, a=soon, b=avail)

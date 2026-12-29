@@ -82,6 +82,11 @@ leave every archive unreadable for no measured gain.
 
 - `rdec` (sparse per-pick attribution, read by `econjoin.py` `decisions`/`first_use`): `seq` (per-faction int), `f`, `w_next`/`w_goal`/`w_own` (`campaign`/`grow`/`passive`/`defend`/`cap`/`choam`/`-`), `alt_next`/`alt_own`, `ev`, `eta` & `use` (days ×100, 0 none), `dlsrc` (`none`/`real_eta`/`siege`/`council`/`tax`/`spec_cap`), `why` (`pick`/`keep`/`fallback`/`have`/`late`/`nospeed`/`tree`/`none`). Joined to `rdev` (`start`/`done`/`cut`) and consumers (`pstart`, `sdone`, `uhqtry`, `bdone`, `gear`, `bcamp`, `chbuy`, `order`).
 - Construction (`econjoin.py` `build`): joins `bstart` -> `bdone` on `(s, k)` with `esteer`, `wrank`, `bres`, `bstall`, `rdem`, and surrounding `snap` net rates.
+- `esteer why=office` marks an Office of Order rejected for low Manpower or Water income.
+- `raid act=skip why=pilllock` protects the next Annex despite a waived pillage surcharge.
+  `au` is spendable Authority, `c` the current cost and `d` whole days to fund it.
+  On `raid act=start`, `fz` gives the expected new Fear stack and `fd` the funding delay
+  for that target. Both are zero for unrelated raids and rejected orders.
 
 ### Cross-cutting linkage
 

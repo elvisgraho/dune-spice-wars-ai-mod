@@ -14,14 +14,18 @@ Cached HL helper builders (compiled once per image on `cx.__dict__` to keep `aim
 - `build_raid_release(cx)`: clears `bks.CLAIMED` and lowers plain `P_RALLY` claims to `P_SIEGE` on launched raid units.
 - `build_raid_home_sieged(cx)`: true when ANY owned village of `fac` is occupied/under siege by an enemy (independent of `rlygu`).
 - `emit_raid_home_siege_skip` / `emit_raid_neut_cap_m` / `emit_raid_neut_cap_sel`: forbid neutral raids while home burns and cap neutral raids to `<= RAID_NEUT_MAX_N` units."""
-from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.common import (
+    B, CLAIM_TTL, FB, FREE_P, HEG_PRICE, PATROL, PILL_ATB, PILL_CAND_FRESH, PILL_LOCK_D, PILL_LOOT, P_RALLY,
+    P_SIEGE, RAID_LIFE, RESUPPLY, RES_AUTHORITY, RES_SOLARI, WORM_HOLD, _age, _annex_cost, _box_true,
+    _fac_map, _global_map, _has_trait, _log_ev, _ratio, _state, _throttle, _uid,
+)
 from rules import bkstate as bks
 from rules.bkstate import plan_did
+from rules.annexfunds import annex_wait_days
 from rules.armyclaims import _bk_target, EMERG_UNTIL
 from rules.hegfinish import VH_SPECIAL
 from rules.factions.harkonnen.raidfear import FEAR_ATB
 from rules.hegvalue import RES_HEGEMONY, VH_VILLAGE, _heg_val
-from rules.pressready import _camp_live, _launch_ready, _owned_raidsup
 from rules.uhq import _days_left
 
 PILL_SPEC_HOPS = 2       # territory hops: neutral Special Regions within this reach are unconditionally protected from pillage
@@ -69,7 +73,35 @@ def _emit_is_special_zone(fb, b, cx, z, fac=None):
     return sp
 
 
-def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
+def _protect_next_annex(fb, b, cx, helpers, fac, v, ve, no, blocked, next_pick, urgent):
+    """A waived surcharge still leaves Devastated. Protect only the next funded capture.
+
+    Raid has the live pick and the rival's landing check. Siege has already
+    excluded imminent landings and must verify the last scored pick is fresh.
+    """
+    if urgent is not None:
+        fb.op('JTrue', cond=urgent, offset=no)
+    if next_pick is not None:
+        fb.op('JNotEq', a=ve, b=next_pick, offset=no)
+    else:
+        pick = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acbs'), fb.dyn(fac))
+        fb.op('JNotEq', a=pick, b=fb.dyn(ve), offset=no)
+        now = b.field(_state(fb, b, cx), 'time')
+        age = _age(fb, b, cx, _fac_map(fb, b, cx, 'acsc', fac), ve, now, no)
+        fb.op('JSGt', a=age, b=b.const('f64', PILL_CAND_FRESH), offset=no)
+    cost = _annex_cost(fb, b, cx, v, fac)
+    fb.op('JSLte', a=cost, b=b.const('f64', 0), offset=no)
+    avail, wait = annex_wait_days(fb, b, cx, fac, cost)
+    fb.op('JSGte', a=wait, b=b.const('f64', PILL_LOCK_D), offset=no)
+    # rplock is a log-only timestamp per village, shared across scans and expired after 60 s.
+    _throttle(fb, b, cx, 'rplock', ve, 60, blocked)
+    _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)),
+                                         ('act', 'skip'), ('why', 'pilllock'), ('tgt', ve),
+                                         ('au', avail), ('c', cost), ('d', wait)])
+    fb.op('JAlways', offset=blocked)
+
+
+def pillage_dear(fb, b, cx, helpers, fac, v, ve, no, *, next_pick=None, urgent=None):
     """Neutral village v (Structure register; ve the same as Entity) for faction fac: fall through when pillaging it costs more
     Hegemony than it loots (or when v is a near-border Special Region within PILL_SPEC_HOPS), else jump to `no`."""
     u = _uid('pdr')
@@ -108,9 +140,13 @@ def pillage_dear(fb, b, cx, helpers, fac, v, ve, no):
     fb.op('Null', dst=href)
     fb.op('Null', dst=hfac)
     hres = fb.reg(cx.t('bool'))
-    for atb in (FEAR_ATB, PILL_ATB):  # no Pillaged +100% for this faction: nothing dearer
+    for atb in (FEAR_ATB, PILL_ATB):
         fb.op('Call4', dst=hres, fun=has.findex.value, arg0=hobj, arg1=b.const('i32', atb), arg2=href, arg3=hfac)
-        fb.op('JTrue', cond=hres, offset=no)
+        fb.op('JTrue', cond=hres, offset=u + 'waived')
+    fb.op('JAlways', offset=u + 'priced')
+    fb.label(u + 'waived')
+    _protect_next_annex(fb, b, cx, helpers, fac, v, ve, no, u + 'q', next_pick, urgent)
+    fb.label(u + 'priced')
     cost = _annex_cost(fb, b, cx, v, fac)
     fb.op('JSLte', a=cost, b=zero, offset=no)
     # Is this our actual next Annex pick (`acbs`)? Non-pick candidates use a shorter 20-day practical horizon.
@@ -254,6 +290,8 @@ def build_raid_econ_w(cx):
 
 def build_raid_camp_p2(cx):
     """aimod_raid_camp_p2(fac, bkt) -> bool: true only when fac's base-kill campaign against bkt is in live Phase-2 Go."""
+    from rules.pressready import _camp_live  # imports Annex valuation, which uses this module
+
     fid = cx.__dict__.get('_raid_camp_p2_fid')
     if fid is not None:
         return fid
@@ -386,6 +424,8 @@ def build_raid_muster_free(cx, pw):
 
 def build_raid_enemy_sup(cx, helpers):
     """aimod_raid_esup(y, fac, ve, sd, long_occ) -> bool: distance-scaled `_owned_raidsup` for enemy targets."""
+    from rules.pressready import _owned_raidsup
+
     fid = cx.__dict__.get('_raid_esup_fid')
     if fid is not None:
         return fid
@@ -460,6 +500,8 @@ def build_raid_release(cx):
 def emit_raid_ready(fb, b, cx, helpers, vo, y, fac, ve, sd, orders, raidable, vlib, ok, mfree, esup,
                     fail_lbl, sup_lbl, hold_lbl):
     """Run `_launch_ready`, falling back to `mfree` + `esup` for at-war enemy raids held only by plain `P_RALLY`."""
+    from rules.pressready import _launch_ready
+
     u = _uid('rmr')
     _launch_ready(fb, b, cx, helpers, y, ve, sd, orders, raidable, u + 'f', sup_lbl, u + 'h', long_occ=vlib)
     fb.op('JAlways', offset=u + 'ok')

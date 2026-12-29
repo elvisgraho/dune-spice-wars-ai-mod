@@ -1,35 +1,23 @@
-"""Raid x Instill Fear (CANDIDATES C2): a Harkonnen whose Authority is the binding constraint pillages the neutral village its
-Annex scoring wants next, so its Annex gets cheaper, instead of leaving it alone.
+"""Instill Fear buys a cheaper future neutral Annex when funding takes longer than a raid.
 
-Data (work/data.original.cdb, engine `getOccupationActionCostDetails` / `concatAnnexationCostDetails`): the development
-`InstillFear` (attribute Outpost_PreviouslyOwned_AnnexCost_MRatio, which no other development carries) blocks the trait `Pillaged` (+100% Annex
-Authority for 90 days) and makes every pillage put one stack of the village trait `InstillFear` on it: Outpost_Pillaged_Cost_APercent -0.1 per
-stack, stackingLimit 9, no duration (permanent while the village stands), whoever annexes it. The same pillage leaves the village Devastated
-for 20 days (untargetable: no Annex either) and takes 2 days. So a stack saves 10% of the base cost but locks the village ~22 days: it only
-brings the Annex forward while the missing Authority at its production (getCachedResNetProd per day) still takes longer than that lock
-(FEAR_MIN_D); once the shortfall is shorter, waiting is faster and the village is annexed as usual. At the stack cap, or once
-affordable, nothing is exempted.
-
-`fear_pick` (called by raid.py after its Annex choices are known) sets `fzt` = the village raid may pillage although it is one of our
-Annex choices (or annex-keep's), else Null: the faction has the development, the village is neutral, our Annex of it is unaffordable
-(cost summed as `_annex_cost` / bkcamp read it, against the Authority stock), the shortfall at production is over FEAR_MIN_D days, and
-fewer than FEAR_STACKS stacks stand on it. The target is sticky (map `fvil` faction -> village, set by `fear_note` when a raid launches on
-it): while it is Devastated the Annex scoring's next choice must not be pillaged too (stacks spread over villages help none). It drops when
-one of the checks fails. `fzd` = the shortfall in days (999: no production), `fzk` = the stacks now on it; the raid `start` row logs
-`fz` = the stack this pillage makes (0: not a fear raid) and `fd`."""
-from rules.common import RES_AUTHORITY, _annex_cost, _global_map, _uid
+The development blocks Pillaged and applies a permanent -10% Authority stack to
+the village. Devastated still prevents capture for 20 days. Share the funding
+window with ordinary raid scoring so both paths agree when to leave it open.
+The faction's fvil entry remembers an accepted raid through Devastated. Drop it
+on ownership change, invalid cost, a short wait or the stack cap.
+"""
+from rules.annexfunds import annex_wait_days
+from rules.common import PILL_LOCK_D, _annex_cost, _global_map, _uid, game_rows
 from rules.thresholds import _attr_index
 
 FEAR_ATB = _attr_index('Outpost_PreviouslyOwned_AnnexCost_MRatio')
 FEAR_TRAIT = 'InstillFear'
-FEAR_STACKS = 9    # trait stacking limit
-FEAR_MIN_D = 24    # Devastated plus time to approach and pillage
-
+FEAR_STACKS = next(r['props']['stackingLimit'] for r in game_rows('trait', False) if r['id'] == FEAR_TRAIT)
 FEARMAP = 'fvil'
 
 
 def fear_pick(fb, b, cx, fac, ax, fzt, fzd, fzk):
-    """Fill fzt (ent.Entity reg), fzd, fzk (f64 regs) as the module doc says."""
+    """Set the target, funding delay in days and current stacks, or Null and zeroes."""
     u = _uid('fz')
     zero = b.const('f64', 0)
     fb.op('Null', dst=fzt)
@@ -61,19 +49,8 @@ def fear_pick(fb, b, cx, fac, ax, fzt, fzd, fzk):
     fb.op('Mov', dst=cs, src=b.cast(fb.dyn(cand), 'ent.Structure'))
     cost = _annex_cost(fb, b, cx, cs, fac)
     fb.op('JSLte', a=cost, b=zero, offset=u + 'drop')
-    short = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=short, a=cost, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
-    fb.op('JSLte', a=short, b=zero, offset=u + 'drop')  # affordable: vanilla annexes it
-    days = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=days, src=b.const('f64', 999))
-    prod = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=prod, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)))
-    fb.op('JSLte', a=prod, b=zero, offset=u + 'np')
-    fb.op('SDiv', dst=days, a=short, b=prod)
-    fb.op('JSLt', a=days, b=b.const('f64', FEAR_MIN_D), offset=u + 'drop')  # saving it is quicker than the 22-day lock
-    fb.op('JSLte', a=days, b=b.const('f64', 999), offset=u + 'np')
-    fb.op('Mov', dst=days, src=b.const('f64', 999))
-    fb.label(u + 'np')
+    _, days = annex_wait_days(fb, b, cx, fac, cost)
+    fb.op('JSLt', a=days, b=b.const('f64', PILL_LOCK_D), offset=u + 'drop')
     # stacks on it now (TraitsManager.getTraitTotalStacksCount of the village's traits)
     tm = b.call('ent.Object.get_traits', cand)
     fb.op('JNull', reg=tm, offset=u + 'ok')

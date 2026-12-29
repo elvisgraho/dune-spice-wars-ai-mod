@@ -367,8 +367,13 @@ proposing an action; it cannot grant permission to move another mission's army.
   - *Drop want & Pillage cost (`annex/dropwant.py`, `pillagecost.py`, `annexstamp.py`):* non-PA
     factions with an affordable `areach`-dropped candidate boost `MSupplyDrop` for `SD_WANT_T`.
     Refuse neutral Pillage when doubling Annex cost over 90 days loses more Hegemony-per-Authority
-    than loot at `HEG_PRICE`, scoped to Annex pick or thin lists (fear/Illicit, Pillaged, leader
-    forecast captures and press exempt).
+    than loot at `HEG_PRICE`, scoped to the Annex pick or thin lists. Instill Fear and Illicit
+    Methods remove the surcharge. Both still leave a village Devastated for 20 days. Keep
+    the top neutral pick open if it can be funded in under `PILL_LOCK_D` (24 days including
+    travel and combat). Raid uses its current pick, siege uses a fresh scored pick. Both
+    use spendable Authority after reservations (`annexfunds.py`). A cash shortage, a
+    directed press or an imminent live rival capture can override this timing check.
+    A deliberate Fear raid still passes the nearby special-region safeguard.
 - **Combat, group focus and recovery (`micro.py`, `focus.py`, `spos.py`, `heal/`, `strand.py`,
   `rotate.py`, `rsguard.py`, `strike.py`).** Neutral fights judge fighting neutral armies in
   `FLEE_R` (`0` under `RETREAT`). Micro Flee owns until arrival (`FLEE_ARRIVE_R`, max
@@ -418,7 +423,9 @@ proposing an action; it cannot grant permission to move another mission's army.
     During a live base campaign's muster, attack or regroup, exclude Spice villages from
     manual casts and score the remaining candidates normally. Offices of Order cast
     automatically. At 12 or more free CP, even an engine-approved cast needs 75 Manpower
-    in stock before paying for it.
+    in stock before paying for it. Office candidates need at least 6 net Manpower and
+    4 net Water per day at selection, including replacements. Spice and special regions
+    earn the location bonus from the first Office (`factions/harkonnen/economy.py`).
   - *Base siege spending (`bkstate.own_base_siege`, `siegespend.py`, `econ.py`, `choam.py`):* active
     when main base fights below full life or threat within `SIEGE_NEAR_R` (250 + 20 s) fails base
     defense forecast. Suspends `stake` CHOAM buys and non-Military / non-Plascrete-Factory builds

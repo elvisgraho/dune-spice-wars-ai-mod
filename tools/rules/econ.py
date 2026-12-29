@@ -1,11 +1,14 @@
 """Economy buildout (`econ-score`, `bres`/`bstall`, `rdem`, `demo-gate`, `goal-smooth`). Fails safe on error."""
-from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.common import (
+    B, FB, PASSIVE_HEG_PRICE, RES_FUEL, RES_INTEL, RES_PLASCRETE, RES_SOLARI, STAND_BONUS, TRANSIENT, TRES_T,
+    _global_map, _log_ev, _ratio, _state, _throttle, _uid, game_rows,
+)
 from rules.vgate import gate_site
 from rules.bscore import stage_fb
 from rules.build import _write_names, redirect_all
 from rules.econ_util import _call_nulls, _nan_f, _sub_map
 from rules.authbuild import auth_kinds
-from rules.factions.harkonnen.economy import OFFICE, score_office
+from rules.factions.harkonnen.economy import OFFICE, check_office_budget, score_office
 from rules.doctrine_util import get_frig_fc_reserve_helper
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
@@ -792,10 +795,11 @@ def build_econ_score(cx, helpers, new_ids):
     fb.op('Mov', dst=why, src=fb.string('nuke'))
     fb.op('JAlways', offset='nan')
     fb.label('fac')
+    check_office_budget(fb, b, 1, ks, why, 'nan')
     fb.op('JNull', reg=up, offset='end')
     fb.op('JFalse', cond=_can_add(fb, b, cx, up, ks), offset='end')  # full (a demolition) or not possible: vanilla's
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(OFFICE))), b=b.const('i32', 0), offset='fbmb')
-    score_office(fb, b, cx, 1, wz, ks, res, FACTION_W, skip='end', add='fadd', log='flog')
+    score_office(fb, b, cx, 1, wz, ks, res, FACTION_W, skip='end', log='flog')
     fb.label('fbmb')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_BlackMarketBranch'))), b=b.const('i32', 0), offset='fsp')
     hn, hi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))

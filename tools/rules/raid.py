@@ -6,7 +6,8 @@ stack standing next to a weakly held enemy village walked home to resupply inste
 that can't annex (Smugglers short of authority) sat at home for minutes. A pillage loots the village's production,
 refills OCC_REFILL of max supply and occupying doesn't drain. Its costs: the village is Devastated for 20 days
 (production halved, no siege action possible) and the pillager's Annex authority cost there is doubled (trait
-Pillaged), so the villages vanilla would annex next are never raided.
+Pillaged). Even when a development waives that surcharge, the top neutral Annex
+needs a funding window check before we can afford to lock ourselves out.
 
 Abort pass, every CHECK s, over every Military ArmySiege "Pillage" order of ours (raid's and vanilla's), and while
 aimod_defend is set over our "Annex" orders too (only the `defend` trigger, and only when its fit armies lift the
@@ -59,12 +60,19 @@ doesn't go out) and the entry test is RAID_TO instead of ENTER (overwhelming, sh
   (at least one army). Order = Military prio 1 (Pillage aiPrio) ArmySiege "Pillage"; vanilla runs it like its own.
 Logs `raid` act=start / abort (why defend | home | weak: fo / ft = the forecast's our / their side), and once per RAID_GAP per faction act=refuse for the nearest
 refused candidate with our armies within RAID_R when nothing launched or it was nearer than the launched one (alt): why ready (no army passes life / supply budget), weak (H armies, C
-turrets, Mi militia vs M, tf terrain) or home (hh hostile vs ms ours near home). ax = the first excluded Annex choice
-(the top RAID_KEEP 3 by vanilla's Annex scores are excluded, affordable or not); a neutral village we can annex now (affordable, an army reaches it by aimod_vsupd; stuck-blocked ones too, capcontest.annex_afford) is never pillaged unless fear target / forecast capture (skip why annex), and `aa` (the global skip) counts only a scored one that is also reachable (govlead 065454: Gdak / Qadlulah pillaged at au 350-445; Fadak unreachable held 606 skips), nc = vanilla candidates. Fails safe: in a trap, nothing launched or cancelled on error."""
+turrets, Mi militia vs M, tf terrain) or home (hh hostile vs ms ours near home). ax = first ranked Annex choice.
+The top RAID_KEEP choices pass through the protection checks in raidlaunch. `aa` counts a scored,
+affordable and reachable neutral village (capcontest.annex_afford). nc = vanilla candidates.
+Fails safe: in a trap, nothing launched or cancelled on error."""
 from rules import bkstate as bks
 from rules.bkstate import plan_did
 from rules.commands import _order_change
-from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.common import (
+    ABORT, ACTION, B, CANCEL, CHECK, ENTER, FB, GATHER_R, HOME_M, LOCAL, MILITARY, MIN_LIFE, OWN_T,
+    RAID_ANNEX_FRESH, RAID_ANNEX_MAX, RAID_R, RAID_STALL, RAID_TO, RAID_WALK_U, RECALL_R, REGROUP,
+    RES_AUTHORITY, SUP_RESERVE, T_STRUCT, _army_loop, _atk_cover, _fc_sides, _fc_theirs, _global_map,
+    _log_ev, _my_armies, _ratio, _riding, _state, _throttle, _tick,
+)
 from rules.raidlaunch import raid_fc_window, raid_launch
 
 

@@ -713,8 +713,7 @@ DISC_HORIZON = 40  # s: a running Discovery trip counts hostile movers that can 
                    # 8 Smugglers armies walk 290 units at it for ~40 s and only left in contact, 1v8)
 DISC_RETRY = 60    # s: a world event whose Discovery trip we gave up isn't sent to again this soon (no launch/abort loop)
 DISC_SUPPLY_FLOOR = 0.5  # vanilla's Discovery termination (checkOrderTerminations, literal in f41156): any army under this share of its max supply cancels the order
-RAID_KEEP = 3      # raid never hits the top this many Annex choices (vanilla's scores), affordable or not: the next
-                   # annexes; the rest of the map is fair game (vanilla's 2-5 + Devastated own pillages left Smugglers idle)
+RAID_KEEP = 3      # number of scored Annex choices checked before allowing a raid, including a forecast denial
 AKEEP_T = 240      # s: a top-RAID_KEEP Annex choice stays protected this long after the last `annex-keep` scan listed
                    # it (every START s per faction, rules/raid.py), from raid and from vanilla's Pillage gauge (Smugglers' gauge pillaged its top Annex choices Arslulah x3,
                    # Ya-lab; raid hit Haywaz just after it left the top 3: Devastated + our Annex cost doubled)
@@ -722,6 +721,7 @@ BEHIND_E = 0.25    # raid: a village is behind another faction's main base M (se
                    # M is nearer B than it and d(B,M) + d(M,v) <= d(B,v) x (1 + this): never raided
 RAID_GROW_N = 3    # raid: while we own fewer villages, no neutral village within our Annex reach + RAID_GROW_ZONES (user:
 RAID_GROW_ZONES = 1  # expansion room first; Harkonnen pillaged its 4 neighbours twice and sat at 1 village)
+PILL_LOCK_D = 24   # 20 days Devastated plus allowance for travel, militia and the neutral occupation
 PILL_ATB = _attr_index('AnnexationCost_PillagePenalty_MRatio')  # attribute only Smugglers' Illicit Methods carries (data AegisoftheUnderworld): its owner pays no Pillaged +100%
 PILL_LOOT = 1000   # Solari a neutral Pillage looted (killplan 20261218-100309 `econ` sol across the end of Smugglers' Pillages: +987 Ara-Al'sud g818, +968 Qadwaz g2809, +1494 Ara-Al'sud g3015; GENERAL lists 500 at the neutral's start, the rest is its production)
 PILL_DAYS = 90    # days the Pillaged +100% Annex cost lasts (data trait `Pillaged`, 2700 s / DAY): an Annex paid after it costs the base again, so only Authority reachable within this window is taxed

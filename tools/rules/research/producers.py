@@ -794,7 +794,7 @@ def _emit_foundation_ladder(g, cx, res, s, name, done_lbl):
         if offer.priority <= RR_P_CORRINO_LATE:
             fb.op('JTrue', cond=g.fuel_ready, offset=nxt)
         if offer.key == K_GRIDEX:
-            fb.op('JSLt', a=g.snap.structs, b=g.counts[GRIDEX_MIN_STRUCTS], offset=nxt)
+            fb.op('JSLt', a=g.snap.structs, b=g.count(GRIDEX_MIN_STRUCTS), offset=nxt)
             fb.op('JSGte', a=g.snap.sol_net, b=s.f(GRIDEX_MAX_SOL_NET), offset=nxt)
         if offer.when:
             offer.when(g, nxt)
@@ -809,13 +809,15 @@ def _emit_opportunities(g, cx, res, s, name, done_lbl):
     """Offer one distinct follow-up, using the same snapshot as the foundation."""
     fb, b = g.fb, g.b
     plan = PLANS[name]
-    fallback = _uid('rgfallback')
-    for offer in (*plan.opportunities, *plan.fallbacks):
-        if plan.fallbacks and offer is plan.fallbacks[0]:
+    offers = plan.opportunities + plan.fallbacks
+    fallback = _uid('rgfallback') if plan.fallbacks else None
+    boundary = len(plan.opportunities)
+    for index, offer in enumerate(offers):
+        if index == boundary:
             fb.label(fallback)
-        nxt = done_lbl if plan.fallbacks and offer is plan.fallbacks[-1] else _uid('rgo')
+        nxt = done_lbl if fallback and index == len(offers) - 1 else _uid('rgo')
         if offer.when:
-            offer.when(g, fallback if plan.fallbacks and offer is plan.opportunities[-1] else nxt)
+            offer.when(g, fallback if fallback and index + 1 == boundary else nxt)
         priority, value = lit(offer.priority), lit(offer.value)
         if offer.low_income:
             threshold, low_priority, low_value = offer.low_income

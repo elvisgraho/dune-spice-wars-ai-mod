@@ -2,7 +2,14 @@
 change): the candidate scan, force pick, test and the launch of one new raid, emitted into aimod_raid by `build_raid`."""
 from rules import bkstate as bks
 from rules.bkstate import plan_did
-from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.common import (
+    AKEEP_T, ALONE_HOLD, ANNEX_ZONES, BEHIND_E, BK_RAID_LEADER, BK_RAID_NEUTRAL, BK_URG_ETA, BUNKER_R,
+    CAP_RAID_W, DD_ATB, DD_BASE_R, DEFENSE, FOOT_HOLD, FREE_P, JOINT_PREF, LOCAL, MILITARY, NEUTRAL_JOIN_TO,
+    RAID_ANNEX_FRESH, RAID_ANNEX_MAX, RAID_GAP, RAID_GAUGE, RAID_GAUGE_T, RAID_GROW_N, RAID_GROW_ZONES,
+    RAID_KEEP, RAID_LIFE, RAID_R, RAID_RETRY, RECOVER_POST, RES_AUTHORITY, SPICE_ANY, SQ_MIN, START,
+    T_STRUCT, _army_loop, _box_true, _fac_map, _fc_sides, _fc_theirs, _global_map, _log_ev, _my_armies,
+    _nbump, _new_array, _ratio, _state, _throttle, _tick, _uid,
+)
 from rules.armyclaims import _bk_target, _bk_target2, _claimed
 from rules.strat import _has_action, _press_why
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
@@ -542,16 +549,9 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
                                          ('why', fb.string('race')), ('tgt', ve)])
     fb.op('JAlways', offset='v')
     fb.label('race_ok')
-    # an Annex choice is paid for (Authority stock >= its cost): a neutral village that is no forecast capture of the leader (it denies
-    # nothing: Pillage leaves it owned by nobody and Devastated 20 d) takes no armies the Annex needs (Harkonnen g1490-1731: 5-6 armies
-    # on Qadlulah / Qadwaz with 225-372 Authority banked, Annex c 141-304, `nolaunch` NoAvailableArmy). Fear target and enemy villages stay
-    # a neutral village we can annex now (okc, stuck-blocked ones too; capcontest.annex_afford) is never pillaged unless it is the fear
-    # target (Instill Fear: no Pillaged +100%) or a leader forecast capture (user: take it, don't pillage it; govlead 065454 Gdak / Qadlulah)
-    # ... and not at all where the Annex cannot run now: a village the leader can take (`fcap`: a forecast capture, or one it can
-    # Peaceful-Annex near its land, capcontest.pa_near) that is not among our next Annex picks (`choices` / `akeep` below keep those) is
-    # pillaged, not held for an Annex that waits behind others or cannot launch (killplan 20261218-112940: `okc` held every neutral village
-    # at Authority 500, 710 Fremen / 349 Harkonnen `skip annex`, no Pillage; Atreides Peaceful-Annexed 9 villages worth ~800 Hegemony each,
-    # 1800 a special, 5 days each: a Pillage before the start devastates it 20 days, GENERAL "Siege actions")
+    # Keep affordable, reachable neutrals for Annex. A leader's forecast or nearby
+    # Peaceful Annex may justify denial. Check our own next pick separately below:
+    # only a live imminent capture (fcsoon) overrides the funding window.
     fb.op('JTrue', cond=fcsoon, offset='ao_ok')
     fb.op('JTrue', cond=fcap, offset='ao_ok')
     fb.op('JEq', a=ve, b=fzt, offset='ao_ok')
@@ -562,14 +562,9 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
                                          ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))])
     fb.op('JAlways', offset='v')
     fb.label('ao_ok')
-    # No blanket hold on every other village while some Annex choice is paid for (was `aa`, b9126b3, 283 of Smugglers' 291 skips in match
-    # 140258: 8 pillage starts; enemy Hay-ur at cost 373 against Authority 66-77, neutral Hay-ur at 205 against 48-182). A Pillage takes no
-    # Authority (it loots Solari: pillagecost.py) and the armies of a launching Annex are kept by the gauge hold, `annexwait` and the abort
-    # why annex above; what a Pillage takes from an Annex is that village's own (Devastated 20 d, the Pillaged +100%): `ao` above and `dn`
-    # below keep a village we can pay now, the `choices` hold below the ones we will pay for inside the loot's worth (pillage_dear)
-    # not what we annex next (top RAID_KEEP choices or fresh `akeep` within AKEEP_T): held only while the Annex is real
-    # (enemy: affordable now via `annex_now`; neutral: dear via `pillage_dear`; fixes `akeep` silently vetoing unaffordable enemy picks)
-    fb.op('JEq', a=ve, b=fzt, offset='akok')  # the fear target is fair game (raidfear.py)
+    # A paid Annex elsewhere is no veto. For this village protect an affordable
+    # enemy Annex or weigh the neutral's time lock and Authority cost against loot.
+    fb.op('JEq', a=ve, b=fzt, offset='chn')  # Fear still respects protected special regions
     fb.op('JNull', reg=choices, offset='chk_ak')
     fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', choices, fb.dyn(ve)), offset='ch_hold')
     fb.label('chk_ak')
@@ -583,7 +578,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     annex_now(fb, b, cx, helpers, fac, v, ve, soon, 'akok')
     fb.op('JAlways', offset='v')
     fb.label('chn')
-    pillage_dear(fb, b, cx, helpers, fac, v, ve, 'akok')
+    pillage_dear(fb, b, cx, helpers, fac, v, ve, 'akok', next_pick=ax, urgent=fcsoon)
     fb.op('JAlways', offset='v')
     fb.label('akok')
     # not a village the Annex value just dropped as a plain lone candidate (map `alonev`): we still annex it once
@@ -1042,7 +1037,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     # an Annex payable later is weighed too (rules/pillagecost.py: the Pillaged +100% against the loot, in Hegemony; the same
     # exceptions as above reached here already); a refusal logs why=pillcost
     fb.label('dn_dear')
-    pillage_dear(fb, b, cx, helpers, fac, v, ve, 'dn_ok')
+    pillage_dear(fb, b, cx, helpers, fac, v, ve, 'dn_ok', next_pick=ax)
     fb.op('JAlways', offset='v')
     fb.label('dn_ok')
     for dst, src in ((best, ve), (best_d, eff), (best_h, h), (best_sd, sd), (best_tf, tf),
@@ -1280,6 +1275,9 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JFalse', cond=jcr, offset='fail')
     joint_launch(fb, b, cx, fac, best, arr, pw)  # where, when and with what power this launch is due, for the partners' jsync / credit
     fb.label('fail')
+    fb.op('JSGt', a=fzo, b=zero, offset='fear_logged')
+    fb.op('Mov', dst=fzd, src=zero)  # unrelated raids and rejected orders have no Fear delay
+    fb.label('fear_logged')
     rhw = fb.reg(cx.t('f64'))  # the target's Hegemony weight (rules/vheg.py; the press pick ranks by it, raid's own order does not)
     fb.op('Mov', dst=rhw, src=zero)
     fb.op('Call1', dst=rhw, fun=helpers['vheg'], arg0=b.cast(best, 'ent.Structure'))

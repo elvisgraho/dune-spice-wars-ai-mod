@@ -33,7 +33,9 @@ Strong vs Smugglers, Ecaz, Fremen, Vernius in the open. Corrino is the hard coun
 
 ## For our AI
 **As Harkonnen (defaults):**
-- Pillage future captures once Instill Fear is researched (built: `factions/harkonnen/raidfear.py`; D: -10% Annex Authority per stack, limit 9, permanent, but each pillage locks the village 22 days with no Annex, so ~2 stacks pay when the Authority shortfall is long; the stacks help any later annexer); sietch strikes valued by Savage Cleansing (C5: +100 Authority first time per sietch).
+- [Instill Fear](../../tools/rules/factions/harkonnen/raidfear.py) can prepare the next neutral capture when saving Authority takes at least 24 days. The estimate includes travel and combat before the 20-day Devastated lock. Each stack cuts the base Authority cost by 10% for any later annexer, up to nine stacks. Nearby special regions stay protected.
+- [Office of Order](../../tools/rules/factions/harkonnen/economy.py) favors Spice and special regions from the first placement. Check Manpower and Water income before committing a slot.
+- Savage Cleansing rewards the first pillage of each sietch with 100 Authority (C5).
 - Fights near own land / with own ops count stronger (C14), since its units are cheap to replace; the one retreat measure stays.
 - Pressure weak-early neighbors (`pressmode.py`/`oppcost.py`/`vproact.py`; stepping-stone gaps in C7) and stay in the CHOAM race (`choam.py`, `chbudget.py`).
 
