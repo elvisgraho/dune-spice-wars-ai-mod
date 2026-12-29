@@ -158,7 +158,7 @@ def _emit_vdec_diag(fb, b, cx, fac, t, otg, tg, lcnt, cad, cbd):
     return ob_e, tb_e, pa_age, pf_e
 
 
-def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_close=0.55,
+def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, routes, vp_close=0.55,
                       out_br=None, out_cnt=None, out_ad=None, out_bd=None):
     """Select a proactive 1-by-1 base-kill target into `dst` (ent.Faction) and fall through; jump to `no` when `fac`
     lacks military readiness or has no legal replacement.
@@ -290,13 +290,16 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     best_en_eta = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=best_en_eta, src=b.const('f64', bks.ETA_MAX))
     bkd = _global_map(fb, b, cx, bks.REAL_ETA)
-    rrawv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), fb.dyn(st))
-    fb.op('JNull', reg=rrawv, offset=u + 'eo')
-    rrawi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=rrawi, src=rrawv)
-    fb.op('JEq', a=rrawi, b=b.const('i32', 0), offset=u + 'eod')
-    fb.label(u + 'eo')
-    _map_val(fb, b, cx, bkd, fac, u + 'eod', dst=own_eta)
+    fb.op('JEq', a=routes, b=b.const('i32', 0), offset=u + 'eod')
+    # Use our private Hegemony forecast. Even a contested CHOAM finish can justify
+    # postponing an optional war, though only a clear holder can commit to racing.
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.OWN_ETA), fac, u + 'eo_ch', dst=own_eta)
+    fb.label(u + 'eo_ch')
+    own_ch = fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.ROUTE_CHOAM), fac, u + 'eo_ok', dst=own_ch)
+    fb.op('JSGte', a=own_ch, b=own_eta, offset=u + 'eo_ok')
+    fb.op('Mov', dst=own_eta, src=own_ch)
+    fb.label(u + 'eo_ok')
     fb.op('JSGte', a=own_eta, b=b.const('f64', 0), offset=u + 'eod')
     fb.op('Mov', dst=own_eta, src=b.const('f64', bks.ETA_MAX))
     fb.label(u + 'eod')
@@ -398,23 +401,27 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('Bool', dst=stall, value=True)
     b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, bks.V_STALL_SKIP, fac), fb.dyn(ot), fb.dyn(t))
     bks.clear_prev_front(fb, b, cx, fac)
-    fb.op('JAlways', offset=u + 'pick')
+    fb.op('JAlways', offset=u + 'new')
     fb.label(u + 'ndmg')
     # Base-damage progress check: if a proactive campaign has run >= PROACT_NODMG_T (750s) with < 5% base damage
     # (lifeRatio >= 0.95), re-score rivals and switch if another legal rival beats `ot` by >= PROACT_SWITCH_MARGIN.
     bks.plan_voluntary(fb, b, cx, fac, u + 'keep')
     fb.op('JSLt', a=age, b=b.const('f64', PROACT_NODMG_T), offset=u + 'keep')
     fb.op('Bool', dst=ndmg_chk, value=True)
-    fb.op('JAlways', offset=u + 'pick')
+    fb.op('JAlways', offset=u + 'new')
     fb.label(u + 'keep')
     _br('keep')
     fb.op('Mov', dst=dst, src=ot)
     fb.op('JAlways', offset=u + 'ok')
     fb.label(u + 'new')
+    # Switching fronts is a new commitment. Re-scoring alone never cancels a viable incumbent,
+    # but a confirmed unreachable front still releases when no replacement is affordable.
     # Imminent-win guard: do not launch a fresh voluntary war when our own non-military win ETA is already short
     # (<= PROACT_WIN_ETA) and faster than every living rival (Match #51 Corrino CHOAM 39.5%, es=27d).
     fb.op('JSGt', a=own_eta, b=b.const('f64', PROACT_WIN_ETA), offset=u + 'nwok')
-    fb.op('JSLt', a=own_eta, b=best_en_eta, offset=u + 'non')
+    fb.op('JSGte', a=own_eta, b=best_en_eta, offset=u + 'nwok')
+    fb.op('JTrue', cond=ndmg_chk, offset=u + 'keep')
+    fb.op('JAlways', offset=u + 'non')
     fb.label(u + 'nwok')
     fb.op('JSLt', a=cnt, b=b.const('i32', PROACTIVE_START), offset=u + 'lo2')
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', RES_CP)),
@@ -423,14 +430,13 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('JNull', reg=sts, offset=u + 'pick')
     fb.op('JSGte', a=b.field(sts, 'length'), b=b.const('i32', PROACTIVE_MIN_STRUCTS), offset=u + 'pick')
     fb.label(u + 'lo2')
+    fb.op('JTrue', cond=ndmg_chk, offset=u + 'keep')
     _br('low')
     fb.op('JAlways', offset=no)
     fb.label(u + 'pick')
     own_pw = _own_combat_pw(fb, b, cx, helpers, fac)
-    fb.op('JNotNull', reg=ot, offset=u + 'opok')
     fb.op('JSGte', a=own_pw, b=b.const('f64', PROACTIVE_MIN_PW), offset=u + 'opok')
-    _br('low')
-    fb.op('JAlways', offset=no)
+    fb.op('JAlways', offset=u + 'lo2')
     fb.label(u + 'opok')
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=facs, offset=u + 'non')
@@ -447,6 +453,9 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('Null', dst=pf_b)
     fb.label(u + 'npf')
     market = b.field(st, 'choamMarket')
+    heg_on, econ_on = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('And', dst=heg_on, a=routes, b=b.const('i32', 1))
+    fb.op('And', dst=econ_on, a=routes, b=b.const('i32', 2))
     skm = _fac_map(fb, b, cx, bks.V_STALL_SKIP, fac)
     own_sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     rnames = _reasons(cx)
@@ -633,6 +642,7 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('Sub', dst=eff_d, a=eff_d, b=b.const('f64', PROACT_PREV_BONUS))
     fb.label(u + 'npb')
     # Threat-adjusted priority (public CHOAM share ratio + public Hegemony) so booming rivals outrank idle neighbors.
+    fb.op('JEq', a=econ_on, b=b.const('i32', 0), offset=u + 'nch')
     fb.op('JNull', reg=market, offset=u + 'nch')
     fb.op('Mov', dst=xch, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', market, xf))
     fb.op('JSLt', a=xch, b=_ratio(fb, b, PROACT_CHOAM_MIN), offset=u + 'nch')
@@ -640,6 +650,7 @@ def _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, dst, no, vp_cl
     fb.op('Mul', dst=tmp_d, a=tmp_d, b=b.const('f64', PROACT_CHOAM_K))
     fb.op('Sub', dst=eff_d, a=eff_d, b=tmp_d)
     fb.label(u + 'nch')
+    fb.op('JEq', a=heg_on, b=b.const('i32', 0), offset=u + 'nhg')
     fb.op('Mov', dst=xheg, src=b.call('ent.Faction.getResource', xf, b.const('i32', 7)))
     fb.op('JSLt', a=xheg, b=b.const('f64', PROACT_HEG_MIN), offset=u + 'nhg')
     fb.op('Sub', dst=tmp_d, a=xheg, b=b.const('f64', PROACT_HEG_BASE))

@@ -187,7 +187,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - `vproact.py`: Skip Peace/Truce voluntary (`pro=1`) targets when `nodrain_dist > 450u` (with own-territory fallback for Corrino truce-456) and `au < 240` (keeps at-war targets and `br='asn'` retaliation unaffected).
   - **Match #88 (`corrino-hse`, `6aee07b`, random seed, `20261228-203213-4da034f2-b5eaa3e66e.log`):** **WIN — Corrino Hegemony at `g=9,106` (`blk=0`) + SOLO BASE-KILL** (`Harkonnen Carthag g=7,407`, `84.3%` in Wave 2; `HEALTH OK`, 0 invalid rows — now 3–0 on `corrino-hse`). Step 57 verified PASS: **`0` `gfx nocand`** across 152 min, `0` `kabort`, `0` `disrupt <-> intervene` oscillation, `38/47` (`81%`) rotation survival, `43/44` worm survival (`order gone 0`), clean Ecaz truce (`g=5,721`) while killing Harkonnen, and clean `accelerate` closeout (`g=8,450 -> 9,106`).
   - **Match #89 (`corrino-dom`, `1f1ddf4`, `20261228-205333-6af333b6-b6815252ee.log`):** **WIN — Corrino Hegemony at `g=8,223` (`blk=0`) + ONE-WAVE SOLO BASE-KILL** (`Harkonnen Carthag g=5,608`, `97.96%` in 1 attack window; `HEALTH OK`, 0 invalid rows — **8.2 min faster** than Match #82, now 3–0 on `corrino-dom`). Back-to-back **`0` `gfx nocand`** across 137 min, `90%` (`27/30`) rotation survival, `0` `kabort`, clean Atreides truce (`g=4,291`) while eliminating Harkonnen, and clean `accelerate` closeout (`g=7,510 -> 8,223`).
-- **Build checks.** Both boots passed `bcheck` with 0 issues (`744` appended functions, `589,891` ops) on `corrino-hse`. All `249` modules passed `check_rule_size`, `check_test_policy`, `namecheck`, and all `16` unit tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`). Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+- **Step 58 (offline only).** The victory planner separates the faction's race ETA from public
+  threat estimates. It credits confirmed military Annexes during public inactivity, charges
+  unpaid orders cumulatively and excludes already paid occupations from future Authority needs.
+  Disabled routes no longer earn proactive targeting bonuses. A stalled campaign needs fresh
+  launch readiness to switch fronts, and destroying one of several Corrino bases no longer
+  qualifies as an immediate one-on-one win.
+  - Live checks remain open for a decisive Annex after 15 idle days, two simultaneous unpaid
+    orders, a contested CHOAM deadline, and a sole rival with multiple bases. Watch for
+    `accelerate` reversals if an occupation stalls and for missed attacks after a stall release.
+- **Build checks.** Both default boots passed `bcheck` with 0 issues (`744` appended functions, `590,386` ops each). All `249` modules passed `check_rule_size`. The test policy, `namecheck` and all `16` contract tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).
@@ -211,7 +220,6 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 ### Confirmed open issues
 
 - **Match #64 P2 macro:** CHOAM under-investment during long `active_l2` base-kill campaigns; late Authority hoarding (`>= 250`).
-- **Rule size:** `bkcamp/shared.py`, `pairs.py`, and `micro.py` exceed 1,300 lines (`casting.py` is at 1,299).
 - **Coalition coordination:** Members wait individually on `K + gc >= need` instead of pooling power (`vswait`); `footx pb` omits partner power at the foothold; phase-1 staging claims (65) can block siege picks during long musters; `_bk_split` treats default Conflict as diversion evidence without comparing active fights or arrival windows.
 - **Macro & expansion:** Finishing Annexes far from home weigh no home-defense cost; Smugglers can miss `Crafts Workshop` when slots are full (`econ._passive_swap`); free armies can idle in capture mode while Authority < `cm`; `afu stuck` backoff can linger briefly above threshold; `reserve`/`rsv` can starve a DMZ war or over-reserve council votes.
 - **Diplomacy, council & trade:** Unplaced rivals can outbid Landsraad first movers; 5-vote deny margins, `CN_TENT_MARGIN` (30 vs `topup` 60), CHOAM bid ceilings (`CH_RIVAL_MIN`/`CH_BLOCK_PX`), and `TR_*` constants are untuned; deniers on different candidates size alone; Governor & Diplomatic Congresses ballots lack surplus cut (`CN_CUT_MARGIN` vs attributes 1104/1105/1142); trade need order (`Influence > Solari > Plascrete > Intel`) may miss key buys; spice-tax `-270 Spice / +2.2k Solari` stock sale is untraced.

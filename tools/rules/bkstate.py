@@ -157,6 +157,7 @@ RIVAL = 'bkrv'         # State -> the leader's rival, the other racer (late, wit
                        # leader's own decision (the leader is no target of itself): every reader of a faction's target (`_bk_target`, the
                        # stance, the truces, the campaign) then follows it
 REAL_ETA = 'bkd'       # faction -> days to its nearest enabled finish, not padded (a deadline; `bke` is the padded ratio ETA)
+OWN_ETA = 'bkown'      # faction -> unpadded private race days, same qualifying routes as PLAN_ETA. Only read for self.
 ROUTE_HEG = 'bkdh'     # faction -> days to its Hegemony finish (absent: route off or no rate)
 ROUTE_CHOAM = 'bkdc'   # faction -> days to its CHOAM finish (absent: route off or under CHOAM_SEEN of the shares)
 ROUTE_GOV = 'bkdg'     # faction -> days left on its Governor countdown (absent: route off or not the charter owner)
@@ -1189,6 +1190,15 @@ TR_SEND_CTX = 'trctx'   # actor -> active delegated send context dynobj during a
 TR_SEQ = 'trseq'        # actor -> i32 monotonic local attempt ID counter
 
 
+def raw_routes(fb, b, cx, st):
+    """Enabled timed victories before the observation fallback. Missing config defaults to all on."""
+    mask, done = fb.reg(cx.t('i32')), _uid('rraw')
+    fb.op('Mov', dst=mask, src=b.const('i32', 7))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, ROUTES_RAW), st, done, dst=mask, typ='i32')
+    fb.label(done)
+    return mask
+
+
 def heg_contender(fb, b, cx, x, leader, yes):
     """Jump to `yes` when faction register `x` is a hegemony contender of `leader` (register): late (>= LATE_KEEP x LATE_HEG) and not
     more than LEAD_HEG x LEAD_KEEP behind it (or ahead of it). The same band that keeps a sitting leader in `bkill.py`, public
@@ -1197,6 +1207,9 @@ def heg_contender(fb, b, cx, x, leader, yes):
     hand it free time. Falls through otherwise."""
     xh, lh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     skip = _uid('hct')
+    heg = fb.reg(cx.t('i32'))
+    fb.op('And', dst=heg, a=raw_routes(fb, b, cx, _state(fb, b, cx)), b=b.const('i32', 1))
+    fb.op('JEq', a=heg, b=b.const('i32', 0), offset=skip)
     fb.op('Mov', dst=xh, src=b.call('ent.Faction.getResource', x, b.const('i32', 7)))
     fb.op('JSLt', a=xh, b=b.const('f64', LATE_HEG * LATE_KEEP), offset=skip)
     fb.op('Mov', dst=lh, src=b.call('ent.Faction.getResource', leader, b.const('i32', 7)))

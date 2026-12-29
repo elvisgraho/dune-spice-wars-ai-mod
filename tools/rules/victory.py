@@ -18,7 +18,7 @@ gov / none), the routes the game enables (`bken`) and the nearest real finish wi
 The response, from the leader's ETA `el` and ours `es` (padded days, the ratio) and the leader's real finish `elr`:
 - lead        we are the leader and no other faction races us (map `bkrv` empty): our own route. No military level. With a rival (the
               other racer, rules/bkill.py) the leader decides about it like any member about the leader: the response below, target the rival.
-- accelerate  es <= el x SELF_RACE x LVL_ENTER to start (a clear lead), kept while es <= el x SELF_RACE (x LVL_HYST until the review):
+- accelerate  es <= el x SELF_RACE x LVL_ENTER to start (a clear lead), kept while es <= el x SELF_RACE:
               we race, we do not join a coalition. The one
               edge: the old bkill race edge (1.25) and the old vplan accelerate edge (x1.1) disagreed, so a leader at 10
               days and us at 12 logged `deny` at level 0 while a fresh base was open; the two are one function now.
@@ -56,7 +56,7 @@ real finish or of the base's life relaunches it, over the VP_SAFE margin).
 - press   (hegemony leader, the whole kill does not fit) `lnd` = the days until the campaign's next strike can land: a fresh start VP_ASM_D (no
           less than VK_FLOORL, the rejected plan's), a muster / walk its pre-strike days (`asm` / `arr`), after a strike the go's due or the
           re-arm VP_REARM_D; times the same factor as the kill (SAFE fresh, KEEP running). It fits while that is within `elr`.
-- 1v1     only 1 living rival faction remains (with a live active Main Base) and it is the target (`cur != fac`): killing its Main Base is an
+- 1v1     only 1 living rival faction remains with just one active Main Base and it is the target (`cur != fac`): killing its Main Base is an
           instant Supremacy victory, so `intervene` (level 2) never rejects into `disrupt`/`deny` or diverts Phase-1 muster via `PRESS_CUT`.
 It compares against `elr`, the real days (the +1 day of `bke` is for ratios only). `raw` is stored per faction (`VK_RAW`) for
 rules/research.py's deadline.
@@ -65,7 +65,7 @@ Persistence (rules/bkstate.py V_*): per faction the incumbent response (`vobj`),
 (`vtg2`), and next review time (`vrev`); `need`/`fb` stay logged for compatibility without redundant `ObjectMap` stores.
 External threat attribution (`thr`, `trl`, `tdl`) is captured before held-target substitution and tracked per faction for
 sparse `vtrn` transition rows under a preserved `did`. A response change, a new target or a due review re-arms the review
-(VR_REVIEW s, VR_REVIEW_NEAR s while the threat finish is imminent); the accelerate hysteresis holds until it.
+(VR_REVIEW s, VR_REVIEW_NEAR s while the threat finish is imminent).
 
 Rows: `bkill` act level (f, lvl, tgt, why = the response, eta_l, eta_s, need, fb) when the response changes, and `vplan`
 (f, lead, plan, rl, rs, el, es, kd, hp%, mode, rej, why, lvl; elr real finish, en route mask, need, gap, fb, imm 1 when
@@ -79,7 +79,6 @@ from rules import bkstate as bks
 from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
 from rules.cfire import CF_TRAIT
 from rules.chbudget import require_funded_block
-from rules.hegfinish import VH_OWN_FIN
 from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MIN
 from rules.vplan_eval import (  # noqa: F401  re-exported for callers & unit tests
     NH_INTERVENE_ENTER, NH_INTERVENE_HOLD, VK_EH, VK_EJ, VK_EJ_MAPS, VK_EO, VK_ER, VK_ET, VK_GOV_JUMP_D,
@@ -96,7 +95,6 @@ SELF_RACE = 1.0   # our own ETA at most this x the leader's: we race, we don't j
 #                   loses the race unless the leader is stopped, so it joins (killplan 0a798807: Harkonnen, 5.8k behind, read
 #                   es 108 against the leader's 103 at g1560, took `accelerate`, sent the leader a peace offer that Atreides
 #                   confirmed at g1638, and raced again at g1960-2160; every accelerate row of its had es > el)
-LVL_HYST = 1.3    # the race edge holds while accelerate is the incumbent: up to SELF_RACE x this
 LVL_ENTER = 0.8   # non-racing entry requires a clear lead: es <= el * SELF_RACE * 0.8 (avoids coin-toss races)
 # Base-kill days (docs/AI-POLICY.md "Victory planner"): VP_ASM_D + base life / measured campaign pace (1.04%/day = 96d full base).
 VP_BASE_HP = 40000   # a main base's hp (REVERSING "Base death"); a Corrino base has 30000: VP_EXTRA of one
@@ -196,17 +194,7 @@ def build_victory_tick(cx, helpers):
     fb.op('JNull', reg=rvv, offset='v_nrv')
     fb.op('Mov', dst=cur, src=b.cast(rvv, 'ent.Faction'))
     fb.label('v_nrv')
-    # Domination-only mode: `ROUTES_RAW` (`bkenr`, written by rules/bkill.py before its all-on fallback) is explicitly 0
-    # (absent in standalone victory unit tests -> dom_only = False).
-    dom_only = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=dom_only, value=False)
-    rrawv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), sk)
-    fb.op('JNull', reg=rrawv, offset='v_ndom')
-    rrawi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=rrawi, src=rrawv)
-    fb.op('JNotEq', a=rrawi, b=b.const('i32', 0), offset='v_ndom')
-    fb.op('Bool', dst=dom_only, value=True)
-    fb.label('v_ndom')
+    routes = bks.raw_routes(fb, b, cx, st)
     el, es, elr, lr, need, q = (fb.reg(cx.t('f64')) for _ in range(6))
     fb.op('Mov', dst=el, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=es, src=b.const('f64', ETA_MAX))
@@ -246,14 +234,16 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=cad, src=b.const('f64', -1))
     cbd = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=cbd, src=b.const('f64', -1))
-    fb.op('JTrue', cond=dom_only, offset='v_pro_dom')
+    fb.op('JEq', a=routes, b=b.const('i32', 0), offset='v_pro_dom')
     fb.op('JNull', reg=cur, offset='v_pro_try')
     ev = b.call('haxe.ds.ObjectMap.get', bke, fb.dyn(cur))
     fb.op('JNull', reg=ev, offset='v_noldr')  # the leader is gone
     fb.op('SafeCast', dst=el, src=ev)
-    esv = b.call('haxe.ds.ObjectMap.get', bke, fb.dyn(fac))
+    # Our own conservative race estimate includes confirmed occupations. Pad once for ratios.
+    esv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.OWN_ETA), fb.dyn(fac))
     fb.op('JNull', reg=esv, offset='v_es')
     fb.op('SafeCast', dst=es, src=esv)
+    fb.op('Add', dst=es, a=es, b=b.const('f64', 1))
     fb.label('v_es')
     rdv = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(cur))
     fb.op('JNull', reg=rdv, offset='v_rd')
@@ -266,24 +256,12 @@ def build_victory_tick(cx, helpers):
     emit_obs_deadline(fb, b, cx, st, rl, t, elr)
     _map_str(fb, b, bkrt, fac, rs, 'v_rs')
     fb.label('v_rs')
-    # Self-racing Hegemony ETA uses own realistic scan (`VH_OWN_FIN`, +1 day padded to match `bke`), keeping public `fin` intact
-    _ne(fb, b, rs, 'heg', 'v_es_own')
-    ofv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_OWN_FIN), fb.dyn(fac))
-    fb.op('JNull', reg=ofv, offset='v_es_own')
-    fb.op('SafeCast', dst=q, src=ofv)
-    fb.op('JSGte', a=q, b=b.const('f64', 0), offset='v_es_pos')
-    fb.op('Mov', dst=q, src=b.const('f64', 0))
-    fb.label('v_es_pos')
-    gv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTE_GOV), fb.dyn(fac))
-    fb.op('JNull', reg=gv_, offset='v_es_pad')
-    fb.op('SafeCast', dst=xs, src=gv_)
-    fb.op('JSGte', a=xs, b=q, offset='v_es_pad')
-    fb.op('Mov', dst=q, src=xs)
-    fb.label('v_es_pad')
-    fb.op('Add', dst=q, a=q, b=b.const('f64', 1))
-    fb.op('JSLte', a=q, b=es, offset='v_es_own')
-    fb.op('Mov', dst=es, src=q)
-    fb.label('v_es_own')
+    # A contested CHOAM finish may be absent from the consensus ratio. Once this opponent
+    # is the threat, never race against a later date than its observed deadline (+1 for ratios).
+    fb.op('Add', dst=q, a=elr, b=b.const('f64', 1))
+    fb.op('JSGte', a=q, b=el, offset='v_el_ok')
+    fb.op('Mov', dst=el, src=q)
+    fb.label('v_el_ok')
     fb.op('JSGt', a=elr, b=b.const('f64', IMMINENT_D), offset='v_nim')
     fb.op('Mov', dst=imm, src=b.const('i32', 1))
     fb.label('v_nim')
@@ -296,7 +274,7 @@ def build_victory_tick(cx, helpers):
     # if we lack readiness, jump to `v_set` preserving `cur`/`resp` (`none` or `lead`); else commit `cur = pt`, `proact = True`.
     pt = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=pt)
-    _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, pt, 'v_set', vp_close=VP_CLOSE,
+    _proactive_target(fb, b, cx, helpers, fac, st, vtgt, vdid, t, pt, 'v_set', routes, vp_close=VP_CLOSE,
                       out_br=br, out_cnt=lcnt, out_ad=cad, out_bd=cbd)
     fb.op('Mov', dst=cur, src=pt)
     fb.op('Mov', dst=el, src=b.const('f64', ETA_MAX))
@@ -313,7 +291,7 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=tdl, src=elr)
     fb.op('Mov', dst=br, src=fb.string('urg'))
     fb.label('v_inc')
-    # ---- the incumbent: its response, held until its review, only against the same leader
+    # ---- the incumbent: its response only against the same leader
     inc = fb.reg(cx.t('String'))
     fb.op('Mov', dst=inc, src=fb.string('none'))
     ivv = b.call('haxe.ds.ObjectMap.get', vobj, fb.dyn(fac))
@@ -328,14 +306,6 @@ def build_victory_tick(cx, helpers):
         b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, m_), fb.dyn(fac))
     clear_ej(fb, b, cx, fac)
     fb.label('v_nfl')
-    held = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=held, value=False)
-    rvv = b.call('haxe.ds.ObjectMap.get', vrev, fb.dyn(fac))
-    fb.op('JNull', reg=rvv, offset='v_hd')
-    fb.op('SafeCast', dst=q, src=rvv)
-    fb.op('JSGte', a=t, b=q, offset='v_hd')
-    fb.op('Bool', dst=held, value=True)
-    fb.label('v_hd')
     # ---- incumbent campaign preservation (VP_CLOSE <= 0.55 or active Phase-1/2 campaign) BEFORE `accelerate`:
     # protects an active base kill (same target or another target) against 1-tick ETA jitter (`br='race'`) and
     # target-switching; active same-target Phase-1 muster and pre-strike Phase-2 approach (`otg2 == cur`, bound
@@ -464,15 +434,13 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE * LVL_ENTER))  # not the incumbent: a clear lead starts the race
     _ne(fb, b, inc, 'accelerate', 'v_rq')
     fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE))  # the incumbent keeps it down to an equal finish
-    fb.op('JFalse', cond=held, offset='v_rq')
-    fb.op('Mov', dst=rq, src=_ratio(fb, b, SELF_RACE * LVL_HYST))
     fb.label('v_rq')
     fb.op('Mul', dst=q, a=el, b=rq)
     # our own finish unknown (ETA_MAX: no estimate): there is no race to run, whatever the leader's days read (an unknown
     # leader finish too made es <= 1.25 x el and the whole coalition 'accelerate' instead of containing a clear leader)
     fb.op('JSGte', a=es, b=b.const('f64', ETA_MAX), offset='v_nrace')
     fb.op('JSGt', a=es, b=q, offset='v_nrace')
-    # Trailing the leader in Hegemony: never enter or hold `accelerate` on a tie/slower finish (`es >= el`, no 1.3x hold)
+    # Trailing the leader in Hegemony: a tie is insufficient.
     _ne(fb, b, rl, 'heg', 'v_ace_ok')
     fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
           b=b.call('ent.Faction.getResource', ldr, b.const('i32', 7)), offset='v_ace_ok')
@@ -651,6 +619,8 @@ def build_victory_tick(cx, helpers):
     fb.op('JSGte', a=xs, b=b.const('f64', 0), offset='v_xd')
     fb.op('Mov', dst=xs, src=b.const('f64', 0))
     fb.label('v_xd')
+    extra_bases = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=extra_bases, src=xs)
     fb.op('Add', dst=dd, a=dd, b=xs)
     _ne(fb, b, inc, 'intervene', 'v_nrun')
     # the assembly is behind a running campaign only once it left attrition (rules/bkcamp phase >= 1 on its bound base: a muster
@@ -836,10 +806,11 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_prs')
-    # ---- 1v1 endgame guard: when exactly 1 living rival faction remains (with a live active Main Base) and it is `cur`
+    # ---- 1v1 endgame guard: when exactly 1 living rival faction remains with its last active Main Base and it is `cur`
     # (`cur != fac`), killing its Main Base is an instant Supremacy victory — never reject `intervene (lvl 2)` via
     # `rej kill` into `disrupt (lvl 1)` or `deny (lvl 0)` (nor divert Phase-1 muster via `PRESS_CUT`). Multi-enemy
     # (`aliv >= 2`) falls through untouched to `v_prs_m`.
+    fb.op('JSGt', a=extra_bases, b=b.const('f64', 0), offset='v_prs_m')
     facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=facs, offset='v_prs_m')
     aliv = fb.reg(cx.t('i32'))
@@ -900,12 +871,9 @@ def build_victory_tick(cx, helpers):
     fb.op('JSGte', a=xs, b=b.const('f64', 900.0), offset='v_gchk_sh')
     fb.op('JSLte', a=xs, b=ob, offset='v_prs_nh2')
     fb.label('v_gchk_sh')
-    fb.op('JNull', reg=rrawv, offset='v_gchk_cm')
     gbit = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=gbit, src=rrawv)
-    fb.op('And', dst=gbit, a=gbit, b=b.const('i32', 2))
+    fb.op('And', dst=gbit, a=routes, b=b.const('i32', 2))
     fb.op('JEq', a=gbit, b=b.const('i32', 0), offset='v_gchk_heg')
-    fb.label('v_gchk_cm')
     gmkt = b.field(st, 'choamMarket')
     fb.op('JNull', reg=gmkt, offset='v_gchk_heg')
     fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', gmkt), offset='v_gchk_heg')
@@ -1198,7 +1166,7 @@ def build_victory_tick(cx, helpers):
     fb.label('v_tgd')
     # Second target `V_TGT2` (with explicit add/clear reason `t2r`) + sparse `vtrn` transition under preserved `did`.
     nt2, t2r = emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, resp, lvl, pro_i, ndc, did,
-                                 nrk, bkd)
+                                 nrk, bkd, routes)
     rev = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rev, src=q)  # the stored review time when nothing changed (q read it above)
     fb.op('JFalse', cond=chg, offset='v_rv')

@@ -57,6 +57,8 @@ def build_contender_veto(cx, new_ids=None):
     zero = b.const('f64', 0)
 
     # 1. Pending consensus leader candidate (`bkcand[st] == peer`)
+    routes = bks.raw_routes(fb, b, cx, st)
+    fb.op('JEq', a=routes, b=zi, offset='chk_rec')  # the all-on fallback has no real contenders
     bcv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkcand'), fb.dyn(st))
     fb.op('JNull', reg=bcv, offset='no_bkc')
     fb.op('JEq', a=b.as_a(bcv, 'ent.Faction', 'no_bkc'), b=1, offset='veto')
@@ -84,6 +86,9 @@ def build_contender_veto(cx, new_ids=None):
     fb.label('no_rv')
 
     # 3. Late Hegemony contender (`>= 18k & > my_heg`; `CONT_CONSOL` also vetoes any `>= 20k`)
+    heg = fb.reg(i32)
+    fb.op('And', dst=heg, a=routes, b=b.const('i32', 1))
+    fb.op('JEq', a=heg, b=zi, offset='chk_rec')
     xh, my_heg = fb.reg(f64), fb.reg(f64)
     fb.op('Mov', dst=xh, src=b.call('ent.Faction.getResource', 1, b.const('i32', 7)))
     fb.op('Mov', dst=my_heg, src=b.call('ent.Faction.getResource', 0, b.const('i32', 7)))

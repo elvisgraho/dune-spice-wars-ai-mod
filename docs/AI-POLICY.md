@@ -45,8 +45,8 @@ and forth before settling.
 - **A capture slot of the finish forecast is a village the faction's power can take.** Capture
   scanning skips enemy villages below the launch bar (`siege.emit_fc_bar` / `emit_fc_ratio`),
   neutral villages below `SIEGE_KEEP_BAR`, and villages another faction besieges. Peaceful
-  Annexation (neutral, Atreides) needs no power test and live orders stand. Own and public pictures
-  apply the same test once per village per scan (`vhweak`).
+  Annexation (neutral, Atreides) needs no power test and live orders stand. The faction caches
+  its own power test in `vhweak`. Public forecasts treat hidden army strength as unknown.
 - **A sitting hegemony leader at the late top keeps the role** regardless of rate ETAs, and
   `accelerate` requires our own finish no later than the leader's (`SELF_RACE` 1.0; unknown own
   finish never races).
@@ -509,11 +509,18 @@ Three chained passes run every 10 s per faction: `bkill.py` **observes**, `victo
   ETA (`bke`) per enabled route (CHOAM from `chfin`, Governor from `cnfin`). Hegemony sums cached
   net production, next three payable Spice taxes as steps then 1000 / 25 per day, up to three
   power-valid capture slots, and a tail paced by the slower of `VH_ORDER_GAP` and Authority income.
-  - *Public vs own:* published `fin` / `bkdh` reads only **public** state (replicated occupations,
-    replicated Peaceful Annexations, guesses ranked by landing time against public Authority ledger
-    `VH_STK` debited at actual paid capture cost with Hegemony-priority queue; never rival orders).
-    **Own** adds own Annex orders for `annex/focus.py` alone. Executing captures carry overdue clock
-    `vhdue` (cleared after `VH_SEEN_GAP`); guesses carry none.
+  - The **public forecast** (`fin`, `bkdh`) uses running Peaceful Annexations and estimates future
+    captures against the public Authority ledger. Military Annexes enter that ledger on ownership
+    change. Rival orders and hidden occupations stay private.
+  - The **private forecast** uses the faction's own orders and Authority balance. A running Annex
+    has paid at occupation start. Unpaid orders share the remaining balance in forecast order.
+    Travel and saving overlap, and occupation time follows both. Executing captures carry an
+    overdue clock (`vhdue`) that clears after `VH_SEEN_GAP`.
+  - The faction's race estimate (`bkown`) takes the earliest of its conservative Hegemony finish,
+    qualifying CHOAM finish and Governor finish. A military Annex with positive progress can
+    shorten the Hegemony estimate even after 15 days without a public capture. This calculation
+    counts only confirmed occupations, passive production and payable taxes. It rechecks the
+    occupier and action between scans and keeps any overdue delay.
 - **Leader detection and switching (`bkill.py`, `bkstate.py`).** Late hegemony (>= `LATE_HEG` 20k)
   crowns by `LEAD_HEG` (3500), by `RACE_LEAD` (1) when second is also >= 20k (publishing `bkrv` as
   leader's own rival target), or by `LEAD_RATIO` without `ETA_Q` cap; hysteresis holds down to
@@ -523,6 +530,13 @@ Three chained passes run every 10 s per faction: `bkill.py` **observes**, `victo
   strictly nearest and <= `NEAR_RATIO` (0.75) of leader's days after `NEAR_HOLD` (180 s). Contenders
   and imminent/faster finishers never receive coalition truces.
 - **Decision (`victory.py`).**
+  - The race compares our private estimate with the earlier of the leader's consensus ETA and
+    observed deadline, with one day of padding on both sides. A contested CHOAM deadline still
+    limits the time available. Falling behind ends `accelerate` even before the next review.
+  - Voluntary target changes require the same army, power, command and development readiness as
+    a fresh launch. A confirmed unreachable front releases if no replacement is affordable.
+    A routine review can retain the current front. Only enabled victory conditions contribute
+    threat bonuses to voluntary targeting.
   - *Level 0:* `none`, `lead`, `accelerate` (padded ETA <= 0.8x leader to enter, <= 1.0x to keep),
     `deny` (Governor leader, or pool/cooldown-limited CHOAM leader — military-free, council counter).
   - *Level 1 (`disrupt`):* Hegemony leader or Solari-limited CHOAM leader when kill/strike cannot
@@ -532,7 +546,8 @@ Three chained passes run every 10 s per faction: `bkill.py` **observes**, `victo
     pace replaces prior after `VP_OBS_MIN` (0.25) damage; active strikes and base Cease Fire hold
     incumbent `intervene`; between strikes, last-strike yield + `VP_REARM_S` applies when faster;
     idle clock pauses outside `intervene` and during forced peace. Rejected kills bound `elr`
-    against upward slot churn unless leader loses Hegemony.
+    against upward slot churn unless leader loses Hegemony. The forced one-on-one assault
+    applies only when the last rival has a single active main base left.
   - *Pressure (`press`):* against Hegemony leader, `intervene` also stands while next strike lands
     before `elr` (`lnd`). Posts `bcpc`: unmarched armies past `kdue + BC_PRESS_LATE` and slow
     musters missing `KILL_FIT` release to leader villages; phase-1 muster reserves cheapest

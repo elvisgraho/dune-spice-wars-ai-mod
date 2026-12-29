@@ -72,20 +72,20 @@ def _emit_vt2_budget_ok(fb, b, cx, helpers, st, fac, cand, bkd, v2_ec, v2_chf, o
     fb.op('JAlways', offset=ok_lbl)
 
 
-def _emit_ally_defer(fb, b, cx, tdl, c2_eta, defer_lbl, lvl=None, c2=None):
+def _emit_ally_defer(fb, b, cx, tdl, c2_eta, defer_lbl, *, lvl, c2, heg_on):
     """Jump to `defer_lbl` when primary target `tg` is much closer to winning than active war ally `c2`
     (`tdl < c2_eta * VT2_ALLY_RATIO` OR (`tdl <= VT2_ALLY_TDL_MAX` and `c2_eta > VT2_ALLY_C2_MIN`)),
     OR while in `disrupt:1` (`lvl == 1`) unless `c2` is strictly overtaking `tg` (`c2_eta < tdl`).
     Never suppresses a close #2 wincon threat (`c2_eta <= VT2_CRISIS_ETA` or `heg(c2) >= VT2_ALLY_HEG_EXEMPT`)."""
     u = _uid('vad')
     fb.op('JSLte', a=c2_eta, b=b.const('f64', VT2_CRISIS_ETA), offset=u + 'ok')
-    if c2 is not None:
-        fb.op('JSGte', a=b.call('ent.Faction.getResource', c2, b.const('i32', 7)),
-              b=b.const('f64', VT2_ALLY_HEG_EXEMPT), offset=u + 'ok')
-    if lvl is not None:
-        fb.op('JNotEq', a=lvl, b=b.const('i32', 1), offset=u + 'n1')
-        fb.op('JSGte', a=c2_eta, b=tdl, offset=defer_lbl)
-        fb.label(u + 'n1')
+    fb.op('JEq', a=heg_on, b=b.const('i32', 0), offset=u + 'ratio')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', c2, b.const('i32', 7)),
+          b=b.const('f64', VT2_ALLY_HEG_EXEMPT), offset=u + 'ok')
+    fb.label(u + 'ratio')
+    fb.op('JNotEq', a=lvl, b=b.const('i32', 1), offset=u + 'n1')
+    fb.op('JSGte', a=c2_eta, b=tdl, offset=defer_lbl)
+    fb.label(u + 'n1')
     q = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=q, a=c2_eta, b=_ratio(fb, b, VT2_ALLY_RATIO))
     fb.op('JSLt', a=tdl, b=q, offset=defer_lbl)
@@ -391,7 +391,7 @@ def emit_nh_intervene_ok(fb, b, cx, fac, cur, rl, inc, lr, vtgt, out_pcnt, out_o
     fb.label(u + 'd')
 
 
-def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, resp, lvl, pro_i, ndc, did, nrk, bkd):
+def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, resp, lvl, pro_i, ndc, did, nrk, bkd, routes):
     """Update `V_TGT2` with explicit add/clear reason `t2r`, persist `(VT_THR, VT_RT, VT_PRO)`, and emit a sparse
     `vtrn` transition row whenever `(thr, trl, pro_i, V_TGT2)` changes under the same `did` (`ndc == False`).
     Returns `(nt2, t2r)` for inclusion in `vdec` / `vplan`."""
@@ -409,12 +409,7 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
     fb.op('Null', dst=nt2)
     t2r = fb.reg(cx.t('String'))
     fb.op('Mov', dst=t2r, src=fb.string('none'))
-    v2i = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=v2i, src=b.const('i32', 7))
-    v2r = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), sk)
-    fb.op('JNull', reg=v2r, offset=u + 'r')
-    fb.op('SafeCast', dst=v2i, src=v2r)
-    fb.op('JNotEq', a=v2i, b=b.const('i32', 0), offset=u + 'r')
+    fb.op('JNotEq', a=routes, b=b.const('i32', 0), offset=u + 'r')
     fb.op('Mov', dst=t2r, src=fb.string('dom'))
     fb.op('JAlways', offset=u + 'd')
     fb.label(u + 'r')
@@ -426,8 +421,10 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
     fb.op('Mov', dst=t2r, src=fb.string('lvl0'))
     fb.op('JAlways', offset=u + 'd')
     fb.label(u + 'lv')
+    v2_heg = fb.reg(cx.t('i32'))
+    fb.op('And', dst=v2_heg, a=routes, b=b.const('i32', 1))
     v2_ec = fb.reg(cx.t('i32'))
-    fb.op('And', dst=v2_ec, a=v2i, b=b.const('i32', 2))
+    fb.op('And', dst=v2_ec, a=routes, b=b.const('i32', 2))
     v2_mkt = b.field(st, 'choamMarket')
     v2_chf = _global_map(fb, b, cx, CH_FINISH)
     c_vch, c_vchh = _ratio(fb, b, VT2_RIVAL_CHOAM), _ratio(fb, b, VT2_RIVAL_CH_HI)
@@ -450,15 +447,17 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
             fr_sp = _uid('vt2fs')
             fr_no = _uid('vt2x')
             fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, c2, tg), offset=fr_)
+            fb.op('JEq', a=v2_heg, b=b.const('i32', 0), offset=u + 'ally_eta')
             fb.op('Mov', dst=h2a, src=b.call('ent.Faction.getResource', c2, b.const('i32', 7)))
             fb.op('Mov', dst=h2b, src=b.call('ent.Faction.getResource', tg, b.const('i32', 7)))
             fb.op('Mov', dst=t2r, src=fb.string('heg'))
             fb.op('JSGte', a=h2a, b=h2b, offset=ok_)
+            fb.label(u + 'ally_eta')
             dv2 = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(c2))
             fb.op('JNull', reg=dv2, offset=ch_)
             fb.op('SafeCast', dst=h2a, src=dv2)
             fb.op('JSGte', a=h2a, b=b.const('f64', ETA_MAX), offset=ch_)
-            _emit_ally_defer(fb, b, cx, tdl, h2a, ch_, lvl=lvl, c2=c2)
+            _emit_ally_defer(fb, b, cx, tdl, h2a, ch_, lvl=lvl, c2=c2, heg_on=v2_heg)
             fb.op('Mov', dst=t2r, src=fb.string('urg'))
             fb.op('JSLte', a=h2a, b=b.const('f64', VT2_RIVAL_ETA), offset=ok_)
             fb.op('Mov', dst=t2r, src=fb.string('fast'))
@@ -472,7 +471,7 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
             fb.op('Mov', dst=h2b, src=b.const('f64', ETA_MAX))
             _map_val(fb, b, cx, v2_chf, c2, ch_sh, dst=h2b)
             fb.op('JSGt', a=h2b, b=b.const('f64', VT2_RIVAL_ETA), offset=ch_sh)
-            _emit_ally_defer(fb, b, cx, tdl, h2b, ch_sh, lvl=lvl, c2=c2)
+            _emit_ally_defer(fb, b, cx, tdl, h2b, ch_sh, lvl=lvl, c2=c2, heg_on=v2_heg)
             fb.op('Mov', dst=t2r, src=fb.string('choam'))
             fb.op('JAlways', offset=ok_)
             fb.label(ch_sh)
@@ -482,7 +481,7 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
             fb.op('Mov', dst=t2r, src=fb.string('choam'))
             fb.op('JSGte', a=h2a, b=c_vchh, offset=ok_)
             fb.op('JSGte', a=h2b, b=b.const('f64', CH_NONE), offset=al_)
-            _emit_ally_defer(fb, b, cx, tdl, h2b, al_, lvl=lvl, c2=c2)
+            _emit_ally_defer(fb, b, cx, tdl, h2b, al_, lvl=lvl, c2=c2, heg_on=v2_heg)
             fb.op('JAlways', offset=ok_)
             fb.label(al_)
             fb.op('Mov', dst=t2r, src=fb.string('ally'))
@@ -550,6 +549,7 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
     fb.op('JNull', reg=v2_mkt, offset=u + 'fc')
     fb.op('Mov', dst=v2_xsh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', v2_mkt, v2_x))
     fb.label(u + 'fc')
+    fb.op('JSGte', a=v2_xch, b=b.const('f64', CH_NONE), offset=u + 'fm')
     fb.op('JSGte', a=v2_xch, b=v2_xd, offset=u + 'fm')
     fb.op('Mov', dst=v2_xd, src=v2_xch)
     fb.label(u + 'fm')
@@ -561,7 +561,7 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
     fb.label(u + 'fok')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, v2_x, tg), offset=u + 'fok2')
     fb.op('JSGte', a=v2_xsh, b=c_vchh, offset=u + 'fok2')
-    _emit_ally_defer(fb, b, cx, tdl, v2_xd, u + 'fl', lvl=lvl, c2=v2_x)
+    _emit_ally_defer(fb, b, cx, tdl, v2_xd, u + 'fl', lvl=lvl, c2=v2_x, heg_on=v2_heg)
     fb.label(u + 'fok2')
     fb.op('JNull', reg=v2_bst, offset=u + 'ftk')
     fb.op('JSLt', a=v2_xd, b=v2_bd, offset=u + 'ftk')

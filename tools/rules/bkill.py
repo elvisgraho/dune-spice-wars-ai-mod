@@ -229,6 +229,8 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=bi1, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=bi2, src=b.const('f64', ETA_MAX))
     bke = _global_map(fb, b, cx, bks.PLAN_ETA)
+    own_map = _global_map(fb, b, cx, bks.OWN_ETA)
+    own = fb.reg(cx.t('f64'))
     bkd, bkrt = (_global_map(fb, b, cx, n) for n in (bks.REAL_ETA, bks.ROUTE_NAME))
     bkdh, bkdc, bkdg = (_global_map(fb, b, cx, n) for n in (bks.ROUTE_HEG, bks.ROUTE_CHOAM, bks.ROUTE_GOV))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
@@ -240,11 +242,12 @@ def build_bkill_tick(cx, helpers):
     # an eliminated faction (`State.losePlayer`: its main bases, structures and units are gone, it stays in `State.factions`):
     # it is no contender and keeps no finish, route or ETA of its own: the stale reading would keep it the leader's days
     fb.op('JNotNull', reg=b.call('ent.Faction.get_mainBase', x), offset='p2l')
-    for m_ in (bke, bkd, bkrt, bkdh, bkdc, bkdg):
+    for m_ in (bke, bkd, bkrt, bkdh, bkdc, bkdg, own_map):
         b.call('haxe.ds.ObjectMap.remove', m_, fb.dyn(x))
     fb.op('JAlways', offset='p2')
     fb.label('p2l')
     fb.op('Mov', dst=h, src=b.call('ent.Faction.getResource', x, b.const('i32', 7)))
+    fb.op('JFalse', cond=eh, offset='hh_d')  # no positional fallback on a disabled route
     fb.op('JSGte', a=hb2, b=h, offset='hh_d')
     fb.op('JSGte', a=hb1, b=h, offset='hh_2')
     fb.op('Mov', dst=hb2, src=hb1)
@@ -261,6 +264,7 @@ def build_bkill_tick(cx, helpers):
     # (villages, taxes) has no rate to read off its past; the finish is rules/hegfinish.py's structural estimate
     fb.op('Mov', dst=r, src=prod)
     fb.op('Mov', dst=eta, src=b.const('f64', ETA_MAX))
+    fb.op('Mov', dst=own, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=rd, src=b.const('f64', ETA_MAX))
     fb.op('Mov', dst=rr, src=fb.string('none'))
     for m_ in (bkdh, bkdc, bkdg):  # a route that stops being plausible leaves no stale finish
@@ -273,7 +277,7 @@ def build_bkill_tick(cx, helpers):
     # rules/hegfinish.py: passive production + the next payable spice taxes + the captures that land in time (-1: failed)
     fb.op('Mov', dst=q, src=b.const('f64', -1))
     cost.count(fb, b, cx, 'heg.fac')
-    emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, q, H_WIN)
+    emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, q, H_WIN, own)
     # the estimate fails (-1) or finds no finish in ETA_MAX days (no payable tax and no passive production: nothing recurs): the
     # faction has no hegemony finish here; the leader's own days, if it is the leader, come from the position below (hv_far)
     fb.op('JSLt', a=q, b=zero, offset='he_d')
@@ -315,6 +319,10 @@ def build_bkill_tick(cx, helpers):
     fb.label('ce_hi')
     fb.op('JSLt', a=c, b=cm1, offset='ce_d')
     fb.op('Bool', dst=late, value=True)
+    # The private race uses the same clear-holder gate. A paid Annex can change which route wins.
+    fb.op('JSGte', a=d, b=own, offset='ce_plan')
+    fb.op('Mov', dst=own, src=d)
+    fb.label('ce_plan')
     fb.op('JSGte', a=d, b=eta, offset='ce_d')
     fb.op('Mov', dst=eta, src=d)
     fb.label('ce_d')
@@ -332,9 +340,13 @@ def build_bkill_tick(cx, helpers):
     fb.op('Mov', dst=rd, src=q)
     fb.op('Mov', dst=rr, src=fb.string('gov'))
     fb.label('ge_r')
+    fb.op('JSGte', a=q, b=own, offset='ge_plan')
+    fb.op('Mov', dst=own, src=q)
+    fb.label('ge_plan')
     fb.op('JSGte', a=q, b=eta, offset='ge_d')
     fb.op('Mov', dst=eta, src=q)
     fb.label('ge_d')
+    b.call('haxe.ds.ObjectMap.set', own_map, fb.dyn(x), fb.dyn(own))
     b.call('haxe.ds.ObjectMap.set', bkd, fb.dyn(x), fb.dyn(rd))
     b.call('haxe.ds.ObjectMap.set', bkrt, fb.dyn(x), fb.dyn(rr))
     fb.op('JSGt', a=rd, b=b.const('f64', IMMINENT_D), offset='ni_d')
@@ -767,6 +779,7 @@ def build_bkill_tick(cx, helpers):
     fb.label('rv_nh_cf')
     _map_val(fb, b, cx, bkc, rv_x, 'rv_nh_c', dst=rv_xsh)
     fb.label('rv_nh_c')
+    fb.op('JSGte', a=rv_xch, b=b.const('f64', CH_NONE), offset='rv_nh_m')
     fb.op('JSGte', a=rv_xch, b=rv_xd, offset='rv_nh_m')
     fb.op('Mov', dst=rv_xd, src=rv_xch)
     fb.label('rv_nh_m')
@@ -896,6 +909,7 @@ def build_bkill_tick(cx, helpers):
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='dom_c')
     xd_ = fb.dyn(x)
     b.call('haxe.ds.ObjectMap.set', bke, xd_, fb.dyn(d))
+    b.call('haxe.ds.ObjectMap.set', own_map, xd_, fb.dyn(d))
     b.call('haxe.ds.ObjectMap.set', bkd, xd_, fb.dyn(d))
     b.call('haxe.ds.ObjectMap.set', bkrt, xd_, fb.dyn(rr))
     for m_ in (bkdh, bkdc, bkdg):
@@ -977,6 +991,9 @@ def build_bkill_propose(cx, helpers):
     fb.label('r2_wd')
     fb.op('JSGte', a=r2_wc, b=b.const('i32', 2), offset='r2_chk')
     fb.op('JSLt', a=r2_wc, b=b.const('i32', 1), offset='r2_go')
+    r2_heg = fb.reg(cx.t('i32'))
+    fb.op('And', dst=r2_heg, a=bks.raw_routes(fb, b, cx, st), b=b.const('i32', 1))
+    fb.op('JEq', a=r2_heg, b=b.const('i32', 0), offset='r2_go')
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
           b=b.const('f64', R2_WAR_OWN_HEG), offset='r2_go')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', st, fac, r2), offset='r2_go')
@@ -1099,6 +1116,7 @@ def build_bkill_propose(cx, helpers):
     xdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(x))
     fb.op('JNull', reg=xdv, offset='tr_ok')
     fb.op('SafeCast', dst=xd, src=xdv)
+    fb.op('JSGte', a=xd, b=b.const('f64', ETA_MAX), offset='tr_ok')  # absent deadline is never a close finish
     fb.op('JSLte', a=xd, b=cclose, offset='tr')
     fb.label('tr_ok')
     fb.op('JFalse', cond=b.call('ent.Faction.get_isAIPlayer', x), offset='tr_go')  # a human decides itself

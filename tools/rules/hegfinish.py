@@ -69,10 +69,9 @@ VH_CKM, VH_UAM = 'vhck', 'vhua'  # faction (+ 'p') -> mask (1 / 2 / 4) of the sl
 VH_PKM = 'vhpk'    # faction (+ 'p' public) -> mask (1 / 2 / 4) of the capture slots that are a PEACEFUL Annex (running, or the likely next one)
 PA_DAYS = 5        # D ability `PeacefullyAnnex` otherEffects `CaptureDuration` (days; x `Capture_Duration_MRatio` of Embrace Culture, ignored)
 VH_TAXT = 'vhtx'   # faction -> game time of its next payable spice tax (absent: none is payable); read by annex/focus.py
-VH_ACT = 'vhact'   # faction -> game time of its last PUBLIC capture activity: a village gained (`VH_OWN` count rose) or an Annex occupation / Peaceful
+VH_ACT = 'vhact'   # faction -> game time of its last PUBLIC capture activity: a village gained (`VH_OWN` count rose) or a Peaceful
 #                    Annexation of its running (public scan). The days since are logged as `vheg` `ix`.
 VH_OWN = 'vhown'   # faction -> number of villages it owned at the last public scan (a rise is a capture landed)
-VH_OWN_FIN = 'vhfown'  # faction -> own realistic Hegemony finish days (max(fg, fr), damped to fin0 when idle >= VH_OWN_IDLE_D with lq == 0)
 VH_OWN_IDLE_D = 15.0   # days: capture inactivity with lq == 0 before own/public Hegemony finish damps toward fin0
 VH_PUB_IDLE_SPAN = 20.0  # days past VH_OWN_IDLE_D to reach max public inactivity damping
 VH_PUB_IDLE_MAX = 0.75   # max fraction of hypothetical capture savings damped toward fin0 (keeps 0.25 residual caution)
@@ -217,6 +216,24 @@ def _peace_ok(fb, b, cx, x, w, no, pub=False):
     fb.op('JSLt', a=hops, b=b.const('i32', PANNEX_HOPS), offset=no)
 
 
+def _require_annex(fb, b, cx, x, siege, no):
+    """Only our running Annex has paid its cost and earned its progress, even at progress zero."""
+    fb.op('JNull', reg=siege, offset=no)
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', siege), b=x, offset=no)
+    kind = b.call('ent.comp.SiegeComponent.getOccupationActionKind', siege)
+    fb.op('JNull', reg=kind, offset=no)
+    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=no)
+
+
+def _annex_days(fb, b, cx, village):
+    days, done = fb.reg(cx.t('f64')), _uid('vhad')
+    fb.op('Mov', dst=days, src=_ratio(fb, b, ANNEX_DAYS))
+    fb.op('JNull', reg=b.call('ent.Entity.get_owner', village), offset=done)
+    fb.op('Mov', dst=days, src=_ratio(fb, b, OCCUPY_DAYS))
+    fb.label(done)
+    return days
+
+
 def _exec_public(fb, b, cx, x, w, yes, viewer=None, include_siege=True):
     """Jump to `yes` when faction `x` already has an executing Annex on Structure `w`: a running Peaceful
     Annexation (`Structure.capture.get(x, PA_KIND)`, documented public) or, when `include_siege` (and sight-gated by
@@ -234,12 +251,8 @@ def _exec_public(fb, b, cx, x, w, yes, viewer=None, include_siege=True):
             fb.op('Mov', dst=we, src=w)
             fb.op('JFalse', cond=b.call('ent.Faction.isInVisibleCell', viewer, we), offset=done)
             fb.label(vs)
-        wg = b.field(w, 'siege')
-        fb.op('JNull', reg=wg, offset=done)
-        fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', wg), b=x, offset=done)
-        kd = b.call('ent.comp.SiegeComponent.getOccupationActionKind', wg)
-        fb.op('JNull', reg=kd, offset=done)
-        fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=yes)
+        _require_annex(fb, b, cx, x, b.field(w, 'siege'), done)
+        fb.op('JAlways', offset=yes)
     fb.label(done)
 
 
@@ -250,8 +263,7 @@ def _live_annex(fb, b, cx, helpers, x, st, picked, lbest, lbd, lpk, t, orders=Tr
       `aiController`): days = the slowest order unit's walk (`aimod_eta`, none in Action) + (1 - `getOccupationActionProgress`)
       x the siege days (ANNEX_DAYS neutral / OCCUPY_DAYS owned, GENERAL "Siege actions");
     - any village whose `SiegeComponent.getOccupierFaction` is x with occupation action kind "Annex" running (its progress is
-      replicated component state; for a rival it is seen only with vision of the village: the finish is one global value, so
-      it is read here without that gate, as the order is).
+      private to the faction or a viewer with vision, excluded from the shared public finish).
     - any neutral village with a running Peaceful Annexation of x (`Structure.capture.get(x, PA_KIND)`: replicated state of every
       village, no vision gate in the code; the HUD shows it only to its capturer and allies): days = (startTime + duration - now) / DAY.
       lpk (i32) = 1 when lbest is such a village (its cost is paid up front: no Authority wait, nothing added to the cumulative cost).
@@ -261,7 +273,7 @@ def _live_annex(fb, b, cx, helpers, x, st, picked, lbest, lbd, lpk, t, orders=Tr
     fb.op('Null', dst=lbest)
     fb.op('Mov', dst=lbd, src=b.const('f64', 10 ** 9))
     sp, done = _uid('vlsp'), _uid('vld')
-    sd, p, rem, arr, d = (fb.reg(cx.t('f64')) for _ in range(5))
+    p, rem, arr, d = (fb.reg(cx.t('f64')) for _ in range(4))
     ve, ae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     ph, k, ix, j = (fb.reg(cx.t('i32')) for _ in range(4))
     annex = fb.dyn(fb.string('Annex'))
@@ -269,16 +281,20 @@ def _live_annex(fb, b, cx, helpers, x, st, picked, lbest, lbd, lpk, t, orders=Tr
     def land(s, sg, units, nxt):
         """days for village s (siege sg) into rem; keep it as lbest when nearer than lbd; then jump to nxt. units: the order's
         units array (walk counted while the order is not yet in Action), None for an occupation already running"""
+        if units is None:
+            _require_annex(fb, b, cx, x, sg, nxt)
         fb.op('Mov', dst=ve, src=s)
         fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=x, offset=nxt)
         for ex in picked:
             fb.op('JEq', a=s, b=ex, offset=nxt)
-        occ = _uid('vlo')
-        fb.op('Mov', dst=sd, src=_ratio(fb, b, ANNEX_DAYS))
-        fb.op('JNull', reg=b.call('ent.Entity.get_owner', ve), offset=occ)
-        fb.op('Mov', dst=sd, src=_ratio(fb, b, OCCUPY_DAYS))
-        fb.label(occ)
+        sd = _annex_days(fb, b, cx, ve)
+        # A marching order can point at somebody else's occupation or a different siege action.
+        no_progress = _uid('vlnp')
+        if units is not None:
+            fb.op('Mov', dst=p, src=b.const('f64', 0))
+            _require_annex(fb, b, cx, x, sg, no_progress)
         fb.op('Mov', dst=p, src=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', sg))
+        fb.label(no_progress)
         fb.op('Sub', dst=rem, a=b.const('f64', 1), b=p)
         fb.op('Mul', dst=rem, a=rem, b=sd)
         fb.op('Mov', dst=arr, src=b.const('f64', 0))
@@ -380,13 +396,7 @@ def _live_annex(fb, b, cx, helpers, x, st, picked, lbest, lbd, lpk, t, orders=Tr
             fb.op('Mov', dst=ve, src=w)
             fb.op('JFalse', cond=b.call('ent.Faction.isInVisibleCell', viewer, ve), offset=vlp)
             fb.label(vvis)
-        wg = b.field(w, 'siege')
-        fb.op('JNull', reg=wg, offset=vlp)
-        fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', wg), b=x, offset=vlp)
-        kd = b.call('ent.comp.SiegeComponent.getOccupationActionKind', wg)
-        fb.op('JNull', reg=kd, offset=vlp)
-        fb.op('JNotEq', a=b.call('String.__compare', kd, annex), b=b.const('i32', 0), offset=vlp)
-        land(w, wg, None, vlp)
+        land(w, b.field(w, 'siege'), None, vlp)
     fb.label(done)
 
 
@@ -505,6 +515,22 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     nown = fb.reg(cx.t('f64'))  # the villages x owns (public scan: a rise is a landed capture)
     fb.op('Mov', dst=nown, src=b.const('f64', 0))
     fb.op('Mov', dst=cmax, src=b.const('f64', 0))
+    fkd_ = b.field(x, 'kind')
+    is_ecaz = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=is_ecaz, value=False)
+    ec_d = _uid('vhec')
+    fb.op('JNull', reg=fkd_, offset=ec_d)
+    fb.op('JNotEq', a=b.call('String.__compare', fkd_, fb.dyn(fb.string('Ecaz'))), b=b.const('i32', 0), offset=ec_d)
+    fb.op('Bool', dst=is_ecaz, value=True)
+    fb.label(ec_d)
+
+    def skip_sanctuary(nxt):
+        # The same restriction applies to explicit candidates and the remaining village count.
+        ok = _uid('vheo')
+        fb.op('JFalse', cond=is_ecaz, offset=ok)
+        _has_trait(fb, b, cx, we, 'Ecaz_Sanctuary', nxt)
+        fb.label(ok)
+
     fb.op('Mov', dst=j, src=b.const('i32', 0))
     fl, fd = _uid('vhfl'), _uid('vhfd')
     from rules.annex.eligibility import emit_peace_block, emit_target_block  # lazy: annex/__init__ imports hegfinish
@@ -527,6 +553,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', fw), offset=fl)
     vf_cnt, vf_mb = _uid('vhfc'), _uid('vhfm')
     _exec_public(fb, b, cx, x, fw, vf_cnt, include_siege=not pub)  # public: PA only (no viewer for rival sieges)
+    skip_sanctuary(fl)
     emit_target_block(fb, b, cx, we, vf_mb, fac=x)
     fb.op('JAlways', offset=vf_cnt)
     fb.label(vf_mb)
@@ -559,18 +586,11 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     acost = fb.reg(cx.t('f64'))  # candidate's raw Annex Authority cost (saved before cumulative wait overwrites `cost`)
     is_cor = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=is_cor, value=False)
-    fkd_, cor_d = b.field(x, 'kind'), _uid('vhcr')
+    cor_d = _uid('vhcr')
     fb.op('JNull', reg=fkd_, offset=cor_d)
     fb.op('JNotEq', a=b.call('String.__compare', fkd_, fb.dyn(fb.string('Corrino'))), b=b.const('i32', 0), offset=cor_d)
     fb.op('Bool', dst=is_cor, value=True)
     fb.label(cor_d)
-    is_ecaz = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=is_ecaz, value=False)
-    ec_d = _uid('vhec')
-    fb.op('JNull', reg=fkd_, offset=ec_d)
-    fb.op('JNotEq', a=b.call('String.__compare', fkd_, fb.dyn(fb.string('Ecaz'))), b=b.const('i32', 0), offset=ec_d)
-    fb.op('Bool', dst=is_ecaz, value=True)
-    fb.label(ec_d)
     gdb = cx.fn('ent.Zone.getDistanceToPlayerBase')
     gnull = fb.reg(cx.code.types[gdb.type.value].definition.args[2].value)
     fb.op('Null', dst=gnull)
@@ -596,10 +616,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=we, src=w)
         fb.op('JEq', a=b.call('ent.Entity.get_owner', we), b=x, offset=mine)  # neutral and enemy villages, not our own
         fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', w), offset=lp)
-        ec_ok = _uid('vheo')
-        fb.op('JFalse', cond=is_ecaz, offset=ec_ok)
-        _has_trait(fb, b, cx, we, 'Ecaz_Sanctuary', lp)  # Ecaz never annexes its own Sanctuaries
-        fb.label(ec_ok)
+        skip_sanctuary(lp)
         for ex in picked:
             fb.op('JEq', a=w, b=ex, offset=lp)
         mil_ok = fb.reg(cx.t('bool'))
@@ -623,6 +640,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         if not pub:
             arr_, alen_ = _my_armies(fb, b, x, vnoa)
             ap_ = _army_loop(fb, b, arr_, alen_, i2, nm_, vnoa)
+            fb.op('JNotNull', reg=b.field(ap_, 'harvestComponent'), offset=nm_)
             fb.op('Mov', dst=ae, src=ap_)
             fb.op('Mov', dst=days, src=b.call('ent.Entity.getDistTo', ae, we))
             fb.op('JSGte', a=days, b=d, offset=nm_)
@@ -740,35 +758,34 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=best, src=lbest)
         fb.op('Mov', dst=ve, src=lbest)
         fb.op('Mov', dst=cost, src=_annex_cost(fb, b, cx, lbest, x))
-        lpc_, lpa_ = _uid('vhlc'), _uid('vhla')
+        lpa_ = _uid('vhla')
         if not pub:
-            fb.op('JNotEq', a=lpk, b=b.const('i32', 0), offset=lpa_)  # an Annex occupation: what its start paid (`_paid_annex`)
+            fb.op('JNotEq', a=lpk, b=b.const('i32', 0), offset=lpa_)
+            unpaid = _uid('vhup')
+            _require_annex(fb, b, cx, x, b.field(lbest, 'siege'), unpaid)
+            # Paid at occupation start. Keep its price for the tail, but stock already reflects it.
             pdl_ = _paid_annex(fb, b, cx, x, lbest)
-            fb.op('JSLte', a=pdl_, b=b.const('f64', 0), offset=lpc_)
+            fb.op('JSLte', a=pdl_, b=b.const('f64', 0), offset=lpaid)
             fb.op('Mov', dst=cost, src=pdl_)
-            fb.op('JAlways', offset=lpc_)
+            fb.op('JAlways', offset=lpaid)
+            fb.label(unpaid)
+            # Orders share one purse. Walk and saving can overlap, occupation starts after both.
+            fb.op('Add', dst=cum, a=cum, b=cost)
+            emit_auth_wait(fb, b, cx, cum, stock, aprod, days, VH_BIG)
+            fb.op('Add', dst=days, a=days, b=_annex_days(fb, b, cx, ve))
+            fb.op('JSLte', a=days, b=lbd, offset=lpaid)
+            fb.op('Mov', dst=lbd, src=days)
+            fb.op('Add', dst=uam, a=uam, b=b.const('i32', 1 << k))
+            fb.op('JAlways', offset=lpaid)
             fb.label(lpa_)
-        fb.op('JEq', a=lpk, b=b.const('i32', 0), offset=lpc_)  # a running Peaceful Annexation paid its own price (the ability's, not the Annex cost)
+        # Only running Peaceful Annexations reach here, including every public live slot.
+        lpc_ = _uid('vhlc')
         pcl_ = _pa_auth_cost(fb, b, cx, x, lbest)
         fb.op('JSLte', a=pcl_, b=b.const('f64', 0), offset=lpc_)
         fb.op('Mov', dst=cost, src=pcl_)
         fb.label(lpc_)
         if pub:  # the running PA leaves the public ledger the first time it is seen (refunded on abort, cleared on land)
             emit_ledger_charge_pa(fb, b, cx, ve, stk, paid, cost)
-        lpe = _uid('vhpe')
-        fb.op('JNotEq', a=lpk, b=b.const('i32', 0), offset=lpe)  # a running Peaceful Annexation: paid when it started
-        if not pub:  # its Authority is spent (or about to be): the guesses behind it wait for the rest (public: a running occupation is paid, and idle restarts there)
-            fb.op('Add', dst=cum, a=cum, b=cost)
-        if not pub:
-            lsg = b.field(lbest, 'siege')
-            fb.op('JNull', reg=lsg, offset=lpaid)
-            fb.op('JSGt', a=b.call('ent.comp.SiegeComponent.getOccupationActionProgress', lsg), b=b.const('f64', 0), offset=lpaid)
-            emit_auth_wait(fb, b, cx, cost, stock, aprod, days, VH_BIG)  # nothing paid yet: the Authority wait of its own cost
-            fb.op('JSLte', a=days, b=lbd, offset=lpaid)
-            fb.op('Mov', dst=lbd, src=days)
-            fb.op('Add', dst=uam, a=uam, b=b.const('i32', 1 << k))
-        fb.op('JAlways', offset=lpaid)
-        fb.label(lpe)
         fb.op('Add', dst=pkm, a=pkm, b=b.const('i32', 1 << k))
         fb.label(lpaid)
         fb.op('Mul', dst=days, a=lbd, b=b.const('f64', DAY))
@@ -776,7 +793,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         lvk = fb.reg(cx.t('i32'))
         fb.op('Mov', dst=lvk, src=b.const('i32', 1))
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_LIVE[k] + sfx), fb.dyn(x), fb.dyn(lvk))
-        if pub:  # an Annex occupation / Peaceful Annexation of x is running: it is capturing now
+        if pub:  # a Peaceful Annexation of x is running
             b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_ACT), fb.dyn(x), fb.dyn(t))
         fb.op('JAlways', offset=tail)
         fb.label(guess)
@@ -801,6 +818,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
             arr, alen = _my_armies(fb, b, x, adone)
             nm = _uid('vhm')
             ap = _army_loop(fb, b, arr, alen, i2, nm, adone)
+            fb.op('JNotNull', reg=b.field(ap, 'harvestComponent'), offset=nm)
             fb.op('Mov', dst=ae, src=ap)
             fb.op('Call3', dst=d, fun=helpers['eta'], arg0=x, arg1=ae, arg2=ve)
             fb.op('JSGte', a=d, b=tmin, offset=nm)
@@ -819,11 +837,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
         fb.op('Mov', dst=days, src=tmin)
         fb.label(gate)
         # the siege itself: an enemy village's Annex takes OCCUPY_DAYS, a neutral one's ANNEX_DAYS
-        sd, occ = fb.reg(cx.t('f64')), _uid('vhoc')
-        fb.op('Mov', dst=sd, src=_ratio(fb, b, ANNEX_DAYS))
-        fb.op('JNull', reg=b.call('ent.Entity.get_owner', ve), offset=occ)
-        fb.op('Mov', dst=sd, src=_ratio(fb, b, OCCUPY_DAYS))
-        fb.label(occ)
+        sd = _annex_days(fb, b, cx, ve)
         fb.op('Add', dst=days, a=days, b=sd)
         fb.op('Mov', dst=q_s[k], src=sd)
         gmb, gmd = _uid('vhgb'), _uid('vhgd')
@@ -920,7 +934,46 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
     fb.label(cm0 + 'e')
 
 
-def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
+def _credit_occupations(fb, b, cx, x, h, pr, taxes, caps, amounts, win, tax, live, estimate, own):
+    """Bound a conservative self ETA by a finish using only military Annexes already in progress.
+    No hypothetical follow-up villages. Recheck the occupier, action and remaining time between scans.
+    Keep the overdue penalty if defenders have already delayed a capture."""
+    done = _uid('vhcd')
+    fb.op('JEq', a=live, b=b.const('i32', 0), offset=done)
+    fb.op('JSLte', a=own, b=estimate, offset=done)
+    confirmed = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=confirmed, value=False)
+    arrivals = []
+    for k, due in enumerate(caps):
+        skip = _uid('vhcs')
+        arrival = fb.reg(cx.t('f64'))
+        arrivals.append(arrival)
+        fb.op('Mov', dst=arrival, src=b.const('f64', VH_BIG))
+        fb.op('JSGte', a=due, b=own, offset=skip)
+        bit = fb.reg(cx.t('i32'))
+        fb.op('And', dst=bit, a=live, b=b.const('i32', 1 << k))
+        fb.op('JEq', a=bit, b=b.const('i32', 0), offset=skip)
+        v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, VH_VIL[k]), fb.dyn(x))
+        village = b.as_a(v, 'ent.Structure', skip)
+        siege = b.field(village, 'siege')
+        _require_annex(fb, b, cx, x, siege, skip)
+        progress = b.call('ent.comp.SiegeComponent.getOccupationActionProgress', siege)
+        fb.op('JSLte', a=progress, b=b.const('f64', 0), offset=skip)
+        fb.op('Bool', dst=confirmed, value=True)
+        fb.op('Sub', dst=arrival, a=b.const('f64', 1), b=progress)
+        fb.op('Mul', dst=arrival, a=arrival, b=_annex_days(fb, b, cx, village))
+        fb.op('JSGte', a=arrival, b=due, offset=skip)
+        fb.op('Mov', dst=arrival, src=due)
+        fb.label(skip)
+    fb.op('JFalse', cond=confirmed, offset=done)
+    finish = fb.reg(cx.t('f64'))
+    _bisect(fb, b, cx, h, pr, taxes, arrivals, amounts, win, finish, tax)
+    fb.op('JSGte', a=finish, b=own, offset=done)
+    fb.op('Mov', dst=own, src=finish)
+    fb.label(done)
+
+
+def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win, own_fin):
     """Emit, in the observation pass for faction register `x`: fin (f64 register, set to -1 first by the caller) = days
     until `x` reaches `win` hegemony. The passive part is the cached net production only (no past tax jump in the rate,
     so the next tax is not added twice); steps are the next payable spice taxes (the report date from
@@ -931,7 +984,8 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     to the rate formula), map `vhfin0` (the same without captures), map `vhtx` (game time of the next payable tax) and logs `vheg`
     (c1-c3 landing days, w1-w3 the Hegemony each capture adds, `sk` the public Authority ledger; a slot's verdict is 1 when the finish without that capture
     alone is later; `lv` / `lq` the masks of the own / public slots with a LIVE Annex behind them, `fr` the faction's own finish:
-    `fin` is the PUBLIC one, from maps `...p` (`_scan_captures(pub=True)`: occupations running, no order read, the model day on the rest)). A slot is filled first by the captures x is
+    `fin` is the PUBLIC one, from maps `...p` (running Peaceful Annexations and guesses). `own_fin` receives
+    the private race estimate, including confirmed military occupations. A slot is filled first by the captures x is
     executing (`_live_annex`: its Annex orders in Preparation..Action, its Annex occupations running), then by the nearest
     villages (`_scan_captures`' Authority-wait model, a guess).
     Captures go on past the listed slots (`_tail`: from the last slot's landing, the slower of one village per VH_ORDER_GAP and
@@ -1060,7 +1114,6 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
         fb.label(ons_)
     fg = fb.reg(cx.t('f64'))
     _bisect(fb, b, cx, h, pr, tt, cp, ap, win, fg, tax, _tail(fb, b, cx, x, cp, vv, 'p'))
-    cost.stop(fb, b, cx, 'heg.finish', t_fin)
     # Public inactivity damping: when lpm == 0 (no live public Annex) and idle >= VH_OWN_IDLE_D (15d),
     # damp hypothetical unstarted capture savings toward f0 by min(VH_PUB_IDLE_MAX, (idle - 15) / 20),
     # keeping 0.25 residual caution while preventing long-idle neutral villages from pinning fin = 1..3d.
@@ -1079,8 +1132,7 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     fb.op('Add', dst=fg, a=fg, b=pd_)
     fb.label(pd2)
     fb.op('Mov', dst=fin, src=fg)
-    # Own realistic Hegemony finish (`VH_OWN_FIN`, read by victory.py for self-racing `es`; leaves public `fin`
-    # untouched for rival views / calibration): max(fg, f1), damped to f0 when idle >= VH_OWN_IDLE_D with lpm == 0.
+    # Keep speculative savings conservative. Only confirmed occupations can beat this bound.
     fown = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=fown, src=f1)
     of1, of2 = _uid('vhof'), _uid('vhof')
@@ -1092,7 +1144,9 @@ def emit_heg_finish(fb, b, cx, helpers, x, st, t, h, prod, fin, win):
     fb.op('JSLte', a=f0, b=fown, offset=of2)
     fb.op('Mov', dst=fown, src=f0)
     fb.label(of2)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, VH_OWN_FIN), fb.dyn(x), fb.dyn(fown))
+    _credit_occupations(fb, b, cx, x, h, pr, tt, cd, am, win, tax, lvm, f1, fown)
+    fb.op('Mov', dst=own_fin, src=fown)
+    cost.stop(fb, b, cx, 'heg.finish', t_fin)
     # what the finish depends on: the taxes and captures landed by it, the captures it dropped
     tn, cn, cm_ = (fb.reg(cx.t('i32')) for _ in range(3))
     for r_ in (tn, cn, cm_):
