@@ -49,6 +49,20 @@ leave every archive unreadable for no measured gain.
 
 ## Machine-read contracts
 
+### Orders and hunts
+
+- The `order` hook logs after `addOrder` returns. An explicit `oid : null` means the call
+  returned no order. Keep the attempt in raw counts. Exclude it from launched missions,
+  responses, reissues and order ID coverage. Older logs can omit the field altogether.
+- During one game tick a cancellation can log `end`, then `stop`, then the original
+  `order`. For the same session, faction and numeric ID, `logdata.order_timeline` replays
+  creation, phases, stop and end in that order. The first stop and end count once each
+  if cleanup repeats them that tick. Exports and raw timelines keep file order.
+- For `hunt act=start`, `ok=false` is a refusal. On a successful start, `Ms` is the
+  selected power and `M` is the available pool, which can include friendly cover.
+  The detailed report shows `Ms / H` when known. It labels the pool separately when
+  older rows lack `Ms`. The logged `gate` is a power threshold with contest exceptions.
+
 ### Fight balance rows (`tools/inject.py` `_balance_before` -> `tools/aireport.py`)
 
 `fightb` (`getOrderPowerBalance`: order fields + `b`) and `fpw` (`HPowerScore.compute`: `b`, `my`, `en`, written right before its `fightb`). Both rows write together or not at all, throttled to one pair per order per `FIGHT_ROW_GAP` (2 game s; first evaluation always writes). `aireport` reads the first and last sample of an order's fight (so the last can lag by up to `FIGHT_ROW_GAP`) and pairs `fpw` with `fightb` only when `b` matches.

@@ -467,13 +467,15 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
     seen_end = set()
     waiting, fast, operation_failures = defaultdict(list), defaultdict(list), defaultdict(list)
     latest_stop = {}
-    for e in timed:
+    for e in logdata.order_timeline(timed):
         fac, kind, at = e.get('f'), e.get('e'), time_of(e)
         if fac:
             per_faction[fac]  # include observed factions even before they issue orders
         military = str(e.get('type', '')).startswith('Military')
         if kind == 'order' and military:
             per_faction[fac]['order_attempts'] += 1
+        if logdata.refused_order(e):
+            continue  # no new order to replace a cancelled one
         if kind == 'end' and military:
             identity = ('id', e['oid']) if number(e.get('oid')) else (
                 'legacy', fac, target_key(e.get('tgt')), e.get('sa'), round(at, 1))
@@ -607,7 +609,8 @@ def _single_report(events, faction=None, event_kinds=None, crumbs=None, entity=N
     micro = [e for e in valid_selected if e.get('e') == 'micro']
     actors = [e for e in valid_selected if e.get('e') == 'dact']
     actor_ids = sum(isinstance(e.get('a'), dict) and logdata.identity(e['a'].get('id')) for e in actors)
-    order_rows = [e for e in valid_selected if e.get('e') in ('order', 'end', 'phase', 'stop')]
+    order_rows = [e for e in valid_selected if e.get('e') in ('order', 'end', 'phase', 'stop')
+                  and not logdata.refused_order(e)]
     order_ids = sum(logdata.identity(e.get('oid')) for e in order_rows)
     correlation = ('unavailable' if not order_rows else 'ids' if order_ids == len(order_rows)
                    else 'mixed ids/legacy heuristic' if order_ids else 'legacy target/time heuristic')

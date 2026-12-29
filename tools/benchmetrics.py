@@ -163,7 +163,7 @@ def responsiveness(events, g_end):
         if e['e'] == 'fight':
             if isinstance(e.get('wx'), (int, float)):
                 resp[f].append((_g(e), e['wx'], e['wy']))
-        elif isinstance(t, dict) and isinstance(t.get('x'), (int, float)):
+        elif not logdata.refused_order(e) and isinstance(t, dict) and isinstance(t.get('x'), (int, float)):
             typ = str(e.get('type'))
             if typ.startswith('Defense') or (typ == 'Military' and e.get('act') == 'ArmyFight'):
                 resp[f].append((_g(e), t['x'], t['y']))

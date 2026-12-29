@@ -150,6 +150,7 @@ class LiveCheck(unittest.TestCase):
               {'e': 'dbrk', 'f': 'Fremen', 'to': 'Harkonnen', 'k': 'ImproveRelations', 'r': 2, 'st0': 'War', 'g': 170.0},
               {'e': 'order', 'oid': 1, 'f': 'Atreides', 'tgt': tgt('Fremen'), 'act': 'ArmySiege', 'g': 90.0},
               {'e': 'order', 'oid': 2, 'f': 'Atreides', 'tgt': tgt('Fremen'), 'act': 'ArmySiege', 'g': 120.0},
+              {'e': 'order', 'oid': None, 'f': 'Atreides', 'tgt': tgt('Fremen'), 'act': 'ArmyFight', 'g': 121.0},
               {'e': 'stop', 'oid': 1, 'g': 400.0},
               {'e': 'strike', 'act': 'start', 'a': {'o': 'Atreides'}, 'en': {'o': 'Fremen'}, 'g': 130.0}]
         out = '\n'.join(scorecard.livecheck(ev, {'setup': {'controls': {'Fremen': 'mod', 'Atreides': 'mod'}}}))

@@ -155,7 +155,15 @@ class LogReadingTests(unittest.TestCase):
             return [f['kind'] for f in logfeedback.analyze(events)['findings']]
 
         self.assertNotIn('order_churn', run(lambda i: 100 + i))
+        self.assertNotIn('order_churn', run(lambda i: None))
         self.assertIn('order_churn', run(lambda i: 500 + i))
+
+    def test_refused_attempt_does_not_downgrade_order_id_coverage(self):
+        report = logfeedback.analyze([event('order', 1, oid=None, type='Military'),
+                                      event('order', 2, oid=19, type='Military')])
+        self.assertEqual(report['factions'][0]['order_attempts'], 2)
+        self.assertEqual(report['coverage']['order_correlation'], 'ids')
+        self.assertEqual(report['coverage']['order_ids'], {'available': 1, 'total': 1})
 
     def test_a_capture_conflict_already_yielded_from_a_patrol_is_no_overlap(self):
         """The rule takes the member out of a Patrol / Discovery order and logs the conflict in the same pass."""

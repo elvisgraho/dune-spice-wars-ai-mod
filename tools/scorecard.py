@@ -14,6 +14,7 @@ import json
 import math
 from pathlib import Path
 
+import logdata
 import matchoutcome
 import strategypairs
 
@@ -41,10 +42,12 @@ def siege_outcomes(events):
     sieges = collections.defaultdict(lambda: collections.Counter())
     started = {}  # (f, target, sa) -> launch g
     seen_end = set()  # an order's end is logged by more than one hook
-    for e in events:
+    for e in logdata.order_timeline(events):
         k = e.get('e')
         f = _f(e)
         if k == 'order' and str(e.get('type', '')).startswith('Military') and e.get('sa'):
+            if logdata.refused_order(e):
+                continue
             sieges[f][(e['sa'], 'launch')] += 1
             started[_order_key(e)] = e.get('g') or 0
         elif k == 'end' and str(e.get('type', '')).startswith('Military') and e.get('sa'):
@@ -1224,7 +1227,7 @@ def livecheck(events, launch=None, session_rows=None):
     """Compact per-area summaries of the rows the live checks of progress.md ask for (`mod log`, `mod log --score`)."""
     ev = {k: [] for k in LIVE_KINDS}
     for e in events:
-        if e.get('e') in ev:
+        if e.get('e') in ev and not logdata.refused_order(e):
             ev[e['e']].append(e)
     ev['gmax'] = [max((_g(e) for e in events), default=0)]
     ev['market_filtered'] = not ev['choam'] and session_rows is not None and any(

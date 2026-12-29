@@ -128,12 +128,12 @@ def reversals(events):
 
 def build(events):
     orders, writes = {}, []
-    for e in events:
+    for e in logdata.order_timeline(events):
         k, s = e['e'], e['_session']
         g = e.get('g')
         if g is None:
             continue
-        if k == 'order' and 'oid' in e:
+        if k == 'order' and logdata.identity(e.get('oid')):
             orders[(s, e['oid'])] = Order(e)
         elif k == 'phase' and (s, e.get('oid')) in orders:
             orders[(s, e['oid'])].phase_at.append((g, e.get('ph', 0)))

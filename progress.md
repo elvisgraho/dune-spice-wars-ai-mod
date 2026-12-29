@@ -287,7 +287,7 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - Code review found that zero enemy cover skipped the deep desert check in running chases.
     Check `hunt` desert withdrawals and supply losses on open sand, including close fights
     where a strong group should finish the target.
-- **Step 70, preserving defenders during insolvency. Live impact unverified.** In #100 Harkonnen
+- **Step 70 (`7ada985`), preserving defenders during insolvency. Live impact unverified.** In #100 Harkonnen
   had seven successful `soldis` at g5734–5924. After two cuts at g5797, the g5820 snapshot
   showed one army. Base pressure (`sgnear`) repeatedly opened emergency recruitment. At g5908 and
   g5924 the AI cut two more H_Demo units worth 2 Solari/day each against persistent daily
@@ -300,6 +300,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
     They now share the siege supply route check. Public estimates omit the treasury check.
     Compare `shdrop`, actual arrivals, late contest rejections and `rally` dispatches during
     debt. The fare check is per trip and does not reserve funds for simultaneous departures.
+- **Step 71, offline report corrections.** Rechecked selected Harkonnen rows from #100.
+  - At g4310 the Ars-tah hunt returned a null order ID and `ok=false`. Retain the attempt
+    and report a refusal. It contributes no active order, response or reissue.
+  - The Hadmon Pillage (9335) logged its end before the stop at g902. The detailed report
+    now identifies `AIUnits.unitMicroManagement` as the caller. Repeated cleanup callbacks
+    on order 7598 count once. See [log contract](docs/LOG-CONTRACT.md) for callback ordering.
+  - At g600 Tab-lon had 59,879 available, 27,379 selected and 8,552 hostile power.
+    The corrected launch estimate is 3.20. No game code or archived evidence changed.
+  - All 132 offline tests across the eight reporting and log reader suites passed.
+    The build checks below cover the last gameplay change in Step 70.
 - **Build checks.** Both default boots passed `bcheck` with 0 issues (`746` appended functions, `590,502` ops each). All `249` modules passed `check_rule_size`. The test policy, `namecheck` and all `81` targeted tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`, `test_livecheck`, `test_combatreview`, `test_ownership_report`, `test_scope_diagnostics`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).

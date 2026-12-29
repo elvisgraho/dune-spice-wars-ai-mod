@@ -19,7 +19,8 @@ Every event: e=event, t=app seconds, g=game seconds, f=faction (usually). Events
           army), dm (start: our nearest free army), anc (start: the besieged village for a contest, else the prey),
           obj (abort objective: the besieged village the chase yields to), x, y (tools/rules: attack on an exposed
           army or contest of a siege; H = threat around it, M = our free power in reach (abort: order power), n armies
-          sent; the order itself is a Military ArmyFight order). engage: the order left Regroup early because the
+          sent, Ms = selected power, gate = normal power threshold; the order itself is a Military ArmyFight order).
+          engage: the order left Regroup early because the
           armies within LOCAL of the core (member nearest our land) already pass the entry test (M = their power)
   retreat: act (retreat|hold|recall|pursuit|disengage: Resupply armies left shooting a powerless target|trespass: no-order armies shooting at-war structures on their zone), raw, tf, sf, adj (fight balance x100: vanilla, terrain factor, supply factor,
           adjusted; recall = every army of ours there short of supply and none in a Military order: balance 0; pursuit =
@@ -125,7 +126,8 @@ import logdata
 
 PH = ['Pa', 'W', 'P', 'Rg', 'E', 'A', 'R']
 LEGEND = ('phases Pa=Paused W=Waiting P=Preparation Rg=Regroup E=Engage A=Action R=Retreat | dist = attacking army '
-          'to target at order start | est = planned my/enemy power (req = required ratio) | fight = live power '
+          'to target at order start | est = planned my/enemy power (req = required ratio, hunt gate = normal power '
+          'threshold before contest exceptions) | fight = live power '
           'first->last (me/en change; rel@ = armies released alive then, compared up to it; deadK/N = armies removed as dead, the loss flag when logged) | end = reason [code path that stopped it] | ! = est<1.25, own loss>30% (half the armies dead when logged) or failed')
 
 
@@ -295,7 +297,7 @@ def kpw(v):
 
 
 def big(v):
-    if not isinstance(v, float):
+    if not logdata.finite(v):
         return '-'
     return f'{v / 1e6:.1f}M' if abs(v) >= 1e6 else f'{v / 1e3:.0f}k'
 
@@ -470,7 +472,8 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
     standoff = []                           # treaty / patrol / turret rows (rules/peace.py, strand.py, build.py)
     opsev = []                              # operations (rules/ops.py, opsbrain/)
     rides = []                              # worm rides (rules/ride.py)
-    for e in events:
+    timeline = list(logdata.order_timeline(events))
+    for e in timeline:
         k, f, t = e.get('e'), e.get('f'), when(e, t0)
         e['_t'] = t
         if k == 'mark':
@@ -494,7 +497,10 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
                     r['req'].append(e['req'])
         elif k == 'order':
             key = (f, ent_key(e.get('tgt')))
-            o = {'t': t, 'ev': e, 'pick': last_pick.pop(key, None), 'ph': [], 'fight': [], 'end': None, 'src': None,
+            pick = last_pick.pop(key, None)
+            if logdata.refused_order(e):
+                continue
+            o = {'t': t, 'ev': e, 'pick': pick, 'ph': [], 'fight': [], 'end': None, 'src': None,
                  'dist': dist(e, e.get('tgt'))}
             orders.append(o)
             open_orders[key].append(o)
@@ -526,7 +532,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
             if not live:
                 continue
             o = live[0]
-            if k == 'phase' and isinstance(e.get('to'), float):
+            if k == 'phase' and logdata.finite(e.get('to')):
                 p = int(e['to'])
                 name = PH[p] if 0 <= p < len(PH) else str(p)
                 if not o['ph'] or o['ph'][-1] != name:
@@ -607,16 +613,27 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
             wzbs.append(e)
         elif k == 'hunt':
             # hunt orders target an AIEntityGroup: match by faction + ArmyFight + time, not by target
-            hunts[(f, e.get('act'), e.get('why'))] += 1
-            cands = [o for o in reversed(orders) if o['ev'].get('f') == f and o['ev'].get('act') == 'ArmyFight'
-                     and ((e.get('act') == 'start' and abs(o['t'] - t) < 0.5)
-                          or (e.get('act') == 'abort' and o['end'] and abs(o['end'][0] - t) < 0.5))]
-            if cands:
-                o = cands[0]
-                if e.get('act') == 'start' and e.get('ok') is False:
-                    orders.remove(o)  # addOrder refused (armies busy): no order was created
-                else:
-                    o['hunt' if e.get('act') == 'start' else 'abort'] = e
+            act = e.get('act')
+            if act == 'start' and e.get('ok') in (False, 'false'):
+                act = 'refused'
+                # Before oid was logged, only the matching result identified a
+                # refused call. Never discard an identified or already paired order.
+                prior = fight_orders[f][-1] if fight_orders[f] else None
+                if (prior and 'oid' not in prior['ev'] and 'hunt' not in prior
+                        and prior['t'] == t and prior['end'] is None):
+                    fight_orders[f].pop()
+                    orders.remove(prior)
+                    open_orders[f, ent_key(prior['ev'].get('tgt'))].remove(prior)
+            hunts[(f, act, e.get('why'))] += 1
+            if act == 'start':
+                match = next((o for o in reversed(fight_orders[f]) if 'hunt' not in o and abs(o['t'] - t) < 0.5), None)
+                if match:
+                    match['hunt'] = e
+            elif act == 'abort':
+                match = next((o for o in reversed(fight_orders[f]) if 'abort' not in o
+                              and o['end'] and abs(o['end'][0] - t) < 0.5), None)
+                if match:
+                    match['abort'] = e
         elif k == 'fight':
             fights.append(e)
         elif k == 'micro':
@@ -649,11 +666,16 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
         pw = p.get('_pw') or {}
         est = pw.get('b')
         h = o.get('hunt')
-        if h and not p:  # hunt order: local power ours/theirs from behave.hunt
-            H, M = h.get('H') or 0, h.get('M') or 0
-            pw = {'my': float(M), 'en': float(H)}
-            est = M / H if H else None
-            p = {'sel': h.get('n'), 'cand': h.get('n'), 'req': 1.5}
+        requirement = f"req{num(p.get('req'))}"
+        if h:
+            # M is the whole pool (possibly including cover). Only Ms was dispatched.
+            enemy, selected = h.get('H'), h.get('Ms')
+            pw = {'my': selected, 'en': enemy}
+            est = selected / enemy if logdata.finite(selected) and logdata.finite(enemy) and enemy > 0 else None
+            p = {'sel': h.get('n')}
+            requirement = f"gate {num(h.get('gate'), 0)}"
+            if not logdata.finite(selected) and logdata.finite(h.get('M')):
+                requirement += f" pool {kpw(h['M'])}"
         n0 = o['ev'].get('n') if isinstance(o['ev'].get('n'), float) else None
         fights_ = [x for x in o['fight'] if isinstance(x[2], float)]
         if o.get('rel') is not None:  # released armies leave the order alive: compare up to the release only
@@ -679,7 +701,7 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
         flags = (' 3rdIgnored' if p.get('ign3rd') else '') + (' allIn' if p.get('allIn') else '')
         return (f"{'!' if bad else ' '}{clock(o['t'])} {str(e.get('f'))[:10]:<10} {str(e.get('sa') or e.get('act'))[:13]:<13} "
                 f"{ent((o.get('hunt') or e).get('tgt'))[:22]:<22} {num(p.get('sel'), 0)}/{num(p.get('cand'), 0):<3} dist{num(o['dist'], 0):<5} "
-                f"req{num(p.get('req'))} est{num(est)}({big(pw.get('my'))}/{big(pw.get('en'))}) {'>'.join(o['ph']) or '-'} "
+                f"{requirement} est{num(est)}({big(pw.get('my'))}/{big(pw.get('en'))}) {'>'.join(o['ph']) or '-'} "
                 f"| {fight} | {why}{dur}{src}{flags}")
 
     mil = [o for o in orders if all_orders or str(o['ev'].get('type')) == 'Military']
@@ -692,8 +714,8 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
             out.append(f'{f}: ' + ', '.join(f'{k}:{r} x{n}' for (k, r), n in sorted(intents[f].items(), key=lambda kv: -kv[1])))
 
     if hunts:
-        out.append('\n## Hunts (tools/rules): faction start / engage (left Regroup early) / abort reasons '
-                   '(gone truce won leash home supply drift lost weak turret objective defend chase)')
+        out.append('\n## Hunts (tools/rules): faction start / refused / engage (left Regroup early) / abort reasons '
+                   '(gone truce won leash home supply drift lost weak turret objective defend chase desert)')
         for f in sorted({k[0] for k in hunts}, key=str):
             out.append(f'{f}: ' + ', '.join(f"{a}{('-' + w) if w else ''} x{n}" for (ff, a, w), n in sorted(hunts.items(), key=str) if ff == f))
 
@@ -1183,14 +1205,19 @@ def summarize(events, faction=None, all_orders=False, crumbs=None):
     # order loops: a Cancel (order with units) followed within 2 s game by a new order of the same faction and type
     # (retreat / Defense tug, re-picked armies): flip-flop and command spam
     last, loops, lwhen = {}, Counter(), defaultdict(list)
-    for e in events:
+    for e in timeline:
         if e.get('e') not in ('stop', 'order') or not (e.get('n') or 0) or not isinstance(e.get('g'), (int, float)):
+            continue
+        if logdata.refused_order(e) or (faction and e.get('f') != faction):
             continue
         key = (e.get('f'), str(e.get('type')).split('(')[0])
         if e['e'] == 'stop' and e.get('why') == 'Cancel':
             last[key] = (e['g'], e.get('src'), e.get('ph'))
-        elif e['e'] == 'order' and key in last and e['g'] - last[key][0] <= 2:
-            lk = key + (last[key][1], last[key][2])
+        elif e['e'] == 'order' and key in last:
+            stopped, src, phase = last.pop(key)
+            if not 0 <= e['g'] - stopped <= 2:
+                continue
+            lk = key + (src, phase)
             loops[lk] += 1
             lwhen[lk].append(e['g'])
     if loops:

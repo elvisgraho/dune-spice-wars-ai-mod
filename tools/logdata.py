@@ -4,6 +4,7 @@ Validation never discards raw evidence. Invalid records remain exportable with
 errors, but cannot contribute to behavioral conclusions. IDs are match-local.
 """
 from collections import Counter
+from itertools import groupby
 import math
 
 import logschema
@@ -15,6 +16,44 @@ def finite(value):
 
 def identity(value):
     return finite(value) and value > 0 and int(value) == value
+
+
+def refused_order(row):
+    """addOrder returned null. Older logs omit oid entirely, so keep those attempts."""
+    return row.get('e') == 'order' and 'oid' in row and row['oid'] is None
+
+
+def order_timeline(events):
+    """Replay nested order callbacks in lifecycle order for stateful readers.
+
+    Hooks log on return. A synchronous cancellation can print end, stop, order.
+    Change only the slots of one identified order in one tick. Use the first
+    stop and end when cleanup repeats those callbacks. Leave unrelated records,
+    legacy rows and the source sequence intact.
+    """
+    rank = {'order': 0, 'phase': 1, 'stop': 2, 'end': 3}
+    for (_, g), group in groupby(events, lambda e: (e.get('_session'), e.get('g'))):
+        if not finite(g):
+            yield from group
+            continue
+        tick = list(group)
+        slots = {}
+        for i, row in enumerate(tick):
+            if row.get('e') in rank and identity(row.get('oid')):
+                slots.setdefault((row.get('f'), row['oid']), []).append(i)
+        for indices in slots.values():
+            if len(indices) > 1:
+                ordered = sorted((tick[i] for i in indices), key=lambda row: rank[row['e']])
+                for i, row in zip(indices, ordered):
+                    tick[i] = row
+        seen = set()
+        for row in tick:
+            if row.get('e') in ('stop', 'end') and identity(row.get('oid')):
+                key = row.get('f'), row['oid'], row['e']
+                if key in seen:
+                    continue
+                seen.add(key)
+            yield row
 
 
 # These contracts cover the events used by the feedback analyzer. Other event
