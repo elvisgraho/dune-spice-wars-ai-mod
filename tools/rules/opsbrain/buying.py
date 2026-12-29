@@ -8,6 +8,7 @@ from rules import bkstate as bks
 from rules.bkcamp.shared import BC_DEEP_LOG_D
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
+from rules.factions.harkonnen.operations import emit_surplus_intel_floor
 from rules.vgate import gate_site
 from rules.opsbrain.designate import kit_due, kit_preparer, land_level
 from rules.opsbrain.asnrace import (
@@ -46,7 +47,6 @@ DS_P0_SAVE_K = 0.50      # Phase-0 striking-range P / D_SHARED floor to hold ful
 DS_P0_SAVE_ETA = 35.0    # days: Phase-0 leader REAL_ETA ceiling to hold full MDefenseSabotage Intel reserve
 DS_FINISH_HP = 0.20      # target mainBase lifeRatio <= 20%: never buy/reserve MDefenseSabotage for a dying base (buy combat ops now)
 DS_IMMINENT_ETA = 5.0    # days: when leader REAL_ETA <= 5d, release MDefenseSabotage reserve (too late to save+prep) so combat ops fire now
-OPS_SURPLUS_INT = 300.0  # Abundant-Intel floor: when not saving for MDefenseSabotage, also offer MEMPBomb & MScavengerTeam so Intel doesn't hoard at 400+
 ASN_UNIT_INTEL = 200.0       # Intel reserve for recruiting an Assassin while actively assassinating with 0 living/queued
 ASN_UNIT_INTEL_DISC = 100.0  # ... halved when NegotiationTactics (Nefarious Contacts) is researched
 ASN_ACTIVE_INTEL = 150.0     # Intel floor while an active assassination is detected or has <= 2 cells (upkeep + Assassin contingency)
@@ -380,14 +380,14 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('p0ds_y')
     fb.op('Bool', dst=k_p0_ds, value=True)
     fb.label('p0ds_d')
-    # Abundant-Intel spending expansion (>= OPS_SURPLUS_INT, or >= DS_P0_BUY_MIN in Phase 0): offer MEMPBomb and
-    # MScavengerTeam unless saving in PHASE >= 1 (or Phase-0 striking-range `k_p0_ds`) for MDefenseSabotage (!has_def_sab).
-    sur_i = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
-    fb.op('JSGte', a=sur_i, b=b.const('f64', OPS_SURPLUS_INT), offset='sur_g')
+    # Abundant-Intel spending expansion (Piter lowers floors): offer MEMPBomb / MScavengerTeam unless saving for DS.
+    sur_i, sur_fl, p0_fl = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    emit_surplus_intel_floor(fb, b, cx, fac, sur_fl, p0_fl)
+    fb.op('JSGte', a=sur_i, b=sur_fl, offset='sur_g')
     fb.op('JFalse', cond=kres, offset='sur_end')
     fb.op('JTrue', cond=k_ph1, offset='sur_end')
     fb.op('JTrue', cond=k_p0_ds, offset='sur_end')
-    fb.op('JSLt', a=sur_i, b=b.const('f64', DS_P0_BUY_MIN), offset='sur_end')
+    fb.op('JSLt', a=sur_i, b=p0_fl, offset='sur_end')
     fb.op('JAlways', offset='sur_ok')
     fb.label('sur_g')
     fb.op('JFalse', cond=kres, offset='sur_ok')

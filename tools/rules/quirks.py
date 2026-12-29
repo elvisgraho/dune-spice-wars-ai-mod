@@ -9,33 +9,20 @@ quirk-matched domain outputs, 3-domain completion, Corrino 4-same-domain upkeep 
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.deploybase import DEPLOY_RES_MAP
+from rules.factions.common import jump_unless_councillor
+from rules.factions.corrino.economy import RH_MAX_COR_1HOP
 from rules.vgate import vanilla_gate
 
 INV_SOL_NET_MIN = -10     # min net Solari/day for InvestmentOffice unless Solari stock >= INV_SOL_STOCK_MIN
 INV_SOL_STOCK_MIN = 200   # fallback Solari stock floor for InvestmentOffice when net Solari < INV_SOL_NET_MIN
 INV_BONUS_LO = 30         # InvestmentOffice score boost on 1 econ quirk / Spice+ing_hw / special region
 INV_BONUS_HI = 50         # InvestmentOffice score boost on >=2 econ quirks or 1-hop Corrino with >=1 econ quirk
-PROP_AUTH_NET_MIN = 6.0   # min net Authority/day before Corrino builds PropagandaOffice (-1 Auth/day upkeep; post-build >= 5.0/day)
-PROP_VILLAGES_MIN = 8     # min owned villages before Corrino builds PropagandaOffice (preserve Authority during expansion)
-PROP_MAX_BUILT = 2        # empire-wide cap on PropagandaOffice (caps permanent Authority drain at -2.0/day)
-PROP_OCC_MIN = 3          # min occupied building slots on a qualifying high-output village for PropagandaOffice
-PROP_BONUS = 35           # PropagandaOffice score boost on qualifying Corrino villages
-PROP_PEN = 250.0          # fallback PropagandaOffice score penalty when called without a hard-veto `nan_lbl`
 THREE_DOM_BONUS = 25      # base 3rd-domain completion bonus on SupplyChains / Versatile / IntersectingData / FussyPeople (x stacks)
-COR_CONS2_BONUS = 18      # Corrino AdministrativeConsolidation synergy at domainCount == 2 (Economy / Statecraft)
-COR_CONS3_BONUS = 34      # Corrino AdministrativeConsolidation synergy at domainCount == 3 (completes 4-same -20% upkeep)
 PROC_PLANT_BONUS = 22     # ProcessingPlant priority boost on PreciousMetals villages (+16..+42 net Solari/day)
 MERCH_SOL_PER_BLD = 3     # Merchants: +3 Solari/day per Economy building per quirk stack
 DBROK_SOL_PER_BLD = 3     # DataBrokers: +3 Solari/day per Statecraft building per quirk stack
 DMIN_PC_PER_BLD = 1       # DesertMiners: +1 Plascrete/day per Economy building per quirk stack
 GLASS_SOL_PER_FAC = 5     # GlassSculptors: 0.5 x 10 Plascrete = +5 Solari/day per PlascreteFactory per quirk stack
-COR_DUP_BONUS = (         # Corrino 1-hop 2x stacking bonuses on high-ROI buildings (when count == 1 & empty slot > 0)
-    ('SpiceSilos', 30),
-    ('InvestmentOffice', 32),
-    ('ResearchHub', 22),
-    ('Marketplace', 28),
-    ('CraftsWorkshop', 25),
-)
 RH_KN_LOW = 12            # net Knowledge/day below which ResearchHub gets RH_LOW_BONUS
 RH_KN_MID = 17            # net Knowledge/day below which ResearchHub gets RH_MID_BONUS
 RH_KN_HIGH = 24.0         # net Knowledge/day below which booming mid-game empires get RH_HIGH_BONUS
@@ -48,7 +35,6 @@ RH_HIGH_SOL_STOCK = 950.0 # fallback Solari stock floor for mid-game RH_HIGH_BON
 RH_OPEN_PC_MIN = 45.0     # min net Plascrete/day before opening ResearchHub ramp fires (or g >= RH_OPEN_TIME / Scientists)
 RH_OPEN_TIME = 450.0      # game time (s) after which opening ResearchHub ramp fires regardless of Plascrete/day
 RH_WATER_MIN = 8          # min net Water/day for ResearchHub ramp bonus (preserves Water headroom before deficit)
-RH_MAX_COR_1HOP = 2       # max ResearchHubs per village (matches Corrino 1-hop 2x passive; stops 3x/4x slot spam)
 RH_MAX_OTHER = 1          # max ResearchHubs getting ramp bonus on non-Corrino / non-1-hop villages
 RH_SOL_NET_MIN = 20       # min net Solari/day for first 2 ResearchHubs ramp bonus (unless stock >= RH_SOL_STOCK_MIN)
 RH_SOL_STOCK_MIN = 400    # fallback Solari stock floor for first 2 ResearchHubs ramp bonus
@@ -110,8 +96,6 @@ PC_VETO_SOLN_PCN = 45     # min net Plascrete/day (with stock >= 900 & soln < 40
 PC_HARD_NET = 80          # net Plascrete/day threshold for hard Plascrete saturation (all exemptions disabled)
 PC_HARD_SOLN = 40         # net Solari/day below which non-quirk PlascreteFactory is hard-vetoed once stock >= pc_stock_cap
 PC_HARD_SOLN_PCN = 30     # min net Plascrete/day for Solari-crunch soft excess penalty
-PC_CONS_STOCK_CAP = 900   # Plascrete stock at or above which Corrino consolidation bonuses skip PlascreteFactory
-PC_CONS_NET_CAP = 75      # net Plascrete/day at or above which Corrino consolidation bonuses skip PlascreteFactory
 RDEM_AF_REDUNDANT_DIST = 150.0  # Airfield within this of an active Main Base is redundant (matches AF_CAMP_FWD_MIN)
 RDEM_PROTECT_SCORE = 1e6        # replace-demolition sentinel score protecting forward Airfields & active SpiceSilos
 MILB_CP_FREE = 5                # free CP below which village MilitaryBase gets CP-cap infrastructure boost
@@ -695,6 +679,9 @@ def _emit_rh_ramp(fb, b, cx, fac, up, k, res, is_cor, hops, gkc, nref, nan_lbl=N
         fb.op('Incr', dst=max_cor)
         fb.op('Incr', dst=max_oth)
         fb.label(u + 'ns')
+    jump_unless_councillor(fb, b, cx, fac, 'irulan', u + 'ni')
+    fb.op('Incr', dst=max_oth)
+    fb.label(u + 'ni')
     fb.op('JSGte', a=rcnt, b=max_cor, offset=nan_lbl if nan_lbl is not None else done)
     fcnt = _emit_fac_upg_cnt(fb, cx, fac, k)
     soln = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
@@ -744,38 +731,6 @@ def _emit_rh_ramp(fb, b, cx, fac, up, k, res, is_cor, hops, gkc, nref, nan_lbl=N
           b=b.const('f64', RH_HIGH_SOL_STOCK), offset=done)
     fb.label(u + 'hb')
     fb.op('Add', dst=res, a=res, b=b.const('f64', RH_HIGH_BONUS))
-    fb.label(done)
-
-
-def _emit_cor_double_stack(fb, b, cx, fac, s, up, k, res, is_cor, hops, gkc, nref):
-    """Reward Corrino 2x stacking of high-ROI buildings (`COR_DUP_BONUS`) on 1-hop Main-Base-adjacent villages
-    when an empty slot exists and the village already holds exactly 1 copy of `k` (gating `ResearchHub` dupes on
-    `sol_net >= RH_THIRD_SOL_MIN` or `_emit_sol_stock_bypass` once >= 2 `ResearchHub`s exist empire-wide)."""
-    i32 = cx.t('i32')
-    zi, i1 = b.const('i32', 0), b.const('i32', 1)
-    u = _uid('cds')
-    done = u + 'd'
-    fb.op('JFalse', cond=is_cor, offset=done)
-    fb.op('JNotEq', a=hops, b=i1, offset=done)
-    fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset=done)
-    kcnt = fb.reg(i32)
-    fb.op('Call3', dst=kcnt, fun=gkc.findex.value, arg0=up, arg1=k, arg2=nref)
-    fb.op('JNotEq', a=kcnt, b=i1, offset=done)
-    for bid, bonus in COR_DUP_BONUS:
-        nx = _uid('cdx')
-        fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string(bid))), b=zi, offset=nx)
-        if bid == 'ResearchHub':
-            fcnt = _emit_fac_upg_cnt(fb, cx, fac, k)
-            r_ok = _uid('cdr')
-            fb.op('JSLt', a=fcnt, b=b.const('i32', RH_THIRD_CNT), offset=r_ok)
-            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
-                  b=b.const('f64', RH_THIRD_SOL_MIN), offset=r_ok)
-            _emit_sol_stock_bypass(fb, b, cx, fac, r_ok)
-            fb.op('JAlways', offset=done)
-            fb.label(r_ok)
-        fb.op('Add', dst=res, a=res, b=b.const('f64', bonus))
-        fb.op('JAlways', offset=done)
-        fb.label(nx)
     fb.label(done)
 
 

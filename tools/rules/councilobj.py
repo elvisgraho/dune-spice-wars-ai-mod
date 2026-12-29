@@ -422,7 +422,7 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('ToSFloat', dst=rem, src=sc)
     fb.op('Sub', dst=rem, a=tgt, b=rem)
     fb.op('JSLte', a=rem, b=zero, offset=skipi)
-    fb.op('Mov', dst=per, src=nx)  # a click scores ceil(days left): clicks = ceil(rem / per), at least one day
+    fb.op('ToSFloat', dst=per, src=b.call(LM + 'getInvestmentIncrement', lm, x))  # engine click yield (includes Mohaim 2x)
     fb.op('JSGte', a=per, b=onef, offset=perok)
     fb.op('Mov', dst=per, src=onef)
     fb.label(perok)

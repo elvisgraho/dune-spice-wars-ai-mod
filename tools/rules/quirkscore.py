@@ -5,19 +5,20 @@ Outlined from `rules/quirks.py` / `rules/econ.py` into two standalone cached HL 
 so adding comprehensive universal quirk/region/synergy scoring adds 0 bytes to `build_econ_score`'s 9-deep
 `CHAIN_BUDGET` while shrinking `build_econ_score`'s own frame.
 """
-from rules import bkstate as bks
 from rules.build import _nan_f
 from rules.common import *  # noqa: F401,F403
+from rules.factions.common import is_faction
+from rules.factions.corrino.economy import (
+    emit_cor_consolidation, emit_cor_double_stack, emit_prop_office,
+)
 from rules.quirks import (
-    COR_CONS2_BONUS, COR_CONS3_BONUS, DBROK_SOL_PER_BLD, ECON_QUIRKS, GLASS_SOL_PER_FAC,
-    INV_BONUS_HI, INV_BONUS_LO, INV_SOL_NET_MIN, INV_SOL_STOCK_MIN, MERCH_SOL_PER_BLD,
-    PC_CONS_NET_CAP, PC_CONS_STOCK_CAP, PROC_PLANT_BONUS, PROP_AUTH_NET_MIN, PROP_BONUS,
-    PROP_MAX_BUILT, PROP_OCC_MIN, PROP_VILLAGES_MIN, Q_3DOM, Q_CONT, Q_DBROK, Q_DMIN,
-    Q_GLASS, Q_HANDY, Q_HW, Q_IND, Q_ING, Q_MERCH, Q_PLUND, Q_SCHOL, Q_SCI, Q_SEC, Q_SNET,
-    Q_VERS, Q_WELL, Q_WTRAD, Q_YOUTH, QUIRK_BITS, THREE_DOM_BONUS,
-    _emit_cor_double_stack, _emit_early_silo_bonus, _emit_fusion_plant_bonus,
-    _emit_maint_sol_boost, _emit_mil_base_bonus, _emit_rh_ramp, _emit_water_margin_boost,
-    get_mb_adj_hops,
+    DBROK_SOL_PER_BLD, ECON_QUIRKS, GLASS_SOL_PER_FAC, INV_BONUS_HI, INV_BONUS_LO,
+    INV_SOL_NET_MIN, INV_SOL_STOCK_MIN, MERCH_SOL_PER_BLD, PROC_PLANT_BONUS,
+    Q_3DOM, Q_CONT, Q_DBROK, Q_DMIN, Q_GLASS, Q_HANDY, Q_HW, Q_IND, Q_ING, Q_MERCH,
+    Q_PLUND, Q_SCHOL, Q_SCI, Q_SEC, Q_SNET, Q_VERS, Q_WELL, Q_WTRAD, Q_YOUTH,
+    QUIRK_BITS, THREE_DOM_BONUS,
+    _emit_early_silo_bonus, _emit_fusion_plant_bonus, _emit_maint_sol_boost,
+    _emit_mil_base_bonus, _emit_rh_ramp, _emit_water_margin_boost, get_mb_adj_hops,
 )
 
 # Building property bitmask (derived once from CDB at build time)
@@ -307,89 +308,6 @@ def _emit_inv_office(fb, b, cx, s, fac, up, z, qmask, res, is_cor, hops, stacks,
     del tmp_b
 
 
-def _emit_prop_office(fb, b, cx, s, fac, up, k, z, res, is_cor, icnt, cnt_eco, cnt_st,
-                      gkc, nref, tmp_i, veto_lbl, cont_lbl, done_lbl):
-    """Realized-output `PropagandaOffice` gate (Corrino-only, -1.0 Auth/d permanent upkeep):
-    Requires auth_net >= 6, villages >= 8, built < 2, no DENY/CHAIN reserve, empty > 0, occ >= 3, AND real high output:
-    Spice+Refinery, Special+CraftsWorkshop, PreciousMetals+ProcessingPlant, >= 2 ResearchHub, or >= 2 real Eco/State
-    producers (excluding MonitoringStation, InvestmentOffice, MaintenanceCenter)."""
-    i32 = cx.t('i32')
-    zi, i1, i2 = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
-    u = _uid('qpo')
-    pok = u + 'ok'
-    fb.op('JFalse', cond=is_cor, offset=done_lbl)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_AUTHORITY)),
-          b=b.const('f64', PROP_AUTH_NET_MIN), offset=veto_lbl)
-    pvs = b.call('ent.Faction.getVillages', fac)
-    fb.op('JNull', reg=pvs, offset=veto_lbl)
-    pvlen = b.field(pvs, 'length')
-    fb.op('JSLt', a=pvlen, b=b.const('i32', PROP_VILLAGES_MIN), offset=veto_lbl)
-    pcnt, pi = fb.reg(i32), fb.reg(i32)
-    fb.op('Mov', dst=pcnt, src=zi)
-    fb.op('Mov', dst=pi, src=zi)
-    b.loop_head(u + 'pl')
-    fb.op('JSGte', a=pi, b=pvlen, offset=u + 'pld')
-    pst = b.cast(b.call('hl.types.ArrayObj.getDyn', pvs, pi), 'ent.Structure')
-    fb.op('Incr', dst=pi)
-    fb.op('JNull', reg=pst, offset=u + 'pl')
-    pup = b.field(pst, 'upgrades')
-    fb.op('JNull', reg=pup, offset=u + 'pl')
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=pup, arg1=k, arg2=nref)
-    fb.op('Add', dst=pcnt, a=pcnt, b=tmp_i)
-    fb.op('JAlways', offset=u + 'pl')
-    fb.label(u + 'pld')
-    fb.op('JSGte', a=pcnt, b=b.const('i32', PROP_MAX_BUILT), offset=veto_lbl)
-    bks.denial_need(fb, b, cx, fac, u + 'nd')
-    fb.op('JAlways', offset=veto_lbl)
-    fb.label(u + 'nd')
-    bks.chain_need(fb, b, cx, fac, u + 'nc')
-    fb.op('JAlways', offset=veto_lbl)
-    fb.label(u + 'nc')
-    fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset=veto_lbl)
-    gos = cx.fn('ent.Structure.getOccupiedOutpostSlots')
-    gnul = fb.reg(cx.code.types[gos.type.value].definition.args[1].value)
-    fb.op('Null', dst=gnul)
-    fb.op('Call2', dst=tmp_i, fun=gos.findex.value, arg0=s, arg1=gnul)
-    fb.op('JSLt', a=tmp_i, b=b.const('i32', PROP_OCC_MIN), offset=veto_lbl)
-    # 1. Spice + built Refinery
-    fb.op('JNull', reg=z, offset=u + 'rh')
-    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', z), offset=u + 'sp')
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('Refinery'), arg2=nref)
-    fb.op('JSGte', a=tmp_i, b=i1, offset=pok)
-    # 2. Special Region (aiWeight >= 20) + built CraftsWorkshop
-    fb.label(u + 'sp')
-    paw = fb.get(z, 'inf', 'props', 'aiWeight')
-    fb.op('JNull', reg=paw, offset=u + 'pm')
-    pawf = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=pawf, src=paw)
-    fb.op('JSLt', a=pawf, b=b.const('f64', 20), offset=u + 'pm')
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('CraftsWorkshop'), arg2=nref)
-    fb.op('JSGte', a=tmp_i, b=i1, offset=pok)
-    # 3. PreciousMetals + built ProcessingPlant
-    fb.label(u + 'pm')
-    fb.op('JFalse', cond=b.call('ent.Zone.hasNaturalResourceOptimizedWithBuilding', z, fb.string('ProcessingPlant')),
-          offset=u + 'rh')
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('ProcessingPlant'), arg2=nref)
-    fb.op('JSGte', a=tmp_i, b=i1, offset=pok)
-    # 4. >= 2 ResearchHub
-    fb.label(u + 'rh')
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('ResearchHub'), arg2=nref)
-    fb.op('JSGte', a=tmp_i, b=i2, offset=pok)
-    # 5. >= 2 real Economy / Statecraft producers (excluding zero-output MonitoringStation / InvestmentOffice / MaintenanceCenter)
-    prod_n = fb.reg(i32)
-    fb.op('Add', dst=prod_n, a=cnt_eco, b=cnt_st)
-    fb.op('Sub', dst=prod_n, a=prod_n, b=icnt)
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('MonitoringStation'), arg2=nref)
-    fb.op('Sub', dst=prod_n, a=prod_n, b=tmp_i)
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('MaintenanceCenter'), arg2=nref)
-    fb.op('Sub', dst=prod_n, a=prod_n, b=tmp_i)
-    fb.op('JSGte', a=prod_n, b=i2, offset=pok)
-    fb.op('JAlways', offset=veto_lbl)
-    fb.label(pok)
-    fb.op('Add', dst=res, a=res, b=b.const('f64', PROP_BONUS))
-    fb.op('JAlways', offset=cont_lbl)
-
-
 def get_quirk_score_helper(cx, helpers, new_ids):
     """Return cached HL helper
     `(ent.Structure, ent.Faction, logic.Upgrades, String, ent.Zone, i32, f64, f64, f64) -> f64`
@@ -440,10 +358,7 @@ def get_quirk_score_helper(cx, helpers, new_ids):
     tmp_i, tmp_f, tmp_b = fb.reg(i32), fb.reg(f64), fb.reg(b_t)
     is_cor = fb.reg(b_t)
     fb.op('Bool', dst=is_cor, value=False)
-    fk = fb.get(fac, 'kind')
-    fb.op('JNull', reg=fk, offset='ncor')
-    fb.op('JNotEq', a=b.call('String.__compare', b.cast(fk, 'String'), fb.dyn(fb.string('Corrino'))),
-          b=zi, offset='ncor')
+    is_faction(fb, b, cx, fac, 'Corrino', 'ncor')
     fb.op('Bool', dst=is_cor, value=True)
     fb.label('ncor')
 
@@ -546,8 +461,8 @@ def get_quirk_score_helper(cx, helpers, new_ids):
     fb.label('chk_prop')
     fb.op('And', dst=tmp_i, a=bflags, b=b.const('i32', BF_PROP))
     fb.op('JEq', a=tmp_i, b=zi, offset='b_spec')
-    _emit_prop_office(fb, b, cx, s, fac, up, k, z, res, is_cor, icnt, cnt_eco, cnt_st,
-                      gkc, nref, tmp_i, 'veto_nan', 'quirk_main', 'done')
+    emit_prop_office(fb, b, cx, s, fac, up, k, z, res, is_cor, icnt, cnt_eco, cnt_st,
+                     gkc, nref, tmp_i, 'veto_nan', 'quirk_main', 'done')
 
     # Existing building-specific boosts (gated by bflags so only matching kind runs)
     fb.label('b_spec')
@@ -742,35 +657,13 @@ def get_quirk_score_helper(cx, helpers, new_ids):
     fb.op('Add', dst=res, a=res, b=tmp_f)
 
     # 6. P2 Corrino 4-same-domain AdministrativeConsolidation (+18 at cnt==2, +34 at cnt==3)
-    #    Skipped when conflicting with an uncompleted 3-domain quirk (`has_3dom & ndom < 3`) or capped PlascreteFactory
     fb.label('q_cor')
-    fb.op('JFalse', cond=is_cor, offset='q_dup')
-    fb.op('JEq', a=dom_c, b=i3, offset='q_dup')
-    fb.op('And', dst=tmp_i, a=qmask, b=b.const('i32', Q_3DOM))
-    fb.op('JEq', a=tmp_i, b=zi, offset='q_cpc')
-    fb.op('JSLt', a=ndom, b=i3, offset='q_dup')
-    fb.label('q_cpc')
-    fb.op('And', dst=tmp_i, a=bflags, b=b.const('i32', BF_IND))
-    fb.op('JEq', a=tmp_i, b=zi, offset='q_cok')
-    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_PLASCRETE)),
-          b=b.const('f64', PC_CONS_STOCK_CAP), offset='done')
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_PLASCRETE)),
-          b=b.const('f64', PC_CONS_NET_CAP), offset='done')
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=k, arg2=nref)
-    fb.op('JSGte', a=tmp_i, b=i1, offset='done')
-    fb.label('q_cok')
-    fb.op('JEq', a=cnt, b=i2, offset='q_c2')
-    fb.op('JEq', a=cnt, b=i3, offset='q_c3')
-    fb.op('JAlways', offset='q_dup')
-    fb.label('q_c2')
-    fb.op('Add', dst=res, a=res, b=b.const('f64', COR_CONS2_BONUS))
-    fb.op('JAlways', offset='q_dup')
-    fb.label('q_c3')
-    fb.op('Add', dst=res, a=res, b=b.const('f64', COR_CONS3_BONUS))
+    emit_cor_consolidation(fb, b, cx, fac, up, k, qmask, bflags, res, is_cor, dom_c, ndom, cnt,
+                           gkc, nref, tmp_i, Q_3DOM, BF_IND, 'done', 'q_dup')
 
-    # 7. Corrino 1-hop 2x stacking of high-ROI buildings (InvestmentOffice already passed realized-synergy above)
+    # 7. Corrino 1-hop (or Irulan any-village) 2x stacking of high-ROI buildings
     fb.label('q_dup')
-    _emit_cor_double_stack(fb, b, cx, fac, s, up, k, res, is_cor, hops, gkc, nref)
+    emit_cor_double_stack(fb, b, cx, fac, s, up, k, res, is_cor, hops, gkc, nref)
     fb.op('JAlways', offset='done')
 
     fb.label('veto_nan')

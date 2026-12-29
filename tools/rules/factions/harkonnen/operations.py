@@ -19,6 +19,21 @@ BASE_DEF_MIN = 2    # Sleeper needs defenders, or one with at least OPS_FIGHT_H 
 OPS_DRUG_HI = 1.4       # standalone Drugs only in a close field fight
 OPS_DRUG_HI_KUDU = 1.75 # relaxed standalone Drugs cap with Umman Kudu (+1 armor during Harkonnen ops)
 OPS_DRUG_SITE = 1.2     # no regeneration under Drugs, so require a winning garrison fight
+OPS_SURPLUS_INT = 300.0        # abundant-Intel floor offering MEMPBomb & MScavengerTeam
+OPS_SURPLUS_INT_PITER = 240.0  # lowered floor with Piter De Vries (-20% op cost per sacrifice)
+DS_P0_BUY_MIN = 200.0          # Phase-0 Intel floor unlocking tactical ops
+DS_P0_BUY_MIN_PITER = 160.0    # lowered Phase-0 floor with Piter De Vries
+
+
+def emit_surplus_intel_floor(fb, b, cx, fac, dst_sur, dst_p0):
+    """Set `(dst_sur, dst_p0)` f64 regs to `(300.0, 200.0)`, lowered to `(240.0, 160.0)` with Piter De Vries."""
+    fb.op('Mov', dst=dst_sur, src=b.const('f64', OPS_SURPLUS_INT))
+    fb.op('Mov', dst=dst_p0, src=b.const('f64', DS_P0_BUY_MIN))
+    nopit = _uid('hkp')
+    jump_unless_councillor(fb, b, cx, fac, 'piter', nopit)
+    fb.op('Mov', dst=dst_sur, src=b.const('f64', OPS_SURPLUS_INT_PITER))
+    fb.op('Mov', dst=dst_p0, src=b.const('f64', DS_P0_BUY_MIN_PITER))
+    fb.label(nopit)
 
 
 def _missions(ops, lst, miss):

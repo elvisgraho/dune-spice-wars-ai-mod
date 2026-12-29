@@ -12,7 +12,10 @@ from rules.annex.corrino import (_has_fac_trait, build_quirk_map, emit_corrino_c
                                  emit_corrino_post_cost, emit_corrino_pre_cost,
                                  emit_count_active_bases, emit_need_geo, emit_priority_holds)
 from rules.annexstamp import stamp_candidate, stamp_count, stamp_reserve
+from rules.factions.atreides.annex import emit_paul_sietch_bonus
 from rules.factions.common import has_attr, has_councillor
+from rules.factions.smugglers.annex import emit_stakkanov_bonus
+from rules.factions.vernius.annex import emit_bronso_bonus
 from rules.pillagecost import emit_special_heg_boost
 from rules.siegeforecast import emit_near_main_base
 
@@ -478,9 +481,10 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn, race_waits):
     fb.op('Mov', dst=spb, src=b.const('f64', ANNEX_SP_SMUG_CAP))
     fb.label('sp_cap')
     fb.op('Add', dst=sc, a=sc, b=spb)
-    # a sietch in the zone (neutral / hostile / ancient / accursed): a small flat bonus
+    # a sietch in the zone (neutral / hostile / ancient / accursed): a small flat bonus (+ Young Paul priority)
     fb.op('JNull', reg=b.call('ent.Zone.getSietch', z), offset='an_nsi')
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', ANNEX_SIETCH))
+    emit_paul_sietch_bonus(fb, b, cx, fac, sc)
     fb.label('an_nsi')
     # Rare Elements (PreciousMetals reconned for `fac` -> ProcessingPlant net +16 Solari/day): general flat bonus
     _has_fac_trait(fb, b, cx, z, fac, 'PreciousMetals', 'an_pm_y')
@@ -660,64 +664,9 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn, race_waits):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', se, te), b=b.const('f64', ANNEX_EBASE_R), offset='an_ebl')
     fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, ANNEX_EBASE_W))
     fb.label('an_eb')
-    # Stakkanov (oper): isolated or main-base-adjacent + OPER_ADD; breaking an isolated village - OPER_LOSS
-    fb.op('JFalse', cond=oper, offset='an_op')
-    onb = b.field(z, 'neighbors')
-    fb.op('JNull', reg=onb, offset='an_op')
-    ok1, ok2 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    obrk = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=obrk, value=False)
-    fb.op('Mov', dst=ok1, src=zi)
-    b.loop_head('an_onl')
-    fb.op('JSGte', a=ok1, b=b.field(onb, 'length'), offset='an_oiso')
-    oz = b.cast(b.call('hl.types.ArrayObj.getDyn', onb, ok1), 'ent.Zone')
-    fb.op('Incr', dst=ok1)
-    fb.op('JNull', reg=oz, offset='an_onl')
-    fb.op('JNotEq', a=b.field(oz, 'owner'), b=fac, offset='an_onl')
-    # a region of ours next to the candidate: not isolated; is that region's village isolated now?
-    fb.op('JNull', reg=b.call('ent.Zone.getVillage', oz), offset='an_onl')
-    onb2 = b.field(oz, 'neighbors')
-    fb.op('JNull', reg=onb2, offset='an_onl')
-    fb.op('Mov', dst=ok2, src=zi)
-    b.loop_head('an_on2')
-    fb.op('JSGte', a=ok2, b=b.field(onb2, 'length'), offset='an_obrk')
-    oz2 = b.cast(b.call('hl.types.ArrayObj.getDyn', onb2, ok2), 'ent.Zone')
-    fb.op('Incr', dst=ok2)
-    fb.op('JNull', reg=oz2, offset='an_on2')
-    fb.op('JEq', a=b.field(oz2, 'owner'), b=fac, offset='an_onl')  # not isolated: no bonus to lose there
-    fb.op('JAlways', offset='an_on2')
-    fb.label('an_obrk')
-    fb.op('Bool', dst=obrk, value=True)
-    fb.op('JAlways', offset='an_onl')
-    fb.label('an_oiso')
-    # isolated or main-base-adjacent: scan all neighbours so array order cannot matter
-    fb.op('JTrue', cond=obrk, offset='an_obk')
-    saw_mb, saw_own_vil, omb = fb.reg(cx.t('bool')), fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=saw_mb, value=False)
-    fb.op('Bool', dst=saw_own_vil, value=False)
-    fb.op('Mov', dst=ok1, src=zi)
-    b.loop_head('an_oc')
-    fb.op('JSGte', a=ok1, b=b.field(onb, 'length'), offset='an_ocd')
-    oz3 = b.cast(b.call('hl.types.ArrayObj.getDyn', onb, ok1), 'ent.Zone')
-    fb.op('Incr', dst=ok1)
-    fb.op('JNull', reg=oz3, offset='an_oc')
-    fb.op('JNotEq', a=b.field(oz3, 'owner'), b=fac, offset='an_oc')
-    fb.op('Call2', dst=omb, fun=hmb.findex.value, arg0=oz3, arg1=hnull)
-    fb.op('JTrue', cond=omb, offset='an_omb')
-    fb.op('Bool', dst=saw_own_vil, value=True)
-    fb.op('JAlways', offset='an_oc')
-    fb.label('an_omb')
-    fb.op('Bool', dst=saw_mb, value=True)
-    fb.op('JAlways', offset='an_oc')
-    fb.label('an_ocd')
-    fb.op('JTrue', cond=saw_mb, offset='an_oyes')
-    fb.op('JTrue', cond=saw_own_vil, offset='an_op')
-    fb.label('an_oyes')
-    fb.op('Add', dst=sc, a=sc, b=b.const('f64', OPER_ADD))
-    fb.op('JAlways', offset='an_op')
-    fb.label('an_obk')
-    fb.op('Sub', dst=sc, a=sc, b=b.const('f64', OPER_LOSS))
-    fb.label('an_op')
+    # Faction councillor neighbor-topology bonuses: Stakkanov (Smugglers) and Bronso (Vernius)
+    emit_stakkanov_bonus(fb, b, cx, fac, z, sc, oper, hmb, hnull, zi)
+    emit_bronso_bonus(fb, b, cx, fac, z, sc)
     # spice priority (non-SPICE_ANY, post-cmin/c): #1 x ANNEX_SPICE1, #2 neutral x URG_M (enemy suppressed if neutral exists, else ENEMY_M), #3 x ANNEX_SPICE3
     fb.op('JFalse', cond=hs, offset='an_s1')
     fb.op('JTrue', cond=exempt, offset='an_s1')
