@@ -33,6 +33,9 @@ Strong vs Smugglers, Ecaz, Fremen, Vernius in the open. Corrino is the hard coun
 
 ## For our AI
 **As Harkonnen (defaults):**
+- [Unit mixes by goal](DOCTRINE.md#harkonnen) and [armory sets](ARMORY-OPS.md#harkonnen)
+  are editable tables. Field Cerberus takes Stealth Gear first. Against aircraft,
+  Gunners favor Bird Slayer. Base assaults keep Heavy Loads and target 30–35% Gunners.
 - [Instill Fear](../../tools/rules/factions/harkonnen/raidfear.py) can prepare the next neutral capture when saving Authority takes at least 24 days. The estimate includes travel and combat before the 20-day Devastated lock. Each stack cuts the base Authority cost by 10% for any later annexer, up to nine stacks. Nearby special regions stay protected.
 - [Office of Order](../../tools/rules/factions/harkonnen/economy.py) favors Spice and special regions from the first placement. Check Manpower and Water income before committing a slot.
 - [Combat Drugs and Sleeper Agents](../../tools/rules/factions/harkonnen/operations.py) check who is in the affected zone. Drugs needs two infantry in a field fight or three near an enemy base. At a sietch or renegade base, save it for infantry still fighting a substantial garrison with a 1.2–2.0 power advantage.

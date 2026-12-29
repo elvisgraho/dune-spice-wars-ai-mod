@@ -2,7 +2,11 @@
 
 Per-faction gear sets (Field / Siege / Hold) and operation priorities, with how vanilla AI handles both today and where we'd hook. Tags as in [GENERAL.md](GENERAL.md) (T transcript, W wiki, D data, C code). Gear effects below are D (`equipment` sheet + its traits); "T:" marks what experts run. Candidates: [CANDIDATES.md](CANDIDATES.md) C16 (gear), C17 (operations).
 
-**Built (gear sets):** `rules/doctrine.py` parses the per-faction tables below at build time (unit names may be short: a unique match within the faction; gear by its in-game name among the unit's own options; the build fails on an unknown name). Mode Field / Siege / Hold as in [DOCTRINE.md](DOCTRINE.md) (Siege: one of our Military orders at a main base or a Raze, rare: vanilla raised no Raze in 8 matches); counter swap anti-air built (the first armory unit with Bird Slayer / Whistling Ammo while at least 3 visible at-war armies are air and 20% of them, 10 min since the last such look; Fremen have none: the Mobile Turret is their anti-air); anti-stealth / anti-mech swaps and the Solari-reserve rule are not built.
+[Army doctrine](DOCTRINE.md) and the armory share one plan for the current style and goal.
+Owned or queued units qualify for gear, including deployed variants. For absent kinds
+the armory checks recruitment eligibility and skips zero-weight kinds. Unknown modded
+units keep the recruitment check. The tables use in-game names, with the first item
+preferred when only one slot is unlocked.
 
 ## How vanilla does it (C)
 
@@ -28,9 +32,15 @@ Per-faction gear sets (Field / Siege / Hold) and operation priorities, with how 
 | **Siege** | a planned assault on fortified targets lasting several fights: `strat` press on a bunker / main base, Raze, O1 (a rival about to win must lose villages or its base), Corrino / Smugglers base-kill plans | damage vs structures and armor, out-range turrets, survive turret fire |
 | **Hold** | posture defend / hold dominant for long, O4 (we lead and expect a coalition), a turtle phase (C8) | survive at home under own turrets, cheap remax |
 
-Plus **counter swaps** (one gear on one unit kind, any set): anti-air when the main enemy army has a large air share (Hawks, Harpies, Spires, Sirens, Banshees, flagships); anti-stealth (Shadow Scan) against Fremen / Smugglers / Vernius (C'Tair) / Harkonnen Cerberus; anti-mech against Vernius or drone-heavy Corrino / Atreides.
+**Air defense** in Field or Hold activates when at least three visible hostile air units
+make up 20% or more of visible at-war combat armies. Recruitment and gear share one
+scan every 30 game seconds and remember a qualifying sighting for 600 seconds.
+The first unit with Bird Slayer or Whistling Ammo gets the counter priority.
+Fremen have neither item. Siege retains its structure gear.
 
-**Switching rules** (shared): a gear change costs Solari (500 each) and applies faction-wide, so: hold a set ≥ SET_HOLD (5 game days ≈ 150 s) after switching; switch only with Solari ≥ changes × 500 + a reserve; change the unit kinds that matter most first (vanilla applies one change per call anyway); leave the set when its trigger has been off for SET_HOLD. Early game (one slot): take the first-listed gear of the Field set.
+**Switching rules** require a new purpose for 120 seconds and hold the current set
+for at least 600 seconds. Paid swaps pass the Solari reserve check. Empty unlocked
+slots can still be filled when reserves are low.
 
 ### Atreides
 Units: Trooper, Ranger, Heavy Weapon Squad (HWS), Support Drone, Warden. Gear: Trooper {Front Line Tactics: allies in melee +1 armor, self -1 power · Offensive Mindset: +2 power, +15% damage taken · Parrying Armguards: -10% melee damage taken · Prana Bindu: +5% health per XP level}; Ranger {Crossfire: +10% damage per ally on the same target, -10% attack speed · Long Rifle: +40% range · Automatic Weapons: +50% attack speed, -30% power · War Memoirs: +5% power per XP level}; HWS {Distracting Flashes: allies in melee -10% damage taken · Heavy Loads: +30% power, -25% attack speed · Whistling Ammo: +20% vs air · War Memoirs}; Support Drone {Kraken Protocols · Supporting Field · Evasion Booster · Optimized Bed: +1 carry, 2 fuel cells}; Warden {Cover Tactics: idle allies nearby +30% speed, +5 armor · Last Stand Protocols · Parrying · Prana Bindu}.
@@ -52,11 +62,12 @@ Gear: Trooper {Scarring Armor: +6 armor scaling with missing health, -3 base · 
 |---|---|---|---|
 | Trooper | Morbid Climax + Fix-up Kit | Morbid Climax + Red Fluid (T: red fluid for base kills) | Scarring Armor + Fix-up Kit |
 | Gunner | Blood Thinner + Red Fluid | Heavy Loads + Blood Thinner | Blood Thinner + Heavy Loads |
-| Cerberus | Elacca Injector + Stealth Gear (early: Stealth + Endocrine, T: splitting costs manpower early) | Elacca Injector + Stealth Gear | Elacca Injector + Endocrine Arouser |
+| Cerberus | Stealth Gear + Elacca Injector | Elacca Injector + Stealth Gear | Elacca Injector + Endocrine Arouser |
 | Combat Probe | Torture Tools + Virtual Black Box | Torture Tools + Mounted Explosives | Optic Camouflage + Virtual Black Box |
 | Executioner | Meat Armor + Hibernation Breastplate | Meat Armor + Red Fluid | Meat Armor + Parrying |
 
-Counters: anti-air Gunner Bird Slayer. Vs Corrino (Sardaukar execute executioners): Field with more gunners (comp, not gear).
+For field raids, cloak Cerberus before taking the 150-health penalty from Elacca Injector.
+Gunners use Bird Slayer against damaged aircraft. In Siege, keep Heavy Loads for base armor.
 
 ### Fremen
 Gear: Warrior {Dry Training: +1 health per water · Sand Cover: -20% ranged damage taken · Confusing Tactics: -10% damage taken per adjacent enemy (×3) · Shelter Maps: -15% damage taken in own / neutral land}; Skirmisher {Camouflage Fabric: unseen out of combat · Scatter Grenades: +40% AoE radius · Anti-personnel Shrapnel: +10% vs non-mech · Loud Bang: damaged enemies -10% damage}; Infiltrator {Camouflage Fabric · Electronic Scrambler: a mech target -20% speed and attack speed · Chasing Stance: target -20% speed · Focused Mind: no speed loss, +1 armor}; Mobile Turret {Folding Frame: deploy 4× faster · Ambush Camouflage · Shadow Scan: detects stealth at long range · Pre-loaded Weapons: +100% power attacking undetected}; Fedaykin {Maker's Effigy: +2 power, -1 armor · Devastating Strikes: +10% damage per enemy hit · Confusing Tactics · Self-sufficiency: +6 power, +1 CP}; Altar (flagship) {Sky Facade (stealth) · Wreck Harness · Makeshift Workshop (regenerates) · Symbol of Freedom (+50 Authority per liberation in its region) · Storm Sails · Recon Stations (detects stealth very long range) · Sand Cloud (nearby ground allies stealthy) · Supply Hold (nearby allies regain supply)}.

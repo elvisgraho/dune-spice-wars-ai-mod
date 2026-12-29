@@ -1,26 +1,5 @@
 """Helper utilities for rules/doctrine.py and rules/econ.py (keeps rule modules within the 1,300-line limit)."""
-from rules.common import *  # noqa: F401,F403
-
-
-def tune_siege_weights(fac, tab):
-    """Build-time adjustment to Corrino's Siege column: trim excessive C_Special (1.1 dmg/hit vs sabotaged Main Base)
-    from 32% -> 15% (~2 flamers for burn/debuff coverage) and shift the freed CP weight into C_Drone (+10, 128.9 dmg/hit)
-    and C_Elite (+7, 26.6 dmg/hit) before column normalization."""
-    if fac != 'Corrino':
-        return
-    sp = tab.get('C_Special')
-    if sp is None or sp[2] <= 15:
-        return
-    excess = sp[2] - 15
-    sp[2] = 15
-    dr = tab.get('C_Drone')
-    el = tab.get('C_Elite')
-    to_dr = min(10, excess)
-    if dr is not None and dr[2] > 0:
-        dr[2] += to_dr
-        excess -= to_dr
-    if el is not None and el[2] > 0:
-        el[2] += excess
+from rules.common import B, FB, RES_FUEL, _uid
 
 
 def emit_mur_classify(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, k, cp_arr, drop_lbl):

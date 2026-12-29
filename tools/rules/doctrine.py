@@ -2,11 +2,14 @@
 import re
 from pathlib import Path
 
-from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.common import (
+    B, DEN_RES_MP, FB, RECOVER_POST, RES_CP, RES_FUEL, RES_SOLARI, _age, _global_map, _log_ev, _map_val,
+    _new_array, _ratio, _state, _throttle, _uid, game_rows,
+)
 from rules import bkstate as bks
-from rules.army import _one_site
-from rules.doctrine_util import (emit_fc_unit_blocked, emit_frig_fc_reserve, emit_frig_lock, emit_mur_classify,
-                                 tune_siege_weights)
+from rules.army import _new_smap, _one_site
+from rules.doctrine_air import AIR_W, aa_gear, build_air_alert, counter_mix
+from rules.doctrine_util import emit_fc_unit_blocked, emit_frig_fc_reserve, emit_frig_lock, emit_mur_classify
 from rules.need import NEED_DAYS
 from rules.solcarry import solari_carry
 from rules.vgate import gate_site, vanilla_gate
@@ -41,11 +44,6 @@ FLAMER_PRIO_BONUS = 150.0 # score / wait-deficit bonus for C_Special below FLAME
 GEAR_PEACE_SOL = 800.0    # free Solari buffer kept after paid armory swaps outside PLAN_LEVEL >= 2 campaigns
 GEAR_KEEP_SOL = 300.0     # free Solari buffer kept after paid armory swaps during PLAN_LEVEL >= 2 campaigns
 GEAR_DRONE_SOL = 400.0    # raw Solari floor for Corrino C_Drone LongCannons paid-swap bypass below the normal buffer
-AIR_MIN = 3        # anti-air counter: at least this many visible at-war air armies ...
-AIR_PCT = 20       # ... making at least this percent of the visible at-war armies ...
-AIR_HOLD = 600     # s: ... switch the counter on for this long (map `dair` faction -> since)
-AIR_W = 30         # the counter gear's bonus on top of GEAR_W (it beats the set's first gear)
-AA_GEAR = ('bird slayer', 'whistling ammo')
 FUEL_MIN = 15      # percent of the Late column in Fuel Cell units: the style marks map `dfuel`
 DPICK_T = 60       # s: `dpick` log throttle per faction
 COLS = ('Early', 'Late', 'Siege', 'Hold')
@@ -125,7 +123,6 @@ def parse_doctrine(path=DOCS / 'DOCTRINE.md'):
                 _skip(f'{fac} {st} column {COLS[bad]} sums to 0: style dropped')
                 styles.remove(style)
                 continue
-            tune_siege_weights(fac, tab)
             for c in range(4):
                 tot = sum(v[c] for v in tab.values())
                 for v in tab.values():
@@ -156,18 +153,23 @@ def fuel_styles(doctrine):
 
 
 def variants(doctrine):
-    """{faction: {variant id: base id}}: a unit kind of the faction outside its table whose id extends a table kind's
-    id (H_Drone_Torture -> H_Drone, F_Special_2 -> F_Special, C_Trooper_Aramsham -> C_Trooper): an upgrade or
-    deployment turns the base into it, so it counts toward the base's share (Harkonnen bought Combat Probes without end:
-    the upgraded ones read as another kind, 43 of 70 deaths, match 2026-10-24 01:48)."""
+    """Count deployed and upgraded units as their base kind, excluding dying split units.
+
+    H_Elite_2 is an Unchained Cerberus with a disband timer. Counting it as an
+    Executioner by prefix, or as a permanent Cerberus, suppresses replacements.
+    """
     out = {}
+    units = {u['id']: u for u in game_rows('unit', False)}
     for fac, styles in doctrine.items():
         named = {uid for _, _, tab in styles for uid, cells in tab.items() if any(cells)}
-        for uid in {u for _, _, tab in styles for u in tab}:
-            if uid in named or 'Militia' in uid:  # village militia aren't recruits
+        for uid in sorted({u for _, _, tab in styles for u in tab} - named):
+            unit = units.get(uid, {})
+            if 'Militia' in uid or any(t.get('ref') == 'Dying_Trait' for t in unit.get('traits') or []):
                 continue
-            base = max((n for n in named if uid.startswith(n + '_')), key=len, default=None)
-            if base:
+            base = (unit.get('props') or {}).get('baseUnit')
+            if not base:
+                base = max((n for n in named if uid.startswith(n + '_')), key=len, default=None)
+            if base in named:
                 out.setdefault(fac, {})[uid] = base
     return out
 
@@ -219,14 +221,6 @@ def parse_armory(path=DOCS / 'ARMORY-OPS.md'):
     return out
 
 
-def _new_smap(fb, b, cx):
-    r = fb.reg(cx.t('haxe.ds.StringMap'))
-    fb.op('New', dst=r)
-    v = fb.reg(cx.t('void'))
-    fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$StringMap.__constructor__').findex.value, arg0=r)
-    return r
-
-
 def _is_fac(fb, b, cx, fac, name, no):
     k = b.cast(fb.get(fac, 'kind'), 'String')
     fb.op('JNull', reg=k, offset=no)
@@ -261,7 +255,7 @@ def build_dmode(cx, helpers):
     fb.label('hold')
     fb.op('Mov', dst=cand, src=b.const('i32', 2))
     fb.label('nsp')
-    _om_age(fb, b, _global_map(fb, b, cx, 'dsiege'), 0, t, q, 'nsg')
+    _om_age(fb, b, _global_map(fb, b, cx, bks.SIEGE_MARK), 0, t, q, 'nsg')
     fb.op('JSGt', a=q, b=b.const('f64', SIEGE_T), offset='nsg')
     fb.op('Mov', dst=cand, src=b.const('i32', 1))
     fb.label('nsg')
@@ -300,6 +294,58 @@ def build_dmode(cx, helpers):
     fb.end_try(guard)
     fb.op('Ret', ret=col)
     return fb.build()
+
+
+def build_mix(cx, doctrine, counters):
+    """(faction, column, air alert) -> target shares for both recruitment and gear.
+
+    Only recruitment rolls a style. Before that, or for an unknown style, leave
+    the armory's vanilla recruitability fallback intact.
+    """
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('i32'), cx.t('bool')], cx.t('haxe.ds.StringMap'))
+    b = B(fb)
+    result = fb.reg(cx.t('haxe.ds.StringMap'))
+    fb.op('Null', dst=result)
+    guard = fb.try_()
+    style = _map_val(fb, b, cx, _global_map(fb, b, cx, 'dsty'), 0, 'done', typ='i32')
+    weights = _new_smap(fb, b, cx)
+    for fac, styles in doctrine.items():
+        next_fac = _uid('dmf')
+        _is_fac(fb, b, cx, 0, fac, next_fac)
+        counter = counters[fac][0] if fac in counters else None
+        for index, (_, _, table) in enumerate(styles):
+            next_style = _uid('dms')
+            fb.op('JNotEq', a=style, b=b.const('i32', index), offset=next_style)
+            for col, mode in enumerate(COLS):
+                next_col = _uid('dmc')
+                fb.op('JNotEq', a=1, b=b.const('i32', col), offset=next_col)
+                normal = {kind: cells[col] for kind, cells in table.items()}
+                adjusted = counter_mix(normal, counter) if mode != 'Siege' else normal
+                for kind, weight in normal.items():
+                    value = b.const('f64', weight)
+                    if adjusted[kind] != weight:
+                        keep = _uid('dmk')
+                        fb.op('JFalse', cond=2, offset=keep)
+                        fb.op('Mov', dst=value, src=b.const('f64', adjusted[kind]))
+                        fb.label(keep)
+                    b.call('haxe.ds.StringMap.set', weights, fb.string(kind), fb.dyn(value))
+                fb.op('Mov', dst=result, src=weights)
+                fb.op('JAlways', offset='done')
+                fb.label(next_col)
+            fb.label(next_style)
+        fb.op('JAlways', offset='done')
+        fb.label(next_fac)
+    fb.label('done')
+    fb.end_try(guard)
+    fb.op('Ret', ret=result)
+    return fb.build()
+
+
+def _active_mix(fb, cx, helpers, fac, col):
+    air, mix = fb.reg(cx.t('bool')), fb.reg(cx.t('haxe.ds.StringMap'))
+    fb.op('Call1', dst=air, fun=helpers['dair'], arg0=fac)
+    fb.op('Call3', dst=mix, fun=helpers['dmix'], arg0=fac, arg1=col, arg2=air)
+    return mix, air
 
 
 def _count_kinds(fb, b, cx, fac, tm, cnt, total, al):
@@ -459,7 +505,6 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     fb.op('JNull', reg=1, offset='end')
     col = fb.reg(cx.t('i32'))
     fb.op('Call1', dst=col, fun=helpers['dmode'], arg0=1)
-    tm = _new_smap(fb, b, cx)  # kind -> weight (percent) for this faction / style / column
     al = _new_smap(fb, b, cx)  # variant kind -> base kind (variants())
     vmap = variants(doctrine)
     fuel = fuel_styles(doctrine)
@@ -492,7 +537,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
         b.call('haxe.ds.ObjectMap.set', dsty, fb.dyn(1), fb.dyn(sty))
         _log_ev(fb, b, cx, helpers, 'dstyle', [('f', fb.get(1, 'kind')), ('st', fb.dyn(sty))])
         fb.label(have)
-        for n_, (st, w, tab) in enumerate(styles):
+        for n_, (st, _, _) in enumerate(styles):
             ns = _uid('ds')
             fb.op('JNotEq', a=sty, b=b.const('i32', n_), offset=ns)
             fb.op('Mov', dst=sname, src=fb.string(st))
@@ -501,19 +546,14 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
                 b.call('haxe.ds.ObjectMap.set', dfuel, fb.dyn(1), fb.dyn(b.const('i32', 1)))
             else:
                 b.call('haxe.ds.ObjectMap.remove', dfuel, fb.dyn(1))
-            tune_siege_weights(fac, tab)
-            for c in range(4):
-                nc = _uid('dcol')
-                fb.op('JNotEq', a=col, b=b.const('i32', c), offset=nc)
-                for uid, cells in tab.items():
-                    b.call('haxe.ds.StringMap.set', tm, fb.string(uid), fb.dyn(b.const('f64', cells[c])))
-                fb.op('JAlways', offset='apply')
-                fb.label(nc)
+            fb.op('JAlways', offset='apply')
             fb.label(ns)
         fb.op('JAlways', offset='apply')
         fb.label(nf)
     fb.op('JAlways', offset='end')  # a faction without a table (modded): vanilla
     fb.label('apply')
+    tm, air = _active_mix(fb, cx, helpers, 1, col)
+    fb.op('JNull', reg=tm, offset='end')
     cnt = _new_smap(fb, b, cx)
     total = fb.reg(cx.t('f64'))
     _count_kinds(fb, b, cx, 1, tm, cnt, total, al)
@@ -805,7 +845,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     _throttle(fb, b, cx, 'dpick', 1, DPICK_T, 'end')
     _log_ev(fb, b, cx, helpers, 'dpick', [('f', fb.get(1, 'kind')), ('st', fb.dyn(sname)), ('col', fb.dyn(col)),
                                           ('n', fb.dyn(b.field(0, 'length'))), ('drop', fb.dyn(drop)),
-                                          ('top', fb.dyn(bk)), ('sc', best), ('tot', total)])
+                                          ('top', fb.dyn(bk)), ('sc', best), ('tot', total), ('air', fb.dyn(air))])
     fb.label('end')
     fb.end_try(g1)
     fb.op('Ret', ret=res)
@@ -814,71 +854,6 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     new_ids.add(wf)
     return {'dpick': 1}
 
-
-def air_kinds():
-    """Unit ids whose inheritance reaches the Ship / Frigate templates (combat air), faction units only."""
-    units = {u['id']: u for u in game_rows('unit', False)}
-    out = set()
-    for uid, u in units.items():
-        if not u.get('faction') or 'Freighter' in uid:
-            continue
-        x, seen = u, set()
-        while x is not None and x['id'] not in seen:
-            seen.add(x['id'])
-            if x['id'] in ('Ship', 'Frigate'):
-                out.add(uid)
-                break
-            x = units.get(x.get('inherits'))
-    return out
-
-
-def aa_gear(armory):
-    """{faction: (unit id, gear id)}: the first unit of the faction's armory tables with an anti-air gear option."""
-    units = {u['id']: u for u in game_rows('unit', False)}
-    gear = {g['id']: (g.get('name') or '').lower() for g in game_rows('equipment', False)}
-    out = {}
-    for fac, us in armory.items():
-        for uid in us:
-            hit = [r['ref'] for r in units[uid].get('equipment') or [] if gear.get(r['ref']) in AA_GEAR]
-            if hit:
-                out[fac] = (uid, hit[0])
-                break
-    return out
-
-
-def _air_check(fb, b, cx, helpers, fac, airk):
-    """Counter swap trigger: the visible at-war armies (State.armies, Entity.isVisibleForFaction) with >= AIR_MIN air
-    (kinds in StringMap airk) and >= AIR_PCT of them -> map `dair` fac -> now (log `dcounter` k air on a new spell)."""
-    u = _uid('air')
-    st = _state(fb, b, cx)
-    arr = b.field(st, 'armies')
-    na, nt, i = (fb.reg(cx.t('i32')) for _ in range(3))
-    fb.op('Mov', dst=na, src=b.const('i32', 0))
-    fb.op('Mov', dst=nt, src=b.const('i32', 0))
-    a = _army_loop(fb, b, arr, b.field(arr, 'length'), i, u, u + 'd')
-    ao = b.call('ent.Entity.get_owner', a)
-    fb.op('JNull', reg=ao, offset=u)
-    fb.op('JEq', a=ao, b=fac, offset=u)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, ao), offset=u)
-    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', a, fac), offset=u)
-    fb.op('Incr', dst=nt)
-    k = b.cast(fb.get(a, 'kind'), 'String')
-    fb.op('JNull', reg=k, offset=u)
-    fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', airk, k), offset=u)
-    fb.op('Incr', dst=na)
-    fb.op('JAlways', offset=u)
-    fb.label(u + 'd')
-    fb.op('JSLt', a=na, b=b.const('i32', AIR_MIN), offset=u + 'x')
-    q, h = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mul', dst=q, a=na, b=b.const('i32', 100))
-    fb.op('Mul', dst=h, a=nt, b=b.const('i32', AIR_PCT))
-    fb.op('JSLt', a=q, b=h, offset=u + 'x')
-    dair, t = _global_map(fb, b, cx, 'dair'), b.field(st, 'time')
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', dair, fb.dyn(fac)), offset=u + 'set')
-    _log_ev(fb, b, cx, helpers, 'dcounter', [('f', fb.get(fac, 'kind')), ('k', 'air'), ('n', fb.dyn(na)), ('of', fb.dyn(nt))])
-    fb.label(u + 'set')
-    b.call('haxe.ds.ObjectMap.set', dair, fb.dyn(fac), fb.dyn(t))
-    fb.label(u + 'x')
 
 
 def _first_slot_scores(cx, eqf, score):
@@ -996,15 +971,12 @@ def _drone_only_scores(cx, eqf, score):
     return fb.build()
 
 
-def _get_gear_unit_ok(cx, helpers, vmap, new_ids):
-    """Cached `(ent.Faction, String) -> bool`: True iff `fac` owns/queued >= 1 unit of `uk` (or variant) or `checkRecruit(uk)` is Success/MissingResources."""
-    fid = helpers.get('_gear_unit_ok')
-    if fid is not None:
-        return fid
+def build_gear_unit_ok(cx, vmap):
+    """Owned and queued kinds qualify. Speculative gear requires a planned, recruitable kind."""
     cr = cx.fn('ent.Structure.checkRecruit')
     crt = cx.code.types[cr.type.value].definition
     er_names = [c.name.resolve(cx.code) for c in cx.code.types[crt.ret.value].definition.constructs]
-    fb = FB(cx, [cx.t('ent.Faction'), cx.t('String')], cx.t('bool'))
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('String'), cx.t('haxe.ds.StringMap')], cx.t('bool'))
     b = B(fb)
     zi, res = b.const('i32', 0), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=res, value=True)
@@ -1038,6 +1010,14 @@ def _get_gear_unit_ok(cx, helpers, vmap, new_ids):
         fb.op('JAlways', offset=u)
         fb.label(u + 'd')
     fb.op('JNull', reg=mb, offset='no')
+    # A missing plan or an unknown modded kind keeps the recruitability fallback.
+    fb.op('JNull', reg=2, offset='recruit')
+    planned = b.call('haxe.ds.StringMap.get', 2, 1)
+    fb.op('JNull', reg=planned, offset='recruit')
+    share = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=share, src=planned)
+    fb.op('JSLte', a=share, b=b.const('f64', 0), offset='no')
+    fb.label('recruit')
     nulls = [fb.reg(a.value) for a in crt.args[2:]]
     for nr in nulls:
         fb.op('Null', dst=nr)
@@ -1051,15 +1031,12 @@ def _get_gear_unit_ok(cx, helpers, vmap, new_ids):
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
-    fid = fb.build()
-    new_ids.add(fid)
-    helpers['_gear_unit_ok'] = fid
-    return fid
+    return fb.build()
 
 
-def build_gear_pick(cx, helpers, armory, new_ids, vmap=None):
+def build_gear_pick(cx, helpers, armory, new_ids, counters):
     """dgear wrapper on both HScoring.equipments calls in AIController.checkEquipments (see module doc)."""
-    guok_fn = _get_gear_unit_ok(cx, helpers, vmap or {}, new_ids)
+    guok_fn = helpers['_gear_unit_ok']
     eqf, ce = cx.fn('logic.ai.$HScoring.equipments'), cx.fn('logic.ai.AIController.checkEquipments')
     sites = [op for op in ce.ops if op.op.startswith('Call') and op.df.get('fun') is not None and op.df['fun'].value == eqf.findex.value]
     if len(sites) != 2:
@@ -1094,14 +1071,10 @@ def build_gear_pick(cx, helpers, armory, new_ids, vmap=None):
         fb.label(nf)
     fb.op('JAlways', offset='end')
     fb.label('apply')
-    airk = _new_smap(fb, b, cx)
-    for aid in sorted(air_kinds()):
-        b.call('haxe.ds.StringMap.set', airk, fb.string(aid), fb.dyn(b.const('i32', 1)))
-    _air_check(fb, b, cx, helpers, 1, airk)
-    daq = fb.reg(cx.t('f64'))
-    _om_age(fb, b, _global_map(fb, b, cx, 'dair'), 1, b.field(_state(fb, b, cx), 'time'), daq, 'noair')
-    fb.op('JSGt', a=daq, b=b.const('f64', AIR_HOLD), offset='noair')
-    for fac, (uid, gid) in aa_gear(armory).items():
+    mix, air = _active_mix(fb, cx, helpers, 1, col)
+    fb.op('JFalse', cond=air, offset='noair')
+    fb.op('JEq', a=col, b=b.const('i32', COLS.index('Siege')), offset='noair')
+    for fac, (uid, gid) in counters.items():
         na_ = _uid('aa')
         _is_fac(fb, b, cx, 1, fac, na_)
         inn = fb.reg(cx.t('haxe.ds.StringMap'))
@@ -1127,7 +1100,7 @@ def build_gear_pick(cx, helpers, armory, new_ids, vmap=None):
     uk, gk = b.cast(fb.get(e, 'unit', 'id'), 'String'), b.cast(fb.get(e, 'equipment', 'id'), 'String')
     for r_ in (uk, gk):
         fb.op('JNull', reg=r_, offset='e')
-    fb.op('Call2', dst=gok, fun=guok_fn, arg0=1, arg1=uk)
+    fb.op('Call3', dst=gok, fun=guok_fn, arg0=1, arg1=uk, arg2=mix)
     fb.op('JTrue', cond=gok, offset='e_ok')
     b.call('haxe.ds.ObjectMap.remove', res, e)
     fb.op('JAlways', offset='e')
@@ -1229,7 +1202,10 @@ def build_gear_gate(cx, helpers, new_ids):
     fb.op('JNull', reg=eq, offset='set_gdl')
     fb.op('JFalse', cond=b.call('logic.faction.Equipments.canApply', eq, fb.string('C_Drone'), fb.string('LongCannons'), b.const('i32', 0)), offset='set_gdl')
     gok = fb.reg(cx.t('bool'))
-    fb.op('Call2', dst=gok, fun=_get_gear_unit_ok(cx, helpers, {}, new_ids), arg0=fac, arg1=fb.string('C_Drone'))
+    # This preflight only opens the low-budget pass. Candidate scoring checks the actual mix.
+    no_mix = fb.reg(cx.t('haxe.ds.StringMap'))
+    fb.op('Null', dst=no_mix)
+    fb.op('Call3', dst=gok, fun=helpers['_gear_unit_ok'], arg0=fac, arg1=fb.string('C_Drone'), arg2=no_mix)
     fb.op('JFalse', cond=gok, offset='set_gdl')
     fb.op('Mov', dst=mode, src=b.const('i32', 3))
     fb.label('set_gdl')
@@ -1289,9 +1265,13 @@ def build_recruit_prio(cx, helpers, new_ids):
 def build_doctrine(cx, helpers, new_ids):
     doctrine, armory = parse_doctrine(), parse_armory()
     helpers['dmode'] = build_dmode(cx, helpers)
-    new_ids.add(helpers['dmode'])
+    helpers['dair'] = build_air_alert(cx, helpers)
+    counters = aa_gear(armory)
+    helpers['dmix'] = build_mix(cx, doctrine, counters)
+    helpers['_gear_unit_ok'] = build_gear_unit_ok(cx, variants(doctrine))
+    new_ids.update((helpers['dmode'], helpers['dair'], helpers['dmix'], helpers['_gear_unit_ok']))
     rep = build_unit_pick(cx, helpers, doctrine, new_ids)
     rep.update(build_recruit_prio(cx, helpers, new_ids))
-    rep.update(build_gear_pick(cx, helpers, armory, new_ids, variants(doctrine)))
+    rep.update(build_gear_pick(cx, helpers, armory, new_ids, counters))
     rep.update(build_gear_log(cx, helpers, new_ids))
     return rep

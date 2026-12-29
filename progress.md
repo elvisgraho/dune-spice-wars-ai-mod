@@ -4,6 +4,14 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
+- **Step 78, goal-specific unit mixes and gear. Offline checks only.** Check
+  `army-goals-78` for repeated Probe swaps in Meat grinder (#109), Unchained
+  Cerberus counts (#110), first-slot Stealth Gear, and the balance of siege damage
+  against front-line losses. A gear row alone cannot establish roster or queue state.
+  - No `dcounter` rows appeared in #108–110. The shared air response remains
+    unverified in play. Check `dpick.air` and counter gear against visible threats,
+    including an alert during Siege and one after a previous alert expires.
+
 - **Step 77, Harkonnen combat missions. Offline checks only.** At Aidur in #109,
   Harkonnen used Combat Drugs at g2794 and g2964. The last raider focus ended
   at g2804. Order 30813 continued until g3028. The log cannot establish whether

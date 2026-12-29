@@ -18,6 +18,11 @@ no curated meta exists, ratios are rare).
   style is a full table.
 - Unit names are the in-game names (D `texts.name`); the build fails on an unknown name. A variant kind (an upgrade or
   deployment: Torture probe, deployed Mobile Turret, Aramsham conscripts) counts toward its base's share.
+  The game data's `baseUnit` takes precedence over an ID prefix. Dying split units
+  such as Unchained Cerberus do not count toward the permanent army.
+- **Air defense** uses the [armory's threat check](ARMORY-OPS.md) for Field and Hold.
+  A unit already in the plan with a counter item gains up to ten points of target
+  share, capped at 35. Other shares shrink proportionally. Siege keeps its base mix.
 - Shared rules (W): melee holds, ranged works behind it (~1 ranged : 2 melee); demolition units break armor and
   structures; drones / support 1-2 early, CP goes to core units late; fighter ships kill little in the field (they
   force anti-air) but bombers / armor-breakers (Harpy, Hammer) and flagships (they tank base missiles) earn their
@@ -39,7 +44,7 @@ no curated meta exists, ratios are rare).
   +30%), Free Company 4.0 (9 with Dismantling Tools), Scavenger 2.5 (5 with Dismantling Tools), Wrecker 0.5;
   Gunner 3.7 (Heavy Loads +8%), Trooper / Executioner 2.5, Cerberus 1.0; HWS 6.0, Ranger 3.5, Warden 3.0, Trooper
   2.0. A trooper / warrior line (20-30%) stays to hold the defenders and soak the base's guns; flagships tank the
-  missiles. Corrino / Ecaz / Vernius keep their earlier Siege columns (burn stacks, not measured yet).
+  missiles. Corrino's Siege weights below include the Incinerator cap used by the AI.
 - **Hero:** not in the tables: rules/army.py chooses it and rebuilds it whenever its recruit check passes (user: a
   strong unit).
 
@@ -88,16 +93,19 @@ wounded and tanks a base's missiles.
 
 ## Harkonnen
 
+Against a main base, shift ten points from Executioners to Gunners with Heavy Loads.
+Keep Troopers and Executioners as the front line while Gunners work against armor.
+
 #### Style Meat grinder (55)
 Numbers, expendable troopers; gunner splash triggers the troopers' berserk; gunners are the anti-armor (W).
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Trooper | 45 | 30 | 30 | 40 |
-| Gunner | 35 | 30 | 25 | 35 |
+| Gunner | 35 | 30 | 35 | 35 |
 | Cerberus | 20 | 10 | 0 | 0 |
 | Combat Probe | 0 | 0 | 0 | 0 |
-| Executioner | 0 | 30 | 40 | 25 |
+| Executioner | 0 | 30 | 30 | 25 |
 | Harpy | 0 | 0 | 0 | 0 |
 | Overlord | 0 | 0 | 5 | 0 |
 
@@ -108,10 +116,10 @@ probes are 100-health fodder in AI hands: 43 of 70 Harkonnen deaths at 30 / 10, 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Trooper | 35 | 20 | 30 | 35 |
-| Gunner | 20 | 25 | 25 | 30 |
+| Gunner | 20 | 25 | 35 | 30 |
 | Cerberus | 15 | 20 | 0 | 10 |
 | Combat Probe | 15 | 5 | 0 | 0 |
-| Executioner | 0 | 25 | 40 | 25 |
+| Executioner | 0 | 25 | 30 | 25 |
 | Harpy | 0 | 0 | 0 | 0 |
 | Overlord | 0 | 0 | 5 | 0 |
 
@@ -121,10 +129,10 @@ W theorycraft: Harpies (AoE, armor break vs bases) + an Overlord (tanks base mis
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Trooper | 45 | 25 | 25 | 35 |
-| Gunner | 35 | 20 | 20 | 30 |
+| Gunner | 35 | 20 | 30 | 30 |
 | Cerberus | 20 | 5 | 0 | 0 |
 | Combat Probe | 0 | 0 | 0 | 0 |
-| Executioner | 0 | 25 | 40 | 25 |
+| Executioner | 0 | 25 | 30 | 25 |
 | Harpy | 0 | 20 | 5 | 10 |
 | Overlord | 0 | 5 | 10 | 0 |
 
@@ -222,41 +230,41 @@ Scavenging drones loot and fight (500 health, 16 power), stealth Banshees scout 
 ## Corrino
 
 #### Style Legion (40)
-Conscript lines with Wensicia, 4-5 Incinerators (25% Late / 32% Siege ensures burn stacking survives focus fire; `Burned_Trait` caps at 1.0/s on Main Bases, `ExoticCompounds` 1.5/s applies to defending `ent.Unit` targets, and `TerrifyingMask` cuts Main Base & defender damage up to -50% at 50 stacks), paired with Artillery Drones (outranging Main Base 96 vs 80) and Sardaukar executes (T, W); Hammer is 0 in Siege (Main Base `+100%` anti-air `Main_Demo` 1-shot trap).
+Wensicia's conscripts screen the siege line. Keep two Incinerators for burn and Terrifying Mask, then favor Artillery Drones and Sardaukar. A drone with Long Cannons outranges base guns (96 vs 80).
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Conscript Swordsman | 45 | 20 | 8 | 30 |
 | Conscript Rifleman | 40 | 15 | 0 | 30 |
-| Incinerator | 15 | 25 | 32 | 10 |
-| Artillery Drone | 0 | 20 | 30 | 15 |
-| Sardaukar | 0 | 20 | 25 | 15 |
+| Incinerator | 15 | 25 | 15 | 10 |
+| Artillery Drone | 0 | 20 | 40 | 15 |
+| Sardaukar | 0 | 20 | 32 | 15 |
 | Hammer | 0 | 0 | 0 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 
 #### Style Bombardment (30)
-W: Artillery Drone battery from range (96 vs Main Base 80) with a Cronos frigate on top, 4-5 Incinerators (25% Late / 32% Siege) so burn stacking (`Burned_Trait` 1.0/s on Main Bases, `ExoticCompounds` 1.5/s on defending `ent.Unit` targets, `TerrifyingMask` up to -50% damage at 50 stacks) survives focus fire, and Sardaukar to execute defenders (Hammer is 0 in Siege: Main Base `+100%` anti-air `Main_Demo` trap).
+The heaviest Artillery Drone battery, with a Cronos to soak base fire.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Conscript Swordsman | 45 | 15 | 5 | 30 |
 | Conscript Rifleman | 40 | 10 | 0 | 25 |
-| Incinerator | 15 | 25 | 32 | 10 |
-| Artillery Drone | 0 | 30 | 33 | 20 |
-| Sardaukar | 0 | 15 | 25 | 15 |
+| Incinerator | 15 | 25 | 15 | 10 |
+| Artillery Drone | 0 | 30 | 43 | 20 |
+| Sardaukar | 0 | 15 | 32 | 15 |
 | Hammer | 0 | 5 | 0 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 
 #### Style Pyre (30)
-User: Incinerator burn-stack core (25% Late / 32% Siege = 4-5 flamers so burn stacking survives focus fire: `Burned_Trait` caps at 1.0/s on Main Bases via `C_Special_Debuff` stackingLimit=1, `ExoticCompounds` 1.5/s applies to defending `ent.Unit` targets, and `TerrifyingMask` cuts Main Base & defender damage up to -50% at 50 stacks) paired with Artillery Drones and Sardaukar for high DPS/CP base kills while Conscripts screen.
+Keep the field burn core. Against the base, burn caps at 1.0/s and Exotic Compounds affects units. Shift the extra siege slots to Sardaukar.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Conscript Swordsman | 45 | 18 | 8 | 30 |
 | Conscript Rifleman | 35 | 17 | 0 | 30 |
-| Incinerator | 20 | 25 | 32 | 15 |
-| Artillery Drone | 0 | 20 | 28 | 10 |
-| Sardaukar | 0 | 20 | 27 | 15 |
+| Incinerator | 20 | 25 | 15 | 10 |
+| Artillery Drone | 0 | 20 | 38 | 10 |
+| Sardaukar | 0 | 20 | 34 | 15 |
 | Hammer | 0 | 0 | 0 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 

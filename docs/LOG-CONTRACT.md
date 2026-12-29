@@ -78,6 +78,17 @@ leave every archive unreadable for no measured gain.
 
 `.meta.json` (format 3, bound by `metadata_sha256`) stores `installed_boots` (with each boot's log schema), `crumbs`, `memory`, `health` (`mod log` HEALTH line), and `launch` (`status`: `bound` | `bound_launch_only` | `unknown` + `why`; `at`, `scenario`, `scenario_sha256`, `git`, `pack`, `boot_sha256`, `goals_sha256_at_launch`, `setup` [factions, slot, seed, controls, difficulty, blocked/enabled victories, fog, speed, levers, unknown], `match` [minutes, time cap, `stop` `win|time|frozen|crash|unreached|error`, `end`, `driver_log`, end goals hash]). Pre-format-3 archives stay `unknown` and are never backfilled.
 
+### Army composition (`rules/doctrine.py`, `rules/doctrine_air.py`)
+
+- `dstyle.st` indexes the faction's [styles](strategy/DOCTRINE.md) from zero.
+  `dmode.m` is 0 for Field, 1 for Siege and 2 for Hold.
+- `dpick.col` is 0 for Early, 1 for Late, 2 for Siege and 3 for Hold. `top` is
+  the highest scoring candidate. `air` records a recent air threat, including
+  during Siege when it leaves the mix unchanged.
+- `dcounter k=air` reports visible hostile aircraft (`n`) and total visible hostile
+  combat armies (`of`) when a new alert starts. `gear` records the unit kind (`u`),
+  item (`gr`), slot and engine result (`r`).
+
 ### Research and construction joins (`rules/research/`, `rules/econ.py` -> `tools/econjoin.py`)
 
 - `rdec` (sparse per-pick attribution, read by `econjoin.py` `decisions`/`first_use`): `seq` (per-faction int), `f`, `w_next`/`w_goal`/`w_own` (`campaign`/`grow`/`passive`/`defend`/`cap`/`choam`/`-`), `alt_next`/`alt_own`, `ev`, `eta` & `use` (days ×100, 0 none), `dlsrc` (`none`/`real_eta`/`siege`/`council`/`tax`/`spec_cap`), `why` (`pick`/`keep`/`fallback`/`have`/`late`/`nospeed`/`tree`/`none`). Joined to `rdev` (`start`/`done`/`cut`) and consumers (`pstart`, `sdone`, `uhqtry`, `bdone`, `gear`, `bcamp`, `chbuy`, `order`).

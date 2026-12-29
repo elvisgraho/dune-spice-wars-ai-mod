@@ -419,6 +419,12 @@ proposing an action; it cannot grant permission to move another mission's army.
   `reserve.py`, `mainrank.py`, `authbuild.py`, `need.py`, `siegespend.py`, `uhq.py`, `uhqgate.py`,
   `factions/harkonnen/oppress.py`, `orni.py`, `efc.py`).** Fill affordable CP, disband temporary units first, maintain
   scouting (`orni.py`), preserve [Doctrine](strategy/DOCTRINE.md) / [gear](strategy/ARMORY-OPS.md).
+  - [Recruitment and gear](../tools/rules/doctrine.py) share a style and goal. The
+    armory can prepare an absent unit only when its known target share is positive
+    and the recruitment check allows it or reports missing resources. Already owned
+    and queued units stay eligible. [Air defense](../tools/rules/doctrine_air.py)
+    shifts Field and Hold recruitment toward units with anti-air gear. Siege retains
+    its structure damage priorities.
   - *Harkonnen Oppression (`factions/harkonnen/oppress.py`)* assumes home troops can clear rebels in two days.
     During a live base campaign's muster, attack or regroup, exclude Spice villages from
     manual casts and score the remaining candidates normally. Offices of Order cast
