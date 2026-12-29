@@ -2,7 +2,8 @@
 from rules.common import *  # noqa: F401,F403
 from rules.common import _order_of, _ratio, _throttle, _log_ev
 from rules.defend import _renegades_at
-from rules.bkstate import own_base_siege
+from rules.bkstate import base_under_pressure, home_deadline
+from rules.leave import occ_keeper
 
 
 def home_spare(fb, b, cx, helpers, cand, fac, site, done):
@@ -74,12 +75,18 @@ def home_spare(fb, b, cx, helpers, cand, fac, site, done):
     fb.label('sp_gd')
     fb.op('Mul', dst=th, a=th, b=_ratio(fb, b, ENTER))
     fb.op('JSLt', a=hp, b=th, offset=done)
-    # 3. the Defense gate's forecast of the home armies alone
+    # 3. Explicit arrays count every selected army. Only credit those arriving in the Defense window.
     fb.label('sp_fc')
     fa = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=fa, value=False)
     fc = fb.reg(cx.t('f64'))
     fb.op('CallN', dst=fc, fun=helpers['forecast'], args=[fac, me, b.const('f64', DEF_FC_T), fa, rest])
+    ours = _map_val(fb, b, cx, _global_map(fb, b, cx, 'fco_t'), fac, done)
+    theirs = _map_val(fb, b, cx, _global_map(fb, b, cx, 'fct'), fac, done)
+    fb.op('JSLte', a=ours, b=b.const('f64', 0), offset=done)
+    fb.op('JSLte', a=theirs, b=b.const('f64', 0), offset='sp_check')
+    fb.op('SDiv', dst=fc, a=ours, b=theirs)
+    fb.label('sp_check')
     fb.op('JSLt', a=fc, b=_ratio(fb, b, DEF_GATE), offset=done)
     j = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=j, src=b.field(cand, 'length'))
@@ -96,45 +103,73 @@ def home_spare(fb, b, cx, helpers, cand, fac, site, done):
                                            ('s', me)])
 
 
-def clear_idle_alarm(fb, b, cx, helpers, fac, res, real):
-    """Main-base Defense pick (priority >= 10, `res` = the getUnits result): when none of our active main bases is under a real attack the
-    list is emptied, so checkStructures makes no order; jumps to `real` (the caller's label) when one is. Real = what the engine's own
-    Defense termination keeps alive, or a base in a fight below full life / with an at-war force at its door that it does not hold
-    (`bkstate.own_base_siege`). The engine's termination (checkOrderTerminations, case Defense: `Success` when `!siege.isUnderSiege && besiegers.length <= 0
-    && occupier == null`). Vanilla's `isUnderAttack` is `isUnderSiege || occupier != null`, so a base the `base-alarm` wrapper
-    (homehold.py) calls attacked while none of that holds gets a prio-10 Defense of every idle army that the engine ends `Success` in
-    Waiting 0.1-0.5 s later; `AIOrders.addOrder` first removed those armies from every lower order (a Resupply died `ph 1`, a Tuoin
-    Annex bled one army per round, an Aynha capture lost 18 armies; matches 140258 / 144005) and `checkUnits` / `checkStructures`
-    repeated it every 0.5 s. With the pick empty vanilla creates no order (`selectedUnits.length` 0: it recruits, or selects the empty
-    idle list) and still lists the base in `undefendedStructures`. A real siege, besieger or occupier keeps the all-in Defense.
-    Log `dquiet` (f, n armies kept out of the pick) per 10 s."""
-    bases = b.field(fac, 'mainBases')
-    fb.op('JNull', reg=bases, offset=real)  # unreadable: treated as a real attack
+def _protect_keepers(fb, b, cx, helpers, fac, me, res, desperate, done):
+    """Only take one occupation guard if no other eligible defender remains after filtering."""
+    zero, one = b.const('i32', 0), b.const('i32', 1)
     k = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=k, src=b.field(bases, 'length'))
-    b.loop_head('cq_l')
-    fb.op('JSLte', a=k, b=b.const('i32', 0), offset='cq_go')
-    fb.op('Sub', dst=k, a=k, b=b.const('i32', 1))
-    mb = b.as_a(b.call('hl.types.ArrayObj.getDyn', bases, k), 'ent.Structure', 'cq_l')
-    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mb), offset='cq_l')
-    sg = b.field(mb, 'siege')
-    fb.op('JNull', reg=sg, offset='cq_l')
-    fb.op('JTrue', cond=b.field(sg, 'isUnderSiege'), offset=real)
-    fb.op('JNotNull', reg=b.field(sg, 'occupier'), offset=real)
-    bs = b.cast(fb.get(sg, 'besiegers', 'array'), 'hl.types.ArrayObj')  # an ArrayProxy: its `array` (as release.py reads activeMilitia)
-    fb.op('JNull', reg=bs, offset='cq_l')
-    fb.op('JSGt', a=b.field(bs, 'length'), b=b.const('i32', 0), offset=real)
-    fb.op('JAlways', offset='cq_l')
-    fb.label('cq_go')
-    # no siege flag: the engine ends a Defense without one within 0.5 s whatever stands at the door, but a base losing life in a fight
-    # or with at-war armies at its door that its side does not hold (`own_base_siege`, the one predicate of "the base needs its
-    # fighting power first") is no quiet base: its all-in Defense and the armies' claim on the idle list stay (match 153731: Fremen's
-    # Tabr 97 -> 92% under Atreides' strike with no siege flag, `dquiet` n 19)
-    own_base_siege(fb, b, cx, fac, real)
-    n = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=n, src=b.field(res, 'length'))
-    b.call('hl.types.ArrayObj.splice', res, b.const('i32', 0), n)
-    fb.op('JSLte', a=n, b=b.const('i32', 0), offset='cq_end')
-    _throttle(fb, b, cx, 'dquiet', fac, 10, 'cq_end')
+    best, ae = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('ent.Entity'))
+    eta, soonest = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Null', dst=best)
+    fb.op('Mov', dst=soonest, src=b.const('f64', 1 << 30))
+    fb.op('JFalse', cond=desperate, offset='mb_scan')
+    deadline = home_deadline(fb, b, cx, me, b.field(_state(fb, b, cx), 'time'), 'mb_scan')
+    fb.op('Mov', dst=soonest, src=deadline)
+    fb.label('mb_scan')
+    fb.op('Mov', dst=k, src=b.field(res, 'length'))
+    b.loop_head('mb_guards')
+    fb.op('JSLte', a=k, b=zero, offset='mb_last')
+    fb.op('Sub', dst=k, a=k, b=one)
+    a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, k), 'ent.Army', 'mb_guards')
+    occ_keeper(fb, b, cx, a, 'mb_guards')
+    b.call('hl.types.ArrayObj.splice', res, k, one)
+    fb.op('JFalse', cond=desperate, offset='mb_guards')
+    fb.op('Mov', dst=ae, src=a)
+    fb.op('Call3', dst=eta, fun=helpers['eta'], arg0=fac, arg1=ae, arg2=me)
+    fb.op('JSGte', a=eta, b=soonest, offset='mb_guards')
+    fb.op('Mov', dst=best, src=a)
+    fb.op('Mov', dst=soonest, src=eta)
+    fb.op('JAlways', offset='mb_guards')
+    fb.label('mb_last')
+    fb.op('JSGt', a=b.field(res, 'length'), b=zero, offset='mb_spare')
+    fb.op('JNull', reg=best, offset=done)
+    b.call('hl.types.ArrayObj.push', res, fb.dyn(best))
+    fb.op('JAlways', offset=done)
+    fb.label('mb_spare')
+
+
+def main_base_pick(fb, b, cx, helpers, fac, site, res, done):
+    """Keep the pick only for a live siege, current damage or a losing forecast at this base.
+
+    checkStructures queries each base independently. A quiet alarm would strip lower orders of
+    their armies before the engine ends the empty Defense on the next termination check.
+    """
+    zero = b.const('i32', 0)
+    fb.op('JSLte', a=b.field(res, 'length'), b=zero, offset=done)
+    fb.op('JNull', reg=site, offset='mb_quiet')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', site), offset='mb_quiet')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', site), b=fac, offset='mb_quiet')
+    me, desperate = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=me, src=site)
+    fb.op('Bool', dst=desperate, value=False)
+    base_under_pressure(fb, b, cx, helpers, fac, me, 'mb_real', 'mb_flags')
+    fb.label('mb_real')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', me), b=_ratio(fb, b, 0.85), offset='mb_pick')
+    fb.op('Bool', dst=desperate, value=True)
+    fb.op('JAlways', offset='mb_pick')
+    fb.label('mb_flags')
+    sg = b.field(site, 'siege')
+    fb.op('JNull', reg=sg, offset='mb_quiet')
+    fb.op('JTrue', cond=b.field(sg, 'isUnderSiege'), offset='mb_pick')
+    fb.op('JNotNull', reg=b.field(sg, 'occupier'), offset='mb_pick')
+    bs = b.cast(fb.get(sg, 'besiegers', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=bs, offset='mb_quiet')
+    fb.op('JSGt', a=b.field(bs, 'length'), b=zero, offset='mb_pick')
+    fb.label('mb_quiet')
+    n = b.field(res, 'length')
+    b.call('hl.types.ArrayObj.splice', res, zero, n)
+    _throttle(fb, b, cx, 'dquiet', fac, 10, done)
     _log_ev(fb, b, cx, helpers, 'dquiet', [('f', fb.get(fac, 'kind')), ('n', fb.dyn(n))])
-    fb.label('cq_end')
+    fb.op('JAlways', offset=done)
+    fb.label('mb_pick')
+    _protect_keepers(fb, b, cx, helpers, fac, me, res, desperate, done)
+    home_spare(fb, b, cx, helpers, res, fac, site, done)

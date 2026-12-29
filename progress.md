@@ -203,7 +203,15 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - Live checks remain open for quote changes during cooldown, a later seat denying an earlier
     majority, and a diluted 30% stake during a campaign. Check `choam`, `chbuy` and `chtx`
     for duplicate decisions and the amount left for recruitment.
-- **Build checks.** Both default boots passed `bcheck` with 0 issues (`744` appended functions, `590,562` ops each). All `249` modules passed `check_rule_size`. The test policy, `namecheck` and all `16` contract tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+- **Step 60 (offline only).** Main-base defense now uses the structure selected by
+  `checkStructures` for alerts, distance, damage, investigation overrides and order lifetime.
+  Neutral raids no longer count as a hostile faction column. Campaign recalls include
+  shuttle travel, and the decision to spare a siege uses timely reinforcements. The last
+  occupation guard is considered only after other defenders pass their eligibility checks.
+  - Live checks remain open for simultaneous alarms at two Corrino bases, a neutral raid
+    during a march and relief by shuttle. Compare `bcmem` targets and arrival estimates
+    with `dkeep2`, `dquiet`, `dspare` and actual arrivals.
+- **Build checks.** Both default boots passed `bcheck` with 0 issues (`744` appended functions, `586,515` ops each). The mixed `corrino-afv` build also passed on `hlboot.dat`. All `249` modules passed `check_rule_size`. The test policy, `namecheck` and all `16` contract tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

@@ -1,11 +1,13 @@
 """Army selection: protect healing and retreating armies, and reinforce local defenses."""
+from crashlink.core import Reg
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _claimed, _rallying, _campaign_owned, _pick_filter, _bk_target
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.tasks import _release_owner
 from rules.leave import occ_keeper
-from rules.heal.homespare import home_spare, clear_idle_alarm
+from rules.orders import protect_investigators
+from rules.heal.homespare import home_spare, main_base_pick
 from rules.heal.defdiv import build_defdiv
 from rules.heal.supfloor import _sup_floor_release
 from rules.supply import build_is_doomed, sdrop_active
@@ -57,6 +59,21 @@ def build_flee_stamp(cx, helpers, new_ids):
 
 
 
+def _defense_site(cx, caller, call):
+    """Pass the same structure that checkStructures uses for priority and allyStructure."""
+    i = next(i for i, op in enumerate(caller.ops) if op is call)
+    sites = [op.df['src'].value for op in caller.ops[i + 1:i + 8]
+             if op.op == 'DynSet' and op.df['field'].value == cx.s('allyStructure')]
+    test = cx.fn('ent.Structure.get_isMainBase').findex.value
+    bases = [op.df['arg0'].value for op in caller.ops[max(0, i - 16):i]
+             if op.op == 'Call1' and op.df['fun'].value == test]
+    if (call.op != 'Call2' or len(sites) != 1 or sites != bases
+            or caller.regs[sites[0]].value != cx.t('ent.Structure')):
+        raise ValueError('pick-life: cannot identify the defense structure in checkStructures')
+    call.op = 'Call3'
+    call.df['arg2'] = Reg(sites[0])
+
+
 def pick_life(cx, helpers, idle, new_ids):
     """pick-life: worn armies heal instead of joining missions. Vanilla getUnits applies minLife (0.9) only to armies
     with hasSafeRegen, so a Harkonnen Discovery_Sniper at < 50% that sat in a Resupply order at Tsim-Al'rekh was
@@ -83,6 +100,8 @@ def pick_life(cx, helpers, idle, new_ids):
         if len(sites) != want:
             raise ValueError(f'pick-life: expected {want} getUnits calls in {caller}, found {len(sites)}')
         for op in sites:
+            if tag == 'defense':
+                _defense_site(cx, cx.fn(caller), op)
             key = (op.df['fun'].value, tag)
             if key not in wrappers:
                 wrappers[key] = _pick_life_wrapper(cx, helpers, ft, gu.type.value, op.df['fun'].value, tag)
@@ -473,7 +492,12 @@ def _defense_extras(cx, helpers, idle, new_ids):
 
 
 def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
-    fb = FB(cx, [a.value for a in ft.args], ft.ret.value, fun_type=fun_type)
+    args = [a.value for a in ft.args]
+    if tag == 'defense':
+        site = len(args)
+        args.append(cx.t('ent.Structure'))
+        fun_type = None
+    fb = FB(cx, args, ft.ret.value, fun_type=fun_type)
     b = B(fb)
     res = fb.reg(ft.ret.value)
     if tag == 'defense':
@@ -515,6 +539,15 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.op('Mov', dst=ask, src=b.const('f64', SIEGE_P if tag == 'siege' else DISC_P))
     _pick_filter(fb, b, cx, helpers, res, ask, tag, 'pfdone')
     fb.label('pfdone')
+    if tag == 'defense':
+        protect_investigators(fb, b, cx, helpers, res, tag, site=site)
+        local_only = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=local_only, value=False)
+        mhf = b.field(b.field(0, 'controller'), 'owner')
+        fb.op('JSLt', a=prio, b=b.const('i32', 10), offset='alarm_done')
+        fb.op('JSLte', a=b.field(res, 'length'), b=zi, offset='alarm_done')
+        bks.base_raiders_only(fb, b, cx, helpers, mhf, site, local_only, 'alarm_done')
+        fb.label('alarm_done')
     if tag == 'discovery':
         dspd_ref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
         fb.op('Null', dst=dspd_ref)
@@ -529,31 +562,33 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         # danger D (_defense_extras); Atreides' Tuo-tar Defense found 0 candidates while all were held for Tuonah
         rlq = fb.reg(cx.t('f64'))
         fb.op('Mov', dst=rlq, src=b.field(_state(fb, b, cx), 'time'))
-        _rallying(fb, b, cx, a, rlq, 'nwh', 'nrl')  # walking to the rally point
-        fb.label('nrl')
-        # our own main base's Defense (priority >= 10) keeps first call over a marcher (P_MAINBASE above P_RAZE), except one
-        # that cannot get home before the base falls (bkstate `home_late`: its walk over the base's observed time to fall; no
-        # observed loss: it keeps first call): that marcher stays on the attack
-        fb.op('JSLt', a=prio, b=b.const('i32', 10), offset='nmbh')
-        mhf = b.field(b.field(0, 'controller'), 'owner')
+        fb.op('JSGte', a=prio, b=b.const('i32', 10), offset='mb_alarm')
+        _rallying(fb, b, cx, a, rlq, 'nwh', 'nmbh')  # walking to the rally point
+        fb.label('mb_alarm')
+        # A main-base Defense may recall a marcher only if that base needs it and it can arrive in time.
+        fb.op('JNull', reg=site, offset='nmbh')
         fb.op('JNull', reg=mhf, offset='nmbh')
         bks.march_member(fb, b, cx, a, 'mbh_m', 'mbh_f')
         fb.label('mbh_m')
-        bks.base_raiders_only(fb, b, cx, helpers, a, mhf, 'mbh_l')  # raiders only at the base: the marcher stays on the attack
-        bks.home_late(fb, b, cx, helpers, a, mhf, rlq, 'mbh_l')
+        fb.op('JTrue', cond=local_only, offset='mbh_keep')
+        bks.home_late(fb, b, cx, helpers, a, mhf, site, rlq, 'mbh_l')
         fb.op('JAlways', offset='nmbh')
         # any other army beyond LOCAL of the base: raiders only at the base (no faction siege / occupier / takeover, no at-war
         # army within LOCAL or heading there) are the base's guns' and its home armies' business: a far army (fighting a won
         # fight, idle at a village) is not walked home for them (killplan 050737: Atreides' 11 armies at Zay-dak, ~530 out and
         # winning, were taken by a prio-10 Defense for ONE neutral Rebels army at 11% life walking into the base's fire)
         fb.label('mbh_f')
-        mhb = b.call('ent.Faction.get_mainBase', mhf)
-        fb.op('JNull', reg=mhb, offset='nmbh')
+        fb.op('JFalse', cond=local_only, offset='nmbh')
         mhx, mhy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-        _dist2(fb, b, a, b.field(mhb, 'posx'), b.field(mhb, 'posy'), mhx, mhy)
+        _dist2(fb, b, a, b.field(site, 'posx'), b.field(site, 'posy'), mhx, mhy)
         fb.op('JSLte', a=mhx, b=b.const('f64', LOCAL * LOCAL), offset='nmbh')
-        bks.base_raiders_only(fb, b, cx, helpers, a, mhf, 'mbh_l')
-        fb.op('JAlways', offset='nmbh')
+        fb.label('mbh_keep')
+        _throttle(fb, b, cx, 'bcmrd', a, 10, 'mbh_l')
+        alarm = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=alarm, src=site)
+        _log_ev(fb, b, cx, helpers, 'bcmem', [('f', fb.get(mhf, 'kind')), ('a', a),
+                                              ('tf', bks.tgt_kind(fb, b, cx, alarm)), ('tgt', alarm),
+                                              ('act', 'keep'), ('why', 'raiders')])
         fb.label('mbh_l')
         b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
         fb.op('JAlways', offset='l')
@@ -623,49 +658,10 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.op('JAlways', offset='l')
         fb.label('nmbl')
     if tag in ('siege', 'defense'):
-        # occhold-pinned occupation guard(s) (`occ_keeper`, rules/leave.py): protect pinned guards holding an active
-        # non-main-base occupation (`occupationAction != null`) from `siege` / `defense` / `ArmyFight` picks, while
-        # leaving surplus escort armies free to respond. Exempt ONLY a truly desperate own-base emergency: main-base
-        # Defense (`prio >= 10`) with no other defenders available (`res.length <= 1`), an active main base below
-        # 0.85 HP, and active `own_base_siege`.
-        occ_keeper(fb, b, cx, a, 'nokp')
+        # Check occupation guards last for a main base, once all other candidates have been filtered.
         if tag == 'defense':
-            fb.op('JSLt', a=prio, b=b.const('i32', 10), offset='okp_rm')
-            fb.op('JSGt', a=b.field(res, 'length'), b=one, offset='okp_rm')
-            okf = b.field(b.field(0, 'controller'), 'owner')
-            fb.op('JNull', reg=okf, offset='okp_rm')
-            okmbs = b.field(okf, 'mainBases')
-            ok_dmg = fb.reg(cx.t('bool'))
-            fb.op('Bool', dst=ok_dmg, value=False)
-            ok_hp = _ratio(fb, b, 0.85)
-            ok_seen = fb.reg(cx.t('i32'))
-            fb.op('Mov', dst=ok_seen, src=zi)
-            ok_me = fb.reg(cx.t('ent.Entity'))
-            fb.op('JNull', reg=okmbs, offset='okp_fb')
-            ok_k = fb.reg(cx.t('i32'))
-            fb.op('Mov', dst=ok_k, src=zi)
-            b.loop_head('okp_ml')
-            fb.op('JSGte', a=ok_k, b=b.field(okmbs, 'length'), offset='okp_fb')
-            ok_ms = b.cast(b.call('hl.types.ArrayObj.getDyn', okmbs, ok_k), 'ent.Structure')
-            fb.op('Incr', dst=ok_k)
-            fb.op('JNull', reg=ok_ms, offset='okp_ml')
-            fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', ok_ms), offset='okp_ml')
-            fb.op('Incr', dst=ok_seen)
-            fb.op('Mov', dst=ok_me, src=ok_ms)
-            fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', ok_me), b=ok_hp, offset='okp_ml')
-            fb.op('Bool', dst=ok_dmg, value=True)
-            fb.op('JAlways', offset='okp_chk')
-            fb.label('okp_fb')
-            fb.op('JSGt', a=ok_seen, b=zi, offset='okp_chk')
-            ok_mb = b.call('ent.Faction.get_mainBase', okf)
-            fb.op('JNull', reg=ok_mb, offset='okp_chk')
-            fb.op('Mov', dst=ok_me, src=ok_mb)
-            fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', ok_me), b=ok_hp, offset='okp_chk')
-            fb.op('Bool', dst=ok_dmg, value=True)
-            fb.label('okp_chk')
-            fb.op('JFalse', cond=ok_dmg, offset='okp_rm')
-            bks.own_base_siege(fb, b, cx, okf, 'nokp')
-        fb.label('okp_rm')
+            fb.op('JSGte', a=prio, b=b.const('i32', 10), offset='nokp')
+        occ_keeper(fb, b, cx, a, 'nokp')
         b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
         fb.op('JAlways', offset='l')
         fb.label('nokp')
@@ -722,13 +718,7 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.op('JSLt', a=prio, b=b.const('i32', 10), offset='sp_end')
         spf = b.field(b.field(0, 'controller'), 'owner')
         fb.op('JNull', reg=spf, offset='sp_end')
-        spm = b.call('ent.Faction.get_mainBase', spf)
-        fb.op('JNull', reg=spm, offset='sp_end')
-        # a base nothing real attacks gets no Defense (the engine would end it at once): empty pick; a real one: the spare rule below
-        clear_idle_alarm(fb, b, cx, helpers, spf, res, 'sp_real')
-        fb.op('JAlways', offset='sp_end')
-        fb.label('sp_real')
-        home_spare(fb, b, cx, helpers, res, spf, spm, 'sp_end')
+        main_base_pick(fb, b, cx, helpers, spf, site, res, 'sp_end')
         fb.label('sp_end')
         fb.end_try(gsp)
     fb.label('end')

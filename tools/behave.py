@@ -209,6 +209,8 @@ def _install(cx, helpers, new_ids):
     pw = build_pw(cx)
     helpers['pw'] = pw
     threat = build_threat(cx, pw)
+    helpers['faction_threat'] = build_threat(cx, pw, factions_only=True)
+    new_ids.add(helpers['faction_threat'])
     helpers['threat'] = threat  # first: the launch gate's `sfc` row reads it (rules/siege.py); the Annex value's missing ring village under at-war threat (rules/annex/valuation.py)
     neutral = build_neutral(cx, pw)
     own = build_own(cx, pw)

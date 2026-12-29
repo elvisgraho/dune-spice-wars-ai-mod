@@ -10,7 +10,7 @@ PLAN_ETA). The victory observation / decision maps are named below."""
 import weakref
 
 from rules.common import B, FB, GLOBALS, _age, _global_map, _log_ev, _map_val, _ratio, _state, _throttle, _uid
-from rules.thresholds import (BC_M_R, BC_PRESS_LATE, CLAIM_TTL, CONTEST_SPD, DEF_FC_T, DEF_GATE, DEFENSE, DEN_FRESH,
+from rules.thresholds import (BC_M_R, BC_PRESS_LATE, CLAIM_TTL, DEF_FC_T, DEF_GATE, DEFENSE, DEN_FRESH,
                               LOCAL, RES_AUTHORITY)
 
 # ---- per base B: the shared phase
@@ -667,27 +667,29 @@ def own_base_sample(fb, b, cx, fac, t):
     fb.label(u + 'd')
 
 
-def home_late(fb, b, cx, helpers, army, fac, t, late):
-    """Jump to `late` when marcher `army` cannot get home before our own main base falls: its walk (`aimod_rlen` to the base
-    over CONTEST_SPD) is longer than the base's time to fall (remaining life ratio over the observed loss rate, `own_base_sample`,
-    a sample under CLAIM_TTL old). Falls through (Defense keeps first call) when no loss is observed. One row `bcmem` act keep
-    why late per army per 10 s: the marcher stays on the attack."""
+def home_deadline(fb, b, cx, me, t, unknown):
+    """Seconds until this base falls at its recent damage rate. Use the life left at decision time."""
+    rate, fall, age = (fb.reg(cx.t('f64')) for _ in range(3))
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', me), offset=unknown)
+    fb.op('JSLte', a=b.field(me, 'lifeLostInCombat'), b=b.const('f64', 0), offset=unknown)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, OWN_RATE), me, unknown, dst=rate)
+    fb.op('JSLte', a=rate, b=b.const('f64', 0), offset=unknown)
+    _age(fb, b, cx, _global_map(fb, b, cx, OWN_HPT), me, t, unknown, dst=age)
+    fb.op('JSGt', a=age, b=b.const('f64', CLAIM_TTL), offset=unknown)
+    fb.op('SDiv', dst=fall, a=b.call('ent.Entity.get_lifeRatio', me), b=rate)
+    return fall
+
+
+def home_late(fb, b, cx, helpers, army, fac, mb, t, late):
+    """Keep the marcher on attack if even the Defense order's walk or shuttle arrives too late."""
     u = _uid('hlt')
-    mb = b.call('ent.Faction.get_mainBase', fac)
-    fb.op('JNull', reg=mb, offset=u + 'ok')
     me = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=me, src=mb)
-    rate, fall, home, age = (fb.reg(cx.t('f64')) for _ in range(4))
-    _map_val(fb, b, cx, _global_map(fb, b, cx, OWN_RATE), me, u + 'ok', dst=rate)
-    fb.op('JSLte', a=rate, b=b.const('f64', 0), offset=u + 'ok')
-    _age(fb, b, cx, _global_map(fb, b, cx, OWN_HPT), me, t, u + 'ok', dst=age)
-    fb.op('JSGt', a=age, b=b.const('f64', CLAIM_TTL), offset=u + 'ok')
-    _map_val(fb, b, cx, _global_map(fb, b, cx, OWN_HPL), me, u + 'ok', dst=fall)
-    fb.op('SDiv', dst=fall, a=fall, b=rate)
+    fall = home_deadline(fb, b, cx, me, t, u + 'ok')
+    home = fb.reg(cx.t('f64'))
     ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae, src=army)
-    fb.op('Call3', dst=home, fun=helpers['rlen'], arg0=ae, arg1=me, arg2=b.const('f64', 0))
-    fb.op('SDiv', dst=home, a=home, b=b.const('f64', CONTEST_SPD))
+    fb.op('Call3', dst=home, fun=helpers['eta'], arg0=fac, arg1=ae, arg2=me)
     fb.op('JSLte', a=home, b=fall, offset=u + 'ok')
     _throttle(fb, b, cx, 'bcmhl', army, 10, late)
     _log_ev(fb, b, cx, helpers, 'bcmem', [('f', fb.get(fac, 'kind')), ('a', army), ('tf', tgt_kind(fb, b, cx, me)), ('tgt', me),
@@ -696,41 +698,50 @@ def home_late(fb, b, cx, helpers, army, fac, t, late):
     fb.label(u + 'ok')
 
 
-def base_raiders_only(fb, b, cx, helpers, army, fac, late):
-    """Jump to `late` when the attack on our own main base is raiders only: no faction besieges or occupies it, no renegade
-    takeover is under way (defend._renegades_at) and no at-war army is within LOCAL of it or heading there (`aimod_threat`).
-    A marcher stays on the attack then: neutral Rebels in the base's village drew a prio-10 Defense (heal/homehold.py base
-    alarm, vanilla's main-base pick takes every idle army) that pulled 12 marchers 700 away, and when it ended the orderless
-    stack at hp 6-90 got vanilla's Resupply (killplan 040226 g2147-2166, `bcmem` loss claim). The same rule as a village's
-    (`dkeep`, heal/picks.py; defend.py: a raider-only siege is the contest hunt's). The home armies still defend. Falls
-    through (Defense keeps first call, `home_late` next) at any faction presence. One row `bcmem` act keep why raiders per
-    army per 10 s."""
+def base_raiders_only(fb, b, cx, helpers, fac, mb, local_only, done):
+    """Classify one alarm per pick. Faction assaults, takeovers and active damage can recall the field army."""
     u = _uid('brd')
-    mb = b.call('ent.Faction.get_mainBase', fac)
-    fb.op('JNull', reg=mb, offset=u + 'ok')
+    fb.op('JNull', reg=fac, offset=done)
+    fb.op('JNull', reg=mb, offset=done)
     sg = b.field(mb, 'siege')
     fb.op('JNull', reg=sg, offset=u + 't')
-    fb.op('JNotNull', reg=b.field(sg, 'besiegingFaction'), offset=u + 'ok')
-    fb.op('JNotNull', reg=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), offset=u + 'ok')
+    fb.op('JNotNull', reg=b.field(sg, 'besiegingFaction'), offset=done)
+    fb.op('JNotNull', reg=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), offset=done)
     fb.label(u + 't')
     me = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=me, src=mb)
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', me), offset=u + 'scan')
+    fb.op('JSGt', a=b.field(me, 'lifeLostInCombat'), b=b.const('f64', 0), offset=done)
+    fb.label(u + 'scan')
     from rules.defend import _renegades_at
-    _renegades_at(fb, b, cx, me, u + 'ok')
+    _renegades_at(fb, b, cx, me, done)
     th = fb.reg(cx.t('f64'))
-    fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=me, arg2=b.const('f64', LOCAL))
-    fb.op('JSGt', a=th, b=b.const('f64', 0), offset=u + 'ok')
-    _throttle(fb, b, cx, 'bcmrd', army, 10, late)
-    _log_ev(fb, b, cx, helpers, 'bcmem', [('f', fb.get(fac, 'kind')), ('a', army), ('tf', tgt_kind(fb, b, cx, me)), ('tgt', me),
-                                          ('act', 'keep'), ('why', 'raiders')])
-    fb.op('JAlways', offset=late)
-    fb.label(u + 'ok')
+    fb.op('Call3', dst=th, fun=helpers['faction_threat'], arg0=fac, arg1=me, arg2=b.const('f64', LOCAL))
+    fb.op('JSGt', a=th, b=b.const('f64', 0), offset=done)
+    fb.op('Bool', dst=local_only, value=True)
 
 
 # ---- own base under real or imminent attack (own_base_siege)
 SIEGE_NEAR_R = LOCAL      # units: the threat radius around a target; at-war armies seen within it of the base, 17% of 52 sampled minutes of killplan
                           # 20261218-100309 (`aw` rows), 70% at 370 and all 52 at 720 (a build's walk, 4 days x CONTEST_SPD: always on, as the campaign leg was)
 SIEGE_READ_T = 5          # s: the threat reading's age (a loop over every army; the predicate runs per building pair)
+
+
+def base_under_pressure(fb, b, cx, helpers, fac, me, yes, no):
+    """The two own_base_siege tests scoped to the structure receiving this order."""
+    zero, door = b.const('f64', 0), _uid('mbdoor')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', me), offset=door)
+    fb.op('JSGt', a=b.field(me, 'lifeLostInCombat'), b=zero, offset=yes)
+    fb.label(door)
+    threat, ratio = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=threat, fun=helpers['threat'], arg0=fac, arg1=me, arg2=b.const('f64', SIEGE_NEAR_R))
+    fb.op('JSLte', a=threat, b=zero, offset=no)
+    units, attack = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('bool'))
+    fb.op('Null', dst=units)
+    fb.op('Bool', dst=attack, value=False)
+    fb.op('CallN', dst=ratio, fun=helpers['forecast'], args=[fac, me, b.const('f64', DEF_FC_T), attack, units])
+    fb.op('JSLt', a=ratio, b=_ratio(fb, b, DEF_GATE), offset=yes)
+    fb.op('JAlways', offset=no)
 
 
 def own_base_siege(fb, b, cx, fac, yes):

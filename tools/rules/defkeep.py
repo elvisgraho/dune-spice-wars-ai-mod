@@ -11,7 +11,7 @@ loss".
 `defense-keep`: every `(AIOrder, ActionEndReason) -> Void` stop call of that closure goes through a wrapper (vanilla first, outside
 any trap). It skips a `Success` of a Defense order whose defended entity (`AIOrderType.Defense(e)` parameter 0, matching
 `checkOrderTerminations` and `checkStructures`; `AIOrder.getTarget` is the `AIEntityGroup` of enemies to fight, never a Structure) is an
-active main base of the order's own faction when `bkstate.own_base_siege` holds for the faction (the base taking damage in the current
+active main base of the order's own faction when `bkstate.base_under_pressure` holds for that base (the base taking damage in the current
 fight, or at-war armies at its door that its side does not hold: the predicate of "the base needs its fighting power first", AI-POLICY
 "Base siege spending", which also sends the spending to re-recruiting). The order then stays: its armies keep the `ArmyFight` on the
 attackers' group it was made with (the engine's own order, prio 10, every idle army), and `checkStructures` makes no second one for a
@@ -19,7 +19,7 @@ structure that has an order (no 0.5 s churn).
 When the predicate falls (the fight is over, the force left or lost) the next tick stops it `Success` as vanilla. A village's Defense
 and a quiet base are untouched. Logs `dkeep2` (f, s, oid) once per order per 10 s. Fails to vanilla's stop on any error."""
 from rules.common import *  # noqa: F401,F403
-from rules.bkstate import own_base_siege
+from rules.bkstate import base_under_pressure
 from rules.vgate import gate_site
 from rules.orders import _closure, _order_stop_check
 
@@ -67,8 +67,7 @@ def _defkeep_wrapper(cx, helpers, new_ids, fn, fid):
     st = b.as_a(te, 'ent.Structure', 'orig')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', st), offset='orig')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', te), b=fac, offset='orig')
-    own_base_siege(fb, b, cx, fac, 'dk_hold')
-    fb.op('JAlways', offset='orig')
+    base_under_pressure(fb, b, cx, helpers, fac, te, 'dk_hold', 'orig')
     fb.label('dk_hold')
     fb.op('Bool', dst=keep, value=True)
     _throttle(fb, b, cx, 'dkeep2', 0, 10, 'orig')

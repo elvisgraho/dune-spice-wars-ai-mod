@@ -110,12 +110,14 @@ def partner_support(fb, b, cx, observer, army, target, owner, distance, skip):
     fb.label(u + 'ok')
 
 
-def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=True, arrive=False, rival_local=False):
+def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=True, arrive=False, rival_local=False,
+                 factions_only=False):
     """aimod_threat(fac, p, r) -> power of the armies hostile to fac within r of p, or heading there and able to
     arrive within horizon_s (a mover whose path ends farther from p than it is now doesn't count; arrive=True: nor one
     whose path ends outside r, for the rally, see _approaching). Hostile = owned
     by a faction at war with fac, or a neutral raider (Army.raid: rebels, Fremen raids, marauders, ...) whose raid
     targets fac.
+    factions_only=True: exclude neutral raids when checking whether a home alarm needs campaign troops.
     stats=True: aimod_threat_stats(fac, p, r, skip, res, zone), same armies minus those owned by `skip`, each also
     pushed into res as unitSimulatedCombatStats(army, zone) (for vanilla power reports).
     (reach=R, aimod_react, was deleted 2026-10-24: sizing reads the battle forecast's their side, common._fc_theirs.)
@@ -198,11 +200,14 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
 
     x = _army_loop(fb, b, armies, alen, i, 'loop', 'done', transported=True)  # riders: by memory (_ghost)
     xo = b.call('ent.Entity.get_owner', x)
-    fb.op('JNotNull', reg=xo, offset='owned')
-    _raider_vs(fb, b, x, 0, 'rvis', 'loop')
-    fb.label('rvis')
-    ghost('near')
-    fb.label('owned')
+    if factions_only:
+        fb.op('JNull', reg=xo, offset='loop')
+    else:
+        fb.op('JNotNull', reg=xo, offset='owned')
+        _raider_vs(fb, b, x, 0, 'rvis', 'loop')
+        fb.label('rvis')
+        ghost('near')
+        fb.label('owned')
     fb.op('JEq', a=xo, b=0, offset='loop')
     war_chk, war_ok = _uid('wc'), _uid('wo')
     fb.op('JNotEq', a=xo, b=lxo, offset=war_chk)

@@ -261,6 +261,16 @@ proposing an action; it cannot grant permission to move another mission's army.
   special regions and Crafts Workshops; main bases are never conceded. Raider-only village
   occupations size on local threat `h`, skip rally danger, extract short-supply hunt members
   individually and spare winning local fights from Resupply pull (main-base Defense still outranks).
+  For a main-base Defense, use the structure named in the order throughout selection and
+  termination. Pressure or old damage at a different Corrino base cannot justify a recall.
+  Leave neutral raids to local defenders unless the base is taking damage, there is a
+  takeover, or hostile faction forces are involved. Campaign marchers compare the walk
+  or shuttle estimate with current base life divided by its recent damage rate. Without a
+  fresh rate, a real defense retains priority. When sparing armies on offensive orders,
+  count only defenders forecast to arrive within `DEF_FC_T`.
+  Protect active investigators unless that specific main base is under siege. After
+  filtering other defenders, an endangered base below 85% life may recall one occupation
+  guard as a last resort. Prefer the earliest arrival that beats the observed fall time.
   A visible enemy Annex worth enough to reach `H_WIN` with Hegemony enabled takes priority over
   ordinary village contests. It uses the home defense radius and can draw from `aimod_dfree`
   (Resupply and armies down to `PICK_LIFE`). Both it and our own besieged villages use
