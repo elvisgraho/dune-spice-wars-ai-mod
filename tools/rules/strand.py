@@ -33,12 +33,13 @@ SH_RETRY_GAP = 5      # s: gap after which a fresh retry episode starts
 SH_PREPARATION = 2    # AIOrder.phase: never unlink below Preparation (Waiting/Planning)
 
 
-def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False, *, direct_near=False):
+def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False, *, direct_near=False, check_walk=None):
     """The walk target of rsguard and leash: near (ent.Entity reg) = our structure nearest army a (ae: the same army
     as an ent.Entity reg), nd = its distance; jump to `no` when we own none. Skips one with no free cell beside it for the army (common._slot_test).
     Also skips one aimod_unsafe rates overwhelming and counts a contested one DETOUR farther, as the
     strand scan does (helpers['unsafe'], set by build_strand). strict: a contested one is skipped too (only a safe one
-    is a candidate; rotate: a wave army at 35 % life that walks into a contested village dies there). u = unique label prefix."""
+    is a candidate; rotate: a wave army at 35 % life that walks into a contested village dies there). u = unique label prefix.
+    check_walk(site, distance, skip) may reject a candidate before it displaces the best reachable structure."""
     unsafe = helpers.get('unsafe')
     ss = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=ss, offset=no)
@@ -104,6 +105,8 @@ def _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, no, u, strict=False,
     _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), se, sns, saio)
     fb.label(u + 'nt')
     fb.op('JTrue', cond=sns, offset=u + 's')
+    if check_walk is not None:
+        check_walk(se, sd, u + 's')
     if unsafe is not None:
         # A blocked candidate must not rule out a farther reachable refuge.
         fb.op('Mov', dst=bk, src=key)

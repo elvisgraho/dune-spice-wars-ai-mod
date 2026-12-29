@@ -649,7 +649,7 @@ def _unlink_army(fb, b, cx, order, army):
     b.call('logic.ai.AIOrder.removeAbilitiesOfUnit', order, army)
 
 
-def _take_army(fb, b, cx, order, army):
+def _take_army(fb, b, cx, order, army, *, preserve_action=False):
     """Take one army out of `order` in any phase; the others keep it. vanilla removeUnit cancels the whole order
     before Action (phase < 5), so every one-army extraction goes through here. The order's last army ends it
     (stop, Cancel), as every caller did by hand; an army not in the order is left alone. Logs `dstop` k removeUnit."""
@@ -660,8 +660,19 @@ def _take_army(fb, b, cx, order, army):
     fb.op('JAlways', offset=done)
     fb.label(last)
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', b.field(order, 'units'), fb.dyn(army)), offset=done)
+    if preserve_action:
+        # stop(Cancel) ends the current action of every remaining member, including a newly accepted Move.
+        _unlink_army(fb, b, cx, order, army)
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
     b.call('logic.ai.AIOrder.stop', order, cancel)
     fb.label(done)
+
+
+def _withdraw_home(fb, b, cx, order, army, home, fac, now, rejected):
+    """Keep the original order until the Move succeeds, then protect the walk from fight micro."""
+    _move_to(fb, b, cx, army, b.field(home, 'posx'), b.field(home, 'posy'), fac, rejected=rejected)
+    _take_army(fb, b, cx, order, army, preserve_action=True)
+    for key, value in (('rsghome', home), ('rsgrt', now)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(army), fb.dyn(value))

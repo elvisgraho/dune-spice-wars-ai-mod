@@ -11,9 +11,9 @@ updates both (map `rsgo` army -> that target, `rsgq` army -> that order: a re-ta
 starts a new best). When the army is in a hostile zone (Army.isInHostileZone: it loses supply), its best is RSG_T s old
 and it now stands >= RSG_GROW farther than that best: the army leaves its order and walks (Move) to
 our nearest structure with a free cell beside it for the army (strand._nearest_home, common._slot_test; also not an unsafe one). The army is taken out of its
-Resupply (commands._take_army: the other armies keep their order; the last one stops it); the maps forget it. Logs `rsg` (a, tgt, d, best, s = where it is sent, ds).
+Resupply and the maps forget it only after the Move succeeds. Logs `rsg` (a, tgt, d, best, s = where it is sent, ds).
 Fails safe: in a trap."""
-from rules.commands import _move_to, _take_army
+from rules.commands import _withdraw_home
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.micro import skip_withdrawing
 from rules.strand import _nearest_home
@@ -91,17 +91,13 @@ def build_rsguard(cx, helpers):
     near = fb.reg(cx.t('ent.Entity'))
     nd = fb.reg(cx.t('f64'))
     _nearest_home(fb, b, cx, helpers, fac, a, ae, near, nd, 'u', 'rh')
+    _withdraw_home(fb, b, cx, o, a, near, fac, t, 'u')
     _log_ev(fb, b, cx, helpers, 'rsg', [('f', fb.get(fac, 'kind')), ('a', ae), ('tgt', tgt), ('d', d), ('best', bd),
                                         ('s', near), ('ds', nd)])
     b.call('haxe.ds.ObjectMap.remove', mpd, fb.dyn(a))
     b.call('haxe.ds.ObjectMap.remove', mpt, fb.dyn(a))
     b.call('haxe.ds.ObjectMap.remove', mpo, fb.dyn(a))
     b.call('haxe.ds.ObjectMap.remove', mpq, fb.dyn(a))
-    _take_army(fb, b, cx, o, a)
-    _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), fac, rejected='end')
-    # The Resupply order no longer exists. Keep its replacement visible to fight micro.
-    for key, value in (('rsghome', near), ('rsgrt', t)):
-        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(a), fb.dyn(value))
     fb.op('JAlways', offset='end')  # one per tick: the order list changed
     fb.label('best')
     b.call('haxe.ds.ObjectMap.set', mpd, fb.dyn(a), fb.dyn(d))

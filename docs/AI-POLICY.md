@@ -360,6 +360,13 @@ proposing an action; it cannot grant permission to move another mission's army.
   `FLEE_OWN_MAX`), skipping points already stood on; capture leash and `spos_owned` own ahead of
   micro. When `drain.py` successfully sends a wounded unit home, it releases the old capture
   leash and uses the same withdrawal hold at the destination accepted by the engine.
+  Chase withdrawals and resupply redirects keep the old order until the Move succeeds.
+  Detach the last army before stopping its order so cancellation spares the new walk.
+  Fight micro respects either walk while the army is still heading home, up to `FLEE_OWN_MAX`.
+  Wounded siege units choose the nearest safe refuge within `ROT_HOME_MAX` that they
+  can reach with a supply reserve, including extra drain across deep desert. Apply this
+  check to every new destination and restart. Keep a live approach without requiring
+  a fresh reserve. Release the rotation if no refuge qualifies.
   *Group focus (`focus.py`):* one cross-zone primary enemy per local group (committed
   campaign first, then newest order). Clear nearby defenders in arrival order. At a base,
   close escorts can join as insurance without extending the predicted kill time. A target
@@ -382,8 +389,8 @@ proposing an action; it cannot grant permission to move another mission's army.
   An accepted Reposition blocks competing micro attacks for `REPOS_OWN_T`. After that,
   the block lasts up to `REPOS_WALK_MAX` from dispatch only while the unit is still
   moving to the same point. A stopped unit or changed path releases the extra hold.
-  Respect deployables (`DEP_OWN_TTL`), safe rotation (`ROT_HOME_R`), `rsguard`
-  30 s walk hold, and *fighting stall clock (`strike.py` pass 1b)* refreshing
+  Respect deployables (`DEP_OWN_TTL`), safe rotation (`ROT_HOME_R`),
+  and *fighting stall clock (`strike.py` pass 1b)* refreshing
   `lastSufficientPathMovementTime` for any fighting army in Regroup.
 - **Worms and worm rides (`worm.py`, `ride.py`).** 3 s shared cooldown; moving armies <= 30 u from
   rock finish walking; recovery in Regroup only; `wcut` cancels 0-progress non-base sieges under

@@ -15,10 +15,10 @@ power since then is making progress (a kill is coming): nobody leaves. Otherwise
   - being hit: it lost life since its sample (<= 3 x LEASH_T old) and at that rate dies within LEASH_TTL s
     (LEASH_TTL_HERO for a hero), and
   - exposed: on a zone of a faction at war with us, or with at-war turret cover > 0 (aimod_cover) at it.
-It is removed from the order (the last army: the order is stopped, Cancel) and Moves to our nearest structure not
-marked dead (as `rsguard`; vanilla's checkUnits then gives it a Resupply: life < 0.9). One per order per pass. Logs
+Only an accepted Move home removes the army from the chase. The last army ends the order and keeps its walk
+(as in `rsguard`). Vanilla's checkUnits then gives it a Resupply at life < 0.9. One per order per pass. Logs
 `leash` (f, a, hp%, ttl s, prey% progress, hero, why zone / gun, s = where it walks, ds, last). Fails safe: in a trap."""
-from rules.commands import _move_to, _take_army
+from rules.commands import _withdraw_home
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.strand import _nearest_home
 
@@ -153,8 +153,7 @@ def build_leash(cx, helpers, cover, pw):
     fb.op('JSGt', a=b.field(units, 'length'), b=b.const('i32', 1), offset='lk')
     fb.op('Mov', dst=last, src=b.const('f64', 1))  # its last army: the chase ends
     fb.label('lk')
-    _take_army(fb, b, cx, o, a)
-    _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), fac)
+    _withdraw_home(fb, b, cx, o, a, near, fac, t, 'u')
     hf = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=hf, src=zero)
     fb.op('JFalse', cond=hero, offset='lg')

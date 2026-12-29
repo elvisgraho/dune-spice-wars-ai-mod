@@ -10,7 +10,8 @@ wave hold) keeps its fight and the rotation does not touch its armies.
 Start: an active-siege army of this faction's current go (`bcdpa` >= `bcgt`, or Phase 2 active with `bcdr` live) in this fight (within FLEE_R
 of the warzone centroid), within ROT_R of the campaign base B, with life under ROT_LIFE, while our direct raze runs
 (`bcdr` within BK_DR_LIVE s), gets a Move to our nearest SAFE structure (strand._nearest_home strict: aimod_unsafe level 1 (contested) and 2 skipped;
-none, or already within ROT_HOME_R of it: no rotation). Killplan 203635: the walk went to the Arslulah sietch (contested,
+each new walk must fit ROT_HOME_MAX and the deep-desert supply budget, including redirects. No rotation if already
+within ROT_HOME_R or no safe structure qualifies). Killplan 203635: the walk went to the Arslulah sietch (contested,
 an Atreides MissileBattery and militia beside it, our own trickling armies counted in its `own`) as often as to our safe
 Fremen sietch (both ~340 away): 11 of 15 dead armies died there, held by this rotation under the gun. An army whose every
 structure is contested stays in the fight (retreat / micro logic); one already walking whose structure turns contested or
@@ -53,6 +54,7 @@ from rules.deployunits import deploy_move_owned
 from rules import bkstate as bks
 from rules.commands import _move_to, _moving_to_point
 from rules.strand import _nearest_home
+from rules.travel import require_walk_budget
 
 ROT_MOVED = 'rotm'  # army -> game time it left
 ROT_PHASE = 'rotp'  # army -> 0 walking out, 1 seen alive beyond ROT_SAFE_D, 2 released
@@ -62,7 +64,7 @@ ROT_LONGRANGE_R = 80.0   # main-base gun range: units outranging > 80 take 0 bas
 ROT_FINISH_LIFE = 0.12   # base lifeRatio at or below which we fight to finish the base instead of rotating
 ROT_OUT_HP = 0.36        # critical unit lifeRatio: still rotate during Defense Breaches or nearby defender pursuit
 ROT_BREACH_DUR = 90.0    # s: Defense Breaches (MDefenseSabotage) duration (OPS_DUR)
-ROT_HOME_MAX = 350.0     # max distance to nearest safe structure for starting a rotation
+ROT_HOME_MAX = 350.0     # max distance for a new walk to a safe structure
 
 
 def _rot_list(fb, b, cx, fac):
@@ -85,27 +87,33 @@ def _row(fb, b, cx, helpers, act, ae, hp, d, age, ph, h0, why=''):
                                         ('d', d), ('age', age), ('why', why), ('ph', ph)])
 
 
-def _home_move(fb, b, cx, helpers, a, ae, rejected, gone=None, max_d=None, sup_check=None):
-    """Move army `a` (register; ae = the same army as an ent.Entity) to our nearest SAFE structure (strand._nearest_home
-    strict: aimod_unsafe level 1 and 2 skipped, a dead heal target skipped); jump to `gone` (default `rejected`) when no
-    structure of ours is safe for it, to `rejected` when the army is within ROT_HOME_R of it (nothing to send), farther
-    than `max_d` (when given), short of supply for the walk home (`sup_check=(r_walk, r_res)`), already walking to
-    safety on a retry, or the Move fails."""
+def _home_move(fb, b, cx, helpers, a, ae, rejected, gone=None):
+    """Pick the nearest safe refuge we can reach. Release a retry with no viable refuge via `gone`."""
     near, nd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
-    _nearest_home(fb, b, cx, helpers, 1, a, ae, near, nd, gone or rejected, _uid('rth'), strict=True)
-    fb.op('JSLte', a=nd, b=b.const('f64', ROT_HOME_R), offset=rejected)
-    if max_d is not None:
-        fb.op('JSGt', a=nd, b=b.const('f64', max_d), offset=rejected)
-    if sup_check is not None:
-        r_sw, r_sr = sup_check
-        sup_ok = _uid('rths')
-        fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset=sup_ok)
-        fb.op('Mul', dst=nd, a=nd, b=r_sw)
-        fb.op('Add', dst=nd, a=nd, b=r_sr)
-        fb.op('JSLt', a=b.call('ent.Army.get_supply', a), b=nd, offset=rejected)
-        fb.label(sup_ok)
+    keep = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=keep, value=False)
+
+    def check_walk(site, distance, skip):
+        # Already healing or on a live approach? No new Move or fresh departure reserve needed.
+        fb.op('JSLte', a=distance, b=b.const('f64', ROT_HOME_R), offset=rejected)
+        fb.op('JSGt', a=distance, b=b.const('f64', ROT_HOME_MAX), offset=skip)
+        live, ready, done = _uid('rth_live'), _uid('rth_ready'), _uid('rth_done')
+        if gone is not None:
+            _moving_to_point(fb, b, cx, a, b.field(site, 'posx'), b.field(site, 'posy'), ROT_HOME_R, live)
+        fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset=ready)
+        require_walk_budget(fb, b, cx, helpers, a, site, skip)
+        fb.label(ready)
+        if gone is not None:
+            # Only change the best candidate's keep flag when this candidate wins.
+            fb.op('Bool', dst=keep, value=False)
+            fb.op('JAlways', offset=done)
+            fb.label(live)
+            fb.op('Bool', dst=keep, value=True)
+            fb.label(done)
+
+    _nearest_home(fb, b, cx, helpers, 1, a, ae, near, nd, gone or rejected, _uid('rth'), strict=True, check_walk=check_walk)
     if gone is not None:
-        _moving_to_point(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), ROT_HOME_R, rejected)
+        fb.op('JTrue', cond=keep, offset=rejected)
     _move_to(fb, b, cx, a, b.field(near, 'posx'), b.field(near, 'posy'), 1, rejected=rejected)
 
 
@@ -259,8 +267,6 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     mt, mp = _global_map(fb, b, cx, ROT_MOVED), _global_map(fb, b, cx, ROT_PHASE)
     r_life = _ratio(fb, b, ROT_LIFE)
     r_crit = _ratio(fb, b, ROT_OUT_HP)
-    r_sw = _ratio(fb, b, SUP_WALK)
-    r_sr = _ratio(fb, b, SUP_RESERVE)
     zero = b.const('f64', 0)
     i, ej = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     dx, dy, wl, d, life = (fb.reg(cx.t('f64')) for _ in range(5))
@@ -312,7 +318,7 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     _emerg_held(fb, b, cx, a, held, free)
     fb.op('JAlways', offset=head)
     fb.label(free)
-    _home_move(fb, b, cx, helpers, a, ae, head, max_d=ROT_HOME_MAX, sup_check=(r_sw, r_sr))
+    _home_move(fb, b, cx, helpers, a, ae, head)
     b.call('haxe.ds.ObjectMap.set', mt, fb.dyn(a), fb.dyn(now))
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(a), fb.dyn(zero))
     _emerg_set(fb, b, cx, a, EMERG_ROT, b.const('f64', ROT_CAP))  # the rotation is its only commander until released / capped

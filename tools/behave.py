@@ -263,6 +263,8 @@ def _install(cx, helpers, new_ids):
     new_ids.update({pw, threat, hsafe, neutral, own, free, unsafe, land, terrain, threat_now, supok, short, sieged, cover, silence,
                     defend})
     report = safe_heal(cx, unsafe, new_ids, threat_now, own, pw, hsafe, helpers)
+    helpers['trip'] = build_trip(cx)  # Supply distance for siege rotation and later march checks.
+    new_ids.add(helpers['trip'])
     report.update(build_retreat(cx, terrain, new_ids, helpers, pw, short, mission, land))
     report.update(fix_retreat_all(cx))  # rules/heal.py: vanilla retreat checks every fight, not only gathered orders
     report.update(busy)
@@ -284,8 +286,6 @@ def _install(cx, helpers, new_ids):
     new_ids.add(sqr)
     helpers['claim'], helpers['held'] = build_claim(cx, helpers), build_held(cx)  # rules/tasks.py: task claims
     new_ids.update({helpers['claim'], helpers['held']})
-    helpers['trip'] = build_trip(cx)  # rules/travel.py: supply distance, deep desert at its real drain
-    new_ids.add(helpers['trip'])
     vcore = build_vsup_core(cx, land)  # rules/vsup.py: the vanilla siege supply check, one measure (raidsup, siege-join)
     helpers['vsupd'] = build_vsup(cx, land, helpers['trip'], vcore, lifted=True)  # first: campaign_probe keeps the LAST build's frame (the plain one)
     helpers['vsup'] = build_vsup(cx, land, helpers['trip'], vcore)
