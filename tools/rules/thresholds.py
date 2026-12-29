@@ -3,6 +3,9 @@
 Keep derived values in dependency order. Bytecode emitters and mutable build state
 belong in common.py; this module depends only on the game-data reader.
 """
+from rules.factions.profiles import (  # noqa: F401
+    ANNEX_GEOTHERMAL_FACS, ANNEX_SPECIALS, ANNEX_SPECIALS_EARLY, CH_STAKE, FP_SKIP, SPICE_ANY, _SP_FREMEN,
+)
 from rules.game_data import game_rows, no_building_factions
 
 
@@ -468,7 +471,6 @@ UHQ_EXT = {
     'EnergyDiversions': [(RES_FUEL, 0.3, 8, 2)],
 }
 FP_RETRY = 60      # s: force-peace (rules/peace.py) tries at most this often per faction
-FP_SKIP = ('Fremen',)  # never forced: they break treaties at no Landsraad cost, the Influence is wasted
 # coalition break (rules/peace.py `aimod_fpeace`, `peace` gate; AI-POLICY "Own base under a coalition")
 BREAK_RESERVE = 'brsv'  # map: faction -> f64 Influence a besieged main base needs for the pact (or ForcePeace) on its cheapest attacker
 BREAK_TARGET = 'brsvpeer'  # faction -> the attacker this emergency budget can be spent on
@@ -763,7 +765,6 @@ ANNEX_SPICE2_ADD = 30  # ... flat pre-cmin/c bonus for 2nd spice village (nsp ==
 ANNEX_SPICE3 = 1.7  # ... 3rd spice village multiplier (nsp == 2), post-cmin/c (beats 2-hop generic villages)
 ANNEX_SPICE_WAIT_K = 2.5  # afswap / ASWAP_WAIT hold: wait for a Spice #1/#2 best (nsp < 2) over a non-spice pick while c1 <= this x c2
 AF_NONE = no_building_factions('Airfield')  # never get one (vanilla: Fremen, worm rides instead; modded factions by data)
-SPICE_ANY = ('Fremen', 'Vernius')  # their first-spice bonus (vanilla +100) is removed
 ANNEX_SPICE_VAN = 40  # ... and vanilla's SpiceArea field value (+40) is removed for them too (they don't need spice fields)
 ANNEX_ZONES = 1    # Annex target reach: vanilla's 1 zone from our territory + this (every faction; Smugglers get FAR_ZONES
                    # too): vanilla offered 1-2 candidates per pick, so scores had nothing to choose from
@@ -779,27 +780,7 @@ CLAIM_R = 600       # ... with the battle forecast over the walk of this (claim.
                     # AI judges only itself: a weak or far one stays out, two strong neighbours meet there
 CLAIM_ADD = 20      # ... bonus (score + this) for an AI that passes: the free village is worth taking now
 ANNEX_SP_SMUG_CAP = 40  # Smugglers' special bonus at most this (no distance cost: never dragged across the map)
-# special region -> (bonus for every faction, {faction: bonus}); region ids from data `region` (variants listed).
-# Strategy GENERAL "Specials" table (T). Unlisted specials (aiWeight >= 20) keep ANNEX_SPECIAL; Desolation is unownable
-_SP_FREMEN = {'Fremen': 50}
-ANNEX_SPECIALS = {
-    'Pit': (50, {'Corrino': 70, 'Fremen': 40}), 'Pit_Polar': (50, {'Corrino': 70, 'Fremen': 40}),
-    'Pit_Volcanic': (50, {'Corrino': 70, 'Fremen': 40}),
-    'SandFall': (50, {'Fremen': 40}), 'WormNest': (50, {'Fremen': 40}),  # Fremen 40: their deep desert first (user)
-    'Pole': (20, {'Atreides': 50, 'Harkonnen': 50}),
-    'ImperialBasin': (20, {'Smugglers': 50}),
-    'MoonDewVale': (20, {'Fremen': 40, 'Smugglers': 50}), 'MoonDewVale_Volcanic': (20, {'Fremen': 40, 'Smugglers': 50}),
-    'Volcano': (20, {'Fremen': 40, 'Corrino': 50, 'Vernius': 50}),
-    'SpaceCruiserWreck': (20, _SP_FREMEN), 'SpaceCruiserWreck_Red': (20, _SP_FREMEN),
-    'SpaceCruiserWreck_Polar': (20, _SP_FREMEN), 'SpaceCruiserWreck_Volcanic': (20, _SP_FREMEN),
-    'CrescentRidge': (20, _SP_FREMEN), 'CrescentRidge_Red': (20, _SP_FREMEN), 'CrescentRidge_Idaho': (20, _SP_FREMEN),
-    'CrescentRidge_Polar': (20, _SP_FREMEN),
-    'ShieldWall': (10, {}), 'ShieldWall_Volcano': (10, {}), 'RichPit': (10, {}), 'RichPit_Volcanic': (10, {}),
-    'RichPit_Red': (10, {}), 'AcidLake': (10, {}), 'AcidLake_Red': (10, {}), 'AcidLake_Volcanic': (10, {}),
-}
-ANNEX_SPECIALS_EARLY = {'MountIdaho': (40, 15), 'ObservatoryM': (40, 15)}  # (early, later)
 ANNEX_GEOTHERMAL = 85  # flat Annex bonus for GeothermalEnergy zone trait (GeothermalEnergyArea -> FuelCellFactory +10 FC)
-ANNEX_GEOTHERMAL_FACS = ('Corrino', 'Vernius')  # factions that always value GeothermalEnergy (plus any doctrine `dfuel` faction)
 NEAR_W = 0.25       # Annex score x (1 + NEAR_W x (NEAR_REF - d) / NEAR_REF), clamped to 1 +- NEAR_W, d = distance to our
 NEAR_REF = 400      # nearest structure on our land: compact land, short walks to defend (factions with distance
                     # annex costs only: Smugglers (Outpost_DistanceCost_MRatio 0) cap far villages by design)
@@ -1030,9 +1011,7 @@ CH_NET_T = 'chnt'     # map: faction -> last state.time updating CH_NET_EMA
 CH_FINISH = 'chfin'   # map: faction -> days to its plausible CHOAM majority (absent: market closed / faction dead); capability, not intent
 CH_LIMIT = 'chlim'    # map: faction -> String, what bounds that finish: "now" / "money" / "cd" / "pool" / "win"
 # the stake purchase (rules/choam.py; AI-POLICY "CHOAM stake"): one legal verb, `ChoamMarket.buyShares` (the call vanilla's
-# checkCHOAMShares makes), for a faction with a stake target
-CH_STAKE = (('Corrino', 0.30), ('Harkonnen', 0.30), ('Smugglers', 0.30))  # kind -> standing stake (share of the total): 30% is the vote /
-                       # Corrino-buff line (GENERAL "CHOAM"), Harkonnen / Smugglers are the best CHOAM factions. Others hold none.
+# checkCHOAMShares makes), for a faction with a stake target (CH_STAKE re-exported from rules/factions/profiles.py)
 CH_LINE_1 = 0.10       # the first CHOAM level line (CMarket_Bonus_Thresholds 0.1; data CMarket_Bonus_1 "Prime Investor": Mercenaries, +2 Influence
                        # production; the 15% army power and +200 max Influence are CMarket_Bonus_2 at 0.3 = CH_STAKE). A stake between the lines
                        # returns nothing, so the stake of Harkonnen / Smugglers climbs to 0.3 only while the whole remaining block is in the pool,

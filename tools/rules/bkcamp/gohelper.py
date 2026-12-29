@@ -18,6 +18,10 @@ BC_GO_URG_BEAT_K = 1.15  # min Pm / Da ratio required to relax BC_GO_MIN_D -> BC
 BC_GO_URG_CP_MIN = 55.0  # min CP cap for urgent CP-capped viability floor relaxation (matches phase.py BC_SOLO_CP_MIN)
 BC_GO_URG_CP_UTIL = 0.85 # min CP utilization ratio for urgent CP-capped viability floor relaxation (matches phase.py BC_SOLO_CP_UTIL)
 BC_GO_URG_DMG_HP = 0.75  # target base lifeRatio < this qualifies for urgent viability floor relaxation without Pm >= 1.15 * Da
+BC_GO_KIT_MIN_D = 0.55   # relaxed kill_bar floor on D_eff when kit held, CP-capped/damaged, and Pm >= 1.15 * Da
+BC_GO_KIT_POT_D = 0.50   # relaxed pot_bar floor on D_eff under the same kit + CP-capped/damaged + Pm >= 1.15 * Da condition
+BC_GO_KIT_BEAT_K = 1.15  # min Pm / Da ratio for kit + CP-capped viability floor relaxation
+BC_GO_KIT_HARD_MIN = 480000.0  # hard minimum floor for kit + CP-capped kill_bar / pot_bar relaxation
 BC_POT_MIN_D = 0.55      # relaxed Phase 0->1 muster-entry floor on D_eff when Pm >= 1.25 * Da and Pm >= BC_POT_HARD_MIN
 BC_POT_URG_MIN_D = 0.35  # relaxed Phase 0->1 muster-entry floor on D_eff under urgent finish when CP-capped or base damaged
 BC_POT_BEAT_K = 1.25     # min Pm / Da ratio required to relax pot_bar floor from BC_GO_MIN_D -> BC_POT_MIN_D
@@ -39,8 +43,9 @@ BC_BAIT_DA_ABS = 220000.0  # min living enemy army Da for Army-First baiting
 BC_BAIT_DA_SHARE = 0.30  # min Da share of M_eff for Army-First baiting
 BC_BAIT_PARITY = 1.15    # phase p1->p2 bait threshold: M_eff < 1.15 * (Da + Dg_eff)
 BC_BAIT_GO_PARITY = 1.10 # go.py kstrike bait threshold: rsum < 1.10 * (Da + Dg_eff)
-BC_BAIT_CRUSH_DA_MAX = 450000.0  # max Da for sabotaged/reduced-gun clean-crush bypass of baithold
-BC_BAIT_CRUSH_K = 1.50           # min M_eff / Da ratio for sabotaged/reduced-gun clean-crush bypass
+BC_BAIT_CRUSH_DA_MAX = 450000.0  # max Da for reduced-gun (!kit) clean-crush bypass of baithold
+BC_BAIT_CRUSH_K = 1.50           # min M_eff / Da ratio for reduced-gun (!kit) clean-crush bypass
+BC_BAIT_KIT_CRUSH_K = 1.25       # min M_eff / Da ratio for sabotaged (`kit`) clean-launch bypass of baithold
 BC_BAIT_CRUSH_DG_MAX = 350000.0  # reduced base-gun Dg threshold for clean-crush bypass
 BC_LATE_WIPE_DA = 500000.0       # Da floor where un-breached (!kit) late=True Phase 1->2 strikes are guarded
 BC_LATE_WIPE_K = 0.75            # min M / D ratio required for un-breached (!kit) late=True strike into Da >= 500k
@@ -457,7 +462,7 @@ def _get_urg_viab_ok(cx):
     return fid
 
 
-def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_bar, kill_bar, out_bar):
+def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_bar, kill_bar, out_bar, kit=None):
     """Apply and return the same power floor for mustering, launching and re-arming."""
     u = _uid('pvb')
     floor, army = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -495,6 +500,38 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     fb.op('JSGte', a=floor, b=army, offset=u + 'ap')
     fb.op('Mov', dst=floor, src=army)
     fb.label(u + 'ap')
+    cpok = fb.reg(cx.t('bool'))
+    fb.op('Mov', dst=cpok, src=uok)
+    fb.op('JTrue', cond=cpok, offset=u + 'cpk')
+    fb.op('Call2', dst=cpok, fun=_get_urg_viab_ok(cx),
+          arg0=b.field(b.field(0, 'controller'), 'owner'), arg1=leader)
+    fb.label(u + 'cpk')
+    # Full-CP / damaged-base + MDefenseSabotage (`kit`) floor relaxation (even when !urg):
+    # when `kit && cpok && pmo > 0 && pmo >= 1.15 * Da`, relax `floor` (kill_bar) to
+    # `max(0.55 * D_eff, 1.15 * Da, 480k)` and `pfloor` (pot_bar) to `max(0.50 * D_eff, 1.15 * Da, 480k)`.
+    kpot_ok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=kpot_ok, value=False)
+    kmin = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=kmin, src=zero)
+    if kit is not None:
+        fb.op('JFalse', cond=kit, offset=u + 'kn')
+        fb.op('JFalse', cond=cpok, offset=u + 'kn')
+        fb.op('JSLte', a=pmo, b=zero, offset=u + 'kn')
+        fb.op('Sub', dst=army, a=dd, b=dg)
+        fb.op('Mul', dst=army, a=army, b=b.const('f64', BC_GO_KIT_BEAT_K))
+        fb.op('JSLt', a=pmo, b=army, offset=u + 'kn')
+        fb.op('Bool', dst=kpot_ok, value=True)
+        fb.op('Mov', dst=kmin, src=b.const('f64', BC_GO_KIT_HARD_MIN))
+        fb.op('JSLte', a=army, b=kmin, offset=u + 'km')
+        fb.op('Mov', dst=kmin, src=army)
+        fb.label(u + 'km')
+        fb.op('Mul', dst=army, a=deff, b=b.const('f64', BC_GO_KIT_MIN_D))
+        fb.op('JSGte', a=army, b=kmin, offset=u + 'kf')
+        fb.op('Mov', dst=army, src=kmin)
+        fb.label(u + 'kf')
+        fb.op('JSGte', a=army, b=floor, offset=u + 'kn')
+        fb.op('Mov', dst=floor, src=army)
+        fb.label(u + 'kn')
     # Phase 0->1 muster entry (`pot_bar` ONLY; `kill_bar` keeps full `floor` / 0.70 * D_eff):
     # - Urgent + CP-capped/damaged base (`uok`): relax `pfloor` to `BC_POT_URG_MIN_D * D_eff` (0.35; `pot_bar` already
     #   carries `BC_SOLO_HARD_MIN * BC_SOLO_URG_MIN_K * bsc` from phase.py) so muster & MDefenseSabotage prep don't stall in Phase 0.
@@ -510,9 +547,6 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     fb.label(u + 'pn')
     f_pmin = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=f_pmin, src=b.const('f64', BC_POT_HARD_MIN))
-    cpok = fb.reg(cx.t('bool'))
-    fb.op('Call2', dst=cpok, fun=_get_urg_viab_ok(cx),
-          arg0=b.field(b.field(0, 'controller'), 'owner'), arg1=leader)
     fb.op('JFalse', cond=cpok, offset=u + 'pchk')
     fb.op('Mov', dst=f_pmin, src=b.const('f64', BC_POT_HARD_MIN * BC_POT_CAP_K))
     fb.label(u + 'pchk')
@@ -530,6 +564,15 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     fb.op('JSLt', a=pfloor, b=floor, offset=u + 'pf')
     fb.op('Mov', dst=pfloor, src=floor)
     fb.label(u + 'pf')
+    if kit is not None:
+        fb.op('JFalse', cond=kpot_ok, offset=u + 'kp_d')
+        fb.op('Mul', dst=army, a=deff, b=b.const('f64', BC_GO_KIT_POT_D))
+        fb.op('JSGte', a=army, b=kmin, offset=u + 'kp_c')
+        fb.op('Mov', dst=army, src=kmin)
+        fb.label(u + 'kp_c')
+        fb.op('JSGte', a=army, b=pfloor, offset=u + 'kp_d')
+        fb.op('Mov', dst=pfloor, src=army)
+        fb.label(u + 'kp_d')
     for bar, flr in ((pot_bar, pfloor), (kill_bar, floor)):
         ready = _uid('pvok')
         fb.op('JSGte', a=bar, b=flr, offset=ready)
@@ -582,11 +625,15 @@ def _emit_need_bait(cx, parity_k=BC_BAIT_PARITY):
     fb.op('Mov', dst=da_min, src=f_abs)
     fb.label('dm_ok')
     fb.op('JSLt', a=da, b=da_min, offset='end')
-    # Clean crush window: when MDefenseSabotage is active (`kit`) or base guns are already reduced (`dg <= 350k`),
-    # and we crush living defenders (`M_eff >= 1.5 * Da` with `Da <= 450k`), strike immediately instead of stalling in baithold.
-    fb.op('JTrue', cond=kit, offset='cr_chk')
+    # Clean-launch bypass:
+    # 1. With MDefenseSabotage (`kit`) ready, launch immediately when beating mobile defenders by 25%+ (`M_eff >= 1.25 * Da`).
+    # 2. Without `kit`, require reduced base guns (`dg <= 350k`) and crushing living defenders (`Da <= 450k`, `M_eff >= 1.50 * Da`).
+    fb.op('JFalse', cond=kit, offset='cr_nk')
+    fb.op('Mul', dst=da_min, a=da, b=b.const('f64', float(BC_BAIT_KIT_CRUSH_K)))
+    fb.op('JSGte', a=m_eff, b=da_min, offset='end')
+    fb.op('JAlways', offset='cr_no')
+    fb.label('cr_nk')
     fb.op('JSGt', a=dg, b=b.const('f64', float(BC_BAIT_CRUSH_DG_MAX)), offset='cr_no')
-    fb.label('cr_chk')
     fb.op('JSGt', a=da, b=b.const('f64', float(BC_BAIT_CRUSH_DA_MAX)), offset='cr_no')
     fb.op('Mul', dst=da_min, a=da, b=b.const('f64', float(BC_BAIT_CRUSH_K)))
     fb.op('JSGte', a=m_eff, b=da_min, offset='end')

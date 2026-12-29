@@ -10,6 +10,11 @@ from rules import bkstate as bks
 from rules.army import _new_smap, _one_site
 from rules.doctrine_air import AIR_W, aa_gear, build_air_alert, counter_mix
 from rules.doctrine_util import emit_fc_unit_blocked, emit_frig_fc_reserve, emit_frig_lock, emit_mur_classify
+from rules.factions.common import is_faction, is_faction as _is_fac  # noqa: F401
+from rules.factions.corrino.doctrine import (  # noqa: F401
+    DRONE_FUEL_MIN, DRONE_PRIO_BONUS, DRONE_TARGET, FLAMER_PRIO_BONUS, FLAMER_TARGET, GEAR_DRONE_SOL,
+    build_drone_only_scores, emit_drone_gear_bypass, emit_unit_floor_bonus, emit_unit_floor_flags,
+)
 from rules.need import NEED_DAYS
 from rules.solcarry import solari_carry
 from rules.vgate import gate_site, vanilla_gate
@@ -36,14 +41,8 @@ RECRUIT_SAVE_SOL = 2200.0  # peacetime Solari threshold below which recruit-prio
 MOD_K = 0.2        # a kind outside the faction's table keeps this share of vanilla's score
 GEAR_W = 100       # gear set bonus (vanilla gear scores: data aiWeights, mostly 0, + combo bonuses)
 GEAR_FIRST = 10    # ... + this for the set's first-listed gear (the only slot early)
-DRONE_TARGET = 4.0        # target C_Drone (+ C_Drone_Deployed + queued) count when dfuel & fc >= DRONE_FUEL_MIN
-DRONE_FUEL_MIN = 5.0      # free FuelCell required to prioritize C_Drone over generic filler
-DRONE_PRIO_BONUS = 200.0  # score / wait-deficit bonus for C_Drone below DRONE_TARGET when fc >= DRONE_FUEL_MIN
-FLAMER_TARGET = 2.0       # target Corrino C_Special (+ queued) count during Siege or PLAN_LEVEL >= 2 (burn/debuff only)
-FLAMER_PRIO_BONUS = 150.0 # score / wait-deficit bonus for C_Special below FLAMER_TARGET (below DRONE_PRIO_BONUS)
 GEAR_PEACE_SOL = 800.0    # free Solari buffer kept after paid armory swaps outside PLAN_LEVEL >= 2 campaigns
 GEAR_KEEP_SOL = 300.0     # free Solari buffer kept after paid armory swaps during PLAN_LEVEL >= 2 campaigns
-GEAR_DRONE_SOL = 400.0    # raw Solari floor for Corrino C_Drone LongCannons paid-swap bypass below the normal buffer
 FUEL_MIN = 15      # percent of the Late column in Fuel Cell units: the style marks map `dfuel`
 DPICK_T = 60       # s: `dpick` log throttle per faction
 COLS = ('Early', 'Late', 'Siege', 'Hold')
@@ -221,12 +220,6 @@ def parse_armory(path=DOCS / 'ARMORY-OPS.md'):
     return out
 
 
-def _is_fac(fb, b, cx, fac, name, no):
-    k = b.cast(fb.get(fac, 'kind'), 'String')
-    fb.op('JNull', reg=k, offset=no)
-    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string(name))), b=b.const('i32', 0), offset=no)
-
-
 def _om_cast(fb, b, mp, key, dst, miss):
     v = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(key))
     fb.op('JNull', reg=v, offset=miss)
@@ -311,7 +304,7 @@ def build_mix(cx, doctrine, counters):
     weights = _new_smap(fb, b, cx)
     for fac, styles in doctrine.items():
         next_fac = _uid('dmf')
-        _is_fac(fb, b, cx, 0, fac, next_fac)
+        is_faction(fb, b, cx, 0, fac, next_fac)
         counter = counters[fac][0] if fac in counters else None
         for index, (_, _, table) in enumerate(styles):
             next_style = _uid('dms')
@@ -516,7 +509,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     rnd = cx.fn('$Math.random').findex.value
     for fac, styles in doctrine.items():
         nf = _uid('df')
-        _is_fac(fb, b, cx, 1, fac, nf)
+        is_faction(fb, b, cx, 1, fac, nf)
         for vid, base in vmap.get(fac, {}).items():
             b.call('haxe.ds.StringMap.set', al, fb.string(vid), fb.dyn(fb.string(base)))
         sv = b.call('haxe.ds.ObjectMap.get', dsty, fb.dyn(1))
@@ -557,32 +550,8 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     cnt = _new_smap(fb, b, cx)
     total = fb.reg(cx.t('f64'))
     _count_kinds(fb, b, cx, 1, tm, cnt, total, al)
-    def _under_target(kind, target, dst, tag):
-        cv_ = b.call('haxe.ds.StringMap.get', cnt, fb.string(kind))
-        fb.op('JNull', reg=cv_, offset=tag + 'y')
-        q_ = fb.reg(cx.t('f64'))
-        fb.op('SafeCast', dst=q_, src=cv_)
-        fb.op('JSGte', a=q_, b=b.const('f64', target), offset=tag + 'd')
-        fb.label(tag + 'y')
-        fb.op('Bool', dst=dst, value=True)
-        fb.label(tag + 'd')
-
-    # C_Drone priority: dfuel faction with >= DRONE_FUEL_MIN free FC (above flagship reserve) and < DRONE_TARGET
-    drone_prio, flamer_prio = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=drone_prio, value=False)
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', dfuel, fb.dyn(1)), offset='dp_d')
-    fb.op('JSLt', a=fc_free, b=b.const('f64', DRONE_FUEL_MIN), offset='dp_d')
-    dp_rem = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=dp_rem, a=fc_free, b=b.const('f64', DRONE_FUEL_MIN))
-    fb.op('JSLt', a=dp_rem, b=reserve_fc, offset='dp_d')
-    _under_target('C_Drone', DRONE_TARGET, drone_prio, 'dp_')
-    # Corrino C_Special floor: prioritize flamers up to FLAMER_TARGET during Siege (col == 2) or PLAN_LEVEL >= 2
-    fb.op('Bool', dst=flamer_prio, value=False)
-    _is_fac(fb, b, cx, 1, 'Corrino', 'fp_d')
-    fb.op('JEq', a=col, b=b.const('i32', 2), offset='fp_c')
-    bks.plan_level_below(fb, b, cx, 1, 2, 'fp_d')
-    fb.label('fp_c')
-    _under_target('C_Special', FLAMER_TARGET, flamer_prio, 'fp_')
+    # Corrino C_Drone / C_Special recruitment floors (rules/factions/corrino/doctrine.py)
+    drone_prio, flamer_prio = emit_unit_floor_flags(fb, b, cx, 1, col, cnt, dfuel, fc_free, reserve_fc)
     w, sh, sc, best, wsum, fb_sc, w_raw, wait_def, aff_def, wait_mp_def, aff_sc, sc_eff = (
         fb.reg(cx.t('f64')) for _ in range(12))
     fb.op('Mov', dst=w_raw, src=b.const('f64', 0))
@@ -636,15 +605,7 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
         fb.label(lbl)
 
     def _prio_bonus(k_reg, tag, hit_lbl, miss_lbl):
-        fb.op('Mov', dst=prio_b, src=b.const('f64', 0))
-        for cond_r, kname, bonus, nxt in ((drone_prio, 'C_Drone', DRONE_PRIO_BONUS, tag + 's'),
-                                          (flamer_prio, 'C_Special', FLAMER_PRIO_BONUS, miss_lbl)):
-            fb.op('JFalse', cond=cond_r, offset=nxt)
-            fb.op('JNotEq', a=b.call('String.__compare', k_reg, fb.dyn(fb.string(kname))), b=b.const('i32', 0), offset=nxt)
-            fb.op('Mov', dst=prio_b, src=b.const('f64', bonus))
-            fb.op('JAlways', offset=hit_lbl)
-            if nxt != miss_lbl:
-                fb.label(nxt)
+        emit_unit_floor_bonus(fb, b, drone_prio, flamer_prio, k_reg, prio_b, tag, hit_lbl, miss_lbl)
 
     # Hold for wait_arr only if at least one waitable unit survives -OVER (or priority bonus); track MP-wait deficit too
     prio_b = fb.reg(cx.t('f64'))
@@ -921,56 +882,6 @@ def _gear_slots(cx, new_ids):
     new_ids.add(w)
 
 
-def _drone_only_scores(cx, eqf, score):
-    """When `gear-gate` admitted a below-buffer pass (`gdl`: 2 = empty unlocked slots only, 3 = empty slots or
-    Corrino C_Drone LongCannons), keep free empty-slot upgrades and strip full-slot paid replacements."""
-    ft = cx.code.types[eqf.type.value].definition
-    fb = FB(cx, [x.value for x in ft.args], ft.ret.value, fun_type=eqf.type.value)
-    b = B(fb)
-    result = fb.reg(ft.ret.value)
-    fb.op('Call2', dst=result, fun=score, arg0=0, arg1=1)
-    guard = fb.try_()
-    for r in (0, 1, result):
-        fb.op('JNull', reg=r, offset='done')
-    gdl = _global_map(fb, b, cx, 'gdl')
-    mode = fb.reg(cx.t('i32'))
-    _om_cast(fb, b, gdl, 1, mode, 'done')
-    b.call('haxe.ds.ObjectMap.remove', gdl, fb.dyn(1))
-    eq = b.call('ent.Faction.get_equipments', 1)
-    fb.op('JNull', reg=eq, offset='done')
-    i, s = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=i, src=b.const('i32', 0))
-    b.loop_head('next')
-    fb.op('JSGte', a=i, b=b.field(0, 'length'), offset='done')
-    item = b.call('hl.types.ArrayObj.getDyn', 0, i)
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=item, offset='next')
-    uobj = fb.get(item, 'unit')
-    fb.op('JNull', reg=uobj, offset='drop')
-    unit, gear = b.cast(fb.get(uobj, 'id'), 'String'), b.cast(fb.get(item, 'equipment', 'id'), 'String')
-    for r_ in (unit, gear):
-        fb.op('JNull', reg=r_, offset='drop')
-    used, cap = b.call('logic.faction.Equipments.countCurrentFor', eq, uobj), b.call('logic.faction.Equipments.getMaxSlots', eq, unit)
-    fb.op('Mov', dst=s, src=b.const('i32', 0))
-    b.loop_head('sl')
-    fb.op('JSGte', a=s, b=cap, offset='sl_d')
-    fb.op('JFalse', cond=b.call('logic.faction.Equipments.hasUnlockedSlot', eq, s), offset='sl_d')
-    fb.op('Incr', dst=s)
-    fb.op('JAlways', offset='sl')
-    fb.label('sl_d')
-    fb.op('JSLt', a=used, b=s, offset='next')  # free empty unlocked slot (slot 0 or unlocked slot 1): keep
-    fb.op('JNotEq', a=mode, b=b.const('i32', 3), offset='drop')
-    fb.op('JNotEq', a=b.call('String.__compare', unit, fb.dyn(fb.string('C_Drone'))), b=b.const('i32', 0), offset='drop')
-    fb.op('JEq', a=b.call('String.__compare', gear, fb.dyn(fb.string('LongCannons'))), b=b.const('i32', 0), offset='next')
-    fb.label('drop')
-    b.call('haxe.ds.ObjectMap.remove', result, item)
-    fb.op('JAlways', offset='next')
-    fb.label('done')
-    fb.end_try(guard)
-    fb.op('Ret', ret=result)
-    return fb.build()
-
-
 def build_gear_unit_ok(cx, vmap):
     """Owned and queued kinds qualify. Speculative gear requires a planned, recruitable kind."""
     cr = cx.fn('ent.Structure.checkRecruit')
@@ -1053,7 +964,7 @@ def build_gear_pick(cx, helpers, armory, new_ids, counters):
     gs = _new_smap(fb, b, cx)  # unit id -> StringMap gear id -> bonus
     for fac, units in armory.items():
         nf = _uid('gf')
-        _is_fac(fb, b, cx, 1, fac, nf)
+        is_faction(fb, b, cx, 1, fac, nf)
         for s_, sname in enumerate(SETS):
             ns = _uid('gs')
             for c in ((0, 1) if s_ == 0 else (s_ + 1,)):
@@ -1076,7 +987,7 @@ def build_gear_pick(cx, helpers, armory, new_ids, counters):
     fb.op('JEq', a=col, b=b.const('i32', COLS.index('Siege')), offset='noair')
     for fac, (uid, gid) in counters.items():
         na_ = _uid('aa')
-        _is_fac(fb, b, cx, 1, fac, na_)
+        is_faction(fb, b, cx, 1, fac, na_)
         inn = fb.reg(cx.t('haxe.ds.StringMap'))
         iv0 = b.call('haxe.ds.StringMap.get', gs, fb.string(uid))
         fb.op('JNotNull', reg=iv0, offset=na_ + 'h')
@@ -1123,7 +1034,7 @@ def build_gear_pick(cx, helpers, armory, new_ids, counters):
     fb.op('Ret', ret=res)
     wf = fb.build()
     candidates = _first_slot_scores(cx, eqf, wf)
-    gated = _drone_only_scores(cx, eqf, candidates)
+    gated = build_drone_only_scores(cx, eqf, candidates)
     gate_site(cx, sites[0], gated, new_ids, 1, ())
     gate_site(cx, sites[1], wf, new_ids, 1, ())
     new_ids.update((wf, candidates, gated))
@@ -1196,18 +1107,7 @@ def build_gear_gate(cx, helpers, new_ids):
     mode = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=mode, src=b.const('i32', 2))
     fb.op('Mov', dst=r, src=one)
-    _is_fac(fb, b, cx, fac, 'Corrino', 'set_gdl')
-    fb.op('JSLt', a=sol, b=b.const('f64', GEAR_DRONE_SOL), offset='set_gdl')
-    eq = b.call('ent.Faction.get_equipments', fac)
-    fb.op('JNull', reg=eq, offset='set_gdl')
-    fb.op('JFalse', cond=b.call('logic.faction.Equipments.canApply', eq, fb.string('C_Drone'), fb.string('LongCannons'), b.const('i32', 0)), offset='set_gdl')
-    gok = fb.reg(cx.t('bool'))
-    # This preflight only opens the low-budget pass. Candidate scoring checks the actual mix.
-    no_mix = fb.reg(cx.t('haxe.ds.StringMap'))
-    fb.op('Null', dst=no_mix)
-    fb.op('Call3', dst=gok, fun=helpers['_gear_unit_ok'], arg0=fac, arg1=fb.string('C_Drone'), arg2=no_mix)
-    fb.op('JFalse', cond=gok, offset='set_gdl')
-    fb.op('Mov', dst=mode, src=b.const('i32', 3))
+    emit_drone_gear_bypass(fb, b, cx, fac, sol, mode, helpers['_gear_unit_ok'], 'set_gdl')
     fb.label('set_gdl')
     b.call('haxe.ds.ObjectMap.set', gdl, fb.dyn(fac), fb.dyn(mode))
     fb.op('JAlways', offset='end')

@@ -25,8 +25,8 @@ from rules.supply import build_nodrain_dist
 
 PROACTIVE_START = 10      # living combat armies (non-militia, non-harvester) to launch a proactive 1-by-1 base kill
 PROACTIVE_MIN_CP = 55.0   # minimum CP cap (`getCachedResProd(fac, RES_CP)`) to launch a fresh proactive base kill
-PROACTIVE_MIN_PW = 600000.0  # minimum living combat power to launch a fresh proactive base kill
-PROACTIVE_MAX_ENEMY_K = 0.85  # skip fresh undamaged candidate whose fog-visible `fpow` > this x own combat power
+PROACTIVE_MIN_PW = 550000.0  # minimum living combat power to launch a fresh proactive base kill
+PROACTIVE_MAX_ENEMY_K = 0.90  # skip fresh undamaged candidate whose fog-visible `fpow` > this x own combat power
 PROACTIVE_KEEP = 5        # ... to keep an already-active proactive base kill on an undamaged target across battle losses
 PROACTIVE_KEEP_DMG = 1    # ... lowered floor when the incumbent target base is visibly damaged (<= PROACTIVE_DMG_HOLD_HP)
 PROACTIVE_DMG_HOLD_HP = 0.85  # incumbent base life ratio at or below which post-wave casualties regroup instead of dropping lvl=2
@@ -46,8 +46,8 @@ PROACT_HEG_BASE = 10000.0 # baseline subtracted before scaling Hegemony threat c
 PROACT_HEG_K = 0.08       # effective distance credit (u) per point of (heg - PROACT_HEG_BASE)
 PROACT_NODMG_T = 750      # s on an undamaged (>= PROACTIVE_STALL_HP) proactive target before threat-switch check
 PROACT_SWITCH_MARGIN = 250.0  # min eff_d advantage (u) another legal rival needs to preempt a stalled undamaged target
-PROACT_WIN_ETA = 35.0     # days: skip fresh proactive war if our own real non-military finish ETA <= this and fastest
-PROACT_WIN_FAR_ETA = 60.0 # days: skip fresh unreachable-gfar (> PROACT_GFAR_D, act_ok == 0) war if own win ETA <= this and fastest
+PROACT_WIN_ETA = 22.0     # days: skip fresh proactive war if our own real non-military finish ETA <= this and fastest
+PROACT_WIN_FAR_ETA = 40.0 # days: skip fresh unreachable-gfar (> PROACT_GFAR_D, act_ok == 0) war if own win ETA <= this and fastest
 PROACT_GFAR_D = 900.0     # units: mean combat army distance above which a non-actionable fresh target is guaranteed gfar
 PROACT_TRUCE_REACH_D = 450.0  # units: nodrain distance beyond which breaking Peace/Truce requires foothold Authority
 PROACT_TRUCE_AU = 240.0   # Authority needed to immediately afford a stepping-stone foothold before breaking Peace/Truce

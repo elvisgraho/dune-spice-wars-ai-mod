@@ -1,0 +1,61 @@
+"""Static per-faction strategy profile tables (re-exported by `rules/thresholds.py`).
+
+Pure data module with no runtime or CastleDB dependencies: keeps faction-specific
+CHOAM, diplomacy, spice, geothermal, and special-region weights organized in one place.
+"""
+
+# Peace-force skip list: factions that break treaties at no Landsraad cost (Influence is wasted).
+FP_SKIP = ('Fremen',)
+
+# Factions that harvest spice anywhere: vanilla's first-spice (+100) and SpiceArea (+40) bonuses are removed.
+SPICE_ANY = ('Fremen', 'Vernius')
+
+# Factions that always value GeothermalEnergy villages (in addition to any doctrine `dfuel` faction).
+ANNEX_GEOTHERMAL_FACS = ('Corrino', 'Vernius')
+
+# Standing CHOAM stake target (share of total): 30% is the vote / Corrino-buff line (GENERAL "CHOAM");
+# Harkonnen and Smugglers are the strongest CHOAM factions. Others hold no standing stake target.
+CH_STAKE = (
+    ('Corrino', 0.30),
+    ('Harkonnen', 0.30),
+    ('Smugglers', 0.30),
+)
+
+# Special region Annex bonus table: region id -> (default bonus, {faction: override bonus}).
+# Region IDs come from data `region` (variants listed); strategy GENERAL "Specials" table.
+# Unlisted specials (aiWeight >= 20) keep ANNEX_SPECIAL; Desolation is unownable.
+_SP_FREMEN = {'Fremen': 50}
+ANNEX_SPECIALS = {
+    'Pit': (50, {'Corrino': 70, 'Fremen': 40}),
+    'Pit_Polar': (50, {'Corrino': 70, 'Fremen': 40}),
+    'Pit_Volcanic': (50, {'Corrino': 70, 'Fremen': 40}),
+    'SandFall': (50, {'Fremen': 40}),
+    'WormNest': (50, {'Fremen': 40}),  # Fremen 40: their deep desert first (user)
+    'Pole': (20, {'Atreides': 50, 'Harkonnen': 50}),
+    'ImperialBasin': (20, {'Smugglers': 50}),
+    'MoonDewVale': (20, {'Fremen': 40, 'Smugglers': 50}),
+    'MoonDewVale_Volcanic': (20, {'Fremen': 40, 'Smugglers': 50}),
+    'Volcano': (20, {'Fremen': 40, 'Corrino': 50, 'Vernius': 50}),
+    'SpaceCruiserWreck': (20, _SP_FREMEN),
+    'SpaceCruiserWreck_Red': (20, _SP_FREMEN),
+    'SpaceCruiserWreck_Polar': (20, _SP_FREMEN),
+    'SpaceCruiserWreck_Volcanic': (20, _SP_FREMEN),
+    'CrescentRidge': (20, _SP_FREMEN),
+    'CrescentRidge_Red': (20, _SP_FREMEN),
+    'CrescentRidge_Idaho': (20, _SP_FREMEN),
+    'CrescentRidge_Polar': (20, _SP_FREMEN),
+    'ShieldWall': (10, {}),
+    'ShieldWall_Volcano': (10, {}),
+    'RichPit': (10, {}),
+    'RichPit_Volcanic': (10, {}),
+    'RichPit_Red': (10, {}),
+    'AcidLake': (10, {}),
+    'AcidLake_Red': (10, {}),
+    'AcidLake_Volcanic': (10, {}),
+}
+
+# Early-game special regions: region id -> (early bonus while villages < ANNEX_SP_EARLY_N, later bonus).
+ANNEX_SPECIALS_EARLY = {
+    'MountIdaho': (40, 15),
+    'ObservatoryM': (40, 15),
+}

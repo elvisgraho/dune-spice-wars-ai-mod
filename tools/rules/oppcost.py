@@ -8,6 +8,7 @@ veterans; baseline deduction never double-charges; separate race-delta check via
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.econ import BANK_W, _res_value, value_table
+from rules.factions.common import jump_unless_councillor
 from rules.game_data import game_rows
 from rules.need import emit_need
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
@@ -207,11 +208,7 @@ def build_oppcost(cx, helpers):
     fb.op('JNotEq', a=3, b=b.const('i32', PM_LIBERATE), offset='m_anx')
     fb.op('JNull', reg=2, offset='lib_sub')
     fb.op('Mul', dst=gain, a=daily, b=_ratio(fb, b, (VAL_DAYS - 6.0) * LIB_DENY_W))
-    fobj = fb.reg(cx.t('ent.Object'))
-    fb.op('Mov', dst=fobj, src=0)
-    _has_trait(fb, b, cx, fobj, 'JamisPassive', 'has_jamis')
-    fb.op('JAlways', offset='no_jamis')
-    fb.label('has_jamis')
+    jump_unless_councillor(fb, b, cx, 0, 'jamis', 'no_jamis')
     fb.op('Mul', dst=q, a=rv_au, b=b.const('f64', JAMIS_AUTH))
     fb.op('Add', dst=gain, a=gain, b=q)
     fb.label('no_jamis')

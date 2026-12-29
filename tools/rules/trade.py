@@ -41,6 +41,7 @@ The goods pass (needs other than the tax, the Spice sale, agreements), the advis
 
 Rows (docs/LOG-CONTRACT.md): `tneed` `tcand` `tdec` `tsend` `tsettle` `tpay` `tin` `tlink`. Fails safe: each section in a trap."""
 from rules.common import *  # noqa: F401,F403
+from rules.factions.common import jump_if_attr
 from rules.game_data import game_rows
 from rules.vgate import vanilla_gate, gate_site
 from rules.army import _one_site
@@ -463,17 +464,6 @@ def _sum_res(fb, b, cx, lst, name, dst):
     fb.label(done)
 
 
-def _has_attr(fb, b, cx, ent, attr, dst):
-    """dst (bool register) = Entity.hasAttribute(attr) on `ent`."""
-    ha = cx.fn('ent.Object.hasAttribute')
-    hat = [a.value for a in cx.code.types[ha.type.value].definition.args]
-    n2, n3, fo = fb.reg(hat[2]), fb.reg(hat[3]), fb.reg(hat[0])
-    fb.op('Null', dst=n2)
-    fb.op('Null', dst=n3)
-    fb.op('Mov', dst=fo, src=ent)
-    fb.op('Call4', dst=dst, fun=ha.findex.value, arg0=fo, arg1=b.const('i32', attr), arg2=n2, arg3=n3)
-
-
 def atb_zero(fb, b, cx, ent, attr, zero):
     """Jump to `zero` when `ent.getAtbVal(attr)` (a multiplier product, 1 with no holder) is 0 or below."""
     gav = cx.fn('ent.Object.getAtbVal')
@@ -494,14 +484,11 @@ def upkeep_free(fb, b, cx, x, y, free):
     Jessica's passive is the only holder (data): an Atreides treaty is free of upkeep for both parties, but its 10 Authority at
     the send stays (`getTreatyCosts` reads no such attribute)."""
     atb_zero(fb, b, cx, x, ATTR_TREATY_UPKEEP_M, free)  # the Landsraad Representative charter: upkeep x 0, whoever the partner
-    h = fb.reg(cx.t('bool'))
-    _has_attr(fb, b, cx, x, ATTR_TREATY_BOTH_NOUPKEEP, h)
-    fb.op('JTrue', cond=h, offset=free)
+    jump_if_attr(fb, b, cx, x, ATTR_TREATY_BOTH_NOUPKEEP, free)
     if y is None:
         return
     for attr in (ATTR_TREATY_OTHER_NOUPKEEP, ATTR_TREATY_BOTH_NOUPKEEP):
-        _has_attr(fb, b, cx, y, attr, h)
-        fb.op('JTrue', cond=h, offset=free)
+        jump_if_attr(fb, b, cx, y, attr, free)
 
 
 def build_trade_incoming(cx, helpers, gap, new_ids):

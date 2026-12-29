@@ -12,6 +12,7 @@ from rules.annex.corrino import (_has_fac_trait, build_quirk_map, emit_corrino_c
                                  emit_corrino_post_cost, emit_corrino_pre_cost,
                                  emit_count_active_bases, emit_need_geo, emit_priority_holds)
 from rules.annexstamp import stamp_candidate, stamp_count, stamp_reserve
+from rules.factions.common import has_attr, has_councillor
 from rules.pillagecost import emit_special_heg_boost
 from rules.siegeforecast import emit_near_main_base
 
@@ -131,15 +132,10 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn, race_waits):
     brs, brc, brdd, trq = (fb.reg(cx.t('f64')) for _ in range(4))
     for r in (brs, brc, brdd):
         fb.op('Mov', dst=r, src=zero)
-    # Smugglers' Stakkanov (OPER_ATB) + Fremen deep-desert attribute (DD_ATB)
+    # Smugglers' Stakkanov + Fremen deep-desert attribute (DD_ATB)
     oper, hres = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    has = cx.fn('ent.Object.hasAttribute')
-    hat = [a.value for a in cx.code.types[has.type.value].definition.args]
-    href, hfac = fb.reg(hat[2]), fb.reg(hat[3])
-    for r_ in (href, hfac):
-        fb.op('Null', dst=r_)
-    fb.op('Call4', dst=oper, fun=has.findex.value, arg0=gobj, arg1=b.const('i32', OPER_ATB), arg2=href, arg3=hfac)
-    fb.op('Call4', dst=hres, fun=has.findex.value, arg0=gobj, arg1=b.const('i32', DD_ATB), arg2=href, arg3=hfac)
+    has_councillor(fb, b, cx, fac, 'stakkanov', oper)
+    has_attr(fb, b, cx, fac, DD_ATB, hres)
     fb.op('JFalse', cond=hres, offset='an_dpre')
     fb.op('Mov', dst=ddw, src=_ratio(fb, b, DD_W))
     fb.op('JAlways', offset='an_dw')

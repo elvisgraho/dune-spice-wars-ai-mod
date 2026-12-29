@@ -673,7 +673,7 @@ def _emit_phase(c):
     fb.op('JSLte', a=kill_bar, b=pot_bar, offset='sf_d')
     fb.op('Mov', dst=out_bar, src=pot_bar)
     fb.label('sf_d')
-    viability = emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, rraw, ld, pot_bar, kill_bar, out_bar)
+    viability = emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, rraw, ld, pot_bar, kill_bar, out_bar, kit=kit)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcsfl'), fac_db, fb.dyn(solo_flr))
     # spare armies (spo / spq for muster.py & go.py): in phase 1/3 claim only member's share of BC_SPARE_K * go bar, leaving excess for leader villages
     spo, spq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
@@ -742,6 +742,16 @@ def _emit_phase(c):
     fb.op('JFalse', cond=spvb, offset='sp_vl')
     fb.op('SafeCast', dst=spr, src=sppn)
     fb.label('sp_pr')
+    # Phase-1 muster priority: when committed to Phase 1 with Pm >= kill_bar and (kit held or base damaged < 0.85),
+    # do not starve base muster below kill_bar for village raids.
+    fb.op('JNotEq', a=ph, b=i1_1, offset='sp_ps')
+    fb.op('JSLt', a=pm, b=spg, offset='sp_ps')
+    fb.op('JTrue', cond=kit, offset='sp_pk1')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', 0.85), offset='sp_ps')
+    fb.label('sp_pk1')
+    fb.op('Mov', dst=spe, src=spg)
+    fb.op('JAlways', offset='sp_pq')
+    fb.label('sp_ps')
     fb.op('Sub', dst=spe, a=pm, b=spr)
     fb.op('JSLte', a=spe, b=spg, offset='sp_pb')
     fb.op('Mov', dst=spe, src=spg)

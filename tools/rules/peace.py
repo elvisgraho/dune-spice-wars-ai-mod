@@ -23,6 +23,7 @@ siege on it, another faction is still publicly at war with it and its real finis
 (AI-POLICY "Own base under a coalition"): the besieged leader's way to peel a member off a coalition that is not committed to the kill.
 """
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.factions.common import has_councillor
 from rules.vgate import vanilla_gate
 from rules.bkstate import (REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, PHASE, ROUTES_RAW, V_TGT, V_TGT2, camp_base,
                            plan_level_below, plan_voluntary)
@@ -685,15 +686,8 @@ def build_force_peace(cx, helpers, stance):
     peer = _global_map(fb, b, cx, BREAK_TARGET)
     b.call('haxe.ds.ObjectMap.remove', peer, fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', rsv, fb.dyn(fac))  # rewritten below while the main base is besieged
-    ha = cx.fn('ent.Object.hasAttribute')
-    hat = [a.value for a in cx.code.types[ha.type.value].definition.args]
-    n2, n3 = fb.reg(hat[2]), fb.reg(hat[3])
-    fb.op('Null', dst=n2)
-    fb.op('Null', dst=n3)
-    fo = fb.reg(hat[0])
-    fb.op('Mov', dst=fo, src=fac)
     has = fb.reg(cx.t('bool'))
-    fb.op('Call4', dst=has, fun=ha.findex.value, arg0=fo, arg1=b.const('i32', ATTR_PEACE_FORCE), arg2=n2, arg3=n3)
+    has_councillor(fb, b, cx, fac, 'jessica', has)
     sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset='end')
     # Step 62A: count living MainBases owned by `fac` (total, unbesieged, and whether any besieged one is losing HP).

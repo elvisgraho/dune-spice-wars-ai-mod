@@ -9,14 +9,16 @@ from rules.common import (
     ATTR_NOFIGHT, ATTR_OPBLOCK, ENGAGE_R, OPS_B_HI, OPS_FIGHT_H,
     _army_loop, _global_map, _ratio, _uid,
 )
+from rules.factions.common import jump_unless_councillor
 
 RULE_LOG_GROUP = 'opsbrain'
 OPS_BOLD = ('MSleeperAgents', 'MCombatDrugs')  # fight retreat x OPS_BOLD_K in their zone while they run
 FIELD_MIN = 2       # avoid spending a mission on a lone skirmisher
 BASE_MIN = 3        # wait for the assault group to arrive
 BASE_DEF_MIN = 2    # Sleeper needs defenders, or one with at least OPS_FIGHT_H power
-OPS_DRUG_HI = 1.4   # standalone Drugs only in a close field fight
-OPS_DRUG_SITE = 1.2  # no regeneration under Drugs, so require a winning garrison fight
+OPS_DRUG_HI = 1.4       # standalone Drugs only in a close field fight
+OPS_DRUG_HI_KUDU = 1.75 # relaxed standalone Drugs cap with Umman Kudu (+1 armor during Harkonnen ops)
+OPS_DRUG_SITE = 1.2     # no regeneration under Drugs, so require a winning garrison fight
 
 
 def _missions(ops, lst, miss):
@@ -107,7 +109,12 @@ def field_fight(ops, lst, zone, ours, enemies, balance, extra, miss, cast):
     fb.label('hk_solo')
     fb.op('JNull', reg=drugs, offset=miss)
     fb.op('JSLt', a=force.infantry, b=b.const('i32', FIELD_MIN), offset=miss)
-    fb.op('JSGt', a=balance, b=_ratio(fb, b, OPS_DRUG_HI), offset=miss)
+    drug_hi = _ratio(fb, b, OPS_DRUG_HI)
+    nokudu = _uid('hkkd')
+    jump_unless_councillor(fb, b, ops.cx, ops.fac, 'kudu', nokudu)
+    fb.op('Mov', dst=drug_hi, src=_ratio(fb, b, OPS_DRUG_HI_KUDU))
+    fb.label(nokudu)
+    fb.op('JSGt', a=balance, b=drug_hi, offset=miss)
     ops.ztrait(zone, 'TCombatDrugs', miss)
     ops.cast('MCombatDrugs', drugs, 'fight', miss, zone=zone, extra=fields)
     fb.op('JAlways', offset=cast)

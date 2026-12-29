@@ -31,6 +31,7 @@ from rules.common import (
     B, FB, RES_CP, RES_SOLARI, _global_map, _has_trait, _log_ev, _map_val,
     _ratio, _state, _throttle, _uid, game_rows,
 )
+from rules.factions.common import has_attr, has_councillor
 from rules.vgate import gate_site
 from rules.army import _one_site, MP_RES
 from rules.armyclaims import _bk_target
@@ -59,6 +60,8 @@ SCORE = 'logic.ai.$HScoring.scoreOppression'
 # (Harkonnen soln: +37 per oppressed village, -10 per Ended stack, -52 per rebelling village).
 OPP_DAY_S = 30          # game s per day (Trait durations are seconds, ability durations days)
 OPP_REBEL_DAYS = 2.0    # game days a village's production is lost per rebellion (killed within 70 s)
+OPP_CRON_REBEL_CRED = 25.0   # expected Solari bounty per cast from Cron's +50 Solari/rebel (0.25 rebellions x ~2 rebels)
+OPP_CRON_BUILD_BONUS = 40.0  # Solari-eq bonus on villages actively constructing a building (+200% build speed under Cron)
 
 
 def _row(sheet, rid):
@@ -103,20 +106,7 @@ def opp_model():
 OPP_NET, OPP_MP_COST, OPP_MP_TV, OPP_CRON_SLOT, OPP_FEYD_INF, OPP_FEYD_AGENT = opp_model()
 OPP_MIN_SCORE = _row('constant', 'AI_Ability_Oppression_MinimumScore')['value']
 OFFICE_ATB = _atb_ix('Outpost_OnRebellion_MilitiaSpawn')
-CRON_ATB = _atb_ix('Outpost_OnTAbilityStart_TRes2Gain_PerEmptySlot_Flat')
-FEYD_ATB = _atb_ix('Faction_WhileOneOutpostTTraitActive_GainTTrait2')
 INF_RES, AGENT_RES = _res_ix('Influence'), _res_ix('Agent')
-
-
-def _has_atb(fb, b, cx, obj, atb, dst):
-    """dst (bool register) = game object `obj` has attribute index `atb`."""
-    ha = cx.fn('ent.Object.hasAttribute')
-    hat = [a.value for a in cx.code.types[ha.type.value].definition.args]
-    ho, hr, hf = fb.reg(hat[0]), fb.reg(hat[2]), fb.reg(hat[3])
-    fb.op('Mov', dst=ho, src=obj)
-    fb.op('Null', dst=hr)
-    fb.op('Null', dst=hf)
-    fb.op('Call4', dst=dst, fun=ha.findex.value, arg0=ho, arg1=b.const('i32', atb), arg2=hr, arg3=hf)
 
 
 def _fac_prod(fb, b, cx, fac, res, out):
@@ -199,8 +189,8 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('Mov', dst=bonus, src=b.const('f64', 0))
     has = fb.reg(cx.t('bool'))
     cron = fb.reg(cx.t('bool'))
-    _has_atb(fb, b, cx, 1, CRON_ATB, cron)
-    _has_atb(fb, b, cx, 1, FEYD_ATB, has)
+    has_councillor(fb, b, cx, 1, 'cron', cron)
+    has_councillor(fb, b, cx, 1, 'feyd', has)
     cri, fyi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # logged: do the councillor attributes read true?
     fb.op('Mov', dst=cri, src=b.const('i32', 0))
     fb.op('Mov', dst=fyi, src=b.const('i32', 0))
@@ -209,6 +199,10 @@ def build_oppress(cx, helpers, new_ids):
         fb.op('JFalse', cond=flag, offset=sk)
         fb.op('Mov', dst=out, src=b.const('i32', 1))
         fb.label(sk)
+    nocr_b = _uid('opcb')
+    fb.op('JFalse', cond=cron, offset=nocr_b)
+    fb.op('Add', dst=bonus, a=bonus, b=b.const('f64', OPP_CRON_REBEL_CRED))
+    fb.label(nocr_b)
     nofeyd = _uid('opf')
     fb.op('JFalse', cond=has, offset=nofeyd)
     fo = fb.reg(cx.t('ent.Object'))
@@ -276,7 +270,7 @@ def build_oppress(cx, helpers, new_ids):
     p = fb.reg(cx.t('f64'))
     _map_val(fb, b, cx, res, v, head, dst=p)
     fb.op('Add', dst=p, a=p, b=b.const('f64', OPP_MIN_SCORE))
-    _has_atb(fb, b, cx, v, OFFICE_ATB, has)
+    has_attr(fb, b, cx, v, OFFICE_ATB, has)
     fb.op('JTrue', cond=has, offset=head)
     _has_trait(fb, b, cx, v, 'InCombat', head)  # useAbilityOn refuses a village in combat (IsInCombat: 12 of 80 casts)
     score = _uid('opscore')
@@ -303,6 +297,13 @@ def build_oppress(cx, helpers, new_ids):
     pn = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=pn, a=p, b=eff_net)
     fb.op('Add', dst=nt, a=nt, b=pn)
+    nocb = _uid('opbd')
+    fb.op('JFalse', cond=cron, offset=nocb)
+    cb = b.call('ent.Structure.getConstructingBuildings', v)
+    fb.op('JNull', reg=cb, offset=nocb)
+    fb.op('JSLte', a=b.field(cb, 'length'), b=b.const('i32', 0), offset=nocb)
+    fb.op('Add', dst=nt, a=nt, b=b.const('f64', OPP_CRON_BUILD_BONUS))
+    fb.label(nocb)
     fb.op('JSLte', a=nt, b=best_n, offset=head)
     fb.op('Mov', dst=best_n, src=nt)
     fb.op('Mov', dst=best_p, src=p)
