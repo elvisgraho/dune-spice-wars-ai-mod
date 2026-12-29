@@ -743,13 +743,15 @@ def _emit_phase(c):
     fb.op('JFalse', cond=spvb, offset='sp_vl')
     fb.op('SafeCast', dst=spr, src=sppn)
     fb.label('sp_pr')
-    # Phase-1 muster priority: when committed to Phase 1 with Pm >= kill_bar and (kit held or base damaged < 0.85),
-    # do not starve base muster below kill_bar for village raids.
+    # Phase-1 muster priority: protect `min(pm, spg)` from village-raid `rv` when `urg` or base < 0.85 HP (or `kit && pm >= spg`).
     fb.op('JNotEq', a=ph, b=i1_1, offset='sp_ps')
+    fb.op('JTrue', cond=urg, offset='sp_pk1')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', 0.85), offset='sp_pk1')
+    fb.op('JFalse', cond=kit, offset='sp_ps')
     fb.op('JSLt', a=pm, b=spg, offset='sp_ps')
-    fb.op('JTrue', cond=kit, offset='sp_pk1')
-    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', 0.85), offset='sp_ps')
     fb.label('sp_pk1')
+    fb.op('Mov', dst=spe, src=pm)
+    fb.op('JSLte', a=spe, b=spg, offset='sp_pq')
     fb.op('Mov', dst=spe, src=spg)
     fb.op('JAlways', offset='sp_pq')
     fb.label('sp_ps')
@@ -940,6 +942,8 @@ def _emit_phase(c):
     fb.op('JTrue', cond=sol_b, offset='p_none')
     emit_prelaunch_log_block(fb, cx, helpers, fac, st, be, stg, t, urg, sol_b, new_ids=c.new_ids)
     fb.op('JTrue', cond=sol_b, offset='p_none')
+    fb.op('JTrue', cond=kit, offset='kg_ok')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_WANT), be_d0, t_dk)
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_DMG_LIFE)), offset='kg_ok')
     tov = b.call('haxe.ds.ObjectMap.get', m_kto, be_d0)
     fb.op('JNull', reg=tov, offset='kg_nt')
@@ -948,9 +952,7 @@ def _emit_phase(c):
     fb.op('JSGte', a=tq, b=since, offset='kg_ok')
     fb.label('kg_nt')
     fb.op('JTrue', cond=anv, offset='kg_ok')
-    fb.op('JTrue', cond=kit, offset='kg_ok')
     fb.op('JTrue', cond=urg, offset='kg_ok')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.KIT_WANT), be_d0, t_dk)
     # Record first wait in this muster (`bckws`, reset if < since); compute kit_st:
     # 2 = ILandsraad >= 2 & Intel >= 250 (180 s cap); 1 = ILandsraad == 1 w/ >= 2 agents & Intel >= 250 (90 s solo cap); 0 = normal.
     m_kws = _global_map(fb, b, cx, 'bckws')

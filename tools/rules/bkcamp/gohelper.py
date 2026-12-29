@@ -480,18 +480,17 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     fb.label(u + 'ug')
     # Only discount the guns. Both reachable and staged troops must beat the unscaled field army,
     # EXCEPT under urgent finish (`urg`) when already CP-capped or target base is damaged (`hp < 0.75`):
-    # allow `BC_GO_URG_MIN_D * D_eff` (0.50) whenever `pmo >= 0.50 * D_eff` so CP-capped campaigns don't lock in Phase 0.
-    fb.op('JSLte', a=pmo, b=zero, offset=u + 'ap')
+    # set `floor = BC_GO_URG_MIN_D * D_eff` (0.50) unconditionally so resupply dips don't snap `kill_bar` back to 0.70.
     fb.op('JFalse', cond=urg, offset=u + 'ug_a')
     fb.op('Call2', dst=uok, fun=_get_urg_viab_ok(cx),
           arg0=b.field(b.field(0, 'controller'), 'owner'), arg1=leader)
     fb.op('JFalse', cond=uok, offset=u + 'ug_a')
     fb.op('Mul', dst=army, a=deff, b=b.const('f64', BC_GO_URG_MIN_D))
-    fb.op('JSLt', a=pmo, b=army, offset=u + 'ap')
     fb.op('JSGte', a=army, b=floor, offset=u + 'ap')
     fb.op('Mov', dst=floor, src=army)
     fb.op('JAlways', offset=u + 'ap')
     fb.label(u + 'ug_a')
+    fb.op('JSLte', a=pmo, b=zero, offset=u + 'ap')
     fb.op('Sub', dst=army, a=dd, b=dg)
     fb.op('Mul', dst=army, a=army, b=b.const('f64', BC_GO_URG_BEAT_K))
     fb.op('JSLt', a=pmo, b=army, offset=u + 'ap')
