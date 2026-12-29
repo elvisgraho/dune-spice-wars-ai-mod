@@ -25,15 +25,9 @@ from rules.common import B, FB, _age, _global_map, _map_val, _ratio, _state, _ui
 from rules.doctrine import _is_fac
 from rules.hegfinish import VH_CAPS, VH_SPECIAL, VH_VALS
 from rules.research.catalog import (
-    BONUS, BUILDINGS, CAMPAIGN, CAP, CHOAM, CHOAM_BRANCH, CHOAM_TECHS, COMMAND_POST,
-    FACTION_CATALOG, FUSION_PLANT, GROW, HARVESTER_WORKS, INTEL_AGENCY, KEYS, MONUMENT, PASSIVE,
-    PASSIVE_BUILDING, SPICE_SILOS,
-    K_ANNEX_ALL, K_ANNEX_COST, K_ASN_CELL, K_ASN_UNIT, K_ATR_BEAUTY, K_ATR_CULT, K_ATR_MERC,
-    K_AUTH_PROP, K_CHOAM_SUP, K_CMD_POST, K_CP5, K_ECAZ_ART, K_EQUIP_SLOT,
-    K_CORR_ADMIN, K_CORR_DIP, K_CORR_GND, K_CORR_RES, K_CORR_SPY, K_CORR_TAX,
-    K_FREM_FAITH, K_FREM_HEG, K_FUSION, K_GRIDEX, K_HARK_BUTCH, K_HARK_FEAR, K_HARK_MARTIAL, K_HARK_SYM,
-    K_HIGH_CMD, K_INTEL_AGENCY, K_KNOW, K_MOD_PARTS, K_MONUMENT, K_SIEGE, K_SMUG_AEGIS, K_SMUG_BOSS,
-    K_SMUG_LOOT, K_VERN_EXCH, K_VERN_SEQ, K_VERN_WBAT, K_WORKSHOP,
+    BONUS, BUILDINGS, CAMPAIGN, CAP, CHOAM, CHOAM_TECHS, COMMAND_POST, FACTION_CATALOG,
+    FUSION_PLANT, GROW, KEYS, PASSIVE, K_ASN_CELL, K_ASN_UNIT, K_AUTH_PROP, K_CHOAM_SUP,
+    K_CMD_POST, K_CP5, K_EQUIP_SLOT, K_FUSION, K_GRIDEX, K_HIGH_CMD, K_SIEGE, K_WORKSHOP,
     candidates, effect_gain, factions,
 )
 from rules.research.state import (
@@ -42,6 +36,10 @@ from rules.research.state import (
     RR_P_CAP_CAPPED, RR_P_CHOAM, RR_P_CORRINO_CORE, RR_P_CORRINO_LATE,
     RR_P_FUEL_EARLY, RR_P_GROW, RR_P_PASSIVE, RR_PASSIVE_SOON,
     _live_row, clear_owner_slots, clear_slot, emit_snap, lit, post_candidate,
+)
+from rules.factions.research import (
+    ECON_MULT_PRIO, EV_GROW_CORE, EV_GROW_CORR_CORE, EV_GROW_CORR_LATE, EV_GROW_ECON,
+    EV_GROW_MONUMENT, EV_GROW_OPP, Growth, PLANS, WORKSHOP_DAYS,
 )
 from rules.thresholds import CH_FINISH, CH_PLAN, CH_PLAN_TTL
 from rules.victory import VK_RAW, VP_ASM_D, VP_ASM_MIN_D
@@ -68,9 +66,6 @@ FUEL_TECH_CUT_FLOOR = -500.0  # matches select.py CUT_FLOOR: ignore cut/NaN res 
 CAP_HC_PEACE_PRIO = 46.0      # sustained CP-capped K_HIGH_CMD priority outside active level-2 campaigns (yields to econ multipliers)
 CAP_CP5_EARLY_STRUCTS = 5     # owned structures at/above which K_CP5 (CalltoArms) is pulled proactively ahead of late core fillers
 CAP_CP5_EARLY_PRIO = 49.5     # proactive K_CP5 priority once structs >= 5 (beats RR_P_CORRINO_CORE 48.5, yields to capped 52.0 / fuel 51.0)
-CORR_GND_EARLY_PRIO = 49.0    # Corrino GroundCommand priority once structs >= 5 or cp_free < 5 (beats late core fillers & Monument)
-CORR_MON_B2_PRIO = 47.5       # Corrino K_MONUMENT priority once structs >= 7 or countAllMainBases >= 2 (unlocks around Base #2)
-ECON_MULT_PRIO = 47.0         # early-midgame economy multiplier unlock priority (ModularParts / GridexPlane)
 GRIDEX_MIN_STRUCTS = 6        # minimum owned structures before K_GRIDEX (GridexPlane) is prioritized
 GRIDEX_MAX_SOL_NET = 200.0    # Solari net/day ceiling above which K_GRIDEX yields to other priorities
 PREP_MIN_STRUCTS = 6          # pre-campaign prep structure threshold (generalizes pending Corrino prep)
@@ -97,93 +92,12 @@ EV_CAP_AUTH = 14.0            # Authority-bound with TMilitaryPropaganda trait (
 EV_CAMP_URG = 20.0            # non-voluntary plan_lvl >= 2 with finite REAL_ETA deadline
 EV_CAMP_ACTIVE = 21.0         # active plan_lvl >= 2 (voluntary or Domination)
 EV_CAMP_PREP = 22.0           # pre-campaign prep (plan_lvl >= 1 or structs >= 6 & cp_used >= 30)
-EV_GROW_CORE = 30.0           # general economic / expansion foundation
-EV_GROW_OPP = 31.0            # faction-specific economic / tactical opportunity
-EV_GROW_CORR_CORE = 32.0      # Corrino core economy snowball
-EV_GROW_CORR_LATE = 33.0      # Corrino follow-up statecraft / expansion
-EV_GROW_MONUMENT = 34.0       # Corrino AdministrativeConsolidation -> Main_Monument unlock
-EV_GROW_ECON = 35.0           # high-ROI economy multiplier unlock (ModularParts / GridexPlane)
 EV_GROW_ASN = 36.0            # active assassination push (ASN_TARGET set or SpyManager.isAssassinating)
 
 # ---- CDB-derived build durations (days to first use after unlock)
 
-_WORKSHOP_DAYS = float(BUILDINGS[PASSIVE_BUILDING]['build_days'])
 _CMD_POST_DAYS = float(BUILDINGS[COMMAND_POST]['build_days'])
 _FUSION_DAYS = float(BUILDINGS[FUSION_PLANT]['build_days'])
-_MONUMENT_DAYS = float(BUILDINGS[MONUMENT]['build_days'])
-_SILOS_DAYS = float(BUILDINGS[SPICE_SILOS]['build_days'])
-_HARV_WORKS_DAYS = float(BUILDINGS[HARVESTER_WORKS]['build_days'])
-_CHOAM_BRANCH_DAYS = float(BUILDINGS[CHOAM_BRANCH]['build_days'])
-_INTEL_AGENCY_DAYS = float(BUILDINGS[INTEL_AGENCY]['build_days'])
-
-# ---- declarative foundation ladders per faction: (key_idx, prio, use_d, val_d, ev_code)
-
-_GROW_FOUNDATIONS = {
-    'Atreides': (
-        (K_ANNEX_ALL, float(RR_P_GROW), 1.0, 54.0, EV_GROW_CORE),
-        (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
-        (K_ATR_CULT, float(RR_P_GROW), 3.0, 44.0, EV_GROW_OPP),
-        (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
-        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-    ),
-    'Corrino': (
-        (K_CORR_ADMIN, float(RR_P_CORRINO_CORE), 0.0, 60.0, EV_GROW_CORR_CORE),
-        (K_MOD_PARTS, float(RR_P_CORRINO_CORE), _SILOS_DAYS, 58.0, EV_GROW_ECON),
-        (K_CORR_RES, float(RR_P_CORRINO_CORE), 0.0, 56.0, EV_GROW_CORR_CORE),
-        (K_CORR_TAX, float(RR_P_CORRINO_CORE), 0.0, 54.0, EV_GROW_CORR_CORE),
-        (K_CORR_SPY, float(RR_P_CORRINO_CORE), _INTEL_AGENCY_DAYS, 52.0, EV_GROW_CORR_CORE),
-        (K_GRIDEX, float(RR_P_CORRINO_CORE), _CHOAM_BRANCH_DAYS, 50.0, EV_GROW_ECON),
-        (K_MONUMENT, 45.5, _MONUMENT_DAYS, 46.0, EV_GROW_MONUMENT),
-        (K_ANNEX_COST, float(RR_P_CORRINO_LATE), 2.0, 34.0, EV_GROW_CORR_LATE),
-    ),
-    'Ecaz': (
-        (K_ANNEX_ALL, float(RR_P_GROW), 1.0, 54.0, EV_GROW_CORE),
-        (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
-        (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
-        (K_ANNEX_COST, float(RR_P_GROW), 2.0, 44.0, EV_GROW_CORE),
-        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-    ),
-    'Fremen': (
-        (K_ANNEX_ALL, float(RR_P_GROW), 1.0, 54.0, EV_GROW_CORE),
-        (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
-        (K_ANNEX_COST, float(RR_P_GROW), 2.0, 46.0, EV_GROW_CORE),
-        (K_FREM_HEG, 44.0, 0.0, 44.0, EV_GROW_OPP),
-        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-    ),
-    'Harkonnen': (
-        (K_ANNEX_ALL, float(RR_P_GROW), 1.0, 54.0, EV_GROW_CORE),
-        (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
-        (K_HARK_FEAR, float(RR_P_GROW), 1.0, 46.0, EV_GROW_OPP),
-        (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
-        (K_ANNEX_COST, float(RR_P_GROW), 2.0, 44.0, EV_GROW_CORE),
-        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-    ),
-    'Smugglers': (
-        (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
-        (K_SMUG_AEGIS, float(RR_P_GROW), 3.0, 44.0, EV_GROW_OPP),
-        (K_MOD_PARTS, ECON_MULT_PRIO, _HARV_WORKS_DAYS, 52.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
-        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-        (K_SMUG_BOSS, 43.0, 2.0, 38.0, EV_GROW_OPP),
-    ),
-    'Vernius': (
-        (K_VERN_SEQ, float(RR_P_GROW), 0.0, 56.0, EV_GROW_OPP),
-        (K_KNOW, float(RR_P_GROW), 0.0, 52.0, EV_GROW_CORE),
-        (K_MOD_PARTS, ECON_MULT_PRIO, _SILOS_DAYS, 54.0, EV_GROW_ECON),
-        (K_INTEL_AGENCY, float(RR_P_GROW), _INTEL_AGENCY_DAYS, 48.0, EV_GROW_CORE),
-        (K_ANNEX_COST, float(RR_P_GROW), 2.0, 44.0, EV_GROW_CORE),
-        (K_GRIDEX, ECON_MULT_PRIO, _CHOAM_BRANCH_DAYS, 48.0, EV_GROW_ECON),
-    ),
-}
-
-_GROW_MIN_STRUCTS = {
-    ('Corrino', K_MONUMENT): 5,
-}
-
 _VOL_LO_PRIO = float(max(1, RR_P_CHOAM - 1))
 _VOL_MAT_SIEGE_PRIO = float(RR_P_GROW + 5)
 _VOL_MAT_GEAR_PRIO = float(RR_P_GROW + 3)
@@ -201,15 +115,14 @@ _BASE_FLOATS = (
     float(CAP_FUEL_MIN), float(CAP_FUEL_EARLY), float(CAP_FUEL_TIGHT), float(CAP_FUEL_PRE_PRIO),
     float(CAP_FUEL_EARLY_SOL_NET), float(CAP_FUEL_EARLY_SOL), float(CAP_HC_PEACE_PRIO),
     float(FUEL_TECH_DFUEL_NET), float(FUEL_TECH_MIL_BONUS), float(FUEL_TECH_MKT_BONUS), float(FUEL_TECH_CUT_FLOOR),
-    float(CAP_CP5_EARLY_PRIO), float(CORR_GND_EARLY_PRIO), float(CORR_MON_B2_PRIO),
+    float(CAP_CP5_EARLY_PRIO),
     float(ECON_MULT_PRIO), float(GRIDEX_MAX_SOL_NET), float(PREP_MIN_CP_USED),
     float(PASSIVE_OWNED_PRIO), float(PASSIVE_OWNED_VAL),
     float(ASN_SPY_PRIO), float(ASN_CELL_PRIO), float(ASN_CELL_SPEC_PRIO),
     float(ASN_SPY_VAL), float(ASN_CELL_VAL),
     float(CHOAM_REQ_MIN_SHARES), float(CHOAM_REQ_DEEP_SHARES), float(CHOAM_REQ_MAX_ETA),
     float(CHOAM_REQ_MIN_SOL), float(VP_ASM_D), float(VP_ASM_MIN_D),
-    _WORKSHOP_DAYS, _CMD_POST_DAYS, _FUSION_DAYS, _MONUMENT_DAYS,
-    _SILOS_DAYS, _HARV_WORKS_DAYS, _CHOAM_BRANCH_DAYS, _INTEL_AGENCY_DAYS,
+    WORKSHOP_DAYS, _CMD_POST_DAYS, _FUSION_DAYS,
     EV_NONE, EV_PASSIVE_SPEC, EV_CHOAM_PLAN, EV_CAP_CP, EV_CAP_FUEL,
     EV_CAP_FUEL_EARLY, EV_CAP_CMD, EV_CAP_AUTH, EV_CAMP_URG, EV_CAMP_ACTIVE,
     EV_CAMP_PREP, EV_GROW_CORE, EV_GROW_OPP, EV_GROW_CORR_CORE,
@@ -224,9 +137,11 @@ class _Scratch:
         f64, bl = cx.t('f64'), cx.t('bool')
         all_f = {float(v) for v in _BASE_FLOATS}
         all_f.update(float(ki) for ki in range(len(KEYS)))
-        for specs in _GROW_FOUNDATIONS.values():
-            for ki, pr, ud, vd, ev in specs:
-                all_f.update((float(ki), float(pr), float(ud), float(vd), float(ev)))
+        for plan in PLANS.values():
+            for offer in (*plan.foundations, *plan.opportunities, *plan.fallbacks):
+                all_f.update(map(float, (offer.priority, offer.use_days, offer.value, offer.evidence)))
+                if offer.low_income:
+                    all_f.update(map(float, offer.low_income))
         self.fc = {v: b.const('f64', v) for v in sorted(all_f)}
         self.f0 = self.fc[0.0]
         self.f1 = self.fc[1.0]
@@ -411,7 +326,7 @@ def _emit_passive_pass(fb, b, cx, helpers, fac, res, st, snap, now, s):
     post_candidate(
         fb, b, cx, fac, PASSIVE, 0,
         lit(K_WORKSHOP), prio_r, lit(0.0),
-        lit(_WORKSHOP_DAYS), val_r, lit(EV_PASSIVE_SPEC), now,
+        lit(WORKSHOP_DAYS), val_r, lit(EV_PASSIVE_SPEC), now,
     )
     clear_slot(fb, b, cx, fac, PASSIVE, 1)
     fb.op('JAlways', offset=done_lbl)
@@ -871,22 +786,51 @@ def _emit_campaign_owner(fb, b, cx, fac, res, st, snap, now, gain, s):
 
 # ---- 4. grow owner (slots 0 & 1 — economic foundations + faction opportunities)
 
-def _emit_foundation_ladder(fb, b, cx, res, snap, fuel_ready, s, name, min_st_regs, done_lbl):
-    """Emit Slot 0 economic foundation ladder for faction `name` (defers <= RR_P_CORRINO_LATE while `fuel_ready`)."""
-    for ki, prio, use_d, val_d, ev_code in _GROW_FOUNDATIONS[name]:
+def _emit_foundation_ladder(g, cx, res, s, name, done_lbl):
+    """Offer the first usable foundation, deferring late fillers while fuel is tight."""
+    fb, b = g.fb, g.b
+    for offer in PLANS[name].foundations:
         nxt = _uid('rgn')
-        if prio <= float(RR_P_CORRINO_LATE):
-            fb.op('JTrue', cond=fuel_ready, offset=nxt)
-        if ki == K_GRIDEX:
-            fb.op('JSLt', a=snap.structs, b=min_st_regs[GRIDEX_MIN_STRUCTS], offset=nxt)
-            fb.op('JSGte', a=snap.sol_net, b=s.f(GRIDEX_MAX_SOL_NET), offset=nxt)
-        min_st = _GROW_MIN_STRUCTS.get((name, ki))
-        if min_st is not None:
-            fb.op('JSLt', a=snap.structs, b=min_st_regs[min_st], offset=nxt)
-        _avail_key(fb, b, res, s, name, ki, nxt)
-        _set_slot(fb, cx, s.s0, s, lit(ki), lit(prio), lit(0.0), lit(use_d), lit(val_d), lit(ev_code))
+        if offer.priority <= RR_P_CORRINO_LATE:
+            fb.op('JTrue', cond=g.fuel_ready, offset=nxt)
+        if offer.key == K_GRIDEX:
+            fb.op('JSLt', a=g.snap.structs, b=g.counts[GRIDEX_MIN_STRUCTS], offset=nxt)
+            fb.op('JSGte', a=g.snap.sol_net, b=s.f(GRIDEX_MAX_SOL_NET), offset=nxt)
+        if offer.when:
+            offer.when(g, nxt)
+        _avail_key(fb, b, res, s, name, offer.key, nxt)
+        _set_slot(fb, cx, s.s0, s, lit(offer.key), lit(offer.priority), lit(0.0),
+                  lit(offer.use_days), lit(offer.value), lit(offer.evidence))
         fb.op('JAlways', offset=done_lbl)
         fb.label(nxt)
+
+
+def _emit_opportunities(g, cx, res, s, name, done_lbl):
+    """Offer one distinct follow-up, using the same snapshot as the foundation."""
+    fb, b = g.fb, g.b
+    plan = PLANS[name]
+    fallback = _uid('rgfallback')
+    for offer in (*plan.opportunities, *plan.fallbacks):
+        if plan.fallbacks and offer is plan.fallbacks[0]:
+            fb.label(fallback)
+        nxt = done_lbl if plan.fallbacks and offer is plan.fallbacks[-1] else _uid('rgo')
+        if offer.when:
+            offer.when(g, fallback if plan.fallbacks and offer is plan.opportunities[-1] else nxt)
+        priority, value = lit(offer.priority), lit(offer.value)
+        if offer.low_income:
+            threshold, low_priority, low_value = offer.low_income
+            priority, value = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+            fb.op('Mov', dst=priority, src=s.f(offer.priority))
+            fb.op('Mov', dst=value, src=s.f(offer.value))
+            normal = _uid('rgsol')
+            fb.op('JSGte', a=g.snap.sol_net, b=s.f(threshold), offset=normal)
+            fb.op('Mov', dst=priority, src=s.f(low_priority))
+            fb.op('Mov', dst=value, src=s.f(low_value))
+            fb.label(normal)
+        _try_opp_slot1(fb, b, cx, res, s, name, offer.key, priority, lit(offer.use_days),
+                       value, lit(offer.evidence), nxt, done_lbl)
+        if nxt != done_lbl:
+            fb.label(nxt)
 
 
 def _try_opp_slot1(fb, b, cx, res, s, name, ki, prio, use_d, val_d, ev_code, next_lbl, done_lbl):
@@ -930,11 +874,8 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
     fb.op('Mov', dst=asn_cell_pri, src=s.f(ASN_CELL_PRIO))
     fb.label(asn_d)
 
-    i2, i4, i5, i6, i7 = (b.const('i32', v) for v in (2, 4, 5, 6, 7))
-    min_st_regs = {4: i4, 5: i5, 6: i6}
-    for ms in sorted(set(_GROW_MIN_STRUCTS.values())):
-        if ms not in min_st_regs:
-            min_st_regs[ms] = b.const('i32', ms)
+    counts = {n: b.const('i32', n) for n in (2, 4, 5, 6, 7)}
+    growth = Growth(fb, b, fac, snap, s.fc, counts, capped, db_saving, fuel_ready, pass_live)
     grow_done = _uid('rgdn')
 
     for name in factions():
@@ -949,7 +890,7 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
         _set_slot(fb, cx, s.s0, s, lit(K_ASN_UNIT), lit(ASN_SPY_PRIO), lit(0.0), lit(0.0), lit(ASN_SPY_VAL), lit(EV_GROW_ASN))
         fb.op('JAlways', offset=opp_lbl)
         fb.label(asn_s0_no)
-        _emit_foundation_ladder(fb, b, cx, res, snap, fuel_ready, s, name, min_st_regs, opp_lbl)
+        _emit_foundation_ladder(growth, cx, res, s, name, opp_lbl)
         fb.label(opp_lbl)
         if candidates(name, KEYS[K_ASN_CELL]):
             asn_s1_no = _uid('rgas1')
@@ -957,111 +898,7 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
             _try_opp_slot1(fb, b, cx, res, s, name, K_ASN_CELL, asn_cell_pri, lit(0.0), lit(ASN_CELL_VAL), lit(EV_GROW_ASN), asn_s1_no, grow_done)
             fb.label(asn_s1_no)
 
-        if name == 'Corrino':
-            # GroundCommand (Parallel Training: +2 TrainingSlot, Main_MilitaryAcademy, +1 Guild agent slot)
-            # pulled earlier once structs >= 5 or CP-capped (beats late core fillers & Monument).
-            n_gnd, n_dip, n_mon = _uid('rcg'), _uid('rcd'), _uid('rcm')
-            ok_gnd = _uid('rcgo')
-            fb.op('JTrue', cond=capped, offset=ok_gnd)
-            fb.op('JSLt', a=snap.structs, b=i5, offset=n_gnd)
-            fb.label(ok_gnd)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_CORR_GND, lit(CORR_GND_EARLY_PRIO), lit(1.0), lit(54.0), lit(EV_GROW_OPP), n_gnd, grow_done)
-            fb.label(n_gnd)
-            # Elevate K_MONUMENT to 47.5 once structs >= 7 or Base #2 deployed (countAllMainBases >= 2)
-            n_mon_hi, ok_mon_hi = _uid('rcmh'), _uid('rcmo')
-            fb.op('JSGte', a=snap.structs, b=i7, offset=ok_mon_hi)
-            fb.op('JSLt', a=b.call('ent.Faction.countAllMainBases', fac), b=i2, offset=n_mon_hi)
-            fb.label(ok_mon_hi)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_MONUMENT, lit(CORR_MON_B2_PRIO), lit(_MONUMENT_DAYS), lit(50.0), lit(EV_GROW_MONUMENT), n_mon_hi, grow_done)
-            fb.label(n_mon_hi)
-            fb.op('JTrue', cond=db_saving, offset=n_mon)
-            fb.op('JTrue', cond=fuel_ready, offset=n_mon)
-            fb.op('JSLt', a=snap.sol_net, b=s.f(50.0), offset=n_mon)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_CORR_DIP, lit(RR_P_CORRINO_LATE), lit(3.0), lit(30.0), lit(EV_GROW_CORR_LATE), n_dip, grow_done)
-            fb.label(n_dip)
-            fb.label(n_mon)
-            n_gnd2 = _uid('rcg2')
-            fb.op('JSLt', a=snap.structs, b=i5, offset=n_gnd2)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_MONUMENT, lit(42.5), lit(_MONUMENT_DAYS), lit(44.0), lit(EV_GROW_MONUMENT), n_gnd2, grow_done)
-            fb.label(n_gnd2)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_CORR_GND, lit(RR_P_CORRINO_LATE), lit(2.0), lit(36.0), lit(EV_GROW_OPP), grow_done, grow_done)
-
-        elif name == 'Smugglers':
-            # Compare OrganizedLooting (+30% pillage + drones) vs UnderworldBosses (cheaper truce HQs)
-            n_lt, n_bs, n_lt2 = _uid('rsl'), _uid('rsb'), _uid('rsl2')
-            fb.op('JSLt', a=snap.cp_used, b=s.f(20.0), offset=n_lt)
-            lt_pr, lt_val = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-            fb.op('Mov', dst=lt_pr, src=s.f(43.5))
-            fb.op('Mov', dst=lt_val, src=s.f(40.0))
-            n_ls = _uid('rsls')
-            fb.op('JSGte', a=snap.sol_net, b=s.f(40.0), offset=n_ls)
-            fb.op('Mov', dst=lt_pr, src=s.f(44.5))
-            fb.op('Mov', dst=lt_val, src=s.f(46.0))
-            fb.label(n_ls)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_SMUG_LOOT, lt_pr, lit(2.0), lt_val, lit(EV_GROW_OPP), n_lt, grow_done)
-            fb.label(n_lt)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_SMUG_BOSS, lit(44.0), lit(2.0), lit(42.0), lit(EV_GROW_OPP), n_bs, grow_done)
-            fb.label(n_bs)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_SMUG_LOOT, lit(42.0), lit(3.0), lit(36.0), lit(EV_GROW_OPP), n_lt2, grow_done)
-            fb.label(n_lt2)
-
-        elif name == 'Fremen':
-            # Freedom Fighters (SpreadingTheFaith) when Solari carry is tight vs Desert Wisdom (SpiceHegemony)
-            n_fa, n_hg, n_fa2 = _uid('rff'), _uid('rfh'), _uid('rff2')
-            fb.op('JSGte', a=snap.sol_net, b=s.f(30.0), offset=n_fa)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_FREM_FAITH, lit(44.5), lit(0.0), lit(48.0), lit(EV_GROW_OPP), n_fa, grow_done)
-            fb.label(n_fa)
-            fb.op('JSLt', a=snap.structs, b=i4, offset=n_hg)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_FREM_HEG, lit(44.5), lit(0.0), lit(48.0), lit(EV_GROW_OPP), n_hg, grow_done)
-            fb.label(n_hg)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_FREM_FAITH, lit(43.0), lit(0.0), lit(38.0), lit(EV_GROW_OPP), n_fa2, grow_done)
-            fb.label(n_fa2)
-
-        elif name == 'Harkonnen':
-            # First eligible pick owns this slot. Surface Martial Economy before lower-priority
-            # options. A live special still posts its independent Workshop request via PASSIVE.
-            n_mt, n_sym, n_bt = _uid('rhm'), _uid('rhs'), _uid('rhb')
-            fb.op('JSLt', a=snap.structs, b=i5, offset=n_mt)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_HARK_MARTIAL, lit(46.5), lit(2.0), lit(42.0), lit(EV_GROW_OPP), n_mt, grow_done)
-            fb.label(n_mt)
-            fb.op('JFalse', cond=pass_live, offset=n_sym)
-            fb.op('JSLt', a=snap.structs, b=i5, offset=n_sym)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_HARK_SYM, lit(44.5), lit(_WORKSHOP_DAYS), lit(46.0), lit(EV_GROW_OPP), n_sym, grow_done)
-            fb.label(n_sym)
-            fb.op('JSLt', a=snap.cp_used, b=s.f(20.0), offset=n_bt)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_HARK_BUTCH, lit(43.5), lit(1.0), lit(40.0), lit(EV_GROW_OPP), n_bt, grow_done)
-            fb.label(n_bt)
-
-        elif name == 'Atreides':
-            # Local Community (AtreidesMerchants) when Plascrete is tight; Air Network (UnderstandTheBeauty) at 6+ structs
-            n_mc, n_bt, n_mc2 = _uid('ram'), _uid('rab'), _uid('ram2')
-            fb.op('JSGte', a=snap.pc_net, b=s.f(20.0), offset=n_mc)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_ATR_MERC, lit(44.5), lit(1.0), lit(46.0), lit(EV_GROW_OPP), n_mc, grow_done)
-            fb.label(n_mc)
-            fb.op('JSLt', a=snap.structs, b=i6, offset=n_bt)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_ATR_BEAUTY, lit(43.5), lit(4.0), lit(38.0), lit(EV_GROW_OPP), n_bt, grow_done)
-            fb.label(n_bt)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_ATR_MERC, lit(43.0), lit(2.0), lit(38.0), lit(EV_GROW_OPP), n_mc2, grow_done)
-            fb.label(n_mc2)
-
-        elif name == 'Ecaz':
-            # ArtisticAspirations once villages are built up (4+ structs)
-            n_ea = _uid('rea')
-            fb.op('JSLt', a=snap.structs, b=i4, offset=n_ea)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_ECAZ_ART, lit(44.0), lit(2.0), lit(44.0), lit(EV_GROW_OPP), n_ea, grow_done)
-            fb.label(n_ea)
-
-        elif name == 'Vernius':
-            # WaterBatteries when fuel is tight vs TechnologicalExchange (+2 Knowledge per truce)
-            n_wb, n_ex, n_wb2 = _uid('rvw'), _uid('rvx'), _uid('rvw2')
-            fb.op('JSGte', a=snap.fc_net, b=s.f(15.0), offset=n_wb)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_VERN_WBAT, lit(44.5), lit(1.0), lit(48.0), lit(EV_GROW_OPP), n_wb, grow_done)
-            fb.label(n_wb)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_VERN_EXCH, lit(44.0), lit(2.0), lit(42.0), lit(EV_GROW_OPP), n_ex, grow_done)
-            fb.label(n_ex)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_VERN_WBAT, lit(43.0), lit(2.0), lit(38.0), lit(EV_GROW_OPP), n_wb2, grow_done)
-            fb.label(n_wb2)
-
+        _emit_opportunities(growth, cx, res, s, name, grow_done)
         fb.op('JAlways', offset=grow_done)
         fb.label(nf)
 

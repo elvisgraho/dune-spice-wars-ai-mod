@@ -17,7 +17,13 @@ fewer than FEAR_STACKS stacks stand on it. The target is sticky (map `fvil` fact
 it): while it is Devastated the Annex scoring's next choice must not be pillaged too (stacks spread over villages help none). It drops when
 one of the checks fails. `fzd` = the shortfall in days (999: no production), `fzk` = the stacks now on it; the raid `start` row logs
 `fz` = the stack this pillage makes (0: not a fear raid) and `fd`."""
-from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.common import RES_AUTHORITY, _annex_cost, _global_map, _uid
+from rules.thresholds import _attr_index
+
+FEAR_ATB = _attr_index('Outpost_PreviouslyOwned_AnnexCost_MRatio')
+FEAR_TRAIT = 'InstillFear'
+FEAR_STACKS = 9    # trait stacking limit
+FEAR_MIN_D = 24    # Devastated plus time to approach and pillage
 
 FEARMAP = 'fvil'
 

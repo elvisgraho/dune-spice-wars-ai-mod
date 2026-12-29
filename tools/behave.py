@@ -157,7 +157,7 @@ from rules.siegespend import build_siege_choam
 from rules.questhold import build_quest_hold, install_quest_claim
 from rules.poiharvest import build_poi_harvest
 from rules.taxprobe import build_tax_settle
-from rules.oppress import build_oppress
+from rules.factions.harkonnen.oppress import build_oppress
 from rules.orders import (
     build_empty_resupply, build_noslot_resupply, build_order_keep,
     build_siege_keep, build_stop_stamps, build_take_keep,

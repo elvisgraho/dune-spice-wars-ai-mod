@@ -11,7 +11,7 @@ from rules.bkcamp.vstrike import vs_released, vs_yield
 from rules.hegsrc import HS_RAID_W, leader_near
 from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_budgets, annex_afford, annex_now, pa_near
 from rules.joint import joint_launch
-from rules.raidfear import fear_note, fear_pick
+from rules.factions.harkonnen.raidfear import fear_note, fear_pick
 from rules.pillagecost import (
     RAID_RACE_URG_D, build_raid_camp_p2, build_raid_econ_w, build_raid_enemy_sup, build_raid_home_sieged,
     build_raid_muster_free, build_raid_release, emit_raid_home_siege_skip, emit_raid_neut_cap_m,
@@ -306,7 +306,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JSLte', a=b.field(choices, 'length'), b=zi, offset='noannex')
     fb.op('Mov', dst=ax, src=b.cast(b.call('hl.types.ArrayObj.getDyn', choices, zi), 'ent.Entity'))
     fb.label('noannex')
-    # Instill Fear (rules/raidfear.py): the neutral village our Annex wants next may be pillaged while Authority is short
+    # Instill Fear can reduce the cost of our next neutral Annex while Authority is short.
     fzt = fb.reg(cx.t('ent.Entity'))
     fzd, fzk, fzo = (fb.reg(cx.t('f64')) for _ in range(3))
     fear_pick(fb, b, cx, fac, ax, fzt, fzd, fzk)

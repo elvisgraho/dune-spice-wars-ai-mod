@@ -36,6 +36,8 @@ from rules.army import _one_site, MP_RES
 from rules.armyclaims import _bk_target
 from rules.pressready import _camp_live
 
+RULE_LOG_GROUP = 'oppress'
+
 OPP_MP = 40            # Manpower stock at which Harkonnen oppresses (cost 20 + 20 kept for a reinforcement)
 OPP_MP_REBUILD = 75.0  # higher Manpower floor when free CP >= OPP_REBUILD_CPF (preserve MP for army rebuild)
 OPP_REBUILD_CPF = 12   # free CP at/above which army is severely depleted and needs MP to rebuild

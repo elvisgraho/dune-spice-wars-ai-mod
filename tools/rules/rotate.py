@@ -51,6 +51,7 @@ radius the army crossed. Proven if the armies seen alive at `end` or `in` with h
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import EMERG_ROT, _emerg_set, _emerg_clear, _emerg_held, _bk_target
 from rules.deployunits import deploy_move_owned
+from rules.factions.harkonnen.combat import ROT_HARK_LOW_HP, rotation_limits
 from rules import bkstate as bks
 from rules.commands import _move_to, _moving_to_point
 from rules.strand import _nearest_home
@@ -63,8 +64,6 @@ ROT_LIFE0 = 'rotv'  # army -> its life when it left (rows `hp0`: health regained
 ROT_LONGRANGE_R = 80.0   # main-base gun range: units outranging > 80 take 0 base damage and never rotate
 ROT_FINISH_LIFE = 0.12   # base lifeRatio at or below which we fight to finish the base instead of rotating
 ROT_OUT_HP = 0.36        # critical unit lifeRatio: still rotate during Defense Breaches or nearby defender pursuit
-ROT_HARK_LOW_HP = 0.20   # Harkonnen low-HP peak-DPS units (H_Demo/H_Trooper/H_Elite): stay in at peak DPS
-ROT_HARK_KINDS = ('H_Demo', 'H_Trooper', 'H_Elite')
 ROT_BREACH_DUR = 90.0    # s: Defense Breaches (MDefenseSabotage) duration (OPS_DUR)
 ROT_HOME_MAX = 350.0     # max distance for a new walk to a safe structure
 
@@ -279,7 +278,7 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     fb.op('Null', dst=uk)
     ae = fb.reg(cx.t('ent.Entity'))
     head, done, pur_h, no_pur = _uid('rtsh'), _uid('rtsd'), _uid('rtph'), _uid('rtpn')
-    elig_ok, br_ok, hk_hit, hk_done = _uid('rtel'), _uid('rtbk'), _uid('rthk'), _uid('rthd')
+    elig_ok, br_ok = _uid('rtel'), _uid('rtbk')
     a = _army_loop(fb, b, marr, mlen, i, head, done)
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=head)
     _dist2(fb, b, a, wx, wy, dx, dy)
@@ -293,18 +292,7 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     # Skip units without safe regen (Unchained Cerberus, Sleepers, Cannon Fodder, temp summons) and units under
     # active Combat Drugs (regen disabled, +30% damage burst window).
     fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', a), offset=head)
-    _has_trait(fb, b, cx, a, 'TCombatDrugs_Armies', head)
-    fb.op('Mov', dst=u_life, src=r_life)
-    fb.op('Mov', dst=u_crit, src=r_crit)
-    fb.op('Mov', dst=uk, src=b.cast(fb.get(a, 'kind'), 'String'))
-    fb.op('JNull', reg=uk, offset=hk_done)
-    for hkid in ROT_HARK_KINDS:
-        fb.op('JEq', a=b.call('String.__compare', uk, fb.dyn(fb.string(hkid))), b=b.const('i32', 0), offset=hk_hit)
-    fb.op('JAlways', offset=hk_done)
-    fb.label(hk_hit)
-    fb.op('Mov', dst=u_life, src=r_hk)
-    fb.op('Mov', dst=u_crit, src=r_hk)
-    fb.label(hk_done)
+    rotation_limits(fb, b, cx, a, uk, r_life, r_crit, r_hk, u_life, u_crit, head)
     fb.op('Mov', dst=life, src=b.call('ent.Entity.get_lifeRatio', a))
     fb.op('JSGte', a=life, b=u_life, offset=head)
     fb.op('JFalse', cond=breach, offset=br_ok)

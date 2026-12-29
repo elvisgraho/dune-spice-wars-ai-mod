@@ -412,9 +412,9 @@ proposing an action; it cannot grant permission to move another mission's army.
   `WORM_CUT_B`. Worm rides require `_ride_reach` flood and never spend thumpers on neutral Pillage.
 - **Economy, Solari carry, buildings and doctrine (`econ.py`, `build.py`, `solcarry.py`,
   `reserve.py`, `mainrank.py`, `authbuild.py`, `need.py`, `siegespend.py`, `uhq.py`, `uhqgate.py`,
-  `oppress.py`, `orni.py`, `efc.py`).** Fill affordable CP, disband temporary units first, maintain
+  `factions/harkonnen/oppress.py`, `orni.py`, `efc.py`).** Fill affordable CP, disband temporary units first, maintain
   scouting (`orni.py`), preserve [Doctrine](strategy/DOCTRINE.md) / [gear](strategy/ARMORY-OPS.md).
-  - *Harkonnen Oppression (`oppress.py`)* assumes home troops can clear rebels in two days.
+  - *Harkonnen Oppression (`factions/harkonnen/oppress.py`)* assumes home troops can clear rebels in two days.
     During a live base campaign's muster, attack or regroup, exclude Spice villages from
     manual casts and score the remaining candidates normally. Offices of Order cast
     automatically. At 12 or more free CP, even an engine-approved cast needs 75 Manpower
@@ -650,8 +650,8 @@ untouched):
 
 1. **`defend` (100):** Command Post unlock (`Main_Command`) while `own_base_siege` holds.
 2. **`campaign` (`RR_P_CAMPAIGN`):** Siege Incentives at level 2 due `vkdy / 1.5` before finish.
-3. **`grow` (45):** first unresearched in `GROW_ORDER` (Local Dialect Studies, Lay of the Land,
-   Outpost Logistics, Atreides Embrace Culture) from game start. At five structures,
+3. **`grow` (45):** [faction plans](../tools/rules/factions/research.py) offer the first eligible
+   foundation and one distinct opportunity from the current snapshot. At five structures,
    Harkonnen offers Martial Economy before Symbols of Authority and Arrakis Butchers
    in its faction opportunity slot. Assassination requests retain precedence there.
    The independent Workshop request can still win for a special region.

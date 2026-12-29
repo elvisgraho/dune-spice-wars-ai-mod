@@ -5,6 +5,7 @@ from rules.bscore import stage_fb
 from rules.build import _write_names, redirect_all
 from rules.econ_util import _call_nulls, _nan_f, _sub_map
 from rules.authbuild import auth_kinds
+from rules.factions.harkonnen.economy import OFFICE, score_office
 from rules.doctrine_util import get_frig_fc_reserve_helper
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
@@ -45,11 +46,10 @@ DC_MIN_T = 900      # s: game time after which low-Intel DataCenter bonus activa
 DC_INTEL_MIN = 18   # net Intel/day below which DataCenter gets DC_BONUS (after DC_MIN_T & Solari >= FC_LOW_SOL)
 DC_BONUS = 35       # score bonus for DataCenter while t >= DC_MIN_T & net Intel < DC_INTEL_MIN & Solari >= FC_LOW_SOL
 FACTION_BUILD = ('Main_Bazaar', 'Main_Temple', 'Main_CouncilChamber', 'Main_InterrogationCenter',
-                 'Main_BlackMarketBranch', 'OppressionHeadquarter', 'MaintenanceCenter',
+                 'Main_BlackMarketBranch', OFFICE, 'MaintenanceCenter',
                  'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks', 'Main_ChoamBranch',
                  'Main_IntelAgency', 'Main_Monument', 'InvestmentOffice', 'SpiceSilos')
 FACTION_W, SILO_W, MAINT_W = 15, 25, 28  # boosts: generic faction, SpiceSilos (own/adj Spice), MaintenanceCenter (cluster)
-OO_MIN_MP_NET, OO_MIN_WAT_NET, OO_FIRST_W = 6.0, 4.0, 50.0  # Office of Order net floors & 1st-copy boost
 MAIN_CHOAM_BOOST = 65                    # extra Main_ChoamBranch boost in econ-score (beats fillers once GridexPlane unlocks)
 MB_CORE_KINDS = ('Main_Command', 'Main_FusionPlant', 'Main_AdministrativeHall', 'Main_HarvesterWorks', 'SpacingGuildBranch')
 MB_LOW_FILLERS = ('Main_Fortifications', 'Main_RecruitCenter', 'Main_MasonGuild',
@@ -794,28 +794,8 @@ def build_econ_score(cx, helpers, new_ids):
     fb.label('fac')
     fb.op('JNull', reg=up, offset='end')
     fb.op('JFalse', cond=_can_add(fb, b, cx, up, ks), offset='end')  # full (a demolition) or not possible: vanilla's
-    # Office of Order (6 MP/d, 10 Sol/d, 2 Wat/d upkeep): require mp_net >= 6 & wat_net >= 4;
-    # +OO_FIRST_W (50) for 1st copy; else +2*FACTION_W on Spice/special villages, +FACTION_W elsewhere when net Solari > 0.
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('OppressionHeadquarter'))), b=b.const('i32', 0),
-          offset='fbmb')
-    fb.op('JNull', reg=wz, offset='end')
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', DEN_RES_MP)), b=b.const('f64', OO_MIN_MP_NET), offset='end')
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_WATER)), b=b.const('f64', OO_MIN_WAT_NET), offset='end')
-    fb.op('JNotEq', a=_call_nulls(fb, cx, 'ent.Faction.getUpgradeFactionCount', [1, ks]), b=b.const('i32', 0), offset='of2')
-    fb.op('Add', dst=res, a=res, b=b.const('f64', OO_FIRST_W))
-    fb.op('JAlways', offset='flog')
-    fb.label('of2')
-    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', wz), offset='ofbig')
-    oaw = fb.get(wz, 'inf', 'props', 'aiWeight')
-    fb.op('JNull', reg=oaw, offset='ofsol')
-    oawf = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=oawf, src=oaw)
-    fb.op('JSGte', a=oawf, b=b.const('f64', 20), offset='ofbig')
-    fb.label('ofsol')
-    fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)), b=b.const('f64', 0), offset='end')
-    fb.op('JAlways', offset='fadd')
-    fb.label('ofbig')
-    fb.op('Add', dst=res, a=res, b=b.const('f64', FACTION_W))
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(OFFICE))), b=b.const('i32', 0), offset='fbmb')
+    score_office(fb, b, cx, 1, wz, ks, res, FACTION_W, skip='end', add='fadd', log='flog')
     fb.label('fbmb')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_BlackMarketBranch'))), b=b.const('i32', 0), offset='fsp')
     hn, hi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))

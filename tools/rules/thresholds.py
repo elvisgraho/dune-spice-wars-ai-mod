@@ -722,12 +722,6 @@ BEHIND_E = 0.25    # raid: a village is behind another faction's main base M (se
                    # M is nearer B than it and d(B,M) + d(M,v) <= d(B,v) x (1 + this): never raided
 RAID_GROW_N = 3    # raid: while we own fewer villages, no neutral village within our Annex reach + RAID_GROW_ZONES (user:
 RAID_GROW_ZONES = 1  # expansion room first; Harkonnen pillaged its 4 neighbours twice and sat at 1 village)
-FEAR_ATB = _attr_index('Outpost_PreviouslyOwned_AnnexCost_MRatio')  # attribute only the Harkonnen development Instill Fear carries (data): its owner may
-                   # pillage its own neutral Annex pick (rules/raidfear.py, C2): no Pillaged +100%, -10% Annex Authority per stack
-FEAR_TRAIT = 'InstillFear'  # the village trait each pillage stacks (stackingLimit 9, no duration)
-FEAR_STACKS = 9    # its stacking limit (data)
-FEAR_MIN_D = 24    # days: a pillage locks the village 22 days (Devastated 20 + the 2-day pillage; no Annex meanwhile), so it only
-                   # helps while the missing Authority at our production takes longer than this; shorter: wait and annex
 PILL_ATB = _attr_index('AnnexationCost_PillagePenalty_MRatio')  # attribute only Smugglers' Illicit Methods carries (data AegisoftheUnderworld): its owner pays no Pillaged +100%
 PILL_LOOT = 1000   # Solari a neutral Pillage looted (killplan 20261218-100309 `econ` sol across the end of Smugglers' Pillages: +987 Ara-Al'sud g818, +968 Qadwaz g2809, +1494 Ara-Al'sud g3015; GENERAL lists 500 at the neutral's start, the rest is its production)
 PILL_DAYS = 90    # days the Pillaged +100% Annex cost lasts (data trait `Pillaged`, 2700 s / DAY): an Annex paid after it costs the base again, so only Authority reachable within this window is taxed

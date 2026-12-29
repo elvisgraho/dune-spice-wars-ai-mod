@@ -19,6 +19,7 @@ from rules import bkstate as bks
 from rules.bkstate import plan_did
 from rules.armyclaims import _bk_target, EMERG_UNTIL
 from rules.hegfinish import VH_SPECIAL
+from rules.factions.harkonnen.raidfear import FEAR_ATB
 from rules.hegvalue import RES_HEGEMONY, VH_VILLAGE, _heg_val
 from rules.pressready import _camp_live, _launch_ready, _owned_raidsup
 from rules.uhq import _days_left
