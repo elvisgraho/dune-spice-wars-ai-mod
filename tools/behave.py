@@ -241,6 +241,8 @@ def _install(cx, helpers, new_ids):
     eta = build_eta(cx)  # rules/travel.py: travel time walking or via our airfields
     new_ids.add(eta)
     helpers['eta'] = eta
+    helpers['eta_public'] = build_eta(cx, public=True)
+    new_ids.add(helpers['eta_public'])
     dthreat = build_threat(cx, pw, prey=True, rival_local=True)  # the forecast's their side at an owned village (rules/forecast.py)
     helpers['dthreat'] = dthreat
     new_ids.add(dthreat)

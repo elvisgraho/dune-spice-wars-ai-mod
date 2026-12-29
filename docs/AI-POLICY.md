@@ -224,6 +224,11 @@ proposing an action; it cannot grant permission to move another mission's army.
   Stopped armies can receive a new order. A single-army Patrol succeeds only if the returned order
   still contains the army. Only a successful rally dispatch to the same destination widens its
   arrival radius.
+- **Shuttle feasibility.** Arrival time and siege supply use the same two distinct, live
+  airfields and the same 20 Solari fare. Public Hegemony estimates assume the rival can pay.
+  An unfunded rally checks the ground route before claiming a unit for a shuttle-length trip.
+  Walk directly only within `SH_WALK_MAX_D`, with adequate supply and a safe route that avoids
+  the threatened structure. Otherwise leave the unit available for other orders.
 - **Failed shuttles** to forward villages trigger a separate ground-route supply check with no
   credit for the flight. Stranded armies and staging groups check deep desert drain and reserve
   before substituting a direct walk for a rejected lift.
@@ -426,6 +431,11 @@ proposing an action; it cannot grant permission to move another mission's army.
     `sol-recruit` exempt during `own_base_siege`). Lasting upkeeps ignore positive stock and
     subtract `reserve.held`; recruits debit upkeep immediately (`sol-buy`). Refinery upkeep nets
     against expected harvester Spice-to-Solari income; Command Post is exempt.
+    Keep one paid combat unit for recovery. Keep two if a detected assassination is active
+    or removing the full candidate roster would still leave daily income at zero or below.
+    A rejected disband leaves the survivor count unchanged. Prefer cutting an idle elite
+    before a committed defender. Siege specialist protections still take priority. These
+    limits apply to Solari cuts only and create no new recruitment exception.
   - *Resource reservation and need (`reserve.py`, `need.py`, `econ.py`):* highest-valued pick
     payable within `RESERVE_DAYS` (20 d) at `reach_net` reserves whole cost (`rvs`/`rvc`/`rvq`)
     against lower builds, CHOAM stakes and trade gives, resetting `bstk` while saving. Ignores

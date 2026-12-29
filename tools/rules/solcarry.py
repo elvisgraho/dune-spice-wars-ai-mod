@@ -53,7 +53,8 @@ LASTING upkeep (a unit, a building) reads carry with the stock above 0 left out 
   Knowledge for a minute), so it cuts only a fall both means show (one that lasted NEED_DAYS), while every spend still reads the lower. This refines ce9ada4, which took the
   lower for the cut too (140258: slow mean +17..+41 while the net fell to -20, debts to -179); that debt is the price, a unit is not refunded.
   Armies with CP and Solari upkeep are disbanded, least power per Solari of upkeep first (`aimod_pw` / upkeep), until their upkeep
-  covers -(structural net + stock / NEED_DAYS) (both per day: `Unit.doGetUpkeepDetail` sums the data's upkeep). A committed army
+  covers -(structural net + stock / NEED_DAYS) (both per day: `Unit.doGetUpkeepDetail` sums the data's upkeep).
+  Retain a last responder, or two if even cutting all paid troops cannot balance income. A committed army
   (march member, live claim >= P_RAZE, an order from REGROUP on: Regroup / Engage / Action / Retreat) goes last; while
   `own_base_siege` holds (the forecast leg) it is no candidate at all, nor is an army within
   SIEGE_NEAR_R of the base, and `sol-recruit` refuses nothing: the fight that decides the match comes first, the armies far from
@@ -75,13 +76,14 @@ MAX_DISBAND_PER_TICK = 2  # at most 2 combat units disbanded per sol-balance tic
 LOW_CP_MAX = 3            # CP <= 3 non-specialist infantry (e.g. C_Trooper, C_Soldier) are shed first
 SPEC_CP_MIN = 5           # CP >= 5 units (Elites, C_Special, C_Drone, ...) are protected as high-tier specialists
 KEEP_MID = 1000000        # sol-balance key added to mid-tier (3 < CP < 5) non-specialists: shed after CP <= 3
-KEEP_LAST = 10000000      # sol-balance key added to a committed army (fighting / defense / REGROUP+): shed after idle
-KEEP_SPEC = 100000000     # sol-balance key added to high-tier / elite units: shed only if no non-specialists left
+KEEP_SPEC = 100000000     # protect high-tier / elite units within the same commitment tier
+KEEP_LAST = 2 * KEEP_SPEC  # keep a committed army ahead of even an idle elite, below protected siege specialists
 KEEP_SIEGE = 1000000000   # sol-balance key added to siege specialists (C_Drone*, C_Special): shed last even in crisis
 P1_CRISIS_SOL = -250      # Phase-1 muster: skip sol-balance unless debt < -250 AND persistent net < -15
 P1_CRISIS_NET = -15       # Phase-1 muster: persistent net floor required alongside P1_CRISIS_SOL for crisis disband
 SPEC_CRISIS_SOL = -400    # PLAN_LEVEL >= 2: hard-skip siege specialists (C_Drone*, C_Special) unless stock < -400
 ASN_MIN_ARMIES = 2    # living combat armies kept under a detected assassination (sol-recruit floor & sol-balance stop)
+RECOVERY_MIN_ARMIES = 2  # retain a pair if removing every paid unit still leaves a daily deficit
 ASN_REC_MIN_ARMIES = 3  # min living combat armies required before pausing recruiting to save Solari for CellSearch
 CELL_SEARCH_SOL = 200.0   # Solari cost of CellSearch (data.effective.cdb)
 CELL_SEARCH_BUF = 220.0   # Solari floor (200 + 20 buffer) reserved for CellSearch during a detected assassination
@@ -826,15 +828,35 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     nul = fb.reg(up_t)
     fb.op('Null', dst=nul)
     cands = _new_array(fb, b, cx)
+    # Upper bound on the daily net after cuts, including even protected units.
+    # This stays constant as successful disbands move upkeep into the net.
+    best_net = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=best_net, src=net)
     arr, alen = _my_armies(fb, b, fac, 'orig')
     i = fb.reg(cx.t('i32'))
     a = _army_loop(fb, b, arr, alen, i, 'scan', 'pick')
     fb.op('JSLte', a=b.call('ent.Entity.getUpkeep', a, ki, nul), b=zero, offset='scan')   # fighting units only (harvesters carry no CP)
-    fb.op('JSLte', a=b.call('ent.Entity.getUpkeep', a, ks, nul), b=zero, offset='scan')
+    daily = b.call('ent.Entity.getUpkeep', a, ks, nul)
+    fb.op('JSLte', a=daily, b=zero, offset='scan')
+    fb.op('Add', dst=best_net, a=best_net, b=daily)
     b.call('hl.types.ArrayObj.push', cands, fb.dyn(a))
     fb.op('JAlways', offset='scan')
     fb.label('pick')
-    fb.op('JSLte', a=b.field(cands, 'length'), b=b.const('i32', 0), offset='orig')
+    # A wiped faction cannot reclaim its producers. Keep at least one paid
+    # combatant, and a pair when even the entire roster cannot fix the deficit.
+    # Do not relax the recruit gate. A reserve prevents cuts, never forces buys.
+    keep = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=keep, src=b.const('i32', 1))
+    fb.op('JSGt', a=best_net, b=zero, offset='floor_asn')
+    fb.op('Mov', dst=keep, src=b.const('i32', RECOVERY_MIN_ARMIES))
+    fb.label('floor_asn')
+    fb.op('JFalse', cond=asn, offset='floor_done')
+    fb.op('JSGte', a=keep, b=b.const('i32', ASN_MIN_ARMIES), offset='floor_done')
+    fb.op('Mov', dst=keep, src=b.const('i32', ASN_MIN_ARMIES))
+    fb.label('floor_done')
+    # A refused disband leaves the army alive even after it leaves the pick list.
+    remaining = b.field(cands, 'length')
+    fb.op('JSLte', a=remaining, b=keep, offset='orig')
     spec_kinds = _specialist_units()
     siege_kinds = _siege_specialist_units()
     spm = fb.reg(cx.t('haxe.ds.StringMap'))
@@ -862,9 +884,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     fb.op('JSGte', a=dcnt, b=b.const('i32', MAX_DISBAND_PER_TICK), offset='orig')
     fb.op('JSGte', a=got, b=need, offset='orig')
     fb.op('JSGte', a=net, b=zero, offset='orig')
-    fb.op('JFalse', cond=asn, offset='sel_go')
-    fb.op('JSLte', a=b.field(cands, 'length'), b=b.const('i32', ASN_MIN_ARMIES), offset='orig')
-    fb.label('sel_go')
+    fb.op('JSLte', a=remaining, b=keep, offset='orig')
     fb.op('Null', dst=best)
     fb.op('Mov', dst=bk, src=b.const('f64', 2 * KEEP_SIEGE))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
@@ -1008,6 +1028,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     _log_ev(fb, b, cx, helpers, 'soldis', [('f', fb.get(fac, 'kind')), ('a', best), ('sol', upb), ('net', net), ('stock', stock), ('r', rf)])
     fb.op('JNotEq', a=ri, b=b.const('i32', 1), offset='sel')   # refused: the next candidate
     fb.op('Incr', dst=dcnt)
+    fb.op('Decr', dst=remaining)
     fb.op('Add', dst=got, a=got, b=upb)
     credit_net(fb, b, cx, fac, net, upb)
     fb.op('JAlways', offset='sel')

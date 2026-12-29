@@ -18,9 +18,8 @@ Null on any error (the forecast then counts every army in time, as before)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.annex.supplyblock import get_vsup_1hop
 from rules.armyclaims import _claimed
-from rules.travel import SHUTTLE_MIN
+from rules.travel import SHUTTLE_MIN, SHUTTLE_SOLARI
 
-AIRLIFT_SOLARI = 20     # ability.Shuttle Solari cost (same as bkcamp.shared.SHUTTLE_SOLARI)
 AIRLIFT_WALK_MAX = 250  # safe final walk range from a live owned landing airfield / Main Base to target `s`
 
 
@@ -104,7 +103,7 @@ def build_field(cx, helpers, new_ids=None):
     wf_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfree'), fb.dyn(0))
     wn_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfreen'), fb.dyn(0))
     ws_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wslot'), fb.dyn(1))
-    # Loop-invariant airlift capability for `(fac, s)`: Solari >= AIRLIFT_SOLARI, >= 2 live owned airfields (Main Bases
+    # Loop-invariant airlift capability for `(fac, s)`: Solari >= SHUTTLE_SOLARI, >= 2 live owned airfields (Main Bases
     # included via getAirfields), and nearest live owned landing airfield `af_dst` within AIRLIFT_WALK_MAX of `s`
     afs = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=afs)
@@ -116,7 +115,7 @@ def build_field(cx, helpers, new_ids=None):
     air_ok, afi, afn = (fb.reg(cx.t('i32')) for _ in range(3))
     fb.op('Mov', dst=air_ok, src=b.const('i32', 0))
     fb.op('JSLt', a=b.call('ent.Faction.getResource', 0, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', AIRLIFT_SOLARI), offset='af_done')
+          b=b.const('f64', SHUTTLE_SOLARI), offset='af_done')
     ga_ = cx.fn('ent.Faction.getAirfields')
     gat = [a_.value for a_ in cx.code.types[ga_.type.value].definition.args]
     gnul = fb.reg(gat[1])

@@ -829,7 +829,7 @@ def _scan_captures(fb, b, cx, helpers, x, st, t, skip, vv, pub=False):
             fb.op('Call3', dst=tmin, fun=helpers['eta'], arg0=x, arg1=me, arg2=ve)  # no army: from the main base
             fb.label(have)
         else:
-            fb.op('Call3', dst=tmin, fun=helpers['eta'], arg0=x, arg1=me, arg2=ve)  # public: observable origin (main base)
+            fb.op('Call3', dst=tmin, fun=helpers['eta_public'], arg0=x, arg1=me, arg2=ve)  # main base, no treasury read
         fb.op('SDiv', dst=tmin, a=tmin, b=b.const('f64', DAY))
         fb.op('Mov', dst=q_w[k], src=tmin)
         gate = _uid('vhg')

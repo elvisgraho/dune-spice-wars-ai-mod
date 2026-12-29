@@ -44,7 +44,7 @@ DEF_HOPE_IN x H, the rally commits at once (log act here, M = that force, Mall =
 elsewhere would walk an army that stands together at D away and back (Harkonnen at Qafiel).
 Logs `rally` (D, R, H, M, n moved) once per faction per 10 s. In a trap."""
 from rules.commands import _move_to, _moving_to_point, _order_change, _patrol_to, _safe_pos, _take_army, _world_collide
-from rules.travel import require_walk_budget
+from rules.travel import SHUTTLE_MIN, SHUTTLE_SOLARI, SH_WALK_MAX_D, require_walk_budget
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.armyclaims import _campaign_owned
@@ -785,6 +785,8 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     rat = fb.reg(cx.t('f64'))
     fb.op('Add', dst=rat, a=b.call('ent.Entity.get_radius', rp), b=b.const('f64', RALLY_AT))
     # 3. bring the defenders to it
+    stock = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    on_foot = fb.reg(cx.t('bool'))
     n = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=n, src=zi)
     a = _army_loop(fb, b, my_armies, mlen, j, 'a', 'adone')
@@ -863,7 +865,24 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # the walk must be payable: an army on hostile land (it drains) with less supply than SUP_WALK x the walk to the point
     # + SUP_RESERVE is left alone (its heal / strand trip home is vanilla's and ours; the two that starved above had 93
     # for ~700)
+    # Patrol cannot downgrade a refused shuttle. If we lack the fare, budget a
+    # direct ground move before claiming the army or detaching its current order.
+    fb.op('Bool', dst=on_foot, value=False)
+    fb.op('JSGte', a=stock, b=b.const('f64', SHUTTLE_SOLARI), offset='rnormal')
+    ground_dist = b.call('ent.Entity.getDistTo', a, rp)
+    fb.op('JSLt', a=ground_dist, b=b.const('f64', SHUTTLE_MIN), offset='rnormal')
+    fb.op('JSGt', a=ground_dist, b=b.const('f64', SH_WALK_MAX_D), offset='a')
+    _crosses(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), rgx, rgy, dpx, dpy, CROSS_R, 'a')
+    dest = b.as_a(rp, 'ent.Structure', 'a')
+    risk, sticky = fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=sticky, value=False)
+    fb.op('Call4', dst=risk, fun=helpers['unsafe'], arg0=dest, arg1=a, arg2=sticky, arg3=fac)
+    fb.op('JSGte', a=risk, b=b.const('i32', 2), offset='a')
+    fb.op('Bool', dst=on_foot, value=True)
+    fb.op('JAlways', offset='rground')
+    fb.label('rnormal')
     fb.op('JFalse', cond=b.call('ent.Army.isInHostileZone', a), offset='rpay')
+    fb.label('rground')
     require_walk_budget(fb, b, cx, helpers, a, rp, 'a')
     fb.label('rpay')
     # task claim (rules/tasks.py): every pass while it walks to the point, P_RALLY (its Patrol order alone reads P_IDLE);
@@ -885,6 +904,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JNull', reg=rao, offset='nord')
     _take_army(fb, b, cx, rao, a)  # its order goes on without it (a Resupply / Defense / Patrol of several armies)
     fb.label('nord')
+    fb.op('JTrue', cond=on_foot, offset='rm_mv')
     # per-army slot test (common._slot_test): Step 2 tested R from the defenders' centroid (gx, gy), which can lie on a
     # side of R (e.g. Fremen's LocalSietch) with a free move slot while this army's approach side has none: vanilla's
     # fillMoveSteps cancels Patrol(R) synchronously in Waiting (InvalidMoveSlots), leaving the army frozen while rally

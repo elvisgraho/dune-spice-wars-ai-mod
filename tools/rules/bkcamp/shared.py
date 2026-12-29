@@ -7,7 +7,7 @@ from rules import bkstate as bks
 from rules.commands import _approaching_attack, _do_on, _move_to, _moving_to_point, _take_army  # noqa: F401  re-exported via star import (vstrike.py)
 from rules.tasks import _release_owner
 from rules.micro import STICK_MAX, STICK_R, _check_cached_target, flee_owned
-from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN
+from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN, SHUTTLE_SOLARI
 from rules.worm import _worm_cohort_rock, _worm_starving
 from rules.bkcamp.logcheck import emit_fh_log
 from rules.bkcamp.orphan import _emit_orphan_occ, _sweep_orphan_occ  # noqa: F401  re-exported via star import
@@ -105,7 +105,6 @@ BC_SKIP_T = 20       # s: one `skip` row per army and reason at most this often
 BC_PRIO = 4          # the assault's order priority (vanilla's Raze)
 BC_TAKE_LIFE = 0.9   # Resupply >= BC_TAKE_LIFE & supply >= BC_TAKE_SUP can be taken for base strike
 BC_TAKE_SUP = 0.70   # min supply share before taking a Resupply army (prevents starving mid-refill)
-SHUTTLE_SOLARI = 20  # ability.Shuttle Solari cost (skip below 20 to avoid vanilla MissingResources Walk downgrade)
 BC_FH_MAX_T = 45.0   # hard cap (s after go time `gt`) on Phase-2 foothold hold
 BC_FH_STG_D = 250.0  # skip Phase-2 foothold hold when staging is already within safe walk dist of `be`
 BC_DEEP_LOG_D = 250.0  # Phase-2 deep-sand march beyond this off-land dist requires foothold, Airfield shuttle, or held MSupplyDrop

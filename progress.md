@@ -271,7 +271,7 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
     decision at g5137. Track Workshop timing and whether the Office of Order becomes affordable.
   - Check `sparb.flr`, `taxpre`, `spstep`, `taxat` and `snap.soln` across factions for the cost and
     reliability of the late reserve. See [AI policy](docs/AI-POLICY.md) for the decisions.
-- **Step 69, raider relief and pursuit. Live impact unverified.** In #100 at g5360 Harkonnen sent
+- **Step 69 (`590bc85`), raider relief and pursuit. Live impact unverified.** In #100 at g5360 Harkonnen sent
   three armies (163,533 power) to clear four rebels at Arariyah. They aborted `weak` at g5361.
   Threat rose from 132,010 to 564,075 with zero turret cover. The increase nearly matches
   an Atreides hero (432,060) visible at a separate dismantling about 320 units away. The log
@@ -287,7 +287,20 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - Code review found that zero enemy cover skipped the deep desert check in running chases.
     Check `hunt` desert withdrawals and supply losses on open sand, including close fights
     where a strong group should finish the target.
-- **Build checks.** Both default boots passed `bcheck` with 0 issues (`745` appended functions, `590,326` ops each). All `249` modules passed `check_rule_size`. The test policy, `namecheck` and all `66` targeted tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`, `test_livecheck`, `test_combatreview`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+- **Step 70, preserving defenders during insolvency. Live impact unverified.** In #100 Harkonnen
+  had seven successful `soldis` at g5734–5924. After two cuts at g5797, the g5820 snapshot
+  showed one army. Base pressure (`sgnear`) repeatedly opened emergency recruitment. At g5908 and
+  g5924 the AI cut two more H_Demo units worth 2 Solari/day each against persistent daily
+  deficits of 38 and 39. See [AI policy](docs/AI-POLICY.md) for the new recovery reserve.
+  Check whether it preserves enough strength to reclaim a producer and how long debt persists.
+  - At g5904 the AI dispatched two armies to rally at Tuowahad. At g5905 a hero and a
+    demolition unit lost Patrol orders after shuttle refusals for missing Solari. Refusals
+    recurred at g5911 and g5917. The log does not link every refusal to a rally order.
+  - Arrival estimates used to accept a single airfield at both ends and ignore the fare.
+    They now share the siege supply route check. Public estimates omit the treasury check.
+    Compare `shdrop`, actual arrivals, late contest rejections and `rally` dispatches during
+    debt. The fare check is per trip and does not reserve funds for simultaneous departures.
+- **Build checks.** Both default boots passed `bcheck` with 0 issues (`746` appended functions, `590,502` ops each). All `249` modules passed `check_rule_size`. The test policy, `namecheck` and all `81` targeted tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`, `test_livecheck`, `test_combatreview`, `test_ownership_report`, `test_scope_diagnostics`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

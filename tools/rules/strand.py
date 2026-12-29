@@ -20,11 +20,10 @@ from rules.armyclaims import _campaign_owned, _pick_filter
 from rules.bkcamp.vleg import P0_STAGE_MAP, P0_STAGE_TTL
 from rules.vgate import gate_site
 from rules.commands import _move_to, _moving_to_point, _patrol_to, _take_army
-from rules.travel import require_walk_budget
+from rules.travel import SH_WALK_MAX_D, require_walk_budget
 from rules.shipbrain import ship_micro_block
 
 PATROL_MAX_D = 450    # checkPatrols: drop units farther than this from the patrol target
-SH_WALK_MAX_D = 450   # Shuttle hard refusal: max safe foot-fallback distance
 SH_STEP_MAX_D = 350   # AirfieldRange hold: max distance to step into a live owned airfield
 SH_STEP_T = 2         # s: throttle for AirfieldRange step-in Move
 SH_AF_RETRY_T = 28    # s: bounded retry window for AirfieldRange hold
