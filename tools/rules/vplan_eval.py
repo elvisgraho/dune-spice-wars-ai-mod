@@ -115,13 +115,13 @@ def emit_press_reach_gate(fb, b, cx, helpers, st, fac, ld, be, rl, clo, liv, rcr
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), fac, u + 'rs', dst=ob)
     fb.op('JSGt', a=ob, b=b.const('f64', 0), offset=u + 'clr')
     fb.label(u + 'rs')
+    # Re-reading the last zero post during disruption must not restart the retry clock or let home defense bounce back to intervene:2.
+    fb.op('JEq', a=b.call('haxe.ds.ObjectMap.get', unrb, fb.dyn(fac)), b=fb.dyn(be), offset=u + 'deny')
     hdef = fb.reg(cx.t('bool'))
     fb.op('Call1', dst=hdef, fun=bks.build_home_defending(cx), arg0=fac)
     fb.op('JTrue', cond=hdef, offset=u + 'rok')
     _age(fb, b, cx, _global_map(fb, b, cx, bks.REACH_ZERO_S), fac, t, u + 'rok', dst=ob)
     fb.op('JSLt', a=ob, b=b.const('f64', vp_unr_t), offset=u + 'rok')
-    # Re-reading the last zero post during disruption must not restart the retry clock.
-    fb.op('JEq', a=b.call('haxe.ds.ObjectMap.get', unrb, fb.dyn(fac)), b=fb.dyn(be), offset=u + 'deny')
     fb.op('JAlways', offset=u + 'stamp')
     fb.label(u + 'unk')
     fb.op('JSLte', a=lr, b=_ratio(fb, b, vp_dmg), offset=u + 'clr')
