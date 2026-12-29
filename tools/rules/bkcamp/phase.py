@@ -8,6 +8,7 @@ from rules.bkcamp.gohelper import (BAIT_HOLD_DA, BAIT_HOLD_T, BC_FINISH_HP, emit
                                      emit_kitfit_viab, emit_late_wipe_guard, emit_phase_da, emit_phase_viab_bars,
                                      emit_spent_stall)
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B, _emit_gobasis, _emit_gomc_row
+from rules.bkcamp.logcheck import emit_prelaunch_log_block
 from rules.bkill import LATE_HEG, LATE_KEEP
 from rules.focus import struct_amp_units
 
@@ -936,6 +937,8 @@ def _emit_phase(c):
     emit_late_wipe_guard(fb, cx, helpers, late, kit, dda, q, dd, be, t, sol_b, new_ids=c.new_ids)
     fb.op('JTrue', cond=sol_b, offset='p_none')
     emit_bait_hold(fb, cx, helpers, fac, ld, be, t, q, dd, dg, kit, urg, late, anv, sol_b, new_ids=c.new_ids)
+    fb.op('JTrue', cond=sol_b, offset='p_none')
+    emit_prelaunch_log_block(fb, cx, helpers, fac, st, be, stg, t, urg, sol_b, new_ids=c.new_ids)
     fb.op('JTrue', cond=sol_b, offset='p_none')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_DMG_LIFE)), offset='kg_ok')
     tov = b.call('haxe.ds.ObjectMap.get', m_kto, be_d0)

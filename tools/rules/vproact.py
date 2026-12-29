@@ -24,13 +24,13 @@ from rules.pairs import _reasons
 from rules.supply import build_nodrain_dist
 
 PROACTIVE_START = 10      # living combat armies (non-militia, non-harvester) to launch a proactive 1-by-1 base kill
-PROACTIVE_MIN_CP = 55.0   # minimum CP cap (`getCachedResProd(fac, RES_CP)`) to launch a fresh proactive base kill
-PROACTIVE_MIN_PW = 550000.0  # minimum living combat power to launch a fresh proactive base kill
+PROACTIVE_MIN_CP = 60.0   # minimum CP cap (`getCachedResProd(fac, RES_CP)`) to launch a fresh proactive base kill
+PROACTIVE_MIN_PW = 600000.0  # minimum living combat power to launch a fresh proactive base kill
 PROACTIVE_MAX_ENEMY_K = 0.90  # skip fresh undamaged candidate whose fog-visible `fpow` > this x own combat power
 PROACTIVE_KEEP = 5        # ... to keep an already-active proactive base kill on an undamaged target across battle losses
 PROACTIVE_KEEP_DMG = 1    # ... lowered floor when the incumbent target base is visibly damaged (<= PROACTIVE_DMG_HOLD_HP)
 PROACTIVE_DMG_HOLD_HP = 0.85  # incumbent base life ratio at or below which post-wave casualties regroup instead of dropping lvl=2
-PROACTIVE_MIN_STRUCTS = 7 # minimum owned structures to launch a fresh proactive base kill (null-safe if absent)
+PROACTIVE_MIN_STRUCTS = 9 # minimum owned structures to launch a fresh proactive base kill (null-safe if absent)
 PROACTIVE_STALL_HP = 0.95 # sticky proactive target still above this life ratio can trigger the gfar stall breaker
 PROACTIVE_STALL_T = 300   # s on an undamaged sticky proactive target with fresh P > 0 and Pm <= 0 before stall-skip
 PROACT_ARMY_W = 0.75      # share of actual combat army mean distance vs nearest active own base distance (0.25)

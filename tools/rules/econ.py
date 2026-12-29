@@ -1,7 +1,7 @@
 """Economy buildout (`econ-score`, `bres`/`bstall`, `rdem`, `demo-gate`, `goal-smooth`). Fails safe on error."""
 from rules.common import (
-    B, FB, PASSIVE_HEG_PRICE, RES_FUEL, RES_INTEL, RES_PLASCRETE, RES_SOLARI, STAND_BONUS, TRANSIENT, TRES_T,
-    _global_map, _log_ev, _ratio, _state, _throttle, _uid, game_rows,
+    B, FB, PASSIVE_HEG_PRICE, RES_FUEL, RES_INTEL, RES_PLASCRETE, RES_SOLARI, RES_WATER, STAND_BONUS, TRANSIENT,
+    TRES_T, _global_map, _log_ev, _ratio, _state, _throttle, _uid, game_rows,
 )
 from rules.vgate import gate_site
 from rules.bscore import stage_fb
@@ -45,9 +45,16 @@ FC_NEED = 30        # net FuelCell below which a dfuel faction gets FC_BONUS on 
 FC_BONUS = 25       # mild FuelCellFactory bonus while dfuel & FC_LOW <= net FuelCell < FC_NEED
 FC_UPK_MIN = 15     # min free FuelCell before dfuel builds 10-FC-upkeep village buildings (10 upkeep + 5 drone reserve)
 FC_BLD_UPK = 10     # FuelCell upkeep of fc_upkeep_kinds() buildings (MilitaryFactory, ExperimentalAlloyFurnace, ResearchStation)
-DC_MIN_T = 900      # s: game time after which low-Intel DataCenter bonus activates
-DC_INTEL_MIN = 18   # net Intel/day below which DataCenter gets DC_BONUS (after DC_MIN_T & Solari >= FC_LOW_SOL)
-DC_BONUS = 35       # score bonus for DataCenter while t >= DC_MIN_T & net Intel < DC_INTEL_MIN & Solari >= FC_LOW_SOL
+DC_MIN_T = 900      # s: game time after which standard low-Intel DataCenter bonus activates
+DC_INTEL_MIN = 18   # net Intel/day below which DataCenter gets DC_BONUS (after DC_MIN_T)
+DC_BONUS = 35       # standard DataCenter bonus while t >= DC_MIN_T & net Intel < DC_INTEL_MIN
+DC_FLOOR_STRUCTS = 5   # min owned structures for urgent early/mid DataCenter floor
+DC_FLOOR_NET = 10      # net Intel/day below which urgent DataCenter floor activates
+DC_FLOOR_LOW_STK = 150 # Intel stock below which net Intel < DC_FLOOR_LOW_NET also triggers urgent floor
+DC_FLOOR_LOW_NET = 15  # net Intel/day threshold paired with DC_FLOOR_LOW_STK
+DC_FLOOR_BONUS = 75    # urgent DataCenter bonus so factions never flatline at 0 Intel income mid-game
+DC_SOL_NET_MIN = 15    # min net Solari/day (else require Solari stock >= FC_LOW_SOL & net >= 0) for DC bonus
+DC_WAT_NET_MIN = 6     # min net Water/day for DataCenter bonus (respects econ_guard.WAT_CRIT)
 FACTION_BUILD = ('Main_Bazaar', 'Main_Temple', 'Main_CouncilChamber', 'Main_InterrogationCenter',
                  'Main_BlackMarketBranch', OFFICE, 'MaintenanceCenter',
                  'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks', 'Main_ChoamBranch',
@@ -763,13 +770,30 @@ def build_econ_score(cx, helpers, new_ids):
             fb.op('Add', dst=res, a=res, b=b.const('f64', WX_BONUS))
         if bid == 'FuelCellFactory':  # dfuel or SGB verified above: early/gross FC & free FC boost (rules/quirks.py)
             emit_fcf_bonus(fb, b, cx, 1, res, t, FC_LOW, FC_LOW_BONUS, FC_NEED, FC_BONUS)
-        if bid == 'DataCenter':  # boost after early game when Intel prod < DC_INTEL_MIN & Solari healthy
+        if bid == 'DataCenter':  # early/mid Intel floor (DC_FLOOR_BONUS) + standard low-Intel boost (DC_BONUS)
             du_ = _uid('dcf')
-            fb.op('JSLt', a=t, b=b.const('f64', DC_MIN_T), offset=du_)
-            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_INTEL)),
-                  b=b.const('f64', DC_INTEL_MIN), offset=du_)
+            fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_WATER)),
+                  b=b.const('f64', DC_WAT_NET_MIN), offset=du_)
+            dsoln = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI))
+            fb.op('JSLt', a=dsoln, b=b.const('f64', 0), offset=du_)
+            fb.op('JSGte', a=dsoln, b=b.const('f64', DC_SOL_NET_MIN), offset=du_ + 's')
             fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_SOLARI)),
                   b=b.const('f64', FC_LOW_SOL), offset=du_)
+            fb.label(du_ + 's')
+            dinet = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_INTEL))
+            fb.op('JSGte', a=dinet, b=b.const('f64', DC_INTEL_MIN), offset=du_)
+            dsts = b.cast(fb.get(1, 'structures', 'array'), 'hl.types.ArrayObj')
+            fb.op('JNull', reg=dsts, offset=du_ + 'm')
+            fb.op('JSLt', a=b.field(dsts, 'length'), b=b.const('i32', DC_FLOOR_STRUCTS), offset=du_ + 'm')
+            fb.op('JSLt', a=dinet, b=b.const('f64', DC_FLOOR_NET), offset=du_ + 'f')
+            fb.op('JSGte', a=dinet, b=b.const('f64', DC_FLOOR_LOW_NET), offset=du_ + 'm')
+            fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_INTEL)),
+                  b=b.const('f64', DC_FLOOR_LOW_STK), offset=du_ + 'm')
+            fb.label(du_ + 'f')
+            fb.op('Add', dst=res, a=res, b=b.const('f64', DC_FLOOR_BONUS))
+            fb.op('JAlways', offset=du_)
+            fb.label(du_ + 'm')
+            fb.op('JSLt', a=t, b=b.const('f64', DC_MIN_T), offset=du_)
             fb.op('Add', dst=res, a=res, b=b.const('f64', DC_BONUS))
             fb.label(du_)
         if bid == 'PlascreteFactory':  # early ramp & saturation veto / excess penalty (rules/quirks.py)

@@ -250,19 +250,18 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
         fb.op('Mov', dst=z, src=b.call('ent.Entity.get_zone', ve))
         fb.op('JNull', reg=z, offset=skip)
 
-    # 1. the locked task
-    # reserved for the base kill (user 2026-10-24: factor the drop into the campaign); after every value the cast needs is loaded
-    # (`sdz`, the ability id: placed before them, the jump left `sdz` null, the campaign trigger threw in its trap
-    # and a drop went out unlogged, match 00:4x): while our campaign on the
-    # leader's base is mustering or going (rules/bkill.py `bcp` 1 / 2, live in `bcseen`), the drop serves only the
-    # campaign trigger below: no lock / trip / emergency / free use (the 22:09 match spent Harkonnen's 4 and Fremen's 2
-    # drops on trips during the muster; at go time only Smugglers held one)
+    # 1. the locked task — while our lvl>=2 campaign on the leader's base is phase 1/2 and live, reserve the drop
+    # for the campaign trigger below (no lock / trip / foot / emerg / free use).
     rsv, lk_only = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rsv, value=False)
     fb.op('Bool', dst=lk_only, value=False)
     sr_z = fb.reg(cx.t('ent.Zone'))
-    cb_pref_z = fb.reg(cx.t('ent.Zone'))
+    cb_pref_z, cbbz = fb.reg(cx.t('ent.Zone')), fb.reg(cx.t('ent.Zone'))
     fb.op('Null', dst=cb_pref_z)
+    fb.op('Null', dst=cbbz)
+    cpi = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cpi, src=zi)
+    ccrit_lo = _ratio(fb, b, BC_SD_CRIT_LOW)
     sr_n, sr_l = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     sr_pw = fb.reg(cx.t('f64'))
     rbl = _bk_target(fb, b, cx, fac, 'rsv_d')
@@ -472,19 +471,12 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
 
     # 3. emergency: the strongest stranded army that stays in its zone
     fb.label('emerg')
-    # base-kill campaign (rules/bkill.py; user 2026-10-24: the base attack uses ops its members prepare):
-    # - In Phase 2 (go, live): BC_SD_N+ of our non-mech armies within BC_SD_BASE_R of the base (outside our land) get
-    #   our drop on the base's zone once supply drains (<= BC_SD_STRIKE_LOW or mean <= BC_SD_STRIKE_MEAN under STRIKE;
-    #   <= BC_SD_PRE_LOW in-zone before STRIKE).
-    # - In Phases 1, 2, AND 3 (including retreating / deep-sand marches after a Phase 2->1 dip while `rsv` holds the
-    #   drop): army-relative fallback (`cb_fb`) scans campaign armies and any off-land non-mech armies within BC_SD_R
-    #   (260u) of `cbe`, dropping on their actual zone once a cluster of >= BC_SD_N hits <= 35% (Phase 1/3) or <= 40% /
-    #   mean <= 45% (Phase 2).
+    # Base-kill campaign (rules/bkill.py): Phase 2 drops on base zone (<= 35% / 45% mean under STRIKE, <= 40% in-zone
+    # pre-STRIKE); Phases 1-3 army-relative fallback (`cb_fb`) rescues clusters within BC_SD_R (260u) of `cbe`.
     cbl = _bk_target(fb, b, cx, fac, 'emerg2')
     cbe = bks.camp_base(fb, b, cx, fac, cbl, 'emerg2')
     cpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cbe))
     fb.op('JNull', reg=cpv, offset='emerg2')
-    cpi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=cpi, src=cpv)
     fb.op('JSLt', a=cpi, b=b.const('i32', 1), offset='emerg2')
     fb.op('JSGt', a=cpi, b=b.const('i32', 3), offset='emerg2')
@@ -503,7 +495,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
         fb.op('Mov', dst=r_, src=zero)
     cbz = fb.reg(cx.t('ent.Zone'))
     fb.op('Null', dst=cbz)
-    cbbz = b.call('ent.Entity.get_zone', cbe)
+    fb.op('Mov', dst=cbbz, src=b.call('ent.Entity.get_zone', cbe))
     m_sent = _global_map(fb, b, cx, bks.SENT)
     cgov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), fb.dyn(cbe))
     chas_go, csk, clow, csklow, ccrit, cb_dr_low = (fb.reg(cx.t('bool')) for _ in range(6))
@@ -544,7 +536,6 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     csk_lo = _ratio(fb, b, BC_SD_STRIKE_LOW)
     csk_mean = _ratio(fb, b, BC_SD_STRIKE_MEAN)
     cbase_pref = _ratio(fb, b, BC_SD_BASE_PREF)
-    ccrit_lo = _ratio(fb, b, BC_SD_CRIT_LOW)
     coff_mean = _ratio(fb, b, BC_SD_OFFBASE_MEAN)
     cdeep_lo = _ratio(fb, b, BC_SD_DEEP_LOW)
     cshare = _ratio(fb, b, BC_SD_STRIKE_SHARE)
@@ -762,6 +753,16 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JFalse', cond=zdeep, offset='cbf_o')  # Phase 1 / 3: require genuine deep-sand starvation (<= 35%)
     fb.op('JAlways', offset='cbf_lo')
     fb.label('cbf_p2')
+    # Base-kill zone discipline: when PLAN_LEVEL >= 2, PHASE == 2, nd < 2, and oz != cbbz,
+    # save our only drop for the target Main Base zone unless oz has immediate critical starvation (<= 20%).
+    fb.op('JFalse', cond=rsv, offset='cbf_p2n')
+    fb.op('JSGte', a=nd, b=b.const('i32', 2), offset='cbf_p2n')
+    fb.op('JNull', reg=cbbz, offset='cbf_p2n')
+    fb.op('JEq', a=oz, b=cbbz, offset='cbf_p2n')
+    fb.op('JFalse', cond=zcrit, offset='cbf_o')
+    fb.op('JSGte', a=zcrit_n, b=b.const('i32', 2), offset='cbf_lo')
+    _share_ok(zn, zpw, 'cbf_lo', 'cbf_o')
+    fb.label('cbf_p2n')
     fb.op('JSGte', a=zdeep_n, b=b.const('i32', BC_SD_N), offset='cbf_lo')  # >= 3 units <= 35% & short for walk home
     fb.op('JTrue', cond=zhero, offset='cbf_lo')  # Hero <= 35% & short on sand/hostile zone in >= 3-unit cluster
     fb.op('JTrue', cond=csk, offset='cbf_p2s')
@@ -839,10 +840,7 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     _log_ev(fb, b, cx, helpers, 'sdrop', [('f', fb.get(fac, 'kind')), ('act', 'fail'), ('why', 'basekill'),
                                           ('z', czid2), ('zs', czs2)])
     fb.label('emerg2')
-    # Universal multi-unit cluster starvation rescue (all phases, lvl=1 disrupt / vstrike / footholds / locked orders):
-    # trigger on any off-land cluster with >= BC_SD_N (3) own units (or >= SD_HERO_MIN_N (2) units with the Hero itself
-    # low) actively losing supply (`isLosingSupply`) & short for walk home (`not supok`) in a hostile or sand zone at
-    # <= BC_SD_DEEP_LOW (35%) supply, plus critical neutral-rock fallback (<= 20% while draining & short).
+    # Universal multi-unit cluster starvation rescue (<= 35% draining & short in hostile/sand, or <= 20% neutral rock).
     smy, smlen = _my_armies(fb, b, fac, 'sr_done')
     _find_starve_zone(fb, b, cx, fac, smy, smlen, sdz, t, pw, land, supok, can_cast_zone,
                       BC_SD_DEEP_LOW, SD_CLUST_CRIT, BC_SD_N, sr_z, sr_n, sr_l, sr_pw, 'sr_done',
@@ -850,6 +848,25 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JNull', reg=cb_pref_z, offset='sr_z_ok')
     fb.op('Mov', dst=sr_z, src=cb_pref_z)
     fb.label('sr_z_ok')
+    # Base-kill zone discipline: when PLAN_LEVEL >= 2, PHASE == 2, nd < 2, and sr_z != cbbz, require an actively
+    # draining non-mech unit in sr_z at <= BC_SD_CRIT_LOW (20%) so transit zones do not steal the base-kill drop.
+    fb.op('JFalse', cond=rsv, offset='sr_go')
+    fb.op('JNotEq', a=cpi, b=b.const('i32', 2), offset='sr_go')
+    fb.op('JSGte', a=nd, b=b.const('i32', 2), offset='sr_go')
+    fb.op('JNull', reg=cbbz, offset='sr_go')
+    fb.op('JEq', a=sr_z, b=cbbz, offset='sr_go')
+    sr_k = fb.reg(cx.t('i32'))
+    sr_a = _army_loop(fb, b, smy, smlen, sr_k, 'srcr', 'sr_done')
+    fb.op('JNotNull', reg=b.field(sr_a, 'harvestComponent'), offset='srcr')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', sr_a), offset='srcr')
+    fb.op('JFalse', cond=b.call('ent.Army.isLosingSupply', sr_a), offset='srcr')
+    fb.op('Mov', dst=ae, src=sr_a)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', ae), b=sr_z, offset='srcr')
+    sr_ms = b.call('ent.Army.get_maxSupply', sr_a)
+    fb.op('JSLte', a=sr_ms, b=zero, offset='srcr')
+    fb.op('SDiv', dst=q, a=b.call('ent.Army.get_supply', sr_a), b=sr_ms)
+    fb.op('JSGt', a=q, b=ccrit_lo, offset='srcr')
+    fb.label('sr_go')
     fb.op('Mov', dst=z, src=sr_z)
     cast_drop('sr_fail')
     b.call('haxe.ds.ObjectMap.remove', lk, fb.dyn(fac))
