@@ -282,10 +282,20 @@ proposing an action; it cannot grant permission to move another mission's army.
   `lt` counts late arrivals and `cm` counts timely armies rejected on combat strength.
   A contest must have a visible attacker within `LOCAL` before it replaces another candidate
   or redirects a chase. A `nogroup` rejection leaves the previous choice available.
+  For raider relief, identify the village's rebellion, a raider occupying the village or a
+  raid targeting it. Keep the chosen raid together. A neutral chase starts with the army that
+  passed target selection. Other raids can contribute danger without becoming chase targets.
+  When fighting raiders, count visible enemy faction armies outside `LOCAL` only if their
+  current path ends inside that radius and they can reach it within `HORIZON`. Keep local
+  enemies and fog estimates. Test the selected relief force against both the village and
+  the target group's core, using terrain at each. Use the same threat rules during the fight.
   For moving targets, compare the available mobile force with the launch requirement,
   including known reinforcements, before replacing the current choice. Friendly turret
   cover counts for village contests. After groups split, only remaining members determine
   target visibility, hostility, home territory, contact distance and desert exposure.
+  If the chase target or any selected hunter is in deep desert, require a hunter within
+  `CONTACT` of the core and the `KILL` advantage. Recheck during pursuit even without enemy
+  guns. A desert withdrawal leaves the area available once the target returns to safe ground.
   While an occupation has positive progress and is uncontested,
   `gather.py` leaves contest members within `LOCAL` of the village to `hunt/running.py`.
   An accepted ring move clears the old gather hold. Withdrawal walks keep priority.

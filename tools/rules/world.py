@@ -121,7 +121,8 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     stats=True: aimod_threat_stats(fac, p, r, skip, res, zone), same armies minus those owned by `skip`, each also
     pushed into res as unitSimulatedCombatStats(army, zone) (for vanilla power reports).
     (reach=R, aimod_react, was deleted 2026-10-24: sizing reads the battle forecast's their side, common._fc_theirs.)
-    prey=True: aimod_hthreat(fac, p, r, pf, dn), the hunt measure around prey faction pf (null: plain threat): pf's
+    prey=True: aimod_hthreat(fac, p, r, pf, dn), the hunt measure around prey faction pf. Against raiders (pf null)
+    a visible enemy faction outside r must have a path into the fight. Against a faction, count pf's
     armies as above; a third party at war with pf is skipped (it fights the prey too); one allied / at peace with pf
     counts within max(r, dn + ALLY_WIN), dn = our nearest army's distance (it arrives before we finish the kill).
     The same faction and range rules apply to sightings, allowing for movement since last seen.
@@ -260,6 +261,14 @@ def build_threat(cx, pw, horizon_s=HORIZON, stats=False, prey=False, discount=Tr
     fb.op('Sub', dst=eta, a=d, b=2)
     fb.op('SDiv', dst=eta, a=eta, b=spd)
     fb.op('JSGt', a=eta, b=horizon, offset='loop')
+    if prey and not rival_local:
+        # A nearby army moving around another objective can briefly head our way.
+        # Require a route into the fight before it can deter relief against a raid.
+        fb.op('JNotNull', reg=3, offset='ordinary_move')
+        fb.op('JNull', reg=xo, offset='ordinary_move')
+        _approaching(fb, b, cx, x, 1, d, 'loop', r=2, require_path=True)
+        fb.op('JAlways', offset='count')
+        fb.label('ordinary_move')
     _approaching(fb, b, cx, x, 1, d, 'loop', r=2 if arrive else None)
     fb.label('count')
     if not discount:

@@ -256,7 +256,7 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - `research/catalog.py` & `research/producers.py`: Added `K_HARK_MARTIAL` (`MartialEconomy` -> `OppressionHeadquarter` + `+1` Militia slot) as a Harkonnen mid-game Slot-1 opportunity (`structs >= 5`, `prio=46.5`).
   - `econ.py` & `oppress.py`: Gated `OppressionHeadquarter` boost on `mp_net >= 10` & `wat_net >= 8`, and scaled `opscore` `OPP_NET` by `1.5x` during Solari slumps (`sol_net < 50`, `mp >= 60`, `free_cp < 12`).
   - **Match #100 (`hark-afv`, `20271dd`, random seed, `20261229-143017-b51ed424-df2173924d.log`):** Loss — Fremen Hegemony at `g=5,927` (`HEALTH OK`, 0 invalid rows). Step 67 verified PASS across combat & oppression: **`rotate.py`** skipped all no-regen/temp units and `ROT_HARK_LOW_HP = 0.20` got `9/10` rotated units to `safe` alive (`5` returned at `83–99%` HP); **`MCombatDrugs`** fired **2× on `Tabr`** (`why=basekill` `g=5,132, 5,222`) paired with `MDefenseSabotage` + `2× MGearSabotage`, driving `Tabr` `100% -> 67%` (`-33%` in Wave 2); **`oppress`** Solari-slump boost lifted `soln` `-29 -> +154`. Follow-ups: `MartialEconomy` started late (`g=5,532`, behind `AraakisButchers`/`LocalHubs`), and `spp` dropped to `0` at `g=5,220` through `g=5,910` (causing a 6-Spice tax miss at `g=5,251` and 7 late `soldis` disbands).
-- **Step 68, Harkonnen economy during base assaults. Live impact unverified.** In #100 the Tabr attack
+- **Step 68 (`fb423c0`), Harkonnen economy during base assaults. Live impact unverified.** In #100 the Tabr attack
   launched at g5075. Harkonnen cast Oppression at Ars-tah and Arariyah at g5092 and g5094.
   Those villages held both Refineries. Rebels occupied Arariyah at g5161 and Ars-tah at g5191,
   four seconds after a further cast there. Both were still occupied at g5923–5924. Earlier
@@ -271,7 +271,23 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
     decision at g5137. Track Workshop timing and whether the Office of Order becomes affordable.
   - Check `sparb.flr`, `taxpre`, `spstep`, `taxat` and `snap.soln` across factions for the cost and
     reliability of the late reserve. See [AI policy](docs/AI-POLICY.md) for the decisions.
-- **Build checks.** Both default boots passed `bcheck` with 0 issues (`745` appended functions, `590,201` ops each). All `249` modules passed `check_rule_size`. The test policy, `namecheck` and all `44` targeted tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`, `test_livecheck`, `test_research_steer`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
+- **Step 69, raider relief and pursuit. Live impact unverified.** In #100 at g5360 Harkonnen sent
+  three armies (163,533 power) to clear four rebels at Arariyah. They aborted `weak` at g5361.
+  Threat rose from 132,010 to 564,075 with zero turret cover. The increase nearly matches
+  an Atreides hero (432,060) visible at a separate dismantling about 320 units away. The log
+  lacks its path endpoint at the abort, so the cause of that spike remains uncertain. By
+  g5390 threat was 132,122 and all three potential responders were claimed.
+  - Distant faction units moving slightly closer could deter a relief force even when their
+    path ended outside the fight. Apply the arrival check in [AI policy](docs/AI-POLICY.md)
+    throughout raider hunts. The launch check also includes foreign raiders near the core.
+  - Target selection previously grouped unrelated raids by their shared null owner. Bind a
+    relief target to the village and group only members of that raid. Preserve the selected
+    target of a neutral chase. Check `hunt` rows with `act = nogroup`, group sizes, early `weak` aborts and
+    time to clear occupied Refineries. Watch for genuine reinforcements with unknown paths.
+  - Code review found that zero enemy cover skipped the deep desert check in running chases.
+    Check `hunt` desert withdrawals and supply losses on open sand, including close fights
+    where a strong group should finish the target.
+- **Build checks.** Both default boots passed `bcheck` with 0 issues (`745` appended functions, `590,326` ops each). All `249` modules passed `check_rule_size`. The test policy, `namecheck` and all `66` targeted tests (`test_log_schema`, `test_emitted_sections_run`, `test_downcast`, `test_livecheck`, `test_combatreview`) passed. Pinned game build `26892463`. Launch through Steam and close the game before `testbed` or `install`.
 - **Latest verified live (all 4 wincons enabled):**
   - **Match #65 (`corrino-dom`, `6666431` / Step 29):** Loss — Atreides Economy win `g=6,799`. Drove Step 30 (`ab92b69`).
   - **Match #66 (`corrino-fev`, Step 30):** Loss — Fremen Economy win `g=7,320` after Corrino solo-killed Ecaz `Foliage` (`g=4,040`) and assassinated Vernius (`g=6,146`). Drove Step 31a/31b (`f53ca5c`, `a73354f`).

@@ -18,7 +18,7 @@ def _emit_running(
     _trip_supok, abort, b, besieger, big, close, cnt, conmap, contact, contest_r, core, cover_at, cx,
     defend, dfs, drift_r, ent_r, enter, eta_fn, fac, fb, first, found, free, gap, givemap, h, hat,
     hax, hay, helpers, home, home_exit, hunt_r, i, idx, j, k, kill, land, lastmap, leash, local,
-    losing, m, need, neutral, nn, no_ent, no_orders, objmap, ok, one, orders, ourdd, p,
+    losing, m, need, nn, no_ent, no_orders, objmap, ok, one, orders, ourdd, p,
     pd_map, pf, pp, pp_map, prog, pt_map, pw, q, rdf, rpf, rtf, sd, sdx, short, sieged, state,
     one_f, t, tc, terrain, tf, threat_at, tm, tv, ve, villages, vis, vlen, void,
     war, zero, zi,
@@ -236,10 +236,6 @@ def _emit_running(
     fb.label('seen')
     fb.op('Mov', dst=pf, src=b.call('ent.Entity.get_owner', core))  # the group is one faction (start pass)
     threat_at(h, ent_r, need)
-    fb.op('JSLte', a=nn, b=zi, offset='noneu')  # neutral prey: raiders busy elsewhere fight back too
-    fb.op('Call3', dst=q, fun=neutral, arg0=fac, arg1=ent_r, arg2=local)
-    fb.op('Add', dst=h, a=h, b=q)
-    fb.label('noneu')
     # turret cover at the group: enemy turrets / main base guns add to the threat, ours to our power
     cover_at(tc, ent_r, no_ent, False)
     cover_at(tm, ent_r, no_ent, True)
@@ -379,10 +375,6 @@ def _emit_running(
     fb.op('JSGte', a=dv, b=big, offset='obj')
     hv, rv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     threat_at(hv, ve, dv)
-    fb.op('JNotNull', reg=pf, offset='objcover')
-    fb.op('Call3', dst=q, fun=neutral, arg0=fac, arg1=ve, arg2=local)
-    fb.op('Add', dst=hv, a=hv, b=q)
-    fb.label('objcover')
     cover_at(q, ve, ve, False)  # same measure as the contest start: + enemy cover, + our cover on our side
     fb.op('Add', dst=hv, a=hv, b=q)
     # ... and its size floor: armies alone >= DEF_HOPE_IN x max(threat, the forecast's their side) / terrain
@@ -407,7 +399,7 @@ def _emit_running(
     fb.op('SDiv', dst=hv, a=hv, b=tv)
     fb.op('JSLt', a=mv, b=hv, offset='obj')
     # Keep chasing when the replacement ArmyFight would have no legal target.
-    fb.op('JNull', reg=find_target(fb, b, cx, state, fac, pf, ve), offset='obj')
+    fb.op('JNull', reg=find_target(fb, b, cx, state, fac, pf, ve, village=v), offset='obj')
     fb.op('Mov', dst=found, src=ve)
     fb.op('JAlways', offset='obj')
     fb.label('objdone')
@@ -479,24 +471,22 @@ def _emit_running(
     fb.op('Mul', dst=q, a=h, b=kill)
     fb.op('SDiv', dst=q, a=q, b=tf)
     fb.op('JSLt', a=m, b=q, offset='ab_defend')
-    # turret: a chase under enemy turret cover (a main base, a village's turrets) only while we are on the prey
-    # and crush it (h includes the cover: we take a few shots and leave)
+    # Enemy guns and deep desert each require contact and a decisive advantage.
+    # Open ground without a battery can still drain the hunters' supply.
     fb.label('tur')
-    fb.op('JSLte', a=tc, b=zero, offset='go')
-    fb.op('JSGt', a=need, b=contact, offset='ab_turret')
-    fb.op('Mul', dst=q, a=h, b=kill)
-    fb.op('SDiv', dst=q, a=q, b=tf)
-    fb.op('JSLt', a=m, b=q, offset='ab_turret')
-    # desert: the prey runs into the deep desert (supply drain x several): only while we are on it and crush it
-    fb.op('JTrue', cond=ourdd, offset='dd')
+    fb.op('JSGt', a=tc, b=zero, offset='risky_chase')
+    fb.op('JTrue', cond=ourdd, offset='risky_chase')
     fz = b.call('ent.Entity.get_zone', first)
     fb.op('JNull', reg=fz, offset='go')
     fb.op('JFalse', cond=b.call('ent.Zone.isDeepDesert', fz), offset='go')
-    fb.label('dd')
-    fb.op('JSGt', a=need, b=contact, offset='ab_desert')
+    fb.label('risky_chase')
+    fb.op('JSGt', a=need, b=contact, offset='unsafe_chase')
     fb.op('Mul', dst=q, a=h, b=kill)
     fb.op('SDiv', dst=q, a=q, b=tf)
-    fb.op('JSLt', a=m, b=q, offset='ab_desert')
+    fb.op('JSGte', a=m, b=q, offset='go')
+    fb.label('unsafe_chase')
+    fb.op('JSGt', a=tc, b=zero, offset='ab_turret')
+    fb.op('JAlways', offset='ab_desert')
     # go: vanilla Regroup waits until every army reached the regroup point, so the hunters next to the prey stood
     # still for the stragglers while single armies drifted into contact alone. Once the armies already within
     # LOCAL of the core (+ our cover) pass the entry test there (ENTER x threat / terrain), the order moves on to

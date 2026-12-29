@@ -8,16 +8,28 @@ from rules.travel import SHUTTLE_MIN
 HUNT_FC_T = 30  # s: a running hunt is judged on what can join its fight within this (forecast window)
 
 
-def target_member(fb, b, cx, state, fac, rival, anchor, army, skip):
-    """Return distance for a visible, local member of the target faction (or a neutral raider)."""
+def target_member(fb, b, cx, state, fac, rival, anchor, army, skip, *, village=None, primary=None):
+    """Return distance for a visible local enemy in the chosen faction or raid."""
     local = _uid('hlocal')
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', army, fac), offset=skip)
     owner = b.call('ent.Entity.get_owner', army)
     fb.op('JNotEq', a=owner, b=rival, offset=skip)
-    fb.op('JNotNull', reg=owner, offset=local + 'owned')
-    fb.op('JNull', reg=b.field(army, 'raid'), offset=skip)
-    fb.op('JAlways', offset=local)
-    fb.label(local + 'owned')
+    if primary is not None or village is not None:
+        fb.op('JNotNull', reg=owner, offset=local + 'owned')
+        raid = b.field(army, 'raid')
+        fb.op('JNull', reg=raid, offset=skip)
+        if primary is not None:
+            # Owner null is shared by every revolt and raid on the map.
+            fb.op('JNotEq', a=raid, b=b.field(primary, 'raid'), offset=skip)
+        else:
+            # A contest needs a participant in this siege, including before occupation begins.
+            fb.op('JEq', a=raid, b=b.field(village, 'rebellingRaid'), offset=local)
+            fb.op('JEq', a=b.field(army, 'occupiedStructure'), b=village, offset=local)
+            fb.op('JNotEq', a=b.field(raid, 'target'), b=anchor, offset=skip)
+        fb.op('JAlways', offset=local)
+        fb.label(local + 'owned')
+    else:
+        fb.op('JNull', reg=owner, offset=skip)
     fb.op('JEq', a=owner, b=fac, offset=skip)
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, owner), offset=skip)
     fb.label(local)
@@ -26,7 +38,7 @@ def target_member(fb, b, cx, state, fac, rival, anchor, army, skip):
     return distance
 
 
-def find_target(fb, b, cx, state, fac, rival, anchor, pw=None):
+def find_target(fb, b, cx, state, fac, rival, anchor, pw=None, *, village=None):
     """Engage walks to the first group member. Prefer the closest armed target.
 
     A running chase only needs proof that a replacement target exists (pw omitted).
@@ -38,7 +50,7 @@ def find_target(fb, b, cx, state, fac, rival, anchor, pw=None):
     if pw is not None:
         nearest = b.const('f64', 1 << 30)
     army = _army_loop(fb, b, armies, b.field(armies, 'length'), fb.reg(cx.t('i32')), loop, loop + 'done')
-    distance = target_member(fb, b, cx, state, fac, rival, anchor, army, loop)
+    distance = target_member(fb, b, cx, state, fac, rival, anchor, army, loop, village=village)
     if pw is not None:
         power = fb.reg(cx.t('f64'))
         fb.op('Call1', dst=power, fun=pw, arg0=army)
