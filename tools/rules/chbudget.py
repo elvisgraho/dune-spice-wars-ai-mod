@@ -17,6 +17,11 @@ CH_ARMY_SURPLUS = 2000  # extra Solari cushion above the war reserve, uncovered 
 CH_ARMY_CHEAP_PX = 100  # max share price `px` exempt from `why=army` (don't skip cheap early shares; CH_STAKE_FLOOR still guards Solari)
 CH_ARMY_MP_LOW = 40     # Manpower stock below which infantry recruitment is MP-bottlenecked
 CH_ARMY_MP_FREE = 900   # min (free - wr) Solari (when net > 0) to bypass `why=army` while MP-bottlenecked (mp < CH_ARMY_MP_LOW)
+CH_ASN_SELL_SOL = 300.0   # Solari threshold below which an assassinated faction sells an emergency CHOAM lot
+CH_ASN_SELL_TGT = 350.0   # target Solari after emergency counter-assassination share sale (CellSearch 200 + cushion)
+CH_ASN_SELL_MIN = 5       # minimum emergency sale lot (clamped to held shares)
+CH_ASN_SELL_MAX = 20      # maximum emergency sale lot
+CH_ASN_SELL_PX_MIN = 10.0 # floor on sell price divisor
 
 
 def check_army_budget(fb, b, cx, x, mode, net, surplus, refill_held, price, lot_cost, why, note):
@@ -342,3 +347,55 @@ def purchase_lot(fb, b, cx, mode, pool, quote, max_rsh, strict_cap, want, win, d
     fb.op('Mov', dst=qty, src=want)
     fb.label(u + 'done')
     return qty
+
+
+def emit_assassin_sell(fb, b, cx, st, fac, mkt, sol, done_lbl):
+    """Emergency CHOAM share sale when `fac` has a detected incoming assassination and `sol < CH_ASN_SELL_SOL`.
+
+    Sells `min(sh, clamp(ceil((350 - sol) / max(10, sell_px)), 5, 20))` shares via `checkSellShares` + `sellShares`
+    so `CellSearch` (200 Solari) is never starved while holding CHOAM equity; jumps to `done_lbl` on a settled sale.
+    """
+    from rules.opsbrain.slots import _assassination
+    from rules.pairs import _reasons
+    u = _uid('chasl')
+    skip = u + 'sk'
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    zero, zi = b.const('f64', 0), b.const('i32', 0)
+    fb.op('JSGte', a=sol, b=b.const('f64', CH_ASN_SELL_SOL), offset=skip)
+    _assassination(fb, b, fac, skip)
+    fb.op('JTrue', cond=b.call('logic.state.State.hasGameEnded', st), offset=skip)
+    sh = b.call('logic.state.ChoamMarket.getFactionShares', mkt, fac)
+    fb.op('JSLte', a=sh, b=zi, offset=skip)
+    px = b.call('logic.state.ChoamMarket.getShareSellPrice', mkt, fac)
+    fb.op('JSLte', a=px, b=zero, offset=skip)  # also guards Portfolio Scrutiny (sell price == 0)
+    denom, raw, qf = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=denom, src=px)
+    fb.op('JSGte', a=denom, b=b.const('f64', CH_ASN_SELL_PX_MIN), offset=u + 'px')
+    fb.op('Mov', dst=denom, src=b.const('f64', CH_ASN_SELL_PX_MIN))
+    fb.label(u + 'px')
+    fb.op('Sub', dst=raw, a=b.const('f64', CH_ASN_SELL_TGT), b=sol)
+    fb.op('SDiv', dst=raw, a=raw, b=denom)
+    qi = fb.reg(i32)
+    fb.op('ToInt', dst=qi, src=raw)
+    fb.op('ToSFloat', dst=qf, src=qi)
+    fb.op('JSLte', a=raw, b=qf, offset=u + 'cl')
+    fb.op('Incr', dst=qi)
+    fb.label(u + 'cl')
+    fb.op('JSGte', a=qi, b=b.const('i32', CH_ASN_SELL_MIN), offset=u + 'lo')
+    fb.op('Mov', dst=qi, src=b.const('i32', CH_ASN_SELL_MIN))
+    fb.label(u + 'lo')
+    fb.op('JSLte', a=qi, b=b.const('i32', CH_ASN_SELL_MAX), offset=u + 'hi')
+    fb.op('Mov', dst=qi, src=b.const('i32', CH_ASN_SELL_MAX))
+    fb.label(u + 'hi')
+    fb.op('JSLte', a=qi, b=sh, offset=u + 'sh')
+    fb.op('Mov', dst=qi, src=sh)
+    fb.label(u + 'sh')
+    ok_idx = b.const('i32', _reasons(cx).index('Success'))
+    chk = 'logic.state.ChoamMarket.checkSellShares'
+    code = fb.reg(i32)
+    fb.op('EnumIndex', dst=code, value=b.call(chk, mkt, qi, fac, null_arg(fb, cx, chk, 3)))
+    fb.op('JNotEq', a=code, b=ok_idx, offset=skip)
+    sell = 'logic.state.ChoamMarket.sellShares'
+    fb.op('EnumIndex', dst=code, value=b.call(sell, mkt, qi, fac, null_arg(fb, cx, sell, 3)))
+    fb.op('JEq', a=code, b=ok_idx, offset=done_lbl)
+    fb.label(skip)

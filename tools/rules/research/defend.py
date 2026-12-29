@@ -8,7 +8,8 @@ without touching any building demolition or unit recall policy:
      - Urgent priority `RR_P_CAMPAIGN_URG` (55.0), tight deadline `now + 12 * DAY`, `val_d = 120.0`.
   2. Detected enemy assassination against `fac` (`opsbrain/slots._assassination`, null-safe):
      - Slot 0: `K_COUNTER_M` (`CounterMeasures` / Corrino `EmperorEyes` / etc.) at priority 53.0,
-       deadline `now + 20 * DAY`, `val_d = 90.0` (falls through to Priority 3 if already owned).
+       no hard deadline (`dl = 0.0`, so 2-tech chains are never rejected as `W_LATE`), `val_d = 90.0`
+       (falls through to Priority 3 if already owned).
   3. Late-game front-runner / large-target defense (`structs >= 8` AND (`V_RESP` in
      `{'lead', 'accelerate'}` OR ((`Hegemony >= 18000` OR open-market `CHOAM >= 0.30`) AND
      (`under_pressure` OR at war with >= 2 living rivals)))):
@@ -53,7 +54,7 @@ DEF_PRIO_WAR_MIL = 42.0
 DEF_PRIO_WAR_BORDER = 39.5
 
 DEF_SIEGE_DL_DAYS = 12.0
-DEF_ASSASSIN_DL_DAYS = 20.0
+DEF_ASSASSIN_DL_DAYS = 0.0
 DEF_WAR_MIN_STRUCTS = 8
 DEF_BORDER_MIN_STRUCTS = 8
 DEF_BORDER_MIN_SOL_NET = 35.0
@@ -293,12 +294,11 @@ def build_research_defend(cx, helpers, new_ids):
     # ---- Priority 2: Detected enemy assassination targeting `fac`
     fb.label('p2_ass')
     _assassination(fb, b, 0, 'p3_war')
-    fb.op('Add', dst=dl_r, a=3, b=s.f(DEF_ASSASSIN_DL_DAYS * DAY))
     for name in factions():
         nf = _uid('daf')
         _is_fac(fb, b, cx, 0, name, nf)
         _avail_key(fb, b, 1, s, name, K_COUNTER_M, 'p3_war')
-        _set_slot(fb, cx, s.s0, s, lit(K_COUNTER_M), lit(DEF_PRIO_ASSASSIN), dl_r, lit(0.0), lit(DEF_ASSASSIN_VAL), lit(EV_DEF_ASSASSIN))
+        _set_slot(fb, cx, s.s0, s, lit(K_COUNTER_M), lit(DEF_PRIO_ASSASSIN), lit(0.0), lit(0.0), lit(DEF_ASSASSIN_VAL), lit(EV_DEF_ASSASSIN))
         fb.op('JAlways', offset='commit_def')
         fb.label(nf)
 

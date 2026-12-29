@@ -46,8 +46,8 @@ faction -> String. Absent while the market is closed or the faction has no main 
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.chbudget import (CH_STAKE_FLOOR, available_cash, block_cost, check_army_budget, emergency_block_cash,
-                            majority_window, protect_war_cash, public_sol_net, purchase_lot, require_economy,
-                            rival_closing, update_immediate_block)
+                            emit_assassin_sell, majority_window, protect_war_cash, public_sol_net, purchase_lot,
+                            require_economy, rival_closing, update_immediate_block)
 from rules.opsbrain.asnrace import ASN_START_INTEL, ASN_START_SOLARI, mission_present
 from rules.opsbrain.designate import KIT_DUE_T
 from rules.solcarry import solari_carry
@@ -123,6 +123,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JNull', reg=b.field(x, 'aiController'), offset=nb)  # a human buys by hand
     fb.op('JFalse', cond=b.field(x, 'isAI'), offset=nb)
     vanilla_gate(fb, b, x, nb)
+    emit_assassin_sell(fb, b, cx, st, x, market, sol, nb)
     po = fb.reg(f64)
     fb.op('ToSFloat', dst=po, src=b.field(market, 'openShares'))
     closing = rival_closing(fb, b, cx, st, x, d)
