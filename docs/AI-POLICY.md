@@ -399,6 +399,11 @@ proposing an action; it cannot grant permission to move another mission's army.
   `reserve.py`, `mainrank.py`, `authbuild.py`, `need.py`, `siegespend.py`, `uhq.py`, `uhqgate.py`,
   `oppress.py`, `orni.py`, `efc.py`).** Fill affordable CP, disband temporary units first, maintain
   scouting (`orni.py`), preserve [Doctrine](strategy/DOCTRINE.md) / [gear](strategy/ARMORY-OPS.md).
+  - *Harkonnen Oppression (`oppress.py`)* assumes home troops can clear rebels in two days.
+    During a live base campaign's muster, attack or regroup, exclude Spice villages from
+    manual casts and score the remaining candidates normally. Offices of Order cast
+    automatically. At 12 or more free CP, even an engine-approved cast needs 75 Manpower
+    in stock before paying for it.
   - *Base siege spending (`bkstate.own_base_siege`, `siegespend.py`, `econ.py`, `choam.py`):* active
     when main base fights below full life or threat within `SIEGE_NEAR_R` (250 + 20 s) fails base
     defense forecast. Suspends `stake` CHOAM buys and non-Military / non-Plascrete-Factory builds
@@ -626,7 +631,10 @@ untouched):
 1. **`defend` (100):** Command Post unlock (`Main_Command`) while `own_base_siege` holds.
 2. **`campaign` (`RR_P_CAMPAIGN`):** Siege Incentives at level 2 due `vkdy / 1.5` before finish.
 3. **`grow` (45):** first unresearched in `GROW_ORDER` (Local Dialect Studies, Lay of the Land,
-   Outpost Logistics, Atreides Embrace Culture) from game start.
+   Outpost Logistics, Atreides Embrace Culture) from game start. At five structures,
+   Harkonnen offers Martial Economy before Symbols of Authority and Arrakis Butchers
+   in its faction opportunity slot. Assassination requests retain precedence there.
+   The independent Workshop request can still win for a special region.
 4. **`passive` (44):** Crafts Workshop unlock when owning a special village or expecting one within
    `RR_PASSIVE_SOON` (otherwise penalized `-RR_W`); `econ.py` values Workshops via `_passive_worth`.
 5. **`cap` (42 / 35 / 41):** Command Post unlock while free CP < `CP_SHORT` (42), then `HighCommand`
@@ -751,7 +759,10 @@ Covers `trade.py`, `tradegoods.py`, `pactkeep.py`, `questhold.py`, `taxreading.p
   giving the resource furthest above keeps/reserves. Refuses incoming offers deepening the shortfall
   or spending reserved Influence. `build_spice_hold` raises exchange ratio up to `1` when production
   + partner pool + up to `SPX_BUYS` affordable black-market buys cover the tax; otherwise leaves
-  vanilla's sale ratio since a missed tax forfeits all stock.
+  vanilla's sale ratio since a missed tax forfeits all stock. In the last 90 seconds,
+  `spicearb.py` aims to bank the tax plus 20 Spice from the next ten seconds of harvest
+  or the time remaining, whichever is shorter. This extra reserve applies only below
+  the stock ceiling with at least 600 Solari. It never increases the trade request.
 - **Quest hold and black market (`questhold.py`, `blackmarket.py`).** Wraps both `AIQuests`
   completion paths to defer Spice-costing subquests breaching tax cover. `blackmarket.py` buys
   `SmugglerBlackMarket` Spice (300 Solari -> 150 Spice) only when available markets and carried

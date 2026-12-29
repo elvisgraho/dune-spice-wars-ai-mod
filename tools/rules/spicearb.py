@@ -9,6 +9,7 @@ Engine facts (`data.original.cdb`, `docs/REVERSING.md` "Spice exchange"):
   `st.time - sparb_ts < 5.0` s.
 
 Hard Invariant #1: NEVER set `tradeRatio < tax_min` (preserves `build_spice_hold`'s Guild Tax safety floor).
+In the final TR_LATE seconds, a solvent faction aims to bank two extra trade units before a harvest interruption.
 
 Regime classification:
 - `debuffed = (eff_rate < base_rate - 0.4)` (catches `Res_ControlledMarkets` -1.0 and `Traitor` x0.5).
@@ -37,6 +38,7 @@ from rules import bkstate as bks
 from rules import reserve
 from rules.common import FB, RES_CP, RES_SOLARI, B, _global_map, _log_ev, _throttle
 from rules.solcarry import KIT_SOL_PAD, emit_kit_reserve
+from rules.thresholds import TR_LATE, TR_T, TR_UNIT
 
 ARB_LOG_T = 60            # s: `sparb` log throttle per faction
 ARB_MIN_SPD = 1.0         # raw Spice/day below which arbitrage skips
@@ -226,15 +228,14 @@ def _emit_snx_ema(fb, b, cx, fac, cm, now, raw_spd, eff_rate, zero, one):
     return sol, sol_net, cur_tr, spi_sol_max, raw_snx, sol_net_ex, ts_map, dt
 
 
-def _emit_recall_floor_cap(fb, b, cx, cm, now, sol, raw_snx, spi_sol_max, tfloor, zero, one):
+def _emit_recall_floor_cap(fb, b, cx, rem, sol, raw_snx, spi_sol_max, tfloor, zero, one):
     """Harvester-recall Solari cushion: when `sol < 400`, tax is not imminent (`rem > 3d`), and holding `tfloor`
     would leave `sol_net < -50/d`, cap `tfloor` so enough Spice is sold to hold `sol_net >= -25/d` (clamped >= 0).
     Uses fixed-point `raw_snx` so lowering `tradeRatio` does not oscillate back to `tfloor` on the next tick."""
     f64 = cx.t('f64')
-    rem, snet_flr, rcap = (fb.reg(f64) for _ in range(3))
+    snet_flr, rcap = fb.reg(f64), fb.reg(f64)
     fb.op('JSGte', a=sol, b=b.const('f64', ARB_RECALL_SOL), offset='rc_ok')
     fb.op('JSLte', a=spi_sol_max, b=zero, offset='rc_ok')
-    fb.op('Sub', dst=rem, a=b.call('logic.faction.Contracts.getNextContractDate', cm), b=now)
     fb.op('JSLte', a=rem, b=b.const('f64', ARB_RECALL_REM_D * bks.DAY), offset='rc_ok')
     fb.op('Sub', dst=snet_flr, a=one, b=tfloor)
     fb.op('Mul', dst=snet_flr, a=snet_flr, b=spi_sol_max)
@@ -249,6 +250,34 @@ def _emit_recall_floor_cap(fb, b, cx, cm, now, sol, raw_snx, spi_sol_max, tfloor
     fb.op('JSGte', a=rcap, b=tfloor, offset='rc_ok')
     fb.op('Mov', dst=tfloor, src=rcap)
     fb.label('rc_ok')
+
+
+def _emit_late_reserve(fb, b, cx, rem, cost, stock, pd, sol, ceil, tfloor, zero, one):
+    """Keep enough of the next trade interval's harvest to cover a small late stock drop.
+
+    The caller already ruled out unreachable taxes and idle harvesters. Only the slider
+    uses this margin, so it never prompts a trade or counts against actual tax cover.
+    """
+    fb.op('JSLte', a=rem, b=zero, offset='late_done')
+    fb.op('JSGt', a=rem, b=b.const('f64', TR_LATE), offset='late_done')
+    fb.op('JSLte', a=cost, b=zero, offset='late_done')
+    fb.op('JSLt', a=sol, b=b.const('f64', ARB_SOL_HARD), offset='late_done')
+    fb.op('JSGte', a=stock, b=ceil, offset='late_done')
+    gap, harvest = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Add', dst=gap, a=cost, b=b.const('f64', 2 * TR_UNIT))
+    fb.op('Sub', dst=gap, a=gap, b=stock)
+    fb.op('JSLte', a=gap, b=zero, offset='late_done')
+    fb.op('Mov', dst=harvest, src=b.const('f64', TR_T))
+    fb.op('JSGte', a=rem, b=harvest, offset='late_interval')
+    fb.op('Mov', dst=harvest, src=rem)
+    fb.label('late_interval')
+    fb.op('Mul', dst=harvest, a=pd, b=harvest)
+    fb.op('SDiv', dst=gap, a=gap, b=harvest)
+    fb.op('JSLte', a=gap, b=tfloor, offset='late_done')
+    fb.op('Mov', dst=tfloor, src=one)
+    fb.op('JSGte', a=gap, b=one, offset='late_done')
+    fb.op('Mov', dst=tfloor, src=gap)
+    fb.label('late_done')
 
 
 def _emit_emg_check(fb, b, cx, fac, sol, free_sol, kit_rsv, mode, urgent, zero, one, zi, one_i, apply_lbl):
@@ -433,7 +462,7 @@ def _emit_hoard_cap(fb, b, cx, cost, stock, ceil, sol, debuffed, tfloor, arb_tr,
 
 
 def build_spice_arb(cx, helpers):
-    """Standalone HL helper `aimod_sparb(fac, cm, st, cost, stock, pd, tax_min, tr) -> bool`.
+    """Standalone HL helper `aimod_sparb(fac, cm, st, cost, stock, pd, tax_min, rem) -> bool`.
     Returns True when it owns/handled the Spice ratio (including deadband no-op), False when abstaining (caller falls
     back to vanilla `checkSpiceExchange`). Kept separate so `build_spice_hold` stays small on registers/stack budget."""
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
@@ -482,7 +511,8 @@ def build_spice_arb(cx, helpers):
     now = fb.reg(f64)
     fb.op('Mov', dst=now, src=b.field(2, 'time'))
     sol, sol_net, cur_tr, spi_sol_max, raw_snx, sol_net_ex, ts_map, dt = _emit_snx_ema(fb, b, cx, 0, 1, now, raw_spd, eff_rate, zero, one)
-    _emit_recall_floor_cap(fb, b, cx, 1, now, sol, raw_snx, spi_sol_max, tfloor, zero, one)
+    _emit_recall_floor_cap(fb, b, cx, 7, sol, raw_snx, spi_sol_max, tfloor, zero, one)
+    _emit_late_reserve(fb, b, cx, 7, 3, 4, 5, sol, ceil, tfloor, zero, one)
     sres, hsol, kit_rsv, free_sol = (fb.reg(f64) for _ in range(4))
     fb.op('Mov', dst=sres, src=zero)
     ctl = b.field(0, 'aiController')
@@ -676,7 +706,7 @@ def build_spice_arb(cx, helpers):
     return fb.build()
 
 
-def emit_spice_arb(fb, b, cx, helpers, fac, cm, st, cost, stock, pd, tax_min, tr, done_lbl, new_ids=None):
+def emit_spice_arb(fb, b, cx, helpers, fac, cm, st, cost, stock, pd, tax_min, rem, done_lbl, new_ids=None):
     """Call cached `aimod_sparb` for `fac`; jump to `done_lbl` when it handled the ratio (else fall through)."""
     fid = helpers.get('sparb')
     if fid is None:
@@ -685,6 +715,6 @@ def emit_spice_arb(fb, b, cx, helpers, fac, cm, st, cost, stock, pd, tax_min, tr
         if new_ids is not None:
             new_ids.add(fid)
     ok = fb.reg(cx.t('bool'))
-    fb.op('CallN', dst=ok, fun=fid, args=[fac, cm, st, cost, stock, pd, tax_min, tr])
+    fb.op('CallN', dst=ok, fun=fid, args=[fac, cm, st, cost, stock, pd, tax_min, rem])
     if done_lbl is not None:
         fb.op('JTrue', cond=ok, offset=done_lbl)

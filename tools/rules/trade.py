@@ -1205,7 +1205,6 @@ def build_spice_hold(cx, helpers, new_ids):
     fb.op('JSGt', a=pd, b=b.const('f64', ARB_MIN_SPD / DAY), offset='pd_ok')
     fb.op('JSGt', a=rem, b=b.const('f64', TR_WINDOW), offset='end')  # recall/zero prod outside tax window: preserve tradeRatio
     fb.label('pd_ok')
-    fb.op('Mov', dst=tr, src=b.field(cm, 'tradeRatio'))
     fb.op('Sub', dst=need, a=cost, b=stock)
     fb.op('JSLte', a=need, b=zero, offset='surplus')  # stock covers tax: tax_min = 0 -> smart Spice arbitrage
     fb.op('Mul', dst=buf, a=cost, b=b.field(0, 'storedSpiceMultiplier'))  # vanilla's own target: the tax x its stored-Spice buffer
@@ -1269,7 +1268,7 @@ def build_spice_hold(cx, helpers, new_ids):
     for zr in (want, buf, pool, bm):
         fb.op('Mov', dst=zr, src=zero)
     fb.label('arb')
-    emit_spice_arb(fb, b, cx, helpers, fac, cm, st, cost, stock, pd, want, tr, 'end', new_ids=new_ids)
+    emit_spice_arb(fb, b, cx, helpers, fac, cm, st, cost, stock, pd, want, rem, 'end', new_ids=new_ids)
     # `aimod_sparb` abstained: preserve tradeRatio on idle/recalled harvesters (no vanilla 0%/100% snap); else run vanilla + `want` floor.
     fb.op('JSLte', a=pd, b=b.const('f64', ARB_MIN_SPD / DAY), offset='end')
     fb.op('Call1', dst=void, fun=site.df['fun'].value, arg0=0)

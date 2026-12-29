@@ -1018,8 +1018,12 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
             fb.label(n_fa2)
 
         elif name == 'Harkonnen':
-            # SymbolsOfAuthority ONLY when passive_live holds (special village); else Arrakis Butchers / Martial Economy
-            n_sym, n_bt, n_mt = _uid('rhs'), _uid('rhb'), _uid('rhm')
+            # First eligible pick owns this slot. Surface Martial Economy before lower-priority
+            # options. A live special still posts its independent Workshop request via PASSIVE.
+            n_mt, n_sym, n_bt = _uid('rhm'), _uid('rhs'), _uid('rhb')
+            fb.op('JSLt', a=snap.structs, b=i5, offset=n_mt)
+            _try_opp_slot1(fb, b, cx, res, s, name, K_HARK_MARTIAL, lit(46.5), lit(2.0), lit(42.0), lit(EV_GROW_OPP), n_mt, grow_done)
+            fb.label(n_mt)
             fb.op('JFalse', cond=pass_live, offset=n_sym)
             fb.op('JSLt', a=snap.structs, b=i5, offset=n_sym)
             _try_opp_slot1(fb, b, cx, res, s, name, K_HARK_SYM, lit(44.5), lit(_WORKSHOP_DAYS), lit(46.0), lit(EV_GROW_OPP), n_sym, grow_done)
@@ -1027,9 +1031,6 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
             fb.op('JSLt', a=snap.cp_used, b=s.f(20.0), offset=n_bt)
             _try_opp_slot1(fb, b, cx, res, s, name, K_HARK_BUTCH, lit(43.5), lit(1.0), lit(40.0), lit(EV_GROW_OPP), n_bt, grow_done)
             fb.label(n_bt)
-            fb.op('JSLt', a=snap.structs, b=i5, offset=n_mt)
-            _try_opp_slot1(fb, b, cx, res, s, name, K_HARK_MARTIAL, lit(46.5), lit(2.0), lit(42.0), lit(EV_GROW_OPP), n_mt, grow_done)
-            fb.label(n_mt)
 
         elif name == 'Atreides':
             # Local Community (AtreidesMerchants) when Plascrete is tight; Air Network (UnderstandTheBeauty) at 6+ structs

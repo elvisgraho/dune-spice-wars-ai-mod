@@ -13,11 +13,13 @@ scores <= 0, and pickMapWeight then draws one at random by weight. A cast pays o
 the draw ignores that, so the rule picks the village itself.
 
 - `oppgate`: the compareGoals call in checkOppression -> wrapper: vanilla's answer, or 1 when the stock
-  (getResource Manpower) >= OPP_MP (cost 20 + a reinforcement's worth). Logs `oppgate` (f, van, mp) once per
-  faction per OPP_LOG_T s when ours differs from vanilla's. While the last scoring found no village worth a cast (map
+  (getResource Manpower) >= OPP_MP (cost 20 + a reinforcement's worth). During a rebuild, even a vanilla
+  approval needs OPP_MP_REBUILD. Logs `oppgate` (f, van, mp) on a lift, throttled per faction.
+  While the last scoring found no village worth a cast (map
   `oppnone`) the answer is 0 for OPP_RECHECK_T s: vanilla returns before scoring, so an unchanged set is not rescored.
 - `opscore`: the scoreOppression call -> wrapper: vanilla's map, reduced to the one candidate with the highest net
-  (Office of Order villages excluded: they oppress for free) when that net is above 0, else to nothing (pickMapWeight
+  (skip auto-casting Offices of Order and protect Spice villages during a live muster, attack or regroup)
+  when that net is above 0, else to nothing (pickMapWeight
   then picks no village and the wrapper records `oppnone`). Net = P x OPP_NET + Feyd's bonus - Manpower cost x
   Manpower's price now; the price is 4 x mv, mv = 1 - stock / cap (Faction.getMaxResStock), and Cron Vatia's refund of
   2 per empty slot (getEmptyOutpostSlots) comes off the 20. Logs `opick` (f, s = best candidate, p = its P, pay 1 / 0,
@@ -25,9 +27,14 @@ the draw ignores that, so the rule picks the village itself.
 - `oppress`: the useAbilityOn call -> logs its result (f, r), except NoVillageSelected (vanilla casts with an
   empty pick every cycle: 1811 of 2013 calls in match 2026-10-04 19:36).
 Original answer / call on any error."""
-from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.common import (
+    B, FB, RES_CP, RES_SOLARI, _global_map, _has_trait, _log_ev, _map_val,
+    _ratio, _state, _throttle, _uid, game_rows,
+)
 from rules.vgate import gate_site
 from rules.army import _one_site, MP_RES
+from rules.armyclaims import _bk_target
+from rules.pressready import _camp_live
 
 OPP_MP = 40            # Manpower stock at which Harkonnen oppresses (cost 20 + 20 kept for a reinforcement)
 OPP_MP_REBUILD = 75.0  # higher Manpower floor when free CP >= OPP_REBUILD_CPF (preserve MP for army rebuild)
@@ -146,27 +153,24 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('SafeCast', dst=lf, src=last)
     fb.op('Sub', dst=lf, a=t, b=lf)
     fb.op('JSLt', a=lf, b=b.const('f64', OPP_RECHECK_T), offset=hold)
-    fb.op('JAlways', offset=go)
-    fb.label(hold)
-    fb.op('Mov', dst=r, src=b.const('i32', 0))
-    fb.op('JAlways', offset='end')
     fb.label(go)
     one = b.const('i32', 1)
-    fb.op('JSGte', a=r, b=one, offset='end')
     mp = b.call('ent.Faction.getResource', fac, b.const('i32', MP_RES))
-    mp_req = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=mp_req, src=b.const('f64', OPP_MP))
     cpf = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP))
     opp_ok = _uid('opm')
     fb.op('JSLt', a=cpf, b=b.const('f64', OPP_REBUILD_CPF), offset=opp_ok)
-    fb.op('Mov', dst=mp_req, src=b.const('f64', OPP_MP_REBUILD))
+    fb.op('JSLt', a=mp, b=b.const('f64', OPP_MP_REBUILD), offset=hold)
     fb.label(opp_ok)
-    fb.op('JSLt', a=mp, b=mp_req, offset='end')
+    fb.op('JSGte', a=r, b=one, offset='end')
+    fb.op('JSLt', a=mp, b=b.const('f64', OPP_MP), offset='end')
     van = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=van, src=r)
     fb.op('Mov', dst=r, src=one)
     _throttle(fb, b, cx, 'oppgate', fac, OPP_LOG_T, 'end')
     _log_ev(fb, b, cx, helpers, 'oppgate', [('f', fb.get(fac, 'kind')), ('van', van), ('mp', mp)])
+    fb.op('JAlways', offset='end')
+    fb.label(hold)
+    fb.op('Mov', dst=r, src=b.const('i32', 0))
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=r)
@@ -240,6 +244,15 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_CP)), b=b.const('f64', OPP_REBUILD_CPF), offset=noslump)
     fb.op('Mul', dst=eff_net, a=eff_net, b=_ratio(fb, b, OPP_SLUMP_MULT))
     fb.label(noslump)
+    # OPP_NET assumes rebels die in two days. Protect Spice when the campaign
+    # holds the army that would clear them. Check once per scoring pass.
+    away = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=away, value=False)
+    home = _uid('ophome')
+    leader = _bk_target(fb, b, cx, 1, home)
+    _camp_live(fb, b, cx, 1, leader, home, fb.reg(cx.t('ent.Entity')))
+    fb.op('Bool', dst=away, value=True)
+    fb.label(home)
     # the candidate with the highest net (the map holds P - MinimumScore; Office of Order villages oppress for free)
     best_p = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=best_p, src=b.const('f64', 0))
@@ -263,6 +276,15 @@ def build_oppress(cx, helpers, new_ids):
     _has_atb(fb, b, cx, v, OFFICE_ATB, has)
     fb.op('JTrue', cond=has, offset=head)
     _has_trait(fb, b, cx, v, 'InCombat', head)  # useAbilityOn refuses a village in combat (IsInCombat: 12 of 80 casts)
+    score = _uid('opscore')
+    fb.op('JFalse', cond=away, offset=score)
+    zone = b.call('ent.Entity.get_zone', v)
+    fb.op('JNull', reg=zone, offset=score)
+    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', zone), offset=score)
+    _throttle(fb, b, cx, 'opshield', v, OPP_LOG_T, head)
+    _log_ev(fb, b, cx, helpers, 'opshield', [('f', fb.get(1, 'kind')), ('s', v)])
+    fb.op('JAlways', offset=head)
+    fb.label(score)
     mpq = fb.reg(cx.t('f64'))  # Manpower this cast costs: the price less Cron's refund for the village's empty slots
     fb.op('Mov', dst=mpq, src=b.const('f64', int(OPP_MP_COST)))
     nocr = _uid('opc')
@@ -299,9 +321,7 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('Mov', dst=se, src=best)
     _log_ev(fb, b, cx, helpers, 'opick', [('f', fb.get(1, 'kind')), ('s', se), ('p', best_p), ('pay', pay), ('bn', bonus), ('mv%', mv), ('cr', cri), ('fy', fyi)])
     fb.op('JAlways', offset=nolog)
-    # no village scored above MinimumScore (or all are in combat / Office of Order): `n` = the villages vanilla let through (no
-    # TOppression, at most MaxEndedStacks Ended stacks), so n 0 is the stack cap and n > 0 is the score (164535 g4494-4679: no
-    # `opick` for 185 s while `vo` went 2 -> 0 and the net fell ~150)
+    # n counts candidates before the minimum score and our exclusions.
     fb.label(nocand)
     _throttle(fb, b, cx, 'oppcand', 1, OPP_LOG_T, nolog)
     nf = fb.reg(cx.t('f64'))
