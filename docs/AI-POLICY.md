@@ -466,13 +466,20 @@ proposing an action; it cannot grant permission to move another mission's army.
     stock after reserves (kit, Atreides `CF_INTEL` 500 posted to trade pool, assassination). Kit ops
     and loadout ops >= `OPS_KEEP_INTEL` (200) survive the 15-day sweep.
   - *Slot arbiter, preparer and casts (`opsbrain/slots.py`, `opsbrain/designate.py`,
-    `opsbrain/assassin.py`, `opsbrain/vapors.py`, `opsbrain/ceasefire.py`):* frees slots in order:
+    `opsbrain/assassin.py`, `factions/harkonnen/vapors.py`, `opsbrain/ceasefire.py`):* frees slots in order:
     expired Cell Search > detected assassination (blocks others, requires Solari for quote, skips
     `CellFound` villages) > campaign Supply Drop > designated preparer freeing non-`KEEP_BK` slot
     for Defense Breaches. One preparer per coalition (fresh kit > fresh Landsraad 2 with least
     `kit_eta` > state order). Roleplay bans block Marauders Raid. Toxic Vapors requires `VAP_MIN_L`
     and `VAP_FRIEND_K` (plus base trigger); Atreides base Cease Fire fires below `OPS_CFB_LIFE` with
     enemy >= `RALLY_MIN_H` when forecast < `OPS_CF_HOPE` or base fall ETA < `OPS_CFB_FALL` (180 s).
+  - [Harkonnen combat missions](../tools/rules/factions/harkonnen/operations.py) skip
+    Cease Fire and effects already active in the zone. Combat Drugs requires two local
+    infantry in a field fight or three inside the base assault ring. At a base, count
+    only our troops and visible allies at war with the target. Sleeper Agents needs a
+    non-temporary infantry participant on either side. Both retain the original allied
+    army minimums and base cooldowns. On pillage orders, Drugs needs fighting infantry,
+    opposing power of at least `OPS_FIGHT_H` and a local power ratio of 1.2–2.0.
   - *Assassination of a racer (`opsbrain/asnrace.py`, `opsbrain/agents.py`,
     `opsbrain/loadouts.py`):* targets first unblocked Hegemony racer in `vtgt` / `vtg2` / `bkn`
     whose finish >= `need` (lead + live-threshold run + unpaid Intel at 3 agents; paid Intel sunk),

@@ -4,6 +4,14 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
+- **Step 77, Harkonnen combat missions. Offline checks only.** At Aidur in #109,
+  Harkonnen used Combat Drugs at g2794 and g2964. The last raider focus ended
+  at g2804. Order 30813 continued until g3028. The log cannot establish whether
+  anyone was fighting during the second cast.
+  - Check `combat-missions-77` against repeat casts, time to finish pillaging and
+    losses. Check `opcast inf` in field combinations and base assaults, especially
+    near zone boundaries. No new match evidence yet.
+
 - **Step 76, Harkonnen expansion and Office placement. Offline checks only.** In #108–110,
   seven accepted neutral raids targeted the first ranked Annex choice. Sadras (#109)
   had a 26-day Authority wait and `fz=1`. Six had `fz=0`. At Kultar (#110), the last

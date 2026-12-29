@@ -35,6 +35,8 @@ Strong vs Smugglers, Ecaz, Fremen, Vernius in the open. Corrino is the hard coun
 **As Harkonnen (defaults):**
 - [Instill Fear](../../tools/rules/factions/harkonnen/raidfear.py) can prepare the next neutral capture when saving Authority takes at least 24 days. The estimate includes travel and combat before the 20-day Devastated lock. Each stack cuts the base Authority cost by 10% for any later annexer, up to nine stacks. Nearby special regions stay protected.
 - [Office of Order](../../tools/rules/factions/harkonnen/economy.py) favors Spice and special regions from the first placement. Check Manpower and Water income before committing a slot.
+- [Combat Drugs and Sleeper Agents](../../tools/rules/factions/harkonnen/operations.py) check who is in the affected zone. Drugs needs two infantry in a field fight or three near an enemy base. At a sietch or renegade base, save it for infantry still fighting a substantial garrison with a 1.2–2.0 power advantage.
+- [Toxic Vapors](../../tools/rules/factions/harkonnen/vapors.py) weighs expected enemy losses against losses to our own troops, allies and neutrals.
 - Savage Cleansing rewards the first pillage of each sietch with 100 Authority (C5).
 - Fights near own land / with own ops count stronger (C14), since its units are cheap to replace; the one retreat measure stays.
 - Pressure weak-early neighbors (`pressmode.py`/`oppcost.py`/`vproact.py`; stepping-stone gaps in C7) and stay in the CHOAM race (`choam.py`, `chbudget.py`).
@@ -50,4 +52,4 @@ Strong vs Smugglers, Ecaz, Fremen, Vernius in the open. Corrino is the hard coun
 - Its feared backline is its close-out. Our pillage of one makes it untargetable for 20 days (D `Devastated`), which delays a Harkonnen capture right before a tax; taking the village removes it. The fear stacks sit on the village (D trait); whether they survive an owner change is *unverified*.
 - Expect sacrifice-launched ops (undetectable) and assassination attempts.
 
-**Already covered:** Instill Fear raid scoring (`factions/harkonnen/raidfear.py`), oppression (`factions/harkonnen/oppress.py`), Harkonnen ops (`opsbrain/`: Sleeper Agent, Combat Drugs, Toxic Vapors), research progression (`research/`), CHOAM budgeting (`chbudget.py`), ship/frigate AI (`shipbrain/`), rebels vs rally (`rally standoff / raiders`), `dstop`, `raidlaunch.py`.
+**Already covered:** Instill Fear raid scoring (`factions/harkonnen/raidfear.py`), oppression (`factions/harkonnen/oppress.py`), mission priorities (`opsbrain/loadouts.py`), research progression (`factions/research.py`), CHOAM budgeting (`chbudget.py`), ship/frigate AI (`shipbrain/`), rebels vs rally (`rally standoff / raiders`), `dstop`, `raidlaunch.py`.

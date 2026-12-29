@@ -1,0 +1,208 @@
+"""Spend Harkonnen combat missions only where the effect can reach a real fight.
+
+Warzones can straddle zone boundaries. A common enemy at a base doesn't imply
+alliance, and a pillage order can stay in Action long after its garrison dies.
+"""
+from rules import bkstate as bks
+from rules.armyclaims import _bk_target
+from rules.common import (
+    ATTR_NOFIGHT, ATTR_OPBLOCK, ENGAGE_R, OPS_B_HI, OPS_FIGHT_H,
+    _army_loop, _global_map, _ratio, _uid,
+)
+
+RULE_LOG_GROUP = 'opsbrain'
+OPS_BOLD = ('MSleeperAgents', 'MCombatDrugs')  # fight retreat x OPS_BOLD_K in their zone while they run
+FIELD_MIN = 2       # avoid spending a mission on a lone skirmisher
+BASE_MIN = 3        # wait for the assault group to arrive
+BASE_DEF_MIN = 2    # Sleeper needs defenders, or one with at least OPS_FIGHT_H power
+OPS_DRUG_HI = 1.4   # standalone Drugs only in a close field fight
+OPS_DRUG_SITE = 1.2  # no regeneration under Drugs, so require a winning garrison fight
+
+
+def _missions(ops, lst, miss):
+    """Skip the army scans when neither mission is ready. Keep a null for each missing one."""
+    fb, cx = ops.fb, ops.cx
+
+    def optional(mid):
+        done = _uid('hkheld')
+        result = fb.reg(cx.t('logic.faction.Mission'))
+        fb.op('Null', dst=result)
+        ready = ops.held(lst, mid, done)
+        fb.op('Mov', dst=result, src=ready)
+        fb.label(done)
+        return result
+
+    drugs = optional('MCombatDrugs')
+    sleeper = optional('MSleeperAgents')
+    have = _uid('hkhave')
+    fb.op('JNotNull', reg=drugs, offset=have)
+    fb.op('JNull', reg=sleeper, offset=miss)
+    fb.label(have)
+    return drugs, sleeper
+
+
+class _Support:
+    """Registers for a single zone. Mechanical units still fight but cannot take Drugs or spawn sleepers."""
+
+    def __init__(self, ops):
+        self.fb, self.b = ops.fb, ops.b
+        self.allies = ops.b.const('i32', 0)
+        self.infantry = ops.b.const('i32', 0)
+        self.can_spawn = ops.fb.reg(ops.cx.t('bool'))
+        ops.fb.op('Bool', dst=self.can_spawn, value=False)
+
+    def count(self, army, skip, *, ally):
+        """Count a local participant. Permanent infantry on either side can produce sleepers."""
+        fb, b = self.fb, self.b
+        if ally:
+            fb.op('Incr', dst=self.allies)
+        fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', army), offset=skip)
+        if ally:
+            fb.op('Incr', dst=self.infantry)
+        fb.op('JTrue', cond=b.call('ent.Entity.isTemporary', army), offset=skip)
+        fb.op('Bool', dst=self.can_spawn, value=True)
+
+    def fields(self):
+        return [('n', self.fb.dyn(self.allies)), ('inf', self.fb.dyn(self.infantry))]
+
+
+def _zone_armies(ops, armies, zone, loop, done, *, visible=False):
+    """Emit the loop head for live, deployed, non-harvester armies in the effect zone."""
+    fb, b = ops.fb, ops.b
+    fb.op('JNull', reg=armies, offset=done)
+    army = _army_loop(fb, b, armies, b.field(armies, 'length'), fb.reg(ops.cx.t('i32')), loop, done)
+    fb.op('JNotNull', reg=b.field(army, 'harvestComponent'), offset=loop)
+    if visible:
+        fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', army, ops.fac), offset=loop)
+    else:
+        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', army), b=ops.fac, offset=loop)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', army), b=zone, offset=loop)
+    return army
+
+
+def field_fight(ops, lst, zone, ours, enemies, balance, extra, miss, cast):
+    """Keep the warzone power estimate, but decide each mission from units in its actual zone."""
+    fb, b = ops.fb, ops.b
+    drugs, sleeper = _missions(ops, lst, miss)
+    ops.attr(zone, ATTR_NOFIGHT, miss)
+    force = _Support(ops)
+    army = _zone_armies(ops, ours, zone, 'hk_own', 'hk_ready')
+    force.count(army, 'hk_own', ally=True)
+    fb.op('JAlways', offset='hk_own')
+    fb.label('hk_ready')
+    fb.op('JSLt', a=force.allies, b=b.const('i32', FIELD_MIN), offset=miss)
+    fields = extra + force.fields()
+    fb.op('JNull', reg=sleeper, offset='hk_solo')
+    ops.ztrait(zone, 'TSleeperAgents', 'hk_solo')
+    fb.op('JTrue', cond=force.can_spawn, offset='hk_spawn')
+    enemy = _zone_armies(ops, enemies, zone, 'hk_enemy', 'hk_solo', visible=True)
+    force.count(enemy, 'hk_enemy', ally=False)
+    fb.label('hk_spawn')
+    ops.cast('MSleeperAgents', sleeper, 'fight', 'hk_solo', zone=zone, extra=fields)
+    fb.op('JNull', reg=drugs, offset=cast)
+    fb.op('JSLt', a=force.infantry, b=b.const('i32', FIELD_MIN), offset=cast)
+    ops.ztrait(zone, 'TCombatDrugs', cast)
+    ops.cast('MCombatDrugs', drugs, 'combo', cast, zone=zone, extra=fields)
+    fb.op('JAlways', offset=cast)
+    fb.label('hk_solo')
+    fb.op('JNull', reg=drugs, offset=miss)
+    fb.op('JSLt', a=force.infantry, b=b.const('i32', FIELD_MIN), offset=miss)
+    fb.op('JSGt', a=balance, b=_ratio(fb, b, OPS_DRUG_HI), offset=miss)
+    ops.ztrait(zone, 'TCombatDrugs', miss)
+    ops.cast('MCombatDrugs', drugs, 'fight', miss, zone=zone, extra=fields)
+    fb.op('JAlways', offset=cast)
+
+
+def pillage(ops, lst, zone, target, order, pw, their_side, miss, cast):
+    """Require actual infantry contact and a meaningful garrison before paying for Drugs."""
+    fb, b, cx = ops.fb, ops.b, ops.cx
+    drugs = ops.held(lst, 'MCombatDrugs', miss)
+    ops.attr(zone, ATTR_NOFIGHT, miss)
+    ops.ztrait(zone, 'TCombatDrugs', miss)
+    hostile = fb.reg(cx.t('f64'))
+    their_side(hostile)
+    fb.op('JSLt', a=hostile, b=b.const('f64', OPS_FIGHT_H), offset=miss)
+    power, unit_power = b.const('f64', 0), fb.reg(cx.t('f64'))
+    fighting = b.const('i32', 0)
+    army = _zone_armies(ops, b.field(order, 'units'), zone, 'hk_site', 'hk_site_done')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', army, target), b=b.const('f64', ENGAGE_R), offset='hk_site')
+    fb.op('Call1', dst=unit_power, fun=pw, arg0=army)
+    fb.op('Add', dst=power, a=power, b=unit_power)
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', army), offset='hk_site')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', army), offset='hk_site')
+    fb.op('Incr', dst=fighting)
+    fb.op('JAlways', offset='hk_site')
+    fb.label('hk_site_done')
+    fb.op('JEq', a=fighting, b=b.const('i32', 0), offset=miss)
+    balance = fb.reg(cx.t('f64'))
+    fb.op('SDiv', dst=balance, a=power, b=hostile)
+    fb.op('JSLt', a=balance, b=_ratio(fb, b, OPS_DRUG_SITE), offset=miss)
+    fb.op('JSGt', a=balance, b=_ratio(fb, b, OPS_B_HI), offset=miss)
+    ops.cast('MCombatDrugs', drugs, 'pillage', miss, zone=zone,
+             extra=[('s', target), ('inf', fb.dyn(fighting)), ('M', power), ('H', hostile)])
+    fb.op('JAlways', offset=cast)
+
+
+def base_assault(ops, lst, state, pw):
+    """Support a live base strike. Only our troops and visible allies can receive Drugs."""
+    # opsbrain exports build_ops, which imports this module during package initialization.
+    from rules.opsbrain.fieldops import BREACH_R, _bk_cd, _bk_live_go
+
+    fb, b, cx, fac, t = ops.fb, ops.b, ops.cx, ops.fac, ops.t
+    g = fb.try_()
+    leader = _bk_target(fb, b, cx, fac, 'hk_end')
+    base = bks.camp_base(fb, b, cx, fac, leader, 'hk_end')
+    drugs, sleeper = _missions(ops, lst, 'hk_end')
+    elapsed = b.const('f64', 0)
+    _bk_live_go(fb, b, cx, base, t, elapsed, 'hk_end')
+    zone = b.call('ent.Entity.get_zone', base)
+    fb.op('JNull', reg=zone, offset='hk_end')
+    ops.attr(zone, ATTR_OPBLOCK, 'hk_end')
+    ops.attr(zone, ATTR_NOFIGHT, 'hk_end')
+    home = b.call('ent.Faction.get_mainBase', fac)
+    force = _Support(ops)
+    defenders = b.const('i32', 0)
+    power, unit_power = b.const('f64', 0), fb.reg(cx.t('f64'))
+    army = _zone_armies(ops, b.field(state, 'armies'), zone, 'hk_a', 'hk_ad', visible=True)
+    owner = b.call('ent.Entity.get_owner', army)
+    fb.op('JNull', reg=owner, offset='hk_a')
+    fb.op('JEq', a=owner, b=leader, offset='hk_def')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, owner, leader), offset='hk_a')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', army, base), b=b.const('f64', BREACH_R), offset='hk_a')
+    # Army.isAlly expects an entity owned by the caster. A rival may be attacking the same base.
+    fb.op('JEq', a=owner, b=fac, offset='hk_ally')
+    fb.op('JNull', reg=home, offset='hk_a')
+    fb.op('JFalse', cond=b.call('ent.Army.isAlly', army, home), offset='hk_a')
+    fb.label('hk_ally')
+    force.count(army, 'hk_a', ally=True)
+    fb.op('JAlways', offset='hk_a')
+    fb.label('hk_def')
+    fb.op('Incr', dst=defenders)
+    fb.op('Call1', dst=unit_power, fun=pw, arg0=army)
+    fb.op('Add', dst=power, a=power, b=unit_power)
+    force.count(army, 'hk_a', ally=False)
+    fb.op('JAlways', offset='hk_a')
+    fb.label('hk_ad')
+    fb.op('JSLt', a=force.allies, b=b.const('i32', BASE_MIN), offset='hk_end')
+    fields = force.fields()
+    fb.op('JNull', reg=drugs, offset='hk_sl')
+    fb.op('JSLt', a=force.infantry, b=b.const('i32', BASE_MIN), offset='hk_sl')
+    bccd = _global_map(fb, b, cx, 'bccd')
+    _bk_cd(fb, b, bccd, base, t, elapsed, 'hk_sl', 'hk_cdg')
+    ops.ztrait(zone, 'TCombatDrugs', 'hk_sl')
+    ops.cast('MCombatDrugs', drugs, 'basekill', 'hk_sl', zone=zone, extra=fields)
+    b.call('haxe.ds.ObjectMap.set', bccd, fb.dyn(base), fb.dyn(t))
+    fb.label('hk_sl')
+    fb.op('JNull', reg=sleeper, offset='hk_end')
+    fb.op('JFalse', cond=force.can_spawn, offset='hk_end')
+    fb.op('JSGte', a=defenders, b=b.const('i32', BASE_DEF_MIN), offset='hk_sld')
+    fb.op('JSLt', a=power, b=b.const('f64', OPS_FIGHT_H), offset='hk_end')
+    fb.label('hk_sld')
+    bcsl = _global_map(fb, b, cx, 'bcsl')
+    _bk_cd(fb, b, bcsl, base, t, elapsed, 'hk_end', 'hk_slg')
+    ops.ztrait(zone, 'TSleeperAgents', 'hk_end')
+    ops.cast('MSleeperAgents', sleeper, 'basekill', 'hk_end', zone=zone,
+             extra=fields + [('nd', fb.dyn(defenders)), ('H', power)])
+    b.call('haxe.ds.ObjectMap.set', bcsl, fb.dyn(base), fb.dyn(t))
+    fb.label('hk_end')
+    fb.end_try(g)

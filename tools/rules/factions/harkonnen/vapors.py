@@ -11,10 +11,21 @@ in the zone count the same into the cost side. Cast when the value is at least V
 side. The op is bought last of Harkonnen's loadout (rules/opsbrain/loadouts.py): the slots of its other ops come first.
 Row `opcast` op MToxicVapors: why defend / siege, L value, Lo cost side, n enemy armies counted, s village / target.
 """
-from rules.common import *  # noqa: F401,F403
+from rules.common import (
+    ATTR_OPBLOCK, CONTEST_SPD, MILITARY, OPS_CFB_LIFE, OPS_LATE, REGROUP, _army_loop, _ratio,
+)
+
+RULE_LOG_GROUP = 'opsbrain'
+VAP_MIN_L = 60000    # Toxic Vapors: expected life removed from visible enemy armies, in power (~1 army worth), at least this
+VAP_LIFE = 0.9       # ... an army that stays the full 90 s loses this life share (OPZ_VAPOR_RATE 0.01 / s x OPS_DUR 90)
+VAP_MOVE_K = 0.3     # ... a moving army stays this share of it (it walks out; a besieging / defending one stands)
+VAP_FRIEND_K = 3     # ... and at least this x the same sum over our / allied / neutral armies in the zone (it hurts them too)
+VAP_ARR_MIN_T = 90   # s: a Military order's target zone: its nearest army still this far away (the vapors are over on arrival) ...
+VAP_ARR_MAX_T = 150  # ... and no farther than this (the cast stays near the fight)
+VAP_PH_MAX = 4       # ... order phase Regroup (REGROUP) .. Engage (this)
 
 
-def _vapors(fb, b, cx, o_, lst, fac, t, state, pw, orders, casted, opblock):
+def _vapors(fb, b, cx, o_, lst, fac, t, state, pw, orders, casted):
     """Emit the Toxic Vapors pass of the ops tick (after the sieges block): sets `casted` on a cast."""
     g = fb.try_()
     mvp = o_.held(lst, 'MToxicVapors', 'tv_end')
@@ -27,7 +38,7 @@ def _vapors(fb, b, cx, o_, lst, fac, t, state, pw, orders, casted, opblock):
 
     def zone_try(p, why, extra):
         """Zone z: the gates, the value, the cast (falls through to `p`x when any fails; `tv_done` after a cast)."""
-        o_.attr(z, opblock, p + 'x')
+        o_.attr(z, ATTR_OPBLOCK, p + 'x')
         o_.ztrait(z, 'TToxicVapors', p + 'x')  # never stacked (whoever cast it)
         fb.label(p + 'ev')
         lv, lo, nv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('i32'))

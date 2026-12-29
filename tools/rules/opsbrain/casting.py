@@ -4,9 +4,19 @@ The trigger order is unchanged: slot maintenance, extraction, defense, worm
 responses, combat and siege support. Detailed conditions: docs/AI-POLICY.md.
 """
 from rules import bkstate as bks
-from rules.commands import _move_to, _order_change, _take_army
-from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
+from rules.commands import _move_to, _order_change, _take_army
+from rules.common import (
+    ACTION, ATTR_NOFIGHT, ATTR_OPBLOCK, B, BK_AB_MIN, BK_AB_PEAK_T, BK_AB_WIPE, BK_LIVE_T, CANCEL,
+    CONTEST_SPD, ENGAGE_R, FB, LOCAL, MILITARY, OPS_BIGFIGHT, OPS_BOLD_K, OPS_B_HI, OPS_B_LO, OPS_CHECK,
+    OPS_EXTRACT_B, OPS_EXTRACT_HP, OPS_EXTRACT_LAND, OPS_EXTRACT_MIN, OPS_EXTRACT_N, OPS_FIGHT_H,
+    OPS_SAB_SHARE, OPS_SCAV_B, OPS_SCAV_H, OPS_THUMP_DEPTH, OPS_THUMP_HOPE, OPS_THUMP_NEAR, OPS_THUMP_PW,
+    OPS_WZB_T, P_HEAL, RALLY_MIN_H, RALLY_R, REGROUP, RESUPPLY, RES_INTEL, RETREAT, _army_loop, _fac_map,
+    _global_map, _log_ev, _my_armies, _new_array, _ratio, _slost_set, _state, _strong_site, _throttle, _tick,
+    _uid,
+)
+from rules.factions.harkonnen import operations as harkonnen
+from rules.factions.harkonnen.vapors import _vapors
 from rules.opsbrain.bkjam import _bk_cf_jam
 from rules.opsbrain.ceasefire import _ceasefire
 from rules.opsbrain.fieldops import (
@@ -15,7 +25,6 @@ from rules.opsbrain.fieldops import (
 )
 from rules.opsbrain.kinds import KNOWN_KINDS
 from rules.opsbrain.slots import _slot_arbiter
-from rules.opsbrain.vapors import _vapors
 from rules.tasks import _release_owner
 
 RULE_LOG_GROUP = 'opsbrain'  # stable dact source; independent of this module's physical filename
@@ -33,11 +42,8 @@ OPS_ABILITY = {
     'MDefenseSabotage': 'DefenseSabotage', 'MAdministrativeBurden': 'AdministrativeBurden', 'MToxicVapors': 'ToxicVapors',
     'MOrbitalStrike': 'OrbitalStrike', 'MInterdictionZone': 'InterdictionZone', 'MEMPBomb': 'EMPBomb',
 }
-OPS_BOLD = ('MSleeperAgents', 'MCombatDrugs')  # fight retreat x OPS_BOLD_K in their zone while they run
 OPS_DUR = 90  # s: an operation's effect (3 days)
 OPS_FC_T = RALLY_R // CONTEST_SPD  # s: the forecast window for 'can we hold it' (the walk of RALLY_R)
-ATTR_NOFIGHT = 626     # attribute NoFight (Cease Fire)
-ATTR_OPBLOCK = 75      # attribute Operation_Block (Communication Jamming)
 JAM_MIN_OPS = 2        # Communication Jamming in a fight: at least this many enemy op traits in the zone (user)
 EXN_R = 300            # open circle: our armies in trouble this close step in (~50 s walk, the network lasts 90 s)
 EXN_LIFE = 0.6         # ... trouble: life at most this ...
@@ -174,7 +180,7 @@ class Ops:
             fields.append(('zid', fb.dyn(b.field(zone, 'id'))))
         fields.extend(extra)
         _log_ev(fb, b, cx, self.helpers, 'opcast', fields)
-        if zone is not None and mid in OPS_BOLD:  # fight retreat holds there while it runs (rules/heal.py)
+        if zone is not None and mid in harkonnen.OPS_BOLD:  # hold the fight while it runs (rules/heal.py)
             exp = fb.reg(cx.t('f64'))
             fb.op('Add', dst=exp, a=self.t, b=b.const('f64', OPS_DUR))
             b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'opbold', self.fac), fb.dyn(zone), fb.dyn(exp))
@@ -211,82 +217,6 @@ def _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state):
     o_.cast('MGearSabotage', mgs, 'basekill', 'kg_end', zone=kz, extra=[('a', kax), ('d', kd)])
     b.call('haxe.ds.ObjectMap.set', bcgs, fb.dyn(kbe), fb.dyn(t))
     fb.label('kg_end')
-    fb.end_try(g)
-
-
-def _bk_hark_ops(fb, b, cx, o_, lst, fac, t, state, pw):
-    """Harkonnen Section-0 base-kill ops: MCombatDrugs (+30% dmg, 90 s) when >= 3 allied armies engage the target
-    Main Base, and MSleeperAgents when >= 3 allied armies engage AND enemy defenders (>= 2 or hpow >= 60k) are in
-    the target Main Base zone. Cooldowns OPS_DUR in maps `bccd` / `bcsl`."""
-    g = fb.try_()
-    kl = _bk_target(fb, b, cx, fac, 'hk_end')
-    kbe = bks.camp_base(fb, b, cx, fac, kl, 'hk_end')
-    mcd = fb.reg(cx.t('logic.faction.Mission'))
-    msl = fb.reg(cx.t('logic.faction.Mission'))
-    fb.op('Null', dst=mcd)
-    fb.op('Null', dst=msl)
-    mcd_r = o_.held(lst, 'MCombatDrugs', 'hk_ncd')
-    fb.op('Mov', dst=mcd, src=mcd_r)
-    fb.label('hk_ncd')
-    msl_r = o_.held(lst, 'MSleeperAgents', 'hk_nsl')
-    fb.op('Mov', dst=msl, src=msl_r)
-    fb.label('hk_nsl')
-    fb.op('JNotNull', reg=mcd, offset='hk_have')
-    fb.op('JNull', reg=msl, offset='hk_end')
-    fb.label('hk_have')
-    ct = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=ct, src=b.const('f64', 0))
-    _bk_live_go(fb, b, cx, kbe, t, ct, 'hk_end')
-    kz = b.call('ent.Entity.get_zone', kbe)
-    fb.op('JNull', reg=kz, offset='hk_end')
-    o_.attr(kz, ATTR_OPBLOCK, 'hk_end')
-    bsa = b.field(state, 'armies')
-    fb.op('JNull', reg=bsa, offset='hk_end')
-    n_ally, n_def, hi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=n_ally, src=b.const('i32', 0))
-    fb.op('Mov', dst=n_def, src=b.const('i32', 0))
-    def_pw, pv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=def_pw, src=b.const('f64', 0))
-    fb.op('Mov', dst=pv, src=b.const('f64', 0))
-    hae = fb.reg(cx.t('ent.Entity'))
-    ha = _army_loop(fb, b, bsa, b.field(bsa, 'length'), hi, 'hk_a', 'hk_ad')
-    fb.op('JNotNull', reg=b.field(ha, 'harvestComponent'), offset='hk_a')
-    hao = b.call('ent.Entity.get_owner', ha)
-    fb.op('JNull', reg=hao, offset='hk_a')
-    fb.op('Mov', dst=hae, src=ha)
-    fb.op('JEq', a=hao, b=kl, offset='hk_def')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, hao, kl), offset='hk_a')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', hae, kbe), b=b.const('f64', BREACH_R), offset='hk_a')
-    fb.op('Incr', dst=n_ally)
-    fb.op('JAlways', offset='hk_a')
-    fb.label('hk_def')
-    fb.op('JTrue', cond=b.field(ha, 'isMilitia'), offset='hk_a')
-    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ha, fac), offset='hk_a')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', hae), b=kz, offset='hk_a')
-    fb.op('Incr', dst=n_def)
-    fb.op('Call1', dst=pv, fun=pw, arg0=ha)
-    fb.op('Add', dst=def_pw, a=def_pw, b=pv)
-    fb.op('JAlways', offset='hk_a')
-    fb.label('hk_ad')
-    fb.op('JSLt', a=n_ally, b=b.const('i32', 3), offset='hk_end')
-    fb.op('JNull', reg=mcd, offset='hk_sl')
-    bccd = _global_map(fb, b, cx, 'bccd')
-    _bk_cd(fb, b, bccd, kbe, t, ct, 'hk_sl', 'hk_cdg')
-    o_.ztrait(kz, 'TCombatDrugs', 'hk_sl')
-    o_.cast('MCombatDrugs', mcd, 'basekill', 'hk_sl', zone=kz, extra=[('n', fb.dyn(n_ally))])
-    b.call('haxe.ds.ObjectMap.set', bccd, fb.dyn(kbe), fb.dyn(t))
-    fb.label('hk_sl')
-    fb.op('JNull', reg=msl, offset='hk_end')
-    fb.op('JSGte', a=n_def, b=b.const('i32', 2), offset='hk_sld')
-    fb.op('JSLt', a=def_pw, b=b.const('f64', 60000.0), offset='hk_end')
-    fb.label('hk_sld')
-    bcsl = _global_map(fb, b, cx, 'bcsl')
-    _bk_cd(fb, b, bcsl, kbe, t, ct, 'hk_end', 'hk_slg')
-    o_.ztrait(kz, 'TSleeperAgents', 'hk_end')
-    o_.cast('MSleeperAgents', msl, 'basekill', 'hk_end', zone=kz,
-            extra=[('n', fb.dyn(n_ally)), ('nd', fb.dyn(n_def)), ('H', def_pw)])
-    b.call('haxe.ds.ObjectMap.set', bcsl, fb.dyn(kbe), fb.dyn(t))
-    fb.label('hk_end')
     fb.end_try(g)
 
 
@@ -614,7 +544,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state)
     _bk_corrino_ops(fb, b, cx, o_, lst, fac, t, state, ATTR_OPBLOCK)
     _bk_emp_op(fb, b, cx, o_, lst, fac, t, state, ATTR_OPBLOCK)
-    _bk_hark_ops(fb, b, cx, o_, lst, fac, t, state, pw)
+    harkonnen.base_assault(o_, lst, state, pw)
     _bk_cf_jam(fb, b, cx, o_, lst, fac, t)  # Smugglers: Comms Jam on a Cease Fire over the base we strike
 
     # ---- 1 extract (Smugglers): a siege going badly far from home
@@ -1074,19 +1004,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('Bool', dst=bal_hi, value=True)
     fb.op('JAlways', offset='f_fld')  # lopsided: skip faction swing ops; abundant major field ops or Scavenger may pay
     fb.label('f_cb')
-    # Harkonnen: Sleeper + Drugs (>= 2 armies of ours), Drugs alone in a close fight
     is_kind('Harkonnen', 'f_hk')
-    fb.op('JSLt', a=nours, b=b.const('i32', 2), offset='f_hk')
-    msl = o_.held(lst, 'MSleeperAgents', 'f_drug')
-    o_.cast('MSleeperAgents', msl, 'fight', 'f_drug', zone=z, extra=ext)
-    md2 = o_.held(lst, 'MCombatDrugs', 'f_cast')
-    o_.cast('MCombatDrugs', md2, 'combo', 'f_cast', zone=z, extra=ext)
-    fb.op('JAlways', offset='f_cast')
-    fb.label('f_drug')
-    md = o_.held(lst, 'MCombatDrugs', 'f_hk')
-    fb.op('JSGt', a=bal, b=_ratio(fb, b, OPS_DRUG_HI), offset='f_hk')
-    o_.cast('MCombatDrugs', md, 'fight', 'f_hk', zone=z, extra=ext)
-    fb.op('JAlways', offset='f_cast')
+    harkonnen.field_fight(o_, lst, z, oa, ea, bal, ext, 'f_hk', 'f_cast')
     fb.label('f_hk')
     fb.op('JSLte', a=rv, b=_ratio(fb, b, RETREAT), offset='f_w')  # the rest don't hold a fight
     # Fremen: Hiding Tracks
@@ -1167,14 +1086,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('Bool', dst=casted, value=True)
     fb.label('s_dr')
     is_kind('Harkonnen', 's_hd')
-    md3 = o_.held(lst, 'MCombatDrugs', 's_hd')
-    # Drugs only on a garrison fight we are winning (no regen: a long losing fight only dies faster)
-    order_power(mpow, ENGAGE_R)
-    their_side(hpow)
-    fb.op('Mul', dst=q, a=hpow, b=_ratio(fb, b, OPS_DRUG_SITE))
-    fb.op('JSLt', a=mpow, b=q, offset='s_hd')
-    o_.cast('MCombatDrugs', md3, 'pillage', 's_hd', zone=z, extra=[('s', se)])
-    fb.op('JAlways', offset='s_cast')
+    harkonnen.pillage(o_, lst, z, se, o, pw, their_side, 's_hd', 's_cast')
     fb.label('s_hd')
     fb.op('JTrue', cond=casted, offset='s_cast')
     fb.op('JAlways', offset='s_o')  # a sietch / renegade base: nothing else applies
@@ -1262,8 +1174,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
                           ATTR_OPBLOCK, casted)
     fb.op('JTrue', cond=casted, offset='end')
 
-    # ---- 6 Toxic Vapors (Harkonnen): enemy armies pinned in a zone for its 90 s (rules/opsbrain/vapors.py)
-    _vapors(fb, b, cx, o_, lst, fac, t, state, pw, orders, casted, ATTR_OPBLOCK)
+    # ---- 6 Toxic Vapors (Harkonnen)
+    _vapors(fb, b, cx, o_, lst, fac, t, state, pw, orders, casted)
 
     fb.label('end')
     fb.end_try(guard)
