@@ -29,8 +29,10 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import gate_site
 from rules.army import _one_site, MP_RES
 
-OPP_MP = 40       # Manpower stock at which Harkonnen oppresses (cost 20 + 20 kept for a reinforcement)
-OPP_LOG_T = 60    # s: `oppgate` log throttle per faction
+OPP_MP = 40            # Manpower stock at which Harkonnen oppresses (cost 20 + 20 kept for a reinforcement)
+OPP_MP_REBUILD = 75.0  # higher Manpower floor when free CP >= OPP_REBUILD_CPF (preserve MP for army rebuild)
+OPP_REBUILD_CPF = 12   # free CP at/above which army is severely depleted and needs MP to rebuild
+OPP_LOG_T = 60         # s: `oppgate` log throttle per faction
 OPP_RECHECK_T = 30  # s (one game day): scoring again after a pass that found no village worth a cast
 CHECK = 'logic.ai.AIController.checkOppression'
 SCORE = 'logic.ai.$HScoring.scoreOppression'
@@ -149,7 +151,14 @@ def build_oppress(cx, helpers, new_ids):
     one = b.const('i32', 1)
     fb.op('JSGte', a=r, b=one, offset='end')
     mp = b.call('ent.Faction.getResource', fac, b.const('i32', MP_RES))
-    fb.op('JSLt', a=mp, b=b.const('f64', OPP_MP), offset='end')
+    mp_req = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=mp_req, src=b.const('f64', OPP_MP))
+    cpf = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP))
+    opp_ok = _uid('opm')
+    fb.op('JSLt', a=cpf, b=b.const('f64', OPP_REBUILD_CPF), offset=opp_ok)
+    fb.op('Mov', dst=mp_req, src=b.const('f64', OPP_MP_REBUILD))
+    fb.label(opp_ok)
+    fb.op('JSLt', a=mp, b=mp_req, offset='end')
     van = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=van, src=r)
     fb.op('Mov', dst=r, src=one)

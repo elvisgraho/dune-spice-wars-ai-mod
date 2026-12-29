@@ -56,9 +56,9 @@ INVESTIGATE_T = 7  # AIOrderType Investigate (Basic Military Defense Protect Res
 
 RALLY_FC_T = RALLY_R // CONTEST_SPD  # s: the rally's pick, off and commit tests read the battle forecast at D over this window
 RP_FC_T = LOCAL // CONTEST_SPD  # s: the recruit point's forecast window (the fight there is now)
-RALLY_RACE_EARLY_REM = 60.0  # s: substantial occupation time left -> lower race concede bar to pause/reset capture on home terrain
-RALLY_RACE_EARLY_K = 0.78    # scale on hin while rrem > RALLY_RACE_EARLY_REM (1.0 -> 0.78 on plain villages)
-RALLY_RACE_FLOOR = 0.55      # hard concede floor for the early-race discount (keep hopeless concedes intact)
+RALLY_HERE_MOB_K = 0.55      # min raw mobile-army / enemy ratio within RALLY_HERE for act=here (blocks static base guns spoofing M >= H)
+RALLY_COMMIT_MOB_K = 0.50    # min raw mobile-army / enemy ratio within RALLY_R for village field commits (race / cap / timeout)
+RALLY_MB_LAST_STAND_HP = 0.80  # Main Base life ratio below which act=here bypasses the mobile-power guard for last-stand defense
 RALLY_KEEP_HOLD_T = 40.0     # s: hold a still-owned, still-safe rlyp through shuttle transit (skip _crosses eviction)
 RALLY_AF_MIN = 80.0          # min distance from D for a non-MainBase village with a standing usable Airfield
 RALLY_AF_SAFE = 90.0         # safety radius (threat <= 0) for that Airfield village rally point
@@ -354,13 +354,31 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # "at least even" bar, DEF_HOPE_IN x stake (Atreides gave up Aldalus at 0.88 and 0.71 of 16 Smugglers armies)
     hin = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=hin, src=_ratio(fb, b, DEF_HOPE_IN))
+    cmin = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=cmin, src=_ratio(fb, b, DEF_HOPE_IN))
     hsk = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=hsk, src=b.const('f64', 1))
+    dz_mb = fb.reg(cx.t('bool'))
+    dz_mb_dying = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=dz_mb, value=False)
+    fb.op('Bool', dst=dz_mb_dying, value=False)
     dzst = b.as_a(dz, 'ent.Structure', 'nostake')
+    fb.op('Mov', dst=dz_mb, src=b.call('ent.Structure.get_isMainBase', dzst))
+    fb.op('JFalse', cond=dz_mb, offset='dz_mb_d')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', dz), b=b.const('f64', RALLY_MB_LAST_STAND_HP), offset='dz_mb_d')
+    fb.op('Bool', dst=dz_mb_dying, value=True)
+    fb.label('dz_mb_d')
     fb.op('Call1', dst=hsk, fun=helpers['stake'], arg0=dzst)
     _core_stake(fb, b, cx, fac, dzst, hsk)
     fb.op('Mul', dst=hin, a=hin, b=hsk)
     fb.label('nostake')
+    # Raw mobile defender power within RALLY_R (excluding static base guns / turrets / militia / terrain): guards
+    # village field commits and act=here against static structure cover (e.g. 600k Main Base guns) masking a tiny army.
+    mob_all, mob_req, hmob = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=mob_all, src=zero)
+    fb.op('Mov', dst=mob_req, src=zero)
+    fb.op('Mov', dst=hmob, src=zero)
+    our_power(dz, mob_all, 'cmob')
     # task board (rules/board.py): the danger structure, posted (a rally launches nothing itself)
     rbf = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rbf, src=b.const('f64', 0))
@@ -397,24 +415,20 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     _fc_sides(fb, b, cx, fac, bm, bh, 'norace')
     rwhy = fb.reg(cx.t('String'))
     fb.op('Mov', dst=rwhy, src=fb.string('late'))
-    fb.op('Mov', dst=p, src=hin)
-    # While substantial liberation time remains (> RALLY_RACE_EARLY_REM), engaging pauses/resets enemy capture and
-    # bleeds the attacker on our home terrain (1.3x + militia/battery): lower the concede bar down to RALLY_RACE_FLOOR
-    # (never raising above hin, and keeping late/hopeless concedes intact).
-    fb.op('JSLte', a=rrem, b=b.const('f64', RALLY_RACE_EARLY_REM), offset='rbar_done')
-    fb.op('JSLte', a=p, b=_ratio(fb, b, RALLY_RACE_FLOOR), offset='rbar_done')
-    fb.op('Mul', dst=p, a=p, b=_ratio(fb, b, RALLY_RACE_EARLY_K))
-    fb.op('JSGte', a=p, b=_ratio(fb, b, RALLY_RACE_FLOOR), offset='rbar_done')
-    fb.op('Mov', dst=p, src=_ratio(fb, b, RALLY_RACE_FLOOR))
-    fb.label('rbar_done')
-    fb.op('JSLt', a=fc, b=p, offset='rlog')
+    # Replaceable village race commit: require M >= H (cmin) AND sufficient mobile army power (mob_all >= RALLY_COMMIT_MOB_K * H)
+    # so stake/early discounts or adjacent base guns never march an outnumbered army into a wipe.
+    fb.op('JSLt', a=fc, b=cmin, offset='rlog')
+    fb.op('Mul', dst=mob_req, a=bh, b=_ratio(fb, b, RALLY_COMMIT_MOB_K))
+    fb.op('JSLt', a=mob_all, b=mob_req, offset='rlog')
     fb.op('Mov', dst=rwhy, src=fb.string('race'))
     fb.label('rlog')
     _throttle(fb, b, cx, 'rrace', dz, 10, 'rgo')
     _log_ev(fb, b, cx, helpers, 'rally', [('f', fb.get(fac, 'kind')), ('act', 'race'), ('s', dz), ('H', bh),
                                           ('M', bm), ('rem', rrem), ('why', rwhy)])
     fb.label('rgo')
-    fb.op('JSLt', a=fc, b=p, offset='gcede')
+    fb.op('JSLt', a=fc, b=cmin, offset='gcede')
+    fb.op('Mul', dst=mob_req, a=bh, b=_ratio(fb, b, RALLY_COMMIT_MOB_K))
+    fb.op('JSLt', a=mob_all, b=mob_req, offset='gcede')
     fb.op('Mov', dst=cwhy, src=fb.string('race'))
     fb.op('JAlways', offset='gcommit')
     fb.label('norace')
@@ -444,11 +458,17 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # itself, and excluding D dropped a main base's guns, whose defenders the rally then walked away; D's militia;
     # x terrain) >= DEF_HOPE_IN (rules/forecast.py; was the same sum against the pick's side)
     harr = _new_array(fb, b, cx)
-    our_power(dz, m, 'hp', b.const('f64', RALLY_HERE), hrp, into=harr)
+    our_power(dz, hmob, 'hp', b.const('f64', RALLY_HERE), hrp, into=harr)
     hfc = fb.reg(cx.t('f64'))
     fb.op('CallN', dst=hfc, fun=forecast, args=[fac, dz, b.const('f64', RALLY_FC_T), t_false, harr])
     _fc_sides(fb, b, cx, fac, m, p, 'nothere')
-    fb.op('JSLt', a=hfc, b=hin, offset='nothere')
+    fb.op('JSLt', a=hfc, b=cmin, offset='nothere')
+    # Guard against static structure cover (e.g. 600k Main Base guns) making a tiny mobile army commit into a wipe;
+    # bypass only for a genuine Main Base last stand (Main Base already losing HP below RALLY_MB_LAST_STAND_HP).
+    fb.op('JTrue', cond=dz_mb_dying, offset='here_go')
+    fb.op('Mul', dst=mob_req, a=p, b=_ratio(fb, b, RALLY_HERE_MOB_K))
+    fb.op('JSLt', a=hmob, b=mob_req, offset='nothere')
+    fb.label('here_go')
     b.call('haxe.ds.ObjectMap.set', rlyc, fb.dyn(dz), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'rlyk'), fb.dyn(fac), fb.dyn(dz))
     for mp in (rly, rly0, rlyp, rlypt):
@@ -484,7 +504,11 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     gfc = fb.reg(cx.t('f64'))
     fb.op('CallN', dst=gfc, fun=forecast, args=[fac, dz, b.const('f64', RALLY_FC_T), t_false, no_arr])
     _fc_sides(fb, b, cx, fac, bm, bh, 'gtime')
-    fb.op('JSLt', a=gfc, b=hin, offset='gtime')
+    fb.op('JSLt', a=gfc, b=cmin, offset='gtime')
+    fb.op('JTrue', cond=dz_mb_dying, offset='gcap_go')
+    fb.op('Mul', dst=mob_req, a=bh, b=_ratio(fb, b, RALLY_COMMIT_MOB_K))
+    fb.op('JSLt', a=mob_all, b=mob_req, offset='gtime')
+    fb.label('gcap_go')
     fb.op('Mov', dst=cwhy, src=fb.string('cap'))
     fb.op('JAlways', offset='gcommit')
     fb.label('gtime')
@@ -518,8 +542,10 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     gfc2 = fb.reg(cx.t('f64'))
     fb.op('CallN', dst=gfc2, fun=forecast, args=[fac, dz, b.const('f64', RALLY_FC_T), t_false, no_arr])
     _fc_sides(fb, b, cx, fac, bm, bh, 'gcede')
-    fb.op('JSGte', a=gfc2, b=hin, offset='gcommit')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', b.cast(fb.dyn(dz), 'ent.Structure')), offset='gcommit')
+    fb.op('JTrue', cond=dz_mb, offset='gcommit')
+    fb.op('JSLt', a=gfc2, b=cmin, offset='gcede')
+    fb.op('Mul', dst=mob_req, a=bh, b=_ratio(fb, b, RALLY_COMMIT_MOB_K))
+    fb.op('JSGte', a=mob_all, b=mob_req, offset='gcommit')
     fb.label('gcede')
     b.call('haxe.ds.ObjectMap.set', rlygu, fb.dyn(dz), fb.dyn(t))
     # the local threat when conceded, the same measure the reopen test reads (the forecast's side counts everything

@@ -93,6 +93,11 @@ MAINB_CMD_STRESS_BONUS = 15.0 # extra Main_Command priority when cp_used >= 18 a
 MAINB_RESEARCH_BONUS = 90.0   # Main_ResearchCenter priority boost while net Knowledge/day < MAINB_RESEARCH_KN_MAX (> Main_IntelAgency 85)
 MAINB_RESEARCH_BASE = 30      # Main_ResearchCenter baseline boost once net Knowledge/day >= MAINB_RESEARCH_KN_MAX
 MAINB_RESEARCH_KN_MAX = 20    # net Knowledge/day below which Main_ResearchCenter gets full MAINB_RESEARCH_BONUS
+MAINB_RECRUIT_BONUS = 35.0    # Main_RecruitCenter priority boost under Manpower starvation (mp < 45 & (cpf >= 8 or mpn < 15))
+MAINB_RECRUIT_STRUCTS = 5     # min owned structures for Main_RecruitCenter Manpower-starvation priority
+MAINB_RECRUIT_MP = 45.0       # Manpower stock below which Main_RecruitCenter starvation priority can fire
+MAINB_RECRUIT_CPF = 8         # free CP at/above which Main_RecruitCenter starvation priority fires
+MAINB_RECRUIT_MPN = 15.0      # net Manpower/day below which Main_RecruitCenter starvation priority fires
 MAINB_VATS_WAT_LO = 15        # net Water/day below which Main_RecyclingVats* gets +MAINB_VATS_BONUS
 MAINB_VATS_WAT_HI = 22        # net Water/day at/above which Main_RecyclingVats* takes -MAINB_VATS_PENALTY
 MAINB_VATS_BONUS = 35         # Main_RecyclingVats* boost when Water is tight (watn < 15)
@@ -215,6 +220,20 @@ def _emit_struct_gate(fb, b, cx, fac, min_structs, fail_lbl):
     fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', min_structs), offset=fail_lbl)
 
 
+def _emit_recruit_starved(fb, b, cx, fac, fail_lbl):
+    """Fall through when `fac` is Manpower-starved (`structs >= 5`, `mp < 45`, and `cpf >= 8` or `mpn < 15`),
+    else jump to `fail_lbl`."""
+    ok = _uid('mrs')
+    _emit_struct_gate(fb, b, cx, fac, MAINB_RECRUIT_STRUCTS, fail_lbl)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', DEN_RES_MP)),
+          b=b.const('f64', MAINB_RECRUIT_MP), offset=fail_lbl)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)),
+          b=b.const('f64', MAINB_RECRUIT_CPF), offset=ok)
+    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', DEN_RES_MP)),
+          b=b.const('f64', MAINB_RECRUIT_MPN), offset=fail_lbl)
+    fb.label(ok)
+
+
 def reach_days(fb, b, cx, fac, ks, dst):
     """dst (f64 reg) = the days a pick's shortfall may take to pay for the reservation to hold it (`ks`: the kind, a String reg, or None
     when the caller knows it is the Command Post; `fac`: the faction): RESERVE_DAYS (20), ECON_MAIN_RESERVE_DAYS (45) for
@@ -255,6 +274,12 @@ def reach_days(fb, b, cx, fac, ks, dst):
         fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
         fb.op('JAlways', offset=done)
         fb.label(nfp)
+        nrc = _uid('mrc')
+        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_RecruitCenter'))), b=b.const('i32', 0), offset=nrc)
+        _emit_recruit_starved(fb, b, cx, fac, done)
+        fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
+        fb.op('JAlways', offset=done)
+        fb.label(nrc)
         fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset=done)
     thr = _cp_thr(fb, b, cx, need, need_d, fac)
     cp_free = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES))
@@ -673,6 +698,16 @@ def _emit_research_center_bonus(fb, b, cx, ks, res):
     fb.op('JAlways', offset=done)
     fb.label(base_b)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RESEARCH_BASE))
+    fb.label(done)
+
+
+def _emit_recruit_center_bonus(fb, b, cx, ks, res):
+    """Add +MAINB_RECRUIT_BONUS (+35) to Main_RecruitCenter when Manpower-starved
+    (`structs >= 5`, `mp < 45`, and `cpf >= 8` or `mpn < 15`)."""
+    done = _uid('mrcr')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_RecruitCenter'))), b=b.const('i32', 0), offset=done)
+    _emit_recruit_starved(fb, b, cx, 1, done)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_RECRUIT_BONUS))
     fb.label(done)
 
 
@@ -1125,6 +1160,9 @@ def build_main_rank(cx, helpers, new_ids):
 
     # Research Center priority (+20% Knowledge & research Hegemony; stronger while Knowledge < MAINB_RESEARCH_KN_MAX)
     _emit_research_center_bonus(fb, b, cx, ks, res)
+
+    # Recruit Center Manpower-starvation priority (+35 when structs >= 5, mp < 45, and cpf >= 8 or mpn < 15)
+    _emit_recruit_center_bonus(fb, b, cx, ks, res)
 
     # Early Intel Agency priority once core Econ + Command are up (or on Base #2+) while net Intel/day < MAINB_INTEL_MIN
     _emit_intel_agency_bonus(fb, b, cx, s, ks, res)

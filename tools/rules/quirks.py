@@ -82,11 +82,16 @@ MP_EMERG_WATER_MIN = 10   # min net Water/day before RecruitmentOffice gets Manp
 MP_EMERG_STOCK = 45       # Manpower stock below which Manpower-starvation boost can fire
 MP_EMERG_NET = 2          # net Manpower/day at or below which tier-2 critical boost fires (+MP_EMERG_BONUS_HI)
 MP_EMERG_NET_LO = 6       # net Manpower/day below which tier-1 boost fires when free CP >= MP_EMERG_CPF
-MP_EMERG_CPF = 8          # min free CP for tier-1 Manpower-starvation boost (unfilled army stuck on Manpower)
+MP_EMERG_NET_MID = 18.0   # net Manpower/day below which sustained-starvation tier fires when free CP >= MP_EMERG_CPF
+MP_EMERG_CPF = 8          # min free CP for tier-1 / sustained-starvation Manpower boost (unfilled army stuck on Manpower)
 MP_EMERG_BONUS_HI = 55    # critical RecruitmentOffice boost when mp < 45 & mpn <= 2 (below first-Spice Refinery / crit Water)
 MP_EMERG_BONUS_LO = 40    # tier-1 RecruitmentOffice boost when mp < 45 & mpn < 6 & cpf >= 8 (bridges +4/-3 mpn oscillation)
-MP_EMERG_MAX = 2          # empire-wide cap on owned+building RecruitmentOffices for Manpower-starvation boost
+MP_EMERG_MID = 32.0       # sustained-starvation RecruitmentOffice boost when mp < 45 & mpn < 18 & cpf >= 8
+MP_EMERG_MAX = 2          # early-game empire-wide cap on owned+building RecruitmentOffices when structs < MP_EMERG_LATE_STRUCTS
+MP_EMERG_MAX_LATE = 3     # mid/late-game cap on owned+building RecruitmentOffices when structs >= 8 & sol_net >= 40
+MP_EMERG_LATE_STRUCTS = 8 # min owned structures to unlock 3rd RecruitmentOffice under Manpower starvation
 MP_EMERG_SOL_MIN = 30.0   # net Solari/day below which empire-wide RecruitmentOffice cap tightens to 1
+MP_EMERG_SOL_LATE = 40.0  # net Solari/day required to unlock 3rd RecruitmentOffice when structs >= 8
 PC_NET_BASE = 45          # base Plascrete/day excess-penalty cap (plus PC_NET_PER_VIL x owned villages)
 PC_NET_PER_VIL = 6        # additional Plascrete/day headroom per owned village before excess penalty fires
 PC_EARLY_NET_MAX = 60     # net Plascrete/day below which first PlascreteFactory on an open village gets PC_EARLY_BONUS
@@ -493,31 +498,42 @@ def emit_water_emerg(fb, b, cx, wn, wfr, best, wmb, wopen, wb, min_alt1=3):
 
 def emit_mp_emerg(fb, b, cx, fac, s, res):
     """Boost `RecruitmentOffice` when Manpower is starving (`mp < MP_EMERG_STOCK` and Water >= `MP_EMERG_WATER_MIN`
-    and village `s` has an empty slot, capped empire-wide at `< MP_EMERG_MAX` (2), or `< 1` if `sol_net < 30`):
-    `+MP_EMERG_BONUS_HI` if `mpn <= MP_EMERG_NET`, else `+MP_EMERG_BONUS_LO` if `mpn < MP_EMERG_NET_LO` and
-    free CP >= `MP_EMERG_CPF` (bridges early +4/-3 mpn recruitment oscillations)."""
+    and village `s` has an empty slot; capped at `< 1` if `sol_net < 30`, `< MP_EMERG_MAX` (2) when `structs < 8`,
+    and `< MP_EMERG_MAX_LATE` (3) once `structs >= 8` and `sol_net >= 40`): `+MP_EMERG_BONUS_HI` if `mpn <= 2`,
+    else `+MP_EMERG_BONUS_LO` if `mpn < 6` & `cpf >= 8`, else `+MP_EMERG_MID` if `mpn < 18` & `cpf >= 8`."""
     u = _uid('mpe')
-    done, lo, rok = u + 'd', u + 'l', u + 'r'
+    done, lo, mid, rok, late = u + 'd', u + 'l', u + 'm', u + 'r', u + 't'
     fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 0), offset=done)
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
           b=b.const('f64', MP_EMERG_WATER_MIN), offset=done)
     fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', DEN_RES_MP)),
           b=b.const('f64', MP_EMERG_STOCK), offset=done)
     rcnt = _emit_fac_upg_cnt(fb, cx, fac, fb.string('RecruitmentOffice'))
-    fb.op('JSGte', a=rcnt, b=b.const('i32', MP_EMERG_MAX), offset=done)
+    fb.op('JSGte', a=rcnt, b=b.const('i32', MP_EMERG_MAX_LATE), offset=done)
     fb.op('JSLt', a=rcnt, b=b.const('i32', 1), offset=rok)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', MP_EMERG_SOL_MIN), offset=done)
+    soln = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
+    fb.op('JSGte', a=rcnt, b=b.const('i32', MP_EMERG_MAX), offset=late)
+    fb.op('JSLt', a=soln, b=b.const('f64', MP_EMERG_SOL_MIN), offset=done)
+    fb.op('JAlways', offset=rok)
+    fb.label(late)
+    fb.op('JSLt', a=soln, b=b.const('f64', MP_EMERG_SOL_LATE), offset=done)
+    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset=done)
+    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', MP_EMERG_LATE_STRUCTS), offset=done)
     fb.label(rok)
     mpn = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', DEN_RES_MP))
     fb.op('JSGt', a=mpn, b=b.const('f64', MP_EMERG_NET), offset=lo)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MP_EMERG_BONUS_HI))
     fb.op('JAlways', offset=done)
     fb.label(lo)
-    fb.op('JSGte', a=mpn, b=b.const('f64', MP_EMERG_NET_LO), offset=done)
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP)),
           b=b.const('f64', MP_EMERG_CPF), offset=done)
+    fb.op('JSGte', a=mpn, b=b.const('f64', MP_EMERG_NET_LO), offset=mid)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MP_EMERG_BONUS_LO))
+    fb.op('JAlways', offset=done)
+    fb.label(mid)
+    fb.op('JSGte', a=mpn, b=b.const('f64', MP_EMERG_NET_MID), offset=done)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MP_EMERG_MID))
     fb.label(done)
 
 
