@@ -15,7 +15,7 @@ Pure bytecode-emission helpers shared by `rules/victory.py`:
 from rules.common import *  # noqa: F401,F403  bytecode & map helpers
 from rules import bkstate as bks
 from rules.bkcamp.numbers import VK_UNR_D, VK_UNR_DT, emit_press_retry
-from rules.bkstate import DAY, ETA_MAX
+from rules.bkstate import DAY, ETA_MAX, LATE_HEG, LATE_KEEP
 from rules.thresholds import CH_FINISH, CH_NONE, CONTEST_SPD, KILL_DAYS_DIV, RES_SOLARI, SPARE_FRESH
 from rules.vproact import PROACTIVE_DMG_HOLD_HP, PROACTIVE_KEEP, PROACTIVE_KEEP_DMG, _own_combat_count
 
@@ -450,8 +450,13 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
             fb.op('JEq', a=v2_heg, b=b.const('i32', 0), offset=u + 'ally_eta')
             fb.op('Mov', dst=h2a, src=b.call('ent.Faction.getResource', c2, b.const('i32', 7)))
             fb.op('Mov', dst=h2b, src=b.call('ent.Faction.getResource', tg, b.const('i32', 7)))
+            fb.op('JSLt', a=h2a, b=h2b, offset=u + 'ally_eta')
             fb.op('Mov', dst=t2r, src=fb.string('heg'))
-            fb.op('JSGte', a=h2a, b=h2b, offset=ok_)
+            fb.op('JSGte', a=h2a, b=b.const('f64', LATE_HEG * LATE_KEEP), offset=ok_)
+            dv2h = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(c2))
+            fb.op('JNull', reg=dv2h, offset=u + 'ally_eta')
+            fb.op('SafeCast', dst=h2b, src=dv2h)
+            fb.op('JSLte', a=h2b, b=b.const('f64', VT2_RIVAL_ETA), offset=ok_)
             fb.label(u + 'ally_eta')
             dv2 = b.call('haxe.ds.ObjectMap.get', bkd, fb.dyn(c2))
             fb.op('JNull', reg=dv2, offset=ch_)

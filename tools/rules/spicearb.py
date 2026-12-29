@@ -36,9 +36,10 @@ Solari emergency & cap-overflow overrides force cashout (`target_tr = tax_min`) 
 Row `sparb` (throttled 60 s per faction): `(f, m, br, er, brn, tr, want, flr, spi, ceil, sol, snx)`."""
 from rules import bkstate as bks
 from rules import reserve
-from rules.common import FB, RES_CP, RES_SOLARI, B, _global_map, _log_ev, _throttle
+from rules.chbudget import require_economy
+from rules.common import FB, RES_CP, RES_SOLARI, B, _global_map, _log_ev, _map_val, _throttle
 from rules.solcarry import KIT_SOL_PAD, emit_kit_reserve
-from rules.thresholds import TR_LATE, TR_T, TR_UNIT
+from rules.thresholds import CH_FINISH, CH_NONE, TR_LATE, TR_T, TR_UNIT
 
 ARB_LOG_T = 60            # s: `sparb` log throttle per faction
 ARB_MIN_SPD = 1.0         # raw Spice/day below which arbitrage skips
@@ -110,6 +111,10 @@ ARB_EMG_MAP = 'sparb_emg' # global ObjectMap: faction -> 1.0 while latched in So
 ARB_SNX_MAP = 'sparb_snx' # global ObjectMap: faction -> EMA-smoothed ex-Spice Solari net
 ARB_TS_MAP = 'sparb_ts'   # global ObjectMap: faction -> st.time of last setTradeRatio write
 DBRES_MAP = 'dbres'       # global ObjectMap: faction -> 1.0 while DeployMainBase reserve is active
+ARB_CHM_ALERT_D = 30.0    # days: rival CH_FINISH triggering CHOAM-race Spice liquidation (`m='chm'`)
+ARB_CHM_ALERT_SH = 0.35   # rival CHOAM share ratio triggering CHOAM-race Spice liquidation (`m='chm'`)
+ARB_CHM_CRISIS_SH = 0.45  # rival CHOAM share ratio (with ARB_CHM_CRISIS_D) waiving Guild Tax floor (`tfloor = 0`)
+ARB_CHM_CRISIS_D = 10.0   # days: rival CH_FINISH (with ARB_CHM_CRISIS_SH) waiving Guild Tax floor (`tfloor = 0`)
 
 
 def _emit_has_branch(fb, b, cx, fac, zi, one_i):
@@ -278,6 +283,59 @@ def _emit_late_reserve(fb, b, cx, rem, cost, stock, pd, sol, ceil, tfloor, zero,
     fb.op('JSGte', a=gap, b=one, offset='late_done')
     fb.op('Mov', dst=tfloor, src=gap)
     fb.label('late_done')
+
+
+def _emit_choam_race(fb, b, cx, fac, st, rem, tfloor, zero, zi, one_i):
+    """Scan living rivals' `CH_FINISH` and `choamMarket.getFactionSharesRatio` (when Economy victory is enabled and
+    market is open): returns i32 `chm_alert` (1 when any rival has `eta <= 30d` or `sh >= 35%`), and waives `tfloor`
+    to `0.0` on existential CHOAM crisis (`eta < rem / DAY`, or `sh >= 45%` and `eta <= 10d`)."""
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    chm_alert, chm_crisis, ci = fb.reg(i32), fb.reg(i32), fb.reg(i32)
+    rem_d, csh, cdl = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    cand = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=chm_alert, src=zi)
+    fb.op('Mov', dst=chm_crisis, src=zi)
+    fb.op('Mov', dst=ci, src=zi)
+    fb.op('Null', dst=cand)
+    fb.op('Mov', dst=csh, src=zero)
+    fb.op('Mov', dst=cdl, src=b.const('f64', CH_NONE))
+    fb.op('SDiv', dst=rem_d, a=rem, b=b.const('f64', bks.DAY))
+    require_economy(fb, b, cx, st, 'chm_done')
+    mkt = b.field(st, 'choamMarket')
+    fb.op('JNull', reg=mkt, offset='chm_done')
+    fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', mkt), offset='chm_done')
+    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset='chm_done')
+    finm = _global_map(fb, b, cx, CH_FINISH)
+    b.loop_head('chm_lp')
+    fb.op('JSGte', a=ci, b=b.field(facs, 'length'), offset='chm_done')
+    fb.op('Mov', dst=cand, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, ci), 'ent.Faction'))
+    fb.op('Incr', dst=ci)
+    fb.op('JNull', reg=cand, offset='chm_lp')
+    fb.op('JEq', a=cand, b=fac, offset='chm_lp')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', cand), offset='chm_lp')
+    fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', mkt, cand), offset='chm_lp')
+    fb.op('Mov', dst=csh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, cand))
+    fb.op('Mov', dst=cdl, src=b.const('f64', CH_NONE))
+    _map_val(fb, b, cx, finm, cand, 'chm_noeta', dst=cdl)
+    fb.label('chm_noeta')
+    fb.op('JSLte', a=cdl, b=b.const('f64', ARB_CHM_ALERT_D), offset='chm_al')
+    fb.op('JSLt', a=csh, b=b.const('f64', ARB_CHM_ALERT_SH), offset='chm_cr')
+    fb.label('chm_al')
+    fb.op('Mov', dst=chm_alert, src=one_i)
+    fb.label('chm_cr')
+    fb.op('JSLt', a=cdl, b=rem_d, offset='chm_setc')
+    fb.op('JSLt', a=csh, b=b.const('f64', ARB_CHM_CRISIS_SH), offset='chm_lp')
+    fb.op('JSGt', a=cdl, b=b.const('f64', ARB_CHM_CRISIS_D), offset='chm_lp')
+    fb.label('chm_setc')
+    fb.op('Mov', dst=chm_crisis, src=one_i)
+    fb.op('Mov', dst=chm_alert, src=one_i)
+    fb.op('JAlways', offset='chm_lp')
+    fb.label('chm_done')
+    fb.op('JEq', a=chm_crisis, b=zi, offset='chm_end')
+    fb.op('Mov', dst=tfloor, src=zero)
+    fb.label('chm_end')
+    return chm_alert
 
 
 def _emit_emg_check(fb, b, cx, fac, sol, free_sol, kit_rsv, mode, urgent, zero, one, zi, one_i, apply_lbl):
@@ -513,6 +571,7 @@ def build_spice_arb(cx, helpers):
     sol, sol_net, cur_tr, spi_sol_max, raw_snx, sol_net_ex, ts_map, dt = _emit_snx_ema(fb, b, cx, 0, 1, now, raw_spd, eff_rate, zero, one)
     _emit_recall_floor_cap(fb, b, cx, 7, sol, raw_snx, spi_sol_max, tfloor, zero, one)
     _emit_late_reserve(fb, b, cx, 7, 3, 4, 5, sol, ceil, tfloor, zero, one)
+    chm_alert = _emit_choam_race(fb, b, cx, 0, 2, 7, tfloor, zero, zi, one_i)
     sres, hsol, kit_rsv, free_sol = (fb.reg(f64) for _ in range(4))
     fb.op('Mov', dst=sres, src=zero)
     ctl = b.field(0, 'aiController')
@@ -541,6 +600,12 @@ def build_spice_arb(cx, helpers):
     fb.op('Mov', dst=urgent, src=one_i)
     fb.op('JAlways', offset='apply')
     fb.label('not_hi')
+    # CHOAM race alert / crisis -> urgent cashout to tfloor (0.0 on existential crisis)
+    fb.op('JEq', a=chm_alert, b=zi, offset='not_chm')
+    fb.op('Mov', dst=mode, src=fb.string('chm'))
+    fb.op('Mov', dst=urgent, src=one_i)
+    fb.op('JAlways', offset='apply')
+    fb.label('not_chm')
     # Cap-overflow override -> urgent cashout
     fb.op('JSLt', a=4, b=ceil, offset='not_cap')
     fb.op('Mov', dst=mode, src=fb.string('cap'))

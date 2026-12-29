@@ -992,9 +992,9 @@ def build_bkill_propose(cx, helpers):
     r2_eta = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=r2_eta, src=b.const('f64', ETA_MAX))
     fb.op('JSLt', a=r2_wc, b=b.const('i32', 1), offset='r2_go')
-    # Already at war (`r2_wc >= 1`): do not break an active peace on second racer `r2` while `r2` is already fighting
-    # our primary leader `cur`, unless `r2` is genuinely imminent (`REAL_ETA` or `ROUTE_CHOAM` <= `R2_WAR_CRISIS_D`).
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', st, fac, r2), offset='r2_p_ok')
+    # Already at war (`r2_wc >= 1`): do not open a new front on second racer `r2` (whether Neutral or at Peace;
+    # line 971 already guarantees `!areAtWar(fac, r2)`) while `r2` is actively fighting our primary leader `cur`,
+    # unless `r2` is genuinely imminent (`REAL_ETA` or `ROUTE_CHOAM` <= `R2_WAR_CRISIS_D`).
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, r2, cur), offset='r2_p_ok')
     r2_ev0 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(r2))
     fb.op('JNull', reg=r2_ev0, offset='r2_pch')

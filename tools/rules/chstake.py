@@ -46,9 +46,10 @@ CH_CORRINO_WAR_OVF_CPF = 2.0      # max free CP required alongside CH_CORRINO_WA
 CH_BLOCK_CRIT_PX = 2500.0         # emergency block share ceiling when rival is >= 45% / <= 5d or can win within open + CH_LOT
 CH_BLOCK_CRIT_SH = 0.45           # rival CHOAM share ratio triggering CH_BLOCK_CRIT_PX
 CH_BLOCK_CRIT_D = 5.0             # rival finish horizon triggering CH_BLOCK_CRIT_PX
-CH_BLOCK_EARLY_SH = 0.28          # rival CHOAM share ratio for early `block` entry against a confirmed CHOAM-route leader
+CH_STAKE_CHEAP_PX = 80.0          # max share quote `qb` exempting any CH_STAKE faction (`tgt > 0`) from `path_check`
+CH_BLOCK_EARLY_SH = 0.22          # rival CHOAM share ratio for early `block` entry against a confirmed CHOAM-route leader
 CH_BLOCK_EARLY_D = 45.0           # rival finish horizon for early `block` entry against a confirmed CHOAM-route leader
-CH_BLOCK_EARLY_SOL = 1200.0       # min `free` Solari for early `block` entry against a confirmed CHOAM-route leader
+CH_BLOCK_EARLY_SOL = 800.0        # min `free` Solari for early `block` entry against a confirmed CHOAM-route leader
 
 
 def pinned_frac(v):
@@ -362,6 +363,18 @@ def path_check(fb, b, cx, x, kind, mode, tgt, s, tot, qb, pool, free, wr, why, n
     fb.label(cwc)
     corrino_stake_exempt(fb, b, cx, x, kind, sol_net, skip, free=free, wr=wr, qb=qb, active_l2=active_l2)
     fb.op('JSLte', a=tgt, b=zero, offset=skip)
+    # Early cheap-share buying: any CH_STAKE faction (`tgt > 0`) with positive net income and liquidity for a lot + floor
+    # buys cheap shares (`qb <= CH_STAKE_CHEAP_PX`) instead of sitting at `why=path` while rivals sweep the open market.
+    cpx_no = _uid('chcpx')
+    fb.op('JSGt', a=qb, b=b.const('f64', CH_STAKE_CHEAP_PX), offset=cpx_no)
+    sn = sol_net if sol_net is not None else b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', RES_SOLARI))
+    fb.op('JSLte', a=sn, b=zero, offset=cpx_no)
+    sur_c, need_c = fb.reg(f64), fb.reg(f64)
+    fb.op('Sub', dst=sur_c, a=free, b=wr)
+    fb.op('Mul', dst=need_c, a=qb, b=b.const('f64', CH_BUY_LOT))
+    fb.op('Add', dst=need_c, a=need_c, b=b.const('f64', CH_KEEP_SOL))
+    fb.op('JSGte', a=sur_c, b=need_c, offset=skip)
+    fb.label(cpx_no)
     f, inc = fb.reg(f64), fb.reg(f64)
     kb, kf, c0 = line_cost(fb, b, cx, s, tot, qb, pool, skip)
     net, _, _ = solari_carry(fb, b, cx, x)   # the structural net (rules/solcarry.py): a one-day trough does not stop a run, a spike does not start one

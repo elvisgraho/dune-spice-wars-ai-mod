@@ -4,13 +4,13 @@ from rules import bkstate as bks, reserve
 from rules.chstake import CH_BLOCK_CRIT_D, CH_BLOCK_CRIT_SH, WIN_FRAC, bonus_shortfall, null_arg
 from rules.solcarry import emit_kit_reserve
 
-CH_BLOCK_BYPASS_SH = 0.44  # rival CHOAM share ratio bypassing stuck sres/building reserves in `block` mode
-CH_BLOCK_BYPASS_D = 10.0   # days: rival finish horizon bypassing stuck sres/building reserves in `block` mode
+CH_BLOCK_BYPASS_SH = 0.38  # rival CHOAM share ratio bypassing stuck sres/building reserves in `block` mode
+CH_BLOCK_BYPASS_D = 18.0   # days: rival finish horizon bypassing stuck sres/building reserves in `block` mode
 CH_BLOCK_BIG_LOT = 10     # incremental block during a rival sprint or price crash
 CH_BLOCK_BIG_SH = 0.32    # minimum rival share ratio for a sprint
 CH_BLOCK_BIG_PX = 200.0   # maximum crash quote
 CH_BLOCK_BIG_OPEN = 20.0  # minimum crash supply
-CH_BLOCK_DRIBBLE_KEEP = 150.0  # operating cash when only one share can be bought
+CH_BLOCK_KIT_KEEP = 500.0  # Solari kept for MDefenseSabotage kit during non-critical L2 base-kill `block`
 CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
 CH_STAKE_FLOOR = 1000  # minimum after a voluntary stake before income adjustments
 CH_ARMY_SURPLUS = 2000  # extra Solari cushion above the war reserve, uncovered refill, operating floor and lot
@@ -47,13 +47,14 @@ def check_army_budget(fb, b, cx, x, mode, net, surplus, refill_held, price, lot_
     fb.label(cp_ok)
 
 
-def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, quote, pool):
+def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, fac=None):
     """Return `(b_free, b_emerg, b_keep)` for CHOAM `block` mode:
-    - When `crit_now` is True or rival is in imminent emergency win range (`lsh >= 0.44` or `dl <= 10d`), `b_emerg`
+    - When `crit_now` is True or rival is in emergency win range (`lsh >= 0.38` or `dl <= 18d`), `b_emerg`
       is True and `b_free = max(free, sol)` (bypassing stuck engine `sres`/building reserves).
     - When `crit_now` is True (`ldn <= open + CH_LOT`) OR `lsh >= CH_BLOCK_CRIT_SH` (0.45) OR `dl <= CH_BLOCK_CRIT_D`
-      (5d), release the last 150 Solari only if the pool and buyer can cover two shares.
-      An immediate denial bypasses this helper. Other blocks keep CH_KEEP_SOL."""
+      (5d), `b_keep = 0` so even a last-click 1-share save spends all remaining Solari.
+    - Otherwise, protect `CH_BLOCK_KIT_KEEP` (500 Solari for `MDefenseSabotage`) during L2 base-kill campaigns
+      (`PLAN_LEVEL >= 2`), else `CH_KEEP_SOL`."""
     u = _uid('cheb')
     f64 = cx.t('f64')
     b_free, b_keep = fb.reg(f64), fb.reg(f64)
@@ -64,18 +65,15 @@ def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, quote, pool):
     fb.op('JTrue', cond=crit_now, offset=u + 'c')
     fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_CRIT_SH), offset=u + 'c')
     fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_CRIT_D), offset=u + 'c')
+    if fac is not None:
+        bks.plan_level_below(fb, b, cx, fac, 2, u + 'nk')
+        fb.op('Mov', dst=b_keep, src=b.const('f64', CH_BLOCK_KIT_KEEP))
+        fb.label(u + 'nk')
     fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_BYPASS_SH), offset=u + 'y')
     fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_BYPASS_D), offset=u + 'd')
     fb.op('JAlways', offset=u + 'y')
     fb.label(u + 'c')
     fb.op('Mov', dst=b_keep, src=b.const('f64', 0))
-    fb.op('JSLt', a=pool, b=b.const('f64', 2), offset=u + 'single')
-    # The market applies the buyer's developments and faction discounts to the whole lot.
-    px2 = fb.reg(f64)
-    fb.op('Add', dst=px2, a=quote, b=quote)
-    fb.op('JSGte', a=sol, b=px2, offset=u + 'y')
-    fb.label(u + 'single')
-    fb.op('Mov', dst=b_keep, src=b.const('f64', CH_BLOCK_DRIBBLE_KEEP))
     fb.label(u + 'y')
     fb.op('Bool', dst=b_emerg, value=True)
     fb.op('JSLte', a=sol, b=b_free, offset=u + 'd')

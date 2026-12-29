@@ -234,6 +234,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JSLte', a=cdl, b=c_bkd, offset=bkl_ok)
     fb.op('JSGte', a=csh, b=c_emsh, offset=bkl_ok)
     fb.op('JSLt', a=csh, b=c_ersh, offset=bkl_h)
+    fb.op('JSGte', a=csh, b=_ratio(fb, b, 0.25), offset=bkl_ok)
     crt_v = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(cand))
     fb.op('JNull', reg=crt_v, offset=bkl_h)
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(crt_v, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=bkl_h)
@@ -275,7 +276,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JSGt', a=dl, b=b.const('f64', bks.IMMINENT_D), offset=nbk)
     fb.label(urgent)
     fb.op('JSGt', a=bpx, b=bceil, offset=nbk)
-    bfree, b_em, b_ksol = emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, qb, po)
+    bfree, b_em, b_ksol = emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, fac=x)
     # Army CP utilization for war/rebuild and low-net emergency `block` guards (cp_used = cp_cap - cp_free vs 0.85 * cp_cap).
     b_cp_cap, b_cp_free, b_cp_used, b_cp_bar = (fb.reg(f64) for _ in range(4))
     fb.op('Mov', dst=b_cp_cap, src=b.call('ent.Faction.getCachedResProd', x, b.const('i32', RES_CP)))
@@ -324,11 +325,10 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_EMERG_D), offset=bf_em_no)
     fb.label(bf_em)
     # Cap emergency 1-share dribbles when far behind (< 20% shares) and modest income (< 400/d):
-    # only spend if Solari >= b_war_sol AND army is filled (>= 85% CP cap).
+    # guard Solari >= b_war_sol (no CP >= 85% gate so minor skirmish casualties never disable emergency denial).
     fb.op('JSGte', a=bp, b=b.const('f64', CH_BLOCK_WAR_BP), offset=bf_em_ec)
     fb.op('JSGte', a=net, b=b.const('f64', CH_BLOCK_EMERG_NET), offset=bf_em_ec)
     fb.op('JSLt', a=sol, b=b_war_sol, offset=bf_em_no)
-    fb.op('JSLt', a=b_cp_used, b=b_cp_bar, offset=bf_em_no)
     fb.label(bf_em_ec)
     fb.op('JSLt', a=po, b=one, offset=bf_em_no)
     fb.op('Add', dst=bml, a=bpx, b=b_ksol)
@@ -340,13 +340,13 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(bf_em_chk)
     fb.op('JSGte', a=bfree, b=bml, offset=bf_ok)
     fb.label(bf_em_no)
-    # Earlier `block` against confirmed CHOAM-route leaders (`bkrt == 'choam'`): engage at >= 28% or <= 45d while
-    # prices are still <= CH_BLOCK_PX, economy is positive with >= CH_BLOCK_EARLY_SOL free, and army CP is healthy.
+    # Earlier `block` against CHOAM contenders (>= 25% any route, or >= 22% / <= 45d on `bkrt == 'choam'`).
     bf_er_ok, bf_er_no = _uid('chbero'), _uid('chbern')
+    fb.op('JSGt', a=bpx, b=b.const('f64', CH_BLOCK_PX), offset=bf_er_no)
+    fb.op('JSGte', a=lsh, b=_ratio(fb, b, 0.25), offset=bf_er_ok)
     lrt_v = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(ldr))
     fb.op('JNull', reg=lrt_v, offset=bf_er_no)
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(lrt_v, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=bf_er_no)
-    fb.op('JSGt', a=bpx, b=b.const('f64', CH_BLOCK_PX), offset=bf_er_no)
     fb.op('JSGte', a=lsh, b=c_ersh, offset=bf_er_ok)
     fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_EARLY_D), offset=bf_er_no)
     fb.label(bf_er_ok)
@@ -366,10 +366,16 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=ldc, src=block_cost(fb, b, cx, ldn, tot, qb))
     fb.op('JSLt', a=bcap, b=ldc, offset=nbk)
     fb.label(bf_ok)
-    # Any active military plan (`PLAN_LEVEL >= 1`): guard Solari/CP unless rival is in imminent/crit emergency (`b_em`).
-    bkw_ok = _uid('chbkw')
+    # Active military plan (`PLAN_LEVEL >= 1`): guard Solari/CP unless `b_em` or `V_TGT` is on route `'choam'`.
+    bkw_ok, bkw_w = _uid('chbkw'), _uid('chbkww')
     fb.op('JTrue', cond=b_em, offset=bkw_ok)
     bks.plan_level_below(fb, b, cx, x, 1, bkw_ok)
+    bkw_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(x))
+    fb.op('JNull', reg=bkw_v, offset=bkw_w)
+    bkw_r = b.call('haxe.ds.ObjectMap.get', bkrt, bkw_v)
+    fb.op('JNull', reg=bkw_r, offset=bkw_w)
+    fb.op('JEq', a=b.call('String.__compare', b.cast(bkw_r, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=bkw_ok)
+    fb.label(bkw_w)
     fb.op('JSLt', a=sol, b=b_war_sol, offset=nbk)
     fb.op('JSLt', a=b_cp_used, b=b_cp_bar, offset=nbk)
     protect_war_cash(fb, b, cx, sol, bfree, b_war_sol, b_ksol)
