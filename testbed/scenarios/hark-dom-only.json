@@ -1,0 +1,48 @@
+{
+  "_doc": "Harkonnen 1v3 Domination-only base-kill test vs Atreides, Smugglers, Corrino (all vanilla Insane via VANILLA_FACTIONS; Harkonnen slot 1 in data order). Random map seed (0) with Hegemony/Political/Economy disabled so Harkonnen must close by destroying Main Bases / Assassination.",
+  "startResources": {},
+  "armies": {},
+  "factions": [
+    "Atreides",
+    "Harkonnen",
+    "Smugglers",
+    "Corrino"
+  ],
+  "humanSlot": 1,
+  "mapCells": 130,
+  "noFog": false,
+  "macros": {
+    "O": [
+      "seed 0",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "info"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "constants": {},
+  "lateMinutes": 0,
+  "speed": 8,
+  "grantDevelopments": {},
+  "allowVictories": [],
+  "switches": {
+    "VANILLA_FACTIONS": [
+      "Atreides",
+      "Smugglers",
+      "Corrino"
+    ]
+  }
+}

@@ -786,9 +786,26 @@ def _ready_gate(fb, b, cx, helpers, orders, army, t, why, skip, *, refill, worm=
     fb.op('JTrue', cond=r, offset=u + 'wm')
     # The optional worm label controls claim renewal, never eligibility. New recruits must wait on rock too.
     _worm_cohort_rock(fb, b, cx, e, u + 'wm', u + 'st')
-    # Active non-main-base village occupation (e.g. muster footalt Pillage / footann Annex with no vanilla AIOrder): let it finish
+    # Active non-main-base village occupation: let it finish, except in Phase-2 base dispatch (`be is not None`)
+    # bypass `occhold` when occupying a non-`FOOT_ANNEX[fac]` village whose `occupationAction != 'Annex'` (e.g.
+    # Liberate/Pillage after `BC_FH_MAX_T` clears `FOOT_ANNEX`) so Phase-2 marchers leave for `kring`.
+    if be is not None:
+        oc = b.field(army, 'occupiedStructure')
+        fb.op('JNull', reg=oc, offset=u + 'oc')
+        fav = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(b.call('ent.Entity.get_owner', e)))
+        fb.op('JNull', reg=fav, offset=u + 'onf')
+        fb.op('JEq', a=oc, b=b.cast(fav, 'ent.Structure'), offset=u + 'oc')
+        fb.label(u + 'onf')
+        sg = b.field(oc, 'siege')
+        fb.op('JNull', reg=sg, offset=u + 'oc')
+        oak = b.call('ent.comp.SiegeComponent.getOccupationActionKind', sg)
+        fb.op('JNull', reg=oak, offset=u + 'oc')
+        fb.op('JNotEq', a=b.call('String.__compare', oak, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=u + 'od2')
+        fb.label(u + 'oc')
     fb.op('Call1', dst=r, fun=helpers['occhold'], arg0=army)
     fb.op('JTrue', cond=r, offset=u + 'ho')
+    if be is not None:
+        fb.label(u + 'od2')
     _claimed(fb, b, cx, army, _ratio(fb, b, P_RAZE), t, u + 'cl', u + 'ok')
     for lab, name in ((u + 'dy', 'dying'), (u + 'rf', 'refill'), (u + 'st', 'starved'), (u + 'ho', 'hold'), (u + 'wm', 'worm'), (u + 'cl', 'claim')):
         if lab == u + 'rf' and not refill:

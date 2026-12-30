@@ -18,7 +18,7 @@ Defense MAINBASE_P, a world event DISC_P) and aimod_free (hunts, raids, strand: 
 their own priority. Logs `claimx` (a, held prio, asked prio, src) when a pick drops an army, per army per 30 s.
 Replaced: `keepord`, `rallied` (armyclaims._rallying). Kept by design: `rlock` (post-retreat cooldown), `take-keep` (share limit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _claimed
+from rules.armyclaims import _bk_target, _claimed
 from rules import bkstate as bks
 from rules.commands import _move_to, _moving_to_point, _take_army
 from rules.leave import occ_keeper
@@ -259,7 +259,9 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielde
           b=b.const('i32', 0), offset='cap_done')
     fb.label('cap_other')
     yu = _uid('cy')
+    investigate = _order_type_index(cx, 'Investigate')
     fb.op('JEq', a=kind, b=b.const('i32', DISCOVERY), offset=yu + 'y')
+    fb.op('JEq', a=kind, b=b.const('i32', investigate), offset=yu + 'y')
     fb.op('JNotEq', a=kind, b=b.const('i32', PATROL), offset=yu + 'np')
     ptgt = b.call('logic.ai.AIOrder.getTarget', o)
     fb.op('JNull', reg=ptgt, offset=yu + 'y')
@@ -275,8 +277,13 @@ def _observe_capture(fb, b, cx, helpers, fac, a, o, pr, t, targets, kind, yielde
     fb.op('JSGt', a=b.call('ent.Structure.getAirfieldRange', pts), b=b.const('f64', 0), offset='cap_done')
     fb.op('JAlways', offset=yu + 'y')
     fb.label(yu + 'np')
-    # occhold-pinned occupation guard must not be yanked off an active occupation by a Military ArmyFight (T_GROUP) order
+    # Pre-occupation neutral Annex competing with FOOT_ANNEX yields; occhold-pinned guard yields Military T_GROUP
     fb.op('JNotEq', a=kind, b=b.const('i32', MILITARY), offset=yu + 'nm')
+    fb.op('JNull', reg=order_target, offset=yu + 'tg')
+    fb.op('JEq', a=order_target, b=target, offset=yu + 'tg')
+    fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', order_target), offset=yu + 'tg')
+    fb.op('JSLt', a=b.field(o, 'phase'), b=b.const('i32', ACTION), offset=yu + 'y')
+    fb.label(yu + 'tg')
     mtt = b.field(o, 'targetType')
     fb.op('JNull', reg=mtt, offset=yu + 'nm')
     mti = fb.reg(cx.t('i32'))
@@ -338,6 +345,22 @@ def _order_type_index(cx, name):
     return names.index(name)
 
 
+def _p2_skip_occ(fb, b, cx, fac, occ, skip):
+    """Jump to `skip` when `occ` is a non-`FOOT_ANNEX[fac]`, non-`Annex` occupation (e.g. Liberate/Pillage)."""
+    u = _uid('p2o')
+    fb.op('JNull', reg=occ, offset=u + 'd')
+    fav = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac))
+    fb.op('JNull', reg=fav, offset=u + 'nf')
+    fb.op('JEq', a=occ, b=b.cast(fav, 'ent.Structure'), offset=u + 'd')
+    fb.label(u + 'nf')
+    sg = b.field(occ, 'siege')
+    fb.op('JNull', reg=sg, offset=u + 'd')
+    oak = b.call('ent.comp.SiegeComponent.getOccupationActionKind', sg)
+    fb.op('JNull', reg=oak, offset=u + 'd')
+    fb.op('JNotEq', a=b.call('String.__compare', oak, fb.dyn(fb.string('Annex'))), b=b.const('i32', 0), offset=skip)
+    fb.label(u + 'd')
+
+
 def build_tasks_tick(cx, helpers, new_ids=None):
     """aimod_tasks(mil, dt): the refresher (see module doc)."""
     send_assassin = _order_type_index(cx, 'SendAssassin')
@@ -352,12 +375,24 @@ def build_tasks_tick(cx, helpers, new_ids=None):
     t = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(st, 'time'))
     _tick(fb, b, cx, t, TASK_T, 'end')
+    rec_map = _global_map(fb, b, cx, 'ocrec')
+    p2_act = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=p2_act, value=False)
+    p2_bl = _bk_target(fb, b, cx, fac, 'p2_d')
+    p2_be = bks.camp_base(fb, b, cx, fac, p2_bl, 'p2_d')
+    bks.plan_level_below(fb, b, cx, fac, 2, 'p2_d')
+    p2_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(p2_be))
+    fb.op('JNull', reg=p2_pv, offset='p2_d')
+    p2_pi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=p2_pi, src=p2_pv)
+    fb.op('JNotEq', a=p2_pi, b=b.const('i32', 2), offset='p2_d')
+    fb.op('Bool', dst=p2_act, value=True)
+    fb.label('p2_d')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset='occ_post')
     tkp, tkt = _global_map(fb, b, cx, 'tkp'), _global_map(fb, b, cx, 'tkt')
     conmap = _global_map(fb, b, cx, 'hcon')
     targets = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
-    rec_map = _global_map(fb, b, cx, 'ocrec')
     spd_ref_t = cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value
     spd_noref = fb.reg(spd_ref_t)
     fb.op('Null', dst=spd_noref)
@@ -466,6 +501,9 @@ def build_tasks_tick(cx, helpers, new_ids=None):
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', de), b=_ratio(fb, b, 0.85), offset='ok_no')
     fb.op('JSLte', a=b.field(units, 'length'), b=b.const('i32', 1), offset='ok_no')
     fb.label('ok_chk')
+    fb.op('JFalse', cond=p2_act, offset='ok_p2d')
+    _p2_skip_occ(fb, b, cx, fac, b.field(a, 'occupiedStructure'), 'ok_no')
+    fb.label('ok_p2d')
     if 'occhold' in helpers:
         ocq = fb.reg(cx.t('bool'))
         fb.op('Call1', dst=ocq, fun=helpers['occhold'], arg0=a)
@@ -503,6 +541,16 @@ def build_tasks_tick(cx, helpers, new_ids=None):
     _release_owner(fb, b, cx, helpers, a, 'order', pr)  # an order above the owner's claim (or after its lapse) took it
     fb.op('JAlways', offset='u')
     fb.label('occ_post')
+    fb.op('JFalse', cond=p2_act, offset='occ_sw')
+    p2_my, p2_mlen = _my_armies(fb, b, fac, 'occ_sw')
+    p2_i = fb.reg(cx.t('i32'))
+    p2_a = _army_loop(fb, b, p2_my, p2_mlen, p2_i, 'p2_lp', 'occ_sw')
+    _p2_skip_occ(fb, b, cx, fac, b.field(p2_a, 'occupiedStructure'), 'p2_sk')
+    fb.op('JAlways', offset='p2_lp')
+    fb.label('p2_sk')
+    b.call('haxe.ds.ObjectMap.set', rec_map, fb.dyn(p2_a), fb.dyn(t))
+    fb.op('JAlways', offset='p2_lp')
+    fb.label('occ_sw')
     emit_occ_recenter_sweep(fb, cx, helpers, fac, st, new_ids=new_ids, void=void)
     from rules.bkcamp.capkeep import emit_rescue_decay_occ
     emit_rescue_decay_occ(fb, cx, helpers, fac, st, new_ids=new_ids, void=void)
