@@ -41,7 +41,7 @@ vanilla's case. Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target
 from rules import bkstate as bks
-from rules.opsbrain.asnrace import mission_present
+from rules.opsbrain.missions import mission_present
 from rules.opsbrain.loadouts import ops_scores
 from rules.bkcamp.shared import BC_DEEP_LOG_D, BC_DEEP_AF_D
 from rules.bkcamp.vleg import BC_VIL_ARR

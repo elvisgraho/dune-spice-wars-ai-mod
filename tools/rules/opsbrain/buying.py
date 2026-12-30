@@ -2,8 +2,6 @@
 
 OPS_RESTORE adds wanted operations omitted by vanilla's candidate filter.
 """
-import weakref
-
 from rules import bkstate as bks
 from rules.bkcamp.shared import BC_DEEP_LOG_D
 from rules.common import (
@@ -14,10 +12,11 @@ from rules.armyclaims import _bk_target
 from rules.factions.harkonnen.intel import MIN_FLOOR_RATIO, intel_floor, sacrifice_counts
 from rules.vgate import gate_site
 from rules.opsbrain.designate import kit_due, kit_land_target, kit_preparer, land_level
+from rules.opsbrain.asnbudget import emit_need, forecast, target_budget
 from rules.opsbrain.asnrace import (
-    ASN_START_INTEL, ASN_START_SOLARI, ASN_VAL_T, ASN_VAL_TGT, _get_cell_count_fn,
-    emit_asn_buy_ok, emit_need, mission_present,
+    ASN_VAL_T, ASN_VAL_TGT, _emit_asn_eta, _get_cell_count_fn, emit_asn_buy_ok,
 )
+from rules.opsbrain.missions import mission_present
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
 from rules.solcarry import (
@@ -54,65 +53,6 @@ DS_IMMINENT_ETA = 5.0    # days: when leader REAL_ETA <= 5d, release MDefenseSab
 ASN_UNIT_INTEL = 200.0       # Intel reserve for recruiting an Assassin while actively assassinating with 0 living/queued
 ASN_UNIT_INTEL_DISC = 100.0  # ... halved when NegotiationTactics (Nefarious Contacts) is researched
 ASN_ACTIVE_INTEL = 150.0     # Intel floor while an active assassination is detected or has <= 2 cells (upkeep + Assassin contingency)
-_ASN_COST_CACHE = {}
-
-
-def _get_asn_cost_fn(cx, new_ids=None):
-    """Cached standalone HL helper `(mm, tgt, want_sol) -> f64`: live engine Intel (`want_sol == 0`) or Solari
-    (`want_sol != 0`) quote for `Assassination` on `tgt`, falling back to `ASN_START_INTEL` / `ASN_START_SOLARI`."""
-    key = id(cx.code)
-    entry = _ASN_COST_CACHE.get(key)
-    if entry is not None and entry[0]() is cx.code:
-        return entry[1]
-    i32, f64 = cx.t('i32'), cx.t('f64')
-    fb = FB(cx, [cx.t('logic.faction.MissionManager'), cx.t('ent.Faction'), i32], f64)
-    b = B(fb)
-    res = fb.reg(f64)
-    fb.op('Mov', dst=res, src=b.const('f64', ASN_START_INTEL))
-    fb.op('JEq', a=2, b=b.const('i32', 0), offset='init_d')
-    fb.op('Mov', dst=res, src=b.const('f64', ASN_START_SOLARI))
-    fb.label('init_d')
-    g = fb.try_()
-    fb.op('JNull', reg=0, offset='end')
-    fb.op('JNull', reg=1, offset='end')
-    avm = b.call('logic.faction.MissionManager.getAvailableMissions', 0)
-    fb.op('JNull', reg=avm, offset='end')
-    avc = b.call('hl.types.ArrayObj.copy', avm)
-    j = fb.reg(i32)
-    fb.op('Mov', dst=j, src=b.const('i32', 0))
-    b.loop_head('l')
-    fb.op('JSGte', a=j, b=b.field(avc, 'length'), offset='end')
-    el = b.call('hl.types.ArrayObj.getDyn', avc, j)
-    fb.op('Incr', dst=j)
-    fb.op('JNull', reg=el, offset='l')
-    inf = fb.get(el, 'inf')
-    fb.op('JNull', reg=inf, offset='l')
-    mid = b.cast(fb.get(inf, 'id'), 'String')
-    fb.op('JNull', reg=mid, offset='l')
-    fb.op('JNotEq', a=b.call('String.__compare', mid, fb.dyn(fb.string('Assassination'))), b=b.const('i32', 0),
-          offset='l')
-    tf = b.cast(fb.get(el, 'targetFaction'), 'ent.Faction')
-    fb.op('JNotEq', a=tf, b=1, offset='l')
-    cq = b.call('logic.faction.MissionManager.getMissionCost', 0, inf, tf)
-    fb.op('JNull', reg=cq, offset='end')
-    q = fb.reg(f64)
-    fb.op('JEq', a=2, b=b.const('i32', 0), offset='q_int')
-    fb.op('Mov', dst=q, src=b.call('$HTools.getResAmount', fb.string('Solari'), cq))
-    fb.op('JAlways', offset='q_chk')
-    fb.label('q_int')
-    fb.op('Mov', dst=q, src=b.call('$HTools.getResAmount', fb.string('Intel'), cq))
-    fb.label('q_chk')
-    fb.op('JSLte', a=q, b=b.const('f64', 0), offset='end')
-    fb.op('Mov', dst=res, src=q)
-    fb.label('end')
-    fb.end_try(g)
-    fb.op('Ret', ret=res)
-    fid = fb.build()
-    if new_ids is not None:
-        new_ids.add(fid)
-    _ASN_COST_CACHE[key] = (weakref.ref(cx.code), fid)
-    return fid
-
 
 def _land_agents(fb, b, cx, fac):
     """i32 register: number of agents assigned to ILandsraad for `fac` (0 when it has no spy manager)."""
@@ -1011,51 +951,32 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idx))
     fb.op('JAlways', offset='ax_d')
     fb.label('ax_end')
-    # Pre-assassination Intel/Solari bank (asnrace.py, killplan 164535, Match #57 P0-2a): active only while
-    # `ASN_TARGET[fac]` is set, `!isAssassinating()`, and `Assassination` is not yet started/held.
-    # - Committed pre-assassination (`>= 2` planted InfiltrationCells on `ab`): protect the full `Assassination`
-    #   Intel and Solari reserve (live quote or 500 Intel / 1,000 Solari) against non-essential tactical ops even
-    #   BEFORE `Assassination` appears in `res`.
-    # - Slack gate (`ab_cells < 2` or surplus above reserve): when `REAL_ETA[ab] < ETA_MAX`, drop any Intel op whose
-    #   Intel cost pushes `emit_need` past `REAL_ETA[ab]`.
-    # Kept: Assassination, InfiltrationCells, CellSearch, MCeaseFire, BK_OPS, and MSupplyDrop when `absd` holds.
+    # Quote once per plan, outside the purchase loop. Bank the launch price
+    # once a planted cell and enough slots make the planned staffing possible.
     fb.op('JTrue', cond=is_asn, offset='ab_end')
     ab = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac)), 'ent.Faction')
     fb.op('JNull', reg=ab, offset='ab_end')
-    abm = b.call('ent.Faction.get_missionManager', fac)
+    plan = forecast(fb, b, cx, fac, state)
+    abm = plan.mm
     fb.op('JNull', reg=abm, offset='ab_end')
-    mission_present(fb, b, cx, abm, 'Assassination', 'ab_end')
+    fb.op('JNull', reg=plan.spm, offset='ab_end')
     ab_cells = fb.reg(cx.t('i32'))
     fb.op('Call2', dst=ab_cells, fun=_get_cell_count_fn(cx, new_ids), arg0=fac, arg1=ab)
+    budget = target_budget(fb, b, cx, plan, ab, ab_cells)
+    fb.op('JTrue', cond=budget.paid, offset='ab_end')
     ab_save = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ab_save, value=False)
-    fb.op('JSLt', a=ab_cells, b=b.const('i32', 2), offset='ab_sc')
+    fb.op('JSLt', a=ab_cells, b=b.const('i32', 1), offset='ab_sc')
+    fb.op('JSLt', a=budget.slots, b=plan.staff, offset='ab_sc')
     fb.op('Bool', dst=ab_save, value=True)
     fb.label('ab_sc')
-    ab_has_eta = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=ab_has_eta, value=False)
     abd = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=abd, src=b.const('f64', bks.ETA_MAX))
-    abe = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(ab))
-    fb.op('JNull', reg=abe, offset='ab_ec')
-    fb.op('SafeCast', dst=abd, src=abe)
-    fb.op('JSGte', a=abd, b=b.const('f64', bks.ETA_MAX), offset='ab_ec')
-    fb.op('Bool', dst=ab_has_eta, value=True)
-    fb.label('ab_ec')
+    _emit_asn_eta(fb, b, cx, state, ab, abd)
     fb.op('JTrue', cond=ab_save, offset='ab_go')
-    fb.op('JFalse', cond=ab_has_eta, offset='ab_end')
+    fb.op('JSGte', a=abd, b=b.const('f64', bks.ETA_MAX), offset='ab_end')
     fb.label('ab_go')
-    ab_ri = fb.reg(cx.t('f64'))
-    ab_rs = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=ab_ri, src=b.const('f64', 0))
-    fb.op('Mov', dst=ab_rs, src=b.const('f64', 0))
-    fb.op('JFalse', cond=ab_save, offset='ab_rc')
-    ab_cfn = _get_asn_cost_fn(cx, new_ids)
-    fb.op('Call3', dst=ab_ri, fun=ab_cfn, arg0=abm, arg1=ab, arg2=b.const('i32', 0))
-    fb.op('Call3', dst=ab_rs, fun=ab_cfn, arg0=abm, arg1=ab, arg2=b.const('i32', 1))
-    fb.label('ab_rc')
-    ab_ci = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
-    ab_cs = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    baseline = fb.reg(cx.t('f64'))
+    emit_need(fb, b, cx, plan, budget, baseline)
     # exempt MSupplyDrop when sdwant / DROP_CAMP is fresh OR when fac has a live base-kill campaign
     # (`lvl2` / PLAN_LEVEL >= 2 or `k_ph1` / PHASE >= 1) and holds 0 started/complete MSupplyDrop ops
     # so assassination / InfiltrationCells Intel holds never starve an active campaign (Match #53 g=6790..7195)
@@ -1099,22 +1020,21 @@ def build_ops_buy(cx, helpers, new_ids):
                  b.cast(fb.get(abl, 'targetFaction'), 'ent.Faction'))
     fb.op('JNull', reg=abc, offset='ab_d')
     abq = b.call('$HTools.getResAmount', fb.string('Intel'), abc)
+    ab_sq = b.call('$HTools.getResAmount', fb.string('Solari'), abc)
     fb.op('JFalse', cond=ab_save, offset='ab_eta')
     ab_left = fb.reg(cx.t('f64'))
-    fb.op('JSLte', a=abq, b=b.const('f64', 0), offset='ab_sol')
-    fb.op('Sub', dst=ab_left, a=ab_ci, b=abq)
-    fb.op('JSLt', a=ab_left, b=ab_ri, offset='ab_drop')
-    fb.label('ab_sol')
-    ab_sq = b.call('$HTools.getResAmount', fb.string('Solari'), abc)
-    fb.op('JSLte', a=ab_sq, b=b.const('f64', 0), offset='ab_eta')
-    fb.op('Sub', dst=ab_left, a=ab_cs, b=ab_sq)
-    fb.op('JSLt', a=ab_left, b=ab_rs, offset='ab_drop')
+    for price, stock, reserve in ((abq, plan.intel, budget.intel), (ab_sq, plan.solari, budget.solari)):
+        free = _uid('abfree')
+        fb.op('JSLte', a=price, b=b.const('f64', 0), offset=free)
+        fb.op('Sub', dst=ab_left, a=stock, b=price)
+        fb.op('JSLt', a=ab_left, b=reserve, offset='ab_drop')
+        fb.label(free)
     fb.label('ab_eta')
-    fb.op('JFalse', cond=ab_has_eta, offset='ab_d')
-    fb.op('JSLte', a=abq, b=b.const('f64', 0), offset='ab_d')  # costs no Intel
+    fb.op('JSGte', a=abd, b=b.const('f64', bks.ETA_MAX), offset='ab_d')
     abx = fb.reg(cx.t('f64'))
-    emit_need(fb, b, cx, fac, abq, abx)
-    fb.op('JSGte', a=abd, b=abx, offset='ab_d')  # still on time with it bought
+    emit_need(fb, b, cx, plan, budget, abx, abq, ab_sq)
+    fb.op('JSLte', a=abx, b=baseline, offset='ab_d')  # no delay even on a tight retained target
+    fb.op('JSLte', a=abx, b=abd, offset='ab_d')
     fb.label('ab_drop')
     b.call('hl.types.ArrayObj.splice', res, abn, b.const('i32', 1))
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(abi))

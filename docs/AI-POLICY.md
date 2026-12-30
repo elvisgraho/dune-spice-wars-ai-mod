@@ -473,6 +473,12 @@ proposing an action; it cannot grant permission to move another mission's army.
     Keep one agent for Supply Drop. With six or more agents and a level-two Guild mission,
     staff two unless Tessia reduces the requirement. Agent scoring and transfers use the same target.
     Defense Breaches staffing, coalition readiness and purchases all use Landsraad 2 or 1 with Tessia.
+  - [Rival postings](../tools/rules/opsbrain/postings.py) keep earning Intel through target changes
+    and routine rerolls. Count agents on all living rivals, including those at peace, toward the
+    wartime income goal. [Transfers](../tools/rules/opsbrain/agents.py) prefer domestic surplus
+    and normally leave at least one agent on each rival. A detected assassination permits a
+    defensive reroll. A level-two base campaign missing Landsraad staffing may take the last
+    producer as a fallback outside an active assassination.
   - Piter reduces the 300 Intel surplus and 200 Intel mobilization thresholds only for missions
     with recorded sacrifices. One sacrifice reduces the thresholds to 255 and 170. Further
     sacrifices leave minimums of 240 and 160. The engine quote still determines affordability.
@@ -494,12 +500,15 @@ proposing an action; it cannot grant permission to move another mission's army.
     non-temporary infantry participant on either side. Both retain the original allied
     army minimums and base cooldowns. On pillage orders, Drugs needs fighting infantry,
     opposing power of at least `OPS_FIGHT_H` and a local power ratio of 1.2–2.0.
-  - *Assassination of a racer (`opsbrain/asnrace.py`, `opsbrain/agents.py`,
-    `opsbrain/loadouts.py`):* targets first unblocked Hegemony racer in `vtgt` / `vtg2` / `bkn`
-    whose finish >= `need` (lead + live-threshold run + unpaid Intel at 3 agents; paid Intel sunk),
-    reserves Intel when slack tightens and prioritizes Faction agents. Never retargets running runs;
-    cancels only if factor-1 max rate cannot finish before `bkdh`, blocking that racer until
-    decision changes.
+  - [Assassination planning](../tools/rules/opsbrain/asnrace.py) ranks distinct threats by
+    credible finish time, favoring rivals with existing cells. [The forecast](../tools/rules/opsbrain/asnbudget.py)
+    prices remaining cells and launch per rival. Only missions paid for on that rival count.
+    The plan normally staffs three agents, or two with Tessia. The latter run takes longer and
+    needs fewer slots. Tessia also waives level-one prerequisites for this mission.
+    Saving Intel, saving Solari and waiting for Deescalation overlap. Tactical spending must
+    preserve the launch price when ready and avoid delaying a plan past its deadline.
+    A planted cell gives extra time to retain a plan without changing the actual threat date.
+    Never retarget an active run. Cancel only if even full speed cannot beat the rival.
 
 ### 5b. Strategic director
 

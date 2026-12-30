@@ -43,12 +43,20 @@ disabled is the reader's test (rules/bkill.py `_routes_enabled`).
 
 Readers (rules/victory.py, rules/bkill.py): ObjectMap CH_FINISH ('chfin'): faction -> f64 days; CH_LIMIT ('chlim'):
 faction -> String. Absent while the market is closed or the faction has no main base. `choam_finish` loads one."""
-from rules.common import *  # noqa: F401,F403
+from rules.common import (
+    B, FB, RES_CP, RES_INTEL, RES_SHARE, RES_SOLARI, _age, _global_map, _log_ev, _map_val, _ratio, _state,
+    _throttle, _uid, CH_BEAT, CH_BID, CH_BID_D, CH_BID_HYST, CH_BID_PX, CH_BLOCK, CH_BLOCK_PX, CH_BUY_LOT,
+    CH_CAP, CH_CAP_CASH, CH_CAP_RATE, CH_CHECK_MUL, CH_DAY_S, CH_FINISH, CH_GEN_D, CH_HIT, CH_IMPACT,
+    CH_KEEP_D, CH_KEEP_SOL, CH_LAST_OPEN, CH_LAST_SOL, CH_LIMIT, CH_LINE_1, CH_LOT, CH_MH_RELEASE_D, CH_MINE,
+    CH_NET_EMA, CH_NONE, CH_REFUSE_LOG, CH_REFUSED, CH_RIVAL_MIN, CH_ROUTE_PX, CH_ROUTE_STAKE, CH_SAME_CD_D,
+    CH_STAKE, CH_STAKE_PX, CH_T, CH_TAKE, CH_TXN, CH_WAR_CP_SOL, CH_WAR_KIT_SOL,
+)
 from rules import bkstate as bks
 from rules.chbudget import (CH_STAKE_FLOOR, available_cash, block_cost, check_army_budget, emergency_block_cash,
                             emit_assassin_sell, majority_window, protect_war_cash, public_sol_net, purchase_lot,
                             require_economy, rival_closing, update_immediate_block)
-from rules.opsbrain.asnrace import ASN_START_INTEL, ASN_START_SOLARI, mission_present
+from rules.opsbrain.asnbudget import launch_quote
+from rules.opsbrain.missions import jump_if_paid
 from rules.opsbrain.designate import KIT_DUE_T
 from rules.solcarry import solari_carry
 from rules.vgate import vanilla_gate
@@ -59,7 +67,7 @@ from rules.chstake import (
 )
 
 CH_WAR_CP_MIN = 10.0   # min CP replacement buffer in war reserve (prices max(cp_free, 10) * 20 instead of full CP cap)
-CH_ASN_SOL_INTEL = ASN_START_INTEL * 0.7  # Intel threshold (350) before reserving ASN_START_SOLARI in `wr`
+CH_ASN_READY = 0.7  # Protect launch cash once Intel stock covers this share of the live quote.
 
 CH_STAKE_FLOOR_MIN = 400.0   # lower clamp of income-scaled voluntary `stake` Solari floor (reached at soln >= +300/d)
 CH_STAKE_FLOOR_SLOPE = 2.0   # Solari floor reduction per +1/d positive net Solari income (`soln`)
@@ -468,21 +476,18 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Sub', dst=wr, a=wr, b=deficit)
     fb.label(wdn)
     fb.label(wasn)
-    # assassination start Solari (stake mode only): reserve ASN_START_SOLARI only once Intel is close to starting (>= 350)
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(x)), offset=nwr)
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', x, b.const('i32', RES_INTEL)),
-          b=b.const('f64', CH_ASN_SOL_INTEL), offset=nwr)
+    # During voluntary share purchases protect the actual rival's launch price.
+    rival_asn = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(x)), 'ent.Faction')
+    fb.op('JNull', reg=rival_asn, offset=nwr)
     wspm = b.call('ent.Faction.get_spyManager', x)
-    wsp_n = _uid('chws')
-    fb.op('JNull', reg=wspm, offset=wsp_n)
+    fb.op('JNull', reg=wspm, offset=nwr)
     fb.op('JTrue', cond=b.call('logic.faction.SpyManager.isAssassinating', wspm), offset=nwr)
-    fb.label(wsp_n)
     wmm = b.call('ent.Faction.get_missionManager', x)
-    wmm_n = _uid('chwm')
-    fb.op('JNull', reg=wmm, offset=wmm_n)
-    mission_present(fb, b, cx, wmm, 'Assassination', nwr)
-    fb.label(wmm_n)
-    fb.op('Add', dst=wr, a=wr, b=b.const('f64', ASN_START_SOLARI))
+    jump_if_paid(fb, b, wmm, rival_asn, 'Assassination', nwr)
+    launch_i, launch_s = launch_quote(fb, b, cx, wmm, rival_asn)
+    fb.op('Mul', dst=launch_i, a=launch_i, b=_ratio(fb, b, CH_ASN_READY))
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', x, b.const('i32', RES_INTEL)), b=launch_i, offset=nwr)
+    fb.op('Add', dst=wr, a=wr, b=launch_s)
     fb.label(nwr)
     # Pre-kill share-flood hold (voluntary `stake` only, never `block`/`route`/`bid`/`win`):
     # if our active PLAN_LEVEL >= 2 base-kill target `V_TGT` has a wounded living mainBase (`lifeRatio < 0.65`) and

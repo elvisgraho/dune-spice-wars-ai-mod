@@ -4,6 +4,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
+- **Step 92, rival agents and assassination planning. Offline checks only.**
+  - In #133 Harkonnen launched an Infiltration Cells operation against Ecaz at g3225,
+    rejected Ecaz at g3280 (65 days available, 75 estimated) and reacquired it at g3347.
+    The old estimate charged one cell regardless of pre-launch progress. Check future
+    `asnskip` and `opatg` against actual cells, open slots and the target's unpaid costs.
+  - [Rival postings](tools/rules/opsbrain/postings.py) survive routine target changes.
+    Watch for stalled staffing when several rivals already have agents. Check that defense
+    still fills Counter-Intel and that [mission queries](tools/rules/opsbrain/missions.py)
+    recognize in-progress operations when the completed list is empty.
+
 - **Step 91, agent transfers and councilor decisions. Offline checks only.**
   - #132–134 recorded 349, 720 and 275 Harkonnen `agmove` rows respectively with `src=ISpaceGuild n=2`. In #133 at g3331–3334 the source alternated between Field and Guild roughly every half second. The old row omitted the destination. The Tessia helper treated a Guild target register index as a literal count for every house, letting Guild take a third or fourth agent that Authority recovery could pull straight back. Check the new `dst` field for repeated transfers and confirm Guild stops at its one- or two-agent campaign target.
   - #133 had 59 successful manual Oppressions and seven storm refusals at Tabkhelon. The selector now checks legality before replacing a paying candidate. Check for an alternate pick during storms and timely recovery when they clear.

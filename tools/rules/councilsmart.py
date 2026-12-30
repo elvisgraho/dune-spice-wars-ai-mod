@@ -72,7 +72,7 @@ def _deesc_side(fb, b, cx, fac, idle):
 def _emit_has_active_asn(fb, b, cx, fac, no_lbl):
     """Fall through when `fac` has an active running assassination (`SpyManager.isAssassinating`) OR an
     `Assassination` mission started / held unused (`mission_present`); else jump to `no_lbl`."""
-    from rules.opsbrain.asnrace import mission_present
+    from rules.opsbrain.missions import mission_present
     yes = _uid('hasn')
     fb.op('JNull', reg=fac, offset=no_lbl)
     spm = b.call('ent.Faction.get_spyManager', fac)

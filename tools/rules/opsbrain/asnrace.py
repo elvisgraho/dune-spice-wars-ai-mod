@@ -12,19 +12,20 @@ that can still be assassinated before it finishes takes it as `assassinationTarg
 (agents.py), the purchase scores (loadouts.py) and the Intel bank (buying.py) follow from the map ASN_TARGET: a plan, not a late gate.
 Kilplan 164535: the racer was named at fin 61 days and the assassination needs ~48, with 40-390 Intel in stock, so it never started.
 
-The time an assassination needs, from data constants: `ASN_LEAD_D` (agents re-picked at the reroll, cells placed, assassin
-walk) + the run (`Assassination_Score_Required` / (`Assassination_Progress_Per_Agent` x 3 agents on the target x the mean factor of a decay cycle) + the Intel still missing for the cells and the start at what 3 agents on the
-target's Faction category produce (`IFaction` productionPerAgent, per day). Taken only when the racer's days to its Hegemony
-finish (map ROUTE_HEG) cover it, with at least ASN_AGENTS agents (the required levels' sum). A running assassination is never
-retargeted; a target that stops being a racer is dropped before the start."""
-import math
+See asnbudget.py for the target-specific deadline forecast shared with buying.py.
+Running assassinations use the best possible rate for cancellation decisions."""
 import weakref
 
 from rules import bkstate as bks
-from rules.common import *  # noqa: F401,F403
+from rules.common import (
+    B, FB, RES_INTEL, RES_SOLARI, SD_WANT_T, _global_map, _log_ev, _map_val, _ratio, _state, _throttle, _uid,
+)
 from rules.councilobj import _pair_map
-from rules.game_data import const_index
+from rules.opsbrain.asnbudget import (
+    ASN_RATE_K, emit_deescalation_active, emit_need, forecast, other_requirements, target_budget,
+)
 from rules.opsbrain.designate import KIT_DUE_T
+from rules.opsbrain.missions import jump_if_paid, mission_present
 from rules.supply import build_nodrain_dist
 from rules.vgate import vanilla_gate_path
 
@@ -36,46 +37,9 @@ _CELL_CNT_CACHE = {}
 _ALLY_VETO_CACHE = {}
 
 
-def _const(cid):
-    return next(r['value'] for r in game_rows('constant') if r['id'] == cid)
-
-
-_ASN = next(r for r in game_rows('mission') if r['id'] == 'Assassination')
-_CELLS = next(r for r in game_rows('mission') if r['id'] == 'InfiltrationCells')
-_FAC = next(r for r in game_rows('infiltration') if r['id'] == 'IFaction')
-ASN_AGENTS = sum(q['level'] for q in _ASN['requiredLevels'])  # 3 on the target + 1 in each other category
-ASN_FAC_AGENTS = next(q['level'] for q in _ASN['requiredLevels'] if q['category'] == 'IFaction')
-ASN_OTHER_CATS = tuple((q['category'], q['level']) for q in _ASN['requiredLevels'] if q['category'] != 'IFaction')
-ASN_START_INTEL = sum(q['qty'] for q in _ASN['cost'] if q['res'] == 'Intel')    # paid when the Assassination mission is bought
-ASN_START_SOLARI = sum(q['qty'] for q in _ASN['cost'] if q['res'] == 'Solari')  # paid when the Assassination mission is bought
-ASN_CELLS_INTEL = sum(q['qty'] for q in _CELLS['cost'] if q['res'] == 'Intel')  # paid when the InfiltrationCells mission is bought
-ASN_INTEL_DAY = next(q['qty'] for q in _FAC['productionPerAgent'] if q['res'] == 'Intel') * ASN_FAC_AGENTS  # per day
-# `SpyManager.getAssassinationSpeedProgress` = days x Const.valueCache[490] (Assassination_Progress_Per_Agent, 1) x the agents on the
-# target x `assassination.factor`; `updateAssassinationFactor` multiplies the factor each tick by exp(Assassination_Progress_Per_CounterAgent
-# (-0.065) x the target's counter-intel agents x days): the exposure time per counter-intel agent (the engine's own
-# `getAssassinationEstimatedTime` reads the same). It is not a cap: an assassin sent into one of the target's villages
-# (`OnAssassinSentEnemyVillage`) calls `resetFactorAssassination` (factor 1), which vanilla's `checkAssassins` does whenever
-# the factor is under AI_Assassination_Factor_SendAssassin (needs one of our cells in the target's zones; alert
-# "AssassinationFactorReset": the defender must find and remove the remaining cells). The cap is valueCache[492]
-# (Assassination_Score_Required, 50); the index of a constant is its row index in the data. Over a decay cycle from 1 to
-# the resend threshold t the mean factor is (1 - t) / ln(1 / t), whatever the counter-intel count (unseen: NbAgents is only
-# the total); the lowest threshold of the table (Easy) is the slowest case.
-_THRS = sorted({v['val'] for r in game_rows('constant') if r['id'] == 'AI_Assassination_Factor_SendAssassin' for v in r['values']})
-
-
-def _run_days(thr):
-    """Days of a run at the resend threshold `thr`: the cap / (per-agent rate x agents x the mean factor of a decay cycle)."""
-    return _const('Assassination_Score_Required') / (_const('Assassination_Progress_Per_Agent') * ASN_FAC_AGENTS
-                                                      * ((1 - thr) / math.log(1 / thr)))
-
-
-ASN_RUN_D = _run_days(_THRS[0])   # the slowest case, used only when the live difficulty cannot be read
-ASN_RATE_K = ASN_FAC_AGENTS * _const('Assassination_Progress_Per_Agent') / _const('Assassination_Score_Required')   # share of the cap per day at factor 1, 3 agents
-ASN_LEAD_D = 10    # days: immediate reroll on pick + cells placed + agent-kick into newly opened IFaction slots + assassin walk
 ASN_KEEP_HYST = 8.0         # days: retention hysteresis for an existing ASN_TARGET with 1 planted InfiltrationCell
 ASN_KEEP_HYST_2C = 14.0     # days: widened retention hysteresis for >= 2 planted InfiltrationCells (Match #57 P0-2b)
 ASN_MIN_AGENTS = 5          # entry agent floor to set ASN_TARGET and start InfiltrationCells while agents 6-7 recruit
-ASN_SOL_RATE_MIN = 25.0     # Solari/day floor in emit_need so temporary worm/spice-tax dips (snet <= 0) don't yield ETA_MAX
 ASN_CHOAM_SHARE_MIN = 0.45  # CHOAM share ratio at which CHOAM ETA is treated as a hard deadline alongside Hegemony/Gov
 ASN_CHOAM_LEAD_SH = 0.28    # lowered CHOAM-ETA admission for consensus leader (`bkl`) or confirmed `choam`-route rival
 ASN_CHOAM_NEAR_SH = 0.40    # ... or >= 40% shares when CHOAM ETA is truly imminent (<= ASN_CHOAM_NEAR_D days)
@@ -358,82 +322,6 @@ def _emit_ally_nonleader_veto(fb, b, cx, fac, st, tgt, eta, veto_lbl, *, new_ids
     fb.op('JTrue', cond=v, offset=veto_lbl)
 
 
-def mission_present(fb, b, cx, mm, mid, yes):
-    """Jump to `yes` when mission `mid` is started or held (complete, unused) in mission manager `mm`; else fall through."""
-    u = _uid('msp')
-    gsm = cx.fn('logic.faction.MissionManager.getStartedMissions')
-    snull = fb.reg(cx.code.types[gsm.type.value].definition.args[1].value)
-    fb.op('Null', dst=snull)
-    gcm = cx.fn('logic.faction.MissionManager.getCompleteMissions')
-    fnull = fb.reg(cx.code.types[gcm.type.value].definition.args[1].value)
-    fb.op('Null', dst=fnull)
-    for k_, raw in enumerate((b.call('logic.faction.MissionManager.getStartedMissions', mm, snull),
-                              b.call('logic.faction.MissionManager.getCompleteMissions', mm, fnull))):
-        w = f'{u}{k_}'
-        fb.op('JNull', reg=raw, offset=w + 'd')
-        arr = b.call('hl.types.ArrayObj.copy', raw)  # the engine's mission arrays are shared statics
-        i = fb.reg(cx.t('i32'))
-        fb.op('Mov', dst=i, src=b.const('i32', 0))
-        b.loop_head(w)
-        fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=w + 'd')
-        m = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'logic.faction.Mission')
-        fb.op('Incr', dst=i)
-        fb.op('JNull', reg=m, offset=w)
-        if k_:
-            fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=w)
-        mi = b.field(m, 'id')
-        fb.op('JNull', reg=mi, offset=w)
-        fb.op('JEq', a=b.call('String.__compare', mi, fb.dyn(fb.string(mid))), b=b.const('i32', 0), offset=yes)
-        fb.op('JAlways', offset=w)
-        fb.label(w + 'd')
-
-
-def emit_deescalation_active(fb, b, cx, st, active_lbl):
-    """Jump to `active_lbl` when Landsraad resolution `Deescalation` passed `yes` in the last closed council
-    (`LandsraadManager.getLastCouncilResolutions`, which cancels active assassinations and blocks launching new
-    `Assassination` ops for the 20-day / 600 s cycle); else fall through."""
-    u = _uid('deac')
-    done = u + 'd'
-    fb.op('JNull', reg=st, offset=done)
-    lm = b.field(st, 'landsraad')
-    fb.op('JNull', reg=lm, offset=done)
-    lr = b.call('logic.state.LandsraadManager.getLastCouncilResolutions', lm)
-    fb.op('JNull', reg=lr, offset=done)
-    nr = b.field(lr, 'length')
-    i32 = cx.t('i32')
-    zi = b.const('i32', 0)
-    mb = cx.code.types[cx.t('EResolutionChoice')].definition
-    si = [k.name.resolve(cx.code) for k in mb.constructs].index('RCSupport')
-    j, wi = fb.reg(i32), fb.reg(i32)
-    tb = fb.reg(mb.constructs[si].params[0].value)
-    r = fb.reg(cx.t('logic.state.CouncilResolution'))
-    fb.op('Mov', dst=j, src=zi)
-    b.loop_head(u)
-    fb.op('JSGte', a=j, b=nr, offset=done)
-    fb.op('Mov', dst=r, src=b.cast(b.call('hl.types.ArrayObj.getDyn', lr, j), 'logic.state.CouncilResolution'))
-    fb.op('Incr', dst=j)
-    fb.op('JNull', reg=r, offset=u)
-    kd = fb.get(r, 'kind')
-    fb.op('JNull', reg=kd, offset=u)
-    fb.op('JNotEq', a=b.call('String.__compare', b.cast(kd, 'String'), fb.dyn(fb.string('Deescalation'))),
-          b=zi, offset=u)
-    cva = b.cast(fb.get(r, 'compiledVotes', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=cva, offset=u)
-    fb.op('JSLte', a=b.field(cva, 'length'), b=zi, offset=u)
-    e0 = b.call('hl.types.ArrayObj.getDyn', cva, zi)
-    fb.op('JNull', reg=e0, offset=u)
-    fb.op('JSLte', a=b.call('$HResolutions.getVoteTotal', e0), b=zi, offset=u)
-    ch = fb.get(e0, 'choice')
-    fb.op('JNull', reg=ch, offset=u)
-    ec = b.cast(ch, 'EResolutionChoice')
-    fb.op('EnumIndex', dst=wi, value=ec)
-    fb.op('JNotEq', a=wi, b=b.const('i32', si), offset=u)
-    fb.op('EnumField', dst=tb, value=ec, construct=si, field=0)
-    fb.op('JTrue', cond=tb, offset=active_lbl)
-    fb.op('JAlways', offset=u)
-    fb.label(done)
-
-
 def _get_asn_buy_ok_fn(cx, new_ids=None):
     """Cached standalone HL helper `(fac, st, tf) -> i32` (1 = OK to offer `Assassination`, 0 = drop).
     Rejects `Assassination` purchase when:
@@ -500,19 +388,23 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.op('JNull', reg=own, offset='chk_sol')  # vanilla Statecraft AI target with no finite finish deadline
     fb.op('JAlways', offset='end')
     fb.label('has_eta')
-    emit_need(fb, b, cx, 0, b.const('f64', 0), need)
     z_cnt = fb.reg(i32)
     fb.op('Call2', dst=z_cnt, fun=_get_cell_count_fn(cx, new_ids), arg0=0, arg1=2)
+    plan = forecast(fb, b, cx, 0, 1)
+    fb.op('JNull', reg=plan.spm, offset='end')
+    emit_need(fb, b, cx, plan, target_budget(fb, b, cx, plan, 2, z_cnt), need)
     es_b, acc_b = _emit_read_self_race(fb, b, cx, 0)
     _emit_self_ahead(fb, b, cx, es_b, acc_b, eta, 'end', cells=z_cnt, need=need)
+    limit = fb.reg(f64)
+    fb.op('Mov', dst=limit, src=eta)
     fb.op('JSLte', a=z_cnt, b=zi, offset='chk_eta')
     fb.op('JSLt', a=z_cnt, b=b.const('i32', 2), offset='has_c1')
-    fb.op('Add', dst=eta, a=eta, b=b.const('f64', ASN_KEEP_HYST_2C))
+    fb.op('Add', dst=limit, a=eta, b=b.const('f64', ASN_KEEP_HYST_2C))
     fb.op('JAlways', offset='chk_eta')
     fb.label('has_c1')
-    fb.op('Add', dst=eta, a=eta, b=b.const('f64', ASN_KEEP_HYST))
+    fb.op('Add', dst=limit, a=eta, b=b.const('f64', ASN_KEEP_HYST))
     fb.label('chk_eta')
-    fb.op('JSGt', a=need, b=eta, offset='end')
+    fb.op('JSGt', a=need, b=limit, offset='end')
     # Solari sustainability guard: launching a fresh Assassination costs 1000 Solari + upkeep; require healthy Solari
     # stock, unreserved cash (`sol - sres`), & net income unless target is an imminent <= 25d win threat (desperation).
     # Deep-desert unreachable pivot: when targeting an unreachable primary `bkl` (`VK_UNR_B[fac] == bkl_base`, OR
@@ -593,121 +485,6 @@ def emit_asn_buy_ok(fb, b, cx, new_ids, fac, st, tf, bad_lbl):
     ok = fb.reg(cx.t('i32'))
     fb.op('Call3', dst=ok, fun=fid, arg0=fac, arg1=st, arg2=tf)
     fb.op('JEq', a=ok, b=b.const('i32', 0), offset=bad_lbl)
-
-
-def _paid_costs(fb, b, cx, f):
-    """(paid_intel, paid_solari) f64 registers: Intel and Solari of the assassination chain faction `f` has already paid
-    (sunk). The start's Intel & Solari when the Assassination mission is held or running (`SpyManager.isAssassinating`);
-    the cells' Intel when InfiltrationCells is held / started or the run has cells placed."""
-    pi, ps = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=pi, src=b.const('f64', 0))
-    fb.op('Mov', dst=ps, src=b.const('f64', 0))
-    mm = b.call('ent.Faction.get_missionManager', f)
-    spm = b.call('ent.Faction.get_spyManager', f)
-    u = _uid('pdi')
-    fb.op('JNull', reg=mm, offset=u + 'e')
-    fb.op('JNull', reg=spm, offset=u + 'e')
-    fb.op('JTrue', cond=b.call('logic.faction.SpyManager.isAssassinating', spm), offset=u + 'a')
-    mission_present(fb, b, cx, mm, 'Assassination', u + 'a')
-    fb.op('JAlways', offset=u + 'c')
-    fb.label(u + 'a')
-    fb.op('Add', dst=pi, a=pi, b=b.const('f64', ASN_START_INTEL))
-    fb.op('Add', dst=ps, a=ps, b=b.const('f64', ASN_START_SOLARI))
-    fb.label(u + 'c')
-    fb.op('JSGt', a=b.call('logic.faction.SpyManager.getAssassinationInfiltrationCellCount', spm), b=b.const('i32', 0),
-          offset=u + 'p')
-    mission_present(fb, b, cx, mm, 'InfiltrationCells', u + 'p')
-    fb.op('JAlways', offset=u + 'e')
-    fb.label(u + 'p')
-    fb.op('Add', dst=pi, a=pi, b=b.const('f64', ASN_CELLS_INTEL))
-    fb.label(u + 'e')
-    return pi, ps
-
-
-def paid_intel(fb, b, cx, f):
-    """f64 register: the Intel of the assassination chain faction `f` has already paid (sunk)."""
-    return _paid_costs(fb, b, cx, f)[0]
-
-
-def emit_need(fb, b, cx, f, intel_extra, need):
-    """need (f64 days) = the days an assassination still takes for faction register `f` if `intel_extra` more Intel is spent
-    elsewhere first: ASN_LEAD_D + the run at the LIVE difficulty's resend threshold (`Const.fValuesCache`) + max of the Intel
-    still missing (at max(ASN_INTEL_DAY, net Intel/day)) and the Solari still missing (at max(ASN_SOL_RATE_MIN, net Solari/day)
-    so brief harvester-recall / spice-tax dips don't return ETA_MAX). Intel and Solari already paid are sunk (`_paid_costs`)."""
-    run = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=run, src=b.const('f64', ASN_RUN_D))
-    d = _uid('anr')
-    c = fb.reg(cx.t('$Const'))
-    fb.op('GetGlobal', dst=c, **{'global': cx.global_of('$Const')})
-    cache = b.field(c, 'fValuesCache')
-    fb.op('JNull', reg=cache, offset=d)
-    row = b.cast(b.call('hl.types.ArrayObj.getDyn', cache, b.const('i32', const_index('AI_Assassination_Factor_SendAssassin'))),
-                 'hl.types.ArrayBytes_Float')
-    fb.op('JNull', reg=row, offset=d)
-    v = b.call('hl.types.ArrayBytes_Float.getDyn', row, b.call('ent.Faction.get_aiDifficulty', f))
-    fb.op('JNull', reg=v, offset=d)
-    t = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=t, src=v)
-    for k, thr in enumerate(_THRS):
-        if k < len(_THRS) - 1:
-            nx = _uid('anrn')
-            fb.op('JSGte', a=t, b=b.const('f64', (thr + _THRS[k + 1]) / 2), offset=nx)
-            fb.op('Mov', dst=run, src=b.const('f64', _run_days(thr)))
-            fb.op('JAlways', offset=d)
-            fb.label(nx)
-        else:
-            fb.op('Mov', dst=run, src=b.const('f64', _run_days(thr)))
-    fb.label(d)
-    pi, ps = _paid_costs(fb, b, cx, f)
-    gap = fb.reg(cx.t('f64'))
-    fb.op('Add', dst=gap, a=b.const('f64', ASN_START_INTEL + ASN_CELLS_INTEL), b=intel_extra)
-    fb.op('Sub', dst=gap, a=gap, b=pi)
-    fb.op('Sub', dst=gap, a=gap, b=b.call('ent.Faction.getResource', f, b.const('i32', RES_INTEL)))
-    g_ = _uid('ang')
-    fb.op('JSGte', a=gap, b=b.const('f64', 0), offset=g_)
-    fb.op('Mov', dst=gap, src=b.const('f64', 0))
-    fb.label(g_)
-    irate = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=irate, src=b.const('f64', ASN_INTEL_DAY))
-    inet = b.call('ent.Faction.getCachedResNetProd', f, b.const('i32', RES_INTEL))
-    ir_ok = _uid('anir')
-    fb.op('JSLte', a=inet, b=irate, offset=ir_ok)
-    fb.op('Mov', dst=irate, src=inet)
-    fb.label(ir_ok)
-    fb.op('SDiv', dst=need, a=gap, b=irate)
-    sgap = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=sgap, a=b.const('f64', ASN_START_SOLARI), b=ps)
-    fb.op('Sub', dst=sgap, a=sgap, b=b.call('ent.Faction.getResource', f, b.const('i32', RES_SOLARI)))
-    s_ok, sr_ok = _uid('anso'), _uid('ansr')
-    fb.op('JSLte', a=sgap, b=b.const('f64', 0), offset=s_ok)
-    srate = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=srate, src=b.const('f64', ASN_SOL_RATE_MIN))
-    snet = b.call('ent.Faction.getCachedResNetProd', f, b.const('i32', RES_SOLARI))
-    fb.op('JSLte', a=snet, b=srate, offset=sr_ok)
-    fb.op('Mov', dst=srate, src=snet)
-    fb.label(sr_ok)
-    fb.op('SDiv', dst=sgap, a=sgap, b=srate)
-    fb.op('JSLte', a=sgap, b=need, offset=s_ok)
-    fb.op('Mov', dst=need, src=sgap)
-    fb.label(s_ok)
-    # Active `Deescalation` blocks launching `Assassination` until the next council (`getRemainingStateTime / DAY`):
-    # effective pre-launch wait is max(resource_wait, remaining Deescalation days).
-    de_act, de_dn = _uid('andec'), _uid('anded')
-    de_st = _state(fb, b, cx)
-    emit_deescalation_active(fb, b, cx, de_st, de_act)
-    fb.op('JAlways', offset=de_dn)
-    fb.label(de_act)
-    de_lm = b.field(de_st, 'landsraad')
-    fb.op('JNull', reg=de_lm, offset=de_dn)
-    fb.op('JTrue', cond=b.call('logic.state.LandsraadManager.isInCouncil', de_lm), offset=de_dn)
-    de_rem = fb.reg(cx.t('f64'))
-    fb.op('SDiv', dst=de_rem, a=b.call('logic.state.LandsraadManager.getRemainingStateTime', de_lm),
-          b=b.const('f64', bks.DAY))
-    fb.op('JSLte', a=de_rem, b=need, offset=de_dn)
-    fb.op('Mov', dst=need, src=de_rem)
-    fb.label(de_dn)
-    fb.op('Add', dst=need, a=need, b=run)
-    fb.op('Add', dst=need, a=need, b=b.const('f64', ASN_LEAD_D))
 
 
 def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
@@ -905,16 +682,19 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.label(nb)
     fb.op('Mov', dst=nag, src=b.call('logic.faction.SpyManager.getCurrentAgentsNb', spm))
     es, is_accel = _emit_read_self_race(fb, b, cx, f)
-    zero = b.const('f64', 0)
-    emit_need(fb, b, cx, f, zero, need)
-    mm = b.call('ent.Faction.get_missionManager', f)
-    ha_d = _uid('arha')
-    fb.op('JNull', reg=mm, offset=ha_d)
-    mission_present(fb, b, cx, mm, 'Assassination', ha_d + 'y')
-    fb.op('JAlways', offset=ha_d)
-    fb.label(ha_d + 'y')
-    fb.op('Bool', dst=has_asn, value=True)
-    fb.label(ha_d)
+    plan = forecast(fb, b, cx, f, st)
+    mm = plan.mm
+    no_own = _uid('arno')
+    own_cells, own_slots = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=own_cells, src=b.const('i32', 0))
+    fb.op('Mov', dst=own_slots, src=b.const('i32', 0))
+    fb.op('JNull', reg=own, offset=no_own)
+    fb.op('Call2', dst=own_cells, fun=cell_fn, arg0=f, arg1=own)
+    own_budget = target_budget(fb, b, cx, plan, own, own_cells)
+    fb.op('Mov', dst=own_slots, src=own_budget.slots)
+    fb.op('Mov', dst=has_asn, src=own_budget.paid)
+    emit_need(fb, b, cx, plan, own_budget, need)
+    fb.label(no_own)
     # our own pick stays while the table still names it (hysteresis: a changing ETA leader must not move the agents),
     # its credible finish ETA covers need, another rival isn't finishing sooner, and >= ASN_MIN_AGENTS are staffed (or Assassination is held)
     keep = _uid('arkeep')
@@ -935,7 +715,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('JSLt', a=eta, b=need, offset=keep)
     kh_ag = _uid('arkha')
     fb.op('JTrue', cond=has_asn, offset=kh_ag)
-    _emit_self_ahead(fb, b, cx, es, is_accel, eta, keep)
+    _emit_self_ahead(fb, b, cx, es, is_accel, eta, keep, cells=own_cells, need=need)
     fb.op('JSLt', a=nag, b=b.const('i32', ASN_MIN_AGENTS), offset=keep)
     fb.label(kh_ag)
     for r_f, r_d in ((t3, sd), (t4, t4_d)):
@@ -964,10 +744,10 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     other_ok = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=other_ok, value=True)
     os_bad, os_end = _uid('aros'), _uid('aroe')
-    for cat, req_lvl in ASN_OTHER_CATS:
+    for cat, req_lvl in other_requirements(fb, b, cx, f):
         fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string(cat), arg1=tn)
         fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbSlots', spm, asg),
-              b=b.const('i32', req_lvl), offset=os_bad)
+              b=req_lvl, offset=os_bad)
     fb.op('JAlways', offset=os_end)
     fb.label(os_bad)
     fb.op('Bool', dst=other_ok, value=False)
@@ -976,7 +756,6 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     conflict = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=conflict, value=False)
     cf_kw, cf_hit, cf_d = _uid('arck'), _uid('arch'), _uid('arcf')
-    fb.op('JTrue', cond=has_asn, offset=cf_d)
     now = b.field(st, 'time')
     swv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdwant'), fb.dyn(f))
     fb.op('JNull', reg=swv, offset=cf_kw)
@@ -1063,10 +842,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.op('JTrue', cond=has_asn, offset=kh_ag2)
     fb.op('JSLt', a=nag, b=b.const('i32', ASN_MIN_AGENTS), offset=kh_end)
     fb.label(kh_ag2)
-    fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('IFaction'), arg1=own)
-    fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbSlots', spm, asg), b=b.const('i32', 1), offset=kh_end)
-    own_cells = fb.reg(cx.t('i32'))
-    fb.op('Call2', dst=own_cells, fun=cell_fn, arg0=f, arg1=own)
+    fb.op('JSLt', a=own_slots, b=b.const('i32', 1), offset=kh_end)
     fb.op('JSLt', a=own_cells, b=b.const('i32', 1), offset=kh_end)
     _emit_asn_eta(fb, b, cx, st, own, eta)
     fb.op('JSGte', a=eta, b=b.const('f64', bks.ETA_MAX), offset=kh_end)
@@ -1108,10 +884,14 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     c_cells = fb.reg(cx.t('i32'))
     c_cc = fb.reg(cx.t('i32'))
     t_mbe = fb.reg(cx.t('ent.Entity'))
-    for t in (t1, t2, t3, t4, t5):
+    c_need = fb.reg(cx.t('f64'))
+    targets = (t1, t2, t3, t4, t5)
+    for index, t in enumerate(targets):
         nx = _uid('arn')
         fb.op('JNull', reg=t, offset=nx)
         fb.op('JEq', a=t, b=f, offset=nx)
+        for earlier in targets[:index]:
+            fb.op('JEq', a=t, b=earlier, offset=nx)
         t_mb = b.call('ent.Faction.get_mainBase', t)
         fb.op('JNull', reg=t_mb, offset=nx)
         fb.op('Mov', dst=t_mbe, src=t_mb)
@@ -1131,6 +911,8 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         fb.op('JNull', reg=want, offset=nw_chk)
         fb.op('JSGte', a=c_score, b=best_score, offset=nx)
         fb.label(nw_chk)
+        budget = target_budget(fb, b, cx, plan, t, c_cells)
+        emit_need(fb, b, cx, plan, budget, c_need)
 
         def _skip_why(code, cond_emit, _t=t, _nx=nx):
             sw_h, sw_d = _uid('arswh'), _uid('arswd')
@@ -1141,6 +923,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
             fb.op('JNotNull', reg=cand, offset=_nx)
             fb.op('Mov', dst=cand, src=_t)
             fb.op('Mov', dst=eta, src=c_eta)
+            fb.op('Mov', dst=need, src=c_need)
             fb.op('Mov', dst=why, src=b.const('i32', code))
             fb.op('JAlways', offset=_nx)
             fb.label(sw_d)
@@ -1149,30 +932,29 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         _skip_why(4, lambda lbl, _t=t: fb.op('JEq', a=_t, b=bv, offset=lbl))
         _skip_why(8, lambda lbl, _t=t: fb.op('JEq', a=_t, b=bk_dmg_tgt, offset=lbl))
         cnv_ok = _uid('arcnv')
-        fb.op('JTrue', cond=has_asn, offset=cnv_ok)
+        fb.op('JTrue', cond=budget.paid, offset=cnv_ok)
         _skip_why(11, lambda lbl, _t=t: _emit_choam_nonleader_veto(fb, b, cx, f, st, _t, lbl))
         _skip_why(12, lambda lbl, _t=t: _emit_ally_nonleader_veto(fb, b, cx, f, st, _t, c_eta, lbl))
         fb.label(cnv_ok)
         _skip_why(1, lambda lbl: fb.op('JSGte', a=c_eta, b=b.const('f64', bks.ETA_MAX), offset=lbl))
-        _skip_why(10, lambda lbl: _emit_self_ahead(fb, b, cx, es, is_accel, c_eta, lbl, cells=c_cells, need=need))
-        _skip_why(2, lambda lbl: fb.op('JSLt', a=c_eta, b=need, offset=lbl))
+        _skip_why(10, lambda lbl: _emit_self_ahead(fb, b, cx, es, is_accel, c_eta, lbl, cells=c_cells, need=c_need))
+        _skip_why(2, lambda lbl: fb.op('JSLt', a=c_eta, b=c_need, offset=lbl))
         for r_f, r_d in ((t3, sd), (t4, t4_d)):
             sf_ok = _uid('arsf')
             fb.op('JNull', reg=r_f, offset=sf_ok)
             fb.op('JEq', a=r_f, b=f, offset=sf_ok)
             fb.op('JEq', a=r_f, b=t, offset=sf_ok)
             fb.op('JEq', a=r_f, b=bk_dmg_tgt, offset=sf_ok)
-            _skip_why(6, lambda lbl, _rd=r_d: fb.op('JSLt', a=_rd, b=need, offset=lbl))
+            _skip_why(6, lambda lbl, _rd=r_d: fb.op('JSLt', a=_rd, b=c_need, offset=lbl))
             fb.label(sf_ok)
         ag_ok = _uid('arag')
-        fb.op('JTrue', cond=has_asn, offset=ag_ok)
+        fb.op('JTrue', cond=budget.paid, offset=ag_ok)
         _skip_why(3, lambda lbl: fb.op('JSLt', a=nag, b=b.const('i32', ASN_MIN_AGENTS), offset=lbl))
         fb.label(ag_ok)
         _skip_why(5, lambda lbl: fb.op('JFalse', cond=other_ok, offset=lbl))
-        fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('IFaction'), arg1=t)
-        _skip_why(5, lambda lbl: fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbSlots', spm, asg),
-                                       b=b.const('i32', 1), offset=lbl))
+        _skip_why(5, lambda lbl: fb.op('JSLt', a=budget.slots, b=b.const('i32', 1), offset=lbl))
         cf_skip_ok = _uid('arcfs')
+        fb.op('JTrue', cond=budget.paid, offset=cf_skip_ok)
         fb.op('JSGte', a=c_cells, b=b.const('i32', 2), offset=cf_skip_ok)
         _skip_why(7, lambda lbl: fb.op('JTrue', cond=conflict, offset=lbl))
         fb.label(cf_skip_ok)
@@ -1180,10 +962,11 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
         fb.op('Mov', dst=want, src=t)
         fb.op('Mov', dst=best_score, src=c_score)
         fb.op('Mov', dst=eta, src=c_eta)
+        fb.op('Mov', dst=need, src=c_need)
         fb.label(nx)
     fb.op('JNotNull', reg=want, offset=sk)
     fb.label(no_want)
-    # the refusal, once per 60 s per faction (why 1 no finish, 2 eta < need, 3 agents < ASN_AGENTS, 4 blocked, 5 slots, 6 rival SOON_D < need, 7 drop/kit conflict, 8 bk base < 50% HP, 9 under detected assassination, 10 self ETA ahead)
+    # Report the first rejected candidate's own ETA and required days once per minute.
     nl = _uid('arnl')
     fb.op('JNull', reg=cand, offset=nl)
     _throttle(fb, b, cx, 'asnskip', f, 60, nl)
@@ -1204,7 +987,7 @@ def emit_race(fb, b, cx, helpers, sp, f, race, eta, need, done):
     fb.label(nw_van)
     nw_st, nw_clr = _uid('arnst'), _uid('arncl')
     fb.op('JNull', reg=cur, offset=nw_st)
-    fb.op('JTrue', cond=has_asn, offset=nw_st)
+    jump_if_paid(fb, b, b.call('ent.Faction.get_missionManager', f), cur, 'Assassination', nw_st)
     fb.op('JEq', a=cur, b=bk_dmg_tgt, offset=nw_clr)
     _emit_choam_nonleader_veto(fb, b, cx, f, st, cur, nw_clr)
     nw_eta = fb.reg(cx.t('f64'))

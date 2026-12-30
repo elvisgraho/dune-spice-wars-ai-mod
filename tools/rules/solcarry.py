@@ -146,7 +146,7 @@ def emit_kit_reserve(fb, b, cx, fac, now, dst_f64, *, pad=KIT_SOL_PAD, missing=N
     - lost Landsraad access (`land_level(fac) < 1`)
     - changed, eliminated, or explicit-Peace target (`bckrf` != live `V_TGT`, missing main base, or `areAtPeace`).
     Fast-exits on the first lookup when `bckrs` is absent (human / vanilla factions never post `bckrs`)."""
-    from rules.opsbrain.asnrace import mission_present
+    from rules.opsbrain.missions import mission_present
     from rules.opsbrain.designate import land_level
     f64 = cx.t('f64')
     zero = b.const('f64', 0)
@@ -399,7 +399,7 @@ def emit_upkeep_pick(fb, b, cx, helpers, se, ks, v0, res, why, price, priced):
     """`upkeep-pick` inside `econ-score` (module doc): `ks` the pair's kind, `se` its village, `v0` vanilla's score, `res` the running
     score, `why` the log reason; `price(fb, b, cx, fac, ri, dst)` the Solari value (`econ._res_value`); `priced` the kinds the
     value model prices. Jumps to label `nan` (why carry) when the pick cannot be carried; falls through otherwise."""
-    from rules.opsbrain.asnrace import mission_present
+    from rules.opsbrain.missions import mission_present
     from rules.opsbrain.slots import _assassination
     table = upkeep_table(priced)
     if not table:
@@ -573,7 +573,7 @@ def build_sol_recruit(cx, helpers, new_ids):
     """`sol-recruit` (module doc): the compareGoals calls of checkCommandPoint (3: Solari, CommandPoint, Manpower) and
     AIUnits.buyUnit (1: CommandPoint) go through one wrapper that changes only a "CommandPoint" answer of 0 / -1 (buy) to +1."""
     from rules.armyclaims import _bk_target
-    from rules.opsbrain.asnrace import mission_present
+    from rules.opsbrain.missions import mission_present
     from rules.opsbrain.slots import _assassination
     cg = cx.fn('logic.ai.ResourceManager.compareGoals')
     sites = (_sites(cx, 'logic.ai.ResourceManager.checkCommandPoint', 'logic.ai.ResourceManager.compareGoals')

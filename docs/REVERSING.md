@@ -587,7 +587,17 @@ Function ids are hlboot.dat's; resolve by name. Signatures read from the functio
 ## Agent assignment (Spying.checkAgentAssignments)
 - **Assignment & reroll loop (`Spying.checkAgentAssignments`):**
   - Unassigned agents score infiltration ids (`Data.infiltration`: `IField`, `ISpaceGuild`, `IChoam`, `ILandsraad`, `ICounterIntel`, `IFaction`) with `currentSlots < SpyManager.getNbSlots(assignment)` via `HScoring.agentAssignments(ids, f)` and `pickMapWeight` (top count Const 1015; `AI_AgentAssignmentScore_BestCount` 1 on Insane), assigning against `factionTarget` (assassination target first, else random hostile).
-  - When `rerollAgentsTime < now`, `rerollAgentAssignments` sets all agents to `Unassigned` (`Agent.assign`, cost 0: `Agent_AssignCooldown` 0), advances `rerollAgentsTime` by `AI_Spying_RerollAgents_Cooldown_Days` (Const 1168: 30/20/10/10 days), and re-picks all in one pass (level is not dented). Vanilla AI has no single-agent move path (`Spying.getRandomAgentInAssignment` + `Agent.assign` works with cooldown 0; humans use `AgentPicker` → `SpyManager.checkAssign`).
+  - When `rerollAgentsTime < now`, vanilla `rerollAgentAssignments` calls `Agent.assign(Unassigned, ...)`
+    on each agent and ignores its return value. It advances the timer by 30/20/10/10 days
+    (Const 1168). A change in the Statecraft assassination target can trigger the same reset.
+  - Independently, `checkAgentAssignments` tests `Agent.isAssignedOnFaction` for other
+    non-allied factions, attempts a move to the current target and unassigns on failure.
+    This sweep precedes scoring vacant posts. `IFaction` pays 3 Intel per agent per day
+    before modifiers. The production does not require the current assassination target.
+  - `SpyManager.getAssassinationInfiltrationCellCount` returns zero without an active run.
+    Before launch, count the rival's zones with `Zone.hasInfiltrationCell(zone, fac)`.
+    Read current slot capacity separately via `getNbSlots`. `MissionManager.isMissionStarted`
+    and `getCompleteMission` accept a target faction. Check `hasBeenUsed` on completed missions.
   - *Level mechanics:* `SpyManager.getRawLevelCap` = sum of category agents' atb 1256 (1 each); `getLevelTarget` = rounded cap; `getInfiltrationIncrease` moves level slowly toward target (decaying faster above cap). Other movers: `SpyManager.checkSlots` (Faction only), `AIController.tryAllyingSietch` (random agent from lowest-scored category via unwrapped `agentAssignments`), `HEffect` (`Agent_Unassign_LockedSlot`, `Agent_RandomLosses`).
 - **Operation required infiltration levels (`mission.requiredLevels`):** Cease Fire Landsraad 2, Sleeper Agent Field 2, Combat Drugs / Scavenger Team CHOAM 1, Extraction Network Spacing Guild 2, Communication Jamming / Awaken the People CHOAM 2, Decoy Thumper Field 2, Gear Sabotage / Poison / Hiding Tracks Field 1, Supply Drop Spacing Guild 1.
 - `Spying.getAllPossibleMissions` = MissionManager.getAvailableMissions minus isMissionLocked, then filter closure f41070 (true = drop): group 2, aiProhibited types, started / complete / queued, then per id: Assassination / InfiltrationCells kept only off the assassination target, **MCeaseFire dropped whenever some player is not at peace with us**, MCrowdManipulation needs a reconned full village, MDefenseSabotage (Military AIs) needs an enemy structure in supply range. A required level not reached returns false (kept) in that closure; levels are presumably enforced by isMissionLocked (*unverified*).
