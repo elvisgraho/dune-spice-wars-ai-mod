@@ -4,10 +4,12 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
-- **Step 107 (verified offline, queued for live `corrino-dom` / `hark-sce` testing):** Fuel-Cell & `SpacingGuildBranch` reliability for `dfuel` army styles (`research/catalog.py`, `research/producers.py`, `quirks.py`, `build.py`, `mainrank.py`).
+- **Step 107 (`6b2b534`, live-verified in Matches #150–151):** Fuel-Cell & `SpacingGuildBranch` reliability for `dfuel` army styles (`research/catalog.py`, `research/producers.py`, `quirks.py`, `build.py`, `mainrank.py`).
   - Added formal `CAP` research offer `K_MIL_THREAT` (`MilitaryThreat`, +30% FC & -1 mech FC upkeep) in `research/producers.py` when `dfuel` is active, `DefenseSystems`/`K_FUSION` is already researched, and `fc_net < 8.0`.
   - Added `'FuelCellFactory'` to `FULL_VILLAGE_KEEP` (`quirks.py`) so full Geothermal/Volcano villages can swap in Fuel Cell production.
   - Relaxed `SpacingGuildBranch` `wveto` (`build.py` `build_wonder` + `mainrank.py` `_emit_sgb_rank`) for `dfuel` styles (`centre` allows second-ring bordering-centre villages, `front` raises hard veto `2 -> 3` with `-25` penalty at `ne == 2`, `far` relaxes `WONDER_MIN_M 0.75 -> 0.45`) so `Imperial Fleet` / `Harpy Air-Siege` actually unlock their ships/flagships.
+  - **Match #150 (`corrino-dom`, `6b2b534`, `20261230-150155-e6a4cf4b-efad747681.log`):** Loss — Atreides Hegemony `g=6,552` (`HEALTH OK`, `0` Corrino warnings, `8/8` taxes, `0` `soldis`, `48/48` `wsafe`). Rolled new **`Sardaukar Shock`** (`dstyle=2`, zero-FC elite blitz) and cleanly built `8 C_Elite, 0 C_Drone, 2 C_Special` without Fuel Cell waste.
+  - **Match #151 (`hark-sce`, `6b2b534`, `20261230-152007-a7696b69-401561bf72.log`):** Loss — Smugglers Economy `g=7,179` (`HEALTH OK`, `0` Harkonnen warnings, `98/98` `100%` `wsafe`, `kabort 0`). Rolled new **`Cerberus Pack`** (`dstyle=3`), pivoted to `dmode=Siege` (`g=3,150`), and **solo-destroyed Ecaz `Foliage` at `g=4,852`** (`kstrike 2`: `441k` / `516k`, `H_Demo` + `H_Elite`).
 
 - **Step 106 (`757bd42`, live-verified in Matches #148–149):** Expanded CDB-verified Harkonnen & Corrino comp styles in `docs/strategy/DOCTRINE.md` (`5` distinct styles each):
   - **Harkonnen:** `Meat grinder (30)`, `Executioner Juggernaut (25)` (`50%` Late / `45%` Siege Executioners), `Harpy Air-Siege (20)` (`25%` Late / `20%` Siege Harpies + Overlord, `dfuel=T`), `Cerberus Pack (15)` (`40%` Early / `35%` Late Cerberus dive), `Stealth (10)`.
