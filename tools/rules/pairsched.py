@@ -3,8 +3,8 @@
 Emits two compact, trap-guarded HashLink executors called by `pairs.build_pair_decide` in Pass 2 across ALL
 living non-self peers in strict global priority order:
 
-    PK_PLEDGE > PK_BKWAR(V_TGT) > PK_BREAK > PK_FORCE > PK_BKWAR(V_TGT2) >
-    PK_TRUCE > PK_CONSOL > PK_GUARD > PK_DMZ > PK_STAND
+    PK_PLEDGE > PK_BKWAR(V_TGT) > PK_BREAK > PK_TRUCE > PK_FORCE > PK_BKWAR(V_TGT2) >
+    PK_CONSOL > PK_GUARD > PK_DMZ > PK_STAND
 
 Each executor re-reads live `Influence` and `State.areAtWar` at dispatch time so lower-priority proposals on
 earlier faction indices can never drain Influence ahead of `PK_BKWAR` or capital-saving `PK_BREAK`/`PK_FORCE`."""

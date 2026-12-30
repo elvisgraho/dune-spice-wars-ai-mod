@@ -54,13 +54,14 @@ TG_INF_WAR_FLOOR = 100.0   # wartime Influence floor layered on top of canonical
 
 CF_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MCeaseFire' for q in r['cost']
                 if q['res'] == 'Intel')
-ASN_ACTIVE_INTEL = 150.0   # Intel floor while an active assassination is detected or has <= 2 cells
+ASN_ACTIVE_INTEL = 150.0     # Intel floor while an active assassination is detected or has <= 2 cells
+ASN_SOL_INTEL_READY = 0.75   # protect ASN launch Solari only once Intel >= 75% of launch Intel quote
 
 # ---- Solari flag bits
 SOL_DEDUP_BUILD = 1        # deduplicated vanilla sres + reserve.held('Solari') (always keeps DeployMainBase full)
 SOL_KIT = 2                # validated MDefenseSabotage kit Solari (bckrs + KIT_SOL_PAD)
 SOL_CELL = 4               # CellSearch buffer (220) when assassination detected & CellSearch not present
-SOL_ASN = 8                # active ASN_TARGET launch Solari when cell planted & staffing ready
+SOL_ASN = 8                # active ASN_TARGET launch Solari when cell planted, staffing ready & Intel >= 75% quote
 
 SOL_CARRY_TIER = SOL_DEDUP_BUILD | SOL_KIT | SOL_CELL
 SOL_ASN_BUY = SOL_DEDUP_BUILD | SOL_KIT | SOL_CELL
@@ -88,7 +89,6 @@ AUTH_DBRES = 4             # deduct uncovered DEPLOY_AU_FOLLOW (230) when dbres 
 AUTH_DENIAL = 8            # deduct fresh max(denial_need, chain_need)
 
 AUTH_ANNEX = AUTH_PRIO3 | AUTH_DBRES
-AUTH_NODBR_DENIAL = AUTH_PRIO3 | AUTH_DENIAL
 AUTH_NON_DENIAL_ANNEX = AUTH_PRIO3 | AUTH_DBRES | AUTH_DENIAL
 AUTH_NON_DENIAL_LIB = AUTH_PRIO1 | AUTH_DBRES | AUTH_DENIAL
 
@@ -281,7 +281,7 @@ def build_hl_sol_reserve(cx):
     fb.op('Add', dst=total, a=total, b=b.const('f64', CELL_SEARCH_BUF))
     fb.label('sk_cell')
 
-    # ---- Bit 8: Ready assassination launch Solari reserve (ASN_TARGET, !isAssassinating, cell >= 1, slots >= staff)
+    # ---- Bit 8: Ready assassination launch Solari reserve (ASN_TARGET, !isAssassinating, cell >= 1, slots >= staff, Intel >= 75% launch_i)
     _bit_skip(fb, b, cx, 1, SOL_ASN, 'sk_asn')
     aspm = b.call('ent.Faction.get_spyManager', 0)
     fb.op('JNull', reg=aspm, offset='sk_asn')
@@ -299,6 +299,9 @@ def build_hl_sol_reserve(cx):
     fb.op('JTrue', cond=abud.paid, offset='sk_asn')
     fb.op('JSLt', a=abud.slots, b=aplan.staff, offset='sk_asn')
     fb.op('JSLte', a=abud.solari, b=zero, offset='sk_asn')
+    aint_req = fb.reg(f64)
+    fb.op('Mul', dst=aint_req, a=abud.intel, b=_ratio(fb, b, ASN_SOL_INTEL_READY))
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', 0, b.const('i32', RES_INTEL)), b=aint_req, offset='sk_asn')
     fb.op('Add', dst=total, a=total, b=abud.solari)
     fb.label('sk_asn')
 
@@ -584,7 +587,7 @@ def build_hl_intel_reserve(cx):
     """aimod_intel_reserve(fac: ent.Faction) -> f64: canonical Intel reserve covering KIT_KEEP (bckk), Atreides
     CF_INTEL (500 when MCeaseFire is unheld), and active assassination Intel (active run or idle ASN_TARGET)."""
     from rules.opsbrain.asnbudget import recruit_intel, setup as asn_setup, target_budget
-    from rules.opsbrain.asnrace import _get_cell_count_fn
+    from rules.opsbrain.asnrace import _emit_asn_eta, _get_cell_count_fn
     from rules.opsbrain.missions import mission_present
     f64, i32 = cx.t('f64'), cx.t('i32')
     fb = FB(cx, [cx.t('ent.Faction')], f64)
@@ -646,6 +649,16 @@ def build_hl_intel_reserve(cx):
     fb.op('Call2', dst=acells, fun=_get_cell_count_fn(cx, cx._emitted_ids), arg0=0, arg1=ab)
     abud = target_budget(fb, b, cx, aplan, ab, acells)
     fb.op('JTrue', cond=abud.paid, offset='end')
+    # Match opsbrain/buying.py: reserve idle ASN_TARGET Intel only when launch-ready (cells >= 1 && slots >= staff)
+    # OR the target has a finite finish horizon (abd < ETA_MAX), so a long-term 0-cell ASN_TARGET never blocks trades.
+    fb.op('JSLt', a=acells, b=b.const('i32', 1), offset='asn_eta')
+    fb.op('JSGte', a=abud.slots, b=aplan.staff, offset='asn_go')
+    fb.label('asn_eta')
+    ast = _state(fb, b, cx)
+    abd = fb.reg(f64)
+    _emit_asn_eta(fb, b, cx, ast, ab, abd)
+    fb.op('JSGte', a=abd, b=b.const('f64', bks.ETA_MAX), offset='end')
+    fb.label('asn_go')
     fb.op('JSLte', a=abud.intel, b=res, offset='end')
     fb.op('Mov', dst=res, src=abud.intel)
 

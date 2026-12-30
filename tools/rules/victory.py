@@ -966,17 +966,18 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_nhg_lo')
-    # Border-pressure `disrupt` (PLAN_LEVEL = 1) fallback vs credible CHOAM / Governor leaders when level-2 `intervene`
-    # was blocked by `nh_ok == False` or `charter` hold and we have >= 3 combat armies (safe village harassment, not raze).
+    # A CHOAM leader we CAN fund a full block against stays in `deny` (lvl 0) to buy the block peacefully.
+    # Otherwise, a money-limited CHOAM leader falls back to `disrupt` (lvl 1), and non-money-limited CHOAM or
+    # credible near-term Political (`gov`) leaders only fall back to `disrupt` via `emit_nh_disrupt_ok`.
+    _ne(fb, b, rl, 'choam', 'v_nhg_fb')
+    require_funded_block(fb, b, cx, st, fac, cur, t, 'v_ch_unfun')
+    fb.op('JAlways', offset='v_deny')
+    fb.label('v_ch_unfun')
+    _map_str(fb, b, _global_map(fb, b, cx, CH_LIMIT), cur, cl, 'v_nhg_fb')
+    _ne(fb, b, cl, 'money', 'v_nhg_fb')
+    fb.op('JAlways', offset='v_war')
+    fb.label('v_nhg_fb')
     emit_nh_disrupt_ok(fb, b, cx, st, fac, cur, rl, elr, routes, 'v_war')
-    # a CHOAM leader whose finish is limited by Solari: the war on its villages (devastated: -50% production) is the one
-    # counter that acts on that limit (a buy cannot dilute it; shares do not move with a war). Another limit: deny.
-    _ne(fb, b, rl, 'choam', 'v_deny')
-    _map_str(fb, b, _global_map(fb, b, cx, CH_LIMIT), cur, cl, 'v_cl')
-    fb.label('v_cl')
-    _ne(fb, b, cl, 'money', 'v_deny')
-    # A full block must fit our own quote and uncommitted cash.
-    require_funded_block(fb, b, cx, st, fac, cur, t, 'v_war')
     fb.op('JAlways', offset='v_deny')
     fb.label('v_war')
     fb.op('Mov', dst=resp, src=fb.string('disrupt'))

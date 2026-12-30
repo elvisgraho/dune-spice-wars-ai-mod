@@ -540,14 +540,14 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     r_ok = fb.reg(cx.t('bool'))
     rdyn = fb.reg(cx.t('dyn'))
     # Strict global priority order:
-    # PK_PLEDGE > PK_BKWAR(V_TGT) > PK_BREAK > PK_FORCE > PK_BKWAR(V_TGT2) > PK_TRUCE > PK_CONSOL > PK_GUARD > PK_DMZ > PK_STAND
+    # PK_PLEDGE > PK_BKWAR(V_TGT) > PK_BREAK > PK_TRUCE > PK_FORCE > PK_BKWAR(V_TGT2) > PK_CONSOL > PK_GUARD > PK_DMZ > PK_STAND
     slots = (
         (PK_PLEDGE, None, exec_pact),
         (PK_BKWAR,  1,    exec_war),
         (PK_BREAK,  None, exec_pact),
+        (PK_TRUCE,  None, exec_pact),
         (PK_FORCE,  None, exec_pact),
         (PK_BKWAR,  0,    exec_war),
-        (PK_TRUCE,  None, exec_pact),
         (PK_CONSOL, None, exec_pact),
         (PK_GUARD,  None, exec_war),
         (PK_DMZ,    None, exec_war),

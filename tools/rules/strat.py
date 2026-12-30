@@ -724,14 +724,13 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, vo), offset='v')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', v), offset='v')
     # base-kill plan (level >= 1): real deadline presses BOTH V_TGT and V_TGT2 (Liberate-only out of Annex range);
-    # voluntary proactive plans OR stalled primary campaigns (Phase 0/1 stall or at peace with V_TGT) keep other at-war
-    # opponents open so stall-bypass wars receive military followthrough.
+    # voluntary proactive plans OR genuinely stalled primary campaigns (`emit_camp_stalled` >= CAMP_STALL_S) keep other
+    # at-war opponents open so stall-bypass wars receive military followthrough without diverting fresh WAR_RESERVE waits.
     fb.op('Bool', dst=bkp, value=False)
     fb.op('Bool', dst=lib_only, value=False)
     emit_is_vtarget(fb, b, cx, fac, vo, yes='bkp_hit')
     bkt = _bk_target(fb, b, cx, fac, 'bkp_d')
     fb.op('JTrue', cond=is_vol, offset='bkp_d')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, bkt), offset='bkp_d')
     emit_camp_stalled(fb, b, cx, fac, bkt, yes='bkp_d')
     fb.op('JAlways', offset='v')
     fb.label('bkp_hit')

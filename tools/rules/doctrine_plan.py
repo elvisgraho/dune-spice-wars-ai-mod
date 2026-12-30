@@ -77,8 +77,10 @@ def build_mode_update(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', since, key, fb.dyn(t))
     _log_ev(fb, b, cx, helpers, 'dmode', [('f', fb.get(fac, 'kind')), ('m', fb.dyn(current))])
     fb.label('sample')
-    # Urgent transitions: active own Main Base siege (`HOLD`) or non-voluntary `PLAN_LEVEL >= 2` (`SIEGE`) bypass
-    # `CAND_T` (120s) and stale `SET_HOLD` (600s) so recruitment and armory gear respond immediately.
+    # Urgent transitions:
+    # - Active own Main Base siege (`urg_siege`) immediately preempts into `HOLD` (bypassing `CAND_T`/`SET_HOLD`).
+    # - Non-voluntary `PLAN_LEVEL >= 2` (`urg_iv`, outside `defend`/`RECOVER_POST`) sets `wanted = SIEGE` and
+    #   fast-switches ONLY from `FIELD -> SIEGE` (never flipping straight out of `HOLD`, preventing HOLD<->SIEGE thrash).
     urg_siege = b.var_bool(False)
     urg_iv = b.var_bool(False)
     if 'threat' in helpers and 'forecast' in helpers:
@@ -87,22 +89,19 @@ def build_mode_update(cx, helpers):
         fb.label('urg_bs_yes')
         fb.op('Bool', dst=urg_siege, value=True)
         fb.label('urg_bs_done')
-    bks.plan_level_below(fb, b, cx, fac, 2, 'urg_iv_done')
-    bks.plan_voluntary(fb, b, cx, fac, 'urg_iv_yes')
-    fb.op('JAlways', offset='urg_iv_done')
-    fb.label('urg_iv_yes')
-    fb.op('Bool', dst=urg_iv, value=True)
-    fb.label('urg_iv_done')
     fb.op('JFalse', cond=urg_siege, offset='not_bs')
     fb.op('Mov', dst=wanted, src=b.const('i32', HOLD))
     fb.op('JAlways', offset='compare')
     fb.label('not_bs')
-    fb.op('JFalse', cond=urg_iv, offset='norm_sample')
+    fb.op('JEq', a=posture, b=b.const('i32', 1), offset='defend')
+    fb.op('JEq', a=posture, b=b.const('i32', RECOVER_POST), offset='defend')
+    bks.plan_level_below(fb, b, cx, fac, 2, 'attack')
+    bks.plan_voluntary(fb, b, cx, fac, 'urg_iv_yes')
+    fb.op('JAlways', offset='attack')
+    fb.label('urg_iv_yes')
+    fb.op('Bool', dst=urg_iv, value=True)
     fb.op('Mov', dst=wanted, src=b.const('i32', SIEGE))
     fb.op('JAlways', offset='compare')
-    fb.label('norm_sample')
-    fb.op('JEq', a=posture, b=b.const('i32', 1), offset='defend')
-    fb.op('JNotEq', a=posture, b=b.const('i32', RECOVER_POST), offset='attack')
     fb.label('defend')
     fb.op('Mov', dst=wanted, src=b.const('i32', HOLD))
     fb.label('attack')
@@ -117,7 +116,9 @@ def build_mode_update(cx, helpers):
     fb.label('compare')
     fb.op('JEq', a=wanted, b=current, offset='clear')
     fb.op('JTrue', cond=urg_siege, offset='switch')
-    fb.op('JTrue', cond=urg_iv, offset='switch')
+    fb.op('JFalse', cond=urg_iv, offset='wait_hyst')
+    fb.op('JEq', a=current, b=b.const('i32', FIELD), offset='switch')
+    fb.label('wait_hyst')
     prior = _map_val(fb, b, cx, pending, key, 'new', typ='i32')
     fb.op('JNotEq', a=prior, b=wanted, offset='new')
     gap = _age(fb, b, cx, seen, key, t, 'new')

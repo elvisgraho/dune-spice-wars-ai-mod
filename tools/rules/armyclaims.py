@@ -3,7 +3,7 @@ pick and rally reads (_claimed, _rallying, _campaign_owned, _pick_filter), and t
 (_bk_target, _bk_partner, _bk_split). Split out of common.py (rule size limit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.budget import AUTH_NODBR_DENIAL, AUTH_NON_DENIAL_ANNEX, emit_auth_avail
+from rules.budget import AUTH_NON_DENIAL_ANNEX, emit_auth_avail
 
 
 def _bk_partner(fb, b, cx, fac, e, yes):
@@ -193,7 +193,6 @@ def build_siege_rally_exempt(cx):
     fid = cx.__dict__.get('_siege_exempt_fid')
     if fid is not None:
         return fid
-    from rules.deploybase import DEPLOY_AU_FOLLOW, DEPLOY_RES_MAP
     i32 = cx.t('i32')
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('String')], i32)
     b = B(fb)
@@ -282,9 +281,58 @@ def build_siege_rally_exempt(cx):
     cost = _annex_cost(fb, b, cx, ts, 0)
     fb.op('JSLte', a=cost, b=b.const('f64', 0), offset='end')
     au = b.call('ent.Faction.getResource', 0, b.const('i32', RES_AUTHORITY))
-    avail_nd = emit_auth_avail(fb, b, cx, 0, AUTH_NODBR_DENIAL)
+    fb.op('JSLt', a=au, b=cost, offset='end')
     avail_fl = emit_auth_avail(fb, b, cx, 0, AUTH_NON_DENIAL_ANNEX)
-    fb.op('JSLt', a=avail_nd, b=cost, offset='end')
+    # Stepping-stone / foothold neutral exemption (matches annex/scoring.py): FOOT_ANNEX, dn_br bridge advancing
+    # >= 100u toward bkt's camp base at cost < denial_need - 80, or fresh spstep stone advancing toward a supply-blocked
+    # enemy village. Exempt alongside Special Regions, 1-hop neutrals, and discovered Spice from Base #2's 230 Au hold
+    # (which is also inside vanilla AUTH_PRIO3 via DEPLOY_AU_FOLLOW_PRIO=4) and from denial_need / chain_need.
+    is_step = b.var_bool(False)
+    fb.op('JNotEq', a=fb.dyn(te), b=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(0)),
+          offset='nt_st_br')
+    fb.op('Bool', dst=is_step, value=True)
+    fb.op('JAlways', offset='nt_st_dn')
+    fb.label('nt_st_br')
+    if getattr(cx, 'helpers', None) and 'land' in cx.helpers:
+        land_fn = cx.helpers['land']
+        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_REACH), fb.dyn(0)),
+              offset='nt_st_sp')
+        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(0)),
+              offset='nt_st_sp')
+        dn_br = bks.denial_need(fb, b, cx, 0, 'nt_st_sp')
+        fb.op('JSGte', a=au, b=dn_br, offset='nt_st_sp')
+        br_mc = fb.reg(cx.t('f64'))
+        fb.op('Sub', dst=br_mc, a=dn_br, b=b.const('f64', 80.0))
+        fb.op('JSGte', a=cost, b=br_mc, offset='nt_st_sp')
+        br_bkt = _bk_target(fb, b, cx, 0, 'nt_st_sp')
+        br_mb = bks.camp_base(fb, b, cx, 0, br_bkt, 'nt_st_sp')
+        br_own = fb.reg(cx.t('f64'))
+        fb.op('Call2', dst=br_own, fun=land_fn, arg0=0, arg1=br_mb)
+        fb.op('JSGte', a=br_own, b=b.const('f64', 1 << 29), offset='nt_st_sp')
+        fb.op('Sub', dst=br_own, a=br_own, b=b.const('f64', 100.0))
+        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', te, br_mb), b=br_own, offset='nt_st_sp')
+        fb.op('Bool', dst=is_step, value=True)
+        fb.op('JAlways', offset='nt_st_dn')
+        fb.label('nt_st_sp')
+        spst = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spstep'), fb.dyn(0))
+        fb.op('JNull', reg=spst, offset='nt_st_dn')
+        spv_e = b.as_a(fb.get(spst, 'v'), 'ent.Entity', 'nt_st_dn')
+        fb.op('JTrue', cond=b.call('ent.Entity.isDead', spv_e), offset='nt_st_dn')
+        spt_d = fb.get(spst, 't')
+        fb.op('JNull', reg=spt_d, offset='nt_st_dn')
+        spt_f = fb.reg(cx.t('f64'))
+        fb.op('SafeCast', dst=spt_f, src=spt_d)
+        fb.op('Sub', dst=spt_f, a=b.field(st, 'time'), b=spt_f)
+        fb.op('JSGt', a=spt_f, b=b.const('f64', START * 2), offset='nt_st_dn')
+        spvo = b.call('ent.Entity.get_owner', spv_e)
+        fb.op('JNull', reg=spvo, offset='nt_st_dn')
+        fb.op('JEq', a=spvo, b=0, offset='nt_st_dn')
+        fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, spvo), offset='nt_st_dn')
+        sp_d = fb.reg(cx.t('f64'))
+        fb.op('Call2', dst=sp_d, fun=land_fn, arg0=0, arg1=spv_e)
+        fb.op('JSGte', a=b.call('ent.Entity.getDistTo', te, spv_e), b=sp_d, offset='nt_st_dn')
+        fb.op('Bool', dst=is_step, value=True)
+    fb.label('nt_st_dn')
     # Hoarded Authority (>= 240) on an affordable neutral Special Region outside active Phase-1 muster / Phase-2 Go:
     # bypass non-EMERG/non-Defense/non-occupying staging claims (<= P_CAPTURE) so +1,800 Hegemony Special Regions convert.
     fb.op('JSLt', a=au, b=b.const('f64', SPEC_NEUT_AU), offset='nt_d3')
@@ -324,6 +372,7 @@ def build_siege_rally_exempt(cx):
     fb.op('JSLt', a=au, b=b.const('f64', EXPAND_SURPLUS_AU), offset='nt_hops')
     fb.label('nt_d3_db')
     fb.op('JEq', a=hops, b=one, offset='ret3')
+    fb.op('JTrue', cond=is_step, offset='ret3')
     fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', z, fb.dyn(0)), offset='nt_d3_c')
     fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', z), offset='ret3')
     fb.label('nt_d3_c')
@@ -333,9 +382,10 @@ def build_siege_rally_exempt(cx):
     fb.op('JAlways', offset='end')
     fb.label('nt_hops')
     fb.op('JEq', a=hops, b=one, offset='nt_qual')
+    fb.op('JTrue', cond=is_step, offset='nt_qual')
     fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', z, fb.dyn(0)), offset='nt_gen')
     fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', z), offset='nt_qual')
-    # General neutral village (non-1-hop, non-Spice): require surplus/near-cap Authority and Base #2 cushion
+    # General neutral village (non-1-hop, non-Spice, non-stepping-stone): require surplus/near-cap Authority & full cushion
     fb.label('nt_gen')
     fb.op('JSLt', a=au, b=b.const('f64', EXPAND_SURPLUS_AU), offset='end')
     fb.op('JSLt', a=avail_fl, b=cost, offset='end')

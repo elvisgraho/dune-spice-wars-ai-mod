@@ -37,7 +37,8 @@ NH_INTERVENE_HOLD = 3                # living combat armies to hold an active CH
 NH_DISRUPT_MIN_ARMIES = 3            # living combat armies to run level-1 `disrupt` village harassment vs CHOAM/Gov leader
 NH_DISRUPT_CH_D = 45.0               # days: credible CHOAM CH_FINISH / elr horizon for level-1 `disrupt` fallback
 NH_DISRUPT_CH_SH = 0.30              # CHOAM share ratio floor (30%) for level-1 `disrupt` fallback
-NH_DISRUPT_GOV_D = 45.0              # days: credible Political CN_FINISH / elr horizon for level-1 `disrupt` fallback
+NH_DISRUPT_GOV_D = 45.0              # days: credible Political CN_FINISH horizon for level-1 `disrupt` fallback
+NH_DISRUPT_GOV_CHARTER_D = 25.0      # days: stricter CN_FINISH cap when CN_LIMIT == 'charter' (matches charter hold)
 VT2_FREERIDE_ETA = 45.0              # days: max finish ETA for a freeriding rival to open a 2nd front during PLAN_LEVEL >= 2
 VT2_RIVAL_ETA = 45.0                 # days: max REAL_ETA / CH_FINISH recognizing a live non-V_TGT contender as V_TGT2
 VT2_RIVAL_CHOAM = 0.25               # CHOAM share ratio recognizing a live CHOAM contender as V_TGT2 (with live path)
@@ -434,9 +435,9 @@ def emit_nh_intervene_ok(fb, b, cx, fac, cur, rl, inc, lr, vtgt, out_pcnt, out_o
 
 def emit_nh_disrupt_ok(fb, b, cx, st, fac, cur, rl, elr, routes, ok_lbl):
     """Jump to `ok_lbl` (`resp = 'disrupt'`, `PLAN_LEVEL = 1`) when level-2 `intervene` against a credible CHOAM
-    (`chfin <= 45d` or `elr <= 45d` or `choam >= 30%`) or Political (`cnfin <= 45d` or `elr <= 45d` or sitting
-    Governor or active charter threat) leader was blocked (by `nh_ok == False` or `charter` hold), `fac` is not
-    under active `own_base_siege`, and `fac` has >= `NH_DISRUPT_MIN_ARMIES` (3) living combat armies for safe
+    (`chfin <= 45d` or `elr <= 45d` or `choam >= 30%`, only reached when no funded CHOAM block exists) or Political
+    (sitting Governor, OR `cnfin <= 45d` AND (`CN_LIMIT != 'charter'` OR `cnfin <= 25d`)) leader was blocked, `fac` is
+    not under active `own_base_siege`, and `fac` has >= `NH_DISRUPT_MIN_ARMIES` (3) living combat armies for safe
     border/village harassment (no Phase-2 Main Base raze)."""
     u = _uid('vnd')
     fb.op('JNull', reg=cur, offset=u + 'no')
@@ -466,23 +467,21 @@ def emit_nh_disrupt_ok(fb, b, cx, st, fac, cur, rl, elr, routes, ok_lbl):
     _ne(fb, b, rl, 'gov', u + 'no')
     fb.op('And', dst=rbit, a=routes, b=b.const('i32', 4))
     fb.op('JEq', a=rbit, b=zi, offset=u + 'no')
-    fb.op('JSLte', a=elr, b=b.const('f64', NH_DISRUPT_GOV_D), offset=u + 'arm')
-    _map_val(fb, b, cx, _global_map(fb, b, cx, CN_FINISH), cur, u + 'gsit', dst=val)
-    fb.op('JSLte', a=val, b=b.const('f64', NH_DISRUPT_GOV_D), offset=u + 'arm')
-    # Active charter threat (`CN_FINISH` present + `CN_LIMIT` in 'hold' / 'next' / 'charter')
-    glim = fb.reg(cx.t('String'))
-    _map_str(fb, b, _global_map(fb, b, cx, CN_LIMIT), cur, glim, u + 'gsit')
-    for lit in ('hold', 'next', 'charter'):
-        fb.op('JEq', a=b.call('String.__compare', glim, fb.dyn(fb.string(lit))), b=zi, offset=u + 'arm')
-    fb.label(u + 'gsit')
     rmgr = b.field(st, 'resolutions')
-    fb.op('JNull', reg=rmgr, offset=u + 'no')
+    fb.op('JNull', reg=rmgr, offset=u + 'gfin')
     gm = fb.reg(cx.t('$Game'))
     fb.op('GetGlobal', dst=gm, **{'global': cx.global_of('$Game')})
     gi = b.field(gm, 'inst')
-    fb.op('JNull', reg=gi, offset=u + 'no')
-    fb.op('JNotEq', a=b.call('logic.state.ResolutionManager.getCharterOwner', rmgr,
-                             b.call('Game.getGovernorKind', gi)), b=cur, offset=u + 'no')
+    fb.op('JNull', reg=gi, offset=u + 'gfin')
+    fb.op('JEq', a=b.call('logic.state.ResolutionManager.getCharterOwner', rmgr,
+                          b.call('Game.getGovernorKind', gi)), b=cur, offset=u + 'arm')
+    fb.label(u + 'gfin')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, CN_FINISH), cur, u + 'no', dst=val)
+    fb.op('JSGt', a=val, b=b.const('f64', NH_DISRUPT_GOV_D), offset=u + 'no')
+    glim = fb.reg(cx.t('String'))
+    _map_str(fb, b, _global_map(fb, b, cx, CN_LIMIT), cur, glim, u + 'arm')
+    _ne(fb, b, glim, 'charter', u + 'arm')
+    fb.op('JSGt', a=val, b=b.const('f64', NH_DISRUPT_GOV_CHARTER_D), offset=u + 'no')
     fb.label(u + 'arm')
     acnt = _own_combat_count(fb, b, cx, fac)
     fb.op('JSGte', a=acnt, b=b.const('i32', NH_DISRUPT_MIN_ARMIES), offset=ok_lbl)

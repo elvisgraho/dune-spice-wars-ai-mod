@@ -195,6 +195,29 @@ class BcheckTests(unittest.TestCase):
         T.append(bytes_t)
         self.assertIn('ToDyn', bcheck.arg_type_issue(code, T, len(T) - 1, 1, cls))
 
+    def test_optimize_and_compact_maps_labels_on_removed_ops_and_end_without_keyerror(self):
+        code = SimpleNamespace(ints=[SimpleNamespace(value=42)], floats=[], strings=SimpleNamespace(value=[]))
+        cx = SimpleNamespace(
+            code=code,
+            objs={},
+            funcs={},
+            _alloc_fid=-1,
+            t=lambda name: {'i32': 1, 'f64': 2, 'bytes': 3, 'String': 4, 'haxe.ds.ObjectMap': 5}[name],
+            fn=lambda name: (_ for _ in ()).throw(KeyError(name)),
+            i32=lambda v: 0,
+        )
+        fb = FB(cx, [], 1)
+        r0, r1, r2 = fb.reg(1), fb.reg(1), fb.reg(1)
+        fb.op('Int', dst=r0, ptr=0)   # op 0: hoisted & removed
+        fb.labels['on_removed'] = 1
+        fb.op('Int', dst=r1, ptr=0)   # op 1: CSE duplicate & removed
+        fb.op('Add', dst=r2, a=r0, b=r1)  # op 2: survives
+        fb.op('Ret', ret=r2)              # op 3: survives
+        fb.labels['at_end'] = len(fb.ops)
+        fb._optimize_and_compact()
+        self.assertEqual(fb.ops[fb.labels['on_removed']].op, 'Add')
+        self.assertEqual(fb.labels['at_end'], len(fb.ops))
+
 
 if __name__ == '__main__':
     unittest.main()

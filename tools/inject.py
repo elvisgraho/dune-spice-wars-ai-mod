@@ -691,11 +691,12 @@ class FB:
         final_srcs = list(pro_srcs)
         old_to_new = {}
         for i, op in enumerate(self.ops):
+            old_to_new[i] = len(final_ops)
             if i not in remove_idx:
-                old_to_new[i] = len(final_ops)
                 final_ops.append(op)
                 if track:
                     final_srcs.append(self.srcs[i])
+        old_to_new[len(self.ops)] = len(final_ops)
 
         for name in list(self.labels):
             self.labels[name] = old_to_new[self.labels[name]]

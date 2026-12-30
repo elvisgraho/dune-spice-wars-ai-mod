@@ -21,7 +21,6 @@ from rules.common import *  # noqa: F401,F403
 from rules.game_data import game_rows
 from rules.need import NEED_DAYS
 from rules.pairs import _reasons
-from rules.budget import SOL_CARRY_TIER, emit_solari_free
 from rules.solcarry import solari_carry
 from rules.uhq import _is_kind
 from rules.bkstate import T_NEED
@@ -113,16 +112,18 @@ def build_black_market(cx, helpers, new_ids):
     fb.op('Mov', dst=rs, src=b.const('i32', -1))
     fb.op('Mov', dst=act, src=fb.string('short'))
     fb.op('JSLt', a=n, b=nf, offset='row')  # the markets in reach cannot close the gap: no part-purchase
-    net, sol, carry = solari_carry(fb, b, cx, fac)
+    net, sol, _ = solari_carry(fb, b, cx, fac)
     price = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=price, a=nf, b=b.const('f64', sol_q))
     after = fb.reg(cx.t('f64'))
-    fb.op('SDiv', dst=after, a=price, b=b.const('f64', NEED_DAYS))
-    fb.op('Sub', dst=after, a=carry, b=after)
+    # Emergency Imperial Spice Tax rescue overrides DeployMainBase (3000 Solari), ASN, and non-emergency holds:
+    # check raw stock and unreserved carry `net + (sol - price) / NEED_DAYS >= 0`.
+    fb.op('Sub', dst=after, a=sol, b=price)
+    fb.op('SDiv', dst=after, a=after, b=b.const('f64', NEED_DAYS))
+    fb.op('Add', dst=after, a=after, b=net)
     fb.op('Mov', dst=act, src=fb.string('poor'))
     fb.op('JSLt', a=after, b=zero, offset='row')  # the carry cannot pay it
-    fsol = emit_solari_free(fb, b, cx, fac, SOL_CARRY_TIER)
-    fb.op('JSLt', a=fsol, b=price, offset='row')  # free Solari above DeployMainBase / building / kit / CellSearch reserves
+    fb.op('JSLt', a=sol, b=price, offset='row')   # the stock cannot pay the whole purchase
     ret = b.call('ent.comp.WorldEventComponent.startOrContinueAction', b.field(pick, 'worldEvent'), fac, b.const('i32', BUY), inv)
     fb.op('EnumIndex', dst=rs, value=ret)
     fb.op('Mov', dst=act, src=fb.string('fail'))

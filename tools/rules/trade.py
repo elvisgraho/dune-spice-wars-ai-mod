@@ -1050,9 +1050,7 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
             extra = rsv
         elif res_ == 'Intel':
             extra = kx
-        elif res_ == 'Solari':
-            extra = emit_solari_reserved(fb, b, cx, fac, SOL_DISCRETIONARY)
-        elif res_ == 'Plascrete':
+        elif res_ in ('Solari', 'Plascrete'):  # Imperial Spice Tax rescue overrides Base #2 / ASN; only waiting building holds apply
             extra = _f(fb, cx)
             reserve.held(fb, b, cx, fac, res_, extra)
         else:

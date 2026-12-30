@@ -44,7 +44,7 @@ disabled is the reader's test (rules/bkill.py `_routes_enabled`).
 Readers (rules/victory.py, rules/bkill.py): ObjectMap CH_FINISH ('chfin'): faction -> f64 days; CH_LIMIT ('chlim'):
 faction -> String. Absent while the market is closed or the faction has no main base. `choam_finish` loads one."""
 from rules.common import (
-    B, FB, RES_CP, RES_INTEL, RES_SHARE, RES_SOLARI, _age, _global_map, _log_ev, _map_val, _ratio, _state,
+    B, FB, RES_CP, RES_SHARE, RES_SOLARI, _age, _global_map, _log_ev, _map_val, _ratio, _state,
     _throttle, _uid, CH_BEAT, CH_BID, CH_BID_D, CH_BID_HYST, CH_BID_PX, CH_BLOCK, CH_BLOCK_PX, CH_BUY_LOT,
     CH_CAP, CH_CAP_CASH, CH_CAP_RATE, CH_CHECK_MUL, CH_DAY_S, CH_FINISH, CH_GEN_D, CH_HIT, CH_IMPACT,
     CH_KEEP_D, CH_KEEP_SOL, CH_LAST_OPEN, CH_LAST_SOL, CH_LIMIT, CH_LINE_1, CH_LOT, CH_MH_RELEASE_D, CH_MINE,
@@ -55,8 +55,6 @@ from rules import bkstate as bks
 from rules.chbudget import (CH_STAKE_FLOOR, available_cash, block_cost, check_army_budget, emergency_block_cash,
                             emit_assassin_sell, majority_window, protect_war_cash, public_sol_net, purchase_lot,
                             require_economy, rival_closing, update_immediate_block)
-from rules.opsbrain.asnbudget import launch_quote
-from rules.opsbrain.missions import jump_if_paid
 from rules.opsbrain.designate import KIT_DUE_T
 from rules.solcarry import solari_carry
 from rules.vgate import vanilla_gate
@@ -67,7 +65,6 @@ from rules.chstake import (
 )
 
 CH_WAR_CP_MIN = 10.0   # min CP replacement buffer in war reserve (prices max(cp_free, 10) * 20 instead of full CP cap)
-CH_ASN_READY = 0.7  # Protect launch cash once Intel stock covers this share of the live quote.
 
 CH_STAKE_FLOOR_MIN = 400.0   # lower clamp of income-scaled voluntary `stake` Solari floor (reached at soln >= +300/d)
 CH_STAKE_FLOOR_SLOPE = 2.0   # Solari floor reduction per +1/d positive net Solari income (`soln`)
@@ -406,20 +403,21 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=ksol, src=b_ksol)
     fb.label(nbk)
     # ---- the war's own Solari first (plain stake only; why `war`): the kit, the command-point refill and the deficit carried to the
-    # target leader's finish, plus Assassination start Solari when ASN_TARGET is pending. A CHOAM leader (blocking it is the
-    # purchase's purpose) and every other mode (`block`, `bid`, `route`) keep the whole budget
-    wr, nwr, wasn = fb.reg(f64), _uid('chwr'), _uid('chas')
+    # target leader's finish. Ready Assassination launch Solari (`SOL_ASN`) is already deducted once inside `free` (`SOL_DISCRETIONARY`,
+    # gated by `ASN_SOL_INTEL_READY = 0.75` and bypassed by `emergency_block_cash`), so `wr` never double-subtracts it. A CHOAM leader
+    # (blocking it is the purchase's purpose) and every other mode (`block`, `bid`, `route`) keep the whole budget
+    wr, nwr = fb.reg(f64), _uid('chwr')
     fb.op('Mov', dst=wr, src=zero)
     wcp = fb.reg(f64)
     fb.op('Mov', dst=wcp, src=zero)
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('stake'))), b=zi, offset=nwr)
-    bks.plan_level_below(fb, b, cx, x, 1, wasn)
+    bks.plan_level_below(fb, b, cx, x, 1, nwr)
     wl = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(x)), 'ent.Faction')
-    fb.op('JNull', reg=wl, offset=wasn)
+    fb.op('JNull', reg=wl, offset=nwr)
     wrt, wnc = b.call('haxe.ds.ObjectMap.get', bkrt, fb.dyn(wl)), _uid('chwn')
     fb.op('JNull', reg=wrt, offset=wnc)
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(wrt, 'String'), fb.dyn(fb.string('choam'))), b=zi, offset=wnc)
-    fb.op('JAlways', offset=wasn)
+    fb.op('JAlways', offset=nwr)
     fb.label(wnc)
     # voluntary campaign still in idle Phase 0 (PHASE == 0 or null): waive CH_WAR_CP_SOL (CH_STAKE_FLOOR still protects
     # army/Base #2 Solari) and skip CH_WAR_KIT_SOL unless KIT_WANT is fresh
@@ -475,19 +473,6 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mul', dst=deficit, a=wnet, b=wd)
     fb.op('Sub', dst=wr, a=wr, b=deficit)
     fb.label(wdn)
-    fb.label(wasn)
-    # During voluntary share purchases protect the actual rival's launch price.
-    rival_asn = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(x)), 'ent.Faction')
-    fb.op('JNull', reg=rival_asn, offset=nwr)
-    wspm = b.call('ent.Faction.get_spyManager', x)
-    fb.op('JNull', reg=wspm, offset=nwr)
-    fb.op('JTrue', cond=b.call('logic.faction.SpyManager.isAssassinating', wspm), offset=nwr)
-    wmm = b.call('ent.Faction.get_missionManager', x)
-    jump_if_paid(fb, b, wmm, rival_asn, 'Assassination', nwr)
-    launch_i, launch_s = launch_quote(fb, b, cx, wmm, rival_asn)
-    fb.op('Mul', dst=launch_i, a=launch_i, b=_ratio(fb, b, CH_ASN_READY))
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', x, b.const('i32', RES_INTEL)), b=launch_i, offset=nwr)
-    fb.op('Add', dst=wr, a=wr, b=launch_s)
     fb.label(nwr)
     # Pre-kill share-flood hold (voluntary `stake` only, never `block`/`route`/`bid`/`win`):
     # if our active PLAN_LEVEL >= 2 base-kill target `V_TGT` has a wounded living mainBase (`lifeRatio < 0.65`) and
