@@ -11,9 +11,8 @@ which can be a permanent unit, or nothing at all when only unbuyable kinds carry
   refunds no permanent unit in the same pass. No temporary army: vanilla's refund runs unchanged. Logs `cpdis`
   (f, a, cp = its CP upkeep, free = net CP before).
 - hero: before vanilla's checkCommandPoint, the hero is chosen / rebuilt whenever its recruit check passes (_hero_step).
-- roster-upgrade: before vanilla's checkCommandPoint, when CP-capped with an unlocked higher-tier unit blocked solely
-  by CommandPoint (`checkRecruit == MissingUpkeepResources([CommandPoint])`), disbands at most 1 idle home T1 basic
-  infantry unit per UPG_T s so `doctrine.py` replaces early conscripts/fodder with Elites / Artillery Drones.
+- roster-upgrade: when only CP blocks a higher-tier recruit missing from the current mix, release at most one
+  idle surplus infantry unit per UPG_T seconds. Normal recruitment still picks the next unit.
 - mp-gate: the Manpower goal tests in $AIUnits.pickBuyableUnit (compareGoals < -1 -> no unit; belowGoal per unit,
   the same test since units have no Manpower upkeep) are lifted: a unit is picked whenever it is affordable
   (canRecruit / the recruit cost check still apply). Logs `mpgate` (f, mp = Manpower stock) once per faction per
@@ -21,6 +20,8 @@ which can be a permanent unit, or nothing at all when only unbuyable kinds carry
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.vgate import gate_site
 from rules.efc import econ_row
+from rules.doctrine_util import emit_fc_unit_blocked, require_cp_only
+from rules.microflee import skip_withdrawing
 from rules.commands import HOSTILE_ACTIONS, _action_entity, _treason_target, _treason_log, _order_change
 
 CP_RES = 13          # resource sheet index of CommandPoint
@@ -54,7 +55,6 @@ UPG_MIN_UNITS = 10   # minimum live CP-bearing armies before any upgrade disband
 UPG_T1_HIGH = 6      # T1 count that allows upgrading even with >= UPG_HI_CAP elites
 UPG_T1_LOW = 5       # T1 count that allows upgrading while elite/heavy count < UPG_HI_CAP
 UPG_HI_CAP = 4       # elite/heavy count threshold paired with UPG_T1_LOW
-UPG_PROTECT = 3      # AIOrderType.Protect (MILITARY=1, DEFENSE=2, PROTECT=3)
 UPG_RES_HEG = 7      # resource sheet index of Hegemony (ent.Faction.getResource)
 
 
@@ -94,11 +94,11 @@ def _roster_upgrade_tables():
     return sorted(t1_ids), sorted(hi_ids), {f: sorted(v) for f, v in sorted(hi_by_fac.items())}
 
 
-def _roster_upgrade_step(fb, b, cx, helpers, up_t):
+def _roster_upgrade_step(fb, b, cx, helpers, up_t, idle):
     """T1 -> T2/T3 roster upgrade when CP-capped (reg 0 = ResourceManager): at most 1 idle safe-regen T1 basic infantry
     disbanded per UPG_T s when 0 <= cp_free < UPG_CP_FREE, cap >= UPG_MIN_CAP, Solari >= UPG_MIN_SOL, Manpower >=
-    UPG_MIN_MP, midgame (t >= UPG_MIN_T or Hegemony >= UPG_MIN_HEG), main base queue is empty, at least one higher-tier
-    unit of the faction is unlocked and blocked solely by CommandPoint (`checkRecruit == MissingUpkeepResources([CP])`),
+    UPG_MIN_MP, midgame (t >= UPG_MIN_T or Hegemony >= UPG_MIN_HEG), main base queue is empty, the plan has a whole
+    surplus basic and needs a higher-tier recruit blocked solely by CP, one or two eligible releases cover the gap,
     no owned Main Base is fighting/under siege/occupied, total CP armies >= UPG_MIN_UNITS, and T1 count >= UPG_T1_HIGH
     (or >= UPG_T1_LOW with elite/heavy count < UPG_HI_CAP). Logs `cpupg`."""
     t1_ids, hi_ids, hi_by_fac = _roster_upgrade_tables()
@@ -147,6 +147,25 @@ def _roster_upgrade_step(fb, b, cx, helpers, up_t):
     fb.label('u_rqok')
     fk = b.cast(fb.get(fac, 'kind'), 'String')
     fb.op('JNull', reg=fk, offset='u_end')
+    t1_m = _new_smap(fb, b, cx)
+    one_d = fb.dyn(b.const('i32', 1))
+    for t1_k in t1_ids:
+        b.call('haxe.ds.StringMap.set', t1_m, fb.string(t1_k), one_d)
+    mix = fb.reg(cx.t('haxe.ds.StringMap'))
+    aliases, gaps = _new_smap(fb, b, cx), _new_smap(fb, b, cx)
+    fb.op('Call4', dst=mix, fun=helpers['dupgrade'], arg0=fac, arg1=t1_m, arg2=aliases, arg3=gaps)
+    fb.op('JNull', reg=mix, offset='u_end')
+    # Check the same Fuel Cell reservation as recruitment before making space.
+    reserve = fb.reg(cx.t('f64'))
+    fb.op('Call1', dst=reserve, fun=helpers['_frig_fc_res'], arg0=fac)
+    fc_free = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_FUEL))
+    data = fb.reg(cx.t('$Data'))
+    fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
+    by_id = b.field(b.field(data, 'unit'), 'byId')
+    gap, need, cost = (fb.reg(cx.t('f64')) for _ in range(3))
+    target = fb.reg(cx.t('String'))
+    fb.op('Null', dst=target)
+    fb.op('Mov', dst=need, src=zero)
     nulls = []
     for arg_t in crt.args[2:]:
         nr = fb.reg(arg_t.value)
@@ -154,39 +173,35 @@ def _roster_upgrade_step(fb, b, cx, helpers, up_t):
         nulls.append(nr)
     rr, marr, rnm = fb.reg(crt.ret.value), fb.reg(marr_t), fb.reg(cx.t('String'))
     ri, mlen, mi = (fb.reg(cx.t('i32')) for _ in range(3))
-    is_cp = fb.reg(cx.t('bool'))
     for fac_name, targets in hi_by_fac.items():
         nf = _uid('uf')
         fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string(fac_name))), b=b.const('i32', 0), offset=nf)
         for hi_k in targets:
             nk = _uid('uh')
-            fb.op('CallN', dst=rr, fun=cr.findex.value, args=[mb, fb.string(hi_k)] + nulls)
+            kind = fb.string(hi_k)
+            delta = b.call('haxe.ds.StringMap.get', gaps, kind)
+            fb.op('JNull', reg=delta, offset=nk)
+            fb.op('SafeCast', dst=gap, src=delta)
+            fb.op('JSLt', a=gap, b=b.const('f64', 1), offset=nk)
+            emit_fc_unit_blocked(fb, b, cx, fac, kind, fc_free, reserve, None, nk, by_id)
+            fb.op('CallN', dst=rr, fun=cr.findex.value, args=[mb, kind] + nulls)
             fb.op('EnumIndex', dst=ri, value=rr)
             fb.op('JNotEq', a=ri, b=b.const('i32', mur_idx), offset=nk)
-            fb.op('EnumField', dst=marr, value=rr, construct=mur_idx, field=0)
-            fb.op('JNull', reg=marr, offset=nk)
-            fb.op('Mov', dst=mlen, src=b.field(marr, 'length'))
-            fb.op('JSLte', a=mlen, b=b.const('i32', 0), offset=nk)
-            fb.op('Bool', dst=is_cp, value=True)
-            fb.op('Mov', dst=mi, src=b.const('i32', 0))
-            ml, md = _uid('uml'), _uid('umd')
-            b.loop_head(ml)
-            fb.op('JSGte', a=mi, b=mlen, offset=md)
-            item = b.call('hl.types.ArrayObj.getDyn', marr, mi)
-            fb.op('Incr', dst=mi)
-            fb.op('JNull', reg=item, offset=nk)
-            fb.op('DynGet', dst=rnm, obj=item, field=cx.s('res'))
-            fb.op('JNull', reg=rnm, offset=nk)
-            fb.op('JEq', a=b.call('String.__compare', rnm, fb.dyn(fb.string('CommandPoint'))), b=b.const('i32', 0), offset=ml)
-            fb.op('Bool', dst=is_cp, value=False)
-            fb.op('JAlways', offset=md)
-            fb.label(md)
-            fb.op('JTrue', cond=is_cp, offset='u_hi_ok')
+            require_cp_only(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, nk)
+            unit = b.call('haxe.ds.StringMap.get', by_id, kind)
+            fb.op('JNull', reg=unit, offset=nk)
+            fb.op('Sub', dst=cost, a=b.call('ent.Faction.getUnitResUpkeep', fac, unit, ki), b=free)
+            fb.op('JSLte', a=cost, b=zero, offset=nk)
+            fb.op('JNull', reg=target, offset=nk + 'take')
+            fb.op('JSGte', a=cost, b=need, offset=nk)
+            fb.label(nk + 'take')
+            fb.op('Mov', dst=need, src=cost)
+            fb.op('Mov', dst=target, src=kind)
             fb.label(nk)
-        fb.op('JAlways', offset='u_end')
+        fb.op('JAlways', offset='u_hi_ok')
         fb.label(nf)
-    fb.op('JAlways', offset='u_end')
     fb.label('u_hi_ok')
+    fb.op('JNull', reg=target, offset='u_end')
     # Never upgrade-disband while any own Main Base is fighting, under siege, or occupied (ignore distant village skirmishes)
     sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset='u_st_ok')
@@ -208,30 +223,28 @@ def _roster_upgrade_step(fb, b, cx, helpers, up_t):
     fb.op('JNotNull', reg=b.call('ent.comp.SiegeComponent.getOccupierFaction', vsg), offset='u_end')
     fb.op('JAlways', offset='u_stl')
     fb.label('u_st_ok')
-    t1_m, hi_m = _new_smap(fb, b, cx), _new_smap(fb, b, cx)
-    one_d = fb.dyn(b.const('i32', 1))
-    for t1_k in t1_ids:
-        b.call('haxe.ds.StringMap.set', t1_m, fb.string(t1_k), one_d)
+    hi_m = _new_smap(fb, b, cx)
     for hi_u in hi_ids:
         b.call('haxe.ds.StringMap.set', hi_m, fb.string(hi_u), one_d)
     arr, alen = _my_armies(fb, b, fac, 'u_end')
-    ords = fb.reg(cx.t('hl.types.ArrayObj'))
-    fb.op('Null', dst=ords)
     aio = b.field(ctrl, 'aiOrders')
-    fb.op('JNull', reg=aio, offset='u_ao')
-    fb.op('Mov', dst=ords, src=b.field(aio, 'orders'))
-    fb.label('u_ao')
+    fb.op('JNull', reg=aio, offset='u_end')
+    ords = b.field(aio, 'orders')
+    fb.op('JNull', reg=ords, offset='u_end')
+    busy = fb.reg(cx.t('bool'))
     nul = fb.reg(up_t)
     fb.op('Null', dst=nul)
-    tot, t1c, hic, ai, oi, oix = (fb.reg(cx.t('i32')) for _ in range(6))
+    tot, t1c, hic, ai = (fb.reg(cx.t('i32')) for _ in range(4))
     fb.op('Mov', dst=tot, src=b.const('i32', 0))
     fb.op('Mov', dst=t1c, src=b.const('i32', 0))
     fb.op('Mov', dst=hic, src=b.const('i32', 0))
     best = fb.reg(cx.t('ent.Army'))
     fb.op('Null', dst=best)
-    bkey, bup, upv, key = (fb.reg(cx.t('f64')) for _ in range(4))
-    fb.op('Mov', dst=bkey, src=b.const('f64', 1000000))
+    best_kind = fb.reg(cx.t('String'))
+    fb.op('Null', dst=best_kind)
+    bup, upv, second = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=bup, src=zero)
+    fb.op('Mov', dst=second, src=zero)
     ae = fb.reg(cx.t('ent.Entity'))
     uk = fb.reg(cx.t('String'))
     a = _army_loop(fb, b, arr, alen, ai, 'u_al', 'u_ad')
@@ -246,48 +259,85 @@ def _roster_upgrade_step(fb, b, cx, helpers, up_t):
     fb.label('u_nhi')
     fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', t1_m, uk), offset='u_al')
     fb.op('Incr', dst=t1c)
+    alias = b.call('haxe.ds.StringMap.get', aliases, uk)
+    fb.op('JNull', reg=alias, offset='u_base')
+    fb.op('Mov', dst=uk, src=b.cast(alias, 'String'))
+    fb.label('u_base')
+    surplus = b.call('haxe.ds.StringMap.get', gaps, uk)
+    fb.op('JNull', reg=surplus, offset='u_al')
+    fb.op('SafeCast', dst=gap, src=surplus)
+    fb.op('JSGt', a=gap, b=b.const('f64', -1), offset='u_al')
     fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', a), offset='u_al')
     fb.op('Mov', dst=ae, src=a)
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='u_al')
     fb.op('JNotNull', reg=b.field(a, 'occupiedStructure'), offset='u_al')
     fb.op('JTrue', cond=b.call('ent.Army.isInHostileZone', a), offset='u_al')
     az = b.call('ent.Entity.get_zone', ae)
-    fb.op('JNull', reg=az, offset='u_zok')
+    fb.op('JNull', reg=az, offset='u_al')
     fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', az), offset='u_al')
-    fb.label('u_zok')
-    fb.op('JNull', reg=ords, offset='u_ook')
-    fb.op('Mov', dst=oi, src=b.const('i32', 0))
-    b.loop_head('u_ol')
-    fb.op('JSGte', a=oi, b=b.field(ords, 'length'), offset='u_ook')
-    oo = b.cast(b.call('hl.types.ArrayObj.getDyn', ords, oi), 'logic.ai.AIOrder')
-    fb.op('Incr', dst=oi)
-    fb.op('JNull', reg=oo, offset='u_ol')
-    ou = b.field(oo, 'units')
-    fb.op('JNull', reg=ou, offset='u_ol')
-    fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', ou, fb.dyn(a)), offset='u_ol')
-    fb.op('JSGte', a=b.field(oo, 'phase'), b=b.const('i32', REGROUP), offset='u_al')
-    oot = b.field(oo, 'type')
-    fb.op('JNull', reg=oot, offset='u_ol')
-    fb.op('EnumIndex', dst=oix, value=oot)
-    fb.op('JEq', a=oix, b=b.const('i32', MILITARY), offset='u_al')
-    fb.op('JEq', a=oix, b=b.const('i32', DEFENSE), offset='u_al')
-    fb.op('JEq', a=oix, b=b.const('i32', UPG_PROTECT), offset='u_al')
-    fb.op('JAlways', offset='u_ol')
-    fb.label('u_ook')
-    fb.op('Mul', dst=key, a=upv, b=b.const('f64', 10))
-    fb.op('Add', dst=key, a=key, b=b.call('ent.Entity.get_lifeRatio', a))
-    fb.op('JSGte', a=key, b=bkey, offset='u_al')
-    fb.op('Mov', dst=bkey, src=key)
+    # Marchers, escorts and retreating troops can be busy without a vanilla order.
+    skip_withdrawing(fb, b, cx, a, t, 'u_al')
+    fb.op('Call2', dst=busy, fun=helpers['held'], arg0=a, arg1=b.const('f64', P_IDLE))
+    fb.op('JTrue', cond=busy, offset='u_al')
+    available = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=available, fun=idle, arg0=a, arg1=ords)
+    fb.op('JFalse', cond=available, offset='u_al')
+    # Prefer the smallest single release that fits. When two steps are needed,
+    # take the largest available step and reassess after the normal cooldown.
+    fb.op('JNull', reg=best, offset='u_take')
+    fb.op('JSLt', a=bup, b=need, offset='u_short')
+    fb.op('JSLt', a=upv, b=need, offset='u_al')
+    fb.op('JEq', a=upv, b=bup, offset='u_tie')
+    fb.op('JSGt', a=upv, b=bup, offset='u_al')
+    fb.op('JAlways', offset='u_take')
+    fb.label('u_short')
+    # Keep the largest compatible second release. Two variants share one quota.
+    fb.op('JSLte', a=gap, b=b.const('f64', -2), offset='u_pair')
+    fb.op('JEq', a=b.call('String.__compare', uk, fb.dyn(best_kind)), b=b.const('i32', 0), offset='u_rank')
+    fb.label('u_pair')
+    fb.op('JSLt', a=upv, b=bup, offset='u_smaller')
+    fb.op('Mov', dst=second, src=bup)
+    fb.op('JAlways', offset='u_rank')
+    fb.label('u_smaller')
+    fb.op('JSLte', a=upv, b=second, offset='u_al')
+    fb.op('Mov', dst=second, src=upv)
+    fb.op('JAlways', offset='u_al')
+    fb.label('u_rank')
+    fb.op('JSGt', a=upv, b=bup, offset='u_take')
+    fb.op('JSLt', a=upv, b=bup, offset='u_al')
+    fb.label('u_tie')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=b.call('ent.Entity.get_lifeRatio', best), offset='u_al')
+    fb.label('u_take')
     fb.op('Mov', dst=best, src=a)
+    fb.op('Mov', dst=best_kind, src=uk)
     fb.op('Mov', dst=bup, src=upv)
     fb.op('JAlways', offset='u_al')
     fb.label('u_ad')
-    fb.op('JSLt', a=tot, b=b.const('i32', UPG_MIN_UNITS), offset='u_end')
-    fb.op('JSGte', a=t1c, b=b.const('i32', UPG_T1_HIGH), offset='u_cok')
-    fb.op('JSLt', a=t1c, b=b.const('i32', UPG_T1_LOW), offset='u_end')
-    fb.op('JSGte', a=hic, b=b.const('i32', UPG_HI_CAP), offset='u_end')
-    fb.label('u_cok')
     fb.op('JNull', reg=best, offset='u_end')
+    min_units, min_t1 = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=min_units, src=b.const('i32', UPG_MIN_UNITS))
+    fb.op('Mov', dst=min_t1, src=b.const('i32', UPG_T1_LOW))
+    fb.op('JSLt', a=hic, b=b.const('i32', UPG_HI_CAP), offset='u_steps')
+    fb.op('Mov', dst=min_t1, src=b.const('i32', UPG_T1_HIGH))
+    fb.label('u_steps')
+    fb.op('JSGte', a=bup, b=need, offset='u_floor')
+    # A partial release must still permit another upgrade after the cooldown.
+    fb.op('Add', dst=second, a=bup, b=second)
+    fb.op('JSLt', a=second, b=need, offset='u_end')
+    fb.op('Add', dst=cost, a=free, b=bup)
+    fb.op('JSGte', a=cost, b=b.const('f64', UPG_CP_FREE), offset='u_end')
+    # One fewer soldier lowers the desired count by the recruit's fractional share.
+    fb.op('SafeCast', dst=gap, src=b.call('haxe.ds.StringMap.get', gaps, target))
+    share = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=share, src=b.call('haxe.ds.StringMap.get', mix, target))
+    fb.op('SDiv', dst=share, a=share, b=b.const('f64', 100))
+    fb.op('Sub', dst=gap, a=gap, b=share)
+    fb.op('JSLt', a=gap, b=b.const('f64', 1), offset='u_end')
+    fb.op('Incr', dst=min_units)
+    fb.op('Incr', dst=min_t1)
+    fb.label('u_floor')
+    fb.op('JSLt', a=tot, b=min_units, offset='u_end')
+    fb.op('JSLt', a=t1c, b=min_t1, offset='u_end')
     b.call('haxe.ds.ObjectMap.set', ump, fb.dyn(fac), fb.dyn(t))
     dr = b.call('ent.Unit.disband', best)
     dri = fb.reg(cx.t('i32'))
@@ -295,7 +345,7 @@ def _roster_upgrade_step(fb, b, cx, helpers, up_t):
     drf = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=drf, src=dri)
     _log_ev(fb, b, cx, helpers, 'cpupg', [('f', fb.get(fac, 'kind')), ('a', best), ('cp', bup), ('free', free),
-                                          ('t1', t1c), ('hi', hic), ('tot', tot), ('r', drf)])
+                                          ('t1', t1c), ('hi', hic), ('tot', tot), ('want', target), ('need', need), ('r', drf)])
     fb.label('u_end')
     fb.end_try(ug)
 
@@ -344,7 +394,7 @@ def _hero_step(fb, b, cx, helpers):
     fb.end_try(g)
 
 
-def build_cp_overflow(cx, helpers, new_ids):
+def build_cp_overflow(cx, helpers, new_ids, idle):
     """cp-overflow wrapper (see module doc): (ResourceManager) -> void, then vanilla checkCommandPoint."""
     ccp = cx.fn('logic.ai.ResourceManager.checkCommandPoint')
     site = _one_site(cx, 'logic.ai.ResourceManager.checkResources', 'logic.ai.ResourceManager.checkCommandPoint')
@@ -430,7 +480,7 @@ def build_cp_overflow(cx, helpers, new_ids):
     fb.op('SetField', obj=0, field=cx.field(fb.regs[0], 'nextDisbandTime'), src=nt)
     fb.label('orig')
     fb.end_try(guard)
-    _roster_upgrade_step(fb, b, cx, helpers, up_t)
+    _roster_upgrade_step(fb, b, cx, helpers, up_t, idle)
     fb.op('Call1', dst=void, fun=ccp.findex.value, arg0=0)
     fb.op('Ret', ret=void)
     w = fb.build()

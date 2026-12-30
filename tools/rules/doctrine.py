@@ -10,7 +10,7 @@ from rules import bkstate as bks
 from rules.army import _new_smap, _one_site
 from rules.doctrine_air import AIR_W, aa_gear, build_air_alert, counter_mix
 from rules.doctrine_plan import COLS, GEAR_COLUMNS, SETS, SIEGE_COL, build_dmode, build_style
-from rules.doctrine_util import emit_fc_unit_blocked, emit_frig_fc_reserve, emit_frig_lock, emit_mur_classify
+from rules.doctrine_util import emit_fc_unit_blocked, emit_frig_fc_reserve, emit_frig_lock, require_cp_only
 from rules.factions.common import is_faction, is_faction as _is_fac  # noqa: F401
 from rules.factions.corrino.doctrine import (  # noqa: F401
     DRONE_FUEL_MIN, DRONE_PRIO_BONUS, DRONE_TARGET, FLAMER_PRIO_BONUS, FLAMER_TARGET, GEAR_DRONE_SOL,
@@ -306,9 +306,9 @@ def _active_mix(fb, cx, helpers, fac, col):
     return mix, air, style
 
 
-def _count_kinds(fb, b, cx, fac, tm, cnt, total, al):
-    """cnt (StringMap kind -> count, f64 dyn) and total (f64) over fac's units and its main-base queue, kinds with a
-    weight > 0 in tm."""
+def _count_kinds(fb, b, cx, fac, tm, cnt, total, al, retiring=None):
+    """Count planned units and the queue by base kind. Upgrade checks also count
+    basic units left over from a previous composition, even at zero target share."""
     total_op = total
     fb.op('Mov', dst=total_op, src=b.const('f64', 0))
     one = b.const('f64', 1)
@@ -329,6 +329,8 @@ def _count_kinds(fb, b, cx, fac, tm, cnt, total, al):
         e = b.call('hl.types.ArrayObj.getDyn', arr, i)
         fb.op('Incr', dst=i)
         fb.op('JNull', reg=e, offset=u)
+        if src:
+            fb.op('JTrue', cond=b.call('ent.Entity.isDead', b.cast(e, 'ent.Entity')), offset=u)
         k = fb.reg(cx.t('String'))
         fb.op('Mov', dst=k, src=b.cast(fb.get(e, 'kind'), 'String'))
         fb.op('JNull', reg=k, offset=u)
@@ -339,7 +341,12 @@ def _count_kinds(fb, b, cx, fac, tm, cnt, total, al):
         tv = b.call('haxe.ds.StringMap.get', tm, k)
         fb.op('JNull', reg=tv, offset=u)
         fb.op('SafeCast', dst=q, src=tv)
-        fb.op('JSLte', a=q, b=b.const('f64', 0), offset=u)  # weight 0 (harvesters, ornithopters, heroes): not the mix
+        if retiring is None:
+            fb.op('JSLte', a=q, b=b.const('f64', 0), offset=u)
+        else:
+            fb.op('JSGt', a=q, b=b.const('f64', 0), offset=u + 'count')
+            fb.op('JNull', reg=b.call('haxe.ds.StringMap.get', retiring, k), offset=u)
+            fb.label(u + 'count')
         fb.op('Mov', dst=q, src=b.const('f64', 0))
         cv = b.call('haxe.ds.StringMap.get', cnt, k)
         fb.op('JNull', reg=cv, offset=u + 'z')
@@ -350,6 +357,54 @@ def _count_kinds(fb, b, cx, fac, tm, cnt, total, al):
         fb.op('Add', dst=total_op, a=total_op, b=one)
         fb.op('JAlways', offset=u)
         fb.label(u + 'd')
+
+
+def build_upgrade_balance(cx, helpers, doctrine, vmap):
+    """Fill base aliases and headcount gaps, returning the active shares or null to veto disbands."""
+    smap = cx.t('haxe.ds.StringMap')
+    fb = FB(cx, [cx.t('ent.Faction'), smap, smap, smap], smap)
+    b = B(fb)
+    result = fb.reg(smap)
+    fb.op('Null', dst=result)
+    guard = fb.try_()
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dsty'), fb.dyn(0)), offset='done')
+    col = fb.reg(cx.t('i32'))
+    fb.op('Call1', dst=col, fun=helpers['dmode'], arg0=0)
+    mix, _, _ = _active_mix(fb, cx, helpers, 0, col)
+    fb.op('JNull', reg=mix, offset='done')
+    aliases, gaps = 2, 3
+    counts = _new_smap(fb, b, cx)
+    for variants_for_house in vmap.values():
+        for variant, base in variants_for_house.items():
+            b.call('haxe.ds.StringMap.set', aliases, fb.string(variant), fb.dyn(fb.string(base)))
+    total, gap, actual = (fb.reg(cx.t('f64')) for _ in range(3))
+    _count_kinds(fb, b, cx, 0, mix, counts, total, aliases, retiring=1)
+    hundred = b.const('f64', 100)
+    for fac, styles in doctrine.items():
+        nxt = _uid('upfac')
+        is_faction(fb, b, cx, 0, fac, nxt)
+        kinds = sorted({uid for _, _, table in styles for uid, weights in table.items() if any(weights)})
+        for uid in kinds:
+            key = fb.string(uid)
+            weight = b.call('haxe.ds.StringMap.get', mix, key)
+            fb.op('JNull', reg=weight, offset='done')
+            fb.op('SafeCast', dst=gap, src=weight)
+            fb.op('Mul', dst=gap, a=gap, b=total)
+            fb.op('SDiv', dst=gap, a=gap, b=hundred)
+            have = b.call('haxe.ds.StringMap.get', counts, key)
+            save = _uid('upgap')
+            fb.op('JNull', reg=have, offset=save)
+            fb.op('SafeCast', dst=actual, src=have)
+            fb.op('Sub', dst=gap, a=gap, b=actual)
+            fb.label(save)
+            b.call('haxe.ds.StringMap.set', gaps, key, fb.dyn(gap))
+        fb.op('Mov', dst=result, src=mix)
+        fb.op('JAlways', offset='done')
+        fb.label(nxt)
+    fb.label('done')
+    fb.end_try(guard)
+    fb.op('Ret', ret=result)
+    return fb.build()
 
 
 def build_unit_pick(cx, helpers, doctrine, vmap, new_ids):
@@ -452,7 +507,8 @@ def build_unit_pick(cx, helpers, doctrine, vmap, new_ids):
     b.call('haxe.ds.StringMap.set', wmp, k, fb.dyn(b.const('i32', 1)))
     fb.op('JAlways', offset='a_drop')
     fb.label('a_mur')
-    emit_mur_classify(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, k, cp_arr, 'a_drop')
+    require_cp_only(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, 'a_drop')
+    b.call('hl.types.ArrayObj.push', cp_arr, fb.dyn(k))
     fb.label('a_drop')
     b.call('hl.types.ArrayObj.splice', 0, i, b.const('i32', 1))
     fb.op('Incr', dst=drop)
@@ -1108,6 +1164,8 @@ def build_doctrine(cx, helpers, new_ids):
     counters = aa_gear(armory)
     helpers['dmix'] = build_mix(cx, doctrine, counters)
     vmap = variants(doctrine)
+    helpers['dupgrade'] = build_upgrade_balance(cx, helpers, doctrine, vmap)
+    new_ids.add(helpers['dupgrade'])
     helpers['_gear_unit_ok'] = build_gear_unit_ok(cx, vmap)
     new_ids.update((helpers['dmode'], helpers['dair'], helpers['dmix'], helpers['_gear_unit_ok']))
     rep = build_unit_pick(cx, helpers, doctrine, vmap, new_ids)

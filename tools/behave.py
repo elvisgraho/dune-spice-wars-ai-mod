@@ -463,7 +463,6 @@ def _install(cx, helpers, new_ids):
     helpers['occhold'] = build_occhold(cx, helpers)  # rules/occhold.py: an occupier in range stays out of vanilla's Resupply (no_regen_heal reads it)
     new_ids.add(helpers['occhold'])
     report.update(no_regen_heal(cx, helpers, new_ids))
-    report.update(build_cp_overflow(cx, helpers, new_ids))  # rules/army.py: CP overflow disbands temporaries first
     report.update(build_mp_gate(cx, helpers, new_ids))  # ... unit picks ignore the Manpower goals
     report.update(build_cp_need(cx, helpers, new_ids))  # ... CP building scored when the army is capped
     report.update(build_cp_defense(cx, helpers, new_ids))  # ... no all-in defense because CP is full
@@ -481,6 +480,7 @@ def _install(cx, helpers, new_ids):
     report.update(build_treason_action(cx, helpers, new_ids))  # ... no ArmyFight / ArmySiege from checkActionOrder on a faction we are not at war with (treason)
     report.update(build_buy_log(cx, helpers, new_ids))  # ... `buyx`: why a unit buy failed (diagnostic)
     report.update(build_doctrine(cx, helpers, new_ids))  # rules/doctrine.py: unit mixes + gear sets from docs/strategy
+    report.update(build_cp_overflow(cx, helpers, new_ids, idle))  # roster upgrades read the active doctrine
     report.update(build_gear_gate(cx, helpers, new_ids))  # rules/doctrine.py: armory gear Solari goal gate
     report.update(build_research_steer(cx, helpers, new_ids))  # rules/research.py: Siege Incentives while a leader must be killed
     report.update(build_deploybase(cx, helpers, new_ids))  # rules/deploybase.py: unblock DeployMainBase sres=3000 starvation & forward 2nd/3rd ImpBase deployment

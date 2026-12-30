@@ -542,6 +542,8 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 - **Army composition groundwork (offline only).** Before adding faction sets, check `dstyle`
   once per faction and compare `dmode` transitions with `dpick` and equipment changes.
+  Compare `cpupg` target (`want`) and CP shortfall (`need`) with the next picks and actual
+  recruits. Watch for repeated basic infantry buybacks or a stalled second upgrade step.
   Check whether sustained base campaigns have enough time to prepare after confirmation,
   especially Corrino's first two Incinerators. Early harassment still uses Field equipment.
 

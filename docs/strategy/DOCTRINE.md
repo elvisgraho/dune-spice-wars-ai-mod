@@ -23,6 +23,12 @@ no curated meta exists, ratios are rare).
   The AI usually skips units more than OVER (10) points above their weight to avoid filling every
   CP gap with the cheapest unit. The main base checks cost, unlocks and slots before scoring.
   A short resource wait can reserve room for a stronger recruit.
+- **Voluntary upgrades near the CP cap.** The current mix must have at least one whole
+  basic infantry unit to spare and need at least one whole higher-tier unit. Only CP may
+  block the recruit, and the flagship keeps its Fuel Cell reserve. The AI prefers the
+  smallest idle surplus unit that frees enough CP. If it would take two, both must be
+  available and the smaller army must still qualify for the second step. The AI releases
+  at most one unit per 75 seconds and checks again. Normal recruitment makes the purchase.
 - **Styles.** The first recruitment or armory decision picks a style once for the faction using the
   positive relative weights in the headings. The economy gets the same style's Fuel Cell preference.
   Switching purpose changes the column within that style. To add a style, give it a unique name

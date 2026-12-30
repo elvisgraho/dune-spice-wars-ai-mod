@@ -428,6 +428,9 @@ proposing an action; it cannot grant permission to move another mission's army.
     and queued units stay eligible. [Air defense](../tools/rules/doctrine_air.py)
     shifts Field and Hold recruitment toward units with anti-air gear. Siege retains
     its structure damage priorities.
+  - [Roster upgrades](../tools/rules/army.py) use the same composition and flagship fuel reserve.
+    Only idle surplus infantry can make room for a missing higher-tier unit. Before starting
+    a two-step upgrade, check that both units can be spared. Emergency CP overflow stays separate.
   - *Harkonnen Oppression (`factions/harkonnen/oppress.py`)* assumes home troops can clear rebels in two days.
     During a live base campaign's muster, attack or regroup, exclude Spice villages from
     manual casts and score the remaining candidates normally. Offices of Order cast

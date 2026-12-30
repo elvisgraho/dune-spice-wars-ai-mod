@@ -2,8 +2,8 @@
 from rules.common import B, FB, RES_FUEL, _uid
 
 
-def emit_mur_classify(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, k, cp_arr, drop_lbl):
-    """Inside build_unit_pick's `a_mur` (MissingUpkeepResources): push pure-CommandPoint blocks to `cp_arr`."""
+def require_cp_only(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, drop_lbl):
+    """For MissingUpkeepResources, require a nonempty list containing only CommandPoint."""
     u = _uid('dmur')
     fb.op('EnumField', dst=marr, value=rr, construct=mur_idx, field=0)
     fb.op('JNull', reg=marr, offset=drop_lbl)
@@ -21,7 +21,6 @@ def emit_mur_classify(fb, b, cx, rr, mur_idx, marr, mlen, mi, rnm, k, cp_arr, dr
           offset=u + 'l')
     fb.op('JAlways', offset=drop_lbl)
     fb.label(u + 'd')
-    b.call('hl.types.ArrayObj.push', cp_arr, fb.dyn(k))
 
 
 def _cr_info(cx):
@@ -90,9 +89,10 @@ def emit_fc_unit_blocked(fb, b, cx, fac, k, fc_free, reserve_fc, frig_id, blocke
     u = _uid('dfub')
     zero = b.const('f64', 0)
     fb.op('JSLte', a=reserve_fc, b=zero, offset=u + 'd')
-    fb.op('JNull', reg=frig_id, offset=u + 'nf')
-    fb.op('JEq', a=b.call('String.__compare', k, fb.dyn(frig_id)), b=b.const('i32', 0), offset=u + 'd')
-    fb.label(u + 'nf')
+    if frig_id is not None:  # upgrade targets are already restricted to non-flagships
+        fb.op('JNull', reg=frig_id, offset=u + 'nf')
+        fb.op('JEq', a=b.call('String.__compare', k, fb.dyn(frig_id)), b=b.const('i32', 0), offset=u + 'd')
+        fb.label(u + 'nf')
     if u_byid is None:
         data = fb.reg(cx.t('$Data'))
         fb.op('GetGlobal', dst=data, **{'global': cx.global_of('$Data')})
