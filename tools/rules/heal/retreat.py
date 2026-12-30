@@ -956,7 +956,7 @@ def _rt_campaign(rc):
     fb.op('JNull', reg=b.field(cgsg, 'occupationAction'), offset='cg_gt')
     fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', cgsg), b=1, offset='end')
     fb.label('cg_gt')
-    cgq = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), cge, cgt, 'cg_rz')
+    cgq = bks.foot_go_age(fb, b, cx, 1, cge, cgt, 'cg_rz')
     fb.op('JSLte', a=cgq, b=b.const('f64', BC_FF_GO_T), offset='end')
     fb.label('cg_rz')
     cgl = _bk_target(fb, b, cx, 1, 'cg_d')

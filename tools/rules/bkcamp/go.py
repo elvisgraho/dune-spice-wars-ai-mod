@@ -854,7 +854,6 @@ def _emit_go(c):
     fb.op('Bool', dst=glead, value=False)  # True when our foothold just completed this pass (reused before `ks_fl`)
     be_dr = fb.dyn(be)
     f_ffgo = b.const('f64', BC_FF_GO_T)
-    m_fgo = _global_map(fb, b, cx, bks.FOOT_GO)
     fh_check = _emit_fh_check(cx, helpers, [fb.regs[r] for r in (fac, st, be, stg, t, gt, gprs, dd, dg, bcet)],
                               da_floor=BC_KS_DA_FLOOR, da_k=BC_KS_DA_K * BC_KS_TO_K,
                               solo_floor=BC_SOLO_HARD_MIN * BC_KS_SOLO_FLOOR_K, go_pw_b=GO_PW_B)
@@ -908,7 +907,7 @@ def _emit_go(c):
     fae2 = bks.active_foothold(fb, b, cx, member, t, 'rsl_nf')
     fas2 = b.as_a(fae2, 'ent.Structure', 'rsl_nf')
     hold_left = _foothold_wait_left(fb, b, cx, member, fas2, t, gt, 'rsl_nf')
-    fhg2 = _age(fb, b, cx, m_fgo, fae2, t, 'rsl_nf')
+    fhg2 = bks.foot_go_age(fb, b, cx, member, fae2, t, 'rsl_nf')
     fb.op('JSGte', a=fhg2, b=f_ffgo, offset='rsl_nf')
     fb.op('Sub', dst=fhg2, a=f_ffgo, b=fhg2)
     fb.op('JSGte', a=fhg2, b=hold_left, offset='rsl_add')

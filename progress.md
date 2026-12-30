@@ -540,6 +540,12 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Next, in order
 
+- **Village assaults (offline checks only).** In a future coalition game, compare `vswait`
+  gathered power and walk times with each participant's `footgo` and first siege arrival.
+  Check for early departures by unrelated factions, missed departures after partner changes
+  and `vsrel` stalls after losses at the gathering point. For power-blocked footholds,
+  `footx pn - pb` now measures one village's shortfall. Check the resulting `bkden eta`.
+
 - **Campaign logistics and assembly (offline only, live impact unverified).** In a future
   `hark-sce` run, compare `vplan` transitions after `unreachable` with `bcamp pmx`, drop preparation
   and village pressure. Watch for both premature retries and missed attacks after gaining a foothold.
@@ -556,7 +562,7 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 ### Confirmed open issues
 
 - **Match #64 P2 macro:** CHOAM under-investment during long `active_l2` base-kill campaigns; late Authority hoarding (`>= 250`).
-- **Coalition coordination:** Members wait individually on `K + gc >= need` instead of pooling power (`vswait`); `footx pb` omits partner power at the foothold; phase-1 staging claims (65) can block siege picks during long musters; `_bk_split` treats default Conflict as diversion evidence without comparing active fights or arrival windows.
+- **Coalition coordination.** Phase-1 staging claims (65) can block siege picks during long musters. `_bk_split` treats default Conflict as diversion evidence without comparing active fights or arrival windows.
 - **Macro & expansion:** Finishing Annexes far from home weigh no home-defense cost; Smugglers can miss `Crafts Workshop` when slots are full (`econ._passive_swap`); free armies can idle in capture mode while Authority < `cm`; `afu stuck` backoff can linger briefly above threshold; `reserve`/`rsv` can starve a DMZ war or over-reserve council votes.
 - **Diplomacy, council & trade:** Unplaced rivals can outbid Landsraad first movers; 5-vote deny margins, `CN_TENT_MARGIN` (30 vs `topup` 60), CHOAM bid ceilings (`CH_RIVAL_MIN`/`CH_BLOCK_PX`), and `TR_*` constants are untuned; deniers on different candidates size alone; Governor & Diplomatic Congresses ballots lack surplus cut (`CN_CUT_MARGIN` vs attributes 1104/1105/1142); trade need order (`Influence > Solari > Plascrete > Intel`) may miss key buys; spice-tax `-270 Spice / +2.2k Solari` stock sale is untraced.
 - **Armies & untuned constants:** `VP_KILL_D`/`VP_KEEP`/`VP_DAMAGED`, `DEN_*`, `TURRET_H` (1500, no turret-only `sfire` sample), `NEUTRAL_AT` (60), `VAP_*`, and `FGRP_*` are initial guesses; rotation (`ROT_CAP` 150) has no same-seed A/B; vanilla empty idle-selection (`space why stuck` / `nolaunch NotEnoughArmies`) and rapid `unitMicroManagement` Defense cancels remain unexplained; `ocan` (shared-unit Annex cancel) and `elim`/`outro` end-screen stall rows need live reads.

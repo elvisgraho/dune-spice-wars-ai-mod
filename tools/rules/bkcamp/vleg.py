@@ -41,6 +41,30 @@ P0_STAGE_TTL = 45.0      # s: fresh window during which checkPatrols leaves Phas
 P0_STAGE_NEAR = 180.0    # u: armies already within this of forward hub during Phase-0 staging refresh p0stg
 
 
+def foothold_supply(fb, b, cx, helpers, fac, my, mlen, ffms, ffdrop, zero):
+    # Keep the best unaided supply and the best eligible Supply Drop recipient separate.
+    ffmj = fb.reg(cx.t('i32'))
+    ffma = _army_loop(fb, b, my, mlen, ffmj, 'ffm', 'ffmd')
+    fb.op('JNotNull', reg=b.field(ffma, 'harvestComponent'), offset='ffm')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', ffma), offset='ffm')
+    max_sup = b.call('ent.Army.get_maxSupply', ffma)
+    fb.op('JSGte', a=ffms, b=max_sup, offset='ffm_drop')
+    fb.op('Mov', dst=ffms, src=max_sup)
+    fb.label('ffm_drop')
+    fb.op('JSGte', a=ffdrop, b=max_sup, offset='ffm')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', ffma), offset='ffm')
+    fb.op('Mov', dst=ffdrop, src=max_sup)
+    fb.op('JAlways', offset='ffm')
+    fb.label('ffmd')
+    # One inventory and price check per scan, shared by every candidate.
+    ffcan = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ffcan, value=False)
+    fb.op('JSLte', a=ffdrop, b=zero, offset='ffm_budget')
+    fb.op('Call2', dst=ffcan, fun=helpers['drop_budget'], arg0=fac, arg1=ffcan)
+    fb.label('ffm_budget')
+    return ffcan
+
+
 def _emit_ff_hub(cx, helpers):
     """Standalone HL helper (0 regs in build_bk_campaign): `(fac, x, tgt, min_gain) -> ent.Entity`.
     Returns our nearest living owned airfield `Structure` (Main Base or Village with finished Airfield) to `tgt` that
@@ -623,11 +647,11 @@ def emit_chain_eta_guard(fb, b, cx, ld, cre, no_lbl):
     fb.label(u + 'd')
 
 
-def emit_foot_idle_active(fb, b, cx, ffv, t, clear_lbl):
+def emit_foot_idle_active(fb, b, cx, fac, ffv, t, clear_lbl):
     """Jump to `clear_lbl` (removing `FOOT_IDLE`) when committed `ffv` has a fresh `FOOT_GO` launch so a stale
     pre-launch `FOOT_IDLE` stamp cannot let vanilla Annex spend committed foothold Authority mid-march."""
     u = _uid('fia')
-    age = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), ffv, t, u + 'n')
+    age = bks.foot_go_age(fb, b, cx, fac, ffv, t, u + 'n')
     fb.op('JSLte', a=age, b=b.const('f64', BC_FF_GO_T), offset=clear_lbl)
     fb.label(u + 'n')
 

@@ -24,13 +24,13 @@ What differs from capture mode / the plan's attrition capture (muster.py `vsm`):
 - the whole stack, no send cap (`ffcap`) and no BC_ATT_R radius: the power test and the walk's supply gate are the only limits;
 - strength kinds stay strictly separate (ownership documented in `bkstate.py`):
   - free (`VS_FREE`, `bcvsf`): potential free muster power, read ONLY before launch (`vs_power`) and for dropout checks (`vs_wait_check`);
-  - gathered (`VS_GATH`, `bcvsg`): power actually gathered at the gathering point or V's ring, read ONLY by `vs_launch`;
+  - gathered (`VS_GATH`, `bcvsg`): power at the gathering point or V's ring, reserved for one launch during synchronization;
   - sent (`VS_SENT`, `bcvss`): power actually dispatched toward V (`ffgo` true or backing `fsv`, outside `BC_DR_AT`, arriving within `VS_ARR_T`);
   - arrived (`VS_ARR`, `bcvsa`): power actually at V (`<= BC_DR_AT` once launched/backing, else `<= BC_AT_RING`).
 - `vs_credit` revalidates current village ownership (alive leader at war with us, matching active `VS_VIL` if set), contributor liveness
   (`get_mainBase` non-null), war with the village's current owner, non-hostility toward us, and active commitment (`VS_MEM` matching V and fresh):
   invalidates immediately on owner change, peace, elimination, target change, withdrawal, or expiry.
-- bounded waiting (`vs_wait_check`, called from `muster.py` after `ffg_d`): retains synchronized departure (`vs_shift` clamped to `VS_SHIFT_MAX`,
+- bounded waiting (`vs_wait_check`, called from `muster.py` after `ffg_d`): retains synchronized departure (clamped to `VS_SHIFT_MAX`,
   base `kdue`/`bcgdu` untouched), bounds waiting by partner viability (`nopartner`), progress evidence (`VS_WAIT_PROG_T` without growth -> `stall`),
   hard wait cap (`VS_WAIT_MAX_T` -> `timeout`), last useful departure (`KILL_FIT` -> `due`), and executable base attack (`base`). On release,
   clears claims on V (preserving `MARCH_GO` base marchers), marks armies `SPARE_ARMY`, withdraws strike posts, and records `VS_SKIP` so the next
@@ -60,7 +60,7 @@ from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
 from rules.bkcamp.capkeep import bait_init, occ_uncontested_mine, vs_bar_k, vs_emerg_neut_block
 from rules.bkcamp.capmode import emit_behind_base_skip
 from rules.bkcamp.vsguard import (VS_HAZARD_PEN, VS_RANK_HAZARD_PEN, emit_corridor_hazard_pen, emit_corridor_hazard_skip,
-                                    emit_p0_stack_preserve, emit_vs_l2_spare)
+                                    emit_p0_stack_preserve, emit_vs_l2_spare, publish_departures, reserved_power)
 from rules.vheg import emit_heg_emerg, heg_emerg_tier, vic_emerg_tier
 
 VS_STALE_T = 240        # s the strike village holds with no pack launched on it before rotating (was 600 guess in cc8f8b5; 20261219-125941 locked guarded Lardah 600+600 s with 0 launches)
@@ -71,7 +71,7 @@ VS_WIN_S = 90           # s: max feasible arrival-window spread across offering 
 VS_WIN_MAX = VS_WIN_S * CONTEST_SPD  # map units: feasible spread cutoff across offering participants (integer for f64 const)
 VS_WIN_PEN = 10000      # score penalty when arrival-window spread exceeds VS_WIN_MAX (any mutually feasible village wins first)
 VS_SKIP_PEN = 1 << 18   # score penalty for a locally skipped village in `_emit_vstrike` when another leader village exists
-VS_SHIFT_MAX = VS_WIN_S # s: upper bound on synchronized departure shift (`vs_shift`) so one slow/stalled member never holds forever
+VS_SHIFT_MAX = VS_WIN_S # s: upper bound on synchronized departure shift
 VS_WAIT_PROG_T = 60     # s without gathered-power growth (`VS_WAIT_MIN_GROW`) before bounded-wait stall release
 VS_WAIT_MAX_T = 120     # s hard bounded wait at the gathering point before release / reassessment
 VS_WAIT_MIN_GROW = 10000  # gathered-power increase counted as evidence of progress
@@ -128,13 +128,13 @@ def vs_clear_kind(fb, b, cx, fac, kind, df=None):
 def vs_withdraw(fb, b, cx, fac, drop_offer=True, df=None):
     """Cleanly withdraw member `fac`'s strike commitments and strength posts so partners stop crediting it on the very next pass."""
     df = fb.dyn(fac) if df is None else fb.dyn(df)
-    names = (*bks.VS_MEM, *bks.VS_FREE, *bks.VS_GATH, *bks.VS_SENT, *bks.VS_ARR, *bks.VS_WALK)
+    names = (*bks.VS_MEM, *bks.VS_FREE, *bks.VS_GATH, *bks.VS_SENT, *bks.VS_ARR, *bks.VS_WALK, *bks.VS_JOIN, *bks.VS_WAIT)
     if drop_offer:
         names = (*names, *bks.VS_OFFER)
     _clear_maps(fb, cx, df, names)
 
 
-def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst, wmx=None, late=None):
+def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst, wmx=None, late=None, roster=None):
     """dst (f64 register) = the sum of other members' revalidated fresh posts (`kind`) for village `ve`.
     Revalidates:
       1) current ownership of `ve` (`vo = get_owner(ve)`: non-null, not `fac`, alive via `get_mainBase`, `fac` at war with `vo`);
@@ -143,9 +143,9 @@ def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst, wmx=None, late=None):
       4) contributor's active commitment (`VS_MEM`) still names `ve` and is fresh (`0 <= age <= VS_FRESH`: invalidates on withdrawal,
          target change, or expiry);
       5) post itself names `ve`, is fresh (`0 <= age <= VS_FRESH`), and is strictly > 0.
-    `wmx` (f64 register): raised to the longest fresh `VS_WALK` among contributors that posted > 0.
+    `roster` records each unreserved contributor's walk. `wmx` holds the longest of these and our own.
     `late` = `(cond_bool, kind1)` or `(cond_bool, kind1, kind2)`: when `cond_bool` is true, reads `kind1` (and independently adds `kind2`
-    if given, e.g. `VS_ARR` + `VS_SENT` after launch) instead of `kind` (`VS_FREE`), keeping all four strength kinds separate."""
+    if given, e.g. `VS_ARR` + `VS_SENT` after launch). A partner still waiting for its departure contributes only reserved power."""
     u = _uid('vsc')
     f0, f_fresh = b.const('f64', 0), b.const('f64', VS_FRESH)
     fb.op('Mov', dst=dst, src=f0)
@@ -172,6 +172,7 @@ def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst, wmx=None, late=None):
             fb.op('Mov', dst=r_, src=_global_map(fb, b, cx, n_))
         fb.label(u + 'k')
     mm, mmt = (_global_map(fb, b, cx, n) for n in bks.VS_MEM)
+    offered = _global_map(fb, b, cx, bks.VS_OFFER[0])
     if wmx is not None:
         mw, mwt = (_global_map(fb, b, cx, n) for n in bks.VS_WALK)
     fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
@@ -189,6 +190,8 @@ def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst, wmx=None, late=None):
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, g), offset=u + 'l')  # hostile to us
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, g, vo), offset=u + 'l')  # contributor at peace with current owner
     g_d = fb.dyn(g)
+    # The village can change hands while both its old and new owners are enemies.
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', offered, g_d), b=fb.dyn(vo), offset=u + 'l')
     # contributor's active commitment (`VS_MEM`) must still name `ve` and be fresh (invalidates withdrawal, target change, expiry)
     cm = b.call('haxe.ds.ObjectMap.get', mm, g_d)
     fb.op('JNull', reg=cm, offset=u + 'l')
@@ -197,6 +200,8 @@ def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst, wmx=None, late=None):
     _age(fb, b, cx, mmt, g_d, t, u + 'l', dst=age)
     fb.op('JSLt', a=age, b=f0, offset=u + 'l')
     fb.op('JSGt', a=age, b=f_fresh, offset=u + 'l')
+    if roster is not None or late is not None:
+        reserved_power(fb, b, cx, g_d, ve, vo, t, dst, late[0] if late else None, f_fresh, u + 'l')
     # primary kind (`kind`, or `late[1]` when `late[0]` is true)
     nxt1 = u + 's2' if has2 else u + 'l'
     gv = b.call('haxe.ds.ObjectMap.get', mvv, g_d)
@@ -208,14 +213,16 @@ def vs_credit(fb, b, cx, st, t, fac, ve, kind, dst, wmx=None, late=None):
     fb.op('JSGt', a=age, b=f_fresh, offset=nxt1)
     _map_val(fb, b, cx, mv, g_d, nxt1, dst=q)
     fb.op('JSLte', a=q, b=f0, offset=nxt1)
-    fb.op('Add', dst=dst, a=dst, b=q)
     if wmx is not None:
-        _age(fb, b, cx, mwt, g_d, t, nxt1, dst=age)
-        fb.op('JSLt', a=age, b=f0, offset=nxt1)
-        fb.op('JSGt', a=age, b=f_fresh, offset=nxt1)
-        _map_val(fb, b, cx, mw, g_d, nxt1, dst=q)
-        fb.op('JSLte', a=q, b=wmx, offset=nxt1)
-        fb.op('Mov', dst=wmx, src=q)
+        # A walk from an earlier gathering cannot set this attack's timing.
+        walk_age = _age(fb, b, cx, mwt, g_d, t, nxt1)
+        fb.op('JNotEq', a=walk_age, b=age, offset=nxt1)
+        walk = _map_val(fb, b, cx, mw, g_d, nxt1)
+        b.call('haxe.ds.ObjectMap.set', roster, g_d, fb.dyn(walk))
+        fb.op('JSLte', a=walk, b=wmx, offset=u + 'count')
+        fb.op('Mov', dst=wmx, src=walk)
+        fb.label(u + 'count')
+    fb.op('Add', dst=dst, a=dst, b=q)
     if has2:
         fb.label(u + 's2')
         fb.op('JFalse', cond=late[0], offset=u + 'l')
@@ -286,7 +293,7 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     vm, vtm, vnm = (_global_map(fb, b, cx, n) for n in (bks.VS_VIL, bks.VS_VIL_T, bks.VS_VIL_N))
     skm, sktm = (_global_map(fb, b, cx, n) for n in bks.VS_SKIP)
     mm, mmt = (_global_map(fb, b, cx, n) for n in bks.VS_MEM)
-    fg_m = _global_map(fb, b, cx, bks.FOOT_GO)
+    fg_m = _fac_map(fb, b, cx, bks.VS_GO, ldn)
     cur, skip, ce = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
     fb.op('Null', dst=cur)
     fb.op('Null', dst=skip)
@@ -323,6 +330,7 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     fb.op('JSGte', a=oage, b=f_skipt, offset=u + 'rchk')
     # keep `cur` if a pack launch is live on it
     lga0 = _age(fb, b, cx, fg_m, cur_d, t, u + 'skm')
+    fb.op('JSLt', a=lga0, b=f0, offset=u + 'skm')
     fb.op('JSLt', a=lga0, b=f_ffgo, offset=u + 'rchk')
     fb.label(u + 'skm')
     # keep `cur` if another valid partner still commits `VS_MEM` to it; else rotate away from `cur`
@@ -351,12 +359,14 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     prevn = _map_val(fb, b, cx, vnm, ldn_d, u + 'st')
     fb.op('JSLte', a=npart, b=prevn, offset=u + 'st')
     lga1 = _age(fb, b, cx, fg_m, cur_d, t, u + 'pk')
+    fb.op('JSLt', a=lga1, b=f0, offset=u + 'pk')
     fb.op('JSGte', a=lga1, b=f_ffgo, offset=u + 'pk')  # no live launch: re-evaluate with all offering partners
     fb.label(u + 'st')
     pgo = _age(fb, b, cx, vtm, ldn_d, t, u + 'use')
     fb.op('JSLt', a=pgo, b=f_stale, offset=u + 'use')
     # held VS_STALE_T s: a pack launched on it within that time keeps it, else the next best (this one skipped)
     lga = _age(fb, b, cx, fg_m, cur_d, t, u + 'sk')
+    fb.op('JSLt', a=lga, b=f0, offset=u + 'sk')
     fb.op('JSLt', a=lga, b=f_stale, offset=u + 'use')
     fb.label(u + 'sk')
     fb.op('Mov', dst=skip, src=cur)
@@ -462,7 +472,13 @@ def _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, don
     # the strike's membership, first thing in the pass (before the scan and its power post): `vs_credit` and `vs_yield` read it.
     # A pass may stop before launch or take a different foothold. Invalidate last
     # pass's strength timestamps now so renewing membership cannot renew those posts.
-    # Keep VS_WALK for the synchronized departure of a pack that already launched.
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', mm, fac_d), b=fb.dyn(cur), offset=u + 'reset')
+    _age(fb, b, cx, mmt, fac_d, t, u + 'reset', dst=oage)
+    fb.op('JSLt', a=oage, b=f0, offset=u + 'reset')
+    fb.op('JSLte', a=oage, b=f_fresh, offset=u + 'renew')
+    fb.label(u + 'reset')
+    _clear_maps(fb, cx, fac_d, (bks.VS_JOIN[0], bks.VS_WAIT[0]))
+    fb.label(u + 'renew')
     _clear_maps(fb, cx, fac_d, (bks.VS_FREE[2], bks.VS_GATH[2], bks.VS_ARR[2], bks.VS_SENT[2]))
     b.call('haxe.ds.ObjectMap.set', mm, fac_d, fb.dyn(cur))
     b.call('haxe.ds.ObjectMap.set', mmt, fac_d, t_d)
@@ -734,8 +750,7 @@ def vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc, *, ld=Non
     vs_post(fb, b, cx, fac, tgt, t, bks.VS_FREE, ffp)
     lau = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=lau, value=False)
-    ga = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), tgt, t, skip + 'l')
-    fb.op('JSLt', a=ga, b=b.const('f64', 0), offset=skip + 'l')
+    ga = bks.foot_go_age(fb, b, cx, fac, tgt, t, skip + 'l')
     fb.op('JSGt', a=ga, b=b.const('f64', BC_FF_GO_T), offset=skip + 'l')
     fb.op('Bool', dst=lau, value=True)
     fb.op('Mul', dst=vsk, a=ffh, b=b.const('f64', float(VS_KEEP_K)))
@@ -817,22 +832,29 @@ def vs_need(fb, b, vsm, ffv, be, ffh, ffcap, ffneed, *, st=None, fac=None, ld=No
 
 def vs_launch(fb, b, cx, helpers, st, t, fac, vsm, ffv, be, ffgk, ffneed, dst):
     """dst = the power the pack's launch test reads: ours gathered, plus (strike village) the partners' revalidated fresh gathered posts (`VS_GATH`);
-    ours is posted. Never reads `VS_FREE`, `VS_SENT`, or `VS_ARR`. The launch (`bcffgo`, per village) is then every partner's: their packs send too.
-    Also posts the arrival sync's reading: map `bcvsd` village = the longest fresh walk (`vs_walk`) among the revalidated gathered packs."""
+    Freeze departures only for contributors to a successful test. A nonparticipant must gather independently."""
     skip = _uid('vsl')
     gc, wd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=dst, src=ffgk)
     fb.op('JFalse', cond=vsm, offset=skip)
     fb.op('JNotEq', a=ffv, b=be, offset=skip)
     vs_post(fb, b, cx, fac, ffv, t, bks.VS_GATH, ffgk)
+    roster = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    fb.op('New', dst=roster)
+    fb.op('Call1', dst=fb.reg(cx.t('void')), fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=roster)
     f0 = b.const('f64', 0)
     fb.op('Mov', dst=wd, src=f0)
     fb.op('JSLte', a=ffgk, b=f0, offset=skip + 'w')
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.VS_WALK[0]), fac, skip + 'w', dst=wd)
+    b.call('haxe.ds.ObjectMap.set', roster, fb.dyn(fac), fb.dyn(wd))
     fb.label(skip + 'w')
-    vs_credit(fb, b, cx, st, t, fac, ffv, bks.VS_GATH, gc, wmx=wd)
+    vs_credit(fb, b, cx, st, t, fac, ffv, bks.VS_GATH, gc, wmx=wd, roster=roster)
     fb.op('Add', dst=dst, a=dst, b=gc)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.VS_DLY), fb.dyn(ffv), fb.dyn(wd))
+    fb.op('JSLte', a=ffgk, b=f0, offset=skip + 'log')
+    fb.op('JSLt', a=dst, b=ffneed, offset=skip + 'log')
+    publish_departures(fb, b, cx, st, fac, ffv, t, roster, wd, VS_SHIFT_MAX)
+    fb.label(skip + 'log')
     _throttle(fb, b, cx, 'bcvsw2', fac, VS_LOG_T, skip)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'vswait'), ('tgt', ffv),
                                           ('K', ffgk), ('gc', gc), ('need', ffneed), ('wd', wd)])
@@ -875,7 +897,7 @@ def vs_walk(fb, b, cx, fac, t, vsm, a, ve, be):
     old = b.call('haxe.ds.ObjectMap.get', mwt, fac_d)
     fb.op('JNull', reg=old, offset=skip + 'r')
     fb.op('SafeCast', dst=q, src=old)
-    fb.op('JSGte', a=q, b=t, offset=skip + 'm')  # this pass's maximum
+    fb.op('JEq', a=q, b=t, offset=skip + 'm')  # this pass's maximum
     fb.label(skip + 'r')
     b.call('haxe.ds.ObjectMap.set', mwt, fac_d, fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', mw, fac_d, fb.dyn(b.const('f64', 0)))
@@ -887,36 +909,9 @@ def vs_walk(fb, b, cx, fac, t, vsm, a, ve, be):
     fb.label(skip)
 
 
-def vs_shift(fb, b, cx, fac, vsm, ve, be, age, go, wait, fresh=False, held=None):
-    """Arrival sync of the strike village's pack launch. `age` (f64 register) = s since the coalition's launch (`bcffgo`); this member's own launch
-    is later by min(VS_SHIFT_MAX, `bcvsd` - `bcvsw`), so packs land together without waiting indefinitely on a distant or stalled member.
-    When holding (`age` still negative): clears `go`, sets `held` (bool register, if given) to True, and jumps to `wait`."""
-    skip = _uid('vss')
-    fb.op('JFalse', cond=vsm, offset=skip)
-    fb.op('JNotEq', a=ve, b=be, offset=skip)
-    wd, ow = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    f0, f_smax = b.const('f64', 0), b.const('f64', VS_SHIFT_MAX)
-    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.VS_DLY), ve, skip, dst=wd)
-    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.VS_WALK[0]), fac, skip, dst=ow)
-    fb.op('Sub', dst=wd, a=wd, b=ow)
-    fb.op('JSLte', a=wd, b=f0, offset=skip)
-    fb.op('JSLte', a=wd, b=f_smax, offset=skip + 'cl')
-    fb.op('Mov', dst=wd, src=f_smax)
-    fb.label(skip + 'cl')
-    if fresh:
-        fb.op('Mov', dst=age, src=f0)
-    fb.op('Sub', dst=age, a=age, b=wd)
-    fb.op('JSGte', a=age, b=f0, offset=skip)
-    fb.op('Bool', dst=go, value=False)
-    if held is not None:
-        fb.op('Bool', dst=held, value=True)
-    fb.op('JAlways', offset=wait)
-    fb.label(skip)
-
-
 def vs_wait_check(fb, b, cx, helpers, st, t, fac, vsm, vs2, att, ffv, be, ffgo, vsw_sh, ffgk, ffgt, ffneed, my, mlen, bcmc, exit_lbl):
     """Muster bounded-wait gate on the strike village `V` (fixed labels `vs_wt` -> `vs_wt_d`, placed right after `ffg_d`).
-    Retains synchronized departure (`vs_shift` and base `kdue`/`bcgdu`), bounds waiting by partner viability (`nopartner`), evidence of progress
+    Retains synchronized departure (`VS_JOIN` and base `kdue`/`bcgdu`), bounds waiting by partner viability (`nopartner`), evidence of progress
     (`VS_WAIT_PROG_T` without gathered growth -> `stall`), hard wait cap (`VS_WAIT_MAX_T` -> `timeout`), last useful departure (`KILL_FIT` -> `due`),
     and executable base attacks (`base`). On release: records `VS_SKIP` (except on `base`/`owner`), clears wait timers, withdraws strike posts,
     drops `FOOT_ANNEX`/`FOOT_CLAIM` on `ffv`, releases strike-claimed armies as `SPARE_ARMY` (preserving `MARCH_GO` base marchers), logs `bcamp`
@@ -931,7 +926,7 @@ def vs_wait_check(fb, b, cx, helpers, st, t, fac, vsm, vs2, att, ffv, be, ffgo, 
     fb.op('JFalse', cond=ffgo, offset=u + 'ck')
     # launched and leaving, or switched away from V: clear pre-launch wait state and continue
     fb.label(u + 'clr')
-    vs_clear_kind(fb, b, cx, fac, bks.VS_WAIT, df=fac_d)
+    vs_clear_kind(fb, b, cx, fac, (*bks.VS_WAIT, bks.VS_JOIN[0]), df=fac_d)
     fb.op('JAlways', offset='vs_wt_d')
     fb.label(u + 'ck')
     ffv_d = fb.dyn(ffv)
@@ -974,7 +969,7 @@ def vs_wait_check(fb, b, cx, helpers, st, t, fac, vsm, vs2, att, ffv, be, ffgo, 
     fb.op('JNull', reg=cv, offset=u + 'sh')
     fb.op('JNotEq', a=b.cast(cv, 'ent.Entity'), b=ffv, offset=u + 'rtgt')
     fb.label(u + 'sh')
-    # if `vs_shift` is holding an already-launched pack within VS_SHIFT_MAX, keep waiting
+    # A pack with an agreed departure is already covered by VS_SHIFT_MAX.
     fb.op('JTrue', cond=vsw_sh, offset='vs_wt_d')
     # 4. Pre-launch gathering wait: check whether remaining valid coalition free power can still reach `ffneed`
     vs_credit(fb, b, cx, st, t, fac, ffv, bks.VS_FREE, q)
@@ -989,21 +984,20 @@ def vs_wait_check(fb, b, cx, helpers, st, t, fac, vsm, vs2, att, ffv, be, ffgo, 
     fb.label(u + 'of')
     fb.op('Add', dst=q, a=q, b=q2)
     fb.op('JSLt', a=q, b=ffneed, offset=u + 'rnp')  # necessary partner gone (peace/eliminated/target/withdrew/expired)
-    # 5. Track wait start and evidence of gathered-power progress (`ffgt`): do not start/burn the
-    # gather-wait budget while no army has reached the gathering point yet (`ffgt <= 0`, still in
-    # transit across own territory; 20261219-125941 Fremen Fon-Al'bu g6535-6690). Still checks KILL_FIT.
-    fb.op('JSLte', a=ffgt, b=f0, offset=u + 'kf')
+    # Start the clock only on first arrival. If the gathering point empties again,
+    # continue checking the original stall and timeout limits.
     wvv = b.call('haxe.ds.ObjectMap.get', wv_m, fac_d)
     fb.op('JNull', reg=wvv, offset=u + 'init')
     fb.op('JNotEq', a=b.cast(wvv, 'ent.Entity'), b=ffv, offset=u + 'init')
     wtv = b.call('haxe.ds.ObjectMap.get', wt_m, fac_d)
     fb.op('JNotNull', reg=wtv, offset=u + 'prg')
     fb.label(u + 'init')
+    fb.op('JSLte', a=ffgt, b=f0, offset=u + 'kf')
     b.call('haxe.ds.ObjectMap.set', wv_m, fac_d, ffv_d)
     b.call('haxe.ds.ObjectMap.set', wt_m, fac_d, t_d)
     b.call('haxe.ds.ObjectMap.set', wpt_m, fac_d, t_d)
     b.call('haxe.ds.ObjectMap.set', wpk_m, fac_d, fb.dyn(ffgt))
-    fb.op('JAlways', offset='vs_wt_d')
+    fb.op('JAlways', offset=u + 'kf')
     fb.label(u + 'prg')
     fb.op('Mov', dst=q, src=f0)
     _map_val(fb, b, cx, wpk_m, fac_d, u + 'pkd', dst=q)
@@ -1049,7 +1043,7 @@ def vs_wait_check(fb, b, cx, helpers, st, t, fac, vsm, vs2, att, ffv, be, ffgo, 
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.VS_SKIP[1]), fac_d, t_d)
     fb.label(u + 'nsk')
     _clear_maps(fb, cx, fac_d, (*bks.VS_WAIT, *bks.VS_MEM, *bks.VS_FREE, *bks.VS_GATH, *bks.VS_SENT, *bks.VS_ARR,
-                                *bks.VS_WALK, *bks.VS_OFFER))
+                                *bks.VS_WALK, *bks.VS_OFFER, *bks.VS_JOIN))
     # clear our FOOT_ANNEX / FOOT_CLAIM on `ffv` so `ocap` doesn't force `ffv` back next pass
     fam = _global_map(fb, b, cx, bks.FOOT_ANNEX)
     fav = b.call('haxe.ds.ObjectMap.get', fam, fac_d)
@@ -1100,7 +1094,7 @@ def vs_wait_check(fb, b, cx, helpers, st, t, fac, vsm, vs2, att, ffv, be, ffgo, 
 def vs_released(fb, b, cx, t, vo, ve, yes):
     """Raid (the `foot` hold): jump to `yes` when the strike on village `ve` of leader `vo` is not live, so the raid holds off it no longer.
     V is held against the raids (`bcffc`) for the pack that launches on it; a pack that never launched stays out of the raid's way no longer than
-    one siege plus the walk: V picked, and no launch (`bcffgo`) on it, for BC_FF_GO_T + the longest gathered walk (`bcvsd`) s."""
+    one siege plus the walk: V picked, and no launch (`bcvsgo`) on it, for BC_FF_GO_T + the longest gathered walk (`bcvsd`) s."""
     skip = _uid('vsr')
     rl = fb.reg(cx.t('f64'))
     fb.op('JNull', reg=vo, offset=skip)
@@ -1116,7 +1110,8 @@ def vs_released(fb, b, cx, t, vo, ve, yes):
     fb.label(skip + 'p')
     pa = _age(fb, b, cx, _global_map(fb, b, cx, bks.VS_VIL_T), vo, t, skip)
     fb.op('JSLt', a=pa, b=rl, offset=skip)
-    ga = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), ve, t, yes)
+    ga = _age(fb, b, cx, _fac_map(fb, b, cx, bks.VS_GO, vo), ve, t, yes)
+    fb.op('JSLt', a=ga, b=b.const('f64', 0), offset=yes)
     fb.op('JSGte', a=ga, b=rl, offset=yes)
     fb.label(skip)
 

@@ -299,3 +299,110 @@ def emit_corridor_hazard_pen(fb, b, cx, helpers, fac, tgt, key_reg, pen, *, new_
     fb.op('JFalse', cond=hit, offset=u + 'd')
     fb.op('Add', dst=key_reg, a=key_reg, b=b.const('f64', float(pen)))
     fb.label(u + 'd')
+
+
+def publish_departures(fb, b, cx, st, fac, village, t, roster, longest, shift_max):
+    """Freeze departure times for the exact packs that met the launch bar together.
+    Later gather tests can change VS_DLY without moving an already agreed departure."""
+    u = _uid('vsdep')
+    owner = b.call('ent.Entity.get_owner', village)
+    fb.op('JNull', reg=owner, offset=u + 'done')
+    b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, bks.VS_GO, owner), fb.dyn(village), fb.dyn(t))
+    fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=fs, offset=u + 'done')
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    b.loop_head(u)
+    fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset=u + 'done')
+    member = b.call('hl.types.ArrayObj.getDyn', fs, k)
+    fb.op('Incr', dst=k)
+    fb.op('JNull', reg=member, offset=u)
+    due = _map_val(fb, b, cx, roster, member, u)
+    fb.op('Sub', dst=due, a=longest, b=due)
+    fb.op('JSLte', a=due, b=b.const('f64', shift_max), offset=u + 'due')
+    fb.op('Mov', dst=due, src=b.const('f64', shift_max))
+    fb.label(u + 'due')
+    fb.op('Add', dst=due, a=t, b=due)
+    for key, value in zip(bks.VS_JOIN, (village, owner, fac, due)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), member, fb.dyn(value))
+    fb.op('JAlways', offset=u)
+    fb.label(u + 'done')
+
+
+def reserved_power(fb, b, cx, member, village, owner, t, dst, late, fresh, done):
+    """A reserved pack can sustain its partners' advance, but cannot open a second launch.
+    Use its current gather count once, in place of arrived and dispatched power."""
+    u = _uid('vsres')
+    if late is not None:
+        fb.op('JFalse', cond=late, offset=u)
+    target = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.VS_JOIN[0]), member)
+    fb.op('JNotEq', a=target, b=fb.dyn(village), offset=u)
+    if late is None:
+        fb.op('JAlways', offset=done)
+    else:
+        posted = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.VS_JOIN[1]), member)
+        fb.op('JNotEq', a=posted, b=fb.dyn(owner), offset=u)
+        elapsed = _age(fb, b, cx, _global_map(fb, b, cx, bks.VS_JOIN[3]), member, t, u)
+        fb.op('JSGt', a=elapsed, b=fresh, offset=u)
+        power, site, stamp = (_global_map(fb, b, cx, key) for key in bks.VS_GATH)
+        fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', site, member), b=fb.dyn(village), offset=u)
+        age = _age(fb, b, cx, stamp, member, t, u)
+        fb.op('JSLt', a=age, b=b.const('f64', 0), offset=u)
+        fb.op('JSGt', a=age, b=fresh, offset=u)
+        ready = _map_val(fb, b, cx, power, member, u)
+        fb.op('JSLte', a=ready, b=b.const('f64', 0), offset=u)
+        fb.op('Add', dst=dst, a=dst, b=ready)
+        fb.op('JAlways', offset=done)
+    fb.label(u)
+
+
+def scheduled_departure(fb, b, cx, st, fac, village, t, vsm, be, gathered, go, held, wait, send, missing, fresh):
+    """A signed-up pack waits for its own departure, then consumes the invitation once.
+    Ordinary captures and latecomers must pass their own gather check."""
+    u = _uid('vsjoin')
+    fb.op('JFalse', cond=vsm, offset=missing)
+    fb.op('JNotEq', a=village, b=be, offset=missing)
+    target, owner, lead, due = (_global_map(fb, b, cx, key) for key in bks.VS_JOIN)
+    df = fb.dyn(fac)
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', target, df), b=fb.dyn(village), offset=missing)
+    fb.op('JSLte', a=gathered, b=b.const('f64', 0), offset=u + 'cancel')
+    vo = b.call('ent.Entity.get_owner', village)
+    fb.op('JNull', reg=vo, offset=u + 'cancel')
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', owner, df), b=fb.dyn(vo), offset=u + 'cancel')
+    initiator = b.cast(b.call('haxe.ds.ObjectMap.get', lead, df), 'ent.Faction')
+    fb.op('JNull', reg=initiator, offset=u + 'cancel')
+    bks.live_attacker(fb, b, st, initiator, vo, u + 'cancel')
+    fb.op('JEq', a=fac, b=initiator, offset=u + 'time')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, initiator), offset=u + 'cancel')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, vo), offset=u + 'cancel')
+    # VS_MEM can stay live while the initiator pursues a different foothold.
+    # Require either its reservation or an actual departure for this village.
+    lead_key = fb.dyn(initiator)
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', target, lead_key), b=fb.dyn(village), offset=u + 'left')
+    fb.op('JEq', a=b.call('haxe.ds.ObjectMap.get', owner, lead_key), b=fb.dyn(vo), offset=u + 'mem')
+    fb.label(u + 'left')
+    launch_age = bks.foot_go_age(fb, b, cx, initiator, village, t, u + 'cancel')
+    fb.op('JSGt', a=launch_age, b=b.const('f64', BC_FF_GO_T), offset=u + 'cancel')
+    fb.label(u + 'mem')
+    mem, stamp = (_global_map(fb, b, cx, key) for key in bks.VS_MEM)
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', mem, lead_key), b=fb.dyn(village), offset=u + 'cancel')
+    age = _age(fb, b, cx, stamp, initiator, t, u + 'cancel')
+    fb.op('JSLt', a=age, b=b.const('f64', 0), offset=u + 'cancel')
+    fb.op('JSGt', a=age, b=b.const('f64', fresh), offset=u + 'cancel')
+    fb.label(u + 'time')
+    elapsed = _age(fb, b, cx, due, fac, t, u + 'cancel')
+    fb.op('JSGt', a=elapsed, b=b.const('f64', fresh), offset=u + 'cancel')
+    fb.op('JSGte', a=elapsed, b=b.const('f64', 0), offset=u + 'send')
+    # Refresh the reserved count while waiting. The original post already names this village.
+    for key, value in ((bks.VS_GATH[0], gathered), (bks.VS_GATH[2], t)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), df, fb.dyn(value))
+    fb.op('Bool', dst=go, value=False)
+    fb.op('Bool', dst=held, value=True)
+    fb.op('JAlways', offset=wait)
+    fb.label(u + 'send')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.VS_GATH[2]), df)
+    b.call('haxe.ds.ObjectMap.remove', target, df)
+    fb.op('JAlways', offset=send)
+    fb.label(u + 'cancel')
+    b.call('haxe.ds.ObjectMap.remove', target, df)
+    fb.op('JAlways', offset=missing)

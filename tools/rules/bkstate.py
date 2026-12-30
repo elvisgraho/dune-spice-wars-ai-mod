@@ -61,7 +61,9 @@ FOOT_ANNEX = 'bcfan'   # faction -> its own foothold / step village (held throug
 FOOT_CLAIM = 'bcffv'   # village -> the member faction that claimed it for a capture
 FF_CLAIM_T = 60          # s before another member can take the village claim
 FOOT_CLAIM_T = 'bcffvt'  # village -> when that claim was made / refreshed
-FOOT_GO = 'bcffgo'     # village -> time the capture pack launched (BC_FF_GO_T)
+FOOT_GO = 'bcffgo'     # faction -> actual departure time of its current capture pack
+FOOT_GO_V = 'bcffgov'  # faction -> village at departure
+FOOT_GO_O = 'bcffgoo'  # faction -> owner at departure (null for neutral)
 FOOT_SEEN = 'bcffsn'   # village -> last time our capture's siege of it was seen live (go.py's hold: a seen siege that is gone is lost)
 FOOT_CAND = 'bcffc'    # neutral village -> time a member's foothold / step scan last held it as a candidate (raid leaves it: FOOT_HOLD)
 
@@ -253,19 +255,41 @@ CAP_IDLE = 'bccid'    # faction -> since when its free stack stood idle (capture
 # ---- coalition village strike (rules/bkcamp/vstrike.py + muster.py).
 # Ownership is documented beside every map: (writer | key | perspective | validity | release path).
 # All per-member maps are short-lived intentional offers/commitments written ONLY by `fac` for itself; no reader queries another player's private orders.
-VS_VIL = 'bcvsv'      # writer: vstrike._emit_vstrike | key: leader faction | perspective: shared strike target V for that leader (public territory + intentional offers) | validity: owner==leader, leader alive, canBeAttacked, live siege or age < VS_STALE_T or fresh FOOT_GO | release: overwritten on rotation / re-pick or ignored when owner/attackability fails
+VS_VIL = 'bcvsv'      # writer: vstrike._emit_vstrike | key: leader faction | perspective: shared strike target V for that leader (public territory + intentional offers) | validity: owner==leader, leader alive, canBeAttacked, live siege or age < VS_STALE_T or fresh VS_GO | release: overwritten on rotation / re-pick or ignored when owner/attackability fails
 VS_VIL_T = 'bcvst'    # writer: vstrike._emit_vstrike | key: leader faction | perspective: shared pick / live-siege refresh time for VS_VIL | validity: paired with VS_VIL (VS_STALE_T) | release: overwritten on re-pick / refresh
 VS_VIL_N = 'bcvsn'    # writer: vstrike._emit_vstrike | key: leader faction | perspective: f64 count of offering participants when VS_VIL was chosen (lets a newly joining partner re-evaluate arrival windows before any siege or launch) | validity: paired with VS_VIL | release: overwritten on re-pick / refresh
 VS_OFFER = ('bcvso', 'bcvsot')  # writer: vstrike._emit_vstrike (fac only) | key: member faction | perspective: intentional public coalition offer (leader, time); humans/vanilla AI never post it | validity: alive member at war with leader and not with reader, age <= VS_FRESH | release: vs_withdraw on exit/release or expires after VS_FRESH
 VS_FREE = ('bcvsf', 'bcvsfv', 'bcvsft')  # writer: vstrike.vs_power (fac only) | key: member faction | perspective: free muster power fac could bring to V (potential pooled power; never conflated with gathered/sent/arrived) | validity: revalidated in vs_credit (live owner, war, alive, live VS_MEM, age <= VS_FRESH) | release: vs_withdraw or expires after VS_FRESH
-VS_GATH = ('bcvsg', 'bcvsgv', 'bcvsgt')  # writer: vstrike.vs_launch (fac only) | key: member faction | perspective: power gathered at gathering point or V ring ready to launch | validity: revalidated in vs_credit (age <= VS_FRESH) | release: vs_withdraw or expires after VS_FRESH
+VS_GATH = ('bcvsg', 'bcvsgv', 'bcvsgt')  # faction -> ready power, village, time. vs_launch posts, scheduled_departure refreshes while waiting and consumes on departure.
 VS_SENT = ('bcvss', 'bcvssv', 'bcvsst')  # writer: vstrike.vs_held (fac only) | key: member faction | perspective: power of armies actually dispatched toward V (launched ffgo or backing fsv, outside BC_DR_AT, arriving within VS_ARR_T; 0 before launch) | validity: revalidated in vs_credit (age <= VS_FRESH) | release: vs_withdraw / cleared by vs_held when off V or expires after VS_FRESH
 VS_ARR = ('bcvsa', 'bcvsav', 'bcvsat')   # writer: vstrike.vs_held (fac only) | key: member faction | perspective: power of armies actually arrived at V (<= BC_DR_AT once launched/backing, else <= BC_AT_RING) | validity: revalidated in vs_credit (age <= VS_FRESH) | release: vs_withdraw / cleared by vs_held when off V or expires after VS_FRESH
 VS_WALK = ('bcvsw', 'bcvswt')  # writer: vstrike.vs_walk (fac only) | key: member faction | perspective: longest walk (s) of fac's counted pack armies to V (restarted each pass by bcvswt) | validity: age <= VS_FRESH | release: vs_withdraw or expires after VS_FRESH
-VS_DLY = 'bcvsd'      # writer: vstrike.vs_launch | key: strike village V | perspective: longest walk (s) among revalidated gathered packs at last launch test (clamped by VS_SHIFT_MAX in vs_shift) | validity: overwritten every pass | release: overwritten next pass / ignored once FOOT_GO expires
+VS_DLY = 'bcvsd'      # V -> longest walk at the latest gather test, used only to estimate waiting
+VS_GO = 'bcvsgo'      # per village owner: V -> time a strike was agreed, for target rotation and raid holds
+VS_JOIN = ('bcvsjv', 'bcvsjo', 'bcvsjl', 'bcvsjd')  # contributor -> village, owner, initiator, scheduled departure
 VS_MEM = ('bcvsm', 'bcvsmt')  # writer: vstrike._emit_vstrike (fac only) | key: member faction | perspective: active strike-target commitment (V, pass time), posted first every strike pass (read by vs_credit and vs_yield) | validity: matches V, age <= VS_FRESH | release: vs_withdraw on exit/bounded-wait release or expires after VS_FRESH
 VS_WAIT = ('bcvwv', 'bcvwt', 'bcvwpt', 'bcvwpk')  # writer: vstrike.vs_wait_check via muster (fac only) | key: member faction | perspective: private bounded-wait tracker (village, start_t, last_progress_t, peak_gathered_pw) | validity: bound to ffv==be while waiting pre-launch | release: cleared on launch (ffgo) or bounded-wait release
 VS_SKIP = ('bcvsk', 'bcvskt')  # writer: vstrike.vs_wait_check via muster (fac only) | key: member faction | perspective: private cooldown skip (village, skip_t) after bounded wait ends without launch so muster reassesses a weaker target | validity: age < VS_SKIP_T | release: expires after VS_SKIP_T or overwritten
+
+
+def foot_go_age(fb, b, cx, fac, village, t, missing):
+    """Age of this member's departure for this village under its current owner, never a partner's launch."""
+    df = fb.dyn(fac)
+    target = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, FOOT_GO_V), df)
+    fb.op('JNull', reg=target, offset=missing)
+    fb.op('JNotEq', a=target, b=fb.dyn(village), offset=missing)
+    owner = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, FOOT_GO_O), df)
+    fb.op('JNotEq', a=owner, b=fb.dyn(b.call('ent.Entity.get_owner', village)), offset=missing)
+    age = _age(fb, b, cx, _global_map(fb, b, cx, FOOT_GO), fac, t, missing)
+    fb.op('JSLt', a=age, b=b.const('f64', 0), offset=missing)
+    return age
+
+
+def foot_depart(fb, b, cx, fac, village, t):
+    """Publish only after this member clears the gathering and synchronization gates."""
+    df = fb.dyn(fac)
+    for key, value in ((FOOT_GO_V, village), (FOOT_GO_O, b.call('ent.Entity.get_owner', village)), (FOOT_GO, t)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), df, fb.dyn(value))
 
 
 def foot_reach(fb, b, cx, fac, no):

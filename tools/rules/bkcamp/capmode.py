@@ -62,7 +62,11 @@ def _clear_foothold(fb, b, cx, fac, tgt, ffbv=None, ffbt=None):
     fb.op('JNull', reg=tgt, offset=u + 'd')
     dtgt = fb.dyn(tgt)
     # The power scan also checks secondary sieges. Losing one must not cancel a different
-    # capture or erase a partner's village claim and shared launch stamp.
+    # capture or erase a partner's village claim. Our departure is independent of the last claimant.
+    launch = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_GO_V), dfac)
+    fb.op('JNotEq', a=launch, b=dtgt, offset=u + 'active')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_GO), dfac)
+    fb.label(u + 'active')
     active = _global_map(fb, b, cx, bks.FOOT_ANNEX)
     held = b.call('haxe.ds.ObjectMap.get', active, dfac)
     fb.op('JNull', reg=held, offset=u + 'claim')
@@ -77,7 +81,6 @@ def _clear_foothold(fb, b, cx, fac, tgt, ffbv=None, ffbt=None):
     fb.op('JNotEq', a=b.cast(owner, 'ent.Faction'), b=fac, offset=u + 'd')
     b.call('haxe.ds.ObjectMap.remove', claims, dtgt)
     b.call('haxe.ds.ObjectMap.remove', ffbt if ffbt is not None else _global_map(fb, b, cx, bks.FOOT_CLAIM_T), dtgt)
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_GO), dtgt)
     fb.label(u + 'd')
 
 
@@ -193,7 +196,7 @@ def emit_behind_base_skip(fb, cx, helpers, fac, stg, be, ffc, skip_lbl, *, new_i
 def _emit_foothold_keep(cx, helpers):
     """Standalone HL helper `(fac, ffv, ffp) -> bool` (own try/catch, 0 extra regs in `build_bk_campaign`):
     keeps `ffv` through minor power dips below `BC_FF_K` when EITHER (a) `fac` holds the siege/occupation of `ffv`
-    (`besiegingFaction == fac` or `occupier == fac`), OR (b) `FOOT_ANNEX[fac] == ffv`, `FOOT_GO[ffv]` is fresh
+    (`besiegingFaction == fac` or `occupier == fac`), OR (b) `FOOT_ANNEX[fac] == ffv`, our departure for `ffv` is fresh
     (`0 <= age <= BC_FF_GO_T`), and `fac` has a live committed non-harvester capture unit (`CAPTURE_TARGET[a] == ffv`,
     `lifeRatio >= LIFE_CRIT`) within `BC_DR_AT` of `ffv` (launch hysteresis before `besiegingFaction` sets).
     Applies the meatgrinder circuit-breaker: keeps when `live_threat <= 0` or `max(ffp, own(fac, ffv, LOCAL)) >=
@@ -219,8 +222,7 @@ def _emit_foothold_keep(cx, helpers):
     fb.op('JNotEq', a=fae, b=ffv, offset='end')
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset='end')
-    fga = _age(fb, b, cx, _global_map(fb, b, cx, bks.FOOT_GO), ffv, b.field(st, 'time'), 'end')
-    fb.op('JSLt', a=fga, b=b.const('f64', 0), offset='end')
+    fga = bks.foot_go_age(fb, b, cx, fac, ffv, b.field(st, 'time'), 'end')
     fb.op('JSGt', a=fga, b=b.const('f64', BC_FF_GO_T), offset='end')
     my, mlen = _my_armies(fb, b, fac, 'end')
     ctm = _global_map(fb, b, cx, bks.CAPTURE_TARGET)

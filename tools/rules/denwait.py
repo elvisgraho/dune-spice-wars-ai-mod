@@ -16,7 +16,7 @@ A member held by the reach (no candidate passed: `footx` why 4, nc 0) has no tim
 out of its supply reach opens (water is not that lever: docs/strategy/GENERAL.md Supply). A member held by the power (`footx` why 5)
 posts a time only when a real cause gives one, and the time is a LOWER bound of its real readiness (it never makes the others spend
 more than the truth allows):
-  power  the refused candidates' lowest bar `pn` over the largest free power `pb` (`footx`), bought with Manpower: the missing power at
+  power  the smallest single-village shortfall `pn - pb` (`footx`), bought with Manpower: the missing power at
          DEN_PW_MP power per Manpower less the stock, at the net Manpower production, while command points are free; the Authority
          saving still counts (the later of the two). No production, a full army or a bar below the free power read unknown.
 Other causes (a stepping-stone capture, a Wind Trap build) give no time: no row or engine reading says when they land."""
@@ -80,6 +80,21 @@ def build_denwait(cx):
     return fb.build()
 
 
+def record_power_gap(fb, b, cx, power, need, count, pb, pn):
+    """Keep the closest affordable attack's power and bar together, including a rejected final pick."""
+    u = _uid('dpg')
+    gap, best = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Add', dst=count, a=count, b=b.const('f64', 1))
+    fb.op('JEq', a=count, b=b.const('f64', 1), offset=u + 'take')
+    fb.op('Sub', dst=gap, a=need, b=power)
+    fb.op('Sub', dst=best, a=pn, b=pb)
+    fb.op('JSGte', a=gap, b=best, offset=u + 'done')
+    fb.label(u + 'take')
+    fb.op('Mov', dst=pb, src=power)
+    fb.op('Mov', dst=pn, src=need)
+    fb.label(u + 'done')
+
+
 def _power_days(fb, b, cx, fac, pb, pn, no, dst):
     """`dst` (f64 reg) = days to buy the power the refused candidates lack (`pn` bar - `pb` free power) with Manpower; jumps to `no` when no
     production closes it (the bar is not above the free power, command points are full, no net Manpower, or the stock already covers it)."""
@@ -100,7 +115,7 @@ def _power_days(fb, b, cx, fac, pb, pn, no, dst):
 def post_ready_set(fb, b, cx, fac, t, why, waiting, dng, zero, pb, pn):
     """Muster side, on the path that posts the denial reading (`footx` code `why` i32 reg, `waiting` f64 reg 1 = the pick waits for an
     untargetable candidate, `dng` f64 reg = the missing Authority (<= 0: affordable now) or, once positive, the days to save it, `pb` /
-    `pn` f64 regs = the largest free power / the lowest bar among the candidates the power test refused): a pick that ended on the cost
+    `pn` f64 regs = free power and bar for the refused candidate with the smallest shortfall): a pick that ended on the cost
     alone (why 4, a priced candidate) is ready now + the days to save the missing cost at the net production (a day is DAY s); one that
     ended on the power (why 5) at the later of that and `_power_days`, none when no production closes the gap. Anything else (a running
     capture, a waited-for candidate) removes it. Falls through."""

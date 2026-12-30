@@ -784,6 +784,9 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   blocks post `denial_need`, dropping non-bunker neutral Annexes > `DEN_CHEAP` unless Authority
   minus cost covers `need` (lifted under `FOOT_REACH`); idle power-wait footholds and non-latest
   members add wait-accrued Authority allowance; UHQ cap holds `max(denial_need, chain_need)`.
+  The Manpower wait uses the smallest power shortfall at a single village. Both `footx pb`
+  (available strength) and `pn` (required strength) describe that candidate. Retreating armies
+  are unavailable. Fighters count only near the objective with a current campaign assignment.
 - **Go, march, ring and commit (`bkcamp/go.py`, `bkcamp/gobasis.py`, `bkcamp/cfhold.py`,
   `opsbrain/bkjam.py`, `warready.py`).** Stacks form on own staging and depart per army by
   `getSpeed` to hit `kdue` together (`BC_ARR_RING` 130; no enemy-land rendezvous); first late send
@@ -820,7 +823,13 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   bar and no cost-waiting foothold) converges on one leader village `V` (Annex/Liberate, never
   Pillage), syncing departure (`vs_walk`/`vs_launch`). Partners report free power for planning
   (`bcvsf`), gathered power for launch (`bcvsg`), then arrived and approaching power (`bcvsa`,
-  `bcvss`). Each pass invalidates prior strength reports. Only members claimed this pass count
+  `bcvss`). Only positive gathered contributions with a matching walk report join a launch.
+  Each participating faction gets a fixed departure time, delayed by at most `VS_SHIFT_MAX`
+  to coordinate arrival. While waiting, its fresh gathered power can support the advance once
+  and is unavailable for another launch. A change of owner or target invalidates the schedule.
+  The shared agreement (`bcvsgo`) controls target rotation and raid holds. Each faction's
+  `footgo` starts its own capture and retreat grace period for that village and owner.
+  Each pass invalidates prior strength reports. Only members claimed this pass count
   toward arrived and approaching power. Escorts back the agreed village, keep their assignment
   in combat and use the same village supply projection as the capture force. Ground units can
   assist via `ArmySiege`. The `foot` hold expires after `BC_FF_GO_T + walk` without launch.

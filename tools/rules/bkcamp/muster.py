@@ -13,16 +13,17 @@ from rules.bkcamp.capkeep import (_untarget_left, bait_free_pay, bait_rank, bait
                                     ff_att_r_gate, ff_gather_point, ff_militia_add, ff_owner_pw_floor, ff_send_cap,
                                     occ_uncontested_mine, occhold_recenter, owned_member, siege_ours,
                                     skip_other_occhold, skip_own_siege_order)
-from rules.denwait import post_ready_set, post_ready_no
+from rules.denwait import post_ready_set, post_ready_no, record_power_gap
 from rules.bkcamp.footdiag import emit_footsg
 from rules.bkcamp.go import _skip_bk_excluded
 from rules.bkcamp.gohelper import emit_pri_foot_guard
 from rules.focus import focus_assigned
 from rules.bkcamp.vleg import (BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, emit_chain_eta_guard,
                                emit_deny_eta_guard, emit_deny_fallback, emit_foot_idle_active, ff_bar_k,
-                               ff_trickle_hold, footgo_sup_guard)
-from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
-                                    vs_open, vs_p0_yield, vs_power, vs_rank, vs_shift, vs_skip_check, vs_solo_bait_cand,
+                               ff_trickle_hold, footgo_sup_guard, foothold_supply)
+from rules.bkcamp.vsguard import scheduled_departure
+from rules.bkcamp.vstrike import (BC_FF_K_SOLO, VS_FRESH, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
+                                    vs_open, vs_p0_yield, vs_power, vs_rank, vs_skip_check, vs_solo_bait_cand,
                                     vs_solo_bait_init, vs_turret, vs_wait_check, vs_walk, vs_xthrottle)
 
 FF_MIN = 90          # foothold capture: villages this far from the base at least (its guns: 80) ...
@@ -199,12 +200,12 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffcc, src=zero)
     fb.op('Mov', dst=ffcm, src=b.const('f64', 1 << 20))
     fb.op('Mov', dst=ffpm, src=b.const('f64', 1 << 20))
-    # Candidates refused on power (`np`), largest free power (`pb`), lowest bar (`pn`); cheapest cost reaching cost test (`ca`),
+    # Candidates refused on power (`np`), power and bar for the smallest shortfall (`pb`, `pn`), cheapest cost (`ca`),
     # not-free (`nf`), refill (`rf`), unattackable (`ub`), and temporary untargetable wait (`up`/`uc`/`ul`/`pd`).
     ffnp, ffpb, ffpn = (fb.reg(cx.t('f64')) for _ in range(3))
     fb.op('Mov', dst=ffnp, src=zero)
     fb.op('Mov', dst=ffpb, src=zero)
-    fb.op('Mov', dst=ffpn, src=b.const('f64', 1 << 30))
+    fb.op('Mov', dst=ffpn, src=zero)
     ffca, ffnf, ffrf, ffub = (fb.reg(cx.t('f64')) for _ in range(4))
     fb.op('Mov', dst=ffub, src=zero)
     ffup, ffuc, fful, ffpd, ffwl = (fb.reg(cx.t('f64')) for _ in range(5))
@@ -299,6 +300,21 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffbd, src=b.const('f64', 1 << 20))
     ffc = fb.reg(cx.t('ent.Entity'))
 
+    def _ff_available(army, tgt, ready, busy):
+        # Match the order loop. An army in combat can only renew a local campaign claim.
+        walk = _uid('ffwalk')
+        skip_withdrawing(fb, b, cx, army, t, busy)
+        fb.op('JFalse', cond=b.call('ent.Entity.isFighting', army), offset=walk)
+        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', army, tgt), b=b.const('f64', BC_DR_AT), offset=busy)
+        owned_member(fb, b, cx, army, tgt, ready)
+        fb.op('JAlways', offset=walk + 'claim')
+        fb.label(walk)
+        fb.op('Call2', dst=ok, fun=free, arg0=army, arg1=orders)
+        fb.op('JTrue', cond=ok, offset=ready)
+        fb.label(walk + 'claim')
+        _ours_claimed(army, ready, busy)
+        fb.label(ready)
+
     def _ff_power(tgt, tag):
         """Sets `ffp` (our free muster power for a capture at `tgt`: free or already ours, in attrition within BC_ATT_R of it, above
         the refill floors away from it), `ffh` (the at-war armies within BC_FF_R of it + BC_FF_MIL militia) and `ffq` (BC_FF_K x
@@ -313,10 +329,7 @@ def _emit_muster(c):
         fb.op('JNotNull', reg=b.field(ffa, 'harvestComponent'), offset=lp)
         fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ffa), offset=lp)
         _skip_bk_excluded(c, ffa, lp)
-        fb.op('Call2', dst=ok, fun=free, arg0=ffa, arg1=orders)
-        fb.op('JTrue', cond=ok, offset=lp + '_ok')
-        _ours_claimed(ffa, lp + '_ok', lp + '_nf')
-        fb.label(lp + '_ok')
+        _ff_available(ffa, tgt, lp + '_ok', lp + '_nf')
         skip_other_occhold(fb, b, cx, helpers, ffa, tgt, lp, new_ids=c.new_ids, tmp=ok)
         ff_att_r_gate(fb, b, att, vsm, sbait, ffa, tgt, ld, BC_ATT_R, lp, lp + '_c')
         fb.label(lp + '_c')
@@ -368,26 +381,7 @@ def _emit_muster(c):
     fb.op('Bool', dst=fftp, value=False)
     ffbv = _global_map(fb, b, cx, bks.FOOT_CLAIM)
     ffbt = _global_map(fb, b, cx, bks.FOOT_CLAIM_T)
-    # Keep the best unaided supply and the best eligible Supply Drop recipient separate.
-    ffmj = fb.reg(cx.t('i32'))
-    ffma = _army_loop(fb, b, my, mlen, ffmj, 'ffm', 'ffmd')
-    fb.op('JNotNull', reg=b.field(ffma, 'harvestComponent'), offset='ffm')
-    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', ffma), offset='ffm')
-    max_sup = b.call('ent.Army.get_maxSupply', ffma)
-    fb.op('JSGte', a=ffms, b=max_sup, offset='ffm_drop')
-    fb.op('Mov', dst=ffms, src=max_sup)
-    fb.label('ffm_drop')
-    fb.op('JSGte', a=ffdrop, b=max_sup, offset='ffm')
-    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', ffma), offset='ffm')
-    fb.op('Mov', dst=ffdrop, src=max_sup)
-    fb.op('JAlways', offset='ffm')
-    fb.label('ffmd')
-    # One inventory and price check per scan, shared by every candidate.
-    ffcan = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=ffcan, value=False)
-    fb.op('JSLte', a=ffdrop, b=zero, offset='ffm_budget')
-    fb.op('Call2', dst=ffcan, fun=helpers['drop_budget'], arg0=fac, arg1=ffcan)
-    fb.label('ffm_budget')
+    ffcan = foothold_supply(fb, b, cx, helpers, fac, my, mlen, ffms, ffdrop, zero)
     # stack reach from our land is `_village_leg` with `ffms` (no fixed floor; dry armies lose up to full life/day)
     # `ng` not nearer base than staging, `nl` out of supply reach (`ffrc` declared before first `ff_d` exit)
     b.loop_head('ffl')
@@ -554,12 +548,7 @@ def _emit_muster(c):
     _ff_power(ffc, 'c')
     fb.op('JSGte', a=ffp, b=ffq, offset='ffl_pw')
     emit_foothold_keep(fb, b, cx, helpers, fac, ffc, ffp, ffh, ffbv, ffbt, 'ffl_pw', new_ids=c.new_ids, tmp=ok)
-    fb.op('Add', dst=ffnp, a=ffnp, b=b.const('f64', 1))
-    fb.op('JSLte', a=ffp, b=ffpb, offset='ffl_pb')
-    fb.op('Mov', dst=ffpb, src=ffp)
-    fb.label('ffl_pb')
-    fb.op('JSGte', a=ffq, b=ffpn, offset='ffl')
-    fb.op('Mov', dst=ffpn, src=ffq)
+    record_power_gap(fb, b, cx, ffp, ffq, ffnp, ffpb, ffpn)
     fb.op('JAlways', offset='ffl')
     fb.label('ffl_pw')
     # a foothold: nearest to our staging (our side), else to the base; a step: BC_STEP_KEY + its distance to B (foothold first)
@@ -634,6 +623,7 @@ def _emit_muster(c):
         fb.op('Mov', dst=ffpw, src=b.const('i32', 4))
         fb.op('Bool', dst=ffpk, value=False)
         fb.label('ff_pwn')
+    record_power_gap(fb, b, cx, ffp, ffq, ffnp, ffpb, ffpn)
     fb.op('Null', dst=ffv)  # too strong there: stage as before
     fb.op('Mov', dst=ffwy, src=b.const('i32', 5))
     fb.op('JAlways', offset='ff_d')
@@ -828,7 +818,7 @@ def _emit_muster(c):
     fb.op('JNull', reg=ffv, offset='cr_sc')
     fb.op('JSLte', a=ffdn, b=zero, offset='cr_no')  # no unpaid step left to protect from HQ spending
     fb.op('JSGt', a=ffsn, b=b.const('i32', 0), offset='cr_clr')
-    emit_foot_idle_active(fb, b, cx, ffv, t, 'cr_clr')
+    emit_foot_idle_active(fb, b, cx, fac, ffv, t, 'cr_clr')
     fb.op('JAlways', offset='cr_id')
     fb.label('cr_clr')
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.FOOT_IDLE), fb.dyn(fac))
@@ -883,11 +873,6 @@ def _emit_muster(c):
     fb.op('JSGte', a=ffxs, b=zero, offset='ffx_s')
     fb.op('Mov', dst=ffxs, src=zero)
     fb.label('ffx_s')
-    ffxn = fb.reg(cx.t('f64'))  # the lowest bar among the candidates the power test refused (0: none refused on it)
-    fb.op('Mov', dst=ffxn, src=zero)
-    fb.op('JSLte', a=ffnp, b=zero, offset='ffx_n')
-    fb.op('Mov', dst=ffxn, src=ffpn)
-    fb.label('ffx_n')
     ffxa = fb.reg(cx.t('f64'))  # the cheapest candidate's cost, affordable or not (0: no candidate reached the cost test)
     fb.op('Mov', dst=ffxa, src=zero)
     fb.op('JSLte', a=ffnc, b=zero, offset='ffx_a')
@@ -900,12 +885,16 @@ def _emit_muster(c):
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), ld, 'fx_eta', dst=ffet)
     fb.label('fx_eta')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footx'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('why', fb.dyn(ffwy)), ('nc', ffnc),
-                                          ('ncost', ffnk), ('nclaim', ffnl), ('np', ffnp), ('pb', ffpb), ('pn', ffxn),
+                                          ('ncost', ffnk), ('nclaim', ffnl), ('np', ffnp), ('pb', ffpb), ('pn', ffpn),
                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
                                           ('cm', ffxc), ('sv', ffxs), ('den', ffdp), ('ca', ffxa), ('cp', ffcp), ('nf', ffnf), ('rf', ffrf), ('ub', ffub), ('up', ffup), ('ul', fful), ('eta', ffet), ('ng', ffng), ('nl', ffnl2), ('ms', ffms), ('v2', vs2)])
     fb.label('ff_xd')
     if pinned:
         _emit_pinx(fb, b, cx, helpers, fac, be, ffv, ffpa, ffpk, ffpw, pxa, pxb)
+    fb.op('JFalse', cond=vsm, offset='fs_ready')
+    fb.op('JEq', a=ffv, b=be, offset='fs_ready')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.VS_JOIN[0]), fb.dyn(fac))
+    fb.label('fs_ready')
     fb.op('JNotNull', reg=ffv, offset='fs_go')
     vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, st=st, ld=ld, ph=ph, spo=spo, spq=spq, pm=pm, dd=dd, kkill=c.kkill, fsv=fsv, my=my, mlen=mlen, helpers=helpers, new_ids=c.new_ids, void=c.void)
     # a partner's siege to back (`fsv`, set only outside attrition or in a village strike) keeps the muster: the pick yielded to it (`footx` why 1)
@@ -923,7 +912,7 @@ def _emit_muster(c):
     # our capture as one pack (match 68: Fremen's armies reached Eyno one or two at a time, fought its militia and
     # vanilla's fight retreat sent them home at 1315 s): they gather at BC_FF_GATHER_D from the village on our
     # staging's side; the siege goes out once ours there and at the village (BC_AT_RING of either) hold ffneed, and
-    # stays out BC_FF_GO_T s (map `bcffgo` village -> launch time). Log `bcamp` act footgo (tgt, K)
+    # stays out BC_FF_GO_T s from our departure. Log `bcamp` act footgo (tgt, K)
     ffgo, vsw_sh = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=ffgo, value=True)
     fb.op('Bool', dst=vsw_sh, value=False)
@@ -934,10 +923,8 @@ def _emit_muster(c):
     ff_gather_point(fb, b, cx, fac, ffv, stg, BC_FF_GATHER_D, gpx, gpy, gpq, gpd, 'ffg_p', helpers=helpers, new_ids=c.new_ids)
     fb.label('ffg_p')
     siege_ours(fb, b, cx, fac, ffv, 'ffg_d')  # already besieging / occupying `ffv`: keep `ffgo` True so reinforcements walk in directly (111248 Arkanim)
-    ffgm = _global_map(fb, b, cx, bks.FOOT_GO)
-    _age(fb, b, cx, ffgm, ffv, t, 'ffg_k', dst=gpq)
-    vs_shift(fb, b, cx, fac, vsm, ffv, be, gpq, ffgo, 'ffg_d', held=vsw_sh)  # a village strike: bounded arrival-sync shift after coalition launch
-    fb.op('JSLte', a=gpq, b=b.const('f64', BC_FF_GO_T), offset='ffg_d')  # launched: stays out
+    age = bks.foot_go_age(fb, b, cx, fac, ffv, t, 'ffg_k')
+    fb.op('JSLte', a=age, b=b.const('f64', BC_FF_GO_T), offset='ffg_d')
     fb.label('ffg_k')
     fb.op('Bool', dst=ffgo, value=False)
     fb.op('Mov', dst=ffgk, src=zero)
@@ -946,13 +933,8 @@ def _emit_muster(c):
     fb.op('JNotNull', reg=b.field(ffga, 'harvestComponent'), offset='ffgl')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ffga), offset='ffgl')
     _skip_bk_excluded(c, ffga, 'ffgl')
-    # The pack may count only armies that its executor can actually send.
-    fb.op('Call2', dst=ok, fun=free, arg0=ffga, arg1=orders)
-    fb.op('JTrue', cond=ok, offset='ffgl_free')
-    _ours_claimed(ffga, 'ffgl_free', 'ffgl')
-    fb.label('ffgl_free')
+    _ff_available(ffga, ffv, 'ffgl_free', 'ffgl')
     skip_other_occhold(fb, b, cx, helpers, ffga, ffv, 'ffgl', new_ids=c.new_ids, tmp=ok)
-    skip_withdrawing(fb, b, cx, ffga, t, 'ffgl')
     footgo_sup_guard(fb, b, cx, fac, ffga, ffv, None, 'ffgl', helpers=helpers, new_ids=c.new_ids, tmp=ok)
     # ... and only one that can walk to the village with BC_VIL_ARR left (the claim loop's gate: an army it refuses never goes, so its power
     # must not open the launch; killplan 20261218-043714 `footgo` x3, no army walked)
@@ -968,18 +950,26 @@ def _emit_muster(c):
     _dist2(fb, b, ffga, gpx, gpy, gpq, gpd)
     fb.op('JSGt', a=gpq, b=b.const('f64', BC_AT_RING * BC_AT_RING), offset='ffgl')
     fb.label('ffgl_y')
-    vs_walk(fb, b, cx, fac, t, vsm, ffga, ffv, be)  # a village strike: the pack's longest walk (the arrival sync)
     fb.op('Call1', dst=gpq, fun=pw, arg0=ffga)
+    fb.op('JSLte', a=gpq, b=zero, offset='ffgl')
+    vs_walk(fb, b, cx, fac, t, vsm, ffga, ffv, be)
     fb.op('Add', dst=ffgk, a=ffgk, b=gpq)
     fb.op('JAlways', offset='ffgl')
     fb.label('ffgld')
+    # Check invitations before testing a new launch, then once more for the initiator's own delay.
+    b.loop_head('ffg_sync')
+    scheduled_departure(fb, b, cx, st, fac, ffv, t, vsm, be, ffgk, ffgo, vsw_sh, 'ffg_d', 'ffg_send', 'ffg_local', VS_FRESH)
+    fb.label('ffg_local')
+    fb.op('JTrue', cond=ffgo, offset='ffg_send')
     vs_launch(fb, b, cx, helpers, st, t, fac, vsm, ffv, be, ffgk, ffneed, ffgt)  # a village strike: the partners' gathered power counts, ours is posted
     fb.op('JSLt', a=ffgt, b=ffneed, offset='ffg_d')
     fb.op('JSLte', a=ffgk, b=zero, offset='ffg_d')
-    b.call('haxe.ds.ObjectMap.set', ffgm, fb.dyn(ffv), fb.dyn(t))
     fb.op('Bool', dst=ffgo, value=True)
+    fb.op('JAlways', offset='ffg_sync')
+    fb.label('ffg_send')
+    fb.op('Bool', dst=ffgo, value=True)
+    bks.foot_depart(fb, b, cx, fac, ffv, t)
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'footgo'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', ffv), ('K', ffgk)])
-    vs_shift(fb, b, cx, fac, vsm, ffv, be, gpq, ffgo, 'ffg_d', fresh=True, held=vsw_sh)  # ... also the launching member's own
     fb.label('ffg_d')
     vs_wait_check(fb, b, cx, helpers, st, t, fac, vsm, vs2, att, ffv, be, ffgo, vsw_sh, ffgk, ffgt, ffneed, my, mlen, bcmc, 'end')
     # Route to the gathering point's zone before launch, not into the village's zone.
