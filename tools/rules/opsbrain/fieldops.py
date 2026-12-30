@@ -19,6 +19,8 @@ Extracted from opsbrain/casting.py to keep casting.py well within the 1,300-line
   - `_field_foot_siege_ops`: border-siege / direct-commanded foothold (`FOOT_ANNEX`) and abundant-ops enemy-village
     `Annex`/`Liberate` siege triggers for MGearSabotage, MEMPBomb, MScavengerTeam, and Corrino MInterdictionZone
     outside a live Phase-2 base go (keeps MDefenseSabotage 100% locked to committed Main Base breaches).
+  - `_basedef_ops`: own-Main-Base siege defense (faction-neutral) casting held MGearSabotage / MEMPBomb onto an
+    under-siege owned Main Base's zone (`why='basedef'`).
 """
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
@@ -40,6 +42,10 @@ FIELD_ABUND_OPS = 3     # unused complete ops floor for abundant-ops major field
 FIELD_MAJOR_H = 100000.0  # visible enemy power H threshold for abundant-ops major field battle
 FIELD_ABUND_MIN_N = 2   # min own combat armies for abundant-ops major field battle / foothold siege
 OPS_DUR_F = 90         # s: operation duration (matches casting.OPS_DUR)
+BASEDEF_R = 110.0       # own-base siege defense scan radius around owned Main Base
+BASEDEF_HOST_MIN = 3    # unconditional own-base siege trigger: >= 3 hostile armies within BASEDEF_R
+BASEDEF_DMG_HOST_MIN = 2  # damaged own-base siege trigger: >= 2 hostile armies when lifeRatio < BASEDEF_DMG_LR
+BASEDEF_DMG_LR = 0.97   # lifeRatio threshold for damaged own-base siege trigger
 
 
 def _bk_live_go(fb, b, cx, kbe, t, ct, miss):
@@ -464,4 +470,80 @@ def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, cover, bk_l
     o_.cast('MInterdictionZone', fiz, fwhy, 'fs_step', struct=fiv, extra=[('n', fb.dyn(fn))])
     fb.op('Bool', dst=casted, value=True)
     fb.label('fs_end')
+    fb.end_try(g)
+
+
+def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
+    """Own-Main-Base siege defense (faction-neutral): when a living owned Main Base faces >= BASEDEF_HOST_MIN (3)
+    hostile faction armies within BASEDEF_R (110u), or lifeRatio < BASEDEF_DMG_LR (0.97) with >= BASEDEF_DMG_HOST_MIN
+    (2) hostile armies, cast held MGearSabotage or MEMPBomb onto the base's zone (`why='basedef'`)."""
+    g = fb.try_()
+    fb.op('JTrue', cond=casted, offset='bd_end')
+    mgs = fb.reg(cx.t('logic.faction.Mission'))
+    memp = fb.reg(cx.t('logic.faction.Mission'))
+    fb.op('Null', dst=mgs)
+    fb.op('Null', dst=memp)
+    gs0 = o_.held(lst, 'MGearSabotage', 'bd_chk_emp')
+    fb.op('Mov', dst=mgs, src=gs0)
+    fb.label('bd_chk_emp')
+    emp0 = o_.held(lst, 'MEMPBomb', 'bd_have')
+    fb.op('Mov', dst=memp, src=emp0)
+    fb.label('bd_have')
+    fb.op('JNotNull', reg=mgs, offset='bd_scan')
+    fb.op('JNull', reg=memp, offset='bd_end')
+    fb.label('bd_scan')
+    ours = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ours, offset='bd_end')
+    sarr = b.field(state, 'armies')
+    fb.op('JNull', reg=sarr, offset='bd_end')
+    si = fb.reg(cx.t('i32'))
+    aj = fb.reg(cx.t('i32'))
+    n_host = fb.reg(cx.t('i32'))
+    se = fb.reg(cx.t('ent.Entity'))
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=si, src=b.const('i32', 0))
+    b.loop_head('bd_s')
+    fb.op('JSGte', a=si, b=b.field(ours, 'length'), offset='bd_end')
+    s = b.cast(b.call('hl.types.ArrayObj.getDyn', ours, si), 'ent.Structure')
+    fb.op('Incr', dst=si)
+    fb.op('JNull', reg=s, offset='bd_s')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', s), offset='bd_s')
+    fb.op('Mov', dst=se, src=s)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset='bd_s')
+    bz = b.call('ent.Entity.get_zone', se)
+    fb.op('JNull', reg=bz, offset='bd_s')
+    o_.attr(bz, opblock, 'bd_s')
+    fb.op('Mov', dst=n_host, src=b.const('i32', 0))
+    a = _army_loop(fb, b, sarr, b.field(sarr, 'length'), aj, 'bd_a', 'bd_ad')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='bd_a')
+    ao = b.call('ent.Entity.get_owner', a)
+    fb.op('JNull', reg=ao, offset='bd_a')
+    fb.op('JEq', a=ao, b=fac, offset='bd_a')
+    fb.op('JTrue', cond=b.call('ent.Army.isAlly', a, se), offset='bd_a')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, ao), offset='bd_a')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', a, fac), offset='bd_a')
+    fb.op('Mov', dst=ae, src=a)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, se), b=b.const('f64', BASEDEF_R), offset='bd_a')
+    fb.op('Incr', dst=n_host)
+    fb.op('JAlways', offset='bd_a')
+    fb.label('bd_ad')
+    lr = b.call('ent.Entity.get_lifeRatio', se)
+    fb.op('JSGte', a=n_host, b=b.const('i32', BASEDEF_HOST_MIN), offset='bd_go')
+    fb.op('JSLt', a=n_host, b=b.const('i32', BASEDEF_DMG_HOST_MIN), offset='bd_s')
+    fb.op('JSGte', a=lr, b=b.const('f64', BASEDEF_DMG_LR), offset='bd_s')
+    fb.label('bd_go')
+    fb.op('JNull', reg=mgs, offset='bd_emp')
+    o_.ztrait(bz, 'TGearSabotage', 'bd_emp')
+    o_.cast('MGearSabotage', mgs, 'basedef', 'bd_emp', zone=bz,
+            extra=[('s', se), ('nh', fb.dyn(n_host)), ('lr', lr)])
+    fb.op('Bool', dst=casted, value=True)
+    fb.op('JAlways', offset='bd_end')
+    fb.label('bd_emp')
+    fb.op('JNull', reg=memp, offset='bd_s')
+    o_.ztrait(bz, 'TEMPBomb', 'bd_s')
+    o_.cast('MEMPBomb', memp, 'basedef', 'bd_s', zone=bz,
+            extra=[('s', se), ('nh', fb.dyn(n_host)), ('lr', lr)])
+    fb.op('Bool', dst=casted, value=True)
+    fb.op('JAlways', offset='bd_end')
+    fb.label('bd_end')
     fb.end_try(g)

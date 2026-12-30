@@ -20,7 +20,7 @@ from rules.factions.smugglers import operations as smugglers
 from rules.opsbrain.bkjam import _bk_cf_jam
 from rules.opsbrain.ceasefire import _ceasefire
 from rules.opsbrain.fieldops import (
-    BREACH_R, _bk_cd, _bk_corrino_ops, _bk_emp_op, _bk_live_go, _bk_wave_arrival,
+    BREACH_R, _basedef_ops, _bk_cd, _bk_corrino_ops, _bk_emp_op, _bk_live_go, _bk_wave_arrival,
     _field_fight_ops, _field_foot_siege_ops,
 )
 from rules.opsbrain.kinds import KNOWN_KINDS
@@ -474,6 +474,17 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
 
     _ceasefire(fb, b, cx, helpers, o_, lst, fac, state, threat, local, nul_arr, casted, is_kind, k, s, se, z, hpow,
                ATTR_NOFIGHT, ATTR_OPBLOCK, OPS_FC_T)
+    fb.op('JTrue', cond=casted, offset='end')
+
+    # ---- 2b own-base siege defense (all factions: MGearSabotage / MEMPBomb; Harkonnen: MCombatDrugs / MSleeperAgents)
+    _basedef_ops(fb, b, cx, o_, lst, fac, state, ATTR_OPBLOCK, casted)
+    fb.op('JTrue', cond=casted, offset='end')
+    g = fb.try_()
+    is_kind('Harkonnen', 'hbd_end')
+    harkonnen.base_defense(o_, lst, state, casted)
+    fb.label('hbd_end')
+    fb.end_try(g)
+    fb.op('JTrue', cond=casted, offset='end')
 
     # ---- 3 thumper: our army on sand targeted by a worm -> worm called next door
     g = fb.try_()
