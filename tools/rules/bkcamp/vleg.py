@@ -12,7 +12,7 @@ Separates short foothold village legs from long base-kill marches (`_arrive_gate
   `aimod_raidsup` while `sdrop.py` protects and casts that drop on `FOOT_ANNEX` if the fight runs low."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _patrol_to
+from rules.commands import _if_rejected, _patrol_to
 from rules.bkcamp.capkeep import nearest_nodrain_struct
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.travel import RLEN_HOPS
@@ -1019,36 +1019,24 @@ def footgo_sup_guard(fb, b, cx, fac, x, ffv, ffgo, skip, *, helpers=None, new_id
     fb.label(u + 'ok')
 
 
+FF_ADVANCE, FF_REGROUP, FF_FORCED = range(3)
+
+
 def _emit_ff_trickle_hold(cx, helpers):
-    """Standalone HL helper: `(fac, x, ffv, ffxd, gpx, gpy, mufly) -> bool`. True when `ffgo` should hold `x` at
-    `(gpx, gpy)` instead of trickling 1-by-1 into `ArmySiege` on contested enemy village `ffv` (`threat(fac, ffv, LOCAL) > 0`):
-    holds during an active forced retreat latch (`rlatch`) near `ffv`, during a recent vanilla retreat latch (`rvlatch`)
-    unless gathered + advancing + local friendly power >= `1.2 * threat`, or whenever local presence is outnumbered
-    (`pw_at < threat`) and combined gathered + advancing (`CAPTURE_TARGET == ffv` within `BC_DR_AT`) + local force is
-    still outnumbered (`pw_rdy < threat`). Never blocks flyers, neutral targets, uncontested captures, armies already
-    inside `FF_TRICKLE_IN` (60u) / occupying `ffv`, coherent/winning stacks, or off-land / `<= BC_DR_AT` advancing
-    armies when `(gpx, gpy)` fell back beyond `FF_TRICKLE_GP_MAX` (`BC_FF_GATHER_D + 60`) with no forced `rlatch`."""
-    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity'), cx.t('f64'), cx.t('f64'), cx.t('f64'),
-                 cx.t('bool')], cx.t('bool'))
+    """Assess one launched pack after claims. A forced retreat overrides even a distant gathering point."""
+    from rules.bkcamp.vstrike import vs_credit
+
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('f64'), cx.t('bool'),
+                 cx.t('hl.types.ArrayObj')], cx.t('i32'))
     b = B(fb)
-    fac, x, ffv, ffxd, gpx, gpy, mufly = range(7)
-    res = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=res, value=False)
+    fac, ffv, gpx, gpy, joint, held = range(6)
+    res = b.var_i32(FF_ADVANCE)
     guard = fb.try_()
     fb.op('JNull', reg=fac, offset='end')
-    fb.op('JNull', reg=x, offset='end')
     fb.op('JNull', reg=ffv, offset='end')
-    fb.op('JTrue', cond=mufly, offset='end')
     vo = b.call('ent.Entity.get_owner', ffv)
     fb.op('JNull', reg=vo, offset='end')
     fb.op('JEq', a=vo, b=fac, offset='end')
-    fb.op('JSLte', a=ffxd, b=b.const('f64', FF_TRICKLE_IN), offset='end')
-    ocs = b.field(x, 'occupiedStructure')
-    fb.op('JNull', reg=ocs, offset='th_noc')
-    oce = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=oce, src=ocs)
-    fb.op('JEq', a=oce, b=ffv, offset='end')
-    fb.label('th_noc')
     th = fb.reg(cx.t('f64'))
     fb.op('Call3', dst=th, fun=helpers['threat'], arg0=fac, arg1=ffv, arg2=b.const('f64', LOCAL))
     fb.op('JSLte', a=th, b=b.const('f64', 0), offset='end')
@@ -1059,14 +1047,34 @@ def _emit_ff_trickle_hold(cx, helpers):
     arm = b.field(st, 'armies')
     fb.op('JNull', reg=arm, offset='end')
     fled_m = _global_map(fb, b, cx, 'fled')
-    cap_m = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
-    ce = fb.reg(cx.t('ent.Entity'))
+    members = _global_map(fb, b, cx, bks.CLAIMED)
+    support = b.var_f64(0)
     pw_at, pw_rdy, ap, d2, dtmp = (fb.reg(cx.t('f64')) for _ in range(5))
     fb.op('Mov', dst=pw_at, src=b.const('f64', 0))
     fb.op('Mov', dst=pw_rdy, src=b.const('f64', 0))
     k = fb.reg(cx.t('i32'))
     a = _army_loop(fb, b, arm, b.field(arm, 'length'), k, 'th_al', 'th_ad')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='th_al')
+    ao = b.call('ent.Entity.get_owner', a)
+    fb.op('JNull', reg=ao, offset='th_al')
+    fb.op('JEq', a=ao, b=fac, offset='th_mine')
+    # A third party only helps if we see it fighting the village owner here.
+    fb.op('JEq', a=ao, b=vo, offset='th_al')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', a, fac), offset='th_al')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, ffv), b=b.const('f64', BC_AT_RING), offset='th_al')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ao), offset='th_al')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, ao, vo), offset='th_al')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset='th_al')
+    target = b.call('ent.Entity.getFightingTarget', a)
+    fb.op('JNull', reg=target, offset='th_al')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', target, fac), offset='th_al')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', target), b=vo, offset='th_al')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='th_al')
+    fb.op('Call1', dst=ap, fun=helpers['pw'], arg0=a)
+    fb.op('Add', dst=support, a=support, b=ap)
+    fb.op('JAlways', offset='th_al')
+    fb.label('th_mine')
+    require_capture_member(fb, b, cx, members, held, a, ffv, t, 'th_al')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, LIFE_CRIT), offset='th_al')
     fv = b.call('haxe.ds.ObjectMap.get', fled_m, fb.dyn(a))
     fb.op('JNull', reg=fv, offset='th_nf')
@@ -1074,18 +1082,6 @@ def _emit_ff_trickle_hold(cx, helpers):
     fb.op('Sub', dst=dtmp, a=t, b=dtmp)
     fb.op('JSLt', a=dtmp, b=b.const('f64', RLOCK_FLEE_T), offset='th_al')
     fb.label('th_nf')
-    ao = b.call('ent.Entity.get_owner', a)
-    fb.op('JNull', reg=ao, offset='th_al')
-    fb.op('JEq', a=ao, b=fac, offset='th_mine')
-    fb.op('JEq', a=ao, b=vo, offset='th_al')
-    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ao), offset='th_al')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, ao, vo), offset='th_al')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, ffv), b=b.const('f64', BC_AT_RING), offset='th_al')
-    fb.op('Call1', dst=ap, fun=helpers['pw'], arg0=a)
-    fb.op('Add', dst=pw_at, a=pw_at, b=ap)
-    fb.op('Add', dst=pw_rdy, a=pw_rdy, b=ap)
-    fb.op('JAlways', offset='th_al')
-    fb.label('th_mine')
     fb.op('Mov', dst=dtmp, src=b.call('ent.Entity.getDistTo', a, ffv))
     fb.op('JSGt', a=dtmp, b=b.const('f64', BC_AT_RING), offset='th_gp')
     fb.op('Call1', dst=ap, fun=helpers['pw'], arg0=a)
@@ -1094,12 +1090,8 @@ def _emit_ff_trickle_hold(cx, helpers):
     fb.op('JAlways', offset='th_al')
     fb.label('th_gp')
     # Active advancing capture member within BC_DR_AT of ffv counts in pw_rdy even when ff_gather_point fell back far.
-    fb.op('JSGt', a=dtmp, b=b.const('f64', BC_DR_AT), offset='th_gpd')
-    cv = b.call('haxe.ds.ObjectMap.get', cap_m, fb.dyn(a))
-    fb.op('JNull', reg=cv, offset='th_gpd')
-    fb.op('SafeCast', dst=ce, src=cv)
-    fb.op('JEq', a=ce, b=ffv, offset='th_add')
-    fb.label('th_gpd')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='th_al')
+    fb.op('JSLte', a=dtmp, b=b.const('f64', BC_DR_AT), offset='th_add')
     _dist2(fb, b, a, gpx, gpy, d2, dtmp)
     fb.op('JSGt', a=d2, b=b.const('f64', BC_AT_RING * BC_AT_RING), offset='th_al')
     fb.label('th_add')
@@ -1151,49 +1143,102 @@ def _emit_ff_trickle_hold(cx, helpers):
     fb.op('JAlways', offset='th_wl')
     fb.label('th_wd')
     fb.op('JFalse', cond=has_rl, offset='th_nrl')
-    fb.op('Bool', dst=res, value=True)
+    fb.op('Mov', dst=res, src=b.const('i32', FF_FORCED))
     fb.op('JAlways', offset='end')
     fb.label('th_nrl')
-    # Never yank an off-land advancing army (or one within BC_DR_AT of ffv) back to a distant fallback gather point
-    # (dist((gpx, gpy), ffv) > BC_FF_GATHER_D + 60 = 240u) unless an active forced rlatch is live at ffv (handled above).
-    _dist2(fb, b, ffv, gpx, gpy, d2, dtmp)
-    fb.op('JSLte', a=d2, b=b.const('f64', FF_TRICKLE_GP_MAX * FF_TRICKLE_GP_MAX), offset='th_gok')
-    fb.op('JSLte', a=ffxd, b=b.const('f64', BC_DR_AT), offset='end')
-    xz = b.call('ent.Entity.get_zone', x)
-    fb.op('JNull', reg=xz, offset='end')
-    _nodrain_zone(fb, b, cx, fac, xz, 'end')
-    fb.label('th_gok')
+    fb.op('Add', dst=pw_at, a=pw_at, b=support)
     fb.op('JSGte', a=pw_at, b=th, offset='end')
+    # Partners can be en route or waiting for their scheduled departure. Count their
+    # reports only for this joint attack and never add them on top of the same visible troops.
+    fb.op('JFalse', cond=joint, offset='th_support')
+    reported = fb.reg(cx.t('f64'))
+    vs_credit(fb, b, cx, st, t, fac, ffv, bks.VS_ARR, reported, late=(joint, bks.VS_ARR, bks.VS_SENT))
+    fb.op('JSLte', a=reported, b=support, offset='th_support')
+    fb.op('Mov', dst=support, src=reported)
+    fb.label('th_support')
+    fb.op('Add', dst=pw_rdy, a=pw_rdy, b=support)
     fb.op('JFalse', cond=has_rv, offset='th_nrv')
-    fb.op('Mul', dst=dtmp, a=th, b=_ratio(fb, b, FF_TRICKLE_RV_K))
-    fb.op('JSGte', a=pw_rdy, b=dtmp, offset='end')
-    fb.op('Bool', dst=res, value=True)
-    fb.op('JAlways', offset='end')
+    fb.op('Mul', dst=th, a=th, b=_ratio(fb, b, FF_TRICKLE_RV_K))
     fb.label('th_nrv')
     fb.op('JSGte', a=pw_rdy, b=th, offset='end')
-    fb.op('Bool', dst=res, value=True)
+    fb.op('Mov', dst=res, src=b.const('i32', FF_REGROUP))
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
     return fb.build()
 
 
-def ff_trickle_hold(fb, b, cx, helpers, fac, x, ffv, ffgo, ffxd, gpx, gpy, mufly, go_lbl, hold_lbl, *, new_ids=None, tmp=None):
-    """Jump to `go_lbl` when `ffgo` is True and `x` is not held by `_emit_ff_trickle_hold`, jump to `hold_lbl` to hold
-    `x` at `(gpx, gpy)` when held, or fall through when `ffgo` is False. Adds 0 registers in caller when `tmp` is passed."""
-    u = _uid('fth')
-    fb.op('JFalse', cond=ffgo, offset=u + 'nf')
-    if 'threat' not in helpers or 'pw' not in helpers:
-        fb.op('JAlways', offset=go_lbl)
-    else:
-        fid = helpers.get('_ff_trkl')
-        if fid is None:
-            fid = _emit_ff_trickle_hold(cx, helpers)
-            helpers['_ff_trkl'] = fid
-        if new_ids is not None:
-            new_ids.add(fid)
-        r = fb.reg(cx.t('bool')) if tmp is None else tmp
-        fb.op('CallN', dst=r, fun=fid, args=[fac, x, ffv, ffxd, gpx, gpy, mufly])
-        fb.op('JFalse', cond=r, offset=go_lbl)
-        fb.op('JAlways', offset=hold_lbl)
-    fb.label(u + 'nf')
+def dispatch_capture(c, pending, held, ffv, ffgo, gpx, gpy, fgz):
+    """Order the claimed walkers from one shared assessment. Record holds and rejected orders."""
+    fb, b, cx, fac, n = c.fb, c.b, c.cx, c.fac, c.n
+    fb.op('JNull', reg=pending, offset='pack_done')
+    fb.op('JSLte', a=b.field(pending, 'length'), b=b.const('i32', 0), offset='pack_done')
+    decision = b.var_i32(FF_ADVANCE)
+    gd2, d2, tmp = b.var_f64(0), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('JFalse', cond=ffgo, offset='pack_start')
+    fid = cx.emit_once('ff_trickle', lambda ctx: _emit_ff_trickle_hold(ctx, c.helpers))
+    joint = b.var_bool(False)
+    fb.op('JFalse', cond=c.vsm, offset='pack_judge')
+    fb.op('JNotEq', a=ffv, b=c.be, offset='pack_judge')
+    fb.op('Bool', dst=joint, value=True)
+    fb.label('pack_judge')
+    fb.op('CallN', dst=decision, fun=fid, args=[fac, ffv, gpx, gpy, joint, held])
+    fb.op('JEq', a=decision, b=b.const('i32', FF_ADVANCE), offset='pack_start')
+    _dist2(fb, b, ffv, gpx, gpy, gd2, tmp)
+    fb.label('pack_start')
+    x = _army_loop(fb, b, pending, b.field(pending, 'length'), fb.reg(cx.t('i32')), 'pack', 'pack_done')
+    dist = b.call('ent.Entity.getDistTo', x, ffv)
+    flying = b.call('ent.Unit.isFlying', x)
+    fb.op('JFalse', cond=ffgo, offset='pack_wait')
+    fb.op('JEq', a=decision, b=b.const('i32', FF_ADVANCE), offset='mu_ffl')
+    fb.op('JTrue', cond=flying, offset='mu_ffl')
+    fb.op('JSLte', a=dist, b=b.const('f64', FF_TRICKLE_IN), offset='mu_ffl')
+    fb.op('JEq', a=b.field(x, 'occupiedStructure'), b=ffv, offset='mu_ffl')
+    # Avoid pulling an advancing army back to a distant fallback unless a forced retreat is active.
+    fb.op('JEq', a=decision, b=b.const('i32', FF_FORCED), offset='pack_hold')
+    fb.op('JSLte', a=gd2, b=b.const('f64', FF_TRICKLE_GP_MAX ** 2), offset='pack_hold')
+    fb.op('JSLte', a=dist, b=b.const('f64', BC_DR_AT), offset='mu_ffl')
+    zone = b.call('ent.Entity.get_zone', x)
+    fb.op('JNull', reg=zone, offset='mu_ffl')
+    _nodrain_zone(fb, b, cx, fac, zone, 'mu_ffl')
+    fb.label('pack_hold')
+    b.call('hl.types.ArrayObj.push', held, fb.dyn(x))
+    fb.op('JAlways', offset='mu_ffp')
+    fb.label('pack_wait')
+    fb.op('JSLte', a=dist, b=b.const('f64', BC_AT_RING), offset='mu_ffh')
+    fb.label('mu_ffp')
+    _dist2(fb, b, x, gpx, gpy, d2, tmp)
+    fb.op('JSLte', a=d2, b=b.const('f64', BC_AT_RING ** 2), offset='mu_ffh')
+    _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu_ffh')
+    c._route_move(x, None, 'mu_ffgd', 'pack', tzone=fgz, tx=gpx, ty=gpy)
+    fb.label('mu_ffgd')
+    _march_move(c, x, gpx, gpy, 'pack')
+    fb.label('mu_ffh')
+    fb.op('Incr', dst=n)
+    fb.op('JAlways', offset='pack')
+    fb.label('mu_ffl')
+    # ArmySiege walks ground troops in. Flyers can only approach.
+    fb.op('JFalse', cond=flying, offset='mu_ffg')
+    fb.op('JSLte', a=dist, b=b.const('f64', BC_AT_RING), offset='pack')
+    fb.op('JAlways', offset='mu_ffw')
+    fb.label('mu_ffg')
+    fb.op('JSGt', a=dist, b=b.const('f64', BC_DR_AT), offset='mu_ffw')
+    fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', x), offset='mu_ffi')
+    _throttle(fb, b, cx, 'bcffb', x, BC_DR_BUSY_T, 'pack')
+    fb.label('mu_ffi')
+    _throttle(fb, b, cx, 'bcffs', x, BC_DR_T, 'pack')
+    siege = _do_on(fb, b, cx, x, 'ArmySiege', ffv, fac)
+    _if_rejected(fb, b, cx, siege, 'pack_rejected')
+    fb.op('Incr', dst=n)
+    fb.op('JAlways', offset='pack')
+    fb.label('mu_ffw')
+    _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'pack')
+    c._route_move(x, ffv, 'mu_ffd', 'pack', fail='pack_rejected')
+    fb.label('mu_ffd')
+    _march_move(c, x, b.field(ffv, 'posx'), b.field(ffv, 'posy'), 'pack_rejected')
+    fb.op('Incr', dst=n)
+    fb.op('JAlways', offset='pack')
+    fb.label('pack_rejected')
+    b.call('hl.types.ArrayObj.push', held, fb.dyn(x))
+    fb.op('JAlways', offset='pack')
+    fb.label('pack_done')

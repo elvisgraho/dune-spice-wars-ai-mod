@@ -3,8 +3,7 @@ capture as one pack, the staging walk)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_partner
 from rules import bkstate as bks
-from rules.commands import _do_on, _if_rejected, _patrol_to, _treason_target
-from rules.micro import skip_withdrawing
+from rules.commands import _patrol_to, _treason_target
 from rules.travel import require_walk_budget
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
@@ -20,7 +19,7 @@ from rules.bkcamp.gohelper import emit_pri_foot_guard
 from rules.focus import focus_assigned
 from rules.bkcamp.vleg import (BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, emit_chain_eta_guard,
                                emit_deny_eta_guard, emit_deny_fallback, emit_foot_idle_active, ff_bar_k,
-                               ff_trickle_hold, footgo_sup_guard, foothold_supply)
+                               dispatch_capture, footgo_sup_guard, foothold_supply)
 from rules.bkcamp.vsguard import scheduled_departure
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, VS_FRESH, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
                                     vs_open, vs_p0_yield, vs_power, vs_rank, vs_skip_check, vs_solo_bait_cand,
@@ -301,14 +300,15 @@ def _emit_muster(c):
     ffc = fb.reg(cx.t('ent.Entity'))
 
     def _ff_available(army, tgt, ready, busy):
-        # Match the order loop. An army in combat can only renew a local campaign claim.
+        # A fighter can renew its claim farther out, but only combat at this village helps the launch.
         walk = _uid('ffwalk')
         skip_withdrawing(fb, b, cx, army, t, busy)
         fb.op('JFalse', cond=b.call('ent.Entity.isFighting', army), offset=walk)
-        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', army, tgt), b=b.const('f64', BC_DR_AT), offset=busy)
+        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', army, tgt), b=b.const('f64', BC_AT_RING), offset=busy)
         owned_member(fb, b, cx, army, tgt, ready)
         fb.op('JAlways', offset=walk + 'claim')
         fb.label(walk)
+        _skip_striking(fb, b, cx, helpers, army, busy)
         fb.op('Call2', dst=ok, fun=free, arg0=army, arg1=orders)
         fb.op('JTrue', cond=ok, offset=ready)
         fb.label(walk + 'claim')
@@ -1011,6 +1011,14 @@ def _emit_muster(c):
     p0yld = fb.reg(cx.t('bool'))
     vs_p0_yield(fb, b, cx, fac, ld, ph, village, t, zero, ngm, p0yld, BC_URG_ETA, BC_SOLO_URG_ETA, BC_ANN_YIELD_S, BC_ANN_YIELD_AU)
     fb.op('Mov', dst=ngm, src=b.const('f64', 1 << 30))
+    # Finish assigning the pack before judging whether it can advance together.
+    pending = b.var_null('hl.types.ArrayObj')
+    held = b.var_null('hl.types.ArrayObj')
+    fb.op('JNull', reg=village, offset='mu_init')
+    fb.op('Mov', dst=held, src=_new_array(fb, b, cx))
+    fb.op('JNull', reg=ffv, offset='mu_init')
+    fb.op('Mov', dst=pending, src=_new_array(fb, b, cx))
+    fb.label('mu_init')
     x = _army_loop(fb, b, my, mlen, j, 'mu', 'mud')
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='mu')
     _skip_bk_excluded(c, x, 'mu')
@@ -1158,7 +1166,7 @@ def _emit_muster(c):
     fb.op('Add', dst=ffsp, a=ffsp, b=muap)
     fb.label('mu_owned')
     fb.op('JTrue', cond=fighting, offset='mu')
-    _skip_striking(fb, b, cx, helpers, x, 'mu')  # in an en-route strike (rules/strike.py) or waiting out a worm
+    _skip_striking(fb, b, cx, helpers, x, 'mu_unavailable')
     # A fighter closing on the group's defender has no fighting target yet. Keep its claim and approach.
     focus_assigned(fb, b, cx, fac, x, t, fb.reg(cx.t('ent.Entity')), 'mu_free')
     fb.op('JAlways', offset='mu')
@@ -1176,57 +1184,25 @@ def _emit_muster(c):
     # A new gather or shuttle decision must not undo an approach already accepted for this village.
     _keep_village_siege(fb, b, cx, fac, x, ffv, 'mu')
     _ff_shuttle_dispatch(fb, b, cx, helpers, fac, x, ffv, mufly, orders, ctrl, 'mu', new_ids=c.new_ids, tmp=ok)
-    ffxd = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=ffxd, src=b.call('ent.Entity.getDistTo', x, ffv))
-    ff_trickle_hold(fb, b, cx, helpers, fac, x, ffv, ffgo, ffxd, gpx, gpy, mufly, 'mu_ffl', 'mu_ffp', new_ids=c.new_ids, tmp=ok)
-    fb.op('JSLte', a=ffxd, b=b.const('f64', BC_AT_RING), offset='mu_ffh')
-    fb.label('mu_ffp')
-    _dist2(fb, b, x, gpx, gpy, gpq, gpd)
-    fb.op('JSLte', a=gpq, b=b.const('f64', BC_AT_RING * BC_AT_RING), offset='mu_ffh')
-    _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu_ffh')
-    _route_move(x, None, 'mu_ffgd', 'mu', tzone=fgz, tx=gpx, ty=gpy)
-    fb.label('mu_ffgd')
-    _march_move(c, x, gpx, gpy, 'mu')
-    fb.label('mu_ffh')
-    fb.op('Incr', dst=n)
-    fb.op('JAlways', offset='mu')
-    fb.label('mu_ffl')
-    # launched: siege it from BC_DR_AT (the action walks the army in), else walk there; flyers never ArmySiege
-    fb.op('JFalse', cond=mufly, offset='mu_ffg')
-    fb.op('JSLte', a=ffxd, b=b.const('f64', BC_AT_RING), offset='mu')
-    fb.op('JAlways', offset='mu_ffw')
-    fb.label('mu_ffg')
-    fb.op('JSGt', a=ffxd, b=b.const('f64', BC_DR_AT), offset='mu_ffw')
-    fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', x), offset='mu_ffi')  # idle: now; busy: every BC_DR_BUSY_T
-    _throttle(fb, b, cx, 'bcffb', x, BC_DR_BUSY_T, 'mu')
-    fb.label('mu_ffi')
-    _throttle(fb, b, cx, 'bcffs', x, BC_DR_T, 'mu')
-    ffxe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=ffxe, src=x)
-    siege = _do_on(fb, b, cx, ffxe, 'ArmySiege', ffv, fac)
-    _if_rejected(fb, b, cx, siege, 'mu')
-    fb.op('Incr', dst=n)
-    fb.op('JAlways', offset='mu')
-    fb.label('mu_ffw')
-    _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu')
-    _route_move(x, ffv, 'mu_ffd', 'mu')
-    fb.label('mu_ffd')
-    _march_move(c, x, b.field(ffv, 'posx'), b.field(ffv, 'posy'), 'mu')
-    fb.op('Incr', dst=n)
+    b.call('hl.types.ArrayObj.push', pending, fb.dyn(x))
     fb.op('JAlways', offset='mu')
     fb.label('mu_nff')
     fb.op('JNull', reg=fsv, offset='mu_st')
-    vs_back(fb, b, cx, fac, vsm, x, fsv, n, 'mu')  # a village strike: within BC_DR_AT of the partner's besieged village the army fights its defenders (vstrike.py)
+    vs_back(fb, b, cx, fac, vsm, x, fsv, n, 'mu', 'mu_unavailable')
     _ff_shuttle_dispatch(fb, b, cx, helpers, fac, x, fsv, mufly, orders, ctrl, 'mu', new_ids=c.new_ids, tmp=ok)
     # backing a partner's foothold siege: walk (around the deep desert) to it
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, fsv), b=b.const('f64', BC_AT_RING), offset='mu')
     _throttle(fb, b, cx, 'bcmv', x, BC_MOVE_T, 'mu')
-    _route_move(x, fsv, 'mu_fd', 'mu')
+    _route_move(x, fsv, 'mu_fd', 'mu', fail='mu_unavailable')
     fb.label('mu_fd')
-    _march_move(c, x, b.field(fsv, 'posx'), b.field(fsv, 'posy'), 'mu')
+    _march_move(c, x, b.field(fsv, 'posx'), b.field(fsv, 'posy'), 'mu_unavailable')
     fb.op('Incr', dst=n)
     _throttle(fb, b, cx, 'bcftl', fac, 30, 'mu')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'foot'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', fsv)])
+    fb.op('JAlways', offset='mu')
+    fb.label('mu_unavailable')
+    fb.op('JNull', reg=held, offset='mu')
+    b.call('hl.types.ArrayObj.push', held, fb.dyn(x))
     fb.op('JAlways', offset='mu')
     fb.label('mu_st')
     fb.op('JNull', reg=stg, offset='mu')
@@ -1258,13 +1234,17 @@ def _emit_muster(c):
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset='mu')
     fb.label('mud')
-    vs_held(fb, b, cx, fac, vsm, village, be, ffgo, t, my, mlen, pw, bcmc)
+    dispatch_capture(c, pending, held, ffv, ffgo, gpx, gpy, fgz)
+    vs_held(fb, b, cx, fac, vsm, village, be, ffgo, t, my, mlen, pw, bcmc, held)
     # `mskip`: the claim loop's village gate refused armies of a capture / foothold backing (`gl` on life, `gs` on the walk's supply, `n` sent
     # this pass), once per 30 s: a pack that formed (`footgo`) with no army walking names its gate here
     fb.op('JSGt', a=ngl, b=b.const('i32', 0), offset='mu_sk')
     fb.op('JSLte', a=ngs, b=b.const('i32', 0), offset='mu_nsk')
     fb.label('mu_sk')
     _throttle(fb, b, cx, 'bcmsk', fac, 30, 'mu_nsk')
+    fb.op('JSGt', a=ngs, b=b.const('i32', 0), offset='mu_supply')
+    fb.op('Mov', dst=ngm, src=b.const('f64', -1))
+    fb.label('mu_supply')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'mskip'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', mgt),
                                           ('gl', fb.dyn(ngl)), ('gs', fb.dyn(ngs)), ('sp', ngm), ('n', fb.dyn(n))])
     fb.label('mu_nsk')
@@ -1281,7 +1261,7 @@ def _emit_muster(c):
     fb.op('JSLte', a=n, b=b.const('i32', 0), offset='end')
     _throttle(fb, b, cx, 'bcmu', fac, 30, 'end')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'muster'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('s', stg),
-                                          ('n', fb.dyn(n)), ('ph', fb.dyn(ph))])
+                                          ('dest', mgt), ('n', fb.dyn(n)), ('ph', fb.dyn(ph))])
     fb.op('JAlways', offset='end')
     # go: once per go time, our armies near the base launch the assault together
     _give(c, gpq=gpq, gpx=gpx, gpy=gpy)

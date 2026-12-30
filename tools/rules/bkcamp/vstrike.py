@@ -677,7 +677,7 @@ def vs_rank(fb, b, cx, helpers, vsm, ffc, ffs, ld, be, ffdb, ffq, *, fac=None, n
     fb.label(skip)
 
 
-def vs_back(fb, b, cx, fac, vsm, x, fsv, n, nxt):
+def vs_back(fb, b, cx, fac, vsm, x, fsv, n, nxt, rejected):
     """Muster, backing a partner's siege of the leader's village `fsv` (the fs loop; the pick ended `footx` why 1), army `x`: in a village strike
     (`vsm`) an army within BC_DR_AT of it gets ArmySiege on it at the capture's cadence (idle: BC_DR_T, busy: BC_DR_BUSY_T) and the muster's
     loop goes on at `nxt`; `n` (i32 register) counts it as sent. Outside a strike, and farther out, nothing here: the walk to the ring follows."""
@@ -692,7 +692,7 @@ def vs_back(fb, b, cx, fac, vsm, x, fsv, n, nxt):
     _throttle(fb, b, cx, 'bcffs', x, BC_DR_T, nxt)
     e = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=e, src=x)
-    _if_rejected(fb, b, cx, _do_on(fb, b, cx, e, 'ArmySiege', fsv, fac), nxt)
+    _if_rejected(fb, b, cx, _do_on(fb, b, cx, e, 'ArmySiege', fsv, fac), rejected)
     fb.op('Incr', dst=n)
     fb.op('JAlways', offset=nxt)
     fb.label(skip)
@@ -743,7 +743,7 @@ def vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc, *, ld=Non
     fb.label(skip)
 
 
-def vs_held(fb, b, cx, fac, vsm, village, be, ffgo, t, my, mlen, pw, members):
+def vs_held(fb, b, cx, fac, vsm, village, be, ffgo, t, my, mlen, pw, members, held):
     """Post accepted members at V and on the way separately. Before launch only the ring counts.
     After launch or when backing a partner, count members within BC_DR_AT and reinforcements
     within VS_ARR_T seconds. Entry already invalidated the previous pass's totals."""
@@ -758,25 +758,17 @@ def vs_held(fb, b, cx, fac, vsm, village, be, ffgo, t, my, mlen, pw, members):
     fb.op('Mov', dst=ssnt, src=f0)
     sa = _army_loop(fb, b, my, mlen, sj, skip + 'l', skip + 'd')
     fb.op('JNotNull', reg=b.field(sa, 'harvestComponent'), offset=skip + 'l')
-    # _claim_member stamps both the assault pack and the partner's escort. A
-    # nearby patrol, retreat or refused claim contributes nothing on this pass.
-    _map_val(fb, b, cx, members, sa, skip + 'l', dst=sd)
-    fb.op('JNotEq', a=sd, b=t, offset=skip + 'l')
-    occupied = b.field(sa, 'occupiedStructure')
-    fb.op('JNull', reg=occupied, offset=skip + 'dist')
-    fb.op('JNotEq', a=occupied, b=be, offset=skip + 'l')
-    fb.label(skip + 'dist')
+    require_capture_member(fb, b, cx, members, held, sa, be, t, skip + 'l')
     fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', sa, be))
-    fb.op('JFalse', cond=ffgo, offset=skip + 'ng')  # backing an existing siege starts with ffgo true
-    fb.op('JSLte', a=sd, b=b.const('f64', BC_DR_AT), offset=skip + 'ar')
+    fb.op('JSLte', a=sd, b=b.const('f64', BC_AT_RING), offset=skip + 'ar')
+    fb.op('JFalse', cond=ffgo, offset=skip + 'l')  # backing an existing siege starts with ffgo true
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', sa), offset=skip + 'l')
+    fb.op('JSLte', a=sd, b=b.const('f64', BC_DR_AT), offset=skip + 'ar')
     _walk_s(fb, b, cx, sa, be, sw)
     fb.op('JSGt', a=sw, b=b.const('f64', VS_ARR_T), offset=skip + 'l')
     fb.op('Call1', dst=sw, fun=pw, arg0=sa)
     fb.op('Add', dst=ssnt, a=ssnt, b=sw)
     fb.op('JAlways', offset=skip + 'l')
-    fb.label(skip + 'ng')
-    fb.op('JSGt', a=sd, b=b.const('f64', BC_AT_RING), offset=skip + 'l')
     fb.label(skip + 'ar')
     fb.op('Call1', dst=sw, fun=pw, arg0=sa)
     fb.op('Add', dst=sarr, a=sarr, b=sw)

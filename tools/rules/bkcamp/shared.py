@@ -6,7 +6,7 @@ from rules.armyclaims import _claimed, _emerg_held
 from rules import bkstate as bks
 from rules.commands import _approaching_attack, _do_on, _move_to, _moving_to_point, _take_army  # noqa: F401  re-exported via star import (vstrike.py)
 from rules.tasks import _release_owner
-from rules.micro import STICK_MAX, STICK_R, _check_cached_target, flee_owned
+from rules.micro import STICK_MAX, STICK_R, _check_cached_target, flee_owned, skip_withdrawing
 from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN, SHUTTLE_SOLARI
 from rules.worm import _worm_cohort_rock, _worm_starving
 from rules.bkcamp.logcheck import emit_fh_log
@@ -51,6 +51,21 @@ def _keep_contact_approach(fb, b, cx, helpers, fac, army, dest, now, keep):
     fb.op('JSLt', a=verdict, b=b.const('i32', 0), offset=move)
     _approaching_attack(fb, b, cx, army, fb.string('ArmyFight'), target, keep)
     fb.label(move)
+
+
+def require_capture_member(fb, b, cx, members, held, army, village, now, skip):
+    """Only credit a claim accepted for this village on this pass. A guard may still owe another occupation."""
+    stamp = _map_val(fb, b, cx, members, army, skip)
+    fb.op('JNotEq', a=stamp, b=now, offset=skip)
+    fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', held, fb.dyn(army)), offset=skip)
+    target = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.CAPTURE_TARGET), army, skip, typ='ent.Entity')
+    fb.op('JNotEq', a=target, b=village, offset=skip)
+    free = _uid('uncaptured')
+    occupied = b.field(army, 'occupiedStructure')
+    fb.op('JNull', reg=occupied, offset=free)
+    fb.op('JNotEq', a=occupied, b=village, offset=skip)
+    fb.label(free)
+    skip_withdrawing(fb, b, cx, army, now, skip)
 
 
 def _keep_village_siege(fb, b, cx, fac, army, village, keep):

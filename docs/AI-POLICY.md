@@ -850,8 +850,16 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   and is unavailable for another launch. A change of owner or target invalidates the schedule.
   The shared agreement (`bcvsgo`) controls target rotation and raid holds. Each faction's
   `footgo` starts its own capture and retreat grace period for that village and owner.
-  Each pass invalidates prior strength reports. Only members claimed this pass count
-  toward arrived and approaching power. Escorts back the agreed village, keep their assignment
+  Each pass invalidates prior strength reports. Finish assigning troops before deciding
+  whether the group can advance. Count only troops claimed for this village on this pass.
+  Exclude units withdrawing, guarding another occupation or still fighting outside the
+  arrival ring. A visible third party fighting the village owner inside the ring contributes
+  local support. For a joint strike, use the larger of that support and the partners'
+  validated strength reports so the same troops cannot count twice. Units ordered to
+  regroup or refused an advance by the engine contribute no arrival credit.
+  The `muster` log distinguishes the campaign objective (`tgt`) from the current village
+  or base (`dest`). In `mskip`, `sp = -1` means no army failed the supply check.
+  Escorts back the agreed village, keep their assignment
   in combat and use the same village supply projection as the capture force. Ground units can
   assist via `ArmySiege`. The `foot` hold expires after `BC_FF_GO_T + walk` without launch.
   Members drop non-`V` leader presses unless own spare power alone wins (`sure`).
