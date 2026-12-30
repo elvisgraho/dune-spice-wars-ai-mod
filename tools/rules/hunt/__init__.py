@@ -220,7 +220,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
 
     def _fac_throttle(name, key, period, skip):
         """Per-faction throttle keyed by `(fac, key)` so two observers on the same contested village never suppress each other."""
-        mp = _fac_map(fb, b, cx, name, fac)
+        mp = _fac_map(fb, b, cx, _thr_key(name), fac)
         last = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(key))
         go = _uid('fthr')
         fb.op('JNull', reg=last, offset=go)

@@ -1174,7 +1174,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     _throttle(fb, b, cx, 'stratx', fac, STRAT_LOG, 'end')
     fb.op('JAlways', offset='emit')
     fb.label('changed')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'stratx'), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _throttle_map(fb, b, cx, 'stratx'), fb.dyn(fac), fb.dyn(t))
     fb.label('emit')
     b.call('haxe.ds.ObjectMap.set', spost, fb.dyn(fac), fb.dyn(post))
     b.call('haxe.ds.ObjectMap.set', stgt, fb.dyn(fac), fb.dyn(tgt))

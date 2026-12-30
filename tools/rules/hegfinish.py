@@ -422,7 +422,7 @@ def _drop_landed(fb, b, cx, x):
             # rescan in this very pass: a cleared slot left the finish with one capture fewer until the next scan (up to VH_T s), and
             # a forecast that lost a slot read 53 days for one pass between 5 and 6 (killplan 20261218-071904, Atreides g2160: elr 54
             # then 6, the plan went intervene -> disrupt in 10 g)
-            b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'vhscan'), fb.dyn(x))
+            b.call('haxe.ds.ObjectMap.remove', _throttle_map(fb, b, cx, 'vhscan'), fb.dyn(x))
             fb.label(nxt)
 
 

@@ -912,7 +912,7 @@ def build_ride_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.remove', wfree, fb.dyn(fac))
     fb.label('log')
     _engage_walk(fb, b, cx, helpers, fac)
-    _throttle(fb, b, cx, 'tstk', fac, RIDE_LOG_T, 'end')
+    _throttle(fb, b, cx, 'tstk_log', fac, RIDE_LOG_T, 'end')
     _log_ev(fb, b, cx, helpers, 'tstk', [('f', fb.get(fac, 'kind')), ('n', stk), ('cl', cl)])
     fb.label('end')
     fb.end_try(guard)

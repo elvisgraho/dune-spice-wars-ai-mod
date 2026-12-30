@@ -875,7 +875,7 @@ def _march_slot(fb, b, cx, name, z, skip):
     _throttle(fb, b, cx, name, z, BC_MOVE_T, skip)
     fb.op('JAlways', offset=u + 'd')
     fb.label(u + 'i')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fb.dyn(z), fb.dyn(b.field(_state(fb, b, cx), 'time')))
+    b.call('haxe.ds.ObjectMap.set', _throttle_map(fb, b, cx, name), fb.dyn(z), fb.dyn(b.field(_state(fb, b, cx), 'time')))
     fb.label(u + 'd')
 
 

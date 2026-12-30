@@ -1178,7 +1178,7 @@ def _emit_go(c):
     # Landsraad SpacingGuildRessources regen window: defer strike while active (`kwindow`)
     kwr = _base_atb(fb, b, cx, be, BC_ATB_REGEN)
     fb.op('JSLte', a=kwr, b=zero, offset='ks_nw')
-    _throttle(fb, b, cx, 'bckwn', fac, 30, 'gap')
+    _throttle(fb, b, cx, 'bckwn_log', fac, 30, 'gap')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kwindow'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('s', q),
                                           ('resregen', kwr), ('ring', ksring)])
     fb.op('JAlways', offset='gap')

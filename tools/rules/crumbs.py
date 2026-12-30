@@ -122,6 +122,6 @@ def make_trap_hook(traplog):
             regs = fb._traplog_regs = (fb.reg(cx.t('bytes')), fb.reg(cx.t('i32')), fb.reg(cx.t('void')))
         sb, sn, v = regs
         fb.op('String', dst=sb, ptr=cx.s(src))
-        fb.op('Int', dst=sn, ptr=fb.code.add_i32(len(src.encode('utf-16-le')) // 2).value)
+        fb.op('Int', dst=sn, ptr=cx.i32(len(src.encode('utf-16-le')) // 2))
         fb.op('Call3', dst=v, fun=traplog, arg0=sb, arg1=sn, arg2=exc)
     return hook

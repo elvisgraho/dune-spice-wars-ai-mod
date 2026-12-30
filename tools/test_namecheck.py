@@ -123,6 +123,30 @@ class NameCheck(unittest.TestCase):
                "    use(r)\n    r = b.call('c')\n    use(r)\n")
         self.assertEqual(self._rebound(src), [(7, 2, 'r')])
 
+    def test_map_issues_catches_throttle_collision_reserved_prefix_and_mixed_flat_nested(self):
+        with tempfile.TemporaryDirectory() as d:
+            p1 = Path(d) / 'a.py'
+            p2 = Path(d) / 'b.py'
+            p1.write_text(
+                "def f(fb, b, cx, fac, x):\n"
+                "    _global_map(fb, b, cx, 'bcgo')\n"
+                "    _global_map(fb, b, cx, 'thr:bad')\n"
+                "    _fac_map(fb, b, cx, 'nested', fac)\n",
+                encoding='utf-8',
+            )
+            p2.write_text(
+                "def g(fb, b, cx, fac, x):\n"
+                "    _throttle(fb, b, cx, 'bcgo', x, 30, 'end')\n"
+                "    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'nested'), fb.dyn(fac), fb.dyn(x))\n",
+                encoding='utf-8',
+            )
+            issues = namecheck.map_issues([p1, p2])
+            msgs = [m for _, _, m in issues]
+            self.assertEqual(len(msgs), 3, msgs)
+            self.assertTrue(any("reserved 'thr:'" in m for m in msgs), msgs)
+            self.assertTrue(any("throttle key 'bcgo' collides" in m for m in msgs), msgs)
+            self.assertTrue(any("mixed flat/nested" in m for m in msgs), msgs)
+
     def test_tree_is_clean(self):
         self.assertEqual(subprocess.run([sys.executable, str(TOOLS / 'namecheck.py')], capture_output=True).returncode, 0)
 

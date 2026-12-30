@@ -102,6 +102,21 @@ class BcheckTests(unittest.TestCase):
         code.functions[0] = fn(1, big)                    # the same two frames with no call between them: fits
         self.assertEqual(bcheck.chain_issues(code, 0, 4, {}), [])
 
+    def test_budget_warnings_fire_above_warn_threshold_without_failing(self):
+        def fn(i, regs, *calls):
+            fb = self._fb()
+            for t in calls:
+                fb.op('Call1', dst=0, fun=t, arg0=0)
+            return SimpleNamespace(findex=SimpleNamespace(value=i), regs=[0] * regs, ops=fb.ops)
+        warn_frame = bcheck.FRAME_WARN // 8 + 1           # > 112 KB, <= 128 KB
+        half_chain = bcheck.CHAIN_WARN // 8 // 2 + 1      # 2x > 140 KB, <= 160 KB
+        code = SimpleNamespace(functions=[fn(1, warn_frame), fn(2, half_chain, 3), fn(3, half_chain)])
+        self.assertEqual(bcheck.chain_issues(code, 0, 3, {}), [])
+        warns = bcheck.budget_warnings(code, 0, 3, {})
+        self.assertEqual(len(warns), 2, warns)
+        self.assertTrue(any('FRAME_WARN' in w and 'f@1' in w for w in warns), warns)
+        self.assertTrue(any('CHAIN_WARN' in w and 'f@2' in w for w in warns), warns)
+
     def test_guarded_covers_the_try_body_but_not_the_ops_after_it(self):
         fb = self._trapfb(lambda f: f.op('Call1', dst=1, fun=3, arg0=0))
         f = self._resolve(fb)

@@ -14,11 +14,13 @@ within RANGE of one of f's armies OR visible to f anywhere, e.g. spotted by an o
 null, Army.raid) only within RANGE, with rk raid kind and rt = their raid targets f (only those count in en).
 Hooked by redirecting AIMilitary.regularUpdate's direct call to updateBlockers(dt) (runs only for live AI).
 """
+import contextlib
+
 from inject import FB
-from crashlink.core import SerialisableF64, floatRef
 
 PERIOD = 10   # game seconds between scans (per AI faction)
 RANGE = 600   # list hostile armies within this distance of one of our structures (world units; Halha-Tabr ~180)
+_B_UID = [0]
 
 
 class B:
@@ -26,39 +28,92 @@ class B:
 
     def __init__(self, fb):
         self.fb, self.cx, self.code = fb, fb.cx, fb.code
+        self._loops = []
+
+    def _uid(self, prefix):
+        _B_UID[0] += 1
+        return f'_{prefix}{_B_UID[0]}'
 
     def const(self, t, v):
-        if t == 'f64' and isinstance(v, float) and v != int(v):  # a fraction: the f64 constant pool + Float op (an integral value keeps the Int + ToSFloat ops, so hashes stay equal)
-            fl = self.code.floats
-            fcache = self.cx._floats
-            n = len(fl)
-            if fcache is None or n < self.cx._floats_len:
-                fcache = self.cx._floats = {}
-                self.cx._floats_len = 0
-            if n > self.cx._floats_len:
-                sd = fcache.setdefault
-                for k in range(self.cx._floats_len, n):
-                    sd(fl[k].value, k)
-                self.cx._floats_len = n
-            i = fcache.get(v)
-            if i is None:
-                s = SerialisableF64()
-                s.value = v
-                fl.append(s)
-                i = len(fl) - 1
-                fcache[v] = i
-                self.cx._floats_len = len(fl)
+        if t == 'f64':
             f = self.fb.reg(self.cx.t('f64'))
-            self.fb.op('Float', dst=f, ptr=floatRef(i).value)
+            self.fb.op('Float', dst=f, ptr=self.cx.f64(float(v)))
             return f
         v = int(v) if isinstance(v, float) else v
         r = self.fb.reg(self.cx.t('i32'))
-        self.fb.op('Int', dst=r, ptr=self.code.add_i32(v).value)
-        if t == 'i32':
-            return r
-        f = self.fb.reg(self.cx.t('f64'))
-        self.fb.op('ToSFloat', dst=f, src=r)
-        return f
+        self.fb.op('Int', dst=r, ptr=self.cx.i32(v))
+        return r
+
+    def var_f64(self, val=0.0):
+        """Fresh mutable f64 register initialized to `val`."""
+        r = self.fb.reg(self.cx.t('f64'))
+        self.fb.op('Float', dst=r, ptr=self.cx.f64(float(val)))
+        return r
+
+    def var_i32(self, val=0):
+        """Fresh mutable i32 register initialized to `val`."""
+        r = self.fb.reg(self.cx.t('i32'))
+        self.fb.op('Int', dst=r, ptr=self.cx.i32(int(val)))
+        return r
+
+    def var_bool(self, val=False):
+        """Fresh mutable bool register initialized to `val`."""
+        r = self.fb.reg(self.cx.t('bool'))
+        self.fb.op('Bool', dst=r, value=bool(val))
+        return r
+
+    def var_null(self, tname):
+        """Fresh mutable register of HL type `tname` initialized to null."""
+        r = self.fb.reg(self.cx.t(tname))
+        self.fb.op('Null', dst=r)
+        return r
+
+    @contextlib.contextmanager
+    def try_block(self):
+        """Context manager for a balanced `try_()` / `end_try()` trap block."""
+        tok = self.fb.try_()
+        yield tok
+        self.fb.end_try(tok)
+
+    def continue_loop(self):
+        """Jump to the head of the innermost `for_array` loop."""
+        if not self._loops:
+            raise RuntimeError('continue_loop() called outside for_array()')
+        self.fb.op('JAlways', offset=self._loops[-1][0])
+
+    def break_loop(self):
+        """Jump to the exit of the innermost `for_array` loop."""
+        if not self._loops:
+            raise RuntimeError('break_loop() called outside for_array()')
+        self.fb.op('JAlways', offset=self._loops[-1][1])
+
+    @contextlib.contextmanager
+    def for_array(self, arr, elem_type='dyn', skip_null=True):
+        """Loop over elements of an `hl.types.ArrayObj` register `arr`, yielding `elem` of `elem_type`.
+        Uses scoped unique labels and `as_a` (safe class test) when `elem_type != 'dyn'`."""
+        u = self._uid('fa')
+        head, done = u + 'h', u + 'd'
+        i = self.var_i32(0)
+        n = self.var_i32(0)
+        self.fb.op('JNull', reg=arr, offset=done)
+        self.fb.op('Mov', dst=n, src=self.field(arr, 'length'))
+        self.loop_head(head)
+        self.fb.op('JSGte', a=i, b=n, offset=done)
+        raw = self.call('hl.types.ArrayObj.getDyn', arr, i)
+        self.fb.op('Incr', dst=i)
+        if skip_null:
+            self.fb.op('JNull', reg=raw, offset=head)
+        if elem_type in (None, 'dyn'):
+            elem = raw
+        else:
+            elem = self.as_a(raw, elem_type, head) if skip_null else self.cast(raw, elem_type)
+        self._loops.append((head, done))
+        try:
+            yield elem
+        finally:
+            self._loops.pop()
+        self.fb.op('JAlways', offset=head)
+        self.fb.label(done)
 
     def call(self, name, *args):
         f = self.cx.fn(name)
@@ -209,7 +264,7 @@ def build_aware(cx, helpers):
     # nearest own structure
     fb.op('Mov', dst=best, src=big)
     fb.op('Null', dst=near)
-    fb.op('Int', dst=j, ptr=cx.code.add_i32(0).value)
+    fb.op('Int', dst=j, ptr=cx.i32(0))
     b.loop_head('structs')
     fb.op('JSGte', a=j, b=slen, offset='sdone')
     s = b.cast(b.call('hl.types.ArrayObj.getDyn', structs, j), 'ent.Entity')
@@ -225,7 +280,7 @@ def build_aware(cx, helpers):
     # nearest own army (non-militia, not transported)
     fb.op('Mov', dst=best_a, src=big)
     fb.op('Null', dst=near_a)
-    fb.op('Int', dst=j, ptr=cx.code.add_i32(0).value)
+    fb.op('Int', dst=j, ptr=cx.i32(0))
     b.loop_head('mine')
     fb.op('JSGte', a=j, b=mlen, offset='mdone')
     m = b.cast(b.call('hl.types.ArrayObj.getDyn', my_armies, j), 'ent.Army')

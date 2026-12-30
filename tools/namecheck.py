@@ -317,7 +317,8 @@ def check(files):
     return sorted(bad)
 
 
-REG_CALLS = {'reg', 'call', 'cast', 'field', 'const', 'as_a', 'new', 'getdyn', 'dyn', 'tmp'}
+REG_CALLS = {'reg', 'call', 'cast', 'field', 'const', 'as_a', 'new', 'getdyn', 'dyn', 'tmp',
+             'var_f64', 'var_i32', 'var_bool', 'var_null', 'const_i32', 'const_f64', 'string_const'}
 REG_BUILDERS = {'fb', 'b', 'B'}
 NOT_REG_CALLS = {'range', 'len', 'int', 'float', 'str', 'list', 'dict', 'set', 'tuple', 'sum', 'min', 'max', 'abs',
                  'enumerate', 'zip', 'sorted', 'reversed', 'round', 'bool', 'open'}
@@ -454,21 +455,161 @@ def reg_rebinds(files):
     return sorted(set(bad))
 
 
+_THR_FUNCS = frozenset(('_throttle', '_throttle_map', '_fac_throttle'))
+_STATE_GMAP_FUNCS = frozenset(('_global_map', '_gmap_id'))
+
+
+def _str_consts(files):
+    """Collect module-level `NAME = 'str'` constants across `files` -> `({(stem, name): val}, {name: val})`."""
+    by_mod, by_name = {}, {}
+    ambiguous = set()
+    for f in files:
+        path = Path(f).resolve()
+        tree = _parse(path)
+        stem = path.parent.name if path.stem == '__init__' else path.stem
+        for st in tree.body:
+            if isinstance(st, ast.Assign) and isinstance(st.value, ast.Constant) and isinstance(st.value.value, str):
+                val = st.value.value
+                for t in st.targets:
+                    if isinstance(t, ast.Name):
+                        by_mod[(stem, t.id)] = val
+                        if t.id in by_name and by_name[t.id] != val:
+                            ambiguous.add(t.id)
+                        else:
+                            by_name[t.id] = val
+    for k in ambiguous:
+        by_name.pop(k, None)
+    return by_mod, by_name
+
+
+def _resolve_map_name(node, stem, by_mod, by_name):
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Name):
+        return by_mod.get((stem, node.id), by_name.get(node.id))
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
+        return by_name.get(node.attr)
+    return None
+
+
+def _call_id(node):
+    if isinstance(node.func, ast.Name):
+        return node.func.id
+    if isinstance(node.func, ast.Attribute):
+        return node.func.attr
+    return None
+
+
+def _is_flat_gmap_set(call_node):
+    """True when `call_node` is `b.call('haxe.ds.ObjectMap.set', _global_map(...), ...)` writing a flat value
+    directly into the outer map (as opposed to outer-map `get`/`remove` of a per-faction inner map)."""
+    if _call_id(call_node) != 'call' or len(call_node.args) < 3:
+        return None
+    if not (isinstance(call_node.args[0], ast.Constant) and call_node.args[0].value == 'haxe.ds.ObjectMap.set'):
+        return None
+    m = call_node.args[1]
+    if isinstance(m, ast.Call) and _call_id(m) == '_global_map' and len(m.args) >= 4:
+        return m
+    return None
+
+
+def map_issues(files):
+    """Static map-namespace & schema check across `files`. Returns `[(file, line, message)]` for:
+    1. Reserved `'thr:'` prefix passed directly to `_global_map`, `_fac_map`, `_gmap_id`, or `MapSlot`.
+    2. Raw map-name collision between a throttle helper (`_throttle`, `_throttle_map`, `_fac_throttle`) and a
+       non-throttle state map (`_global_map`, `_fac_map`, `_gmap_id`, `MapSlot`).
+    3. Mixed flat/nested misuse: a map used with `_fac_map` / `MapSlot(per_faction=True)` also written flat via
+       `ObjectMap.set(_global_map(...), ...)` or declared as a flat `MapSlot(per_faction=False)`."""
+    files = list(files)
+    by_mod, by_name = _str_consts(files)
+    thr_uses = {}      # name -> [(file, line)]
+    state_uses = {}    # name -> [(file, line)]
+    fac_uses = {}      # name -> [(file, line)]
+    flat_writes = {}   # name -> [(file, line)]
+    bad = []
+
+    for f in files:
+        path = Path(f).resolve()
+        stem = path.parent.name if path.stem == '__init__' else path.stem
+        tree = _parse(path)
+        for n in ast.walk(tree):
+            if not isinstance(n, ast.Call):
+                continue
+            fn = _call_id(n)
+            flat_m = _is_flat_gmap_set(n)
+            if flat_m is not None:
+                mn = _resolve_map_name(flat_m.args[3], stem, by_mod, by_name)
+                if mn is not None:
+                    flat_writes.setdefault(mn, []).append((str(path), flat_m.lineno))
+            if fn in _STATE_GMAP_FUNCS:
+                idx = 3 if fn == '_global_map' else 1
+                if len(n.args) > idx:
+                    mn = _resolve_map_name(n.args[idx], stem, by_mod, by_name)
+                    if mn is not None:
+                        if mn.startswith('thr:'):
+                            bad.append((str(path), n.lineno, f"map {mn!r} uses reserved 'thr:' prefix directly (use _throttle / _throttle_map)"))
+                        else:
+                            state_uses.setdefault(mn, []).append((str(path), n.lineno))
+            elif fn == '_fac_map' and len(n.args) >= 4:
+                mn = _resolve_map_name(n.args[3], stem, by_mod, by_name)
+                if mn is not None:
+                    if mn.startswith('thr:'):
+                        bad.append((str(path), n.lineno, f"per-faction map {mn!r} uses reserved 'thr:' prefix directly (use _fac_throttle)"))
+                    else:
+                        state_uses.setdefault(mn, []).append((str(path), n.lineno))
+                        fac_uses.setdefault(mn, []).append((str(path), n.lineno))
+            elif fn in _THR_FUNCS:
+                arg = n.args[3] if len(n.args) >= 4 else (n.args[0] if n.args else None)
+                if arg is not None:
+                    mn = _resolve_map_name(arg, stem, by_mod, by_name)
+                    if mn is not None:
+                        raw = mn[4:] if mn.startswith('thr:') else mn
+                        thr_uses.setdefault(raw, []).append((str(path), n.lineno))
+            elif fn == 'MapSlot' and n.args:
+                mn = _resolve_map_name(n.args[0], stem, by_mod, by_name)
+                if mn is not None:
+                    if mn.startswith('thr:'):
+                        bad.append((str(path), n.lineno, f"MapSlot {mn!r} uses reserved 'thr:' prefix"))
+                    else:
+                        per_fac = any(kw.arg == 'per_faction' and isinstance(kw.value, ast.Constant) and kw.value.value is True
+                                      for kw in n.keywords) or (len(n.args) >= 3 and isinstance(n.args[2], ast.Constant) and n.args[2].value is True)
+                        state_uses.setdefault(mn, []).append((str(path), n.lineno))
+                        if per_fac:
+                            fac_uses.setdefault(mn, []).append((str(path), n.lineno))
+                        else:
+                            flat_writes.setdefault(mn, []).append((str(path), n.lineno))
+
+    for mn in sorted(set(thr_uses) & set(state_uses)):
+        tf, tl = thr_uses[mn][0]
+        sf, sl = state_uses[mn][0]
+        bad.append((tf, tl, f"throttle key {mn!r} collides with state map {mn!r} (first state use at {sf}:{sl}); "
+                            f"use _throttle_map if intentionally reading the throttle, or rename the throttle"))
+    for mn in sorted(set(fac_uses) & set(flat_writes)):
+        ff, fl = flat_writes[mn][0]
+        nf, nl = fac_uses[mn][0]
+        bad.append((ff, fl, f"map {mn!r} is mixed flat/nested: written flat here but used as per-faction _fac_map at {nf}:{nl}"))
+    return sorted(set(bad))
+
+
 def main(argv):
     args = [Path(a) for a in argv] or [TOOLS / 'rules']
     bad = check(args)
     for f, row, name in bad:
         print(f'{f}:{row}: undefined name {name}')
-    shadow = shadowed(_py_files(args))
+    files = list(_py_files(args))
+    shadow = shadowed(files)
     for f, eline, sline, name in shadow:
         print(f'{f}:{eline}: {name} bound here is replaced by a star import at line {sline} (different object) and read after it')
-    rebound = reg_rebinds(_py_files(args))
+    rebound = reg_rebinds(files)
     for f, line, rline, name, how in rebound:
         print(f'{f}:{line}: register {name} (bound at line {rline}) is rebound here as {how} and read after it: it is now a Python '
               f'value, so those reads emit the wrong register (rename it)')
+    maps = map_issues(files)
+    for f, line, msg in maps:
+        print(f'{f}:{line}: {msg}')
     print(f'namecheck: {len(bad)} unresolved name(s), {len(shadow)} shadowed by star import, '
-          f'{len(rebound)} register(s) rebound')
-    return 1 if bad or shadow or rebound else 0
+          f'{len(rebound)} register(s) rebound, {len(maps)} map-schema issue(s)')
+    return 1 if bad or shadow or rebound or maps else 0
 
 
 if __name__ == '__main__':

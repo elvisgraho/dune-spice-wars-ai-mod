@@ -1074,7 +1074,7 @@ def build_worm_release(cx, helpers):
     return fb.build()
 
 
-def worm_free_log(fb, b, cx, helpers, a, src='micro', thr='wfree'):
+def worm_free_log(fb, b, cx, helpers, a, src='micro', thr='wfree_log'):
     """`wfree` (f, a, q s since the flee, nz no-worm zone, wd nearest worm or -1, wn worms): army a (an ent.Entity
     register) that worm-flee moved less than WORM_HOLD s ago was let through by aimod_wormonly; says which of its tests
     failed. One row per army per WFREE_T s. src: which writer let it through (micro: unitMicroManagement's command;

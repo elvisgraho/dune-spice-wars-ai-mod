@@ -456,7 +456,7 @@ def build_spice_first(cx, helpers, new_ids):
     fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, refinery, dref] + cnul)
     ri = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri, value=rr)
-    _write_names(rnames)
+    _write_names(rnames, cx)
     rc = fb.reg(cx.t('i32'))
     # Success / MissingResources / TRANSIENT (IsInCombat, IsOccupied, StabilityTooLow): checkBuildings creates a
     # pending addBuildRequest on TRANSIENT (REVERSING.md), so hold the Refinery boost and mask competing pairs on
@@ -464,12 +464,12 @@ def build_spice_first(cx, helpers, new_ids):
     # Long sieges cannot deadlock other villages: masking is per-village, reserve does not lock resources on TRANSIENT,
     # and econ `bres` stall-bans (Adwaz, Refinery) after BSTALL_T.
     for nm in ('Success', 'MissingResources') + TRANSIENT:
-        fb.op('Int', dst=rc, ptr=cx.code.add_i32(rnames.index(nm)).value)
+        fb.op('Int', dst=rc, ptr=cx.i32(rnames.index(nm)))
         fb.op('JEq', a=ri, b=rc, offset='can')
     # busy (a building or upgrade already going up): checkBuildings does nothing on them (no build request), so do
     # not boost Refinery here (would waste the faction's pick while busy) and do not log `rnot`.
     for nm in ('ConstructionInProgress', 'UpgradeInProgress'):
-        fb.op('Int', dst=rc, ptr=cx.code.add_i32(rnames.index(nm)).value)
+        fb.op('Int', dst=rc, ptr=cx.i32(rnames.index(nm)))
         fb.op('JEq', a=ri, b=rc, offset='end')
     # a FULL spice village (it filled up while the Refinery was still locked, or came full of an earlier owner's
     # buildings): vanilla picks the Refinery, finds no slot and demolishes nothing (checkBuildings' replace path only
@@ -477,7 +477,7 @@ def build_spice_first(cx, helpers, new_ids):
     # the village stays without a harvester for the rest of the match (logs: Walgah 2753-5300 g, Tuo-Al'mah 866-5472 g).
     # Same remedy as turret-steer: when the Refinery is affordable now, demolish the first of TURRET_DEMOLISH present
     # (log `sdem`), and for TRES_T s every other pair there is dropped so vanilla can't refill the slot.
-    fb.op('Int', dst=rc, ptr=cx.code.add_i32(rnames.index('VillageUpgradesLimitReached')).value)
+    fb.op('Int', dst=rc, ptr=cx.i32(rnames.index('VillageUpgradesLimitReached')))
     fb.op('JNotEq', a=ri, b=rc, offset='rnl')
     kf = fb.get(0, 'k')
     fb.op('JNull', reg=kf, offset='end')
@@ -1158,9 +1158,11 @@ def build_airfield(cx, helpers, threat, new_ids):
     return w
 
 
-def _write_names(names):
-    """work/eresult.json: checkAddUpgrade result index -> name, for mod log. Both boot files build it in parallel
-    processes (same content): private temp file, then swapped in; a swap blocked by the other writer is fine."""
+def _write_names(names, cx=None):
+    """work/eresult.json: checkAddUpgrade result index -> name, for mod log. Only written during real boot builds
+    (`boot.apply` sets `_aimod_write_artifacts`), keeping read-only `bcheck.build()` and test builds side-effect-free."""
+    if cx is None or not getattr(cx.code, '_aimod_write_artifacts', False):
+        return
     import json
     import os
     from pathlib import Path as _P

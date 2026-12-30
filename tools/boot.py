@@ -224,6 +224,7 @@ def apply(raw_path, patch_ids, wormtest=None, campaign_target=None, optest=None,
             and 'ai-log' not in patch_ids:
         raise ValueError('wormTest, campaignTarget, opTest and roleplay need the ai-log patch')
     code = load(raw_path)
+    code._aimod_write_artifacts = True
     n_funcs = len(code.functions)
     report = {}
     for pid in patch_ids:

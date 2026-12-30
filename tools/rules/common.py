@@ -3,7 +3,7 @@ Tuning values live in thresholds.py; CastleDB reads and their cache live in game
 Rules import this shared interface; `__all__` exports the underscore helpers too."""
 import json
 import weakref
-from fractions import Fraction
+from fractions import Fraction  # noqa: F401
 from pathlib import Path
 
 from inject import FB  # noqa: F401
@@ -57,19 +57,8 @@ def _alloc_fn(cx):
 
 
 def _ratio(fb, b, v):
-    """f64 register = v (crashlink has no float constants: an int / int division, correctly rounded, so any exact
-    fraction gives its nearest double). A multiple of 0.01 emits n / 100 as always. Else the nearest fraction with a
-    denominator up to 1000 (TEN_UP 0.056 = 56 / 1000, SUP_RESERVE 16.667 = 50 / 3) when it matches v to 1e-9. A value
-    with no such fraction (a trig value, data-derived) keeps the two-decimal rounding: never a tuned constant."""
-    r = fb.reg(fb.cx.t('f64'))
-    n100 = round(v * 100)
-    if abs(v * 100 - n100) <= 1e-9:
-        num, den = n100, 100
-    else:
-        fr = Fraction(v).limit_denominator(1000)
-        num, den = (fr.numerator, fr.denominator) if abs(float(fr) - v) <= 1e-9 else (n100, 100)
-    fb.op('SDiv', dst=r, a=b.const('f64', int(num)), b=b.const('f64', int(den)))
-    return r
+    """f64 register = float(v) via the f64 constant pool (Float op)."""
+    return b.const('f64', float(v))
 
 
 def _state(fb, b, cx):
@@ -82,7 +71,7 @@ def _army_loop(fb, b, arr, alen, i, name, done, transported=False):
     """Loop head: next live ent.Army from arr (skips null, militia, transported, dead). Returns the army register.
     transported=True keeps armies in transit (worm ride, shuttle): the hostile-army queries judge them by the fog
     memory only (rules/intel._ghost), where they were last seen boarding."""
-    fb.op('Int', dst=i, ptr=b.code.add_i32(0).value)
+    fb.op('Int', dst=i, ptr=b.cx.i32(0))
     b.loop_head(name)
     fb.op('JSGte', a=i, b=alen, offset=done)
     a = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, i), 'ent.Army')
@@ -461,9 +450,16 @@ def _uid(prefix):
     return f'{prefix}{_UID[0]}'
 
 
-def _global_map(fb, b, cx, name):
-    """Added global haxe.ds.ObjectMap `name` (state kept between calls; not saved with the game), created on
-    first use. Maps: 'hunt' faction -> last hunt start time; 'heal'/'retreat' key -> last log time (throttle)."""
+_THR_PREFIX = 'thr:'
+
+
+def _thr_key(name):
+    """Isolate throttle map names from state map names under the `'thr:'` prefix."""
+    return name if name.startswith(_THR_PREFIX) else _THR_PREFIX + name
+
+
+def ensure_global_map(cx, name):
+    """Register global `haxe.ds.ObjectMap` slot `name` for `cx.code` and return its global index."""
     om_t = cx.t('haxe.ds.ObjectMap')
     if name not in GLOBALS or GLOBALS[name][0]() is not cx.code:
         from crashlink.core import tIndex
@@ -471,18 +467,21 @@ def _global_map(fb, b, cx, name):
         ti.value = om_t
         cx.code.global_types.append(ti)
         GLOBALS[name] = (weakref.ref(cx.code), len(cx.code.global_types) - 1)
-    g = GLOBALS[name][1]
-    r = fb.reg(om_t)
-    have = _uid('havemap')
+    return GLOBALS[name][1]
+
+
+def _global_map(fb, b, cx, name):
+    """Added global haxe.ds.ObjectMap `name` (state kept between calls; not saved with the game).
+    Initialized eagerly once by `aimod_init_maps()` before any vanilla-to-appended entry point runs."""
+    g = ensure_global_map(cx, name)
+    r = fb.reg(cx.t('haxe.ds.ObjectMap'))
     fb.op('GetGlobal', dst=r, **{'global': g})
-    fb.op('JNotNull', reg=r, offset=have)
-    fb.op('New', dst=r)
-    v = fb.reg(cx.t('void'))
-    ctor = cx.fn('haxe.ds.$ObjectMap.__constructor__')
-    fb.op('Call1', dst=v, fun=ctor.findex.value, arg0=r)
-    fb.op('SetGlobal', src=r, **{'global': g})
-    fb.label(have)
     return r
+
+
+def _throttle_map(fb, b, cx, name):
+    """Global ObjectMap holding throttle timestamps for `name` (isolated under `'thr:'`)."""
+    return _global_map(fb, b, cx, _thr_key(name))
 
 
 def _fac_map(fb, b, cx, name, fac):
@@ -506,8 +505,8 @@ def _fac_map(fb, b, cx, name, fac):
 
 
 def _throttle(fb, b, cx, name, key, period, skip):
-    """Jump to `skip` if map `name` saw `key` less than `period` game seconds ago; else record now and fall through."""
-    mp = _global_map(fb, b, cx, name)
+    """Jump to `skip` if throttle map `name` saw `key` less than `period` game seconds ago; else record now and fall through."""
+    mp = _throttle_map(fb, b, cx, name)
     t = b.field(_state(fb, b, cx), 'time')
     last = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(key))
     go = _uid('thr')
@@ -518,6 +517,21 @@ def _throttle(fb, b, cx, name, key, period, skip):
     fb.op('JSLt', a=lf, b=b.const('f64', period), offset=skip)
     fb.label(go)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(key), fb.dyn(t))
+
+
+def _fac_throttle(fb, b, cx, name, fac, key, period, skip, t=None):
+    """Per-faction throttle keyed by `(fac, key)` under `'thr:'` so two observers never suppress each other."""
+    mp = _fac_map(fb, b, cx, _thr_key(name), fac)
+    now = t if t is not None else b.field(_state(fb, b, cx), 'time')
+    last = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(key))
+    go = _uid('fthr')
+    fb.op('JNull', reg=last, offset=go)
+    lf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=lf, src=last)
+    fb.op('Sub', dst=lf, a=now, b=lf)
+    fb.op('JSLt', a=lf, b=b.const('f64', period), offset=skip)
+    fb.label(go)
+    b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(key), fb.dyn(now))
 
 
 def _annex_authority(fb, b, ctrl):
@@ -1206,3 +1220,6 @@ def _take(c, names):
 def _give(c, **kv):
     """Hand names to the later sections (attributes of the emitter context `c`)."""
     c.__dict__.update(kv)
+
+
+from rules.slots import MapSlot  # noqa: E402,F401

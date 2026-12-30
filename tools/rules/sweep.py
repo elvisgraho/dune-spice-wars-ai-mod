@@ -155,7 +155,7 @@ def build_sweep(cx, helpers, names):
 
 def install_sweep(cx, helpers, new_ids, tick, stub):
     """Build the sweeper over every added map (call last) and point the tick chain's stub call at it."""
-    names = sorted(globals_of(cx.code))
+    names = sorted(n for n in globals_of(cx.code) if n != '__maps_ready')
     w = build_sweep(cx, helpers, names)
     new_ids.add(w)
     fn = next(g for g in cx.code.functions if g.findex.value == tick)

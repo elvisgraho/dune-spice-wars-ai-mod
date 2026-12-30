@@ -7,10 +7,12 @@ Output: one line per event appended to game.log via lib.Log.fileLog:
     AIMOD {e : pick, f : Smugglers, t : 812.3, ...}
 Parse with `mod log`. All ids are resolved by name, so this works on both boot files.
 """
+import struct
 import sys
 from pathlib import Path
 
-from crashlink.core import (DebugInfo, Enum, Fun, Function, Obj, Opcode, Reg, Type, VarInt, fileRef, fIndex, tIndex)
+from crashlink.core import (DebugInfo, Enum, Fun, Function, Obj, Opcode, Reg, SerialisableF64, Type, VarInt,
+                            fileRef, fIndex, floatRef, tIndex)
 from crashlink.opcodes import opcodes
 
 import logschema
@@ -87,8 +89,16 @@ class Ctx:
         self._globals = None
         self._globals_scanned = 0
         self._fields = {}
+        self._ints = None
+        self._ints_len = 0
+        self._ints_list = None
         self._floats = None
         self._floats_len = 0
+        self._floats_list = None
+        self._once = {}
+        self._emitted_ids = set()
+        self._built_fbs = {}
+        self._alloc_fid = None
 
     def _scan_globals(self):
         funcs = self.code.functions
@@ -181,6 +191,107 @@ class Ctx:
         self._strings_len = idx + 1
         return idx
 
+    def i32(self, value):
+        """Int-table index for signed/unsigned 32-bit integer `value` (deduplicated against code.ints)."""
+        if not -(1 << 31) <= value < (1 << 32):
+            raise ValueError('Integer pool value must fit an i32 or raw u32 word')
+        raw = value & 0xFFFFFFFF
+        ints = self.code.ints
+        cache = self._ints
+        if cache is None or self._ints_list is not ints or len(ints) < self._ints_len:
+            cache = self._ints = {}
+            self._ints_len = 0
+            self._ints_list = ints
+        idx = cache.get(raw)
+        if idx is not None and idx < len(ints) and (ints[idx].value & 0xFFFFFFFF) == raw:
+            return idx
+        n = len(ints)
+        if n > self._ints_len:
+            sd = cache.setdefault
+            for i in range(self._ints_len, n):
+                sd(ints[i].value & 0xFFFFFFFF, i)
+            self._ints_len = n
+            idx = cache.get(raw)
+            if idx is not None:
+                return idx
+        idx = self.code.add_i32(value).value
+        cache[raw] = idx
+        self._ints_len = len(ints)
+        return idx
+
+    def f64(self, value):
+        """Float-table index for IEEE-754 f64 `value` (bit-exact deduplication against code.floats)."""
+        v = float(value)
+        key = struct.pack('<d', v)
+        fl = self.code.floats
+        cache = self._floats
+        if cache is None or self._floats_list is not fl or len(fl) < self._floats_len:
+            cache = self._floats = {}
+            self._floats_len = 0
+            self._floats_list = fl
+        idx = cache.get(key)
+        if idx is not None and idx < len(fl) and struct.pack('<d', fl[idx].value) == key:
+            return idx
+        n = len(fl)
+        if n > self._floats_len:
+            sd = cache.setdefault
+            for i in range(self._floats_len, n):
+                sd(struct.pack('<d', fl[i].value), i)
+            self._floats_len = n
+            idx = cache.get(key)
+            if idx is not None:
+                return idx
+        s = SerialisableF64()
+        s.value = v
+        fl.append(s)
+        idx = floatRef(len(fl) - 1).value
+        cache[key] = idx
+        self._floats_len = len(fl)
+        return idx
+
+    def emit_once(self, key, builder_fn, new_ids=None):
+        """Emit a shared HL helper function once per Ctx, caching its findex under `key` and registering it."""
+        fid = self._once.get(key)
+        if fid is None:
+            fid = builder_fn(self)
+            self._once[key] = fid
+            self._emitted_ids.add(fid)
+        if new_ids is not None:
+            new_ids.add(fid)
+        return fid
+
+
+_OP_META = {}
+for _oname, _ospec in opcodes.items():
+    _wkeys, _rkeys, _rskeys, _refkeys, _allr = [], [], [], [], []
+    for _fk, _ft in _ospec.items():
+        if _ft == 'Reg':
+            _allr.append(_fk)
+            if _fk == 'dst' or (_oname == 'Trap' and _fk == 'exc'):
+                _wkeys.append(_fk)
+                if _oname in ('Incr', 'Decr'):
+                    _rkeys.append(_fk)
+            else:
+                _rkeys.append(_fk)
+                if _oname == 'Ref' and _fk == 'src':
+                    _refkeys.append(_fk)
+        elif _ft == 'Regs':
+            _rskeys.append(_fk)
+    _OP_META[_oname] = (tuple(_wkeys), tuple(_rkeys), tuple(_rskeys), tuple(_refkeys), tuple(_allr))
+
+
+def _make_op(name, **kw):
+    """Build a standalone Opcode (no symbolic jump fixups)."""
+    o = Opcode(name, {})
+    for field, typ in opcodes[name].items():
+        v = Opcode.TYPE_MAP[typ]()
+        if typ == 'Regs':
+            v.value = [Reg(x) for x in kw[field]]
+        else:
+            v.value = kw[field]
+        o.df[field] = v
+    return o
+
 
 class FB:
     """Tiny function builder. Jumps use labels resolved at build()."""
@@ -191,8 +302,50 @@ class FB:
         self.ret = ret_type
         self.fun_type = fun_type
         self.ops, self.fix, self.labels, self.srcs = [], [], {}, []
+        self._prologue_ops, self._prologue_srcs = [], []
+        self._const_i32, self._const_f64, self._const_str = {}, {}, {}
         self._nargs = len(arg_types)
         self.dyn_static = {}  # Dyn register from get() or dyn() -> the static type behind it (log contract tags)
+        self._reg_remap = None
+
+    def _prologue_op(self, name, **kw):
+        self._prologue_ops.append(_make_op(name, **kw))
+        if FB.TRACK_SRC:
+            self._prologue_srcs.append(_op_src())
+
+    def const_i32(self, value):
+        """Immutable i32 register hoisted once into the function entry block (never mutate the returned register)."""
+        raw = int(value) & 0xFFFFFFFF
+        r = self._const_i32.get(raw)
+        if r is None:
+            r = self.reg(self.cx.t('i32'))
+            self._prologue_op('Int', dst=r, ptr=self.cx.i32(int(value)))
+            self._const_i32[raw] = r
+        return r
+
+    def const_f64(self, value):
+        """Immutable f64 register hoisted once into the function entry block (never mutate the returned register)."""
+        v = float(value)
+        key = struct.pack('<d', v)
+        r = self._const_f64.get(key)
+        if r is None:
+            r = self.reg(self.cx.t('f64'))
+            self._prologue_op('Float', dst=r, ptr=self.cx.f64(v))
+            self._const_f64[key] = r
+        return r
+
+    def string_const(self, text):
+        """Immutable String register hoisted once into the function entry block (never mutate the returned register)."""
+        sp = self.cx.s(text)
+        r = self._const_str.get(sp)
+        if r is None:
+            b = self.reg(self.cx.t('bytes'))
+            n = self.const_i32(len(text.encode('utf-16-le')) // 2)
+            r = self.reg(self.cx.t('String'))
+            self._prologue_op('String', dst=b, ptr=sp)
+            self._prologue_op('Call2', dst=r, fun=self.cx.fn('$String.__alloc__').findex.value, arg0=b, arg1=n)
+            self._const_str[sp] = r
+        return r
 
     def reg(self, t):
         self.regs.append(t)
@@ -235,7 +388,7 @@ class FB:
     def string(self, text):
         b, n, r = self.reg(self.cx.t('bytes')), self.reg(self.cx.t('i32')), self.reg(self.cx.t('String'))
         self.op('String', dst=b, ptr=self.cx.s(text))
-        self.op('Int', dst=n, ptr=self.code.add_i32(len(text.encode('utf-16-le')) // 2).value)
+        self.op('Int', dst=n, ptr=self.cx.i32(len(text.encode('utf-16-le')) // 2))
         self.op('Call2', dst=r, fun=self.cx.fn('$String.__alloc__').findex.value, arg0=b, arg1=n)
         return r
 
@@ -303,7 +456,304 @@ class FB:
         hook(self, exc, src)
         self.label(done)
 
+    def _optimize_and_compact(self):
+        """Read-only constant / string / global-map CSE + entry-block hoisting + dead-register compaction.
+        Only deduplicates registers provably written once and never taken by Ref; mutable registers are untouched."""
+        if self.code is None or (not self.ops and not self._prologue_ops):
+            return
+        cx, code = self.cx, self.code
+        nregs = len(self.regs)
+        writes = [0] * nregs
+        reads = [0] * nregs
+        for r in range(self._nargs):
+            writes[r] = 1
+        set_globals = set()
+        for seq in (self._prologue_ops, self.ops):
+            for op in seq:
+                wkeys, rkeys, rskeys, refkeys, _ = _OP_META[op.op]
+                df = op.df
+                for k in wkeys:
+                    writes[df[k].value] += 1
+                for k in refkeys:
+                    writes[df[k].value] += 2
+                for k in rkeys:
+                    reads[df[k].value] += 1
+                for k in rskeys:
+                    for x in df[k].value:
+                        reads[x.value] += 1
+                if op.op == 'SetGlobal':
+                    set_globals.add(df['global'].value)
+
+        i32_t = cx.t('i32')
+        f64_t = cx.t('f64')
+        om_t = cx.objs.get('haxe.ds.ObjectMap')
+        alloc_fid = cx._alloc_fid
+        if alloc_fid is None:
+            af = cx.funcs.get('$String.__alloc__')
+            alloc_fid = cx._alloc_fid = af.findex.value if af is not None else -1
+
+        safe_gmaps = set()
+        if om_t is not None:
+            from rules import common as _rc
+            for g in _rc.globals_of(code).values():
+                if g not in set_globals and g < len(code.global_types) and code.global_types[g].value == om_t:
+                    safe_gmaps.add(g)
+
+        # Single-write definition lookup in self.ops (plus _prologue_ops for Int lengths)
+        str_def = {}
+        int_def = {}
+        pro_int = {}
+        for op in self._prologue_ops:
+            if op.op == 'Int':
+                r = op.df['dst'].value
+                if writes[r] == 1 and self.regs[r] == i32_t:
+                    pro_int[r] = op.df['ptr'].value
+        for i, op in enumerate(self.ops):
+            o = op.op
+            if o == 'String':
+                r = op.df['dst'].value
+                if writes[r] == 1:
+                    str_def[r] = i
+            elif o == 'Int':
+                r = op.df['dst'].value
+                if writes[r] == 1 and self.regs[r] == i32_t:
+                    int_def[r] = i
+
+        canon_i32 = dict(self._const_i32)
+        canon_f64 = dict(self._const_f64)
+        canon_str = dict(self._const_str)
+        canon_gmap = {}
+        hoist_int_ops, hoist_int_srcs = [], []
+        hoist_flt_ops, hoist_flt_srcs = [], []
+        hoist_gmap_ops, hoist_gmap_srcs = [], []
+        hoist_str_ops, hoist_str_srcs = [], []
+        remove_idx = set()
+        cse_map = {}
+        track = FB.TRACK_SRC and len(self.srcs) == len(self.ops)
+
+        def _ensure_hoisted_i32(raw_u32, src_str):
+            r_c = canon_i32.get(raw_u32)
+            if r_c is not None:
+                return r_c
+            r_c = self.reg(i32_t)
+            writes.append(1)
+            reads.append(1)
+            val = raw_u32 - (1 << 32) if raw_u32 >= (1 << 31) else raw_u32
+            hoist_int_ops.append(_make_op('Int', dst=r_c, ptr=cx.i32(val)))
+            if track:
+                hoist_int_srcs.append(src_str)
+            canon_i32[raw_u32] = r_c
+            return r_c
+
+        # 1. Read-only String literals (hoist 2+-use or already-prologued strings; never hoist 1-use strings)
+        if alloc_fid >= 0:
+            str_groups = {}
+            strings_val = code.strings.value
+            ints_val = code.ints
+            for i, op in enumerate(self.ops):
+                if op.op == 'Call2' and op.df['fun'].value == alloc_fid:
+                    r = op.df['dst'].value
+                    if writes[r] != 1:
+                        continue
+                    b = op.df['arg0'].value
+                    n = op.df['arg1'].value
+                    bi = str_def.get(b)
+                    if bi is None:
+                        continue
+                    ni = int_def.get(n)
+                    if ni is not None:
+                        ip = self.ops[ni].df['ptr'].value
+                    elif n in pro_int:
+                        ip = pro_int[n]
+                    else:
+                        continue
+                    sp = self.ops[bi].df['ptr'].value
+                    raw_len = ints_val[ip].value & 0xFFFFFFFF
+                    if raw_len == len(strings_val[sp].encode('utf-16-le')) // 2:
+                        str_groups.setdefault(sp, []).append((i, bi, ni, r, b, n, raw_len))
+
+            for sp, occs in str_groups.items():
+                if sp not in canon_str and len(occs) < 2:
+                    continue
+                start_k = 0
+                if sp not in canon_str:
+                    i0, bi0, ni0, r0, b0, n0, raw_len = occs[0]
+                    src0 = self.srcs[i0] if track else ''
+                    n_reg = _ensure_hoisted_i32(raw_len, src0)
+                    hoist_str_ops.append(_make_op('String', dst=b0, ptr=sp))
+                    hoist_str_ops.append(_make_op('Call2', dst=r0, fun=alloc_fid, arg0=b0, arg1=n_reg))
+                    if track:
+                        hoist_str_srcs.append(src0)
+                        hoist_str_srcs.append(src0)
+                    remove_idx.add(i0)
+                    reads[b0] -= 1
+                    if reads[b0] == 0:
+                        remove_idx.add(bi0)
+                    reads[n0] -= 1
+                    if ni0 is not None and reads[n0] == 0:
+                        remove_idx.add(ni0)
+                    canon_str[sp] = r0
+                    start_k = 1
+                rc = canon_str[sp]
+                for i, bi, ni, r, b, n, _ in occs[start_k:]:
+                    cse_map[r] = rc
+                    remove_idx.add(i)
+                    reads[b] -= 1
+                    if reads[b] == 0:
+                        remove_idx.add(bi)
+                    reads[n] -= 1
+                    if ni is not None and reads[n] == 0:
+                        remove_idx.add(ni)
+
+        # 2. Read-only Int, Float, and GetGlobal (ObjectMap) duplicates
+        int_groups = {}
+        flt_groups = {}
+        gmap_groups = {}
+        ints_val = code.ints
+        flts_val = code.floats
+        for i, op in enumerate(self.ops):
+            if i in remove_idx:
+                continue
+            o = op.op
+            if o == 'Int':
+                r = op.df['dst'].value
+                if writes[r] == 1 and self.regs[r] == i32_t:
+                    raw = ints_val[op.df['ptr'].value].value & 0xFFFFFFFF
+                    int_groups.setdefault(raw, []).append((i, r))
+            elif o == 'Float':
+                r = op.df['dst'].value
+                if writes[r] == 1 and self.regs[r] == f64_t:
+                    key = struct.pack('<d', flts_val[op.df['ptr'].value].value)
+                    flt_groups.setdefault(key, []).append((i, r))
+            elif o == 'GetGlobal':
+                g = op.df['global'].value
+                r = op.df['dst'].value
+                if g in safe_gmaps and writes[r] == 1:
+                    gmap_groups.setdefault(g, []).append((i, r))
+
+        for raw, occs in int_groups.items():
+            if raw not in canon_i32 and len(occs) < 2:
+                continue
+            start_k = 0
+            if raw not in canon_i32:
+                i0, r0 = occs[0]
+                hoist_int_ops.append(self.ops[i0])
+                if track:
+                    hoist_int_srcs.append(self.srcs[i0])
+                remove_idx.add(i0)
+                canon_i32[raw] = r0
+                start_k = 1
+            rc = canon_i32[raw]
+            for i, r in occs[start_k:]:
+                cse_map[r] = rc
+                remove_idx.add(i)
+
+        for key, occs in flt_groups.items():
+            if key not in canon_f64 and len(occs) < 2:
+                continue
+            start_k = 0
+            if key not in canon_f64:
+                i0, r0 = occs[0]
+                hoist_flt_ops.append(self.ops[i0])
+                if track:
+                    hoist_flt_srcs.append(self.srcs[i0])
+                remove_idx.add(i0)
+                canon_f64[key] = r0
+                start_k = 1
+            rc = canon_f64[key]
+            for i, r in occs[start_k:]:
+                cse_map[r] = rc
+                remove_idx.add(i)
+
+        for g, occs in gmap_groups.items():
+            if g not in canon_gmap and len(occs) < 2:
+                continue
+            start_k = 0
+            if g not in canon_gmap:
+                i0, r0 = occs[0]
+                hoist_gmap_ops.append(self.ops[i0])
+                if track:
+                    hoist_gmap_srcs.append(self.srcs[i0])
+                remove_idx.add(i0)
+                canon_gmap[g] = r0
+                start_k = 1
+            rc = canon_gmap[g]
+            for i, r in occs[start_k:]:
+                cse_map[r] = rc
+                remove_idx.add(i)
+
+        pro_ops = self._prologue_ops + hoist_int_ops + hoist_flt_ops + hoist_gmap_ops + hoist_str_ops
+        if not pro_ops and not remove_idx:
+            return
+        pro_srcs = (self._prologue_srcs + hoist_int_srcs + hoist_flt_srcs + hoist_gmap_srcs + hoist_str_srcs) if track else []
+
+        final_ops = list(pro_ops)
+        final_srcs = list(pro_srcs)
+        old_to_new = {}
+        for i, op in enumerate(self.ops):
+            if i not in remove_idx:
+                old_to_new[i] = len(final_ops)
+                final_ops.append(op)
+                if track:
+                    final_srcs.append(self.srcs[i])
+
+        for name in list(self.labels):
+            self.labels[name] = old_to_new[self.labels[name]]
+        self.fix[:] = [(old_to_new[idx], field, name) for idx, field, name in self.fix]
+
+        # Apply CSE register substitution and compact dead registers
+        if cse_map:
+            cse_get = cse_map.get
+            for op in final_ops:
+                _, _, rskeys, _, allr = _OP_META[op.op]
+                df = op.df
+                for k in allr:
+                    rv = df[k]
+                    nv = cse_get(rv.value)
+                    if nv is not None:
+                        rv.value = nv
+                for k in rskeys:
+                    for rv in df[k].value:
+                        nv = cse_get(rv.value)
+                        if nv is not None:
+                            rv.value = nv
+
+        used = set(range(self._nargs))
+        for op in final_ops:
+            _, _, rskeys, _, allr = _OP_META[op.op]
+            df = op.df
+            for k in allr:
+                used.add(df[k].value)
+            for k in rskeys:
+                for rv in df[k].value:
+                    used.add(rv.value)
+
+        if len(used) < len(self.regs):
+            kept = sorted(used)
+            compact = {old: new for new, old in enumerate(kept)}
+            for op in final_ops:
+                _, _, rskeys, _, allr = _OP_META[op.op]
+                df = op.df
+                for k in allr:
+                    df[k].value = compact[df[k].value]
+                for k in rskeys:
+                    for rv in df[k].value:
+                        rv.value = compact[rv.value]
+            self._reg_remap = {
+                old: compact[cse_map.get(old, old)]
+                for old in range(len(self.regs))
+                if cse_map.get(old, old) in compact
+            }
+            self.regs[:] = [self.regs[r] for r in kept]
+
+        self.ops[:] = final_ops
+        if track:
+            self.srcs[:] = final_srcs
+        self._prologue_ops.clear()
+        self._prologue_srcs.clear()
+
     def build(self):
+        self._optimize_and_compact()
         for idx, field, name in self.fix:
             self.ops[idx].df[field].value = self.labels[name] - (idx + 1)
         f = Function()
@@ -322,6 +772,7 @@ class FB:
         if fmap is not None:
             fmap[f.findex.value] = f
         self.code._enum_global_map = None
+        self.cx._built_fbs[f.findex.value] = self
         FB.BUILT[f.findex.value] = (_trap_src(), dict(self.labels), list(self.srcs))  # bcheck: findings -> source
         return f.findex.value
 
@@ -438,9 +889,9 @@ def build_str(cx, limit=240):
     null_t = substr.type.resolve(code).definition.args[2].value
     n, lim, zero, nlim = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(null_t)
     fb.op('Field', dst=n, obj=s, field=cx.field(cx.t('String'), 'length'))
-    fb.op('Int', dst=lim, ptr=code.add_i32(limit).value)
+    fb.op('Int', dst=lim, ptr=cx.i32(limit))
     fb.op('JSLte', a=n, b=lim, offset='keep')
-    fb.op('Int', dst=zero, ptr=code.add_i32(0).value)
+    fb.op('Int', dst=zero, ptr=cx.i32(0))
     fb.op('ToDyn', dst=nlim, src=lim)
     fb.op('Call3', dst=s, fun=substr.findex.value, arg0=s, arg1=zero, arg2=nlim)
     fb.label('keep')
@@ -755,7 +1206,7 @@ def _first_pos(fb, d, arr_reg):
     """ax/ay = position of element 0 of an ArrayObj of entities (order armies / selected units)."""
     cx = fb.cx
     idx, first = fb.reg(cx.t('i32')), fb.reg(cx.t('dyn'))
-    fb.op('Int', dst=idx, ptr=cx.code.add_i32(0).value)
+    fb.op('Int', dst=idx, ptr=cx.i32(0))
     fb.op('Call2', dst=first, fun=cx.fn('hl.types.ArrayObj.getDyn').findex.value, arg0=arr_reg, arg1=idx)
     put(fb, d, 'ax', fb.get(first, 'posx'))
     put(fb, d, 'ay', fb.get(first, 'posy'))
@@ -778,7 +1229,7 @@ def _snap_before(fb, d, c):
     fb.op('JNull', reg=fr, offset=skip)
     for key, k in (('au', 6), ('inf', 10), ('sol', 1), ('mp', 3), ('wat', 5), ('pc', 2), ('spi', 0), ('fc', 4), ('ts', 14), ('kn', 9)):  # kn: Knowledge = the research speed base (rules/research.py `rdev`)
         ki, v = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
-        fb.op('Int', dst=ki, ptr=cx.code.add_i32(k).value)
+        fb.op('Int', dst=ki, ptr=cx.i32(k))
         fb.op('Call2', dst=v, fun=cx.fn('ent.Faction.getResource').findex.value, arg0=fr, arg1=ki)
         put(fb, d, key, fb.dyn(v))
     # army size (13 CommandPoint, no stock): cap = production, free = net (cap - unit upkeep)
@@ -790,13 +1241,13 @@ def _snap_before(fb, d, c):
                        ('mpn', 'ent.Faction.getCachedResNetProd', 3), ('tsp', 'ent.Faction.getCachedResProd', 14),
                        ('spn', 'ent.Faction.getCachedResNetProd', 0), ('spp', 'ent.Faction.getCachedResProd', 0)):  # spn / spp: Spice net / raw per day (rules/trade.py tgap reads the net)
         ki, v = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
-        fb.op('Int', dst=ki, ptr=cx.code.add_i32(k).value)
+        fb.op('Int', dst=ki, ptr=cx.i32(k))
         fb.op('Call2', dst=v, fun=cx.fn(fn).findex.value, arg0=fr, arg1=ki)
         put(fb, d, key, fb.dyn(v))
     gp = cx.fn('ent.Faction.getResourceProduction')
     gpa = [t.value for t in cx.code.types[gp.type.value].definition.args]
     ki, v = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
-    fb.op('Int', dst=ki, ptr=cx.code.add_i32(6).value)
+    fb.op('Int', dst=ki, ptr=cx.i32(6))
     nulls = []
     for t in gpa[2:]:
         r = fb.reg(t)
@@ -838,7 +1289,7 @@ def _micro_before(fb, d, c):
     fb.op('JNull', reg=a[3], offset=u)
     fb.op('EnumIndex', dst=ix, value=a[3])
     k = fb.reg(cx.t('i32'))
-    fb.op('Int', dst=k, ptr=cx.code.add_i32(ai).value)
+    fb.op('Int', dst=k, ptr=cx.i32(ai))
     fb.op('JNotEq', a=ix, b=k, offset=u)
     te = fb.reg(mb.constructs[ai].params[0].value)
     fb.op('EnumField', dst=te, value=a[3], construct=ai, field=0)
@@ -885,7 +1336,7 @@ def _dact_before(fb, d, c):
         ci = names.index(nm)
         nx = f'_dn{len(fb.ops)}'
         k = fb.reg(cx.t('i32'))
-        fb.op('Int', dst=k, ptr=cx.code.add_i32(ci).value)
+        fb.op('Int', dst=k, ptr=cx.i32(ci))
         fb.op('JNotEq', a=ix, b=k, offset=nx)
         pv = fb.reg(et.constructs[ci].params[0].value)
         fb.op('EnumField', dst=pv, value=tg, construct=ci, field=0)
@@ -1234,6 +1685,85 @@ def _short(name):
     return '.'.join(name.replace('logic.ai.', '').replace('$', '').split('.')[-2:])
 
 
+def _build_init_maps(cx, map_globals, ready_g):
+    """aimod_init_maps() -> void: idempotently allocate every added ObjectMap global once, setting sentinel last."""
+    om_t = cx.t('haxe.ds.ObjectMap')
+    ctor = cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value
+    fb = FB(cx, [], cx.t('void'))
+    r = fb.reg(om_t)
+    v = fb.reg(cx.t('void'))
+    guard = fb.try_()
+    for k, g in enumerate(map_globals):
+        skip = f'_im{k}'
+        fb.op('GetGlobal', dst=r, **{'global': g})
+        fb.op('JNotNull', reg=r, offset=skip)
+        fb.op('New', dst=r)
+        fb.op('Call1', dst=v, fun=ctor, arg0=r)
+        fb.op('SetGlobal', src=r, **{'global': g})
+        fb.label(skip)
+    fb.op('New', dst=r)
+    fb.op('Call1', dst=v, fun=ctor, arg0=r)
+    fb.op('SetGlobal', src=r, **{'global': ready_g})
+    fb.end_try(guard)
+    fb.op('Ret', ret=v)
+    return fb.build()
+
+
+def _install_init_maps(cx, new_ids, n0):
+    """Build `aimod_init_maps()` and prepend a 3-op sentinel check to every vanilla-to-appended entry point."""
+    from rules.common import ensure_global_map, globals_of
+    code = cx.code
+    om_t = cx.t('haxe.ds.ObjectMap')
+    ready_g = ensure_global_map(cx, '__maps_ready')
+    map_globals = [g for nm, g in sorted(globals_of(code).items())
+                   if nm != '__maps_ready' and code.global_types[g].value == om_t]
+    init_fid = _build_init_maps(cx, map_globals, ready_g)
+    new_ids.add(init_fid)
+    appended = {f.findex.value: f for f in code.functions[n0:] if f.findex.value != init_fid}
+    roots = set()
+    for f in code.functions[:n0]:
+        for ref in _site_refs(f):
+            if ref.value in appended:
+                roots.add(ref.value)
+    for t in code.types:
+        defn = getattr(t, 'definition', None)
+        if defn is None:
+            continue
+        for p in getattr(defn, 'protos', None) or ():
+            if p.findex.value in appended:
+                roots.add(p.findex.value)
+        for b in getattr(defn, 'bindings', None) or ():
+            if b.findex.value in appended:
+                roots.add(b.findex.value)
+    void_t = cx.t('void')
+    for fid in sorted(roots):
+        f = appended[fid]
+        s_reg = len(f.regs)
+        f.regs.append(tIndex(om_t))
+        v_reg = len(f.regs)
+        f.regs.append(tIndex(void_t))
+        guard = [
+            _make_op('GetGlobal', dst=s_reg, **{'global': ready_g}),
+            _make_op('JNotNull', reg=s_reg, offset=1),
+            _make_op('Call0', dst=v_reg, fun=init_fid),
+        ]
+        f.ops[0:0] = guard
+        if f.has_debug and f.debuginfo is not None:
+            f.debuginfo.value[0:0] = [fileRef(0, 0)] * 3
+        fb_obj = cx._built_fbs.get(fid)
+        if fb_obj is not None:
+            fb_obj.regs.append(om_t)
+            fb_obj.regs.append(void_t)
+            for k in list(fb_obj.labels):
+                fb_obj.labels[k] += 3
+            if fb_obj.srcs:
+                fb_obj.srcs[0:0] = ['<init_maps>'] * 3
+        if fid in FB.BUILT:
+            src, labels, srcs = FB.BUILT[fid]
+            FB.BUILT[fid] = (src, {k: v + 3 for k, v in labels.items()}, (['<init_maps>'] * 3 + srcs) if srcs else srcs)
+    return {'init-maps': len(map_globals), 'init-roots': len(roots)}
+
+
 def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=None, campaign_target=None,
           optest=None, roleplay=None):
     """Inject EVENTS plus generic traces (function names). Returns {event: redirected call sites}.
@@ -1241,6 +1771,7 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
     optest: its `opTest` for rules/optest.py (None: that rule is not built).
     campaign_target: its `campaignTarget` for rules/bkcamp/muster.py (None: the campaign's village choice is unchanged).
     roleplay: its `roleplay` for rules/roleplay.py (None / empty: the declaration-ban table is always false)."""
+    n0 = len(code.functions)
     cx = Ctx(code)
     FB.BUILT.clear()  # Source locations and labels belong to this boot and scenario only.
     logschema.clear()
@@ -1296,5 +1827,8 @@ def apply(code, trace=(), trace_per_caller=(), micro_repeats=False, wormtest=Non
     report.update(trace_leaves(cx, helpers, new_ids))
     from rules import cost  # after every measured function: the `cost` row lists their slots (rules/cost.py)
     report.update(cost.finish(cx, helpers, new_ids))
+    new_ids.update(cx._emitted_ids)
+    report.update(_install_init_maps(cx, new_ids, n0))
+    cx._built_fbs.clear()
     report['log_schema'] = logschema.snapshot()  # docs/LOG-CONTRACT.md: kept with the patched boot's record
     return report

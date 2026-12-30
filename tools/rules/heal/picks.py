@@ -886,7 +886,7 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.op('Mov', dst=bgt, src=b.field(_state(fb, b, cx), 'time'))
     bga = _age(fb, b, cx, _global_map(fb, b, cx, bks.CLAIMED), a, bgt, 'bcg_d')
     fb.op('JSGt', a=bga, b=b.const('f64', 60), offset='bcg_d')
-    _throttle(fb, b, cx, 'bcgo', a, 30, 'bcg_d')
+    _throttle(fb, b, cx, 'bcgo_log', a, 30, 'bcg_d')
     bgs = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=bgs, src=_ratio(fb, b, 1))
     _supply_share(fb, b, cx, a, 'bcg_ns', q=bgs)

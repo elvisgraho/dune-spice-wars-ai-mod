@@ -28,6 +28,16 @@ class DowncastTests(unittest.TestCase):
             fb.op('JNull', reg=a, offset='no')
         self.assertEqual(flagged(emit), [('ent.Entity', 'ent.Army')])
 
+    def test_unrelated_class_safecast_is_flagged_without_jnull(self):
+        cx = next(f['cx'] for f in Probe.shared().frames.values() if 'cx' in f)
+        fb = FB(cx, [cx.t('ent.Army')], cx.t('void'))
+        b = B(fb)
+        b.cast(fb.dyn(0), 'ent.Structure')
+        f = types.SimpleNamespace(ops=fb.ops)
+        found = [_unguarded_downcast(cx.code, f, i, fb.regs, cx.code.types)
+                 for i, o in enumerate(fb.ops) if o.op == 'SafeCast' and _unguarded_downcast(cx.code, f, i, fb.regs, cx.code.types)]
+        self.assertEqual(found, [('ent.Army', 'ent.Structure')])
+
     def test_as_a_is_not_flagged_even_with_a_jnull_after_it(self):
         def emit(fb, b):
             a = b.as_a(0, 'ent.Army', 'no')

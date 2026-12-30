@@ -67,6 +67,8 @@ BASELINE = Path(__file__).resolve().parent / 'bcheck_baseline.txt'
 FRAME_BUDGET = 128 * 1024  # bytes: below the 148 KB that ran, with room for vanilla's frames under ours
 CHAIN_BUDGET = 160 * 1024  # bytes: the longest chain of nested appended frames. 160 KB ran (the building-score wrappers at 1d1d595);
 #                            196.6 KB quit at the first building pass (4d5733f: main-rank's unrolled kinds 78 -> 115 KB); the limit lies between
+FRAME_WARN = FRAME_BUDGET * 7 // 8   # 112 KB (87.5% of FRAME_BUDGET): early warning threshold (non-failing)
+CHAIN_WARN = CHAIN_BUDGET * 7 // 8   # 140 KB (87.5% of CHAIN_BUDGET): early warning threshold (non-failing)
 JUMPS = {'JTrue', 'JFalse', 'JNull', 'JNotNull', 'JSLt', 'JSGte', 'JSGt', 'JSLte', 'JULt', 'JUGte', 'JNotLt',
          'JNotGte', 'JEq', 'JNotEq', 'JAlways'}
 _TERM_OPS = frozenset(('Ret', 'Throw', 'Rethrow'))
@@ -260,15 +262,16 @@ def _is_sub(T, t, base):
 
 
 def _unguarded_downcast(code, f, i, R, T):
-    """SafeCast op i casts a class value (a class register, or one Mov'd to Dyn just before) to another class and a
-    JNull on the result follows, with no isOfType test (B.as_a: isOfType, JFalse, Mov, cast) before it: the two class
-    names, else None."""
+    """SafeCast op i casts a class value (a class register, or one Mov'd to Dyn just before) to another class with no
+    isOfType test (B.as_a: isOfType, JFalse, Mov, cast) before it.
+    - Class-to-unrelated-class SafeCast (neither is a subclass of the other, excluding ArrayDyn -> ArrayObj): ALWAYS
+      flagged, even when JNull does not follow at i + 1 (SafeCast throws on an unrelated class).
+    - Super-to-subclass SafeCast: flagged when a JNull on the result immediately follows (catching `cast + JNull`
+      instead of `B.as_a`).
+    Returns `(have_name, dst_name)` or None."""
     d = {k: v.value for k, v in f.ops[i].df.items()}
     dst = R[d['dst']]
-    if T[dst].kind.value != 11 or i + 1 >= len(f.ops):
-        return None
-    nxt = f.ops[i + 1]
-    if nxt.op != 'JNull' or nxt.df['reg'].value != d['dst']:
+    if T[dst].kind.value != 11:
         return None
     have = R[d['src']]
     prev = f.ops[i - 1] if i else None
@@ -280,6 +283,14 @@ def _unguarded_downcast(code, f, i, R, T):
         return None
     names = tuple(T[x].definition.name.resolve(code) for x in (have, dst))
     if names == ('hl.types.ArrayDyn', 'hl.types.ArrayObj'):  # an array unwrap, not a class test
+        return None
+    unrelated = not _is_sub(T, dst, have)
+    if unrelated:
+        return names
+    if i + 1 >= len(f.ops):
+        return None
+    nxt = f.ops[i + 1]
+    if nxt.op != 'JNull' or nxt.df['reg'].value != d['dst']:
         return None
     return names
 
@@ -498,9 +509,9 @@ def _trap_ranges(f):
     return out
 
 
-def chain_issues(code, n0, n1, built):
-    """Issues for the heaviest direct-call path of appended functions whose frames sum over CHAIN_BUDGET (the roots only: a path
-    inside an over-budget path is the same finding). Vanilla's frames under and between ours are not counted."""
+def _chain_over(code, n0, n1, built, limit, max_limit=None):
+    """Roots of direct-call paths of appended functions whose summed frame bytes exceed `limit` (and <= `max_limit`
+    when given). Returns `[(size, path, fns)]` sorted descending by size."""
     fns = {f.findex.value: f for f in code.functions[n0:n1]}
     kids = {i: sorted({t for _, t in _static_calls(f) if t in fns and t != i}) for i, f in fns.items()}
     memo, busy = {}, set()
@@ -519,15 +530,36 @@ def chain_issues(code, n0, n1, built):
         memo[i] = (frame_bytes(fns[i]) + best[0], [i] + best[1])
         return memo[i]
 
-    over = {i: deep(i) for i in fns if deep(i)[0] > CHAIN_BUDGET}
+    over = {i: deep(i) for i in fns if deep(i)[0] > limit and (max_limit is None or deep(i)[0] <= max_limit)}
     inner = {t for i in over for t in over[i][1][1:]}
+    return [(size, path, fns) for i, (size, path) in sorted(over.items(), key=lambda kv: -kv[1][0]) if i not in inner]
+
+
+def chain_issues(code, n0, n1, built):
+    """Issues for the heaviest direct-call path of appended functions whose frames sum over CHAIN_BUDGET (the roots only: a path
+    inside an over-budget path is the same finding). Vanilla's frames under and between ours are not counted."""
     out = []
-    for i, (size, path) in sorted(over.items(), key=lambda kv: -kv[1][0]):
-        if i in inner:
-            continue
+    for size, path, fns in _chain_over(code, n0, n1, built, CHAIN_BUDGET):
         names = ' > '.join(f'f@{j} {built.get(j, ("?",))[0]} {frame_bytes(fns[j]) / 1024:.1f} KB' for j in path)
         out.append(f'chain {size / 1024:.1f} KB over CHAIN_BUDGET {CHAIN_BUDGET // 1024} KB: {names}')
     return out
+
+
+def budget_warnings(code, n0, n1, built):
+    """Non-failing early warnings for frames > FRAME_WARN (112 KB, 87.5%) and chains > CHAIN_WARN (140 KB, 87.5%)."""
+    warns = []
+    for f in code.functions[n0:n1]:
+        fb_bytes = frame_bytes(f)
+        if FRAME_WARN < fb_bytes <= FRAME_BUDGET:
+            fidx = f.findex.value
+            src = built.get(fidx, ('?',))[0]
+            warns.append(f'WARNING: f@{fidx} {src} frame {fb_bytes / 1024:.1f} KB over FRAME_WARN '
+                         f'{FRAME_WARN // 1024} KB (budget {FRAME_BUDGET // 1024} KB)')
+    for size, path, fns in _chain_over(code, n0, n1, built, CHAIN_WARN, max_limit=CHAIN_BUDGET):
+        names = ' > '.join(f'f@{j} {built.get(j, ("?",))[0]} {frame_bytes(fns[j]) / 1024:.1f} KB' for j in path)
+        warns.append(f'WARNING: chain {size / 1024:.1f} KB over CHAIN_WARN {CHAIN_WARN // 1024} KB '
+                     f'(budget {CHAIN_BUDGET // 1024} KB): {names}')
+    return warns
 
 
 DIRECT = frozenset(('Call0', 'Call1', 'Call2', 'Call3', 'Call4', 'CallN'))
@@ -1033,6 +1065,7 @@ def _check_one(scenario_name, boot_name, want_commands, known):
                                 keys.get('roleplay'))
     commands = list(command_sites(code, code.functions[n0:n1], built)) if want_commands else []
     other, flow, key, n_funcs, n_ops = lint(code, n0, n1, built)
+    warnings = budget_warnings(code, n0, n1, built)
     seen = {key(x) for x in flow}
     new = [x for x in flow if key(x) not in known]
     issues = other + new
@@ -1043,6 +1076,7 @@ def _check_one(scenario_name, boot_name, want_commands, known):
         'boot': boot_name,
         'commands': commands,
         'issues': issues,
+        'warnings': warnings,
         'seen': seen,
         'n_funcs': n_funcs,
         'n_ops': n_ops,
@@ -1111,8 +1145,12 @@ def main(argv=None):
         for site in res['commands']:
             print('command', *site, sep=chr(9))
         seen |= res['seen']
+        warnings = res.get('warnings') or []
+        if warnings:
+            print(NL.join(warnings))
         issues = res['issues']
-        print(NL.join(issues))
+        if issues:
+            print(NL.join(issues))
         label = f"{res['scenario'] or 'default'}/{res['boot']}" if multi_scenario else res['boot']
         print(f"{label}: {res['n_funcs']} appended functions ({res['n_ops']} ops), {len(issues)} issues "
               f"({res['accepted']} accepted unassigned / untrapped in {BASELINE.name})", flush=True)
