@@ -28,7 +28,7 @@ from rules.research.catalog import (
     BONUS, BUILDINGS, CAMPAIGN, CAP, CHOAM, CHOAM_TECHS, COMMAND_POST, FACTION_CATALOG,
     FUSION_PLANT, GROW, KEYS, LANDSRAAD_QUARTERS, PASSIVE, K_ASN_CELL, K_ASN_UNIT, K_AUTH_PROP,
     K_CHOAM_SUP, K_CMD_POST, K_CP5, K_EQUIP_SLOT, K_FUSION, K_GRIDEX, K_HIGH_CMD, K_INTEL_NET,
-    K_LANDSRAAD_Q, K_POL_STR, K_SIEGE, K_WORKSHOP,
+    K_LANDSRAAD_Q, K_MIL_THREAT, K_POL_STR, K_SIEGE, K_WORKSHOP,
     candidates, effect_gain, factions,
 )
 from rules.research.state import (
@@ -53,6 +53,7 @@ CHOAM_REQ_MAX_ETA = 90.0      # days: max CH_FINISH ETA counting as a viable CHO
 CHOAM_REQ_MIN_SOL = 2000.0    # minimum Solari stock before requesting/allowing CHOAM Support / Manipulation
 VOL_MATURE_STRUCTS = 7        # owned structures at which voluntary Phase-0 campaign stops yielding to grow
 CAP_FUEL_MIN = 25.0           # net FuelCell production below this requests K_FUSION for dfuel factions
+CAP_MIL_THREAT_FC = 8.0       # free FuelCell below which dfuel factions post formal CAP offer for K_MIL_THREAT post-DefenseSystems
 CAP_FUEL_EARLY = 10.0         # FuelCell capacity below this boosts K_FUSION once buildable
 CAP_FUEL_TIGHT = 2.0          # net FuelCell at/below this triggers midgame K_FUSION / FuelCell tech priority
 CAP_FUEL_MIN_STRUCTS = 3      # minimum owned structures (Main Base + >=2 villages) before K_FUSION is requested
@@ -123,7 +124,7 @@ _BASE_FLOATS = (
     float(RR_P_AUTH), float(RR_P_CAMPAIGN), float(RR_P_CAMPAIGN_URG),
     float(RR_P_GROW), float(RR_P_CORRINO_CORE), float(RR_P_CORRINO_LATE),
     _VOL_LO_PRIO, _VOL_MAT_SIEGE_PRIO, _VOL_MAT_GEAR_PRIO, _AUTH_CAP_PRIO,
-    float(CAP_FUEL_MIN), float(CAP_FUEL_EARLY), float(CAP_FUEL_TIGHT), float(CAP_FUEL_PRE_PRIO),
+    float(CAP_FUEL_MIN), float(CAP_MIL_THREAT_FC), float(CAP_FUEL_EARLY), float(CAP_FUEL_TIGHT), float(CAP_FUEL_PRE_PRIO),
     float(CAP_FUEL_EARLY_SOL_NET), float(CAP_FUEL_EARLY_SOL), float(CAP_HC_PEACE_PRIO),
     float(FUEL_TECH_DFUEL_NET), float(FUEL_TECH_MIL_BONUS), float(FUEL_TECH_MKT_BONUS), float(FUEL_TECH_CUT_FLOOR),
     float(CAP_CP5_EARLY_PRIO),
@@ -415,6 +416,7 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
     capped = fb.reg(bl)
     cp5_early = fb.reg(bl)
     dfuel_need = fb.reg(bl)
+    dfuel_mt = fb.reg(bl)
     dfuel_low = fb.reg(bl)
     dfuel_early = fb.reg(bl)
     auth_b = fb.reg(bl)
@@ -422,6 +424,7 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
     fb.op('Bool', dst=capped, value=False)
     fb.op('Bool', dst=cp5_early, value=False)
     fb.op('Bool', dst=dfuel_need, value=False)
+    fb.op('Bool', dst=dfuel_mt, value=False)
     fb.op('Bool', dst=dfuel_low, value=False)
     fb.op('Bool', dst=dfuel_early, value=False)
     fb.op('Bool', dst=auth_b, value=False)
@@ -443,8 +446,12 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
     fb.label(nc5e)
 
     nfu, fu_alt, fu_go, fl_yes, nfe, fe_yes = _uid('rfu'), _uid('rfa'), _uid('rfg'), _uid('rfly'), _uid('rfe'), _uid('rfey')
+    nmt = _uid('rmt')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=fu_alt)
     fb.op('JSLt', a=snap.structs, b=b.const('i32', CAP_FUEL_MIN_STRUCTS), offset=fu_alt)
+    fb.op('JSGte', a=snap.fc_net, b=s.f(CAP_MIL_THREAT_FC), offset=nmt)
+    fb.op('Bool', dst=dfuel_mt, value=True)
+    fb.label(nmt)
     fb.op('JSLt', a=snap.fc_net, b=s.f(CAP_FUEL_MIN), offset=fu_go)
     fb.label(fu_alt)
     fb.op('JSLt', a=snap.structs, b=i_fe_st, offset=nfu)
@@ -512,6 +519,7 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
         has_auth = cat['has_auth_prop']
         splits_cmd = cat['cp5_splits_cmd_post']
         has_fuel = cat['has_fusion']
+        has_mil_threat = cat['has_mil_threat']
         s1_lbl = _uid('rcs1')
 
         # --- Slot 0: primary CP / early Fuel / Command Post / HighCommand
@@ -526,10 +534,18 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
         c_cp5e = _uid('rcc5')
         if has_fuel:
             fb.op('JFalse', cond=dfuel_need, offset=c_cp5e)
-            _avail_key(fb, b, res, s, name, K_FUSION, c_cp5e)
+            c_mt0 = _uid('rcmt') if has_mil_threat else c_cp5e
+            _avail_key(fb, b, res, s, name, K_FUSION, c_mt0)
             _set_slot(fb, cx, s.s0, s, lit(K_FUSION), f_pri, lit(0.0), lit(_FUSION_DAYS), f_val, f_ev)
             fb.op('Mov', dst=s0_kind, src=k2)
             fb.op('JAlways', offset=s1_lbl)
+            if has_mil_threat:
+                fb.label(c_mt0)
+                fb.op('JFalse', cond=dfuel_mt, offset=c_cp5e)
+                _avail_key(fb, b, res, s, name, K_MIL_THREAT, c_cp5e)
+                _set_slot(fb, cx, s.s0, s, lit(K_MIL_THREAT), lit(RR_P_FUEL_EARLY), lit(0.0), lit(0.0), lit(56.0), lit(EV_CAP_FUEL_EARLY))
+                fb.op('Mov', dst=s0_kind, src=k2)
+                fb.op('JAlways', offset=s1_lbl)
 
         fb.label(c_cp5e)
         c_cmd = _uid('rccm')
@@ -576,9 +592,16 @@ def _emit_cap_owner(fb, b, cx, fac, res, snap, now, s):
         if has_fuel:
             fb.op('JEq', a=s0_kind, b=k2, offset=s1_cp5)
             fb.op('JFalse', cond=dfuel_need, offset=s1_cp5)
-            _avail_key(fb, b, res, s, name, K_FUSION, s1_cp5)
+            s1_mt = _uid('rs1m') if has_mil_threat else s1_cp5
+            _avail_key(fb, b, res, s, name, K_FUSION, s1_mt)
             _set_slot(fb, cx, s.s1, s, lit(K_FUSION), f_pri, lit(0.0), lit(_FUSION_DAYS), f_val, f_ev)
             fb.op('JAlways', offset=cap_done)
+            if has_mil_threat:
+                fb.label(s1_mt)
+                fb.op('JFalse', cond=dfuel_mt, offset=s1_cp5)
+                _avail_key(fb, b, res, s, name, K_MIL_THREAT, s1_cp5)
+                _set_slot(fb, cx, s.s1, s, lit(K_MIL_THREAT), lit(RR_P_FUEL_EARLY), lit(0.0), lit(0.0), lit(56.0), lit(EV_CAP_FUEL_EARLY))
+                fb.op('JAlways', offset=cap_done)
 
         fb.label(s1_cp5)
         s1_cmd = _uid('rs1c')

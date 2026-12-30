@@ -917,7 +917,7 @@ def _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, 
     fb.op('JEq', a=no_, b=1, offset=u + 'nb')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st_w, 1, no_), offset=u + 'nb')
     fb.op('Incr', dst=ne)
-    fb.op('JSGte', a=ne, b=b.const('i32', TURRET_EXPOSED), offset=end_lbl)
+    fb.op('JSGte', a=ne, b=b.const('i32', TURRET_EXPOSED + 1), offset=end_lbl)
     fb.op('JAlways', offset=u + 'nb')
     fb.label(u + 'nbd')
     sgres_f = _global_map(fb, b, cx, 'sgres_f')

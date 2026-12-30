@@ -86,6 +86,7 @@ KEYS = (
     Key('dev', 'IntelligenceNetwork'),                      # 43 K_INTEL_NET (Corrino AbsolutePower / Harkonnen & Ecaz IntelligenceNetwork)
     Key('unlock', LANDSRAAD_QUARTERS),                      # 44 K_LANDSRAAD_Q (Main_LandsraadQuarters: Corrino AbsolutePower / DiplomaticManoeuvers / LandsraadWhispers)
     Key('dev', 'PoliticalStrength'),                        # 45 K_POL_STR (+50 max Influence/Landsraad agent, +1 Landsraad slot)
+    Key('dev', 'MilitaryThreat'),                           # 46 K_MIL_THREAT (+30% FuelCell, -1 mech FC upkeep; post-DefenseSystems)
 )
 
 # ---- named key index constants
@@ -136,6 +137,7 @@ K_HARK_MARTIAL = 42
 K_INTEL_NET = 43
 K_LANDSRAAD_Q = 44
 K_POL_STR = 45
+K_MIL_THREAT = 46
 
 # ---- owners & shared compatibility tables
 
@@ -383,6 +385,7 @@ def _build_faction_catalog(buildings):
                 'water_upkeep': info['water_upkeep'],
                 'unlocked_by': unlocks[0] if unlocks else None,
             }
+        mt_targets = tuple(t for t, _ in candidates(fac, KEYS[K_MIL_THREAT]))
         out[fac] = {
             'buildings': fac_bldgs,
             'combined_nodes': combined,
@@ -390,6 +393,7 @@ def _build_faction_catalog(buildings):
             'cp5_splits_cmd_post': resolved['cp5'] != resolved['cmd_post'],
             'has_siege': bool(resolved['siege']),
             'has_fusion': bool(resolved['fusion']),
+            'has_mil_threat': bool(resolved['fusion']) and mt_targets != resolved['fusion'],
             'has_monument': bool(resolved['monument']),
             'defense_keys': DEFENSE_KEYS,
             'opportunity_keys': FACTION_OPPORTUNITY_KEYS.get(fac, ()),

@@ -4,10 +4,17 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
-- **Step 106 (verified offline, live in Match #148 `corrino-dom`):** Expanded CDB-verified Harkonnen & Corrino comp styles in `docs/strategy/DOCTRINE.md` (`5` distinct styles each):
+- **Step 107 (verified offline, queued for live `corrino-dom` / `hark-sce` testing):** Fuel-Cell & `SpacingGuildBranch` reliability for `dfuel` army styles (`research/catalog.py`, `research/producers.py`, `quirks.py`, `build.py`, `mainrank.py`).
+  - Added formal `CAP` research offer `K_MIL_THREAT` (`MilitaryThreat`, +30% FC & -1 mech FC upkeep) in `research/producers.py` when `dfuel` is active, `DefenseSystems`/`K_FUSION` is already researched, and `fc_net < 8.0`.
+  - Added `'FuelCellFactory'` to `FULL_VILLAGE_KEEP` (`quirks.py`) so full Geothermal/Volcano villages can swap in Fuel Cell production.
+  - Relaxed `SpacingGuildBranch` `wveto` (`build.py` `build_wonder` + `mainrank.py` `_emit_sgb_rank`) for `dfuel` styles (`centre` allows second-ring bordering-centre villages, `front` raises hard veto `2 -> 3` with `-25` penalty at `ne == 2`, `far` relaxes `WONDER_MIN_M 0.75 -> 0.45`) so `Imperial Fleet` / `Harpy Air-Siege` actually unlock their ships/flagships.
+
+- **Step 106 (`757bd42`, live-verified in Matches #148–149):** Expanded CDB-verified Harkonnen & Corrino comp styles in `docs/strategy/DOCTRINE.md` (`5` distinct styles each):
   - **Harkonnen:** `Meat grinder (30)`, `Executioner Juggernaut (25)` (`50%` Late / `45%` Siege Executioners), `Harpy Air-Siege (20)` (`25%` Late / `20%` Siege Harpies + Overlord, `dfuel=T`), `Cerberus Pack (15)` (`40%` Early / `35%` Late Cerberus dive), `Stealth (10)`.
   - **Corrino:** `Legion (30)`, `Bombardment (20)` (`50%` Siege Artillery Drones), `Sardaukar Shock (20)` (zero-Fuel-Cell blitz, `45%` Late / `65%` Siege Sardaukar, `dfuel=F`), `Imperial Fleet (15)` (`25%` Late / `30%` Siege Hammers [`HeavyDemo` 4.25 base DPS] + Cronos), `Pyre (15)` (`35%` Late / `25%` Siege Incinerators + Sardaukar, `dfuel=F`).
   - **Match #147 (`hark-sce`, `934008f`, `20261230-141122-d3ff3944-789cc39420.log`):** Loss — Ecaz Hegemony `g=7,753` (`HEALTH OK`, `0` Harkonnen warnings, `119/121` `wsafe`). Verified Steps 102–105 live: `dstyle=Stealth`, `dmode -> Siege` (`g=3,660`), `12/12` Siege gear swaps succeeded, `0` traps, `Foliage` `-18%` HP in Wave 1, only 1 `disrupt` window.
+  - **Match #148 (`corrino-dom`, `757bd42`, `20261230-143026-39618e56-1f080087f0.log`):** Loss — Atreides Economy `g=6,387` (`HEALTH OK`, `0` Corrino warnings, `0` `bstall`). Rolled `dstyle=3` (`Imperial Fleet`), exposing `SpacingGuildBranch` `wveto` and `MilitaryThreat` starvation (`fc=0` for 1,740g) fixed in Step 107.
+  - **Match #149 (`hark-afv`, `757bd42`, `20261230-144257-f9bd276c-8ff2fd1521.log`):** Loss — outlier fast Insane Fremen Hegemony `g=4,787` (80 min) (`HEALTH OK`, `0` Harkonnen warnings, `0` `bstall`, `68/74` Cron Oppressions, `24/24` `wsafe`).
 
 - **Step 101 (`302b938`, live-verified in Matches #144–146):** Competitive Governorship Charter defense & offense (`councilobj.py`, `councilgate.py`, `councilsteer.py`, `mainrank.py`).
   - Sitting-Governor decoy defense (`councilobj.py` `emit_hold_decoy`): when `obj == 'hold'`, invests surplus Influence above `LossOfRights` `inf_reserve` into a safe decoy charter (`act='decoy'`) to keep `DuneGovernor` and owned `CouncilSpeaker` off the next Landsraad ballot.
