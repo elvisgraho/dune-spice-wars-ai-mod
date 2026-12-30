@@ -15,6 +15,8 @@ BC_AMP_MIN = 2       # living controllable structure-amplifying units (e.g. Corr
 BC_AMP_K = 1.0       # power multiplier for po / pmo (and mo when >= BC_AMP_MIN in muster); 1.0 keeps raw army power authoritative (burn-stacking adds 0 power vs enemy armies Da)
 BC_UNR_ND_GAIN = 30.0  # u: ndland improvement that immediately retries `intervene:2` within Supply Drop range
 BC_UNR_DROP_CD = 180.0  # s: cooldown between drop-range retries when ndland did not improve (prevents 30s oscillation)
+BC_UNR_MIN_N = 3        # minimum reachable combat armies needed to clear `VK_UNR_B` without Supply Drop range
+BC_UNR_MIN_SH = 0.35    # minimum reachable share of combat army power needed to clear `VK_UNR_B`
 VK_UNR_D = 'vkud'    # faction -> last ndland(fac, be) recorded while `VK_UNR_B` is active
 VK_UNR_DT = 'vkudt'  # faction -> game time of last drop-range retry / initial unreachable stamp
 
@@ -94,16 +96,36 @@ def emit_press_retry(fb, b, cx, helpers, st, fac, ld, be, t, retry, blocked):
     fb.label(u + 'own')
     has_army = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=has_army, value=False)
+    rch_n = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=rch_n, src=b.const('i32', 0))
+    tot_pw = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=tot_pw, src=b.const('f64', 0.0))
+    rch_pw = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rch_pw, src=b.const('f64', 0.0))
+    apw = fb.reg(cx.t('f64'))
     arr, n = _my_armies(fb, b, fac, blocked)
-    a = _army_loop(fb, b, arr, n, fb.reg(cx.t('i32')), u + 'a', u + 'drop')
+    a = _army_loop(fb, b, arr, n, fb.reg(cx.t('i32')), u + 'a', u + 'chk')
     fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset=u + 'a')
     _combat_army(fb, b, cx, a, be, u + 'a')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=u + 'a')
     fb.op('Bool', dst=has_army, value=True)
+    if 'pw' in helpers:
+        fb.op('Call1', dst=apw, fun=helpers['pw'], arg0=a)
+    else:
+        fb.op('Mov', dst=apw, src=b.const('f64', 1.0))
+    fb.op('Add', dst=tot_pw, a=tot_pw, b=apw)
     ok = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=ok, fun=helpers['press_reach'], arg0=a, arg1=be)
-    fb.op('JTrue', cond=ok, offset=retry)
+    fb.op('JFalse', cond=ok, offset=u + 'a')
+    fb.op('Incr', dst=rch_n)
+    fb.op('Add', dst=rch_pw, a=rch_pw, b=apw)
     fb.op('JAlways', offset=u + 'a')
+    fb.label(u + 'chk')
+    fb.op('JSLt', a=rch_n, b=b.const('i32', BC_UNR_MIN_N), offset=u + 'drop')
+    fb.op('JSLte', a=tot_pw, b=b.const('f64', 0.0), offset=u + 'drop')
+    req_pw = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=req_pw, a=tot_pw, b=b.const('f64', BC_UNR_MIN_SH))
+    fb.op('JSGte', a=rch_pw, b=req_pw, offset=retry)
     fb.label(u + 'drop')
     fb.op('JFalse', cond=has_army, offset=blocked)
     if 'ndland' not in helpers:

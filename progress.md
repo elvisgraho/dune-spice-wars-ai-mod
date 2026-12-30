@@ -4,10 +4,14 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
-- **Step 96 (verified offline, live in Match #138 `hark-afv`):** Harkonnen & universal macro fixes from Match #136 (`build.py`, `factions/harkonnen/oppress.py`, `spicearb.py`):
+- **Step 97 (verified offline, live in Match #139 `corrino-fev`):**
+  - `bkcamp/numbers.py` (656L): Updated `emit_press_retry` to require a real reachable force (`rch_n >= 3` and `rch_pw >= 0.35 * tot_pw`) before clearing `VK_UNR_B`, preventing lone forward raiders from reopening `intervene` and causing `intervene <-> disrupt` ping-pong.
+
+- **Step 96 (`355c44a`, live-verified in Match #138):** Harkonnen & universal macro fixes from Match #136 (`build.py`, `factions/harkonnen/oppress.py`, `spicearb.py`):
   - `build.py` (1,230L): Removed `rfaf` bypass in `build_spice_first` and exempted `Refinery` from `build_airfield`'s `afw` drop so un-harvested Spice fields always build `Refinery` first.
   - `factions/harkonnen/oppress.py` (473L): Added 3-day MP horizon comfort scale (`OPP_MP_COMFORT = 200.0`) when `cpf < 12` & `mpn > 0` so `OppressionHeadquarter` + `feyd` doesn't lock out high-production villages (`P = 227–241`) at `pay = 0`.
   - `spicearb.py` (789L): Kept a `5.0`-Spice anti-drift late cushion inside `TR_LATE = 90s` even when `sol < ARB_SOL_HARD (600)` so sub-1 Spice drift or a late recall cannot miss Imperial Tax.
+  - **Match #138 (`hark-afv`, `355c44a`, `20261230-085745-ae7797a8-88d1fc6edf.log`):** Loss — fast Atreides Economy at `g=5,105` (`HEALTH OK`, `0` Harkonnen warnings, `0` `bstall`, `0` `soldis`, `6/6` taxes paid). Step 96 verified PASS: `45/85` `feyd` Oppressions (`mv% 0/37/89` vs `18/52` in #136), `35 chbuy` blocks (`20,845` Solari), out-paced by Insane Atreides' `+955/d` Solari (`5.4x` Harkonnen's `+177/d`) while cross-map from `Arrakeen`.
 
 - **Step 95 (`6c12aef`, live-verified in Matches #135–137):** Cross-map foothold staging (`vheg.py`, `bkcamp/capkeep.py`, `bkcamp/vleg.py`, `bkcamp/muster.py`) + Crisis-Coalition truce override (`contender.py`, `bkill.py`, `pairs.py`, `peace.py`) & public siege evidence in `_bk_split` (`armyclaims.py`).
   - Extended `_build_ff_owner_pw_floor` and `_ff_power`/`ff_ok` (`ff_bar_k`: `1.50/1.15 -> 1.15/0.85`) to relax foothold/stepping-stone power bars during Victory/Hegemony Emergency (`REAL_ETA`/`CH_FINISH <= 15d`), lowered neutral stepping-stone arrival supply floor (`BC_VIL_ARR_K 0.55 -> 0.35`, neutral cap `41.67`), and credited `+10` emergency dry-walk margin (`<= 20%` HP loss) on `from_land=True`.
