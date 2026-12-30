@@ -32,7 +32,7 @@ Mechanics every faction plays by; the faction files list only deviations.
 
 **Where the transcripts don't transfer** (check each idea against these before coding):
 - They describe 4-player FFA on Dune Medium between skilled humans. Our matches are AI vs AI plus one human, on testbed maps; other player counts, team modes and maps change the specials on offer (they rotate; Polar Sink is a Dune Medium constant), the spawn distances and the "3v1 the leader" dynamics.
-- Plays often hinge on a councilor (Piter's cheap ops, Stakhanov's isolation, Jamis' liberation Authority, Paul's sietch Authority). Which councilors an AI faction has is unread (R2); a councilor-dependent idea is a no-op or harmful without that councilor.
+- Plays often hinge on a councilor (Piter's cheaper missions, Stakkanov's isolation, Jamis' liberation Authority, Paul's sietch Authority). Check the acting faction's [active councilor passives](../../tools/rules/factions/common.py) before valuing a bonus. Either slot can provide it.
 - AI difficulty changes start resources and production (`faction@startResourcesByDifficulty`, `baseProductionsByDifficulty`): timings like "main base buildings by month 2" are human-Normal numbers.
 - Humans read and exploit fixed behavior. A rule that always fires the same way (always turtle until X, always pressure Y at minute Z) is a free read for the human; keep vanilla's weighted random pick and hysteresis, and prefer graded weights to switches.
 

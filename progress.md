@@ -4,6 +4,11 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
+- **Step 91, agent transfers and councilor decisions. Offline checks only.**
+  - #132–134 recorded 349, 720 and 275 Harkonnen `agmove` rows respectively with `src=ISpaceGuild n=2`. In #133 at g3331–3334 the source alternated between Field and Guild roughly every half second. The old row omitted the destination. The Tessia helper treated a Guild target register index as a literal count for every house, letting Guild take a third or fourth agent that Authority recovery could pull straight back. Check the new `dst` field for repeated transfers and confirm Guild stops at its one- or two-agent campaign target.
+  - #133 had 59 successful manual Oppressions and seven storm refusals at Tabkhelon. The selector now checks legality before replacing a paying candidate. Check for an alternate pick during storms and timely recovery when they clear.
+  - [Councilors](tools/rules/factions/common.py) use the active character passive. [Agent and mission priorities](tools/rules/factions/espionage.py) are together. Check Tessia's Defense Breaches at Landsraad 1, Piter's mission-specific Intel thresholds and combined Cron/Feyd income in future play. No match run for this step.
+
 - **Step 78, goal-specific unit mixes and gear. Offline checks only.** Check
   `army-goals-78` for repeated Probe swaps in Meat grinder (#109), Unchained
   Cerberus counts (#110), first-slot Stealth Gear, and the balance of siege damage

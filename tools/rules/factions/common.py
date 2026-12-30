@@ -1,69 +1,38 @@
-"""Shared faction checks, attribute lookups, and data-driven councillor registry.
-
-Every councillor entry is verified against `data.cdb` at build time: attribute indices are
-resolved via `_attr_index` and trait IDs are validated against the `trait` sheet so a game
-update that renames or shifts an entry fails the build loudly instead of reading stale IDs.
-"""
-from functools import lru_cache
-
+"""Shared faction checks. Councilor identity comes from the permanent passive applied by assignCouncilor."""
 from rules.common import _has_trait, _uid, game_rows
-from rules.thresholds import _attr_index
 
-# Canonical councillor key -> ('attr', attribute_id) or ('trait', trait_id), verified in data.cdb (all 28 playable skirmish councillors).
+
+# Rule keys -> character ids. Keep each house together and let CastleDB resolve passive names.
 COUNCILLORS = {
-    # Harkonnen
-    'cron': ('attr', 'Outpost_OnTAbilityStart_TRes2Gain_PerEmptySlot_Flat'),  # SlavemasterPassive
-    'feyd': ('attr', 'Faction_WhileOneOutpostTTraitActive_GainTTrait2'),      # FeydPassive
-    'kudu': ('attr', 'FactionArmy_InZoneWithOperation_Armor_Flat'),           # UmmanPassive
-    'piter': ('attr', 'Agt_SacrificeUsed_DecreaseOperationCost_MRatio'),      # PiterPassive
-    # Corrino
-    'irulan': ('attr', 'Faction_DuplicateEachBuildingLimit_Flat'),            # IrulanPassive
-    'mohaim': ('attr', 'Landsraad_CharterInvestmentScore_ARatio'),            # MohiamPassive
-    'garon': ('trait', 'ZumPassive'),                                         # ZumPassive
-    'fenring': ('attr', 'WorldEvent_NoZoneOwner'),                            # FenringPassive
-    # Atreides
-    'jessica': ('attr', 'Allow_PeaceForce'),                                  # JessicaPassive
-    'paul': ('attr', 'OnAlly_Sietch_RevealNearestSietch'),                    # PaulPassive
-    'thufir': ('attr', 'Agt_StartingTrait_Flat'),                             # ThufirPassive
-    'yueh': ('attr', 'Infantry_Life_ARatio'),                                 # YuehPassive
-    # Fremen
-    'jamis': ('trait', 'JamisPassive'),                                       # JamisPassive
-    'stilgar': ('trait', 'StilgarPassive'),                                   # StilgarPassive
-    'shimoom': ('attr', 'Outpost_TResProd_PerEmptySlot_Flat'),                # ShimoomPassive
-    'ramallo': ('attr', 'TRes_ProdPerTUnit2_Flat'),                           # RamalloPassive
-    # Smugglers
-    'stakkanov': ('attr', 'Village_NotAdjacentToSelfRegion_GainTTrait'),      # OperativePassive
-    'staban': ('attr', 'UH_ExtensionSlot_Flat'),                              # StabbanPassive
-    'lingar': ('trait', 'LingarPassive'),                                     # LingarPassive
-    'intelbroker': ('attr', 'Trade_GainInfiltrationLevelInFaction_Flat'),     # IntelBrokerPassive
-    # Ecaz
-    'mesa': ('attr', 'Outpost_Abandon_RefundAuthorityCaptureCost_ARatio'),    # MesaPassive
-    'sanya': ('trait', 'SanyaPassive'),                                       # SanyaPassive
-    'rivvy': ('attr', 'Army_MaxLevel_GainTTrait'),                            # RivvyPassive
-    'ibbo': ('trait', 'IbboVipp'),                                            # IbboVipp
-    # Vernius
-    'bronso': ('attr', 'Faction_Outpost_Cost_SingleAdjacentRegion_MRatio'),   # BronsoPassive
-    'bolig': ('attr', 'Allow_MainBuildingSimultaneousConstruction_SameDistrict_Flat'),  # BoligPassive
-    'cammar': ('attr', 'Faction_TResGain_OnWar_Flat'),                        # CammarPassive
-    'tessia': ('attr', 'Mission_Infiltration_RequiredLevelReduction_Flat'),   # TessiaPassive
+    'Harkonnen': {'cron': 'Slavemaster', 'kudu': 'Umman', 'feyd': 'Feyd', 'piter': 'Piter'},
+    'Corrino': {'irulan': 'Irulan', 'mohiam': 'Mohiam', 'garon': 'Zum', 'fenring': 'Fenring'},
+    'Atreides': {'jessica': 'Jessica', 'paul': 'Paul', 'thufir': 'Thufir', 'yueh': 'Yueh'},
+    'Fremen': {'jamis': 'Jamis', 'stilgar': 'Stilgar', 'shimoom': 'Shimoom', 'ramallo': 'Ramallo'},
+    'Smugglers': {'stakkanov': 'Operative', 'staban': 'Staban', 'lingar': 'Lingar', 'intelbroker': 'Intelbroker'},
+    'Ecaz': {'mesa': 'Mesa', 'sanya': 'Sanya', 'rivvy': 'Rivvy', 'ibbo': 'Ibbo'},
+    'Vernius': {'bronso': 'Bronso', 'bolig': 'Bolig', 'cammar': 'Cammar', 'tessia': 'Tessia'},
 }
 
 
-@lru_cache(maxsize=1)
-def _trait_ids():
-    return frozenset(r['id'] for r in game_rows('trait'))
+def _passives():
+    """Validate all playable rosters, including councilors with no special rule yet."""
+    houses = {r['id']: r for r in game_rows('faction')}
+    characters = {r['id']: r for r in game_rows('character')}
+    traits = {r['id'] for r in game_rows('trait')}
+    result = {}
+    for house, roster in COUNCILLORS.items():
+        playable = {r['id'] for r in houses[house]['characters']['councilors']}
+        if set(roster.values()) != playable:
+            raise ValueError(f'{house} councilor roster differs from CastleDB: {playable ^ set(roster.values())}')
+        for key, character in roster.items():
+            trait = characters[character].get('passiveTrait')
+            if key in result or trait not in traits or trait in result.values():
+                raise ValueError(f'Invalid or ambiguous councilor {house}/{key}: {trait!r}')
+            result[key] = trait
+    return result
 
 
-def _resolve_councillor(key):
-    """Return ('attr', int_index) or ('trait', validated_trait_id) for canonical councillor `key`."""
-    kind, ref = COUNCILLORS[key]
-    if kind == 'attr':
-        return 'attr', _attr_index(ref)
-    if kind == 'trait':
-        if ref not in _trait_ids():
-            raise ValueError(f'factions.common: unknown councillor trait {ref!r} for {key!r}')
-        return 'trait', ref
-    raise ValueError(f'factions.common: bad councillor spec {(kind, ref)!r} for {key!r}')
+PASSIVES = _passives()
 
 
 def is_faction(fb, b, cx, fac, name, no_lbl):
@@ -91,50 +60,25 @@ def jump_if_attr(fb, b, cx, obj, attr_idx, yes):
     fb.op('JTrue', cond=flag, offset=yes)
 
 
-def jump_unless_attr(fb, b, cx, obj, attr_idx, no):
-    """Jump to `no` unless `obj` carries attribute index `attr_idx`."""
-    flag = fb.reg(cx.t('bool'))
-    has_attr(fb, b, cx, obj, attr_idx, flag)
-    fb.op('JFalse', cond=flag, offset=no)
+def jump_if_councillor(fb, b, cx, fac, key, yes):
+    """Check this faction's active passive, independent of slot order and other bonuses."""
+    obj = fb.reg(cx.t('ent.Object'))
+    fb.op('Mov', dst=obj, src=fac)
+    _has_trait(fb, b, cx, obj, PASSIVES[key], yes)
+
+
+def jump_unless_councillor(fb, b, cx, fac, key, no):
+    yes = _uid('hcu')
+    jump_if_councillor(fb, b, cx, fac, key, yes)
+    fb.op('JAlways', offset=no)
+    fb.label(yes)
 
 
 def has_councillor(fb, b, cx, fac, key, dst):
-    """dst (bool register) = faction `fac` has councillor `key` active."""
-    kind, ref = _resolve_councillor(key)
-    if kind == 'attr':
-        has_attr(fb, b, cx, fac, ref, dst)
-        return
     fb.op('Bool', dst=dst, value=False)
-    fo = fb.reg(cx.t('ent.Object'))
-    fb.op('Mov', dst=fo, src=fac)
     yes, done = _uid('hcy'), _uid('hcd')
-    _has_trait(fb, b, cx, fo, ref, yes)
+    jump_if_councillor(fb, b, cx, fac, key, yes)
     fb.op('JAlways', offset=done)
     fb.label(yes)
     fb.op('Bool', dst=dst, value=True)
     fb.label(done)
-
-
-def jump_if_councillor(fb, b, cx, fac, key, yes):
-    """Jump to `yes` when faction `fac` has councillor `key` active."""
-    kind, ref = _resolve_councillor(key)
-    if kind == 'attr':
-        jump_if_attr(fb, b, cx, fac, ref, yes)
-        return
-    fo = fb.reg(cx.t('ent.Object'))
-    fb.op('Mov', dst=fo, src=fac)
-    _has_trait(fb, b, cx, fo, ref, yes)
-
-
-def jump_unless_councillor(fb, b, cx, fac, key, no):
-    """Jump to `no` unless faction `fac` has councillor `key` active."""
-    kind, ref = _resolve_councillor(key)
-    if kind == 'attr':
-        jump_unless_attr(fb, b, cx, fac, ref, no)
-        return
-    fo = fb.reg(cx.t('ent.Object'))
-    fb.op('Mov', dst=fo, src=fac)
-    yes = _uid('hcu')
-    _has_trait(fb, b, cx, fo, ref, yes)
-    fb.op('JAlways', offset=no)
-    fb.label(yes)

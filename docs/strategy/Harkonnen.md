@@ -10,7 +10,11 @@ B tier. **Pillage machine with a cheap, fast-replaced army.** Wins by CHOAM (wit
 
 **Sacrifice:** the agent dies; -30% Solari and intel cost, -100% preparation time, undetectable, no capture. **Rebellion:** rebels occupy the village, -100% production, buildings disabled until the rebels die (sources: oppression, Fremen Awaken the People, Mother Ramallo, Authority deficit).
 
-**Councillors:** Cron Vatia (oppressed villages build 200% faster; +2 manpower per empty slot on oppression; +50 Solari per rebel killed) · Umman Kudu (+2 manpower; -30% recruit time; +1 armor with a Harkonnen operation active in the region) · Feyd-Rautha (Corruption: the elected enemy loses 30 standing, Harkonnen immune; +20% Influence and +100% agent recruitment while a village is oppressed) · Piter De Vries (each sacrifice permanently -15% mission costs; +60 Solari per current agent on sacrifice).
+**Councillors**
+- Cron Vatia triples construction speed in oppressed villages, refunds 2 Manpower per empty slot and pays 50 Solari per rebel killed.
+- Umman Kudu adds 2 Manpower, cuts recruitment time by 30% and grants 1 armor in regions with an active Harkonnen operation.
+- Feyd-Rautha grants 20% more Influence and doubles agent recruitment while at least one village is oppressed. Corruption costs the elected enemy 30 standing. Harkonnen is immune.
+- Piter De Vries pays 60 Solari per current agent on sacrifice. Each sacrifice multiplies future costs of **that mission** by 0.85. [Intel budgeting](../../tools/rules/factions/harkonnen/intel.py) counts sacrifices by mission ID.
 
 **Heroes:** Glossu Rabban (+1 heavy militia per village; uncontrollable units near him become Thralls: +20% damage, +1 armor, +20% speed, and buff him; Gladiator Drugs toggles nearby non-mech units uncontrollable) · Iakin Nefud (steals an ally's health instead of dying; Bloodthirsty per nearby death, ×20: +1 power, +0.5 armor; Cannon Fodder: nearby level-1 units lose upkeep / CP, refund 50% on death, can't regenerate).
 

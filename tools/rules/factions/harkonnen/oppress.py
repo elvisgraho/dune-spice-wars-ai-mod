@@ -23,7 +23,8 @@ the draw ignores that, so the rule picks the village itself.
   then picks no village and the wrapper records `oppnone`). Net = P x OPP_NET + Feyd's bonus - Manpower cost x
   Manpower's price now; the price is 4 x mv, mv = 1 - stock / cap (Faction.getMaxResStock), and Cron Vatia's refund of
   2 per empty slot (getEmptyOutpostSlots) comes off the 20. Logs `opick` (f, s = best candidate, p = its P, pay 1 / 0,
-  bn = Feyd's bonus, mv% = mv (the row key is `mv`, x100), cr / fy = Cron / Feyd attribute read) once per scoring.
+  bn = Cron bounty plus incremental Feyd income, mv% = mv (the row key is `mv`, x100),
+  cr / fy = active Cron / Feyd passives) once per scoring.
 - `oppress`: the useAbilityOn call -> logs its result (f, r), except NoVillageSelected (vanilla casts with an
   empty pick every cycle: 1811 of 2013 calls in match 2026-10-04 19:36).
 Original answer / call on any error."""
@@ -128,6 +129,24 @@ def _fac_prod(fb, b, cx, fac, res, out):
     fb.label(ok)
 
 
+def _can_oppress(fb, b, cx, abilities, village):
+    """Mirror checkOppression's {src: Structure(v)} without paying or dispatching."""
+    dt = cx.t('DisplayTarget')
+    names = [c.name.resolve(cx.code) for c in cx.code.types[dt].definition.constructs]
+    target = fb.reg(dt)
+    fb.op('MakeEnum', dst=target, construct=names.index('Structure'), args=[village])
+    obj = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=obj)
+    fb.op('DynSet', obj=obj, field=cx.s('src'), src=target)
+    can = cx.fn('logic.faction.AbilityManager.canUseAbilityOn')
+    args = cx.code.types[can.type.value].definition.args
+    params, ref, opts = (fb.reg(a.value) for a in args[2:])
+    fb.op('ToVirtual', dst=params, src=obj)
+    fb.op('Null', dst=ref)
+    fb.op('Null', dst=opts)
+    return b.call('logic.faction.AbilityManager.canUseAbilityOn', abilities, fb.string('Oppression'), params, ref, opts)
+
+
 def build_oppress(cx, helpers, new_ids):
     from rules.pressready import _camp_live  # campaign imports Annex scoring during initialization
 
@@ -220,7 +239,7 @@ def build_oppress(cx, helpers, new_ids):
     cron = fb.reg(cx.t('bool'))
     has_councillor(fb, b, cx, 1, 'cron', cron)
     has_councillor(fb, b, cx, 1, 'feyd', has)
-    cri, fyi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # logged: do the councillor attributes read true?
+    cri, fyi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=cri, src=b.const('i32', 0))
     fb.op('Mov', dst=fyi, src=b.const('i32', 0))
     for flag, out in ((cron, cri), (has, fyi)):
@@ -292,6 +311,10 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('Sub', dst=best_n, a=b.const('f64', 0), b=b.const('f64', 1000000000))
     best = fb.reg(cx.t('ent.Structure'))
     fb.op('Null', dst=best)
+    abilities = b.call('ent.Faction.get_abilities', 1)
+    fb.op('JNull', reg=abilities, offset='end')
+    blocked = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=blocked, value=False)
     n = b.field(0, 'length')
     k = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
@@ -340,6 +363,14 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('Add', dst=nt, a=nt, b=b.const('f64', OPP_CRON_BUILD_BONUS))
     fb.label(nocb)
     fb.op('JSLte', a=nt, b=best_n, offset=head)
+    # #133: Tabkhelon won seven times under Storm_Village. Check only a paying
+    # improvement and let the next legal village compete in the same pass.
+    legal = _uid('opok')
+    fb.op('JSLte', a=nt, b=b.const('f64', 0), offset=legal)
+    fb.op('JTrue', cond=_can_oppress(fb, b, cx, abilities, v), offset=legal)
+    fb.op('Bool', dst=blocked, value=True)
+    fb.op('JAlways', offset=head)
+    fb.label(legal)
     fb.op('Mov', dst=best_n, src=nt)
     fb.op('Mov', dst=best_p, src=p)
     fb.op('Mov', dst=best, src=v)
@@ -383,6 +414,8 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('JAlways', offset=head2)
     fb.label('rest')
     fb.op('JNotEq', a=pay, b=b.const('i32', 0), offset='end')
+    # A storm may clear next tick. Do not cache a temporary refusal as a bad investment.
+    fb.op('JTrue', cond=blocked, offset='end')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'oppnone'), fb.dyn(1),
            fb.dyn(b.field(_state(fb, b, cx), 'time')))
     fb.label('end')

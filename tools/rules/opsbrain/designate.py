@@ -1,12 +1,11 @@
-"""The one coalition member that prepares the base-kill kit (Landsraad 2 agents, Defense Breaches / Administrative
-Burden purchases).
+"""Choose the coalition member that prepares Defense Breaches and Administrative Burden.
 
 A member's plan level, held operations and agent levels are its own private state (AI-POLICY: a rival's plan is never
 read). So "never stacked" is decided by a rule every member evaluates the same way from what any player sees (who is at
 war with the leader, in the state's faction order) and from the two posts the members already make for the base kill
-(like the muster's power posts): `bckb` (holds or has started Defense Breaches) and `bcl2` (its Landsraad level is 2:
-it can buy the kit now). Among the factions publicly at war with the leader the preparer is the first with a fresh kit
-post, else the one with the least ETA among those with a fresh Landsraad 2 post (`bcin`, posted with `bcl2`: the seconds until its Intel
+(like the muster's power posts): `bckb` (holds or has started Defense Breaches) and `bcl2` (meets the Landsraad
+requirement, normally 2 or 1 with Tessia). Among factions publicly at war with the leader the preparer is the first with a fresh kit
+post, else the one with the least ETA among those with a fresh readiness post (`bcin`, posted with `bcl2`: the seconds until its Intel
 and Solari cover the engine's Defense Breaches quote at its own net production, `kit_eta`; killplan 590cda3d, first in order
 gave the role to Harkonnen at 260 Intel while Fremen, at 462, spent its Intel on 100-Intel operations as a non-preparer; it
 was the most Intel before 5df0e23c, which is the same pick only at equal income), else the first in order. A member that cannot reach Landsraad 2
@@ -14,8 +13,18 @@ was the most Intel before 5df0e23c, which is the same pick only at equal income)
 already holding the kit keeps the role. Each member checks only itself against that result, so they agree.
 """
 from rules import bkstate as bks
-from rules.common import *  # noqa: F401,F403
+from rules.common import RES_INTEL, RES_SOLARI, _global_map, _uid, game_rows
+from rules.factions.vernius.agents import mission_staffing
 from rules.vgate import vanilla_gate
+
+
+AG_LAND_N = next(q['level'] for m in game_rows('mission') if m['id'] == 'MDefenseSabotage'
+                 for q in m['requiredLevels'] if q['category'] == 'ILandsraad')
+
+
+def kit_land_target(fb, b, cx, fac):
+    """Defense Breaches needs Landsraad 2, or 1 with Tessia. Keep observed levels raw."""
+    return mission_staffing(fb, b, cx, fac, b.const('i32', AG_LAND_N))
 
 
 def land_level(fb, b, cx, fac):
@@ -90,12 +99,12 @@ def kit_eta(fb, b, cx, fac, eta):
 
 
 def post_land(fb, b, cx, fac, t):
-    """Post (map `bcl2` faction -> pass time) while `fac`'s Landsraad level is 2 or more, remove it otherwise; `bcin` carries its `kit_eta`."""
+    """Post readiness at this faction's required level. The engine quote still checks mission locks."""
     mp = _global_map(fb, b, cx, bks.LAND_L2)
     ip = _global_map(fb, b, cx, bks.KIT_ETA)
     lv = land_level(fb, b, cx, fac)
     no, done = _uid('pln'), _uid('pld')
-    fb.op('JSLt', a=lv, b=b.const('i32', 2), offset=no)
+    fb.op('JSLt', a=lv, b=kit_land_target(fb, b, cx, fac), offset=no)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(fac), fb.dyn(t))
     eta = fb.reg(cx.t('f64'))
     kit_eta(fb, b, cx, fac, eta)
@@ -163,7 +172,7 @@ def kit_preparer(fb, b, cx, state, fac, bkl, no):
     # self-prep the kit so a stalling/Phase-0 designated preparer never locks coalition waves into full base armor.
     fb.op('JSGte', a=bt, b=b.const('i32', 2), offset=no)
     bks.plan_level_below(fb, b, cx, fac, 2, no)
-    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 2), offset=no)
+    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=kit_land_target(fb, b, cx, fac), offset=no)
     kp_be = bks.camp_base(fb, b, cx, fac, bkl, no)
     kp_phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(kp_be))
     fb.op('JNull', reg=kp_phv, offset=no)

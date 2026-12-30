@@ -428,7 +428,8 @@ proposing an action; it cannot grant permission to move another mission's army.
   - *Harkonnen Oppression (`factions/harkonnen/oppress.py`)* assumes home troops can clear rebels in two days.
     During a live base campaign's muster, attack or regroup, exclude Spice villages from
     manual casts and score the remaining candidates normally. Offices of Order cast
-    automatically. At 12 or more free CP, even an engine-approved cast needs 75 Manpower
+    automatically. Check each potential winning cast with the engine before selecting it.
+    A blocked village can compete again next cycle. At 12 or more free CP, even an engine-approved cast needs 75 Manpower
     in stock before paying for it. Office candidates need at least 6 net Manpower and
     4 net Water per day at selection, including replacements. Spice and special regions
     earn the location bonus from the first Office (`factions/harkonnen/economy.py`).
@@ -468,6 +469,13 @@ proposing an action; it cannot grant permission to move another mission's army.
     foothold/chain need; `uhqgate.py` overrides vanilla Solari low-goal refusal when stock covers
     price and carry stays >= 0 after price / `NEED_DAYS`.
 - **Operations and assassination (`ops.py`, `opsbrain/`, `sdrop.py`).**
+  - [House loadouts](../tools/rules/factions/espionage.py) determine the Spacing Guild target.
+    Keep one agent for Supply Drop. With six or more agents and a level-two Guild mission,
+    staff two unless Tessia reduces the requirement. Agent scoring and transfers use the same target.
+    Defense Breaches staffing, coalition readiness and purchases all use Landsraad 2 or 1 with Tessia.
+  - Piter reduces the 300 Intel surplus and 200 Intel mobilization thresholds only for missions
+    with recorded sacrifices. One sacrifice reduces the thresholds to 255 and 170. Further
+    sacrifices leave minimums of 240 and 160. The engine quote still determines affordability.
   - *Affordability, reserves and sweep (`opsbrain/buying.py`, `ops.py`):* drop candidates exceeding
     stock after reserves (kit, Atreides `CF_INTEL` 500 posted to trade pool, assassination). Kit ops
     and loadout ops >= `OPS_KEEP_INTEL` (200) survive the 15-day sweep.
@@ -475,7 +483,7 @@ proposing an action; it cannot grant permission to move another mission's army.
     `opsbrain/assassin.py`, `factions/harkonnen/vapors.py`, `opsbrain/ceasefire.py`):* frees slots in order:
     expired Cell Search > detected assassination (blocks others, requires Solari for quote, skips
     `CellFound` villages) > campaign Supply Drop > designated preparer freeing non-`KEEP_BK` slot
-    for Defense Breaches. One preparer per coalition (fresh kit > fresh Landsraad 2 with least
+    for Defense Breaches. One preparer per coalition (fresh kit > fresh Landsraad readiness with least
     `kit_eta` > state order). Roleplay bans block Marauders Raid. Toxic Vapors requires `VAP_MIN_L`
     and `VAP_FRIEND_K` (plus base trigger); Atreides base Cease Fire fires below `OPS_CFB_LIFE` with
     enemy >= `RALLY_MIN_H` when forecast < `OPS_CF_HOPE` or base fall ETA < `OPS_CFB_FALL` (180 s).
@@ -706,7 +714,7 @@ untouched):
   `VP_DAMAGED`, a held finish or a live strike bypasses the retry wait.
 - **Kit wait, ETA, release and Intel pooling (`opsbrain/designate.py`, `opsbrain/buying.py`,
   `tradegoods.py`, `bkcamp/phase.py`).** `kit_eta` prices Defense Breaches Intel/Solari gap at net
-  production; least-ETA Landsraad 2 member is `kit_preparer`, reserves Intel and posts gap
+  production; the ready member with the lowest ETA is `kit_preparer`, reserves Intel and posts gap
   (`bckn`/`bckk`) to goods trades. Kit waits (> `BC_REL_BACK` left, ETA > `BC_REL_ETA`) release
   armies above `1.2 * go_bar` until kit nears; if ETA + `BC_KS_LEAD` misses `KILL_FIT` (`bckf`), go
   starts without kit (`kitfit`).

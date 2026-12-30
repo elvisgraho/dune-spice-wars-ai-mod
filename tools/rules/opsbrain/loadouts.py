@@ -4,25 +4,10 @@ Loadouts are held at peace too. Unknown factions use the default loadout; missio
 added by other mods stay under vanilla control. Shared by buying and Supply Drop.
 """
 from rules import bkstate as bks
-from rules.common import *  # noqa: F401,F403
+from rules.common import OPS_W, OPS_W_STEP, SD_WANT_T, _global_map, _state, _uid, game_rows
+from rules.factions.espionage import WANTS
 from rules.opsbrain.kinds import GENERIC_WANTS
 from rules.opsbrain.slots import _assassination
-
-
-WANTS = {
-    'Atreides': [('MCeaseFire', None), ('MSupplyDrop', None), ('MScavengerTeam', None), ('MDecoyThumper', None),
-                 ('MGearSabotage', None)],
-    'Harkonnen': [('MSleeperAgents', None), ('MCombatDrugs', None), ('MScavengerTeam', None), ('MDecoyThumper', None),
-                  ('MSupplyDrop', None), ('MGearSabotage', None), ('MToxicVapors', None)],
-    'Smugglers': [('MSmugglingOperation', None), ('MSupplyDrop', None), ('MCommunicationJamming', None),
-                  ('MScavengerTeam', None), ('MPoisonReserves', None), ('MGearSabotage', None)],
-    'Fremen': [('MDecoyThumper', None), ('MSandCloak', None), ('MSupplyDrop', None), ('MAwakePeople', None),
-               ('MGearSabotage', None)],
-    'Corrino': [('MSupplyDrop', None), ('MGearSabotage', None), ('MInterdictionZone', None), ('MEMPBomb', 'war'),
-                ('MScavengerTeam', None)],
-    'Ecaz': [('MSupplyDrop', None), ('MScavengerTeam', None), ('MGearSabotage', None), ('MEMPBomb', 'war')],
-    'Vernius': [('MSupplyDrop', None), ('MScavengerTeam', None), ('MGearSabotage', None), ('MEMPBomb', 'war')],
-}
 
 
 OPS_VANILLA = ('CellSearch', 'InfiltrationCells', 'Assassination', 'MMaraudersRaid')  # + prefix CB_
