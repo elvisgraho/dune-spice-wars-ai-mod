@@ -19,8 +19,8 @@ from rules.bkcamp.go import _skip_bk_excluded
 from rules.bkcamp.gohelper import emit_pri_foot_guard
 from rules.focus import focus_assigned
 from rules.bkcamp.vleg import (BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, emit_chain_eta_guard,
-                               emit_deny_eta_guard, emit_deny_fallback, emit_foot_idle_active, ff_trickle_hold,
-                               footgo_sup_guard)
+                               emit_deny_eta_guard, emit_deny_fallback, emit_foot_idle_active, ff_bar_k,
+                               ff_trickle_hold, footgo_sup_guard)
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
                                     vs_open, vs_p0_yield, vs_power, vs_rank, vs_shift, vs_skip_check, vs_solo_bait_cand,
                                     vs_solo_bait_init, vs_turret, vs_wait_check, vs_walk, vs_xthrottle)
@@ -296,7 +296,6 @@ def _emit_muster(c):
     ffbd, ffq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffbd, src=b.const('f64', 1 << 20))
     ffc = fb.reg(cx.t('ent.Entity'))
-    ffsb = fb.reg(cx.t('bool'))
 
     def _ff_power(tgt, tag):
         """Sets `ffp` (our free muster power for a capture at `tgt`: free or already ours, in attrition within BC_ATT_R of it, above
@@ -348,13 +347,8 @@ def _emit_muster(c):
         ff_owner_pw_floor(fb, b, cx, helpers, st, fac, tgt, ffh, BC_FF_OWN_W, new_ids=c.new_ids)
         vs_turret(fb, b, cx, helpers, fac, tgt, ffh, fftu)  # the defender's turrets count
         ff_militia_add(fb, cx, helpers, tgt, ffh, ffq, BC_FF_MIL, new_ids=c.new_ids)  # real militia floored at 45k
-        fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K))
-        ffsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
-        fb.op('JNull', reg=ffsv, offset=lp + '_ks')
-        fb.op('SafeCast', dst=ffsb, src=ffsv)
-        fb.op('JFalse', cond=ffsb, offset=lp + '_ks')
-        fb.op('Mul', dst=ffq, a=ffh, b=_ratio(fb, b, BC_FF_K_SOLO))
-        fb.label(lp + '_ks')
+        ff_bar_k(fb, b, cx, helpers, st, fac, ld, tgt, ffq, base_k=BC_FF_K, solo_k=BC_FF_K_SOLO, new_ids=c.new_ids)
+        fb.op('Mul', dst=ffq, a=ffh, b=ffq)
         vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc, ld=ld, helpers=helpers, new_ids=c.new_ids)
 
     # stepping stones (user 2026-10-25, match 61: Fremen, far from Arrakeen, did nothing for 17 min; it could have
@@ -631,13 +625,8 @@ def _emit_muster(c):
     fb.op('JAlways', offset='ff_d')
     fb.label('ff_ok')
     fb.op('Mul', dst=ffcap, a=ffh, b=_ratio(fb, b, BC_ATT_K))  # the attrition send cap
-    fb.op('Mul', dst=ffneed, a=ffh, b=_ratio(fb, b, BC_FF_K))
-    ffsv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
-    fb.op('JNull', reg=ffsv2, offset='ff_nks')
-    fb.op('SafeCast', dst=ffsb, src=ffsv2)
-    fb.op('JFalse', cond=ffsb, offset='ff_nks')
-    fb.op('Mul', dst=ffneed, a=ffh, b=_ratio(fb, b, BC_FF_K_SOLO))
-    fb.label('ff_nks')
+    ff_bar_k(fb, b, cx, helpers, st, fac, ld, ffv, ffneed, base_k=BC_FF_K, solo_k=BC_FF_K_SOLO, new_ids=c.new_ids)
+    fb.op('Mul', dst=ffneed, a=ffh, b=ffneed)
     vs_need(fb, b, vsm, ffv, be, ffh, ffcap, ffneed, st=st, fac=fac, ld=ld, helpers=helpers, new_ids=c.new_ids)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_CAND), fb.dyn(ffv), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', ffbv, fb.dyn(ffv), fb.dyn(fac))

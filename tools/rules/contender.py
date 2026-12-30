@@ -12,7 +12,7 @@ occupying within `CONT_FIGHT_R` of `peer`'s living structures).
 """
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
-from rules.pairs import _pair_map
+from rules.councilobj import _pair_map
 
 CONT_TRUCE = 0
 CONT_CONSOL = 1
@@ -24,6 +24,48 @@ CONT_PREV_T = 600.0     # s: recent target cooldown for PREV_TGT / bktg / V_STAL
 CONT_HEG_T = 3000.0     # s: late-game Hegemony-leader veto start time (= TRUCE_HEG_T / PEACE_HEG_T)
 CONT_HEG_LEAD = 1000.0  # Hegemony lead over us (combined with top rival) blocking truce (= TRUCE_HEG_LEAD)
 CONT_FIGHT_R = 250.0    # units: own army fighting/occupying within this of peer's living structure (= TRUCE_VILL_R)
+CRISIS_ETA_D = 15.0     # days: imminent leader finish horizon for crisis-coalition truce override
+CRISIS_GAP_D = 5.0      # days: minimum REAL_ETA lead the leader must have over peer for crisis-coalition override
+
+
+def emit_crisis_coalition_ok(fb, b, cx, fac, peer, yes, no=None, st=None):
+    """Jump to `yes` when `fac` is in a non-voluntary `PLAN_LEVEL >= 2` crisis against `cur = V_TGT`
+    (`REAL_ETA[cur] <= CRISIS_ETA_D`) and `peer` is a strictly-behind co-belligerent (`peer != cur`, `peer != bkl`,
+    `areAtWar(peer, cur)`, `REAL_ETA[peer] >= REAL_ETA[cur] + CRISIS_GAP_D`). Jumps to `no` if given, else falls through."""
+    u = _uid('cco')
+    out_no = no if no is not None else u + 'no'
+    f64 = cx.t('f64')
+    fb.op('JNull', reg=fac, offset=out_no)
+    fb.op('JNull', reg=peer, offset=out_no)
+    fb.op('JEq', a=fac, b=peer, offset=out_no)
+    bks.plan_level_below(fb, b, cx, fac, 2, out_no)
+    bks.plan_voluntary(fb, b, cx, fac, u + 'nv')
+    fb.op('JAlways', offset=out_no)
+    fb.label(u + 'nv')
+    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=tv, offset=out_no)
+    cur = b.as_a(tv, 'ent.Faction', out_no)
+    fb.op('JEq', a=peer, b=cur, offset=out_no)
+    st_r = st if st is not None else _state(fb, b, cx)
+    fb.op('JNull', reg=st_r, offset=out_no)
+    bklv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st_r))
+    fb.op('JNull', reg=bklv, offset=u + 'nb')
+    fb.op('JEq', a=b.as_a(bklv, 'ent.Faction', u + 'nb'), b=peer, offset=out_no)
+    fb.label(u + 'nb')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st_r, peer, cur), offset=out_no)
+    ceta, peta, lim = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    cev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(cur))
+    fb.op('JNull', reg=cev, offset=out_no)
+    fb.op('SafeCast', dst=ceta, src=cev)
+    fb.op('JSGt', a=ceta, b=b.const('f64', CRISIS_ETA_D), offset=out_no)
+    pev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(peer))
+    fb.op('JNull', reg=pev, offset=yes)
+    fb.op('SafeCast', dst=peta, src=pev)
+    fb.op('Add', dst=lim, a=ceta, b=b.const('f64', CRISIS_GAP_D))
+    fb.op('JSLt', a=peta, b=lim, offset=out_no)
+    fb.op('JAlways', offset=yes)
+    if no is None:
+        fb.label(out_no)
 
 
 def build_contender_veto(cx, new_ids=None):
@@ -63,6 +105,12 @@ def build_contender_veto(cx, new_ids=None):
     fb.op('JNull', reg=bcv, offset='no_bkc')
     fb.op('JEq', a=b.as_a(bcv, 'ent.Faction', 'no_bkc'), b=1, offset='veto')
     fb.label('no_bkc')
+
+    # Crisis-coalition override (`CONT_TRUCE` & `CONT_INCOMING`): bypass contender vetoes #2-#4 while keeping
+    # `bkcand` (#1), recent-target (#5), and active-battle/occupation (#6).
+    fb.op('JEq', a=2, b=b.const('i32', CONT_CONSOL), offset='no_cc')
+    emit_crisis_coalition_ok(fb, b, cx, 0, 1, 'chk_rec', st=st)
+    fb.label('no_cc')
 
     # 2. Credible win contender (`REAL_ETA[peer] <= 75d`) + `CONT_CONSOL` `bkrv` rule
     xd = fb.reg(f64)

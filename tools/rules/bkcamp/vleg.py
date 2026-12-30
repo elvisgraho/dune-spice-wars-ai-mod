@@ -16,13 +16,17 @@ from rules.commands import _patrol_to
 from rules.bkcamp.capkeep import nearest_nodrain_struct
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.travel import RLEN_HOPS
-from rules.vheg import heg_emerg_tier
+from rules.vheg import heg_emerg_tier, vic_emerg_tier
 
 BC_VIL_ARR = 30 * SUP_DRAIN_S + SUP_RESERVE  # supply an army must still hold on reaching a village it will besiege: ~30 s of drain (the
                                              # militia fight until the occupation range is entered, where the drain stops: `isInHostileZone` false in `isInOccupationRange`)
                                              # + the reserve (50 + 17 = 67). Not BC_DEP_SUP x max: that share is for the base fight, with no drain stop
-BC_VIL_ARR_K = 0.55      # low-Water cap on BC_VIL_ARR as a share of max supply (at ms >= 122 stays 66.67; at ms = 80 -> 44.0)
+BC_VIL_ARR_NEUT = 15 * SUP_DRAIN_S + SUP_RESERVE  # neutral stepping-stone arrival floor (~15s militia fight + reserve = 41.67)
+BC_VIL_ARR_K = 0.35      # low-Water cap on arrival floor as a share of max supply (at ms = 80 -> 28.0; neutral capped at 41.67)
 BC_VIL_EMERG_D = 15.0    # days: enemy victory ETA on any enabled route (REAL_ETA / CH_FINISH) that relaxes floor to SUP_RESERVE
+BC_VIL_EMERG_DRY = 10.0  # bounded dry-walk margin (+10 supply = <= 20% HP loss, >= 80% arrival HP) in from_land emergency
+FF_EMERG_K = 1.15        # Victory/Hegemony Emergency Tier 1 foothold/stepping-stone power multiplier (down from 1.50)
+FF_DESP_K = 0.85         # Victory/Hegemony Emergency Tier 2 foothold/stepping-stone power multiplier (down from 1.50)
 FF_SHUTTLE_GAIN = 120.0  # forward airfield/Main Base hub must save at least this much distance to target over walking
 FF_GO_SUP_MIN = 0.55     # minimum supply ratio to dispatch a unit into a hostile-zone `footgo` attack
 FF_TRICKLE_IN = 60.0     # armies already within this of a contested foothold stay in the fight (not pulled back)
@@ -723,9 +727,13 @@ def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None
     fb.op('Mov', dst=leg_d, src=leg)
     fb.op('Mul', dst=leg, a=leg, b=_ratio(fb, b, SUP_U))
     fb.op('Sub', dst=leg, a=sup, b=leg)
-    # Proportional low-Water cap: flr = max(SUP_RESERVE, min(BC_VIL_ARR, BC_VIL_ARR_K * ms)).
-    # At ms >= 122 stays BC_VIL_ARR (66.67) unchanged; at low Water (ms = 80) drops to 44.0 instead of eating 85% of ms.
+    # Proportional low-Water cap: flr = max(SUP_RESERVE, min(flr_base, BC_VIL_ARR_K * ms)), where flr_base is
+    # BC_VIL_ARR_NEUT (41.67) for neutral stepping stones (militia clears in ~10-15s) and BC_VIL_ARR (66.67) otherwise.
+    he_o = b.call('ent.Entity.get_owner', tgt)
     fb.op('Mov', dst=flr, src=_ratio(fb, b, BC_VIL_ARR))
+    fb.op('JNotNull', reg=he_o, offset='vl_own')
+    fb.op('Mov', dst=flr, src=_ratio(fb, b, BC_VIL_ARR_NEUT))
+    fb.label('vl_own')
     flr_c = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=flr_c, src=sup)
     if army is not None:
@@ -741,20 +749,27 @@ def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None
     fb.label('vl_fls')
     fb.op('Mov', dst=flr, src=_ratio(fb, b, SUP_RESERVE))
     fb.label('vl_fld')
-    # Victory Emergency relaxation: lower arrival floor to SUP_RESERVE (16.67) for enemy villages owned by a faction
-    # in Hegemony Emergency Tier 2 (>= 28k Heg / <= 10d) OR within BC_VIL_EMERG_D (15d) of winning on ANY enabled route
-    # (REAL_ETA <= 15d, or CH_FINISH <= 15d when CHOAM victory is enabled).
-    he_o = b.call('ent.Entity.get_owner', tgt)
-    fb.op('JNull', reg=he_o, offset='vl_nhe')
+    # Victory Emergency relaxation: lower arrival floor to SUP_RESERVE (16.67) — and in `from_land=True`, credit a
+    # bounded dry-walk margin (+BC_VIL_EMERG_DRY = +10 supply, <= 20% HP loss) — when the target's owner (or V_TGT[fac]
+    # for neutral stepping stones) is in Hegemony Emergency Tier 2 (>= 28k Heg / <= 10d) OR within BC_VIL_EMERG_D (15d)
+    # of winning on ANY enabled route (REAL_ETA <= 15d, or CH_FINISH <= 15d when CHOAM victory is enabled).
+    he_f = fb.reg(cx.t('ent.Faction'))
+    fb.op('Mov', dst=he_f, src=he_o)
+    fb.op('JNotNull', reg=he_f, offset='vl_hef')
+    he_tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=he_tv, offset='vl_nhe')
+    fb.op('SafeCast', dst=he_f, src=he_tv)
+    fb.op('JNull', reg=he_f, offset='vl_nhe')
+    fb.label('vl_hef')
     he_st = _state(fb, b, cx)
     he_t = fb.reg(cx.t('i32'))
-    heg_emerg_tier(fb, cx, helpers, he_st, fac, he_o, he_t, new_ids=new_ids)
+    heg_emerg_tier(fb, cx, helpers, he_st, fac, he_f, he_t, new_ids=new_ids)
     fb.op('JSGte', a=he_t, b=b.const('i32', 2), offset='vl_emg')
     fb.op('JNull', reg=he_st, offset='vl_nhe')
-    fb.op('JEq', a=fac, b=he_o, offset='vl_nhe')
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', he_o), offset='vl_nhe')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', he_st, fac, he_o), offset='vl_nhe')
-    he_od = fb.dyn(he_o)
+    fb.op('JEq', a=fac, b=he_f, offset='vl_nhe')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', he_f), offset='vl_nhe')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', he_st, fac, he_f), offset='vl_nhe')
+    he_od = fb.dyn(he_f)
     he_eta = fb.reg(cx.t('f64'))
     f_ed, f_z0 = b.const('f64', float(BC_VIL_EMERG_D)), b.const('f64', 0)
     he_rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), he_od)
@@ -784,6 +799,8 @@ def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None
     fb.op('JSGt', a=he_eta, b=f_ed, offset='vl_nhe')
     fb.label('vl_emg')
     fb.op('Mov', dst=flr, src=_ratio(fb, b, SUP_RESERVE))
+    if from_land:
+        fb.op('Add', dst=leg, a=leg, b=b.const('f64', BC_VIL_EMERG_DRY))
     fb.label('vl_nhe')
     # Credit Supply Drop (`SD_DROP_BONUS` up to `BC_BAIT_MAX_LB` 280u off-land, floor `SUP_RESERVE`) for ALL
     # non-mechanical stepping-stone / foothold / bait legs when a drop is free/held/camp/prepping/active (or
@@ -848,6 +865,61 @@ def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, *, fr
     else:
         fb.op('CallN', dst=r, fun=fid, args=args)
     fb.op('JFalse', cond=r, offset=short)
+
+
+def _build_ff_bar_k(cx, helpers, base_k, solo_k, *, new_ids=None):
+    """aimod_ff_bark(st, fac, ld, tgt) -> f64: foothold/stepping-stone power multiplier:
+    `base_k` (1.50) normally, `solo_k` (1.15) when `bcsol[fac]` is set, lowered to `FF_EMERG_K` (1.15) in
+    Victory/Hegemony Emergency Tier 1 and `FF_DESP_K` (0.85) in Tier 2 (checking `ld` and `tgt`'s owner)."""
+    fb = FB(cx, [cx.t('logic.state.State'), cx.t('ent.Faction'), cx.t('ent.Faction'), cx.t('ent.Entity')], cx.t('f64'))
+    b = B(fb)
+    st, fac, ld, tgt = 0, 1, 2, 3
+    k = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=k, src=_ratio(fb, b, base_k))
+    fb.op('JNull', reg=fac, offset='end')
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fb.dyn(fac))
+    fb.op('JNull', reg=sv, offset='em')
+    sb = fb.reg(cx.t('bool'))
+    fb.op('SafeCast', dst=sb, src=sv)
+    fb.op('JFalse', cond=sb, offset='em')
+    fb.op('Mov', dst=k, src=_ratio(fb, b, solo_k))
+    fb.label('em')
+    tier = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=tier, src=b.const('i32', 0))
+    fb.op('JNull', reg=ld, offset='ow')
+    vic_emerg_tier(fb, cx, helpers, st, fac, ld, tier, new_ids=new_ids)
+    fb.label('ow')
+    fb.op('JNull', reg=tgt, offset='ap')
+    ow = b.call('ent.Entity.get_owner', tgt)
+    fb.op('JNull', reg=ow, offset='ap')
+    fb.op('JEq', a=ow, b=ld, offset='ap')
+    t2 = fb.reg(cx.t('i32'))
+    vic_emerg_tier(fb, cx, helpers, st, fac, ow, t2, new_ids=new_ids)
+    fb.op('JSLte', a=t2, b=tier, offset='ap')
+    fb.op('Mov', dst=tier, src=t2)
+    fb.label('ap')
+    fb.op('JSLte', a=tier, b=b.const('i32', 0), offset='end')
+    ek = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ek, src=_ratio(fb, b, FF_EMERG_K))
+    fb.op('JSLt', a=tier, b=b.const('i32', 2), offset='cl')
+    fb.op('Mov', dst=ek, src=_ratio(fb, b, FF_DESP_K))
+    fb.label('cl')
+    fb.op('JSLte', a=k, b=ek, offset='end')
+    fb.op('Mov', dst=k, src=ek)
+    fb.label('end')
+    fb.op('Ret', ret=k)
+    return fb.build()
+
+
+def ff_bar_k(fb, b, cx, helpers, st, fac, ld, tgt, dst, *, base_k=1.5, solo_k=1.15, new_ids=None):
+    """Set `dst` (`f64` reg) to the foothold/stepping-stone power multiplier (1.50 coalition / 1.15 solo,
+    relaxed to 1.15 Tier 1 / 0.85 Tier 2 in Victory/Hegemony Emergency)."""
+    key = ('_ff_bark', base_k, solo_k)
+    if key not in helpers:
+        helpers[key] = _build_ff_bar_k(cx, helpers, base_k, solo_k, new_ids=new_ids)
+    if new_ids is not None:
+        new_ids.add(helpers[key])
+    fb.op('Call4', dst=dst, fun=helpers[key], arg0=st, arg1=fac, arg2=ld, arg3=tgt)
 
 
 def _emit_footgo_sup_guard(cx):

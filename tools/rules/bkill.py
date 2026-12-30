@@ -50,8 +50,9 @@ from rules import bkstate as bks
 from rules.bkstate import (BK_T, DAY, ETA_MAX, IMMINENT_D, H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K,  # noqa: F401
                            RACE_LEAD, RIVAL, RIVAL_KEEP, heg_contender)
 from rules.armyclaims import _bk_target2
-from rules.contender import CONT_TRUCE, build_contender_veto
+from rules.contender import CONT_TRUCE, build_contender_veto, emit_crisis_coalition_ok
 from rules.pairs import propose, _war_cost, _pact_quote, _reasons, _pair_map, PK_BKWAR, PK_TRUCE
+from rules.reputation import build_border_staged, build_real_war_ally
 from rules.choam import choam_finish
 from rules.councilobj import gov_finish
 from rules.hegfinish import emit_heg_finish
@@ -1143,7 +1144,11 @@ def build_bkill_propose(cx, helpers):
     fb.label('tr_l')
     fb.op('Add', dst=cclose, a=cd_, b=b.const('f64', TRUCE_CLOSE_D))
     cont_veto = build_contender_veto(cx)
+    rwa_fn = build_real_war_ally(cx)
+    bstg_fn = build_border_staged(cx)
     cveto = fb.reg(cx.t('bool'))
+    cc_ok = fb.reg(cx.t('bool'))
+    tr_b = fb.reg(cx.t('bool'))
     pshm = _pair_map(fb, b, cx, 'psh', fac)
     ti = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ti, src=b.const('i32', 0))
@@ -1154,20 +1159,34 @@ def build_bkill_propose(cx, helpers):
     fb.op('JNull', reg=x, offset='tr')
     fb.op('JEq', a=x, b=fac, offset='tr')
     fb.op('JEq', a=x, b=cur, offset='tr')
-    fb.op('JEq', a=x, b=rc2, offset='tr')  # the second racer is a war target too, never a truce partner
     fb.op('JEq', a=x, b=bkl_f, offset='tr')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='tr')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, x), offset='tr')
+    # Crisis-coalition override: when `cur` finishes in <= 15d and `x` is a strictly-behind co-belligerent
+    # (`real_war_ally` & `!border_staged`), allow PK_TRUCE even if `x == V_TGT2` or `heg_contender` / within 20d.
+    fb.op('Bool', dst=cc_ok, value=False)
+    emit_crisis_coalition_ok(fb, b, cx, fac, x, 'tr_ccy', 'tr_ccd', st=st)
+    fb.label('tr_ccy')
+    fb.op('Call2', dst=tr_b, fun=rwa_fn, arg0=fac, arg1=x)
+    fb.op('JFalse', cond=tr_b, offset='tr_ccd')
+    fb.op('Call2', dst=tr_b, fun=bstg_fn, arg0=fac, arg1=x)
+    fb.op('JTrue', cond=tr_b, offset='tr_ccd')
+    fb.op('Bool', dst=cc_ok, value=True)
+    fb.label('tr_ccd')
+    fb.op('JTrue', cond=cc_ok, offset='tr_cv')
+    fb.op('JEq', a=x, b=rc2, offset='tr')  # the second racer is a war target too, never a truce partner
     # never a truce with a hegemony contender of the leader (late, within the leader's own band: bkstate `heg_contender`): the other
     # half of the race gets no free time from our denial (killplan 20261217-231522 g3070: Smugglers and Harkonnen truced Atreides,
     # 23.4k against the new leader's 23.7k, the faction their siege was holding back)
     heg_contender(fb, b, cx, x, cur, 'tr')
+    fb.label('tr_cv')
     # Unified contender / recent-target / active-battle veto (`rules/contender.py`, mode=CONT_TRUCE): blocks `bkcand`,
     # `REAL_ETA <= 75d`, `heg >= 18k & > my_heg`, late-game Hegemony leader, `PREV_TGT`/`bktg`/`V_STALL_SKIP <= 600s`,
     # and own armies occupying `x`'s structures or fighting within 250u of `x`'s structures.
     fb.op('Call3', dst=cveto, fun=cont_veto, arg0=fac, arg1=x, arg2=b.const('i32', CONT_TRUCE))
     fb.op('JTrue', cond=cveto, offset='tr')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', pshm, fb.dyn(x)), offset='tr')
+    fb.op('JTrue', cond=cc_ok, offset='tr_ok')
     # Also skip PK_TRUCE when `x`'s earliest enabled finish is within TRUCE_CLOSE_D (20d) of the leader's finish (`cd_`).
     xdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(x))
     fb.op('JNull', reg=xdv, offset='tr_ok')

@@ -30,7 +30,7 @@ from rules.bkstate import (REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, PHASE, ROUTES
 from rules.pairs import (_pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote,
                          ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE)
 from rules.dmz import DMZ_OBS_FRESH
-from rules.contender import CONT_CONSOL, CONT_INCOMING, build_contender_veto
+from rules.contender import CONT_CONSOL, CONT_INCOMING, build_contender_veto, emit_crisis_coalition_ok
 from rules.peacepledge import emit_peace_preapproved
 from rules.reputation import build_border_staged, build_real_war_ally
 
@@ -261,7 +261,14 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     # when it is exactly that pact, anything else gets the siege protection below and vanilla's value judgement
     stc = fb.reg(cx.t('i32'))
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=sender)
+    cc_ok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=cc_ok, value=False)
+    emit_crisis_coalition_ok(fb, b, cx, fac, sender, 'cc_yes', 'cc_done', st=state)
+    fb.label('cc_yes')
+    fb.op('Bool', dst=cc_ok, value=True)
+    fb.label('cc_done')
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset='not_leader')
+    fb.op('JTrue', cond=cc_ok, offset='not_leader')
     # Defensive exception for our active war target (`ST_LEADER`): ONLY a siege on our own MAIN BASE delegates to
     # vanilla (peace may save our capital). A minor village raid must never let our active war target buy peace — even
     # at PHASE == 0 before the base-kill muster forms.
@@ -301,7 +308,8 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         fb.op('JEq', a=b.cast(mv, 'ent.Faction'), b=sender, offset='racer_hit')
         fb.label(sk_)
     # Political racer (Political victory enabled: bit 4): sitting Dune Governor or eligible viable Governor contender
-    # with `CN_FINISH <= PEACE_GOV_D` (80d).
+    # with `CN_FINISH <= PEACE_GOV_D` (80d). Bypassed under crisis-coalition (`REAL_ETA[sender] >= REAL_ETA[cur] + 5d`).
+    fb.op('JTrue', cond=cc_ok, offset='rc_chf_d')
     fb.op('And', dst=rbit, a=rraw, b=b.const('i32', 4))
     fb.op('JEq', a=rbit, b=b.const('i32', 0), offset='rc_pol_d')
     rmgr = b.field(state, 'resolutions')
@@ -330,7 +338,9 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('Call3', dst=cveto, fun=build_contender_veto(cx, new_ids=new_ids), arg0=fac, arg1=sender,
           arg2=b.const('i32', CONT_INCOMING))
     fb.op('JTrue', cond=cveto, offset='racer_hit')
+    fb.op('JTrue', cond=cc_ok, offset='cc_part')
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_PARTNER), offset='siege')
+    fb.label('cc_part')
     # Never auto-confirm a coalition truce while holding an active Military siege order (`psh`) on sender.
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), offset='siege')
     if 'trust_ok' in helpers:

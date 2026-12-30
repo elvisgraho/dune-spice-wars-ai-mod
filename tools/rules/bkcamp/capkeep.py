@@ -26,7 +26,7 @@ from rules.deployunits import deploy_move_owned
 from rules.occhold import OCC_SAFE_SKIP_D, emit_safe_pos, strip_noncombat_orders
 from rules.commands import _if_rejected, _moving_to_point
 from rules.micro import skip_withdrawing
-from rules.vheg import emit_heg_emerg
+from rules.vheg import emit_heg_emerg, vic_emerg_tier
 
 
 def siege_ours(fb, b, cx, fac, village, yes):
@@ -445,9 +445,9 @@ def ff_militia_add(fb, cx, helpers, tgt, ffh, tmp, enemy_mil=None, *, neutral_fl
     fb.op('Add', dst=ffh, a=ffh, b=tmp)
 
 
-def _build_ff_owner_pw_floor(cx, helpers, own_w):
+def _build_ff_owner_pw_floor(cx, helpers, own_w, *, new_ids=None):
     """aimod_ff_ownpw(st, fac, tgt, ffh) -> f64: max(ffh, owner_pw(fac, tgt) * w), where w is `own_w` (0.45) normally,
-    `VS_EMERG_OWN_W` (0.30) in Hegemony Emergency Tier 1, and `VS_DESP_OWN_W` (0.15) in Tier 2."""
+    `VS_EMERG_OWN_W` (0.30) in Victory/Hegemony Emergency Tier 1, and `VS_DESP_OWN_W` (0.15) in Tier 2."""
     fb = FB(cx, [cx.t('logic.state.State'), cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64')], cx.t('f64'))
     b = B(fb)
     st, fac, tgt, ffh = 0, 1, 2, 3
@@ -462,7 +462,7 @@ def _build_ff_owner_pw_floor(cx, helpers, own_w):
     ow = b.call('ent.Entity.get_owner', tgt)
     fb.op('JNull', reg=ow, offset='mul')
     tier = fb.reg(cx.t('i32'))
-    emit_heg_emerg(fb, b, cx, st, fac, ow, tier)
+    vic_emerg_tier(fb, cx, helpers, st, fac, ow, tier, new_ids=new_ids)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset='mul')
     fb.op('Mov', dst=w, src=_ratio(fb, b, VS_EMERG_OWN_W))
     fb.op('JSLt', a=tier, b=b.const('i32', 2), offset='mul')
@@ -477,10 +477,10 @@ def _build_ff_owner_pw_floor(cx, helpers, own_w):
 
 
 def ff_owner_pw_floor(fb, b, cx, helpers, st, fac, tgt, ffh, own_w, *, new_ids=None):
-    """Apply `owner_pw * w` floor onto `ffh`, scaling `w` down in Hegemony Emergency (0.45 -> 0.30 / 0.15)."""
+    """Apply `owner_pw * w` floor onto `ffh`, scaling `w` down in Victory/Hegemony Emergency (0.45 -> 0.30 / 0.15)."""
     key = '_ff_ownpw'
     if key not in helpers:
-        helpers[key] = _build_ff_owner_pw_floor(cx, helpers, own_w)
+        helpers[key] = _build_ff_owner_pw_floor(cx, helpers, own_w, new_ids=new_ids)
     if new_ids is not None:
         new_ids.add(helpers[key])
     fb.op('Call4', dst=ffh, fun=helpers[key], arg0=st, arg1=fac, arg2=tgt, arg3=ffh)

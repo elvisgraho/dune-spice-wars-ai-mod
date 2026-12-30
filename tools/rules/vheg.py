@@ -16,6 +16,7 @@ HEG_EMERG_H = 26000.0       # public Hegemony floor for Tier 1 (Urgent) Hegemony
 HEG_EMERG_ETA = 18.0        # real Hegemony finish ETA (days) for Tier 1 (Urgent)
 HEG_DESP_H = 28000.0        # public Hegemony floor for Tier 2 (Desperate) Hegemony Emergency
 HEG_DESP_ETA = 10.0         # real Hegemony finish ETA (days) for Tier 2 (Desperate)
+VIC_EMERG_D = 15.0          # days: any-route REAL_ETA / CHOAM CH_FINISH floor for Tier 1 Victory Emergency
 
 
 def emit_heg_emerg(fb, b, cx, st, fac, tgt, out_tier):
@@ -96,6 +97,88 @@ def heg_emerg_tier(fb, cx, helpers, st, fac, tgt, out_tier, *, new_ids=None):
         fb.op('Call3', dst=out_tier, fun=helpers[key], arg0=st, arg1=fac, arg2=tgt)
         return
     emit_heg_emerg(fb, B(fb), cx, st, fac, tgt, out_tier)
+
+
+def emit_vic_emerg(fb, b, cx, st, fac, tgt, out_tier, *, emerg_d=VIC_EMERG_D, desp_d=HEG_DESP_ETA):
+    """Set `out_tier` (`i32` reg) to the public-state Victory/Hegemony Emergency tier of enemy `tgt` relative to `fac`:
+    0 = none, 1 = urgent (Hegemony Tier 1 or any enabled route REAL_ETA / CHOAM CH_FINISH <= `emerg_d`),
+    2 = desperate (Hegemony Tier 2 or any enabled route REAL_ETA / CHOAM CH_FINISH <= `desp_d`)."""
+    u = _uid('ve_')
+    done, chc, ron, chf, t1, t2 = u + 'd', u + 'c', u + 'r', u + 'f', u + '1', u + '2'
+    i0, i1, i2 = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
+    if st is None:
+        st = _state(fb, b, cx)
+    emit_heg_emerg(fb, b, cx, st, fac, tgt, out_tier)
+    fb.op('JSGte', a=out_tier, b=i2, offset=done)
+    fb.op('JNull', reg=st, offset=done)
+    fb.op('JNull', reg=fac, offset=done)
+    fb.op('JNull', reg=tgt, offset=done)
+    fb.op('JEq', a=fac, b=tgt, offset=done)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', tgt), offset=done)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, tgt), offset=done)
+    od = fb.dyn(tgt)
+    eta = fb.reg(cx.t('f64'))
+    f_ed, f_dd, f_z0 = b.const('f64', float(emerg_d)), b.const('f64', float(desp_d)), b.const('f64', 0)
+    rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), od)
+    fb.op('JNull', reg=rv, offset=chc)
+    fb.op('SafeCast', dst=eta, src=rv)
+    fb.op('JSLt', a=eta, b=f_z0, offset=chc)
+    fb.op('JSLte', a=eta, b=f_dd, offset=t2)
+    fb.op('JSGt', a=eta, b=f_ed, offset=chc)
+    fb.op('Mov', dst=out_tier, src=i1)
+    fb.label(chc)
+    rm = fb.reg(cx.t('i32'))
+    rr = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), fb.dyn(st))
+    fb.op('JNull', reg=rr, offset=ron)
+    fb.op('SafeCast', dst=rm, src=rr)
+    fb.op('And', dst=rm, a=rm, b=i2)
+    fb.op('JEq', a=rm, b=i0, offset=done)
+    fb.op('JAlways', offset=chf)
+    fb.label(ron)
+    ro = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_ON), fb.dyn(st))
+    fb.op('JNull', reg=ro, offset=chf)
+    fb.op('SafeCast', dst=rm, src=ro)
+    fb.op('And', dst=rm, a=rm, b=i2)
+    fb.op('JEq', a=rm, b=i0, offset=done)
+    fb.label(chf)
+    cv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CH_FINISH), od)
+    fb.op('JNull', reg=cv, offset=done)
+    fb.op('SafeCast', dst=eta, src=cv)
+    fb.op('JSLt', a=eta, b=f_z0, offset=done)
+    fb.op('JSLte', a=eta, b=f_dd, offset=t2)
+    fb.op('JSLte', a=eta, b=f_ed, offset=t1)
+    fb.op('JAlways', offset=done)
+    fb.label(t1)
+    fb.op('Mov', dst=out_tier, src=i1)
+    fb.op('JAlways', offset=done)
+    fb.label(t2)
+    fb.op('Mov', dst=out_tier, src=i2)
+    fb.label(done)
+
+
+def _build_vic_emerg(cx):
+    """aimod_vic_emerg(st, fac, tgt) -> i32: cached HL wrapper around `emit_vic_emerg`."""
+    fb = FB(cx, [cx.t('logic.state.State'), cx.t('ent.Faction'), cx.t('ent.Faction')], cx.t('i32'))
+    b = B(fb)
+    res = fb.reg(cx.t('i32'))
+    emit_vic_emerg(fb, b, cx, 0, 1, 2, res)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def vic_emerg_tier(fb, cx, helpers, st, fac, tgt, out_tier, *, new_ids=None):
+    """Call cached `_build_vic_emerg` when `helpers` is available, else inline `emit_vic_emerg`."""
+    if helpers is not None:
+        if st is None:
+            st = _state(fb, B(fb), cx)
+        key = '_vic_emerg'
+        if key not in helpers:
+            helpers[key] = _build_vic_emerg(cx)
+        if new_ids is not None:
+            new_ids.add(helpers[key])
+        fb.op('Call3', dst=out_tier, fun=helpers[key], arg0=st, arg1=fac, arg2=tgt)
+        return
+    emit_vic_emerg(fb, B(fb), cx, st, fac, tgt, out_tier)
 
 
 def build_vheg(cx):

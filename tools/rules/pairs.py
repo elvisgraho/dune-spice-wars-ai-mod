@@ -804,12 +804,15 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         if k == PK_TRUCE:
             # Coalition members (`ST_PARTNER`) at any plan level, or any non-leader side-war enemy during an active
             # real base-kill campaign (`PLAN_LEVEL >= 2`, non-voluntary; `bkill.py` already filtered threats/sieges).
-            tr_nv, tr_ok = _uid('trv'), _uid('tro')
+            from rules.contender import emit_crisis_coalition_ok
+            tr_nv, tr_nl, tr_ok = _uid('trv'), _uid('trn'), _uid('tro')
             bks.plan_voluntary(fb, b, cx, fac, tr_nv)
             fb.op('JAlways', offset=nxt)
             fb.label(tr_nv)
             fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset=tr_ok)
-            fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)
+            fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset=tr_nl)
+            emit_crisis_coalition_ok(fb, b, cx, fac, x, tr_ok, nxt, st=st)
+            fb.label(tr_nl)
             bks.plan_level_below(fb, b, cx, fac, 2, nxt)
             fb.label(tr_ok)
         elif k == PK_STAND:

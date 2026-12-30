@@ -31,7 +31,7 @@ def build_bk_divert(cx):
     fid = cx.__dict__.get('_bk_divert_fid')
     if fid is not None:
         return fid
-    from rules.reputation import build_war_active
+    from rules.reputation import build_war_active, _siege_fac
     wact_fn = build_war_active(cx)
     i32 = cx.t('i32')
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Faction')], cx.t('bool'))
@@ -47,9 +47,11 @@ def build_bk_divert(cx):
     fb.op('JNull', reg=pst, offset='end')
     pfs = b.cast(fb.get(pst, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=pfs, offset='end')
-    pk, ai, oi, vis_in = (fb.reg(i32) for _ in range(4))
+    ost = b.cast(fb.get(1, 'structures', 'array'), 'hl.types.ArrayObj')
+    pk, si, ai, oi, vis_in = (fb.reg(i32) for _ in range(5))
     wa = fb.reg(cx.t('bool'))
     ae = fb.reg(cx.t('ent.Entity'))
+    sf = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=pk, src=b.const('i32', 0))
     b.loop_head('lp')
     fb.op('JSGte', a=pk, b=b.field(pfs, 'length'), offset='end')
@@ -60,6 +62,20 @@ def build_bk_divert(cx):
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', pst, pfx, 1), offset='nx')
     fb.op('Call2', dst=wa, fun=wact_fn, arg0=pfx, arg1=1)
     fb.op('JTrue', cond=wa, offset='yes')
+    # Public siege on `owner`'s living structures by `pfx` (visible outside FoW and before `rep_wact` refreshes)
+    fb.op('JNull', reg=ost, offset='chk_vis')
+    fb.op('Mov', dst=si, src=b.const('i32', 0))
+    b.loop_head('slp')
+    fb.op('JSGte', a=si, b=b.field(ost, 'length'), offset='chk_vis')
+    os_ = b.as_a(b.call('hl.types.ArrayObj.getDyn', ost, si), 'ent.Structure', 'snx')
+    fb.op('Mov', dst=ae, src=os_)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ae), offset='snx')
+    _siege_fac(fb, b, os_, sf)
+    fb.op('JEq', a=sf, b=pfx, offset='yes')
+    fb.label('snx')
+    fb.op('Incr', dst=si)
+    fb.op('JAlways', offset='slp')
+    fb.label('chk_vis')
     # FoW-safe visible combat/incursion by pfx inside owner's zones
     fb.op('Mov', dst=vis_in, src=b.const('i32', 0))
     parr, plen = _my_armies(fb, b, pfx, 'chk_own')

@@ -4,6 +4,10 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
+- **Step 95 (verified offline, live in Match #135 `hark-afv-mod4`):** Cross-map foothold staging (`vheg.py`, `bkcamp/capkeep.py`, `bkcamp/vleg.py`, `bkcamp/muster.py`) + Crisis-Coalition truce override (`contender.py`, `bkill.py`, `pairs.py`, `peace.py`) & public siege evidence in `_bk_split` (`armyclaims.py`).
+  - Extended `_build_ff_owner_pw_floor` and `_ff_power`/`ff_ok` (`ff_bar_k`: `1.50/1.15 -> 1.15/0.85`) to relax foothold/stepping-stone power bars during Victory/Hegemony Emergency (`REAL_ETA`/`CH_FINISH <= 15d`), lowered neutral stepping-stone arrival supply floor (`BC_VIL_ARR_K 0.55 -> 0.35`, neutral cap `41.67`), and credited `+10` emergency dry-walk margin (`<= 20%` HP loss) on `from_land=True`.
+  - Added shared `emit_crisis_coalition_ok` (`PLAN_LEVEL >= 2` non-voluntary, `REAL_ETA[cur] <= 15d`, `REAL_ETA[peer] >= REAL_ETA[cur] + 5d`, `areAtWar(peer, cur)`) bypassing contender/`V_TGT2` truce vetoes in `contender.py`, `bkill.py`, `pairs.py`, and `peace.py`; added public `owner.structures` siege check to `armyclaims.py` `build_bk_divert`.
+
 - **Step 94, operation buying efficiency. Offline checks only.**
   - Check restored offers in `opbuy`, especially Cease Fire for Atreides and EMP Bomb when
     Corrino qualifies through both war and surplus Intel. Each missing offer should appear once.
