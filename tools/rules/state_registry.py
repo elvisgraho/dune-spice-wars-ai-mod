@@ -12,6 +12,7 @@ from rules import victory_state as _victory_state
 DEPLOY_RES_MAP = 'dbres'  # faction -> 1.0 while Corrino DeployMainBase reserve hysteresis is active
 BULLY_TGT = 'bltg'        # faction -> ent.Faction: active early-game bully target
 BULLY_STALE = 'blts'      # faction -> f64: timestamp when incumbent bully target lost attackable exposed villages
+BULLY_HOT = 'blth'        # faction -> f64: timestamp when incumbent bully target entered hot_cnt == 2 grace window
 
 # ---- canonical keys whose raw string literals are rejected by `tools/namecheck.py` in map calls
 CANONICAL_KEYS = {
@@ -23,6 +24,7 @@ CANONICAL_KEYS = {
     'vkut': 'victory_state.VK_UNR_T (or bkstate.VK_UNR_T)',
     'bltg': 'state_registry.BULLY_TGT (or earlybully.BULLY_TGT)',
     'blts': 'state_registry.BULLY_STALE (or earlybully.BULLY_STALE)',
+    'blth': 'state_registry.BULLY_HOT (or earlybully.BULLY_HOT)',
 }
 
 STATE_MODULES = (

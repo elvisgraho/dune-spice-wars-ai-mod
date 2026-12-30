@@ -21,17 +21,18 @@ from rules.factions.hooks import emit_is_in_factions
 from rules.factions.profiles import EARLY_BULLY_FACS
 from rules.pairs import ST_PARTNER, _pair_map
 from rules.solcarry import solari_carry
-from rules.state_registry import BULLY_STALE, BULLY_TGT  # noqa: F401
+from rules.state_registry import BULLY_HOT, BULLY_STALE, BULLY_TGT  # noqa: F401
 from rules.vgate import vanilla_gate
 
 BULLY_T = 10            # s: target-selector tick interval per modded faction
 BULLY_STALE_T = 120.0   # s: incumbent kept while waiting for next exposed attackable village
+BULLY_HOT_GRACE = 90.0  # s: grace window for incumbent `bltg` when `hot_cnt == 2` so `frontcap` truces the other rival
 BULLY_HYST = 0.85       # incumbent power hysteresis factor (keeps until fpow(E) > mp / (pow_ratio * 0.85))
 BULLY_LOG_T = 30        # s: `ebully` log throttle per faction
 BULLY_PRESS = 1.35      # relaxed softness bar in `strat.py` for `vo == bltg[fac]`
 BULLY_GVETO_SOFT = 1.5  # local softness threshold bypassing global `gveto` in `strat.py`
 BULLY_STRAT_RANK = 0.65 # candidate rank distance multiplier in `strat.py`
-BULLY_RAID_RANK = 0.75  # candidate rank distance multiplier in `raidlaunch.py`
+BULLY_RAID_RANK = 0.45  # candidate rank distance multiplier in `raidlaunch.py`
 BULLY_DOC_CP = 28.0     # CP used ceiling for skipping `WAIT_MIN_UNITS` quality waits in `doctrine.py`
 
 _PREFER_LIB_FACS = tuple(fk for fk, cfg in EARLY_BULLY_FACS.items() if cfg[5])
@@ -115,7 +116,7 @@ def emit_bully_prefer_lib(fb, b, cx, fac, vo, yes):
 
 
 def emit_bully_raid_rank(fb, b, cx, fac, vo, eff):
-    """In `raidlaunch.py`: multiply `eff` by `BULLY_RAID_RANK` (0.75) for `vo == bltg[fac]` when not under `own_base_siege`."""
+    """In `raidlaunch.py`: multiply `eff` by `BULLY_RAID_RANK` (0.45) for `vo == bltg[fac]` when not under `own_base_siege`."""
     u = _uid('bra')
     fb.op('JNull', reg=vo, offset=u + 'd')
     blt = emit_bully_tgt(fb, b, cx, fac)
@@ -182,6 +183,7 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
 
     bltg_m = _global_map(fb, b, cx, BULLY_TGT)
     blts_m = _global_map(fb, b, cx, BULLY_STALE)
+    blth_m = _global_map(fb, b, cx, BULLY_HOT)
     inc = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=inc)
     inc_v = b.call('haxe.ds.ObjectMap.get', bltg_m, fb.dyn(fac))
@@ -298,7 +300,22 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.op('Incr', dst=fi)
     fb.op('JAlways', offset='hw_f')
     fb.label('hw_done')
-    fb.op('JSGte', a=hot_cnt, b=b.const('i32', 2), offset='clear')
+    # When `hot_cnt >= 3`: clear immediately. When `hot_cnt == 2` and an incumbent `bltg` is already set & at war,
+    # grant a `BULLY_HOT_GRACE` (90 s) window so `frontcap.py` (`consol`) truces the non-bully rival instead of `bltg`.
+    fb.op('JSGte', a=hot_cnt, b=b.const('i32', 3), offset='clear')
+    fb.op('JSLt', a=hot_cnt, b=b.const('i32', 2), offset='hw_clr_h')
+    fb.op('JNull', reg=inc, offset='clear')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, inc), offset='clear')
+    hw_age = fb.reg(f64)
+    _age(fb, b, cx, blth_m, fac, t, 'hw_set_h', dst=hw_age)
+    fb.op('JSGt', a=hw_age, b=b.const('f64', BULLY_HOT_GRACE), offset='clear')
+    fb.op('JAlways', offset='hw_ok')
+    fb.label('hw_set_h')
+    b.call('haxe.ds.ObjectMap.set', blth_m, fb.dyn(fac), fb.dyn(t))
+    fb.op('JAlways', offset='hw_ok')
+    fb.label('hw_clr_h')
+    b.call('haxe.ds.ObjectMap.remove', blth_m, fb.dyn(fac))
+    fb.label('hw_ok')
 
     # ---- 100% FoW-Safe Neighbor Scan (rank: at-war > min d_land > lowest visible fpow)
     dmz_m = _pair_map(fb, b, cx, 'dmz', fac)
@@ -316,9 +333,13 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     e = b.as_a(b.call('hl.types.ArrayObj.getDyn', facs, fi), 'ent.Faction', 'ef_nx')
     fb.op('JEq', a=e, b=fac, offset='ef_nx')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', e), offset='ef_nx')
-    # Clean 1v1 gate: if already in 1 hot war, only that rival may be targeted
+    # Clean 1v1 gate: if already in 1 hot war, only that rival may be targeted; during hot_cnt == 2 grace, only incumbent
     fb.op('JSLte', a=hot_cnt, b=zi, offset='ef_1v1')
+    fb.op('JEq', a=hot_cnt, b=b.const('i32', 2), offset='ef_2h')
     fb.op('JNotEq', a=e, b=hot_only, offset='ef_nx')
+    fb.op('JAlways', offset='ef_1v1')
+    fb.label('ef_2h')
+    fb.op('JNotEq', a=e, b=inc, offset='ef_nx')
     fb.label('ef_1v1')
     # Roleplay ban & coalition partner checks
     if 'rpban' in helpers:
@@ -434,6 +455,7 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.label('clear')
     b.call('haxe.ds.ObjectMap.remove', bltg_m, fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', blts_m, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', blth_m, fb.dyn(fac))
     fb.op('JNull', reg=inc, offset='end')
     _log_ev(fb, b, cx, helpers, 'ebully', [('f', fb.get(fac, 'kind')), ('act', fb.string('clear')),
                                            ('tgt', fb.get(inc, 'kind'))])

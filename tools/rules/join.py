@@ -986,6 +986,8 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     strag_exp = fb.reg(cx.t('bool'))
     msengt = _global_map(fb, b, cx, 'sengt')
     msengn = _global_map(fb, b, cx, 'sengn')
+    mwres = _global_map(fb, b, cx, 'wres')
+    mwdone = _global_map(fb, b, cx, 'wdone')
     reason = cx.code.types[cx.fn('logic.ai.AIOrder.stop').type.value].definition.args[1].value
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
@@ -1112,6 +1114,15 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     # and below the keep's bar of their side: waiting changes nothing, cancel now so armies are free again
     fb.op('JSLte', a=keepb, b=zero, offset='nocut')
     fb.op('JSGte', a=near, b=un, offset='cutj')
+    # Pending or recently-granted worm ride: staging armies at the thumper sit beyond STRAG_R while a forward unit
+    # may already stand within ENGAGE_R; never cut the order before the worm-ride assault arrives.
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', mwres, fb.dyn(o)), offset='nocut')
+    wdv = b.call('haxe.ds.ObjectMap.get', mwdone, fb.dyn(o))
+    fb.op('JNull', reg=wdv, offset='cut_nw')
+    fb.op('SafeCast', dst=p, src=wdv)
+    fb.op('Sub', dst=p, a=t, b=p)
+    fb.op('JSLt', a=p, b=b.const('f64', 30.0), offset='nocut')
+    fb.label('cut_nw')
     fb.op('JTrue', cond=strag_exp, offset='cutj')
     fb.op('JSGt', a=nsoon, b=zi, offset='nocut')
     fb.op('Add', dst=idx, a=near, b=nfar)

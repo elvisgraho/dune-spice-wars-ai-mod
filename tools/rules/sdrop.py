@@ -754,12 +754,13 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JAlways', offset='cbf_lo')
     fb.label('cbf_p2')
     # Base-kill zone discipline: when PLAN_LEVEL >= 2, PHASE == 2, nd < 2, and oz != cbbz,
-    # save our only drop for the target Main Base zone unless oz has immediate critical starvation (<= 20%).
+    # save our only drop for the target Main Base zone unless oz cluster is genuinely starving (<= 30% mean & crit).
     fb.op('JFalse', cond=rsv, offset='cbf_p2n')
     fb.op('JSGte', a=nd, b=b.const('i32', 2), offset='cbf_p2n')
     fb.op('JNull', reg=cbbz, offset='cbf_p2n')
     fb.op('JEq', a=oz, b=cbbz, offset='cbf_p2n')
     fb.op('JFalse', cond=zcrit, offset='cbf_o')
+    fb.op('JSGt', a=zsum, b=coff_mean, offset='cbf_o')
     fb.op('JSGte', a=zcrit_n, b=b.const('i32', 2), offset='cbf_lo')
     _share_ok(zn, zpw, 'cbf_lo', 'cbf_o')
     fb.label('cbf_p2n')
@@ -769,7 +770,9 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JFalse', cond=zcrit, offset='cbf_o')  # pre-STRIKE: rescue only critical starvation (<= 20%)
     _share_ok(zn, zpw, 'cbf_lo', 'cbf_o')
     fb.label('cbf_p2s')
-    fb.op('JSGte', a=zcrit_n, b=b.const('i32', 2), offset='cbf_lo')  # >= 2 units critically starving (<= 20%) in same off-land zone: rescue even when wave split across adjacent zones
+    fb.op('JSLt', a=zcrit_n, b=b.const('i32', 2), offset='cbf_p2c')
+    fb.op('JSLte', a=zsum, b=coff_mean, offset='cbf_lo')  # >= 2 crit units in genuinely starving off-base cluster (<= 30% mean)
+    fb.label('cbf_p2c')
     fb.op('JFalse', cond=zcrit, offset='cbf_p2sh')
     fb.op('JNull', reg=cbbz, offset='cbf_p2sh')
     fb.op('JEq', a=oz, b=cbbz, offset='cbf_lo')  # critical starvation inside base zone bypasses share gate
@@ -782,7 +785,6 @@ def build_sdrop(cx, helpers, pw, land, supok, threat):
     fb.op('JSGt', a=zsum, b=csk_mean, offset='cbf_o')
     fb.op('JAlways', offset='cbf_lo')
     fb.label('cbf_off')
-    fb.op('JTrue', cond=zcrit, offset='cbf_lo')
     fb.op('JSGt', a=zsum, b=coff_mean, offset='cbf_o')
     fb.label('cbf_lo')
     # During active Phase-2 base siege, never let an adjacent non-base zone beat `cbbz`, and always prefer `cbbz`.
