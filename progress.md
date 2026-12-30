@@ -11,20 +11,21 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - `008c5cf`: Final launch threshold for troop reservations/diversions, reachable muster protection from early rate estimates, regroup quota reset on transition, and paired `MDefenseSabotage` + `MGearSabotage` gun credit for prepared solo attackers with forward staging & field advantage.
   - `0d632b4`: Regional gun-only scoring for combat operations, local-mech requirement for EMP, paired-sabotage reservation during reachable musters, and ceasefire/jamming/active-effect guards.
   - `fce291b` & `cb7eb9a`: Two-pass village reinforcement coordination using committed troops, exclusion of holds/rejects/withdrawals/distant fights from partner arrival reports, and coalition reinforcement / strength decision logging.
-- **Match #152–154 Follow-Up Fixes (working tree):**
-  - `solcarry.py`: Waive `RECRUIT_ECON_HEADROOM` (`+20 Sol/d`) during Phase-0 mobilization of an active non-voluntary `PLAN_LEVEL >= 2` campaign when `cpf >= 6` and live `soln > 0`, keeping `carry >= unit_floor()` bankruptcy protection (`soldis == 0`).
-  - `armyclaims.py`: Block vanilla `Liberate`/`Pillage` (`qprio=1`) from bypassing `P_RALLY` or pulling non-spare `_campaign_owned` armies out of an active `PLAN_LEVEL >= 2` Phase-1 Muster (`SPARE_ARMY`, `REL_ARMY`, `FOOT_ANNEX`, and home defense preserved).
+- **Harkonnen 4-Match Round & Fixes (`675e835`, `8f659d6`):**
+  - `675e835`: Waived `solcarry.py` `RECRUIT_ECON_HEADROOM` (`+20 Sol/d`) during Phase-0 mobilization of active non-voluntary `PLAN_LEVEL >= 2` campaigns when `cpf >= 6` and live `soln > 0`; blocked vanilla `Liberate`/`Pillage` (`qprio=1`) from pulling non-spare `_campaign_owned` armies out of Phase-1 Muster (`armyclaims.py`).
+  - `8f659d6`: Scoped `worm.py` `_worm_cohort_rock` to `12s` + `WORM_NEAR` of the flee position (`wfledx`/`wfledy`), extended Phase-2 `bkcamp/go.py` `kdue` up to `+60s` on worm holds, and restricted `spicearb.py` `tfloor=0` CHOAM-crisis waiver to imminent wins before Tax Day (`cdl < rem_d` or `cdl <= 5d`).
 
-## Recent Live Runs (Matches #152–154)
+## Recent Live Runs (Matches #155–158 — Harkonnen 3W–1L, 3–0 on `8f659d6`)
 
-- **#152 (`hark-sce`, `802fe69` pre-`0110455`):** Loss — Ecaz Hegemony `g=7,504` (`HEALTH OK`, `0` invalid/traps/`soldis`/`bstall`, `10/10` taxes, `Foliage` `100% -> 69%`). Live-confirmed `0110455` audit fixes, `008c5cf` press/quota fixes, `0d632b4` border sabotage fix, and `Liberate Qadbu` (`n=15`) Phase-1 Muster pull (fixed in `armyclaims.py`).
-- **#153 (`corrino-dom`, `0110455`):** Loss — Harkonnen Hegemony `g=6,469` (`HEALTH OK`, `0` invalid/traps/`soldis`/`bstall`, `8/8` taxes, `Carthag` `99% -> 34%`). Verified `0110455`; exposed Phase-0 `RECRUIT_ECON_HEADROOM` freeze (fixed in `solcarry.py`) and solo `CP=55` viability bar (addressed in `008c5cf`).
-- **#154 (`hark-afv`, `0110455`):** Loss — Vernius Hegemony `g=5,403` (`HEALTH OK`, `0` invalid/traps/`soldis`/`bstall`, `7/7` taxes, `0` worm deaths, `Annex 9/9`). Verified `0110455`; exposed solo `pot_bar` vs `1.25M`-gun `IxianCore` (addressed by `008c5cf` paired-sabotage credit).
+- **#155 (`hark-sce`, `675e835`):** Loss — Smugglers Economy `g=7,340` (`HEALTH OK`, `0` traps/`soldis`, `76/76` Oppressions, `8/9` taxes). Exposed `_worm_cohort_rock` 45s wave fracture (`Tuek` `kabort ring/need 0.04`) and `spicearb` CHOAM-crisis Tax #9 default -> both fixed in `8f659d6`.
+- **#156 (`hark-afv`, `8f659d6`):** **WIN — Harkonnen Hegemony `g=6,963`** (`HEALTH OK`, `0` traps/`soldis`/`bstall`, `9/9` taxes, `99/99` `feyd` Oppressions, `0` Harkonnen worm deaths across `114` `wsafe`, `55` CHOAM lots / `19.3%`, `dstyle=Cerberus Pack`).
+- **#157 (`hark-acs`, `8f659d6`):** **WIN — Harkonnen Hegemony `g=7,503`** (`HEALTH OK`, `0` traps/`soldis`/`bstall`, `10/10` taxes, `221/221` `cron` Oppressions, `0` Harkonnen worm deaths across `132` `wsafe`, `56` CHOAM lots / `18.5%`, `+721/d` end Solari, `dstyle=Cerberus Pack`).
+- **#158 (`hark-fcv`, `8f659d6`):** **WIN — Harkonnen Hegemony `g=9,004` + solo-assassinated Fremen (`g=4,029.7`)** (`HEALTH OK`, `0` traps/`soldis`/`bstall`, `12/12` taxes, `165/165` `feyd` Oppressions, `120` CHOAM lots / `30.0%`, `+882/d` end Solari, `kabort=0`, `kstrike=2` paired-ops waves dropping Corrino `ImpBase` `100% -> 37%` & `30%`, `dstyle=Harpy Air-Siege`).
 
 ## Pending Live Verification
 
-- **Campaign, combat ops & mobilization (`008c5cf..cb7eb9a` + working tree):**
-  - Re-run `hark-sce`, `corrino-dom`, and `hark-afv` to verify: paired-sabotage `pot_bar` credit enters Phase 1 cleanly with full CP + forward staging; `Liberate`/`Pillage` does not steal non-spare Phase-1 Muster armies; Phase-0 non-voluntary `intervene` rebuilds after wipes with `cpf >= 6` & positive `soln` (`0` `soldis`); regional `fieldops` skips 0-gun border sabotages; `fce291b`/`cb7eb9a` village reinforcement logs show clean coalition arrival accounting.
+- **Corrino & non-core follow-up:**
+  - Re-run `corrino-dom` / `corrino-gov` on `8f659d6` to verify `solcarry.py` Phase-0 rebuild, `8f659d6` worm/tax fixes, and `008c5cf..cb7eb9a` on Corrino; then watch `buy Invalid` bucket noise (`147–227`) and base-kill final-30% conversion.
 - **Espionage & agent transfers (Steps 91–94, offline-checked only):**
   - **Step 94 (`opbuy`):** Restored offers (Atreides Cease Fire, Corrino EMP Bomb) appear once; optional cells preserve the 500-Intel launch reserve.
   - **Step 93 (Assassins):** Early training leaves Intel for unpaid cells + launch; last-cell defense diversion dispatches an available replacement below the `0.75` factor threshold.
