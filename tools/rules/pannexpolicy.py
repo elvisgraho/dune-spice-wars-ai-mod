@@ -5,7 +5,7 @@ including the `noreach` exception), and the engine ability call (`_pannex_call`)
 `rules/pannex_fallback.py`, separate from target eligibility (`rules/annex/eligibility.py`) and out of `rules/common.py`.
 """
 from rules.common import _uid
-from rules.councilobj import inf_reserve
+from rules.council.obj import inf_reserve
 from rules.thresholds import PANNEX_COST, PANNEX_HOPS, PANNEX_INF, PANNEX_MIN_VILLAGES, RES_INFLUENCE
 
 

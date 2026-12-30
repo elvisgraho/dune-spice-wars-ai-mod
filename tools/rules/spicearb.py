@@ -38,6 +38,7 @@ from rules import bkstate as bks
 from rules.budget import SOL_DISCRETIONARY, SOL_KIT, emit_solari_free, emit_solari_reserved
 from rules.chbudget import require_economy
 from rules.common import FB, RES_CP, RES_SOLARI, B, _global_map, _log_ev, _map_val, _throttle
+from rules.state_registry import DEPLOY_RES_MAP
 from rules.thresholds import CH_FINISH, CH_NONE, TR_LATE, TR_T, TR_UNIT
 
 ARB_LOG_T = 60            # s: `sparb` log throttle per faction
@@ -109,7 +110,6 @@ ARB_SNX_FREEZE_T = 5.0    # s: freeze snx EMA for 5s after any slider write
 ARB_EMG_MAP = 'sparb_emg' # global ObjectMap: faction -> 1.0 while latched in Solari emergency
 ARB_SNX_MAP = 'sparb_snx' # global ObjectMap: faction -> EMA-smoothed ex-Spice Solari net
 ARB_TS_MAP = 'sparb_ts'   # global ObjectMap: faction -> st.time of last setTradeRatio write
-DBRES_MAP = 'dbres'       # global ObjectMap: faction -> 1.0 while DeployMainBase reserve is active
 ARB_CHM_ALERT_D = 30.0    # days: rival CH_FINISH triggering CHOAM-race Spice liquidation (`m='chm'`)
 ARB_CHM_ALERT_SH = 0.35   # rival CHOAM share ratio triggering CHOAM-race Spice liquidation (`m='chm'`)
 ARB_CHM_CRISIS_SH = 0.45  # rival CHOAM share ratio (with ARB_CHM_CRISIS_D) waiving Guild Tax floor (`tfloor = 0`)
@@ -360,7 +360,7 @@ def _emit_emg_check(fb, b, cx, fac, sol, free_sol, kit_rsv, mode, urgent, zero, 
     fb.label('emg_thr_ok')
     fb.op('JSLt', a=sol, b=sol_thr, offset='do_emg')
     fb.op('JSGte', a=free_sol, b=fsol_thr, offset='emg_clear')
-    dbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DBRES_MAP), fb.dyn(fac))
+    dbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac))
     fb.op('JNotNull', reg=dbv, offset='do_emg')
     fb.op('JSGt', a=kit_rsv, b=zero, offset='do_emg')
     fb.op('JSGte', a=sol, b=b.const('f64', ARB_CP_SOL_EMG), offset='emg_chk_sg')

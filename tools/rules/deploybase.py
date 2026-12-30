@@ -33,10 +33,10 @@ from rules.deploybase_mode import (
     _reject_dev_own, _reject_hot_tile,
 )
 from rules.solcarry import KIT_SOL_PAD, emit_kit_reserve
+from rules.state_registry import DEPLOY_RES_MAP
 from rules.vgate import gate_site, vanilla_gate
 
 DEPLOY_ABILITY = 'DeployMainBase'
-DEPLOY_RES_MAP = 'dbres'        # global ObjectMap: faction -> 1.0 while DeployMainBase reserve hysteresis is active
 DEPLOY_RES_SOL = 1200.0         # Base #3+: start reserving DeployMainBase once Solari >= 1200, armies >= 6, and net Solari is positive
 DEPLOY_RES_SOL_B2 = 700.0       # Base #2 (nb == 1): lower Solari threshold to start reserving the mid-game power spike
 DEPLOY_RES_MIN_ARMIES = 6       # ... minimum living combat armies to start reserving (also Mode B anti-suicide floor)

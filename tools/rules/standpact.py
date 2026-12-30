@@ -23,7 +23,7 @@ Not built here: selling the overflow for Solari (no pact partner, no buyer: part
 already takes Influence above the reserve as a give, rules/tradegoods.py `_pick_give`)."""
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list
-from rules.councilobj import inf_reserve
+from rules.council.obj import inf_reserve
 from rules.factions.common import has_councillor
 from rules.govlane import gov_lane
 from rules.infplan import emit_inf_floor

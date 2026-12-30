@@ -48,7 +48,7 @@ from rules.budget import (
     emit_solari_reserved,
 )
 from rules.pairs import _pair_map, _reasons, ST_LEADER
-from rules.councilobj import inf_reserve
+from rules.council.obj import inf_reserve
 from rules import reserve
 from rules.pactkeep import war_intent
 from rules.bkstate import (KIT_NEED, ROUTE_CHOAM, T_NEED, T_OT, T_SETTLE, T_ATT, T_PREM, T_WRATIO, T_NEEDS, T_CTR, T_GDKEY, T_FIN, T_NEEDAT,

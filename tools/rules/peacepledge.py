@@ -25,8 +25,8 @@ Enforcement points:
   with stale war-record cleanup, and immediate betrayal detection & restraint release."""
 from rules.common import *  # noqa: F401,F403
 from rules.bkstate import T_ANS, T_ANSF
-from rules.councilobj import _pair_map
-from rules.councilpledge import T_BOOL, T_CLASS, T_OBJECT, _int_field, _nonempty_str, _str_map
+from rules.council.obj import _pair_map
+from rules.council.pledge import T_BOOL, T_CLASS, T_OBJECT, _int_field, _nonempty_str, _str_map
 from rules.wrappers import _nul
 from rules.goals import T_FLOAT, T_INT, _if_type, _only_fields, _typeof
 

@@ -255,7 +255,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('bko_fb_ld')
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
           b=b.const('f64', DS_KEEP_INT_MIN), offset='bko_end')
-    ld_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(state))
+    ld_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(state))
     fb.op('JNull', reg=ld_v, offset='bko_end')
     ld_c = b.as_a(ld_v, 'ent.Faction', 'bko_end')
     fb.op('JEq', a=ld_c, b=fac, offset='bko_end')

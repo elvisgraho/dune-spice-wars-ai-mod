@@ -155,7 +155,7 @@ def _emit_bait_free_pay(fb, sbait, ffo, ld, pay_lbl):
     fb.label(u + 'bkl')
     st = _state(fb, b, cx)
     fb.op('JNull', reg=st, offset=u)
-    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st))
+    lv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(st))
     fb.op('JNull', reg=lv, offset=u)
     fb.op('JNotEq', a=b.cast(lv, 'ent.Faction'), b=ld, offset=u)
     fb.op('JSLt', a=pl_i, b=b.const('i32', 2), offset=pay_lbl)

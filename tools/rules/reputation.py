@@ -5,8 +5,8 @@ Auto-swept maps: `rep_sc` (f64 [-100,+100]), `rep_brk`, `rep_wact` (sym), `rep_p
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target, _bk_target2
 from rules import bkstate as bks
-from rules.councilobj import _pair_map
-from rules.councilsmart import FACTION_MALUSES, GLOBAL_BONUSES
+from rules.council.obj import _pair_map
+from rules.council.smart import FACTION_MALUSES, GLOBAL_BONUSES
 from rules.pairs import propose, PK_BKWAR, PK_DMZ
 from rules.paircost import _war_funds_payable
 from rules.warready import build_war_ready
@@ -146,7 +146,7 @@ def _emit_path_a(fb, b, cx, st, fac, peer, dst_urg, dst_is_bk=None):
             fb.op('Bool', dst=dst_is_bk, value=True)
         fb.op('JAlways', offset=u + 'dn')
         fb.label(nxt)
-    blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st))
+    blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(st))
     fb.op('JNull', reg=blv, offset=u + 'et')
     fb.op('JNotEq', a=b.as_a(blv, 'ent.Faction', u + 'et'), b=peer, offset=u + 'et')
     fb.op('Mov', dst=dst_urg, src=b.const('i32', FC_URG_SEC))
@@ -222,7 +222,7 @@ def build_rep_treaty(cx):
     delta_fn = build_rep_delta(cx)
     def body(fb, b, void, st):
         bkl, other = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('ent.Faction'))
-        _mget_fac(fb, b, _global_map(fb, b, cx, 'bkl'), st, bkl)
+        _mget_fac(fb, b, _global_map(fb, b, cx, bks.LEADER), st, bkl)
         fb.op('JNull', reg=bkl, offset='end')
         fb.op('Mov', dst=other, src=1)
         fb.op('JEq', a=0, b=bkl, offset='sc')
@@ -249,7 +249,7 @@ def build_rep_council(cx):
         _jnull(fb, 'end', 0, 1, 2)
         fb.op('Bool', dst=bf, value=False)
         bkl = fb.reg(cx.t('ent.Faction'))
-        _mget_fac(fb, b, _global_map(fb, b, cx, 'bkl'), 0, bkl)
+        _mget_fac(fb, b, _global_map(fb, b, cx, bks.LEADER), 0, bkl)
         mb = cx.code.types[cx.t('EResolutionChoice')].definition
         fi = [c.name.resolve(cx.code) for c in mb.constructs].index('RCFaction')
         ri, xi, di, yi, kind_c, vc, eix = (fb.reg(i32) for _ in range(7))
@@ -324,7 +324,7 @@ def build_real_war_ally(cx, new_ids=None):
         i32, f64 = cx.t('i32'), cx.t('f64')
         fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', 1), offset='end')
         thr = fb.reg(cx.t('ent.Faction'))
-        _mget_fac(fb, b, _global_map(fb, b, cx, 'bkl'), st, thr)
+        _mget_fac(fb, b, _global_map(fb, b, cx, bks.LEADER), st, thr)
         fb.op('Mov', dst=thr, src=_bk_target(fb, b, cx, 0, 'ht'))
         fb.label('ht')
         fb.op('JNull', reg=thr, offset='end')
@@ -526,14 +526,14 @@ def build_coop_ally(cx):
     wact_fn = build_war_active(cx)
     def body(fb, b, res, st):
         fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', 1), offset='end')
-        for mn, kr in ((bks.V_TGT, 0), (bks.V_TGT2, 0), ('bkl', st), ('bkcand', st)):
+        for mn, kr in ((bks.V_TGT, 0), (bks.V_TGT2, 0), (bks.LEADER, st), ('bkcand', st)):
             sk = _uid('cak')
             mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mn), fb.dyn(kr))
             fb.op('JNull', reg=mv, offset=sk)
             fb.op('JEq', a=b.as_a(mv, 'ent.Faction', sk), b=1, offset='end')
             fb.label(sk)
         thr, wa = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('bool'))
-        _mget_fac(fb, b, _global_map(fb, b, cx, 'bkl'), st, thr)
+        _mget_fac(fb, b, _global_map(fb, b, cx, bks.LEADER), st, thr)
         fb.op('Mov', dst=thr, src=_bk_target(fb, b, cx, 0, 'ht'))
         fb.label('ht')
         fb.op('JNull', reg=thr, offset='end')
@@ -667,7 +667,7 @@ def build_pivot_update(cx, helpers):
             sk = _uid('pbl')
             ldr = fb.reg(cx.t('ent.Faction'))
             if kind_l == 'bkl':
-                _mget_fac(fb, b, _global_map(fb, b, cx, 'bkl'), st, ldr)
+                _mget_fac(fb, b, _global_map(fb, b, cx, bks.LEADER), st, ldr)
             else:
                 fb.op('Mov', dst=ldr, src=_bk_target(fb, b, cx, 0, sk))
             fb.op('JNull', reg=ldr, offset=sk)
@@ -725,7 +725,7 @@ def build_rep_tick(cx, helpers):
         fb.op('Bool', dst=bf, value=False)
         _throttle(fb, b, cx, 'rep_gsc', st, REP_T - 1, 'own')
         bkl = fb.reg(cx.t('ent.Faction'))
-        _mget_fac(fb, b, _global_map(fb, b, cx, 'bkl'), st, bkl)
+        _mget_fac(fb, b, _global_map(fb, b, cx, bks.LEADER), st, bkl)
         vownm, vsigm, vils = _global_map(fb, b, cx, REP_VOWN), _global_map(fb, b, cx, REP_VSIG), b.field(st, 'villages')
         fb.op('JNull', reg=vils, offset='gmbs')
         vi, yi = fb.reg(i32), fb.reg(i32)

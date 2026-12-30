@@ -15,6 +15,7 @@ to move cannot cover a margin on its own. A faction that has not committed adds 
 plus its free votes, never above its `getFactionVotesLeft` on that resolution. Credit only: it makes a ballot that the others
 can finish worth casting, it never removes one."""
 from rules.common import *  # noqa: F401,F403
+RULE_LOG_GROUP = 'councilden'
 from rules.ballotviews import _null_arg
 
 LM = 'logic.state.LandsraadManager.'
@@ -39,7 +40,7 @@ def emit_defence(fb, b, cx, lm, tr, x, dst):
 def emit_pool_room(fb, b, cx, lm, facs, nf, fac, tr, e1, e2, dst):
     """`dst` (i32) = the votes the factions other than `fac`, `e1` and `e2` (the target side, null allowed) that have not committed
     could still put on resolution `tr` from above their public idle line (module doc)."""
-    from rules.councilpay import emit_inf_cap
+    from rules.council.pay import emit_inf_cap
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi = b.const('i32', 0)
     zf = b.const('f64', 0)

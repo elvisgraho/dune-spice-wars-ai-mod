@@ -104,9 +104,9 @@ from rules.intel import build_intel
 from rules.bkill import build_bkill_propose, build_bkill_tick
 from rules.choam import build_choam_tick
 from rules.council import build_council_tick, build_council_observer
-from rules.councilpledge import build_pledge_cmd
+from rules.council.pledge import build_pledge_cmd
 from rules.peacepledge import build_peace_activate, build_peace_cmd, build_peace_hold
-from rules.councilspk import build_council_speaker_observer
+from rules.council.spk import build_council_speaker_observer
 from rules.victory import build_victory_tick
 from rules.bkcamp import build_bk_campaign
 from rules.bkcamp.numbers import build_press_force

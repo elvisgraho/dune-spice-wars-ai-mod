@@ -12,7 +12,7 @@ occupying within `CONT_FIGHT_R` of `peer`'s living structures).
 """
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
-from rules.councilobj import _pair_map
+from rules.council.obj import _pair_map
 from rules.stratframe import (
     CF_CAND, CONT_CONSOL as SF_CONSOL, CONT_PEACE as SF_PEACE, emit_is_contender,
 )
@@ -51,7 +51,7 @@ def emit_crisis_coalition_ok(fb, b, cx, fac, peer, yes, no=None, st=None):
     fb.op('JEq', a=peer, b=cur, offset=out_no)
     st_r = st if st is not None else _state(fb, b, cx)
     fb.op('JNull', reg=st_r, offset=out_no)
-    bklv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st_r))
+    bklv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(st_r))
     fb.op('JNull', reg=bklv, offset=u + 'nb')
     fb.op('JEq', a=b.as_a(bklv, 'ent.Faction', u + 'nb'), b=peer, offset=out_no)
     fb.label(u + 'nb')

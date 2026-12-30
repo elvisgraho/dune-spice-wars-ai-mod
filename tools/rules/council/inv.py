@@ -19,14 +19,15 @@ already ours to win, or opposition beats our ballot votes (`emit_charter_opposit
 `us <= lv`/over budget) and a dangerous leader (`bkl`/`bkrv`/`V_TGT`, charter monopolist, or top Hegemony/CHOAM rival) leads
 by a narrow margin (`<= CN_SPOILER_ADD_MAX`), back the safe non-leader runner-up (or `No`) to deny the leader cheaply."""
 from rules.common import *  # noqa: F401,F403
+RULE_LOG_GROUP = 'councilinv'
 from rules import bkstate as bks
 from rules.budget import (
     INF_BREAK, INF_CYCLE_CREDIT, INF_OBJ, INF_SURPLUS, INF_WAR, INF_WAR_ACTIVE, emit_inf_reserve,
 )
 from rules.ballotviews import _choice_text, _null_arg, _choice_faction, _faction_list, _open_votes, _pick_choice, _same_choice, emit_pick_charter_ally
 from rules.wrappers import _nul
-from rules.councilsteer import CN_TIE_VOTES, _trim_step, _turn_of, _answer, _first_choice
-from rules.councilpledge import emit_pledge_skip, emit_pledge_cap_clamp
+from rules.council.steer import CN_TIE_VOTES, _trim_step, _turn_of, _answer, _first_choice
+from rules.council.pledge import emit_pledge_skip, emit_pledge_cap_clamp
 from rules.hegvalue import RES_HEGEMONY
 from rules.infplan import emit_charter_reach, emit_council_income
 from rules.vgate import vanilla_gate
@@ -801,7 +802,7 @@ def _emit_charter_spoiler_pick(fb, b, cx, helpers, st, fac, r, facs, nf, fi, te,
     fb.op('JAlways', offset=lp)  # already backing the leading choice: never flip-flop against it
     fb.label(sp_pm)
     ldrs = tuple(b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, m), fb.dyn(k_)), 'ent.Faction')
-                 for m, k_ in (('bkl', st), ('bkrv', st), (bks.V_TGT, fac)))
+                 for m, k_ in ((bks.LEADER, st), (bks.RIVAL, st), (bks.V_TGT, fac)))
     rn_ok = _uid('cnrk')
     emit_pick_charter_ally(fb, b, cx, helpers, st, fac, r, lead_f, ldrs[2], run_ch)
     fb.op('JNotNull', reg=run_ch, offset=sp_rf)
@@ -1119,7 +1120,7 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
         fb.op('JSLte', a=m2, b=fr2, offset=slp)
         _first_choice(fb, b, r2, fac, zi, c2, slp)
         kl2, kd2l, df2, sh_do, t0_chk = _uid('cnk2'), _uid('cnd2'), _uid('cnf2'), _uid('cnsh'), _uid('cnt0')
-        from rules.councilsmart import emit_is_tier0
+        from rules.council.smart import emit_is_tier0
         emit_is_tier0(fb, b, cx, r2, tr, fac, sh_do, t0_chk)
         fb.label(t0_chk)
         _open_votes(fb, b, cx, r2, facs, nf, c2, o2)

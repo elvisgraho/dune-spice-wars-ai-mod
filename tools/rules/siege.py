@@ -4,6 +4,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.annex.pick import build_nea_clear, build_nea_fail
 from rules.annex.supplyblock import get_vsup_1hop
 from rules.armyclaims import _bk_split, _bk_target
+from rules import bkstate as bks
 from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_budgets, annex_now
 from rules.vgate import gate_site
 from rules.forecast import FC_MAX_R, FC_STAGE_GATE, emit_fc_clear_pending, emit_fc_next_id, emit_fc_set_pending
@@ -951,7 +952,7 @@ def build_spacing(cx, helpers, defend, land, home, homeown, new_ids=None):
     # (Fremen's 10-army Liberate of Tab-ras, 1018 away, died InsufficientSupply 5 times in 8 min with a drop held)
     asd = _fac_map(fb, b, cx, 'asd', launcher)
     b.call('haxe.ds.ObjectMap.remove', asd, fb.dyn(s_e3))
-    sdv3 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'),
+    sdv3 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_FREE),
                   fb.dyn(b.field(b.field(0, 'controller'), 'owner')))
     fb.op('JNull', reg=sdv3, offset='asd_w')
     sdq3 = fb.reg(cx.t('f64'))

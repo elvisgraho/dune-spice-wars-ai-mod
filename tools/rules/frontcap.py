@@ -16,7 +16,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target, _bk_target2
 from rules import bkstate as bks
 from rules.contender import CONT_CONSOL, build_contender_veto
-from rules.councilobj import inf_reserve
+from rules.council.obj import inf_reserve
 from rules.pairs import _pair_map, _pact_quote, propose, PK_CONSOL, ST_LEADER
 from rules.vgate import vanilla_gate
 
@@ -371,7 +371,7 @@ def build_front_peace(cx, helpers, stance):
     p2 = _bk_target2(fb, b, cx, fac, 'no_p2')
     fb.op('Mov', dst=sec, src=p2)
     fb.label('no_p2')
-    blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st))
+    blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(st))
     fb.op('JNull', reg=blv, offset='no_bkl')
     fb.op('Mov', dst=bkl, src=b.as_a(blv, 'ent.Faction', 'no_bkl'))
     fb.label('no_bkl')

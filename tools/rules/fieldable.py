@@ -18,6 +18,7 @@ Null on any error (the forecast then counts every army in time, as before)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.annex.supplyblock import get_vsup_1hop
 from rules.armyclaims import _claimed
+from rules import bkstate as bks
 from rules.travel import SHUTTLE_MIN, SHUTTLE_SOLARI
 
 AIRLIFT_WALK_MAX = 250  # safe final walk range from a live owned landing airfield / Main Base to target `s`
@@ -99,7 +100,7 @@ def build_field(cx, helpers, new_ids=None):
     fb.op('JNull', reg=sa_, offset='snok')
     fb.op('Mov', dst=sn, src=b.field(sa_, 'length'))
     fb.label('snok')
-    sd_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'), fb.dyn(0))
+    sd_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_FREE), fb.dyn(0))
     wf_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfree'), fb.dyn(0))
     wn_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfreen'), fb.dyn(0))
     ws_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wslot'), fb.dyn(1))

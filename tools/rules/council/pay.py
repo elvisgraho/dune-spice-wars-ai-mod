@@ -5,6 +5,7 @@ votes beyond the vote income), `inf2` / `au2` the stocks right after it. `inf - 
 means the Influence left through something else than the ballots (pivot4 C6, Atreides: `pi` 0 and a 144 drop at the count,
 Authority 500 -> 66 in the same 30 s: not the count). The before values wait in the maps CNPAY_INF / CNPAY_AU / CNPAY_PI."""
 from rules.common import *  # noqa: F401,F403
+RULE_LOG_GROUP = 'councilpay'
 from rules.ballotviews import _faction_list
 
 CNPAY_INF, CNPAY_AU, CNPAY_PI = 'cnpyi', 'cnpya', 'cnpyp'

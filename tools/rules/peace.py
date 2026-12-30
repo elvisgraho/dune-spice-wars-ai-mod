@@ -25,7 +25,7 @@ siege on it, another faction is still publicly at war with it and its real finis
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.factions.common import has_councillor
 from rules.vgate import vanilla_gate
-from rules.bkstate import (REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, PHASE, ROUTES_RAW, V_TGT, V_TGT2, camp_base,
+from rules.bkstate import (REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, LEADER, PHASE, ROUTES_RAW, V_TGT, V_TGT2, camp_base,
                            plan_level_below, plan_voluntary)
 from rules.pairs import (_pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote,
                          ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE)
@@ -518,7 +518,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         fb.op('JEq', a=b.cast(mv, 'ent.Faction'), b=sender, offset='peace_ref')
         fb.label(sk_)
     plan_level_below(fb, b, cx, fac, 1, 'end')
-    blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(state))
+    blv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, LEADER), fb.dyn(state))
     fb.op('JNull', reg=blv, offset='end')
     fb.op('JNotEq', a=b.cast(blv, 'ent.Faction'), b=sender, offset='end')
     fb.label('peace_ref')
@@ -724,7 +724,7 @@ def build_force_peace(cx, helpers, stance):
     # Also block PK_BREAK against active leader (`bkl` / `bkcand`) or any `CONT_CONSOL`-vetoed contender unless our
     # last/only living MainBase is genuinely under existential siege.
     fb.op('JTrue', cond=exist_siege, offset='brk_ok')
-    for mname in ('bkl', 'bkcand'):
+    for mname in (LEADER, 'bkcand'):
         sk_ = _uid('bkl')
         mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(state))
         fb.op('JNull', reg=mv, offset=sk_)

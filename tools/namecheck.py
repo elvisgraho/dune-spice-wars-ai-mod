@@ -513,20 +513,90 @@ def _is_flat_gmap_set(call_node):
     return None
 
 
-def map_issues(files):
+_STATE_MOD_NAMES = frozenset(('camp_state.py', 'victory_state.py', 'trade_state.py', 'state_registry.py', 'bkstate.py'))
+_DUP_SKIP_CONSTS = frozenset(('REBIND_RESET', 'RULE_LOG_GROUP', 'CANONICAL_KEYS', 'STATE_MODULES'))
+
+
+def _is_state_mod(path):
+    return path.name in _STATE_MOD_NAMES
+
+
+def _load_canonical_keys(files):
+    """Extract `CANONICAL_KEYS = {'raw': 'const', ...}` statically via AST from `state_registry.py`."""
+    reg = next((Path(f).resolve() for f in files if Path(f).name == 'state_registry.py'), None)
+    if reg is None:
+        rules_root = (TOOLS / 'rules').resolve()
+        cand = rules_root / 'state_registry.py'
+        if cand.is_file() and any(rules_root in Path(f).resolve().parents or Path(f).resolve() == rules_root for f in files):
+            reg = cand
+    if reg is None or not reg.is_file():
+        return {}
+    out = {}
+    for st in _parse(reg).body:
+        if isinstance(st, ast.Assign) and isinstance(st.value, ast.Dict):
+            if any(isinstance(t, ast.Name) and t.id == 'CANONICAL_KEYS' for t in st.targets):
+                for k, v in zip(st.value.keys, st.value.values):
+                    if isinstance(k, ast.Constant) and isinstance(k.value, str) and isinstance(v, ast.Constant) and isinstance(v.value, str):
+                        out[k.value] = v.value
+    return out
+
+
+def _collect_upper_str_defs(files):
+    """Collect `{val: [(file, line, name, is_state_mod)]}` for module-level UPPERCASE literal string (or tuple of
+    strings) assignments across `files` (excluding alias/reset lists in `_DUP_SKIP_CONSTS`)."""
+    defs = {}
+    for f in files:
+        path = Path(f).resolve()
+        is_sm = _is_state_mod(path)
+        for st in _parse(path).body:
+            if not isinstance(st, ast.Assign):
+                continue
+            vals = []
+            if isinstance(st.value, ast.Constant) and isinstance(st.value.value, str):
+                vals = [st.value.value]
+            elif isinstance(st.value, ast.Tuple) and st.value.elts and all(
+                    isinstance(e, ast.Constant) and isinstance(e.value, str) for e in st.value.elts):
+                vals = [e.value for e in st.value.elts]
+            if not vals:
+                continue
+            for t in st.targets:
+                if isinstance(t, ast.Name) and t.id.isupper() and t.id not in _DUP_SKIP_CONSTS:
+                    for val in vals:
+                        defs.setdefault(val, []).append((str(path), st.lineno, t.id, is_sm))
+                elif isinstance(t, ast.Tuple) and isinstance(st.value, ast.Tuple) and len(t.elts) == len(st.value.elts):
+                    for te, ve in zip(t.elts, st.value.elts):
+                        if isinstance(te, ast.Name) and te.id.isupper() and te.id not in _DUP_SKIP_CONSTS:
+                            if isinstance(ve, ast.Constant) and isinstance(ve.value, str):
+                                defs.setdefault(ve.value, []).append((str(path), st.lineno, te.id, is_sm))
+    return defs
+
+
+def map_issues(files, canonical_keys=None):
     """Static map-namespace & schema check across `files`. Returns `[(file, line, message)]` for:
     1. Reserved `'thr:'` prefix passed directly to `_global_map`, `_fac_map`, `_gmap_id`, or `MapSlot`.
     2. Raw map-name collision between a throttle helper (`_throttle`, `_throttle_map`, `_fac_throttle`) and a
        non-throttle state map (`_global_map`, `_fac_map`, `_gmap_id`, `MapSlot`).
     3. Mixed flat/nested misuse: a map used with `_fac_map` / `MapSlot(per_faction=True)` also written flat via
-       `ObjectMap.set(_global_map(...), ...)` or declared as a flat `MapSlot(per_faction=False)`."""
+       `ObjectMap.set(_global_map(...), ...)` or declared as a flat `MapSlot(per_faction=False)`.
+    4. Duplicate UPPERCASE map-key constant definitions across state modules (`bkcamp/state.py`, `victory_state.py`,
+       `trade_state.py`, `state_registry.py`) or for any map key used in `_global_map`/`_fac_map`/`_gmap_id`/`MapSlot`.
+    5. Raw string literal in `_global_map`/`_fac_map`/`_gmap_id`/`MapSlot` duplicating a registered canonical key in
+       `state_registry.CANONICAL_KEYS`."""
     files = list(files)
     by_mod, by_name = _str_consts(files)
+    canon = _load_canonical_keys(files) if canonical_keys is None else canonical_keys
+    const_defs = _collect_upper_str_defs(files)
     thr_uses = {}      # name -> [(file, line)]
     state_uses = {}    # name -> [(file, line)]
     fac_uses = {}      # name -> [(file, line)]
     flat_writes = {}   # name -> [(file, line)]
     bad = []
+
+    def _chk_raw_canon(path, arg_node):
+        if canon and isinstance(arg_node, ast.Constant) and isinstance(arg_node.value, str) and arg_node.value in canon:
+            bad.append((str(path), arg_node.lineno,
+                        f"raw map key {arg_node.value!r} duplicates canonical constant {canon[arg_node.value]}; "
+                        f"import and use the constant instead"))
 
     for f in files:
         path = Path(f).resolve()
@@ -544,6 +614,7 @@ def map_issues(files):
             if fn in _STATE_GMAP_FUNCS:
                 idx = 3 if fn == '_global_map' else 1
                 if len(n.args) > idx:
+                    _chk_raw_canon(path, n.args[idx])
                     mn = _resolve_map_name(n.args[idx], stem, by_mod, by_name)
                     if mn is not None:
                         if mn.startswith('thr:'):
@@ -551,6 +622,7 @@ def map_issues(files):
                         else:
                             state_uses.setdefault(mn, []).append((str(path), n.lineno))
             elif fn == '_fac_map' and len(n.args) >= 4:
+                _chk_raw_canon(path, n.args[3])
                 mn = _resolve_map_name(n.args[3], stem, by_mod, by_name)
                 if mn is not None:
                     if mn.startswith('thr:'):
@@ -566,6 +638,7 @@ def map_issues(files):
                         raw = mn[4:] if mn.startswith('thr:') else mn
                         thr_uses.setdefault(raw, []).append((str(path), n.lineno))
             elif fn == 'MapSlot' and n.args:
+                _chk_raw_canon(path, n.args[0])
                 mn = _resolve_map_name(n.args[0], stem, by_mod, by_name)
                 if mn is not None:
                     if mn.startswith('thr:'):
@@ -588,6 +661,16 @@ def map_issues(files):
         ff, fl = flat_writes[mn][0]
         nf, nl = fac_uses[mn][0]
         bad.append((ff, fl, f"map {mn!r} is mixed flat/nested: written flat here but used as per-faction _fac_map at {nf}:{nl}"))
+    for val, entries in sorted(const_defs.items()):
+        if len(entries) < 2:
+            continue
+        if not (val in state_uses or any(is_sm for _, _, _, is_sm in entries)):
+            continue
+        first_f, first_l, first_n, _ = entries[0]
+        for dup_f, dup_l, dup_n, _ in entries[1:]:
+            bad.append((dup_f, dup_l,
+                        f"duplicate map-key constant {dup_n} = {val!r} (already defined as {first_n} at {first_f}:{first_l}); "
+                        f"import the canonical constant instead"))
     return sorted(set(bad))
 
 

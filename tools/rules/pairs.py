@@ -17,7 +17,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _bk_target2
 from rules import bkstate as bks
 from rules.bkstate import heg_contender, plan_did
-from rules.councilobj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
+from rules.council.obj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 from rules.commands import HOSTILE_ACTIONS, _treason_target, _treason_log
 from rules.paircost import (  # noqa: F401  re-exported to bkill / peace / standpact / trade / warready
     PD_WAR_RETRY, _add_qty, _pact_quote, _skip_trade_draft, _war_cost, _war_funds_payable, _war_quote, _war_wake_ok,

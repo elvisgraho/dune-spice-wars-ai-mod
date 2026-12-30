@@ -19,10 +19,11 @@ rival's reach + 1 votes, may not exceed `ex` x PROP_VOTES_PER_AUTH, else vanilla
 Authority gained, `pg` the Annex cost gap, `pr` the price in votes, `cap` the most worth paying) then the ballot's `vote` row with obj
 `propaganda`. Not here: Diplomatic Congresses, Governor and charter ballots (their own objectives)."""
 from rules.common import *  # noqa: F401,F403
+RULE_LOG_GROUP = 'councilprop'
 from rules.annexstamp import auth_bound
 from rules.ballotviews import _faction_list, _open_votes, _null_arg, _pick_choice
-from rules.councilterr import emit_terr_ballot  # noqa: F401  (re-exported: build_council_vote calls it next to emit_prop_ballot)
-from rules.councillead import emit_lead_ballot
+from rules.council.terr import emit_terr_ballot  # noqa: F401  (re-exported: build_council_vote calls it next to emit_prop_ballot)
+from rules.council.lead import emit_lead_ballot
 
 LM = 'logic.state.LandsraadManager.'
 CR = 'logic.state.CouncilResolution.'
@@ -31,7 +32,7 @@ CR = 'logic.state.CouncilResolution.'
 def emit_lost_then_lead(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     """`cv_trim`'s first `lost` drop (rules/councilsteer.py), then the leader ballot (rules/councillead.py) with the votes the surplus
     `cut` and the drop freed (vanilla places the whole bank first, so earlier it has no room); jumps to `skip` unless `obj` is `none`."""
-    from rules.councilsteer import emit_lost_drop   # councilsteer reads council: late
+    from rules.council.steer import emit_lost_drop   # councilsteer reads council: late
     after = _uid('cllt')
     emit_lost_drop(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, after)
     fb.label(after)
@@ -40,8 +41,8 @@ def emit_lost_then_lead(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
 
 def emit_trim_smart(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1, skip2, tr, end):
     """Reclaim paid Influence on Tier-0 / low-ROI ballots before `emit_surplus_cut` (`cv_trim`)."""
-    from rules.councilsmart import emit_tier0_reclaim
-    from rules.councilsteer import emit_surplus_cut
+    from rules.council.smart import emit_tier0_reclaim
+    from rules.council.steer import emit_surplus_cut
     emit_tier0_reclaim(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
     emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1, skip2, end)
 
@@ -49,7 +50,7 @@ def emit_trim_smart(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1, 
 def emit_cap_smart(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr):
     """Post-guard `cv_cap` pass: deflect self-targeted faction maluses, reclaim remaining Tier-0 paid votes, then
     reallocate unused standing `CouncilVote`s at guaranteed 0 extra Influence."""
-    from rules.councilsmart import emit_faction_malus_defense, emit_free_vote_reallocate, emit_tier0_reclaim
+    from rules.council.smart import emit_faction_malus_defense, emit_free_vote_reallocate, emit_tier0_reclaim
     emit_faction_malus_defense(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
     emit_tier0_reclaim(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr)
     emit_free_vote_reallocate(fb, b, cx, helpers, fac, st, lm, arr, np_, obj)

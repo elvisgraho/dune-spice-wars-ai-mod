@@ -376,7 +376,7 @@ def _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, n
     # 5. the target village: the kept one while it still holds, else the best of the at-war factions' villages
     fb.label(u + 'tg')
     cvm, ctm = _global_map(fb, b, cx, bks.CAP_VIL), _global_map(fb, b, cx, bks.CAP_VIL_T)
-    lead = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction')
+    lead = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(st)), 'ent.Faction')
     au = _annex_authority(fb, b, ctrl)
     cur, skip, ce = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
     fb.op('Null', dst=cur)

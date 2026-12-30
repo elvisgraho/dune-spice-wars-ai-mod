@@ -147,6 +147,30 @@ class NameCheck(unittest.TestCase):
             self.assertTrue(any("throttle key 'bcgo' collides" in m for m in msgs), msgs)
             self.assertTrue(any("mixed flat/nested" in m for m in msgs), msgs)
 
+    def test_map_issues_catches_duplicate_state_constants_and_raw_canonical_literals(self):
+        with tempfile.TemporaryDirectory() as d:
+            p_reg = Path(d) / 'state_registry.py'
+            p_v = Path(d) / 'victory_state.py'
+            p_t = Path(d) / 'trade_state.py'
+            p_use = Path(d) / 'use.py'
+            p_reg.write_text("CANONICAL_KEYS = {'bkl': 'bkstate.LEADER'}\n", encoding='utf-8')
+            p_v.write_text("LEADER = 'bkl'\nDUP_KEY = 'same'\n", encoding='utf-8')
+            p_t.write_text("OTHER_KEY = 'same'\n", encoding='utf-8')
+            p_use.write_text(
+                "ALIAS_A = 'dbres'\n"
+                "ALIAS_B = 'dbres'\n"
+                "def f(fb, b, cx):\n"
+                "    _global_map(fb, b, cx, 'bkl')\n"
+                "    _global_map(fb, b, cx, ALIAS_A)\n",
+                encoding='utf-8',
+            )
+            issues = namecheck.map_issues([p_reg, p_v, p_t, p_use])
+            msgs = [m for _, _, m in issues]
+            self.assertEqual(len(msgs), 3, msgs)
+            self.assertTrue(any("OTHER_KEY = 'same'" in m for m in msgs), msgs)
+            self.assertTrue(any("ALIAS_B = 'dbres'" in m for m in msgs), msgs)
+            self.assertTrue(any("raw map key 'bkl' duplicates canonical constant" in m for m in msgs), msgs)
+
     def test_tree_is_clean(self):
         self.assertEqual(subprocess.run([sys.executable, str(TOOLS / 'namecheck.py')], capture_output=True).returncode, 0)
 

@@ -2,12 +2,13 @@
 `inf_reserve`, the per-faction objective `_objective`, the Governor finish loader `gov_finish`, `_governor_kind` and the
 small map / string helpers the council builders share (docs/AI-POLICY.md "Council steering")."""
 from rules.common import *  # noqa: F401,F403
+RULE_LOG_GROUP = 'councilobj'
 from rules import bkstate as bks
 from rules.budget import CN_WAR_CAP_SHARE, INF_CHESTS, INF_STD, emit_inf_reserve
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _same_choice, _tally, _judge_congress  # noqa: F401
 from rules.wrappers import _nul
-from rules.councilsteer import emit_watch, emit_outbid, CN_TIE_VOTES
-from rules.councilinv import CN_DIL_RIVAL, emit_surplus_invest, emit_skip_own_charter, emit_choam_neg_contest  # noqa: F401
+from rules.council.steer import emit_watch, emit_outbid, CN_TIE_VOTES
+from rules.council.inv import CN_DIL_RIVAL, emit_surplus_invest, emit_skip_own_charter, emit_choam_neg_contest  # noqa: F401
 from rules.govlane import gov_lane
 from rules.vgate import vanilla_gate
 
@@ -425,7 +426,7 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     isl = fb.reg(i32)
     fb.op('Mov', dst=isl, src=zi)
     fb.op('JNull', reg=stp, offset='cnyd')
-    lcn = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(stp)), 'ent.Faction')
+    lcn = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(stp)), 'ent.Faction')
     fb.op('JNotEq', a=lcn, b=x, offset='cnyl0')
     fb.op('Mov', dst=isl, src=one)
     fb.label('cnyl0')

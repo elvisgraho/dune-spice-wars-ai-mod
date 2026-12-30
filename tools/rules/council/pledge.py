@@ -28,8 +28,9 @@ Lifecycle of a durable vote pledge per `(faction, council)`:
    `lastCouncilResolutions` at close (`stage=verified` / `stage=failed`), linking final choice, raw count, total
    Influence charged, and `won` separately from pledge fulfillment, then clears the completed pledge."""
 from rules.common import *  # noqa: F401,F403
+RULE_LOG_GROUP = 'councilpledge'
 from rules.ballotviews import _null_arg
-from rules.councilpay import CNPAY_PI
+from rules.council.pay import CNPAY_PI
 from rules.wrappers import _nul
 from rules.goals import T_INT, _if_type, _only_fields, _typeof
 

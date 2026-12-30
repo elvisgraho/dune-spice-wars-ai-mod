@@ -50,10 +50,10 @@ from rules.taxreading import emit_tax_reading
 from rules.annexstamp import auth_bound
 from rules.budget import SOL_DISCRETIONARY, emit_intel_reserve, emit_solari_reserved
 from rules.pairs import _pair_map, _reasons, _skip_trade_draft, invalid_reason, ST_LEADER
-from rules.councilobj import inf_reserve
+from rules.council.obj import inf_reserve
 from rules import reserve
 from rules.pactkeep import war_intent
-from rules.bkstate import (DAY, FOOT_ANNEX, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK, T_ROW, KIT_KEEP,
+from rules.bkstate import (DAY, FOOT_ANNEX, LEADER, T_NEED, T_REM, T_COST, T_STOCK, T_PROD, T_BUSY, T_OT, T_SETTLE, T_BASE, T_PEER, T_ASK, T_ROW, KIT_KEEP,
                            T_WRATIO, T_PREM, T_TRIES, T_TAXKEY, T_ATT, T_REFUSED, T_LOGGED, T_DKEY, T_CAND, T_PAYN, T_SETTLED,
                            T_CTR, T_CTRO, T_FIN, T_ANS, T_ANSF, V_TGT, denial_need, plan_did)
 from rules.tradepledge import (emit_texec_after_send, emit_texec_before_send, emit_trade_preapprove,
@@ -586,7 +586,7 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     fb.op('JAlways', offset=ar_ref)
     fb.label(ar_ok)
     st_i = _state(fb, b, cx)
-    for mp_nm, key_r in ((V_TGT, fac), ('bkl', st_i)):
+    for mp_nm, key_r in ((V_TGT, fac), (LEADER, st_i)):
         lsk = _uid('tarl')
         lv_ = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mp_nm), fb.dyn(key_r))
         fb.op('JNull', reg=lv_, offset=lsk)

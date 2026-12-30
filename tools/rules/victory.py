@@ -76,7 +76,7 @@ VP_BASE_HP): a whole base is about 96 days from the first damage, so a fresh who
 hegemony leader's nearer finish is answered by the pressure test (the next strike lands in time), not by dropping the base. Fails safe: in the trap."""
 from rules.common import *  # noqa: F401,F403  thresholds and bytecode helpers
 from rules import bkstate as bks
-from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D
+from rules.bkstate import BK_T, DAY, ETA_MAX, IMMINENT_D, VK_UNR_B, VK_UNR_T
 from rules.cfire import CF_TRAIT
 from rules.chbudget import require_funded_block
 from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MIN
@@ -124,8 +124,6 @@ VK_FLOOR = 'vkfl'    # faction -> the kill days (`raw`) its running intervene wa
 #                      10 s (g3250-3360: fresh kd 3 fits, the go on its walk reads kd 10 against elr 6, reject, disrupt, fresh kd 3 again), the campaign
 #                      paused and fell back to phase 1 each time. Cleared when the response is intervene again or the incumbent is none (another leader)
 VK_FLOORL = 'vkfll'  # faction -> the days to the next strike (`lnd`) its running intervene was REJECTED on (the pressure test's floor, as VK_FLOOR is the kill's)
-VK_UNR_B = 'vkub'    # faction -> base entity last rejected from `mode=press` for sustained Phase-0 zero reach (`rcr == 0`)
-VK_UNR_T = 'vkut'    # faction -> game time of the last failed reach check against VK_UNR_B
 VP_PRESS_UNREACH_T = 30.0    # s: continuous Phase-0 true zero-reach (`REACH_ZERO_S`) before `mode=press` drops to `disrupt`
 VP_PRESS_UNREACH_CD = bks.REACH_FRESH  # after the last post expires, check for a new route once per reach window
 VP_PRESS_CRISIS_D = 15.0     # days: imminent finish window dropping +3d press re-entry hysteresis and enabling last-chance Hegemony press
@@ -157,7 +155,7 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=t, src=b.field(st, 'time'))
     _tick(fb, b, cx, t, BK_T, 'end')
     sk = fb.dyn(st)
-    bke, bkd, bkrt, bkl, bkv = (_global_map(fb, b, cx, n) for n in (bks.PLAN_ETA, bks.REAL_ETA, bks.ROUTE_NAME, 'bkl',
+    bke, bkd, bkrt, bkl, bkv = (_global_map(fb, b, cx, n) for n in (bks.PLAN_ETA, bks.REAL_ETA, bks.ROUTE_NAME, bks.LEADER,
                                                                      bks.PLAN_LEVEL))
     vobj, vtgt, vrev = (_global_map(fb, b, cx, n) for n in (bks.V_RESP, bks.V_TGT, bks.V_REV))
     vdid = _global_map(fb, b, cx, bks.V_DID)

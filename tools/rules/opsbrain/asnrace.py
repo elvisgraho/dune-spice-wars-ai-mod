@@ -21,7 +21,7 @@ from rules.budget import SOL_ASN_BUY, emit_solari_free
 from rules.common import (
     B, FB, RES_INTEL, RES_SOLARI, SD_WANT_T, _global_map, _log_ev, _map_val, _ratio, _state, _throttle, _uid,
 )
-from rules.councilobj import _pair_map
+from rules.council.obj import _pair_map
 from rules.opsbrain.asnbudget import (
     ASN_RATE_K, emit_deescalation_active, emit_need, forecast, other_requirements, target_budget,
 )
@@ -195,7 +195,7 @@ def _emit_asn_eta(fb, b, cx, st, fac_r, dst):
     sh = b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, fac_r)
     fb.op('JSGte', a=sh, b=_ratio(fb, b, ASN_CHOAM_SHARE_MIN), offset=u + 'set')
     fb.op('JSLt', a=sh, b=_ratio(fb, b, ASN_CHOAM_LEAD_SH), offset=u + 'd')
-    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st))
+    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(st))
     fb.op('JNull', reg=bkl_v, offset=u + 'rt')
     fb.op('JEq', a=b.cast(bkl_v, 'ent.Faction'), b=fac_r, offset=u + 'set')
     fb.label(u + 'rt')
@@ -219,7 +219,7 @@ def _emit_choam_nonleader_veto(fb, b, cx, fac, st, tgt, veto_lbl):
     zi = b.const('i32', 0)
     fb.op('JNull', reg=st, offset=u + 'ok')
     fb.op('JNull', reg=tgt, offset=u + 'ok')
-    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st))
+    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(st))
     fb.op('JNull', reg=bkl_v, offset=u + 'vt')
     fb.op('JEq', a=b.cast(bkl_v, 'ent.Faction'), b=tgt, offset=u + 'ok')
     fb.label(u + 'vt')
@@ -285,7 +285,7 @@ def _get_ally_veto_fn(cx, new_ids=None):
     fb.op('JNull', reg=2, offset='end')
     fb.op('JEq', a=0, b=2, offset='end')
     fb.op('JSLte', a=3, b=b.const('f64', ASN_ALLY_ETA_D), offset='end')
-    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(1))
+    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(1))
     fb.op('JNull', reg=bkl_v, offset='chk_vt')
     fb.op('JEq', a=b.cast(bkl_v, 'ent.Faction'), b=2, offset='end')
     fb.label('chk_vt')
@@ -418,7 +418,7 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.op('Mov', dst=sfree_min, src=b.const('f64', ASN_SOL_FREE_MIN))
     bkl_f = fb.reg(ft_f)
     fb.op('Null', dst=bkl_f)
-    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(1))
+    bkl_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(1))
     fb.op('JNull', reg=bkl_v, offset='unr_vt')
     fb.op('Mov', dst=bkl_f, src=b.as_a(bkl_v, 'ent.Faction', 'unr_vt'))
     fb.op('JNotEq', a=bkl_f, b=0, offset='unr_chk')

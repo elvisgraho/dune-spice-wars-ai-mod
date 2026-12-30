@@ -15,8 +15,8 @@ docs/REVERSING.md#checks-for-negotiated-offers).
 from rules.common import *  # noqa: F401,F403
 from rules.bkstate import (LATE_HEG, LATE_KEEP, TR_AUTH, TR_DID, TR_PRE, TR_QUOTES, TR_RCPT, TR_RESV,
                            TR_SEND, TR_SEND_CTX, TR_SEQ, V_RESP, V_TGT)
-from rules.councilobj import inf_reserve
-from rules.councilpledge import CN_PLG, _int_field, _nonempty_str, _str_map
+from rules.council.obj import inf_reserve
+from rules.council.pledge import CN_PLG, _int_field, _nonempty_str, _str_map
 from rules.goals import _only_fields, _typeof
 from rules.pairs import ST_LEADER, _pair_map, _reasons
 

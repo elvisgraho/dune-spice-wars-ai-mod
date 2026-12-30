@@ -2,17 +2,18 @@
 Influence discipline lives in `councilsteer.py`; smart voting / reallocation in `councilsmart.py`.
 Publishes ObjectMaps `CN_FINISH` ('cnfin') and `CN_LIMIT` ('cnlim'). Fails safe: each in a trap, original outside."""
 from rules.common import *  # noqa: F401,F403
+RULE_LOG_GROUP = 'council'
 from rules import bkstate as bks
 from rules.ballotreq import emit_allocate_ballot
 from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _open_votes, _pick_choice, _same_choice, _tally, _judge_congress, _later_free, emit_pick_charter_ally  # noqa: F401
 from rules.wrappers import _shell, _call_orig, _nul
-from rules.councilsteer import CN_TIE_VOTES, _first_choice, emit_base_regen_guard, emit_lost_drop, emit_sale_incentive_guard, emit_shed
-from rules.councilpool import emit_pursue_ask, emit_cg_share
-from rules.councilprop import emit_prop_ballot, emit_terr_ballot, emit_lost_then_lead, emit_trim_smart, emit_cap_smart
-from rules.councilpay import emit_pay_before, emit_pay_after, emit_inf_cap
-from rules.councilpledge import emit_pledge_apply, emit_pledge_filter, emit_pledge_cap_enforce, emit_pledge_commit, emit_pledge_close, emit_pledge_skip
+from rules.council.steer import CN_TIE_VOTES, _first_choice, emit_base_regen_guard, emit_lost_drop, emit_sale_incentive_guard, emit_shed
+from rules.council.pool import emit_pursue_ask, emit_cg_share
+from rules.council.prop import emit_prop_ballot, emit_terr_ballot, emit_lost_then_lead, emit_trim_smart, emit_cap_smart
+from rules.council.pay import emit_pay_before, emit_pay_after, emit_inf_cap
+from rules.council.pledge import emit_pledge_apply, emit_pledge_filter, emit_pledge_cap_enforce, emit_pledge_commit, emit_pledge_close, emit_pledge_skip
 from rules.vgate import vanilla_gate
-from rules.councilobj import (inf_reserve, _pair_map, _ne, emit_objectives, skip_unwinnable_governor, _governor_kind,
+from rules.council.obj import (inf_reserve, _pair_map, _ne, emit_objectives, skip_unwinnable_governor, _governor_kind,
                               emit_skip_own_charter, _clamp_sub, emit_post_vote_jump, emit_choam_neg_contest, LM)
 
 CLOSE = 'logic.state.LandsraadManager.closeVotes'

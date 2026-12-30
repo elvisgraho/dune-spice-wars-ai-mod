@@ -3,6 +3,7 @@ us), neutral raiders, terrain, own power, free armies, our land, supply budget, 
 defensive posture. Each builder appends one function and returns its findex."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_split, _claimed, _bk_target
+from rules import bkstate as bks
 from rules.intel import _ghost, _seen_map
 
 ASSASSIN_KINDS = ('Assassin', 'Assassin_Resolution', 'Assassin_Conquest')
@@ -820,7 +821,7 @@ def build_raidsup(cx, vcore):
     fb.op('Mov', dst=ae, src=0)
     own = b.call('ent.Entity.get_owner', ae)
     fb.op('JNull', reg=own, offset='sdno')
-    seen = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'), fb.dyn(own))
+    seen = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_FREE), fb.dyn(own))
     fb.op('JNull', reg=seen, offset='sdno')
     ts = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=ts, src=seen)
@@ -878,7 +879,7 @@ def build_raidsup(cx, vcore):
     fb.op('JNull', reg=rown, offset='ow_no')
     owl = _bk_target(fb, b, cx, rown, 'ow_no')
     fb.op('JNotEq', a=sdo, b=owl, offset='ow_no')
-    owv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(rown))
+    owv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(rown))
     owi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=owi, src=owv)
     fb.op('JSGt', a=owi, b=b.const('i32', 1), offset='ow_no')

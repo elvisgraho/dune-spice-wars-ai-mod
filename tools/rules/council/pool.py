@@ -10,6 +10,7 @@ left, the CouncilSpeaker renewal lost at C2, `inel` to the end; overturns 32a46a
 deniers could not pool: 1523-219 won against a stock that was only potential, `cvs_fre` pools it now). What the stock holds
 above the ask stays for the next council's hold (012646: 1250 of 1250 paid, 210 left, LossOfRights lost 343-335)."""
 from rules.common import *  # noqa: F401,F403
+RULE_LOG_GROUP = 'councilpool'
 from rules.ballotviews import _faction_list, _open_votes, _same_choice, _null_arg
 
 LM = 'logic.state.LandsraadManager.'

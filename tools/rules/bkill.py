@@ -54,7 +54,7 @@ from rules.contender import CONT_TRUCE, build_contender_veto, emit_crisis_coalit
 from rules.pairs import propose, _war_cost, _pact_quote, _reasons, _pair_map, PK_BKWAR, PK_TRUCE
 from rules.reputation import build_border_staged, build_real_war_ally
 from rules.choam import choam_finish
-from rules.councilobj import gov_finish
+from rules.council.obj import gov_finish
 from rules.hegfinish import emit_heg_finish
 
 # H_WIN, LATE_HEG, LATE_KEEP, LEAD_HEG, LEAD_KEEP, OVERTAKE_K: rules/bkstate.py (the stance and the truce read the same band)
@@ -398,7 +398,7 @@ def build_bkill_tick(cx, helpers):
     fb.label('p2d')
     # leader, shared (keyed by the State)
     sk = fb.dyn(st)
-    bkl, bkcand, bkct = (_global_map(fb, b, cx, n) for n in ('bkl', 'bkcand', 'bkct'))
+    bkl, bkcand, bkct = (_global_map(fb, b, cx, n) for n in (bks.LEADER, 'bkcand', 'bkct'))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.ROUTES_ON), sk, fb.dyn(rmask))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.ROUTES_RAW), sk, fb.dyn(rraw))
     fb.op('JEq', a=rraw, b=b.const('i32', 0), offset='sn_clr')
@@ -1137,7 +1137,7 @@ def build_bkill_propose(cx, helpers):
     rc2 = fb.reg(cx.t('ent.Faction'))  # our second racer (null: none), no truce partner
     fb.op('Mov', dst=rc2, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT2), fb.dyn(fac)), 'ent.Faction'))
     bkl_f = fb.reg(cx.t('ent.Faction'))  # State consensus leader (null: none), never a truce partner
-    fb.op('Mov', dst=bkl_f, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction'))
+    fb.op('Mov', dst=bkl_f, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(st)), 'ent.Faction'))
     cdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(cur))
     fb.op('JNull', reg=cdv, offset='tr_l')
     fb.op('SafeCast', dst=cd_, src=cdv)

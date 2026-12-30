@@ -24,6 +24,8 @@ votes, `sd` ours, `rc` the reach still to come, `gp` the margin, `cap` the worth
 set, `res` 1 when they stand. Only public facts: zone ownership, the open ballot, commit status, the public leader. Own trap: a
 failure here never costs the other ballots."""
 from rules.common import *  # noqa: F401,F403
+from rules import bkstate as bks
+RULE_LOG_GROUP = 'councilterr'
 from rules.ballotviews import _faction_list, _open_votes, _null_arg, _pick_choice
 from rules.wrappers import _nul
 
@@ -88,9 +90,9 @@ def emit_terr_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     """Emitted in `build_council_vote` where an objective-less faction's ballots begin: jumps to `skip` unless `obj` is `none`, else
     sets or clears our ballot on `TerritoryContest` (module doc) and falls through; every failure or nothing at stake falls
     through too, with vanilla's ballot untouched."""
-    from rules.councilobj import _ne, inf_reserve   # council imports this module: late
-    from rules.councilpledge import emit_pledge_skip
-    from rules.councilsteer import _first_choice
+    from rules.council.obj import _ne, inf_reserve   # council imports this module: late
+    from rules.council.pledge import emit_pledge_skip
+    from rules.council.steer import _first_choice
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one = b.const('i32', 0), b.const('i32', 1)
     step = b.const('f64', CN_VOTE_STEP)
@@ -113,7 +115,7 @@ def emit_terr_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('Mov', dst=tr, src=r)
     facs, nf = _faction_list(fb, b, st, done)
     lead = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=lead, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction'))
+    fb.op('Mov', dst=lead, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(st)), 'ent.Faction'))
     myc, refc, diff = (fb.reg(i32) for _ in range(3))
     _score(fb, b, cx, fac, lead, facs, nf, myc, refc, diff)
     nz_diff = _uid('tcd0')

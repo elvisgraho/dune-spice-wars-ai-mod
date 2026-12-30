@@ -960,7 +960,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     # count BK_RAID_LEADER x nearer, neutral ones BK_RAID_NEUTRAL x farther (user 2026-10-24: in attrition Smugglers
     # pillaged neutral Ash-Al'dak / Ayn-wahad while Atreides stood 1 day from winning; bleed the leader instead)
     rul = _bk_target(fb, b, cx, fac, 'ru_d')
-    rbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkv'), fb.dyn(fac))
+    rbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
     fb.op('JNull', reg=rbv, offset='ru_d')
     rbi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=rbi, src=rbv)

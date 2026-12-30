@@ -61,9 +61,11 @@ left there (`lost` dropped it behind the leader's tentative 583 that it cut to 9
 each charter's first election is +20 Standing and 2000 Solari toward the Governor's 450, and the first one is the prerequisite.
 Row `ch` `deny`."""
 from rules.common import *  # noqa: F401,F403
+from rules import bkstate as bks
+RULE_LOG_GROUP = 'councillead'
 from rules.ballotviews import _choice_faction, _faction_list, _open_votes, _null_arg, _pick_choice, _tally, emit_pick_charter_ally
 from rules.wrappers import _nul
-from rules.councilden import emit_defence, emit_pool_room
+from rules.council.den import emit_defence, emit_pool_room
 from rules.hegvalue import RES_HEGEMONY
 
 LM = 'logic.state.LandsraadManager.'
@@ -90,7 +92,7 @@ def emit_surplus_clamp(fb, b, cx, lm, fac, r, pnd, mine, keep, dl, nulp, skip_lb
     when `placedInfluence == 0`, EXCEPT trim overkill standing votes cleanly down to `keep` (which already covers
     `best + pending + tie + margin`) whenever `pnd == 0`, `r` is Tier-0 (e.g. `ControlledMarkets = no`), or
     `mine - keep >= CN_OVERKILL_MARGIN` (freeing standing votes for contested `LEAD_MALUS` / `LEAD_BONUS` ballots)."""
-    from rules.councilsmart import emit_is_tier0
+    from rules.council.smart import emit_is_tier0
     u = _uid('scmp')
     zi = b.const('i32', 0)
     fb.op('JSLte', a=pnd, b=zi, offset=u + 'ok')
@@ -114,8 +116,8 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     """Emitted in `build_council_vote` where an objective-less faction's ballots begin: jumps to `skip` unless `obj` is `none`,
     else sets (or leaves) our ballot on each listed faction vote (module doc) and falls through; every failure or nothing at
     stake falls through too, with vanilla's ballot untouched (or, once decided, replaced)."""
-    from rules.councilobj import inf_reserve, _ne   # council imports this module's caller: late
-    from rules.councilpay import emit_inf_cap
+    from rules.council.obj import inf_reserve, _ne   # council imports this module's caller: late
+    from rules.council.pay import emit_inf_cap
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, one, two = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
     npass = b.const('i32', 3)   # passes over the agenda: the charter denial, the real Malus / Bonus votes, the CHOAM Malus ones
@@ -125,7 +127,7 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     g = fb.try_()
     lead = fb.reg(cx.t('ent.Faction'))
     rival = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=lead, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction'))
+    fb.op('Mov', dst=lead, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(st)), 'ent.Faction'))
     fb.op('Mov', dst=rival, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkrv'), fb.dyn(st)), 'ent.Faction'))
     # the racers: the public leader and its rival (a race: both are the targets); a racer's target is the other one, never itself,
     # an eliminated one is none

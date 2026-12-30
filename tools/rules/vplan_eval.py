@@ -15,7 +15,7 @@ Pure bytecode-emission helpers shared by `rules/victory.py`:
 from rules.common import *  # noqa: F401,F403  bytecode & map helpers
 from rules import bkstate as bks
 from rules.bkcamp.numbers import VK_UNR_D, VK_UNR_DT, emit_press_retry
-from rules.bkstate import DAY, ETA_MAX, LATE_HEG, LATE_KEEP
+from rules.bkstate import DAY, ETA_MAX, LATE_HEG, LATE_KEEP, VK_UNR_B, VK_UNR_T
 from rules.thresholds import CH_FINISH, CH_NONE, CN_FINISH, CN_LIMIT, CONTEST_SPD, KILL_DAYS_DIV, RES_SOLARI, SPARE_FRESH
 from rules.vproact import PROACTIVE_DMG_HOLD_HP, PROACTIVE_KEEP, PROACTIVE_KEEP_DMG, _own_combat_count
 
@@ -26,8 +26,6 @@ VK_EO = 'vkeo'       # faction -> external threat opponent (`ldr`) the rejection
 VK_ER = 'vker'       # faction -> external threat route (`rl`) the rejection belongs to
 VK_EJ_MAPS = (VK_EJ, VK_ET, VK_EH, VK_EO, VK_ER)
 VK_GOV_JUMP_D = 10.0  # days: Governor finish jumping > this above aged VK_EJ means charter lost / new term -> refresh
-_VK_UNR_B = 'vkub'    # matches victory.VK_UNR_B (avoids circular import with rules/victory.py)
-_VK_UNR_T = 'vkut'    # matches victory.VK_UNR_T
 _VP_DAMAGED = 0.7     # matches victory.VP_DAMAGED
 
 VT_THR = 'vtth'      # faction -> last pass external threat opponent (`thr`, absent when none)
@@ -405,7 +403,7 @@ def emit_nh_intervene_ok(fb, b, cx, fac, cur, rl, inc, lr, vtgt, out_pcnt, out_o
     # `emit_press_retry` reopen when a force can reach the same base.
     fb.op('JNull', reg=cur, offset=u + 'ok')
     ube = bks.camp_base(fb, b, cx, fac, cur, u + 'ok')
-    unrb, unrt = _global_map(fb, b, cx, _VK_UNR_B), _global_map(fb, b, cx, _VK_UNR_T)
+    unrb, unrt = _global_map(fb, b, cx, VK_UNR_B), _global_map(fb, b, cx, VK_UNR_T)
     fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', unrb, fb.dyn(fac)), b=fb.dyn(ube), offset=u + 'ok')
     fb.op('JSLte', a=lr, b=_ratio(fb, b, _VP_DAMAGED), offset=u + 'uclr_all')
     ust = _state(fb, b, cx)
@@ -531,7 +529,7 @@ def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, r
     c2 = fb.reg(cx.t('ent.Faction'))
     h2a, h2b = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     v2_fbr, v2_fbe = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
-    for mp_ in ('bkl', bks.RIVAL):
+    for mp_ in (bks.LEADER, bks.RIVAL):
         nx_ = _uid('vt2n')
         fb.op('Mov', dst=c2, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mp_), sk), 'ent.Faction'))
         fb.op('JNull', reg=c2, offset=nx_)

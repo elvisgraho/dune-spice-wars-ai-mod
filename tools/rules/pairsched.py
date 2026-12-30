@@ -14,7 +14,7 @@ from rules.budget import (
     AUTH_NON_DENIAL_ANNEX, AUTH_NON_DENIAL_LIB, INF_WAR, emit_auth_avail, emit_inf_reserve,
 )
 from rules.commands import _move_to
-from rules.councilobj import _pair_map
+from rules.council.obj import _pair_map
 from rules.paircost import (
     _add_qty, _pact_quote, _skip_trade_draft, _war_funds_payable, _war_wake_ok,
 )
@@ -409,7 +409,7 @@ def build_pair_exec_pact(cx, helpers, wake, succ, style_t, snames):
 
     fb.label('ck_oth')  # PK_BREAK, PK_FORCE, PK_CONSOL
     fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset='end')
-    for mname in ('bkl', 'bkcand'):
+    for mname in (bks.LEADER, 'bkcand'):
         sk_ = _uid('bkm')
         mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(st))
         fb.op('JNull', reg=mv, offset=sk_)

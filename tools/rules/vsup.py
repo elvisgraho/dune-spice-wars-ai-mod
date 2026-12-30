@@ -2,6 +2,7 @@
 engine's own path, `_vsup_walk`) and `aimod_vsup` (an army's walk to a target through it). Code moved verbatim."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.travel import shuttle_leg
+from rules import bkstate as bks
 from rules.world import _vreach
 
 
@@ -289,7 +290,7 @@ def build_vsup_core(cx, land):
     fb.op('Mov', dst=ae, src=0)
     own = b.call('ent.Entity.get_owner', ae)
     fb.op('JNull', reg=own, offset='vc')
-    seen = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'), fb.dyn(own))
+    seen = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_FREE), fb.dyn(own))
     fb.op('JNull', reg=seen, offset='vc')
     fb.op('SafeCast', dst=q, src=seen)
     fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)

@@ -165,7 +165,8 @@ def _unreach(fb, b, cx, s_e, t, yes, fac):
     # that launch already had a free drop's lift (map `asd`, siege.py launch record) and still died: the drop can't
     # make this trip, no waiver
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, 'asd', fac), fb.dyn(s_e)), offset=yes)
-    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'), fb.dyn(fac))
+    from rules.camp_state import DROP_FREE
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DROP_FREE), fb.dyn(fac))
     fb.op('JNull', reg=sv, offset=no + 'w')
     sq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=sq, src=sv)

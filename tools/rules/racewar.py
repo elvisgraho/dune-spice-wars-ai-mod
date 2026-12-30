@@ -8,7 +8,7 @@ read on the public Hegemony score, not on the leader decision: the decision name
 past `LATE_HEG` too or a lead of `LEAD_HEG`, so a ballot of two racers at 19.7k / 20.1k (20261218-164535 c8, g4801; the leader
 came g4940) saw no leader and valued three trailer wars on them as wars to be ended."""
 from rules.common import *  # noqa: F401,F403
-from rules.bkstate import LATE_HEG, LATE_KEEP
+from rules.bkstate import LATE_HEG, LATE_KEEP, LEADER
 
 RES_HEG = 7  # the Hegemony score in `ent.Faction.getResource` (rules/bkstate.py `heg_contender`)
 
@@ -17,7 +17,7 @@ def emit_racer(fb, b, cx, st, x, yes):
     """Jump to label `yes` when faction `x` (register or argument index) is a racer: the public leader of state register `st`
     (map `bkl`) or at Hegemony >= LATE_KEEP x LATE_HEG. Falls through otherwise."""
     nol = _uid('rwn')
-    ldc = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction')
+    ldc = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, LEADER), fb.dyn(st)), 'ent.Faction')
     fb.op('JNull', reg=ldc, offset=nol)
     fb.op('JEq', a=x, b=ldc, offset=yes)
     fb.label(nol)

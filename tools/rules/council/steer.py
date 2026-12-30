@@ -1,9 +1,10 @@
 """Council Influence discipline (split from rules/council.py): `emit_watch`, `emit_outbid`, `emit_lost_drop`, `emit_surplus_cut`."""
 from rules.common import *  # noqa: F401,F403
+RULE_LOG_GROUP = 'councilsteer'
 from rules import bkstate as bks
 from rules.ballotviews import _choice_text, _faction_list, _null_arg, _open_votes, _pick_choice, _same_choice
-from rules.councilgate import emit_seat_unbeatable, emit_deny_gov_target
-from rules.councilpledge import emit_pledge_cap_clamp, emit_pledge_skip
+from rules.council.gate import emit_seat_unbeatable, emit_deny_gov_target
+from rules.council.pledge import emit_pledge_cap_clamp, emit_pledge_skip
 
 LM = 'logic.state.LandsraadManager.'
 CR = 'logic.state.CouncilResolution.'
@@ -718,7 +719,7 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     fb.op('JSGt', a=keep, b=mine, offset=up)  # short of the reach: the top-up below
     fb.op('JSGte', a=keep, b=mine, offset=lp)  # nothing to cut
     # Trim overkill standing CouncilVotes cleanly on `pnd == 0`, Tier-0 ballots, or >= 50 overkill (`councillead.py`).
-    from rules.councillead import emit_surplus_clamp
+    from rules.council.lead import emit_surplus_clamp
     emit_surplus_clamp(fb, b, cx, lm, fac, r, pnd, mine, keep, dl, nulp, lp)
     fb.op('Mov', dst=stock, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
     b.call('logic.ai.Politics.setVotes', 0, r, mine_c, keep)
@@ -731,7 +732,7 @@ def emit_surplus_cut(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, rsv, skip1,
     # reads a final field). Raised to the step that beats the reach when that costs at most CN_TOPUP_MAX votes, fits the
     # votes the engine still takes and the Influence above the reserve; else left as it is (`lost` drops it when it cannot win)
     fb.label(up)
-    from rules.councilsmart import emit_is_tier0
+    from rules.council.smart import emit_is_tier0
     topup_ok, tu_cap, tu_rb = _uid('scu0'), _uid('scuc'), _uid('scur')
     emit_is_tier0(fb, b, cx, r, None, fac, lp, topup_ok)
     fb.label(topup_ok)
@@ -779,7 +780,7 @@ def _emit_defend_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr, facs
     to `want_min` without the tie cushion). Sheds non-objective, non-pledged ballots (`r2 != r`, `r2 != tr`, non-charters first;
     sparing `SaleIncentive` when `spare_si`) if needed for vote room or `inf_reserve` / pledge cap, rolling back to
     `(prev_ch, prev_mine)` if unaffordable. Always exits via `done_lbl`."""
-    from rules.councilobj import inf_reserve
+    from rules.council.obj import inf_reserve
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
     zi, one = b.const('i32', 0), b.const('i32', 1)

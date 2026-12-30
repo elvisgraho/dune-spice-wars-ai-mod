@@ -199,7 +199,7 @@ def strat_levers(cx, new_ids):
     fb.label('noraid')
     # a free Supply Drop (rules/sdrop.py map `sdfree`, refreshed every SD_CHECK s while held and unlocked): + SD_ZONES
     # in military scans (check sdfree before denial_need so missing/stale drops skip denial_need lookups)
-    sdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'), od)
+    sdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_FREE), od)
     fb.op('JNull', reg=sdv, offset='nosd')
     fb.op('SafeCast', dst=sq, src=sdv)
     fb.op('Sub', dst=sq, a=now_t, b=sq)

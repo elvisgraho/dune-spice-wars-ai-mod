@@ -147,7 +147,7 @@ def build_hl_is_contender(cx):
 
     # Bit 1: consensus leader (`bkl`) or pending candidate (`bkcand`)
     _bit_skip(fb, b, cx, 2, CF_CAND, 'sk_cand')
-    for mname in ('bkl', 'bkcand'):
+    for mname in (bks.LEADER, 'bkcand'):
         nx = _uid('scc')
         mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(st))
         fb.op('JNull', reg=mv, offset=nx)

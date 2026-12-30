@@ -17,6 +17,7 @@ Holding no charter, LossOfRights costs the faction nothing and it is left on the
 vanilla body then runs unchanged, so the Governor holder's own reroll finds none left or none to do. Row `cnact` act `reroll`
 (`r` LossOfRights, `n` the charters held, `res` the engine's EReason index: 1 = Success)."""
 from rules.common import *  # noqa: F401,F403
+RULE_LOG_GROUP = 'councilspk'
 from rules.wrappers import _shell, _call_orig, _nul
 from rules.ballotviews import _null_arg
 from rules.vgate import vanilla_gate
@@ -94,6 +95,6 @@ def build_council_speaker(cx, helpers, new_ids):
 
 def build_council_speaker_observer(cx, helpers, new_ids):
     """Build the `checkSpeaker` wrapper and point its call site (`Politics.checkAction`, SpeakerReview) at it."""
-    from rules.council import _redirect
+    from rules.council.vote import _redirect
     tid, w = build_council_speaker(cx, helpers, new_ids)
     return {'council-speaker': _redirect(cx, tid, w, SPEAKER)}

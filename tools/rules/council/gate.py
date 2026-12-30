@@ -7,6 +7,7 @@ holder's usable votes + the tie-breaker. Govopen 073058: Atreides / Smugglers / 
 clicks on CouncilSpeaker / CouncilEye after Harkonnen's seat; at C2 LossOfRights was on the agenda (the clicks worked) but
 they held 185 + 185 + 147 against Harkonnen's 896, every ballot was `lost` and trimmed to nothing, the holder won 83-56."""
 from rules.common import *  # noqa: F401,F403
+RULE_LOG_GROUP = 'councilgate'
 from rules.ballotviews import _null_arg
 
 LM = 'logic.state.LandsraadManager.'

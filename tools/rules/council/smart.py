@@ -6,7 +6,8 @@ import weakref
 from rules import bkstate as bks
 from rules.ballotviews import _choice_text, _faction_list, _judge_congress, _null_arg, _open_votes, _pick_choice, _same_choice, emit_pick_charter_ally
 from rules.common import *  # noqa: F401,F403
-from rules.councilpledge import emit_pledge_cap_clamp, emit_pledge_skip
+RULE_LOG_GROUP = 'councilsmart'
+from rules.council.pledge import emit_pledge_cap_clamp, emit_pledge_skip
 from rules.wrappers import _nul
 
 LM = 'logic.state.LandsraadManager.'
@@ -197,7 +198,7 @@ def _get_is_tier0_fn(cx):
     entry = _T0_CACHE.get(key)
     if entry is not None and entry[0]() is cx.code:
         return entry[1]
-    from rules.councilsteer import _first_choice
+    from rules.council.steer import _first_choice
     i32 = cx.t('i32')
     crt = cx.t('logic.state.CouncilResolution')
     fb = FB(cx, [crt, crt, cx.t('ent.Faction')], i32)
@@ -303,7 +304,7 @@ def _get_t0_reclaim_fn(cx, helpers):
     fid = helpers.get('cnsm_t0rec')
     if fid is not None:
         return fid
-    from rules.councilsteer import _first_choice
+    from rules.council.steer import _first_choice
     i32 = cx.t('i32')
     crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
     fb = FB(cx, [cx.t('logic.ai.Politics'), cx.t('ent.Faction'), cx.t('logic.state.LandsraadManager'),
@@ -419,8 +420,8 @@ def _get_fmalus_def_fn(cx, helpers):
     fid = helpers.get('cnsm_fmalus')
     if fid is not None:
         return fid
-    from rules.councilobj import inf_reserve
-    from rules.councilsteer import CN_TIE_VOTES, _first_choice
+    from rules.council.obj import inf_reserve
+    from rules.council.steer import CN_TIE_VOTES, _first_choice
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
     fb = FB(cx, [cx.t('logic.ai.Politics'), cx.t('ent.Faction'), cx.t('logic.state.State'),
@@ -430,7 +431,7 @@ def _get_fmalus_def_fn(cx, helpers):
     zi, one = b.const('i32', 0), b.const('i32', 1)
     g = fb.try_()
     facs, nf = _faction_list(fb, b, 2, 'end')
-    lead = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(2)), 'ent.Faction')
+    lead = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(2)), 'ent.Faction')
     fkd = fb.dyn(b.cast(fb.get(1, 'kind'), 'String'))
     mb, fi, _ = _enum_idx(cx)
     tf = fb.reg(mb.constructs[fi].params[0].value)
@@ -600,7 +601,7 @@ def _get_side_def_fn(cx, helpers, cache_key, res_kind, act_name, fl_name, emit_g
     fid = helpers.get(cache_key)
     if fid is not None:
         return fid
-    from rules.councilsteer import CN_TIE_VOTES, _answer, _first_choice, _turn_of
+    from rules.council.steer import CN_TIE_VOTES, _answer, _first_choice, _turn_of
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
     fb = FB(cx, [cx.t('logic.ai.Politics'), cx.t('ent.Faction'), cx.t('logic.state.State'),
@@ -982,7 +983,7 @@ def _get_realloc_fn(cx, helpers):
     fid = helpers.get('cnsm_realloc')
     if fid is not None:
         return fid
-    from rules.councilsteer import _first_choice
+    from rules.council.steer import _first_choice
     f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
     crt, ect = cx.t('logic.state.CouncilResolution'), cx.t('EResolutionChoice')
     fb = FB(cx, [cx.t('logic.ai.Politics'), cx.t('ent.Faction'), cx.t('logic.state.State'),
@@ -993,7 +994,7 @@ def _get_realloc_fn(cx, helpers):
     zf = b.const('f64', 0)
     g = fb.try_()
     facs, nf = _faction_list(fb, b, 2, 'end')
-    lead = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(2)), 'ent.Faction')
+    lead = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LEADER), fb.dyn(2)), 'ent.Faction')
     bkrv = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.RIVAL), fb.dyn(2)), 'ent.Faction')
     vtgt = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(1)), 'ent.Faction')
     fkd = fb.dyn(b.cast(fb.get(1, 'kind'), 'String'))

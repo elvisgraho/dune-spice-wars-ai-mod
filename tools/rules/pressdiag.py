@@ -172,7 +172,7 @@ def build_sup_diag(cx, helpers, land):
     fb.label('c_try_drop')
     fb.op('JEq', a=res, b=b.const('i32', SD_FULL), offset='c_try_step')
     fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', 1), offset='c_try_step')
-    sdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdfree'), fb.dyn(0))
+    sdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DROP_FREE), fb.dyn(0))
     fb.op('JNull', reg=sdv, offset='c_try_step')
     fb.op('SafeCast', dst=q, src=sdv)
     fb.op('Sub', dst=q, a=tnow, b=q)
