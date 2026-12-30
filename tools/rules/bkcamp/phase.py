@@ -4,9 +4,9 @@ from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.opsbrain.designate import post_land
 from rules.bkcamp.go import BC_KS_DA_FLOOR, BC_KS_DA_K, BC_SOLO_HARD_MIN, BC_SOLO_URG_MIN_K
-from rules.bkcamp.gohelper import (BAIT_HOLD_DA, BAIT_HOLD_T, BC_FINISH_HP, emit_bait_hold, emit_d_eff,
+from rules.bkcamp.gohelper import (BAIT_HOLD_DA, BAIT_HOLD_T, BC_FINISH_HP, BC_GO_KIT_HARD_MIN, emit_bait_hold, emit_d_eff,
                                      emit_kitfit_viab, emit_late_wipe_guard, emit_phase_da, emit_phase_viab_bars,
-                                     emit_spent_stall)
+                                     _get_urg_viab_ok, emit_paired_ops, emit_spent_stall)
 from rules.bkcamp.gobasis import GO_APPR_B, GO_PW_B, _emit_gobasis, _emit_gomc_row
 from rules.bkcamp.logcheck import emit_prelaunch_log_block
 from rules.bkill import LATE_HEG, LATE_KEEP
@@ -66,8 +66,8 @@ def heavy_demo_units():
     return out
 
 
-def _kit_held(fb, b, cx, fac, mid, yes):
-    """Jump to `yes` if `fac` holds mission `mid` complete & unused or started (~2d prep); scans each getMissions scratch array in place."""
+def _kit_held(fb, b, cx, fac, mid, yes, ready):
+    """Post started or unused missions, but only mark completed, unused missions ready for an immediate cast."""
     no = _uid('kh')
     mm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=mm, offset=no)
@@ -92,21 +92,24 @@ def _kit_held(fb, b, cx, fac, mid, yes):
         fb.op('JNotEq', a=b.call('String.__compare', mi, mid_d), b=i0, offset=nx + 'l')
         if used:
             fb.op('JTrue', cond=b.field(m, 'hasBeenUsed'), offset=nx + 'l')
+            fb.op('Bool', dst=ready, value=True)
         fb.op('JAlways', offset=yes)
         fb.label(nx)
     fb.label(no)
 
 
 def _emit_kit_posts(fb, b, cx, fac, be, st, t):
-    """Post Defense Breaches / Gear Sabotage (`bckb`/`bckg`); return (kit, sab) fresh for `be` and least at-war L2 `keta` (else KIT_ETA_NONE)."""
+    """Return coalition kit posts, the shortest preparation ETA, and our own completed operations."""
     post_land(fb, b, cx, fac, t)
     fac_d, t_d = fb.dyn(fac), fb.dyn(t)
     kit_maps = []
+    ready = []
     for mid, name in (('MDefenseSabotage', bks.KIT_BREACH), ('MGearSabotage', bks.KIT_SAB)):
         mp = _global_map(fb, b, cx, name)
         kit_maps.append(mp)
         yes, done = _uid('ksy'), _uid('ksd')
-        _kit_held(fb, b, cx, fac, mid, yes)
+        ready.append(b.var_bool(False))
+        _kit_held(fb, b, cx, fac, mid, yes, ready[-1])
         b.call('haxe.ds.ObjectMap.remove', mp, fac_d)
         fb.op('JAlways', offset=done)
         fb.label(yes)
@@ -161,7 +164,7 @@ def _emit_kit_posts(fb, b, cx, fac, be, st, t):
     fb.op('Mov', dst=keta, src=q)
     fb.op('JAlways', offset='ks_ll')
     fb.label('ks_ld')
-    return kit, sab, keta
+    return kit, sab, keta, ready
 
 
 def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero, dda, mn, be_d):
@@ -341,7 +344,7 @@ def _emit_phase(c):
     dg = c.dg
     # the phase (shared per base)
     bcp, bcpt, bcgo = (_global_map(fb, b, cx, n) for n in (bks.PHASE, bks.PHASE_T, bks.GO))
-    kit, ksab, keta = _emit_kit_posts(fb, b, cx, fac, be, st, t)
+    kit, ksab, keta, ready = _emit_kit_posts(fb, b, cx, fac, be, st, t)
     # per-member hold timer (`bccs` fac -> base -> since): one member's view held BC_HOLD s moves the shared phase
     bccs = _fac_map(fb, b, cx, bks.COND_SINCE, fac)
     ph, nph = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
@@ -451,6 +454,9 @@ def _emit_phase(c):
     # the defender power the P / M bars compare with: Da = D - Dg (scaled by BC_FINISH_DA_K at <= BC_FINISH_HP)
     dda = fb.reg(cx.t('f64'))
     emit_phase_da(fb, cx, helpers, dd, dg, bsc, dda, new_ids=c.new_ids)
+    cpok = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=cpok, fun=_get_urg_viab_ok(cx), arg0=fac, arg1=ld)
+    paired = emit_paired_ops(fb, b, cx, ready, kit, ksab, solo, cpok, stg, be, t, pmo, dda)
     # unified phase bars: coalition (solo == False) keeps dda * kpot / kkill / kout 100% untouched;
     # solo applies urgent CP-max cap (urg + CP full) or CP-maturity (1/siege_k) / siege_k floor (x sqrt(hp))
     pot_bar, kill_bar, out_bar = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
@@ -580,6 +586,11 @@ def _emit_phase(c):
     # immature solo (!cp_mat): siege_k-scaled floor (>= hard min), kpot/kkill untouched
     fb.op('Mul', dst=q, a=b.const('f64', BC_SOLO_HARD_MIN), b=bsc)
     fb.op('JFalse', cond=cp_mat, offset='sf_sk')
+    # A fully prepared forward army can use the kit minimum. Never raise a damaged base's lower floor.
+    fb.op('JFalse', cond=paired, offset='sf_mat')
+    fb.op('JSLte', a=q, b=b.const('f64', BC_GO_KIT_HARD_MIN), offset='sf_mat')
+    fb.op('Mov', dst=q, src=b.const('f64', BC_GO_KIT_HARD_MIN))
+    fb.label('sf_mat')
     fb.op('SDiv', dst=thr, a=b.const('f64', float(BC_POT_SOLO_MAT)), b=siege_k)
     f_pmm = b.const('f64', float(BC_POT_SOLO_MAT_MIN))
     fb.op('JSGte', a=thr, b=f_pmm, offset='sf_pmf')
@@ -634,7 +645,14 @@ def _emit_phase(c):
     fb.op('JSLte', a=kill_bar, b=pot_bar, offset='sf_d')
     fb.op('Mov', dst=out_bar, src=pot_bar)
     fb.label('sf_d')
-    viability = emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, rraw, ld, pot_bar, kill_bar, out_bar, kit=kit)
+    viability = emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, rraw, ld, pot_bar, kill_bar, out_bar, kit, paired, cpok)
+    # Coalition reach includes troops in the staging circle. Solo ignores unbound passersby.
+    rch = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rch, src=pm)
+    fb.op('JTrue', cond=solo, offset='reach_done')
+    fb.op('JSLte', a=mm_, b=pm, offset='reach_done')
+    fb.op('Mov', dst=rch, src=mm_)
+    fb.label('reach_done')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcsfl'), fac_db, fb.dyn(solo_flr))
     # spare armies (spo / spq for muster.py & go.py): in phase 1/3 claim only member's share of BC_SPARE_K * go bar, leaving excess for leader villages
     spo, spq = fb.reg(cx.t('bool')), fb.reg(cx.t('f64'))
@@ -646,12 +664,14 @@ def _emit_phase(c):
     fb.op('JSLte', a=pm, b=zero, offset='sp_d')
     fb.op('JSLte', a=pmo, b=zero, offset='sp_d')
     fb.op('JSLte', a=dd, b=zero, offset='sp_d')
-    fb.op('Mul', dst=spq, a=dda, b=b.const('f64', float(BC_KILL * BC_SPARE_K)))
+    # Regroup has no immediate launch. Leave the quota at zero until a new muster starts.
+    fb.op('JEq', a=ph, b=b.const('i32', 3), offset='sp_done')
+    fb.op('Mul', dst=spq, a=kill_bar, b=b.const('f64', float(BC_SPARE_K)))
     fb.op('Mul', dst=spq, a=spq, b=pmo)
     fb.op('SDiv', dst=spq, a=spq, b=pm)
     # `press` response (PRESS_CUT): reserves leader-village share R (`spn`) first, capping base muster at
     # BC_PRESS_SPARE_K * min(bar, max(0, Pm - R)) * pmo / Pm (phase 2 / committed strikes are excluded above).
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fac_db), offset='sp_pk')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fac_db), offset='sp_done')
     spg, spr, spe = (fb.reg(cx.t('f64')) for _ in range(3))
     sptn = fb.reg(cx.t('i32'))  # 1 = the villages' share is a posted target's need
     fb.op('Mov', dst=sptn, src=i0_0)
@@ -703,11 +723,10 @@ def _emit_phase(c):
     fb.op('JFalse', cond=spvb, offset='sp_vl')
     fb.op('SafeCast', dst=spr, src=sppn)
     fb.label('sp_pr')
-    # Phase-1 muster priority: protect `min(pm, spg)` from village-raid `rv` when `urg`, base < 0.85 HP, or `pm >= spg`.
-    fb.op('JNotEq', a=ph, b=i1_1, offset='sp_ps')
+    # Phase-1 muster priority: protect min(pm, spg) when urgent, the base is damaged or the launch is reachable.
     fb.op('JTrue', cond=urg, offset='sp_pk1')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', 0.85), offset='sp_pk1')
-    fb.op('JSLt', a=pm, b=spg, offset='sp_ps')
+    fb.op('JSLt', a=rch, b=spg, offset='sp_ps')
     fb.label('sp_pk1')
     fb.op('Mov', dst=spe, src=pm)
     fb.op('JSLte', a=spe, b=spg, offset='sp_pq')
@@ -724,13 +743,11 @@ def _emit_phase(c):
     fb.op('Mul', dst=spq, a=spe, b=b.const('f64', float(BC_PRESS_SPARE_K)))
     fb.op('Mul', dst=spq, a=spq, b=pmo)
     fb.op('SDiv', dst=spq, a=spq, b=pm)
-    # the press state, one row per 30 s and member: the pool, the go bar, the villages' share and the base's quota (`bcpc` is a map)
-    _throttle(fb, b, cx, 'bcpcl', fac_db, 30, 'sp_pk')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'press'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
-                                          ('ph', fb.dyn(ph)), ('pm', pm), ('bar', spg), ('rv', spr), ('tn', fb.dyn(sptn)), ('rq', spq)])
-    fb.label('sp_pk')
-    # `press` slow-muster release: if remaining time to KILL_FIT < time to reach kill_bar at rate M/el + BC_KS_LEAD, free all armies (spq = 0)
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fac_db), offset='sp_pn')
+    # A small first arrival is a poor rate estimate for the rest of a reachable wave (#152).
+    # Give a reachable wave its muster window. After timeout, preserve a viable fallback launch.
+    fb.op('JSLt', a=rch, b=kill_bar, offset='sp_rate')
+    fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='sp_pn')
+    fb.label('sp_rate')
     spk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KILL_FIT), fac_db)
     fb.op('JNull', reg=spk, offset='sp_pn')
     fb.op('JSLt', a=el, b=b.const('f64', BC_PRESS_RATE_T), offset='sp_pn')
@@ -741,25 +758,27 @@ def _emit_phase(c):
     fb.op('JSGte', a=spm, b=mm_, offset='sp_mc')
     fb.op('Mov', dst=spm, src=mm_)
     fb.label('sp_mc')
+    fb.op('JSGte', a=spm, b=kill_bar, offset='sp_pn')
+    fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX), offset='sp_early')
+    fb.op('JSGte', a=spm, b=viability, offset='sp_pn')
+    fb.op('JSLte', a=spm, b=zero, offset='sp_release')
+    fb.label('sp_early')
     fb.op('JSLte', a=spm, b=zero, offset='sp_pn')
     sprm, spbr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=sprm, src=spk)
     fb.op('Sub', dst=sprm, a=sprm, b=t)  # s the next strike can still land in
-    fb.op('Mov', dst=spbr, src=kill_bar)
-    fb.op('Sub', dst=spbr, a=spbr, b=spm)  # the go bar still to gain
-    fb.op('JSGte', a=spbr, b=zero, offset='sp_pg')
-    fb.op('Mov', dst=spbr, src=zero)
-    fb.label('sp_pg')
+    fb.op('Sub', dst=spbr, a=kill_bar, b=spm)
     fb.op('Mul', dst=spbr, a=spbr, b=el)
     fb.op('SDiv', dst=spbr, a=spbr, b=spm)  # s to the bar at the rate so far
     fb.op('Add', dst=spbr, a=spbr, b=b.const('f64', BC_KS_LEAD))
     fb.op('JSGte', a=sprm, b=spbr, offset='sp_pn')
+    fb.label('sp_release')
     fb.op('Mov', dst=spq, src=zero)
     fb.label('sp_pn')
-    # regroup (phase 3): no go can depart before regroup + re-muster + hold, so free every army (spq = 0) for leader villages
-    fb.op('JNotEq', a=ph, b=b.const('i32', 3), offset='sp_n3')
-    fb.op('Mov', dst=spq, src=zero)
-    fb.label('sp_n3')
+    _throttle(fb, b, cx, 'bcpcl', fac_db, 30, 'sp_done')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'press'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
+                                          ('ph', fb.dyn(ph)), ('pm', pm), ('bar', spg), ('rv', spr), ('tn', fb.dyn(sptn)), ('rq', spq)])
+    fb.label('sp_done')
     fb.op('Bool', dst=spo, value=True)
     fb.label('sp_d')
     # Campaign reach (`REACH` / `REACH_S`): reachable power's share of entry bar, stamped with bound `be` and `CAMP_GEN`.
@@ -796,14 +815,7 @@ def _emit_phase(c):
     fb.op('Mov', dst=nph, src=i1_1)
     fb.op('JAlways', offset='p_cond')
     fb.label('p1')  # muster -> go / attrition
-    # the reach is read on every path into the exit test (the no-reading path skips its bar but still passes it)
     f_mmax1 = b.const('f64', BC_MUSTER_MAX)
-    rch = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rch, src=pm)
-    fb.op('JTrue', cond=solo, offset='p1r')  # solo: own reachable pm only (exclude unbound passersby in mm_)
-    fb.op('JSLte', a=mm_, b=pm, offset='p1r')
-    fb.op('Mov', dst=rch, src=mm_)
-    fb.label('p1r')
     # no defense reading: no bar can be read, the time exit still runs (back to attrition after BC_MUSTER_MAX s)
     fb.op('JSGt', a=dd, b=zero, offset='p1d')
     fb.op('JSLt', a=el, b=f_mmax1, offset='p_none')
@@ -1152,13 +1164,8 @@ def _emit_phase(c):
     # Re-arm go in place only when reach >= kill_bar, near power >= near bar, and dispatch-ready power (`bcgp`) >= near bar; else muster.
     fb.label('p_rearm')
     f0_r = b.const('f64', 0)
-    rgr, rgt = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rgr, src=pm)
-    fb.op('JTrue', cond=solo, offset='rg_a')
-    fb.op('JSLte', a=mm_, b=pm, offset='rg_a')
-    fb.op('Mov', dst=rgr, src=mm_)
-    fb.label('rg_a')
-    fb.op('JSLt', a=rgr, b=kill_bar, offset='rg_m')
+    rgt = fb.reg(cx.t('f64'))
+    fb.op('JSLt', a=rch, b=kill_bar, offset='rg_m')
     fb.op('JSLte', a=mm_, b=f0_r, offset='rg_m')
     mcl3 = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=mcl3, src=mc)
@@ -1246,6 +1253,7 @@ def _emit_phase(c):
     fb.op('JAlways', offset='p_log')
     fb.label('p_n2')
     fb.op('JNotEq', a=nph, b=i1_1, offset='p_n1')
+    fb.op('Bool', dst=spo, value=False)  # a fresh muster must not inherit regroup's zero quota
     _clear_maps(fb, cx, be_d0, (bks.KIT_TO, 'bckws'), cm_regs)  # fresh muster: clear prior wave's kitwait clocks
     _clear_maps(fb, cx, fac_db, (BAIT_HOLD_T, BAIT_HOLD_DA), cm_regs)  # clear this faction's bait-hold clock
     fb.label('p_n1')
@@ -1254,8 +1262,8 @@ def _emit_phase(c):
     fb.label('p_log')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'phase'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('from', fb.dyn(ph)),
                                           ('to', fb.dyn(nph)), ('D', dd), ('Da', dda), ('M', mm_), ('Mn', mn), ('Mc', mc), ('P', pp), ('Pm', pm), ('urg', urg), ('late', late), ('kp', kpot), ('kk', kkill),
-                                          ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
+                                          ('pot', pot_bar), ('kill', kill_bar), ('paired', paired), ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
     fb.op('Mov', dst=ph, src=nph)
     # this member's part
     _give(c, bcgo=bcgo, ph=ph, relo=relo, relq=relq, kpot=kpot, kkill=kkill)
-    _give(c, spo=spo, spq=spq)
+    _give(c, spo=spo, spq=spq, pot_bar=pot_bar, kill_bar=kill_bar, paired=paired)

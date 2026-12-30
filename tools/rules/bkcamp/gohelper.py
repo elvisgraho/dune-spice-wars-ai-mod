@@ -4,6 +4,8 @@ from rules import bkstate as bks
 from rules.commands import _move_to, _moving_to_point, _patrol_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.ring import BC_KS_RING
+from rules.factions.common import jump_if_attr
+from rules.opsbrain.fieldops import _bk_cd
 from rules.travel import SHUTTLE_MAXD
 
 BC_KS_DA_FLOOR = 150000  # Da floor (replaces 0.4 * D gun-cover inflation)
@@ -29,6 +31,7 @@ BC_POT_HARD_MIN = 520000.0  # min Pm floor (matches go.py BC_SOLO_HARD_MIN) for 
 BC_POT_CAP_K = 0.75      # CP-capped / damaged-base relaxation on BC_POT_HARD_MIN (390k) when Pm >= 1.25 * Da
 BC_KITFIT_MIN_D = 0.85   # hard minimum total combat viability floor on D_eff for kitfit bypass without MDefenseSabotage
 BC_KIT_DG_K = 0.70       # MDefenseSabotage effective base-gun discount factor
+BC_GEAR_GUN_CUT = 0.30   # MGearSabotage reduces gun power for 90 s once the assault makes contact
 BC_FINISH_HP = 0.08      # base lifeRatio <= 8% (~3,200 HP): finish-off Da scaling & coup-de-grace bypasses
 BC_FINISH_DA_K = 0.45    # effective Da multiplier at <= BC_FINISH_HP (pot/kill/out/D_eff drop to ~45%)
 BC_FINISH_STALL_HP = 0.06  # base lifeRatio <= 6%: double kspent stall tolerance (2 * BC_KS_STALL = 120s)
@@ -462,8 +465,31 @@ def _get_urg_viab_ok(cx):
     return fid
 
 
-def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_bar, kill_bar, out_bar, kit=None):
-    """Apply and return the same power floor for mustering, launching and re-arming."""
+def emit_paired_ops(fb, b, cx, ready, kit, sab, solo, cpok, stg, be, t, pmo, dda):
+    """Credit a short solo assault with both operations in hand and a clear field advantage."""
+    end = _uid('pair_end')
+    paired = b.var_bool(False)
+    for flag in (solo, cpok, kit, sab, *ready):
+        fb.op('JFalse', cond=flag, offset=end)
+    fb.op('JNull', reg=stg, offset=end)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', stg, be), b=b.const('f64', BC_FOOT_NEAR), offset=end)
+    q = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=q, a=dda, b=b.const('f64', BC_BAIT_KIT_CRUSH_K))
+    fb.op('JSLt', a=pmo, b=q, offset=end)
+    for key in (bks.BREACH_CAST, bks.GEAR_SAB_CAST):
+        _bk_cd(fb, b, _global_map(fb, b, cx, key), be, t, q, end, _uid('pair_cd'))
+    zone = b.call('ent.Entity.get_zone', be)
+    fb.op('JNull', reg=zone, offset=end)
+    jump_if_attr(fb, b, cx, zone, ATTR_OPBLOCK, end)
+    _has_trait(fb, b, cx, zone, 'TGearSabotage', end)
+    _has_trait(fb, b, cx, be, 'TDefenseSabotage_MainBase', end)
+    fb.op('Bool', dst=paired, value=True)
+    fb.label(end)
+    return paired
+
+
+def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_bar, kill_bar, out_bar, kit, paired, cpok):
+    """Apply separate assembly and launch floors. Return the launch floor for staging, timeout and re-arm."""
     u = _uid('pvb')
     floor, army = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     uok = fb.reg(cx.t('bool'))
@@ -482,8 +508,7 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     # EXCEPT under urgent finish (`urg`) when already CP-capped or target base is damaged (`hp < 0.75`):
     # set `floor = BC_GO_URG_MIN_D * D_eff` (0.50) unconditionally so resupply dips don't snap `kill_bar` back to 0.70.
     fb.op('JFalse', cond=urg, offset=u + 'ug_a')
-    fb.op('Call2', dst=uok, fun=_get_urg_viab_ok(cx),
-          arg0=b.field(b.field(0, 'controller'), 'owner'), arg1=leader)
+    fb.op('Mov', dst=uok, src=cpok)
     fb.op('JFalse', cond=uok, offset=u + 'ug_a')
     fb.op('Mul', dst=army, a=deff, b=b.const('f64', BC_GO_URG_MIN_D))
     fb.op('JSGte', a=army, b=floor, offset=u + 'ap')
@@ -499,12 +524,6 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     fb.op('JSGte', a=floor, b=army, offset=u + 'ap')
     fb.op('Mov', dst=floor, src=army)
     fb.label(u + 'ap')
-    cpok = fb.reg(cx.t('bool'))
-    fb.op('Mov', dst=cpok, src=uok)
-    fb.op('JTrue', cond=cpok, offset=u + 'cpk')
-    fb.op('Call2', dst=cpok, fun=_get_urg_viab_ok(cx),
-          arg0=b.field(b.field(0, 'controller'), 'owner'), arg1=leader)
-    fb.label(u + 'cpk')
     # Full-CP / damaged-base + MDefenseSabotage (`kit`) floor relaxation (even when !urg):
     # when `kit && cpok && pmo > 0 && pmo >= 1.15 * Da`, relax `floor` (kill_bar) to
     # `max(0.55 * D_eff, 1.15 * Da, 480k)` and `pfloor` (pot_bar) to `max(0.50 * D_eff, 1.15 * Da, 480k)`.
@@ -512,6 +531,8 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     fb.op('Bool', dst=kpot_ok, value=False)
     kmin = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kmin, src=zero)
+    kit_eff = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=kit_eff, src=deff)
     if kit is not None:
         fb.op('JFalse', cond=kit, offset=u + 'kn')
         fb.op('JFalse', cond=cpok, offset=u + 'kn')
@@ -524,7 +545,17 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
         fb.op('JSLte', a=army, b=kmin, offset=u + 'km')
         fb.op('Mov', dst=kmin, src=army)
         fb.label(u + 'km')
-        fb.op('Mul', dst=army, a=deff, b=b.const('f64', BC_GO_KIT_MIN_D))
+        # Defense Breaches is already in D_eff. Only discount its remaining gun component for
+        # Gear Sabotage. Keep the unscaled field-army requirement and the 480k minimum.
+        fb.op('JFalse', cond=paired, offset=u + 'guns')
+        fb.op('Sub', dst=army, a=dd, b=dg)
+        fb.op('JSLt', a=army, b=zero, offset=u + 'guns')
+        fb.op('JSGte', a=army, b=deff, offset=u + 'guns')
+        fb.op('Sub', dst=army, a=deff, b=army)
+        fb.op('Mul', dst=army, a=army, b=b.const('f64', BC_GEAR_GUN_CUT))
+        fb.op('Sub', dst=kit_eff, a=deff, b=army)
+        fb.label(u + 'guns')
+        fb.op('Mul', dst=army, a=kit_eff, b=b.const('f64', BC_GO_KIT_MIN_D))
         fb.op('JSGte', a=army, b=kmin, offset=u + 'kf')
         fb.op('Mov', dst=army, src=kmin)
         fb.label(u + 'kf')
@@ -565,7 +596,7 @@ def emit_phase_viab_bars(fb, b, cx, deff, dd, dg, pmo, urg, routes, leader, pot_
     fb.label(u + 'pf')
     if kit is not None:
         fb.op('JFalse', cond=kpot_ok, offset=u + 'kp_d')
-        fb.op('Mul', dst=army, a=deff, b=b.const('f64', BC_GO_KIT_POT_D))
+        fb.op('Mul', dst=army, a=kit_eff, b=b.const('f64', BC_GO_KIT_POT_D))
         fb.op('JSGte', a=army, b=kmin, offset=u + 'kp_c')
         fb.op('Mov', dst=army, src=kmin)
         fb.label(u + 'kp_c')

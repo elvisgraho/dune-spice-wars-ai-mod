@@ -1109,9 +1109,9 @@ def vs_xthrottle(fb, b, cx, fac, vs2, period, skip):
     fb.label(u + 'd')
 
 
-def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, *, st=None, ld=None, ph=None, spo=None, spq=None, pm=None, dd=None, kkill=None, fsv=None, my=None, mlen=None, helpers=None, new_ids=None, void=None):
+def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, *, st=None, ld=None, ph=None, spo=None, spq=None, pm=None, dd=None, kill_bar=None, fsv=None, my=None, mlen=None, helpers=None, new_ids=None, void=None):
     """Muster, phase 0 (attrition: `att` true) of a level-2 member whose foothold pick ended with no village — or
-    phase 1 under `mode: press` (`PRESS_CUT`) when slow-muster release has set `spq <= 0` with `Pm < dd * kkill` and
+    phase 1 under `mode: press` (`PRESS_CUT`) when slow-muster release has set `spq <= 0` with `Pm < kill_bar` and
     no viable foothold save (`ffnk <= 0` or `DENY` absent): take the leader's strike village V rather than idle."""
     skip = _uid('vsq')
     fb.op('JTrue', cond=lo, offset=skip)
@@ -1119,16 +1119,14 @@ def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, *, st=None, ld=None, ph=No
     fb.op('JTrue', cond=vs2, offset=skip)
     if fsv is not None:
         fb.op('JNotNull', reg=fsv, offset=skip)
-    if all(r is not None for r in (ph, spo, spq, pm, dd, kkill)):
+    if all(r is not None for r in (ph, spo, spq, pm, kill_bar)):
         fb.op('JTrue', cond=att, offset=skip + 'p0')
         fb.op('JNotEq', a=ph, b=b.const('i32', 1), offset=skip)
         fb.op('JFalse', cond=spo, offset=skip)
         fb.op('JSGt', a=spq, b=b.const('f64', 0), offset=skip)
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(fac)), offset=skip)
-        kb = fb.reg(cx.t('f64'))
-        fb.op('Mul', dst=kb, a=dd, b=kkill)
-        fb.op('JSLte', a=kb, b=b.const('f64', 0), offset=skip)
-        fb.op('JSGte', a=pm, b=kb, offset=skip)
+        fb.op('JSLte', a=kill_bar, b=b.const('f64', 0), offset=skip)
+        fb.op('JSGte', a=pm, b=kill_bar, offset=skip)
         fb.op('JSLte', a=ffnk, b=b.const('f64', 0), offset=skip + 'p1k')
         fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.DENY), fb.dyn(fac)), offset=skip)
         fb.label(skip + 'p1k')

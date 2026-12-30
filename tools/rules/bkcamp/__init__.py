@@ -391,7 +391,7 @@ def _emit_phase_fn(cx, helpers, new_ids=None):
     _emit_cfhold(c)
     _emit_phase(c)
     fb.label('act')
-    for k_ in ('cfh', 'ph', 'relo', 'relq', 'spo', 'spq', 'kpot', 'kkill'):
+    for k_ in ('cfh', 'ph', 'relo', 'relq', 'spo', 'spq', 'kpot', 'kkill', 'pot_bar', 'kill_bar', 'paired'):
         b.put(bag, k_, getattr(c, k_))
     fb.op('Ret', ret=void)
     fid = fb.build()
@@ -411,7 +411,8 @@ def _emit_member_fn(cx, helpers, new_ids=None):
     zero = b.const('f64', 0)
     res = b.var_bool(False)
     step, raw_label = _attach_trace(fb, b)
-    vals = {k_: _bag_get(fb, b, cx, bag, k_, 'f64') for k_ in ('dd', 'dg', 'kkill', 'kpot', 'mm_', 'mn', 'pm', 'pp')}
+    vals = {k_: _bag_get(fb, b, cx, bag, k_, 'f64') for k_ in ('dd', 'dg', 'kkill', 'kpot', 'mm_', 'mn', 'pm', 'pp', 'pot_bar', 'kill_bar')}
+    vals['paired'] = _bag_get(fb, b, cx, bag, 'paired', 'bool')
     ph = _bag_get(fb, b, cx, bag, 'ph', 'i32')
     c = SimpleNamespace(fb=fb, b=b, cx=cx, helpers=helpers, new_ids=new_ids,
                         fac=fac, st=st, t=t, ld=ld, be=be, ctrl=ctrl, lo=lo, ph=ph, zero=zero, **vals)
@@ -447,8 +448,8 @@ def _emit_muster_fn(cx, helpers, pw, free, new_ids=None):
     ph = _bag_get(fb, b, cx, bag, 'ph', 'i32')
     lo, cpm, vsm, vs2, cfh, relo, spo = (_bag_get(fb, b, cx, bag, k_, 'bool')
                                          for k_ in ('lo', 'cpm', 'vsm', 'vs2', 'cfh', 'relo', 'spo'))
-    dd, dg, mm_, pm, pmo, relq, spq, kkill = (_bag_get(fb, b, cx, bag, k_, 'f64')
-                                              for k_ in ('dd', 'dg', 'mm_', 'pm', 'pmo', 'relq', 'spq', 'kkill'))
+    dd, dg, mm_, pm, pmo, relq, spq, kill_bar = (_bag_get(fb, b, cx, bag, k_, 'f64')
+                                                 for k_ in ('dd', 'dg', 'mm_', 'pm', 'pmo', 'relq', 'spq', 'kill_bar'))
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
     j, ok, n = fb.reg(cx.t('i32')), fb.reg(cx.t('bool')), b.var_i32(0)
     ffcap, ffneed, ffsp = b.var_f64(0.0), b.var_f64(0.0), b.var_f64(0.0)
@@ -460,7 +461,7 @@ def _emit_muster_fn(cx, helpers, pw, free, new_ids=None):
     c = SimpleNamespace(fb=fb, b=b, cx=cx, helpers=helpers, pw=pw, free=free, new_ids=new_ids, void=void,
                         fac=fac, st=st, t=t, ld=ld, be=be, stg=stg, ctrl=ctrl, zero=zero,
                         orders=orders, my=my, mlen=mlen, ph=ph, lo=lo, cpm=cpm, vsm=vsm, vs2=vs2, cfh=cfh,
-                        relo=relo, relq=relq, spo=spo, spq=spq, dd=dd, dg=dg, mm_=mm_, pm=pm, pmo=pmo, kkill=kkill,
+                        relo=relo, relq=relq, spo=spo, spq=spq, dd=dd, dg=dg, mm_=mm_, pm=pm, pmo=pmo, kill_bar=kill_bar,
                         bcmc=bcmc, j=j, ok=ok, n=n, ffcap=ffcap, ffneed=ffneed, ffsp=ffsp, att=att)
     c._ours_claimed, c._route_move = _make_member_helpers(c)
     _emit_muster(c)
@@ -683,9 +684,9 @@ def build_bk_campaign(cx, helpers, pw, free, new_ids=None):
     fb.label('lo_in')
     b.put(bag, 'ph', b.const('i32', 0))
     bf = b.var_bool(False)
-    for k_ in ('cfh', 'relo', 'spo'):
+    for k_ in ('cfh', 'relo', 'spo', 'paired'):
         b.put(bag, k_, bf)
-    for k_ in ('dd', 'dg', 'gm', 'mc', 'mm_', 'mn', 'pm', 'pmo', 'po', 'pp', 'relq', 'spq', 'kpot', 'kkill'):
+    for k_ in ('dd', 'dg', 'gm', 'mc', 'mm_', 'mn', 'pm', 'pmo', 'po', 'pp', 'relq', 'spq', 'kpot', 'kkill', 'pot_bar', 'kill_bar'):
         b.put(bag, k_, zero)
     fb.label('lo_j')
     for k_, r_ in (('lo', lo), ('cpm', cpm), ('vsm', vsm), ('vs2', vs2)):

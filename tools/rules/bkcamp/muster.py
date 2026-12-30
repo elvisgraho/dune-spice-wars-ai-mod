@@ -896,7 +896,7 @@ def _emit_muster(c):
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.VS_JOIN[0]), fb.dyn(fac))
     fb.label('fs_ready')
     fb.op('JNotNull', reg=ffv, offset='fs_go')
-    vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, st=st, ld=ld, ph=ph, spo=spo, spq=spq, pm=pm, dd=dd, kkill=c.kkill, fsv=fsv, my=my, mlen=mlen, helpers=helpers, new_ids=c.new_ids, void=c.void)
+    vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, st=st, ld=ld, ph=ph, spo=spo, spq=spq, pm=pm, dd=dd, kill_bar=c.kill_bar, fsv=fsv, my=my, mlen=mlen, helpers=helpers, new_ids=c.new_ids, void=c.void)
     # a partner's siege to back (`fsv`, set only outside attrition or in a village strike) keeps the muster: the pick yielded to it (`footx` why 1)
     # and the armies standing at the village stay claimed, one owner across the switch from our own capture of it to backing it. Tested before
     # the attrition exit: 153731 Atreides' Eyno capture (`footcap` jc 357k, 12 of 15 armies in the ring, claim won over a Patrol) ended `footx`

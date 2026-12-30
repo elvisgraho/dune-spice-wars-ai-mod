@@ -50,12 +50,12 @@ and forth before settling.
 - **A sitting hegemony leader at the late top keeps the role** regardless of rate ETAs, and
   `accelerate` requires our own finish no later than the leader's (`SELF_RACE` 1.0; unknown own
   finish never races).
-- **One reach for the campaign: `max(Pm, M)`.** Muster entry, exit and go read the same reach
-  against the go bar; a separate exit bar leaves a dead band.
-- **The go leaves as one stack.** Muster-to-go also requires coalition mustered power `Mc` (gated
-  armies inside each member's staging circle) at the go bar (`kkill * Da`), not only walking-in
-  reach `Pm` and own `M >= BC_GO_NEAR * Da`. No wait under the anvil; after `BC_MUSTER_MAX` the
-  reach + ring fallback goes. In-place re-arm (`p_rearm`) keeps its own test.
+- **Campaign reach.** Entry requires reachable power `Pm`. Launch, re-arm and village pressure
+  use `Pm` solo or `max(Pm, M)` in a coalition. Solo forces exclude unbound passersby.
+- **The go leaves as one stack.** A normal launch requires both reach and coalition mustered
+  power `Mc` (eligible armies inside each member's staging circle) to meet the final launch
+  threshold. An anvil opening or a muster timeout allows an earlier departure if enough
+  strength is already staged. In-place re-arm (`p_rearm`) keeps its own dispatch test.
 - **The base outranks the village.** Leader-village presses yield to a live campaign past attrition;
   only armies refused by the arrival gate or released as spare (§5b) take a leader village. Strike
   mass bars scale with `sqrt(base life ratio)` (damage ~ `N^2`); do not retune as a flat ratio.
@@ -646,9 +646,12 @@ Three chained passes run every 10 s per faction: `bkill.py` **observes**, `victo
     against upward slot churn unless leader loses Hegemony. The forced one-on-one assault
     applies only when the last rival has a single active main base left.
   - *Pressure (`press`):* against Hegemony leader, `intervene` also stands while next strike lands
-    before `elr` (`lnd`). Posts `bcpc`: unmarched armies past `kdue + BC_PRESS_LATE` and slow
-    musters missing `KILL_FIT` release to leader villages; phase-1 muster reserves cheapest
-    reachable leader village need `R` first, claiming `min(go_bar, Pm - R)` for base.
+    before `elr` (`lnd`). Unmarched armies past `kdue + BC_PRESS_LATE` can press leader villages.
+    During muster, a reachable attack reserves the launch force for up to `BC_MUSTER_MAX` seconds
+    even if only a few units have arrived. After that, a viable staged force keeps its fallback
+    launch. Understrength musters can release troops when their assembly rate misses `KILL_FIT`.
+    Outside urgent or damaged-base windows, a short force reserves the cheapest reachable
+    leader village's need first. The `press` row records the resulting base quota in `rq`.
 - **Leader capture contest (`capcontest.py`, `hegsrc.py`, `raidlaunch.py`).** Members read public
   slots (`vhu*p`). At leader >= `HS_HEG`, supply-range wrapper admits counted slots into member
   Annex/raid scans; raid reaches them (plus `pa_near` within `CAP_PA_FIN_D`) at leader-village
@@ -762,15 +765,19 @@ untouched):
 Direct commands and a shared strike against the bound main base (`bkcamp/`).
 
 - **Phases and bars (`bkcamp/numbers.py`, `bkcamp/phase.py`).** `0` attrition -> `1` muster -> `2`
-  go -> `3` regroup. Separate `D`, `Dg`, `Da`, `P`, `Pm`, `M` and `Mc`. Entry/exit read `max(Pm, M)`
-  against go bar (no dead band); go needs `max(Pm, M) >= kk * Da`, `M >= BC_GO_NEAR * Da` and
-  `Mc >= kk * Da` (`BC_MUSTER_MAX` falls back to reach + ring). Bars: 1.65 / 1.5 `Da` normally,
-  1.2 / 1.25 `Da` at leader >= 18k or `BC_URG_ETA`; all scale by `sqrt(base life ratio)`. No go or
-  commit during Landsraad regen (`resregen > 0`). In-place re-arm (`p_rearm`) requires go bars, else
-  returns to muster (2 -> 1). Muster, launch, timeout and re-arm use the same minimum of 70%
-  of effective defense. Under urgency or a real victory ETA within 20 days, that minimum can
-  drop to 50% if both the reachable and staged forces cover 115% of the unscaled field army.
-  Domination-only games retain the normal minimum.
+  go -> `3` regroup. The `bcamp` state and phase-change rows report final entry and launch
+  requirements in power units as `pot` and `kill`. The usual exit threshold is the lower of the two.
+  Gun cover scales with the square root of remaining base health. Field strength stays intact
+  until the finishing window at 8% life. A launch normally needs 70% of effective defense.
+  Urgency, a real victory ETA within 20 days, or prepared breaches can lower this floor.
+  Timeout and in-place re-arm still test staged strength. Landsraad regeneration blocks launch.
+  - **Paired operations (`paired`).** A solo attacker staging within 350 units of the enemy base
+    can count Defense Breaches and Defense Sabotage together when both are complete and unused,
+    the target is unjammed, both effects are absent and both cooldowns have expired. This requires
+    at least 85% of a 55+ CP cap in use or a base below 75% life, and reachable power of at least
+    125% of the field estimate. The second operation cuts the remaining gun estimate by 30%.
+    The prepared assault uses a 480k minimum and 115% of unscaled field strength for the kit
+    calculation. Existing urgency and damaged-base exceptions still apply.
 - **Footholds, steps and logistics (`bkcamp/muster.py`, `bkcamp/shared.py`, `denwait.py`,
   `annex/scoring.py`).** *No-drain ground (`_nodrain_zone`):* `alliedZones` (Smugglers UHQ is NOT
   no-drain; UHQ footholds ruled out); staging, foothold gathering and `gather.py` waits stay on
