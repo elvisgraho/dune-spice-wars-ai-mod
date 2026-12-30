@@ -13,9 +13,6 @@ from rules.opsbrain.slots import _assassination
 OPS_VANILLA = ('CellSearch', 'InfiltrationCells', 'Assassination', 'MMaraudersRaid')  # + prefix CB_
 
 
-WAR3 = ('Atreides', 'Harkonnen', 'Fremen')
-
-
 WANTS_DEFAULT = GENERIC_WANTS  # rules/opsbrain/kinds.py: the loadout of a kind no entry names
 
 
@@ -28,45 +25,46 @@ def _ops_mission(fb, b, mid, yes):
         fb.op('JEq', a=b.call('String.__compare', mid, fb.dyn(fb.string(m))), b=b.const('i32', 0), offset=yes)
 
 
-def _wants_for(fb, b, cx, fac, state, emit):
-    """For the faction's kind, call emit(mid) inside the code path where that want's condition holds."""
-    kind = b.cast(fb.get(fac, 'kind'), 'String')
-    done = _uid('wf')
-    facs = b.cast(fb.get(state, 'factions', 'array'), 'hl.types.ArrayObj')
-    war, war3 = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+def _at_war(fb, b, cx, fac, state):
+    """Stop at the first opponent. Only loadouts with a war condition need this scan."""
+    loop, done = _uid('ww'), _uid('wwd')
+    war = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=war, value=False)
-    fb.op('Bool', dst=war3, value=False)
-    fb.op('JNull', reg=facs, offset=done + 'wd')
+    facs = b.cast(fb.get(state, 'factions', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=facs, offset=done)
     k = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
-    b.loop_head(done + 'w')
-    fb.op('JSGte', a=k, b=b.field(facs, 'length'), offset=done + 'wd')
-    f = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, k), 'ent.Faction')
+    b.loop_head(loop)
+    fb.op('JSGte', a=k, b=b.field(facs, 'length'), offset=done)
+    rival = b.cast(b.call('hl.types.ArrayObj.getDyn', facs, k), 'ent.Faction')
     fb.op('Incr', dst=k)
-    fb.op('JNull', reg=f, offset=done + 'w')
-    fb.op('JEq', a=f, b=fac, offset=done + 'w')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, f), offset=done + 'w')
+    fb.op('JNull', reg=rival, offset=loop)
+    fb.op('JEq', a=rival, b=fac, offset=loop)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, rival), offset=loop)
     fb.op('Bool', dst=war, value=True)
-    fk = b.cast(fb.get(f, 'kind'), 'String')
-    for w3 in WAR3:
-        fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string(w3))), b=b.const('i32', 0),
-              offset=done + 'n' + w3)
-        fb.op('Bool', dst=war3, value=True)
-        fb.label(done + 'n' + w3)
-    fb.op('JAlways', offset=done + 'w')
-    fb.label(done + 'wd')
+    fb.label(done)
+    return war
+
+
+def _wants_for(fb, b, cx, fac, state, emit):
+    """Emit the matching loadout in rank order, evaluating each condition once."""
+    kind = b.cast(fb.get(fac, 'kind'), 'String')
+    done = _uid('wf')
     fb.op('JNull', reg=kind, offset=done)
     for fk_, wants in list(WANTS.items()) + [(None, WANTS_DEFAULT)]:
         nxt = done + 'k' + str(fk_)
         if fk_ is not None:  # None: the default loadout, reached by a faction no entry matched (modded)
             fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string(fk_))), b=b.const('i32', 0),
                   offset=nxt)
+        war = None
         for rank, (mid, cond) in enumerate(wants):
             skip = done + 'c' + str(fk_) + mid
             if cond == 'war':
+                if war is None:
+                    war = _at_war(fb, b, cx, fac, state)
                 fb.op('JFalse', cond=war, offset=skip)
-            elif cond == 'war3':
-                fb.op('JFalse', cond=war3, offset=skip)
+            elif cond is not None:
+                raise ValueError(f'Unknown loadout condition {cond!r} for {fk_}.{mid}')
             emit(mid, rank)
             fb.label(skip)
         fb.op('JAlways', offset=done)

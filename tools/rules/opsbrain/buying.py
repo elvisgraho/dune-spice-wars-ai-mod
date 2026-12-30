@@ -82,6 +82,60 @@ BK_SAVE_OPS = ('MInterdictionZone', 'MEMPBomb')  # high-value base-kill / combat
 OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage') + BK_SAVE_OPS
 
 
+def _match_pending(fb, b, pending, mid, matched, *, check=None):
+    """Clear a requested ID once the engine supplies it or a legal replacement is found."""
+    for name, missing in pending.items():
+        skip = _uid('offered')
+        fb.op('JFalse', cond=missing, offset=skip)
+        fb.op('JNotEq', a=b.call('String.__compare', mid, fb.dyn(fb.string(name))), b=b.const('i32', 0), offset=skip)
+        if check is not None:
+            check()
+        fb.op('Bool', dst=missing, value=False)
+        fb.op('JAlways', offset=matched)
+        fb.label(skip)
+
+
+def _restore_missing(fb, b, cx, fac, res, pending):
+    """Restore at most one eligible offer per requested operation in one availability scan.
+
+    These operations have no rival-specific variants. Keep the engine's lock,
+    started and completed checks on the actual offer, including its target.
+    """
+    for missing in pending.values():
+        fb.op('JTrue', cond=missing, offset='rs_start')
+    fb.op('JAlways', offset='rs_end')
+    fb.label('rs_start')
+    mm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=mm, offset='rs_end')
+    offers = b.call('logic.faction.MissionManager.getAvailableMissions', mm)
+    fb.op('JNull', reg=offers, offset='rs_end')
+    j = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=j, src=b.const('i32', 0))
+    b.loop_head('rs_next')
+    fb.op('JSGte', a=j, b=b.field(offers, 'length'), offset='rs_end')
+    offer = b.call('hl.types.ArrayObj.getDyn', offers, j)
+    fb.op('Incr', dst=j)
+    fb.op('JNull', reg=offer, offset='rs_next')
+    inf = fb.get(offer, 'inf')
+    fb.op('JNull', reg=inf, offset='rs_next')
+    mid = b.cast(fb.get(inf, 'id'), 'String')
+    fb.op('JNull', reg=mid, offset='rs_next')
+
+    def check_offer():
+        target = b.cast(fb.get(offer, 'targetFaction'), 'ent.Faction')
+        fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionLocked', mm, inf, target), offset='rs_next')
+        fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionStarted', mm, mid, target), offset='rs_next')
+        fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionComplete', mm, mid, target), offset='rs_next')
+
+    _match_pending(fb, b, pending, mid, 'rs_add', check=check_offer)
+    fb.op('JAlways', offset='rs_next')
+    fb.label('rs_add')
+    b.call('hl.types.ArrayObj.push', res, offer)
+    for missing in pending.values():
+        fb.op('JTrue', cond=missing, offset='rs_next')
+    fb.label('rs_end')
+
+
 def _keep_only_when(fb, b, cx, res, dids, target, keep_ids, tag):
     """When `target` is in `res`, remove every candidate whose id is not in `keep_ids` (logging drops to `dids`)."""
     k = fb.reg(cx.t('i32'))
@@ -132,8 +186,14 @@ def build_ops_buy(cx, helpers, new_ids):
     one = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=one, value=True)
 
+    pending = {mid: fb.reg(cx.t('bool')) for mid in OPS_RESTORE}
+    for missing in pending.values():
+        fb.op('Bool', dst=missing, value=False)
+
     def emit(mid, rank):
         b.call('haxe.ds.StringMap.set', keep, fb.string(mid), fb.dyn(one))
+        if mid in pending:
+            fb.op('Bool', dst=pending[mid], value=True)
     for mid in OPS_VANILLA:
         if mid != 'CellSearch':
             emit(mid, 0)
@@ -360,7 +420,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=el, offset='l')
     mid = b.cast(fb.get(el, 'inf', 'id'), 'String')
     fb.op('JNull', reg=mid, offset='l')
-    fb.op('JTrue', cond=b.call('haxe.ds.StringMap.exists', keep, mid), offset='l')
+    fb.op('JTrue', cond=b.call('haxe.ds.StringMap.exists', keep, mid), offset='l_kept')
     fb.op('JTrue', cond=b.call('$StringTools.startsWith', mid, fb.string('CB_')), offset='l')
     _ops_mission(fb, b, mid, 'l_drop')
     fb.op('JAlways', offset='l')  # a modded mission: kept
@@ -369,48 +429,11 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(mid))
     fb.op('Incr', dst=dropped)
     fb.op('JAlways', offset='l')
+    fb.label('l_kept')
+    _match_pending(fb, b, pending, mid, 'l')
+    fb.op('JAlways', offset='l')
     fb.label('ld')
-    # restore wanted ops vanilla's filter (closure f41070) drops for no reason of ours: MCeaseFire is removed while
-    # ANY player is not at peace with us, i.e. offered only when it is useless (Atreides held Landsraad 2 all match
-    # 23:25 and never saw it). Taken from getAvailableMissions: not locked (levels), not started / complete
-    mmr = b.call('ent.Faction.get_missionManager', fac)
-    fb.op('JNull', reg=mmr, offset='rs_end')
-    avm = b.call('logic.faction.MissionManager.getAvailableMissions', mmr)
-    fb.op('JNull', reg=avm, offset='rs_end')
-
-    def restore(mid, rank):
-        if mid not in OPS_RESTORE:
-            return
-        u = _uid('rs')
-        j = fb.reg(cx.t('i32'))
-        fb.op('Mov', dst=j, src=b.const('i32', 0))
-        b.loop_head(u)
-        fb.op('JSGte', a=j, b=b.field(avm, 'length'), offset=u + 'd')
-        el3 = b.call('hl.types.ArrayObj.getDyn', avm, j)
-        fb.op('Incr', dst=j)
-        fb.op('JNull', reg=el3, offset=u)
-        inf3 = fb.get(el3, 'inf')
-        fb.op('JNull', reg=inf3, offset=u)
-        id3 = b.cast(fb.get(inf3, 'id'), 'String')
-        fb.op('JNull', reg=id3, offset=u)
-        fb.op('JNotEq', a=b.call('String.__compare', id3, fb.dyn(fb.string(mid))), b=b.const('i32', 0), offset=u)
-        tf3 = b.cast(fb.get(el3, 'targetFaction'), 'ent.Faction')
-        fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionLocked', mmr, inf3, tf3), offset=u)
-        fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionStarted', mmr, id3, tf3), offset=u)
-        fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionComplete', mmr, id3, tf3), offset=u)
-        fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', res, el3), offset=u + 'd')
-        b.call('hl.types.ArrayObj.push', res, el3)
-        fb.op('JAlways', offset=u + 'd')
-        fb.label(u + 'd')
-    _wants_for(fb, b, cx, fac, state, restore)
-    # base-kill & surplus ops this faction may buy now (in `keep`: the plan/surplus gates above) too
-    for mid in BK_OPS + ('MEMPBomb',):
-        if mid in OPS_RESTORE:
-            u = _uid('rsb')
-            fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', keep, fb.string(mid)), offset=u)
-            restore(mid, 0)
-            fb.label(u)
-    fb.label('rs_end')
+    _restore_missing(fb, b, cx, fac, res, pending)
     # Assassination purchase gate (before `as_f` so a blocked / stale Assassination neither buys nor wipes out
     # legitimate ops): invalidate `ASN_VAL_T` while `isAssassinating()`, and explicitly drop any `Assassination`
     # candidate while `isAssassinating()` is true (preventing a second Assassination purchase when `checkMissions`'s
@@ -1008,12 +1031,21 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=abl, offset='ab_d')
     abi = b.cast(fb.get(abl, 'inf', 'id'), 'String')
     fb.op('JNull', reg=abi, offset='ab_d')
-    for keepid in ('Assassination', 'InfiltrationCells', 'CellSearch', 'MCeaseFire') + BK_OPS:
+    # The forecast already charges required cells. Once a cell is planted
+    # and staffing fits, an extra cell must leave the launch reserve intact.
+    fb.op('JNotEq', a=b.call('String.__compare', abi, fb.dyn(fb.string('InfiltrationCells'))),
+          b=b.const('i32', 0), offset='ab_other')
+    fb.op('JNotEq', a=b.cast(fb.get(abl, 'targetFaction'), 'ent.Faction'), b=ab, offset='ab_drop')
+    fb.op('JFalse', cond=ab_save, offset='ab_d')
+    fb.op('JAlways', offset='ab_quote')
+    fb.label('ab_other')
+    for keepid in ('Assassination', 'CellSearch', 'MCeaseFire') + BK_OPS:
         fb.op('JEq', a=b.call('String.__compare', abi, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='ab_d')
     ab_nsd = _uid('absd')
     fb.op('JFalse', cond=absd, offset=ab_nsd)
     fb.op('JEq', a=b.call('String.__compare', abi, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0), offset='ab_d')
     fb.label(ab_nsd)
+    fb.label('ab_quote')
     abc = b.call('logic.faction.MissionManager.getMissionCost', abm, fb.get(abl, 'inf'),
                  b.cast(fb.get(abl, 'targetFaction'), 'ent.Faction'))
     fb.op('JNull', reg=abc, offset='ab_d')

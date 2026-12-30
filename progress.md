@@ -4,6 +4,12 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
+- **Step 94, operation buying efficiency. Offline checks only.**
+  - Check restored offers in `opbuy`, especially Cease Fire for Atreides and EMP Bomb when
+    Corrino qualifies through both war and surplus Intel. Each missing offer should appear once.
+  - Check that optional cells leave the launch reserve intact. With a 500 Intel launch and a
+    100 Intel cell, an extra cell needs 600 Intel. Required cells remain eligible below that.
+
 - **Step 93, Assassin recruitment and dispatch. Offline checks only.**
   - Check that early training leaves enough Intel for the target's remaining cells and launch.
     With a 500 Intel launch and no unpaid cells, training needs 700 Intel or 600 with

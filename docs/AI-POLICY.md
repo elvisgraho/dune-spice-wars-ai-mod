@@ -482,6 +482,9 @@ proposing an action; it cannot grant permission to move another mission's army.
   - Piter reduces the 300 Intel surplus and 200 Intel mobilization thresholds only for missions
     with recorded sacrifices. One sacrifice reduces the thresholds to 255 and 170. Further
     sacrifices leave minimums of 240 and 160. The engine quote still determines affordability.
+  - [Operation buying](../tools/rules/opsbrain/buying.py) reuses the selected loadout to restore
+    missing offers. Scan available operations once for restoration and only if a requested
+    offer is absent. Only loadouts with a war condition need to look for an opponent.
   - *Affordability, reserves and sweep (`opsbrain/buying.py`, `ops.py`):* drop candidates exceeding
     stock after reserves (kit, Atreides `CF_INTEL` 500 posted to trade pool, assassination). Kit ops
     and loadout ops >= `OPS_KEEP_INTEL` (200) survive the 15-day sweep.
@@ -507,6 +510,8 @@ proposing an action; it cannot grant permission to move another mission's army.
     needs fewer slots. Tessia also waives level-one prerequisites for this mission.
     Saving Intel, saving Solari and waiting for Deescalation overlap. Tactical spending must
     preserve the launch price when ready and avoid delaying a plan past its deadline.
+    Required cells are part of the plan. Once a cell is planted and the target has enough
+    slots, another cell can use only the surplus above the launch reserve.
     A planted cell gives extra time to retain a plan without changing the actual threat date.
     Never retarget an active run. Cancel only if even full speed cannot beat the rival.
   - [Assassin recruitment and dispatch](../tools/rules/opsbrain/assassin.py) allow early training
