@@ -99,7 +99,7 @@ def _siege_mark(fb, b, cx, fac, o, t):
     st = b.as_a(b.call('logic.ai.AIOrder.getTarget', o), 'ent.Structure', u)
     fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', st), offset=u)
     fb.label(u + 'y')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'dsiege'), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SIEGE_MARK), fb.dyn(fac), fb.dyn(t))
     fb.label(u)
 
 

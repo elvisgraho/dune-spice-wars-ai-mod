@@ -153,6 +153,7 @@ from rules.army import (
     build_defense_truce, build_mp_gate, build_peace_targets, build_treason_action,
 )
 from rules.doctrine import build_doctrine, build_gear_gate
+from rules.doctrine_plan import build_mode_update
 from rules.research import build_research_steer
 from rules.deploybase import build_deploybase
 from rules.siegespend import build_siege_choam
@@ -381,6 +382,8 @@ def _install(cx, helpers, new_ids):
     helpers['fpow'] = fpow  # rules/opsbrain/casting.py: the leader's army after a wipe (Administrative Burden)
     threat_in = build_threat(cx, pw, 0)  # strat keep: armies within r only (r = what arrives before our capture ends)
     new_ids.add(threat_in)
+    helpers['dmode_update'] = build_mode_update(cx, helpers)
+    new_ids.add(helpers['dmode_update'])
     strat = build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, home,
                         short, neutral, threat)
     report.update(strat_levers(cx, new_ids))

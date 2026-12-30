@@ -1163,6 +1163,8 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
 
     # log on a posture / target change, else at most every STRAT_LOG s
     fb.label('log')
+    # Confirm army purpose even when this posture is unchanged and the log is throttled.
+    fb.op('Call3', dst=void, fun=helpers['dmode_update'], arg0=fac, arg1=post, arg2=t)
     lp = b.call('haxe.ds.ObjectMap.get', spost, fb.dyn(fac))
     fb.op('JNull', reg=lp, offset='changed')
     lpi = fb.reg(cx.t('i32'))

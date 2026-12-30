@@ -419,7 +419,10 @@ proposing an action; it cannot grant permission to move another mission's army.
   `reserve.py`, `mainrank.py`, `authbuild.py`, `need.py`, `siegespend.py`, `uhq.py`, `uhqgate.py`,
   `factions/harkonnen/oppress.py`, `orni.py`, `efc.py`).** Fill affordable CP, disband temporary units first, maintain
   scouting (`orni.py`), preserve [Doctrine](strategy/DOCTRINE.md) / [gear](strategy/ARMORY-OPS.md).
-  - [Recruitment and gear](../tools/rules/doctrine.py) share a style and goal. The
+  - [Recruitment and gear](../tools/rules/doctrine.py) share one faction style for the match.
+    The [army planner](../tools/rules/doctrine_plan.py) confirms changes between Field, Siege
+    and Hold on strategy updates. Each change needs 120 seconds of consistent evidence
+    and 600 seconds in the current mode. Both Field columns use the same gear. The
     armory can prepare an absent unit only when its known target share is positive
     and the recruitment check allows it or reports missing resources. Already owned
     and queued units stay eligible. [Air defense](../tools/rules/doctrine_air.py)

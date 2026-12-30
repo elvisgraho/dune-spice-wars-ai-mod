@@ -540,6 +540,11 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Next, in order
 
+- **Army composition groundwork (offline only).** Before adding faction sets, check `dstyle`
+  once per faction and compare `dmode` transitions with `dpick` and equipment changes.
+  Check whether sustained base campaigns have enough time to prepare after confirmation,
+  especially Corrino's first two Incinerators. Early harassment still uses Field equipment.
+
 - **Village assaults (offline checks only).** In a future coalition game, compare `vswait`
   gathered power and walk times with each participant's `footgo` and first siege arrival.
   Check for early departures by unrelated factions, missed departures after partner changes

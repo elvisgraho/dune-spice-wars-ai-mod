@@ -3,6 +3,9 @@
 Per-faction gear sets (Field / Siege / Hold) and operation priorities, with how vanilla AI handles both today and where we'd hook. Tags as in [GENERAL.md](GENERAL.md) (T transcript, W wiki, D data, C code). Gear effects below are D (`equipment` sheet + its traits); "T:" marks what experts run. Candidates: [CANDIDATES.md](CANDIDATES.md) C16 (gear), C17 (operations).
 
 [Army doctrine](DOCTRINE.md) and the armory share one plan for the current style and goal.
+The first of these two systems to need a style selects it for the match. Each unit kind has
+one gear row per faction. Early and Late share Field equipment. The strategic director
+confirms a change of purpose before either system switches.
 Owned or queued units qualify for gear, including deployed variants. For absent kinds
 the armory checks recruitment eligibility and skips zero-weight kinds. Unknown modded
 units keep the recruitment check. The tables use in-game names, with the first item
@@ -29,8 +32,8 @@ preferred when only one slot is unlocked.
 | Set | When (triggers) | Goal |
 |---|---|---|
 | **Field** (default) | no other trigger | win army fights at even odds; vet up |
-| **Siege** | a planned assault on fortified targets lasting several fights: `strat` press on a bunker / main base, Raze, O1 (a rival about to win must lose villages or its base), Corrino / Smugglers base-kill plans | damage vs structures and armor, out-range turrets, survive turret fire |
-| **Hold** | posture defend / hold dominant for long, O4 (we lead and expect a coalition), a turtle phase (C8) | survive at home under own turrets, cheap remax |
+| **Siege** | sustained base campaign or Raze signal | damage vs structures and armor, out-range turrets, survive turret fire |
+| **Hold** | sustained defend or recover posture | survive at home under own turrets, cheap remax |
 
 **Air defense** in Field or Hold activates when at least three visible hostile air units
 make up 20% or more of visible at-war combat armies. Recruitment and gear share one

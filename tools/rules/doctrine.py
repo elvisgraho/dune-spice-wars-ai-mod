@@ -3,12 +3,13 @@ import re
 from pathlib import Path
 
 from rules.common import (
-    B, DEN_RES_MP, FB, RECOVER_POST, RES_CP, RES_FUEL, RES_SOLARI, _age, _global_map, _log_ev, _map_val,
+    B, DEN_RES_MP, FB, RES_CP, RES_FUEL, RES_SOLARI, _age, _global_map, _log_ev, _map_val,
     _new_array, _ratio, _state, _throttle, _uid, game_rows,
 )
 from rules import bkstate as bks
 from rules.army import _new_smap, _one_site
 from rules.doctrine_air import AIR_W, aa_gear, build_air_alert, counter_mix
+from rules.doctrine_plan import COLS, GEAR_COLUMNS, SETS, SIEGE_COL, build_dmode, build_style
 from rules.doctrine_util import emit_fc_unit_blocked, emit_frig_fc_reserve, emit_frig_lock, emit_mur_classify
 from rules.factions.common import is_faction, is_faction as _is_fac  # noqa: F401
 from rules.factions.corrino.doctrine import (  # noqa: F401
@@ -19,11 +20,6 @@ from rules.need import NEED_DAYS
 from rules.solcarry import solari_carry
 from rules.vgate import gate_site, vanilla_gate
 
-EARLY_T = 1200     # s: Early column before this game time (~day 40), Late after
-SET_HOLD = 600     # s: a mode is kept at least this long (gear changes cost 500 Solari each: Fremen re-geared 20 x
-                   # at 300 s, 5 Field / Hold switches, match 2026-10-24 02:32)
-CAND_T = 120       # s: a new purpose must be the candidate this long first
-SIEGE_T = 120      # s: map `dsiege` faction -> time keeps the Siege purpose this long
 OVER = 10          # percentage points: a kind this far above its weight isn't bought (CP gaps stay free instead)
 CP_HOLD_CAP = 45.0   # minimum CP cap before holding <5-CP holes for higher-CP units (Late/Siege)
 CP_HOLD_FREE = 5.0   # free CP below this cannot fit a 5-CP elite/special unit
@@ -45,8 +41,6 @@ GEAR_PEACE_SOL = 800.0    # free Solari buffer kept after paid armory swaps outs
 GEAR_KEEP_SOL = 300.0     # free Solari buffer kept after paid armory swaps during PLAN_LEVEL >= 2 campaigns
 FUEL_MIN = 15      # percent of the Late column in Fuel Cell units: the style marks map `dfuel`
 DPICK_T = 60       # s: `dpick` log throttle per faction
-COLS = ('Early', 'Late', 'Siege', 'Hold')
-SETS = ('Field', 'Siege', 'Hold')
 DOCS = Path(__file__).resolve().parents[2] / 'docs' / 'strategy'
 ALIASES = {('Atreides', 'HWS'): 'Heavy Weapon Squad', ('Corrino', 'Swordsman'): 'Conscript Swordman',
            ('Corrino', 'Conscript Swordsman'): 'Conscript Swordman'}
@@ -89,25 +83,54 @@ def _uid_of(names, fac, name):
     return hit.pop()
 
 
+def _table_cells(line, columns, where):
+    """Reject shifted or incomplete rows before assigning a unit to the wrong purpose."""
+    cells = [c.strip() for c in line.strip().removeprefix('|').removesuffix('|').split('|')]
+    if len(cells) != len(columns) + 1 or not all(cells):
+        raise ValueError(f'{where}: expected a unit and {columns}, got {cells}')
+    if cells[0] == 'Unit':
+        # Armory headings may include explanatory notes after the set name.
+        if tuple(c.split()[0] for c in cells[1:]) != columns:
+            raise ValueError(f'{where}: expected columns {columns}, got {cells[1:]}')
+    return cells
+
+
 def parse_doctrine(path=DOCS / 'DOCTRINE.md'):
-    """{faction: [(style, weight, {unit id: [Early, Late, Siege, Hold] percent of the column, rounded})]}."""
+    """{faction: [(style, selection weight, {unit id: normalized percentages in COLS order})]}."""
     names = _unit_names()
     out, fac, style = {}, None, None
-    for line in path.read_text(encoding='utf-8').splitlines():
-        m = re.match(r'## (\w+)\s*$', line)
-        if m:
-            fac, style = m.group(1), None
+    header = False
+    for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+        where = f'{path.name}:{number}'
+        if line.startswith('## '):
+            fac, style = line[3:].strip(), None
             continue
-        m = re.match(r'#### Style (.+?) \((\d+)\)', line)
-        if m and fac:
-            style = (m.group(1), int(m.group(2)), {})
-            out.setdefault(fac, []).append(style)
+        if line.startswith('#### Style'):
+            m = re.fullmatch(r'#### Style (.+?) \((\d+)\)\s*', line)
+            if not fac or not m or not int(m.group(2)):
+                raise ValueError(f'{where}: expected a faction and a style with positive weight')
+            name = m.group(1).strip()
+            styles = out.setdefault(fac, [])
+            if not name or any(st.casefold() == name.casefold() for st, _, _ in styles):
+                raise ValueError(f'{where}: empty or duplicate style {fac} {name!r}')
+            style = (name, int(m.group(2)), {})
+            styles.append(style)
+            header = False
             continue
-        if style and line.startswith('|') and not line.startswith(('| Unit', '|---')):
-            cells = [c.strip() for c in line.strip().strip('|').split('|')]
-            uid = _uid_of(names, fac, cells[0])
-            if uid is not None:
-                style[2][uid] = [int(c) for c in cells[1:5]]
+        if not style or not line.startswith('|') or line.startswith('|---'):
+            continue
+        cells = _table_cells(line, COLS, where)
+        if cells[0] == 'Unit':
+            header = True
+            continue
+        if not header or not all(c.isdecimal() for c in cells[1:]):
+            raise ValueError(f'{where}: expected a column header and nonnegative integer weights')
+        uid = _uid_of(names, fac, cells[0])
+        if uid is None:
+            continue
+        if uid in style[2]:
+            raise ValueError(f'{where}: duplicate {uid} in {fac} {style[0]}')
+        style[2][uid] = list(map(int, cells[1:]))
     vanilla = {}  # faction -> its vanilla unit ids: one missing from a table is weight 0 (Fremen bought Spires at
     for u in game_rows('unit', True):  # 0.2 x vanilla once the table's units met their shares)
         if u.get('faction'):
@@ -115,19 +138,20 @@ def parse_doctrine(path=DOCS / 'DOCTRINE.md'):
     for fac, styles in list(out.items()):
         for style in list(styles):
             st, w, tab = style
-            bad = next((c for c in range(4) if sum(v[c] for v in tab.values()) <= 0), None)
+            totals = [sum(v[c] for v in tab.values()) for c in range(len(COLS))]
+            bad = next((c for c, total in enumerate(totals) if not total), None)
             if bad is not None:
                 if not _modded():
                     raise ValueError(f'doctrine: {fac} {st} column {COLS[bad]} sums to 0')
                 _skip(f'{fac} {st} column {COLS[bad]} sums to 0: style dropped')
                 styles.remove(style)
                 continue
-            for c in range(4):
-                tot = sum(v[c] for v in tab.values())
-                for v in tab.values():
-                    v[c] = round(100 * v[c] / tot)
-            for uid in vanilla.get(fac, ()):
-                tab.setdefault(uid, [0, 0, 0, 0])
+            # Keep fractional shares. Rounding each row independently changes the
+            # raw deficits used for CP waits and can erase small positive weights.
+            for uid, values in tab.items():
+                tab[uid] = [100 * value / total for value, total in zip(values, totals)]
+            for uid in sorted(vanilla.get(fac, ())):
+                tab.setdefault(uid, [0] * len(COLS))
         if not styles:
             del out[fac]
     return out
@@ -147,7 +171,7 @@ def fuel_styles(doctrine):
                 return {r.get('res') for r in c if (r.get('qty') or 0) > 0}
             x = units.get(x.get('inherits'))
         return set()
-    return {(fac, st): sum(cells[1] for uid, cells in tab.items() if 'FuelCell' in upkeep(uid)) >= FUEL_MIN
+    return {(fac, st): sum(cells[COLS.index('Late')] for uid, cells in tab.items() if 'FuelCell' in upkeep(uid)) >= FUEL_MIN
             for fac, styles in doctrine.items() for st, _, tab in styles}
 
 
@@ -178,23 +202,31 @@ def parse_armory(path=DOCS / 'ARMORY-OPS.md'):
     names = _unit_names()
     gear = {g['id']: (g.get('name') or '').lower() for g in game_rows('equipment', False)}
     units = {u['id']: u for u in game_rows('unit', False)}
-    out, fac = {}, None
-    for line in path.read_text(encoding='utf-8').splitlines():
+    out, fac, header = {}, None, False
+    for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
         m = re.match(r'### (\w+)\s*$', line)
         if m:
-            fac = m.group(1)
+            fac, header = m.group(1), False
             continue
         if line.startswith('## '):
             fac = None
-        if not fac or not line.startswith('|') or line.startswith(('| Unit', '|---')):
+        if not fac or not line.startswith('|') or line.startswith('|---'):
             continue
-        cells = [c.strip() for c in line.strip().strip('|').split('|')]
+        where = f'{path.name}:{number}'
+        cells = _table_cells(line, SETS, where)
+        if cells[0] == 'Unit':
+            header = True
+            continue
+        if not header:
+            raise ValueError(f'{where}: missing gear table header for {fac}')
         uid = _uid_of(names, fac, cells[0])
         if uid is None:
             continue
-        opts = {gear.get(r['ref'], ''): r['ref'] for r in units[uid].get('equipment') or []}
+        if uid in out.get(fac, {}):
+            raise ValueError(f'{where}: duplicate gear row for {fac} {uid}')
+        opts = [(gear[r['ref']], r['ref']) for r in units[uid].get('equipment') or [] if gear.get(r['ref'])]
         row, bad = {}, False
-        for s, cell in zip(SETS, cells[1:4]):
+        for s, cell in zip(SETS, cells[1:]):
             ids = []
             # Strip parenthetical notes except `(else)` so `/` alternatives can prefer the fallback branch
             # without splitting on `+` inside prose notes (e.g. `2+ incinerators`, `early: Stealth + Endocrine`).
@@ -203,13 +235,16 @@ def parse_armory(path=DOCS / 'ARMORY-OPS.md'):
                     alts = raw.split('/')
                     raw = next((a for a in alts if re.search(r'\(\s*else\s*\)', a, re.I)), alts[-1])
                 g = re.sub(r'\(.*?\)', '', raw).strip().lower()
-                hit = [v for k, v in opts.items() if k == g] or [v for k, v in opts.items() if g and (g in k or k in g)]
-                if not hit:
+                hit = [v for k, v in opts if k == g] or [v for k, v in opts if g and (g in k or k in g)]
+                if len(hit) != 1:
+                    problem = f'{where}: unknown or ambiguous gear {g!r} for {fac} {cells[0]} {s}'
                     if not _modded():
-                        raise ValueError(f'doctrine: unknown gear {g!r} for {fac} {cells[0]}')
-                    _skip(f'unknown gear {g!r} for {fac} {cells[0]}: unit row dropped')
+                        raise ValueError(problem)
+                    _skip(f'{problem}: unit row dropped')
                     bad = True
                     break
+                if hit[0] in ids:
+                    raise ValueError(f'{where}: duplicate gear {g!r} for {fac} {cells[0]} {s}')
                 ids.append(hit[0])
             if bad:
                 break
@@ -220,87 +255,15 @@ def parse_armory(path=DOCS / 'ARMORY-OPS.md'):
     return out
 
 
-def _om_cast(fb, b, mp, key, dst, miss):
-    v = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(key))
-    fb.op('JNull', reg=v, offset=miss)
-    fb.op('SafeCast', dst=dst, src=v)
-
-
-def _om_age(fb, b, mp, key, t, dst, miss):
-    _om_cast(fb, b, mp, key, dst, miss)
-    fb.op('Sub', dst=dst, a=t, b=dst)
-
-
-def build_dmode(cx, helpers):
-    """aimod_dmode(fac) -> column (see module doc)."""
-    fb = FB(cx, [cx.t('ent.Faction')], cx.t('i32'))
-    b = B(fb)
-    col, cand, cur, ci = (fb.reg(cx.t('i32')) for _ in range(4))
-    fb.op('Mov', dst=col, src=b.const('i32', 1))
-    guard = fb.try_()
-    fb.op('JNull', reg=0, offset='end')
-    t, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
-    fb.op('Mov', dst=cand, src=b.const('i32', 0))
-    _om_cast(fb, b, _global_map(fb, b, cx, 'spost'), 0, ci, 'nsp')
-    fb.op('JEq', a=ci, b=b.const('i32', 1), offset='hold')
-    fb.op('JNotEq', a=ci, b=b.const('i32', RECOVER_POST), offset='nsp')
-    fb.label('hold')
-    fb.op('Mov', dst=cand, src=b.const('i32', 2))
-    fb.label('nsp')
-    _om_age(fb, b, _global_map(fb, b, cx, bks.SIEGE_MARK), 0, t, q, 'nsg')
-    fb.op('JSGt', a=q, b=b.const('f64', SIEGE_T), offset='nsg')
-    fb.op('Mov', dst=cand, src=b.const('i32', 1))
-    fb.label('nsg')
-    dmd, dmdt = _global_map(fb, b, cx, 'dmd'), _global_map(fb, b, cx, 'dmdt')
-    dmc, dmct = _global_map(fb, b, cx, 'dmc'), _global_map(fb, b, cx, 'dmct')
-    _om_cast(fb, b, dmd, 0, cur, 'switch')
-    fb.op('JNotEq', a=cand, b=cur, offset='diff')
-    b.call('haxe.ds.ObjectMap.remove', dmc, fb.dyn(0))
-    fb.op('JAlways', offset='col')
-    fb.label('diff')
-    _om_cast(fb, b, dmc, 0, ci, 'newc')
-    fb.op('JNotEq', a=ci, b=cand, offset='newc')
-    _om_age(fb, b, dmct, 0, t, q, 'newc')
-    fb.op('JSLt', a=q, b=b.const('f64', CAND_T), offset='col')
-    _om_age(fb, b, dmdt, 0, t, q, 'switch')
-    fb.op('JSLt', a=q, b=b.const('f64', SET_HOLD), offset='col')
-    fb.label('switch')
-    fb.op('Mov', dst=cur, src=cand)
-    b.call('haxe.ds.ObjectMap.set', dmd, fb.dyn(0), fb.dyn(cur))
-    b.call('haxe.ds.ObjectMap.set', dmdt, fb.dyn(0), fb.dyn(t))
-    b.call('haxe.ds.ObjectMap.remove', dmc, fb.dyn(0))
-    _log_ev(fb, b, cx, helpers, 'dmode', [('f', fb.get(0, 'kind')), ('m', fb.dyn(cur))])
-    fb.op('JAlways', offset='col')
-    fb.label('newc')
-    b.call('haxe.ds.ObjectMap.set', dmc, fb.dyn(0), fb.dyn(cand))
-    b.call('haxe.ds.ObjectMap.set', dmct, fb.dyn(0), fb.dyn(t))
-    fb.label('col')
-    fb.op('Mov', dst=col, src=b.const('i32', 2))
-    fb.op('JEq', a=cur, b=b.const('i32', 1), offset='end')
-    fb.op('Mov', dst=col, src=b.const('i32', 3))
-    fb.op('JEq', a=cur, b=b.const('i32', 2), offset='end')
-    fb.op('Mov', dst=col, src=b.const('i32', 0))
-    fb.op('JSLt', a=t, b=b.const('f64', EARLY_T), offset='end')
-    fb.op('Mov', dst=col, src=b.const('i32', 1))
-    fb.label('end')
-    fb.end_try(guard)
-    fb.op('Ret', ret=col)
-    return fb.build()
-
-
 def build_mix(cx, doctrine, counters):
-    """(faction, column, air alert) -> target shares for both recruitment and gear.
-
-    Only recruitment rolls a style. Before that, or for an unknown style, leave
-    the armory's vanilla recruitability fallback intact.
-    """
-    fb = FB(cx, [cx.t('ent.Faction'), cx.t('i32'), cx.t('bool')], cx.t('haxe.ds.StringMap'))
+    """Resolve one set of target shares for recruitment and equipment from a selected style."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('i32'), cx.t('bool'), cx.t('i32')], cx.t('haxe.ds.StringMap'))
     b = B(fb)
+    style = 3
     result = fb.reg(cx.t('haxe.ds.StringMap'))
     fb.op('Null', dst=result)
     guard = fb.try_()
-    style = _map_val(fb, b, cx, _global_map(fb, b, cx, 'dsty'), 0, 'done', typ='i32')
+    fb.op('JSLt', a=style, b=b.const('i32', 0), offset='done')
     weights = _new_smap(fb, b, cx)
     for fac, styles in doctrine.items():
         next_fac = _uid('dmf')
@@ -335,10 +298,12 @@ def build_mix(cx, doctrine, counters):
 
 
 def _active_mix(fb, cx, helpers, fac, col):
+    style = fb.reg(cx.t('i32'))
+    fb.op('Call1', dst=style, fun=helpers['dstyle'], arg0=fac)
     air, mix = fb.reg(cx.t('bool')), fb.reg(cx.t('haxe.ds.StringMap'))
     fb.op('Call1', dst=air, fun=helpers['dair'], arg0=fac)
-    fb.op('Call3', dst=mix, fun=helpers['dmix'], arg0=fac, arg1=col, arg2=air)
-    return mix, air
+    fb.op('Call4', dst=mix, fun=helpers['dmix'], arg0=fac, arg1=col, arg2=air, arg3=style)
+    return mix, air, style
 
 
 def _count_kinds(fb, b, cx, fac, tm, cnt, total, al):
@@ -354,6 +319,7 @@ def _count_kinds(fb, b, cx, fac, tm, cnt, total, al):
             arr = b.cast(fb.get(fac, *src), 'hl.types.ArrayObj')
         else:
             mb = b.call('ent.Faction.get_mainBase', fac)
+            fb.op('JNull', reg=mb, offset=u + 'd')
             arr = b.cast(fb.get(mb, 'recruitments', 'array'), 'hl.types.ArrayObj')
         fb.op('JNull', reg=arr, offset=u + 'd')
         i = fb.reg(cx.t('i32'))
@@ -362,6 +328,7 @@ def _count_kinds(fb, b, cx, fac, tm, cnt, total, al):
         fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=u + 'd')
         e = b.call('hl.types.ArrayObj.getDyn', arr, i)
         fb.op('Incr', dst=i)
+        fb.op('JNull', reg=e, offset=u)
         k = fb.reg(cx.t('String'))
         fb.op('Mov', dst=k, src=b.cast(fb.get(e, 'kind'), 'String'))
         fb.op('JNull', reg=k, offset=u)
@@ -385,7 +352,7 @@ def _count_kinds(fb, b, cx, fac, tm, cnt, total, al):
         fb.label(u + 'd')
 
 
-def build_unit_pick(cx, helpers, doctrine, new_ids):
+def build_unit_pick(cx, helpers, doctrine, vmap, new_ids):
     """dpick wrapper on the buyableUnits call in $AIUnits.pickBuyableUnit (see module doc)."""
     bu = cx.fn('logic.ai.$HScoring.buyableUnits')
     pick = cx.fn('logic.ai.$AIUnits.pickBuyableUnit')
@@ -499,54 +466,24 @@ def build_unit_pick(cx, helpers, doctrine, new_ids):
     col = fb.reg(cx.t('i32'))
     fb.op('Call1', dst=col, fun=helpers['dmode'], arg0=1)
     al = _new_smap(fb, b, cx)  # variant kind -> base kind (variants())
-    vmap = variants(doctrine)
-    fuel = fuel_styles(doctrine)
     dfuel = _global_map(fb, b, cx, 'dfuel')
-    sty = fb.reg(cx.t('i32'))
+    tm, air, sty = _active_mix(fb, cx, helpers, 1, col)
+    fb.op('JNull', reg=tm, offset='end')
     sname = fb.reg(cx.t('String'))
     fb.op('Null', dst=sname)
-    dsty = _global_map(fb, b, cx, 'dsty')
-    rnd = cx.fn('$Math.random').findex.value
     for fac, styles in doctrine.items():
         nf = _uid('df')
         is_faction(fb, b, cx, 1, fac, nf)
         for vid, base in vmap.get(fac, {}).items():
             b.call('haxe.ds.StringMap.set', al, fb.string(vid), fb.dyn(fb.string(base)))
-        sv = b.call('haxe.ds.ObjectMap.get', dsty, fb.dyn(1))
-        have = _uid('dsh')
-        fb.op('JNull', reg=sv, offset=have + 'n')
-        fb.op('SafeCast', dst=sty, src=sv)
-        fb.op('JAlways', offset=have)
-        fb.label(have + 'n')
-        rv = fb.reg(cx.t('f64'))
-        fb.op('Call0', dst=rv, fun=rnd)
-        fb.op('Mul', dst=rv, a=rv, b=b.const('f64', sum(w for _, w, _ in styles)))
-        acc = 0
-        for n_, (st, w, _) in enumerate(styles):
-            acc += w
-            fb.op('Mov', dst=sty, src=b.const('i32', n_))
-            fb.op('JSLt', a=rv, b=b.const('f64', acc), offset=have + 'p')
-        fb.label(have + 'p')
-        b.call('haxe.ds.ObjectMap.set', dsty, fb.dyn(1), fb.dyn(sty))
-        _log_ev(fb, b, cx, helpers, 'dstyle', [('f', fb.get(1, 'kind')), ('st', fb.dyn(sty))])
-        fb.label(have)
-        for n_, (st, _, _) in enumerate(styles):
+        for index, (name, _, _) in enumerate(styles):
             ns = _uid('ds')
-            fb.op('JNotEq', a=sty, b=b.const('i32', n_), offset=ns)
-            fb.op('Mov', dst=sname, src=fb.string(st))
-            # Fuel Cells valued in the economy (rules/econ.py RES_GATE) while the style fields fuel units
-            if fuel.get((fac, st)):
-                b.call('haxe.ds.ObjectMap.set', dfuel, fb.dyn(1), fb.dyn(b.const('i32', 1)))
-            else:
-                b.call('haxe.ds.ObjectMap.remove', dfuel, fb.dyn(1))
+            fb.op('JNotEq', a=sty, b=b.const('i32', index), offset=ns)
+            fb.op('Mov', dst=sname, src=fb.string(name))
             fb.op('JAlways', offset='apply')
             fb.label(ns)
-        fb.op('JAlways', offset='apply')
         fb.label(nf)
-    fb.op('JAlways', offset='end')  # a faction without a table (modded): vanilla
     fb.label('apply')
-    tm, air = _active_mix(fb, cx, helpers, 1, col)
-    fb.op('JNull', reg=tm, offset='end')
     cnt = _new_smap(fb, b, cx)
     total = fb.reg(cx.t('f64'))
     _count_kinds(fb, b, cx, 1, tm, cnt, total, al)
@@ -965,10 +902,10 @@ def build_gear_pick(cx, helpers, armory, new_ids, counters):
     for fac, units in armory.items():
         nf = _uid('gf')
         is_faction(fb, b, cx, 1, fac, nf)
-        for s_, sname in enumerate(SETS):
+        for sname, columns in GEAR_COLUMNS.items():
             ns = _uid('gs')
-            for c in ((0, 1) if s_ == 0 else (s_ + 1,)):
-                fb.op('JEq', a=col, b=b.const('i32', c), offset=ns + 'y')
+            for column in columns:
+                fb.op('JEq', a=col, b=b.const('i32', COLS.index(column)), offset=ns + 'y')
             fb.op('JAlways', offset=ns)
             fb.label(ns + 'y')
             for uid, row in units.items():
@@ -982,9 +919,9 @@ def build_gear_pick(cx, helpers, armory, new_ids, counters):
         fb.label(nf)
     fb.op('JAlways', offset='end')
     fb.label('apply')
-    mix, air = _active_mix(fb, cx, helpers, 1, col)
+    mix, air, _ = _active_mix(fb, cx, helpers, 1, col)
     fb.op('JFalse', cond=air, offset='noair')
-    fb.op('JEq', a=col, b=b.const('i32', COLS.index('Siege')), offset='noair')
+    fb.op('JEq', a=col, b=b.const('i32', SIEGE_COL), offset='noair')
     for fac, (uid, gid) in counters.items():
         na_ = _uid('aa')
         is_faction(fb, b, cx, 1, fac, na_)
@@ -1145,7 +1082,7 @@ def build_recruit_prio(cx, helpers, new_ids):
     fb.op('JNull', reg=fac, offset='end')
     col = fb.reg(cx.t('i32'))
     fb.op('Call1', dst=col, fun=helpers['dmode'], arg0=fac)
-    fb.op('JEq', a=col, b=b.const('i32', 2), offset='elev')
+    fb.op('JEq', a=col, b=b.const('i32', SIEGE_COL), offset='elev')
     bks.own_base_siege(fb, b, cx, fac, 'elev')
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)), b=b.const('f64', RECRUIT_SAVE_SOL), offset='elev')
     fb.op('JAlways', offset='end')
@@ -1164,13 +1101,16 @@ def build_recruit_prio(cx, helpers, new_ids):
 
 def build_doctrine(cx, helpers, new_ids):
     doctrine, armory = parse_doctrine(), parse_armory()
-    helpers['dmode'] = build_dmode(cx, helpers)
+    helpers['dmode'] = build_dmode(cx)
+    helpers['dstyle'] = build_style(cx, helpers, doctrine, fuel_styles(doctrine))
+    new_ids.add(helpers['dstyle'])
     helpers['dair'] = build_air_alert(cx, helpers)
     counters = aa_gear(armory)
     helpers['dmix'] = build_mix(cx, doctrine, counters)
-    helpers['_gear_unit_ok'] = build_gear_unit_ok(cx, variants(doctrine))
+    vmap = variants(doctrine)
+    helpers['_gear_unit_ok'] = build_gear_unit_ok(cx, vmap)
     new_ids.update((helpers['dmode'], helpers['dair'], helpers['dmix'], helpers['_gear_unit_ok']))
-    rep = build_unit_pick(cx, helpers, doctrine, new_ids)
+    rep = build_unit_pick(cx, helpers, doctrine, vmap, new_ids)
     rep.update(build_recruit_prio(cx, helpers, new_ids))
     rep.update(build_gear_pick(cx, helpers, armory, new_ids, counters))
     rep.update(build_gear_log(cx, helpers, new_ids))

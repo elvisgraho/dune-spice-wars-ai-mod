@@ -3,14 +3,14 @@
 Extracted from `rules/doctrine.py` so Corrino's `C_Drone` / `C_Special` recruitment floors
 and `C_Drone` `LongCannons` paid-swap bypass live under `rules/factions/corrino/`.
 """
-from rules import bkstate as bks
 from rules.common import B, FB, _global_map
+from rules.doctrine_plan import SIEGE_COL
 from rules.factions.common import is_faction
 
 DRONE_TARGET = 4.0         # target C_Drone (+ C_Drone_Deployed + queued) count when dfuel & fc >= DRONE_FUEL_MIN
 DRONE_FUEL_MIN = 5.0       # free FuelCell required to prioritize C_Drone over generic filler
 DRONE_PRIO_BONUS = 200.0   # score / wait-deficit bonus for C_Drone below DRONE_TARGET when fc >= DRONE_FUEL_MIN
-FLAMER_TARGET = 2.0        # target Corrino C_Special (+ queued) count during Siege or PLAN_LEVEL >= 2 (burn/debuff only)
+FLAMER_TARGET = 2.0        # target Corrino C_Special (+ queued) count during confirmed Siege (burn/debuff only)
 FLAMER_PRIO_BONUS = 150.0  # score / wait-deficit bonus for C_Special below FLAMER_TARGET (below DRONE_PRIO_BONUS)
 GEAR_DRONE_SOL = 400.0     # raw Solari floor for Corrino C_Drone LongCannons paid-swap bypass below the normal buffer
 
@@ -38,9 +38,8 @@ def emit_unit_floor_flags(fb, b, cx, fac, col, cnt, dfuel, fc_free, reserve_fc):
     _under_target(fb, b, cx, cnt, 'C_Drone', DRONE_TARGET, drone_prio, 'dp_')
     fb.op('Bool', dst=flamer_prio, value=False)
     is_faction(fb, b, cx, fac, 'Corrino', 'fp_d')
-    fb.op('JEq', a=col, b=b.const('i32', 2), offset='fp_c')
-    bks.plan_level_below(fb, b, cx, fac, 2, 'fp_d')
-    fb.label('fp_c')
+    # A tentative base plan must not override the current style's recruitment and savings.
+    fb.op('JNotEq', a=col, b=b.const('i32', SIEGE_COL), offset='fp_d')
     _under_target(fb, b, cx, cnt, 'C_Special', FLAMER_TARGET, flamer_prio, 'fp_')
     return drone_prio, flamer_prio
 

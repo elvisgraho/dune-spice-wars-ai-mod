@@ -7,15 +7,26 @@ no curated meta exists, ratios are rare).
 
 ## How it works
 
-- **Modes:** Early (game time < EARLY_T), Late, Siege (one of its Military orders at Regroup or later targets a main base or is a Raze, or the faction is committed to a base kill: plan level 2),
-  Hold (posture defend / recover held for SET_HOLD). One mode per faction, switched at most every SET_HOLD (600) s.
-- **Table cells** are relative weights of the faction's recruitable army count (normalized per column; 0 = never
-  wanted). A unit's pick score = how far its share is below its weight; the two most short units are vanilla's
-  weighted pick; a unit more than OVER (10) points above its weight isn't bought (the cheapest unit would fill every
-  CP gap and pile up). Units the main base can't recruit right now (cost, unlock, slots) are dropped first, so an
-  unaffordable top pick (a Guild-Favor ship) no longer blocks recruiting.
-- **Styles:** each faction plays one style per match, picked at its first recruit (weights in the heading). A
-  style is a full table.
+- **Army purpose.** [The planner](../../tools/rules/doctrine_plan.py) starts in Field. Field uses Early
+  before 1,200 game seconds and Late afterward. Both use the same equipment. Defend or recover
+  requests Hold. A level-2 base campaign, a direct raze or a Military order at Regroup or later
+  against a main base or with Raze requests Siege. Siege takes precedence over Hold.
+- **Switching.** The strategic director samples purpose every 10 game seconds. A new request must
+  persist for 120 seconds and the current purpose must be at least 600 seconds old. Returning to
+  the current purpose cancels the request. A gap over 30 seconds restarts confirmation. Entering
+  Siege requires attack evidence refreshed within 20 seconds. An existing Siege tolerates a
+  120-second break for regrouping. Purchases only read the committed purpose.
+- **Table cells** are relative weights of the faction's recruitable army count. The planner normalizes
+  each column to 100 without rounding individual shares. Zero excludes a kind from ordinary recruitment.
+  An unlocked, affordable flagship has a separate priority rule. A unit's pick score is how far
+  its share is below its weight. Vanilla makes a weighted pick between the two largest deficits.
+  The AI usually skips units more than OVER (10) points above their weight to avoid filling every
+  CP gap with the cheapest unit. The main base checks cost, unlocks and slots before scoring.
+  A short resource wait can reserve room for a stronger recruit.
+- **Styles.** The first recruitment or armory decision picks a style once for the faction using the
+  positive relative weights in the headings. The economy gets the same style's Fuel Cell preference.
+  Switching purpose changes the column within that style. To add a style, give it a unique name
+  and one complete table with nonnegative integer weights. List each unit once, including aliases.
 - Unit names are the in-game names (D `texts.name`); the build fails on an unknown name. A variant kind (an upgrade or
   deployment: Torture probe, deployed Mobile Turret, Aramsham conscripts) counts toward its base's share.
   The game data's `baseUnit` takes precedence over an ID prefix. Dying split units
@@ -36,7 +47,7 @@ no curated meta exists, ratios are rare).
   Drone, Railgun Drone, Spire. Flagships of Fremen / Smugglers / Ecaz (Altar, Wraith, Monument) stay out (other
   recruit rules, unchecked).
 - **Siege = cracking a main base (2026-10-25, user: the AI re-gears and re-recruits for this one task):** the mode
-  starts when the faction commits to a base kill (plan level 2: rules/bkcamp/member.py sets `dsiege`), not at the go, so
+  starts confirmation when the faction commits to a base kill (plan level 2, `rules/bkcamp/member.py` sets `dsiege`), so
   the units are bought and geared before the attack. The columns follow the damage per second against a main
   base's armor 10 (D + C, REVERSING 'Damage per hit': armor is subtracted per hit, minimum 1, and never wears
   down; unit debuffs such as the Grenadier's -2 armor or Stinging Gas hit units only): Fedaykin 5.7, Mobile Turret
@@ -44,7 +55,8 @@ no curated meta exists, ratios are rare).
   +30%), Free Company 4.0 (9 with Dismantling Tools), Scavenger 2.5 (5 with Dismantling Tools), Wrecker 0.5;
   Gunner 3.7 (Heavy Loads +8%), Trooper / Executioner 2.5, Cerberus 1.0; HWS 6.0, Ranger 3.5, Warden 3.0, Trooper
   2.0. A trooper / warrior line (20-30%) stays to hold the defenders and soak the base's guns; flagships tank the
-  missiles. Corrino's Siege weights below include the Incinerator cap used by the AI.
+  missiles. Corrino prioritizes its first two Incinerators only in confirmed Siege. Other modes
+  still recruit Incinerators according to their normal weights.
 - **Hero:** not in the tables: rules/army.py chooses it and rebuilds it whenever its recruit check passes (user: a
   strong unit).
 
