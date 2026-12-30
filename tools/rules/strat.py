@@ -38,6 +38,7 @@ from rules.bkcamp.vstrike import vs_yield
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE, _can_pay
 from rules.pressready import _camp_holds, _press_reach, _launch_ready, _army_ready, emit_strat_emerg_caps  # noqa: F401  raid.py imports some via strat
 from rules.siegeforecast import SIEGE_WINDOW_CAP
+from rules.stratframe import emit_camp_stalled, emit_is_vtarget
 
 POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # index RECOVER_POST = recover
 
@@ -722,13 +723,16 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JEq', a=vo, b=fac, offset='v')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, vo), offset='v')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', v), offset='v')
-    # base-kill plan (level >= 1): real deadline restricts presses to the leader (Liberate-only out of Annex range);
-    # voluntary proactive plans keep other at-war opponents open and allow Pillage fallthrough on the leader
+    # base-kill plan (level >= 1): real deadline presses BOTH V_TGT and V_TGT2 (Liberate-only out of Annex range);
+    # voluntary proactive plans OR stalled primary campaigns (Phase 0/1 stall or at peace with V_TGT) keep other at-war
+    # opponents open so stall-bypass wars receive military followthrough.
     fb.op('Bool', dst=bkp, value=False)
     fb.op('Bool', dst=lib_only, value=False)
+    emit_is_vtarget(fb, b, cx, fac, vo, yes='bkp_hit')
     bkt = _bk_target(fb, b, cx, fac, 'bkp_d')
-    fb.op('JEq', a=vo, b=bkt, offset='bkp_hit')
     fb.op('JTrue', cond=is_vol, offset='bkp_d')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, bkt), offset='bkp_d')
+    emit_camp_stalled(fb, b, cx, fac, bkt, yes='bkp_d')
     fb.op('JAlways', offset='v')
     fb.label('bkp_hit')
     fb.op('Bool', dst=bkp, value=True)

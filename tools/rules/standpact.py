@@ -22,7 +22,6 @@ quote plus that floor. Only the Influence above the floor is spent, so council b
 Not built here: selling the overflow for Solari (no pact partner, no buyer: partners exclude at-war factions; a Solari need
 already takes Influence above the reserve as a give, rules/tradegoods.py `_pick_give`)."""
 from rules.common import *  # noqa: F401,F403
-from rules import bkstate as bks
 from rules.ballotviews import _faction_list
 from rules.councilobj import inf_reserve
 from rules.factions.common import has_councillor
@@ -30,6 +29,7 @@ from rules.govlane import gov_lane
 from rules.infplan import emit_inf_floor
 from rules.pairs import _pair_map, _pact_quote, propose, PK_STAND, SP_FLOOR
 from rules.pactkeep import war_intent
+from rules.stratframe import CONT_STANDPACT, emit_is_contender
 from rules.vgate import vanilla_gate
 
 SP_GOV_GOAL = 450        # Standing target when `gov_lane == 1` (Dune Governorship eligibility requirement)
@@ -93,25 +93,6 @@ def build_stand_pact(cx, helpers, stance):
     fb.op('JNull', reg=tm, offset='end')
     facs, nf = _faction_list(fb, b, st, 'end')
     psh, pbs, pto = (_pair_map(fb, b, cx, n, fac) for n in ('psh', 'pbs', 'pto'))
-    # Enabled victory routes (`ROUTES_RAW`, default 7 when absent) and public contender maps/limits (FoW-safe).
-    rraw, rbit = fb.reg(i32), fb.reg(i32)
-    fb.op('Mov', dst=rraw, src=b.const('i32', 7))
-    rrv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ROUTES_RAW), fb.dyn(st))
-    fb.op('JNull', reg=rrv, offset='sp_rr')
-    fb.op('SafeCast', dst=rraw, src=rrv)
-    fb.label('sp_rr')
-    fb.op('And', dst=rbit, a=rraw, b=b.const('i32', 2))
-    mkt = b.field(st, 'choamMarket')
-    chfinm = _global_map(fb, b, cx, CH_FINISH)
-    etam = _global_map(fb, b, cx, bks.REAL_ETA)
-    c_chsh = _ratio(fb, b, SP_SKIP_CH_SH)
-    my_heg_lim = fb.reg(f64)
-    fb.op('Add', dst=my_heg_lim, a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
-          b=b.const('f64', SP_SKIP_HEG_LEAD))
-    bkl_f = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=bkl_f, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(st)), 'ent.Faction'))
-    bkc_f = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=bkc_f, src=b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkcand'), fb.dyn(st)), 'ent.Faction'))
     bx = fb.reg(cx.t('ent.Faction'))
     x = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=bx)
@@ -146,25 +127,8 @@ def build_stand_pact(cx, helpers, stance):
     fb.op('JSLt', a=q, b=b.const('f64', PD_HOLD), offset='spl')  # our own offer still waits for its answer
     fb.label('spto')
     # Never trade away war capability against a live victory contender just for +4 Landsraad Standing
-    # (mirrors peace.py:258-290 and bkill.py:861-904).
-    fb.op('JEq', a=x, b=bkl_f, offset='spl')
-    fb.op('JEq', a=x, b=bkc_f, offset='spl')
-    fb.op('JEq', a=rbit, b=b.const('i32', 0), offset='sp_ch_ok')
-    _map_val(fb, b, cx, chfinm, x, 'sp_chsh', dst=q)
-    fb.op('JSLte', a=q, b=b.const('f64', SP_SKIP_CH_D), offset='spl')
-    fb.label('sp_chsh')
-    fb.op('JNull', reg=mkt, offset='sp_ch_ok')
-    fb.op('Mov', dst=q, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, x))
-    fb.op('JSGte', a=q, b=c_chsh, offset='spl')
-    fb.label('sp_ch_ok')
-    fb.op('Mov', dst=q, src=b.call('ent.Faction.getResource', x, b.const('i32', 7)))
-    fb.op('JSGte', a=q, b=b.const('f64', bks.LATE_HEG), offset='spl')
-    fb.op('JSLt', a=t, b=b.const('f64', SP_SKIP_HEG_T), offset='sp_heg_ok')
-    fb.op('JSGte', a=q, b=my_heg_lim, offset='spl')
-    fb.label('sp_heg_ok')
-    _map_val(fb, b, cx, etam, x, 'sp_eta_ok', dst=q)
-    fb.op('JSLte', a=q, b=b.const('f64', SP_SKIP_ETA_D), offset='spl')
-    fb.label('sp_eta_ok')
+    # (delegated to canonical `stratframe.hl_is_contender` so thresholds cannot drift).
+    emit_is_contender(fb, b, cx, fac, x, CONT_STANDPACT, yes='spl')
     if 'trust_ok' in helpers:
         stok = fb.reg(cx.t('bool'))
         fb.op('Call3', dst=stok, fun=helpers['trust_ok'], arg0=fac, arg1=x, arg2=b.const('i32', 1))

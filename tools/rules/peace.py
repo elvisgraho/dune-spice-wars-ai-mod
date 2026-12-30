@@ -33,6 +33,7 @@ from rules.dmz import DMZ_OBS_FRESH
 from rules.contender import CONT_CONSOL, CONT_INCOMING, build_contender_veto, emit_crisis_coalition_ok
 from rules.peacepledge import emit_peace_preapproved
 from rules.reputation import build_border_staged, build_real_war_ally
+from rules.stratframe import CF_CHOAM_SH, emit_is_contender
 
 PEACE_CHOAM_MIN = 0.20  # sender CHOAM share ratio (>= 20%) triggering CHOAM-racer peace refusal (Economy enabled)
 PEACE_CHOAM_D = 80.0    # days: sender CHOAM finish ETA <= this triggers CHOAM-racer peace refusal (= ETA_Q / PEEL_ETA)
@@ -290,50 +291,15 @@ def build_peace_gate(cx, helpers, stance, new_ids):
                                           ('why', 'leader'), ('nt', nm)])
     fb.op('JAlways', offset='end')
     fb.label('not_leader')
-    # Enabled victory-route mask (ROUTES_RAW `bkenr`, 0 = Domination-only; absent -> all enabled, 7) for CHOAM (2) & Political (4).
-    rraw, rbit = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=rraw, src=b.const('i32', 7))
-    rrv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ROUTES_RAW), fb.dyn(state))
-    fb.op('JNull', reg=rrv, offset='rc_rraw')
-    fb.op('SafeCast', dst=rraw, src=rrv)
-    fb.label('rc_rraw')
-    rf = fb.reg(cx.t('f64'))
-    # Active target / leader / pending candidate (`V_TGT`, `bkl`, `bkcand`): never auto-confirm as coalition and refuse
-    # truce unless one of our structures is besieged (`pbs`). Prevents locking a 300s PeaceGracePeriod right before
-    # `bkill` crowns a CHOAM/Political/Hegemony candidate (Match #30 g3329: 1.0s before Atreides was crowned).
-    for mname, key_r in ((V_TGT, fac), ('bkl', state), ('bkcand', state)):
-        sk_ = _uid('rck')
-        mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(key_r))
-        fb.op('JNull', reg=mv, offset=sk_)
-        fb.op('JEq', a=b.cast(mv, 'ent.Faction'), b=sender, offset='racer_hit')
-        fb.label(sk_)
-    # Political racer (Political victory enabled: bit 4): sitting Dune Governor or eligible viable Governor contender
-    # with `CN_FINISH <= PEACE_GOV_D` (80d). Bypassed under crisis-coalition (`REAL_ETA[sender] >= REAL_ETA[cur] + 5d`).
-    fb.op('JTrue', cond=cc_ok, offset='rc_chf_d')
-    fb.op('And', dst=rbit, a=rraw, b=b.const('i32', 4))
-    fb.op('JEq', a=rbit, b=b.const('i32', 0), offset='rc_pol_d')
-    rmgr = b.field(state, 'resolutions')
-    fb.op('JNull', reg=rmgr, offset='rc_gfin')
-    gm_p = fb.reg(cx.t('$Game'))
-    fb.op('GetGlobal', dst=gm_p, **{'global': cx.global_of('$Game')})
-    gi_p = b.field(gm_p, 'inst')
-    fb.op('JNull', reg=gi_p, offset='rc_gfin')
-    fb.op('JEq', a=b.call('logic.state.ResolutionManager.getCharterOwner', rmgr,
-                          b.call('Game.getGovernorKind', gi_p)), b=sender, offset='racer_hit')
-    fb.label('rc_gfin')
-    _map_val(fb, b, cx, _global_map(fb, b, cx, CN_FINISH), sender, 'rc_pol_d', dst=rf)
-    fb.op('JSLte', a=rf, b=b.const('f64', PEACE_GOV_D), offset='racer_hit')
-    fb.label('rc_pol_d')
-    # Active CHOAM finisher (Economy victory enabled: bit 2): `CH_FINISH <= PEACE_CHOAM_D` (80d) blocks even ST_PARTNER.
-    fb.op('And', dst=rbit, a=rraw, b=b.const('i32', 2))
-    fb.op('JEq', a=rbit, b=b.const('i32', 0), offset='rc_chf_d')
-    _map_val(fb, b, cx, _global_map(fb, b, cx, CH_FINISH), sender, 'rc_chf_d', dst=rf)
-    fb.op('JSLte', a=rf, b=b.const('f64', PEACE_CHOAM_D), offset='racer_hit')
-    fb.label('rc_chf_d')
-    # Unified contender / recent-target / active-battle veto (`rules/contender.py`, mode=CONT_INCOMING): closes
-    # incoming truce leak on `bkcand`, `REAL_ETA <= 75d`, `heg >= 18k & > my_heg`, late-game Hegemony leader
-    # (`t >= 3000 & top_heg >= my_heg + 1000`), `PREV_TGT`/`bktg`/`V_STALL_SKIP <= 600s`, and active `isFighting`/
-    # occupying friendly armies within 250u of `sender`'s structures (unless `sender` besieges us -> `pbs`).
+    # Active target (`V_TGT`) + unified contender / recent-target / active-battle veto (`contender.py` delegating to
+    # `stratframe.hl_is_contender`, mode=CONT_INCOMING): blocks `bkl`, `bkcand`, Political sitting Governor /
+    # `CN_FINISH <= 80d`, CHOAM `CH_FINISH <= 80d`, `REAL_ETA <= 75d`, `heg >= 18k & > my_heg`, late-game Hegemony
+    # leader, `PREV_TGT`/`bktg`/`V_STALL_SKIP <= 600s`, and active `isFighting`/occupying within 250u (with `cc_ok`
+    # crisis-coalition bypass for route checks; refused unless `sender` besieges us -> `pbs`).
+    vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=vt_v, offset='rc_vtd')
+    fb.op('JEq', a=b.cast(vt_v, 'ent.Faction'), b=sender, offset='racer_hit')
+    fb.label('rc_vtd')
     cveto = fb.reg(cx.t('bool'))
     fb.op('Call3', dst=cveto, fun=build_contender_veto(cx, new_ids=new_ids), arg0=fac, arg1=sender,
           arg2=b.const('i32', CONT_INCOMING))
@@ -362,16 +328,11 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     confirm('coalition')
     fb.label('siege')
     # a racer's truce (state, not the plan's single target): refuses while the sender besieges none of our structures (`pbs`
-    # null) when the sender is a CHOAM holder at >= PEACE_CHOAM_MIN (20%, Economy enabled). Checked after ST_PARTNER so
+    # null) when the sender is a CHOAM holder at >= 20% (`CF_CHOAM_SH`, Economy enabled). Checked after ST_PARTNER so
     # a non-finishing coalition partner holding a standing CHOAM bonus stake can still truce, while ordinary offers
     # from >= 20% CHOAM holders are refused before they lock a 300s PeaceGracePeriod.
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender)), offset='sgp')
-    fb.op('And', dst=rbit, a=rraw, b=b.const('i32', 2))
-    fb.op('JEq', a=rbit, b=b.const('i32', 0), offset='sgp')
-    mkt = b.field(state, 'choamMarket')
-    fb.op('JNull', reg=mkt, offset='sgp')
-    fb.op('Mov', dst=rf, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, sender))
-    fb.op('JSGte', a=rf, b=_ratio(fb, b, PEACE_CHOAM_MIN), offset='racer_ref')
+    emit_is_contender(fb, b, cx, fac, sender, CF_CHOAM_SH, yes='racer_ref')
     fb.op('JAlways', offset='sgp')
     fb.label('racer_hit')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender)), offset='sgp')

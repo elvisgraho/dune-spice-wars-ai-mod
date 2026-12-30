@@ -13,6 +13,9 @@ occupying within `CONT_FIGHT_R` of `peer`'s living structures).
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.councilobj import _pair_map
+from rules.stratframe import (
+    CF_CAND, CONT_CONSOL as SF_CONSOL, CONT_PEACE as SF_PEACE, emit_is_contender,
+)
 
 CONT_TRUCE = 0
 CONT_CONSOL = 1
@@ -98,78 +101,41 @@ def build_contender_veto(cx, new_ids=None):
     zi = b.const('i32', 0)
     zero = b.const('f64', 0)
 
-    # 1. Pending consensus leader candidate (`bkcand[st] == peer`)
-    routes = bks.raw_routes(fb, b, cx, st)
-    fb.op('JEq', a=routes, b=zi, offset='chk_rec')  # the all-on fallback has no real contenders
-    bcv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkcand'), fb.dyn(st))
-    fb.op('JNull', reg=bcv, offset='no_bkc')
-    fb.op('JEq', a=b.as_a(bcv, 'ent.Faction', 'no_bkc'), b=1, offset='veto')
-    fb.label('no_bkc')
+    # 1. Pending consensus leader candidate (`bkl` / `bkcand` via canonical `stratframe`)
+    emit_is_contender(fb, b, cx, 0, 1, CF_CAND, yes='veto')
 
     # Crisis-coalition override (`CONT_TRUCE` & `CONT_INCOMING`): bypass contender vetoes #2-#4 while keeping
-    # `bkcand` (#1), recent-target (#5), and active-battle/occupation (#6).
+    # `bkl`/`bkcand` (#1), recent-target (#5), and active-battle/occupation (#6).
     fb.op('JEq', a=2, b=b.const('i32', CONT_CONSOL), offset='no_cc')
     emit_crisis_coalition_ok(fb, b, cx, 0, 1, 'chk_rec', st=st)
     fb.label('no_cc')
 
-    # 2. Credible win contender (`REAL_ETA[peer] <= 75d`) + `CONT_CONSOL` `bkrv` rule
-    xd = fb.reg(f64)
-    fb.op('Mov', dst=xd, src=b.const('f64', bks.ETA_MAX))
-    xdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(1))
-    fb.op('JNull', reg=xdv, offset='no_eta')
-    fb.op('SafeCast', dst=xd, src=xdv)
-    fb.op('JSLte', a=xd, b=b.const('f64', CONT_ETA_D), offset='veto')
-    fb.label('no_eta')
-    fb.op('JNotEq', a=2, b=b.const('i32', CONT_CONSOL), offset='no_rv')
+    # 2-4. Canonical contender check (`stratframe.hl_is_contender`: REAL_ETA <= 75d, Hegemony 18k/20k/late-leader,
+    # CHOAM CH_FINISH <= 80d / >= 20% in CONSOL, Political sitting Governor / CN_FINISH <= 80d) + `CONT_CONSOL` `bkrv` rule.
+    sf_mode = fb.reg(i32)
+    fb.op('Mov', dst=sf_mode, src=b.const('i32', SF_PEACE))
+    fb.op('JNotEq', a=2, b=b.const('i32', CONT_CONSOL), offset='sf_call')
+    fb.op('Mov', dst=sf_mode, src=b.const('i32', SF_CONSOL))
+    fb.label('sf_call')
+    emit_is_contender(fb, b, cx, 0, 1, sf_mode, yes='veto')
+    fb.op('JNotEq', a=2, b=b.const('i32', CONT_CONSOL), offset='chk_rec')
+    routes = bks.raw_routes(fb, b, cx, st)
+    fb.op('JEq', a=routes, b=zi, offset='chk_rec')
     rvv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.RIVAL), fb.dyn(st))
-    fb.op('JNull', reg=rvv, offset='no_rv')
-    fb.op('JNotEq', a=b.as_a(rvv, 'ent.Faction', 'no_rv'), b=1, offset='no_rv')
+    fb.op('JNull', reg=rvv, offset='chk_rec')
+    fb.op('JNotEq', a=b.as_a(rvv, 'ent.Faction', 'chk_rec'), b=1, offset='chk_rec')
     # During active leader campaign (`PLAN_LEVEL >= 1`), allow trucing a distant `bkrv` (`REAL_ETA > 40d`)
     plv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(0))
     fb.op('JNull', reg=plv, offset='veto')
     pli = fb.reg(i32)
     fb.op('SafeCast', dst=pli, src=plv)
     fb.op('JSLt', a=pli, b=b.const('i32', 1), offset='veto')
+    xd = fb.reg(f64)
+    fb.op('Mov', dst=xd, src=b.const('f64', bks.ETA_MAX))
+    xdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(1))
+    fb.op('JNull', reg=xdv, offset='chk_rec')
+    fb.op('SafeCast', dst=xd, src=xdv)
     fb.op('JSLte', a=xd, b=b.const('f64', CONT_RIV_ETA_D), offset='veto')
-    fb.label('no_rv')
-
-    # 3. Late Hegemony contender (`>= 18k & > my_heg`; `CONT_CONSOL` also vetoes any `>= 20k`)
-    heg = fb.reg(i32)
-    fb.op('And', dst=heg, a=routes, b=b.const('i32', 1))
-    fb.op('JEq', a=heg, b=zi, offset='chk_rec')
-    xh, my_heg = fb.reg(f64), fb.reg(f64)
-    fb.op('Mov', dst=xh, src=b.call('ent.Faction.getResource', 1, b.const('i32', 7)))
-    fb.op('Mov', dst=my_heg, src=b.call('ent.Faction.getResource', 0, b.const('i32', 7)))
-    fb.op('JNotEq', a=2, b=b.const('i32', CONT_CONSOL), offset='chk_h18')
-    fb.op('JSGte', a=xh, b=b.const('f64', bks.LATE_HEG), offset='veto')
-    fb.label('chk_h18')
-    fb.op('JSLt', a=xh, b=b.const('f64', bks.LATE_HEG * bks.LATE_KEEP), offset='chk_hl')
-    fb.op('JSGt', a=xh, b=my_heg, offset='veto')
-
-    # 4. Late-game Hegemony leader (`t >= 3000 & peer_heg >= my_heg + 1000 & peer_heg >= top_heg`)
-    fb.label('chk_hl')
-    fb.op('JSLt', a=t, b=b.const('f64', CONT_HEG_T), offset='chk_rec')
-    lim, top_h, yh = fb.reg(f64), fb.reg(f64), fb.reg(f64)
-    fb.op('Add', dst=lim, a=my_heg, b=b.const('f64', CONT_HEG_LEAD))
-    fb.op('JSLt', a=xh, b=lim, offset='chk_rec')
-    facs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=facs, offset='chk_rec')
-    fb.op('Mov', dst=top_h, src=b.const('f64', -1))
-    hi = fb.reg(i32)
-    fb.op('Mov', dst=hi, src=zi)
-    b.loop_head('hl_lp')
-    fb.op('JSGte', a=hi, b=b.field(facs, 'length'), offset='hl_dn')
-    hy = b.as_a(b.call('hl.types.ArrayObj.getDyn', facs, hi), 'ent.Faction', 'hl_nx')
-    fb.op('JEq', a=hy, b=0, offset='hl_nx')
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', hy), offset='hl_nx')
-    fb.op('Mov', dst=yh, src=b.call('ent.Faction.getResource', hy, b.const('i32', 7)))
-    fb.op('JSLte', a=yh, b=top_h, offset='hl_nx')
-    fb.op('Mov', dst=top_h, src=yh)
-    fb.label('hl_nx')
-    fb.op('Incr', dst=hi)
-    fb.op('JAlways', offset='hl_lp')
-    fb.label('hl_dn')
-    fb.op('JSGte', a=xh, b=top_h, offset='veto')
 
     # 5. Recent target cooldown (`PREV_TGT`, `bktg`, `V_STALL_SKIP <= 600s`)
     fb.label('chk_rec')

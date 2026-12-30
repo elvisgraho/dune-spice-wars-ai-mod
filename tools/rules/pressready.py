@@ -5,6 +5,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _claimed
 from rules import bkstate as bks
 from rules.bkcamp.shared import _arrive_gate
+from rules.stratframe import emit_is_vtarget
 from rules.vheg import vic_emerg_tier
 from rules.warready import emit_war_released
 
@@ -86,9 +87,11 @@ def _press_reach(fb, b, cx, fac, ve, prr, fc=False):
     (killplan 20261218-071904: Yanit, 447 from Arrakeen, the leader's last +800, stood 500-800 from every member's army, RAID_R 400)."""
     u = _uid('prr')
     fb.op('Mov', dst=prr, src=b.const('f64', PRESS_R))
-    bkt = _bk_target(fb, b, cx, fac, u + 'nb')
-    if not fc:
-        fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=bkt, offset=u + 'nb')
+    if fc:
+        bkt = _bk_target(fb, b, cx, fac, u + 'nb')
+    else:
+        emit_is_vtarget(fb, b, cx, fac, b.call('ent.Entity.get_owner', ve), no=u + 'nb')
+        bkt = _bk_target(fb, b, cx, fac, u + 'att')
     fb.op('Mov', dst=prr, src=b.const('f64', BK_PRESS_R))
     cb = bks.camp_base(fb, b, cx, fac, bkt, u + 'nb')
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))

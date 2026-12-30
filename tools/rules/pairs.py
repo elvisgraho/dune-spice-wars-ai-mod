@@ -16,15 +16,13 @@ producer action rows plus `pdec` (act executed / blocked / wait, why, stance, li
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target, _bk_target2
 from rules import bkstate as bks
-from rules.budget import (
-    AUTH_NON_DENIAL_ANNEX, AUTH_NON_DENIAL_LIB, INF_WAR, emit_auth_avail, emit_inf_reserve,
-)
-from rules.bkstate import T_BUSY, heg_contender, plan_did
+from rules.bkstate import heg_contender, plan_did
 from rules.councilobj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
-from rules.commands import HOSTILE_ACTIONS, _move_to, _treason_target, _treason_log
+from rules.commands import HOSTILE_ACTIONS, _treason_target, _treason_log
 from rules.paircost import (  # noqa: F401  re-exported to bkill / peace / standpact / trade / warready
     PD_WAR_RETRY, _add_qty, _pact_quote, _skip_trade_draft, _war_cost, _war_funds_payable, _war_quote, _war_wake_ok,
 )
+from rules.stratframe import emit_camp_stalled
 
 PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND, PK_PLEDGE, PK_CONSOL = 1, 2, 3, 4, 5, 6, 7, 8, 9
 SITE_KINDS = (PK_DMZ, PK_GUARD, PK_FORCE)
@@ -124,15 +122,17 @@ def _armies_hold(fb, b, cx, kept, fac, e, hold):
 
 
 def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow, helpers=None, st=None):
-    """Jump to `allow` when primary campaign on `ld` is stalled in Phase 0 or Phase 1 muster (without an imminent
-    kit-only wait) for >= PW_STALL_S, `mp >= ep * PW_OVERMATCH`, and `e` leads `fac` in Hegemony — never bypassing
-    when `active_wars >= 2` or `e` is fighting `ld` / a `coop_ally`."""
-    no, pt_fb, p1_chk = _uid('psn'), _uid('psf'), _uid('psp1')
+    """Jump to `allow` when primary campaign on `ld` is stalled in Phase 0 or Phase 1 muster (shared
+    `stratframe.hl_camp_stalled`, >= CAMP_STALL_S), `mp >= ep * PW_OVERMATCH`, and `e` leads `fac` in Hegemony —
+    never bypassing when `active_wars >= 2` or `e` is fighting `ld` / a `coop_ally`."""
+    del t  # hl_camp_stalled reads live State.time inside its own trap
+    no = _uid('psn')
     fb.op('JSLte', a=mp, b=b.const('f64', 0), offset=no)
     pw = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=pw, a=ep, b=b.const('f64', PW_OVERMATCH))
     fb.op('JSLt', a=mp, b=pw, offset=no)
-    fb.op('JSLte', a=b.call('ent.Faction.getResource', e, b.const('i32', 7)), b=b.call('ent.Faction.getResource', fac, b.const('i32', 7)), offset=no)
+    fb.op('JSLte', a=b.call('ent.Faction.getResource', e, b.const('i32', 7)),
+          b=b.call('ent.Faction.getResource', fac, b.const('i32', 7)), offset=no)
     st_r = st if st is not None else _state(fb, b, cx)
     fb.op('JNull', reg=st_r, offset=no)
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st_r, e, ld), offset=no)
@@ -163,33 +163,7 @@ def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow, helpers=None, 
     fb.op('Incr', dst=wi)
     fb.op('JAlways', offset=wlp)
     fb.label(wdn)
-    be = bks.camp_base(fb, b, cx, fac, ld, pt_fb)
-    pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(be))
-    fb.op('JNull', reg=pv, offset=pt_fb)
-    pi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=pi, src=pv)
-    pt = fb.reg(cx.t('f64'))
-    fb.op('JNotEq', a=pi, b=b.const('i32', 0), offset=p1_chk)
-    _age(fb, b, cx, _global_map(fb, b, cx, bks.PHASE_T), be, t, pt_fb, dst=pt)
-    fb.op('JSGte', a=pt, b=b.const('f64', PW_STALL_S), offset=allow)
-    fb.op('JAlways', offset=no)
-    fb.label(p1_chk)
-    # Phase-1 muster stall: stuck in muster >= PW_STALL_S without meeting go bar (PRESS_CUT or KIT_WANT absent/stale)
-    fb.op('JNotEq', a=pi, b=b.const('i32', 1), offset=no)
-    _age(fb, b, cx, _global_map(fb, b, cx, bks.PHASE_T), be, t, pt_fb, dst=pt)
-    fb.op('JSLt', a=pt, b=b.const('f64', PW_STALL_S), offset=no)
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(fac)), offset=allow)
-    ka = fb.reg(cx.t('f64'))
-    _age(fb, b, cx, _global_map(fb, b, cx, bks.KIT_WANT), be, t, allow, dst=ka)
-    fb.op('JSGt', a=ka, b=b.const('f64', bks.PREP_FRESH), offset=allow)
-    fb.op('JAlways', offset=no)
-    fb.label(pt_fb)
-    vd_ = plan_did(fb, b, cx, fac)
-    fb.op('JSLte', a=vd_, b=b.const('i32', 0), offset=no)
-    vdf = fb.reg(cx.t('f64'))
-    fb.op('ToSFloat', dst=vdf, src=vd_)
-    fb.op('Sub', dst=vdf, a=t, b=vdf)
-    fb.op('JSGte', a=vdf, b=b.const('f64', PW_STALL_S), offset=allow)
+    emit_camp_stalled(fb, b, cx, fac, ld, yes=allow)
     fb.label(no)
 
 
@@ -439,12 +413,24 @@ def build_pair_wake(cx):
 
 
 def build_pair_decide(cx, helpers, fpow, stance, wake):
-    """aimod_pdec(mil, dt) (see the module doc)."""
+    """aimod_pdec(mil, dt): two-pass global-priority pair diplomacy scheduler (Arch Step 4).
+    - Pass 1: Scan all living non-self peers, consume live proposals (`pp1..pp9` + waiting `PK_PLEDGE`), compute
+      stance/DMZ/power/siege snapshots, and collect active peers into `peers`.
+    - Pass 2: Dispatch proposals globally across ALL collected peers in strict priority order:
+        PK_PLEDGE > PK_BKWAR(V_TGT) > PK_BREAK > PK_FORCE > PK_BKWAR(V_TGT2) >
+        PK_TRUCE > PK_CONSOL > PK_GUARD > PK_DMZ > PK_STAND
+      re-reading live `Influence` and `areAtWar` at dispatch time so lower-priority actions on earlier faction
+      indices can never starve `PK_BKWAR` or capital-saving `PK_BREAK`/`PK_FORCE`.
+    - Pass 3: Emit throttled `pdec` `wait`/`none` for any active peer where no proposal ran or logged."""
+    from rules.pairsched import build_pair_exec_pact, build_pair_exec_war
+    from rules.peacepledge import emit_peace_find_waiting
     names = _reasons(cx)
     succ = names.index('Success')
     sendt = cx.fn('logic.TradeManager.sendTrade')
     style_t = cx.code.types[sendt.type.value].definition.args[2].value
     snames = [c_.name.resolve(cx.code) for c_ in cx.code.types[style_t].definition.constructs]
+    exec_war = build_pair_exec_war(cx, helpers, wake, succ)
+    exec_pact = build_pair_exec_pact(cx, helpers, wake, succ, style_t, snames)
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
@@ -460,70 +446,56 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     fb.op('JNull', reg=facs, offset='end')
     dm = b.field(st, 'diplomacy')
     fb.op('JNull', reg=dm, offset='end')
-    tm = b.field(fac, 'tradeManager')  # null: no offer can be made, wars can
-    inf = fb.reg(cx.t('f64'))
     mp = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=mp, fun=fpow, arg0=fac, arg1=fac)
-    rsv = inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64')))  # the council reserve (0: none), read once per pass
-    break_peer = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, BREAK_TARGET), fb.dyn(fac))
+    rsv = inf_reserve(fb, b, cx, fac, fb.reg(cx.t('f64')))  # council reserve (0: none), read once per pass
+    vd = plan_did(fb, b, cx, fac)
+    prim_f = b.var_null('ent.Faction')
+    p1_r = _bk_target(fb, b, cx, fac, 'no_p1')
+    fb.op('Mov', dst=prim_f, src=p1_r)
+    fb.label('no_p1')
     kinds = (PK_DMZ, PK_GUARD, PK_BKWAR, PK_TRUCE, PK_FORCE, PK_BREAK, PK_STAND, PK_CONSOL)
     pp = {k: _pair_map(fb, b, cx, f'pp{k}', fac) for k in kinds}
-    pwk = {c: _pair_map(fb, b, cx, f'pw{c}', fac) for c in (WAR, TRUCE, FORCE)}
-    pfn = {c: _pair_map(fb, b, cx, f'pf{c}', fac) for c in (WAR, TRUCE, FORCE)}
-    pa0 = _pair_map(fb, b, cx, 'pa0', fac)  # the war wait on our armies in the victim's land (_armies_hold)
-    sites = {k: _pair_map(fb, b, cx, f'pps{k}', fac) for k in SITE_KINDS}
-    pto, psh, lgm, pbk = (_pair_map(fb, b, cx, n, fac) for n in ('pto', 'psh', 'pdl', 'pbk'))
-    dmn, dmc, dmo = (_pair_map(fb, b, cx, n, fac) for n in ('dmzn', 'dmzc', 'dmzo'))
-    rpl = {k: _pair_map(fb, b, cx, f'rpl{k}', fac) for k in (PK_DMZ, PK_GUARD, PK_BKWAR)}  # the `rpblk` throttle per pair and src
-    ban = fb.reg(cx.t('bool'))
-    vd = plan_did(fb, b, cx, fac)  # the standing victory decision (`vdec` did): the plan these pair decisions serve
-    fpb = _global_map(fb, b, cx, 'fpeace')  # the force-peace budget: Influence, one send per FP_RETRY s per faction
-    normal, force = fb.reg(style_t), fb.reg(style_t)
-    fb.op('MakeEnum', dst=normal, construct=snames.index('Normal'), args=[])
-    fb.op('MakeEnum', dst=force, construct=snames.index('ForcePeace'), args=[])
+    pw0 = _pair_map(fb, b, cx, f'pw{WAR}', fac)
+    pf0 = _pair_map(fb, b, cx, f'pf{WAR}', fac)
+    pa0 = _pair_map(fb, b, cx, 'pa0', fac)
+    pto, psh, lgm, pbk = (_pair_map(fb, b, cx, nm, fac) for nm in ('pto', 'psh', 'pdl', 'pbk'))
+    dmn, dmc, dmo = (_pair_map(fb, b, cx, nm, fac) for nm in ('dmzn', 'dmzc', 'dmzo'))
+    peers = _new_array(fb, b, cx)
+
+    # ---- Pass 1: Collect active peer snapshots across all living non-self factions
     x = fb.reg(cx.t('ent.Faction'))
-    xo = fb.reg(cx.t('ent.Object'))
-    i, live, lost, stc, ri, tri, n, cap, acted, zero = (fb.reg(cx.t('i32')) for _ in range(10))
+    i, live, stc, n, cap, is_p, zero = (fb.reg(cx.t('i32')) for _ in range(7))
     q, oa, ep = (fb.reg(cx.t('f64')) for _ in range(3))
-    from rules.peacepledge import emit_peace_find_waiting, emit_peace_mark_offered
-    has = {k: fb.reg(cx.t('bool')) for k in (*kinds, PK_PLEDGE)}
     pcmd_c = fb.reg(cx.t('dyn'))
-    aw, offer, rowed = (fb.reg(cx.t('bool')) for _ in range(3))
+    aw, offer = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Mov', dst=zero, src=b.const('i32', 0))
-    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    fb.op('Mov', dst=i, src=zero)
     b.loop_head('pf')
-    fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset='end')
+    fb.op('JSGte', a=i, b=b.field(facs, 'length'), offset='pass2')
     fb.op('Mov', dst=x, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, i), 'ent.Faction'))
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=x, offset='pf')
     fb.op('JEq', a=x, b=fac, offset='pf')
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='pf')  # eliminated
-    # the live proposals (a proposal is consumed whatever happens; its producer writes it again while it holds)
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', x), offset='pf')
     fb.op('Mov', dst=live, src=zero)
     for k in kinds:
         miss = _uid('pk')
-        fb.op('Bool', dst=has[k], value=False)
         _age(fb, b, cx, pp[k], x, t, miss, dst=q)
         fb.op('JSGt', a=q, b=b.const('f64', PD_TTL), offset=miss)
-        fb.op('Bool', dst=has[k], value=True)
         fb.op('Add', dst=live, a=live, b=b.const('i32', 1 << (k - 1)))
         fb.label(miss)
         b.call('haxe.ds.ObjectMap.remove', pp[k], fb.dyn(x))
-    fb.op('Bool', dst=has[PK_PLEDGE], value=False)
     fb.op('Null', dst=pcmd_c)
     no_pcmd = _uid('npc')
     emit_peace_find_waiting(fb, b, cx, fac, x, t, pcmd_c, no_pcmd)
-    fb.op('Bool', dst=has[PK_PLEDGE], value=True)
     fb.op('Add', dst=live, a=live, b=b.const('i32', 1 << (PK_PLEDGE - 1)))
     fb.label(no_pcmd)
     fb.op('JEq', a=live, b=zero, offset='pf')
-    # A previous pair in this pass may already have spent Influence.
-    fb.op('Mov', dst=inf, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
-    # the pair assessment: engine facts, our evidence (provenance: the dmz observation, its age), our stance
     fb.op('Mov', dst=aw, src=b.call('logic.state.State.areAtWar', st, fac, x))
     skip_b = _uid('nbk')
     fb.op('JFalse', cond=aw, offset=skip_b)  # war ended bought peace and pending WAR wake holds
-    for wm_ in (pbk, pwk[WAR], pfn[WAR], pa0):
+    for wm_ in (pbk, pw0, pf0, pa0):
         b.call('haxe.ds.ObjectMap.remove', wm_, fb.dyn(x))
     fb.label(skip_b)
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)
@@ -533,8 +505,8 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     fb.op('JSGt', a=q, b=b.const('f64', PD_HOLD), offset=nof)
     fb.op('Bool', dst=offer, value=True)
     fb.label(nof)
-    fb.op('Int', dst=n, ptr=cx.code.add_i32(-1).value)
-    fb.op('Int', dst=cap, ptr=cx.code.add_i32(-1).value)
+    fb.op('Mov', dst=n, src=b.const('i32', -1))
+    fb.op('Mov', dst=cap, src=b.const('i32', -1))
     fb.op('Mov', dst=oa, src=b.const('f64', -1))
     for m, dst, tp in ((dmn, n, 'i32'), (dmc, cap, 'i32')):
         no = _uid('ob')
@@ -544,465 +516,98 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
     _age(fb, b, cx, dmo, x, t, no, dst=oa)
     fb.label(no)
     fb.op('Call2', dst=ep, fun=fpow, arg0=x, arg1=fac)
-    sv = fb.reg(cx.t('ent.Structure'))
-    fb.op('Null', dst=sv)
     hv = b.cast(b.call('haxe.ds.ObjectMap.get', psh, fb.dyn(x)), 'ent.Structure')
-    fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
-    fb.op('Bool', dst=rowed, value=False)
-
-    def row(act, why, k=None):
-        """One `pdec` row; lost = the live proposals but the executed one (all of them for a wait)."""
-        fb.op('Bool', dst=rowed, value=True)
-        fb.op('Mov', dst=lost, src=live)
-        if k is not None:
-            fb.op('Sub', dst=lost, a=live, b=b.const('i32', 1 << (k - 1)))
-        _log_ev(fb, b, cx, helpers, 'pdec', [('f', fb.get(fac, 'kind')), ('to', fb.get(x, 'kind')), ('act', act),
-                                             ('why', why), ('r', ri), ('st', stc), ('live', live), ('lost', lost),
-                                             ('n', n), ('cap', cap), ('oa', oa), ('s', sv), ('hold', hv),
-                                             ('M', mp), ('E', ep), ('inf', inf), ('res', rsv), ('vd', vd)])
-
-    def action_row(k):
-        """The action attempt in the producer's original format. ri is the engine result, dstat the actual change."""
-        f_, to_ = fb.get(fac, 'kind'), fb.get(x, 'kind')
-        if k == PK_DMZ:
-            _log_ev(fb, b, cx, helpers, 'dmz', [('f', f_), ('act', 'war'), ('vs', to_), ('n', n), ('cap', cap), ('r', ri),
-                                                ('M', mp), ('E', ep)])
-        elif k == PK_GUARD:
-            _log_ev(fb, b, cx, helpers, 'pguard', [('f', f_), ('act', 'war'), ('vs', to_), ('s', sv), ('r', ri),
-                                                   ('M', mp), ('E', ep)])
-        elif k == PK_BKWAR:
-            _log_ev(fb, b, cx, helpers, 'bkill', [('f', f_), ('act', 'war'), ('tgt', to_), ('r', fb.dyn(ri))])
-        elif k == PK_TRUCE:
-            _log_ev(fb, b, cx, helpers, 'bkill', [('f', f_), ('act', 'truce'), ('to', to_), ('r', fb.dyn(ri))])
-        elif k in (PK_BREAK, PK_STAND, PK_PLEDGE, PK_CONSOL):
-            pass  # the `pdec` row (act truce, why break / stand / pledge / consol) is the record
-        else:
-            _log_ev(fb, b, cx, helpers, 'fpeace', [('f', f_), ('to', to_), ('s', sv), ('r', ri)])
-
-    def wake_ok(cls, skip):
-        """Fall through when the pair's wake record of class cls says the action may be tried again."""
-        if cls == WAR:
-            _war_wake_ok(fb, b, cx, fac, x, t, inf, pwk[WAR], pfn[WAR], skip, q=q)
-            return
-        a, c_ = _uid('wa'), _uid('wf')
-        _map_val(fb, b, cx, pwk[cls], x, a, dst=q)
-        fb.op('JSLt', a=t, b=q, offset=skip)
-        fb.label(a)
-        _map_val(fb, b, cx, pfn[cls], x, c_, dst=q)
-        fb.op('JSLt', a=inf, b=q, offset=skip)
-        fb.label(c_)
-
-    def wake_set(cls):
-        v = fb.reg(cx.t('void'))
-        fb.op('Call4', dst=v, fun=wake, arg0=fac, arg1=x, arg2=b.const('i32', cls), arg3=ri)
-
-    def wake_clear(cls):
-        b.call('haxe.ds.ObjectMap.remove', pwk[cls], fb.dyn(x))
-        b.call('haxe.ds.ObjectMap.remove', pfn[cls], fb.dyn(x))
-        if cls == WAR:
-            b.call('haxe.ds.ObjectMap.remove', pa0, fb.dyn(x))
-
-    def armies_wait(nxt):
-        """The last refusal was UnitsInEnemyTerritory and an army of ours still stands in a zone `x` owns: the war waits
-        (`pdec` act wait why `armies`, throttled PD_LOG s per pair) and asks the engine again only when no army does.
-        Defense-in-depth eviction: walk any living non-militia non-harvester army of ours still in `x`'s territory back
-        toward our main base (throttled `PD_EVICT_T` s per army) so a stranded stack cannot deadlock declareWar."""
-        free, go, ev_done, ev_l = _uid('awf'), _uid('awg'), _uid('awe'), _uid('awl')
-        _armies_hold(fb, b, cx, pa0, fac, x, go)
-        fb.op('JAlways', offset=free)
-        fb.label(go)
-        b.call('haxe.ds.ObjectMap.set', pwk[WAR], fb.dyn(x), fb.dyn(t))
-        b.call('haxe.ds.ObjectMap.set', pa0, fb.dyn(x), fb.dyn(t))
-        mb = b.call('ent.Faction.get_mainBase', fac)
-        fb.op('JNull', reg=mb, offset=ev_done)
-        mbz = b.call('ent.Entity.get_zone', mb)
-        fb.op('JNull', reg=mbz, offset=ev_done)
-        fb.op('JEq', a=b.field(mbz, 'owner'), b=x, offset=ev_done)
-        arr, alen = _my_armies(fb, b, fac, ev_done)
-        ek = fb.reg(cx.t('i32'))
-        ea = _army_loop(fb, b, arr, alen, ek, ev_l, ev_done)
-        fb.op('JNotNull', reg=b.field(ea, 'harvestComponent'), offset=ev_l)
-        ez = b.call('ent.Entity.get_zone', ea)
-        fb.op('JNull', reg=ez, offset=ev_l)
-        fb.op('JNotEq', a=b.field(ez, 'owner'), b=x, offset=ev_l)
-        _throttle(fb, b, cx, 'pwev', ea, PD_EVICT_T, ev_l)
-        _move_to(fb, b, cx, ea, b.field(mb, 'posx'), b.field(mb, 'posy'), fac)
-        fb.op('JAlways', offset=ev_l)
-        fb.label(ev_done)
-        _age(fb, b, cx, lgm, x, t, go + 'l', dst=q)
-        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
-        fb.label(go + 'l')
-        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
-        row('wait', 'armies')
-        fb.op('JAlways', offset=nxt)
-        fb.label(free)
-
-    def reserve_wait(nxt):
-        """The council reserve (rules/council.py `inf_reserve`, read once per pass) is Influence a war must not spend
-        (docs/AI-POLICY.md council): below reserve + the engine's quote for this war the war waits. The wake condition is the owner's live
-        reserve, re-read every pass (a stale record would outlive the reserve): no engine call, one `pdec` act wait why
-        `reserve` per PD_LOG s and pair. Not for the base-kill war: that war is the objective itself."""
-        ok, wait_r, go = _uid('wrk'), _uid('wrw'), _uid('wrg')
-        fb.op('JSLte', a=rsv, b=b.const('f64', 0), offset=ok)
-        _war_funds_payable(fb, b, cx, fac, x, inf, unpayable=wait_r, invalid=wait_r, rsv=rsv)
-        fb.op('JAlways', offset=ok)
-        fb.label(wait_r)
-        _age(fb, b, cx, lgm, x, t, go, dst=q)
-        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
-        fb.label(go)
-        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
-        row('wait', 'reserve')
-        fb.op('JAlways', offset=nxt)
-        fb.label(ok)
-
-    def plan_wait(nxt):
-        """Hold wars on non-target factions while our victory response targets a leader (`pdec` act wait why `plan`)."""
-        free, go = _uid('pwf'), _uid('pwg')
-        _plan_hold(fb, b, cx, fac, x, go, t=t, mp=mp, ep=ep, helpers=helpers, st=st)
-        fb.op('JAlways', offset=free)
-        fb.label(go)
-        _age(fb, b, cx, lgm, x, t, go + 'l', dst=q)
-        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
-        fb.label(go + 'l')
-        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
-        row('wait', 'plan')
-        fb.op('JAlways', offset=nxt)
-        fb.label(free)
-
-    def bought_wait(nxt):
-        """A peace we bought (ForcePeace over a structure we gave up) keeps its purpose while that structure is ours:
-        the war waits, `pdec` act wait why `bought` (throttled PD_LOG s per pair). The base-kill war on the leader does
-        not come here."""
-        free, go = _uid('bwf'), _uid('bwg')
-        _bought_hold(fb, b, cx, pbk, fac, x, go)
-        fb.op('JAlways', offset=free)
-        fb.label(go)
-        _age(fb, b, cx, lgm, x, t, go + 'l', dst=q)
-        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
-        fb.label(go + 'l')
-        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
-        row('wait', 'bought')
-        fb.op('JAlways', offset=nxt)
-        fb.label(free)
-
-    def afford_wait(nxt):
-        """A guard / DMZ war is funded only for the action it serves, one we can start now (`sv`, the village the proposal is about:
-        the Annex of a neutral one, the Liberate of E's): below its cost in Authority the war waits, `pdec` act wait why `afford`
-        (throttled PD_LOG s per pair; the proposal is written again while its producer holds). Atreides' g3405 pguard on Lardah
-        broke a pact with 20-36 Authority, bought nothing in 600 s and Harkonnen took the village. No village: no gate."""
-        ok, go = _uid('afk'), _uid('afg')
-        fb.op('JNull', reg=sv, offset=ok)
-        neutral, wait = _uid('afn'), _uid('afw')
-        ctrl = b.field(0, 'controller')
-        owner = b.call('ent.Entity.get_owner', sv)
-        fb.op('JNull', reg=owner, offset=neutral)
-        fb.op('JNotEq', a=owner, b=x, offset=nxt)  # ownership changed since the proposal
-        need = _annex_cost(fb, b, cx, sv, fac, 'Liberate')
-        fb.op('JSLte', a=need, b=b.const('f64', 0), offset=ok)
-        # Liberate has siegeAction.aiPrio 1, Annex has 3. Consult unified Authority ledger (prio hold + dbres + denial/chain).
-        available = emit_auth_avail(fb, b, cx, fac, AUTH_NON_DENIAL_LIB)
-        fb.op('JSLte', a=need, b=available, offset=ok)
-        fb.op('JAlways', offset=wait)
-        fb.label(neutral)
-        need = _annex_cost(fb, b, cx, sv, fac, 'Annex')
-        fb.op('JSLte', a=need, b=b.const('f64', 0), offset=ok)
-        fb.op('JSLte', a=need, b=emit_auth_avail(fb, b, cx, fac, AUTH_NON_DENIAL_ANNEX), offset=ok)
-        fb.label(wait)
-        _age(fb, b, cx, lgm, x, t, go, dst=q)
-        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
-        fb.label(go)
-        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
-        row('wait', 'afford')
-        fb.op('JAlways', offset=nxt)
-        fb.label(ok)
-
-    def front_wait(urg, nxt):
-        if 'front_budget' not in helpers:
-            return
-        fok, flg = _uid('fck'), _uid('fcl')
-        fc = fb.reg(cx.t('i32'))
-        fb.op('Call3', dst=fc, fun=helpers['front_budget'], arg0=fac, arg1=x, arg2=b.const('i32', urg))
-        fb.op('JSGt', a=fc, b=zero, offset=fok)
-        _age(fb, b, cx, lgm, x, t, flg, dst=q)
-        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
-        fb.label(flg)
-        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
-        row('wait', 'front')
-        fb.op('JAlways', offset=nxt)
-        fb.label(fok)
-
-    def war(k, nxt):
-        fb.op('JTrue', cond=aw, offset=nxt)  # already at war: the proposal is obsolete
-        fb.op('JTrue', cond=offer, offset=nxt)  # our own offer to the pair is waiting for its answer
-        fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset=nxt)  # a partner is never a war target
-        # roleplay ban (rules/roleplay.py): ahead of the plan / bought / reserve / wake checks and the engine call, for every
-        # kind; no wake record (the policy is re-read every pass, so its expiry needs none); `rpblk` replaces the pdec row
-        free, go = _uid('rpf'), _uid('rpg')
-        fb.op('Call2', dst=ban, fun=helpers['rpban'], arg0=fac, arg1=x)
-        fb.op('JFalse', cond=ban, offset=free)
-        fb.op('Bool', dst=rowed, value=True)
-        _age(fb, b, cx, rpl[k], x, t, go, dst=q)
-        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
-        fb.label(go)
-        b.call('haxe.ds.ObjectMap.set', rpl[k], fb.dyn(x), fb.dyn(t))
-        _rpblk_row(fb, b, cx, helpers, fac, x, PK_NAME[k], sv, mp, ep, stc, live, inf)
-        fb.op('JAlways', offset=nxt)
-        fb.label(free)
-        if k == PK_BKWAR:
-            fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # only the leader the plan names
-            # Secondary target (`V_TGT2`, x != primary `V_TGT`): gated by unified `aimod_front_budget(FC_URG_SEC)`.
-            b2ok = _uid('b2k')
-            b2t1 = _bk_target(fb, b, cx, fac, b2ok)
-            fb.op('JEq', a=x, b=b2t1, offset=b2ok)
-            _phase0_stall_bypass(fb, b, cx, fac, b2t1, x, t, mp, ep, b2ok, helpers=helpers, st=st)
-            front_wait(1, nxt)
-            fb.label(b2ok)
-        else:
-            if 'pivot_state' in helpers:
-                pv = fb.reg(cx.t('i32'))
-                fb.op('Call2', dst=pv, fun=helpers['pivot_state'], arg0=fac, arg1=x)
-                fb.op('JEq', a=pv, b=b.const('i32', 1), offset=nxt)
-            plan_wait(nxt)
-            bought_wait(nxt)
-            reserve_wait(nxt)
-            afford_wait(nxt)
-            front_wait(0, nxt)
-        wake_ok(WAR, nxt)
-        armies_wait(nxt)
-        ck =b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, x)
-        fb.op('JNull', reg=ck, offset=nxt)
-        fb.op('EnumIndex', dst=ri, value=ck)
-        ok, failed, logged = _uid('wok'), _uid('wfl'), _uid('wlg')
-        fb.op('JEq', a=ri, b=b.const('i32', succ), offset=ok)
-        wake_set(WAR)  # refused by the engine's own predicate: no mutation, wait for what the reason needs
-        row('blocked', PK_NAME[k])
-        fb.op('JAlways', offset=nxt)
-        fb.label(ok)
-        rr = b.call('logic.state.DiplomacyManager.declareWar', dm, fac, x)
-        fb.op('Int', dst=ri, ptr=cx.code.add_i32(-1).value)
-        nr = _uid('wnr')
-        fb.op('JNull', reg=rr, offset=nr)
-        fb.op('EnumIndex', dst=ri, value=rr)
-        fb.label(nr)
-        fb.op('JNotEq', a=ri, b=b.const('i32', succ), offset=failed)
-        wake_clear(WAR)
-        b.call('haxe.ds.ObjectMap.remove', _pair_map(fb, b, cx, 'rep_piv', fac), fb.dyn(x))
-        fb.op('JAlways', offset=logged)
-        fb.label(failed)
-        wake_set(WAR)
-        fb.label(logged)
-        fb.op('Mov', dst=acted, src=b.const('i32', k))
-        action_row(k)
-        row('war', PK_NAME[k], k)
-        fb.op('JAlways', offset='pdone')
-
-    def offer_pact(k, cls, style, nxt):
-        fb.op('JFalse', cond=aw, offset=nxt)  # at peace already: nothing to offer
-        fb.op('JNull', reg=tm, offset=nxt)
-        if k in (PK_TRUCE, PK_STAND, PK_CONSOL):
-            # A capture can start between the proposal and this pass. A capital defense uses
-            # its own Normal -> Force timeline, never a competing routine pact on the same pair.
-            fb.op('JNotNull', reg=hv, offset=nxt)
-            fb.op('JEq', a=break_peer, b=fb.dyn(x), offset=nxt)
-        if k == PK_TRUCE:
-            # Coalition members (`ST_PARTNER`) at any plan level, or any non-leader side-war enemy during an active
-            # real base-kill campaign (`PLAN_LEVEL >= 2`, non-voluntary; `bkill.py` already filtered threats/sieges).
-            from rules.contender import emit_crisis_coalition_ok
-            tr_nv, tr_nl, tr_ok = _uid('trv'), _uid('trn'), _uid('tro')
-            bks.plan_voluntary(fb, b, cx, fac, tr_nv)
-            fb.op('JAlways', offset=nxt)
-            fb.label(tr_nv)
-            fb.op('JEq', a=stc, b=b.const('i32', ST_PARTNER), offset=tr_ok)
-            fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset=tr_nl)
-            emit_crisis_coalition_ok(fb, b, cx, fac, x, tr_ok, nxt, st=st)
-            fb.label(tr_nl)
-            bks.plan_level_below(fb, b, cx, fac, 2, nxt)
-            fb.label(tr_ok)
-        elif k == PK_STAND:
-            fb.op('JNotEq', a=stc, b=b.const('i32', ST_NONE), offset=nxt)  # neither the leader we target nor a coalition member (their own pacts)
-        elif k == PK_PLEDGE:
-            pass  # delegated seekTruce overrides leader/stance heuristics
-        else:
-            fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset=nxt)  # never peace with the plan's target (force, break, consol)
-            # Also block PK_BREAK / PK_FORCE / PK_CONSOL against active leader (`bkl` / `bkcand`) when `stc != ST_LEADER`
-            # (e.g. `deny` / `accelerate` / `lead` with `PLAN_LEVEL == 0`), unless genuine last-base existential `PK_BREAK`.
-            lok, lhit = _uid('bko'), _uid('bkh')
-            for mname in ('bkl', 'bkcand'):
-                sk_ = _uid('bkm')
-                mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(st))
-                fb.op('JNull', reg=mv, offset=sk_)
-                fb.op('JEq', a=b.as_a(mv, 'ent.Faction', sk_), b=x, offset=lhit if k == PK_BREAK else nxt)
-                fb.label(sk_)
-            fb.op('JAlways', offset=lok)
-            if k == PK_BREAK:
-                from rules.peace import _main_base_siege_counts
-                fb.label(lhit)
-                btot, bunb, bdmg = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
-                _main_base_siege_counts(fb, b, cx, fac, st, btot, bunb, bdmg)
-                fb.op('JSLte', a=btot, b=zero, offset=nxt)
-                fb.op('JSGt', a=bunb, b=zero, offset=nxt)
-                fb.op('JTrue', cond=bdmg, offset=lok)
-                if 'spare_pw' in helpers:
-                    bsp = fb.reg(cx.t('f64'))
-                    fb.op('Call1', dst=bsp, fun=helpers['spare_pw'], arg0=fac)
-                    fb.op('JSLt', a=bsp, b=b.const('f64', 0), offset=lok)
-                fb.op('JAlways', offset=nxt)
-            fb.label(lok)
-        wake_ok(cls, nxt)
-        if k in (PK_TRUCE, PK_BREAK, PK_STAND, PK_PLEDGE, PK_CONSOL):
-            # an equivalent offer of theirs is already waiting in our requests (sendRes.object = them): the peace gate
-            # answers it (accepts a member's / preapproved exact pact), so a second offer of ours would be a double response
-            il, idn = _uid('inl'), _uid('ind')
-            reqs = b.cast(fb.get(tm, 'tradeRequests', 'array'), 'hl.types.ArrayObj')
-            fb.op('JNull', reg=reqs, offset=idn)
-            ik = fb.reg(cx.t('i32'))
-            fb.op('Mov', dst=ik, src=zero)
-            fb.label(il)
-            fb.op('JSGte', a=ik, b=b.field(reqs, 'length'), offset=idn)
-            rq = b.call('hl.types.ArrayObj.getDyn', reqs, ik)
-            fb.op('Incr', dst=ik)
-            fb.op('JNull', reg=rq, offset=il)
-            fb.op('JNotEq', a=b.cast(fb.get(rq, 'sendRes', 'object'), 'ent.Object'), b=x, offset=il)
-            if k == PK_PLEDGE:
-                for pside in ('sendRes', 'receiveRes'):
-                    ptx = b.call('$Std.string', fb.get(rq, pside, 'treaties'))
-                    fb.op('JNull', reg=ptx, offset=il)
-                    fb.op('JNotEq', a=b.call('String.__compare', ptx, fb.dyn(fb.string('[ImproveRelations]'))),
-                          b=zero, offset=il)
-            fb.op('JAlways', offset=nxt)
-            fb.label(idn)
-        if k == PK_FORCE:  # Influence is one budget: one forced send per FP_RETRY s, whichever pair it is for
-            # A second siege on a village must not bypass the pending capital offer to this attacker.
-            village = _uid('vforce')
-            fb.op('JNotEq', a=break_peer, b=fb.dyn(x), offset=village)
-            fb.op('JNotNull', reg=sv, offset=nxt)
-            fb.label(village)
-            fa = _uid('fpa')
-            _age(fb, b, cx, fpb, fac, t, fa, dst=q)
-            fb.op('JSLt', a=q, b=b.const('f64', FP_RETRY), offset=nxt)
-            fb.label(fa)
-        # the engine's whole price (a pact: the treaty cost; a ForcePeace: that plus the force cost) against our Influence,
-        # read afresh every pass (the treaty cost falls with the war's age): below it the engine would refuse
-        # (MissingResources), so nothing is sent; one `pdec` act wait why `quote` per PD_LOG s and pair
-        pq, pgo = _uid('pqo'), _uid('pqg')
-        pquote = _pact_quote(fb, b, cx, tm, fac, x, k == PK_FORCE)
-        if k in (PK_TRUCE, PK_FORCE):
-            # Don't spend the capital's emergency budget on an unrelated side war.
-            free = _uid('brfree')
-            fb.op('JNull', reg=break_peer, offset=free)
-            fb.op('JEq', a=break_peer, b=fb.dyn(x), offset=free)
-            reserved = fb.reg(cx.t('f64'))
-            _map_val(fb, b, cx, _global_map(fb, b, cx, BREAK_RESERVE), fac, free, dst=reserved)
-            fb.op('Add', dst=pquote, a=pquote, b=reserved)
-            fb.label(free)
-        if k == PK_TRUCE:
-            # Never cannibalize the leader war chest (`WAR_RESERVE`) for an earlier side truce.
-            wr_tr = emit_inf_reserve(fb, b, cx, fac, mode=INF_WAR)
-            fb.op('Add', dst=pquote, a=pquote, b=wr_tr)
-        if k == PK_CONSOL:
-            from rules.frontcap import build_consol_buf
-            cbuf = fb.reg(cx.t('f64'))
-            fb.op('Call1', dst=cbuf, fun=build_consol_buf(cx), arg0=fac)
-            fb.op('Add', dst=pquote, a=pquote, b=rsv)
-            fb.op('Add', dst=pquote, a=pquote, b=cbuf)
-        if k == PK_PLEDGE:  # delegated seekTruce: enforce maxInfluence cap on actual Normal treaty cost
-            pc_ok, pc_go = _uid('pco'), _uid('pcg')
-            pc_ci, pc_cf = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
-            fb.op('DynGet', dst=pc_ci, obj=pcmd_c, field=cx.s('maxInf'))
-            fb.op('ToSFloat', dst=pc_cf, src=pc_ci)
-            fb.op('JSLte', a=pquote, b=pc_cf, offset=pc_ok)
-            _age(fb, b, cx, lgm, x, t, pc_go, dst=q)
-            fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
-            fb.label(pc_go)
-            b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
-            row('wait', 'cap')
-            fb.op('JAlways', offset=nxt)
-            fb.label(pc_ok)
-        if k == PK_STAND:  # only the Influence above the floor its producer kept (the surplus path's: reserves, Annex price, keep share of the cap)
-            sfl = fb.reg(cx.t('f64'))
-            _map_val(fb, b, cx, _global_map(fb, b, cx, SP_FLOOR), fac, nxt, dst=sfl)
-            fb.op('Add', dst=pquote, a=pquote, b=sfl)
-        fb.op('JSGte', a=inf, b=pquote, offset=pq)
-        _age(fb, b, cx, lgm, x, t, pgo, dst=q)
-        fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
-        fb.label(pgo)
-        b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
-        row('wait', 'quote')
-        fb.op('JAlways', offset=nxt)
-        fb.label(pq)
-        tbf = _uid('tbf')  # the trade executor (rules/trade.py aimod_texec) marks its attempt before its engine call: its draft is in use
-        tb_ = _age(fb, b, cx, _global_map(fb, b, cx, T_BUSY), fac, t, tbf)
-        fb.op('JSLt', a=tb_, b=b.const('f64', TR_BUSY), offset=nxt)
-        fb.label(tbf)
-        fb.op('Mov', dst=xo, src=x)
-        fb.op('EnumIndex', dst=tri, value=b.call('logic.TradeManager.checkStartTrade', tm, xo))
-        okc, sent, done = _uid('pck'), _uid('psn'), _uid('pdn')
-        fb.op('JEq', a=tri, b=b.const('i32', succ), offset=okc)
-        fb.op('Mov', dst=ri, src=tri)
-        wake_set(cls)
-        row('blocked', PK_NAME[k])
-        fb.op('JAlways', offset=nxt)
-        fb.label(okc)
-        _skip_trade_draft(fb, b, cx, tm, nxt)
-        b.call('logic.TradeManager.startTrade', tm, xo)
-        trade = b.field(tm, 'activeTrade')
-        fb.op('JNull', reg=trade, offset=nxt)
-        b.call('logic.TradeManager.addTreaty', tm, fb.string('ImproveRelations'), fac)
-        fb.op('EnumIndex', dst=ri, value=b.call('logic.TradeManager.sendTrade', tm, trade, style))
-        fb.op('JEq', a=ri, b=b.const('i32', succ), offset=sent)
-        b.call('logic.TradeManager.resetTrade', tm, trade)
-        wake_set(cls)
-        fb.op('JAlways', offset=done)
-        fb.label(sent)  # on its way: the answer (accept, refuse, expiry) comes within PD_HOLD s
-        b.call('haxe.ds.ObjectMap.set', pto, fb.dyn(x), fb.dyn(t))
-        fa = fb.reg(cx.t('f64'))
-        fb.op('Add', dst=fa, a=t, b=b.const('f64', PD_HOLD))
-        b.call('haxe.ds.ObjectMap.set', pwk[cls], fb.dyn(x), fb.dyn(fa))
-        b.call('haxe.ds.ObjectMap.remove', pfn[cls], fb.dyn(x))
-        if k == PK_FORCE:
-            b.call('haxe.ds.ObjectMap.set', fpb, fb.dyn(fac), fb.dyn(t))
-            nos = _uid('bks')
-            fb.op('JNull', reg=sv, offset=nos)  # the peace's purpose: the structure we gave up, kept while ours
-            b.call('haxe.ds.ObjectMap.set', pbk, fb.dyn(x), fb.dyn(sv))
-            fb.label(nos)
-        elif k == PK_PLEDGE:
-            emit_peace_mark_offered(fb, b, cx, helpers, fac, x, pcmd_c, t, pquote)
-        fb.label(done)
-        fb.op('Mov', dst=acted, src=b.const('i32', k))
-        action_row(k)
-        row('force' if k == PK_FORCE else 'truce', PK_NAME[k], k)
-        fb.op('JAlways', offset='pdone')
-
-    plan = [(PK_PLEDGE, lambda nx: offer_pact(PK_PLEDGE, TRUCE, normal, nx)),
-            (PK_BKWAR, lambda nx: war(PK_BKWAR, nx)),
-            (PK_TRUCE, lambda nx: offer_pact(PK_TRUCE, TRUCE, normal, nx)),
-            (PK_BREAK, lambda nx: offer_pact(PK_BREAK, TRUCE, normal, nx)),
-            (PK_FORCE, lambda nx: offer_pact(PK_FORCE, FORCE, force, nx)),
-            (PK_CONSOL, lambda nx: offer_pact(PK_CONSOL, TRUCE, normal, nx)),
-            (PK_GUARD, lambda nx: war(PK_GUARD, nx)),
-            (PK_DMZ, lambda nx: war(PK_DMZ, nx)),
-            (PK_STAND, lambda nx: offer_pact(PK_STAND, TRUCE, normal, nx))]
-    fb.op('Mov', dst=acted, src=zero)
-    for k, emit in plan:
-        nx = _uid('nx')
-        fb.op('JFalse', cond=has[k], offset=nx)
-        if k in sites:
-            site = b.call('haxe.ds.ObjectMap.get', sites[k], fb.dyn(x))
-            fb.op('SafeCast', dst=sv, src=site)
-        else:
-            fb.op('Null', dst=sv)
-        emit(nx)
-        fb.label(nx)
-    # nothing could run: wait (logged once per PD_LOG s per pair, and not after a row of this pass)
-    fb.op('JTrue', cond=rowed, offset='pdone')
-    go = _uid('wgo')
-    _age(fb, b, cx, lgm, x, t, go, dst=q)
-    fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset='pdone')
-    fb.label(go)
-    b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
-    row('wait', 'none')
-    fb.label('pdone')
+    fb.op('Mov', dst=is_p, src=zero)
+    np1 = _uid('np1')
+    fb.op('JNull', reg=prim_f, offset=np1)
+    fb.op('JNotEq', a=x, b=prim_f, offset=np1)
+    fb.op('Mov', dst=is_p, src=b.const('i32', 1))
+    fb.label(np1)
+    rec = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=rec)
+    for key_, reg_ in (('x', x), ('live', live), ('stc', stc), ('offer', offer), ('n', n), ('cap', cap),
+                       ('oa', oa), ('ep', ep), ('hv', hv), ('pcmd', pcmd_c), ('prim', is_p),
+                       ('acted', zero), ('rowed', zero)):
+        b.put(rec, key_, reg_)
+    b.call('hl.types.ArrayObj.push', peers, fb.dyn(rec))
     fb.op('JAlways', offset='pf')
+
+    # ---- Pass 2: Global-priority dispatch across ALL collected peers
+    fb.label('pass2')
+    plen = b.field(peers, 'length')
+    fb.op('JSLte', a=plen, b=zero, offset='end')
+    pi, r_act, r_lv, r_pr, r_bit = (fb.reg(cx.t('i32')) for _ in range(5))
+    r_ok = fb.reg(cx.t('bool'))
+    rdyn = fb.reg(cx.t('dyn'))
+    # Strict global priority order:
+    # PK_PLEDGE > PK_BKWAR(V_TGT) > PK_BREAK > PK_FORCE > PK_BKWAR(V_TGT2) > PK_TRUCE > PK_CONSOL > PK_GUARD > PK_DMZ > PK_STAND
+    slots = (
+        (PK_PLEDGE, None, exec_pact),
+        (PK_BKWAR,  1,    exec_war),
+        (PK_BREAK,  None, exec_pact),
+        (PK_FORCE,  None, exec_pact),
+        (PK_BKWAR,  0,    exec_war),
+        (PK_TRUCE,  None, exec_pact),
+        (PK_CONSOL, None, exec_pact),
+        (PK_GUARD,  None, exec_war),
+        (PK_DMZ,    None, exec_war),
+        (PK_STAND,  None, exec_pact),
+    )
+    for s_idx, (sk, want_prim, fn_id) in enumerate(slots):
+        sl_lp, sl_dn = f's2l_{s_idx}', f's2d_{s_idx}'
+        fb.op('Mov', dst=pi, src=zero)
+        b.loop_head(sl_lp)
+        fb.op('JSGte', a=pi, b=plen, offset=sl_dn)
+        fb.op('Mov', dst=rdyn, src=b.call('hl.types.ArrayObj.getDyn', peers, pi))
+        fb.op('Incr', dst=pi)
+        fb.op('JNull', reg=rdyn, offset=sl_lp)
+        fb.op('SafeCast', dst=r_act, src=fb.get(rdyn, 'acted'))
+        fb.op('JNotEq', a=r_act, b=zero, offset=sl_lp)
+        fb.op('SafeCast', dst=r_lv, src=fb.get(rdyn, 'live'))
+        fb.op('And', dst=r_bit, a=r_lv, b=b.const('i32', 1 << (sk - 1)))
+        fb.op('JEq', a=r_bit, b=zero, offset=sl_lp)
+        if want_prim is not None:
+            fb.op('SafeCast', dst=r_pr, src=fb.get(rdyn, 'prim'))
+            fb.op('JNotEq', a=r_pr, b=b.const('i32', want_prim), offset=sl_lp)
+        fb.op('CallN', dst=r_ok, fun=fn_id, args=[0, st, fac, rdyn, b.const('i32', sk), t, mp, rsv, vd])
+        fb.op('JAlways', offset=sl_lp)
+        fb.label(sl_dn)
+
+    # ---- Pass 3: Throttled `pdec` `wait` / `none` for peers where nothing executed or logged
+    r_row = fb.reg(cx.t('i32'))
+    ri_m1 = b.const('i32', -1)
+    sv_nil = b.var_null('ent.Structure')
+    inf = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=pi, src=zero)
+    b.loop_head('p3l')
+    fb.op('JSGte', a=pi, b=plen, offset='end')
+    fb.op('Mov', dst=rdyn, src=b.call('hl.types.ArrayObj.getDyn', peers, pi))
+    fb.op('Incr', dst=pi)
+    fb.op('JNull', reg=rdyn, offset='p3l')
+    fb.op('SafeCast', dst=r_act, src=fb.get(rdyn, 'acted'))
+    fb.op('JNotEq', a=r_act, b=zero, offset='p3l')
+    fb.op('SafeCast', dst=r_row, src=fb.get(rdyn, 'rowed'))
+    fb.op('JNotEq', a=r_row, b=zero, offset='p3l')
+    fb.op('Mov', dst=x, src=b.cast(fb.get(rdyn, 'x'), 'ent.Faction'))
+    fb.op('JNull', reg=x, offset='p3l')
+    wgo = _uid('wgo')
+    _age(fb, b, cx, lgm, x, t, wgo, dst=q)
+    fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset='p3l')
+    fb.label(wgo)
+    b.call('haxe.ds.ObjectMap.set', lgm, fb.dyn(x), fb.dyn(t))
+    fb.op('SafeCast', dst=stc, src=fb.get(rdyn, 'stc'))
+    fb.op('SafeCast', dst=live, src=fb.get(rdyn, 'live'))
+    fb.op('SafeCast', dst=n, src=fb.get(rdyn, 'n'))
+    fb.op('SafeCast', dst=cap, src=fb.get(rdyn, 'cap'))
+    fb.op('SafeCast', dst=oa, src=fb.get(rdyn, 'oa'))
+    fb.op('SafeCast', dst=ep, src=fb.get(rdyn, 'ep'))
+    hv_w = b.cast(fb.get(rdyn, 'hv'), 'ent.Structure')
+    fb.op('Mov', dst=inf, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INFLUENCE)))
+    _log_ev(fb, b, cx, helpers, 'pdec', [('f', fb.get(fac, 'kind')), ('to', fb.get(x, 'kind')), ('act', 'wait'),
+                                         ('why', 'none'), ('r', ri_m1), ('st', stc), ('live', live), ('lost', live),
+                                         ('n', n), ('cap', cap), ('oa', oa), ('s', sv_nil), ('hold', hv_w),
+                                         ('M', mp), ('E', ep), ('inf', inf), ('res', rsv), ('vd', vd)])
+    fb.op('JAlways', offset='p3l')
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=void)

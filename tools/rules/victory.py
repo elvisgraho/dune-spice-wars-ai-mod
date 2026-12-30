@@ -83,7 +83,7 @@ from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MI
 from rules.vplan_eval import (  # noqa: F401  re-exported for callers & unit tests
     NH_INTERVENE_ENTER, NH_INTERVENE_HOLD, VK_EH, VK_EJ, VK_EJ_MAPS, VK_EO, VK_ER, VK_ET, VK_GOV_JUMP_D,
     VT_PRO, VT_RT, VT_THR, _emit_travel_d, _map_str, _ne, _when, clear_ej, emit_ej_bound, emit_ej_record,
-    emit_nh_intervene_ok, emit_obs_deadline, emit_press_reach_gate, emit_tgt2_and_trn,
+    emit_nh_disrupt_ok, emit_nh_intervene_ok, emit_obs_deadline, emit_press_reach_gate, emit_tgt2_and_trn,
 )
 from rules.vproact import (  # noqa: F401  re-exported for callers & unit tests
     PROACTIVE_DMG_HOLD_HP, PROACTIVE_KEEP, PROACTIVE_KEEP_DMG, PROACTIVE_MIN_STRUCTS, PROACTIVE_STALL_HP,
@@ -968,6 +968,9 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_nhg_lo')
+    # Border-pressure `disrupt` (PLAN_LEVEL = 1) fallback vs credible CHOAM / Governor leaders when level-2 `intervene`
+    # was blocked by `nh_ok == False` or `charter` hold and we have >= 3 combat armies (safe village harassment, not raze).
+    emit_nh_disrupt_ok(fb, b, cx, st, fac, cur, rl, elr, routes, 'v_war')
     # a CHOAM leader whose finish is limited by Solari: the war on its villages (devastated: -50% production) is the one
     # counter that acts on that limit (a buy cannot dilute it; shares do not move with a war). Another limit: deny.
     _ne(fb, b, rl, 'choam', 'v_deny')

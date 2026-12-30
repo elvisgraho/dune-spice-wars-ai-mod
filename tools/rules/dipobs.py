@@ -73,6 +73,7 @@ leaves its field null, never the original's call changed."""
 from rules.common import *  # noqa: F401,F403
 from rules.vgate import vanilla_gate
 from rules.bkstate import V_RESP, V_TGT, ROUTE_NAME, DAY, T_ANS, T_ANSF, SOON, SOON_D, LATE_HEG, LATE_KEEP
+from rules.stratframe import CONT_TRADE, emit_is_contender, emit_is_vtarget
 from rules.wrappers import _call_orig, _false, _nul, _shell, _zero
 
 SEND, CONFIRM, REFUSE = 'logic.TradeManager.sendTrade', 'logic.TradeManager.confirmTrade', \
@@ -218,6 +219,7 @@ def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
     tv, sooner, tgt_ok, heg_chk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(us)), _uid('lds'), \
         _uid('ldo'), _uid('ldh')
     rac, race_hit = _false(fb, cx), _uid('ldq')
+    emit_is_vtarget(fb, b, cx, us, they, yes=tgt_ok)
     fb.op('JNull', reg=tv, offset=sooner)
     fb.op('JEq', a=b.cast(tv, 'ent.Faction'), b=they, offset=tgt_ok)
     fb.label(sooner)
@@ -242,9 +244,7 @@ def _leader_gate(fb, b, cx, us, they, trd, give, get, deny, fed, rt, rsp, dfc):
     fb.op('Mov', dst=rsp, src=fb.dyn(resp))
     fb.op('JAlways', offset=race_hit)
     fb.label(heg_chk)
-    theirs = b.call('ent.Faction.getResource', they, b.const('i32', 7))
-    fb.op('JSLt', a=theirs, b=b.const('f64', LATE_HEG * LATE_KEEP), offset=end)
-    fb.op('JSGte', a=b.call('ent.Faction.getResource', us, b.const('i32', 7)), b=theirs, offset=end)
+    emit_is_contender(fb, b, cx, us, they, CONT_TRADE, no=end)
     fb.op('Bool', dst=rac, value=True)
     fb.label(race_hit)
     rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, ROUTE_NAME), fb.dyn(they))

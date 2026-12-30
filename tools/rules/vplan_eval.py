@@ -16,7 +16,7 @@ from rules.common import *  # noqa: F401,F403  bytecode & map helpers
 from rules import bkstate as bks
 from rules.bkcamp.numbers import VK_UNR_D, VK_UNR_DT, emit_press_retry
 from rules.bkstate import DAY, ETA_MAX, LATE_HEG, LATE_KEEP
-from rules.thresholds import CH_FINISH, CH_NONE, CONTEST_SPD, KILL_DAYS_DIV, RES_SOLARI, SPARE_FRESH
+from rules.thresholds import CH_FINISH, CH_NONE, CN_FINISH, CN_LIMIT, CONTEST_SPD, KILL_DAYS_DIV, RES_SOLARI, SPARE_FRESH
 from rules.vproact import PROACTIVE_DMG_HOLD_HP, PROACTIVE_KEEP, PROACTIVE_KEEP_DMG, _own_combat_count
 
 VK_EJ = 'vkej'       # faction -> leader's real finish (days) its last rejected kill read
@@ -36,6 +36,10 @@ VT_PRO = 'vtpr'      # faction -> last pass voluntary status (`pro_i`)
 
 NH_INTERVENE_ENTER = PROACTIVE_KEEP  # 5 living combat armies to launch a fresh CHOAM/Governor base-kill intervention
 NH_INTERVENE_HOLD = 3                # living combat armies to hold an active CHOAM/Governor intervention (prevents 4/5 flip-flop)
+NH_DISRUPT_MIN_ARMIES = 3            # living combat armies to run level-1 `disrupt` village harassment vs CHOAM/Gov leader
+NH_DISRUPT_CH_D = 45.0               # days: credible CHOAM CH_FINISH / elr horizon for level-1 `disrupt` fallback
+NH_DISRUPT_CH_SH = 0.30              # CHOAM share ratio floor (30%) for level-1 `disrupt` fallback
+NH_DISRUPT_GOV_D = 45.0              # days: credible Political CN_FINISH / elr horizon for level-1 `disrupt` fallback
 VT2_FREERIDE_ETA = 45.0              # days: max finish ETA for a freeriding rival to open a 2nd front during PLAN_LEVEL >= 2
 VT2_RIVAL_ETA = 45.0                 # days: max REAL_ETA / CH_FINISH recognizing a live non-V_TGT contender as V_TGT2
 VT2_RIVAL_CHOAM = 0.25               # CHOAM share ratio recognizing a live CHOAM contender as V_TGT2 (with live path)
@@ -428,6 +432,63 @@ def emit_nh_intervene_ok(fb, b, cx, fac, cur, rl, inc, lr, vtgt, out_pcnt, out_o
     fb.label(u + 'ok')
     fb.op('Bool', dst=out_ok, value=True)
     fb.label(u + 'd')
+
+
+def emit_nh_disrupt_ok(fb, b, cx, st, fac, cur, rl, elr, routes, ok_lbl):
+    """Jump to `ok_lbl` (`resp = 'disrupt'`, `PLAN_LEVEL = 1`) when level-2 `intervene` against a credible CHOAM
+    (`chfin <= 45d` or `elr <= 45d` or `choam >= 30%`) or Political (`cnfin <= 45d` or `elr <= 45d` or sitting
+    Governor or active charter threat) leader was blocked (by `nh_ok == False` or `charter` hold), `fac` is not
+    under active `own_base_siege`, and `fac` has >= `NH_DISRUPT_MIN_ARMIES` (3) living combat armies for safe
+    border/village harassment (no Phase-2 Main Base raze)."""
+    u = _uid('vnd')
+    fb.op('JNull', reg=cur, offset=u + 'no')
+    fb.op('JEq', a=cur, b=fac, offset=u + 'no')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', cur), offset=u + 'no')
+    cx_h = getattr(cx, 'helpers', None) or {}
+    if 'threat' in cx_h and 'forecast' in cx_h:
+        bks.own_base_siege(fb, b, cx, fac, u + 'no')
+    val = fb.reg(cx.t('f64'))
+    rbit = fb.reg(cx.t('i32'))
+    zi = b.const('i32', 0)
+    _ne(fb, b, rl, 'choam', u + 'gv')
+    fb.op('And', dst=rbit, a=routes, b=b.const('i32', 2))
+    fb.op('JEq', a=rbit, b=zi, offset=u + 'no')
+    fb.op('JSLte', a=elr, b=b.const('f64', NH_DISRUPT_CH_D), offset=u + 'arm')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, CH_FINISH), cur, u + 'csh', dst=val)
+    fb.op('JSLte', a=val, b=b.const('f64', NH_DISRUPT_CH_D), offset=u + 'arm')
+    fb.label(u + 'csh')
+    mkt = b.field(st, 'choamMarket')
+    fb.op('JNull', reg=mkt, offset=u + 'no')
+    fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', mkt), offset=u + 'no')
+    fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', mkt, cur), offset=u + 'no')
+    fb.op('Mov', dst=val, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, cur))
+    fb.op('JSGte', a=val, b=_ratio(fb, b, NH_DISRUPT_CH_SH), offset=u + 'arm')
+    fb.op('JAlways', offset=u + 'no')
+    fb.label(u + 'gv')
+    _ne(fb, b, rl, 'gov', u + 'no')
+    fb.op('And', dst=rbit, a=routes, b=b.const('i32', 4))
+    fb.op('JEq', a=rbit, b=zi, offset=u + 'no')
+    fb.op('JSLte', a=elr, b=b.const('f64', NH_DISRUPT_GOV_D), offset=u + 'arm')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, CN_FINISH), cur, u + 'gsit', dst=val)
+    fb.op('JSLte', a=val, b=b.const('f64', NH_DISRUPT_GOV_D), offset=u + 'arm')
+    # Active charter threat (`CN_FINISH` present + `CN_LIMIT` in 'hold' / 'next' / 'charter')
+    glim = fb.reg(cx.t('String'))
+    _map_str(fb, b, _global_map(fb, b, cx, CN_LIMIT), cur, glim, u + 'gsit')
+    for lit in ('hold', 'next', 'charter'):
+        fb.op('JEq', a=b.call('String.__compare', glim, fb.dyn(fb.string(lit))), b=zi, offset=u + 'arm')
+    fb.label(u + 'gsit')
+    rmgr = b.field(st, 'resolutions')
+    fb.op('JNull', reg=rmgr, offset=u + 'no')
+    gm = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gm, **{'global': cx.global_of('$Game')})
+    gi = b.field(gm, 'inst')
+    fb.op('JNull', reg=gi, offset=u + 'no')
+    fb.op('JNotEq', a=b.call('logic.state.ResolutionManager.getCharterOwner', rmgr,
+                             b.call('Game.getGovernorKind', gi)), b=cur, offset=u + 'no')
+    fb.label(u + 'arm')
+    acnt = _own_combat_count(fb, b, cx, fac)
+    fb.op('JSGte', a=acnt, b=b.const('i32', NH_DISRUPT_MIN_ARMIES), offset=ok_lbl)
+    fb.label(u + 'no')
 
 
 def emit_tgt2_and_trn(fb, b, cx, helpers, st, sk, fac, tg, cur, thr, trl, tdl, resp, lvl, pro_i, ndc, did, nrk, bkd, routes):

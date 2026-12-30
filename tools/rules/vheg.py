@@ -10,6 +10,7 @@ the village-reach steer's stepping stones (annex/scoring.py), and the `bkpress` 
 Fails safe: 0 in a trap (a village nothing is known of is a plain village)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.stratframe import emit_threat_tier
 
 CRAFTS = 'CraftsWorkshop'   # the passive-Hegemony building (rules/research.py PASSIVE_BUILDING)
 HEG_EMERG_H = 26000.0       # public Hegemony floor for Tier 1 (Urgent) Hegemony Emergency
@@ -172,28 +173,29 @@ def emit_vic_emerg(fb, b, cx, st, fac, tgt, out_tier, *, emerg_d=VIC_EMERG_D, de
 
 
 def _build_vic_emerg(cx):
-    """aimod_vic_emerg(st, fac, tgt) -> i32: cached HL wrapper around `emit_vic_emerg`."""
+    """aimod_vic_emerg(st, fac, tgt) -> i32: war-gated wrapper delegating to canonical `stratframe.hl_threat_tier`."""
     fb = FB(cx, [cx.t('logic.state.State'), cx.t('ent.Faction'), cx.t('ent.Faction')], cx.t('i32'))
     b = B(fb)
-    res = fb.reg(cx.t('i32'))
-    emit_vic_emerg(fb, b, cx, 0, 1, 2, res)
+    res = b.var_i32(0)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    fb.op('JNull', reg=1, offset='done')
+    fb.op('JNull', reg=2, offset='done')
+    fb.op('JEq', a=1, b=2, offset='done')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', 0, 1, 2), offset='done')
+    emit_threat_tier(fb, b, cx, 1, 2, res)
+    fb.label('done')
+    fb.end_try(guard)
     fb.op('Ret', ret=res)
     return fb.build()
 
 
 def vic_emerg_tier(fb, cx, helpers, st, fac, tgt, out_tier, *, new_ids=None):
-    """Call cached `_build_vic_emerg` when `helpers` is available, else inline `emit_vic_emerg`."""
-    if helpers is not None:
-        if st is None:
-            st = _state(fb, B(fb), cx)
-        key = '_vic_emerg'
-        if key not in helpers:
-            helpers[key] = _build_vic_emerg(cx)
-        if new_ids is not None:
-            new_ids.add(helpers[key])
-        fb.op('Call3', dst=out_tier, fun=helpers[key], arg0=st, arg1=fac, arg2=tgt)
-        return
-    emit_vic_emerg(fb, B(fb), cx, st, fac, tgt, out_tier)
+    """Call cached `_build_vic_emerg` (`stratframe.hl_threat_tier` gated on `areAtWar`)."""
+    if st is None:
+        st = _state(fb, B(fb), cx)
+    fid = cx.emit_once('hl_vic_emerg', _build_vic_emerg, new_ids=new_ids)
+    fb.op('Call3', dst=out_tier, fun=fid, arg0=st, arg1=fac, arg2=tgt)
 
 
 def build_vheg(cx):

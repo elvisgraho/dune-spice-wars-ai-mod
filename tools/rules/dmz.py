@@ -30,9 +30,9 @@ Enclave (aimod_encl, user): E's village (not E's home) whose region borders >= E
 whatever E's border count, pressable against a stronger E (strat), and one breaks a truce like DMZ_PEACE.
 Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _bk_target
 from rules.bkstate import CAMP_BASE, PHASE, SEEN
 from rules.pairs import _pair_map, propose, PK_DMZ, PK_GUARD, ST_PARTNER  # noqa: F401  (strat reads _pair_map from here)
+from rules.stratframe import emit_is_vtarget
 
 DMZ_OBS_FRESH = DMZ_T * 6  # s (30s): DMZ observation freshness window shared with peace.py
 DMZ_VIABLE_N = 2           # healthy combat armies within FRONT_R of target village for a viable border action
@@ -198,11 +198,9 @@ def build_dmzv(cx):
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 0, e), offset='end')
     # an enclave (ENCL_N of its neighbour regions ours, not E's home) is a DMZ village whatever E's border count
     _near_base(fb, b, cx, e, 1, 'end')
-    # base-kill plan (rules/bkill.py, level >= 1): every village of the leader outside its home is a DMZ village:
+    # base-kill plan (rules/bkill.py, level >= 1): every village of V_TGT or V_TGT2 outside its home is a DMZ village:
     # liberated first, never pillaged (user: Smugglers pillaged the clear leader Fremen; liberating cuts its hegemony)
-    bkt = _bk_target(fb, b, cx, 0, 'bk_no')
-    fb.op('JEq', a=e, b=bkt, offset='yes')
-    fb.label('bk_no')
+    emit_is_vtarget(fb, b, cx, 0, e, yes='yes')
     z0 = b.call('ent.Entity.get_zone', 1)
     fb.op('JNull', reg=z0, offset='end')
     _enclave(fb, b, cx, z0, 0, 'yes')
