@@ -4,8 +4,9 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
-- **Step 97 (verified offline, live in Match #139 `corrino-fev`):**
+- **Step 97 (`3ffb389`, live-verified in Match #139):**
   - `bkcamp/numbers.py` (656L): Updated `emit_press_retry` to require a real reachable force (`rch_n >= 3` and `rch_pw >= 0.35 * tot_pw`) before clearing `VK_UNR_B`, preventing lone forward raiders from reopening `intervene` and causing `intervene <-> disrupt` ping-pong.
+  - **Match #139 (`corrino-fev`, `3ffb389`, `20261230-092232-8187873d-b00e0a9522.log`):** Loss by 1 day — Fremen Economy `g=8,210` while Corrino reached **`29,738` Hegemony (`d=1`)** (`HEALTH OK`, `0` Corrino warnings, `10/10` taxes, `22/24` rotation survival; **solo-destroyed Ecaz `Foliage` at `g=7,663`**, `kstrike 4`). Step 97 verified PASS: **0 `intervene <-> disrupt` ping-pongs** (vs 9× in #137). Ecaz's death dumped `405` open shares (`px 1,719 -> 310`), letting Insane Fremen (`+1,262–1,651/d` Solari) close CHOAM 1 day ahead of Corrino's Hegemony win.
 
 - **Step 96 (`355c44a`, live-verified in Match #138):** Harkonnen & universal macro fixes from Match #136 (`build.py`, `factions/harkonnen/oppress.py`, `spicearb.py`):
   - `build.py` (1,230L): Removed `rfaf` bypass in `build_spice_first` and exempted `Refinery` from `build_airfield`'s `afw` drop so un-harvested Spice fields always build `Refinery` first.
