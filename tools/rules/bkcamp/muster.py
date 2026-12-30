@@ -243,6 +243,8 @@ def _emit_muster(c):
     # the `footx` row's `ms` / `ng` / `nl` are written before the first exit to `ff_d` (it logs them on every path)
     ffms = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffms, src=zero)
+    ffdrop = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ffdrop, src=zero)
     ffng, ffnl2 = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ffng, src=zero)
     fb.op('Mov', dst=ffnl2, src=zero)
@@ -366,14 +368,26 @@ def _emit_muster(c):
     fb.op('Bool', dst=fftp, value=False)
     ffbv = _global_map(fb, b, cx, bks.FOOT_CLAIM)
     ffbt = _global_map(fb, b, cx, bks.FOOT_CLAIM_T)
-    # our armies' largest max supply: the reach projection of `_foot_reach` (shared.py) uses it, as `_arrive_gate(full=True)` does
+    # Keep the best unaided supply and the best eligible Supply Drop recipient separate.
     ffmj = fb.reg(cx.t('i32'))
     ffma = _army_loop(fb, b, my, mlen, ffmj, 'ffm', 'ffmd')
     fb.op('JNotNull', reg=b.field(ffma, 'harvestComponent'), offset='ffm')
-    fb.op('JSGte', a=ffms, b=b.call('ent.Army.get_maxSupply', ffma), offset='ffm')
-    fb.op('Mov', dst=ffms, src=b.call('ent.Army.get_maxSupply', ffma))
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', ffma), offset='ffm')
+    max_sup = b.call('ent.Army.get_maxSupply', ffma)
+    fb.op('JSGte', a=ffms, b=max_sup, offset='ffm_drop')
+    fb.op('Mov', dst=ffms, src=max_sup)
+    fb.label('ffm_drop')
+    fb.op('JSGte', a=ffdrop, b=max_sup, offset='ffm')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', ffma), offset='ffm')
+    fb.op('Mov', dst=ffdrop, src=max_sup)
     fb.op('JAlways', offset='ffm')
     fb.label('ffmd')
+    # One inventory and price check per scan, shared by every candidate.
+    ffcan = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ffcan, value=False)
+    fb.op('JSLte', a=ffdrop, b=zero, offset='ffm_budget')
+    fb.op('Call2', dst=ffcan, fun=helpers['drop_budget'], arg0=fac, arg1=ffcan)
+    fb.label('ffm_budget')
     # stack reach from our land is `_village_leg` with `ffms` (no fixed floor; dry armies lose up to full life/day)
     # `ng` not nearer base than staging, `nl` out of supply reach (`ffrc` declared before first `ff_d` exit)
     b.loop_head('ffl')
@@ -423,7 +437,7 @@ def _emit_muster(c):
     fb.op('Bool', dst=ffst, value=True)
     fb.op('JEq', a=ffbf, b=fac, offset='ffl_k')
     fb.op('JEq', a=ffof, b=fac, offset='ffl_k')
-    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True, new_ids=c.new_ids, tmp=ok)
+    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True, drop_ms=ffdrop, drop_ok=ffcan, new_ids=c.new_ids, tmp=ok)
     fb.op('JAlways', offset='ffl_k')
     # step: gain >= BC_STEP_MIN_GAIN toward base and within stack supply reach (Match #27 / 20261218-091121)
     fb.label('ffl_ng')
@@ -437,7 +451,7 @@ def _emit_muster(c):
     fb.op('JEq', a=ffbf, b=fac, offset='ffl_k')
     fb.op('JEq', a=ffof, b=fac, offset='ffl_k')
     fb.op('JNull', reg=stg, offset='ffl_k')
-    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True, new_ids=c.new_ids, tmp=ok)
+    _village_leg(fb, b, cx, helpers, fac, ffse, ffc, ffms, 'ffl_nl', from_land=True, drop_ms=ffdrop, drop_ok=ffcan, new_ids=c.new_ids, tmp=ok)
     fb.label('ffl_k')
     ffo = b.call('ent.Entity.get_owner', ffc)
     fb.op('JNull', reg=ffo, offset='ffl_own')
@@ -564,7 +578,7 @@ def _emit_muster(c):
     # 1300 s, while the guarded Tab-Al'nun / Birnin ranked ahead of Za-iel 447 and Zay-dak 533, whose capture put the armies in
     # reach; progress.md "Foothold chain"): a candidate that does not bring the base in reach ranks after every one that does; among
     # each kind the order above is unchanged (it replaces "every foothold first" only across the reach line)
-    _foot_reach(fb, b, cx, helpers, fac, ffc, be, ffms, ffrc)
+    _foot_reach(fb, b, cx, helpers, fac, ffc, be, ffms, ffdrop, ffrc)
     fb.op('JTrue', cond=ffrc, offset='ffl_rk')
     fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_REACH_KEY))
     fb.label('ffl_rk')
@@ -684,7 +698,7 @@ def _emit_muster(c):
         fb.label('ff_pl')
     # our armies at the running capture's village, every pass (`ffsn`; the `footsg` count below is throttled): the denial hold's idle stamp reads it
     fb.op('JNull', reg=ffv, offset='sn_d')
-    _foot_reach(fb, b, cx, helpers, fac, ffv, be, ffms, ffrc)  # `rch` for both `footcap` log and `dn_run` stepping-stone reserve
+    _foot_reach(fb, b, cx, helpers, fac, ffv, be, ffms, ffdrop, ffrc)  # `rch` for both `footcap` log and `dn_run` stepping-stone reserve
     # the campaign's own siege under a Cease Fire (killplan 20261218-100309: 15 armies idle ~350 s on Arn-Al'nit, no `cfire` row): the shared decision
     fb.op('CallN', dst=cfo, fun=helpers['cfocc'], args=[fac, ffv])
     snj = fb.reg(cx.t('i32'))

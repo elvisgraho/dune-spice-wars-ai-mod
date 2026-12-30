@@ -492,7 +492,8 @@ proposing an action; it cannot grant permission to move another mission's army.
     `opsbrain/assassin.py`, `factions/harkonnen/vapors.py`, `opsbrain/ceasefire.py`):* frees slots in order:
     expired Cell Search > detected assassination (blocks others, requires Solari for quote, skips
     `CellFound` villages) > campaign Supply Drop > designated preparer freeing non-`KEEP_BK` slot
-    for Defense Breaches. One preparer per coalition (fresh kit > fresh Landsraad readiness with least
+    for Defense Breaches. A campaign cancellation requires an unlocked replacement and enough
+    Intel and Solari for its current quote. One preparer per coalition (fresh kit > fresh Landsraad readiness with least
     `kit_eta` > state order). Roleplay bans block Marauders Raid. Toxic Vapors requires `VAP_MIN_L`
     and `VAP_FRIEND_K` (plus base trigger); Atreides base Cease Fire fires below `OPS_CFB_LIFE` with
     enemy >= `RALLY_MIN_H` when forecast < `OPS_CF_HOPE` or base fall ETA < `OPS_CFB_FALL` (180 s).
@@ -728,8 +729,13 @@ untouched):
 - **Campaign reach (`bcrr`).** When a full kill misses the Hegemony deadline, 30 seconds of zero
   reachable power in phase 0 outside home defense shifts pressure to villages
   (`vplan res=unreachable`). Once the reach post expires, the planner checks the same base every
-  `REACH_FRESH` seconds. A combat unit that can arrive or a fresh partner post with reachable
-  power reopens the attempt. This check leaves current movement routes intact. The campaign
+  `REACH_FRESH` seconds. A fresh partner post with reachable power can reopen the attempt.
+  Otherwise at least three positive-power armies representing 35% of healthy combat power must
+  be able to arrive. A 30-unit improvement in no-drain distance or 180 seconds since the initial
+  block or last drop retry allows the planner to repeat this test with one prospective Supply Drop.
+  Distance and time are tracked per faction and base. Planning can anticipate Guild staffing,
+  checks the operation quote and slot availability, and respects Cell Search and protected operations.
+  A hypothetical drop never changes movement routes or grants dispatch credit. The campaign
   still requires the usual muster and launch strength. A new base, a base at or below
   `VP_DAMAGED`, a held finish or a live strike bypasses the retry wait.
 - **Kit wait, ETA, release and Intel pooling (`opsbrain/designate.py`, `opsbrain/buying.py`,
@@ -767,7 +773,9 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   arrival (`_arrive_gate`) projects supply minus off-land route (`aimod_rlenw`, +`RLEN_WORM_D` once
   if worm-prone) minus ring fight (waived under Supply Drop and active march pull), converting
   shortfall to dry health loss (`DRY_DEATH_D`) vs `BC_DEP_LIFE` (`BC_ARR_LIFE_DMG` on damaged base).
-  Armies >= `BC_VAN_SUP` (0.9) use actual supply in `full+idle` reach. All-`gfar` go members run
+  Only non-mechanical armies get Supply Drop credit. Foothold selection compares the best unaided
+  walk with the best eligible recipient's assisted walk. Armies >= `BC_VAN_SUP` (0.9) use actual
+  supply in `full+idle` reach. All-`gfar` go members run
   muster footholds (`gofoot`). *Filtering & protection:* power tests add turret cover and skip
   unattackable villages (`canBeAttacked`), advancing on failure; third-party at-war villages rank
   after neutral/leader (never Peace partners); foothold candidates hold against neutral raids
@@ -780,7 +788,11 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   `opsbrain/bkjam.py`, `warready.py`).** Stacks form on own staging and depart per army by
   `getSpeed` to hit `kdue` together (`BC_ARR_RING` 130; no enemy-land rendezvous); first late send
   may slip `kdue` up to `BC_KS_SLIP_MAX`; non-members arriving > `BC_KS_DECIDE_T` late skip; live
-  footholds delay initial `kdue` by `min(remaining village launch, BC_FH_MAX_T)`. Ring counts
+  footholds delay initial `kdue` by `min(remaining village launch, BC_FH_MAX_T)`. Emergency holds,
+  active retreats and worm escapes exclude armies from muster and retry power. Before a due
+  time exists, arrivals must be within 600 units of the base. Early bar commits can wait up to
+  25 seconds for nearby marchers even when they already count toward present power. Only
+  positive-power armies present or still arriving count toward the assembly share. Ring counts
   `_ready_gate` attackers (micro `flee_owned` excluded) and commits on mass bar
   (`BC_KS_RING_M * sqrt(life) * strongest M`), `arrive`, `plateau`, `timeout`, or `melt` (reading
   `max(ring, near)` so base fighters do not trigger false melt); below floor aborts (`kabort` ->

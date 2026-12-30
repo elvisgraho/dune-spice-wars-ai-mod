@@ -50,7 +50,7 @@ def land_level(fb, b, cx, fac):
 
 def kit_eta(fb, b, cx, fac, eta):
     """eta (f64 reg) = seconds until `fac` can pay Defense Breaches (MDefenseSabotage): the engine's quote (`getMissionCost` of
-    its available-missions entry, as slots._kit_buyable) against its Intel and Solari stock at its net production per day
+    its available-missions entry, as slots._campaign_buyable) against its Intel and Solari stock at its net production per day
     (`getCachedResNetProd`, 30 s a day; the longer of the two). 0: payable now. bks.KIT_ETA_NONE: not on its list, locked
     (below Landsraad 2), or short of a resource it does not produce. Falls through."""
     u = _uid('ke')

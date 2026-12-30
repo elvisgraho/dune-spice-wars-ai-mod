@@ -109,6 +109,7 @@ from rules.peacepledge import build_peace_activate, build_peace_cmd, build_peace
 from rules.councilspk import build_council_speaker_observer
 from rules.victory import build_victory_tick
 from rules.bkcamp import build_bk_campaign
+from rules.bkcamp.numbers import build_press_force
 from rules.bkcamp.shared import BC_DEP_LIFE, BC_DEP_SUP, build_agate, build_ndland
 from rules.denwait import build_denwait
 from rules.bkcamp.gobasis import build_gobasis
@@ -116,6 +117,7 @@ from rules.micro import fix_micro_inputs
 from rules.leave import build_leave
 from rules.focus import build_focus
 from rules.opsbrain import build_ops, build_ops_buy, build_agent_steer, build_assassin_rows
+from rules.opsbrain.slots import build_drop_budget
 from rules.drain import build_drain
 from rules.sqlaw import build_sqr
 from rules.orni import build_orni
@@ -354,8 +356,13 @@ def _install(cx, helpers, new_ids):
     for flags in ((True, True, False, True), (False, True, True, False), (False, True, False, False), (True, True, False, False), (False, False, False, False)):
         helpers[('agate',) + flags] = build_agate(cx, helpers, **dict(zip(('full', 'route', 'march', 'idle'), flags)))  # bkcamp/shared.py: the arrival gate, one function per flag set (`_arrive_gate` calls it)
         new_ids.add(helpers[('agate',) + flags])
-    helpers['press_reach'] = build_agate(cx, helpers, full=True, route=True, idle=True, remember_route=False)
-    new_ids.add(helpers['press_reach'])
+    for key, drop in (('press_reach', False), ('press_drop_reach', True)):
+        helpers[key] = build_agate(cx, helpers, full=True, route=True, idle=True, remember_route=False, assume_drop=drop)
+        new_ids.add(helpers[key])
+    helpers['press_force'] = build_press_force(cx, helpers)
+    new_ids.add(helpers['press_force'])
+    helpers['drop_budget'] = build_drop_budget(cx)
+    new_ids.add(helpers['drop_budget'])
     helpers['gobasis'] = build_gobasis(cx, helpers)  # bkcamp/gobasis.py: the go's sendable power until an army is sent (phase.py `_emit_gobasis`)
     new_ids.add(helpers['gobasis'])
     relunits = build_relunits(cx, pw)  # rules/release.py: who leaves an occupation under way (release, raid split)

@@ -108,7 +108,7 @@ def emit_press_reach_gate(fb, b, cx, helpers, st, fac, ld, be, rl, clo, liv, rcr
     fb.op('JTrue', cond=liv, offset=u + 'rok')
     fb.op('JNull', reg=be, offset=u + 'rok')
     unrb, unrt = _global_map(fb, b, cx, vk_unr_b), _global_map(fb, b, cx, vk_unr_t)
-    unrd, unrdt = _global_map(fb, b, cx, VK_UNR_D), _global_map(fb, b, cx, VK_UNR_DT)
+    unrd, unrdt = _fac_map(fb, b, cx, VK_UNR_D, fac), _fac_map(fb, b, cx, VK_UNR_DT, fac)
     fb.op('JEq', a=b.call('haxe.ds.ObjectMap.get', unrb, fb.dyn(fac)), b=fb.dyn(be), offset=u + 'chk')
     _ne(fb, b, rl, 'heg', u + 'rok')
     fb.label(u + 'chk')
@@ -142,13 +142,13 @@ def emit_press_reach_gate(fb, b, cx, helpers, st, fac, ld, be, rl, clo, liv, rcr
     emit_press_retry(fb, b, cx, helpers, st, fac, ld, be, t, u + 'clr_r', u + 'stamp')
     fb.label(u + 'stamp')
     if 'ndland' in helpers:
-        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', unrd, fb.dyn(fac)), offset=u + 'sd')
+        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', unrd, fb.dyn(be)), offset=u + 'sd')
         nd0 = fb.reg(cx.t('f64'))
         fb.op('Call2', dst=nd0, fun=helpers['ndland'], arg0=fac, arg1=be)
-        b.call('haxe.ds.ObjectMap.set', unrd, fb.dyn(fac), fb.dyn(nd0))
+        b.call('haxe.ds.ObjectMap.set', unrd, fb.dyn(be), fb.dyn(nd0))
         fb.label(u + 'sd')
-        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', unrdt, fb.dyn(fac)), offset=u + 'sdt')
-        b.call('haxe.ds.ObjectMap.set', unrdt, fb.dyn(fac), fb.dyn(t))
+        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', unrdt, fb.dyn(be)), offset=u + 'sdt')
+        b.call('haxe.ds.ObjectMap.set', unrdt, fb.dyn(be), fb.dyn(t))
         fb.label(u + 'sdt')
     b.call('haxe.ds.ObjectMap.set', unrb, fb.dyn(fac), fb.dyn(be))
     b.call('haxe.ds.ObjectMap.set', unrt, fb.dyn(fac), fb.dyn(t))
@@ -156,8 +156,8 @@ def emit_press_reach_gate(fb, b, cx, helpers, st, fac, ld, be, rl, clo, liv, rcr
     fb.op('Mov', dst=reason, src=fb.string('unreachable'))
     fb.op('JAlways', offset=rej_lbl)
     fb.label(u + 'clr')
-    b.call('haxe.ds.ObjectMap.remove', unrd, fb.dyn(fac))
-    b.call('haxe.ds.ObjectMap.remove', unrdt, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', unrd, fb.dyn(be))
+    b.call('haxe.ds.ObjectMap.remove', unrdt, fb.dyn(be))
     fb.label(u + 'clr_r')
     b.call('haxe.ds.ObjectMap.remove', unrb, fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', unrt, fb.dyn(fac))
@@ -398,7 +398,7 @@ def emit_nh_intervene_ok(fb, b, cx, fac, cur, rl, inc, lr, vtgt, out_pcnt, out_o
     fb.label(u + 'unr')
     # Enforce an already-stamped unreachable ban (`VK_UNR_B[fac] == be`) on non-hegemony routes (`gov`/`choam`)
     # so switching `heg -> gov` cannot bounce back into `intervene:2` via `v_nhg_iv`, while still letting
-    # `emit_press_retry` reopen when `ndland` improves or cooldown expires.
+    # `emit_press_retry` reopen when a force can reach the same base.
     fb.op('JNull', reg=cur, offset=u + 'ok')
     ube = bks.camp_base(fb, b, cx, fac, cur, u + 'ok')
     unrb, unrt = _global_map(fb, b, cx, _VK_UNR_B), _global_map(fb, b, cx, _VK_UNR_T)
@@ -412,7 +412,7 @@ def emit_nh_intervene_ok(fb, b, cx, fac, cur, rl, inc, lr, vtgt, out_pcnt, out_o
     fb.op('JSLt', a=uage, b=b.const('f64', 0), offset=u + 'uclr_all')
     fb.op('JSLt', a=uage, b=b.const('f64', bks.REACH_FRESH), offset=u + 'd')
     cx_h2 = getattr(cx, 'helpers', None) or {}
-    if 'press_reach' in cx_h2:
+    if 'press_force' in cx_h2:
         emit_press_retry(fb, b, cx, cx_h2, ust, fac, cur, ube, ut, u + 'uclr_r', u + 'ustp')
         fb.label(u + 'ustp')
         b.call('haxe.ds.ObjectMap.set', unrt, fb.dyn(fac), fb.dyn(ut))
@@ -420,8 +420,8 @@ def emit_nh_intervene_ok(fb, b, cx, fac, cur, rl, inc, lr, vtgt, out_pcnt, out_o
     else:
         fb.op('JAlways', offset=u + 'd')
     fb.label(u + 'uclr_all')
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_UNR_D), fb.dyn(fac))
-    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_UNR_DT), fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', _fac_map(fb, b, cx, VK_UNR_D, fac), fb.dyn(ube))
+    b.call('haxe.ds.ObjectMap.remove', _fac_map(fb, b, cx, VK_UNR_DT, fac), fb.dyn(ube))
     fb.label(u + 'uclr_r')
     b.call('haxe.ds.ObjectMap.remove', unrb, fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', unrt, fb.dyn(fac))

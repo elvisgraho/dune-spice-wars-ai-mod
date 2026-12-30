@@ -8,7 +8,7 @@ missions once and then answers the requests in priority order, one cancellation 
      every slot is full: cancel one held op so vanilla's checkMissions buys the Cell Search (vanilla owns the purchase
      and the launch; loadouts.py `ops_scores` ranks it above every want while it is wanted). While it is pending (no
      Cell Search yet, whether or not a slot is free) no other request may touch the slots.
-  3. campaign (`why bkdrop`): a base-kill member (plan level >= 2) with no Supply Drop started or held and every slot
+  3. campaign (`why bkdrop`): a base-kill member (plan level >= 2) with a buyable Supply Drop, none started or held and every slot
      full cancels one held op so vanilla buys the drop (the members' slots were full of other ops: match 2026-10-24).
   4. kit (`why kitdrop`): the member that prepares the kit (designate.kit_preparer, Landsraad 2, Intel and Solari covering the
      engine's quote of Defense Breaches) with no Defense Breaches started or held and every slot full cancels one held op
@@ -237,10 +237,9 @@ def _cs_quote(fb, b, cx, mm, q):
     fb.label(u + 'd')
 
 
-def _kit_buyable(fb, b, cx, mm, fac, no):
-    """Fall through when Defense Breaches (MDefenseSabotage) is on the faction's available list, not locked (Landsraad 2) and
-    its Intel and Solari cover the engine's quote (`getMissionCost`, as `_cs_quote`); else jump to `no`. A held op cancelled
-    for a kit that cannot be bought would be lost for nothing."""
+def _campaign_buyable(fb, b, cx, mm, fac, mission, no, *, planning=False):
+    """Check the faction's mission list and actual quote. Planning can anticipate campaign Guild staffing,
+    but a cancellation must wait until the replacement is unlocked."""
     u = _uid('kq')
     avm = b.call('logic.faction.MissionManager.getAvailableMissions', mm)
     fb.op('JNull', reg=avm, offset=no)
@@ -256,16 +255,57 @@ def _kit_buyable(fb, b, cx, mm, fac, no):
     fb.op('JNull', reg=inf, offset=u)
     mid = b.cast(fb.get(inf, 'id'), 'String')
     fb.op('JNull', reg=mid, offset=u)
-    _not_id(fb, b, mid, 'MDefenseSabotage', u)
+    _not_id(fb, b, mid, mission, u)
     tf = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=tf, src=b.cast(fb.get(el, 'targetFaction'), 'ent.Faction'))
-    fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionLocked', mm, inf, tf), offset=no)
+    if not planning:
+        fb.op('JTrue', cond=b.call('logic.faction.MissionManager.isMissionLocked', mm, inf, tf), offset=no)
     cost = b.call('logic.faction.MissionManager.getMissionCost', mm, inf, tf)
     fb.op('JNull', reg=cost, offset=no)
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
-          b=b.call('$HTools.getResAmount', fb.string('Solari'), cost), offset=no)
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
-          b=b.call('$HTools.getResAmount', fb.string('Intel'), cost), offset=no)
+    for name, rid in (('Solari', RES_SOLARI), ('Intel', RES_INTEL)):
+        # A negative balance in a resource the operation does not spend is irrelevant.
+        charge = b.call('$HTools.getResAmount', fb.string(name), cost)
+        fb.op('JSLte', a=charge, b=b.const('f64', 0), offset=u + name)
+        fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', rid)), b=charge, offset=no)
+        fb.label(u + name)
+
+
+def build_drop_budget(cx):
+    """Can a prospective level-two campaign fund a drop without displacing protected operations?
+    Use the arbiter's inventory and priorities, without cancelling anything or posting a demand."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('bool')], cx.t('bool'))
+    b = B(fb)
+    fac, retry = 0, 1
+    ok = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ok, value=False)
+    mm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=mm, offset='done')
+    sl = b.call('logic.faction.MissionManager.getOperationNbSlots', mm)
+    fb.op('JSLte', a=sl, b=b.const('i32', 0), offset='done')
+    gcm = cx.fn('logic.faction.MissionManager.getCompleteMissions')
+    null = fb.reg(cx.code.types[gcm.type.value].definition.args[1].value)
+    fb.op('Null', dst=null)
+    complete = b.call('logic.faction.MissionManager.getCompleteMissions', mm, null)
+    fb.op('JNull', reg=complete, offset='done')
+    # The next mission query inside _scan overwrites the engine's shared result array.
+    held = b.call('hl.types.ArrayObj.copy', complete)
+    n, cs_s, cs_h, _, sd, _, _, expendable = _scan(fb, b, cx, mm, held)
+    fb.op('JSGt', a=sd, b=b.const('i32', 0), offset='yes')
+    _assassination(fb, b, fac, 'capacity')
+    fb.op('JSGt', a=cs_s, b=b.const('i32', 0), offset='capacity')
+    fb.op('JSLte', a=cs_h, b=b.const('i32', 0), offset='done')
+    fb.label('capacity')
+    fb.op('JSLt', a=n, b=sl, offset='price')
+    fb.op('JNull', reg=expendable, offset='done')
+    fb.op('JTrue', cond=retry, offset='price')
+    bks.plan_level_below(fb, b, cx, fac, 2, 'done')
+    fb.label('price')
+    _campaign_buyable(fb, b, cx, mm, fac, 'MSupplyDrop', 'done', planning=True)
+    fb.label('yes')
+    fb.op('Bool', dst=ok, value=True)
+    fb.label('done')
+    fb.op('Ret', ret=ok)
+    return fb.build()
 
 
 def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
@@ -315,6 +355,7 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     fb.op('JSGt', a=sd, b=b.const('i32', 0), offset='sa_kit')
     fb.op('JSLt', a=n, b=sl, offset='sa_kit')
     fb.op('JNull', reg=lbk, offset='sa_kit')
+    _campaign_buyable(fb, b, cx, mm, fac, 'MSupplyDrop', 'sa_kit')
     _throttle(fb, b, cx, 'opbkd', fac, BKD_T, 'sa_kit')
     _cancel(fb, b, cx, helpers, fac, mm, lst, lbk, 'bkdrop', n, sl, ndet, 'sa_end', nofb)
     fb.op('JAlways', offset='sa_end')  # one cancellation per pass
@@ -333,7 +374,7 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     fb.op('JSGt', a=kq, b=b.const('f64', bks.PREP_FRESH), offset='sa_end')
     kit_preparer(fb, b, cx, kst, fac, kld, 'sa_end')
     kit_due(fb, b, cx, kst, fac, kld, 'sa_end')  # the kit is offered only when the strike is due (buying.py): no slot for it before
-    _kit_buyable(fb, b, cx, mm, fac, 'sa_end')
+    _campaign_buyable(fb, b, cx, mm, fac, 'MDefenseSabotage', 'sa_end')
     _throttle(fb, b, cx, 'opkit', fac, BKD_T, 'sa_end')
     _cancel(fb, b, cx, helpers, fac, mm, lst, lbk, 'kitdrop', n, sl, ndet, 'sa_end', nofb)
     fb.label('sa_end')

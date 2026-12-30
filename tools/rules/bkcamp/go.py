@@ -358,12 +358,11 @@ def _emit_go(c):
     fb.op('JTrue', cond=ok, offset='gr_rg')
     fb.op('JAlways', offset='gr_sk')
     fb.label('gr_rg')
-    fb.op('Incr', dst=gtn)
     gqx = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=gqx, fun=pw, arg0=y)
     fb.op('Add', dst=gpw, a=gpw, b=gqx)  # member's dispatch-ready go power (`bcgp`): every ready campaign army, at staging or marching
-    # Exclude zero-power support units (e.g. C_Frigate, Match #33 g=6625) from inflating `gmtr` / `gws` and freezing the forward stack.
-    fb.op('JSLte', a=gqx, b=zero, offset='gr_mw')
+    # Zero-power support still moves with garr, but cannot delay the combat stack or satisfy its on-ring share.
+    fb.op('JSLte', a=gqx, b=zero, offset='gr_d')
     fb.op('Mul', dst=gsq2, a=gmyw, b=gqx)
     fb.op('Add', dst=gws, a=gws, b=gsq2)
     fb.op('JSLte', a=gmyw, b=gmtr, offset='gr_mw')
@@ -409,6 +408,7 @@ def _emit_go(c):
     fb.op('JFalse', cond=is_art, offset='gr_ry2')
     fb.op('Bool', dst=gr_art, value=True)
     fb.label('gr_ry2')
+    fb.op('Incr', dst=gtn)
     fb.op('Add', dst=gprs, a=gprs, b=gqx)
     if amp_kinds:
         fb.op('JFalse', cond=is_amp, offset='gr_ram')
@@ -466,8 +466,10 @@ def _emit_go(c):
     b.call('haxe.ds.ObjectMap.set', agp, y_d, t_dg)
     fb.op('JAlways', offset='ga_cnt')
     fb.label('gr_old')
-    fb.op('JSGt', a=gdq, b=b.const('f64', BC_KS_ARR_R * BC_KS_ARR_R), offset='gr_d')
+    # gr_ar receives getDistTo(base), not the earlier squared distance to the assembly point.
+    fb.op('JSGt', a=gdq, b=b.const('f64', BC_KS_ARR_R), offset='gr_d')
     fb.label('ga_cnt')
+    fb.op('Incr', dst=gtn)  # arrivals passing the deadline and progress checks, or the initial radius check
     fb.op('Add', dst=gparr, a=gparr, b=gqx)
     fb.op('JSGt', a=gdq, b=b.const('f64', BC_KS_RING + BC_KS_BAR_NEAR), offset='gr_d')
     fb.op('Bool', dst=gr_near, value=True)
@@ -1142,17 +1144,13 @@ def _emit_go(c):
     fb.op('JSLte', a=rsarr, b=rq2, offset='ks_bar')
     fb.op('JAlways', offset='ks_rs')
     fb.label('ks_bar')
-    # Ring arrival sync: commit immediately when ring already holds `kfl` AND (`rsarr <= 0` OR `gr_on >= 0.90 * gtn`);
-    # otherwise hold `bar` up to BC_KS_BAR_WAIT s when !urg and stragglers are approaching within BC_KS_BAR_NEAR of ring
-    # (< BC_KS_BAR_SHARE on ring or an approaching siege artillery unit); melt / arrive / plateau / timeout / urg stay immediate.
+    # A close marcher (gr_rym) contributes to present power, not rsarr. Even with rsarr == 0 it can
+    # need time to close. Keep the fast share, urgency, melt and scheduled arrival exits intact.
     fb.op('JFalse', cond=gr_near, offset='ks_bgo')
-    fb.op('JSLt', a=rsum, b=kfl, offset='kb_gr')
-    fb.op('JSLte', a=rsarr, b=zero, offset='ks_bgo')
     fb.op('ToSFloat', dst=rq2, src=gtn)
     fb.op('Mul', dst=rq2, a=rq2, b=b.const('f64', float(BC_KS_BAR_FAST_SHARE)))
     fb.op('ToSFloat', dst=pkq, src=gr_on)
     fb.op('JSGte', a=pkq, b=rq2, offset='ks_bgo')
-    fb.label('kb_gr')
     fb.op('JTrue', cond=gr_art, offset='kb_ch')
     fb.op('ToSFloat', dst=rq2, src=gtn)
     fb.op('Mul', dst=rq2, a=rq2, b=b.const('f64', float(BC_KS_BAR_SHARE)))

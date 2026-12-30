@@ -33,7 +33,6 @@ FF_TRICKLE_IN = 60.0     # armies already within this of a contested foothold st
 FF_TRICKLE_RV_K = 1.2    # coherent stack multiplier over local threat required to override an active `rvlatch`
 FF_TRICKLE_GP_MAX = 240.0  # BC_FF_GATHER_D (180) + 60: beyond this, ff_gather_point fell back to a distant home village
 BC_BAIT_MAX_LB = 280.0   # max off-land leg `leg_d` eligible for Supply Drop reach credit (blocks >280u deep marches)
-SD_INTEL_COST = 100.0    # Intel cost of MSupplyDrop (CDB: 100 Intel)
 DEN_CHOAM_ETA = 60.0     # days floor for DEN_SAVE_FRAC when leader threat route is CHOAM (held at 0-4d by block buys)
 DEN_FALLBACK_AU = 150.0  # fallback Authority reserve when nc == 0 transiently with supply-blocked candidates (`nl > 0`)
 OL_BFS_MAX = 64          # safety cap on contiguous `_nodrain_zone` BFS queue pops in `_emit_offland_rlen`
@@ -566,31 +565,6 @@ def _p0_shuttle_sweep(fb, cx, helpers, free, fac, stg, be, my, mlen, orders, ctr
     fb.op('CallN', dst=dst, fun=fid, args=args)
 
 
-def _sdrop_producible(fb, b, cx, fac, yes):
-    """Jump to `yes` when `fac` can start an `MSupplyDrop` now (Intel >= `SD_INTEL_COST` and a free operation slot);
-    falls through otherwise. Used in `from_land=True` foothold scans so low-Water armies aren't deadlocked at `nc=0`."""
-    u = _uid('sdp')
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
-          b=b.const('f64', SD_INTEL_COST), offset=u + 'n')
-    mm = b.call('ent.Faction.get_missionManager', fac)
-    fb.op('JNull', reg=mm, offset=u + 'n')
-    sl = b.call('logic.faction.MissionManager.getOperationNbSlots', mm)
-    fb.op('JSLte', a=sl, b=b.const('i32', 0), offset=u + 'n')
-    used = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=used, src=b.const('i32', 0))
-    for fn_nm in ('getStartedMissions', 'getCompleteMissions'):
-        gf = cx.fn('logic.faction.MissionManager.' + fn_nm)
-        fnul = fb.reg(cx.code.types[gf.type.value].definition.args[1].value)
-        fb.op('Null', dst=fnul)
-        lst = b.call('logic.faction.MissionManager.' + fn_nm, mm, fnul)
-        nx = _uid('sdm')
-        fb.op('JNull', reg=lst, offset=nx)
-        fb.op('Add', dst=used, a=used, b=b.field(lst, 'length'))
-        fb.label(nx)
-    fb.op('JSLt', a=used, b=sl, offset=yes)
-    fb.label(u + 'n')
-
-
 def emit_deny_fallback(fb, b, cx, fac, ffdn, ffdn0, ffnl2, zero, ok_lbl, no_lbl):
     """Preserve `DENY` on transient `why=4, nc=0` (e.g. brief Water/supply dip): reuse persisted `FOOT_COST` if
     valid (<= `DEN_AUTH_CAP`), else hold `DEN_FALLBACK_AU` when supply-blocked stepping stones exist (`ffnl2 > 0`)."""
@@ -683,8 +657,10 @@ def _foot_drop_credit(fb, b, cx, fac, tgt, yes, army=None):
 
 def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None, *, allow_shuttle=True):
     """Standalone HL helper for `_village_leg` (non-`build_*`, saves ~6 inline copies / ~3.5 KB of stack frame in
-    `build_bk_campaign`). Args: `(fac, x, tgt, sup[, army][, walker]) -> bool` (True = pass, False = short)."""
+    `build_bk_campaign`). Args: `(fac, x, tgt, sup[, drop_ms, drop_ok][, army][, walker]) -> bool`."""
     arg_t = [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('f64')]
+    if from_land:
+        arg_t.extend((cx.t('f64'), cx.t('bool')))
     if has_army:
         arg_t.append(cx.t('ent.Army'))
     if has_walker:
@@ -692,7 +668,9 @@ def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None
     fb = FB(cx, arg_t, cx.t('bool'))
     b = B(fb)
     fac, x, tgt, sup = 0, 1, 2, 3
-    idx = 4
+    if from_land:
+        drop_ms, drop_ok = 4, 5
+    idx = 6 if from_land else 4
     army = idx if has_army else None
     if has_army:
         idx += 1
@@ -802,17 +780,24 @@ def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None
     if from_land:
         fb.op('Add', dst=leg, a=leg, b=b.const('f64', BC_VIL_EMERG_DRY))
     fb.label('vl_nhe')
+    if from_land:
+        # Try the longest unaided walk first. A smaller infantry reserve plus a drop may still reach.
+        fb.op('JSGte', a=leg, b=flr, offset='vl_ok')
+        fb.op('JSLte', a=drop_ms, b=b.const('f64', 0), offset='vl_end')
     # Credit Supply Drop (`SD_DROP_BONUS` up to `BC_BAIT_MAX_LB` 280u off-land, floor `SUP_RESERVE`) for ALL
     # non-mechanical stepping-stone / foothold / bait legs when a drop is free/held/camp/prepping/active (or
-    # producible with Intel + slot during `from_land` candidate scans), breaking low-Water `nc=0` deadlocks.
+    # covered by the campaign's operation budget during `from_land` candidate scans).
     if army is not None:
         fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', army), offset='vl_nd')
     _foot_drop_credit(fb, b, cx, fac, tgt, 'vl_dc')
     _drop_credit(fb, b, cx, fac, tgt, 'vl_dc', prep=True)
     if from_land:
-        _sdrop_producible(fb, b, cx, fac, 'vl_dc')
+        fb.op('JTrue', cond=drop_ok, offset='vl_dc')
     fb.op('JAlways', offset='vl_nd')
     fb.label('vl_dc')
+    if from_land:
+        fb.op('Sub', dst=leg, a=leg, b=sup)
+        fb.op('Add', dst=leg, a=leg, b=drop_ms)
     fb.op('Mov', dst=flr, src=_ratio(fb, b, SUP_RESERVE))
     fb.op('JSGt', a=leg_d, b=b.const('f64', BC_BAIT_MAX_LB), offset='vl_nd')
     fb.op('Add', dst=leg, a=leg, b=b.const('f64', SD_DROP_BONUS))
@@ -841,7 +826,7 @@ def _emit_village_leg(cx, helpers, from_land, has_army, has_walker, new_ids=None
     return fb.build()
 
 
-def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, *, from_land=False, army=None,
+def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, *, from_land=False, drop_ms=None, drop_ok=None, army=None,
                  new_ids=None, tmp=None, allow_shuttle=True):
     """Jump to `short` when the walk of `x` (Entity: army, or staging structure for the pick) to village `tgt` leaves it
     under its arrival floor (`BC_VIL_ARR`, or `SUP_RESERVE` with `_foot_drop_credit`) of supply `sup` (f64); falls through
@@ -855,6 +840,10 @@ def _village_leg(fb, b, cx, helpers, fac, x, tgt, sup, short, walker=None, *, fr
     if new_ids is not None:
         new_ids.add(fid)
     args = [fac, x, tgt, sup]
+    if from_land:
+        if drop_ms is None or drop_ok is None:
+            raise ValueError('Foothold projection needs recipient supply and drop budget')
+        args.extend((drop_ms, drop_ok))
     if army is not None:
         args.append(army)
     if walker is not None:

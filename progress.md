@@ -540,6 +540,13 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Next, in order
 
+- **Campaign logistics and assembly (offline only, live impact unverified).** In a future
+  `hark-sce` run, compare `vplan` transitions after `unreachable` with `bcamp pmx`, drop preparation
+  and village pressure. Watch for both premature retries and missed attacks after gaining a foothold.
+  Check `wflee` against `mflux` and early `kstrike` timing. In the archived #145, unit 4368 fled and
+  entered muster on the same tick (g=5785). Also check mixed mechanical stacks and full operation
+  slots for false reach, unnecessary `opcell why=bkdrop` cancellations and delayed launches.
+
 1. **Close the late-game Hegemony conversion gap (14 -> 17+ structs / faster base-kill finishing on `Atreides`/`Vernius`):** audit why Corrino stayed at `26,459` Hegemony (`14` structs, `+19/d`) at `g=9,753` (target-switching cadence `Atreides 89% -> Harkonnen -> Atreides` + Annex/Authority pace vs Insane `+20%` Authority) and live-verify across `corrino-dom`, `corrino-fev`, and `corrino-afv`.
 2. **Verify other wincons & factions (all 4 wincons enabled):** Political/Governor, Economy/CHOAM, and Domination/Assassination paths across other factions (Ecaz/Vernius/Fremen/Atreides/Harkonnen/Smugglers).
 3. **Concentration beyond base-kill & release gate:** evaluate decisive village/field combat concentration after baseline win-rate checks, then run the multi-seed release gate (`tools/revcompare.py`) and a human-vs-AI match.

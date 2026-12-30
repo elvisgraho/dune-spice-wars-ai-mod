@@ -13,12 +13,12 @@ BC_FC_T = 120        # s: the base's defense = the battle forecast's their side 
 BC_D_FRESH = 30      # s: a member's posted defense reading counts this long
 BC_AMP_MIN = 2       # living controllable structure-amplifying units (e.g. Corrino C_Special) needed for burn-stacking credit
 BC_AMP_K = 1.0       # power multiplier for po / pmo (and mo when >= BC_AMP_MIN in muster); 1.0 keeps raw army power authoritative (burn-stacking adds 0 power vs enemy armies Da)
-BC_UNR_ND_GAIN = 30.0  # u: ndland improvement that immediately retries `intervene:2` within Supply Drop range
+BC_UNR_ND_GAIN = 30.0  # u: ndland improvement that allows testing a new Supply Drop before cooldown expires
 BC_UNR_DROP_CD = 180.0  # s: cooldown between drop-range retries when ndland did not improve (prevents 30s oscillation)
-BC_UNR_MIN_N = 3        # minimum reachable combat armies needed to clear `VK_UNR_B` without Supply Drop range
+BC_UNR_MIN_N = 3        # minimum reachable combat armies, including retries that need a new Supply Drop
 BC_UNR_MIN_SH = 0.35    # minimum reachable share of combat army power needed to clear `VK_UNR_B`
-VK_UNR_D = 'vkud'    # faction -> last ndland(fac, be) recorded while `VK_UNR_B` is active
-VK_UNR_DT = 'vkudt'  # faction -> game time of last drop-range retry / initial unreachable stamp
+VK_UNR_D = 'vkud'    # faction -> base -> last no-drain distance for a drop retry
+VK_UNR_DT = 'vkudt'  # faction -> base -> game time of last drop retry / initial unreachable stamp
 
 
 # the `mflux` state codes: where an own army stood in the member's M / Pm this pass (0 = not seen before)
@@ -82,20 +82,26 @@ def _partner_loop(fb, b, cx, st, fac, ld, be, t, loop, done):
     return x
 
 
-def emit_press_retry(fb, b, cx, helpers, st, fac, ld, be, t, retry, blocked):
-    """After zero reach, check for a possible arrival without claiming armies or publishing a route.
-    Also breaks the `unreachable <-> disrupt:1` logistics catch-22: when `fac` has healthy combat armies and
-    now owns land within Supply Drop range (`ndland(fac, be) <= BC_DROP_MAX_LB + BC_ARR_RING`), allow retrying
-    `intervene:2` immediately on a `ndland` improvement (`>= BC_UNR_ND_GAIN`) or after `BC_UNR_DROP_CD` s so
-    `sdrop` can prep `MSupplyDrop` without oscillating every cooldown tick."""
-    u = _uid('vpre')
-    x = _partner_loop(fb, b, cx, st, fac, ld, be, t, u + 'p', u + 'own')
-    pm = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), x, u + 'p')
-    fb.op('JSGt', a=pm, b=b.const('f64', 0), offset=retry)
-    fb.op('JAlways', offset=u + 'p')
-    fb.label(u + 'own')
-    has_army = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=has_army, value=False)
+def _skip_retreating(fb, b, cx, helpers, a, t, busy):
+    """Emergency owners and accepted retreats outrank the campaign even before a strike is committed."""
+    u = _uid('bkret')
+    held = fb.reg(cx.t('bool'))
+    _emerg_held(fb, b, cx, a, held, u + 'free')
+    fb.op('JAlways', offset=busy)
+    fb.label(u + 'free')
+    flee_owned(fb, b, cx, a, t, u + 'nf')
+    fb.op('JAlways', offset=busy)
+    fb.label(u + 'nf')
+    fb.op('Call1', dst=held, fun=helpers['wormonly'], arg0=a)
+    fb.op('JTrue', cond=held, offset=busy)
+
+
+def build_press_force(cx, helpers):
+    """Can enough healthy combat power reach this base, with actual logistics or one prospective drop?"""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('bool')], cx.t('bool'))
+    b = B(fb)
+    fac, be, t, drop = 0, 1, 2, 3
+    u = _uid('vpf')
     rch_n = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=rch_n, src=b.const('i32', 0))
     tot_pw = fb.reg(cx.t('f64'))
@@ -103,55 +109,77 @@ def emit_press_retry(fb, b, cx, helpers, st, fac, ld, be, t, retry, blocked):
     rch_pw = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rch_pw, src=b.const('f64', 0.0))
     apw = fb.reg(cx.t('f64'))
-    arr, n = _my_armies(fb, b, fac, blocked)
+    arr, n = _my_armies(fb, b, fac, 'no')
     a = _army_loop(fb, b, arr, n, fb.reg(cx.t('i32')), u + 'a', u + 'chk')
     fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset=u + 'a')
     _combat_army(fb, b, cx, a, be, u + 'a')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=u + 'a')
-    fb.op('Bool', dst=has_army, value=True)
-    if 'pw' in helpers:
-        fb.op('Call1', dst=apw, fun=helpers['pw'], arg0=a)
-    else:
-        fb.op('Mov', dst=apw, src=b.const('f64', 1.0))
+    fb.op('Call1', dst=apw, fun=helpers['pw'], arg0=a)
+    fb.op('JSLte', a=apw, b=b.const('f64', 0), offset=u + 'a')
     fb.op('Add', dst=tot_pw, a=tot_pw, b=apw)
+    _skip_retreating(fb, b, cx, helpers, a, t, u + 'a')
     ok = fb.reg(cx.t('bool'))
+    fb.op('JFalse', cond=drop, offset=u + 'normal')
+    fb.op('Call2', dst=ok, fun=helpers['press_drop_reach'], arg0=a, arg1=be)
+    fb.op('JAlways', offset=u + 'tested')
+    fb.label(u + 'normal')
     fb.op('Call2', dst=ok, fun=helpers['press_reach'], arg0=a, arg1=be)
+    fb.label(u + 'tested')
     fb.op('JFalse', cond=ok, offset=u + 'a')
     fb.op('Incr', dst=rch_n)
     fb.op('Add', dst=rch_pw, a=rch_pw, b=apw)
     fb.op('JAlways', offset=u + 'a')
     fb.label(u + 'chk')
-    fb.op('JSLt', a=rch_n, b=b.const('i32', BC_UNR_MIN_N), offset=u + 'drop')
-    fb.op('JSLte', a=tot_pw, b=b.const('f64', 0.0), offset=u + 'drop')
+    fb.op('JSLt', a=rch_n, b=b.const('i32', BC_UNR_MIN_N), offset='no')
     req_pw = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=req_pw, a=tot_pw, b=b.const('f64', BC_UNR_MIN_SH))
-    fb.op('JSGte', a=rch_pw, b=req_pw, offset=retry)
-    fb.label(u + 'drop')
-    fb.op('JFalse', cond=has_army, offset=blocked)
-    if 'ndland' not in helpers:
-        fb.op('JAlways', offset=blocked)
-        return
+    fb.op('JSLt', a=rch_pw, b=req_pw, offset='no')
+    fb.op('Bool', dst=ok, value=True)
+    fb.op('Ret', ret=ok)
+    fb.label('no')
+    fb.op('Bool', dst=ok, value=False)
+    fb.op('Ret', ret=ok)
+    return fb.build()
+
+
+def emit_press_retry(fb, b, cx, helpers, st, fac, ld, be, t, retry, blocked):
+    """Retry on fresh partner reach or a viable own force. A better foothold or elapsed cooldown only
+    permits testing a new Supply Drop. Neither one proves the force could actually make the walk."""
+    u = _uid('vpre')
+    x = _partner_loop(fb, b, cx, st, fac, ld, be, t, u + 'p', u + 'own')
+    pm = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), x, u + 'p')
+    fb.op('JSGt', a=pm, b=b.const('f64', 0), offset=retry)
+    fb.op('JAlways', offset=u + 'p')
+    fb.label(u + 'own')
+    ok, drop = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=drop, value=False)
+    fb.op('Call4', dst=ok, fun=helpers['press_force'], arg0=fac, arg1=be, arg2=t, arg3=drop)
+    fb.op('JTrue', cond=ok, offset=retry)
+    # Already included in the projection above: a second drop cannot stack its credit.
+    _drop_credit(fb, b, cx, fac, be, blocked, prep=True)
     nd = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=nd, fun=helpers['ndland'], arg0=fac, arg1=be)
-    unrd = _global_map(fb, b, cx, VK_UNR_D)
-    unrdt = _global_map(fb, b, cx, VK_UNR_DT)
+    unrd = _fac_map(fb, b, cx, VK_UNR_D, fac)
+    unrdt = _fac_map(fb, b, cx, VK_UNR_DT, fac)
     fb.op('JSGt', a=nd, b=b.const('f64', float(BC_DROP_MAX_LB + BC_ARR_RING)), offset=u + 'far')
-    pdv = b.call('haxe.ds.ObjectMap.get', unrd, fb.dyn(fac))
-    fb.op('JNull', reg=pdv, offset=u + 'cd')
-    prev_d = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=prev_d, src=pdv)
+    prev_d = _map_val(fb, b, cx, unrd, be, u + 'cd')
     fb.op('Sub', dst=prev_d, a=prev_d, b=b.const('f64', BC_UNR_ND_GAIN))
     fb.op('JSLte', a=nd, b=prev_d, offset=u + 'dok')
     fb.label(u + 'cd')
-    age = _age(fb, b, cx, unrdt, fac, t, u + 'dok')
+    age = _age(fb, b, cx, unrdt, be, t, u + 'dok')
     fb.op('JSLt', a=age, b=b.const('f64', 0), offset=u + 'dok')
     fb.op('JSLt', a=age, b=b.const('f64', BC_UNR_DROP_CD), offset=blocked)
     fb.label(u + 'dok')
-    b.call('haxe.ds.ObjectMap.set', unrd, fb.dyn(fac), fb.dyn(nd))
-    b.call('haxe.ds.ObjectMap.set', unrdt, fb.dyn(fac), fb.dyn(t))
+    fb.op('Bool', dst=drop, value=True)
+    fb.op('Call2', dst=ok, fun=helpers['drop_budget'], arg0=fac, arg1=drop)
+    fb.op('JFalse', cond=ok, offset=blocked)
+    fb.op('Call4', dst=ok, fun=helpers['press_force'], arg0=fac, arg1=be, arg2=t, arg3=drop)
+    fb.op('JFalse', cond=ok, offset=blocked)
+    b.call('haxe.ds.ObjectMap.set', unrd, fb.dyn(be), fb.dyn(nd))
+    b.call('haxe.ds.ObjectMap.set', unrdt, fb.dyn(be), fb.dyn(t))
     fb.op('JAlways', offset=retry)
     fb.label(u + 'far')
-    b.call('haxe.ds.ObjectMap.set', unrd, fb.dyn(fac), fb.dyn(nd))
+    b.call('haxe.ds.ObjectMap.set', unrd, fb.dyn(be), fb.dyn(nd))
     fb.op('JAlways', offset=blocked)
 
 
@@ -344,6 +372,7 @@ def _emit_numbers(c):
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, mse), b=msd, offset='m_in')
     fb.op('Bool', dst=inm, value=True)
     fb.label('m_in')
+    _skip_retreating(fb, b, cx, helpers, a, t, 'm_bz')
     # mustered = can launch: before the go an army the dispatch refills first (BC_DEP_LIFE / BC_DEP_SUP, the muster's and the
     # ring march's `_ready_gate`) is power, not mustered power (match 20261216-202515: M = P = 1.2M at the go while 34
     # armies were skipped `refill`, the ring read 0 and the go aborted at 160 s). From the go on the same two tests run for an
@@ -364,16 +393,6 @@ def _emit_numbers(c):
     # strike of another plan): the dispatch skips it `busy`, so counting it overstated the force the go could ever bring
     # (killplan 122247: strikes of 183k, 18-36k against a 1.14M defense while M read 845k)
     fb.label('m_own')
-    # ... nor one an emergency owner holds (a rotation walking out, a worm flee): the dispatch skips it too (`_claimed` held),
-    # so a fleeing wave army is no mustered power until its hold ends
-    meh = fb.reg(cx.t('bool'))
-    _emerg_held(fb, b, cx, a, meh, 'm_eh')
-    fb.op('JAlways', offset='m_bz')
-    fb.label('m_eh')
-    # ... nor one on an accepted Flee Move to a point it has not reached (micro's fight retreat owns it: `flee_owned`)
-    flee_owned(fb, b, cx, a, t, 'm_nf')
-    fb.op('JAlways', offset='m_bz')
-    fb.label('m_nf')
     fb.op('Null', dst=orders)
     octl0 = b.field(ao, 'aiController')
     fb.op('JNull', reg=octl0, offset='m_ng')
