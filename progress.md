@@ -4,6 +4,13 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
+- **Step 93, Assassin recruitment and dispatch. Offline checks only.**
+  - Check that early training leaves enough Intel for the target's remaining cells and launch.
+    With a 500 Intel launch and no unpaid cells, training needs 700 Intel or 600 with
+    Negotiation Tactics. Once the launch is paid, only the recruit price remains.
+  - When last-cell defense diverts an Assassin, check for same-tick dispatch of an available
+    replacement below the 0.75 factor threshold. Orders with no living Assassin should clear.
+
 - **Step 92, rival agents and assassination planning. Offline checks only.**
   - In #133 Harkonnen launched an Infiltration Cells operation against Ecaz at g3225,
     rejected Ecaz at g3280 (65 days available, 75 estimated) and reacquired it at g3347.

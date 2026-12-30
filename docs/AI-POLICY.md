@@ -509,6 +509,12 @@ proposing an action; it cannot grant permission to move another mission's army.
     preserve the launch price when ready and avoid delaying a plan past its deadline.
     A planted cell gives extra time to retain a plan without changing the actual threat date.
     Never retarget an active run. Cancel only if even full speed cannot beat the rival.
+  - [Assassin recruitment and dispatch](../tools/rules/opsbrain/assassin.py) allow early training
+    after the first planted cell if the remaining Intel covers unpaid cells and launch on that
+    target. Once the operation is active, a replacement can use the full Intel stock. Living
+    Assassins, including those in transit, and queued recruits prevent duplicate purchases.
+    Check outgoing orders after cell defense has made any diversions. Only a living Assassin
+    on a valid order counts as en route.
 
 ### 5b. Strategic director
 

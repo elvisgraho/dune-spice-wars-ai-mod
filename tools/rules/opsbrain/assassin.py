@@ -1,12 +1,8 @@
 """Assassination outcome rows (offense and defense) and the Cell Search candidate filter.
 
-Vanilla owns the whole assassination: target pick (`Spying.checkAssassinationTarget`, Statecraft AIs only, once the
-spy manager holds more than five agents), cells (`InfiltrationCells`), purchase and launch (`Assassination` ability ->
-`SpyManager.startAssassination`), progress (`updateAssassinations`), the cancel when the cells are gone
-(`Spying.checkCancelAssassination`: `getAssassinationInfiltrationCellCount() == 0`) and the cell hunt (Cell Search ->
-village `InfiltrationState` -> `Investigate` order -> `Structure.completeInvestigation`). Nothing here decides the
-attack. Every wrapper below calls vanilla first (or reads before it) and logs from the same engine reads the engine
-uses; it consumes no randomness and scans nothing the engine does not already scan.
+The engine owns mission execution, progress and cancellation when cells are lost.
+The racer rule steers target selection. These wrappers also handle recruitment,
+dispatch, cell defense and investigation recovery, alongside the outcome rows.
 
 Rows (sparse: on change, never a heartbeat):
   `opatg` f, to, was, lv, ag, cia, race, eta, need: the assassination target of a faction changed (to / was null = none). lv = the
@@ -38,18 +34,20 @@ village is only cleared by an Investigate order (`completeInvestigation`: cells 
 removes the located villages from the candidate list before vanilla scores it; when every candidate is located it
 passes vanilla's list through (an empty list would hand `pickMapWeight` nothing). A faction on vanilla AI
 (`VANILLA_FACTIONS`) keeps vanilla's list (vgate)."""
-from rules.common import *  # noqa: F401,F403
+from rules.common import (
+    ACTION, B, CANCEL, FB, P_CONTEST, RES_INTEL, RES_SOLARI, _army_loop, _global_map, _has_trait,
+    _log_ev, _my_armies, _new_array, _order_of, _ratio, _state, _throttle, _uid, game_rows,
+)
 from rules import bkstate as bks
 from rules.armyclaims import _claimed
 from rules.commands import _order_change
 from rules.vgate import gate_site
-from rules.opsbrain.asnrace import emit_race
+from rules.opsbrain.asnbudget import recruit_intel, setup, target_budget
+from rules.opsbrain.asnrace import _get_cell_count_fn, emit_race
 from rules.opsbrain.celldef import build_celldef
 
 ASN_BANDS = 5        # `opatk` prog rows: one per fifth of the cap (progress / Const.valueCache[492])
 ASN_FACTOR_SEND = 0.75   # factor floor to dispatch an Assassin (up from vanilla's 0.50 on Hard/Insane)
-ASN_BUY_INTEL = 200.0    # Assassin recruitment Intel cost (base)
-ASN_BUY_INTEL_DISC = 100.0  # ... halved when NegotiationTactics is researched
 CSF_LOG = 30         # s: `opcsf` period per faction
 INV_STUCK_T = 5      # s: grace window before cancelling an Investigate(v) order in Action with no unit doing InvestigateVillage
 INV_PREP = 2         # AIOrder.phase: Preparation (2..4 = Preparation / Regroup / Engage)
@@ -963,26 +961,7 @@ def build_inv_recover(cx, helpers, new_ids, pretrain_fid=None):
         pt_at = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(pt_f)),
                        'ent.Faction')
         fb.op('JNull', reg=pt_at, offset='pt_end')
-        pt_dv = b.call('ent.Faction.get_developments', pt_f)
-        fb.op('JNull', reg=pt_dv, offset='pt_end')
-        fb.op('JTrue', cond=b.call('logic.faction.Developments.has', pt_dv, fb.string('SpyingLogistic')),
-              offset='pt_dvok')
-        fb.op('JFalse', cond=b.call('logic.faction.Developments.has', pt_dv, fb.string('PhysicalWiring')),
-              offset='pt_end')
-        fb.label('pt_dvok')
-        pt_za = b.cast(fb.get(pt_at, 'zones', 'array'), 'hl.types.ArrayObj')
-        fb.op('JNull', reg=pt_za, offset='pt_end')
-        pt_i = fb.reg(cx.t('i32'))
-        fb.op('Mov', dst=pt_i, src=b.const('i32', 0))
-        b.loop_head('pt_zl')
-        fb.op('JSGte', a=pt_i, b=b.field(pt_za, 'length'), offset='pt_end')
-        pt_z = b.as_a(b.call('hl.types.ArrayObj.getDyn', pt_za, pt_i), 'ent.Zone', 'pt_zn')
-        fb.op('JTrue', cond=b.call('ent.Zone.hasInfiltrationCell', pt_z, pt_f), offset='pt_buy')
-        fb.label('pt_zn')
-        fb.op('Incr', dst=pt_i)
-        fb.op('JAlways', offset='pt_zl')
-        fb.label('pt_buy')
-        fb.op('Call1', dst=void, fun=pretrain_fid, arg0=0)
+        fb.op('Call2', dst=void, fun=pretrain_fid, arg0=0, arg1=pt_at)
         fb.label('pt_end')
         fb.end_try(g_pt)
     disp_ok = fb.reg(cx.t('bool'))
@@ -1004,10 +983,11 @@ def build_inv_recover(cx, helpers, new_ids, pretrain_fid=None):
 
 
 def _build_asn_pretrain(cx, new_ids):
-    """Helper `(logic.ai.Spying) -> void`: if the faction owns 0 living `Assassin_Trait` armies and has 0 queued
-    `Assassin` recruitments on its main base, buy one via `controller.buyUnit('Assassin')` as soon as Intel covers
-    the price (200 Intel, or 100 with `NegotiationTactics`)."""
-    fb = FB(cx, [cx.t('logic.ai.Spying')], cx.t('void'))
+    """Before launch, train only from Intel left after this target's unpaid operations.
+
+    During an active run the caller passes null. Replacement then needs only its own price.
+    """
+    fb = FB(cx, [cx.t('logic.ai.Spying'), cx.t('ent.Faction')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
     guard = fb.try_()
@@ -1016,33 +996,20 @@ def _build_asn_pretrain(cx, new_ids):
     fb.op('JNull', reg=fac, offset='end')
     ctrl = b.field(0, 'controller')
     fb.op('JNull', reg=ctrl, offset='end')
-    # Check living Assassin_Trait armies (including in-transit so we never buy a second one)
-    mya, myl = _my_armies(fb, b, fac, 'qchk')
-    ai = fb.reg(cx.t('i32'))
-    a = _army_loop(fb, b, mya, myl, ai, 'al', 'qchk', transported=True)
-    _has_trait(fb, b, cx, a, 'Assassin_Trait', 'end')
-    fb.op('JAlways', offset='al')
-    fb.label('qchk')
-    mb = b.call('ent.Faction.get_mainBase', fac)
-    fb.op('JNull', reg=mb, offset='end')
-    rec = b.call('ent.Structure.getRecruiting', mb, fb.string('Assassin'))
-    fb.op('JNull', reg=rec, offset='cost')
-    fb.op('JSGt', a=b.field(rec, 'length'), b=b.const('i32', 0), offset='end')
-    fb.label('cost')
-    dvl = b.call('ent.Faction.get_developments', fac)
-    fb.op('JNull', reg=dvl, offset='end')
-    fb.op('JTrue', cond=b.call('logic.faction.Developments.has', dvl, fb.string('SpyingLogistic')),
-          offset='dv_ok')
-    fb.op('JFalse', cond=b.call('logic.faction.Developments.has', dvl, fb.string('PhysicalWiring')),
-          offset='end')
-    fb.label('dv_ok')
-    need_i = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=need_i, src=b.const('f64', ASN_BUY_INTEL))
-    fb.op('JFalse', cond=b.call('logic.faction.Developments.has', dvl, fb.string('NegotiationTactics')),
-          offset='chk_i')
-    fb.op('Mov', dst=need_i, src=b.const('f64', ASN_BUY_INTEL_DISC))
-    fb.label('chk_i')
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)), b=need_i, offset='end')
+    price = recruit_intel(fb, b, cx, fac, 'end')
+    stock = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
+    fb.op('JSLt', a=stock, b=price, offset='end')
+    fb.op('JNull', reg=1, offset='buy')
+    cells = fb.reg(cx.t('i32'))
+    fb.op('Call2', dst=cells, fun=_get_cell_count_fn(cx, new_ids), arg0=fac, arg1=1)
+    fb.op('JSLte', a=cells, b=b.const('i32', 0), offset='end')
+    plan = setup(fb, b, cx, fac)
+    fb.op('JNull', reg=plan.spm, offset='end')
+    budget = target_budget(fb, b, cx, plan, 1, cells)
+    remaining = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=remaining, a=stock, b=price)
+    fb.op('JSLt', a=remaining, b=budget.intel, offset='end')
+    fb.label('buy')
     b.call('logic.ai.AIController.buyUnit', ctrl, fb.string('Assassin'))
     fb.label('end')
     fb.end_try(guard)
@@ -1055,8 +1022,8 @@ def _build_asn_pretrain(cx, new_ids):
 def build_asn_boost(cx, helpers, new_ids, pretrain_fid):
     """Wrap `Spying.regularUpdate`'s `checkAssassins` call (gated via `gate_site`: vanilla factions keep vanilla).
     1. Pre-train / maintain 1 Assassin immediately while `isAssassinating()`.
-    2. Recover broken `SendAssassin(v)` orders (`!v.zone.hasInfiltrationCell(fac)` or `v.isFighting()`).
-    3. Run active FoW-legal cell-search defense (`celldef.py`, throttled ~4 s, war-gated).
+    2. Run active FoW-legal cell-search defense (`celldef.py`, throttled ~4 s, war-gated).
+    3. Check remaining SendAssassin orders for a living Assassin and a usable village.
     4. Earlier, nearest-village dispatch at `factor < ASN_FACTOR_SEND` (0.75) for any idle living controllable
        `Assassin_Trait` army (covers `Assassin` and `Assassin_Resolution`), skipping fighting villages and avoiding
        investigated villages unless all cells are under investigation. Falls back to vanilla only on exception."""
@@ -1078,13 +1045,17 @@ def build_asn_boost(cx, helpers, new_ids, pretrain_fid):
     fb.op('JNull', reg=ctrl, offset='ok')
     aio = b.field(ctrl, 'aiOrders')
     fb.op('JNull', reg=aio, offset='ok')
-    ords = b.field(aio, 'orders')
-    fb.op('JNull', reg=ords, offset='ok')
     spm = b.call('ent.Faction.get_spyManager', fac)
     fb.op('JNull', reg=spm, offset='ok')
-    # 1. Maintain 1 living/queued Assassin immediately (do not wait for factor < 0.5)
-    fb.op('Call1', dst=void, fun=pretrain_fid, arg0=0)
-    # 2. Recover broken SendAssassin orders and detect whether a healthy SendAssassin is already en route
+    fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', spm), offset='ok')
+    no_pending_target = fb.reg(cx.t('ent.Faction'))
+    fb.op('Null', dst=no_pending_target)
+    fb.op('Call2', dst=void, fun=pretrain_fid, arg0=0, arg1=no_pending_target)
+    # Last-cell defense can detach the only Assassin and remove its order.
+    # Read the surviving orders afterwards so a spare can leave this tick.
+    fb.op('Call1', dst=void, fun=celldef_fid, arg0=0)
+    ords = b.field(aio, 'orders')
+    fb.op('JNull', reg=ords, offset='ok')
     cancel = fb.reg(reason)
     fb.op('MakeEnum', dst=cancel, construct=CANCEL, args=[])
     has_send = fb.reg(cx.t('bool'))
@@ -1108,26 +1079,26 @@ def build_asn_boost(cx, helpers, new_ids, pretrain_fid):
     fb.op('JNull', reg=vz, offset='ab_stop')
     fb.op('JFalse', cond=b.call('ent.Zone.hasInfiltrationCell', vz, fac), offset='ab_stop')
     fb.op('JTrue', cond=b.call('ent.Structure.isFighting', vs), offset='ab_stop')
-    # Healthy SendAssassin order: stop empty orders (0 units); mark active if it still has a living unit
+    # A transported Assassin is still en route. Empty and dead-only orders
+    # are cancelled even when their unit array has stale entries.
     ou = b.field(o, 'units')
     fb.op('JNull', reg=ou, offset='ab_stop')
-    fb.op('JSLte', a=b.field(ou, 'length'), b=b.const('i32', 0), offset='ab_stop')
     fb.op('Mov', dst=j, src=b.const('i32', 0))
     b.loop_head('ab_ou')
-    fb.op('JSGte', a=j, b=b.field(ou, 'length'), offset='ab_o')
-    u = b.as_a(b.call('hl.types.ArrayObj.getDyn', ou, j), 'ent.Entity', 'ab_oun')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', u), offset='ab_oun')
+    fb.op('JSGte', a=j, b=b.field(ou, 'length'), offset='ab_stop')
+    unit = b.call('hl.types.ArrayObj.getDyn', ou, j)
+    fb.op('Incr', dst=j)
+    army = b.as_a(unit, 'ent.Army', 'ab_ou')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', army), offset='ab_ou')
+    _has_trait(fb, b, cx, army, 'Assassin_Trait', 'ab_live')
+    fb.op('JAlways', offset='ab_ou')
+    fb.label('ab_live')
     fb.op('Bool', dst=has_send, value=True)
     fb.op('JAlways', offset='ab_o')
-    fb.label('ab_oun')
-    fb.op('Incr', dst=j)
-    fb.op('JAlways', offset='ab_ou')
     fb.label('ab_stop')
     _order_change(fb, b, cx, o, 'stop', cancel)
     fb.op('JAlways', offset='ab_o')
     fb.label('ab_od')
-    # 3. Active cell-search defense (runs before dispatch so Tier-1 can grab/divert our Assassin cleanly)
-    fb.op('Call1', dst=void, fun=celldef_fid, arg0=0)
     # 4. Earlier, nearest-village dispatch at factor < ASN_FACTOR_SEND (0.75)
     fb.op('JTrue', cond=has_send, offset='ok')
     fb.op('JSGte', a=b.call('logic.faction.SpyManager.getAssassinationFactor', spm),

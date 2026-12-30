@@ -8,7 +8,7 @@ import math
 from dataclasses import dataclass
 
 from rules import bkstate as bks
-from rules.common import RES_INTEL, RES_SOLARI, _uid, game_rows
+from rules.common import RES_INTEL, RES_SOLARI, _army_loop, _has_trait, _my_armies, _uid, game_rows
 from rules.factions.vernius.agents import mission_staffing
 from rules.game_data import const_index
 from rules.opsbrain.missions import jump_if_paid
@@ -62,10 +62,14 @@ def other_requirements(fb, b, cx, fac):
 
 
 @dataclass(frozen=True)
-class Forecast:
+class Setup:
     mm: int
     spm: int
     staff: int
+
+
+@dataclass(frozen=True)
+class Forecast(Setup):
     duration: int
     wait: int
     intel: int
@@ -180,8 +184,17 @@ def _council_wait(fb, b, cx, de_st):
     return wait
 
 
+def setup(fb, b, cx, fac):
+    """Inputs for pricing the remaining operations without computing a deadline."""
+    return Setup(
+        b.call('ent.Faction.get_missionManager', fac), b.call('ent.Faction.get_spyManager', fac),
+        mission_staffing(fb, b, cx, fac, b.const('i32', ASN_FAC_AGENTS)),
+    )
+
+
 def forecast(fb, b, cx, fac, state):
-    staff = mission_staffing(fb, b, cx, fac, b.const('i32', ASN_FAC_AGENTS))
+    base = setup(fb, b, cx, fac)
+    staff = base.staff
     income = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=income, src=staff)
     fb.op('Mul', dst=income, a=income, b=b.const('f64', INTEL_PER_AGENT))
@@ -195,7 +208,7 @@ def forecast(fb, b, cx, fac, state):
         return value
 
     return Forecast(
-        b.call('ent.Faction.get_missionManager', fac), b.call('ent.Faction.get_spyManager', fac), staff,
+        base.mm, base.spm, staff,
         _run_days_reg(fb, b, cx, fac, staff), _council_wait(fb, b, cx, state),
         b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
         b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
@@ -221,6 +234,40 @@ def _quote(fb, b, cx, mm, target, mid, base_intel, base_sol):
         fb.op('Mov', dst=dst, src=b.call('$HTools.getResAmount', fb.string(res), quote))
     fb.label(u)
     return intel, sol
+
+
+_ASSASSIN = next(r for r in game_rows('unit') if r['id'] == 'Assassin')
+_RECRUIT_INTEL = sum(c['qty'] for c in _ASSASSIN['costs']['recruit'] if c['res'] == 'Intel')
+_NEGOTIATION = next(r for r in game_rows('development') if r['id'] == 'NegotiationTactics')
+_DISCOUNT = next(a['val'] for a in _NEGOTIATION['attributes']
+                 if a['ref'] == 'TUnit_ImportCost_MRatio' and a['target'].get('unit') == 'Assassin')
+
+
+def recruit_intel(fb, b, cx, fac, skip):
+    """Intel for one missing Assassin. Skip if locked, already living (even in transit), or queued."""
+    u = _uid('arec')
+    dev = b.call('ent.Faction.get_developments', fac)
+    fb.op('JNull', reg=dev, offset=skip)
+    fb.op('JTrue', cond=b.call('logic.faction.Developments.has', dev, fb.string('SpyingLogistic')), offset=u + 'army')
+    fb.op('JFalse', cond=b.call('logic.faction.Developments.has', dev, fb.string('PhysicalWiring')), offset=skip)
+    fb.label(u + 'army')
+    arr, length = _my_armies(fb, b, fac, u + 'queue')
+    army = _army_loop(fb, b, arr, length, fb.reg(cx.t('i32')), u, u + 'queue', transported=True)
+    _has_trait(fb, b, cx, army, 'Assassin_Trait', skip)
+    fb.op('JAlways', offset=u)
+    fb.label(u + 'queue')
+    mb = b.call('ent.Faction.get_mainBase', fac)
+    fb.op('JNull', reg=mb, offset=skip)
+    queued = b.call('ent.Structure.getRecruiting', mb, fb.string('Assassin'))
+    fb.op('JNull', reg=queued, offset=u + 'price')
+    fb.op('JSGt', a=b.field(queued, 'length'), b=b.const('i32', 0), offset=skip)
+    fb.label(u + 'price')
+    price = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=price, src=b.const('f64', _RECRUIT_INTEL))
+    fb.op('JFalse', cond=b.call('logic.faction.Developments.has', dev, fb.string('NegotiationTactics')), offset=u + 'done')
+    fb.op('Mov', dst=price, src=b.const('f64', _RECRUIT_INTEL * _DISCOUNT))
+    fb.label(u + 'done')
+    return price
 
 
 def launch_quote(fb, b, cx, mm, target):

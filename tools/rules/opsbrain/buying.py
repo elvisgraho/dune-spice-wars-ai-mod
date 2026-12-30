@@ -5,14 +5,14 @@ OPS_RESTORE adds wanted operations omitted by vanilla's candidate filter.
 from rules import bkstate as bks
 from rules.bkcamp.shared import BC_DEEP_LOG_D
 from rules.common import (
-    B, BK_OPS, FB, RES_INTEL, RES_SOLARI, SD_FRESH, SD_WANT_T, _age, _army_loop, _global_map,
-    _has_trait, _log_ev, _my_armies, _new_array, _state, _throttle, _uid, game_rows,
+    B, BK_OPS, FB, RES_INTEL, RES_SOLARI, SD_FRESH, SD_WANT_T, _age, _global_map,
+    _log_ev, _new_array, _state, _throttle, _uid, game_rows,
 )
 from rules.armyclaims import _bk_target
 from rules.factions.harkonnen.intel import MIN_FLOOR_RATIO, intel_floor, sacrifice_counts
 from rules.vgate import gate_site
 from rules.opsbrain.designate import kit_due, kit_land_target, kit_preparer, land_level
-from rules.opsbrain.asnbudget import emit_need, forecast, target_budget
+from rules.opsbrain.asnbudget import emit_need, forecast, recruit_intel, target_budget
 from rules.opsbrain.asnrace import (
     ASN_VAL_T, ASN_VAL_TGT, _emit_asn_eta, _get_cell_count_fn, emit_asn_buy_ok,
 )
@@ -50,8 +50,6 @@ DS_P0_SAVE_K = 0.50      # Phase-0 striking-range P / D_SHARED floor to hold ful
 DS_P0_SAVE_ETA = 35.0    # days: Phase-0 leader REAL_ETA ceiling to hold full MDefenseSabotage Intel reserve
 DS_FINISH_HP = 0.20      # target mainBase lifeRatio <= 20%: never buy/reserve MDefenseSabotage for a dying base (buy combat ops now)
 DS_IMMINENT_ETA = 5.0    # days: when leader REAL_ETA <= 5d, release MDefenseSabotage reserve (too late to save+prep) so combat ops fire now
-ASN_UNIT_INTEL = 200.0       # Intel reserve for recruiting an Assassin while actively assassinating with 0 living/queued
-ASN_UNIT_INTEL_DISC = 100.0  # ... halved when NegotiationTactics (Nefarious Contacts) is researched
 ASN_ACTIVE_INTEL = 150.0     # Intel floor while an active assassination is detected or has <= 2 cells (upkeep + Assassin contingency)
 
 def _land_agents(fb, b, cx, fac):
@@ -1042,7 +1040,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('ab_end')
     # Active assassination Intel reserve (Match #64 P1-1): while `spm.isAssassinating()`:
     #  1) If Assassin training is unlocked (`SpyingLogistic` / `PhysicalWiring`) and 0 Assassin units are living or
-    #     queued at mainBase, reserve the Assassin recruit price (`ASN_UNIT_INTEL` 200, or 100 with `NegotiationTactics`).
+    #     queued at mainBase, reserve the same recruit price used by pretraining.
     #  2) If the active assassination is detected OR has <= 2 remaining cells (`ic <= 2`), reserve at least
     #     `ASN_ACTIVE_INTEL` (150 Intel) even while >= 1 Assassin is alive so non-emergency combat ops (e.g.
     #     `MGearSabotage`) cannot drain the last Intel needed for upkeep and emergency Assassin replacement.
@@ -1052,29 +1050,8 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JFalse', cond=b.call('logic.faction.SpyManager.isAssassinating', aur_spm), offset='aur_end')
     aur_keep = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=aur_keep, src=b.const('f64', 0))
-    aur_dvl = b.call('ent.Faction.get_developments', fac)
-    fb.op('JNull', reg=aur_dvl, offset='aur_act')
-    fb.op('JTrue', cond=b.call('logic.faction.Developments.has', aur_dvl, fb.string('SpyingLogistic')),
-          offset='aur_dvok')
-    fb.op('JFalse', cond=b.call('logic.faction.Developments.has', aur_dvl, fb.string('PhysicalWiring')),
-          offset='aur_act')
-    fb.label('aur_dvok')
-    aur_arr, aur_len = _my_armies(fb, b, fac, 'aur_qchk')
-    aur_ai = fb.reg(cx.t('i32'))
-    aur_a = _army_loop(fb, b, aur_arr, aur_len, aur_ai, 'aur_al', 'aur_qchk', transported=True)
-    _has_trait(fb, b, cx, aur_a, 'Assassin_Trait', 'aur_act')
-    fb.op('JAlways', offset='aur_al')
-    fb.label('aur_qchk')
-    aur_mb = b.call('ent.Faction.get_mainBase', fac)
-    fb.op('JNull', reg=aur_mb, offset='aur_cost')
-    aur_q = b.call('ent.Structure.getRecruiting', aur_mb, fb.string('Assassin'))
-    fb.op('JNull', reg=aur_q, offset='aur_cost')
-    fb.op('JSGt', a=b.field(aur_q, 'length'), b=b.const('i32', 0), offset='aur_act')
-    fb.label('aur_cost')
-    fb.op('Mov', dst=aur_keep, src=b.const('f64', ASN_UNIT_INTEL))
-    fb.op('JFalse', cond=b.call('logic.faction.Developments.has', aur_dvl, fb.string('NegotiationTactics')),
-          offset='aur_act')
-    fb.op('Mov', dst=aur_keep, src=b.const('f64', ASN_UNIT_INTEL_DISC))
+    price = recruit_intel(fb, b, cx, fac, 'aur_act')
+    fb.op('Mov', dst=aur_keep, src=price)
     fb.label('aur_act')
     aur_ic = b.call('logic.faction.SpyManager.getAssassinationInfiltrationCellCount', aur_spm)
     fb.op('JSLte', a=aur_ic, b=b.const('i32', 2), offset='aur_flr')
