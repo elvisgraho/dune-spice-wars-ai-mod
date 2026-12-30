@@ -4,6 +4,11 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
+- **Step 106 (verified offline, live in Match #148 `corrino-dom`):** Expanded CDB-verified Harkonnen & Corrino comp styles in `docs/strategy/DOCTRINE.md` (`5` distinct styles each):
+  - **Harkonnen:** `Meat grinder (30)`, `Executioner Juggernaut (25)` (`50%` Late / `45%` Siege Executioners), `Harpy Air-Siege (20)` (`25%` Late / `20%` Siege Harpies + Overlord, `dfuel=T`), `Cerberus Pack (15)` (`40%` Early / `35%` Late Cerberus dive), `Stealth (10)`.
+  - **Corrino:** `Legion (30)`, `Bombardment (20)` (`50%` Siege Artillery Drones), `Sardaukar Shock (20)` (zero-Fuel-Cell blitz, `45%` Late / `65%` Siege Sardaukar, `dfuel=F`), `Imperial Fleet (15)` (`25%` Late / `30%` Siege Hammers [`HeavyDemo` 4.25 base DPS] + Cronos), `Pyre (15)` (`35%` Late / `25%` Siege Incinerators + Sardaukar, `dfuel=F`).
+  - **Match #147 (`hark-sce`, `934008f`, `20261230-141122-d3ff3944-789cc39420.log`):** Loss — Ecaz Hegemony `g=7,753` (`HEALTH OK`, `0` Harkonnen warnings, `119/121` `wsafe`). Verified Steps 102–105 live: `dstyle=Stealth`, `dmode -> Siege` (`g=3,660`), `12/12` Siege gear swaps succeeded, `0` traps, `Foliage` `-18%` HP in Wave 1, only 1 `disrupt` window.
+
 - **Step 101 (`302b938`, live-verified in Matches #144–146):** Competitive Governorship Charter defense & offense (`councilobj.py`, `councilgate.py`, `councilsteer.py`, `mainrank.py`).
   - Sitting-Governor decoy defense (`councilobj.py` `emit_hold_decoy`): when `obj == 'hold'`, invests surplus Influence above `LossOfRights` `inf_reserve` into a safe decoy charter (`act='decoy'`) to keep `DuneGovernor` and owned `CouncilSpeaker` off the next Landsraad ballot.
   - Enemy-Governor counterplay (`councilgate.py` `emit_deny_gov_target` + `councilsteer.py` `emit_outbid`): prefers `CouncilSpeaker` when the enemy Governor holds Speaker (stripping their `LossOfRights` reroll), else invests in `DuneGovernor` (when `canInvestOnCharter` is legal and `LossOfRights` vote gate fails) to force a revote / reset the 30-day timer.

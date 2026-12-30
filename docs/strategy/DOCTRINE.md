@@ -111,48 +111,74 @@ wounded and tanks a base's missiles.
 
 ## Harkonnen
 
-Against a main base, shift ten points from Executioners to Gunners with Heavy Loads.
-Keep Troopers and Executioners as the front line while Gunners work against armor.
+Against a main base, Gunners (`Demo`, 50% AP, 3.67 base DPS / 1.22 DPS/CP) are the primary base-breaker,
+backed by Troopers and Executioners as the front line; Harpies have no `Demo` trait (0.50 base DPS) and
+serve as AoE defender-clear / execute support rather than direct base-breakers.
 
-#### Style Meat grinder (55)
+#### Style Meat grinder (30)
 Numbers, expendable troopers; gunner splash triggers the troopers' berserk; gunners are the anti-armor (W).
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Trooper | 45 | 30 | 30 | 40 |
-| Gunner | 35 | 30 | 35 | 35 |
-| Cerberus | 20 | 10 | 0 | 0 |
+| Trooper | 50 | 35 | 30 | 45 |
+| Gunner | 35 | 40 | 45 | 35 |
+| Cerberus | 15 | 5 | 0 | 0 |
 | Combat Probe | 0 | 0 | 0 | 0 |
-| Executioner | 0 | 30 | 30 | 25 |
+| Executioner | 0 | 20 | 20 | 20 |
 | Harpy | 0 | 0 | 0 | 0 |
 | Overlord | 0 | 0 | 5 | 0 |
 
-#### Style Stealth (20)
-Probes and Cerberus for annex / pillage / harvester pokes, executioners late (W theorycraft; probe spam is niche;
-probes are 100-health fodder in AI hands: 43 of 70 Harkonnen deaths at 30 / 10, match 2026-10-24 01:48).
+#### Style Executioner Juggernaut (25)
+Heavy Executioner melee cleave core (500 HP, 5 armor, Bloodthirsty) backed by Gunners for armor/base break and an Overlord missile sponge; zero Fuel Cells in field.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Trooper | 35 | 20 | 30 | 35 |
-| Gunner | 20 | 25 | 35 | 30 |
-| Cerberus | 15 | 20 | 0 | 10 |
-| Combat Probe | 15 | 5 | 0 | 0 |
-| Executioner | 0 | 25 | 30 | 25 |
+| Trooper | 55 | 20 | 15 | 30 |
+| Gunner | 30 | 25 | 35 | 25 |
+| Cerberus | 15 | 5 | 0 | 0 |
+| Combat Probe | 0 | 0 | 0 | 0 |
+| Executioner | 0 | 50 | 45 | 45 |
 | Harpy | 0 | 0 | 0 | 0 |
 | Overlord | 0 | 0 | 5 | 0 |
 
-#### Style Harpy wing (25)
-W theorycraft: Harpies (AoE, armor break vs bases) + an Overlord (tanks base missiles), executioners follow up.
+#### Style Harpy Air-Siege (20)
+Fuel-Cell air wing: Harpies clear and execute defenders (AoE + 80 HP execute) while Gunners and Executioners crack the base under an Overlord missile sponge.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Trooper | 45 | 25 | 25 | 35 |
-| Gunner | 35 | 20 | 30 | 30 |
+| Trooper | 45 | 20 | 15 | 30 |
+| Gunner | 35 | 25 | 35 | 30 |
 | Cerberus | 20 | 5 | 0 | 0 |
 | Combat Probe | 0 | 0 | 0 | 0 |
-| Executioner | 0 | 25 | 30 | 25 |
-| Harpy | 0 | 20 | 5 | 10 |
+| Executioner | 0 | 20 | 20 | 20 |
+| Harpy | 0 | 25 | 20 | 20 |
 | Overlord | 0 | 5 | 10 | 0 |
+
+#### Style Cerberus Pack (15)
+Fast Cerberus flanker/dive core (300 HP, 1.0s attack, infantry debuff) to shred enemy ranged backlines and villages, pivoting to Gunners and Executioners for Siege.
+
+| Unit | Early | Late | Siege | Hold |
+|---|---|---|---|---|
+| Trooper | 35 | 20 | 20 | 30 |
+| Gunner | 25 | 25 | 40 | 30 |
+| Cerberus | 40 | 35 | 10 | 20 |
+| Combat Probe | 0 | 0 | 0 | 0 |
+| Executioner | 0 | 20 | 25 | 20 |
+| Harpy | 0 | 0 | 0 | 0 |
+| Overlord | 0 | 0 | 5 | 0 |
+
+#### Style Stealth (10)
+Probes and Cerberus for annex / pillage / harvester pokes, executioners and gunners late (1-2 probes keeps Fuel Cell upkeep light).
+
+| Unit | Early | Late | Siege | Hold |
+|---|---|---|---|---|
+| Trooper | 35 | 20 | 25 | 35 |
+| Gunner | 20 | 30 | 40 | 30 |
+| Cerberus | 30 | 20 | 5 | 15 |
+| Combat Probe | 15 | 10 | 0 | 0 |
+| Executioner | 0 | 20 | 25 | 20 |
+| Harpy | 0 | 0 | 0 | 0 |
+| Overlord | 0 | 0 | 5 | 0 |
 
 ## Fremen
 
@@ -247,42 +273,68 @@ Scavenging drones loot and fight (500 health, 16 power), stealth Banshees scout 
 
 ## Corrino
 
-#### Style Legion (40)
-Wensicia's conscripts screen the siege line. Keep two Incinerators for burn and Terrifying Mask, then favor Artillery Drones and Sardaukar. A drone with Long Cannons outranges base guns (96 vs 80).
+#### Style Legion (30)
+Balanced combined arms: Conscripts screen, two Incinerators apply burn and Terrifying Mask, Artillery Drones (Long Cannons 96 > 80 base range) and Sardaukar finish.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Conscript Swordsman | 45 | 20 | 8 | 30 |
-| Conscript Rifleman | 40 | 15 | 0 | 30 |
-| Incinerator | 15 | 25 | 15 | 10 |
+| Conscript Swordsman | 45 | 20 | 10 | 30 |
+| Conscript Rifleman | 40 | 20 | 0 | 30 |
+| Incinerator | 15 | 15 | 15 | 10 |
 | Artillery Drone | 0 | 20 | 40 | 15 |
-| Sardaukar | 0 | 20 | 32 | 15 |
+| Sardaukar | 0 | 25 | 30 | 15 |
 | Hammer | 0 | 0 | 0 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 
-#### Style Bombardment (30)
-The heaviest Artillery Drone battery, with a Cronos to soak base fire.
+#### Style Bombardment (20)
+The heaviest Artillery Drone battery (5.83 base DPS / 1.17 DPS/CP), with a Cronos to soak base fire.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Conscript Swordsman | 45 | 15 | 5 | 30 |
-| Conscript Rifleman | 40 | 10 | 0 | 25 |
-| Incinerator | 15 | 25 | 15 | 10 |
-| Artillery Drone | 0 | 30 | 43 | 20 |
-| Sardaukar | 0 | 15 | 32 | 15 |
-| Hammer | 0 | 5 | 0 | 0 |
+| Conscript Swordsman | 45 | 20 | 5 | 25 |
+| Conscript Rifleman | 40 | 15 | 0 | 25 |
+| Incinerator | 15 | 15 | 15 | 10 |
+| Artillery Drone | 0 | 35 | 50 | 25 |
+| Sardaukar | 0 | 15 | 25 | 15 |
+| Hammer | 0 | 0 | 0 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 
-#### Style Pyre (30)
-Keep the field burn core. Against the base, burn caps at 1.0/s and Exotic Compounds affects units. Shift the extra siege slots to Sardaukar.
+#### Style Sardaukar Shock (20)
+Zero-Fuel-Cell elite blitz: skips drones in favor of mass Sardaukar (4.67 base DPS, 0 FC, execute) behind Incinerator burn and Conscript screen.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
-| Conscript Swordsman | 45 | 18 | 8 | 30 |
-| Conscript Rifleman | 35 | 17 | 0 | 30 |
-| Incinerator | 20 | 25 | 15 | 10 |
-| Artillery Drone | 0 | 20 | 38 | 10 |
-| Sardaukar | 0 | 20 | 34 | 15 |
+| Conscript Swordsman | 50 | 20 | 15 | 30 |
+| Conscript Rifleman | 30 | 15 | 0 | 20 |
+| Incinerator | 20 | 20 | 15 | 15 |
+| Artillery Drone | 0 | 0 | 0 | 0 |
+| Sardaukar | 0 | 45 | 65 | 35 |
+| Hammer | 0 | 0 | 0 | 0 |
+| Cronos | 0 | 0 | 5 | 0 |
+
+#### Style Imperial Fleet (15)
+Air-siege doctrine: Hammers (`HeavyDemo`, 4.25 base DPS / 1.06 DPS/CP, -2 armor vs units, worm-immune) plus Cronos (4.50 base DPS, mobile airfield) backed by Drones and Sardaukar.
+
+| Unit | Early | Late | Siege | Hold |
+|---|---|---|---|---|
+| Conscript Swordsman | 45 | 20 | 10 | 25 |
+| Conscript Rifleman | 40 | 15 | 0 | 25 |
+| Incinerator | 15 | 10 | 10 | 10 |
+| Artillery Drone | 0 | 10 | 20 | 10 |
+| Sardaukar | 0 | 15 | 20 | 15 |
+| Hammer | 0 | 25 | 30 | 15 |
+| Cronos | 0 | 5 | 10 | 0 |
+
+#### Style Pyre (15)
+Heavy Incinerator burn core (`Burned_Trait` amplifies all damage taken, incl. bases) with Sardaukar finishers and minimal Fuel Cell load (`dfuel=False`).
+
+| Unit | Early | Late | Siege | Hold |
+|---|---|---|---|---|
+| Conscript Swordsman | 40 | 20 | 10 | 25 |
+| Conscript Rifleman | 30 | 15 | 0 | 25 |
+| Incinerator | 30 | 35 | 25 | 25 |
+| Artillery Drone | 0 | 10 | 20 | 10 |
+| Sardaukar | 0 | 20 | 40 | 15 |
 | Hammer | 0 | 0 | 0 | 0 |
 | Cronos | 0 | 0 | 5 | 0 |
 
