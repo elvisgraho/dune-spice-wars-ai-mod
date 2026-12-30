@@ -183,41 +183,9 @@ def _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, n300, hpv, 
     fb.label(u)
 
 
-def _emit_member(c):
-    """This member's pass setup: the state log, the Siege-doctrine mark, our orders / armies, the shared move / claim
-    helpers, and the dispatch to the go or the muster."""
-    (b, be, cfh, ctrl, cx, dd, dg, fac, fb, helpers, kkill, kpot, ld, mm_, mn, new_ids, ph, pm, pp, st, t, zero,) = _take(c, 'b be cfh ctrl cx dd dg fac fb helpers kkill kpot ld mm_ mn new_ids ph pm pp st t zero')
-    fb.label('act')
-    fb.op('JTrue', cond=c.lo, offset='bki_end')  # a level-1 member: no numbers, no state / pass rows
-    da, nlead, n80, n300, hpv, hpm = _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero)
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WIN_NL), fb.dyn(fac), fb.dyn(nlead))  # the anvil's confirmation (phase.py reads it next pass)
-    _throttle(fb, b, cx, 'bcst', fac, 60, 'act2')
-    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'state'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('ph', fb.dyn(ph)),
-                                          ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm), ('kp', kpot), ('kk', kkill),
-                                          ('Da', da), ('Larm', nlead), ('cg', bks.camp_gen(fb, b, cx, fac)),
-                                          ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
-    fb.label('act2')
-    _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, n300, hpv, hpm)
-    fb.label('bki_end')
-    # base-cracking prep (user 2026-10-25: "AI wants to crack the base, it prepares proper units for this"): a member
-    # committed to the assault (plan level >= 2, map `bkv`) holds the doctrine's Siege mode (rules/doctrine.py: the
-    # base-crack unit mix and gear, docs/strategy/DOCTRINE.md) from then on, not only from its first raze pass (the
-    # mode needs CAND_T s as candidate first: at the go it came too late to re-recruit / re-gear)
-    sgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
-    fb.op('JNull', reg=sgv, offset='sg_d')
-    sgi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=sgi, src=sgv)
-    fb.op('JSLt', a=sgi, b=b.const('i32', 2), offset='sg_d')
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SIEGE_MARK), fb.dyn(fac), fb.dyn(t))
-    fb.label('sg_d')
-    orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
-    fb.op('JNull', reg=orders, offset='end')
-    my, mlen = _my_armies(fb, b, fac, 'end')
-    _march_sweep(fb, b, cx, helpers, my, mlen, fac, be, ph, t)  # the membership records that no longer hold, every phase
-    # aimod_free rejects an army held above a chase, our own P_RALLY claim included, so the claim lapsed every
-    # other pass (8 of 10 s held; review 2026-10-24): an army we claimed (map `bcmc` army -> time, within CLAIM_TTL)
-    # that still holds a live P_RALLY claim stays ours
-    bcmc = _global_map(fb, b, cx, bks.CLAIMED)
+def _make_member_helpers(c):
+    """Build `_ours_claimed` and `_route_move` closures bound to section context `c` (its own `fb`/`b`/`bcmc`/`n`)."""
+    (b, bcmc, be, cx, fac, fb, helpers, n, new_ids, t) = _take(c, 'b bcmc be cx fac fb helpers n new_ids t')
     ocq = fb.reg(cx.t('f64'))
 
     def _route_move(a_, target, direct, moved, tzone=None, tx=None, ty=None, fail=None):
@@ -293,23 +261,39 @@ def _emit_member(c):
         _rallying(fb, b, cx, a_, t, yes, mu)
         fb.label(mu)
         bks.march_member(fb, b, cx, a_, yes, no, be=be, fac=fac)  # a protected marcher holds the assault's claim, not the rally's
-    j = fb.reg(cx.t('i32'))
-    ok = fb.reg(cx.t('bool'))
-    n = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=n, src=b.const('i32', 0))
-    # attrition (phase 0): only our own foothold / stepping-stone capture runs: no staging, no partner backing (match
-    # 63: Smugglers' Qart-nun capture stopped when the campaign fell to attrition; user: keep expanding toward the base).
-    # It takes the free armies within BC_ATT_R of the village, until BC_ATT_K x its H is sent
-    att = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=att, value=False)
-    ffcap, ffsp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    ffneed = fb.reg(cx.t('f64'))  # the capture's launch need (BC_FF_K x its H), set with it
-    fb.op('Mov', dst=ffneed, src=zero)
-    fb.op('Mov', dst=ffcap, src=zero)
-    fb.op('Mov', dst=ffsp, src=zero)
-    fb.op('JTrue', cond=cfh, offset='mu_start')  # a Cease Fire on B's zone holds the go: the muster's part (cfhold.py)
-    fb.op('JEq', a=ph, b=b.const('i32', 2), offset='go')
-    fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset='mu_start')
-    fb.op('Bool', dst=att, value=True)
-    _give(c, _ours_claimed=_ours_claimed, _route_move=_route_move, att=att, bcmc=bcmc, ffcap=ffcap,
-          ffneed=ffneed, ffsp=ffsp, j=j, mlen=mlen, my=my, n=n, ok=ok, orders=orders)
+
+    return _ours_claimed, _route_move
+
+
+def _emit_member(c):
+    """This member's pass setup: the state log, the Siege-doctrine mark, our orders / armies, and `_march_sweep`."""
+    (b, be, ctrl, cx, dd, dg, fac, fb, helpers, kkill, kpot, ld, mm_, mn, ph, pm, pp, st, t, zero,) = _take(
+        c, 'b be ctrl cx dd dg fac fb helpers kkill kpot ld mm_ mn ph pm pp st t zero')
+    fb.label('act')
+    fb.op('JTrue', cond=c.lo, offset='bki_end')  # a level-1 member: no numbers, no state / pass rows
+    da, nlead, n80, n300, hpv, hpm = _emit_instrument(fb, b, cx, helpers, fac, ld, st, be, t, dd, dg, ph, zero)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.WIN_NL), fb.dyn(fac), fb.dyn(nlead))  # the anvil's confirmation (phase.py reads it next pass)
+    _throttle(fb, b, cx, 'bcst', fac, 60, 'act2')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'state'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('ph', fb.dyn(ph)),
+                                          ('D', dd), ('M', mm_), ('Mn', mn), ('P', pp), ('Pm', pm), ('kp', kpot), ('kk', kkill),
+                                          ('Da', da), ('Larm', nlead), ('cg', bks.camp_gen(fb, b, cx, fac)),
+                                          ('hp%', b.call('ent.Entity.get_lifeRatio', be))])
+    fb.label('act2')
+    _emit_pass_row(fb, b, cx, helpers, fac, be, ph, dd, dg, da, n80, n300, hpv, hpm)
+    fb.label('bki_end')
+    # base-cracking prep (user 2026-10-25: "AI wants to crack the base, it prepares proper units for this"): a member
+    # committed to the assault (plan level >= 2, map `bkv`) holds the doctrine's Siege mode (rules/doctrine.py: the
+    # base-crack unit mix and gear, docs/strategy/DOCTRINE.md) from then on, not only from its first raze pass (the
+    # mode needs CAND_T s as candidate first: at the go it came too late to re-recruit / re-gear)
+    sgv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(fac))
+    fb.op('JNull', reg=sgv, offset='sg_d')
+    sgi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=sgi, src=sgv)
+    fb.op('JSLt', a=sgi, b=b.const('i32', 2), offset='sg_d')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SIEGE_MARK), fb.dyn(fac), fb.dyn(t))
+    fb.label('sg_d')
+    orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
+    fb.op('JNull', reg=orders, offset='end')
+    my, mlen = _my_armies(fb, b, fac, 'end')
+    _march_sweep(fb, b, cx, helpers, my, mlen, fac, be, ph, t)  # the membership records that no longer hold, every phase
+    _give(c, mlen=mlen, my=my, orders=orders)

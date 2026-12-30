@@ -91,25 +91,6 @@ VS_NEUT_COST_FLOOR = 40.0  # Authority floor for neutral fallback cost scaling i
 VS_NEUT_COST_REF = 100.0   # Authority reference cost (100 Au -> neutral scale 1.0)
 
 
-def _clear_maps(fb, cx, df, names):
-    """Remove key `df` (dyn) from each global ObjectMap in `names`, reusing 2 registers (`mp`, `rm`)."""
-    om_t = cx.t('haxe.ds.ObjectMap')
-    mp, rm = fb.reg(om_t), fb.reg(cx.t('bool'))
-    rm_fn = cx.fn('haxe.ds.ObjectMap.remove').findex.value
-    for name in names:
-        if name not in GLOBALS or GLOBALS[name][0]() is not cx.code:
-            from crashlink.core import tIndex
-            ti = tIndex()
-            ti.value = om_t
-            cx.code.global_types.append(ti)
-            GLOBALS[name] = (weakref.ref(cx.code), len(cx.code.global_types) - 1)
-        sk = _uid('vrm')
-        fb.op('GetGlobal', dst=mp, **{'global': GLOBALS[name][1]})
-        fb.op('JNull', reg=mp, offset=sk)
-        fb.op('Call2', dst=rm, fun=rm_fn, arg0=mp, arg1=df)
-        fb.label(sk)
-
-
 def vs_post(fb, b, cx, fac, ve, t, kind, val):
     """Member `fac` posts `val` (an f64 register) as its power for the strike on village `ve` (kind: bkstate.VS_FREE / VS_GATH / VS_SENT / VS_ARR)."""
     mv, mvv, mvt = kind

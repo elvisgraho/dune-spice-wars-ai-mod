@@ -112,20 +112,7 @@ def inf_reserve(fb, b, cx, fac, dst, objective=True):
 def _pair_map(fb, b, cx, name, fac):
     """ObjectMap key -> value for faction `fac` under global map `name` (created when missing). Lives here because
     rules/pairs.py imports this module (and re-exports it for dmz / strat / peace)."""
-    outer = _global_map(fb, b, cx, name)
-    got = b.call('haxe.ds.ObjectMap.get', outer, fb.dyn(fac))
-    inner = fb.reg(cx.t('haxe.ds.ObjectMap'))
-    have, done = _uid('pmh'), _uid('pmd')
-    fb.op('JNotNull', reg=got, offset=have)
-    fb.op('New', dst=inner)
-    v = fb.reg(cx.t('void'))
-    fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=inner)
-    b.call('haxe.ds.ObjectMap.set', outer, fb.dyn(fac), fb.dyn(inner))
-    fb.op('JAlways', offset=done)
-    fb.label(have)
-    fb.op('Mov', dst=inner, src=b.cast(got, 'haxe.ds.ObjectMap'))
-    fb.label(done)
-    return inner
+    return _fac_map(fb, b, cx, name, fac)
 
 
 def _mstr(fb, b, m, key, dst, missing):

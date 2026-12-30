@@ -18,7 +18,7 @@ from rules.bkcamp.cfhold import _emit_cfhold
 from rules.bkcamp.capmode import _emit_capmode
 from rules.bkcamp.vstrike import _emit_vstrike
 from rules.bkcamp.phase import _emit_phase
-from rules.bkcamp.member import _emit_member
+from rules.bkcamp.member import _emit_member, _make_member_helpers
 from rules.bkcamp.muster import _emit_muster
 from rules.bkcamp.go import _emit_go, _skip_bk_excluded
 from rules.bkcamp.raze import _emit_raze
@@ -279,58 +279,303 @@ def _emit_npstage_call(fb, cx, helpers, fac, be, stg, t, ctrl, free, new_ids=Non
     return npstage
 
 
+def _bag_get(fb, b, cx, bag, key, typ):
+    """Unpack field `key` from `bag` (dynobj) into a register of HL type `typ`."""
+    dst = fb.reg(cx.t(typ))
+    fb.op('SafeCast', dst=dst, src=fb.get(bag, key))
+    return dst
+
+
+def _attach_trace(fb, b):
+    """Wrap `fb.label` to record the last reached `BC_TRACE` label index into a local `step` i32 register."""
+    step = b.var_i32(0)
+    raw_label = fb.label
+
+    def _traced(name):
+        raw_label(name)
+        if name in BC_TRACE:
+            fb.op('Mov', dst=step, src=b.const('i32', BC_TRACE.index(name) + 1))
+
+    fb.label = _traced
+    return step, raw_label
+
+
+def _flush_trace(fb, b, bag, step):
+    """Write non-zero local `step` into `bag.step`."""
+    sk = _uid('trf')
+    fb.op('JSLte', a=step, b=b.const('i32', 0), offset=sk)
+    b.put(bag, 'step', step)
+    fb.label(sk)
+
+
+def _emit_capmode_fn(cx, helpers, free, new_ids=None):
+    """Sibling HL fn for `_emit_capmode`: `(mil, st, t, bag) -> bool` (True = village picked into `bag`)."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('logic.state.State'), cx.t('f64'), cx.t('dynobj')], cx.t('bool'))
+    b = B(fb)
+    st, t, bag = 1, 2, 3
+    ctrl = b.field(0, 'controller')
+    fac = b.field(ctrl, 'owner')
+    res = b.var_bool(False)
+    ld, be = b.var_null('ent.Faction'), b.var_null('ent.Entity')
+    lo, cpm, npc = b.var_bool(False), b.var_bool(False), b.var_bool(False)
+    _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, npc, 'hit', 'miss')
+    fb.label('hit')
+    for k_, r_ in (('ld', ld), ('be', be), ('lo', lo), ('cpm', cpm), ('npc', npc)):
+        b.put(bag, k_, r_)
+    fb.op('Bool', dst=res, value=True)
+    fb.label('miss')
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def _emit_vstrike_fn(cx, helpers, new_ids=None):
+    """Sibling HL fn for `_emit_vstrike`: `(mil, st, t, bag) -> bool` (True = strike village picked into `bag`)."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('logic.state.State'), cx.t('f64'), cx.t('dynobj')], cx.t('bool'))
+    b = B(fb)
+    st, t, bag = 1, 2, 3
+    fac = b.field(b.field(0, 'controller'), 'owner')
+    res = b.var_bool(False)
+    ld, be = b.var_null('ent.Faction'), b.var_null('ent.Entity')
+    lo, cpm, npc, vsm = b.var_bool(False), b.var_bool(False), b.var_bool(False), b.var_bool(False)
+    _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, 'hit', 'miss')
+    fb.label('hit')
+    for k_, r_ in (('ld', ld), ('be', be), ('lo', lo), ('cpm', cpm), ('npc', npc), ('vsm', vsm)):
+        b.put(bag, k_, r_)
+    fb.op('Bool', dst=res, value=True)
+    fb.label('miss')
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def _emit_numbers_fn(cx, helpers, pw, free, new_ids=None):
+    """Sibling HL fn for `_emit_numbers`: `(mil, st, t, ld, be, bcsg, bag) -> bool` (False = early exit `'end'`)."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('logic.state.State'), cx.t('f64'), cx.t('ent.Faction'),
+                 cx.t('ent.Entity'), cx.t('haxe.ds.ObjectMap'), cx.t('dynobj')], cx.t('bool'))
+    b = B(fb)
+    st, t, ld, be, bcsg, bag = 1, 2, 3, 4, 5, 6
+    fac = b.field(b.field(0, 'controller'), 'owner')
+    zero = b.const('f64', 0)
+    res = b.var_bool(False)
+    c = SimpleNamespace(fb=fb, b=b, cx=cx, helpers=helpers, pw=pw, free=free, new_ids=new_ids,
+                        fac=fac, st=st, t=t, ld=ld, be=be, bcsg=bcsg, zero=zero)
+    _emit_numbers(c)
+    for k_ in ('dd', 'dg', 'gm', 'mc', 'mm_', 'mn', 'pm', 'pmo', 'po', 'pp'):
+        b.put(bag, k_, getattr(c, k_))
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def _emit_phase_fn(cx, helpers, new_ids=None):
+    """Sibling HL fn for `_emit_cfhold` + `_emit_phase`: `(mil, st, t, ld, be, stg, bag) -> void`."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('logic.state.State'), cx.t('f64'), cx.t('ent.Faction'),
+                 cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('dynobj')], cx.t('void'))
+    b = B(fb)
+    st, t, ld, be, stg, bag = 1, 2, 3, 4, 5, 6
+    fac = b.field(b.field(0, 'controller'), 'owner')
+    zero = b.const('f64', 0)
+    void = fb.reg(cx.t('void'))
+    vals = {k_: _bag_get(fb, b, cx, bag, k_, 'f64') for k_ in ('dd', 'dg', 'mc', 'mm_', 'mn', 'pm', 'pmo', 'po', 'pp')}
+    c = SimpleNamespace(fb=fb, b=b, cx=cx, helpers=helpers, new_ids=new_ids,
+                        fac=fac, st=st, t=t, ld=ld, be=be, stg=stg, zero=zero, q=fb.reg(cx.t('f64')), **vals)
+    _emit_cfhold(c)
+    _emit_phase(c)
+    fb.label('act')
+    for k_ in ('cfh', 'ph', 'relo', 'relq', 'spo', 'spq', 'kpot', 'kkill'):
+        b.put(bag, k_, getattr(c, k_))
+    fb.op('Ret', ret=void)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def _emit_member_fn(cx, helpers, new_ids=None):
+    """Sibling HL fn for `_emit_member`: `(mil, st, t, ld, be, lo, bag) -> bool` (False = `'end'`)."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('logic.state.State'), cx.t('f64'), cx.t('ent.Faction'),
+                 cx.t('ent.Entity'), cx.t('bool'), cx.t('dynobj')], cx.t('bool'))
+    b = B(fb)
+    st, t, ld, be, lo, bag = 1, 2, 3, 4, 5, 6
+    ctrl = b.field(0, 'controller')
+    fac = b.field(ctrl, 'owner')
+    zero = b.const('f64', 0)
+    res = b.var_bool(False)
+    step, raw_label = _attach_trace(fb, b)
+    vals = {k_: _bag_get(fb, b, cx, bag, k_, 'f64') for k_ in ('dd', 'dg', 'kkill', 'kpot', 'mm_', 'mn', 'pm', 'pp')}
+    ph = _bag_get(fb, b, cx, bag, 'ph', 'i32')
+    c = SimpleNamespace(fb=fb, b=b, cx=cx, helpers=helpers, new_ids=new_ids,
+                        fac=fac, st=st, t=t, ld=ld, be=be, ctrl=ctrl, lo=lo, ph=ph, zero=zero, **vals)
+    _emit_member(c)
+    for k_ in ('orders', 'my', 'mlen'):
+        b.put(bag, k_, getattr(c, k_))
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.label = raw_label
+    _flush_trace(fb, b, bag, step)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def _emit_muster_fn(cx, helpers, pw, free, new_ids=None):
+    """Sibling HL fn for `_emit_muster`: `(mil, st, t, ld, be, stg, bag) -> i32` (0=done, 1=vs_l2 rerun)."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('logic.state.State'), cx.t('f64'), cx.t('ent.Faction'),
+                 cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('dynobj')], cx.t('i32'))
+    b = B(fb)
+    st, t, ld, be, stg, bag = 1, 2, 3, 4, 5, 6
+    ctrl = b.field(0, 'controller')
+    fac = b.field(ctrl, 'owner')
+    zero = b.const('f64', 0)
+    void = fb.reg(cx.t('void'))
+    res = b.var_i32(0)
+    step, raw_label = _attach_trace(fb, b)
+    orders = _bag_get(fb, b, cx, bag, 'orders', 'hl.types.ArrayObj')
+    my = _bag_get(fb, b, cx, bag, 'my', 'hl.types.ArrayObj')
+    mlen = _bag_get(fb, b, cx, bag, 'mlen', 'i32')
+    ph = _bag_get(fb, b, cx, bag, 'ph', 'i32')
+    lo, cpm, vsm, vs2, cfh, relo, spo = (_bag_get(fb, b, cx, bag, k_, 'bool')
+                                         for k_ in ('lo', 'cpm', 'vsm', 'vs2', 'cfh', 'relo', 'spo'))
+    dd, dg, mm_, pm, pmo, relq, spq, kkill = (_bag_get(fb, b, cx, bag, k_, 'f64')
+                                              for k_ in ('dd', 'dg', 'mm_', 'pm', 'pmo', 'relq', 'spq', 'kkill'))
+    bcmc = _global_map(fb, b, cx, bks.CLAIMED)
+    j, ok, n = fb.reg(cx.t('i32')), fb.reg(cx.t('bool')), b.var_i32(0)
+    ffcap, ffneed, ffsp = b.var_f64(0.0), b.var_f64(0.0), b.var_f64(0.0)
+    att = b.var_bool(False)
+    fb.op('JTrue', cond=cfh, offset='att_d')
+    fb.op('JNotEq', a=ph, b=b.const('i32', 0), offset='att_d')
+    fb.op('Bool', dst=att, value=True)
+    fb.label('att_d')
+    c = SimpleNamespace(fb=fb, b=b, cx=cx, helpers=helpers, pw=pw, free=free, new_ids=new_ids, void=void,
+                        fac=fac, st=st, t=t, ld=ld, be=be, stg=stg, ctrl=ctrl, zero=zero,
+                        orders=orders, my=my, mlen=mlen, ph=ph, lo=lo, cpm=cpm, vsm=vsm, vs2=vs2, cfh=cfh,
+                        relo=relo, relq=relq, spo=spo, spq=spq, dd=dd, dg=dg, mm_=mm_, pm=pm, pmo=pmo, kkill=kkill,
+                        bcmc=bcmc, j=j, ok=ok, n=n, ffcap=ffcap, ffneed=ffneed, ffsp=ffsp, att=att)
+    c._ours_claimed, c._route_move = _make_member_helpers(c)
+    _emit_muster(c)
+    fb.label('vsx_s')
+    fb.op('Mov', dst=res, src=b.const('i32', 1))
+    fb.label('end')
+    fb.label = raw_label
+    _flush_trace(fb, b, bag, step)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def _emit_go_fn(cx, helpers, pw, free, new_ids=None):
+    """Sibling HL fn for `_emit_go`: `(mil, st, t, ld, be, stg, bag) -> i32` (0=end, 1=muster, 2=raze)."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('logic.state.State'), cx.t('f64'), cx.t('ent.Faction'),
+                 cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('dynobj')], cx.t('i32'))
+    b = B(fb)
+    st, t, ld, be, stg, bag = 1, 2, 3, 4, 5, 6
+    ctrl = b.field(0, 'controller')
+    fac = b.field(ctrl, 'owner')
+    zero = b.const('f64', 0)
+    void = fb.reg(cx.t('void'))
+    res = b.var_i32(0)
+    step, raw_label = _attach_trace(fb, b)
+    orders = _bag_get(fb, b, cx, bag, 'orders', 'hl.types.ArrayObj')
+    my = _bag_get(fb, b, cx, bag, 'my', 'hl.types.ArrayObj')
+    mlen = _bag_get(fb, b, cx, bag, 'mlen', 'i32')
+    vsm = _bag_get(fb, b, cx, bag, 'vsm', 'bool')
+    dd, dg, gm, mm_, mn = (_bag_get(fb, b, cx, bag, k_, 'f64') for k_ in ('dd', 'dg', 'gm', 'mm_', 'mn'))
+    bcgo = _global_map(fb, b, cx, bks.GO)
+    bcmc = _global_map(fb, b, cx, bks.CLAIMED)
+    j, ok, n, q = fb.reg(cx.t('i32')), fb.reg(cx.t('bool')), b.var_i32(0), fb.reg(cx.t('f64'))
+    c = SimpleNamespace(fb=fb, b=b, cx=cx, helpers=helpers, pw=pw, free=free, new_ids=new_ids, void=void,
+                        fac=fac, st=st, t=t, ld=ld, be=be, stg=stg, ctrl=ctrl, zero=zero,
+                        orders=orders, my=my, mlen=mlen, vsm=vsm, dd=dd, dg=dg, gm=gm, mm_=mm_, mn=mn, q=q,
+                        bcgo=bcgo, bcmc=bcmc, j=j, ok=ok, n=n)
+    c._ours_claimed, c._route_move = _make_member_helpers(c)
+    _emit_go(c)
+    fb.label('go_dr')
+    for k_ in ('apok', 'apx', 'apy', 'apz', 'garr', 'gt', 'gprs', 'gsup', 'ghold'):
+        b.put(bag, k_, getattr(c, k_))
+    fb.op('Mov', dst=res, src=b.const('i32', 2))
+    fb.op('JAlways', offset='end')
+    fb.label('mu_start')
+    fb.op('Mov', dst=res, src=b.const('i32', 1))
+    fb.label('end')
+    fb.label = raw_label
+    _flush_trace(fb, b, bag, step)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def _emit_raze_fn(cx, helpers, pw, new_ids=None):
+    """Sibling HL fn for `_emit_raze`: `(mil, st, t, ld, be, stg, bag) -> void`."""
+    fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('logic.state.State'), cx.t('f64'), cx.t('ent.Faction'),
+                 cx.t('ent.Entity'), cx.t('ent.Entity'), cx.t('dynobj')], cx.t('void'))
+    b = B(fb)
+    st, t, ld, be, stg, bag = 1, 2, 3, 4, 5, 6
+    fac = b.field(b.field(0, 'controller'), 'owner')
+    zero = b.const('f64', 0)
+    void = fb.reg(cx.t('void'))
+    step, raw_label = _attach_trace(fb, b)
+    apok = _bag_get(fb, b, cx, bag, 'apok', 'bool')
+    apx, apy, gt, gprs, gsup, ghold, dd, mm_ = (_bag_get(fb, b, cx, bag, k_, 'f64')
+                                                for k_ in ('apx', 'apy', 'gt', 'gprs', 'gsup', 'ghold', 'dd', 'mm_'))
+    apz = _bag_get(fb, b, cx, bag, 'apz', 'ent.Zone')
+    garr = _bag_get(fb, b, cx, bag, 'garr', 'hl.types.ArrayObj')
+    orders = _bag_get(fb, b, cx, bag, 'orders', 'hl.types.ArrayObj')
+    bcl = _global_map(fb, b, cx, bks.LAUNCH)
+    bcmc = _global_map(fb, b, cx, bks.CLAIMED)
+    n = b.var_i32(0)
+    c = SimpleNamespace(fb=fb, b=b, cx=cx, helpers=helpers, pw=pw, new_ids=new_ids,
+                        fac=fac, st=st, t=t, ld=ld, be=be, stg=stg, zero=zero,
+                        apok=apok, apx=apx, apy=apy, apz=apz, bcl=bcl, bcmc=bcmc, garr=garr,
+                        gt=gt, gprs=gprs, gsup=gsup, ghold=ghold, dd=dd, mm_=mm_, n=n, orders=orders)
+    _, c._route_move = _make_member_helpers(c)
+    _emit_raze(c)
+    fb.label('end')
+    fb.label = raw_label
+    _flush_trace(fb, b, bag, step)
+    fb.op('Ret', ret=void)
+    fid = fb.build()
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
 def build_bk_campaign(cx, helpers, pw, free, new_ids=None):
-    """aimod_bkcamp(mil, dt): the base-kill campaign (stage 3, first slice). Every BC_T s per
-    faction at level 2 (assault) against its target L (its own victory decision) with the base B it is bound to (map `bcb`):
-    (A level-1 (disrupt) member runs only the attrition capture of the muster part: `lo`, aimed at the coalition's one village strike target of the
-    leader, vstrike.py `vsm`, else at the base's foothold chain. A level-2 member in phase 0 with no chain village re-enters the pass once as that
-    village striker: `vs2`, vstrike.py `vs_l2`.)
-    - the numbers (every member computes the same ones, so all reach the same phase without messaging): D = the
-      battle forecast's their side at B (BC_FC_T: its guns, L's armies that can be there; common._fc_theirs; shared:
-      the trimmed mean of the members' fresh readings), P = the power of every member's armies (members: level >= 2 against
-      the same L, bound to the same B, at war with L, not with us), M = the part within BC_MUSTER_R of B or no farther from B than the member's
-      staging structure (map `bcsg`, posted by each member) + BC_STAGE_AT + 50;
-    - the phase, one per base (maps `bcp` phase, `bcpt` since, `bccs` since when the change's condition holds,
-      `bcgo` go time): 0 attrition (level-1 tools bleed L: presses, joint attacks) -> 1 muster at P >= BC_POT x D;
-      1 -> 2 go at max(Pm, M) >= BC_KILL x Da with M >= BC_GO_NEAR x Da (the go time is recorded); urgent (the leader's ETA <= BC_URG_ETA days) or late (its hegemony >= BC_LATE_H): BC_POT_URG,
-      BC_KILL_URG instead; after BC_MUSTER_MAX s of muster: go at M >= BC_EVEN x D;
-      1 -> 0 when max(Pm, M) < the go bar (BC_KILL x Da; the entry bar when lower: urgent) after BC_COMMIT: the muster holds its armies only while the go can still come from them;
-      the entry / go / exit bars scale by sqrt(base life ratio) (a struck base needs fewer armies); 2 -> 2 re-arm (spent strike, lost wave with kit / urgency) only at the go's own force test, else 2 -> 1 (`p_rearm`);
-      2 -> 3 regroup when the strike's trade reads bad (_emit_trade) or after BC_GO_MAX s (one try); 3 -> 1 after BC_REGROUP s. A change needs its condition for BC_HOLD s;
-    - this member's part (no movement code of its own, 7c): muster / regroup: each free army (aimod_free) farther than
-      BC_STAGE_AT from our staging structure (ours on a no-drain zone, nearest B, BC_STAGE_MIN..BC_STAGE_MAX from it) gets a Patrol order
-      there, at most every BC_MOVE_T s; every free army is claimed P_RALLY each pass (on its way or there); go: no
-      orders. Every member's stack (its free armies, claimed P_RALLY, formed on its own ground at its staging) leaves
-      at its departure time, the go's planned arrival less its own walk (map `bcget` / `bcgdu`, log act approach: `walk`,
-      `left`, `wait`), so the members' stacks reach the ring point (BC_KS_RING from B) together, and keeps marching to it:
-      no rendezvous, no wait on enemy land. A member whose armies cannot walk to B at all extends its ground (foothold /
-      stepping-stone Annex, act gofoot) and joins late. The ring commits the strike (map `bcsk`) when the stack is due and
-      holds the floor with nothing arriving (`arrive`), earlier on the mass bars, else at the plateau / timeout; then raze B
-      directly (bkcamp/raze.py: ArmySiege on B, then the occupation Raze; map `bcl`
-      faction -> the time it direct-razed; tasks.py marks the siege: doctrine Siege mode).
-    Logs `bcamp` act phase (from, to, D, M, P, hp) on a change; act muster (n sent, s staging) per 30 s; act strike /
-    direct / raze. Fails safe: in a trap.
-    Emitted as one function by the section emitters below the prologue, in order: _emit_numbers, _emit_cfhold, _emit_phase,
-    _emit_member, _emit_muster, _emit_go, _emit_raze. They share the context `c` (this function's locals): each takes
-    the names it reads from earlier sections (`_take`) and hands on the ones later sections read (`_give`)."""
+    """aimod_bkcamp(mil, dt): the base-kill campaign (stage 3). Thin orchestrator dispatching sibling HL section
+    functions (capmode, vstrike, numbers, phase+cfhold, member, muster, go, raze) via a per-pass `dynobj` bag."""
     if 'ndland' not in helpers:  # behave.py builds it first for strat `_launch_ready`: one emitted function
         helpers['ndland'] = build_ndland(cx)  # the arrival projection's land (shared `_arrive_gate`; its zone test is the staging pick's)
+    capmode_fn = _emit_capmode_fn(cx, helpers, free, new_ids)
+    vstrike_fn = _emit_vstrike_fn(cx, helpers, new_ids)
+    numbers_fn = _emit_numbers_fn(cx, helpers, pw, free, new_ids)
+    phase_fn = _emit_phase_fn(cx, helpers, new_ids)
+    member_fn = _emit_member_fn(cx, helpers, new_ids)
+    muster_fn = _emit_muster_fn(cx, helpers, pw, free, new_ids)
+    go_fn = _emit_go_fn(cx, helpers, pw, free, new_ids)
+    raze_fn = _emit_raze_fn(cx, helpers, pw, new_ids)
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('f64')], cx.t('void'))
     b = B(fb)
     void = fb.reg(cx.t('void'))
-    # per-pass trace (`bcpass`, every BC_PASS_T s per faction): the last BC_TRACE label this pass went through, so an
-    # early exit shows where it left (7 matches went by with every direct-raze pass ending at one check, invisible)
-    step = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=step, src=b.const('i32', 0))
+    # per-pass trace (`bcpass`, every BC_PASS_T s per faction): the last BC_TRACE label this pass went through
+    bag = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=bag)
+    b.put(bag, 'step', b.const('i32', 0))
     tfac = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=tfac)
-    _label = fb.label
-
-    def _traced(name):
-        _label(name)  # the Label op first (a backward jump must land on it), then the marker
-        if name in BC_TRACE:
-            fb.op('Mov', dst=step, src=b.const('i32', BC_TRACE.index(name) + 1))
-    fb.label = _traced
     guard = fb.try_()
     ctrl = b.field(0, 'controller')
     fac = b.field(ctrl, 'owner')
@@ -344,52 +589,41 @@ def build_bk_campaign(cx, helpers, pw, free, new_ids=None):
     fb.op('JNull', reg=lv, offset='end')
     li = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=li, src=lv)
-    # the registers both entries set: the plan's (below) and capture mode's (capmode.py); `cpm` = capture mode (muster.py reads it)
-    lo = fb.reg(cx.t('bool'))
-    cpm = fb.reg(cx.t('bool'))
-    npc = fb.reg(cx.t('bool'))
-    vsm = fb.reg(cx.t('bool'))  # the coalition village strike (vstrike.py): `be` is the leader's village every member goes for
-    vs2 = fb.reg(cx.t('bool'))  # the second run of a pass: a level-2 member in phase 0 with no chain village re-enters as a village striker (vstrike.py `vs_l2`)
-    ld = fb.reg(cx.t('ent.Faction'))
-    be = fb.reg(cx.t('ent.Entity'))
-    fb.op('Bool', dst=vs2, value=False)
-    fb.op('Bool', dst=lo, value=False)
-    fb.op('Bool', dst=cpm, value=False)
-    fb.op('Bool', dst=npc, value=False)
-    fb.op('Bool', dst=vsm, value=False)
-    fb.op('Null', dst=ld)
-    fb.op('Null', dst=be)
-    # level 0 (lead / accelerate / deny / none: no plan): capture mode, the attrition capture toward an at-war faction's village when
-    # the free stack idles (rules/bkcamp/capmode.py); it sets ld / be / lo / cpm / npc and jumps to `be_d`, or ends the pass
+    lo, cpm, npc, vsm, vs2 = (b.var_bool(False) for _ in range(5))
+    ld, be = b.var_null('ent.Faction'), b.var_null('ent.Entity')
+    ok_s = fb.reg(cx.t('bool'))
     fb.op('JSGte', a=li, b=b.const('i32', 1), offset='lv_pl')
-    _emit_capmode(fb, b, cx, helpers, fac, st, t, ctrl, free, ld, be, lo, cpm, npc, 'be_d', 'end')
+    fb.op('Call4', dst=ok_s, fun=capmode_fn, arg0=0, arg1=st, arg2=t, arg3=bag)
+    fb.op('JFalse', cond=ok_s, offset='end')
+    fb.op('Mov', dst=ld, src=_bag_get(fb, b, cx, bag, 'ld', 'ent.Faction'))
+    fb.op('Mov', dst=be, src=_bag_get(fb, b, cx, bag, 'be', 'ent.Entity'))
+    fb.op('Mov', dst=lo, src=_bag_get(fb, b, cx, bag, 'lo', 'bool'))
+    fb.op('Mov', dst=cpm, src=_bag_get(fb, b, cx, bag, 'cpm', 'bool'))
+    fb.op('Mov', dst=npc, src=_bag_get(fb, b, cx, bag, 'npc', 'bool'))
+    fb.op('JAlways', offset='be_d')
     fb.label('lv_pl')
-    # level 1 (disrupt: the kill is rejected, no base strike runs): the coalition takes the leader's best village together (rules/bkcamp/vstrike.py);
-    # it sets ld / be / lo / cpm / npc / vsm and jumps to `be_d`, or falls through to the plan's own attrition capture below
     fb.op('JNotEq', a=li, b=b.const('i32', 1), offset='lv_vs')
-    _emit_vstrike(fb, b, cx, helpers, fac, st, t, ld, be, lo, cpm, npc, vsm, 'be_d', 'lv_vs')
+    fb.label('vs_run')
+    fb.op('Call4', dst=ok_s, fun=vstrike_fn, arg0=0, arg1=st, arg2=t, arg3=bag)
+    fb.op('JFalse', cond=ok_s, offset='lv_vs')
+    fb.op('Mov', dst=ld, src=_bag_get(fb, b, cx, bag, 'ld', 'ent.Faction'))
+    fb.op('Mov', dst=be, src=_bag_get(fb, b, cx, bag, 'be', 'ent.Entity'))
+    fb.op('Mov', dst=lo, src=_bag_get(fb, b, cx, bag, 'lo', 'bool'))
+    fb.op('Mov', dst=cpm, src=_bag_get(fb, b, cx, bag, 'cpm', 'bool'))
+    fb.op('Mov', dst=npc, src=_bag_get(fb, b, cx, bag, 'npc', 'bool'))
+    fb.op('Mov', dst=vsm, src=_bag_get(fb, b, cx, bag, 'vsm', 'bool'))
+    fb.op('JAlways', offset='be_d')
     fb.label('lv_vs')
-    fb.op('JTrue', cond=vs2, offset='end')  # the second run found no strike village: the first run (the base's) already ran the pass
-    # a level-1 (disrupt) member runs the attrition part only (its own foothold / step capture, muster.py): the plan fell from
-    # intervene to disrupt and 12 armies plus 382 Authority sat idle g3130-4076 (killplan 070433, Harkonnen: no capture path at level 1)
+    fb.op('JTrue', cond=vs2, offset='end')
     fb.op('JSGte', a=li, b=b.const('i32', 2), offset='lv_ok')
     fb.op('Bool', dst=lo, value=True)
     fb.label('lv_ok')
-    ldn = _bk_target(fb, b, cx, fac, 'end')  # this faction's own target (its victory decision), never a State-wide leader
+    ldn = _bk_target(fb, b, cx, fac, 'end')
     fb.op('Mov', dst=ld, src=ldn)
-    # Plan membership can precede a successful declaration. Never take armies for a peaceful target.
-    # A member out of war with the target (a forced peace and its grace period: Diplomatic Congress winner, PeaceGracePeriod)
-    # is no member of the numbers (bkcamp/numbers.py leaves its armies out of P / M, no pass of it reaches the ring, its `bcgp` post
-    # goes stale in 2 x BC_T s); `_emit_npstage` releases its armies while the peace lasts longer than BC_NP_BACK and keeps / recalls them
-    # at the staging structure for the moment the war returns (pairs.py re-declares when the grace ends; killplan 134810: Harkonnen's pass ended at `nowar`, its
-    # claims lapsed, its armies went to vanilla's picks and walked in one to three at a time 300 s later)
     fb.op('Bool', dst=npc, value=False)
     fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, fac, ld), offset='nw_ok')
     fb.op('Bool', dst=npc, value=True)
     fb.label('nw_ok')
-    # the exact base this campaign is about (map `bcb`, kept while it is one of ld's active main bases; a Corrino base that
-    # fell moves the campaign to the next one under a new generation `cg`), bound before any member reads it; a member at peace
-    # only reads it (no binding, no generation: it is no campaign member while the peace lasts)
     fb.op('JTrue', cond=npc, offset='be_np')
     be_w = bks.camp_base(fb, b, cx, fac, ld, 'end', bind=True)
     fb.op('Mov', dst=be, src=be_w)
@@ -399,16 +633,12 @@ def build_bk_campaign(cx, helpers, pw, free, new_ids=None):
     fb.op('Mov', dst=be, src=be_n)
     fb.label('be_d')
     zero = b.const('f64', 0)
-    # our staging structure (ours, nearest the base, BC_STAGE_MIN..BC_STAGE_MAX from it), posted for every member's
-    # muster count (map `bcsg` faction -> structure: armies at a member's staging point are mustered)
-    stg = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=stg)
+    stg = b.var_null('ent.Entity')
     sbd, sd = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=sbd, src=b.const('f64', BC_STAGE_MAX))
     ss = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=ss, offset='sgd')
-    si = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=si, src=b.const('i32', 0))
+    si = b.var_i32(0)
     ick = fb.dyn(fb.string('InfiltrationCell'))
     b.loop_head('sg')
     fb.op('JSGte', a=si, b=b.field(ss, 'length'), offset='sgd')
@@ -419,14 +649,12 @@ def build_bk_campaign(cx, helpers, pw, free, new_ids=None):
     fb.op('Mov', dst=s2, src=st2)
     sz = b.call('ent.Entity.get_zone', s2)
     fb.op('JNull', reg=sz, offset='sg')
-    # never stage in the target's territory or on an InfiltrationCell (with ImperialCommand, _nodrain_zone is true in
-    # a Peace target's zone, so staging onto an InfiltrationCell there locks UnitsInEnemyTerritory and blocks declareWar)
     fb.op('JEq', a=b.field(sz, 'owner'), b=ld, offset='sg')
     s2k = b.field(st2, 'kind')
     fb.op('JNull', reg=s2k, offset='sg_nk')
     fb.op('JEq', a=b.call('String.__compare', s2k, ick), b=b.const('i32', 0), offset='sg')
     fb.label('sg_nk')
-    _nodrain_zone(fb, b, cx, fac, sz, 'sg')  # our land or a zone the game gives us no drain on (a team ally's)
+    _nodrain_zone(fb, b, cx, fac, sz, 'sg')
     fb.op('Mov', dst=sd, src=b.call('ent.Entity.getDistTo', s2, be))
     fb.op('JSLt', a=sd, b=b.const('f64', BC_STAGE_MIN), offset='sg')
     fb.op('JSGte', a=sd, b=sbd, offset='sg')
@@ -435,7 +663,7 @@ def build_bk_campaign(cx, helpers, pw, free, new_ids=None):
     fb.op('JAlways', offset='sg')
     fb.label('sgd')
     bcsg = _global_map(fb, b, cx, bks.STAGING)
-    fb.op('JTrue', cond=vs2, offset='sg_ok')  # the second run's staging is the village's: the base's post (the first run) stands
+    fb.op('JTrue', cond=vs2, offset='sg_ok')
     fb.op('JNull', reg=stg, offset='sg_rm')
     b.call('haxe.ds.ObjectMap.set', bcsg, fb.dyn(fac), fb.dyn(stg))
     fb.op('JAlways', offset='sg_ok')
@@ -443,42 +671,48 @@ def build_bk_campaign(cx, helpers, pw, free, new_ids=None):
     b.call('haxe.ds.ObjectMap.remove', bcsg, fb.dyn(fac))
     fb.label('sg_ok')
     fb.op('JFalse', cond=npc, offset='np_war')
-    fb.op('JTrue', cond=lo, offset='end')  # a disrupt member at peace has no staging to keep
-    npstage = _emit_npstage_call(fb, cx, helpers, fac, be, stg, t, ctrl, free, new_ids, void=void)
+    fb.op('JTrue', cond=lo, offset='end')
+    _emit_npstage_call(fb, cx, helpers, fac, be, stg, t, ctrl, free, new_ids, void=void)
     fb.op('JAlways', offset='end')
     fb.label('np_war')
-    c = SimpleNamespace(**locals())  # the context the per-section emitters share (their locals)
     fb.op('JTrue', cond=lo, offset='lo_in')
-    _emit_numbers(c)
-    _emit_cfhold(c)
-    _emit_phase(c)
+    fb.op('CallN', dst=ok_s, fun=numbers_fn, args=[0, st, t, ld, be, bcsg, bag])
+    fb.op('JFalse', cond=ok_s, offset='end')
+    fb.op('CallN', dst=void, fun=phase_fn, args=[0, st, t, ld, be, stg, bag])
     fb.op('JAlways', offset='lo_j')
-    # level 1: no numbers, no phase (the shared per-base state is the members' own): attrition, so the member part runs only the
-    # capture (it reads these)
     fb.label('lo_in')
-    fb.op('Mov', dst=c.ph, src=b.const('i32', 0))
-    fb.op('Bool', dst=c.cfh, value=False)
-    fb.op('Bool', dst=c.relo, value=False)
-    fb.op('Mov', dst=c.relq, src=zero)
-    fb.op('Bool', dst=c.spo, value=False)
-    fb.op('Mov', dst=c.spq, src=zero)
-    # every other register the skipped sections hand on (_give), so no later read is unassigned on this path
-    for r in (c.dd, c.dg, c.gm, c.mm_, c.mn, c.pm, c.pmo, c.pp, c.q, c.kpot, c.kkill):
-        fb.op('Mov', dst=r, src=zero)
-    fb.op('Mov', dst=c.dk, src=b.const('i32', 0))
-    fb.op('Mov', dst=c.sarr, src=b.field(st, 'armies'))
-    fb.op('Mov', dst=c.bcgo, src=_global_map(fb, b, cx, bks.GO))
+    b.put(bag, 'ph', b.const('i32', 0))
+    bf = b.var_bool(False)
+    for k_ in ('cfh', 'relo', 'spo'):
+        b.put(bag, k_, bf)
+    for k_ in ('dd', 'dg', 'gm', 'mc', 'mm_', 'mn', 'pm', 'pmo', 'po', 'pp', 'relq', 'spq', 'kpot', 'kkill'):
+        b.put(bag, k_, zero)
     fb.label('lo_j')
-    _emit_member(c)
-    _emit_muster(c)
-    _emit_go(c)
-    _emit_raze(c)
+    for k_, r_ in (('lo', lo), ('cpm', cpm), ('vsm', vsm), ('vs2', vs2)):
+        b.put(bag, k_, r_)
+    fb.op('CallN', dst=ok_s, fun=member_fn, args=[0, st, t, ld, be, lo, bag])
+    fb.op('JFalse', cond=ok_s, offset='end')
+    cfh = _bag_get(fb, b, cx, bag, 'cfh', 'bool')
+    ph = _bag_get(fb, b, cx, bag, 'ph', 'i32')
+    mret = fb.reg(cx.t('i32'))
+    fb.op('JTrue', cond=cfh, offset='run_muster')
+    fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset='run_muster')
+    fb.op('CallN', dst=mret, fun=go_fn, args=[0, st, t, ld, be, stg, bag])
+    fb.op('JEq', a=mret, b=b.const('i32', 1), offset='run_muster')
+    fb.op('JNotEq', a=mret, b=b.const('i32', 2), offset='end')
+    fb.op('CallN', dst=void, fun=raze_fn, args=[0, st, t, ld, be, stg, bag])
+    fb.op('JAlways', offset='end')
+    fb.label('run_muster')
+    fb.op('CallN', dst=mret, fun=muster_fn, args=[0, st, t, ld, be, stg, bag])
+    fb.op('JNotEq', a=mret, b=b.const('i32', 1), offset='end')
+    fb.op('Bool', dst=vs2, value=True)
+    fb.op('JAlways', offset='vs_run')
     fb.label('end')
     fb.end_try(guard)
-    fb.label = _label
     gtr = fb.try_()
     fb.op('JNull', reg=tfac, offset='tr_d')
     _throttle(fb, b, cx, 'bcpass', tfac, BC_PASS_T, 'tr_d')
+    step = _bag_get(fb, b, cx, bag, 'step', 'i32')
     stn = fb.reg(cx.t('String'))
     fb.op('Mov', dst=stn, src=fb.string('pass'))
     for k_, name_ in enumerate(BC_TRACE):

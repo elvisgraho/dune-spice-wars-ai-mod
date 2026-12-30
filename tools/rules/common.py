@@ -488,50 +488,27 @@ def _fac_map(fb, b, cx, name, fac):
     """Per-faction ObjectMap: global map `name` faction -> its own ObjectMap (created on first use). For state two
     factions must not overwrite (one-value-per-key maps flip when both write the same key)."""
     top = _global_map(fb, b, cx, name)
-    om_t = cx.t('haxe.ds.ObjectMap')
-    r = fb.reg(om_t)
-    have, new = _uid('fmh'), _uid('fmn')
-    cur = b.call('haxe.ds.ObjectMap.get', top, fb.dyn(fac))
-    fb.op('JNull', reg=cur, offset=new)
-    fb.op('Mov', dst=r, src=b.cast(cur, 'haxe.ds.ObjectMap'))
-    fb.op('JAlways', offset=have)
-    fb.label(new)
-    fb.op('New', dst=r)
-    v = fb.reg(cx.t('void'))
-    fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=r)
-    b.call('haxe.ds.ObjectMap.set', top, fb.dyn(fac), fb.dyn(r))
-    fb.label(have)
+    r = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    fb.op('Call2', dst=r, fun=cx.emit_once('hl_fac_map', build_hl_fac_map), arg0=top, arg1=fb.dyn(fac))
     return r
 
 
 def _throttle(fb, b, cx, name, key, period, skip):
     """Jump to `skip` if throttle map `name` saw `key` less than `period` game seconds ago; else record now and fall through."""
     mp = _throttle_map(fb, b, cx, name)
-    t = b.field(_state(fb, b, cx), 'time')
-    last = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(key))
-    go = _uid('thr')
-    fb.op('JNull', reg=last, offset=go)
-    lf = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=lf, src=last)
-    fb.op('Sub', dst=lf, a=t, b=lf)
-    fb.op('JSLt', a=lf, b=b.const('f64', period), offset=skip)
-    fb.label(go)
-    b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(key), fb.dyn(t))
+    ok = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=ok, fun=cx.emit_once('hl_throttle_ok', build_hl_throttle_ok),
+          arg0=mp, arg1=fb.dyn(key), arg2=b.const('f64', period))
+    fb.op('JFalse', cond=ok, offset=skip)
 
 
 def _fac_throttle(fb, b, cx, name, fac, key, period, skip, t=None):
     """Per-faction throttle keyed by `(fac, key)` under `'thr:'` so two observers never suppress each other."""
     mp = _fac_map(fb, b, cx, _thr_key(name), fac)
-    now = t if t is not None else b.field(_state(fb, b, cx), 'time')
-    last = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(key))
-    go = _uid('fthr')
-    fb.op('JNull', reg=last, offset=go)
-    lf = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=lf, src=last)
-    fb.op('Sub', dst=lf, a=now, b=lf)
-    fb.op('JSLt', a=lf, b=b.const('f64', period), offset=skip)
-    fb.label(go)
-    b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(key), fb.dyn(now))
+    ok = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=ok, fun=cx.emit_once('hl_throttle_ok', build_hl_throttle_ok),
+          arg0=mp, arg1=fb.dyn(key), arg2=b.const('f64', period))
+    fb.op('JFalse', cond=ok, offset=skip)
 
 
 def _annex_authority(fb, b, ctrl):
@@ -555,48 +532,18 @@ def _occupation_matches(fb, b, fac, siege, action, no):
 def _annex_cost(fb, b, cx, st, fac, action='Annex'):
     """f64 register: structure `st`'s `action` (Annex, Liberate) cost for faction `fac` (sum of the cost entries' qty, as
     rules/annex.py reads it; 0 when it has no siege component or no cost)."""
-    oc = cx.fn('ent.comp.SiegeComponent.getOccupationActionCost')
-    ft = cx.code.types[oc.type.value].definition
-    onull = fb.reg(ft.args[2].value)
-    fb.op('Null', dst=onull)
-    dst, q = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=dst, src=b.const('f64', 0))
-    done, head = _uid('acd'), _uid('acl')
-    sg = b.field(st, 'siege')
-    fb.op('JNull', reg=sg, offset=done)
-    arr = fb.reg(ft.ret.value)
-    fb.op('Call4', dst=arr, fun=oc.findex.value, arg0=sg, arg1=fb.string(action), arg2=onull, arg3=fac)
-    fb.op('JNull', reg=arr, offset=done)
-    k = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=k, src=b.const('i32', 0))
-    b.loop_head(head)
-    fb.op('JSGte', a=k, b=b.field(arr, 'length'), offset=done)
-    qd = fb.get(b.call('hl.types.ArrayObj.getDyn', arr, k), 'qty')
-    fb.op('Incr', dst=k)
-    fb.op('JNull', reg=qd, offset=head)
-    fb.op('SafeCast', dst=q, src=qd)
-    fb.op('Add', dst=dst, a=dst, b=q)
-    fb.op('JAlways', offset=head)
-    fb.label(done)
+    dst = fb.reg(cx.t('f64'))
+    act_r = fb.string(action) if isinstance(action, str) else action
+    fb.op('Call3', dst=dst, fun=cx.emit_once('hl_annex_cost', build_hl_annex_cost), arg0=st, arg1=fac, arg2=act_r)
     return dst
 
 
 def _has_trait(fb, b, cx, obj, tid, yes):
     """Jump to `yes` when game object `obj` (a zone, structure, unit) carries trait `tid` (TraitsManager.has)."""
-    tm = b.call('ent.Object.get_traits', obj)
-    no = _uid('htn')
-    fb.op('JNull', reg=tm, offset=no)
-    hf = cx.fn('logic.TraitsManager.has')
-    ha = [a.value for a in cx.code.types[hf.type.value].definition.args]
-    regs = [tm, fb.string(tid)]
-    for k in range(2, len(ha)):
-        r = fb.reg(ha[k])
-        fb.op('Null', dst=r)
-        regs.append(r)
-    hr = fb.reg(cx.t('bool'))
-    fb.op('CallN', dst=hr, fun=hf.findex.value, args=regs)
-    fb.op('JTrue', cond=hr, offset=yes)
-    fb.label(no)
+    ok = fb.reg(cx.t('bool'))
+    tid_r = fb.string(tid) if isinstance(tid, str) else tid
+    fb.op('Call2', dst=ok, fun=cx.emit_once('hl_has_trait', build_hl_has_trait), arg0=obj, arg1=tid_r)
+    fb.op('JTrue', cond=ok, offset=yes)
 
 
 def _map_val(fb, b, cx, m, key, missing, dst=None, typ='f64'):
@@ -1223,3 +1170,6 @@ def _give(c, **kv):
 
 
 from rules.slots import MapSlot  # noqa: E402,F401
+from rules.hlhelpers import (  # noqa: E402,F401
+    _clear_maps, _str_eq_any, build_hl_annex_cost, build_hl_fac_map, build_hl_has_trait, build_hl_throttle_ok,
+)

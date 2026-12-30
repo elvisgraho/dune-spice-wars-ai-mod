@@ -221,15 +221,10 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     def _fac_throttle(name, key, period, skip):
         """Per-faction throttle keyed by `(fac, key)` so two observers on the same contested village never suppress each other."""
         mp = _fac_map(fb, b, cx, _thr_key(name), fac)
-        last = b.call('haxe.ds.ObjectMap.get', mp, fb.dyn(key))
-        go = _uid('fthr')
-        fb.op('JNull', reg=last, offset=go)
-        lf = fb.reg(cx.t('f64'))
-        fb.op('SafeCast', dst=lf, src=last)
-        fb.op('Sub', dst=lf, a=t, b=lf)
-        fb.op('JSLt', a=lf, b=b.const('f64', period), offset=skip)
-        fb.label(go)
-        b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(key), fb.dyn(t))
+        ok_t = fb.reg(cx.t('bool'))
+        fb.op('Call3', dst=ok_t, fun=cx.emit_once('hl_throttle_ok', build_hl_throttle_ok),
+              arg0=mp, arg1=fb.dyn(key), arg2=b.const('f64', period))
+        fb.op('JFalse', cond=ok_t, offset=skip)
 
     _emit_running(
         _trip_supok=_trip_supok, abort=abort, b=b, besieger=besieger, big=big, close=close, cnt=cnt,

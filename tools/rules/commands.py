@@ -607,6 +607,42 @@ def _do_on(fb, b, cx, unit, action, target, fac):
     return res
 
 
+def build_hl_dstop_log(cx):
+    """aimod_dstop_log(order: AIOrder, kind: String, src: String) -> void."""
+    fb = FB(cx, [cx.t('logic.ai.AIOrder'), cx.t('String'), cx.t('String')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    g = fb.try_()
+    ot = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ot, value=b.field(0, 'type'))
+    fields = [('k', 1), ('src', 2), ('oid', fb.get(0, '__uid')), ('ph', fb.get(0, 'phase')),
+              ('ot', ot), ('n', b.field(b.field(0, 'units'), 'length')),
+              ('f', fb.get(0, 'orders', 'controller', 'owner', 'kind'))]
+    _log_ev(fb, b, cx, cx.helpers, 'dstop', fields)
+    fb.end_try(g)
+    fb.op('Ret', ret=void)
+    return fb.build()
+
+
+def build_hl_dstop_log_a(cx):
+    """aimod_dstop_log_a(order: AIOrder, kind: String, src: String, army: dyn) -> void."""
+    fb = FB(cx, [cx.t('logic.ai.AIOrder'), cx.t('String'), cx.t('String'), cx.t('dyn')], cx.t('void'))
+    b = B(fb)
+    void = fb.reg(cx.t('void'))
+    g = fb.try_()
+    ot = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=ot, value=b.field(0, 'type'))
+    who = fb.reg(cx.t('dyn'))
+    fb.op('Call1', dst=who, fun=cx.helpers['ent'], arg0=3)
+    fields = [('k', 1), ('src', 2), ('oid', fb.get(0, '__uid')), ('ph', fb.get(0, 'phase')),
+              ('ot', ot), ('n', b.field(b.field(0, 'units'), 'length')), ('a', who),
+              ('f', fb.get(0, 'orders', 'controller', 'owner', 'kind'))]
+    _log_ev(fb, b, cx, cx.helpers, 'dstop', fields)
+    fb.end_try(g)
+    fb.op('Ret', ret=void)
+    return fb.build()
+
+
 def _dstop_log(fb, b, cx, order, kind, army=None):
     """Log `dstop` (k, src = the building rule, oid, ph, ot, n, a for a taken army, f): the
     engine's own `stop` row names no caller for our rules (277 of 414 in match 2026-12-15 were `<none>`). Own trap."""
@@ -614,18 +650,14 @@ def _dstop_log(fb, b, cx, order, kind, army=None):
     if helpers is None:
         return
     from inject import _trap_src
-    g = fb.try_()
-    ot = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=ot, value=b.field(order, 'type'))
-    fields = [('k', kind), ('src', _trap_src()), ('oid', fb.get(order, '__uid')), ('ph', fb.get(order, 'phase')),
-              ('ot', ot), ('n', b.field(b.field(order, 'units'), 'length'))]
-    if army is not None:
-        who = fb.reg(cx.t('dyn'))
-        fb.op('Call1', dst=who, fun=helpers['ent'], arg0=fb.dyn(army))
-        fields.append(('a', who))
-    fields.append(('f', fb.get(order, 'orders', 'controller', 'owner', 'kind')))
-    _log_ev(fb, b, cx, helpers, 'dstop', fields)
-    fb.end_try(g)
+    v = fb.reg(cx.t('void'))
+    k_r = fb.string(kind) if isinstance(kind, str) else kind
+    s_r = fb.string(_trap_src())
+    if army is None:
+        fb.op('Call3', dst=v, fun=cx.emit_once('hl_dstop_log', build_hl_dstop_log), arg0=order, arg1=k_r, arg2=s_r)
+    else:
+        fb.op('Call4', dst=v, fun=cx.emit_once('hl_dstop_log_a', build_hl_dstop_log_a),
+              arg0=order, arg1=k_r, arg2=s_r, arg3=fb.dyn(army))
 
 
 def _order_change(fb, b, cx, order, kind, *args):

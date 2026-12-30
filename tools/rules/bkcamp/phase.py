@@ -66,44 +66,6 @@ def heavy_demo_units():
     return out
 
 
-def _clear_maps(fb, cx, df, names, regs=None):
-    """Remove key `df` (dyn) from each global ObjectMap in `names`, reusing 2 registers (`mp`, `rm`)."""
-    om_t = cx.t('haxe.ds.ObjectMap')
-    mp, rm = regs if regs is not None else (fb.reg(om_t), fb.reg(cx.t('bool')))
-    rm_fn = cx.fn('haxe.ds.ObjectMap.remove').findex.value
-    for name in names:
-        if name not in GLOBALS or GLOBALS[name][0]() is not cx.code:
-            from crashlink.core import tIndex
-            ti = tIndex()
-            ti.value = om_t
-            cx.code.global_types.append(ti)
-            GLOBALS[name] = (weakref.ref(cx.code), len(cx.code.global_types) - 1)
-        sk = _uid('crm')
-        fb.op('GetGlobal', dst=mp, **{'global': GLOBALS[name][1]})
-        fb.op('JNull', reg=mp, offset=sk)
-        fb.op('Call2', dst=rm, fun=rm_fn, arg0=mp, arg1=df)
-        fb.label(sk)
-    return mp, rm
-
-
-def _str_eq_any(fb, cx, s_reg, kinds, hit_lbl, i0, regs=None):
-    """Jump to `hit_lbl` when String register `s_reg` matches any literal in `kinds`, reusing 5 scratch registers."""
-    if regs is None:
-        regs = (fb.reg(cx.t('bytes')), fb.reg(cx.t('i32')), fb.reg(cx.t('String')),
-                fb.reg(cx.t('dyn')), fb.reg(cx.t('i32')))
-    sb, sn, sr, sd, sc = regs
-    alloc_fn = cx.fn('$String.__alloc__').findex.value
-    cmp_fn = cx.fn('String.__compare').findex.value
-    for k_ in kinds:
-        fb.op('String', dst=sb, ptr=cx.s(k_))
-        fb.op('Int', dst=sn, ptr=cx.code.add_i32(len(k_.encode('utf-16-le')) // 2).value)
-        fb.op('Call2', dst=sr, fun=alloc_fn, arg0=sb, arg1=sn)
-        fb.op('Mov', dst=sd, src=sr)
-        fb.op('Call2', dst=sc, fun=cmp_fn, arg0=s_reg, arg1=sd)
-        fb.op('JEq', a=sc, b=i0, offset=hit_lbl)
-    return regs
-
-
 def _kit_held(fb, b, cx, fac, mid, yes):
     """Jump to `yes` if `fac` holds mission `mid` complete & unused or started (~2d prep); scans each getMissions scratch array in place."""
     no = _uid('kh')
