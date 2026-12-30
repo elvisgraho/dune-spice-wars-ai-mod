@@ -98,7 +98,7 @@ ANNEX_ISOLATED_COUNCILLORS = ('stakkanov',)
 # Early-game bully profiles (`rules/earlybully.py`, `rules/pressmode.py`):
 # faction -> (start_s, end_s, min_armies, pow_ratio, max_dist_u, prefer_liberate)
 EARLY_BULLY_FACS = {
-    'Fremen':    (450.0, 2800.0, 4, 0.85, 450.0, True),   # early stealth/worm/Jamis bully, prefers Liberate
-    'Smugglers': (450.0, 2600.0, 4, 0.95, 420.0, False),  # early skirmish/pillage bully
-    'Harkonnen': (500.0, 2800.0, 5, 0.95, 420.0, False),  # early remax/fear/pillage bully
+    'Fremen':    (350.0, 2800.0, 3, 0.85, 500.0, True),   # early stealth/worm/Jamis bully, prefers Liberate
+    'Smugglers': (400.0, 2600.0, 3, 0.90, 480.0, False),  # early skirmish/pillage bully
+    'Harkonnen': (400.0, 2800.0, 4, 0.90, 480.0, False),  # early remax/fear/pillage bully
 }

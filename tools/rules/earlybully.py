@@ -333,6 +333,8 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     e = b.as_a(b.call('hl.types.ArrayObj.getDyn', facs, fi), 'ent.Faction', 'ef_nx')
     fb.op('JEq', a=e, b=fac, offset='ef_nx')
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', e), offset='ef_nx')
+    # Skip truced rivals (`State.areAtPeace` == Truce; `canBeAttacked` can still return true during a Truce)
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtPeace', st, fac, e), offset='ef_nx')
     # Clean 1v1 gate: if already in 1 hot war, only that rival may be targeted; during hot_cnt == 2 grace, only incumbent
     fb.op('JSLte', a=hot_cnt, b=zi, offset='ef_1v1')
     fb.op('JEq', a=hot_cnt, b=b.const('i32', 2), offset='ef_2h')
