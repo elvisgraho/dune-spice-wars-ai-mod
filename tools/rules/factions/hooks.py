@@ -20,7 +20,7 @@ from rules.factions.harkonnen import operations as harkonnen_ops
 from rules.factions.harkonnen.vapors import _vapors as harkonnen_vapors
 from rules.factions.profiles import (
     ANNEX_GEOTHERMAL_FACS, ANNEX_ISOLATED_COUNCILLORS, ANNEX_NO_HOP_CAP_FACS, ANNEX_SPECIAL_CAP,
-    CH_STAKE, DEEP_DESERT_PRE_FACS, DMZ_TRUCE_BREAKER_FACS, FORCE_PEACE_COUNCILLORS, FP_SKIP,
+    CH_STAKE, DEEP_DESERT_PRE_FACS, DMZ_TRUCE_BREAKER_FACS, EARLY_BULLY_FACS, FORCE_PEACE_COUNCILLORS, FP_SKIP,
     LANDSRAAD_AGENT_FLOOR, LIBERATE_AUTH_COUNCILLORS, SPICE_ANY, TRUCE_POWER_COUNCILLORS,
 )
 from rules.factions.smugglers import annex as smugglers_annex
@@ -49,6 +49,7 @@ def _validate_profiles():
         ('ANNEX_NO_HOP_CAP_FACS', ANNEX_NO_HOP_CAP_FACS),
         ('ANNEX_SPECIAL_CAP', tuple(ANNEX_SPECIAL_CAP)),
         ('DEEP_DESERT_PRE_FACS', DEEP_DESERT_PRE_FACS),
+        ('EARLY_BULLY_FACS', tuple(EARLY_BULLY_FACS)),
     ):
         unknown = set(houses) - valid_houses
         if unknown:

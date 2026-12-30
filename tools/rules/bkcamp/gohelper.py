@@ -35,6 +35,7 @@ BC_GEAR_GUN_CUT = 0.30   # MGearSabotage reduces gun power for 90 s once the ass
 BC_FINISH_HP = 0.08      # base lifeRatio <= 8% (~3,200 HP): finish-off Da scaling & coup-de-grace bypasses
 BC_FINISH_DA_K = 0.45    # effective Da multiplier at <= BC_FINISH_HP (pot/kill/out/D_eff drop to ~45%)
 BC_FINISH_STALL_HP = 0.06  # base lifeRatio <= 6%: double kspent stall tolerance (2 * BC_KS_STALL = 120s)
+BC_DMG_STALL_HP = 0.35     # base lifeRatio <= 35% with P >= kill_bar: 1.5 * BC_KS_STALL (90s)
 BC_COUP_DIST = 160.0     # max dist from low-HP base for close-reinforcement coup-de-grace bypass
 BC_COUP_LIFE = 0.35      # min lifeRatio for close-reinforcement coup-de-grace admission
 BC_COUP_SUP = 0.15       # min supply share (when maxSupply > 0) for coup-de-grace admission
@@ -393,20 +394,27 @@ def emit_phase_da(fb, cx, helpers, dd, dg, bsc, dst, *, new_ids=None):
 
 
 def _emit_spent_stall(cx, stall):
-    """Standalone HL helper (0 extra regs in build_bk_campaign): `(hnow) -> f64`.
-    Returns `2 * stall` when `hnow <= BC_FINISH_STALL_HP` (0.06), else `stall`."""
-    fb = FB(cx, [cx.t('f64')], cx.t('f64'))
+    """Standalone HL helper (0 extra regs in build_bk_campaign): `(hnow, pm, kill_bar) -> f64`.
+    Returns `2 * stall` when `hnow <= BC_FINISH_STALL_HP` (0.06), `1.5 * stall` when `hnow <= BC_DMG_STALL_HP` (0.35)
+    and `pm >= kill_bar`, else `stall`."""
+    fb = FB(cx, [cx.t('f64'), cx.t('f64'), cx.t('f64')], cx.t('f64'))
     b = B(fb)
+    hnow, pm, kill_bar = 0, 1, 2
     res = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=res, src=b.const('f64', stall))
-    fb.op('JSGt', a=0, b=b.const('f64', float(BC_FINISH_STALL_HP)), offset='end')
+    fb.op('Mov', dst=res, src=b.const('f64', float(stall)))
+    fb.op('JSGt', a=hnow, b=b.const('f64', float(BC_FINISH_STALL_HP)), offset='chk_mid')
     fb.op('Add', dst=res, a=res, b=res)
+    fb.op('JAlways', offset='end')
+    fb.label('chk_mid')
+    fb.op('JSGt', a=hnow, b=b.const('f64', float(BC_DMG_STALL_HP)), offset='end')
+    fb.op('JSLt', a=pm, b=kill_bar, offset='end')
+    fb.op('Mov', dst=res, src=b.const('f64', float(stall) * 1.5))
     fb.label('end')
     fb.op('Ret', ret=res)
     return fb.build()
 
 
-def emit_spent_stall(fb, cx, helpers, hnow, dst, stall, *, new_ids=None):
+def emit_spent_stall(fb, cx, helpers, hnow, pm, kill_bar, dst, stall, *, new_ids=None):
     """Call cached `_emit_spent_stall` into `dst` (f64 reg), adding 0 extra regs to caller."""
     key = ('_spent_stall', float(stall))
     fid = helpers.get(key)
@@ -415,7 +423,7 @@ def emit_spent_stall(fb, cx, helpers, hnow, dst, stall, *, new_ids=None):
         helpers[key] = fid
     if new_ids is not None:
         new_ids.add(fid)
-    fb.op('Call1', dst=dst, fun=fid, arg0=hnow)
+    fb.op('Call3', dst=dst, fun=fid, arg0=hnow, arg1=pm, arg2=kill_bar)
 
 
 def emit_d_eff(fb, cx, helpers, dd, dg, bsc, kit, dst, *, new_ids=None):

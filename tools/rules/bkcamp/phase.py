@@ -37,7 +37,7 @@ BC_LATE_H = LATE_HEG * LATE_KEEP  # hegemony threshold (rules/bkill.py `late`): 
 BC_HOLD, BC_GOHOLD = 20, BC_T * 0.8  # s: phase-change hold; `kgohold` (2 -> 1) hold inside go.py's 11 s sync window
 BC_COMMIT, BC_BANKRUPT_T = 600, 240  # s: attrition-return commit window; solo bankrupt dead-hold (Pm < out_bar, sol < 0) early exit
 BC_REGROUP, BC_GO_MAX, BC_GO_CAP = 120, 300, 600  # s: regroup wait; go try max; go cap held by live Raze
-BC_GO_CAP_DMG, BC_DMG_HP, BC_STALE = 1200, 0.97, 30  # s/hp: damaged-base go cap; damaged threshold; paused campaign gap
+BC_GO_CAP_DMG, BC_DMG_HP, BC_DMG_HOLD_HP, BC_STALE = 1200, 0.97, 0.45, 30  # s/hp: damaged-base go cap; damaged threshold; damaged hold HP; paused campaign gap
 BC_KS_KIT_WAIT, BC_KS_WAIT_MAX, BC_KS_WAIT_L2 = 600, 120, 180  # s: max kit wait; unstarted cap; L2/partner extended cap
 BC_KS_WAIT_L1, BC_KS_WAIT_INT = 90, 250  # s/Intel: solo L1 (>=2 agents) kitwait cap; Intel floor for L1/L2 kitwait
 BC_KS_UNSTART_EL, BC_KS_UNSTART_L2 = 240, 300  # s: Phase-1 elapsed cap before unstarted kitwait stops blocking 1 -> 2
@@ -254,8 +254,8 @@ def _emit_trade(fb, b, cx, helpers, fac, be, st, t, nph, kit, urg, zero, dda, mn
     fb.op('JAlways', offset='p_none')
 
 
-def _emit_spent(fb, b, cx, helpers, fac, be, t, nph, *, new_ids=None):
-    """Re-arm go (`p_rearm`, act `kspent`) if a committed strike deals < BC_KS_DROP damage for BC_KS_STALL s (2x at <= 6% HP)."""
+def _emit_spent(fb, b, cx, helpers, fac, be, t, nph, pm, kill_bar, *, new_ids=None):
+    """Re-arm go (`p_rearm`, act `kspent`) if a committed strike deals < BC_KS_DROP damage for BC_KS_STALL s (1.5x at <= 35% HP with P >= kill_bar; 2x at <= 6% HP)."""
     be_d = fb.dyn(be)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d), offset='ss_ok')
     sh, st_, sq, hnow = (fb.reg(cx.t('f64')) for _ in range(4))
@@ -270,7 +270,7 @@ def _emit_spent(fb, b, cx, helpers, fac, be, t, nph, *, new_ids=None):
     fb.op('JNull', reg=stv, offset='ss_new')
     fb.op('SafeCast', dst=st_, src=stv)
     fb.op('Sub', dst=sq, a=t, b=st_)
-    emit_spent_stall(fb, cx, helpers, hnow, st_, BC_KS_STALL, new_ids=new_ids)
+    emit_spent_stall(fb, cx, helpers, hnow, pm, kill_bar, st_, BC_KS_STALL, new_ids=new_ids)
     fb.op('JSLt', a=sq, b=st_, offset='ss_ok')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kspent'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be), ('age', sq), ('hp%', hnow)])
     fb.op('Mov', dst=nph, src=b.const('i32', 2))
@@ -1074,10 +1074,19 @@ def _emit_phase(c):
     fb.op('JAlways', offset='p1g_ok')
     fb.label('p1c')
     # Impossible solo muster breakout: after BC_MUSTER_MAX with Pm < kill_bar and p1b failed, drop 1 -> 0 if CP-capped (cpf <= 2) or el >= 1.5*BC_MUSTER_MAX.
+    # Damaged-base hold: when be.lifeRatio <= BC_DMG_HOLD_HP (0.45) and (Pm >= 0.75*kill_bar or kit), extend p1c timeout to 2.0*BC_MUSTER_MAX.
     fb.op('JFalse', cond=solo, offset='p1c_n')
     fb.op('JSLte', a=dd, b=zero, offset='p1c_n')
     fb.op('JSLt', a=el, b=f_mmax1, offset='p1c_n')
     fb.op('JSGte', a=pm, b=kill_bar, offset='p1c_n')
+    fb.op('JSGt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_DMG_HOLD_HP)), offset='p1c_std')
+    fb.op('JTrue', cond=kit, offset='p1c_dmg')
+    fb.op('Mul', dst=q, a=kill_bar, b=b.const('f64', 0.75))
+    fb.op('JSLt', a=pm, b=q, offset='p1c_std')
+    fb.label('p1c_dmg')
+    fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX * 2.0), offset='p1c_n')
+    fb.op('JAlways', offset='p1n')
+    fb.label('p1c_std')
     fb.op('JSGte', a=el, b=b.const('f64', BC_MUSTER_MAX * 1.5), offset='p1n')
     fb.op('JSLte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP)), b=b.const('f64', 2.0), offset='p1n')
     fb.label('p1c_n')
@@ -1108,7 +1117,7 @@ def _emit_phase(c):
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d0), offset='p2_ng')
     fb.op('JAlways', offset='p_set')
     fb.label('p2_ng')
-    _emit_spent(fb, b, cx, helpers, fac, be, t, nph, new_ids=c.new_ids)
+    _emit_spent(fb, b, cx, helpers, fac, be, t, nph, pm, kill_bar, new_ids=c.new_ids)
     _emit_fightbad(fb, b, cx, helpers, fac, be, st, t, nph, be_d0)
     _emit_gobasis(fb, b, cx, helpers, fac, be, t, nph, kill_bar)
     # Go time caps count from planned ring arrival (`bcgdu`, else go time) so march legs don't eat decide time.

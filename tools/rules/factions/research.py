@@ -13,7 +13,7 @@ from rules.research.catalog import (
     BUILDINGS, CHOAM_BRANCH, HARVESTER_WORKS, INTEL_AGENCY, MONUMENT, PASSIVE_BUILDING, SPICE_SILOS,
     K_ANNEX_ALL, K_ANNEX_COST, K_ATR_BEAUTY, K_ATR_CULT, K_ATR_MERC, K_ECAZ_ART,
     K_CORR_ADMIN, K_CORR_DIP, K_CORR_GND, K_CORR_RES, K_CORR_SPY, K_CORR_TAX,
-    K_FREM_FAITH, K_FREM_HEG, K_GRIDEX, K_HARK_BUTCH, K_HARK_FEAR, K_HARK_MARTIAL, K_HARK_SYM,
+    K_FREM_DUNE, K_FREM_FAITH, K_FREM_HEG, K_FREM_SKY, K_FREM_TREK, K_GRIDEX, K_HARK_BUTCH, K_HARK_FEAR, K_HARK_MARTIAL, K_HARK_SYM,
     K_INTEL_AGENCY, K_KNOW, K_MOD_PARTS, K_MONUMENT, K_SMUG_AEGIS, K_SMUG_BOSS,
     K_SMUG_LOOT, K_VERN_EXCH, K_VERN_SEQ, K_VERN_WBAT,
 )
@@ -170,12 +170,16 @@ PLANS = {
         (Offer(K_ECAZ_ART, 44, 2, 44, when=structures(4)),),
     ),
     'Fremen': Plan(
-        (DIALECT, SILOS, AGENCY, Offer(K_ANNEX_COST, GROW, 2, 46, EV_GROW_CORE),
+        (DIALECT, Offer(K_FREM_DUNE, GROW, 0, 52, EV_GROW_CORE),
+         Offer(K_FREM_SKY, GROW, 0, 50, EV_GROW_CORE),
+         SILOS, AGENCY, Offer(K_ANNEX_COST, GROW, 2, 46, EV_GROW_CORE),
          Offer(K_FREM_HEG, 44, 0, 44), BRANCH),
         (
+            Offer(K_FREM_TREK, 45.0, 0, 46, when=deployed_army),
             Offer(K_FREM_FAITH, 44.5, 0, 48, when=below('sol_net', 30)),
             Offer(K_FREM_HEG, 44.5, 0, 48, when=structures(4)),
             Offer(K_FREM_FAITH, 43, 0, 38),
+            Offer(K_FREM_TREK, 42.5, 0, 40),
         ),
     ),
     'Smugglers': Plan(

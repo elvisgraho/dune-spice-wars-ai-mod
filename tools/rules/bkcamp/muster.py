@@ -6,7 +6,7 @@ from rules import bkstate as bks
 from rules.commands import _patrol_to, _treason_target
 from rules.travel import require_walk_budget
 from rules.bkcamp.shared import *  # noqa: F401,F403
-from rules.bkcamp.phase import BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
+from rules.bkcamp.phase import BC_DMG_HOLD_HP, BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
 from rules.bkcamp.capmode import emit_foothold_keep
 from rules.bkcamp.capkeep import (_untarget_left, bait_free_pay, bait_rank, bait_sync, emit_footann_anchor,
                                     ff_att_r_gate, ff_gather_point, ff_militia_add, ff_owner_pw_floor, ff_send_cap,
@@ -257,6 +257,11 @@ def _emit_muster(c):
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac))
     # Never pick/launch a brand-new foothold capture during Phase 2 (_sweep_orphan_occ + occhold finish running occupations)
     fb.op('JEq', a=ph, b=b.const('i32', 2), offset='ff_d')
+    # Also skip launching a brand-new footcap in Phase 1 when the target base is already <= 45% HP and staging exists.
+    fb.op('JNotEq', a=ph, b=b.const('i32', 1), offset='ff_p1ok')
+    fb.op('JNull', reg=stg, offset='ff_p1ok')
+    fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(BC_DMG_HOLD_HP)), offset='ff_d')
+    fb.label('ff_p1ok')
     if pinned:
         fb.op('JTrue', cond=ffpa, offset='ff_srch')
     fb.op('JNull', reg=fsv, offset='ff_nf')

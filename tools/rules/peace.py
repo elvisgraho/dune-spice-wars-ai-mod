@@ -32,6 +32,7 @@ from rules.bkstate import (REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, LEADER, PHASE
 from rules.pairs import (_pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote,
                          ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE)
 from rules.dmz import DMZ_OBS_FRESH
+from rules.earlybully import emit_bully_tgt
 from rules.contender import CONT_CONSOL, CONT_INCOMING, build_contender_veto, emit_crisis_coalition_ok
 from rules.peacepledge import emit_peace_preapproved
 from rules.reputation import build_border_staged, build_real_war_ally
@@ -423,6 +424,16 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('JNotEq', a=b.call('String.__compare', fb.string('Normal'), fb.dyn(b.call('$Std.string', dstl))),
           b=b.const('i32', 0), offset='end')
     fb.label('dmz_st_ok')
+    blt = emit_bully_tgt(fb, b, cx, fac)
+    fb.op('JNotEq', a=sender, b=blt, offset='dmz_nbul')
+    tmb = b.field(fac, 'tradeManager')
+    fb.op('JNull', reg=tmb, offset='end')
+    fb.op('Bool', dst=done, value=True)
+    fb.op('Mov', dst=res, src=b.call('logic.TradeManager.refuseTrade', tmb, sender))
+    _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
+                                          ('why', 'bully'), ('nt', nm)])
+    fb.op('JAlways', offset='end')
+    fb.label('dmz_nbul')
     dage = fb.reg(cx.t('f64'))
     _age(fb, b, cx, _pair_map(fb, b, cx, 'dmzo', fac), sender, b.field(state, 'time'), 'end', dst=dage)
     fb.op('JSLt', a=dage, b=b.const('f64', 0), offset='end')
@@ -507,6 +518,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
                                               ('why', 'pivot'), ('nt', nm)])
         fb.op('JAlways', offset='end')
         fb.label('pt_npiv')
+    fb.op('JEq', a=sender, b=emit_bully_tgt(fb, b, cx, fac), offset='peace_ref')
     for mname, key_r in ((V_TGT, fac), (V_TGT2, fac)):
         sk_ = _uid('ptk')
         mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mname), fb.dyn(key_r))

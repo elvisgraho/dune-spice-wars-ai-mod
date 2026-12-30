@@ -87,6 +87,10 @@ KEYS = (
     Key('unlock', LANDSRAAD_QUARTERS),                      # 44 K_LANDSRAAD_Q (Main_LandsraadQuarters: Corrino AbsolutePower / DiplomaticManoeuvers / LandsraadWhispers)
     Key('dev', 'PoliticalStrength'),                        # 45 K_POL_STR (+50 max Influence/Landsraad agent, +1 Landsraad slot)
     Key('dev', 'MilitaryThreat'),                           # 46 K_MIL_THREAT (+30% FuelCell, -1 mech FC upkeep; post-DefenseSystems)
+    # ---- Fremen military & expansion keys
+    Key('dev', 'SkyGazing', 'Fremen'),                      # 47 K_FREM_SKY (Mobile Turret unlock + -20% air damage taken)
+    Key('dev', 'DuneWanderers', 'Fremen'),                  # 48 K_FREM_DUNE (Heir of Arrakis: +20% Auth/deep desert + 2x village quirks + InvestmentOffice)
+    Key('dev', 'DesertTrekkers', 'Fremen'),                 # 49 K_FREM_TREK (+10 Water, +20% neutral ground speed)
 )
 
 # ---- named key index constants
@@ -138,6 +142,9 @@ K_INTEL_NET = 43
 K_LANDSRAAD_Q = 44
 K_POL_STR = 45
 K_MIL_THREAT = 46
+K_FREM_SKY = 47
+K_FREM_DUNE = 48
+K_FREM_TREK = 49
 
 # ---- owners & shared compatibility tables
 
@@ -158,7 +165,7 @@ FACTION_OPPORTUNITY_KEYS = {
     'Atreides': (K_ATR_CULT, K_ATR_MERC, K_ATR_BEAUTY),
     'Corrino': (K_CORR_TAX, K_CORR_RES, K_CORR_ADMIN, K_CORR_DIP, K_CORR_SPY, K_CORR_GND, K_MONUMENT),
     'Ecaz': (K_ECAZ_ART, K_CP5),
-    'Fremen': (K_FREM_FAITH, K_FREM_HEG),
+    'Fremen': (K_FREM_FAITH, K_FREM_HEG, K_FREM_SKY, K_FREM_DUNE, K_FREM_TREK),
     'Harkonnen': (K_HARK_BUTCH, K_HARK_FEAR, K_HARK_SYM, K_HARK_MARTIAL),
     'Smugglers': (K_SMUG_LOOT, K_SMUG_BOSS, K_SMUG_AEGIS),
     'Vernius': (K_VERN_SEQ, K_VERN_EXCH, K_VERN_WBAT),

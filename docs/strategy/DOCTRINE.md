@@ -182,9 +182,9 @@ Probes and Cerberus for annex / pillage / harvester pokes, executioners and gunn
 
 ## Fremen
 
-#### Style Sietch host (60)
-Never mass one type (W: the warrior debuff doesn't stack, infiltrators are fragile, Fedaykin lose their buff in big
-stacks); late ≈ 2 warriors, 4 mobile turrets, rest Fedaykin (T).
+#### Style Sietch Host (30)
+Balanced combined arms: never mass one type (W: the warrior debuff doesn't stack, infiltrators are fragile, Fedaykin
+lose their buff in big stacks); late ≈ 2 Warriors, 4 Mobile Turrets, rest Fedaykin (T); 0 Fuel Cells.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
@@ -195,30 +195,56 @@ stacks); late ≈ 2 warriors, 4 mobile turrets, rest Fedaykin (T).
 | Fedaykin | 0 | 30 | 55 | 20 |
 | Spire | 0 | 0 | 0 | 0 |
 
-#### Style Infiltrators (25)
-Dive the enemy ranged line (W: mass infiltrators; good vs sniper comps), cloaked skirmishers for structures.
+#### Style Fedaykin Jihad (25)
+Elite melee shock core: mass Fedaykin (5.7 base DPS, top Fremen base-breaker) behind a Warrior front line with Mobile
+Turret support; 0 Fuel Cells.
+
+| Unit | Early | Late | Siege | Hold |
+|---|---|---|---|---|
+| Warrior | 50 | 25 | 20 | 30 |
+| Skirmisher | 20 | 5 | 0 | 10 |
+| Infiltrator | 20 | 10 | 0 | 10 |
+| Mobile Turret | 10 | 15 | 15 | 20 |
+| Fedaykin | 0 | 45 | 65 | 30 |
+| Spire | 0 | 0 | 0 | 0 |
+
+#### Style Shadow Ambush (20)
+Stealth Infiltrator + Skirmisher raid comp: dive enemy ranged lines and harass villages (W: mass infiltrators; good vs
+sniper comps), pivoting to Fedaykin and Mobile Turrets for Siege; 0 Fuel Cells.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Warrior | 30 | 20 | 25 | 30 |
-| Skirmisher | 20 | 15 | 0 | 15 |
-| Infiltrator | 45 | 35 | 5 | 25 |
+| Skirmisher | 25 | 20 | 0 | 15 |
+| Infiltrator | 40 | 35 | 5 | 25 |
 | Mobile Turret | 5 | 10 | 15 | 20 |
-| Fedaykin | 0 | 20 | 55 | 10 |
+| Fedaykin | 0 | 15 | 55 | 10 |
 | Spire | 0 | 0 | 0 | 0 |
 
-#### Style Desert sky (15)
-Spires (Scraps, no Fuel Cells) over a turret line: air the enemy must answer while Fedaykin and skirmishers do the
-killing.
+#### Style Desert Battery (15)
+Mobile Turret artillery/AA gunline (4.0 base DPS, deployable AA) screened by Warriors and Fedaykin; 0 Fuel Cells.
+
+| Unit | Early | Late | Siege | Hold |
+|---|---|---|---|---|
+| Warrior | 40 | 20 | 20 | 25 |
+| Skirmisher | 25 | 10 | 0 | 10 |
+| Infiltrator | 10 | 5 | 0 | 5 |
+| Mobile Turret | 25 | 45 | 40 | 45 |
+| Fedaykin | 0 | 20 | 40 | 15 |
+| Spire | 0 | 0 | 0 | 0 |
+
+#### Style Desert Sky (10)
+Scraps-funded Spire air wing (0 Fuel Cells) over a Mobile Turret and Fedaykin ground core: air the enemy must answer
+while Fedaykin crack the base.
 
 | Unit | Early | Late | Siege | Hold |
 |---|---|---|---|---|
 | Warrior | 40 | 20 | 25 | 25 |
-| Skirmisher | 25 | 15 | 0 | 10 |
+| Skirmisher | 25 | 10 | 0 | 10 |
 | Infiltrator | 20 | 5 | 0 | 5 |
-| Mobile Turret | 15 | 20 | 15 | 35 |
-| Fedaykin | 0 | 25 | 55 | 15 |
-| Spire | 0 | 15 | 5 | 10 |
+| Mobile Turret | 15 | 20 | 15 | 30 |
+| Fedaykin | 0 | 25 | 50 | 15 |
+| Spire | 0 | 20 | 10 | 15 |
 
 ## Smugglers
 

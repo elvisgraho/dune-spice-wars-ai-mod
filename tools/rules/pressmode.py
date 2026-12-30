@@ -7,6 +7,7 @@ Exports:
 - `build_press_mode(cx, helpers)` -> `aimod_pressmode(mil, fac, v, vo, bkp, orders) -> i32`
   Writes the last rejection triple for `fac` into global maps `'pmact'`, `'pmwhy'`, `'pmclr'`."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.earlybully import emit_bully_prefer_lib
 from rules.siegeforecast import emit_besieged
 
 PM_NONE = 0
@@ -231,10 +232,11 @@ def build_press_mode(cx, helpers):
     fb.op('Bool', dst=has_pil, value=True)
     fb.label('hp_n')
 
-    # 6. Try Liberate when DMZ, real-deadline bkp, or Pillage is unavailable
+    # 6. Try Liberate when DMZ, real-deadline bkp, Pillage is unavailable, or bully target prefers Liberate
     fb.op('JTrue', cond=is_dmz, offset='trylib')
     fb.op('JTrue', cond=4, offset='trylib')
     fb.op('JFalse', cond=has_pil, offset='trylib')
+    emit_bully_prefer_lib(fb, b, cx, 1, 3, 'trylib')
     fb.op('JAlways', offset='trypil')
 
     fb.label('trylib')

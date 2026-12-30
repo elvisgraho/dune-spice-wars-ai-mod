@@ -24,6 +24,7 @@ already takes Influence above the reserve as a give, rules/tradegoods.py `_pick_
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list
 from rules.council.obj import inf_reserve
+from rules.earlybully import emit_bully_tgt
 from rules.factions.hooks import emit_has_truce_power_councillor
 from rules.govlane import gov_lane
 from rules.infplan import emit_inf_floor
@@ -93,6 +94,7 @@ def build_stand_pact(cx, helpers, stance):
     fb.op('JNull', reg=tm, offset='end')
     facs, nf = _faction_list(fb, b, st, 'end')
     psh, pbs, pto = (_pair_map(fb, b, cx, n, fac) for n in ('psh', 'pbs', 'pto'))
+    bltg = emit_bully_tgt(fb, b, cx, fac)
     bx = fb.reg(cx.t('ent.Faction'))
     x = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=bx)
@@ -113,6 +115,7 @@ def build_stand_pact(cx, helpers, stance):
     fb.op('Incr', dst=np_)  # a peace partner already
     fb.op('JAlways', offset='spl')
     fb.label('spw')
+    fb.op('JEq', a=x, b=bltg, offset='spl')
     for name in FP_SKIP:
         fb.op('JEq', a=b.call('String.__compare', b.field(x, 'kind'), fb.dyn(fb.string(name))), b=b.const('i32', 0),
               offset='spl')

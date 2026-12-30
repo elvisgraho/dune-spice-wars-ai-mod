@@ -11,6 +11,7 @@ from rules.common import (
     _nbump, _new_array, _ratio, _state, _throttle, _tick, _uid,
 )
 from rules.armyclaims import _bk_target, _bk_target2, _claimed
+from rules.earlybully import emit_bully_raid_rank
 from rules.strat import _has_action, _press_why
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
 from rules.pressready import _press_reach, _np_released, emit_raid_fc_gate, emit_raid_heg_gates, emit_raid_heg_rank
@@ -1004,6 +1005,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, JOINT_PREF))
     fb.label('jp_d')
     emit_raid_heg_rank(fb, b, cx, helpers, state, fac, vo, v, rlead, vlib, eff)
+    emit_bully_raid_rank(fb, b, cx, fac, vo, eff)
     fb.op('JFalse', cond=pref, offset='noeff')
     fb.op('Mov', dst=eff, src=zero)
     fb.label('noeff')

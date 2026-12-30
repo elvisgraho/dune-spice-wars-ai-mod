@@ -17,6 +17,7 @@ from rules.armyclaims import _bk_target, _bk_target2
 from rules import bkstate as bks
 from rules.contender import CONT_CONSOL, build_contender_veto
 from rules.council.obj import inf_reserve
+from rules.earlybully import emit_bully_tgt
 from rules.pairs import _pair_map, _pact_quote, propose, PK_CONSOL, ST_LEADER
 from rules.vgate import vanilla_gate
 
@@ -385,6 +386,7 @@ def build_front_peace(cx, helpers, stance):
         fb.op('Bool', dst=emerg, value=True)
         fb.label('em_done')
     psh, pto = _pair_map(fb, b, cx, 'psh', fac), _pair_map(fb, b, cx, 'pto', fac)
+    bltg = emit_bully_tgt(fb, b, cx, fac)
     bx = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=bx)
     bcoop, xcoop, tok, cveto = (fb.reg(cx.t('bool')) for _ in range(4))
@@ -403,6 +405,7 @@ def build_front_peace(cx, helpers, stance):
     fb.op('JEq', a=x, b=prim, offset='fnx')
     fb.op('JEq', a=x, b=sec, offset='fnx')
     fb.op('JEq', a=x, b=bkl, offset='fnx')
+    fb.op('JEq', a=x, b=bltg, offset='fnx')
     fb.op('Call2', dst=stc, fun=stance, arg0=fac, arg1=x)
     fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset='fnx')
     # Unified contender, recent-target, & active-battle veto (`rules/contender.py`, mode=CONT_CONSOL; bypassed only in survival emergency)

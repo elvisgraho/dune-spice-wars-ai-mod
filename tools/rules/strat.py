@@ -38,6 +38,7 @@ from rules.bkcamp.vstrike import vs_yield
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE, _can_pay
 from rules.pressready import _camp_holds, _press_reach, _launch_ready, _army_ready, emit_strat_emerg_caps  # noqa: F401  raid.py imports some via strat
 from rules.siegeforecast import SIEGE_WINDOW_CAP
+from rules.earlybully import emit_bully_strat_gveto, emit_bully_strat_rank, emit_bully_strat_soft
 from rules.stratframe import emit_camp_stalled, emit_is_vtarget
 
 POSTURES = ('', 'defend', 'hold', 'press', 'expand', 'harass', 'recover')  # index RECOVER_POST = recover
@@ -907,6 +908,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JSLte', a=prx, b=tq, offset='bkp_x')
     fb.op('Mov', dst=prx, src=tq)
     fb.label('bkp_x')
+    emit_bully_strat_soft(fb, b, cx, fac, vo, prx)
     fb.op('Mul', dst=r, a=h, b=prx)
     fb.op('JFalse', cond=bkp, offset='kb_n')
     kq = fb.reg(cx.t('f64'))
@@ -928,6 +930,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JAlways', offset='rec_rej_post')
     fb.label('softok')
     fb.op('JFalse', cond=gveto, offset='gv_ok')
+    emit_bully_strat_gveto(fb, b, cx, fac, vo, q, h, 'gv_ok')
     fb.op('Mul', dst=r, a=h, b=gpow_k)
     fb.op('JSGte', a=q, b=r, offset='gv_ok')
     fb.op('Mov', dst=cand_d, src=dm)
@@ -986,6 +989,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('JFalse', cond=ok, offset='nodmz')
     fb.op('Mul', dst=dm, a=dm, b=_ratio(fb, b, DMZ_PREF))
     fb.label('nodmz')
+    emit_bully_strat_rank(fb, b, cx, fac, vo, dm)
     fb.op('JSGte', a=dm, b=best_d, offset='v')
     # Stage 2: resolve executable mode in-loop only for candidates that beat best_d (runner-ups stay free to win best)
     fb.op('CallN', dst=cand_act, fun=helpers['pressmode'], args=[0, fac, v, vo, lib_only, orders])

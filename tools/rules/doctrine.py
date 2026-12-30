@@ -19,6 +19,7 @@ from rules.factions.corrino.doctrine import (  # noqa: F401
 from rules.need import NEED_DAYS
 from rules.budget import SOL_DISCRETIONARY, emit_solari_free
 from rules.solcarry import solari_carry
+from rules.earlybully import emit_bully_doctrine_skip
 from rules.vgate import gate_site, vanilla_gate
 
 OVER = 10          # percentage points: a kind this far above its weight isn't bought (CP gaps stay free instead)
@@ -756,6 +757,7 @@ def build_unit_pick(cx, helpers, doctrine, vmap, new_ids):
     fb.op('Bool', dst=near_cap, value=True)
     fb.label('wcp_nc_d')
     fb.op('JSLt', a=total, b=b.const('f64', WAIT_MIN_UNITS), offset='wcp_d')
+    emit_bully_doctrine_skip(fb, b, cx, 1, 'wcp_d')
     fb.op('JSGte', a=total, b=b.const('f64', WAIT_SIEGE_UNITS), offset='wcp_s_y')
     # Lightweight own-base-siege check (no forecast/threat call -> zero HL call-chain cost)
     s_mb = b.call('ent.Faction.get_mainBase', 1)

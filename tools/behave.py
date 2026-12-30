@@ -65,6 +65,7 @@ from rules.reputation import (
     build_rep_tick, build_rep_treaty, build_rep_war, build_trust_ok, build_war_active,
 )
 from rules.frontcap import build_front_budget, build_front_peace, build_spare_pw
+from rules.earlybully import build_early_bully_tick
 from rules.armyclaims import build_bk_divert
 from rules.dipobs import build_dip_observer
 from rules.offercap import build_offer_cap
@@ -415,6 +416,8 @@ def _install(cx, helpers, new_ids):
         build_bk_divert(cx),
     })
     dmz = build_dmz(cx, helpers, fpow, defend, stance)  # rules/dmz.py: border observation, truce-break proposal
+    early_bully = build_early_bully_tick(cx, helpers, fpow, defend, land, stance)  # rules/earlybully.py: map-layout-dependent early 1v1 bully target selector
+    new_ids.add(early_bully)
     pguard = build_pguard(cx, helpers, fpow, defend, pw, stance)  # rules/dmz.py: truce-break proposal over our next Annex
     pwake = build_pair_wake(cx)  # rules/pairs.py: wake records of refused actions
     new_ids.update({stance, pwake})
@@ -599,7 +602,7 @@ def _install(cx, helpers, new_ids):
         *build_op_test(cx, helpers, new_ids),
         *build_goals(cx, helpers, new_ids),
         # 3. Diplomacy, economy, victory, and pair-decision producers (trtick reconciles commands ahead of autonomous trading)
-        ptick, ttick, rep_tick, dmz, pguard, choam, council, bkill, victory, bkprop, fpeace, front_peace, spact,
+        ptick, ttick, rep_tick, dmz, pguard, choam, council, bkill, victory, early_bully, bkprop, fpeace, front_peace, spact,
         *trtick, bmarket, poih,
         # 4. Pair decisions (one diplomatic decision per pair, after every producer above)
         pdec,

@@ -8,8 +8,10 @@ from rules import camp_state as _camp_state
 from rules import trade_state as _trade_state
 from rules import victory_state as _victory_state
 
-# ---- cross-module canonical keys shared across economy / deploy / budget / research
+# ---- cross-module canonical keys shared across economy / deploy / budget / research / earlybully
 DEPLOY_RES_MAP = 'dbres'  # faction -> 1.0 while Corrino DeployMainBase reserve hysteresis is active
+BULLY_TGT = 'bltg'        # faction -> ent.Faction: active early-game bully target
+BULLY_STALE = 'blts'      # faction -> f64: timestamp when incumbent bully target lost attackable exposed villages
 
 # ---- canonical keys whose raw string literals are rejected by `tools/namecheck.py` in map calls
 CANONICAL_KEYS = {
@@ -19,6 +21,8 @@ CANONICAL_KEYS = {
     'dbres': 'state_registry.DEPLOY_RES_MAP (or deploybase.DEPLOY_RES_MAP)',
     'vkub': 'victory_state.VK_UNR_B (or bkstate.VK_UNR_B)',
     'vkut': 'victory_state.VK_UNR_T (or bkstate.VK_UNR_T)',
+    'bltg': 'state_registry.BULLY_TGT (or earlybully.BULLY_TGT)',
+    'blts': 'state_registry.BULLY_STALE (or earlybully.BULLY_STALE)',
 }
 
 STATE_MODULES = (

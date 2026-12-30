@@ -31,6 +31,7 @@ whatever E's border count, pressable against a stronger E (strat), and one break
 Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.bkstate import CAMP_BASE, PHASE, SEEN
+from rules.earlybully import emit_bully_tgt
 from rules.factions.hooks import emit_dmz_truce_breaker
 from rules.pairs import _pair_map, propose, PK_DMZ, PK_GUARD, ST_PARTNER  # noqa: F401  (strat reads _pair_map from here)
 from rules.stratframe import emit_is_vtarget
@@ -257,6 +258,7 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     vn = b.field(villages, 'length')
     fremen = fb.reg(cx.t('bool'))
     emit_dmz_truce_breaker(fb, b, cx, fac, fremen)
+    bltg = emit_bully_tgt(fb, b, cx, fac)
     k, i, n, cap, nz, zi_, enc, j, vcnt, via, wcnt, sc, best_sc = (fb.reg(cx.t('i32')) for _ in range(13))
     mp, ep, q, best_ep = (fb.reg(cx.t('f64')) for _ in range(4))
     dv = fb.reg(cx.t('ent.Structure'))   # target border/capture village (pdec's `afford` gate)
@@ -352,6 +354,9 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('Mov', dst=via, src=b.const('i32', 0))
     fb.op('JSGte', a=n, b=b.const('i32', DMZ_PEACE), offset='vchk')
     fb.op('JSGt', a=enc, b=b.const('i32', 0), offset='vchk')
+    fb.op('JNotEq', a=e, b=bltg, offset='vchk_nb')
+    fb.op('JSGte', a=n, b=b.const('i32', 1), offset='vchk')
+    fb.label('vchk_nb')
     fb.op('JSLt', a=n, b=b.const('i32', DMZ_PEACE - 1), offset='vset')
     fb.op('JSLte', a=cap, b=b.const('i32', 0), offset='vset')
     fb.label('vchk')
@@ -392,8 +397,12 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JNotNull', reg=dfs, offset='f')
     fb.op('Call2', dst=ep, fun=fpow, arg0=e, arg1=fac)
     fb.op('Mov', dst=q, src=_ratio(fb, b, DMZ_B))
-    fb.op('JFalse', cond=fremen, offset='bq')
+    fb.op('JFalse', cond=fremen, offset='bq_blt')
     fb.op('Mov', dst=q, src=_ratio(fb, b, DMZ_B_FREMEN))
+    fb.op('JAlways', offset='bq')
+    fb.label('bq_blt')
+    fb.op('JNotEq', a=e, b=bltg, offset='bq')
+    fb.op('Mov', dst=q, src=_ratio(fb, b, 0.95))
     fb.label('bq')
     if 'coop_ally' in helpers:
         dcoop = fb.reg(cx.t('bool'))
@@ -493,6 +502,7 @@ def build_pguard(cx, helpers, fpow, defend, pw, stance):
     fb.op('JNull', reg=villages, offset='end')
     fremen = fb.reg(cx.t('bool'))
     emit_dmz_truce_breaker(fb, b, cx, fac, fremen)
+    bltg = emit_bully_tgt(fb, b, cx, fac)
     i, j = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     q, mp, ep, ml, el, p = (fb.reg(cx.t('f64')) for _ in range(6))
     e = fb.reg(cx.t('ent.Faction'))
