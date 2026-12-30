@@ -104,6 +104,7 @@ KIT_SOL_REC_CP = 0.65   # min CP utilization (cp_used / cp_cap) before sol-recru
 KIT_SOL_REC_BUF = 200   # headroom above kit floor (520 + 200 = 720) so one recruit does not drain below 520
 RECRUIT_ECON_CP = 32          # CP used threshold above which peacetime recruiting keeps RECRUIT_ECON_HEADROOM Solari/day
 RECRUIT_ECON_HEADROOM = 20.0  # extra Solari/day carry floor above unit_floor() when cp_used >= 32 outside siege / L2 muster+assault
+RECRUIT_WAR_FREE_CP = 6.0     # open CP floor to waive RECRUIT_ECON_HEADROOM in Phase 0 of a non-voluntary PLAN_LEVEL >= 2 campaign
 SOL_ECON_KINDS = frozenset({  # Solari-generating / multiplier buildings allowed when sol_net <= 0 under kitres/asnres
     'Main_HarvesterWorks', 'Main_ChoamBranch', 'SpiceSilos', 'InvestmentOffice', 'PropagandaOffice',
 })
@@ -542,8 +543,9 @@ def build_sol_recruit(cx, helpers, new_ids):
     req_carry = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=req_carry, src=_qty(fb, b, unit_floor()))
     # Outside own_base_siege (checked above) and outside an active level-2 base-kill muster/assault
-    # (PLAN_LEVEL >= 2 with PHASE >= 1), once cp_used >= RECRUIT_ECON_CP (32), add RECRUIT_ECON_HEADROOM (20.0)
-    # Solari/day to the required carry floor so peacetime/Phase-0 armies leave +20 Sol/d for economy & CHOAM.
+    # (PLAN_LEVEL >= 2 with PHASE >= 1) or Phase-0 war mobilization (non-voluntary PLAN_LEVEL >= 2 with
+    # cpf >= RECRUIT_WAR_FREE_CP and positive live Solari net), once cp_used >= RECRUIT_ECON_CP (32), add
+    # RECRUIT_ECON_HEADROOM (20.0) Solari/day to the required carry floor for peacetime economy & CHOAM.
     ec_cap = b.call('ent.Faction.getCachedResProd', fac, b.const('i32', CP_RES))
     fb.op('JSLte', a=ec_cap, b=b.const('f64', 0), offset='eh_done')
     ec_free = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES))
@@ -555,10 +557,17 @@ def build_sol_recruit(cx, helpers, new_ids):
     eh_be = bks.camp_base(fb, b, cx, fac, eh_ld, 'eh_add')
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(eh_be, 'ent.Structure')), offset='eh_add')
     eh_ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(eh_be))
-    fb.op('JNull', reg=eh_ph, offset='eh_add')
+    fb.op('JNull', reg=eh_ph, offset='eh_p0')
     eh_pi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=eh_pi, src=eh_ph)
     fb.op('JSGte', a=eh_pi, b=b.const('i32', 1), offset='eh_done')
+    fb.label('eh_p0')
+    bks.plan_voluntary(fb, b, cx, fac, 'eh_nv')
+    fb.op('JAlways', offset='eh_add')
+    fb.label('eh_nv')
+    fb.op('JSLt', a=ec_free, b=b.const('f64', RECRUIT_WAR_FREE_CP), offset='eh_add')
+    fb.op('JSGt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', 0), offset='eh_done')
     fb.label('eh_add')
     fb.op('Add', dst=req_carry, a=req_carry, b=b.const('f64', RECRUIT_ECON_HEADROOM))
     fb.label('eh_done')

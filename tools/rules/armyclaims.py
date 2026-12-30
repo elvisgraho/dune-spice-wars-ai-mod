@@ -677,15 +677,19 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
     sex = None
     dex = None
     rb_blk = None
+    p1_blk = None
     ask_use = ask
     if tag == 'siege':
-        # Compute 1-hop home-ring / Spice / surplus-Au siege rally exemption once per getUnits call (Annex qprio=3 -> 1/2,
-        # Liberate/Pillage qprio=1 -> 2 only when acbs is an enemy-held 1-hop village; Dismantle/PillageSietch qprio=2 ->
-        # block campaign-reserved armies during active PLAN_LEVEL >= 2 in ANY phase including Phase 3 Regroup; Raze qprio=4 -> 0).
+        # Compute 1-hop home-ring / Spice / surplus-Au siege rally exemption once per getUnits call (Annex qprio=3 -> 1/2;
+        # Liberate/Pillage qprio=1 -> blocked from stealing non-spare Phase-1 Muster armies during active PLAN_LEVEL >= 2,
+        # otherwise 2 only when acbs is an enemy-held 1-hop village; Dismantle/PillageSietch qprio=2 -> block
+        # campaign-reserved armies during active PLAN_LEVEL >= 2 in ANY phase including Phase 3 Regroup; Raze qprio=4 -> 0).
         sex = fb.reg(cx.t('i32'))
         fb.op('Mov', dst=sex, src=b.const('i32', 0))
         rb_blk = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=rb_blk, value=False)
+        p1_blk = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=p1_blk, value=False)
         ask_use = fb.reg(cx.t('f64'))
         fb.op('Mov', dst=ask_use, src=ask)
         qfac = b.field(b.field(0, 'controller'), 'owner')
@@ -708,6 +712,23 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
         fb.op('JAlways', offset=u + 'sx')
         fb.label(u + 'q1')
         fb.op('JNotEq', a=qpr, b=b.const('i32', 1), offset=u + 'q2')
+        # During an active PLAN_LEVEL >= 2 Phase-1 Muster, do not let vanilla Liberate/Pillage bypass P_RALLY
+        # or steal non-spare campaign-owned muster armies (SPARE_ARMY / REL_ARMY remain eligible).
+        bks.plan_level_below(fb, b, cx, qfac, 2, u + 'q1ex')
+        q1_bkt = _bk_target(fb, b, cx, qfac, u + 'q1ex')
+        q1_st = _state(fb, b, cx)
+        fb.op('JNull', reg=q1_st, offset=u + 'q1ex')
+        fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', q1_st, qfac, q1_bkt), offset=u + 'q1ex')
+        q1_cb = bks.camp_base(fb, b, cx, qfac, q1_bkt, u + 'q1ex')
+        fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(q1_cb, 'ent.Structure')), offset=u + 'q1ex')
+        q1_phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(q1_cb))
+        fb.op('JNull', reg=q1_phv, offset=u + 'q1ex')
+        q1_ph = fb.reg(cx.t('i32'))
+        fb.op('SafeCast', dst=q1_ph, src=q1_phv)
+        fb.op('JNotEq', a=q1_ph, b=b.const('i32', 1), offset=u + 'q1ex')
+        fb.op('Bool', dst=p1_blk, value=True)
+        fb.op('JAlways', offset=u + 'sx')
+        fb.label(u + 'q1ex')
         fb.op('Mov', dst=qk, src=fb.string('Liberate'))
         fb.op('Call3', dst=sex, fun=build_siege_rally_exempt(cx), arg0=qfac, arg1=qne, arg2=qk)
         fb.op('JAlways', offset=u + 'sx')
@@ -761,6 +782,21 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
         b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
         fb.op('JAlways', offset=u)
         fb.label(u + 'nrb')
+    if p1_blk is not None:
+        # During active PLAN_LEVEL >= 2 Phase-1 Muster, prevent vanilla Liberate/Pillage (qprio=1) from pulling
+        # non-spare campaign-owned armies out of the muster; SPARE_ARMY and REL_ARMY remain eligible.
+        fb.op('JFalse', cond=p1_blk, offset=u + 'np1')
+        _campaign_owned(fb, b, cx, a, t, u + 'p1c', u + 'np1')
+        fb.label(u + 'p1c')
+        p1a = _age(fb, b, cx, _global_map(fb, b, cx, bks.SPARE_ARMY), a, t, u + 'p1r')
+        fb.op('JSLte', a=p1a, b=b.const('f64', CLAIM_TTL), offset=u + 'np1')
+        fb.label(u + 'p1r')
+        p1a2 = _age(fb, b, cx, _global_map(fb, b, cx, bks.REL_ARMY), a, t, u + 'p1h')
+        fb.op('JSLte', a=p1a2, b=b.const('f64', CLAIM_TTL), offset=u + 'np1')
+        fb.label(u + 'p1h')
+        b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+        fb.op('JAlways', offset=u)
+        fb.label(u + 'np1')
     cp = _claimed(fb, b, cx, a, ask_use, t, u + 'h', u, siege_exempt=sex, disc_exempt=dex)
     fb.label(u + 'h')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
