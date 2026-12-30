@@ -59,6 +59,7 @@ from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.go import BC_KS_SPD_MAX, BC_KS_SPD_MIN
 from rules.bkcamp.capkeep import bait_init, occ_uncontested_mine, vs_bar_k, vs_emerg_neut_block
 from rules.bkcamp.capmode import emit_behind_base_skip
+from rules.bkcamp.footdiag import emit_strike_post
 from rules.bkcamp.vsguard import (VS_HAZARD_PEN, VS_RANK_HAZARD_PEN, emit_corridor_hazard_pen, emit_corridor_hazard_skip,
                                     emit_p0_stack_preserve, emit_vs_l2_spare, publish_departures, reserved_power)
 from rules.vheg import emit_heg_emerg, heg_emerg_tier, vic_emerg_tier
@@ -743,7 +744,7 @@ def vs_power(fb, b, cx, st, t, fac, vsm, tgt, be, ffh, ffq, ffp, ffjc, *, ld=Non
     fb.label(skip)
 
 
-def vs_held(fb, b, cx, fac, vsm, village, be, ffgo, t, my, mlen, pw, members, held):
+def vs_held(fb, b, cx, helpers, fac, vsm, village, be, ffgo, t, my, mlen, pw, members, held):
     """Post accepted members at V and on the way separately. Before launch only the ring counts.
     After launch or when backing a partner, count members within BC_DR_AT and reinforcements
     within VS_ARR_T seconds. Entry already invalidated the previous pass's totals."""
@@ -753,6 +754,7 @@ def vs_held(fb, b, cx, fac, vsm, village, be, ffgo, t, my, mlen, pw, members, he
     fb.op('JNotEq', a=village, b=be, offset=skip)
     sj = fb.reg(cx.t('i32'))
     sarr, ssnt, sd, sw = (fb.reg(cx.t('f64')) for _ in range(4))
+    arrived, sent = b.var_i32(0), b.var_i32(0)
     f0 = b.const('f64', 0)
     fb.op('Mov', dst=sarr, src=f0)
     fb.op('Mov', dst=ssnt, src=f0)
@@ -768,14 +770,17 @@ def vs_held(fb, b, cx, fac, vsm, village, be, ffgo, t, my, mlen, pw, members, he
     fb.op('JSGt', a=sw, b=b.const('f64', VS_ARR_T), offset=skip + 'l')
     fb.op('Call1', dst=sw, fun=pw, arg0=sa)
     fb.op('Add', dst=ssnt, a=ssnt, b=sw)
+    fb.op('Incr', dst=sent)
     fb.op('JAlways', offset=skip + 'l')
     fb.label(skip + 'ar')
     fb.op('Call1', dst=sw, fun=pw, arg0=sa)
     fb.op('Add', dst=sarr, a=sarr, b=sw)
+    fb.op('Incr', dst=arrived)
     fb.op('JAlways', offset=skip + 'l')
     fb.label(skip + 'd')
     vs_post(fb, b, cx, fac, be, t, bks.VS_ARR, sarr)
     vs_post(fb, b, cx, fac, be, t, bks.VS_SENT, ssnt)
+    emit_strike_post(fb, b, cx, helpers, fac, be, ffgo, arrived, sent, sarr, ssnt, held)
     fb.label(skip)
 
 

@@ -1,7 +1,43 @@
-"""Base-kill campaign: the `footsg` diagnostic row of the muster's capture (moved out of muster.py unchanged, to keep that file under its size rule)."""
+"""Village assault diagnostics for siege state, reinforcement decisions and coalition reports."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
+
+
+def _sample_village(fb, b, cx, fac, village, flag, name, done):
+    """Keep separate 30-second samples for each side of the decision, per faction and village."""
+    other, log = _uid('sample_other'), _uid('sample_log')
+    fb.op('JFalse', cond=flag, offset=other)
+    _fac_throttle(fb, b, cx, name + '_yes', fac, village, 30, done)
+    fb.op('JAlways', offset=log)
+    fb.label(other)
+    _fac_throttle(fb, b, cx, name + '_no', fac, village, 30, done)
+    fb.label(log)
+
+
+def emit_pack_decision(fb, b, cx, helpers, fac, objective, village, advance, why, local, ready,
+                       seen, posted, threat, tested, need):
+    """Log the actual comparison, including the support sources before deduplication."""
+    done = _uid('pack_logged')
+    _sample_village(fb, b, cx, fac, village, advance, 'bcpack', done)
+    _log_ev(fb, b, cx, helpers, 'bcamp', [
+        ('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'pack'),
+        ('tf', bks.tgt_kind(fb, b, cx, objective)), ('tgt', village), ('advance', advance), ('why', why),
+        ('local', local), ('ready', ready), ('seen', seen), ('posted', posted),
+        ('H', threat), ('tested', tested), ('need', need)])
+    fb.label(done)
+
+
+def emit_strike_post(fb, b, cx, helpers, fac, village, go, arrived, sent, arr_power, sent_power, held):
+    """Use the exact contributors and totals written to VS_ARR and VS_SENT, including zero posts."""
+    done = _uid('post_logged')
+    _sample_village(fb, b, cx, fac, village, go, 'bcvspost', done)
+    _log_ev(fb, b, cx, helpers, 'bcamp', [
+        ('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'vspost'),
+        ('tf', bks.tgt_kind(fb, b, cx, village)), ('tgt', village), ('go', go),
+        ('narr', fb.dyn(arrived)), ('arr', arr_power), ('nsent', fb.dyn(sent)), ('sent', sent_power),
+        ('held', fb.dyn(b.field(held, 'length')))])
+    fb.label(done)
 
 
 def emit_footsg(fb, b, cx, helpers, fac, ffv, be, my, mlen, via):

@@ -99,6 +99,35 @@ leave every archive unreadable for no measured gain.
   On `raid act=start`, `fz` gives the expected new Fear stack and `fd` the funding delay
   for that target. Both are zero for unrelated raids and rejected orders.
 
+### Village assault decisions
+
+The two `bcamp` rows below are snapshots. Join them by faction `f`, village `tgt.id`,
+plan `vd` and game time `g`. Each faction logs at most one sample per village per
+30 game seconds for each value of `advance` or `go`. Count these as samples, not orders.
+
+- **`act=pack`** explains the group decision for reinforcements facing a positive
+  enemy threat `H`. Individual units can still have exceptions. `local` is our power
+  in the arrival ring and `ready` includes that power plus eligible reinforcements.
+  `seen` is visible outside support fighting the village owner. `posted` is validated
+  coalition support, or `-1` when the AI skipped that lookup. `tested` and `need` are
+  the two sides of the actual comparison, rounded down for logging. For the `ready`
+  and `short` checks, a recent retreat raises `need` from `H` to 120% of `H`.
+
+  | `why` | `advance` | Decision |
+  | --- | --- | --- |
+  | `forced` | false | A forced retreat overrides the comparison. Both `tested` and `need` are `-1`. |
+  | `local` | true | `local + seen` already covers `H`. |
+  | `ready` | true | `ready + max(seen, posted)` meets `need`. |
+  | `short` | false | The same force falls short of `need`. |
+
+- **`act=vspost`** records the strength a faction reports to its coalition, including
+  zero reports. `narr` and `arr` give unit count and power credited as arrived.
+  Before launch this covers the 120-unit ring. During an advance or escort
+  (`go=true`) it also covers available reinforcements within 300 units. `nsent`
+  and `sent` cover farther units expected within 45 seconds. `held` counts units
+  explicitly withheld for regrouping, a rejected command, another strike or a worm
+  delay. It excludes other eligibility failures, so the counts need not sum to army size.
+
 ### Cross-cutting linkage
 
 - **Plan id (`did`/`vd`):** `vdec` stamps `did` (game s decision began, stored in `vdid`). `vplan` and `bkill act=level` carry `did`; `pdec`, `cnact act=vote`, `chbuy`, trade rows, `bcamp`, `raid`, `strat`, `bkpress` carry `vd` (`0` none). Hook `order` rows are unstamped (`inject.py` has no rules builder); join on `f` and latest `vdec`/`vplan` at or before `g`.

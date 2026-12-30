@@ -14,6 +14,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules import bkstate as bks
 from rules.commands import _if_rejected, _patrol_to
 from rules.bkcamp.capkeep import nearest_nodrain_struct
+from rules.bkcamp.footdiag import emit_pack_decision
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.travel import RLEN_HOPS
 from rules.vheg import heg_emerg_tier, vic_emerg_tier
@@ -1027,9 +1028,9 @@ def _emit_ff_trickle_hold(cx, helpers):
     from rules.bkcamp.vstrike import vs_credit
 
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('f64'), cx.t('f64'), cx.t('bool'),
-                 cx.t('hl.types.ArrayObj')], cx.t('i32'))
+                 cx.t('hl.types.ArrayObj'), cx.t('ent.Entity')], cx.t('i32'))
     b = B(fb)
-    fac, ffv, gpx, gpy, joint, held = range(6)
+    fac, ffv, gpx, gpy, joint, held, objective = range(7)
     res = b.var_i32(FF_ADVANCE)
     guard = fb.try_()
     fb.op('JNull', reg=fac, offset='end')
@@ -1142,26 +1143,41 @@ def _emit_ff_trickle_hold(cx, helpers):
     fb.op('Bool', dst=has_rv, value=True)
     fb.op('JAlways', offset='th_wl')
     fb.label('th_wd')
+    # Keep the original power readings separate from the totals tested at each gate.
+    reported, need = b.var_f64(-1), b.var_f64(-1)
+    tested = b.var_f64(-1)
+    why = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=why, src=fb.string('forced'))
     fb.op('JFalse', cond=has_rl, offset='th_nrl')
     fb.op('Mov', dst=res, src=b.const('i32', FF_FORCED))
-    fb.op('JAlways', offset='end')
+    fb.op('JAlways', offset='th_log')
     fb.label('th_nrl')
-    fb.op('Add', dst=pw_at, a=pw_at, b=support)
-    fb.op('JSGte', a=pw_at, b=th, offset='end')
+    fb.op('Mov', dst=why, src=fb.string('local'))
+    fb.op('Mov', dst=need, src=th)
+    fb.op('Add', dst=tested, a=pw_at, b=support)
+    fb.op('JSGte', a=tested, b=need, offset='th_log')
     # Partners can be en route or waiting for their scheduled departure. Count their
     # reports only for this joint attack and never add them on top of the same visible troops.
+    fb.op('Add', dst=tested, a=pw_rdy, b=support)
     fb.op('JFalse', cond=joint, offset='th_support')
-    reported = fb.reg(cx.t('f64'))
     vs_credit(fb, b, cx, st, t, fac, ffv, bks.VS_ARR, reported, late=(joint, bks.VS_ARR, bks.VS_SENT))
     fb.op('JSLte', a=reported, b=support, offset='th_support')
-    fb.op('Mov', dst=support, src=reported)
+    fb.op('Add', dst=tested, a=pw_rdy, b=reported)
     fb.label('th_support')
-    fb.op('Add', dst=pw_rdy, a=pw_rdy, b=support)
     fb.op('JFalse', cond=has_rv, offset='th_nrv')
-    fb.op('Mul', dst=th, a=th, b=_ratio(fb, b, FF_TRICKLE_RV_K))
+    fb.op('Mul', dst=need, a=th, b=_ratio(fb, b, FF_TRICKLE_RV_K))
     fb.label('th_nrv')
-    fb.op('JSGte', a=pw_rdy, b=th, offset='end')
+    fb.op('Mov', dst=why, src=fb.string('ready'))
+    fb.op('JSGte', a=tested, b=need, offset='th_log')
+    fb.op('Mov', dst=why, src=fb.string('short'))
     fb.op('Mov', dst=res, src=b.const('i32', FF_REGROUP))
+    fb.label('th_log')
+    advancing = b.var_bool(False)
+    fb.op('JNotEq', a=res, b=b.const('i32', FF_ADVANCE), offset='th_outcome')
+    fb.op('Bool', dst=advancing, value=True)
+    fb.label('th_outcome')
+    emit_pack_decision(fb, b, cx, helpers, fac, objective, ffv, advancing, why, pw_at, pw_rdy,
+                       support, reported, th, tested, need)
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
@@ -1182,7 +1198,7 @@ def dispatch_capture(c, pending, held, ffv, ffgo, gpx, gpy, fgz):
     fb.op('JNotEq', a=ffv, b=c.be, offset='pack_judge')
     fb.op('Bool', dst=joint, value=True)
     fb.label('pack_judge')
-    fb.op('CallN', dst=decision, fun=fid, args=[fac, ffv, gpx, gpy, joint, held])
+    fb.op('CallN', dst=decision, fun=fid, args=[fac, ffv, gpx, gpy, joint, held, c.be])
     fb.op('JEq', a=decision, b=b.const('i32', FF_ADVANCE), offset='pack_start')
     _dist2(fb, b, ffv, gpx, gpy, gd2, tmp)
     fb.label('pack_start')
