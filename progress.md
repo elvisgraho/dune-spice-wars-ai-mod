@@ -4,10 +4,11 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
-- **Step 98 (verified offline, queued for live `hark-afv` testing):** Proactive CHOAM/Political Victory Emergency pressure (`vheg.py`, `bkcamp/capkeep.py`, `pressready.py`, `strat.py`, `raidlaunch.py`, `bkcamp/vstrike.py`, `bkcamp/muster.py`).
+- **Step 98 (`931043c`, live-verified in Match #140):** Proactive CHOAM/Political Victory Emergency pressure (`vheg.py`, `bkcamp/capkeep.py`, `pressready.py`, `strat.py`, `raidlaunch.py`, `bkcamp/vstrike.py`, `bkcamp/muster.py`).
   - Added symmetric CHOAM share/ETA thresholds (`CH_EMERG_D = 25d` / `38%` Tier 1, `CH_DESP_D = 12d` / `44%` Tier 2) to `vheg.py` `vic_emerg_tier`.
   - Switched `vstrike` (`capkeep.py` `vs_bar_k`) and `raid`/`strat` (`pressready.py`) from Hegemony-only `emit_heg_emerg` to unified `vic_emerg_tier`, so CHOAM and Political leaders face the same aggressive village-pressure & raid bars as Hegemony leaders.
   - Unblocked `vs_l2` (`bkcamp/vstrike.py`) 0-Authority Liberate/Pillage strikes when `ffnk > 0` during any Victory Emergency (`vic_emerg_tier >= 1`) so armies bleed the leader's economy instead of sitting idle saving Authority for a foothold.
+  - **Match #140 (`hark-afv`, `931043c`, `20261230-095412-3ad096b9-36293ea209.log`):** **WIN — Harkonnen Hegemony at `g=6,753` (`blk=0`) + solo-assassinated leader Fremen at `g=5,848`** (`HEALTH OK`, 0 invalid rows, `0` Harkonnen warnings, `0` `bstall`, **`96/156` `feyd` Oppressions** at `mv% 0/34/86`, `94/96` post-flee worm survival).
 
 - **Step 97 (`3ffb389`, live-verified in Match #139):**
   - `bkcamp/numbers.py` (656L): Updated `emit_press_retry` to require a real reachable force (`rch_n >= 3` and `rch_pw >= 0.35 * tot_pw`) before clearing `VK_UNR_B`, preventing lone forward raiders from reopening `intervene` and causing `intervene <-> disrupt` ping-pong.
