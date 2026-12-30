@@ -334,10 +334,22 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     _log_ev(fb, b, cx, helpers, 'patrol', [('f', fb.get(fac, 'kind')), ('s', 4), ('why', 'there')])
     fb.op('JAlways', offset='end')
     fb.label('pat_go')
+    # Skip Patrol into a zone under TInterdictionZone: Shuttle is blocked, _shuttle_unsafe_fn forbids Patrol Walk
+    # downgrade, and sk_drop bails in Waiting -> immediate cancel-recreate loop every tick.
+    tz = b.call('ent.Entity.get_zone', 4)
+    fb.op('JNull', reg=tz, offset='iz_ok')
+    _has_trait(fb, b, cx, tz, 'TInterdictionZone', 'iz_drop')
+    fb.op('JAlways', offset='iz_ok')
+    fb.label('iz_drop')
+    fb.op('Bool', dst=skip, value=True)
+    _throttle(fb, b, cx, 'patrol', 4, 30, 'end')
+    _log_ev(fb, b, cx, helpers, 'patrol', [('f', fb.get(fac, 'kind')), ('s', 4), ('why', 'interdict')])
+    fb.op('JAlways', offset='end')
+    fb.label('iz_ok')
     s = b.cast(4, 'ent.Structure')
-    # Filter out units farther than PATROL_MAX_D from tgt or whose path crosses hostile territory (aimod_unsafe >= 2):
-    # prevents cross-base Patrols through enemy capitals (e.g. Base 1 <-> Base 2 through Carthag) and whole-map foot runs
-    # to isolated forward bases (e.g. Base 1 -> Base 3 at 900-1360u). If 0 units remain, skip addOrder and return null.
+    # Filter out units in an interdicted zone, farther than PATROL_MAX_D from tgt, or whose path crosses hostile
+    # territory (aimod_unsafe >= 2): prevents TInterdictionZone Shuttle loops, cross-base Patrols through enemy
+    # capitals, and whole-map foot runs to isolated forward bases. If 0 units remain, skip addOrder and return null.
     pwhy = fb.reg(cx.t('String'))
     fb.op('Mov', dst=pwhy, src=fb.string('far'))
     punsafe = helpers.get('unsafe')
@@ -351,6 +363,14 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     pfa = b.as_a(b.call('hl.types.ArrayObj.getDyn', 3, pfk), 'ent.Army', 'pf_l')
     pfae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=pfae, src=pfa)
+    uz = b.call('ent.Entity.get_zone', pfae)
+    fb.op('JNull', reg=uz, offset='pf_dchk')
+    _has_trait(fb, b, cx, uz, 'TInterdictionZone', 'pf_iz')
+    fb.op('JAlways', offset='pf_dchk')
+    fb.label('pf_iz')
+    fb.op('Mov', dst=pwhy, src=fb.string('interdict'))
+    fb.op('JAlways', offset='pf_rm')
+    fb.label('pf_dchk')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', pfae, 4), b=b.const('f64', PATROL_MAX_D), offset='pf_u')
     fb.op('Mov', dst=pwhy, src=fb.string('far'))
     fb.op('JAlways', offset='pf_rm')
