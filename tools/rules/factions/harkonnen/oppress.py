@@ -40,8 +40,10 @@ from rules.armyclaims import _bk_target
 RULE_LOG_GROUP = 'oppress'
 
 OPP_MP = 40            # Manpower stock at which Harkonnen oppresses (cost 20 + 20 kept for a reinforcement)
+OPP_MP_CRON = 28.0     # lower Manpower floor with Cron Vatia (empty-slot MP refund) when not rebuilding
 OPP_MP_REBUILD = 75.0  # higher Manpower floor when free CP >= OPP_REBUILD_CPF (preserve MP for army rebuild)
 OPP_REBUILD_CPF = 12   # free CP at/above which army is severely depleted and needs MP to rebuild
+OPP_CRON_MV_CAP = 0.70  # cap on Manpower marginal value mv when Cron Vatia is active
 OPP_CAMP_SOL_EMERG = 300.0  # Solari floor (with net < 0) allowing Oppression during active base-kill muster/assault
 OPP_SOL_SLUMP = 50.0   # net Solari/day below which Oppression production value scales by OPP_SLUMP_MULT
 OPP_SLUMP_MP = 60.0    # minimum Manpower stock for Solari-slump Oppression valuation boost
@@ -173,7 +175,16 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('JSLt', a=mp, b=b.const('f64', OPP_MP_REBUILD), offset=hold)
     fb.label(opp_ok)
     fb.op('JSGte', a=r, b=one, offset='end')
-    fb.op('JSLt', a=mp, b=b.const('f64', OPP_MP), offset='end')
+    mp_min = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=mp_min, src=b.const('f64', OPP_MP))
+    nocron = _uid('opgc')
+    fb.op('JSGte', a=cpf, b=b.const('f64', OPP_REBUILD_CPF), offset=nocron)
+    g_cron = fb.reg(cx.t('bool'))
+    has_councillor(fb, b, cx, fac, 'cron', g_cron)
+    fb.op('JFalse', cond=g_cron, offset=nocron)
+    fb.op('Mov', dst=mp_min, src=b.const('f64', OPP_MP_CRON))
+    fb.label(nocron)
+    fb.op('JSLt', a=mp, b=mp_min, offset='end')
     van = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=van, src=r)
     fb.op('Mov', dst=r, src=one)
@@ -248,6 +259,12 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('JSGte', a=mv, b=b.const('f64', 0), offset=nocap)
     fb.op('Mov', dst=mv, src=b.const('f64', 0))
     fb.label(nocap)
+    nocr_mv = _uid('opcmv')
+    fb.op('JFalse', cond=cron, offset=nocr_mv)
+    mv_cap = _ratio(fb, b, OPP_CRON_MV_CAP)
+    fb.op('JSLte', a=mv, b=mv_cap, offset=nocr_mv)
+    fb.op('Mov', dst=mv, src=mv_cap)
+    fb.label(nocr_mv)
     mvt = fb.reg(cx.t('f64'))  # one Manpower's price now
     fb.op('Mul', dst=mvt, a=mv, b=b.const('f64', int(OPP_MP_TV)))
     # Solari-slump boost: when net Solari < 50, MP >= 60, and army is healthy (free CP < 12), scale P * OPP_NET by 1.5x
