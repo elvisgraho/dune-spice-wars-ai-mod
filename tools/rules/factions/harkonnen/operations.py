@@ -97,10 +97,22 @@ def _zone_armies(ops, armies, zone, loop, done, *, visible=False):
     return army
 
 
-def field_fight(ops, lst, zone, ours, enemies, balance, extra, miss, cast):
-    """Keep the warzone power estimate, but decide each mission from units in its actual zone."""
+def field_fight(ops, lst, zone, ours, enemies, balance, extra, miss, cast, *, bk_live=None, bk_zone=None):
+    """Keep the warzone power estimate, but decide each mission from units in its actual zone.
+    Preserves MCombatDrugs during a live Phase-2 base assault (`bk_live`) on zones other than `bk_zone`, and
+    relaxes the standalone Drugs cap up to OPS_B_HI on own-village faction defenses (`zone.owner == fac`)."""
     fb, b = ops.fb, ops.b
     drugs, sleeper = _missions(ops, lst, miss)
+    if bk_live is not None:
+        keep_d = _uid('hkbd')
+        fb.op('JFalse', cond=bk_live, offset=keep_d)
+        if bk_zone is not None:
+            fb.op('JNull', reg=bk_zone, offset=keep_d + 'n')
+            fb.op('JEq', a=zone, b=bk_zone, offset=keep_d)
+            fb.label(keep_d + 'n')
+        fb.op('Null', dst=drugs)
+        fb.op('JNull', reg=sleeper, offset=miss)
+        fb.label(keep_d)
     ops.attr(zone, ATTR_NOFIGHT, miss)
     force = _Support(ops)
     army = _zone_armies(ops, ours, zone, 'hk_own', 'hk_ready')
@@ -129,15 +141,29 @@ def field_fight(ops, lst, zone, ours, enemies, balance, extra, miss, cast):
     jump_unless_councillor(fb, b, ops.cx, ops.fac, 'kudu', nokudu)
     fb.op('Mov', dst=drug_hi, src=_ratio(fb, b, OPS_DRUG_HI_KUDU))
     fb.label(nokudu)
+    noodef = _uid('hkod')
+    fb.op('JNotEq', a=b.field(zone, 'owner'), b=ops.fac, offset=noodef)
+    fb.op('Mov', dst=drug_hi, src=_ratio(fb, b, OPS_B_HI))
+    fb.label(noodef)
     fb.op('JSGt', a=balance, b=drug_hi, offset=miss)
     ops.ztrait(zone, 'TCombatDrugs', miss)
     ops.cast('MCombatDrugs', drugs, 'fight', miss, zone=zone, extra=fields)
     fb.op('JAlways', offset=cast)
 
 
-def pillage(ops, lst, zone, target, order, pw, their_side, miss, cast):
-    """Require actual infantry contact and a meaningful garrison before paying for Drugs."""
+def pillage(ops, lst, zone, target, order, pw, their_side, miss, cast, *, bk_live=None, bk_zone=None):
+    """Require actual infantry contact and a meaningful garrison before paying for Drugs.
+    Preserves MCombatDrugs during a live Phase-2 base assault (`bk_live`) on zones other than `bk_zone`."""
     fb, b, cx = ops.fb, ops.b, ops.cx
+    if bk_live is not None:
+        keep_p = _uid('hkbp')
+        fb.op('JFalse', cond=bk_live, offset=keep_p)
+        if bk_zone is not None:
+            fb.op('JNull', reg=bk_zone, offset=keep_p + 'n')
+            fb.op('JEq', a=zone, b=bk_zone, offset=keep_p)
+            fb.label(keep_p + 'n')
+        fb.op('JAlways', offset=miss)
+        fb.label(keep_p)
     drugs = ops.held(lst, 'MCombatDrugs', miss)
     ops.attr(zone, ATTR_NOFIGHT, miss)
     ops.ztrait(zone, 'TCombatDrugs', miss)

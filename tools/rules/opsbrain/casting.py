@@ -41,6 +41,7 @@ OPS_ABILITY = {
     'MOrbitalStrike': 'OrbitalStrike', 'MInterdictionZone': 'InterdictionZone', 'MEMPBomb': 'EMPBomb',
 }
 OPS_DUR = 90  # s: an operation's effect (3 days)
+OPS_DEF_B_LO = 0.45  # own-village Harkonnen defense floor (OPS_BOLD_K 1.5x lifts 0.45 > RETREAT 0.65)
 OPS_FC_T = RALLY_R // CONTEST_SPD  # s: the forecast window for 'can we hold it' (the walk of RALLY_R)
 
 
@@ -656,16 +657,19 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.end_try(g)
     fb.op('JTrue', cond=casted, offset='end')
 
-    # Shared live Phase-2 base-kill flag: reserves base-kill ops (MGearSabotage / MEMPBomb / MInterdictionZone) for
-    # the Main Base during a live Phase-2 go, while allowing field-battle & border-siege casts whenever outside Phase 2.
+    # Shared live Phase-2 base-kill flag + base zone: reserves base-kill ops (MGearSabotage / MEMPBomb /
+    # MInterdictionZone / Harkonnen MCombatDrugs) for the Main Base during a live Phase-2 go.
     bk_live = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=bk_live, value=False)
+    bk_zone = fb.reg(cx.t('ent.Zone'))
+    fb.op('Null', dst=bk_zone)
     gbkl = fb.try_()
     s_bkl = _bk_target(fb, b, cx, fac, 'bkl_nlv')
     s_kbe = bks.camp_base(fb, b, cx, fac, s_bkl, 'bkl_nlv')
     s_ct = fb.reg(cx.t('f64'))
     _bk_live_go(fb, b, cx, s_kbe, t, s_ct, 'bkl_nlv')
     fb.op('Bool', dst=bk_live, value=True)
+    fb.op('Mov', dst=bk_zone, src=b.call('ent.Entity.get_zone', s_kbe))
     fb.label('bkl_nlv')
     fb.end_try(gbkl)
 
@@ -798,7 +802,14 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     # B = ours / theirs from what we see (getWarzonePowerBalance reads 1.0 when it finds no enemy power)
     fb.op('JSLt', a=hpow, b=b.const('f64', OPS_FIGHT_H), offset='f_w')
     fb.op('SDiv', dst=bal, a=mpow, b=hpow)
-    fb.op('JSLt', a=bal, b=_ratio(fb, b, OPS_B_LO), offset='f_w')
+    fb.op('JSGte', a=bal, b=_ratio(fb, b, OPS_B_LO), offset='f_blo_ok')
+    # Own-village defense (Harkonnen OPS_BOLD_K 1.5x): allow contested outnumbered defenses down to OPS_DEF_B_LO
+    # when >= 2 own combat armies are fighting >= 2 visible enemy faction armies in our own zone.
+    fb.op('JNotEq', a=b.field(z, 'owner'), b=fac, offset='f_w')
+    fb.op('JSLt', a=nours, b=b.const('i32', 2), offset='f_w')
+    fb.op('JSLt', a=n_en, b=b.const('i32', 2), offset='f_w')
+    fb.op('JSLt', a=bal, b=_ratio(fb, b, OPS_DEF_B_LO), offset='f_w')
+    fb.label('f_blo_ok')
     ext = [('B%', bal), ('M', mpow), ('H', hpow)]
     fb.op('Bool', dst=bal_hi, value=False)
     fb.op('JSLte', a=bal, b=_ratio(fb, b, OPS_B_HI), offset='f_cb')
@@ -807,8 +818,9 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JAlways', offset='f_fld')  # lopsided: skip faction swing ops; abundant major field ops or Scavenger may pay
     fb.label('f_cb')
     is_kind('Harkonnen', 'f_hk')
-    harkonnen.field_fight(o_, lst, z, oa, ea, bal, ext, 'f_hk', 'f_cast')
+    harkonnen.field_fight(o_, lst, z, oa, ea, bal, ext, 'f_hk', 'f_cast', bk_live=bk_live, bk_zone=bk_zone)
     fb.label('f_hk')
+    fb.op('JSLt', a=bal, b=_ratio(fb, b, OPS_B_LO), offset='f_w')
     fb.op('JSLte', a=rv, b=_ratio(fb, b, RETREAT), offset='f_w')  # the rest don't hold a fight
     # Fremen: Hiding Tracks
     is_kind('Fremen', 'f_fr')
@@ -853,7 +865,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('Bool', dst=casted, value=True)
     fb.label('s_dr')
     is_kind('Harkonnen', 's_hd')
-    harkonnen.pillage(o_, lst, z, se, o, pw, their_side, 's_hd', 's_cast')
+    harkonnen.pillage(o_, lst, z, se, o, pw, their_side, 's_hd', 's_cast', bk_live=bk_live, bk_zone=bk_zone)
     fb.label('s_hd')
     fb.op('JTrue', cond=casted, offset='s_cast')
     fb.op('JAlways', offset='s_o')  # a sietch / renegade base: nothing else applies

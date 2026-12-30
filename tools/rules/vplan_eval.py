@@ -26,6 +26,9 @@ VK_EO = 'vkeo'       # faction -> external threat opponent (`ldr`) the rejection
 VK_ER = 'vker'       # faction -> external threat route (`rl`) the rejection belongs to
 VK_EJ_MAPS = (VK_EJ, VK_ET, VK_EH, VK_EO, VK_ER)
 VK_GOV_JUMP_D = 10.0  # days: Governor finish jumping > this above aged VK_EJ means charter lost / new term -> refresh
+_VK_UNR_B = 'vkub'    # matches victory.VK_UNR_B (avoids circular import with rules/victory.py)
+_VK_UNR_T = 'vkut'    # matches victory.VK_UNR_T
+_VP_DAMAGED = 0.7     # matches victory.VP_DAMAGED
 
 VT_THR = 'vtth'      # faction -> last pass external threat opponent (`thr`, absent when none)
 VT_RT = 'vtrt'       # faction -> last pass external threat route (`trl`)
@@ -97,15 +100,18 @@ def _emit_ally_defer(fb, b, cx, tdl, c2_eta, defer_lbl, *, lvl, c2, heg_on):
 def emit_press_reach_gate(fb, b, cx, helpers, st, fac, ld, be, rl, clo, liv, rcr, lr, t, ob, reason,
                           vk_unr_b, vk_unr_t, vp_unr_t, vp_unr_cd, vp_dmg, rej_lbl):
     """Hegemony `press` reach gate: drop to `disrupt` (lvl 1) only after continuous true zero-reach (`REACH_ZERO_S`,
-    `rcr <= 0`, `Pm <= 0`, not defending home) for `vp_unr_t` s. Once posts stop, retry the same
-    undamaged base only if a new arrival is possible. A first visit has no rejection to validate."""
+    `rcr <= 0`, `Pm <= 0`, not defending home) for `vp_unr_t` s. Once posts stop, retry the same undamaged base only
+    if a new arrival is possible. Enforces an already-stamped `vk_unr_b[fac] == be` across route switches (e.g.
+    `heg -> gov`) and refreshes `vk_unr_t` on every confirmed zero-reach post so cooldown does not expire early."""
     u = _uid('vpr')
-    _ne(fb, b, rl, 'heg', u + 'rok')
     fb.op('JTrue', cond=clo, offset=u + 'rok')
     fb.op('JTrue', cond=liv, offset=u + 'rok')
     fb.op('JNull', reg=be, offset=u + 'rok')
     unrb, unrt = _global_map(fb, b, cx, vk_unr_b), _global_map(fb, b, cx, vk_unr_t)
     unrd, unrdt = _global_map(fb, b, cx, VK_UNR_D), _global_map(fb, b, cx, VK_UNR_DT)
+    fb.op('JEq', a=b.call('haxe.ds.ObjectMap.get', unrb, fb.dyn(fac)), b=fb.dyn(be), offset=u + 'chk')
+    _ne(fb, b, rl, 'heg', u + 'rok')
+    fb.label(u + 'chk')
     fb.op('JSGt', a=rcr, b=b.const('f64', 0), offset=u + 'clr')
     fb.op('JSLt', a=rcr, b=b.const('f64', 0), offset=u + 'unk')
     fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.P_POST_B), fb.dyn(fac)),
@@ -115,8 +121,12 @@ def emit_press_reach_gate(fb, b, cx, helpers, st, fac, ld, be, rl, clo, liv, rcr
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), fac, u + 'rs', dst=ob)
     fb.op('JSGt', a=ob, b=b.const('f64', 0), offset=u + 'clr')
     fb.label(u + 'rs')
-    # Re-reading the last zero post during disruption must not restart the retry clock or let home defense bounce back to intervene:2.
-    fb.op('JEq', a=b.call('haxe.ds.ObjectMap.get', unrb, fb.dyn(fac)), b=fb.dyn(be), offset=u + 'deny')
+    # Confirmed zero-reach on an already-stamped base: refresh VK_UNR_T so the retry cooldown runs from the
+    # latest zero-reach post instead of expiring immediately when rcr ages to -1 (Match #128).
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', unrb, fb.dyn(fac)), b=fb.dyn(be), offset=u + 'nh')
+    b.call('haxe.ds.ObjectMap.set', unrt, fb.dyn(fac), fb.dyn(t))
+    fb.op('JAlways', offset=u + 'deny')
+    fb.label(u + 'nh')
     hdef = fb.reg(cx.t('bool'))
     fb.op('Call1', dst=hdef, fun=bks.build_home_defending(cx), arg0=fac)
     fb.op('JTrue', cond=hdef, offset=u + 'rok')
@@ -362,8 +372,7 @@ def emit_nh_intervene_ok(fb, b, cx, fac, cur, rl, inc, lr, vtgt, out_pcnt, out_o
     fb.label(u + 'rt')
     fb.op('Mov', dst=out_pcnt, src=_own_combat_count(fb, b, cx, fac))
     fb.op('JSLt', a=out_pcnt, b=b.const('i32', NH_INTERVENE_ENTER), offset=u + 'inc')
-    fb.op('Bool', dst=out_ok, value=True)
-    fb.op('JAlways', offset=u + 'd')
+    fb.op('JAlways', offset=u + 'unr')
     fb.label(u + 'inc')
     _ne(fb, b, inc, 'intervene', u + 'd')
     tv = b.call('haxe.ds.ObjectMap.get', vtgt, fb.dyn(fac))
@@ -378,14 +387,44 @@ def emit_nh_intervene_ok(fb, b, cx, fac, cur, rl, inc, lr, vtgt, out_pcnt, out_o
     fb.op('Mov', dst=sol, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)))
     fb.op('Mov', dst=snet, src=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)))
     fb.op('JSLt', a=out_pcnt, b=b.const('i32', NH_INTERVENE_HOLD), offset=u + 'dmg')
-    fb.op('JSLte', a=lr, b=_ratio(fb, b, PROACTIVE_DMG_HOLD_HP), offset=u + 'ok')
-    fb.op('JSGte', a=sol, b=b.const('f64', 0), offset=u + 'ok')
+    fb.op('JSLte', a=lr, b=_ratio(fb, b, PROACTIVE_DMG_HOLD_HP), offset=u + 'unr')
+    fb.op('JSGte', a=sol, b=b.const('f64', 0), offset=u + 'unr')
     fb.op('JSLt', a=snet, b=b.const('f64', 0), offset=u + 'd')
-    fb.op('JAlways', offset=u + 'ok')
+    fb.op('JAlways', offset=u + 'unr')
     fb.label(u + 'dmg')
     fb.op('JSGt', a=lr, b=_ratio(fb, b, PROACTIVE_DMG_HOLD_HP), offset=u + 'd')
     fb.op('JSLt', a=sol, b=b.const('f64', 0), offset=u + 'd')
     fb.op('JSLt', a=snet, b=b.const('f64', 0), offset=u + 'd')
+    fb.label(u + 'unr')
+    # Enforce an already-stamped unreachable ban (`VK_UNR_B[fac] == be`) on non-hegemony routes (`gov`/`choam`)
+    # so switching `heg -> gov` cannot bounce back into `intervene:2` via `v_nhg_iv`, while still letting
+    # `emit_press_retry` reopen when `ndland` improves or cooldown expires.
+    fb.op('JNull', reg=cur, offset=u + 'ok')
+    ube = bks.camp_base(fb, b, cx, fac, cur, u + 'ok')
+    unrb, unrt = _global_map(fb, b, cx, _VK_UNR_B), _global_map(fb, b, cx, _VK_UNR_T)
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', unrb, fb.dyn(fac)), b=fb.dyn(ube), offset=u + 'ok')
+    fb.op('JSLte', a=lr, b=_ratio(fb, b, _VP_DAMAGED), offset=u + 'uclr_all')
+    ust = _state(fb, b, cx)
+    fb.op('JNull', reg=ust, offset=u + 'ok')
+    ut = b.field(ust, 'time')
+    uage = fb.reg(cx.t('f64'))
+    _age(fb, b, cx, unrt, fac, ut, u + 'uclr_all', dst=uage)
+    fb.op('JSLt', a=uage, b=b.const('f64', 0), offset=u + 'uclr_all')
+    fb.op('JSLt', a=uage, b=b.const('f64', bks.REACH_FRESH), offset=u + 'd')
+    cx_h2 = getattr(cx, 'helpers', None) or {}
+    if 'press_reach' in cx_h2:
+        emit_press_retry(fb, b, cx, cx_h2, ust, fac, cur, ube, ut, u + 'uclr_r', u + 'ustp')
+        fb.label(u + 'ustp')
+        b.call('haxe.ds.ObjectMap.set', unrt, fb.dyn(fac), fb.dyn(ut))
+        fb.op('JAlways', offset=u + 'd')
+    else:
+        fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'uclr_all')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_UNR_D), fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, VK_UNR_DT), fb.dyn(fac))
+    fb.label(u + 'uclr_r')
+    b.call('haxe.ds.ObjectMap.remove', unrb, fb.dyn(fac))
+    b.call('haxe.ds.ObjectMap.remove', unrt, fb.dyn(fac))
     fb.label(u + 'ok')
     fb.op('Bool', dst=out_ok, value=True)
     fb.label(u + 'd')
