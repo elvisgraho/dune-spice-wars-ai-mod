@@ -7,6 +7,7 @@ from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_t
 from rules.wrappers import _nul
 from rules.councilsteer import emit_watch, emit_outbid, CN_TIE_VOTES
 from rules.councilinv import CN_DIL_RIVAL, emit_surplus_invest, emit_skip_own_charter, emit_choam_neg_contest  # noqa: F401
+from rules.govlane import gov_lane
 from rules.vgate import vanilla_gate
 
 LM = 'logic.state.LandsraadManager.'
@@ -137,18 +138,21 @@ def _ne(fb, b, s, lit, skip):
     fb.op('JNotEq', a=b.call('String.__compare', s, fb.dyn(fb.string(lit))), b=b.const('i32', 0), offset=skip)
 
 
-def skip_unwinnable_governor(fb, b, cx, x, lm, facs, nf, skip):
+def skip_unwinnable_governor(fb, b, cx, x, lm, facs, nf, skip, helpers=None):
     """Public forecast for an eligible challenger, before any faction invests. Assume a prospective
     leader faces all living rivals. Conditioning on the current leader would make the forecast
-    oscillate as the candidate gains and loses the lead (govlead 054923)."""
+    oscillate as the candidate gains and loses the lead (govlead 054923).
+    When `gov_lane == 1`, relax the vote wall to `max_rival + 0.5 * sum_other_rivals` (`0.5 * (opp + mxo)`)
+    instead of `sum_all_rivals + 20` so a Political-pursuing house is not permanently locked out."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     zi, zero = b.const('i32', 0), b.const('f64', 0)
-    lp, dn, nc = (_uid(p) for p in ('cnhl', 'cnhd', 'cnhc'))
-    opp, ut, inf0, cv, per = (fb.reg(f64) for _ in range(5))
-    oi = fb.reg(i32)
+    lp, dn, nc, gl_n, gl_d = (_uid(p) for p in ('cnhl', 'cnhd', 'cnhc', 'cnhg', 'cnhf'))
+    opp, mxo, ut, inf0, cv, per = (fb.reg(f64) for _ in range(6))
+    oi, gl = fb.reg(i32), fb.reg(i32)
     y = fb.reg(cx.t('ent.Faction'))
     nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
     fb.op('Mov', dst=opp, src=zero)
+    fb.op('Mov', dst=mxo, src=zero)
     fb.op('Mov', dst=oi, src=zi)
     b.loop_head(lp)
     fb.op('JSGte', a=oi, b=nf, offset=dn)
@@ -159,6 +163,8 @@ def skip_unwinnable_governor(fb, b, cx, x, lm, facs, nf, skip):
     fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', y), offset=lp)  # eliminated: casts nothing
     fb.op('ToSFloat', dst=ut, src=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu))
     fb.op('Add', dst=opp, a=opp, b=ut)
+    fb.op('JSLte', a=ut, b=mxo, offset=lp)
+    fb.op('Mov', dst=mxo, src=ut)
     fb.op('JAlways', offset=lp)
     fb.label(dn)
     fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
@@ -170,7 +176,14 @@ def skip_unwinnable_governor(fb, b, cx, x, lm, facs, nf, skip):
     fb.op('Mov', dst=per, src=cv)
     fb.label(nc)
     fb.op('Add', dst=per, a=per, b=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', CN_RES_VOTE)))
+    gov_lane(fb, b, cx, helpers, x, gl)
+    fb.op('JEq', a=gl, b=zi, offset=gl_n)
+    fb.op('Add', dst=opp, a=opp, b=mxo)
+    fb.op('Mul', dst=opp, a=opp, b=_ratio(fb, b, 0.5))
+    fb.op('JAlways', offset=gl_d)
+    fb.label(gl_n)
     fb.op('Add', dst=opp, a=opp, b=b.const('f64', CN_TIE_VOTES + CN_PURSUE_MARGIN + 1))
+    fb.label(gl_d)
     fb.op('JSLt', a=per, b=opp, offset=skip)
 
 

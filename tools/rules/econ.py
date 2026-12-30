@@ -1,7 +1,7 @@
 """Economy buildout (`econ-score`, `bres`/`bstall`, `rdem`, `demo-gate`, `goal-smooth`). Fails safe on error."""
 from rules.common import (
-    B, FB, PASSIVE_HEG_PRICE, RES_FUEL, RES_INTEL, RES_PLASCRETE, RES_SOLARI, RES_WATER, STAND_BONUS, TRANSIENT,
-    TRES_T, _global_map, _log_ev, _ratio, _state, _throttle, _uid, game_rows,
+    B, CN_RES_STANDING, FB, PASSIVE_HEG_PRICE, RES_FUEL, RES_INTEL, RES_PLASCRETE, RES_SOLARI, RES_WATER, STAND_BONUS,
+    TRANSIENT, TRES_T, _global_map, _log_ev, _ratio, _state, _throttle, _uid, game_rows,
 )
 from rules.vgate import gate_site
 from rules.bscore import stage_fb
@@ -352,6 +352,14 @@ def _get_mb_slot_guard(cx, helpers, new_ids):
     fcnt = _call_nulls(fb, cx, 'ent.Faction.getUpgradeFactionCount', [0, cb])
     fb.op('JSGt', a=fcnt, b=zi, offset='end')
     _is(fb, b, 3, MB_CORE_KINDS, 'end')
+    from rules.govlane import gov_lane
+    gov = fb.reg(i32)
+    gov_lane(fb, b, cx, helpers, 0, gov, new_ids=new_ids)
+    fb.op('JEq', a=gov, b=zi, offset='ngov')
+    fb.op('JEq', a=b.call('String.__compare', 3, fb.dyn(fb.string('Main_LandsraadQuarters'))), b=zi, offset='end')
+    fb.op('JNotEq', a=b.call('String.__compare', 3, fb.dyn(fb.string('Main_Embassy'))), b=zi, offset='ngov')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', 0, b.const('i32', CN_RES_STANDING)), b=b.const('f64', 450), offset='end')
+    fb.label('ngov')
     d_r = b.call('logic.ai.$BuildingManager.findBestDistrict', 1, cb)
     fb.op('JSLt', a=d_r, b=zi, offset='chk_last')
     ri, rnames = _check_add_idx(fb, b, cx, 2, cb, d_r)

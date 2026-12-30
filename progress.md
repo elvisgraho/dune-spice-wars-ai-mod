@@ -4,6 +4,11 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
+- **Step 99 (verified offline, queued for live `corrino-gov` testing):** Organic Political (Dune Governorship) victory lane (`govlane.py`, `councilobj.py`, `council.py`, `standpact.py`, `opsbrain/agents.py`, `research/catalog.py`, `research/producers.py`, `econ.py`, `mainrank.py`, `testbed/scenarios/corrino-gov.json`).
+  - Added cached `gov_lane` helper (`govlane.py`, 102L): activates for Landsraad-eligible houses when Political is enabled AND (`ROUTES_RAW == 4`, OR Political councillor `mohiam`/`garon`/`ibbo`, OR `Standing >= 300` with `>= 1` Charter).
+  - Relaxed `councilobj.py` `skip_unwinnable_governor` vote wall from `sum(all rivals) + 20` to `max_rival + 0.5 * sum_other_rivals` on `gov_lane`, raised `standpact.py` goal `250 -> 450`, and scaled `ILandsraad` agents up to `3` (`opsbrain/agents.py`) after core floors.
+  - Added `gov_lane` Statecraft research offers (`IntelligenceNetwork`/`AbsolutePower` -> `Main_LandsraadQuarters` unlock -> `PoliticalStrength`), un-vetoed & boosted `Main_Embassy` (while Standing `< 450`) and `Main_LandsraadQuarters` in `econ.py`/`mainrank.py`, and added `testbed/scenarios/corrino-gov.json` (`allowVictories: ["Political"]`).
+
 - **Step 98 (`931043c`, live-verified in Match #140):** Proactive CHOAM/Political Victory Emergency pressure (`vheg.py`, `bkcamp/capkeep.py`, `pressready.py`, `strat.py`, `raidlaunch.py`, `bkcamp/vstrike.py`, `bkcamp/muster.py`).
   - Added symmetric CHOAM share/ETA thresholds (`CH_EMERG_D = 25d` / `38%` Tier 1, `CH_DESP_D = 12d` / `44%` Tier 2) to `vheg.py` `vic_emerg_tier`.
   - Switched `vstrike` (`capkeep.py` `vs_bar_k`) and `raid`/`strat` (`pressready.py`) from Hegemony-only `emit_heg_emerg` to unified `vic_emerg_tier`, so CHOAM and Political leaders face the same aggressive village-pressure & raid bars as Hegemony leaders.

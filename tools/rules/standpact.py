@@ -26,11 +26,13 @@ from rules import bkstate as bks
 from rules.ballotviews import _faction_list
 from rules.councilobj import inf_reserve
 from rules.factions.common import has_councillor
+from rules.govlane import gov_lane
 from rules.infplan import emit_inf_floor
 from rules.pairs import _pair_map, _pact_quote, propose, PK_STAND, SP_FLOOR
 from rules.pactkeep import war_intent
 from rules.vgate import vanilla_gate
 
+SP_GOV_GOAL = 450        # Standing target when `gov_lane == 1` (Dune Governorship eligibility requirement)
 SP_SKIP_CH_D = 80.0      # days: hard-skip Standing pact when candidate's CH_FINISH <= this (Economy victory enabled)
 SP_SKIP_CH_SH = 0.20     # CHOAM share ratio: hard-skip Standing pact when candidate holds >= 20% (Economy victory enabled)
 SP_SKIP_HEG_T = 3000.0   # s: past this game time, hard-skip any candidate leading us by >= SP_SKIP_HEG_LEAD Hegemony
@@ -61,7 +63,14 @@ def build_stand_pact(cx, helpers, stance):
     garon = fb.reg(cx.t('bool'))
     has_councillor(fb, b, cx, fac, 'garon', garon)
     fb.op('JTrue', cond=garon, offset='sp_st_ok')
-    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', CN_RES_STANDING)), b=b.const('f64', SP_GOAL),
+    sp_goal = fb.reg(f64)
+    fb.op('Mov', dst=sp_goal, src=b.const('f64', SP_GOAL))
+    gl = fb.reg(i32)
+    gov_lane(fb, b, cx, helpers, fac, gl)
+    fb.op('JEq', a=gl, b=b.const('i32', 0), offset='sp_gl_ok')
+    fb.op('Mov', dst=sp_goal, src=b.const('f64', SP_GOV_GOAL))
+    fb.label('sp_gl_ok')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', CN_RES_STANDING)), b=sp_goal,
           offset='end')
     fb.label('sp_st_ok')
     # a rally of ours: the at-war power around our structure is who we fight

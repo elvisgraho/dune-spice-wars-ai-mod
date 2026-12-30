@@ -24,6 +24,7 @@ SPICE_SILOS = 'SpiceSilos'   # +20% Spice prod in region & adjacent (ModularPart
 HARVESTER_WORKS = 'Main_HarvesterWorks'   # Main Base Harvester Works (+1 Harvester slot & crew)
 CHOAM_BRANCH = 'Main_ChoamBranch'   # Main Base CHOAM Branch (+30% Spice-to-Solari exchange; GridexPlane)
 INTEL_AGENCY = 'Main_IntelAgency'   # Main Base Intelligence Agency (+Intel & agent recruitment; SpyingLogistic / HereticalComputing)
+LANDSRAAD_QUARTERS = 'Main_LandsraadQuarters'  # Main Base Landsraad Quarters (+200 max Influence, -50% charter investment cost)
 EXTRA_CELL = 'Faction_ExtraInfiltrationCell_Flat'  # +1 max InfiltrationCell (NegotiationTactics / Ecaz InfluentialPlots)
 ASN_UNIT = 'Assassin'  # Assassin training authorization (Unlock_TUnit_Authorize: SpyingLogistic / Vernius PhysicalWiring)
 KNOW = 'TRes_ProdPerVillageOwned_Flat'   # Lay of the Land: +0.5 Knowledge per owned village
@@ -81,6 +82,10 @@ KEYS = (
     Key('effect', EXTRA_CELL),                              # 40 K_ASN_CELL (+1 max InfiltrationCell: NegotiationTactics / Ecaz InfluentialPlots)
     Key('unit_auth', ASN_UNIT),                             # 41 K_ASN_UNIT (Assassin auth: SpyingLogistic / Vernius PhysicalWiring)
     Key('dev', 'MartialEconomy', 'Harkonnen'),              # 42 K_HARK_MARTIAL (unlocks OppressionHeadquarter + 1 Militia slot)
+    # ---- political statecraft keys (resolve faction replacements automatically)
+    Key('dev', 'IntelligenceNetwork'),                      # 43 K_INTEL_NET (Corrino AbsolutePower / Harkonnen & Ecaz IntelligenceNetwork)
+    Key('unlock', LANDSRAAD_QUARTERS),                      # 44 K_LANDSRAAD_Q (Main_LandsraadQuarters: Corrino AbsolutePower / DiplomaticManoeuvers / LandsraadWhispers)
+    Key('dev', 'PoliticalStrength'),                        # 45 K_POL_STR (+50 max Influence/Landsraad agent, +1 Landsraad slot)
 )
 
 # ---- named key index constants
@@ -128,6 +133,9 @@ K_INTEL_AGENCY = 39
 K_ASN_CELL = 40
 K_ASN_UNIT = 41
 K_HARK_MARTIAL = 42
+K_INTEL_NET = 43
+K_LANDSRAAD_Q = 44
+K_POL_STR = 45
 
 # ---- owners & shared compatibility tables
 
@@ -166,6 +174,7 @@ TRACKED_BUILDINGS = (
     'Airfield',
     CHOAM_BRANCH,
     INTEL_AGENCY,
+    LANDSRAAD_QUARTERS,
     'Main_MilitaryAcademy',
 )
 

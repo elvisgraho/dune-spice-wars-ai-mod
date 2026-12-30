@@ -144,7 +144,7 @@ def build_council_tick(cx, helpers):
     fb.op('JSLt', a=rdy, b=one, offset='cn_votes')
     fb.op('Mov', dst=lim, src=s_next)
     fb.label('cn_votes')
-    skip_unwinnable_governor(fb, b, cx, x, lm, facs, nf, 'cn_lim')
+    skip_unwinnable_governor(fb, b, cx, x, lm, facs, nf, 'cn_lim', helpers)
     fb.label('cn_set')
     b.call('haxe.ds.ObjectMap.set', fin, fb.dyn(x), fb.dyn(d))
     fb.label('cn_lim')

@@ -26,8 +26,9 @@ from rules.doctrine import _is_fac
 from rules.hegfinish import VH_CAPS, VH_SPECIAL, VH_VALS
 from rules.research.catalog import (
     BONUS, BUILDINGS, CAMPAIGN, CAP, CHOAM, CHOAM_TECHS, COMMAND_POST, FACTION_CATALOG,
-    FUSION_PLANT, GROW, KEYS, PASSIVE, K_ASN_CELL, K_ASN_UNIT, K_AUTH_PROP, K_CHOAM_SUP,
-    K_CMD_POST, K_CP5, K_EQUIP_SLOT, K_FUSION, K_GRIDEX, K_HIGH_CMD, K_SIEGE, K_WORKSHOP,
+    FUSION_PLANT, GROW, KEYS, LANDSRAAD_QUARTERS, PASSIVE, K_ASN_CELL, K_ASN_UNIT, K_AUTH_PROP,
+    K_CHOAM_SUP, K_CMD_POST, K_CP5, K_EQUIP_SLOT, K_FUSION, K_GRIDEX, K_HIGH_CMD, K_INTEL_NET,
+    K_LANDSRAAD_Q, K_POL_STR, K_SIEGE, K_WORKSHOP,
     candidates, effect_gain, factions,
 )
 from rules.research.state import (
@@ -41,7 +42,7 @@ from rules.factions.research import (
     ECON_MULT_PRIO, EV_GROW_CORE, EV_GROW_CORR_CORE, EV_GROW_CORR_LATE, EV_GROW_ECON,
     EV_GROW_MONUMENT, EV_GROW_OPP, Growth, PLANS, WORKSHOP_DAYS,
 )
-from rules.thresholds import CH_FINISH, CH_PLAN, CH_PLAN_TTL
+from rules.thresholds import CH_FINISH, CH_PLAN, CH_PLAN_TTL, CN_RES_STANDING
 from rules.victory import VK_RAW, VP_ASM_D, VP_ASM_MIN_D
 
 # ---- producer thresholds
@@ -78,6 +79,14 @@ ASN_CELL_PRIO = 49.0          # NegotiationTactics (K_ASN_CELL: +1 max cell & -5
 ASN_CELL_SPEC_PRIO = 46.5     # NegotiationTactics priority when only ASN_TARGET is set (speculative; yields to core econ compounders)
 ASN_SPY_VAL = 64.0            # value/day weight for Assassin unit auth during active assassination
 ASN_CELL_VAL = 62.0           # value/day weight for NegotiationTactics during active assassination
+GOV_STAND_GOAL = 450.0        # Standing threshold for Governor eligibility (IntelligenceNetwork / AbsolutePower)
+GOV_INF_CAP_GOAL = 500.0      # Influence cap threshold for PoliticalStrength (+50 max Influence/Landsraad agent, +1 slot)
+GOV_INTEL_PRIO = 50.0         # IntelligenceNetwork / Corrino AbsolutePower priority when gov_lane == 1 & Standing < 450
+GOV_LQ_PRIO = 49.5            # Main_LandsraadQuarters unlock priority when gov_lane == 1 & not yet built
+GOV_POL_PRIO = 49.0           # PoliticalStrength priority when gov_lane == 1 & Influence cap < 500
+GOV_INTEL_VAL = 64.0          # value/day weight for IntelligenceNetwork / AbsolutePower on Political lane
+GOV_LQ_VAL = 62.0             # value/day weight for Main_LandsraadQuarters unlock on Political lane
+GOV_POL_VAL = 58.0            # value/day weight for PoliticalStrength on Political lane
 
 # ---- evidence codes (`ev_code` written to `rre_*` and surfaced in `rdec.ev`)
 
@@ -93,11 +102,13 @@ EV_CAMP_URG = 20.0            # non-voluntary plan_lvl >= 2 with finite REAL_ETA
 EV_CAMP_ACTIVE = 21.0         # active plan_lvl >= 2 (voluntary or Domination)
 EV_CAMP_PREP = 22.0           # pre-campaign prep (plan_lvl >= 1 or structs >= 6 & cp_used >= 30)
 EV_GROW_ASN = 36.0            # active assassination push (ASN_TARGET set or SpyManager.isAssassinating)
+EV_GROW_GOV = 37.0            # active Political victory lane (gov_lane == 1)
 
 # ---- CDB-derived build durations (days to first use after unlock)
 
 _CMD_POST_DAYS = float(BUILDINGS[COMMAND_POST]['build_days'])
 _FUSION_DAYS = float(BUILDINGS[FUSION_PLANT]['build_days'])
+_LQ_DAYS = float(BUILDINGS[LANDSRAAD_QUARTERS]['build_days'])
 _VOL_LO_PRIO = float(max(1, RR_P_CHOAM - 1))
 _VOL_MAT_SIEGE_PRIO = float(RR_P_GROW + 5)
 _VOL_MAT_GEAR_PRIO = float(RR_P_GROW + 3)
@@ -120,13 +131,15 @@ _BASE_FLOATS = (
     float(PASSIVE_OWNED_PRIO), float(PASSIVE_OWNED_VAL),
     float(ASN_SPY_PRIO), float(ASN_CELL_PRIO), float(ASN_CELL_SPEC_PRIO),
     float(ASN_SPY_VAL), float(ASN_CELL_VAL),
+    float(GOV_INTEL_PRIO), float(GOV_LQ_PRIO), float(GOV_POL_PRIO),
+    float(GOV_INTEL_VAL), float(GOV_LQ_VAL), float(GOV_POL_VAL),
     float(CHOAM_REQ_MIN_SHARES), float(CHOAM_REQ_DEEP_SHARES), float(CHOAM_REQ_MAX_ETA),
     float(CHOAM_REQ_MIN_SOL), float(VP_ASM_D), float(VP_ASM_MIN_D),
-    WORKSHOP_DAYS, _CMD_POST_DAYS, _FUSION_DAYS,
+    WORKSHOP_DAYS, _CMD_POST_DAYS, _FUSION_DAYS, _LQ_DAYS,
     EV_NONE, EV_PASSIVE_SPEC, EV_CHOAM_PLAN, EV_CAP_CP, EV_CAP_FUEL,
     EV_CAP_FUEL_EARLY, EV_CAP_CMD, EV_CAP_AUTH, EV_CAMP_URG, EV_CAMP_ACTIVE,
     EV_CAMP_PREP, EV_GROW_CORE, EV_GROW_OPP, EV_GROW_CORR_CORE,
-    EV_GROW_CORR_LATE, EV_GROW_MONUMENT, EV_GROW_ECON, EV_GROW_ASN,
+    EV_GROW_CORR_LATE, EV_GROW_MONUMENT, EV_GROW_ECON, EV_GROW_ASN, EV_GROW_GOV,
 )
 
 
@@ -843,20 +856,27 @@ def _try_opp_slot1(fb, b, cx, res, s, name, ki, prio, use_d, val_d, ev_code, nex
     fb.op('JAlways', offset=done_lbl)
 
 
-def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
+def _emit_grow_owner(fb, b, cx, helpers, new_ids, fac, res, snap, pass_live, fuel_ready, now, s):
     """GROW owner: Slot 0 core economic foundation; Slot 1 live faction opportunity for all 7 factions."""
     from rules.army import CP_SHORT
     from rules.deploybase import DEPLOY_RES_MAP
+    from rules.govlane import gov_lane
 
     _reset_slots(fb, s)
     bl = cx.t('bool')
     capped = fb.reg(bl)
     db_saving = fb.reg(bl)
     asn_act = fb.reg(bl)
+    gov_stand = fb.reg(bl)
+    gov_lq = fb.reg(bl)
+    gov_inf = fb.reg(bl)
     asn_cell_pri = fb.reg(cx.t('f64'))
     fb.op('Bool', dst=capped, value=False)
     fb.op('Bool', dst=db_saving, value=False)
     fb.op('Bool', dst=asn_act, value=False)
+    fb.op('Bool', dst=gov_stand, value=False)
+    fb.op('Bool', dst=gov_lq, value=False)
+    fb.op('Bool', dst=gov_inf, value=False)
     fb.op('Mov', dst=asn_cell_pri, src=s.f(ASN_CELL_SPEC_PRIO))
     ncp, ndb = _uid('rgcp'), _uid('rgdb')
     fb.op('JSGte', a=snap.cp_free, b=b.const('f64', CP_SHORT), offset=ncp)
@@ -875,6 +895,31 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
     fb.op('Bool', dst=asn_act, value=True)
     fb.op('Mov', dst=asn_cell_pri, src=s.f(ASN_CELL_PRIO))
     fb.label(asn_d)
+
+    # Political victory lane (`gov_lane == 1`): evaluate Standing / LandsraadQuarters / Influence cap once
+    gov_on = fb.reg(cx.t('i32'))
+    gov_lane(fb, b, cx, helpers, fac, gov_on, new_ids=new_ids)
+    gov_skip, gov_st_ok, gov_lq_ok = _uid('rggk'), _uid('rggs'), _uid('rggl')
+    fb.op('JEq', a=gov_on, b=s.i0, offset=gov_skip)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', CN_RES_STANDING)),
+          b=b.const('f64', GOV_STAND_GOAL), offset=gov_st_ok)
+    fb.op('Bool', dst=gov_stand, value=True)
+    fb.label(gov_st_ok)
+    gufc = cx.fn('ent.Faction.getUpgradeFactionCount')
+    gnul = fb.reg(cx.code.types[gufc.type.value].definition.args[2].value)
+    fb.op('Null', dst=gnul)
+    lq_cnt = fb.reg(cx.t('i32'))
+    fb.op('Call3', dst=lq_cnt, fun=gufc.findex.value, arg0=fac, arg1=fb.string(LANDSRAAD_QUARTERS), arg2=gnul)
+    fb.op('JSGt', a=lq_cnt, b=s.i0, offset=gov_lq_ok)
+    fb.op('Bool', dst=gov_lq, value=True)
+    fb.label(gov_lq_ok)
+    inf_mx = b.call('ent.Faction.getMaxResStock', fac, fb.string('Influence'))
+    fb.op('JNull', reg=inf_mx, offset=gov_skip)
+    inf_cap = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=inf_cap, src=inf_mx)
+    fb.op('JSGte', a=inf_cap, b=b.const('f64', GOV_INF_CAP_GOAL), offset=gov_skip)
+    fb.op('Bool', dst=gov_inf, value=True)
+    fb.label(gov_skip)
 
     counts = {n: b.const('i32', n) for n in (2, 4, 5, 6, 7)}
     growth = Growth(fb, b, fac, snap, s.fc, counts, capped, db_saving, fuel_ready, pass_live)
@@ -899,6 +944,19 @@ def _emit_grow_owner(fb, b, cx, fac, res, snap, pass_live, fuel_ready, now, s):
             fb.op('JFalse', cond=asn_act, offset=asn_s1_no)
             _try_opp_slot1(fb, b, cx, res, s, name, K_ASN_CELL, asn_cell_pri, lit(0.0), lit(ASN_CELL_VAL), lit(EV_GROW_ASN), asn_s1_no, grow_done)
             fb.label(asn_s1_no)
+        # Political Statecraft offers (only when gov_lane == 1): IntelligenceNetwork / Corrino AbsolutePower,
+        # Main_LandsraadQuarters unlock, and PoliticalStrength (Influence cap < 500).
+        gov_s1_lq, gov_s1_pol, gov_s1_done = _uid('rgg1'), _uid('rgg2'), _uid('rgg3')
+        fb.op('JFalse', cond=gov_stand, offset=gov_s1_lq)
+        _try_opp_slot1(fb, b, cx, res, s, name, K_INTEL_NET, lit(GOV_INTEL_PRIO), lit(0.0), lit(GOV_INTEL_VAL), lit(EV_GROW_GOV), gov_s1_lq, grow_done)
+        fb.label(gov_s1_lq)
+        if candidates(name, KEYS[K_LANDSRAAD_Q]):
+            fb.op('JFalse', cond=gov_lq, offset=gov_s1_pol)
+            _try_opp_slot1(fb, b, cx, res, s, name, K_LANDSRAAD_Q, lit(GOV_LQ_PRIO), lit(_LQ_DAYS), lit(GOV_LQ_VAL), lit(EV_GROW_GOV), gov_s1_pol, grow_done)
+        fb.label(gov_s1_pol)
+        fb.op('JFalse', cond=gov_inf, offset=gov_s1_done)
+        _try_opp_slot1(fb, b, cx, res, s, name, K_POL_STR, lit(GOV_POL_PRIO), lit(0.0), lit(GOV_POL_VAL), lit(EV_GROW_GOV), gov_s1_done, grow_done)
+        fb.label(gov_s1_done)
 
         _emit_opportunities(growth, cx, res, s, name, grow_done)
         fb.op('JAlways', offset=grow_done)
@@ -936,7 +994,7 @@ def build_research_producers(cx, helpers, new_ids):
     _emit_choam_pass(fb, b, cx, helpers, 0, 1, st, snap, 3, s)
     _emit_cap_owner(fb, b, cx, 0, 1, snap, 3, s)
     _emit_campaign_owner(fb, b, cx, 0, 1, st, snap, 3, gain, s)
-    _emit_grow_owner(fb, b, cx, 0, 1, snap, pass_live, fuel_ready, 3, s)
+    _emit_grow_owner(fb, b, cx, helpers, new_ids, 0, 1, snap, pass_live, fuel_ready, 3, s)
 
     fb.label('end')
     fb.end_try(guard)
@@ -956,8 +1014,9 @@ __all__ = [
     'EV_CAP_CP', 'EV_CAP_FUEL', 'EV_CAP_FUEL_EARLY', 'EV_CAP_CMD', 'EV_CAP_AUTH',
     'EV_CAMP_URG', 'EV_CAMP_ACTIVE', 'EV_CAMP_PREP',
     'EV_GROW_CORE', 'EV_GROW_OPP', 'EV_GROW_CORR_CORE', 'EV_GROW_CORR_LATE',
-    'EV_GROW_MONUMENT', 'EV_GROW_ECON', 'EV_GROW_ASN',
+    'EV_GROW_MONUMENT', 'EV_GROW_ECON', 'EV_GROW_ASN', 'EV_GROW_GOV',
     'ASN_SPY_PRIO', 'ASN_CELL_PRIO', 'ASN_CELL_SPEC_PRIO',
+    'GOV_INTEL_PRIO', 'GOV_LQ_PRIO', 'GOV_POL_PRIO',
     'GRIDEX_MIN_STRUCTS', 'GRIDEX_MAX_SOL_NET',
     'build_research_producers',
 ]

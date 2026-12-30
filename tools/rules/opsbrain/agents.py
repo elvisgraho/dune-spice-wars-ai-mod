@@ -9,6 +9,7 @@ from rules.armyclaims import _bk_target
 from rules.factions.espionage import AGENT_CATS, WANTS
 from rules.factions.smugglers.agents import emit_intelbroker_agent_boost
 from rules.factions.vernius.agents import mission_staffing
+from rules.govlane import gov_lane
 from rules.opsbrain.designate import AG_LAND_N, kit_land_target, kit_preparer, land_level
 from rules.opsbrain.asnbudget import ASN_FAC_AGENTS, other_requirements
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
@@ -18,6 +19,50 @@ from rules.vgate import gate_site
 
 
 AG_W = 10000   # score of the first wanted category with a free slot (vanilla's weights are far below)
+
+AG_GOV_LAND = 200  # ... times this for Political-lane ILandsraad staffing (beats surplus 1x & ib 100x, yields to core/war/asn/bk)
+AG_GOV_LAND_MAX = 3  # cap on Political-lane ILandsraad agent target (kit_land_target + 1, up to 3)
+AG_GOV_MIN_AG = 3    # minimum total agents before Political-lane bumps ILandsraad target
+
+
+def _gov_land_target(fb, b, cx, helpers, fac, spm, gaf, gaf_r, tnul, guild_n, new_ids):
+    """(land_n, gov_ok) i32 regs: `kit_land_target` bumped by +1 (up to `AG_GOV_LAND_MAX`) when `gov_lane == 1`,
+    total agents >= `AG_GOV_MIN_AG`, and core floors (`IField >= 1`, `IChoam >= 1`, `ISpaceGuild >= guild_n`) are met."""
+    i32 = cx.t('i32')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    u = _uid('gln')
+    done, chk_c, chk_g = u + 'd', u + 'c', u + 'g'
+    land_n = kit_land_target(fb, b, cx, fac)
+    gov_ok = fb.reg(i32)
+    fb.op('Mov', dst=gov_ok, src=zi)
+    gl = fb.reg(i32)
+    gov_lane(fb, b, cx, helpers, fac, gl, new_ids=new_ids)
+    fb.op('JEq', a=gl, b=zi, offset=done)
+    fb.op('JNull', reg=spm, offset=done)
+    fb.op('JSLt', a=b.call('logic.faction.SpyManager.getCurrentAgentsNb', spm), b=b.const('i32', AG_GOV_MIN_AG),
+          offset=done)
+    slot = fb.reg(gaf_r)
+    nb_on = 'logic.faction.SpyManager.getNbAgentsAssignedOnSlot'
+    nb_sl = 'logic.faction.SpyManager.getNbSlots'
+    # Core floor 1: IField >= 1
+    fb.op('Call2', dst=slot, fun=gaf.findex.value, arg0=fb.string('IField'), arg1=tnul)
+    fb.op('JSLt', a=b.call(nb_on, spm, slot), b=one, offset=done)
+    # Core floor 2: IChoam >= 1 (when IChoam has slots)
+    fb.op('Call2', dst=slot, fun=gaf.findex.value, arg0=fb.string('IChoam'), arg1=tnul)
+    fb.op('JSLte', a=b.call(nb_sl, spm, slot), b=zi, offset=chk_c)
+    fb.op('JSLt', a=b.call(nb_on, spm, slot), b=one, offset=done)
+    fb.label(chk_c)
+    # Core floor 3: ISpaceGuild >= guild_n (when ISpaceGuild has slots)
+    fb.op('Call2', dst=slot, fun=gaf.findex.value, arg0=fb.string('ISpaceGuild'), arg1=tnul)
+    fb.op('JSLte', a=b.call(nb_sl, spm, slot), b=zi, offset=chk_g)
+    fb.op('JSLt', a=b.call(nb_on, spm, slot), b=guild_n, offset=done)
+    fb.label(chk_g)
+    fb.op('Mov', dst=gov_ok, src=one)
+    fb.op('Add', dst=land_n, a=land_n, b=one)
+    fb.op('JSLte', a=land_n, b=b.const('i32', AG_GOV_LAND_MAX), offset=done)
+    fb.op('Mov', dst=land_n, src=b.const('i32', AG_GOV_LAND_MAX))
+    fb.label(done)
+    return land_n, gov_ok
 
 
 AG_OPEN = 1000   # ... times this for the 2nd opening / low-Authority IField pick (when Authority bank < AG_AUTH_AU_CAP)
@@ -218,6 +263,16 @@ def build_agent_steer(cx, helpers, new_ids):
     # prefer IFaction over surplus IChoam/ICounterIntel while an alive non-eliminated rival has room
     guild_n = _guild_target(fb, b, cx, 1, spm, kind)
     emit_intelbroker_agent_boost(fb, b, cx, st, 1, spm, res, top, gaf, gaf_r, tnul, guild_n, AG_W)
+    # 0b. Political-lane ILandsraad staffing (AG_GOV_LAND): once core floors are met and total agents >= 3,
+    # steer spare agents onto ILandsraad up to `land_n` (kit_land_target + 1, capped at 3) for Influence & PoliticalStrength.
+    land_n, gov_ok = _gov_land_target(fb, b, cx, helpers, 1, spm, gaf, gaf_r, tnul, guild_n, new_ids)
+    fb.op('JEq', a=gov_ok, b=b.const('i32', 0), offset='gl_d')
+    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('ILandsraad')), offset='gl_d')
+    fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tnul)
+    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg), b=land_n, offset='gl_d')
+    b.call('haxe.ds.StringMap.set', res, fb.string('ILandsraad'), fb.dyn(b.const('f64', AG_W * AG_GOV_LAND)))
+    fb.op('Mov', dst=top, src=fb.string('ILandsraad+gov'))
+    fb.label('gl_d')
     # 1a. opening / low-Authority 2nd IField agent (AG_OPEN): while Authority prod is low (au < 260 & low prod) or early opening (au < 120 & time < 1500)
     nf = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=nf, src=b.const('i32', 0))
@@ -292,7 +347,6 @@ def build_agent_steer(cx, helpers, new_ids):
     # ILandsraad >= land_n, ISpaceGuild >= _guild_target, IField >= 1, IChoam >= 1 (for CHOAM-loadout factions),
     # Intel < AG_WAR_INT_CAP, and at war with a rival, steer up to AG_WAR_INT_N agents onto IFaction so base-kill
     # members fund 500-Intel MDefenseSabotage without starving IField or IChoam to 0.
-    land_n = kit_land_target(fb, b, cx, 1)
     fb.op('JSLt', a=bg_li, b=b.const('i32', 2), offset='wi_d')
     _assassination(fb, b, 1, 'wi_na')
     fb.op('JAlways', offset='wi_d')
@@ -589,10 +643,13 @@ def build_agent_kick(cx, helpers, new_ids):
         r_ = fb.reg(t_)
         fb.op('Null', dst=r_)
         flags.append(r_)
-    land_n = kit_land_target(fb, b, cx, fac)
-    # Atreides always wants Landsraad 2 (Cease Fire, AGENT_CATS rank 0); another faction only as the kit preparer (own plan
-    # level >= 2 or valid remembered front bks.PREV_TGT during wave recovery, designate.kit_preparer); non-preparer level >= 2
-    # members still fall through to `gchk` for Spacing Guild 1 (MSupplyDrop)
+    kg_n = _guild_target(fb, b, cx, fac, spm, b.cast(fb.get(fac, 'kind'), 'String'))
+    land_n, gov_ok = _gov_land_target(fb, b, cx, helpers, fac, spm, gaf, gaf_r, tn, kg_n, new_ids)
+    # Atreides always wants Landsraad 2 (Cease Fire, AGENT_CATS rank 0); Political-lane (`gov_ok == 1`) staffs
+    # ILandsraad up to `land_n` (3) from gentle donors once core floors are met; another faction only as the kit preparer
+    # (own plan level >= 2 or valid remembered front bks.PREV_TGT during wave recovery, designate.kit_preparer);
+    # non-preparer level >= 2 members still fall through to `gchk` for Spacing Guild 1 (MSupplyDrop)
+    fb.op('JNotEq', a=gov_ok, b=b.const('i32', 0), offset='lchk')
     nat = _uid('kna')
     fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(fac, 'kind'), 'String'), fb.dyn(fb.string('Atreides'))),
           b=b.const('i32', 0), offset=nat)
@@ -650,10 +707,11 @@ def build_agent_kick(cx, helpers, new_ids):
 
     transfer(AG_DONORS, 'ILandsraad', land, have)
     # Last-resort base-kill ILandsraad L2 pull (breaks Match #46 4/5-agent `noslot` lockout when all gentle donors
-    # sit at floor 1): gated on PLAN_LEVEL >= 2 so Atreides at PLAN_LEVEL < 2 never drains IChoam/IField for Cease Fire;
-    # pulls from IChoam (1->0), speculative IFaction(ASN_TARGET), or IField (1->0) while !is_asn, keeping ISpaceGuild >= 1.
+    # sit at floor 1): gated on PLAN_LEVEL >= 2 and `have < kit_land_target` so Atreides at PLAN_LEVEL < 2 and
+    # Political-lane 3rd-agent bumps never drain IChoam/IField to 0; pulls while !is_asn, keeping ISpaceGuild >= 1.
     fb.op('JTrue', cond=is_asn, offset='gchk')
     bks.plan_level_below(fb, b, cx, fac, 2, 'gchk')
+    fb.op('JSGte', a=have, b=kit_land_target(fb, b, cx, fac), offset='gchk')
     fb.op('JSLt', a=b.call('logic.faction.SpyManager.getCurrentAgentsNb', spm), b=b.const('i32', 2), offset='gchk')
     transfer(AG_LAND_HARD_DONORS, 'ILandsraad', land, have)
     # Spacing Guild for any level >= 2 base-kill campaign member (1 for MSupplyDrop; 2 for AG_GUILD2_FACS Guild-2 ops):

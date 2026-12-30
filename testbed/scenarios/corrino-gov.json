@@ -1,0 +1,50 @@
+{
+  "_doc": "Corrino Political victory 1v3: modded Corrino (slot 3 in data order, Medium AI constants after `ai true`, no Insane cheat bonus) against three vanilla Insane AIs (Atreides, Harkonnen, Smugglers via VANILLA_FACTIONS). Real game start with only Political victory enabled (`allowVictories: [\"Political\"]`) to test Corrino's full organic Political victory path (`Standing -> 450 -> CouncilSpeaker -> DuneGovernor -> 30d hold -> WIN`).",
+  "startResources": {},
+  "armies": {},
+  "factions": [
+    "Atreides",
+    "Harkonnen",
+    "Smugglers",
+    "Corrino"
+  ],
+  "humanSlot": 3,
+  "mapCells": 130,
+  "noFog": false,
+  "macros": {
+    "O": [
+      "seed 5705907",
+      "allFactionsNewGame {humanSlot}"
+    ],
+    "P": [
+      "ai true",
+      "speed 4"
+    ],
+    "K": [
+      "fog"
+    ],
+    "L": [
+      "info"
+    ],
+    "F9": [
+      "speed 2"
+    ],
+    "F10": [
+      "speed 4"
+    ]
+  },
+  "constants": {},
+  "lateMinutes": 0,
+  "speed": 8,
+  "grantDevelopments": {},
+  "allowVictories": [
+    "Political"
+  ],
+  "switches": {
+    "VANILLA_FACTIONS": [
+      "Atreides",
+      "Harkonnen",
+      "Smugglers"
+    ]
+  }
+}

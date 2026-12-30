@@ -104,6 +104,8 @@ MAINB_VATS_WAT_HI = 22        # net Water/day at/above which Main_RecyclingVats*
 MAINB_VATS_BONUS = 35         # Main_RecyclingVats* boost when Water is tight (watn < 15)
 MAINB_VATS_PENALTY = 25       # Main_RecyclingVats* penalty when Water is flush (watn >= 22)
 MAINB_FORT_PENALTY = 30       # Main_Fortifications penalty when main base is not under own_base_siege
+MAINB_GOV_EMBASSY_BONUS = 75  # Main_Embassy bonus when gov_lane == 1 & Standing < 450 (+10 Standing/council)
+MAINB_GOV_LQ_BONUS = 85       # Main_LandsraadQuarters bonus when gov_lane == 1 (+200 max Influence, -50% charter cost)
 
 
 def cp_need():
@@ -566,6 +568,23 @@ def _emit_intel_agency_bonus(fb, b, cx, s, ks, res):
     fb.op('JFalse', cond=has_cm, offset=done)
     fb.label(add_b)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_INTEL_BONUS))
+    fb.label(done)
+
+
+def _emit_gov_buildings_bonus(fb, b, cx, ks, gov_on, res):
+    """When `gov_on != 0`, boost `Main_Embassy` (while Standing < 450) and `Main_LandsraadQuarters`."""
+    u = _uid('mgov')
+    done, chk_lq = u + 'd', u + 'l'
+    zi = b.const('i32', 0)
+    fb.op('JEq', a=gov_on, b=zi, offset=done)
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Embassy'))), b=zi, offset=chk_lq)
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', CN_RES_STANDING)),
+          b=b.const('f64', 450), offset=done)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_GOV_EMBASSY_BONUS))
+    fb.op('JAlways', offset=done)
+    fb.label(chk_lq)
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_LandsraadQuarters'))), b=zi, offset=done)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_GOV_LQ_BONUS))
     fb.label(done)
 
 
@@ -1052,6 +1071,9 @@ def build_main_rank(cx, helpers, new_ids):
     fb.label('m_flok')
     _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_reg, 'm_okd', 'dsp', 'dmix', 'end')
     fb.label('m_okd')
+    from rules.govlane import gov_lane
+    gov_on = fb.reg(cx.t('i32'))
+    gov_lane(fb, b, cx, helpers, 1, gov_on, new_ids=new_ids)
 
     # Usable-now tests (emitted once)
     fb.op('JEq', a=u_reg, b=b.const('i32', 0), offset='m_oku')
@@ -1061,7 +1083,11 @@ def build_main_rank(cx, helpers, new_ids):
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', CP_RES)), b=thr_u, offset='m_oku')
     fb.op('JAlways', offset='duse')
     fb.label('m_ubank')
-    # bank: Influence at CN_SURPLUS_KEEP of its cap, or live council reserve / surplus plan
+    # bank: Influence at CN_SURPLUS_KEEP of its cap, or live council reserve / surplus plan (or gov_lane LandsraadQuarters)
+    fb.op('JEq', a=gov_on, b=b.const('i32', 0), offset='m_ubgov')
+    fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_LandsraadQuarters'))),
+          b=b.const('i32', 0), offset='m_oku')
+    fb.label('m_ubgov')
     mx = b.call('ent.Faction.getMaxResStock', 1, fb.string('Influence'))
     fb.op('JNull', reg=mx, offset='m_oku')
     cap = fb.reg(cx.t('f64'))
@@ -1092,6 +1118,16 @@ def build_main_rank(cx, helpers, new_ids):
 
     horizon = fb.reg(cx.t('f64'))
     reach_days(fb, b, cx, 1, ks, horizon)
+    fb.op('JEq', a=gov_on, b=b.const('i32', 0), offset='m_ghd')
+    fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_LandsraadQuarters'))),
+          b=b.const('i32', 0), offset='m_ghl')
+    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Embassy'))),
+          b=b.const('i32', 0), offset='m_ghd')
+    fb.op('JSGte', a=b.call('ent.Faction.getResource', 1, b.const('i32', CN_RES_STANDING)),
+          b=b.const('f64', 450), offset='m_ghd')
+    fb.label('m_ghl')
+    fb.op('Mov', dst=horizon, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
+    fb.label('m_ghd')
     fb.op('JSGt', a=wait, b=horizon, offset='end')
 
     # Lift by MAINB_RANK (skipping a second lift if authbuild already boosted an auth kind >= MAINB_RANK)
@@ -1169,6 +1205,9 @@ def build_main_rank(cx, helpers, new_ids):
 
     # Early Intel Agency priority once core Econ + Command are up (or on Base #2+) while net Intel/day < MAINB_INTEL_MIN
     _emit_intel_agency_bonus(fb, b, cx, s, ks, res)
+
+    # Political victory lane: boost Main_Embassy (Standing < 450) and Main_LandsraadQuarters
+    _emit_gov_buildings_bonus(fb, b, cx, ks, gov_on, res)
 
     # Universal pure-district progression/completion & Corrino Monument / Base #2 Military synergy
     _emit_district_bonus(fb, b, cx, s, up, ks, dom_reg, d_reg, n_ec, n_mi, n_st, tot, res, domains)
