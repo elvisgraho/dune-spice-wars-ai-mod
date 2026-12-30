@@ -915,7 +915,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Add', dst=hloc, a=hloc, b=cq)
     fb.op('Add', dst=hloc, a=hloc, b=mq)
     lgate, fq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    emit_raid_heg_gates(fb, b, cx, state, fac, vo, rlead, vlib, rec, gate, lgate, fq)
+    emit_raid_heg_gates(fb, b, cx, state, fac, vo, rlead, vlib, rec, gate, lgate, fq, helpers=helpers)
     fb.op('Mul', dst=q, a=hloc, b=lgate)
     fb.op('SDiv', dst=q, a=q, b=tf)
     fb.op('Mov', dst=rej_why_c, src=why_weak)
@@ -1216,7 +1216,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Add', dst=jfo, a=jfo, b=jqc)
     fb.op('SDiv', dst=rfc, a=jfo, b=jft)
     fb.label('rjf_n')
-    emit_raid_fc_gate(fb, b, cx, state, fac, best, best_lib, rfc, RAID_FC_ENTER, 'fcok')
+    emit_raid_fc_gate(fb, b, cx, state, fac, best, best_lib, rfc, RAID_FC_ENTER, 'fcok', helpers=helpers)
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', 'fc'), ('tgt', best),
                                          ('fc%', rfc), ('M', m), ('n', b.field(arr, 'length'))])

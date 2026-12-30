@@ -5,7 +5,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_target, _claimed
 from rules import bkstate as bks
 from rules.bkcamp.shared import _arrive_gate
-from rules.vheg import emit_heg_emerg
+from rules.vheg import vic_emerg_tier
 from rules.warready import emit_war_released
 
 STRAT_HEG_PRX1 = 0.85     # strat bkp prx cap in Hegemony Emergency Tier 1 (down from BK_PRESS 1.2)
@@ -353,12 +353,12 @@ def build_raid_why(cx, pw):
     return fb.build()
 
 
-def emit_strat_emerg_caps(fb, b, cx, st, fac, vo, prx_cap, rfar):
+def emit_strat_emerg_caps(fb, b, cx, st, fac, vo, prx_cap, rfar, *, helpers=None):
     """Lower `strat.py` `bkp` `prx_cap` (`BK_PRESS` -> 0.85 / 0.65) and `rfar` (`RAID_OWNED_FAR` -> 0.60 / 0.45)
-    when leader `vo` is in Hegemony Emergency Tier 1 / Tier 2."""
+    when leader `vo` is in Victory Emergency Tier 1 / Tier 2."""
     u = _uid('she')
     tier = fb.reg(cx.t('i32'))
-    emit_heg_emerg(fb, b, cx, st, fac, vo, tier)
+    vic_emerg_tier(fb, cx, helpers, st, fac, vo, tier)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset=u + 'd')
     fb.op('Mov', dst=prx_cap, src=_ratio(fb, b, STRAT_HEG_PRX1))
     fb.op('Mov', dst=rfar, src=_ratio(fb, b, STRAT_HEG_FAR1))
@@ -368,10 +368,10 @@ def emit_strat_emerg_caps(fb, b, cx, st, fac, vo, prx_cap, rfar):
     fb.label(u + 'd')
 
 
-def emit_raid_heg_gates(fb, b, cx, st, fac, vo, rlead, vlib, rec, gate, lgate, fq):
+def emit_raid_heg_gates(fb, b, cx, st, fac, vo, rlead, vlib, rec, gate, lgate, fq, *, helpers=None):
     """Set `raidlaunch.py` per-candidate local bar `lgate` (`gate` -> min(gate, 0.85/0.65)) and far bar `fq`
     (`RAID_FAR` neutral / `RAID_OWNED_FAR` owned -> 0.55/0.40) for leader Liberate (`rlead && vlib && !rec`) in
-    Hegemony Emergency Tier 1 / Tier 2."""
+    Victory Emergency Tier 1 / Tier 2."""
     u = _uid('rhg')
     fb.op('Mov', dst=lgate, src=gate)
     fb.op('Mov', dst=fq, src=_ratio(fb, b, RAID_FAR))
@@ -381,7 +381,7 @@ def emit_raid_heg_gates(fb, b, cx, st, fac, vo, rlead, vlib, rec, gate, lgate, f
     fb.op('JFalse', cond=vlib, offset=u + 'd')
     fb.op('JTrue', cond=rec, offset=u + 'd')
     tier = fb.reg(cx.t('i32'))
-    emit_heg_emerg(fb, b, cx, st, fac, vo, tier)
+    vic_emerg_tier(fb, cx, helpers, st, fac, vo, tier)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset=u + 'd')
     gb = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=gb, src=_ratio(fb, b, RAID_HEG_FC1))
@@ -396,13 +396,13 @@ def emit_raid_heg_gates(fb, b, cx, st, fac, vo, rlead, vlib, rec, gate, lgate, f
 
 
 def emit_raid_heg_rank(fb, b, cx, helpers, st, fac, vo, v, rlead, vlib, eff):
-    """During Hegemony Emergency, weight leader Liberate candidates (`rlead && vlib`) by `vheg` (`2x HEG_PREF`)
+    """During Victory Emergency, weight leader Liberate candidates (`rlead && vlib`) by `vheg` (`2x HEG_PREF`)
     so Special Regions and Crafts Workshops outrank plain villages."""
     u = _uid('rhr')
     fb.op('JFalse', cond=rlead, offset=u + 'd')
     fb.op('JFalse', cond=vlib, offset=u + 'd')
     tier = fb.reg(cx.t('i32'))
-    emit_heg_emerg(fb, b, cx, st, fac, vo, tier)
+    vic_emerg_tier(fb, cx, helpers, st, fac, vo, tier)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset=u + 'd')
     hw = fb.reg(cx.t('f64'))
     fb.op('Call1', dst=hw, fun=helpers['vheg'], arg0=v)
@@ -413,9 +413,9 @@ def emit_raid_heg_rank(fb, b, cx, helpers, st, fac, vo, v, rlead, vlib, eff):
     fb.label(u + 'd')
 
 
-def emit_raid_fc_gate(fb, b, cx, st, fac, best, best_lib, rfc, base_bar, ok_lbl):
+def emit_raid_fc_gate(fb, b, cx, st, fac, best, best_lib, rfc, base_bar, ok_lbl, *, helpers=None):
     """Final forecast gate in `raidlaunch.py`: jump to `ok_lbl` when `rfc >= fbar`, relaxing `base_bar` (1.2)
-    to `0.85` (Tier 1) / `0.65` (Tier 2) for Liberate (`best_lib`) against a Hegemony Emergency leader."""
+    to `0.85` (Tier 1) / `0.65` (Tier 2) for Liberate (`best_lib`) against a Victory Emergency leader."""
     u = _uid('rfc')
     fbar = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=fbar, src=_ratio(fb, b, base_bar))
@@ -423,7 +423,7 @@ def emit_raid_fc_gate(fb, b, cx, st, fac, best, best_lib, rfc, base_bar, ok_lbl)
     bo = b.call('ent.Entity.get_owner', best)
     fb.op('JNull', reg=bo, offset=u + 'c')
     tier = fb.reg(cx.t('i32'))
-    emit_heg_emerg(fb, b, cx, st, fac, bo, tier)
+    vic_emerg_tier(fb, cx, helpers, st, fac, bo, tier)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset=u + 'c')
     fb.op('Mov', dst=fbar, src=_ratio(fb, b, RAID_HEG_FC1))
     fb.op('JSLt', a=tier, b=b.const('i32', 2), offset=u + 'c')

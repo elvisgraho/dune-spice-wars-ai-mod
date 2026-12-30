@@ -900,7 +900,7 @@ def build_strat(cx, helpers, pw, fpow, raidable, land, terrain, cover, defend, h
     fb.op('Mov', dst=rfar, src=_ratio(fb, b, RAID_OWNED_FAR))
     fb.op('JFalse', cond=bkp, offset='bkp_x')  # the leader's village: soft at BK_PRESS (or Hegemony Emergency cap) at most
     fb.op('Mov', dst=tq, src=_ratio(fb, b, BK_PRESS))
-    emit_strat_emerg_caps(fb, b, cx, _state(fb, b, cx), fac, vo, tq, rfar)
+    emit_strat_emerg_caps(fb, b, cx, _state(fb, b, cx), fac, vo, tq, rfar, helpers=helpers)
     fb.op('JSLte', a=prx, b=tq, offset='bkp_x')
     fb.op('Mov', dst=prx, src=tq)
     fb.label('bkp_x')

@@ -486,10 +486,10 @@ def ff_owner_pw_floor(fb, b, cx, helpers, st, fac, tgt, ffh, own_w, *, new_ids=N
     fb.op('Call4', dst=ffh, fun=helpers[key], arg0=st, arg1=fac, arg2=tgt, arg3=ffh)
 
 
-def _build_vs_bar_k(cx, bk_press, solo_k):
+def _build_vs_bar_k(cx, helpers, bk_press, solo_k, *, new_ids=None):
     """aimod_vs_bark(st, fac, tgt) -> f64: village-strike power multiplier for a leader village `tgt`:
     `solo_k` (1.15) when solo (`VS_VIL_N <= 1` or absent), `bk_press` (1.20) in coalition,
-    lowered to `VS_EMERG_K` (0.85) in Hegemony Emergency Tier 1 and `VS_DESP_K` (0.65) in Tier 2."""
+    lowered to `VS_EMERG_K` (0.85) in Victory Emergency Tier 1 and `VS_DESP_K` (0.65) in Tier 2."""
     fb = FB(cx, [cx.t('logic.state.State'), cx.t('ent.Faction'), cx.t('ent.Entity')], cx.t('f64'))
     b = B(fb)
     st, fac, tgt = 0, 1, 2
@@ -506,7 +506,7 @@ def _build_vs_bar_k(cx, bk_press, solo_k):
     fb.op('Mov', dst=k, src=b.const('f64', float(bk_press)))
     fb.label('em')
     tier = fb.reg(cx.t('i32'))
-    emit_heg_emerg(fb, b, cx, st, fac, vno, tier)
+    vic_emerg_tier(fb, cx, helpers, st, fac, vno, tier, new_ids=new_ids)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset='end')
     ek = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ek, src=_ratio(fb, b, VS_EMERG_K))
@@ -521,7 +521,7 @@ def _build_vs_bar_k(cx, bk_press, solo_k):
 
 
 def vs_bar_k(fb, b, cx, helpers, st, fac, tgt, dst, *, bk_press=BK_PRESS, solo_k=1.15, new_ids=None):
-    """`dst` (f64 reg) = village-strike power multiplier for leader village `tgt` (solo / coalition / Hegemony Emergency)."""
+    """`dst` (f64 reg) = village-strike power multiplier for leader village `tgt` (solo / coalition / Victory Emergency)."""
     if st is None:
         st = _state(fb, b, cx)
     if fac is None:
@@ -530,7 +530,7 @@ def vs_bar_k(fb, b, cx, helpers, st, fac, tgt, dst, *, bk_press=BK_PRESS, solo_k
     if helpers is not None:
         key = '_vs_bark'
         if key not in helpers:
-            helpers[key] = _build_vs_bar_k(cx, bk_press, solo_k)
+            helpers[key] = _build_vs_bar_k(cx, helpers, bk_press, solo_k, new_ids=new_ids)
         if new_ids is not None:
             new_ids.add(helpers[key])
         fb.op('Call3', dst=dst, fun=helpers[key], arg0=st, arg1=fac, arg2=tgt)
@@ -547,7 +547,7 @@ def vs_bar_k(fb, b, cx, helpers, st, fac, tgt, dst, *, bk_press=BK_PRESS, solo_k
     fb.op('Mov', dst=dst, src=b.const('f64', float(bk_press)))
     fb.label(u + 'e')
     tier = fb.reg(cx.t('i32'))
-    emit_heg_emerg(fb, b, cx, st, fac, vno, tier)
+    vic_emerg_tier(fb, cx, helpers, st, fac, vno, tier, new_ids=new_ids)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset=u + 'd')
     ek = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=ek, src=_ratio(fb, b, VS_EMERG_K))

@@ -61,7 +61,7 @@ from rules.bkcamp.capkeep import bait_init, occ_uncontested_mine, vs_bar_k, vs_e
 from rules.bkcamp.capmode import emit_behind_base_skip
 from rules.bkcamp.vsguard import (VS_HAZARD_PEN, VS_RANK_HAZARD_PEN, emit_corridor_hazard_pen, emit_corridor_hazard_skip,
                                     emit_p0_stack_preserve, emit_vs_l2_spare)
-from rules.vheg import emit_heg_emerg, heg_emerg_tier
+from rules.vheg import emit_heg_emerg, heg_emerg_tier, vic_emerg_tier
 
 VS_STALE_T = 240        # s the strike village holds with no pack launched on it before rotating (was 600 guess in cc8f8b5; 20261219-125941 locked guarded Lardah 600+600 s with 0 launches)
 VS_FRESH = 4 * BC_T     # s a member's post / offer / commitment counts (the muster posts every pass, BC_T)
@@ -1133,7 +1133,7 @@ def vs_xthrottle(fb, b, cx, fac, vs2, period, skip):
     fb.label(u + 'd')
 
 
-def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, *, ph=None, spo=None, spq=None, pm=None, dd=None, kkill=None, fsv=None, my=None, mlen=None, helpers=None, new_ids=None, void=None):
+def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, *, st=None, ld=None, ph=None, spo=None, spq=None, pm=None, dd=None, kkill=None, fsv=None, my=None, mlen=None, helpers=None, new_ids=None, void=None):
     """Muster, phase 0 (attrition: `att` true) of a level-2 member whose foothold pick ended with no village — or
     phase 1 under `mode: press` (`PRESS_CUT`) when slow-muster release has set `spq <= 0` with `Pm < dd * kkill` and
     no viable foothold save (`ffnk <= 0` or `DENY` absent): take the leader's strike village V rather than idle."""
@@ -1165,7 +1165,14 @@ def vs_l2(fb, b, cx, fac, t, att, lo, vsm, vs2, ffnk, *, ph=None, spo=None, spq=
         fb.label(skip + 'p0')
     else:
         fb.op('JFalse', cond=att, offset=skip)  # phase 0 only: never hijack a muster/go/regroup base attack
-    fb.op('JSGt', a=ffnk, b=b.const('f64', 0), offset=skip)
+    fb.op('JSLte', a=ffnk, b=b.const('f64', 0), offset=skip + 'nk')
+    if ld is None:
+        fb.op('JAlways', offset=skip)
+    else:
+        et = fb.reg(cx.t('i32'))
+        vic_emerg_tier(fb, cx, helpers, st, fac, ld, et, new_ids=new_ids)
+        fb.op('JSLte', a=et, b=b.const('i32', 0), offset=skip)
+    fb.label(skip + 'nk')
     cbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAMP_BASE), fb.dyn(fac))
     fb.op('JNull', reg=cbv, offset=skip + 'cb')
     cph = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PHASE), b.cast(cbv, 'ent.Entity'), skip + 'cb', typ='i32')

@@ -16,7 +16,11 @@ HEG_EMERG_H = 26000.0       # public Hegemony floor for Tier 1 (Urgent) Hegemony
 HEG_EMERG_ETA = 18.0        # real Hegemony finish ETA (days) for Tier 1 (Urgent)
 HEG_DESP_H = 28000.0        # public Hegemony floor for Tier 2 (Desperate) Hegemony Emergency
 HEG_DESP_ETA = 10.0         # real Hegemony finish ETA (days) for Tier 2 (Desperate)
-VIC_EMERG_D = 15.0          # days: any-route REAL_ETA / CHOAM CH_FINISH floor for Tier 1 Victory Emergency
+VIC_EMERG_D = 15.0          # days: any-route REAL_ETA floor for Tier 1 Victory Emergency
+CH_EMERG_D = 25.0           # days: CHOAM CH_FINISH floor for Tier 1 Victory Emergency
+CH_DESP_D = 12.0            # days: CHOAM CH_FINISH floor for Tier 2 Victory Emergency
+CH_EMERG_SH = 0.38          # CHOAM share ratio floor for Tier 1 Victory Emergency (38% of 50% win)
+CH_DESP_SH = 0.44           # CHOAM share ratio floor for Tier 2 Victory Emergency (44% of 50% win)
 
 
 def emit_heg_emerg(fb, b, cx, st, fac, tgt, out_tier):
@@ -99,12 +103,14 @@ def heg_emerg_tier(fb, cx, helpers, st, fac, tgt, out_tier, *, new_ids=None):
     emit_heg_emerg(fb, B(fb), cx, st, fac, tgt, out_tier)
 
 
-def emit_vic_emerg(fb, b, cx, st, fac, tgt, out_tier, *, emerg_d=VIC_EMERG_D, desp_d=HEG_DESP_ETA):
+def emit_vic_emerg(fb, b, cx, st, fac, tgt, out_tier, *, emerg_d=VIC_EMERG_D, desp_d=HEG_DESP_ETA,
+                   ch_emerg_d=CH_EMERG_D, ch_desp_d=CH_DESP_D):
     """Set `out_tier` (`i32` reg) to the public-state Victory/Hegemony Emergency tier of enemy `tgt` relative to `fac`:
-    0 = none, 1 = urgent (Hegemony Tier 1 or any enabled route REAL_ETA / CHOAM CH_FINISH <= `emerg_d`),
-    2 = desperate (Hegemony Tier 2 or any enabled route REAL_ETA / CHOAM CH_FINISH <= `desp_d`)."""
+    0 = none, 1 = urgent (Hegemony Tier 1, any enabled route REAL_ETA <= `emerg_d`, or CHOAM CH_FINISH <= `ch_emerg_d` /
+    shares >= `CH_EMERG_SH`), 2 = desperate (Hegemony Tier 2, REAL_ETA <= `desp_d`, or CHOAM CH_FINISH <= `ch_desp_d` /
+    shares >= `CH_DESP_SH`)."""
     u = _uid('ve_')
-    done, chc, ron, chf, t1, t2 = u + 'd', u + 'c', u + 'r', u + 'f', u + '1', u + '2'
+    done, chc, ron, chf, chs, t1, t2 = u + 'd', u + 'c', u + 'r', u + 'f', u + 's', u + '1', u + '2'
     i0, i1, i2 = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
     if st is None:
         st = _state(fb, b, cx)
@@ -142,11 +148,20 @@ def emit_vic_emerg(fb, b, cx, st, fac, tgt, out_tier, *, emerg_d=VIC_EMERG_D, de
     fb.op('JEq', a=rm, b=i0, offset=done)
     fb.label(chf)
     cv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CH_FINISH), od)
-    fb.op('JNull', reg=cv, offset=done)
+    fb.op('JNull', reg=cv, offset=chs)
     fb.op('SafeCast', dst=eta, src=cv)
-    fb.op('JSLt', a=eta, b=f_z0, offset=done)
-    fb.op('JSLte', a=eta, b=f_dd, offset=t2)
-    fb.op('JSLte', a=eta, b=f_ed, offset=t1)
+    fb.op('JSLt', a=eta, b=f_z0, offset=chs)
+    fb.op('JSLte', a=eta, b=b.const('f64', float(ch_desp_d)), offset=t2)
+    fb.op('JSGt', a=eta, b=b.const('f64', float(ch_emerg_d)), offset=chs)
+    fb.op('Mov', dst=out_tier, src=i1)
+    fb.label(chs)
+    mkt = b.field(st, 'choamMarket')
+    fb.op('JNull', reg=mkt, offset=done)
+    fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', mkt), offset=done)
+    fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', mkt, tgt), offset=done)
+    fb.op('Mov', dst=eta, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, tgt))
+    fb.op('JSGte', a=eta, b=_ratio(fb, b, CH_DESP_SH), offset=t2)
+    fb.op('JSGte', a=eta, b=_ratio(fb, b, CH_EMERG_SH), offset=t1)
     fb.op('JAlways', offset=done)
     fb.label(t1)
     fb.op('Mov', dst=out_tier, src=i1)

@@ -4,6 +4,11 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
+- **Step 98 (verified offline, queued for live `hark-afv` testing):** Proactive CHOAM/Political Victory Emergency pressure (`vheg.py`, `bkcamp/capkeep.py`, `pressready.py`, `strat.py`, `raidlaunch.py`, `bkcamp/vstrike.py`, `bkcamp/muster.py`).
+  - Added symmetric CHOAM share/ETA thresholds (`CH_EMERG_D = 25d` / `38%` Tier 1, `CH_DESP_D = 12d` / `44%` Tier 2) to `vheg.py` `vic_emerg_tier`.
+  - Switched `vstrike` (`capkeep.py` `vs_bar_k`) and `raid`/`strat` (`pressready.py`) from Hegemony-only `emit_heg_emerg` to unified `vic_emerg_tier`, so CHOAM and Political leaders face the same aggressive village-pressure & raid bars as Hegemony leaders.
+  - Unblocked `vs_l2` (`bkcamp/vstrike.py`) 0-Authority Liberate/Pillage strikes when `ffnk > 0` during any Victory Emergency (`vic_emerg_tier >= 1`) so armies bleed the leader's economy instead of sitting idle saving Authority for a foothold.
+
 - **Step 97 (`3ffb389`, live-verified in Match #139):**
   - `bkcamp/numbers.py` (656L): Updated `emit_press_retry` to require a real reachable force (`rch_n >= 3` and `rch_pw >= 0.35 * tot_pw`) before clearing `VK_UNR_B`, preventing lone forward raiders from reopening `intervene` and causing `intervene <-> disrupt` ping-pong.
   - **Match #139 (`corrino-fev`, `3ffb389`, `20261230-092232-8187873d-b00e0a9522.log`):** Loss by 1 day — Fremen Economy `g=8,210` while Corrino reached **`29,738` Hegemony (`d=1`)** (`HEALTH OK`, `0` Corrino warnings, `10/10` taxes, `22/24` rotation survival; **solo-destroyed Ecaz `Foliage` at `g=7,663`**, `kstrike 4`). Step 97 verified PASS: **0 `intervene <-> disrupt` ping-pongs** (vs 9× in #137). Ecaz's death dumped `405` open shares (`px 1,719 -> 310`), letting Insane Fremen (`+1,262–1,651/d` Solari) close CHOAM 1 day ahead of Corrino's Hegemony win.
