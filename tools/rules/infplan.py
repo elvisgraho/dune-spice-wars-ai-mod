@@ -47,14 +47,20 @@ def emit_council_income(fb, b, cx, x, lm, dst):
 
 def emit_inf_floor(fb, b, cx, x, lm, cap, reserve, income, dst):
     """f64 register `dst` = the Influence stock faction `x` keeps back at this moment (module doc): the larger of `reserve`
-    + PANNEX_INF and CN_SURPLUS_KEEP x `cap` less the income to the council. `income` (f64 register) receives
-    `emit_council_income`; `cap` and `reserve` are f64 registers the caller holds."""
-    ok = _uid('ipfk')
+    (+ PANNEX_INF for Atreides ONLY) and CN_SURPLUS_KEEP x `cap` less the income to the council. `income` (f64 register)
+    receives `emit_council_income`; `cap` and `reserve` are f64 registers the caller holds."""
+    ok, no_pa = _uid('ipfk'), _uid('ippa')
     pr = fb.reg(cx.t('f64'))
     emit_council_income(fb, b, cx, x, lm, income)
     fb.op('Mul', dst=dst, a=cap, b=b.const('f64', CN_SURPLUS_KEEP))
     fb.op('Sub', dst=dst, a=dst, b=income)
-    fb.op('Add', dst=pr, a=reserve, b=b.const('f64', PANNEX_INF))
+    fb.op('Mov', dst=pr, src=reserve)
+    fk = fb.get(x, 'kind')
+    fb.op('JNull', reg=fk, offset=no_pa)
+    fb.op('JNotEq', a=b.call('String.__compare', b.cast(fk, 'String'), fb.dyn(fb.string('Atreides'))),
+          b=b.const('i32', 0), offset=no_pa)
+    fb.op('Add', dst=pr, a=pr, b=b.const('f64', PANNEX_INF))
+    fb.label(no_pa)
     fb.op('JSGte', a=dst, b=pr, offset=ok)
     fb.op('Mov', dst=dst, src=pr)
     fb.label(ok)

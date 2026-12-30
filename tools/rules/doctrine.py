@@ -17,6 +17,7 @@ from rules.factions.corrino.doctrine import (  # noqa: F401
     build_drone_only_scores, emit_drone_gear_bypass, emit_unit_floor_bonus, emit_unit_floor_flags,
 )
 from rules.need import NEED_DAYS
+from rules.budget import SOL_DISCRETIONARY, emit_solari_free
 from rules.solcarry import solari_carry
 from rules.vgate import gate_site, vanilla_gate
 
@@ -1081,7 +1082,7 @@ def build_gear_gate(cx, helpers, new_ids):
     fb.op('JSGte', a=delta, b=zero, offset='free_d')
     fb.op('Sub', dst=cost, a=zero, b=delta)
     _, sol, carry = solari_carry(fb, b, cx, fac)
-    fb.op('Sub', dst=free, a=sol, b=b.call('logic.ai.ResourceManager.getReservedResources', 0, fb.string('Solari'), b.const('i32', -1)))
+    emit_solari_free(fb, b, cx, fac, SOL_DISCRETIONARY, free)
     fb.op('Mov', dst=keep, src=b.const('f64', GEAR_PEACE_SOL))
     bks.plan_level_below(fb, b, cx, fac, 2, 'no_bk')
     fb.op('Mov', dst=keep, src=b.const('f64', GEAR_KEEP_SOL))

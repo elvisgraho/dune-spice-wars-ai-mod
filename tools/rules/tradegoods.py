@@ -43,6 +43,10 @@ Rows (docs/LOG-CONTRACT.md): `tneed` (variant res / own), `tdec` (variant res / 
 safe: each section in a trap."""
 from rules.common import *  # noqa: F401,F403
 from rules.annexstamp import auth_bound
+from rules.budget import (
+    INF_TRADE_GIVE, SOL_DISCRETIONARY, TG_INF_WAR_FLOOR, emit_inf_reserve, emit_intel_reserve, emit_solari_free,
+    emit_solari_reserved,
+)
 from rules.pairs import _pair_map, _reasons, ST_LEADER
 from rules.councilobj import inf_reserve
 from rules import reserve
@@ -64,7 +68,6 @@ PC_SELL_KEEP = 450.0  # Plascrete stock retained when liquidating surplus (pc - 
 PC_SELL_PROD = 35.0   # minimum net Plascrete production/day required to liquidate surplus
 SELL_MIN_W = 300.0    # minimum deal receive-weight for non-Influence/non-kit goods deals (= 150 Solari-eq)
 SELL_INF_HEAD = 70.0  # Influence headroom above inf_reserve required to liquidate surplus resources
-TG_INF_WAR_FLOOR = 100.0  # Influence floor in _pick_give during active war or PLAN_LEVEL >= 1 (truce reserve)
 LEAD_HEG_BAN = 10000.0  # #1 Hegemony rival threshold (>= 10k & ahead of us) blocked in goods pass
 LEAD_CHOAM_BAN = 0.20   # #1 CHOAM rival share threshold (>= 20% & ahead of us) blocked in goods pass
 CH_TRADE_THREAT_SH = 0.30  # rival CHOAM share ratio (>= 30% with live ROUTE_CHOAM) scaling Solari asks
@@ -94,32 +97,21 @@ def _goal(fb, b, cx, rm, cg, cgt, name, which):
 
 
 def _sol_reserved(fb, b, cx, fac, dst):
-    """dst (f64) = non-negative Solari reserved in vanilla's ResourceManager (e.g. DeployMainBase sres=3000), else 0."""
-    zero = b.const('f64', 0)
-    fb.op('Mov', dst=dst, src=zero)
-    skip = _uid('tsr')
-    ctl = b.field(fac, 'aiController')
-    fb.op('JNull', reg=ctl, offset=skip)
-    rm = b.field(ctl, 'resourceManager')
-    fb.op('JNull', reg=rm, offset=skip)
-    fb.op('Mov', dst=dst, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, fb.string('Solari'),
-                                     b.const('i32', -1)))
-    fb.op('JSGte', a=dst, b=zero, offset=skip)
-    fb.op('Mov', dst=dst, src=zero)
-    fb.label(skip)
+    """dst (f64) = canonical Solari reserve (deduplicated sres + reserve.held + kit + CellSearch + ASN)."""
+    emit_solari_reserved(fb, b, cx, fac, SOL_DISCRETIONARY, dst)
 
 
 def _pick_give(fb, b, cx, fac, give, ex, needw, rsv, sres, gnm, gq):
     """gnm (String, null when none) / gq (f64) = the give of GIVES with the largest stock over its keep that covers `needw`
     (aimod_tgive), skipping the resource names in the String registers `ex` (null entries ignored). `sres` (f64) is
-    vanilla's ResourceManager Solari reservation (e.g. DeployMainBase), excluded from outgoing Solari gives."""
+    the canonical Solari reserve (deduplicated DeployMainBase/building + kit + CellSearch + ASN)."""
     zero = b.const('f64', 0)
     fb.op('Null', dst=gnm)
     fb.op('Mov', dst=gq, src=zero)
     gbest, gu, sc, stk = _f(fb, cx), _f(fb, cx), _f(fb, cx), _f(fb, cx)
     fb.op('Mov', dst=gbest, src=zero)
     kx = _f(fb, cx)
-    kit_extra(fb, b, cx, fac, kx)  # the kit preparer's Intel under its Defense Breaches quote is not a give
+    kit_extra(fb, b, cx, fac, kx)  # canonical Intel reserve (KIT_KEEP, CF_INTEL, ASN) above KEEPS['Intel']
     for res_ in GIVES:
         nx = _uid('pgn')
         for e in ex:
@@ -128,37 +120,14 @@ def _pick_give(fb, b, cx, fac, give, ex, needw, rsv, sres, gnm, gq):
             fb.op('JEq', a=b.call('String.__compare', e, fb.string(res_)), b=b.const('i32', 0), offset=nx)
             fb.label(sk)
         if res_ == 'Influence':
-            extra = _f(fb, cx)
-            fb.op('Mov', dst=extra, src=rsv)
-            u_war, u_flr, u_dn, u_lp = _uid('pgw'), _uid('pgf'), _uid('pgd'), _uid('pgl')
-            plan_level_below(fb, b, cx, fac, 1, u_war)
-            fb.op('JAlways', offset=u_flr)
-            fb.label(u_war)
-            st_ = _state(fb, b, cx)
-            wfs = b.cast(fb.get(st_, 'factions', 'array'), 'hl.types.ArrayObj')
-            fb.op('JNull', reg=wfs, offset=u_dn)
-            wi, wx = _i(fb, cx), fb.reg(cx.t('ent.Faction'))
-            fb.op('Mov', dst=wi, src=b.const('i32', 0))
-            b.loop_head(u_lp)
-            fb.op('JSGte', a=wi, b=b.field(wfs, 'length'), offset=u_dn)
-            fb.op('Mov', dst=wx, src=b.cast(b.call('hl.types.ArrayObj.getDyn', wfs, wi), 'ent.Faction'))
-            fb.op('Incr', dst=wi)
-            fb.op('JNull', reg=wx, offset=u_lp)
-            fb.op('JEq', a=wx, b=fac, offset=u_lp)
-            fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', wx), offset=u_lp)
-            fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st_, fac, wx), offset=u_flr)
-            fb.op('JAlways', offset=u_lp)
-            fb.label(u_flr)
-            fb.op('JSGte', a=extra, b=b.const('f64', TG_INF_WAR_FLOOR), offset=u_dn)
-            fb.op('Mov', dst=extra, src=b.const('f64', TG_INF_WAR_FLOOR))
-            fb.label(u_dn)
+            extra = emit_inf_reserve(fb, b, cx, fac, mode=INF_TRADE_GIVE)
         elif res_ == 'Intel':
             extra = kx
-        elif res_ in ('Solari', 'Plascrete'):   # what a waiting building pick holds (rules/reserve.py) is not a give
+        elif res_ == 'Solari':
+            extra = sres
+        elif res_ == 'Plascrete':
             extra = _f(fb, cx)
             reserve.held(fb, b, cx, fac, res_, extra)
-            if res_ == 'Solari':              # vanilla ResourceManager reservations (e.g. DeployMainBase sres=3000) are not a give
-                fb.op('Add', dst=extra, a=extra, b=sres)
         else:
             extra = zero
         fb.op('CallN', dst=gu, fun=give, args=[fac, b.const('i32', TR_RES[res_]), b.const('f64', TR_WEIGHT[res_]),
@@ -292,10 +261,8 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
                 fb.op('JSLte', a=ch_qb, b=zero, offset=chs_std)
                 # Scale Solari ask during CHOAM contest up to 2 blocking lots + 1000 buffer, capped by CH_TRADE_SOL_MAX
                 # and affordable excess Influence / Plascrete (or surplus Spice) so rich non-leader peers fund blocks.
-                fsol_, shld_, tsol_, gw_, g2_ = (_f(fb, cx) for _ in range(5))
-                reserve.held(fb, b, cx, fac, 'Solari', shld_)
-                fb.op('Sub', dst=fsol_, a=b.call('ent.Faction.getResource', fac, b.const('i32', TR_RES['Solari'])), b=sres)
-                fb.op('Sub', dst=fsol_, a=fsol_, b=shld_)
+                shld_, tsol_, gw_, g2_ = (_f(fb, cx) for _ in range(4))
+                fsol_ = emit_solari_free(fb, b, cx, fac, SOL_DISCRETIONARY)
                 fb.op('Mul', dst=tsol_, a=ch_qb, b=b.const('f64', 2 * CH_BUY_LOT))
                 fb.op('Add', dst=tsol_, a=tsol_, b=b.const('f64', 1000))
                 fb.op('Sub', dst=m, a=tsol_, b=fsol_)
@@ -362,11 +329,8 @@ def build_trade_goods(cx, helpers, stance, gap, give, execf):
             else:
                 fb.op('JSGte', a=sg, b=b.const('i32', 0), offset=nx)
                 fb.op('Mov', dst=m, src=b.const('f64', TR_NEED_GOAL[R]))
-                if R in TR_NEED_RICH:  # idle Solari (over what a waiting pick or ResourceManager holds) buys the larger lump: the lack is the stock, not the money
-                    rs, rh = _f(fb, cx), _f(fb, cx)
-                    reserve.held(fb, b, cx, fac, 'Solari', rh)
-                    fb.op('Sub', dst=rs, a=b.call('ent.Faction.getResource', fac, b.const('i32', TR_RES['Solari'])), b=rh)
-                    fb.op('Sub', dst=rs, a=rs, b=sres)
+                if R in TR_NEED_RICH:  # idle Solari above canonical reserves buys the larger lump: the lack is the stock, not the money
+                    rs = emit_solari_free(fb, b, cx, fac, SOL_DISCRETIONARY)
                     nrich = _uid('gnrich')
                     fb.op('JSLt', a=rs, b=b.const('f64', TR_RICH_SOL), offset=nrich)
                     fb.op('Mov', dst=m, src=b.const('f64', TR_NEED_RICH[R]))
@@ -1025,10 +989,11 @@ def build_trade_request(cx, helpers, stance, gap, give, execf):
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset='nolead')
     stop('blocked', 'leader')  # a deal that funds the leader our plan opposes is not made
     fb.label('nolead')
-    # reserves: the Spice tax (the same gap the tick reads), the council Influence, and ResourceManager Solari (DeployMainBase)
-    rsv, sres = _f(fb, cx), _f(fb, cx)
+    # reserves: the Spice tax, canonical Influence, canonical Solari, and canonical Intel
+    rsv, sres, irsv = _f(fb, cx), _f(fb, cx), _f(fb, cx)
     inf_reserve(fb, b, cx, fac, rsv)
     _sol_reserved(fb, b, cx, fac, sres)
+    emit_intel_reserve(fb, b, cx, fac, irsv)
     for k, (gv, gq) in enumerate(((gv1, gq1), (gv2, gq2))):
         sk = _uid('rqs')
         fb.op('JNull', reg=gv, offset=sk)
@@ -1055,6 +1020,14 @@ def build_trade_request(cx, helpers, stance, gap, give, execf):
         fb.op('JSGte', a=sleft, b=sres, offset=sk)
         stop('blocked', 'reserve')
         fb.label(nsol)
+        nint = _uid('rqin')
+        fb.op('JNotEq', a=b.call('String.__compare', gv, fb.string('Intel')), b=zi, offset=nint)
+        fb.op('JSLte', a=irsv, b=zero, offset=sk)
+        ileft = _f(fb, cx)
+        fb.op('Sub', dst=ileft, a=b.call('ent.Faction.getResource', fac, b.const('i32', TR_RES['Intel'])), b=gq)
+        fb.op('JSGte', a=ileft, b=irsv, offset=sk)
+        stop('blocked', 'reserve')
+        fb.label(nint)
         fb.label(sk)
     # ---- send: the pair is marked, the executor is the only path
     askrow = _i(fb, cx)

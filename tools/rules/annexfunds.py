@@ -1,10 +1,10 @@
 """Authority available to an Annex after higher priority reservations."""
-from rules.common import DEN_AUTH_CAP, RES_AUTHORITY, _global_map, _uid
-from rules.deploybase import DEPLOY_AU_FOLLOW, DEPLOY_RES_MAP
+from rules.budget import AUTH_ANNEX, AUTH_NON_DENIAL_ANNEX, emit_auth_avail
+from rules.common import DEN_AUTH_CAP, RES_AUTHORITY, _uid
 
 
-def annex_funds(fb, b, cx, fac):
-    """Spendable Authority after priority-3 and base deployment holds, and nonnegative income per day."""
+def annex_funds(fb, b, cx, fac, *, denial=False):
+    """Spendable Authority after priority-3, base deployment, and optional denial/chain holds, plus nonnegative daily income."""
     zero = b.const('f64', 0)
     u = _uid('aso')
     prod = fb.reg(cx.t('f64'))
@@ -12,32 +12,7 @@ def annex_funds(fb, b, cx, fac):
     fb.op('JSGte', a=prod, b=zero, offset=u)
     fb.op('Mov', dst=prod, src=zero)
     fb.label(u)
-    avail = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=avail, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)))
-    rv = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rv, src=zero)
-    ctl = b.field(fac, 'aiController')
-    fb.op('JNull', reg=ctl, offset=u + 'nr')
-    rm = b.field(ctl, 'resourceManager')
-    fb.op('JNull', reg=rm, offset=u + 'nr')
-    fb.op('Mov', dst=rv, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, fb.string('Authority'),
-                                    b.const('i32', 3)))
-    fb.op('JSLte', a=rv, b=zero, offset=u + 'nr')
-    fb.op('Sub', dst=avail, a=avail, b=rv)
-    fb.label(u + 'nr')
-    # Active DeployMainBase save (`dbres`) protects DEPLOY_AU_FOLLOW (230 = 100 drop + 130 1-hop follow-up) Authority:
-    # deduct any uncovered portion beyond `rv` so `annex_now` returns False and allows far neutral Pillage while saving.
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac)),
-          offset=u + 'nd')
-    dep_au = b.const('f64', DEPLOY_AU_FOLLOW)
-    fb.op('JSGte', a=rv, b=dep_au, offset=u + 'nd')
-    rem_dep = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=rem_dep, src=dep_au)
-    fb.op('JSLte', a=rv, b=zero, offset=u + 'dr')
-    fb.op('Sub', dst=rem_dep, a=dep_au, b=rv)
-    fb.label(u + 'dr')
-    fb.op('Sub', dst=avail, a=avail, b=rem_dep)
-    fb.label(u + 'nd')
+    avail = emit_auth_avail(fb, b, cx, fac, AUTH_NON_DENIAL_ANNEX if denial else AUTH_ANNEX)
     return avail, prod
 
 

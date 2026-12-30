@@ -19,6 +19,7 @@ from rules.opsbrain.asnrace import (
 from rules.opsbrain.missions import mission_present
 from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
 from rules.opsbrain.slots import _assassination
+from rules.budget import ASN_ACTIVE_INTEL, CF_INTEL
 from rules.solcarry import (
     KIT_SOL_MAP, KIT_SOL_T_MAP, KIT_SOL_TGT_MAP, KIT_SOL_TTL, KIT_SOL_W_MAP, clear_kit_reserve,
 )
@@ -28,11 +29,7 @@ OPB_CHG = 30  # s: least gap between two `opbuy` rows written for a changed offe
 OPB_LOG = 120  # s: `opbuy` (buy candidates after the loadout filter) log period per faction
 
 
-# Cease Fire's Intel price (data `mission` MCeaseFire cost; the engine quote carries modifiers, this is the data base): the
-# reserve Atreides keeps for it. Killplan 20261217-221611: Landsraad 2 opened Cease Fire at 42 Intel, 100-Intel ops had
-# eaten the start 1000, it was bought 260 s later (g3600) and the base fell with nothing held.
-CF_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MCeaseFire' for q in r['cost']
-                if q['res'] == 'Intel')
+# Cease Fire's Intel price (CF_INTEL, canonical in rules/budget.py): the reserve Atreides keeps for it.
 DS_INTEL = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseSabotage' for q in r['cost']
                 if q['res'] == 'Intel')
 DS_SOLARI = next(q['qty'] for r in game_rows('mission') if r['id'] == 'MDefenseSabotage' for q in r['cost']
@@ -50,7 +47,19 @@ DS_P0_SAVE_K = 0.50      # Phase-0 striking-range P / D_SHARED floor to hold ful
 DS_P0_SAVE_ETA = 35.0    # days: Phase-0 leader REAL_ETA ceiling to hold full MDefenseSabotage Intel reserve
 DS_FINISH_HP = 0.20      # target mainBase lifeRatio <= 20%: never buy/reserve MDefenseSabotage for a dying base (buy combat ops now)
 DS_IMMINENT_ETA = 5.0    # days: when leader REAL_ETA <= 5d, release MDefenseSabotage reserve (too late to save+prep) so combat ops fire now
-ASN_ACTIVE_INTEL = 150.0     # Intel floor while an active assassination is detected or has <= 2 cells (upkeep + Assassin contingency)
+
+def _post_kit_keep_max(fb, b, cx, kkm, fac, val_r):
+    """Set `KIT_KEEP[fac] = max(existing, val_r)` so concurrent reserves never under-report the peak Intel hold."""
+    u = _uid('pkm')
+    cur = b.call('haxe.ds.ObjectMap.get', kkm, fb.dyn(fac))
+    fb.op('JNull', reg=cur, offset=u + 'set')
+    cf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=cf, src=cur)
+    fb.op('JSGte', a=cf, b=val_r, offset=u + 'end')
+    fb.label(u + 'set')
+    b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(val_r))
+    fb.label(u + 'end')
+
 
 def _land_agents(fb, b, cx, fac):
     """i32 register: number of agents assigned to ILandsraad for `fac` (0 when it has no spy manager)."""
@@ -796,9 +805,9 @@ def build_ops_buy(cx, helpers, new_ids):
     # and quests, and Atreides had none for g0-4200 of 144005 (Intel flat at 50 / 175, then +0.1 / s) while holding 20k idle
     # Solari: the goods pass buys the gap with Solari from a partner's idle Intel and gives none of the reserve away. The
     # kit preparer's own post (set above) wins.
-    cgk = b.call('haxe.ds.ObjectMap.get', kkm, fb.dyn(fac))
+    _post_kit_keep_max(fb, b, cx, kkm, fac, b.const('f64', CF_INTEL))
+    cgk = b.call('haxe.ds.ObjectMap.get', knm, fb.dyn(fac))
     fb.op('JNotNull', reg=cgk, offset='cr_np')
-    b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(b.const('f64', CF_INTEL)))
     cgp = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=cgp, a=b.const('f64', CF_INTEL), b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)))
     fb.op('JSLte', a=cgp, b=b.const('f64', 0), offset='cr_np')
@@ -882,10 +891,10 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JAlways', offset='or_q')
     fb.label('or_qd')
     fb.op('JSLte', a=ori, b=b.const('f64', 0), offset='or_end')
-    # post KIT_KEEP / KIT_NEED if neither the kit reserve nor Cease Fire reserve already posted one (so trades keep saved Intel)
-    ogk = b.call('haxe.ds.ObjectMap.get', kkm, fb.dyn(fac))
+    # post KIT_KEEP (max) / KIT_NEED so trades keep saved op Intel
+    _post_kit_keep_max(fb, b, cx, kkm, fac, ori)
+    ogk = b.call('haxe.ds.ObjectMap.get', knm, fb.dyn(fac))
     fb.op('JNotNull', reg=ogk, offset='or_np')
-    b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(ori))
     ogp = fb.reg(cx.t('f64'))
     fb.op('Sub', dst=ogp, a=ori, b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)))
     fb.op('JSLte', a=ogp, b=b.const('f64', 0), offset='or_np')
@@ -996,6 +1005,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JTrue', cond=ab_save, offset='ab_go')
     fb.op('JSGte', a=abd, b=b.const('f64', bks.ETA_MAX), offset='ab_end')
     fb.label('ab_go')
+    _post_kit_keep_max(fb, b, cx, kkm, fac, budget.intel)
     baseline = fb.reg(cx.t('f64'))
     emit_need(fb, b, cx, plan, budget, baseline)
     # exempt MSupplyDrop when sdwant / DROP_CAMP is fresh OR when fac has a live base-kill campaign
@@ -1096,10 +1106,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Mov', dst=aur_keep, src=b.const('f64', ASN_ACTIVE_INTEL))
     fb.label('aur_chk')
     fb.op('JSLte', a=aur_keep, b=b.const('f64', 0), offset='aur_end')
-    aur_gk = b.call('haxe.ds.ObjectMap.get', kkm, fb.dyn(fac))
-    fb.op('JNotNull', reg=aur_gk, offset='aur_filt')
-    b.call('haxe.ds.ObjectMap.set', kkm, fb.dyn(fac), fb.dyn(aur_keep))
-    fb.label('aur_filt')
+    _post_kit_keep_max(fb, b, cx, kkm, fac, aur_keep)
     aur_mm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=aur_mm, offset='aur_end')
     aur_int = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))

@@ -17,6 +17,7 @@ Running assassinations use the best possible rate for cancellation decisions."""
 import weakref
 
 from rules import bkstate as bks
+from rules.budget import SOL_ASN_BUY, emit_solari_free
 from rules.common import (
     B, FB, RES_INTEL, RES_SOLARI, SD_WANT_T, _global_map, _log_ev, _map_val, _ratio, _state, _throttle, _uid,
 )
@@ -451,18 +452,9 @@ def _get_asn_buy_ok_fn(cx, new_ids=None):
     fb.op('Mov', dst=sol_min, src=b.const('f64', ASN_SOL_MIN_UNR))
     fb.op('Mov', dst=sfree_min, src=b.const('f64', ASN_SOL_FREE_MIN_UNR))
     fb.label('unr_done')
-    sol, sres, sfree = fb.reg(f64), fb.reg(f64), fb.reg(f64)
-    fb.op('Mov', dst=sol, src=b.call('ent.Faction.getResource', 0, b.const('i32', RES_SOLARI)))
+    sol = b.call('ent.Faction.getResource', 0, b.const('i32', RES_SOLARI))
     fb.op('JSLt', a=sol, b=sol_min, offset='end')
-    fb.op('Mov', dst=sres, src=b.const('f64', 0))
-    ctl = b.field(0, 'aiController')
-    fb.op('JNull', reg=ctl, offset='sres_ok')
-    rm = b.field(ctl, 'resourceManager')
-    fb.op('JNull', reg=rm, offset='sres_ok')
-    fb.op('Mov', dst=sres, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, fb.string('Solari'),
-                                     b.const('i32', -1)))
-    fb.label('sres_ok')
-    fb.op('Sub', dst=sfree, a=sol, b=sres)
+    sfree = emit_solari_free(fb, b, cx, 0, SOL_ASN_BUY)
     fb.op('JSLt', a=sfree, b=sfree_min, offset='end')
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 0, b.const('i32', RES_SOLARI)),
           b=b.const('f64', ASN_SOL_NET_MIN), offset='end')

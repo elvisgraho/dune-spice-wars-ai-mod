@@ -35,10 +35,9 @@ Solari emergency & cap-overflow overrides force cashout (`target_tr = tax_min`) 
 
 Row `sparb` (throttled 60 s per faction): `(f, m, br, er, brn, tr, want, flr, spi, ceil, sol, snx)`."""
 from rules import bkstate as bks
-from rules import reserve
+from rules.budget import SOL_DISCRETIONARY, SOL_KIT, emit_solari_free, emit_solari_reserved
 from rules.chbudget import require_economy
 from rules.common import FB, RES_CP, RES_SOLARI, B, _global_map, _log_ev, _map_val, _throttle
-from rules.solcarry import KIT_SOL_PAD, emit_kit_reserve
 from rules.thresholds import CH_FINISH, CH_NONE, TR_LATE, TR_T, TR_UNIT
 
 ARB_LOG_T = 60            # s: `sparb` log throttle per faction
@@ -576,22 +575,8 @@ def build_spice_arb(cx, helpers):
     _emit_recall_floor_cap(fb, b, cx, 7, sol, raw_snx, spi_sol_max, tfloor, zero, one)
     _emit_late_reserve(fb, b, cx, 7, 3, 4, 5, sol, ceil, tfloor, zero, one)
     chm_alert = _emit_choam_race(fb, b, cx, 0, 2, 7, tfloor, zero, zi, one_i)
-    sres, hsol, kit_rsv, free_sol = (fb.reg(f64) for _ in range(4))
-    fb.op('Mov', dst=sres, src=zero)
-    ctl = b.field(0, 'aiController')
-    fb.op('JNull', reg=ctl, offset='sres_ok')
-    rm = b.field(ctl, 'resourceManager')
-    fb.op('JNull', reg=rm, offset='sres_ok')
-    fb.op('Mov', dst=sres, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, fb.string('Solari'), b.const('i32', -1)))
-    fb.label('sres_ok')
-    reserve.held(fb, b, cx, 0, 'Solari', hsol)
-    emit_kit_reserve(fb, b, cx, 0, now, kit_rsv, pad=KIT_SOL_PAD, state=2)
-    fb.op('Sub', dst=free_sol, a=sol, b=sres)
-    fb.op('Sub', dst=free_sol, a=free_sol, b=hsol)
-    fb.op('Sub', dst=free_sol, a=free_sol, b=kit_rsv)
-    fb.op('JSGte', a=free_sol, b=zero, offset='fsol_ok')
-    fb.op('Mov', dst=free_sol, src=zero)
-    fb.label('fsol_ok')
+    kit_rsv = emit_solari_reserved(fb, b, cx, 0, SOL_KIT)
+    free_sol = emit_solari_free(fb, b, cx, 0, SOL_DISCRETIONARY)
     # ---- regime decision: HIGH -> Cap -> Latched Solari Emergency -> LOW / NEUTRAL
     target_tr = fb.reg(f64)
     mode = fb.reg(string)

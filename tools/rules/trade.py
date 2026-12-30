@@ -48,6 +48,7 @@ from rules.army import _one_site
 from rules.taxprobe import tax_pre_row, spice_step_row
 from rules.taxreading import emit_tax_reading
 from rules.annexstamp import auth_bound
+from rules.budget import SOL_DISCRETIONARY, emit_intel_reserve, emit_solari_reserved
 from rules.pairs import _pair_map, _reasons, _skip_trade_draft, invalid_reason, ST_LEADER
 from rules.councilobj import inf_reserve
 from rules import reserve
@@ -88,11 +89,10 @@ def _mset(fb, b, m, key, val):
 
 
 def kit_extra(fb, b, cx, fac, dst):
-    """dst (f64) = the Intel keep a give adds to KEEPS['Intel']: the kit preparer's Defense Breaches quote (map KIT_KEEP, posted
-    by opsbrain/buying.py while its kit reserve stands) above the plain keep, else 0. Intel under the quote is the base kill's."""
+    """dst (f64) = canonical Intel reserve (KIT_KEEP, Atreides CF_INTEL, active ASN Intel) above KEEPS['Intel'], else 0."""
     fb.op('Mov', dst=dst, src=b.const('f64', 0))
     u = _uid('kxe')
-    q = _map_val(fb, b, cx, _global_map(fb, b, cx, KIT_KEEP), fac, u)
+    q = emit_intel_reserve(fb, b, cx, fac)
     fb.op('Sub', dst=dst, a=q, b=b.const('f64', KEEPS['Intel']))
     fb.op('JSGt', a=dst, b=b.const('f64', 0), offset=u)
     fb.op('Mov', dst=dst, src=b.const('f64', 0))
@@ -608,19 +608,23 @@ def build_trade_incoming(cx, helpers, gap, new_ids):
     fb.op('JSLte', a=ga, b=lim, offset='inf')
     fb.op('Mov', dst=why, src=fb.string('tax'))
     fb.op('JAlways', offset='act')
-    fb.label('inf')  # Influence below the council reserve (it pays the ballot)
-    # Solari / Plascrete a waiting pick holds (rules/reserve.py ledger `rvc`): a request pays only from stock - held, as our own gives do
-    for hres in ('Solari', 'Plascrete'):
+    fb.label('inf')  # Solari / Plascrete / Intel / Influence reserve guards (unified budget ledger)
+    for hres, why_tag in (('Solari', 'held'), ('Plascrete', 'held'), ('Intel', 'reserve')):
         nhd = _uid('thd')
         hq, hv, hs = _f(fb, cx), _f(fb, cx), _f(fb, cx)
         fb.op('Mov', dst=hq, src=zero)
         _sum_res(fb, b, cx, pay_l, hres, hq)
         fb.op('JSLte', a=hq, b=zero, offset=nhd)
-        reserve.held(fb, b, cx, fac, hres, hv)
+        if hres == 'Solari':
+            emit_solari_reserved(fb, b, cx, fac, SOL_DISCRETIONARY, hv)
+        elif hres == 'Intel':
+            emit_intel_reserve(fb, b, cx, fac, hv)
+        else:
+            reserve.held(fb, b, cx, fac, hres, hv)
         fb.op('JSLte', a=hv, b=zero, offset=nhd)
         fb.op('Sub', dst=hs, a=b.call('ent.Faction.getResource', fac, b.const('i32', TR_RES[hres])), b=hq)
         fb.op('JSGte', a=hs, b=hv, offset=nhd)
-        fb.op('Mov', dst=why, src=fb.string('held'))
+        fb.op('Mov', dst=why, src=fb.string(why_tag))
         fb.op('JAlways', offset='act')
         fb.label(nhd)
     emit_trade_resv_incoming(fb, b, cx, fac, pay_l, why, 'act')
@@ -1042,10 +1046,17 @@ def build_trade_tick(cx, helpers, stance, gap, give, execf):
     kit_extra(fb, b, cx, fac, kx)
     for res_ in GIVES:
         nx = _uid('tgn')
-        extra = rsv if res_ == 'Influence' else (kx if res_ == 'Intel' else zero)
-        if res_ in ('Solari', 'Plascrete'):   # what a waiting building pick holds (rules/reserve.py) is not a give
+        if res_ == 'Influence':
+            extra = rsv
+        elif res_ == 'Intel':
+            extra = kx
+        elif res_ == 'Solari':
+            extra = emit_solari_reserved(fb, b, cx, fac, SOL_DISCRETIONARY)
+        elif res_ == 'Plascrete':
             extra = _f(fb, cx)
             reserve.held(fb, b, cx, fac, res_, extra)
+        else:
+            extra = zero
         gargs = [fac, b.const('i32', TR_RES[res_]), b.const('f64', TR_WEIGHT[res_]), b.const('f64', KEEPS[res_]), extra, needw]
         fb.op('CallN', dst=gu, fun=give, args=gargs)
         fb.op('JSLt', a=gu, b=zero, offset=nx)

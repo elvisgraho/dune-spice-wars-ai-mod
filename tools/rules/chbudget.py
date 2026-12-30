@@ -1,8 +1,8 @@
 """CHOAM purchases and denial estimates, priced for the buyer. Never use private reserves in a rival's ETA."""
 from rules.common import *  # noqa: F401,F403
-from rules import bkstate as bks, reserve
+from rules import bkstate as bks
+from rules.budget import SOL_DEDUP_BUILD, SOL_DISCRETIONARY, SOL_KIT, emit_solari_free, emit_solari_reserved
 from rules.chstake import CH_BLOCK_CRIT_D, CH_BLOCK_CRIT_SH, WIN_FRAC, bonus_shortfall, null_arg
-from rules.solcarry import emit_kit_reserve
 
 CH_BLOCK_BYPASS_SH = 0.38  # rival CHOAM share ratio bypassing stuck sres/building reserves in `block` mode
 CH_BLOCK_BYPASS_D = 18.0   # days: rival finish horizon bypassing stuck sres/building reserves in `block` mode
@@ -158,25 +158,10 @@ def public_sol_net(fb, b, cx, fac, t, dst):
 
 
 def available_cash(fb, b, cx, st, fac, t, sol):
-    """Return free Solari, engine reservations and the kit allowance before mode-specific spending floors."""
-    free, sres, building, kit = (fb.reg(cx.t('f64')) for _ in range(4))
-    zero, ready, done = b.const('f64', 0), _uid('chrs'), _uid('chfr')
-    fb.op('Mov', dst=sres, src=zero)
-    ctl = b.field(fac, 'aiController')
-    fb.op('JNull', reg=ctl, offset=ready)
-    rm = b.field(ctl, 'resourceManager')
-    fb.op('JNull', reg=rm, offset=ready)
-    fb.op('Mov', dst=sres, src=b.call('logic.ai.ResourceManager.getReservedResources', rm, fb.string('Solari'),
-                                     b.const('i32', -1)))
-    fb.label(ready)
-    reserve.held(fb, b, cx, fac, 'Solari', building)
-    emit_kit_reserve(fb, b, cx, fac, t, kit, state=st)
-    fb.op('Sub', dst=free, a=sol, b=sres)
-    fb.op('Sub', dst=free, a=free, b=building)
-    fb.op('Sub', dst=free, a=free, b=kit)
-    fb.op('JSGte', a=free, b=zero, offset=done)
-    fb.op('Mov', dst=free, src=zero)
-    fb.label(done)
+    """Return free Solari (deduplicated sres+building, kit, CellSearch, ASN), deduplicated building/engine reserve, and kit allowance."""
+    free = emit_solari_free(fb, b, cx, fac, SOL_DISCRETIONARY)
+    sres = emit_solari_reserved(fb, b, cx, fac, SOL_DEDUP_BUILD)
+    kit = emit_solari_reserved(fb, b, cx, fac, SOL_KIT)
     return free, sres, kit
 
 

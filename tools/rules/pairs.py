@@ -16,6 +16,9 @@ producer action rows plus `pdec` (act executed / blocked / wait, why, stance, li
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.armyclaims import _bk_target, _bk_target2
 from rules import bkstate as bks
+from rules.budget import (
+    AUTH_NON_DENIAL_ANNEX, AUTH_NON_DENIAL_LIB, INF_WAR, emit_auth_avail, emit_inf_reserve,
+)
 from rules.bkstate import T_BUSY, heg_contender, plan_did
 from rules.councilobj import inf_reserve, _pair_map  # noqa: F401  (_pair_map: defined there, re-exported to dmz / strat / peace)
 from rules.commands import HOSTILE_ACTIONS, _move_to, _treason_target, _treason_log
@@ -696,14 +699,14 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         fb.op('JNotEq', a=owner, b=x, offset=nxt)  # ownership changed since the proposal
         need = _annex_cost(fb, b, cx, sv, fac, 'Liberate')
         fb.op('JSLte', a=need, b=b.const('f64', 0), offset=ok)
-        # Liberate has siegeAction.aiPrio 1, Annex has 3. Match the occupation payment check.
-        available = b.call('logic.ai.AIController.getResource', ctrl, fb.string('Authority'), fb.dyn(b.const('i32', 1)))
+        # Liberate has siegeAction.aiPrio 1, Annex has 3. Consult unified Authority ledger (prio hold + dbres + denial/chain).
+        available = emit_auth_avail(fb, b, cx, fac, AUTH_NON_DENIAL_LIB)
         fb.op('JSLte', a=need, b=available, offset=ok)
         fb.op('JAlways', offset=wait)
         fb.label(neutral)
         need = _annex_cost(fb, b, cx, sv, fac, 'Annex')
         fb.op('JSLte', a=need, b=b.const('f64', 0), offset=ok)
-        fb.op('JSLte', a=need, b=_annex_authority(fb, b, ctrl), offset=ok)
+        fb.op('JSLte', a=need, b=emit_auth_avail(fb, b, cx, fac, AUTH_NON_DENIAL_ANNEX), offset=ok)
         fb.label(wait)
         _age(fb, b, cx, lgm, x, t, go, dst=q)
         fb.op('JSLt', a=q, b=b.const('f64', PD_LOG), offset=nxt)
@@ -883,7 +886,7 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         # (MissingResources), so nothing is sent; one `pdec` act wait why `quote` per PD_LOG s and pair
         pq, pgo = _uid('pqo'), _uid('pqg')
         pquote = _pact_quote(fb, b, cx, tm, fac, x, k == PK_FORCE)
-        if k in (PK_TRUCE, PK_FORCE, PK_CONSOL):
+        if k in (PK_TRUCE, PK_FORCE):
             # Don't spend the capital's emergency budget on an unrelated side war.
             free = _uid('brfree')
             fb.op('JNull', reg=break_peer, offset=free)
@@ -892,6 +895,10 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
             _map_val(fb, b, cx, _global_map(fb, b, cx, BREAK_RESERVE), fac, free, dst=reserved)
             fb.op('Add', dst=pquote, a=pquote, b=reserved)
             fb.label(free)
+        if k == PK_TRUCE:
+            # Never cannibalize the leader war chest (`WAR_RESERVE`) for an earlier side truce.
+            wr_tr = emit_inf_reserve(fb, b, cx, fac, mode=INF_WAR)
+            fb.op('Add', dst=pquote, a=pquote, b=wr_tr)
         if k == PK_CONSOL:
             from rules.frontcap import build_consol_buf
             cbuf = fb.reg(cx.t('f64'))

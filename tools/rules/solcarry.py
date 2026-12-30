@@ -64,7 +64,10 @@ Fails safe: every wrapper returns vanilla's value on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.army import _one_site
 from rules import bkstate as bks
-from rules import reserve
+from rules.budget import (
+    CELL_SEARCH_BUF, CELL_SEARCH_SOL, KIT_SOL_MAP, KIT_SOL_PAD, KIT_SOL_TGT_MAP, KIT_SOL_TTL, KIT_SOL_T_MAP,
+    KIT_SOL_W_MAP, SOL_CARRY_TIER, clear_kit_reserve, emit_kit_reserve, emit_solari_reserved,
+)
 from rules.need import NEED_DAYS
 from rules.vgate import gate_site
 
@@ -87,8 +90,6 @@ SPEC_CRISIS_SOL = -400    # PLAN_LEVEL >= 2: hard-skip siege specialists (C_Dron
 ASN_MIN_ARMIES = 2    # living combat armies kept under a detected assassination (sol-recruit floor & sol-balance stop)
 RECOVERY_MIN_ARMIES = 2  # retain a pair if removing every paid unit still leaves a daily deficit
 ASN_REC_MIN_ARMIES = 3  # min living combat armies required before pausing recruiting to save Solari for CellSearch
-CELL_SEARCH_SOL = 200.0   # Solari cost of CellSearch (data.effective.cdb)
-CELL_SEARCH_BUF = 220.0   # Solari floor (200 + 20 buffer) reserved for CellSearch during a detected assassination
 CELL_SEARCH_REC_DAYS = 4  # max days of positive Solari net to pause recruiting while saving for CellSearch
 INVESTIGATE_T = 7     # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
 SOL_CARRY_FLOOR = 500  # positive free Solari above this adds (hv - floor) / (2 * NEED_DAYS) to lasting carry
@@ -97,12 +98,6 @@ BOTTLENECK_SOL = 400   # minimum Solari stock for critical bottleneck buildings 
 CRAFTS_EXEMPT_SOL = 300  # minimum Solari stock for CraftsWorkshop (0 Sol build cost) to bypass hard carry NaN veto
 CRAFTS_EXEMPT_NET = -40  # structural Solari net floor (net > -40) for CraftsWorkshop carry NaN exemption
 CAMP_AIRFIELD_SOL = 150  # minimum Solari stock for Airfield to bypass carry NaN during PLAN_LEVEL >= 2
-KIT_SOL_MAP = 'bckrs'      # faction -> Solari quote reserved for MDefenseSabotage (posted by opsbrain/buying.py)
-KIT_SOL_T_MAP = 'bckrt'    # faction -> State.time when KIT_SOL_MAP was posted
-KIT_SOL_W_MAP = 'bckrw'    # faction -> State.time when Phase-1 kitwait is actively waiting on MDefenseSabotage
-KIT_SOL_TGT_MAP = 'bckrf'  # faction -> target ent.Faction bound to KIT_SOL_MAP (invalidates on target change/peace/death)
-KIT_SOL_TTL = 60           # s: freshness TTL for KIT_SOL_* posts
-KIT_SOL_PAD = 20           # Solari buffer above MDefenseSabotage quote (500 + 20 = 520)
 KIT_SOL_DAYS = 10       # max days of positive Solari net to reach kit floor for pausing Solari-cost buildings when stock <= 0
 KIT_SOL_REC_INT = 350   # Intel floor to honor MDefenseSabotage Solari reserve in sol-recruit (even in Phase 0)
 KIT_SOL_REC_CP = 0.65   # min CP utilization (cp_used / cp_cap) before sol-recruit pauses for MDefenseSabotage
@@ -126,72 +121,6 @@ BOTTLENECK_EXEMPT = (  # (kinds, resource index, net-prod threshold): exempt fro
 
 def _qty(fb, b, v):
     return b.const('f64', int(v)) if v == int(v) else _ratio(fb, b, v)
-
-
-def clear_kit_reserve(fb, b, cx, fac):
-    """Invalidate `fac`'s MDefenseSabotage Solari reserve posts (`bckrs`, `bckrt`, `bckrw`, `bckrf`)."""
-    fk = fb.dyn(fac)
-    for name in (KIT_SOL_MAP, KIT_SOL_T_MAP, KIT_SOL_W_MAP, KIT_SOL_TGT_MAP):
-        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, name), fk)
-
-
-def emit_kit_reserve(fb, b, cx, fac, now, dst_f64, *, pad=KIT_SOL_PAD, missing=None, state=None):
-    """Load `fac`'s fresh, valid MDefenseSabotage Solari reserve (`bckrs` + `pad`, within `KIT_SOL_TTL` of `bckrt`)
-    into f64 register `dst_f64` (always initialized to 0.0).
-
-    Invalidates (`clear_kit_reserve`) and leaves `dst_f64 = 0.0` (jumping to `missing` when given) on:
-    - expired or negative-age timestamp (`now - bckrt < 0` or `> KIT_SOL_TTL`)
-    - non-positive quote (`bckrs <= 0`)
-    - payment (`MDefenseSabotage` already started or held in `fac.missionManager`)
-    - lost Landsraad access (`land_level(fac) < 1`)
-    - changed, eliminated, or explicit-Peace target (`bckrf` != live `V_TGT`, missing main base, or `areAtPeace`).
-    Fast-exits on the first lookup when `bckrs` is absent (human / vanilla factions never post `bckrs`)."""
-    from rules.opsbrain.missions import mission_present
-    from rules.opsbrain.designate import land_level
-    f64 = cx.t('f64')
-    zero = b.const('f64', 0)
-    u = _uid('kr')
-    miss = missing if missing is not None else u + 'end'
-    inv = u + 'inv'
-    fb.op('Mov', dst=dst_f64, src=zero)
-    fk = fb.dyn(fac)
-    krsv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_MAP), fk)
-    fb.op('JNull', reg=krsv, offset=miss)
-    krtv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_T_MAP), fk)
-    fb.op('JNull', reg=krtv, offset=inv)
-    kage, kval = fb.reg(f64), fb.reg(f64)
-    fb.op('SafeCast', dst=kage, src=krtv)
-    fb.op('Sub', dst=kage, a=now, b=kage)
-    fb.op('JSLt', a=kage, b=zero, offset=inv)
-    fb.op('JSGt', a=kage, b=b.const('f64', KIT_SOL_TTL), offset=inv)
-    fb.op('SafeCast', dst=kval, src=krsv)
-    fb.op('JSLte', a=kval, b=zero, offset=inv)
-    kmm = b.call('ent.Faction.get_missionManager', fac)
-    fb.op('JNull', reg=kmm, offset=u + 'll')
-    mission_present(fb, b, cx, kmm, 'MDefenseSabotage', inv)
-    fb.label(u + 'll')
-    fb.op('JSLt', a=land_level(fb, b, cx, fac), b=b.const('i32', 1), offset=inv)
-    ktv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KIT_SOL_TGT_MAP), fk)
-    fb.op('JNull', reg=ktv, offset=u + 'ok')
-    ktf = b.as_a(ktv, 'ent.Faction', inv)
-    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', ktf), offset=inv)
-    kvt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fk)
-    fb.op('JNull', reg=kvt, offset=u + 'pc')
-    fb.op('JNotEq', a=b.as_a(kvt, 'ent.Faction', u + 'pc'), b=ktf, offset=inv)
-    fb.label(u + 'pc')
-    if state is not None:
-        fb.op('JTrue', cond=b.call('logic.state.State.areAtPeace', state, fac, ktf), offset=inv)
-    fb.label(u + 'ok')
-    if pad:
-        fb.op('Add', dst=dst_f64, a=kval, b=b.const('f64', float(pad)))
-    else:
-        fb.op('Mov', dst=dst_f64, src=kval)
-    fb.op('JAlways', offset=u + 'end')
-    fb.label(inv)
-    clear_kit_reserve(fb, b, cx, fac)
-    if missing is not None:
-        fb.op('JAlways', offset=miss)
-    fb.label(u + 'end')
 
 
 def spice_solari():
@@ -350,8 +279,8 @@ def solari_carry(fb, b, cx, fac, persist=False, lasting=False):
     # spread over NEED_DAYS as upkeep room (153731 Harkonnen: 944-956 Solari held for a 1000 Command Post carried +95 a day, so
     # village fillers, Marketplaces and recruits passed on it and the stock fell to 36 at -50..-190 a day, the Command Post never
     # paid). A debt (stock below 0) holds nothing.
-    hv = fb.reg(cx.t('f64'))
-    reserve.held(fb, b, cx, fac, 'Solari', hv)
+    # Reserved Solari (deduplicated sres + reserve.held + kit + CellSearch) is not free carry for upkeep. A debt holds nothing.
+    hv = emit_solari_reserved(fb, b, cx, fac, SOL_CARRY_TIER)
     u2 = _uid('sh')
     fb.op('JSLte', a=hv, b=stock, offset=u2 + 'a')
     fb.op('Mov', dst=hv, src=stock)

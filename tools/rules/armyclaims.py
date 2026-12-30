@@ -3,6 +3,7 @@ pick and rally reads (_claimed, _rallying, _campaign_owned, _pick_filter), and t
 (_bk_target, _bk_partner, _bk_split). Split out of common.py (rule size limit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.budget import AUTH_NODBR_DENIAL, AUTH_NON_DENIAL_ANNEX, emit_auth_avail
 
 
 def _bk_partner(fb, b, cx, fac, e, yes):
@@ -248,13 +249,9 @@ def build_siege_rally_exempt(cx):
     fb.op('SafeCast', dst=cost_fb, src=cmv)
     fb.op('JSLte', a=cost_fb, b=b.const('f64', 0), offset='end')
     au_fb = b.call('ent.Faction.getResource', 0, b.const('i32', RES_AUTHORITY))
-    fb.op('JSLt', a=au_fb, b=cost_fb, offset='end')
+    avail_fb = emit_auth_avail(fb, b, cx, 0, AUTH_NON_DENIAL_ANNEX)
+    fb.op('JSLt', a=avail_fb, b=cost_fb, offset='end')
     fb.op('JSLt', a=au_fb, b=b.const('f64', DISRUPT_NEUT_AU), offset='end')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(0)),
-          offset='nfb_ph')
-    rem_fb = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=rem_fb, a=au_fb, b=cost_fb)
-    fb.op('JSLt', a=rem_fb, b=b.const('f64', DEPLOY_AU_FOLLOW), offset='end')
     fb.label('nfb_ph')
     plv_fb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PLAN_LEVEL), fb.dyn(0))
     fb.op('JNull', reg=plv_fb, offset='ret3')
@@ -285,7 +282,9 @@ def build_siege_rally_exempt(cx):
     cost = _annex_cost(fb, b, cx, ts, 0)
     fb.op('JSLte', a=cost, b=b.const('f64', 0), offset='end')
     au = b.call('ent.Faction.getResource', 0, b.const('i32', RES_AUTHORITY))
-    fb.op('JSLt', a=au, b=cost, offset='end')
+    avail_nd = emit_auth_avail(fb, b, cx, 0, AUTH_NODBR_DENIAL)
+    avail_fl = emit_auth_avail(fb, b, cx, 0, AUTH_NON_DENIAL_ANNEX)
+    fb.op('JSLt', a=avail_nd, b=cost, offset='end')
     # Hoarded Authority (>= 240) on an affordable neutral Special Region outside active Phase-1 muster / Phase-2 Go:
     # bypass non-EMERG/non-Defense/non-occupying staging claims (<= P_CAPTURE) so +1,800 Hegemony Special Regions convert.
     fb.op('JSLt', a=au, b=b.const('f64', SPEC_NEUT_AU), offset='nt_d3')
@@ -328,11 +327,7 @@ def build_siege_rally_exempt(cx):
     fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', z, fb.dyn(0)), offset='nt_d3_c')
     fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', z), offset='ret3')
     fb.label('nt_d3_c')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(0)),
-          offset='ret3')
-    rem3 = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=rem3, a=au, b=cost)
-    fb.op('JSLt', a=rem3, b=b.const('f64', DEPLOY_AU_FOLLOW), offset='nt_hops')
+    fb.op('JSLt', a=avail_fl, b=cost, offset='nt_hops')
     fb.label('ret3')
     fb.op('Mov', dst=res, src=b.const('i32', 3))
     fb.op('JAlways', offset='end')
@@ -343,11 +338,7 @@ def build_siege_rally_exempt(cx):
     # General neutral village (non-1-hop, non-Spice): require surplus/near-cap Authority and Base #2 cushion
     fb.label('nt_gen')
     fb.op('JSLt', a=au, b=b.const('f64', EXPAND_SURPLUS_AU), offset='end')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(0)),
-          offset='nt_qual')
-    rem = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=rem, a=au, b=cost)
-    fb.op('JSLt', a=rem, b=b.const('f64', DEPLOY_AU_FOLLOW), offset='end')
+    fb.op('JSLt', a=avail_fl, b=cost, offset='end')
     fb.label('nt_qual')
     bkt = _bk_target(fb, b, cx, 0, 'ret1')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, bkt), offset='ret1')  # nowar: allow

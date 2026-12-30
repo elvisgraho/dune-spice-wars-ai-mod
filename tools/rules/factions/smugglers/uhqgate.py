@@ -30,6 +30,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import gate_site
 from rules.army import _one_site
 from rules.need import NEED_DAYS
+from rules.budget import SOL_DISCRETIONARY, emit_solari_free
 from rules.solcarry import solari_carry
 from rules.factions.smugglers.uhq import _count_hqs
 
@@ -76,7 +77,8 @@ def build_uhq_goal(cx, helpers, new_ids):
                                             ('after', after), ('au', au), ('rv', rv)])
     fb.label('dec')
     fb.op('JSLt', a=after, b=b.const('f64', 0), offset='end')  # the carry cannot pay it: vanilla's refusal stands
-    fb.op('JSLt', a=sol, b=price, offset='end')  # nor can the stock: the ability's cost step would answer MissingResources (see module doc)
+    fsol = emit_solari_free(fb, b, cx, fac, SOL_DISCRETIONARY)
+    fb.op('JSLt', a=fsol, b=price, offset='end')  # free Solari above reserves cannot cover the install price
     fb.op('Mov', dst=r, src=b.const('i32', 0))
     fb.label('end')
     fb.end_try(guard)
