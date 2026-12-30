@@ -15,8 +15,8 @@ from rules.common import (
 )
 from rules.factions.hooks import BOLD_OPS, OpCastCtx, emit_faction_op_cast_hooks
 from rules.opsbrain.fieldops import (
-    BREACH_R, _basedef_ops, _bk_cd, _bk_emp_op, _bk_live_go, _bk_wave_arrival,
-    _field_fight_ops, _field_foot_siege_ops,
+    BREACH_R, _basedef_ops, _bk_cd, _bk_emp_op, _bk_live_go, _bk_live_phase, _bk_wave_arrival,
+    _field_fight_ops, _field_foot_siege_ops, _zone_guns,
 )
 from rules.opsbrain.kinds import KNOWN_KINDS
 from rules.opsbrain.slots import _slot_arbiter
@@ -201,6 +201,9 @@ def _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state):
     _bk_cd(fb, b, bcgs, kbe, t, ct, 'kg_end', 'kg_go')
     kz = b.call('ent.Entity.get_zone', kbe)
     fb.op('JNull', reg=kz, offset='kg_end')
+    o_.attr(kz, ATTR_OPBLOCK, 'kg_end')
+    o_.attr(kz, ATTR_NOFIGHT, 'kg_end')
+    o_.ztrait(kz, 'TGearSabotage', 'kg_end')
     kax, kd = _bk_wave_arrival(fb, b, cx, state, kl, kbe, 'kg_a', 'kg_end', 'kg_end', rad=BREACH_R)
     o_.cast('MGearSabotage', mgs, 'basekill', 'kg_end', zone=kz, extra=[('a', kax), ('d', kd)])
     b.call('haxe.ds.ObjectMap.set', bcgs, fb.dyn(kbe), fb.dyn(t))
@@ -380,13 +383,13 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
         fb.label(u + 'd')
 
     def their_side(dst):
-        """dst = their side at se: fog-aware threat within LOCAL + militia + enemy turret cover (s excluded:
-        silent while besieged)."""
+        """Include all guns covering the fight. A village battery fires until occupation."""
+        part = fb.reg(cx.t('f64'))
         fb.op('Call3', dst=dst, fun=threat, arg0=fac, arg1=se, arg2=local)
-        fb.op('Call1', dst=q, fun=militia, arg0=s)
-        fb.op('Add', dst=dst, a=dst, b=q)
-        fb.op('CallN', dst=q, fun=cover, args=[fac, se, se, fno, nul_arr])
-        fb.op('Add', dst=dst, a=dst, b=q)
+        fb.op('Call1', dst=part, fun=militia, arg0=s)
+        fb.op('Add', dst=dst, a=dst, b=part)
+        fb.op('CallN', dst=part, fun=cover, args=[fac, se, nul_e, fno, nul_arr])
+        fb.op('Add', dst=dst, a=dst, b=part)
 
     op_ctx.orders = orders
     op_ctx.local = local
@@ -441,7 +444,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     b.call('haxe.ds.ObjectMap.set', bcab, fb.dyn(blbe), fb.dyn(t))
     fb.op('JAlways', offset='bk_end')  # one cast per tick
     fb.label('bk_ph')
-    # `bkopx` (f, why) logs the gate that stopped a holder, once per 60 s: phase / stale / recent / trait / noarmy
+    # `bkopx` (f, why) logs the gate that stopped a holder once per 60 s.
     bcds = _global_map(fb, b, cx, bks.BREACH_CAST)
     mds = o_.held(lst, 'MDefenseSabotage', 'bk_end')
     bkowhy = fb.reg(cx.t('String'))
@@ -457,12 +460,18 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JNull', reg=bsnv, offset='bk_ox')
     fb.op('SafeCast', dst=bct, src=bsnv)
     fb.op('Sub', dst=bct, a=t, b=bct)
+    fb.op('JSLt', a=bct, b=b.const('f64', 0), offset='bk_ox')
     fb.op('JSGt', a=bct, b=b.const('f64', BK_LIVE_T), offset='bk_ox')
     fb.op('Mov', dst=bkowhy, src=fb.string('recent'))
     _bk_cd(fb, b, bcds, blbe, t, bct, 'bk_ox', 'bk_ds2')
     fb.op('Mov', dst=bkowhy, src=fb.string('trait'))
     # never stack while the base still carries the effect, whoever cast it
     o_.ztrait(blb, 'TDefenseSabotage_MainBase', 'bk_ox')
+    fb.op('Mov', dst=bkowhy, src=fb.string('blocked'))
+    bz = b.call('ent.Entity.get_zone', blbe)
+    fb.op('JNull', reg=bz, offset='bk_ox')
+    o_.attr(bz, ATTR_NOFIGHT, 'bk_ox')
+    o_.attr(bz, ATTR_OPBLOCK, 'bk_ox')
     fb.op('Mov', dst=bkowhy, src=fb.string('noarmy'))
     bax, bdd = _bk_wave_arrival(fb, b, cx, state, bkl, blbe, 'bk_a', 'bk_ox', 'bk_end', rad=BREACH_R, require_base_hit=True)
     o_.cast('MDefenseSabotage', mds, 'basekill', 'bk_end', struct=blb, extra=[('a', bax), ('d', bdd)])
@@ -662,13 +671,26 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     # MInterdictionZone / Harkonnen MCombatDrugs) for the Main Base during a live Phase-2 go.
     bk_live = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=bk_live, value=False)
+    bk_muster = b.var_bool(False)
+    keep_gear = b.var_bool(False)
     bk_zone = fb.reg(cx.t('ent.Zone'))
     fb.op('Null', dst=bk_zone)
     gbkl = fb.try_()
     s_bkl = _bk_target(fb, b, cx, fac, 'bkl_nlv')
     s_kbe = bks.camp_base(fb, b, cx, fac, s_bkl, 'bkl_nlv')
     s_ct = fb.reg(cx.t('f64'))
-    _bk_live_go(fb, b, cx, s_kbe, t, s_ct, 'bkl_nlv')
+    s_phase = _bk_live_phase(fb, b, cx, s_kbe, t, s_ct, 'bkl_nlv')
+    fb.op('JEq', a=s_phase, b=b.const('i32', 2), offset='bkl_go')
+    # Keep the second half of a prepared breach pair while this faction can reach the same base.
+    fb.op('JNotEq', a=s_phase, b=b.const('i32', 1), offset='bkl_nlv')
+    bks.plan_level_below(fb, b, cx, fac, 2, 'bkl_nlv')
+    fb.op('Bool', dst=bk_muster, value=True)
+    s_reach = bks.read_reach(fb, b, cx, fac, s_kbe, t, 'bkl_nlv', max_age=BK_LIVE_T)
+    fb.op('JSLt', a=s_reach, b=b.const('f64', 1), offset='bkl_nlv')
+    o_.held(lst, 'MDefenseSabotage', 'bkl_nlv')
+    fb.op('Bool', dst=keep_gear, value=True)
+    fb.op('JAlways', offset='bkl_nlv')
+    fb.label('bkl_go')
     fb.op('Bool', dst=bk_live, value=True)
     fb.op('Mov', dst=bk_zone, src=b.call('ent.Entity.get_zone', s_kbe))
     fb.label('bkl_nlv')
@@ -689,7 +711,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
         fb.op('Null', dst=r)
     bal, tot = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     bal_hi = fb.reg(cx.t('bool'))
-    nours, nlose, n_en, n_emech = (fb.reg(cx.t('i32')) for _ in range(4))
+    nours, nlose, n_en = (fb.reg(cx.t('i32')) for _ in range(3))
     wz = fb.reg(cx.t('logic.state.Warzone'))
     pv = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
@@ -705,7 +727,6 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('Mov', dst=nours, src=b.const('i32', 0))
     fb.op('Mov', dst=nlose, src=b.const('i32', 0))
     fb.op('Mov', dst=n_en, src=b.const('i32', 0))
-    fb.op('Mov', dst=n_emech, src=b.const('i32', 0))
     oa = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('CallN', dst=oa, fun=gfa.findex.value, args=[wz, fac, fq1, fq2])
     fb.op('JNull', reg=oa, offset='f_od')
@@ -738,9 +759,6 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('Call1', dst=pv, fun=pw, arg0=ex)
     fb.op('Add', dst=hpow, a=hpow, b=pv)
     fb.op('Incr', dst=n_en)
-    fb.op('JFalse', cond=b.call('ent.Unit.isMechanical', ex), offset='f_enm')
-    fb.op('Incr', dst=n_emech)
-    fb.label('f_enm')
     fb.op('JFalse', cond=b.call('ent.Army.isLosingSupply', ex), offset='f_e')
     fb.op('Incr', dst=nlose)
     fb.op('JAlways', offset='f_e')
@@ -826,8 +844,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     emit_faction_op_cast_hooks('fight_normal', op_ctx)
     fb.label('f_fld')
     # Real multi-unit field-battle combat ops (MEMPBomb / MGearSabotage / Corrino MInterdictionZone): fieldops.py
-    _field_fight_ops(fb, b, cx, o_, lst, fac, cover, opp, z, x0e, nours, n_en, n_emech, ext, bk_live,
-                     bal_hi, fno, nul_e, nul_arr, ATTR_OPBLOCK, 'f_sm', 'f_cast')
+    _field_fight_ops(fb, b, cx, o_, lst, fac, state, opp, z, x0e, nours, n_en, ea, ext, bk_live,
+                     bal_hi, keep_gear, ATTR_OPBLOCK, 'f_sm', 'f_cast')
     fb.label('f_sm')
     # anyone: Scavenger Team on a won-ish big fight
     msc = o_.held(lst, 'MScavengerTeam', 'f_w')
@@ -869,28 +887,30 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='s_o')  # main base: reserved (base kill)
     op_ctx.so = so
     emit_faction_op_cast_hooks('siege_village', op_ctx)
-    # Defense Sabotage (MGearSabotage) & EMP Bomb (MEMPBomb): reserve for Main Base during live Phase 2 go;
-    # outside Phase 2, cast unconditionally in Action (ph == 5) on any turreted enemy village (cover > 0) so held
-    # ops win fights instead of rotting, and keep OPS_SAB_SHARE for early Engage (ph == 4) casts.
+    # Only guns in this region benefit from the debuff. In Engage they must account for OPS_SAB_SHARE
+    # of the total defense, including hostile fire from adjacent regions.
     fb.op('JTrue', cond=bk_live, offset='s_o')
     fb.op('JSLt', a=ph, b=b.const('i32', ENGAGE), offset='s_o')
+    o_.attr(z, ATTR_NOFIGHT, 's_o')
     order_power(mpow, SAB_R)
     fb.op('JSLte', a=mpow, b=zero, offset='s_o')
-    fb.op('CallN', dst=q, fun=cover, args=[fac, se, nul_e, fno, nul_arr])
-    fb.op('JSLte', a=q, b=zero, offset='s_o')
+    guns = fb.reg(cx.t('f64'))
+    _zone_guns(fb, cx, fac, z, se, guns)
+    fb.op('JSLte', a=guns, b=zero, offset='s_o')
     their_side(hpow)
     fb.op('JEq', a=ph, b=b.const('i32', ACTION), offset='s_gs_try')
     fb.op('Mul', dst=d, a=hpow, b=_ratio(fb, b, OPS_SAB_SHARE))
-    fb.op('JSLt', a=q, b=d, offset='s_o')
+    fb.op('JSLt', a=guns, b=d, offset='s_o')
     fb.label('s_gs_try')
+    fb.op('JTrue', cond=keep_gear, offset='s_emp')
     mgs = o_.held(lst, 'MGearSabotage', 's_emp')
     o_.ztrait(z, 'TGearSabotage', 's_emp')
-    o_.cast('MGearSabotage', mgs, 'turrets', 's_emp', zone=z, extra=[('s', se), ('T', q), ('H', hpow)])
+    o_.cast('MGearSabotage', mgs, 'turrets', 's_emp', zone=z, extra=[('s', se), ('T', guns), ('H', hpow)])
     fb.op('JAlways', offset='s_cast')
     fb.label('s_emp')
     mep = o_.held(lst, 'MEMPBomb', 's_o')
     o_.ztrait(z, 'TEMPBomb', 's_o')
-    o_.cast('MEMPBomb', mep, 'turrets', 's_o', zone=z, extra=[('s', se), ('T', q), ('H', hpow)])
+    o_.cast('MEMPBomb', mep, 'turrets', 's_o', zone=z, extra=[('s', se), ('T', guns), ('H', hpow)])
     fb.op('JAlways', offset='s_cast')
     fb.label('s_cast')
     fb.op('Bool', dst=casted, value=True)
@@ -899,7 +919,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JTrue', cond=casted, offset='end')
 
     # ---- 5b border-siege / foothold & abundant enemy-village siege ops: fieldops.py
-    _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, cover, bk_live, fno, nul_e, nul_arr,
+    _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, bk_live, bk_muster, keep_gear,
                           ATTR_OPBLOCK, casted)
     fb.op('JTrue', cond=casted, offset='end')
 

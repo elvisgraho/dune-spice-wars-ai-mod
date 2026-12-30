@@ -503,6 +503,14 @@ proposing an action; it cannot grant permission to move another mission's army.
     `kit_eta` > state order). Roleplay bans block Marauders Raid. Toxic Vapors requires `VAP_MIN_L`
     and `VAP_FRIEND_K` (plus base trigger); Atreides base Cease Fire fires below `OPS_CFB_LIFE` with
     enemy >= `RALLY_MIN_H` when forecast < `OPS_CF_HOPE` or base fall ETA < `OPS_CFB_FALL` (180 s).
+  - [Combat operations](../tools/rules/opsbrain/fieldops.py) check what the mission can hit
+    even with surplus Intel. Defense Sabotage needs a working missile battery or main base
+    covering the fight from the target region. EMP can also hit visible hostile mechanical
+    troops in that region. When defending our own base, require a mechanical attacker.
+    In a siege, neighboring guns contribute to total defense but cannot justify a local cast.
+    Cease Fire and jamming block both operations and Defense Breaches. During a live level-two
+    muster, hold Defense Sabotage if Defense Breaches is ready and the faction has recently
+    confirmed it can reach that base.
   - [Harkonnen combat missions](../tools/rules/factions/harkonnen/operations.py) skip
     Cease Fire and effects already active in the zone. Combat Drugs requires two local
     infantry in a field fight or three inside the base assault ring. At a base, count
@@ -773,7 +781,7 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   Timeout and in-place re-arm still test staged strength. Landsraad regeneration blocks launch.
   - **Paired operations (`paired`).** A solo attacker staging within 350 units of the enemy base
     can count Defense Breaches and Defense Sabotage together when both are complete and unused,
-    the target is unjammed, both effects are absent and both cooldowns have expired. This requires
+    the target is free of jamming and Cease Fire, both effects are absent and both cooldowns have expired. This requires
     at least 85% of a 55+ CP cap in use or a base below 75% life, and reachable power of at least
     125% of the field estimate. The second operation cuts the remaining gun estimate by 30%.
     The prepared assault uses a 480k minimum and 115% of unscaled field strength for the kit

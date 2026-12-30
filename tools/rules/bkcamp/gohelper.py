@@ -481,6 +481,7 @@ def emit_paired_ops(fb, b, cx, ready, kit, sab, solo, cpok, stg, be, t, pmo, dda
     zone = b.call('ent.Entity.get_zone', be)
     fb.op('JNull', reg=zone, offset=end)
     jump_if_attr(fb, b, cx, zone, ATTR_OPBLOCK, end)
+    jump_if_attr(fb, b, cx, zone, ATTR_NOFIGHT, end)
     _has_trait(fb, b, cx, zone, 'TGearSabotage', end)
     _has_trait(fb, b, cx, be, 'TDefenseSabotage_MainBase', end)
     fb.op('Bool', dst=paired, value=True)

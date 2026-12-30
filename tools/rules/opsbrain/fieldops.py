@@ -48,18 +48,82 @@ BASEDEF_DMG_HOST_MIN = 2  # damaged own-base siege trigger: >= 2 hostile armies 
 BASEDEF_DMG_LR = 0.97   # lifeRatio threshold for damaged own-base siege trigger
 
 
-def _bk_live_go(fb, b, cx, kbe, t, ct, miss):
-    """Fall through when base `kbe` is in live PHASE == 2 (SEEN within BK_LIVE_T); else jump to `miss`."""
+def _build_zone_guns(cx):
+    """Return hostile gun power affected by both regional operations, measured at the fight or siege target."""
+    from rules.world import _build_cover1
+
+    # Both traits target MissileBattery on the stock data. Other armed buildings (e.g. NeuralNode)
+    # influence the battle forecast but do not justify either operation.
+    effects = {row['id']: row for row in game_rows('trait', False) if row.get('id') in ('TGearSabotage', 'TEMPBomb')}
+
+    def targets(tid):
+        return {a['target']['building'] for a in effects.get(tid, {}).get('attributes') or []
+                if a.get('ref') == 'TBuilding_GainTTrait2' and (a.get('target') or {}).get('building')}
+
+    kinds = targets('TGearSabotage') & targets('TEMPBomb')
+    guns = cx.emit_once('op_cover1', lambda ctx: _build_cover1(ctx, building_kinds=kinds))
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Zone'), cx.t('ent.Entity')], cx.t('f64'))
+    b = B(fb)
+    fac, zone, ref = 0, 1, 2
+    result = b.var_f64(0)
+    guard = fb.try_()
+    fb.op('JNull', reg=zone, offset='done')
+    fb.op('JNull', reg=ref, offset='done')
+    owner = b.field(zone, 'owner')
+    fb.op('JNull', reg=owner, offset='done')
+    fb.op('JEq', a=owner, b=fac, offset='done')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, owner), offset='done')
+    s = fb.reg(cx.t('ent.Structure'))
+    fb.op('Mov', dst=s, src=b.call('ent.Zone.getVillage', zone))
+    fb.op('JNotNull', reg=s, offset='check')
+    # Main-base regions have no village. Match the exact region, including Corrino's forward bases.
+    bases = b.field(owner, 'mainBases')
+    fb.op('JNull', reg=bases, offset='done')
+    i = b.var_i32(0)
+    b.loop_head('base')
+    fb.op('JSGte', a=i, b=b.field(bases, 'length'), offset='done')
+    fb.op('Mov', dst=s, src=b.cast(b.call('hl.types.ArrayObj.getDyn', bases, i), 'ent.Structure'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=s, offset='base')
+    fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', s, fac), offset='base')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', s), b=zone, offset='base')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', s), offset='base')
+    fb.label('check')
+    fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', s, fac), offset='done')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', s), b=owner, offset='done')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', s), offset='done')
+    power = fb.reg(cx.t('f64'))
+    fb.op('Call3', dst=power, fun=guns, arg0=ref, arg1=s, arg2=b.var_null('hl.types.ArrayObj'))
+    fb.op('JSLte', a=power, b=b.const('f64', 0), offset='done')
+    fb.op('Mov', dst=result, src=power)
+    fb.label('done')
+    fb.end_try(guard)
+    fb.op('Ret', ret=result)
+    return fb.build()
+
+
+def _zone_guns(fb, cx, fac, zone, ref, dst):
+    fb.op('Call3', dst=dst, fun=cx.emit_once('op_zone_guns', _build_zone_guns), arg0=fac, arg1=zone, arg2=ref)
+
+
+def _bk_live_phase(fb, b, cx, kbe, t, ct, miss):
+    """Read the phase only for a base that a campaign member has visited recently."""
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(kbe))
     fb.op('JNull', reg=pv, offset=miss)
     pi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=pi, src=pv)
-    fb.op('JNotEq', a=pi, b=b.const('i32', 2), offset=miss)
     sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SEEN), fb.dyn(kbe))
     fb.op('JNull', reg=sv, offset=miss)
     fb.op('SafeCast', dst=ct, src=sv)
     fb.op('Sub', dst=ct, a=t, b=ct)
+    fb.op('JSLt', a=ct, b=b.const('f64', 0), offset=miss)
     fb.op('JSGt', a=ct, b=b.const('f64', BK_LIVE_T), offset=miss)
+    return pi
+
+
+def _bk_live_go(fb, b, cx, kbe, t, ct, miss):
+    pi = _bk_live_phase(fb, b, cx, kbe, t, ct, miss)
+    fb.op('JNotEq', a=pi, b=b.const('i32', 2), offset=miss)
 
 
 def _bk_cd(fb, b, mp, kbe, t, ct, miss, go_lbl):
@@ -173,6 +237,7 @@ def _bk_emp_op(fb, b, cx, o_, lst, fac, t, state, opblock):
     kz = b.call('ent.Entity.get_zone', kbe)
     fb.op('JNull', reg=kz, offset='be_end')
     o_.attr(kz, opblock, 'be_end')
+    o_.attr(kz, ATTR_NOFIGHT, 'be_end')
     o_.ztrait(kz, 'TEMPBomb', 'be_end')
     eax, ed = _bk_wave_arrival(fb, b, cx, state, kl, kbe, 'be_a', 'be_end', 'be_end', rad=BREACH_R)
     o_.cast('MEMPBomb', memp, 'basekill', 'be_end', zone=kz, extra=[('a', eax), ('d', ed)])
@@ -234,15 +299,32 @@ def _abundant_ops(fb, b, cx, lst, fac):
     return ab
 
 
-def _field_fight_ops(fb, b, cx, o_, lst, fac, cover, opp, z, ref_e, nours, n_en, n_emech, ext, bk_live,
-                     bal_hi, fno, nul_e, nul_arr, opblock, skip_lbl, cast_lbl):
+def _require_mech(fb, b, cx, fac, state, enemies, zone, miss, *, near=None):
+    """Without guns, EMP needs a visible hostile mechanical combat unit inside the effect zone."""
+    u = _uid('emp')
+    fb.op('JNull', reg=enemies, offset=miss)
+    a = _army_loop(fb, b, enemies, b.field(enemies, 'length'), fb.reg(cx.t('i32')), u, miss)
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u)
+    owner = b.call('ent.Entity.get_owner', a)
+    fb.op('JNull', reg=owner, offset=u)
+    fb.op('JEq', a=owner, b=fac, offset=u)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, owner), offset=u)
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', a, fac), offset=u)
+    fb.op('JFalse', cond=b.call('ent.Unit.isMechanical', a), offset=u)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=zone, offset=u)
+    if near is not None:
+        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, near), b=b.const('f64', 130), offset=u)
+
+
+def _field_fight_ops(fb, b, cx, o_, lst, fac, state, opp, z, ref_e, nours, n_en, enemies, ext, bk_live,
+                     bal_hi, keep_gear, opblock, skip_lbl, cast_lbl):
     """Field-battle combat ops inside casting.py's Warzone fight loop (outside live Phase-2 base go):
       Normal mode requires >= 3 own combat armies AND >= 3 visible enemy combat armies (and bal <= OPS_B_HI).
       Abundant-Intel/ops mode (`_abundant_ops`: Intel >= 300 or >= 3 ready ops, not under MDefenseSabotage reserve)
       unlocks major field battles (`nours >= 2` AND (`n_en >= 2` OR `H >= 100k`)), including favorable `bal > OPS_B_HI`
-      fights, without requiring village turrets:
-      1) MEMPBomb on `z` when `n_emech >= 1`, `cover > 0`, OR (`major` AND `z.owner == opp`).
-      2) MGearSabotage on `z` when `cover > 0` OR (`major` AND `z.owner == opp`).
+      fights. Each mission still needs a target it can affect:
+      1) MEMPBomb on exposed guns or visible mechanical enemies in the effect region.
+      2) MGearSabotage on exposed guns only.
       3) MScavengerTeam on `z` when `major` (any zone; turns major-fight casualties into Solari even below OPS_SCAV_B).
       4) MInterdictionZone (Corrino) on `opp`'s nearest reconned Airfield / Refinery within FIELD_IZ_R of the fight."""
     fb.op('JTrue', cond=bk_live, offset=skip_lbl)
@@ -264,35 +346,30 @@ def _field_fight_ops(fb, b, cx, o_, lst, fac, cover, opp, z, ref_e, nours, n_en,
     fb.op('JSLt', a=nours, b=b.const('i32', FIELD_OP_MIN_N), offset=skip_lbl)
     fb.op('JSLt', a=n_en, b=b.const('i32', FIELD_OP_MIN_N), offset=skip_lbl)
     fb.label('fo_go')
-    # Read enemy turret cover at z's village once (0 when z has no village or belongs to us)
     fcv = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=fcv, src=b.const('f64', 0))
+    _zone_guns(fb, cx, fac, z, ref_e, fcv)
     fvz = b.call('ent.Zone.getVillage', z)
     fvze = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=fvze, src=ref_e)
     fb.op('JNull', reg=fvz, offset='fo_nc')
     fb.op('Mov', dst=fvze, src=fvz)
-    fb.op('JEq', a=b.field(z, 'owner'), b=fac, offset='fo_nc')
-    fb.op('CallN', dst=fcv, fun=cover, args=[fac, fvze, nul_e, fno, nul_arr])
     fb.label('fo_nc')
-    # 1) MEMPBomb: vs visible mechanical enemy armies, enemy turrets, or abundant-ops major fight in enemy zone
+    # 1) The warzone can extend beyond the region where the EMP will land.
+    o_.attr(z, ATTR_NOFIGHT, 'fo_sc')
     femp = o_.held(lst, 'MEMPBomb', 'fo_gs')
     o_.ztrait(z, 'TEMPBomb', 'fo_gs')
-    fb.op('JSGte', a=n_emech, b=b.const('i32', 1), offset='fo_emp_go')
     fb.op('JSGt', a=fcv, b=b.const('f64', 0), offset='fo_emp_go')
-    fb.op('JFalse', cond=major, offset='fo_gs')
-    fb.op('JNotEq', a=b.field(z, 'owner'), b=opp, offset='fo_gs')
+    _require_mech(fb, b, cx, fac, state, enemies, z, 'fo_gs')
     fb.label('fo_emp_go')
-    o_.cast('MEMPBomb', femp, 'field', 'fo_gs', zone=z, extra=ext + [('n', fb.dyn(nours)), ('ne', fb.dyn(n_en))])
+    o_.cast('MEMPBomb', femp, 'field', 'fo_gs', zone=z,
+            extra=ext + [('T', fcv), ('n', fb.dyn(nours)), ('ne', fb.dyn(n_en))])
     fb.op('JAlways', offset=cast_lbl)
-    # 2) MGearSabotage: enemy MissileBattery / MainBase guns (`cover > 0`) or abundant-ops major fight in enemy zone
+    # 2) Defense Sabotage affects guns only.
     fb.label('fo_gs')
+    fb.op('JTrue', cond=keep_gear, offset='fo_sc')
+    fb.op('JSLte', a=fcv, b=b.const('f64', 0), offset='fo_sc')
     fgs = o_.held(lst, 'MGearSabotage', 'fo_sc')
     o_.ztrait(z, 'TGearSabotage', 'fo_sc')
-    fb.op('JSGt', a=fcv, b=b.const('f64', 0), offset='fo_gs_go')
-    fb.op('JFalse', cond=major, offset='fo_sc')
-    fb.op('JNotEq', a=b.field(z, 'owner'), b=opp, offset='fo_sc')
-    fb.label('fo_gs_go')
     o_.cast('MGearSabotage', fgs, 'field', 'fo_sc', zone=z, extra=ext + [('T', fcv), ('n', fb.dyn(nours))])
     fb.op('JAlways', offset=cast_lbl)
     # 3) MScavengerTeam: abundant-ops major field battle (any zone; turns casualties into Solari even below OPS_SCAV_B)
@@ -311,8 +388,7 @@ def _field_fight_ops(fb, b, cx, o_, lst, fac, cover, opp, z, ref_e, nours, n_en,
     fb.op('JAlways', offset=cast_lbl)
 
 
-def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, cover, bk_live, fno, nul_e, nul_arr,
-                          opblock, casted):
+def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, bk_live, bk_muster, keep_gear, opblock, casted):
     """Border-siege / foothold (`FOOT_ANNEX`) and abundant-ops enemy-village `Annex`/`Liberate` siege op pass:
     outside live Phase-2 base go (and never touching MDefenseSabotage), casts MGearSabotage, MEMPBomb, MScavengerTeam
     (when abundant), or MInterdictionZone (Corrino, enemy Airfield/Refinery within FIELD_IZ_R):
@@ -352,7 +428,7 @@ def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, cover, bk_l
     fb.op('JNull', reg=fz, offset='fs_ol')
     fb.op('JNotEq', a=b.field(fz, 'owner'), b=fvo, offset='fs_ol')
     o_.attr(fz, opblock, 'fs_ol')
-    fb.op('CallN', dst=fcv, fun=cover, args=[fac, fv, nul_e, fno, nul_arr])
+    _zone_guns(fb, cx, fac, fz, fv, fcv)
     fb.op('JSGt', a=fcv, b=b.const('f64', 0), offset='fs_cnt')
     fb.op('JFalse', cond=fab, offset='fs_ol')
     fb.label('fs_cnt')
@@ -423,10 +499,13 @@ def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, cover, bk_l
     fb.op('JNotEq', a=b.field(osg, 'besiegingFaction'), b=fac, offset='fs_step')
     fb.label('fs_ook')
     fb.op('Mov', dst=fwhy, src=fb.string('siege'))
-    fb.op('Mov', dst=fcv, src=b.const('f64', 0))
+    _zone_guns(fb, cx, fac, fz, fv, fcv)
     # Shared siege-op cast cascade (1 cast per tick; never MDefenseSabotage)
     fb.label('fs_go')
+    o_.attr(fz, ATTR_NOFIGHT, 'fs_sc')
     # 1) MGearSabotage on target village's zone
+    fb.op('JTrue', cond=keep_gear, offset='fs_emp')
+    fb.op('JSLte', a=fcv, b=b.const('f64', 0), offset='fs_emp')
     mgs = o_.held(lst, 'MGearSabotage', 'fs_emp')
     o_.ztrait(fz, 'TGearSabotage', 'fs_emp')
     o_.cast('MGearSabotage', mgs, fwhy, 'fs_emp', zone=fz, extra=[('s', fv), ('T', fcv), ('n', fb.dyn(fn))])
@@ -437,20 +516,8 @@ def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, cover, bk_l
     memp = o_.held(lst, 'MEMPBomb', 'fs_sc')
     o_.ztrait(fz, 'TEMPBomb', 'fs_sc')
     fb.op('JSGt', a=fcv, b=b.const('f64', 0), offset='fs_emp_ok')
-    bks.plan_level_below(fb, b, cx, fac, 2, 'fs_emp_ok')
-    ekl = _bk_target(fb, b, cx, fac, 'fs_emp_ok')
-    ekbe = bks.camp_base(fb, b, cx, fac, ekl, 'fs_emp_ok')
-    epv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(ekbe))
-    fb.op('JNull', reg=epv, offset='fs_emp_ok')
-    epi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=epi, src=epv)
-    fb.op('JNotEq', a=epi, b=b.const('i32', 1), offset='fs_emp_ok')
-    esv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.SEEN), fb.dyn(ekbe))
-    fb.op('JNull', reg=esv, offset='fs_emp_ok')
-    ect = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=ect, src=esv)
-    fb.op('Sub', dst=ect, a=t, b=ect)
-    fb.op('JSLte', a=ect, b=b.const('f64', BK_LIVE_T), offset='fs_sc')
+    fb.op('JTrue', cond=bk_muster, offset='fs_sc')
+    _require_mech(fb, b, cx, fac, state, b.field(state, 'armies'), fz, 'fs_sc', near=fv)
     fb.label('fs_emp_ok')
     o_.cast('MEMPBomb', memp, fwhy, 'fs_sc', zone=fz, extra=[('s', fv), ('T', fcv), ('n', fb.dyn(fn))])
     fb.op('Bool', dst=casted, value=True)
@@ -476,7 +543,7 @@ def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, cover, bk_l
 def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     """Own-Main-Base siege defense (faction-neutral): when a living owned Main Base faces >= BASEDEF_HOST_MIN (3)
     hostile faction armies within BASEDEF_R (110u), or lifeRatio < BASEDEF_DMG_LR (0.97) with >= BASEDEF_DMG_HOST_MIN
-    (2) hostile armies, cast held MEMPBomb onto the base's zone (`why='basedef'`). MGearSabotage is excluded because
+    (2) hostile armies, cast MEMPBomb only against a mechanical attacker in the base zone. MGearSabotage is excluded because
     its `apply.alignment = 4` (`Enemy` only) forbids own-owned zones."""
     g = fb.try_()
     fb.op('JTrue', cond=casted, offset='bd_end')
@@ -488,6 +555,7 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     si = fb.reg(cx.t('i32'))
     aj = fb.reg(cx.t('i32'))
     n_host = fb.reg(cx.t('i32'))
+    mech = fb.reg(cx.t('bool'))
     se = fb.reg(cx.t('ent.Entity'))
     ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=si, src=b.const('i32', 0))
@@ -496,13 +564,15 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     s = b.cast(b.call('hl.types.ArrayObj.getDyn', ours, si), 'ent.Structure')
     fb.op('Incr', dst=si)
     fb.op('JNull', reg=s, offset='bd_s')
-    fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', s), offset='bd_s')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', s), offset='bd_s')
     fb.op('Mov', dst=se, src=s)
     fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset='bd_s')
     bz = b.call('ent.Entity.get_zone', se)
     fb.op('JNull', reg=bz, offset='bd_s')
     o_.attr(bz, opblock, 'bd_s')
+    o_.attr(bz, ATTR_NOFIGHT, 'bd_s')
     fb.op('Mov', dst=n_host, src=b.const('i32', 0))
+    fb.op('Bool', dst=mech, value=False)
     a = _army_loop(fb, b, sarr, b.field(sarr, 'length'), aj, 'bd_a', 'bd_ad')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='bd_a')
     ao = b.call('ent.Entity.get_owner', a)
@@ -514,8 +584,12 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('Mov', dst=ae, src=a)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, se), b=b.const('f64', BASEDEF_R), offset='bd_a')
     fb.op('Incr', dst=n_host)
+    fb.op('JFalse', cond=b.call('ent.Unit.isMechanical', a), offset='bd_a')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=bz, offset='bd_a')
+    fb.op('Bool', dst=mech, value=True)
     fb.op('JAlways', offset='bd_a')
     fb.label('bd_ad')
+    fb.op('JFalse', cond=mech, offset='bd_s')
     lr = b.call('ent.Entity.get_lifeRatio', se)
     fb.op('JSGte', a=n_host, b=b.const('i32', BASEDEF_HOST_MIN), offset='bd_go')
     fb.op('JSLt', a=n_host, b=b.const('i32', BASEDEF_DMG_HOST_MIN), offset='bd_s')

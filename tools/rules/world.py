@@ -949,10 +949,11 @@ def build_short(cx, land, supok):
     return fb.build()
 
 
-def _build_cover1(cx):
+def _build_cover1(cx, *, building_kinds=None):
     """aimod_cover1(e, s, res) -> turret cover of structure s at entity e (aimod_cover's per-structure body), -1 when
-    reading s threw (own trap: one bad structure no longer kills the caller's whole run; hunt / strat died here every
-    10-30 s for Smugglers, Harkonnen and Fremen, `rfail` at hunt.py:133 / strat.py:127 / strat.py:206)."""
+    reading s threw. A supplied building filter limits the gun score to the structures an operation can affect.
+    The local trap isolates failures that previously stopped hunt / strat every 10-30 s for Smugglers,
+    Harkonnen and Fremen (`rfail` at hunt.py:133 / strat.py:127 / strat.py:206)."""
     fb = FB(cx, [cx.t('ent.Entity'), cx.t('ent.Structure'), cx.t('hl.types.ArrayObj')], cx.t('f64'))
     b = B(fb)
     res = fb.reg(cx.t('f64'))
@@ -1015,6 +1016,13 @@ def _build_cover1(cx):
     bd = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, k), 'ent.BaseBuilding')  # main-base districts / HQ parts are plain BaseBuildings ($BaseBuilding.create): a cast to Building threw
     fb.op('Incr', dst=k)
     fb.op('JNull', reg=bd, offset='kl')
+    if building_kinds is not None:
+        kind = b.field(bd, 'kind')
+        fb.op('JNull', reg=kind, offset='kl')
+        for name in sorted(building_kinds):
+            fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string(name))), b=b.const('i32', 0), offset='eligible')
+        fb.op('JAlways', offset='kl')
+        fb.label('eligible')
     fb.op('JSLte', a=b.call('ent.Entity.get_power', bd), b=zero, offset='kl')
     fb.op('JFalse', cond=b.call('ent.Entity.canFight', bd), offset='kl')  # dead or NoFight (AutoAttackComponent.isFightReady)
     fb.op('JFalse', cond=b.call('ent.BaseBuilding.get_isWorking', bd), offset='kl')  # status 2 disabled or 3 in construction
