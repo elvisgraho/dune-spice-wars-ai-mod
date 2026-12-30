@@ -113,7 +113,7 @@ ARB_TS_MAP = 'sparb_ts'   # global ObjectMap: faction -> st.time of last setTrad
 ARB_CHM_ALERT_D = 30.0    # days: rival CH_FINISH triggering CHOAM-race Spice liquidation (`m='chm'`)
 ARB_CHM_ALERT_SH = 0.35   # rival CHOAM share ratio triggering CHOAM-race Spice liquidation (`m='chm'`)
 ARB_CHM_CRISIS_SH = 0.45  # rival CHOAM share ratio (with ARB_CHM_CRISIS_D) waiving Guild Tax floor (`tfloor = 0`)
-ARB_CHM_CRISIS_D = 10.0   # days: rival CH_FINISH (with ARB_CHM_CRISIS_SH) waiving Guild Tax floor (`tfloor = 0`)
+ARB_CHM_CRISIS_D = 5.0    # days: imminent 1-buy rival CH_FINISH (with ARB_CHM_CRISIS_SH) waiving Guild Tax floor (`tfloor = 0`)
 
 
 def _emit_has_branch(fb, b, cx, fac, zi, one_i):
@@ -291,7 +291,7 @@ def _emit_late_reserve(fb, b, cx, rem, cost, stock, pd, sol, ceil, tfloor, zero,
 def _emit_choam_race(fb, b, cx, fac, st, rem, tfloor, zero, zi, one_i):
     """Scan living rivals' `CH_FINISH` and `choamMarket.getFactionSharesRatio` (when Economy victory is enabled and
     market is open): returns i32 `chm_alert` (1 when any rival has `eta <= 30d` or `sh >= 35%`), and waives `tfloor`
-    to `0.0` on existential CHOAM crisis (`eta < rem / DAY`, or `sh >= 45%` and `eta <= 10d`)."""
+    to `0.0` only on existential CHOAM crisis (`eta < rem / DAY`, or `sh >= 45%` and imminent `eta <= 5d`)."""
     f64, i32 = cx.t('f64'), cx.t('i32')
     chm_alert, chm_crisis, ci = fb.reg(i32), fb.reg(i32), fb.reg(i32)
     rem_d, csh, cdl = fb.reg(f64), fb.reg(f64), fb.reg(f64)

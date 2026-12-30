@@ -81,6 +81,7 @@ WFREE_T = 5  # game s: one `wfree` row per army this often
 WORM_NEUT_CUT_B = 0.20  # lower `_remnant_cut` balance floor for healthy neutral village sieges (no enemy threat)
 WORM_NEUT_HP = 0.65  # minimum mean lifeRatio of remaining units on a neutral village siege to skip `wcut`
 WORM_LINGER_T = 12.0  # s: post-wsafe rock linger hold so bkcamp does not yank a unit straight back onto an active worm
+WORM_COHORT_HOLD = 12.0  # s: rock-cohort hold window (matches WORM_LINGER_T) so unaffected rear units don't freeze 45s
 
 
 def _worm_starving(fb, b, cx, a_ent, yes, *, campaign_time=None):
@@ -118,8 +119,8 @@ def _worm_starving(fb, b, cx, a_ent, yes, *, campaign_time=None):
 
 def _worm_cohort_rock(fb, b, cx, a_ent, held, starved):
     """Jump to `held` (or `starved` for Resupply) when a non-fighting army already safely on rock (`!isOnSand`) stands within
-    WORM_NEAR of a live sandworm while a teammate of its faction recently worm-fled (`wfledf` within WORM_HOLD): keeps
-    the wave cohesive on rock instead of fracturing one by one onto deep sand."""
+    WORM_NEAR of a live sandworm AND within WORM_NEAR of a teammate's recent worm-flee site (`wfledf`/`wfledx`/`wfledy`
+    within WORM_COHORT_HOLD): keeps nearby wave mates cohesive on rock without freezing distant rear units."""
     u = _uid('wcr')
     no = u + 'n'
     ae = a_ent if fb.regs[a_ent] == cx.t('ent.Entity') else fb.reg(cx.t('ent.Entity'))
@@ -132,12 +133,27 @@ def _worm_cohort_rock(fb, b, cx, a_ent, held, starved):
     fac = b.call('ent.Entity.get_owner', ae)
     fb.op('JNull', reg=fac, offset=no)
     st = _state(fb, b, cx)
-    fv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfledf'), fb.dyn(fac))
+    dfac = fb.dyn(fac)
+    fv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfledf'), dfac)
     fb.op('JNull', reg=fv, offset=no)
     q = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=q, src=fv)
     fb.op('Sub', dst=q, a=b.field(st, 'time'), b=q)
-    fb.op('JSGt', a=q, b=b.const('f64', WORM_HOLD), offset=no)
+    fb.op('JSLt', a=q, b=b.const('f64', 0), offset=no)
+    fb.op('JSGt', a=q, b=b.const('f64', WORM_COHORT_HOLD), offset=no)
+    fxv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfledx'), dfac)
+    fb.op('JNull', reg=fxv, offset=no)
+    fyv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'wfledy'), dfac)
+    fb.op('JNull', reg=fyv, offset=no)
+    fx, fy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=fx, src=fxv)
+    fb.op('SafeCast', dst=fy, src=fyv)
+    fb.op('Sub', dst=fx, a=b.field(ae, 'posx'), b=fx)
+    fb.op('Mul', dst=fx, a=fx, b=fx)
+    fb.op('Sub', dst=fy, a=b.field(ae, 'posy'), b=fy)
+    fb.op('Mul', dst=fy, a=fy, b=fy)
+    fb.op('Add', dst=fx, a=fx, b=fy)
+    fb.op('JSGt', a=fx, b=b.const('f64', WORM_NEAR * WORM_NEAR), offset=no)
     worms = b.field(st, 'worms')
     fb.op('JNull', reg=worms, offset=no)
     k = fb.reg(cx.t('i32'))
@@ -898,6 +914,8 @@ def build_worm_flee(cx, helpers):
     _episode_note(fb, b, cx, wepi, mv, o, t, (ax, ay), pl)
     b.call('haxe.ds.ObjectMap.set', wfled, fb.dyn(mv), fb.dyn(t))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'wfledf'), fb.dyn(fac), fb.dyn(t))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'wfledx'), fb.dyn(fac), fb.dyn(ax))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'wfledy'), fb.dyn(fac), fb.dyn(ay))
     b.call('haxe.ds.ObjectMap.remove', pending, fb.dyn(mv))
     fb.op('JNull', reg=resume, offset='harvest')
     ticket = fb.reg(cx.t('dynobj'))
