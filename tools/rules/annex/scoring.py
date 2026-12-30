@@ -7,7 +7,7 @@ from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_partner, _bk_target
 from rules import bkstate as bks
 from rules.annex.valuation import _annex_value
-from rules.annex.corrino import emit_bkden_exempt, emit_is_corrino
+from rules.factions.corrino.annex import emit_bkden_exempt, emit_is_corrino
 from rules.annex.pannexsweep import emit_pannex_sweep
 from rules.annex.rivalpa import filter_races
 from rules.annexstamp import stamp_best

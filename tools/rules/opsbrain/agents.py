@@ -6,6 +6,7 @@ scores for categories outside the faction's table.
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
+from rules.factions.smugglers.agents import emit_intelbroker_agent_boost
 from rules.factions.vernius.agents import emit_tessia_agent_target
 from rules.opsbrain.designate import kit_preparer, land_level
 from rules.opsbrain.asnrace import ASN_FAC_AGENTS, ASN_OTHER_CATS
@@ -220,9 +221,13 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('Mov', dst=top, src=fb.string('ICounterIntel+def'))
     fb.op('JAlways', offset='agl')
     fb.label('ci_d')
-    # priority boosts emitted in ascending score order (IField+open2 < IChoam+open < IField+open1 < ISpaceGuild+bk < IFaction+war < IFaction+asn < ILandsraad+bk)
+    # priority boosts emitted in ascending score order (IFaction+ib < IField+open2 < IChoam+open < IField+open1 < ISpaceGuild+bk < IFaction+war < IFaction+asn < ILandsraad+bk)
     # so `top` always records the true highest-scoring boosted category without lower tiers overwriting higher ones
     st = _state(fb, b, cx)
+    # 0. Smugglers intelbroker: once core floors (IField >= 1, IChoam >= 1, ISpaceGuild >= _guild_target) are met,
+    # prefer IFaction over surplus IChoam/ICounterIntel while an alive non-eliminated rival has room
+    ib_gn = _guild_target(fb, b, cx, 1, spm, kind)
+    emit_intelbroker_agent_boost(fb, b, cx, st, 1, spm, res, top, gaf, gaf_r, tnul, ib_gn, AG_W)
     # 1a. opening / low-Authority 2nd IField agent (AG_OPEN): while Authority prod is low (au < 260 & low prod) or early opening (au < 120 & time < 1500)
     nf = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=nf, src=b.const('i32', 0))

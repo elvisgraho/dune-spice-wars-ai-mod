@@ -741,11 +741,10 @@ def _emit_phase(c):
     fb.op('JFalse', cond=spvb, offset='sp_vl')
     fb.op('SafeCast', dst=spr, src=sppn)
     fb.label('sp_pr')
-    # Phase-1 muster priority: protect `min(pm, spg)` from village-raid `rv` when `urg` or base < 0.85 HP (or `kit && pm >= spg`).
+    # Phase-1 muster priority: protect `min(pm, spg)` from village-raid `rv` when `urg`, base < 0.85 HP, or `pm >= spg`.
     fb.op('JNotEq', a=ph, b=i1_1, offset='sp_ps')
     fb.op('JTrue', cond=urg, offset='sp_pk1')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', 0.85), offset='sp_pk1')
-    fb.op('JFalse', cond=kit, offset='sp_ps')
     fb.op('JSLt', a=pm, b=spg, offset='sp_ps')
     fb.label('sp_pk1')
     fb.op('Mov', dst=spe, src=pm)

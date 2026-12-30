@@ -41,6 +41,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.bscore import stage_fb
 from rules.build import _AF_READY
 from rules.econ_util import _nan_f
+from rules.factions.vernius.economy import emit_bolig_district_bonus
 from rules.reserve import put_cost
 
 CP_RES = 13   # resource sheet index of CommandPoint (net a day = free Command Points)
@@ -507,12 +508,14 @@ def _emit_district_bonus(fb, b, cx, s, up, ks, dom_reg, d_reg, n_ec, n_mi, n_st,
     fb.op('JSLt', a=in_d, b=i1, offset=done)
     nxt_d = fb.reg(i32)
     fb.op('Add', dst=nxt_d, a=in_d, b=i1)
-    fin_l = u + 'fn'
+    fin_l, bol_l = _uid('mdbf'), _uid('mdbb')
     fb.op('JSGte', a=nxt_d, b=d_cap, offset=fin_l)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_DIST_BONUS))
-    fb.op('JAlways', offset=done)
+    fb.op('JAlways', offset=bol_l)
     fb.label(fin_l)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_DIST_FINISH_BONUS))
+    fb.label(bol_l)
+    emit_bolig_district_bonus(fb, b, cx, 1, nxt_d, d_cap, res)
     fb.label(done)
 
 

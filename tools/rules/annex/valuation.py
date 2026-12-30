@@ -8,9 +8,9 @@ from rules.armyclaims import _bk_target
 from rules.annex.hold import denial_hold, focus_yields, foothold_swap_hold, ring_yields
 from rules.annex.swapgate import swap_waits
 from rules.annex.pick import drop_unaffordable, promote_swap, wake_gauge
-from rules.annex.corrino import (_has_fac_trait, build_quirk_map, emit_corrino_cost_roi,
-                                 emit_corrino_post_cost, emit_corrino_pre_cost,
-                                 emit_count_active_bases, emit_need_geo, emit_priority_holds)
+from rules.factions.corrino.annex import (_has_fac_trait, build_quirk_map, emit_corrino_cost_roi,
+                                          emit_corrino_post_cost, emit_corrino_pre_cost,
+                                          emit_count_active_bases, emit_need_geo, emit_priority_holds)
 from rules.annexstamp import stamp_candidate, stamp_count, stamp_reserve
 from rules.factions.atreides.annex import emit_paul_sietch_bonus
 from rules.factions.common import has_attr, has_councillor
