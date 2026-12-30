@@ -23,10 +23,23 @@ COUNCILLORS = {
     # Atreides
     'jessica': ('attr', 'Allow_PeaceForce'),                                  # JessicaPassive
     'paul': ('attr', 'OnAlly_Sietch_RevealNearestSietch'),                    # PaulPassive
+    'duncan': ('attr', 'OnStart_NearestSietch_SetRelation'),                  # DuncanPassive
+    'thufir': ('attr', 'Agt_StartingTrait_Flat'),                             # ThufirPassive
     # Fremen
     'jamis': ('trait', 'JamisPassive'),                                       # JamisPassive
+    'chani': ('attr', 'TRes_ProdPerAdjacentNeutralRegion_Flat'),              # ChaniPassive
+    'stilgar': ('trait', 'StilgarPassive'),                                   # StilgarPassive
+    'otheym': ('attr', 'Army_NoNearbyAlly_GainTTrait'),                       # OtheymPassive
     # Smugglers
     'stakkanov': ('attr', 'Village_NotAdjacentToSelfRegion_GainTTrait'),      # OperativePassive
+    'staban': ('attr', 'UH_ExtensionSlot_Flat'),                              # StabanPassive
+    'lingar': ('trait', 'LingarPassive'),                                     # LingarPassive
+    'bannerjee': ('attr', 'OperationOnZone_GiveRegionTTrait'),                # BannerjeePassive
+    # Ecaz
+    'mesa': ('attr', 'Outpost_Abandon_RefundAuthorityCaptureCost_ARatio'),    # MesaPassive
+    'whitmore': ('trait', 'WhitmorePassive'),                                 # WhitmorePassive
+    'sanya': ('trait', 'SanyaPassive'),                                       # SanyaPassive
+    'ilesa': ('trait', 'IlesaPassive'),                                       # IlesaPassive
     # Vernius
     'bronso': ('attr', 'Faction_Outpost_Cost_SingleAdjacentRegion_MRatio'),   # BronsoPassive
 }

@@ -476,6 +476,10 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         fb.op('SafeCast', dst=dst_r, src=mv)
         fb.label(ms)
     fb.op('JSGte', a=dn, b=b.const('i32', DMZ_PEACE), offset='dmz_trig')
+    # Zum Garon (+15% Army Power per Truce): accept voluntary Truce on minor DMZ friction (dn < DMZ_PEACE).
+    dgaron = fb.reg(cx.t('bool'))
+    has_councillor(fb, b, cx, fac, 'garon', dgaron)
+    fb.op('JTrue', cond=dgaron, offset='end')
     fb.op('JSGt', a=de, b=b.const('i32', 0), offset='dmz_trig')
     fb.op('JSLt', a=dn, b=b.const('i32', DMZ_PEACE - 1), offset='end')
     fb.op('JSLte', a=dc, b=b.const('i32', 0), offset='end')

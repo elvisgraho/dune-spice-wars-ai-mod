@@ -25,6 +25,7 @@ from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.ballotviews import _faction_list
 from rules.councilobj import inf_reserve
+from rules.factions.common import has_councillor
 from rules.infplan import emit_inf_floor
 from rules.pairs import _pair_map, _pact_quote, propose, PK_STAND, SP_FLOOR
 from rules.pactkeep import war_intent
@@ -56,8 +57,13 @@ def build_stand_pact(cx, helpers, stance):
     flm = _global_map(fb, b, cx, SP_FLOOR)
     b.call('haxe.ds.ObjectMap.remove', flm, fb.dyn(fac))  # rewritten below while the proposal holds
     fb.op('JFalse', cond=b.call('ent.Faction.hasAccessToLandsraad', fac), offset='end')
+    # Zum Garon (+15% Army Power per Truce) values Truces for combat power even above SP_GOAL.
+    garon = fb.reg(cx.t('bool'))
+    has_councillor(fb, b, cx, fac, 'garon', garon)
+    fb.op('JTrue', cond=garon, offset='sp_st_ok')
     fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', CN_RES_STANDING)), b=b.const('f64', SP_GOAL),
           offset='end')
+    fb.label('sp_st_ok')
     # a rally of ours: the at-war power around our structure is who we fight
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(fac)), offset='end')
     # the floor: the Influence plan's (rules/infplan.py): reserves + the Annex price, or the keep share of the cap less the income
@@ -177,7 +183,12 @@ def build_stand_pact(cx, helpers, stance):
     fb.op('JAlways', offset='spl')
     fb.label('spd')
     fb.op('JNull', reg=bx, offset='end')
-    fb.op('JSGte', a=np_, b=b.const('i32', SP_MAX), offset='end')
+    sp_cap = fb.reg(i32)
+    fb.op('Mov', dst=sp_cap, src=b.const('i32', SP_MAX))
+    fb.op('JFalse', cond=garon, offset='sp_cap_ok')
+    fb.op('Mov', dst=sp_cap, src=b.const('i32', SP_MAX + 1))
+    fb.label('sp_cap_ok')
+    fb.op('JSGte', a=np_, b=sp_cap, offset='end')
     fb.op('Sub', dst=q, a=inf, b=bq)
     fb.op('JSLt', a=q, b=fl, offset='end')  # the price does not fit above the floor
     b.call('haxe.ds.ObjectMap.set', flm, fb.dyn(fac), fb.dyn(fl))
