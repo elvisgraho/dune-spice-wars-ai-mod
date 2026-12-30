@@ -14,6 +14,8 @@ from rules.annex.corrino import (_has_fac_trait, build_quirk_map, emit_corrino_c
 from rules.annexstamp import stamp_candidate, stamp_count, stamp_reserve
 from rules.factions.atreides.annex import emit_paul_sietch_bonus
 from rules.factions.common import has_attr, has_councillor
+from rules.factions.ecaz.annex import emit_sanya_sanctuary_bonus
+from rules.factions.fremen.annex import emit_fremen_annex_bonus
 from rules.factions.smugglers.annex import emit_stakkanov_bonus
 from rules.factions.vernius.annex import emit_bronso_bonus
 from rules.pillagecost import emit_special_heg_boost
@@ -494,6 +496,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn, race_waits):
     fb.label('an_pm_n')
     # Corrino 1-hop/dual-base flat ring buff + Base #2 sweep + FoW-safe villageTraits quirks (rules/annex/corrino.py)
     emit_corrino_pre_cost(fb, b, cx, fac, z, s2, se, is_cor, cor_dual, nb_bases, hz2, sc, qmap, qadd, k1, j, te, zi)
+    emit_fremen_annex_bonus(fb, b, cx, fac, s2, hs, sc)
+    emit_sanya_sanctuary_bonus(fb, b, cx, fac, s2, z, sc)
     # Energy Sources (GeothermalEnergy reconned for `fac` -> FuelCellFactory +10 FC): urgent flat bonus when 0 owned & structs >= 4
     geb = _uid('geb')
     fb.op('JFalse', cond=is_geo, offset='an_ge_n')

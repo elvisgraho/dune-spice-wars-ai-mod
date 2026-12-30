@@ -13,11 +13,9 @@ from rules.bkill import LATE_HEG, LATE_KEEP
 from rules.focus import struct_amp_units
 
 BC_GO_NEAR = BC_KS_DA_K  # muster -> go also needs this x Da of M already in the staging circle (a ring's worth)
-BC_KILL = 1.5       # muster -> go: the mustered power >= this x the defense
-BC_POT = BC_KILL * 1.1  # attrition -> muster: coalition army >= this x Da (so it can reach go; exit bar = min(kpot, kkill))
-BC_MUSTER_MAX = 300  # s: a muster still short of go after this: go at M >= BC_EVEN x D (solo: BC_EVEN_SOLO x Da), else exit test
-BC_EVEN = 1.0
-BC_EVEN_SOLO = 1.20  # solo BC_MUSTER_MAX fallback bar on Da (respects defender army + 600k base gun)
+BC_KILL, BC_POT = 1.5, 1.5 * 1.1  # muster->go & attrition->muster bars (exit = min(kpot, kkill))
+BC_MUSTER_MAX, BC_MUSTER_MAX_URG, BC_MUSTER_URG_K = 300, 120.0, 0.55  # s/share: muster cap; urgent cap when mc >= 0.55*kill_bar
+BC_EVEN, BC_EVEN_SOLO = 1.0, 1.20  # BC_MUSTER_MAX fallback bar on D / solo Da (respects defender army + 600k base gun)
 BC_SOLO_RATIO = 1.05 # pp <= po x this: no meaningful coalition partner force posted (solo campaign)
 BC_POT_SOLO, BC_KILL_SOLO = 1.40, 1.30  # solo attrition->muster / muster->go bars on Da (coalition keeps BC_POT/BC_KILL)
 BC_POT_SOLO_MAT, BC_KILL_SOLO_MAT = 1.25, 1.15  # CP-mature solo base bars on Da (scaled by 1/siege_k)
@@ -873,9 +871,14 @@ def _emit_phase(c):
     fb.label('p1n1_t')
     fb.op('JSLt', a=mcl1, b=thr, offset='p1b')
     fb.op('JSLt', a=mcl1, b=viability, offset='p1b')
-    # Wait for `mc >= kill_bar` (staged stack) until BC_MUSTER_MAX unless anvil window is open.
+    # Wait for `mc >= kill_bar` until BC_MUSTER_MAX (or BC_MUSTER_MAX_URG when urg & mc >= 0.55 * kill_bar), unless anvil.
     fb.op('JTrue', cond=anv, offset='p1g')
     fb.op('JSGte', a=mc, b=kill_bar, offset='p1m')
+    fb.op('JFalse', cond=urg, offset='p1u')
+    fb.op('JSLt', a=el, b=b.const('f64', BC_MUSTER_MAX_URG), offset='p_none')
+    fb.op('Mul', dst=q, a=kill_bar, b=b.const('f64', BC_MUSTER_URG_K))
+    fb.op('JSGte', a=mc, b=q, offset='p1g')
+    fb.label('p1u')
     fb.op('JSLt', a=el, b=f_mmax1, offset='p_none')
     fb.op('JAlways', offset='p1g')
     fb.label('p1m')

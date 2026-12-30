@@ -45,9 +45,8 @@ Fails safe: every wrapper runs vanilla on error (trap), and the score wrappers k
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bscore import stage_fb
-from rules.factions.common import has_attr
+from rules.factions.common import has_councillor
 from rules.hegvalue import _heg_val, VH_VILLAGE
-from rules.thresholds import _attr_index
 
 RULE_LOG_GROUP = 'uhq'
 
@@ -268,7 +267,7 @@ def build_uhq_cap(cx, helpers, pay, new_ids):
     fb.op('Mov', dst=cap, src=b.const('i32', UHQ_MIN))
     fb.label('capok')
     staban = fb.reg(cx.t('bool'))
-    has_attr(fb, b, cx, fac, _attr_index('UH_ExtensionSlot_Flat'), staban)
+    has_councillor(fb, b, cx, fac, 'staban', staban)
     fb.op('JFalse', cond=staban, offset='capchk')
     fb.op('Add', dst=cap, a=cap, b=b.const('i32', UHQ_STABAN_CAP_BONUS))
     fb.label('capchk')

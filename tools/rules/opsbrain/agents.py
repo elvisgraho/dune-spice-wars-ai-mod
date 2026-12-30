@@ -6,6 +6,7 @@ scores for categories outside the faction's table.
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.armyclaims import _bk_target
+from rules.factions.vernius.agents import emit_tessia_agent_target
 from rules.opsbrain.designate import kit_preparer, land_level
 from rules.opsbrain.asnrace import ASN_FAC_AGENTS, ASN_OTHER_CATS
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
@@ -287,16 +288,17 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('JNull', reg=bg_sp, offset='bkg_d')
     bg_as = fb.reg(gaf_r)
     fb.op('Call2', dst=bg_as, fun=gaf.findex.value, arg0=fb.string('ISpaceGuild'), arg1=tnul)
-    bg_n = _guild_target(fb, b, cx, bg_sp, kind)
+    bg_n = _guild_target(fb, b, cx, 1, bg_sp, kind)
     fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', bg_sp, bg_as),
           b=bg_n, offset='bkg_d')
     b.call('haxe.ds.StringMap.set', res, fb.string('ISpaceGuild'), fb.dyn(b.const('f64', AG_W * AG_GUILD)))
     fb.op('Mov', dst=top, src=fb.string('ISpaceGuild+bk'))
     fb.label('bkg_d')
     # 2b. War IFaction Intel farming (+3/+5 Intel/day per agent): when bkv >= 2, no active assassination on us,
-    # ILandsraad >= AG_LAND_N, ISpaceGuild >= _guild_target, IField >= 1, IChoam >= 1 (for CHOAM-loadout factions),
+    # ILandsraad >= land_n, ISpaceGuild >= _guild_target, IField >= 1, IChoam >= 1 (for CHOAM-loadout factions),
     # Intel < AG_WAR_INT_CAP, and at war with a rival, steer up to AG_WAR_INT_N agents onto IFaction so base-kill
     # members fund 500-Intel MDefenseSabotage without starving IField or IChoam to 0.
+    land_n = emit_tessia_agent_target(fb, b, cx, 1, AG_LAND_N)
     fb.op('JSLt', a=bg_li, b=b.const('i32', 2), offset='wi_d')
     _assassination(fb, b, 1, 'wi_na')
     fb.op('JAlways', offset='wi_d')
@@ -310,10 +312,10 @@ def build_agent_steer(cx, helpers, new_ids):
     wi_la = fb.reg(gaf_r)
     fb.op('Call2', dst=wi_la, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tnul)
     fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', wi_sp, wi_la),
-          b=b.const('i32', AG_LAND_N), offset='wi_d')
+          b=land_n, offset='wi_d')
     wi_ga = fb.reg(gaf_r)
     fb.op('Call2', dst=wi_ga, fun=gaf.findex.value, arg0=fb.string('ISpaceGuild'), arg1=tnul)
-    wi_gn = _guild_target(fb, b, cx, wi_sp, kind)
+    wi_gn = _guild_target(fb, b, cx, 1, wi_sp, kind)
     fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', wi_sp, wi_ga),
           b=wi_gn, offset='wi_d')
     wi_co = _uid('wico')
@@ -364,8 +366,9 @@ def build_agent_steer(cx, helpers, new_ids):
     ar_fa = fb.reg(gaf_r)
     fb.op('Call2', dst=ar_fa, fun=gaf.findex.value, arg0=fb.string('IFaction'), arg1=ar_t)
     ar_fn = b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', ar_spm, ar_fa)
+    ar_n = emit_tessia_agent_target(fb, b, cx, 1, ASN_FAC_AGENTS)
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('IFaction')), offset='ar_oth')
-    fb.op('JSGte', a=ar_fn, b=b.const('i32', ASN_FAC_AGENTS), offset='ar_oth')
+    fb.op('JSGte', a=ar_fn, b=ar_n, offset='ar_oth')
     fb.op('JSGte', a=ar_fn, b=b.call('logic.faction.SpyManager.getNbSlots', ar_spm, ar_fa), offset='ar_oth')  # wait for InfiltrationCells to open slots 2-3 on target instead of dumping agents on wrong rivals
     ar_k = b.cast(fb.get(1, 'kind'), 'String')
     fb.op('JNull', reg=ar_k, offset='ar_go')
@@ -400,7 +403,7 @@ def build_agent_steer(cx, helpers, new_ids):
     bkl = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=bkl)
     fb.op('JSLt', a=bg_li, b=b.const('i32', 1), offset='bkl_t')
-    fb.op('JSLt', a=land_level(fb, b, cx, 1), b=b.const('i32', AG_LAND_N), offset='bkl_t')
+    fb.op('JSLt', a=land_level(fb, b, cx, 1), b=land_n, offset='bkl_t')
     fb.op('Bool', dst=bkl_keep, value=True)
     fb.op('JAlways', offset='bkl_sp')
     fb.label('bkl_t')
@@ -411,7 +414,7 @@ def build_agent_steer(cx, helpers, new_ids):
     bspm = b.call('ent.Faction.get_spyManager', 1)
     fb.op('JNull', reg=bspm, offset='agl')
     bmy = b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', bspm, basg)
-    fb.op('JSGte', a=bmy, b=b.const('i32', AG_LAND_N), offset='bkl_x')  # ours already (check before `noslot`!)
+    fb.op('JSGte', a=bmy, b=land_n, offset='bkl_x')  # ours already (check before `noslot`!)
     fb.op('Mov', dst=bkwhy, src=fb.string('noslot'))
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('ILandsraad')), offset='bkl_x')
     fb.op('JTrue', cond=bkl_keep, offset='bkl_go')
@@ -488,8 +491,8 @@ AG_GUILD2_FACS = tuple(
 )  # data-derived from WANTS + mission.requiredLevels (e.g. Smugglers MSmugglingOperation, Harkonnen MToxicVapors)
 
 
-def _guild_target(fb, b, cx, spm, kind):
-    """i32 reg: AG_GUILD2_N for factions whose WANTS include a Spacing Guild >= 2 op once total agents >= AG_GUILD2_MIN_AG, else AG_GUILD_N."""
+def _guild_target(fb, b, cx, fac, spm, kind):
+    """i32 reg: AG_GUILD2_N for factions whose WANTS include a Spacing Guild >= 2 op once total agents >= AG_GUILD2_MIN_AG, else AG_GUILD_N (reduced by Tessia, min 1)."""
     tgt = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=tgt, src=b.const('i32', AG_GUILD_N))
     done = _uid('g2d')
@@ -503,7 +506,7 @@ def _guild_target(fb, b, cx, spm, kind):
         fb.op('JAlways', offset=done)
         fb.label(sk)
     fb.label(done)
-    return tgt
+    return emit_tessia_agent_target(fb, b, cx, fac, tgt)
 
 
 AG_DONORS = [('ICounterIntel', 0), ('IField', AG_AUTH_N), ('IChoam', 1), ('ISpaceGuild', 1), ('IField', AG_AUTH_LATE_N)]   # (category, agents it keeps), first donor first: drains excess Field > 2, CHOAM > 1, Guild > 1 before dropping Field 2 -> 1 as last resort for Landsraad L2
@@ -605,6 +608,7 @@ def build_agent_kick(cx, helpers, new_ids):
         r_ = fb.reg(t_)
         fb.op('Null', dst=r_)
         flags.append(r_)
+    land_n = emit_tessia_agent_target(fb, b, cx, fac, AG_LAND_N)
     # Atreides always wants Landsraad 2 (Cease Fire, AGENT_CATS rank 0); another faction only as the kit preparer (own plan
     # level >= 2 or valid remembered front bks.PREV_TGT during wave recovery, designate.kit_preparer); non-preparer level >= 2
     # members still fall through to `gchk` for Spacing Guild 1 (MSupplyDrop)
@@ -617,7 +621,7 @@ def build_agent_kick(cx, helpers, new_ids):
     # Protect already-earned ILandsraad l>=2 during active leader disrupt/intervene (PLAN_LEVEL >= 1)
     kl_keep = _uid('klk')
     bks.plan_level_below(fb, b, cx, fac, 1, kl_keep)
-    fb.op('JSGte', a=land_level(fb, b, cx, fac), b=b.const('i32', AG_LAND_N), offset='lchk')
+    fb.op('JSGte', a=land_level(fb, b, cx, fac), b=land_n, offset='lchk')
     fb.label(kl_keep)
     bkl = _land_target(fb, b, cx, kst, fac, 'achk')
     kit_preparer(fb, b, cx, kst, fac, bkl, 'lk_fb')
@@ -631,8 +635,8 @@ def build_agent_kick(cx, helpers, new_ids):
     fb.op('Mov', dst=want, src=b.call(nb_slots, spm, land))
     fb.op('JSLte', a=want, b=b.const('i32', 0), offset='gchk')  # no Landsraad slot
     w2 = _uid('kw')
-    fb.op('JSLte', a=want, b=b.const('i32', AG_LAND_N), offset=w2)
-    fb.op('Mov', dst=want, src=b.const('i32', AG_LAND_N))
+    fb.op('JSLte', a=want, b=land_n, offset=w2)
+    fb.op('Mov', dst=want, src=land_n)
     fb.label(w2)
     have = b.call(nb_on, spm, land)
     fb.op('JSGte', a=have, b=want, offset='gchk')  # the level's target follows the agent count (the level itself climbs ~1 per 150-300 s): enough already
@@ -697,7 +701,7 @@ def build_agent_kick(cx, helpers, new_ids):
     gwant = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=gwant, src=b.call(nb_slots, spm, guild))
     fb.op('JSLte', a=gwant, b=b.const('i32', 0), offset='achk')
-    gtgt = _guild_target(fb, b, cx, spm, b.cast(fb.get(fac, 'kind'), 'String'))
+    gtgt = _guild_target(fb, b, cx, fac, spm, b.cast(fb.get(fac, 'kind'), 'String'))
     gw2 = _uid('kgw')
     fb.op('JSLte', a=gwant, b=gtgt, offset=gw2)
     fb.op('Mov', dst=gwant, src=gtgt)
@@ -740,9 +744,10 @@ def build_agent_kick(cx, helpers, new_ids):
     awant = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=awant, src=b.call(nb_slots, spm, aslot))
     fb.op('JSLte', a=awant, b=b.const('i32', 0), offset='fchk')
+    asn_n = emit_tessia_agent_target(fb, b, cx, fac, ASN_FAC_AGENTS)
     aw2 = _uid('kaw')
-    fb.op('JSLte', a=awant, b=b.const('i32', ASN_FAC_AGENTS), offset=aw2)
-    fb.op('Mov', dst=awant, src=b.const('i32', ASN_FAC_AGENTS))
+    fb.op('JSLte', a=awant, b=asn_n, offset=aw2)
+    fb.op('Mov', dst=awant, src=asn_n)
     fb.label(aw2)
     ahave = b.call(nb_on, spm, aslot)
     fb.op('JSGte', a=ahave, b=awant, offset='fchk')

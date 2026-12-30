@@ -9,7 +9,7 @@ from functools import lru_cache
 from rules.common import _has_trait, _uid, game_rows
 from rules.thresholds import _attr_index
 
-# Canonical councillor key -> ('attr', attribute_id) or ('trait', trait_id), verified in data.cdb.
+# Canonical councillor key -> ('attr', attribute_id) or ('trait', trait_id), verified in data.cdb (all 28 playable skirmish councillors).
 COUNCILLORS = {
     # Harkonnen
     'cron': ('attr', 'Outpost_OnTAbilityStart_TRes2Gain_PerEmptySlot_Flat'),  # SlavemasterPassive
@@ -20,28 +20,32 @@ COUNCILLORS = {
     'irulan': ('attr', 'Faction_DuplicateEachBuildingLimit_Flat'),            # IrulanPassive
     'mohaim': ('attr', 'Landsraad_CharterInvestmentScore_ARatio'),            # MohiamPassive
     'garon': ('trait', 'ZumPassive'),                                         # ZumPassive
+    'fenring': ('attr', 'WorldEvent_NoZoneOwner'),                            # FenringPassive
     # Atreides
     'jessica': ('attr', 'Allow_PeaceForce'),                                  # JessicaPassive
     'paul': ('attr', 'OnAlly_Sietch_RevealNearestSietch'),                    # PaulPassive
-    'duncan': ('attr', 'OnStart_NearestSietch_SetRelation'),                  # DuncanPassive
     'thufir': ('attr', 'Agt_StartingTrait_Flat'),                             # ThufirPassive
+    'yueh': ('attr', 'Infantry_Life_ARatio'),                                 # YuehPassive
     # Fremen
     'jamis': ('trait', 'JamisPassive'),                                       # JamisPassive
-    'chani': ('attr', 'TRes_ProdPerAdjacentNeutralRegion_Flat'),              # ChaniPassive
     'stilgar': ('trait', 'StilgarPassive'),                                   # StilgarPassive
-    'otheym': ('attr', 'Army_NoNearbyAlly_GainTTrait'),                       # OtheymPassive
+    'shimoom': ('attr', 'Outpost_TResProd_PerEmptySlot_Flat'),                # ShimoomPassive
+    'ramallo': ('attr', 'TRes_ProdPerTUnit2_Flat'),                           # RamalloPassive
     # Smugglers
     'stakkanov': ('attr', 'Village_NotAdjacentToSelfRegion_GainTTrait'),      # OperativePassive
-    'staban': ('attr', 'UH_ExtensionSlot_Flat'),                              # StabanPassive
+    'staban': ('attr', 'UH_ExtensionSlot_Flat'),                              # StabbanPassive
     'lingar': ('trait', 'LingarPassive'),                                     # LingarPassive
-    'bannerjee': ('attr', 'OperationOnZone_GiveRegionTTrait'),                # BannerjeePassive
+    'intelbroker': ('attr', 'Trade_GainInfiltrationLevelInFaction_Flat'),     # IntelBrokerPassive
     # Ecaz
     'mesa': ('attr', 'Outpost_Abandon_RefundAuthorityCaptureCost_ARatio'),    # MesaPassive
-    'whitmore': ('trait', 'WhitmorePassive'),                                 # WhitmorePassive
     'sanya': ('trait', 'SanyaPassive'),                                       # SanyaPassive
-    'ilesa': ('trait', 'IlesaPassive'),                                       # IlesaPassive
+    'rivvy': ('attr', 'Army_MaxLevel_GainTTrait'),                            # RivvyPassive
+    'ibbo': ('trait', 'IbboVipp'),                                            # IbboVipp
     # Vernius
     'bronso': ('attr', 'Faction_Outpost_Cost_SingleAdjacentRegion_MRatio'),   # BronsoPassive
+    'bolig': ('attr', 'Allow_MainBuildingSimultaneousConstruction_SameDistrict_Flat'),  # BoligPassive
+    'cammar': ('attr', 'Faction_TResGain_OnWar_Flat'),                        # CammarPassive
+    'tessia': ('attr', 'Mission_Infiltration_RequiredLevelReduction_Flat'),   # TessiaPassive
 }
 
 

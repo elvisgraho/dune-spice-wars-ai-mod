@@ -1,0 +1,91 @@
+"""Atreides A_Frigate (Kraken): medevac pickup of critical allies + smart Disembark."""
+from rules.common import FB, B, _army_loop, _log_ev, _my_armies, _ratio
+from rules.shipbrain import _cached_fn, _ship_use_ability
+
+AFRIG_PICK_R = 45.0
+AFRIG_PICK_HP = 0.35
+AFRIG_EJECT_HP = 0.25
+AFRIG_DROP_HP = 0.60
+AFRIG_TROOP_HP = 0.70
+
+
+def build_atreides_frigate(cx, helpers, new_ids):
+    """Atreides A_Frigate (Kraken): medevac pickup of critical allies (<35% HP within 45u) + smart Disembark."""
+    def _build():
+        fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('logic.faction.AbilityManager')], cx.t('void'))
+        b = B(fb)
+        void = fb.reg(cx.t('void'))
+        guard = fb.try_()
+        fb.op('JNull', reg=0, offset='end')
+        fb.op('JNull', reg=1, offset='end')
+        fb.op('JNull', reg=2, offset='end')
+        cc = b.field(1, 'carrierComp')
+        fb.op('JNull', reg=cc, offset='end')
+        ae = fb.reg(cx.t('ent.Entity'))
+        fb.op('Mov', dst=ae, src=1)
+        ncarr = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=ncarr, src=b.const('i32', 0))
+        carr = b.cast(fb.get(cc, 'carried', 'array'), 'hl.types.ArrayObj')
+        fb.op('JNull', reg=carr, offset='cnt_ok')
+        fb.op('Mov', dst=ncarr, src=b.field(carr, 'length'))
+        fb.label('cnt_ok')
+
+        # 1. Medevac pickup (carried < 6)
+        fb.op('JSGte', a=ncarr, b=b.const('i32', 6), offset='chk_dis')
+        arr, alen = _my_armies(fb, b, 0, 'chk_dis')
+        i = fb.reg(cx.t('i32'))
+        r_pk, hp_pk = b.const('f64', AFRIG_PICK_R), _ratio(fb, b, AFRIG_PICK_HP)
+        ally_e = fb.reg(cx.t('ent.Entity'))
+        ally = _army_loop(fb, b, arr, alen, i, 'mlp', 'chk_dis')
+        fb.op('JEq', a=ally, b=1, offset='mlp')
+        fb.op('JNotNull', reg=b.field(ally, 'harvestComponent'), offset='mlp')
+        fb.op('JNotNull', reg=b.field(ally, 'occupiedStructure'), offset='mlp')
+        fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ally), offset='mlp')
+        fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', ally), offset='mlp')
+        fb.op('Mov', dst=ally_e, src=ally)
+        fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', ally_e), b=hp_pk, offset='mlp')
+        fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, ally_e), b=r_pk, offset='mlp')
+        fb.op('JFalse', cond=b.call('ent.Entity.canCarryEntity', ae, ally_e), offset='mlp')
+        b.call('ent.Entity.carryEntity', ae, ally_e)
+        _log_ev(fb, b, cx, helpers, 'shipab', [('f', fb.get(0, 'kind')), ('u', ae), ('ab', 'Medevac'), ('act', 'medevac')])
+        fb.op('Incr', dst=ncarr)
+        fb.op('JSLt', a=ncarr, b=b.const('i32', 6), offset='mlp')
+
+        # 2. Disembark (safe own-land drop, emergency eject <25% HP, or healthy combat drop)
+        fb.label('chk_dis')
+        fb.op('JSLte', a=ncarr, b=b.const('i32', 0), offset='end')
+        khp = b.call('ent.Entity.get_lifeRatio', ae)
+        fb.op('JSLt', a=khp, b=_ratio(fb, b, AFRIG_EJECT_HP), offset='do_dis')
+        fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='chk_drop')
+        th = fb.reg(cx.t('f64'))
+        fb.op('Call3', dst=th, fun=helpers['threat'], arg0=0, arg1=ae, arg2=b.const('f64', 60.0))
+        fb.op('JSGt', a=th, b=b.const('f64', 0), offset='chk_drop')
+        z = b.call('ent.Entity.get_zone', ae)
+        fb.op('JNull', reg=z, offset='chk_drop')
+        fb.op('JEq', a=b.field(z, 'owner'), b=0, offset='do_dis')
+        fb.label('chk_drop')
+        fb.op('JSLt', a=khp, b=_ratio(fb, b, AFRIG_DROP_HP), offset='end')
+        fb.op('JNull', reg=carr, offset='end')
+        th2 = fb.reg(cx.t('f64'))
+        fb.op('Call3', dst=th2, fun=helpers['threat'], arg0=0, arg1=ae, arg2=b.const('f64', 90.0))
+        fb.op('JSLte', a=th2, b=b.const('f64', 0), offset='end')
+        k = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=k, src=b.const('i32', 0))
+        hp_tr = _ratio(fb, b, AFRIG_TROOP_HP)
+        b.loop_head('clp')
+        fb.op('JSGte', a=k, b=b.field(carr, 'length'), offset='end')
+        ce = b.as_a(b.call('hl.types.ArrayObj.getDyn', carr, k), 'ent.Entity', 'cnxt')
+        fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', ce), b=hp_tr, offset='do_dis')
+        fb.label('cnxt')
+        fb.op('Incr', dst=k)
+        fb.op('JAlways', offset='clp')
+        fb.label('do_dis')
+        ok = _ship_use_ability(fb, b, cx, 2, 1, 'Disembark', new_ids=new_ids)
+        fb.op('JFalse', cond=ok, offset='end')
+        _log_ev(fb, b, cx, helpers, 'shipab', [('f', fb.get(0, 'kind')), ('u', ae), ('ab', 'Disembark'), ('act', 'disembark')])
+        fb.label('end')
+        fb.end_try(guard)
+        fb.op('Ret', ret=void)
+        return fb.build()
+
+    return _cached_fn(cx, '_ship_atreides_frig', new_ids, _build)
