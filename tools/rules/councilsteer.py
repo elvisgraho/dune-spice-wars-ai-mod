@@ -2,7 +2,7 @@
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.ballotviews import _choice_text, _faction_list, _null_arg, _open_votes, _pick_choice, _same_choice
-from rules.councilgate import emit_seat_unbeatable
+from rules.councilgate import emit_seat_unbeatable, emit_deny_gov_target
 from rules.councilpledge import emit_pledge_cap_clamp, emit_pledge_skip
 
 LM = 'logic.state.LandsraadManager.'
@@ -187,13 +187,22 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
     fb.op('JEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('deny'))), b=zi, offset=isw)
     fb.op('JNotEq', a=b.call('String.__compare', obj, fb.dyn(fb.string('watch'))), b=zi, offset=done)
     fb.label(isw)
-    fb.op('JNull', reg=csk, offset=done)
     # nobody who can take the Governor: no slot to deny (govlead 023737 g601: three factions paid 30 Influence with every
     # faction `inel`); `tgf` is the faction the deny is about (public), eligible when CN_FINISH holds an entry for it
     fb.op('JNull', reg=tgf, offset=done)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CN_FINISH), fb.dyn(tgf)), offset=done)
+    tgt_c, ovr = fb.reg(cx.t('String')), fb.reg(i32)
+    fb.op('Mov', dst=tgt_c, src=csk)
+    fb.op('Mov', dst=ovr, src=zi)
+    fb.op('Mov', dst=need, src=zi)
+    emit_deny_gov_target(fb, b, cx, lm, x, obj, gk, csk, tgf, facs, nf, tgt_c, need, ovr, done)
+    fb.op('JNull', reg=tgt_c, offset=done)
     fb.op('Mov', dst=sc, src=b.call(LM + 'getCharterPriority', lm, gk))
-    fb.op('Mov', dst=cs, src=b.call(LM + 'getCharterPriority', lm, csk))
+    fb.op('Mov', dst=cs, src=b.call(LM + 'getCharterPriority', lm, tgt_c))
+    fb.op('Mov', dst=inc, src=b.call(LM + 'getInvestmentIncrement', lm, x))
+    fb.op('JSLte', a=inc, b=zi, offset=done)
+    ovr_cost, skip_seat = _uid('cnbc'), _uid('cnbs')
+    fb.op('JNotEq', a=ovr, b=zi, offset=ovr_cost)
     # the pursuer answers in the same pass with every click its stock pays, so the lead the block must hold at the lock is
     # what the leader `tgf` can still add at its last pass (`emit_pursuer_reach`), not 1 (govlead 023737 C9: 252 against 251,
     # Fremen clicked 253 at the last pass). Below the minimum the charter is not chosen at all, but the leader keeps clicking:
@@ -207,8 +216,6 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
     fb.op('Add', dst=fsc, a=fsc, b=fpr)
     fb.op('JSLt', a=fsc, b=b.const('f64', CN_CHARTER_MIN), offset=done)
     fb.label(okmin)
-    fb.op('Mov', dst=inc, src=b.call(LM + 'getInvestmentIncrement', lm, x))
-    fb.op('JSLte', a=inc, b=zi, offset=done)
     fb.op('ToSFloat', dst=fneed, src=sc)
     fb.op('Add', dst=fneed, a=fneed, b=fpr)
     fb.op('ToSFloat', dst=finc, src=cs)
@@ -217,6 +224,7 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
     fb.op('JSLte', a=fneed, b=b.const('f64', 0), offset=done)  # already ahead of everything the pursuer can add
     fb.op('Add', dst=fneed, a=fneed, b=b.const('f64', 0.9997))
     fb.op('Mov', dst=need, src=b.to_int(fneed))  # ceil: the pursuer's reach is fractional
+    fb.label(ovr_cost)
     fb.op('ToSFloat', dst=fneed, src=need)
     fb.op('ToSFloat', dst=finc, src=inc)
     fb.op('Add', dst=fneed, a=fneed, b=finc)
@@ -227,7 +235,9 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
     fb.op('JSGte', a=cost, b=rsv, offset=done)  # the ballot is not dearer than the clicks
     # the leader already sits on the Governor charter: the clicks only put LossOfRights on the agenda, worth it when its ballot
     # can be won (rules/councilgate.py; govopen 073058: 19 clicks, ~190 Influence, 517 votes against 896)
+    fb.op('JNotEq', a=ovr, b=zi, offset=skip_seat)
     emit_seat_unbeatable(fb, b, cx, lm, x, gk, tgf, facs, nf, cost, done)
+    fb.label(skip_seat)
     fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
     reach, rich = fb.reg(f64), fb.reg(i32)
     fb.op('Mov', dst=rich, src=zi)
@@ -238,12 +248,12 @@ def emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
     # while Atreides 818 and Smugglers 488 sat out)
     fb.op('JNotEq', a=rich, b=zi, offset=done)
     fb.op('JTrue', cond=b.call(LM + 'isInCouncil', lm), offset=done)
-    fb.op('JFalse', cond=b.call(LM + 'canInvestOnCharter', lm, x, csk), offset=done)
-    fb.op('EnumIndex', dst=er, value=b.call(LM + 'investOnCharter', lm, x, csk))
+    fb.op('JFalse', cond=b.call(LM + 'canInvestOnCharter', lm, x, tgt_c), offset=done)
+    fb.op('EnumIndex', dst=er, value=b.call(LM + 'investOnCharter', lm, x, tgt_c))
     fb.op('Mov', dst=inf1, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
-    fb.op('Mov', dst=sc2, src=b.call(LM + 'getCharterPriority', lm, csk))
+    fb.op('Mov', dst=sc2, src=b.call(LM + 'getCharterPriority', lm, tgt_c))
     _log_ev(fb, b, cx, helpers, 'cnact',
-            [('f', fb.get(x, 'kind')), ('act', 'block'), ('r', csk), ('n', sc2), ('want', sc), ('inf', inf0),
+            [('f', fb.get(x, 'kind')), ('act', 'block'), ('r', tgt_c), ('n', sc2), ('want', sc), ('inf', inf0),
              ('inf2', inf1), ('obj', obj), ('cs', cs), ('tg', cost), ('cap', reach), ('res', er)])
     fb.label(done)
 

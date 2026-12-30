@@ -11,6 +11,8 @@ from rules.govlane import gov_lane
 from rules.vgate import vanilla_gate
 
 LM = 'logic.state.LandsraadManager.'
+RM = 'logic.state.ResolutionManager.'
+CN_HOLD_THREAT_MIN = 20  # rival investment on DuneGovernor / CouncilSpeaker that triggers sitting-Governor decoy defense
 
 
 def _has_agenda_res(fb, b, cx, lm, kind_lit, no_lbl):
@@ -187,6 +189,113 @@ def skip_unwinnable_governor(fb, b, cx, x, lm, facs, nf, skip, helpers=None):
     fb.op('JSLt', a=per, b=opp, offset=skip)
 
 
+def _emit_gov_wall(fb, b, cx, helpers, x, opp, mxo, dst):
+    """f64 register `dst` = opposition vote wall for faction `x`. When `gov_lane == 1`, relax to
+    `0.5 * (opp + mxo)` (`max_rival + 0.5 * sum_other_rivals`) instead of `opp + CN_TIE_VOTES + CN_PURSUE_MARGIN + 1`."""
+    zi = b.const('i32', 0)
+    gl = fb.reg(cx.t('i32'))
+    gl_n, gl_d = _uid('cngn'), _uid('cngd')
+    gov_lane(fb, b, cx, helpers, x, gl)
+    fb.op('JEq', a=gl, b=zi, offset=gl_n)
+    fb.op('Add', dst=dst, a=opp, b=mxo)
+    fb.op('Mul', dst=dst, a=dst, b=_ratio(fb, b, 0.5))
+    fb.op('JAlways', offset=gl_d)
+    fb.label(gl_n)
+    fb.op('Add', dst=dst, a=opp, b=b.const('f64', CN_TIE_VOTES + CN_PURSUE_MARGIN + 1))
+    fb.label(gl_d)
+
+
+def emit_hold_decoy(fb, b, cx, helpers, x, lm, obj, gk, floor):
+    """Sitting-Governor (`obj == 'hold'`) defensive charter investment: when `DuneGovernor` or (if `x` holds
+    `CouncilSpeaker`) `CouncilSpeaker` is the top-invested charter or has rival investment (`>= CN_HOLD_THREAT_MIN`),
+    spend surplus Influence strictly above `floor` (`inf_reserve`, preserving `LossOfRights` NO votes) on the
+    highest-already-invested safe eligible decoy charter to push it to `max(CN_CHARTER_MIN, threat + 1)` and bump
+    `DuneGovernor` / `CouncilSpeaker` off the next Landsraad ballot."""
+    f64, i32, string = cx.t('f64'), cx.t('i32'), cx.t('String')
+    zi, one = b.const('i32', 0), b.const('i32', 1)
+    done = _uid('cnhd')
+    _ne(fb, b, obj, 'hold', done)
+    fb.op('JTrue', cond=b.call(LM + 'isInCouncil', lm), offset=done)
+    st = _state(fb, b, cx)
+    fb.op('JNull', reg=st, offset=done)
+    res = b.field(st, 'resolutions')
+    fb.op('JNull', reg=res, offset=done)
+    av = b.call(RM + 'getAvailableCharters', res)
+    fb.op('JNull', reg=av, offset=done)
+    threat, ssc, owns_spk, bsc, i, n, tgt, er, sc2 = (fb.reg(i32) for _ in range(9))
+    inf0, inf1, avail = (fb.reg(f64) for _ in range(3))
+    dk = _nul(fb, string)
+    fb.op('Mov', dst=threat, src=b.call(LM + 'getCharterPriority', lm, gk))
+    fb.op('Mov', dst=owns_spk, src=zi)
+    fb.op('Mov', dst=bsc, src=b.const('i32', -1))
+    fb.op('Mov', dst=er, src=zi)
+    fb.op('Mov', dst=sc2, src=zi)
+    spk_no = _uid('cnhs')
+    sown = b.call(RM + 'getCharterOwner', res, fb.string('CouncilSpeaker'))
+    fb.op('JNull', reg=sown, offset=spk_no)
+    fb.op('JNotEq', a=sown, b=x, offset=spk_no)
+    fb.op('Mov', dst=owns_spk, src=one)
+    fb.op('Mov', dst=ssc, src=b.call(LM + 'getCharterPriority', lm, fb.string('CouncilSpeaker')))
+    fb.op('JSLte', a=ssc, b=threat, offset=spk_no)
+    fb.op('Mov', dst=threat, src=ssc)
+    fb.label(spk_no)
+    fb.op('JSLte', a=threat, b=zi, offset=done)  # nobody invested on DuneGovernor or owned CouncilSpeaker
+    # Find the highest-already-invested safe eligible decoy charter (not DuneGovernor, not owned CouncilSpeaker)
+    lp, dn, sk_sp, pick = (_uid(p) for p in ('cndl', 'cndn', 'cnds', 'cndp'))
+    fb.op('Mov', dst=i, src=zi)
+    fb.op('Mov', dst=n, src=b.field(av, 'length'))
+    b.loop_head(lp)
+    fb.op('JSGte', a=i, b=n, offset=dn)
+    e = b.call('hl.types.ArrayObj.getDyn', av, i)
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset=lp)
+    eid = fb.get(e, 'id')
+    fb.op('JNull', reg=eid, offset=lp)
+    cid = b.cast(eid, 'String')
+    fb.op('JEq', a=b.call('String.__compare', cid, fb.dyn(gk)), b=zi, offset=lp)
+    fb.op('JEq', a=owns_spk, b=zi, offset=sk_sp)
+    fb.op('JEq', a=b.call('String.__compare', cid, fb.dyn(fb.string('CouncilSpeaker'))), b=zi, offset=lp)
+    fb.label(sk_sp)
+    fb.op('JFalse', cond=b.call(LM + 'isCharterEligible', lm, e), offset=lp)
+    fb.op('JFalse', cond=b.call(LM + 'canInvestOnCharter', lm, x, cid), offset=lp)
+    ps = b.call(LM + 'getCharterPriority', lm, cid)
+    fb.op('JNull', reg=dk, offset=pick)
+    fb.op('JSLte', a=ps, b=bsc, offset=lp)
+    fb.label(pick)
+    fb.op('Mov', dst=bsc, src=ps)
+    fb.op('Mov', dst=dk, src=cid)
+    fb.op('JAlways', offset=lp)
+    fb.label(dn)
+    fb.op('JNull', reg=dk, offset=done)
+    # Trigger only when threatened: threat >= CN_HOLD_THREAT_MIN or threat is currently >= best decoy
+    th_ok = _uid('cndt')
+    fb.op('JSGte', a=threat, b=b.const('i32', CN_HOLD_THREAT_MIN), offset=th_ok)
+    fb.op('JSLt', a=threat, b=bsc, offset=done)
+    fb.label(th_ok)
+    fb.op('Add', dst=tgt, a=threat, b=one)
+    tg_ok = _uid('cndg')
+    fb.op('JSGte', a=tgt, b=b.const('i32', CN_CHARTER_MIN), offset=tg_ok)
+    fb.op('Mov', dst=tgt, src=b.const('i32', CN_CHARTER_MIN))
+    fb.label(tg_ok)
+    clk = _uid('cndc')
+    b.loop_head(clk)
+    fb.op('Mov', dst=sc2, src=b.call(LM + 'getCharterPriority', lm, dk))
+    fb.op('JSGte', a=sc2, b=tgt, offset=done)
+    fb.op('Mov', dst=inf0, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
+    fb.op('Sub', dst=avail, a=inf0, b=floor)
+    fb.op('JSLt', a=avail, b=b.const('f64', CN_INV_COST), offset=done)  # keep CN_RESERVE / LossOfRights NO votes intact
+    fb.op('JFalse', cond=b.call(LM + 'canInvestOnCharter', lm, x, dk), offset=done)
+    fb.op('EnumIndex', dst=er, value=b.call(LM + 'investOnCharter', lm, x, dk))
+    fb.op('Mov', dst=inf1, src=b.call('ent.Faction.getResource', x, b.const('i32', RES_INFLUENCE)))
+    fb.op('Mov', dst=sc2, src=b.call(LM + 'getCharterPriority', lm, dk))
+    _log_ev(fb, b, cx, helpers, 'cnact',
+            [('f', fb.get(x, 'kind')), ('act', 'decoy'), ('r', dk), ('n', sc2), ('want', tgt),
+             ('inf', inf0), ('inf2', inf1), ('obj', obj), ('cs', threat), ('tg', floor), ('res', er)])
+    fb.op('JSGte', a=inf1, b=inf0, offset=done)
+    fb.op('JAlways', offset=clk)
+    fb.label(done)
+
+
 def emit_objectives(fb, b, cx, helpers, limits, sc, rdy, nx, lm, gk, cs, csk, facs, nf):
     """Choose objectives only after every candidate's forecast is current. Keep the raw
     eligibility flag for cnobj even when the candidate falls short on votes."""
@@ -358,10 +467,12 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('Mov', dst=obj, src=fb.string('dilute'))
     fb.label(setd)
     # ---- the reserve: the usable votes of the side we must beat, less our own vote income, plus the clicks the charter needs
-    opp, ut = fb.reg(f64), fb.reg(f64)
+    opp, mxo, ut, wall = (fb.reg(f64) for _ in range(4))
     oi = fb.reg(i32)
     y = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=opp, src=zero)
+    fb.op('Mov', dst=mxo, src=zero)
+    fb.op('Mov', dst=wall, src=zero)
     fb.op('Mov', dst=oi, src=zi)
     nulu = _null_arg(fb, cx, LM + 'getFactionSpendableVotes', 2)
     # pursue / hold: the opposition is read from public facts, never from another faction's own objective (`cnobj` is that
@@ -392,6 +503,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.label('cnyu')
     fb.op('ToSFloat', dst=ut, src=b.call(LM + 'getFactionSpendableVotes', lm, y, nulu))
     fb.op('Add', dst=opp, a=opp, b=ut)
+    fb.op('JSLte', a=ut, b=mxo, offset='cnyl')
+    fb.op('Mov', dst=mxo, src=ut)
     fb.op('JAlways', offset='cnyl')
     fb.label('cnyd')
     fb.op('Sub', dst=rsv, a=opp, b=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', CN_RES_VOTE)))
@@ -417,8 +530,8 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('Mov', dst=cv2, src=cv)
     fb.label('cnohnc')
     fb.op('Add', dst=per, a=cv2, b=b.call('ent.Faction.getCachedResNetProd', x, b.const('i32', CN_RES_VOTE)))
-    fb.op('Add', dst=rem, a=opp, b=b.const('f64', CN_TIE_VOTES + CN_PURSUE_MARGIN + 1))
-    fb.op('JSGte', a=per, b=rem, offset='cnohok')
+    _emit_gov_wall(fb, b, cx, helpers, x, opp, mxo, wall)
+    fb.op('JSGte', a=per, b=wall, offset='cnohok')
     fb.op('Mov', dst=rsv, src=zero)
     _ne(fb, b, obj, 'pursue', skipi)  # hold keeps its tag; a hopeless pursue is `pursue/wait` with rsv 0
     fb.op('Mov', dst=afd, src=zi)
@@ -456,8 +569,7 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     # reserve stays (the stock is the bank of the next council), no click
     fb.op('ToSFloat', dst=cv2, src=b.call(LM + 'getFactionSpendableVotes', lm, x, nulu))
     fb.op('Sub', dst=cv2, a=cv2, b=cv)
-    fb.op('Add', dst=per, a=opp, b=b.const('f64', CN_TIE_VOTES + CN_PURSUE_MARGIN + 1))
-    fb.op('JSGte', a=cv2, b=per, offset=wnok)
+    fb.op('JSGte', a=cv2, b=wall, offset=wnok)
     fb.op('Mov', dst=afd, src=zi)
     fb.op('JAlways', offset=skipi)
     fb.label(wnok)
@@ -526,10 +638,13 @@ def _objective(fb, b, cx, helpers, x, hold, el, sc, rdy, nx, lm, gk, cs, csk, fa
     fb.op('JSGte', a=inf1, b=inf0, offset=idone)  # nothing was paid: the engine refused
     fb.op('JAlways', offset=clk)
     fb.label(idone)
+    floor = inf_reserve(fb, b, cx, x, fb.reg(f64))
+    # ---- hold: sitting Governor bumps DuneGovernor / owned CouncilSpeaker off the next ballot using surplus above reserve
+    emit_hold_decoy(fb, b, cx, helpers, x, lm, obj, gk, floor)
     # ---- deny: keep the Governor charter off the next agenda by out-investing it, when that is cheaper than the ballot
     emit_outbid(fb, b, cx, helpers, x, lm, obj, gk, csk, rsv, nx, facs, nf, tgf)
     # ---- the surplus: Influence above every plan's reserve buys the best charter the faction can win and use onto the agenda
-    emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, inf_reserve(fb, b, cx, x, fb.reg(f64)))
+    emit_surplus_invest(fb, b, cx, helpers, x, lm, obj, gk, facs, nf, floor)
 
 
 def gov_finish(fb, b, cx, fac, dst, missing):

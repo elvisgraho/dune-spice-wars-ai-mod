@@ -4,9 +4,15 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
-- **Step 100 (verified offline, live in Match #143 `corrino-gov`):** Charter weaker-truce-partner kingmaker voting (`ballotviews.py`, `council.py`, `councillead.py`, `councilinv.py`, `councilsmart.py`).
+- **Step 101 (verified offline, queued for live all-wincon sweep `corrino-dom` / `hark-sce` / `hark-sce-mod4`):** Competitive Governorship Charter defense & offense (`councilobj.py`, `councilgate.py`, `councilsteer.py`, `mainrank.py`).
+  - Sitting-Governor decoy defense (`councilobj.py` `emit_hold_decoy`): when `obj == 'hold'`, invests surplus Influence above `LossOfRights` `inf_reserve` into a safe decoy charter (`act='decoy'`) to keep `DuneGovernor` and owned `CouncilSpeaker` off the next Landsraad ballot.
+  - Enemy-Governor counterplay (`councilgate.py` `emit_deny_gov_target` + `councilsteer.py` `emit_outbid`): prefers `CouncilSpeaker` when the enemy Governor holds Speaker (stripping their `LossOfRights` reroll), else invests in `DuneGovernor` (when `canInvestOnCharter` is legal and `LossOfRights` vote gate fails) to force a revote / reset the 30-day timer.
+  - `gov_lane` vote-wall consistency in `councilobj.py` (`hlchk`/`afok`) and `Main_Embassy` `mdead why=mix` exemption (`mainrank.py`) when `gov_lane == 1` & `Standing < 450`.
+
+- **Step 100 (`ff093a2`, live-verified in Match #143):** Charter weaker-truce-partner kingmaker voting (`ballotviews.py`, `council.py`, `councillead.py`, `councilinv.py`, `councilsmart.py`).
   - Added cached HL helper `emit_pick_charter_ally` (`ballotviews.py`, 795L): when `fac` is ineligible on a Charter ballot and a stronger rival/leader is contesting it, prefers a strictly weaker truce partner (`areAtPeace` & `heg < top_rival_heg`, tie-breaking by open votes then lowest Hegemony) over war/stronger candidates.
   - Wired all 4 ineligible-Charter call sites: `DuneGovernor` deny (`council.py`), `LEAD_DENY` (`councillead.py`), Charter spoiler (`councilinv.py`), and spare 0-Influence standing-vote reallocation (`councilsmart.py`).
+  - **Match #143 (`corrino-gov`, `ff093a2`, `20261230-113414-fa2660c7-f19ca67932.log`):** **WIN — Corrino Political (Dune Governorship) at `g=7,504` (`blk=0`)** (`HEALTH OK`, 0 invalid rows, `0` Corrino warnings, `99/99` `100%` post-flee worm survival, `24` ops, `Carthag` `99% -> 33%`). 2nd clean organic Political win in 3 `corrino-gov` seeds.
 
 - **Step 99 (`fcc2f40`, live-verified in Matches #141–142):** Organic Political (Dune Governorship) victory lane (`govlane.py`, `councilobj.py`, `council.py`, `standpact.py`, `opsbrain/agents.py`, `research/catalog.py`, `research/producers.py`, `econ.py`, `mainrank.py`, `testbed/scenarios/corrino-gov.json`).
   - Added cached `gov_lane` helper (`govlane.py`, 102L): activates for Landsraad-eligible houses when Political is enabled AND (`ROUTES_RAW == 4`, OR Political councillor `mohiam`/`garon`/`ibbo`, OR `Standing >= 300` with `>= 1` Charter).

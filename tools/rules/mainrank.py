@@ -749,10 +749,11 @@ def _emit_mil_cp_bonus(fb, b, cx, ks, res):
     fb.label(done)
 
 
-def _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_out, ok_lbl, space_lbl, mix_lbl, end_lbl):
+def _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_out, ok_lbl, space_lbl, mix_lbl, end_lbl, gov_on=None):
     """Verify `ks` has a valid open pure district on active main base `s` using vanilla's `findBestDistrict(s, ks)`,
-    a district-purity guard against `mdom[s]` (skipped ONLY for Vernius `District_Auto_Split` and `Main_Bazaar`
-    `AllDistricts_Eligible`), and a single `checkAddUpgrade(up, ks, &d)` call. Stores `d_reg` into `d_out`."""
+    a district-purity guard against `mdom[s]` (skipped ONLY for Vernius `District_Auto_Split`, `Main_Bazaar`
+    `AllDistricts_Eligible`, and `gov_lane` `Main_Embassy` while Standing < 450), and a single
+    `checkAddUpgrade(up, ks, &d)` call. Stores `d_reg` into `d_out`."""
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', s), offset=end_lbl)
     d_reg = b.call('logic.ai.$BuildingManager.findBestDistrict', s, ks)
     fb.op('Mov', dst=d_out, src=d_reg)
@@ -764,6 +765,13 @@ def _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_out, ok_lbl, space_lbl, 
     zi = b.const('i32', 0)
     fb.op('JEq', a=dom_reg, b=zi, offset=pur_ok)
     fb.op('JSGte', a=d_reg, b=b.const('i32', 10), offset=pur_ok)
+    if gov_on is not None:
+        gl_sk = pu + 'gl'
+        fb.op('JEq', a=gov_on, b=zi, offset=gl_sk)
+        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Embassy'))), b=zi, offset=gl_sk)
+        fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', CN_RES_STANDING)),
+              b=b.const('f64', 450), offset=pur_ok)
+        fb.label(gl_sk)
     fk = fb.get(1, 'kind')
     fb.op('JNull', reg=fk, offset=pu + 'nv')
     fb.op('JEq', a=b.call('String.__compare', b.cast(fk, 'String'), fb.dyn(fb.string('Vernius'))), b=zi, offset=pur_ok)
@@ -1069,11 +1077,11 @@ def build_main_rank(cx, helpers, new_ids):
     fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
     fb.op('JAlways', offset='end')
     fb.label('m_flok')
-    _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_reg, 'm_okd', 'dsp', 'dmix', 'end')
-    fb.label('m_okd')
     from rules.govlane import gov_lane
     gov_on = fb.reg(cx.t('i32'))
     gov_lane(fb, b, cx, helpers, 1, gov_on, new_ids=new_ids)
+    _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_reg, 'm_okd', 'dsp', 'dmix', 'end', gov_on=gov_on)
+    fb.label('m_okd')
 
     # Usable-now tests (emitted once)
     fb.op('JEq', a=u_reg, b=b.const('i32', 0), offset='m_oku')
