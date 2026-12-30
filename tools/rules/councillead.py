@@ -61,7 +61,7 @@ left there (`lost` dropped it behind the leader's tentative 583 that it cut to 9
 each charter's first election is +20 Standing and 2000 Solari toward the Governor's 450, and the first one is the prerequisite.
 Row `ch` `deny`."""
 from rules.common import *  # noqa: F401,F403
-from rules.ballotviews import _faction_list, _open_votes, _null_arg, _pick_choice, _tally
+from rules.ballotviews import _choice_faction, _faction_list, _open_votes, _null_arg, _pick_choice, _tally, emit_pick_charter_ally
 from rules.wrappers import _nul
 from rules.councilden import emit_defence, emit_pool_room
 from rules.hegvalue import RES_HEGEMONY
@@ -214,32 +214,10 @@ def emit_lead_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, skip):
     fb.op('JNotNull', reg=ch, offset=picked)
     _pick_choice(fb, b, cx, tr, 'self', fb.dyn(b.cast(fb.get(fac, 'kind'), 'String')), ch)
     fb.op('JNotNull', reg=ch, offset=picked)
-    ca0 = b.cast(fb.get(tr, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=ca0, offset=picked)
-    n0 = b.field(ca0, 'length')
-    e0 = fb.reg(cx.t('EResolutionChoice'))
-    te0 = fb.reg(mb.constructs[fi].params[0].value)
-    ix0, i0, bv0, av0 = (fb.reg(i32) for _ in range(4))
-    fb.op('Mov', dst=i0, src=zi)
-    fb.op('Mov', dst=bv0, src=b.const('i32', -1))
-    dlq = _uid('cldl')
-    b.loop_head(dlq)
-    fb.op('JSGte', a=i0, b=n0, offset=picked)
-    fb.op('Mov', dst=e0, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca0, i0), 'EResolutionChoice'))
-    fb.op('Incr', dst=i0)
-    fb.op('JNull', reg=e0, offset=dlq)
-    fb.op('EnumIndex', dst=ix0, value=e0)
-    fb.op('JNotEq', a=ix0, b=b.const('i32', fi), offset=dlq)
-    fb.op('EnumField', dst=te0, value=e0, construct=fi, field=0)
-    fb.op('JNull', reg=te0, offset=dlq)
-    fb.op('JEq', a=te0, b=lead, offset=dlq)
-    fb.op('JEq', a=te0, b=rival, offset=dlq)
-    _open_votes(fb, b, cx, tr, facs, nf, e0, av0)
-    fb.op('JSLte', a=av0, b=bv0, offset=dlq)
-    fb.op('Mov', dst=bv0, src=av0)
-    fb.op('Mov', dst=ch, src=e0)
-    fb.op('Mov', dst=xf, src=te0)
-    fb.op('JAlways', offset=dlq)
+    emit_pick_charter_ally(fb, b, cx, helpers, st, fac, tr, lead, rival, ch)
+    fb.op('JNull', reg=ch, offset=picked)
+    _choice_faction(fb, b, cx, ch, xf)
+    fb.op('JAlways', offset=picked)
     fb.label(dnn)
     _pick_choice(fb, b, cx, tr, 'self', fb.dyn(b.cast(fb.get(xf, 'kind'), 'String')), ch)
     fb.label(picked)

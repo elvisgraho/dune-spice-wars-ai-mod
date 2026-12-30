@@ -3,6 +3,7 @@
 option, the votes every holder put on a choice (nothing is written), and the assessment itself. Split from council.py (the 1,300-line rule limit)."""
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.hegvalue import RES_HEGEMONY
 from rules.wrappers import _nul
 from rules.racewar import emit_racer
 
@@ -661,3 +662,134 @@ def _judge_congress(fb, b, cx, helpers, tr, fac, st, lm, ch, rvf, rvc, scb, scr)
     fb.op('JAlways', offset=lp2)
     fb.label(fin2)
     fb.label(ret)
+
+
+def _get_charter_ally_fn(cx, helpers, new_ids=None):
+    """Build (or reuse) cached HL helper `(st, fac, r, excl1, excl2) -> EResolutionChoice` stored in
+    `helpers['charter_ally']`: picks the best non-excluded living `RCFaction` candidate on Charter `r` to deny a
+    stronger rival (Tier 2: `areAtPeace` and Hegemony < top rival; Tier 1: `!areAtWar`; Tier 0: other; ties broken by
+    higher open votes on `r` then lower Hegemony). Fail-safe `try_()` returning `null`."""
+    fid = helpers.get('charter_ally')
+    if fid is not None:
+        if new_ids is not None:
+            new_ids.add(fid)
+        return fid
+    f64, i32 = cx.t('f64'), cx.t('i32')
+    ft, ect = cx.t('ent.Faction'), cx.t('EResolutionChoice')
+    fb = FB(cx, [cx.t('logic.state.State'), ft, cx.t('logic.state.CouncilResolution'), ft, ft], ect)
+    b = B(fb)
+    zi, one, two = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
+    zf = b.const('f64', 0)
+    heg_c = b.const('i32', RES_HEGEMONY)
+    mb = cx.code.types[ect].definition
+    fi = [k.name.resolve(cx.code) for k in mb.constructs].index('RCFaction')
+    fi_c = b.const('i32', fi)
+    res = _nul(fb, ect)
+    g = fb.try_()
+    for arg_i in (0, 1, 2):
+        fb.op('JNull', reg=arg_i, offset='end')
+    facs, nf = _faction_list(fb, b, 0, 'end')
+    ca = b.cast(fb.get(2, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=ca, offset='end')
+    n = b.field(ca, 'length')
+    bkl = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(0)), 'ent.Faction')
+    bkrv = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.RIVAL), fb.dyn(0)), 'ent.Faction')
+    vt1 = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(1)), 'ent.Faction')
+    vt2 = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT2), fb.dyn(1)), 'ent.Faction')
+    excl_all = (3, 4, bkl, bkrv, vt1, vt2)
+    i, ix, tier, ov, best_tier, best_votes = (fb.reg(i32) for _ in range(6))
+    top_heg, max_heg, che, best_heg = (fb.reg(f64) for _ in range(4))
+    e = _nul(fb, ect)
+    cand = _nul(fb, mb.constructs[fi].params[0].value)
+    fb.op('Mov', dst=top_heg, src=b.const('f64', -1))
+    fb.op('Mov', dst=max_heg, src=b.const('f64', -1))
+    fb.op('Mov', dst=che, src=zf)
+    fb.op('Mov', dst=best_heg, src=b.const('f64', 1000000000))
+    fb.op('Mov', dst=best_tier, src=b.const('i32', -1))
+    fb.op('Mov', dst=best_votes, src=b.const('i32', -1))
+    fb.op('Mov', dst=tier, src=zi)
+    fb.op('Mov', dst=ov, src=zi)
+    fb.op('Mov', dst=ix, src=zi)
+    # Pass 1: max Hegemony among rival/excluded candidates on `r` (fallback: max among all living non-`fac` candidates)
+    fb.op('Mov', dst=i, src=zi)
+    b.loop_head('p1_lp')
+    fb.op('JSGte', a=i, b=n, offset='p1_dn')
+    fb.op('Mov', dst=e, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca, i), 'EResolutionChoice'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset='p1_lp')
+    fb.op('EnumIndex', dst=ix, value=e)
+    fb.op('JNotEq', a=ix, b=fi_c, offset='p1_lp')
+    fb.op('EnumField', dst=cand, value=e, construct=fi, field=0)
+    fb.op('JNull', reg=cand, offset='p1_lp')
+    fb.op('JEq', a=cand, b=1, offset='p1_lp')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', cand), offset='p1_lp')
+    fb.op('Mov', dst=che, src=b.call('ent.Faction.getResource', cand, heg_c))
+    fb.op('JSLte', a=che, b=max_heg, offset='p1_rv')
+    fb.op('Mov', dst=max_heg, src=che)
+    fb.label('p1_rv')
+    for rx in excl_all:
+        fb.op('JEq', a=cand, b=rx, offset='p1_hit')
+    fb.op('JAlways', offset='p1_lp')
+    fb.label('p1_hit')
+    fb.op('JSLte', a=che, b=top_heg, offset='p1_lp')
+    fb.op('Mov', dst=top_heg, src=che)
+    fb.op('JAlways', offset='p1_lp')
+    fb.label('p1_dn')
+    fb.op('JSGte', a=top_heg, b=zf, offset='p2_st')
+    fb.op('Mov', dst=top_heg, src=max_heg)
+    # Pass 2: pick highest-tier non-excluded living candidate (open votes desc, Hegemony asc)
+    fb.label('p2_st')
+    fb.op('Mov', dst=i, src=zi)
+    b.loop_head('p2_lp')
+    fb.op('JSGte', a=i, b=n, offset='end')
+    fb.op('Mov', dst=e, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca, i), 'EResolutionChoice'))
+    fb.op('Incr', dst=i)
+    fb.op('JNull', reg=e, offset='p2_lp')
+    fb.op('EnumIndex', dst=ix, value=e)
+    fb.op('JNotEq', a=ix, b=fi_c, offset='p2_lp')
+    fb.op('EnumField', dst=cand, value=e, construct=fi, field=0)
+    fb.op('JNull', reg=cand, offset='p2_lp')
+    fb.op('JEq', a=cand, b=1, offset='p2_lp')
+    for rx in excl_all:
+        fb.op('JEq', a=cand, b=rx, offset='p2_lp')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', cand), offset='p2_lp')
+    fb.op('Mov', dst=che, src=b.call('ent.Faction.getResource', cand, heg_c))
+    fb.op('Mov', dst=tier, src=zi)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtPeace', 0, 1, cand), offset='p2_t1')
+    fb.op('JSGte', a=che, b=top_heg, offset='p2_t1')
+    fb.op('Mov', dst=tier, src=two)
+    fb.op('JAlways', offset='p2_sc')
+    fb.label('p2_t1')
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', 0, 1, cand), offset='p2_sc')
+    fb.op('Mov', dst=tier, src=one)
+    fb.label('p2_sc')
+    _open_votes(fb, b, cx, 2, facs, nf, e, ov)
+    fb.op('JSGt', a=tier, b=best_tier, offset='p2_tk')
+    fb.op('JSLt', a=tier, b=best_tier, offset='p2_lp')
+    fb.op('JSGt', a=ov, b=best_votes, offset='p2_tk')
+    fb.op('JSLt', a=ov, b=best_votes, offset='p2_lp')
+    fb.op('JSGte', a=che, b=best_heg, offset='p2_lp')
+    fb.label('p2_tk')
+    fb.op('Mov', dst=best_tier, src=tier)
+    fb.op('Mov', dst=best_votes, src=ov)
+    fb.op('Mov', dst=best_heg, src=che)
+    fb.op('Mov', dst=res, src=e)
+    fb.op('JAlways', offset='p2_lp')
+    fb.label('end')
+    fb.end_try(g)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    helpers['charter_ally'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
+def emit_pick_charter_ally(fb, b, cx, helpers, st, fac, r, excl1, excl2, dst_ch, new_ids=None):
+    """`dst_ch` (EResolutionChoice) = best non-excluded living charter ally on resolution `r` (Tier 2: truce partner
+    weaker in Hegemony than top rival; Tier 1: not at war; Tier 0: other; ties by open votes desc then Hegemony asc);
+    null when none qualifies. Backed by cached HL helper `helpers['charter_ally']`."""
+    fid = _get_charter_ally_fn(cx, helpers, new_ids=new_ids)
+    e1 = excl1 if excl1 is not None else _nul(fb, cx.t('ent.Faction'))
+    e2 = excl2 if excl2 is not None else _nul(fb, cx.t('ent.Faction'))
+    fb.op('CallN', dst=dst_ch, fun=fid, args=[st, fac, r, e1, e2])

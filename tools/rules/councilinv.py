@@ -20,7 +20,7 @@ already ours to win, or opposition beats our ballot votes (`emit_charter_opposit
 by a narrow margin (`<= CN_SPOILER_ADD_MAX`), back the safe non-leader runner-up (or `No`) to deny the leader cheaply."""
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
-from rules.ballotviews import _choice_text, _null_arg, _choice_faction, _faction_list, _open_votes, _pick_choice, _same_choice
+from rules.ballotviews import _choice_text, _null_arg, _choice_faction, _faction_list, _open_votes, _pick_choice, _same_choice, emit_pick_charter_ally
 from rules.wrappers import _nul
 from rules.councilsteer import CN_TIE_VOTES, _trim_step, _turn_of, _answer, _first_choice
 from rules.councilpledge import emit_pledge_skip, emit_pledge_cap_clamp
@@ -779,20 +779,20 @@ def _emit_dilute_ballot(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=None)
     fb.end_try(g)
 
 
-def _emit_charter_spoiler_pick(fb, b, cx, st, fac, r, facs, nf, fi, te, zi, one, zf, my_ch, prev_ch, lp, eval_ch):
-    """When we cannot win a high-value charter ourselves, pick the non-leader runner-up choice (`run_ch`) to spoiler-vote
-    against a dangerous leader (`bkl`/`bkrv`/`V_TGT`, charter monopolist, or top Hegemony/CHOAM rival); else jump to `lp`."""
+def _emit_charter_spoiler_pick(fb, b, cx, helpers, st, fac, r, facs, nf, fi, te, zi, one, zf, my_ch, prev_ch, lp, eval_ch):
+    """When we cannot win a high-value charter ourselves, pick a safe charter ally (`run_ch`, via `emit_pick_charter_ally`
+    with `No` fallback) to spoiler-vote against a dangerous leader (`bkl`/`bkrv`/`V_TGT`, charter monopolist, or top
+    Hegemony/CHOAM rival); else jump to `lp`."""
     f64, i32, ect = cx.t('f64'), cx.t('i32'), cx.t('EResolutionChoice')
     lead_ch, run_ch, c = (_nul(fb, ect) for _ in range(3))
     lead_f, run_f, cf, yf = (_nul(fb, cx.t('ent.Faction')) for _ in range(4))
-    lead_v, run_v, lcc, rcc, k, cv = (fb.reg(i32) for _ in range(6))
+    lead_v, lcc, rcc, k, cv = (fb.reg(i32) for _ in range(5))
     lh, lc = fb.reg(f64), fb.reg(f64)
     ca = b.cast(fb.get(r, 'possibleChoices', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=ca, offset=lp)
     fb.op('Mov', dst=lead_v, src=zi)
-    fb.op('Mov', dst=run_v, src=b.const('i32', -1))
     fb.op('Mov', dst=k, src=zi)
-    spl, spd, sp_nf, sp_el, sp_dm, sp_go = (_uid(p) for p in ('cnspl', 'cnspd', 'cnspn', 'cnspe', 'cnspm', 'cnspg'))
+    spl, spd, sp_nf, sp_rf, sp_go = (_uid(p) for p in ('cnspl', 'cnspd', 'cnspn', 'cnsrf', 'cnspg'))
     b.loop_head(spl)
     fb.op('JSGte', a=k, b=b.field(ca, 'length'), offset=spd)
     fb.op('Mov', dst=c, src=b.cast(b.call('hl.types.ArrayObj.getDyn', ca, k), 'EResolutionChoice'))
@@ -805,24 +805,12 @@ def _emit_charter_spoiler_pick(fb, b, cx, st, fac, r, facs, nf, fi, te, zi, one,
     fb.op('Mov', dst=cf, src=te)
     fb.label(sp_nf)
     _open_votes(fb, b, cx, r, facs, nf, c, cv)
-    fb.op('JSLte', a=cv, b=lead_v, offset=sp_el)
-    fb.op('JNull', reg=lead_ch, offset=sp_dm)
-    fb.op('JEq', a=lead_f, b=fac, offset=sp_dm)
-    fb.op('JSLte', a=lead_v, b=run_v, offset=sp_dm)
-    for d_, s_ in ((run_v, lead_v), (run_ch, lead_ch), (run_f, lead_f)):
-        fb.op('Mov', dst=d_, src=s_)
-    fb.label(sp_dm)
+    fb.op('JSLte', a=cv, b=lead_v, offset=spl)
     for d_, s_ in ((lead_v, cv), (lead_ch, c), (lead_f, cf)):
         fb.op('Mov', dst=d_, src=s_)
     fb.op('JAlways', offset=spl)
-    fb.label(sp_el)
-    fb.op('JEq', a=cf, b=fac, offset=spl)
-    fb.op('JSLte', a=cv, b=run_v, offset=spl)
-    for d_, s_ in ((run_v, cv), (run_ch, c), (run_f, cf)):
-        fb.op('Mov', dst=d_, src=s_)
-    fb.op('JAlways', offset=spl)
     fb.label(spd)
-    for reg_ in (lead_ch, lead_f, run_ch):
+    for reg_ in (lead_ch, lead_f):
         fb.op('JNull', reg=reg_, offset=lp)
     fb.op('JEq', a=lead_f, b=fac, offset=lp)
     sp_pm = _uid('cnspm2')
@@ -834,9 +822,13 @@ def _emit_charter_spoiler_pick(fb, b, cx, st, fac, r, facs, nf, fi, te, zi, one,
     ldrs = tuple(b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, m), fb.dyn(k_)), 'ent.Faction')
                  for m, k_ in (('bkl', st), ('bkrv', st), (bks.V_TGT, fac)))
     rn_ok = _uid('cnrk')
-    fb.op('JNull', reg=run_f, offset=rn_ok)
-    for f_ in ldrs:
-        fb.op('JEq', a=run_f, b=f_, offset=lp)
+    emit_pick_charter_ally(fb, b, cx, helpers, st, fac, r, lead_f, ldrs[2], run_ch)
+    fb.op('JNotNull', reg=run_ch, offset=sp_rf)
+    _pick_choice(fb, b, cx, r, 'no', fb.dyn(b.cast(fb.get(fac, 'kind'), 'String')), run_ch)
+    fb.op('JNull', reg=run_ch, offset=lp)
+    fb.op('JAlways', offset=rn_ok)
+    fb.label(sp_rf)
+    _choice_faction(fb, b, cx, run_ch, run_f)
     fb.label(rn_ok)
     for f_ in ldrs:
         fb.op('JEq', a=lead_f, b=f_, offset=sp_go)
@@ -1264,6 +1256,6 @@ def emit_choam_neg_contest(fb, b, cx, helpers, fac, st, lm, arr, np_, obj, tr=No
     fb.label(try_sp)
     fb.op('Mov', dst=sp_mode, src=one)
     fb.op('Mov', dst=act_s, src=fb.string('spoil'))
-    _emit_charter_spoiler_pick(fb, b, cx, st, fac, r, facs, nf, fi, te, zi, one, zf, my_ch, prev_ch, lp, eval_ch)
+    _emit_charter_spoiler_pick(fb, b, cx, helpers, st, fac, r, facs, nf, fi, te, zi, one, zf, my_ch, prev_ch, lp, eval_ch)
     fb.label(end)
     fb.end_try(g)

@@ -4,7 +4,7 @@ Four standalone cached HL helpers keep `build_council_vote`'s stack frame below 
 import weakref
 
 from rules import bkstate as bks
-from rules.ballotviews import _choice_text, _faction_list, _judge_congress, _null_arg, _open_votes, _pick_choice, _same_choice
+from rules.ballotviews import _choice_text, _faction_list, _judge_congress, _null_arg, _open_votes, _pick_choice, _same_choice, emit_pick_charter_ally
 from rules.common import *  # noqa: F401,F403
 from rules.councilpledge import emit_pledge_cap_clamp, emit_pledge_skip
 from rules.wrappers import _nul
@@ -994,6 +994,8 @@ def _get_realloc_fn(cx, helpers):
     g = fb.try_()
     facs, nf = _faction_list(fb, b, 2, 'end')
     lead = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bkl'), fb.dyn(2)), 'ent.Faction')
+    bkrv = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.RIVAL), fb.dyn(2)), 'ent.Faction')
+    vtgt = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(1)), 'ent.Faction')
     fkd = fb.dyn(b.cast(fb.get(1, 'kind'), 'String'))
     mb, fi, _ = _enum_idx(cx)
     nl3 = _null_arg(fb, cx, LM + 'getFactionVotesLeft', 3)
@@ -1001,7 +1003,7 @@ def _get_realloc_fn(cx, helpers):
     r, best_r = _nul(fb, crt), _nul(fb, crt)
     cg_rvf = _nul(fb, cx.t('ent.Faction'))
     kd, chs, best_fl = fb.reg(string), fb.reg(string), fb.reg(string)
-    mc, c, top1_c, cand_ch, cg_rvc, best_ch, best_prev_ch = (_nul(fb, ect) for _ in range(7))
+    mc, c, top1_c, cand_ch, cg_rvc, best_ch, best_prev_ch, rv_ch = (_nul(fb, ect) for _ in range(8))
     vprod = fb.reg(f64)
     (pass_i, vinc, tpl, unused, pi_before, pi_after, now_v, j, k, nc, ix, prev_mine, vleft, cap_add,
      has_fac, top1_v, top2_v, cv, ours, best_o, gap, add, cg_scb, cg_scr,
@@ -1146,10 +1148,25 @@ def _get_realloc_fn(cx, helpers):
     for k_nm in FACTION_MALUSES:
         fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='p1_mal')
     # Never infer a self-benefit just because a resolution has faction choices.
-    fb.op('JTrue', cond=b.call(HRES + 'isCharter', kd), offset='p1_self')
+    fb.op('JTrue', cond=b.call(HRES + 'isCharter', kd), offset='p1_ch')
     for k_nm in GLOBAL_BONUSES:
         fb.op('JEq', a=b.call('String.__compare', kd, fb.dyn(fb.string(k_nm))), b=zi, offset='p1_self')
     fb.op('JAlways', offset='rlp')
+    fb.label('p1_ch')
+    _pick_choice(fb, b, cx, r, 'self', fkd, cand_ch)
+    fb.op('JNotNull', reg=cand_ch, offset='p1_ev')
+    for rv in (lead, bkrv, vtgt):
+        sk_rv = _uid('p1rv')
+        fb.op('JNull', reg=rv, offset=sk_rv)
+        fb.op('JEq', a=rv, b=1, offset=sk_rv)
+        fb.op('Null', dst=rv_ch)
+        _pick_choice(fb, b, cx, r, 'self', fb.dyn(b.cast(fb.get(rv, 'kind'), 'String')), rv_ch)
+        fb.op('JNotNull', reg=rv_ch, offset='p1_ally')
+        fb.label(sk_rv)
+    fb.op('JAlways', offset='p1_ev')
+    fb.label('p1_ally')
+    emit_pick_charter_ally(fb, b, cx, helpers, 2, 1, r, lead, vtgt, cand_ch)
+    fb.op('JAlways', offset='p1_ev')
     fb.label('p1_self')
     _pick_choice(fb, b, cx, r, 'self', fkd, cand_ch)
     fb.op('JAlways', offset='p1_ev')

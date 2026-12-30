@@ -4,7 +4,7 @@ Publishes ObjectMaps `CN_FINISH` ('cnfin') and `CN_LIMIT` ('cnlim'). Fails safe:
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
 from rules.ballotreq import emit_allocate_ballot
-from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _open_votes, _pick_choice, _same_choice, _tally, _judge_congress, _later_free  # noqa: F401
+from rules.ballotviews import _assess, _choice_faction, _faction_list, _choice_text, _null_arg, _open_votes, _pick_choice, _same_choice, _tally, _judge_congress, _later_free, emit_pick_charter_ally  # noqa: F401
 from rules.wrappers import _shell, _call_orig, _nul
 from rules.councilsteer import CN_TIE_VOTES, _first_choice, emit_base_regen_guard, emit_lost_drop, emit_sale_incentive_guard, emit_shed
 from rules.councilpool import emit_pursue_ask, emit_cg_share
@@ -478,11 +478,12 @@ def build_council_vote(cx, helpers, new_ids):
     # refused, only given to another candidate. The leader must be on the ballot, else nothing to deny.
     tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_TGT), fb.dyn(fac))
     fb.op('JNull', reg=tv, offset='cv_trim')
-    tkd = fb.dyn(b.cast(fb.get(b.cast(tv, 'ent.Faction'), 'kind'), 'String'))
+    tv_f = b.cast(tv, 'ent.Faction')
+    tkd = fb.dyn(b.cast(fb.get(tv_f, 'kind'), 'String'))
     tch = _nul(fb, cx.t('EResolutionChoice'))
     _pick_choice(fb, b, cx, tr, 'self', tkd, tch)
     fb.op('JNull', reg=tch, offset='cv_trim')
-    _pick_choice(fb, b, cx, tr, 'other', tkd, ch)
+    emit_pick_charter_ally(fb, b, cx, helpers, st, fac, tr, tv_f, _nul(fb, cx.t('ent.Faction')), ch, new_ids=new_ids)
     fb.op('JAlways', offset='cv_go')
     fb.label('cv_hold')
     _ne(fb, b, obj, 'hold', 'cv_pur')
