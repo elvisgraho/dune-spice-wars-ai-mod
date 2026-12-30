@@ -406,9 +406,8 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids):
 
 def build_spice_first(cx, helpers, new_ids):
     """Spice-first leaf building-score stage for getBuildingStructureScore: on our spice villages lacking a Refinery
-    (non-SPICE_ANY), boosts Refinery (+SPICE_FIRST_W, `rfirst`) and drops other pairs while buildable/transient
-    (demolishing TURRET_DEMOLISH via `sdem`/`sres` when full & affordable), unless a remote/camp-stage village still
-    needs an Airfield first (`rfaf`)."""
+    (non-SPICE_ANY), boosts Refinery (+SPICE_FIRST_W, `rfirst`) and drops all other pairs (including Airfield) while
+    buildable/transient (demolishing TURRET_DEMOLISH via `sdem`/`sres` when full & affordable)."""
     fb, b, res = stage_fb(cx)
     guard = fb.try_()
     fb.op('JSGte', a=res, b=b.const('f64', -(1 << 30)), offset='real')  # NaN = not buildable: keep it
@@ -545,35 +544,8 @@ def build_spice_first(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'rnot', [('f', fb.get(1, 'kind')), ('s', rse), ('r', rif)])
     fb.op('JAlways', offset='end')
     fb.label('can')
-    # a remote (or forward level-2 camp-stage) village that wants an Airfield (airfield-steer's measure: remote or
-    # camp-stage beyond AF_CAMP_BASE_MIN from active main bases, not behind, none of ours within AF_SPACING,
-    # one can go up): the Airfield first, then the Refinery (user: Atreides' Marmah, 594 from
-    # Arrakeen, saved for its Refinery while armies walked the whole way)
-    sfe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=sfe, src=s)
-    airfield = fb.string('Airfield')
-    is_rem = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=is_rem, value=True)
-    db, _ = _af_remote(fb, b, cx, s, z, 1, 'afrem', 'afnear', 'afno')
-    fb.label('afrem')
-    fb.op('JSGt', a=db, b=b.const('f64', AF_CAMP_BASE_MIN), offset='afrem_ok')
-    fb.label('afnear')
-    fb.op('Bool', dst=is_rem, value=False)
-    fb.label('afrem_ok')
-    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, airfield] + gkn)
-    fb.op('JNotNull', reg=ku, offset='afno')  # its Airfield stands or goes up: the Refinery's turn
-    sp = _af_spaced(fb, b, cx, s, sfe, 1, airfield, gk, gkn, ku)
-    cs = _af_camp_stage_clear(fb, b, cx, s, sfe, 1, airfield, gk, gkn, ku, sp, db)
-    fb.op('JTrue', cond=cs, offset='afwant')
-    fb.op('JTrue', cond=_af_behind(fb, b, cx, sfe, 1, 'afno'), offset='afno')
-    fb.op('JTrue', cond=sp, offset='afno')
-    fb.op('JFalse', cond=is_rem, offset='afno')
-    fb.label('afwant')
-    fb.op('JFalse', cond=_af_can(fb, b, cx, up, airfield), offset='afno')
-    _throttle(fb, b, cx, 'rfaf', sfe, 60, 'end')
-    _log_ev(fb, b, cx, helpers, 'rfaf', [('f', fb.get(1, 'kind')), ('s', sfe)])
-    fb.op('JAlways', offset='end')
-    fb.label('afno')
+    # An un-harvested Spice village (0 Refineries) always builds its Refinery before Airfield or any other building
+    # (Match #136: Adnih built Airfield first, delaying Refinery 731 ticks and missing 2nd Tax by 1 Spice).
     k = fb.get(0, 'k')
     fb.op('JNull', reg=k, offset='end')
     ks = b.cast(k, 'String')
@@ -1028,6 +1000,8 @@ def build_airfield(cx, helpers, threat, new_ids):
     fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(airfield)), b=zi, offset='kind')
     fb.op('Bool', dst=isaf, value=False)
     fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(battery)), b=zi, offset='kind')
+    # Refinery always outranks Airfield even if `afw` was stamped while another building was constructing
+    fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Refinery'))), b=zi, offset='end')
     # any other building: dropped while this village's Airfield pair was boosted within AFW_T (map `afw`, set below):
     # the Airfield first (user: Atreides' Bir-ur, 716 out, got a Data Center pick on annexing, a reserved request
     # that held the village 2 min before the Airfield came, match 2026-10-23 19:32)

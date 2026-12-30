@@ -4,9 +4,17 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Status
 
-- **Step 95 (verified offline, live in Match #135 `hark-afv-mod4`):** Cross-map foothold staging (`vheg.py`, `bkcamp/capkeep.py`, `bkcamp/vleg.py`, `bkcamp/muster.py`) + Crisis-Coalition truce override (`contender.py`, `bkill.py`, `pairs.py`, `peace.py`) & public siege evidence in `_bk_split` (`armyclaims.py`).
+- **Step 96 (verified offline, live in Match #138 `hark-afv`):** Harkonnen & universal macro fixes from Match #136 (`build.py`, `factions/harkonnen/oppress.py`, `spicearb.py`):
+  - `build.py` (1,230L): Removed `rfaf` bypass in `build_spice_first` and exempted `Refinery` from `build_airfield`'s `afw` drop so un-harvested Spice fields always build `Refinery` first.
+  - `factions/harkonnen/oppress.py` (473L): Added 3-day MP horizon comfort scale (`OPP_MP_COMFORT = 200.0`) when `cpf < 12` & `mpn > 0` so `OppressionHeadquarter` + `feyd` doesn't lock out high-production villages (`P = 227–241`) at `pay = 0`.
+  - `spicearb.py` (789L): Kept a `5.0`-Spice anti-drift late cushion inside `TR_LATE = 90s` even when `sol < ARB_SOL_HARD (600)` so sub-1 Spice drift or a late recall cannot miss Imperial Tax.
+
+- **Step 95 (`6c12aef`, live-verified in Matches #135–137):** Cross-map foothold staging (`vheg.py`, `bkcamp/capkeep.py`, `bkcamp/vleg.py`, `bkcamp/muster.py`) + Crisis-Coalition truce override (`contender.py`, `bkill.py`, `pairs.py`, `peace.py`) & public siege evidence in `_bk_split` (`armyclaims.py`).
   - Extended `_build_ff_owner_pw_floor` and `_ff_power`/`ff_ok` (`ff_bar_k`: `1.50/1.15 -> 1.15/0.85`) to relax foothold/stepping-stone power bars during Victory/Hegemony Emergency (`REAL_ETA`/`CH_FINISH <= 15d`), lowered neutral stepping-stone arrival supply floor (`BC_VIL_ARR_K 0.55 -> 0.35`, neutral cap `41.67`), and credited `+10` emergency dry-walk margin (`<= 20%` HP loss) on `from_land=True`.
   - Added shared `emit_crisis_coalition_ok` (`PLAN_LEVEL >= 2` non-voluntary, `REAL_ETA[cur] <= 15d`, `REAL_ETA[peer] >= REAL_ETA[cur] + 5d`, `areAtWar(peer, cur)`) bypassing contender/`V_TGT2` truce vetoes in `contender.py`, `bkill.py`, `pairs.py`, and `peace.py`; added public `owner.structures` siege check to `armyclaims.py` `build_bk_divert`.
+  - **Match #135 (`hark-afv-mod4`, `6c12aef`, `20261230-080521-d3dcdae7-6001a2d06b.log`):** 4-way Mod-vs-Mod Vernius Hegemony `g=6,761` (`HEALTH OK`, 0 invalid rows, `36/36` taxes, `0` `soldis`, `0` traps). Verified Steps 91–95 live: `agmove` dropped `275–720 -> 21` across all 4 houses, `65/65` Harkonnen Oppressions (`0` storm refusals), `8` `pdec act=truce why=coalition` (`2` accepted), `footx why=4` `-28%` (`137 -> 99`), `why=5` `-41%` (`160 -> 95`).
+  - **Match #136 (`hark-afv`, `6c12aef`, `20261230-082214-d8faa995-9d60adcc6c.log`):** Loss — Fremen Hegemony `g=6,570` (`HEALTH OK`, `0` Harkonnen warnings). Exposed 3 fixes in Step 96: `spicearb.py` `_emit_late_reserve` `sol < 600` zero-cushion miss (`cost=211, stk=210`), `build.py` `rfaf` building `Airfield` before `Refinery` on 2nd Spice field, and `oppress.py` `mv` cap locking out `feyd` + `OppressionHeadquarter` late game.
+  - **Match #137 (`corrino-fev`, `6c12aef`, `20261230-084143-35b83b5f-916b5b61cc.log`):** Loss — Vernius Hegemony `g=7,503` (`HEALTH OK`, `0` Corrino warnings, `0` `bstall`, `187/188` `wsafe`). Exposed 9× `intervene <-> disrupt` ping-pong vs Vernius (`g=5,130–7,503`).
 
 - **Step 94, operation buying efficiency. Offline checks only.**
   - Check restored offers in `opbuy`, especially Cease Fire for Atreides and EMP Bomb when

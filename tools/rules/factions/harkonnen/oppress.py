@@ -44,6 +44,8 @@ OPP_MP = 40            # Manpower stock at which Harkonnen oppresses (cost 20 + 
 OPP_MP_CRON = 28.0     # lower Manpower floor with Cron Vatia (empty-slot MP refund) when not rebuilding
 OPP_MP_REBUILD = 75.0  # higher Manpower floor when free CP >= OPP_REBUILD_CPF (preserve MP for army rebuild)
 OPP_REBUILD_CPF = 12   # free CP at/above which army is severely depleted and needs MP to rebuild
+OPP_MP_HORIZON = 3.0   # game days (= Oppression duration) of positive net MP/day added to effective MP pool
+OPP_MP_COMFORT = 200.0 # effective MP pool target (healthy army) replacing the 500-600 storage ceiling in mv
 OPP_CRON_MV_CAP = 0.70  # cap on Manpower marginal value mv when Cron Vatia is active
 OPP_CAMP_SOL_EMERG = 300.0  # Solari floor (with net < 0) allowing Oppression during active base-kill muster/assault
 OPP_SOL_SLUMP = 50.0   # net Solari/day below which Oppression production value scales by OPP_SLUMP_MULT
@@ -264,7 +266,12 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('Mul', dst=pr, a=pr, b=_ratio(fb, b, OPP_FEYD_AGENT))
     fb.op('Add', dst=bonus, a=bonus, b=pr)
     fb.label(nofeyd)
-    # Manpower's marginal value mv = 1 - stock / cap (1 when the cap is unknown): wasted at the cap, needed when drained
+    # Manpower's marginal value mv = 1 - stock / cap (1 when the cap is unknown): wasted at the cap, needed when drained.
+    # Because Manpower's hard cap is 500-600 (rarely approached by an active AI), when the army is healthy (free CP < 12)
+    # and net MP/day > 0 we also evaluate 1 - (stock + mpn * OPP_MP_HORIZON) / OPP_MP_COMFORT and take the minimum,
+    # preventing permanent pay=0 lockouts when Feyd's passive is already active via Office of Order (Match #136).
+    mp_st = b.call('ent.Faction.getResource', 1, b.const('i32', MP_RES))
+    cpf_sc = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_CP))
     mv = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=mv, src=b.const('f64', 1))
     rmx = b.call('ent.Faction.getMaxResStock', 1, fb.string('Manpower'))
@@ -273,11 +280,27 @@ def build_oppress(cx, helpers, new_ids):
     rmf = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=rmf, src=rmx)
     fb.op('JSLte', a=rmf, b=b.const('f64', 0), offset=nocap)
-    fb.op('SDiv', dst=mv, a=b.call('ent.Faction.getResource', 1, b.const('i32', MP_RES)), b=rmf)
+    fb.op('SDiv', dst=mv, a=mp_st, b=rmf)
     fb.op('Sub', dst=mv, a=b.const('f64', 1), b=mv)
     fb.op('JSGte', a=mv, b=b.const('f64', 0), offset=nocap)
     fb.op('Mov', dst=mv, src=b.const('f64', 0))
     fb.label(nocap)
+    nosurp = _uid('opsur')
+    fb.op('JSGte', a=cpf_sc, b=b.const('f64', OPP_REBUILD_CPF), offset=nosurp)
+    mpn = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', MP_RES))
+    fb.op('JSLte', a=mpn, b=b.const('f64', 0), offset=nosurp)
+    smv = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=smv, a=mpn, b=b.const('f64', OPP_MP_HORIZON))
+    fb.op('Add', dst=smv, a=mp_st, b=smv)
+    fb.op('SDiv', dst=smv, a=smv, b=b.const('f64', OPP_MP_COMFORT))
+    fb.op('Sub', dst=smv, a=b.const('f64', 1), b=smv)
+    smv_ok = _uid('opsok')
+    fb.op('JSGte', a=smv, b=b.const('f64', 0), offset=smv_ok)
+    fb.op('Mov', dst=smv, src=b.const('f64', 0))
+    fb.label(smv_ok)
+    fb.op('JSGte', a=smv, b=mv, offset=nosurp)
+    fb.op('Mov', dst=mv, src=smv)
+    fb.label(nosurp)
     nocr_mv = _uid('opcmv')
     fb.op('JFalse', cond=cron, offset=nocr_mv)
     mv_cap = _ratio(fb, b, OPP_CRON_MV_CAP)
@@ -291,8 +314,8 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('Mov', dst=eff_net, src=_ratio(fb, b, OPP_NET))
     noslump = _uid('opsl')
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)), b=b.const('f64', OPP_SOL_SLUMP), offset=noslump)
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', MP_RES)), b=b.const('f64', OPP_SLUMP_MP), offset=noslump)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_CP)), b=b.const('f64', OPP_REBUILD_CPF), offset=noslump)
+    fb.op('JSLt', a=mp_st, b=b.const('f64', OPP_SLUMP_MP), offset=noslump)
+    fb.op('JSGte', a=cpf_sc, b=b.const('f64', OPP_REBUILD_CPF), offset=noslump)
     fb.op('Mul', dst=eff_net, a=eff_net, b=_ratio(fb, b, OPP_SLUMP_MULT))
     fb.label(noslump)
     # OPP_NET assumes rebels die in two days. Protect Spice when the campaign
