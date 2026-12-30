@@ -8,7 +8,7 @@ veterans; baseline deduction never double-charges; separate race-delta check via
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.econ import BANK_W, _res_value, value_table
-from rules.factions.common import jump_unless_councillor
+from rules.factions.hooks import emit_liberate_councillor_bonus
 from rules.game_data import game_rows
 from rules.need import emit_need
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
@@ -17,7 +17,7 @@ from rules.value import VAL_AIW_DAY, VAL_DAYS, VAL_PW_K, VAL_SPICE_DAY, VAL_VILL
 AUTH_BASE_VAL, AUTH_TARGET, AUTH_BANK = 12.0, 8, 100
 PILLAGE_LOOT_D, PILLAGE_BASE_LOOT, PILLAGE_DENY_W = 3.0, 150.0, 0.25
 LIB_DENY_W, ANNEX_DENY_W = 0.70, 0.65
-JAMIS_AUTH, FREEDOM_SOL = 70.0, 500.0
+FREEDOM_SOL = 500.0
 RACE_HIT_CAP, RACE_HIT_PIL = 6.0, 2.0
 RACE_FLIP_BONUS, RACE_VETO = 5000.0, -1000000000.0
 
@@ -208,10 +208,7 @@ def build_oppcost(cx, helpers):
     fb.op('JNotEq', a=3, b=b.const('i32', PM_LIBERATE), offset='m_anx')
     fb.op('JNull', reg=2, offset='lib_sub')
     fb.op('Mul', dst=gain, a=daily, b=_ratio(fb, b, (VAL_DAYS - 6.0) * LIB_DENY_W))
-    jump_unless_councillor(fb, b, cx, 0, 'jamis', 'no_jamis')
-    fb.op('Mul', dst=q, a=rv_au, b=b.const('f64', JAMIS_AUTH))
-    fb.op('Add', dst=gain, a=gain, b=q)
-    fb.label('no_jamis')
+    emit_liberate_councillor_bonus(fb, b, cx, 0, rv_au, gain, q)
     fb.op('JNull', reg=dvl, offset='no_stf')
     fb.op('JFalse', cond=b.call('logic.faction.Developments.has', dvl, fb.string('SpreadingTheFaith')), offset='no_stf')
     fb.op('Mul', dst=q, a=rv[ri_sol], b=b.const('f64', FREEDOM_SOL))

@@ -39,7 +39,14 @@ Fails safe: inner's score on error."""
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.bscore import stage_fb
-from rules.build import _AF_READY
+from rules.building_policy import (
+    CORE_ECON_MAIN_KINDS, ECON_MAIN_KINDS, MAIN_BASE_MIX_EXEMPT, MIL_CP_KINDS, READY_RESULTS,
+    RECYCLING_VATS_KINDS, SGB_DEMOLISH, SGB_DEMOLISH_LAST, emit_check_add_idx,
+    emit_check_add_idx_reg, emit_check_affordable, emit_count_village_kind,
+    emit_count_war_neighbors, emit_dfuel_active, emit_fac_upg_count, emit_get_kind, emit_if_kind,
+    emit_is_in_set, emit_is_kind, emit_remove_upgrade, emit_res_net, emit_res_prod,
+    emit_res_stock, emit_struct_count_gate,
+)
 from rules.econ_util import _nan_f
 from rules.factions.vernius.economy import emit_bolig_district_bonus
 from rules.reserve import put_cost
@@ -49,11 +56,6 @@ _NOT_ARMY = ('Ship', 'Drone', 'Harvester', 'Ornithopter', 'Conquest', 'Aramsham'
 MDOM_MAP = 'mdom'   # ObjectMap keyed by ent.Structure -> packed 3-bit-per-district domain mask (1=Econ, 2=Mil, 4=State at 3*d)
 _DOM_BITS = (('Economy', 1), ('Military', 2), ('Statecraft', 4))
 ECON_MAIN_RESERVE_DAYS = 45   # relaxed horizon for Solari/Intel-generating Main Base buildings (vs RESERVE_DAYS = 20)
-ECON_MAIN_KINDS = (
-    'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks',
-    'Main_ChoamBranch', 'Main_IntelAgency', 'Main_Monument', 'Main_ResearchCenter',
-)
-MIL_CP_KINDS = ('Main_Barracks', 'Main_MilitaryAcademy')
 MAINB_MIL_CP_FREE = 5         # free CP below which Main_Command / Main_Barracks / Main_MilitaryAcademy get CP-cap priority
 MAINB_MIL_MIN_STRUCTS = 6     # min owned structures for Main_Barracks / Main_MilitaryAcademy CP-cap priority
 MAINB_MIL_CP_BONUS = 60       # strong CP-cap boost for Main_Barracks / Main_MilitaryAcademy (behind Main_Command)
@@ -63,9 +65,6 @@ MAINB_SGB_FC_MIN = 10         # min gross FuelCell production before SpacingGuil
 MAINB_SGB_BONUS = 50          # SpacingGuildBranch score bonus (+45 MAINB_RANK + 50 + wonder-steer ~15 = ~110)
 MAINB_SGB_SOL_NET = 25        # min net Solari/day for SpacingGuildBranch (-20 Sol/d upkeep)
 MAINB_SGB_WAT_NET = 6         # min net Water/day for SpacingGuildBranch (-3 Water/d upkeep)
-SGB_DEMOLISH = ('Marketplace', 'MonitoringStation', 'ResearchHub', 'DataCenter', 'PlascreteFactory',
-                'RecruitmentOffice')
-SGB_DEMOLISH_LAST = ('InvestmentOffice',)  # last-resort SGB victim only when no SGB_DEMOLISH filler stands
 MAINB_DIST_BONUS = 25         # universal pure-district progression score bonus (partial L3 district)
 MAINB_DIST_FINISH_BONUS = 35  # universal pure-district completion score bonus (final slot of L2 or L3 district)
 MAINB_MONUMENT_BONUS = 40     # ImpBase Main_Monument score bonus once >= 1 Statecraft L2/L3 district is active
@@ -216,24 +215,17 @@ def _sgb_cost():
     return ()
 
 
-def _emit_struct_gate(fb, b, cx, fac, min_structs, fail_lbl):
-    """Jump to `fail_lbl` unless `fac` owns >= `min_structs` structures."""
-    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=sts, offset=fail_lbl)
-    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', min_structs), offset=fail_lbl)
+_emit_struct_gate = emit_struct_count_gate
 
 
 def _emit_recruit_starved(fb, b, cx, fac, fail_lbl):
     """Fall through when `fac` is Manpower-starved (`structs >= 5`, `mp < 45`, and `cpf >= 8` or `mpn < 15`),
     else jump to `fail_lbl`."""
     ok = _uid('mrs')
-    _emit_struct_gate(fb, b, cx, fac, MAINB_RECRUIT_STRUCTS, fail_lbl)
-    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', DEN_RES_MP)),
-          b=b.const('f64', MAINB_RECRUIT_MP), offset=fail_lbl)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)),
-          b=b.const('f64', MAINB_RECRUIT_CPF), offset=ok)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', DEN_RES_MP)),
-          b=b.const('f64', MAINB_RECRUIT_MPN), offset=fail_lbl)
+    emit_struct_count_gate(fb, b, cx, fac, MAINB_RECRUIT_STRUCTS, fail_lbl)
+    fb.op('JSGte', a=emit_res_stock(fb, b, fac, DEN_RES_MP), b=b.const('f64', MAINB_RECRUIT_MP), offset=fail_lbl)
+    fb.op('JSGte', a=emit_res_net(fb, b, fac, CP_RES), b=b.const('f64', MAINB_RECRUIT_CPF), offset=ok)
+    fb.op('JSGte', a=emit_res_net(fb, b, fac, DEN_RES_MP), b=b.const('f64', MAINB_RECRUIT_MPN), offset=fail_lbl)
     fb.label(ok)
 
 
@@ -244,48 +236,37 @@ def reach_days(fb, b, cx, fac, ks, dst):
     early `dfuel` `SpacingGuildBranch` / `Main_FusionPlant`, and for the Command Post of a faction at its CP cap the days left."""
     need = cp_need()
     need_d = min(need.values()) if need else 3.0
-    done = _uid('mrh')
+    done, econ_h, mil_h = _uid('mrh'), _uid('mreh'), _uid('mrmh')
     fb.op('Mov', dst=dst, src=b.const('f64', RESERVE_DAYS))
     if ks is not None:
-        for ek_ in ECON_MAIN_KINDS:
-            nx = _uid('mre')
-            fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(ek_))), b=b.const('i32', 0), offset=nx)
-            fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
-            fb.op('JAlways', offset=done)
-            fb.label(nx)
-        for mk_ in MIL_CP_KINDS:
-            nm = _uid('mrm')
-            fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(mk_))), b=b.const('i32', 0), offset=nm)
-            fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES)),
-                  b=b.const('f64', MAINB_MIL_CP_FREE), offset=done)
-            _emit_struct_gate(fb, b, cx, fac, MAINB_MIL_MIN_STRUCTS, done)
-            fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
-            fb.op('JAlways', offset=done)
-            fb.label(nm)
+        emit_is_in_set(fb, b, ks, ECON_MAIN_KINDS, econ_h)
+        emit_is_in_set(fb, b, ks, MIL_CP_KINDS, mil_h)
         nsg = _uid('mrs')
-        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpacingGuildBranch'))), b=b.const('i32', 0), offset=nsg)
-        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=done)
-        _emit_struct_gate(fb, b, cx, fac, MAINB_SGB_MIN_STRUCTS, done)
-        fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
-        fb.op('JAlways', offset=done)
+        emit_is_kind(fb, b, ks, 'SpacingGuildBranch', nsg)
+        emit_dfuel_active(fb, b, cx, fac, miss_lbl=done)
+        emit_struct_count_gate(fb, b, cx, fac, MAINB_SGB_MIN_STRUCTS, done)
+        fb.op('JAlways', offset=econ_h)
         fb.label(nsg)
         nfp = _uid('mrf')
-        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_FusionPlant'))), b=b.const('i32', 0), offset=nfp)
-        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=done)
-        fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_FUEL)),
-              b=b.const('f64', MAINB_FUSION_FC), offset=done)
-        fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
-        fb.op('JAlways', offset=done)
+        emit_is_kind(fb, b, ks, 'Main_FusionPlant', nfp)
+        emit_dfuel_active(fb, b, cx, fac, miss_lbl=done)
+        fb.op('JSGte', a=emit_res_net(fb, b, fac, RES_FUEL), b=b.const('f64', MAINB_FUSION_FC), offset=done)
+        fb.op('JAlways', offset=econ_h)
         fb.label(nfp)
         nrc = _uid('mrc')
-        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_RecruitCenter'))), b=b.const('i32', 0), offset=nrc)
+        emit_is_kind(fb, b, ks, 'Main_RecruitCenter', nrc)
         _emit_recruit_starved(fb, b, cx, fac, done)
+        fb.op('JAlways', offset=econ_h)
+        fb.label(mil_h)
+        fb.op('JSGte', a=emit_res_net(fb, b, fac, CP_RES), b=b.const('f64', MAINB_MIL_CP_FREE), offset=done)
+        emit_struct_count_gate(fb, b, cx, fac, MAINB_MIL_MIN_STRUCTS, done)
+        fb.label(econ_h)
         fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
         fb.op('JAlways', offset=done)
         fb.label(nrc)
-        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Command'))), b=b.const('i32', 0), offset=done)
+        emit_is_kind(fb, b, ks, 'Main_Command', done)
     thr = _cp_thr(fb, b, cx, need, need_d, fac)
-    cp_free = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', CP_RES))
+    cp_free = emit_res_net(fb, b, fac, CP_RES)
     fb.op('JSLt', a=cp_free, b=thr, offset=done + 'c')
     fb.op('JSGte', a=cp_free, b=b.const('f64', MAINB_MIL_CP_FREE), offset=done + 'u')
     fb.label(done + 'c')
@@ -293,11 +274,10 @@ def reach_days(fb, b, cx, fac, ks, dst):
     fb.op('JAlways', offset=done)
     fb.label(done + 'u')
     cp_used = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=cp_used, a=b.call('ent.Faction.getCachedResProd', fac, b.const('i32', CP_RES)), b=cp_free)
+    fb.op('Sub', dst=cp_used, a=emit_res_prod(fb, b, fac, CP_RES), b=cp_free)
     fb.op('JSGte', a=cp_used, b=b.const('f64', MAINB_CMD_CP_USED), offset=done + 'e')
     fb.op('JSLt', a=cp_used, b=b.const('f64', MAINB_CMD_STRESS_CP), offset=done)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', MAINB_CMD_STRESS_SOL), offset=done)
+    fb.op('JSGte', a=emit_res_net(fb, b, fac, RES_SOLARI), b=b.const('f64', MAINB_CMD_STRESS_SOL), offset=done)
     fb.label(done + 'e')
     fb.op('Mov', dst=dst, src=b.const('f64', ECON_MAIN_RESERVE_DAYS))
     fb.label(done)
@@ -320,10 +300,10 @@ def emit_record_mdom(fb, b, cx, st, k_reg, d_reg, domains):
     fb.op('Mov', dst=dom_bit, src=zi)
     for dname, dbit in _DOM_BITS:
         for bid in domains[dname]:
-            if bid == 'Main_Bazaar':
+            if MAIN_BASE_MIX_EXEMPT.get(bid) == 'always':
                 continue
             nx = _uid('mdr')
-            fb.op('JNotEq', a=b.call('String.__compare', k_reg, fb.dyn(fb.string(bid))), b=zi, offset=nx)
+            emit_is_kind(fb, b, k_reg, bid, nx)
             fb.op('Mov', dst=dom_bit, src=b.const('i32', dbit))
             fb.op('JAlways', offset=found)
             fb.label(nx)
@@ -556,7 +536,7 @@ def _emit_intel_agency_bonus(fb, b, cx, s, ks, res):
     fb.op('JSLte', a=cnt, b=zi, offset=ncm)
     fb.op('Bool', dst=has_cm, value=True)
     fb.label(ncm)
-    for ek in ('Main_AdministrativeHall', 'Main_RecyclingVats', 'Main_RecyclingVats_Fremen'):
+    for ek in CORE_ECON_MAIN_KINDS:
         nek = _uid('mie')
         fb.op('Call3', dst=cnt, fun=gkc.findex.value, arg0=mup, arg1=fb.string(ek), arg2=nref)
         fb.op('JSLte', a=cnt, b=zi, offset=nek)
@@ -591,30 +571,11 @@ def _emit_gov_buildings_bonus(fb, b, cx, ks, gov_on, res):
 def _emit_harvester_works_bonus(fb, b, cx, ks, n_ec, res):
     """Add +MAINB_HARV_BONUS (+35, or +50 if n_ec >= 2 on `s`) to Main_HarvesterWorks once gross Spice/day
     >= MAINB_HARV_SPP (25) or >= MAINB_HARV_REFS (1) owned Spice Refinery stands (45d horizon via ECON_MAIN_KINDS)."""
-    done, qual, hi, lp = (_uid('mhw' + c) for c in ('d', 'q', 'h', 'l'))
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_HarvesterWorks'))), b=b.const('i32', 0), offset=done)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResProd', 1, b.const('i32', RES_SPICE)),
-          b=b.const('f64', MAINB_HARV_SPP), offset=qual)
-    vs = b.call('ent.Faction.getVillages', 1)
-    fb.op('JNull', reg=vs, offset=done)
-    gkc = cx.fn('logic.Upgrades.getKindCount')
-    nref = fb.reg(cx.code.types[gkc.type.value].definition.args[2].value)
-    fb.op('Null', dst=nref)
-    zi, i, refs, cnt = b.const('i32', 0), fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=i, src=zi)
-    fb.op('Mov', dst=refs, src=zi)
-    vlen = b.field(vs, 'length')
-    b.loop_head(lp)
-    fb.op('JSGte', a=i, b=vlen, offset=done)
-    v = b.cast(b.call('hl.types.ArrayObj.getDyn', vs, i), 'ent.Structure')
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=v, offset=lp)
-    vup = b.field(v, 'upgrades')
-    fb.op('JNull', reg=vup, offset=lp)
-    fb.op('Call3', dst=cnt, fun=gkc.findex.value, arg0=vup, arg1=fb.string('Refinery'), arg2=nref)
-    fb.op('Add', dst=refs, a=refs, b=cnt)
-    fb.op('JSGte', a=refs, b=b.const('i32', MAINB_HARV_REFS), offset=qual)
-    fb.op('JAlways', offset=lp)
+    done, qual, hi = (_uid('mhw' + c) for c in ('d', 'q', 'h'))
+    emit_is_kind(fb, b, ks, 'Main_HarvesterWorks', done)
+    fb.op('JSGte', a=emit_res_prod(fb, b, 1, RES_SPICE), b=b.const('f64', MAINB_HARV_SPP), offset=qual)
+    emit_count_village_kind(fb, b, cx, 1, fb.string('Refinery'), stop_at=MAINB_HARV_REFS, ok_lbl=qual)
+    fb.op('JAlways', offset=done)
     fb.label(qual)
     fb.op('JSGte', a=n_ec, b=b.const('i32', 2), offset=hi)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_HARV_BONUS))
@@ -629,12 +590,10 @@ def _emit_recycling_vats_gate(fb, b, cx, ks, res):
     -25 penalty when watn >= 22 so Econ multipliers take priority when Water is flush."""
     u = _uid('mrv')
     done, hit, chk_hi = u + 'd', u + 'h', u + 'c'
-    zi = b.const('i32', 0)
-    for vk_ in ('Main_RecyclingVats', 'Main_RecyclingVats_Fremen'):
-        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(vk_))), b=zi, offset=hit)
+    emit_is_in_set(fb, b, ks, RECYCLING_VATS_KINDS, hit)
     fb.op('JAlways', offset=done)
     fb.label(hit)
-    watn = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_WATER))
+    watn = emit_res_net(fb, b, 1, RES_WATER)
     fb.op('JSGte', a=watn, b=b.const('f64', MAINB_VATS_WAT_LO), offset=chk_hi)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_VATS_BONUS))
     fb.op('JAlways', offset=done)
@@ -647,7 +606,7 @@ def _emit_recycling_vats_gate(fb, b, cx, ks, res):
 def _emit_fortifications_gate(fb, b, cx, ks, res):
     """Penalize Main_Fortifications (-30) when main base is not under own_base_siege."""
     done = _uid('mft')
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Fortifications'))), b=b.const('i32', 0), offset=done)
+    emit_is_kind(fb, b, ks, 'Main_Fortifications', done)
     bks.own_base_siege(fb, b, cx, 1, done)
     fb.op('Sub', dst=res, a=res, b=b.const('f64', MAINB_FORT_PENALTY))
     fb.label(done)
@@ -656,30 +615,11 @@ def _emit_fortifications_gate(fb, b, cx, ks, res):
 def _emit_choam_branch_bonus(fb, b, cx, ks, res):
     """Add +MAINB_CHOAM_BONUS to Main_ChoamBranch once gross Spice/day >= MAINB_CHOAM_SPP or >= MAINB_CHOAM_REFS
     owned Spice Refineries stand (resilient to worm recall and covers Fremen/Vernius via Spice prod)."""
-    done, add_b, lp = (_uid('mcb' + c) for c in ('d', 'a', 'l'))
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_ChoamBranch'))), b=b.const('i32', 0), offset=done)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResProd', 1, b.const('i32', RES_SPICE)),
-          b=b.const('f64', MAINB_CHOAM_SPP), offset=add_b)
-    vs = b.call('ent.Faction.getVillages', 1)
-    fb.op('JNull', reg=vs, offset=done)
-    gkc = cx.fn('logic.Upgrades.getKindCount')
-    nref = fb.reg(cx.code.types[gkc.type.value].definition.args[2].value)
-    fb.op('Null', dst=nref)
-    zi, i, refs, cnt = b.const('i32', 0), fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=i, src=zi)
-    fb.op('Mov', dst=refs, src=zi)
-    vlen = b.field(vs, 'length')
-    b.loop_head(lp)
-    fb.op('JSGte', a=i, b=vlen, offset=done)
-    v = b.cast(b.call('hl.types.ArrayObj.getDyn', vs, i), 'ent.Structure')
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=v, offset=lp)
-    vup = b.field(v, 'upgrades')
-    fb.op('JNull', reg=vup, offset=lp)
-    fb.op('Call3', dst=cnt, fun=gkc.findex.value, arg0=vup, arg1=fb.string('Refinery'), arg2=nref)
-    fb.op('Add', dst=refs, a=refs, b=cnt)
-    fb.op('JSGte', a=refs, b=b.const('i32', MAINB_CHOAM_REFS), offset=add_b)
-    fb.op('JAlways', offset=lp)
+    done, add_b = _uid('mcbd'), _uid('mcba')
+    emit_is_kind(fb, b, ks, 'Main_ChoamBranch', done)
+    fb.op('JSGte', a=emit_res_prod(fb, b, 1, RES_SPICE), b=b.const('f64', MAINB_CHOAM_SPP), offset=add_b)
+    emit_count_village_kind(fb, b, cx, 1, fb.string('Refinery'), stop_at=MAINB_CHOAM_REFS, ok_lbl=add_b)
+    fb.op('JAlways', offset=done)
     fb.label(add_b)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_CHOAM_BONUS))
     fb.label(done)
@@ -768,13 +708,15 @@ def _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_out, ok_lbl, space_lbl, 
     if gov_on is not None:
         gl_sk = pu + 'gl'
         fb.op('JEq', a=gov_on, b=zi, offset=gl_sk)
-        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_Embassy'))), b=zi, offset=gl_sk)
-        fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', CN_RES_STANDING)),
-              b=b.const('f64', 450), offset=pur_ok)
+        gov_mix_kinds = tuple(bid for bid, mode in MAIN_BASE_MIX_EXEMPT.items() if mode == 'gov_standing')
+        emit_is_in_set(fb, b, ks, gov_mix_kinds, pu + 'gm')
+        fb.op('JAlways', offset=gl_sk)
+        fb.label(pu + 'gm')
+        fb.op('JSLt', a=emit_res_stock(fb, b, 1, CN_RES_STANDING), b=b.const('f64', 450), offset=pur_ok)
         fb.label(gl_sk)
     fk = fb.get(1, 'kind')
     fb.op('JNull', reg=fk, offset=pu + 'nv')
-    fb.op('JEq', a=b.call('String.__compare', b.cast(fk, 'String'), fb.dyn(fb.string('Vernius'))), b=zi, offset=pur_ok)
+    emit_if_kind(fb, b, b.cast(fk, 'String'), 'Vernius', pur_ok)
     fb.label(pu + 'nv')
     mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, MDOM_MAP), fb.dyn(s))
     fb.op('JNull', reg=mv, offset=pur_ok)
@@ -787,22 +729,8 @@ def _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_out, ok_lbl, space_lbl, 
     fb.op('And', dst=hit, a=d_mask, b=dom_reg)
     fb.op('JEq', a=hit, b=zi, offset=mix_lbl)
     fb.label(pur_ok)
-    ca = cx.fn('logic.Upgrades.checkAddUpgrade')
-    cat = [a.value for a in cx.code.types[ca.type.value].definition.args]
-    cret = cx.code.types[ca.type.value].definition.ret.value
-    rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[cret].definition.constructs]
-    dref = fb.reg(cat[2])
-    fb.op('Ref', dst=dref, src=d_reg)
-    cnul = []
-    for t_ in cat[3:]:
-        r_ = fb.reg(t_)
-        fb.op('Null', dst=r_)
-        cnul.append(r_)
-    rr = fb.reg(cret)
-    fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, ks, dref] + cnul)
-    ri = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=ri, value=rr)
-    for tn in _AF_READY:
+    ri, rnames = emit_check_add_idx_reg(fb, cx, up, ks, d_reg)
+    for tn in READY_RESULTS:
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset=ok_lbl)
     fb.op('JEq', a=ri, b=b.const('i32', rnames.index('NotEnoughSpace')), offset=space_lbl)
     fb.op('JAlways', offset=end_lbl)
@@ -814,12 +742,11 @@ def _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, 
     (`VillageUpgradesLimitReached`), saves resources via `put_cost` while short and demolishes 1 low-value
     filler (`Marketplace` / `MonitoringStation` / `ResearchHub`) once affordable (`sgdem`, held via `sgres_s`)."""
     u = _uid('msgb')
-    zi = b.const('i32', 0)
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpacingGuildBranch'))), b=zi, offset=not_sgb_lbl)
+    emit_is_kind(fb, b, ks, 'SpacingGuildBranch', not_sgb_lbl)
     if not sgb_cost:
         fb.op('JAlways', offset=end_lbl)
         return
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset=end_lbl)
+    emit_dfuel_active(fb, b, cx, 1, miss_lbl=end_lbl)
     s = b.cast(so, 'ent.Structure')
     fb.op('JNull', reg=s, offset=end_lbl)
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=end_lbl)
@@ -829,33 +756,14 @@ def _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, 
     fb.op('JSGt', a=_base_dist(fb, b, s, 1), b=b.const('f64', WONDER_BASE_R), offset=end_lbl)
     up = b.field(s, 'upgrades')
     fb.op('JNull', reg=up, offset=end_lbl)
-    _emit_struct_gate(fb, b, cx, 1, MAINB_SGB_MIN_STRUCTS, end_lbl)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', MAINB_SGB_SOL_NET), offset=end_lbl)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_WATER)),
-          b=b.const('f64', MAINB_SGB_WAT_NET), offset=end_lbl)
-    c_fc = b.const('i32', RES_FUEL)
-    fcc = b.call('ent.Faction.getCachedResProd', 1, c_fc)
-    fcn = b.call('ent.Faction.getCachedResNetProd', 1, c_fc)
-    fb.op('JSGte', a=fcc, b=b.const('f64', MAINB_SGB_FC_MIN), offset=u + 'fc')
-    fb.op('JSLt', a=fcn, b=b.const('f64', MAINB_SGB_FC_FREE), offset=end_lbl)
+    emit_struct_count_gate(fb, b, cx, 1, MAINB_SGB_MIN_STRUCTS, end_lbl)
+    fb.op('JSLt', a=emit_res_net(fb, b, 1, RES_SOLARI), b=b.const('f64', MAINB_SGB_SOL_NET), offset=end_lbl)
+    fb.op('JSLt', a=emit_res_net(fb, b, 1, RES_WATER), b=b.const('f64', MAINB_SGB_WAT_NET), offset=end_lbl)
+    fb.op('JSGte', a=emit_res_prod(fb, b, 1, RES_FUEL), b=b.const('f64', MAINB_SGB_FC_MIN), offset=u + 'fc')
+    fb.op('JSLt', a=emit_res_net(fb, b, 1, RES_FUEL), b=b.const('f64', MAINB_SGB_FC_FREE), offset=end_lbl)
     fb.label(u + 'fc')
-    ca = cx.fn('logic.Upgrades.checkAddUpgrade')
-    cat = [a.value for a in cx.code.types[ca.type.value].definition.args]
-    cret = cx.code.types[ca.type.value].definition.ret.value
-    rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[cret].definition.constructs]
-    dref = fb.reg(cat[2])
-    fb.op('Ref', dst=dref, src=zi)
-    cnul = []
-    for t_ in cat[3:]:
-        cn_r = fb.reg(t_)
-        fb.op('Null', dst=cn_r)
-        cnul.append(cn_r)
-    rr = fb.reg(cret)
-    fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, ks, dref] + cnul)
-    ri = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=ri, value=rr)
-    for tn in _AF_READY:
+    ri, rnames = emit_check_add_idx(fb, b, cx, up, ks)
+    for tn in READY_RESULTS:
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset=u + 'can')
     fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset=end_lbl)
     # Full safe near-base village: cannot build this pass (return NaN to prevent bstall r=157); reserve or demolish 1 filler
@@ -864,18 +772,14 @@ def _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, 
     fb.op('Mov', dst=w_full, src=b.const('f64', 0))
     _wait_days(fb, b, cx, 1, sgb_cost, w_full, end_lbl)
     fb.op('JSGt', a=w_full, b=b.const('f64', ECON_MAIN_RESERVE_DAYS), offset=end_lbl)
-    gk = cx.fn('logic.Upgrades.getKind')
-    gkn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gk.type.value].definition.args][2:]]
-    for gk_r in gkn:
-        fb.op('Null', dst=gk_r)
-    ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
+    ku = fb.reg(cx.code.types[cx.fn('logic.Upgrades.getKind').type.value].definition.ret.value)
     fb.op('Null', dst=ku)
     k_dem = fb.reg(cx.t('String'))
     fb.op('Mov', dst=k_dem, src=fb.string(''))
     for fkind in SGB_DEMOLISH + SGB_DEMOLISH_LAST:
         fnx = _uid('sgf')
         fks = fb.string(fkind)
-        fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, fks] + gkn)
+        fb.op('Mov', dst=ku, src=emit_get_kind(fb, cx, up, fks))
         fb.op('JNull', reg=ku, offset=fnx)
         fb.op('Mov', dst=k_dem, src=fks)
         fb.op('JAlways', offset=u + 'hasf')
@@ -884,42 +788,11 @@ def _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, 
     fb.label(u + 'hasf')
     # Check affordability: if short, reserve via put_cost without boosting `res`; once affordable, demolish 1 filler
     for ri_, qty_ in sgb_cost:
-        fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', ri_)),
-              b=b.const('f64', qty_), offset=u + 'rsvf')
-    ctl = b.field(1, 'aiController')
-    fb.op('JNull', reg=ctl, offset=end_lbl)
-    gc = cx.fn('logic.Upgrades.getCost')
-    gcn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gc.type.value].definition.args][2:]]
-    for gc_r in gcn:
-        fb.op('Null', dst=gc_r)
-    cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
-    fb.op('CallN', dst=cost, fun=gc.findex.value, args=[up, ks] + gcn)
-    fb.op('JNull', reg=cost, offset=end_lbl)
-    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(zi))
-    fb.op('JNull', reg=miss, offset=u + 'aff')
-    fb.op('JSGt', a=b.field(miss, 'length'), b=zi, offset=u + 'rsvf')
-    fb.label(u + 'aff')
+        fb.op('JSLt', a=emit_res_stock(fb, b, 1, ri_), b=b.const('f64', qty_), offset=u + 'rsvf')
+    emit_check_affordable(fb, b, cx, 1, up, ks, 0, end_lbl, miss_lbl=u + 'rsvf')
     bks.own_base_siege(fb, b, cx, 1, end_lbl)
-    # Never demolish a filler on a front village that outer wonder-steer would veto (>= TURRET_EXPOSED at-war neighbors)
-    nb = b.field(z, 'neighbors')
-    fb.op('JNull', reg=nb, offset=u + 'nbd')
-    ne, nbi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=ne, src=zi)
-    fb.op('Mov', dst=nbi, src=zi)
-    st_w = _state(fb, b, cx)
-    b.loop_head(u + 'nb')
-    fb.op('JSGte', a=nbi, b=b.field(nb, 'length'), offset=u + 'nbd')
-    nz = b.cast(b.call('hl.types.ArrayObj.getDyn', nb, nbi), 'ent.Zone')
-    fb.op('Incr', dst=nbi)
-    fb.op('JNull', reg=nz, offset=u + 'nb')
-    no_ = b.field(nz, 'owner')
-    fb.op('JNull', reg=no_, offset=u + 'nb')
-    fb.op('JEq', a=no_, b=1, offset=u + 'nb')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st_w, 1, no_), offset=u + 'nb')
-    fb.op('Incr', dst=ne)
-    fb.op('JSGte', a=ne, b=b.const('i32', TURRET_EXPOSED + 1), offset=end_lbl)
-    fb.op('JAlways', offset=u + 'nb')
-    fb.label(u + 'nbd')
+    # Never demolish a filler on a front village that outer wonder-steer would veto (>= TURRET_EXPOSED + 1 at-war neighbors)
+    emit_count_war_neighbors(fb, b, cx, z, 1, stop_at=TURRET_EXPOSED + 1, stop_lbl=end_lbl)
     sgres_f = _global_map(fb, b, cx, 'sgres_f')
     sgfv = b.call('haxe.ds.ObjectMap.get', sgres_f, fb.dyn(1))
     fb.op('JNull', reg=sgfv, offset=u + 'dmok')
@@ -928,18 +801,9 @@ def _emit_sgb_rank(fb, b, cx, helpers, so, ks, k, v0, res, now, rids, sgb_cost, 
     fb.op('Sub', dst=sgfq, a=now, b=sgfq)
     fb.op('JSLte', a=sgfq, b=b.const('f64', TRES_T), offset=end_lbl)
     fb.label(u + 'dmok')
-    rm = cx.fn('logic.Upgrades.removeUpgrade')
-    rmt = [a.value for a in cx.code.types[rm.type.value].definition.args]
-    rmret = cx.code.types[rm.type.value].definition.ret.value
-    rmnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[rmret].definition.constructs]
-    inst = fb.reg(rmt[2])
-    fb.op('Null', dst=inst)
     uid = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=uid, src=fb.get(ku, 'uid'))
-    rr2, ri2 = fb.reg(rmret), fb.reg(cx.t('i32'))
-    fb.op('CallN', dst=rr2, fun=rm.findex.value, args=[up, uid, inst])
-    fb.op('EnumIndex', dst=ri2, value=rr2)
-    fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset=end_lbl)
+    emit_remove_upgrade(fb, b, cx, up, uid, end_lbl)
     b.call('haxe.ds.ObjectMap.set', sgres_f, fb.dyn(1), fb.dyn(now))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'sgres_s'), fb.dyn(s), fb.dyn(now))
     _log_ev(fb, b, cx, helpers, 'sgdem', [('f', fb.get(1, 'kind')), ('s', s), ('k', k_dem)])
@@ -1038,7 +902,9 @@ def build_main_rank(cx, helpers, new_ids):
     cost_list = sorted(set(kinds.values()))
     cost_idx = {c: i for i, c in enumerate(cost_list)}
     dom_code = {bid: dbit for dname, dbit in _DOM_BITS for bid in domains[dname]}
-    dom_code['Main_Bazaar'] = 0   # AllDistricts_Eligible: exempt from purity guard
+    for bid, mode in MAIN_BASE_MIX_EXEMPT.items():
+        if mode == 'always':
+            dom_code[bid] = 0   # AllDistricts_Eligible: exempt from purity guard
     c_reg = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=c_reg, src=b.const('i32', 0))
     u_reg = fb.reg(cx.t('i32'))  # 0: none, 1: recruit, 2: bank
@@ -1068,12 +934,7 @@ def build_main_rank(cx, helpers, new_ids):
     fb.op('JNull', reg=up, offset='end')
     # Already at CDB factionLimit (e.g. factionLimit == 1 Main_* already built): return NaN before mdead/rhold.
     fb.op('JSLte', a=fl_reg, b=b.const('i32', 0), offset='m_flok')
-    gufc = cx.fn('ent.Faction.getUpgradeFactionCount')
-    fnul = fb.reg(cx.code.types[gufc.type.value].definition.args[2].value)
-    fb.op('Null', dst=fnul)
-    fcnt = fb.reg(cx.t('i32'))
-    fb.op('Call3', dst=fcnt, fun=gufc.findex.value, arg0=1, arg1=ks, arg2=fnul)
-    fb.op('JSLt', a=fcnt, b=fl_reg, offset='m_flok')
+    fb.op('JSLt', a=emit_fac_upg_count(fb, cx, 1, ks), b=fl_reg, offset='m_flok')
     fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
     fb.op('JAlways', offset='end')
     fb.label('m_flok')
@@ -1179,10 +1040,9 @@ def build_main_rank(cx, helpers, new_ids):
     _emit_mil_cp_bonus(fb, b, cx, ks, res)
 
     # Fusion Plant priority when dfuel & free FuelCell < MAINB_FUSION_FC (applies on any active Main Base)
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_FusionPlant'))), b=b.const('i32', 0), offset='m_nfp')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset='m_nfp')
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)),
-          b=b.const('f64', MAINB_FUSION_FC), offset='m_nfp')
+    emit_is_kind(fb, b, ks, 'Main_FusionPlant', 'm_nfp')
+    emit_dfuel_active(fb, b, cx, 1, miss_lbl='m_nfp')
+    fb.op('JSGte', a=emit_res_net(fb, b, 1, RES_FUEL), b=b.const('f64', MAINB_FUSION_FC), offset='m_nfp')
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_FUSION_BONUS))
     fb.label('m_nfp')
 

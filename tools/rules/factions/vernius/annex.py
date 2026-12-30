@@ -26,3 +26,8 @@ def emit_bronso_bonus(fb, b, cx, fac, z, sc):
     fb.op('JNotEq', a=own_adj, b=b.const('i32', 1), offset=done)
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', BRONSO_CHAIN_ADD))
     fb.label(done)
+
+
+def hook_post_topology(ctx):
+    """Annex valuation hook (`post_topology` stage): Bronso single-neighbor chain bonus."""
+    emit_bronso_bonus(ctx.fb, ctx.b, ctx.cx, ctx.fac, ctx.z, ctx.sc)

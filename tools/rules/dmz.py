@@ -31,6 +31,7 @@ whatever E's border count, pressable against a stronger E (strat), and one break
 Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.bkstate import CAMP_BASE, PHASE, SEEN
+from rules.factions.hooks import emit_dmz_truce_breaker
 from rules.pairs import _pair_map, propose, PK_DMZ, PK_GUARD, ST_PARTNER  # noqa: F401  (strat reads _pair_map from here)
 from rules.stratframe import emit_is_vtarget
 
@@ -255,12 +256,7 @@ def build_dmz(cx, helpers, fpow, defend, stance):
     fb.op('JNull', reg=villages, offset='end')
     vn = b.field(villages, 'length')
     fremen = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=fremen, value=False)
-    fk = b.field(fac, 'kind')
-    fb.op('JNull', reg=fk, offset='nfr')
-    fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string('Fremen'))), b=b.const('i32', 0), offset='nfr')
-    fb.op('Bool', dst=fremen, value=True)
-    fb.label('nfr')
+    emit_dmz_truce_breaker(fb, b, cx, fac, fremen)
     k, i, n, cap, nz, zi_, enc, j, vcnt, via, wcnt, sc, best_sc = (fb.reg(cx.t('i32')) for _ in range(13))
     mp, ep, q, best_ep = (fb.reg(cx.t('f64')) for _ in range(4))
     dv = fb.reg(cx.t('ent.Structure'))   # target border/capture village (pdec's `afford` gate)
@@ -496,12 +492,7 @@ def build_pguard(cx, helpers, fpow, defend, pw, stance):
     villages = b.field(state, 'villages')
     fb.op('JNull', reg=villages, offset='end')
     fremen = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=fremen, value=False)
-    fk = b.field(fac, 'kind')
-    fb.op('JNull', reg=fk, offset='nfr')
-    fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string('Fremen'))), b=b.const('i32', 0), offset='nfr')
-    fb.op('Bool', dst=fremen, value=True)
-    fb.label('nfr')
+    emit_dmz_truce_breaker(fb, b, cx, fac, fremen)
     i, j = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     q, mp, ep, ml, el, p = (fb.reg(cx.t('f64')) for _ in range(6))
     e = fb.reg(cx.t('ent.Faction'))

@@ -1,6 +1,35 @@
-"""Smugglers Annex valuation helpers (Stakkanov non-adjacent-region bonus)."""
+"""Smugglers Annex valuation helpers (Stakkanov non-adjacent-region bonus & special-region cap)."""
 from rules.common import _uid
+from rules.factions.common import jump_if_councillor
+from rules.factions.profiles import ANNEX_ISOLATED_COUNCILLORS, ANNEX_SPECIAL_CAP
 from rules.thresholds import OPER_ADD, OPER_LOSS
+
+
+def emit_stakkanov_setup(fb, b, cx, fac):
+    """bool reg: True when `fac` holds any `ANNEX_ISOLATED_COUNCILLORS` councillor (e.g. Stakkanov)."""
+    oper = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=oper, value=False)
+    yes, done = _uid('sopy'), _uid('sopd')
+    for key in ANNEX_ISOLATED_COUNCILLORS:
+        jump_if_councillor(fb, b, cx, fac, key, yes)
+    fb.op('JAlways', offset=done)
+    fb.label(yes)
+    fb.op('Bool', dst=oper, value=True)
+    fb.label(done)
+    return oper
+
+
+def emit_smugglers_special_cap(fb, b, cx, kd, spb, zi):
+    """Cap special-region Annex bonus `spb` for factions listed in `ANNEX_SPECIAL_CAP`."""
+    cap = ANNEX_SPECIAL_CAP.get('Smugglers')
+    if cap is None:
+        return
+    done = _uid('smcap')
+    fb.op('JNull', reg=kd, offset=done)
+    fb.op('JNotEq', a=b.call('String.__compare', kd, fb.dyn(fb.string('Smugglers'))), b=zi, offset=done)
+    fb.op('JSLte', a=spb, b=b.const('f64', cap), offset=done)
+    fb.op('Mov', dst=spb, src=b.const('f64', cap))
+    fb.label(done)
 
 
 def emit_stakkanov_bonus(fb, b, cx, fac, z, sc, oper, hmb, hnull, zi):
@@ -64,3 +93,18 @@ def emit_stakkanov_bonus(fb, b, cx, fac, z, sc, oper, hmb, hnull, zi):
     fb.label(obk)
     fb.op('Sub', dst=sc, a=sc, b=b.const('f64', OPER_LOSS))
     fb.label(done)
+
+
+def hook_setup(ctx):
+    """Annex valuation hook (`setup` stage): detect isolated-village councillor (Stakkanov)."""
+    ctx.oper = emit_stakkanov_setup(ctx.fb, ctx.b, ctx.cx, ctx.fac)
+
+
+def hook_special_cap(ctx):
+    """Annex valuation hook (`special_cap` stage): cap special-region Annex bonus for Smugglers."""
+    emit_smugglers_special_cap(ctx.fb, ctx.b, ctx.cx, ctx.kd, ctx.spb, ctx.zi)
+
+
+def hook_post_topology(ctx):
+    """Annex valuation hook (`post_topology` stage): Stakkanov non-adjacent-region bonus."""
+    emit_stakkanov_bonus(ctx.fb, ctx.b, ctx.cx, ctx.fac, ctx.z, ctx.sc, ctx.oper, ctx.hmb, ctx.hnull, ctx.zi)

@@ -7,10 +7,11 @@ from rules import bkstate as bks
 from rules.common import B, FB, RES_AUTHORITY, RES_INTEL, _global_map, _log_ev, _state, _throttle, _uid, game_rows
 from rules.armyclaims import _bk_target
 from rules.factions.espionage import AGENT_CATS, WANTS
+from rules.factions.hooks import emit_landsraad_floor_check, landsraad_agent_floor
 from rules.factions.smugglers.agents import emit_intelbroker_agent_boost
 from rules.factions.vernius.agents import mission_staffing
 from rules.govlane import gov_lane
-from rules.opsbrain.designate import AG_LAND_N, kit_land_target, kit_preparer, land_level
+from rules.opsbrain.designate import kit_land_target, kit_preparer, land_level
 from rules.opsbrain.asnbudget import ASN_FAC_AGENTS, other_requirements
 from rules.opsbrain.kinds import GENERIC_AGENT_CATS
 from rules.opsbrain.postings import build_post_guards, skip_ended_rival
@@ -218,7 +219,7 @@ def build_agent_steer(cx, helpers, new_ids):
             fb.op('JNotNull', reg=top, offset=sk)
             fb.op('JNull', reg=spm, offset=sk)
             fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string(cat), arg1=tnul)
-            min_n = AG_LAND_N if (fk == 'Atreides' and cat == 'ILandsraad') else 1
+            min_n = landsraad_agent_floor(fk) if cat == 'ILandsraad' else 1
             fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg),
                   b=b.const('i32', min_n), offset=sk)
             b.call('haxe.ds.StringMap.set', res, fb.string(cat), fb.dyn(b.const('f64', AG_W)))
@@ -306,11 +307,7 @@ def build_agent_steer(cx, helpers, new_ids):
         fb.op('JEq', a=b.call('String.__compare', kind, fb.dyn(fb.string(cf))), b=b.const('i32', 0), offset=cho_ok)
     fb.op('JAlways', offset='cho_d')
     fb.label(cho_ok)
-    fb.op('JNotEq', a=b.call('String.__compare', kind, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0), offset='cho_at')
-    fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tnul)
-    fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg),
-          b=b.const('i32', AG_LAND_N), offset='cho_d')
-    fb.label('cho_at')
+    emit_landsraad_floor_check(fb, b, cx, 1, 'cho_d', spm=spm, gaf=gaf, gaf_r=gaf_r, tnul=tnul, kind=kind)
     fb.op('Call2', dst=asg, fun=gaf.findex.value, arg0=fb.string('IChoam'), arg1=tnul)
     fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', spm, asg),
           b=b.const('i32', 1), offset='cho_d')
@@ -417,14 +414,7 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('IFaction')), offset='ar_oth')
     fb.op('JSGte', a=ar_fn, b=ar_n, offset='ar_oth')
     fb.op('JSGte', a=ar_fn, b=b.call('logic.faction.SpyManager.getNbSlots', ar_spm, ar_fa), offset='ar_oth')  # wait for InfiltrationCells to open slots 2-3 on target instead of dumping agents on wrong rivals
-    ar_k = b.cast(fb.get(1, 'kind'), 'String')
-    fb.op('JNull', reg=ar_k, offset='ar_go')
-    fb.op('JNotEq', a=b.call('String.__compare', ar_k, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0), offset='ar_go')
-    ar_la = fb.reg(gaf_r)
-    fb.op('Call2', dst=ar_la, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tnul)
-    fb.op('JSLt', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', ar_spm, ar_la),
-          b=b.const('i32', AG_LAND_N), offset='ar_oth')
-    fb.label('ar_go')
+    emit_landsraad_floor_check(fb, b, cx, 1, 'ar_oth', spm=ar_spm, gaf=gaf, gaf_r=gaf_r, tnul=tnul)
     b.call('haxe.ds.StringMap.set', res, fb.string('IFaction'), fb.dyn(b.const('f64', AG_W * AG_ASN)))
     fb.op('Mov', dst=top, src=fb.string('IFaction+asn'))
     fb.label('ar_oth')
@@ -650,11 +640,7 @@ def build_agent_kick(cx, helpers, new_ids):
     # (own plan level >= 2 or valid remembered front bks.PREV_TGT during wave recovery, designate.kit_preparer);
     # non-preparer level >= 2 members still fall through to `gchk` for Spacing Guild 1 (MSupplyDrop)
     fb.op('JNotEq', a=gov_ok, b=b.const('i32', 0), offset='lchk')
-    nat = _uid('kna')
-    fb.op('JNotEq', a=b.call('String.__compare', b.cast(fb.get(fac, 'kind'), 'String'), fb.dyn(fb.string('Atreides'))),
-          b=b.const('i32', 0), offset=nat)
-    fb.op('JAlways', offset='lchk')
-    fb.label(nat)
+    emit_landsraad_floor_check(fb, b, cx, fac, 'lchk')
     kst = _state(fb, b, cx)
     # Protect already-earned ILandsraad l>=2 during active leader disrupt/intervene (PLAN_LEVEL >= 1)
     kl_keep = _uid('klk')

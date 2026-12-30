@@ -41,3 +41,8 @@ def emit_sanya_sanctuary_bonus(fb, b, cx, fac, s2, z, sc):
     fb.op('Add', dst=sc, a=sc, b=b.const('f64', SANYA_SANCTUARY_ADD))
     fb.op('JAlways', offset=lp1)
     fb.label(done)
+
+
+def hook_pre_cost(ctx):
+    """Annex valuation hook (`pre_cost` stage): Sanya Sanctuary-enclosure bonus."""
+    emit_sanya_sanctuary_bonus(ctx.fb, ctx.b, ctx.cx, ctx.fac, ctx.s2, ctx.z, ctx.sc)

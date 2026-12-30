@@ -23,7 +23,9 @@ siege on it, another faction is still publicly at war with it and its real finis
 (AI-POLICY "Own base under a coalition"): the besieged leader's way to peel a member off a coalition that is not committed to the kill.
 """
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.factions.common import has_councillor
+from rules.factions.hooks import (
+    emit_dmz_power_ratio, emit_has_force_peace_councillor, emit_has_truce_power_councillor,
+)
 from rules.vgate import vanilla_gate
 from rules.bkstate import (REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, LEADER, PHASE, ROUTES_RAW, V_TGT, V_TGT2, camp_base,
                            plan_level_below, plan_voluntary)
@@ -447,9 +449,9 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         fb.op('SafeCast', dst=dst_r, src=mv)
         fb.label(ms)
     fb.op('JSGte', a=dn, b=b.const('i32', DMZ_PEACE), offset='dmz_trig')
-    # Zum Garon (+15% Army Power per Truce): accept voluntary Truce on minor DMZ friction (dn < DMZ_PEACE).
+    # Truce-power councillors (e.g. Zum Garon: +15% Army Power per Truce): accept voluntary Truce on minor DMZ friction (dn < DMZ_PEACE).
     dgaron = fb.reg(cx.t('bool'))
-    has_councillor(fb, b, cx, fac, 'garon', dgaron)
+    emit_has_truce_power_councillor(fb, b, cx, fac, dgaron)
     fb.op('JTrue', cond=dgaron, offset='end')
     fb.op('JSGt', a=de, b=b.const('i32', 0), offset='dmz_trig')
     fb.op('JSLt', a=dn, b=b.const('i32', DMZ_PEACE - 1), offset='end')
@@ -473,13 +475,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         fb.op('Call2', dst=dmp, fun=helpers['fpow'], arg0=fac, arg1=fac)
         fb.op('JSLt', a=dmp, b=b.const('f64', RALLY_MIN_H), offset='end')
         fb.op('Call2', dst=dep, fun=helpers['fpow'], arg0=sender, arg1=fac)
-        fb.op('Mov', dst=dbq, src=_ratio(fb, b, DMZ_B))
-        dfk = b.field(fac, 'kind')
-        fb.op('JNull', reg=dfk, offset='dmz_bq')
-        fb.op('JNotEq', a=b.call('String.__compare', dfk, fb.dyn(fb.string('Fremen'))),
-              b=b.const('i32', 0), offset='dmz_bq')
-        fb.op('Mov', dst=dbq, src=_ratio(fb, b, DMZ_B_FREMEN))
-        fb.label('dmz_bq')
+        emit_dmz_power_ratio(fb, b, cx, fac, dbq, DMZ_B, DMZ_B_FREMEN)
         fb.op('Mul', dst=dbq, a=dbq, b=dep)
         fb.op('JSLt', a=dmp, b=dbq, offset='end')
     tm3 = b.field(fac, 'tradeManager')
@@ -662,7 +658,7 @@ def build_force_peace(cx, helpers, stance):
     b.call('haxe.ds.ObjectMap.remove', peer, fb.dyn(fac))
     b.call('haxe.ds.ObjectMap.remove', rsv, fb.dyn(fac))  # rewritten below while the main base is besieged
     has = fb.reg(cx.t('bool'))
-    has_councillor(fb, b, cx, fac, 'jessica', has)
+    emit_has_force_peace_councillor(fb, b, cx, fac, has)
     sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset='end')
     # Step 62A: count living MainBases owned by `fac` (total, unbesieged, and whether any besieged one is losing HP).

@@ -13,14 +13,9 @@ from rules.common import (
     _global_map, _log_ev, _my_armies, _new_array, _ratio, _state, _strong_site, _throttle, _tick,
     _uid,
 )
-from rules.factions.fremen import operations as fremen
-from rules.factions.harkonnen import operations as harkonnen
-from rules.factions.harkonnen.vapors import _vapors
-from rules.factions.smugglers import operations as smugglers
-from rules.opsbrain.bkjam import _bk_cf_jam
-from rules.opsbrain.ceasefire import _ceasefire
+from rules.factions.hooks import BOLD_OPS, OpCastCtx, emit_faction_op_cast_hooks
 from rules.opsbrain.fieldops import (
-    BREACH_R, _basedef_ops, _bk_cd, _bk_corrino_ops, _bk_emp_op, _bk_live_go, _bk_wave_arrival,
+    BREACH_R, _basedef_ops, _bk_cd, _bk_emp_op, _bk_live_go, _bk_wave_arrival,
     _field_fight_ops, _field_foot_siege_ops,
 )
 from rules.opsbrain.kinds import KNOWN_KINDS
@@ -173,7 +168,7 @@ class Ops:
             fields.append(('zid', fb.dyn(b.field(zone, 'id'))))
         fields.extend(extra)
         _log_ev(fb, b, cx, self.helpers, 'opcast', fields)
-        if zone is not None and mid in harkonnen.OPS_BOLD:  # hold the fight while it runs (rules/heal.py)
+        if zone is not None and mid in BOLD_OPS:  # hold the fight while it runs (rules/heal.py)
             exp = fb.reg(cx.t('f64'))
             fb.op('Add', dst=exp, a=self.t, b=b.const('f64', OPS_DUR))
             b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, 'opbold', self.fac), fb.dyn(zone), fb.dyn(exp))
@@ -298,8 +293,11 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.label('oh_end')
     fb.end_try(gh)
 
-    # ---- extraction circle open (Smugglers): rules/factions/smugglers/operations.py
-    smugglers.open_extraction_circle(o_, ctrl)
+    # ---- open-effect maintenance (e.g. Smugglers extraction circle): rules/factions/hooks.py
+    op_ctx = OpCastCtx(fb=fb, b=b, cx=cx, helpers=helpers, ops=o_, ctrl=ctrl, fac=fac, t=t,
+                       state=state, lst=lst, pw=pw, threat=threat, cover=cover, militia=militia,
+                       land=land, fc_t=OPS_FC_T)
+    emit_faction_op_cast_hooks('tick_open', op_ctx)
 
     fb.op('JSLte', a=b.field(lst, 'length'), b=b.const('i32', 0), offset='end')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
@@ -390,6 +388,22 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
         fb.op('CallN', dst=q, fun=cover, args=[fac, se, se, fno, nul_arr])
         fb.op('Add', dst=dst, a=dst, b=q)
 
+    op_ctx.orders = orders
+    op_ctx.local = local
+    op_ctx.casted = casted
+    op_ctx.is_kind = is_kind
+    op_ctx.k = k
+    op_ctx.o = o
+    op_ctx.s = s
+    op_ctx.se = se
+    op_ctx.z = z
+    op_ctx.mpow = mpow
+    op_ctx.hpow = hpow
+    op_ctx.nul_arr = nul_arr
+    op_ctx.order_loop = order_loop
+    op_ctx.order_power = order_power
+    op_ctx.their_side = their_side
+
     # ---- 0 base kill (common.BK_OPS): Administrative Burden once leader's army was wiped (fpow <= BK_AB_WIPE x peak
     # within BK_AB_PEAK_T, maps `bkpk`/`bkpkt`); Defense Breaches during live committed strike (`bcp==2`, `STRIKE[blbe]`)
     # once the wave is in multi-unit base contact (`_bk_wave_arrival`, `rad=BREACH_R`). Cooldown OPS_DUR (`bcab`/`bcds`).
@@ -460,32 +474,19 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.label('bk_end')
     fb.end_try(g0)
     _bk_kit_sabotage(fb, b, cx, o_, lst, fac, t, state)
-    _bk_corrino_ops(fb, b, cx, o_, lst, fac, t, state, ATTR_OPBLOCK)
     _bk_emp_op(fb, b, cx, o_, lst, fac, t, state, ATTR_OPBLOCK)
-    harkonnen.base_assault(o_, lst, state, pw)
-    _bk_cf_jam(fb, b, cx, o_, lst, fac, t)  # Smugglers: Comms Jam on a Cease Fire over the base we strike
+    emit_faction_op_cast_hooks('base_kill', op_ctx)
 
-    # ---- 1 extract (Smugglers): a siege going badly far from home
-    g = fb.try_()
-    is_kind('Smugglers', 'x_end')
-    smugglers.siege_extract(o_, lst, order_loop, order_power, their_side, o, se, z, pw, land, 'x_end', casted)
-    fb.label('x_end')
-    fb.end_try(g)
-    fb.op('JTrue', cond=casted, offset='end')
+    # ---- 1 faction siege extraction (e.g. Smugglers Extraction Network)
+    emit_faction_op_cast_hooks('siege_extract', op_ctx, wrap_try=True, stop_on_cast='end')
 
-    _ceasefire(fb, b, cx, helpers, o_, lst, fac, state, threat, local, nul_arr, casted, is_kind, k, s, se, z, hpow,
-               ATTR_NOFIGHT, ATTR_OPBLOCK, OPS_FC_T)
-    fb.op('JTrue', cond=casted, offset='end')
+    # ---- 2 faction territory defense (e.g. Atreides Cease Fire)
+    emit_faction_op_cast_hooks('defend_territory', op_ctx, stop_on_cast='end')
 
-    # ---- 2b own-base siege defense (all factions: MGearSabotage / MEMPBomb; Harkonnen: MCombatDrugs / MSleeperAgents)
+    # ---- 2b own-base siege defense (shared MGearSabotage/MEMPBomb + registered faction hooks)
     _basedef_ops(fb, b, cx, o_, lst, fac, state, ATTR_OPBLOCK, casted)
     fb.op('JTrue', cond=casted, offset='end')
-    g = fb.try_()
-    is_kind('Harkonnen', 'hbd_end')
-    harkonnen.base_defense(o_, lst, state, casted)
-    fb.label('hbd_end')
-    fb.end_try(g)
-    fb.op('JTrue', cond=casted, offset='end')
+    emit_faction_op_cast_hooks('base_defense', op_ctx, wrap_try=True, stop_on_cast='end')
 
     # ---- 3 thumper: our army on sand targeted by a worm -> worm called next door
     g = fb.try_()
@@ -672,6 +673,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('Mov', dst=bk_zone, src=b.call('ent.Entity.get_zone', s_kbe))
     fb.label('bkl_nlv')
     fb.end_try(gbkl)
+    op_ctx.bk_live = bk_live
+    op_ctx.bk_zone = bk_zone
 
     # ---- 4 fights
     g = fb.try_()
@@ -789,14 +792,13 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JNull', reg=wbv, offset='f_rv')
     fb.op('SafeCast', dst=rv, src=wbv)
     fb.label('f_rv')
-    # Smugglers: Extraction Network on a retreating fight near a village far from our land
-    is_kind('Smugglers', 'f_xn')
-    smugglers.fight_extract(o_, lst, z, oa, rv, mpow, hpow, pw, land, 'f_xn', 'f_cast')
-    fb.label('f_xn')
-    # Fremen: Hiding Tracks to break off a retreating fight
-    is_kind('Fremen', 'f_hn')
-    fremen.escape_fight(o_, lst, z, rv, mpow, hpow, 'f_hn', 'f_cast')
-    fb.label('f_hn')
+    op_ctx.oa = oa
+    op_ctx.ea = ea
+    op_ctx.rv = rv
+    op_ctx.bal = bal
+    op_ctx.nlose = nlose
+    op_ctx.cast_lbl = 'f_cast'
+    emit_faction_op_cast_hooks('fight_escape', op_ctx)
     fb.op('Mul', dst=q, a=rv, b=_ratio(fb, b, OPS_BOLD_K))
     fb.op('JSLte', a=q, b=_ratio(fb, b, RETREAT), offset='f_w')  # even bold would leave
     # B = ours / theirs from what we see (getWarzonePowerBalance reads 1.0 when it finds no enemy power)
@@ -811,24 +813,17 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JSLt', a=bal, b=_ratio(fb, b, OPS_DEF_B_LO), offset='f_w')
     fb.label('f_blo_ok')
     ext = [('B%', bal), ('M', mpow), ('H', hpow)]
+    op_ctx.ext = ext
     fb.op('Bool', dst=bal_hi, value=False)
     fb.op('JSLte', a=bal, b=_ratio(fb, b, OPS_B_HI), offset='f_cb')
     fb.op('JSLte', a=rv, b=_ratio(fb, b, RETREAT), offset='f_sm')
     fb.op('Bool', dst=bal_hi, value=True)
     fb.op('JAlways', offset='f_fld')  # lopsided: skip faction swing ops; abundant major field ops or Scavenger may pay
     fb.label('f_cb')
-    is_kind('Harkonnen', 'f_hk')
-    harkonnen.field_fight(o_, lst, z, oa, ea, bal, ext, 'f_hk', 'f_cast', bk_live=bk_live, bk_zone=bk_zone)
-    fb.label('f_hk')
+    emit_faction_op_cast_hooks('fight_bold', op_ctx)
     fb.op('JSLt', a=bal, b=_ratio(fb, b, OPS_B_LO), offset='f_w')
     fb.op('JSLte', a=rv, b=_ratio(fb, b, RETREAT), offset='f_w')  # the rest don't hold a fight
-    # Fremen: Hiding Tracks
-    is_kind('Fremen', 'f_fr')
-    fremen.field_fight(o_, lst, z, ext, 'f_fr', 'f_cast')
-    fb.label('f_fr')
-    # Smugglers: Comm Jamming on an enemy op there, Poison the Reserves on supply-losing enemies
-    is_kind('Smugglers', 'f_fld')
-    smugglers.field_fight(o_, lst, z, nlose, ext, 'f_fld', 'f_cast')
+    emit_faction_op_cast_hooks('fight_normal', op_ctx)
     fb.label('f_fld')
     # Real multi-unit field-battle combat ops (MEMPBomb / MGearSabotage / Corrino MInterdictionZone): fieldops.py
     _field_fight_ops(fb, b, cx, o_, lst, fac, cover, opp, z, x0e, nours, n_en, n_emech, ext, bk_live,
@@ -850,12 +845,10 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     # ---- 5 sieges
     g = fb.try_()
     order_loop('s_o', 's_end', REGROUP, ACTION)
-    # Smugglers: a Cease Fire on our target -> jam it (removes every op trait there; ours too: no drop of ours there)
-    is_kind('Smugglers', 's_cf')
-    smugglers.siege_jam_ceasefire(o_, lst, z, se, 's_cf', 's_cast')
-    fb.label('s_cf')
+    op_ctx.cast_lbl = 's_cast'
+    emit_faction_op_cast_hooks('siege_pre_block', op_ctx)
     o_.attr(z, ATTR_OPBLOCK, 's_o')
-    # sietch / renegade base in Action: Scavenger Team (+ Harkonnen Combat Drugs)
+    # sietch / renegade base in Action: Scavenger Team + registered faction site hooks
     fb.op('JSLt', a=ph, b=b.const('i32', ACTION), offset='s_ns')
     _strong_site(fb, b, s, 's_site')
     fb.op('JAlways', offset='s_ns')
@@ -864,9 +857,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     o_.cast('MScavengerTeam', msc2, 'pillage', 's_dr', zone=z, extra=[('s', se)])
     fb.op('Bool', dst=casted, value=True)
     fb.label('s_dr')
-    is_kind('Harkonnen', 's_hd')
-    harkonnen.pillage(o_, lst, z, se, o, pw, their_side, 's_hd', 's_cast', bk_live=bk_live, bk_zone=bk_zone)
-    fb.label('s_hd')
+    emit_faction_op_cast_hooks('siege_site', op_ctx)
     fb.op('JTrue', cond=casted, offset='s_cast')
     fb.op('JAlways', offset='s_o')  # a sietch / renegade base: nothing else applies
     fb.label('s_ns')
@@ -876,10 +867,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JEq', a=so, b=fac, offset='s_o')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, so), offset='s_o')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='s_o')  # main base: reserved (base kill)
-    # Awaken the People (Fremen) from Regroup
-    is_kind('Fremen', 's_aw')
-    fremen.distract_siege(o_, lst, z, s, se, so, 's_aw', 's_cast')
-    fb.label('s_aw')
+    op_ctx.so = so
+    emit_faction_op_cast_hooks('siege_village', op_ctx)
     # Defense Sabotage (MGearSabotage) & EMP Bomb (MEMPBomb): reserve for Main Base during live Phase 2 go;
     # outside Phase 2, cast unconditionally in Action (ph == 5) on any turreted enemy village (cover > 0) so held
     # ops win fights instead of rotting, and keep OPS_SAB_SHARE for early Engage (ph == 4) casts.
@@ -914,8 +903,8 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
                           ATTR_OPBLOCK, casted)
     fb.op('JTrue', cond=casted, offset='end')
 
-    # ---- 6 Toxic Vapors (Harkonnen)
-    _vapors(fb, b, cx, o_, lst, fac, t, state, pw, orders, casted)
+    # ---- 6 post-siege faction ops (e.g. Harkonnen Toxic Vapors)
+    emit_faction_op_cast_hooks('post_siege', op_ctx)
 
     fb.label('end')
     fb.end_try(guard)

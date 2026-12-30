@@ -370,3 +370,50 @@ def emit_bkden_exempt(fb, b, cx, fac, dne, dnmbs, dnmb, dnme, dnbi, dncor, gdb, 
     fb.op('SafeCast', dst=dnsp, src=nsd)
     fb.op('JSLt', a=dnsp, b=b.const('i32', 2), offset=keep_lbl)
     fb.label(done)
+
+
+def hook_setup(ctx):
+    """Annex valuation hook (`setup` stage): Corrino identity, dual-base flag, active base count, and quirk map."""
+    ctx.is_cor = emit_is_corrino(ctx.fb, ctx.b, ctx.cx, ctx.fac)
+    ctx.cor_dual = ctx.fb.reg(ctx.cx.t('bool'))
+    ctx.fb.op('Bool', dst=ctx.cor_dual, value=False)
+    ctx.nb_bases = emit_count_active_bases(ctx.fb, ctx.b, ctx.cx, ctx.fac, ctx.is_cor)
+    ctx.qmap = build_quirk_map(ctx.fb, ctx.b, ctx.cx, ctx.one_f)
+    ctx.qadd = ctx.fb.reg(ctx.cx.t('f64'))
+    ctx.fb.op('Mov', dst=ctx.qadd, src=ctx.zero)
+
+
+def hook_hop_cap_skip(ctx):
+    """Annex valuation hook (`hop_cap_skip` stage): Corrino never refunds vanilla's distance penalty."""
+    ctx.fb.op('JTrue', cond=ctx.is_cor, offset=ctx.hop_cap_end)
+
+
+def hook_floor_rescue(ctx):
+    """Annex valuation hook (`floor_rescue` stage): rescue negative-score 1-hop Main Base ring villages."""
+    skip = _uid('cfl')
+    ctx.fb.op('JFalse', cond=ctx.is_cor, offset=skip)
+    ctx.fb.op('JEq', a=ctx.hz2, b=ctx.b.const('i32', 1), offset=ctx.floor_pos_lbl)
+    ctx.fb.label(skip)
+
+
+def hook_pre_cost(ctx):
+    """Annex valuation hook (`pre_cost` stage): Corrino 1-hop/dual-base ring flat buffs + FoW-safe village quirks."""
+    emit_corrino_pre_cost(ctx.fb, ctx.b, ctx.cx, ctx.fac, ctx.z, ctx.s2, ctx.se, ctx.is_cor, ctx.cor_dual,
+                          ctx.nb_bases, ctx.hz2, ctx.sc, ctx.qmap, ctx.qadd, ctx.k1, ctx.j, ctx.te, ctx.zi)
+
+
+def hook_cost_roi(ctx):
+    """Annex valuation hook (`cost_roi` stage): Corrino quadratic `(cmin / c)^2` suppression of far 2-hop picks."""
+    emit_corrino_cost_roi(ctx.fb, ctx.b, ctx.is_cor, ctx.hz2, ctx.hs, ctx.exempt, ctx.nsp, ctx.is_geo,
+                          ctx.need_geo, ctx.sc, ctx.c, ctx.cmin)
+
+
+def hook_post_cost(ctx):
+    """Annex valuation hook (`post_cost` stage): Corrino 1-hop / dual-base post-cost multipliers."""
+    emit_corrino_post_cost(ctx.fb, ctx.b, ctx.is_cor, ctx.cor_dual, ctx.nb_bases, ctx.hz2, ctx.se, ctx.sc)
+
+
+def hook_priority_holds(ctx):
+    """Annex valuation hook (`priority_holds` stage): Corrino 1-hop ring & needed 1st GeothermalEnergy swap holds."""
+    emit_priority_holds(ctx.fb, ctx.b, ctx.cx, ctx.fac, ctx.is_cor, ctx.exempt, ctx.nsp, ctx.need_geo,
+                        ctx.t1, ctx.pick, ctx.gdb, ctx.gnull, ctx.cost_of, ctx.zero, ctx.sc2c, ctx.stand_lbl)

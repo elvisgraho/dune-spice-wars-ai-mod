@@ -6,6 +6,9 @@ so adding comprehensive universal quirk/region/synergy scoring adds 0 bytes to `
 `CHAIN_BUDGET` while shrinking `build_econ_score`'s own frame.
 """
 from rules.build import _nan_f
+from rules.building_policy import (
+    HARDWORK_KINDS, SCHOLARLY_KINDS, WATER_BLD_KINDS, emit_is_village_struct,
+)
 from rules.common import *  # noqa: F401,F403
 from rules.factions.common import is_faction
 from rules.factions.corrino.economy import (
@@ -50,13 +53,6 @@ RF_MOONDEW = 1 << 1
 RF_SHIELDWALL = 1 << 2
 RF_SANDFALL = 1 << 3
 RF_CRESCENT = 1 << 4
-
-HARDWORK_KINDS = frozenset({
-    'Refinery', 'ProcessingPlant', 'WaterExtractor', 'ResearchHub',
-    'PlascreteFactory', 'RecruitmentOffice', 'DewCollector', 'WindTrap',
-})
-SCHOLARLY_KINDS = frozenset({'ResearchHub', 'CraftsWorkshop', 'DataCenter', 'ListeningPost'})
-WATER_BLD_KINDS = frozenset({'DewCollector', 'WindTrap', 'WaterExtractor'})
 
 # Steering weights (all quirk weights scale by actual `stacks` computed from village traits + InvestmentOffices)
 DOM_FLOOR = 12.0          # minimum per-stack steering for Merchants / DataBrokers / Plunderers / DesertMiners
@@ -331,12 +327,7 @@ def get_quirk_score_helper(cx, helpers, new_ids):
     fb.op('JNull', reg=k, offset='done')
 
     _emit_fusion_plant_bonus(fb, b, cx, fac, k, res)
-    sk = b.field(s, 'kind')
-    fb.op('JNull', reg=sk, offset='done')
-    for vk_nm in ('Village', 'VillageFortified'):
-        fb.op('JEq', a=b.call('String.__compare', sk, fb.dyn(fb.string(vk_nm))), b=zi, offset='is_vil')
-    fb.op('JAlways', offset='done')
-    fb.label('is_vil')
+    emit_is_village_struct(fb, b, s, 'done')
 
     # Single dispatch over CDB buildable village buildings -> (dom_c, bflags)
     dom_c, bflags = fb.reg(i32), fb.reg(i32)

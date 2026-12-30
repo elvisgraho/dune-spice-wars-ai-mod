@@ -8,6 +8,12 @@ quirk-matched domain outputs, 3-domain completion, Corrino 4-same-domain upkeep 
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
+from rules.building_policy import (
+    FULL_VILLAGE_KEEP,  # noqa: F401  re-exported for callers
+    emit_count_village_kind, emit_dfuel_active, emit_fac_upg_count,
+    emit_is_kind, emit_keep_protected, emit_res_net, emit_res_prod, emit_res_stock,
+    emit_struct_count_gate, emit_zone_has_owned_spice,
+)
 from rules.deploybase import DEPLOY_RES_MAP
 from rules.factions.common import jump_unless_councillor
 from rules.factions.corrino.economy import RH_MAX_COR_1HOP
@@ -120,7 +126,6 @@ MAINT_LOW_BONUS_HI = 42         # added atop MAINT_W (28 -> +70) when sol_net < 
 SILO_EARLY_WAT_MIN = 10         # min net Water/day for early SpiceSilos bonus (-2 Water/d upkeep)
 SILO_EARLY_MAX = 2              # empire-wide SpiceSilos cap for early SpiceSilos timing bonus
 SILO_EARLY_BONUS = 25           # extra SpiceSilos boost (+50 total atop SILO_W) on/adj to owned Spice with Refinery
-FULL_VILLAGE_KEEP = ('Refinery', 'MissileBattery', 'CraftsWorkshop', 'SpacingGuildBranch', 'Airfield', 'WaterExtractor', 'FuelCellFactory')
 
 ECO_DOM_QUIRKS = frozenset({'Merchants', 'DesertMiners'})
 STATE_DOM_QUIRKS = frozenset({'DataBrokers', 'StrongNetwork'})
@@ -225,21 +230,14 @@ def village_domain_kinds():
     return {d: tuple(sorted(v)) for d, v in out.items()}
 
 
-def _emit_fac_upg_cnt(fb, cx, fac, kind_reg):
-    """i32 reg: `fac.getUpgradeFactionCount(kind_reg, null)`."""
-    gufc = cx.fn('ent.Faction.getUpgradeFactionCount')
-    fnul = fb.reg(cx.code.types[gufc.type.value].definition.args[2].value)
-    fb.op('Null', dst=fnul)
-    cnt = fb.reg(cx.t('i32'))
-    fb.op('Call3', dst=cnt, fun=gufc.findex.value, arg0=fac, arg1=kind_reg, arg2=fnul)
-    return cnt
+_emit_fac_upg_cnt = emit_fac_upg_count
 
 
 def _emit_sol_stock_bypass(fb, b, cx, fac, ok_lbl):
     """Jump to `ok_lbl` when `sol_stock >= SOL_STOCK_BYPASS` (950) and either `dbres[fac]` is inactive or
     `sol_stock >= SOL_STOCK_DBRES_BYPASS` (2500), so `spicearb`-suppressed `sol_net` never stalls 3rd+ buildings."""
     u = _uid('ssb')
-    sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
+    sol = emit_res_stock(fb, b, fac, RES_SOLARI)
     fb.op('JSLt', a=sol, b=b.const('f64', SOL_STOCK_BYPASS), offset=u + 'n')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, DEPLOY_RES_MAP), fb.dyn(fac)),
           offset=ok_lbl)
@@ -251,22 +249,7 @@ def emit_full_village_skip(fb, b, cx, fac, s, ks, why, nan_lbl):
     """Immediately drop (`NaN`, why=`full`) ordinary village building pairs on full villages (`getEmptyOutpostSlots <= 0`),
     exempting `FULL_VILLAGE_KEEP` unconditionally (`rules/wdem.py` already runs upstream for water crises)."""
     del fac
-    zi = b.const('i32', 0)
-    u = _uid('fvs')
-    done, vil = u + 'd', u + 'v'
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset=done)
-    sk = b.field(s, 'kind')
-    fb.op('JNull', reg=sk, offset=done)
-    for vk in ('Village', 'VillageFortified'):
-        fb.op('JEq', a=b.call('String.__compare', sk, fb.dyn(fb.string(vk))), b=zi, offset=vil)
-    fb.op('JAlways', offset=done)
-    fb.label(vil)
-    fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset=done)
-    for keep_k in FULL_VILLAGE_KEEP:
-        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(keep_k))), b=zi, offset=done)
-    fb.op('Mov', dst=why, src=fb.string('full'))
-    fb.op('JAlways', offset=nan_lbl)
-    fb.label(done)
+    emit_keep_protected(fb, b, cx, s, ks, why, nan_lbl, post_drop=False)
 
 
 def emit_pc_early_ramp(fb, b, cx, fac, s, up, res):
@@ -501,9 +484,7 @@ def emit_mp_emerg(fb, b, cx, fac, s, res):
     fb.op('JAlways', offset=rok)
     fb.label(late)
     fb.op('JSLt', a=soln, b=b.const('f64', MP_EMERG_SOL_LATE), offset=done)
-    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=sts, offset=done)
-    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', MP_EMERG_LATE_STRUCTS), offset=done)
+    emit_struct_count_gate(fb, b, cx, fac, MP_EMERG_LATE_STRUCTS, done)
     fb.label(rok)
     mpn = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', DEN_RES_MP))
     fb.op('JSGt', a=mpn, b=b.const('f64', MP_EMERG_NET), offset=lo)
@@ -526,15 +507,11 @@ def emit_fc_needed(fb, b, cx, fac, yes_lbl):
     constructing `SpacingGuildBranch` (`getUpgradeFactionCount > 0`) AND (`fc_cap < FC_GROSS_TARGET` (20) or
     `fc_free < FC_CRIT_FREE` (10))."""
     u = _uid('fcn')
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)),
-          offset=yes_lbl)
-    fb.op('JSLte', a=_emit_fac_upg_cnt(fb, cx, fac, fb.string('SpacingGuildBranch')),
+    emit_dfuel_active(fb, b, cx, fac, yes_lbl=yes_lbl)
+    fb.op('JSLte', a=emit_fac_upg_count(fb, cx, fac, fb.string('SpacingGuildBranch')),
           b=b.const('i32', 0), offset=u + 'n')
-    c_fc = b.const('i32', RES_FUEL)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResProd', fac, c_fc),
-          b=b.const('f64', FC_GROSS_TARGET), offset=yes_lbl)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, c_fc),
-          b=b.const('f64', FC_CRIT_FREE), offset=yes_lbl)
+    fb.op('JSLt', a=emit_res_prod(fb, b, fac, RES_FUEL), b=b.const('f64', FC_GROSS_TARGET), offset=yes_lbl)
+    fb.op('JSLt', a=emit_res_net(fb, b, fac, RES_FUEL), b=b.const('f64', FC_CRIT_FREE), offset=yes_lbl)
     fb.label(u + 'n')
 
 
@@ -545,16 +522,15 @@ def emit_fcf_bonus(fb, b, cx, fac, res, t, fc_low, fc_low_bonus, fc_need, fc_bon
     else (for `dfuel` only) `fc_low_bonus` below `fc_low` and `fc_bonus` below `fc_need`."""
     del t
     u = _uid('fcf')
-    c_fc = b.const('i32', RES_FUEL)
-    fcn = b.call('ent.Faction.getCachedResNetProd', fac, c_fc)
-    fcc = b.call('ent.Faction.getCachedResProd', fac, c_fc)
+    fcn = emit_res_net(fb, b, fac, RES_FUEL)
+    fcc = emit_res_prod(fb, b, fac, RES_FUEL)
     fb.op('JSLt', a=fcc, b=b.const('f64', FC_GROSS_TARGET), offset=u + 'cb')
     fb.op('JSGte', a=fcn, b=b.const('f64', FC_CRIT_FREE), offset=u + 'n')
     fb.label(u + 'cb')
     fb.op('Add', dst=res, a=res, b=b.const('f64', FC_CRIT_BONUS))
     fb.op('JAlways', offset=u + 'd')
     fb.label(u + 'n')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=u + 'd')
+    emit_dfuel_active(fb, b, cx, fac, miss_lbl=u + 'd')
     fb.op('JSGte', a=fcn, b=b.const('f64', fc_need), offset=u + 'd')
     fb.op('JSGte', a=fcn, b=b.const('f64', fc_low), offset=u + 'm')
     fb.op('Add', dst=res, a=res, b=b.const('f64', fc_low_bonus))
@@ -570,17 +546,15 @@ def _emit_fusion_plant_bonus(fb, b, cx, fac, k, res):
     `SpacingGuildBranch` is owned/constructing (`fc_cap < 10`, or `fc_cap < 20` and `fc_free < 10`)."""
     u = _uid('fcp')
     done, hit, sgb = u + 'd', u + 'h', u + 's'
-    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('Main_FusionPlant'))),
-          b=b.const('i32', 0), offset=done)
-    c_fc = b.const('i32', RES_FUEL)
-    fcc = b.call('ent.Faction.getCachedResProd', fac, c_fc)
-    fcn = b.call('ent.Faction.getCachedResNetProd', fac, c_fc)
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(fac)), offset=sgb)
+    emit_is_kind(fb, b, k, 'Main_FusionPlant', done)
+    fcc = emit_res_prod(fb, b, fac, RES_FUEL)
+    fcn = emit_res_net(fb, b, fac, RES_FUEL)
+    emit_dfuel_active(fb, b, cx, fac, miss_lbl=sgb)
     fb.op('JSLt', a=fcc, b=b.const('f64', FC_GROSS_TARGET), offset=hit)
     fb.op('JSGte', a=fcn, b=b.const('f64', FC_CRIT_FREE), offset=done)
     fb.op('JAlways', offset=hit)
     fb.label(sgb)
-    fb.op('JSLte', a=_emit_fac_upg_cnt(fb, cx, fac, fb.string('SpacingGuildBranch')),
+    fb.op('JSLte', a=emit_fac_upg_count(fb, cx, fac, fb.string('SpacingGuildBranch')),
           b=b.const('i32', 0), offset=done)
     fb.op('JSLt', a=fcc, b=b.const('f64', FC_CRIT_FREE), offset=hit)
     fb.op('JSGte', a=fcc, b=b.const('f64', FC_GROSS_TARGET), offset=done)
@@ -597,38 +571,18 @@ def _emit_mil_base_bonus(fb, b, cx, s, fac, up, k, res, gkc, nref):
     i32 = cx.t('i32')
     zi = b.const('i32', 0)
     u = _uid('qmb')
-    done, lp, ldone, lo, mx = u + 'd', u + 'l', u + 'e', u + 'o', u + 'm'
-    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('MilitaryBase'))), b=zi, offset=done)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP)),
-          b=b.const('f64', MILB_CP_FREE), offset=done)
-    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=sts, offset=done)
-    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', MILB_MIN_STRUCTS), offset=done)
-    soln = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
+    done, lo, mx = u + 'd', u + 'o', u + 'm'
+    emit_is_kind(fb, b, k, 'MilitaryBase', done)
+    fb.op('JSGte', a=emit_res_net(fb, b, fac, RES_CP), b=b.const('f64', MILB_CP_FREE), offset=done)
+    emit_struct_count_gate(fb, b, cx, fac, MILB_MIN_STRUCTS, done)
+    soln = emit_res_net(fb, b, fac, RES_SOLARI)
     fb.op('JSLt', a=soln, b=b.const('f64', MILB_SOL_NET_MIN), offset=done)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
-          b=b.const('f64', MILB_WATER_MIN), offset=done)
+    fb.op('JSLt', a=emit_res_net(fb, b, fac, RES_WATER), b=b.const('f64', MILB_WATER_MIN), offset=done)
     fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset=done)
     here = fb.reg(i32)
     fb.op('Call3', dst=here, fun=gkc.findex.value, arg0=up, arg1=k, arg2=nref)
     fb.op('JSGt', a=here, b=zi, offset=done)
-    vs = b.call('ent.Faction.getVillages', fac)
-    fb.op('JNull', reg=vs, offset=done)
-    vlen = b.field(vs, 'length')
-    mcnt, mcur, mi = (fb.reg(i32) for _ in range(3))
-    fb.op('Mov', dst=mcnt, src=zi)
-    fb.op('Mov', dst=mi, src=zi)
-    b.loop_head(lp)
-    fb.op('JSGte', a=mi, b=vlen, offset=ldone)
-    vs_ = b.cast(b.call('hl.types.ArrayObj.getDyn', vs, mi), 'ent.Structure')
-    fb.op('Incr', dst=mi)
-    fb.op('JNull', reg=vs_, offset=lp)
-    vup = b.field(vs_, 'upgrades')
-    fb.op('JNull', reg=vup, offset=lp)
-    fb.op('Call3', dst=mcur, fun=gkc.findex.value, arg0=vup, arg1=k, arg2=nref)
-    fb.op('Add', dst=mcnt, a=mcnt, b=mcur)
-    fb.op('JAlways', offset=lp)
-    fb.label(ldone)
+    mcnt = emit_count_village_kind(fb, b, cx, fac, k)
     max_c = fb.reg(i32)
     fb.op('Mov', dst=max_c, src=b.const('i32', MILB_TARGET_MAX))
     fb.op('JSLt', a=soln, b=b.const('f64', MILB_BOOM_SOL_NET), offset=mx)
@@ -723,9 +677,7 @@ def _emit_rh_ramp(fb, b, cx, fac, up, k, res, is_cor, hops, gkc, nref, nan_lbl=N
     fb.op('JAlways', offset=done)
     fb.label(u + 'hi')
     fb.op('JSGte', a=kn, b=b.const('f64', RH_KN_HIGH), offset=done)
-    sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=sts, offset=done)
-    fb.op('JSLt', a=b.field(sts, 'length'), b=b.const('i32', RH_HIGH_MIN_STRUCTS), offset=done)
+    emit_struct_count_gate(fb, b, cx, fac, RH_HIGH_MIN_STRUCTS, done)
     fb.op('JSGte', a=soln, b=b.const('f64', RH_HIGH_SOL_MIN), offset=u + 'hb')
     fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
           b=b.const('f64', RH_HIGH_SOL_STOCK), offset=done)
@@ -797,43 +749,20 @@ def _emit_early_silo_bonus(fb, b, cx, s, fac, up, k, z, res, gkc, nref):
     an empty slot exists, `s` has 0 `SpiceSilos`, `< SILO_EARLY_MAX` (2) exist empire-wide, and `s` is on or
     adjacent to an owned Spice village with a `Refinery`."""
     i32 = cx.t('i32')
-    zi, i1 = b.const('i32', 0), b.const('i32', 1)
+    zi = b.const('i32', 0)
     u = _uid('esb')
-    nb_chk, lp, boost, done = u + 'n', u + 'l', u + 'b', u + 'd'
-    fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('SpiceSilos'))), b=zi, offset=done)
+    boost, done = u + 'b', u + 'd'
+    emit_is_kind(fb, b, k, 'SpiceSilos', done)
     fb.op('JNull', reg=z, offset=done)
     fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=zi, offset=done)
-    fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
-          b=b.const('f64', SILO_EARLY_WAT_MIN), offset=done)
+    fb.op('JSLt', a=emit_res_net(fb, b, fac, RES_WATER), b=b.const('f64', SILO_EARLY_WAT_MIN), offset=done)
     kcnt = fb.reg(i32)
     fb.op('Call3', dst=kcnt, fun=gkc.findex.value, arg0=up, arg1=k, arg2=nref)
     fb.op('JNotEq', a=kcnt, b=zi, offset=done)
-    fcnt = _emit_fac_upg_cnt(fb, cx, fac, k)
+    fcnt = emit_fac_upg_count(fb, cx, fac, k)
     fb.op('JSGte', a=fcnt, b=b.const('i32', SILO_EARLY_MAX), offset=done)
-    ref_k = fb.string('Refinery')
-    rcnt = fb.reg(i32)
-    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', z), offset=nb_chk)
-    fb.op('Call3', dst=rcnt, fun=gkc.findex.value, arg0=up, arg1=ref_k, arg2=nref)
-    fb.op('JSGte', a=rcnt, b=i1, offset=boost)
-    fb.label(nb_chk)
-    snb = b.field(z, 'neighbors')
-    fb.op('JNull', reg=snb, offset=done)
-    sni = fb.reg(i32)
-    fb.op('Mov', dst=sni, src=zi)
-    b.loop_head(lp)
-    fb.op('JSGte', a=sni, b=b.field(snb, 'length'), offset=done)
-    snz = b.cast(b.call('hl.types.ArrayObj.getDyn', snb, sni), 'ent.Zone')
-    fb.op('Incr', dst=sni)
-    fb.op('JNull', reg=snz, offset=lp)
-    fb.op('JNotEq', a=b.field(snz, 'owner'), b=fac, offset=lp)
-    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', snz), offset=lp)
-    snv = b.call('ent.Zone.getVillage', snz)
-    fb.op('JNull', reg=snv, offset=lp)
-    snup = b.field(snv, 'upgrades')
-    fb.op('JNull', reg=snup, offset=lp)
-    fb.op('Call3', dst=rcnt, fun=gkc.findex.value, arg0=snup, arg1=ref_k, arg2=nref)
-    fb.op('JSGte', a=rcnt, b=i1, offset=boost)
-    fb.op('JAlways', offset=lp)
+    emit_zone_has_owned_spice(fb, b, cx, z, fac, boost, own_up=up, need_refinery=True)
+    fb.op('JAlways', offset=done)
     fb.label(boost)
     fb.op('Add', dst=res, a=res, b=b.const('f64', SILO_EARLY_BONUS))
     fb.label(done)
@@ -843,33 +772,18 @@ def emit_rdem_protect(fb, b, cx, se, fac, ks, res):
     """In `checkBuildings`'s replace-demolition minimum loop (`econ.build_rdem_min`): protect our AI's non-redundant
     `Airfield`s (`_base_dist >= RDEM_AF_REDUNDANT_DIST`) and active `SpiceSilos` (own or adjacent owned Spice zone)
     from being demolished for scoring <= 0 in vanilla `getBuildingStructureScore`."""
-    i32 = cx.t('i32')
-    zi = b.const('i32', 0)
     u = _uid('rdp')
-    silo, slp, prot, done = u + 's', u + 'l', u + 'p', u + 'd'
+    silo, prot, done = u + 's', u + 'p', u + 'd'
     fb.op('JNull', reg=fac, offset=done)
     vanilla_gate(fb, b, fac, done)
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Airfield'))), b=zi, offset=silo)
+    emit_is_kind(fb, b, ks, 'Airfield', silo)
     db = _base_dist(fb, b, se, fac)
     fb.op('JSLt', a=db, b=b.const('f64', RDEM_AF_REDUNDANT_DIST), offset=done)
     fb.op('JAlways', offset=prot)
     fb.label(silo)
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpiceSilos'))), b=zi, offset=done)
-    wz = b.call('ent.Entity.get_zone', se)
-    fb.op('JNull', reg=wz, offset=done)
-    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', wz), offset=prot)
-    snb = b.field(wz, 'neighbors')
-    fb.op('JNull', reg=snb, offset=done)
-    sni = fb.reg(i32)
-    fb.op('Mov', dst=sni, src=zi)
-    b.loop_head(slp)
-    fb.op('JSGte', a=sni, b=b.field(snb, 'length'), offset=done)
-    snz = b.cast(b.call('hl.types.ArrayObj.getDyn', snb, sni), 'ent.Zone')
-    fb.op('Incr', dst=sni)
-    fb.op('JNull', reg=snz, offset=slp)
-    fb.op('JNotEq', a=b.field(snz, 'owner'), b=fac, offset=slp)
-    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', snz), offset=prot)
-    fb.op('JAlways', offset=slp)
+    emit_is_kind(fb, b, ks, 'SpiceSilos', done)
+    emit_zone_has_owned_spice(fb, b, cx, b.call('ent.Entity.get_zone', se), fac, prot)
+    fb.op('JAlways', offset=done)
     fb.label(prot)
     fb.op('Mov', dst=res, src=b.const('f64', RDEM_PROTECT_SCORE))
     fb.label(done)

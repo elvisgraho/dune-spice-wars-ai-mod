@@ -1,11 +1,17 @@
 """Economy buildout (`econ-score`, `bres`/`bstall`, `rdem`, `demo-gate`, `goal-smooth`). Fails safe on error."""
 from rules.common import (
     B, CN_RES_STANDING, FB, PASSIVE_HEG_PRICE, RES_FUEL, RES_INTEL, RES_PLASCRETE, RES_SOLARI, RES_WATER, STAND_BONUS,
-    TRANSIENT, TRES_T, _global_map, _log_ev, _ratio, _state, _throttle, _uid, game_rows,
+    TRES_T, _global_map, _log_ev, _ratio, _state, _throttle, _uid, game_rows,
 )
 from rules.vgate import gate_site
 from rules.bscore import stage_fb
 from rules.build import _write_names, redirect_all
+from rules.building_policy import (
+    FACTION_BUILD, MB_CORE_KINDS, MB_LOW_FILLERS, NUKE, PC_BUILD, READY_RESULTS,
+    emit_check_add_idx, emit_check_add_idx_reg, emit_check_affordable, emit_count_village_kind,
+    emit_dfuel_active, emit_is_in_set, emit_is_kind, emit_keep_protected,
+    emit_remove_upgrade, emit_res_net, emit_res_stock, emit_zone_has_owned_spice,
+)
 from rules.econ_util import _call_nulls, _nan_f, _sub_map
 from rules.authbuild import auth_kinds
 from rules.factions.harkonnen.economy import OFFICE, check_office_budget, score_office
@@ -13,7 +19,7 @@ from rules.doctrine_util import get_frig_fc_reserve_helper
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
 from rules.quirks import (EARLY_WATER_STRUCTS, WATER_EMERG_HI, WAT_CAMP_MIN_STRUCTS, WAT_CAMP_TARGET, Q_WTRAD,
-                          clamp_res_need, emit_early_water_cap, emit_fc_needed, emit_fcf_bonus, emit_full_village_skip,
+                          clamp_res_need, emit_early_water_cap, emit_fc_needed, emit_fcf_bonus,
                           emit_mp_emerg, emit_pc_early_ramp, emit_pc_excess_pen, emit_rdem_protect, emit_water_emerg,
                           get_mb_adj_hops)
 from rules.quirkscore import get_quirk_score_helper, get_village_qmask_helper
@@ -30,7 +36,6 @@ FULL_BAN = 900      # s: a pair refused twice within this at a full village is o
 FULL_ALL = '*'    # key in `bstc` of the village-wide full ban (no kind is named like this)
 DEMO_HOLD = 300     # s: vanilla's surplus demolition only after the surplus held this long, then one per this
 GOAL_TAU = 120      # s: averaging time of the over / under-producing goal readings used by building scores
-PC_BUILD = ('PlascreteFactory', 'SIHiddenPlascreteFactory')  # resource Plascrete aiRelatedBuildings
 PC_DUMP = 700       # plascrete stock: triggers bleed-dump (pcn >= 45 & soln < 40) or full-village dump (pcdump.py)
 PC_DUMP_T = 300     # ... one per this many s per faction
 PC_NET_CAP = 75     # minimum net Plascrete/day floor (scales +6/village in quirks.emit_pc_excess_pen) before excess penalty
@@ -55,20 +60,12 @@ DC_FLOOR_LOW_NET = 15  # net Intel/day threshold paired with DC_FLOOR_LOW_STK
 DC_FLOOR_BONUS = 75    # urgent DataCenter bonus so factions never flatline at 0 Intel income mid-game
 DC_SOL_NET_MIN = 15    # min net Solari/day (else require Solari stock >= FC_LOW_SOL & net >= 0) for DC bonus
 DC_WAT_NET_MIN = 6     # min net Water/day for DataCenter bonus (respects econ_guard.WAT_CRIT)
-FACTION_BUILD = ('Main_Bazaar', 'Main_Temple', 'Main_CouncilChamber', 'Main_InterrogationCenter',
-                 'Main_BlackMarketBranch', OFFICE, 'MaintenanceCenter',
-                 'Main_AdministrativeHall', 'Main_MasonGuild', 'Main_HarvesterWorks', 'Main_ChoamBranch',
-                 'Main_IntelAgency', 'Main_Monument', 'InvestmentOffice', 'SpiceSilos')
 FACTION_W, SILO_W, MAINT_W = 15, 25, 28  # boosts: generic faction, SpiceSilos (own/adj Spice), MaintenanceCenter (cluster)
 MAIN_CHOAM_BOOST = 65                    # extra Main_ChoamBranch boost in econ-score (beats fillers once GridexPlane unlocks)
-MB_CORE_KINDS = ('Main_Command', 'Main_FusionPlant', 'Main_AdministrativeHall', 'Main_HarvesterWorks', 'SpacingGuildBranch')
-MB_LOW_FILLERS = ('Main_Fortifications', 'Main_RecruitCenter', 'Main_MasonGuild',
-                  'Main_Embassy', 'Main_Embassy_Fremen', 'Main_LandsraadQuarters')
 WAT_MID_HI, WAT_MID_LO, WAT_MID_CRIT = 20, 12, 8  # mid/late Water thresholds (structs >= EARLY_WATER_STRUCTS)
 WAT_MID_B_CRIT, WAT_MID_B_LO, WAT_MID_B_BEST, WAT_MID_B_ALT = 80, 50, 32, 18
 MAINT_MIN_BLD = 2                        # MaintenanceCenter min cluster buildings
 BMB_HQS = 3         # Black Market Branch: from this many Underworld HQs
-NUKE = ('NuclearSilo',)  # never: NukeTargeting is aiProhibited for Economy / Military / Statecraft AIs
 # Economy value model: resource -> (base Solari worth, target net/day, target stock or 0).
 # value = base x max(0, 1 + need); score += ECON_K x (output x quirk factor x value - upkeep x value).
 RES_SOFT = {'Water': (18, 0.3)}  # resource -> (floor, weight): above floor net/day, need counts x weight
@@ -103,21 +100,8 @@ def fc_upkeep_kinds():
                           for u in ((r.get('states') or [{}])[0].get('upkeep') or [])))
 
 
-def _is(fb, b, ks, ids, yes):
-    for i in ids:
-        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(i))), b=b.const('i32', 0), offset=yes)
-
-
-def _check_add_idx(fb, b, cx, up, kind_r, d_val):
-    ca = cx.fn('logic.Upgrades.checkAddUpgrade')
-    ft = cx.code.types[ca.type.value].definition
-    rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[ft.ret.value].definition.constructs]
-    dref = fb.reg(ft.args[2].value)
-    fb.op('Ref', dst=dref, src=d_val)
-    rr = _call_nulls(fb, cx, 'logic.Upgrades.checkAddUpgrade', [up, kind_r, dref])
-    ri = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=ri, value=rr)
-    return ri, rnames
+_is = emit_is_in_set
+_check_add_idx = lambda fb, b, cx, up, kind_r, d_val: emit_check_add_idx_reg(fb, cx, up, kind_r, d_val)
 
 
 def _map_f64(fb, b, mp, key, dst, miss, smap=False):
@@ -269,17 +253,10 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
     fb.op('JSLt', a=cawf, b=b.const('f64', 20), offset='cpend')
     ku = _call_nulls(fb, cx, 'logic.Upgrades.getKind', [up, craft])
     fb.op('JNotNull', reg=ku, offset='cpend')                          # one workshop per village
-    cri, rnames = _check_add_idx(fb, b, cx, up, craft, b.const('i32', 0))
+    cri, rnames = emit_check_add_idx(fb, b, cx, up, craft)
     _write_names(rnames)
     fb.op('JNotEq', a=cri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='cpend')
-    ctl = b.field(1, 'aiController')
-    fb.op('JNull', reg=ctl, offset='cpend')
-    cost = _call_nulls(fb, cx, 'logic.Upgrades.getCost', [up, craft])
-    fb.op('JNull', reg=cost, offset='cpend')
-    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', 3)))
-    fb.op('JNull', reg=miss, offset='cpaff')
-    fb.op('JSGt', a=b.field(miss, 'length'), b=b.const('i32', 0), offset='cpend')   # not affordable now: keep what stands
-    fb.label('cpaff')
+    emit_check_affordable(fb, b, cx, 1, up, craft, 3, 'cpend')
     from rules.opsbrain.buying import CF_INTEL   # local: the ops rules import the build rules
     kinds, (_, wupk) = swap_kinds(), passive_workshop()
     ids_ = [r['id'] for r in game_rows('resource', False)]
@@ -317,12 +294,7 @@ def _passive_swap(fb, b, cx, helpers, s, se, up, ks, t, why):
         fb.label(nxt)
     fb.op('JNull', reg=bestk, offset='cpend')
     fb.op('JSGte', a=best, b=wv, offset='cpend')
-    rm = cx.fn('logic.Upgrades.removeUpgrade')
-    rmret = cx.code.types[rm.type.value].definition.ret.value
-    rmnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[rmret].definition.constructs]
-    rr2, ri2 = _call_nulls(fb, cx, 'logic.Upgrades.removeUpgrade', [up, buid]), fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=ri2, value=rr2)
-    fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset='cpend')
+    emit_remove_upgrade(fb, b, cx, up, buid, 'cpend')
     b.call('haxe.ds.ObjectMap.set', cres, fb.dyn(se), fb.dyn(t))
     _log_ev(fb, b, cx, helpers, 'cdem', [('f', fb.get(1, 'kind')), ('s', se), ('k', bestk), ('v', best), ('w', wv)])
     fb.op('Mov', dst=why, src=fb.string('swap'))
@@ -362,8 +334,8 @@ def _get_mb_slot_guard(cx, helpers, new_ids):
     fb.label('ngov')
     d_r = b.call('logic.ai.$BuildingManager.findBestDistrict', 1, cb)
     fb.op('JSLt', a=d_r, b=zi, offset='chk_last')
-    ri, rnames = _check_add_idx(fb, b, cx, 2, cb, d_r)
-    for nm in ('Success', 'MissingResources') + TRANSIENT:
+    ri, rnames = emit_check_add_idx_reg(fb, cx, 2, cb, d_r)
+    for nm in READY_RESULTS:
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(nm)), offset='veto')
     fb.label('chk_last')
     slots = b.call('logic.Upgrades.getAllDistrictSlotTypes', 2)
@@ -502,22 +474,8 @@ def build_econ_score(cx, helpers, new_ids):
     fb.op('Mov', dst=why, src=fb.string('full'))
     fb.op('JAlways', offset='nan')
     fb.label('nocap')
-    emit_full_village_skip(fb, b, cx, 1, s, ks, why, 'nan')
-    # FULL_VILLAGE_KEEP kinds whose demolition/swap already ran upstream (Refinery sdem, CraftsWorkshop cdem) or
-    # that never demolish (Airfield, WaterExtractor): drop on full villages so they cannot trigger r=157 stalls.
-    _is(fb, b, ks, ('Refinery', 'CraftsWorkshop', 'Airfield', 'WaterExtractor'), 'fvk_c')
-    fb.op('JAlways', offset='fvk_d')
-    fb.label('fvk_c')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='fvk_d')
-    fsk = b.field(s, 'kind')
-    fb.op('JNull', reg=fsk, offset='fvk_d')
-    _is(fb, b, fsk, ('Village', 'VillageFortified'), 'fvk_v')
-    fb.op('JAlways', offset='fvk_d')
-    fb.label('fvk_v')
-    fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 0), offset='fvk_d')
-    fb.op('Mov', dst=why, src=fb.string('full'))
-    fb.op('JAlways', offset='nan')
-    fb.label('fvk_d')
+    emit_keep_protected(fb, b, cx, s, ks, why, 'nan', post_drop=False)
+    emit_keep_protected(fb, b, cx, s, ks, why, 'nan', post_drop=True)
     # Drop other kinds on a village with a pending BuildingManager request (`req`) so the freed slot isn't stolen.
     reqs = b.cast(fb.get(1, 'aiController', 'buildingManager', 'requests'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=reqs, offset='noreq')
@@ -567,8 +525,8 @@ def build_econ_score(cx, helpers, new_ids):
     _is(fb, b, ks, fc_upkeep_kinds(), 'fcupk')
     fb.op('JAlways', offset='nfcupk')
     fb.label('fcupk')
-    fc_free = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL))
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset='fcupk_f')
+    fc_free = emit_res_net(fb, b, 1, RES_FUEL)
+    emit_dfuel_active(fb, b, cx, 1, miss_lbl='fcupk_f')
     fb.op('JSLt', a=fc_free, b=b.const('f64', FC_UPK_MIN), offset='fcupk_ban')
     fb.label('fcupk_f')
     fres = fb.reg(cx.t('f64'))
@@ -580,30 +538,16 @@ def build_econ_score(cx, helpers, new_ids):
     fb.op('Mov', dst=why, src=fb.string('fcupk'))
     fb.op('JAlways', offset='nan')
     fb.label('nfcupk')
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('MonitoringStation'))), b=b.const('i32', 0), offset='nmon')
-    mcnt, mi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=mcnt, src=b.const('i32', 0))
-    mss = b.cast(fb.get(1, 'structures', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=mss, offset='mond')
-    fb.op('Mov', dst=mi, src=b.const('i32', 0))
-    b.loop_head('monl')
-    fb.op('JSGte', a=mi, b=b.field(mss, 'length'), offset='mond')
-    mst = b.cast(b.call('hl.types.ArrayObj.getDyn', mss, mi), 'ent.Structure')
-    fb.op('Incr', dst=mi)
-    fb.op('JNull', reg=mst, offset='monl')
-    mup = b.field(mst, 'upgrades')
-    fb.op('JNull', reg=mup, offset='monl')
-    fb.op('Add', dst=mcnt, a=mcnt, b=_call_nulls(fb, cx, 'logic.Upgrades.getKindCount', [mup, ks]))
-    fb.op('JAlways', offset='monl')
-    fb.label('mond')
+    emit_is_kind(fb, b, ks, 'MonitoringStation', 'nmon')
+    mcnt = emit_count_village_kind(fb, b, cx, 1, ks, use_structures=True)
     fb.op('JSLt', a=mcnt, b=b.const('i32', MON_CAP), offset='monok')
     fb.op('Mov', dst=why, src=fb.string('moncap'))
     fb.op('JAlways', offset='nan')
     fb.label('monok')
     fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 1), offset='fqrk')
-    fb.op('JSLt', a=b.call('ent.Faction.getResource', 1, b.const('i32', RES_INTEL)), b=b.const('f64', 400), offset='monpen')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset='fqrk')
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_FUEL)), b=b.const('f64', 15), offset='fqrk')
+    fb.op('JSLt', a=emit_res_stock(fb, b, 1, RES_INTEL), b=b.const('f64', 400), offset='monpen')
+    emit_dfuel_active(fb, b, cx, 1, miss_lbl='fqrk')
+    fb.op('JSGte', a=emit_res_net(fb, b, 1, RES_FUEL), b=b.const('f64', 15), offset='fqrk')
     fb.label('monpen')
     fb.op('Sub', dst=res, a=res, b=b.const('f64', MON_SLOT_PEN))
     fb.op('Mov', dst=why, src=fb.string('moncap'))
@@ -854,21 +798,9 @@ def build_econ_score(cx, helpers, new_ids):
     fb.op('JAlways', offset='fadd')
     # SpiceSilos (+SILO_W on/adjacent to owned Spice), MaintenanceCenter (+MAINT_W on >=2-bld cluster); route to qbonus
     fb.label('fsp')
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpiceSilos'))), b=b.const('i32', 0), offset='fmnt')
-    fb.op('JNull', reg=wz, offset='fqrk')
-    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', wz), offset='fsadd')
-    snb = b.field(wz, 'neighbors')
-    fb.op('JNull', reg=snb, offset='fqrk')
-    sni = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=sni, src=b.const('i32', 0))
-    b.loop_head('spl')
-    fb.op('JSGte', a=sni, b=b.field(snb, 'length'), offset='fqrk')
-    snz = b.cast(b.call('hl.types.ArrayObj.getDyn', snb, sni), 'ent.Zone')
-    fb.op('Incr', dst=sni)
-    fb.op('JNull', reg=snz, offset='spl')
-    fb.op('JNotEq', a=b.field(snz, 'owner'), b=1, offset='spl')
-    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', snz), offset='fsadd')
-    fb.op('JAlways', offset='spl')
+    emit_is_kind(fb, b, ks, 'SpiceSilos', 'fmnt')
+    emit_zone_has_owned_spice(fb, b, cx, wz, 1, 'fsadd')
+    fb.op('JAlways', offset='fqrk')
     fb.label('fsadd')
     fb.op('Add', dst=res, a=res, b=b.const('f64', SILO_W))
     fb.op('JAlways', offset='flog')

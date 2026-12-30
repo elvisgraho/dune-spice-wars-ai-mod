@@ -5,7 +5,12 @@ to keep those modules well within the 1,300-line rule-size limit and `CHAIN_BUDG
 """
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
-from rules.common import _annex_cost, _global_map, _log_ev, _ratio, _uid
+from rules.common import _annex_cost, _global_map, _log_ev, _uid
+from rules.building_policy import (
+    BUSY_RESULTS, PER_WIND_WATER_KINDS, READY_RESULTS, SDEM_FILLERS_STRESS, WAT_FILLERS,
+    WDEM_FILLERS_NORM, WDEM_FILLERS_STRESS, emit_check_affordable, emit_get_kind, emit_is_in_set,
+    emit_is_village_struct, emit_remove_upgrade, emit_res_net,
+)
 from rules.econ_util import _call_nulls, _nan_f
 from rules.quirks import get_mb_adj_hops
 
@@ -27,23 +32,6 @@ WAT_STRESS = 10.0           # net Water/day below which non-essential water-drai
 WAT_CRIT = 6.0              # net Water/day below which excess (>= 2) water-draining fillers are hard-vetoed
 WAT_FILLER_PEN = 60.0       # score penalty on water-draining fillers when watn < WAT_STRESS
 WAT_MKT_SOL_EXEMPT = 20.0   # net Solari/day below which Marketplace is exempt from water-stress penalty
-WAT_FILLERS = (
-    'MonitoringStation', 'CraftsWorkshop', 'PlascreteFactory', 'ResearchHub',
-    'MilitaryBase', 'RecruitmentOffice', 'Marketplace',
-)
-
-WDEM_FILLERS_NORM = (
-    'MonitoringStation', 'Marketplace', 'PlascreteFactory', 'DataCenter',
-    'RecruitmentOffice', 'CraftsWorkshop',
-)
-WDEM_FILLERS_STRESS = (
-    'MonitoringStation', 'PlascreteFactory', 'DataCenter', 'RecruitmentOffice',
-    'ResearchHub', 'MilitaryBase', 'SpiceSilos', 'CraftsWorkshop', 'Marketplace',
-)
-SDEM_FILLERS_STRESS = (
-    'MonitoringStation', 'DataCenter', 'PlascreteFactory', 'ResearchHub',
-    'MilitaryBase', 'RecruitmentOffice', 'SpiceSilos', 'Marketplace',
-)
 
 SPICE2_MIN_VILS = 2         # min owned villages before strong 2nd-Spice Annex priority activates
 SPICE2_MAX_COST = 300.0     # max cost for affordable 2nd-Spice boost
@@ -64,7 +52,7 @@ def get_upkeep_guard_helper(cx, helpers, new_ids):
     i32, f64 = cx.t('i32'), cx.t('f64')
     fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure'), cx.t('String'), f64], f64)
     b = B(fb)
-    fac, s, ks, sc = 0, 1, 2, 3
+    fac, _s, ks, sc = 0, 1, 2, 3
     res = fb.reg(f64)
     fb.op('Mov', dst=res, src=sc)
     guard = fb.try_()
@@ -219,29 +207,20 @@ def get_demolish_victim_helper(cx, helpers, new_ids):
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
-    gk = cx.fn('logic.Upgrades.getKind')
-    gkn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gk.type.value].definition.args][2:]]
-    for r_ in gkn:
-        fb.op('Null', dst=r_)
-    ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
-    soln = b.call('ent.Faction.getCachedResNetProd', 0, b.const('i32', RES_SOLARI))
+    soln = emit_res_net(fb, b, 0, RES_SOLARI)
     fb.op('JSLt', a=soln, b=b.const('f64', DEM_SOL_PROTECT), offset='stress')
-    for kind in TURRET_DEMOLISH:
-        nx = _uid('sdn')
-        fb.op('CallN', dst=ku, fun=gk.findex.value, args=[1, fb.string(kind)] + gkn)
-        fb.op('JNull', reg=ku, offset=nx)
-        fb.op('Mov', dst=out, src=fb.string(kind))
-        fb.op('JAlways', offset='end')
-        fb.label(nx)
-    fb.op('JAlways', offset='end')
-    fb.label('stress')
-    for kind in SDEM_FILLERS_STRESS:
-        nx = _uid('sds')
-        fb.op('CallN', dst=ku, fun=gk.findex.value, args=[1, fb.string(kind)] + gkn)
-        fb.op('JNull', reg=ku, offset=nx)
-        fb.op('Mov', dst=out, src=fb.string(kind))
-        fb.op('JAlways', offset='end')
-        fb.label(nx)
+    for lbl, victims in ((None, TURRET_DEMOLISH), ('stress', SDEM_FILLERS_STRESS)):
+        if lbl:
+            fb.label(lbl)
+        for kind in victims:
+            nx = _uid('sdv')
+            ks_v = fb.string(kind)
+            fb.op('JNull', reg=emit_get_kind(fb, cx, 1, ks_v), offset=nx)
+            fb.op('Mov', dst=out, src=ks_v)
+            fb.op('JAlways', offset='end')
+            fb.label(nx)
+        if not lbl:
+            fb.op('JAlways', offset='end')
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=out)
@@ -270,36 +249,22 @@ def _get_wdem_rank_helper(cx, helpers, new_ids):
         fb.op('JNull', reg=r_, offset='end')
     spec = _is_special_zone(fb, b, cx, 1)
     pcp = _is_pc_protected(fb, b, cx, 0, 2)
-    gk = cx.fn('logic.Upgrades.getKind')
-    gkn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gk.type.value].definition.args][2:]]
-    for r_ in gkn:
-        fb.op('Null', dst=r_)
-    ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
     fb.op('JTrue', cond=3, offset='stress')
-    for idx, nm in enumerate(WDEM_FILLERS_NORM):
-        nx = _uid('wrn')
-        if nm == 'CraftsWorkshop':
-            fb.op('JTrue', cond=spec, offset=nx)
-        elif nm == 'PlascreteFactory':
-            fb.op('JTrue', cond=pcp, offset=nx)
-        fb.op('CallN', dst=ku, fun=gk.findex.value, args=[2, fb.string(nm)] + gkn)
-        fb.op('JNull', reg=ku, offset=nx)
-        fb.op('Mov', dst=res, src=b.const('i32', idx))
-        fb.op('JAlways', offset='end')
-        fb.label(nx)
-    fb.op('JAlways', offset='end')
-    fb.label('stress')
-    for idx, nm in enumerate(WDEM_FILLERS_STRESS):
-        nx = _uid('wrs')
-        if nm == 'CraftsWorkshop':
-            fb.op('JTrue', cond=spec, offset=nx)
-        elif nm == 'PlascreteFactory':
-            fb.op('JTrue', cond=pcp, offset=nx)
-        fb.op('CallN', dst=ku, fun=gk.findex.value, args=[2, fb.string(nm)] + gkn)
-        fb.op('JNull', reg=ku, offset=nx)
-        fb.op('Mov', dst=res, src=b.const('i32', idx))
-        fb.op('JAlways', offset='end')
-        fb.label(nx)
+    for lbl, victims in ((None, WDEM_FILLERS_NORM), ('stress', WDEM_FILLERS_STRESS)):
+        if lbl:
+            fb.label(lbl)
+        for idx, nm in enumerate(victims):
+            nx = _uid('wrm')
+            if nm == 'CraftsWorkshop':
+                fb.op('JTrue', cond=spec, offset=nx)
+            elif nm == 'PlascreteFactory':
+                fb.op('JTrue', cond=pcp, offset=nx)
+            fb.op('JNull', reg=emit_get_kind(fb, cx, 2, fb.string(nm)), offset=nx)
+            fb.op('Mov', dst=res, src=b.const('i32', idx))
+            fb.op('JAlways', offset='end')
+            fb.label(nx)
+        if not lbl:
+            fb.op('JAlways', offset='end')
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)
@@ -336,22 +301,14 @@ def get_wdem_solari_safe_helper(cx, helpers, new_ids):
     zi, i1, i2 = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
     for r_ in (fac, s, se, up, ks):
         fb.op('JNull', reg=r_, offset='done')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='done')
-    sk = b.field(s, 'kind')
-    fb.op('JNull', reg=sk, offset='done')
-    for vk_nm in ('Village', 'VillageFortified'):
-        fb.op('JEq', a=b.call('String.__compare', sk, fb.dyn(fb.string(vk_nm))), b=zi, offset='vil')
-    fb.op('JAlways', offset='done')
-    fb.label('vil')
+    emit_is_village_struct(fb, b, s, 'done')
 
     is_wk = fb.reg(b_t)
+    fb.op('Bool', dst=is_wk, value=True)
+    emit_is_in_set(fb, b, ks, PER_WIND_WATER_KINDS, 'iswk_ok')
     fb.op('Bool', dst=is_wk, value=False)
-    for wk_nm in ('DewCollector', 'WindTrap'):
-        nx_w = _uid('wdk')
-        fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(wk_nm))), b=zi, offset=nx_w)
-        fb.op('Bool', dst=is_wk, value=True)
-        fb.label(nx_w)
-    wn = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER))
+    fb.label('iswk_ok')
+    wn = emit_res_net(fb, b, fac, RES_WATER)
     slots = b.call('ent.Structure.getEmptyOutpostSlots', s)
 
     gkc = cx.fn('logic.Upgrades.getKindCount')
@@ -391,7 +348,7 @@ def get_wdem_solari_safe_helper(cx, helpers, new_ids):
     fb.label('p1cnt')
     wcnt, wcur = fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=wcnt, src=zi)
-    for wk_chk in ('DewCollector', 'WindTrap'):
+    for wk_chk in PER_WIND_WATER_KINDS:
         wk_s = fb.string(wk_chk)
         fb.op('Call3', dst=wcur, fun=gkc.findex.value, arg0=up, arg1=wk_s, arg2=nref)
         fb.op('Add', dst=wcnt, a=wcnt, b=wcur)
@@ -466,24 +423,11 @@ def get_wdem_solari_safe_helper(cx, helpers, new_ids):
     fb.op('EnumIndex', dst=ri, value=rr)
     fb.op('JNotEq', a=ri, b=full_i, offset='done')
 
-    ctl = b.field(fac, 'aiController')
-    fb.op('JNull', reg=ctl, offset='done')
-    gc = cx.fn('logic.Upgrades.getCost')
-    gcn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gc.type.value].definition.args][2:]]
-    for r_ in gcn:
-        fb.op('Null', dst=r_)
-    cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
-    fb.op('CallN', dst=cost, fun=gc.findex.value, args=[up, ks] + gcn)
-    fb.op('JNull', reg=cost, offset='done')
-    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', WATER_PRIO)))
-    fb.op('JNull', reg=miss, offset='afok')
-    fb.op('JSGt', a=b.field(miss, 'length'), b=zi, offset='done')
-    fb.label('afok')
+    emit_check_affordable(fb, b, cx, fac, up, ks, WATER_PRIO, 'done')
 
     sol_stress = fb.reg(b_t)
     fb.op('Bool', dst=sol_stress, value=False)
-    fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI)),
-          b=b.const('f64', DEM_SOL_PROTECT), offset='sol_ok')
+    fb.op('JSGte', a=emit_res_net(fb, b, fac, RES_SOLARI), b=b.const('f64', DEM_SOL_PROTECT), offset='sol_ok')
     fb.op('Bool', dst=sol_stress, value=True)
     fb.label('sol_ok')
 
@@ -495,28 +439,18 @@ def get_wdem_solari_safe_helper(cx, helpers, new_ids):
     vk = fb.reg(cx.t('String'))
     fb.op('Null', dst=vk)
     fb.op('JTrue', cond=sol_stress, offset='vk_str')
-    for idx, nm in enumerate(WDEM_FILLERS_NORM):
-        nx = _uid('vkn')
-        fb.op('JNotEq', a=vidx, b=b.const('i32', idx), offset=nx)
-        fb.op('Mov', dst=vk, src=fb.string(nm))
-        fb.op('JAlways', offset='vk_got')
-        fb.label(nx)
-    fb.op('JAlways', offset='done')
-    fb.label('vk_str')
-    for idx, nm in enumerate(WDEM_FILLERS_STRESS):
-        nx = _uid('vks')
-        fb.op('JNotEq', a=vidx, b=b.const('i32', idx), offset=nx)
-        fb.op('Mov', dst=vk, src=fb.string(nm))
-        fb.op('JAlways', offset='vk_got')
-        fb.label(nx)
-    fb.op('JAlways', offset='done')
+    for lbl, victims in ((None, WDEM_FILLERS_NORM), ('vk_str', WDEM_FILLERS_STRESS)):
+        if lbl:
+            fb.label(lbl)
+        for idx, nm in enumerate(victims):
+            nx = _uid('vkm')
+            fb.op('JNotEq', a=vidx, b=b.const('i32', idx), offset=nx)
+            fb.op('Mov', dst=vk, src=fb.string(nm))
+            fb.op('JAlways', offset='vk_got')
+            fb.label(nx)
+        fb.op('JAlways', offset='done')
     fb.label('vk_got')
-    gk = cx.fn('logic.Upgrades.getKind')
-    gkn = [fb.reg(t_) for t_ in [a.value for a in cx.code.types[gk.type.value].definition.args][2:]]
-    for r_ in gkn:
-        fb.op('Null', dst=r_)
-    ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
-    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, vk] + gkn)
+    ku = emit_get_kind(fb, cx, up, vk)
     fb.op('JNull', reg=ku, offset='done')
     vuid = fb.reg(i32)
     fb.op('SafeCast', dst=vuid, src=fb.get(ku, 'uid'))
@@ -552,13 +486,7 @@ def get_wdem_solari_safe_helper(cx, helpers, new_ids):
     st = b.cast(b.call('hl.types.ArrayObj.getDyn', ss, li), 'ent.Structure')
     fb.op('Incr', dst=li)
     fb.op('JNull', reg=st, offset='lp')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', st), offset='lp')
-    stk = b.field(st, 'kind')
-    fb.op('JNull', reg=stk, offset='lp')
-    for vk_nm2 in ('Village', 'VillageFortified'):
-        fb.op('JEq', a=b.call('String.__compare', stk, fb.dyn(fb.string(vk_nm2))), b=zi, offset='sv')
-    fb.op('JAlways', offset='lp')
-    fb.label('sv')
+    emit_is_village_struct(fb, b, st, 'lp')
     stup = b.field(st, 'upgrades')
     fb.op('JNull', reg=stup, offset='lp')
     fb.op('Call3', dst=stn, fun=gkc.findex.value, arg0=stup, arg1=ks, arg2=nref)
@@ -573,9 +501,9 @@ def get_wdem_solari_safe_helper(cx, helpers, new_ids):
     stz = b.call('ent.Entity.get_zone', ste)
     _skip_unref_spice(fb, b, cx, is_spice_any, stz, stup, gkc, nref, ref_k, 'lp')
     _skip_fresh_res(fb, b, cx, ste, t, 'lp')
-    for opn_nm in ('Success', 'MissingResources') + TRANSIENT:
+    for opn_nm in READY_RESULTS:
         fb.op('JEq', a=stri, b=b.const('i32', rnames.index(opn_nm)), offset='done')
-    for bsy_nm in ('ConstructionInProgress', 'UpgradeInProgress'):
+    for bsy_nm in BUSY_RESULTS:
         nx_b = _uid('wdb')
         fb.op('JNotEq', a=stri, b=b.const('i32', rnames.index(bsy_nm)), offset=nx_b)
         fb.op('JNotEq', a=stn, b=zi, offset=nx_b)
@@ -611,16 +539,7 @@ def get_wdem_solari_safe_helper(cx, helpers, new_ids):
     fb.op('JAlways', offset='lp')
 
     fb.label('ldone')
-    rm = cx.fn('logic.Upgrades.removeUpgrade')
-    rmt = [a.value for a in cx.code.types[rm.type.value].definition.args]
-    rmret = cx.code.types[rm.type.value].definition.ret.value
-    rmnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[rmret].definition.constructs]
-    inst = fb.reg(rmt[2])
-    fb.op('Null', dst=inst)
-    rr2, ri2 = fb.reg(rmret), fb.reg(i32)
-    fb.op('CallN', dst=rr2, fun=rm.findex.value, args=[up, vuid, inst])
-    fb.op('EnumIndex', dst=ri2, value=rr2)
-    fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset='done')
+    emit_remove_upgrade(fb, b, cx, up, vuid, 'done')
     tgt_i = fb.reg(i32)
     fb.op('Add', dst=tgt_i, a=sn, b=i1)
     fb.op('ToSFloat', dst=tgt_f, src=tgt_i)

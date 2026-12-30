@@ -59,3 +59,38 @@ ANNEX_SPECIALS_EARLY = {
     'MountIdaho': (40, 15),
     'ObservatoryM': (40, 15),
 }
+
+# Minimum ILandsraad agent floor enforced by `opsbrain/agents.py` (Atreides needs Landsraad 2 for Cease Fire).
+LANDSRAAD_AGENT_FLOOR = {
+    'Atreides': 2,
+}
+
+# Factions that break truces at minimal Landsraad/Standing penalty (`dmz.py` / `peace.py` use `DMZ_B_FREMEN`).
+DMZ_TRUCE_BREAKER_FACS = ('Fremen',)
+
+# Factions that skip vanilla distance-penalty hop-cap refunds (3x distance surcharge makes far villages genuinely costly).
+ANNEX_NO_HOP_CAP_FACS = ('Corrino',)
+
+# Per-faction cap on special-region Annex bonuses (no distance cost: never dragged across the map).
+ANNEX_SPECIAL_CAP = {
+    'Smugglers': 40,
+}
+
+# Factions that value deep-desert surround rings even before acquiring `DD_ATB` (`DeepDesert_Surounded_GainControl`).
+DEEP_DESERT_PRE_FACS = ('Fremen',)
+
+# Councillor capability tables (validated at import time in `rules/factions/hooks.py` against CDB-verified `COUNCILLORS`):
+# - TRUCE_POWER_COUNCILLORS: gain combat power per Truce -> accept voluntary truce on minor DMZ friction (`peace.py`)
+#   and seek standing pacts above `SP_GOAL` / `SP_MAX + 1` (`standpact.py`).
+TRUCE_POWER_COUNCILLORS = ('garon',)
+
+# - FORCE_PEACE_COUNCILLORS: carry `Allow_PeaceForce` -> may impose Non-aggression Pacts (`peace.py`).
+FORCE_PEACE_COUNCILLORS = ('jessica',)
+
+# - LIBERATE_AUTH_COUNCILLORS: grant flat Authority when liberating an enemy village (`oppcost.py`: councillor -> Authority).
+LIBERATE_AUTH_COUNCILLORS = {
+    'jamis': 70.0,
+}
+
+# - ANNEX_ISOLATED_COUNCILLORS: carry `Village_NotAdjacentToSelfRegion_GainTTrait` -> non-adjacent Annex bonus (`smugglers/annex.py`).
+ANNEX_ISOLATED_COUNCILLORS = ('stakkanov',)

@@ -7,7 +7,12 @@ map centre); demolishes TURRET_DEMOLISH (`tdem`, `tres`) when full & affordable;
 edges away from centre/fronts; `build_airfield`: boosts remote/camp-stage/front Airfields and drops near/behind/spaced."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.bscore import stage_fb
-from rules.econ_util import _nan_f, _sub_map
+from rules.building_policy import (
+    BUSY_RESULTS, DFUEL_RELAX_BUILDINGS, READY_RESULTS, emit_check_add_idx,
+    emit_check_affordable, emit_count_war_neighbors, emit_dfuel_active, emit_get_kind,
+    emit_is_in_set, emit_map_centre, emit_remove_upgrade,
+)
+from rules.econ_util import _call_nulls, _nan_f, _sub_map
 
 TURRET_EXPOSED_SOL = 100  # min net Solari/day for static map-exposure MissileBattery (standing threat stnd stays unconditional)
 
@@ -57,9 +62,8 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids):
         return ku
 
     ex = fb.reg(cx.t('bool'))
-    ne_n, kk, hops = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    ne_n, hops = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     ne_o = fb.reg(cx.t('i32'))  # neighbour zones held by any other faction (base gate)
-    cxs, cys = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     cen = fb.reg(cx.t('bool'))
     fb.op('Mov', dst=ne_n, src=zi)
     fb.op('Bool', dst=cen, value=False)
@@ -80,20 +84,9 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids):
         fb.op('Mov', dst=ne_o, src=zi)
         nb = b.field(z, 'neighbors')
         fb.op('JNull', reg=nb, offset=u + 'd')
-        fb.op('Mov', dst=kk, src=zi)
-        b.loop_head(u + 'l')
-        fb.op('JSGte', a=kk, b=b.field(nb, 'length'), offset=u + 'c')
-        nz = b.cast(b.call('hl.types.ArrayObj.getDyn', nb, kk), 'ent.Zone')
-        fb.op('Incr', dst=kk)
-        fb.op('JNull', reg=nz, offset=u + 'l')
-        no_ = b.field(nz, 'owner')
-        fb.op('JNull', reg=no_, offset=u + 'l')
-        fb.op('JEq', a=no_, b=1, offset=u + 'l')  # areAtWar(us, us) logs a vanilla warning per call
-        fb.op('Incr', dst=ne_o)
-        fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), 1, no_), offset=u + 'l')
-        fb.op('Incr', dst=ne_n)
-        fb.op('JAlways', offset=u + 'l')
-        fb.label(u + 'c')
+        wn_r, wo_r = emit_count_war_neighbors(fb, b, cx, z, 1, count_other=True)
+        fb.op('Mov', dst=ne_n, src=wn_r)
+        fb.op('Mov', dst=ne_o, src=wo_r)
         fb.op('JSGte', a=ne_n, b=b.const('i32', TURRET_EXPOSED), offset=u + 'y')
         # far in a straight line from our main base (big zones: Harkonnen's Odlab, 386 from Carthag, 2 hops)
         bdist = _base_dist(fb, b, s, 1)
@@ -141,33 +134,8 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids):
         fb.op('JSLte', a=b.call('ent.Entity.getDistTo', bwe, bpe), b=b.const('f64', TEN_R), offset=u + 'y')
         fb.op('JAlways', offset=u + 'bw')
         fb.label(u + 'bpd')
-        # the map's centre zone (zone at the mean village position) or one bordering it: every faction's way across
-        # the map passes there (Harkonnen's Tuorekh, 195 from the centre)
-        vl = b.field(_state(fb, b, cx), 'villages')
-        fb.op('JNull', reg=vl, offset=u + 'd')
-        vn = b.field(vl, 'length')
-        fb.op('JSLte', a=vn, b=zi, offset=u + 'd')
-        fb.op('Mov', dst=cxs, src=b.const('f64', 0))
-        fb.op('Mov', dst=cys, src=b.const('f64', 0))
-        fb.op('Mov', dst=kk, src=zi)
-        b.loop_head(u + 'v')
-        fb.op('JSGte', a=kk, b=vn, offset=u + 'vd')
-        vv = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, kk), 'ent.Entity')
-        fb.op('Incr', dst=kk)
-        fb.op('JNull', reg=vv, offset=u + 'v')
-        fb.op('Add', dst=cxs, a=cxs, b=b.field(vv, 'posx'))
-        fb.op('Add', dst=cys, a=cys, b=b.field(vv, 'posy'))
-        fb.op('JAlways', offset=u + 'v')
-        fb.label(u + 'vd')
-        vnf = fb.reg(cx.t('f64'))
-        fb.op('ToSFloat', dst=vnf, src=vn)
-        fb.op('SDiv', dst=cxs, a=cxs, b=vnf)
-        fb.op('SDiv', dst=cys, a=cys, b=vnf)
-        gm = fb.reg(cx.t('$Game'))
-        fb.op('GetGlobal', dst=gm, **{'global': cx.global_of('$Game')})
-        wd = b.field(b.field(gm, 'inst'), 'world')
-        fb.op('JNull', reg=wd, offset=u + 'd')
-        cz = b.call('world.World.getZoneAt', wd, cxs, cys)
+        # the map's centre zone (zone at the mean village position) or one bordering it
+        _, _, cz, _, _ = emit_map_centre(fb, b, cx, _state(fb, b, cx), u + 'd')
         fb.op('JNull', reg=cz, offset=u + 'd')
         fb.op('JEq', a=cz, b=z, offset=u + 'cy')
         fb.op('JNull', reg=nb, offset=u + 'd')
@@ -220,12 +188,11 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids):
     battery_check()
     fb.op('JEq', a=ri, b=b.const('i32', rnames.index('ConstructionInProgress')), offset='tr_drop')
     fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 1), offset='nres')
-    for rn in ('Success', 'MissingResources') + TRANSIENT:
+    for rn in READY_RESULTS:
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(rn)), offset='tr_dk')
     fb.op('JAlways', offset='nres')
     fb.label('tr_dk')
-    for kind in TURRET_DEMOLISH:
-        fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(kind))), b=zi, offset='tr_drop')
+    emit_is_in_set(fb, b, ks, TURRET_DEMOLISH, 'tr_drop')
     fb.op('JAlways', offset='nres')
     fb.label('tr_drop')
     fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
@@ -257,38 +224,14 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids):
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset='boost')
     fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='batnan')
     fb.op('JTrue', cond=has_tres, offset='batnan')  # demolition already running within TRES_T: don't demolish a second
-    ctl = b.field(1, 'aiController')
-    fb.op('JNull', reg=ctl, offset='batnan')
-    gc = cx.fn('logic.Upgrades.getCost')
-    gct = [a.value for a in cx.code.types[gc.type.value].definition.args]
-    gcn = []
-    for t_ in gct[2:]:
-        r_ = fb.reg(t_)
-        fb.op('Null', dst=r_)
-        gcn.append(r_)
-    cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
-    fb.op('CallN', dst=cost, fun=gc.findex.value, args=[up, battery] + gcn)
-    fb.op('JNull', reg=cost, offset='batnan')
-    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', 3)))
-    fb.op('JNull', reg=miss, offset='afford')
-    fb.op('JSGt', a=b.field(miss, 'length'), b=zi, offset='batnan')  # not affordable now: keep the building, no gap
-    fb.label('afford')
-    rm = cx.fn('logic.Upgrades.removeUpgrade')
-    rmt = [a.value for a in cx.code.types[rm.type.value].definition.args]
-    rmret = cx.code.types[rm.type.value].definition.ret.value
-    rmnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[rmret].definition.constructs]
-    inst = fb.reg(rmt[2])
-    fb.op('Null', dst=inst)
-    rr2, ri2 = fb.reg(rmret), fb.reg(cx.t('i32'))
+    emit_check_affordable(fb, b, cx, 1, up, battery, 3, 'batnan')
     uid = fb.reg(cx.t('i32'))
     for kind in TURRET_DEMOLISH:
         nxt = _uid('dm')
         u = get_kind(fb.string(kind))
         fb.op('JNull', reg=u, offset=nxt)
         fb.op('SafeCast', dst=uid, src=fb.get(u, 'uid'))
-        fb.op('CallN', dst=rr2, fun=rm.findex.value, args=[up, uid, inst])
-        fb.op('EnumIndex', dst=ri2, value=rr2)
-        fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset='batnan')
+        emit_remove_upgrade(fb, b, cx, up, uid, 'batnan')
         b.call('haxe.ds.ObjectMap.set', tres, fb.dyn(s), fb.dyn(now))
         _log_ev(fb, b, cx, helpers, 'tdem', [('f', fb.get(1, 'kind')), ('s', s), ('k', fb.string(kind)),
                                              ('n', fb.dyn(ne_n)), ('hops', fb.dyn(hops)),
@@ -426,36 +369,12 @@ def build_spice_first(cx, helpers, new_ids):
     # SPICE_ANY (Fremen, Vernius: Refinery notForFactions) never get one: no per-pair checks, no `rnot` noise
     fkd = b.field(1, 'kind')
     fb.op('JNull', reg=fkd, offset='end')
-    for nm in SPICE_ANY:
-        fb.op('JEq', a=b.call('String.__compare', fkd, fb.dyn(fb.string(nm))), b=b.const('i32', 0), offset='end')
+    emit_is_in_set(fb, b, fkd, SPICE_ANY, 'end')
     up = b.field(s, 'upgrades')
     fb.op('JNull', reg=up, offset='end')
     refinery = fb.string('Refinery')
-    gk = cx.fn('logic.Upgrades.getKind')
-    gkt = [a.value for a in cx.code.types[gk.type.value].definition.args]
-    gkn = []
-    for t_ in gkt[2:]:
-        r_ = fb.reg(t_)
-        fb.op('Null', dst=r_)
-        gkn.append(r_)
-    ku = fb.reg(cx.code.types[gk.type.value].definition.ret.value)
-    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, refinery] + gkn)
-    fb.op('JNotNull', reg=ku, offset='end')  # has its harvester building (built or going up)
-    ca = cx.fn('logic.Upgrades.checkAddUpgrade')
-    cat = [a.value for a in cx.code.types[ca.type.value].definition.args]
-    cret = cx.code.types[ca.type.value].definition.ret.value
-    rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[cret].definition.constructs]
-    dref = fb.reg(cat[2])
-    fb.op('Ref', dst=dref, src=b.const('i32', 0))
-    cnul = []
-    for t_ in cat[3:]:
-        r_ = fb.reg(t_)
-        fb.op('Null', dst=r_)
-        cnul.append(r_)
-    rr = fb.reg(cret)
-    fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, refinery, dref] + cnul)
-    ri = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=ri, value=rr)
+    fb.op('JNotNull', reg=emit_get_kind(fb, cx, up, refinery), offset='end')  # has its harvester building (built or going up)
+    ri, rnames = emit_check_add_idx(fb, b, cx, up, refinery)
     _write_names(rnames, cx)
     rc = fb.reg(cx.t('i32'))
     # Success / MissingResources / TRANSIENT (IsInCombat, IsOccupied, StabilityTooLow): checkBuildings creates a
@@ -463,12 +382,12 @@ def build_spice_first(cx, helpers, new_ids):
     # this village to NaN across brief combat ticks (Match #30: Adwaz r=50 let DewCollector steal the queue for 120s).
     # Long sieges cannot deadlock other villages: masking is per-village, reserve does not lock resources on TRANSIENT,
     # and econ `bres` stall-bans (Adwaz, Refinery) after BSTALL_T.
-    for nm in ('Success', 'MissingResources') + TRANSIENT:
+    for nm in READY_RESULTS:
         fb.op('Int', dst=rc, ptr=cx.i32(rnames.index(nm)))
         fb.op('JEq', a=ri, b=rc, offset='can')
     # busy (a building or upgrade already going up): checkBuildings does nothing on them (no build request), so do
     # not boost Refinery here (would waste the faction's pick while busy) and do not log `rnot`.
-    for nm in ('ConstructionInProgress', 'UpgradeInProgress'):
+    for nm in BUSY_RESULTS:
         fb.op('Int', dst=rc, ptr=cx.i32(rnames.index(nm)))
         fb.op('JEq', a=ri, b=rc, offset='end')
     # a FULL spice village (it filled up while the Refinery was still locked, or came full of an earlier owner's
@@ -496,40 +415,17 @@ def build_spice_first(cx, helpers, new_ids):
     fb.op('JAlways', offset='end')
     fb.label('sfree')
     fb.op('JNotEq', a=isref_f, b=b.const('i32', 0), offset='rnl')  # only the Refinery pair starts the demolition
-    ctl = b.field(1, 'aiController')
-    fb.op('JNull', reg=ctl, offset='rnl')
-    gc = cx.fn('logic.Upgrades.getCost')
-    gcn = []
-    for t_ in [a.value for a in cx.code.types[gc.type.value].definition.args][2:]:
-        r_ = fb.reg(t_)
-        fb.op('Null', dst=r_)
-        gcn.append(r_)
-    cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
-    fb.op('CallN', dst=cost, fun=gc.findex.value, args=[up, refinery] + gcn)
-    fb.op('JNull', reg=cost, offset='rnl')
-    # the Refinery's own aiPrio (data 4): vanilla's reservations count strictly above it. Priority 3 counted the Refinery
-    # reservations of every discovered spice field (400 each, prio 4), so full spice villages blocked each other (144005)
-    miss = b.call('logic.ai.AIController.getMissingResources', ctl, cost, fb.dyn(b.const('i32', REFINERY_PRIO)))
-    fb.op('JNull', reg=miss, offset='safford')
-    fb.op('JSGt', a=b.field(miss, 'length'), b=b.const('i32', 0), offset='rnl')  # not affordable now: keep what stands
-    fb.label('safford')
-    rm = cx.fn('logic.Upgrades.removeUpgrade')
-    rmt = [a.value for a in cx.code.types[rm.type.value].definition.args]
-    rmret = cx.code.types[rm.type.value].definition.ret.value
-    rmnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[rmret].definition.constructs]
-    inst = fb.reg(rmt[2])
-    fb.op('Null', dst=inst)
-    rr2, ri2, uid = fb.reg(rmret), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    # the Refinery's own aiPrio (data 4): vanilla's reservations count strictly above it.
+    emit_check_affordable(fb, b, cx, 1, up, refinery, REFINERY_PRIO, 'rnl')
     from rules.econ_guard import get_demolish_victim_helper
     svk = fb.reg(cx.t('String'))
     fb.op('Call2', dst=svk, fun=get_demolish_victim_helper(cx, helpers, new_ids), arg0=1, arg1=up)
     fb.op('JNull', reg=svk, offset='rnl')
-    fb.op('CallN', dst=ku, fun=gk.findex.value, args=[up, svk] + gkn)
+    ku = emit_get_kind(fb, cx, up, svk)
     fb.op('JNull', reg=ku, offset='rnl')
+    uid = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=uid, src=fb.get(ku, 'uid'))
-    fb.op('CallN', dst=rr2, fun=rm.findex.value, args=[up, uid, inst])
-    fb.op('EnumIndex', dst=ri2, value=rr2)
-    fb.op('JNotEq', a=ri2, b=b.const('i32', rmnames.index('Success')), offset='rnl')
+    emit_remove_upgrade(fb, b, cx, up, uid, 'rnl')
     b.call('haxe.ds.ObjectMap.set', sres, fb.dyn(s), fb.dyn(snow))
     sde = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=sde, src=s)
@@ -602,8 +498,10 @@ def build_wonder(cx, helpers, new_ids):
     fb.label('isw')
     sgb_df = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=sgb_df, value=False)
-    fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('SpacingGuildBranch'))), b=zi, offset='nsgdf')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'dfuel'), fb.dyn(1)), offset='nsgdf')
+    emit_is_in_set(fb, b, ks, DFUEL_RELAX_BUILDINGS, 'sgdf_chk')
+    fb.op('JAlways', offset='nsgdf')
+    fb.label('sgdf_chk')
+    emit_dfuel_active(fb, b, cx, 1, miss_lbl='nsgdf')
     fb.op('Bool', dst=sgb_df, value=True)
     fb.label('nsgdf')
     so = fb.get(0, 's')
@@ -620,22 +518,8 @@ def build_wonder(cx, helpers, new_ids):
     st = _state(fb, b, cx)
     # front: >= TURRET_EXPOSED at-war neighbour zones
     nb = b.field(z, 'neighbors')
-    ne, i = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=ne, src=zi)
-    fb.op('JNull', reg=nb, offset='nbd')
-    fb.op('Mov', dst=i, src=zi)
-    b.loop_head('nb')
-    fb.op('JSGte', a=i, b=b.field(nb, 'length'), offset='nbd')
-    nz = b.cast(b.call('hl.types.ArrayObj.getDyn', nb, i), 'ent.Zone')
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=nz, offset='nb')
-    no_ = b.field(nz, 'owner')
-    fb.op('JNull', reg=no_, offset='nb')
-    fb.op('JEq', a=no_, b=1, offset='nb')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 1, no_), offset='nb')
-    fb.op('Incr', dst=ne)
-    fb.op('JAlways', offset='nb')
-    fb.label('nbd')
+    ne = emit_count_war_neighbors(fb, b, cx, z, 1, st=st)
+    i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=why, src=fb.string('front'))
     fb.op('JTrue', cond=sgb_df, offset='fr_df')
     fb.op('JSGte', a=ne, b=b.const('i32', TURRET_EXPOSED), offset='veto')
@@ -644,27 +528,8 @@ def build_wonder(cx, helpers, new_ids):
     fb.op('JSGte', a=ne, b=b.const('i32', TURRET_EXPOSED + 1), offset='veto')
     fb.label('fr_ok')
     # map centre = mean village position; farthest village's distance to it
-    vl = b.field(st, 'villages')
-    fb.op('JNull', reg=vl, offset='end')
-    vn = b.field(vl, 'length')
-    fb.op('JSLte', a=vn, b=zi, offset='end')
-    cxs, cys, dx, dy, dmx, q = (fb.reg(cx.t('f64')) for _ in range(6))
-    fb.op('Mov', dst=cxs, src=b.const('f64', 0))
-    fb.op('Mov', dst=cys, src=b.const('f64', 0))
-    fb.op('Mov', dst=i, src=zi)
-    b.loop_head('vc')
-    fb.op('JSGte', a=i, b=vn, offset='vcd')
-    vv = b.cast(b.call('hl.types.ArrayObj.getDyn', vl, i), 'ent.Entity')
-    fb.op('Incr', dst=i)
-    fb.op('JNull', reg=vv, offset='vc')
-    fb.op('Add', dst=cxs, a=cxs, b=b.field(vv, 'posx'))
-    fb.op('Add', dst=cys, a=cys, b=b.field(vv, 'posy'))
-    fb.op('JAlways', offset='vc')
-    fb.label('vcd')
-    vnf = fb.reg(cx.t('f64'))
-    fb.op('ToSFloat', dst=vnf, src=vn)
-    fb.op('SDiv', dst=cxs, a=cxs, b=vnf)
-    fb.op('SDiv', dst=cys, a=cys, b=vnf)
+    cxs, cys, cz, vl, vn = emit_map_centre(fb, b, cx, st, 'end')
+    dx, dy, dmx, q = (fb.reg(cx.t('f64')) for _ in range(4))
 
     def dcen(dst, e):
         fb.op('Sub', dst=dx, a=b.field(e, 'posx'), b=cxs)
@@ -686,11 +551,6 @@ def build_wonder(cx, helpers, new_ids):
     fb.op('JAlways', offset='vm')
     fb.label('vmd')
     # centre zone or bordering it
-    gm = fb.reg(cx.t('$Game'))
-    fb.op('GetGlobal', dst=gm, **{'global': cx.global_of('$Game')})
-    wd = b.field(b.field(gm, 'inst'), 'world')
-    fb.op('JNull', reg=wd, offset='end')
-    cz = b.call('world.World.getZoneAt', wd, cxs, cys)
     fb.op('JNull', reg=cz, offset='nocen')
     fb.op('Mov', dst=why, src=fb.string('centre'))
     fb.op('JEq', a=cz, b=z, offset='veto')
@@ -718,15 +578,7 @@ def build_wonder(cx, helpers, new_ids):
     fb.op('Mov', dst=disc, src=b.const('f64', 0))
     up = b.field(s, 'upgrades')
     fb.op('JNull', reg=up, offset='dd')
-    gc = cx.fn('logic.Upgrades.getCost')
-    gct = [a.value for a in cx.code.types[gc.type.value].definition.args]
-    gcn = []
-    for t_ in gct[2:]:
-        r_ = fb.reg(t_)
-        fb.op('Null', dst=r_)
-        gcn.append(r_)
-    cost = fb.reg(cx.code.types[gc.type.value].definition.ret.value)
-    fb.op('CallN', dst=cost, fun=gc.findex.value, args=[up, ks] + gcn)
+    cost = _call_nulls(fb, cx, 'logic.Upgrades.getCost', [up, ks])
     fb.op('JNull', reg=cost, offset='dd')
     tot, qv = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=tot, src=b.const('f64', 0))
@@ -799,8 +651,8 @@ def build_wonder(cx, helpers, new_ids):
     return w
 
 
-_AF_READY = ('Success', 'MissingResources') + TRANSIENT
-_AF_BUSY = ('ConstructionInProgress', 'UpgradeInProgress')
+_AF_READY = READY_RESULTS
+_AF_BUSY = BUSY_RESULTS
 
 
 def _af_can(fb, b, cx, up, airfield, district=0, only=None):
@@ -809,21 +661,7 @@ def _af_can(fb, b, cx, up, airfield, district=0, only=None):
     district index passed (a village has the one; a main base has several, and a kind that no free slot of district 0 takes
     answers NoBuildingSlotAvailable there: rules/mainrank.py asks each). `only`: result names (instead of those three) that
     make it true: mainrank asks `('NotEnoughSpace',)`, a full district (the district count is `getAllDistrictSlotTypes`)."""
-    ca = cx.fn('logic.Upgrades.checkAddUpgrade')
-    cat = [a.value for a in cx.code.types[ca.type.value].definition.args]
-    cret = cx.code.types[ca.type.value].definition.ret.value
-    rnames = [c_.name.resolve(cx.code) for c_ in cx.code.types[cret].definition.constructs]
-    dref = fb.reg(cat[2])
-    fb.op('Ref', dst=dref, src=b.const('i32', district))
-    cnul = []
-    for t_ in cat[3:]:
-        r_ = fb.reg(t_)
-        fb.op('Null', dst=r_)
-        cnul.append(r_)
-    rr = fb.reg(cret)
-    fb.op('CallN', dst=rr, fun=ca.findex.value, args=[up, airfield, dref] + cnul)
-    ri = fb.reg(cx.t('i32'))
-    fb.op('EnumIndex', dst=ri, value=rr)
+    ri, rnames = emit_check_add_idx(fb, b, cx, up, airfield, district)
     ok = fb.reg(cx.t('bool'))
     u = _uid('afc')
     fb.op('Bool', dst=ok, value=True)

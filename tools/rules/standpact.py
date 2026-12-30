@@ -24,7 +24,7 @@ already takes Influence above the reserve as a give, rules/tradegoods.py `_pick_
 from rules.common import *  # noqa: F401,F403
 from rules.ballotviews import _faction_list
 from rules.council.obj import inf_reserve
-from rules.factions.common import has_councillor
+from rules.factions.hooks import emit_has_truce_power_councillor
 from rules.govlane import gov_lane
 from rules.infplan import emit_inf_floor
 from rules.pairs import _pair_map, _pact_quote, propose, PK_STAND, SP_FLOOR
@@ -59,9 +59,9 @@ def build_stand_pact(cx, helpers, stance):
     flm = _global_map(fb, b, cx, SP_FLOOR)
     b.call('haxe.ds.ObjectMap.remove', flm, fb.dyn(fac))  # rewritten below while the proposal holds
     fb.op('JFalse', cond=b.call('ent.Faction.hasAccessToLandsraad', fac), offset='end')
-    # Zum Garon (+15% Army Power per Truce) values Truces for combat power even above SP_GOAL.
+    # Truce-power councillors (e.g. Zum Garon: +15% Army Power per Truce) value Truces for combat power even above SP_GOAL.
     garon = fb.reg(cx.t('bool'))
-    has_councillor(fb, b, cx, fac, 'garon', garon)
+    emit_has_truce_power_councillor(fb, b, cx, fac, garon)
     fb.op('JTrue', cond=garon, offset='sp_st_ok')
     sp_goal = fb.reg(f64)
     fb.op('Mov', dst=sp_goal, src=b.const('f64', SP_GOAL))
