@@ -19,8 +19,8 @@ Extracted from opsbrain/casting.py to keep casting.py well within the 1,300-line
   - `_field_foot_siege_ops`: border-siege / direct-commanded foothold (`FOOT_ANNEX`) and abundant-ops enemy-village
     `Annex`/`Liberate` siege triggers for MGearSabotage, MEMPBomb, MScavengerTeam, and Corrino MInterdictionZone
     outside a live Phase-2 base go (keeps MDefenseSabotage 100% locked to committed Main Base breaches).
-  - `_basedef_ops`: own-Main-Base siege defense (faction-neutral) casting held MGearSabotage / MEMPBomb onto an
-    under-siege owned Main Base's zone (`why='basedef'`).
+  - `_basedef_ops`: own-Main-Base siege defense (faction-neutral) casting held MEMPBomb onto an under-siege owned
+    Main Base's zone (`why='basedef'`; excludes MGearSabotage whose `apply.alignment=Enemy` forbids own zones).
 """
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
@@ -476,22 +476,11 @@ def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, cover, bk_l
 def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     """Own-Main-Base siege defense (faction-neutral): when a living owned Main Base faces >= BASEDEF_HOST_MIN (3)
     hostile faction armies within BASEDEF_R (110u), or lifeRatio < BASEDEF_DMG_LR (0.97) with >= BASEDEF_DMG_HOST_MIN
-    (2) hostile armies, cast held MGearSabotage or MEMPBomb onto the base's zone (`why='basedef'`)."""
+    (2) hostile armies, cast held MEMPBomb onto the base's zone (`why='basedef'`). MGearSabotage is excluded because
+    its `apply.alignment = 4` (`Enemy` only) forbids own-owned zones."""
     g = fb.try_()
     fb.op('JTrue', cond=casted, offset='bd_end')
-    mgs = fb.reg(cx.t('logic.faction.Mission'))
-    memp = fb.reg(cx.t('logic.faction.Mission'))
-    fb.op('Null', dst=mgs)
-    fb.op('Null', dst=memp)
-    gs0 = o_.held(lst, 'MGearSabotage', 'bd_chk_emp')
-    fb.op('Mov', dst=mgs, src=gs0)
-    fb.label('bd_chk_emp')
-    emp0 = o_.held(lst, 'MEMPBomb', 'bd_have')
-    fb.op('Mov', dst=memp, src=emp0)
-    fb.label('bd_have')
-    fb.op('JNotNull', reg=mgs, offset='bd_scan')
-    fb.op('JNull', reg=memp, offset='bd_end')
-    fb.label('bd_scan')
+    memp = o_.held(lst, 'MEMPBomb', 'bd_end')
     ours = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=ours, offset='bd_end')
     sarr = b.field(state, 'armies')
@@ -532,14 +521,6 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('JSLt', a=n_host, b=b.const('i32', BASEDEF_DMG_HOST_MIN), offset='bd_s')
     fb.op('JSGte', a=lr, b=b.const('f64', BASEDEF_DMG_LR), offset='bd_s')
     fb.label('bd_go')
-    fb.op('JNull', reg=mgs, offset='bd_emp')
-    o_.ztrait(bz, 'TGearSabotage', 'bd_emp')
-    o_.cast('MGearSabotage', mgs, 'basedef', 'bd_emp', zone=bz,
-            extra=[('s', se), ('nh', fb.dyn(n_host)), ('lr', lr)])
-    fb.op('Bool', dst=casted, value=True)
-    fb.op('JAlways', offset='bd_end')
-    fb.label('bd_emp')
-    fb.op('JNull', reg=memp, offset='bd_s')
     o_.ztrait(bz, 'TEMPBomb', 'bd_s')
     o_.cast('MEMPBomb', memp, 'basedef', 'bd_s', zone=bz,
             extra=[('s', se), ('nh', fb.dyn(n_host)), ('lr', lr)])
