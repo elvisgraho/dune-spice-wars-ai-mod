@@ -32,8 +32,13 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - `df636f5`: Added `Main_SpiceLaboratory`, `Main_NeuralCore`, `Main_MuseumOfUnboundArts`, `AtreidesFremenEmbassy`, `SmugglingCenter`, `RDEM_FACTION_PROTECT` (`NeuralNode`), and CDB-verified Ecaz & Vernius research plans (`test_research_steer.py` validated).
   - `62e0d1b`: Fixed `bkcamp/shared.py` `_claim_member` self-refusal on staged muster armies (`CAPTURE_TARGET == null`) and unified `armyclaims.py` Phase-1/2 non-foothold `Annex` steal guard.
   - `f48608d` & `7addc35`: Prioritized Harkonnen `BRANCH` (`GridexPlane` right after `SILOS`) and `K_HARK_MARTIAL` (`48.0`, `structures(4)` -> unlocks `~g=857`), protected `OFFICE` in `RDEM_FACTION_PROTECT`, and dropped `OFFICE` to `NaN` on full villages (`0` `bstall r=157`).
+  - **Smugglers Readiness & Fluid Chain-Pillage (`44c3170`, `c76692b`, `4ed7be3`):** Added `smug-ahc` & `smug-fev` scenarios, 5th Smugglers loadout (`Scavenger Swarm`), Smugglers research plan (`CriminalPast`, `UndergroundNetwork`, `GuerrillaTactics`, `UnderworldContacts`, high-priority `OrganizedLooting`), `FAR_ZONES = 2` & `ANNEX_SPECIAL_CAP['Smugglers'] = 60`, Extraction Network tuning (`OPS_EXTRACT_N = 2`, `OPS_EXTRACT_MIN = 50_000`), fluid chain-pillage (`pchain` 12s hold on healthy/supplied post-`Pillage` units + fast 3s `raid_launch` bypassing `RAID_GAP`), full `MBUWHeadquarters` `NaN` drop (`0` `bstall r=157`), and `opbuy` Intel save (`emit_top_want_save`) for `MSmugglingOperation`.
 
-## Latest Verification Matches (`62e0d1b..7addc35` — Harkonnen 4–0 Streak!)
+## Latest Verification Matches (`62e0d1b..4ed7be3` — Harkonnen 4–0, Smugglers 2–1 / 1–0 on `4ed7be3`)
+
+- **`smug-ahc` (`c76692b`):** **WIN — Smugglers Hegemony `g=8,252`** (`30,964` vs `26,703`, `+859/d` Solari / `55k` banked, `11/11` taxes, `30/33` `Pillage` `Success` with in-field `pchain` chaining, `Arrakeen` `100% -> 41%`, `0` Smugglers worm deaths, `35` structs; exposed `14` `MBUWHeadquarters` `bstall r=157` + late `UndergroundNetwork` + `MSmugglingOperation` Intel starvation -> all 3 fixed in `4ed7be3`).
+- **`smug-fev` (`c76692b`):** Loss — Fremen Hegemony `g=6,095` (pre-`4ed7be3`; Smugglers reached `go` on `Tabr` `100% -> 73%`, `HEALTH OK`).
+- **`smug-fev` (`4ed7be3`):** **WIN — Smugglers Hegemony `g=6,825` + Solo-Destroyed Ecaz `Foliage` (`100% -> 58% -> 9% -> 0%`, `g=6,511`)** (`HEALTH OK`, `invalid=0`, `bstall=0`, `Main_BlackMarketBranch` built `g=4,343`, `emit_top_want_save` active for `MSmugglingOperation`, `3` `kstrike` waves / `kabort=0`, `20` ops cast, `0` Smugglers warnings).
 
 - **`hark-afv` (`df636f5`):** **WIN — Harkonnen Hegemony `g=6,752`** (`31,074` vs `25,324`, `9/9` taxes, `84/84` Oppressions, `0` negative Water ticks, `+546/d` Solari, `H_Hero_1` survived `0` deaths).
 - **`hark-sce` (`62e0d1b`):** **WIN — Harkonnen Hegemony `g=8,570`** (`HEALTH OK`, `invalid=0`).
