@@ -442,3 +442,30 @@ def emit_count_village_kind(fb, b, cx, fac, kind_reg, *, stop_at=None, ok_lbl=No
     fb.op('JAlways', offset=lp)
     fb.label(done)
     return tot
+
+
+def emit_adj_owned_has_kind(fb, b, cx, z, fac, kind_reg, yes_lbl):
+    """Jump to `yes_lbl` if any owned neighbor zone of `z` has a village with `>= 1` upgrade of `kind_reg`."""
+    i32 = cx.t('i32')
+    zi, i1 = b.const('i32', 0), b.const('i32', 1)
+    u = _uid('bpan')
+    lp, done = u + 'l', u + 'd'
+    fb.op('JNull', reg=z, offset=done)
+    nb = b.field(z, 'neighbors')
+    fb.op('JNull', reg=nb, offset=done)
+    idx = fb.reg(i32)
+    fb.op('Mov', dst=idx, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=idx, b=b.field(nb, 'length'), offset=done)
+    nz = b.cast(b.call('hl.types.ArrayObj.getDyn', nb, idx), 'ent.Zone')
+    fb.op('Incr', dst=idx)
+    fb.op('JNull', reg=nz, offset=lp)
+    fb.op('JNotEq', a=b.field(nz, 'owner'), b=fac, offset=lp)
+    nv = b.call('ent.Zone.getVillage', nz)
+    fb.op('JNull', reg=nv, offset=lp)
+    nup = b.field(nv, 'upgrades')
+    fb.op('JNull', reg=nup, offset=lp)
+    cnt = _call_nulls(fb, cx, 'logic.Upgrades.getKindCount', [nup, kind_reg])
+    fb.op('JSGte', a=cnt, b=i1, offset=yes_lbl)
+    fb.op('JAlways', offset=lp)
+    fb.label(done)

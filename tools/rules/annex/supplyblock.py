@@ -9,6 +9,7 @@ from rules.goals import _capture_focus
 from rules.pannexpolicy import _pannex_holder
 from rules.quirks import _emit_mb_adj_hops
 from rules.vgate import gate_site
+from rules.world import _is_assassin
 
 AREACH_TTL = 60.0  # s: expire sticky NotEnoughArmies / ArmyNotStrongEnough `aend` lockout in `areach`
 OPEN_VSUP_K = 0.85        # supply cap factor for Path 1 (opening expansion / neutral 1-hop `vsq` check)
@@ -251,6 +252,7 @@ def emit_areach(fb, b, cx, helpers, n, res, new_ids):
     rka, rkl = _my_armies(fb, b, 1, 'rkc')
     rky = _army_loop(fb, b, rka, rkl, rkj, 'rka', 'rkrm')
     fb.op('JNotNull', reg=b.field(rky, 'harvestComponent'), offset='rka')
+    _is_assassin(fb, b, cx, rky, 'rka')
     fb.op('Call3', dst=rkok, fun=helpers['vsupd'], arg0=1, arg1=rky, arg2=rke)
     fb.op('JTrue', cond=rkok, offset='rkc')
     fb.op('Call3', dst=rkok, fun=rkv1, arg0=1, arg1=rky, arg2=rke)  # same 1-hop/own-zone check as join.py trippick

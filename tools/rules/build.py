@@ -224,6 +224,14 @@ def build_turret_steer(cx, helpers, threat, cover, new_ids):
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset='boost')
     fb.op('JNotEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset='batnan')
     fb.op('JTrue', cond=has_tres, offset='batnan')  # demolition already running within TRES_T: don't demolish a second
+    # Only demolish an existing econ building on real exposure (at-war neighbor, map centre, or active threat > 0);
+    # static-remote villages (bdist >= REMOTE_D / hops >= TURRET_REMOTE with ne_n == 0 and h == 0) still boost on
+    # open slots without destroying existing factories/markets/hubs.
+    fb.op('JSGte', a=ne_n, b=b.const('i32', 1), offset='tdem_ok')
+    fb.op('JTrue', cond=cen, offset='tdem_ok')
+    fb.op('Call3', dst=h, fun=threat, arg0=1, arg1=se, arg2=b.const('f64', STAND_R))
+    fb.op('JSLte', a=h, b=b.const('f64', 0), offset='batnan')
+    fb.label('tdem_ok')
     emit_check_affordable(fb, b, cx, 1, up, battery, 3, 'batnan')
     uid = fb.reg(cx.t('i32'))
     for kind in TURRET_DEMOLISH:

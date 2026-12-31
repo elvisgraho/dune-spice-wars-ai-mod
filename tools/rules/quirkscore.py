@@ -480,7 +480,7 @@ def get_quirk_score_helper(cx, helpers, new_ids):
     fb.label('bs_mt')
     fb.op('And', dst=tmp_i, a=bflags, b=b.const('i32', BF_MAINT))
     fb.op('JEq', a=tmp_i, b=zi, offset='bs_sl')
-    _emit_maint_sol_boost(fb, b, cx, fac, k, res)
+    _emit_maint_sol_boost(fb, b, cx, fac, z, k, res)
     fb.label('bs_sl')
     fb.op('And', dst=tmp_i, a=bflags, b=b.const('i32', BF_SILO))
     fb.op('JEq', a=tmp_i, b=zi, offset='quirk_main')

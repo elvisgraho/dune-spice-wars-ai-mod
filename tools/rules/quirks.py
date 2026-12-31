@@ -10,7 +10,7 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.building_policy import (
     FULL_VILLAGE_KEEP,  # noqa: F401  re-exported for callers
-    emit_count_village_kind, emit_dfuel_active, emit_fac_upg_count,
+    emit_adj_owned_has_kind, emit_count_village_kind, emit_dfuel_active, emit_fac_upg_count,
     emit_is_kind, emit_keep_protected, emit_res_net, emit_res_prod, emit_res_stock,
     emit_struct_count_gate, emit_zone_has_owned_spice,
 )
@@ -597,14 +597,16 @@ def _emit_mil_base_bonus(fb, b, cx, s, fac, up, k, res, gkc, nref):
     fb.label(done)
 
 
-def _emit_maint_sol_boost(fb, b, cx, fac, k, res):
+def _emit_maint_sol_boost(fb, b, cx, fac, z, k, res):
     """Raise `MaintenanceCenter` score (atop `MAINT_W`) when Solari net drops below `MAINT_SOL_LOW` (+80/d),
-    with a stronger tier below `MAINT_SOL_CRIT` (+30/d), gated on Water >= `MAINT_WAT_MIN`."""
+    with a stronger tier below `MAINT_SOL_CRIT` (+30/d), gated on Water >= `MAINT_WAT_MIN` and no adjacent
+    owned village already having a `MaintenanceCenter` (its -30% upkeep aura covers self + adjacent zones)."""
     u = _uid('qms')
     done, lo = u + 'd', u + 'l'
     fb.op('JNotEq', a=b.call('String.__compare', k, fb.dyn(fb.string('MaintenanceCenter'))), b=b.const('i32', 0), offset=done)
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
           b=b.const('f64', MAINT_WAT_MIN), offset=done)
+    emit_adj_owned_has_kind(fb, b, cx, z, fac, k, done)
     soln = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
     fb.op('JSGte', a=soln, b=b.const('f64', MAINT_SOL_LOW), offset=done)
     fb.op('JSGte', a=soln, b=b.const('f64', MAINT_SOL_CRIT), offset=lo)

@@ -8,8 +8,8 @@ from rules.bscore import stage_fb
 from rules.build import _write_names, redirect_all
 from rules.building_policy import (
     FACTION_BUILD, MB_CORE_KINDS, MB_LOW_FILLERS, NUKE, PC_BUILD, READY_RESULTS,
-    emit_check_add_idx, emit_check_add_idx_reg, emit_check_affordable, emit_count_village_kind,
-    emit_dfuel_active, emit_is_in_set, emit_is_kind, emit_keep_protected,
+    emit_adj_owned_has_kind, emit_check_add_idx, emit_check_add_idx_reg, emit_check_affordable,
+    emit_count_village_kind, emit_dfuel_active, emit_is_in_set, emit_is_kind, emit_keep_protected,
     emit_remove_upgrade, emit_res_net, emit_res_stock, emit_zone_has_owned_spice,
 )
 from rules.econ_util import _call_nulls, _nan_f, _sub_map
@@ -18,7 +18,7 @@ from rules.factions.harkonnen.economy import OFFICE, check_office_budget, score_
 from rules.doctrine_util import get_frig_fc_reserve_helper
 from rules import bkstate as bks, reserve
 from rules.need import emit_need
-from rules.quirks import (EARLY_WATER_STRUCTS, WATER_EMERG_HI, WAT_CAMP_MIN_STRUCTS, WAT_CAMP_TARGET, Q_WTRAD,
+from rules.quirks import (EARLY_WATER_STRUCTS, MAINT_WAT_MIN, WATER_EMERG_HI, WAT_CAMP_MIN_STRUCTS, WAT_CAMP_TARGET, Q_WTRAD,
                           clamp_res_need, emit_early_water_cap, emit_fc_needed, emit_fcf_bonus,
                           emit_mp_emerg, emit_pc_early_ramp, emit_pc_excess_pen, emit_rdem_protect, emit_water_emerg,
                           get_mb_adj_hops)
@@ -807,6 +807,8 @@ def build_econ_score(cx, helpers, new_ids):
     fb.label('fmnt')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('MaintenanceCenter'))), b=b.const('i32', 0), offset='finv')
     fb.op('JNull', reg=wz, offset='fqrk')
+    fb.op('JSLt', a=emit_res_net(fb, b, 1, RES_WATER), b=b.const('f64', MAINT_WAT_MIN), offset='fqrk')
+    emit_adj_owned_has_kind(fb, b, cx, wz, 1, ks, 'fqrk')
     mtot, mni = _call_nulls(fb, cx, 'ent.Structure.getOccupiedOutpostSlots', [s]), fb.reg(cx.t('i32'))
     fb.op('JSGte', a=mtot, b=b.const('i32', MAINT_MIN_BLD), offset='fmadd')
     mnb = b.field(wz, 'neighbors')
