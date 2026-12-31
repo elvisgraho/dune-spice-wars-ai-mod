@@ -250,6 +250,10 @@ def _op_harkonnen_vapors(ctx):
     harkonnen_vapors(ctx.fb, ctx.b, ctx.cx, ctx.ops, ctx.lst, ctx.fac, ctx.t, ctx.state, ctx.pw, ctx.orders, ctx.casted)
 
 
+def _op_smugglers_stranded_extract(ctx, _miss):
+    smugglers_ops.stranded_extract(ctx.ops, ctx.lst, ctx.state, ctx.pw, ctx.land, ctx.casted)
+
+
 # Ordered per-stage operation casting hooks: stage -> ((faction_kind_or_None, emitter), ...).
 # Hooks with a non-None `faction_kind` are gated via `ctx.is_kind(faction_kind, miss)` so known houses
 # run only their own triggers while unknown modded kinds pass through to held-op checks.
@@ -293,6 +297,7 @@ OP_CAST_HOOKS = {
     ),
     'post_siege': (
         (None, _op_harkonnen_vapors),
+        ('Smugglers', _op_smugglers_stranded_extract),
     ),
 }
 

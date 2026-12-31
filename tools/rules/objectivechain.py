@@ -1,7 +1,7 @@
 """Short, local handoff between successful village occupations. No supply is granted here."""
 from crashlink.core import Opcode, Reg, fIndex
 from rules.common import (
-    ACTION, B, CHECK, FB, MILITARY, P_CAPTURE, P_SIEGE, RAID_ARRIVE, RAID_GAP, RAID_LIFE, START, SUP_U,
+    ACTION, B, CHECK, FB, MILITARY, P_CAPTURE, P_SIEGE, RAID_ARRIVE, RAID_GAP, RAID_LIFE, RALLY_NONE_R, START, SUP_U,
     VSUP_PATH, _age, _annex_cost, _army_loop, _fac_map, _global_map, _log_ev, _map_val, _ratio, _state, _tick, _uid, _vfield,
 )
 from rules.state_registry import CHAIN_SOURCE, CHAIN_TRIGGER, PCHAIN, PCHAIN_FAC, PCHAIN_WAKE, SIEGE_CLAIM
@@ -9,7 +9,7 @@ from rules.vgate import vanilla_gate
 
 PCHAIN_T = 12             # seconds available for a follow-up
 PCHAIN_SUP = 0.45         # share for holding in the field, trip budgets still apply
-CHAIN_REACH = 240         # adjacent village, about 40 seconds on foot
+CHAIN_REACH = 300         # adjacent village, 1-hop desert walk on foot
 CHAIN_SPREAD = 32         # a group around one village, a few army spacings
 
 
@@ -158,18 +158,53 @@ def raid_candidates(fb, b, cx, helpers, fac, fast, cands, press, mode):
     return pillages, b.field(cands, 'length')
 
 
-def chain_filter(fb, b, cx, fast, a, dist, t, skip, *, near=None):
-    normal = _uid('pcnormal')
+def chain_direct(fb, b, cx, army, dist, yes):
+    """Jump to `yes` when a fresh chain survivor within CHAIN_REACH will walk directly without a home rally."""
+    no = _uid('pcdir')
+    fb.op('JSGte', a=dist, b=b.const('f64', CHAIN_REACH), offset=no)
+    _ready(fb, b, cx, army, b.field(_state(fb, b, cx), 'time'), no)
+    fb.op('JAlways', offset=yes)
+    fb.label(no)
+
+
+def chain_note(fb, cond, dst):
+    """Set `dst = True` when `cond` is True."""
+    no = _uid('pcnote')
+    fb.op('JFalse', cond=cond, offset=no)
+    fb.op('Bool', dst=dst, value=True)
+    fb.label(no)
+
+
+def chain_require(fb, fast, flag, skip):
+    """Jump to `skip` when `fast` is active and `flag` was never set by an actual chain survivor."""
+    ok = _uid('pcreq')
+    fb.op('JFalse', cond=fast, offset=ok)
+    fb.op('JFalse', cond=flag, offset=skip)
+    fb.label(ok)
+
+
+def chain_filter(fb, b, cx, fast, a, dist, t, skip, *, near=None, fit=None, is_chain=None):
+    """During `pchain_fast`, accept fresh PCHAIN survivors within CHAIN_REACH or co-located idle allies within
+    RALLY_NONE_R (vanilla won't rally them home). `near`/`fit`/`is_chain` only trigger for actual survivors."""
+    normal, ally = _uid('pcnormal'), _uid('pcally')
+    if is_chain is not None:
+        fb.op('Bool', dst=is_chain, value=False)
     fb.op('JFalse', cond=fast, offset=normal)
     fb.op('JSGt', a=dist, b=b.const('f64', CHAIN_REACH), offset=skip)
-    _ready(fb, b, cx, a, t, skip, near=near)
+    _ready(fb, b, cx, a, t, ally, near=near)
+    if is_chain is not None:
+        fb.op('Bool', dst=is_chain, value=True)
+    if fit is not None:
+        fb.op('Bool', dst=fit, value=True)
+    fb.op('JAlways', offset=normal)
+    fb.label(ally)
+    fb.op('JSGt', a=dist, b=b.const('f64', RALLY_NONE_R), offset=skip)
     fb.label(normal)
 
 
 def chain_walk(fb, b, cx, a, target, trip, cost, priced):
-    """For a winner still in the field, price a direct village walk instead of adding a trip back to our land.
-    Keep the higher of the existing path estimate and the full desert-adjusted leg. The engine prices the final
-    order, including a real rally if mixed or spread out."""
+    """For a winner still in the field within CHAIN_REACH, replace `cost` with the direct desert-adjusted village
+    walk instead of keeping the inflated home-rally cost."""
     fallback = _uid('pcwalk')
     direct = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=direct, value=False)
@@ -181,9 +216,8 @@ def chain_walk(fb, b, cx, a, target, trip, cost, priced):
     walk = fb.reg(cx.t('f64'))
     fb.op('Call2', dst=walk, fun=trip, arg0=a, arg1=target)
     fb.op('Mul', dst=walk, a=walk, b=_ratio(fb, b, SUP_U * VSUP_PATH))
-    fb.op('Bool', dst=direct, value=True)
-    fb.op('JSLte', a=walk, b=cost, offset=fallback)
     fb.op('Mov', dst=cost, src=walk)
+    fb.op('Bool', dst=direct, value=True)
     fb.label(fallback)
     fb.end_try(guard)
     fb.op('JTrue', cond=direct, offset=priced)

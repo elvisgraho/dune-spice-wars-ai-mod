@@ -5,6 +5,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.armyclaims import _bk_split, _claimed, _bk_target
 from rules import bkstate as bks
 from rules.intel import _ghost, _seen_map
+from rules.objectivechain import chain_direct
 
 ASSASSIN_KINDS = ('Assassin', 'Assassin_Resolution', 'Assassin_Conquest')
 
@@ -846,6 +847,7 @@ def build_raidsup(cx, vcore):
     # armies 216-286 from Grimmur, 560 off our land, died in Waiting InsufficientSupply, 2026-12-17 10:31)
     fb.op('JSLt', a=dto, b=dto0, offset='vrl')
     fb.op('JSLte', a=dto0, b=b.const('f64', RALLY_NONE_R), offset='vrl')
+    chain_direct(fb, b, cx, 0, dto0, 'vrl')  # fresh PCHAIN survivor within CHAIN_REACH walks directly (no home rally)
     fb.op('Mov', dst=vleg, src=2)
     fb.label('vrl')
     lift = fb.reg(cx.t('bool'))

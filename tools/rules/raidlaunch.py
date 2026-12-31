@@ -20,7 +20,7 @@ from rules.hegsrc import HS_RAID_W, leader_near
 from rules.capcontest import _forecast_capture, _forecast_lands_soon, annex_budgets, annex_afford, annex_now, pa_near
 from rules.joint import joint_launch
 from rules.chainlog import ChainScan
-from rules.objectivechain import chain_annex, chain_filter, chain_tick, raid_candidates
+from rules.objectivechain import chain_annex, chain_filter, chain_note, chain_require, chain_tick, raid_candidates
 from rules.state_registry import PCHAIN_FAC
 from rules.factions.harkonnen.raidfear import fear_note, fear_pick
 from rules.pillagecost import (
@@ -676,10 +676,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
                                          ('why', fb.string('ring')), ('tgt', ve)])
     fb.op('JAlways', offset='v')
     fb.label('noring')
-    # expansion room (user): while we own fewer than RAID_GROW_N villages, no neutral village within our Annex reach
-    # + RAID_GROW_ZONES (vanilla's maxSupplyDistZones + ANNEX_ZONES + 1): a pillage leaves it Devastated 20 days and
-    # doubles our Annex cost there (Harkonnen raided its 4 neutral neighbours at 2:30-4:20 and again the moment they
-    # recovered, 14:10-16:00, and sat at 1 village); from RAID_GROW_N on, only our Annex choices are kept (above)
+    # expansion room: while < RAID_GROW_N villages, keep neutral villages within Annex reach + RAID_GROW_ZONES unpillaged
     fb.op('JNotNull', reg=vo, offset='grow_ok')
     fb.op('JSGte', a=b.field(b.call('ent.Faction.getVillages', fac), 'length'), b=b.const('i32', RAID_GROW_N),
           offset='grow_ok')
@@ -735,11 +732,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', o2), b=ve, offset='v')
     fb.op('JAlways', offset='o')
     fb.label('odone')
-    # DMZ (rules/dmz.py): a border village of an at-war neighbour holding >= DMZ_WAR of them is liberated, not
-    # pillaged (a pillage devastates it and doubles our Annex cost there); unaffordable: wait; Liberate not
-    # available at all: left alone, unless the director pressed it for pillage
-    # ... and any village of the base-kill leader (the strat press not in Annex mode, or a plain candidate: Liberate, never Pillage; a
-    # Pillage is no denial and Devastates it for the partners too): Liberate or nothing
+    # DMZ / leader / second-racer villages: Liberate instead of Pillage unless pressed for Pillage or voluntary target
     fb.op('Bool', dst=vlib, value=False)
     rlead = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rlead, value=False)
@@ -798,10 +791,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JFalse', cond=pref, offset='rrd')
     _press_reach(fb, b, cx, fac, ve, rr)
     fb.label('rrd')
-    # a leader forecast capture is reached like the leader's own village (BK_PRESS_R, BK_ATT_PRESS_R in attrition), not RAID_R: only spare
-    # armies count (`_launch_ready` keeps the live campaign's), so the base push loses none (user: the denial must never stop the base
-    # attack). killplan 20261218-071904: Yanit g2340-2770 (counted in `vheg` u1-u3 from g2340, 21 days ahead of its Peaceful Annex) had no
-    # army within 400 of it: Smugglers 511, Fremen 690, Harkonnen 830 at best, so no raid row ever named it
+    # leader forecast capture uses leader-village reach (spares only; never starves base push)
     fb.op('JFalse', cond=fcap, offset='rrf')
     _press_reach(fb, b, cx, fac, ve, rr, fc=True)
     fb.label('rrf')
@@ -819,8 +809,9 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
         fb.op('Mov', dst=r_, src=zi)
     fb.op('Mov', dst=arw, src=dash_s)
     fb.op('Mov', dst=mh, src=zero)
-    ground = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=ground, value=False)
+    ground, ch_near, ch_rdy, y_ch = (fb.reg(cx.t('bool')) for _ in range(4))
+    for fl in (ground, ch_near, ch_rdy):
+        fb.op('Bool', dst=fl, value=False)
     y = _army_loop(fb, b, my_armies, mlen, k, 'y', 'ydone')
     fb.op('Mov', dst=ye, src=y)
     fb.op('Mov', dst=ly, src=big)
@@ -832,8 +823,8 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.label('yraid')
     fb.op('Mov', dst=dy, src=b.call('ent.Entity.getDistTo', y, ve))
     fb.op('JSGt', a=dy, b=rr, offset='y')
-    chain_filter(fb, b, cx, pchain_fast, y, dy, t, 'y', near=scan_log.near)
-    fb.op('Bool', dst=scan_log.fit, value=True)
+    chain_filter(fb, b, cx, pchain_fast, y, dy, t, 'y', near=scan_log.near, fit=scan_log.fit, is_chain=y_ch)
+    chain_note(fb, y_ch, ch_near)
     fb.op('Incr', dst=nr)
     fb.op('JFalse', cond=b.call('ent.Entity.isFighting', y), offset='ynfg')
     fb.op('Incr', dst=nfg)
@@ -854,6 +845,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JFalse', cond=rec, offset='yrecok')
     fb.op('JSGt', a=dy, b=ly, offset='yfail')  # recovering: the village must be nearer than our land
     fb.label('yrecok')
+    chain_note(fb, y_ch, ch_rdy)
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', y), offset='yair')
     fb.op('Bool', dst=ground, value=True)
     fb.label('yair')
@@ -886,6 +878,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     _press_why(fb, b, cx, fac, 'far')
     fb.op('JAlways', offset='v')
     fb.label('nrnear')
+    chain_require(fb, pchain_fast, ch_near, 'v')  # pchain_fast only considers candidates near an actual survivor
     fb.op('Mov', dst=hq, src=zero)
     fb.op('Mov', dst=cq, src=zero)
     fb.op('Mov', dst=mq, src=zero)
@@ -905,6 +898,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Bool', dst=vlib, value=False)
     fb.op('JAlways', offset='yretry')
     fb.label('yhave')
+    chain_require(fb, pchain_fast, ch_rdy, 'refuse')  # pchain_fast requires at least one survivor to pass raid_ready
     emit_raid_neut_cap_m(fb, b, cx, vo, nready, m)
     # their side: the forecast's (common._fc_theirs: who can come within REACT_R's walk, the owner's known armies,
     # turrets covering it, its militia; hq logs it whole) + other raiders at it; cq / mq (cover, militia + raiders)
@@ -999,10 +993,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('JSGt', a=rbq2, b=b.const('f64', BK_URG_ETA), offset='ru2_d')
     fb.op('Mul', dst=eff, a=eff, b=_ratio(fb, b, BK_RAID_LEADER))
     fb.label('ru2_d')
-    # the leader's next captures (hegfinish.py `vhu1`-`vhu3` with verdict 1 / 3, the forecast of the villages its Hegemony will land): a
-    # neutral one a plan member (level >= 1) can pillage ranks CAP_RAID_W x nearer, at any leader ETA. A Pillage leaves it Devastated =
-    # Untargetable 20 days (REVERSING), so the leader cannot siege it meanwhile: the denial a member too weak for the base can still
-    # make (killplan 20261217-233212: Atreides took Birnin g2286 and Tab-Al'nun g2412, neutral, 150 from its villages, nobody went)
+    # leader's next captures (`vhu1`-`vhu3` verdict 1/3): neutral pillage devastates for 20 days and denies capture
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', ve), offset='cc_d')
     ccl = _bk_target(fb, b, cx, fac, 'cc_d')
     _forecast_capture(fb, b, cx, ccl, ve, 'cc_d', False)
@@ -1020,12 +1011,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Mov', dst=eff, src=zero)
     fb.label('noeff')
     fb.op('JSGte', a=eff, b=best_d, offset='v')
-    # the candidate that would become the launch target: a neutral village we can annex now (capcontest.annex_now: cost within the
-    # Authority stock + RAID_ANNEX_SOON s of production, an army reaches it) is never pillaged, whether or not vanilla's Annex scan
-    # listed or scored it (`okc` above reads that scan: Harkonnen's Sand-fir / Hal-Al'fir, killplan 082449, were dropped by the
-    # denial reading, unscored and not stuck, so `okc` was empty). Same exceptions as `ao_ok`: the fear target, a live leader capture,
-    # the press. Run only here (per candidate that outranks the best so far), not for every village in the list: it walks a path
-    # an enemy village too, when we can pay its Annex now (the leader's stays the denial play; `aa` held every enemy village before)
+    # candidate that would become launch target: never pillage a village we can annex now (except fear/live capture/press)
     fb.op('JNull', reg=vo, offset='dn_n')
     fb.op('JNull', reg=aald, offset='dn_o')
     fb.op('JEq', a=vo, b=aald, offset='dn_ok')

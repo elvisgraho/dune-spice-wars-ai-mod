@@ -4,7 +4,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.travel import shuttle_leg
 from rules import bkstate as bks
 from rules.world import _vreach
-from rules.objectivechain import chain_walk
+from rules.objectivechain import chain_direct, chain_walk
 
 
 def _nul_args(fb, cx, name, first):
@@ -357,6 +357,7 @@ def build_vsup(cx, land, trip, vcore, lifted=False):
     fb.label('vk')
     fb.op('JTrue', cond=rid, offset='vrl')
     fb.op('JSLte', a=dd, b=b.const('f64', RALLY_NONE_R), offset='vrl')
+    chain_direct(fb, b, cx, 1, dd, 'vrl')  # fresh PCHAIN survivor within CHAIN_REACH walks directly
     fb.op('JSGte', a=leg, b=l2, offset='vrl')
     fb.op('Mov', dst=leg, src=l2)  # rallies on our land: the walk is priced from there
     fb.label('vrl')

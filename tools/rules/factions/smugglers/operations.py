@@ -3,7 +3,7 @@ from rules import bkstate as bks
 from rules.commands import _move_to, _moving_to_point, _order_change, _take_army
 from rules.common import (
     ACTION, ATTR_NOFIGHT, ATTR_OPBLOCK, CANCEL, ENGAGE_R, OPS_EXTRACT_B, OPS_EXTRACT_HP, OPS_EXTRACT_LAND,
-    OPS_EXTRACT_MIN, OPS_EXTRACT_N, P_HEAL, RALLY_MIN_H, RESUPPLY, RETREAT, _age, _army_loop, _fac_map,
+    OPS_EXTRACT_MIN, OPS_EXTRACT_N, P_HEAL, RALLY_MIN_H, RESUPPLY, RETREAT, SD_EMERG, _age, _army_loop, _fac_map,
     _global_map, _has_trait, _log_ev, _my_armies, _ratio, _slost_set, _throttle, _uid,
 )
 from rules.tasks import _release_owner
@@ -18,6 +18,10 @@ EXN_LIFE = 0.6         # ... trouble: life at most this ...
 EXN_SUP = 0.3          # ... or supply at most this share, or retreating (Resupply), or orderless in a hostile zone
 EXN_MOVE_T = 8         # s between moves per army
 EXTRACT_R = 29         # Extraction Network circle radius around the village (trait TExtractionNetwork, attr 1403)
+EXN_STRAND_R = 180     # stranded_extract: scan our doomed/low-HP-Hero armies within this radius of a village
+EXN_STRAND_LAND = 150  # ... village & army at least this far from our land (cannot just step across the border)
+EXN_STRAND_SUP = 0.15  # ... supply ratio doomed threshold (or supply <= SD_EMERG)
+EXN_STRAND_HERO_HP = 0.45  # ... low-HP Hero extraction threshold
 
 
 def _extractable(fb, b, cx, fac, army, village, radius, skip, *, remaining=None, inside=None):
@@ -303,3 +307,75 @@ def siege_jam_ceasefire(ops, lst, zone, target, miss, cast):
     mj2 = ops.held(lst, 'MCommunicationJamming', miss)
     ops.cast('MCommunicationJamming', mj2, 'ceasefire', miss, zone=zone, extra=[('s', target)])
     fb.op('JAlways', offset=cast)
+
+
+def stranded_extract(ops, lst, state, pw, land, casted):
+    """Cast an already-held Extraction Network (MSmugglingOperation) on a non-owned village >= EXN_STRAND_LAND from
+    our land when our non-flying armies within EXN_STRAND_R are doomed by supply or include a low-HP Hero.
+    `open_extraction_circle` then automatically walks them into radius EXTRACT_R."""
+    fb, b, cx, fac = ops.fb, ops.b, ops.cx, ops.fac
+    u = _uid('sexn')
+    g = fb.try_()
+    mx = ops.held(lst, 'MSmugglingOperation', u + 'e')
+    vils = b.field(state, 'villages')
+    fb.op('JNull', reg=vils, offset=u + 'e')
+    my_a, my_l = _my_armies(fb, b, fac, u + 'e')
+    vi, ai, cnt = (fb.reg(cx.t('i32')) for _ in range(3))
+    d, al, total, p, ms, sup, sr = (fb.reg(cx.t('f64')) for _ in range(7))
+    has_hero, is_hero = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    ve, ae = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    vlen = b.field(vils, 'length')
+    fb.op('Mov', dst=vi, src=b.const('i32', 0))
+    b.loop_head(u + 'v')
+    fb.op('JSGte', a=vi, b=vlen, offset=u + 'e')
+    v = b.as_a(b.call('hl.types.ArrayObj.getDyn', vils, vi), 'ent.Structure', u + 'vn')
+    fb.op('Incr', dst=vi)
+    fb.op('Mov', dst=ve, src=v)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ve), offset=u + 'v')
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', ve), b=fac, offset=u + 'v')
+    vz = b.call('ent.Entity.get_zone', ve)
+    fb.op('JNull', reg=vz, offset=u + 'v')
+    ops.attr(vz, ATTR_OPBLOCK, u + 'v')
+    fb.op('Call2', dst=d, fun=land, arg0=fac, arg1=ve)
+    fb.op('JSLt', a=d, b=b.const('f64', EXN_STRAND_LAND), offset=u + 'v')
+    fb.op('Mov', dst=total, src=b.const('f64', 0))
+    fb.op('Mov', dst=cnt, src=b.const('i32', 0))
+    fb.op('Bool', dst=has_hero, value=False)
+    a = _army_loop(fb, b, my_a, my_l, ai, u + 'a', u + 'ad')
+    _extractable(fb, b, cx, fac, a, ve, EXN_STRAND_R, u + 'a')
+    fb.op('Mov', dst=is_hero, src=b.call('ent.Unit.isHero', a))
+    fb.op('JFalse', cond=is_hero, offset=u + 'sup')
+    fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, EXN_STRAND_HERO_HP), offset=u + 'take')
+    fb.label(u + 'sup')
+    fb.op('Mov', dst=ms, src=b.call('ent.Army.get_maxSupply', a))
+    fb.op('JSLte', a=ms, b=b.const('f64', 0), offset=u + 'a')
+    fb.op('Mov', dst=sup, src=b.call('ent.Army.get_supply', a))
+    fb.op('JSLte', a=sup, b=_ratio(fb, b, SD_EMERG), offset=u + 'land')
+    fb.op('SDiv', dst=sr, a=sup, b=ms)
+    fb.op('JSGt', a=sr, b=_ratio(fb, b, EXN_STRAND_SUP), offset=u + 'a')
+    fb.label(u + 'land')
+    fb.op('Mov', dst=ae, src=a)
+    fb.op('Call2', dst=al, fun=land, arg0=fac, arg1=ae)
+    fb.op('JSLt', a=al, b=b.const('f64', EXN_STRAND_LAND), offset=u + 'a')
+    fb.label(u + 'take')
+    fb.op('Call1', dst=p, fun=pw, arg0=a)
+    fb.op('JSLte', a=p, b=b.const('f64', 0), offset=u + 'a')
+    fb.op('Incr', dst=cnt)
+    fb.op('Add', dst=total, a=total, b=p)
+    fb.op('JFalse', cond=is_hero, offset=u + 'a')
+    fb.op('Bool', dst=has_hero, value=True)
+    fb.op('JAlways', offset=u + 'a')
+    fb.label(u + 'ad')
+    fb.op('JSLt', a=total, b=b.const('f64', OPS_EXTRACT_MIN), offset=u + 'v')
+    fb.op('JTrue', cond=has_hero, offset=u + 'cast')
+    fb.op('JSLt', a=cnt, b=b.const('i32', OPS_EXTRACT_N), offset=u + 'v')
+    fb.label(u + 'cast')
+    ops.cast('MSmugglingOperation', mx, 'strand', u + 'v', zone=vz, extra=[('s', ve), ('U', total), ('n', cnt)])
+    _exn_open(ops, ve)
+    fb.op('Bool', dst=casted, value=True)
+    fb.op('JAlways', offset=u + 'e')
+    fb.label(u + 'vn')
+    fb.op('Incr', dst=vi)
+    fb.op('JAlways', offset=u + 'v')
+    fb.label(u + 'e')
+    fb.end_try(g)
