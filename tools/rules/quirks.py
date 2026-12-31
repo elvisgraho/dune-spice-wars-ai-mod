@@ -17,7 +17,7 @@ from rules.building_policy import (
 from rules.deploybase import DEPLOY_RES_MAP
 from rules.factions.common import jump_unless_councillor
 from rules.factions.corrino.economy import RH_MAX_COR_1HOP
-from rules.factions.harkonnen.economy import needs_manpower as hark_needs_manpower
+from rules.factions.harkonnen.economy import check_rebuild_capacity, needs_manpower as hark_needs_manpower
 from rules.vgate import vanilla_gate
 
 INV_SOL_NET_MIN = -10     # min net Solari/day for InvestmentOffice unless Solari stock >= INV_SOL_STOCK_MIN
@@ -81,7 +81,7 @@ MP_EMERG_BONUS_HI = 55    # critical RecruitmentOffice boost when mp < 45 & mpn 
 MP_EMERG_BONUS_LO = 40    # tier-1 RecruitmentOffice boost when mp < 45 & mpn < 6 & cpf >= 8 (bridges +4/-3 mpn oscillation)
 MP_EMERG_MID = 32.0       # sustained-starvation RecruitmentOffice boost when mp < 45 & mpn < 18 & cpf >= 8
 MP_EMERG_MAX = 2          # early-game empire-wide cap on owned+building RecruitmentOffices when structs < MP_EMERG_LATE_STRUCTS
-MP_EMERG_MAX_LATE = 3     # mid/late-game cap on owned+building RecruitmentOffices when structs >= 8 & sol_net >= 40
+MP_EMERG_MAX_LATE = 3     # normal late-game limit for the recruitment bonus (Harkonnen rebuilds can exceed it)
 MP_EMERG_LATE_STRUCTS = 8 # min owned structures to unlock 3rd RecruitmentOffice under Manpower starvation
 MP_EMERG_SOL_MIN = 30.0   # net Solari/day below which empire-wide RecruitmentOffice cap tightens to 1
 MP_EMERG_SOL_LATE = 40.0  # net Solari/day required to unlock 3rd RecruitmentOffice when structs >= 8
@@ -469,7 +469,8 @@ def emit_mp_emerg(fb, b, cx, fac, s, res):
     and village `s` has an empty slot; capped at `< 1` if `sol_net < 30`, `< MP_EMERG_MAX` (2) when `structs < 8`,
     and `< MP_EMERG_MAX_LATE` (3) once `structs >= 8` and `sol_net >= 40`): `+MP_EMERG_BONUS_HI` if `mpn <= 2`,
     else `+MP_EMERG_BONUS_LO` if `mpn < 6` & `cpf >= 8`, else `+MP_EMERG_MID` if `mpn < 18` & `cpf >= 8`.
-    Harkonnen also builds toward its Oppression reserve without waiting for army losses."""
+    Harkonnen also builds toward its Oppression reserve at full CP. Only a depleted army
+    can extend the late bonus beyond three to help cover Office of Order upkeep."""
     u = _uid('mpe')
     done, lo, mid, rok, late = u + 'd', u + 'l', u + 'm', u + 'r', u + 't'
     fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 0), offset=done)
@@ -482,7 +483,6 @@ def emit_mp_emerg(fb, b, cx, fac, s, res):
     fb.op('JSGte', a=stock, b=b.const('f64', MP_EMERG_STOCK), offset=done)
     fb.label(u + 'cap')
     rcnt = _emit_fac_upg_cnt(fb, cx, fac, fb.string('RecruitmentOffice'))
-    fb.op('JSGte', a=rcnt, b=b.const('i32', MP_EMERG_MAX_LATE), offset=done)
     fb.op('JSLt', a=rcnt, b=b.const('i32', 1), offset=rok)
     soln = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_SOLARI))
     fb.op('JSGte', a=rcnt, b=b.const('i32', MP_EMERG_MAX), offset=late)
@@ -491,6 +491,9 @@ def emit_mp_emerg(fb, b, cx, fac, s, res):
     fb.label(late)
     fb.op('JSLt', a=soln, b=b.const('f64', MP_EMERG_SOL_LATE), offset=done)
     emit_struct_count_gate(fb, b, cx, fac, MP_EMERG_LATE_STRUCTS, done)
+    fb.op('JSLt', a=rcnt, b=b.const('i32', MP_EMERG_MAX_LATE), offset=rok)
+    fb.op('JFalse', cond=hark, offset=done)
+    check_rebuild_capacity(fb, b, cx, fac, rcnt, MP_EMERG_MAX_LATE, done)
     fb.label(rok)
     fb.op('JSGt', a=mpn, b=b.const('f64', MP_EMERG_NET), offset=lo)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MP_EMERG_BONUS_HI))

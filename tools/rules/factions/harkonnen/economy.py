@@ -1,5 +1,5 @@
 """Budget Harkonnen Manpower for the army, manual Oppression and Offices of Order."""
-from rules.common import DEN_RES_MP, RES_SOLARI, RES_WATER, _uid, game_rows
+from rules.common import DEN_RES_MP, RES_CP, RES_SOLARI, RES_WATER, _uid, game_rows
 from rules.econ_util import _call_nulls
 from rules.factions.common import is_faction
 
@@ -8,6 +8,7 @@ OO_MIN_MP_NET, OO_MIN_WAT_NET, OO_FIRST_W = 6.0, 4.0, 50.0  # MP after upkeep, W
 OO_MP_UPKEEP = next(cost['qty'] for row in game_rows('building', False) if row['id'] == OFFICE
                     for cost in row['states'][0]['upkeep'] if cost['res'] == 'Manpower')
 MP_REBUILD = 75.0  # enough stock for a manual cast and a heavy replacement
+MP_REBUILD_CPF = 12  # protect the rebuild reserve from both manual casts and new upkeep
 MP_TARGET_NET = 18.0  # a 20 MP cast every three days still leaves ~11/day for troops and healing
 
 
@@ -24,14 +25,33 @@ def needs_manpower(fb, b, cx, fac, stock, net):
     return need
 
 
+def check_rebuild_capacity(fb, b, cx, fac, recruitment_count, base_limit, reject):
+    """During a shortage, extend the late recruitment bonus only for an army rebuild."""
+    cpf = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP))
+    fb.op('JSLt', a=cpf, b=b.const('f64', MP_REBUILD_CPF), offset=reject)
+    # One extra Recruitment Office (+3 base, before village bonuses) per Office of Order (-6).
+    offices = _call_nulls(fb, cx, 'ent.Faction.getUpgradeFactionCount', [fac, fb.string(OFFICE)])
+    limit = fb.reg(cx.t('i32'))
+    fb.op('Add', dst=limit, a=offices, b=b.const('i32', base_limit))
+    fb.op('JSGte', a=recruitment_count, b=limit, offset=reject)
+
+
 def check_office_budget(fb, b, cx, fac, ks, why, reject):
     """Apply the upkeep floors before either a free-slot pick or a replacement."""
-    done = _uid('oob')
+    done, pending_check = _uid('oob'), _uid('oor')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(OFFICE))), b=b.const('i32', 0), offset=done)
     fb.op('Mov', dst=why, src=fb.string('office'))
-    for resource, floor in ((DEN_RES_MP, OO_MIN_MP_NET + OO_MP_UPKEEP), (RES_WATER, OO_MIN_WAT_NET)):
-        income = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', resource))
-        fb.op('JSLt', a=income, b=b.const('f64', floor), offset=reject)
+    water = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER))
+    fb.op('JSLt', a=water, b=b.const('f64', OO_MIN_WAT_NET), offset=reject)
+    net = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', DEN_RES_MP))
+    fb.op('JSLt', a=net, b=b.const('f64', OO_MIN_MP_NET + OO_MP_UPKEEP), offset=reject)
+    stock = b.call('ent.Faction.getResource', fac, b.const('i32', DEN_RES_MP))
+    fb.op('JSGte', a=stock, b=b.const('f64', MP_REBUILD), offset=pending_check)
+    # Don't create a production shortfall while saving up, or add upkeep mid-rebuild.
+    fb.op('JSLt', a=net, b=b.const('f64', MP_TARGET_NET + OO_MP_UPKEEP), offset=reject)
+    cpf = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP))
+    fb.op('JSGte', a=cpf, b=b.const('f64', MP_REBUILD_CPF), offset=reject)
+    fb.label(pending_check)
     # Cached income doesn't pay pending upkeep yet. Reassess after the first Office activates.
     villages = b.call('ent.Faction.getVillages', fac)
     fb.op('JNull', reg=villages, offset=done)

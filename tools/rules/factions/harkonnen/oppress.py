@@ -33,7 +33,7 @@ from rules.common import (
     _ratio, _state, _throttle, _uid, game_rows,
 )
 from rules.factions.common import has_attr, has_councillor
-from rules.factions.harkonnen.economy import MP_REBUILD
+from rules.factions.harkonnen.economy import MP_REBUILD, MP_REBUILD_CPF
 from rules.vgate import gate_site
 from rules.army import _one_site, MP_RES
 from rules.armyclaims import _bk_target
@@ -42,7 +42,6 @@ RULE_LOG_GROUP = 'oppress'
 
 OPP_MP = 40            # cost 20 + 20 for healing while no infantry fits
 OPP_MP_CRON = 28.0     # Cron Vatia's empty-slot refund only relaxes the floor when no infantry fits
-OPP_REBUILD_CPF = 12   # free CP at/above which army is severely depleted and needs MP to rebuild
 OPP_MP_HORIZON = 3.0   # game days (= Oppression duration) of positive net MP/day added to effective MP pool
 OPP_MP_COMFORT = 200.0 # effective MP pool target (healthy army) replacing the 500-600 storage ceiling in mv
 OPP_CRON_MV_CAP = 0.70  # cap on Manpower marginal value mv when Cron Vatia is active
@@ -117,7 +116,7 @@ INF_RES, AGENT_RES = _res_ix('Influence'), _res_ix('Agent')
 
 def _cast_floors():
     """Reserve one regular infantry purchase before spending on Oppression, largest fit first."""
-    yield OPP_REBUILD_CPF, MP_REBUILD
+    yield MP_REBUILD_CPF, MP_REBUILD
     for kind in ('H_Trooper', 'H_Demo'):
         costs = _row('unit', kind)['costs']
         cp = next(c['qty'] for c in costs['upkeep'] if c['res'] == 'CommandPoint')
@@ -296,7 +295,7 @@ def build_oppress(cx, helpers, new_ids):
     fb.op('Mov', dst=mv, src=b.const('f64', 0))
     fb.label(nocap)
     nosurp = _uid('opsur')
-    fb.op('JSGte', a=cpf_sc, b=b.const('f64', OPP_REBUILD_CPF), offset=nosurp)
+    fb.op('JSGte', a=cpf_sc, b=b.const('f64', MP_REBUILD_CPF), offset=nosurp)
     mpn = b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', MP_RES))
     fb.op('JSLte', a=mpn, b=b.const('f64', 0), offset=nosurp)
     smv = fb.reg(cx.t('f64'))
@@ -325,7 +324,7 @@ def build_oppress(cx, helpers, new_ids):
     noslump = _uid('opsl')
     fb.op('JSGte', a=b.call('ent.Faction.getCachedResNetProd', 1, b.const('i32', RES_SOLARI)), b=b.const('f64', OPP_SOL_SLUMP), offset=noslump)
     fb.op('JSLt', a=mp_st, b=b.const('f64', OPP_SLUMP_MP), offset=noslump)
-    fb.op('JSGte', a=cpf_sc, b=b.const('f64', OPP_REBUILD_CPF), offset=noslump)
+    fb.op('JSGte', a=cpf_sc, b=b.const('f64', MP_REBUILD_CPF), offset=noslump)
     fb.op('Mul', dst=eff_net, a=eff_net, b=_ratio(fb, b, OPP_SLUMP_MULT))
     fb.label(noslump)
     # OPP_NET assumes rebels die in two days. Protect Spice when the campaign

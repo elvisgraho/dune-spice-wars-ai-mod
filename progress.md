@@ -59,6 +59,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Harkonnen army recovery (offline only).** In `20261231-174830-9176b4ca-0ffb36ff4f`,
+  Harkonnen picked Offices of Order at Ars-tah and Fon-dud around `g=5861` and
+  `g=6233`. Nearby `econ` samples showed 35 and 13 Manpower with 24 and 22 free
+  CP respectively. Each Office added 6 daily upkeep. By `g=7223–7436`, repeated
+  `buyx` failures showed 41 free CP despite 2,800+ Solari. New Offices now respect
+  the rebuild reserve. A depleted army can also earn the recruitment bonus past
+  three Recruitment Offices to help cover existing upkeep. Check `bpick` and `bdone`
+  against `econ` for recovering Manpower and shrinking free CP after losses. Watch
+  for delayed Spice production or excess recruitment upkeep after recovery.
+
 - **Deadline for stopping a Hegemony win (offline only).** In the Dec 31 four-AI archive
   `20261231-174830-9176b4ca-0ffb36ff4f`, Smugglers won at `g=7546`. Fremen still
   mustered 16 units at `g=7490` with `kl=9` days to first strike and `elr=1` day left.

@@ -466,10 +466,13 @@ proposing an action; it cannot grant permission to move another mission's army.
   - *Harkonnen Manpower (`factions/harkonnen/economy.py`, `need.py`)* prices production
     against 18 net per day instead of 12 to cover recurring manual casts. Below both 75 stock
     and 18 net, prioritize Recruitment Offices and the main-base Recruit Center even at
-    the CP cap. Existing Water, Solari, slot and expansion checks still apply.
-    Office of Order candidates, including replacements, need 4 net Water and at least
-    6 net Manpower per day left after the new Office's 6 upkeep. Wait for any pending
-    Office to finish. Spice and special regions earn the location bonus from the first Office.
+    the CP cap. During that shortage with 12+ free CP, extend the late recruitment
+    bonus beyond three by one Recruitment Office per Office of Order. Buildings in
+    progress count toward the limit. Water, Solari, slot and expansion checks still apply.
+    Office of Order candidates, including replacements, need 4 net Water and 6 net
+    Manpower per day left after the new Office's 6 upkeep. Below 75 stock, require
+    18 left per day and defer entirely at 12+ free CP. Wait for any pending Office
+    to finish. Spice and special regions earn the location bonus from the first Office.
   - *Base siege spending (`bkstate.own_base_siege`, `siegespend.py`, `econ.py`, `choam.py`):* active
     when main base fights below full life or threat within `SIEGE_NEAR_R` (250 + 20 s) fails base
     defense forecast. Suspends `stake` CHOAM buys and non-Military / non-Plascrete-Factory builds
