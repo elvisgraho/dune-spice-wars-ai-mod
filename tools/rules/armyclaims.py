@@ -720,10 +720,11 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
     p1_blk = None
     ask_use = ask
     if tag == 'siege':
-        # Compute 1-hop home-ring / Spice / surplus-Au siege rally exemption once per getUnits call (Annex qprio=3 -> 1/2;
-        # Liberate/Pillage qprio=1 -> blocked from stealing non-spare Phase-1 Muster armies during active PLAN_LEVEL >= 2,
-        # otherwise 2 only when acbs is an enemy-held 1-hop village; Dismantle/PillageSietch qprio=2 -> block
-        # campaign-reserved armies during active PLAN_LEVEL >= 2 in ANY phase including Phase 3 Regroup; Raze qprio=4 -> 0).
+        # Compute 1-hop home-ring / Spice / surplus-Au siege rally exemption once per getUnits call (Annex qprio=3 and
+        # Liberate/Pillage qprio=1 -> blocked from stealing non-spare campaign-owned armies during active PLAN_LEVEL >= 2
+        # Phase 1 Muster / Phase 2 Go, except Annex on our own FOOT_ANNEX foothold village; otherwise Annex -> 1/2/3 and
+        # Liberate -> 2 on enemy 1-hop village; Dismantle/PillageSietch qprio=2 -> block campaign-reserved armies during
+        # active PLAN_LEVEL >= 2 in ANY phase including Phase 3 Regroup; Raze qprio=4 -> 0).
         sex = fb.reg(cx.t('i32'))
         fb.op('Mov', dst=sex, src=b.const('i32', 0))
         rb_blk = fb.reg(cx.t('bool'))
@@ -746,30 +747,38 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
         qne = fb.reg(cx.t('ent.Entity'))
         fb.op('Null', dst=qne)
         qk = fb.reg(cx.t('String'))
-        fb.op('JNotEq', a=qpr, b=b.const('i32', 3), offset=u + 'q1')
-        fb.op('Mov', dst=qk, src=fb.string('Annex'))
-        fb.op('Call3', dst=sex, fun=build_siege_rally_exempt(cx), arg0=qfac, arg1=qne, arg2=qk)
-        fb.op('JAlways', offset=u + 'sx')
-        fb.label(u + 'q1')
+        fb.op('JEq', a=qpr, b=b.const('i32', 3), offset=u + 'q13')
         fb.op('JNotEq', a=qpr, b=b.const('i32', 1), offset=u + 'q2')
-        # During an active PLAN_LEVEL >= 2 Phase-1 Muster, do not let vanilla Liberate/Pillage bypass P_RALLY
-        # or steal non-spare campaign-owned muster armies (SPARE_ARMY / REL_ARMY remain eligible).
-        bks.plan_level_below(fb, b, cx, qfac, 2, u + 'q1ex')
-        q1_bkt = _bk_target(fb, b, cx, qfac, u + 'q1ex')
+        fb.label(u + 'q13')
+        # During an active PLAN_LEVEL >= 2 Phase-1 Muster or Phase-2 Go, block vanilla Liberate/Pillage (qprio=1) and
+        # non-foothold Annex (qprio=3, acbs != FOOT_ANNEX) from bypassing P_RALLY or stealing non-spare campaign-owned
+        # armies (SPARE_ARMY / REL_ARMY remain eligible; Annex on our own FOOT_ANNEX stays allowed).
+        bks.plan_level_below(fb, b, cx, qfac, 2, u + 'qex')
+        q1_bkt = _bk_target(fb, b, cx, qfac, u + 'qex')
         q1_st = _state(fb, b, cx)
-        fb.op('JNull', reg=q1_st, offset=u + 'q1ex')
-        fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', q1_st, qfac, q1_bkt), offset=u + 'q1ex')
-        q1_cb = bks.camp_base(fb, b, cx, qfac, q1_bkt, u + 'q1ex')
-        fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(q1_cb, 'ent.Structure')), offset=u + 'q1ex')
+        fb.op('JNull', reg=q1_st, offset=u + 'qex')
+        fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', q1_st, qfac, q1_bkt), offset=u + 'qex')
+        q1_cb = bks.camp_base(fb, b, cx, qfac, q1_bkt, u + 'qex')
+        fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(q1_cb, 'ent.Structure')), offset=u + 'qex')
         q1_phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(q1_cb))
-        fb.op('JNull', reg=q1_phv, offset=u + 'q1ex')
+        fb.op('JNull', reg=q1_phv, offset=u + 'qex')
         q1_ph = fb.reg(cx.t('i32'))
         fb.op('SafeCast', dst=q1_ph, src=q1_phv)
-        fb.op('JNotEq', a=q1_ph, b=b.const('i32', 1), offset=u + 'q1ex')
+        fb.op('JSLt', a=q1_ph, b=b.const('i32', 1), offset=u + 'qex')
+        fb.op('JSGt', a=q1_ph, b=b.const('i32', 2), offset=u + 'qex')
+        fb.op('JNotEq', a=qpr, b=b.const('i32', 3), offset=u + 'qblk')
+        q3_fa = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(qfac))
+        fb.op('JNull', reg=q3_fa, offset=u + 'qblk')
+        fb.op('JEq', a=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'acbs'), fb.dyn(qfac)),
+              b=q3_fa, offset=u + 'qex')
+        fb.label(u + 'qblk')
         fb.op('Bool', dst=p1_blk, value=True)
         fb.op('JAlways', offset=u + 'sx')
-        fb.label(u + 'q1ex')
+        fb.label(u + 'qex')
         fb.op('Mov', dst=qk, src=fb.string('Liberate'))
+        fb.op('JNotEq', a=qpr, b=b.const('i32', 3), offset=u + 'qcall')
+        fb.op('Mov', dst=qk, src=fb.string('Annex'))
+        fb.label(u + 'qcall')
         fb.op('Call3', dst=sex, fun=build_siege_rally_exempt(cx), arg0=qfac, arg1=qne, arg2=qk)
         fb.op('JAlways', offset=u + 'sx')
         fb.label(u + 'q2')
@@ -823,8 +832,8 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
         fb.op('JAlways', offset=u)
         fb.label(u + 'nrb')
     if p1_blk is not None:
-        # During active PLAN_LEVEL >= 2 Phase-1 Muster, prevent vanilla Liberate/Pillage (qprio=1) from pulling
-        # non-spare campaign-owned armies out of the muster; SPARE_ARMY and REL_ARMY remain eligible.
+        # During active PLAN_LEVEL >= 2 Phase-1 Muster / Phase-2 Go, prevent vanilla Liberate/Pillage (qprio=1) and
+        # non-foothold Annex (qprio=3) from pulling non-spare campaign-owned armies; SPARE_ARMY and REL_ARMY stay eligible.
         fb.op('JFalse', cond=p1_blk, offset=u + 'np1')
         _campaign_owned(fb, b, cx, a, t, u + 'p1c', u + 'np1')
         fb.label(u + 'p1c')

@@ -2,7 +2,7 @@
 constants (docs/AI-POLICY.md, base-kill campaign). Emitter context (`_take` / `_give`) lives in `rules.common`;
 shared campaign thresholds (`BC_DR_AT`, `BC_FF_GO_T`, ...) live in `rules.thresholds`."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _claimed, _emerg_held
+from rules.armyclaims import _campaign_owned, _claimed, _emerg_held
 from rules import bkstate as bks
 from rules.commands import _approaching_attack, _do_on, _move_to, _moving_to_point, _take_army  # noqa: F401  re-exported via star import (vstrike.py)
 from rules.tasks import _release_owner
@@ -158,6 +158,8 @@ def _claim_member(fb, b, cx, helpers, members, army, now, refused, priority=P_RA
     else:
         owned = b.call('haxe.ds.ObjectMap.get', targets, fb.dyn(army))
         fb.op('JNotNull', reg=owned, offset=u + 'own')
+        _campaign_owned(fb, b, cx, army, now, u + 'ask', u + 'nco')  # own staging member renews / joins capture
+        fb.label(u + 'nco')
         _claimed(fb, b, cx, army, _ratio(fb, b, priority - 0.5), now, refused, u + 'ask')  # held at >= priority
         fb.label(u + 'own')
         b.call('haxe.ds.ObjectMap.remove', targets, fb.dyn(army))  # the owner renews: its own owned tie would hold
