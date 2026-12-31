@@ -695,7 +695,11 @@ Three chained passes run every 10 s per faction: `bkill.py` **observes**, `victo
     against upward slot churn unless leader loses Hegemony. The forced one-on-one assault
     applies only when the last rival has a single active main base left.
   - *Pressure (`press`):* against Hegemony leader, `intervene` also stands while next strike lands
-    before `elr` (`lnd`). Unmarched armies past `kdue + BC_PRESS_LATE` can press leader villages.
+    before `elr` (`lnd`). With 15 days or less left, a fresh strike can waive its safety margin
+    but an unlaunched force must still arrive by the deadline at its undiscounted ETA. The same
+    travel time limits kit waits. A missed arrival sends the force to `disrupt` (`res=arrival`).
+    A Phase-2 wave already marching on the bound base keeps its own abort rules.
+    Unmarched armies past `kdue + BC_PRESS_LATE` can press leader villages.
     During muster, a reachable attack reserves the launch force for up to `BC_MUSTER_MAX` seconds
     even if only a few units have arrived. After that, a viable staged force keeps its fallback
     launch. Understrength musters can release troops when their assembly rate misses `KILL_FIT`.
@@ -895,7 +899,11 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   The base assault keeps its separate whole-column reinforcement rule.
 - **Coalition village strike (`bkcamp/vstrike.py`).** Level-1 (and phase-0 level-2 with unmet entry
   bar and no cost-waiting foothold) converges on one leader village `V` (Annex/Liberate, never
-  Pillage), syncing departure (`vs_walk`/`vs_launch`). Partners report free power for planning
+  Pillage), syncing departure (`vs_walk`/`vs_launch`). Before adding a stepping stone, the
+  village campaign checks the leader's public Hegemony forecast. Allow six days to take
+  a leader village plus 1.5 days for a neutral detour or six for a third party's village.
+  This minimum excludes travel and combat. Launched packs and ongoing sieges keep their target.
+  Partners report free power for planning
   (`bcvsf`), gathered power for launch (`bcvsg`), then arrived and approaching power (`bcvsa`,
   `bcvss`). Only positive gathered contributions with a matching walk report join a launch.
   Each participating faction gets a fixed departure time, delayed by at most `VS_SHIFT_MAX`

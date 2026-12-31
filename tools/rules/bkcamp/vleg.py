@@ -16,6 +16,7 @@ from rules.commands import _if_rejected, _patrol_to
 from rules.bkcamp.capkeep import nearest_nodrain_struct, owned_member, siege_ours
 from rules.bkcamp.footdiag import emit_pack_decision
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.hegfinish import ANNEX_DAYS, OCCUPY_DAYS
 from rules.supply import sdrop_active
 from rules.travel import RLEN_HOPS
 from rules.vheg import heg_emerg_tier, vic_emerg_tier
@@ -653,6 +654,37 @@ def emit_chain_eta_guard(fb, b, cx, ld, cre, no_lbl):
     _is_choam_leader(fb, b, cx, ld, u + 'd')
     fb.op('JSLt', a=cre, b=b.const('f64', DEN_MIN_D), offset=no_lbl)
     fb.label(u + 'd')
+
+
+def denial_detour_days(fb, b, cx, ld, lo, cpm, vsm):
+    """Days left for a stepping stone before occupying a Hegemony leader's village.
+    Read once per denial scan, including the level-1 fallback with no shared target.
+    Ordinary expansion and base campaigns have their own reasons to take a foothold."""
+    u = _uid('vdd')
+    days = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=days, src=b.const('f64', bks.ETA_MAX))
+    fb.op('JTrue', cond=vsm, offset=u + 'read')
+    fb.op('JFalse', cond=lo, offset=u + 'done')
+    fb.op('JTrue', cond=cpm, offset=u + 'done')
+    fb.label(u + 'read')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.ROUTE_HEG), ld, u + 'done', dst=days)
+    fb.op('Sub', dst=days, a=days, b=_ratio(fb, b, OCCUPY_DAYS))
+    fb.label(u + 'done')
+    return days
+
+
+def skip_late_detour(fb, b, cx, fac, ld, days, village, owner, t, skip):
+    """Even with zero travel, both occupations must fit. Preserve an actual departure,
+    not a candidate that only renewed its claim while gathering."""
+    u = _uid('vdt')
+    fb.op('JSGte', a=days, b=_ratio(fb, b, OCCUPY_DAYS), offset=u + 'done')
+    fb.op('JEq', a=owner, b=ld, offset=u + 'done')
+    fb.op('JNotNull', reg=owner, offset=u + 'late')
+    fb.op('JSGte', a=days, b=_ratio(fb, b, ANNEX_DAYS), offset=u + 'done')
+    fb.label(u + 'late')
+    age = bks.foot_go_age(fb, b, cx, fac, village, t, skip)
+    fb.op('JSGt', a=age, b=b.const('f64', BC_FF_GO_T), offset=skip)
+    fb.label(u + 'done')
 
 
 def emit_foot_idle_active(fb, b, cx, fac, ffv, t, clear_lbl):

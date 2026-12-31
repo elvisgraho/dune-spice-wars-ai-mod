@@ -19,7 +19,8 @@ from rules.bkcamp.gohelper import emit_pri_foot_guard
 from rules.focus import focus_assigned
 from rules.bkcamp.vleg import (BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, emit_chain_eta_guard,
                                emit_deny_eta_guard, emit_deny_fallback, emit_foot_idle_active, ff_bar_k,
-                               FF_CLOSE, FF_REFILL, FF_WALKING, capture_readiness, dispatch_capture, foothold_supply)
+                               FF_CLOSE, FF_REFILL, FF_WALKING, capture_readiness, denial_detour_days, dispatch_capture,
+                               foothold_supply, skip_late_detour)
 from rules.bkcamp.vsguard import scheduled_departure
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, VS_FRESH, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
                                     vs_open, vs_p0_yield, vs_power, vs_rank, vs_skip_check, vs_solo_bait_cand,
@@ -390,6 +391,7 @@ def _emit_muster(c):
     ffbv = _global_map(fb, b, cx, bks.FOOT_CLAIM)
     ffbt = _global_map(fb, b, cx, bks.FOOT_CLAIM_T)
     ffcan = foothold_supply(fb, b, cx, helpers, fac, my, mlen, ffms, ffdrop, zero)
+    detour_days = denial_detour_days(fb, b, cx, ld, lo, cpm, vsm)
     # stack reach from our land is `_village_leg` with `ffms` (no fixed floor; dry armies lose up to full life/day)
     # `ng` not nearer base than staging, `nl` out of supply reach (`ffrc` declared before first `ff_d` exit)
     b.loop_head('ffl')
@@ -478,6 +480,11 @@ def _emit_muster(c):
     fb.op('Mov', dst=ffcc, src=_annex_cost(fb, b, cx, ffs, fac))
     fb.op('JAlways', offset='ffl_pay')
     fb.label('ffl_nbs')
+    # Existing sieges and occupations took ffl_us above. Reject new detours before reserving troops or Authority.
+    if pinned:
+        fb.op('JTrue', cond=ffpin, offset='ffl_time_ok')
+    skip_late_detour(fb, b, cx, fac, ld, detour_days, ffc, ffo, t, 'ffl')
+    fb.label('ffl_time_ok')
     _has_trait(fb, b, cx, ffs, 'Devastated', 'ffl')
     vs_skip_check(fb, b, cx, fac, t, vsm, ffc, 'ffl')  # skip strike village timed out by bounded wait so muster reassesses a weaker target
     # a village nobody can attack (`canBeAttacked`: untargetable, dead, NoFight zone) is no candidate whatever its trait

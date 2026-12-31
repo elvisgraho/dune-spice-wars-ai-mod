@@ -59,6 +59,17 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Deadline for stopping a Hegemony win (offline only).** In the Dec 31 four-AI archive
+  `20261231-174830-9176b4ca-0ffb36ff4f`, Smugglers won at `g=7546`. Fremen still
+  mustered 16 units at `g=7490` with `kl=9` days to first strike and `elr=1` day left.
+  Corrino had an existing siege of Alifbu when the leader changed, then selected neutral
+  Yatar as a step toward Tuek. At `g=7535` its `footsg` still showed no troops there.
+  The crisis override from `d60bdf8` could keep an unlaunched attack past its arrival
+  deadline. It now waives only the safety margin. Village denial also skips new detours
+  when the two occupations alone would miss the public forecast. In `mod4-hsfc`, check
+  `vdec`/`vplan res=arrival` against `bcamp` departures and actual leader village losses.
+  Watch for idle troops or missed base kills if the public forecast proves too early.
+
 - **Consecutive village objectives (offline only).** In the Dec 31 `smug-ahc` log,
   Smugglers finished Aish-ur at `g=282.8`. Army 4079 was 11 units from the village
   and joined the next Annex at `g=400.0` from 285 units outside Shasan. Later,

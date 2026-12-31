@@ -55,7 +55,8 @@ real finish or of the base's life relaunches it, over the VP_SAFE margin).
           prior assembly cannot relaunch what the stack's real walk just priced out (the 10 s level flip of killplan 091121).
 - press   (hegemony leader, the whole kill does not fit) `lnd` = the days until the campaign's next strike can land: a fresh start VP_ASM_D (no
           less than VK_FLOORL, the rejected plan's), a muster / walk its pre-strike days (`asm` / `arr`), after a strike the go's due or the
-          re-arm VP_REARM_D; times the same factor as the kill (SAFE fresh, KEEP running). It fits while that is within `elr`.
+          re-arm VP_REARM_D; times the same factor as the kill (SAFE fresh, KEEP running). In a Hegemony crisis
+          unlaunched pressure must also fit at the undiscounted arrival time.
 - 1v1     only 1 living rival faction remains with just one active Main Base and it is the target (`cur != fac`): killing its Main Base is an
           instant Supremacy victory, so `intervene` (level 2) never rejects into `disrupt`/`deny` or diverts Phase-1 muster via `PRESS_CUT`.
 It compares against `elr`, the real days (the +1 day of `bke` is for ratios only). `raw` is stored per faction (`VK_RAW`) for
@@ -83,7 +84,7 @@ from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MI
 from rules.vplan_eval import (  # noqa: F401  re-exported for callers & unit tests
     NH_INTERVENE_ENTER, NH_INTERVENE_HOLD, VK_EH, VK_EJ, VK_EJ_MAPS, VK_EO, VK_ER, VK_ET, VK_GOV_JUMP_D,
     VT_PRO, VT_RT, VT_THR, _emit_travel_d, _map_str, _ne, _when, clear_ej, emit_ej_bound, emit_ej_record,
-    emit_heg_closeout_ok, emit_nh_disrupt_ok, emit_nh_intervene_ok, emit_obs_deadline, emit_press_reach_gate,
+    emit_heg_closeout_ok, emit_heg_press_deadline, emit_nh_disrupt_ok, emit_nh_intervene_ok, emit_obs_deadline, emit_press_reach_gate,
     emit_tgt2_and_trn,
 )
 from rules.vproact import (  # noqa: F401  re-exported for callers & unit tests
@@ -896,6 +897,9 @@ def build_victory_tick(cx, helpers):
     fb.op('JSLte', a=raw, b=b.const('f64', 0), offset='v_rjt')
     fb.op('SDiv', dst=xs, a=need, b=raw)
     fb.op('Mul', dst=xs, a=xs, b=lnd)  # the days the next strike needs, with the plan's own factor
+    _ne(fb, b, rl, 'heg', 'v_press_cost')
+    emit_heg_press_deadline(fb, b, cx, fac, be, inc, clo, liv, lnd, elr, xs, VP_PRESS_CRISIS_D, nrk, 'v_rej')
+    fb.label('v_press_cost')
     fb.op('Mov', dst=ob, src=xs)
     fb.op('JTrue', cond=clo, offset='v_prh')
     fb.op('JSLte', a=elr, b=b.const('f64', VP_PRESS_CRISIS_D), offset='v_prh')
@@ -929,9 +933,8 @@ def build_victory_tick(cx, helpers):
     fb.op('Mov', dst=resp, src=fb.string('intervene'))
     fb.op('JAlways', offset='v_set')
     fb.label('v_rjl')
-    # Preserved 96729d5 last-chance CHOAM/Governor action when already targeting the deadline rival (`not clo`) and `nh_ok`,
-    # plus imminent Hegemony (`elr <= VP_PRESS_CRISIS_D`) last-chance `press` when not blocked by `unreachable` or `peace`
-    # (PRESS_CUT still shares non-ring armies with village pressure).
+    # Preserve 96729d5 last-chance CHOAM/Governor action when targeting the deadline rival (`not clo`) and `nh_ok`.
+    # Imminent Hegemony can waive the fresh launch margin for a timely strike or keep a wave already marching.
     fb.op('JTrue', cond=clo, offset='v_rej')
     fb.op('JTrue', cond=nh_ok, offset='v_nhg_iv')
     _ne(fb, b, rl, 'heg', 'v_rej')

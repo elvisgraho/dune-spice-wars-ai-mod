@@ -246,6 +246,31 @@ def _emit_travel_d(fb, b, cx, fac, cbe, dst, vp_asm_min_d, vp_asm_d):
     fb.label(u + 'd')
 
 
+def emit_heg_press_deadline(fb, b, cx, fac, be, inc, clo, liv, landing, deadline, cost, crisis_d, reason, reject):
+    """Keep the last-chance margin waiver, but never borrow travel time from the KEEP discount.
+    A Phase-2 march on our bound base already has troops in transit. Leave its abort to the campaign.
+    Dec 31, g7490: Fremen kept mustering for a 9-day strike with 1 day left to stop Smugglers."""
+    u = _uid('vhp')
+    fb.op('JTrue', cond=clo, offset=u + 'done')
+    fb.op('JTrue', cond=liv, offset=u + 'done')
+    fb.op('JSGt', a=deadline, b=b.const('f64', crisis_d), offset=u + 'done')
+    fb.op('JSLte', a=landing, b=deadline, offset=u + 'fit')
+    _ne(fb, b, inc, 'intervene', u + 'miss')
+    fb.op('JNull', reg=be, offset=u + 'miss')
+    bound = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAMP_BASE), fb.dyn(fac))
+    fb.op('JNotEq', a=bound, b=fb.dyn(be), offset=u + 'miss')
+    phase = _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PHASE), be, u + 'miss', typ='i32')
+    fb.op('JEq', a=phase, b=b.const('i32', 2), offset=u + 'done')
+    fb.label(u + 'miss')
+    fb.op('Mov', dst=reason, src=fb.string('arrival'))
+    fb.op('JAlways', offset=reject)
+    fb.label(u + 'fit')
+    # KILL_FIT also uses this cost to bound how long we can wait for operations.
+    fb.op('JSGte', a=cost, b=landing, offset=u + 'done')
+    fb.op('Mov', dst=cost, src=landing)
+    fb.label(u + 'done')
+
+
 def emit_heg_closeout_ok(fb, b, cx, fac, cur, el, es, elr, routes, ok_lbl):
     """Endgame Hegemony close-out pivot: jump to `ok_lbl` (`accelerate`) when Hegemony victory is enabled,
     the leader's real finish `elr <= VP_CLOSEOUT_ELR_D` (too short for a ph < 2 base-kill to land), our own
