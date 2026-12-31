@@ -83,7 +83,8 @@ from rules.thresholds import KILL_DAYS_DIV, VP_LIVE_MIN, VP_REARM_S, VP_YIELD_MI
 from rules.vplan_eval import (  # noqa: F401  re-exported for callers & unit tests
     NH_INTERVENE_ENTER, NH_INTERVENE_HOLD, VK_EH, VK_EJ, VK_EJ_MAPS, VK_EO, VK_ER, VK_ET, VK_GOV_JUMP_D,
     VT_PRO, VT_RT, VT_THR, _emit_travel_d, _map_str, _ne, _when, clear_ej, emit_ej_bound, emit_ej_record,
-    emit_nh_disrupt_ok, emit_nh_intervene_ok, emit_obs_deadline, emit_press_reach_gate, emit_tgt2_and_trn,
+    emit_heg_closeout_ok, emit_nh_disrupt_ok, emit_nh_intervene_ok, emit_obs_deadline, emit_press_reach_gate,
+    emit_tgt2_and_trn,
 )
 from rules.vproact import (  # noqa: F401  re-exported for callers & unit tests
     PROACTIVE_DMG_HOLD_HP, PROACTIVE_KEEP, PROACTIVE_KEEP_DMG, PROACTIVE_MIN_STRUCTS, PROACTIVE_STALL_HP,
@@ -438,12 +439,16 @@ def build_victory_tick(cx, helpers):
     # our own finish unknown (ETA_MAX: no estimate): there is no race to run, whatever the leader's days read (an unknown
     # leader finish too made es <= 1.25 x el and the whole coalition 'accelerate' instead of containing a clear leader)
     fb.op('JSGte', a=es, b=b.const('f64', ETA_MAX), offset='v_nrace')
-    fb.op('JSGt', a=es, b=q, offset='v_nrace')
+    fb.op('JSGt', a=es, b=q, offset='v_ace_co')
     # Trailing the leader in Hegemony: a tie is insufficient.
     _ne(fb, b, rl, 'heg', 'v_ace_ok')
     fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
           b=b.call('ent.Faction.getResource', ldr, b.const('i32', 7)), offset='v_ace_ok')
-    fb.op('JSGte', a=es, b=el, offset='v_nrace')
+    fb.op('JSGte', a=es, b=el, offset='v_ace_co')
+    fb.op('JAlways', offset='v_ace_ok')
+    fb.label('v_ace_co')
+    emit_heg_closeout_ok(fb, b, cx, fac, cur, el, es, elr, routes, 'v_ace_ok')
+    fb.op('JAlways', offset='v_nrace')
     fb.label('v_ace_ok')
     fb.op('Mov', dst=cur, src=ldr)
     fb.op('Mov', dst=resp, src=fb.string('accelerate'))

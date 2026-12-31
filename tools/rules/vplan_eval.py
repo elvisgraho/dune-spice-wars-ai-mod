@@ -50,6 +50,9 @@ VT2_ALLY_TDL_MAX = 15.0              # ... or when tdl <= 15d and c2_eta > 25d (
 VT2_ALLY_C2_MIN = 25.0
 VT2_CRISIS_ETA = 15.0                # days: imminent finish crisis bypasses front_budget admission on V_TGT2
 VT2_ALLY_HEG_EXEMPT = 27000.0        # Hegemony at or above which a #2 racer is never suppressed as an ally
+VP_CLOSEOUT_ELR_D = 15.0             # days: leader real finish too short for a non-Phase-2 (ph < 2) base-kill
+VP_CLOSEOUT_MARGIN_D = 5.0           # days: max own ETA lag (es <= el + 5d) to pivot from ph < 2 into Hegemony close-out
+VP_CLOSEOUT_HEG = 27500.0            # Hegemony floor: close enough to 30k to release Authority/Solari/armies and close out
 
 
 def _emit_vt2_budget_ok(fb, b, cx, helpers, st, fac, cand, bkd, v2_ec, v2_chf, ok_lbl, deny_lbl,
@@ -241,6 +244,33 @@ def _emit_travel_d(fb, b, cx, fac, cbe, dst, vp_asm_min_d, vp_asm_d):
     fb.op('JSLte', a=dst, b=_ratio(fb, b, vp_asm_d), offset=u + 'd')
     fb.op('Mov', dst=dst, src=_ratio(fb, b, vp_asm_d))
     fb.label(u + 'd')
+
+
+def emit_heg_closeout_ok(fb, b, cx, fac, cur, el, es, elr, routes, ok_lbl):
+    """Endgame Hegemony close-out pivot: jump to `ok_lbl` (`accelerate`) when Hegemony victory is enabled,
+    the leader's real finish `elr <= VP_CLOSEOUT_ELR_D` (too short for a ph < 2 base-kill to land), our own
+    Hegemony is right at the finish line (`>= VP_CLOSEOUT_HEG`) with a close finish (`es < ETA_MAX` and
+    `es <= el + VP_CLOSEOUT_MARGIN_D`), and we are NOT already in a Phase-2 (`go`/`kstrike`) wave on `cur`."""
+    u = _uid('vhc')
+    rbit = fb.reg(cx.t('i32'))
+    fb.op('And', dst=rbit, a=routes, b=b.const('i32', 1))
+    fb.op('JEq', a=rbit, b=b.const('i32', 0), offset=u + 'no')
+    fb.op('JSGt', a=elr, b=b.const('f64', VP_CLOSEOUT_ELR_D), offset=u + 'no')
+    fb.op('JSGte', a=es, b=b.const('f64', ETA_MAX), offset=u + 'no')
+    lim = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=lim, a=el, b=b.const('f64', VP_CLOSEOUT_MARGIN_D))
+    fb.op('JSGt', a=es, b=lim, offset=u + 'no')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', 7)),
+          b=b.const('f64', VP_CLOSEOUT_HEG), offset=u + 'no')
+    fb.op('JNull', reg=cur, offset=ok_lbl)
+    cbe = bks.camp_base(fb, b, cx, fac, cur, ok_lbl)
+    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cbe))
+    fb.op('JNull', reg=phv, offset=ok_lbl)
+    phi = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=phi, src=phv)
+    fb.op('JEq', a=phi, b=b.const('i32', 2), offset=u + 'no')
+    fb.op('JAlways', offset=ok_lbl)
+    fb.label(u + 'no')
 
 
 def emit_obs_deadline(fb, b, cx, st, rl, t, elr):

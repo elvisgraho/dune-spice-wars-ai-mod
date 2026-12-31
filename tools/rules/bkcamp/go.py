@@ -33,6 +33,7 @@ BC_ARR_PROG_T = BC_CLAIM_KEEP  # s within which an arriving army must shorten it
 BC_KS_TO_K = 0.5     # floor share of Da bar (BC_KS_DA_K x Da) required for timeout / plateau / decide commit
 BC_KS_MELT = 0.1     # ring shrunk by this share below peak while holding floor -> commit now (`melt`)
 BC_KS_MELT_SHARE = 0.70  # min share of ring + arriving power (`rtot`) on ring for `melt` commit
+BC_KS_MELT_DA_K = 0.90   # anti-ambush gate: block `melt` panic-commit when visible Da = D - Dg > 0 and rsum < this * Da
 BC_KS_BAR_SHARE, BC_KS_BAR_NEAR, BC_KS_BAR_WAIT = 0.70, 220.0, 25.0  # bar sync: min on-ring share, approaching dist from ring, max hold (s)
 BC_KS_BAR_FAST_SHARE = 0.90  # immediate `ks_bar` commit share of `gtn` on ring when `rsum >= kfl` (ignores single straggler/artillery)
 BC_KS_SYNC_PAD = 10.0  # s: cohesive arrival cushion above power-weighted mean walk (prevents 1 slow straggler/frigate freezing stack)
@@ -1117,9 +1118,15 @@ def _emit_go(c):
     fb.op('JSLt', a=rsum, b=kfl, offset='ks_rs')
     fb.op('Mul', dst=rq2, a=gm, b=kmk)
     fb.op('JSGte', a=rsum, b=rq2, offset='ks_bw')
-    # melt: ring holds floor + >= BC_KS_MELT_SHARE of rtot and shrank by BC_KS_MELT below peak
+    # melt: ring holds floor + >= BC_KS_MELT_SHARE of rtot and shrank by BC_KS_MELT below peak;
+    # block panic-commit into an active enemy army ambush (Da = D - Dg > 0 and rsum < BC_KS_MELT_DA_K * Da)
     fb.label('ks_mt')
     fb.op('JSLt', a=rsum, b=kfl, offset='ks_rs')
+    fb.op('Sub', dst=rq2, a=dd, b=dg)
+    fb.op('JSLte', a=rq2, b=zero, offset='ks_mt_ok')
+    fb.op('Mul', dst=rq2, a=rq2, b=b.const('f64', float(BC_KS_MELT_DA_K)))
+    fb.op('JSLt', a=rsum, b=rq2, offset='ks_rs')
+    fb.label('ks_mt_ok')
     fb.op('Mul', dst=rq2, a=rtot, b=b.const('f64', float(BC_KS_MELT_SHARE)))
     fb.op('JSLt', a=rsum, b=rq2, offset='ks_rs')
     fb.op('Mul', dst=rq2, a=rpk, b=b.const('f64', float(1 - BC_KS_MELT)))
