@@ -25,6 +25,7 @@ from rules.leave import occ_keeper
 from rules.micro import flee_owned, skip_withdrawing
 from rules.occhold import OCC_SAFE_SKIP_D, emit_occ_recenter_sweep, emit_safe_pos
 from rules.value import _task_record
+from rules.state_registry import SIEGE_CLAIM
 
 def build_held(cx):
     """aimod_held(a, prio) -> bool (see module doc)."""
@@ -77,6 +78,7 @@ def build_claim(cx, helpers):
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     _claimed(fb, b, cx, 0, 1, t, 'end', 'take')
     fb.label('take')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, SIEGE_CLAIM), fb.dyn(0))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkp'), fb.dyn(0), fb.dyn(1))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkt'), fb.dyn(0), fb.dyn(t))
     fb.op('Bool', dst=r, value=True)
@@ -536,6 +538,17 @@ def build_tasks_tick(cx, helpers, new_ids=None):
     # a live higher claim stays (its owner refreshes it, else it lapses): the rally's gather walk rides a Patrol order
     _claimed(fb, b, cx, a, pr, t, 'u', 'uset')
     fb.label('uset')
+    # A successful village order may release only the claim it actually wrote.
+    source = _global_map(fb, b, cx, SIEGE_CLAIM)
+    fb.op('JNotEq', a=ix, b=b.const('i32', MILITARY), offset='unsiege')
+    fb.op('JEq', a=pr, b=b.const('f64', P_SIEGE), offset='siege_src')
+    fb.op('JNotEq', a=pr, b=b.const('f64', P_CAPTURE), offset='unsiege')
+    fb.label('siege_src')
+    b.call('haxe.ds.ObjectMap.set', source, fb.dyn(a), fb.get(o, '__uid'))
+    fb.op('JAlways', offset='write_claim')
+    fb.label('unsiege')
+    b.call('haxe.ds.ObjectMap.remove', source, fb.dyn(a))
+    fb.label('write_claim')
     b.call('haxe.ds.ObjectMap.set', tkp, fb.dyn(a), fb.dyn(pr))
     b.call('haxe.ds.ObjectMap.set', tkt, fb.dyn(a), fb.dyn(t))
     _release_owner(fb, b, cx, helpers, a, 'order', pr)  # an order above the owner's claim (or after its lapse) took it

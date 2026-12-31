@@ -381,6 +381,23 @@ proposing an action; it cannot grant permission to move another mission's army.
     use spendable Authority after reservations (`annexfunds.py`). A cash shortage, a
     directed press or an imminent live rival capture can override this timing check.
     A deliberate Fear raid still passes the nearby special-region safeguard.
+  - *Consecutive village objectives (`objectivechain.py`).* After a successful Pillage,
+    Liberate or Annex in Action, release the finishing order's own siege claims. Keep
+    survivors with at least 60% life and 45% supply available for 12 game seconds before
+    routine resupply, patrol or discovery. Read live supply after settlement. Pillage
+    restores half of maximum supply before modifiers, so never assume a full refill.
+    Every three seconds the winners can try a follow-up within 240 map units. Only
+    these troops can join the extra raid. Include engine-listed liberation targets
+    missing from the Pillage list, with no Pillage fallback on those targets.
+    Require a ground occupier before ranking any raid. Defense, campaign eligibility,
+    engagement strength, path cost and return budgets still apply.
+    A failed scan leaves the window open. The ordinary raid schedule keeps its usual pool.
+    A funded top neutral Annex with a ground survivor in reach can wake Annexation
+    once. The normal siege planner decides whether to launch. Its forecast and pick
+    can both use a recent winner below 90% supply if it can pay for the walk and
+    militia fight. A group made entirely of ready winners can skip the friendly-land
+    rally when its spread is under 32 and target distance under 240. The final path
+    and supply verdict stay with the engine.
 - **Combat, group focus and recovery (`micro.py`, `focus.py`, `spos.py`, `heal/`, `strand.py`,
   `rotate.py`, `rsguard.py`, `strike.py`).** Neutral fights judge fighting neutral armies in
   `FLEE_R` (`0` under `RETREAT`). Micro Flee owns until arrival (`FLEE_ARRIVE_R`, max

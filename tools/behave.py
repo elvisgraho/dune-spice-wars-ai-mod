@@ -48,7 +48,7 @@ from rules.raid import build_raid
 from rules.vsup import build_vsup_core, build_vsup
 from rules.annexkeep import build_annex_keep, build_annex_wait
 from rules.pressready import build_raid_why
-from rules.pressmode import build_lib_listed, build_press_mode
+from rules.pressmode import build_lib_list, build_lib_listed, build_press_mode
 from rules.pressdiag import build_sup_diag, build_press_rej
 from rules.oppcost import build_oppcost
 from rules.strat import build_fpow, build_strat
@@ -292,7 +292,7 @@ def _install(cx, helpers, new_ids):
     new_ids.add(sqr)
     helpers['claim'], helpers['held'] = build_claim(cx, helpers), build_held(cx)  # rules/tasks.py: task claims
     new_ids.update({helpers['claim'], helpers['held']})
-    vcore = build_vsup_core(cx, land)  # rules/vsup.py: the vanilla siege supply check, one measure (raidsup, siege-join)
+    vcore = build_vsup_core(cx, land, helpers['trip'])  # shared siege supply check (raidsup, siege-join)
     helpers['vsupd'] = build_vsup(cx, land, helpers['trip'], vcore, lifted=True)  # first: campaign_probe keeps the LAST build's frame (the plain one)
     helpers['vsup'] = build_vsup(cx, land, helpers['trip'], vcore)
     new_ids.update({vcore, helpers['vsup'], helpers['vsupd']})
@@ -370,7 +370,9 @@ def _install(cx, helpers, new_ids):
     relunits = build_relunits(cx, pw)  # rules/release.py: who leaves an occupation under way (release, raid split)
     new_ids.add(relunits)
     helpers['raidwhy'] = build_raid_why(cx, pw)  # rules/pressready.py: first failing gate of _launch_ready / raidable
-    helpers['liblisted'] = build_lib_listed(cx)  # rules/pressmode.py: tick-cached getSiegeableVillages("Liberate") check
+    helpers['liblist'] = build_lib_list(cx)
+    helpers['liblisted'] = build_lib_listed(cx, helpers['liblist'])
+    new_ids.add(helpers['liblist'])
     helpers['pressmode'] = build_press_mode(cx, helpers)  # rules/pressmode.py: executable press mode (after dmzv, dmzin, ddclean, liblisted)
     helpers['supdiag'] = build_sup_diag(cx, helpers, land)  # rules/pressdiag.py: cached raidsup failure classification
     helpers['pressrej'] = build_press_rej(cx, helpers)  # rules/pressdiag.py: change-gated selector rejection row

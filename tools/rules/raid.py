@@ -27,7 +27,8 @@ the refill stay, else the weakest; the rest are released; logged act split). Fir
   below ABORT (relief arrived; in the fight the vanilla fight retreat decides). The launch's final gate is the same
   forecast with the picked armies at RAID_FC_ENTER (refuse why fc).
 
-Launch pass, every START s per faction, at most one launch per RAID_GAP s, never while defending (aimod_defend) or
+Launch pass, every START s per faction, at most one launch per RAID_GAP s (extra CHECK passes for recent village
+winners only, rules/objectivechain.py), never while defending (aimod_defend) or
 while a Defense order of ours holds armies (logged act=refuse why=dfn, n its armies). While the
 director's posture is RECOVER (most of our power worn, rules/strat.py) only a raid that is itself a recovery: each
 of its armies has the village nearer than our land (the pillage refill replaces the walk home; a stack at home

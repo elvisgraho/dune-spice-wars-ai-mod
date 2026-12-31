@@ -13,8 +13,10 @@ DEPLOY_RES_MAP = 'dbres'  # faction -> 1.0 while Corrino DeployMainBase reserve 
 BULLY_TGT = 'bltg'        # faction -> ent.Faction: active early-game bully target
 BULLY_STALE = 'blts'      # faction -> f64: timestamp when incumbent bully target lost attackable exposed villages
 BULLY_HOT = 'blth'        # faction -> f64: timestamp when incumbent bully target entered hot_cnt == 2 grace window
-PCHAIN = 'pchain'         # army -> f64: timestamp when army finished a Pillage order in Success (chain-pillage hold)
-PCHAIN_FAC = 'pchainf'    # faction -> f64: timestamp when faction finished a Pillage in Success (fast-pass raid)
+PCHAIN = 'pchain'         # army -> completion time, also read by the asynchronous rally planner
+PCHAIN_FAC = 'pchainf'    # faction -> latest village success eligible for another scan
+PCHAIN_WAKE = 'pcwake'    # faction -> already accelerated Annexation since that success
+SIEGE_CLAIM = 'tksiege'   # army -> uid of the Military order that wrote its current siege claim
 
 # ---- canonical keys whose raw string literals are rejected by `tools/namecheck.py` in map calls
 CANONICAL_KEYS = {
@@ -29,6 +31,8 @@ CANONICAL_KEYS = {
     'blth': 'state_registry.BULLY_HOT (or earlybully.BULLY_HOT)',
     'pchain': 'state_registry.PCHAIN',
     'pchainf': 'state_registry.PCHAIN_FAC',
+    'pcwake': 'state_registry.PCHAIN_WAKE',
+    'tksiege': 'state_registry.SIEGE_CLAIM',
 }
 
 STATE_MODULES = (

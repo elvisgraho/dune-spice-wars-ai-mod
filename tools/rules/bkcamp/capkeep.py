@@ -20,6 +20,7 @@ Two readings, both the engine's own state:
    claim refuses it and ends the record). An army never recorded is not taken by proximity."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
+from rules.state_registry import SIEGE_CLAIM
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.gohelper import BAIT_TGT, BAIT_TGT_T, BC_BAIT_PARITY, get_need_bait
 from rules.deployunits import deploy_move_owned
@@ -857,6 +858,7 @@ def _emit_rescue_prep(cx):
     # 3. Stamp expiring rescue ownership & P_CAPTURE task claim (no permanent CAPTURE_TARGET leak, no ourmv micro-lock)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcresv'), rxd, fb.dyn(ve))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.CLAIMED), rxd, td)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, SIEGE_CLAIM), rxd)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkp'), rxd, fb.dyn(b.const('f64', P_CAPTURE)))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkt'), rxd, td)
     fb.label('end')

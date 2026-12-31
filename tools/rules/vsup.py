@@ -4,6 +4,7 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.travel import shuttle_leg
 from rules import bkstate as bks
 from rules.world import _vreach
+from rules.objectivechain import chain_walk
 
 
 def _nul_args(fb, cx, name, first):
@@ -245,7 +246,7 @@ def _vsup_walk(fb, b, cx, a, leg, s, cost):
     fb.end_try(g)
 
 
-def build_vsup_core(cx, land):
+def build_vsup_core(cx, land, trip):
     """aimod_vsupc(a, leg) -> true when army a walking a leg `leg` long off our land passes vanilla's siege supply check
     (AIOrders.hx:1943: InsufficientSupply in Waiting when the path cost > SD_VAN_K x the lowest order army's supply).
     One measure for every siege launcher (raid `aimod_raidsup`, siege-join's candidate and add filters via
@@ -279,6 +280,7 @@ def build_vsup_core(cx, land):
     fb.op('JNull', reg=az0, offset='vr_add')
     fb.op('JEq', a=b.field(az0, 'owner'), b=own0, offset='vrx')  # own territory does not drain supply crossing to rally
     fb.label('vr_add')
+    chain_walk(fb, b, cx, 0, 3, trip, cost, 'vrx')
     fb.op('Call2', dst=q, fun=land, arg0=own0, arg1=ae0)
     fb.op('Mul', dst=q, a=q, b=_ratio(fb, b, SUP_U * VSUP_PATH))
     fb.op('Add', dst=cost, a=cost, b=q)

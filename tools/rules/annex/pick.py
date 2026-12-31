@@ -351,12 +351,12 @@ def drop_unaffordable(fb, b, cx, fac, n, res, i, se, prs, gld, affordable):
     fb.op('CallN', dst=fb.reg(cx.t('bool')), fun=nf, args=[0, fac, res, prs, external])
 
 
-def wake_gauge(fb, b, cx, helpers, fac, n):
-    """After a `MissingResources` Annexation end (map `amiss`) and with a payable candidate (the caller's contract): lift the
-    faction's Annexation gauge to GAUGE_FIRE once and log `alift`. Falls through at the end."""
+def wake_gauge(fb, b, cx, helpers, fac, n, *, chain_target=None):
+    """Wake a payable Annexation after MissingResources or for a nearby winning force."""
     done, head = _uid('awd'), _uid('awl')
     amiss = _global_map(fb, b, cx, 'amiss')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', amiss, fb.dyn(fac)), offset=done)
+    if chain_target is None:
+        fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', amiss, fb.dyn(fac)), offset=done)
     b.call('haxe.ds.ObjectMap.remove', amiss, fb.dyn(fac))
     ctl = b.field(fac, 'aiController')
     fb.op('JNull', reg=ctl, offset=done)
@@ -383,5 +383,6 @@ def wake_gauge(fb, b, cx, helpers, fac, n):
     fb.op('DynSet', obj=g, field=cx.s('value'), src=fire)
     _log_ev(fb, b, cx, helpers, 'alift', [('f', fb.get(fac, 'kind')),
                                           ('au', b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY))),
-                                          ('gv', gv), ('n', n)])
+                                          ('gv', gv), ('n', n)] +
+            ([('chain', chain_target)] if chain_target is not None else []))
     fb.label(done)

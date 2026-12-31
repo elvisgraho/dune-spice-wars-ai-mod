@@ -104,6 +104,14 @@ leave every archive unreadable for no measured gain.
 
 ### Village assault decisions
 
+Join `chain` to the completed order by `f` and `oid`. It records the successful
+village action `sa` and number `n` of healthy survivors before checking their
+post-occupation supply. On `raid act=start`, `chain=true` identifies an extra
+pass restricted to recent winners. Check `ok` for acceptance. A regular start
+can also reuse these troops. On `alift`, the optional entity `chain` is the
+funded nearby candidate that woke Annexation. The resulting order can target
+another village. Verify actual reuse by matching army IDs in `end` and `order`.
+
 The two `bcamp` rows below are snapshots. Join them by faction `f`, village `tgt.id`,
 plan `vd` and game time `g`. Each faction logs at most one sample per village per
 30 game seconds for each value of `advance` or `go`. Count these as samples, not orders.

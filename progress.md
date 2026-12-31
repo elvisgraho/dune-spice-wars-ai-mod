@@ -49,6 +49,17 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Consecutive village objectives (offline only).** In the Dec 31 `smug-ahc` log,
+  Smugglers finished Aish-ur at `g=282.8`. Army 4079 was 11 units from the village
+  and joined the next Annex at `g=400.0` from 285 units outside Shasan. Later,
+  armies 4012 and 4079 finished Eshlon at `g=603`. By `g=655` army 4079 was
+  near Shasan with a priority-30 claim. The old one-shot scan could run while
+  the old order's capture claim was still live. The new handoff releases only
+  that order's claim, retries local objectives and lets compact survivors skip
+  the home rally. Check `chain` against the next `order.arm` and `end` for the
+  same troops. Watch for Waiting supply failures, stalled liberations and losses
+  on low supply. No gameplay improvement has been measured yet.
+
 - **Operation reserves and Smugglers retreats (offline only).** The Dec 31 `smug-fev`
   loss and win first showed Extraction Network held at `g=2388` and `5200` respectively.
   Neither logged a cast. The loss shows a Renegade Base and a different village as the

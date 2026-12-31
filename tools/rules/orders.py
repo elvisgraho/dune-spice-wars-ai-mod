@@ -38,7 +38,7 @@ from rules.opsbrain.slots import _assassination
 from rules.defaf import build_defaf_fix
 from rules.strand import (_get_resup_healing_fn, _inv_resup_getunits_wrapper, _shuttle_unsafe_fn,
                           build_inv_resup_add, build_shuttle_hold)
-from rules.pillagecost import emit_pchain_stamp
+from rules.objectivechain import emit_pchain_stamp, patch_chain_rally
 
 MILITARY_T = 1     # AIOrderType Military
 PREPARATION = 2    # AIOrder.phase: 0 Paused, 1 Waiting/Planning (async pathfinders in flight -> never unlink), 2 Preparation, 3 Regroup, 4 Engage, 5 Action
@@ -724,9 +724,8 @@ def _build_inv_protect(cx, helpers, new_ids):
     ft = cx.code.types[gu.type.value].definition
     n = 0
     wrappers = {}
-    # checkStructures calls the same filter inside pick-life, with the defended structure.
-    for caller, want, tag in (('logic.ai.AIMilitary.tryArmyAction', 1, 'siege'),
-                              ('logic.ai.AIController.checkWorldEvents', 2, 'discovery'),
+    # checkStructures and tryArmyAction apply the same filter inside pick-life with the actual target.
+    for caller, want, tag in (('logic.ai.AIController.checkWorldEvents', 2, 'discovery'),
                               ('logic.ai.AIMilitary.checkPatrols', 1, 'patrol')):
         sites = [op for op in cx.fn(caller).ops if op.op.startswith('Call') and op.df.get('fun') is not None
                  and ftypes.get(op.df['fun'].value) == gu.type.value]
@@ -1073,7 +1072,8 @@ def build_stop_stamps(cx, helpers, new_ids):
     fb.op('JNull', reg=1, offset='orig')
     ri, ti = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri, value=1)
-    fb.op('JEq', a=ri, b=b.const('i32', 0), offset='pchain_s')
+    reasons = [c.name.resolve(cx.code) for c in cx.code.types[args[1]].definition.constructs]
+    fb.op('JEq', a=ri, b=b.const('i32', reasons.index('Success')), offset='pchain_s')
     fb.op('JNotEq', a=ri, b=b.const('i32', CANCEL), offset='orig')
     fb.op('JNotEq', a=b.field(0, 'phase'), b=b.const('i32', 1), offset='orig')
     fb.op('EnumIndex', dst=ti, value=b.field(0, 'type'))
@@ -1090,7 +1090,7 @@ def build_stop_stamps(cx, helpers, new_ids):
     b.call('haxe.ds.ObjectMap.set', dwm, fb.dyn(dwa), fb.dyn(dwt))
     fb.op('JAlways', offset='dwl')
     fb.label('pchain_s')
-    emit_pchain_stamp(fb, b, cx, 0, 'orig')
+    emit_pchain_stamp(fb, b, cx, helpers, 0, 'orig')
     fb.label('orig')
     fb.end_try(g)
     fb.op('Call2', dst=res, fun=orig.findex.value, arg0=0, arg1=1)
@@ -1172,7 +1172,7 @@ def build_stop_stamps(cx, helpers, new_ids):
                 nred += 1
     if nred == 0:
         raise ValueError('stop-stamp: no AIOrder.stop call sites')
-    return {'dwf-stamp': nred, 'retreat-stamp': nret}
+    return {'dwf-stamp': nred, 'retreat-stamp': nret, 'chain-rally': patch_chain_rally(cx, new_ids)}
 
 
 def fix_shuttle_null(cx):

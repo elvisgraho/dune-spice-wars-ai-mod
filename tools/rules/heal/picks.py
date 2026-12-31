@@ -14,7 +14,7 @@ from rules.heal.supfloor import _sup_floor_release
 from rules.supply import build_is_doomed, sdrop_active
 from rules.worm import _worm_starving
 from rules.shipbrain import SHIP_AF_LOCK_MAP, SHIP_FRIG_FLEE, SHIP_LIGHT_FLEE, SHIP_RET_TTL
-from rules.pillagecost import emit_pchain_hold
+from rules.objectivechain import chain_annex_pool, emit_pchain_hold
 
 COUP_BASE_HP = 0.06  # 6% (~2,400 HP): dying enemy Main Base — hold campaign/raze unit in combat to finish faction
 COUP_BASE_R = 135.0  # max distance from dying enemy Main Base for coup-de-grâce Resupply hold
@@ -107,6 +107,13 @@ def pick_life(cx, helpers, idle, new_ids):
         for op in sites:
             if tag == 'defense':
                 _defense_site(cx, cx.fn(caller), op)
+            elif tag == 'siege':
+                # Pass tryArmyAction's actual action and structure through to the siege query.
+                fn = cx.fn(caller)
+                if op.op != 'Call2' or [r.value for r in fn.regs[1:3]] != [cx.t('String'), cx.t('ent.Structure')]:
+                    raise ValueError('pick-life: unexpected tryArmyAction signature')
+                op.op = 'Call4'
+                op.df.update(arg2=Reg(1), arg3=Reg(2))
             key = (op.df['fun'].value, tag)
             if key not in wrappers:
                 wrappers[key] = _pick_life_wrapper(cx, helpers, ft, gu.type.value, op.df['fun'].value, tag)
@@ -502,6 +509,9 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         site = len(args)
         args.append(cx.t('ent.Structure'))
         fun_type = None
+    elif tag == 'siege':
+        args.extend([cx.t('String'), cx.t('ent.Structure')])
+        fun_type = None
     fb = FB(cx, args, ft.ret.value, fun_type=fun_type)
     b = B(fb)
     res = fb.reg(ft.ret.value)
@@ -542,8 +552,13 @@ def _pick_life_wrapper(cx, helpers, ft, fun_type, inner, tag):
         fb.label('askd')
     else:
         fb.op('Mov', dst=ask, src=b.const('f64', SIEGE_P if tag == 'siege' else DISC_P))
+    if tag == 'siege':
+        owner = b.field(b.field(0, 'controller'), 'owner')
+        chain_annex_pool(fb, b, cx, helpers, owner, 0, 2, 3, res)
     _pick_filter(fb, b, cx, helpers, res, ask, tag, 'pfdone')
     fb.label('pfdone')
+    if tag == 'siege':
+        protect_investigators(fb, b, cx, helpers, res, tag)
     if tag == 'defense':
         protect_investigators(fb, b, cx, helpers, res, tag, site=site)
         local_only = fb.reg(cx.t('bool'))
@@ -1029,7 +1044,7 @@ def no_regen_heal(cx, helpers, new_ids):
                                          ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', 'occupy')])
     fb.op('JAlways', offset='l')
     fb.label('oc_go')
-    # fluid chain-pillage: hold healthy supplied pillagers briefly after Pillage Success so aimod_raid chains them
+    # Give a healthy occupation force a short chance to take the next village.
     emit_pchain_hold(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'pc_hold')
     fb.op('JAlways', offset='pc_go')
     fb.label('pc_hold')
@@ -1202,9 +1217,8 @@ def _patrol_disc_occhold_wrapper(cx, helpers, ft, fun_type, inner, tag):
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.field(res, 'length'))
     ocq = fb.reg(cx.t('bool'))
+    t = b.field(_state(fb, b, cx), 'time')
     if tag == 'patrol':
-        t = fb.reg(cx.t('f64'))
-        fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
         p_idle = b.const('f64', P_IDLE)
         cap_map = _global_map(fb, b, cx, bks.CAPTURE_TARGET)
     b.loop_head('l')
@@ -1213,16 +1227,17 @@ def _patrol_disc_occhold_wrapper(cx, helpers, ft, fun_type, inner, tag):
     a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', 'l')
     fb.op('Call1', dst=ocq, fun=helpers['occhold'], arg0=a)
     fb.op('JTrue', cond=ocq, offset='rm_occ')
+    emit_pchain_hold(fb, b, cx, a, t, 'rm_cl')
     if tag == 'patrol':
         _claimed(fb, b, cx, a, p_idle, t, 'rm_cl', 'chk_cap')
         fb.label('chk_cap')
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', cap_map, fb.dyn(a)), offset='l')
         _campaign_owned(fb, b, cx, a, t, 'rm_cl', 'l')
-        fb.label('rm_cl')
-        b.call('hl.types.ArrayObj.splice', res, i, one)
-        fb.op('JAlways', offset='l')
     else:
         fb.op('JAlways', offset='l')
+    fb.label('rm_cl')
+    b.call('hl.types.ArrayObj.splice', res, i, one)
+    fb.op('JAlways', offset='l')
     fb.label('rm_occ')
     b.call('hl.types.ArrayObj.splice', res, i, one)
     _throttle(fb, b, cx, 'stay', a, 30, 'l')

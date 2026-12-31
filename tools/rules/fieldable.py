@@ -6,7 +6,8 @@ aimod_field(fac, s, T, kind) -> ArrayObj of fac's armies in the pool of a `kind`
   REVERSING "getUnits"): alive, controllable, life MIN_LIFE where it has safe regen, supply MIN_SUPPLY where it has supply, and not in an
   order whose priority is >= the action's `aiPrio` (Annex 3, Pillage / Liberate 1, Raze 4) or in a Military order in Action at a
   besieged structure. An army in a lower-priority order (a Resupply, prio 0) is free, and the siege takes it. Called raw: none of
-  the pick's wrappers' rows are written;
+  the pick's wrappers' rows are written. As in the pick, a nearby neutral Annex can also use recent winners with
+  the supply for the walk and fight (objectivechain.chain_annex_pool);
 - then what the siege pick wrapper (heal/picks.py `_pick_life_wrapper`, tag siege) removes: life under PICK_LIFE, an
   army held by a task claim above SIEGE_P, a harvester; and an army in a fight (killplan 061533: micro owns it, it can't march);
 - its walk passes vanilla's siege supply check (aimod_vsupd, the one siege-join and the raid launch ask).
@@ -20,6 +21,7 @@ from rules.annex.supplyblock import get_vsup_1hop
 from rules.armyclaims import _claimed
 from rules import bkstate as bks
 from rules.travel import SHUTTLE_MIN, SHUTTLE_SOLARI
+from rules.objectivechain import chain_annex_pool
 
 AIRLIFT_WALK_MAX = 250  # safe final walk range from a live owned landing airfield / Main Base to target `s`
 
@@ -74,6 +76,7 @@ def build_field(cx, helpers, new_ids=None):
     idle = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Call2', dst=idle, fun=gu.findex.value, arg0=aiu, arg1=qa)
     fb.op('JNull', reg=idle, offset='end')
+    chain_annex_pool(fb, b, cx, helpers, 0, aiu, 3, 1, idle)
     out = _new_array(fb, b, cx)
     st = _state(fb, b, cx)
     t = fb.reg(cx.t('f64'))

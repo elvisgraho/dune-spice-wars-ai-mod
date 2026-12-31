@@ -27,7 +27,7 @@ from rules.vgate import gate_site
 from rules.commands import _move_to, _moving_to_point, _patrol_to, _take_army
 from rules.travel import SH_WALK_MAX_D, require_walk_budget
 from rules.shipbrain import ship_micro_block
-from rules.pillagecost import emit_pchain_hold
+from rules.objectivechain import emit_pchain_hold
 from rules.factions.smugglers.operations import hold_for_extraction
 
 PATROL_MAX_D = 450    # checkPatrols: drop units farther than this from the patrol target

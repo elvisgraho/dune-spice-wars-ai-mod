@@ -3,7 +3,7 @@ sieges, own orders, protections and affordability before committing a press cand
 
 Exports:
 - PM_NONE / PM_ANNEX / PM_LIBERATE / PM_PILLAGE (0..3)
-- `build_lib_listed(cx)` -> `aimod_liblisted(fac, v) -> bool` (tick-cached per faction, profiled)
+- `build_lib_list(cx)` and `build_lib_listed(cx, listing)` share a tick-cached Liberate scan per faction.
 - `build_press_mode(cx, helpers)` -> `aimod_pressmode(mil, fac, v, vo, bkp, orders) -> i32`
   Writes the last rejection triple for `fac` into global maps `'pmact'`, `'pmwhy'`, `'pmclr'`."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
@@ -54,20 +54,16 @@ def _can_pay(fb, b, cx, ctrl, s, fac, name, no):
     fb.op('JFalse', cond=ok, offset=no)
 
 
-def build_lib_listed(cx):
-    """aimod_liblisted(fac, v) -> bool: true when `v` appears in vanilla's `getSiegeableVillages("Liberate")`
-    scan for `fac`. Tick-cached per faction in global map `'liblst'` (`{t, arr}`), profiled via `rules.cost`."""
-    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure')], cx.t('bool'))
+def build_lib_list(cx):
+    """Engine-approved Liberate candidates, cached per faction and tick. Callers must leave the array intact."""
+    fb = FB(cx, [cx.t('ent.Faction')], cx.t('hl.types.ArrayObj'))
     b = B(fb)
     from rules import cost  # lazy: rules.cost imports log helpers of rules.common
     t0 = cost.start(fb, cx)
-    res = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=res, value=False)
     arr = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=arr)
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
-    fb.op('JNull', reg=1, offset='end')
     t = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     mp = _global_map(fb, b, cx, 'liblst')
@@ -81,7 +77,7 @@ def build_lib_listed(cx):
     carr = b.cast(fb.get(cur, 'arr'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=carr, offset='miss')
     fb.op('Mov', dst=arr, src=carr)
-    fb.op('JAlways', offset='chk')
+    fb.op('JAlways', offset='end')
     fb.label('miss')
     scan = _global_map(fb, b, cx, 'rscan')
     nodyn = fb.reg(cx.t('dyn'))
@@ -99,12 +95,27 @@ def build_lib_listed(cx):
     b.put(rec, 't', t)
     b.put(rec, 'arr', arr)
     b.call('haxe.ds.ObjectMap.set', mp, fb.dyn(0), fb.dyn(rec))
-    fb.label('chk')
+    fb.label('end')
+    fb.end_try(guard)
+    cost.stop(fb, b, cx, 'hook.liblisted', t0)
+    fb.op('Ret', ret=arr)
+    return fb.build()
+
+
+def build_lib_listed(cx, listing):
+    """Whether vanilla lists this specific village for Liberate."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Structure')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=1, offset='end')
+    arr = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Call1', dst=arr, fun=listing, arg0=0)
     fb.op('JNull', reg=arr, offset='end')
     fb.op('Mov', dst=res, src=b.call('hl.types.ArrayObj.contains', arr, fb.dyn(1)))
     fb.label('end')
     fb.end_try(guard)
-    cost.stop(fb, b, cx, 'hook.liblisted', t0)
     fb.op('Ret', ret=res)
     return fb.build()
 
