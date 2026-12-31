@@ -16,6 +16,7 @@ OWN_SHIP_ESCORT = 2
 OWN_DEPLOY = 3
 OWN_RAZE = 4
 OWN_FOCUS = 5
+OWN_EBULLY = 6
 
 
 def build_cmd_lease(cx, new_ids=None):

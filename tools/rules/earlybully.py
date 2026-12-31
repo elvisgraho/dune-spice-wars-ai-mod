@@ -11,11 +11,15 @@ Consumers read `emit_bully_tgt(fb, b, cx, fac)` (cached HL helper `hl_bully_tgt`
 - `dmz.py`: allow `PK_DMZ` with `>= 1` exposed border village when `active_wars == 0`
 - `strat.py`: relax softness bar to `BULLY_PRESS`, bypass `gveto` at `>= BULLY_GVETO_SOFT`, rank x`BULLY_STRAT_RANK`
 - `pressmode.py`: `prefer_liberate` factions with Jamis or `SpreadingTheFaith` prefer `PM_LIBERATE` over `PM_PILLAGE`
-- `raidlaunch.py`: rank `bltg`'s exposed non-bunker villages x`BULLY_RAID_RANK`
+- `raidlaunch.py`: rank `bltg`'s exposed non-bunker villages x`BULLY_RAID_RANK`, relax launch margin to `BULLY_RAID_ENTER`
 - `doctrine.py`: skip `WAIT_MIN_UNITS` quality waits while `cp_used < BULLY_DOC_CP` and Solari carry > 0
 """
 from rules.common import *  # noqa: F401,F403
 from rules import bkstate as bks
+from rules.armyclaims import _campaign_owned, _claimed
+from rules.commands import (
+    LEASE_STAGING, OWN_EBULLY, _move_to, _moving_to_point, cmd_lease, cmd_lease_held,
+)
 from rules.factions.common import jump_if_councillor
 from rules.factions.hooks import emit_is_in_factions
 from rules.factions.profiles import EARLY_BULLY_FACS
@@ -33,7 +37,11 @@ BULLY_PRESS = 1.35      # relaxed softness bar in `strat.py` for `vo == bltg[fac
 BULLY_GVETO_SOFT = 1.5  # local softness threshold bypassing global `gveto` in `strat.py`
 BULLY_STRAT_RANK = 0.65 # candidate rank distance multiplier in `strat.py`
 BULLY_RAID_RANK = 0.45  # candidate rank distance multiplier in `raidlaunch.py`
+BULLY_RAID_ENTER = 1.10 # relaxed local & forecast launch bar in `raidlaunch.py` for `vo == bltg[fac]` (never < 1.05)
 BULLY_DOC_CP = 28.0     # CP used ceiling for skipping `WAIT_MIN_UNITS` quality waits in `doctrine.py`
+BULLY_STAGE_HP = 0.75   # min lifeRatio for idle combat armies staged toward `bltg`'s closest exposed village
+BULLY_STAGE_R = 110.0   # u: armies already within this of our border staging structure are not moved
+BULLY_STAGE_T = 15      # s: per-army staging throttle (`'ebstg'`) and `LEASE_STAGING` TTL
 
 _PREFER_LIB_FACS = tuple(fk for fk, cfg in EARLY_BULLY_FACS.items() if cfg[5])
 
@@ -136,6 +144,36 @@ def emit_bully_raid_skip(fb, b, cx, fac, vo, skip_lbl):
     fb.op('JNull', reg=blt, offset=u + 'd')
     bks.own_base_siege(fb, b, cx, fac, u + 'd')
     fb.op('JAlways', offset=skip_lbl)
+    fb.label(u + 'd')
+
+
+def emit_bully_raid_gate(fb, b, cx, fac, vo, rec, lgate):
+    """In `raidlaunch.py`: relax local launch bar `lgate` to `BULLY_RAID_ENTER` (1.10) for `vo == bltg[fac]`
+    when not in RECOVER (`!rec`) and not under `own_base_siege`."""
+    u = _uid('brg')
+    fb.op('JNull', reg=vo, offset=u + 'd')
+    fb.op('JTrue', cond=rec, offset=u + 'd')
+    blt = emit_bully_tgt(fb, b, cx, fac)
+    fb.op('JNull', reg=blt, offset=u + 'd')
+    fb.op('JNotEq', a=vo, b=blt, offset=u + 'd')
+    bks.own_base_siege(fb, b, cx, fac, u + 'd')
+    bar = _ratio(fb, b, BULLY_RAID_ENTER)
+    fb.op('JSLte', a=lgate, b=bar, offset=u + 'd')
+    fb.op('Mov', dst=lgate, src=bar)
+    fb.label(u + 'd')
+
+
+def emit_bully_raid_fc(fb, b, cx, fac, best, rfc, ok_lbl):
+    """In `raidlaunch.py`: after `emit_raid_fc_gate` misses `RAID_FC_ENTER` (1.20), allow `vo == bltg[fac]`
+    when `rfc >= BULLY_RAID_ENTER` (1.10) and not under `own_base_siege`."""
+    u = _uid('brf')
+    bo = b.call('ent.Entity.get_owner', best)
+    fb.op('JNull', reg=bo, offset=u + 'd')
+    blt = emit_bully_tgt(fb, b, cx, fac)
+    fb.op('JNull', reg=blt, offset=u + 'd')
+    fb.op('JNotEq', a=bo, b=blt, offset=u + 'd')
+    bks.own_base_siege(fb, b, cx, fac, u + 'd')
+    fb.op('JSGte', a=rfc, b=_ratio(fb, b, BULLY_RAID_ENTER), offset=ok_lbl)
     fb.label(u + 'd')
 
 
@@ -338,6 +376,9 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     dmz_m = _pair_map(fb, b, cx, 'dmz', fac)
     best_e = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=best_e)
+    best_bv = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=best_bv)
+    e_bv = fb.reg(cx.t('ent.Entity'))
     best_war, ewar, is_inc, has_exp, has_atk, rp_hit = (fb.reg(b_t) for _ in range(6))
     fb.op('Bool', dst=best_war, value=False)
     best_d, best_ep, ep, req, min_d, min_ad, st_age = (fb.reg(f64) for _ in range(7))
@@ -386,6 +427,7 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     # Scan E's reconned/visible non-main-base exposed villages
     fb.op('Bool', dst=has_exp, value=False)
     fb.op('Bool', dst=has_atk, value=False)
+    fb.op('Null', dst=e_bv)
     fb.op('Mov', dst=min_d, src=big)
     fb.op('Mov', dst=min_ad, src=big)
     fb.op('Mov', dst=vi, src=zi)
@@ -415,6 +457,7 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.op('Bool', dst=has_atk, value=True)
     fb.op('JSGte', a=d, b=min_ad, offset='ev_nx')
     fb.op('Mov', dst=min_ad, src=d)
+    fb.op('Mov', dst=e_bv, src=ve)
     fb.label('ev_nx')
     fb.op('Incr', dst=vi)
     fb.op('JAlways', offset='ev')
@@ -448,6 +491,7 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.op('JSGte', a=ep, b=best_ep, offset='ef_nx')
     fb.label('ef_take')
     fb.op('Mov', dst=best_e, src=e)
+    fb.op('Mov', dst=best_bv, src=e_bv)
     fb.op('Mov', dst=best_war, src=ewar)
     fb.op('Mov', dst=best_d, src=min_d)
     fb.op('Mov', dst=best_ep, src=ep)
@@ -464,12 +508,73 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.op('JAlways', offset='log_set')
     fb.label('same_tgt')
     b.call('haxe.ds.ObjectMap.set', bltg_m, fb.dyn(fac), fb.dyn(best_e))
-    _throttle(fb, b, cx, 'ebul', fac, BULLY_LOG_T, 'end')
+    _throttle(fb, b, cx, 'ebul', fac, BULLY_LOG_T, 'stage')
     fb.label('log_set')
     _log_ev(fb, b, cx, helpers, 'ebully', [('f', fb.get(fac, 'kind')), ('act', fb.string('set')),
                                            ('tgt', fb.get(best_e, 'kind')), ('war', best_war),
                                            ('d', best_d), ('mp', mp), ('ep', best_ep)])
-    fb.op('JAlways', offset='end')
+
+    # ---- Forward Border Staging for idle combat armies (when no home defense/rally & attackable border village exists)
+    fb.label('stage')
+    fb.op('JNull', reg=best_bv, offset='end')
+    fb.op('Call1', dst=dfs, fun=defend, arg0=fac)
+    fb.op('JNotNull', reg=dfs, offset='end')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(fac)), offset='end')
+    my_sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=my_sts, offset='end')
+    stg = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=stg)
+    stg_d = fb.reg(f64)
+    fb.op('Mov', dst=stg_d, src=big)
+    fb.op('Mov', dst=si, src=zi)
+    b.loop_head('st_s')
+    fb.op('JSGte', a=si, b=b.field(my_sts, 'length'), offset='st_sdone')
+    sts = b.as_a(b.call('hl.types.ArrayObj.getDyn', my_sts, si), 'ent.Structure', 'st_snx')
+    fb.op('Mov', dst=se, src=sts)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset='st_snx')
+    stz = b.call('ent.Entity.get_zone', sts)
+    fb.op('JNull', reg=stz, offset='st_snx')
+    fb.op('JNotEq', a=b.field(stz, 'owner'), b=fac, offset='st_snx')
+    fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', se, best_bv))
+    fb.op('JSGte', a=d, b=stg_d, offset='st_snx')
+    fb.op('Mov', dst=stg_d, src=d)
+    fb.op('Mov', dst=stg, src=se)
+    fb.label('st_snx')
+    fb.op('Incr', dst=si)
+    fb.op('JAlways', offset='st_s')
+    fb.label('st_sdone')
+    fb.op('JNull', reg=stg, offset='end')
+    stg_x, stg_y = fb.reg(f64), fb.reg(f64)
+    fb.op('Mov', dst=stg_x, src=b.field(stg, 'posx'))
+    fb.op('Mov', dst=stg_y, src=b.field(stg, 'posy'))
+    sa_ord = fb.reg(cx.t('logic.ai.AIOrder'))
+    sae = fb.reg(cx.t('ent.Entity'))
+    wh = fb.reg(b_t)
+    sa = _army_loop(fb, b, marr, mlen, ai, 'st_a', 'end')
+    fb.op('JNotNull', reg=b.field(sa, 'harvestComponent'), offset='st_a')
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', sa), offset='st_a')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', sa), offset='st_a')
+    _has_trait(fb, b, cx, sa, 'Assassin_Trait', 'st_a')
+    _order_of(fb, b, cx, fac, sa, sa_ord, 'st_idle')
+    fb.op('JAlways', offset='st_a')
+    fb.label('st_idle')
+    _claimed(fb, b, cx, sa, b.const('f64', FREE_P), t, 'st_a', 'st_uncl')
+    fb.label('st_uncl')
+    _campaign_owned(fb, b, cx, sa, t, 'st_a', 'st_ncamp')
+    fb.label('st_ncamp')
+    fb.op('JTrue', cond=b.call('ent.Unit.isWormTarget', sa), offset='st_a')
+    fb.op('Mov', dst=sae, src=sa)
+    if 'wormonly' in helpers:
+        fb.op('Call1', dst=wh, fun=helpers['wormonly'], arg0=sae)
+        fb.op('JTrue', cond=wh, offset='st_a')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', sa), b=_ratio(fb, b, BULLY_STAGE_HP), offset='st_a')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', sae, stg), b=b.const('f64', BULLY_STAGE_R), offset='st_a')
+    _moving_to_point(fb, b, cx, sa, stg_x, stg_y, 24.0, 'st_a')
+    cmd_lease_held(fb, b, cx, sa, LEASE_STAGING + 1, 'st_a')
+    _throttle(fb, b, cx, 'ebstg', sa, BULLY_STAGE_T, 'st_a')
+    _move_to(fb, b, cx, sa, stg_x, stg_y, fac, rejected='st_a')
+    cmd_lease(fb, b, cx, sa, OWN_EBULLY, LEASE_STAGING, BULLY_STAGE_T)
+    fb.op('JAlways', offset='st_a')
 
     fb.label('clear')
     b.call('haxe.ds.ObjectMap.remove', bltg_m, fb.dyn(fac))

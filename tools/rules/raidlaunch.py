@@ -11,7 +11,7 @@ from rules.common import (
     _nbump, _new_array, _ratio, _state, _throttle, _tick, _uid,
 )
 from rules.armyclaims import _bk_target, _bk_target2, _claimed
-from rules.earlybully import emit_bully_raid_rank, emit_bully_raid_skip
+from rules.earlybully import emit_bully_raid_fc, emit_bully_raid_gate, emit_bully_raid_rank, emit_bully_raid_skip
 from rules.strat import _has_action, _press_why
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
 from rules.pressready import _press_reach, _np_released, emit_raid_fc_gate, emit_raid_heg_gates, emit_raid_heg_rank
@@ -918,6 +918,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Add', dst=hloc, a=hloc, b=mq)
     lgate, fq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     emit_raid_heg_gates(fb, b, cx, state, fac, vo, rlead, vlib, rec, gate, lgate, fq, helpers=helpers)
+    emit_bully_raid_gate(fb, b, cx, fac, vo, rec, lgate)
     fb.op('Mul', dst=q, a=hloc, b=lgate)
     fb.op('SDiv', dst=q, a=q, b=tf)
     fb.op('Mov', dst=rej_why_c, src=why_weak)
@@ -1220,6 +1221,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('SDiv', dst=rfc, a=jfo, b=jft)
     fb.label('rjf_n')
     emit_raid_fc_gate(fb, b, cx, state, fac, best, best_lib, rfc, RAID_FC_ENTER, 'fcok', helpers=helpers)
+    emit_bully_raid_fc(fb, b, cx, fac, best, rfc, 'fcok')
     _throttle(fb, b, cx, 'raidx', fac, RAID_GAP, 'end')
     _log_ev(fb, b, cx, helpers, 'raid', [('f', fb.get(fac, 'kind')), ('vd', plan_did(fb, b, cx, fac)), ('act', 'refuse'), ('why', 'fc'), ('tgt', best),
                                          ('fc%', rfc), ('M', m), ('n', b.field(arr, 'length'))])
