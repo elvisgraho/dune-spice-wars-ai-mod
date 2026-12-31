@@ -7,6 +7,8 @@ SINC_NEAR_PR_LO = 0.45  # occupation progress where locally-winning keep bar beg
 SINC_NEAR_PR_HI = 0.65  # occupation progress where locally-winning keep bar reaches SINC_NEAR_BAR (0.35)
 SINC_NEAR_REM = 60.0    # s: remaining occupation time <= this also relaxes locally-winning keep bar to SINC_NEAR_BAR
 SINC_NEAR_BAR = 0.35    # relaxed keep bar for near-complete, locally-winning occupations (militia dead, raw >= SINC_WIN_RAW)
+SINC_FINISH_PR = 0.85   # occupation progress >= this never sinc-cancels while a non-critical (>= LIFE_CRIT) order army lives
+SINC_FINISH_REM = 15.0  # s: remaining occupation time <= this (when > 0) also holds against sinc-cancel
 
 
 def _rt_sinc(rc):
@@ -102,6 +104,25 @@ def _rt_sinc(rc):
     fb.op('JSGte', a=srem, b=sT, offset='sin_tk')
     fb.op('Mov', dst=sT, src=srem)
     fb.label('sin_tk')
+    # Near-completion hold (Match #169 Kulwan oid 30636, g=2620: 97% Pillage cancelled by sinc with 3 live armies):
+    # if our active occupation (no militia, occupationAction != null, our faction) is already >= SINC_FINISH_PR (85%)
+    # or has <= SINC_FINISH_REM (15s) remaining, do not sinc-cancel while at least one order army is alive and not
+    # critically dying (>= LIFE_CRIT). Preserves all existing sinc safety when progress < 85% and remaining > 15s.
+    ssg0 = b.field(sst, 'siege')
+    fb.op('JNull', reg=ssg0, offset='sin_fin_no')
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.hasActiveMilitia', ssg0), offset='sin_fin_no')
+    fb.op('JNull', reg=b.field(ssg0, 'occupationAction'), offset='sin_fin_no')
+    fb.op('JNotEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', ssg0), b=1, offset='sin_fin_no')
+    fb.op('JSGte', a=spr, b=b.const('f64', SINC_FINISH_PR), offset='sin_fin_chk')
+    fb.op('JSLte', a=srem, b=b.const('f64', 0), offset='sin_fin_no')
+    fb.op('JSGt', a=srem, b=b.const('f64', SINC_FINISH_REM), offset='sin_fin_no')
+    fb.label('sin_fin_chk')
+    sfi = fb.reg(cx.t('i32'))
+    sfu = _army_loop(fb, b, sun, b.field(sun, 'length'), sfi, 'sin_fl', 'sin_fin_no')
+    fb.op('Mov', dst=sae, src=sfu)
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', sae), b=_ratio(fb, b, LIFE_CRIT), offset='sil')
+    fb.op('JAlways', offset='sin_fl')
+    fb.label('sin_fin_no')
     # When raw >= 1.0 (no enemy armies currently fighting in the warzone; vanilla returns 1.0 as no-enemy sentinel),
     # verify at least one visible hostile combat army can physically arrive within r_chk before running forecast:
     # - Actively occupying (no militia, occupationAction != null, our occupation): r_chk = min(LOCAL, max(90.0, sT * CONTEST_SPD))
