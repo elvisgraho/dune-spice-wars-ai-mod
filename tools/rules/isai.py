@@ -8,9 +8,24 @@ before a P press) logged no phase change and no end, their Annexation gauges sta
 
 - `isai-guard`: every reference to `ent.Faction.set_isAI` (the ai-log per-caller tracers included) -> wrapper: a call
   with v true on an inited faction that is already AI and has a path grid and an AI controller returns true without
-  calling vanilla. Every other call is vanilla's. Fails safe: in a trap, vanilla's call.
+  calling vanilla. When `set_isAI(true)` transitions a faction from `isAI == false` to `true` at `State.time > 60s`
+  (mid-game human-to-AI handover), stamps `AI_ON_T[fac] = State.time` so destructive/cold-start paths respect a
+  `MIDGAME_GRACE_T` (120s) grace period. Every other call is vanilla's. Fails safe: in a trap, vanilla's call.
 """
 from rules.common import *  # noqa: F401,F403
+
+AI_ON_T = 'aiont'          # faction -> f64: State.time when set_isAI(true) transitioned false -> true mid-game (t > 60s)
+MIDGAME_TAKEOVER_T = 60.0  # s: State.time threshold above which false -> true is a mid-game AI takeover
+MIDGAME_GRACE_T = 120.0    # s: 2 game-minutes grace period after mid-game handover for destructive/cold-start paths
+
+
+def emit_midgame_grace(fb, b, cx, fac, t, skip):
+    """Jump to `skip` when `fac` transitioned to AI mid-game less than `MIDGAME_GRACE_T` seconds ago."""
+    u = _uid('mg')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, AI_ON_T), fac, t, u)
+    fb.op('JSLt', a=age, b=b.const('f64', 0), offset=u)
+    fb.op('JSLt', a=age, b=b.const('f64', MIDGAME_GRACE_T), offset=skip)
+    fb.label(u)
 
 
 def build_isai_guard(cx, helpers, new_ids):
@@ -25,7 +40,20 @@ def build_isai_guard(cx, helpers, new_ids):
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     fb.op('JFalse', cond=1, offset='end')
-    fb.op('JFalse', cond=b.field(0, 'isAI'), offset='end')
+    fb.op('JTrue', cond=b.field(0, 'isAI'), offset='chk_skip')
+    # Transition isAI: false -> true. Stamp AI_ON_T[fac] = State.time if mid-game (t > MIDGAME_TAKEOVER_T).
+    gs = fb.reg(cx.t('$Game'))
+    fb.op('GetGlobal', dst=gs, **{'global': cx.global_of('$Game')})
+    fb.op('JNull', reg=gs, offset='end')
+    inst = b.field(gs, 'inst')
+    fb.op('JNull', reg=inst, offset='end')
+    st = b.field(inst, 'state')
+    fb.op('JNull', reg=st, offset='end')
+    t = b.field(st, 'time')
+    fb.op('JSLte', a=t, b=b.const('f64', MIDGAME_TAKEOVER_T), offset='end')
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, AI_ON_T), fb.dyn(0), fb.dyn(t))
+    fb.op('JAlways', offset='end')
+    fb.label('chk_skip')
     fb.op('JFalse', cond=b.field(0, 'inited'), offset='end')
     fb.op('JNull', reg=b.field(0, 'pathGrid'), offset='end')
     fb.op('JNull', reg=b.field(0, 'aiController'), offset='end')

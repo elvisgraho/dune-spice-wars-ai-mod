@@ -18,6 +18,7 @@ which can be a permanent unit, or nothing at all when only unbuyable kinds carry
   (canRecruit / the recruit cost check still apply). Logs `mpgate` (f, mp = Manpower stock) once per faction per
   MP_LOG_T s when the gate would have blocked."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.isai import emit_midgame_grace
 from rules.vgate import gate_site
 from rules.efc import econ_row
 from rules.doctrine_util import emit_fc_unit_blocked, require_cp_only
@@ -126,6 +127,7 @@ def _roster_upgrade_step(fb, b, cx, helpers, up_t, idle):
     mp = b.call('ent.Faction.getResource', fac, b.const('i32', MP_RES))
     fb.op('JSLt', a=mp, b=b.const('f64', UPG_MIN_MP), offset='u_end')
     t = b.field(_state(fb, b, cx), 'time')
+    emit_midgame_grace(fb, b, cx, fac, t, 'u_end')
     fb.op('JSGte', a=t, b=b.const('f64', UPG_MIN_T), offset='u_mid')
     heg = b.call('ent.Faction.getResource', fac, b.const('i32', UPG_RES_HEG))
     fb.op('JSLt', a=heg, b=b.const('f64', UPG_MIN_HEG), offset='u_end')

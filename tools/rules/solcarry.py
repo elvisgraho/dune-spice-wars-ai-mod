@@ -63,6 +63,7 @@ LASTING upkeep (a unit, a building) reads carry with the stock above 0 left out 
 Fails safe: every wrapper returns vanilla's value on error."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.army import _one_site
+from rules.isai import emit_midgame_grace
 from rules import bkstate as bks
 from rules.budget import (
     CELL_SEARCH_BUF, CELL_SEARCH_SOL, KIT_SOL_MAP, KIT_SOL_PAD, KIT_SOL_TGT_MAP, KIT_SOL_TTL, KIT_SOL_T_MAP,
@@ -702,6 +703,7 @@ def build_sol_balance(cx, helpers, new_ids, pw):
     net, stock, cv = solari_carry(fb, b, cx, fac, persist=True)   # net: the persistent net (both means agree on a fall); cv: its carry, the debt repaid over the horizon or not
     tnow = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=tnow, src=b.field(_state(fb, b, cx), 'time'))
+    emit_midgame_grace(fb, b, cx, fac, tnow, 'orig')
     fb.op('JSGte', a=stock, b=b.const('f64', SOL_BAL_DEBT_FLOOR), offset='orig')   # require real debt (stock < -100)
     fb.op('JSGte', a=cv, b=zero, offset='orig')
     # Require persistent deficit (`net < -3`): cash-flow positive or tiny transient spice-outage dips self-heal

@@ -1,6 +1,7 @@
 """Late Plascrete factories out of full villages (aimod_pcdump), split out of rules/econ.py (rule-size limit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.econ import PC_BUILD, PC_DUMP, PC_DUMP_T
+from rules.isai import emit_midgame_grace
 
 PC_DUMP_FULL = 2500     # late-game full-village dump without net-rate requirement
 PC_DUMP_NET = 45        # net Plascrete/day at or above which PC_DUMP triggers
@@ -60,6 +61,7 @@ def build_pcdump(cx, helpers):
     t = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
     _tick(fb, b, cx, t, PC_DUMP_T, 'end')
+    emit_midgame_grace(fb, b, cx, fac, t, 'end')
     pc = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=pc, src=b.call('ent.Faction.getResource', fac, b.const('i32', RES_PLASCRETE)))
     fb.op('JSLt', a=pc, b=b.const('f64', PC_DUMP), offset='end')
