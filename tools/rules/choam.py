@@ -54,7 +54,7 @@ from rules.common import (
 from rules import bkstate as bks
 from rules.chbudget import (CH_STAKE_FLOOR, available_cash, block_cost, check_army_budget, emergency_block_cash,
                             emit_assassin_sell, majority_window, protect_war_cash, public_sol_net, purchase_lot,
-                            require_economy, rival_closing, update_immediate_block)
+                            require_economy, rival_closing, sale_only, update_immediate_block)
 from rules.opsbrain.designate import KIT_DUE_T
 from rules.solcarry import solari_carry
 from rules.vgate import vanilla_gate
@@ -106,7 +106,7 @@ def choam_finish(fb, b, cx, fac, dst, missing):
     return _map_val(fb, b, cx, _global_map(fb, b, cx, CH_FINISH), fac, missing, dst=dst)
 
 
-def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held, win):
+def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held, win, cd, can5):
     """Buy for a mod-controlled faction through the engine's normal settlement path.
 
     A legal majority takes priority, then an immediate denial, then forecast bids and blocks.
@@ -128,6 +128,8 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JNull', reg=b.field(x, 'aiController'), offset=nb)  # a human buys by hand
     fb.op('JFalse', cond=b.field(x, 'isAI'), offset=nb)
     vanilla_gate(fb, b, x, nb)
+    plan_stamp(fb, b, cx, x, t, s, tot)  # a held bonus still counts while buying is blocked
+    selling = sale_only(fb, b, cx, x, sol, s, cd, can5, nb)
     po = fb.reg(f64)
     fb.op('ToSFloat', dst=po, src=b.field(market, 'openShares'))
     closing = rival_closing(fb, b, cx, st, x, d)
@@ -146,6 +148,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
         fb.op('Mov', dst=tgt, src=val)
         fb.label(nx)
     nr, ordinary = _uid('chr'), _uid('chord')
+    fb.op('JTrue', cond=selling, offset=nr)  # retain the rival block scan, leave the bid latch alone
     fb.op('JEq', a=win, b=zi, offset=ordinary)
     fb.op('Mov', dst=bid, src=b.const('i32', 1))
     fb.op('Mov', dst=mode, src=fb.string('bid'))
@@ -405,6 +408,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=ksol, src=b_ksol)
     fb.label(nbk)
     emit_assassin_sell(fb, b, cx, st, x, market, facs, sol, net, t, mode, win, minem, nb)
+    fb.op('JTrue', cond=selling, offset=nb)  # a refused sale cannot fall through to a forbidden buy
     # ---- the war's own Solari first (plain stake only; why `war`): the kit, the command-point refill and the deficit carried to the
     # target leader's finish. Ready Assassination launch Solari (`SOL_ASN`) is already deducted once inside `free` (`SOL_DISCRETIONARY`,
     # gated by `ASN_SOL_INTEL_READY = 0.75` and bypassed by `emergency_block_cash`), so `wr` never double-subtracts it. A CHOAM leader
@@ -544,7 +548,6 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     hd = _uid('chhd')
     hoard_target(fb, b, cx, mode, tgt, s, tot, qb, po, free, wr, hd)
     fb.label(hd)
-    plan_stamp(fb, b, cx, x, t, s, tot)   # shares strictly past the first line: a held bonus stake (the research steer values CHOAM Support)
     bline, strict_cap = fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=bline, src=zi)
     fb.op('Mov', dst=strict_cap, src=zi)
@@ -1266,9 +1269,7 @@ def build_choam_tick(cx, helpers):
     b.call('haxe.ds.ObjectMap.set', chrs, fb.dyn(x), fb.dyn(cc))
     b.call('haxe.ds.ObjectMap.set', chop, fb.dyn(x), fb.dyn(opn))
     b.call('haxe.ds.ObjectMap.set', chsl, fb.dyn(x), fb.dyn(sol))
-    fb.op('JSGt', a=cd, b=zero, offset='ch_receipt')
-    _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held, win)
-    fb.label('ch_receipt')
+    _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, sres, net, free, d, bck_held, win, cd, can5)
     _txn_rows(fb, b, cx, helpers, market, x)  # a winning buy has no next tick to collect its receipt
     fb.op('JTrue', cond=b.call('logic.state.State.hasGameEnded', st), offset='end')
     fb.op('JEq', a=opening_pool, b=b.field(market, 'openShares'), offset='ch_l')

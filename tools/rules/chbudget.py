@@ -342,6 +342,30 @@ def purchase_lot(fb, b, cx, mode, pool, quote, max_rsh, strict_cap, want, win, d
     return qty
 
 
+def sale_only(fb, b, cx, fac, sol, shares, cooldown, can5, done):
+    """Skip a restricted buyer unless an emergency sale still needs its own engine check."""
+    from rules.opsbrain.slots import _assassination
+    from rules.pairs import _reasons
+
+    u = _uid('chsell')
+    restricted = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=restricted, value=False)
+    fb.op('JSGt', a=cooldown, b=b.const('f64', 0), offset=u + 'blocked')
+    # Only quantity-independent refusals apply to every lot. A smaller purchase
+    # can still be legal when the five-share probe fails on cash or supply.
+    reasons = _reasons(cx)
+    for reason in ('BlockedBy', 'BuySharesBlockedByLandsraad'):
+        fb.op('JEq', a=can5, b=b.const('i32', reasons.index(reason)), offset=u + 'blocked')
+    fb.op('JAlways', offset=u + 'ready')
+    fb.label(u + 'blocked')
+    fb.op('JSGte', a=sol, b=b.const('f64', CH_ASN_SELL_SOL), offset=done)
+    fb.op('JSLte', a=shares, b=b.const('f64', 0), offset=done)
+    _assassination(fb, b, fac, done)
+    fb.op('Bool', dst=restricted, value=True)
+    fb.label(u + 'ready')
+    return restricted
+
+
 def emit_assassin_sell(fb, b, cx, st, fac, mkt, facs, sol, net, t, mode, win, minem, done_lbl):
     """Emergency CHOAM share sale when `fac` has a detected incoming assassination and `sol < CH_ASN_SELL_SOL`.
 
