@@ -1,7 +1,7 @@
 """Army selection: protect healing and retreating armies, and reinforce local defenses."""
 from crashlink.core import Reg
 from rules.common import *  # noqa: F401,F403
-from rules.armyclaims import _claimed, _rallying, _campaign_owned, _pick_filter, _bk_target, _emerg_held
+from rules.armyclaims import _at_rally_point, _claimed, _rallying, _campaign_owned, _pick_filter, _bk_target, _emerg_held
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.tasks import _release_owner
@@ -206,6 +206,8 @@ def _defense_extras(cx, helpers, idle, new_ids):
     rpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rlyp'), fb.dyn(b.field(b.field(0, 'controller'), 'owner')))
     fb.op('JNull', reg=rpv, offset='rk_np')
     fb.op('SafeCast', dst=rpe, src=rpv)
+    # A forward airfield can lie inside RALLY_MIN. Its defenders are already in position.
+    fb.op('JEq', a=rpe, b=ale, offset='rk_done')
     fb.label('rk_np')
     rk = fb.reg(cx.t('i32'))
     rnow = fb.reg(cx.t('f64'))
@@ -216,16 +218,14 @@ def _defense_extras(cx, helpers, idle, new_ids):
     fb.op('Sub', dst=rk, a=rk, b=b.const('i32', 1))
     rv = b.call('hl.types.ArrayObj.getDyn', cand, rk)
     fb.op('JNull', reg=rv, offset='rk')
-    # an army within RALLY_HERE of D may defend it, unless it is the gathered force (within RALLY_AT of the rally point,
+    # an army within RALLY_HERE of D may defend it, unless it is the gathered force (at the rally point,
     # which lies RALLY_MIN..RALLY_R from D, so usually inside RALLY_HERE too) or walks to the point (live rally claim):
     # those wait for the commit. Any army farther than RALLY_HERE is removed. Fremen's Defense of Ulmara took 2 armies
     # standing at the rally point Tabr, 285 away, and went in 2 v 6
     rva = b.cast(rv, 'ent.Army')
     fb.op('JNull', reg=rva, offset='rk')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', rva, rde), b=b.const('f64', RALLY_HERE), offset='rk_rm')
-    fb.op('JNull', reg=rpe, offset='rk_rp')  # at the rally point (within RALLY_HERE of D too): the gathered force
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', rva, rpe), b=b.const('f64', RALLY_AT), offset='rk_rm')
-    fb.label('rk_rp')
+    _at_rally_point(fb, b, cx, rva, rpe, rnow, 'rk_rm')
     _rallying(fb, b, cx, rva, rnow, 'rk_rm', 'rk')  # walking to the rally point: a live rally claim
     fb.label('rk_rm')
     b.call('hl.types.ArrayObj.remove', cand, rv)

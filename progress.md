@@ -59,6 +59,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Defensive rallies (offline only).** In `20261231-174830-9176b4ca-0ffb36ff4f`,
+  Fremen rallied for Yadak at Tabr with `n=0` at `g=7498, 7508, 7520, 7532`.
+  The old rows cannot distinguish existing trips from failed dispatches. Check
+  `rally.kept` and `rally.blocked` alongside `claimx`, `dstop` and `order`. Blocked
+  attempts should let previous claims expire. Watch for units leaving the edge
+  of the gather point one at a time, or failing to defend that point itself.
+  After `off`, check that a distant threat gets a fresh timeout while repeated
+  threats in the same area still share one. Check long walks after Patrol refusal
+  for unsafe crossings and excessive holds when safe routes are scarce.
+
 - **Harkonnen army recovery (offline only).** In `20261231-174830-9176b4ca-0ffb36ff4f`,
   Harkonnen picked Offices of Order at Ars-tah and Fon-dud around `g=5861` and
   `g=6233`. Nearby `econ` samples showed 35 and 13 Manpower with 24 and 22 free

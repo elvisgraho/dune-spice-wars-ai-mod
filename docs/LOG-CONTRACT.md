@@ -58,6 +58,11 @@ leave every archive unreadable for no measured gain.
   `order`. For the same session, faction and numeric ID, `logdata.order_timeline` replays
   creation, phases, stop and end in that order. The first stop and end count once each
   if cleanup repeats them that tick. Exports and raw timelines keep file order.
+- In `rally act=rally`, `n` counts newly accepted dispatches. `kept` counts existing
+  walks, Patrols and Resupply trips to the point. `blocked` counts attempts that
+  failed a route check or ended without an accepted move. A Patrol refusal followed
+  by a successful walk counts once in `n`. These counts cover the logged pass only.
+  Older rows omit `kept` and `blocked`.
 - For `hunt act=start`, `ok=false` is a refusal. On a successful start, `Ms` is the
   selected power and `M` is the available pool, which can include friendly cover.
   The detailed report shows `Ms / H` when known. It labels the pool separately when

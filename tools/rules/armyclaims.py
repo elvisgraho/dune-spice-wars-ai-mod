@@ -666,6 +666,24 @@ def _bk_target2(fb, b, cx, fac, no):
     return _read_bk_target(fb, b, cx, fac, bks.V_TGT2, no)
 
 
+def _at_rally_point(fb, b, cx, army, point, now, arrived):
+    """Use the same gathering area for dispatch, local power and Defense selection."""
+    away = _uid('rly_away')
+    fb.op('JNull', reg=point, offset=away)
+    distance = b.call('ent.Entity.getDistTo', army, point)
+    radius = fb.reg(cx.t('f64'))
+    fb.op('Add', dst=radius, a=b.call('ent.Entity.get_radius', point), b=b.const('f64', RALLY_AT))
+    fb.op('JSLte', a=distance, b=radius, offset=arrived)
+    # A recent successful trip to this point can finish just outside the arrival radius.
+    fb.op('Add', dst=radius, a=radius, b=b.const('f64', RALLY_AT_HYST))
+    fb.op('JSGt', a=distance, b=radius, offset=away)
+    dest = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rallydest'), fb.dyn(army))
+    fb.op('JNotEq', a=dest, b=fb.dyn(point), offset=away)
+    age = _age(fb, b, cx, _global_map(fb, b, cx, 'rallymv'), army, now, away)
+    fb.op('JSLte', a=age, b=b.const('f64', RALLY_HYST_T), offset=arrived)
+    fb.label(away)
+
+
 def _rallying(fb, b, cx, a, t, yes, no):
     """Jump to `yes` if army a holds a live rally claim (P_RALLY: walking to a rally point) at time t, else to `no`. A protected
     marcher (bkstate `march_member`) never reads as rallying."""

@@ -223,10 +223,13 @@ proposing an action; it cannot grant permission to move another mission's army.
 - **Movement orders** keep a live walk ending near the requested point or its walkable adjustment.
   Stopped armies can receive a new order. A single-army Patrol succeeds only if the returned order
   still contains the army. Only a successful rally dispatch to the same destination widens its
-  arrival radius.
+  arrival radius. Reserve a defender only after an accepted dispatch or while preserving
+  an existing trip to the point. Check individual Patrol slots before detaching the unit.
+  For a direct Move, keep the old order until the Move succeeds.
 - **Shuttle feasibility.** Arrival time and siege supply use the same two distinct, live
   airfields and the same 20 Solari fare. Public Hegemony estimates assume the rival can pay.
-  An unfunded rally checks the ground route before claiming a unit for a shuttle-length trip.
+  A rally checks the ground route for a shuttle-length walk when the fare or a Patrol
+  slot is missing, or when Patrol fails during dispatch.
   Walk directly only within `SH_WALK_MAX_D`, with adequate supply and a safe route that avoids
   the threatened structure. Otherwise leave the unit available for other orders.
 - **Failed shuttles** to forward villages trigger a separate ground-route supply check with no
@@ -266,6 +269,11 @@ proposing an action; it cannot grant permission to move another mission's army.
   special regions and Crafts Workshops; main bases are never conceded. Raider-only village
   occupations size on local threat `h`, skip rally danger, extract short-supply hunt members
   individually and spare winning local fights from Resupply pull (main-base Defense still outranks).
+  Rally movement, local defender counts and Defense selection use the same arrival area
+  around the structure's footprint. Keep gathered troops together until commitment,
+  but let them defend the gather point itself. A paused rally can resume its timeout
+  only within `RALLY_RESUME` of the last pass and `LOCAL` of the previous threat.
+  On a distant front, restart the clock and choose a gather point afresh.
   For a main-base Defense, use the structure named in the order throughout selection and
   termination. Pressure or old damage at a different Corrino base cannot justify a recall.
   Leave neutral raids to local defenders unless the base is taking damage, there is a
