@@ -68,7 +68,7 @@ VILLAGE_ECON_SPECS = (
     BuildingSpec('MaintenanceCenter', faction_boost=True),
     BuildingSpec('AtreidesFremenEmbassy', faction_boost=True),
     BuildingSpec('SmugglingCenter', faction_boost=True),
-    BuildingSpec(OFFICE, full_village_keep=True, faction_boost=True),
+    BuildingSpec(OFFICE, faction_boost=True),
 )
 
 MAIN_BASE_SPECS = (
