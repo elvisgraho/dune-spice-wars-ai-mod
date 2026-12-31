@@ -14,6 +14,9 @@ from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and by
 from rules.vgate import gate_site
 from rules.commands import _move_to, _do_on, _if_rejected
 
+HARV_WARN_R = 140.0    # proactive harvester escape: visible hostile combat power within this radius triggers hrun
+HARV_ESCORT_R = 180.0  # ... unless friendly combat power within this radius covers it
+
 
 def _faction_mem(fb, b, cx, fac, create, miss):
     """ObjectMap zone -> time for faction `fac`. create=True: make it if missing; else jump to `miss`."""
@@ -88,19 +91,27 @@ def build_memory(cx, helpers, danger, threat, own):
     i = fb.reg(cx.t('i32'))
     a = _army_loop(fb, b, my_armies, mlen, i, 'army', 'end')
     fb.op('JNull', reg=b.field(a, 'harvestComponent'), offset='army')
-    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset='army')
     z = b.call('ent.Entity.get_zone', a)
     fb.op('JNull', reg=z, offset='army')
-    b.call('haxe.ds.ObjectMap.set', mem, fb.dyn(z), fb.dyn(t))
-    _log_ev(fb, b, cx, helpers, 'mem', [('f', fb.get(fac, 'kind')), ('k', 'harvester'), ('a', a)])
-    # outgunned under fire: run to a safe field now
     ae = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae, src=a)
     h, m, dd, bd, dg = (fb.reg(cx.t('f64')) for _ in range(5))
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset='hwarn')
+    b.call('haxe.ds.ObjectMap.set', mem, fb.dyn(z), fb.dyn(t))
+    _log_ev(fb, b, cx, helpers, 'mem', [('f', fb.get(fac, 'kind')), ('k', 'harvester'), ('a', a)])
+    # outgunned under fire: run to a safe field now
     fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=ae, arg2=b.const('f64', CONTACT))
     fb.op('JSLte', a=h, b=b.const('f64', 0), offset='army')
     fb.op('Call4', dst=m, fun=own, arg0=fac, arg1=ae, arg2=b.const('f64', CONTACT), arg3=a)
     fb.op('JSGte', a=m, b=h, offset='army')
+    fb.op('JAlways', offset='hrun_go')
+    fb.label('hwarn')
+    # proactive proximity escape: visible hostile combat units within HARV_WARN_R exceed local escort within HARV_ESCORT_R
+    fb.op('Call3', dst=h, fun=helpers.get('threat_in', threat), arg0=fac, arg1=ae, arg2=b.const('f64', HARV_WARN_R))
+    fb.op('JSLte', a=h, b=b.const('f64', 0), offset='army')
+    fb.op('Call4', dst=m, fun=own, arg0=fac, arg1=ae, arg2=b.const('f64', HARV_ESCORT_R), arg3=a)
+    fb.op('JSGte', a=m, b=h, offset='army')
+    fb.label('hrun_go')
     # Limit attempts independently. Only an accepted order may suppress harvest_flee's team reroute.
     _throttle(fb, b, cx, 'hrun_try', a, HRUN_T, 'army')
     best = fb.reg(cx.t('ent.Entity'))

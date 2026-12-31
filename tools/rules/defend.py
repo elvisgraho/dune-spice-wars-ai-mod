@@ -8,6 +8,7 @@ DEF_DEV_MIN = 4         # core village stake: >= this many working buildings cou
 DEF_DEV_W = 0.25        # core village stake weight: heavily developed village (>= DEF_DEV_MIN working buildings)
 DEF_HOME_HOP_W = 0.25   # core village stake weight: 1-hop Main-Base-adjacent village
 DEF_CORE_FLOOR = 0.65   # floor for the core/economic stake factor (Hegemony aimod_stake can still reach DEF_STAKE_FLOOR)
+SPICE_PILLAGE_R = 350.0 # local friendly combat radius required to defend a pillaged Spice village (no cross-map chases)
 
 
 def _core_stake(fb, b, cx, fac, s, hsk):
@@ -271,8 +272,19 @@ def build_defend(cx, sieged, helpers, threat, neutral, own, cover, terrain):
         fb.op('JAlways', offset=name)
         fb.label(f'{name}f')
         # a pillage under way is no reason to recall our attacks / liberations (user: the distinction is pillaging vs
-        # liberating; a pillage costs 20 days of production, a capture the village): not defended by posture
-        _pillaging(fb, b, cx, s, name)
+        # liberating; a pillage costs 20 days of production, a capture the village): not defended by posture, EXCEPT
+        # a Spice village (`hasSpice`) when local friendly combat power is already within SPICE_PILLAGE_R (still ranked
+        # below any capture at 1<<20 vs 1<<21, and `heal/picks.py` `dkeep` keeps Military and `bkcamp` armies out).
+        _pillaging(fb, b, cx, s, f'{name}pl')
+        fb.op('JAlways', offset=f'{name}pok')
+        fb.label(f'{name}pl')
+        spz = b.call('ent.Entity.get_zone', s)
+        fb.op('JNull', reg=spz, offset=name)
+        fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', spz), offset=name)
+        fb.op('Mov', dst=he, src=s)
+        fb.op('Call4', dst=hq, fun=own, arg0=0, arg1=he, arg2=b.const('f64', SPICE_PILLAGE_R), arg3=hx)
+        fb.op('JSLte', a=hq, b=b.const('f64', 0), offset=name)
+        fb.label(f'{name}pok')
         hopeless(s, name)
         # stake: a capture (Annex / Liberate / Takeover, or a siege whose occupation hasn't started) over a pillage,
         # then the nearest to our active main base (user: Atreides defended Sharas' pillage while Fremen annexed

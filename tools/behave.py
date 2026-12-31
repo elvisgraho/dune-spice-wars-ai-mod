@@ -384,6 +384,7 @@ def _install(cx, helpers, new_ids):
     fpow = build_fpow(cx, pw)
     helpers['fpow'] = fpow  # rules/opsbrain/casting.py: the leader's army after a wipe (Administrative Burden)
     threat_in = build_threat(cx, pw, 0)  # strat keep: armies within r only (r = what arrives before our capture ends)
+    helpers['threat_in'] = threat_in
     new_ids.add(threat_in)
     helpers['dmode_update'] = build_mode_update(cx, helpers)
     new_ids.add(helpers['dmode_update'])

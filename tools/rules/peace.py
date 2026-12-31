@@ -27,8 +27,7 @@ from rules.factions.hooks import (
     emit_dmz_power_ratio, emit_has_force_peace_councillor, emit_has_truce_power_councillor,
 )
 from rules.vgate import vanilla_gate
-from rules.bkstate import (REAL_ETA, ETA_MAX, LATE_HEG, LATE_KEEP, LEADER, PHASE, ROUTES_RAW, V_TGT, V_TGT2, camp_base,
-                           plan_level_below, plan_voluntary)
+from rules.bkstate import (REAL_ETA, ETA_MAX, LEADER, ROUTES_RAW, V_TGT, V_TGT2, plan_level_below)
 from rules.pairs import (_pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote,
                          ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE)
 from rules.dmz import DMZ_OBS_FRESH
@@ -44,6 +43,7 @@ PEACE_GOV_D = 80.0      # days: sender Governor finish ETA <= this triggers Poli
 PEACE_HEG_T = 3000.0    # s: past this game time, refuse voluntary truce from Hegemony leader leading us by >= PEACE_HEG_LEAD
 PEACE_HEG_LEAD = 1000.0 # Hegemony lead over us (combined with top rival Hegemony) refusing voluntary truce
 BREAK_EXIST_HP = 0.95   # MainBase lifeRatio below which a last-base siege counts as losing HP (existential PK_BREAK)
+LETHAL_BASE_HP = 0.60   # MainBase lifeRatio below which a leader/racer siege may bypass peace refusal (no 1-unit pokes)
 
 
 def _main_base_siege_counts(fb, b, cx, fac, state, out_tot, out_unb, out_dmg):
@@ -85,23 +85,19 @@ def _main_base_siege_counts(fb, b, cx, fac, state, out_tot, out_unb, out_dmg):
     fb.label(u + 'dn')
 
 
-def _active_bk_campaign(fb, b, cx, fac, sender, yes):
-    """Jump to `yes` when `fac` has an active base-kill campaign against `sender` (plan level >= 2, `vtgt == sender`,
-    bound/main base in `PHASE >= 1`: muster, go, or regroup); else fall through. Because `bkcamp` issues direct
-    `doAction` commands (orderless), `psh` is always null for it."""
-    no = _uid('abk')
-    plan_level_below(fb, b, cx, fac, 2, no)
-    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(fac))
-    fb.op('JNull', reg=tv, offset=no)
-    fb.op('JNotEq', a=b.cast(tv, 'ent.Faction'), b=sender, offset=no)
-    be = camp_base(fb, b, cx, fac, sender, no)
-    fb.op('JNull', reg=be, offset=no)
-    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, PHASE), fb.dyn(be))
-    fb.op('JNull', reg=phv, offset=no)
-    phi = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=phi, src=phv)
-    fb.op('JSGte', a=phi, b=b.const('i32', 1), offset=yes)
-    fb.label(no)
+def _lethal_base_siege(fb, b, cx, fac, sender, yes):
+    """Jump to `yes` only when `sender` is besieging our Main Base (`pbs[sender]` is a MainBase) AND its
+    `lifeRatio < LETHAL_BASE_HP` (0.60). A frontier village poke or a light scratch on the Main Base must never
+    bypass leader/racer peace refusal."""
+    u = _uid('lbs')
+    pbsv = b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender))
+    fb.op('JNull', reg=pbsv, offset=u + 'no')
+    s = b.cast(pbsv, 'ent.Structure')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isMainBase', s), offset=u + 'no')
+    se = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=se, src=s)
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', se), b=_ratio(fb, b, LETHAL_BASE_HP), offset=yes)
+    fb.label(u + 'no')
 
 
 def build_peace_gate(cx, helpers, stance, new_ids):
@@ -194,40 +190,6 @@ def build_peace_gate(cx, helpers, stance, new_ids):
                                               ('why', why), ('nt', nm)])
         fb.op('JAlways', offset='end')
 
-    def peel(nogo):
-        """Fall through when the besieged leader's pact is a break we gain from (AI-POLICY "Own base under a coalition"): we
-        hold no siege on it (a started base attack is finished), another faction is still publicly at war with it (the
-        coalition goes on without us) and its real finish (map `bkd`, REAL_ETA) is farther than PEEL_ETA days (it is no threat by its
-        days; with no estimate it counts as one) and it is not in position: a leader at LATE_HEG x LATE_KEEP hegemony or more is past
-        the line where the game is decided by the push on it (the win is at 30k and a leader that late climbs by taxes and villages
-        whatever a days forecast reads), so no member leaves a live push on it. Else jump to `nogo`."""
-        fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)), offset=nogo)
-        _active_bk_campaign(fb, b, cx, fac, sender, nogo)
-        peel_ok = _uid('pok')
-        plan_voluntary(fb, b, cx, fac, peel_ok)
-        fb.op('JAlways', offset=nogo)
-        fb.label(peel_ok)
-        fb.op('JSGte', a=b.call('ent.Faction.getResource', sender, b.const('i32', 7)), b=b.const('f64', LATE_HEG * LATE_KEEP),
-              offset=nogo)
-        ld = fb.reg(cx.t('f64'))
-        _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), sender, nogo, dst=ld)
-        fb.op('JSLte', a=ld, b=b.const('f64', PEEL_ETA), offset=nogo)
-        facs = b.cast(fb.get(state, 'factions', 'array'), 'hl.types.ArrayObj')
-        fb.op('JNull', reg=facs, offset=nogo)
-        xi = fb.reg(cx.t('i32'))
-        xf = fb.reg(cx.t('ent.Faction'))
-        fb.op('Mov', dst=xi, src=b.const('i32', 0))
-        head = _uid('plh')
-        b.loop_head(head)
-        fb.op('JSGte', a=xi, b=b.field(facs, 'length'), offset=nogo)
-        fb.op('Mov', dst=xf, src=b.cast(b.call('hl.types.ArrayObj.getDyn', facs, xi), 'ent.Faction'))
-        fb.op('Incr', dst=xi)
-        fb.op('JNull', reg=xf, offset=head)
-        fb.op('JEq', a=xf, b=fac, offset=head)
-        fb.op('JEq', a=xf, b=sender, offset=head)
-        fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', xf), offset=head)
-        fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, xf, sender), offset=head)
-
     # Delegated `seekTruce` preapproval (rules/peacepledge.py): honor an exact bilateral Normal ImproveRelations pact
     # (no extra items/treaties) AHEAD of leader, coalition, racer, and siege heuristics, and activate protection
     # immediately on confirm before another decision can undo it.
@@ -273,19 +235,10 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.label('cc_done')
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset='not_leader')
     fb.op('JTrue', cond=cc_ok, offset='not_leader')
-    # Defensive exception for our active war target (`ST_LEADER`): ONLY a siege on our own MAIN BASE delegates to
-    # vanilla (peace may save our capital). A minor village raid must never let our active war target buy peace — even
-    # at PHASE == 0 before the base-kill muster forms.
-    pbsv = b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender))
-    fb.op('JNull', reg=pbsv, offset='l_npbs')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', b.cast(pbsv, 'ent.Structure')), offset='end')
-    fb.label('l_npbs')
-    # the besieged leader's break: exactly its pact, while we hold no siege on it, the coalition goes on without us and it
-    # is no threat by its days (`peel`); everything else of the leader's is refused
-    peel('lrefuse')
-    exact_pact('lrefuse')
-    confirm('peel')
-    fb.label('lrefuse')
+    # Defensive exception for our active war target (`ST_LEADER`): ONLY a lethal siege on our own MAIN BASE
+    # (`lifeRatio < LETHAL_BASE_HP`) delegates to vanilla (peace may save our capital). A frontier village poke or
+    # light scratch must never let our active war target buy peace — nor may a leader peel us off for free.
+    _lethal_base_siege(fb, b, cx, fac, sender, 'end')
     tm0 = b.field(fac, 'tradeManager')
     fb.op('JNull', reg=tm0, offset='end')
     fb.op('Bool', dst=done, value=True)  # consumed BEFORE the possibly mutating call: a trap inside it never replays vanilla
@@ -299,11 +252,12 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     # `CN_FINISH <= 80d`, CHOAM `CH_FINISH <= 80d`, `REAL_ETA <= 75d`, `heg >= 18k & > my_heg`, late-game Hegemony
     # leader, `PREV_TGT`/`bktg`/`V_STALL_SKIP <= 600s`, and active `isFighting`/occupying within 250u (with `cc_ok`
     # crisis-coalition bypass for route checks; refused unless `sender` besieges us -> `pbs`).
+    cveto = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=cveto, value=False)
     vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(fac))
     fb.op('JNull', reg=vt_v, offset='rc_vtd')
     fb.op('JEq', a=b.cast(vt_v, 'ent.Faction'), b=sender, offset='racer_hit')
     fb.label('rc_vtd')
-    cveto = fb.reg(cx.t('bool'))
     fb.op('Call3', dst=cveto, fun=build_contender_veto(cx, new_ids=new_ids), arg0=fac, arg1=sender,
           arg2=b.const('i32', CONT_INCOMING))
     fb.op('JTrue', cond=cveto, offset='racer_hit')
@@ -321,8 +275,9 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     prwa = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=prwa, fun=build_real_war_ally(cx, new_ids=new_ids), arg0=fac, arg1=sender)
     fb.op('JFalse', cond=prwa, offset='siege')
+    bstg_fn = build_border_staged(cx, new_ids=new_ids)
     pbstg = fb.reg(cx.t('bool'))
-    fb.op('Call2', dst=pbstg, fun=build_border_staged(cx, new_ids=new_ids), arg0=fac, arg1=sender)
+    fb.op('Call2', dst=pbstg, fun=bstg_fn, arg0=fac, arg1=sender)
     fb.op('JTrue', cond=pbstg, offset='siege')
     # exactly the intended pact on both sides, nothing else; a bundle, a third treaty or another kind gets the general
     # evaluation: vanilla's value judgement and its upkeep-trait refusal (review: confirmTrade paid any demand bundled
@@ -330,15 +285,15 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     exact_pact('siege')
     confirm('coalition')
     fb.label('siege')
-    # a racer's truce (state, not the plan's single target): refuses while the sender besieges none of our structures (`pbs`
-    # null) when the sender is a CHOAM holder at >= 20% (`CF_CHOAM_SH`, Economy enabled). Checked after ST_PARTNER so
-    # a non-finishing coalition partner holding a standing CHOAM bonus stake can still truce, while ordinary offers
-    # from >= 20% CHOAM holders are refused before they lock a 300s PeaceGracePeriod.
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender)), offset='sgp')
+    # a racer's truce (state, not the plan's single target): refuses unless the sender is executing a lethal siege on
+    # our Main Base (`lifeRatio < LETHAL_BASE_HP`) when the sender is a CHOAM holder at >= 20% (`CF_CHOAM_SH`, Economy
+    # enabled). Checked after ST_PARTNER so a non-finishing coalition partner holding a standing CHOAM bonus stake can
+    # still truce, while ordinary offers from >= 20% CHOAM holders are refused before they lock a 300s PeaceGracePeriod.
+    _lethal_base_siege(fb, b, cx, fac, sender, 'sgp')
     emit_is_contender(fb, b, cx, fac, sender, CF_CHOAM_SH, yes='racer_ref')
     fb.op('JAlways', offset='sgp')
     fb.label('racer_hit')
-    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'pbs', fac), fb.dyn(sender)), offset='sgp')
+    _lethal_base_siege(fb, b, cx, fac, sender, 'sgp')
     fb.label('racer_ref')
     tm2 = b.field(fac, 'tradeManager')
     fb.op('JNull', reg=tm2, offset='end')
@@ -403,7 +358,7 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         exact_pact('dmz_chk')
         ttok = fb.reg(cx.t('bool'))
         fb.op('Call3', dst=ttok, fun=helpers['trust_ok'], arg0=fac, arg1=sender, arg2=b.const('i32', 0))
-        fb.op('JTrue', cond=ttok, offset='dmz_chk')
+        fb.op('JTrue', cond=ttok, offset='peel_chk')
         tmu = b.field(fac, 'tradeManager')
         fb.op('JNull', reg=tmu, offset='end')
         fb.op('Bool', dst=done, value=True)
@@ -411,6 +366,26 @@ def build_peace_gate(cx, helpers, stance, new_ids):
         _log_ev(fb, b, cx, helpers, 'peace', [('f', fb.get(fac, 'kind')), ('act', 'refuse'), ('from', fb.get(sender, 'kind')),
                                               ('why', 'untrusted'), ('nt', nm)])
         fb.op('JAlways', offset='end')
+    # Non-leader third-party peel: while fighting an active leader (`V_TGT` != null and != sender), accept a clean
+    # bare Normal ImproveRelations truce from a trusted, non-contender, non-border-staged third party when we hold
+    # no siege on them (`psh` already checked at `sgp`) so we can drop distracting side-wars without ever letting a
+    # leader or contender peel us off for free.
+    fb.label('peel_chk')
+    fb.op('JNull', reg=vt_v, offset='dmz_chk')
+    fb.op('JEq', a=b.cast(vt_v, 'ent.Faction'), b=sender, offset='dmz_chk')
+    fb.op('JTrue', cond=cveto, offset='dmz_chk')
+    fb.op('JEq', a=stc, b=b.const('i32', ST_LEADER), offset='dmz_chk')
+    emit_is_contender(fb, b, cx, fac, sender, CF_CHOAM_SH, yes='dmz_chk')
+    p3stl = fb.get(trade, 'style')
+    fb.op('JNull', reg=p3stl, offset='p3_st_ok')
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('Normal'), fb.dyn(b.call('$Std.string', p3stl))),
+          b=b.const('i32', 0), offset='dmz_chk')
+    fb.label('p3_st_ok')
+    exact_pact('dmz_chk')
+    p3bstg = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=p3bstg, fun=bstg_fn, arg0=fac, arg1=sender)
+    fb.op('JTrue', cond=p3bstg, offset='dmz_chk')
+    confirm('peel')
     # DMZ border-conflict guard (PLAN-CONSISTENCY §1D): before delegating an ordinary voluntary incoming
     # ImproveRelations offer (pure or mixed bundle) to vanilla, refuse when fresh DMZ observations show an active
     # border trigger with viable force and no emergency need for peace (prevents accepting peace then slamming into
