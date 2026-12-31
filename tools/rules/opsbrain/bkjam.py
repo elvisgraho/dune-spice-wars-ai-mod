@@ -36,3 +36,30 @@ def _bk_cf_jam(fb, b, cx, o_, lst, fac, t):
     o_.cast('MCommunicationJamming', mj, 'cfbase', 'cj_end', zone=kz, extra=[('tgt', kbe)])
     fb.label('cj_end')
     fb.end_try(g)
+
+
+BASEDEF_JAM_ZONE_TRAITS = (
+    'TGearSabotage', 'OrbitalStrike', 'TToxicVapors', 'TSleeperAgents', 'TCombatDrugs', 'TSupplyDrop',
+)
+
+
+def _basedef_jam(fb, b, cx, o_, mjam, fac, t, se, bz, hpow, n_host, lr, miss, casted):
+    """Defensive Communication Jamming on our own Main Base when under heavy hostile attack with active enemy
+    debuff/support ops (`TDefenseSabotage_MainBase` on the base, or enemy regional ops in `bz`). Never jams our
+    own active Supply Drop (`bks.DROP_ZONES`). Sets `casted = True` on cast; jumps to `miss` otherwise."""
+    u = _uid('bdj')
+    fb.op('JNull', reg=mjam, offset=miss)
+    sdv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(bz))
+    fb.op('JNull', reg=sdv, offset=u + 'chk')
+    q = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=q, src=sdv)
+    fb.op('JSGt', a=q, b=t, offset=miss)
+    fb.label(u + 'chk')
+    o_.ztrait(se, 'TDefenseSabotage_MainBase', u + 'go')
+    for tid in BASEDEF_JAM_ZONE_TRAITS:
+        o_.ztrait(bz, tid, u + 'go')
+    fb.op('JAlways', offset=miss)
+    fb.label(u + 'go')
+    o_.cast('MCommunicationJamming', mjam, 'basedef', miss, zone=bz,
+            extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
+    fb.op('Bool', dst=casted, value=True)

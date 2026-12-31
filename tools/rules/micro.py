@@ -32,7 +32,8 @@ ATK_RESEND_T = 6  # s: the same Attack target / kind is re-sent this often at mo
                   # 2 still re-sent every 2 s at Fonbat, each re-send can restart the attack)
 FOCUS_R = 100     # focus fire: the faction's focus in the zone is an attacking army's target while this close to it
 STICK_R = 120     # attack-resend: keep the last target while it's this close ...
-STICK_MAX = 20    # ... and was first sent less than this many s ago
+STICK_MAX = 8     # ... and was first sent less than this many s ago (anti-kite: down from 20 s)
+STICK_MOVE_MAX = 6  # ... or this many s when a moving target is being chased (not actively hit; >= ATK_RESEND_T)
 WORM_MOVE_LIFE = 0.60  # lifeRatio below which an off-worm unit (wormonly false) isn't blocked from Move by wormnear + worm_dest_open
 
 
@@ -653,6 +654,11 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.op('SafeCast', dst=q, src=sv)
     fb.op('Sub', dst=q, a=t, b=q)
     fb.op('JSGt', a=q, b=b.const('f64', STICK_MAX), offset='send')
+    # Anti-kite: if the old target is a moving unit we are not actively fighting, allow switching after STICK_MOVE_MAX.
+    fb.op('JSLte', a=q, b=b.const('f64', STICK_MOVE_MAX), offset='st_keep')
+    lgu = b.as_a(lge, 'ent.Unit', 'st_keep')
+    fb.op('JFalse', cond=b.call('ent.Unit.isMoving', lgu), offset='st_keep')
+    fb.op('JNotEq', a=b.call('ent.Entity.getFightingTarget', ae2), b=lge, offset='send')
     fb.label('st_keep')
     fb.op('Bool', dst=skip, value=True)
     asn = _global_map(fb, b, cx, 'astn')

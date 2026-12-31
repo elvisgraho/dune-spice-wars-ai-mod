@@ -12,6 +12,9 @@ RULE_LOG_GROUP = 'bkstate'
 # ---- own base under real or imminent attack (own_base_siege)
 SIEGE_NEAR_R = LOCAL      # units: the threat radius around a target; at-war armies seen within it of the base
 SIEGE_READ_T = 5          # s: the threat reading's age (a loop over every army; the predicate runs per building pair)
+OUTER_SIEGE_R = 320.0     # units: outer early-warning ring around our Main Base for approaching hostile stacks
+OUTER_SIEGE_RATIO = 0.8   # trigger early recall when outer-ring hostile faction power > 0.8 * local defenders
+OUTER_SIEGE_MIN_H = 150000.0  # minimum outer-ring hostile faction power (never false-alarm on 1-2 scouts)
 
 
 def own_base_sample(fb, b, cx, fac, t):
@@ -186,8 +189,11 @@ def build_hl_own_base_siege(cx):
     fb.label('rd')
     fb.op('Mov', dst=mth, src=b.const('f64', 0))
     fc, thr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    oth, odef, need = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     nul, atk = fb.reg(cx.t('hl.types.ArrayObj')), fb.reg(cx.t('bool'))
+    nul_a = fb.reg(cx.t('ent.Army'))
     fb.op('Null', dst=nul)
+    fb.op('Null', dst=nul_a)
     fb.op('Bool', dst=atk, value=False)
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     fb.op('Mov', dst=seen, src=b.const('i32', 0))
@@ -209,18 +215,32 @@ def build_hl_own_base_siege(cx):
     fb.op('Mov', dst=seen, src=b.const('i32', -1))
     fb.label('ck')
     fb.op('Call3', dst=th, fun=helpers['threat'], arg0=0, arg1=me, arg2=b.const('f64', SIEGE_NEAR_R))
-    fb.op('JSLte', a=th, b=b.const('f64', 0), offset='nx')
+    fb.op('JSLte', a=th, b=b.const('f64', 0), offset='ck_out')
     fb.op('Mov', dst=thr, src=th)
     fb.op('CallN', dst=fc, fun=helpers['forecast'], args=[0, me, b.const('f64', DEF_FC_T), atk, nul])
     _throttle(fb, b, cx, 'sgfr', me, 30, 'fy')
     _log_ev(fb, b, cx, helpers, 'sgfc', [('f', fb.get(0, 'kind')), ('th', thr), ('fc', fc)])
     fb.label('fy')
-    fb.op('JSGte', a=fc, b=_ratio(fb, b, DEF_GATE), offset='nx')
+    fb.op('JSGte', a=fc, b=_ratio(fb, b, DEF_GATE), offset='ck_out')
     fb.op('JSLte', a=th, b=mth, offset='sg')
     fb.op('Mov', dst=mth, src=th)
     fb.label('sg')
     _throttle(fb, b, cx, 'sgnr', me, 30, 'nx')
     _log_ev(fb, b, cx, helpers, 'sgnear', [('f', fb.get(0, 'kind')), ('th', th)])
+    fb.op('JAlways', offset='nx')
+    # Outer-ring early warning: visible at-war faction power (excludes neutral raiders) inside OUTER_SIEGE_R
+    # exceeding both OUTER_SIEGE_MIN_H (ignores 1-2 scouts) and OUTER_SIEGE_RATIO * local defenders recalls early.
+    fb.label('ck_out')
+    fb.op('Call3', dst=oth, fun=helpers['faction_threat'], arg0=0, arg1=me, arg2=b.const('f64', OUTER_SIEGE_R))
+    fb.op('JSLt', a=oth, b=b.const('f64', OUTER_SIEGE_MIN_H), offset='nx')
+    fb.op('Call4', dst=odef, fun=helpers['own'], arg0=0, arg1=me, arg2=b.const('f64', OUTER_SIEGE_R), arg3=nul_a)
+    fb.op('Mul', dst=need, a=odef, b=_ratio(fb, b, OUTER_SIEGE_RATIO))
+    fb.op('JSLte', a=oth, b=need, offset='nx')
+    fb.op('JSLte', a=oth, b=mth, offset='sgo')
+    fb.op('Mov', dst=mth, src=oth)
+    fb.label('sgo')
+    _throttle(fb, b, cx, 'sgnro', me, 30, 'nx')
+    _log_ev(fb, b, cx, helpers, 'sgnear', [('f', fb.get(0, 'kind')), ('th', oth)])
     fb.label('nx')
     fb.op('JSLt', a=seen, b=b.const('i32', 0), offset='sv')
     fb.op('JAlways', offset='l2')

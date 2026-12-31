@@ -46,6 +46,10 @@ BASEDEF_R = 110.0       # own-base siege defense scan radius around owned Main B
 BASEDEF_HOST_MIN = 3    # unconditional own-base siege trigger: >= 3 hostile armies within BASEDEF_R
 BASEDEF_DMG_HOST_MIN = 2  # damaged own-base siege trigger: >= 2 hostile armies when lifeRatio < BASEDEF_DMG_LR
 BASEDEF_DMG_LR = 0.97   # lifeRatio threshold for damaged own-base siege trigger
+BASEDEF_HOST_POWER = 150000.0  # hostile combat power floor for defensive Poison/Vapors/Drugs/Jam on own Main Base
+BASEDEF_INF_MIN = 2     # minimum own/ally non-mechanical defenders within BASEDEF_R to cast MCombatDrugs
+BASEDEF_VAP_MIN = 100000.0  # minimum hostile non-mechanical power in base zone to cast MToxicVapors
+BASEDEF_VAP_RATIO = 2.0  # enemy non-mech power must be >= 2x friendly non-mech power in base zone for MToxicVapors
 
 
 def _build_zone_guns(cx):
@@ -541,23 +545,53 @@ def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, bk_live, bk
 
 
 def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
-    """Own-Main-Base siege defense (faction-neutral): when a living owned Main Base faces >= BASEDEF_HOST_MIN (3)
-    hostile faction armies within BASEDEF_R (110u), or lifeRatio < BASEDEF_DMG_LR (0.97) with >= BASEDEF_DMG_HOST_MIN
-    (2) hostile armies, cast MEMPBomb only against a mechanical attacker in the base zone. MGearSabotage is excluded because
-    its `apply.alignment = 4` (`Enemy` only) forbids own-owned zones."""
+    """Own-Main-Base siege defense (faction-neutral): when a living owned Main Base faces hostile attackers within
+    BASEDEF_R (110u), cast defensive ops on the base zone (`why='basedef'`):
+      1. MCommunicationJamming (Smugglers) when hostile power >= BASEDEF_HOST_POWER and enemy debuff/support ops
+         are active on the base/zone (strips enemy ops & blocks follow-ups; runs first to avoid jamming our own).
+      2. MEMPBomb against mechanical attackers (`mech == True`, `n_host >= 3` or damaged with `n_host >= 2`).
+      3. MPoisonReserves when hostile power >= BASEDEF_HOST_POWER (no friendly fire).
+      4. MToxicVapors when hostile power >= BASEDEF_HOST_POWER and hostile non-mech power in the base zone is
+         >= BASEDEF_VAP_MIN and >= BASEDEF_VAP_RATIO * friendly non-mech power (avoids gassing our own infantry).
+      5. MCombatDrugs when hostile power >= BASEDEF_HOST_POWER and >= BASEDEF_INF_MIN friendly non-mech defenders.
+    MGearSabotage is excluded because its `apply.alignment = 4` (`Enemy` only) forbids own-owned zones."""
+    from rules.opsbrain.bkjam import _basedef_jam
+
     g = fb.try_()
     fb.op('JTrue', cond=casted, offset='bd_end')
-    memp = o_.held(lst, 'MEMPBomb', 'bd_end')
+
+    def _opt_held(mid):
+        done = _uid('bdh')
+        r = fb.reg(cx.t('logic.faction.Mission'))
+        fb.op('Null', dst=r)
+        m = o_.held(lst, mid, done)
+        fb.op('Mov', dst=r, src=m)
+        fb.label(done)
+        return r
+
+    mjam = _opt_held('MCommunicationJamming')
+    memp = _opt_held('MEMPBomb')
+    mpoi = _opt_held('MPoisonReserves')
+    mvap = _opt_held('MToxicVapors')
+    mdrg = _opt_held('MCombatDrugs')
+    for m_ in (mjam, memp, mpoi, mvap, mdrg):
+        fb.op('JNotNull', reg=m_, offset='bd_scan')
+    fb.op('JAlways', offset='bd_end')
+    fb.label('bd_scan')
     ours = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=ours, offset='bd_end')
     sarr = b.field(state, 'armies')
     fb.op('JNull', reg=sarr, offset='bd_end')
+    pw = o_.helpers['pw']
     si = fb.reg(cx.t('i32'))
     aj = fb.reg(cx.t('i32'))
     n_host = fb.reg(cx.t('i32'))
+    n_inf = fb.reg(cx.t('i32'))
     mech = fb.reg(cx.t('bool'))
+    hpow, h_nonmech, f_nonmech, ap, vcost = (fb.reg(cx.t('f64')) for _ in range(5))
     se = fb.reg(cx.t('ent.Entity'))
     ae = fb.reg(cx.t('ent.Entity'))
+    zero = b.const('f64', 0)
     fb.op('Mov', dst=si, src=b.const('i32', 0))
     b.loop_head('bd_s')
     fb.op('JSGte', a=si, b=b.field(ours, 'length'), offset='bd_end')
@@ -572,32 +606,84 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     o_.attr(bz, opblock, 'bd_s')
     o_.attr(bz, ATTR_NOFIGHT, 'bd_s')
     fb.op('Mov', dst=n_host, src=b.const('i32', 0))
+    fb.op('Mov', dst=n_inf, src=b.const('i32', 0))
     fb.op('Bool', dst=mech, value=False)
+    fb.op('Mov', dst=hpow, src=zero)
+    fb.op('Mov', dst=h_nonmech, src=zero)
+    fb.op('Mov', dst=f_nonmech, src=zero)
     a = _army_loop(fb, b, sarr, b.field(sarr, 'length'), aj, 'bd_a', 'bd_ad')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='bd_a')
-    ao = b.call('ent.Entity.get_owner', a)
-    fb.op('JNull', reg=ao, offset='bd_a')
-    fb.op('JEq', a=ao, b=fac, offset='bd_a')
-    fb.op('JTrue', cond=b.call('ent.Army.isAlly', a, se), offset='bd_a')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, ao), offset='bd_a')
-    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', a, fac), offset='bd_a')
     fb.op('Mov', dst=ae, src=a)
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, se), b=b.const('f64', BASEDEF_R), offset='bd_a')
+    ao = b.call('ent.Entity.get_owner', a)
+    fb.op('JNull', reg=ao, offset='bd_a')
+    fb.op('JEq', a=ao, b=fac, offset='bd_ally')
+    fb.op('JTrue', cond=b.call('ent.Army.isAlly', a, se), offset='bd_ally')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, ao), offset='bd_a')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', a, fac), offset='bd_a')
     fb.op('Incr', dst=n_host)
-    fb.op('JFalse', cond=b.call('ent.Unit.isMechanical', a), offset='bd_a')
+    fb.op('Call1', dst=ap, fun=pw, arg0=a)
+    fb.op('Add', dst=hpow, a=hpow, b=ap)
     fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=bz, offset='bd_a')
+    fb.op('JFalse', cond=b.call('ent.Unit.isMechanical', a), offset='bd_hnm')
     fb.op('Bool', dst=mech, value=True)
     fb.op('JAlways', offset='bd_a')
+    fb.label('bd_hnm')
+    fb.op('Add', dst=h_nonmech, a=h_nonmech, b=ap)
+    fb.op('JAlways', offset='bd_a')
+    fb.label('bd_ally')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', a), offset='bd_a')
+    fb.op('Incr', dst=n_inf)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=bz, offset='bd_a')
+    fb.op('Call1', dst=ap, fun=pw, arg0=a)
+    fb.op('Add', dst=f_nonmech, a=f_nonmech, b=ap)
+    fb.op('JAlways', offset='bd_a')
     fb.label('bd_ad')
-    fb.op('JFalse', cond=mech, offset='bd_s')
     lr = b.call('ent.Entity.get_lifeRatio', se)
-    fb.op('JSGte', a=n_host, b=b.const('i32', BASEDEF_HOST_MIN), offset='bd_go')
-    fb.op('JSLt', a=n_host, b=b.const('i32', BASEDEF_DMG_HOST_MIN), offset='bd_s')
-    fb.op('JSGte', a=lr, b=b.const('f64', BASEDEF_DMG_LR), offset='bd_s')
-    fb.label('bd_go')
-    o_.ztrait(bz, 'TEMPBomb', 'bd_s')
-    o_.cast('MEMPBomb', memp, 'basedef', 'bd_s', zone=bz,
+    # 1) MCommunicationJamming: strip enemy breach/debuff/support ops on our Main Base before casting our own
+    fb.op('JSLt', a=hpow, b=b.const('f64', BASEDEF_HOST_POWER), offset='bd_emp')
+    _basedef_jam(fb, b, cx, o_, mjam, fac, b.field(state, 'time'), se, bz, hpow, n_host, lr, 'bd_emp', casted)
+    fb.op('JTrue', cond=casted, offset='bd_end')
+    # 2) MEMPBomb: strictly gated on mechanical attackers in the base zone
+    fb.label('bd_emp')
+    fb.op('JNull', reg=memp, offset='bd_poi')
+    fb.op('JFalse', cond=mech, offset='bd_poi')
+    fb.op('JSGte', a=n_host, b=b.const('i32', BASEDEF_HOST_MIN), offset='bd_emp_go')
+    fb.op('JSLt', a=n_host, b=b.const('i32', BASEDEF_DMG_HOST_MIN), offset='bd_poi')
+    fb.op('JSGte', a=lr, b=b.const('f64', BASEDEF_DMG_LR), offset='bd_poi')
+    fb.label('bd_emp_go')
+    o_.ztrait(bz, 'TEMPBomb', 'bd_poi')
+    o_.cast('MEMPBomb', memp, 'basedef', 'bd_poi', zone=bz,
             extra=[('s', se), ('nh', fb.dyn(n_host)), ('lr', lr)])
+    fb.op('Bool', dst=casted, value=True)
+    fb.op('JAlways', offset='bd_end')
+    # 3) MPoisonReserves: hostile attack >= BASEDEF_HOST_POWER (no friendly fire)
+    fb.label('bd_poi')
+    fb.op('JSLt', a=hpow, b=b.const('f64', BASEDEF_HOST_POWER), offset='bd_s')
+    fb.op('JNull', reg=mpoi, offset='bd_vap')
+    o_.ztrait(bz, 'TPoisonReserves', 'bd_vap')
+    o_.cast('MPoisonReserves', mpoi, 'basedef', 'bd_vap', zone=bz,
+            extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
+    fb.op('Bool', dst=casted, value=True)
+    fb.op('JAlways', offset='bd_end')
+    # 4) MToxicVapors: hostile non-mech >= BASEDEF_VAP_MIN and >= BASEDEF_VAP_RATIO * friendly non-mech
+    fb.label('bd_vap')
+    fb.op('JNull', reg=mvap, offset='bd_drg')
+    fb.op('JSLt', a=h_nonmech, b=b.const('f64', BASEDEF_VAP_MIN), offset='bd_drg')
+    fb.op('Mul', dst=vcost, a=f_nonmech, b=b.const('f64', BASEDEF_VAP_RATIO))
+    fb.op('JSLt', a=h_nonmech, b=vcost, offset='bd_drg')
+    o_.ztrait(bz, 'TToxicVapors', 'bd_drg')
+    o_.cast('MToxicVapors', mvap, 'basedef', 'bd_drg', zone=bz,
+            extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
+    fb.op('Bool', dst=casted, value=True)
+    fb.op('JAlways', offset='bd_end')
+    # 5) MCombatDrugs: hostile attack >= BASEDEF_HOST_POWER with >= BASEDEF_INF_MIN friendly non-mech defenders
+    fb.label('bd_drg')
+    fb.op('JNull', reg=mdrg, offset='bd_s')
+    fb.op('JSLt', a=n_inf, b=b.const('i32', BASEDEF_INF_MIN), offset='bd_s')
+    o_.ztrait(bz, 'TCombatDrugs', 'bd_s')
+    o_.cast('MCombatDrugs', mdrg, 'basedef', 'bd_s', zone=bz,
+            extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
     fb.op('Bool', dst=casted, value=True)
     fb.op('JAlways', offset='bd_end')
     fb.label('bd_end')

@@ -36,7 +36,7 @@ life per minute, eta s (-1 not occupying, -2 no sample, 1048576 frozen), gain%, 
 centre, ch): ch go (Move sent), fail (Move refused), stay, siege, wait, nodest, rot, worm, strike, camp; go / fail always
 log, the rest once per army per OPZ_LOG_T s. In a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import EMERG_OPZ, _emerg_set, _emerg_held, _campaign_owned
+from rules.armyclaims import EMERG_OPZ, _emerg_set, _emerg_held
 from rules.commands import _move_to, _take_army
 from rules.strike import strike_fresh
 
@@ -222,8 +222,12 @@ def build_opzone(cx, helpers):
     fb.op('Mov', dst=ch, src=fb.string('strike'))
     fb.op('JAlways', offset='oz_log')
     fb.label('oz_nst')
-    _campaign_owned(fb, b, cx, a, t, 'oz_camp', 'oz_nc')
-    fb.label('oz_camp')
+    # Transit campaign marchers CAN sidestep hostile Toxic Vapors / Orbital Strike zones, but units actively
+    # hitting an enemy Main Base stay on the final base-kill.
+    ft = b.call('ent.Entity.getFightingTarget', ae)
+    fb.op('JNull', reg=ft, offset='oz_nc')
+    fts = b.as_a(ft, 'ent.Structure', 'oz_nc')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', fts), offset='oz_nc')
     fb.op('Mov', dst=ch, src=fb.string('camp'))
     fb.op('JAlways', offset='oz_log')
     fb.label('oz_nc')
