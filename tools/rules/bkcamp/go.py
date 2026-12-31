@@ -48,7 +48,8 @@ BC_SOLO_HARD_MIN = 520000.0  # solo minimum floor clamp (x sqrt(hp)); shared wit
 BC_SOLO_URG_MIN_K = 0.40     # urgent solo share of BC_SOLO_HARD_MIN (x sqrt(hp); ~208k in phase.py, ~187k ring floor)
 BC_KS_SOLO_FLOOR_K = 0.90    # non-urgent solo ring gun floor share of BC_SOLO_HARD_MIN (x sqrt(hp); 468k at 100% HP)
 BC_KS_SOLO_DA_K = 1.05       # non-urgent solo ring live-Da floor multiplier (x Da while hp > BC_KS_SOLO_LOW_HP; never discounted by sqrt(hp))
-BC_KS_SOLO_LOW_HP = 0.35     # base lifeRatio at or below which non-urgent solo skips the live-Da parity ring floor
+BC_KS_SOLO_URG_DA_K = 0.75   # urgent/late solo (or lone-on-ring coalition member) live-Da floor multiplier while hp > BC_KS_SOLO_LOW_HP
+BC_KS_SOLO_LOW_HP = 0.35     # base lifeRatio at or below which solo skips the live-Da parity ring floor
 BC_KS_SOLO_PM_K = 0.55       # solo ring bar share of own Pm_post (blocks splinter commit while rest is at home)
 
 
@@ -138,7 +139,7 @@ def _emit_go(c):
         cx, [fb.regs[fac], fb.regs[be], cx.t('f64'), cx.t('f64'), cx.t('f64')],
         gun_floor=BC_SOLO_HARD_MIN * BC_KS_SOLO_FLOOR_K,
         urg_floor=BC_SOLO_HARD_MIN * BC_SOLO_URG_MIN_K * BC_KS_SOLO_FLOOR_K,
-        da_k=BC_KS_SOLO_DA_K, low_hp=BC_KS_SOLO_LOW_HP)
+        da_k=BC_KS_SOLO_DA_K, urg_da_k=BC_KS_SOLO_URG_DA_K, low_hp=BC_KS_SOLO_LOW_HP)
     go_bait_kfl = _emit_go_bait_kfl(
         cx, helpers, [fb.regs[fac], fb.regs[be], cx.t('f64'), cx.t('f64'), fb.regs[dg], cx.t('f64')], new_ids=new_ids)
     if new_ids is not None:
@@ -1038,12 +1039,18 @@ def _emit_go(c):
     kmk = fb.reg(cx.t('f64'))
     fb.op('Mul', dst=kmk, a=q, b=b.const('f64', float(BC_KS_RING_M)))
     fb.op('Mov', dst=kfl, src=kneed)
-    # solo ring floor (`glead` holds solo flag through `ks_rm`): enforces gun floor + live-Da parity on non-urgent solo
+    # solo ring floor (`glead` holds solo flag through `ks_rm`): applies both to true solo (`bcsol`) AND to a
+    # coalition member standing alone on the ring (`ksnm <= 1`, e.g. partners in `gofoot` or not yet arrived).
     fb.op('Bool', dst=glead, value=False)
+    fb.op('JSGt', a=ksnm, b=b.const('f64', 1.0), offset='ks_chk_sol')
+    fb.op('Bool', dst=glead, value=True)
+    fb.op('JAlways', offset='ks_do_sol')
+    fb.label('ks_chk_sol')
     ks_sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsol'), fac_ds)
     fb.op('JNull', reg=ks_sv, offset='ks_fl')
     fb.op('SafeCast', dst=glead, src=ks_sv)
     fb.op('JFalse', cond=glead, offset='ks_fl')
+    fb.label('ks_do_sol')
     fb.op('CallN', dst=kfl, fun=solo_kfl, args=[fac, be, kda, q, kfl])
     fb.label('ks_fl')
     fb.op('CallN', dst=kfl, fun=go_bait_kfl, args=[fac, be, rsum, kda, dg, kfl])

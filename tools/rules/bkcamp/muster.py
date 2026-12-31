@@ -257,8 +257,11 @@ def _emit_muster(c):
     for r_ in (sbait, has_ft, ft_up):
         fb.op('Bool', dst=r_, value=False)
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'bcsbt'), fb.dyn(fac))
-    # Never pick/launch a brand-new foothold capture during Phase 2 (_sweep_orphan_occ + occhold finish running occupations)
-    fb.op('JEq', a=ph, b=b.const('i32', 2), offset='ff_d')
+    # Never pick/launch a brand-new foothold capture during Phase 2 when we already have reachable power to `be`
+    # (`pmo > 0`); when `pmo <= 0` (`gofoot` from `go.py`, every army `gfar`), allow foothold/stepping-stone capture.
+    fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset='ff_p2ok')
+    fb.op('JSGt', a=pmo, b=zero, offset='ff_d')
+    fb.label('ff_p2ok')
     # Also skip launching a brand-new footcap in Phase 1 when the target base is already <= 45% HP and staging exists.
     fb.op('JNotEq', a=ph, b=b.const('i32', 1), offset='ff_p1ok')
     fb.op('JNull', reg=stg, offset='ff_p1ok')

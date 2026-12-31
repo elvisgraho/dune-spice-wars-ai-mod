@@ -238,10 +238,11 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(fac))
     bstg_fn = build_border_staged(cx, new_ids=new_ids)
     # Real coalition-partner fast path: when we have an active `V_TGT` (`PLAN_LEVEL >= 1`, at war with `V_TGT`) and
-    # `sender != V_TGT` / `bkl` is NOT an imminent solo finisher (`REAL_ETA > 15d`, `CHOAM < 35%`), accept a bare
-    # Normal `ImproveRelations` truce from a trusted, non-border-staged, real-war ally (`build_real_war_ally`) on whom
-    # we hold no siege (`psh == null`). Breaks multi-mod late-game deadlocks where a genuine coalition ally crossed
-    # generic >= 18k Hegemony / >= 20% CHOAM (`cveto`) or `V_TGT2` (`ST_LEADER`), while keeping every anti-exploit rule.
+    # `sender != V_TGT` / `bkl` is NOT an imminent solo finisher (`REAL_ETA > 15d`, `CHOAM < 35%`) — OR when `V_TGT`
+    # itself is an imminent threat (`REAL_ETA[V_TGT] <= 15d`) strictly closer to winning than `sender`
+    # (`REAL_ETA[V_TGT] < REAL_ETA[sender]`), so strong non-leaders can truce to stop the #1 leader instead of fighting
+    # each other — accept a bare Normal `ImproveRelations` truce from a trusted, non-border-staged, real-war ally
+    # (`build_real_war_ally`) on whom we hold no siege (`psh == null`).
     fb.op('JNull', reg=vt_v, offset='no_coal')
     vt_f = b.as_a(vt_v, 'ent.Faction', 'no_coal')
     fb.op('JEq', a=vt_f, b=sender, offset='no_coal')
@@ -251,10 +252,19 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('JNull', reg=cbkl, offset='cp_nbkl')
     fb.op('JEq', a=b.as_a(cbkl, 'ent.Faction', 'cp_nbkl'), b=sender, offset='no_coal')
     fb.label('cp_nbkl')
-    ceta = fb.reg(cx.t('f64'))
-    _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), sender, 'cp_eta_ok', dst=ceta)
+    ceta, veta = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ceta, src=b.const('f64', ETA_MAX))
+    fb.op('Mov', dst=veta, src=b.const('f64', ETA_MAX))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), sender, 'cp_s_miss', dst=ceta)
+    fb.label('cp_s_miss')
+    _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), vt_f, 'cp_v_miss', dst=veta)
+    fb.label('cp_v_miss')
+    # When the active primary leader is an imminent threat (<= COAL_FIN_ETA_D) and strictly closer to winning than
+    # `sender` (veta < ceta), bypass the solo-finisher ETA/CHOAM blocks so non-leaders can coalesce against #1.
+    fb.op('JSGt', a=veta, b=b.const('f64', COAL_FIN_ETA_D), offset='cp_fin_chk')
+    fb.op('JSLt', a=veta, b=ceta, offset='cp_ch_ok')
+    fb.label('cp_fin_chk')
     fb.op('JSLte', a=ceta, b=b.const('f64', COAL_FIN_ETA_D), offset='no_coal')
-    fb.label('cp_eta_ok')
     croutes = raw_routes(fb, b, cx, state)
     crbit = fb.reg(cx.t('i32'))
     fb.op('And', dst=crbit, a=croutes, b=b.const('i32', 2))

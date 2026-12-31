@@ -73,6 +73,16 @@ def _camp_holds(fb, b, cx, fac, ve, held, base):
     fb.op('JNotEq', a=vo, b=bkt, offset=u + 'n')
     fb.label(u + 'o')
     _camp_live(fb, b, cx, fac, bkt, u + 'n', base)
+    # If our faction has a fresh PM_POST == 0 for `base` (`gofoot`: zero reachable power to the leader's base),
+    # do not hold armies out of leader-village pressure (foothold captures claim their own armies via `CLAIMED`/`tkp`).
+    pm_q = fb.reg(cx.t('f64'))
+    bks.power_post(fb, b, fb.dyn(fac), fb.dyn(base), _global_map(fb, b, cx, bks.P_POST_B),
+                   _global_map(fb, b, cx, bks.P_POST_T), b.field(_state(fb, b, cx), 'time'), BK_LIVE_T, pm_q, u + 'h')
+    pm_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PM_POST), fb.dyn(fac))
+    fb.op('JNull', reg=pm_v, offset=u + 'h')
+    fb.op('SafeCast', dst=pm_q, src=pm_v)
+    fb.op('JSLte', a=pm_q, b=b.const('f64', 0), offset=u + 'n')
+    fb.label(u + 'h')
     fb.op('Bool', dst=held, value=True)
     fb.label(u + 'n')
 
@@ -176,7 +186,8 @@ def _owned_raidsup(fb, b, cx, helpers, y, cho, tdy, sd, ve, ok, long_occ=None):
     fb.label(u + 'sdnr')
 
     # Level-1 disrupt strike on the leader's own village keeps its one-way waiver (world.py:785-803); extend to
-    # level-2 `mode: press` (`PRESS_CUT`) armies carrying a fresh `SPARE_ARMY` stamp so released spares don't fail `sup_full`.
+    # level-2 `mode: press` (`PRESS_CUT`, where base kill cannot finish in time and `_camp_holds` already excluded
+    # base-held armies) and `gofoot` members (`PM_POST <= 0`, zero reachable power to the leader's base).
     sdo = b.call('ent.Entity.get_owner', ve)
     fb.op('JNull', reg=sdo, offset=u + 'owno')
     fb.op('JNull', reg=cho, offset=u + 'owno')
@@ -187,9 +198,14 @@ def _owned_raidsup(fb, b, cx, helpers, y, cho, tdy, sd, ve, ok, long_occ=None):
     owi = fb.reg(i32)
     fb.op('SafeCast', dst=owi, src=owv)
     fb.op('JSLte', a=owi, b=b.const('i32', 1), offset=u + 'owok')
-    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(cho)), offset=u + 'owno')
-    ow_sp = _age(fb, b, cx, _global_map(fb, b, cx, bks.SPARE_ARMY), y, tnow, u + 'owno')
-    fb.op('JSGt', a=ow_sp, b=b.const('f64', SPARE_FRESH), offset=u + 'owno')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PRESS_CUT), fb.dyn(cho)), offset=u + 'owok')
+    ow_pm = fb.reg(f64)
+    ow_t = _age(fb, b, cx, _global_map(fb, b, cx, bks.P_POST_T), cho, tnow, u + 'owno')
+    fb.op('JSGt', a=ow_t, b=b.const('f64', BK_LIVE_T), offset=u + 'owno')
+    ow_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PM_POST), fb.dyn(cho))
+    fb.op('JNull', reg=ow_pv, offset=u + 'owno')
+    fb.op('SafeCast', dst=ow_pm, src=ow_pv)
+    fb.op('JSGt', a=ow_pm, b=b.const('f64', 0), offset=u + 'owno')
     fb.label(u + 'owok')
     fb.op('Mov', dst=rsw, src=b.const('i32', 0))
     fb.op('Bool', dst=ok, value=True)

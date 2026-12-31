@@ -256,10 +256,12 @@ def emit_pri_foot_guard(fb, b, cx, fac, vsm, ocap, oce, ffv, ffbs, ffau, ffpm, f
     fb.label(u + 'd')
 
 
-def _emit_solo_kfl(cx, arg_types, *, gun_floor, urg_floor, da_k, low_hp):
+def _emit_solo_kfl(cx, arg_types, *, gun_floor, urg_floor, da_k, urg_da_k, low_hp):
     """Compute solo ring floor `kfl` (own HL fn, 0 regs in build_bk_campaign).
     `(fac, be, kda, bsc, kfl) -> f64`:
-    - Urgent solo (`bcurg[fac]` True or `bcsfl[fac]` False): `max(kfl, urg_floor * bsc)`.
+    - Urgent/late solo (`bcurg[fac]` True or `bcsfl[fac]` False): `max(kfl, urg_floor * bsc)` plus
+      `max(..., urg_da_k * kda)` while `be.lifeRatio > low_hp` (prevents 1-7 unit solo trickle suicide into a full
+      defending army + base guns while still allowing urgent stacks and low-HP finishes).
     - Non-urgent solo: `max(kfl, gun_floor * bsc)` plus `max(..., da_k * kda)` while `be.lifeRatio > low_hp`
       (living enemy army `kda` is NEVER discounted by `bsc = sqrt(hp)`)."""
     fb = FB(cx, arg_types, cx.t('f64'))
@@ -292,6 +294,11 @@ def _emit_solo_kfl(cx, arg_types, *, gun_floor, urg_floor, da_k, low_hp):
     fb.op('JAlways', offset='sk_ret')
     fb.label('sk_urg')
     fb.op('Mul', dst=req, a=bsc, b=b.const('f64', float(urg_floor)))
+    fb.op('JSGte', a=ret, b=req, offset='sk_uda')
+    fb.op('Mov', dst=ret, src=req)
+    fb.label('sk_uda')
+    fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', float(low_hp)), offset='sk_ret')
+    fb.op('Mul', dst=req, a=kda, b=b.const('f64', float(urg_da_k)))
     fb.op('JSGte', a=ret, b=req, offset='sk_ret')
     fb.op('Mov', dst=ret, src=req)
     fb.label('sk_ret')

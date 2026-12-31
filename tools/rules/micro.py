@@ -375,6 +375,18 @@ def _keep_reposition(fb, b, cx, army, now, keep):
     fb.label(free)
 
 
+def _keep_attack(fb, b, cx, army, now, keep):
+    """Keep another WarZone's Reposition from overwriting a fresh, still-valid Attack within ATK_RESEND_T."""
+    free = _uid('atk_free')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, 'amt'), army, now, free)
+    fb.op('JSGte', a=age, b=b.const('f64', ATK_RESEND_T), offset=free)
+    tg = _map_val(fb, b, cx, _global_map(fb, b, cx, 'amg'), army, free, typ='ent.Entity')
+    fac = b.call('ent.Entity.get_owner', army)
+    _check_cached_target(fb, b, cx, fac, tg, free)
+    fb.op('JAlways', offset=keep)
+    fb.label(free)
+
+
 def _resend_pre(cx, helpers, fb, b, args, skip):
     """attack-resend (traps its own errors; sets `skip`). Returns the options register to send and its post-call stamp
     emitter. The check: the Attack site (AIUnits.hx:1081) sends doAction(ArmyFight / ArmySiege, target) whenever the army's
@@ -620,7 +632,14 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.op('JAlways', offset='st_h')
     fb.label('st_s')
     lgs = b.as_a(lg, 'ent.Structure', 'send')
-    b.as_a(te, 'ent.Structure', 'send')
+    b.as_a(te, 'ent.Structure', 'st_sa')
+    fb.op('JAlways', offset='st_sm')
+    fb.label('st_sa')
+    # Away from a structure to a close enemy army (<= STICK_R) is a real switch; a distant army in another WarZone is not.
+    aes = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=aes, src=army)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', aes, te), b=b.const('f64', STICK_R), offset='send')
+    fb.label('st_sm')
     fb.op('Mov', dst=lge, src=lgs)
     fb.label('st_h')
     _check_cached_target(fb, b, cx, 3, lge, 'send')
@@ -639,10 +658,8 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     ae2 = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ae2, src=army)
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ae2, lge), b=b.const('f64', STICK_R), offset='st_near')
-    # Two fights can click different distant armies every half-second, even within one tick.
-    # Keep the accepted approach for its resend window. A close enemy or group assignment still wins.
-    b.as_a(lge, 'ent.Army', 'send')
-    b.as_a(te, 'ent.Army', 'send')
+    # Two fights can click different distant targets (armies or structures) every half-second, even within one tick.
+    # Keep the accepted approach for its resend window. A close target (<= STICK_R) or group assignment still wins.
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ae2, te), b=b.const('f64', STICK_R), offset='send')
     fb.op('SafeCast', dst=q, src=lt)
     fb.op('Sub', dst=q, a=t, b=q)
@@ -818,6 +835,7 @@ def _repos_pre(cx, helpers, fb, b, args, skip):
     now = b.field(_state(fb, b, cx), 'time')
     skip_withdrawing(fb, b, cx, army, now, 'rp_skip')
     skip_focus(fb, b, cx, army, now, 'rp_skip')
+    _keep_attack(fb, b, cx, army, now, 'rp_skip')
     deploy_micro_block(fb, b, cx, army, now, 'reposition', None, 'rp_skip')
     et_t = cx.code.types[args[2]].definition.fields[0].type.value
     tg = fb.reg(et_t)
@@ -998,6 +1016,7 @@ def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
     fb.op('JAlways', offset='rg_held')
     fb.label('rg_so_no')
     skip_focus(fb, b, cx, 2, now, 'rg_held')
+    _keep_attack(fb, b, cx, 2, now, 'rg_keep')
     mv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'ourmv'), fb.dyn(ae))
     fb.op('JNull', reg=mv, offset='rg_rp_chk')
     fb.op('SafeCast', dst=q, src=mv)
