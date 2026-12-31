@@ -7,7 +7,7 @@ from rules.commands import _patrol_to, _treason_target
 from rules.travel import require_walk_budget
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.phase import BC_DMG_HOLD_HP, BC_KS_KIT_WAIT, BC_SOLO_URG_ETA, BC_URG_ETA
-from rules.bkcamp.capmode import emit_foothold_keep
+from rules.bkcamp.capmode import emit_foothold_keep, lost_occupation, mark_enemy_occupation
 from rules.bkcamp.capkeep import (_untarget_left, bait_free_pay, bait_rank, bait_sync, emit_footann_anchor,
                                     ff_att_r_gate, ff_gather_point, ff_militia_add, ff_owner_pw_floor, ff_send_cap,
                                     occ_uncontested_mine, occhold_recenter, owned_member, siege_ours,
@@ -19,7 +19,7 @@ from rules.bkcamp.gohelper import emit_pri_foot_guard
 from rules.focus import focus_assigned
 from rules.bkcamp.vleg import (BC_VIL_ARR, _ff_shuttle_dispatch, _p0_shuttle_sweep, _village_leg, emit_chain_eta_guard,
                                emit_deny_eta_guard, emit_deny_fallback, emit_foot_idle_active, ff_bar_k,
-                               dispatch_capture, footgo_sup_guard, foothold_supply)
+                               FF_CLOSE, FF_REFILL, FF_WALKING, capture_readiness, dispatch_capture, foothold_supply)
 from rules.bkcamp.vsguard import scheduled_departure
 from rules.bkcamp.vstrike import (BC_FF_K_SOLO, VS_FRESH, vs_back, vs_held, vs_if, vs_l2, vs_launch, vs_leader_vil, vs_need,
                                     vs_open, vs_p0_yield, vs_power, vs_rank, vs_skip_check, vs_solo_bait_cand,
@@ -122,6 +122,7 @@ def _emit_muster(c):
      j, ld, lo, mlen, mm_, my, n, ok, orders, ph, pm, pmo, pw, relo, relq, spo, spq, st, stg, t, vs2, vsm, zero,) = _take(c, '_ours_claimed _route_move att b bcmc be cfh cpm ctrl cx dd dg fac fb ffcap ffneed ffsp free helpers j ld lo '
         'mlen mm_ my n ok orders ph pm pmo pw relo relq spo spq st stg t vs2 vsm zero')
     fb.label('mu_start')  # (also a go member with no campaign armies: it musters / takes its foothold or step)
+    lost = lost_occupation(c)
     # muster / regroup: free armies to our staging structure (found above)
     # a foothold siege (user 2026-10-24: try to take a foothold near the base): a leader village within BC_FOOT_NEAR of
     # B besieged / occupied by another plan member: our muster armies back it there instead of staging (they shoot
@@ -338,8 +339,10 @@ def _emit_muster(c):
         skip_other_occhold(fb, b, cx, helpers, ffa, tgt, lp, new_ids=c.new_ids, tmp=ok)
         ff_att_r_gate(fb, b, att, vsm, sbait, ffa, tgt, ld, BC_ATT_R, lp, lp + '_c')
         fb.label(lp + '_c')
-        # one the muster would refill first (BC_DEP_LIFE / BC_DEP_SUP, away from the village) isn't counted
-        fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffa, tgt), b=b.const('f64', BC_DR_AT), offset=lp + '_w2')
+        # A nearby staging point does not make an army a besieger. Price the same departure as the gather pass.
+        readiness = capture_readiness(c, ffa, tgt)
+        fb.op('JEq', a=readiness, b=b.const('i32', FF_REFILL), offset=lp + '_rf')
+        fb.op('JEq', a=readiness, b=b.const('i32', FF_CLOSE), offset=lp + '_w2')
         _refill_gate(fb, b, cx, ffa, lp + '_rf', lp + '_w', q=ffq)
         # ... nor one that cannot walk to the village with BC_VIL_ARR left (the claim loop's own gate, `_village_leg`): it would stand
         # in the pack's count and never go (killplan 20261218-043714: P 320k counted, no army walked)
@@ -568,6 +571,13 @@ def _emit_muster(c):
     fb.op('JFalse', cond=ffth, offset='ffl_tk')
     fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_THIRD_KEY))
     fb.label('ffl_tk')
+    # After being driven off, prefer a comparable route within one gathering leg on this selection.
+    # Keep the original target eligible. Pins, bait and coordinated strike rankings still take precedence.
+    fb.op('JNotEq', a=ffc, b=lost, offset='ffl_retry')
+    fb.op('JTrue', cond=vsm, offset='ffl_retry')
+    fb.op('JTrue', cond=sbait, offset='ffl_retry')
+    fb.op('Add', dst=ffq, a=ffq, b=b.const('f64', BC_FF_GATHER_D))
+    fb.label('ffl_retry')
     # reach first (killplan 173548: Smugglers took Run-riyah, 610 from the base, out of the march's reach: `pmx` `gfar` = `po` for
     # 1300 s, while the guarded Tab-Al'nun / Birnin ranked ahead of Za-iel 447 and Zay-dak 533, whose capture put the armies in
     # reach; progress.md "Foothold chain"): a candidate that does not bring the base in reach ranks after every one that does; among
@@ -683,6 +693,7 @@ def _emit_muster(c):
     b.call('haxe.ds.ObjectMap.remove', ffbv, fb.dyn(ffv))
     fb.op('JAlways', offset='ff_log')
     fb.label('ff_ann')
+    mark_enemy_occupation(fb, b, cx, fac, ffv)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.FOOT_ANNEX), fb.dyn(fac), fb.dyn(ffv))  # held through a go
     emit_footann_anchor(fb, cx, helpers, fac, ffv, new_ids=c.new_ids, void=c.void)
     fb.label('ff_log')
@@ -940,10 +951,11 @@ def _emit_muster(c):
     _skip_bk_excluded(c, ffga, 'ffgl')
     _ff_available(ffga, ffv, 'ffgl_free', 'ffgl')
     skip_other_occhold(fb, b, cx, helpers, ffga, ffv, 'ffgl', new_ids=c.new_ids, tmp=ok)
-    footgo_sup_guard(fb, b, cx, fac, ffga, ffv, None, 'ffgl', helpers=helpers, new_ids=c.new_ids, tmp=ok)
+    gathered = capture_readiness(c, ffga, ffv)
+    fb.op('JEq', a=gathered, b=b.const('i32', FF_REFILL), offset='ffgl')
     # ... and only one that can walk to the village with BC_VIL_ARR left (the claim loop's gate: an army it refuses never goes, so its power
     # must not open the launch; killplan 20261218-043714 `footgo` x3, no army walked)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ffga, ffv), b=b.const('f64', BC_DR_AT), offset='ffgl_c')
+    fb.op('JEq', a=gathered, b=b.const('i32', FF_CLOSE), offset='ffgl_c')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ffga), b=_ratio(fb, b, BC_DEP_LIFE), offset='ffgl')
     fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', ffga), b=b.const('f64', 0), offset='ffgl_c')
     ffge, fftg = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
@@ -1007,11 +1019,6 @@ def _emit_muster(c):
     ngl, ngs = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # armies this pass's village gate refused on life / on the walk's supply (`mskip`)
     fb.op('Mov', dst=ngl, src=b.const('i32', 0))
     fb.op('Mov', dst=ngs, src=b.const('i32', 0))
-    muwk = fb.reg(cx.t('bool'))  # our capture's go is out (`footgo` within BC_FF_GO_T): its armies already off our land are not refused on the walk's supply
-    fb.op('Mov', dst=muwk, src=ffgo)
-    fb.op('JNotNull', reg=ffv, offset='muwk_d')
-    fb.op('Bool', dst=muwk, value=False)
-    fb.label('muwk_d')
     ngm = fb.reg(cx.t('f64'))  # lowest supply among the armies the walk gate refused this pass (`mskip` `sp`)
     p0yld = fb.reg(cx.t('bool'))
     vs_p0_yield(fb, b, cx, fac, ld, ph, village, t, zero, ngm, p0yld, BC_URG_ETA, BC_SOLO_URG_ETA, BC_ANN_YIELD_S, BC_ANN_YIELD_AU)
@@ -1049,10 +1056,9 @@ def _emit_muster(c):
     skip_withdrawing(fb, b, cx, x, t, 'mu')
     # refill first (user 2026-10-25: Harkonnen turned back with bleeding units; it could have resupplied first): below
     # BC_DEP_SUP supply or BC_DEP_LIFE life it isn't mustered: vanilla resupplies it
-    # ... except at our capture (within BC_DR_AT of it): its besiegers stay on it (review 2026-10-25)
-    fb.op('JNull', reg=ffv, offset='muw_g')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='muw_ok')
-    fb.label('muw_g')
+    # Already committed besiegers keep walking. Fresh troops in the same radius still need a viable leg.
+    march = capture_readiness(c, x, ffv)
+    fb.op('JEq', a=march, b=b.const('i32', FF_CLOSE), offset='muw_ok')
     fb.op('JTrue', cond=cfm, offset='muw_ok')  # held marcher: no refill gate, it walks to staging
     fb.op('JNull', reg=village, offset='muw_bs')
     # a village (our capture / the partner's foothold): the army must arrive with the walk paid and BC_VIL_ARR left, not the base
@@ -1062,6 +1068,10 @@ def _emit_muster(c):
     fb.op('Mov', dst=muv, src=x)
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', x), b=_ratio(fb, b, BC_DEP_LIFE), offset='mu_gl')
     fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', x), b=b.const('f64', 0), offset='muw_ok')
+    muwk = b.var_bool(False)
+    fb.op('JNotEq', a=march, b=b.const('i32', FF_WALKING), offset='muw_leg')
+    fb.op('Bool', dst=muwk, value=True)
+    fb.label('muw_leg')
     _village_leg(fb, b, cx, helpers, fac, muv, mgt, b.call('ent.Army.get_supply', x), 'mu_gs', walker=muwk, army=x, new_ids=c.new_ids, tmp=ok)
     fb.op('JAlways', offset='muw_ok')
     fb.label('mu_gl')  # refused on life (counted for the `mskip` row)
@@ -1078,10 +1088,8 @@ def _emit_muster(c):
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JTrue', cond=ok, offset='mu_ok')
     # Live Resupply (ot=4) refills first (including kit-wait released armies): never reclaim before it finishes;
-    # besiegers within BC_DR_AT of our active capture `ffv` stay on it.
-    fb.op('JNull', reg=ffv, offset='mu_rk')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', x, ffv), b=b.const('f64', BC_DR_AT), offset='mu_nrs')
-    fb.label('mu_rk')
+    # only active besiegers stay on their capture.
+    fb.op('JEq', a=march, b=b.const('i32', FF_CLOSE), offset='mu_nrs')
     muo = fb.reg(cx.t('logic.ai.AIOrder'))
     _order_of(fb, b, cx, fac, x, muo, 'mu_nrs')
     muix = fb.reg(cx.t('i32'))
@@ -1109,7 +1117,9 @@ def _emit_muster(c):
     fb.op('JTrue', cond=cfm, offset='mu_att')
     fb.op('Call1', dst=ok, fun=helpers['occhold'], arg0=x)
     fb.op('JTrue', cond=ok, offset='mu_nsp')  # active village occupier stays claimed even when ffv's ffcap is full
-    footgo_sup_guard(fb, b, cx, fac, x, ffv, ffgo, 'mu_gs', helpers=helpers, new_ids=c.new_ids, tmp=ok)
+    fb.op('JFalse', cond=ffgo, offset='mu_cap')
+    fb.op('JEq', a=march, b=b.const('i32', FF_REFILL), offset='mu_gs')
+    fb.label('mu_cap')
     ff_send_cap(fb, b, att, vsm, x, ffv, be, ffsp, ffcap, BC_ATT_R, 'mu', 'mu_fok', sbait=sbait)
     fb.label('mu_fok')
     fb.op('JAlways', offset='mu_ac')

@@ -60,6 +60,7 @@ FOOT_CLAIM_T = 'bcffvt'  # village -> when that claim was made / refreshed
 FOOT_GO = 'bcffgo'     # faction -> actual departure time of its current capture pack
 FOOT_GO_V = 'bcffgov'  # faction -> village at departure
 FOOT_GO_O = 'bcffgoo'  # faction -> owner at departure (null for neutral)
+FOOT_OCC = ('bcffocc', 'bcffocco')  # faction -> village and enemy owner when our Annex/Liberate started
 FOOT_SEEN = 'bcffsn'   # village -> last time our capture's siege of it was seen live (go.py's hold: a seen siege that is gone is lost)
 FOOT_CAND = 'bcffc'    # neutral village -> time a member's foothold / step scan last held it as a candidate (raid leaves it: FOOT_HOLD)
 

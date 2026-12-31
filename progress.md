@@ -27,6 +27,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Village assaults (offline checks only, matches #184 and #187 reviewed).** In #187
+  Harkonnen launched at Arnram at `g=7760` and `8020`. Annex started at `7890`, `8110`
+  and `8145`, with Atreides still owning the village. At `7905` the first occupation and
+  siege were gone while the 180 s departure window was still open. In #184 the force at
+  Sin-Al'nit went from ready to short as threat rose from 96k to 306k over five seconds
+  (`g=6735–6740`). Keep checking reinforcement strength after launch.
+  - Check `footlost` against `footsg`, fresh `footgo` and ownership changes. Watch for
+    repeated failed Annex starts and for lost opportunities if the regroup delays a retry.
+    Compare `footcap`, `mskip`, `pack` and `stay` for nearby armies leaving home versus
+    committed troops continuing a siege.
 - **Harkonnen follow-up on `b9209e1`:**
   - Run a full 35m Harkonnen sweep (`hark-sce`, `hark-afv`, `hark-acs`) on `b9209e1` to measure the combined impact of `725f18d` (econ/Maint/tdem) + `b9209e1` (urgent `ph=0 -> 1` muster), and investigate why Harkonnen still trails slightly in late-game Hegemony / Phase-0 mobilization against Insane AI (`#187` `25,962` at `g=8,160`).
 - **Corrino Political victory & non-core follow-up:**

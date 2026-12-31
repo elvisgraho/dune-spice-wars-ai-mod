@@ -808,6 +808,18 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
   The Manpower wait uses the smallest power shortfall at a single village. Both `footx pb`
   (available strength) and `pn` (required strength) describe that candidate. Retreating armies
   are unavailable. Fighters count only near the objective with a current campaign assignment.
+  - **Village departures (`bkcamp/vleg.py`).** Only controllable ground troops other than
+    harvesters and Assassins set the supply range. A fresh assault on hostile ground needs
+    55% supply and a viable walk, including inside the 300-unit direct siege radius where
+    dispatch skips shuttles. An occupier can stay. An assigned army off safe ground gets
+    the marching allowance only during a live siege or a fresh departure for that village
+    and owner. Only non-mechanical troops can use an active Supply Drop below the reserve.
+  - **Interrupted occupations (`bkcamp/capmode.py`).** After an accepted enemy Annex or
+    Liberate, losing both occupation and siege while ownership stays unchanged clears the
+    matching departure and claim. A fresh claim produces `footlost`. In that selection
+    pass ordinary distance scoring adds one gathering leg to the lost village. It can still
+    win, but another attempt must assemble again. Pins, bait and joint strikes retain their
+    target priorities.
 - **Go, march, ring and commit (`bkcamp/go.py`, `bkcamp/gobasis.py`, `bkcamp/cfhold.py`,
   `opsbrain/bkjam.py`, `warready.py`).** Stacks form on own staging and depart per army by
   `getSpeed` to hit `kdue` together (`BC_ARR_RING` 130; no enemy-land rendezvous); first late send

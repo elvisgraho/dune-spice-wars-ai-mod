@@ -13,11 +13,13 @@ Separates short foothold village legs from long base-kill marches (`_arrive_gate
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.commands import _if_rejected, _patrol_to
-from rules.bkcamp.capkeep import nearest_nodrain_struct
+from rules.bkcamp.capkeep import nearest_nodrain_struct, owned_member, siege_ours
 from rules.bkcamp.footdiag import emit_pack_decision
 from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.supply import sdrop_active
 from rules.travel import RLEN_HOPS
 from rules.vheg import heg_emerg_tier, vic_emerg_tier
+from rules.world import _is_assassin
 
 BC_VIL_ARR = 30 * SUP_DRAIN_S + SUP_RESERVE  # supply an army must still hold on reaching a village it will besiege: ~30 s of drain (the
                                              # militia fight until the occupation range is entered, where the drain stops: `isInHostileZone` false in `isInOccupationRange`)
@@ -48,6 +50,8 @@ def foothold_supply(fb, b, cx, helpers, fac, my, mlen, ffms, ffdrop, zero):
     ffma = _army_loop(fb, b, my, mlen, ffmj, 'ffm', 'ffmd')
     fb.op('JNotNull', reg=b.field(ffma, 'harvestComponent'), offset='ffm')
     fb.op('JFalse', cond=b.call('ent.Unit.hasControl', ffma), offset='ffm')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', ffma), offset='ffm')
+    _is_assassin(fb, b, cx, ffma, 'ffm')
     max_sup = b.call('ent.Army.get_maxSupply', ffma)
     fb.op('JSGte', a=ffms, b=max_sup, offset='ffm_drop')
     fb.op('Mov', dst=ffms, src=max_sup)
@@ -320,6 +324,8 @@ def _emit_vleg_shuttle(cx, helpers, hub_fn, new_ids=None):
     res = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=res, value=False)
     hub = fb.reg(cx.t('ent.Entity'))
+    # Dispatch always walks inside direct siege range. A flight cannot cover this leg.
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', src, tgt), b=b.const('f64', BC_DR_AT), offset='vs_d')
     fb.op('CallN', dst=hub, fun=hub_fn, args=[fac, src, tgt, b.const('f64', FF_SHUTTLE_GAIN)])
     fb.op('JNull', reg=hub, offset='vs_d')
     leg = fb.reg(cx.t('f64'))
@@ -545,6 +551,7 @@ def _emit_p0_shuttle(cx, helpers, free, arg_types, new_ids=None):
     fb.op('JNotNull', reg=b.field(x, 'harvestComponent'), offset='p0s_l')
     fb.op('JTrue', cond=b.call('ent.Unit.isFlying', x), offset='p0s_l')
     fb.op('JFalse', cond=b.call('ent.Unit.hasControl', x), offset='p0s_l')
+    _is_assassin(fb, b, cx, x, 'p0s_l')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', x), offset='p0s_l')
     fb.op('Mov', dst=xe, src=x)
     # Already stationed near forward hub: keep `p0stg` fresh (even during brief Solari dips or heal) so vanilla
@@ -936,88 +943,67 @@ def ff_bar_k(fb, b, cx, helpers, st, fac, ld, tgt, dst, *, base_k=1.5, solo_k=1.
     fb.op('Call4', dst=dst, fun=helpers[key], arg0=st, arg1=fac, arg2=ld, arg3=tgt)
 
 
-def _emit_footgo_sup_guard(cx):
-    """Standalone HL helper: `(fac, x, ffv) -> bool`, True when `x` should be skipped from hostile-zone `footgo` on
-    `ffv`. Enforces `supplyRatio < FF_GO_SUP_MIN` (0.55) on departure (`x` on `_nodrain_zone` or `CAPTURE_TARGET[x] != ffv`);
-    once already committed (`CAPTURE_TARGET[x] == ffv`) and marching off `_nodrain_zone`, keeps `CLAIMED` renewal down to
-    `DR_HOLD_SUP` / `LIFE_CRIT` (matching `vleg.py` `walker=muwk` and `heal/picks.py`)."""
-    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity')], cx.t('bool'))
+FF_REFILL, FF_FRESH, FF_WALKING, FF_CLOSE = range(4)
+
+
+def _build_capture_readiness(cx):
+    """Price a new departure unless this army is already occupying or walking in a live assault."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Army'), cx.t('ent.Entity'), cx.t('f64')], cx.t('i32'))
     b = B(fb)
-    fac, x, ffv = 0, 1, 2
-    res = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=res, value=False)
+    fac, army, village, now = range(4)
+    state = b.var_i32(FF_REFILL)
     guard = fb.try_()
-    fb.op('JNull', reg=fac, offset='end')
-    fb.op('JNull', reg=x, offset='end')
-    fb.op('JNull', reg=ffv, offset='end')
-    ocs = b.field(x, 'occupiedStructure')
-    fb.op('JNull', reg=ocs, offset='chk_z')
-    oce = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=oce, src=ocs)
-    fb.op('JEq', a=oce, b=ffv, offset='end')
-    fb.label('chk_z')
-    vz = b.call('ent.Entity.get_zone', ffv)
-    fb.op('JNull', reg=vz, offset='chk_dep')
-    _nodrain_zone(fb, b, cx, fac, vz, 'chk_dep')
+    fb.op('JNull', reg=village, offset='fresh')
+    fb.op('JEq', a=b.field(army, 'occupiedStructure'), b=village, offset='close')
+    # Gathering also stamps CAPTURE_TARGET. Require actual departure or contact with this village.
+    owned_member(fb, b, cx, army, village, 'member')
+    fb.op('JAlways', offset='departure')
+    fb.label('member')
+    zone = b.call('ent.Entity.get_zone', army)
+    fb.op('JNull', reg=zone, offset='departure')
+    _nodrain_zone(fb, b, cx, fac, zone, 'offland')
+    fb.op('JAlways', offset='departure')
+    fb.label('offland')
+    siege_ours(fb, b, cx, fac, village, 'march')
+    age = bks.foot_go_age(fb, b, cx, fac, village, now, 'departure')
+    fb.op('JSGt', a=age, b=b.const('f64', BC_FF_GO_T), offset='departure')
+    fb.label('march')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, LIFE_CRIT), offset='end')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', army), offset='viable')
+    share = _supply_share(fb, b, cx, army, 'viable')
+    fb.op('JSGte', a=share, b=_ratio(fb, b, DR_HOLD_SUP), offset='viable')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', army), offset='end')
+    sdrop_active(fb, b, cx, fac, army, 'viable', 'end')
+    fb.label('viable')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', army, village), b=b.const('f64', BC_DR_AT), offset='close')
+    fb.op('Mov', dst=state, src=b.const('i32', FF_WALKING))
     fb.op('JAlways', offset='end')
-    fb.label('chk_dep')
-    cap = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(x))
-    fb.op('JNull', reg=cap, offset='chk_s')
-    cape = fb.reg(cx.t('ent.Entity'))
-    fb.op('SafeCast', dst=cape, src=cap)
-    fb.op('JNotEq', a=cape, b=ffv, offset='chk_s')
-    xz = b.call('ent.Entity.get_zone', x)
-    fb.op('JNull', reg=xz, offset='chk_off')
-    _nodrain_zone(fb, b, cx, fac, xz, 'chk_off')
-    fb.op('JAlways', offset='chk_s')
-    fb.label('chk_off')
-    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', x), b=_ratio(fb, b, LIFE_CRIT), offset='skip')
-    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', x), offset='end')
-    qc = _supply_share(fb, b, cx, x, 'end')
-    fb.op('JSGte', a=qc, b=_ratio(fb, b, DR_HOLD_SUP), offset='end')
-    fb.op('JNull', reg=xz, offset='skip')
-    zv = b.call('haxe.ds.ObjectMap.get', _fac_map(fb, b, cx, bks.DROP_ZONES, fac), fb.dyn(xz))
-    fb.op('JNull', reg=zv, offset='skip')
-    qt, qz = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    _safe_time(fb, b, cx, qt, 'skip')
-    fb.op('SafeCast', dst=qz, src=zv)
-    fb.op('JSGt', a=qz, b=qt, offset='end')
-    fb.op('JAlways', offset='skip')
-    fb.label('chk_s')
-    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', x), offset='end')
-    q = _supply_share(fb, b, cx, x, 'end')
-    fb.op('JSGte', a=q, b=_ratio(fb, b, FF_GO_SUP_MIN), offset='end')
-    fb.label('skip')
-    fb.op('Bool', dst=res, value=True)
+    fb.label('close')
+    fb.op('Mov', dst=state, src=b.const('i32', FF_CLOSE))
+    fb.op('JAlways', offset='end')
+    fb.label('departure')
+    vz = b.call('ent.Entity.get_zone', village)
+    fb.op('JNull', reg=vz, offset='check')
+    _nodrain_zone(fb, b, cx, fac, vz, 'check')
+    fb.op('JAlways', offset='fresh')
+    fb.label('check')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', army), offset='fresh')
+    supply = _supply_share(fb, b, cx, army, 'fresh')
+    fb.op('JSLt', a=supply, b=_ratio(fb, b, FF_GO_SUP_MIN), offset='end')
+    fb.label('fresh')
+    fb.op('Mov', dst=state, src=b.const('i32', FF_FRESH))
     fb.label('end')
     fb.end_try(guard)
-    fb.op('Ret', ret=res)
+    fb.op('Ret', ret=state)
     return fb.build()
 
 
-def footgo_sup_guard(fb, b, cx, fac, x, ffv, ffgo, skip, *, helpers=None, new_ids=None, tmp=None):
-    """Jump to `skip` when dispatching `x` into a hostile-zone `footgo` attack on `ffv` with `supplyRatio < FF_GO_SUP_MIN`
-    (0.55). Delegates to cached standalone HL helper `_emit_footgo_sup_guard` (0 regs in caller when `tmp` is passed)."""
-    u = _uid('fgs')
-    fb.op('JNull', reg=ffv, offset=u + 'ok')
-    if ffgo is not None:
-        fb.op('JFalse', cond=ffgo, offset=u + 'ok')
-    if helpers is not None:
-        fid = helpers.get('_fg_sup')
-        if fid is None:
-            fid = _emit_footgo_sup_guard(cx)
-            helpers['_fg_sup'] = fid
-    else:
-        fid = cx.__dict__.get('_fg_sup_fid')
-        if fid is None:
-            fid = _emit_footgo_sup_guard(cx)
-            cx.__dict__['_fg_sup_fid'] = fid
-    if new_ids is not None:
-        new_ids.add(fid)
-    r = fb.reg(cx.t('bool')) if tmp is None else tmp
-    fb.op('Call3', dst=r, fun=fid, arg0=fac, arg1=x, arg2=ffv)
-    fb.op('JTrue', cond=r, offset=skip)
-    fb.label(u + 'ok')
+def capture_readiness(c, army, village):
+    """One assessment for candidate power, gathered power and actual claims."""
+    fid = c.cx.emit_once('capture_readiness', _build_capture_readiness, c.new_ids)
+    state = c.fb.reg(c.cx.t('i32'))
+    c.fb.op('Call4', dst=state, fun=fid, arg0=c.fac, arg1=army, arg2=village, arg3=c.t)
+    return state
 
 
 FF_ADVANCE, FF_REGROUP, FF_FORCED = range(3)

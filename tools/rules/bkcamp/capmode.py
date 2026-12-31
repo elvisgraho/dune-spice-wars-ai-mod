@@ -84,6 +84,57 @@ def _clear_foothold(fb, b, cx, fac, tgt, ffbv=None, ffbt=None):
     fb.label(u + 'd')
 
 
+def mark_enemy_occupation(fb, b, cx, fac, village):
+    """Track only an accepted Annex or Liberate, never an approach or a rejected order."""
+    done = _uid('occ_mark')
+    owner = b.call('ent.Entity.get_owner', village)
+    fb.op('JNull', reg=owner, offset=done)
+    fb.op('JEq', a=owner, b=fac, offset=done)
+    for key, value in zip(bks.FOOT_OCC, (village, owner)):
+        b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(fac), fb.dyn(value))
+    fb.label(done)
+
+
+def _build_lost_occupation(cx, helpers):
+    """Reopen selection once when our occupation and siege both end with the enemy still in possession."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('f64')], cx.t('ent.Entity'))
+    b = B(fb)
+    fac, t = 0, 1
+    result = b.var_null('ent.Entity')
+    target, owner = (_global_map(fb, b, cx, key) for key in bks.FOOT_OCC)
+    df = fb.dyn(fac)
+    village = _map_val(fb, b, cx, target, fac, 'end', typ='ent.Entity')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', village), offset='forget')
+    previous = _map_val(fb, b, cx, owner, fac, 'forget', typ='ent.Faction')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', village), b=previous, offset='forget')
+    sg = b.field(b.as_a(village, 'ent.Structure', 'forget'), 'siege')
+    fb.op('JNull', reg=sg, offset='forget')
+    fb.op('JEq', a=b.call('ent.comp.SiegeComponent.getOccupierFaction', sg), b=fac, offset='end')
+    fb.op('JEq', a=b.field(sg, 'besiegingFaction'), b=fac, offset='end')
+    # Invalidate even a still-fresh departure. Only a current claim warrants changing the next pick.
+    active = bks.active_foothold(fb, b, cx, fac, t, 'release')
+    fb.op('JNotEq', a=active, b=village, offset='release')
+    fb.op('Mov', dst=result, src=village)
+    fb.label('release')
+    _clear_foothold(fb, b, cx, fac, village)
+    fb.label('forget')
+    for m in (target, owner):
+        b.call('haxe.ds.ObjectMap.remove', m, df)
+    fb.op('JNull', reg=result, offset='end')
+    _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)),
+                                          ('act', 'footlost'), ('tf', bks.tgt_kind(fb, b, cx, result)), ('tgt', result)])
+    fb.label('end')
+    fb.op('Ret', ret=result)
+    return fb.build()
+
+
+def lost_occupation(c):
+    fid = c.cx.emit_once('lost_occupation', lambda cx: _build_lost_occupation(cx, c.helpers), c.new_ids)
+    lost = c.fb.reg(c.cx.t('ent.Entity'))
+    c.fb.op('Call2', dst=lost, fun=fid, arg0=c.fac, arg1=c.t)
+    return lost
+
+
 def _cap_run_abort(fb, b, cx, helpers, fac, fae, ctrl, free, fcr_out, th_out, abort_lbl):
     """Jump to `abort_lbl` when an active `bcfan` foothold `fae` faces live local enemy threat and our committed + local +
     nearby-free force falls below `CAP_RUN_ABORT` in battle forecast (Match #50 Annadak meatgrinder); falls through otherwise."""
