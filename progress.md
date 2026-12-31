@@ -31,13 +31,15 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   - `fda6d66`: Hero (`0.42`/`0.50`) & Ecaz Champion (`0.55`/`0.60`) survival/rotation margins (`heal/picks.py`, `rotate.py`), `E_Hero_1_Skill`/`S_Hero_1_Skill` ability gates (`deploy.py`), and hero rebuy Solari/Authority floors (`army.py`).
   - `df636f5`: Added `Main_SpiceLaboratory`, `Main_NeuralCore`, `Main_MuseumOfUnboundArts`, `AtreidesFremenEmbassy`, `SmugglingCenter`, `RDEM_FACTION_PROTECT` (`NeuralNode`), and CDB-verified Ecaz & Vernius research plans (`test_research_steer.py` validated).
   - `62e0d1b`: Fixed `bkcamp/shared.py` `_claim_member` self-refusal on staged muster armies (`CAPTURE_TARGET == null`) and unified `armyclaims.py` Phase-1/2 non-foothold `Annex` steal guard.
+  - `f48608d` & `7addc35`: Prioritized Harkonnen `BRANCH` (`GridexPlane` right after `SILOS`) and `K_HARK_MARTIAL` (`48.0`, `structures(4)` -> unlocks `~g=857`), protected `OFFICE` in `RDEM_FACTION_PROTECT`, and dropped `OFFICE` to `NaN` on full villages (`0` `bstall r=157`).
 
-## Latest 5-Match Sweep (`df636f5..62e0d1b`, 2W–3L, 0 game exceptions / 0 traps / 0 `rfail`)
+## Latest Verification Matches (`62e0d1b..7addc35` — Harkonnen 4–0 Streak!)
 
-- **`hark-afv` (`df636f5`):** **WIN — Harkonnen Hegemony `g=6,752`** (`31,074` vs `25,324`, `9/9` taxes, `84/84` Oppressions, `0` negative Water ticks, `+546/d` Solari, `0` overlapping `MaintenanceCenter`s, `H_Hero_1` survived `0` deaths, `ebully` x45 on Vernius).
-- **`hark-sce` (`df636f5`):** Loss — Ecaz Hegemony `g=6,699` (`Harkonnen 24,875`, `8/8` taxes, `47/47` Oppressions, `0` Hark worm deaths, `H_Hero_2` survived `4,211s` & rebuilt in `10s`; exposed `_claim_member` self-refusal + `Annex` muster steal -> fixed in `62e0d1b`).
-- **`hark-acs` (`df636f5`):** Loss — Atreides Economy `g=6,762` (Harkonnen led Hegemony `23,207` vs `20,788`, `34/34` Oppressions, `m=block` spent down to `~10` Solari; pre-`62e0d1b` muster self-refusal hit `g=4,775` `ph=1` window).
-- **`corrino-dom` (`62e0d1b`):** **WIN — Corrino Hegemony `g=8,252` + 1-wave solo `Arrakeen` kill (`100% -> 0%`, Atreides eliminated `g=7,395`)** (`kstrike=1`, `kabort=0`, `ring=841k`, `42/42` `wsafe`, `4/4` rotation exits survived, `0` Corrino warnings).
+- **`hark-afv` (`df636f5`):** **WIN — Harkonnen Hegemony `g=6,752`** (`31,074` vs `25,324`, `9/9` taxes, `84/84` Oppressions, `0` negative Water ticks, `+546/d` Solari, `H_Hero_1` survived `0` deaths).
+- **`hark-sce` (`62e0d1b`):** **WIN — Harkonnen Hegemony `g=8,570`** (`HEALTH OK`, `invalid=0`).
+- **`hark-acs` (`f48608d`):** **WIN — Harkonnen Hegemony `g=7,167`** (`HEALTH OK`, `invalid=0`, `MartialEconomy` finished at `g=857.5`; exposed `14` `bstall r=157` on full-village `OFFICE` -> fixed in `7addc35`).
+- **`hark-sce` (`7addc35`):** **WIN — Harkonnen Hegemony `g=7,503` + Assassinated Ecaz (`g=4,447`)** (`HEALTH OK`, `invalid=0`, `bstall=0`, `r=157: 0`, `121/121` Oppressions, `53/53` `wsafe`, `0` Harkonnen warnings).
+- **`corrino-dom` (`62e0d1b`):** **WIN — Corrino Hegemony `g=8,252` + 1-wave solo `Arrakeen` kill (`100% -> 0%`, Atreides eliminated `g=7,395`)** (`kstrike=1`, `kabort=0`, `ring=841k`, `42/42` `wsafe`, `0` Corrino warnings).
 - **`fremen-cev` (`62e0d1b`):** Loss — Corrino Economy `g=7,319` (`Fremen 27,343` Hegemony, `0` Fremen worm deaths, `43` `m=block` buys after Vernius assassination dumped `330` shares onto the market; `0` traps/`rfail`).
 
 ## Pending Live Verification
