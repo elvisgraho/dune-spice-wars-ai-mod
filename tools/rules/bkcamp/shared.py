@@ -7,7 +7,7 @@ from rules import bkstate as bks
 from rules.commands import _approaching_attack, _do_on, _move_to, _moving_to_point, _take_army  # noqa: F401  re-exported via star import (vstrike.py)
 from rules.tasks import _release_owner
 from rules.micro import STICK_MAX, STICK_R, _check_cached_target, flee_owned, skip_withdrawing
-from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN, SHUTTLE_SOLARI
+from rules.travel import SHUTTLE_MIN, SHUTTLE_SOLARI, nearest_airfield
 from rules.worm import _worm_cohort_rock, _worm_starving
 from rules.bkcamp.logcheck import emit_fh_log
 from rules.bkcamp.orphan import _emit_orphan_occ, _sweep_orphan_occ  # noqa: F401  re-exported via star import
@@ -995,6 +995,18 @@ def _base_atb(fb, b, cx, be, atb):
     return r
 
 
+def _approach_airfield(fb, b, cx, fac, army, entity, stage_distance, patrol, active, failed):
+    """Keep the previous Patrol until a walk to the chosen pickup succeeds."""
+    pickup = nearest_airfield(fb, b, cx, fac, entity, failed, closer_than=stage_distance)
+    x, y = b.field(pickup, 'posx'), b.field(pickup, 'posy')
+    _moving_to_point(fb, b, cx, army, x, y, 8, active)
+    _throttle(fb, b, cx, 'bcaf', army, BC_MOVE_T, active)
+    _move_to(fb, b, cx, army, x, y, fac, rejected=failed)
+    fb.op('JNull', reg=patrol, offset=active)
+    _take_army(fb, b, cx, patrol, army, preserve_action=True)
+    fb.op('JAlways', offset=active)
+
+
 def _emit_airfield_step(cx, helpers, arg_types):
     """Standalone HL helper (0 regs in build_bk_campaign): `(fac, a, stg, orders, ctrl) -> i32`.
     0 = cannot shuttle / walk (Solari < 20, fighting, no slot, no airfield in range, or rejected Move),
@@ -1048,41 +1060,7 @@ def _emit_airfield_step(cx, helpers, arg_types):
     _slot_test(fb, b, cx, b.field(ae, 'posx'), b.field(ae, 'posy'), stg, mns, aio)
     fb.op('JTrue', cond=mns, offset='as_d')
     fb.op('JTrue', cond=b.call('ent.Entity.isInAirfieldRange', ae), offset='as_rdy')
-    ga_ = cx.fn('ent.Faction.getAirfields')
-    gnul = fb.reg(cx.code.types[ga_.type.value].definition.args[1].value)
-    fb.op('Null', dst=gnul)
-    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
-    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=fac, arg1=gnul)
-    fb.op('JNull', reg=afs0, offset='as_d')
-    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
-    naf, bsd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
-    fb.op('Null', dst=naf)
-    fb.op('Mov', dst=bsd, src=ds)
-    fb.op('JSLt', a=bsd, b=b.const('f64', SHUTTLE_MAXD), offset='as_ab')
-    fb.op('Mov', dst=bsd, src=b.const('f64', SHUTTLE_MAXD))
-    fb.label('as_ab')
-    afi = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=afi, src=b.const('i32', 0))
-    b.loop_head('as_al')
-    fb.op('JSGte', a=afi, b=b.field(afs, 'length'), offset='as_ad')
-    afraw = b.call('hl.types.ArrayObj.getDyn', afs, afi)
-    fb.op('Incr', dst=afi)
-    afe = b.as_a(afraw, 'ent.Entity', 'as_al')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='as_al')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', afe), b=fac, offset='as_al')
-    afd = b.call('ent.Entity.getDistTo', ae, afe)
-    fb.op('JSGte', a=afd, b=bsd, offset='as_al')
-    fb.op('Mov', dst=bsd, src=afd)
-    fb.op('Mov', dst=naf, src=afe)
-    fb.op('JAlways', offset='as_al')
-    fb.label('as_ad')
-    fb.op('JNull', reg=naf, offset='as_d')
-    _moving_to_point(fb, b, cx, a, b.field(naf, 'posx'), b.field(naf, 'posy'), 8, 'as_act')
-    _throttle(fb, b, cx, 'bcaf', a, BC_MOVE_T, 'as_act')
-    fb.op('JNull', reg=pold, offset='as_ao')
-    _take_army(fb, b, cx, pold, a)
-    fb.label('as_ao')
-    _move_to(fb, b, cx, a, b.field(naf, 'posx'), b.field(naf, 'posy'), fac, rejected='as_d')
+    _approach_airfield(fb, b, cx, fac, a, ae, ds, pold, 'as_act', 'as_d')
     fb.label('as_act')
     fb.op('Mov', dst=ret, src=b.const('i32', 1))
     fb.op('JAlways', offset='as_d')

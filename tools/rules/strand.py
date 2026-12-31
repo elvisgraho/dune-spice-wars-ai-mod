@@ -25,7 +25,7 @@ from rules.armyclaims import _campaign_owned, _pick_filter
 from rules.bkcamp.vleg import P0_STAGE_MAP, P0_STAGE_TTL
 from rules.vgate import gate_site
 from rules.commands import _move_to, _moving_to_point, _patrol_to, _take_army
-from rules.travel import SH_WALK_MAX_D, require_walk_budget
+from rules.travel import SH_WALK_MAX_D, nearest_airfield, require_walk_budget
 from rules.shipbrain import ship_micro_block
 from rules.objectivechain import emit_pchain_hold
 from rules.factions.smugglers.operations import hold_for_extraction
@@ -638,8 +638,8 @@ def _shuttle_unsafe_fn(cx, helpers, new_ids):
 def build_shuttle_hold(cx, helpers, new_ids):
     """Prevent `AIOrders.checkRegroupOrder` from permanently downgrading a refused `Shuttle` step to `Walk`:
     - `Success`: clear retry timestamps, proceed to vanilla `useAbilityOn`.
-    - `AirfieldRange` (unit outside airfield circle): if a live owned airfield exists within `SH_STEP_MAX_D` (350u) and
-      within `SH_AF_RETRY_T` (28s), keep `step.mode = Shuttle` and step toward that airfield (`_move_to`, throttled).
+    - `AirfieldRange`: step toward the nearest usable circle reachable within the remaining
+      `SH_AF_RETRY_T` (28s), keeping the `SH_STEP_MAX_D` (350u) center-distance limit.
     - `AbilityOnCooldown` / `IsInCombat`: keep `step.mode = Shuttle` and wait up to `SH_CD_RETRY_T` (20s).
     - Hard refusal / timeout / no nearby airfield: if `_shuttle_unsafe_fn` is true (Patrol/Discovery, >450u, or crosses
       hostile territory), remove unit from order (`_take_army`) and skip both `useAbilityOn` and `unitPaths.set`; else
@@ -771,39 +771,21 @@ def build_shuttle_hold(cx, helpers, new_ids):
     fb.op('SafeCast', dst=q, src=fv)
     fb.op('Sub', dst=q, a=now, b=q)
     fb.op('JSGt', a=q, b=lim, offset='hard')
+    fb.op('Sub', dst=lim, a=lim, b=q)
     fb.label('af_find')
-    ga_ = cx.fn('ent.Faction.getAirfields')
-    gnul = fb.reg(cx.code.types[ga_.type.value].definition.args[1].value)
-    fb.op('Null', dst=gnul)
-    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
-    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=fac, arg1=gnul)
-    fb.op('JNull', reg=afs0, offset='hard')
-    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
-    naf, bsd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
-    fb.op('Null', dst=naf)
-    fb.op('Mov', dst=bsd, src=b.const('f64', SH_STEP_MAX_D + 0.001))
-    afi = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=afi, src=b.const('i32', 0))
-    b.loop_head('af_l')
-    fb.op('JSGte', a=afi, b=b.field(afs, 'length'), offset='af_d')
-    afraw = b.call('hl.types.ArrayObj.getDyn', afs, afi)
-    fb.op('Incr', dst=afi)
-    afe = b.as_a(afraw, 'ent.Entity', 'af_l')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='af_l')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', afe), b=fac, offset='af_l')
-    afd = b.call('ent.Entity.getDistTo', ue, afe)
-    fb.op('JSGte', a=afd, b=bsd, offset='af_l')
-    fb.op('Mov', dst=bsd, src=afd)
-    fb.op('Mov', dst=naf, src=afe)
-    fb.op('JAlways', offset='af_l')
-    fb.label('af_d')
-    fb.op('JNull', reg=naf, offset='hard')
-    # A range retry may wait on the current walk. Keep the original timeout running either way.
+    # A retreat or worm dodge owns the walk. Keep the original timeout running.
     from rules.micro import FLEE_VILL_ARRIVE_R, skip_withdrawing
     skip_withdrawing(fb, b, cx, sa, now, 'hold')
     worm = fb.reg(cx.t('bool'))
     fb.op('Call1', dst=worm, fun=helpers['wormonly'], arg0=ue)
     fb.op('JTrue', cond=worm, offset='hold')
+    # Even a straight approach to the edge must fit the remaining retry window.
+    speed_ref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
+    fb.op('Null', dst=speed_ref)
+    reach = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=reach, a=lim, b=b.call('ent.Unit.getSpeed', su, speed_ref))
+    naf = nearest_airfield(fb, b, cx, fac, ue, 'hard', max_walk=reach,
+                           closer_than=b.const('f64', SH_STEP_MAX_D + 0.001))
     _moving_to_point(fb, b, cx, sa, b.field(naf, 'posx'), b.field(naf, 'posy'), FLEE_VILL_ARRIVE_R, 'hold')
     _throttle(fb, b, cx, 'shstep', sa, SH_STEP_T, 'hold')
     _move_to(fb, b, cx, sa, b.field(naf, 'posx'), b.field(naf, 'posy'), fac, rejected='hold')

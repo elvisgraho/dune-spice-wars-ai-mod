@@ -59,6 +59,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Siege reinforcements and shuttle pickups (offline only).** The fieldable pool could
+  admit an army on the supply cost to a departure airfield after both target checks
+  failed. The shared target check now accounts for airlifts without that override.
+  Check `join`, `sweak`, `wfail` and actual arrivals for cross-base attacks. Watch for
+  missed attacks when the supply estimate overprices the final walk.
+  In `20261231-174830-9176b4ca-0ffb36ff4f`, Harkonnen 53073 and Corrino 146689
+  logged `shhold r=AirfieldRange` around `g=6818` and `6862`. Those rows establish
+  range refusals only. Check `shhold` and `shdrop` against pickup movement and boarding.
+  Watch for early fallback if speed changes or a mobile airfield moves during a retry.
+
 - **Defensive rallies (offline only).** In `20261231-174830-9176b4ca-0ffb36ff4f`,
   Fremen rallied for Yadak at Tabr with `n=0` at `g=7498, 7508, 7520, 7532`.
   The old rows cannot distinguish existing trips from failed dispatches. Check

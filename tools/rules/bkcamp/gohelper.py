@@ -1,12 +1,11 @@
 """Base-kill campaign go/muster helpers extracted to keep go.py and muster.py under the 1,300-line cap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _move_to, _moving_to_point, _patrol_to
+from rules.commands import _patrol_to
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.ring import BC_KS_RING
 from rules.factions.common import jump_if_attr
 from rules.opsbrain.fieldops import _bk_cd
-from rules.travel import SHUTTLE_MAXD
 
 BC_KS_DA_FLOOR = 150000  # Da floor (replaces 0.4 * D gun-cover inflation)
 BC_KS_SPD_MIN, BC_KS_SPD_MAX = 0.5, 2.0  # speed clamp shares of CONTEST_SPD for walk time
@@ -181,42 +180,7 @@ def _emit_go_shuttle(cx, helpers, arg_types):
     fb.op('JTrue', cond=mns, offset='gs_d')
     # Step inside nearest own airfield circle before Patrol(stg): avoids vanilla's 4u boundary AirfieldRange downgrade.
     fb.op('JTrue', cond=b.call('ent.Entity.isInAirfieldRange', ae), offset='gs_air')
-    ga_ = cx.fn('ent.Faction.getAirfields')
-    gnul = fb.reg(cx.code.types[ga_.type.value].definition.args[1].value)
-    fb.op('Null', dst=gnul)
-    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
-    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=fac, arg1=gnul)
-    fb.op('JNull', reg=afs0, offset='gs_d')
-    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
-    naf, bsd = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
-    fb.op('Null', dst=naf)
-    fb.op('Mov', dst=bsd, src=ds)
-    fb.op('JSLt', a=bsd, b=b.const('f64', SHUTTLE_MAXD), offset='gs_ab')
-    fb.op('Mov', dst=bsd, src=b.const('f64', SHUTTLE_MAXD))
-    fb.label('gs_ab')
-    afi = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=afi, src=b.const('i32', 0))
-    b.loop_head('gs_al')
-    fb.op('JSGte', a=afi, b=b.field(afs, 'length'), offset='gs_ad')
-    afraw = b.call('hl.types.ArrayObj.getDyn', afs, afi)
-    fb.op('Incr', dst=afi)
-    afe = b.as_a(afraw, 'ent.Entity', 'gs_al')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', afe), offset='gs_al')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', afe), b=fac, offset='gs_al')
-    afd = b.call('ent.Entity.getDistTo', ae, afe)
-    fb.op('JSGte', a=afd, b=bsd, offset='gs_al')
-    fb.op('Mov', dst=bsd, src=afd)
-    fb.op('Mov', dst=naf, src=afe)
-    fb.op('JAlways', offset='gs_al')
-    fb.label('gs_ad')
-    fb.op('JNull', reg=naf, offset='gs_d')
-    _moving_to_point(fb, b, cx, a, b.field(naf, 'posx'), b.field(naf, 'posy'), 8, 'gs_ok')
-    _throttle(fb, b, cx, 'bcaf', a, BC_MOVE_T, 'gs_ok')
-    fb.op('JNull', reg=pold, offset='gs_ao')
-    _take_army(fb, b, cx, pold, a)
-    fb.label('gs_ao')
-    _move_to(fb, b, cx, a, b.field(naf, 'posx'), b.field(naf, 'posy'), fac, rejected='gs_d')
-    fb.op('JAlways', offset='gs_ok')
+    _approach_airfield(fb, b, cx, fac, a, ae, ds, pold, 'gs_ok', 'gs_d')
     fb.label('gs_air')
     _throttle(fb, b, cx, 'bcmv', a, BC_MOVE_T, 'gs_ok')
     fb.op('JNull', reg=pold, offset='gs_no')

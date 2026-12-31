@@ -227,7 +227,12 @@ proposing an action; it cannot grant permission to move another mission's army.
   an existing trip to the point. Check individual Patrol slots before detaching the unit.
   For a direct Move, keep the old order until the Move succeeds.
 - **Shuttle feasibility.** Arrival time and siege supply use the same two distinct, live
-  airfields and the same 20 Solari fare. Public Hegemony estimates assume the rival can pay.
+  owned airfields and the same 20 Solari fare. For our own routes, check each endpoint
+  with `canUseAirfield`. Public Hegemony estimates assume the rival can pay.
+  Campaign staging and shuttle retries choose the shortest walk to usable pickup range.
+  Keep the current Patrol until a new approach Move succeeds. For `AirfieldRange`
+  retries, the center must be within 350 units and the walk to the edge must fit
+  the remaining 28-second retry window at the unit's current speed.
   A rally checks the ground route for a shuttle-length walk when the fare or a Patrol
   slot is missing, or when Patrol fails during dispatch.
   Walk directly only within `SH_WALK_MAX_D`, with adequate supply and a safe route that avoids
@@ -616,6 +621,9 @@ pressure or falling back to expansion or harassment.
      `siege-join` tops up from pool to `SIEGE_FC_ENTER` (1.2, or `SIEGE_FC_FINISH` 0.75 for a
      game-winning Hegemony Annex) and empties (`sweak`) if short. Refuses villages besieged/occupied
      by another visible faction.
+   - *Airlift supply:* count an army only if the supply check to the siege target passes,
+     including the existing one-hop exception. Reaching the departure airfield alone
+     cannot qualify a reinforcement. The join step trusts this pool when filling the order.
    - *Neutral launch:* `siege-join` and Annex power drop use `emit_fc_bar` over `NEUTRAL_FC_T`
      (90 s) with the full fieldable pool.
    - *Incoming-force keep (`sinc`, `heal/retreat.py`):* running non-base/non-sietch sieges judge

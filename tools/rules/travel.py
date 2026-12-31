@@ -22,6 +22,86 @@ SHUTTLE_T = 20      # s: take-off, flight and landing (*unverified*: flight spee
 SHUTTLE_COST_F = 1.85  # AI_Army_Shuttle_CostFactor: vanilla findPathSteps requires walk_dist > 1.85 * (gap_from + gap_to)
 
 
+def _airfields(fb, b, cx, fac, none):
+    """Copy the faction's scratch array before checking individual airfields."""
+    get = cx.fn('ent.Faction.getAirfields')
+    arg = fb.reg(cx.code.types[get.type.value].definition.args[1].value)
+    fb.op('Null', dst=arg)
+    fields = b.call('ent.Faction.getAirfields', fac, arg)
+    fb.op('JNull', reg=fields, offset=none)
+    return b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(fields), 'hl.types.ArrayObj'))
+
+
+def _airfield_range(fb, b, cx, fac, entity, skip, *, public=False):
+    """Only credit live owned endpoints. Keep private availability out of rival estimates."""
+    u = _uid('afr')
+    fb.op('JNull', reg=entity, offset=skip)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', entity), offset=skip)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', entity), b=fac, offset=skip)
+    if not public:
+        fb.op('JFalse', cond=b.call('ent.Entity.canUseAirfield', entity, fac), offset=skip)
+    rng = fb.reg(cx.t('f64'))
+    for kind in ('ent.Structure', 'ent.BaseBuilding', 'ent.Army'):
+        nxt = _uid('af_kind')
+        site = b.as_a(entity, kind, nxt)
+        fb.op('Mov', dst=rng, src=b.call(kind + '.getAirfieldRange', site))
+        fb.op('JAlways', offset=u)
+        fb.label(nxt)
+    fb.op('JAlways', offset=skip)
+    fb.label(u)
+    fb.op('JSLte', a=rng, b=b.const('f64', 0), offset=skip)
+    return rng
+
+
+def _airfield_gap(fb, b, cx, distance, radius):
+    """Walking distance to enter the airfield circle."""
+    gap = fb.reg(cx.t('f64'))
+    done = _uid('af_gap')
+    fb.op('Sub', dst=gap, a=distance, b=radius)
+    fb.op('JSGte', a=gap, b=b.const('f64', 0), offset=done)
+    fb.op('Mov', dst=gap, src=b.const('f64', 0))
+    fb.label(done)
+    return gap
+
+
+def nearest_airfield(fb, b, cx, fac, origin, none, *, closer_than=None, max_walk=None, need_pair=False):
+    """Return the usable airfield with the shortest approach, or jump to none."""
+    u = _uid('af_pick')
+    fields = _airfields(fb, b, cx, fac, none)
+    best, limit = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64'))
+    fb.op('Null', dst=best)
+    fb.op('Mov', dst=limit, src=b.const('f64', SHUTTLE_MAXD))
+    if need_pair:
+        count = fb.reg(cx.t('i32'))
+        fb.op('Mov', dst=count, src=b.const('i32', 0))
+    i = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=i, src=b.const('i32', 0))
+    b.loop_head(u)
+    fb.op('JSGte', a=i, b=b.field(fields, 'length'), offset=u + 'done')
+    raw = b.call('hl.types.ArrayObj.getDyn', fields, i)
+    fb.op('Incr', dst=i)
+    site = b.as_a(raw, 'ent.Entity', u)
+    radius = _airfield_range(fb, b, cx, fac, site, u)
+    if need_pair:
+        fb.op('Incr', dst=count)
+    distance = b.call('ent.Entity.getDistTo', origin, site)
+    if closer_than is not None:
+        fb.op('JSGte', a=distance, b=b.const('f64', SHUTTLE_MAXD), offset=u)
+        fb.op('JSGte', a=distance, b=closer_than, offset=u)
+    gap = _airfield_gap(fb, b, cx, distance, radius)
+    if max_walk is not None:
+        fb.op('JSGt', a=gap, b=max_walk, offset=u)
+    fb.op('JSGte', a=gap, b=limit, offset=u)
+    fb.op('Mov', dst=limit, src=gap)
+    fb.op('Mov', dst=best, src=site)
+    fb.op('JAlways', offset=u)
+    fb.label(u + 'done')
+    if need_pair:
+        fb.op('JSLt', a=count, b=b.const('i32', 2), offset=none)
+    fb.op('JNull', reg=best, offset=none)
+    return best
+
+
 def shuttle_leg(fb, b, cx, fac, ae, s, dd, leg, sh, *, public=False):
     """Credit an own Airfield/MainBase-to-Airfield/MainBase Shuttle (`sh = True`, `leg = min(leg, gap_from + gap_to)`)
     when vanilla `AIOrders.findPathSteps` will fly the army instead of walking the straight line across deep desert:
@@ -36,17 +116,10 @@ def shuttle_leg(fb, b, cx, fac, ae, s, dd, leg, sh, *, public=False):
     if not public:  # Public rival finish estimates cannot read the faction's treasury.
         fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
               b=b.const('f64', SHUTTLE_SOLARI), offset=u + 'e')
-    ga_ = cx.fn('ent.Faction.getAirfields')
-    gat = [a_.value for a_ in cx.code.types[ga_.type.value].definition.args]
-    gnul = fb.reg(gat[1])
-    fb.op('Null', dst=gnul)
-    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
-    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=fac, arg1=gnul)
-    fb.op('JNull', reg=afs0, offset=u + 'e')
-    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
+    afs = _airfields(fb, b, cx, fac, u + 'e')
     fb.op('JSLt', a=b.field(afs, 'length'), b=b.const('i32', 2), offset=u + 'e')
-    big, zero = b.const('f64', SHUTTLE_MAXD), b.const('f64', 0)
-    ga, gt, q, rng = (fb.reg(f64) for _ in range(4))
+    big = b.const('f64', SHUTTLE_MAXD)
+    ga, gt, q = (fb.reg(f64) for _ in range(3))
     fb.op('Mov', dst=ga, src=big)
     fb.op('Mov', dst=gt, src=big)
     af_from, af_to = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
@@ -59,40 +132,15 @@ def shuttle_leg(fb, b, cx, fac, ae, s, dd, leg, sh, *, public=False):
     fb.op('JSGte', a=i, b=b.field(afs, 'length'), offset=u + 'd')
     e = b.cast(b.call('hl.types.ArrayObj.getDyn', afs, i), 'ent.Entity')
     fb.op('Incr', dst=i)
-    fb.op('JNull', reg=e, offset=u + 'l')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', e), offset=u + 'l')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', e), b=fac, offset=u + 'l')
-    fb.op('Mov', dst=rng, src=zero)
-    es = b.as_a(e, 'ent.Structure', u + 'ns')
-    fb.op('Mov', dst=rng, src=b.call('ent.Structure.getAirfieldRange', es))
-    fb.op('JAlways', offset=u + 'r')
-    fb.label(u + 'ns')
-    eb = b.as_a(e, 'ent.BaseBuilding', u + 'nb')
-    fb.op('Mov', dst=rng, src=b.call('ent.BaseBuilding.getAirfieldRange', eb))
-    fb.op('JAlways', offset=u + 'r')
-    fb.label(u + 'nb')
-    ea = b.as_a(e, 'ent.Army', u + 'r')
-    fb.op('Mov', dst=rng, src=b.call('ent.Army.getAirfieldRange', ea))
-    fb.label(u + 'r')
-    fb.op('JSLte', a=rng, b=zero, offset=u + 'l')
+    rng = _airfield_range(fb, b, cx, fac, e, u + 'l', public=public)
     fb.op('Incr', dst=afn)
-    fb.op('Mov', dst=q, src=b.call('ent.Entity.getDistTo', ae, e))
-    fb.op('Sub', dst=q, a=q, b=rng)
-    fb.op('JSGte', a=q, b=zero, offset=u + 'pa')
-    fb.op('Mov', dst=q, src=zero)
-    fb.label(u + 'pa')
-    fb.op('JSGte', a=q, b=ga, offset=u + 'ct')
-    fb.op('Mov', dst=ga, src=q)
-    fb.op('Mov', dst=af_from, src=e)
-    fb.label(u + 'ct')
-    fb.op('Mov', dst=q, src=b.call('ent.Entity.getDistTo', s, e))
-    fb.op('Sub', dst=q, a=q, b=rng)
-    fb.op('JSGte', a=q, b=zero, offset=u + 'pt')
-    fb.op('Mov', dst=q, src=zero)
-    fb.label(u + 'pt')
-    fb.op('JSGte', a=q, b=gt, offset=u + 'l')
-    fb.op('Mov', dst=gt, src=q)
-    fb.op('Mov', dst=af_to, src=e)
+    for origin, gap, endpoint in ((ae, ga, af_from), (s, gt, af_to)):
+        nxt = _uid('af_next')
+        walk = _airfield_gap(fb, b, cx, b.call('ent.Entity.getDistTo', origin, e), rng)
+        fb.op('JSGte', a=walk, b=gap, offset=nxt)
+        fb.op('Mov', dst=gap, src=walk)
+        fb.op('Mov', dst=endpoint, src=e)
+        fb.label(nxt)
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'd')
     fb.op('JSLt', a=afn, b=b.const('i32', 2), offset=u + 'e')
@@ -102,8 +150,9 @@ def shuttle_leg(fb, b, cx, fac, ae, s, dd, leg, sh, *, public=False):
     fb.op('JSGte', a=ga, b=big, offset=u + 'e')
     fb.op('JSGte', a=gt, b=big, offset=u + 'e')
     fb.op('Add', dst=q, a=ga, b=gt)
-    fb.op('Mul', dst=rng, a=q, b=b.const('f64', SHUTTLE_COST_F))
-    fb.op('JSLte', a=dd, b=rng, offset=u + 'e')
+    threshold = fb.reg(f64)
+    fb.op('Mul', dst=threshold, a=q, b=b.const('f64', SHUTTLE_COST_F))
+    fb.op('JSLte', a=dd, b=threshold, offset=u + 'e')
     fb.op('Bool', dst=sh, value=True)
     fb.op('JSGte', a=q, b=leg, offset=u + 'e')
     fb.op('Mov', dst=leg, src=q)
