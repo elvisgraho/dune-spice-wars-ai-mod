@@ -136,19 +136,25 @@ def _strike_active(fb, b, cx, be, no):
     fb.op('JSLt', a=sq, b=gq, offset=no)
 
 
-def focus_assigned(fb, b, cx, fac, army, t, fce, no):
+def _target_invalid(fb, b, cx, fac, ent, invalid):
+    """Jump to `invalid` when `ent` is null, dead, transported, hidden, or unattackable for `fac`."""
+    fb.op('JNull', reg=ent, offset=invalid)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ent), offset=invalid)
+    fb.op('JTrue', cond=b.call('ent.Entity.isTransported', ent), offset=invalid)
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', ent, fac), offset=invalid)
+    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', ent, fac), offset=invalid)
+
+
+def focus_assigned(fb, b, cx, fac, army, t, fce, no, pending=None):
     """Fall through with the Entity register `fce` = the target the group pass gave `army` (maps `fgt` / `fgs`: this pass or the
-    last, FGRP_FRESH_T s) when it is still alive, visible and attackable; jump to `no` otherwise."""
+    last, FGRP_FRESH_T s) when it is still alive, visible and attackable; jump to `pending` (if given) when a fresh `fgt`
+    just died or became invalid (same-tick wakeup hands off to `aimod_focus`), else `no`."""
     v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fgt'), fb.dyn(army))
     fb.op('JNull', reg=v, offset=no)
     q = _age(fb, b, cx, _global_map(fb, b, cx, 'fgs'), army, t, no)
     fb.op('JSGt', a=q, b=b.const('f64', FGRP_FRESH_T), offset=no)
     fb.op('SafeCast', dst=fce, src=v)
-    fb.op('JNull', reg=fce, offset=no)
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', fce), offset=no)
-    fb.op('JTrue', cond=b.call('ent.Entity.isTransported', fce), offset=no)
-    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', fce, fac), offset=no)
-    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', fce, fac), offset=no)
+    _target_invalid(fb, b, cx, fac, fce, no if pending is None else pending)
     can_hit_target(fb, b, cx, army, fce, no)
 
 
@@ -198,22 +204,32 @@ def build_focus(cx, helpers):
     fb.op('JNull', reg=fac, offset='end')
     state = _state(fb, b, cx)
     t = b.field(state, 'time')
-    _tick(fb, b, cx, t, FGRP_T, 'end')
+    my_armies, mlen = _my_armies(fb, b, fac, 'end')
+    fgt, fgs, fgm, fgg, fgr, fgsn = (_global_map(fb, b, cx, n) for n in ('fgt', 'fgs', 'fgm', 'fgg', 'fgr', 'fgsn'))
+    _tick(fb, b, cx, t, FGRP_T, 'wake')
+    fb.op('JAlways', offset='go')
+    fb.label('wake')
+    # Wake immediately if any assigned focus target died/invalidated so focus re-picks on this tick instead of waiting FGRP_T.
+    kw = fb.reg(cx.t('i32'))
+    aw = _army_loop(fb, b, my_armies, mlen, kw, 'wk', 'end')
+    wv = b.call('haxe.ds.ObjectMap.get', fgt, fb.dyn(aw))
+    fb.op('JNull', reg=wv, offset='wk')
+    wke = fb.reg(cx.t('ent.Entity'))
+    fb.op('SafeCast', dst=wke, src=wv)
+    _target_invalid(fb, b, cx, fac, wke, 'go')
+    fb.op('JAlways', offset='wk')
+    fb.label('go')
     orders = b.field(b.field(ctrl, 'aiOrders'), 'orders')
     fb.op('JNull', reg=orders, offset='end')
     armies = b.field(state, 'armies')
     fb.op('JNull', reg=armies, offset='end')
-    my_armies, mlen = _my_armies(fb, b, fac, 'end')
-    fgt, fgs, fgm, fgg, fgr, fgsn = (_global_map(fb, b, cx, n) for n in ('fgt', 'fgs', 'fgm', 'fgg', 'fgr', 'fgsn'))
     fgsent = _global_map(fb, b, cx, 'fgsent')
     fk = {n: _fac_map(fb, b, cx, 'fk' + n, fac) for n in FK + ('tg', 'bn')}
-    zero, one = b.const('f64', 0), b.const('f64', 1)
-    big = b.const('f64', BIG)
+    zero, one, big = b.const('f64', 0), b.const('f64', 1), b.const('f64', BIG)
     ref_t = cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value
-    noref = fb.reg(ref_t)
-    fb.op('Null', dst=noref)
-    nul_e = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=nul_e)
+    noref, nul_e = fb.reg(ref_t), fb.reg(cx.t('ent.Entity'))
+    for r_ in (noref, nul_e):
+        fb.op('Null', dst=r_)
 
     def ops(st, armor):
         return b.call('$HPowerScore.offensivePotential', st, armor)
@@ -278,8 +294,8 @@ def build_focus(cx, helpers):
         if order is not None:
             # Engine occupation state (post-radius 20: occupiedStructure/contestingStructure == M, not CAPL_R=60).
             our_occ, occ_cont = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-            fb.op('Bool', dst=our_occ, value=False)
-            fb.op('Bool', dst=occ_cont, value=False)
+            for r_ in (our_occ, occ_cont):
+                fb.op('Bool', dst=r_, value=False)
             oms = fb.reg(cx.t('ent.Structure'))
             fb.op('Null', dst=oms)
             oms_ = b.as_a(M, 'ent.Structure', E('os_d'))
@@ -291,13 +307,11 @@ def build_focus(cx, helpers):
             fb.op('Mov', dst=occ_cont, src=b.field(osg_, 'contested'))
             fb.label(E('os_d'))
             keep_a, keep_p, keep_f = (fb.reg(cx.t('ent.Army')) for _ in range(3))
-            fb.op('Null', dst=keep_a)
-            fb.op('Null', dst=keep_p)
-            fb.op('Null', dst=keep_f)
+            for r_ in (keep_a, keep_p, keep_f):
+                fb.op('Null', dst=r_)
             keep_l, keep_pl, keep_fd = (fb.reg(cx.t('f64')) for _ in range(3))
-            fb.op('Mov', dst=keep_l, src=b.const('f64', -1))
-            fb.op('Mov', dst=keep_pl, src=b.const('f64', -1))
-            fb.op('Mov', dst=keep_fd, src=big)
+            for r_, s_ in ((keep_l, b.const('f64', -1)), (keep_pl, b.const('f64', -1)), (keep_fd, big)):
+                fb.op('Mov', dst=r_, src=s_)
         # ---- our side: the members
         mem = _new_array(fb, b, cx)
         ms, mob, mocc, mmem = (_newmap(fb, b, cx) for _ in range(4))
@@ -619,16 +633,14 @@ def build_focus(cx, helpers):
             fb.op('Bool', dst=burn_base, value=True)
             fb.label(E('bb_d'))
         # ---- the enemies
-        bx = fb.reg(cx.t('ent.Army'))
-        fb.op('Null', dst=bx)
-        bacc = fb.reg(cx.t('haxe.ds.ObjectMap'))
-        fb.op('Null', dst=bacc)
+        bx, bacc = fb.reg(cx.t('ent.Army')), fb.reg(cx.t('haxe.ds.ObjectMap'))
+        for r_ in (bx, bacc):
+            fb.op('Null', dst=r_)
         bscore, bttk, bdc, bdk = (fb.reg(cx.t('f64')) for _ in range(4))
         for r_ in (bscore, bttk, bdc, bdk):
             fb.op('Mov', dst=r_, src=zero)
-        ncand = fb.reg(cx.t('i32'))
+        ncand, bcont = fb.reg(cx.t('i32')), fb.reg(cx.t('bool'))
         fb.op('Mov', dst=ncand, src=b.const('i32', 0))
-        bcont = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=bcont, value=False)
         if order is None:
             # A burn opportunity can wait for the initial defender hold, a finish race cannot.
@@ -656,10 +668,9 @@ def build_focus(cx, helpers):
         xnear = fb.reg(cx.t('bool'))
         fb.op('Bool', dst=xnear, value=False)
         if order is None:
-            xvip = fb.reg(cx.t('bool'))
-            fb.op('Bool', dst=xvip, value=False)
-            xtgt = fb.reg(cx.t('bool'))
-            fb.op('Bool', dst=xtgt, value=False)
+            xvip, xtgt = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+            for r_ in (xvip, xtgt):
+                fb.op('Bool', dst=r_, value=False)
         xft = fb.reg(cx.t('ent.Entity'))
         fb.op('Mov', dst=xft, src=b.call('ent.Entity.getFightingTarget', xe))
         fb.op('JSGt', a=dxM, b=b.const('f64', BK_ENGAGE_R), offset=E('xnm'))
@@ -1032,12 +1043,8 @@ def build_focus(cx, helpers):
         fb.label(E('nst2'))
         fb.op('JSLte', a=p_, b=bscore, offset=E('x'))
         fb.op('Mov', dst=bscore, src=p_)
-        fb.op('Mov', dst=bx, src=x)
-        fb.op('Mov', dst=bacc, src=acc)
-        fb.op('Mov', dst=bttk, src=ttk)
-        fb.op('Mov', dst=bdc, src=dc)
-        fb.op('Mov', dst=bdk, src=dk)
-        fb.op('Mov', dst=bcont, src=xcont)
+        for r_, s_ in ((bx, x), (bacc, acc), (bttk, ttk), (bdc, dc), (bdk, dk), (bcont, xcont)):
+            fb.op('Mov', dst=r_, src=s_)
         fb.op('JAlways', offset=E('x'))
         fb.label(E('xd'))
         # ---- the verdict

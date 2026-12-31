@@ -17,7 +17,9 @@ from rules.opsbrain.asnrace import (
     ASN_VAL_T, ASN_VAL_TGT, _emit_asn_eta, _get_cell_count_fn, emit_asn_buy_ok,
 )
 from rules.opsbrain.missions import mission_present
-from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for, emit_top_want_save
+from rules.opsbrain.loadouts import (
+    OPS_VANILLA, _ops_mission, _wants_for, base_mech_threat, emit_top_want_save,
+)
 from rules.opsbrain.slots import _assassination
 from rules.budget import ASN_ACTIVE_INTEL, CF_INTEL
 from rules.solcarry import (
@@ -430,8 +432,12 @@ def build_ops_buy(cx, helpers, new_ids):
             fb.label(skip)
         fb.op('JAlways', offset='sur_end')
     fb.label('sur_end')
-    # Under active own-Main-Base siege, always allow buying MEMPBomb regardless of the 300-Intel surplus floor.
-    bks.own_base_siege(fb, b, cx, fac, 'bd_emp_buy')
+    # Under active own-Main-Base siege, allow buying MEMPBomb regardless of the 300-Intel surplus floor only when a
+    # visible at-war mechanical combat unit threatens an owned Main Base (otherwise EMP has zero targets at home).
+    bks.own_base_siege(fb, b, cx, fac, 'bd_emp_chk')
+    fb.op('JAlways', offset='bd_emp_done')
+    fb.label('bd_emp_chk')
+    base_mech_threat(fb, cx, fac, state, 'bd_emp_buy')
     fb.op('JAlways', offset='bd_emp_done')
     fb.label('bd_emp_buy')
     emit('MEMPBomb')

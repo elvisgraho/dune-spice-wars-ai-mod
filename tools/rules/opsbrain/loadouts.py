@@ -4,7 +4,9 @@ Loadouts are held at peace too. Unknown factions use the default loadout; missio
 added by other mods stay under vanilla control. Shared by buying and Supply Drop.
 """
 from rules import bkstate as bks
-from rules.common import BK_OPS, OPS_W, OPS_W_STEP, RES_INTEL, SD_WANT_T, _global_map, _state, _uid, game_rows
+from rules.common import (
+    B, BK_OPS, FB, OPS_W, OPS_W_STEP, RES_INTEL, SD_WANT_T, _army_loop, _global_map, _state, _uid, game_rows,
+)
 from rules.factions.espionage import WANTS
 from rules.opsbrain.kinds import GENERIC_WANTS
 from rules.opsbrain.slots import _assassination
@@ -28,6 +30,55 @@ def _ops_mission(fb, b, mid, yes):
     """Jump to `yes` when mission id `mid` (String reg) is in the vanilla data (else modded: vanilla's)."""
     for m in OPS_MISSIONS:
         fb.op('JEq', a=b.call('String.__compare', mid, fb.dyn(fb.string(m))), b=b.const('i32', 0), offset=yes)
+
+
+def _build_base_mech_threat(cx):
+    """True when a visible at-war hostile mechanical combat unit is within SIEGE_NEAR_R of an owned active Main Base."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('logic.state.State')], cx.t('bool'))
+    b = B(fb)
+    fac, state = 0, 1
+    found = b.var_bool(False)
+    guard = fb.try_()
+    fb.op('JNull', reg=fac, offset='done')
+    fb.op('JNull', reg=state, offset='done')
+    bases = b.field(fac, 'mainBases')
+    fb.op('JNull', reg=bases, offset='done')
+    sarr = b.field(state, 'armies')
+    fb.op('JNull', reg=sarr, offset='done')
+    bi = b.var_i32(0)
+    aj = fb.reg(cx.t('i32'))
+    se = fb.reg(cx.t('ent.Entity'))
+    ae = fb.reg(cx.t('ent.Entity'))
+    b.loop_head('base')
+    fb.op('JSGte', a=bi, b=b.field(bases, 'length'), offset='done')
+    s = b.cast(b.call('hl.types.ArrayObj.getDyn', bases, bi), 'ent.Structure')
+    fb.op('Incr', dst=bi)
+    fb.op('JNull', reg=s, offset='base')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', s), offset='base')
+    fb.op('Mov', dst=se, src=s)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset='base')
+    a = _army_loop(fb, b, sarr, b.field(sarr, 'length'), aj, 'army', 'base')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='army')
+    fb.op('JFalse', cond=b.call('ent.Unit.isMechanical', a), offset='army')
+    ao = b.call('ent.Entity.get_owner', a)
+    fb.op('JNull', reg=ao, offset='army')
+    fb.op('JEq', a=ao, b=fac, offset='army')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, ao), offset='army')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', a, fac), offset='army')
+    fb.op('Mov', dst=ae, src=a)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, se), b=b.const('f64', bks.SIEGE_NEAR_R), offset='army')
+    fb.op('Bool', dst=found, value=True)
+    fb.label('done')
+    fb.end_try(guard)
+    fb.op('Ret', ret=found)
+    return fb.build()
+
+
+def base_mech_threat(fb, cx, fac, state, yes):
+    """Jump to `yes` when a visible at-war mechanical combat unit is within SIEGE_NEAR_R of an owned active Main Base."""
+    hit = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=hit, fun=cx.emit_once('op_base_mech_threat', _build_base_mech_threat), arg0=fac, arg1=state)
+    fb.op('JTrue', cond=hit, offset=yes)
 
 
 def _at_war(fb, b, cx, fac, state):
@@ -148,12 +199,18 @@ def ops_scores(fb, b, cx, res, fac):
     b.call('haxe.ds.StringMap.set', res, fb.string('MEMPBomb'), fb.dyn(b.const('f64', OPS_W - 4 * OPS_W_STEP)))
     fb.label(semp)
     # Under active own-Main-Base siege, prioritize defensive ops above offensive/utility wants (below CellSearch/Assassination).
+    # Gate MEMPBomb's siege boost on a visible mechanical threat near an owned Main Base so infantry-only sieges
+    # prioritize usable ops (MInterdictionZone, MSandCloak, MCommunicationJamming, MPoisonReserves, MCombatDrugs, MToxicVapors).
     bdsc = _uid('bds')
     bks.own_base_siege(fb, b, cx, fac, bdsc + 'y')
     fb.op('JAlways', offset=bdsc)
     fb.label(bdsc + 'y')
+    bd_mech = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=bd_mech, fun=cx.emit_once('op_base_mech_threat', _build_base_mech_threat), arg0=fac, arg1=state)
     for rank, mid in enumerate(BASEDEF_BUY_OPS):
         skd = _uid('bdo')
+        if mid == 'MEMPBomb':
+            fb.op('JFalse', cond=bd_mech, offset=skd)
         fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string(mid)), offset=skd)
         b.call('haxe.ds.StringMap.set', res, fb.string(mid),
                fb.dyn(b.const('f64', OPS_W + 3.5 * OPS_W_STEP - rank * 0.1)))

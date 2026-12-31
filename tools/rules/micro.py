@@ -308,11 +308,11 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
 
 
 def skip_focus(fb, b, cx, army, t, skip):
-    """Routine movement yields to a valid group assignment even before first contact."""
+    """Routine movement yields to a valid group assignment even before first contact, and to a same-tick focus handoff."""
     free = _uid('focus_free')
     fac = b.call('ent.Entity.get_owner', army)
     fb.op('JNull', reg=fac, offset=free)
-    focus_assigned(fb, b, cx, fac, army, t, fb.reg(cx.t('ent.Entity')), free)
+    focus_assigned(fb, b, cx, fac, army, t, fb.reg(cx.t('ent.Entity')), free, pending=skip)
     fb.op('JAlways', offset=skip)
     fb.label(free)
 
@@ -433,7 +433,8 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     fb.op('Bool', dst=gf_sg, value=True)
     fb.label('gf_chk')
     fge = fb.reg(cx.t('ent.Entity'))
-    focus_assigned(fb, b, cx, 3, army, t, fge, 'gf_h')
+    # Yield on `pending`: when a fresh focus target just died/invalidated, aimod_focus wakes later in this same tick.
+    focus_assigned(fb, b, cx, 3, army, t, fge, 'gf_h', pending='gf_sent')
     gnul = fb.reg(cx.t('ent.Entity'))
     fb.op('Null', dst=gnul)
     glv = fb.reg(cx.t('i32'))
@@ -956,6 +957,10 @@ def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
         fb.op('JTrue', cond=rsb, offset='rg_held')
     fb.op('JEq', a=ix, b=b.const('i32', repos_i), offset='rg_rep')
     _keep_reposition(fb, b, cx, 2, now, 'rg_keep')
+    afac0 = b.call('ent.Entity.get_owner', ae)
+    fb.op('JNull', reg=afac0, offset='rg_fp_no')
+    focus_assigned(fb, b, cx, afac0, 2, now, fb.reg(cx.t('ent.Entity')), 'rg_fp_no', pending='rg_held')
+    fb.label('rg_fp_no')
     atg = fb.reg(atk_t)
     fb.op('EnumField', dst=atg, value=3, construct=atk_i, field=0)
     deploy_micro_block(fb, b, cx, 2, now, 'attack', atg, 'rg_held')
