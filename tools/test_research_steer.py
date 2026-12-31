@@ -131,6 +131,29 @@ class ResearchCatalog(unittest.TestCase):
                     if f != key.res:
                         self.assertEqual(_cat.candidates(f, key), [], (f, key))
 
+    def test_ecaz_and_vernius_faction_techs_resolve_exact_cdb_ids(self):
+        expected = {
+            'Ecaz': (
+                (_cat.K_ECAZ_NATIVE, 'NativeArtists'),
+                (_cat.K_ECAZ_MYTHOS, 'NationalMythos'),
+                (_cat.K_ECAZ_TOUR, 'CulturalTourism'),
+                (_cat.K_ECAZ_STAND, 'InspiringStandart'),
+                (_cat.K_ECAZ_POLART, 'PoliticalArt'),
+            ),
+            'Vernius': (
+                (_cat.K_VERN_NEURAL, 'NeuralTropism'),
+                (_cat.K_VERN_HOLISTIC, 'HolisticThinking'),
+                (_cat.K_VERN_SPICE, 'SpiceEnlightenment'),
+                (_cat.K_VERN_AUTODEF, 'AutomatedDefenses'),
+            ),
+        }
+        for fac, pairs in expected.items():
+            for ki, tid in pairs:
+                self.assertEqual([t for t, _ in _cat.candidates(fac, _cat.KEYS[ki])], [tid], (fac, tid))
+                for other in _cat.factions():
+                    if other != fac:
+                        self.assertEqual(_cat.candidates(other, _cat.KEYS[ki]), [], (other, tid))
+
 
 if __name__ == '__main__':
     unittest.main()

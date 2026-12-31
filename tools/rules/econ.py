@@ -8,9 +8,10 @@ from rules.bscore import stage_fb
 from rules.build import _write_names, redirect_all
 from rules.building_policy import (
     FACTION_BUILD, MB_CORE_KINDS, MB_LOW_FILLERS, NUKE, PC_BUILD, READY_RESULTS,
-    emit_adj_owned_has_kind, emit_check_add_idx, emit_check_add_idx_reg, emit_check_affordable,
-    emit_count_village_kind, emit_dfuel_active, emit_is_in_set, emit_is_kind, emit_keep_protected,
-    emit_remove_upgrade, emit_res_net, emit_res_stock, emit_zone_has_owned_spice,
+    emit_adj_owned_has_kind, emit_adj_zone_has_spice, emit_check_add_idx, emit_check_add_idx_reg,
+    emit_check_affordable, emit_count_village_kind, emit_dfuel_active, emit_is_in_set, emit_is_kind,
+    emit_keep_protected, emit_remove_upgrade, emit_res_net, emit_res_stock,
+    emit_zone_has_discovered_sietch, emit_zone_has_owned_spice,
 )
 from rules.econ_util import _call_nulls, _nan_f, _sub_map
 from rules.authbuild import auth_kinds
@@ -61,6 +62,8 @@ DC_FLOOR_BONUS = 75    # urgent DataCenter bonus so factions never flatline at 0
 DC_SOL_NET_MIN = 15    # min net Solari/day (else require Solari stock >= FC_LOW_SOL & net >= 0) for DC bonus
 DC_WAT_NET_MIN = 6     # min net Water/day for DataCenter bonus (respects econ_guard.WAT_CRIT)
 FACTION_W, SILO_W, MAINT_W = 15, 25, 28  # boosts: generic faction, SpiceSilos (own/adj Spice), MaintenanceCenter (cluster)
+EMBASSY_W, EMBASSY_WAT_MIN = 35, 8       # AtreidesFremenEmbassy boost near discovered Sietch (2 Water upkeep)
+SMUG_W, SMUG_WAT_MIN = 35, 10            # SmugglingCenter boost adjacent to discovered Spice (2 Water upkeep)
 MAIN_CHOAM_BOOST = 65                    # extra Main_ChoamBranch boost in econ-score (beats fillers once GridexPlane unlocks)
 WAT_MID_HI, WAT_MID_LO, WAT_MID_CRIT = 20, 12, 8  # mid/late Water thresholds (structs >= EARLY_WATER_STRUCTS)
 WAT_MID_B_CRIT, WAT_MID_B_LO, WAT_MID_B_BEST, WAT_MID_B_ALT = 80, 50, 32, 18
@@ -829,6 +832,23 @@ def build_econ_score(cx, helpers, new_ids):
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINT_W))
     fb.op('JAlways', offset='flog')
     fb.label('finv')
+    emit_is_kind(fb, b, ks, 'AtreidesFremenEmbassy', 'fsmc')
+    fb.op('JSLt', a=emit_res_net(fb, b, 1, RES_WATER), b=b.const('f64', EMBASSY_WAT_MIN), offset='fqrk')
+    emit_adj_owned_has_kind(fb, b, cx, wz, 1, ks, 'fqrk')
+    emit_zone_has_discovered_sietch(fb, b, cx, wz, 1, 'feadd')
+    fb.op('JAlways', offset='fqrk')
+    fb.label('feadd')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', EMBASSY_W))
+    fb.op('JAlways', offset='flog')
+    fb.label('fsmc')
+    emit_is_kind(fb, b, ks, 'SmugglingCenter', 'finv2')
+    fb.op('JSLt', a=emit_res_net(fb, b, 1, RES_WATER), b=b.const('f64', SMUG_WAT_MIN), offset='fqrk')
+    emit_adj_zone_has_spice(fb, b, cx, wz, 1, 'fscadd')
+    fb.op('JAlways', offset='fqrk')
+    fb.label('fscadd')
+    fb.op('Add', dst=res, a=res, b=b.const('f64', SMUG_W))
+    fb.op('JAlways', offset='flog')
+    fb.label('finv2')
     fb.op('JEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('InvestmentOffice'))), b=b.const('i32', 0), offset='fqrk')
     fb.label('fadd')
     fb.op('Add', dst=res, a=res, b=b.const('f64', FACTION_W))

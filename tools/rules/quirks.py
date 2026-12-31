@@ -10,9 +10,9 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.building_policy import (
     FULL_VILLAGE_KEEP,  # noqa: F401  re-exported for callers
-    emit_adj_owned_has_kind, emit_count_village_kind, emit_dfuel_active, emit_fac_upg_count,
-    emit_is_kind, emit_keep_protected, emit_res_net, emit_res_prod, emit_res_stock,
-    emit_struct_count_gate, emit_zone_has_owned_spice,
+    RDEM_FACTION_PROTECT, emit_adj_owned_has_kind, emit_count_village_kind, emit_dfuel_active,
+    emit_fac_upg_count, emit_is_in_set, emit_is_kind, emit_keep_protected, emit_res_net,
+    emit_res_prod, emit_res_stock, emit_struct_count_gate, emit_zone_has_owned_spice,
 )
 from rules.deploybase import DEPLOY_RES_MAP
 from rules.factions.common import jump_unless_councillor
@@ -779,11 +779,13 @@ def _emit_early_silo_bonus(fb, b, cx, s, fac, up, k, z, res, gkc, nref):
 
 def emit_rdem_protect(fb, b, cx, se, fac, ks, res):
     """In `checkBuildings`'s replace-demolition minimum loop (`econ.build_rdem_min`): protect our AI's non-redundant
-    `Airfield`s (`_base_dist >= RDEM_AF_REDUNDANT_DIST`) and active `SpiceSilos` (own or adjacent owned Spice zone)
-    from being demolished for scoring <= 0 in vanilla `getBuildingStructureScore`."""
+    `Airfield`s (`_base_dist >= RDEM_AF_REDUNDANT_DIST`), active `SpiceSilos` (own or adjacent owned Spice zone),
+    and `RDEM_FACTION_PROTECT` (`NeuralNode`, `AtreidesFremenEmbassy`, `SmugglingCenter`) from being demolished for
+    scoring <= 0 in vanilla `getBuildingStructureScore`."""
     u = _uid('rdp')
     silo, prot, done = u + 's', u + 'p', u + 'd'
     fb.op('JNull', reg=fac, offset=done)
+    emit_is_in_set(fb, b, ks, RDEM_FACTION_PROTECT, prot)
     vanilla_gate(fb, b, fac, done)
     emit_is_kind(fb, b, ks, 'Airfield', silo)
     db = _base_dist(fb, b, se, fac)

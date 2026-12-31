@@ -11,11 +11,14 @@ from typing import Callable
 from rules.common import _uid
 from rules.research.catalog import (
     BUILDINGS, CHOAM_BRANCH, HARVESTER_WORKS, INTEL_AGENCY, MONUMENT, PASSIVE_BUILDING, SPICE_SILOS,
-    K_ANNEX_ALL, K_ANNEX_COST, K_ATR_BEAUTY, K_ATR_CULT, K_ATR_MERC, K_ECAZ_ART,
+    K_ANNEX_ALL, K_ANNEX_COST, K_ATR_BEAUTY, K_ATR_CULT, K_ATR_MERC,
     K_CORR_ADMIN, K_CORR_DIP, K_CORR_GND, K_CORR_RES, K_CORR_SPY, K_CORR_TAX,
-    K_FREM_DUNE, K_FREM_FAITH, K_FREM_HEG, K_FREM_SKY, K_FREM_TREK, K_GRIDEX, K_HARK_BUTCH, K_HARK_FEAR, K_HARK_MARTIAL, K_HARK_SYM,
+    K_ECAZ_ART, K_ECAZ_MYTHOS, K_ECAZ_NATIVE, K_ECAZ_POLART, K_ECAZ_STAND, K_ECAZ_TOUR,
+    K_FREM_DUNE, K_FREM_FAITH, K_FREM_HEG, K_FREM_SKY, K_FREM_TREK, K_GRIDEX,
+    K_HARK_BUTCH, K_HARK_FEAR, K_HARK_MARTIAL, K_HARK_SYM,
     K_INTEL_AGENCY, K_KNOW, K_MOD_PARTS, K_MONUMENT, K_SMUG_AEGIS, K_SMUG_BOSS,
-    K_SMUG_LOOT, K_VERN_EXCH, K_VERN_SEQ, K_VERN_WBAT,
+    K_SMUG_LOOT, K_VERN_AUTODEF, K_VERN_EXCH, K_VERN_HOLISTIC, K_VERN_NEURAL, K_VERN_SEQ,
+    K_VERN_SPICE, K_VERN_WBAT,
 )
 from rules.research.state import RR_P_CORRINO_CORE, RR_P_CORRINO_LATE, RR_P_GROW
 
@@ -166,8 +169,14 @@ PLANS = {
         ),
     ),
     'Ecaz': Plan(
-        (DIALECT, KNOWLEDGE, SILOS, AGENCY, LOGISTICS, BRANCH),
-        (Offer(K_ECAZ_ART, 44, 2, 44, when=structures(4)),),
+        (DIALECT, KNOWLEDGE, Offer(K_ECAZ_NATIVE, GROW, 1, 48), SILOS, AGENCY, LOGISTICS, BRANCH),
+        (
+            Offer(K_ECAZ_ART, 45.0, 2, 46, when=structures(4)),
+            Offer(K_ECAZ_TOUR, 44.5, 2, 46, when=structures(5)),
+            Offer(K_ECAZ_MYTHOS, 44.5, 0, 44, when=deployed_army),
+            Offer(K_ECAZ_STAND, 44.0, 1, 44, when=deployed_army),
+            Offer(K_ECAZ_POLART, 43.0, 2, 40, when=structures(6)),
+        ),
     ),
     'Fremen': Plan(
         (DIALECT, Offer(K_FREM_DUNE, GROW, 0, 52, EV_GROW_CORE),
@@ -193,11 +202,15 @@ PLANS = {
         ),
     ),
     'Vernius': Plan(
-        (Offer(K_VERN_SEQ, GROW, 0, 56), KNOWLEDGE, SILOS, AGENCY, LOGISTICS, BRANCH),
+        (Offer(K_VERN_SEQ, GROW, 0, 56), KNOWLEDGE, Offer(K_VERN_NEURAL, GROW, 1, 50),
+         SILOS, AGENCY, LOGISTICS, BRANCH),
         (
             Offer(K_VERN_WBAT, 44.5, 1, 48, when=below('fc_net', 15)),
-            Offer(K_VERN_EXCH, 44, 2, 42),
-            Offer(K_VERN_WBAT, 43, 2, 38),
+            Offer(K_VERN_HOLISTIC, 44.5, 1, 46, when=structures(4)),
+            Offer(K_VERN_SPICE, 45.0, 1, 50, when=structures(5)),
+            Offer(K_VERN_AUTODEF, 44.0, 0, 44, when=structures(6)),
+            Offer(K_VERN_EXCH, 43.5, 2, 42),
+            Offer(K_VERN_WBAT, 43.0, 2, 38),
         ),
     ),
 }

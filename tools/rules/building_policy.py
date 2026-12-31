@@ -66,6 +66,8 @@ VILLAGE_ECON_SPECS = (
     BuildingSpec('InvestmentOffice', faction_boost=True),
     BuildingSpec('SpiceSilos', faction_boost=True),
     BuildingSpec('MaintenanceCenter', faction_boost=True),
+    BuildingSpec('AtreidesFremenEmbassy', faction_boost=True),
+    BuildingSpec('SmugglingCenter', faction_boost=True),
     BuildingSpec(OFFICE, faction_boost=True),
 )
 
@@ -91,6 +93,9 @@ MAIN_BASE_SPECS = (
     MainBaseSpec('Main_CouncilChamber', faction_boost=True),
     MainBaseSpec('Main_InterrogationCenter', faction_boost=True),
     MainBaseSpec('Main_BlackMarketBranch', faction_boost=True),
+    MainBaseSpec('Main_SpiceLaboratory', econ_horizon=True, faction_boost=True),
+    MainBaseSpec('Main_NeuralCore', econ_horizon=True, faction_boost=True),
+    MainBaseSpec('Main_MuseumOfUnboundArts', econ_horizon=True, faction_boost=True),
     MainBaseSpec('Main_RecyclingVats', core_econ_prereq=True, vats_water_gate=True),
     MainBaseSpec('Main_RecyclingVats_Fremen', core_econ_prereq=True, vats_water_gate=True),
 )
@@ -121,6 +126,7 @@ FACTION_BUILD = (
 
 PC_BUILD = ('PlascreteFactory', 'SIHiddenPlascreteFactory')
 NUKE = ('NuclearSilo',)
+RDEM_FACTION_PROTECT = ('NeuralNode', 'AtreidesFremenEmbassy', 'SmugglingCenter')
 
 # Ordered demolition victim lists (priority order is semantically significant)
 SGB_DEMOLISH = (
@@ -151,7 +157,7 @@ def _validate_cdb_buildings():
     declared = (
         *(s.bid for s in VILLAGE_ECON_SPECS),
         *(s.bid for s in MAIN_BASE_SPECS),
-        *PC_BUILD, *NUKE, *SGB_DEMOLISH, *SGB_DEMOLISH_LAST,
+        *PC_BUILD, *NUKE, *RDEM_FACTION_PROTECT, *SGB_DEMOLISH, *SGB_DEMOLISH_LAST,
         *WDEM_FILLERS_NORM, *WDEM_FILLERS_STRESS, *SDEM_FILLERS_STRESS,
     )
     missing = sorted({bid for bid in declared if bid not in valid})
@@ -467,5 +473,54 @@ def emit_adj_owned_has_kind(fb, b, cx, z, fac, kind_reg, yes_lbl):
     fb.op('JNull', reg=nup, offset=lp)
     cnt = _call_nulls(fb, cx, 'logic.Upgrades.getKindCount', [nup, kind_reg])
     fb.op('JSGte', a=cnt, b=i1, offset=yes_lbl)
+    fb.op('JAlways', offset=lp)
+    fb.label(done)
+
+
+def emit_zone_has_discovered_sietch(fb, b, cx, z, fac, yes_lbl):
+    """FoW-safe: jump to `yes_lbl` if zone `z` or any neighbor zone holds a Sietch visible to `fac`."""
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    u = _uid('bpds')
+    nb_chk, lp, done = u + 'n', u + 'l', u + 'd'
+    fb.op('JNull', reg=z, offset=done)
+    st0 = b.call('ent.Zone.getSietch', z)
+    fb.op('JNull', reg=st0, offset=nb_chk)
+    fb.op('JTrue', cond=b.call('ent.Structure.isGameplayVisibleForFaction', st0, fac), offset=yes_lbl)
+    fb.label(nb_chk)
+    nb = b.field(z, 'neighbors')
+    fb.op('JNull', reg=nb, offset=done)
+    idx = fb.reg(i32)
+    fb.op('Mov', dst=idx, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=idx, b=b.field(nb, 'length'), offset=done)
+    nz = b.cast(b.call('hl.types.ArrayObj.getDyn', nb, idx), 'ent.Zone')
+    fb.op('Incr', dst=idx)
+    fb.op('JNull', reg=nz, offset=lp)
+    nst = b.call('ent.Zone.getSietch', nz)
+    fb.op('JNull', reg=nst, offset=lp)
+    fb.op('JTrue', cond=b.call('ent.Structure.isGameplayVisibleForFaction', nst, fac), offset=yes_lbl)
+    fb.op('JAlways', offset=lp)
+    fb.label(done)
+
+
+def emit_adj_zone_has_spice(fb, b, cx, z, fac, yes_lbl):
+    """FoW-safe: jump to `yes_lbl` if any neighbor zone of `z` is discovered by `fac` and has Spice."""
+    i32 = cx.t('i32')
+    zi = b.const('i32', 0)
+    u = _uid('bpas')
+    lp, done = u + 'l', u + 'd'
+    fb.op('JNull', reg=z, offset=done)
+    nb = b.field(z, 'neighbors')
+    fb.op('JNull', reg=nb, offset=done)
+    idx = fb.reg(i32)
+    fb.op('Mov', dst=idx, src=zi)
+    b.loop_head(lp)
+    fb.op('JSGte', a=idx, b=b.field(nb, 'length'), offset=done)
+    nz = b.cast(b.call('hl.types.ArrayObj.getDyn', nb, idx), 'ent.Zone')
+    fb.op('Incr', dst=idx)
+    fb.op('JNull', reg=nz, offset=lp)
+    fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', nz, fb.dyn(fac)), offset=lp)
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', nz), offset=yes_lbl)
     fb.op('JAlways', offset=lp)
     fb.label(done)

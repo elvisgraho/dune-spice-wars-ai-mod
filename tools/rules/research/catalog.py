@@ -91,6 +91,16 @@ KEYS = (
     Key('dev', 'SkyGazing', 'Fremen'),                      # 47 K_FREM_SKY (Mobile Turret unlock + -20% air damage taken)
     Key('dev', 'DuneWanderers', 'Fremen'),                  # 48 K_FREM_DUNE (Heir of Arrakis: +20% Auth/deep desert + 2x village quirks + InvestmentOffice)
     Key('dev', 'DesertTrekkers', 'Fremen'),                 # 49 K_FREM_TREK (+10 Water, +20% neutral ground speed)
+    # ---- Ecaz & Vernius faction keys
+    Key('dev', 'NativeArtists', 'Ecaz'),                    # 50 K_ECAZ_NATIVE (Expansion T1, replaces Paracompass)
+    Key('dev', 'NationalMythos', 'Ecaz'),                   # 51 K_ECAZ_MYTHOS (Military T1, replaces DefenseSystems)
+    Key('dev', 'CulturalTourism', 'Ecaz'),                  # 52 K_ECAZ_TOUR (Economy T2, replaces EnergyMarkets)
+    Key('dev', 'InspiringStandart', 'Ecaz'),                # 53 K_ECAZ_STAND (Military T2, replaces MilitaryThreat; unlocks Main_FusionPlant)
+    Key('dev', 'PoliticalArt', 'Ecaz'),                     # 54 K_ECAZ_POLART (Statecraft T3, replaces SandDiplomacy)
+    Key('dev', 'NeuralTropism', 'Vernius'),                 # 55 K_VERN_NEURAL (Expansion T1, replaces Paracompass; unlocks Main_NeuralCore)
+    Key('dev', 'HolisticThinking', 'Vernius'),              # 56 K_VERN_HOLISTIC (Statecraft T2, replaces NegotiationTactics)
+    Key('dev', 'SpiceEnlightenment', 'Vernius'),            # 57 K_VERN_SPICE (Economy T3, replaces VeteranCrews)
+    Key('dev', 'AutomatedDefenses', 'Vernius'),             # 58 K_VERN_AUTODEF (Expansion T3, replaces BorderDefense)
 )
 
 # ---- named key index constants
@@ -145,6 +155,15 @@ K_MIL_THREAT = 46
 K_FREM_SKY = 47
 K_FREM_DUNE = 48
 K_FREM_TREK = 49
+K_ECAZ_NATIVE = 50
+K_ECAZ_MYTHOS = 51
+K_ECAZ_TOUR = 52
+K_ECAZ_STAND = 53
+K_ECAZ_POLART = 54
+K_VERN_NEURAL = 55
+K_VERN_HOLISTIC = 56
+K_VERN_SPICE = 57
+K_VERN_AUTODEF = 58
 
 # ---- owners & shared compatibility tables
 
@@ -164,11 +183,11 @@ DEFENSE_KEYS = (K_SPEC_IMG, K_BORDER_DEF, K_COUNTER_M)
 FACTION_OPPORTUNITY_KEYS = {
     'Atreides': (K_ATR_CULT, K_ATR_MERC, K_ATR_BEAUTY),
     'Corrino': (K_CORR_TAX, K_CORR_RES, K_CORR_ADMIN, K_CORR_DIP, K_CORR_SPY, K_CORR_GND, K_MONUMENT),
-    'Ecaz': (K_ECAZ_ART, K_CP5),
+    'Ecaz': (K_ECAZ_ART, K_CP5, K_ECAZ_NATIVE, K_ECAZ_MYTHOS, K_ECAZ_TOUR, K_ECAZ_STAND, K_ECAZ_POLART),
     'Fremen': (K_FREM_FAITH, K_FREM_HEG, K_FREM_SKY, K_FREM_DUNE, K_FREM_TREK),
     'Harkonnen': (K_HARK_BUTCH, K_HARK_FEAR, K_HARK_SYM, K_HARK_MARTIAL),
     'Smugglers': (K_SMUG_LOOT, K_SMUG_BOSS, K_SMUG_AEGIS),
-    'Vernius': (K_VERN_SEQ, K_VERN_EXCH, K_VERN_WBAT),
+    'Vernius': (K_VERN_SEQ, K_VERN_EXCH, K_VERN_WBAT, K_VERN_NEURAL, K_VERN_HOLISTIC, K_VERN_SPICE, K_VERN_AUTODEF),
 }
 
 TRACKED_BUILDINGS = (
