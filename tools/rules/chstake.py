@@ -44,8 +44,10 @@ CH_CORRINO_WAR_CAP_SH = 0.10      # share ratio (10% = 1000 bp) capping Corrino'
 CH_CORRINO_WAR_OVF_SOL = 5000.0   # Solari stock override allowing Corrino above 10% during PLAN_LEVEL >= 1 (with full army)
 CH_CORRINO_WAR_OVF_CPF = 2.0      # max free CP required alongside CH_CORRINO_WAR_OVF_SOL to buy > 10% during war
 CH_BLOCK_CRIT_PX = 2500.0         # emergency block share ceiling when rival is >= 45% / <= 5d or can win within open + CH_LOT
-CH_BLOCK_CRIT_SH = 0.45           # rival CHOAM share ratio triggering CH_BLOCK_CRIT_PX
+CH_BLOCK_CRIT_SH = 0.45           # rival CHOAM share ratio triggering CH_BLOCK_CRIT_PX (when sh_emerg holds)
 CH_BLOCK_CRIT_D = 5.0             # rival finish horizon triggering CH_BLOCK_CRIT_PX
+CH_BLOCK_EMERG_MAX_D = 25.0       # days: max rival chfin for share-ratio (>= 38%/45%) emergency when open pool is far below ldn
+CH_BLOCK_OPEN_MARGIN = 40.0       # shares (2 * CH_LOT): open + margin >= ldn keeps share-ratio emergency active even if chfin > 25d
 CH_STAKE_CHEAP_PX = 80.0          # max share quote `qb` exempting any CH_STAKE faction (`tgt > 0`) from `path_check`
 CH_BLOCK_EARLY_SH = 0.22          # rival CHOAM share ratio for early `block` entry against a confirmed CHOAM-route leader
 CH_BLOCK_EARLY_D = 45.0           # rival finish horizon for early `block` entry against a confirmed CHOAM-route leader
@@ -221,33 +223,47 @@ def active_l2_camp(fb, b, cx, st, x):
 
 
 def block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, emerg_sh, emerg_d):
-    """(bceil, ldn, crit_now) for CHOAM `block` leader `ldr`:
+    """(bceil, ldn, crit_now, sh_emerg) for CHOAM `block` leader `ldr`:
     - `ldn`: leader's exact remaining shares needed to strictly pass 50% (`bonus_shortfall(..., *WIN_FRAC)`).
     - `crit_now` (bool): True when `ldn > 0` and `ldn <= openShares + CH_LOT` (rival can win on next click/drop).
-    - `bceil` (f64): `CH_BLOCK_PX` (600) normally; `CH_BID_PX` (1000) in emergency range (`lsh >= emerg_sh` or
-      `dl <= emerg_d`); `CH_BLOCK_CRIT_PX` (2500) at `lsh >= 0.45` or `dl <= 5d`; `max(CH_BLOCK_CRIT_PX, bpx)` when
-      `crit_now` is True so share price never aborts a last-click save."""
+    - `sh_emerg` (bool): True when `crit_now`, `dl <= CH_BLOCK_EMERG_MAX_D` (25d), or (`ldn > 0` and
+      `ldn <= openShares + CH_BLOCK_OPEN_MARGIN` (40)). Keeps stalled/pool-locked rivals from triggering
+      share-ratio emergency ceilings or war-reserve bypasses.
+    - `bceil` (f64): `CH_BLOCK_PX` (600) normally; `CH_BID_PX` (1000) when `dl <= emerg_d` or (`sh_emerg` and
+      `lsh >= emerg_sh`); `CH_BLOCK_CRIT_PX` (2500) when `dl <= 5d` or (`sh_emerg` and `lsh >= 0.45`);
+      `max(CH_BLOCK_CRIT_PX, bpx)` when `crit_now` is True so share price never aborts a last-click save."""
     f64 = cx.t('f64')
     bceil = fb.reg(f64)
-    crit_now = fb.reg(cx.t('bool'))
+    crit_now, sh_emerg = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Mov', dst=bceil, src=b.const('f64', CH_BLOCK_PX))
     fb.op('Bool', dst=crit_now, value=False)
+    fb.op('Bool', dst=sh_emerg, value=False)
     ldn = bonus_shortfall(fb, b, cx, b.call('ent.Faction.getResource', ldr, b.const('i32', RES_SHARE)), tot, *WIN_FRAC)
-    em_l, cr_l, cr_c, dn_l = _uid('chbpe'), _uid('chbpc'), _uid('chbpk'), _uid('chbpd')
-    opn_pad = fb.reg(f64)
-    fb.op('ToSFloat', dst=opn_pad, src=b.field(market, 'openShares'))
-    fb.op('Add', dst=opn_pad, a=opn_pad, b=b.const('f64', CH_LOT))
+    em_l, cr_l, cr_c, se_y, se_d, dn_l = (_uid(n) for n in ('chbpe', 'chbpc', 'chbpk', 'chbps', 'chbpo', 'chbpd'))
+    opn, opn_pad = fb.reg(f64), fb.reg(f64)
+    fb.op('ToSFloat', dst=opn, src=b.field(market, 'openShares'))
+    fb.op('Add', dst=opn_pad, a=opn, b=b.const('f64', CH_LOT))
     fb.op('JSLte', a=ldn, b=b.const('f64', 0), offset=cr_c)
     fb.op('JSGt', a=ldn, b=opn_pad, offset=cr_c)
     fb.op('Bool', dst=crit_now, value=True)
+    fb.op('Bool', dst=sh_emerg, value=True)
     fb.op('Mov', dst=bceil, src=b.const('f64', CH_BLOCK_CRIT_PX))
     fb.op('JSLte', a=bpx, b=bceil, offset=dn_l)
     fb.op('Mov', dst=bceil, src=bpx)
     fb.op('JAlways', offset=dn_l)
     fb.label(cr_c)
-    fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_CRIT_SH), offset=cr_l)
+    fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_EMERG_MAX_D), offset=se_y)
+    fb.op('JSLte', a=ldn, b=b.const('f64', 0), offset=se_d)
+    fb.op('Add', dst=opn_pad, a=opn, b=b.const('f64', CH_BLOCK_OPEN_MARGIN))
+    fb.op('JSGt', a=ldn, b=opn_pad, offset=se_d)
+    fb.label(se_y)
+    fb.op('Bool', dst=sh_emerg, value=True)
+    fb.label(se_d)
     fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_CRIT_D), offset=cr_l)
+    fb.op('JFalse', cond=sh_emerg, offset=em_l + 'd')
+    fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_CRIT_SH), offset=cr_l)
     fb.op('JSGte', a=lsh, b=_ratio(fb, b, emerg_sh), offset=em_l)
+    fb.label(em_l + 'd')
     fb.op('JSGt', a=dl, b=b.const('f64', emerg_d), offset=dn_l)
     fb.label(em_l)
     fb.op('Mov', dst=bceil, src=b.const('f64', CH_BID_PX))
@@ -255,7 +271,7 @@ def block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, emerg_sh, emerg_
     fb.label(cr_l)
     fb.op('Mov', dst=bceil, src=b.const('f64', CH_BLOCK_CRIT_PX))
     fb.label(dn_l)
-    return bceil, ldn, crit_now
+    return bceil, ldn, crit_now, sh_emerg
 
 
 def _corrino_war_capped(fb, b, cx, x, capped):

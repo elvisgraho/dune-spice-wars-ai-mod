@@ -229,10 +229,6 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     update_immediate_block(fb, b, cx, st, market, cand, tot, deny, soon, free, qb, net)
     fb.op('JNotEq', a=bid, b=zi, offset=bkl_h)
     fb.op('Mov', dst=csh, src=b.call('logic.state.ChoamMarket.getFactionSharesRatio', market, cand))
-    bkl_mx = _uid('chbmx')
-    fb.op('JSLte', a=csh, b=max_rsh, offset=bkl_mx)
-    fb.op('Mov', dst=max_rsh, src=csh)
-    fb.label(bkl_mx)
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', bkdc, fb.dyn(cand)), offset=bkl_h)
     _map_val(fb, b, cx, finm, cand, bkl_h, dst=cdl)
     bkl_ok = _uid('chbko')
@@ -246,6 +242,10 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(bkl_ok)
     _map_val(fb, b, cx, blkm, cand, bkl_h, dst=cbkn)
     fb.op('JSLte', a=cbkn, b=zero, offset=bkl_h)
+    bkl_mx = _uid('chbmx')
+    fb.op('JSLte', a=csh, b=max_rsh, offset=bkl_mx)
+    fb.op('Mov', dst=max_rsh, src=csh)
+    fb.label(bkl_mx)
     fb.op('JSGte', a=cdl, b=dl, offset=bkl_h)
     fb.op('Mov', dst=lsh, src=csh)  # emergency status belongs to this same deadline rival
     fb.op('Mov', dst=ldr, src=cand)
@@ -272,7 +272,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JAlways', offset=nbk)
     fb.label(forecast)
     fb.op('JNull', reg=ldr, offset=nbk)
-    bceil, ldn, crit_now = block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, CH_BLOCK_EMERG_SH, CH_BLOCK_EMERG_D)
+    bceil, ldn, crit_now, sh_emerg = block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, CH_BLOCK_EMERG_SH, CH_BLOCK_EMERG_D)
     # A distant market threat must not consume the army budget in the last days
     # of a different race. Preserve next-drop danger and simultaneous finishes.
     urgent = _uid('churgent')
@@ -281,7 +281,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JSGt', a=dl, b=b.const('f64', bks.IMMINENT_D), offset=nbk)
     fb.label(urgent)
     fb.op('JSGt', a=bpx, b=bceil, offset=nbk)
-    bfree, b_em, b_ksol = emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, fac=x)
+    bfree, b_em, b_ksol = emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, fac=x, sh_emerg=sh_emerg)
     # Army CP utilization for war/rebuild and low-net emergency `block` guards (cp_used = cp_cap - cp_free vs 0.85 * cp_cap).
     b_cp_cap, b_cp_free, b_cp_used, b_cp_bar = (fb.reg(f64) for _ in range(4))
     fb.op('Mov', dst=b_cp_cap, src=b.call('ent.Faction.getCachedResProd', x, b.const('i32', RES_CP)))
@@ -289,13 +289,15 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Sub', dst=b_cp_used, a=b_cp_cap, b=b_cp_free)
     fb.op('Mul', dst=b_cp_bar, a=b_cp_cap, b=_ratio(fb, b, CH_BLOCK_CP_UTIL))
     # Dynamic war Solari floor `b_war_sol` for PLAN_LEVEL >= 1 and low-net emergency `block`:
-    # - Rival CHOAM emergency (`max_rsh >= 0.35`, or `dl` / `REAL_ETA[ldr] <= 25d`): CH_BLOCK_EMERG_SOL (900)
+    # - Rival CHOAM emergency (`sh_emerg` with `max_rsh >= 0.35`, or `dl` / `REAL_ETA[ldr] <= 25d`): CH_BLOCK_EMERG_SOL (900)
     # - Else army CP nearly full (`b_cp_free <= 6`): CH_BLOCK_FULLCP_SOL (1100)
     # - Else (empty CP > 6 and no CHOAM emergency): CH_BLOCK_WAR_SOL (2500)
     b_war_sol, b_reta = fb.reg(f64), fb.reg(f64)
-    bws_em, bws_cp, bws_d = _uid('chbwse'), _uid('chbwsc'), _uid('chbwsd')
+    bws_em, bws_sh, bws_cp, bws_d = _uid('chbwse'), _uid('chbwss'), _uid('chbwsc'), _uid('chbwsd')
     fb.op('Mov', dst=b_war_sol, src=b.const('f64', CH_BLOCK_WAR_SOL))
+    fb.op('JFalse', cond=sh_emerg, offset=bws_sh)
     fb.op('JSGte', a=max_rsh, b=_ratio(fb, b, CH_BLOCK_EMERG_WAR_SH), offset=bws_em)
+    fb.label(bws_sh)
     fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_EMERG_WAR_D), offset=bws_em)
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), ldr, bws_cp, dst=b_reta)
     fb.op('JSGt', a=b_reta, b=b.const('f64', CH_BLOCK_EMERG_WAR_D), offset=bws_cp)
@@ -326,8 +328,9 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JSGte', a=bcap, b=blc, offset=bf_ok)
     bf_em, bf_em_ec, bf_em_chk, bf_em_no = _uid('chbe'), _uid('chbee'), _uid('chbec'), _uid('chben')
     fb.op('JTrue', cond=b_em, offset=bf_em_ec)  # imminent/crit rival win: bypass stuck sres & war/CP floor
-    fb.op('JSGte', a=lsh, b=c_emsh, offset=bf_em)
-    fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_EMERG_D), offset=bf_em_no)
+    fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_EMERG_D), offset=bf_em)
+    fb.op('JFalse', cond=sh_emerg, offset=bf_em_no)
+    fb.op('JSLt', a=lsh, b=c_emsh, offset=bf_em_no)
     fb.label(bf_em)
     # Cap emergency 1-share dribbles when far behind (< 20% shares) and modest income (< 400/d):
     # guard Solari >= b_war_sol (no CP >= 85% gate so minor skirmish casualties never disable emergency denial).

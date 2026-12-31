@@ -54,12 +54,12 @@ def check_army_budget(fb, b, cx, x, mode, net, surplus, refill_held, price, lot_
     fb.label(cp_ok)
 
 
-def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, fac=None):
+def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, fac=None, sh_emerg=None):
     """Return `(b_free, b_emerg, b_keep)` for CHOAM `block` mode:
-    - When `crit_now` is True or rival is in emergency win range (`lsh >= 0.38` or `dl <= 18d`), `b_emerg`
-      is True and `b_free = max(free, sol)` (bypassing stuck engine `sres`/building reserves).
-    - When `crit_now` is True (`ldn <= open + CH_LOT`) OR `lsh >= CH_BLOCK_CRIT_SH` (0.45) OR `dl <= CH_BLOCK_CRIT_D`
-      (5d), `b_keep = 0` so even a last-click 1-share save spends all remaining Solari.
+    - When `crit_now` is True, `dl <= CH_BLOCK_BYPASS_D` (18d), or (`sh_emerg` is True and `lsh >= 0.38`),
+      `b_emerg` is True and `b_free = max(free, sol)` (bypassing stuck engine `sres`/building reserves).
+    - When `crit_now` is True (`ldn <= open + CH_LOT`), `dl <= CH_BLOCK_CRIT_D` (5d), or (`sh_emerg` is True
+      and `lsh >= CH_BLOCK_CRIT_SH` (0.45)), `b_keep = 0` so even a last-click 1-share save spends all remaining Solari.
     - Otherwise, protect `CH_BLOCK_KIT_KEEP` (500 Solari for `MDefenseSabotage`) during L2 base-kill campaigns
       (`PLAN_LEVEL >= 2`), else `CH_KEEP_SOL`."""
     u = _uid('cheb')
@@ -70,14 +70,20 @@ def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, fac=None):
     fb.op('Mov', dst=b_keep, src=b.const('f64', CH_KEEP_SOL))
     fb.op('Bool', dst=b_emerg, value=False)
     fb.op('JTrue', cond=crit_now, offset=u + 'c')
-    fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_CRIT_SH), offset=u + 'c')
     fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_CRIT_D), offset=u + 'c')
+    if sh_emerg is not None:
+        fb.op('JFalse', cond=sh_emerg, offset=u + 'nc')
+    fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_CRIT_SH), offset=u + 'c')
+    if sh_emerg is not None:
+        fb.label(u + 'nc')
     if fac is not None:
         bks.plan_level_below(fb, b, cx, fac, 2, u + 'nk')
         fb.op('Mov', dst=b_keep, src=b.const('f64', CH_BLOCK_KIT_KEEP))
         fb.label(u + 'nk')
-    fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_BYPASS_SH), offset=u + 'y')
-    fb.op('JSGt', a=dl, b=b.const('f64', CH_BLOCK_BYPASS_D), offset=u + 'd')
+    fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_BYPASS_D), offset=u + 'y')
+    if sh_emerg is not None:
+        fb.op('JFalse', cond=sh_emerg, offset=u + 'd')
+    fb.op('JSLt', a=lsh, b=_ratio(fb, b, CH_BLOCK_BYPASS_SH), offset=u + 'd')
     fb.op('JAlways', offset=u + 'y')
     fb.label(u + 'c')
     fb.op('Mov', dst=b_keep, src=b.const('f64', 0))
