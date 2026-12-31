@@ -51,9 +51,31 @@ def check_office_budget(fb, b, cx, fac, ks, why, reject):
     fb.label(done)
 
 
-def score_office(fb, b, cx, fac, zone, ks, res, weight, *, skip, log):
-    """Favor Spice and special regions even for the first Office."""
-    repeat, ordinary, prime, site = (_uid('oos') for _ in range(4))
+def score_office(fb, b, cx, fac, up, zone, ks, res, weight, why, *, skip, nan, log):
+    """Favor Spice and special regions; allow full-village replacement on prime sites only."""
+    from rules.building_policy import READY_RESULTS, emit_check_add_idx
+
+    full_chk, open_slot, repeat, ordinary, prime, site, full_drop = (_uid('oos') for _ in range(7))
+    ri, rnames = emit_check_add_idx(fb, b, cx, up, ks)
+    for nm in READY_RESULTS:
+        fb.op('JEq', a=ri, b=b.const('i32', rnames.index(nm)), offset=open_slot)
+    fb.op('JEq', a=ri, b=b.const('i32', rnames.index('VillageUpgradesLimitReached')), offset=full_chk)
+    fb.op('JAlways', offset=skip)
+
+    fb.label(full_chk)
+    fb.op('JNotNull', reg=_call_nulls(fb, cx, 'logic.Upgrades.getKind', [up, ks]), offset=full_drop)
+    fb.op('JNull', reg=zone, offset=full_drop)
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', zone), offset=prime)
+    faw = fb.get(zone, 'inf', 'props', 'aiWeight')
+    fb.op('JNull', reg=faw, offset=full_drop)
+    fawf = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=fawf, src=faw)
+    fb.op('JSGte', a=fawf, b=b.const('f64', 20), offset=prime)
+    fb.label(full_drop)
+    fb.op('Mov', dst=why, src=fb.string('full'))
+    fb.op('JAlways', offset=nan)
+
+    fb.label(open_slot)
     fb.op('JNull', reg=zone, offset=skip)
     fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', zone), offset=prime)
     oaw = fb.get(zone, 'inf', 'props', 'aiWeight')

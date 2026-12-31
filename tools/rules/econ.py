@@ -776,10 +776,10 @@ def build_econ_score(cx, helpers, new_ids):
     fb.label('fac')
     check_office_budget(fb, b, cx, 1, ks, why, 'nan')
     fb.op('JNull', reg=up, offset='end')
-    fb.op('JFalse', cond=_can_add(fb, b, cx, up, ks), offset='end')  # full (a demolition) or not possible: vanilla's
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(OFFICE))), b=b.const('i32', 0), offset='fbmb')
-    score_office(fb, b, cx, 1, wz, ks, res, FACTION_W, skip='end', log='flog')
+    score_office(fb, b, cx, 1, up, wz, ks, res, FACTION_W, why, skip='end', nan='nan', log='flog')
     fb.label('fbmb')
+    fb.op('JFalse', cond=_can_add(fb, b, cx, up, ks), offset='end')  # full (a demolition) or not possible: vanilla's
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_BlackMarketBranch'))), b=b.const('i32', 0), offset='fsp')
     hn, hi = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('Mov', dst=hn, src=b.const('i32', 0))

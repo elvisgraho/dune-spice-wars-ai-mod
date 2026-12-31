@@ -132,9 +132,9 @@ BRANCH = Offer(K_GRIDEX, ECON_MULT_PRIO, BRANCH_DAYS, 48, EV_GROW_ECON)
 
 PLANS = {
     'Harkonnen': Plan(
-        (DIALECT, KNOWLEDGE, Offer(K_HARK_FEAR, GROW, 1, 46), SILOS, AGENCY, LOGISTICS, BRANCH),
+        (DIALECT, KNOWLEDGE, Offer(K_HARK_FEAR, GROW, 1, 46), SILOS, BRANCH, AGENCY, LOGISTICS),
         (   # A live special also posts an independent Workshop request through PASSIVE.
-            Offer(K_HARK_MARTIAL, 46.5, 2, 42, when=structures(5)),
+            Offer(K_HARK_MARTIAL, 48.0, 2, 42, when=structures(4)),
             Offer(K_HARK_SYM, 44.5, WORKSHOP_DAYS, 46, when=workshop_ready),
             Offer(K_HARK_BUTCH, 43.5, 1, 40, when=deployed_army),
         ),

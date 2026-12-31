@@ -68,7 +68,7 @@ VILLAGE_ECON_SPECS = (
     BuildingSpec('MaintenanceCenter', faction_boost=True),
     BuildingSpec('AtreidesFremenEmbassy', faction_boost=True),
     BuildingSpec('SmugglingCenter', faction_boost=True),
-    BuildingSpec(OFFICE, faction_boost=True),
+    BuildingSpec(OFFICE, full_village_keep=True, faction_boost=True),
 )
 
 MAIN_BASE_SPECS = (
@@ -126,7 +126,7 @@ FACTION_BUILD = (
 
 PC_BUILD = ('PlascreteFactory', 'SIHiddenPlascreteFactory')
 NUKE = ('NuclearSilo',)
-RDEM_FACTION_PROTECT = ('NeuralNode', 'AtreidesFremenEmbassy', 'SmugglingCenter')
+RDEM_FACTION_PROTECT = ('NeuralNode', 'AtreidesFremenEmbassy', 'SmugglingCenter', OFFICE)
 
 # Ordered demolition victim lists (priority order is semantically significant)
 SGB_DEMOLISH = (
