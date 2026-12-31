@@ -19,12 +19,12 @@ from rules.common import (
     AF_NONE, AT_HOME_R, B, CROSS_R, DETOUR, DISCOVERY, FB, LOCAL, OWN_T, PATROL, PATROL_AT,
     P_IDLE, RALLY_MIN_H, REMOTE_D, RESUPPLY, SAFE_R, START, STRAND_NEAR_T, _af_spaced,
     _army_loop, _crosses, _global_map, _has_trait, _log_ev, _my_armies, _order_of, _ratio,
-    _slot_test, _state, _throttle, _tick,
+    _slot_test, _slot_test_units, _state, _throttle, _tick,
 )
 from rules.armyclaims import _campaign_owned, _pick_filter
 from rules.bkcamp.vleg import P0_STAGE_MAP, P0_STAGE_TTL
 from rules.vgate import gate_site
-from rules.commands import _move_to, _moving_to_point, _patrol_to, _take_army
+from rules.commands import _move_to, _moving_to_point, _patrol_to, _patrol_under_attack, _take_army
 from rules.travel import SH_WALK_MAX_D, nearest_airfield, require_walk_budget
 from rules.shipbrain import ship_micro_block
 from rules.objectivechain import emit_pchain_hold
@@ -174,7 +174,7 @@ def build_strand(cx, helpers, idle, unsafe):
     fb.op('JAlways', offset='near_walk')
     fb.label('patrol')
     _moving_to_point(fb, b, cx, a, b.field(best, 'posx'), b.field(best, 'posy'), 8, 'army')
-    _patrol_to(fb, b, cx, helpers, orders_obj, a, best, 'refused')
+    _patrol_to(fb, b, cx, helpers, orders_obj, a, best, 'refused', check_slot=True)
     fb.op('Bool', dst=ok, value=True)
     fb.op('JAlways', offset='lg')
     fb.label('refused')
@@ -314,16 +314,23 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     fb.op('Bool', dst=skip, value=True)
     fb.op('JAlways', offset='end')
     fb.label('asn_go')
-    # already there: an army within PATROL_AT of the village is patrolling it; it leaves the group (user: Aeg-Al'nin
-    # sits in a crater, its centre unreachable; one Atreides army on the rim 56 away got a Patrol there every 8-10 s
-    # all match, each a fresh move into the crater). A group left empty isn't sent (log `patrol` why there)
+    # already there: an army within PATROL_AT or s.isInSupplyRange(a) is patrolling it; it leaves the group (crater
+    # rim or developed village / Main Base whose supply radius finishes Patrol with immediate Success).
+    ps_s = fb.reg(cx.t('ent.Structure'))
+    fb.op('Null', dst=ps_s)
+    ps_tmp = b.as_a(4, 'ent.Structure', 'pat_ns')
+    fb.op('Mov', dst=ps_s, src=ps_tmp)
+    fb.label('pat_ns')
     pk = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=pk, src=b.field(3, 'length'))
     b.loop_head('pat')
     fb.op('JSLte', a=pk, b=b.const('i32', 0), offset='pat_d')
     fb.op('Sub', dst=pk, a=pk, b=b.const('i32', 1))
     pae = b.as_a(b.call('hl.types.ArrayObj.getDyn', 3, pk), 'ent.Entity', 'pat')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', pae, 4), b=b.const('f64', PATROL_AT), offset='pat')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', pae, 4), b=b.const('f64', PATROL_AT), offset='pat_rm')
+    fb.op('JNull', reg=ps_s, offset='pat')
+    fb.op('JFalse', cond=b.call('ent.Structure.isInSupplyRange', ps_s, pae), offset='pat')
+    fb.label('pat_rm')
     b.call('hl.types.ArrayObj.splice', 3, pk, b.const('i32', 1))
     fb.op('JAlways', offset='pat')
     fb.label('pat_d')
@@ -333,6 +340,15 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     _log_ev(fb, b, cx, helpers, 'patrol', [('f', fb.get(fac, 'kind')), ('s', 4), ('why', 'there')])
     fb.op('JAlways', offset='end')
     fb.label('pat_go')
+    # Skip Patrol on a structure under siege attack: vanilla checkOrderTerminations cancels Patrol(s) in Waiting.
+    _patrol_under_attack(fb, b, cx, 4, 'pua_drop')
+    fb.op('JAlways', offset='pua_ok')
+    fb.label('pua_drop')
+    fb.op('Bool', dst=skip, value=True)
+    _throttle(fb, b, cx, 'patrol', 4, 30, 'end')
+    _log_ev(fb, b, cx, helpers, 'patrol', [('f', fb.get(fac, 'kind')), ('s', 4), ('why', 'siege')])
+    fb.op('JAlways', offset='end')
+    fb.label('pua_ok')
     # Skip Patrol into a zone under TInterdictionZone: Shuttle is blocked, _shuttle_unsafe_fn forbids Patrol Walk
     # downgrade, and sk_drop bails in Waiting -> immediate cancel-recreate loop every tick.
     tz = b.call('ent.Entity.get_zone', 4)
@@ -393,6 +409,16 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     fb.label('pf_go')
     n = b.field(3, 'length')
     fb.op('JSLte', a=n, b=b.const('i32', 0), offset='end')
+    # Multi-unit centroid slot check: vanilla fillMoveSteps cancels Patrol in Waiting (InvalidMoveSlots) if blocked.
+    pns = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=pns, value=False)
+    _slot_test_units(fb, b, cx, 3, 4, pns, 0)
+    fb.op('JFalse', cond=pns, offset='psl_ok')
+    fb.op('Bool', dst=skip, value=True)
+    _throttle(fb, b, cx, 'patrol', 4, 30, 'end')
+    _log_ev(fb, b, cx, helpers, 'patrol', [('f', fb.get(fac, 'kind')), ('s', 4), ('why', 'noslot')])
+    fb.op('JAlways', offset='end')
+    fb.label('psl_ok')
     h, m, p = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     a0 = fb.reg(cx.t('ent.Army'))
     fb.op('Null', dst=a0)

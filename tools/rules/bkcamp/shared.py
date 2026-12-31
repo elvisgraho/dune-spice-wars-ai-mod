@@ -1059,6 +1059,8 @@ def _emit_airfield_step(cx, helpers, arg_types):
     fb.op('Bool', dst=mns, value=False)
     _slot_test(fb, b, cx, b.field(ae, 'posx'), b.field(ae, 'posy'), stg, mns, aio)
     fb.op('JTrue', cond=mns, offset='as_d')
+    from rules.commands import _patrol_under_attack
+    _patrol_under_attack(fb, b, cx, stg, 'as_d')
     fb.op('JTrue', cond=b.call('ent.Entity.isInAirfieldRange', ae), offset='as_rdy')
     _approach_airfield(fb, b, cx, fac, a, ae, ds, pold, 'as_act', 'as_d')
     fb.label('as_act')

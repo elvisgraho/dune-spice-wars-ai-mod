@@ -1,5 +1,6 @@
 """Shared AI command emitters. Log the originating rule, even when it delegates the send."""
 from rules.common import *  # noqa: F401,F403
+from rules.travel import SHUTTLE_MIN
 
 RULE_LOG_GROUP = 'worm'  # preserve legacy fallback IDs for command helpers
 
@@ -17,6 +18,7 @@ OWN_DEPLOY = 3
 OWN_RAZE = 4
 OWN_FOCUS = 5
 OWN_EBULLY = 6
+PREPARATION = 2  # AIOrder.phase: 0 Paused, 1 Waiting/Planning (async fillMoveSteps in flight -> never unlink), 2 Preparation
 
 
 def build_cmd_lease(cx, new_ids=None):
@@ -417,11 +419,44 @@ def _patrol_under_attack(fb, b, cx, target, under_attack):
     fb.label(ok)
 
 
-def _patrol_to(fb, b, cx, helpers, orders, army, target, rejected, check_siege=True):
-    """Issue a single-army Patrol. Rejects before addOrder if target.siege.isUnderAttack()
-    (vanilla checkOrderTerminations cancels it in Waiting), or if fillMoveSteps cancels it."""
+def _patrol_precheck(fb, b, cx, orders, army, target, rejected, check_siege=True, check_slot=False):
+    """Reject before stripping/addOrder when vanilla Patrol(target) would immediately fail or finish:
+    1) target.siege.isUnderAttack() -> cancelled in Waiting by checkOrderTerminations;
+    2) target.isInSupplyRange(army) -> finishes immediately with Success (re-issue loop);
+    3) dist >= SHUTTLE_MIN and unit or target zone has TInterdictionZone -> Shuttle blocked in Waiting;
+    4) check_slot and _slot_test fails -> cancelled in Waiting with InvalidMoveSlots."""
+    u = _uid('pp')
     if check_siege:
         _patrol_under_attack(fb, b, cx, target, rejected)
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=army)
+    te = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=te, src=target)
+    st = b.as_a(te, 'ent.Structure', u + 'ns')
+    fb.op('JTrue', cond=b.call('ent.Structure.isInSupplyRange', st, ae), offset=rejected)
+    fb.label(u + 'ns')
+    fb.op('JSLt', a=b.call('ent.Entity.getDistTo', ae, te), b=b.const('f64', SHUTTLE_MIN), offset=u + 'izd')
+    tz = b.call('ent.Entity.get_zone', te)
+    fb.op('JNull', reg=tz, offset=u + 'uz')
+    _has_trait(fb, b, cx, tz, 'TInterdictionZone', rejected)
+    fb.label(u + 'uz')
+    uz = b.call('ent.Entity.get_zone', ae)
+    fb.op('JNull', reg=uz, offset=u + 'izd')
+    _has_trait(fb, b, cx, uz, 'TInterdictionZone', rejected)
+    fb.label(u + 'izd')
+    if check_slot:
+        ns = fb.reg(cx.t('bool'))
+        fb.op('Bool', dst=ns, value=False)
+        _slot_test(fb, b, cx, b.field(ae, 'posx'), b.field(ae, 'posy'), te, ns, orders)
+        fb.op('JTrue', cond=ns, offset=rejected)
+
+
+def _patrol_to(fb, b, cx, helpers, orders, army, target, rejected, check_siege=True, check_slot=False,
+               prechecked=False):
+    """Issue a single-army Patrol. Rejects before addOrder on vanilla Patrol preconditions
+    (siege, isInSupplyRange, TInterdictionZone, optional slot test), or if fillMoveSteps cancels it."""
+    if not prechecked:
+        _patrol_precheck(fb, b, cx, orders, army, target, rejected, check_siege=check_siege, check_slot=check_slot)
     add = cx.fn('logic.ai.AIOrders.addOrder')
     params = cx.code.types[add.type.value].definition.args
     units = _new_array(fb, b, cx)
@@ -703,6 +738,7 @@ def _take_army(fb, b, cx, order, army, *, preserve_action=False):
     _dstop_log(fb, b, cx, order, 'removeUnit', army)
     last, done = _uid('tk_last'), _uid('tk_done')
     fb.op('JSLte', a=b.field(b.field(order, 'units'), 'length'), b=b.const('i32', 1), offset=last)
+    fb.op('JSLt', a=b.field(order, 'phase'), b=b.const('i32', PREPARATION), offset=last)  # ph < 2 (Waiting/Planning): async fillMoveSteps holds pre-unlink units
     _unlink_army(fb, b, cx, order, army)
     fb.op('JAlways', offset=done)
     fb.label(last)

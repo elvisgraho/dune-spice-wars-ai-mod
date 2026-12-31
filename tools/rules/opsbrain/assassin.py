@@ -36,7 +36,7 @@ passes vanilla's list through (an empty list would hand `pickMapWeight` nothing)
 (`VANILLA_FACTIONS`) keeps vanilla's list (vgate)."""
 from rules.common import (
     ACTION, B, CANCEL, FB, P_CONTEST, RES_INTEL, RES_SOLARI, _army_loop, _global_map, _has_trait,
-    _log_ev, _my_armies, _new_array, _order_of, _ratio, _state, _throttle, _uid, game_rows,
+    _log_ev, _my_armies, _new_array, _order_of, _ratio, _slot_test, _state, _throttle, _uid, game_rows,
 )
 from rules import bkstate as bks
 from rules.armyclaims import _claimed, assassination_detected, release_campaign_claim
@@ -716,6 +716,11 @@ def _build_inv_dispatch(cx, helpers, new_ids):
     fb.op('Mov', dst=pick, src=best_a)
     fb.op('JNull', reg=pick, offset='ok')  # no eligible units left at all
     fb.label('id_go')
+    fb.op('Mov', dst=ue, src=pick)
+    inv_ns = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=inv_ns, value=False)
+    _slot_test(fb, b, cx, b.field(ue, 'posx'), b.field(ue, 'posy'), ve, inv_ns, aio)
+    fb.op('JTrue', cond=inv_ns, offset='id_tn')
     b.call('hl.types.ArrayObj.push', used, fb.dyn(pick))
     release_campaign_claim(fb, b, cx, helpers, pick)
     uarr = _new_array(fb, b, cx)
@@ -1182,6 +1187,10 @@ def build_asn_boost(cx, helpers, new_ids, pretrain_fid):
     fb.op('JNull', reg=v, offset='ab_zn')
     fb.op('JTrue', cond=b.call('ent.Structure.isFighting', v), offset='ab_zn')
     fb.op('Mov', dst=ve, src=v)
+    ab_ns = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=ab_ns, value=False)
+    _slot_test(fb, b, cx, b.field(asne, 'posx'), b.field(asne, 'posy'), ve, ab_ns, aio)
+    fb.op('JTrue', cond=ab_ns, offset='ab_zn')
     fb.op('Mov', dst=vd, src=b.call('ent.Entity.getDistTo', asne, ve))
     fb.op('JSGte', a=vd, b=best_ad, offset='ab_zinv')
     fb.op('Mov', dst=best_ad, src=vd)

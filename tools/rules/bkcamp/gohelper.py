@@ -108,6 +108,13 @@ def _emit_gfar_hold(cx, helpers, arg_types):
     _foreign_order(fb, b, cx, 3, 0, 'gfh_d')
     ad = fb.dyn(0)
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), ad), offset='gfh_d')
+    # Never downgrade a defensive rally.py P_RALLY (65) claim while the faction's rally is active.
+    fac = b.call('ent.Entity.get_owner', 0)
+    fb.op('JNull', reg=fac, offset='gfh_nr')
+    fd = fb.dyn(fac)
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fd), offset='gfh_d')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rlyp'), fd), offset='gfh_d')
+    fb.label('gfh_nr')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkp'), ad, fb.dyn(b.const('f64', BC_STAGE_HOLD_P)))
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'tkt'), ad, fb.dyn(1))
     fb.op('JAlways', offset='gfh_d')

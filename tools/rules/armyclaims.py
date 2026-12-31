@@ -6,6 +6,21 @@ from rules import bkstate as bks
 from rules.budget import AUTH_NON_DENIAL_ANNEX, emit_auth_avail
 
 
+def _camp_phase_fresh(fb, b, cx, fac, cb, t, no):
+    """Jump to `no` unless `cb` has a fresh campaign `SEEN` pass (`<= BK_LIVE_T`) and `fac` has a fresh
+    `PM_POST > 0` for `cb` (`<= bks.BC_D_FRESH`). Prevents stale `PHASE` or `gofoot`/zero-reach members from
+    locking out Annex/Liberate/Pillage/Discovery or dropping `occhold` protection."""
+    q = fb.reg(cx.t('f64'))
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.SEEN), cb, t, no, dst=q)
+    fb.op('JSLt', a=q, b=b.const('f64', 0), offset=no)
+    fb.op('JSGt', a=q, b=b.const('f64', BK_LIVE_T), offset=no)
+    bks.power_post(fb, b, fb.dyn(fac), fb.dyn(cb),
+                   _global_map(fb, b, cx, bks.P_POST_B), _global_map(fb, b, cx, bks.P_POST_T),
+                   t, bks.BC_D_FRESH, q, no)
+    _map_val(fb, b, cx, _global_map(fb, b, cx, bks.PM_POST), fac, no, dst=q)
+    fb.op('JSLte', a=q, b=b.const('f64', 0), offset=no)
+
+
 def _bk_partner(fb, b, cx, fac, e, yes):
     """Jump to `yes` when e is fac's coalition partner: fac's own base-kill target (its own victory decision, rules/victory.py,
     level >= 1) is not e, and e is publicly at war with that target and not at war with fac (the same public reading as the
@@ -260,6 +275,7 @@ def build_siege_rally_exempt(cx):
     bkt_fb = _bk_target(fb, b, cx, 0, 'ret3')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, bkt_fb), offset='ret3')
     cb_fb = bks.camp_base(fb, b, cx, 0, bkt_fb, 'ret3')
+    _camp_phase_fresh(fb, b, cx, 0, cb_fb, b.field(st, 'time'), 'ret3')
     phv_fb = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb_fb))
     fb.op('JNull', reg=phv_fb, offset='ret3')
     ph_fb = fb.reg(i32)
@@ -345,6 +361,7 @@ def build_siege_rally_exempt(cx):
     bkts = _bk_target(fb, b, cx, 0, 'ret3')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, bkts), offset='ret3')
     cbs = bks.camp_base(fb, b, cx, 0, bkts, 'ret3')
+    _camp_phase_fresh(fb, b, cx, 0, cbs, b.field(st, 'time'), 'ret3')
     phvs = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cbs))
     fb.op('JNull', reg=phvs, offset='ret3')
     phs = fb.reg(i32)
@@ -363,6 +380,7 @@ def build_siege_rally_exempt(cx):
     bkt3 = _bk_target(fb, b, cx, 0, 'nt_d3_db')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, bkt3), offset='nt_d3_db')
     cb3 = bks.camp_base(fb, b, cx, 0, bkt3, 'nt_d3_db')
+    _camp_phase_fresh(fb, b, cx, 0, cb3, b.field(st, 'time'), 'nt_d3_db')
     phv3 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb3))
     fb.op('JNull', reg=phv3, offset='nt_d3_db')
     ph3 = fb.reg(i32)
@@ -393,6 +411,7 @@ def build_siege_rally_exempt(cx):
     bkt = _bk_target(fb, b, cx, 0, 'ret1')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, bkt), offset='ret1')  # nowar: allow
     cb = bks.camp_base(fb, b, cx, 0, bkt, 'ret1')
+    _camp_phase_fresh(fb, b, cx, 0, cb, b.field(st, 'time'), 'ret1')
     phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
     fb.op('JNull', reg=phv, offset='ret1')
     ph = fb.reg(i32)
@@ -440,6 +459,7 @@ def build_disc_rally_exempt(cx):
     bkt = _bk_target(fb, b, cx, 0, 'ret2')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, 0, bkt), offset='ret2')
     cb = bks.camp_base(fb, b, cx, 0, bkt, 'ret2')
+    _camp_phase_fresh(fb, b, cx, 0, cb, b.field(st, 'time'), 'ret2')
     phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(cb))
     fb.op('JNull', reg=phv, offset='ret2')
     ph = fb.reg(i32)
@@ -778,6 +798,7 @@ def _pick_filter(fb, b, cx, helpers, res, ask, tag, keep_lbl):
         fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', q1_st, qfac, q1_bkt), offset=u + 'qex')
         q1_cb = bks.camp_base(fb, b, cx, qfac, q1_bkt, u + 'qex')
         fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.cast(q1_cb, 'ent.Structure')), offset=u + 'qex')
+        _camp_phase_fresh(fb, b, cx, qfac, q1_cb, t, u + 'qex')
         q1_phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(q1_cb))
         fb.op('JNull', reg=q1_phv, offset=u + 'qex')
         q1_ph = fb.reg(cx.t('i32'))

@@ -102,6 +102,11 @@ def _emit_go_claim_renewal(c, gfar_hold):
     fb.op('JSLte', a=gcq, b=gcr, offset='gc_r')
     fb.op('Mov', dst=gcr, src=gcq)
     fb.label('gc_r')
+    gcfa = fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=gcfa)
+    gc_fv = bks.active_foothold(fb, b, cx, fac, t, 'gc_nfa')
+    fb.op('Mov', dst=gcfa, src=gc_fv)
+    fb.label('gc_nfa')
     gck = fb.reg(cx.t('i32'))
     gca = _army_loop(fb, b, my, mlen, gck, 'gcl', 'gcd')
     fb.op('JNotNull', reg=b.field(gca, 'harvestComponent'), offset='gcl')
@@ -114,6 +119,13 @@ def _emit_go_claim_renewal(c, gfar_hold):
     # staged `gfar` army: hold at BC_STAGE_HOLD_P (blocks vanilla checkPatrols P_IDLE, stays open to Annex P_HEAL 30); muster pack claim stays
     bks.march_member(fb, b, cx, gca, 'gc_pm', 'gc_nm', be=be, fac=fac)
     fb.label('gc_nm')
+    # Preserve CAPTURE_TARGET on armies actively capturing our live FOOT_ANNEX foothold during Phase-2 foothold holds.
+    fb.op('JNull', reg=gcfa, offset='gc_ag')
+    fb.op('JNotEq', a=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(gca)),
+          b=fb.dyn(gcfa), offset='gc_ag')
+    _claim_member(fb, b, cx, helpers, bcmc, gca, t, 'gcl', capture=gcfa)
+    fb.op('JAlways', offset='gcl')
+    fb.label('gc_ag')
     _arrive_gate(fb, b, cx, helpers, gca, be, 'gc_far', 'gc_pm', full=True, route=True, idle=True)
     _claim_member(fb, b, cx, helpers, bcmc, gca, t, 'gcl', march=(fac, be))  # a marcher renews at the assault's priority, every other at the rally's
     fb.op('JAlways', offset='gcl')

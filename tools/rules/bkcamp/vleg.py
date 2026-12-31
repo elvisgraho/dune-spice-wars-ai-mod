@@ -12,7 +12,7 @@ Separates short foothold village legs from long base-kill marches (`_arrive_gate
   `aimod_raidsup` while `sdrop.py` protects and casts that drop on `FOOT_ANNEX` if the fight runs low."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _if_rejected, _patrol_to
+from rules.commands import _if_rejected, _patrol_precheck, _patrol_to
 from rules.bkcamp.capkeep import nearest_nodrain_struct, owned_member, siege_ours
 from rules.bkcamp.footdiag import emit_pack_decision
 from rules.bkcamp.shared import *  # noqa: F401,F403
@@ -356,6 +356,8 @@ def _emit_issue_patrol(fb, b, cx, helpers, a, hub, orders, ctrl, done, rejected)
     """Keep the live Patrol or try to replace a stale one. Failed flights must leave walking available."""
     u = _uid('isp')
     _throttle(fb, b, cx, 'bcpat', a, BC_MOVE_T, rejected)
+    pold = fb.reg(cx.t('logic.ai.AIOrder'))
+    fb.op('Null', dst=pold)
     fb.op('JNull', reg=orders, offset=u + 'no')
     k, ix = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     ad = fb.dyn(a)
@@ -371,12 +373,16 @@ def _emit_issue_patrol(fb, b, cx, helpers, a, hub, orders, ctrl, done, rejected)
     fb.op('EnumIndex', dst=ix, value=b.field(po, 'type'))
     fb.op('JNotEq', a=ix, b=b.const('i32', PATROL), offset=u + 'l')
     fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', po), b=hub, offset=done)
-    _take_army(fb, b, cx, po, a)
+    fb.op('Mov', dst=pold, src=po)
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'no')
     aio = b.field(ctrl, 'aiOrders')
     fb.op('JNull', reg=aio, offset=rejected)
-    _patrol_to(fb, b, cx, helpers, aio, a, hub, rejected)
+    _patrol_precheck(fb, b, cx, aio, a, hub, rejected, check_siege=True, check_slot=True)
+    fb.op('JNull', reg=pold, offset=u + 'go')
+    _take_army(fb, b, cx, pold, a)
+    fb.label(u + 'go')
+    _patrol_to(fb, b, cx, helpers, aio, a, hub, rejected, prechecked=True)
 
 
 def _get_af_step(cx, helpers, arg_types, new_ids=None):

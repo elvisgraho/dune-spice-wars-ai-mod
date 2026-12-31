@@ -1,7 +1,7 @@
 """Unified fast parallel offline verifier for ai-mod.
 
 Runs 100% of offline checks and unit tests in two stages:
-  Stage 1 (fail-fast, ~2 s): check_rule_size.py, check_test_policy.py, namecheck.py
+  Stage 1 (fail-fast, ~2 s): check_rule_size.py, check_test_policy.py, check_order_contracts.py, namecheck.py
   Stage 2 (parallel subprocesses):
     - 4 mutually exclusive, exhaustive unittest buckets (at most 1 boot parse/build each):
         tests-shared   : Probe.shared() tests (including test_bcheck.py on default/hlboot.dat)
@@ -37,6 +37,7 @@ BUCKET_ORDER = ('tests-shared', 'tests-worm', 'tests-pristine', 'tests-subproc')
 STAGE1_CHECKS = (
     ('check_rule_size', 'check_rule_size.py'),
     ('check_test_policy', 'check_test_policy.py'),
+    ('check_order_contracts', 'check_order_contracts.py'),
     ('namecheck', 'namecheck.py'),
 )
 

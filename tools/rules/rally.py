@@ -44,7 +44,7 @@ DEF_HOPE_IN x H, the rally commits at once (log act here, M = that force, Mall =
 elsewhere would walk an army that stands together at D away and back (Harkonnen at Qafiel).
 Logs `rally` (D, R, H, M, new dispatches, trips kept and blocked attempts) once per faction per 10 s. In a trap."""
 from rules.commands import (
-    _move_to, _moving_to_point, _order_change, _patrol_to, _patrol_under_attack,
+    _move_to, _moving_to_point, _order_change, _patrol_precheck, _patrol_to,
     _safe_pos, _take_army, _world_collide,
 )
 from rules.travel import SHUTTLE_MIN, SHUTTLE_SOLARI, SH_WALK_MAX_D, require_walk_budget
@@ -880,7 +880,10 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     rarr = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=rarr, value=False)
     _at_rally_point(fb, b, cx, a, rp, t, 'rpt_in')
-    fb.op('JAlways', offset='rptfar')
+    rps = b.as_a(rp, 'ent.Structure', 'rptfar')
+    rae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=rae, src=a)
+    fb.op('JFalse', cond=b.call('ent.Structure.isInSupplyRange', rps, rae), offset='rptfar')
     fb.label('rpt_in')
     fb.op('Bool', dst=rarr, value=True)  # arrived
     fb.label('rptfar')
@@ -949,20 +952,16 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # bkcamp/muster.py.
     raio = b.field(ctrl, 'aiOrders')
     fb.op('JNull', reg=raio, offset='rm_mv')
-    ans = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=ans, value=False)
-    _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), rp, ans, raio)
-    fb.op('JTrue', cond=ans, offset='rm_mv')
-    _patrol_under_attack(fb, b, cx, rp, 'rm_mv')
+    _patrol_precheck(fb, b, cx, raio, a, rp, 'rm_mv', check_siege=True, check_slot=True)
     # Priority-zero Patrol needs the army free before addOrder. A direct Move can keep
-    # the old order until success, including when a blocked slot or siege ruled out Patrol.
+    # the old order until success, including when a blocked slot, siege, or interdiction ruled out Patrol.
     fb.op('JNull', reg=rao, offset='nord')
     _take_army(fb, b, cx, rao, a)
     fb.op('Null', dst=rao)
     fb.label('nord')
     # a Patrol order to the point (vanilla checkPatrols' shape, as strand's): vanilla plans the path, shuttles
     # included (user: armies walked across the map where they'd fly from the main base); a plain Move never shuttles
-    _patrol_to(fb, b, cx, helpers, raio, a, rp, 'rm_mv', check_siege=False)
+    _patrol_to(fb, b, cx, helpers, raio, a, rp, 'rm_mv', prechecked=True)
     fb.op('JAlways', offset='rmok')
     fb.label('rm_mv')
     # No fare, no slot and synchronous Patrol refusal all turn a possible flight into a walk.

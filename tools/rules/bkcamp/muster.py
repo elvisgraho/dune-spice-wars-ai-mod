@@ -1145,18 +1145,25 @@ def _emit_muster(c):
     fb.op('JSLt', a=rhd, b=relq, offset='mu_nrel')  # this member's share is not held yet: the army is held
     fb.op('Incr', dst=nrl)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.REL_ARMY), fb.dyn(x), fb.dyn(t))
-    fb.op('JAlways', offset='mu')
+    fb.op('JAlways', offset='mu_clr')
     fb.label('mu_nrel')
-    # spare (member.py `spo` / `spq`, thresholds BC_SPARE_K): no strike is committed, so the muster claims only this member's share
-    # of BC_SPARE_K x the go bar; an army beyond it is left unclaimed and stamped for strat's leader-village press (`_launch_ready`
-    # reads the stamp); it is claimed again on a later pass when the share is short or a strike commits. A capture / foothold-backing
-    # muster keeps every army, as in the kit release
+    # spare (member.py `spo`/`spq`, BC_SPARE_K): stamp excess as SPARE_ARMY and clear campaign locks immediately.
     fb.op('JFalse', cond=spo, offset='mu_nsp')
     fb.op('JNotNull', reg=ffv, offset='mu_nsp')
     fb.op('JNotNull', reg=fsv, offset='mu_nsp')
     fb.op('JSLt', a=rhd, b=spq, offset='mu_nsp')
     fb.op('Incr', dst=nsp)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, bks.SPARE_ARMY), fb.dyn(x), fb.dyn(t))
+    fb.label('mu_clr')
+    xd = fb.dyn(x)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAPTURE_TARGET), xd)
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', bcmc, xd), offset='mu')
+    b.call('haxe.ds.ObjectMap.remove', bcmc, xd)
+    tkpm = _global_map(fb, b, cx, 'tkp')
+    tkq = _map_val(fb, b, cx, tkpm, x, 'mu')
+    fb.op('JSGt', a=tkq, b=b.const('f64', P_RALLY), offset='mu')
+    b.call('haxe.ds.ObjectMap.remove', tkpm, xd)
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, 'tkt'), xd)
     fb.op('JAlways', offset='mu')
     fb.label('mu_nsp')
     # a waited Cease Fire on the capture's village (`cfo` 1): the gauge keeps its progress with the CF_KEEP_N nearest armies in range, the rest is
@@ -1175,7 +1182,9 @@ def _emit_muster(c):
     fb.op('JAlways', offset='mcf_c')
     fb.label('mcf_n')
     fb.op('JTrue', cond=ok, offset='mcf_cl')  # active village occupation: keep P_RALLY claim even during p0yld
-    fb.op('JTrue', cond=p0yld, offset='mu')
+    fb.op('JFalse', cond=p0yld, offset='mcf_cl')
+    b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(x))
+    fb.op('JAlways', offset='mu')
     fb.label('mcf_cl')
     _claim_member(fb, b, cx, helpers, bcmc, x, t, 'mu', capture=village)
     fb.label('mcf_c')

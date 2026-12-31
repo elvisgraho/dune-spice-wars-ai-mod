@@ -18,7 +18,7 @@ Defense MAINBASE_P, a world event DISC_P) and aimod_free (hunts, raids, strand: 
 their own priority. Logs `claimx` (a, held prio, asked prio, src) when a pick drops an army, per army per 30 s.
 Replaced: `keepord`, `rallied` (armyclaims._rallying). Kept by design: `rlock` (post-retreat cooldown), `take-keep` (share limit)."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
-from rules.armyclaims import _bk_target, _claimed
+from rules.armyclaims import _bk_target, _camp_phase_fresh, _claimed
 from rules import bkstate as bks
 from rules.commands import _move_to, _moving_to_point, _take_army
 from rules.leave import occ_keeper
@@ -382,8 +382,10 @@ def build_tasks_tick(cx, helpers, new_ids=None):
     p2_act = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=p2_act, value=False)
     p2_bl = _bk_target(fb, b, cx, fac, 'p2_d')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, p2_bl), offset='p2_d')
     p2_be = bks.camp_base(fb, b, cx, fac, p2_bl, 'p2_d')
     bks.plan_level_below(fb, b, cx, fac, 2, 'p2_d')
+    _camp_phase_fresh(fb, b, cx, fac, p2_be, t, 'p2_d')
     p2_pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(p2_be))
     fb.op('JNull', reg=p2_pv, offset='p2_d')
     p2_pi = fb.reg(cx.t('i32'))

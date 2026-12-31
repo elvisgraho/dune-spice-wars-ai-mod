@@ -1029,18 +1029,28 @@ def no_regen_heal(cx, helpers, new_ids):
     # a capture member (rules/tasks.py owner map) stays with its owning capture: the
     # muster stops renewing a low one away from the village (its refill gate), so a live owned claim is one it keeps.
     # Only a dying one (< LIFE_CRIT) goes, and its capture releases it first (`ownrel` why heal). Logs `stay` why capture
-    _claimed(fb, b, cx, a, b.const('f64', P_RALLY), b.field(_state(fb, b, cx), 'time'), 'cp_own', 'cp_go')
+    cp_why = fb.reg(cx.t('String'))
+    fb.op('Mov', dst=cp_why, src=fb.string('capture'))
+    _claimed(fb, b, cx, a, b.const('f64', P_RALLY), b.field(_state(fb, b, cx), 'time'), 'cp_own', 'cp_rly')
     fb.label('cp_own')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a)),
-          offset='cp_go')
+          offset='cp_rly')
     fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', a), b=stay_hp, offset='cp_stay')
     _release_owner(fb, b, cx, helpers, a, 'heal', b.const('f64', P_HEAL))
     fb.op('JAlways', offset='cp_go')
+    fb.label('cp_rly')
+    _rallying(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'rl_own', 'cp_go')
+    fb.label('rl_own')
+    rlf = b.call('ent.Entity.get_owner', a)
+    fb.op('JNull', reg=rlf, offset='cp_go')
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rlyp'), fb.dyn(rlf)), offset='cp_go')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=b.const('f64', PICK_LIFE), offset='cp_go')
+    fb.op('Mov', dst=cp_why, src=fb.string('rally'))
     fb.label('cp_stay')
     b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
     _throttle(fb, b, cx, 'stay', a, 30, 'l')
     _log_ev(fb, b, cx, helpers, 'stay', [('f', fb.get(b.call('ent.Entity.get_owner', a), 'kind')), ('a', a),
-                                         ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', 'capture')])
+                                         ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', cp_why)])
     fb.op('JAlways', offset='l')
     fb.label('cp_go')
     # an occupier of a village its faction is taking stays whatever its claim says (rules/occhold.py `aimod_occhold`: in range, no drain, the

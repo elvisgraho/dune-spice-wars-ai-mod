@@ -9,6 +9,7 @@ FLEE_ARRIVE_R = 8.0  # ... within this of it (was 20; 21-57u kite Flee & capl st
 FLEE_STRUCT_MATCH_R = 6.0  # u: flee target within this of a friendly structure center = retreating to that structure
 FLEE_MAIN_ARRIVE_R = 30.0  # u: arrival radius floor around a friendly main base (unwalkable ~20u footprint)
 FLEE_VILL_ARRIVE_R = 18.0  # u: arrival radius floor around a friendly village / other structure
+FLEE_STOP_ARRIVE_R = 45.0  # u: stopped army (not moving, no action) within this of flee point has arrived
 
 
 def record_flee(fb, b, cx, army, px, py, t):
@@ -68,12 +69,42 @@ def _flee_struct_arrived(fb, b, cx, fac, army, px, py, arrived):
     fb.label(u + 'd')
 
 
+def _build_hl_flee_arrived(cx):
+    """Cached HL helper: (ent: ent.Entity, px: f64, py: f64, check_struct: bool) -> bool.
+    True when `ent` stopped (not moving and no active action) within FLEE_STOP_ARRIVE_R of `(px, py)`,
+    or (when `check_struct` is True) stands within the friendly structure footprint arrival ring at `(px, py)`."""
+    fb = FB(cx, [cx.t('ent.Entity'), cx.t('f64'), cx.t('f64'), cx.t('bool')], cx.t('bool'))
+    b = B(fb)
+    res = b.var_bool(False)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    d2, tmp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _dist2(fb, b, 0, 1, 2, d2, tmp)
+    fb.op('JSGt', a=d2, b=b.const('f64', FLEE_STOP_ARRIVE_R * FLEE_STOP_ARRIVE_R), offset='chk_st')
+    u = b.as_a(0, 'ent.Unit', 'chk_st')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMoving', u), offset='chk_st')
+    fb.op('JNotNull', reg=b.call('ent.Entity.getActionDesc', 0), offset='chk_st')
+    fb.op('JAlways', offset='yes')
+    fb.label('chk_st')
+    fb.op('JFalse', cond=3, offset='end')
+    fac = b.call('ent.Entity.get_owner', 0)
+    _flee_struct_arrived(fb, b, cx, fac, 0, 1, 2, 'yes')
+    fb.op('JAlways', offset='end')
+    fb.label('yes')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(g)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
 def flee_owned(fb, b, cx, army, t, no, keys=('fmt', 'fmx', 'fmy')):
     """Fall through when `army` (ent.Army) is on an accepted Flee Move (maps `fmt` / `fmx` / `fmy`, at most FLEE_OWN_MAX s
-    old) to a point it hasn't reached (FLEE_ARRIVE_R); jump to `no` otherwise. `t` = state time. The one test of "micro's fight
-    retreat owns this army" for every other order giver (attack-resend, the en-route strike): the Flee site is not called
-    while the army already walks to its point, so the Move's age alone is no owner. `keys`: another owner's maps
-    (time, x, y): the capture leash (spos.py) uses `clt` / `clx` / `cly` the same way."""
+    old) to a point it hasn't reached (FLEE_ARRIVE_R, stopped within FLEE_STOP_ARRIVE_R, or friendly structure footprint);
+    jump to `no` otherwise. `t` = state time. The one test of "micro's fight retreat owns this army" for every other order
+    giver (attack-resend, the en-route strike): the Flee site is not called while the army already walks to its point, so
+    the Move's age alone is no owner. `keys`: another owner's maps (time, x, y): the capture leash (spos.py) uses
+    `clt` / `clx` / `cly` the same way."""
     active = _global_map(fb, b, cx, keys[0])
     ffv = b.call('haxe.ds.ObjectMap.get', active, fb.dyn(army))
     fb.op('JNull', reg=ffv, offset=no)
@@ -90,10 +121,18 @@ def flee_owned(fb, b, cx, army, t, no, keys=('fmt', 'fmx', 'fmy')):
     fb.op('SafeCast', dst=fx, src=ffx)
     fb.op('SafeCast', dst=fy, src=ffy)
     _dist2(fb, b, army, fx, fy, q, fb.reg(cx.t('f64')))
-    fb.op('JSGte', a=q, b=b.const('f64', FLEE_ARRIVE_R * FLEE_ARRIVE_R), offset=walking)
+    fb.op('JSLt', a=q, b=b.const('f64', FLEE_ARRIVE_R * FLEE_ARRIVE_R), offset=done)
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=army)
+    arr = fb.reg(cx.t('bool'))
+    fb.op('Call4', dst=arr, fun=cx.emit_once('hl_flee_arrived', _build_hl_flee_arrived),
+          arg0=ae, arg1=fx, arg2=fy, arg3=b.var_bool(keys[0] == 'fmt'))
+    fb.op('JFalse', cond=arr, offset=walking)
     # Once reached, walking away to fight must not reactivate this retreat.
     fb.label(done)
-    b.call('haxe.ds.ObjectMap.remove', active, fb.dyn(army))
+    ad = fb.dyn(army)
+    for k_ in keys:
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, k_), ad)
     fb.op('JAlways', offset=no)
     fb.label(walking)
     return fx, fy
