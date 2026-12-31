@@ -1235,9 +1235,8 @@ def _emit_muster(c):
     _mu_stg_shuttle(fb, b, cx, helpers, fac, x, stg, orders, ctrl, muv, muhq, muap, snj, muix, 'mu', 'mu_pat', 'mu_rt', new_ids=c.new_ids)
     _route_move(x, stg, 'mu_pat', 'mu')
     fb.label('mu_pat')
-    # no free cell beside the staging structure for this army (common._slot_test): vanilla cancels its Patrol in
-    # Waiting 0.5 s after each issue (Fremen -> Tuo-Al'mah x33, match 2026-12-16 13:16), so the army walks there by a
-    # plain move and no order is added
+    # no free cell beside stg (common._slot_test) or stg.siege.isUnderAttack() (commands._patrol_to): vanilla
+    # cancels Patrol(stg) in Waiting immediately, so fall back to mu_mv (plain move) without adding an order
     mns = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=mns, value=False)
     _slot_test(fb, b, cx, b.field(x, 'posx'), b.field(x, 'posy'), stg, mns, b.field(ctrl, 'aiOrders'))

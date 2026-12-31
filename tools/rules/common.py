@@ -1147,16 +1147,32 @@ def _slot_test(fb, b, cx, ux, uy, tgt, noslot, orders, count=1):
 
 def _slot_test_units(fb, b, cx, units, tgt, noslot, orders):
     """Sets `noslot` (the caller starts it False) when `_slot_test` fails for any live army of the order's `units`
-    (ArrayObj reg), each from its own position, with n = units.length: fillMoveSteps asks vanilla's slot search for
-    all of them at once and cancels the order with InvalidMoveSlots (Waiting) when it finds fewer than n free cells
-    beside `tgt` (ent.Entity reg). Resupply / heal / strand / muster destinations skip such a target before the order is sent."""
+    (ArrayObj reg), or for their group centroid when `cnt > 1`, with n = units.length: fillMoveSteps passes the
+    centroid `(sum(x)/n, sum(y)/n)` to getPosNextToTarget and asks vanilla's slot search for all n armies at once,
+    cancelling the order with InvalidMoveSlots (Waiting) when it finds fewer than n free cells beside `tgt`
+    (ent.Entity reg). Resupply destinations skip such a target before the order is sent."""
     u = _uid('slu')
-    n, i = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    f64 = cx.t('f64')
+    n, i, cnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    sx, sy, cf = fb.reg(f64), fb.reg(f64), fb.reg(f64)
     fb.op('Mov', dst=n, src=b.field(units, 'length'))
-    a = _army_loop(fb, b, units, n, i, u + 'l', u + 'd')
-    _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), tgt, noslot, orders, n)
+    fb.op('Mov', dst=cnt, src=b.const('i32', 0))
+    fb.op('Mov', dst=sx, src=b.const('f64', 0))
+    fb.op('Mov', dst=sy, src=b.const('f64', 0))
+    a = _army_loop(fb, b, units, n, i, u + 'l', u + 'c')
+    ax, ay = b.field(a, 'posx'), b.field(a, 'posy')
+    fb.op('Add', dst=sx, a=sx, b=ax)
+    fb.op('Add', dst=sy, a=sy, b=ay)
+    fb.op('Incr', dst=cnt)
+    _slot_test(fb, b, cx, ax, ay, tgt, noslot, orders, n)
     fb.op('JTrue', cond=noslot, offset=u + 'd')
     fb.op('JAlways', offset=u + 'l')
+    fb.label(u + 'c')
+    fb.op('JSLte', a=cnt, b=b.const('i32', 1), offset=u + 'd')
+    fb.op('ToSFloat', dst=cf, src=cnt)
+    fb.op('SDiv', dst=sx, a=sx, b=cf)
+    fb.op('SDiv', dst=sy, a=sy, b=cf)
+    _slot_test(fb, b, cx, sx, sy, tgt, noslot, orders, n)
     fb.label(u + 'd')
 
 

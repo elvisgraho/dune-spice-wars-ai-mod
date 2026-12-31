@@ -24,6 +24,54 @@ from rules.vgate import gate_site
 from rules.orders import _closure, _order_stop_check
 
 SUCCESS = 0  # ent.ActionEndReason: Success Fail Cancel Override
+MB_ATTACK_HP = 0.95         # Main Base lifeRatio below which it is considered actively damaged / under attack
+ZOMBIE_DEF_MAX_U = 3        # Defense(MainBase) in Action with <= this many units may be a stuck zombie order
+ZOMBIE_DEF_MIN_ARMIES = 6   # faction must have >= this many live non-harvester combat armies (and > 2 * order units)
+ZOMBIE_DEF_HOLD_T = 10.0    # s: order must remain tiny in Action this long before rally cancels it (no fresh-order cancel)
+ZOMBIE_DEF_COOL = 20.0      # s: minimum cooldown per Main Base between zombie Defense cancellations (no cancel loop)
+
+
+def active_mb_attacked(fb, b, cx, st, yes, no):
+    """Jump to `yes` when `st` (ent.Structure) is an active Main Base that is actively under attack
+    (`siege.isUnderAttack()`) or damaged (`lifeRatio < MB_ATTACK_HP`); else jump to `no`."""
+    fb.op('JNull', reg=st, offset=no)
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', st), offset=no)
+    me = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=me, src=st)
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', me), b=b.const('f64', MB_ATTACK_HP), offset=yes)
+    sg = b.field(st, 'siege')
+    fb.op('JNull', reg=sg, offset=no)
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.isUnderAttack', sg), offset=yes)
+    fb.op('JAlways', offset=no)
+
+
+def is_zombie_mb_defense(fb, b, cx, fac, order, st, yes, no):
+    """Jump to `yes` when `order` is a tiny zombie `Defense` in Action (`ph >= ACTION`, `1..ZOMBIE_DEF_MAX_U` units)
+    on an active Main Base `st` that is actively under attack/damaged while `fac` has significantly more live
+    non-harvester combat armies (`>= ZOMBIE_DEF_MIN_ARMIES` and `> 2 * units.length`); else jump to `no`."""
+    u = _uid('zmb')
+    fb.op('JNull', reg=order, offset=no)
+    fb.op('JNull', reg=fac, offset=no)
+    fb.op('JSLt', a=b.field(order, 'phase'), b=b.const('i32', ACTION), offset=no)
+    ou = b.field(order, 'units')
+    fb.op('JNull', reg=ou, offset=no)
+    on = b.field(ou, 'length')
+    fb.op('JSLte', a=on, b=b.const('i32', 0), offset=no)
+    fb.op('JSGt', a=on, b=b.const('i32', ZOMBIE_DEF_MAX_U), offset=no)
+    active_mb_attacked(fb, b, cx, st, u + 'att', no)
+    fb.label(u + 'att')
+    armies, mlen = _my_armies(fb, b, fac, no)
+    k, tot, dbl = fb.reg(cx.t('i32')), fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=tot, src=b.const('i32', 0))
+    a = _army_loop(fb, b, armies, mlen, k, u + 'al', u + 'ad')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'al')
+    fb.op('Incr', dst=tot)
+    fb.op('JAlways', offset=u + 'al')
+    fb.label(u + 'ad')
+    fb.op('JSLt', a=tot, b=b.const('i32', ZOMBIE_DEF_MIN_ARMIES), offset=no)
+    fb.op('Add', dst=dbl, a=on, b=on)
+    fb.op('JSGte', a=dbl, b=tot, offset=no)
+    fb.op('JAlways', offset=yes)
 
 
 def build_defense_keep(cx, helpers, new_ids):
@@ -69,6 +117,8 @@ def _defkeep_wrapper(cx, helpers, new_ids, fn, fid):
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', te), b=fac, offset='orig')
     base_under_pressure(fb, b, cx, helpers, fac, te, 'dk_hold', 'orig')
     fb.label('dk_hold')
+    is_zombie_mb_defense(fb, b, cx, fac, 0, st, 'orig', 'dk_keep')
+    fb.label('dk_keep')
     fb.op('Bool', dst=keep, value=True)
     _throttle(fb, b, cx, 'dkeep2', 0, 10, 'orig')
     _log_ev(fb, b, cx, helpers, 'dkeep2', [('f', fb.get(fac, 'kind')), ('s', te), ('oid', fb.get(0, '__uid'))])

@@ -12,6 +12,11 @@ from rules.opsbrain.slots import _assassination
 
 OPS_VANILLA = ('CellSearch', 'InfiltrationCells', 'Assassination', 'MMaraudersRaid')  # + prefix CB_
 
+BASEDEF_BUY_OPS = (
+    'MCeaseFire', 'MCommunicationJamming', 'MEMPBomb', 'MSandCloak',
+    'MPoisonReserves', 'MCombatDrugs', 'MToxicVapors', 'MInterdictionZone',
+)
+
 
 WANTS_DEFAULT = GENERIC_WANTS  # rules/opsbrain/kinds.py: the loadout of a kind no entry names
 
@@ -142,6 +147,18 @@ def ops_scores(fb, b, cx, res, fac):
     fb.label(semp + 's')
     b.call('haxe.ds.StringMap.set', res, fb.string('MEMPBomb'), fb.dyn(b.const('f64', OPS_W - 4 * OPS_W_STEP)))
     fb.label(semp)
+    # Under active own-Main-Base siege, prioritize defensive ops above offensive/utility wants (below CellSearch/Assassination).
+    bdsc = _uid('bds')
+    bks.own_base_siege(fb, b, cx, fac, bdsc + 'y')
+    fb.op('JAlways', offset=bdsc)
+    fb.label(bdsc + 'y')
+    for rank, mid in enumerate(BASEDEF_BUY_OPS):
+        skd = _uid('bdo')
+        fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string(mid)), offset=skd)
+        b.call('haxe.ds.StringMap.set', res, fb.string(mid),
+               fb.dyn(b.const('f64', OPS_W + 3.5 * OPS_W_STEP - rank * 0.1)))
+        fb.label(skd)
+    fb.label(bdsc)
 
 
 def emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1, post_keep):
@@ -152,6 +169,7 @@ def emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1, post_
     u = _uid('tws')
     end = u + 'end'
     fb.op('JNull', reg=top, offset=end)
+    bks.own_base_siege(fb, b, cx, fac, end)  # never starve defensive ops while our own Main Base is under siege
     twm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=twm, offset=end)
     twi = fb.reg(cx.t('f64'))

@@ -1,7 +1,7 @@
 """Base-kill campaign go/muster helpers extracted to keep go.py and muster.py under the 1,300-line cap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.commands import _patrol_to
+from rules.commands import _patrol_to, _patrol_under_attack
 from rules.bkcamp.shared import *  # noqa: F401,F403
 from rules.bkcamp.ring import BC_KS_RING
 from rules.factions.common import jump_if_attr
@@ -178,6 +178,7 @@ def _emit_go_shuttle(cx, helpers, arg_types):
     fb.op('Bool', dst=mns, value=False)
     _slot_test(fb, b, cx, b.field(ae, 'posx'), b.field(ae, 'posy'), stg, mns, aio)
     fb.op('JTrue', cond=mns, offset='gs_d')
+    _patrol_under_attack(fb, b, cx, stg, 'gs_d')
     # Step inside nearest own airfield circle before Patrol(stg): avoids vanilla's 4u boundary AirfieldRange downgrade.
     fb.op('JTrue', cond=b.call('ent.Entity.isInAirfieldRange', ae), offset='gs_air')
     _approach_airfield(fb, b, cx, fac, a, ae, ds, pold, 'gs_ok', 'gs_d')
@@ -186,7 +187,7 @@ def _emit_go_shuttle(cx, helpers, arg_types):
     fb.op('JNull', reg=pold, offset='gs_no')
     _take_army(fb, b, cx, pold, a)
     fb.label('gs_no')
-    _patrol_to(fb, b, cx, helpers, aio, a, stg, 'gs_d')
+    _patrol_to(fb, b, cx, helpers, aio, a, stg, 'gs_d', check_siege=False)
     fb.label('gs_ok')
     fb.op('Bool', dst=ret, value=True)
     fb.label('gs_d')

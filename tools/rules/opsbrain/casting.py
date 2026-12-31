@@ -312,6 +312,13 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     zero, local = b.const('f64', 0), b.const('f64', LOCAL)
     casted = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=casted, value=False)
+    home_siege = b.var_bool(False)
+    hs_d = _uid('hs')
+    bks.own_base_siege(fb, b, cx, fac, hs_d + 'y')
+    fb.op('JAlways', offset=hs_d)
+    fb.label(hs_d + 'y')
+    fb.op('Bool', dst=home_siege, value=True)
+    fb.label(hs_d)
     kind = b.cast(fb.get(fac, 'kind'), 'String')
 
     # a kind none of KNOWN_KINDS names (modded) passes every is_kind: the kind-specific blocks below are gated by the op
@@ -407,6 +414,12 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     op_ctx.order_power = order_power
     op_ctx.their_side = their_side
 
+    # ---- 0a top-priority own-Main-Base & territory defense (Atreides CeaseFire, shared _basedef_ops, Harkonnen)
+    emit_faction_op_cast_hooks('defend_territory', op_ctx, stop_on_cast='end')
+    _basedef_ops(fb, b, cx, o_, lst, fac, state, ATTR_OPBLOCK, casted)
+    fb.op('JTrue', cond=casted, offset='end')
+    emit_faction_op_cast_hooks('base_defense', op_ctx, wrap_try=True, stop_on_cast='end')
+
     # ---- 0 base kill (common.BK_OPS): Administrative Burden once leader's army was wiped (fpow <= BK_AB_WIPE x peak
     # within BK_AB_PEAK_T, maps `bkpk`/`bkpkt`); Defense Breaches during live committed strike (`bcp==2`, `STRIKE[blbe]`)
     # once the wave is in multi-unit base contact (`_bk_wave_arrival`, `rad=BREACH_R`). Cooldown OPS_DUR (`bcab`/`bcds`).
@@ -488,14 +501,6 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
 
     # ---- 1 faction siege extraction (e.g. Smugglers Extraction Network)
     emit_faction_op_cast_hooks('siege_extract', op_ctx, wrap_try=True, stop_on_cast='end')
-
-    # ---- 2 faction territory defense (e.g. Atreides Cease Fire)
-    emit_faction_op_cast_hooks('defend_territory', op_ctx, stop_on_cast='end')
-
-    # ---- 2b own-base siege defense (shared MGearSabotage/MEMPBomb + registered faction hooks)
-    _basedef_ops(fb, b, cx, o_, lst, fac, state, ATTR_OPBLOCK, casted)
-    fb.op('JTrue', cond=casted, offset='end')
-    emit_faction_op_cast_hooks('base_defense', op_ctx, wrap_try=True, stop_on_cast='end')
 
     # ---- 3 thumper: our army on sand targeted by a worm -> worm called next door
     g = fb.try_()
@@ -794,6 +799,11 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JNull', reg=c, offset='f_w')
     fb.op('Mov', dst=z, src=b.call('world.World.getZoneAt', world, b.field(c, 'x'), b.field(c, 'y')))
     fb.op('JNull', reg=z, offset='f_w')
+    # While our own Main Base is under siege, do not spend combat ops on unrelated villages or enemy zones.
+    fb.op('JFalse', cond=home_siege, offset='f_hs_ok')
+    fb.op('JNotEq', a=b.field(z, 'owner'), b=fac, offset='f_w')
+    fb.op('JNotNull', reg=b.call('ent.Zone.getVillage', z), offset='f_w')
+    fb.label('f_hs_ok')
     o_.attr(z, ATTR_OPBLOCK, 'f_w')
     fb.op('Add', dst=tot, a=mpow, b=hpow)
     fb.op('JSLt', a=tot, b=b.const('f64', OPS_BIGFIGHT), offset='f_w')
@@ -845,7 +855,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.label('f_fld')
     # Real multi-unit field-battle combat ops (MEMPBomb / MGearSabotage / Corrino MInterdictionZone): fieldops.py
     _field_fight_ops(fb, b, cx, o_, lst, fac, state, opp, z, x0e, nours, n_en, ea, ext, bk_live,
-                     bal_hi, keep_gear, ATTR_OPBLOCK, 'f_sm', 'f_cast')
+                     bal_hi, keep_gear, ATTR_OPBLOCK, 'f_sm', 'f_cast', home_siege=home_siege)
     fb.label('f_sm')
     # anyone: Scavenger Team on a won-ish big fight
     msc = o_.held(lst, 'MScavengerTeam', 'f_w')
@@ -885,6 +895,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
     fb.op('JEq', a=so, b=fac, offset='s_o')
     fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, so), offset='s_o')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', s), offset='s_o')  # main base: reserved (base kill)
+    fb.op('JTrue', cond=home_siege, offset='s_o')  # own Main Base under siege: hold ops for home defense
     op_ctx.so = so
     emit_faction_op_cast_hooks('siege_village', op_ctx)
     # Only guns in this region benefit from the debuff. In Engage they must account for OPS_SAB_SHARE
@@ -920,7 +931,7 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
 
     # ---- 5b border-siege / foothold & abundant enemy-village siege ops: fieldops.py
     _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, bk_live, bk_muster, keep_gear,
-                          ATTR_OPBLOCK, casted)
+                          ATTR_OPBLOCK, casted, home_siege=home_siege)
     fb.op('JTrue', cond=casted, offset='end')
 
     # ---- 6 post-siege faction ops (e.g. Harkonnen Toxic Vapors)

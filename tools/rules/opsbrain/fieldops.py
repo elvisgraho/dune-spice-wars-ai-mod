@@ -19,8 +19,10 @@ Extracted from opsbrain/casting.py to keep casting.py well within the 1,300-line
   - `_field_foot_siege_ops`: border-siege / direct-commanded foothold (`FOOT_ANNEX`) and abundant-ops enemy-village
     `Annex`/`Liberate` siege triggers for MGearSabotage, MEMPBomb, MScavengerTeam, and Corrino MInterdictionZone
     outside a live Phase-2 base go (keeps MDefenseSabotage 100% locked to committed Main Base breaches).
-  - `_basedef_ops`: own-Main-Base siege defense (faction-neutral) casting held MEMPBomb onto an under-siege owned
-    Main Base's zone (`why='basedef'`; excludes MGearSabotage whose `apply.alignment=Enemy` forbids own zones).
+  - `_basedef_ops`: own-Main-Base siege defense (faction-neutral) casting held defensive ops (MCommunicationJamming,
+    MEMPBomb, MPoisonReserves, MToxicVapors, MCombatDrugs, MSandCloak, and Corrino MInterdictionZone on the
+    besieger's nearby Airfield/Refinery) with `why='basedef'` (excludes MGearSabotage whose `apply.alignment=Enemy`
+    forbids own zones).
 """
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
@@ -321,8 +323,8 @@ def _require_mech(fb, b, cx, fac, state, enemies, zone, miss, *, near=None):
 
 
 def _field_fight_ops(fb, b, cx, o_, lst, fac, state, opp, z, ref_e, nours, n_en, enemies, ext, bk_live,
-                     bal_hi, keep_gear, opblock, skip_lbl, cast_lbl):
-    """Field-battle combat ops inside casting.py's Warzone fight loop (outside live Phase-2 base go):
+                     bal_hi, keep_gear, opblock, skip_lbl, cast_lbl, *, home_siege=None):
+    """Field-battle combat ops inside casting.py's Warzone fight loop (outside live Phase-2 base go or own-base siege):
       Normal mode requires >= 3 own combat armies AND >= 3 visible enemy combat armies (and bal <= OPS_B_HI).
       Abundant-Intel/ops mode (`_abundant_ops`: Intel >= 300 or >= 3 ready ops, not under MDefenseSabotage reserve)
       unlocks major field battles (`nours >= 2` AND (`n_en >= 2` OR `H >= 100k`)), including favorable `bal > OPS_B_HI`
@@ -332,6 +334,8 @@ def _field_fight_ops(fb, b, cx, o_, lst, fac, state, opp, z, ref_e, nours, n_en,
       3) MScavengerTeam on `z` when `major` (any zone; turns major-fight casualties into Solari even below OPS_SCAV_B).
       4) MInterdictionZone (Corrino) on `opp`'s nearest reconned Airfield / Refinery within FIELD_IZ_R of the fight."""
     fb.op('JTrue', cond=bk_live, offset=skip_lbl)
+    if home_siege is not None:
+        fb.op('JTrue', cond=home_siege, offset=skip_lbl)
     abund = _abundant_ops(fb, b, cx, lst, fac)
     major = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=major, value=False)
@@ -392,10 +396,11 @@ def _field_fight_ops(fb, b, cx, o_, lst, fac, state, opp, z, ref_e, nours, n_en,
     fb.op('JAlways', offset=cast_lbl)
 
 
-def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, bk_live, bk_muster, keep_gear, opblock, casted):
+def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, bk_live, bk_muster, keep_gear, opblock, casted,
+                          *, home_siege=None):
     """Border-siege / foothold (`FOOT_ANNEX`) and abundant-ops enemy-village `Annex`/`Liberate` siege op pass:
-    outside live Phase-2 base go (and never touching MDefenseSabotage), casts MGearSabotage, MEMPBomb, MScavengerTeam
-    (when abundant), or MInterdictionZone (Corrino, enemy Airfield/Refinery within FIELD_IZ_R):
+    outside live Phase-2 base go and own-Main-Base siege (and never touching MDefenseSabotage), casts MGearSabotage,
+    MEMPBomb, MScavengerTeam (when abundant), or MInterdictionZone (Corrino, enemy Airfield/Refinery within FIELD_IZ_R):
       A) Active at-war foothold (`FOOT_ANNEX`) with >= 3 own non-harvester armies (or >= 2 when abundant) within 130u
          and >= 1 actively fighting (turreted or abundant).
       B) When `_abundant_ops` is True: active at-war enemy-village `Military` `Annex`/`Liberate` order (ENGAGE/ACTION,
@@ -403,6 +408,8 @@ def _field_foot_siege_ops(fb, b, cx, o_, lst, fac, t, state, orders, bk_live, bk
     g = fb.try_()
     fb.op('JTrue', cond=casted, offset='fs_end')
     fb.op('JTrue', cond=bk_live, offset='fs_end')
+    if home_siege is not None:
+        fb.op('JTrue', cond=home_siege, offset='fs_end')
     fab = _abundant_ops(fb, b, cx, lst, fac)
     fv = fb.reg(cx.t('ent.Entity'))
     fvo = fb.reg(cx.t('ent.Faction'))
@@ -554,6 +561,9 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
       4. MToxicVapors when hostile power >= BASEDEF_HOST_POWER and hostile non-mech power in the base zone is
          >= BASEDEF_VAP_MIN and >= BASEDEF_VAP_RATIO * friendly non-mech power (avoids gassing our own infantry).
       5. MCombatDrugs when hostile power >= BASEDEF_HOST_POWER and >= BASEDEF_INF_MIN friendly non-mech defenders.
+      6. MSandCloak (Fremen) when hostile power >= BASEDEF_HOST_POWER (enemy debuff + friendly stealth in zone).
+      7. MInterdictionZone (Corrino) on the primary besieger's nearest reconned Airfield / Refinery within
+         FIELD_IZ_R when hostile power >= BASEDEF_HOST_POWER (chokes off Shuttle reinforcements to the siege).
     MGearSabotage is excluded because its `apply.alignment = 4` (`Enemy` only) forbids own-owned zones."""
     from rules.opsbrain.bkjam import _basedef_jam
 
@@ -574,7 +584,9 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     mpoi = _opt_held('MPoisonReserves')
     mvap = _opt_held('MToxicVapors')
     mdrg = _opt_held('MCombatDrugs')
-    for m_ in (mjam, memp, mpoi, mvap, mdrg):
+    msnd = _opt_held('MSandCloak')
+    miz = _opt_held('MInterdictionZone')
+    for m_ in (mjam, memp, mpoi, mvap, mdrg, msnd, miz):
         fb.op('JNotNull', reg=m_, offset='bd_scan')
     fb.op('JAlways', offset='bd_end')
     fb.label('bd_scan')
@@ -588,7 +600,8 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     n_host = fb.reg(cx.t('i32'))
     n_inf = fb.reg(cx.t('i32'))
     mech = fb.reg(cx.t('bool'))
-    hpow, h_nonmech, f_nonmech, ap, vcost = (fb.reg(cx.t('f64')) for _ in range(5))
+    hpow, h_nonmech, f_nonmech, ap, vcost, host_top = (fb.reg(cx.t('f64')) for _ in range(6))
+    host_fac = fb.reg(cx.t('ent.Faction'))
     se = fb.reg(cx.t('ent.Entity'))
     ae = fb.reg(cx.t('ent.Entity'))
     zero = b.const('f64', 0)
@@ -611,6 +624,8 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('Mov', dst=hpow, src=zero)
     fb.op('Mov', dst=h_nonmech, src=zero)
     fb.op('Mov', dst=f_nonmech, src=zero)
+    fb.op('Mov', dst=host_top, src=zero)
+    fb.op('Null', dst=host_fac)
     a = _army_loop(fb, b, sarr, b.field(sarr, 'length'), aj, 'bd_a', 'bd_ad')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='bd_a')
     fb.op('Mov', dst=ae, src=a)
@@ -624,6 +639,10 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('Incr', dst=n_host)
     fb.op('Call1', dst=ap, fun=pw, arg0=a)
     fb.op('Add', dst=hpow, a=hpow, b=ap)
+    fb.op('JSLte', a=ap, b=host_top, offset='bd_hf')
+    fb.op('Mov', dst=host_top, src=ap)
+    fb.op('Mov', dst=host_fac, src=ao)
+    fb.label('bd_hf')
     fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=bz, offset='bd_a')
     fb.op('JFalse', cond=b.call('ent.Unit.isMechanical', a), offset='bd_hnm')
     fb.op('Bool', dst=mech, value=True)
@@ -679,11 +698,29 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('JAlways', offset='bd_end')
     # 5) MCombatDrugs: hostile attack >= BASEDEF_HOST_POWER with >= BASEDEF_INF_MIN friendly non-mech defenders
     fb.label('bd_drg')
-    fb.op('JNull', reg=mdrg, offset='bd_s')
-    fb.op('JSLt', a=n_inf, b=b.const('i32', BASEDEF_INF_MIN), offset='bd_s')
-    o_.ztrait(bz, 'TCombatDrugs', 'bd_s')
-    o_.cast('MCombatDrugs', mdrg, 'basedef', 'bd_s', zone=bz,
+    fb.op('JNull', reg=mdrg, offset='bd_snd')
+    fb.op('JSLt', a=n_inf, b=b.const('i32', BASEDEF_INF_MIN), offset='bd_snd')
+    o_.ztrait(bz, 'TCombatDrugs', 'bd_snd')
+    o_.cast('MCombatDrugs', mdrg, 'basedef', 'bd_snd', zone=bz,
             extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
+    fb.op('Bool', dst=casted, value=True)
+    fb.op('JAlways', offset='bd_end')
+    # 6) MSandCloak (Fremen): hostile attack >= BASEDEF_HOST_POWER (enemy sabotage + friendly stealth in zone)
+    fb.label('bd_snd')
+    fb.op('JNull', reg=msnd, offset='bd_iz')
+    o_.ztrait(bz, 'TFremenHiddingTracks', 'bd_iz')
+    o_.ztrait(bz, 'TFremenHiddingTracks_Fake', 'bd_iz')
+    o_.cast('MSandCloak', msnd, 'basedef', 'bd_iz', zone=bz,
+            extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
+    fb.op('Bool', dst=casted, value=True)
+    fb.op('JAlways', offset='bd_end')
+    # 7) MInterdictionZone (Corrino): deny besieger's nearest reconned Airfield / Refinery within FIELD_IZ_R
+    fb.label('bd_iz')
+    fb.op('JNull', reg=miz, offset='bd_s')
+    fb.op('JNull', reg=host_fac, offset='bd_s')
+    bdiv = _pick_iz_village(fb, b, cx, o_, fac, host_fac, se, FIELD_IZ_R, opblock, 'bd_s')
+    o_.cast('MInterdictionZone', miz, 'basedef', 'bd_s', struct=bdiv,
+            extra=[('tgt', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
     fb.op('Bool', dst=casted, value=True)
     fb.op('JAlways', offset='bd_end')
     fb.label('bd_end')

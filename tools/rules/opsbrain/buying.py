@@ -430,6 +430,12 @@ def build_ops_buy(cx, helpers, new_ids):
             fb.label(skip)
         fb.op('JAlways', offset='sur_end')
     fb.label('sur_end')
+    # Under active own-Main-Base siege, always allow buying MEMPBomb regardless of the 300-Intel surplus floor.
+    bks.own_base_siege(fb, b, cx, fac, 'bd_emp_buy')
+    fb.op('JAlways', offset='bd_emp_done')
+    fb.label('bd_emp_buy')
+    emit('MEMPBomb')
+    fb.label('bd_emp_done')
     # drop candidates not kept (backwards)
     i = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=i, src=b.field(res, 'length'))

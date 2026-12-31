@@ -43,13 +43,17 @@ Before any of this: when the defenders already within RALLY_HERE of D (+ turrets
 DEF_HOPE_IN x H, the rally commits at once (log act here, M = that force, Mall = all within RALLY_R): gathering
 elsewhere would walk an army that stands together at D away and back (Harkonnen at Qafiel).
 Logs `rally` (D, R, H, M, new dispatches, trips kept and blocked attempts) once per faction per 10 s. In a trap."""
-from rules.commands import _move_to, _moving_to_point, _order_change, _patrol_to, _safe_pos, _take_army, _world_collide
+from rules.commands import (
+    _move_to, _moving_to_point, _order_change, _patrol_to, _patrol_under_attack,
+    _safe_pos, _take_army, _world_collide,
+)
 from rules.travel import SHUTTLE_MIN, SHUTTLE_SOLARI, SH_WALK_MAX_D, require_walk_budget
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.armyclaims import _at_rally_point, _campaign_owned
 from rules.defend import _core_stake
 from rules.defaf import _struct_has_working_af
+from rules.defkeep import ZOMBIE_DEF_COOL, ZOMBIE_DEF_HOLD_T, active_mb_attacked, is_zombie_mb_defense
 from rules.vgate import gate_site
 
 INVESTIGATE_T = 7  # AIOrderType Investigate (Basic Military Defense Protect Resupply Discovery Patrol Investigate)
@@ -59,6 +63,7 @@ RP_FC_T = LOCAL // CONTEST_SPD  # s: the recruit point's forecast window (the fi
 RALLY_HERE_MOB_K = 0.55      # min raw mobile-army / enemy ratio within RALLY_HERE for act=here (blocks static base guns spoofing M >= H)
 RALLY_COMMIT_MOB_K = 0.50    # min raw mobile-army / enemy ratio within RALLY_R for village field commits (race / cap / timeout)
 RALLY_MB_LAST_STAND_HP = 0.80  # Main Base life ratio below which act=here bypasses the mobile-power guard for last-stand defense
+RALLY_MB_PT_MAX = RALLY_HERE   # max rally point distance (u) when dz is an active Main Base (never march 482u away)
 RALLY_KEEP_HOLD_T = 40.0     # s: hold a still-owned, still-safe rlyp through shuttle transit (skip _crosses eviction)
 RALLY_AF_MIN = 80.0          # min distance from D for a non-MainBase village with a standing usable Airfield
 RALLY_AF_SAFE = 90.0         # safety radius (threat <= 0) for that Airfield village rally point
@@ -120,7 +125,22 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
         fb.op('Sub', dst=dq, a=t, b=dq)
         fb.op('JSLt', a=dq, b=b.const('f64', lim), offset='ds_stop')
         fb.label(nx)
+    # Stuck zombie Defense(MainBase) in Action (<= 3 units while MainBase is under attack/damaged and >= 6 combat
+    # armies exist): after ZOMBIE_DEF_HOLD_T s, cancel so vanilla spawns a fresh full-strength Defense(MainBase).
+    ds_st = b.as_a(dst_e, 'ent.Structure', 'ds')
+    is_zombie_mb_defense(fb, b, cx, fac, do_, ds_st, 'ds_zmb', 'ds')
+    fb.label('ds_zmb')
+    dzmbt = _global_map(fb, b, cx, 'dzmbt')
+    zmv = b.call('haxe.ds.ObjectMap.get', dzmbt, fb.dyn(do_))
+    fb.op('JNotNull', reg=zmv, offset='ds_zchk')
+    b.call('haxe.ds.ObjectMap.set', dzmbt, fb.dyn(do_), fb.dyn(t))
     fb.op('JAlways', offset='ds')
+    fb.label('ds_zchk')
+    fb.op('SafeCast', dst=dq, src=zmv)
+    fb.op('Sub', dst=dq, a=t, b=dq)
+    fb.op('JSLt', a=dq, b=b.const('f64', ZOMBIE_DEF_HOLD_T), offset='ds')
+    _throttle(fb, b, cx, 'dzomb', dst_e, ZOMBIE_DEF_COOL, 'ds')
+    b.call('haxe.ds.ObjectMap.remove', dzmbt, fb.dyn(do_))
     fb.label('ds_stop')
     _order_change(fb, b, cx, do_, 'stop', cancel0)
     _log_ev(fb, b, cx, helpers, 'dstop', [('f', fb.get(fac, 'kind')), ('s', dst_e), ('n', b.field(b.field(do_, 'units'), 'length'))])
@@ -207,6 +227,12 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.label('hy')
     fb.op('Null', dst=dz)
     fb.op('Mov', dst=bh, src=zero)
+    fb.op('Mov', dst=bm, src=zero)
+    best_mb, s_mb = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
+    best_mb_lr, s_lr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Bool', dst=best_mb, value=False)
+    fb.op('Mov', dst=best_mb_lr, src=b.const('f64', 2.0))
+    fb.op('Mov', dst=s_lr, src=b.const('f64', 2.0))
     fb.op('Mov', dst=i, src=zi)
     b.loop_head('s')
     fb.op('JSGte', a=i, b=sn, offset='sdone')
@@ -277,7 +303,20 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('CallN', dst=dfc, fun=forecast, args=[fac, se, b.const('f64', RALLY_FC_T), t_false, no_arr])
     _fc_sides(fb, b, cx, fac, m, h, 's')
     fb.op('JSLt', a=h, b=b.const('f64', RALLY_MIN_H), offset='s')
+    # Any qualifying active Main Base strictly beats any non-MainBase village; between two active Main Bases,
+    # lower lifeRatio wins (tie-break: higher threat h).
+    fb.op('Mov', dst=s_mb, src=b.call('ent.Structure.get_isActiveMainBase', s))
+    fb.op('JTrue', cond=s_mb, offset='s_mb_cmp')
+    fb.op('JTrue', cond=best_mb, offset='s')
     fb.op('JSLte', a=h, b=bh, offset='s')
+    fb.op('JAlways', offset='s_cmp_ok')
+    fb.label('s_mb_cmp')
+    fb.op('Mov', dst=s_lr, src=b.call('ent.Entity.get_lifeRatio', se))
+    fb.op('JFalse', cond=best_mb, offset='s_cmp_ok')
+    fb.op('JSGt', a=s_lr, b=best_mb_lr, offset='s')
+    fb.op('JSLt', a=s_lr, b=best_mb_lr, offset='s_cmp_ok')
+    fb.op('JSLte', a=h, b=bh, offset='s')
+    fb.label('s_cmp_ok')
     # active: an at-war army at it (FLEE_R) or heading there; a stack idling at its own border is a standoff, not
     # an attack (Smugglers walked 8 armies Shariyah -> Tuek -> Shariyah every 30-60 s: vanilla Patrol out, rally
     # home, for Atreides armies standing at Hadnin 113 away): `act` was read above
@@ -341,10 +380,17 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JAlways', offset='so')
     fb.label('sok')
     fb.op('JSLte', a=act, b=zero, offset='s')
+    fb.op('JFalse', cond=s_mb, offset='s_dfc')
+    active_mb_attacked(fb, b, cx, s, 's_win', 's_dfc')
+    fb.label('s_dfc')
     fb.op('JSGte', a=dfc, b=need, offset='s')  # enough to fight it with everyone: not a rally
+    fb.label('s_win')
     fb.op('Mov', dst=bh, src=h)
     fb.op('Mov', dst=bm, src=m)
     fb.op('Mov', dst=dz, src=se)
+    fb.op('Mov', dst=best_mb, src=s_mb)
+    fb.op('JFalse', cond=s_mb, offset='s')
+    fb.op('Mov', dst=best_mb_lr, src=s_lr)
     fb.op('JAlways', offset='s')
     fb.label('sdone')
     fb.op('JNull', reg=dz, offset='off')
@@ -402,6 +448,14 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # now and free the armies. Smugglers committed for Dalsud 67 s before Harkonnen's Liberate ended, from Tuek, and
     # gathered for Qalnin at Aeg-tar until it was lost (match 2026-10-23 19:32). Main bases can't be captured: skipped
     cwhy = fb.reg(cx.t('String'))  # the commit's reason (log)
+    # Active Main Base under attack or damaged: never rally away from it — jump directly to gcommit so rlyc
+    # triggers allIn (picks.py) and pulls all available defenders straight to fight alongside its guns.
+    fb.op('JFalse', cond=dz_mb, offset='mb_nocommit')
+    active_mb_attacked(fb, b, cx, dzst, 'mb_commit', 'mb_nocommit')
+    fb.label('mb_commit')
+    fb.op('Mov', dst=cwhy, src=fb.string('mb'))
+    fb.op('JAlways', offset='gcommit')
+    fb.label('mb_nocommit')
     rs = b.as_a(dz, 'ent.Structure', 'norace')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', rs), offset='norace')
     rrem, _rp = _cap_rem(fb, b, cx, rs, t, 'norace', 'norace')  # measured rate only
@@ -616,6 +670,12 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     # 2. the rally point: the last one while it still qualifies (map `rlyp`: armies don't walk between points as
     # the enemy moves: Atreides' went Arrakeen -> Pelsan -> Ultah -> Fondad -> Ursan in 3 min), else the nearest
     fb.op('Null', dst=rp)
+    rpt_max = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=rpt_max, src=b.const('f64', RALLY_PT_MAX))
+    fb.op('JFalse', cond=dz_mb, offset='rpt_m_ok')
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', dzst), offset='rpt_m_ok')
+    fb.op('Mov', dst=rpt_max, src=b.const('f64', RALLY_MB_PT_MAX))
+    fb.label('rpt_m_ok')
     old_rp = fb.reg(cx.t('ent.Entity'))
     old_ok = fb.reg(cx.t('bool'))
     fb.op('Null', dst=old_rp)
@@ -640,7 +700,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.label('rk_chk')
     rkd = b.call('ent.Entity.getDistTo', se, dz)
     fb.op('JSLt', a=rkd, b=rmin, offset='rnew')
-    fb.op('JSGt', a=rkd, b=b.const('f64', RALLY_PT_MAX), offset='rnew')
+    fb.op('JSGt', a=rkd, b=rpt_max, offset='rnew')
     fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=se, arg2=rsafe)
     fb.op('JSLte', a=h, b=zero, offset='rk_safe')
     # Threat near old rlyp: evict only under direct overwhelming siege (h >= RALLY_KEEP_SIEGE_H and forecast < hin);
@@ -719,8 +779,8 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('JSLt', a=d, b=rmin, offset='r')
     # within reach of D (user: Smugglers' rally for Larbu, every nearer structure under at-war power, took Nun-Al'khelon
     # 860 away at the map's other end; 2 worn armies walked there across Atreides' land and starved): no point within
-    # RALLY_PT_MAX = no rally (vanilla's Defense / the contest hunt decide)
-    fb.op('JSGt', a=d, b=b.const('f64', RALLY_PT_MAX), offset='r')
+    # RALLY_PT_MAX (or RALLY_MB_PT_MAX for an active Main Base) = no rally (vanilla's Defense / the contest hunt decide)
+    fb.op('JSGt', a=d, b=rpt_max, offset='r')
     fb.op('Call3', dst=h, fun=threat, arg0=fac, arg1=se, arg2=rsafe)
     fb.op('JSGt', a=h, b=zero, offset='r')
     fb.op('JTrue', cond=rmb_, offset='rmb_sub')
@@ -893,15 +953,16 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Bool', dst=ans, value=False)
     _slot_test(fb, b, cx, b.field(a, 'posx'), b.field(a, 'posy'), rp, ans, raio)
     fb.op('JTrue', cond=ans, offset='rm_mv')
+    _patrol_under_attack(fb, b, cx, rp, 'rm_mv')
     # Priority-zero Patrol needs the army free before addOrder. A direct Move can keep
-    # the old order until success, including when a blocked slot ruled out Patrol.
+    # the old order until success, including when a blocked slot or siege ruled out Patrol.
     fb.op('JNull', reg=rao, offset='nord')
     _take_army(fb, b, cx, rao, a)
     fb.op('Null', dst=rao)
     fb.label('nord')
     # a Patrol order to the point (vanilla checkPatrols' shape, as strand's): vanilla plans the path, shuttles
     # included (user: armies walked across the map where they'd fly from the main base); a plain Move never shuttles
-    _patrol_to(fb, b, cx, helpers, raio, a, rp, 'rm_mv')
+    _patrol_to(fb, b, cx, helpers, raio, a, rp, 'rm_mv', check_siege=False)
     fb.op('JAlways', offset='rmok')
     fb.label('rm_mv')
     # No fare, no slot and synchronous Patrol refusal all turn a possible flight into a walk.

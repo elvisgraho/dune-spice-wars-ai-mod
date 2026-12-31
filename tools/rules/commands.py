@@ -406,8 +406,22 @@ def _moving_to_point(fb, b, cx, army, px, py, tolerance, keep):
     fb.label(send)
 
 
-def _patrol_to(fb, b, cx, helpers, orders, army, target, rejected):
-    """Issue a single-army Patrol. fillMoveSteps can cancel it before addOrder returns."""
+def _patrol_under_attack(fb, b, cx, target, under_attack):
+    """Jump to `under_attack` when `target` is a Structure with `siege.isUnderAttack()`:
+    vanilla AIOrders.checkOrderTerminations cancels Patrol(s) in Waiting immediately."""
+    ok = _uid('pua')
+    st = b.as_a(target, 'ent.Structure', ok)
+    sg = b.field(st, 'siege')
+    fb.op('JNull', reg=sg, offset=ok)
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.isUnderAttack', sg), offset=under_attack)
+    fb.label(ok)
+
+
+def _patrol_to(fb, b, cx, helpers, orders, army, target, rejected, check_siege=True):
+    """Issue a single-army Patrol. Rejects before addOrder if target.siege.isUnderAttack()
+    (vanilla checkOrderTerminations cancels it in Waiting), or if fillMoveSteps cancels it."""
+    if check_siege:
+        _patrol_under_attack(fb, b, cx, target, rejected)
     add = cx.fn('logic.ai.AIOrders.addOrder')
     params = cx.code.types[add.type.value].definition.args
     units = _new_array(fb, b, cx)

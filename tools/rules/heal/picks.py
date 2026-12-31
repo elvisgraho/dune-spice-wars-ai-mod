@@ -8,6 +8,7 @@ from rules.tasks import _release_owner
 from rules.leave import occ_keeper
 from rules.microflee import flee_owned
 from rules.orders import protect_investigators
+from rules.defkeep import active_mb_attacked
 from rules.heal.homespare import home_spare, main_base_pick
 from rules.heal.defdiv import build_defdiv
 from rules.heal.supfloor import _sup_floor_release
@@ -165,6 +166,13 @@ def _defense_extras(cx, helpers, idle, new_ids):
     b.call('hl.types.ArrayObj.splice', cand, b.const('i32', 0), b.field(cand, 'length'))
     fb.op('JAlways', offset='rk_done')
     fb.label('rk_live')
+    mb_att = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=mb_att, value=False)
+    alst = b.as_a(ale, 'ent.Structure', 'rk_mbd')
+    active_mb_attacked(fb, b, cx, alst, 'rk_mby', 'rk_mbd')
+    fb.label('rk_mby')
+    fb.op('Bool', dst=mb_att, value=True)
+    fb.label('rk_mbd')
     # committed by the rally (map `rlyc` within RALLY_COOL): the whole army goes (vanilla's allIn: every considered
     # army, not just enough for its own estimate: Harkonnen's Eydak commit counted 11 armies, the Defense took 7, the
     # other 4 were walked back to Rabnih by a Patrol and the defense read even and was conceded 10 s later)
@@ -176,6 +184,7 @@ def _defense_extras(cx, helpers, idle, new_ids):
     # ... the army the commit counted: vanilla's idle list has no distance limit (getUnits by life / supply /
     # priority, pickUnits takes the nearest first and stops at its estimate), all-in would pull every idle army of
     # the map off other fronts; keep those within RALLY_R of D (the rally's measure)
+    fb.op('JTrue', cond=mb_att, offset='rk_cutd')
     ci = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=ci, src=b.field(cand, 'length'))
     b.loop_head('rk_cut')
@@ -197,6 +206,7 @@ def _defense_extras(cx, helpers, idle, new_ids):
     _throttle(fb, b, cx, 'dall', ale, 10, 'rk_nc')
     _log_ev(fb, b, cx, helpers, 'dall', [('f', fb.get(owf, 'kind')), ('s', ale), ('n', b.field(cand, 'length'))])
     fb.label('rk_nc')
+    fb.op('JTrue', cond=mb_att, offset='rk_done')  # never strip candidates from Defense of an under-attack/damaged MainBase
     rdz = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(b.field(b.field(0, 'controller'), 'owner')))
     fb.op('JNull', reg=rdz, offset='rk_done')
     fb.op('SafeCast', dst=rde, src=rdz)
