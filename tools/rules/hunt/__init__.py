@@ -10,7 +10,8 @@ from rules.armyclaims import _bk_partner, _bk_target, _capture_record, _claimed,
 from rules.crumbs import _crumb_begin, _crumb_end
 from rules.forecast import FC_NONE
 from rules.hunt.support import (
-    HUNT_FC_T, _log_hunt, _near_base, contest_eta, contest_walk, contest_window, find_target, target_member, winning_annex,
+    HUNT_FC_T, _log_hunt, _near_base, contest_eta, contest_walk, contest_window, find_target, skip_active_contest,
+    target_member, winning_annex,
 )
 from rules.hunt.running import _emit_running
 
@@ -245,12 +246,16 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # ---- 2. start pass: at most one new hunt
     fb.label('new')
     _tick(fb, b, cx, t, START, 'end')
+    # A 30 s commitment to a different hunt can consume most of a 45 s Annex.
+    urgent_only = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=urgent_only, value=False)
     last = b.call('haxe.ds.ObjectMap.get', lastmap, fb.dyn(fac))
     lastf = fb.reg(cx.t('f64'))
     fb.op('JNull', reg=last, offset='gapok')
     fb.op('SafeCast', dst=lastf, src=last)
     fb.op('Sub', dst=lastf, a=t, b=lastf)
-    fb.op('JSLt', a=lastf, b=gap, offset='end')
+    fb.op('JSGte', a=lastf, b=gap, offset='gapok')
+    fb.op('Bool', dst=urgent_only, value=True)
     fb.label('gapok')
     best_h, best_m, best_s = b.const('f64', 0), b.const('f64', 0), b.const('f64', 0)
     best_d, best_sd = b.const('f64', 0), b.const('f64', 0)
@@ -277,6 +282,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     gfc = fb.reg(cx.t('f64'))
     gfa = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=gfa, value=True)
+    fb.op('JTrue', cond=urgent_only, offset='gc_done')
     fb.op('JNull', reg=orders, offset='gc_done')
     fb.op('Mov', dst=gk, src=zi)
     b.loop_head('gc')
@@ -305,7 +311,9 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     cutoff = fb.reg(cx.t('f64'))
     can_ride = fb.reg(cx.t('bool'))
     decisive = fb.reg(cx.t('bool'))
+    best_decisive = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=decisive, value=False)
+    fb.op('Bool', dst=best_decisive, value=False)
     contest_w, dist0 = b.const('f64', CONTEST_W), b.const('f64', DIST0)
     neg1 = b.const('f64', -1)
     sup_k = fb.reg(cx.t('f64'))  # per-candidate supply budget multiplier (1.0 contests, SUP_ENTER chases/raiders)
@@ -335,6 +343,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Mov', dst=best_rr, src=hunt_r)
     best_t = b.const('f64', 0)  # enemy turret cover at the chosen anchor (logged as T)
     fb.op('Call1', dst=dfs, fun=defend, arg0=fac)
+    fb.op('JTrue', cond=urgent_only, offset='cdone')
     # right after an `objective` abort only contests may start
     lo = b.call('haxe.ds.ObjectMap.get', objmap, fb.dyn(fac))
     fb.op('JNull', reg=lo, offset='chase')
@@ -395,6 +404,14 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Bool', dst=minor, value=False)
     fb.op('Call2', dst=ok, fun=sieged, arg0=fac, arg1=v)
     fb.op('JFalse', cond=ok, offset='vfog_chk')
+    # Read the occupation only after the visibility and war checks in aimod_sieged.
+    # A nearby army may be able to intervene far from our territory.
+    besieger(v)
+    fb.op('Mov', dst=decisive, src=winning_annex(fb, b, cx, state, v, pf))
+    fb.op('JFalse', cond=urgent_only, offset='vnormal')
+    fb.op('JFalse', cond=decisive, offset='vcand')
+    skip_active_contest(fb, b, cx, orders, conmap, v, 'vcand')
+    fb.label('vnormal')
     # stake: while we defend a capture of ours (aimod_defend), a pillage elsewhere gets no armies: they are the
     # capture's (Atreides sent 3 armies 787 to Sharas' renegade pillage while Fremen closed on Grim-in)
     fb.op('JNull', reg=dfs, offset='vstk')
@@ -404,6 +421,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('vstk')
     fb.op('Mov', dst=ent_r, src=v)
     fb.op('Call2', dst=sd, fun=land, arg0=fac, arg1=ent_r)
+    fb.op('JTrue', cond=decisive, offset='vgath')
     # one of our next Annex choices (map `akeep`, rules/raid.py annex-keep, within AKEEP_T) is contested however far
     # (user: Harkonnen pillaged Fremen's next Annex Hulsan 3 times in 25 min; a pillage leaves it Devastated 20 days)
     akx = fb.reg(cx.t('bool'))
@@ -421,16 +439,9 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # a base-kill partner's village besieged / occupied by the leader: contested however far, like our next Annex
     # (the partner check further down sat behind this distance gate: 13 leader sieges on members' villages and no
     # partner contest, match 2026-10-25 01:05)
-    vpg = b.field(v, 'siege')
-    fb.op('JNull', reg=vpg, offset='vp_no')
-    vpf = fb.reg(cx.t('ent.Faction'))
-    fb.op('Mov', dst=vpf, src=b.field(vpg, 'besiegingFaction'))
-    fb.op('JNotNull', reg=vpf, offset='vp_have')
-    fb.op('Mov', dst=vpf, src=b.call('ent.comp.SiegeComponent.getOccupierFaction', vpg))
-    fb.op('JNull', reg=vpf, offset='vp_no')
-    fb.label('vp_have')
+    fb.op('JNull', reg=pf, offset='vp_no')
     vpl = _bk_target(fb, b, cx, fac, 'vp_no')
-    fb.op('JNotEq', a=vpf, b=vpl, offset='vp_no')
+    fb.op('JNotEq', a=pf, b=vpl, offset='vp_no')
     vpo = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=vpo, src=b.call('ent.Entity.get_owner', ent_r))
     fb.op('JNull', reg=vpo, offset='vp_no')
@@ -447,8 +458,6 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JSGte', a=q, b=b.const('f64', AKEEP_T), offset='vcand')
     fb.op('Bool', dst=akx, value=True)
     fb.label('vnear')
-    besieger(v)
-    fb.op('Mov', dst=decisive, src=winning_annex(fb, b, cx, state, v, pf))
     # the village we defend (ours, or a neutral one in our home ring: aimod_defend) or any of ours: everyone free
     # within GATHER_R comes (vanilla Regroup gathers them)
     dfe = fb.reg(cx.t('ent.Entity'))
@@ -462,10 +471,6 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('JAlways', offset='vown')
     fb.label('notown')
     fb.op('JNotNull', reg=dfs, offset='vcand')  # defending: our own villages first
-    fb.op('JFalse', cond=decisive, offset='ordinary_contest')
-    fb.op('Mov', dst=rr, src=gather_r)
-    fb.op('JAlways', offset='vown')
-    fb.label('ordinary_contest')
     fb.op('JSLte', a=sd, b=b.const('f64', CONTEST_NEAR), offset='vown')
     # a base-kill partner's village besieged / occupied by the leader: a full contest (user 2026-10-24: Atreides
     # bullied Fremen while Smugglers / Harkonnen looked on; kick him off, then go for the base)
@@ -762,6 +767,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.op('Mov', dst=best, src=prey)
     fb.op('Mov', dst=best_anc, src=anc)
     fb.op('Mov', dst=best_mode, src=mode)
+    fb.op('Mov', dst=best_decisive, src=decisive)
     fb.op('Mov', dst=best_pool, src=responders)
     fb.op('Mov', dst=best_fast, src=fastest)
     fb.op('Mov', dst=best_pf, src=pf)
@@ -812,6 +818,7 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
 
     # Fogged neutral village with visible at-war armies standing at it (never reads v.siege / hidden siege state)
     fb.label('vfog_chk')
+    fb.op('JTrue', cond=urgent_only, offset='vcand')
     fb.op('Mov', dst=ent_r, src=v)
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', ent_r), offset='vcand')
     fb.op('JTrue', cond=b.call('ent.Faction.isInVisibleCell', fac, ent_r), offset='vcand')
@@ -853,6 +860,8 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     # contact of our free armies when we crush them (far: KILL test, like a chase under turret cover)
     fb.label('vdone')
     fb.op('JNotNull', reg=best, offset='chosen')
+    fb.op('JTrue', cond=urgent_only, offset='end')
+    fb.op('Bool', dst=decisive, value=False)
     fb.op('Mov', dst=mode, src=two)
     e = _army_loop(fb, b, armies, alen, i, 'ncand', 'chosen')
     fb.op('JNotNull', reg=b.call('ent.Entity.get_owner', e), offset='ncand')
@@ -902,14 +911,16 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     b.call('hl.types.ArrayObj.push', garr, fb.dyn(x))
     fb.op('JAlways', offset='grp')
     fb.label('grpdone')
-    # the abort pass judges the group at its core (the member nearest our land) incl. enemy turret cover there; the
-    # start judged only the anchor (the village of a contest, the nearest prey of a chase). Fremen's contest of Sandmur
+    # The abort pass judges a contest at its primary attacker and a chase at the member nearest our land.
+    # Check enemy turret cover there as well as at the anchor. Fremen's contest of Sandmur
     # started (T 0) and aborted `turret` 3 s later, the core standing by Harkonnen's Fa-lulah (T 100k); Fremen's chase of
     # H_Trooper 2001 started (T 0, 4 armies 265k vs 94k) and aborted `turret` 19 s later at the group's core 1889 (T 8.8k,
     # the nearest army 209 away: the abort wants contact), log 20261217-105315 g1970 / g1989. Same measure here: a
     # contest under cover at the core doesn't start; a chase only as the restricted case (our nearest army in contact,
     # KILL x (threat + cover) held), the abort's own turret test
     cco = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=cco, src=primary)
+    fb.op('JEq', a=best_mode, b=one, offset='ctgd')
     fb.op('Null', dst=cco)
     csd, cq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=csd, src=big)
@@ -1170,7 +1181,8 @@ def build_hunt(cx, helpers, pw, free, hthreat, land, terrain, supok, short, sieg
     fb.label('fail')
     _log_hunt(fb, b, cx, helpers, fac, 'start', None, best, best_h, best_m,
               {'n': b.field(arr, 'length'), 'ng': b.field(garr, 'length'), 'ok': ok, 'sd': sd, 'dm': best_d,
-               'anc': best_anc, 'T': best_t, 'goal': goal, 'gate': gate, 'Ms': mt, 'grd': best_g})
+               'anc': best_anc, 'T': best_t, 'goal': goal, 'gate': gate, 'Ms': mt, 'grd': best_g,
+               'decisive': best_decisive, 'gap': urgent_only})
     fb.label('end')
     _crumb_end(fb, b, cx, 'hunt')
     fb.end_try(guard)

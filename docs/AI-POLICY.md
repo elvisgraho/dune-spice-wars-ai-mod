@@ -277,7 +277,10 @@ proposing an action; it cannot grant permission to move another mission's army.
   filtering other defenders, an endangered base below 85% life may recall one occupation
   guard as a last resort. Prefer the earliest arrival that beats the observed fall time.
   A visible enemy Annex worth enough to reach `H_WIN` with Hegemony enabled takes priority over
-  ordinary village contests. It uses the home defense radius and can draw from `aimod_dfree`
+  ordinary village contests. Check it before distance from friendly territory or an unrelated
+  home defense can exclude it, including when redirecting a chase. During the 30-second
+  hunt cooldown, keep checking every 10 seconds for such an Annex without an active contest
+  order. It uses the home defense radius around the village and can draw from `aimod_dfree`
   (Resupply and armies down to `PICK_LIFE`). Both it and our own besieged villages use
   `DEF_HOPE_IN` at entry and when advancing from Regroup. Other active defenses still have
   first claim on their armies.
@@ -287,6 +290,10 @@ proposing an action; it cannot grant permission to move another mission's army.
   `lt` counts late arrivals and `cm` counts timely armies rejected on combat strength.
   A contest must have a visible attacker within `LOCAL` before it replaces another candidate
   or redirects a chase. A `nogroup` rejection leaves the previous choice available.
+  At dispatch, check cover at the primary attacker. During a contest keep the first surviving
+  target within `LOCAL` of the village as the group's core. Drop detached runners. Release
+  the order if the besieging faction changes or all targets leave. Keep a live response to
+  a winning Annex beyond the usual pursuit radius while supply and combat checks pass.
   For raider relief, identify the village's rebellion, a raider occupying the village or a
   raid targeting it. Keep the chosen raid together. A neutral chase starts with the army that
   passed target selection. Other raids can contribute danger without becoming chase targets.

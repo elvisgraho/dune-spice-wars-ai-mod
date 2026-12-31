@@ -123,6 +123,23 @@ def _near_base(fb, b, cx, state, fac, e, mbr, wr):
 
 
 
+def skip_active_contest(fb, b, cx, orders, conmap, village, skip):
+    """The emergency scan may run during HUNT_GAP. Only live orders count as dispatched."""
+    loop = _uid('hactive')
+    idx = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=idx, src=b.const('i32', 0))
+    b.loop_head(loop)
+    fb.op('JSGte', a=idx, b=b.field(orders, 'length'), offset=loop + 'done')
+    order = b.call('hl.types.ArrayObj.getDyn', orders, idx)
+    fb.op('Incr', dst=idx)
+    fb.op('JNull', reg=order, offset=loop)
+    target = b.call('haxe.ds.ObjectMap.get', conmap, order)
+    fb.op('JNull', reg=target, offset=loop)
+    fb.op('JEq', a=b.cast(target, 'ent.Structure'), b=village, offset=skip)
+    fb.op('JAlways', offset=loop)
+    fb.label(loop + 'done')
+
+
 def winning_annex(fb, b, cx, state, village, rival):
     """After aimod_sieged, flag a visible enemy Annex worth enough to win immediately."""
     done = _uid('hwin')

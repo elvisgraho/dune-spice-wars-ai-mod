@@ -8,7 +8,8 @@ from rules import bkstate as bks
 from rules.commands import _move_to, _order_change, _safe_pos, _take_army
 from rules.common import *  # noqa: F401,F403
 from rules.hunt.support import (
-    HUNT_FC_T, _log_hunt, _near_base, advancing_occupation, contest_eta, contest_window, find_target, winning_annex,
+    HUNT_FC_T, _log_hunt, _near_base, advancing_occupation, contest_eta, contest_window, find_target, skip_active_contest,
+    winning_annex,
 )
 from rules.microflee import skip_withdrawing
 
@@ -53,8 +54,14 @@ def _emit_running(
     fb.op('Mov', dst=sd, src=big)
     fb.op('Mov', dst=tc, src=zero)
     fb.op('JTrue', cond=b.field(g, 'removed'), offset='ab_gone')
-    # Establish the core first. A runner that leaves the group must not keep it
-    # visible, count as an enemy at war, or prevent a home-territory retreat.
+    # Engage walks to the first group member. For contests keep the first living
+    # target at the village, even when a detached runner is closer to our land.
+    cv = b.call('haxe.ds.ObjectMap.get', conmap, fb.dyn(o))
+    objective = fb.reg(cx.t('ent.Structure'))
+    fb.op('Null', dst=objective)
+    fb.op('JNull', reg=cv, offset='have_anchor')
+    fb.op('Mov', dst=objective, src=b.cast(cv, 'ent.Structure'))
+    fb.label('have_anchor')
     mem = b.field(g, 'entities')
     fb.op('JNull', reg=mem, offset='ab_gone')
     mn = b.field(mem, 'length')
@@ -69,6 +76,12 @@ def _emit_running(
     fb.op('JNull', reg=fb.get(e, 'raid'), offset='mem')
     fb.label('mown')
     fb.op('Call2', dst=sdx, fun=land, arg0=fac, arg1=e)
+    fb.op('JNull', reg=objective, offset='chase_core')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', e, objective), b=local, offset='chase_core')
+    fb.op('Mov', dst=sd, src=sdx)
+    fb.op('Mov', dst=core, src=e)
+    fb.op('JAlways', offset='mdone')
+    fb.label('chase_core')
     fb.op('JNull', reg=core, offset='set_core')
     fb.op('JSGte', a=sdx, b=sd, offset='mem')
     fb.label('set_core')
@@ -79,12 +92,26 @@ def _emit_running(
     fb.op('JNull', reg=core, offset='ab_gone')
     fb.op('Mov', dst=first, src=core)
     fb.op('Mov', dst=ent_r, src=core)
+    # If everyone left, keep the group intact for the won/give-up bookkeeping.
+    # A siege still in progress needs a fresh target instead of a pursuit.
+    fb.op('JNull', reg=objective, offset='prune_start')
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', core, objective), b=local, offset='prune_start')
+    fb.op('Call2', dst=ok, fun=sieged, arg0=fac, arg1=objective)
+    fb.op('JTrue', cond=ok, offset='ab_gone')
+    fb.op('Mov', dst=ve, src=objective)
+    fb.op('JAlways', offset='ab_won')
+    fb.label('prune_start')
     fb.op('Mov', dst=j, src=mn)
     b.loop_head('prune')
     fb.op('JSLte', a=j, b=zi, offset='pdone')
     fb.op('Sub', dst=j, a=j, b=one)
     pe = b.as_a(b.call('hl.types.ArrayObj.getDyn', mem, j), 'ent.Entity', 'prune')
+    fb.op('JNull', reg=objective, offset='prune_core')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', pe), offset='remove_member')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', pe, objective), b=local, offset='remove_member')
+    fb.label('prune_core')
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', pe, core), b=local, offset='retained')
+    fb.label('remove_member')
     b.call('hl.types.ArrayObj.remove', mem, fb.dyn(pe))
     fb.op('JAlways', offset='prune')
     fb.label('retained')
@@ -170,12 +197,10 @@ def _emit_running(
     # the beaten group is a chase into its land where a dying rear member in contact counts as progress every check
     # (Smugglers' 11 armies broke Harkonnen's Annex of Lam-nih, followed the group ~300 north, then drifted under
     # Carthag's guns). Ends once the core is WON_R from the village; the fight at the village itself is finished
-    cv = b.call('haxe.ds.ObjectMap.get', conmap, fb.dyn(o))
     live_contest, defend_at_parity = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
     fb.op('Bool', dst=live_contest, value=False)
     fb.op('Bool', dst=defend_at_parity, value=False)
-    fb.op('JNull', reg=cv, offset='nowon')
-    wv = b.cast(cv, 'ent.Structure')
+    wv = objective
     fb.op('JNull', reg=wv, offset='nowon')
     fb.op('Call2', dst=ok, fun=sieged, arg0=fac, arg1=wv)
     fb.op('JTrue', cond=ok, offset='live_contest')
@@ -183,13 +208,14 @@ def _emit_running(
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', core, ve), b=b.const('f64', WON_R), offset='ab_won')
     fb.op('JAlways', offset='nowon')
     fb.label('live_contest')
+    # A new besieger needs its own target group, even at the same village.
+    besieger(wv)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', core), b=pf, offset='ab_gone')
     fb.op('Bool', dst=live_contest, value=True)
-    fb.op('JNotEq', a=b.field(o, 'phase'), b=b.const('i32', REGROUP), offset='nowon')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', wv), b=fac, offset='reg_enemy')
     fb.op('Bool', dst=defend_at_parity, value=True)
     fb.op('JAlways', offset='nowon')
     fb.label('reg_enemy')
-    besieger(wv)
     fb.op('Mov', dst=defend_at_parity, src=winning_annex(fb, b, cx, state, wv, pf))
     fb.label('nowon')
     # a capture guard (map `hgrd`): while we still besiege / occupy its target no leash / home / drift; once the
@@ -219,6 +245,9 @@ def _emit_running(
     # a contest reaches CONTEST_R (a worm ride: CONTEST_RIDE_R) from our land: its leash is CONTEST_LEASH, and no
     # `drift` (the besiegers stand at their village; our armies walking / riding there aren't in contact yet)
     fb.op('JNull', reg=cv, offset='lsh')
+    # A decisive contest may have started beyond the usual land radius. Keep it
+    # only while the enemy is still at the objective. Supply and combat checks follow.
+    fb.op('JTrue', cond=defend_at_parity, offset='nodrift')
     fb.op('JSGt', a=sd, b=b.const('f64', CONTEST_LEASH), offset='ab_leash')
     fb.op('JNotEq', a=home, b=cnt, offset='nodrift')
     fb.op('JSGt', a=sd, b=home_exit, offset='ab_home')
@@ -310,6 +339,7 @@ def _emit_running(
     fb.op('JSGt', a=q, b=b.const('f64', CRUSH_T), offset='ab_supply')
     fb.label('supok')
     fb.op('JTrue', cond=isbc, offset='go')  # a campaign fight: no chase checks
+    fb.op('JTrue', cond=live_contest, offset='go')  # don't redirect a force already defending a live siege
     # objective: a chase (no besieged village within LOCAL of its group) yields to a siege near our land that its
     # own armies could stop (same entry test as a contest start: free, within HUNT_R, supply budget, ENTER x
     # threat / terrain)
@@ -331,16 +361,19 @@ def _emit_running(
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', g, ve), b=local, offset='go')
     fb.op('JNotNull', reg=found, offset='obj')
     fb.op('Call2', dst=sdx, fun=land, arg0=fac, arg1=ve)
-    fb.op('JSGt', a=sdx, b=contest_r, offset='obj')
     besieger(v)
     relief = winning_annex(fb, b, cx, state, v, pf)
+    fb.op('JFalse', cond=relief, offset='objnormal')
+    skip_active_contest(fb, b, cx, orders, conmap, v, 'obj')
+    fb.op('JAlways', offset='objmaj')
+    fb.label('objnormal')
+    fb.op('JSGt', a=sdx, b=contest_r, offset='obj')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=fac, offset='objother')
     fb.op('Bool', dst=relief, value=True)
     fb.op('JAlways', offset='objmaj')
     fb.label('objother')
     fb.op('JEq', a=dfs, b=v, offset='objmaj')
     fb.op('JNotNull', reg=dfs, offset='obj')
-    fb.op('JTrue', cond=relief, offset='objmaj')
     fb.op('JSGt', a=sdx, b=b.const('f64', CONTEST_NEAR), offset='obj')
     fb.label('objmaj')
     radius, remaining, limit = (fb.reg(cx.t('f64')) for _ in range(3))

@@ -27,6 +27,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Contest response (offline checks only, matches #184 and #187 reviewed).** In #184
+  Ecaz occupied Grim-wan from `g=6759` to `6804`. At `6770` Ecaz had 28,456 Hegemony
+  and the capture was worth 1,800. The replay log does not establish Harkonnen vision
+  or a viable interception there. In #187 Harkonnen faced simultaneous threats at
+  Harram, Griyah and Rabtar around `g=7760`. Keep active defenses and supply checks intact.
+  - Check `hunt act=start decisive=true` against visible occupations, free responders and
+    arrival times. During the cooldown (`gap=true`), check for duplicate orders at the
+    same village. Watch split target groups for pursuit away from the village and
+    premature `gone` or `won` cancellations.
+
 - **Harkonnen Manpower (offline checks only, matches #184 and #187 reviewed).** The second
   Recruitment Office finished at `g=721` in #184 and `2430` in #187. In #187 a manual
   Oppression at `2022` spent 20 of 40 Manpower between two snapshots with 6 free CP.

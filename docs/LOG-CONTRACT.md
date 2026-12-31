@@ -62,6 +62,9 @@ leave every archive unreadable for no measured gain.
   selected power and `M` is the available pool, which can include friendly cover.
   The detailed report shows `Ms / H` when known. It labels the pool separately when
   older rows lack `Ms`. The logged `gate` is a power threshold with contest exceptions.
+  `decisive=true` marks a visible enemy Annex worth enough to win on completion.
+  `gap=true` marks a response attempted during the normal hunt cooldown. Both fields
+  are absent from older logs.
 
 ### Fight balance rows (`tools/inject.py` `_balance_before` -> `tools/aireport.py`)
 
