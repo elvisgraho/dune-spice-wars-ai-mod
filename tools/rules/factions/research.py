@@ -17,7 +17,8 @@ from rules.research.catalog import (
     K_FREM_DUNE, K_FREM_FAITH, K_FREM_HEG, K_FREM_SKY, K_FREM_TREK, K_GRIDEX,
     K_HARK_BUTCH, K_HARK_FEAR, K_HARK_MARTIAL, K_HARK_SYM,
     K_INTEL_AGENCY, K_KNOW, K_MOD_PARTS, K_MONUMENT, K_SMUG_AEGIS, K_SMUG_BOSS,
-    K_SMUG_LOOT, K_VERN_AUTODEF, K_VERN_EXCH, K_VERN_HOLISTIC, K_VERN_NEURAL, K_VERN_SEQ,
+    K_SMUG_CONT, K_SMUG_CRIM, K_SMUG_GUER, K_SMUG_LOOT, K_SMUG_UNDR, K_VERN_AUTODEF,
+    K_VERN_EXCH, K_VERN_HOLISTIC, K_VERN_NEURAL, K_VERN_SEQ,
     K_VERN_SPICE, K_VERN_WBAT,
 )
 from rules.research.state import RR_P_CORRINO_CORE, RR_P_CORRINO_LATE, RR_P_GROW
@@ -192,13 +193,17 @@ PLANS = {
         ),
     ),
     'Smugglers': Plan(
-        (KNOWLEDGE, Offer(K_SMUG_AEGIS, GROW, 3, 44),
+        (Offer(K_SMUG_CRIM, GROW, 0, 54, EV_GROW_CORE), KNOWLEDGE,
+         Offer(K_SMUG_AEGIS, GROW, 3, 46),
          Offer(K_MOD_PARTS, ECON_MULT_PRIO, HARV_WORKS_DAYS, 52, EV_GROW_ECON),
+         Offer(K_SMUG_UNDR, GROW, 2, 48, EV_GROW_CORE),
          AGENCY, BRANCH, Offer(K_SMUG_BOSS, 43, 2, 38)),
         (
-            Offer(K_SMUG_LOOT, 43.5, 2, 40, when=deployed_army, low_income=(40, 44.5, 46)),
+            Offer(K_SMUG_LOOT, 47.5, 1, 50, when=deployed_army),
+            Offer(K_SMUG_GUER, 45.0, 0, 46, when=structures(3)),
+            Offer(K_SMUG_CONT, 44.5, 1, 48, when=structures(6)),
             Offer(K_SMUG_BOSS, 44, 2, 42),
-            Offer(K_SMUG_LOOT, 42, 3, 36),
+            Offer(K_SMUG_LOOT, 43.0, 2, 40),
         ),
     ),
     'Vernius': Plan(

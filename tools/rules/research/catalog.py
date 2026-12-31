@@ -101,6 +101,11 @@ KEYS = (
     Key('dev', 'HolisticThinking', 'Vernius'),              # 56 K_VERN_HOLISTIC (Statecraft T2, replaces NegotiationTactics)
     Key('dev', 'SpiceEnlightenment', 'Vernius'),            # 57 K_VERN_SPICE (Economy T3, replaces VeteranCrews)
     Key('dev', 'AutomatedDefenses', 'Vernius'),             # 58 K_VERN_AUTODEF (Expansion T3, replaces BorderDefense)
+    # ---- Smugglers faction keys
+    Key('dev', 'CriminalPast', 'Smugglers'),                # 59 K_SMUG_CRIM (Expansion T0, replaces LocalDialectStudies: -15% UHQ cost, +0.5 Water/UHQ)
+    Key('dev', 'UndergroundNetwork', 'Smugglers'),          # 60 K_SMUG_UNDR (Expansion T1, replaces LocalHubs: +5 Solari/adj UHQ, unlocks Main_BlackMarketBranch)
+    Key('dev', 'GuerrillaTactics', 'Smugglers'),            # 61 K_SMUG_GUER (Military T1, replaces ArmyLogistics: +15 Water, night +20% dmg & +20% OOC speed)
+    Key('dev', 'UnderworldContacts', 'Smugglers'),          # 62 K_SMUG_CONT (Economy T3, replaces VeteranCrews: +2 Crew, UHQs produce +20% host Spice)
 )
 
 # ---- named key index constants
@@ -164,6 +169,10 @@ K_VERN_NEURAL = 55
 K_VERN_HOLISTIC = 56
 K_VERN_SPICE = 57
 K_VERN_AUTODEF = 58
+K_SMUG_CRIM = 59
+K_SMUG_UNDR = 60
+K_SMUG_GUER = 61
+K_SMUG_CONT = 62
 
 # ---- owners & shared compatibility tables
 
@@ -186,7 +195,7 @@ FACTION_OPPORTUNITY_KEYS = {
     'Ecaz': (K_ECAZ_ART, K_CP5, K_ECAZ_NATIVE, K_ECAZ_MYTHOS, K_ECAZ_TOUR, K_ECAZ_STAND, K_ECAZ_POLART),
     'Fremen': (K_FREM_FAITH, K_FREM_HEG, K_FREM_SKY, K_FREM_DUNE, K_FREM_TREK),
     'Harkonnen': (K_HARK_BUTCH, K_HARK_FEAR, K_HARK_SYM, K_HARK_MARTIAL),
-    'Smugglers': (K_SMUG_LOOT, K_SMUG_BOSS, K_SMUG_AEGIS),
+    'Smugglers': (K_SMUG_LOOT, K_SMUG_BOSS, K_SMUG_AEGIS, K_SMUG_CRIM, K_SMUG_UNDR, K_SMUG_GUER, K_SMUG_CONT),
     'Vernius': (K_VERN_SEQ, K_VERN_EXCH, K_VERN_WBAT, K_VERN_NEURAL, K_VERN_HOLISTIC, K_VERN_SPICE, K_VERN_AUTODEF),
 }
 

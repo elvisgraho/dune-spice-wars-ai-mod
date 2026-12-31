@@ -71,9 +71,9 @@ DMZ_TRUCE_BREAKER_FACS = ('Fremen',)
 # Factions that skip vanilla distance-penalty hop-cap refunds (3x distance surcharge makes far villages genuinely costly).
 ANNEX_NO_HOP_CAP_FACS = ('Corrino',)
 
-# Per-faction cap on special-region Annex bonuses (no distance cost: never dragged across the map).
+# Per-faction cap on special-region Annex bonuses (keeps 50-wt ImperialBasin/MoonDewVale/Pit unclamped).
 ANNEX_SPECIAL_CAP = {
-    'Smugglers': 40,
+    'Smugglers': 60,
 }
 
 # Factions that value deep-desert surround rings even before acquiring `DD_ATB` (`DeepDesert_Surounded_GainControl`).

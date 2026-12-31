@@ -154,6 +154,19 @@ class ResearchCatalog(unittest.TestCase):
                     if other != fac:
                         self.assertEqual(_cat.candidates(other, _cat.KEYS[ki]), [], (other, tid))
 
+    def test_smugglers_faction_techs_resolve_exact_cdb_ids(self):
+        pairs = (
+            (_cat.K_SMUG_CRIM, 'CriminalPast'),
+            (_cat.K_SMUG_UNDR, 'UndergroundNetwork'),
+            (_cat.K_SMUG_GUER, 'GuerrillaTactics'),
+            (_cat.K_SMUG_CONT, 'UnderworldContacts'),
+        )
+        for ki, tid in pairs:
+            self.assertEqual([t for t, _ in _cat.candidates('Smugglers', _cat.KEYS[ki])], [tid], tid)
+            for other in _cat.factions():
+                if other != 'Smugglers':
+                    self.assertEqual(_cat.candidates(other, _cat.KEYS[ki]), [], (other, tid))
+
 
 if __name__ == '__main__':
     unittest.main()

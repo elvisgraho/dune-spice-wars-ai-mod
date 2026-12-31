@@ -248,7 +248,7 @@ while Fedaykin crack the base.
 
 ## Smugglers
 
-#### Style Sniper line (45)
+#### Style Sniper line (35)
 Snipers behind scavengers, 1-2 Free Company as the cleanup crew; drones early only (W).
 
 | Unit | Early | Late | Siege | Hold |
@@ -260,7 +260,7 @@ Snipers behind scavengers, 1-2 Free Company as the cleanup crew; drones early on
 | Free Company | 0 | 20 | 40 | 10 |
 | Banshee | 0 | 0 | 0 | 0 |
 
-#### Style Wreckers (25)
+#### Style Wreckers (20)
 Wrecker-heavy (user: some players play it): gas spoils supply and breaks armor, scavengers heal on kills; strongest
 for pillage cycles and base kills.
 
@@ -296,6 +296,18 @@ Scavenging drones loot and fight (500 health, 16 power), stealth Banshees scout 
 | Scavenging Drone | 20 | 15 | 0 | 10 |
 | Free Company | 0 | 10 | 30 | 5 |
 | Banshee | 0 | 10 | 10 | 5 |
+
+#### Style Scavenger Swarm (15)
+Drone-backed infantry swarm: Scavenging Drones sustain Industrial Scavenging (-30% non-mech upkeep aura) through Late and Siege alongside Scavengers, Snipers, and Free Company.
+
+| Unit | Early | Late | Siege | Hold |
+|---|---|---|---|---|
+| Scavenger | 45 | 30 | 30 | 35 |
+| Wrecker | 10 | 5 | 0 | 10 |
+| Sniper | 25 | 25 | 20 | 30 |
+| Scavenging Drone | 20 | 20 | 15 | 15 |
+| Free Company | 0 | 20 | 35 | 10 |
+| Banshee | 0 | 0 | 0 | 0 |
 
 ## Corrino
 

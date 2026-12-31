@@ -372,9 +372,9 @@ BKD_T = 60         # s: opsbrain slot arbiter: campaign Supply Drop slot request
 OPS_EXTRACT_B = 0.45  # Extraction Network: our armies at the siege below this x their side there ...
 OPS_EXTRACT_LAND = 300  # ... and the target at least this far from our land (a long walk home)
 OPS_EXTRACT_HP = 0.5  # ... and those armies down to this share of their health (power-weighted): the last-moment escape
-OPS_EXTRACT_MIN = 80000  # ... and the armies that would use its circle (still fighting, within 3 x EXTRACT_R of the village)
-                         # worth this much (user: cast for one 29k S_Trooper walking home, out of the circle's reach)
-OPS_EXTRACT_N = 3  # ... and at least this many armies (both triggers; user 2026-10-25: ~500 Intel, never for 1-2 units)
+OPS_EXTRACT_MIN = 50000  # ... and the armies that would use its circle (still fighting, within 3 x EXTRACT_R of the village)
+                         # worth this much (saves 2-3 unit raiding parties; skips a single lone unit walking home)
+OPS_EXTRACT_N = 2  # ... and at least this many armies (both triggers; MSmugglingOperation costs 200 Intel + 200 Solari)
 OPS_LATE = 0.75    # Cease Fire: only while the enemy capture of our village is below this progress
 OPS_CF_MIN = 0.3   # ... and at least this (delay: the attacker commits first); never on a Pillage (user)
 OPS_CF_HOPE = 0.9  # ... and the battle forecast there (defend, opsbrain.OPS_FC_T) is below this
@@ -558,7 +558,7 @@ SCOUT_WAIT = 120   # s: ... at most this long, then take it
 ALONE_HOLD = 60    # s: raid skips a village the Annex value dropped as a plain lone candidate this recently
 FOOT_HOLD = 30     # s: raid skips a neutral village a base-kill member's foothold / step scan held as a candidate this recently (bkstate FOOT_CAND)
 DIST_COST_ATB = _attr_index('Outpost_DistanceCost_MRatio')  # Outpost_DistanceCost_MRatio: Annex cost grows with distance (> 0); Smugglers don't have it
-FAR_ZONES = 1      # extra zones of siege-target reach for a faction without that cost (vanilla AI: 1 zone total)
+FAR_ZONES = 2      # extra zones of siege-target reach for a faction without that cost (vanilla AI: 1 zone total)
 RAID_ZONES = 1     # ... and this many more for raid's own pillage scan (any faction): raids judge their trip by the
                    # supply budget, so vanilla's 1-zone list left too few candidates (all Devastated between waves)
 KEEP_R = 60        # keep-capture (rules/spos.py): an army this close to a village we besiege / occupy isn't pulled off
@@ -779,7 +779,7 @@ CLAIM_HOPS = 2      # free Annex (cost 0: Water Subsidies on Polar Sink) only wi
 CLAIM_R = 600       # ... with the battle forecast over the walk of this (claim.CLAIM_FC_T) at least ENTER; each
                     # AI judges only itself: a weak or far one stays out, two strong neighbours meet there
 CLAIM_ADD = 20      # ... bonus (score + this) for an AI that passes: the free village is worth taking now
-ANNEX_SP_SMUG_CAP = 40  # Smugglers' special bonus at most this (no distance cost: never dragged across the map)
+ANNEX_SP_SMUG_CAP = 60  # Smugglers' special bonus at most this (keeps 50-wt ImperialBasin/MoonDewVale/Pit unclamped)
 ANNEX_GEOTHERMAL = 85  # flat Annex bonus for GeothermalEnergy zone trait (GeothermalEnergyArea -> FuelCellFactory +10 FC)
 NEAR_W = 0.25       # Annex score x (1 + NEAR_W x (NEAR_REF - d) / NEAR_REF), clamped to 1 +- NEAR_W, d = distance to our
 NEAR_REF = 400      # nearest structure on our land: compact land, short walks to defend (factions with distance
