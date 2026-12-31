@@ -1123,10 +1123,9 @@ def build_siege_engage(cx, helpers, pw, threat, cover, militia, terrain, neutral
     fb.op('Sub', dst=p, a=t, b=p)
     fb.op('JSLt', a=p, b=b.const('f64', 30.0), offset='nocut')
     fb.label('cut_nw')
-    fb.op('JTrue', cond=strag_exp, offset='cutj')
-    fb.op('JSGt', a=nsoon, b=zi, offset='nocut')
-    fb.op('Add', dst=idx, a=near, b=nfar)
-    fb.op('JSLt', a=idx, b=un, offset='nocut')
+    # Never cut while near < un and armies are still marching in (even if nsoon == 0, i.e. beyond STRAG_R):
+    # wait for the SENG_STRAG_T (50 s) straggler timer to expire before judging the partial force against keepb.
+    fb.op('JFalse', cond=strag_exp, offset='nocut')
     fb.label('cutj')
     fb.op('Mul', dst=p, a=h, b=keepb)
     fb.op('JSGte', a=m, b=p, offset='nocut')
