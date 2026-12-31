@@ -214,6 +214,43 @@ def _near_enemy_base(fb, b, cx, e, v, yes):
     fb.label(no)
 
 
+def _turret_covered(fb, b, cx, helpers, fac, e, ve, yes):
+    """Jump to `yes` when village `ve` is covered by any reconned/visible working turret (e.g. `MissileBattery` or
+    bunker-pair turret) on faction `e`'s structures, using `helpers['cover1']` (works at peace or war; 100% FoW-safe)."""
+    if 'cover1' not in helpers:
+        return
+    no, lo, vis, gok = _uid('ebtn'), _uid('ebtl'), _uid('ebtv'), _uid('ebtg')
+    sts = b.cast(fb.get(e, 'structures', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=sts, offset=no)
+    k = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    se = fb.reg(cx.t('ent.Entity'))
+    cv = fb.reg(cx.t('f64'))
+    zero = b.const('f64', 0)
+    rng = b.const('f64', COVER_R + TURRET_SPREAD)
+    no_arr = fb.reg(cx.t('hl.types.ArrayObj'))
+    fb.op('Null', dst=no_arr)
+    b.loop_head(lo)
+    fb.op('JSGte', a=k, b=b.field(sts, 'length'), offset=no)
+    raw = b.call('hl.types.ArrayObj.getDyn', sts, k)
+    fb.op('Incr', dst=k)
+    s = b.as_a(raw, 'ent.Structure', lo)
+    fb.op('Mov', dst=se, src=s)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset=lo)
+    fb.op('JTrue', cond=b.call('ent.Structure.isReconnedFaction', s, fac), offset=vis)
+    fb.op('JFalse', cond=b.call('ent.Faction.isInVisibleCell', fac, se), offset=lo)
+    fb.label(vis)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ve, se), b=rng, offset=lo)
+    gz = b.call('ent.Entity.get_zone', se)
+    fb.op('JNull', reg=gz, offset=gok)
+    fb.op('JNotEq', a=b.field(gz, 'owner'), b=e, offset=lo)
+    fb.label(gok)
+    fb.op('Call3', dst=cv, fun=helpers['cover1'], arg0=ve, arg1=s, arg2=no_arr)
+    fb.op('JSGt', a=cv, b=zero, offset=yes)
+    fb.op('JAlways', offset=lo)
+    fb.label(no)
+
+
 def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     """aimod_early_bully(mil, dt): 100% FoW-safe map-layout-dependent early bully target selector (every 10s)."""
     f64, i32, b_t = cx.t('f64'), cx.t('i32'), cx.t('bool')
@@ -442,8 +479,9 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.op('JTrue', cond=b.call('ent.Structure.isReconnedFaction', v, fac), offset='ev_vis')
     fb.op('JFalse', cond=b.call('ent.Faction.isInVisibleCell', fac, ve), offset='ev_nx')
     fb.label('ev_vis')
-    # Skip villages under E's main-base guns
+    # Skip villages under E's main-base guns or fortified with working turret cover (e.g. MissileBattery / bunker pair)
     _near_enemy_base(fb, b, cx, e, v, 'ev_nx')
+    _turret_covered(fb, b, cx, helpers, fac, e, ve, 'ev_nx')
     # Exposure: d_land <= max_dist_u OR dmz[fac][e] >= 1
     fb.op('Call2', dst=d, fun=land, arg0=fac, arg1=ve)
     fb.op('JSLte', a=d, b=p_dist, offset='ev_exp')
