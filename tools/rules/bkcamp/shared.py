@@ -113,7 +113,7 @@ BC_ARR_RING = 130    # assembly ring radius from base (go.py BC_KS_RING): gun ra
                      # armies on the ring stay outside guns (was 100 -> 26 `in80` rows before strike)
 BC_DROP_IN = 60      # legacy constant kept for reference (drop credit now keeps rr = BC_ARR_RING and adds SD_DROP_BONUS)
 SD_DROP_BONUS = 60   # supply credited when `_drop_credit` passes and `lb <= BC_DROP_MAX_LB` (extends reach ~170u without shrinking rr)
-BC_DROP_MAX_LB = 420.0  # max off-land leg `lb` (after `- BC_ARR_RING` and `* dtr`, ~550u straight) eligible for Supply Drop credit
+BC_DROP_MAX_LB = 420.0  # max pre-detour off-land leg `lbr` (`ndland - BC_ARR_RING`, ~550u straight, matching _foot_reach) eligible for Supply Drop credit
 BC_AT_RING = 120    # an army this close to the strike point is ready to strike
 BC_FOOT_NEAR = 350   # our staging structure this close to the base is the strike point (a foothold: our land)
 BC_SKIP_T = 20       # s: one `skip` row per army and reason at most this often
@@ -550,6 +550,8 @@ def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False
         fb.op('JSGte', a=lb, b=b.const('f64', 0), offset=u2 + 'm')
         fb.op('Mov', dst=lb, src=b.const('f64', 0))
         fb.label(u2 + 'm')
+        lbr = fb.reg(cx.t('f64'))
+        fb.op('Mov', dst=lbr, src=lb)
         # the credit for our land is a straight distance (the base to our nearest structure), but the army walks the zone route to it and on: the
         # same detour applies to the ground it walks off our land (killplan 20261218-005819 go 3: Smugglers' route ran 1.3 x the straight
         # line, the projection let 135 max supply walk and the tail starved 222 from the base)
@@ -582,9 +584,9 @@ def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False
                 fb.label(u2 + 'vs')
         fb.op('JFalse', cond=cr, offset=u2 + 'nd')
         if not march:
-            # No Supply Drop credit without a real foothold (`lb > BC_DROP_MAX_LB`, ~550u straight): a drop burned
-            # mid-march cannot cover the ring fight too, so skip +SD_DROP_BONUS and restore ring fight cost `fc`.
-            fb.op('JSLte', a=lb, b=b.const('f64', BC_DROP_MAX_LB), offset=u2 + 'dc')
+            # No Supply Drop credit without a real foothold (`lbr > BC_DROP_MAX_LB`, ~550u straight, matching _foot_reach): a drop
+            # burned mid-march cannot cover the ring fight too, so skip +SD_DROP_BONUS and restore ring fight cost `fc`.
+            fb.op('JSLte', a=lbr, b=b.const('f64', BC_DROP_MAX_LB), offset=u2 + 'dc')
             fb.op('Mov', dst=fc, src=_ratio(fb, b, BC_ARR_FIGHT_S * SUP_DRAIN_S))
             fb.op('JAlways', offset=u2 + 'nd')
             fb.label(u2 + 'dc')

@@ -890,13 +890,15 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     rcl = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=rcl, fun=helpers['claim'], arg0=a, arg1=b.const('f64', P_RALLY))
     fb.op('JFalse', cond=rcl, offset='a')  # a higher live claim (capture, contest, raze, Defense) keeps the army
-    # already on its way in our Patrol order to the point: leave it (it may be flying)
+    # already on its way in our Patrol or a Resupply order to the same rally point: leave it (it may be flying or refilling)
     fb.op('JNotNull', reg=rao, offset='rpat')
     _moving_to_point(fb, b, cx, a, rgx, rgy, 8, 'a')
     fb.op('JAlways', offset='rthr')
     fb.label('rpat')
     fb.op('EnumIndex', dst=rix, value=b.field(rao, 'type'))
-    fb.op('JNotEq', a=rix, b=b.const('i32', PATROL), offset='rthr')
+    fb.op('JEq', a=rix, b=b.const('i32', PATROL), offset='rpat_t')
+    fb.op('JNotEq', a=rix, b=b.const('i32', RESUPPLY), offset='rthr')
+    fb.label('rpat_t')
     fb.op('JEq', a=b.call('logic.ai.AIOrder.getTarget', rao), b=rp, offset='a')
     fb.label('rthr')
     # Throttle failed attempts too, but only a successful dispatch extends the arrival radius.
