@@ -813,6 +813,7 @@ def _emit_phase(c):
     fb.op('JSLte', a=dd, b=zero, offset='p_none')  # the bars need a defense reading: every one would be 0
     fb.op('JSLt', a=pm, b=pot_bar, offset='p_none')  # Pm, not P: entry must mean the go is reachable
     fb.op('Mov', dst=nph, src=i1_1)
+    fb.op('JTrue', cond=urg, offset='p_set')  # urgent finish: enter muster immediately so hunt/orders can't scatter Pm during BC_HOLD
     fb.op('JAlways', offset='p_cond')
     fb.label('p1')  # muster -> go / attrition
     f_mmax1 = b.const('f64', BC_MUSTER_MAX)
