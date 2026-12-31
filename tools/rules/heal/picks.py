@@ -1,11 +1,12 @@
 """Army selection: protect healing and retreating armies, and reinforce local defenses."""
 from crashlink.core import Reg
 from rules.common import *  # noqa: F401,F403
-from rules.armyclaims import _claimed, _rallying, _campaign_owned, _pick_filter, _bk_target
+from rules.armyclaims import _claimed, _rallying, _campaign_owned, _pick_filter, _bk_target, _emerg_held
 from rules.vgate import gate_site
 from rules import bkstate as bks
 from rules.tasks import _release_owner
 from rules.leave import occ_keeper
+from rules.microflee import flee_owned
 from rules.orders import protect_investigators
 from rules.heal.homespare import home_spare, main_base_pick
 from rules.heal.defdiv import build_defdiv
@@ -16,6 +17,7 @@ from rules.shipbrain import SHIP_AF_LOCK_MAP, SHIP_FRIG_FLEE, SHIP_LIGHT_FLEE, S
 
 COUP_BASE_HP = 0.06  # 6% (~2,400 HP): dying enemy Main Base — hold campaign/raze unit in combat to finish faction
 COUP_BASE_R = 135.0  # max distance from dying enemy Main Base for coup-de-grâce Resupply hold
+KSTRIKE_HOLD_R = 180.0  # max distance from target Main Base to protect active Phase-2 kstrike ground units from vanilla Resupply
 
 
 def build_flee_stamp(cx, helpers, new_ids):
@@ -762,6 +764,85 @@ def _coup_base_hold(fb, b, cx, a, yes, no):
     fb.op('JAlways', offset=yes)
 
 
+def _build_kstrike_resup_hold(cx, new_ids):
+    """aimod_kstrike_resup_hold(a: ent.Army) -> bool: True when ground army `a` is an active Phase-2 `kstrike` wave
+    member within `KSTRIKE_HOLD_R` (180u) of its live, attackable campaign target Main Base (with `PHASE == 2` and
+    `STRIKE >= GO`), is not already exiting via `rotate`/emergency hold or `flee_owned`, and is not starving
+    (`< DR_HOLD_SUP` without a Supply Drop). Protects committed wave units from vanilla `checkUnits` `Resupply(1,1)`
+    peeling them out of the assault while preserving ship/frigate survival, `rotate.py`, fight-retreat, and post-wave
+    recovery once Phase 2 / `kstrike` ends."""
+    fid = cx.__dict__.get('_kstrike_resup_hold_fid')
+    if fid is not None:
+        if new_ids is not None:
+            new_ids.add(fid)
+        return fid
+    fb = FB(cx, [cx.t('ent.Army')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    guard = fb.try_()
+    fb.op('JNull', reg=0, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFrigate', 0), offset='end')
+    fb.op('JTrue', cond=b.call('ent.Unit.isShip', 0), offset='end')
+    emh = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=emh, value=False)
+    _emerg_held(fb, b, cx, 0, emh, 'nem')
+    fb.op('JAlways', offset='end')
+    fb.label('nem')
+    t = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=t, src=b.field(_state(fb, b, cx), 'time'))
+    flee_owned(fb, b, cx, 0, t, 'nfl')
+    fb.op('JAlways', offset='end')
+    fb.label('nfl')
+    fac = b.call('ent.Entity.get_owner', 0)
+    fb.op('JNull', reg=fac, offset='end')
+    ld = _bk_target(fb, b, cx, fac, 'end')
+    be = bks.camp_base(fb, b, cx, fac, ld, 'end')
+    fb.op('JNull', reg=be, offset='end')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', be), offset='end')
+    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', be, fac), offset='end')
+    be_d = fb.dyn(be)
+    phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), be_d)
+    fb.op('JNull', reg=phv, offset='end')
+    ph = fb.reg(cx.t('i32'))
+    fb.op('SafeCast', dst=ph, src=phv)
+    fb.op('JNotEq', a=ph, b=b.const('i32', 2), offset='end')
+    sv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STRIKE), be_d)
+    fb.op('JNull', reg=sv, offset='end')
+    gv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO), be_d)
+    fb.op('JNull', reg=gv, offset='end')
+    sq, gq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sq, src=sv)
+    fb.op('SafeCast', dst=gq, src=gv)
+    fb.op('JSLt', a=sq, b=gq, offset='end')
+    ae = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=ae, src=0)
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, be), b=b.const('f64', KSTRIKE_HOLD_R), offset='end')
+    # Active wave participant: march_member, wave_left for this go, or live campaign claim
+    bks.march_member(fb, b, cx, 0, 'in_w', 'chk_wl', be=be, fac=fac)
+    fb.label('chk_wl')
+    wq = bks.wave_left(fb, b, cx, 0, 'chk_co')
+    fb.op('JSGte', a=wq, b=gq, offset='in_w')
+    fb.label('chk_co')
+    _campaign_owned(fb, b, cx, 0, t, 'in_w', 'end')
+    fb.label('in_w')
+    # Still release starving units (< DR_HOLD_SUP with no active Supply Drop)
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', 0), offset='yes')
+    sr = _supply_share(fb, b, cx, 0, 'yes')
+    fb.op('JSGte', a=sr, b=_ratio(fb, b, DR_HOLD_SUP), offset='yes')
+    sdrop_active(fb, b, cx, None, 0, 'yes', 'end')
+    fb.label('yes')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('end')
+    fb.end_try(guard)
+    fb.op('Ret', ret=res)
+    fid = fb.build()
+    cx.__dict__['_kstrike_resup_hold_fid'] = fid
+    if new_ids is not None:
+        new_ids.add(fid)
+    return fid
+
+
 def no_regen_heal(cx, helpers, new_ids):
     """no-regen-heal: vanilla checkUnits orders Resupply(1,1) for any army with life < AI_UnitLife_LowValue (0.9), but
     the order's termination test (closure f40841) checks life only when `hasSafeRegen()` (attribute
@@ -818,6 +899,8 @@ def no_regen_heal(cx, helpers, new_ids):
     shpaf_m = _global_map(fb, b, cx, SHIP_AF_LOCK_MAP)
     shpaf_ttl = b.const('f64', SHIP_RET_TTL)
     shpaf_q = fb.reg(cx.t('f64'))
+    ks_hold_fn = _build_kstrike_resup_hold(cx, new_ids)
+    ks_hold = fb.reg(cx.t('bool'))
     b.loop_head('l')
     fb.op('JSLte', a=i, b=zi, offset='end')
     fb.op('Sub', dst=i, a=i, b=one)
@@ -850,6 +933,10 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.op('JFalse', cond=b.call('ent.Unit.isShip', a), offset='st_ns_d')
     fb.op('Mov', dst=stay_hp, src=stay_s)
     fb.label('st_ns_d')
+    # Active Phase-2 `kstrike` ground wave members near the target base stay out of vanilla `checkUnits` Resupply
+    # (rotate.py / fight-retreat / starving release still exit cleanly, and post-wave recovery runs as soon as Phase 2 ends).
+    fb.op('Call1', dst=ks_hold, fun=ks_hold_fn, arg0=a)
+    fb.op('JTrue', cond=ks_hold, offset='bc_ok')
     # a base-campaign army (armyclaims._campaign_owned: ring / raze / strike claim) stays out of this Resupply / pick: its heal
     # target, the worm flee and this pick each re-Moved Harkonnen's 22908 at full supply (heal at dead Village 1167, g2010-2220,
     # match 152618), undoing the campaign's Moves. It goes only when dying (< LIFE_CRIT) or starving (supply share <

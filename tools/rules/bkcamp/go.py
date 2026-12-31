@@ -393,11 +393,12 @@ def _emit_go(c):
     fb.op('JFalse', cond=apok, offset='gr_np')
     _dist2(fb, b, y, apx, apy, gdq, gsq2)
     fb.op('JSLte', a=gdq, b=f_at2, offset='gr_ry')
-    # armies inside ring radius or departed marchers / fighters within BC_APPROACH + 60 of B count as present (`gprs`)
+    # armies inside ring radius or non-fighting departed marchers within BC_APPROACH + 60 of B count as present (`gprs`);
+    # armies fighting outside ring radius (e.g. a border-village skirmish at 175..310u) count as arriving (`gr_ar`), not on-ring.
     fb.op('Mov', dst=gdq, src=b.call('ent.Entity.getDistTo', y, be))
     fb.op('JSLte', a=gdq, b=f_ra, offset='gr_ry')
     fb.op('JSGt', a=gdq, b=f_app60, offset='gr_ar')
-    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset='gr_ry')
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset='gr_ar')
     fb.op('JTrue', cond=gmm, offset='gr_rym')
     fb.op('JAlways', offset='gr_ar')
     fb.label('gr_np')  # no strike point: the ring is the base's surroundings
@@ -1175,6 +1176,9 @@ def _emit_go(c):
     fb.op('JSLte', a=rsarr, b=rq2, offset='ks_bar')
     fb.op('JAlways', offset='ks_rs')
     fb.label('ks_bar')
+    # Never commit `why=bar` while zero ready units have actually reached the ring (`gr_on <= 0`, e.g. only `gr_rym`
+    # marchers in transit at 175..310u): even under `urg`, wait for the vanguard to arrive at the ring.
+    fb.op('JSLte', a=gr_on, b=i0_e, offset='ks_mt')
     # A close marcher (gr_rym) contributes to present power, not rsarr. Even with rsarr == 0 it can
     # need time to close. Keep the fast share, urgency, melt and scheduled arrival exits intact.
     fb.op('JFalse', cond=gr_near, offset='ks_bgo')

@@ -337,13 +337,11 @@ def build_unsafe(cx, threat, own, pw, terrain):
     _pass_cached_f64(fb, b, cx, pass_on, 'uht', owner, s, h,
                      lambda d: fb.op('Call3', dst=d, fun=threat, arg0=owner, arg1=s, arg2=rng))
     fb.op('JFalse', cond=crossed, offset='ncr')
-    # Path crossed an enemy/siege/rally: clean refuge (h <= 0 -> 2) stays strictly ahead of hostile-occupied (h > 0 -> 3)
+    # Path crossed an enemy/siege/rally: securely defended refuges (h <= 0 or h <= m -> 2) stay strictly ahead of
+    # contested/hostile-occupied refuges (h > m -> 3), so a defended friendly village isn't beaten by a far sietch.
     fb.op('Int', dst=res, ptr=cx.code.add_i32(2).value)
-    fb.op('JSLte', a=h, b=b.const('f64', 0), offset='end')
-    fb.op('Int', dst=res, ptr=cx.code.add_i32(3).value)
-    fb.op('JAlways', offset='end')
     fb.label('ncr')
-    # m = own * terrain * (sticky ? STICKY : 1) >= 0, so h <= 0 is always safe (res is 0): skip own/terrain/pw
+    # m = own * terrain * (sticky ? STICKY : 1) >= 0, so h <= 0 is always safe (res is 0, or 2 if crossed): skip own/terrain/pw
     fb.op('JSLte', a=h, b=b.const('f64', 0), offset='end')
     # When self is null or beyond SAFE_R of s, own(owner, s, SAFE_R, self) == own(owner, s, SAFE_R, null) bit-for-bit;
     # when self stands within SAFE_R, keep the exact uncached self-excluded call.
@@ -378,8 +376,10 @@ def build_unsafe(cx, threat, own, pw, terrain):
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', 0), b=owner, offset='nmb')
     fb.op('JSLte', a=h, b=m2, offset='end')
     fb.label('nmb')
+    fb.op('JTrue', cond=crossed, offset='cr_bad')
     fb.op('Int', dst=res, ptr=cx.code.add_i32(1).value)
     fb.op('JSLte', a=h, b=m2, offset='end')
+    fb.label('cr_bad')
     fb.op('Int', dst=res, ptr=cx.code.add_i32(3).value)
     fb.label('end')
     cost.stop(fb, b, cx, 'hook.unsafe', t0)
