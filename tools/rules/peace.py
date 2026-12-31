@@ -27,7 +27,7 @@ from rules.factions.hooks import (
     emit_dmz_power_ratio, emit_has_force_peace_councillor, emit_has_truce_power_councillor,
 )
 from rules.vgate import vanilla_gate
-from rules.bkstate import (REAL_ETA, ETA_MAX, LEADER, ROUTES_RAW, V_TGT, V_TGT2, plan_level_below)
+from rules.bkstate import (REAL_ETA, ETA_MAX, LEADER, ROUTES_RAW, V_TGT, V_TGT2, plan_level_below, raw_routes)
 from rules.pairs import (_pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote,
                          ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE)
 from rules.dmz import DMZ_OBS_FRESH
@@ -44,6 +44,8 @@ PEACE_HEG_T = 3000.0    # s: past this game time, refuse voluntary truce from He
 PEACE_HEG_LEAD = 1000.0 # Hegemony lead over us (combined with top rival Hegemony) refusing voluntary truce
 BREAK_EXIST_HP = 0.95   # MainBase lifeRatio below which a last-base siege counts as losing HP (existential PK_BREAK)
 LETHAL_BASE_HP = 0.60   # MainBase lifeRatio below which a leader/racer siege may bypass peace refusal (no 1-unit pokes)
+COAL_FIN_CHOAM = 0.35   # CHOAM share ratio at/above which a coalition partner counts as an imminent solo finisher
+COAL_FIN_ETA_D = 15.0   # days: REAL_ETA at/below which a coalition partner counts as an imminent solo finisher
 
 
 def _main_base_siege_counts(fb, b, cx, fac, state, out_tot, out_unb, out_dmg):
@@ -233,6 +235,57 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.label('cc_yes')
     fb.op('Bool', dst=cc_ok, value=True)
     fb.label('cc_done')
+    vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(fac))
+    bstg_fn = build_border_staged(cx, new_ids=new_ids)
+    # Real coalition-partner fast path: when we have an active `V_TGT` (`PLAN_LEVEL >= 1`, at war with `V_TGT`) and
+    # `sender != V_TGT` / `bkl` is NOT an imminent solo finisher (`REAL_ETA > 15d`, `CHOAM < 35%`), accept a bare
+    # Normal `ImproveRelations` truce from a trusted, non-border-staged, real-war ally (`build_real_war_ally`) on whom
+    # we hold no siege (`psh == null`). Breaks multi-mod late-game deadlocks where a genuine coalition ally crossed
+    # generic >= 18k Hegemony / >= 20% CHOAM (`cveto`) or `V_TGT2` (`ST_LEADER`), while keeping every anti-exploit rule.
+    fb.op('JNull', reg=vt_v, offset='no_coal')
+    vt_f = b.as_a(vt_v, 'ent.Faction', 'no_coal')
+    fb.op('JEq', a=vt_f, b=sender, offset='no_coal')
+    plan_level_below(fb, b, cx, fac, 1, 'no_coal')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, vt_f), offset='no_coal')
+    cbkl = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, LEADER), fb.dyn(state))
+    fb.op('JNull', reg=cbkl, offset='cp_nbkl')
+    fb.op('JEq', a=b.as_a(cbkl, 'ent.Faction', 'cp_nbkl'), b=sender, offset='no_coal')
+    fb.label('cp_nbkl')
+    ceta = fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, _global_map(fb, b, cx, REAL_ETA), sender, 'cp_eta_ok', dst=ceta)
+    fb.op('JSLte', a=ceta, b=b.const('f64', COAL_FIN_ETA_D), offset='no_coal')
+    fb.label('cp_eta_ok')
+    croutes = raw_routes(fb, b, cx, state)
+    crbit = fb.reg(cx.t('i32'))
+    fb.op('And', dst=crbit, a=croutes, b=b.const('i32', 2))
+    fb.op('JEq', a=crbit, b=b.const('i32', 0), offset='cp_ch_ok')
+    cmkt = b.field(state, 'choamMarket')
+    fb.op('JNull', reg=cmkt, offset='cp_ch_ok')
+    fb.op('JFalse', cond=b.call('logic.state.ChoamMarket.isMarketOpen', cmkt), offset='cp_ch_ok')
+    fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', cmkt, sender), offset='cp_ch_ok')
+    fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', cmkt, sender),
+          b=_ratio(fb, b, COAL_FIN_CHOAM), offset='no_coal')
+    fb.label('cp_ch_ok')
+    fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'psh', fac), fb.dyn(sender)),
+          offset='no_coal')
+    if 'trust_ok' in helpers:
+        ctok = fb.reg(cx.t('bool'))
+        fb.op('Call3', dst=ctok, fun=helpers['trust_ok'], arg0=fac, arg1=sender, arg2=b.const('i32', 3))
+        fb.op('JFalse', cond=ctok, offset='no_coal')
+    crwa = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=crwa, fun=build_real_war_ally(cx, new_ids=new_ids), arg0=fac, arg1=sender)
+    fb.op('JFalse', cond=crwa, offset='no_coal')
+    cbstg = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=cbstg, fun=bstg_fn, arg0=fac, arg1=sender)
+    fb.op('JTrue', cond=cbstg, offset='no_coal')
+    cstl = fb.get(trade, 'style')
+    fb.op('JNull', reg=cstl, offset='cp_st_ok')
+    fb.op('JNotEq', a=b.call('String.__compare', fb.string('Normal'), fb.dyn(b.call('$Std.string', cstl))),
+          b=b.const('i32', 0), offset='no_coal')
+    fb.label('cp_st_ok')
+    exact_pact('no_coal')
+    confirm('coalition')
+    fb.label('no_coal')
     fb.op('JNotEq', a=stc, b=b.const('i32', ST_LEADER), offset='not_leader')
     fb.op('JTrue', cond=cc_ok, offset='not_leader')
     # Defensive exception for our active war target (`ST_LEADER`): ONLY a lethal siege on our own MAIN BASE
@@ -254,7 +307,6 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     # crisis-coalition bypass for route checks; refused unless `sender` besieges us -> `pbs`).
     cveto = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=cveto, value=False)
-    vt_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, V_TGT), fb.dyn(fac))
     fb.op('JNull', reg=vt_v, offset='rc_vtd')
     fb.op('JEq', a=b.cast(vt_v, 'ent.Faction'), b=sender, offset='racer_hit')
     fb.label('rc_vtd')
@@ -275,7 +327,6 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     prwa = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=prwa, fun=build_real_war_ally(cx, new_ids=new_ids), arg0=fac, arg1=sender)
     fb.op('JFalse', cond=prwa, offset='siege')
-    bstg_fn = build_border_staged(cx, new_ids=new_ids)
     pbstg = fb.reg(cx.t('bool'))
     fb.op('Call2', dst=pbstg, fun=bstg_fn, arg0=fac, arg1=sender)
     fb.op('JTrue', cond=pbstg, offset='siege')

@@ -1087,9 +1087,8 @@ def _emit_muster(c):
     _arrive_gate(fb, b, cx, helpers, x, mgt, 'mu', 'muw_ok', route=True)
     fb.op('Call2', dst=ok, fun=free, arg0=x, arg1=orders)
     fb.op('JTrue', cond=ok, offset='mu_ok')
-    # Live Resupply (ot=4) refills first (including kit-wait released armies): never reclaim before it finishes;
-    # only active besiegers stay on their capture.
-    fb.op('JEq', a=march, b=b.const('i32', FF_CLOSE), offset='mu_nrs')
+    # Live Resupply (ot=4) refills first (including kit-wait released armies and close-in retreating units): never
+    # reclaim before it finishes (avoids re-stamping CAPTURE_TARGET on armies still inside a Resupply order).
     muo = fb.reg(cx.t('logic.ai.AIOrder'))
     _order_of(fb, b, cx, fac, x, muo, 'mu_nrs')
     muix = fb.reg(cx.t('i32'))
