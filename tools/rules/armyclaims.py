@@ -516,7 +516,33 @@ def _emerg_held(fb, b, cx, army, ok, end, not_owner=None):
     fb.op('Bool', dst=ok, value=True)
 
 
-def _claimed(fb, b, cx, a, prio, t, held, free, *, siege_exempt=None, disc_exempt=None):
+def assassination_detected(fb, b, cx, fac, dst):
+    """Set bool register `dst` to True iff `fac` has an active detected enemy assassination
+    (`fac.stateData.assassinationDetected.array.length > 0`), else False."""
+    u = _uid('adet')
+    fb.op('Bool', dst=dst, value=False)
+    fb.op('JNull', reg=fac, offset=u + 'd')
+    sd = b.field(fac, 'stateData')
+    fb.op('JNull', reg=sd, offset=u + 'd')
+    ad = b.field(sd, 'assassinationDetected')
+    fb.op('JNull', reg=ad, offset=u + 'd')
+    arr = b.cast(b.field(ad, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=u + 'd')
+    fb.op('JSLte', a=b.field(arr, 'length'), b=b.const('i32', 0), offset=u + 'd')
+    fb.op('Bool', dst=dst, value=True)
+    fb.label(u + 'd')
+
+
+def release_campaign_claim(fb, b, cx, helpers, army, why='investigate'):
+    """Cleanly release any `bkcamp` campaign claim/march membership on `army` when borrowed by a survival task
+    such as `Investigate` (clears `MARCH_GO`/`MARCH_BASE`, `tkp`, `tkt`, `CLAIMED`, `CAPTURE_TARGET`, `SENT`)."""
+    bks.march_release(fb, b, cx, helpers, army, 'loss', why)
+    ad = fb.dyn(army)
+    for key in ('tkp', 'tkt', bks.CLAIMED, bks.CAPTURE_TARGET, bks.SENT):
+        b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, key), ad)
+
+
+def _claimed(fb, b, cx, a, prio, t, held, free, *, siege_exempt=None, disc_exempt=None, inv_exempt=None):
     """Jump to `held` if army a is held by an emergency owner (_emerg_held), is a protected marcher (bkstate `march_member`) and
     prio is under P_RAZE, holds a live claim above register prio at time t, or an equal one owned by a mission (map
     bkstate.CAPTURE_TARGET: a tie keeps the incumbent), else to `free`. When `siege_exempt` is provided (from `_pick_filter`
@@ -524,7 +550,9 @@ def _claimed(fb, b, cx, a, prio, t, held, free, *, siege_exempt=None, disc_exemp
     1-hop home-ring reclaims (`ex == 2`, even with `CAPTURE_TARGET`) and qualifying neutral expansion (`ex == 1`, without
     `CAPTURE_TARGET`). When `disc_exempt` is provided (from `_pick_filter` `tag='discovery'`), idle staged armies on
     non-hostile ground (`STAGE_HOLD_P` when `disc_exempt >= 1`, plain `P_RALLY` without `CAPTURE_TARGET` when
-    `disc_exempt == 2`) yield to vanilla's single-army Discovery pick."""
+    `disc_exempt == 2`) yield to vanilla's single-army Discovery pick. When `inv_exempt` is True (or a True bool register),
+    `Investigate` under an active detected assassination bypasses `bkcamp` claims (`P_RALLY`, `P_CAPTURE`, `P_RAZE`,
+    `MARCH_GO`) while still respecting `EMERG_P`, `P_MAINBASE`, and `P_CONTEST`."""
     u = _uid('cl')
     cp, ct = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=cp, src=b.const('f64', EMERG_P))  # an emergency owner's hold outranks every claim and ask
@@ -537,11 +565,14 @@ def _claimed(fb, b, cx, a, prio, t, held, free, *, siege_exempt=None, disc_exemp
     # holds at the assault's priority whatever its claim stamp says: the record is the marcher, the claim only its renewal. It
     # keeps every ask under P_RAZE off it (hunts, defense picks, joins, rally, the power forecast's mission test); the main
     # base's P_MAINBASE and an emergency owner still outrank it, and an ask at P_RAZE ties to free (its own renewal)
-    bks.march_member(fb, b, cx, a, u + 'mem', u + 'nmem')
-    fb.label(u + 'mem')
-    fb.op('Mov', dst=cp, src=b.const('f64', P_RAZE))  # what the `claimx` row reports as the held priority
-    fb.op('JSGt', a=cp, b=prio, offset=held)
-    fb.label(u + 'nmem')
+    if inv_exempt is not True:
+        if inv_exempt is not None:
+            fb.op('JTrue', cond=inv_exempt, offset=u + 'nmem')
+        bks.march_member(fb, b, cx, a, u + 'mem', u + 'nmem')
+        fb.label(u + 'mem')
+        fb.op('Mov', dst=cp, src=b.const('f64', P_RAZE))  # what the `claimx` row reports as the held priority
+        fb.op('JSGt', a=cp, b=prio, offset=held)
+        fb.label(u + 'nmem')
     pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkp'), fb.dyn(a))
     fb.op('JNull', reg=pv, offset=free)
     tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'tkt'), fb.dyn(a))
@@ -586,6 +617,15 @@ def _claimed(fb, b, cx, a, prio, t, held, free, *, siege_exempt=None, disc_exemp
         fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a)),
               offset=free)
         fb.label(u + 'ndex')
+    if inv_exempt is not None:
+        if inv_exempt is not True:
+            fb.op('JFalse', cond=inv_exempt, offset=u + 'niex')
+        fb.op('JSGte', a=cp, b=b.const('f64', P_MAINBASE), offset=held)
+        fb.op('JEq', a=cp, b=b.const('f64', P_RAZE), offset=free)
+        fb.op('JEq', a=cp, b=b.const('f64', P_CAPTURE), offset=free)
+        fb.op('JEq', a=cp, b=b.const('f64', P_RALLY), offset=free)
+        if inv_exempt is not True:
+            fb.label(u + 'niex')
     fb.op('JSGt', a=cp, b=prio, offset=held)
     fb.op('JNotEq', a=cp, b=prio, offset=free)
     owner = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAPTURE_TARGET), fb.dyn(a))

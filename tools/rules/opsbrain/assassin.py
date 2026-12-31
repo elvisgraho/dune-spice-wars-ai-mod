@@ -39,7 +39,7 @@ from rules.common import (
     _log_ev, _my_armies, _new_array, _order_of, _ratio, _state, _throttle, _uid, game_rows,
 )
 from rules import bkstate as bks
-from rules.armyclaims import _claimed
+from rules.armyclaims import _claimed, assassination_detected, release_campaign_claim
 from rules.commands import _order_change
 from rules.vgate import gate_site
 from rules.opsbrain.asnbudget import recruit_intel, setup, target_budget
@@ -53,6 +53,7 @@ INV_STUCK_T = 5      # s: grace window before cancelling an Investigate(v) order
 INV_PREP = 2         # AIOrder.phase: Preparation (2..4 = Preparation / Regroup / Engage)
 INV_FAR_R = 350      # u: Investigate(v) in phase 2..4 whose unit is farther than this swaps when a closer army is near v
 INV_NEAR_R = 250     # u: closer eligible army within this of v triggers the far-marcher rescue
+INV_SWAP_MARGIN = 150  # u: replacement army must be at least this much closer than the far Investigate marcher
 INV_NEAR_LIFE = 0.40 # minimum lifeRatio for the closer replacement army
 INV_STARVE_SUP = 0.25  # supply share below which a marcher farther than INV_STARVE_R is cancelled
 INV_STARVE_R = 150   # u: distance floor for the starving-marcher rescue
@@ -448,10 +449,11 @@ def build_cell_zone_fix(cx, new_ids):
     return 1
 
 
-def _build_inv_getunits(cx, new_ids):
+def _build_inv_getunits(cx, helpers, new_ids):
     """Filter `Spying.checkInvestigateVillages`'s `getUnits` result: drop starving armies (`supply / maxSupply <
-    INV_STARVE_SUP`), drop armies claimed `>= P_CONTEST` (via `_claimed`), and prefer non-`Assassin_Trait` armies
-    when at least one other eligible unit exists. Gated via `gate_site`: vanilla factions keep vanilla's call."""
+    INV_STARVE_SUP`), drop `wormheld` armies, drop armies claimed `>= P_CONTEST` (bypassing `bkcamp` claims under active
+    detected assassination via `inv_exempt`), and prefer non-`Assassin_Trait` armies when at least one other eligible
+    unit exists. Gated via `gate_site`: vanilla factions keep vanilla's call."""
     gu = cx.fn('logic.ai.AIUnits.getUnits')
     ftypes = {f.findex.value: f.type.value for f in cx.code.functions}
     caller = cx.fn('logic.ai.Spying.checkInvestigateVillages')
@@ -471,6 +473,14 @@ def _build_inv_getunits(cx, new_ids):
     zero_f, floor = b.const('f64', 0), _ratio(fb, b, INV_STARVE_SUP)
     now = b.field(_state(fb, b, cx), 'time')
     p_skip = b.const('f64', P_CONTEST - 1)
+    det_act = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=det_act, value=False)
+    ctrl_g = b.field(0, 'controller')
+    fb.op('JNull', reg=ctrl_g, offset='igu_nd')
+    assassination_detected(fb, b, cx, b.field(ctrl_g, 'owner'), det_act)
+    fb.label('igu_nd')
+    wh_fn = helpers.get('wormheld')
+    whr = fb.reg(cx.t('bool')) if wh_fn is not None else None
     i = fb.reg(cx.t('i32'))
     ms, ss = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     has_reg = fb.reg(cx.t('bool'))
@@ -480,7 +490,10 @@ def _build_inv_getunits(cx, new_ids):
     fb.op('JSLte', a=i, b=zi, offset='igu_p2')
     fb.op('Sub', dst=i, a=i, b=one)
     a = b.as_a(b.call('hl.types.ArrayObj.getDyn', res, i), 'ent.Army', 'igu_l')
-    _claimed(fb, b, cx, a, p_skip, now, 'igu_rm', 'igu_sup')
+    if wh_fn is not None:
+        fb.op('Call1', dst=whr, fun=wh_fn, arg0=a)
+        fb.op('JTrue', cond=whr, offset='igu_rm')
+    _claimed(fb, b, cx, a, p_skip, now, 'igu_rm', 'igu_sup', inv_exempt=det_act)
     fb.label('igu_sup')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset='igu_keep')
     fb.op('Mov', dst=ms, src=b.call('ent.Army.get_maxSupply', a))
@@ -648,6 +661,8 @@ def _build_inv_dispatch(cx, helpers, new_ids):
     fb.op('Null', dst=ha_n2)
     fb.op('Null', dst=ha_n3)
     used = _new_array(fb, b, cx)
+    wh_fn = helpers.get('wormheld')
+    whr = fb.reg(cx.t('bool')) if wh_fn is not None else None
     ti, ai = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     ve, ue = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     best_r, best_a, pick = (fb.reg(cx.t('ent.Army')) for _ in range(3))
@@ -666,6 +681,9 @@ def _build_inv_dispatch(cx, helpers, new_ids):
     fb.op('JTrue', cond=b.call('hl.types.ArrayObj.contains', used, fb.dyn(u)), offset='id_al')
     fb.op('JNotNull', reg=b.field(u, 'harvestComponent'), offset='id_al')
     fb.op('JFalse', cond=b.call('ent.Unit.hasControl', u), offset='id_al')
+    if wh_fn is not None:
+        fb.op('Call1', dst=whr, fun=wh_fn, arg0=u)
+        fb.op('JTrue', cond=whr, offset='id_al')
     fb.op('JTrue', cond=b.call('ent.Object.hasAttribute', u, b.const('i32', no_inv_attr), ha_n2, ha_n3),
           offset='id_al')
     fb.op('Mov', dst=ue, src=u)
@@ -676,7 +694,7 @@ def _build_inv_dispatch(cx, helpers, new_ids):
     fb.op('SDiv', dst=ss, a=b.call('ent.Army.get_supply', u), b=ms)
     fb.op('JSLt', a=ss, b=starve_sup, offset='id_al')
     fb.label('id_usok')
-    _claimed(fb, b, cx, u, p_skip, now, 'id_al', 'id_uok')
+    _claimed(fb, b, cx, u, p_skip, now, 'id_al', 'id_uok', inv_exempt=True)
     fb.label('id_uok')
     _order_of(fb, b, cx, fac, ue, uo, 'id_uord')
     fb.op('JSGte', a=b.field(uo, 'priority'), b=b.const('i32', 3), offset='id_al')
@@ -699,6 +717,7 @@ def _build_inv_dispatch(cx, helpers, new_ids):
     fb.op('JNull', reg=pick, offset='ok')  # no eligible units left at all
     fb.label('id_go')
     b.call('hl.types.ArrayObj.push', used, fb.dyn(pick))
+    release_campaign_claim(fb, b, cx, helpers, pick)
     uarr = _new_array(fb, b, cx)
     b.call('hl.types.ArrayObj.push', uarr, fb.dyn(pick))
     okind = fb.reg(cx.t('logic.ai.AIOrderType'))
@@ -815,9 +834,13 @@ def build_inv_recover(cx, helpers, new_ids, pretrain_fid=None):
     now = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
     mp = _global_map(fb, b, cx, 'invst')
+    det_act = fb.reg(cx.t('bool'))
+    assassination_detected(fb, b, cx, fac, det_act)
+    wh_fn = helpers.get('wormheld')
+    whr = fb.reg(cx.t('bool')) if wh_fn is not None else None
     k, j, wi, ix, nu, ph = (fb.reg(cx.t('i32')) for _ in range(6))
     ok = fb.reg(cx.t('bool'))
-    ft0, age, du, dw, ms, ss = (fb.reg(cx.t('f64')) for _ in range(6))
+    ft0, age, du, dw, dw_max, ms, ss = (fb.reg(cx.t('f64')) for _ in range(7))
     st = fb.reg(cx.t('ent.Structure'))
     ste, ue, we = (fb.reg(cx.t('ent.Entity')) for _ in range(3))
     ua = fb.reg(cx.t('ent.Army'))
@@ -879,24 +902,29 @@ def build_inv_recover(cx, helpers, new_ids, pretrain_fid=None):
     fb.op('JAlways', offset='ir_stop')
     fb.label('ir_far')
     fb.op('JSLte', a=du, b=b.const('f64', INV_FAR_R), offset='ir_o')
+    fb.op('Sub', dst=dw_max, a=du, b=b.const('f64', INV_SWAP_MARGIN))
     mya, myl = _my_armies(fb, b, fac, 'ir_o')
     w = _army_loop(fb, b, mya, myl, wi, 'ir_wl', 'ir_o')
     fb.op('JEq', a=w, b=ua, offset='ir_wl')
     fb.op('JNotNull', reg=b.field(w, 'harvestComponent'), offset='ir_wl')
     fb.op('JFalse', cond=b.call('ent.Unit.hasControl', w), offset='ir_wl')
+    if wh_fn is not None:
+        fb.op('Call1', dst=whr, fun=wh_fn, arg0=w)
+        fb.op('JTrue', cond=whr, offset='ir_wl')
     fb.op('JTrue', cond=b.call('ent.Object.hasAttribute', w, b.const('i32', no_inv_attr), ha_n2, ha_n3), offset='ir_wl')
     fb.op('Mov', dst=we, src=w)
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', we), offset='ir_wl')
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', we), b=near_life, offset='ir_wl')
     fb.op('Mov', dst=dw, src=b.call('ent.Entity.getDistTo', we, ste))
     fb.op('JSGt', a=dw, b=b.const('f64', INV_NEAR_R), offset='ir_wl')
+    fb.op('JSGte', a=dw, b=dw_max, offset='ir_wl')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', w), offset='ir_wsok')
     fb.op('Mov', dst=ms, src=b.call('ent.Army.get_maxSupply', w))
     fb.op('JSLte', a=ms, b=zero_f, offset='ir_wsok')
     fb.op('SDiv', dst=ss, a=b.call('ent.Army.get_supply', w), b=ms)
     fb.op('JSLt', a=ss, b=starve_sup, offset='ir_wl')
     fb.label('ir_wsok')
-    _claimed(fb, b, cx, w, p_skip, now, 'ir_wl', 'ir_wcl')
+    _claimed(fb, b, cx, w, p_skip, now, 'ir_wl', 'ir_wcl', inv_exempt=det_act)
     fb.label('ir_wcl')
     _order_of(fb, b, cx, fac, we, wo, 'ir_wok')
     fb.op('JSGte', a=b.field(wo, 'priority'), b=b.const('i32', 3), offset='ir_wl')
@@ -978,7 +1006,7 @@ def build_inv_recover(cx, helpers, new_ids, pretrain_fid=None):
     if len(sites) != 1:
         raise ValueError(f'investigate-recover: expected 1 checkInvestigateVillages call in regularUpdate, found {len(sites)}')
     gate_site(cx, sites[0], w, new_ids, 0, ('f',))  # rules/vgate.py: vanilla factions skip recovery
-    _build_inv_getunits(cx, new_ids)
+    _build_inv_getunits(cx, helpers, new_ids)
     return 1
 
 
