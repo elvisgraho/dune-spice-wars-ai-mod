@@ -18,6 +18,8 @@ from rules.shipbrain import SHIP_AF_LOCK_MAP, SHIP_FRIG_FLEE, SHIP_LIGHT_FLEE, S
 COUP_BASE_HP = 0.06  # 6% (~2,400 HP): dying enemy Main Base — hold campaign/raze unit in combat to finish faction
 COUP_BASE_R = 135.0  # max distance from dying enemy Main Base for coup-de-grâce Resupply hold
 KSTRIKE_HOLD_R = 180.0  # max distance from target Main Base to protect active Phase-2 kstrike ground units from vanilla Resupply
+HERO_STAY_HP = 0.42  # min lifeRatio to hold a faction Hero in kstrike / campaign / capture / raze / fight-stack stay
+CHAMP_STAY_HP = 0.55  # min lifeRatio to hold an Ecaz Champion (preserves +100 Hegemony/kill trophy stacks)
 
 
 def build_flee_stamp(cx, helpers, new_ids):
@@ -784,6 +786,13 @@ def _build_kstrike_resup_hold(cx, new_ids):
     fb.op('JNull', reg=0, offset='end')
     fb.op('JTrue', cond=b.call('ent.Unit.isFrigate', 0), offset='end')
     fb.op('JTrue', cond=b.call('ent.Unit.isShip', 0), offset='end')
+    fb.op('JFalse', cond=b.call('ent.Unit.isEcazChampion', 0), offset='ks_nhc')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=_ratio(fb, b, CHAMP_STAY_HP), offset='end')
+    fb.op('JAlways', offset='ks_hcd')
+    fb.label('ks_nhc')
+    fb.op('JFalse', cond=b.call('ent.Unit.isHero', 0), offset='ks_hcd')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', 0), b=_ratio(fb, b, HERO_STAY_HP), offset='end')
+    fb.label('ks_hcd')
     emh = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=emh, value=False)
     _emerg_held(fb, b, cx, 0, emh, 'nem')
@@ -896,6 +905,8 @@ def no_regen_heal(cx, helpers, new_ids):
     stay_g = _ratio(fb, b, LIFE_CRIT)
     stay_f = _ratio(fb, b, SHIP_FRIG_FLEE)
     stay_s = _ratio(fb, b, SHIP_LIGHT_FLEE)
+    stay_h = _ratio(fb, b, HERO_STAY_HP)
+    stay_c = _ratio(fb, b, CHAMP_STAY_HP)
     shpaf_m = _global_map(fb, b, cx, SHIP_AF_LOCK_MAP)
     shpaf_ttl = b.const('f64', SHIP_RET_TTL)
     shpaf_q = fb.reg(cx.t('f64'))
@@ -933,6 +944,14 @@ def no_regen_heal(cx, helpers, new_ids):
     fb.op('JFalse', cond=b.call('ent.Unit.isShip', a), offset='st_ns_d')
     fb.op('Mov', dst=stay_hp, src=stay_s)
     fb.label('st_ns_d')
+    fb.op('JFalse', cond=b.call('ent.Unit.isHero', a), offset='st_nh')
+    fb.op('JSGte', a=stay_hp, b=stay_h, offset='st_nh')
+    fb.op('Mov', dst=stay_hp, src=stay_h)
+    fb.label('st_nh')
+    fb.op('JFalse', cond=b.call('ent.Unit.isEcazChampion', a), offset='st_nc')
+    fb.op('JSGte', a=stay_hp, b=stay_c, offset='st_nc')
+    fb.op('Mov', dst=stay_hp, src=stay_c)
+    fb.label('st_nc')
     # Active Phase-2 `kstrike` ground wave members near the target base stay out of vanilla `checkUnits` Resupply
     # (rotate.py / fight-retreat / starving release still exit cleanly, and post-wave recovery runs as soon as Phase 2 ends).
     fb.op('Call1', dst=ks_hold, fun=ks_hold_fn, arg0=a)

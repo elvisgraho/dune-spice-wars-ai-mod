@@ -70,6 +70,10 @@ ROT_FINISH_LIFE = 0.12   # base lifeRatio at or below which we fight to finish t
 ROT_OUT_HP = 0.36        # critical unit lifeRatio: still rotate during Defense Breaches or nearby defender pursuit
 ROT_BREACH_DUR = 90.0    # s: Defense Breaches (MDefenseSabotage) duration (OPS_DUR)
 ROT_HOME_MAX = 350.0     # max distance for a new walk to a safe structure
+ROT_HERO_LIFE = 0.50     # Hero early rotation lifeRatio threshold
+ROT_HERO_CRIT = 0.38     # Hero critical rotation lifeRatio threshold
+ROT_CHAMP_LIFE = 0.60    # Ecaz Champion early rotation lifeRatio threshold (preserves +100 Hegemony/kill trophies)
+ROT_CHAMP_CRIT = 0.48    # Ecaz Champion critical rotation lifeRatio threshold
 
 
 def _rot_list(fb, b, cx, fac):
@@ -273,6 +277,8 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     r_life = _ratio(fb, b, ROT_LIFE)
     r_crit = _ratio(fb, b, ROT_OUT_HP)
     r_hk = _ratio(fb, b, ROT_HARK_LOW_HP)
+    r_hl, r_hc = _ratio(fb, b, ROT_HERO_LIFE), _ratio(fb, b, ROT_HERO_CRIT)
+    r_cl, r_cc = _ratio(fb, b, ROT_CHAMP_LIFE), _ratio(fb, b, ROT_CHAMP_CRIT)
     zero = b.const('f64', 0)
     i, ej = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     dx, dy, wl, d, life, u_life, u_crit = (fb.reg(cx.t('f64')) for _ in range(7))
@@ -297,6 +303,21 @@ def _start(fb, b, cx, helpers, arr, be, now, gt, bal, end):
     # active Combat Drugs (regen disabled, +30% damage burst window).
     fb.op('JFalse', cond=b.call('ent.Unit.hasSafeRegen', a), offset=head)
     rotation_limits(fb, b, cx, a, uk, r_life, r_crit, r_hk, u_life, u_crit, head)
+    nh_l, nh_c, nc_l, nc_c = _uid('rthl'), _uid('rthc'), _uid('rtcl'), _uid('rtcc')
+    fb.op('JFalse', cond=b.call('ent.Unit.isHero', a), offset=nh_c)
+    fb.op('JSGte', a=u_life, b=r_hl, offset=nh_l)
+    fb.op('Mov', dst=u_life, src=r_hl)
+    fb.label(nh_l)
+    fb.op('JSGte', a=u_crit, b=r_hc, offset=nh_c)
+    fb.op('Mov', dst=u_crit, src=r_hc)
+    fb.label(nh_c)
+    fb.op('JFalse', cond=b.call('ent.Unit.isEcazChampion', a), offset=nc_c)
+    fb.op('JSGte', a=u_life, b=r_cl, offset=nc_l)
+    fb.op('Mov', dst=u_life, src=r_cl)
+    fb.label(nc_l)
+    fb.op('JSGte', a=u_crit, b=r_cc, offset=nc_c)
+    fb.op('Mov', dst=u_crit, src=r_cc)
+    fb.label(nc_c)
     fb.op('Mov', dst=life, src=b.call('ent.Entity.get_lifeRatio', a))
     fb.op('JSGte', a=life, b=u_life, offset=head)
     fb.op('JFalse', cond=breach, offset=br_ok)

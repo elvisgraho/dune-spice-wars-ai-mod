@@ -50,6 +50,8 @@ DEP_REDEP_CD = 8.0   # s: matches deployunits.DEP_REDEP_CD cooldown after undepl
 DEP_OWN_TTL = 15.0   # s: matches deployunits.DEP_OWN_TTL tactical escape / retreat TTL
 DEP_ART_HP = 0.55    # min lifeRatio to allow vanilla C_Drone auto-deploy (matches DEP_ART_DEP_HP)
 DEP_ARRIVE_R2 = 20.25  # 4.5^2: matches deployunits._DRT_ARRIVE_R^2
+WHITMORE_SKILL_HP = 0.60  # max lifeRatio to allow E_Hero_1_Skill (burns a +100 Hegemony trophy every 4s)
+DRISQ_MIN_INTEL = 250.0   # min faction Intel stock to allow S_Hero_1_Skill (costs 100 Intel)
 
 
 def _deploy_hold_jump(fb, b, cx, u, ue, fac, now, hp_min, deny_lbl):
@@ -241,7 +243,9 @@ def build_aa_gate(cx, helpers, air, new_ids):
     """Wrap AIOrder.useAbilities' canUseAbilityOn call:
     - FSpecialInstall needs an at-war flying army within AA_DEPLOY_R (95u) of the unit (logs `aagate` per 30 s).
     - VEliteInstall / V_Hero_1_Skill: refuse if unit is already deployed (kills vanilla's 10 s toggle-OFF bug),
-      has lifeRatio < REP_GATE_HP (0.45), or has 0 friendly damaged/fighting Drones within 35u / 50u."""
+      has lifeRatio < REP_GATE_HP (0.45), or has 0 friendly damaged/fighting Drones within 35u / 50u.
+    - E_Hero_1_Skill (Whitmore trophy-burn): allow only when lifeRatio < WHITMORE_SKILL_HP (0.60).
+    - S_Hero_1_Skill (Drisq 100-Intel ability): allow only when faction Intel >= DRISQ_MIN_INTEL (250.0)."""
     orig = cx.fn('logic.faction.AbilityManager.canUseAbilityOn')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
@@ -256,7 +260,7 @@ def build_aa_gate(cx, helpers, air, new_ids):
     fb.op('JFalse', cond=res, offset='end')
     fb.op('JNull', reg=1, offset='end')
     zi = b.const('i32', 0)
-    kind_i = fb.reg(cx.t('i32'))  # 1=FSpecialInstall, 2=VEliteInstall, 3=V_Hero_1_Skill, 4=CDroneInstall
+    kind_i = fb.reg(cx.t('i32'))  # 1=FSpecialInstall, 2=VEliteInstall, 3=V_Hero_1_Skill, 4=CDroneInstall, 5=E_Hero_1_Skill, 6=S_Hero_1_Skill
     fb.op('Mov', dst=kind_i, src=zi)
     fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('FSpecialInstall'))), b=zi, offset='chk_ve')
     fb.op('Mov', dst=kind_i, src=b.const('i32', 1))
@@ -270,8 +274,16 @@ def build_aa_gate(cx, helpers, air, new_ids):
     fb.op('Mov', dst=kind_i, src=b.const('i32', 3))
     fb.op('JAlways', offset='src_ok')
     fb.label('chk_cd')
-    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('CDroneInstall'))), b=zi, offset='end')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('CDroneInstall'))), b=zi, offset='chk_eh')
     fb.op('Mov', dst=kind_i, src=b.const('i32', 4))
+    fb.op('JAlways', offset='src_ok')
+    fb.label('chk_eh')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('E_Hero_1_Skill'))), b=zi, offset='chk_sh_id')
+    fb.op('Mov', dst=kind_i, src=b.const('i32', 5))
+    fb.op('JAlways', offset='src_ok')
+    fb.label('chk_sh_id')
+    fb.op('JNotEq', a=b.call('String.__compare', 1, fb.dyn(fb.string('S_Hero_1_Skill'))), b=zi, offset='end')
+    fb.op('Mov', dst=kind_i, src=b.const('i32', 6))
     fb.label('src_ok')
     srcd = fb.get(2, 'src')
     fb.op('JNull', reg=srcd, offset='end')
@@ -287,6 +299,15 @@ def build_aa_gate(cx, helpers, air, new_ids):
     fb.op('Mov', dst=ue, src=u)
     fac = b.call('ent.Entity.get_owner', ue)
     fb.op('JNull', reg=fac, offset='end')
+    fb.op('JNotEq', a=kind_i, b=b.const('i32', 5), offset='chk_sh')
+    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', ue), b=_ratio(fb, b, WHITMORE_SKILL_HP), offset='rep_deny')
+    fb.op('JAlways', offset='end')
+    fb.label('chk_sh')
+    fb.op('JNotEq', a=kind_i, b=b.const('i32', 6), offset='chk_dep')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)),
+          b=b.const('f64', DRISQ_MIN_INTEL), offset='rep_deny')
+    fb.op('JAlways', offset='end')
+    fb.label('chk_dep')
     now = b.field(_state(fb, b, cx), 'time')
     _deploy_hold_jump(fb, b, cx, u, ue, fac, now, None, 'rep_deny')
     fb.op('JNotEq', a=kind_i, b=b.const('i32', 4), offset='chk_aa')

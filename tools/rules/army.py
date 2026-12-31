@@ -43,6 +43,8 @@ def _one_site(cx, caller, target):
 
 HERO_T = 10          # s: hero step pace per faction
 HERO_LOG_T = 60      # s: `hero` refusal log throttle per faction
+HERO_REBUY_SOL = 1200.0  # min Solari stock for hero rebuild (1000 cost + 200 floor)
+HERO_REBUY_AU = 170.0    # min Authority stock for Fremen hero rebuild (150 cost + 20 floor)
 
 UPG_T = 75           # s: roster-upgrade disband cooldown per faction (1 unit per window)
 UPG_CP_FREE = 5.0    # free CP below this cannot fit a 5-CP Elite / Artillery Drone (matches doctrine CP_HOLD_FREE;
@@ -380,6 +382,13 @@ def _hero_step(fb, b, cx, helpers):
     fb.op('JNull', reg=hrv, offset='h_end')
     fb.op('SafeCast', dst=hr, src=hrv)
     fb.op('JSLte', a=hr, b=b.const('i32', 0), offset='h_end')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI)),
+          b=b.const('f64', HERO_REBUY_SOL), offset='h_end')
+    fk = b.cast(fb.get(fac, 'kind'), 'String')
+    fb.op('JNull', reg=fk, offset='h_go')
+    fb.op('JNotEq', a=b.call('String.__compare', fk, fb.dyn(fb.string('Fremen'))), b=b.const('i32', 0), offset='h_go')
+    fb.op('JSLt', a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_AUTHORITY)),
+          b=b.const('f64', HERO_REBUY_AU), offset='h_end')
     fb.label('h_go')
     units = b.field(ctrl, 'aiUnits')
     fb.op('JNull', reg=units, offset='h_end')
