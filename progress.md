@@ -25,6 +25,21 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 - **Corrino: 5W–2L (71%)** — Wins in `#161` (1-wave solo `Carthag` kill), `#168` (Economy `50.06%` + solo `Carthag` kill + Base #3), `#175`, `#178` (double solo base-kill `Tabr` + `Foliage`), `#185` (`corrino-gov`, hit 30k Hegemony first at `g=8,201` `blk=1`, dropped `Carthag` to `23%`).
 - **Harkonnen: 1W–9L (+1 timeout `#187` at `g=8,190`)** — Win in `#162`; solo-killed Vernius `IxianCore` in `#179`; after `725f18d` econ/Water/Maint fixes, `#184` (`hark-sce`) jumped to `15` structs / `watn=+41.8` (`0` negative ticks) and led Hegemony (`28,622` vs `28,456` at `g=6,770`) before Ecaz's `g=6,805` Special Region spike.
 
+- **Mid-Game Takeover, Hero Protection, Faction Buildings/Research & Muster Fix (`2e0578d..62e0d1b`):**
+  - `2e0578d`: `chbudget.py` `sale_only` keeps `plan_stamp` updated and allows emergency assassination CHOAM sales while buying is blocked/on cooldown.
+  - `f7d5e02`: `isai.py` `AI_ON_T` 120s mid-game handover grace (`sol-balance`, `roster-upgrade`, `pcdump`) + `doctrine_plan.py` live-army histogram `dstyle`/`dfuel` inference on mid-game takeover.
+  - `fda6d66`: Hero (`0.42`/`0.50`) & Ecaz Champion (`0.55`/`0.60`) survival/rotation margins (`heal/picks.py`, `rotate.py`), `E_Hero_1_Skill`/`S_Hero_1_Skill` ability gates (`deploy.py`), and hero rebuy Solari/Authority floors (`army.py`).
+  - `df636f5`: Added `Main_SpiceLaboratory`, `Main_NeuralCore`, `Main_MuseumOfUnboundArts`, `AtreidesFremenEmbassy`, `SmugglingCenter`, `RDEM_FACTION_PROTECT` (`NeuralNode`), and CDB-verified Ecaz & Vernius research plans (`test_research_steer.py` validated).
+  - `62e0d1b`: Fixed `bkcamp/shared.py` `_claim_member` self-refusal on staged muster armies (`CAPTURE_TARGET == null`) and unified `armyclaims.py` Phase-1/2 non-foothold `Annex` steal guard.
+
+## Latest 5-Match Sweep (`df636f5..62e0d1b`, 2W–3L, 0 game exceptions / 0 traps / 0 `rfail`)
+
+- **`hark-afv` (`df636f5`):** **WIN — Harkonnen Hegemony `g=6,752`** (`31,074` vs `25,324`, `9/9` taxes, `84/84` Oppressions, `0` negative Water ticks, `+546/d` Solari, `0` overlapping `MaintenanceCenter`s, `H_Hero_1` survived `0` deaths, `ebully` x45 on Vernius).
+- **`hark-sce` (`df636f5`):** Loss — Ecaz Hegemony `g=6,699` (`Harkonnen 24,875`, `8/8` taxes, `47/47` Oppressions, `0` Hark worm deaths, `H_Hero_2` survived `4,211s` & rebuilt in `10s`; exposed `_claim_member` self-refusal + `Annex` muster steal -> fixed in `62e0d1b`).
+- **`hark-acs` (`df636f5`):** Loss — Atreides Economy `g=6,762` (Harkonnen led Hegemony `23,207` vs `20,788`, `34/34` Oppressions, `m=block` spent down to `~10` Solari; pre-`62e0d1b` muster self-refusal hit `g=4,775` `ph=1` window).
+- **`corrino-dom` (`62e0d1b`):** **WIN — Corrino Hegemony `g=8,252` + 1-wave solo `Arrakeen` kill (`100% -> 0%`, Atreides eliminated `g=7,395`)** (`kstrike=1`, `kabort=0`, `ring=841k`, `42/42` `wsafe`, `4/4` rotation exits survived, `0` Corrino warnings).
+- **`fremen-cev` (`62e0d1b`):** Loss — Corrino Economy `g=7,319` (`Fremen 27,343` Hegemony, `0` Fremen worm deaths, `43` `m=block` buys after Vernius assassination dumped `330` shares onto the market; `0` traps/`rfail`).
+
 ## Pending Live Verification
 
 - **Contest response (offline checks only, matches #184 and #187 reviewed).** In #184
