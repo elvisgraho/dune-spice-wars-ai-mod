@@ -11,7 +11,7 @@ from rules.common import (
     _nbump, _new_array, _ratio, _state, _throttle, _tick, _uid,
 )
 from rules.armyclaims import _bk_target, _bk_target2, _claimed
-from rules.earlybully import emit_bully_raid_rank
+from rules.earlybully import emit_bully_raid_rank, emit_bully_raid_skip
 from rules.strat import _has_action, _press_why
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
 from rules.pressready import _press_reach, _np_released, emit_raid_fc_gate, emit_raid_heg_gates, emit_raid_heg_rank
@@ -472,6 +472,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.op('Bool', dst=pref, value=True)
     fb.op('JAlways', offset='mbdone')  # pressed for pillage / liberate: no annex-choice / bunker exclusion
     fb.label('notpress')
+    emit_bully_raid_skip(fb, b, cx, fac, vo, 'v')
     # not behind another faction's main base (BEHIND_E): no pillage tours across the map (the director's press
     # target above is its own call)
     _behind(fb, b, cx, state, fac, ve, nbh, 'v')

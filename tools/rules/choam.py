@@ -128,7 +128,6 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('JNull', reg=b.field(x, 'aiController'), offset=nb)  # a human buys by hand
     fb.op('JFalse', cond=b.field(x, 'isAI'), offset=nb)
     vanilla_gate(fb, b, x, nb)
-    emit_assassin_sell(fb, b, cx, st, x, market, sol, nb)
     po = fb.reg(f64)
     fb.op('ToSFloat', dst=po, src=b.field(market, 'openShares'))
     closing = rival_closing(fb, b, cx, st, x, d)
@@ -402,6 +401,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=blk_em, src=b_em)
     fb.op('Mov', dst=ksol, src=b_ksol)
     fb.label(nbk)
+    emit_assassin_sell(fb, b, cx, st, x, market, facs, sol, net, t, mode, win, minem, nb)
     # ---- the war's own Solari first (plain stake only; why `war`): the kit, the command-point refill and the deficit carried to the
     # target leader's finish. Ready Assassination launch Solari (`SOL_ASN`) is already deducted once inside `free` (`SOL_DISCRETIONARY`,
     # gated by `ASN_SOL_INTEL_READY = 0.75` and bypassed by `emergency_block_cash`), so `wr` never double-subtracts it. A CHOAM leader
@@ -853,7 +853,6 @@ def _txn_rows(fb, b, cx, helpers, market, x):
     fb.op('JNotNull', reg=b.field(x, 'aiController'), offset=hs)
     fb.op('Mov', dst=src, src=fb.string('human'))
     fb.label(hs)
-    fb.op('JSLte', a=q, b=zero, offset=nm)  # a sale is never ours
     v = b.call('haxe.ds.ObjectMap.get', minem, fb.dyn(x))
     fb.op('JNull', reg=v, offset=nm)
     fb.op('SafeCast', dst=mt, src=v)

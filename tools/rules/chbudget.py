@@ -22,6 +22,8 @@ CH_ASN_SELL_TGT = 350.0   # target Solari after emergency counter-assassination 
 CH_ASN_SELL_MIN = 5       # minimum emergency sale lot (clamped to held shares)
 CH_ASN_SELL_MAX = 20      # maximum emergency sale lot
 CH_ASN_SELL_PX_MIN = 10.0 # floor on sell price divisor
+CH_SELL_BLOCK_SH = 0.28   # rival CHOAM share ratio blocking emergency share sales (unless Solari < 0 and sol_net < 0)
+CH_SELL_BLOCK_D = 45.0    # days: rival CH_FINISH horizon blocking emergency share sales (unless Solari < 0 and sol_net < 0)
 
 
 def check_army_budget(fb, b, cx, x, mode, net, surplus, refill_held, price, lot_cost, why, note):
@@ -334,11 +336,13 @@ def purchase_lot(fb, b, cx, mode, pool, quote, max_rsh, strict_cap, want, win, d
     return qty
 
 
-def emit_assassin_sell(fb, b, cx, st, fac, mkt, sol, done_lbl):
+def emit_assassin_sell(fb, b, cx, st, fac, mkt, facs, sol, net, t, mode, win, minem, done_lbl):
     """Emergency CHOAM share sale when `fac` has a detected incoming assassination and `sol < CH_ASN_SELL_SOL`.
 
-    Sells `min(sh, clamp(ceil((350 - sol) / max(10, sell_px)), 5, 20))` shares via `checkSellShares` + `sellShares`
-    so `CellSearch` (200 Solari) is never starved while holding CHOAM equity; jumps to `done_lbl` on a settled sale.
+    Never dumps shares when `win != 0`, or when in active CHOAM `block` mode or any living rival is a live CHOAM
+    threat (`ratio >= CH_SELL_BLOCK_SH` or `CH_FINISH <= CH_SELL_BLOCK_D`), unless in genuine Solari bankruptcy
+    emergency (`sol < 0` and `net < 0`). Sells `min(sh, clamp(ceil((350 - sol) / max(10, sell_px)), 5, 20))` shares
+    via `checkSellShares` + `sellShares`, stamps `CH_MINE[fac] = t`, and jumps to `done_lbl` on a settled sale.
     """
     from rules.opsbrain.slots import _assassination
     from rules.pairs import _reasons
@@ -347,8 +351,33 @@ def emit_assassin_sell(fb, b, cx, st, fac, mkt, sol, done_lbl):
     f64, i32 = cx.t('f64'), cx.t('i32')
     zero, zi = b.const('f64', 0), b.const('i32', 0)
     fb.op('JSGte', a=sol, b=b.const('f64', CH_ASN_SELL_SOL), offset=skip)
+    fb.op('JNotEq', a=win, b=zi, offset=skip)
     _assassination(fb, b, fac, skip)
     fb.op('JTrue', cond=b.call('logic.state.State.hasGameEnded', st), offset=skip)
+    fb.op('JSLt', a=sol, b=zero, offset=u + 'bk')
+    fb.op('JAlways', offset=u + 'gr')
+    fb.label(u + 'bk')
+    fb.op('JSLt', a=net, b=zero, offset=u + 'ok')
+    fb.label(u + 'gr')
+    fb.op('JEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('block'))), b=zi, offset=skip)
+    require_economy(fb, b, cx, st, u + 'ok')
+    finm = _global_map(fb, b, cx, CH_FINISH)
+    c_sh, c_d = _ratio(fb, b, CH_SELL_BLOCK_SH), b.const('f64', CH_SELL_BLOCK_D)
+    ri, cdl = fb.reg(i32), fb.reg(f64)
+    fb.op('Mov', dst=ri, src=zi)
+    b.loop_head(u + 'rl')
+    fb.op('JSGte', a=ri, b=b.field(facs, 'length'), offset=u + 'ok')
+    rc = b.as_a(b.call('hl.types.ArrayObj.getDyn', facs, ri), 'ent.Faction', u + 'rx')
+    fb.op('JEq', a=rc, b=fac, offset=u + 'rx')
+    fb.op('JNull', reg=b.call('ent.Faction.get_mainBase', rc), offset=u + 'rx')
+    fb.op('JNull', reg=b.call('logic.state.ChoamMarket.getHolder', mkt, rc), offset=u + 'rx')
+    fb.op('JSGte', a=b.call('logic.state.ChoamMarket.getFactionSharesRatio', mkt, rc), b=c_sh, offset=skip)
+    _map_val(fb, b, cx, finm, rc, u + 'rx', dst=cdl)
+    fb.op('JSLte', a=cdl, b=c_d, offset=skip)
+    fb.label(u + 'rx')
+    fb.op('Incr', dst=ri)
+    fb.op('JAlways', offset=u + 'rl')
+    fb.label(u + 'ok')
     sh = b.call('logic.state.ChoamMarket.getFactionShares', mkt, fac)
     fb.op('JSLte', a=sh, b=zi, offset=skip)
     px = b.call('logic.state.ChoamMarket.getShareSellPrice', mkt, fac)
@@ -382,5 +411,7 @@ def emit_assassin_sell(fb, b, cx, st, fac, mkt, sol, done_lbl):
     fb.op('JNotEq', a=code, b=ok_idx, offset=skip)
     sell = 'logic.state.ChoamMarket.sellShares'
     fb.op('EnumIndex', dst=code, value=b.call(sell, mkt, qi, fac, null_arg(fb, cx, sell, 3)))
-    fb.op('JEq', a=code, b=ok_idx, offset=done_lbl)
+    fb.op('JNotEq', a=code, b=ok_idx, offset=skip)
+    b.call('haxe.ds.ObjectMap.set', minem, fb.dyn(fac), fb.dyn(t))
+    fb.op('JAlways', offset=done_lbl)
     fb.label(skip)

@@ -127,6 +127,18 @@ def emit_bully_raid_rank(fb, b, cx, fac, vo, eff):
     fb.label(u + 'd')
 
 
+def emit_bully_raid_skip(fb, b, cx, fac, vo, skip_lbl):
+    """In `raidlaunch.py`: skip neutral (`vo == null`) Pillage targets while `bltg[fac]` is active
+    and not under `own_base_siege` so idle early armies attack `bltg` instead of neutral villages."""
+    u = _uid('brs')
+    fb.op('JNotNull', reg=vo, offset=u + 'd')
+    blt = emit_bully_tgt(fb, b, cx, fac)
+    fb.op('JNull', reg=blt, offset=u + 'd')
+    bks.own_base_siege(fb, b, cx, fac, u + 'd')
+    fb.op('JAlways', offset=skip_lbl)
+    fb.label(u + 'd')
+
+
 def emit_bully_doctrine_skip(fb, b, cx, fac, skip_lbl):
     """In `doctrine.py`: jump to `skip_lbl` (skip `WAIT_MIN_UNITS` quality waits) while `bltg[fac] != null`,
     `cp_used < BULLY_DOC_CP` (28), and `solari_carry(fac) > 0`."""
@@ -220,12 +232,17 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.op('SafeCast', dst=pli, src=plv)
     fb.op('JNotEq', a=pli, b=zi, offset='clear')
     fb.label('pl_ok')
-    # No home crisis: defend == null, rly == null, not own_base_siege, spost != RECOVER_POST
+    # No home crisis: own_base_siege and RECOVER_POST always clear; ordinary village defend / rly
+    # only block fresh picks so brief border skirmishes never clear an incumbent `bltg` (and never
+    # cause `frontcap.py` to truce `bltg` mid-skirmish; `raidlaunch.py` and `strat.py` already pause
+    # attacking while `defend != null`).
+    bks.own_base_siege(fb, b, cx, fac, 'clear')
+    fb.op('JNotNull', reg=inc, offset='def_ok')
     dfs = fb.reg(cx.t('ent.Structure'))
     fb.op('Call1', dst=dfs, fun=defend, arg0=fac)
     fb.op('JNotNull', reg=dfs, offset='clear')
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rly'), fb.dyn(fac)), offset='clear')
-    bks.own_base_siege(fb, b, cx, fac, 'clear')
+    fb.label('def_ok')
     spv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'spost'), fb.dyn(fac))
     fb.op('JNull', reg=spv, offset='sp_ok')
     spi = fb.reg(i32)
