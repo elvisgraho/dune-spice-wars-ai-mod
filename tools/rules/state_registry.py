@@ -16,6 +16,8 @@ BULLY_HOT = 'blth'        # faction -> f64: timestamp when incumbent bully targe
 PCHAIN = 'pchain'         # army -> completion time, also read by the asynchronous rally planner
 PCHAIN_FAC = 'pchainf'    # faction -> latest village success eligible for another scan
 PCHAIN_WAKE = 'pcwake'    # faction -> already accelerated Annexation since that success
+CHAIN_SOURCE = 'pcsrc'    # diagnostic only, faction -> army -> completed village order id
+CHAIN_TRIGGER = 'pctrigger'  # diagnostic only, faction -> latest {oid, at} for the bonus scan
 SIEGE_CLAIM = 'tksiege'   # army -> uid of the Military order that wrote its current siege claim
 
 # ---- canonical keys whose raw string literals are rejected by `tools/namecheck.py` in map calls
@@ -32,6 +34,8 @@ CANONICAL_KEYS = {
     'pchain': 'state_registry.PCHAIN',
     'pchainf': 'state_registry.PCHAIN_FAC',
     'pcwake': 'state_registry.PCHAIN_WAKE',
+    'pcsrc': 'state_registry.CHAIN_SOURCE',
+    'pctrigger': 'state_registry.CHAIN_TRIGGER',
     'tksiege': 'state_registry.SIEGE_CLAIM',
 }
 

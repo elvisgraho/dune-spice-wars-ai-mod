@@ -56,8 +56,9 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
   near Shasan with a priority-30 claim. The old one-shot scan could run while
   the old order's capture claim was still live. The new handoff releases only
   that order's claim, retries local objectives and lets compact survivors skip
-  the home rally. Check `chain` against the next `order.arm` and `end` for the
-  same troops. Watch for Waiting supply failures, stalled liberations and losses
+  the home rally. Use `chainscan` to explain missed opportunities. Join
+  `chain.oid` to `chainnext.prev` by faction and the new `chainnext.oid` to
+  `end` to measure results per army. Watch for Waiting supply failures, stalled liberations and losses
   on low supply. No gameplay improvement has been measured yet.
 
 - **Operation reserves and Smugglers retreats (offline only).** The Dec 31 `smug-fev`

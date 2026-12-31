@@ -2,9 +2,9 @@
 from crashlink.core import Opcode, Reg, fIndex
 from rules.common import (
     ACTION, B, CHECK, FB, MILITARY, P_CAPTURE, P_SIEGE, RAID_ARRIVE, RAID_GAP, RAID_LIFE, START, SUP_U,
-    VSUP_PATH, _age, _annex_cost, _army_loop, _global_map, _log_ev, _map_val, _ratio, _state, _tick, _uid, _vfield,
+    VSUP_PATH, _age, _annex_cost, _army_loop, _fac_map, _global_map, _log_ev, _map_val, _ratio, _state, _tick, _uid, _vfield,
 )
-from rules.state_registry import PCHAIN, PCHAIN_FAC, PCHAIN_WAKE, SIEGE_CLAIM
+from rules.state_registry import CHAIN_SOURCE, CHAIN_TRIGGER, PCHAIN, PCHAIN_FAC, PCHAIN_WAKE, SIEGE_CLAIM
 from rules.vgate import vanilla_gate
 
 PCHAIN_T = 12             # seconds available for a follow-up
@@ -52,6 +52,9 @@ def emit_pchain_stamp(fb, b, cx, helpers, order, done):
     fb.op('Incr', dst=count)
     # P_CAPTURE is shared with other tasks. Only retire this order's own last write.
     fb.op('JNull', reg=oid, offset='pcs')
+    trace = fb.try_()
+    b.call('haxe.ds.ObjectMap.set', _fac_map(fb, b, cx, CHAIN_SOURCE, fac), fb.dyn(a), oid)
+    fb.end_try(trace)
     prev = _map_val(fb, b, cx, source, a, 'pcs', typ='i32')
     fb.op('JNotEq', a=prev, b=b.cast(oid, 'i32'), offset='pcs')
     b.call('haxe.ds.ObjectMap.remove', source, fb.dyn(a))
@@ -67,6 +70,11 @@ def emit_pchain_stamp(fb, b, cx, helpers, order, done):
     fb.op('JSLte', a=count, b=zero, offset=done)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, PCHAIN_FAC), fb.dyn(fac), fb.dyn(now))
     b.call('haxe.ds.ObjectMap.remove', _global_map(fb, b, cx, PCHAIN_WAKE), fb.dyn(fac))
+    trigger = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=trigger)
+    b.put(trigger, 'oid', oid)
+    b.put(trigger, 'at', now)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, CHAIN_TRIGGER), fb.dyn(fac), fb.dyn(trigger))
     _log_ev(fb, b, cx, helpers, 'chain', [('f', fb.get(fac, 'kind')), ('oid', oid), ('sa', sa), ('n', count)])
 
 
@@ -76,8 +84,10 @@ def _fresh(fb, b, cx, key, obj, now, skip):
     fb.op('JSGte', a=age, b=b.const('f64', PCHAIN_T), offset=skip)
 
 
-def _ready(fb, b, cx, army, now, skip):
+def _ready(fb, b, cx, army, now, skip, *, near=None):
     _fresh(fb, b, cx, PCHAIN, army, now, skip)
+    if near is not None:
+        fb.op('Bool', dst=near, value=True)
     fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, RAID_LIFE), offset=skip)
     ok = _uid('pcsupply')
     fb.op('JFalse', cond=b.call('ent.Army.hasSupply', army), offset=ok)
@@ -148,11 +158,11 @@ def raid_candidates(fb, b, cx, helpers, fac, fast, cands, press, mode):
     return pillages, b.field(cands, 'length')
 
 
-def chain_filter(fb, b, cx, fast, a, dist, t, skip):
+def chain_filter(fb, b, cx, fast, a, dist, t, skip, *, near=None):
     normal = _uid('pcnormal')
     fb.op('JFalse', cond=fast, offset=normal)
     fb.op('JSGt', a=dist, b=b.const('f64', CHAIN_REACH), offset=skip)
-    _ready(fb, b, cx, a, t, skip)
+    _ready(fb, b, cx, a, t, skip, near=near)
     fb.label(normal)
 
 

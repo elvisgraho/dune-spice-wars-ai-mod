@@ -110,7 +110,33 @@ post-occupation supply. On `raid act=start`, `chain=true` identifies an extra
 pass restricted to recent winners. Check `ok` for acceptance. A regular start
 can also reuse these troops. On `alift`, the optional entity `chain` is the
 funded nearby candidate that woke Annexation. The resulting order can target
-another village. Verify actual reuse by matching army IDs in `end` and `order`.
+another village.
+
+- **`chainnext`** links each healthy survivor's completed village order (`prev`)
+  to its first new order (`oid`) observed in the next 30 game seconds. The
+  `addOrder` hook reads the returned order's roster, so rejected calls cannot
+  consume the link. Match by `f` and `a.id`. Read `type`, `sa` and `tgt` to
+  distinguish another siege from a return to base or a diversion. `hp` is a
+  percentage, `sup` and `max` are supply points at assignment, and `inside` means
+  the order came within the 12-second window. A missing row can mean the army
+  died, stayed idle, or received a direct command. Check the new order's
+  `end` row for completion.
+- **`chainscan`** records one result per extra scan, including refusals hidden by
+  the usual raid throttle. `prev` is the latest success that opened the faction's
+  window. Simultaneous victories can contribute armies from different orders.
+  Use `chainnext.prev` for individual attribution. Both events give elapsed game
+  seconds in `dt`, rounded down. `nc` counts combined candidates before filtering,
+  or is -1 when the scan stopped before listing them.
+
+  | `why` | What happened |
+  | --- | --- |
+  | `defend`, `dfn`, `noStructures` | Home threat at `tgt`, active Defense with troops, or unavailable structure list. |
+  | `annexwait`, `gauge`, `annex` | Waiting for annexation troops, deferring to a nearly full gauge, or handing `tgt` to the Annex planner. |
+  | `unlisted`, `filtered` | Empty list, or no village reached the army check. |
+  | `range`, `condition`, `noPick` | No recent survivor in range, none passed life and supply floors, or a later filter left no ranked target. |
+  | `ready`, `weak`, `home` | No eligible ground occupier, insufficient strength, or home risk. For a refused candidate, `tgt` is the nearest refusal and `arw` the first unit exclusion if available. |
+  | `empty`, `sq`, `air`, `sync`, `fc`, `board` | Empty pick, militia check, no ground unit, waiting for allies, failed forecast, or higher priority task. |
+  | `start`, `rejected` | The engine accepted or rejected the raid order for `tgt`. |
 
 The two `bcamp` rows below are snapshots. Join them by faction `f`, village `tgt.id`,
 plan `vd` and game time `g`. Each faction logs at most one sample per village per

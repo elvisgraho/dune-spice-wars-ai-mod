@@ -1445,6 +1445,8 @@ def _order_after(fb, d, c):
     emit_fc_bind_order(fb, b, fb.cx, c['fc_pend'], c['res'], fc_fac, a[4], a[6], fc_aid, fc_skip)
     put(fb, d, 'aid', b.to_int(fc_aid))
     fb.label(fc_skip)
+    from rules.chainlog import next_order
+    next_order(fb, b, fb.cx, c, fc_fac, c['res'], a[4])
 
 
 def _order_target(fb, o):
