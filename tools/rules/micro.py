@@ -24,6 +24,7 @@ from rules.microflee import (  # noqa: F401  re-exported to callers
 
 FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
+FLEE_NEAR_RESEND_R = FLEE_ARRIVE_R + 8.0  # u: post-arrival re-flee within this of army still respects FLEE_RESEND_T
 OUR_HOLD_T = 4  # s: after one of our Moves on an army, micro's commands to it wait this long
 REPOS_OWN_T = 2  # s: ... same for a Reposition Move (vanilla re-sends it every 0.5 s tick while the fight wants it moved)
 REPOS_WALK_MAX = 4  # s: another fight's Attack can wait this long only while the same walk is active
@@ -256,21 +257,28 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
     sent, fmx, fmy = (_global_map(fb, b, cx, key) for key in ('fmsent', 'fmx', 'fmy'))
     lt = b.call('haxe.ds.ObjectMap.get', sent, fb.dyn(army))
     fb.op('JNull', reg=lt, offset='send')
-    lx = b.call('haxe.ds.ObjectMap.get', fmx, fb.dyn(army))
-    ly = b.call('haxe.ds.ObjectMap.get', fmy, fb.dyn(army))
-    fb.op('JNull', reg=lx, offset='send')
-    fb.op('JNull', reg=ly, offset='send')
-    fb.op('SafeCast', dst=q, src=lx)
-    fb.op('JNotEq', a=q, b=px, offset='send')
-    fb.op('SafeCast', dst=q, src=ly)
-    fb.op('JNotEq', a=q, b=py, offset='send')
     fb.op('SafeCast', dst=q, src=lt)
     fb.op('Sub', dst=q, a=t, b=q)
+    # After arrival, `flee_owned` clears `fmt/fmx/fmy` while `fmsent` stays set. If `ArmyFight` pulls a kiting unit
+    # just outside `FLEE_ARRIVE_R`, respect `FLEE_RESEND_T` for a nearby re-flee (`< FLEE_NEAR_RESEND_R`) while
+    # letting a genuine retreat to a distant refuge fire immediately.
+    lx = b.call('haxe.ds.ObjectMap.get', fmx, fb.dyn(army))
+    ly = b.call('haxe.ds.ObjectMap.get', fmy, fb.dyn(army))
+    fb.op('JNull', reg=lx, offset='fm_arr')
+    fb.op('JNull', reg=ly, offset='fm_arr')
+    fb.op('SafeCast', dst=ry, src=lx)
+    fb.op('JNotEq', a=ry, b=px, offset='fm_arr')
+    fb.op('SafeCast', dst=ry, src=ly)
+    fb.op('JNotEq', a=ry, b=py, offset='fm_arr')
     fb.op('JSLt', a=q, b=b.const('f64', FLEE_RESEND_T), offset='fo_skip')
     # Keep a matching live walk without refreshing its age. Allow a new command at the ownership limit.
     fb.op('JSGte', a=q, b=b.const('f64', FLEE_OWN_MAX), offset='send')
     fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmt'), fb.dyn(army)), offset='send')
     _moving_to_point(fb, b, cx, army, px, py, FLEE_ARRIVE_R, 'fo_skip')
+    fb.op('JAlways', offset='send')
+    fb.label('fm_arr')
+    fb.op('JSGte', a=q, b=b.const('f64', FLEE_RESEND_T), offset='send')
+    fb.op('JSLt', a=rx, b=b.const('f64', FLEE_NEAR_RESEND_R * FLEE_NEAR_RESEND_R), offset='fo_skip')
     fb.op('JAlways', offset='send')
     fb.label('fo_skip')
     fb.op('Bool', dst=skip, value=True)
@@ -624,24 +632,17 @@ def _resend_pre(cx, helpers, fb, b, args, skip):
     # first sent less than STICK_MAX s ago -> skip. Logs `astick` (f, a, n) per army per FSKIP_T s
     fb.label('stick')
     fb.op('JTrue', cond=fgok, offset='send')  # the group's focus is the group pass's, not the old pick's stickiness
-    # an army or a structure held; away from a structure (a turret) to an army is a real switch. A structure held and
-    # another structure picked is the same stick: two fights' picks (Fremen 2808 / 21263, MissileBatteries 7476 / 17582,
-    # match 2026-12-18 02:09: 50 ArmyFight sends in 12 s, one per pick per tick) otherwise re-ordered the army every 0.5 s
-    lge = fb.reg(cx.t('ent.Entity'))
-    lga = b.as_a(lg, 'ent.Army', 'st_s')
-    fb.op('Mov', dst=lge, src=lga)
+    # an army or a non-army target (Structure / Building) held; away from a non-army target (village or turret) to a
+    # close enemy army (<= STICK_R) is a real switch. Any Structure/Building <-> Structure/Building flip sticks so two
+    # fights' picks (Village vs MissileBattery, or two MissileBatteries) cannot re-order the army every 0.5 s.
+    lge = b.as_a(lg, 'ent.Entity', 'send')
+    b.as_a(lg, 'ent.Army', 'st_s')
     fb.op('JAlways', offset='st_h')
     fb.label('st_s')
-    lgs = b.as_a(lg, 'ent.Structure', 'send')
-    b.as_a(te, 'ent.Structure', 'st_sa')
-    fb.op('JAlways', offset='st_sm')
-    fb.label('st_sa')
-    # Away from a structure to a close enemy army (<= STICK_R) is a real switch; a distant army in another WarZone is not.
+    b.as_a(te, 'ent.Army', 'st_h')
     aes = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=aes, src=army)
     fb.op('JSLte', a=b.call('ent.Entity.getDistTo', aes, te), b=b.const('f64', STICK_R), offset='send')
-    fb.label('st_sm')
-    fb.op('Mov', dst=lge, src=lgs)
     fb.label('st_h')
     _check_cached_target(fb, b, cx, 3, lge, 'send')
     # the old target is no reason to stay on it once the same decision refuses it (it ran back toward its base, the army
