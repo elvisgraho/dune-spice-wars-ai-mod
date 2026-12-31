@@ -14,6 +14,7 @@ from rules.heal.supfloor import _sup_floor_release
 from rules.supply import build_is_doomed, sdrop_active
 from rules.worm import _worm_starving
 from rules.shipbrain import SHIP_AF_LOCK_MAP, SHIP_FRIG_FLEE, SHIP_LIGHT_FLEE, SHIP_RET_TTL
+from rules.pillagecost import emit_pchain_hold
 
 COUP_BASE_HP = 0.06  # 6% (~2,400 HP): dying enemy Main Base — hold campaign/raze unit in combat to finish faction
 COUP_BASE_R = 135.0  # max distance from dying enemy Main Base for coup-de-grâce Resupply hold
@@ -1028,6 +1029,13 @@ def no_regen_heal(cx, helpers, new_ids):
                                          ('hp%', b.call('ent.Entity.get_lifeRatio', a)), ('why', 'occupy')])
     fb.op('JAlways', offset='l')
     fb.label('oc_go')
+    # fluid chain-pillage: hold healthy supplied pillagers briefly after Pillage Success so aimod_raid chains them
+    emit_pchain_hold(fb, b, cx, a, b.field(_state(fb, b, cx), 'time'), 'pc_hold')
+    fb.op('JAlways', offset='pc_go')
+    fb.label('pc_hold')
+    b.call('hl.types.ArrayObj.remove', res, fb.dyn(a))
+    fb.op('JAlways', offset='l')
+    fb.label('pc_go')
     # a direct-raze army (rules/bkill.py map `bcdk`: sent by the base-kill campaign within DR_HOLD_T s) stays in the
     # attack: vanilla resupplies any idle army below AI_UnitSupply_LowValue / AI_UnitLife_LowValue 0.9, and an
     # orderless raze army is idle whenever it isn't shooting (match 53: Fremen's 13 and Smugglers' 10 at Arrakeen left

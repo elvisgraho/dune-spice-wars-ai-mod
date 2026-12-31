@@ -6,9 +6,9 @@ from rules.common import (
     AKEEP_T, ALONE_HOLD, ANNEX_ZONES, BEHIND_E, BK_RAID_LEADER, BK_RAID_NEUTRAL, BK_URG_ETA, BUNKER_R,
     CAP_RAID_W, DD_ATB, DD_BASE_R, DEFENSE, FOOT_HOLD, FREE_P, JOINT_PREF, LOCAL, MILITARY, NEUTRAL_JOIN_TO,
     RAID_ANNEX_FRESH, RAID_ANNEX_MAX, RAID_GAP, RAID_GAUGE, RAID_GAUGE_T, RAID_GROW_N, RAID_GROW_ZONES,
-    RAID_KEEP, RAID_LIFE, RAID_R, RAID_RETRY, RECOVER_POST, RES_AUTHORITY, SPICE_ANY, SQ_MIN, START,
+    RAID_KEEP, RAID_LIFE, RAID_R, RAID_RETRY, RECOVER_POST, RES_AUTHORITY, SPICE_ANY, SQ_MIN,
     T_STRUCT, _army_loop, _box_true, _fac_map, _fc_sides, _fc_theirs, _global_map, _log_ev, _my_armies,
-    _nbump, _new_array, _ratio, _state, _throttle, _tick, _uid,
+    _nbump, _new_array, _ratio, _state, _throttle, _uid,
 )
 from rules.armyclaims import _bk_target, _bk_target2, _claimed
 from rules.earlybully import emit_bully_raid_fc, emit_bully_raid_gate, emit_bully_raid_rank, emit_bully_raid_skip
@@ -22,8 +22,8 @@ from rules.joint import joint_launch
 from rules.factions.harkonnen.raidfear import fear_note, fear_pick
 from rules.pillagecost import (
     RAID_RACE_URG_D, build_raid_camp_p2, build_raid_econ_w, build_raid_enemy_sup, build_raid_home_sieged,
-    build_raid_muster_free, build_raid_release, emit_raid_home_siege_skip, emit_raid_neut_cap_m,
-    emit_raid_neut_cap_sel, emit_raid_reach, emit_raid_ready, pillage_dear,
+    build_raid_muster_free, build_raid_release, emit_pchain_tick, emit_raid_home_siege_skip,
+    emit_raid_neut_cap_m, emit_raid_neut_cap_sel, emit_raid_reach, emit_raid_ready, pillage_dear,
 )
 
 RAID_FC_T = 75       # s: a raid's forecast window (the walk in and the 2-day pillage)
@@ -127,7 +127,7 @@ def _behind(fb, b, cx, state, fac, ve, nbh, skip):
 
 def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac, fb, h, helpers, hh, home_m, homeown, i, idx, j, k, land, lib_s, lim, local, m, militia, mlen, ms, my_armies, neutral, ok, orders, orders_obj, own_t, p, pillage_s, pw, q, r, raid_r, raid_to, raidable, scores, sd, sqr, state, t, t_false, terrain, tf, threat, ve, vlib, y, ye, zero, zi):
     """The launch pass of aimod_raid (rules/raid.py module doc): emitted inline, same labels and registers as before."""
-    _tick(fb, b, cx, t, START, 'end')
+    pchain_fast = emit_pchain_tick(fb, b, cx, fac, t, 'end')
     # commit gap and defensive posture
     lastmap = _global_map(fb, b, cx, 'raid')
     retrymap = _fac_map(fb, b, cx, 'rlaunch', fac)  # our last launch or failed militia check per village
@@ -144,6 +144,7 @@ def raid_launch(b, best_lib, big, cover_at, cx, de, defend, dfs, dy, enter, fac,
     fb.label('pm_n')
     pref = fb.reg(cx.t('bool'))
     eff = fb.reg(cx.t('f64'))
+    fb.op('JTrue', cond=pchain_fast, offset='gapok')
     last = b.call('haxe.ds.ObjectMap.get', lastmap, fb.dyn(fac))
     lastf = fb.reg(cx.t('f64'))
     fb.op('JNull', reg=last, offset='gapok')

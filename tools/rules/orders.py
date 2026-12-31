@@ -38,6 +38,7 @@ from rules.opsbrain.slots import _assassination
 from rules.defaf import build_defaf_fix
 from rules.strand import (_get_resup_healing_fn, _inv_resup_getunits_wrapper, _shuttle_unsafe_fn,
                           build_inv_resup_add, build_shuttle_hold)
+from rules.pillagecost import emit_pchain_stamp
 
 MILITARY_T = 1     # AIOrderType Military
 PREPARATION = 2    # AIOrder.phase: 0 Paused, 1 Waiting/Planning (async pathfinders in flight -> never unlink), 2 Preparation, 3 Regroup, 4 Engage, 5 Action
@@ -257,6 +258,7 @@ def build_term_cancel(cx, helpers, new_ids):
         fb.op('Ret', ret=void)
         w = fb.build()
         new_ids.add(w)
+        helpers.setdefault('stop_passthrough', set()).add(w)
         op.df['fun'].value = w
         made[(fid, w_i)] = w
     return {'term-cancel': len(sites), **_build_steal_cancel(cx, helpers, new_ids)}
@@ -1071,6 +1073,7 @@ def build_stop_stamps(cx, helpers, new_ids):
     fb.op('JNull', reg=1, offset='orig')
     ri, ti = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=ri, value=1)
+    fb.op('JEq', a=ri, b=b.const('i32', 0), offset='pchain_s')
     fb.op('JNotEq', a=ri, b=b.const('i32', CANCEL), offset='orig')
     fb.op('JNotEq', a=b.field(0, 'phase'), b=b.const('i32', 1), offset='orig')
     fb.op('EnumIndex', dst=ti, value=b.field(0, 'type'))
@@ -1086,6 +1089,8 @@ def build_stop_stamps(cx, helpers, new_ids):
     dwa = _army_loop(fb, b, dwu, b.field(dwu, 'length'), dwi, 'dwl', 'orig')
     b.call('haxe.ds.ObjectMap.set', dwm, fb.dyn(dwa), fb.dyn(dwt))
     fb.op('JAlways', offset='dwl')
+    fb.label('pchain_s')
+    emit_pchain_stamp(fb, b, cx, 0, 'orig')
     fb.label('orig')
     fb.end_try(g)
     fb.op('Call2', dst=res, fun=orig.findex.value, arg0=0, arg1=1)
@@ -1157,7 +1162,7 @@ def build_stop_stamps(cx, helpers, new_ids):
     if not nret:
         raise ValueError('retreat-stamp: no AIOrder.stop call in unitMicroManagement')
     nred = 0
-    ours = set(new_ids) - helpers.get('log_ids', set())  # our rules' own stops (rsguard, dstop, raid aborts, ...) are no evidence against a target
+    ours = set(new_ids) - helpers.get('log_ids', set()) - helpers.get('stop_passthrough', set())  # our rules' own stops (rsguard, dstop, raid aborts, ...) are no evidence against a target
     for f in cx.code.functions:
         if f.findex.value == w or f.findex.value in stamps.values() or f.findex.value in ours:
             continue

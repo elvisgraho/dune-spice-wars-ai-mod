@@ -22,6 +22,7 @@ from rules.vgate import gate_site
 from rules.commands import _move_to, _moving_to_point, _patrol_to, _take_army
 from rules.travel import SH_WALK_MAX_D, require_walk_budget
 from rules.shipbrain import ship_micro_block
+from rules.pillagecost import emit_pchain_hold
 
 PATROL_MAX_D = 450    # checkPatrols: drop units farther than this from the patrol target
 SH_STEP_MAX_D = 350   # AirfieldRange hold: max distance to step into a live owned airfield
@@ -152,6 +153,7 @@ def build_strand(cx, helpers, idle, unsafe):
     # the deep desert, froze and retreated)
     _campaign_owned(fb, b, cx, a, t, 'army', 'nobc')
     fb.label('nobc')
+    emit_pchain_hold(fb, b, cx, a, t, 'army')
     # near our open Extraction Network (rules/opsbrain.py `exn` / `exnt`, EXN_R): the circle takes it home
     sxv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'exn'), fb.dyn(fac))
     fb.op('JNull', reg=sxv, offset='noexn')
@@ -279,12 +281,14 @@ def build_patrol_gate(cx, helpers, hsafe, own, pw, new_ids):
     fb.op('JSLte', a=p0k, b=b.const('i32', 0), offset='p0s_d')
     fb.op('Sub', dst=p0k, a=p0k, b=b.const('i32', 1))
     p0a = b.as_a(b.call('hl.types.ArrayObj.getDyn', 3, p0k), 'ent.Army', 'p0s')
+    emit_pchain_hold(fb, b, cx, p0a, p0t, 'p0s_rm')
     p0v = b.call('haxe.ds.ObjectMap.get', p0m, fb.dyn(p0a))
     fb.op('JNull', reg=p0v, offset='p0s')
     fb.op('SafeCast', dst=p0q, src=p0v)
     fb.op('Sub', dst=p0q, a=p0t, b=p0q)
     fb.op('JSLt', a=p0q, b=b.const('f64', 0), offset='p0s')
     fb.op('JSGt', a=p0q, b=b.const('f64', P0_STAGE_TTL), offset='p0s')
+    fb.label('p0s_rm')
     b.call('hl.types.ArrayObj.splice', 3, p0k, b.const('i32', 1))
     fb.op('JAlways', offset='p0s')
     fb.label('p0s_d')

@@ -15,12 +15,14 @@ Cached HL helper builders (compiled once per image on `cx.__dict__` to keep `aim
 - `build_raid_home_sieged(cx)`: true when ANY owned village of `fac` is occupied/under siege by an enemy (independent of `rlygu`).
 - `emit_raid_home_siege_skip` / `emit_raid_neut_cap_m` / `emit_raid_neut_cap_sel`: forbid neutral raids while home burns and cap neutral raids to `<= RAID_NEUT_MAX_N` units."""
 from rules.common import (
-    B, CLAIM_TTL, FB, FREE_P, HEG_PRICE, PATROL, PILL_ATB, PILL_CAND_FRESH, PILL_LOCK_D, PILL_LOOT, P_RALLY,
-    P_SIEGE, RAID_LIFE, RESUPPLY, RES_AUTHORITY, RES_SOLARI, WORM_HOLD, _age, _annex_cost, _box_true,
-    _fac_map, _global_map, _has_trait, _log_ev, _ratio, _state, _throttle, _uid,
+    B, CHECK, CLAIM_TTL, FB, FREE_P, HEG_PRICE, MILITARY, PATROL, PILL_ATB, PILL_CAND_FRESH, PILL_LOCK_D,
+    PILL_LOOT, P_RALLY, P_SIEGE, RAID_LIFE, RESUPPLY, RES_AUTHORITY, RES_SOLARI, START, WORM_HOLD, _age,
+    _annex_cost, _army_loop, _box_true, _fac_map, _global_map, _has_trait, _log_ev, _ratio, _state,
+    _throttle, _tick, _uid,
 )
 from rules import bkstate as bks
 from rules.bkstate import plan_did
+from rules.state_registry import PCHAIN, PCHAIN_FAC
 from rules.annexfunds import annex_wait_days
 from rules.armyclaims import _bk_target, EMERG_UNTIL
 from rules.hegfinish import VH_SPECIAL
@@ -52,6 +54,8 @@ RAID_ENEMY_R = 550       # reach for plain at-war enemy villages (still bounded 
 RAID_ENEMY_ECON_R = 650  # reach for enemy Spice / high-value economy / leader villages
 RAID_RACE_URG_D = 20     # days: only enforce neutral `race` stepping-stone veto when leader ETA <= this
 RAID_NEUT_MAX_N = 4      # max units committed to a neutral village raid (never pull the frontline army onto neutrals)
+PCHAIN_T = 12.0          # s: grace window to hold healthy supplied pillagers for instant chain-pillage
+PCHAIN_SUP = 0.45        # min supply share (45% of maxSupply) to hold / chain-pillage
 
 
 def _emit_is_special_zone(fb, b, cx, z, fac=None):
@@ -470,6 +474,7 @@ def build_raid_release(cx):
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     bcmc = _global_map(fb, b, cx, bks.CLAIMED)
+    pchain_m = _global_map(fb, b, cx, PCHAIN)
     tkp = _global_map(fb, b, cx, 'tkp')
     tkt = _global_map(fb, b, cx, 'tkt')
     i = fb.reg(cx.t('i32'))
@@ -482,6 +487,7 @@ def build_raid_release(cx):
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=a, offset='lp')
     b.call('haxe.ds.ObjectMap.remove', bcmc, fb.dyn(a))
+    b.call('haxe.ds.ObjectMap.remove', pchain_m, fb.dyn(a))
     cpv = b.call('haxe.ds.ObjectMap.get', tkp, fb.dyn(a))
     fb.op('JNull', reg=cpv, offset='lp')
     fb.op('SafeCast', dst=cp, src=cpv)
@@ -721,3 +727,95 @@ def emit_special_heg_boost(fb, b, cx, fac, z, se, score_reg, c, cmin, big):
     out = fb.reg(cx.t('f64'))
     fb.op('CallN', dst=out, fun=build_special_heg_boost(cx), args=[fac, z, se, score_reg, c, cmin, big])
     fb.op('Mov', dst=score_reg, src=out)
+
+
+def emit_pchain_hold(fb, b, cx, army, now, hold_lbl):
+    """Jump to `hold_lbl` when `army` recently finished a `Pillage` in `Success` (`now - PCHAIN[army] < PCHAIN_T`),
+    and is still healthy (`lifeRatio >= RAID_LIFE`) and supplied (`supply >= PCHAIN_SUP * maxSupply`)."""
+    u = _uid('pch')
+    v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, PCHAIN), fb.dyn(army))
+    fb.op('JNull', reg=v, offset=u)
+    q = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=q, src=v)
+    fb.op('Sub', dst=q, a=now, b=q)
+    fb.op('JSLt', a=q, b=b.const('f64', 0), offset=u)
+    fb.op('JSGte', a=q, b=b.const('f64', PCHAIN_T), offset=u)
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', army), b=_ratio(fb, b, RAID_LIFE), offset=u)
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', army), offset=hold_lbl)
+    ms = b.call('ent.Army.get_maxSupply', army)
+    fb.op('JSLte', a=ms, b=b.const('f64', 0), offset=hold_lbl)
+    sr = fb.reg(cx.t('f64'))
+    fb.op('SDiv', dst=sr, a=b.call('ent.Army.get_supply', army), b=ms)
+    fb.op('JSGte', a=sr, b=_ratio(fb, b, PCHAIN_SUP), offset=hold_lbl)
+    fb.label(u)
+
+
+def emit_pchain_stamp(fb, b, cx, order, done_lbl):
+    """On `AIOrder.stop(order, Success)` for a Military `"Pillage"` order, stamp `PCHAIN[army] = now` on every
+    surviving healthy (`lifeRatio >= RAID_LIFE`) and supplied (`supply >= PCHAIN_SUP * maxSupply`) combat army,
+    and stamp `PCHAIN_FAC[fac] = now` if at least one army qualified so `aimod_raid` chains on the next `CHECK` tick."""
+    u = _uid('pcs')
+    ot = b.field(order, 'type')
+    fb.op('JNull', reg=ot, offset=done_lbl)
+    oix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=oix, value=ot)
+    fb.op('JNotEq', a=oix, b=b.const('i32', MILITARY), offset=done_lbl)
+    sa = b.cast(fb.get(order, 'siegeAction'), 'String')
+    fb.op('JNull', reg=sa, offset=done_lbl)
+    fb.op('JNotEq', a=b.call('String.__compare', sa, fb.dyn(fb.string('Pillage'))), b=b.const('i32', 0), offset=done_lbl)
+    fac = b.call('logic.ai.AIOrder.get_faction', order)
+    fb.op('JNull', reg=fac, offset=done_lbl)
+    units = b.field(order, 'units')
+    fb.op('JNull', reg=units, offset=done_lbl)
+    now = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=now, src=b.field(_state(fb, b, cx), 'time'))
+    pm = _global_map(fb, b, cx, PCHAIN)
+    life_min = _ratio(fb, b, RAID_LIFE)
+    sup_min = _ratio(fb, b, PCHAIN_SUP)
+    zero = b.const('f64', 0)
+    zi = b.const('i32', 0)
+    i, cnt = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cnt, src=zi)
+    sr = fb.reg(cx.t('f64'))
+    a = _army_loop(fb, b, units, b.field(units, 'length'), i, u + 'lp', u + 'dn')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'lp')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=life_min, offset=u + 'lp')
+    fb.op('JFalse', cond=b.call('ent.Army.hasSupply', a), offset=u + 'st')
+    ms = b.call('ent.Army.get_maxSupply', a)
+    fb.op('JSLte', a=ms, b=zero, offset=u + 'st')
+    fb.op('SDiv', dst=sr, a=b.call('ent.Army.get_supply', a), b=ms)
+    fb.op('JSLt', a=sr, b=sup_min, offset=u + 'lp')
+    fb.label(u + 'st')
+    b.call('haxe.ds.ObjectMap.set', pm, fb.dyn(a), fb.dyn(now))
+    fb.op('Incr', dst=cnt)
+    fb.op('JAlways', offset=u + 'lp')
+    fb.label(u + 'dn')
+    fb.op('JSLte', a=cnt, b=zi, offset=done_lbl)
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, PCHAIN_FAC), fb.dyn(fac), fb.dyn(now))
+
+
+def emit_pchain_tick(fb, b, cx, fac, t, skip_lbl):
+    """Fast-pass tick gate for `raid_launch`: if `PCHAIN_FAC[fac]` is fresh (`0 <= t - ts < PCHAIN_T`), run on the
+    fast `CHECK` (3s) cadence, clear `PCHAIN_FAC[fac]`, and return `True` (caller bypasses `RAID_GAP`); otherwise
+    run on normal `START` (10s) cadence and return `False`."""
+    u = _uid('pct')
+    fast = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=fast, value=False)
+    pfm = _global_map(fb, b, cx, PCHAIN_FAC)
+    pfv = b.call('haxe.ds.ObjectMap.get', pfm, fb.dyn(fac))
+    fb.op('JNull', reg=pfv, offset=u + 'std')
+    age = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=age, src=pfv)
+    fb.op('Sub', dst=age, a=t, b=age)
+    fb.op('JSLt', a=age, b=b.const('f64', 0), offset=u + 'clr')
+    fb.op('JSGte', a=age, b=b.const('f64', PCHAIN_T), offset=u + 'clr')
+    _tick(fb, b, cx, t, CHECK, skip_lbl)
+    b.call('haxe.ds.ObjectMap.remove', pfm, fb.dyn(fac))
+    fb.op('Bool', dst=fast, value=True)
+    fb.op('JAlways', offset=u + 'done')
+    fb.label(u + 'clr')
+    b.call('haxe.ds.ObjectMap.remove', pfm, fb.dyn(fac))
+    fb.label(u + 'std')
+    _tick(fb, b, cx, t, START, skip_lbl)
+    fb.label(u + 'done')
+    return fast
