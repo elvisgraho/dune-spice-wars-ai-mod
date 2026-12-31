@@ -194,9 +194,9 @@ PLANS = {
     ),
     'Smugglers': Plan(
         (Offer(K_SMUG_CRIM, GROW, 0, 54, EV_GROW_CORE), KNOWLEDGE,
+         Offer(K_SMUG_UNDR, ECON_MULT_PRIO, 2, 50, EV_GROW_ECON),
          Offer(K_SMUG_AEGIS, GROW, 3, 46),
          Offer(K_MOD_PARTS, ECON_MULT_PRIO, HARV_WORKS_DAYS, 52, EV_GROW_ECON),
-         Offer(K_SMUG_UNDR, GROW, 2, 48, EV_GROW_CORE),
          AGENCY, BRANCH, Offer(K_SMUG_BOSS, 43, 2, 38)),
         (
             Offer(K_SMUG_LOOT, 47.5, 1, 50, when=deployed_army),

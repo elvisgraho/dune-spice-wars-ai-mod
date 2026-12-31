@@ -17,7 +17,7 @@ from rules.opsbrain.asnrace import (
     ASN_VAL_T, ASN_VAL_TGT, _emit_asn_eta, _get_cell_count_fn, emit_asn_buy_ok,
 )
 from rules.opsbrain.missions import mission_present
-from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for
+from rules.opsbrain.loadouts import OPS_VANILLA, _ops_mission, _wants_for, emit_top_want_save
 from rules.opsbrain.slots import _assassination
 from rules.budget import ASN_ACTIVE_INTEL, CF_INTEL
 from rules.solcarry import (
@@ -928,6 +928,8 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(iddo))
     fb.op('JAlways', offset='or_d')
     fb.label('or_end')
+    emit_top_want_save(fb, b, cx, fac, state, res, dids, lvl2, k_ph1,
+                       lambda val_r: _post_kit_keep_max(fb, b, cx, kkm, fac, val_r))
     # Affordability (killplan 144005): vanilla's checkMissions buys nothing unless the Intel stock covers the dearest
     # candidate's Intel price (`maxIntel` over every candidate, affordable or not), then picks by score whatever it can
     # or cannot pay. A 500-Intel want (Awaken the People, Communication Jamming, Toxic Vapors, Cease Fire) therefore froze every

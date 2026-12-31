@@ -4,7 +4,7 @@ Loadouts are held at peace too. Unknown factions use the default loadout; missio
 added by other mods stay under vanilla control. Shared by buying and Supply Drop.
 """
 from rules import bkstate as bks
-from rules.common import OPS_W, OPS_W_STEP, SD_WANT_T, _global_map, _state, _uid, game_rows
+from rules.common import BK_OPS, OPS_W, OPS_W_STEP, RES_INTEL, SD_WANT_T, _global_map, _state, _uid, game_rows
 from rules.factions.espionage import WANTS
 from rules.opsbrain.kinds import GENERIC_WANTS
 from rules.opsbrain.slots import _assassination
@@ -17,6 +17,15 @@ WANTS_DEFAULT = GENERIC_WANTS  # rules/opsbrain/kinds.py: the loadout of a kind 
 
 
 OPS_MISSIONS = tuple(r['id'] for r in game_rows('mission'))
+
+# High-Intel #1 WANTS ops (excluding MCeaseFire, which has its own dedicated reserve in buying.py)
+# that cheaper 100-Intel ops would otherwise starve before Intel reaches their quote.
+_MISSION_INTEL = {r['id']: next((q['qty'] for q in r.get('cost', ()) if q['res'] == 'Intel'), 0)
+                  for r in game_rows('mission')}
+TOP_WANT_SAVE = tuple(dict.fromkeys(
+    wants[0][0] for wants in WANTS.values()
+    if wants and wants[0][0] != 'MCeaseFire' and _MISSION_INTEL.get(wants[0][0], 0) > 100
+))
 
 
 def _ops_mission(fb, b, mid, yes):
@@ -142,3 +151,89 @@ def ops_scores(fb, b, cx, res, fac):
     fb.label(semp + 's')
     b.call('haxe.ds.StringMap.set', res, fb.string('MEMPBomb'), fb.dyn(b.const('f64', OPS_W - 4 * OPS_W_STEP)))
     fb.label(semp)
+
+
+def emit_top_want_save(fb, b, cx, fac, state, res, dids, lvl2, k_ph1, post_keep):
+    """Reserve Intel for an unlocked, unheld #1 WANTS op in `TOP_WANT_SAVE` (e.g. Smugglers' 200-Intel
+    `MSmugglingOperation`) when present in `res`, so cheaper 100-Intel ops cannot repeatedly drain Intel below its
+    quote. Preserves defense/victory ops, active-race `InfiltrationCells`, and urgent campaign/`sdwant` `MSupplyDrop`."""
+    if not TOP_WANT_SAVE:
+        return
+    u = _uid('tws')
+    end = u + 'end'
+    twm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=twm, offset=end)
+    twi = fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=twi, src=b.const('f64', 0))
+    twj = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=twj, src=b.const('i32', 0))
+    b.loop_head(u + 'q')
+    fb.op('JSGte', a=twj, b=b.field(res, 'length'), offset=u + 'qd')
+    elt = b.call('hl.types.ArrayObj.getDyn', res, twj)
+    fb.op('Incr', dst=twj)
+    fb.op('JNull', reg=elt, offset=u + 'q')
+    inft = fb.get(elt, 'inf')
+    fb.op('JNull', reg=inft, offset=u + 'q')
+    idt = b.cast(fb.get(inft, 'id'), 'String')
+    fb.op('JNull', reg=idt, offset=u + 'q')
+    for saveid in TOP_WANT_SAVE:
+        fb.op('JEq', a=b.call('String.__compare', idt, fb.dyn(fb.string(saveid))), b=b.const('i32', 0), offset=u + 'h')
+    fb.op('JAlways', offset=u + 'q')
+    fb.label(u + 'h')
+    ctq = b.call('logic.faction.MissionManager.getMissionCost', twm, inft,
+                 b.cast(fb.get(elt, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=ctq, offset=u + 'q')
+    tqi = b.call('$HTools.getResAmount', fb.string('Intel'), ctq)
+    fb.op('JSLte', a=tqi, b=b.const('f64', 0), offset=u + 'q')
+    fb.op('JSLte', a=twi, b=b.const('f64', 0), offset=u + 's')
+    fb.op('JSGte', a=tqi, b=twi, offset=u + 'q')
+    fb.label(u + 's')
+    fb.op('Mov', dst=twi, src=tqi)
+    fb.op('JAlways', offset=u + 'q')
+    fb.label(u + 'qd')
+    fb.op('JSLte', a=twi, b=b.const('f64', 0), offset=end)
+    post_keep(twi)
+    tw_int = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
+    twas = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.ASN_TARGET), fb.dyn(fac))
+    tw_sd = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=tw_sd, value=False)
+    fb.op('JTrue', cond=lvl2, offset=u + 'sdy')
+    fb.op('JTrue', cond=k_ph1, offset=u + 'sdy')
+    sdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdwant'), fb.dyn(fac))
+    fb.op('JNull', reg=sdv, offset=u + 'sdd')
+    sdq = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=sdq, src=sdv)
+    fb.op('Sub', dst=sdq, a=b.field(state, 'time'), b=sdq)
+    fb.op('JSGt', a=sdq, b=b.const('f64', SD_WANT_T), offset=u + 'sdd')
+    fb.label(u + 'sdy')
+    fb.op('Bool', dst=tw_sd, value=True)
+    fb.label(u + 'sdd')
+    twn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=twn, src=b.field(res, 'length'))
+    b.loop_head(u + 'd')
+    fb.op('JSLte', a=twn, b=b.const('i32', 0), offset=end)
+    fb.op('Sub', dst=twn, a=twn, b=b.const('i32', 1))
+    etd = b.call('hl.types.ArrayObj.getDyn', res, twn)
+    fb.op('JNull', reg=etd, offset=u + 'd')
+    iddt = b.cast(fb.get(etd, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=iddt, offset=u + 'd')
+    for keepid in ('Assassination', 'CellSearch', 'MCeaseFire') + BK_OPS + TOP_WANT_SAVE:
+        fb.op('JEq', a=b.call('String.__compare', iddt, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset=u + 'd')
+    fb.op('JNull', reg=twas, offset=u + 'ic')
+    fb.op('JEq', a=b.call('String.__compare', iddt, fb.dyn(fb.string('InfiltrationCells'))), b=b.const('i32', 0), offset=u + 'd')
+    fb.label(u + 'ic')
+    fb.op('JFalse', cond=tw_sd, offset=u + 'x')
+    fb.op('JEq', a=b.call('String.__compare', iddt, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0), offset=u + 'd')
+    fb.label(u + 'x')
+    ctd = b.call('logic.faction.MissionManager.getMissionCost', twm, fb.get(etd, 'inf'),
+                 b.cast(fb.get(etd, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=ctd, offset=u + 'd')
+    tci = b.call('$HTools.getResAmount', fb.string('Intel'), ctd)
+    fb.op('JSLte', a=tci, b=b.const('f64', 0), offset=u + 'd')
+    tleft = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=tleft, a=tw_int, b=tci)
+    fb.op('JSGte', a=tleft, b=twi, offset=u + 'd')
+    b.call('hl.types.ArrayObj.splice', res, twn, b.const('i32', 1))
+    b.call('hl.types.ArrayObj.push', dids, fb.dyn(iddt))
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(end)
