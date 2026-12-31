@@ -18,15 +18,6 @@ WANTS_DEFAULT = GENERIC_WANTS  # rules/opsbrain/kinds.py: the loadout of a kind 
 
 OPS_MISSIONS = tuple(r['id'] for r in game_rows('mission'))
 
-# High-Intel #1 WANTS ops (excluding MCeaseFire, which has its own dedicated reserve in buying.py)
-# that cheaper 100-Intel ops would otherwise starve before Intel reaches their quote.
-_MISSION_INTEL = {r['id']: next((q['qty'] for q in r.get('cost', ()) if q['res'] == 'Intel'), 0)
-                  for r in game_rows('mission')}
-TOP_WANT_SAVE = tuple(dict.fromkeys(
-    wants[0][0] for wants in WANTS.values()
-    if wants and wants[0][0] != 'MCeaseFire' and _MISSION_INTEL.get(wants[0][0], 0) > 100
-))
-
 
 def _ops_mission(fb, b, mid, yes):
     """Jump to `yes` when mission id `mid` (String reg) is in the vanilla data (else modded: vanilla's)."""
@@ -153,14 +144,14 @@ def ops_scores(fb, b, cx, res, fac):
     fb.label(semp)
 
 
-def emit_top_want_save(fb, b, cx, fac, state, res, dids, lvl2, k_ph1, post_keep):
-    """Reserve Intel for an unlocked, unheld #1 WANTS op in `TOP_WANT_SAVE` (e.g. Smugglers' 200-Intel
-    `MSmugglingOperation`) when present in `res`, so cheaper 100-Intel ops cannot repeatedly drain Intel below its
-    quote. Preserves defense/victory ops, active-race `InfiltrationCells`, and urgent campaign/`sdwant` `MSupplyDrop`."""
-    if not TOP_WANT_SAVE:
-        return
+def emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1, post_keep):
+    """Protect the selected house's first choice only while it is actually on offer.
+
+    Defense, victory, active-race cells and urgent Supply Drops retain priority.
+    """
     u = _uid('tws')
     end = u + 'end'
+    fb.op('JNull', reg=top, offset=end)
     twm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=twm, offset=end)
     twi = fb.reg(cx.t('f64'))
@@ -176,10 +167,7 @@ def emit_top_want_save(fb, b, cx, fac, state, res, dids, lvl2, k_ph1, post_keep)
     fb.op('JNull', reg=inft, offset=u + 'q')
     idt = b.cast(fb.get(inft, 'id'), 'String')
     fb.op('JNull', reg=idt, offset=u + 'q')
-    for saveid in TOP_WANT_SAVE:
-        fb.op('JEq', a=b.call('String.__compare', idt, fb.dyn(fb.string(saveid))), b=b.const('i32', 0), offset=u + 'h')
-    fb.op('JAlways', offset=u + 'q')
-    fb.label(u + 'h')
+    fb.op('JNotEq', a=b.call('String.__compare', idt, fb.dyn(top)), b=b.const('i32', 0), offset=u + 'q')
     ctq = b.call('logic.faction.MissionManager.getMissionCost', twm, inft,
                  b.cast(fb.get(elt, 'targetFaction'), 'ent.Faction'))
     fb.op('JNull', reg=ctq, offset=u + 'q')
@@ -217,7 +205,8 @@ def emit_top_want_save(fb, b, cx, fac, state, res, dids, lvl2, k_ph1, post_keep)
     fb.op('JNull', reg=etd, offset=u + 'd')
     iddt = b.cast(fb.get(etd, 'inf', 'id'), 'String')
     fb.op('JNull', reg=iddt, offset=u + 'd')
-    for keepid in ('Assassination', 'CellSearch', 'MCeaseFire') + BK_OPS + TOP_WANT_SAVE:
+    fb.op('JEq', a=b.call('String.__compare', iddt, fb.dyn(top)), b=b.const('i32', 0), offset=u + 'd')
+    for keepid in ('Assassination', 'CellSearch', 'MCeaseFire') + BK_OPS:
         fb.op('JEq', a=b.call('String.__compare', iddt, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset=u + 'd')
     fb.op('JNull', reg=twas, offset=u + 'ic')
     fb.op('JEq', a=b.call('String.__compare', iddt, fb.dyn(fb.string('InfiltrationCells'))), b=b.const('i32', 0), offset=u + 'd')

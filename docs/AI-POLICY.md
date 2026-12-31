@@ -506,6 +506,15 @@ proposing an action; it cannot grant permission to move another mission's army.
   - [Operation buying](../tools/rules/opsbrain/buying.py) reuses the selected loadout to restore
     missing offers. Scan available operations once for restoration and only if a requested
     offer is absent. Only loadouts with a war condition need to look for an opponent.
+    When the first choice costs more than 100 base Intel and remains on offer, protect its
+    current quote. Decoy Thumper qualifies for Fremen alone. Atreides has a separate Cease
+    Fire reserve. Defense, assassination priorities and urgent Supply Drops keep their exemptions.
+  - [Smugglers extraction](../tools/rules/factions/smugglers/operations.py) assesses the battle
+    at the fight or siege target and the rescue at the region's village. Count nearby owned
+    ground combat troops in the siege zone or fighting in the field. Check the walk to the
+    circle edge at current speed. Once open, recheck the village effect and time left.
+    An accepted Move can replace Resupply after path planning. The idle walk home yields
+    inside the circle, on a viable approach or briefly while a new Move gets its path.
   - *Affordability, reserves and sweep (`opsbrain/buying.py`, `ops.py`):* drop candidates exceeding
     stock after reserves (kit, Atreides `CF_INTEL` 500 posted to trade pool, assassination). Kit ops
     and loadout ops >= `OPS_KEEP_INTEL` (200) survive the 15-day sweep.

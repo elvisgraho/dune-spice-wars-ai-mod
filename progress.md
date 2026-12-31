@@ -49,6 +49,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Operation reserves and Smugglers retreats (offline only).** The Dec 31 `smug-fev`
+  loss and win first showed Extraction Network held at `g=2388` and `5200` respectively.
+  Neither logged a cast. The loss shows a Renegade Base and a different village as the
+  operation center at `g=3652` (Scavenger Team). This confirms the geometry can differ.
+  It does not establish a missed rescue. Check `opcast U`, `exn`, accepted moves, survivors
+  and any lost siege progress. Watch `strand` after expiry or rejection and for missed
+  evacuations beyond the nearby group. Check `opbuy` when Harkonnen has Sleeper Agents
+  ready and Decoy Thumper offered. Verify Combat Drugs and Supply Drop can still be bought
+  after higher-priority reserves. The two Smugglers logs cannot exercise that overlap.
+
 - **Contest response (offline checks only, matches #184 and #187 reviewed).** In #184
   Ecaz occupied Grim-wan from `g=6759` to `6804`. At `6770` Ecaz had 28,456 Hegemony
   and the capture was worth 1,800. The replay log does not establish Harkonnen vision

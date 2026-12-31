@@ -90,6 +90,12 @@ BK_SAVE_OPS = ('MInterdictionZone', 'MEMPBomb')  # high-value base-kill / combat
 # MissionManager.getMissionLockReason and AbilityManager.noUseReasonOn when isAssassinatingTarget(tgt) is true).
 OPS_RESTORE = ('MCeaseFire', 'MDefenseSabotage') + BK_SAVE_OPS
 
+# Cease Fire has a dedicated reserve. The engine quotes the actual discounted price below.
+EXPENSIVE_WANTS = frozenset(
+    r['id'] for r in game_rows('mission') if r['id'] != 'MCeaseFire'
+    and any(q['res'] == 'Intel' and q['qty'] > 100 for q in r.get('cost', ()))
+)
+
 
 def _match_pending(fb, b, pending, mid, matched, *, check=None):
     """Clear a requested ID once the engine supplies it or a legal replacement is found."""
@@ -199,16 +205,24 @@ def build_ops_buy(cx, helpers, new_ids):
     for missing in pending.values():
         fb.op('Bool', dst=missing, value=False)
 
-    def emit(mid, rank):
+    top = fb.reg(cx.t('String'))
+    fb.op('Null', dst=top)
+
+    def emit(mid, rank=None):
         b.call('haxe.ds.StringMap.set', keep, fb.string(mid), fb.dyn(one))
         if mid in pending:
             fb.op('Bool', dst=pending[mid], value=True)
+        # Only _wants_for supplies a rank. The same mission can be a lower
+        # priority for another house (e.g. Decoy Thumper for Harkonnen).
+        if rank == 0 and mid in EXPENSIVE_WANTS:
+            fb.op('Mov', dst=top, src=fb.string(mid))
+
     for mid in OPS_VANILLA:
         if mid != 'CellSearch':
-            emit(mid, 0)
+            emit(mid)
     # Cell Search only while an assassination against us is detected (user): it does nothing else
     _assassination(fb, b, fac, 'ncs')
-    emit('CellSearch', 0)
+    emit('CellSearch')
     fb.label('ncs')
     _wants_for(fb, b, cx, fac, state, emit)
     land_need = kit_land_target(fb, b, cx, fac)
@@ -303,7 +317,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Bool', dst=due, value=True)
     fb.op('Bool', dst=ds_offer, value=True)
     for mid in BK_OPS:
-        emit(mid, 0)
+        emit(mid)
     fb.op('JAlways', offset='bko_end')
     fb.label('bko_nd')
     fb.op('JSLt', a=land_level(fb, b, cx, fac), b=land_need, offset='bko_end')
@@ -314,7 +328,7 @@ def build_ops_buy(cx, helpers, new_ids):
     bks.own_base_siege(fb, b, cx, fac, 'bko_end')
     fb.label('bko_ds')
     fb.op('Bool', dst=ds_offer, value=True)
-    emit('MDefenseSabotage', 0)
+    emit('MDefenseSabotage')
     fb.op('JAlways', offset='bko_end')
     fb.label('bko_nprep')
     # At war with bkl_r (PLAN_LEVEL >= 2 or fallback) but another partner currently holds kit_preparer: still bank 500 Intel while
@@ -412,7 +426,7 @@ def build_ops_buy(cx, helpers, new_ids):
             skip = _uid('sur')
             floor = intel_floor(fb, b, cx, counts, fb.string(smid), base)
             fb.op('JSLt', a=sur_i, b=floor, offset=skip)
-            emit(smid, 0)
+            emit(smid)
             fb.label(skip)
         fb.op('JAlways', offset='sur_end')
     fb.label('sur_end')
@@ -928,7 +942,7 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(iddo))
     fb.op('JAlways', offset='or_d')
     fb.label('or_end')
-    emit_top_want_save(fb, b, cx, fac, state, res, dids, lvl2, k_ph1,
+    emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1,
                        lambda val_r: _post_kit_keep_max(fb, b, cx, kkm, fac, val_r))
     # Affordability (killplan 144005): vanilla's checkMissions buys nothing unless the Intel stock covers the dearest
     # candidate's Intel price (`maxIntel` over every candidate, affordable or not), then picks by score whatever it can

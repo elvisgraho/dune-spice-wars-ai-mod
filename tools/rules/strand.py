@@ -15,7 +15,12 @@ within AT_HOME_R the Patrol would end at once, so an army still losing supply
 (once per STRAND_NEAR_T s; logged near=move). Patrol armies stay free
 for hunts, raids and sieges; once home the army is off hostile land, so it is never re-issued (no loop).
 Logs `strand` (a army, s target, d distance). Fails safe: in a trap, nothing issued on error."""
-from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.common import (
+    AF_NONE, AT_HOME_R, B, CROSS_R, DETOUR, DISCOVERY, FB, LOCAL, OWN_T, PATROL, PATROL_AT,
+    P_IDLE, RALLY_MIN_H, REMOTE_D, RESUPPLY, SAFE_R, START, STRAND_NEAR_T, _af_spaced,
+    _army_loop, _crosses, _global_map, _has_trait, _log_ev, _my_armies, _order_of, _ratio,
+    _slot_test, _state, _throttle, _tick,
+)
 from rules.armyclaims import _campaign_owned, _pick_filter
 from rules.bkcamp.vleg import P0_STAGE_MAP, P0_STAGE_TTL
 from rules.vgate import gate_site
@@ -23,6 +28,7 @@ from rules.commands import _move_to, _moving_to_point, _patrol_to, _take_army
 from rules.travel import SH_WALK_MAX_D, require_walk_budget
 from rules.shipbrain import ship_micro_block
 from rules.pillagecost import emit_pchain_hold
+from rules.factions.smugglers.operations import hold_for_extraction
 
 PATROL_MAX_D = 450    # checkPatrols: drop units farther than this from the patrol target
 SH_STEP_MAX_D = 350   # AirfieldRange hold: max distance to step into a live owned airfield
@@ -154,20 +160,9 @@ def build_strand(cx, helpers, idle, unsafe):
     _campaign_owned(fb, b, cx, a, t, 'army', 'nobc')
     fb.label('nobc')
     emit_pchain_hold(fb, b, cx, a, t, 'army')
-    # near our open Extraction Network (rules/opsbrain.py `exn` / `exnt`, EXN_R): the circle takes it home
-    sxv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'exn'), fb.dyn(fac))
-    fb.op('JNull', reg=sxv, offset='noexn')
-    sxq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=sxq, src=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'exnt'), fb.dyn(fac)))
-    fb.op('JSLte', a=sxq, b=t, offset='noexn')
-    sxe = b.cast(sxv, 'ent.Entity')
-    fb.op('JNull', reg=sxe, offset='noexn')
-    sae = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=sae, src=a)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', sae, sxe), b=b.const('f64', 300), offset='army')
-    fb.label('noexn')
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', a), offset='army')
     fb.op('JFalse', cond=b.call('ent.Army.isInHostileZone', a), offset='army')
+    hold_for_extraction(fb, b, cx, fac, t, a, 'army')
     _nearest_home(fb, b, cx, helpers, fac, a, a, best, bd, 'army', 'strand_home', direct_near=True)
     # already next to it (a zone border runs close to our village): a Patrol there ends at once and was re-issued
     # every scan. Its supply radius doesn't always cover the spot: Smugglers' 3 pillage armies stood 15-30 from

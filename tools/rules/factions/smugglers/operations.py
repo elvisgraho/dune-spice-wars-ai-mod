@@ -1,10 +1,10 @@
 """Smugglers mission casting: Extraction Network, Communication Jamming, and Poison the Reserves."""
 from rules import bkstate as bks
-from rules.commands import _move_to, _order_change, _take_army
+from rules.commands import _move_to, _moving_to_point, _order_change, _take_army
 from rules.common import (
     ACTION, ATTR_NOFIGHT, ATTR_OPBLOCK, CANCEL, ENGAGE_R, OPS_EXTRACT_B, OPS_EXTRACT_HP, OPS_EXTRACT_LAND,
-    OPS_EXTRACT_MIN, OPS_EXTRACT_N, P_HEAL, RALLY_MIN_H, RESUPPLY, RETREAT, _army_loop, _fac_map,
-    _global_map, _log_ev, _my_armies, _ratio, _slost_set, _throttle, _uid,
+    OPS_EXTRACT_MIN, OPS_EXTRACT_N, P_HEAL, RALLY_MIN_H, RESUPPLY, RETREAT, _age, _army_loop, _fac_map,
+    _global_map, _has_trait, _log_ev, _my_armies, _ratio, _slost_set, _throttle, _uid,
 )
 from rules.tasks import _release_owner
 
@@ -20,31 +20,114 @@ EXN_MOVE_T = 8         # s between moves per army
 EXTRACT_R = 29         # Extraction Network circle radius around the village (trait TExtractionNetwork, attr 1403)
 
 
+def _extractable(fb, b, cx, fac, army, village, radius, skip, *, remaining=None, inside=None):
+    """Keep our ground combat troops within reach. Units already inside count but need no Move."""
+    fb.op('JNotNull', reg=b.field(army, 'harvestComponent'), offset=skip)
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', army), offset=skip)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', army), b=fac, offset=skip)
+    dist = b.call('ent.Entity.getDistTo', army, village)
+    fb.op('JSGt', a=dist, b=b.const('f64', radius), offset=skip)
+    done = _uid('inside')
+    fb.op('JSLte', a=dist, b=b.const('f64', EXTRACT_R), offset=inside or done)
+    # Even the straight walk to the edge must fit before the effect expires.
+    ref = fb.reg(cx.code.types[cx.fn('ent.Unit.getSpeed').type.value].definition.args[1].value)
+    fb.op('Null', dst=ref)
+    reach = fb.reg(cx.t('f64'))
+    seconds = b.const('f64', OPS_DUR) if remaining is None else remaining
+    fb.op('Mul', dst=reach, a=b.call('ent.Unit.getSpeed', army, ref), b=seconds)
+    fb.op('Add', dst=reach, a=reach, b=b.const('f64', EXTRACT_R))
+    fb.op('JSGte', a=dist, b=reach, offset=skip)
+    fb.label(done)
+
+
+def _rescue_power(ops, units, village, pw, miss, *, siege_zone=None):
+    """Check the power and health of potential evacuees separately from total battle strength."""
+    fb, b, cx = ops.fb, ops.b, ops.cx
+    loop = _uid('rescue')
+    total, health, power = (fb.reg(cx.t('f64')) for _ in range(3))
+    count = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=total, src=b.const('f64', 0))
+    fb.op('Mov', dst=health, src=b.const('f64', 0))
+    fb.op('Mov', dst=count, src=b.const('i32', 0))
+    fb.op('JNull', reg=units, offset=miss)
+    army = _army_loop(fb, b, units, b.field(units, 'length'), fb.reg(cx.t('i32')), loop, loop + 'd')
+    _extractable(fb, b, cx, ops.fac, army, village, 3 * EXTRACT_R, loop)
+    if siege_zone is not None:
+        # A siege can include idle occupiers. Only order members in this zone are redirected.
+        fb.op('JNotEq', a=b.call('ent.Entity.get_zone', army), b=siege_zone, offset=loop)
+    else:
+        fb.op('JFalse', cond=b.call('ent.Entity.isFighting', army), offset=loop)
+    fb.op('Call1', dst=power, fun=pw, arg0=army)
+    fb.op('JSLte', a=power, b=b.const('f64', 0), offset=loop)
+    fb.op('Incr', dst=count)
+    fb.op('Add', dst=total, a=total, b=power)
+    fb.op('Mul', dst=power, a=power, b=b.call('ent.Entity.get_lifeRatio', army))
+    fb.op('Add', dst=health, a=health, b=power)
+    fb.op('JAlways', offset=loop)
+    fb.label(loop + 'd')
+    fb.op('JSLt', a=count, b=b.const('i32', OPS_EXTRACT_N), offset=miss)
+    fb.op('JSLt', a=total, b=b.const('f64', OPS_EXTRACT_MIN), offset=miss)
+    fb.op('Mul', dst=power, a=total, b=_ratio(fb, b, OPS_EXTRACT_HP))
+    fb.op('JSGt', a=health, b=power, offset=miss)
+    return total
+
+
 def _exn_open(ops, village_ent):
     """Record an active Extraction Network at village entity `village_ent` (maps `exn` / `exnt`)."""
+    from rules.opzone import _op_left
+
     fb, b, cx, fac, t = ops.fb, ops.b, ops.cx, ops.fac, ops.t
-    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'exn'), fb.dyn(fac), fb.dyn(village_ent))
-    exp = fb.reg(cx.t('f64'))
-    fb.op('Add', dst=exp, a=t, b=b.const('f64', OPS_DUR))
+    remaining, exp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _op_left(fb, b, cx, village_ent, fb.string('TExtractionNetwork'), t, remaining)
+    fb.op('Add', dst=exp, a=t, b=remaining)
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'exnt'), fb.dyn(fac), fb.dyn(exp))
+    b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'exn'), fb.dyn(fac), fb.dyn(village_ent))
+    return remaining
+
+
+def _active_circle(fb, b, cx, fac, t, miss):
+    """Return village and seconds left. The effect can disappear before its recorded expiry."""
+    exv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'exn'), fb.dyn(fac))
+    fb.op('JNull', reg=exv, offset=miss)
+    expiry = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'exnt'), fb.dyn(fac))
+    fb.op('JNull', reg=expiry, offset=miss)
+    remaining = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=remaining, src=expiry)
+    fb.op('Sub', dst=remaining, a=remaining, b=t)
+    fb.op('JSLte', a=remaining, b=b.const('f64', 0), offset=miss)
+    village = b.cast(exv, 'ent.Entity')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', village), offset=miss)
+    live = _uid('exn_live')
+    _has_trait(fb, b, cx, village, 'TExtractionNetwork', live)
+    fb.op('JAlways', offset=miss)
+    fb.label(live)
+    return village, remaining
+
+
+def hold_for_extraction(fb, b, cx, fac, t, army, hold):
+    """Yield the idle walk home only inside a live circle or while heading to one."""
+    from rules.micro import OUR_HOLD_T
+
+    miss = _uid('noexn')
+    village, left = _active_circle(fb, b, cx, fac, t, miss)
+    _extractable(fb, b, cx, fac, army, village, EXN_R, miss, remaining=left, inside=hold)
+    _moving_to_point(fb, b, cx, army, b.field(village, 'posx'), b.field(village, 'posy'), EXTRACT_R, hold)
+    # A just-accepted Move can still be waiting on its path this tick.
+    age = _age(fb, b, cx, _global_map(fb, b, cx, 'ourmv'), army, t, miss)
+    fb.op('JSLt', a=age, b=b.const('f64', OUR_HOLD_T), offset=hold)
+    fb.label(miss)
 
 
 def open_extraction_circle(ops, ctrl):
     """Pull nearby troubled non-flying armies into an active Extraction Network circle.
 
-    For OPS_DUR after casting Extraction Network (maps `exn` / `exnt`), our non-flying armies within
+    While the effect lasts (maps `exn` / `exnt`), our non-flying armies within
     EXN_R of the circle that are in trouble (life <= EXN_LIFE, supply <= EXN_SUP, retreating via
     Resupply, or orderless in a hostile zone) step into the circle to return home. Logs `exn` once per 30 s.
     """
     fb, b, cx, helpers, fac, t = ops.fb, ops.b, ops.cx, ops.helpers, ops.fac, ops.t
     ge = fb.try_()
-    exv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'exn'), fb.dyn(fac))
-    fb.op('JNull', reg=exv, offset='exn_end')
-    exq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=exq, src=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'exnt'), fb.dyn(fac)))
-    fb.op('JSLte', a=exq, b=t, offset='exn_end')
-    exe = b.cast(exv, 'ent.Entity')
-    fb.op('JNull', reg=exe, offset='exn_end')
+    exe, remaining = _active_circle(fb, b, cx, fac, t, 'exn_end')
     exx, exy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=exx, src=b.field(exe, 'posx'))
     fb.op('Mov', dst=exy, src=b.field(exe, 'posy'))
@@ -54,22 +137,22 @@ def open_extraction_circle(ops, ctrl):
     exn_n = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=exn_n, src=b.const('i32', 0))
     exk, exj = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
-    exd, exr = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    exr = fb.reg(cx.t('f64'))
+    resupply = fb.reg(cx.t('logic.ai.AIOrder'))
+    trouble = fb.reg(cx.t('bool'))
     exa = _army_loop(fb, b, exmy, exml, exk, 'exa', 'exad')
-    fb.op('JNotNull', reg=b.field(exa, 'harvestComponent'), offset='exa')
-    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', exa), offset='exa')
-    exae = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=exae, src=exa)
-    fb.op('Mov', dst=exd, src=b.call('ent.Entity.getDistTo', exae, exe))
-    fb.op('JSGt', a=exd, b=b.const('f64', EXN_R), offset='exa')
-    fb.op('JSLte', a=exd, b=b.const('f64', EXTRACT_R - 6), offset='exa')  # inside already
-    fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', exae), b=_ratio(fb, b, EXN_LIFE), offset='ex_go')
+    _extractable(fb, b, cx, fac, exa, exe, EXN_R, 'exa', remaining=remaining, inside='exa')
+    fb.op('Null', dst=resupply)
+    fb.op('Bool', dst=trouble, value=False)
+    fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', exa), b=_ratio(fb, b, EXN_LIFE), offset='ex_low')
     exms = b.call('ent.Army.get_maxSupply', exa)
     fb.op('JSLte', a=exms, b=b.const('f64', 0), offset='ex_ord')
     fb.op('SDiv', dst=exr, a=b.call('ent.Army.get_supply', exa), b=exms)
-    fb.op('JSLte', a=exr, b=_ratio(fb, b, EXN_SUP), offset='ex_go')
+    fb.op('JSGt', a=exr, b=_ratio(fb, b, EXN_SUP), offset='ex_ord')
+    fb.label('ex_low')
+    fb.op('Bool', dst=trouble, value=True)
     fb.label('ex_ord')
-    # its order, if any: a Resupply walk home leaves it for the circle; any other keeps it
+    # Find Resupply even for a wounded army so its walk home cannot override extraction.
     fb.op('Mov', dst=exj, src=b.field(exo, 'length'))
     b.loop_head('exo')
     fb.op('JSLte', a=exj, b=b.const('i32', 0), offset='ex_none')
@@ -80,18 +163,24 @@ def open_extraction_circle(ops, ctrl):
     fb.op('JFalse', cond=b.call('hl.types.ArrayObj.contains', exou, fb.dyn(exa)), offset='exo')
     exti = fb.reg(cx.t('i32'))
     fb.op('EnumIndex', dst=exti, value=b.field(exoo, 'type'))
-    fb.op('JNotEq', a=exti, b=b.const('i32', RESUPPLY), offset='exa')
-    _throttle(fb, b, cx, 'exnm', exa, EXN_MOVE_T, 'exa')
-    _take_army(fb, b, cx, exoo, exa)
-    fb.op('JAlways', offset='ex_mv')
+    fb.op('JNotEq', a=exti, b=b.const('i32', RESUPPLY), offset='ex_other')
+    # Waiting orders still have pathfinding callbacks that own the unit list.
+    fb.op('JEq', a=b.field(exoo, 'phase'), b=b.const('i32', 1), offset='exa')
+    fb.op('Mov', dst=resupply, src=exoo)
+    fb.op('JAlways', offset='ex_go')
+    fb.label('ex_other')
+    fb.op('JTrue', cond=trouble, offset='ex_go')
+    fb.op('JAlways', offset='exa')
     fb.label('ex_none')
+    fb.op('JTrue', cond=trouble, offset='ex_go')
     fb.op('JFalse', cond=b.call('ent.Army.isInHostileZone', exa), offset='exa')
     fb.label('ex_go')
     _throttle(fb, b, cx, 'exnm', exa, EXN_MOVE_T, 'exa')
-    fb.label('ex_mv')
-    # an extraction is a safety exit: the army leaves its capture explicitly (`ownrel` why extract)
+    _move_to(fb, b, cx, exa, exx, exy, fac, rejected='exa')
+    fb.op('JNull', reg=resupply, offset='ex_moved')
+    _take_army(fb, b, cx, resupply, exa, preserve_action=True)
+    fb.label('ex_moved')
     _release_owner(fb, b, cx, helpers, exa, 'extract', b.const('f64', P_HEAL))
-    _move_to(fb, b, cx, exa, exx, exy, fac)
     fb.op('Incr', dst=exn_n)
     fb.op('JAlways', offset='exa')
     fb.label('exad')
@@ -117,40 +206,17 @@ def siege_extract(ops, lst, order_loop, order_power, their_side, order, target, 
     fb.op('JSLt', a=hpow, b=b.const('f64', RALLY_MIN_H), offset='x_o')
     fb.op('Mul', dst=q, a=hpow, b=_ratio(fb, b, OPS_EXTRACT_B))
     fb.op('JSGte', a=mpow, b=q, offset='x_o')
-    fb.op('Call2', dst=d, fun=land, arg0=fac, arg1=target)
+    fb.op('Call2', dst=d, fun=land, arg0=fac, arg1=vz)
     fb.op('JSLt', a=d, b=b.const('f64', OPS_EXTRACT_LAND), offset='x_o')
-    # Only as a last-moment escape: the order's armies near the village are down to OPS_EXTRACT_HP health (power-weighted)
-    xhs, xhw, xhq = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=xhs, src=zero)
-    fb.op('Mov', dst=xhw, src=zero)
-    xhn = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=xhn, src=b.const('i32', 0))
-    xhu = b.field(order, 'units')
-    fb.op('JNull', reg=xhu, offset='x_o')
-    xhk = fb.reg(cx.t('i32'))
-    xha = _army_loop(fb, b, xhu, b.field(xhu, 'length'), xhk, 'x_h', 'x_hd')
-    xhe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=xhe, src=xha)
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', xhe, target), b=b.const('f64', ENGAGE_R), offset='x_h')
-    fb.op('Call1', dst=xhq, fun=pw, arg0=xha)
-    fb.op('Incr', dst=xhn)
-    fb.op('Add', dst=xhw, a=xhw, b=xhq)
-    fb.op('Mul', dst=xhq, a=xhq, b=b.call('ent.Entity.get_lifeRatio', xhe))
-    fb.op('Add', dst=xhs, a=xhs, b=xhq)
-    fb.op('JAlways', offset='x_h')
-    fb.label('x_hd')
-    fb.op('JSLte', a=xhw, b=zero, offset='x_o')
-    fb.op('JSLt', a=xhn, b=b.const('i32', OPS_EXTRACT_N), offset='x_o')
-    fb.op('JSLt', a=xhw, b=b.const('f64', OPS_EXTRACT_MIN), offset='x_o')
-    fb.op('Mul', dst=xhq, a=xhw, b=_ratio(fb, b, OPS_EXTRACT_HP))
-    fb.op('JSGt', a=xhs, b=xhq, offset='x_o')
+    rescue = _rescue_power(ops, b.field(order, 'units'), vz, pw, 'x_o', siege_zone=zone)
     ops.attr(zone, ATTR_OPBLOCK, 'x_o')
-    ops.cast('MSmugglingOperation', mx, 'extract', 'x_o', zone=zone, extra=[('s', target), ('M', mpow), ('H', hpow)])
+    ops.cast('MSmugglingOperation', mx, 'extract', 'x_o', zone=zone,
+             extra=[('s', target), ('M', mpow), ('H', hpow), ('U', rescue)])
     # cancel the order, walk its armies in the zone into the circle, lost-siege memory
     vx, vy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     vze = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=vze, src=vz)
-    _exn_open(ops, vze)
+    remaining = _exn_open(ops, vze)
     fb.op('Mov', dst=vx, src=b.field(vze, 'posx'))
     fb.op('Mov', dst=vy, src=b.field(vze, 'posy'))
     un = b.field(order, 'units')
@@ -162,12 +228,10 @@ def siege_extract(ops, lst, order_loop, order_power, their_side, order, target, 
     _order_change(fb, b, cx, order, 'stop', cancel)
     j = fb.reg(cx.t('i32'))
     x = _army_loop(fb, b, arr, b.field(arr, 'length'), j, 'x_a', 'x_mv')
-    xe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=xe, src=x)
-    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', xe), b=zone, offset='x_a')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', xe, vze), b=b.const('f64', EXTRACT_R - 6), offset='x_a')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', x), b=zone, offset='x_a')
+    _extractable(fb, b, cx, fac, x, vze, EXN_R, 'x_a', remaining=remaining, inside='x_a')
+    _move_to(fb, b, cx, x, vx, vy, fac, rejected='x_a')
     _release_owner(fb, b, cx, helpers, x, 'extract', b.const('f64', P_HEAL))
-    _move_to(fb, b, cx, x, vx, vy, fac)
     fb.op('JAlways', offset='x_a')
     fb.label('x_mv')
     _slost_set(fb, b, cx, fac, target, t)
@@ -182,53 +246,17 @@ def fight_extract(ops, lst, zone, ours, retreat_val, mpow, hpow, pw, land, miss,
     mxf = ops.held(lst, 'MSmugglingOperation', miss)
     xvz = b.call('ent.Zone.getVillage', zone)
     fb.op('JNull', reg=xvz, offset=miss)
-    fb.op('JNull', reg=ours, offset=miss)
-    fb.op('JSLte', a=b.field(ours, 'length'), b=b.const('i32', 0), offset=miss)
-    xa0 = b.as_a(b.call('hl.types.ArrayObj.getDyn', ours, b.const('i32', 0)), 'ent.Army', miss)
-    xa0e = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=xa0e, src=xa0)
-    fb.op('Call2', dst=d, fun=land, arg0=fac, arg1=xa0e)
+    fb.op('Call2', dst=d, fun=land, arg0=fac, arg1=xvz)
     fb.op('JSLt', a=d, b=b.const('f64', OPS_EXTRACT_LAND), offset=miss)
-    xve = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=xve, src=xvz)
-    xvx, xvy = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=xvx, src=b.field(xve, 'posx'))
-    fb.op('Mov', dst=xvy, src=b.field(xve, 'posy'))
-    # worth it only for armies that would use the circle: still fighting within 3 x EXTRACT_R, >= OPS_EXTRACT_MIN power
-    xu, xuh = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=xu, src=b.const('f64', 0))
-    fb.op('Mov', dst=xuh, src=b.const('f64', 0))
-    xun = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=xun, src=b.const('i32', 0))
-    jx0 = fb.reg(cx.t('i32'))
-    xu0 = _army_loop(fb, b, ours, b.field(ours, 'length'), jx0, 'f_xu', 'f_xud')
-    xu0e = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=xu0e, src=xu0)
-    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', xu0e), offset='f_xu')
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', xu0e, xve), b=b.const('f64', 3 * EXTRACT_R), offset='f_xu')
-    xup = fb.reg(cx.t('f64'))
-    fb.op('Call1', dst=xup, fun=pw, arg0=xu0)
-    fb.op('Incr', dst=xun)
-    fb.op('Add', dst=xu, a=xu, b=xup)
-    fb.op('Mul', dst=xup, a=xup, b=b.call('ent.Entity.get_lifeRatio', xu0e))
-    fb.op('Add', dst=xuh, a=xuh, b=xup)
-    fb.op('JAlways', offset='f_xu')
-    fb.label('f_xud')
-    fb.op('JSLt', a=xun, b=b.const('i32', OPS_EXTRACT_N), offset=miss)
-    fb.op('JSLt', a=xu, b=b.const('f64', OPS_EXTRACT_MIN), offset=miss)
-    fb.op('Mul', dst=xup, a=xu, b=_ratio(fb, b, OPS_EXTRACT_HP))
-    fb.op('JSGt', a=xuh, b=xup, offset=miss)
+    xu = _rescue_power(ops, ours, xvz, pw, miss)
     ops.cast('MSmugglingOperation', mxf, 'flee', miss, zone=zone,
              extra=[('B%', retreat_val), ('M', mpow), ('H', hpow), ('U', xu)])
-    _exn_open(ops, xve)
+    remaining = _exn_open(ops, xvz)
     jx = fb.reg(cx.t('i32'))
     xx = _army_loop(fb, b, ours, b.field(ours, 'length'), jx, 'f_xa', cast)
-    xxe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=xxe, src=xx)
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', xxe, xve), b=b.const('f64', 3 * EXTRACT_R), offset='f_xa')
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', xxe, xve), b=b.const('f64', EXTRACT_R - 6), offset='f_xa')
+    _extractable(fb, b, cx, fac, xx, xvz, 3 * EXTRACT_R, 'f_xa', remaining=remaining, inside='f_xa')
+    _move_to(fb, b, cx, xx, b.field(xvz, 'posx'), b.field(xvz, 'posy'), fac, rejected='f_xa')
     _release_owner(fb, b, cx, helpers, xx, 'extract', b.const('f64', P_HEAL))
-    _move_to(fb, b, cx, xx, xvx, xvy, fac)
     fb.op('JAlways', offset='f_xa')
 
 
