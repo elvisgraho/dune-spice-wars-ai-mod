@@ -435,10 +435,17 @@ proposing an action; it cannot grant permission to move another mission's army.
     During a live base campaign's muster, attack or regroup, exclude Spice villages from
     manual casts and score the remaining candidates normally. Offices of Order cast
     automatically. Check each potential winning cast with the engine before selecting it.
-    A blocked village can compete again next cycle. At 12 or more free CP, even an engine-approved cast needs 75 Manpower
-    in stock before paying for it. Office candidates need at least 6 net Manpower and
-    4 net Water per day at selection, including replacements. Spice and special regions
-    earn the location bonus from the first Office (`factions/harkonnen/economy.py`).
+    A blocked village can compete again next cycle. Even an engine-approved cast must leave
+    enough Manpower for a regular infantry replacement. At 3 free CP keep the Gunner
+    cost (30), at 4–11 keep the Trooper cost (40), and at 12+ require 75 before casting.
+    Below 3 free CP require 40 before casting, or 28 with Cron Vatia.
+  - *Harkonnen Manpower (`factions/harkonnen/economy.py`, `need.py`)* prices production
+    against 18 net per day instead of 12 to cover recurring manual casts. Below both 75 stock
+    and 18 net, prioritize Recruitment Offices and the main-base Recruit Center even at
+    the CP cap. Existing Water, Solari, slot and expansion checks still apply.
+    Office of Order candidates, including replacements, need 4 net Water and at least
+    6 net Manpower per day left after the new Office's 6 upkeep. Wait for any pending
+    Office to finish. Spice and special regions earn the location bonus from the first Office.
   - *Base siege spending (`bkstate.own_base_siege`, `siegespend.py`, `econ.py`, `choam.py`):* active
     when main base fights below full life or threat within `SIEGE_NEAR_R` (250 + 20 s) fails base
     defense forecast. Suspends `stake` CHOAM buys and non-Military / non-Plascrete-Factory builds
@@ -467,8 +474,9 @@ proposing an action; it cannot grant permission to move another mission's army.
     `Main_*` carries `aiPrio` 5 (above Refinery's 4). `main-rank` scans all districts, adds
     `MAINB_RANK` (extra for `Main_Command` at CP cap, extending horizon to `_days_left` while
     structural net > 0); `auth-build` boosts Authority kinds when `auth_bound`; `mdead` drops
-    `Main_*` picks with no district slot or unusable benefit (Manpower/TrainingSlot at CP cap;
-    Influence cap/charter kinds without cap pressure or council plan). *Refinery full-village
+    `Main_*` picks with no district slot or unusable benefit (Influence cap/charter kinds
+    without cap pressure or council plan). The Recruit Center and Military Academy stay
+    eligible at the CP cap. *Refinery full-village
     demotion (`build.py` spice-first):* checks affordability at `REFINERY_PRIO` (4) so existing
     Refinery reservations do not block freeing a slot for themselves.
   - *Underworld HQs (`uhq.py`, `uhqgate.py`):* weighs Authority against delayed Annex and

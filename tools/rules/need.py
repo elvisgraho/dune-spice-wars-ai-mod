@@ -22,6 +22,8 @@ to pay, not by a flat target.
 Fails safe: an absent record reads as no demand."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import reserve
+from rules.factions.common import is_faction
+from rules.factions.harkonnen.economy import MP_TARGET_NET
 
 NEED_DAYS = 10      # days a waiting pick's shortfall is spread over, and the days a stock above the bank lasts (BSTALL_RES_T 300 s / 30 s a day)
 
@@ -56,6 +58,11 @@ def emit_need(fb, b, cx, fac, ri, rid, target, bank, soft, bank_w, need):
     # T' = T + P / days; B' = max(B, stock + P) while a pick waits
     fb.op('SDiv', dst=t2, a=p, b=days)
     fb.op('Add', dst=t2, a=t2, b=b.const('f64', target))
+    if rid == 'Manpower':
+        # Manual Oppression is a lump payment, absent from cached daily upkeep.
+        is_faction(fb, b, cx, fac, 'Harkonnen', u + 'rate')
+        fb.op('Add', dst=t2, a=t2, b=b.const('f64', MP_TARGET_NET - target))
+        fb.label(u + 'rate')
     fb.op('Mov', dst=b2, src=b.const('f64', bank))
     fb.op('JSLte', a=p, b=b.const('f64', 0), offset=u + 'nb')
     fb.op('Add', dst=c, a=stock, b=p)

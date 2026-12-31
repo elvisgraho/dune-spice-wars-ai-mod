@@ -27,6 +27,14 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Harkonnen Manpower (offline checks only, matches #184 and #187 reviewed).** The second
+  Recruitment Office finished at `g=721` in #184 and `2430` in #187. In #187 a manual
+  Oppression at `2022` spent 20 of 40 Manpower between two snapshots with 6 free CP.
+  Check `oppgate` floors against `cpf`, `oppress` successes and time to refill after losses.
+  Track Recruitment Office and Recruit Center completions, first Refinery timing,
+  Solari and Water. Check that Offices of Order build one at a time and leave room
+  for reinforcement income. Watch for missed profitable casts with Cron or Feyd.
+
 - **Village assaults (offline checks only, matches #184 and #187 reviewed).** In #187
   Harkonnen launched at Arnram at `g=7760` and `8020`. Annex started at `7890`, `8110`
   and `8145`, with Atreides still owning the village. At `7905` the first occupation and

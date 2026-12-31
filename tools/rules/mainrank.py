@@ -48,6 +48,7 @@ from rules.building_policy import (
     emit_res_stock, emit_struct_count_gate,
 )
 from rules.econ_util import _nan_f
+from rules.factions.harkonnen.economy import needs_manpower as hark_needs_manpower
 from rules.factions.vernius.economy import emit_bolig_district_bonus
 from rules.reserve import put_cost
 
@@ -93,9 +94,9 @@ MAINB_CMD_STRESS_BONUS = 15.0 # extra Main_Command priority when cp_used >= 18 a
 MAINB_RESEARCH_BONUS = 90.0   # Main_ResearchCenter priority boost while net Knowledge/day < MAINB_RESEARCH_KN_MAX (> Main_IntelAgency 85)
 MAINB_RESEARCH_BASE = 30      # Main_ResearchCenter baseline boost once net Knowledge/day >= MAINB_RESEARCH_KN_MAX
 MAINB_RESEARCH_KN_MAX = 20    # net Knowledge/day below which Main_ResearchCenter gets full MAINB_RESEARCH_BONUS
-MAINB_RECRUIT_BONUS = 35.0    # Main_RecruitCenter priority boost under Manpower starvation (mp < 45 & (cpf >= 8 or mpn < 15))
+MAINB_RECRUIT_BONUS = 35.0    # Main_RecruitCenter priority boost under Manpower starvation or Harkonnen reserve pressure
 MAINB_RECRUIT_STRUCTS = 5     # min owned structures for Main_RecruitCenter Manpower-starvation priority
-MAINB_RECRUIT_MP = 45.0       # Manpower stock below which Main_RecruitCenter starvation priority can fire
+MAINB_RECRUIT_MP = 45.0       # default stock threshold for Main_RecruitCenter starvation priority
 MAINB_RECRUIT_CPF = 8         # free CP at/above which Main_RecruitCenter starvation priority fires
 MAINB_RECRUIT_MPN = 15.0      # net Manpower/day below which Main_RecruitCenter starvation priority fires
 MAINB_VATS_WAT_LO = 15        # net Water/day below which Main_RecyclingVats* gets +MAINB_VATS_BONUS
@@ -219,13 +220,15 @@ _emit_struct_gate = emit_struct_count_gate
 
 
 def _emit_recruit_starved(fb, b, cx, fac, fail_lbl):
-    """Fall through when `fac` is Manpower-starved (`structs >= 5`, `mp < 45`, and `cpf >= 8` or `mpn < 15`),
-    else jump to `fail_lbl`."""
+    """Use the same Manpower needs for ranking and reserving the Recruit Center."""
     ok = _uid('mrs')
     emit_struct_count_gate(fb, b, cx, fac, MAINB_RECRUIT_STRUCTS, fail_lbl)
-    fb.op('JSGte', a=emit_res_stock(fb, b, fac, DEN_RES_MP), b=b.const('f64', MAINB_RECRUIT_MP), offset=fail_lbl)
+    stock = emit_res_stock(fb, b, fac, DEN_RES_MP)
+    net = emit_res_net(fb, b, fac, DEN_RES_MP)
+    fb.op('JTrue', cond=hark_needs_manpower(fb, b, cx, fac, stock, net), offset=ok)
+    fb.op('JSGte', a=stock, b=b.const('f64', MAINB_RECRUIT_MP), offset=fail_lbl)
     fb.op('JSGte', a=emit_res_net(fb, b, fac, CP_RES), b=b.const('f64', MAINB_RECRUIT_CPF), offset=ok)
-    fb.op('JSGte', a=emit_res_net(fb, b, fac, DEN_RES_MP), b=b.const('f64', MAINB_RECRUIT_MPN), offset=fail_lbl)
+    fb.op('JSGte', a=net, b=b.const('f64', MAINB_RECRUIT_MPN), offset=fail_lbl)
     fb.label(ok)
 
 
@@ -664,8 +667,7 @@ def _emit_research_center_bonus(fb, b, cx, ks, res):
 
 
 def _emit_recruit_center_bonus(fb, b, cx, ks, res):
-    """Add +MAINB_RECRUIT_BONUS (+35) to Main_RecruitCenter when Manpower-starved
-    (`structs >= 5`, `mp < 45`, and `cpf >= 8` or `mpn < 15`)."""
+    """Add +MAINB_RECRUIT_BONUS to Main_RecruitCenter when Manpower-starved."""
     done = _uid('mrcr')
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string('Main_RecruitCenter'))), b=b.const('i32', 0), offset=done)
     _emit_recruit_starved(fb, b, cx, 1, done)

@@ -17,6 +17,7 @@ from rules.building_policy import (
 from rules.deploybase import DEPLOY_RES_MAP
 from rules.factions.common import jump_unless_councillor
 from rules.factions.corrino.economy import RH_MAX_COR_1HOP
+from rules.factions.harkonnen.economy import needs_manpower as hark_needs_manpower
 from rules.vgate import vanilla_gate
 
 INV_SOL_NET_MIN = -10     # min net Solari/day for InvestmentOffice unless Solari stock >= INV_SOL_STOCK_MIN
@@ -71,7 +72,7 @@ EARLY_WATER_STRUCTS = 5   # owned structures below which wrank uses EARLY_WATER_
 EARLY_WATER_NEED = 14     # opening net Water/day target (0..3 villages): avoids DewCollector spam at +18..23 starting water
 EARLY_WATER_FLOOR = 8     # opening net Water/day floor for full WFIRST_W ramp (0 at 14 -> full +20 at <= 8)
 MP_EMERG_WATER_MIN = 10   # min net Water/day before RecruitmentOffice gets Manpower-starvation boost
-MP_EMERG_STOCK = 45       # Manpower stock below which Manpower-starvation boost can fire
+MP_EMERG_STOCK = 45       # default stock threshold for the Manpower-starvation boost
 MP_EMERG_NET = 2          # net Manpower/day at or below which tier-2 critical boost fires (+MP_EMERG_BONUS_HI)
 MP_EMERG_NET_LO = 6       # net Manpower/day below which tier-1 boost fires when free CP >= MP_EMERG_CPF
 MP_EMERG_NET_MID = 18.0   # net Manpower/day below which sustained-starvation tier fires when free CP >= MP_EMERG_CPF
@@ -467,14 +468,19 @@ def emit_mp_emerg(fb, b, cx, fac, s, res):
     """Boost `RecruitmentOffice` when Manpower is starving (`mp < MP_EMERG_STOCK` and Water >= `MP_EMERG_WATER_MIN`
     and village `s` has an empty slot; capped at `< 1` if `sol_net < 30`, `< MP_EMERG_MAX` (2) when `structs < 8`,
     and `< MP_EMERG_MAX_LATE` (3) once `structs >= 8` and `sol_net >= 40`): `+MP_EMERG_BONUS_HI` if `mpn <= 2`,
-    else `+MP_EMERG_BONUS_LO` if `mpn < 6` & `cpf >= 8`, else `+MP_EMERG_MID` if `mpn < 18` & `cpf >= 8`."""
+    else `+MP_EMERG_BONUS_LO` if `mpn < 6` & `cpf >= 8`, else `+MP_EMERG_MID` if `mpn < 18` & `cpf >= 8`.
+    Harkonnen also builds toward its Oppression reserve without waiting for army losses."""
     u = _uid('mpe')
     done, lo, mid, rok, late = u + 'd', u + 'l', u + 'm', u + 'r', u + 't'
     fb.op('JSLte', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 0), offset=done)
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_WATER)),
           b=b.const('f64', MP_EMERG_WATER_MIN), offset=done)
-    fb.op('JSGte', a=b.call('ent.Faction.getResource', fac, b.const('i32', DEN_RES_MP)),
-          b=b.const('f64', MP_EMERG_STOCK), offset=done)
+    stock = emit_res_stock(fb, b, fac, DEN_RES_MP)
+    mpn = emit_res_net(fb, b, fac, DEN_RES_MP)
+    hark = hark_needs_manpower(fb, b, cx, fac, stock, mpn)
+    fb.op('JTrue', cond=hark, offset=u + 'cap')
+    fb.op('JSGte', a=stock, b=b.const('f64', MP_EMERG_STOCK), offset=done)
+    fb.label(u + 'cap')
     rcnt = _emit_fac_upg_cnt(fb, cx, fac, fb.string('RecruitmentOffice'))
     fb.op('JSGte', a=rcnt, b=b.const('i32', MP_EMERG_MAX_LATE), offset=done)
     fb.op('JSLt', a=rcnt, b=b.const('i32', 1), offset=rok)
@@ -486,13 +492,14 @@ def emit_mp_emerg(fb, b, cx, fac, s, res):
     fb.op('JSLt', a=soln, b=b.const('f64', MP_EMERG_SOL_LATE), offset=done)
     emit_struct_count_gate(fb, b, cx, fac, MP_EMERG_LATE_STRUCTS, done)
     fb.label(rok)
-    mpn = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', DEN_RES_MP))
     fb.op('JSGt', a=mpn, b=b.const('f64', MP_EMERG_NET), offset=lo)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MP_EMERG_BONUS_HI))
     fb.op('JAlways', offset=done)
     fb.label(lo)
+    fb.op('JTrue', cond=hark, offset=u + 'boost')
     fb.op('JSLt', a=b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP)),
           b=b.const('f64', MP_EMERG_CPF), offset=done)
+    fb.label(u + 'boost')
     fb.op('JSGte', a=mpn, b=b.const('f64', MP_EMERG_NET_LO), offset=mid)
     fb.op('Add', dst=res, a=res, b=b.const('f64', MP_EMERG_BONUS_LO))
     fb.op('JAlways', offset=done)

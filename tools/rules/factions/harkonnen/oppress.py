@@ -12,9 +12,8 @@ test), so the goal test reads Manpower as needed while Harkonnen holds 60-120 of
 scores <= 0, and pickMapWeight then draws one at random by weight. A cast pays only when its net is above 0 (below), and
 the draw ignores that, so the rule picks the village itself.
 
-- `oppgate`: the compareGoals call in checkOppression -> wrapper: vanilla's answer, or 1 when the stock
-  (getResource Manpower) >= OPP_MP (cost 20 + a reinforcement's worth). During a rebuild, even a vanilla
-  approval needs OPP_MP_REBUILD. Logs `oppgate` (f, van, mp) on a lift, throttled per faction.
+- `oppgate`: keep enough Manpower for a replacement when infantry fits, even on vanilla approval.
+  At a full army Cron can use the lower floor. Logs `oppgate` on a lift, throttled per faction.
   While the last scoring found no village worth a cast (map
   `oppnone`) the answer is 0 for OPP_RECHECK_T s: vanilla returns before scoring, so an unchanged set is not rescored.
 - `opscore`: the scoreOppression call -> wrapper: vanilla's map, reduced to the one candidate with the highest net
@@ -34,15 +33,15 @@ from rules.common import (
     _ratio, _state, _throttle, _uid, game_rows,
 )
 from rules.factions.common import has_attr, has_councillor
+from rules.factions.harkonnen.economy import MP_REBUILD
 from rules.vgate import gate_site
 from rules.army import _one_site, MP_RES
 from rules.armyclaims import _bk_target
 
 RULE_LOG_GROUP = 'oppress'
 
-OPP_MP = 40            # Manpower stock at which Harkonnen oppresses (cost 20 + 20 kept for a reinforcement)
-OPP_MP_CRON = 28.0     # lower Manpower floor with Cron Vatia (empty-slot MP refund) when not rebuilding
-OPP_MP_REBUILD = 75.0  # higher Manpower floor when free CP >= OPP_REBUILD_CPF (preserve MP for army rebuild)
+OPP_MP = 40            # cost 20 + 20 for healing while no infantry fits
+OPP_MP_CRON = 28.0     # Cron Vatia's empty-slot refund only relaxes the floor when no infantry fits
 OPP_REBUILD_CPF = 12   # free CP at/above which army is severely depleted and needs MP to rebuild
 OPP_MP_HORIZON = 3.0   # game days (= Oppression duration) of positive net MP/day added to effective MP pool
 OPP_MP_COMFORT = 200.0 # effective MP pool target (healthy army) replacing the 500-600 storage ceiling in mv
@@ -114,6 +113,16 @@ OPP_NET, OPP_MP_COST, OPP_MP_TV, OPP_CRON_SLOT, OPP_FEYD_INF, OPP_FEYD_AGENT = o
 OPP_MIN_SCORE = _row('constant', 'AI_Ability_Oppression_MinimumScore')['value']
 OFFICE_ATB = _atb_ix('Outpost_OnRebellion_MilitiaSpawn')
 INF_RES, AGENT_RES = _res_ix('Influence'), _res_ix('Agent')
+
+
+def _cast_floors():
+    """Reserve one regular infantry purchase before spending on Oppression, largest fit first."""
+    yield OPP_REBUILD_CPF, MP_REBUILD
+    for kind in ('H_Trooper', 'H_Demo'):
+        costs = _row('unit', kind)['costs']
+        cp = next(c['qty'] for c in costs['upkeep'] if c['res'] == 'CommandPoint')
+        mp = next(c['qty'] for c in costs['recruit'] if c['res'] == 'Manpower')
+        yield cp, OPP_MP_COST + mp
 
 
 def _fac_prod(fb, b, cx, fac, res, out):
@@ -191,26 +200,27 @@ def build_oppress(cx, helpers, new_ids):
     one = b.const('i32', 1)
     mp = b.call('ent.Faction.getResource', fac, b.const('i32', MP_RES))
     cpf = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_CP))
-    opp_ok = _uid('opm')
-    fb.op('JSLt', a=cpf, b=b.const('f64', OPP_REBUILD_CPF), offset=opp_ok)
-    fb.op('JSLt', a=mp, b=b.const('f64', OPP_MP_REBUILD), offset=hold)
-    fb.label(opp_ok)
-    fb.op('JSGte', a=r, b=one, offset='end')
+    # #187 g2022: spending 20 of 40 MP with 6 free CP delayed even a 30 MP recruit.
+    # Charge the full price here. Cron's refund depends on the village selected later.
+    check = _uid('opm')
     mp_min = fb.reg(cx.t('f64'))
+    for cp, floor in _cast_floors():
+        fb.op('Mov', dst=mp_min, src=b.const('f64', floor))
+        fb.op('JSGte', a=cpf, b=b.const('f64', cp), offset=check)
     fb.op('Mov', dst=mp_min, src=b.const('f64', OPP_MP))
-    nocron = _uid('opgc')
-    fb.op('JSGte', a=cpf, b=b.const('f64', OPP_REBUILD_CPF), offset=nocron)
     g_cron = fb.reg(cx.t('bool'))
     has_councillor(fb, b, cx, fac, 'cron', g_cron)
-    fb.op('JFalse', cond=g_cron, offset=nocron)
+    fb.op('JFalse', cond=g_cron, offset=check)
     fb.op('Mov', dst=mp_min, src=b.const('f64', OPP_MP_CRON))
-    fb.label(nocron)
-    fb.op('JSLt', a=mp, b=mp_min, offset='end')
+    fb.label(check)
+    fb.op('JSLt', a=mp, b=mp_min, offset=hold)
+    fb.op('JSGte', a=r, b=one, offset='end')
     van = fb.reg(cx.t('f64'))
     fb.op('ToSFloat', dst=van, src=r)
     fb.op('Mov', dst=r, src=one)
     _throttle(fb, b, cx, 'oppgate', fac, OPP_LOG_T, 'end')
-    _log_ev(fb, b, cx, helpers, 'oppgate', [('f', fb.get(fac, 'kind')), ('van', van), ('mp', mp)])
+    _log_ev(fb, b, cx, helpers, 'oppgate', [('f', fb.get(fac, 'kind')), ('van', van), ('mp', mp),
+                                           ('cpf', cpf), ('floor', mp_min)])
     fb.op('JAlways', offset='end')
     fb.label(hold)
     fb.op('Mov', dst=r, src=b.const('i32', 0))

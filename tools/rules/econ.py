@@ -771,7 +771,7 @@ def build_econ_score(cx, helpers, new_ids):
     fb.op('Mov', dst=why, src=fb.string('nuke'))
     fb.op('JAlways', offset='nan')
     fb.label('fac')
-    check_office_budget(fb, b, 1, ks, why, 'nan')
+    check_office_budget(fb, b, cx, 1, ks, why, 'nan')
     fb.op('JNull', reg=up, offset='end')
     fb.op('JFalse', cond=_can_add(fb, b, cx, up, ks), offset='end')  # full (a demolition) or not possible: vanilla's
     fb.op('JNotEq', a=b.call('String.__compare', ks, fb.dyn(fb.string(OFFICE))), b=b.const('i32', 0), offset='fbmb')
