@@ -1,10 +1,10 @@
 """Vernius signature espionage operation casting (Ambient Connection, Empirical Data, Hidden Backdoor)."""
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
-from rules.common import ATTR_NOFIGHT, ATTR_OPBLOCK, _army_loop, _global_map, _uid
+from rules.common import ATTR_NOFIGHT, ATTR_OPBLOCK, _army_loop, _global_map, _my_armies, _uid
 
 RULE_LOG_GROUP = 'opsbrain'
-AMBIENT_MIN_MECH = 3   # min allied mechanical units fighting in an off-node zone for MAmbientConnection
+AMBIENT_MIN_MECH = 2   # min allied mechanical units fighting in an off-node zone for MAmbientConnection
 EMPIRICAL_MIN_UNITS = 6  # min visible fighting units (any faction) in a zone for MEmpiricalData
 BACKDOOR_MIN_MECH = 2  # min visible at-war hostile mechanical units fighting in a zone for MHiddenBackdoor
 
@@ -20,7 +20,7 @@ def _skip_if_on_grid(ops, zone, skip):
     fb.label(ng_ok)
 
 
-def _count_own_mech(ops, armies, zone, *, near=None, rad=None):
+def _count_own_mech(ops, armies, zone, *, near=None, rad=None, require_fighting=False):
     """i32 register: count of live non-harvester Vernius mechanical units in `zone` (and within `rad` of `near`)."""
     fb, b, cx = ops.fb, ops.b, ops.cx
     u = _uid('vom')
@@ -33,6 +33,8 @@ def _count_own_mech(ops, armies, zone, *, near=None, rad=None):
     fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=zone, offset=u)
     if near is not None and rad is not None:
         fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, near), b=b.const('f64', rad), offset=u)
+    if require_fighting:
+        fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset=u)
     fb.op('Incr', dst=cnt)
     fb.op('JAlways', offset=u)
     fb.label(u + 'd')
@@ -67,7 +69,7 @@ def _count_hostile_mech(ops, state, armies, zone, *, near=None, rad=None, requir
 def field_fight(ops, lst, state, zone, ours, enemies, extra, miss, cast, *, bk_live=None, bk_zone=None):
     """Cast Vernius field-battle ops in a contested warzone:
       1. MHiddenBackdoor when >= 2 visible at-war hostile mechanical units are fighting in `zone`.
-      2. MAmbientConnection when >= 3 allied mechanical units fight off the Nodal Network in `zone`."""
+      2. MAmbientConnection when >= 2 allied mechanical units fight off the Nodal Network in `zone`."""
     fb, b = ops.fb, ops.b
     u = _uid('vff')
     ops.attr(zone, ATTR_NOFIGHT, miss)
@@ -87,19 +89,11 @@ def field_fight(ops, lst, state, zone, ours, enemies, extra, miss, cast, *, bk_l
     ops.cast('MHiddenBackdoor', mhb, 'fight', u + 'amb', zone=zone, extra=extra + [('hm', fb.dyn(nhm))])
     fb.op('JAlways', offset=cast)
 
-    # 2) MAmbientConnection: keep off-node Vernius mechanical units Tethered during combat
+    # 2) MAmbientConnection (100 Intel): keep off-node Vernius mechanical units Tethered during combat
     fb.label(u + 'amb')
     mac = ops.held(lst, 'MAmbientConnection', miss)
     ops.ztrait(zone, 'AmbientConnection', miss)
     ops.ztrait(zone, 'AmbientConnection_NotFake', miss)
-    if bk_live is not None:
-        fb.op('JFalse', cond=bk_live, offset=u + 'ac_ok')
-        if bk_zone is not None:
-            fb.op('JNull', reg=bk_zone, offset=miss)
-            fb.op('JNotEq', a=zone, b=bk_zone, offset=miss)
-        else:
-            fb.op('JAlways', offset=miss)
-        fb.label(u + 'ac_ok')
     _skip_if_on_grid(ops, zone, miss)
     nom = _count_own_mech(ops, ours, zone)
     fb.op('JSLt', a=nom, b=b.const('i32', AMBIENT_MIN_MECH), offset=miss)
@@ -160,7 +154,7 @@ def base_assault(ops, lst, state):
     sarr = b.field(state, 'armies')
     fb.op('JNull', reg=sarr, offset=u + 'end')
 
-    # 1) MAmbientConnection on off-node base assault when >= 3 Vernius mechanical units are at the base
+    # 1) MAmbientConnection on off-node base assault when >= 2 Vernius mechanical units are at the base
     mac = ops.held(lst, 'MAmbientConnection', u + 'hb')
     ops.ztrait(zone, 'AmbientConnection', u + 'hb')
     ops.ztrait(zone, 'AmbientConnection_NotFake', u + 'hb')
@@ -229,6 +223,36 @@ def empirical_scan(ops, lst, state, world, casted):
     fb.label(u + 'ad')
     fb.op('JSLt', a=nf, b=b.const('i32', EMPIRICAL_MIN_UNITS), offset=u + 'w')
     ops.cast('MEmpiricalData', med, 'empirical', u + 'w', zone=zone, extra=[('nf', fb.dyn(nf))])
+    fb.op('Bool', dst=casted, value=True)
+    fb.label(u + 'end')
+    fb.end_try(g)
+    _ambient_scan(ops, lst, casted)
+
+
+def _ambient_scan(ops, lst, casted):
+    """Fallback cast for cheap 100-Intel MAmbientConnection on any off-node zone where >= 2 Vernius
+    mechanical units are actively fighting (covers outnumbered fights, cross-border warzones where the
+    warzone centroid lands in another zone, and off-node village sieges)."""
+    fb, b, cx, fac = ops.fb, ops.b, ops.cx, ops.fac
+    u = _uid('vas')
+    g = fb.try_()
+    fb.op('JTrue', cond=casted, offset=u + 'end')
+    mac = ops.held(lst, 'MAmbientConnection', u + 'end')
+    my, mlen = _my_armies(fb, b, fac, u + 'end')
+    a = _army_loop(fb, b, my, mlen, fb.reg(cx.t('i32')), u + 'a', u + 'end')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'a')
+    fb.op('JFalse', cond=b.call('ent.Unit.isMechanical', a), offset=u + 'a')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset=u + 'a')
+    zone = b.call('ent.Entity.get_zone', a)
+    fb.op('JNull', reg=zone, offset=u + 'a')
+    ops.attr(zone, ATTR_OPBLOCK, u + 'a')
+    ops.attr(zone, ATTR_NOFIGHT, u + 'a')
+    ops.ztrait(zone, 'AmbientConnection', u + 'a')
+    ops.ztrait(zone, 'AmbientConnection_NotFake', u + 'a')
+    _skip_if_on_grid(ops, zone, u + 'a')
+    nom = _count_own_mech(ops, my, zone, require_fighting=True)
+    fb.op('JSLt', a=nom, b=b.const('i32', AMBIENT_MIN_MECH), offset=u + 'a')
+    ops.cast('MAmbientConnection', mac, 'ambient', u + 'a', zone=zone, extra=[('om', fb.dyn(nom))])
     fb.op('Bool', dst=casted, value=True)
     fb.label(u + 'end')
     fb.end_try(g)

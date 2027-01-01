@@ -10,11 +10,11 @@ from typing import Callable
 
 from rules.common import _uid
 from rules.research.catalog import (
-    BUILDINGS, CHOAM_BRANCH, HARVESTER_WORKS, INTEL_AGENCY, MONUMENT, PASSIVE_BUILDING, SPICE_SILOS,
+    BUILDINGS, CHOAM_BRANCH, FUSION_PLANT, HARVESTER_WORKS, INTEL_AGENCY, MONUMENT, PASSIVE_BUILDING, SPICE_SILOS,
     K_ANNEX_ALL, K_ANNEX_COST, K_ATR_BEAUTY, K_ATR_CULT, K_ATR_MERC,
     K_CORR_ADMIN, K_CORR_DIP, K_CORR_GND, K_CORR_RES, K_CORR_SPY, K_CORR_TAX,
     K_ECAZ_ART, K_ECAZ_MYTHOS, K_ECAZ_NATIVE, K_ECAZ_POLART, K_ECAZ_STAND, K_ECAZ_TOUR,
-    K_FREM_DUNE, K_FREM_FAITH, K_FREM_HEG, K_FREM_SKY, K_FREM_TREK, K_GRIDEX,
+    K_FREM_DUNE, K_FREM_FAITH, K_FREM_HEG, K_FREM_SKY, K_FREM_TREK, K_FUSION, K_GRIDEX,
     K_HARK_BUTCH, K_HARK_FEAR, K_HARK_MARTIAL, K_HARK_SYM,
     K_INTEL_AGENCY, K_KNOW, K_MOD_PARTS, K_MONUMENT, K_SMUG_AEGIS, K_SMUG_BOSS,
     K_SMUG_CONT, K_SMUG_CRIM, K_SMUG_GUER, K_SMUG_LOOT, K_SMUG_UNDR, K_VERN_AUTODEF,
@@ -36,6 +36,7 @@ SILOS_DAYS = float(BUILDINGS[SPICE_SILOS]['build_days'])
 HARV_WORKS_DAYS = float(BUILDINGS[HARVESTER_WORKS]['build_days'])
 BRANCH_DAYS = float(BUILDINGS[CHOAM_BRANCH]['build_days'])
 AGENCY_DAYS = float(BUILDINGS[INTEL_AGENCY]['build_days'])
+FUSION_DAYS = float(BUILDINGS[FUSION_PLANT]['build_days'])
 
 
 @dataclass(frozen=True)
@@ -207,11 +208,12 @@ PLANS = {
         ),
     ),
     'Vernius': Plan(
-        (Offer(K_VERN_SEQ, GROW, 0, 56), KNOWLEDGE, Offer(K_VERN_NEURAL, GROW, 1, 50),
+        (Offer(K_VERN_SEQ, GROW, 0, 56), KNOWLEDGE, Offer(K_VERN_NEURAL, 45.0, 1, 52),
          SILOS, AGENCY, LOGISTICS, BRANCH),
         (
             Offer(K_VERN_EXCH, 45.5, 1, 50),
             Offer(K_VERN_WBAT, 44.5, 1, 48, when=below('fc_net', 15)),
+            Offer(K_FUSION, 48.0, FUSION_DAYS, 56, EV_GROW_ECON, when=below('fc_net', 8)),
             Offer(K_VERN_HOLISTIC, 44.5, 1, 46, when=structures(4)),
             Offer(K_VERN_SPICE, 45.0, 1, 50, when=structures(5)),
             Offer(K_VERN_AUTODEF, 44.5, 0, 48, when=structures(5)),

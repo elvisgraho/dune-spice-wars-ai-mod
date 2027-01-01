@@ -6,21 +6,24 @@ only (vanilla Vernius via `vgate` and non-Vernius factions pass straight through
   `PatentDev` and `BlackoutDev`, frequently obfuscating `WaterSellersContacts` ("Valuable Trinkets")
   or Vernius's own core techs (since `implInlineBlackoutDev` disables the tech for Vernius too!).
 - `PatentDev` (600 Solari, 5k Hegemony): requires Solari >= 1,400 so economy/army are never starved,
-  respects `AI_PatentDev_Amount`, and prioritizes high-demand universal techs (`WaterSellersContacts`
-  is #1, followed by CHOAM Integration, FuelCell/Energy, Knowledge/Expansion, and Vernius-origin
-  core slots), falling back deterministically to any other eligible researched tech.
-- `BlackoutDev` (20 Standing, 10k Hegemony, 1 use): requires Standing >= 220, `AI_BlackoutDev_Amount`
-  > 0, and `blackedOut.array.length < 1`. Enforces a HARD BAN on `WaterSellersContacts` and all
-  Vernius core techs, preferring high-impact rival techs (`StructuredWarehouses`, `SandDiplomacy`,
-  `PoliticalStrength`, `CounterMeasures`, etc.).
+  uses competitive mod cap `PATENT_MAX = 50` (not Medium-difficulty `AI_PatentDev_Amount`), and
+  prioritizes high-demand universal techs (`WaterSellersContacts` is #1, followed by CHOAM
+  Integration, FuelCell/Energy, Knowledge/Expansion, and Vernius-origin core slots), falling back
+  deterministically to any other eligible researched tech.
+- `BlackoutDev` (20 Standing, 10k Hegemony, 1 use): requires Standing >= 220, caps uses at
+  `min(BLACKOUT_MAX_USES, Const.getMapValue(AI_BlackoutDev_Amount_ByMap, mapSize))` (ignoring
+  Medium-difficulty `AI_BlackoutDev_Amount = 0` while still respecting 0-blackout Conquest maps).
+  Enforces a HARD BAN on `WaterSellersContacts` and all Vernius core techs, preferring high-impact
+  rival techs (`StructuredWarehouses`, `SandDiplomacy`, `PoliticalStrength`, `CounterMeasures`, etc.).
 """
 from rules.common import (
-    B, CN_RES_STANDING, FB, RES_SOLARI, _fcache_int, _log_ev, _uid, game_rows,
+    B, CN_RES_STANDING, FB, RES_SOLARI, _log_ev, _uid, const_index, game_rows,
 )
 from rules.factions.common import is_faction
 from rules.vgate import gate_site, vanilla_gate
 
 PATENT_MIN_SOLARI = 1400.0
+PATENT_MAX = 50
 BLACKOUT_MIN_STANDING = 220.0
 BLACKOUT_MAX_USES = 1
 
@@ -222,13 +225,11 @@ def build_vernius_patents(cx, helpers, new_ids):
     by_id = b.field(b.field(data_g, 'ability'), 'byId')
     fb.op('JNull', reg=by_id, offset='end')
 
-    # ---- 1. Smart PatentDev (600 Solari, 5k Hegemony) ----
-    max_pat = _fcache_int(fb, b, cx, 'AI_PatentDev_Amount', fac)
-    fb.op('JSLte', a=max_pat, b=b.const('i32', 0), offset='blackout')
+    # ---- 1. Smart PatentDev (600 Solari, 5k Hegemony; competitive cap PATENT_MAX) ----
     pat_arr = b.cast(fb.get(devs, 'patented', 'array'), 'hl.types.ArrayObj')
     pat_cnt_ok = _uid('vpco')
     fb.op('JNull', reg=pat_arr, offset=pat_cnt_ok)
-    fb.op('JSGte', a=b.field(pat_arr, 'length'), b=max_pat, offset='blackout')
+    fb.op('JSGte', a=b.field(pat_arr, 'length'), b=b.const('i32', PATENT_MAX), offset='blackout')
     fb.label(pat_cnt_ok)
     sol = b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))
     fb.op('JSLt', a=sol, b=b.const('f64', PATENT_MIN_SOLARI), offset='blackout')
@@ -259,14 +260,29 @@ def build_vernius_patents(cx, helpers, new_ids):
     _emit_try_use_dev(fb, b, cx, abilities, pat_ab, 'PatentDev', dev_target, ds2, p_head)
     _log_ev(fb, b, cx, helpers, 'vpat', [('f', fb.get(fac, 'kind')), ('dev', ds2), ('sol', sol)])
 
-    # ---- 2. Smart BlackoutDev (20 Standing, 10k Hegemony, 1 use) ----
+    # ---- 2. Smart BlackoutDev (20 Standing, 10k Hegemony, 1 use; respects map blackout cap) ----
     fb.label('blackout')
-    max_bo = _fcache_int(fb, b, cx, 'AI_BlackoutDev_Amount', fac)
+    max_bo = b.var_i32(BLACKOUT_MAX_USES)
+    bo_map_done = _uid('vbmd')
+    game = b.call('logic.ai.AILogic.get_game', 0)
+    fb.op('JNull', reg=game, offset=bo_map_done)
+    world = b.field(game, 'world')
+    fb.op('JNull', reg=world, offset=bo_map_done)
+    wdata = b.field(world, 'data')
+    fb.op('JNull', reg=wdata, offset=bo_map_done)
+    msize = b.field(wdata, 'mapSize')
+    fb.op('JNull', reg=msize, offset=bo_map_done)
+    map_bo_f = b.call('$Const.getMapValue', b.const('i32', const_index('AI_BlackoutDev_Amount_ByMap')), msize)
+    map_bo = fb.reg(cx.t('i32'))
+    fb.op('ToInt', dst=map_bo, src=map_bo_f)
+    fb.op('JSGte', a=map_bo, b=max_bo, offset=bo_map_done)
+    fb.op('Mov', dst=max_bo, src=map_bo)
+    fb.label(bo_map_done)
     fb.op('JSLte', a=max_bo, b=b.const('i32', 0), offset='end')
     bo_arr = b.cast(fb.get(devs, 'blackedOut', 'array'), 'hl.types.ArrayObj')
     bo_cnt_ok = _uid('vbco')
     fb.op('JNull', reg=bo_arr, offset=bo_cnt_ok)
-    fb.op('JSGte', a=b.field(bo_arr, 'length'), b=b.const('i32', BLACKOUT_MAX_USES), offset='end')
+    fb.op('JSGte', a=b.field(bo_arr, 'length'), b=max_bo, offset='end')
     fb.label(bo_cnt_ok)
     standing = b.call('ent.Faction.getResource', fac, b.const('i32', CN_RES_STANDING))
     fb.op('JSLt', a=standing, b=b.const('f64', BLACKOUT_MIN_STANDING), offset='end')

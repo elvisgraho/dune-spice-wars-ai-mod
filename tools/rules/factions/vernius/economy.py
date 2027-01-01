@@ -10,9 +10,15 @@ BOLIG_DIST_FINISH_BONUS = 25.0  # extra pure-district completion weight when com
 
 VERNIUS_FC_ADD = 15             # +15 FuelCell comfort threshold for Vernius's all-mechanical army (FC_LOW 35, FC_NEED 45)
 VERNIUS_FC_GROSS_FLOOR = 20     # matches quirks.FC_GROSS_TARGET (avoid double-counting critical FCF boost)
+VERNIUS_FC_CRIT = 10.0          # free FuelCell at/below which Vernius treats FuelCell Main Base buildings as critical
+VERNIUS_FC_LOW = 25.0           # free FuelCell below which Vernius strongly prioritizes Main_FusionPlant & Main_NeuralCore
 VERNIUS_FUSION_FC = 30          # free FuelCell below which Vernius prioritizes Main_FusionPlant (+MAINB_FUSION_BONUS)
-VERNIUS_NEURAL_CORE_HI = 75.0   # Main_NeuralCore boost when FuelCell < 35 or Knowledge < 25 (+1 FC & +2% Kn / NeuralNode)
-VERNIUS_NEURAL_CORE_BASE = 40.0 # Main_NeuralCore baseline boost once unlocked
+VERNIUS_FUSION_CRIT_ADD = 50.0  # extra Main_FusionPlant boost when fc <= 10 (atop MAINB_FUSION_BONUS + FC_FUSION_CRIT_BONUS)
+VERNIUS_FUSION_LOW_BONUS = 65.0 # total Main_FusionPlant FuelCell bonus when 10 < fc < 25
+VERNIUS_NEURAL_CORE_CRIT = 135.0  # Main_NeuralCore boost when fc <= 10 (45 + 135 = 180: beats Vats/SpiceLab/Research/Intel)
+VERNIUS_NEURAL_CORE_LOW = 115.0   # Main_NeuralCore boost when 10 < fc < 25 (45 + 115 = 160: beats SpiceLab/Research/Intel)
+VERNIUS_NEURAL_CORE_HI = 95.0     # Main_NeuralCore boost when 25 <= fc < 35 or Knowledge < 25 (+1 FC & +2% Kn / NeuralNode)
+VERNIUS_NEURAL_CORE_BASE = 55.0   # Main_NeuralCore baseline boost once unlocked
 VERNIUS_NC_FC_MAX = 35.0        # free FuelCell threshold for high Main_NeuralCore priority
 VERNIUS_NC_KN_MAX = 25.0        # net Knowledge/day threshold for high Main_NeuralCore priority
 VERNIUS_SPICE_LAB_HI = 65.0     # Main_SpiceLaboratory boost when exploiting Spice (+2 Kn/field, -2 FC V_Harvester)
@@ -69,15 +75,26 @@ def emit_vernius_fcf_bonus(fb, b, cx, fac, res, fc_low, fc_low_bonus, fc_need, f
 
 def emit_vernius_main_bonus(fb, b, cx, fac, ks, res, fusion_fc, fusion_bonus):
     """Prioritize Vernius's signature Main Base FuelCell/Knowledge buildings (`Main_NeuralCore`,
-    `Main_SpiceLaboratory`) and extend `Main_FusionPlant` priority up to `VERNIUS_FUSION_FC`."""
+    `Main_SpiceLaboratory`) and escalate `Main_FusionPlant` across Vernius's FuelCell crisis/comfort tiers."""
     u = _uid('vmb')
-    done, chk_sl, chk_fp, nc_hi, sl_hi = u + 'd', u + 's', u + 'f', u + 'nh', u + 'sh'
+    done, chk_sl, chk_fp = u + 'd', u + 's', u + 'f'
+    nc_crit, nc_low, nc_hi, sl_hi = u + 'nc', u + 'nl', u + 'nh', u + 'sh'
+    fp_crit, fp_mid, fp_low, fp_hi = u + 'fc', u + 'fm', u + 'fl', u + 'fh'
     is_faction(fb, b, cx, fac, 'Vernius', done)
     # 1. Main_NeuralCore (+1 FuelCell & +2% Knowledge per connected NeuralNode)
     emit_is_kind(fb, b, ks, 'Main_NeuralCore', chk_sl)
-    fb.op('JSLt', a=emit_res_net(fb, b, fac, RES_FUEL), b=b.const('f64', VERNIUS_NC_FC_MAX), offset=nc_hi)
+    nc_fc = emit_res_net(fb, b, fac, RES_FUEL)
+    fb.op('JSLte', a=nc_fc, b=b.const('f64', VERNIUS_FC_CRIT), offset=nc_crit)
+    fb.op('JSLt', a=nc_fc, b=b.const('f64', VERNIUS_FC_LOW), offset=nc_low)
+    fb.op('JSLt', a=nc_fc, b=b.const('f64', VERNIUS_NC_FC_MAX), offset=nc_hi)
     fb.op('JSLt', a=emit_res_net(fb, b, fac, RES_KNOWLEDGE), b=b.const('f64', VERNIUS_NC_KN_MAX), offset=nc_hi)
     fb.op('Add', dst=res, a=res, b=b.const('f64', VERNIUS_NEURAL_CORE_BASE))
+    fb.op('JAlways', offset=done)
+    fb.label(nc_crit)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', VERNIUS_NEURAL_CORE_CRIT))
+    fb.op('JAlways', offset=done)
+    fb.label(nc_low)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', VERNIUS_NEURAL_CORE_LOW))
     fb.op('JAlways', offset=done)
     fb.label(nc_hi)
     fb.op('Add', dst=res, a=res, b=b.const('f64', VERNIUS_NEURAL_CORE_HI))
@@ -92,12 +109,24 @@ def emit_vernius_main_bonus(fb, b, cx, fac, ks, res, fusion_fc, fusion_bonus):
     fb.label(sl_hi)
     fb.op('Add', dst=res, a=res, b=b.const('f64', VERNIUS_SPICE_LAB_HI))
     fb.op('JAlways', offset=done)
-    # 3. Main_FusionPlant extended Vernius comfort window (fusion_fc <= fcn < VERNIUS_FUSION_FC)
+    # 3. Main_FusionPlant: critical push (fcn <= 10), strong low-FC push (10 < fcn < 25), comfort window (25 <= fcn < 30)
     fb.label(chk_fp)
     emit_is_kind(fb, b, ks, 'Main_FusionPlant', done)
     emit_dfuel_active(fb, b, cx, fac, miss_lbl=done)
     fcn = emit_res_net(fb, b, fac, RES_FUEL)
-    fb.op('JSLt', a=fcn, b=b.const('f64', fusion_fc), offset=done)
     fb.op('JSGte', a=fcn, b=b.const('f64', VERNIUS_FUSION_FC), offset=done)
+    fb.op('JSLte', a=fcn, b=b.const('f64', VERNIUS_FC_CRIT), offset=fp_crit)
+    fb.op('JSLt', a=fcn, b=b.const('f64', fusion_fc), offset=fp_mid)
+    fb.op('JSLt', a=fcn, b=b.const('f64', VERNIUS_FC_LOW), offset=fp_low)
+    fb.label(fp_hi)
     fb.op('Add', dst=res, a=res, b=b.const('f64', fusion_bonus))
+    fb.op('JAlways', offset=done)
+    fb.label(fp_low)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', VERNIUS_FUSION_LOW_BONUS))
+    fb.op('JAlways', offset=done)
+    fb.label(fp_mid)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', VERNIUS_FUSION_LOW_BONUS - fusion_bonus))
+    fb.op('JAlways', offset=done)
+    fb.label(fp_crit)
+    fb.op('Add', dst=res, a=res, b=b.const('f64', VERNIUS_FUSION_CRIT_ADD))
     fb.label(done)
