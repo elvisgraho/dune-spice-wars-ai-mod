@@ -37,8 +37,9 @@ from rules.armyclaims import _bk_target
 from rules.common import (
     B, BK_OPS, BKD_T, FB, RES_INTEL, RES_SOLARI, SURV_T, _global_map, _log_ev, _new_array, _state, _throttle, _uid,
 )
+from rules.factions.common import is_faction
 from rules.opsbrain.designate import kit_due, kit_preparer
-from rules.opsbrain.loadouts import base_defense_flags, keep_defense
+from rules.opsbrain.loadouts import base_defense_flags, keep_defense, require_drop_recipient
 from rules.opsbrain.missions import _assassination
 
 KEEP_BK = ('MSupplyDrop', 'CellSearch', 'MCeaseFire', 'MGearSabotage', 'MOrbitalStrike', 'MInterdictionZone',
@@ -245,6 +246,11 @@ def _campaign_buyable(fb, b, cx, mm, fac, mission, no, *, planning=False):
     """Check the faction's mission list and actual quote. Planning can anticipate campaign Guild staffing,
     but a cancellation must wait until the replacement is unlocked."""
     u = _uid('kq')
+    if mission == 'MSupplyDrop':
+        # A Vernius campaign must not budget for or evict an op for a drop the buyer will refuse.
+        is_faction(fb, b, cx, fac, 'Vernius', u + 'price')
+        require_drop_recipient(fb, b, cx, fac, no)
+        fb.label(u + 'price')
     avm = b.call('logic.faction.MissionManager.getAvailableMissions', mm)
     fb.op('JNull', reg=avm, offset=no)
     avc = b.call('hl.types.ArrayObj.copy', avm)  # the engine's mission arrays are shared statics

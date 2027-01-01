@@ -59,6 +59,16 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Vernius operations (offline only, `vernius-operations-79`).** In `b240f40b26`
+  the level-two campaign had infantry, Guild 1, two free slots and 349 Intel at
+  g5636–5646. The house loadout introduced in `3dc0fc6` filtered out Supply Drop
+  before campaign scoring. In `2013b335c7` the Ixian Core was under attack when
+  Vernius offered only Ambient Connection at g3638 and g4180. Both offers led
+  to preparation with no intervening cast. Check `opbuy` → `ophold` → `sdrop`
+  against infantry arrivals, kit delays and supply losses. Check that home alerts
+  stop new Ambient purchases and that keeping a copy for later off-grid combat
+  leaves room for defense. Guild level fell to zero during the attack, so Intel
+  savings alone may leave EMP locked. No post-change match has been run.
 - **Early border staging (offline only).** The early target selector previously let
   any shared border qualify the rival's distant interior villages. Check peaceful
   `ebully` picks against the actual exposed border and the `pdec` village. Watch

@@ -562,6 +562,13 @@ proposing an action; it cannot grant permission to move another mission's army.
     Affordability still uses the engine quote, ignoring resources with no charge.
     Campaigns cannot evict these held defenses to free a slot. Cell Search can still
     take a protected slot as a last resort. Spending at home can delay the next strike.
+  - **Vernius operations.** The Ixian Core already tethers nearby drones. During a
+    main-base alert, defer new Ambient Connection purchases. Keep an unused copy
+    through the 15-day sweep for off-grid fights. A campaign or Cell Search can
+    still reclaim that slot. Buy Supply Drop for a level-two campaign or, outside
+    a home alert, a fresh request from a payable Annex beyond supply reach.
+    Before budgeting for a new drop, freeing a slot or buying it, require a
+    controllable non-mechanical ground fighter with supply capacity.
   - [Smugglers extraction](../tools/rules/factions/smugglers/operations.py) assesses the battle
     at the fight or siege target and the rescue at the region's village. Count nearby owned
     ground combat troops in the siege zone or fighting in the field. Check the walk to the

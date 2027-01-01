@@ -226,11 +226,11 @@ def build_ops_buy(cx, helpers, new_ids):
     _assassination(fb, b, fac, 'ncs')
     emit('CellSearch')
     fb.label('ncs')
-    _wants_for(fb, b, cx, fac, state, emit)
     # Preserve the same defensive choices through every offensive filter. The
     # engine quote and the separate Atreides Cease Fire reserve still apply.
     defense = base_defense_flags(fb, b, cx, fac, state)
     in_siege, mech = defense
+    _wants_for(fb, b, cx, fac, state, emit, in_siege=in_siege)
     land_need = kit_land_target(fb, b, cx, fac)
     # base-kill ops (common.BK_OPS, user: the base attack uses ops its members prepare, never stacked): candidates
     # for the member that prepares the kit: plan level >= 2 (our own) and the first faction publicly at war with the

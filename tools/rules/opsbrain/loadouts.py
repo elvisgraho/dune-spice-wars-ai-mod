@@ -6,12 +6,14 @@ added by other mods stay under vanilla control. Shared by buying and Supply Drop
 from rules import bkstate as bks
 from rules.budget import CF_INTEL
 from rules.common import (
-    B, BK_OPS, FB, OPS_W, OPS_W_STEP, RES_INTEL, SD_WANT_T, _army_loop, _global_map, _state, _uid, game_rows,
+    B, BK_OPS, FB, OPS_W, OPS_W_STEP, RES_INTEL, SD_WANT_T, _age, _army_loop, _global_map,
+    _my_armies, _state, _uid, game_rows,
 )
 from rules.factions.espionage import WANTS
 from rules.opsbrain.designate import kit_land_target, land_level
 from rules.opsbrain.kinds import GENERIC_WANTS
 from rules.opsbrain.missions import _assassination, mission_present
+from rules.world import _is_assassin
 
 
 CF_SIEGE_ETA_S = 60.0  # s (2 days): under own_base_siege, only block defensive ops for Cease Fire when reachable this soon
@@ -22,7 +24,6 @@ OPS_VANILLA = ('CellSearch', 'InfiltrationCells', 'Assassination', 'MMaraudersRa
 BASEDEF_BUY_OPS = (
     'MCeaseFire', 'MCommunicationJamming', 'MHiddenBackdoor', 'MEMPBomb', 'MSandCloak',
     'MPoisonReserves', 'MCombatDrugs', 'MToxicVapors', 'MInterdictionZone', 'MSleeperAgents',
-    'MAmbientConnection',
 )
 
 
@@ -143,8 +144,27 @@ def _at_war(fb, b, cx, fac, state):
     return war
 
 
-def _wants_for(fb, b, cx, fac, state, emit):
-    """Emit the matching loadout in rank order, evaluating each condition once."""
+def require_drop_recipient(fb, b, cx, fac, skip):
+    """A mech-only roster cannot use a drop. Match the campaign foothold supply scan."""
+    loop = _uid('sdr')
+    armies, n = _my_armies(fb, b, fac, skip)
+    a = _army_loop(fb, b, armies, n, fb.reg(cx.t('i32')), loop, skip)
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=loop)
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', a), offset=loop)
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset=loop)
+    fb.op('JFalse', cond=b.call('ent.Unit.hasControl', a), offset=loop)
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=b.const('f64', 0), offset=loop)
+    _is_assassin(fb, b, cx, a, loop)
+
+
+def _require_annex_request(fb, b, cx, fac, state, skip):
+    age = _age(fb, b, cx, _global_map(fb, b, cx, 'sdwant'), fac, b.field(state, 'time'), skip)
+    fb.op('JSLt', a=age, b=b.const('f64', 0), offset=skip)
+    fb.op('JSGt', a=age, b=b.const('f64', SD_WANT_T), offset=skip)
+
+
+def _wants_for(fb, b, cx, fac, state, emit, *, in_siege=None):
+    """Filter offers at purchase time. Scoring only ranks missions in the filtered map."""
     kind = b.cast(fb.get(fac, 'kind'), 'String')
     done = _uid('wf')
     fb.op('JNull', reg=kind, offset=done)
@@ -156,10 +176,25 @@ def _wants_for(fb, b, cx, fac, state, emit):
         war = None
         for rank, (mid, cond) in enumerate(wants):
             skip = done + 'c' + str(fk_) + mid
-            if cond == 'war':
+            if cond in ('war', 'field_war'):
                 if war is None:
                     war = _at_war(fb, b, cx, fac, state)
                 fb.op('JFalse', cond=war, offset=skip)
+                if cond == 'field_war' and in_siege is not None:
+                    # The Ixian Core already tethers its defenders.
+                    fb.op('JTrue', cond=in_siege, offset=skip)
+            elif cond == 'supply':
+                if in_siege is None:
+                    # The campaign and Annex scores below already cover every requested drop.
+                    continue
+                annex, check = _uid('sda'), _uid('sdc')
+                bks.plan_level_below(fb, b, cx, fac, 2, annex)
+                fb.op('JAlways', offset=check)
+                fb.label(annex)
+                fb.op('JTrue', cond=in_siege, offset=skip)
+                _require_annex_request(fb, b, cx, fac, state, skip)
+                fb.label(check)
+                require_drop_recipient(fb, b, cx, fac, skip)
             elif cond is not None:
                 raise ValueError(f'Unknown loadout condition {cond!r} for {fk_}.{mid}')
             emit(mid, rank)
@@ -214,12 +249,7 @@ def ops_scores(fb, b, cx, res, fac):
     # bought Combat Drugs / Scavenger Team with its 100 Intel while Pelesek sat out of reach at Authority 500, 153731)
     sdw = _uid('sdw')
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('MSupplyDrop')), offset=sdw)
-    wv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdwant'), fb.dyn(fac))
-    fb.op('JNull', reg=wv, offset=sdw)
-    wq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=wq, src=wv)
-    fb.op('Sub', dst=wq, a=b.field(state, 'time'), b=wq)
-    fb.op('JSGt', a=wq, b=b.const('f64', SD_WANT_T), offset=sdw)
+    _require_annex_request(fb, b, cx, fac, state, sdw)
     b.call('haxe.ds.StringMap.set', res, fb.string('MSupplyDrop'), fb.dyn(b.const('f64', OPS_W + 3 * OPS_W_STEP)))
     fb.label(sdw)
     for mid, sc in (('MDefenseSabotage', OPS_W + OPS_W_STEP), ('MAdministrativeBurden', 10)):
@@ -300,12 +330,7 @@ def emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1, in_si
     fb.op('Bool', dst=tw_sd, value=False)
     fb.op('JTrue', cond=lvl2, offset=u + 'sdy')
     fb.op('JTrue', cond=k_ph1, offset=u + 'sdy')
-    sdv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'sdwant'), fb.dyn(fac))
-    fb.op('JNull', reg=sdv, offset=u + 'sdd')
-    sdq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=sdq, src=sdv)
-    fb.op('Sub', dst=sdq, a=b.field(state, 'time'), b=sdq)
-    fb.op('JSGt', a=sdq, b=b.const('f64', SD_WANT_T), offset=u + 'sdd')
+    _require_annex_request(fb, b, cx, fac, state, u + 'sdd')
     fb.label(u + 'sdy')
     fb.op('Bool', dst=tw_sd, value=True)
     fb.label(u + 'sdd')

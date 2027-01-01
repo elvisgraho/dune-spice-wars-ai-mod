@@ -9,7 +9,7 @@
   optional (per gauge kind) operation lists become empty for every target. Logs `opgate` (f, s, k siege action,
   n dropped) once per target per OPG_LOG s.
 Our casts: rules/opsbrain/casting.py (triggers), rules/sdrop.py (Supply Drop)."""
-from rules.common import *  # noqa: F401,F403
+from rules.common import B, FB, VANILLA_FACTIONS, _global_map, _log_ev, _new_array, _throttle, _uid, game_rows
 from rules.opsbrain.loadouts import OPS_VANILLA, WANTS, WANTS_DEFAULT, _ops_mission
 from rules.vgate import vanilla_gate_path
 
@@ -17,11 +17,11 @@ OPG_LOG = 120  # s between `opgate` rows per target (a refused launch re-fires e
 # Held ops the 15 day sweep never cancels: the base-kill kit, campaign Supply Drop (`MSupplyDrop`), and every loadout op
 # priced >= OPS_KEEP_INTEL Intel (a sweep refunds at Mission_Refund_Ratio 0.5, so each 15 day cycle of an unused
 # 200-500 Intel op burned half its price: killplan 153731, Atreides' Cease Fire held g3854-4218 and refunded, rebought;
-# Fremen / Smugglers cycled Decoy Thumper, Extraction Network ... with ~0 Intel income). Cheaper situational ops keep
-# cycling: that frees their slot and costs 50 Intel.
+# Fremen / Smugglers cycled Decoy Thumper, Extraction Network ... with ~0 Intel income). Keep Ambient Connection
+# ready for the next off-grid fight. The slot arbiter can still replace it for a campaign or Cell Search.
 OPS_KEEP_INTEL = 200
 OPS_KEPT = tuple(dict.fromkeys(
-    ['MDefenseSabotage', 'MGearSabotage', 'MSupplyDrop', 'MEMPBomb'] +
+    ['MDefenseSabotage', 'MGearSabotage', 'MSupplyDrop', 'MEMPBomb', 'MAmbientConnection'] +
     [mid for ws in list(WANTS.values()) + [WANTS_DEFAULT] for mid, _ in ws
      for r in game_rows('mission') if r['id'] == mid
      for q in r.get('cost', []) if q['res'] == 'Intel' and q['qty'] >= OPS_KEEP_INTEL]))
@@ -230,7 +230,8 @@ def build_ops_keep(cx, new_ids):
     """ops-keep: Spying.regularUpdate cancels and refunds every held complete mission its filter (`!isSpecialMission`,
     a static closure) passes once it has been held AI_Spying_MaximumOperationTime days: a finished Defense Breaches
     went uncast between its purchase and the base-kill go. The closure becomes a wrapper that also rejects
-    OPS_KEPT (the base-kill kit and every loadout op priced from OPS_KEEP_INTEL Intel: the sweep refunds at half price), so the sweep neither times nor cancels them. Evidence
+    OPS_KEPT (campaign kit, Ambient Connection and loadout ops priced from OPS_KEEP_INTEL Intel),
+    so the sweep neither times nor cancels them. Evidence
     20261217-004150 `ophold`: Fremen and Smugglers each held MGearSabotage 428-432 s (~15 d) and it vanished, three
     cycles in a row, one unused at the 1315 go (the kit strike's -30% gun power never landed)."""
     caller = cx.fn('logic.ai.Spying.regularUpdate')
