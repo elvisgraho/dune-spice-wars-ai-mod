@@ -59,6 +59,15 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Main-base operations (offline only).** In `20270101-113728-b0c46f99-468528ed5f`,
+  Fremen committed at Tabr at `g=5482`. At `5510` they held four operations with
+  seven slots and none preparing. At `5535`, `opbuy` dropped Hiding Tracks
+  (100 Intel before discounts) with 171 Intel and a 150 Intel campaign reserve.
+  It appeared in `started` at `5632`. Tabr fell at `5645`. Check `opbuy home=true`
+  against `ophold`, `opcell` and `opcast why=basedef` for earlier use and watch for
+  slower campaign preparation. In `20270101-111854-6f9a1ca1-f9995f972c`, Carthag's
+  defensive casts at `6382` and `6412` reported `lr=0` because logging truncated
+  fractional life. Use the new `hp` percentage and check regional troop counts.
 - **Campaign recruit routes (offline only).** In `20270101-012216-4a75df94-bf64c4cd02`,
   35 `rpoint why=camp` rows named an Airfield, including Harkonnen's 132692 at
   `g=6700`. These rows record selections only. Check actual arrivals when a forward

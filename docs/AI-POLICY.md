@@ -553,6 +553,12 @@ proposing an action; it cannot grant permission to move another mission's army.
     When the first choice costs more than 100 base Intel and remains on offer, protect its
     current quote. Decoy Thumper qualifies for Fremen alone. Atreides has a separate Cease
     Fire reserve. Defense, assassination priorities and urgent Supply Drops keep their exemptions.
+    During an actual or imminent main-base siege, keep the operations that receive a
+    defense score through the offensive campaign and assassination spending filters.
+    EMP needs a visible hostile mechanical unit near a base for this exemption.
+    Affordability still uses the engine quote, ignoring resources with no charge.
+    Campaigns cannot evict these held defenses to free a slot. Cell Search can still
+    take a protected slot as a last resort. Spending at home can delay the next strike.
   - [Smugglers extraction](../tools/rules/factions/smugglers/operations.py) assesses the battle
     at the fight or siege target and the rescue at the region's village. Count nearby owned
     ground combat troops in the siege zone or fighting in the field. Check the walk to the
@@ -579,6 +585,10 @@ proposing an action; it cannot grant permission to move another mission's army.
     Cease Fire and jamming block both operations and Defense Breaches. During a live level-two
     muster, hold Defense Sabotage if Defense Breaches is ready and the faction has recently
     confirmed it can reach that base.
+    When defending a base, Smugglers can jam an EMP affecting their guns. Poison the
+    Reserves needs two nearby attackers losing supply in the base region. Combat Drugs
+    and Sleeper Agents count participants in that region. Toxic Vapors weighs the
+    risk to friendly infantry throughout the region against damage to nearby attackers.
   - [Harkonnen combat missions](../tools/rules/factions/harkonnen/operations.py) skip
     Cease Fire and effects already active in the zone. Combat Drugs requires two local
     infantry in a field fight or three inside the base assault ring. At a base, count

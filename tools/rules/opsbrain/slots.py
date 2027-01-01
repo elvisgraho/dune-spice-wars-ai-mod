@@ -15,7 +15,7 @@ missions once and then answers the requests in priority order, one cancellation 
      so vanilla buys it (killplan 165117: Harkonnen at Landsraad 2 from g1820 held 5 of 5 slots, Decoy Thumper / Supply Drop /
      Scavenger Team / Combat Drugs, `opbuy` offered Defense Breaches every 120 s, the go waited its 600 s kit wait out and
      the kit started at g2152, 60 s after a slot freed by itself).
-The victim is the newest held op outside `KEEP_BK` (plan / defence ops); the assassination response falls back to the
+The victim is the newest held op outside `KEEP_BK` and active home defense. The assassination response falls back to the
 newest held op of any kind when every held one is protected. Vapors and the casting triggers never request a slot: they
 cast what is held, and the arbiter runs before them, so a cancelled op is out of their `lst`.
 
@@ -34,18 +34,15 @@ the last row.
 """
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
-from rules.common import *  # noqa: F401,F403
+from rules.common import (
+    B, BK_OPS, BKD_T, FB, RES_INTEL, RES_SOLARI, SURV_T, _global_map, _log_ev, _new_array, _state, _throttle, _uid,
+)
 from rules.opsbrain.designate import kit_due, kit_preparer
+from rules.opsbrain.loadouts import base_defense_flags, keep_defense
+from rules.opsbrain.missions import _assassination
 
 KEEP_BK = ('MSupplyDrop', 'CellSearch', 'MCeaseFire', 'MGearSabotage', 'MOrbitalStrike', 'MInterdictionZone',
            'MCombatDrugs', 'MSleeperAgents') + BK_OPS  # never the victim of the campaign requests (Defense Sabotage is half the kit)
-
-
-def _assassination(fb, b, fac, none):
-    """Jump to `none` unless an assassination against fac is detected (stateData.assassinationDetected non-empty)."""
-    det = b.cast(fb.get(fac, 'stateData', 'assassinationDetected', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=det, offset=none)
-    fb.op('JSLte', a=b.field(det, 'length'), b=b.const('i32', 0), offset=none)
 
 
 def _not_id(fb, b, mi, mid, no):
@@ -53,10 +50,10 @@ def _not_id(fb, b, mi, mid, no):
     fb.op('JNotEq', a=b.call('String.__compare', mi, fb.dyn(fb.string(mid))), b=b.const('i32', 0), offset=no)
 
 
-def _scan(fb, b, cx, mm, lst):
+def _scan(fb, b, cx, fac, mm, lst, slots):
     """One pass over the started missions and the held (complete, unused) ones: n slots used, cs_s / cs_h a Cell Search
     started / held (cs_m the held one), sd a Supply Drop started or held, kt Defense Breaches started or held, low the
-    newest held op, lbk the newest held op outside KEEP_BK. Returns (n, cs_s, cs_h, cs_m, sd, kt, low, lbk)."""
+    newest held op, lbk the newest expendable op. Returns (n, cs_s, cs_h, cs_m, sd, kt, low, lbk)."""
     i32, mt = cx.t('i32'), cx.t('logic.faction.Mission')
     n, cs_s, cs_h, sd, kt, i = (fb.reg(i32) for _ in range(6))
     for r in (n, cs_s, cs_h, sd, kt):
@@ -71,6 +68,12 @@ def _scan(fb, b, cx, mm, lst):
     for k_, arr in enumerate((started, lst)):
         u = f'sa{k_}'
         fb.op('JNull', reg=arr, offset=u + 'd')
+        if k_:
+            # Only a full inventory can trigger eviction. Include used entries in this
+            # cheap upper bound, then count actual unused ones in the loop below.
+            capacity = fb.reg(i32)
+            fb.op('Add', dst=capacity, a=n, b=b.field(arr, 'length'))
+            defense = base_defense_flags(fb, b, cx, fac, _state(fb, b, cx), capacity=(capacity, slots))
         fb.op('Mov', dst=i, src=b.const('i32', 0))
         b.loop_head(u)
         fb.op('JSGte', a=i, b=b.field(arr, 'length'), offset=u + 'd')
@@ -98,6 +101,7 @@ def _scan(fb, b, cx, mm, lst):
             for kid in KEEP_BK:
                 fb.op('JEq', a=b.call('String.__compare', mi, fb.dyn(fb.string(kid))), b=b.const('i32', 0),
                       offset=u + 'c')
+            keep_defense(fb, cx, defense, mi, u + 'c')
             fb.op('Mov', dst=lbk, src=m)
             fb.label(u + 'c')
         fb.op('JAlways', offset=u)
@@ -289,7 +293,7 @@ def build_drop_budget(cx):
     fb.op('JNull', reg=complete, offset='done')
     # The next mission query inside _scan overwrites the engine's shared result array.
     held = b.call('hl.types.ArrayObj.copy', complete)
-    n, cs_s, cs_h, _, sd, _, _, expendable = _scan(fb, b, cx, mm, held)
+    n, cs_s, cs_h, _, sd, _, _, expendable = _scan(fb, b, cx, fac, mm, held, sl)
     fb.op('JSGt', a=sd, b=b.const('i32', 0), offset='yes')
     _assassination(fb, b, fac, 'capacity')
     fb.op('JSGt', a=cs_s, b=b.const('i32', 0), offset='capacity')
@@ -319,7 +323,7 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     fb.op('Mov', dst=ndet, src=b.field(det, 'length'))
     fb.label('sa_nd')
     sl = b.call('logic.faction.MissionManager.getOperationNbSlots', mm)
-    n, cs_s, cs_h, cs_m, sd, kt, low, lbk = _scan(fb, b, cx, mm, lst)
+    n, cs_s, cs_h, cs_m, sd, kt, low, lbk = _scan(fb, b, cx, fac, mm, lst, sl)
     nofb, fbk = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))  # fbk 1: the response took a protected op (every held one was)
     fb.op('Mov', dst=nofb, src=b.const('i32', 0))
     fb.op('Mov', dst=fbk, src=b.const('i32', 0))

@@ -11,8 +11,7 @@ from rules.common import (
 from rules.factions.espionage import WANTS
 from rules.opsbrain.designate import kit_land_target, land_level
 from rules.opsbrain.kinds import GENERIC_WANTS
-from rules.opsbrain.missions import mission_present
-from rules.opsbrain.slots import _assassination
+from rules.opsbrain.missions import _assassination, mission_present
 
 
 CF_SIEGE_ETA_S = 60.0  # s (2 days): under own_base_siege, only block defensive ops for Cease Fire when reachable this soon
@@ -22,7 +21,7 @@ OPS_VANILLA = ('CellSearch', 'InfiltrationCells', 'Assassination', 'MMaraudersRa
 
 BASEDEF_BUY_OPS = (
     'MCeaseFire', 'MCommunicationJamming', 'MEMPBomb', 'MSandCloak',
-    'MPoisonReserves', 'MCombatDrugs', 'MToxicVapors', 'MInterdictionZone',
+    'MPoisonReserves', 'MCombatDrugs', 'MToxicVapors', 'MInterdictionZone', 'MSleeperAgents',
 )
 
 
@@ -80,11 +79,46 @@ def _build_base_mech_threat(cx):
     return fb.build()
 
 
-def base_mech_threat(fb, cx, fac, state, yes):
-    """Jump to `yes` when a visible at-war mechanical combat unit is within SIEGE_NEAR_R of an owned active Main Base."""
-    hit = fb.reg(cx.t('bool'))
-    fb.op('Call2', dst=hit, fun=cx.emit_once('op_base_mech_threat', _build_base_mech_threat), arg0=fac, arg1=state)
-    fb.op('JTrue', cond=hit, offset=yes)
+def base_defense_flags(fb, b, cx, fac, state, *, capacity=None):
+    """Read home danger once per pass. Only look for mechanical attackers during a siege."""
+    u = _uid('bdf')
+    siege, mech = b.var_bool(), b.var_bool()
+    if capacity is not None:
+        used, slots = capacity
+        fb.op('JSLt', a=used, b=slots, offset=u)
+    bks.own_base_siege(fb, b, cx, fac, u + 'yes')
+    fb.op('JAlways', offset=u)
+    fb.label(u + 'yes')
+    fb.op('Bool', dst=siege, value=True)
+    fb.op('Call2', dst=mech, fun=cx.emit_once('op_base_mech_threat', _build_base_mech_threat), arg0=fac, arg1=state)
+    fb.label(u)
+    return siege, mech
+
+
+def _build_defense_op(cx):
+    """Match the missions receiving the home-defense score, including EMP's target requirement."""
+    fb = FB(cx, [cx.t('String'), cx.t('bool')], cx.t('bool'))
+    b = B(fb)
+    for mid in BASEDEF_BUY_OPS:
+        fb.op('JEq', a=b.call('String.__compare', 0, fb.dyn(fb.string(mid))), b=b.const('i32', 0),
+              offset='mech' if mid == 'MEMPBomb' else 'yes')
+    fb.op('Ret', ret=b.var_bool(False))
+    fb.label('mech')
+    fb.op('Ret', ret=1)
+    fb.label('yes')
+    fb.op('Ret', ret=b.var_bool(True))
+    return fb.build()
+
+
+def keep_defense(fb, cx, flags, mid, keep):
+    """Skip an offensive spending restriction for a home-defense candidate."""
+    siege, mech = flags
+    done = _uid('bdk')
+    fb.op('JFalse', cond=siege, offset=done)
+    ok = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=ok, fun=cx.emit_once('op_defense', _build_defense_op), arg0=mid, arg1=mech)
+    fb.op('JTrue', cond=ok, offset=keep)
+    fb.label(done)
 
 
 def _at_war(fb, b, cx, fac, state):
@@ -208,11 +242,8 @@ def ops_scores(fb, b, cx, res, fac):
     # Gate MEMPBomb's siege boost on a visible mechanical threat near an owned Main Base so infantry-only sieges
     # prioritize usable ops (MInterdictionZone, MSandCloak, MCommunicationJamming, MPoisonReserves, MCombatDrugs, MToxicVapors).
     bdsc = _uid('bds')
-    bks.own_base_siege(fb, b, cx, fac, bdsc + 'y')
-    fb.op('JAlways', offset=bdsc)
-    fb.label(bdsc + 'y')
-    bd_mech = fb.reg(cx.t('bool'))
-    fb.op('Call2', dst=bd_mech, fun=cx.emit_once('op_base_mech_threat', _build_base_mech_threat), arg0=fac, arg1=state)
+    siege, bd_mech = base_defense_flags(fb, b, cx, fac, state)
+    fb.op('JFalse', cond=siege, offset=bdsc)
     for rank, mid in enumerate(BASEDEF_BUY_OPS):
         skd = _uid('bdo')
         if mid == 'MEMPBomb':
@@ -224,7 +255,7 @@ def ops_scores(fb, b, cx, res, fac):
     fb.label(bdsc)
 
 
-def emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1, post_keep):
+def emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1, in_siege, post_keep):
     """Protect the selected house's first choice only while it is actually on offer.
 
     Defense, victory, active-race cells and urgent Supply Drops retain priority.
@@ -232,7 +263,7 @@ def emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1, post_
     u = _uid('tws')
     end = u + 'end'
     fb.op('JNull', reg=top, offset=end)
-    bks.own_base_siege(fb, b, cx, fac, end)  # never starve defensive ops while our own Main Base is under siege
+    fb.op('JTrue', cond=in_siege, offset=end)
     twm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=twm, offset=end)
     twi = fb.reg(cx.t('f64'))
@@ -309,7 +340,7 @@ def emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1, post_
     fb.label(end)
 
 
-def emit_cf_reserve(fb, b, cx, fac, res, dids, k_ph1, knm, post_keep, land_agents_fn):
+def emit_cf_reserve(fb, b, cx, fac, res, dids, k_ph1, knm, in_siege, post_keep, land_agents_fn):
     """Atreides Cease Fire Intel reserve (CF_INTEL) when MCeaseFire is unheld and unlocked (or actively climbing at peace).
 
     Never freezes Intel while MCeaseFire is locked and not climbing (ILandsraad < 2 without >= 2 agents), or while
@@ -324,13 +355,6 @@ def emit_cf_reserve(fb, b, cx, fac, res, dids, k_ph1, knm, post_keep, land_agent
     cmm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=cmm, offset=end)
     mission_present(fb, b, cx, cmm, 'MCeaseFire', end)
-    in_siege = fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=in_siege, value=False)
-    bks.own_base_siege(fb, b, cx, fac, u + 'sy')
-    fb.op('JAlways', offset=u + 'sd')
-    fb.label(u + 'sy')
-    fb.op('Bool', dst=in_siege, value=True)
-    fb.label(u + 'sd')
     ll = land_level(fb, b, cx, fac)
     need = kit_land_target(fb, b, cx, fac)
     fb.op('JSGte', a=ll, b=need, offset=u + 'go')

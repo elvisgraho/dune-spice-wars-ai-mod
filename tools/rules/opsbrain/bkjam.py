@@ -9,7 +9,7 @@ cast ends the trait, so the next pass finds none: no recast. Row `opcast` op MCo
 Section of the ops tick (casting.py `build_ops`, after the base-kill kit ops); the cast helper is casting.py's `o_.cast`."""
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
-from rules.common import *  # noqa: F401,F403
+from rules.common import BK_LIVE_T, _fac_map, _global_map, _uid
 
 
 def _bk_cf_jam(fb, b, cx, o_, lst, fac, t):
@@ -56,10 +56,12 @@ def _basedef_jam(fb, b, cx, o_, mjam, fac, t, se, bz, hpow, n_host, lr, miss, ca
     fb.op('JSGt', a=q, b=t, offset=miss)
     fb.label(u + 'chk')
     o_.ztrait(se, 'TDefenseSabotage_MainBase', u + 'go')
+    # The zone can also hold our own EMP. Only jam if the base guns are affected.
+    o_.ztrait(se, 'TEMPBomb_Turrets', u + 'go')
     for tid in BASEDEF_JAM_ZONE_TRAITS:
         o_.ztrait(bz, tid, u + 'go')
     fb.op('JAlways', offset=miss)
     fb.label(u + 'go')
     o_.cast('MCommunicationJamming', mjam, 'basedef', miss, zone=bz,
-            extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
+            extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('hp%', lr)])
     fb.op('Bool', dst=casted, value=True)

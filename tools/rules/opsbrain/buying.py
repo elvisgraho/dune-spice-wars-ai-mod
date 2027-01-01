@@ -16,12 +16,11 @@ from rules.opsbrain.asnbudget import emit_need, forecast, recruit_intel, target_
 from rules.opsbrain.asnrace import (
     ASN_VAL_T, ASN_VAL_TGT, _emit_asn_eta, _get_cell_count_fn, emit_asn_buy_ok,
 )
-from rules.opsbrain.missions import mission_present
+from rules.opsbrain.missions import _assassination, mission_present
 from rules.opsbrain.loadouts import (
-    OPS_VANILLA, _ops_mission, _wants_for, base_mech_threat, emit_cf_reserve, emit_top_want_save,
+    OPS_VANILLA, _ops_mission, _wants_for, base_defense_flags, emit_cf_reserve, emit_top_want_save, keep_defense,
 )
-from rules.opsbrain.slots import _assassination
-from rules.budget import ASN_ACTIVE_INTEL, CF_INTEL  # CF_INTEL re-exported for rules/econ.py
+from rules.budget import ASN_ACTIVE_INTEL, CF_INTEL as CF_INTEL  # re-exported for rules/econ.py
 from rules.solcarry import (
     KIT_SOL_MAP, KIT_SOL_T_MAP, KIT_SOL_TGT_MAP, KIT_SOL_TTL, KIT_SOL_W_MAP, clear_kit_reserve,
 )
@@ -153,8 +152,8 @@ def _restore_missing(fb, b, cx, fac, res, pending):
     fb.label('rs_end')
 
 
-def _keep_only_when(fb, b, cx, res, dids, target, keep_ids, tag):
-    """When `target` is in `res`, remove every candidate whose id is not in `keep_ids` (logging drops to `dids`)."""
+def _keep_only_when(fb, b, cx, res, dids, target, keep_ids, tag, defense):
+    """When target is present, keep its exceptions and eligible home-defense operations."""
     k = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     b.loop_head(tag + '_f')
@@ -175,6 +174,7 @@ def _keep_only_when(fb, b, cx, res, dids, target, keep_ids, tag):
     fb.op('JNull', reg=eid, offset=tag + '_d')
     for kid in keep_ids:
         fb.op('JEq', a=b.call('String.__compare', eid, fb.dyn(fb.string(kid))), b=b.const('i32', 0), offset=tag + '_d')
+    keep_defense(fb, cx, defense, eid, tag + '_d')
     b.call('hl.types.ArrayObj.splice', res, k, b.const('i32', 1))
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(eid))
     fb.op('JAlways', offset=tag + '_d')
@@ -227,6 +227,10 @@ def build_ops_buy(cx, helpers, new_ids):
     emit('CellSearch')
     fb.label('ncs')
     _wants_for(fb, b, cx, fac, state, emit)
+    # Preserve the same defensive choices through every offensive filter. The
+    # engine quote and the separate Atreides Cease Fire reserve still apply.
+    defense = base_defense_flags(fb, b, cx, fac, state)
+    in_siege, mech = defense
     land_need = kit_land_target(fb, b, cx, fac)
     # base-kill ops (common.BK_OPS, user: the base attack uses ops its members prepare, never stacked): candidates
     # for the member that prepares the kit: plan level >= 2 (our own) and the first faction publicly at war with the
@@ -327,7 +331,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=bk_kd, offset='bko_ds')
     fb.op('JNotEq', a=b.call('String.__compare', bk_kd, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0),
           offset='bko_ds')
-    bks.own_base_siege(fb, b, cx, fac, 'bko_end')
+    fb.op('JTrue', cond=in_siege, offset='bko_end')
     bk_mm = b.call('ent.Faction.get_missionManager', fac)
     fb.op('JNull', reg=bk_mm, offset='bko_ds')
     _cf_present(fb, b, cx, bk_mm, 'bko_ds')
@@ -438,12 +442,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('sur_end')
     # Under active own-Main-Base siege, allow buying MEMPBomb regardless of the 300-Intel surplus floor only when a
     # visible at-war mechanical combat unit threatens an owned Main Base (otherwise EMP has zero targets at home).
-    bks.own_base_siege(fb, b, cx, fac, 'bd_emp_chk')
-    fb.op('JAlways', offset='bd_emp_done')
-    fb.label('bd_emp_chk')
-    base_mech_threat(fb, cx, fac, state, 'bd_emp_buy')
-    fb.op('JAlways', offset='bd_emp_done')
-    fb.label('bd_emp_buy')
+    fb.op('JFalse', cond=mech, offset='bd_emp_done')
     emit('MEMPBomb')
     fb.label('bd_emp_done')
     # drop candidates not kept (backwards)
@@ -507,10 +506,9 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(asg_id))
     fb.op('JAlways', offset='asg_l')
     fb.label('asg_end')
-    # save for Assassination (user): while it is buyable (500 Intel + 1000 Solari), nothing else is bought except a
-    # Supply Drop (and Cell Search: Solari only, vanilla's answer to an assassination against us)
+    # Save for Assassination while preserving immediate defense and the campaign exceptions.
     _keep_only_when(fb, b, cx, res, dids, 'Assassination',
-                    ('Assassination', 'InfiltrationCells', 'MSupplyDrop', 'CellSearch', 'MCeaseFire') + BK_OPS, 'as')
+                    ('Assassination', 'InfiltrationCells', 'MSupplyDrop', 'CellSearch', 'MCeaseFire') + BK_OPS, 'as', defense)
     # Defense Breaches reserve: hold the engine's MDefenseSabotage Intel/Solari quote (posting KIT_KEEP / KIT_NEED)
     # while `kres` is true and MDefenseSabotage is neither started nor held. Kept regardless: MDefenseSabotage,
     # Assassination, CellSearch, active-race InfiltrationCells, exempt MSupplyDrop/MGearSabotage, and pre-due MCeaseFire.
@@ -779,6 +777,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=kas, offset='kr_nas')
     fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('InfiltrationCells'))), b=b.const('i32', 0), offset='kr_d')
     fb.label('kr_nas')
+    keep_defense(fb, cx, defense, idd, 'kr_d')
     fb.op('JTrue', cond=k_dsbuy, offset='kr_drp')  # MDefenseSabotage is affordable right now: buy it before any other op
     # Use the same mission-specific phase-0 floor as the offer, unless saving for the kit.
     fb.op('JTrue', cond=k_ph1, offset='kr_np0')
@@ -795,8 +794,7 @@ def build_ops_buy(cx, helpers, new_ids):
     for gsid in ('MGearSabotage', 'MCombatDrugs'):
         fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string(gsid))), b=b.const('i32', 0), offset='kr_d')
     fb.label('kr_ngs')
-    # kit not on offer (pre-war, non-preparer, or Atreides under own_base_siege): Cease Fire (Atreides' defence of the
-    # base, same 500 Intel) is not held back by the kit reserve; when MDefenseSabotage is on offer it is
+    # Outside a siege, Cease Fire yields to an offered breach kit.
     fb.op('JTrue', cond=ds_offer, offset='kr_cf')
     fb.op('JEq', a=b.call('String.__compare', idd, fb.dyn(fb.string('MCeaseFire'))), b=b.const('i32', 0), offset='kr_d')
     fb.label('kr_cf')
@@ -820,7 +818,7 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idd))
     fb.op('JAlways', offset='kr_d')
     fb.label('kr_end')
-    emit_cf_reserve(fb, b, cx, fac, res, dids, k_ph1, knm,
+    emit_cf_reserve(fb, b, cx, fac, res, dids, k_ph1, knm, in_siege,
                     lambda val_r: _post_kit_keep_max(fb, b, cx, kkm, fac, val_r),
                     lambda: _land_agents(fb, b, cx, fac))
     # Base-kill high-Intel op reserve (BK_SAVE_OPS, e.g. MInterdictionZone 200): when a level >= 2
@@ -888,6 +886,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=oas, offset='or_x')
     fb.op('JEq', a=b.call('String.__compare', iddo, fb.dyn(fb.string('InfiltrationCells'))), b=b.const('i32', 0), offset='or_d')
     fb.label('or_x')
+    keep_defense(fb, cx, defense, iddo, 'or_d')
     cod = b.call('logic.faction.MissionManager.getMissionCost', orm, fb.get(eod, 'inf'),
                  b.cast(fb.get(eod, 'targetFaction'), 'ent.Faction'))
     fb.op('JNull', reg=cod, offset='or_d')
@@ -900,7 +899,7 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(iddo))
     fb.op('JAlways', offset='or_d')
     fb.label('or_end')
-    emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1,
+    emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1, in_siege,
                        lambda val_r: _post_kit_keep_max(fb, b, cx, kkm, fac, val_r))
     # Affordability (killplan 144005): vanilla's checkMissions buys nothing unless the Intel stock covers the dearest
     # candidate's Intel price (`maxIntel` over every candidate, affordable or not), then picks by score whatever it can
@@ -926,8 +925,13 @@ def build_ops_buy(cx, helpers, new_ids):
     cf_ = b.call('logic.faction.MissionManager.getMissionCost', afm, fb.get(efd, 'inf'),
                  b.cast(fb.get(efd, 'targetFaction'), 'ent.Faction'))
     fb.op('JNull', reg=cf_, offset='af_d')
-    fb.op('JSLt', a=afi, b=b.call('$HTools.getResAmount', fb.string('Intel'), cf_), offset='af_x')
-    fb.op('JSGte', a=afs, b=b.call('$HTools.getResAmount', fb.string('Solari'), cf_), offset='af_d')
+    # A Solari deficit cannot make an Intel-only operation unaffordable.
+    for resource, stock in (('Intel', afi), ('Solari', afs)):
+        charge = b.call('$HTools.getResAmount', fb.string(resource), cf_)
+        fb.op('JSLte', a=charge, b=b.const('f64', 0), offset='af_' + resource)
+        fb.op('JSLt', a=stock, b=charge, offset='af_x')
+        fb.label('af_' + resource)
+    fb.op('JAlways', offset='af_d')
     fb.label('af_x')
     b.call('hl.types.ArrayObj.splice', res, afn, b.const('i32', 1))
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idf))
@@ -1023,6 +1027,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JFalse', cond=ab_save, offset='ab_d')
     fb.op('JAlways', offset='ab_quote')
     fb.label('ab_other')
+    keep_defense(fb, cx, defense, abi, 'ab_d')
     for keepid in ('Assassination', 'CellSearch', 'MCeaseFire') + BK_OPS:
         fb.op('JEq', a=b.call('String.__compare', abi, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='ab_d')
     ab_nsd = _uid('absd')
@@ -1093,6 +1098,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=aur_el, offset='aur_d')
     aur_id = b.cast(fb.get(aur_el, 'inf', 'id'), 'String')
     fb.op('JNull', reg=aur_id, offset='aur_d')
+    keep_defense(fb, cx, defense, aur_id, 'aur_d')
     for keepid in ('CellSearch', 'InfiltrationCells', 'MSupplyDrop', 'MDefenseSabotage', 'MCeaseFire'):
         fb.op('JEq', a=b.call('String.__compare', aur_id, fb.dyn(fb.string(keepid))), b=b.const('i32', 0),
               offset='aur_d')
@@ -1116,14 +1122,18 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=sdm, offset='sdp_e')
     mission_present(fb, b, cx, sdm, 'MSupplyDrop', 'sdp_e')
     _keep_only_when(fb, b, cx, res, dids, 'MSupplyDrop',
-                    ('MSupplyDrop', 'MDefenseSabotage', 'CellSearch', 'InfiltrationCells', 'Assassination', 'MCeaseFire'), 'sdp')
+                    ('MSupplyDrop', 'MDefenseSabotage', 'CellSearch', 'InfiltrationCells', 'Assassination', 'MCeaseFire'),
+                    'sdp', defense)
     # `opbuy` (OPB_LOG per faction): the candidates vanilla may buy from now
     # The row is read at the first call after its timer, where vanilla has bought what was affordable one call earlier, so a
     # periodic row alone showed `cand` [] all match (20261218-164535, 236 rows). It is also written when the offer changed (the
-    # candidate or drop count differs from the last row: what was offered, what the filters dropped), at most every OPB_CHG s
+    # candidate or drop count or home danger changed), at most every OPB_CHG s
     osg = fb.reg(cx.t('i32'))
     fb.op('Mul', dst=osg, a=b.field(res, 'length'), b=b.const('i32', 64))
     fb.op('Add', dst=osg, a=osg, b=b.field(dids, 'length'))
+    fb.op('JFalse', cond=in_siege, offset='ob_sig')
+    fb.op('Add', dst=osg, a=osg, b=b.const('i32', 1 << 20))
+    fb.label('ob_sig')
     osm = _global_map(fb, b, cx, 'opbs')
     oov = b.call('haxe.ds.ObjectMap.get', osm, fb.dyn(fac))
     fb.op('JNull', reg=oov, offset='ob_chg')
@@ -1175,7 +1185,8 @@ def build_ops_buy(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'opbuy', [('f', fb.get(fac, 'kind')), ('cand', ids), ('drop', dids),
                                           ('intel', b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))),
                                           ('sol', b.call('ent.Faction.getResource', fac, b.const('i32', RES_SOLARI))),
-                                          ('as', fb.get(atf, 'kind')), ('aqi', aqi), ('aqs', aqs), ('kr', kri), ('due', due)])
+                                          ('as', fb.get(atf, 'kind')), ('aqi', aqi), ('aqs', aqs), ('kr', kri), ('due', due),
+                                          ('home', in_siege), ('mech', mech)])
     fb.label('end')
     fb.end_try(guard)
     fb.op('Ret', ret=res)

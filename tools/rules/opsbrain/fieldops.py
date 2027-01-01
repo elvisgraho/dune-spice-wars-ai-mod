@@ -26,7 +26,10 @@ Extracted from opsbrain/casting.py to keep casting.py well within the 1,300-line
 """
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
-from rules.common import *  # noqa: F401,F403
+from rules.common import (
+    ACTION, ATTR_NOFIGHT, B, BK_LIVE_T, FB, MILITARY, REGROUP, RES_INTEL, _army_loop, _global_map, _map_val,
+    _my_armies, _state, _uid, game_rows,
+)
 from rules.factions.corrino.operations import (  # noqa: F401
     FIELD_IZ_R, _bk_corrino_ops, _pick_iz_village,
 )
@@ -557,7 +560,7 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
       1. MCommunicationJamming (Smugglers) when hostile power >= BASEDEF_HOST_POWER and enemy debuff/support ops
          are active on the base/zone (strips enemy ops & blocks follow-ups; runs first to avoid jamming our own).
       2. MEMPBomb against mechanical attackers (`mech == True`, `n_host >= 3` or damaged with `n_host >= 2`).
-      3. MPoisonReserves when hostile power >= BASEDEF_HOST_POWER (no friendly fire).
+      3. MPoisonReserves when hostile power >= BASEDEF_HOST_POWER and two attackers in the zone are losing supply.
       4. MToxicVapors when hostile power >= BASEDEF_HOST_POWER and hostile non-mech power in the base zone is
          >= BASEDEF_VAP_MIN and >= BASEDEF_VAP_RATIO * friendly non-mech power (avoids gassing our own infantry).
       5. MCombatDrugs when hostile power >= BASEDEF_HOST_POWER and >= BASEDEF_INF_MIN friendly non-mech defenders.
@@ -599,6 +602,7 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     aj = fb.reg(cx.t('i32'))
     n_host = fb.reg(cx.t('i32'))
     n_inf = fb.reg(cx.t('i32'))
+    n_lose = fb.reg(cx.t('i32'))
     mech = fb.reg(cx.t('bool'))
     hpow, h_nonmech, f_nonmech, ap, vcost, host_top = (fb.reg(cx.t('f64')) for _ in range(6))
     host_fac = fb.reg(cx.t('ent.Faction'))
@@ -620,6 +624,7 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     o_.attr(bz, ATTR_NOFIGHT, 'bd_s')
     fb.op('Mov', dst=n_host, src=b.const('i32', 0))
     fb.op('Mov', dst=n_inf, src=b.const('i32', 0))
+    fb.op('Mov', dst=n_lose, src=b.const('i32', 0))
     fb.op('Bool', dst=mech, value=False)
     fb.op('Mov', dst=hpow, src=zero)
     fb.op('Mov', dst=h_nonmech, src=zero)
@@ -629,13 +634,18 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     a = _army_loop(fb, b, sarr, b.field(sarr, 'length'), aj, 'bd_a', 'bd_ad')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset='bd_a')
     fb.op('Mov', dst=ae, src=a)
-    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', ae, se), b=b.const('f64', BASEDEF_R), offset='bd_a')
     ao = b.call('ent.Entity.get_owner', a)
     fb.op('JNull', reg=ao, offset='bd_a')
+    dist = b.call('ent.Entity.getDistTo', ae, se)
+    fb.op('JSLte', a=dist, b=b.const('f64', BASEDEF_R), offset='bd_near')
+    fb.op('JNull', reg=mvap, offset='bd_a')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=bz, offset='bd_a')
+    fb.label('bd_near')
     fb.op('JEq', a=ao, b=fac, offset='bd_ally')
-    fb.op('JTrue', cond=b.call('ent.Army.isAlly', a, se), offset='bd_ally')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, ao), offset='bd_a')
     fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', a, fac), offset='bd_a')
+    fb.op('JTrue', cond=b.call('ent.Army.isAlly', a, se), offset='bd_ally')
+    fb.op('JSGt', a=dist, b=b.const('f64', BASEDEF_R), offset='bd_a')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, ao), offset='bd_a')
     fb.op('Incr', dst=n_host)
     fb.op('Call1', dst=ap, fun=pw, arg0=a)
     fb.op('Add', dst=hpow, a=hpow, b=ap)
@@ -644,6 +654,10 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('Mov', dst=host_fac, src=ao)
     fb.label('bd_hf')
     fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=bz, offset='bd_a')
+    fb.op('JNull', reg=mpoi, offset='bd_type')
+    fb.op('JFalse', cond=b.call('ent.Army.isLosingSupply', a), offset='bd_type')
+    fb.op('Incr', dst=n_lose)
+    fb.label('bd_type')
     fb.op('JFalse', cond=b.call('ent.Unit.isMechanical', a), offset='bd_hnm')
     fb.op('Bool', dst=mech, value=True)
     fb.op('JAlways', offset='bd_a')
@@ -651,14 +665,19 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('Add', dst=h_nonmech, a=h_nonmech, b=ap)
     fb.op('JAlways', offset='bd_a')
     fb.label('bd_ally')
-    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', a), offset='bd_a')
-    fb.op('Incr', dst=n_inf)
     fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=bz, offset='bd_a')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMechanical', a), offset='bd_a')
+    # Drugs need nearby recipients. Vapors also hit reinforcements farther out in the same region.
+    fb.op('JSGt', a=dist, b=b.const('f64', BASEDEF_R), offset='bd_cost')
+    fb.op('Incr', dst=n_inf)
+    fb.label('bd_cost')
+    fb.op('JNull', reg=mvap, offset='bd_a')
     fb.op('Call1', dst=ap, fun=pw, arg0=a)
     fb.op('Add', dst=f_nonmech, a=f_nonmech, b=ap)
     fb.op('JAlways', offset='bd_a')
     fb.label('bd_ad')
     lr = b.call('ent.Entity.get_lifeRatio', se)
+    defense_fields = [('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('hp%', lr)]
     # 1) MCommunicationJamming: strip enemy breach/debuff/support ops on our Main Base before casting our own
     fb.op('JSLt', a=hpow, b=b.const('f64', BASEDEF_HOST_POWER), offset='bd_emp')
     _basedef_jam(fb, b, cx, o_, mjam, fac, b.field(state, 'time'), se, bz, hpow, n_host, lr, 'bd_emp', casted)
@@ -672,17 +691,17 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('JSGte', a=lr, b=b.const('f64', BASEDEF_DMG_LR), offset='bd_poi')
     fb.label('bd_emp_go')
     o_.ztrait(bz, 'TEMPBomb', 'bd_poi')
-    o_.cast('MEMPBomb', memp, 'basedef', 'bd_poi', zone=bz,
-            extra=[('s', se), ('nh', fb.dyn(n_host)), ('lr', lr)])
+    o_.cast('MEMPBomb', memp, 'basedef', 'bd_poi', zone=bz, extra=defense_fields)
     fb.op('Bool', dst=casted, value=True)
     fb.op('JAlways', offset='bd_end')
     # 3) MPoisonReserves: hostile attack >= BASEDEF_HOST_POWER (no friendly fire)
     fb.label('bd_poi')
     fb.op('JSLt', a=hpow, b=b.const('f64', BASEDEF_HOST_POWER), offset='bd_s')
     fb.op('JNull', reg=mpoi, offset='bd_vap')
+    fb.op('JSLt', a=n_lose, b=b.const('i32', 2), offset='bd_vap')
     o_.ztrait(bz, 'TPoisonReserves', 'bd_vap')
     o_.cast('MPoisonReserves', mpoi, 'basedef', 'bd_vap', zone=bz,
-            extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
+            extra=defense_fields + [('nl', fb.dyn(n_lose))])
     fb.op('Bool', dst=casted, value=True)
     fb.op('JAlways', offset='bd_end')
     # 4) MToxicVapors: hostile non-mech >= BASEDEF_VAP_MIN and >= BASEDEF_VAP_RATIO * friendly non-mech
@@ -693,7 +712,7 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('JSLt', a=h_nonmech, b=vcost, offset='bd_drg')
     o_.ztrait(bz, 'TToxicVapors', 'bd_drg')
     o_.cast('MToxicVapors', mvap, 'basedef', 'bd_drg', zone=bz,
-            extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
+            extra=defense_fields + [('enemyInf', h_nonmech), ('allyInf', f_nonmech)])
     fb.op('Bool', dst=casted, value=True)
     fb.op('JAlways', offset='bd_end')
     # 5) MCombatDrugs: hostile attack >= BASEDEF_HOST_POWER with >= BASEDEF_INF_MIN friendly non-mech defenders
@@ -702,7 +721,7 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('JSLt', a=n_inf, b=b.const('i32', BASEDEF_INF_MIN), offset='bd_snd')
     o_.ztrait(bz, 'TCombatDrugs', 'bd_snd')
     o_.cast('MCombatDrugs', mdrg, 'basedef', 'bd_snd', zone=bz,
-            extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
+            extra=defense_fields + [('inf', fb.dyn(n_inf))])
     fb.op('Bool', dst=casted, value=True)
     fb.op('JAlways', offset='bd_end')
     # 6) MSandCloak (Fremen): hostile attack >= BASEDEF_HOST_POWER (enemy sabotage + friendly stealth in zone)
@@ -710,8 +729,7 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('JNull', reg=msnd, offset='bd_iz')
     o_.ztrait(bz, 'TFremenHiddingTracks', 'bd_iz')
     o_.ztrait(bz, 'TFremenHiddingTracks_Fake', 'bd_iz')
-    o_.cast('MSandCloak', msnd, 'basedef', 'bd_iz', zone=bz,
-            extra=[('s', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
+    o_.cast('MSandCloak', msnd, 'basedef', 'bd_iz', zone=bz, extra=defense_fields)
     fb.op('Bool', dst=casted, value=True)
     fb.op('JAlways', offset='bd_end')
     # 7) MInterdictionZone (Corrino): deny besieger's nearest reconned Airfield / Refinery within FIELD_IZ_R
@@ -720,7 +738,7 @@ def _basedef_ops(fb, b, cx, o_, lst, fac, state, opblock, casted):
     fb.op('JNull', reg=host_fac, offset='bd_s')
     bdiv = _pick_iz_village(fb, b, cx, o_, fac, host_fac, se, FIELD_IZ_R, opblock, 'bd_s')
     o_.cast('MInterdictionZone', miz, 'basedef', 'bd_s', struct=bdiv,
-            extra=[('tgt', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('lr', lr)])
+            extra=[('tgt', se), ('H', hpow), ('nh', fb.dyn(n_host)), ('hp%', lr)])
     fb.op('Bool', dst=casted, value=True)
     fb.op('JAlways', offset='bd_end')
     fb.label('bd_end')

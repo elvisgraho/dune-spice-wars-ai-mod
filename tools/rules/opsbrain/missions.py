@@ -1,5 +1,12 @@
-"""Queries for operations already in preparation or ready to use."""
+"""Queries for detected assassinations and operations in preparation or ready to use."""
 from rules.common import _uid
+
+
+def _assassination(fb, b, fac, none):
+    """Jump to `none` unless an assassination against fac is detected (stateData.assassinationDetected non-empty)."""
+    det = b.cast(fb.get(fac, 'stateData', 'assassinationDetected', 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=det, offset=none)
+    fb.op('JSLte', a=b.field(det, 'length'), b=b.const('i32', 0), offset=none)
 
 
 def jump_if_paid(fb, b, mm, target, mid, yes):
