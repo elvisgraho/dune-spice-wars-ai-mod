@@ -59,6 +59,13 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Capture races and recruit destinations (offline only).** In
+  `20270101-012216-4a75df94-bf64c4cd02`, Harkonnen had 11 seconds left at Grimha
+  at `g=3886` and Corrino committed at Fanah with 81 seconds left at `g=6504`.
+  Old rows omit mobile power. Check `rally act=race mobile` against actual arrivals,
+  especially with shuttle access or nearby guns. Fremen sent recruits to the
+  saved point at Ubval at `g=5331`. Its old `rpoint h=0 fc=0` skipped the check.
+  Watch for unsafe destinations and needless returns home during winnable fights.
 - **CHOAM defense (offline only).** In `20270101-002105-c2b214f8-7b0052f248`, 126
   settled one-share blocks had `free=0` and `ceil=2500`. At `g=4173` the Smugglers
   bought one with 53 open while Corrino held 491 of 1122 and its forecast was 29 days.

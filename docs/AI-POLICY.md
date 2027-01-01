@@ -279,6 +279,13 @@ proposing an action; it cannot grant permission to move another mission's army.
   but let them defend the gather point itself. A paused rally can resume its timeout
   only within `RALLY_RESUME` of the last pass and `LOCAL` of the previous threat.
   On a distant front, restart the clock and choose a gather point afresh.
+  During a capture race, count only mobile defenders that can reach the village on
+  foot or by shuttle within the remaining occupation time plus `CONTEST_SLACK`.
+  Their raw power must reach half the enemy power even when militia or guns make
+  the overall forecast favorable. The `rally` race row reports this power as `mobile`.
+  Gather only at live, unoccupied structures on land the faction still owns.
+  Recheck the saved point when assigning recruits. If it is invalid or a threatened
+  village is forecast to lose, use the main base's original recruit point.
   For a main-base Defense, use the structure named in the order throughout selection and
   termination. Pressure or old damage at a different Corrino base cannot justify a recall.
   Leave neutral raids to local defenders unless the base is taking damage, there is a

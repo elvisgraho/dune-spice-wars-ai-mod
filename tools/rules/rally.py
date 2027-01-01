@@ -33,10 +33,8 @@ contest hunt fight it (log act commit). Below even, or judged hopeless (`dhl` < 
 as that same measure drops below CONCEDE_DROP x it, not within CONCEDE_HOLD s of the concession; never a main base; every pass first stops our running Defense orders of a conceded
 or hopeless (`dhl` < 30 s) structure, log `dstop`: vanilla's Defense re-sends idle members at the enemy one by one): D and its neighbours within LOCAL (map `rlyg`) can't be picked again, aimod_defend skips it, vanilla's Defense
 of it gets no armies (no trickle into a lost cause), and the armies are free for other work (log act giveup).
-Race (first, user: arrival time): while D's occupation progresses (_cap_rem), only defenders that walk to D before it
-ends (+ CONTEST_SLACK; aimod_eta: walking or via our airfields / main base) count, with our turrets there, x terrain: at least DEF_HOPE_IN x H -> commit
-now (why race), else concede now (log act race, rem, why race / late); no gathering then. (The `cap` commit below is
-for a progress the race couldn't read.)
+During a capture race, the forecast and minimum mobile force both use the remaining occupation time
+plus CONTEST_SLACK, allowing travel on foot or by shuttle. Commit or concede immediately.
 While D's occupation progresses, the rally commits as soon as the gathered force is at least DEF_HOPE_IN x H
 (terrain-adjusted; not on a D judged hopeless within 30 s): log act commit why cap (timeout: why time).
 Before any of this: when the defenders already within RALLY_HERE of D (+ turrets, x terrain) are at least
@@ -61,7 +59,7 @@ INVESTIGATE_T = 7  # AIOrderType Investigate (Basic Military Defense Protect Res
 RALLY_FC_T = RALLY_R // CONTEST_SPD  # s: the rally's pick, off and commit tests read the battle forecast at D over this window
 RP_FC_T = LOCAL // CONTEST_SPD  # s: the recruit point's forecast window (the fight there is now)
 RALLY_HERE_MOB_K = 0.55      # min raw mobile-army / enemy ratio within RALLY_HERE for act=here (blocks static base guns spoofing M >= H)
-RALLY_COMMIT_MOB_K = 0.50    # min raw mobile-army / enemy ratio within RALLY_R for village field commits (race / cap / timeout)
+RALLY_COMMIT_MOB_K = 0.50    # minimum mobile / enemy power for village commits, within the race deadline or RALLY_R
 RALLY_MB_LAST_STAND_HP = 0.80  # Main Base life ratio below which act=here bypasses the mobile-power guard for last-stand defense
 RALLY_MB_PT_MAX = RALLY_HERE   # max rally point distance (u) when dz is an active Main Base (never march 482u away)
 RALLY_KEEP_HOLD_T = 40.0     # s: hold a still-owned, still-safe rlyp through shuttle transit (skip _crosses eviction)
@@ -69,6 +67,20 @@ RALLY_AF_MIN = 80.0          # min distance from D for a non-MainBase village wi
 RALLY_AF_SAFE = 90.0         # safety radius (threat <= 0) for that Airfield village rally point
 RALLY_FLIP_MAX_D = 300.0     # max distance (u) a mid-rally rlyp switch may jump while old rlyp is alive/owned & not overwhelmed
 RALLY_KEEP_SIEGE_H = RALLY_MIN_H  # threat at old rlyp below this never evicts an active rally point (minor raider/passerby)
+
+
+def _require_gather_point(fb, b, point, fac, skip):
+    """A village can still belong to us during occupation, including a neutral raid."""
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', point), offset=skip)
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', point), b=fac, offset=skip)
+    zone = b.call('ent.Entity.get_zone', point)
+    fb.op('JNull', reg=zone, offset=skip)
+    fb.op('JNotEq', a=b.field(zone, 'owner'), b=fac, offset=skip)
+    siege = b.field(point, 'siege')
+    clear = _uid('rgclear')
+    fb.op('JNull', reg=siege, offset=clear)
+    fb.op('JTrue', cond=b.call('ent.comp.SiegeComponent.isOccupied', siege), offset=skip)
+    fb.label(clear)
 
 
 def _own_mission(fb, b, cx, a, ok, tag):
@@ -195,23 +207,27 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Bool', dst=t_false, value=False)
     fb.op('Null', dst=no_arr)
 
-    def our_power(at, dst, lbl, rad=rr, excl=None, into=None):
-        """dst = power of our defenders within rad (RALLY_R) of `at` (no harvesters; an army on a Military mission
-        only within RALLY_HERE: it stands in that fight, e.g. our contest of `at`; never moved by the rally; excl:
-        an entity register (may be null), armies gathered there don't count; into: an array register that
-        collects the counted armies)."""
+    def our_power(at, dst, lbl, rad=rr, excl=None, into=None, deadline=None):
+        """Sum mobile defenders within rad, or within travel time `deadline` during a capture race.
+        Skip harvesters and troops gathered at `excl`. Mission armies count only inside
+        RALLY_HERE. When supplied, `into` collects the counted armies."""
         fb.op('Mov', dst=dst, src=zero)
         a = _army_loop(fb, b, my_armies, mlen, j, lbl, lbl + 'd')
         fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=lbl)
         if excl is not None:
             _at_rally_point(fb, b, cx, a, excl, t, lbl)
         fb.op('Mov', dst=d, src=b.call('ent.Entity.getDistTo', a, at))
-        fb.op('JSGt', a=d, b=rad, offset=lbl)
+        if deadline is None:
+            fb.op('JSGt', a=d, b=rad, offset=lbl)
         fb.op('Call2', dst=ok, fun=mission, arg0=fac, arg1=a)
         _own_mission(fb, b, cx, a, ok, lbl)
         fb.op('JFalse', cond=ok, offset=lbl + 'c')
         fb.op('JSGt', a=d, b=b.const('f64', RALLY_HERE), offset=lbl)
         fb.label(lbl + 'c')
+        if deadline is not None:
+            arrival = fb.reg(cx.t('f64'))
+            fb.op('Call3', dst=arrival, fun=helpers['eta'], arg0=fac, arg1=a, arg2=at)
+            fb.op('JSGt', a=arrival, b=deadline, offset=lbl)
         fb.op('Call1', dst=p, fun=pw, arg0=a)
         fb.op('Add', dst=dst, a=dst, b=p)
         if into is not None:
@@ -416,13 +432,12 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     _core_stake(fb, b, cx, fac, dzst, hsk)
     fb.op('Mul', dst=hin, a=hin, b=hsk)
     fb.label('nostake')
-    # Raw mobile defender power within RALLY_R (excluding static base guns / turrets / militia / terrain): guards
+    # Raw mobile defender power (excluding static base guns / turrets / militia / terrain) guards
     # village field commits and act=here against static structure cover (e.g. 600k Main Base guns) masking a tiny army.
     mob_all, mob_req, hmob = fb.reg(cx.t('f64')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=mob_all, src=zero)
     fb.op('Mov', dst=mob_req, src=zero)
     fb.op('Mov', dst=hmob, src=zero)
-    our_power(dz, mob_all, 'cmob')
     # task board (rules/board.py): the danger structure, posted (a rally launches nothing itself)
     rbf = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rbf, src=b.const('f64', 0))
@@ -443,7 +458,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('CallN', dst=_bd, fun=helpers['board'], args=[fac, _bk, _be, rbf, _bT, _ba, _bq])
 
     # race (user: defense decisions must weigh arrival time): once D's capture progresses, gathering is too slow by
-    # definition. Only defenders that walk to D (CONTEST_SPD) before it ends (_cap_rem + CONTEST_SLACK) count, with our
+    # definition. Only defenders that reach D before the deadline (_cap_rem + CONTEST_SLACK) count, with our
     # turrets there, x terrain: at least DEF_HOPE_IN x their side -> commit now (they go straight in), else concede
     # now and free the armies. Smugglers committed for Dalsud 67 s before Harkonnen's Liberate ended, from Tuek, and
     # gathered for Qalnin at Aeg-tar until it was lost (match 2026-10-23 19:32). Main bases can't be captured: skipped
@@ -458,13 +473,16 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.label('mb_nocommit')
     rs = b.as_a(dz, 'ent.Structure', 'norace')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', rs), offset='norace')
-    rrem, _rp = _cap_rem(fb, b, cx, rs, t, 'norace', 'norace')  # measured rate only
+    rrem, _rp = _cap_rem(fb, b, cx, rs, t, 'norace', 'norace')
     # the battle forecast at D within the remaining time (rules/forecast.py: their armies that can be there, their
     # cover; ours that arrive in time, walking or flying, our cover and D's militia, x terrain)
     lim, fc = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Add', dst=lim, a=rrem, b=b.const('f64', CONTEST_SLACK))
     fb.op('CallN', dst=fc, fun=forecast, args=[fac, dz, lim, t_false, no_arr])
     _fc_sides(fb, b, cx, fac, bm, bh, 'norace')
+    # Apply the forecast's arrival window to the mobile minimum too. Static cover can
+    # win the ratio even when most of the nearby army will arrive after the capture.
+    our_power(dz, mob_all, 'rmob', deadline=lim)
     rwhy = fb.reg(cx.t('String'))
     fb.op('Mov', dst=rwhy, src=fb.string('late'))
     # Replaceable village race commit: require M >= H (cmin) AND sufficient mobile army power (mob_all >= RALLY_COMMIT_MOB_K * H)
@@ -476,7 +494,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.label('rlog')
     _throttle(fb, b, cx, 'rrace', dz, 10, 'rgo')
     _log_ev(fb, b, cx, helpers, 'rally', [('f', fb.get(fac, 'kind')), ('act', 'race'), ('s', dz), ('H', bh),
-                                          ('M', bm), ('rem', rrem), ('why', rwhy)])
+                                          ('M', bm), ('mobile', mob_all), ('rem', rrem), ('why', rwhy)])
     fb.label('rgo')
     fb.op('JSLt', a=fc, b=cmin, offset='gcede')
     fb.op('Mul', dst=mob_req, a=bh, b=_ratio(fb, b, RALLY_COMMIT_MOB_K))
@@ -484,6 +502,7 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Mov', dst=cwhy, src=fb.string('race'))
     fb.op('JAlways', offset='gcommit')
     fb.label('norace')
+    our_power(dz, mob_all, 'cmob')
     # the defenders already at D (within RALLY_HERE) + our turrets there, x terrain, are at least even: fight it
     # now with them, the rest walks in (same commit as below, without the wait). Gathering elsewhere would walk an
     # army that is already together away from D and back: Harkonnen's 21 armies (1.28M vs 0.75-1.0M Fremen, all
@@ -682,16 +701,12 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     fb.op('Bool', dst=old_ok, value=False)
     pv = b.call('haxe.ds.ObjectMap.get', rlyp, fb.dyn(fac))
     fb.op('JNull', reg=pv, offset='rnew')
-    fb.op('SafeCast', dst=se, src=pv)
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset='rnew')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', se), b=fac, offset='rnew')
-    zp = b.call('ent.Entity.get_zone', se)
-    fb.op('JNull', reg=zp, offset='rnew')
-    fb.op('JNotEq', a=b.field(zp, 'owner'), b=fac, offset='rnew')
+    rks = b.cast(pv, 'ent.Structure')
+    _require_gather_point(fb, b, rks, fac, 'rnew')
+    fb.op('Mov', dst=se, src=rks)
     rmin, rsafe = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=rmin, src=b.const('f64', RALLY_MIN))
     fb.op('Mov', dst=rsafe, src=b.const('f64', RALLY_SAFE))
-    rks = b.as_a(se, 'ent.Structure', 'rk_chk')
     fb.op('JTrue', cond=b.call('ent.Structure.get_isActiveMainBase', rks), offset='rk_chk')
     _struct_has_working_af(fb, b, cx, rks, fac, 'rk_af', 'rk_chk')
     fb.label('rk_af')
@@ -757,10 +772,8 @@ def build_rally(cx, helpers, pw, threat, mission, forecast):
     s2 = b.cast(b.call('hl.types.ArrayObj.getDyn', structs, i), 'ent.Structure')
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=s2, offset='r')
+    _require_gather_point(fb, b, s2, fac, 'r')
     fb.op('Mov', dst=se, src=s2)
-    z2 = b.call('ent.Entity.get_zone', se)
-    fb.op('JNull', reg=z2, offset='r')
-    fb.op('JNotEq', a=b.field(z2, 'owner'), b=fac, offset='r')
     fb.op('JFalse', cond=old_ok, offset='r_nd')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', se, old_rp), b=b.const('f64', RALLY_FLIP_MAX_D), offset='r')
     fb.label('r_nd')
@@ -1034,11 +1047,9 @@ def build_rpoint(cx, helpers, threat, new_ids):
     else, not to die 1 by 1"). Vanilla `AIUnits.checkRallyPoint` (every `buyUnit`) sets the faction rally point, where
     recruits are delivered, to our Airfield nearest the closest fight we are in (`getClosestAirfieldAsync`, closure
     calling `Faction.setRallyPoint`): with an enemy stack capturing a village next to it, every recruit lands in that
-    fight alone. That call goes through this wrapper: while our rally runs (map `rlyp`: its gather point R), recruits
-    go to R; else when the structure at vanilla's point (ours, within RP_SNAP) has at-war power >= RALLY_MIN_H within
-    LOCAL where the battle forecast (defend, RP_FC_T) is below 1, to our main base's own recruit point (`resetRallyPoint`'s
-    target; none when that structure is the main base itself: nowhere safer). Logs `rpoint` (why rally / danger, s,
-    h, m) once per faction per 30 s. Fails safe: vanilla's point on error."""
+    fight alone. Prefer a live defensive rally, then campaign staging. Recheck a saved gather point or the
+    structure at vanilla's point before sending recruits. Fall back to the main base's original recruit point
+    for an invalid site or a losing village fight. Log `rpoint` once per faction per 30 s."""
     orig = cx.fn('ent.Faction.setRallyPoint')
     ft = cx.code.types[orig.type.value].definition
     args = [a.value for a in ft.args]
@@ -1066,16 +1077,12 @@ def build_rpoint(cx, helpers, threat, new_ids):
     fb.op('Mov', dst=m, src=b.const('f64', 0))
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
-    # our rally runs: recruits join the gathered force
+    # Revalidate the saved point when the recruit callback runs. Even an owned
+    # point may have fallen under occupation or become a losing fight.
     rp = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'rlyp'), fb.dyn(0))
     fb.op('JNull', reg=rp, offset='camp')
-    re_ = b.cast(rp, 'ent.Entity')
-    fb.op('JNull', reg=re_, offset='camp')
-    fb.op('Mov', dst=se, src=re_)
-    fb.op('Mov', dst=nx, src=b.field(re_, 'posx'))
-    fb.op('Mov', dst=ny, src=b.field(re_, 'posy'))
-    fb.op('Mov', dst=why, src=fb.string('rally'))
-    fb.op('JAlways', offset='log')
+    fb.op('SafeCast', dst=se, src=rp)
+    fb.op('JAlways', offset='check_point')
     fb.label('camp')
     # active level-2 campaign: deploy recruits to our forward staging airfield / main base (e.g. Corrino Base #2) or
     # safe forward staging village instead of leaving them at mainBases[0] (Base #1)
@@ -1187,10 +1194,13 @@ def build_rpoint(cx, helpers, threat, new_ids):
     fb.op('JAlways', offset='st')
     fb.label('std')
     fb.op('JNull', reg=se, offset='end')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', b.cast(fb.dyn(se), 'ent.Structure')), offset='end')
+    fb.label('check_point')
+    point = b.cast(fb.dyn(se), 'ent.Structure')
+    _require_gather_point(fb, b, point, 0, 'home')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', point), offset='safe')
     loc = b.const('f64', LOCAL)
     fb.op('Call3', dst=h, fun=threat, arg0=0, arg1=se, arg2=loc)
-    fb.op('JSLt', a=h, b=b.const('f64', RALLY_MIN_H), offset='end')
+    fb.op('JSLt', a=h, b=b.const('f64', RALLY_MIN_H), offset='safe')
     # our side holds there (the battle forecast, defend, over RP_FC_T: rules/forecast.py; was aimod_own
     # within LOCAL x OWN_T vs the threat): recruits join a fight we win
     rfa = fb.reg(cx.t('bool'))
@@ -1198,7 +1208,14 @@ def build_rpoint(cx, helpers, threat, new_ids):
     rna = fb.reg(cx.t('hl.types.ArrayObj'))
     fb.op('Null', dst=rna)
     fb.op('CallN', dst=m, fun=helpers['forecast'], args=[0, se, b.const('f64', RP_FC_T), rfa, rna])
-    fb.op('JSGte', a=m, b=b.const('f64', 1), offset='end')
+    fb.op('JSLt', a=m, b=b.const('f64', 1), offset='home')
+    fb.label('safe')
+    fb.op('JNull', reg=rp, offset='end')  # keep the native coordinates
+    fb.op('Mov', dst=nx, src=b.field(se, 'posx'))
+    fb.op('Mov', dst=ny, src=b.field(se, 'posy'))
+    fb.op('Mov', dst=why, src=fb.string('rally'))
+    fb.op('JAlways', offset='log')
+    fb.label('home')
     mb = b.call('ent.Faction.get_mainBase', 0)
     fb.op('JNull', reg=mb, offset='end')
     fb.op('Mov', dst=nx, src=b.field(mb, 'originalRecruitPointX'))
