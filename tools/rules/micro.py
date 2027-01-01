@@ -25,6 +25,9 @@ from rules.microflee import (  # noqa: F401  re-exported to callers
 FSKIP_T = 30  # s: one `fskip` row per army this often
 FLEE_RESEND_T = 3  # s: the same Flee point is re-sent this often at most (vanilla: every 0.5 s tick)
 FLEE_NEAR_RESEND_R = FLEE_ARRIVE_R + 8.0  # u: post-arrival re-flee within this of army still respects FLEE_RESEND_T
+FLEE_POST_ARR_R = 60.0  # u: same-destination re-flee within this after structure arrival still respects FLEE_RESEND_T
+FLEE_DISTANT_WZ_R = 200.0  # u: losing WarZone farther than this never re-flees a healthy non-fighting army on own land
+FLEE_DISTANT_LIFE = 0.50   # minimum lifeRatio for distant-WarZone Flee suppression
 OUR_HOLD_T = 4  # s: after one of our Moves on an army, micro's commands to it wait this long
 REPOS_OWN_T = 2  # s: ... same for a Reposition Move (vanilla re-sends it every 0.5 s tick while the fight wants it moved)
 REPOS_WALK_MAX = 4  # s: another fight's Attack can wait this long only while the same walk is active
@@ -256,7 +259,7 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
     fb.label('fs_no')
     sent, fmx, fmy = (_global_map(fb, b, cx, key) for key in ('fmsent', 'fmx', 'fmy'))
     lt = b.call('haxe.ds.ObjectMap.get', sent, fb.dyn(army))
-    fb.op('JNull', reg=lt, offset='send')
+    fb.op('JNull', reg=lt, offset='fm_last')
     fb.op('SafeCast', dst=q, src=lt)
     fb.op('Sub', dst=q, a=t, b=q)
     # After arrival, `flee_owned` clears `fmt/fmx/fmy` while `fmsent` stays set. If `ArmyFight` pulls a kiting unit
@@ -279,6 +282,24 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
     fb.label('fm_arr')
     fb.op('JSGte', a=q, b=b.const('f64', FLEE_RESEND_T), offset='send')
     fb.op('JSLt', a=rx, b=b.const('f64', FLEE_NEAR_RESEND_R * FLEE_NEAR_RESEND_R), offset='fo_skip')
+    fb.op('JAlways', offset='send')
+    # _clear_flee_maps wipes fmsent on structure-footprint arrival; preserve FLEE_RESEND_T for same-refuge re-flee
+    # within FLEE_POST_ARR_R so a unit stepping 2u past the 32u Main Base ring cannot 1s ping-pong with ArmyFight.
+    fb.label('fm_last')
+    flt = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmlt'), fb.dyn(army))
+    fb.op('JNull', reg=flt, offset='send')
+    fb.op('SafeCast', dst=q, src=flt)
+    fb.op('Sub', dst=q, a=t, b=q)
+    fb.op('JSGte', a=q, b=b.const('f64', FLEE_RESEND_T), offset='send')
+    fb.op('JSGte', a=rx, b=b.const('f64', FLEE_POST_ARR_R * FLEE_POST_ARR_R), offset='send')
+    flx = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmlx'), fb.dyn(army))
+    fly = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'fmly'), fb.dyn(army))
+    fb.op('JNull', reg=flx, offset='send')
+    fb.op('JNull', reg=fly, offset='send')
+    fb.op('SafeCast', dst=ry, src=flx)
+    fb.op('JNotEq', a=ry, b=px, offset='send')
+    fb.op('SafeCast', dst=ry, src=fly)
+    fb.op('JEq', a=ry, b=py, offset='fo_skip')
     fb.op('JAlways', offset='send')
     fb.label('fo_skip')
     fb.op('Bool', dst=skip, value=True)
@@ -309,6 +330,8 @@ def _flee_pre(cx, helpers, fb, b, args, skip):
         g2 = fb.try_()
         _if_rejected(fb, b, cx, res, 'fm_d')
         record_flee(fb, b, cx, 0, px, py, t)
+        for key, value in (('fmlt', t), ('fmlx', px), ('fmly', py)):
+            b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, key), fb.dyn(0), fb.dyn(value))
         _clear_attack_cache(fb, b, cx, 0)
         fb.label('fm_d')
         fb.end_try(g2)
@@ -1057,6 +1080,20 @@ def _repos_micro_guard(cx, helpers, new_ids, um, rs_blk=None):
     fb.op('JNull', reg=fopp, offset='rg_fl0')
     fb.op('JSGt', a=b.field(fopp, 'length'), b=b.const('i32', 0), offset='rg_d')
     fb.label('rg_fl0')
+    # Distant losing WarZone (> FLEE_DISTANT_WZ_R): never force a healthy, non-fighting army already on friendly
+    # territory back into Flee (M4 #231428 at Carthag 318u from WarZone B ping-ponging x17 against WarZone A ArmyFight).
+    fb.op('JTrue', cond=b.call('ent.Entity.isFighting', ae), offset='rg_fl_wzok')
+    fb.op('JTrue', cond=b.call('ent.Army.isInHostileZone', 2), offset='rg_fl_wzok')
+    fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', ae), b=_ratio(fb, b, FLEE_DISTANT_LIFE), offset='rg_fl_wzok')
+    fb.op('JNull', reg=1, offset='rg_fl_wzok')
+    fl_wz = fb.get(1, 'warzone')
+    fb.op('JNull', reg=fl_wz, offset='rg_fl_wzok')
+    fl_wc = b.call('logic.state.Warzone.get_centroid', fl_wz)
+    fb.op('JNull', reg=fl_wc, offset='rg_fl_wzok')
+    fl_d2, fl_tmp = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _dist2(fb, b, ae, b.field(fl_wc, 'x'), b.field(fl_wc, 'y'), fl_d2, fl_tmp)
+    fb.op('JSGt', a=fl_d2, b=b.const('f64', FLEE_DISTANT_WZ_R * FLEE_DISTANT_WZ_R), offset='rg_held')
+    fb.label('rg_fl_wzok')
     ffac = b.call('ent.Entity.get_owner', ae)
     fb.op('JNull', reg=ffac, offset='rg_d')
     fpt = fb.reg(fpt_t)

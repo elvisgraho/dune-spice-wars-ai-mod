@@ -2,6 +2,8 @@
 from rules.common import *  # noqa: F401,F403
 from rules.travel import SHUTTLE_MIN
 
+SHUTTLE_GUARD_D = 160  # u: path detours can trigger Shuttle (>= 250u walk) at ~239u straight-line (M1 Runtar x50)
+
 RULE_LOG_GROUP = 'worm'  # preserve legacy fallback IDs for command helpers
 
 # Unified per-army command lease priorities (higher wins; strictly above LEASE_VANILLA blocks vanilla micro).
@@ -419,11 +421,70 @@ def _patrol_under_attack(fb, b, cx, target, under_attack):
     fb.label(ok)
 
 
+def _build_hl_shuttle_invalid(cx):
+    """Standalone HL fn: `(fac: ent.Faction, u: ent.Unit) -> bool`.
+    True when `fac` uses Airfield Shuttles (not in `AF_NONE`) and `AbilityManager.checkUseAbilityOn('Shuttle',
+    {src: DisplayTarget.Unit(u)}, Ref(True), null)` returns `EReason.Invalid` (e.g. `C_LazaTiger`, aerial/deployed
+    units that cannot use Shuttle at all). `Ref(True)` skips `noUseReasonOn` (point/AirfieldRange) so only
+    `checkDisplayable` eligibility can return `Invalid`."""
+    cu = cx.fn('logic.faction.AbilityManager.checkUseAbilityOn')
+    cu_ft = cx.code.types[cu.type.value].definition
+    cu_args = [a.value for a in cu_ft.args]
+    vargs_t, ref_t, opts_t = cu_args[2], cu_args[3], cu_args[4]
+    ret_t = cu_ft.ret.value
+    inv_i = [c.name.resolve(cx.code) for c in cx.code.types[ret_t].definition.constructs].index('Invalid')
+    unit_tgt = [c.name.resolve(cx.code) for c in cx.code.types[cx.t('DisplayTarget')].definition.constructs].index('Unit')
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Unit')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    fb.op('JNull', reg=1, offset='done')
+    fkd = b.field(0, 'kind')
+    fb.op('JNull', reg=fkd, offset='done')
+    for nm in AF_NONE:
+        fb.op('JEq', a=b.call('String.__compare', fkd, fb.dyn(fb.string(nm))), b=b.const('i32', 0), offset='done')
+    abm = b.call('ent.Faction.get_abilities', 0)
+    fb.op('JNull', reg=abm, offset='done')
+    dt = fb.reg(cx.t('DisplayTarget'))
+    fb.op('MakeEnum', dst=dt, construct=unit_tgt, args=[1])
+    d = fb.reg(cx.t('dynobj'))
+    fb.op('New', dst=d)
+    fb.op('DynSet', obj=d, field=cx.s('src'), src=dt)
+    vargs = fb.reg(vargs_t)
+    fb.op('ToVirtual', dst=vargs, src=d)
+    t_true = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=t_true, value=True)
+    ref_true = fb.reg(ref_t)
+    fb.op('Ref', dst=ref_true, src=t_true)
+    n4 = fb.reg(opts_t)
+    fb.op('Null', dst=n4)
+    er = fb.reg(ret_t)
+    fb.op('CallN', dst=er, fun=cu.findex.value, args=[abm, fb.string('Shuttle'), vargs, ref_true, n4])
+    fb.op('JNull', reg=er, offset='done')
+    eix = fb.reg(cx.t('i32'))
+    fb.op('EnumIndex', dst=eix, value=er)
+    fb.op('JNotEq', a=eix, b=b.const('i32', inv_i), offset='done')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def _shuttle_invalid(fb, b, cx, fac, unit, invalid_lbl):
+    """Jump to `invalid_lbl` when `unit` of `fac` cannot use the `Shuttle` ability (`EReason.Invalid`)."""
+    bad = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=bad, fun=cx.emit_once('hl_shuttle_invalid', _build_hl_shuttle_invalid), arg0=fac, arg1=unit)
+    fb.op('JTrue', cond=bad, offset=invalid_lbl)
+
+
 def _patrol_precheck(fb, b, cx, orders, army, target, rejected, check_siege=True, check_slot=False):
     """Reject before stripping/addOrder when vanilla Patrol(target) would immediately fail or finish:
     1) target.siege.isUnderAttack() -> cancelled in Waiting by checkOrderTerminations;
     2) target.isInSupplyRange(army) -> finishes immediately with Success (re-issue loop);
-    3) dist >= SHUTTLE_MIN and unit or target zone has TInterdictionZone -> Shuttle blocked in Waiting;
+    3) dist >= SHUTTLE_GUARD_D and (cross-zone TInterdictionZone, or unit cannot use Shuttle -> Invalid in Waiting);
     4) check_slot and _slot_test fails -> cancelled in Waiting with InvalidMoveSlots."""
     u = _uid('pp')
     if check_siege:
@@ -435,14 +496,19 @@ def _patrol_precheck(fb, b, cx, orders, army, target, rejected, check_siege=True
     st = b.as_a(te, 'ent.Structure', u + 'ns')
     fb.op('JTrue', cond=b.call('ent.Structure.isInSupplyRange', st, ae), offset=rejected)
     fb.label(u + 'ns')
-    fb.op('JSLt', a=b.call('ent.Entity.getDistTo', ae, te), b=b.const('f64', SHUTTLE_MIN), offset=u + 'izd')
+    fb.op('JSLt', a=b.call('ent.Entity.getDistTo', ae, te), b=b.const('f64', SHUTTLE_GUARD_D), offset=u + 'izd')
     tz = b.call('ent.Entity.get_zone', te)
+    uz = b.call('ent.Entity.get_zone', ae)
+    fb.op('JEq', a=uz, b=tz, offset=u + 'izs')
     fb.op('JNull', reg=tz, offset=u + 'uz')
     _has_trait(fb, b, cx, tz, 'TInterdictionZone', rejected)
     fb.label(u + 'uz')
-    uz = b.call('ent.Entity.get_zone', ae)
-    fb.op('JNull', reg=uz, offset=u + 'izd')
+    fb.op('JNull', reg=uz, offset=u + 'izs')
     _has_trait(fb, b, cx, uz, 'TInterdictionZone', rejected)
+    fb.label(u + 'izs')
+    pfac = b.call('ent.Entity.get_owner', ae)
+    pu = b.as_a(ae, 'ent.Unit', u + 'izd')
+    _shuttle_invalid(fb, b, cx, pfac, pu, rejected)
     fb.label(u + 'izd')
     if check_slot:
         ns = fb.reg(cx.t('bool'))

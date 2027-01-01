@@ -40,7 +40,7 @@ from rules.common import (
 )
 from rules import bkstate as bks
 from rules.armyclaims import _claimed, assassination_detected, release_campaign_claim
-from rules.commands import _order_change
+from rules.commands import SHUTTLE_GUARD_D, _order_change
 from rules.vgate import gate_site
 from rules.opsbrain.asnbudget import recruit_intel, setup, target_budget
 from rules.opsbrain.asnrace import _get_cell_count_fn, emit_race
@@ -673,6 +673,15 @@ def _build_inv_dispatch(cx, helpers, new_ids):
     fb.op('JSGte', a=ti, b=b.field(targets, 'length'), offset='ok')
     v = b.as_a(b.call('hl.types.ArrayObj.getDyn', targets, ti), 'ent.Structure', 'id_tn')
     fb.op('Mov', dst=ve, src=v)
+    vz = b.call('ent.Entity.get_zone', ve)
+    v_iz = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=v_iz, value=False)
+    fb.op('JNull', reg=vz, offset='id_vizd')
+    _has_trait(fb, b, cx, vz, 'TInterdictionZone', 'id_vizy')
+    fb.op('JAlways', offset='id_vizd')
+    fb.label('id_vizy')
+    fb.op('Bool', dst=v_iz, value=True)
+    fb.label('id_vizd')
     fb.op('Null', dst=best_r)
     fb.op('Null', dst=best_a)
     fb.op('Mov', dst=best_rd, src=inf_f)
@@ -700,6 +709,13 @@ def _build_inv_dispatch(cx, helpers, new_ids):
     fb.op('JSGte', a=b.field(uo, 'priority'), b=b.const('i32', 3), offset='id_al')
     fb.label('id_uord')
     fb.op('Mov', dst=ud, src=b.call('ent.Entity.getDistTo', ue, ve))
+    fb.op('JSLt', a=ud, b=b.const('f64', SHUTTLE_GUARD_D), offset='id_uizok')
+    uz = b.call('ent.Entity.get_zone', ue)
+    fb.op('JEq', a=uz, b=vz, offset='id_uizok')
+    fb.op('JTrue', cond=v_iz, offset='id_al')
+    fb.op('JNull', reg=uz, offset='id_uizok')
+    _has_trait(fb, b, cx, uz, 'TInterdictionZone', 'id_al')
+    fb.label('id_uizok')
     _has_trait(fb, b, cx, u, 'Assassin_Trait', 'id_uasn')
     fb.op('JSGte', a=ud, b=best_rd, offset='id_al')
     fb.op('Mov', dst=best_rd, src=ud)

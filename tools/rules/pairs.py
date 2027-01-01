@@ -32,6 +32,9 @@ SP_FLOOR = 'spfl'  # faction -> the Influence its Standing pact proposal keeps (
 PD_EVICT_T = 20    # s: evict a blocking army from a peace partner's zone at most this often per army
 PW_STALL_S = 300.0       # s: primary campaign stall age (PHASE != 2) allowing war on a Hegemony-leading rival despite plan_wait
 PW_OVERMATCH = 1.8       # combat power ratio (mp >= ep * PW_OVERMATCH) bypassing stalled plan_wait on a Hegemony-leading rival
+R2_PARTNER_IMMINENT_D = 15.0  # days: imminent finish horizon where a coalition partner >= leader threat may still be warred
+R2_PARTNER_CRISIS_D = 8.0     # days: solo crisis horizon where a coalition partner about to win may be warred (matches bkill.R2_WAR_CRISIS_D)
+CONSOL_PREV_T = 600.0         # s: recent campaign target cooldown blocking voluntary truce offers unless own Main Base is dying
 WAR, TRUCE, FORCE = 0, 1, 2      # action classes: one wake record per pair and class
 ST_NONE, ST_LEADER, ST_PARTNER = 0, 1, 2
 ENGAGE = REGROUP + 1  # AIOrder.phase Engage; Action = ACTION
@@ -165,6 +168,66 @@ def _phase0_stall_bypass(fb, b, cx, fac, ld, e, t, mp, ep, allow, helpers=None, 
     fb.label(wdn)
     emit_camp_stalled(fb, b, cx, fac, ld, yes=allow)
     fb.label(no)
+
+
+def _coalition_partner_war_block(fb, b, cx, st, fac, x, prim_f, block):
+    """Jump to `block` when `fac` is in a non-voluntary Level-2 coalition campaign against `prim_f` (`x != prim_f`)
+    and `x` is a fellow coalition partner (publicly at war with `prim_f`), unless `x` is itself an imminent
+    equal-or-greater deadline threat (`REAL_ETA[x] <= R2_PARTNER_CRISIS_D`, or `<= R2_PARTNER_IMMINENT_D` and
+    `<= REAL_ETA[prim_f]`)."""
+    ok, nv, lmiss = _uid('cpw_ok'), _uid('cpw_nv'), _uid('cpw_lm')
+    fb.op('JNull', reg=prim_f, offset=ok)
+    fb.op('JEq', a=x, b=prim_f, offset=ok)
+    bks.plan_level_below(fb, b, cx, fac, 2, ok)
+    bks.plan_voluntary(fb, b, cx, fac, nv)
+    fb.op('JAlways', offset=ok)
+    fb.label(nv)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, x, prim_f), offset=ok)
+    eta_m = _global_map(fb, b, cx, bks.REAL_ETA)
+    x_eta, l_eta = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    _map_val(fb, b, cx, eta_m, x, block, dst=x_eta)
+    fb.op('JSLte', a=x_eta, b=b.const('f64', R2_PARTNER_CRISIS_D), offset=ok)
+    fb.op('JSGt', a=x_eta, b=b.const('f64', R2_PARTNER_IMMINENT_D), offset=block)
+    fb.op('Mov', dst=l_eta, src=b.const('f64', bks.ETA_MAX))
+    _map_val(fb, b, cx, eta_m, prim_f, lmiss, dst=l_eta)
+    fb.label(lmiss)
+    fb.op('JSGt', a=x_eta, b=l_eta, offset=block)
+    fb.label(ok)
+
+
+def _voluntary_truce_target_block(fb, b, cx, st, fac, x, t, block):
+    """Jump to `block` when a voluntary truce (`PK_CONSOL`, `PK_TRUCE`, `PK_STAND`) targets the owner of `fac`'s
+    active Level-2 campaign base (`CAMP_BASE[fac]`) or a recent campaign target (`PREV_TGT` / `bktg <= CONSOL_PREV_T`),
+    unless ALL living MainBases of `fac` are actively besieged by an at-war enemy and taking damage (`mb_dmg`)."""
+    from rules.peace import _main_base_siege_counts
+    ok, chk, no_cb, no_pf, no_bt = (_uid(p) for p in ('vtb_ok', 'vtb_ck', 'vtb_cb', 'vtb_pf', 'vtb_bt'))
+    mb_tot, mb_unb = fb.reg(cx.t('i32')), fb.reg(cx.t('i32'))
+    mb_dmg = fb.reg(cx.t('bool'))
+    _main_base_siege_counts(fb, b, cx, fac, st, mb_tot, mb_unb, mb_dmg)
+    fb.op('JSLte', a=mb_tot, b=b.const('i32', 0), offset=chk)
+    fb.op('JSGt', a=mb_unb, b=b.const('i32', 0), offset=chk)
+    fb.op('JTrue', cond=mb_dmg, offset=ok)
+    fb.label(chk)
+    cbv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.CAMP_BASE), fb.dyn(fac))
+    fb.op('JNull', reg=cbv, offset=no_cb)
+    cbe = b.as_a(cbv, 'ent.Entity', no_cb)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', cbe), offset=no_cb)
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', cbe), b=x, offset=block)
+    fb.label(no_cb)
+    age = fb.reg(cx.t('f64'))
+    f0 = b.const('f64', 0)
+    pfv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PREV_TGT), fb.dyn(fac))
+    fb.op('JNull', reg=pfv, offset=no_pf)
+    fb.op('JNotEq', a=b.as_a(pfv, 'ent.Faction', no_pf), b=x, offset=no_pf)
+    _age(fb, b, cx, _global_map(fb, b, cx, bks.PREV_T), fac, t, no_pf, dst=age)
+    fb.op('JSLt', a=age, b=f0, offset=no_pf)
+    fb.op('JSLte', a=age, b=b.const('f64', CONSOL_PREV_T), offset=block)
+    fb.label(no_pf)
+    _age(fb, b, cx, _pair_map(fb, b, cx, 'bktg', fac), x, t, no_bt, dst=age)
+    fb.op('JSLt', a=age, b=f0, offset=no_bt)
+    fb.op('JSLte', a=age, b=b.const('f64', CONSOL_PREV_T), offset=block)
+    fb.label(no_bt)
+    fb.label(ok)
 
 
 def _plan_hold(fb, b, cx, fac, e, hold, t=None, mp=None, ep=None, helpers=None, st=None):
@@ -569,6 +632,14 @@ def build_pair_decide(cx, helpers, fpow, stance, wake):
         if want_prim is not None:
             fb.op('SafeCast', dst=r_pr, src=fb.get(rdyn, 'prim'))
             fb.op('JNotEq', a=r_pr, b=b.const('i32', want_prim), offset=sl_lp)
+        if sk == PK_BKWAR and want_prim == 0:
+            fb.op('Mov', dst=x, src=b.cast(fb.get(rdyn, 'x'), 'ent.Faction'))
+            fb.op('JNull', reg=x, offset=sl_lp)
+            _coalition_partner_war_block(fb, b, cx, st, fac, x, prim_f, sl_lp)
+        elif sk in (PK_CONSOL, PK_TRUCE, PK_STAND):
+            fb.op('Mov', dst=x, src=b.cast(fb.get(rdyn, 'x'), 'ent.Faction'))
+            fb.op('JNull', reg=x, offset=sl_lp)
+            _voluntary_truce_target_block(fb, b, cx, st, fac, x, t, sl_lp)
         fb.op('CallN', dst=r_ok, fun=fn_id, args=[0, st, fac, rdyn, b.const('i32', sk), t, mp, rsv, vd])
         fb.op('JAlways', offset=sl_lp)
         fb.label(sl_dn)

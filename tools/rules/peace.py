@@ -27,7 +27,7 @@ from rules.factions.hooks import (
     emit_dmz_power_ratio, emit_has_force_peace_councillor, emit_has_truce_power_councillor,
 )
 from rules.vgate import vanilla_gate
-from rules.bkstate import (REAL_ETA, ETA_MAX, LEADER, ROUTES_RAW, V_TGT, V_TGT2, plan_level_below, raw_routes)
+from rules.bkstate import (CAMP_BASE, REAL_ETA, ETA_MAX, LEADER, ROUTES_RAW, V_TGT, V_TGT2, plan_level_below, raw_routes)
 from rules.pairs import (_pair_map, _plan_hold, _reasons, invalid_reason, propose, _pact_quote,
                          ST_LEADER, ST_PARTNER, PK_FORCE, PK_BREAK, ENGAGE)
 from rules.dmz import DMZ_OBS_FRESH
@@ -320,6 +320,12 @@ def build_peace_gate(cx, helpers, stance, new_ids):
     fb.op('JNull', reg=vt_v, offset='rc_vtd')
     fb.op('JEq', a=b.cast(vt_v, 'ent.Faction'), b=sender, offset='racer_hit')
     fb.label('rc_vtd')
+    cb_v = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, CAMP_BASE), fb.dyn(fac))
+    fb.op('JNull', reg=cb_v, offset='rc_cbd')
+    cb_e = b.as_a(cb_v, 'ent.Entity', 'rc_cbd')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', cb_e), offset='rc_cbd')
+    fb.op('JEq', a=b.call('ent.Entity.get_owner', cb_e), b=sender, offset='racer_hit')
+    fb.label('rc_cbd')
     fb.op('Call3', dst=cveto, fun=build_contender_veto(cx, new_ids=new_ids), arg0=fac, arg1=sender,
           arg2=b.const('i32', CONT_INCOMING))
     fb.op('JTrue', cond=cveto, offset='racer_hit')
