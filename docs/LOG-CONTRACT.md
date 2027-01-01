@@ -146,6 +146,12 @@ another village.
 `bcamp act=footraid` records a faction releasing its capture target after seeing a
 factionless occupation there. A press dropped for the same reason logs `strat act=drop why=raiders`.
 
+`bcamp act=kroute` samples the proposed route from staging to the assembly zone.
+Of the first eight intermediate hops (`nh`), `nb` exceed the column's power `pw`
+and `nw` have worm activity. The highest defense estimate is `hmax` at structure
+`v` in the zone centered on `hx,hy`. Check individual `rhop` rows for actual waypoints.
+An army may start elsewhere or fall back to the plain route for supply.
+
 The two `bcamp` rows below are snapshots. Join them by faction `f`, village `tgt.id`,
 plan `vd` and game time `g`. Each faction logs at most one sample per village per
 30 game seconds for each value of `advance` or `go`. Count these as samples, not orders.

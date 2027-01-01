@@ -61,8 +61,8 @@ BAIT_HOLD_T = 'bcbht'    # faction -> start time of current Phase-1 bait hold (h
 BAIT_HOLD_DA = 'bcbhd'   # faction -> initial Da snapshot when Phase-1 bait hold started
 
 
-def _emit_walk_time(fb, b, cx, helpers, unit, be, spd_ref, gmq, gst, glead, zero, tag, f_ring_at=None):
-    """Compute `gmq` = walk s for `unit` to ring around `be` (+ BC_DEPLOY_LEAD if deployed or speed < 1.0)."""
+def _emit_walk_time(fb, b, cx, helpers, unit, be, spd_ref, gmq, gst, glead, zero, tag, f_ring_at=None, distance=None):
+    """Compute walk seconds including deployment lead. Optionally keep the same route's distance for progress checks."""
     f_smax = b.const('f64', CONTEST_SPD * BC_KS_SPD_MAX)
     fb.op('Mov', dst=glead, src=b.call('ent.Unit.canUndeploy', unit))
     fb.op('Call3', dst=gmq, fun=helpers['rlenm'], arg0=unit, arg1=be,
@@ -81,6 +81,9 @@ def _emit_walk_time(fb, b, cx, helpers, unit, be, spd_ref, gmq, gst, glead, zero
     fb.op('JSGte', a=gmq, b=zero, offset=tag + '3')
     fb.op('Mov', dst=gmq, src=zero)
     fb.label(tag + '3')
+    if distance is not None:
+        fb.op('Mov', dst=distance, src=gmq)
+    fb.op('JSLte', a=gmq, b=zero, offset=tag + 'l')  # holding position needs no undeploy lead
     fb.op('SDiv', dst=gmq, a=gmq, b=gst)
     fb.op('JFalse', cond=glead, offset=tag + 'l')
     fb.op('Add', dst=gmq, a=gmq, b=b.const('f64', BC_DEPLOY_LEAD))

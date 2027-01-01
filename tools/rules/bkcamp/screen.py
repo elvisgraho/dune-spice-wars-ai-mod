@@ -5,17 +5,18 @@ the patrol at (575,720)) about 180 from the ring, 6-26 s before the due, each at
 due are one point and one time; the routes were not screened. This module is the data and the row: each pass of a go, the defender's
 villages within BC_SCR_R of the base get their standing power (the forecast's reading: `aimod_threat` of the at-war armies within LOCAL plus
 the cover there: turrets, militia, guns) into a fresh map zone -> power x STRIKE_RATIO, kept per FACTION (maps `bcsrb` faction -> that map,
-`bcsrv` faction -> zone -> village, `bcsrz` faction -> the member's own go power, `bcsrd` faction -> the ring zone, `bcsrt` faction -> the
+`bcsrv` faction -> zone -> village, `bcsrz` faction -> the member's own go power, `bcsrd` faction -> the ring zone, `SCREEN_T` faction -> the
 time; a reading older than travel.py SCR_STALE_T is dropped). travel.py `aimod_route_scr(fac, from, to)` reads them; the plain `aimod_route`
 never does. It is a route choice, never a wait or a refusal: `_arrive_gate` takes the screened walk only when the gate passes it and the
 plain one otherwise (map `bcsrk` army -> 1 / 0); the ring floor and the due are untouched.
 
 `emit_screen` fills the maps (throttled); `emit_kroute` logs `bcamp` act kroute at a member's send: `nh` hops of the screened route from its
 staging to the ring zone, `hmax` the largest standing power among them (`v` its village, `hx` / `hy` the hop), `nb` hops above the column's
-own power `pw` (what the screen avoids when it can)."""
+own power `pw`, `nw` hops with worm activity."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
-from rules.bkcamp.shared import *  # noqa: F401,F403
+from rules.bkcamp.shared import BC_T
+from rules.camp_state import SCREEN_BASE, SCREEN_T
 from rules.bkcamp.gobasis import GO_PW_B
 
 BC_SCR_R = 450   # a defender village this close to the base is read (the three groups stood 250-300 out; the base's own zone is the ring's)
@@ -64,7 +65,14 @@ def emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t):
     fb.op('SafeCast', dst=own, src=mv)
     fb.label(u + 'o')
     b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, 'bcsrz'), fb.dyn(fac), fb.dyn(own))
-    _throttle(fb, b, cx, 'bcscr', fac, BC_SCR_T, done)
+    # A new target or assembly zone needs its own scan immediately, even inside the refresh period.
+    for name, val in ((SCREEN_BASE, be), ('bcsrd', apz)):
+        old = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, name), fb.dyn(fac))
+        fb.op('JNotEq', a=old, b=fb.dyn(val), offset=u + 'scan')
+    age = _age(fb, b, cx, _global_map(fb, b, cx, SCREEN_T), fac, t, u + 'scan')
+    fb.op('JSLt', a=age, b=b.const('f64', 0), offset=u + 'scan')
+    fb.op('JSLt', a=age, b=b.const('f64', BC_SCR_T), offset=done)
+    fb.label(u + 'scan')
     bz = fb.reg(cx.t('ent.Zone'))
     fb.op('Mov', dst=bz, src=b.call('ent.Entity.get_zone', be))
     blk, vmp = _fresh_map(fb, b, cx), _fresh_map(fb, b, cx)
@@ -87,6 +95,8 @@ def emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t):
     se = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=se, src=sst)
     fb.op('JEq', a=se, b=be, offset=u + 'l')
+    fb.op('JFalse', cond=b.call('ent.Structure.isReconnedFaction', sst, fac), offset=u + 'l')
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', se), offset=u + 'l')
     fb.op('JSGt', a=b.call('ent.Entity.getDistTo', se, be), b=b.const('f64', BC_SCR_R), offset=u + 'l')
     sz = fb.reg(cx.t('ent.Zone'))
     fb.op('Mov', dst=sz, src=b.call('ent.Entity.get_zone', se))
@@ -106,7 +116,7 @@ def emit_screen(fb, b, cx, helpers, fac, be, ld, apz, t):
     b.call('haxe.ds.ObjectMap.set', vmp, fb.dyn(sz), fb.dyn(se))
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'e')
-    for name, val in (('bcsrb', blk), ('bcsrv', vmp), ('bcsrd', apz), ('bcsrt', t)):
+    for name, val in (('bcsrb', blk), ('bcsrv', vmp), ('bcsrd', apz), (SCREEN_BASE, be), (SCREEN_T, t)):
         b.call('haxe.ds.ObjectMap.set', _global_map(fb, b, cx, name), fb.dyn(fac), fb.dyn(val))
     fb.label(done)
 
@@ -130,8 +140,8 @@ def emit_kroute(fb, b, cx, helpers, fac, be, stg, apz):
     fb.op('JNull', reg=ov, offset=u + 'o')
     fb.op('SafeCast', dst=own, src=ov)
     fb.label(u + 'o')
-    nh, nb, hmax, hx, hy, hq = (fb.reg(cx.t('f64')) for _ in range(6))
-    for r in (nh, nb, hmax, hx, hy):
+    nh, nb, nw, hmax, hx, hy, hq = (fb.reg(cx.t('f64')) for _ in range(7))
+    for r in (nh, nb, nw, hmax, hx, hy):
         fb.op('Mov', dst=r, src=b.const('f64', 0))
     hvv = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=hvv, src=be)  # none read: the base (hmax 0)
@@ -146,6 +156,9 @@ def emit_kroute(fb, b, cx, helpers, fac, be, stg, apz):
     fb.op('JNull', reg=hop, offset=u + 'f')
     fb.op('JEq', a=hop, b=apz, offset=u + 'f')
     fb.op('Add', dst=nh, a=nh, b=b.const('f64', 1))
+    fb.op('JSLte', a=b.call('ent.Zone.getCurrentWormActivity', hop), b=b.const('f64', 0), offset=u + 'dry')
+    fb.op('Add', dst=nw, a=nw, b=b.const('f64', 1))
+    fb.label(u + 'dry')
     hv = b.call('haxe.ds.ObjectMap.get', blk, fb.dyn(hop))
     fb.op('JNull', reg=hv, offset=u + 's')
     fb.op('SafeCast', dst=hq, src=hv)
@@ -166,5 +179,5 @@ def emit_kroute(fb, b, cx, helpers, fac, be, stg, apz):
     fb.op('JAlways', offset=u + 'l')
     fb.label(u + 'f')
     _log_ev(fb, b, cx, helpers, 'bcamp', [('f', fb.get(fac, 'kind')), ('vd', bks.plan_did(fb, b, cx, fac)), ('act', 'kroute'), ('tf', bks.tgt_kind(fb, b, cx, be)), ('tgt', be),
-                                          ('nh', nh), ('hmax', hmax), ('v', hvv), ('hx', hx), ('hy', hy), ('nb', nb), ('pw', own)])
+                                          ('nh', nh), ('hmax', hmax), ('v', hvv), ('hx', hx), ('hy', hy), ('nb', nb), ('nw', nw), ('pw', own)])
     fb.label(done)

@@ -16,6 +16,7 @@ from rules.deployunits import deploy_move_owned
 from rules.join import _is_assassin
 from rules.leave import can_hit_target
 from rules.shipbrain import ship_micro_block
+from rules.travel import _screened_walk
 
 BC_AP_STEP = 25      # strike point: staging -> base line sampled this often (our land's edge, deep desert)
 BC_APPROACH = 250    # go: strike point this far from B (outside range-80 guns), on our staging side
@@ -167,7 +168,7 @@ def _emit_go(c):
     bcl = _global_map(fb, b, cx, bks.LAUNCH)
     fb.label('go_new')
     garr = _new_array(fb, b, cx)
-    gprs, gpw, gmq, gmt, gst, gmtr, gmyw, gws = (fb.reg(cx.t('f64')) for _ in range(8))
+    gprs, gpw, gmq, gmt, gst, gmtr, gws = (fb.reg(cx.t('f64')) for _ in range(7))
     gpn, gp80, gtn, gr_on = (fb.reg(cx.t('i32')) for _ in range(4))
     for r_ in (gpn, gp80, gtn, gr_on):
         fb.op('Mov', dst=r_, src=b.const('i32', 0))
@@ -181,7 +182,7 @@ def _emit_go(c):
     und_ref = fb.reg(cx.code.types[tu_fn.type.value].definition.args[1].value)
     ye_u, gu_r, hfq = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     kdue, gdep, gwk, zdp, rsum, kfl = (fb.reg(cx.t('f64')) for _ in range(6))
-    for r_ in (gprs, gpw, gmt, gmtr, gmyw, gws, kdue, gdep, gwk, zdp, rsum, kfl):
+    for r_ in (gprs, gpw, gmt, gmtr, gws, kdue, gdep, gwk, zdp, rsum, kfl):
         fb.op('Mov', dst=r_, src=zero)
     # strike point (apx, apy): edge of our land on staging -> base line (step BC_AP_STEP, >= BC_APPROACH from B)
     apok = fb.reg(cx.t('bool'))
@@ -269,7 +270,6 @@ def _emit_go(c):
         fb.op('Mov', dst=amp_r, src=b.const('i32', 0))
         is_amp = fb.reg(cx.t('bool'))
     y = _army_loop(fb, b, my, mlen, j, 'ga', 'gad')
-    fb.op('Mov', dst=gmyw, src=zero)
     fb.op('JNotNull', reg=b.field(y, 'harvestComponent'), offset='ga')
     _skip_bk_excluded(c, y, 'ga')
     y_d, t_dg = fb.dyn(y), fb.dyn(t)
@@ -309,13 +309,10 @@ def _emit_go(c):
     fb.op('JAlways', offset='ga')
     fb.label('gab_d')
     b.call('hl.types.ArrayObj.push', garr, y_d)
+    reachable = b.var_bool(False)
     _arrive_gate(fb, b, cx, helpers, y, be, 'ga_gf', 'ga_gr', full=True, route=True, idle=True)  # gfar test (pmx parity)
     fb.op('Incr', dst=nrch)
-    _emit_walk_time(fb, b, cx, helpers, y, be, spd_ref, gmq, gst, glead, zero, 'ga_s', f_ring_at=f_ra)
-    fb.op('Mov', dst=gmyw, src=gmq)
-    fb.op('JSLte', a=gmq, b=gmt, offset='ga_s4')
-    fb.op('Mov', dst=gmt, src=gmq)
-    fb.label('ga_s4')
+    fb.op('Bool', dst=reachable, value=True)
     fb.label('ga_gf')
     # Pre-undeploy idle/non-fighting campaign deployables far from B during muster/pre-departure so they march on time.
     fb.op('JTrue', cond=b.call('ent.Entity.isFighting', y), offset='ga_undd')
@@ -379,10 +376,13 @@ def _emit_go(c):
     fb.op('Add', dst=gpw, a=gpw, b=gqx)  # member's dispatch-ready go power (`bcgp`): every ready campaign army, at staging or marching
     # Zero-power support still moves with garr, but cannot delay the combat stack or satisfy its on-ring share.
     fb.op('JSLte', a=gqx, b=zero, offset='gr_d')
-    fb.op('Mul', dst=gsq2, a=gmyw, b=gqx)
+    # The full-supply reach test can choose a detour that current supplies rule out. Time the actual ready/march choice.
+    arl = fb.reg(cx.t('f64'))
+    _emit_walk_time(fb, b, cx, helpers, y, be, spd_ref, gmq, gst, glead, zero, 'ga_s', f_ring_at=f_ra, distance=arl)
+    fb.op('Mul', dst=gsq2, a=gmq, b=gqx)
     fb.op('Add', dst=gws, a=gws, b=gsq2)
-    fb.op('JSLte', a=gmyw, b=gmtr, offset='gr_mw')
-    fb.op('Mov', dst=gmtr, src=gmyw)  # slowest walk among ready combat armies
+    fb.op('JSLte', a=gmq, b=gmtr, offset='gr_mw')
+    fb.op('Mov', dst=gmtr, src=gmq)  # slowest walk among ready combat armies
     fb.label('gr_mw')
     fb.op('Bool', dst=is_art, value=False)
     if amp_kinds:
@@ -446,20 +446,14 @@ def _emit_go(c):
     fb.op('JAlways', offset='gr_d')
     fb.label('gr_ar')  # on its way to the point
     # Arrival power: counts only if remaining route finishes before kdue + BC_KS_GATHER_MAX and shrank within BC_ARR_PROG_T s
-    arl, aq, ats = (fb.reg(cx.t('f64')) for _ in range(3))
+    ats = fb.reg(cx.t('f64'))
     adue = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.GO_DUE), fb.dyn(be))
     fb.op('JNull', reg=adue, offset='gr_old')
     fb.op('SafeCast', dst=ats, src=adue)
     fb.op('JSLt', a=ats, b=gt, offset='gr_old')  # a due of an earlier go
     fb.op('Add', dst=ats, a=ats, b=b.const('f64', BC_KS_GATHER_MAX))
     fb.op('Sub', dst=ats, a=ats, b=t)  # s left until the strike is decided
-    fb.op('Call3', dst=arl, fun=helpers['rlenm'], arg0=y, arg1=be, arg2=f_ra)
-    fb.op('Sub', dst=arl, a=arl, b=b.const('f64', BC_KS_RING))
-    fb.op('JSGte', a=arl, b=zero, offset='ga_rl')
-    fb.op('Mov', dst=arl, src=zero)
-    fb.label('ga_rl')
-    fb.op('Mul', dst=aq, a=arl, b=b.const('f64', 1.0 / CONTEST_SPD))
-    fb.op('JSGt', a=aq, b=ats, offset='gr_d')  # it cannot reach the ring in time
+    fb.op('JSGt', a=gmq, b=ats, offset='gr_d')  # the same speed and deployment lead as departure
     ags, agl, agp = (_global_map(fb, b, cx, n) for n in (bks.GO_ARR_SEEN, bks.GO_ARR_RL, bks.GO_ARR_PT))
     asv = b.call('haxe.ds.ObjectMap.get', ags, y_d)
     b.call('haxe.ds.ObjectMap.set', ags, y_d, t_dg)
@@ -502,6 +496,13 @@ def _emit_go(c):
     fb.op('JAlways', offset='gr_d')
     fb.label('gr_sk')  # not ready: the dispatch loops log the reason per army (`skip`)
     fb.label('gr_d')
+    # Retain the slowest reachable fallback only until a combat unit is ready.
+    fb.op('JSGt', a=gpw, b=zero, offset='ga_support')
+    fb.op('JFalse', cond=reachable, offset='ga_support')
+    _emit_walk_time(fb, b, cx, helpers, y, be, spd_ref, gmq, gst, glead, zero, 'ga_fb', f_ring_at=f_ra)
+    fb.op('JSLte', a=gmq, b=gmt, offset='ga_support')
+    fb.op('Mov', dst=gmt, src=gmq)
+    fb.label('ga_support')
     # armies on ring or within BC_APPROACH + 60 of B are ready; the rest march there first (`gap`)
     ye = fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ye, src=y)
@@ -522,9 +523,8 @@ def _emit_go(c):
     fb.label('gad')
     # Use power-weighted main-body walk + BC_KS_SYNC_PAD (capped at slowest combat walk `gmtr`) so 1-2 distant stragglers
     # never freeze 80-95% of the forward stack for 60s+ (Match #33 g=4230 / g=6625); fall back to `gmt` if none ready.
-    fb.op('JSLte', a=gmtr, b=zero, offset='et_rg')
-    fb.op('Mov', dst=gmt, src=gmtr)
     fb.op('JSLte', a=gpw, b=zero, offset='et_rg')
+    fb.op('Mov', dst=gmt, src=gmtr)
     fb.op('JSLte', a=gws, b=zero, offset='et_rg')
     fb.op('SDiv', dst=gmq, a=gws, b=gpw)
     fb.op('Add', dst=gmq, a=gmq, b=b.const('f64', BC_KS_SYNC_PAD))
@@ -766,12 +766,8 @@ def _emit_go(c):
     fb.op('JNull', reg=gaz, offset='gz_rf')
     ghop = fb.reg(cx.t('ent.Zone'))
     # screened route (`bcsrk` -> `route_scr`), else plain `route`
-    gsf = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=gsf, src=zero)
-    gsk = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrk'), fb.dyn(z))
-    fb.op('JNull', reg=gsk, offset='gz_plr')
-    fb.op('SafeCast', dst=gsf, src=gsk)
-    fb.op('JSLte', a=gsf, b=zero, offset='gz_plr')
+    screened = _screened_walk(fb, b, cx, z)
+    fb.op('JFalse', cond=screened, offset='gz_plr')
     fb.op('Call3', dst=ghop, fun=helpers['route_scr'], arg0=fac, arg1=gaz, arg2=gtz)
     fb.op('JAlways', offset='gz_rd')
     fb.label('gz_plr')
@@ -786,7 +782,7 @@ def _emit_go(c):
     fb.op('Call2', dst=ghc, fun=hop_pt_fn, arg0=z, arg1=ghop)
     fb.op('JNotNull', reg=ghc, offset='gz_hok')
     # within BC_HOP_AT of snapped center or snapped out of ghop: advance one hop along same route
-    fb.op('JSLte', a=gsf, b=zero, offset='gz_plr2')
+    fb.op('JFalse', cond=screened, offset='gz_plr2')
     fb.op('Call3', dst=ghop, fun=helpers['route_scr'], arg0=fac, arg1=ghop, arg2=gtz)
     fb.op('JAlways', offset='gz_rd2')
     fb.label('gz_plr2')

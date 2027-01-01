@@ -59,6 +59,14 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Base attack routes and arrival times (offline only).** In `20270101-113728-b0c46f99-468528ed5f`,
+  Harkonnen targeted Corrino 2108. At `g=6180`, `kroute` read 1,590,451 defense at the
+  other base 22224 against 641,737 column power. The same zone appeared at 6215 and
+  6250, and `rhop` showed troops heading for (832,883). At 6415 `kitend` reported
+  `lost=11 peak=13 dhp=1`. The log cannot establish whether a safer detour existed.
+  Check `kroute nb/nw`, actual `rhop` waypoints and worm holds against `approach`,
+  `onring` and late skips. Timing now follows the accepted route and each unit's speed.
+  Watch for stacks split by the extra worm-active option or by different supply limits.
 - **Main-base operations (offline only).** In `20270101-113728-b0c46f99-468528ed5f`,
   Fremen committed at Tabr at `g=5482`. At `5510` they held four operations with
   seven slots and none preparing. At `5535`, `opbuy` dropped Hiding Tracks

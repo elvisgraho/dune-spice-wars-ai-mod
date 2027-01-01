@@ -12,6 +12,7 @@ from x into the range of fac's nearest airfield (Faction.getAirfields: structure
 airfield range, main bases included; max(0, d - range)). Siege supply and arrival estimates require two distinct
 live endpoints and the fare. Public finish estimates assume the fare. On error, use walking time."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
+from rules.camp_state import KS_RING_T, KS_RING_X, KS_RING_Y, SCREEN_T
 from rules.thresholds import _attr_index
 
 SHUTTLE_MIN = 250   # AI_Army_Shuttle_MinDist: vanilla shuttles only hops at least this long
@@ -401,16 +402,16 @@ def build_route(cx, worm=True):
     return fb.build()
 
 
-SCR_STALE_T = 60  # s: a column's screening readings (screen.py, map `bcsrt` faction -> fill time) older than this are dropped (three refresh periods, BC_SCR_T 20)
+SCR_STALE_T = 60  # s: drop screening readings after three refresh periods (screen.py BC_SCR_T 20)
 
 
 def build_route_scr(cx, route):
     """aimod_route_scr(fac, from, to) -> ent.Zone: the base-kill column's screened route (killplan 20261218-082449, strike 2: three columns met
     three standing defender groups alone). Maps, all keyed by the faction `fac` (screen.py fills them each member pass): `bcsrd` -> the ring
-    zone the readings are for, `bcsrt` -> their time, `bcsrz` -> the column's own power, `bcsrb` -> a map zone -> the standing defender
+    zone the readings are for, `SCREEN_T` -> their time, `bcsrz` -> the column's own power, `bcsrb` -> a map zone -> the standing defender
     power there (the forecast's threat + cover x the strike start ratio). When `to` is that ring zone, the readings are fresh (SCR_STALE_T) and
-    `fac` has own power, the answer is the next zone of a shortest zone path that never enters a deep desert zone, a zone with worm activity
-    or a zone whose standing power is above the own power (`to` excepted: the ring is the walk's end); no such path, or no screening for
+    `fac` has own power, first seek a shortest path avoiding deep desert, worm activity and stronger defenders (`to` excepted).
+    Retry allowing worm activity before giving up the defender screen. The supply gate charges the worm hold. No such path, or no screening for
     `fac` / `to`: `route(from, to)` unchanged (this function never answers worse than null where the plain one finds a way). It is a
     choice of route only; whether the walk is taken is the gate's (`_arrive_gate` runs the screened walk first and the plain one when the gate
     refuses it, and records which in map `bcsrk` army -> 1 / 0 for the movers and `aimod_rlenm`). Plain `aimod_route` is the one every other caller reads."""
@@ -429,14 +430,12 @@ def build_route_scr(cx, route):
     fb.op('JNull', reg=dv, offset='plain')
     dz = b.cast(dv, 'ent.Zone')
     fb.op('JNotEq', a=dz, b=2, offset='plain')
-    tv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrt'), fb.dyn(0))
-    fb.op('JNull', reg=tv, offset='plain')
-    q, own = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=q, src=tv)
-    fb.op('Sub', dst=q, a=b.field(_state(fb, b, cx), 'time'), b=q)
+    q = _age(fb, b, cx, _global_map(fb, b, cx, SCREEN_T), 0, b.field(_state(fb, b, cx), 'time'), 'plain')
+    fb.op('JSLt', a=q, b=b.const('f64', 0), offset='plain')
     fb.op('JSGt', a=q, b=b.const('f64', SCR_STALE_T), offset='plain')
     ov = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrz'), fb.dyn(0))
     fb.op('JNull', reg=ov, offset='plain')
+    own = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=own, src=ov)
     fb.op('JSLte', a=own, b=b.const('f64', 0), offset='plain')
     blk = b.cast(b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrb'), fb.dyn(0)), 'haxe.ds.ObjectMap')
@@ -445,6 +444,9 @@ def build_route_scr(cx, route):
     z, nb, c, p = (fb.reg(cx.t('ent.Zone')) for _ in range(4))
     v = fb.reg(cx.t('void'))
     prev = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    allow_worm = b.var_bool(False)
+    skipped_worm = b.var_bool(False)
+    b.loop_head('search')
     fb.op('New', dst=prev)
     fb.op('Call1', dst=v, fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=prev)
     qu = _new_array(fb, b, cx)
@@ -452,7 +454,7 @@ def build_route_scr(cx, route):
     b.call('haxe.ds.ObjectMap.set', prev, fb.dyn(1), fb.dyn(1))
     fb.op('Mov', dst=i, src=b.const('i32', 0))
     b.loop_head('sq')
-    fb.op('JSGte', a=i, b=b.field(qu, 'length'), offset='plain')  # no clear path: the plain route
+    fb.op('JSGte', a=i, b=b.field(qu, 'length'), offset='exhausted')
     fb.op('Mov', dst=z, src=b.cast(b.call('hl.types.ArrayObj.getDyn', qu, i), 'ent.Zone'))
     fb.op('Incr', dst=i)
     fb.op('JNull', reg=z, offset='sq')
@@ -467,12 +469,16 @@ def build_route_scr(cx, route):
     fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', prev, fb.dyn(nb)), offset='sn')
     fb.op('JEq', a=nb, b=2, offset='sn_ok')
     fb.op('JTrue', cond=b.call('ent.Zone.isDeepDesert', nb), offset='sn')
-    fb.op('JSGt', a=b.call('ent.Zone.getCurrentWormActivity', nb), b=b.const('f64', 0), offset='sn')
     bqv = b.call('haxe.ds.ObjectMap.get', blk, fb.dyn(nb))
-    fb.op('JNull', reg=bqv, offset='sn_ok')
+    fb.op('JNull', reg=bqv, offset='sn_worm')
     bqq = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=bqq, src=bqv)
     fb.op('JSGt', a=bqq, b=own, offset='sn')  # a standing defender group above the column's own power: skipped
+    fb.label('sn_worm')
+    fb.op('JTrue', cond=allow_worm, offset='sn_ok')
+    fb.op('JSLte', a=b.call('ent.Zone.getCurrentWormActivity', nb), b=b.const('f64', 0), offset='sn_ok')
+    fb.op('Bool', dst=skipped_worm, value=True)
+    fb.op('JAlways', offset='sn')
     fb.label('sn_ok')
     b.call('haxe.ds.ObjectMap.set', prev, fb.dyn(nb), fb.dyn(z))
     b.call('hl.types.ArrayObj.push', qu, fb.dyn(nb))
@@ -487,6 +493,12 @@ def build_route_scr(cx, route):
     fb.label('sw_d')
     fb.op('Mov', dst=res, src=c)
     fb.op('JAlways', offset='end')
+    fb.label('exhausted')
+    # Only retry when a reachable frontier zone was excluded solely for worms.
+    fb.op('JTrue', cond=allow_worm, offset='plain')
+    fb.op('JFalse', cond=skipped_worm, offset='plain')
+    fb.op('Bool', dst=allow_worm, value=True)
+    fb.op('JAlways', offset='search')
     fb.label('plain')
     fb.op('Call2', dst=res, fun=route, arg0=1, arg1=2)
     fb.label('end')
@@ -574,13 +586,27 @@ def _worm_leg(fb, b, world, ax, ay, bx, by, mx, my, z, wx):
     _worm_touch(fb, b, z, wx)
 
 
+def _screened_walk(fb, b, cx, army):
+    """The supply gate stores a boxed zero for a rejected detour. Timing and orders must both take the plain route then."""
+    done = _uid('route_choice')
+    use = b.var_bool(False)
+    flag = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrk'), fb.dyn(army))
+    fb.op('JNull', reg=flag, offset=done)
+    value = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=value, src=flag)
+    fb.op('JSLte', a=value, b=b.const('f64', 0), offset=done)
+    fb.op('Bool', dst=use, value=True)
+    fb.label(done)
+    return use
+
+
 def build_rlen(cx, route, worm=False, mode='plain', route_scr=None):
     """aimod_rlen(a, to, near) -> f64: the length of the walk the base-kill marches send army `a` on toward entity `to`:
     a's position -> the centre of each zone hop of `aimod_route` (the next zone of a desert-free zone path, taken again
     from every hop reached) -> `to`. The march ends its hops where a hop centre lies within `near` of `to` (straight on
     from there: go.py `gz_dir`) or the next hop is `to`'s own zone (`_route_move` goes direct). The straight distance
     when a or `to` has no zone, no path exists or on error, so a projection built on it never reads shorter than the
-    straight line. Same helper as the movers' (`route`), so the supply projection and the march cannot disagree.
+    straight line for supply. March timing treats units already in position as having no walk left.
     worm=True (aimod_rlenw, the supply projection's leg, `_arrive_gate`): the walk also pays the worm hold. The route's hops are
     chosen to avoid worm ground, but the legs between hop centres cut through zones the route never checks and the fallback pass
     walks worm zones (rhop rows: `md` on 23 of 29 first hops, `hact` > 0 on 16; killplan 20261218-043714 / 040226: Smugglers'
@@ -589,8 +615,8 @@ def build_rlen(cx, route, worm=False, mode='plain', route_scr=None):
     zone, a hop zone or the zone at a leg's midpoint (the last leg's too) is worm-prone, the result is RLEN_WORM_D longer: one hold
     per walk, as the rows show (1.3 flees per marcher that started on worm ground, 0 for the rest).
     `near` > 0 with a base `to` that has an assembly ring point (maps bcsrx / bcsry): the route runs to the ZONE of that point, as the
-    movers' does (go.py `gz_mv`), and the result is the walk to the point plus the point's distance to the base (the callers subtract the
-    ring radius), so the length, the departure times and the supply projection are those of the walk actually made.
+    movers' does (go.py `gz_mv`). Supply includes the distance from that point to the base. Timing adds only the nominal radius that
+    the caller subtracts, so choosing rock on an outer ring doesn't delay the estimated arrival at the point.
     mode (the base-kill column's screened walk, `aimod_route_scr` / `_arrive_gate`): 'plain' walks `aimod_route` (aimod_rlen / aimod_rlenw, every other
     caller); 'scr' walks `route_scr` of the army's owner always (aimod_rlenws: the gate's first try); 'flag' walks it only for an army whose gate
     took the screened walk (map `bcsrk` army -> 1, set by `_arrive_gate`) and the plain route otherwise (aimod_rlenm: the go's own times and
@@ -604,41 +630,32 @@ def build_rlen(cx, route, worm=False, mode='plain', route_scr=None):
     k = fb.reg(cx.t('i32'))
     cur, tz, hop = (fb.reg(cx.t('ent.Zone')) for _ in range(3))
     fb.op('Mov', dst=tot, src=b.const('f64', 0))
-    fac, use = fb.reg(cx.t('ent.Faction')), fb.reg(cx.t('bool'))
-    if mode != 'plain':  # (the plain build is unchanged: these are read by the screened modes only)
-        fb.op('Null', dst=fac)
-        fb.op('Bool', dst=use, value=False)
     guard = fb.try_()
     fb.op('JNull', reg=0, offset='end')
     fb.op('JNull', reg=1, offset='end')
     if mode != 'plain':
-        fb.op('Mov', dst=fac, src=b.call('ent.Entity.get_owner', 0))
+        fac = b.call('ent.Entity.get_owner', 0)
         fb.op('JNull', reg=fac, offset='end')
-        if mode == 'scr':
-            fb.op('Bool', dst=use, value=True)
-        else:
-            fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrk'), fb.dyn(0)), offset='nouse')
-            fb.op('Bool', dst=use, value=True)
-            fb.label('nouse')
+        use = b.var_bool(True) if mode == 'scr' else _screened_walk(fb, b, cx, 0)
     fb.op('Mov', dst=tot, src=b.call('ent.Entity.getDistTo', 0, 1))
     fb.op('Mov', dst=cur, src=b.call('ent.Entity.get_zone', 0))
     fb.op('JNull', reg=cur, offset='end')
     fb.op('Mov', dst=tz, src=b.call('ent.Entity.get_zone', 1))
     fb.op('JNull', reg=tz, offset='end')
-    # the base-kill marches walk to the assembly ring's point (go.py `_emit_ring`, maps bcsrx / bcsry: B -> x / y), not to the base: the zone route
-    # of the movers runs to the ZONE OF THAT POINT, so the length asked of a base target (`near` > 0: the callers that end their walk at the ring)
-    # follows the route to the ring point's zone and adds the point's distance to the base, which the callers subtract again (BC_KS_RING /
-    # BC_ARR_RING). Killplan 20261218-070433: Fremen's departures were timed by the route to Arrakeen's zone (stack walk 70 s, west group ~31 s
+    # Follow the same assembly zone as the movers. Killplan 20261218-070433: Fremen's departures were timed by the route
+    # to Arrakeen's zone (stack walk 70 s, west group ~31 s
     # by its estimate) while the movers ran to the ring zone on the far side of the base (hop (617,687) north of it, (856,1196) south: 61 s and
     # 125 s walked), so the stack reached the ring 30-65 s apart and the slow group arrived at 16-24 % supply
-    fx, fy, rpd = (fb.reg(cx.t('f64')) for _ in range(3))  # the walk's last target (the base, or the ring point) and the point's distance to the base
+    fx, fy, rpd = (fb.reg(cx.t('f64')) for _ in range(3))  # walk endpoint and final radius allowance
     fb.op('Mov', dst=fx, src=b.field(1, 'posx'))
     fb.op('Mov', dst=fy, src=b.field(1, 'posy'))
     fb.op('Mov', dst=rpd, src=b.const('f64', 0))
     fb.op('JSLte', a=2, b=b.const('f64', 0), offset='rn')
-    rxv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsrx'), fb.dyn(1))
+    # Phase changes invalidate the timestamp and leave the old coordinates behind.
+    fb.op('JNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KS_RING_T), fb.dyn(1)), offset='rn')
+    rxv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KS_RING_X), fb.dyn(1))
     fb.op('JNull', reg=rxv, offset='rn')
-    ryv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bcsry'), fb.dyn(1))
+    ryv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, KS_RING_Y), fb.dyn(1))
     fb.op('JNull', reg=ryv, offset='rn')
     rgw = fb.reg(cx.t('$Game'))
     fb.op('GetGlobal', dst=rgw, **{'global': cx.global_of('$Game')})
@@ -652,12 +669,22 @@ def build_rlen(cx, route, worm=False, mode='plain', route_scr=None):
     fb.op('Mov', dst=tz, src=rtz)
     fb.op('Mov', dst=fx, src=rpx)
     fb.op('Mov', dst=fy, src=rpy)
-    fb.op('Sub', dst=rpx, a=rpx, b=b.field(1, 'posx'))
-    fb.op('Sub', dst=rpy, a=rpy, b=b.field(1, 'posy'))
-    fb.op('Mul', dst=rpx, a=rpx, b=rpx)
-    fb.op('Mul', dst=rpy, a=rpy, b=rpy)
-    fb.op('Add', dst=rpd, a=rpx, b=rpy)
-    fb.op('Mov', dst=rpd, src=b.call('hxd.$Math.sqrt', rpd))
+    if mode == 'flag':
+        fb.op('Mov', dst=rpd, src=b.const('f64', BC_ARR_RING))
+        # Match go.py gz_apc: both of these positions are held, even across a zone border from the point.
+        fb.op('JSLte', a=tot, b=2, offset='in_position')
+        _dist2(fb, b, 0, fx, fy, dx, dy)
+        fb.op('JSGt', a=dx, b=b.const('f64', BC_KS_AT ** 2), offset='rn')
+        fb.label('in_position')
+        fb.op('Mov', dst=tot, src=rpd)
+        fb.op('JAlways', offset='end')
+    else:
+        fb.op('Sub', dst=rpx, a=rpx, b=b.field(1, 'posx'))
+        fb.op('Sub', dst=rpy, a=rpy, b=b.field(1, 'posy'))
+        fb.op('Mul', dst=rpx, a=rpx, b=rpx)
+        fb.op('Mul', dst=rpy, a=rpy, b=rpy)
+        fb.op('Add', dst=rpd, a=rpx, b=rpy)
+        fb.op('Mov', dst=rpd, src=b.call('hxd.$Math.sqrt', rpd))
     fb.label('rn')
     fb.op('Mov', dst=px, src=b.field(0, 'posx'))
     fb.op('Mov', dst=py, src=b.field(0, 'posy'))
@@ -713,7 +740,7 @@ def build_rlen(cx, route, worm=False, mode='plain', route_scr=None):
     fb.op('Mul', dst=dy, a=dy, b=dy)
     fb.op('Add', dst=dx, a=dx, b=dy)
     fb.op('Add', dst=run, a=run, b=b.call('hxd.$Math.sqrt', dx))
-    fb.op('Add', dst=run, a=run, b=rpd)  # to the base through the ring point (0 with no ring): the callers subtract the ring's radius
+    fb.op('Add', dst=run, a=run, b=rpd)  # the caller subtracts the nominal radius
     if worm:
         _worm_leg(fb, b, world, px, py, fx, fy, wmx, wmy, wz, wx)
         fb.op('Mul', dst=wx, a=wx, b=b.const('f64', RLEN_WORM_D))

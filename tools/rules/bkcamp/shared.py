@@ -108,9 +108,6 @@ BC_ARR_FIGHT_S = 15  # s of ring fight the arrival projection charges in supply 
 BC_ARR_LIFE_DMG = 0.4  # ... and the life an army must keep at its end when the base is damaged (below BC_DMG_LIFE): finished by what arrives (a guess)
 BC_DMG_LIFE = 0.6    # a base below this life share is a damaged one (no regen, REVERSING 'Main-base Raze'; a guess, killplan 590cda3d: hp 29 waited 555 s for a kit): the go waits for no kit
                      # (phase.py kit_gate) and its arrival gate asks only the starving floor of an army on our land (`_arrive_gate`): the mass a kill needs shrinks with sqrt(life)
-BC_KS_AT = 45        # go.py's ring: an army this close to the ring point is on the ring (ready, and stays); here for the route length's end
-BC_ARR_RING = 130    # assembly ring radius from base (go.py BC_KS_RING): gun range 80 + BC_KS_AT 45 + 5 margin so
-                     # armies on the ring stay outside guns (was 100 -> 26 `in80` rows before strike)
 BC_DROP_IN = 60      # legacy constant kept for reference (drop credit now keeps rr = BC_ARR_RING and adds SD_DROP_BONUS)
 SD_DROP_BONUS = 60   # supply credited when `_drop_credit` passes and `lb <= BC_DROP_MAX_LB` (extends reach ~170u without shrinking rr)
 BC_DROP_MAX_LB = 420.0  # max pre-detour off-land leg `lbr` (`ndland - BC_ARR_RING`, ~550u straight, matching _foot_reach) eligible for Supply Drop credit
@@ -423,7 +420,10 @@ def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False
     u = _uid('ag')
     if not (full or march):
         fb.op('JSLt', a=b.call('ent.Entity.get_lifeRatio', a), b=_ratio(fb, b, BC_DEP_LIFE), offset=refill)
-    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=b.const('f64', 0), offset=ok)
+    if route and remember_route:
+        scr_m = _global_map(fb, b, cx, 'bcsrk')
+    # Supply-independent units can always afford the screened route. Record it like every other successful first try.
+    fb.op('JSLte', a=b.call('ent.Army.get_maxSupply', a), b=b.const('f64', 0), offset=u + 'k1' if route else ok)
     fac = fb.reg(cx.t('ent.Faction'))
     fb.op('Mov', dst=fac, src=b.call('ent.Entity.get_owner', a))
     e = fb.reg(cx.t('ent.Entity'))
@@ -604,8 +604,6 @@ def build_agate(cx, helpers, *, full=False, route=False, march=False, idle=False
         fb.op('JSLt', a=fc, b=lf, offset=faill)
 
     if route:
-        if remember_route:
-            scr_m = _global_map(fb, b, cx, 'bcsrk')
         attempt(helpers['rlenws'], u + 'k1', u + 'f1', 'a')
         fb.label(u + 'k1')  # also reached by falling through the dry-walk life check
         if remember_route:

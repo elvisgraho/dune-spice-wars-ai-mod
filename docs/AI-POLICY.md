@@ -257,9 +257,12 @@ proposing an action; it cannot grant permission to move another mission's army.
   `heal/marchtrade.py`, `bkcamp/screen.py`).** Coalition marchers within `MARCH_JOIN_R` are judged
   as one stack (engine power scales as `n^3.8`) and held at `RETREAT + 0.01` (never over deliberate
   `0`), calling nearby and ring marchers to the fight. Finished Moves dispatch the next hop
-  immediately (moving ones throttle at `BC_MOVE_T`). Route screening (`aimod_route_scr`) avoids
-  heavily defended leader zones within `BC_SCR_R` (base exempt) only when the screened route still
-  passes the supply gate. Bad march trade (march lost `MARCH_TRADE_LOSS` of peak, worse than enemy
+  immediately (moving ones throttle at `BC_MOVE_T`). Route screening (`aimod_route_scr`) checks
+  scouted leader structures within `BC_SCR_R` and refreshes when the target or assembly zone changes.
+  Avoid intermediate zones stronger than the column and zones with worm activity first. If worms
+  block that search, retry with worm activity allowed while still avoiding stronger defenders and
+  deep desert. The supply gate charges the worm hold and can fall back to the plain route.
+  Bad march trade (march lost `MARCH_TRADE_LOSS` of peak, worse than enemy
   and base damage pay, and local marchers < enemy) drops the hold, stamps `mbbad` and triggers a
   cohesive deliberate-`0` retreat.
 - **Own-base fight hold and Defense keep (`heal/homehold.py`, `defkeep.py`).** Fights within
@@ -920,8 +923,11 @@ Direct commands and a shared strike against the bound main base (`bkcamp/`).
     win, but another attempt must assemble again. Pins, bait and joint strikes retain their
     target priorities.
 - **Go, march, ring and commit (`bkcamp/go.py`, `bkcamp/gobasis.py`, `bkcamp/cfhold.py`,
-  `opsbrain/bkjam.py`, `warready.py`).** Stacks form on own staging and depart per army by
-  `getSpeed` to hit `kdue` together (`BC_ARR_RING` 130; no enemy-land rendezvous); first late send
+  `opsbrain/bkjam.py`, `warready.py`).** Stacks form on own staging and depart per army to hit
+  `kdue` together. Ready power, departure timing and arrival deadlines use the route the supply
+  gate selected, each army's clamped `getSpeed` and its deployment lead. Time the walk to the
+  selected assembly point even on the outer rings. An army within `BC_KS_AT` of the point or
+  `BC_ARR_RING + BC_KS_AT` of the base holds position with zero walk time. The first late send
   may slip `kdue` up to `BC_KS_SLIP_MAX`; non-members arriving > `BC_KS_DECIDE_T` late skip; live
   footholds delay initial `kdue` by `min(remaining village launch, BC_FH_MAX_T)`. Emergency holds,
   active retreats and worm escapes exclude armies from muster and retry power. Before a due
