@@ -24,6 +24,7 @@ from rules.factions.common import jump_if_councillor
 from rules.factions.hooks import emit_is_in_factions
 from rules.factions.profiles import EARLY_BULLY_FACS
 from rules.pairs import ST_PARTNER, _bought_hold, _pair_map, _reasons
+from rules.siegeforecast import emit_besieged
 from rules.solcarry import solari_carry
 from rules.state_registry import BULLY_HOT, BULLY_STALE, BULLY_TGT  # noqa: F401
 from rules.vgate import vanilla_gate
@@ -196,26 +197,6 @@ def emit_bully_doctrine_skip(fb, b, cx, fac, skip_lbl):
     fb.label(u + 'd')
 
 
-def _near_enemy_base(fb, b, cx, e, v, yes):
-    """Jump to `yes` when village `v` stands within `DMZ_BASE_R` of an active main base of faction `e`."""
-    no, lo = _uid('ebn'), _uid('ebl')
-    mbs = b.field(e, 'mainBases')
-    fb.op('JNull', reg=mbs, offset=no)
-    k = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=k, src=b.const('i32', 0))
-    b.loop_head(lo)
-    fb.op('JSGte', a=k, b=b.field(mbs, 'length'), offset=no)
-    mb = b.as_a(b.call('hl.types.ArrayObj.getDyn', mbs, k), 'ent.Structure', lo)
-    fb.op('Incr', dst=k)
-    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mb), offset=lo)
-    ve, me = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=ve, src=v)
-    fb.op('Mov', dst=me, src=mb)
-    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ve, me), b=b.const('f64', DMZ_BASE_R), offset=yes)
-    fb.op('JAlways', offset=lo)
-    fb.label(no)
-
-
 def _turret_covered(fb, b, cx, helpers, fac, e, ve, yes):
     """Jump to `yes` when village `ve` is covered by any reconned/visible working turret (e.g. `MissileBattery` or
     bunker-pair turret) on faction `e`'s structures, using `helpers['cover1']` (works at peace or war; 100% FoW-safe)."""
@@ -255,6 +236,7 @@ def _turret_covered(fb, b, cx, helpers, fac, e, ve, yes):
 
 def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     """aimod_early_bully(mil, dt): 100% FoW-safe map-layout-dependent early bully target selector (every 10s)."""
+    from rules.dmz import _borders, _known_village, _near_base
     f64, i32, b_t = cx.t('f64'), cx.t('i32'), cx.t('bool')
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), f64], cx.t('void'))
     b = B(fb)
@@ -412,8 +394,6 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.label('hw_ok')
 
     # ---- 100% FoW-Safe Neighbor Scan (rank: at-war > min d_land > lowest visible fpow)
-    dmz_m = _pair_map(fb, b, cx, 'dmz', fac)
-    dmzn_m = _pair_map(fb, b, cx, 'dmzn', fac)
     pbk_m = _pair_map(fb, b, cx, 'pbk', fac)
     dm = b.field(st, 'diplomacy')
     succ_i = b.const('i32', _reasons(cx).index('Success'))
@@ -427,7 +407,7 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     best_d, best_ep, ep, req, min_d, min_ad, st_age = (fb.reg(f64) for _ in range(7))
     fb.op('Mov', dst=best_d, src=big)
     fb.op('Mov', dst=best_ep, src=big)
-    stc, dmz_n, cki, dmzn_n = (fb.reg(i32) for _ in range(4))
+    stc, cki = fb.reg(i32), fb.reg(i32)
     fb.op('Mov', dst=fi, src=zi)
     b.loop_head('ef')
     fb.op('JSGte', a=fi, b=b.field(facs, 'length'), offset='ef_done')
@@ -438,7 +418,7 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.op('JTrue', cond=ewar, offset='ef_wchk')
     # Peaceful neighbor: allow only when 0 active hot wars, war is legally declarable now (`checkDeclareWar == Success`,
     # excluding allies, active PeaceGracePeriod truces, tribute liege, unaffordable Influence, units in enemy territory),
-    # bought ForcePeace is not held, not a co-op ally / concealed pivot, front_budget allows, and dmz sees >= 1 border village.
+    # bought ForcePeace is not held, not a co-op ally / concealed pivot, and front_budget allows. Check the actual border below.
     fb.op('JNotEq', a=hot_cnt, b=zi, offset='ef_nx')
     fb.op('JNull', reg=dm, offset='ef_nx')
     ck = b.call('logic.state.DiplomacyManager.checkDeclareWar', dm, fac, e)
@@ -458,10 +438,6 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
         efb = fb.reg(i32)
         fb.op('Call3', dst=efb, fun=helpers['front_budget'], arg0=fac, arg1=e, arg2=zi)
         fb.op('JSLte', a=efb, b=zi, offset='ef_nx')
-    dn_raw = b.call('haxe.ds.ObjectMap.get', dmzn_m, fb.dyn(e))
-    fb.op('JNull', reg=dn_raw, offset='ef_nx')
-    fb.op('SafeCast', dst=dmzn_n, src=dn_raw)
-    fb.op('JSLt', a=dmzn_n, b=b.const('i32', 1), offset='ef_nx')
     fb.op('JAlways', offset='ef_1v1')
     fb.label('ef_wchk')
     # Clean 1v1 gate: if already in 1 hot war, only that rival may be targeted; during hot_cnt == 2 grace, only incumbent
@@ -495,12 +471,6 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.op('Mul', dst=req, a=ep, b=_ratio(fb, b, BULLY_PEACE_RATIO))
     fb.label('ef_str')
     fb.op('JSLt', a=mp, b=req, offset='ef_nx')
-    # DMZ border count for (fac, e)
-    fb.op('Mov', dst=dmz_n, src=zi)
-    dv_raw = b.call('haxe.ds.ObjectMap.get', dmz_m, fb.dyn(e))
-    fb.op('JNull', reg=dv_raw, offset='ef_dmz_d')
-    fb.op('SafeCast', dst=dmz_n, src=dv_raw)
-    fb.label('ef_dmz_d')
     # Scan E's reconned/visible non-main-base exposed villages
     fb.op('Bool', dst=has_exp, value=False)
     fb.op('Bool', dst=has_atk, value=False)
@@ -512,26 +482,28 @@ def build_early_bully_tick(cx, helpers, fpow, defend, land, stance):
     fb.op('JSGte', a=vi, b=vn, offset='ev_done')
     v = b.as_a(b.call('hl.types.ArrayObj.getDyn', villages, vi), 'ent.Structure', 'ev_nx')
     fb.op('Mov', dst=ve, src=v)
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ve), offset='ev_nx')
-    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', v), offset='ev_nx')
     fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=e, offset='ev_nx')
-    # FoW-safe visibility: reconned OR currently visible
-    fb.op('JTrue', cond=b.call('ent.Structure.isReconnedFaction', v, fac), offset='ev_vis')
-    fb.op('JFalse', cond=b.call('ent.Faction.isInVisibleCell', fac, ve), offset='ev_nx')
-    fb.label('ev_vis')
-    # Skip villages under E's main-base guns or fortified with working turret cover (e.g. MissileBattery / bunker pair)
-    _near_enemy_base(fb, b, cx, e, v, 'ev_nx')
-    _turret_covered(fb, b, cx, helpers, fac, e, ve, 'ev_nx')
-    # Exposure: d_land <= max_dist_u OR dmz[fac][e] >= 1
+    _known_village(fb, b, fac, v, 'ev_nx')
+    # At peace the DMZ declaration needs an actual border village. During war a nearby raid also qualifies.
+    vz = b.call('ent.Entity.get_zone', ve)
+    fb.op('JNull', reg=vz, offset='ev_nx')
     fb.op('Call2', dst=d, fun=land, arg0=fac, arg1=ve)
+    fb.op('JFalse', cond=ewar, offset='ev_border')
     fb.op('JSLte', a=d, b=p_dist, offset='ev_exp')
-    fb.op('JSLt', a=dmz_n, b=b.const('i32', 1), offset='ev_nx')
+    fb.label('ev_border')
+    _borders(fb, b, cx, vz, fac, 'ev_exp')
+    fb.op('JAlways', offset='ev_nx')
     fb.label('ev_exp')
+    _near_base(fb, b, cx, e, v, 'ev_nx')
+    _turret_covered(fb, b, cx, helpers, fac, e, ve, 'ev_nx')
     fb.op('Bool', dst=has_exp, value=True)
     fb.op('JSGte', a=d, b=min_d, offset='ev_chk_atk')
     fb.op('Mov', dst=min_d, src=d)
     fb.label('ev_chk_atk')
     fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', ve, fac), offset='ev_nx')
+    emit_besieged(fb, b, cx, fac, v, 'ev_free')
+    fb.op('JAlways', offset='ev_nx')
+    fb.label('ev_free')
     fb.op('Bool', dst=has_atk, value=True)
     fb.op('JSGte', a=d, b=min_ad, offset='ev_nx')
     fb.op('Mov', dst=min_ad, src=d)

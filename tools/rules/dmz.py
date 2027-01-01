@@ -32,7 +32,7 @@ Fails safe: in a trap."""
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.bkstate import CAMP_BASE, LEADER, PHASE, SEEN, V_RESP
 from rules.budget import AUTH_NON_DENIAL_ANNEX, AUTH_NON_DENIAL_LIB, emit_auth_avail
-from rules.earlybully import emit_bully_tgt
+from rules.earlybully import _turret_covered, emit_bully_tgt
 from rules.factions.hooks import emit_dmz_truce_breaker
 from rules.join import _is_assassin
 from rules.pairs import _pair_map, propose, PK_DMZ, PK_GUARD, ST_PARTNER  # noqa: F401  (strat reads _pair_map from here)
@@ -82,9 +82,10 @@ def _near_base(fb, b, cx, e, v, yes):
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     b.loop_head(lo)
     fb.op('JSGte', a=k, b=b.field(mbs, 'length'), offset=no)
-    mb = b.cast(b.call('hl.types.ArrayObj.getDyn', mbs, k), 'ent.Structure')
+    raw = b.call('hl.types.ArrayObj.getDyn', mbs, k)
+    # Advance before the checked cast. It jumps back to the loop on a missing or invalid slot.
     fb.op('Incr', dst=k)
-    fb.op('JNull', reg=mb, offset=lo)
+    mb = b.as_a(raw, 'ent.Structure', lo)
     fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', mb), offset=lo)
     ve, me = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
     fb.op('Mov', dst=ve, src=v)
@@ -296,6 +297,10 @@ def build_dmz_site(cx, helpers):
     bully = emit_bully_tgt(fb, b, cx, fac)
     need, radius = b.var_i32(DMZ_VIABLE_N), b.var_f64(DMZ_STRIKE_R)
     fb.op('JNotEq', a=peer, b=bully, offset='local')
+    # The early target is a faction. Recheck cover at this particular village before opening a war.
+    fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', _state(fb, b, cx), fac, peer), offset='bully_local')
+    _turret_covered(fb, b, cx, helpers, fac, peer, v, 'end')
+    fb.label('bully_local')
     fb.op('Mov', dst=need, src=b.const('i32', DMZ_BULLY_N))
     fb.op('Mov', dst=radius, src=b.const('f64', DMZ_BULLY_R))
     fb.label('local')

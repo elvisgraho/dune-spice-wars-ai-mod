@@ -59,6 +59,11 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Early border staging (offline only).** The early target selector previously let
+  any shared border qualify the rival's distant interior villages. Check peaceful
+  `ebully` picks against the actual exposed border and the `pdec` village. Watch
+  for missed nearby raids after war starts. The shared main-base scan now advances
+  before skipping a missing entry. The loop risk came from code review.
 - **Border war selection (offline only).** The latest archive `20270101-113728-b0c46f99-468528ed5f`
   predates `80ae0d9`. All four `pdec act=war why=dmz` rows had `n=0 cap=0 s=null`
   alongside matching `rep piv=3` rows. Atreides saw `E=0` at 2220 and 2480. Corrino

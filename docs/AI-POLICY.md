@@ -683,6 +683,12 @@ original rival still visibly taking the village. The ordinary DMZ truce veto req
 fresh, funded response.
 
 Voluntary border pressure and early bully selection need positive known enemy power.
+Before opening a war, the early bully stages against an exposed village whose own zone
+touches our territory. A visible siege by another faction rules it out for staging.
+The DMZ proposal and dispatcher recheck turret cover at the proposed village because
+the early target identifies only a faction. During war, a nearby village within the
+faction's raid distance can also qualify for staging.
+
 The reputation weak-flank path requires a border observation within `DMZ_OBS_FRESH` and
 at least `PIV_MIN_EP` known enemy power. Recent fighting elsewhere relaxes its 1.45 power
 ratio to parity. An active treaty still requires two border villages and a 1.65 ratio.
