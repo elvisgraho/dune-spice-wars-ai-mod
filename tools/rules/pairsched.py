@@ -73,6 +73,7 @@ def build_pair_exec_war(cx, helpers, wake, succ):
         _armies_hold, _bought_hold, _phase0_stall_bypass, _plan_hold, _rpblk_row,
     )
     from rules.armyclaims import _bk_target
+    from rules.earlybully import emit_bully_tgt
     f64, i32 = cx.t('f64'), cx.t('i32')
     fb = FB(cx, [cx.t('logic.ai.AIMilitary'), cx.t('logic.state.State'), cx.t('ent.Faction'),
                  cx.t('dyn'), i32, f64, f64, f64, i32], cx.t('bool'))
@@ -194,6 +195,15 @@ def build_pair_exec_war(cx, helpers, wake, succ):
     owner = b.call('ent.Entity.get_owner', sv)
     fb.op('JNull', reg=owner, offset='aff_neut')
     fb.op('JNotEq', a=owner, b=x, offset='end')
+    # Enclave / inside-our-land PK_DMZ village is meant to be Annexed (check Annex Au, not Liberate), except `bltg`
+    if 'dmzin' in helpers:
+        fb.op('JNotEq', a=k, b=b.const('i32', PK_DMZ), offset='aff_lib')
+        blt_a = emit_bully_tgt(fb, b, cx, fac)
+        fb.op('JEq', a=x, b=blt_a, offset='aff_lib')
+        dmz_in = fb.reg(cx.t('bool'))
+        fb.op('Call2', dst=dmz_in, fun=helpers['dmzin'], arg0=fac, arg1=sv)
+        fb.op('JTrue', cond=dmz_in, offset='aff_neut')
+    fb.label('aff_lib')
     need_l = _annex_cost(fb, b, cx, sv, fac, 'Liberate')
     fb.op('JSLte', a=need_l, b=f0, offset='ok_aff')
     fb.op('JSLte', a=need_l, b=emit_auth_avail(fb, b, cx, fac, AUTH_NON_DENIAL_LIB), offset='ok_aff')

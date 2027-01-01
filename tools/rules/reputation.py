@@ -7,6 +7,7 @@ from rules.armyclaims import _bk_target, _bk_target2
 from rules import bkstate as bks
 from rules.council.obj import _pair_map
 from rules.council.smart import FACTION_MALUSES, GLOBAL_BONUSES
+from rules.dmz import _borders, _near_base
 from rules.pairs import propose, PK_BKWAR, PK_DMZ
 from rules.paircost import _war_funds_payable
 from rules.warready import build_war_ready
@@ -18,6 +19,8 @@ PIV_NONE, PIV_CONCEAL, PIV_STRIKE = 0, 1, 2
 TRUST_TRUCE, TRUST_PACT, TRUST_CONSOL, TRUST_PARTNER = 0, 1, 2, 3
 COOP_ETA_D, COOP_LEAD_ETA_D, COOP_LEAD_GAP_D, COOP_CH_MAX, COOP_SC_MIN, COOP_BRK_TTL = 75.0, 45.0, 20.0, 0.25, -15.0, 300.0
 PIV_ETA_D, PIV_MIN_ARMIES, PIV_FPOW_K, PIV_BASE_HP, PIV_STAND_MIN = 75.0, 4, 1.45, 0.35, 280.0
+PIV_MIN_EP, PIV_TREATY_K, PIV_TREATY_DMZN = 50000.0, 1.65, 2
+PIV_TREATIES = ('TradeAgreement', 'ResearchAgreement', 'PoliticalAgreement')
 RWA_GRACE_T = 120.0  # s: fresh areAtWar grace window so newly declared allies aren't immediately rejected
 BSTG_MIN_N, BSTG_PW_K, BSTG_R = 3, 0.35, 300.0  # border-staging warning: >=3 visible combat armies (>=35% my_pw) within 300u
 CR, HRES = 'logic.state.CouncilResolution.', '$HResolutions.'
@@ -124,13 +127,54 @@ def _fl_end(fb, idx_r, lp, nx):
     fb.op('JAlways', offset=lp)
 
 
-def _emit_dmz_pos(fb, b, cx, a, c, yes):
-    sk, dv = _uid('cdm'), b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'dmz', a), fb.dyn(c))
+def _emit_dmzn(fb, b, cx, a, c, dst):
+    sk, dv = _uid('cdn'), b.call('haxe.ds.ObjectMap.get', _pair_map(fb, b, cx, 'dmzn', a), fb.dyn(c))
+    fb.op('Mov', dst=dst, src=b.const('i32', 0))
     fb.op('JNull', reg=dv, offset=sk)
-    di = fb.reg(cx.t('i32'))
-    fb.op('SafeCast', dst=di, src=dv)
-    fb.op('JSGt', a=di, b=b.const('i32', 0), offset=yes)
+    fb.op('SafeCast', dst=dst, src=dv)
     fb.label(sk)
+
+
+def _has_active_treaty(fb, b, cx, st, a, c, dst):
+    u, dm = _uid('rht'), b.field(st, 'diplomacy')
+    fb.op('Bool', dst=dst, value=False)
+    fb.op('JNull', reg=dm, offset=u + 'dn')
+    for tnm in PIV_TREATIES:
+        fb.op('JTrue', cond=b.call('logic.state.DiplomacyManager.hasTreatyWith', dm, fb.string(tnm), a, c), offset=u + 'y')
+    fb.op('JAlways', offset=u + 'dn')
+    fb.label(u + 'y')
+    fb.op('Bool', dst=dst, value=True)
+    fb.label(u + 'dn')
+
+
+def _find_border_vil(fb, b, cx, st, land_fn, fac, peer, dst_v):
+    """Find `peer`'s closest attackable border village (not main base, not near `peer`'s active main base)."""
+    u, vils = _uid('fbv'), b.field(st, 'villages')
+    fb.op('Null', dst=dst_v)
+    fb.op('JNull', reg=vils, offset=u + 'dn')
+    vi = fb.reg(cx.t('i32'))
+    bd, d = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    ve = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=bd, src=b.const('f64', 1e9))
+    _arr_begin(fb, b, cx, vils, vi, u + 'lp', u + 'dn')
+    v = b.as_a(b.call('hl.types.ArrayObj.getDyn', vils, vi), 'ent.Structure', u + 'nx')
+    fb.op('Mov', dst=ve, src=v)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ve), offset=u + 'nx')
+    fb.op('JTrue', cond=b.call('ent.Structure.get_isMainBase', v), offset=u + 'nx')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ve), b=peer, offset=u + 'nx')
+    fb.op('JFalse', cond=b.call('ent.Entity.canBeAttacked', ve, fac), offset=u + 'nx')
+    vz = b.call('ent.Entity.get_zone', ve)
+    fb.op('JNull', reg=vz, offset=u + 'nx')
+    _borders(fb, b, cx, vz, fac, u + 'bd')
+    fb.op('JAlways', offset=u + 'nx')
+    fb.label(u + 'bd')
+    _near_base(fb, b, cx, peer, v, u + 'nx')
+    fb.op('Call2', dst=d, fun=land_fn, arg0=fac, arg1=ve)
+    fb.op('JSGte', a=d, b=bd, offset=u + 'nx')
+    fb.op('Mov', dst=bd, src=d)
+    fb.op('Mov', dst=dst_v, src=v)
+    _fl_end(fb, vi, u + 'lp', u + 'nx')
+    fb.label(u + 'dn')
 
 
 def _emit_path_a(fb, b, cx, st, fac, peer, dst_urg, dst_is_bk=None):
@@ -662,37 +706,63 @@ def build_pivot_update(cx, helpers):
         urg, is_bk = fb.reg(i32), fb.reg(cx.t('bool'))
         _emit_path_a(fb, b, cx, st, 0, 1, urg, dst_is_bk=is_bk)
         fb.op('JSGt', a=urg, b=b.const('i32', FC_URG_VOL), offset='arm')
-        # Path B (weak-flank pivot): never arm PIV_CONCEAL against a peer actively fighting our #1 leader (`bkl` / `V_TGT`).
-        for kind_l in ('bkl', 'vtgt'):
-            sk = _uid('pbl')
-            ldr = fb.reg(cx.t('ent.Faction'))
-            if kind_l == 'bkl':
-                _mget_fac(fb, b, _global_map(fb, b, cx, bks.LEADER), st, ldr)
-            else:
-                fb.op('Mov', dst=ldr, src=_bk_target(fb, b, cx, 0, sk))
-            fb.op('JNull', reg=ldr, offset=sk)
-            fb.op('JEq', a=ldr, b=0, offset=sk)
-            fb.op('JEq', a=ldr, b=1, offset=sk)
-            fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, 1, ldr), offset='dis')
-            fb.op('Call2', dst=ca, fun=wact_fn, arg0=1, arg1=ldr)
-            fb.op('JTrue', cond=ca, offset='dis')
-            fb.label(sk)
+        # Path B (weak-flank pivot):
+        # 1. Never self-sabotage while leading/accelerating or at >= 18k Hegemony.
+        fb.op('JSGte', a=b.call('ent.Faction.getResource', 0, b.const('i32', 7)),
+              b=b.const('f64', bks.LATE_HEG * bks.LATE_KEEP), offset='dis')
+        vr = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.V_RESP), fb.dyn(0))
+        fb.op('JNull', reg=vr, offset='vr_ok')
+        vrs = b.as_a(vr, 'String', 'vr_ok')
+        for rnm in ('lead', 'accelerate'):
+            fb.op('JEq', a=b.call('String.__compare', vrs, fb.dyn(fb.string(rnm))), b=b.const('i32', 0), offset='dis')
+        fb.label('vr_ok')
+        # 2. Suppress Path B against any non-leader while a consensus #1 leader `bkl` exists;
+        #    also never arm against a peer actively fighting our `V_TGT`.
+        bkl_r = fb.reg(cx.t('ent.Faction'))
+        _mget_fac(fb, b, _global_map(fb, b, cx, bks.LEADER), st, bkl_r)
+        fb.op('JNull', reg=bkl_r, offset='nbkl')
+        fb.op('JEq', a=bkl_r, b=0, offset='nbkl')
+        fb.op('JEq', a=bkl_r, b=1, offset='nbkl')
+        fb.op('JAlways', offset='dis')
+        fb.label('nbkl')
+        vtg_r = fb.reg(cx.t('ent.Faction'))
+        fb.op('Mov', dst=vtg_r, src=_bk_target(fb, b, cx, 0, 'nvtg'))
+        fb.op('JNull', reg=vtg_r, offset='nvtg')
+        fb.op('JEq', a=vtg_r, b=0, offset='nvtg')
+        fb.op('JEq', a=vtg_r, b=1, offset='nvtg')
+        fb.op('JTrue', cond=b.call('logic.state.State.areAtWar', st, 1, vtg_r), offset='dis')
+        fb.op('Call2', dst=ca, fun=wact_fn, arg0=1, arg1=vtg_r)
+        fb.op('JTrue', cond=ca, offset='dis')
+        fb.label('nvtg')
         fb.op('JFalse', cond=b.call('ent.Faction.hasAccessToLandsraad', 0), offset='sok')
         fb.op('JSLt', a=b.call('ent.Faction.getResource', 0, b.const('i32', CN_RES_STANDING)), b=b.const('f64', PIV_STAND_MIN), offset='dis')
         fb.label('sok')
         _war_funds_payable(fb, b, cx, 0, 1, b.call('ent.Faction.getResource', 0, b.const('i32', RES_INFLUENCE)), unpayable='dis', invalid='dis')
         _emit_war_hp_scan(fb, b, cx, st, 'dis', wact_fn=wact_fn, out_hot=hot)
-        _emit_dmz_pos(fb, b, cx, 0, 1, 'ppw')
-        pe, q, mp, ep, req = fb.reg(cx.t('ent.Entity')), *(fb.reg(f64) for _ in range(4))
-        fb.op('Mov', dst=pe, src=pmb)
-        fb.op('Call2', dst=q, fun=helpers['land'], arg0=0, arg1=pe)
-        fb.op('JSGt', a=q, b=b.const('f64', FRONT_R * 1.5), offset='dis')
-        fb.label('ppw')
+        # 3. Require at least 1 border village (`dmzn >= 1`, or `>= PIV_TREATY_DMZN` when breaking an active treaty).
+        dmzn, min_dn = fb.reg(i32), fb.reg(i32)
+        htrt = fb.reg(cx.t('bool'))
+        _emit_dmzn(fb, b, cx, 0, 1, dmzn)
+        _has_active_treaty(fb, b, cx, st, 0, 1, htrt)
+        fb.op('Mov', dst=min_dn, src=b.const('i32', 1))
+        fb.op('JFalse', cond=htrt, offset='dchk')
+        fb.op('Mov', dst=min_dn, src=b.const('i32', PIV_TREATY_DMZN))
+        fb.label('dchk')
+        fb.op('JSLt', a=dmzn, b=min_dn, offset='dis')
+        # 4. Require visible/known enemy force (`ep >= PIV_MIN_EP`) so FoW-zero `ep == 0` never passes;
+        #    active treaty requires `PIV_TREATY_K` (1.65) and is not bypassed by `hot`.
+        mp, ep, req = (fb.reg(f64) for _ in range(3))
         fb.op('Call2', dst=mp, fun=helpers['fpow'], arg0=0, arg1=0)
         fb.op('JSLt', a=mp, b=b.const('f64', RALLY_MIN_H), offset='dis')
+        fb.op('JTrue', cond=htrt, offset='ep_chk')
         fb.op('JTrue', cond=hot, offset='arm')
+        fb.label('ep_chk')
         fb.op('Call2', dst=ep, fun=helpers['fpow'], arg0=1, arg1=0)
+        fb.op('JSLt', a=ep, b=b.const('f64', PIV_MIN_EP), offset='dis')
         fb.op('Mul', dst=req, a=ep, b=_ratio(fb, b, PIV_FPOW_K))
+        fb.op('JFalse', cond=htrt, offset='ep_cmp')
+        fb.op('Mul', dst=req, a=ep, b=_ratio(fb, b, PIV_TREATY_K))
+        fb.label('ep_cmp')
         fb.op('JSLt', a=mp, b=req, offset='dis')
         fb.label('arm')
         _mset(fb, b, pivm, 1, b.field(st, 'time'))
@@ -797,6 +867,7 @@ def build_rep_tick(cx, helpers):
         fb.label('nbk')
         pi, pv, wai = (fb.reg(i32) for _ in range(3))
         pf, sc, age, wa = fb.reg(cx.t('ent.Faction')), fb.reg(f64), fb.reg(f64), fb.reg(cx.t('bool'))
+        sv = fb.reg(cx.t('ent.Structure'))
         _fl_begin(fb, b, cx, facs, pi, pf, 'pl', 'end', 'pnx', skips=(fac,))
         _f64_or(fb, b, cx, scm, pf, 0, sc)
         fb.op('Mul', dst=sc, a=sc, b=_ratio(fb, b, REP_DECAY))
@@ -812,11 +883,16 @@ def build_rep_tick(cx, helpers):
         fb.label('nsh')
         _mset(fb, b, scm, pf, sc)
         fb.op('Call2', dst=pv, fun=pupd_fn, arg0=fac, arg1=pf)
-        for pcode, pkind, nxt_ in ((2, PK_BKWAR, 'cp3'), (3, PK_DMZ, 'cpl')):
-            fb.op('JNotEq', a=pv, b=b.const('i32', pcode), offset=nxt_)
-            propose(fb, b, cx, fac, pf, pkind, t)
-            fb.op('JAlways', offset='rlg')
-            fb.label(nxt_)
+        fb.op('JNotEq', a=pv, b=b.const('i32', 2), offset='cp3')
+        propose(fb, b, cx, fac, pf, PK_BKWAR, t)
+        fb.op('JAlways', offset='rlg')
+        fb.label('cp3')
+        fb.op('JNotEq', a=pv, b=b.const('i32', 3), offset='cpl')
+        _find_border_vil(fb, b, cx, st, helpers['land'], fac, pf, sv)
+        fb.op('JNull', reg=sv, offset='cpl')
+        propose(fb, b, cx, fac, pf, PK_DMZ, t, village=sv)
+        fb.op('JAlways', offset='rlg')
+        fb.label('cpl')
         fb.op('JSLte', a=pv, b=zi, offset='pnx')
         _age(fb, b, cx, lgm, pf, t, 'rlg', dst=age)
         fb.op('JSLt', a=age, b=b.const('f64', REP_LOG_T), offset='pnx')
