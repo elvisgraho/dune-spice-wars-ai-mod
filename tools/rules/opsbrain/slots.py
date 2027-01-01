@@ -38,7 +38,7 @@ from rules.common import (
     B, BK_OPS, BKD_T, FB, RES_INTEL, RES_SOLARI, SURV_T, _global_map, _log_ev, _new_array, _state, _throttle, _uid,
 )
 from rules.factions.common import is_faction
-from rules.opsbrain.designate import kit_due, kit_preparer
+from rules.opsbrain.designate import kit_due, kit_preparer, kit_target, require_fresh_kit_post
 from rules.opsbrain.loadouts import base_defense_flags, keep_defense, require_drop_recipient
 from rules.opsbrain.missions import _assassination
 
@@ -376,14 +376,11 @@ def _slot_arbiter(fb, b, cx, helpers, fac, mm, lst):
     fb.op('JNull', reg=lbk, offset='sa_end')
     kst = _state(fb, b, cx)
     kld = _bk_target(fb, b, cx, fac, 'sa_end')
-    kpv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LAND_L2), fb.dyn(fac))  # this member's own Landsraad 2 post
-    fb.op('JNull', reg=kpv, offset='sa_end')
-    kq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=kq, src=kpv)
-    fb.op('Sub', dst=kq, a=b.field(kst, 'time'), b=kq)
-    fb.op('JSGt', a=kq, b=b.const('f64', bks.PREP_FRESH), offset='sa_end')
-    kit_preparer(fb, b, cx, kst, fac, kld, 'sa_end')
-    kit_due(fb, b, cx, kst, fac, kld, 'sa_end')  # the kit is offered only when the strike is due (buying.py): no slot for it before
+    require_fresh_kit_post(fb, b, cx, fac, bks.LAND_L2, b.field(kst, 'time'), 'sa_end')
+    be = kit_target(fb, b, cx, fac, kld, 'sa_end')
+    bks.same_base(fb, b, cx, fb.dyn(fac), be, 'sa_end')
+    kit_preparer(fb, b, cx, kst, fac, kld, 'sa_end', base=be)
+    kit_due(fb, b, cx, kst, fac, be, 'sa_end')  # only evict a held operation for an imminent strike
     _campaign_buyable(fb, b, cx, mm, fac, 'MDefenseSabotage', 'sa_end')
     _throttle(fb, b, cx, 'opkit', fac, BKD_T, 'sa_end')
     _cancel(fb, b, cx, helpers, fac, mm, lst, lbk, 'kitdrop', n, sl, ndet, 'sa_end', nofb)

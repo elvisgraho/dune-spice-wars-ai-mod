@@ -124,39 +124,6 @@ def _need_field_auth(fb, b, fac, no):
     fb.label(yes)
 
 
-def _partner_has_land_or_kit(fb, b, cx, st, fac, bkl, yes):
-    """Jump to `yes` when `fac` is at war with `bkl` AND another war partner against `bkl` already holds a fresh
-    `LAND_L2` or `KIT_BREACH` post (so `fac` does not need to force `ILandsraad` L2 itself). Falls through when
-    pre-war (`!areAtWar`) or when no other war partner has `ILandsraad` L2 / `MDefenseSabotage` ready (`kp == 0`)."""
-    u = _uid('plk')
-    done = u + 'd'
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, fac, bkl), offset=done)
-    fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=fs, offset=done)
-    t = b.field(st, 'time')
-    q = fb.reg(cx.t('f64'))
-    k = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=k, src=b.const('i32', 0))
-    b.loop_head(u)
-    fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset=done)
-    pf = b.cast(b.call('hl.types.ArrayObj.getDyn', fs, k), 'ent.Faction')
-    fb.op('Incr', dst=k)
-    fb.op('JNull', reg=pf, offset=u)
-    fb.op('JEq', a=pf, b=fac, offset=u)
-    fb.op('JEq', a=pf, b=bkl, offset=u)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', st, pf, bkl), offset=u)
-    for mp_name in (bks.LAND_L2, bks.KIT_BREACH):
-        nx = _uid('plm')
-        pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, mp_name), fb.dyn(pf))
-        fb.op('JNull', reg=pv, offset=nx)
-        fb.op('SafeCast', dst=q, src=pv)
-        fb.op('Sub', dst=q, a=t, b=q)
-        fb.op('JSLte', a=q, b=b.const('f64', bks.PREP_FRESH), offset=yes)
-        fb.label(nx)
-    fb.op('JAlways', offset=u)
-    fb.label(done)
-
-
 def _land_target(fb, b, cx, st, fac, no):
     """ent.Faction reg: active level >= 2 base-kill target, else valid remembered front (`bks.PREV_TGT`) during wave
     recovery; jumps to `no` when neither holds."""
@@ -473,10 +440,7 @@ def build_agent_steer(cx, helpers, new_ids):
     fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('ILandsraad')), offset='bkl_x')
     fb.op('JTrue', cond=bkl_keep, offset='bkl_go')
     fb.op('Mov', dst=bkwhy, src=fb.string('notme'))
-    kit_preparer(fb, b, cx, st, 1, bkl, 'bkl_fb')
-    fb.op('JAlways', offset='bkl_go')
-    fb.label('bkl_fb')
-    _partner_has_land_or_kit(fb, b, cx, st, 1, bkl, 'bkl_x')
+    kit_preparer(fb, b, cx, st, 1, bkl, 'bkl_x', unstaffed='bkl_go')
     fb.label('bkl_go')
     b.call('haxe.ds.StringMap.set', res, fb.string('ILandsraad'), fb.dyn(b.const('f64', AG_W * AG_BK)))
     fb.op('Mov', dst=top, src=fb.string('ILandsraad+bk'))
@@ -666,10 +630,7 @@ def build_agent_kick(cx, helpers, new_ids):
     fb.op('JSGte', a=land_level(fb, b, cx, fac), b=land_n, offset='lchk')
     fb.label(kl_keep)
     bkl = _land_target(fb, b, cx, kst, fac, 'achk')
-    kit_preparer(fb, b, cx, kst, fac, bkl, 'lk_fb')
-    fb.op('JAlways', offset='lchk')
-    fb.label('lk_fb')
-    _partner_has_land_or_kit(fb, b, cx, kst, fac, bkl, 'gchk')
+    kit_preparer(fb, b, cx, kst, fac, bkl, 'gchk', unstaffed='lchk')
     fb.label('lchk')
     land = fb.reg(gaf_r)
     fb.op('Call2', dst=land, fun=gaf.findex.value, arg0=fb.string('ILandsraad'), arg1=tn)

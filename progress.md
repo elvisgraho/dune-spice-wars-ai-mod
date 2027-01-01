@@ -59,6 +59,15 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Coalition Defense Breaches (offline only, `campaign-breaches-81`).**
+  In `2013b335c7` Harkonnen mustered against Corrino at g3990 while Vernius
+  was also at war with Corrino and defending its own territory. The old
+  operation rules allowed unrelated fronts to influence staffing and spending.
+  The archive does not establish a missed attack. Compare `bcamp` targets with
+  `opbuy`, `ophold`, `kitdrop` and `kitwait` after a base switch. Check for
+  duplicate purchases and longer waits when Tessia meets the Landsraad
+  requirement at level one. Verify that a near-dead target no longer prompts
+  cancellation of a held operation to make room for Defense Breaches.
 - **Village construction and Vernius network (offline only, `vernius-grid-80`).**
   In `2013b335c7`, Ash-wahad picked a Recruitment Office just after annexation.
   Neural Node attempts hit construction at g132 and g193 before the office

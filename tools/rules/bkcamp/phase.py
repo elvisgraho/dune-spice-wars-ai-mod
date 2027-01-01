@@ -2,7 +2,7 @@
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.bkcamp.shared import *  # noqa: F401,F403
-from rules.opsbrain.designate import post_land
+from rules.opsbrain.designate import kit_land_target, post_land, read_kit_eta, require_fresh_kit_post
 from rules.bkcamp.go import BC_KS_DA_FLOOR, BC_KS_DA_K, BC_SOLO_HARD_MIN, BC_SOLO_URG_MIN_K
 from rules.bkcamp.gohelper import (BAIT_HOLD_DA, BAIT_HOLD_T, BC_FINISH_HP, BC_GO_KIT_HARD_MIN, emit_bait_hold, emit_d_eff,
                                      emit_kitfit_viab, emit_late_wipe_guard, emit_phase_da, emit_phase_viab_bars,
@@ -44,7 +44,7 @@ BC_KS_UNSTART_EL, BC_KS_UNSTART_L2 = 240, 300  # s: Phase-1 elapsed cap before u
 BC_KS_WAIT_L2_NEAR, BC_KS_UNSTART_L2_NEAR, BC_KS_NEAR_INT, BC_KS_NEAR_SOL = 260, 380, 350, 500  # solo L2 near-buy kitwait cap / elapsed / Intel / Solari
 BC_KS_WAIT_LATE, BC_KS_NOPREP = 20, 120  # s: late-arrival grace so buying.py sees KIT_WANT; coalition no-preparer wait cap
 BC_REL_K, BC_REL_BACK, BC_REL_ETA = 1.2, 150, 270  # kitwait release: hold 1.2x go bar while wait >150s & keta >270s
-BC_KS_LEAD, BC_PRESS_RATE_T, BC_KS_FRESH = 150, 30, 3 * BC_T  # s: go->first-dmg lead; muster rate window; kit post TTL
+BC_KS_LEAD, BC_PRESS_RATE_T = 150, 30  # s: go->first-dmg lead and muster rate window
 BC_KS_LOST_MIN, BC_KS_TRADE, BC_KS_BAD_T = 3, MARCH_TRADE_BASE, 60  # kitend trade: min lost; armies/1% base; bad hold s
 BC_KS_STALL, BC_KS_DROP = 60, 0.001  # s/hp: kspent stall timeout; life drop that counts as damage (40 of 40000 hp)
 BC_KS_CLR_K, BC_KS_CLR_MN, BC_KS_CLR_N = 1.25, 150000, 3  # kitend skip: defenders cleared (Da <= 187.5k) with Mn/wave left
@@ -102,11 +102,10 @@ def _emit_kit_posts(fb, b, cx, fac, be, st, t):
     """Return coalition kit posts, the shortest preparation ETA, and our own completed operations."""
     post_land(fb, b, cx, fac, t)
     fac_d, t_d = fb.dyn(fac), fb.dyn(t)
-    kit_maps = []
+    missions = (('MDefenseSabotage', bks.KIT_BREACH), ('MGearSabotage', bks.KIT_SAB))
     ready = []
-    for mid, name in (('MDefenseSabotage', bks.KIT_BREACH), ('MGearSabotage', bks.KIT_SAB)):
+    for mid, name in missions:
         mp = _global_map(fb, b, cx, name)
-        kit_maps.append(mp)
         yes, done = _uid('ksy'), _uid('ksd')
         ready.append(b.var_bool(False))
         _kit_held(fb, b, cx, fac, mid, yes, ready[-1])
@@ -115,55 +114,28 @@ def _emit_kit_posts(fb, b, cx, fac, be, st, t):
         fb.label(yes)
         b.call('haxe.ds.ObjectMap.set', mp, fac_d, t_d)
         fb.label(done)
-    kit, sab = fb.reg(cx.t('bool')), fb.reg(cx.t('bool'))
-    fb.op('Bool', dst=kit, value=False)
-    fb.op('Bool', dst=sab, value=False)
+    # Resolve membership once for the operations and the funding estimate.
+    kit, sab = b.var_bool(), b.var_bool()
+    keta = b.var_f64(bks.KIT_ETA_NONE)
     fs = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=fs, offset='ks_kd')
-    k, q = fb.reg(cx.t('i32')), fb.reg(cx.t('f64'))
-    f_fresh = b.const('f64', BC_KS_FRESH)
-    fb.op('Mov', dst=k, src=b.const('i32', 0))
+    k, eta = b.var_i32(), fb.reg(cx.t('f64'))
     b.loop_head('ks_kl')
     fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset='ks_kd')
     fx = b.call('hl.types.ArrayObj.getDyn', fs, k)
     fb.op('Incr', dst=k)
-    bks.wave_member(fb, b, cx, st, fx, be, 'ks_kl')
-    for mp, reg in zip(kit_maps, (kit, sab)):
+    fb.op('JNull', reg=fx, offset='ks_kl')
+    member = bks.wave_member(fb, b, cx, st, fx, be, 'ks_kl')
+    for (_, name), reg in zip(missions, (kit, sab)):
         nx = _uid('ksn')
-        pv = b.call('haxe.ds.ObjectMap.get', mp, fx)
-        fb.op('JNull', reg=pv, offset=nx)
-        fb.op('SafeCast', dst=q, src=pv)
-        fb.op('Sub', dst=q, a=t, b=q)
-        fb.op('JSLt', a=q, b=b.const('f64', 0), offset=nx)
-        fb.op('JSGt', a=q, b=f_fresh, offset=nx)
+        require_fresh_kit_post(fb, b, cx, member, name, t, nx)
         fb.op('Bool', dst=reg, value=True)
         fb.label(nx)
+    read_kit_eta(fb, b, cx, member, t, eta, 'ks_kl')
+    fb.op('JSGte', a=eta, b=keta, offset='ks_kl')
+    fb.op('Mov', dst=keta, src=eta)
     fb.op('JAlways', offset='ks_kl')
     fb.label('ks_kd')
-    keta = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=keta, src=b.const('f64', bks.KIT_ETA_NONE))
-    fs2 = b.cast(fb.get(st, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=fs2, offset='ks_ld')
-    k2 = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=k2, src=b.const('i32', 0))
-    b.loop_head('ks_ll')
-    fb.op('JSGte', a=k2, b=b.field(fs2, 'length'), offset='ks_ld')
-    fx2 = b.call('hl.types.ArrayObj.getDyn', fs2, k2)
-    fb.op('Incr', dst=k2)
-    bks.wave_member(fb, b, cx, st, fx2, be, 'ks_ll')
-    pv2 = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.LAND_L2), fx2)
-    fb.op('JNull', reg=pv2, offset='ks_ll')
-    fb.op('SafeCast', dst=q, src=pv2)
-    fb.op('Sub', dst=q, a=t, b=q)
-    fb.op('JSLt', a=q, b=b.const('f64', 0), offset='ks_ll')
-    fb.op('JSGt', a=q, b=b.const('f64', BC_KS_FRESH), offset='ks_ll')
-    ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_ETA), fx2)
-    fb.op('JNull', reg=ev, offset='ks_ll')
-    fb.op('SafeCast', dst=q, src=ev)
-    fb.op('JSGte', a=q, b=keta, offset='ks_ll')
-    fb.op('Mov', dst=keta, src=q)
-    fb.op('JAlways', offset='ks_ll')
-    fb.label('ks_ld')
     return kit, sab, keta, ready
 
 
@@ -931,7 +903,8 @@ def _emit_phase(c):
     fb.op('JTrue', cond=anv, offset='kg_ok')
     fb.op('JTrue', cond=urg, offset='kg_ok')
     # Record first wait in this muster (`bckws`, reset if < since); compute kit_st:
-    # 2 = ILandsraad >= 2 & Intel >= 250 (180 s cap); 1 = ILandsraad == 1 w/ >= 2 agents & Intel >= 250 (90 s solo cap); 0 = normal.
+    # 2 = required level reached (1 with Tessia), 1 = staffed and climbing from level 1,
+    # 0 = normal. Both extended waits require BC_KS_WAIT_INT.
     m_kws = _global_map(fb, b, cx, 'bckws')
     lim, kw_ = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=kw_, src=t)
@@ -961,10 +934,11 @@ def _emit_phase(c):
     kasg = fb.reg(cx.code.types[kgaf.type.value].definition.ret.value)
     fb.op('Call2', dst=kasg, fun=kgaf.findex.value, arg0=fb.string('ILandsraad'), arg1=ktn)
     fb.op('Call3', dst=kit_st, fun=kgcl.findex.value, arg0=kspm, arg1=kasg, arg2=krn)
-    fb.op('JSGte', a=kit_st, b=i2_r, offset='kg_ks2')
+    required = kit_land_target(fb, b, cx, fac)
+    fb.op('JSGte', a=kit_st, b=required, offset='kg_ks2')
     fb.op('Int', dst=ki, ptr=cx.code.add_i32(1).value)
     fb.op('JNotEq', a=kit_st, b=ki, offset='kg_ks0')
-    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', kspm, kasg), b=i2_r, offset='kg_ksd')
+    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getNbAgentsAssignedOnSlot', kspm, kasg), b=required, offset='kg_ksd')
     fb.label('kg_ks0')
     fb.op('Mov', dst=kit_st, src=i0_0)
     fb.op('JAlways', offset='kg_ksd')

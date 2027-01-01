@@ -166,6 +166,7 @@ CAP_IDLE = 'bccid'     # faction -> since when its free stack stood idle (captur
 
 # Invalidate post timestamps too. A quick switch back to the same base starts a new wave.
 REBIND_RESET = (D_OWN_T, P_POST_T, M_POST_T, GO_PW_T, GO_APPR,
+                KIT_BREACH, KIT_SAB, LAND_L2, KIT_ETA,
                 WAVE_GONE, WAVE_PW, WORM_WAIT, LAUNCH, RAZE_ACT, GO_TIME, KS_WAVE, KS_WAVE_T, FOOT_REACH,
                 REACH, REACH_T, REACH_S, REACH_ZERO_S, REACH_BASE, REACH_GEN,
                 'bcsol', 'bcurg', 'bclate', 'bckit', 'bcsmc', 'bcsfl', 'bcanv',

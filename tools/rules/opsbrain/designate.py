@@ -4,7 +4,7 @@ A member's plan level, held operations and agent levels are its own private stat
 read). So "never stacked" is decided by a rule every member evaluates the same way from what any player sees (who is at
 war with the leader, in the state's faction order) and from the two posts the members already make for the base kill
 (like the muster's power posts): `bckb` (holds or has started Defense Breaches) and `bcl2` (meets the Landsraad
-requirement, normally 2 or 1 with Tessia). Among factions publicly at war with the leader the preparer is the first with a fresh kit
+requirement, normally 2 or 1 with Tessia). Among live attackers of this exact base the preparer is the first with a fresh kit
 post, else the one with the least ETA among those with a fresh readiness post (`bcin`, posted with `bcl2`: the seconds until its Intel
 and Solari cover the engine's Defense Breaches quote at its own net production, `kit_eta`; killplan 590cda3d, first in order
 gave the role to Harkonnen at 260 Intel while Fremen, at 462, spent its Intel on 100-Intel operations as a non-preparer; it
@@ -13,13 +13,52 @@ was the most Intel before 5df0e23c, which is the same pick only at equal income)
 already holding the kit keeps the role. Each member checks only itself against that result, so they agree.
 """
 from rules import bkstate as bks
-from rules.common import RES_INTEL, RES_SOLARI, _global_map, _uid, game_rows
+from rules.common import RES_INTEL, RES_SOLARI, _age, _global_map, _uid, game_rows
 from rules.factions.vernius.agents import mission_staffing
 from rules.vgate import vanilla_gate
 
 
 AG_LAND_N = next(q['level'] for m in game_rows('mission') if m['id'] == 'MDefenseSabotage'
                  for q in m['requiredLevels'] if q['category'] == 'ILandsraad')
+DS_FINISH_HP = 0.20    # spend on immediate combat once the target has at most 20% life
+DS_IMMINENT_ETA = 5.0  # days remaining before the rival wins, too late to save and prepare
+
+
+def kit_target(fb, b, cx, fac, leader, no):
+    """Return a live campaign base worth preparing Defense Breaches against.
+
+    Buying, freeing a held slot and delaying an assassination must agree on this.
+    """
+    be = bks.camp_base(fb, b, cx, fac, leader, no)
+    fb.op('JTrue', cond=b.call('ent.Entity.isDead', be), offset=no)
+    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.as_a(be, 'ent.Structure', no)), offset=no)
+    fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', be), b=b.const('f64', DS_FINISH_HP), offset=no)
+    ok = _uid('kto')
+    ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(leader))
+    fb.op('JNull', reg=ev, offset=ok)
+    eta = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=eta, src=ev)
+    fb.op('JSLte', a=eta, b=b.const('f64', 0), offset=ok)
+    fb.op('JSLte', a=eta, b=b.const('f64', DS_IMMINENT_ETA), offset=no)
+    fb.label(ok)
+    return be
+
+
+def require_fresh_kit_post(fb, b, cx, fac, name, now, no):
+    """Only trust a current report from an already checked wave member."""
+    age = _age(fb, b, cx, _global_map(fb, b, cx, name), fac, now, no)
+    fb.op('JSLt', a=age, b=b.const('f64', 0), offset=no)
+    fb.op('JSGt', a=age, b=b.const('f64', bks.PREP_FRESH), offset=no)
+
+
+def read_kit_eta(fb, b, cx, fac, now, eta, no):
+    """Only a fresh Landsraad post with a reachable quote can justify relying on a partner."""
+    require_fresh_kit_post(fb, b, cx, fac, bks.LAND_L2, now, no)
+    iv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_ETA), fb.dyn(fac))
+    fb.op('JNull', reg=iv, offset=no)
+    fb.op('SafeCast', dst=eta, src=iv)
+    fb.op('JSLt', a=eta, b=b.const('f64', 0), offset=no)
+    fb.op('JSGte', a=eta, b=b.const('f64', bks.KIT_ETA_NONE), offset=no)
 
 
 def kit_land_target(fb, b, cx, fac):
@@ -116,13 +155,18 @@ def post_land(fb, b, cx, fac, t):
     fb.label(done)
 
 
-def kit_preparer(fb, b, cx, state, fac, bkl, no):
-    """Fall through when `fac` prepares the kit against leader `bkl`; jump to `no` when `fac` is not at war with it or
-    another faction publicly at war with it ranks before (module doc). Reads State.factions, areAtWar and the two posts."""
+def kit_preparer(fb, b, cx, state, fac, bkl, no, *, base=None, unstaffed=None, supplied=None):
+    """Fall through for the preparer. Reuse the election for staffing and budget decisions.
+
+    Agents use `unstaffed` to keep staffing before war or without viable help.
+    Buyers use `supplied` to release the reserve when a partner has the mission.
+    """
     u = _uid('kp')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, bkl), offset=no)
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, bkl), offset=unstaffed or no)
+    if base is None:
+        base = bks.camp_base(fb, b, cx, fac, bkl, no)
     fs = b.cast(fb.get(state, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=fs, offset=no)
+    fb.op('JNull', reg=fs, offset=unstaffed or no)
     t = b.field(state, 'time')
     best = fb.reg(cx.t('ent.Faction'))
     fb.op('Null', dst=best)
@@ -130,31 +174,23 @@ def kit_preparer(fb, b, cx, state, fac, bkl, no):
     fb.op('Mov', dst=bt, src=b.const('i32', -1))
     bi, ci = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))  # kit ETA of the best so far / of this candidate (rank 1 ties)
     fb.op('Mov', dst=bi, src=b.const('f64', bks.KIT_ETA_NONE))
-    q = fb.reg(cx.t('f64'))
     k = fb.reg(cx.t('i32'))
     fb.op('Mov', dst=k, src=b.const('i32', 0))
     b.loop_head(u)
     fb.op('JSGte', a=k, b=b.field(fs, 'length'), offset=u + 'd')
-    f = b.cast(b.call('hl.types.ArrayObj.getDyn', fs, k), 'ent.Faction')
+    key = b.call('hl.types.ArrayObj.getDyn', fs, k)
     fb.op('Incr', dst=k)
-    fb.op('JNull', reg=f, offset=u)
-    fb.op('JEq', a=f, b=bkl, offset=u)
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, f, bkl), offset=u)
+    fb.op('JNull', reg=key, offset=u)
+    f = bks.wave_member(fb, b, cx, state, key, base, u)
     vanilla_gate(fb, b, f, u)  # vanilla factions do not run our opsbrain and must not win kit-preparer ties
     fb.op('Mov', dst=tr, src=b.const('i32', 0))
-    for name, rank in ((bks.LAND_L2, 1), (bks.KIT_BREACH, 2)):
-        nx = _uid('kpn')
-        pv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, name), fb.dyn(f))
-        fb.op('JNull', reg=pv, offset=nx)
-        fb.op('SafeCast', dst=q, src=pv)
-        fb.op('Sub', dst=q, a=t, b=q)
-        fb.op('JSGt', a=q, b=b.const('f64', bks.PREP_FRESH), offset=nx)
-        fb.op('Mov', dst=tr, src=b.const('i32', rank))
-        fb.label(nx)
     fb.op('Mov', dst=ci, src=b.const('f64', bks.KIT_ETA_NONE))
-    iv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.KIT_ETA), fb.dyn(f))
-    fb.op('JNull', reg=iv, offset=u + 'ni')
-    fb.op('SafeCast', dst=ci, src=iv)
+    require_fresh_kit_post(fb, b, cx, f, bks.KIT_BREACH, t, u + 'land')
+    fb.op('Mov', dst=tr, src=b.const('i32', 2))
+    fb.op('JAlways', offset=u + 'ni')
+    fb.label(u + 'land')
+    read_kit_eta(fb, b, cx, f, t, ci, u + 'ni')
+    fb.op('Mov', dst=tr, src=b.const('i32', 1))
     fb.label(u + 'ni')
     fb.op('JSLt', a=tr, b=bt, offset=u)
     fb.op('JSGt', a=tr, b=bt, offset=u + 'tk')
@@ -166,15 +202,18 @@ def kit_preparer(fb, b, cx, state, fac, bkl, no):
     fb.op('Mov', dst=best, src=f)
     fb.op('JAlways', offset=u)
     fb.label(u + 'd')
+    if unstaffed is not None:
+        fb.op('JSLt', a=bt, b=b.const('i32', 1), offset=unstaffed)
+    # A remembered front may have no bound participants yet. Prepare locally.
+    fb.op('JNull', reg=best, offset=u + 'ok')
     fb.op('JEq', a=best, b=fac, offset=u + 'ok')
     # Coalition self-prep fallback (Match #113): when no war partner currently holds/prepares MDefenseSabotage
     # (bt < 2), allow an actively assaulting member (PLAN_LEVEL >= 2, PHASE >= 1, ILandsraad >= 2) to also
     # self-prep the kit so a stalling/Phase-0 designated preparer never locks coalition waves into full base armor.
-    fb.op('JSGte', a=bt, b=b.const('i32', 2), offset=no)
+    fb.op('JSGte', a=bt, b=b.const('i32', 2), offset=supplied or no)
     bks.plan_level_below(fb, b, cx, fac, 2, no)
     fb.op('JSLt', a=land_level(fb, b, cx, fac), b=kit_land_target(fb, b, cx, fac), offset=no)
-    kp_be = bks.camp_base(fb, b, cx, fac, bkl, no)
-    kp_phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(kp_be))
+    kp_phv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(base))
     fb.op('JNull', reg=kp_phv, offset=no)
     kp_phi = fb.reg(cx.t('i32'))
     fb.op('SafeCast', dst=kp_phi, src=kp_phv)
@@ -182,17 +221,16 @@ def kit_preparer(fb, b, cx, state, fac, bkl, no):
     fb.label(u + 'ok')
 
 
-KIT_DUE_T = 90  # s: a kit gate post (map KIT_WANT) counts this long as 'the strike is due' (its pass runs every BC_T; as BC_KS_FRESH)
+KIT_DUE_T = 90  # s: a kit request (map KIT_WANT) counts this long as 'the strike is due'
 
 
-def kit_due(fb, b, cx, state, fac, bkl, no):
-    """Fall through when the strike the base-kill kit serves is due for faction `fac`'s campaign against leader `bkl`: the kit gate
+def kit_due(fb, b, cx, state, fac, be, no):
+    """Fall through when the strike against the checked base `be` is due. The kit gate
     waited on Defense Breaches within KIT_DUE_T s (map KIT_WANT, posted by bkcamp/phase.py `kit_gate`: the go bars are met and no kit
     is held) or the go runs (phase 2); else jump to `no`. Atreides with its base under siege is not due (Cease Fire first: own_base_siege).
     One test for the kit's purchase (opsbrain/buying.py) and the slot the arbiter frees for it (slots.py rule 4): no held op is
     cancelled for a kit that is not offered. Not a gate on the attack: the go and its kit wait are the campaign's."""
     u = _uid('kd')
-    be = bks.camp_base(fb, b, cx, fac, bkl, no)
     ph = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.PHASE), fb.dyn(be))
     fb.op('JNull', reg=ph, offset=u + 'nw')
     pi = fb.reg(cx.t('i32'))
@@ -204,6 +242,7 @@ def kit_due(fb, b, cx, state, fac, bkl, no):
     wt = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=wt, src=wv)
     fb.op('Sub', dst=wt, a=b.field(state, 'time'), b=wt)
+    fb.op('JSLt', a=wt, b=b.const('f64', 0), offset=no)
     fb.op('JSGt', a=wt, b=b.const('f64', KIT_DUE_T), offset=no)
     fb.label(u + 'dy')
     kd = b.cast(fb.get(fac, 'kind'), 'String')

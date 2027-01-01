@@ -11,7 +11,7 @@ from rules.common import (
 from rules.armyclaims import _bk_target
 from rules.factions.harkonnen.intel import MIN_FLOOR_RATIO, intel_floor, sacrifice_counts
 from rules.vgate import gate_site
-from rules.opsbrain.designate import kit_due, kit_land_target, kit_preparer, land_level
+from rules.opsbrain.designate import kit_due, kit_land_target, kit_preparer, kit_target, land_level
 from rules.opsbrain.asnbudget import emit_need, forecast, recruit_intel, target_budget
 from rules.opsbrain.asnrace import (
     ASN_VAL_T, ASN_VAL_TGT, _emit_asn_eta, _get_cell_count_fn, emit_asn_buy_ok,
@@ -46,8 +46,7 @@ OPS_SURPLUS_INT = 300.0  # offer EMP Bomb and Scavenger Team outside the loadout
 DS_P0_BUY_MIN = 200.0    # Phase-0 Intel floor unlocking tactical ops (MGearSabotage, MInterdictionZone, MEMPBomb, MScavengerTeam, MSupplyDrop)
 DS_P0_SAVE_K = 0.50      # Phase-0 striking-range P / D_SHARED floor to hold full MDefenseSabotage Intel reserve
 DS_P0_SAVE_ETA = 35.0    # days: Phase-0 leader REAL_ETA ceiling to hold full MDefenseSabotage Intel reserve
-DS_FINISH_HP = 0.20      # target mainBase lifeRatio <= 20%: never buy/reserve MDefenseSabotage for a dying base (buy combat ops now)
-DS_IMMINENT_ETA = 5.0    # days: when leader REAL_ETA <= 5d, release MDefenseSabotage reserve (too late to save+prep) so combat ops fire now
+
 
 def _post_kit_keep_max(fb, b, cx, kkm, fac, val_r):
     """Set `KIT_KEEP[fac] = max(existing, val_r)` so concurrent reserves never under-report the peak Intel hold."""
@@ -233,8 +232,8 @@ def build_ops_buy(cx, helpers, new_ids):
     _wants_for(fb, b, cx, fac, state, emit, in_siege=in_siege)
     land_need = kit_land_target(fb, b, cx, fac)
     # base-kill ops (common.BK_OPS, user: the base attack uses ops its members prepare, never stacked): candidates
-    # for the member that prepares the kit: plan level >= 2 (our own) and the first faction publicly at war with the
-    # leader (rules/opsbrain/designate.py). No other member's plan level or held ops are read (private).
+    # for the member preparing the kit against this base (rules/opsbrain/designate.py).
+    # No other member's plan level or inventory is read.
     prep = fb.reg(cx.t('bool'))  # set below: this faction prepares the kit (the Intel reserve further down)
     fb.op('Bool', dst=prep, value=False)
     kres = fb.reg(cx.t('bool'))  # set below: reserve 500 Intel for MDefenseSabotage (preparer, pre-war bkv >= 2, prev-front, or leader-war w/ Intel >= 250)
@@ -286,22 +285,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.label('bko_fb_ok')
     fb.op('Mov', dst=bkl_r, src=ld_c)
     fb.label('bko_chk')
-    # P0-3 (Match #59) / Step 63B: never offer, keep, or reserve MDefenseSabotage when target mainBase is dying
-    # (alive & lifeRatio <= DS_FINISH_HP = 0.20) or leader REAL_ETA is imminent (0 < elr <= DS_IMMINENT_ETA = 5d);
-    # release kres so banked Intel immediately buys MGearSabotage / MEMPBomb / MSupplyDrop to finish the base.
-    bk_be = bks.camp_base(fb, b, cx, fac, bkl_r, 'bko_ndy')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', bk_be), offset='bko_ndy')
-    fb.op('JFalse', cond=b.call('ent.Structure.get_isActiveMainBase', b.as_a(bk_be, 'ent.Structure', 'bko_ndy')),
-          offset='bko_ndy')
-    fb.op('JSLte', a=b.call('ent.Entity.get_lifeRatio', bk_be), b=b.const('f64', DS_FINISH_HP), offset='bko_end')
-    fb.label('bko_ndy')
-    bk_ev = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.REAL_ETA), fb.dyn(bkl_r))
-    fb.op('JNull', reg=bk_ev, offset='bko_nim')
-    bk_eq = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=bk_eq, src=bk_ev)
-    fb.op('JSLte', a=bk_eq, b=b.const('f64', 0), offset='bko_nim')
-    fb.op('JSLte', a=bk_eq, b=b.const('f64', DS_IMMINENT_ETA), offset='bko_end')
-    fb.label('bko_nim')
+    bk_be = kit_target(fb, b, cx, fac, bkl_r, 'bko_end')
     # at war with the leader (both ops need War / Hostility: a member whose declaration was refused would hold one
     # it can't cast); before war is declared, still bank 500 Intel once Landsraad 2 is unlocked (and Solari once
     # Landsraad 1 + Intel >= DS_SOL_INT_MIN at PLAN_LEVEL >= 2) so Strike 1 has the kit — live level-2 only.
@@ -311,7 +295,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('Bool', dst=kres, value=True)
     fb.op('JAlways', offset='bko_end')
     fb.label('bko_war')
-    kit_preparer(fb, b, cx, state, fac, bkl_r, 'bko_nprep')
+    kit_preparer(fb, b, cx, state, fac, bkl_r, 'bko_nprep', base=bk_be, supplied='bko_end')
     fb.op('Bool', dst=prep, value=True)
     fb.op('Bool', dst=kres, value=True)
     # Match #17 Bug #3A: allow buying MDefenseSabotage in ALL level-2 campaign phases (0, 1, 2, 3) whenever
@@ -319,7 +303,7 @@ def build_ops_buy(cx, helpers, new_ids):
     # preparing during Phase-3 regroup / Phase-0 prep and is ready the instant the next wave launches.
     # MAdministrativeBurden and Phase-1 kitwait recruiting pause (KIT_SOL_W_MAP) remain gated on `due` (`kit_due`, lvl2 only).
     fb.op('JFalse', cond=lvl2, offset='bko_nd')
-    kit_due(fb, b, cx, state, fac, bkl_r, 'bko_nd')
+    kit_due(fb, b, cx, state, fac, bk_be, 'bko_nd')
     fb.op('Bool', dst=due, value=True)
     fb.op('Bool', dst=ds_offer, value=True)
     for mid in BK_OPS:
@@ -349,27 +333,6 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JSLt', a=np_ll, b=b.const('i32', 1), offset='bko_end')
     fb.op('JSLt', a=_land_agents(fb, b, cx, fac), b=land_need, offset='bko_end')
     fb.label('bko_np_ok')
-    kb_fs = b.cast(fb.get(state, 'factions', 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=kb_fs, offset='bko_setr')
-    kb_mp = _global_map(fb, b, cx, bks.KIT_BREACH)
-    kb_t = b.field(state, 'time')
-    kb_q = fb.reg(cx.t('f64'))
-    kb_i = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=kb_i, src=b.const('i32', 0))
-    b.loop_head('bko_kl')
-    fb.op('JSGte', a=kb_i, b=b.field(kb_fs, 'length'), offset='bko_setr')
-    kb_f = b.cast(b.call('hl.types.ArrayObj.getDyn', kb_fs, kb_i), 'ent.Faction')
-    fb.op('Incr', dst=kb_i)
-    fb.op('JNull', reg=kb_f, offset='bko_kl')
-    fb.op('JEq', a=kb_f, b=bkl_r, offset='bko_kl')
-    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, kb_f, bkl_r), offset='bko_kl')
-    kb_v = b.call('haxe.ds.ObjectMap.get', kb_mp, fb.dyn(kb_f))
-    fb.op('JNull', reg=kb_v, offset='bko_kl')
-    fb.op('SafeCast', dst=kb_q, src=kb_v)
-    fb.op('Sub', dst=kb_q, a=kb_t, b=kb_q)
-    fb.op('JSLte', a=kb_q, b=b.const('f64', bks.PREP_FRESH), offset='bko_end')
-    fb.op('JAlways', offset='bko_kl')
-    fb.label('bko_setr')
     fb.op('Bool', dst=kres, value=True)
     fb.label('bko_end')
     # Determine whether the campaign against `bkl_r` has actually entered PHASE >= 1 (staging/go/regroup).

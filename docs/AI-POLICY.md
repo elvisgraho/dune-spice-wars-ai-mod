@@ -595,8 +595,17 @@ proposing an action; it cannot grant permission to move another mission's army.
     expired Cell Search > detected assassination (blocks others, requires Solari for quote, skips
     `CellFound` villages) > campaign Supply Drop > designated preparer freeing non-`KEEP_BK` slot
     for Defense Breaches. A campaign cancellation requires an unlocked replacement and enough
-    Intel and Solari for its current quote. One preparer per coalition (fresh kit > fresh Landsraad readiness with least
-    `kit_eta` > state order). Roleplay bans block Marauders Raid. Toxic Vapors requires `VAP_MIN_L`
+    Intel and Solari for its current quote. Only live attackers of the same base
+    coordinate Defense Breaches. A fresh report of an operation in preparation
+    or held takes priority, followed by the shortest reachable funding time,
+    then faction order. Clear reports on target changes. Keep staffing locally
+    when no partner can fund the mission. An active assault can still prepare
+    its own copy until a partner reports one. The launch timer and buyer both
+    use Landsraad 1 with Tessia and 2 otherwise.
+    Stop saving for a new breach, evicting operations for it or delaying a new
+    assassination for it when the base is inactive, at or below 20% life, or
+    the rival has a positive victory forecast of five days or less.
+    Roleplay bans block Marauders Raid. Toxic Vapors requires `VAP_MIN_L`
     and `VAP_FRIEND_K` (plus base trigger); Atreides base Cease Fire fires below `OPS_CFB_LIFE` with
     enemy >= `RALLY_MIN_H` when forecast < `OPS_CF_HOPE` or base fall ETA < `OPS_CFB_FALL` (180 s).
   - [Combat operations](../tools/rules/opsbrain/fieldops.py) check what the mission can hit
