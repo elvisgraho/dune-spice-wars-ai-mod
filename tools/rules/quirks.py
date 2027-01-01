@@ -11,12 +11,12 @@ from rules.common import *  # noqa: F401,F403
 from rules.building_policy import (
     FULL_VILLAGE_KEEP,  # noqa: F401  re-exported for callers
     RDEM_FACTION_PROTECT, emit_adj_owned_has_kind, emit_count_village_kind, emit_dfuel_active,
-    emit_fac_upg_count, emit_is_in_set, emit_is_kind, emit_keep_protected, emit_res_net,
+    emit_fac_upg_count, emit_fuel_dependent, emit_is_in_set, emit_is_kind, emit_keep_protected, emit_res_net,
     emit_res_prod, emit_res_stock, emit_struct_count_gate, emit_zone_has_owned_spice,
 )
 from rules.deploybase import DEPLOY_RES_MAP
 from rules.factions.common import is_faction, jump_unless_councillor
-from rules.factions.vernius.economy import VERNIUS_FC_ADD, emit_vernius_fcf_bonus
+from rules.factions.vernius.economy import VERNIUS_FC_ADD, VERNIUS_FC_CRIT, emit_vernius_fcf_bonus
 from rules.factions.corrino.economy import RH_MAX_COR_1HOP
 from rules.factions.harkonnen.economy import check_rebuild_capacity, needs_manpower as hark_needs_manpower
 from rules.vgate import vanilla_gate
@@ -514,11 +514,13 @@ def emit_mp_emerg(fb, b, cx, fac, s, res):
 
 
 def emit_fc_needed(fb, b, cx, fac, yes_lbl):
-    """Jump to `yes_lbl` when `fac` needs FuelCell infrastructure: `dfuel[fac]` is set, OR `fac` owns or is
+    """Jump to `yes_lbl` when the army depends on Fuel Cells, OR `fac` owns or is
     constructing `SpacingGuildBranch` (`getUpgradeFactionCount > 0`) AND (`fc_cap < FC_GROSS_TARGET` (20) or
     `fc_free < FC_CRIT_FREE` (10))."""
     u = _uid('fcn')
-    emit_dfuel_active(fb, b, cx, fac, yes_lbl=yes_lbl)
+    emit_fuel_dependent(fb, b, cx, fac, u + 'sgb')
+    fb.op('JAlways', offset=yes_lbl)
+    fb.label(u + 'sgb')
     fb.op('JSLte', a=emit_fac_upg_count(fb, cx, fac, fb.string('SpacingGuildBranch')),
           b=b.const('i32', 0), offset=u + 'n')
     fb.op('JSLt', a=emit_res_prod(fb, b, fac, RES_FUEL), b=b.const('f64', FC_GROSS_TARGET), offset=yes_lbl)
@@ -565,7 +567,13 @@ def _emit_fusion_plant_bonus(fb, b, cx, fac, k, res):
     emit_is_kind(fb, b, k, 'Main_FusionPlant', done)
     fcc = emit_res_prod(fb, b, fac, RES_FUEL)
     fcn = emit_res_net(fb, b, fac, RES_FUEL)
+    # Vernius's main-base critical tier includes exactly ten free cells.
+    is_faction(fb, b, cx, fac, 'Vernius', u + 'other')
+    fb.op('JSLte', a=fcn, b=b.const('f64', VERNIUS_FC_CRIT), offset=hit)
+    fb.op('JAlways', offset=u + 'gross')
+    fb.label(u + 'other')
     emit_dfuel_active(fb, b, cx, fac, miss_lbl=sgb)
+    fb.label(u + 'gross')
     fb.op('JSLt', a=fcc, b=b.const('f64', FC_GROSS_TARGET), offset=hit)
     fb.op('JSGte', a=fcn, b=b.const('f64', FC_CRIT_FREE), offset=done)
     fb.op('JAlways', offset=hit)

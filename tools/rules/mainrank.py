@@ -40,10 +40,10 @@ from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules.bscore import stage_fb
 from rules.building_policy import (
-    CORE_ECON_MAIN_KINDS, ECON_MAIN_KINDS, MAIN_BASE_MIX_EXEMPT, MIL_CP_KINDS, READY_RESULTS,
+    BUSY_RESULTS, CORE_ECON_MAIN_KINDS, ECON_MAIN_KINDS, MAIN_BASE_MIX_EXEMPT, MIL_CP_KINDS, READY_RESULTS,
     RECYCLING_VATS_KINDS, SGB_DEMOLISH, SGB_DEMOLISH_LAST, emit_check_add_idx,
     emit_check_add_idx_reg, emit_check_affordable, emit_count_village_kind,
-    emit_count_war_neighbors, emit_dfuel_active, emit_fac_upg_count, emit_get_kind, emit_if_kind,
+    emit_count_war_neighbors, emit_dfuel_active, emit_fac_upg_count, emit_fuel_dependent, emit_get_kind, emit_if_kind,
     emit_is_in_set, emit_is_kind, emit_remove_upgrade, emit_res_net, emit_res_prod,
     emit_res_stock, emit_struct_count_gate,
 )
@@ -77,7 +77,7 @@ MAINB_MONUMENT_WRONG_BASE = 40  # ImpBase Main_Monument penalty on a base with 0
 MAINB_CORR_B2_MIL_BONUS = 35  # Corrino Base #2 (s != mb0, tot == 0) Military seeding bonus when Base #1 has n_ec >= 3
 MAINB_MASON_BONUS = 25        # Main_MasonGuild bonus once >= MAINB_MASON_FULL full villages stand (+10 Sol/d each)
 MAINB_MASON_FULL = 3          # min owned villages with 0 empty building slots for Main_MasonGuild bonus
-MAINB_FUSION_BONUS = 40       # Main_FusionPlant bonus when dfuel & net FuelCell < MAINB_FUSION_FC
+MAINB_FUSION_BONUS = 40       # Main_FusionPlant bonus for fuel-dependent armies below MAINB_FUSION_FC
 MAINB_FUSION_FC = 15          # net/free FuelCell below which Main_FusionPlant gets priority
 MAINB_INTEL_BONUS = 85        # Main_IntelAgency bonus when net Intel/day < MAINB_INTEL_MIN & core up / Base #2+ (0+45+85=130 > Monument 104 / RecyclingVats 119, < FusionPlant 213 / Command 236)
 MAINB_INTEL_MIN = 15          # net Intel/day below which Main_IntelAgency gets priority
@@ -255,7 +255,7 @@ def reach_days(fb, b, cx, fac, ks, dst):
         fb.label(nsg)
         nfp = _uid('mrf')
         emit_is_kind(fb, b, ks, 'Main_FusionPlant', nfp)
-        emit_dfuel_active(fb, b, cx, fac, miss_lbl=done)
+        emit_fuel_dependent(fb, b, cx, fac, done)
         fp_fc = emit_res_net(fb, b, fac, RES_FUEL)
         fb.op('JSLt', a=fp_fc, b=b.const('f64', MAINB_FUSION_FC), offset=econ_h)
         is_faction(fb, b, cx, fac, 'Vernius', done)
@@ -697,7 +697,7 @@ def _emit_mil_cp_bonus(fb, b, cx, ks, res):
     fb.label(done)
 
 
-def _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_out, ok_lbl, space_lbl, mix_lbl, end_lbl, gov_on=None):
+def _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_out, ok_lbl, space_lbl, mix_lbl, busy_lbl, end_lbl, gov_on=None):
     """Verify `ks` has a valid open pure district on active main base `s` using vanilla's `findBestDistrict(s, ks)`,
     a district-purity guard against `mdom[s]` (skipped ONLY for Vernius `District_Auto_Split`, `Main_Bazaar`
     `AllDistricts_Eligible`, and `gov_lane` `Main_Embassy` while Standing < 450), and a single
@@ -740,6 +740,10 @@ def _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_out, ok_lbl, space_lbl, 
     ri, rnames = emit_check_add_idx_reg(fb, cx, up, ks, d_reg)
     for tn in READY_RESULTS:
         fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset=ok_lbl)
+    # checkBuildings cannot retry a busy draw. Use the engine's district-specific
+    # result so legal parallel work and other bases remain in contention.
+    for tn in BUSY_RESULTS:
+        fb.op('JEq', a=ri, b=b.const('i32', rnames.index(tn)), offset=busy_lbl)
     fb.op('JEq', a=ri, b=b.const('i32', rnames.index('NotEnoughSpace')), offset=space_lbl)
     fb.op('JAlways', offset=end_lbl)
 
@@ -949,7 +953,7 @@ def build_main_rank(cx, helpers, new_ids):
     from rules.govlane import gov_lane
     gov_on = fb.reg(cx.t('i32'))
     gov_lane(fb, b, cx, helpers, 1, gov_on, new_ids=new_ids)
-    _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_reg, 'm_okd', 'dsp', 'dmix', 'end', gov_on=gov_on)
+    _emit_can_district(fb, b, cx, s, up, ks, dom_reg, d_reg, 'm_okd', 'dsp', 'dmix', 'dbusy', 'end', gov_on=gov_on)
     fb.label('m_okd')
 
     # Usable-now tests (emitted once)
@@ -1047,9 +1051,9 @@ def build_main_rank(cx, helpers, new_ids):
     # Main_Barracks / Main_MilitaryAcademy CP-cap priority when cp_free < 5 & structs >= 6
     _emit_mil_cp_bonus(fb, b, cx, ks, res)
 
-    # Fusion Plant priority when dfuel & free FuelCell < MAINB_FUSION_FC (applies on any active Main Base)
+    # Vernius's tier adjustments below assume this base bonus even before doctrine selection.
     emit_is_kind(fb, b, ks, 'Main_FusionPlant', 'm_nfp')
-    emit_dfuel_active(fb, b, cx, 1, miss_lbl='m_nfp')
+    emit_fuel_dependent(fb, b, cx, 1, 'm_nfp')
     fb.op('JSGte', a=emit_res_net(fb, b, 1, RES_FUEL), b=b.const('f64', MAINB_FUSION_FC), offset='m_nfp')
     fb.op('Add', dst=res, a=res, b=b.const('f64', MAINB_FUSION_BONUS))
     fb.label('m_nfp')
@@ -1103,7 +1107,7 @@ def build_main_rank(cx, helpers, new_ids):
     _log_ev(fb, b, cx, helpers, 'mrank', [('f', fb.get(1, 'kind')), ('k', k), ('sc', v0), ('w', wait), ('new', res)])
     fb.op('JAlways', offset='end')
 
-    for lab, why in (('dsp', 'space'), ('dmix', 'mix'), ('duse', 'use')):   # dropped: the pair is not buildable now
+    for lab, why in (('dsp', 'space'), ('dmix', 'mix'), ('duse', 'use'), ('dbusy', 'busy')):
         fb.label(lab)
         fb.op('Mov', dst=res, src=_nan_f(fb, b, cx))
         _throttle(fb, b, cx, 'mdead', 1, 60, 'end')

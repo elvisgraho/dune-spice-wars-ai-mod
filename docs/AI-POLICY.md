@@ -490,9 +490,11 @@ proposing an action; it cannot grant permission to move another mission's army.
     enough Manpower for a regular infantry replacement. At 3 free CP keep the Gunner
     cost (30), at 4–11 keep the Trooper cost (40), and at 12+ require 75 before casting.
     Below 3 free CP require 40 before casting, or 28 with Cron Vatia.
-  - **Village construction.** After scoring and recording reservations, skip villages
-    with pending work unless the engine allows parallel upgrades. The main base
-    keeps its separate district selection.
+  - **Construction queues.** After scoring and recording reservations, skip villages
+    with pending work unless the engine allows parallel upgrades. For main bases,
+    use the engine's result for the chosen district. Drop busy pairs from this
+    draw (`mdead why=busy`). Keep legal parallel builds, resource reservations
+    and requests for temporary combat, occupation or stability problems.
   - **Vernius construction.** When the draw picks ordinary production, check for
     a Neural Node in the same village's remaining candidates. Connect first only
     with an open slot and engine approval to start immediately. Preserve water,
@@ -500,6 +502,11 @@ proposing an action; it cannot grant permission to move another mission's army.
     `nodefirst` records the deferred building and open slots. Vernius uses the
     35 and 45 free Fuel Cell targets even before doctrine selection. A possible
     future connection alone cannot suppress a factory's shortage bonus.
+    Even before doctrine selection, Vernius can save up to 45 days for a
+    Fusion Plant below 30 free Fuel Cells. At 10 or fewer it gets full critical
+    priority. Protect five cells for drones when considering buildings with
+    ten cells of upkeep. Below 15 free cells, reduce the priority of a
+    Monitoring Station that would take the last village slot.
   - *Harkonnen Manpower (`factions/harkonnen/economy.py`, `need.py`)* prices production
     against 18 net per day instead of 12 to cover recurring manual casts. Below both 75 stock
     and 18 net, prioritize Recruitment Offices and the main-base Recruit Center even at

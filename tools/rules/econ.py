@@ -9,13 +9,12 @@ from rules.build import _write_names, redirect_all
 from rules.building_policy import (
     FACTION_BUILD, MB_CORE_KINDS, MB_LOW_FILLERS, NUKE, PC_BUILD, READY_RESULTS,
     emit_adj_owned_has_kind, emit_adj_zone_has_spice, emit_check_add_idx, emit_check_add_idx_reg,
-    emit_check_affordable, emit_count_village_kind, emit_dfuel_active, emit_is_in_set, emit_is_kind,
+    emit_check_affordable, emit_count_village_kind, emit_fuel_dependent, emit_is_in_set, emit_is_kind,
     emit_keep_protected, emit_remove_upgrade, emit_res_net, emit_res_stock,
     emit_zone_has_discovered_sietch, emit_zone_has_owned_spice,
 )
 from rules.econ_util import _call_nulls, _nan_f, _sub_map
 from rules.authbuild import auth_kinds
-from rules.factions.common import is_faction
 from rules.factions.harkonnen.economy import OFFICE, check_office_budget, score_office
 from rules.factions.vernius.economy import emit_vernius_kn_value
 from rules.doctrine_util import get_frig_fc_reserve_helper
@@ -51,7 +50,7 @@ FC_LOW_SOL = 300    # minimum Solari stock for DataCenter bonus
 FC_LOW_BONUS = 90   # strong FuelCellFactory bonus when dfuel & fc_free < FC_LOW (costs 150 Plascrete, 0 Solari)
 FC_NEED = 30        # net FuelCell below which a dfuel faction gets FC_BONUS on FuelCellFactory
 FC_BONUS = 25       # mild FuelCellFactory bonus while dfuel & FC_LOW <= net FuelCell < FC_NEED
-FC_UPK_MIN = 15     # min free FuelCell before dfuel builds 10-FC-upkeep village buildings (10 upkeep + 5 drone reserve)
+FC_UPK_MIN = 15     # 10 upkeep + 5 drone reserve for fuel-dependent armies
 FC_BLD_UPK = 10     # FuelCell upkeep of fc_upkeep_kinds() buildings (MilitaryFactory, ExperimentalAlloyFurnace, ResearchStation)
 DC_MIN_T = 900      # s: game time after which standard low-Intel DataCenter bonus activates
 DC_INTEL_MIN = 18   # net Intel/day below which DataCenter gets DC_BONUS (after DC_MIN_T)
@@ -172,9 +171,6 @@ def _res_value(fb, b, cx, fac, ri, dst, bank=None):
     fb.op('Mul', dst=dst, a=dst, b=b.const('f64', base))
     if rid in RES_GATE:
         if rid == 'FuelCell':
-            is_faction(fb, b, cx, fac, 'Vernius', u + 'nf')
-            fb.op('JAlways', offset=u + 'g')
-            fb.label(u + 'nf')
             emit_fc_needed(fb, b, cx, fac, u + 'g')
         else:
             fb.op('JNotNull', reg=b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, RES_GATE[rid]), fb.dyn(fac)),
@@ -533,12 +529,12 @@ def build_econ_score(cx, helpers, new_ids):
     fb.op('Call1', dst=qmask, fun=qmask_fn, arg0=s)
     _is(fb, b, ks, FACTION_BUILD, 'fac')
     _is(fb, b, ks, NUKE, 'nuke')
-    # Protect FuelCell budget: block 10-FC-upkeep village buildings for dfuel (< FC_UPK_MIN) or active flagship FC reserve
+    # Keep enough Fuel Cells for reinforcements and any active flagship reserve.
     _is(fb, b, ks, fc_upkeep_kinds(), 'fcupk')
     fb.op('JAlways', offset='nfcupk')
     fb.label('fcupk')
     fc_free = emit_res_net(fb, b, 1, RES_FUEL)
-    emit_dfuel_active(fb, b, cx, 1, miss_lbl='fcupk_f')
+    emit_fuel_dependent(fb, b, cx, 1, 'fcupk_f')
     fb.op('JSLt', a=fc_free, b=b.const('f64', FC_UPK_MIN), offset='fcupk_ban')
     fb.label('fcupk_f')
     fres = fb.reg(cx.t('f64'))
@@ -558,7 +554,7 @@ def build_econ_score(cx, helpers, new_ids):
     fb.label('monok')
     fb.op('JSGt', a=b.call('ent.Structure.getEmptyOutpostSlots', s), b=b.const('i32', 1), offset='fqrk')
     fb.op('JSLt', a=emit_res_stock(fb, b, 1, RES_INTEL), b=b.const('f64', 400), offset='monpen')
-    emit_dfuel_active(fb, b, cx, 1, miss_lbl='fqrk')
+    emit_fuel_dependent(fb, b, cx, 1, 'fqrk')
     fb.op('JSGte', a=emit_res_net(fb, b, 1, RES_FUEL), b=b.const('f64', 15), offset='fqrk')
     fb.label('monpen')
     fb.op('Sub', dst=res, a=res, b=b.const('f64', MON_SLOT_PEN))
@@ -596,9 +592,6 @@ def build_econ_score(cx, helpers, new_ids):
         if rids and rids <= set(RES_GATE):  # only gated outputs, gate closed: vanilla's score unchanged
             if rids == {'FuelCell'}:
                 gu = _uid('rg')
-                is_faction(fb, b, cx, 1, 'Vernius', gu + 'n')
-                fb.op('JAlways', offset=gu)
-                fb.label(gu + 'n')
                 emit_fc_needed(fb, b, cx, 1, gu)
                 fb.op('JAlways', offset='end')
                 fb.label(gu)

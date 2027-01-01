@@ -59,6 +59,13 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Main base queues and Vernius fuel (`main-queues-83`, offline only).**
+  In `2013b335c7`, Vernius drew the Fusion Plant four times during Hall
+  construction. Check `mdead why=busy` against `bres r=41`, work elsewhere
+  and time to the next completed base building. Watch for idle parallel slots
+  or village spending delaying that building. Vernius chose its doctrine at
+  g1 in this archive. The pre-doctrine fuel changes come from code inspection.
+  Check Fusion Plant priority at ten free cells and heavy upkeep picks below 15.
 - **Vernius operation targeting (offline only, `vernius-targets-82`).**
   In `2013b335c7`, both Empirical Data casts logged six fighters. The old
   logs omit other candidates. Check `nf`, `regions` and `attempt` during

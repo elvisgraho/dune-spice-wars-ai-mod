@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from rules.common import TRANSIENT, _global_map, _uid, game_rows
 from rules.econ_util import _call_nulls
+from rules.factions.common import is_faction
 from rules.factions.harkonnen.economy import OFFICE
 from rules.factions.profiles import SPICE_ANY
 
@@ -197,6 +198,14 @@ def emit_dfuel_active(fb, b, cx, fac, miss_lbl=None, yes_lbl=None):
     if yes_lbl is not None:
         fb.op('JNotNull', reg=val, offset=yes_lbl)
     return val
+
+
+def emit_fuel_dependent(fb, b, cx, fac, miss_lbl):
+    """Vernius needs fuel for basic units even when no army doctrine is recorded."""
+    hit = _uid('fdep')
+    emit_dfuel_active(fb, b, cx, fac, yes_lbl=hit)
+    is_faction(fb, b, cx, fac, 'Vernius', miss_lbl)
+    fb.label(hit)
 
 
 def emit_is_village_struct(fb, b, s, fail_lbl):
