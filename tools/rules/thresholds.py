@@ -166,7 +166,7 @@ OPER_ATB = _attr_index('Village_NotAdjacentToSelfRegion_GainTTrait')    # attrib
                    # with no region of ours next to it gets +20% production, enemy sieges there take x2
 OPER_ADD = 25      # ... with it: Annex score + this for a candidate with no neighbour region of ours or next to our main base
                    # (flat, ~one more resource field: a top special still outranks it, user)
-OPER_LOSS = 15     # ... and - this for one next to an isolated village of ours (that village loses its +20% production)
+OPER_LOSS = 15     # ... subtract per owned village losing its isolation bonus (+20% production and longer enemy sieges)
 BUNKER_R = 110     # villages this close to our main base are its bunker (guns reach 80, + a 30 margin; 200 counted
                    # Ur-Al'nun, 181 away, as under the guns): a lost one is the Annex target first
 MILITARY, DEFENSE, RESUPPLY, DISCOVERY, PATROL = 1, 2, 4, 5, 6  # AIOrderType: Basic Military Defense Protect Resupply Discovery Patrol ...

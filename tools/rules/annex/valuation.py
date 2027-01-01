@@ -618,7 +618,8 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn, race_waits):
     b.call('haxe.ds.ObjectMap.set', res, fb.dyn(se), fb.dyn(sc))
     fb.op('JFalse', cond=logc, offset='an_nolc')
     _log_ev(fb, b, cx, helpers, 'acand', [('f', fb.get(fac, 'kind')), ('tgt', se), ('v0', vo), ('hops', hz2), ('sp', spb),
-                                          ('cf%', cf), ('cen%', cenf), ('dd%', dd), ('c', c), ('cmin', cmin), ('s', sc), ('n', n)])
+                                          ('cf%', cf), ('cen%', cenf), ('dd%', dd), ('isoLost', actx.isolation_losses),
+                                          ('c', c), ('cmin', cmin), ('s', sc), ('n', n)])
     fb.label('an_nolc')
     fb.op('JFalse', cond=isr, offset='an_br')
     fb.op('JSLte', a=sc, b=brs, offset='an_br')
