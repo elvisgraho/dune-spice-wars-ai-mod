@@ -59,6 +59,11 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Campaign recruit routes (offline only).** In `20270101-012216-4a75df94-bf64c4cd02`,
+  35 `rpoint why=camp` rows named an Airfield, including Harkonnen's 132692 at
+  `g=6700`. These rows record selections only. Check actual arrivals when a forward
+  airfield loses power or the recruiting base cannot launch. Watch for recruits
+  crossing deep desert or missing a usable second airfield.
 - **Capture races and recruit destinations (offline only).** In
   `20270101-012216-4a75df94-bf64c4cd02`, Harkonnen had 11 seconds left at Grimha
   at `g=3886` and Corrino committed at Fanah with 81 seconds left at `g=6504`.

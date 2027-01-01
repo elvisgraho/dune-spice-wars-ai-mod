@@ -45,7 +45,7 @@ from rules.commands import (
     _move_to, _moving_to_point, _order_change, _patrol_precheck, _patrol_to,
     _safe_pos, _take_army, _world_collide,
 )
-from rules.travel import SHUTTLE_MIN, SHUTTLE_SOLARI, SH_WALK_MAX_D, require_walk_budget
+from rules.travel import SHUTTLE_MIN, SHUTTLE_SOLARI, SH_WALK_MAX_D, nearest_airfield, require_walk_budget
 from rules.common import *  # noqa: F401,F403  thresholds (AI-POLICY §4) and bytecode helpers
 from rules import bkstate as bks
 from rules.armyclaims import _at_rally_point, _campaign_owned
@@ -1093,58 +1093,26 @@ def build_rpoint(cx, helpers, threat, new_ids):
     fb.op('JSLt', a=cli, b=b.const('i32', 2), offset='judge')
     csv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, bks.STAGING), fb.dyn(0))
     fb.op('JNull', reg=csv, offset='judge')
-    cs = b.cast(csv, 'ent.Entity')
-    fb.op('JNull', reg=cs, offset='judge')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', cs), offset='judge')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', cs), b=0, offset='judge')
+    stage = b.as_a(csv, 'ent.Structure', 'judge')
+    _require_gather_point(fb, b, stage, 0, 'judge')
+    cs = fb.reg(cx.t('ent.Entity'))
+    fb.op('Mov', dst=cs, src=stage)
     cmb = b.call('ent.Faction.get_mainBase', 0)
+    fb.op('JNull', reg=cmb, offset='judge')
     cmbe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=cmbe)
-    cafd = fb.reg(cx.t('f64'))
-    fb.op('Mov', dst=cafd, src=b.const('f64', 1 << 30))
-    fb.op('JNull', reg=cmb, offset='c_nmb')
     fb.op('Mov', dst=cmbe, src=cmb)
-    fb.op('Mov', dst=cafd, src=b.call('ent.Entity.getDistTo', cmbe, cs))
-    fb.label('c_nmb')
-    # prefer our own alive airfield (including active main bases like Base #2, airfieldRange 80) nearest `cs`
-    # when strictly closer to `cs` than Base #1 (`cmbe`), so recruits shuttle straight to Base #2 / forward Airfield
-    caf = fb.reg(cx.t('ent.Entity'))
-    fb.op('Null', dst=caf)
-    ga_ = cx.fn('ent.Faction.getAirfields')
-    gat = [a_.value for a_ in cx.code.types[ga_.type.value].definition.args]
-    gnul = fb.reg(gat[1])
-    fb.op('Null', dst=gnul)
-    afs0 = fb.reg(cx.code.types[ga_.type.value].definition.ret.value)
-    fb.op('Call2', dst=afs0, fun=ga_.findex.value, arg0=0, arg1=gnul)
-    fb.op('JNull', reg=afs0, offset='c_afd')
-    afs = b.call('hl.types.ArrayObj.copy', b.cast(fb.dyn(afs0), 'hl.types.ArrayObj'))
-    ci = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=ci, src=b.const('i32', 0))
-    cad = fb.reg(cx.t('f64'))
-    b.loop_head('c_af')
-    fb.op('JSGte', a=ci, b=b.field(afs, 'length'), offset='c_afd')
-    ae = b.cast(b.call('hl.types.ArrayObj.getDyn', afs, ci), 'ent.Entity')
-    fb.op('Incr', dst=ci)
-    fb.op('JNull', reg=ae, offset='c_af')
-    fb.op('JTrue', cond=b.call('ent.Entity.isDead', ae), offset='c_af')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_owner', ae), b=0, offset='c_af')
-    fb.op('JEq', a=ae, b=cmbe, offset='c_af')
-    fb.op('Mov', dst=cad, src=b.call('ent.Entity.getDistTo', ae, cs))
-    fb.op('JSGte', a=cad, b=cafd, offset='c_af')
-    fb.op('Mov', dst=cafd, src=cad)
-    fb.op('Mov', dst=caf, src=ae)
-    fb.op('JAlways', offset='c_af')
-    fb.label('c_afd')
-    fb.op('JNull', reg=caf, offset='c_noaf')
+    fb.op('JEq', a=cs, b=cmbe, offset='judge')
+    # A disabled airfield must not bypass the ground route's deep-desert check.
+    # The strict distance bound also excludes the recruiting base as a destination.
+    fb.op('JFalse', cond=b.call('ent.Entity.canUseAirfield', cmbe, 0), offset='c_noaf')
+    distance = b.call('ent.Entity.getDistTo', cmbe, cs)
+    caf = nearest_airfield(fb, b, cx, 0, cs, 'c_noaf', closer_than=distance)
     fb.op('Mov', dst=cs, src=caf)
     fb.op('JAlways', offset='c_safe')
     fb.label('c_noaf')
-    fb.op('JEq', a=cs, b=cmbe, offset='judge')  # staging is Base #1 itself: keep native recruit point / judge
-    if 'ddline' in helpers:
-        fb.op('JNull', reg=cmbe, offset='c_safe')
-        cdl = fb.reg(cx.t('bool'))
-        fb.op('Call2', dst=cdl, fun=helpers['ddline'], arg0=cmbe, arg1=cs)
-        fb.op('JTrue', cond=cdl, offset='judge')  # no forward airfield and deep desert in between: don't walk recruits into desert
+    cdl = fb.reg(cx.t('bool'))
+    fb.op('Call2', dst=cdl, fun=helpers['ddline'], arg0=cmbe, arg1=cs)
+    fb.op('JTrue', cond=cdl, offset='judge')
     fb.label('c_safe')
     # Active own forward Main Base (e.g. Corrino Base #2 landed near an enemy base): safe whenever HP >= 0.85,
     # even if the enemy base's threat falls inside LOCAL (250u).

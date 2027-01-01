@@ -230,6 +230,10 @@ proposing an action; it cannot grant permission to move another mission's army.
   owned airfields and the same 20 Solari fare. For our own routes, check each endpoint
   with `canUseAirfield`. Public Hegemony estimates assume the rival can pay.
   Campaign staging and shuttle retries choose the shortest walk to usable pickup range.
+  Campaign recruits need a valid, unoccupied staging structure. Check the recruiting
+  base and forward airfield for usability, then prefer the shortest walk from
+  landing range to staging. Only consider airfields closer to staging than the base.
+  Without a usable pair, reject a direct staging walk across deep desert.
   Keep the current Patrol until a new approach Move succeeds. For `AirfieldRange`
   retries, the center must be within 350 units and the walk to the edge must fit
   the remaining 28-second retry window at the unit's current speed.
