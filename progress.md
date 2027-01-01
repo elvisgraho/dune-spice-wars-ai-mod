@@ -59,6 +59,13 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **Vernius operation targeting (offline only, `vernius-targets-82`).**
+  In `2013b335c7`, both Empirical Data casts logged six fighters. The old
+  logs omit other candidates. Check `nf`, `regions` and `attempt` during
+  simultaneous fights and battles crossing region borders. In `fa576ec479`
+  the Carthag campaign entered phase two at g4685 and committed at g4720.
+  Verify `why=basekill` after commitment and local contact. Watch for missed
+  support on small assaults and distinguish independent field casts.
 - **Coalition Defense Breaches (offline only, `campaign-breaches-81`).**
   In `2013b335c7` Harkonnen mustered against Corrino at g3990 while Vernius
   was also at war with Corrino and defending its own territory. The old

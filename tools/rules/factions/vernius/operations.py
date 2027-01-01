@@ -1,7 +1,7 @@
 """Vernius signature espionage operation casting (Ambient Connection, Empirical Data, Hidden Backdoor)."""
 from rules import bkstate as bks
 from rules.armyclaims import _bk_target
-from rules.common import ATTR_NOFIGHT, ATTR_OPBLOCK, _army_loop, _global_map, _my_armies, _uid
+from rules.common import ATTR_NOFIGHT, ATTR_OPBLOCK, _army_loop, _global_map, _my_armies, _new_array, _uid
 
 RULE_LOG_GROUP = 'opsbrain'
 AMBIENT_MIN_MECH = 2   # min allied mechanical units fighting in an off-node zone for MAmbientConnection
@@ -20,8 +20,8 @@ def _skip_if_on_grid(ops, zone, skip):
     fb.label(ng_ok)
 
 
-def _count_own_mech(ops, armies, zone, *, near=None, rad=None, require_fighting=False):
-    """i32 register: count of live non-harvester Vernius mechanical units in `zone` (and within `rad` of `near`)."""
+def _count_own_mech(ops, armies, zone, *, near=None, rad=None):
+    """Count our mechanical combatants fighting in the target region."""
     fb, b, cx = ops.fb, ops.b, ops.cx
     u = _uid('vom')
     cnt = b.var_i32(0)
@@ -33,16 +33,15 @@ def _count_own_mech(ops, armies, zone, *, near=None, rad=None, require_fighting=
     fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=zone, offset=u)
     if near is not None and rad is not None:
         fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, near), b=b.const('f64', rad), offset=u)
-    if require_fighting:
-        fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset=u)
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset=u)
     fb.op('Incr', dst=cnt)
     fb.op('JAlways', offset=u)
     fb.label(u + 'd')
     return cnt
 
 
-def _count_hostile_mech(ops, state, armies, zone, *, near=None, rad=None, require_fighting=False):
-    """i32 register: count of visible at-war hostile mechanical non-harvester units in `zone`."""
+def _count_hostile_mech(ops, state, armies, zone, *, near=None, rad=None):
+    """Count visible enemy mechanical combatants fighting in the target region."""
     fb, b, cx = ops.fb, ops.b, ops.cx
     u = _uid('vhm')
     cnt = b.var_i32(0)
@@ -58,8 +57,7 @@ def _count_hostile_mech(ops, state, armies, zone, *, near=None, rad=None, requir
     fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=zone, offset=u)
     if near is not None and rad is not None:
         fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, near), b=b.const('f64', rad), offset=u)
-    if require_fighting:
-        fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset=u)
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset=u)
     fb.op('Incr', dst=cnt)
     fb.op('JAlways', offset=u)
     fb.label(u + 'd')
@@ -85,7 +83,7 @@ def field_fight(ops, lst, state, zone, ours, enemies, extra, miss, cast, *, bk_l
         else:
             fb.op('JAlways', offset=u + 'amb')
         fb.label(u + 'hb_ok')
-    nhm = _count_hostile_mech(ops, state, enemies, zone, require_fighting=True)
+    nhm = _count_hostile_mech(ops, state, enemies, zone)
     fb.op('JSLt', a=nhm, b=b.const('i32', BACKDOOR_MIN_MECH), offset=u + 'amb')
     ops.cast('MHiddenBackdoor', mhb, 'fight', u + 'amb', zone=zone, extra=extra + [('hm', fb.dyn(nhm))])
     fb.op('JAlways', offset=cast)
@@ -132,7 +130,7 @@ def base_defense(ops, lst, state, casted):
     ops.attr(zone, ATTR_OPBLOCK, u + 's')
     ops.attr(zone, ATTR_NOFIGHT, u + 's')
     ops.ztrait(zone, 'THiddenBackdoor', u + 's')
-    nhm = _count_hostile_mech(ops, state, sarr, zone, near=se, rad=BASEDEF_R, require_fighting=True)
+    nhm = _count_hostile_mech(ops, state, sarr, zone, near=se, rad=BASEDEF_R)
     fb.op('JSLt', a=nhm, b=b.const('i32', BACKDOOR_MIN_MECH), offset=u + 's')
     ops.cast('MHiddenBackdoor', mhb, 'basedef', u + 's', zone=zone, extra=[('s', se), ('hm', fb.dyn(nhm))])
     fb.op('Bool', dst=casted, value=True)
@@ -140,24 +138,30 @@ def base_defense(ops, lst, state, casted):
 
 
 def base_assault(ops, lst, state):
-    """Support a live Phase-2 base assault with MAmbientConnection (off-node) and MHiddenBackdoor (vs mech defenders)."""
-    from rules.opsbrain.fieldops import BREACH_R, _bk_cd, _bk_live_go
+    """Support a committed wave in contact with the base or its defenders."""
+    from rules.opsbrain.fieldops import BREACH_R, _bk_cd, _bk_live_go, _bk_wave_arrival
 
     fb, b, cx, fac, t = ops.fb, ops.b, ops.cx, ops.fac, ops.t
     u = _uid('vba')
     g = fb.try_()
+    bks.plan_level_below(fb, b, cx, fac, 2, u + 'end')
     leader = _bk_target(fb, b, cx, fac, u + 'end')
+    fb.op('JFalse', cond=b.call('logic.state.State.areAtWar', state, fac, leader), offset=u + 'end')
     base = bks.camp_base(fb, b, cx, fac, leader, u + 'end')
+    bks.same_base(fb, b, cx, fb.dyn(fac), base, u + 'end')
     elapsed = b.var_f64(0)
     _bk_live_go(fb, b, cx, base, t, elapsed, u + 'end')
     zone = b.call('ent.Entity.get_zone', base)
     fb.op('JNull', reg=zone, offset=u + 'end')
     ops.attr(zone, ATTR_OPBLOCK, u + 'end')
     ops.attr(zone, ATTR_NOFIGHT, u + 'end')
+    # Phase 2 includes the approach. Wait for the same committed force as
+    # Defense Sabotage, then check the regional targets for each operation.
+    _bk_wave_arrival(fb, b, cx, state, leader, base, u + 'wave', u + 'end', u + 'end')
     sarr = b.field(state, 'armies')
     fb.op('JNull', reg=sarr, offset=u + 'end')
 
-    # 1) MAmbientConnection on off-node base assault when >= 2 Vernius mechanical units are at the base
+    # 1) MAmbientConnection for mechanical units fighting off-grid at the base
     mac = ops.held(lst, 'MAmbientConnection', u + 'hb')
     ops.active('MAmbientConnection', u + 'hb')
     ops.ztrait(zone, 'AmbientConnection', u + 'hb')
@@ -171,14 +175,14 @@ def base_assault(ops, lst, state):
     b.call('haxe.ds.ObjectMap.set', bcac, fb.dyn(base), fb.dyn(t))
     fb.op('JAlways', offset=u + 'end')
 
-    # 2) MHiddenBackdoor when >= 2 visible at-war hostile mechanical units defend the base zone
+    # 2) MHiddenBackdoor against mechanical units fighting near the base
     fb.label(u + 'hb')
     mhb = ops.held(lst, 'MHiddenBackdoor', u + 'end')
     ops.active('MHiddenBackdoor', u + 'end')
     ops.ztrait(zone, 'THiddenBackdoor', u + 'end')
     bchb = _global_map(fb, b, cx, 'bchb')
     _bk_cd(fb, b, bchb, base, t, elapsed, u + 'end', u + 'hbg')
-    nhm = _count_hostile_mech(ops, state, sarr, zone, require_fighting=True)
+    nhm = _count_hostile_mech(ops, state, sarr, zone, near=base, rad=BREACH_R)
     fb.op('JSLt', a=nhm, b=b.const('i32', BACKDOOR_MIN_MECH), offset=u + 'end')
     ops.cast('MHiddenBackdoor', mhb, 'basekill', u + 'end', zone=zone, extra=[('hm', fb.dyn(nhm))])
     b.call('haxe.ds.ObjectMap.set', bchb, fb.dyn(base), fb.dyn(t))
@@ -186,49 +190,80 @@ def base_assault(ops, lst, state):
     fb.end_try(g)
 
 
-def empirical_scan(ops, lst, state, world, casted):
-    """Cast MEmpiricalData on any active combat zone with >= 6 visible fighting units (any faction) for Knowledge."""
+def _empirical_targets(ops, armies, done):
+    """Count each visible fighter once in its actual region, including border fights.
+
+    Queue a region once, when it reaches the minimum. Keep counting so larger
+    engagements earn priority. Both collections live only for this casting pass.
+    """
     fb, b, cx, fac = ops.fb, ops.b, ops.cx, ops.fac
+    u = _uid('vet')
+    fb.op('JNull', reg=armies, offset=done)
+    n = b.field(armies, 'length')
+    minimum = b.const('i32', EMPIRICAL_MIN_UNITS)
+    fb.op('JSLt', a=n, b=minimum, offset=done)
+    counts = fb.reg(cx.t('haxe.ds.ObjectMap'))
+    fb.op('New', dst=counts)
+    fb.op('Call1', dst=fb.reg(cx.t('void')), fun=cx.fn('haxe.ds.$ObjectMap.__constructor__').findex.value, arg0=counts)
+    candidates = _new_array(fb, b, cx)
+    a = _army_loop(fb, b, armies, n, fb.reg(cx.t('i32')), u, u + 'done')
+    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u)
+    owner = b.call('ent.Entity.get_owner', a)
+    fb.op('JEq', a=owner, b=fac, offset=u + 'seen')
+    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', a, fac), offset=u)
+    fb.label(u + 'seen')
+    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset=u)
+    zone = b.call('ent.Entity.get_zone', a)
+    fb.op('JNull', reg=zone, offset=u)
+    key = fb.dyn(zone)
+    old = b.call('haxe.ds.ObjectMap.get', counts, key)
+    nf = b.var_i32()
+    fb.op('JNull', reg=old, offset=u + 'inc')
+    fb.op('SafeCast', dst=nf, src=old)
+    fb.label(u + 'inc')
+    fb.op('Incr', dst=nf)
+    b.call('haxe.ds.ObjectMap.set', counts, key, fb.dyn(nf))
+    fb.op('JNotEq', a=nf, b=minimum, offset=u)
+    fb.op('JFalse', cond=b.call('ent.Zone.isDiscovered', zone, fb.dyn(fac)), offset=u)
+    ops.attr(zone, ATTR_OPBLOCK, u)
+    ops.attr(zone, ATTR_NOFIGHT, u)
+    ops.ztrait(zone, 'TEmpiricalData', u)
+    ops.ztrait(zone, 'TEmpiricalData_Fake', u)
+    b.call('hl.types.ArrayObj.push', candidates, key)
+    fb.op('JAlways', offset=u)
+    fb.label(u + 'done')
+    return candidates, counts
+
+
+def empirical_scan(ops, lst, state, casted):
+    """Spend Empirical Data on the largest eligible fight. Retry smaller regions on refusal."""
+    fb, b, cx = ops.fb, ops.b, ops.cx
     u = _uid('ved')
     g = fb.try_()
     fb.op('JTrue', cond=casted, offset=u + 'end')
     med = ops.held(lst, 'MEmpiricalData', u + 'end')
     ops.active('MEmpiricalData', u + 'end')
-    fb.op('JNull', reg=world, offset=u + 'end')
-    wza = b.cast(b.field(b.field(b.field(state, 'warzones'), 'warzones'), 'array'), 'hl.types.ArrayObj')
-    fb.op('JNull', reg=wza, offset=u + 'end')
-    sarr = b.field(state, 'armies')
-    fb.op('JNull', reg=sarr, offset=u + 'end')
-    wi = b.var_i32(0)
-    nf = b.var_i32(0)
-    aj = fb.reg(cx.t('i32'))
-    b.loop_head(u + 'w')
-    fb.op('JSGte', a=wi, b=b.field(wza, 'length'), offset=u + 'end')
-    wz = b.cast(b.call('hl.types.ArrayObj.getDyn', wza, wi), 'logic.state.Warzone')
-    fb.op('Incr', dst=wi)
-    fb.op('JNull', reg=wz, offset=u + 'w')
-    c = b.call('logic.state.Warzone.get_centroid', wz)
-    fb.op('JNull', reg=c, offset=u + 'w')
-    zone = b.call('world.World.getZoneAt', world, b.field(c, 'x'), b.field(c, 'y'))
-    fb.op('JNull', reg=zone, offset=u + 'w')
-    ops.attr(zone, ATTR_OPBLOCK, u + 'w')
-    ops.attr(zone, ATTR_NOFIGHT, u + 'w')
-    ops.ztrait(zone, 'TEmpiricalData', u + 'w')
-    ops.ztrait(zone, 'TEmpiricalData_Fake', u + 'w')
-    fb.op('Mov', dst=nf, src=b.const('i32', 0))
-    a = _army_loop(fb, b, sarr, b.field(sarr, 'length'), aj, u + 'a', u + 'ad')
-    fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'a')
-    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', a), b=zone, offset=u + 'a')
-    fb.op('JFalse', cond=b.call('ent.Entity.isFighting', a), offset=u + 'a')
-    owner = b.call('ent.Entity.get_owner', a)
-    fb.op('JEq', a=owner, b=fac, offset=u + 'cnt')
-    fb.op('JFalse', cond=b.call('ent.Entity.isVisibleForFaction', a, fac), offset=u + 'a')
-    fb.label(u + 'cnt')
-    fb.op('Incr', dst=nf)
-    fb.op('JAlways', offset=u + 'a')
-    fb.label(u + 'ad')
-    fb.op('JSLt', a=nf, b=b.const('i32', EMPIRICAL_MIN_UNITS), offset=u + 'w')
-    ops.cast('MEmpiricalData', med, 'empirical', u + 'w', zone=zone, extra=[('nf', fb.dyn(nf))])
+    candidates, counts = _empirical_targets(ops, b.field(state, 'armies'), u + 'end')
+    regions = b.field(candidates, 'length')
+    attempt = b.var_i32()
+    b.loop_head(u + 'pick')
+    fb.op('JSGte', a=attempt, b=regions, offset=u + 'end')
+    best = b.var_null('ent.Zone')
+    highest = b.var_i32()
+    with b.for_array(candidates, 'ent.Zone') as zone:
+        value = b.call('haxe.ds.ObjectMap.get', counts, fb.dyn(zone))
+        fb.op('JNull', reg=value, offset=u + 'next')
+        nf = fb.reg(cx.t('i32'))
+        fb.op('SafeCast', dst=nf, src=value)
+        fb.op('JSLte', a=nf, b=highest, offset=u + 'next')
+        fb.op('Mov', dst=best, src=zone)
+        fb.op('Mov', dst=highest, src=nf)
+        fb.label(u + 'next')
+    fb.op('JNull', reg=best, offset=u + 'end')
+    b.call('haxe.ds.ObjectMap.remove', counts, fb.dyn(best))
+    fb.op('Incr', dst=attempt)
+    ops.cast('MEmpiricalData', med, 'empirical', u + 'pick', zone=best,
+             extra=[('nf', fb.dyn(highest)), ('regions', fb.dyn(regions)), ('attempt', fb.dyn(attempt))])
     fb.op('Bool', dst=casted, value=True)
     fb.label(u + 'end')
     fb.end_try(g)
@@ -257,7 +292,7 @@ def _ambient_scan(ops, lst, casted):
     ops.ztrait(zone, 'AmbientConnection', u + 'a')
     ops.ztrait(zone, 'AmbientConnection_NotFake', u + 'a')
     _skip_if_on_grid(ops, zone, u + 'a')
-    nom = _count_own_mech(ops, my, zone, require_fighting=True)
+    nom = _count_own_mech(ops, my, zone)
     fb.op('JSLt', a=nom, b=b.const('i32', AMBIENT_MIN_MECH), offset=u + 'a')
     ops.cast('MAmbientConnection', mac, 'ambient', u + 'a', zone=zone, extra=[('om', fb.dyn(nom))])
     fb.op('Bool', dst=casted, value=True)

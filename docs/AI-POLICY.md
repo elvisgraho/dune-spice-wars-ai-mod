@@ -581,6 +581,14 @@ proposing an action; it cannot grant permission to move another mission's army.
     a home alert, a fresh request from a payable Annex beyond supply reach.
     Before budgeting for a new drop, freeing a slot or buying it, require a
     controllable non-mechanical ground fighter with supply capacity.
+    For a base assault, wait for a committed wave in contact at the exact
+    campaign base before using Ambient Connection or Hidden Backdoor. Require
+    two fighting mechanical units in the region and within the assault radius,
+    friendly and off-grid for Ambient Connection or visible enemies for Hidden
+    Backdoor. Separate field battles can still qualify on their own.
+    For Empirical Data, count visible fighters in their actual regions. Try the
+    largest eligible engagement with at least six fighters first. If the engine
+    refuses, try the next region once, in descending order of fighter count.
   - [Smugglers extraction](../tools/rules/factions/smugglers/operations.py) assesses the battle
     at the fight or siege target and the rescue at the region's village. Count nearby owned
     ground combat troops in the siege zone or fighting in the field. Check the walk to the

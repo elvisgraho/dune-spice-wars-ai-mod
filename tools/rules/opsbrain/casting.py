@@ -419,7 +419,6 @@ def build_ops(cx, helpers, pw, threat, cover, militia, land):
         fb.op('Add', dst=dst, a=dst, b=part)
 
     op_ctx.orders = orders
-    op_ctx.world = world
     op_ctx.local = local
     op_ctx.casted = casted
     op_ctx.is_kind = is_kind

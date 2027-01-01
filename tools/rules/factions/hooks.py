@@ -256,7 +256,7 @@ def _op_smugglers_stranded_extract(ctx, _miss):
     smugglers_ops.stranded_extract(ctx.ops, ctx.lst, ctx.state, ctx.pw, ctx.land, ctx.casted)
 
 
-def _op_vernius_base_assault(ctx):
+def _op_vernius_base_assault(ctx, _miss):
     vernius_ops.base_assault(ctx.ops, ctx.lst, ctx.state)
 
 
@@ -270,7 +270,7 @@ def _op_vernius_field_fight(ctx, miss):
 
 
 def _op_vernius_empirical_scan(ctx, _miss):
-    vernius_ops.empirical_scan(ctx.ops, ctx.lst, ctx.state, ctx.world, ctx.casted)
+    vernius_ops.empirical_scan(ctx.ops, ctx.lst, ctx.state, ctx.casted)
 
 
 # Ordered per-stage operation casting hooks: stage -> ((faction_kind_or_None, emitter), ...).
@@ -284,7 +284,7 @@ OP_CAST_HOOKS = {
         (None, _op_corrino_base_kill),
         (None, _op_harkonnen_base_assault),
         (None, _op_smugglers_bk_cf_jam),
-        (None, _op_vernius_base_assault),
+        ('Vernius', _op_vernius_base_assault),
     ),
     'siege_extract': (
         ('Smugglers', _op_smugglers_siege_extract),
