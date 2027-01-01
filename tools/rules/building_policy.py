@@ -52,7 +52,7 @@ VILLAGE_ECON_SPECS = (
     BuildingSpec('Airfield', full_village_keep=True, full_village_post_drop=True),
     BuildingSpec('WaterExtractor', full_village_keep=True, full_village_post_drop=True, hardwork=True, water_producer=True),
     BuildingSpec('FuelCellFactory', full_village_keep=True),
-    BuildingSpec('NeuralNode', full_village_keep=True),
+    BuildingSpec('NeuralNode'),
     BuildingSpec('PlascreteFactory', water_filler=True, hardwork=True),
     BuildingSpec('RecruitmentOffice', water_filler=True, hardwork=True),
     BuildingSpec('DewCollector', hardwork=True, water_producer=True, per_wind_water=True),

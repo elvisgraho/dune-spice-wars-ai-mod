@@ -16,6 +16,7 @@ from rules.commands import _move_to, _do_on, _if_rejected
 
 HARV_WARN_R = 140.0    # proactive harvester escape: visible hostile combat power within this radius triggers hrun
 HARV_ESCORT_R = 180.0  # ... unless friendly combat power within this radius covers it
+HARV_OCC_R = 40.0      # physical occupancy radius around a SpiceArea for another friendly harvester
 
 
 def _faction_mem(fb, b, cx, fac, create, miss):
@@ -108,9 +109,31 @@ def build_memory(cx, helpers, danger, threat, own):
     fb.label('hwarn')
     # proactive proximity escape: visible hostile combat units within HARV_WARN_R exceed local escort within HARV_ESCORT_R
     fb.op('Call3', dst=h, fun=helpers.get('threat_in', threat), arg0=fac, arg1=ae, arg2=b.const('f64', HARV_WARN_R))
-    fb.op('JSLte', a=h, b=b.const('f64', 0), offset='army')
+    fb.op('JSLte', a=h, b=b.const('f64', 0), offset='hstuck')
     fb.op('Call4', dst=m, fun=own, arg0=fac, arg1=ae, arg2=b.const('f64', HARV_ESCORT_R), arg3=a)
-    fb.op('JSGte', a=m, b=h, offset='army')
+    fb.op('JSGte', a=m, b=h, offset='hstuck')
+    fb.op('JAlways', offset='hrun_go')
+    fb.label('hstuck')
+    # stuck-harvester recovery: undeployed, stationary, non-deploy-locked harvester holding a non-null ActionDesc
+    # (e.g. MoveAndDeploy) in a zone whose SpiceArea is already physically occupied by another friendly harvester
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', a), offset='army')
+    fb.op('JTrue', cond=b.call('ent.Unit.isMoving', a), offset='army')
+    fb.op('JTrue', cond=b.call('ent.Unit.isInDeployLock', a), offset='army')
+    fb.op('JNull', reg=b.call('ent.Entity.getActionDesc', a), offset='army')
+    k0 = fb.reg(cx.t('i32'))
+    u0 = _army_loop(fb, b, my_armies, mlen, k0, 'hs_lp', 'army')
+    fb.op('JEq', a=u0, b=a, offset='hs_lp')
+    uhc0 = b.field(u0, 'harvestComponent')
+    fb.op('JNull', reg=uhc0, offset='hs_lp')
+    usa0 = b.field(uhc0, 'spiceArea')
+    fb.op('JNull', reg=usa0, offset='hs_z')
+    fb.op('JEq', a=b.call('ent.Entity.get_zone', usa0), b=z, offset='hs_hit')
+    fb.label('hs_z')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', u0), b=z, offset='hs_lp')
+    fb.op('JFalse', cond=b.call('ent.Unit.isDeployed', u0), offset='hs_lp')
+    fb.label('hs_hit')
+    fb.op('Mov', dst=h, src=b.const('f64', 0))
+    fb.op('Mov', dst=m, src=b.const('f64', 0))
     fb.label('hrun_go')
     # Limit attempts independently. Only an accepted order may suppress harvest_flee's team reroute.
     _throttle(fb, b, cx, 'hrun_try', a, HRUN_T, 'army')
@@ -151,6 +174,22 @@ def build_memory(cx, helpers, danger, threat, own):
     fb.op('JEq', a=fb.get(te, 'unit'), b=fb.dyn(a), offset='tm')
     fb.op('JAlways', offset='fl')  # taken
     fb.label('tfree')
+    # not a field physically occupied by another friendly harvester (even if its team pointer moved)
+    k3 = fb.reg(cx.t('i32'))
+    us = fb.reg(cx.t('ent.Entity'))
+    ue = fb.reg(cx.t('ent.Entity'))
+    u1 = _army_loop(fb, b, my_armies, mlen, k3, 'pocc', 'pfree')
+    fb.op('JEq', a=u1, b=a, offset='pocc')
+    uhc1 = b.field(u1, 'harvestComponent')
+    fb.op('JNull', reg=uhc1, offset='pocc')
+    fb.op('Mov', dst=us, src=b.field(uhc1, 'spiceArea'))
+    fb.op('JEq', a=us, b=fe, offset='fl')
+    fb.op('JNotEq', a=b.call('ent.Entity.get_zone', u1), b=fz, offset='pocc')
+    fb.op('JTrue', cond=b.call('ent.Unit.isDeployed', u1), offset='fl')
+    fb.op('Mov', dst=ue, src=u1)
+    fb.op('JSLte', a=b.call('ent.Entity.getDistTo', ue, fe), b=b.const('f64', HARV_OCC_R), offset='fl')
+    fb.op('JAlways', offset='pocc')
+    fb.label('pfree')
     fb.op('Call3', dst=dg, fun=threat, arg0=fac, arg1=fe, arg2=b.const('f64', LOCAL))
     fb.op('JSGt', a=dg, b=b.const('f64', 0), offset='fl')
     fb.op('Mov', dst=bd, src=dd)

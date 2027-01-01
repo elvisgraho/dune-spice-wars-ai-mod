@@ -109,6 +109,25 @@ class Ops:
         fb.op('JTrue', cond=hr, offset=yes)
         fb.label(no)
 
+    def active(self, mid, yes):
+        """Jump to `yes` when mission `mid`'s ability is already active for `DisplayTarget.Spying(fac)`.
+        Matches `AbilityManager.checkDisplayable` (`getActiveAbility(id, src, null) != null` -> `AbilityAlreadyActive`),
+        preventing `opfail` (`r=290`) when casting on a different zone while a faction-scoped instance is still live."""
+        fb, b, cx = self.fb, self.b, self.cx
+        abm = b.call('ent.Faction.get_abilities', self.fac)
+        no = _uid('actn')
+        fb.op('JNull', reg=abm, offset=no)
+        pdt = fb.reg(self.dt_t)
+        fb.op('MakeEnum', dst=pdt, construct=self.dt_names.index('Spying'), args=[self.fac])
+        gaa = cx.fn('logic.faction.AbilityManager.getActiveAbility')
+        gaa_a = [a.value for a in cx.code.types[gaa.type.value].definition.args]
+        n3 = fb.reg(gaa_a[3])
+        fb.op('Null', dst=n3)
+        aa = fb.reg(cx.code.types[gaa.type.value].definition.ret.value)
+        fb.op('Call4', dst=aa, fun=gaa.findex.value, arg0=abm, arg1=fb.string(OPS_ABILITY[mid]), arg2=pdt, arg3=n3)
+        fb.op('JNotNull', reg=aa, offset=yes)
+        fb.label(no)
+
     def cast(self, mid, m, why, fail, zone=None, struct=None, extra=()):
         """Cast held mission m (`mid`) for the faction: args {src: Spying(fac), zone | struct}; canUseAbilityOn,
         then useAbilityOn; falls through on Success (logs opcast, records map `opz` zone -> expiry), else logs

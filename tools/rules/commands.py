@@ -1,6 +1,6 @@
 """Shared AI command emitters. Log the originating rule, even when it delegates the send."""
 from rules.common import *  # noqa: F401,F403
-from rules.travel import SHUTTLE_MIN
+from rules.travel import SHUTTLE_MAXD, SHUTTLE_MIN, _airfield_gap, _airfield_range, _airfields
 
 SHUTTLE_GUARD_D = 160  # u: path detours can trigger Shuttle (>= 250u walk) at ~239u straight-line (M1 Runtar x50)
 
@@ -480,11 +480,78 @@ def _shuttle_invalid(fb, b, cx, fac, unit, invalid_lbl):
     fb.op('JTrue', cond=bad, offset=invalid_lbl)
 
 
+def _build_hl_shuttle_interdicted(cx):
+    """Standalone HL fn: `(fac: ent.Faction, ae: ent.Entity, te: ent.Entity) -> bool`.
+    True when `fac` uses Airfield Shuttles (not in `AF_NONE`), has >= 2 live owned airfields, the nearest
+    departure airfield (`af_from` to `ae`) and landing airfield (`af_to` to `te`) within `SHUTTLE_MAXD` are
+    distinct (`af_from != af_to`), and either airfield's zone carries `TInterdictionZone` (vanilla `AIOrders`
+    would plan a `Shuttle` through it and cancel `Patrol` in `Waiting` with `BlockedBy([ETrait(TInterdictionZone)])`)."""
+    fb = FB(cx, [cx.t('ent.Faction'), cx.t('ent.Entity'), cx.t('ent.Entity')], cx.t('bool'))
+    b = B(fb)
+    res = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=res, value=False)
+    g = fb.try_()
+    fb.op('JNull', reg=0, offset='done')
+    fb.op('JNull', reg=1, offset='done')
+    fb.op('JNull', reg=2, offset='done')
+    fkd = b.field(0, 'kind')
+    fb.op('JNull', reg=fkd, offset='done')
+    for nm in AF_NONE:
+        fb.op('JEq', a=b.call('String.__compare', fkd, fb.dyn(fb.string(nm))), b=b.const('i32', 0), offset='done')
+    afs = _airfields(fb, b, cx, 0, 'done')
+    fb.op('JSLt', a=b.field(afs, 'length'), b=b.const('i32', 2), offset='done')
+    big = b.const('f64', SHUTTLE_MAXD)
+    ga, gt = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('Mov', dst=ga, src=big)
+    fb.op('Mov', dst=gt, src=big)
+    af_from, af_to = fb.reg(cx.t('ent.Entity')), fb.reg(cx.t('ent.Entity'))
+    fb.op('Null', dst=af_from)
+    fb.op('Null', dst=af_to)
+    i = b.var_i32(0)
+    b.loop_head('loop')
+    fb.op('JSGte', a=i, b=b.field(afs, 'length'), offset='chk')
+    e = b.as_a(b.call('hl.types.ArrayObj.getDyn', afs, i), 'ent.Entity', 'next')
+    rng = _airfield_range(fb, b, cx, 0, e, 'next', public=True)
+    for origin, gap, endpoint, tag in ((1, ga, af_from, 'f'), (2, gt, af_to, 't')):
+        walk = _airfield_gap(fb, b, cx, b.call('ent.Entity.getDistTo', origin, e), rng)
+        fb.op('JSGte', a=walk, b=gap, offset='skip_' + tag)
+        fb.op('Mov', dst=gap, src=walk)
+        fb.op('Mov', dst=endpoint, src=e)
+        fb.label('skip_' + tag)
+    fb.label('next')
+    fb.op('Incr', dst=i)
+    fb.op('JAlways', offset='loop')
+    fb.label('chk')
+    fb.op('JNull', reg=af_from, offset='done')
+    fb.op('JNull', reg=af_to, offset='done')
+    fb.op('JEq', a=af_from, b=af_to, offset='done')
+    for endpoint, tag in ((af_from, 'zf'), (af_to, 'zt')):
+        ez = b.call('ent.Entity.get_zone', endpoint)
+        fb.op('JNull', reg=ez, offset=tag)
+        _has_trait(fb, b, cx, ez, 'TInterdictionZone', 'hit')
+        fb.label(tag)
+    fb.op('JAlways', offset='done')
+    fb.label('hit')
+    fb.op('Bool', dst=res, value=True)
+    fb.label('done')
+    fb.end_try(g)
+    fb.op('Ret', ret=res)
+    return fb.build()
+
+
+def _shuttle_interdicted(fb, b, cx, fac, ae, te, blocked_lbl):
+    """Jump to `blocked_lbl` when `fac`'s nearest Shuttle departure or landing airfield zone has `TInterdictionZone`."""
+    bad = fb.reg(cx.t('bool'))
+    fb.op('Call3', dst=bad, fun=cx.emit_once('hl_shuttle_interdicted', _build_hl_shuttle_interdicted),
+          arg0=fac, arg1=ae, arg2=te)
+    fb.op('JTrue', cond=bad, offset=blocked_lbl)
+
+
 def _patrol_precheck(fb, b, cx, orders, army, target, rejected, check_siege=True, check_slot=False):
     """Reject before stripping/addOrder when vanilla Patrol(target) would immediately fail or finish:
     1) target.siege.isUnderAttack() -> cancelled in Waiting by checkOrderTerminations;
     2) target.isInSupplyRange(army) -> finishes immediately with Success (re-issue loop);
-    3) dist >= SHUTTLE_GUARD_D and (cross-zone TInterdictionZone, or unit cannot use Shuttle -> Invalid in Waiting);
+    3) dist >= SHUTTLE_GUARD_D and (cross-zone or shuttle-airfield TInterdictionZone, or unit cannot use Shuttle);
     4) check_slot and _slot_test fails -> cancelled in Waiting with InvalidMoveSlots."""
     u = _uid('pp')
     if check_siege:
@@ -507,6 +574,7 @@ def _patrol_precheck(fb, b, cx, orders, army, target, rejected, check_siege=True
     _has_trait(fb, b, cx, uz, 'TInterdictionZone', rejected)
     fb.label(u + 'izs')
     pfac = b.call('ent.Entity.get_owner', ae)
+    _shuttle_interdicted(fb, b, cx, pfac, ae, te, rejected)
     pu = b.as_a(ae, 'ent.Unit', u + 'izd')
     _shuttle_invalid(fb, b, cx, pfac, pu, rejected)
     fb.label(u + 'izd')

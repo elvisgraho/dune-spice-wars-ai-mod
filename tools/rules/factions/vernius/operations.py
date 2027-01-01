@@ -75,6 +75,7 @@ def field_fight(ops, lst, state, zone, ours, enemies, extra, miss, cast, *, bk_l
     ops.attr(zone, ATTR_NOFIGHT, miss)
     # 1) MHiddenBackdoor: hijack enemy mechanical units in this combat zone
     mhb = ops.held(lst, 'MHiddenBackdoor', u + 'amb')
+    ops.active('MHiddenBackdoor', u + 'amb')
     ops.ztrait(zone, 'THiddenBackdoor', u + 'amb')
     if bk_live is not None:
         fb.op('JFalse', cond=bk_live, offset=u + 'hb_ok')
@@ -92,6 +93,7 @@ def field_fight(ops, lst, state, zone, ours, enemies, extra, miss, cast, *, bk_l
     # 2) MAmbientConnection (100 Intel): keep off-node Vernius mechanical units Tethered during combat
     fb.label(u + 'amb')
     mac = ops.held(lst, 'MAmbientConnection', miss)
+    ops.active('MAmbientConnection', miss)
     ops.ztrait(zone, 'AmbientConnection', miss)
     ops.ztrait(zone, 'AmbientConnection_NotFake', miss)
     _skip_if_on_grid(ops, zone, miss)
@@ -110,6 +112,7 @@ def base_defense(ops, lst, state, casted):
     u = _uid('vbd')
     fb.op('JTrue', cond=casted, offset=u + 'end')
     mhb = ops.held(lst, 'MHiddenBackdoor', u + 'end')
+    ops.active('MHiddenBackdoor', u + 'end')
     ours = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=ours, offset=u + 'end')
     sarr = b.field(state, 'armies')
@@ -156,6 +159,7 @@ def base_assault(ops, lst, state):
 
     # 1) MAmbientConnection on off-node base assault when >= 2 Vernius mechanical units are at the base
     mac = ops.held(lst, 'MAmbientConnection', u + 'hb')
+    ops.active('MAmbientConnection', u + 'hb')
     ops.ztrait(zone, 'AmbientConnection', u + 'hb')
     ops.ztrait(zone, 'AmbientConnection_NotFake', u + 'hb')
     _skip_if_on_grid(ops, zone, u + 'hb')
@@ -170,6 +174,7 @@ def base_assault(ops, lst, state):
     # 2) MHiddenBackdoor when >= 2 visible at-war hostile mechanical units defend the base zone
     fb.label(u + 'hb')
     mhb = ops.held(lst, 'MHiddenBackdoor', u + 'end')
+    ops.active('MHiddenBackdoor', u + 'end')
     ops.ztrait(zone, 'THiddenBackdoor', u + 'end')
     bchb = _global_map(fb, b, cx, 'bchb')
     _bk_cd(fb, b, bchb, base, t, elapsed, u + 'end', u + 'hbg')
@@ -188,6 +193,7 @@ def empirical_scan(ops, lst, state, world, casted):
     g = fb.try_()
     fb.op('JTrue', cond=casted, offset=u + 'end')
     med = ops.held(lst, 'MEmpiricalData', u + 'end')
+    ops.active('MEmpiricalData', u + 'end')
     fb.op('JNull', reg=world, offset=u + 'end')
     wza = b.cast(b.field(b.field(b.field(state, 'warzones'), 'warzones'), 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=wza, offset=u + 'end')
@@ -238,6 +244,7 @@ def _ambient_scan(ops, lst, casted):
     g = fb.try_()
     fb.op('JTrue', cond=casted, offset=u + 'end')
     mac = ops.held(lst, 'MAmbientConnection', u + 'end')
+    ops.active('MAmbientConnection', u + 'end')
     my, mlen = _my_armies(fb, b, fac, u + 'end')
     a = _army_loop(fb, b, my, mlen, fb.reg(cx.t('i32')), u + 'a', u + 'end')
     fb.op('JNotNull', reg=b.field(a, 'harvestComponent'), offset=u + 'a')
