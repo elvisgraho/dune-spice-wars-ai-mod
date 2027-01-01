@@ -90,7 +90,10 @@ AG_WAR_INT_N = 2   # War IFaction agents targeted for Intel income (+6/+10 Intel
 AG_WAR_INT_CAP = 500.0  # stop boosting War IFaction once Intel reaches Defense Breaches' 500-Intel threshold
 
 
-AG_ASN = 10000   # ... times this for the Faction category of an assassination target (above opening Field, Guild and War Intel, below the kit's Landsraad)
+AG_ASN = 10000   # ... times this for the Faction category of an assassination target (above opening Field, Guild and War Intel, below Landsraad floor)
+
+
+AG_LAND_FLOOR = 15000  # ... times this for faction LANDSRAAD_AGENT_FLOOR (e.g. Atreides ILandsraad >= 2 for Cease Fire; above AG_ASN, below AG_BK)
 
 
 AG_BK = 100000   # ... times this for the base-kill Landsraad pick (a tier above the opening pick; AG_W x AG_BK must fit an i32 constant)
@@ -430,6 +433,20 @@ def build_agent_steer(cx, helpers, new_ids):
         fb.op('Mov', dst=top, src=fb.string(cat + '+asn'))
         fb.label(os)
     fb.label('ar_d')
+    # 3b. Faction Landsraad agent floor (profiles.LANDSRAAD_AGENT_FLOOR, e.g. Atreides ILandsraad >= 2 for Cease Fire):
+    # above opening IField/IChoam and assassination prerequisites so rerolls never drop ILandsraad below its floor;
+    # while total agents < 3, let the 1st IField agent go first so opening Authority is not starved.
+    fb.op('JNull', reg=spm, offset='lf_d')
+    fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string('ILandsraad')), offset='lf_d')
+    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getCurrentAgentsNb', spm), b=b.const('i32', 3), offset='lf_ck')
+    fb.op('JSLt', a=nf, b=b.const('i32', 1), offset='lf_d')
+    fb.label('lf_ck')
+    emit_landsraad_floor_check(fb, b, cx, 1, 'lf_go', spm=spm, gaf=gaf, gaf_r=gaf_r, tnul=tnul, kind=kind)
+    fb.op('JAlways', offset='lf_d')
+    fb.label('lf_go')
+    b.call('haxe.ds.StringMap.set', res, fb.string('ILandsraad'), fb.dyn(b.const('f64', AG_W * AG_LAND_FLOOR)))
+    fb.op('Mov', dst=top, src=fb.string('ILandsraad+flr'))
+    fb.label('lf_d')
     # 4. base-kill Landsraad kit preparer & L2 retention during disrupt/intervene (highest priority below Counter-Intel
     # survival; stays active across wave-recovery dips via bks.PREV_TGT AND protects an already-earned ILandsraad l>=2
     # while PLAN_LEVEL >= 1 so temporary intervene -> disrupt -> intervene dips never decay ILandsraad 2 -> 0)
@@ -561,7 +578,8 @@ def _assign_agent(fb, b, cx, helpers, fac, spm, agent, flags, src, dst, target, 
     fb.op('JAlways', offset='end')
 
 
-def _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, dst, target, have, flags, is_asn, *, emergency):
+def _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, dst, target, have, flags, is_asn, *,
+                        emergency, include_asn=False):
     """Preserve rival income unless a stalled base campaign needs its last donor."""
     u = _uid('kfd')
     done = u + 'd'
@@ -577,7 +595,7 @@ def _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on, dst, ta
     fb.op('Incr', dst=k)
     fb.op('JNull', reg=f, offset=u)
     fb.op('JEq', a=f, b=fac, offset=u)
-    if not emergency:
+    if not emergency and not include_asn:
         na = u + 'a'
         fb.op('JNull', reg=asn_t, offset=na)
         fb.op('JEq', a=f, b=asn_t, offset=u)
@@ -692,10 +710,24 @@ def build_agent_kick(cx, helpers, new_ids):
             fb.label(nx)
 
     transfer(AG_DONORS, 'ILandsraad', land, have)
+    # Faction Landsraad floor fallback (e.g. Atreides ILandsraad < 2 with >= 3 agents when all gentle donors sit at 1):
+    # pull a surplus (> 1) agent from an IFaction assassination target first, else ISpaceGuild when PLAN_LEVEL < 2,
+    # keeping IField >= 1 and IChoam >= 1 intact (never starves Authority/Solari or active assassinations).
+    fb.op('JTrue', cond=is_asn, offset='gchk')
+    fb.op('JSLt', a=b.call('logic.faction.SpyManager.getCurrentAgentsNb', spm), b=b.const('i32', 3), offset='klf_d')
+    emit_landsraad_floor_check(fb, b, cx, fac, 'klf_go', spm=spm, gaf=gaf, gaf_r=gaf_r, tnul=tn)
+    fb.op('JAlways', offset='klf_d')
+    fb.label('klf_go')
+    _emit_faction_donor(fb, b, cx, helpers, fac, spm, gaf, gaf_r, nb_on,
+                        'ILandsraad', land, have, flags, is_asn, emergency=False, include_asn=True)
+    bks.plan_level_below(fb, b, cx, fac, 2, 'klf_g')
+    fb.op('JAlways', offset='klf_d')
+    fb.label('klf_g')
+    transfer([('ISpaceGuild', 0)], 'ILandsraad', land, have)
+    fb.label('klf_d')
     # Last-resort base-kill ILandsraad L2 pull (breaks Match #46 4/5-agent `noslot` lockout when all gentle donors
     # sit at floor 1): gated on PLAN_LEVEL >= 2 and `have < kit_land_target` so Atreides at PLAN_LEVEL < 2 and
     # Political-lane 3rd-agent bumps never drain IChoam/IField to 0; pulls while !is_asn, keeping ISpaceGuild >= 1.
-    fb.op('JTrue', cond=is_asn, offset='gchk')
     bks.plan_level_below(fb, b, cx, fac, 2, 'gchk')
     fb.op('JSGte', a=have, b=kit_land_target(fb, b, cx, fac), offset='gchk')
     fb.op('JSLt', a=b.call('logic.faction.SpyManager.getCurrentAgentsNb', spm), b=b.const('i32', 2), offset='gchk')

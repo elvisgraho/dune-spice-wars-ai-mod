@@ -6,7 +6,7 @@ from rules.armyclaims import _bk_target, _claimed
 from rules import bkstate as bks
 from rules.bkcamp.shared import _arrive_gate
 from rules.stratframe import emit_is_vtarget
-from rules.vheg import vic_emerg_tier
+from rules.vheg import HEG_EMERG_ETA, vic_emerg_tier
 from rules.warready import emit_war_released
 
 STRAT_HEG_PRX1 = 0.85     # strat bkp prx cap in Hegemony Emergency Tier 1 / disrupt (down from BK_PRESS 1.2)
@@ -15,8 +15,10 @@ STRAT_HEG_FAR1 = 0.60     # strat bkp RAID_OWNED_FAR in Hegemony Emergency Tier 
 STRAT_HEG_FAR2 = 0.45     # ... Tier 2 (Desperate)
 RAID_HEG_FC1 = 0.85       # raidlaunch Liberate (rlead && vlib) local gate in Hegemony Emergency Tier 1 / disrupt (down from 1.2)
 RAID_HEG_FC2 = 0.65       # ... Tier 2 (Desperate)
-RAID_HEG_FAR1 = 0.55      # raidlaunch Liberate 900u far & final forecast gate in Tier 1 / disrupt (down from 0.75 / 1.2)
+RAID_HEG_FAR1 = 0.55      # raidlaunch Liberate far candidate filter in Tier 1 / disrupt (down from 0.75)
 RAID_HEG_FAR2 = 0.40      # ... Tier 2 (Desperate)
+RAID_HEG_FC_MIN1 = 0.75   # raidlaunch final forecast gate in Tier 1 / disrupt (strictly > raid.py ABORT 0.70 to avoid 1s Waiting cancel)
+RAID_HEG_FC_MIN2 = 0.72   # ... Tier 2 (Desperate; strictly > ABORT 0.70)
 
 
 def _np_released(fb, b, cx, fac, bkt, yes):
@@ -565,10 +567,27 @@ def emit_raid_heg_rank(fb, b, cx, helpers, st, fac, vo, v, rlead, vlib, eff):
     fb.label(u + 'd')
 
 
+def emit_urgent_leader_fc_window(fb, b, cx, target, w, short_t):
+    """Shorten `raid_fc_window` from `RAID_FC_T_OWN` (150s / 900u) to `short_t` (`RAID_FC_T`, 75s / 450u) when
+    `target` is owned by a leader with urgent Hegemony ETA (`bke[owner] <= HEG_EMERG_ETA`). Shared by both
+    `raidlaunch.py` (launch gate) and `raid.py` (walking `weak` abort) via `raid_fc_window`."""
+    u = _uid('ulfw')
+    ow = b.call('ent.Entity.get_owner', target)
+    fb.op('JNull', reg=ow, offset=u + 'd')
+    bke = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'bke'), fb.dyn(ow))
+    fb.op('JNull', reg=bke, offset=u + 'd')
+    eta = fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=eta, src=bke)
+    fb.op('JSGt', a=eta, b=b.const('f64', HEG_EMERG_ETA), offset=u + 'd')
+    fb.op('Mov', dst=w, src=b.const('f64', short_t))
+    fb.label(u + 'd')
+
+
 def emit_raid_fc_gate(fb, b, cx, st, fac, best, best_lib, rfc, base_bar, ok_lbl, *, helpers=None):
-    """Final forecast gate in `raidlaunch.py`: jump to `ok_lbl` when `rfc >= fbar`, aligning `base_bar` (1.2)
-    with `fq` (`0.55` Tier 1 / `disrupt`, `0.40` Tier 2) for Liberate (`best_lib`) against a Victory Emergency leader
-    (`rfc` uses `RAID_FC_T_OWN` = 150s / 900u, while `lgate` and `sq_ok` already guard local defenders and militia)."""
+    """Final forecast gate in `raidlaunch.py`: jump to `ok_lbl` when `rfc >= fbar`. For Liberate (`best_lib`)
+    against a Victory Emergency / `disrupt` leader, lowers `base_bar` (1.2) to `RAID_HEG_FC_MIN1` (0.75) /
+    `RAID_HEG_FC_MIN2` (0.72), strictly above `raid.py`'s walking `ABORT` (0.70) so launched raids do not
+    self-abort 1s later in Waiting (while `raid_fc_window` uses 75s/450u for urgent-leader targets)."""
     u = _uid('rfc')
     fbar = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=fbar, src=_ratio(fb, b, base_bar))
@@ -579,8 +598,8 @@ def emit_raid_fc_gate(fb, b, cx, st, fac, best, best_lib, rfc, base_bar, ok_lbl,
     vic_emerg_tier(fb, cx, helpers, st, fac, bo, tier)
     _disrupt_tier_bump(fb, b, cx, fac, bo, tier)
     fb.op('JSLte', a=tier, b=b.const('i32', 0), offset=u + 'c')
-    fb.op('Mov', dst=fbar, src=_ratio(fb, b, RAID_HEG_FAR1))
+    fb.op('Mov', dst=fbar, src=_ratio(fb, b, RAID_HEG_FC_MIN1))
     fb.op('JSLt', a=tier, b=b.const('i32', 2), offset=u + 'c')
-    fb.op('Mov', dst=fbar, src=_ratio(fb, b, RAID_HEG_FAR2))
+    fb.op('Mov', dst=fbar, src=_ratio(fb, b, RAID_HEG_FC_MIN2))
     fb.label(u + 'c')
     fb.op('JSGte', a=rfc, b=fbar, offset=ok_lbl)

@@ -82,6 +82,7 @@ WORM_NEUT_CUT_B = 0.20  # lower `_remnant_cut` balance floor for healthy neutral
 WORM_NEUT_HP = 0.65  # minimum mean lifeRatio of remaining units on a neutral village siege to skip `wcut`
 WORM_LINGER_T = 12.0  # s: post-wsafe rock linger hold so bkcamp does not yank a unit straight back onto an active worm
 WORM_COHORT_HOLD = 12.0  # s: rock-cohort hold window (matches WORM_LINGER_T) so unaffected rear units don't freeze 45s
+WORM_BYSTANDER_R = 25.0  # u: flee on sand when within this of a live worm's curTarget (AoE bite radius is 15u)
 
 
 def _worm_starving(fb, b, cx, a_ent, yes, *, campaign_time=None):
@@ -217,35 +218,9 @@ def _edge_margin(fb, b, world, rock, deep, home, point):
 
 
 def _esc_shadow(fb, b, cx, helpers, *, fac, mv, o, worm, world, dirs, home, cur, rock, dest, ring, chosen, move, urgent):
-    """Escape evaluator: for army mv fleeing from home = (x, y) to cur = (x, y)
-    (requested, before the path-grid snap), score the points it could have chosen and log the best beside cur.
-
-    It runs before the Move, with move = (px, py) the registers the Move reads, and when the best
-    scores at least WESC_GAIN above cur it writes the best into them (use = 1 in `wesc`): the Move (and its `dact`) and
-    `wflee` d then use the point it actually goes to; `wfled` (army -> time), `wresume` (army -> order and escape point) and the zone
-    mark (the army's own zone) hold no point. Candidates exist only when `rock`, so a taken point is always land and the
-    flee's rock flag stays true. `chosen` then holds the point sent (cur when the gain was short); a Move that then fails still leaves its point there for this pass. The decision precedes the throttle: a
-    quiet log never changes a Move. A failure before it leaves move untouched: the flee's own point goes out. A failure
-    after it (the `chosen` node, the throttle, the log) still sends the best but loses its `wesc` row.
-
-    Candidates: the land points (World.isSandAt false) in the flee's WORM_DIRS directions (`dirs`, the same
-    registers: the same points) on its first ring with land and the next one, so at most 2 x WORM_DIRS; none when no
-    land lay within WORM_R (rock false: the away point). cur is scored first and stays best unless a candidate scores
-    strictly higher (cur may be thumper-protected sand, which the candidates don't test: no world query but
-    isSandAt). Score =
-    WESC_W_WORM x min(distance from the worm, WESC_WORM_CAP)
-    + WESC_W_PROG x (army's distance to its destination - the point's), when dest = (hasd, tx, ty) has one
-    - WESC_W_WALK x walk - WESC_COLLIDE per point chosen this pass for any other army of the faction within WESC_SEP
-    (the pass runs per faction: `chosen` is the one structure holding its choices, whatever order an army is in: three
-    Atreides armies in three Resupply orders all took rocks within 15 of each other and one bite ate them).
-    The best goes onto `chosen` (pass-local list of {x, y, n: next}), so the faction's next army is scored as if this
-    evaluator had decided. Logs `wesc` (f, a, oid, cx cy cs = cur and its score, bx by bs = best, n land candidates,
-    diff = best farther than WESC_DIFF from cur) at most every WFLEE_T s per army.
-
-    Cost per moved army, K <= 2 x WORM_DIRS = 32 candidates, M armies already moved this pass: K isSandAt calls,
-    K + 1 scores of 3 sqrt each, one list step per entry of `chosen` per score: O(K x M) per army, O(K x M^2) per
-    pass. The flee's own scan makes up to WORM_R / WORM_STEP x WORM_DIRS = 160 isSandAt calls
-    per army. In its own trap: a failure loses this army's log, never its move."""
+    """Escape evaluator: scores land points on the first two land rings against `cur` (worm distance, progress, walk,
+    separation from `chosen` this pass, and late-walk penalty when worm < WORM_LET_D). Writes best into `move` when
+    gain >= WESC_GAIN and logs `wesc` (throttled WFLEE_T). Runs in its own trap."""
     f64 = cx.t('f64')
     ax, ay = home
     curx, cury = cur
@@ -604,17 +579,39 @@ def build_worm_flee(cx, helpers):
     curx, cury = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
     fb.op('Mov', dst=tx, src=b.const('f64', 0))
     fb.op('Mov', dst=ty, src=b.const('f64', 0))
+    wv = fb.reg(cx.t('ent.Sandworm'))
+    bw_i = fb.reg(cx.t('i32'))
+    bw_w = fb.reg(cx.t('ent.Sandworm'))
+    bw_ct = fb.reg(cx.t('ent.Unit'))
     a = _army_loop(fb, b, my_armies, mlen, i, 'army', 'end')
     _episode_close(fb, b, cx, helpers, fac, a, wepi, t)
-    fb.op('JFalse', cond=b.call('ent.Unit.isWormTarget', a), offset='army')
     fb.op('JFalse', cond=b.call('ent.Entity.isOnSand', a), offset='army')
     _no_worm_zone(fb, b, cx, b.call('ent.Entity.get_zone', a), 'army')  # protected: vanilla drops the target
     recently_moved(a, 'army')
+    fb.op('JFalse', cond=b.call('ent.Unit.isWormTarget', a), offset='wbyst')
+    fb.op('Mov', dst=wv, src=b.field(a, 'targettedByWorm'))
+    fb.op('JAlways', offset='wgot')
+    # Bystander on sand within WORM_BYSTANDER_R of a live worm's curTarget (Sandworm.tryAttack AoE hits < 15u)
+    fb.label('wbyst')
+    fb.op('JTrue', cond=b.call('ent.Unit.isFlying', a), offset='army')
+    bws = b.field(_state(fb, b, cx), 'worms')
+    fb.op('JNull', reg=bws, offset='army')
+    fb.op('Mov', dst=bw_i, src=zi)
+    b.loop_head('wb_l')
+    fb.op('JSGte', a=bw_i, b=b.field(bws, 'length'), offset='army')
+    fb.op('Mov', dst=bw_w, src=b.cast(b.call('hl.types.ArrayObj.getDyn', bws, bw_i), 'ent.Sandworm'))
+    fb.op('Incr', dst=bw_i)
+    fb.op('JNull', reg=bw_w, offset='wb_l')
+    fb.op('Mov', dst=bw_ct, src=b.field(bw_w, 'curTarget'))
+    fb.op('JNull', reg=bw_ct, offset='wb_l')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, bw_ct), b=b.const('f64', WORM_BYSTANDER_R), offset='wb_l')
+    fb.op('JSGt', a=b.call('ent.Entity.getDistTo', a, bw_w), b=b.const('f64', WORM_LET_D), offset='wb_l')
+    fb.op('Mov', dst=wv, src=bw_w)
+    fb.label('wgot')
     urgent = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=urgent, value=False)
     # let it run: a moving army not stuck in a fight that walks away from the worm, or reaches safe ground within
     # WORM_SAFE_REACH, makes it on its own (re-judged every WORM_T: once it stops or turns back, it flees)
-    wv = b.field(a, 'targettedByWorm')
     fb.op('JNull', reg=wv, offset='flee')
     # a standing army keeps its path end: three of the 13 eaten after a flee (match 2026-12-16) stood on their spot for
     # 10-14 s while `wlet` read the path end and let them "run"
@@ -692,7 +689,7 @@ def build_worm_flee(cx, helpers):
     fb.op('JAlways', offset='army')
     fb.label('flee')
     _throttle(fb, b, cx, 'wflee', a, WFLEE_T, 'army')
-    worm = b.field(a, 'targettedByWorm')
+    worm = wv
     fb.op('Mov', dst=wd, src=b.const('f64', 0))
     fb.op('JNull', reg=worm, offset='nw')
     fb.op('Mov', dst=wd, src=b.call('ent.Entity.getDistTo', a, worm))

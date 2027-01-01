@@ -15,8 +15,8 @@ from rules.earlybully import emit_bully_raid_fc, emit_bully_raid_gate, emit_bull
 from rules.strat import _has_action, _press_why
 from rules.pressmode import PM_ANNEX, PM_LIBERATE, PM_PILLAGE
 from rules.pressready import (
-    _press_reach, _np_released, emit_disrupt_foot_ok, emit_disrupt_lib_cands,
-    emit_raid_fc_gate, emit_raid_heg_gates, emit_raid_heg_rank, emit_raid_press_reach, emit_vs_yield_active,
+    _press_reach, _np_released, emit_disrupt_foot_ok, emit_disrupt_lib_cands, emit_raid_fc_gate,
+    emit_raid_heg_gates, emit_raid_heg_rank, emit_raid_press_reach, emit_urgent_leader_fc_window, emit_vs_yield_active,
 )
 from rules.bkcamp.vstrike import vs_released
 from rules.hegsrc import HS_RAID_W, leader_near
@@ -42,14 +42,15 @@ RAID_FC_ENTER = 1.2  # forecast entry for a raid (abort ABORT): bolder than ENTE
 
 
 def raid_fc_window(fb, b, cx, target):
-    """f64 reg = the forecast window of a raid on `target` (entity reg): RAID_FC_T_OWN against a village somebody owns,
-    RAID_FC_T for a neutral one. The launch's final gate and the walking abort (raid.py `weak`) read the same window."""
+    """f64 reg = the forecast window of a raid on `target` (entity reg): RAID_FC_T_OWN against a village somebody owns
+    (RAID_FC_T for neutral or an urgent Hegemony leader's village). Launch gate and walking abort share this window."""
     u = _uid('rfw')
     w = fb.reg(cx.t('f64'))
     fb.op('Mov', dst=w, src=b.const('f64', RAID_FC_T))
     ow = b.call('ent.Entity.get_owner', target)
     fb.op('JNull', reg=ow, offset=u + 'n')
     fb.op('Mov', dst=w, src=b.const('f64', RAID_FC_T_OWN))
+    emit_urgent_leader_fc_window(fb, b, cx, target, w, RAID_FC_T)
     fb.label(u + 'n')
     return w
 

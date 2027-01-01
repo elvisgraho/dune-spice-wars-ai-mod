@@ -4,12 +4,18 @@ Loadouts are held at peace too. Unknown factions use the default loadout; missio
 added by other mods stay under vanilla control. Shared by buying and Supply Drop.
 """
 from rules import bkstate as bks
+from rules.budget import CF_INTEL
 from rules.common import (
     B, BK_OPS, FB, OPS_W, OPS_W_STEP, RES_INTEL, SD_WANT_T, _army_loop, _global_map, _state, _uid, game_rows,
 )
 from rules.factions.espionage import WANTS
+from rules.opsbrain.designate import kit_land_target, land_level
 from rules.opsbrain.kinds import GENERIC_WANTS
+from rules.opsbrain.missions import mission_present
 from rules.opsbrain.slots import _assassination
+
+
+CF_SIEGE_ETA_S = 60.0  # s (2 days): under own_base_siege, only block defensive ops for Cease Fire when reachable this soon
 
 
 OPS_VANILLA = ('CellSearch', 'InfiltrationCells', 'Assassination', 'MMaraudersRaid')  # + prefix CB_
@@ -212,8 +218,8 @@ def ops_scores(fb, b, cx, res, fac):
         if mid == 'MEMPBomb':
             fb.op('JFalse', cond=bd_mech, offset=skd)
         fb.op('JFalse', cond=b.call('haxe.ds.StringMap.exists', res, fb.string(mid)), offset=skd)
-        b.call('haxe.ds.StringMap.set', res, fb.string(mid),
-               fb.dyn(b.const('f64', OPS_W + 3.5 * OPS_W_STEP - rank * 0.1)))
+        sc = OPS_W + 5.5 * OPS_W_STEP if mid == 'MCeaseFire' else OPS_W + 3.5 * OPS_W_STEP - rank * 0.1
+        b.call('haxe.ds.StringMap.set', res, fb.string(mid), fb.dyn(b.const('f64', sc)))
         fb.label(skd)
     fb.label(bdsc)
 
@@ -299,5 +305,98 @@ def emit_top_want_save(fb, b, cx, fac, state, res, dids, top, lvl2, k_ph1, post_
     fb.op('JSGte', a=tleft, b=twi, offset=u + 'd')
     b.call('hl.types.ArrayObj.splice', res, twn, b.const('i32', 1))
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(iddt))
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(end)
+
+
+def emit_cf_reserve(fb, b, cx, fac, res, dids, k_ph1, knm, post_keep, land_agents_fn):
+    """Atreides Cease Fire Intel reserve (CF_INTEL) when MCeaseFire is unheld and unlocked (or actively climbing at peace).
+
+    Never freezes Intel while MCeaseFire is locked and not climbing (ILandsraad < 2 without >= 2 agents), or while
+    locked under own_base_siege. Under own_base_siege when unlocked but unaffordable (> CF_SIEGE_ETA_S away), keeps
+    defensive ops (BASEDEF_BUY_OPS, MGearSabotage, MSupplyDrop) buyable instead of dropping all candidates to [].
+    """
+    u = _uid('cfr')
+    end = u + 'end'
+    cfk = b.cast(fb.get(fac, 'kind'), 'String')
+    fb.op('JNull', reg=cfk, offset=end)
+    fb.op('JNotEq', a=b.call('String.__compare', cfk, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0), offset=end)
+    cmm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=cmm, offset=end)
+    mission_present(fb, b, cx, cmm, 'MCeaseFire', end)
+    in_siege = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=in_siege, value=False)
+    bks.own_base_siege(fb, b, cx, fac, u + 'sy')
+    fb.op('JAlways', offset=u + 'sd')
+    fb.label(u + 'sy')
+    fb.op('Bool', dst=in_siege, value=True)
+    fb.label(u + 'sd')
+    ll = land_level(fb, b, cx, fac)
+    need = kit_land_target(fb, b, cx, fac)
+    fb.op('JSGte', a=ll, b=need, offset=u + 'go')
+    fb.op('JTrue', cond=in_siege, offset=end)
+    fb.op('JSLt', a=ll, b=b.const('i32', 1), offset=end)
+    fb.op('JSLt', a=land_agents_fn(), b=need, offset=end)
+    fb.label(u + 'go')
+    cf_int = b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL))
+    post_keep(b.const('f64', CF_INTEL))
+    cgk = b.call('haxe.ds.ObjectMap.get', knm, fb.dyn(fac))
+    fb.op('JNotNull', reg=cgk, offset=u + 'np')
+    cgp = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=cgp, a=b.const('f64', CF_INTEL), b=cf_int)
+    fb.op('JSLte', a=cgp, b=b.const('f64', 0), offset=u + 'np')
+    b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(cgp))
+    fb.label(u + 'np')
+    # Under own_base_siege, allow defensive ops if Cease Fire is not reachable within CF_SIEGE_ETA_S.
+    def_free = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=def_free, value=False)
+    fb.op('JFalse', cond=in_siege, offset=u + 'df')
+    fb.op('JSGte', a=cf_int, b=b.const('f64', CF_INTEL), offset=u + 'df')
+    cf_ip = b.call('ent.Faction.getCachedResNetProd', fac, b.const('i32', RES_INTEL))
+    fb.op('JSLte', a=cf_ip, b=b.const('f64', 0), offset=u + 'dy')
+    cf_proj = fb.reg(cx.t('f64'))
+    fb.op('Mul', dst=cf_proj, a=cf_ip, b=b.const('f64', CF_SIEGE_ETA_S / bks.KIT_DAY_S))
+    fb.op('Add', dst=cf_proj, a=cf_int, b=cf_proj)
+    fb.op('JSGte', a=cf_proj, b=b.const('f64', CF_INTEL), offset=u + 'df')
+    fb.label(u + 'dy')
+    fb.op('Bool', dst=def_free, value=True)
+    fb.label(u + 'df')
+    cn = fb.reg(cx.t('i32'))
+    fb.op('Mov', dst=cn, src=b.field(res, 'length'))
+    b.loop_head(u + 'd')
+    fb.op('JSLte', a=cn, b=b.const('i32', 0), offset=end)
+    fb.op('Sub', dst=cn, a=cn, b=b.const('i32', 1))
+    ecd = b.call('hl.types.ArrayObj.getDyn', res, cn)
+    fb.op('JNull', reg=ecd, offset=u + 'd')
+    idc = b.cast(fb.get(ecd, 'inf', 'id'), 'String')
+    fb.op('JNull', reg=idc, offset=u + 'd')
+    for keepid in ('MCeaseFire', 'CellSearch') + BK_OPS:
+        fb.op('JEq', a=b.call('String.__compare', idc, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset=u + 'd')
+    fb.op('JFalse', cond=def_free, offset=u + 'ndf')
+    for keepid in BASEDEF_BUY_OPS + ('MGearSabotage', 'MSupplyDrop'):
+        fb.op('JEq', a=b.call('String.__compare', idc, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset=u + 'd')
+    fb.label(u + 'ndf')
+    for keepid in ('Assassination', 'InfiltrationCells'):
+        nk = _uid('crk')
+        fb.op('JNotEq', a=b.call('String.__compare', idc, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset=nk)
+        fb.op('JTrue', cond=in_siege, offset=u + 'x')
+        fb.op('JAlways', offset=u + 'd')
+        fb.label(nk)
+    fb.op('JNotEq', a=b.call('String.__compare', idc, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0),
+          offset=u + 'x')
+    fb.op('JTrue', cond=k_ph1, offset=u + 'd')
+    bks.plan_level_below(fb, b, cx, fac, 2, u + 'x')
+    fb.op('JAlways', offset=u + 'd')
+    fb.label(u + 'x')
+    ckc = b.call('logic.faction.MissionManager.getMissionCost', cmm, fb.get(ecd, 'inf'),
+                 b.cast(fb.get(ecd, 'targetFaction'), 'ent.Faction'))
+    fb.op('JNull', reg=ckc, offset=u + 'd')
+    kcc = b.call('$HTools.getResAmount', fb.string('Intel'), ckc)
+    fb.op('JSLte', a=kcc, b=b.const('f64', 0), offset=u + 'd')
+    kl2 = fb.reg(cx.t('f64'))
+    fb.op('Sub', dst=kl2, a=cf_int, b=kcc)
+    fb.op('JSGte', a=kl2, b=b.const('f64', CF_INTEL), offset=u + 'd')
+    b.call('hl.types.ArrayObj.splice', res, cn, b.const('i32', 1))
+    b.call('hl.types.ArrayObj.push', dids, fb.dyn(idc))
     fb.op('JAlways', offset=u + 'd')
     fb.label(end)

@@ -18,10 +18,10 @@ from rules.opsbrain.asnrace import (
 )
 from rules.opsbrain.missions import mission_present
 from rules.opsbrain.loadouts import (
-    OPS_VANILLA, _ops_mission, _wants_for, base_mech_threat, emit_top_want_save,
+    OPS_VANILLA, _ops_mission, _wants_for, base_mech_threat, emit_cf_reserve, emit_top_want_save,
 )
 from rules.opsbrain.slots import _assassination
-from rules.budget import ASN_ACTIVE_INTEL, CF_INTEL
+from rules.budget import ASN_ACTIVE_INTEL, CF_INTEL  # CF_INTEL re-exported for rules/econ.py
 from rules.solcarry import (
     KIT_SOL_MAP, KIT_SOL_T_MAP, KIT_SOL_TGT_MAP, KIT_SOL_TTL, KIT_SOL_W_MAP, clear_kit_reserve,
 )
@@ -328,6 +328,10 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNotEq', a=b.call('String.__compare', bk_kd, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0),
           offset='bko_ds')
     bks.own_base_siege(fb, b, cx, fac, 'bko_end')
+    bk_mm = b.call('ent.Faction.get_missionManager', fac)
+    fb.op('JNull', reg=bk_mm, offset='bko_ds')
+    _cf_present(fb, b, cx, bk_mm, 'bko_ds')
+    fb.op('JAlways', offset='bko_end')
     fb.label('bko_ds')
     fb.op('Bool', dst=ds_offer, value=True)
     emit('MDefenseSabotage')
@@ -506,7 +510,7 @@ def build_ops_buy(cx, helpers, new_ids):
     # save for Assassination (user): while it is buyable (500 Intel + 1000 Solari), nothing else is bought except a
     # Supply Drop (and Cell Search: Solari only, vanilla's answer to an assassination against us)
     _keep_only_when(fb, b, cx, res, dids, 'Assassination',
-                    ('Assassination', 'InfiltrationCells', 'MSupplyDrop', 'CellSearch') + BK_OPS, 'as')
+                    ('Assassination', 'InfiltrationCells', 'MSupplyDrop', 'CellSearch', 'MCeaseFire') + BK_OPS, 'as')
     # Defense Breaches reserve: hold the engine's MDefenseSabotage Intel/Solari quote (posting KIT_KEEP / KIT_NEED)
     # while `kres` is true and MDefenseSabotage is neither started nor held. Kept regardless: MDefenseSabotage,
     # Assassination, CellSearch, active-race InfiltrationCells, exempt MSupplyDrop/MGearSabotage, and pre-due MCeaseFire.
@@ -816,67 +820,9 @@ def build_ops_buy(cx, helpers, new_ids):
     b.call('hl.types.ArrayObj.push', dids, fb.dyn(idd))
     fb.op('JAlways', offset='kr_d')
     fb.label('kr_end')
-    # Cease Fire reserve (Atreides, no Cease Fire started or held): no other Intel operation is offered that leaves the
-    # Intel under Cease Fire's price (CF_INTEL; 500 Intel + 500 Solari, income ~0.1 / s: it was never saved for). Kept: Cease
-    # Fire itself, the assassination answer, the base-kill kit and a plan member's Supply Drop (as the kit reserve above)
-    cfk = b.cast(fb.get(fac, 'kind'), 'String')
-    fb.op('JNull', reg=cfk, offset='cr_end')
-    fb.op('JNotEq', a=b.call('String.__compare', cfk, fb.dyn(fb.string('Atreides'))), b=b.const('i32', 0),
-          offset='cr_end')
-    cmm = b.call('ent.Faction.get_missionManager', fac)
-    fb.op('JNull', reg=cmm, offset='cr_end')
-    _cf_present(fb, b, cx, cmm, 'cr_end')
-    # The reserve's Intel gap is posted like the kit's (maps KIT_NEED / KIT_KEEP, read by tradegoods.py / trade.py): Intel
-    # is earned only by Data Centers (+3 a day each, `building` DataCenter, enemy-region neighbours), counter-intel agents
-    # and quests, and Atreides had none for g0-4200 of 144005 (Intel flat at 50 / 175, then +0.1 / s) while holding 20k idle
-    # Solari: the goods pass buys the gap with Solari from a partner's idle Intel and gives none of the reserve away. The
-    # kit preparer's own post (set above) wins.
-    _post_kit_keep_max(fb, b, cx, kkm, fac, b.const('f64', CF_INTEL))
-    cgk = b.call('haxe.ds.ObjectMap.get', knm, fb.dyn(fac))
-    fb.op('JNotNull', reg=cgk, offset='cr_np')
-    cgp = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=cgp, a=b.const('f64', CF_INTEL), b=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)))
-    fb.op('JSLte', a=cgp, b=b.const('f64', 0), offset='cr_np')
-    b.call('haxe.ds.ObjectMap.set', knm, fb.dyn(fac), fb.dyn(cgp))
-    fb.label('cr_np')
-    cn = fb.reg(cx.t('i32'))
-    fb.op('Mov', dst=cn, src=b.field(res, 'length'))
-    b.loop_head('cr_d')  # backwards: removal shifts the tail
-    fb.op('JSLte', a=cn, b=b.const('i32', 0), offset='cr_end')
-    fb.op('Sub', dst=cn, a=cn, b=b.const('i32', 1))
-    ecd = b.call('hl.types.ArrayObj.getDyn', res, cn)
-    fb.op('JNull', reg=ecd, offset='cr_d')
-    idc = b.cast(fb.get(ecd, 'inf', 'id'), 'String')
-    fb.op('JNull', reg=idc, offset='cr_d')
-    for keepid in ('MCeaseFire', 'CellSearch') + BK_OPS:
-        fb.op('JEq', a=b.call('String.__compare', idc, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset='cr_d')
-    # a racer's Cells / Assassination (opsbrain/asnrace.py) may spend the reserve, but not while our own base is under real or
-    # imminent attack (`bkstate.own_base_siege`, the predicate of every "the base needs its power first" rule): then Cease Fire
-    # is what the Intel is for, and they face the same test as every other operation
-    for keepid in ('Assassination', 'InfiltrationCells'):
-        nk = _uid('crk')
-        fb.op('JNotEq', a=b.call('String.__compare', idc, fb.dyn(fb.string(keepid))), b=b.const('i32', 0), offset=nk)
-        bks.own_base_siege(fb, b, cx, fac, 'cr_x')
-        fb.op('JAlways', offset='cr_d')
-        fb.label(nk)
-    fb.op('JNotEq', a=b.call('String.__compare', idc, fb.dyn(fb.string('MSupplyDrop'))), b=b.const('i32', 0),
-          offset='cr_x')
-    fb.op('JTrue', cond=k_ph1, offset='cr_d')  # active campaign PHASE >= 1 keeps its Supply Drop
-    bks.plan_level_below(fb, b, cx, fac, 2, 'cr_x')  # a plan member keeps its Supply Drop (the campaign's)
-    fb.op('JAlways', offset='cr_d')
-    fb.label('cr_x')
-    ckc = b.call('logic.faction.MissionManager.getMissionCost', cmm, fb.get(ecd, 'inf'),
-                 b.cast(fb.get(ecd, 'targetFaction'), 'ent.Faction'))
-    fb.op('JNull', reg=ckc, offset='cr_d')
-    kcc = b.call('$HTools.getResAmount', fb.string('Intel'), ckc)
-    fb.op('JSLte', a=kcc, b=b.const('f64', 0), offset='cr_d')  # costs no Intel
-    kl2 = fb.reg(cx.t('f64'))
-    fb.op('Sub', dst=kl2, a=b.call('ent.Faction.getResource', fac, b.const('i32', RES_INTEL)), b=kcc)
-    fb.op('JSGte', a=kl2, b=b.const('f64', CF_INTEL), offset='cr_d')  # still leaves Cease Fire's Intel
-    b.call('hl.types.ArrayObj.splice', res, cn, b.const('i32', 1))
-    b.call('hl.types.ArrayObj.push', dids, fb.dyn(idc))
-    fb.op('JAlways', offset='cr_d')
-    fb.label('cr_end')
+    emit_cf_reserve(fb, b, cx, fac, res, dids, k_ph1, knm,
+                    lambda val_r: _post_kit_keep_max(fb, b, cx, kkm, fac, val_r),
+                    lambda: _land_agents(fb, b, cx, fac))
     # Base-kill high-Intel op reserve (BK_SAVE_OPS, e.g. MInterdictionZone 200): when a level >= 2
     # base-kill member already holds/prepares Supply Drop and has an unlocked, unheld BK_SAVE_OPS candidate in `res`,
     # hold back cheaper ops (such as 100-Intel Gear Sabotage or non-racer Infiltration Cells) that would leave Intel
@@ -1147,7 +1093,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=aur_el, offset='aur_d')
     aur_id = b.cast(fb.get(aur_el, 'inf', 'id'), 'String')
     fb.op('JNull', reg=aur_id, offset='aur_d')
-    for keepid in ('CellSearch', 'InfiltrationCells', 'MSupplyDrop', 'MDefenseSabotage'):
+    for keepid in ('CellSearch', 'InfiltrationCells', 'MSupplyDrop', 'MDefenseSabotage', 'MCeaseFire'):
         fb.op('JEq', a=b.call('String.__compare', aur_id, fb.dyn(fb.string(keepid))), b=b.const('i32', 0),
               offset='aur_d')
     aur_c = b.call('logic.faction.MissionManager.getMissionCost', aur_mm, fb.get(aur_el, 'inf'),
@@ -1170,7 +1116,7 @@ def build_ops_buy(cx, helpers, new_ids):
     fb.op('JNull', reg=sdm, offset='sdp_e')
     mission_present(fb, b, cx, sdm, 'MSupplyDrop', 'sdp_e')
     _keep_only_when(fb, b, cx, res, dids, 'MSupplyDrop',
-                    ('MSupplyDrop', 'MDefenseSabotage', 'CellSearch', 'InfiltrationCells', 'Assassination'), 'sdp')
+                    ('MSupplyDrop', 'MDefenseSabotage', 'CellSearch', 'InfiltrationCells', 'Assassination', 'MCeaseFire'), 'sdp')
     # `opbuy` (OPB_LOG per faction): the candidates vanilla may buy from now
     # The row is read at the first call after its timer, where vanilla has bought what was affordable one call earlier, so a
     # periodic row alone showed `cand` [] all match (20261218-164535, 236 rows). It is also written when the offer changed (the
