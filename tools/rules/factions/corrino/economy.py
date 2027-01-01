@@ -4,6 +4,7 @@ Extracted from `rules/quirks.py` and `rules/quirkscore.py` so Corrino's village 
 Princess Irulan's global +1 building duplicate limit live under `rules/factions/corrino/`.
 """
 from rules import bkstate as bks
+from rules.building_policy import emit_if_kind, emit_is_in_set, emit_is_kind
 from rules.common import RES_AUTHORITY, RES_PLASCRETE, RES_SOLARI, _uid
 from rules.factions.common import jump_if_councillor
 
@@ -27,14 +28,19 @@ PC_CONS_STOCK_CAP = 900   # Plascrete stock at or above which Corrino consolidat
 PC_CONS_NET_CAP = 75      # net Plascrete/day at or above which Corrino consolidation bonuses skip PlascreteFactory
 
 
-def emit_prop_office(fb, b, cx, s, fac, up, k, z, res, is_cor, icnt, cnt_eco, cnt_st,
+def emit_prop_office(fb, b, cx, s, fac, k, z, res, is_cor, village_meta,
                      gkc, nref, tmp_i, veto_lbl, cont_lbl, done_lbl):
     """Realized-output `PropagandaOffice` gate (Corrino-only, -1.0 Auth/d permanent upkeep):
     Requires auth_net >= 6, villages >= 8, built < 2, no DENY/CHAIN reserve, empty > 0, occ >= 3, AND real high output:
-    Spice+Refinery, Special+CraftsWorkshop, PreciousMetals+ProcessingPlant, >= 2 ResearchHub, or >= 2 real Eco/State
-    producers (excluding MonitoringStation, InvestmentOffice, MaintenanceCenter)."""
+    Spice+Refinery, Special+CraftsWorkshop, PreciousMetals+ProcessingPlant, or two working
+    Economy / Statecraft producers (including duplicate Research Hubs)."""
+    from rules.econ import value_table  # econ imports the quirk scorer
+
+    producer_kinds = sorted(bid for bid, (prod, _) in value_table().items()
+                            if bid in village_meta and village_meta[bid][0] in (1, 2)
+                            and any(qty > 0 for _, qty, _ in prod))
     i32 = cx.t('i32')
-    zi, i1, i2 = b.const('i32', 0), b.const('i32', 1), b.const('i32', 2)
+    zi, i2 = b.const('i32', 0), b.const('i32', 2)
     u = _uid('qpo')
     pok = u + 'ok'
     fb.op('JFalse', cond=is_cor, offset=done_lbl)
@@ -71,40 +77,46 @@ def emit_prop_office(fb, b, cx, s, fac, up, k, z, res, is_cor, icnt, cnt_eco, cn
     fb.op('Null', dst=gnul)
     fb.op('Call2', dst=tmp_i, fun=gos.findex.value, arg0=s, arg1=gnul)
     fb.op('JSLt', a=tmp_i, b=b.const('i32', PROP_OCC_MIN), offset=veto_lbl)
-    # 1. Spice + built Refinery
-    fb.op('JNull', reg=z, offset=u + 'rh')
-    fb.op('JFalse', cond=b.call('ent.Zone.hasSpice', z), offset=u + 'sp')
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('Refinery'), arg2=nref)
-    fb.op('JSGte', a=tmp_i, b=i1, offset=pok)
-    # 2. Special Region (aiWeight >= 20) + built CraftsWorkshop
-    fb.label(u + 'sp')
+    # getKindCount includes pending upgrades. They consume the office cap above,
+    # but only working buildings provide output for this site's multiplier.
+    buildings = b.field(s, 'buildings')
+    fb.op('JNull', reg=buildings, offset=veto_lbl)
+    arr = b.cast(b.field(buildings, 'array'), 'hl.types.ArrayObj')
+    fb.op('JNull', reg=arr, offset=veto_lbl)
+    idx, producers = fb.reg(i32), fb.reg(i32)
+    fb.op('Mov', dst=idx, src=zi)
+    fb.op('Mov', dst=producers, src=zi)
+    loop = u + 'site'
+    b.loop_head(loop)
+    fb.op('JSGte', a=idx, b=b.field(arr, 'length'), offset=veto_lbl)
+    building = b.cast(b.call('hl.types.ArrayObj.getDyn', arr, idx), 'ent.BaseBuilding')
+    fb.op('Incr', dst=idx)
+    fb.op('JNull', reg=building, offset=loop)
+    fb.op('JFalse', cond=b.call('ent.BaseBuilding.get_isWorking', building), offset=loop)
+    kind = b.field(building, 'kind')
+    fb.op('JNull', reg=kind, offset=loop)
+    fb.op('JNull', reg=z, offset=u + 'count')
+    emit_if_kind(fb, b, kind, 'Refinery', u + 'spice')
+    emit_if_kind(fb, b, kind, 'CraftsWorkshop', u + 'special')
+    emit_is_kind(fb, b, kind, 'ProcessingPlant', u + 'count')
+    fb.op('JTrue', cond=b.call('ent.Zone.hasNaturalResourceOptimizedWithBuilding', z, kind), offset=pok)
+    fb.label(u + 'count')
+    emit_is_in_set(fb, b, kind, producer_kinds, u + 'prod')
+    fb.op('JAlways', offset=loop)
+    fb.label(u + 'prod')
+    fb.op('Incr', dst=producers)
+    fb.op('JSGte', a=producers, b=i2, offset=pok)
+    fb.op('JAlways', offset=loop)
+    fb.label(u + 'spice')
+    fb.op('JTrue', cond=b.call('ent.Zone.hasSpice', z), offset=pok)
+    fb.op('JAlways', offset=loop)
+    fb.label(u + 'special')
     paw = fb.get(z, 'inf', 'props', 'aiWeight')
-    fb.op('JNull', reg=paw, offset=u + 'pm')
+    fb.op('JNull', reg=paw, offset=loop)
     pawf = fb.reg(cx.t('f64'))
     fb.op('SafeCast', dst=pawf, src=paw)
-    fb.op('JSLt', a=pawf, b=b.const('f64', 20), offset=u + 'pm')
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('CraftsWorkshop'), arg2=nref)
-    fb.op('JSGte', a=tmp_i, b=i1, offset=pok)
-    # 3. PreciousMetals + built ProcessingPlant
-    fb.label(u + 'pm')
-    fb.op('JFalse', cond=b.call('ent.Zone.hasNaturalResourceOptimizedWithBuilding', z, fb.string('ProcessingPlant')),
-          offset=u + 'rh')
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('ProcessingPlant'), arg2=nref)
-    fb.op('JSGte', a=tmp_i, b=i1, offset=pok)
-    # 4. >= 2 ResearchHub
-    fb.label(u + 'rh')
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('ResearchHub'), arg2=nref)
-    fb.op('JSGte', a=tmp_i, b=i2, offset=pok)
-    # 5. >= 2 real Economy / Statecraft producers (excluding zero-output MonitoringStation / InvestmentOffice / MaintenanceCenter)
-    prod_n = fb.reg(i32)
-    fb.op('Add', dst=prod_n, a=cnt_eco, b=cnt_st)
-    fb.op('Sub', dst=prod_n, a=prod_n, b=icnt)
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('MonitoringStation'), arg2=nref)
-    fb.op('Sub', dst=prod_n, a=prod_n, b=tmp_i)
-    fb.op('Call3', dst=tmp_i, fun=gkc.findex.value, arg0=up, arg1=fb.string('MaintenanceCenter'), arg2=nref)
-    fb.op('Sub', dst=prod_n, a=prod_n, b=tmp_i)
-    fb.op('JSGte', a=prod_n, b=i2, offset=pok)
-    fb.op('JAlways', offset=veto_lbl)
+    fb.op('JSGte', a=pawf, b=b.const('f64', 20), offset=pok)
+    fb.op('JAlways', offset=loop)
     fb.label(pok)
     fb.op('Add', dst=res, a=res, b=b.const('f64', PROP_BONUS))
     fb.op('JAlways', offset=cont_lbl)

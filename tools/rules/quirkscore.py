@@ -452,7 +452,7 @@ def get_quirk_score_helper(cx, helpers, new_ids):
     fb.label('chk_prop')
     fb.op('And', dst=tmp_i, a=bflags, b=b.const('i32', BF_PROP))
     fb.op('JEq', a=tmp_i, b=zi, offset='b_spec')
-    emit_prop_office(fb, b, cx, s, fac, up, k, z, res, is_cor, icnt, cnt_eco, cnt_st,
+    emit_prop_office(fb, b, cx, s, fac, k, z, res, is_cor, vmeta,
                      gkc, nref, tmp_i, 'veto_nan', 'quirk_main', 'done')
 
     # Existing building-specific boosts (gated by bflags so only matching kind runs)

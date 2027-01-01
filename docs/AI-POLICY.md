@@ -490,11 +490,19 @@ proposing an action; it cannot grant permission to move another mission's army.
     enough Manpower for a regular infantry replacement. At 3 free CP keep the Gunner
     cost (30), at 4–11 keep the Trooper cost (40), and at 12+ require 75 before casting.
     Below 3 free CP require 40 before casting, or 28 with Cron Vatia.
+    When starting Feyd's passive, value extra Influence only up to the space
+    left after expected net income during Oppression. Count faster agent
+    recruitment only while there is an open roster slot.
   - **Construction queues.** After scoring and recording reservations, skip villages
     with pending work unless the engine allows parallel upgrades. For main bases,
     use the engine's result for the chosen district. Drop busy pairs from this
     draw (`mdead why=busy`). Keep legal parallel builds, resource reservations
     and requests for temporary combat, occupation or stability problems.
+  - **Corrino Propaganda Offices.** Require a working Refinery on Spice, a
+    Crafts Workshop in a special region, a Processing Plant on Precious Metals
+    or two working Economy or Statecraft buildings with direct production.
+    Duplicate producers qualify. Pending offices count against the two-office
+    limit. Buildings still under construction cannot qualify the site.
   - **Vernius construction.** When the draw picks ordinary production, check for
     a Neural Node in the same village's remaining candidates. Connect first only
     with an open slot and engine approval to start immediately. Preserve water,
@@ -623,6 +631,9 @@ proposing an action; it cannot grant permission to move another mission's army.
     Roleplay bans block Marauders Raid. Toxic Vapors requires `VAP_MIN_L`
     and `VAP_FRIEND_K` (plus base trigger); Atreides base Cease Fire fires below `OPS_CFB_LIFE` with
     enemy >= `RALLY_MIN_H` when forecast < `OPS_CF_HOPE` or base fall ETA < `OPS_CFB_FALL` (180 s).
+    Check the current base forecast and damage window before considering a
+    village. Keep the copy for the base while it is below the life threshold
+    and losing health, or if an emergency base cast fails this pass.
   - [Combat operations](../tools/rules/opsbrain/fieldops.py) check what the mission can hit
     even with surplus Intel. Defense Sabotage needs a working missile battery or main base
     covering the fight from the target region. EMP can also hit visible hostile mechanical

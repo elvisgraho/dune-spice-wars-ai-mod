@@ -59,6 +59,13 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **House decisions (offline only, `atreides-ceasefire-84`, `corrino-producers-85`,
+  `feyd-capacity-86`).** Compare `opcfb` and `opcast` during simultaneous base
+  and village threats. Check whether Corrino still rewards working duplicate
+  producers at Larha-like sites and saves Authority at support-only villages.
+  Compare Harkonnen `opick bn` with Influence headroom and `ophold ag/agmax`
+  when Feyd is active. The recent Harkonnen logs sampled had Cron without Feyd.
+  These archives show the decisions separately and cannot establish the gain.
 - **Main base queues and Vernius fuel (`main-queues-83`, offline only).**
   In `2013b335c7`, Vernius drew the Fusion Plant four times during Hall
   construction. Check `mdead why=busy` against `bres r=41`, work elsewhere

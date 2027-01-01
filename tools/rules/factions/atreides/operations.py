@@ -15,23 +15,15 @@ RULE_LOG_GROUP = 'opsbrain'
 def _ceasefire(fb, b, cx, helpers, o_, lst, fac, state, threat, local, nul_arr, casted, is_kind, k, s, se, z, hpow,
                atb_nofight, atb_opblock, fc_t):
     """Emit sections 2 / 2b of the ops tick: sets `casted` on a cast (the caller jumps to its end on it)."""
-    # ---- 2 ceasefire (Atreides): our village being captured, no relief that wins
+    # Resolve the current base forecast and damage window before a village can
+    # consume the only copy. A failed emergency cast also keeps it for the base.
+    reserved = _base_ceasefire(fb, b, cx, helpers, o_, lst, fac, state, threat, local, nul_arr,
+                               casted, is_kind, se, z, hpow, atb_nofight, atb_opblock, fc_t)
+    fb.op('JTrue', cond=casted, offset='end')
     g = fb.try_()
     is_kind('Atreides', 'c_end')
+    fb.op('JTrue', cond=reserved, offset='c_end')
     mc = o_.held(lst, 'MCeaseFire', 'c_end')
-    # a village never spends the Cease Fire while the main base is losing life under OPS_CFB_LIFE (2b's case: the base
-    # is the one at risk; the only copy was spent on a village in killplan 20261217-221611 g1766 / g1868)
-    mb0 = b.call('ent.Faction.get_mainBase', fac)
-    fb.op('JNull', reg=mb0, offset='c_nb')
-    mbe = fb.reg(cx.t('ent.Entity'))
-    fb.op('Mov', dst=mbe, src=mb0)
-    fb.op('JSGte', a=b.call('ent.Entity.get_lifeRatio', mbe), b=_ratio(fb, b, OPS_CFB_LIFE), offset='c_nb')
-    rv = b.call('haxe.ds.ObjectMap.get', _global_map(fb, b, cx, 'cfbr'), fb.dyn(fac))
-    fb.op('JNull', reg=rv, offset='c_nb')
-    rf = fb.reg(cx.t('f64'))
-    fb.op('SafeCast', dst=rf, src=rv)
-    fb.op('JSGt', a=rf, b=b.const('f64', 0), offset='c_end')
-    fb.label('c_nb')
     sts = b.cast(fb.get(fac, 'structures', 'array'), 'hl.types.ArrayObj')
     fb.op('JNull', reg=sts, offset='c_end')
     fb.op('Mov', dst=k, src=b.field(sts, 'length'))
@@ -84,6 +76,11 @@ def _ceasefire(fb, b, cx, helpers, o_, lst, fac, state, threat, local, nul_arr, 
     fb.end_try(g)
     fb.op('JTrue', cond=casted, offset='end')
 
+
+def _base_ceasefire(fb, b, cx, helpers, o_, lst, fac, state, threat, local, nul_arr,
+                    casted, is_kind, se, z, hpow, atb_nofight, atb_opblock, fc_t):
+    reserved = fb.reg(cx.t('bool'))
+    fb.op('Bool', dst=reserved, value=False)
     # ---- 2b ceasefire on our own main base: razed (its life under OPS_CFB_LIFE, an enemy force of at least RALLY_MIN_H
     # near it) and either the battle forecast at the base says we do not hold it, or the base's observed life loss rate
     # empties it within OPS_CFB_FALL (killplan 20261217-221611: defenders "winning" the field at 1.05M vs 0.8M while the
@@ -126,6 +123,9 @@ def _ceasefire(fb, b, cx, helpers, o_, lst, fac, state, threat, local, nul_arr, 
     b.call('haxe.ds.ObjectMap.set', mpl, fb.dyn(fac), fb.dyn(life))
     fb.label('cbr_done')
     fb.op('JSGte', a=life, b=_ratio(fb, b, OPS_CFB_LIFE), offset='cb_end')
+    fb.op('JSLte', a=rate, b=b.const('f64', 0), offset='cb_check')
+    fb.op('Bool', dst=reserved, value=True)
+    fb.label('cb_check')
     mc = o_.held(lst, 'MCeaseFire', 'cb_end')
     fb.op('Mov', dst=z, src=b.call('ent.Entity.get_zone', se))
     fb.op('JNull', reg=z, offset='cb_end')
@@ -152,8 +152,9 @@ def _ceasefire(fb, b, cx, helpers, o_, lst, fac, state, threat, local, nul_arr, 
     fb.op('JSLte', a=ttf, b=b.const('f64', OPS_CFB_FALL), offset='cb_go')
     fb.op('JSGte', a=ofc, b=_ratio(fb, b, OPS_CF_HOPE), offset='cb_end')
     fb.label('cb_go')
+    fb.op('Bool', dst=reserved, value=True)
     o_.cast('MCeaseFire', mc, 'base', 'cb_end', zone=z, extra=[('s', se), ('fc%', ofc), ('H', hpow), ('ttf', ttf)])
     fb.op('Bool', dst=casted, value=True)
     fb.label('cb_end')
     fb.end_try(g)
-    fb.op('JTrue', cond=casted, offset='end')
+    return reserved

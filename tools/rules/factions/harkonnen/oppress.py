@@ -112,6 +112,8 @@ OPP_NET, OPP_MP_COST, OPP_MP_TV, OPP_CRON_SLOT, OPP_FEYD_INF, OPP_FEYD_AGENT = o
 OPP_MIN_SCORE = _row('constant', 'AI_Ability_Oppression_MinimumScore')['value']
 OFFICE_ATB = _atb_ix('Outpost_OnRebellion_MilitiaSpawn')
 INF_RES, AGENT_RES = _res_ix('Influence'), _res_ix('Agent')
+FEYD_DAYS = _row('ability', 'Oppression')['duration']
+INF_TRADE_VALUE = _tv('Influence')
 
 
 def _cast_floors():
@@ -137,6 +139,39 @@ def _fac_prod(fb, b, cx, fac, res, out):
     fb.op('JSGt', a=out, b=b.const('f64', 0), offset=ok)  # NaN fails too
     fb.op('Mov', dst=out, src=b.const('f64', 0))
     fb.label(ok)
+
+
+def _feyd_bonus(fb, b, cx, fac, bonus):
+    """Value only incremental Influence that fits and recruitment with an open agent slot."""
+    add, agents, done = _uid('fyadd'), _uid('fyag'), _uid('fyd')
+    gain = fb.reg(cx.t('f64'))
+    _fac_prod(fb, b, cx, fac, INF_RES, gain)
+    fb.op('Mul', dst=gain, a=gain, b=_ratio(fb, b, OPP_FEYD_INF))
+    # Both gain and the storage ceiling are in Solari equivalents. Normal
+    # income fills the bank first over the same three days as the bonus.
+    cap = b.call('ent.Faction.getMaxResStock', fac, fb.string('Influence'))
+    fb.op('JNull', reg=cap, offset=add)
+    room, ordinary = fb.reg(cx.t('f64')), fb.reg(cx.t('f64'))
+    fb.op('SafeCast', dst=room, src=cap)
+    inf = b.const('i32', INF_RES)
+    fb.op('Sub', dst=room, a=room, b=b.call('ent.Faction.getResource', fac, inf))
+    fb.op('Mul', dst=ordinary, a=b.call('ent.Faction.getCachedResNetProd', fac, inf), b=_ratio(fb, b, FEYD_DAYS))
+    fb.op('Sub', dst=room, a=room, b=ordinary)
+    fb.op('JSLte', a=room, b=b.const('f64', 0), offset=agents)
+    fb.op('Mul', dst=room, a=room, b=_ratio(fb, b, INF_TRADE_VALUE))
+    fb.op('JSGte', a=room, b=gain, offset=add)
+    fb.op('Mov', dst=gain, src=room)
+    fb.label(add)
+    fb.op('Add', dst=bonus, a=bonus, b=gain)
+    fb.label(agents)
+    spm = b.call('ent.Faction.get_spyManager', fac)
+    fb.op('JNull', reg=spm, offset=done)
+    fb.op('JSGte', a=b.call('logic.faction.SpyManager.getCurrentAgentsNb', spm),
+          b=b.call('logic.faction.SpyManager.getMaxAgentsNb', spm), offset=done)
+    _fac_prod(fb, b, cx, fac, AGENT_RES, gain)
+    fb.op('Mul', dst=gain, a=gain, b=_ratio(fb, b, OPP_FEYD_AGENT))
+    fb.op('Add', dst=bonus, a=bonus, b=gain)
+    fb.label(done)
 
 
 def _can_oppress(fb, b, cx, abilities, village):
@@ -267,13 +302,7 @@ def build_oppress(cx, helpers, new_ids):
     fo = fb.reg(cx.t('ent.Object'))
     fb.op('Mov', dst=fo, src=1)
     _has_trait(fb, b, cx, fo, 'Harkonnen_Oppressing', nofeyd)  # one village already oppressed: nothing new
-    pr = fb.reg(cx.t('f64'))
-    _fac_prod(fb, b, cx, 1, INF_RES, pr)
-    fb.op('Mul', dst=pr, a=pr, b=_ratio(fb, b, OPP_FEYD_INF))
-    fb.op('Add', dst=bonus, a=bonus, b=pr)
-    _fac_prod(fb, b, cx, 1, AGENT_RES, pr)
-    fb.op('Mul', dst=pr, a=pr, b=_ratio(fb, b, OPP_FEYD_AGENT))
-    fb.op('Add', dst=bonus, a=bonus, b=pr)
+    _feyd_bonus(fb, b, cx, 1, bonus)
     fb.label(nofeyd)
     # Manpower's marginal value mv = 1 - stock / cap (1 when the cap is unknown): wasted at the cap, needed when drained.
     # Because Manpower's hard cap is 500-600 (rarely approached by an active AI), when the army is healthy (free CP < 12)
