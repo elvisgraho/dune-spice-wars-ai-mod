@@ -12,7 +12,7 @@ from rules.common import _uid
 from rules.research.catalog import (
     BUILDINGS, CHOAM_BRANCH, FUSION_PLANT, HARVESTER_WORKS, INTEL_AGENCY, MONUMENT, PASSIVE_BUILDING, SPICE_SILOS,
     K_ANNEX_ALL, K_ANNEX_COST, K_ATR_BEAUTY, K_ATR_CULT, K_ATR_MERC,
-    K_CORR_ADMIN, K_CORR_DIP, K_CORR_GND, K_CORR_RES, K_CORR_SPY, K_CORR_TAX,
+    K_CORR_ADMIN, K_CORR_DIP, K_CORR_GND, K_CORR_RES, K_CORR_SPY, K_CORR_TAX, K_CP5,
     K_ECAZ_ART, K_ECAZ_MYTHOS, K_ECAZ_NATIVE, K_ECAZ_POLART, K_ECAZ_STAND, K_ECAZ_TOUR,
     K_FREM_DUNE, K_FREM_FAITH, K_FREM_HEG, K_FREM_SKY, K_FREM_TREK, K_FUSION, K_GRIDEX,
     K_HARK_BUTCH, K_HARK_FEAR, K_HARK_MARTIAL, K_HARK_SYM,
@@ -211,9 +211,11 @@ PLANS = {
         (Offer(K_VERN_SEQ, GROW, 0, 56), KNOWLEDGE, Offer(K_VERN_NEURAL, 45.0, 1, 52),
          SILOS, AGENCY, LOGISTICS, BRANCH),
         (
-            Offer(K_VERN_EXCH, 45.5, 1, 50),
-            Offer(K_VERN_WBAT, 44.5, 1, 48, when=below('fc_net', 15)),
+            Offer(K_VERN_WBAT, 49.5, 0, 60, EV_GROW_ECON, when=below('fc_net', 12)),
+            Offer(K_CP5, 48.5, 0, 56, EV_GROW_ECON, when=below('fc_net', 12)),
             Offer(K_FUSION, 48.0, FUSION_DAYS, 56, EV_GROW_ECON, when=below('fc_net', 8)),
+            Offer(K_VERN_EXCH, 45.5, 1, 50),
+            Offer(K_VERN_WBAT, 46.5, 0, 54, EV_GROW_ECON, when=structures(4)),
             Offer(K_VERN_HOLISTIC, 44.5, 1, 46, when=structures(4)),
             Offer(K_VERN_SPICE, 45.0, 1, 50, when=structures(5)),
             Offer(K_VERN_AUTODEF, 44.5, 0, 48, when=structures(5)),

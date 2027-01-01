@@ -9,7 +9,7 @@ from rules.annex.hold import denial_hold, focus_yields, foothold_swap_hold, ring
 from rules.annex.swapgate import swap_waits
 from rules.annex.pick import drop_unaffordable, promote_swap, wake_gauge
 from rules.annexstamp import stamp_candidate, stamp_count, stamp_reserve
-from rules.factions.hooks import AnnexValCtx, emit_faction_annex_hooks, emit_need_geo, has_fac_trait
+from rules.factions.hooks import AnnexValCtx, emit_faction_annex_hooks, emit_need_geo, has_fac_trait, has_geo_trait
 from rules.pillagecost import emit_special_heg_boost
 from rules.siegeforecast import emit_near_main_base
 
@@ -332,7 +332,7 @@ def _annex_value(fb, b, cx, helpers, res, mine, mn, race_waits):
     fb.op('Mov', dst=hs, src=b.call('ent.Zone.hasSpice', z))
     fb.op('Bool', dst=is_geo, value=False)
     fb.op('JFalse', cond=geo_want, offset='an_geo_d')
-    has_fac_trait(fb, b, cx, z, fac, 'GeothermalEnergy', 'an_geo_y')
+    has_geo_trait(fb, b, cx, z, fac, 'an_geo_y')
     fb.op('JAlways', offset='an_geo_d')
     fb.label('an_geo_y')
     fb.op('Bool', dst=is_geo, value=True)

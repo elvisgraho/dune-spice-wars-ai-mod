@@ -10,7 +10,9 @@ from types import SimpleNamespace
 from rules.common import ATTR_NOFIGHT, ATTR_OPBLOCK, _ratio, _uid
 from rules.factions.atreides import annex as atreides_annex
 from rules.factions.atreides import operations as atreides_ops
-from rules.factions.common import COUNCILLORS, PASSIVES, jump_if_councillor, jump_unless_councillor
+from rules.factions.common import (
+    COUNCILLORS, PASSIVES, has_fac_trait, has_geo_trait, jump_if_councillor, jump_unless_councillor,
+)
 from rules.factions.corrino import annex as corrino_annex
 from rules.factions.corrino import operations as corrino_ops
 from rules.factions.ecaz import annex as ecaz_annex
@@ -29,7 +31,6 @@ from rules.factions.vernius import annex as vernius_annex
 from rules.factions.vernius import operations as vernius_ops
 
 # Shared trait/geothermal helpers re-exported so core annex modules need no direct `<house>` imports.
-has_fac_trait = corrino_annex._has_fac_trait
 emit_need_geo = corrino_annex.emit_need_geo
 
 # Operations whose active zone effect lifts fight-retreat tolerance (registered from house op modules).
@@ -390,6 +391,7 @@ ANNEX_VAL_HOOKS = {
     ),
     'priority_holds': (
         ('Corrino', corrino_annex.hook_priority_holds),
+        ('Vernius', vernius_annex.hook_priority_holds),
     ),
 }
 

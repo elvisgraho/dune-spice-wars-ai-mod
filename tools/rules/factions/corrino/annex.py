@@ -7,6 +7,7 @@ Main Base #1 or #2 receives +10 Solari/d, +3 Water, -10% build cost, -30% wonder
 from rules import bkstate as bks
 from rules.common import *  # noqa: F401,F403
 from rules.common import _ratio, _uid
+from rules.factions.common import has_fac_trait as _has_fac_trait, has_geo_trait
 
 CORRINO_ADJ_W = 1.65        # post-cost factor for getDistanceToPlayerBase == 1 (1 active Main Base)
 CORRINO_ADJ2_W = 2.2        # post-cost factor for dual-base overlap (>= 2 active Main Bases bordering z)
@@ -23,24 +24,6 @@ CORRINO_QUIRK_SOL_ADD = 10.0  # extra kicker per Solari/Econ quirk on Corrino 1-
 ANNEX_QUIRK_BASE = 12       # per Solari/Econ quirk for non-Corrino or non-1-hop villages
 SOL_QUIRK_IDS = ('Merchants', 'DataBrokers', 'SupplyChains', 'WaterTraders', 'GlassSculptors',
                  'IngeniousMind', 'HardWorkers', 'Versatile', 'DesertMiners', 'WellDiggers')
-
-
-def _has_fac_trait(fb, b, cx, obj, fac, tid, yes):
-    """Jump to `yes` when `obj` has trait `tid` for `fac` (TraitsManager.has arg4=forFaction, FoW-safe)."""
-    tm = b.call('ent.Object.get_traits', obj)
-    no = _uid('hfn')
-    fb.op('JNull', reg=tm, offset=no)
-    hf = cx.fn('logic.TraitsManager.has')
-    ha = [a.value for a in cx.code.types[hf.type.value].definition.args]
-    assert ha[4] == cx.t('ent.Faction'), f'TraitsManager.has arg4 mismatch: {ha[4]}'
-    regs = [tm, fb.string(tid)] + [fac if k == 4 else fb.reg(ha[k]) for k in range(2, len(ha))]
-    for k in range(2, len(ha)):
-        if k != 4:
-            fb.op('Null', dst=regs[k])
-    hr = fb.reg(cx.t('bool'))
-    fb.op('CallN', dst=hr, fun=hf.findex.value, args=regs)
-    fb.op('JTrue', cond=hr, offset=yes)
-    fb.label(no)
 
 
 def emit_count_active_bases(fb, b, cx, fac, is_cor):
@@ -66,7 +49,7 @@ def emit_count_active_bases(fb, b, cx, fac, is_cor):
 
 
 def emit_need_geo(fb, b, cx, fac, geo_want, mine, mn, j, te, zi, min_structs):
-    """bool register: True when `geo_want`, `mn >= min_structs`, and `fac` owns 0 GeothermalEnergy villages."""
+    """bool register: True when `geo_want`, `mn >= min_structs`, and `fac` owns 0 GeothermalEnergy / R_Volcano villages."""
     out = fb.reg(cx.t('bool'))
     fb.op('Bool', dst=out, value=False)
     done, lp, found = _uid('ngd'), _uid('ngl'), _uid('ngf')
@@ -82,7 +65,7 @@ def emit_need_geo(fb, b, cx, fac, geo_want, mine, mn, j, te, zi, min_structs):
     tz = b.call('ent.Entity.get_zone', te)
     fb.op('JNull', reg=tz, offset=lp)
     fb.op('JNotEq', a=b.field(tz, 'owner'), b=fac, offset=lp)
-    _has_fac_trait(fb, b, cx, tz, fac, 'GeothermalEnergy', done)
+    has_geo_trait(fb, b, cx, tz, fac, done)
     fb.op('JAlways', offset=lp)
     fb.label(found)
     fb.op('Bool', dst=out, value=True)
@@ -255,17 +238,17 @@ def emit_priority_holds(fb, b, cx, fac, is_cor, exempt, nsp, need_geo, t1, pick,
     fb.op('Call3', dst=h2, fun=gdb.findex.value, arg0=zpk, arg1=fac, arg2=gnull)
     fb.op('JEq', a=h2, b=b.const('i32', 1), offset=sk)
     fb.op('JFalse', cond=need_geo, offset=chk_geo + 'r')
-    _has_fac_trait(fb, b, cx, zpk, fac, 'GeothermalEnergy', sk)
+    has_geo_trait(fb, b, cx, zpk, fac, sk)
     fb.label(chk_geo + 'r')
     fb.op('Mov', dst=k_mul, src=_ratio(fb, b, CORRINO_RING_WAIT_K))
     fb.op('JAlways', offset=do_cmp)
-    # Rule 2: Needed 1st GeothermalEnergy t1 over non-Geothermal pick (never blocks a Corrino 1-hop ring pick)
+    # Rule 2: Needed 1st GeothermalEnergy / R_Volcano t1 over non-Geothermal pick (never blocks a Corrino 1-hop ring pick)
     fb.label(chk_geo)
     fb.op('JFalse', cond=need_geo, offset=sk)
-    _has_fac_trait(fb, b, cx, zt1, fac, 'GeothermalEnergy', chk_geo + 'y')
+    has_geo_trait(fb, b, cx, zt1, fac, chk_geo + 'y')
     fb.op('JAlways', offset=sk)
     fb.label(chk_geo + 'y')
-    _has_fac_trait(fb, b, cx, zpk, fac, 'GeothermalEnergy', sk)
+    has_geo_trait(fb, b, cx, zpk, fac, sk)
     fb.op('JFalse', cond=is_cor, offset=chk_geo + 'c')
     fb.op('Call3', dst=h2, fun=gdb.findex.value, arg0=zpk, arg1=fac, arg2=gnull)
     fb.op('JEq', a=h2, b=b.const('i32', 1), offset=sk)
