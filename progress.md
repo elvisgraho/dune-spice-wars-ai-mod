@@ -59,6 +59,13 @@ Behavior rules: [AI-POLICY.md](docs/AI-POLICY.md). Engine facts: [REVERSING.md](
 
 ## Pending Live Verification
 
+- **CHOAM defense (offline only).** In `20270101-002105-c2b214f8-7b0052f248`, 126
+  settled one-share blocks had `free=0` and `ceil=2500`. At `g=4173` the Smugglers
+  bought one with 53 open while Corrino held 491 of 1122 and its forecast was 29 days.
+  Check whether defenders preserve operating cash during unfunded threats and still
+  contest sudden price drops. Inspect `choam` and `chbuy` together, including one-share
+  live denials. Whether the extra liquidity helps stop a purchase like Corrino's
+  final 107-share win remains unverified.
 - **Siege reinforcements and shuttle pickups (offline only).** The fieldable pool could
   admit an army on the supply cost to a departure airfield after both target checks
   failed. The shared target check now accounts for airlifts without that override.

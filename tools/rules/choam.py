@@ -52,8 +52,8 @@ from rules.common import (
     CH_STAKE, CH_STAKE_PX, CH_T, CH_TAKE, CH_TXN, CH_WAR_CP_SOL, CH_WAR_KIT_SOL,
 )
 from rules import bkstate as bks
-from rules.chbudget import (CH_STAKE_FLOOR, available_cash, block_cost, check_army_budget, emergency_block_cash,
-                            emit_assassin_sell, majority_window, protect_war_cash, public_sol_net, purchase_lot,
+from rules.chbudget import (CH_BLOCK_SINGLE_KEEP, CH_STAKE_FLOOR, available_cash, block_cost, check_army_budget,
+                            emergency_block_cash, emit_assassin_sell, majority_window, protect_war_cash, public_sol_net, purchase_lot,
                             require_economy, rival_closing, sale_only, update_immediate_block)
 from rules.opsbrain.designate import KIT_DUE_T
 from rules.solcarry import solari_carry
@@ -91,7 +91,7 @@ CH_BLOCK_WAR_SOL = 2500  # Solari: min cash for incremental `block` during PLAN_
 CH_BLOCK_EMERG_SOL = 900.0     # Solari: lowered war `block` floor when any rival is in CHOAM emergency (>= 35% shares or ETA <= 25d)
 CH_BLOCK_FULLCP_SOL = 1100.0   # Solari: lowered war `block` floor when army CP is already nearly full (cp_free <= 6)
 CH_BLOCK_FULLCP_FREE = 6.0     # max free CP to treat army as nearly full for CH_BLOCK_FULLCP_SOL
-CH_BLOCK_EMERG_WAR_SH = 0.35   # max rival CHOAM share ratio triggering CH_BLOCK_EMERG_SOL
+CH_BLOCK_EMERG_WAR_SH = 0.35   # deadline rival's CHOAM share ratio triggering CH_BLOCK_EMERG_SOL
 CH_BLOCK_EMERG_WAR_D = 25.0    # days: rival CH_FINISH or REAL_ETA <= 25d triggering CH_BLOCK_EMERG_SOL
 CH_BLOCK_CP_UTIL = 0.85  # min CP utilization (cp_used / cp_cap) before war/rebuild or low-net emergency `block` buys shares
 CH_BLOCK_EMERG_NET = 400.0  # Solari/day: below this net (with bp < CH_BLOCK_WAR_BP), emergency `block` requires Solari & CP floors
@@ -194,9 +194,9 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     # bkrt[rival]. Buying incrementally removes shares from the pool the leader can only draw from, gated per lot by
     # CH_BLOCK_PX and the normal lot budget. Victory compares the full block instead.
     nbk = _uid('chnbk')
-    max_rsh, cash, ksol = fb.reg(f64), fb.reg(f64), fb.reg(f64)
+    lsh, cash, ksol = fb.reg(f64), fb.reg(f64), fb.reg(f64)
     blk_em = fb.reg(cx.t('bool'))
-    fb.op('Mov', dst=max_rsh, src=zero)
+    fb.op('Mov', dst=lsh, src=zero)
     fb.op('Mov', dst=cash, src=free)
     fb.op('Mov', dst=ksol, src=c_ksol)
     fb.op('Bool', dst=blk_em, value=False)
@@ -209,11 +209,10 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     dl, cdl, bkn, cbkn = (fb.reg(f64) for _ in range(4))
     bpx = qb  # single-lot settlement is at the current quote
     bi = fb.reg(i32)
-    lsh, csh = fb.reg(f64), fb.reg(f64)
+    csh = fb.reg(f64)
     fb.op('Null', dst=ldr)
     fb.op('Mov', dst=dl, src=b.const('f64', CH_NONE))
     fb.op('Mov', dst=bkn, src=zero)
-    fb.op('Mov', dst=lsh, src=zero)
     bkdc = _global_map(fb, b, cx, bks.ROUTE_CHOAM)
     finm = _global_map(fb, b, cx, CH_FINISH)
     blkm = _global_map(fb, b, cx, CH_BLOCK)
@@ -245,12 +244,8 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.label(bkl_ok)
     _map_val(fb, b, cx, blkm, cand, bkl_h, dst=cbkn)
     fb.op('JSLte', a=cbkn, b=zero, offset=bkl_h)
-    bkl_mx = _uid('chbmx')
-    fb.op('JSLte', a=csh, b=max_rsh, offset=bkl_mx)
-    fb.op('Mov', dst=max_rsh, src=csh)
-    fb.label(bkl_mx)
     fb.op('JSGte', a=cdl, b=dl, offset=bkl_h)
-    fb.op('Mov', dst=lsh, src=csh)  # emergency status belongs to this same deadline rival
+    fb.op('Mov', dst=lsh, src=csh)  # size and fund the block against this same deadline rival
     fb.op('Mov', dst=ldr, src=cand)
     fb.op('Mov', dst=dl, src=cdl)
     fb.op('Mov', dst=bkn, src=cbkn)
@@ -292,14 +287,14 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Sub', dst=b_cp_used, a=b_cp_cap, b=b_cp_free)
     fb.op('Mul', dst=b_cp_bar, a=b_cp_cap, b=_ratio(fb, b, CH_BLOCK_CP_UTIL))
     # Dynamic war Solari floor `b_war_sol` for PLAN_LEVEL >= 1 and low-net emergency `block`:
-    # - Rival CHOAM emergency (`sh_emerg` with `max_rsh >= 0.35`, or `dl` / `REAL_ETA[ldr] <= 25d`): CH_BLOCK_EMERG_SOL (900)
+    # - Rival CHOAM emergency (`sh_emerg` with `lsh >= 0.35`, or `dl` / `REAL_ETA[ldr] <= 25d`): CH_BLOCK_EMERG_SOL (900)
     # - Else army CP nearly full (`b_cp_free <= 6`): CH_BLOCK_FULLCP_SOL (1100)
     # - Else (empty CP > 6 and no CHOAM emergency): CH_BLOCK_WAR_SOL (2500)
     b_war_sol, b_reta = fb.reg(f64), fb.reg(f64)
     bws_em, bws_sh, bws_cp, bws_d = _uid('chbwse'), _uid('chbwss'), _uid('chbwsc'), _uid('chbwsd')
     fb.op('Mov', dst=b_war_sol, src=b.const('f64', CH_BLOCK_WAR_SOL))
     fb.op('JFalse', cond=sh_emerg, offset=bws_sh)
-    fb.op('JSGte', a=max_rsh, b=_ratio(fb, b, CH_BLOCK_EMERG_WAR_SH), offset=bws_em)
+    fb.op('JSGte', a=lsh, b=_ratio(fb, b, CH_BLOCK_EMERG_WAR_SH), offset=bws_em)
     fb.label(bws_sh)
     fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_EMERG_WAR_D), offset=bws_em)
     _map_val(fb, b, cx, _global_map(fb, b, cx, bks.REAL_ETA), ldr, bws_cp, dst=b_reta)
@@ -662,7 +657,7 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mov', dst=why, src=fb.string('keep'))
     fb.label(nh)
     li = fb.reg(i32)
-    lv = purchase_lot(fb, b, cx, mode, po, qb, max_rsh, strict_cap, want, win, deny)
+    lv = purchase_lot(fb, b, cx, mode, po, qb, lsh, strict_cap, want, win, deny)
     normal_lot = _uid('chnorm')
     fb.op('JEq', a=win, b=zi, offset=normal_lot)
     fb.op('Mov', dst=why, src=fb.string('win'))
@@ -698,6 +693,15 @@ def _stake_buy(fb, b, cx, helpers, st, market, facs, x, t, s, bp, tot, qb, sol, 
     fb.op('Mul', dst=lcost, a=lv, b=px)
     fb.op('Add', dst=cost, a=lcost, b=keep)
     fb.label(bds)
+    # Both a thin pool and a cash downsize can leave just one share. Never
+    # withhold a live denial, even when we can only afford part of it.
+    sized = _uid('chsized')
+    fb.op('JFalse', cond=blk_em, offset=sized)
+    fb.op('JSGt', a=deny, b=zero, offset=sized)
+    fb.op('JNotEq', a=lv, b=one, offset=sized)
+    fb.op('JSGte', a=keep, b=b.const('f64', CH_BLOCK_SINGLE_KEEP), offset=sized)
+    fb.op('Add', dst=cost, a=lcost, b=b.const('f64', CH_BLOCK_SINGLE_KEEP))
+    fb.label(sized)
     ri, nlog = fb.reg(i32), fb.reg(f64)
     note, buy, ok, lg = _uid('chn'), _uid('chy'), _uid('chok'), _uid('chlg')
     fb.op('Mov', dst=ri, src=zi)

@@ -752,17 +752,23 @@ Three chained passes run every 10 s per faction: `bkill.py` **observes**, `victo
     or Governor victory within five days. Unless our own enabled Economy finish can meet
     that deadline, pause long bids and buy a stake only if this lot earns the bonus (`why=deadline`
     otherwise). Keep immediate wins and denials, plus blocks against a projected finish within
-    five days or a rival within the open pool plus 20 shares of a majority.
+    five days or a funded rival within the open pool plus 20 shares of a majority.
   - **Bonus thresholds** require strictly more than 10% or 30%, including for Corrino.
     Any faction already past 10% can finish the second bonus in one available lot of up to
     five shares, even after dilution or under Corrino's wartime investment cap. The price,
     defense, army and reserve checks still apply. The army check credits refill cash already
     in the war reserve. Model price impact and cooldown income only for multi-lot paths.
+  - **Forecast blocks** use the same rival for the earliest deadline, stake, lot size and
+    military cash floor. Beyond a five-day finish, a large stake or open pool can only
+    trigger emergency spending if the active buyer's cash plus five days of positive
+    smoothed income covers its majority shortfall at its own quote. A short deadline
+    can still relax reserves independently of holdings.
   - **Wartime blocks** leave the military cash floor after settlement, counting existing
     reservations once. Urgent blocks can bypass it. Critical blocks keep 150 Solari if the
-    pool or buyer's quote limits the purchase to one share, except for immediate denials.
+    pool or budget limits the purchase to one share, except for immediate denials.
   - **Ordinary buys** take up to five shares per `CH_T`, or ten for an incremental block
-    during a rival sprint or price crash. Mod AIs skip vanilla `checkCHOAMShares` and never sell.
+    during a rival sprint or price crash. Mod AIs skip vanilla `checkCHOAMShares`.
+    Emergency sales for assassination defense have separate checks in `chbudget.py`.
   - Stake factions (Corrino, Harkonnen, Smugglers) normally fund the full path after reserves,
     building holds, `CH_KEEP_SOL` and non-CHOAM war Solari (`CH_WAR_*`). Corrino can invest
     incrementally for per-percent rewards, and factions with ample surplus and positive income

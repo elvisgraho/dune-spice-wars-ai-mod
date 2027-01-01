@@ -43,7 +43,7 @@ CH_CORRINO_CAMP_FLOOR = 600.0     # extra liquidity cushion above wr + CH_BUY_LO
 CH_CORRINO_WAR_CAP_SH = 0.10      # share ratio (10% = 1000 bp) capping Corrino's war-time (PLAN_LEVEL >= 1) stake buying
 CH_CORRINO_WAR_OVF_SOL = 5000.0   # Solari stock override allowing Corrino above 10% during PLAN_LEVEL >= 1 (with full army)
 CH_CORRINO_WAR_OVF_CPF = 2.0      # max free CP required alongside CH_CORRINO_WAR_OVF_SOL to buy > 10% during war
-CH_BLOCK_CRIT_PX = 2500.0         # emergency block share ceiling when rival is >= 45% / <= 5d or can win within open + CH_LOT
+CH_BLOCK_CRIT_PX = 2500.0         # emergency ceiling for a short deadline or a funded share threat
 CH_BLOCK_CRIT_SH = 0.45           # rival CHOAM share ratio triggering CH_BLOCK_CRIT_PX (when sh_emerg holds)
 CH_BLOCK_CRIT_D = 5.0             # rival finish horizon triggering CH_BLOCK_CRIT_PX
 CH_BLOCK_EMERG_MAX_D = 25.0       # days: max rival chfin for share-ratio (>= 38%/45%) emergency when open pool is far below ldn
@@ -225,10 +225,10 @@ def active_l2_camp(fb, b, cx, st, x):
 def block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, emerg_sh, emerg_d):
     """(bceil, ldn, crit_now, sh_emerg) for CHOAM `block` leader `ldr`:
     - `ldn`: leader's exact remaining shares needed to strictly pass 50% (`bonus_shortfall(..., *WIN_FRAC)`).
-    - `crit_now` (bool): True when `ldn > 0` and `ldn <= openShares + CH_LOT` (rival can win on next click/drop).
-    - `sh_emerg` (bool): True when `crit_now`, `dl <= CH_BLOCK_EMERG_MAX_D` (25d), or (`ldn > 0` and
-      `ldn <= openShares + CH_BLOCK_OPEN_MARGIN` (40)). Keeps stalled/pool-locked rivals from triggering
-      share-ratio emergency ceilings or war-reserve bypasses.
+    - Beyond the critical deadline, both flags require the leader to be able to fund its
+      shortfall within CH_BLOCK_CRIT_D days at its own quote.
+    - `crit_now`: the leader is within CH_LOT of the open pool.
+    - `sh_emerg`: the leader is within CH_BLOCK_OPEN_MARGIN of the pool or CH_BLOCK_EMERG_MAX_D days.
     - `bceil` (f64): `CH_BLOCK_PX` (600) normally; `CH_BID_PX` (1000) when `dl <= emerg_d` or (`sh_emerg` and
       `lsh >= emerg_sh`); `CH_BLOCK_CRIT_PX` (2500) when `dl <= 5d` or (`sh_emerg` and `lsh >= 0.45`);
       `max(CH_BLOCK_CRIT_PX, bpx)` when `crit_now` is True so share price never aborts a last-click save."""
@@ -240,10 +240,22 @@ def block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, emerg_sh, emerg_
     fb.op('Bool', dst=sh_emerg, value=False)
     ldn = bonus_shortfall(fb, b, cx, b.call('ent.Faction.getResource', ldr, b.const('i32', RES_SHARE)), tot, *WIN_FRAC)
     em_l, cr_l, cr_c, se_y, se_d, dn_l = (_uid(n) for n in ('chbpe', 'chbpc', 'chbpk', 'chbps', 'chbpo', 'chbpd'))
+    # A large open pool can coexist with a cash-starved leader for many days. Use the
+    # same public cash and smoothed income snapshot as the contest forecast, priced
+    # as a single winning purchase. Live wins and cooldown denials bypass this path.
+    ready = _uid('chfunded')
+    fb.op('JSLte', a=ldn, b=b.const('f64', 0), offset=se_d)
+    fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_CRIT_D), offset=ready)
+    cash_sh = _map_val(fb, b, cx, _global_map(fb, b, cx, CH_CAP_CASH), ldr, se_d)
+    rate_sh = _map_val(fb, b, cx, _global_map(fb, b, cx, CH_CAP_RATE), ldr, se_d)
+    capacity = fb.reg(f64)
+    fb.op('Mul', dst=capacity, a=rate_sh, b=b.const('f64', CH_BLOCK_CRIT_D))
+    fb.op('Add', dst=capacity, a=capacity, b=cash_sh)
+    fb.op('JSLt', a=capacity, b=ldn, offset=se_d)
+    fb.label(ready)
     opn, opn_pad = fb.reg(f64), fb.reg(f64)
     fb.op('ToSFloat', dst=opn, src=b.field(market, 'openShares'))
     fb.op('Add', dst=opn_pad, a=opn, b=b.const('f64', CH_LOT))
-    fb.op('JSLte', a=ldn, b=b.const('f64', 0), offset=cr_c)
     fb.op('JSGt', a=ldn, b=opn_pad, offset=cr_c)
     fb.op('Bool', dst=crit_now, value=True)
     fb.op('Bool', dst=sh_emerg, value=True)
@@ -253,7 +265,6 @@ def block_price_ceil(fb, b, cx, market, ldr, lsh, dl, bpx, tot, emerg_sh, emerg_
     fb.op('JAlways', offset=dn_l)
     fb.label(cr_c)
     fb.op('JSLte', a=dl, b=b.const('f64', CH_BLOCK_EMERG_MAX_D), offset=se_y)
-    fb.op('JSLte', a=ldn, b=b.const('f64', 0), offset=se_d)
     fb.op('Add', dst=opn_pad, a=opn, b=b.const('f64', CH_BLOCK_OPEN_MARGIN))
     fb.op('JSGt', a=ldn, b=opn_pad, offset=se_d)
     fb.label(se_y)

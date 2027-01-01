@@ -11,6 +11,7 @@ CH_BLOCK_BIG_SH = 0.32    # minimum rival share ratio for a sprint
 CH_BLOCK_BIG_PX = 200.0   # maximum crash quote
 CH_BLOCK_BIG_OPEN = 20.0  # minimum crash supply
 CH_BLOCK_KIT_KEEP = 500.0  # Solari kept for MDefenseSabotage kit during non-critical L2 base-kill `block`
+CH_BLOCK_SINGLE_KEEP = 150.0  # operating cash after an incremental one-share block
 CH_STAKE_CPF = 8       # max free CP for voluntary `stake` buying (fill army before dumping Solari into shares)
 CH_STAKE_FLOOR = 1000  # minimum after a voluntary stake before income adjustments
 CH_ARMY_SURPLUS = 2000  # extra Solari cushion above the war reserve, uncovered refill, operating floor and lot
@@ -58,8 +59,9 @@ def emergency_block_cash(fb, b, cx, crit_now, lsh, dl, sol, free, fac=None, sh_e
     """Return `(b_free, b_emerg, b_keep)` for CHOAM `block` mode:
     - When `crit_now` is True, `dl <= CH_BLOCK_BYPASS_D` (18d), or (`sh_emerg` is True and `lsh >= 0.38`),
       `b_emerg` is True and `b_free = max(free, sol)` (bypassing stuck engine `sres`/building reserves).
-    - When `crit_now` is True (`ldn <= open + CH_LOT`), `dl <= CH_BLOCK_CRIT_D` (5d), or (`sh_emerg` is True
-      and `lsh >= CH_BLOCK_CRIT_SH` (0.45)), `b_keep = 0` so even a last-click 1-share save spends all remaining Solari.
+    - When `crit_now` is True, `dl <= CH_BLOCK_CRIT_D` (5d), or (`sh_emerg` is True
+      and `lsh >= CH_BLOCK_CRIT_SH` (0.45)), release the reserve. The buyer checks the
+      one-share operating floor after sizing the lot. Exact denials bypass this helper.
     - Otherwise, protect `CH_BLOCK_KIT_KEEP` (500 Solari for `MDefenseSabotage`) during L2 base-kill campaigns
       (`PLAN_LEVEL >= 2`), else `CH_KEEP_SOL`."""
     u = _uid('cheb')
@@ -315,7 +317,7 @@ def update_immediate_block(fb, b, cx, st, market, rival, total, deny, soon, free
     fb.label(done)
 
 
-def purchase_lot(fb, b, cx, mode, pool, quote, max_rsh, strict_cap, want, win, deny):
+def purchase_lot(fb, b, cx, mode, pool, quote, leader_share, strict_cap, want, win, deny):
     """Choose one lot before the buyer's budget check. Only a live win or denial overrides ordinary caps."""
     u = _uid('chlot')
     qty = fb.reg(cx.t('f64'))
@@ -326,7 +328,7 @@ def purchase_lot(fb, b, cx, mode, pool, quote, max_rsh, strict_cap, want, win, d
     fb.op('JSGt', a=deny, b=b.const('f64', 0), offset=u + 'done')
     fb.op('Mov', dst=qty, src=b.const('f64', CH_BUY_LOT))
     fb.op('JNotEq', a=b.call('String.__compare', mode, fb.dyn(fb.string('block'))), b=zi, offset=u + 'cap')
-    fb.op('JSGte', a=max_rsh, b=_ratio(fb, b, CH_BLOCK_BIG_SH), offset=u + 'big')
+    fb.op('JSGte', a=leader_share, b=_ratio(fb, b, CH_BLOCK_BIG_SH), offset=u + 'big')
     fb.op('JSGt', a=quote, b=b.const('f64', CH_BLOCK_BIG_PX), offset=u + 'cap')
     fb.op('JSLt', a=pool, b=b.const('f64', CH_BLOCK_BIG_OPEN), offset=u + 'cap')
     fb.label(u + 'big')
